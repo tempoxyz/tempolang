@@ -29,7 +29,7 @@
 //
 // With admission in a process of its own (TL_XE_ADM_PROC=1, xe_in.tl) the
 // general records are the consensus process's own refs (xin_lown: the top
-// XIN_GEN slots): they skip the ready ring (xsa_lpush onto the queue) and are
+// xin_gen slots): they skip the ready ring (xsa_lpush onto the queue) and are
 // freed here when xsa_flush meets them (xin_lfree), while admission's refs
 // take both rings as above, each one's sender's balance refreshed for
 // admission before it goes back (xin_lref). A finalized ref goes back with
