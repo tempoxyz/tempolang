@@ -1482,17 +1482,23 @@ fn px_oplen_at(off: Off) -> u64 {
 const PX_DROW = 88;       // a20(24) k32(32) lowest(32)
 const PX_DMAX = 16;
 
-@trusted("raw byte compare: callers pass n-byte buffers (record and row fields)") @pre(n <= 32) fn px_eqb(a: u64, b: u64, n: u64) -> u64 {
+@span(a, n, b, n) @pre(n <= 32) fn px_eqb(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel 32 {
-        if n - i >= 8 && load64(a + i) == load64(b + i) { i = i + 8; continue; }   // a word at a time while they agree
+    while i + 8 <= n && i < 32 fuel 4 {   // a word at a time
+        if load64(a + i) != load64(b + i) { return 0; }
+        i = i + 8;
+    }
+    while i < n && i < 32 fuel 32 {       // then the tail's bytes
         if load8(a + i) != load8(b + i) { return 0; }
         i = i + 1;
     }
     return 1;
 }
 
-fn px_drow(a20: u64, k32: u64) -> u64 {
+@span(a20, 20, k32, 32) fn px_drow(a20: u64, k32: u64) -> u64 {
+    if px_dt == 0 {
+        return 0;
+    }
     let i = 0;
     while i < px_nd fuel PX_DMAX {
         let r = px_dt + PX_DROW * i;
@@ -1593,7 +1599,10 @@ const PX_PTB = 1056;        // PX_PROW * PX_PMAX + 96
     return px_pt;
 }
 
-fn px_prow(a20: u64, k32: u64) -> u64 {
+@span(a20, 20, k32, 32) fn px_prow(a20: u64, k32: u64) -> u64 {
+    if px_pt == 0 {
+        return 0;
+    }
     let i = 0;
     while i < px_np fuel PX_PMAX {
         let r = px_pt + PX_PROW * i;
@@ -1721,7 +1730,10 @@ const PX_UMAX = 8;
 }
 
 // 1 + the index of the slot's row, 0 when it has none.
-fn px_ui(a20: u64, k32: u64) -> u64 {
+@span(a20, 20, k32, 32) fn px_ui(a20: u64, k32: u64) -> u64 {
+    if px_ut == 0 {
+        return 0;
+    }
     let i = 0;
     while i < px_nu fuel PX_UMAX {
         let r = px_ut + PX_UROW * i;

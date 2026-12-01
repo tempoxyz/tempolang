@@ -51,12 +51,12 @@
 @slots(fe, 1) const H_K8N = 15141;
 
 // the address of h2c_b (below 2^47), for the consensus code's mem_at spans
-var h2c_buf: u64;
+@span(1024) var h2c_buf: u64;
 // h2c scratch: [0, 64) zeros (never written), [64, 96) b0, [96, 128)
 // b0 ^ b_{i-1}, [128, 144) small byte strings, [256, 512) hash_to_field
 // uniform bytes, [512, 528) varint scratch.
 var h2c_b: [u8; 1024];
-var h2c_dstpop: u64;
+@span(64) var h2c_dstpop: u64;
 var h2c_ready: u64;
 // SHA-256 state after the 64 zero bytes that open expand_message_xmd's b0
 var h2c_mid: [u64; 8];
@@ -75,7 +75,6 @@ fn h2c_load_k(d: u64, k: u64) -> u64 {
     return 0;
 }
 
-@trusted("init: h2c_buf is h2c_b's address; one arena_alloc buffer (arena_alloc halts when the arena is full), 43 DST bytes into h2c_dstpop's 64")
 fn h2c_init() -> u64 {
     let i = 0;
     while i < HK_COUNT fuel 64 {
@@ -95,10 +94,12 @@ fn h2c_init() -> u64 {
     ct_fp_add(H_K8N, H_K8N, H_K8N);
     ct_fp_add(H_K8N, H_K8N, H_K8N);
     ct_fp_neg(H_K8N, H_K8N);
-    h2c_buf = bufaddr(h2c_b);
-    h2c_dstpop = arena_alloc(64);
+    let hb = bufaddr(h2c_b);
+    h2c_buf = hb;
+    let dp = arena_alloc(64);
+    h2c_dstpop = dp;
     sha256_init();
-    sha256_update(h2c_buf, 64);
+    sha256_update(hb, 64);
     i = 0;
     while i < 8 fuel 8 {
         h2c_mid[i] = s2h[i];
@@ -106,7 +107,7 @@ fn h2c_init() -> u64 {
     }
     i = 0;
     while i < 43 fuel 43 {
-        store8(h2c_dstpop + i, bls_dst_pop[i]);
+        store8(dp + i, bls_dst_pop[i]);
         i = i + 1;
     }
     h2c_ready = 1;
