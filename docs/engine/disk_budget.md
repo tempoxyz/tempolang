@@ -157,6 +157,33 @@ IO; and each process's read and write MB/s (/proc/PID/io) in
 `<log>.d/disk-<phase>.procs`. `xe_box.sh show` prints them as
 `disk_cold=util%:..,r_iops:..,w_iops:..,r_mbs:..,w_mbs:..,r_b_tx:..,w_b_tx:..,node_util%:..,top_proc_bw%:..`.
 
+### Measurement rule: when the memory cap invalidates a row
+
+MEM_CAP (memory.max of the node's cgroup, 24 GiB by default, no swap) is
+there to make the state bigger than RAM. Page cache filling memory.max, with
+the kernel reclaiming it (memory.events' max count rising), is the condition
+being measured, not a fault: a row whose cgroup met memory.max through file
+cache alone is valid. A row is INVALID(mem) only when:
+
+- the node cgroup's memory.events counted an oom or an oom_kill (load's
+  oom=1 is the same oom_kill), or
+- the peak of anon+shmem (memory.stat, sampled every second through the
+  run by scripts/storage/lib.sh) reached 90% of memory.max or more.
+
+Every row records, beside memory.max and memory.peak: the peak of
+anon+shmem and of file cache, memory.events' high, max, oom and oom_kill
+counts, and memory.stat's workingset_refault_file and pgmajfault over the
+run, so cache thrash shows in the row. `xe_box.sh show` prints them as
+`anon_shmem_peak_gib=.. anon_shmem_pct=.. file_peak_gib=..
+mem_events_high/max/oom/oom_kill=../../../.. refault_file=.. pgmajfault=..`
+and the reason with the verdict, such as `INVALID(mem:oom_kill=1)` or
+`INVALID(mem:anon+shmem=92.0%)`. `xe_box.sh rescore TAG...` recomputes saved
+rows under this rule (from TAG.load.*.out and the samples in TAG.memstat);
+a row from before the sampler, with no anon+shmem peak, says
+`rescore: no samples, rerun` unless an oom already decides it. LOAD_DROP
+and FADV_DONTNEED do not enter this rule; dropping the page cache before the
+cold phase (COLD=1) still applies.
+
 ## 4. First runs: disk3 at 100 GiB under WORKLOAD=disk (box A)
 
 disk3 at main ea6864b (bundle 0.1.0-tempolang+8dcb69c40195: ea6864b plus

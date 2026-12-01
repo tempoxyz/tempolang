@@ -24,6 +24,14 @@
 #                 (/proc/<pid>/io write_bytes, the last sample of each
 #                 process): works without root or a dedicated device
 #   SB_CAP_FAIL   1 when MEM_CAP was asked for and could not be applied
+#   SB_CG_ASPEAK/SB_CG_FILEPEAK  peaks of anon+shmem and of file (page
+#                 cache) in the cgroup's memory.stat, sampled every
+#                 SB_MEM_TICK seconds (default 1) through the run
+#   SB_CG_REFAULT/SB_CG_PGMAJ  memory.stat's workingset_refault_file and
+#                 pgmajfault at the end (the run's totals: a fresh cgroup)
+#   SB_CG_OOMKILLEV  memory.events' oom_kill count; SB_MEMSTAT_KEEP=<file>
+#                 keeps the samples there ("S ms anon shmem file refault
+#                 pgmajfault" lines, then "E" memory.events, "C" memory.max)
 # Environment: SB_OUT (results file), SB_DIR (the data directory measured),
 #   SB_IMPL_VERSION, SB_RAM_MIB (the impl's own RAM pool or cache size in MiB,
 #   recorded as ram_mib; null when the impl sizes itself), COLD (1: drop the
@@ -159,8 +167,21 @@ sb_start() {
   fi
   SB_PID=$!
   SB_PEAK_RSS=0
+  # the cgroup's memory.stat each SB_MEM_TICK, kept until sb_collect
+  SB_MSF=; SB_MSP=
+  if [ -n "$SB_CG" ] && [ -r "$SB_CG/memory.stat" ]; then
+    SB_MSF=$(mktemp "${TMPDIR:-/tmp}/sb-m.XXXXXX")
+    ( while [ -r "$SB_CG/memory.stat" ]; do sb_memstat; sleep "${SB_MEM_TICK:-1}"; done ) >> "$SB_MSF" 2> /dev/null &
+    SB_MSP=$!
+  fi
   [ -d "/proc/$SB_PID" ] || echo "storage: /proc has no $SB_PID (another pid namespace, a sandbox?): RSS and writes not sampled" >&2
   SB_WF=$(mktemp "${TMPDIR:-/tmp}/sb-w.XXXXXX"); : > "$SB_WF"
+}
+# one memory.stat sample of SB_CG: "S ms anon shmem file workingset_refault_file pgmajfault"
+sb_memstat() {
+  awk -v t="$(sb_now_ms)" '$1 == "anon" { a = $2 } $1 == "shmem" { s = $2 } $1 == "file" { f = $2 }
+    $1 == "workingset_refault_file" { r = $2 } $1 == "pgmajfault" { p = $2 }
+    END { if (NR) printf "S %s %.0f %.0f %.0f %.0f %.0f\n", t, a, s, f, r, p }' "$SB_CG/memory.stat" 2> /dev/null
 }
 sb_sample() { # one RSS sample of SB_PID's tree (raises SB_PEAK_RSS); prints it
   _r=$(sb_tree_rss "$SB_PID" "$SB_WF.s" | tail -n 1); _r=${_r:-0}
@@ -195,6 +216,8 @@ sb_collect() {
   SB_CPU_PROC=$(awk -v hz="$(getconf CLK_TCK)" '{ c[$1] = $3 } END { for (p in c) s += c[p]; print int(s * 1000 / hz) }' "$SB_WF" 2> /dev/null)
   rm -f "$SB_WF" "$SB_WF.s"
   SB_CPU_MS= SB_CG_PEAK= SB_CG_MAX= SB_CG_HIGHEV= SB_CG_MAXEV= SB_CG_OOMEV= SB_WCG= SB_RCG= SB_OOM=0
+  SB_CG_OOMKILLEV= SB_CG_ASPEAK= SB_CG_FILEPEAK= SB_CG_REFAULT= SB_CG_PGMAJ= SB_CG_MSN=0
+  [ -z "${SB_MSP:-}" ] || { kill "$SB_MSP" 2> /dev/null; wait "$SB_MSP" 2> /dev/null; SB_MSP=; } || :
   if [ -z "$SB_CG" ]; then
     SB_CPU_MS=$SB_CPU_PROC # sampled: misses up to SB_TICK of each process's end
   else
@@ -211,6 +234,16 @@ sb_collect() {
     SB_CG_MAXEV=$(awk '$1 == "max" { print $2 }' "$SB_CG/memory.events" 2> /dev/null || :)
     SB_CG_OOMEV=$(awk '$1 == "oom" { print $2 }' "$SB_CG/memory.events" 2> /dev/null || :)
     [ "${_k:-0}" = 0 ] || SB_OOM=1
+    SB_CG_OOMKILLEV=$_k
+    if [ -n "${SB_MSF:-}" ]; then
+      sb_memstat >> "$SB_MSF"
+      echo "E $(tr '\n' ' ' < "$SB_CG/memory.events" 2> /dev/null)" >> "$SB_MSF"
+      echo "C $SB_CG_MAX" >> "$SB_MSF"
+      eval "$(awk '$1 == "S" { n++; a = $3 + $4; if (a > pa) pa = a; if ($5 + 0 > pf) pf = $5 + 0; r = $6; p = $7 }
+        END { if (n) printf "SB_CG_ASPEAK=%.0f SB_CG_FILEPEAK=%.0f SB_CG_REFAULT=%.0f SB_CG_PGMAJ=%.0f SB_CG_MSN=%d\n", pa, pf, r, p, n }' "$SB_MSF")"
+      [ -z "${SB_MEMSTAT_KEEP:-}" ] || cp "$SB_MSF" "$SB_MEMSTAT_KEEP" 2> /dev/null || :
+      rm -f "$SB_MSF"
+    fi
     for p in $(cat "$SB_CG/cgroup.procs" 2> /dev/null); do kill -KILL "$p" 2> /dev/null || :; done
     sleep 0.2; rmdir "$SB_CG" 2> /dev/null || :
   fi

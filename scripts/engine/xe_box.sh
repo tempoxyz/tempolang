@@ -102,11 +102,21 @@
 # Memory: MEM_CAP (24G: 24 GiB) is the load cgroup's memory.max (no swap;
 # scripts/storage/lib.sh), a hard cap, not memory.high's throttle (none is
 # set): at it the kernel reclaims (page cache first) in the node's own
-# allocations, and past it the OOM killer runs. show prints the cgroup's
-# memory.max and its peak (memory.peak, page cache included) in GiB, and
-# memory.events' high, max and oom counts; a row whose cgroup met memory.max
-# (max > 0) or ran out (oom > 0, or load's oom) is INVALID(mem). A peak at
-# the cap with max 0 is not.
+# allocations, and past it the OOM killer runs. The cap is there to make the
+# state bigger than RAM, so page cache filling memory.max is the condition
+# measured, not a fault: a row is INVALID(mem) only when the cgroup's
+# memory.events counted an oom or an oom_kill (or load's oom), or the peak of
+# anon+shmem (memory.stat, sampled every second through the run: lib.sh
+# SB_MEM_TICK) reached MEM_INVALID_PCT (90) % of memory.max. memory.events'
+# max count from file cache alone is valid. show prints memory.max, the
+# cgroup's peak (memory.peak, page cache included), the peaks of anon+shmem
+# and of file cache, memory.events' high, max, oom and oom_kill counts,
+# workingset_refault_file and pgmajfault (memory.stat, the run's totals:
+# cache thrash shows there), and INVALID(mem:REASON) naming each reason. A row
+# from before the sampler (no anon+shmem peak) shows UNSCORED(mem); rescore
+# TAG... recomputes saved rows under this rule (TAG.load.*.out and
+# TAG.memstat, the samples load.sh keeps: LOAD_MEMSTAT) and says
+# "rescore: no samples, rerun" for those.
 #   tps=UNVERIFIED:N (or SELF:N, INLINE:N), and TL_ONLY:N for a chain only
 #   tempolang's own validator imported.
 # run's results: $SD/results/TAG.jsonl and TAG.load.tempolang@mem.out, the
@@ -116,8 +126,48 @@ set -u
 R=$(cd "$(dirname "$0")/../.." && pwd); cd "$R" || exit 1
 export SD=${SD:-/data/storage}
 DS=${DS:-bloat1gf}
-cmd=${1:?usage: xe_box.sh setup|gate|pack|run|run-rust|d3run|show|verify|guard-run|guard-verify}; shift
+cmd=${1:?usage: xe_box.sh setup|gate|pack|run|run-rust|d3run|show|rescore|verify|guard-run|guard-verify}; shift
 GATE_MIN=${GATE_MIN:-3900}
+MEM_INVALID_PCT=${MEM_INVALID_PCT:-90}
+# memv TAG: the row's memory fields and its INVALID(mem) verdict (the rule
+# above) from its load rows (TAG.load.*.out: storage load.METRIC impl ds
+# value unit group cold mem_cap) and its memory.stat samples (TAG.memstat:
+# "S ms anon shmem file workingset_refault_file pgmajfault" lines, then "E"
+# memory.events and "C" memory.max); the verdict last: VALID,
+# INVALID(mem:REASON,...) or UNSCORED(mem:no anon+shmem samples, rerun)
+memv() {
+  _ms=$SD/results/$1.memstat; [ -f "$_ms" ] || _ms=/dev/null
+  cat "$SD/results/$1".load.*.out 2> /dev/null | awk -v pct="$MEM_INVALID_PCT" -v msf="$_ms" '
+    function num(x) { return x ~ /^[0-9]+$/ }
+    function gib(x) { return num(x) ? sprintf("%.2f", x / 1073741824) : "?" }
+    function or_(a, b) { return num(a) ? a : b }
+    $2 ~ /^load\./ { v[substr($2, 6)] = $5; if (num($9) && $9 > 0) mc = $9 }
+    END {
+      while ((getline l < msf) > 0) {
+        n = split(l, f, " ")
+        if (f[1] == "S" && n >= 7) { ns++; a = f[3] + f[4]; if (a > spa) spa = a; if (f[5] + 0 > spf) spf = f[5] + 0; sr = f[6]; sp = f[7] }
+        else if (f[1] == "E") { for (i = 2; i < n; i += 2) ev[f[i]] = f[i + 1] }
+        else if (f[1] == "C" && num(f[2])) scap = f[2]
+      }
+      cap = or_(v["cgroup_mem_max_bytes"], or_(scap, mc))
+      aspk = or_(v["cgroup_anon_shmem_peak_bytes"], ns ? sprintf("%.0f", spa) : "")
+      fpk = or_(v["cgroup_file_peak_bytes"], ns ? sprintf("%.0f", spf) : "")
+      oom = or_(v["cgroup_oom_events"], ev["oom"]); kill = or_(v["cgroup_oom_kill_events"], ev["oom_kill"])
+      hi = or_(v["cgroup_high_events"], ev["high"]); mx = or_(v["cgroup_max_events"], ev["max"])
+      rf = or_(v["cgroup_workingset_refault_file"], ns ? sr : ""); pm = or_(v["cgroup_pgmajfault"], ns ? sp : "")
+      p = (num(aspk) && num(cap) && cap > 0) ? sprintf("%.1f", 100 * aspk / cap) : "?"
+      printf "oom=%s peak_rss_gib=%s cgroup_peak_gib=%s mem_max_gib=%s anon_shmem_peak_gib=%s anon_shmem_pct=%s file_peak_gib=%s mem_events_high/max/oom/oom_kill=%s/%s/%s/%s refault_file=%s pgmajfault=%s",
+        v["oom"], gib(v["peak_rss_bytes"]), gib(v["cgroup_peak_bytes"]), gib(cap), gib(aspk), p, gib(fpk), hi, mx, oom, kill, rf, pm
+      why = ""
+      if (num(oom) && oom > 0) why = why ",oom=" oom
+      if (num(kill) && kill > 0) why = why ",oom_kill=" kill
+      else if (v["oom"] != "" && v["oom"] != 0 && v["oom"] != "false") why = why ",oom_kill"
+      if (p != "?" && p + 0 >= pct) why = why ",anon+shmem=" p "%"
+      if (why != "") printf " INVALID(mem:%s)\n", substr(why, 2)
+      else if (!num(aspk) && num(cap) && cap > 0) printf " UNSCORED(mem:no anon+shmem samples, rerun)\n"
+      else printf " VALID\n"
+    }'
+}
 # the clock gate: the lowest Bzy_MHz of CPUS 0-7, each spinning (0 when
 # turbostat cannot read it)
 gate_mhz() {
@@ -301,7 +351,7 @@ run | run-rust)
   # transaction counts, no raw blocks: verify replays the block store) for
   # verify's check of every stored block
   la=(); [ "$impl" = reth ] || la=(LOAD_STORE="$SD/results/$tag.store" LOAD_CHAIN="$SD/results/$tag.chain" XE_CHAIN_RAW=0)
-  env "$@" "${la[@]}" LOAD_LOGFILE="$SD/results/$tag.logname" GROUP="$tag" sh scripts/storage/stage100.sh load "$impl" || echo "xe_box: load $tag failed" >&2
+  env "$@" "${la[@]}" LOAD_MEMSTAT="$SD/results/$tag.memstat" LOAD_LOGFILE="$SD/results/$tag.logname" GROUP="$tag" sh scripts/storage/stage100.sh load "$impl" || echo "xe_box: load $tag failed" >&2
   [ -z "$sp" ] || { kill "$sp"; wait "$sp" 2> /dev/null; }
   [ -z "$fp" ] || { touch "$SD/results/$tag.fwpd.stop"; wait "$fp" 2> /dev/null; }
   # Rust tempo is the reference: no front workers, no verify
@@ -336,7 +386,7 @@ d3run)
     [ -n "$(ls -A "$impm" 2> /dev/null)" ] || { rm -rf "$impm"; TL_FRONT_MEM=$full GROUP=imp-mem AXES=import sh scripts/storage/stage100.sh import tempolang@mem; }
   fi
   row_pre "$tag" "$@" "${arm[@]}"
-  env "$@" LOAD_STORE="$SD/results/$tag.store" LOAD_CHAIN="$SD/results/$tag.chain" XE_CHAIN_RAW=0 LOAD_LOGFILE="$SD/results/$tag.logname" GROUP="$tag" sh scripts/storage/stage100.sh load tempolang@disk3 || echo "xe_box: d3run $tag failed" >&2
+  env "$@" LOAD_STORE="$SD/results/$tag.store" LOAD_CHAIN="$SD/results/$tag.chain" XE_CHAIN_RAW=0 LOAD_MEMSTAT="$SD/results/$tag.memstat" LOAD_LOGFILE="$SD/results/$tag.logname" GROUP="$tag" sh scripts/storage/stage100.sh load tempolang@disk3 || echo "xe_box: d3run $tag failed" >&2
   [ "${VERIFY:-1}" = 0 ] || VERIFY_BUNDLE=$full bash "$0" verify "$tag" ;;
 verify)
   tag=${1:?verify TAG}
@@ -526,6 +576,16 @@ rverify)
     echo "xe_box: verify $tag: FAIL: Rust's replay of 1..$n accepted ${acc:-0} of the store's ${blk:-0}: first bad block $fb ($fld): $ro.log $ro/summary"
   fi
   [ $ok = 1 ] ;;
+rescore)
+  # saved rows under the INVALID(mem) rule (memv), beside the rule they had
+  # (memory.events max > 0 was INVALID): TAG rescore: VERDICT (was OLD) fields
+  for t in "$@"; do
+    m=$(memv "$t")
+    case $m in *' INVALID(mem:'*) vd=INVALID${m#* INVALID} ;; *' UNSCORED(mem:'*) vd='no samples, rerun' ;; *) vd=VALID ;; esac
+    old=$(cat "$SD/results/$t".load.*.out 2> /dev/null | awk '$2 ~ /^load\./ { v[substr($2, 6)] = $5 }
+      END { print ((v["oom"] != "" && v["oom"] != 0 && v["oom"] != "false") || v["cgroup_max_events"] + 0 > 0 || v["cgroup_oom_events"] + 0 > 0) ? "INVALID(mem)" : "valid" }')
+    echo "$t rescore: $vd (was $old) ${m% VALID}"
+  done ;;
 show)
   st=0
   for t in "$@"; do
@@ -550,13 +610,8 @@ show)
       printf ' %s=%s' $m "$(mv_ $m)"
     done
     [ "$(mv_ valid)" != 0 ] || printf ' INVALID(clock)'
-    awk '$2 ~ /^load\./ { v[substr($2, 6)] = $5 }
-      function gib(x) { return x ~ /^[0-9]+$/ ? sprintf("%.2f", x / 1073741824) : "?" }
-      END {
-        printf " oom=%s peak_rss_gib=%s cgroup_peak_gib=%s mem_max_gib=%s mem_events_high/max/oom=%s/%s/%s", v["oom"], gib(v["peak_rss_bytes"]),
-          gib(v["cgroup_peak_bytes"]), gib(v["cgroup_mem_max_bytes"]), v["cgroup_high_events"], v["cgroup_max_events"], v["cgroup_oom_events"]
-        if ((v["oom"] != "" && v["oom"] != 0 && v["oom"] != "false") || v["cgroup_max_events"] + 0 > 0 || v["cgroup_oom_events"] + 0 > 0) printf " INVALID(mem)"
-      }' "$SD/results/$t".load.*.out 2> /dev/null
+    # the memory fields and the INVALID(mem) verdict (memv); VALID is not printed
+    printf ' %s' "$(memv "$t" | sed 's/ VALID$//')"
     # the data device over the cold phase (load.sh's diskio.py): % of the fio
     # ceilings used (util: 100 is saturated), IOPS, MB/s and bytes per tx,
     # and the node cgroup's and its busiest process's share

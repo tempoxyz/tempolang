@@ -444,6 +444,9 @@ slot_spec() {
   echo "$_d/$(basename "$spec")"
 }
 set --; while IFS= read -r a || [ -n "$a" ]; do set -- "$@" "$a"; done < "$out/argv"
+# LOAD_MEMSTAT=<file>: the node cgroup's memory.stat samples kept there
+# (lib.sh SB_MEMSTAT_KEEP; xe_box.sh rescore reads them)
+SB_MEMSTAT_KEEP=${LOAD_MEMSTAT:-}
 SB_DIR=$dd sb_start "$log" "$bin" "$@"
 # tempolang's validator (and the workers it forks) runs as sx_validator_full
 # with the lone devnet's key directory in its argv, not the datadir: stop every
@@ -610,5 +613,14 @@ sb_emit $ax "$impl" "$ds" cgroup_mem_max_bytes "$SB_CG_MAX" B
 sb_emit $ax "$impl" "$ds" cgroup_high_events "$SB_CG_HIGHEV" 1
 sb_emit $ax "$impl" "$ds" cgroup_max_events "$SB_CG_MAXEV" 1
 sb_emit $ax "$impl" "$ds" cgroup_oom_events "$SB_CG_OOMEV" 1
+# memory.events' oom_kill, and memory.stat sampled through the run (lib.sh):
+# the peaks of anon+shmem and of file cache, the run's file refaults and
+# major faults, and the sample count (xe_box.sh's INVALID(mem) rule reads them)
+sb_emit $ax "$impl" "$ds" cgroup_oom_kill_events "$SB_CG_OOMKILLEV" 1
+sb_emit $ax "$impl" "$ds" cgroup_anon_shmem_peak_bytes "$SB_CG_ASPEAK" B
+sb_emit $ax "$impl" "$ds" cgroup_file_peak_bytes "$SB_CG_FILEPEAK" B
+sb_emit $ax "$impl" "$ds" cgroup_workingset_refault_file "$SB_CG_REFAULT" 1
+sb_emit $ax "$impl" "$ds" cgroup_pgmajfault "$SB_CG_PGMAJ" 1
+sb_emit $ax "$impl" "$ds" cgroup_memstat_samples "$SB_CG_MSN" 1
 sb_emit $ax "$impl" "$ds" cpu_ms_life "$SB_CPU_MS" ms
 rm -rf "$dd"

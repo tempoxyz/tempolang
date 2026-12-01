@@ -31,6 +31,12 @@
 #   pack_owner    xe_box.sh pack into a directory it cannot write (a root
 #                 setup's $SD, as the first Rust replay run found) is
 #                 refused up front with the fix, not a bare write error
+#   memrule       INVALID(mem) is an oom or oom_kill in memory.events, or
+#                 anon+shmem at 90% of memory.max or more, never page cache
+#                 meeting memory.max: show and rescore on fake rows (cache
+#                 only with max events valid, oom_kill invalid, anon+shmem
+#                 92% invalid, 80% with max events valid, a row without
+#                 samples "no samples, rerun", one rescored from its samples)
 #
 # usage: sh tests/harness/guards.sh [CASE...]   prints PASS/FAIL harness/CASE
 set -u
@@ -234,5 +240,44 @@ if want pack_owner; then
     else pass "pack_owner (an unwritable output directory refused up front)"; fi
     chmod 755 "$T/ro"
   fi
+fi
+if want memrule; then
+  ok=1; M=$T/mr; mkdir -p "$M/results"
+  G=1073741824; CAP=$((24 * G))
+  # mrow TAG METRIC=VALUE...: a load row file as stage100.sh writes it
+  mrow() {
+    t=$1; shift
+    for kv; do echo "storage load.${kv%%=*} tempolang@disk3 bloat10gf ${kv#*=} 1 $t 1 $CAP"; done > "$M/results/$t.load.tempolang@disk3.out"
+    echo '{"metric":"tps","value":9000}' > "$M/results/$t.jsonl"
+  }
+  base="oom=0 peak_rss_bytes=$((10 * G)) cgroup_peak_bytes=$CAP cgroup_mem_max_bytes=$CAP cgroup_high_events=0 cgroup_oom_events=0 cgroup_workingset_refault_file=5000 cgroup_pgmajfault=700"
+  mrow cache $base cgroup_max_events=120 cgroup_oom_kill_events=0 cgroup_anon_shmem_peak_bytes=$((6 * G)) cgroup_file_peak_bytes=$((18 * G))
+  mrow oomkill $base cgroup_max_events=4 cgroup_oom_kill_events=1 cgroup_anon_shmem_peak_bytes=$((12 * G)) cgroup_file_peak_bytes=$((12 * G))
+  mrow as92 $base cgroup_max_events=0 cgroup_oom_kill_events=0 cgroup_anon_shmem_peak_bytes=$((CAP * 92 / 100)) cgroup_file_peak_bytes=$G
+  mrow as80 $base cgroup_max_events=50 cgroup_oom_kill_events=0 cgroup_anon_shmem_peak_bytes=$((CAP * 80 / 100)) cgroup_file_peak_bytes=$((4 * G))
+  # rows from before the sampler: no anon+shmem peak; one keeps its samples
+  mrow old $base cgroup_max_events=3
+  mrow samp $base cgroup_max_events=9
+  printf 'S 1 %s 0 %s 10 1\nS 2 %s %s %s 20 2\nE low 0 high 0 max 9 oom 0 oom_kill 0\nC %s\n' $((4 * G)) $G $((20 * G)) $G $((2 * G)) $CAP > "$M/results/samp.memstat"
+  SD=$M $X show cache oomkill as92 as80 old > "$T/mr.s" 2>&1
+  SD=$M $X rescore cache oomkill as92 as80 old samp > "$T/mr.r" 2>&1
+  sl() { grep "^$1 " "$T/mr.s"; }
+  rl() { grep "^$1 rescore: " "$T/mr.r"; }
+  sl cache | grep -q 'INVALID(mem' && { ok=0; bad memrule "page cache at memory.max (max events, anon+shmem 25%) INVALID: $(sl cache)"; }
+  sl cache | grep -q ' anon_shmem_peak_gib=6.00 anon_shmem_pct=25.0 file_peak_gib=18.00 mem_events_high/max/oom/oom_kill=0/120/0/0 refault_file=5000 pgmajfault=700' ||
+    { ok=0; bad memrule "the row's memory fields not shown: $(sl cache)"; }
+  sl oomkill | grep -q ' INVALID(mem:oom_kill=1)' || { ok=0; bad memrule "an oom_kill not INVALID(mem:oom_kill=1): $(sl oomkill)"; }
+  sl as92 | grep -q ' INVALID(mem:anon+shmem=92.0%)' || { ok=0; bad memrule "anon+shmem at 92% not INVALID: $(sl as92)"; }
+  sl as80 | grep -q 'INVALID(mem' && { ok=0; bad memrule "anon+shmem at 80% with max events INVALID: $(sl as80)"; }
+  sl old | grep -q ' UNSCORED(mem:no anon+shmem samples, rerun)' || { ok=0; bad memrule "a row without samples not UNSCORED: $(sl old)"; }
+  rl cache | grep -q '^cache rescore: VALID (was INVALID(mem)) ' || { ok=0; bad memrule "cache-only rescore: $(rl cache)"; }
+  rl oomkill | grep -q '^oomkill rescore: INVALID(mem:oom_kill=1) (was INVALID(mem)) ' || { ok=0; bad memrule "oom_kill rescore: $(rl oomkill)"; }
+  rl as92 | grep -q '^as92 rescore: INVALID(mem:anon+shmem=92.0%) (was valid) ' || { ok=0; bad memrule "92% rescore: $(rl as92)"; }
+  rl as80 | grep -q '^as80 rescore: VALID (was INVALID(mem)) ' || { ok=0; bad memrule "80% rescore: $(rl as80)"; }
+  rl old | grep -q '^old rescore: no samples, rerun (was INVALID(mem)) ' || { ok=0; bad memrule "a row without samples rescored: $(rl old)"; }
+  rl samp | grep -q '^samp rescore: INVALID(mem:anon+shmem=87.5%)' && { ok=0; bad memrule "87.5% from samples INVALID: $(rl samp)"; }
+  rl samp | grep -q '^samp rescore: VALID (was INVALID(mem)) .*anon_shmem_pct=87.5 file_peak_gib=2.00 mem_events_high/max/oom/oom_kill=0/9/0/0 refault_file=5000 pgmajfault=700' ||
+    { ok=0; bad memrule "a row rescored from its samples: $(rl samp)"; }
+  [ $ok = 0 ] || pass "memrule (cache at memory.max valid; oom_kill and anon+shmem 92% INVALID(mem); 80% valid; rescore)"
 fi
 exit $fail
