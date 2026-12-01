@@ -29,6 +29,10 @@
 #     with SEEDS >= 3 at least one pending layer (v2_pub_pending) must equal
 #     its block's final layer. Canary 30 (an advance keeps the old index)
 #     and 23 (the node ignores pins) must fail.
+#     The same readers again with TL_V2_RDCH=1 and 2 (store/v2.tl: an
+#     advance reads again only the index chunks the merges rewrote; 2
+#     compares every kept chunk with its page), alike; canary 7 (v2_canary
+#     7: a changed chunk kept as it was) must fail.
 #  4. The adoption canaries (v2w_canary 5, 6 as 15, 16: reader epochs
 #     ignored; TT page ids kept from the fork): each must fail at some seed
 #     of up to 12.
@@ -155,6 +159,34 @@ done
 echo "v2_kill file D runs=$runs advancing readers=$fresh pending checks=$pend"
 [ "$SEEDS" -eq 0 ] || [ "$fresh" -gt 0 ] || { echo "v2_kill FAIL no advancing reader matched across an adoption"; fail=1; }
 [ "$SEEDS" -lt 3 ] || [ "$pend" -gt 0 ] || { echo "v2_kill FAIL no pending layer was checked against its final layer"; fail=1; }
+# the same readers reloading only the index chunks a merge rewrote
+# (store/v2.tl TL_V2_RDCH=1, and 2: every kept chunk compared with its
+# page, halting on a mismatch): alike; canary 7 (v2_canary 7: each load
+# keeps one changed slot-index chunk as it was) must fail
+for e in 1 2; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        for b in 2 4; do
+            rm -f "$T/f.v2" "$T/f.v2.wal"
+            out=$(env TL_V2_RDCH=$e "$T/v2k" D $s 150 $b 1 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
+            last=$(echo "$out" | tail -n 1)
+            case "$last" in
+                *" fail=0") [ $rc -eq 0 ] || { echo "v2_kill FAIL D TL_V2_RDCH=$e seed $s bucket $b rc=$rc: $last"; fail=1; } ;;
+                *) echo "v2_kill FAIL D TL_V2_RDCH=$e seed $s bucket $b rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+            esac
+        done
+        s=$((s + 1))
+    done
+    echo "v2_kill file D TL_V2_RDCH=$e: $(echo "$out" | grep '^v2_dst merges' | cut -d' ' -f3-); $(echo "$out" | grep '^v2_rdch reader' | tail -n 1)"
+done
+s=1; caught=0
+while [ $s -le 12 ] && [ $caught = 0 ]; do
+    rm -f "$T/f.v2" "$T/f.v2.wal"
+    last=$(env TL_V2_RDCH=1 "$T/v2k" D $s 150 2 1 7 1 0 0 "$T/f.v2" 2>&1 | tail -n 1)
+    case "$last" in *" fail=0") ;; *) caught=$s ;; esac
+    s=$((s + 1))
+done
+if [ $caught = 0 ]; then echo "v2_kill canary 7 (TL_V2_RDCH=1) NOT caught in 12 seeds"; fail=1; else echo "v2_kill canary 7 (TL_V2_RDCH=1) caught (seed $caught)"; fi
 for c in 15 16 23 30; do
     s=1; caught=0
     while [ $s -le 12 ] && [ $caught = 0 ]; do
