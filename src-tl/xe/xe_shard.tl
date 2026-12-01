@@ -114,6 +114,14 @@ var xsd_cpu: [u64; 8];             // shard s's CPU (s >= 1)
 var xsd_l_sok: u64;                // the serial kernel's positions that succeeded
 var xsd_n_sok: u64;
 var xsd_n_fr: [u64; 16];           // flags by reason (xe_par.tl XY_F_*), the run's
+var xsd_pl: [u64; 4096];           // x3_sh_round: the candidates left out of the round (kernel refusals before any state read)
+var xsd_sq: [u64; 4096];           // x3_sh_round: position q's candidate
+var xsd_pcw: [u64; 32768];         // a left-out candidate's result word (status | gas << 8), by candidate
+var xsd_pst: [u64; 32768];         // its stamp: xsd_ser of the proposal that ran it
+var xsd_ser: u64;                  // the proposal's serial (xsd_block)
+var xsd_pcell: [u8; 64];           // the result cell a left-out candidate runs into
+var xsd_l_skp: u64;                // candidates left out of rounds, run on L's serial kernel at staging
+var xsd_n_skp: u64;
 var xsd_l_pre: u64;                // rounds x3_sh_round ended before a position phase A flags whatever the state (xe_par.tl xy_inv_any)
 var xsd_n_pre: u64;
 var xsd_l_pfx: u64;                // flagged rounds whose positions below the flag were applied in place (xe_par.tl xy_prefix)
@@ -411,6 +419,8 @@ fn xsd_block() -> u64 {
     xsd_l_sok = 0;
     xsd_l_pfx = 0;
     xsd_l_pre = 0;
+    xsd_l_skp = 0;
+    xsd_ser = wadd(xsd_ser, 1);
     return 0;
 }
 
@@ -495,6 +505,7 @@ fn xsd_done() -> u64 {
     xsd_n_sok = wadd(xsd_n_sok, xsd_l_sok);
     xsd_n_pfx = wadd(xsd_n_pfx, xsd_l_pfx);
     xsd_n_pre = wadd(xsd_n_pre, xsd_l_pre);
+    xsd_n_skp = wadd(xsd_n_skp, xsd_l_skp);
     return 0;
 }
 
@@ -514,6 +525,7 @@ fn xsd_kv(k: u64, v: u64) -> u64 {
     if k == 11 { put('d'); put('e'); put('f'); put('_'); put('o'); put('k'); }
     if k == 12 { put('p'); put('f'); put('x'); }
     if k == 13 { put('p'); put('r'); put('e'); }
+    if k == 14 { put('s'); put('k'); put('i'); put('p'); }
     put('=');
     put_num(v);
     return 0;
@@ -545,7 +557,9 @@ fn xsd_print(t: u64) -> u64 {
     let sok = xsd_l_sok;
     let pfx = xsd_l_pfx;
     let pre = xsd_l_pre;
+    let skp = xsd_l_skp;
     if t == 1 {
+        skp = xsd_n_skp;
         sok = xsd_n_sok;
         pfx = xsd_n_pfx;
         pre = xsd_n_pre;
@@ -578,6 +592,7 @@ fn xsd_print(t: u64) -> u64 {
     xsd_kv(11, sok);
     xsd_kv(12, pfx);
     xsd_kv(13, pre);
+    xsd_kv(14, skp);
     if t <= 1 {
         // " xsh_why=<XY_F_* reason>:<count>,...": why the shards deferred
         // (the run's, so far on an XP line)

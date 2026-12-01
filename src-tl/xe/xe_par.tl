@@ -895,6 +895,47 @@ var xy_applied: u64;              // L: positions the last xy_par applied (n, th
     return 0;
 }
 
+// 1 when xe_kern.tl xe_tx refuses record r before it reads any state:
+// its first checks, in its order (the shape, XeStat.Slow's case 1; the
+// price; the block's and the fork's gas caps; an expired valid_before; the
+// intrinsic gas), each returning with nothing but the result cell and the
+// status count written. Such a record's result is the same whenever it
+// runs, so a caller may run it out of order (xe_x3.tl x3_sh_round).
+@total @span(m, XE_BYTES, r, XR_SZ) fn xy_inv_early(m: u64, r: u64) -> u64 {
+    let mi = m + XE_MISC;
+    let a0 = load64(r + XR_IDX);
+    let s = a0 & 4294967295;
+    let t = a0 >> 32;
+    let a1 = load64(r + XR_COLF);
+    let tok = a1 & 65535;
+    let ftk = (a1 >> 16) & 65535;
+    let xf = a1 >> 32;
+    let kind = (xf >> XR_K_SHIFT) & 15;
+    if s >= XE_MAXA || t >= XE_MAXA || tok >= XE_NTOK || ftk >= XE_NTOK || (xf & XE_XF_MASK) != XE_XF_WANT || (kind != XR_K_TRANSFER && kind != XR_K_MEMO) || s == t || load64(r + XR_VA) != 0 {
+        return 1;
+    }
+    let gl = load64(r + XR_GAS);
+    let maxf = load64(r + XR_MAXFEE);
+    let prio = load64(r + XR_PRIO);
+    let vb = load64(r + XR_VB);
+    let intr = load64(r + XR_LEN) >> 32;
+    let now = load64(mi + XM_NOW);
+    let bf = load64(mi + XM_BASEFEE);
+    if prio > maxf || maxf < bf {
+        return 1;
+    }
+    if gl > load64(mi + XM_GASLIM) || gl > XE_TXCAP {
+        return 1;
+    }
+    if vb != 0 && vb <= now {
+        return 1;
+    }
+    if gl < intr {
+        return 1;
+    }
+    return 0;
+}
+
 // Prefetch for position j, far ahead: its record's three lines and its
 // ring slot.
 @total @span(m, XE_BYTES) @pre(j < XY_NMAX) fn xy_pf_far(m: u64, j: u64) -> u64 {
