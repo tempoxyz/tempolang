@@ -42,7 +42,7 @@ if grep -rnE --include='*.lean' '\b(sorry|native_decide|bv_decide)\b' Ledger Inv
   exit 1
 fi
 lake build Invariants > /dev/null
-for f in $(grep -l 'include_str' Gen0/*.lean); do
+for f in $(grep -rl --include='*.lean' 'include_str' Gen0); do
   out=$(lake env lean "$f" 2>&1) || { printf '%s\n' "$out" >&2; echo "ledger-axioms: lean/$f fails against the sources it reads" >&2; exit 1; }
 done
 # LedgerAxioms.lean names the hand-written theorems; Invariants/Clauses/Axioms.lean

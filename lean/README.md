@@ -439,12 +439,51 @@ the data segment and disjoint, the workspace's first word (the zero key) is
   Gen0/Approve.lean     approve_refines, set_supply_cap_refines (ModC: the whole module)
   Gen0/Call.lean        call_refines: the dispatcher (sx_ret_call, Host.mono)
   Gen0/Carry.lean       call_keeps, call_conserves: the spec's invariants in gen0's code
+  Gen0/T20N/            the same for gen0's tip20_node module (below)
 ```
 
 `lake build Gen0` checks them, and that every function and constant of
 examples/gen0_tip20_core.tl is still in gen0's output verbatim
 (Gen0/Src.lean); Invariants imports Gen0, so scripts/ledger-axioms.sh builds
 them and checks their axioms (LedgerAxioms.lean) with the invariants'.
+
+### tip20_node (lean/Gen0/T20N/)
+
+gen0's module of examples/precompiles/tip20_node.tl
+(src-tl/node/pc_lg_tip20_node.tl), extracted by Gen0/extract.sh tip20_node
+into examples/gen0_tip20_node.tl, read into Gen0/T20N/Ast.lean (Gen0/ast.py
+tip20_node) and checked against the sources by Gen0/T20N/Src.lean; the
+spec's ops are Gen0/T20N/SpecOps.lean (Gen0/opsast.py, each the spec's op at
+gen0's number by rfl). Each op's function refines its ledger op as for
+tip20_core (OpPost, Matches, with gen0's tip20_node error numbers:
+UnderOverflow 1, Paused 2, Unauthorized 3, InvalidSupplyCap 4,
+SupplyCapExceeded 5, InvalidPolicy 6, InvalidQuote 7), with these
+differences:
+
+- The workspace is 1312 bytes, filled once: ws() sets the spec's twelve
+  constants at wb + 544 + 32 c on its first call and its @once flag
+  (tlg_tip20_node_w). The op theorems assume Init (once the flag is set the
+  constants are there; true of the zero state); ws_spec proves both paths.
+- gen0's let-locals live in the workspace (wb + 32 .. wb + 544) beside the
+  scratch words (wb + 1056 .. wb + 1312); the frame Ag keeps every other
+  owned byte: the zero word, the constants, the flag and the 256 bytes of
+  arguments (Args: in the data segment, apart from the workspace and flag).
+- Host has, beside get and put, contracts for node/pc_lg.tl's lr_mul,
+  lr_div and lr_divc, which call exec/word.tl's w_mulp_s and w_div outside
+  the extract: they are assumptions, what the word library computes (the
+  product when it fits, else 1; floor division by a nonzero divisor).
+  lr_copy and lr_iszero are proved from their sources (lr_iszero's viszero
+  through W_eq_zero).
+
+```
+  Gen0/T20N/Host.lean    Mod, Own, Scr, Consts, Init, Args, Host; lr_iszero_spec, lr_copy_spec
+  Gen0/T20N/Base.lean    sx_gassign, ws_spec, Fns, Ag, errCode, Matches, OpPost, n0_* tactics
+  Gen0/T20N/Views.lean   balance_of
+  Gen0/T20N/Views2.lean  the other plain views, the role constants, transfer and mint (16 ops)
+  Gen0/T20N/Flags.lean   is_paused, has_role, user_reward_info, approve, burn, burn_from
+  Gen0/T20N/Admin.lean   set_role, renounce_role, set_role_admin, pause, unpause,
+                         set_supply_cap, set_next_quote
+```
 
 Lake does not track the files include_str reads, so a warm build passes
 Gen0/Src.lean's and Gen0/Ast.lean's guards after a change to the node's

@@ -6,8 +6,9 @@
   (Ledger.Semantics) and tl0's wp semantics (Tl0.WP), for every storage host
   that meets the get / put contracts (Gen0/Host.lean). Every invariant the
   spec's ops keep carries over to the dispatcher (Gen0/Carry.lean), supply
-  conservation included. lean/README.md has the statement and its
-  assumptions.
+  conservation included. Gen0/T20N/ does the same for gen0's tip20_node
+  module (src-tl/node/pc_lg_tip20_node.tl). lean/README.md has the
+  statements and their assumptions.
 -/
 import Gen0.Src
 import Gen0.Ast
@@ -23,3 +24,8 @@ import Gen0.TransferFrom
 import Gen0.Approve
 import Gen0.Call
 import Gen0.Carry
+import Gen0.T20N.Src
+import Gen0.T20N.Views
+import Gen0.T20N.Views2
+import Gen0.T20N.Flags
+import Gen0.T20N.Admin

@@ -5,7 +5,8 @@
 
   pe evaluates an expression without calls or short-circuits (numbers,
   locals, operators, intrinsics, addresses) to its value and state, or none;
-  pe_ev says the evaluator agrees, so such an expression's wp is its
+  pe_ev says the evaluator agrees (a name that is no local reads a global
+  u64 scalar), so such an expression's wp is its
   postcondition at that value. The sx_* rules each consume the first
   statement of a list: pure parts run through pe, a call leaves a wp of the
   call whose postcondition is the rest of the list, which a callee's
@@ -26,7 +27,13 @@ def pe (E : Env) : Expr → State → Option (Word × State)
   | .var x, s =>
     match lookupLocal s.locals x with
     | some v => some (v, s)
-    | none => none
+    | none =>
+      match E.glob? x with
+      | some gi =>
+        match gi.ty with
+        | .scalar .u64 => some (s.mem.read64 gi.addr, s)
+        | _ => none
+      | none => none
   | .bin op a b, s =>
     if op = .land ∨ op = .lor then none
     else
@@ -78,7 +85,19 @@ theorem pe_ev (E : Env) : ∀ (e : Expr) (s : State) (v : Word) (s' : State),
     · rename_i w hw
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h; exact EvE.var hw
-    · cases h
+    · rename_i hl
+      split at h
+      · rename_i gi hg
+        split at h
+        · rename_i hty
+          simp only [Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          obtain ⟨ga, gt⟩ := gi
+          simp only at hty
+          subst hty
+          exact ⟨1, by rw [evalExpr]; simp only [hl, hg]⟩
+        · cases h
+      · cases h
   | .bin op a b, s, v, s', h => by
     simp only [pe] at h
     split at h
