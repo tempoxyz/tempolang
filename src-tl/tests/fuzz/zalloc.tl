@@ -49,7 +49,7 @@ var za_m_site: [u8; 16] = " site ";
 var za_m_size: [u8; 16] = " size ";
 var za_hexb: [u8; 24];
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn za_init() -> u64 {
+fn za_init() -> u64 {
     if za_init_done {
         return 0;
     }
@@ -59,7 +59,7 @@ var za_hexb: [u8; 24];
     return 0;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn za_hex(v: u64) -> u64 {
+fn za_hex(v: u64) -> u64 {
     let i = 0;
     while i < 16 fuel 16 {
         let d = (v >> (60 - 4 * i)) & 15;
@@ -74,7 +74,7 @@ var za_hexb: [u8; 24];
     return 0;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn za_abort() -> ! {
+fn za_abort() -> ! {
     za_hexb[0] = 10;
     write(2, za_hexb, 0, 1);
     let pid = syscall6(39, 0, 0, 0, 0, 0, 0);
@@ -85,7 +85,8 @@ var za_hexb: [u8; 24];
 
 // Set the shadow of the granules of [p, p + n) to v (p 8-aligned for a
 // whole-granule poison; the tail granule gets n & 7 when v is 0).
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn za_shadow(p: u64, n: u64, v: u64) -> u64 {
+@trusted("writes TL_ASAN's shadow bytes for [p, p + n): the shadow is the fixed TS_SHADOW mapping _start makes under TL_ASAN (za_sh says it exists), no tl region, so no span can name it; ASan's own poisoning call")
+fn za_shadow(p: u64, n: u64, v: u64) -> u64 {
     za_init();
     if za_sh == 0 || n == 0 {
         return 0;
@@ -106,15 +107,15 @@ var za_hexb: [u8; 24];
     return 0;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn za_poison(p: u64, n: u64) -> u64 {
+fn za_poison(p: u64, n: u64) -> u64 {
     return za_shadow(p, n, ZA_POISON);
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn za_unpoison(p: u64, n: u64) -> u64 {
+fn za_unpoison(p: u64, n: u64) -> u64 {
     return za_shadow(p, n, 0);
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn za_slot(p: u64) -> u64 {
+fn za_slot(p: u64) -> u64 {
     let h = wmul(p >> 3, 11400714819323198485) >> 47;
     let i = 0;
     while i < ZA_CAP fuel 131072 {
@@ -130,9 +131,10 @@ var za_hexb: [u8; 24];
 }
 
 // n bytes (filled with 0xaa), tagged with the caller's site number.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn za_alloc(n: u64, site: u64) -> u64 {
+@span(return, n) @pre(n <= 1073741824) fn za_alloc(n: u64, site: u64) -> u64 {
     za_init();
-    if za_used >= ZA_CAP - ZA_CAP / 4 {
+    let u = za_used;
+    if u >= ZA_CAP - ZA_CAP / 4 {
         write(2, za_m_full, 0, 22);
         za_abort();
     }
@@ -147,14 +149,16 @@ var za_hexb: [u8; 24];
     za_len[k] = n;
     za_site[k] = site;
     za_st[k] = 1;
-    za_used = za_used + 1;
-    za_live = za_live + 1;
-    za_bytes = za_bytes + n;
+    za_used = u + 1;
+    za_live = wadd(za_live, 1);
+    za_bytes = wadd(za_bytes, n);
     return p;
 }
 
-// Free p, which za_alloc gave with exactly n bytes.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn za_free(p: u64, n: u64) -> u64 {
+// Free p, which za_alloc gave with exactly n bytes (n bytes the caller
+// holds at p: a pointer za_alloc never gave, or a wrong n, is reported
+// before any byte is written).
+@span(p, n) @pre(n <= 1073741824) fn za_free(p: u64, n: u64) -> u64 {
     za_init();
     let k = za_slot(p);
     if za_st[k] == 0 {
@@ -183,13 +187,13 @@ var za_hexb: [u8; 24];
     }
     za_shadow(p, n, ZA_FREED);
     za_st[k] = 2;
-    za_live = za_live - 1;
-    za_bytes = za_bytes - n;
+    za_live = wsub(za_live, 1);
+    za_bytes = wsub(za_bytes, n);
     return 0;
 }
 
 // Report every live allocation; the count.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn za_leaks() -> u64 {
+fn za_leaks() -> u64 {
     let k = 0;
     let c = 0;
     while k < ZA_CAP fuel 131072 {
@@ -213,7 +217,7 @@ var za_hexb: [u8; 24];
 
 // Forget every allocation (between test cases in persistent mode); freed
 // memory stays poisoned.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn za_reset() -> u64 {
+fn za_reset() -> u64 {
     let k = 0;
     while k < ZA_CAP fuel 131072 {
         za_st[k] = 0;

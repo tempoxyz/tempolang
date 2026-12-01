@@ -13,9 +13,10 @@
 // instructions
 //     add byte [map + id], 1 ; adc byte [map + id], 0
 // (8-bit hit counts that never wrap back to 0, AFL++'s NeverZero), 16
-// bytes, no register: map is TS_MAP_ADDR, which _start maps and the fuzzing
-// runtime (src-tl/tests/fuzz/fz_rt.tl) replaces with the fuzzer's shared memory
-// (shmat SHM_REMAP), so the counters write straight into the fuzzer's map. The counters clobber only the flags, and
+// bytes, no register: map is TS_MAP_ADDR, which _start maps and, under a
+// fuzzer (__AFL_SHM_ID), replaces with the fuzzer's shared memory (shmat
+// SHM_REMAP, ts_start_attach), so the counters write straight into the
+// fuzzer's map. The counters clobber only the flags, and
 // sit only at statement starts and right after a branch, where the code
 // generator keeps no flags live. ct_ functions (constant time, checked by
 // crypto/ctx86.tl) get none.
@@ -40,8 +41,8 @@
 // for code that frees.
 
 const TS_MAP = 262144;
-// the coverage map: _start maps it (TL_COV); src-tl/tests/fuzz/fz_rt.tl's
-// FZ_MAP_ADDR, where the fuzzing runtime attaches the fuzzer's map over it
+// the coverage map: _start maps it (TL_COV) and attaches the fuzzer's map
+// over it (ts_start_attach)
 const TS_MAP_ADDR = 251658240;
 const TS_SHADOW = 17592186044416;
 const TS_SHADOW_LEN = 17592186044416;
@@ -294,6 +295,79 @@ var ts_ns_s: [u8; 16] = "kj_find_naf";
     return 0;
 }
 
+// _start's part under TL_COV, right after the map's mmap (rsp is still the
+// kernel's initial stack: argc, argv, NULL, envp, NULL): when the
+// environment holds __AFL_SHM_ID=<decimal> (a fuzzer's SysV coverage
+// segment, AFL++'s name), attach that segment over the map,
+// shmat(id, TS_MAP_ADDR, SHM_REMAP), so the counters write straight into the
+// fuzzer's map; a failed attach traps. Run without a fuzzer it does nothing
+// (the anonymous map stays). The instrumentation's own memory is set up
+// here, where it is mapped, so the fuzzing runtime (src-tl/tests/fuzz/fz_rt.tl)
+// makes no raw syscall on it.
+//     mov rax, [rsp]; lea rsi, [rsp + rax*8 + 16]
+// e:  mov rdi, [rsi]; test rdi, rdi; jz done; add rsi, 8
+//     movabs rax, "__AFL_SH"; cmp [rdi], rax; jne e
+//     cmp dword [rdi + 8], "M_ID"; jne e; cmp byte [rdi + 12], '='; jne e
+//     add rdi, 13; xor eax, eax
+// d:  movzx ecx, byte [rdi]; sub ecx, '0'; cmp ecx, 9; ja p
+//     imul rax, rax, 10; add rax, rcx; inc rdi; jmp d
+// p:  mov rdi, rax; mov esi, TS_MAP_ADDR; mov edx, SHM_REMAP; mov eax, 30
+//     syscall; cmp rax, TS_MAP_ADDR; jne trap
+// done:
+@total fn ts_start_attach() -> u64 {
+    let e = asm_label();
+    let d = asm_label();
+    let p = asm_label();
+    let done = asm_label();
+    asm_b2(0x48, 0x8b);
+    asm_b2(0x04, 0x24);
+    asm_b3(0x48, 0x8d, 0x74);
+    asm_b2(0xc4, 0x10);
+    asm_bind(e);
+    asm_b3(0x48, 0x8b, 0x3e);
+    asm_b3(0x48, 0x85, 0xff);
+    asm_jcc(CC_E, done);
+    asm_b2(0x48, 0x83);
+    asm_b2(0xc6, 0x08);
+    asm_b2(0x48, 0xb8);
+    asm_u64(0x48535f4c46415f5f);
+    asm_b3(0x48, 0x39, 0x07);
+    asm_jcc(CC_NE, e);
+    asm_b3(0x81, 0x7f, 0x08);
+    asm_u32(0x44495f4d);
+    asm_jcc(CC_NE, e);
+    asm_b2(0x80, 0x7f);
+    asm_b2(0x0c, 0x3d);
+    asm_jcc(CC_NE, e);
+    asm_b2(0x48, 0x83);
+    asm_b2(0xc7, 0x0d);
+    asm_b2(0x31, 0xc0);
+    asm_bind(d);
+    asm_b3(0x0f, 0xb6, 0x0f);
+    asm_b3(0x83, 0xe9, 0x30);
+    asm_b3(0x83, 0xf9, 0x09);
+    asm_jcc(7, p);
+    asm_b2(0x48, 0x6b);
+    asm_b2(0xc0, 0x0a);
+    asm_b3(0x48, 0x01, 0xc8);
+    asm_b3(0x48, 0xff, 0xc7);
+    asm_jmp(d);
+    asm_bind(p);
+    asm_b3(0x48, 0x89, 0xc7);
+    asm_byte(0xbe);
+    asm_u32(TS_MAP_ADDR);
+    asm_byte(0xba);
+    asm_u32(16384);
+    asm_byte(0xb8);
+    asm_u32(30);
+    asm_syscall();
+    asm_mov_imm(RCX, TS_MAP_ADDR);
+    asm_cmp_rax_rcx();
+    asm_jcc(CC_NE, t0_g_trap);
+    asm_bind(done);
+    return 0;
+}
+
 // _start's part (before main): map the coverage map (TL_COV); reserve the
 // shadow and poison the globals' redzones (TL_ASAN).
 @total fn ts_start() -> u64 {
@@ -317,6 +391,7 @@ var ts_ns_s: [u8; 16] = "kj_find_naf";
         asm_mov_imm(RCX, TS_MAP_ADDR);
         asm_cmp_rax_rcx();
         asm_jcc(CC_NE, t0_g_trap);
+        ts_start_attach();
     }
     if t0_asan == 0 {
         return 0;

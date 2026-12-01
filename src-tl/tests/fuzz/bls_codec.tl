@@ -51,37 +51,45 @@
 @slots(fe, 6) const BCZ_J3 = 12868;
 
 var bcz_ready: u64;
-var bcz_in: u64;     // 128 bytes: the mode's data, zero-padded
-var bcz_b: u64;      // 128 bytes: scratch encodings
-var bcz_c: u64;      // 128 bytes
+var bcz_in: [u8; 128];   // the mode's data, zero-padded
+var bcz_b: [u8; 128];    // scratch encodings
+var bcz_c: [u8; 128];
 var bcz_pb: [u8; 48];
 var bcz_phex: [u8; 100] = "1a0111ea397fe69a4b1ba7b6434bacd764774b84f38512bf6730d2a0f6b0f6241eabfffeb153ffffb9feffffffffaaab";
 var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3a3f171bac586c55e83ff97a1aeffb3af00adb22c6bb";
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn bcz_hx(c: u64) -> u64 {
-    if c >= 97 {
+// The value of lower-case hex digit c; 16 for anything else.
+fn bcz_hx(c: u64) -> u64 {
+    if c >= 97 && c <= 102 {
         return c - 87;
     }
-    return c - 48;
+    if c >= 48 && c <= 57 {
+        return c - 48;
+    }
+    return 16;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn bcz_init() -> u64 {
+fn bcz_init() -> u64 {
     if bcz_ready != 0 {
         return 0;
     }
     bls_init();
     curve_init();
     pairing_init();
-    bcz_in = arena_alloc(128);
-    bcz_b = arena_alloc(128);
-    bcz_c = arena_alloc(128);
     let i = 0;
     while i < 48 fuel 48 {
-        bcz_pb[i] = bcz_hx(bcz_phex[2 * i]) * 16 + bcz_hx(bcz_phex[2 * i + 1]);
-        store8(bcz_b + i, bcz_hx(bcz_ghex[2 * i]) * 16 + bcz_hx(bcz_ghex[2 * i + 1]));
+        let ph = bcz_hx(bcz_phex[2 * i]);
+        let pl = bcz_hx(bcz_phex[2 * i + 1]);
+        let gh = bcz_hx(bcz_ghex[2 * i]);
+        let gl = bcz_hx(bcz_ghex[2 * i + 1]);
+        if ph > 15 || pl > 15 || gh > 15 || gl > 15 {
+            exit(3);                    // the constants are hex
+        }
+        bcz_pb[i] = ph * 16 + pl;
+        bcz_b[i] = gh * 16 + gl;
         i = i + 1;
     }
-    fp_raw_from_bytes(BCZ_RAW, bcz_b, 48);
+    fp_raw_from_bytes(BCZ_RAW, bufaddr(bcz_b), 48);
     if g1_decompress(BCZ_G1, BCZ_RAW) != 1 {
         exit(3);                        // the generator must decode
     }
@@ -90,7 +98,8 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
 }
 
 // 1 when the 48 big-endian bytes at a, top three bits cleared, are >= p.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn bcz_ge_p(a: u64) -> u64 {
+@span(a, 48)
+fn bcz_ge_p(a: u64) -> u64 {
     let i = 0;
     while i < 48 fuel 48 {
         let x = load8(a + i);
@@ -108,18 +117,22 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
     return 1;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn bcz_cp(d: u64, s: u64, n: u64) -> u64 {
+// bcz_c[0..n] = the n bytes at s.
+@span(s, n)
+@pre(n <= 128)
+fn bcz_cp(s: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 128 {
-        store8(d + i, load8(s + i));
+        bcz_c[i] = load8(s + i);
         i = i + 1;
     }
     return 0;
 }
 
 // 1 when the n bytes at a are c0 00 .. 00
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn bcz_is_inf_enc(a: u64, n: u64) -> u64 {
-    if load8(a) != 192 {
+@span(a, n)
+fn bcz_is_inf_enc(a: u64, n: u64) -> u64 {
+    if n == 0 || load8(a) != 192 {
         return 0;
     }
     let i = 1;
@@ -133,9 +146,10 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
 }
 
 // 1 when raw slot s is the 48 big-endian bytes at a
+@span(a, 48)
 @slots(fe, s)
 @pre(s < NSLOT)
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn bcz_raw_is(s: u64, a: u64) -> u64 {
+fn bcz_raw_is(s: u64, a: u64) -> u64 {
     let i = 0;
     while i < 48 fuel 48 {
         if fp_raw_byte(s, 47 - i) != load8(a + i) {
@@ -146,12 +160,19 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
     return 1;
 }
 
+// The 48 big-endian bytes of raw slot s into bcz_b or bcz_c (which 0 or 1)
+// at offset off.
 @slots(fe, s)
-@pre(s < NSLOT)
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn bcz_raw_out(a: u64, s: u64) -> u64 {
+@pre(s < NSLOT && off <= 80)
+fn bcz_raw_out(which: u64, off: u64, s: u64) -> u64 {
     let i = 0;
     while i < 48 fuel 48 {
-        store8(a + i, fp_raw_byte(s, 47 - i));
+        let v = fp_raw_byte(s, 47 - i);
+        if which == 0 {
+            bcz_b[off + i] = v;
+        } else {
+            bcz_c[off + i] = v;
+        }
         i = i + 1;
     }
     return 0;
@@ -161,7 +182,7 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
 // both pow implementations must agree.
 @slots(fe, a)
 @pre(a < NSLOT)
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn bcz_is_sq(a: u64) -> u64 {
+fn bcz_is_sq(a: u64) -> u64 {
     if ct_fp_is_zero(a) == 1 {
         return 1;
     }
@@ -175,7 +196,8 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
 
 // The decode checks for the 48 bytes at a; returns decompress's result
 // (the point at BCZ_A).
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn bcz_g1(a: u64) -> u64 {
+@span(a, 48)
+fn bcz_g1(a: u64) -> u64 {
     fp_raw_from_bytes(BCZ_RAW, a, 48);
     let r = g1_decompress(BCZ_A, BCZ_RAW);
     let b0 = load8(a);
@@ -200,9 +222,9 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
         if (b0 & 192) != 128 {
             fz_fail(205);
         }
-        bcz_cp(bcz_c, a, 48);
-        store8(bcz_c, b0 ^ 32);
-        fp_raw_from_bytes(BCZ_RAW2, bcz_c, 48);
+        bcz_cp(a, 48);
+        bcz_c[0] = b0 ^ 32;
+        fp_raw_from_bytes(BCZ_RAW2, bufaddr(bcz_c), 48);
         if g1_decompress(BCZ_A2, BCZ_RAW2) != 1 {
             fz_fail(206);
         }
@@ -228,14 +250,14 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
     if bcz_ge_p(a) == 1 {
         return 0;
     }
-    bcz_cp(bcz_c, a, 48);
-    store8(bcz_c, b0 ^ 32);
-    fp_raw_from_bytes(BCZ_RAW2, bcz_c, 48);
+    bcz_cp(a, 48);
+    bcz_c[0] = b0 ^ 32;
+    fp_raw_from_bytes(BCZ_RAW2, bufaddr(bcz_c), 48);
     if g1_decompress(BCZ_A2, BCZ_RAW2) != 0 {
         fz_fail(209);
     }
-    store8(bcz_c, b0 & 31);
-    fp_raw_from_bytes(BCZ_X, bcz_c, 48);
+    bcz_c[0] = b0 & 31;
+    fp_raw_from_bytes(BCZ_X, bufaddr(bcz_c), 48);
     ct_fp_to_mont(BCZ_T, BCZ_X);
     ct_fp_sqr(BCZ_T + 1, BCZ_T);
     ct_fp_mul(BCZ_T + 1, BCZ_T + 1, BCZ_T);
@@ -247,15 +269,17 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
 }
 
 // G2: c1 (with the flags) in the first 48 bytes, c0 in the next 48.
+@span(a, 96)
 @slots(fe, s)
 @pre(s < BFP_NS2)
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn bcz_g2_load(s: u64, a: u64) -> u64 {
+fn bcz_g2_load(s: u64, a: u64) -> u64 {
     fp_raw_from_bytes(s, a, 48);
     fp_raw_from_bytes(s + 1, a + 48, 48);
     return 0;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn bcz_g2(a: u64) -> u64 {
+@span(a, 96)
+fn bcz_g2(a: u64) -> u64 {
     bcz_g2_load(BCZ_RAW, a);
     let r = g2_decompress(BCZ_A, BCZ_RAW);
     let b0 = load8(a);
@@ -280,9 +304,9 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
         if (b0 & 192) != 128 {
             fz_fail(215);
         }
-        bcz_cp(bcz_c, a, 96);
-        store8(bcz_c, b0 ^ 32);
-        bcz_g2_load(BCZ_RAW2, bcz_c);
+        bcz_cp(a, 96);
+        bcz_c[0] = b0 ^ 32;
+        bcz_g2_load(BCZ_RAW2, bufaddr(bcz_c));
         if g2_decompress(BCZ_A2, BCZ_RAW2) != 1 {
             fz_fail(216);
         }
@@ -311,15 +335,15 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
     if (load8(a + 48) & 224) != 0 || bcz_ge_p(a + 48) == 1 {
         return 0;
     }
-    bcz_cp(bcz_c, a, 96);
-    store8(bcz_c, b0 ^ 32);
-    bcz_g2_load(BCZ_RAW2, bcz_c);
+    bcz_cp(a, 96);
+    bcz_c[0] = b0 ^ 32;
+    bcz_g2_load(BCZ_RAW2, bufaddr(bcz_c));
     if g2_decompress(BCZ_A2, BCZ_RAW2) != 0 {
         fz_fail(219);
     }
     // x = c0 + c1 u (Montgomery at BCZ_T, BCZ_T + 1); rhs = x^3 + 4(1 + u)
-    store8(bcz_c, b0 & 31);
-    bcz_g2_load(BCZ_X, bcz_c);
+    bcz_c[0] = b0 & 31;
+    bcz_g2_load(BCZ_X, bufaddr(bcz_c));
     ct_fp_to_mont(BCZ_T, BCZ_X + 1);
     ct_fp_to_mont(BCZ_T + 1, BCZ_X);
     ct_fp2_sqr(BCZ_T + 2, BCZ_T);
@@ -336,14 +360,16 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
 }
 
 // Raw scalar slot BCZ_K from the 32 bytes at a, below 2^254 (< r).
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn bcz_scalar(a: u64) -> u64 {
-    bcz_cp(bcz_c, a, 32);
-    store8(bcz_c, load8(a) & 63);
-    fp_raw_from_bytes(BCZ_K, bcz_c, 32);
+@span(a, 32)
+fn bcz_scalar(a: u64) -> u64 {
+    bcz_cp(a, 32);
+    bcz_c[0] = load8(a) & 63;
+    fp_raw_from_bytes(BCZ_K, bufaddr(bcz_c), 32);
     return 0;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn bcz_g1_mul(a: u64) -> u64 {
+@span(a, 32)
+fn bcz_g1_mul(a: u64) -> u64 {
     bcz_scalar(a);
     ct_g1_from_affine(BCZ_J, BCZ_G1);
     ct_g1_mul(BCZ_J2, BCZ_J, BCZ_K);
@@ -351,8 +377,8 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
     ct_fp_copy(BCZ_X, BCZ_A2);
     ct_fp_copy(BCZ_X + 1, BCZ_A2 + 1);
     g1_compress(BCZ_RAW2, BCZ_A2, inf);
-    bcz_raw_out(bcz_b, BCZ_RAW2);
-    let r = bcz_g1(bcz_b);
+    bcz_raw_out(0, 0, BCZ_RAW2);
+    let r = bcz_g1(bufaddr(bcz_b));
     if (inf == 1 && r != 2) || (inf == 0 && r != 1) {
         fz_fail(221);
     }
@@ -369,10 +395,10 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
     ct_fp_neg(BCZ_A2 + 1, BCZ_X + 1);
     ct_fp_copy(BCZ_A2, BCZ_X);
     g1_compress(BCZ_RAW2, BCZ_A2, 0);
-    bcz_raw_out(bcz_c, BCZ_RAW2);
+    bcz_raw_out(1, 0, BCZ_RAW2);
     let i = 0;
     while i < 48 fuel 48 {
-        let d = load8(bcz_b + i) ^ load8(bcz_c + i);
+        let d = bcz_b[i] ^ bcz_c[i];
         if (i == 0 && d != 32) || (i > 0 && d != 0) {
             fz_fail(224);
         }
@@ -381,7 +407,8 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
     return 0;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn bcz_g2_mul(a: u64) -> u64 {
+@span(a, 32)
+fn bcz_g2_mul(a: u64) -> u64 {
     bcz_scalar(a);
     ct_g2_from_affine(BCZ_J, S_G2GEN);
     ct_g2_mul(BCZ_J2, BCZ_J, BCZ_K);
@@ -389,9 +416,9 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
     ct_fp2_copy(BCZ_T + 4, BCZ_A2);
     ct_fp2_copy(BCZ_T + 6, BCZ_A2 + 2);
     g2_compress(BCZ_RAW2, BCZ_A2, inf);
-    bcz_raw_out(bcz_b, BCZ_RAW2);
-    bcz_raw_out(bcz_b + 48, BCZ_RAW2 + 1);
-    let r = bcz_g2(bcz_b);
+    bcz_raw_out(0, 0, BCZ_RAW2);
+    bcz_raw_out(0, 48, BCZ_RAW2 + 1);
+    let r = bcz_g2(bufaddr(bcz_b));
     if (inf == 1 && r != 2) || (inf == 0 && r != 1) {
         fz_fail(226);
     }
@@ -408,11 +435,11 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
     ct_fp2_copy(BCZ_A2, BCZ_T + 4);
     ct_fp2_neg(BCZ_A2 + 2, BCZ_T + 6);
     g2_compress(BCZ_RAW2, BCZ_A2, 0);
-    bcz_raw_out(bcz_c, BCZ_RAW2);
-    bcz_raw_out(bcz_c + 48, BCZ_RAW2 + 1);
+    bcz_raw_out(1, 0, BCZ_RAW2);
+    bcz_raw_out(1, 48, BCZ_RAW2 + 1);
     let i = 0;
     while i < 96 fuel 96 {
-        let d = load8(bcz_b + i) ^ load8(bcz_c + i);
+        let d = bcz_b[i] ^ bcz_c[i];
         if (i == 0 && d != 32) || (i > 0 && d != 0) {
             fz_fail(229);
         }
@@ -423,13 +450,15 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
 
 // Flags compressed and finite (the sign bit kept), x's top byte below p's
 // (0x1a) so x < p.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn bcz_force(a: u64) -> u64 {
-    let b = load8(a);
-    store8(a, 128 | (b & 32) | ((b & 31) % 26));
+fn bcz_force() -> u64 {
+    let b = bcz_in[0];
+    bcz_in[0] = 128 | (b & 32) | ((b & 31) % 26);
     return 0;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fz_one(p: u64, n: u64) -> u64 {
+@span(p, n)
+@pre(n <= 1048576)
+fn fz_one(p: u64, n: u64) -> u64 {
     bcz_init();
     if n == 0 {
         return 0;
@@ -441,25 +470,26 @@ var bcz_ghex: [u8; 100] = "97f1d3a73197d7942695638c4fa9ac0fc3688c4f9774b905a14e3
         if i + 1 < n {
             x = load8(p + 1 + i);
         }
-        store8(bcz_in + i, x);
+        bcz_in[i] = x;
         i = i + 1;
     }
+    let a = bufaddr(bcz_in);
     if mode == 0 {
-        bcz_g1(bcz_in);
+        bcz_g1(a);
     } else if mode == 1 {
-        bcz_g2(bcz_in);
+        bcz_g2(a);
     } else if mode == 2 {
-        bcz_g1_mul(bcz_in);
+        bcz_g1_mul(a);
     } else if mode == 3 {
-        bcz_g2_mul(bcz_in);
+        bcz_g2_mul(a);
     } else if mode == 4 {
-        bcz_force(bcz_in);
-        bcz_g1(bcz_in);
+        bcz_force();
+        bcz_g1(a);
     } else {
-        bcz_force(bcz_in);
-        let t = load8(bcz_in + 48);
-        store8(bcz_in + 48, (t & 31) % 26);
-        bcz_g2(bcz_in);
+        bcz_force();
+        let t = bcz_in[48];
+        bcz_in[48] = (t & 31) % 26;
+        bcz_g2(a);
     }
     return 0;
 }

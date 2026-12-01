@@ -3,8 +3,10 @@
 A LibAFL 0.16.1 coverage-guided fuzzer for tl0 fuzz harnesses: static ELFs
 built with `TL_COV=1` from `src-tl/tests/fuzz/fz_rt.tl` + a harness that defines
 `fz_one(p, n)`. It talks fz_rt's AFL++ forkserver protocol (version 1), hands
-test cases over SysV shared memory, and maps the 262144-byte coverage map
-(8-bit hit counters) from SysV shm. Its own Cargo workspace; not part of any
+test cases over the input file on the target's stdin (fz_rt offers no
+shared-memory test cases; a target that does, such as tests/fs_target.c,
+gets them over SysV shared memory), and maps the 262144-byte coverage map
+(8-bit hit counters) from SysV shm, which the target's `_start` attaches. Its own Cargo workspace; not part of any
 other.
 
 ## Build

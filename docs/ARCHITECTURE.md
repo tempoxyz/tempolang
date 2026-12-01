@@ -2088,6 +2088,22 @@ checked file calling a `@legacy` one), `reject_trusted_noreason.tl` and
 `reject_legacy_item.tl` (60), and `ok_default_index.tl`, `ok_trusted.tl`,
 `ok_module_trusted.tl` pin the rest.
 
+Test code under src-tl/tests is checked the same way: the meter skips the
+directory (scripts/meter.sh), but every build of a test list runs the
+checker, so a test function passes it or says @trusted("reason"). The fuzz
+harnesses (src-tl/tests/fuzz, fuzz/README.md) pass it: their input is a span
+(@span(p, n) @pre(n <= 1048576) fn fz_one), their buffers global arrays
+or spans, their syscalls the typed ones and their loops bounded; the AFL
+coverage segment is attached by the TL_COV _start (tl0c/san.tl
+ts_start_attach, nothing without TL_COV), so the runtime makes no raw
+syscall, and test cases come on stdin. Four harness functions keep
+@trusted: the ASan self-test's deliberate out-of-bounds accesses
+(asan_selftest.tl as_bad), zalloc.tl's writes to TL_ASAN's fixed shadow
+(za_shadow), and json.tl's two calls whose contracts live in node files
+(jz_hexb: lib/json.tl's j_hex_bytes returns no @span; jz_rq_get:
+node/rpc_json.tl's rq_get takes a @cstr key, proven only for constant
+strings).
+
 Inference (`src-tl/tl0c/infer.tl`) supplies facts nobody wrote. tl0 has
 no function values, so every caller of a function is known: before the
 walks, a quiet prepass runs the interval prover over every function in

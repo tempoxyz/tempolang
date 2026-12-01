@@ -32,19 +32,33 @@ read across a global boundary on purpose (it finds a table through the
 ## Runtime and harnesses (`src-tl/tests/fuzz/`)
 
 - `fz_rt.tl`: `main`, the AFL++ forkserver protocol v1 over fds 198/199
-  (what LibAFL 0.16 and afl-fuzz 4.20+ speak), the coverage map attached
-  with `shmat(__AFL_SHM_ID, 0x0f000000, SHM_REMAP)` right over the counters'
-  addresses, shared-memory test cases (`__AFL_SHM_FUZZ_ID`), persistent mode
-  (`__AFL_PERSISTENT`, 1000 cases per child). Run by hand it reads a file
-  (`argv[1]`) or stdin. A harness defines `fz_one(p, n)` and calls
-  `fz_fail(code)` when a property fails (SIGABRT); a tl0 trap is SIGILL.
+  (what LibAFL 0.16 and afl-fuzz 4.20+ speak), test cases on stdin (the
+  fuzzer's input file, read from its start each case: fz_rt does not offer
+  shared-memory test cases, so the fuzzer writes each case to that file),
+  persistent mode (`__AFL_PERSISTENT`, 1000 cases per child). Run by hand it
+  reads a file (`argv[1]`, found in /proc/self/cmdline) or stdin. A harness
+  defines `@span(p, n) @pre(n <= 1048576) fn fz_one(p: u64, n: u64) -> u64`
+  and calls `fz_fail(code)` when a property fails (SIGABRT); a tl0 trap is
+  SIGILL. The coverage map is not fz_rt's: under `TL_COV` the compiler's
+  `_start` maps it and, when `__AFL_SHM_ID` is set, attaches the fuzzer's
+  segment over it (`shmat(id, 0x0f000000, SHM_REMAP)`, san.tl
+  ts_start_attach) before `main`.
 - `zalloc.tl`: a Zig-DebugAllocator-style allocator for code that frees:
   double free, invalid free, wrong-size free, use after free (freed memory
   poisoned under `TL_ASAN`, never reused, filled with `0xaa`), new memory
   filled with `0xaa` (Zig's undefined), leak report (`za_leaks`), and
   ASan's manual poisoning (`za_poison` / `za_unpoison`) for pools with their
   own free lists.
-- Harnesses are test code: each function is `@trusted("fuzz harness ...")` (the code under test keeps its own proofs), and the meter skips src-tl/tests. Harnesses (`NAME.tl` + `NAME.files`, seeds in `fuzz/corpus/NAME`,
+- Harnesses are checked test code: every function passes the checker as
+  other code under src-tl/tests does (spans on the input and buffers,
+  bounded loops, typed syscalls, guarded indices). Four functions stay
+  `@trusted`, each with its reason: asan_selftest.tl's `as_bad` (the
+  out-of-bounds accesses TL_ASAN must report, wrong on purpose), zalloc.tl's
+  `za_shadow` (writes TL_ASAN's shadow, a fixed mapping no span names) and
+  json.tl's `jz_hexb` and `jz_rq_get` (calls of lib/json.tl's j_hex_bytes,
+  whose return has no `@span`, and node/rpc_json.tl's rq_get, whose `@cstr`
+  key the checker proves only for constant strings).
+  Harnesses (`NAME.tl` + `NAME.files`, seeds in `fuzz/corpus/NAME`,
   dictionaries in `fuzz/dict/NAME.dict`), each checking round trips
   (decode → encode → decode, byte-exact for canonical codecs), the
   structure-aware direction (value → encode → decode) and differentials

@@ -1,14 +1,15 @@
 //! tl-fuzz: a LibAFL coverage-guided fuzzer for tempolang (tl0) fuzz harnesses.
 //!
 //! The targets are static tl0 ELFs linked with src-tl/tests/fuzz/fz_rt.tl. That
-//! runtime speaks the AFL++ forkserver protocol (version 1) on fds 198/199,
-//! attaches the coverage map (262144 8-bit NeverZero hit counters) from the
-//! SysV shm id in __AFL_SHM_ID, takes test cases from the SysV shm id in
-//! __AFL_SHM_FUZZ_ID (u32 length + bytes) and, with __AFL_PERSISTENT set,
-//! runs up to 1000 cases per child, SIGSTOPping itself between them.
-//! Property violations are SIGABRT, tl0 traps SIGILL.
+//! runtime speaks the AFL++ forkserver protocol (version 1) on fds 198/199;
+//! the target's _start (TL_COV) attaches the coverage map (262144 8-bit
+//! NeverZero hit counters) from the SysV shm id in __AFL_SHM_ID; fz_rt reads
+//! test cases from the input file on its stdin (it offers no shared-memory
+//! test cases, so the executor writes each case to that file) and, with
+//! __AFL_PERSISTENT set, runs up to 1000 cases per child, SIGSTOPping itself
+//! between them. Property violations are SIGABRT, tl0 traps SIGILL.
 //!
-//! Both shared maps must be SysV segments (fz_rt shmats a numeric id), so
+//! The coverage map must be a SysV segment (_start shmats a numeric id), so
 //! this driver uses libafl_bolts' UnixShMemProvider (shmget/shmat on Linux).
 
 use std::{

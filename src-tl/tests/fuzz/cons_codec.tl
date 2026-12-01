@@ -46,16 +46,17 @@ var ccz_rlen_msg: u64;
 var ccz_rlen_round: u64;
 
 // canonical LEB128 of at most bits bits at ccz_rp of the n bytes at b
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_leb(b: u64, n: u64, bits: u64) -> u64 {
+@span(b, n) @pre(bits <= 64) fn ccz_leb(b: u64, n: u64, bits: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < 11 fuel 11 {
-        if ccz_rp >= n {
+        let rp = ccz_rp;
+        if rp >= n {
             ccz_rbad = 1;
             return 0;
         }
-        let x = load8(b + ccz_rp);
-        ccz_rp = ccz_rp + 1;
+        let x = load8(b + rp);
+        ccz_rp = rp + 1;
         let sh = 7 * i;
         if sh >= bits {
             ccz_rbad = 1;
@@ -85,19 +86,29 @@ var ccz_rlen_round: u64;
     return 0;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_rtake(n: u64, k: u64) -> u64 {
-    if ccz_rp > n || n - ccz_rp < k {
+@pre(n <= 140737488355328 && k <= 48) fn ccz_rtake(n: u64, k: u64) -> u64 {
+    let o = ccz_rp;
+    if o > n || n - o < k {
         ccz_rbad = 1;
         ccz_rp = n;
         return 0;
     }
-    let o = ccz_rp;
-    ccz_rp = ccz_rp + k;
+    ccz_rp = o + k;
     return o;
 }
 
+// ccz_rp - 1 (ccz_rp >= 1 once the kind byte is read; 0 rejects otherwise)
+fn ccz_rpos1() -> u64 {
+    let rp = ccz_rp;
+    if rp == 0 {
+        ccz_rbad = 1;
+        return 0;
+    }
+    return rp - 1;
+}
+
 // 1 when the n bytes at b are a whole vote (cert = 0) or certificate.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_ref(b: u64, n: u64, cert: u64) -> u64 {
+@span(b, n) fn ccz_ref(b: u64, n: u64, cert: u64) -> u64 {
     ccz_rp = 0;
     ccz_rbad = 0;
     ccz_rpar = 0;
@@ -114,7 +125,8 @@ var ccz_rlen_round: u64;
     if ccz_rbad != 0 { return 0; }
     ccz_rv = ccz_leb(b, n, 64);
     if ccz_rbad != 0 { return 0; }
-    ccz_rlen_round = ccz_rp - 1;
+    ccz_rlen_round = ccz_rpos1();
+    if ccz_rbad != 0 { return 0; }
     ccz_roff_msg = 1;
     if ccz_rkind != 1 {
         ccz_rpar = ccz_leb(b, n, 64);
@@ -122,7 +134,8 @@ var ccz_rlen_round: u64;
         ccz_roff_pay = ccz_rtake(n, 32);
         if ccz_rbad != 0 { return 0; }
     }
-    ccz_rlen_msg = ccz_rp - 1;
+    ccz_rlen_msg = ccz_rpos1();
+    if ccz_rbad != 0 { return 0; }
     if cert == 0 {
         ccz_rsig = ccz_leb(b, n, 32);
         if ccz_rbad != 0 { return 0; }
@@ -140,12 +153,12 @@ var ccz_rlen_round: u64;
 // ---- helpers ----
 var ccz_kv: u64;
 // cw_kind as a plain number
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_kind() -> u64 {
+fn ccz_kind() -> u64 {
     ccz_kv = cw_kind;
     return ccz_kv;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_eq(a: u64, b: u64, n: u64) -> u64 {
+@span(a, n, b, n) @pre(n <= 4096) fn ccz_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 4096 {
         if load8(a + i) != load8(b + i) {
@@ -156,7 +169,7 @@ var ccz_kv: u64;
     return 1;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_iszero(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 64) fn ccz_iszero(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
         if load8(a + i) != 0 {
@@ -167,24 +180,22 @@ var ccz_kv: u64;
     return 1;
 }
 
-var ccz_enc: u64;    // 256 bytes: cw_encode_* output
-var ccz_enc2: u64;   // 256 bytes: the reference encoder's output
-var ccz_val: u64;    // 160 bytes: payload 32, vsig 48, ssig 48 of a built value
-var ccz_ready: u64;
+var ccz_encb: [u8; 256];    // cw_encode_* output
+var ccz_enc2b: [u8; 256];   // the reference encoder's output
+var ccz_valb: [u8; 160];    // payload 32, vsig 48, ssig 48 of a built value
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_init() -> u64 {
-    if ccz_ready == 0 {
-        ccz_enc = arena_alloc(256);
-        ccz_enc2 = arena_alloc(256);
-        ccz_val = arena_alloc(160);
-        ccz_ready = 1;
+// The k bytes at b + off of the n bytes at b; fz_fail(code) when they are
+// not all inside (a reference offset the decode just checked, so never).
+@span(b, n, return, k) fn ccz_win(b: u64, n: u64, off: u64, k: u64, code: u64) -> u64 {
+    if off > n || k > n - off {
+        fz_fail(code);
     }
-    return 0;
+    return mem_sl(b, n, off, k);
 }
 
 // cw's decode of the n bytes at b against the reference; returns accept.
 // cert: 0 vote, 1 certificate.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_check_dec(b: u64, n: u64, cert: u64) -> u64 {
+@span(b, n) fn ccz_check_dec(b: u64, n: u64, cert: u64) -> u64 {
     let want = ccz_ref(b, n, cert);
     let got = 0;
     if cert == 1 {
@@ -209,26 +220,27 @@ var ccz_ready: u64;
     }
     let pay = cw_payload_s();
     if ccz_rkind != 1 {
-        if pay != b + ccz_roff_pay {
+        if pay != ccz_win(b, n, ccz_roff_pay, 32, 104) {
             fz_fail(104);
         }
     } else if ccz_iszero(pay, 32) == 0 {
         fz_fail(104);
     }
-    if cw_vsig_s() != b + ccz_roff_vs || cw_ssig_s() != b + ccz_roff_ss {
+    if cw_vsig_s() != ccz_win(b, n, ccz_roff_vs, 48, 104) || cw_ssig_s() != ccz_win(b, n, ccz_roff_ss, 48, 104) {
         fz_fail(104);
     }
-    if cw_msglen != ccz_rlen_msg || cw_msg_of(ccz_rlen_msg) != b + ccz_roff_msg {
+    if cw_msglen != ccz_rlen_msg || cw_msg_of(ccz_rlen_msg) != ccz_win(b, n, ccz_roff_msg, ccz_rlen_msg, 105) {
         fz_fail(105);
     }
-    if cw_roundlen != ccz_rlen_round || cw_round_of(ccz_rlen_round) != b + 1 {
+    if cw_roundlen != ccz_rlen_round || cw_round_of(ccz_rlen_round) != ccz_win(b, n, 1, ccz_rlen_round, 106) {
         fz_fail(106);
     }
     return 1;
 }
 
 // Re-encode what cw last decoded into ccz_enc; its length.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_reenc(cert: u64) -> u64 {
+fn ccz_reenc(cert: u64) -> u64 {
+    let ccz_enc = bufaddr(ccz_encb);
     if cert == 1 {
         return cw_encode_cert(ccz_enc, cw_kind, cw_epoch, cw_view, cw_parent, cw_payload_s(), cw_vsig_s(), cw_ssig_s());
     }
@@ -236,7 +248,8 @@ var ccz_ready: u64;
 }
 
 // Modes 0 / 1: decode, then the canonical round trip.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_mode_dec(b: u64, n: u64, cert: u64) -> u64 {
+@span(b, n) fn ccz_mode_dec(b: u64, n: u64, cert: u64) -> u64 {
+    let ccz_enc = bufaddr(ccz_encb);
     if ccz_check_dec(b, n, cert) == 0 {
         return 0;
     }
@@ -246,7 +259,8 @@ var ccz_ready: u64;
     let par = cw_parent;
     let sg = cw_signer;
     let m = ccz_reenc(cert);
-    if m != n {
+    if m != n || m > 256 || n > 256 {
+        // (cw encodes at most CW_VMAX = 169 bytes, so m != n past 256 too)
         fz_fail(107);
     }
     if ccz_eq(ccz_enc, b, n) == 0 {
@@ -258,31 +272,35 @@ var ccz_ready: u64;
     if ccz_kind() != k || cw_epoch != e || cw_view != v || cw_parent != par || cw_signer != sg {
         fz_fail(110);
     }
-    if ccz_eq(cw_vsig_s(), b + ccz_roff_vs, 48) == 0 || ccz_eq(cw_ssig_s(), b + ccz_roff_ss, 48) == 0 {
+    if ccz_eq(cw_vsig_s(), ccz_win(b, n, ccz_roff_vs, 48, 110), 48) == 0 || ccz_eq(cw_ssig_s(), ccz_win(b, n, ccz_roff_ss, 48, 110), 48) == 0 {
         fz_fail(110);
     }
-    if k != 1 && ccz_eq(cw_payload_s(), b + ccz_roff_pay, 32) == 0 {
+    if k != 1 && ccz_eq(cw_payload_s(), ccz_win(b, n, ccz_roff_pay, 32, 110), 32) == 0 {
         fz_fail(110);
     }
     return 1;
 }
 
 // ---- structured values ----
-var ccz_dp: u64;     // the description: bytes left
+// The description: its first CCZ_DCAP bytes (more than a value ever reads:
+// 1 + 4 * 9 + 1 + 128 + 1) copied here, ccz_dn of them, ccz_dp read.
+const CCZ_DCAP = 256;
+var ccz_dp: u64;
 var ccz_dn: u64;
-var ccz_db: u64;
+var ccz_db: [u8; 256];
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_byte() -> u64 {
-    if ccz_dp >= ccz_dn {
-        ccz_dp = wadd(ccz_dp, 1);
+fn ccz_byte() -> u64 {
+    let dp = ccz_dp;
+    if dp >= ccz_dn || dp >= CCZ_DCAP {
+        ccz_dp = wadd(dp, 1);
         return wmul(ccz_dp, 37) & 255;
     }
-    let x = load8(ccz_db + ccz_dp);
-    ccz_dp = ccz_dp + 1;
+    let x = ccz_db[dp];
+    ccz_dp = dp + 1;
     return x;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_u64raw() -> u64 {
+fn ccz_u64raw() -> u64 {
     let v = 0;
     let i = 0;
     while i < 8 fuel 8 {
@@ -293,7 +311,7 @@ var ccz_db: u64;
 }
 
 // An integer at the LEB128 edges (2^(7j) and around), or raw.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_edge(bits: u64) -> u64 {
+fn ccz_edge(bits: u64) -> u64 {
     let s = ccz_byte();
     let sel = s & 15;
     if sel == 0 { return 0; }
@@ -321,58 +339,85 @@ var ccz_db: u64;
 }
 
 // LEB128 byte count of v
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_leblen(v: u64) -> u64 {
+fn ccz_leblen(v: u64) -> u64 {
     let x = v;
     let k = 1;
-    while x >= 128 fuel 10 {
+    // a u64 takes at most 10 bytes, so k < 11 never ends it early
+    while x >= 128 && k < 11 fuel 10 {
         x = x >> 7;
         k = k + 1;
     }
     return k;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_putleb(o: u64, pos: u64, v: u64) -> u64 {
+// (the reference encoder writes at most 164 bytes of its 256: a store past
+// the buffer is fz_fail(117))
+@span(o, n) @pre(n <= 4096) fn ccz_putleb(o: u64, n: u64, pos: u64, v: u64) -> u64 {
     let x = v;
     let p = pos;
-    while x >= 128 fuel 10 {
+    let k = 0;
+    while x >= 128 && k < 10 fuel 10 {
+        if p >= n {
+            fz_fail(117);
+        }
         store8(o + p, (x & 127) | 128);
         x = x >> 7;
         p = p + 1;
+        k = k + 1;
     }
-    store8(o + p, x);
+    if p >= n {
+        fz_fail(117);
+    }
+    store8(o + p, x & 255);
     return p + 1;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_putb(o: u64, pos: u64, s: u64, k: u64) -> u64 {
+// k bytes from s to o + pos (o has n bytes); past o's end is fz_fail(117).
+@span(o, n, s, k) @pre(n <= 4096) fn ccz_putb(o: u64, n: u64, pos: u64, s: u64, k: u64) -> u64 {
+    if pos > n || k > n - pos {
+        fz_fail(117);
+    }
     let i = 0;
-    while i < k fuel 256 {
-        store8(o + pos + i, load8(s + i));
+    while i < k && i < 256 fuel 256 {
+        let q = pos + i;
+        if q >= n {
+            fz_fail(117);
+        }
+        store8(o + q, load8(s + i));
         i = i + 1;
     }
     return pos + k;
 }
 
 // The reference encoder (into ccz_enc2): its length.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_refenc(cert: u64, kind: u64, e: u64, v: u64, par: u64, sg: u64) -> u64 {
-    let o = ccz_enc2;
+fn ccz_refenc(cert: u64, kind: u64, e: u64, v: u64, par: u64, sg: u64) -> u64 {
+    let o = bufaddr(ccz_enc2b);
+    let ccz_val = bufaddr(ccz_valb);
     store8(o, kind & 255);
-    let p = ccz_putleb(o, 1, e);
-    p = ccz_putleb(o, p, v);
+    let p = ccz_putleb(o, 256, 1, e);
+    p = ccz_putleb(o, 256, p, v);
     if kind != 1 {
-        p = ccz_putleb(o, p, par);
-        p = ccz_putb(o, p, ccz_val, 32);
+        p = ccz_putleb(o, 256, p, par);
+        p = ccz_putb(o, 256, p, ccz_val, 32);
     }
     if cert == 0 {
-        p = ccz_putleb(o, p, sg);
+        p = ccz_putleb(o, 256, p, sg);
     }
-    p = ccz_putb(o, p, ccz_val + 32, 48);
-    return ccz_putb(o, p, ccz_val + 80, 48);
+    p = ccz_putb(o, 256, p, ccz_val + 32, 48);
+    return ccz_putb(o, 256, p, ccz_val + 80, 48);
 }
 
 // Modes 2 / 3: a value from the description, encoded and decoded.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn ccz_mode_build(b: u64, n: u64, cert: u64) -> u64 {
-    ccz_db = b;
-    ccz_dn = n;
+@span(b, n) fn ccz_mode_build(b: u64, n: u64, cert: u64) -> u64 {
+    let ccz_enc = bufaddr(ccz_encb);
+    let ccz_enc2 = bufaddr(ccz_enc2b);
+    let ccz_val = bufaddr(ccz_valb);
+    let dn = 0;
+    while dn < n && dn < CCZ_DCAP fuel 256 {
+        ccz_db[dn] = load8(b + dn);
+        dn = dn + 1;
+    }
+    ccz_dn = dn;
     ccz_dp = 0;
     let kb = ccz_byte();
     let kind = kb % 3;
@@ -408,7 +453,8 @@ var ccz_db: u64;
     if cert == 0 {
         want = want + ccz_leblen(sg);
     }
-    if m != want {
+    if m != want || m > 256 {
+        // (want is at most 164, so m != want past 256 too)
         fz_fail(113);
     }
     let rm = ccz_refenc(cert, kind, e, v, par, sg);
@@ -451,30 +497,33 @@ var ccz_db: u64;
     // memory so a read past the end lands in the copy's zeroed tail)
     let L = 0;
     while L < m fuel 256 {
-        let c = arena_alloc(L + 1);
-        ccz_putb(c, 0, ccz_enc, L);
-        if ccz_check_dec(c, L, cert) == 1 {
+        let cl = L + 1;
+        let c = arena_alloc(cl);
+        ccz_putb(c, cl, 0, ccz_enc, L);
+        let pl = L;
+        if ccz_check_dec(mem_sl(c, cl, 0, pl), pl, cert) == 1 {
             fz_fail(114);
         }
         L = L + 1;
     }
-    let c2 = arena_alloc(m + 2);
-    ccz_putb(c2, 0, ccz_enc, m);
-    store8(c2 + m, ccz_byte());
-    if ccz_check_dec(c2, m + 1, cert) == 1 {
+    let cl2 = m + 2;
+    let c2 = arena_alloc(cl2);
+    ccz_putb(c2, cl2, 0, ccz_enc, m);
+    store8(mem_sl(c2, cl2, m, 1), ccz_byte());
+    let cn = m + 1;
+    if ccz_check_dec(mem_sl(c2, cl2, 0, cn), cn, cert) == 1 {
         fz_fail(115);
     }
     return 0;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fz_one(p: u64, n: u64) -> u64 {
-    ccz_init();
+@span(p, n) @pre(n <= 1048576) fn fz_one(p: u64, n: u64) -> u64 {
     if n == 0 {
         return 0;
     }
     let sel = load8(p) & 3;
-    let b = p + 1;
     let m = n - 1;
+    let b = mem_sl(p, n, 1, m);
     if sel == 0 {
         ccz_mode_dec(b, m, 0);
     } else if sel == 1 {

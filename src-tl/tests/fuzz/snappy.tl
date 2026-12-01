@@ -35,27 +35,25 @@ const FSN_XCAP = 655360;
 const FSN_DCAP = 16777216;
 const FSN_ECAP = 19660864;
 const FSN_BAD = 18446744073709551615;
-var fsn_x: u64;
-var fsn_e: u64;
-var fsn_e2: u64;
-var fsn_d: u64;
-var fsn_r: u64;
+// The buffers (zeroed globals: their regions are known to the checker).
+var fsn_xb: [u8; 655360];
+var fsn_eb: [u8; 19660864];
+var fsn_e2b: [u8; 19660864];
+var fsn_db: [u8; 16777280];
+var fsn_rb: [u8; 16777280];
 var fsn_tag3: u64;
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fsn_init() -> u64 {
-    if fsn_x == 0 {
-        fsn_x = arena_alloc(FSN_XCAP);
-        fsn_e = arena_alloc(FSN_ECAP);
-        fsn_e2 = arena_alloc(FSN_ECAP);
-        fsn_d = arena_alloc(FSN_DCAP + 64);
-        fsn_r = arena_alloc(FSN_DCAP + 64);
+// min(x, FSN_MAXN)
+fn fsn_clamp(x: u64) -> u64 {
+    if x > FSN_MAXN {
+        return FSN_MAXN;
     }
-    return 0;
+    return x;
 }
 
 // Reference decode of src[0..n) into dst with at most cap bytes: length
 // or FSN_BAD. Counts tag 11 elements in fsn_tag3.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fsn_rdec(src: u64, n: u64, dst: u64, cap: u64) -> u64 {
+@span(src, n, dst, cap) @pre(cap <= FSN_DCAP) fn fsn_rdec(src: u64, n: u64, dst: u64, cap: u64) -> u64 {
     fsn_tag3 = 0;
     let v = 0;
     let i = 0;
@@ -77,7 +75,10 @@ var fsn_tag3: u64;
     }
     let total = v;
     let o = 0;
-    while i < n fuel 16777216 {
+    // each element takes a byte or more, so it < n and the it bound never ends it early
+    let it = 0;
+    while i < n && it < 16777216 fuel 16777216 {
+        it = it + 1;
         let t = load8(src + i);
         i = i + 1;
         let kind = t & 3;
@@ -85,24 +86,36 @@ var fsn_tag3: u64;
             let len = (t >> 2) + 1;
             if len > 60 {
                 let nb = len - 60;
-                if nb > n - i {
+                if i > n || nb > n - i {
                     return FSN_BAD;
                 }
                 len = 0;
                 let k = 0;
                 while k < nb fuel 4 {
-                    len = len | (load8(src + i + k) << (8 * k));
+                    let q = i + k;
+                    if q >= n {
+                        return FSN_BAD;
+                    }
+                    len = len | (load8(src + q) << (8 * k));
                     k = k + 1;
+                }
+                if len >= 4294967296 {
+                    return FSN_BAD;
                 }
                 len = len + 1;
                 i = i + nb;
             }
-            if len > n - i || len > total - o {
+            if i > n || o > total || len > n - i || len > total - o {
                 return FSN_BAD;
             }
             let k2 = 0;
             while k2 < len fuel 16777216 {
-                store8(dst + o + k2, load8(src + i + k2));
+                let q = o + k2;
+                let s = i + k2;
+                if q >= cap || s >= n {
+                    return FSN_BAD;
+                }
+                store8(dst + q, load8(src + s));
                 k2 = k2 + 1;
             }
             i = i + len;
@@ -118,14 +131,14 @@ var fsn_tag3: u64;
                 off = ((t >> 5) << 8) | load8(src + i);
                 i = i + 1;
             } else if kind == 2 {
-                if n - i < 2 {
+                if i > n || n - i < 2 {
                     return FSN_BAD;
                 }
                 len = (t >> 2) + 1;
                 off = load8(src + i) | (load8(src + i + 1) << 8);
                 i = i + 2;
             } else {
-                if n - i < 4 {
+                if i > n || n - i < 4 {
                     return FSN_BAD;
                 }
                 fsn_tag3 = fsn_tag3 + 1;
@@ -133,12 +146,17 @@ var fsn_tag3: u64;
                 off = load8(src + i) | (load8(src + i + 1) << 8) | (load8(src + i + 2) << 16) | (load8(src + i + 3) << 24);
                 i = i + 4;
             }
-            if off == 0 || off > o || len > total - o {
+            if off == 0 || off > o || o > total || len > total - o {
                 return FSN_BAD;
             }
             let k3 = 0;
             while k3 < len fuel 64 {
-                store8(dst + o + k3, load8(dst + o - off + k3));
+                let q = o + k3;
+                let s = o - off + k3;
+                if q >= cap || s >= cap {
+                    return FSN_BAD;
+                }
+                store8(dst + q, load8(dst + s));
                 k3 = k3 + 1;
             }
             o = o + len;
@@ -150,9 +168,9 @@ var fsn_tag3: u64;
     return total;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fsn_eq(a: u64, b: u64, n: u64) -> u64 {
+@span(a, n, b, n) @pre(n <= FSN_ECAP) fn fsn_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel 16777216 {
+    while i < n fuel 19660864 {
         if load8(a + i) != load8(b + i) {
             return 0;
         }
@@ -162,9 +180,9 @@ var fsn_tag3: u64;
 }
 
 // x shaped from d[0..m) into fsn_x; returns its length.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fsn_shape(sel: u64, d: u64, m: u64) -> u64 {
+@span(d, m) @pre(m <= FSN_MAXN && sel <= 255) fn fsn_shape(sel: u64, d: u64, m: u64) -> u64 {
     let t = (sel >> 1) & 3;
-    let x = fsn_x;
+    let x = bufaddr(fsn_xb);
     if t == 0 || m == 0 {
         let i = 0;
         while i < m fuel 262144 {
@@ -184,7 +202,11 @@ var fsn_tag3: u64;
         }
         let i = 0;
         while i < tot fuel 262144 {
-            store8(x + i, load8(d + i % u));
+            let q = i % u;
+            if q >= m {
+                return 0;
+            }
+            store8(x + i, load8(d + q));
             i = i + 1;
         }
         return tot;
@@ -192,7 +214,7 @@ var fsn_tag3: u64;
     if t == 2 {
         let o = 0;
         let i = 0;
-        while i + 1 < m && o < FSN_MAXN fuel 262144 {
+        while i < m && i + 1 < m && o < FSN_MAXN fuel 262144 {
             let b = load8(d + i);
             let c = (load8(d + i + 1) % 64) + 1;
             let j = 0;
@@ -212,7 +234,7 @@ var fsn_tag3: u64;
     }
     let o = 0;
     let i = 0;
-    while i < u fuel 65536 {
+    while i < u && i < m fuel 65536 {
         store8(x + o, load8(d + i));
         o = o + 1;
         i = i + 1;
@@ -227,7 +249,7 @@ var fsn_tag3: u64;
         j = j + 1;
     }
     i = 0;
-    while i < u fuel 65536 {
+    while i < u && i < m fuel 65536 {
         store8(x + o, load8(d + i));
         o = o + 1;
         i = i + 1;
@@ -235,10 +257,22 @@ var fsn_tag3: u64;
     return o;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fsn_compress(sel: u64, d: u64, m: u64) -> u64 {
+@span(d, m) @pre(m <= FSN_MAXN && sel <= 255) fn fsn_compress(sel: u64, d: u64, m: u64) -> u64 {
     let n = fsn_shape(sel, d, m);
-    let x = fsn_x;
+    let x = bufaddr(fsn_xb);
+    let fsn_e = bufaddr(fsn_eb);
+    let fsn_e2 = bufaddr(fsn_e2b);
+    let fsn_d = bufaddr(fsn_db);
+    let fsn_r = bufaddr(fsn_rb);
+    if n > FSN_XCAP {
+        // fsn_shape writes at most 2 * 65536 + 65530 + 31 bytes
+        return 0;
+    }
     let mx = sn_max(n);
+    if mx > FSN_ECAP - 32 {
+        // sn_max(n) is about 7 n / 6 here
+        return 0;
+    }
     let l = sn_encode(x, n, fsn_e, mx);
     if l > mx {
         fz_fail(80);
@@ -274,8 +308,11 @@ var fsn_tag3: u64;
     return 0;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fsn_decompress(sel: u64, d: u64, m: u64) -> u64 {
+@span(d, m) @pre(m <= FSN_MAXN && sel <= 255) fn fsn_decompress(sel: u64, d: u64, m: u64) -> u64 {
     let t = (sel >> 1) & 3;
+    let fsn_e = bufaddr(fsn_eb);
+    let fsn_d = bufaddr(fsn_db);
+    let fsn_r = bufaddr(fsn_rb);
     let cap = FSN_DCAP;
     let hl = sn_len(d, m);
     if t == 1 && hl != U64_ALL && hl <= FSN_DCAP {
@@ -293,7 +330,7 @@ var fsn_tag3: u64;
     if r == U64_ALL {
         return 0;
     }
-    if r != rr || fsn_eq(fsn_d, fsn_r, r) == 0 {
+    if r != rr || r > FSN_DCAP || fsn_eq(fsn_d, fsn_r, r) == 0 {
         fz_fail(88);
     }
     if r != hl {
@@ -304,6 +341,9 @@ var fsn_tag3: u64;
         return 0;
     }
     let l = sn_encode(fsn_d, r, fsn_e, mx);
+    if l > mx {
+        fz_fail(80);
+    }
     let r2 = sn_decode(fsn_e, l, fsn_r, r);
     if r2 != r {
         fz_fail(89);
@@ -314,17 +354,13 @@ var fsn_tag3: u64;
     return 0;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fz_one(p: u64, n: u64) -> u64 {
+@span(p, n) @pre(n <= 1048576) fn fz_one(p: u64, n: u64) -> u64 {
     if n == 0 {
         return 0;
     }
-    fsn_init();
     let sel = load8(p);
-    let d = p + 1;
-    let m = n - 1;
-    if m > FSN_MAXN {
-        m = FSN_MAXN;
-    }
+    let m = fsn_clamp(n - 1);
+    let d = mem_sl(p, n, 1, m);
     if (sel & 1) == 0 {
         return fsn_compress(sel, d, m);
     }

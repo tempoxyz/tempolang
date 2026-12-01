@@ -1,7 +1,7 @@
 // zalloc self-test: byte 0 picks: 'u' use after free, 'd' double free,
 // 'i' invalid free, 's' wrong free size, 'l' leak (za_leaks > 0 fails),
 // 'p' a manually poisoned pool slot read, 'k' everything freed (passes).
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fz_one(p: u64, n: u64) -> u64 {
+@span(p, n) @pre(n <= 1048576) fn fz_one(p: u64, n: u64) -> u64 {
     if n == 0 {
         return 0;
     }
@@ -18,7 +18,9 @@
         za_free(b, 13);
     }
     if c == 'i' {
-        za_free(a + 8, 32);
+        // memory zalloc never handed out
+        let o = arena_alloc(32);
+        za_free(o, 32);
     }
     if c == 's' {
         za_free(a, 39);

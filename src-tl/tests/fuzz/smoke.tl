@@ -1,6 +1,6 @@
 // fz smoke target: crashes on input starting "FUZZ!".
 var sm_s: [u8; 8] = "FUZZ!";
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fz_one(p: u64, n: u64) -> u64 {
+@span(p, n) @pre(n <= 1048576) fn fz_one(p: u64, n: u64) -> u64 {
     if n >= 5 {
         if load8(p) == sm_s[0] {
             if load8(p + 1) == sm_s[1] {

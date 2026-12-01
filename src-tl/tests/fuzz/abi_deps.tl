@@ -1,9 +1,9 @@
 // Link-time deps of node/pc_abi.tl for the abi fuzz target (fuzz/abi.tl),
 // so it builds without node/handler.tl and node/pc.tl (which pull in the
 // whole node). hd_iszero / hd_iszero_n are verbatim copies of
-// node/handler.tl's; np_arg of node/pc.tl's (pc_abi.tl only references it
-// from np_abi_bool, which the harness never calls).
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") @span(a, n) @pre(n <= 1048576) fn hd_iszero(a: u64, n: u64) -> u64 {
+// node/handler.tl's; np_arg a stand-in for node/pc.tl's (pc_abi.tl only
+// references it from np_abi_bool, which the harness never calls).
+@span(a, n) @pre(n <= 1048576) fn hd_iszero(a: u64, n: u64) -> u64 {
     if n == 32 {
         return viszero(a, 32);
     }
@@ -25,7 +25,7 @@
     return hd_iszero_n(a, n);
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") @span(a, n) @pre(n <= 1048576) fn hd_iszero_n(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 1048576) fn hd_iszero_n(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n && n - i >= 32 fuel 32768 {
         if !viszero(a + i, 32) {
@@ -48,6 +48,15 @@
     return 1;
 }
 
-@trusted("address of ABI word i of the call input (copy of node/pc.tl's)") @span(return, 32) fn np_arg(inp: u64, i: u64) -> u64 {
-    return inp + 4 + 32 * i;
+// np_arg stands in for node/pc.tl's, whose 32 bytes at inp + 4 + 32 * i
+// rest on its callers' np_need checks, which nothing here states. The
+// harness never calls np_abi_bool, its one caller: if it ever did, np_arg
+// hands it a zero word and marks np_arg_hit, which fz_one turns into
+// fz_fail 31 (np_abi_bool is @total, so np_arg itself may not halt).
+var np_arg_z: [u8; 32];
+var np_arg_hit: u64;
+
+@span(return, 32) fn np_arg(inp: u64, i: u64) -> u64 {
+    np_arg_hit = 1;
+    return bufaddr(np_arg_z);
 }

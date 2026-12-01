@@ -48,7 +48,7 @@ var fhx_lc: [u8; 16] = "0123456789abcdef";
 var fhx_done: u64;
 var fhx_gip: u64;
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fhx_rval(c: u64) -> u64 {
+fn fhx_rval(c: u64) -> u64 {
     if c >= 48 && c <= 57 {
         return c - 48;
     }
@@ -61,27 +61,39 @@ var fhx_gip: u64;
     return 255;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fhx_lower(c: u64) -> u64 {
+fn fhx_lower(c: u64) -> u64 {
     if c >= 65 && c <= 90 {
         return c + 32;
     }
     return c;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fhx_upper(c: u64) -> u64 {
+fn fhx_upper(c: u64) -> u64 {
     if c >= 97 && c <= 122 {
         return c - 32;
     }
     return c;
 }
 
+// min(x, FHX_MAXN)
+fn fhx_clamp(x: u64) -> u64 {
+    if x > FHX_MAXN {
+        return FHX_MAXN;
+    }
+    return x;
+}
+
 // Reference decode of t[0..m) into fhx_ref; 1 when valid hex of even length.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fhx_rdec(t: u64, m: u64) -> u64 {
+@span(t, m) @pre(m <= FHX_MAXN) fn fhx_rdec(t: u64, m: u64) -> u64 {
     if m % 2 != 0 {
         return 0;
     }
     let i = 0;
     while i < m fuel 1048576 {
+        // m is even and i steps by 2, so i + 1 < m always: explicit for the checker
+        if i + 1 >= m {
+            return 0;
+        }
         let h = fhx_rval(load8(t + i));
         let l = fhx_rval(load8(t + i + 1));
         if h > 15 || l > 15 {
@@ -93,7 +105,7 @@ var fhx_gip: u64;
     return 1;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fhx_tables() -> u64 {
+fn fhx_tables() -> u64 {
     if fhx_done == 1 {
         return 0;
     }
@@ -116,7 +128,7 @@ var fhx_gip: u64;
 }
 
 // put_hex of the m bytes at a into fhx_txt (2m bytes); returns the count.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fhx_enc(a: u64, m: u64) -> u64 {
+@span(a, m) @pre(m <= 32768) fn fhx_enc(a: u64, m: u64) -> u64 {
     n_out = 0;
     put_hex(a, m);
     let k = n_out;
@@ -131,7 +143,7 @@ var fhx_gip: u64;
 
 // get_hex's documented rules on t[0..m) with cap bytes: the count (bytes
 // in fhx_ref, the token end in fhx_gip), or FHX_EXIT5.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fhx_gmodel(t: u64, m: u64, cap: u64) -> u64 {
+@span(t, m) @pre(m <= FHX_MAXN && cap <= 65536) fn fhx_gmodel(t: u64, m: u64, cap: u64) -> u64 {
     let p = 0;
     while p < m fuel 1048576 {
         let c = load8(t + p);
@@ -172,7 +184,7 @@ var fhx_gip: u64;
 
 // Run get_hex on t[0..m) with cap in a forked child and check it against
 // the model; the child's crash is re-raised here.
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fhx_getcheck(t: u64, m: u64, cap: u64) -> u64 {
+@span(t, m) fn fhx_getcheck(t: u64, m: u64, cap: u64) -> u64 {
     if m > FHX_MAXN || cap > 65536 {
         return 0;
     }
@@ -240,7 +252,7 @@ var fhx_gip: u64;
     return 0;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fhx_mode0(t: u64, m: u64) -> u64 {
+@span(t, m) @pre(m <= FHX_MAXN) fn fhx_mode0(t: u64, m: u64) -> u64 {
     let ok = fhx_rdec(t, m);
     let h = m / 2;
     fhx_dst[h] = 0x5a;
@@ -289,14 +301,20 @@ var fhx_gip: u64;
     return 0;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fhx_mode2(sel: u64, a: u64, m: u64) -> u64 {
+@span(a, m) fn fhx_mode2(sel: u64, a: u64, m: u64) -> u64 {
     if m > 32768 {
-        m = 32768;
+        return fhx_mode2k(sel, mem_sl(a, m, 0, 32768), 32768);
     }
-    let k = fhx_enc(a, m);
-    if k != 2 * m {
+    return fhx_mode2k(sel, a, m);
+}
+
+// fhx_mode2 on its first m <= 32 KiB bytes.
+@span(a, m) @pre(m <= 32768) fn fhx_mode2k(sel: u64, a: u64, m: u64) -> u64 {
+    let kk = fhx_enc(a, m);
+    if kk != 2 * m {
         fz_fail(71);
     }
+    let k = 2 * m;
     let i = 0;
     while i < m fuel 32768 {
         let b = load8(a + i);
@@ -326,7 +344,11 @@ var fhx_gip: u64;
     while j < k fuel 65536 {
         let up = 1;
         if (sel & 4) == 0 {
-            up = (load8(a + j / 2) >> (j % 8)) & 1;
+            let q = j / 2;
+            if q >= m {
+                fz_fail(71);
+            }
+            up = (load8(a + q) >> (j % 8)) & 1;
         }
         if up == 1 {
             fhx_txt[j] = fhx_upper(fhx_txt[j]);
@@ -348,7 +370,7 @@ var fhx_gip: u64;
     return 0;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fhx_mode3(sel: u64, t: u64, m: u64) -> u64 {
+@span(t, m) @pre(m <= FHX_MAXN) fn fhx_mode3(sel: u64, t: u64, m: u64) -> u64 {
     let ok = fhx_rdec(t, m);
     let dn = (sel >> 2) % (m / 2 + 2);
     fhx_dst[dn] = 0x5a;
@@ -367,8 +389,9 @@ var fhx_gip: u64;
         if r != m / 2 {
             fz_fail(62);
         }
+        let h = m / 2;
         let i = 0;
-        while i < m / 2 fuel 65536 {
+        while i < h fuel 65536 {
             if fhx_dst[i] != fhx_ref[i] {
                 fz_fail(61);
             }
@@ -378,17 +401,14 @@ var fhx_gip: u64;
     return 0;
 }
 
-@trusted("fuzz harness: test code under src-tl/tests, run by the fuzzer under TL_ASAN (tests/fuzz)") fn fz_one(p: u64, n: u64) -> u64 {
+@span(p, n) @pre(n <= 1048576) fn fz_one(p: u64, n: u64) -> u64 {
     if n == 0 {
         return 0;
     }
     fhx_tables();
     let sel = load8(p);
-    let t = p + 1;
-    let m = n - 1;
-    if m > FHX_MAXN {
-        m = FHX_MAXN;
-    }
+    let m = fhx_clamp(n - 1);
+    let t = mem_sl(p, n, 1, m);
     let mode = sel & 3;
     if mode == 0 {
         return fhx_mode0(t, m);
