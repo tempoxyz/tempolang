@@ -26,10 +26,12 @@
 //       wake. Chunk 1 is a destroy (kind 7) and a slot (6), chunk 2 an
 //       account (5), chunk 3 a destroy (7). S 3: the last chunk does not
 //       fit (ovl_cx_dump's answer past the room): d3b_cx_void (D3B_WEND to
-//       D3B_WVOID) after two chunks were published; S 4: the first one does
-//       not fit (nothing published). Then d3b_wset dumps the whole write
-//       set from the area's start (ovl_dump: destroys, accounts, slots, as
-//       d3r's dump orders them).
+//       D3B_WVOID) after two chunks were published: d3b_wset fails the job
+//       (D3B_ST 3) rather than dump over them; S 4: the first one does not
+//       fit (nothing published): d3b_wset dumps the whole write set from
+//       the area's start (ovl_dump: destroys, accounts, slots, as d3r's
+//       dump orders them). tests/conc/d3sf_m_dump.files: S 3's dump over
+//       the published chunks (before the fix), a race.
 //
 //   mc_d3sf S K PB RUNS TOUT
 //
