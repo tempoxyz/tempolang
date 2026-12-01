@@ -1,0 +1,4 @@
+# store/drivers/v2_tier_bench.tl, a hand-run counting bench (R MERGES TXM
+# [SEEN [G H [SIMMB [BUCKET]]]]): a small ring, seen set and second owner
+# over simdisk, so the bench builds and runs; its counts are not compared.
+2000 3 500 1 2 4000 256
