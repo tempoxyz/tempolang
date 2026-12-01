@@ -1,5 +1,0 @@
-equiv mm_hp: mm_hp == hex-prefix spec over nibble arrays of length 0..200 x leaf 0/1 x single-nibble deviations (1287606 cases)
-equiv mm_hp_long: mm_hp_long == hex-prefix spec over nibble arrays of length 0..200 x leaf 0/1 x single-nibble deviations (1287606 cases)
-equiv pf_hp_key: pf_hp_key == hex-prefix spec over every start 0..64 x single-nibble key deviations (133315 cases)
-equiv pf_hp_path: pf_hp_path == hex-prefix spec over every nibble range below 64 x path deviations (538720 cases)
-equiv v2_hp: v2_hp == hex-prefix spec over every nibble range of 64 nibbles x leaf 0/1 x key deviations (1244425 cases)

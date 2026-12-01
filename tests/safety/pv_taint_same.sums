@@ -1,6 +1,0 @@
-sum fill proven 3 trap 0
-sum idx proven 1 trap 0
-sum walk proven 3 trap 0
-sums proven 7 trap 0 region 0 entry 0
-loops proven 2 counter 0
-depth-free 6 of 6, r10 free 6

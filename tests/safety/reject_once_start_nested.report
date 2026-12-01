@@ -1,7 +1,0 @@
-fn init line 6 cost 7 traps 3 unproven 0 raw 0 @total
-fn boot line 13 cost 11 traps 1 unproven 0 raw 0 @total
-fn put line 17 cost 3 traps 2 unproven 0 raw 1 @total
-fn main line 20 cost 19 traps 1 unproven 0 raw 0 @total
-site 18 kind 15
-violation 65 line 18
-summary fns 4 bounded 4 recursive 0 unbounded 0 bound_attr 0 total_attr 4 traps 7 unproven 0 raw 1 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 1 inferred 0 dropped 0

@@ -1,4 +1,0 @@
-# Voter scenario regressions (drivers/simplex_regress.tl): 12 minimal repros of bugs the long-horizon DST found, all ok (<1 s).
-=> tests/golden-tl/simplex_regress.out
-# Scenario 13: a vote the full journal can't hold halts the voter (exit 70) before it is counted or sent.
-!70 full

@@ -1,6 +1,0 @@
-fn st_init line 18 cost 105 traps 10 unproven 0 raw 0 @total
-fn ctl_init line 31 cost 6 traps 3 unproven 0 raw 0 @total
-fn sm_init line 38 cost 10 traps 7 unproven 0 raw 0 @total
-fn main line 48 cost 142 traps 8 unproven 0 raw 0 @total
-summary fns 4 bounded 4 recursive 0 unbounded 0 bound_attr 0 total_attr 4 traps 28 unproven 0 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
-region: 9 raw sites and 13 additions proven, 0 call sites checked, 0 functions with requirements

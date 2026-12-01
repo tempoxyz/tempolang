@@ -1,6 +1,0 @@
-# std modules that are existing shared files (scripts/std.sh, docs/STD.md):
-# std::NAME -> its file under src-tl/. Every other module is std/NAME.tl.
-# name   file
-mem      lib/mem.tl
-rlp      rlp.tl
-io       sys.tl

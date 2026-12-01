@@ -1,1 +1,0 @@
-equiv r3_branch: fast == ref over every 16-bit child mask x (all hash, all inline L, all hash but one inline L at each present child), L in 1..32 (18939904 cases)

@@ -1,7 +1,0 @@
-fn q_push line 8 cost 6 traps 4 unproven 0 raw 0 @total
-fn main line 17 cost 10 traps 1 unproven 0 raw 0 @total
-violation 74 line 12
-summary fns 2 bounded 2 recursive 0 unbounded 0 bound_attr 0 total_attr 2 traps 5 unproven 0 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 1 inferred 0 dropped 0
-capacity vars 1 inserts 5 fatal 0 trusted 0
-queue q_n line 5 entries 16 policy backpressure bytes 128 budget 256
-queues 1 budgeted 1 over 0 byte_counters 0 ticks 0 drains 0 blocks 0 stage_roots 0 waits 0

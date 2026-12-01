@@ -1,5 +1,0 @@
-sum tail16 proven 3 trap 0
-sum sum8 proven 2 trap 0
-sums proven 5 trap 0 region 0 entry 0
-loops proven 1 counter 0
-depth-free 5 of 5, r10 free 5

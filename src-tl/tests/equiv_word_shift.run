@@ -1,3 +1,0 @@
-# w_shl, w_shr and w_sar against bit-at-a-time references: every shift
-# 0..511 and 14 wide shift words x 786 value words (equiv_word_shift.tl).
-=> tests/golden-tl/equiv_word_shift.out

@@ -1,4 +1,0 @@
-equiv word_clz/w_nlz32: fast == ref over every x in 1..2^24-1, both 2^16-ends of each octave above, 2^k-1,2^k,2^k+1 (17825887 cases)
-equiv word_clz/w_clz64: fast == ref over 0, 2^a+2^b, 2^k+-1, 2^64-2^k, x<<s (x<2^16, s=0,8..48) (461025 cases)
-equiv word_clz/w_bitlen: fast == ref over 786 value words, every 2^a+2^b, 6^4 limb-edge words (34722 cases)
-equiv word_clz/w_clz: fast == ref over 786 value words, every 2^a+2^b, 6^4 limb-edge words (34722 cases)

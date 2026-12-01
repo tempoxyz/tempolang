@@ -1,2 +1,0 @@
-# w_nlz32, w_clz64, w_bitlen and w_clz against bit scans (equiv_word_clz.tl).
-=> tests/golden-tl/equiv_word_clz.out

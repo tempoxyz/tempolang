@@ -1,8 +1,0 @@
-rt.tl
-world/os.tl
-lib/mem.tl
-sys.tl
-consensus/vote.tl
-consensus/codec.tl
-tests/fuzz/fz_rt.tl
-tests/fuzz/cons_codec.tl

@@ -1,1 +1,0 @@
-equiv codec_struct: dec_struct == fields through dec_field_strict over two K_FIX fields x arg 0..57 x payload 0..60 x first byte x second header (15397376 cases)

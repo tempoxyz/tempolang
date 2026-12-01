@@ -1,6 +1,0 @@
-fn words line 8 cost 385875975 traps 14 unproven 0 raw 0 @total @pre
-fn back line 25 cost 16389 traps 5 unproven 0 raw 0 @total @pre
-fn rev line 35 cost 4097 traps 5 unproven 0 raw 0 @total @pre
-fn main line 48 cost 385896477 traps 12 unproven 0 raw 0 @total
-summary fns 4 bounded 4 recursive 0 unbounded 0 bound_attr 0 total_attr 4 traps 36 unproven 0 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
-region: 8 raw sites and 9 additions proven, 4 call sites checked, 0 functions with requirements, 4 of 4 span arguments proven

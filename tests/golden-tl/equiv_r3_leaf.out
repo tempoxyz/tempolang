@@ -1,1 +1,0 @@
-equiv r3_leaf: fast == ref over every depth 0..64 x every value length 1..176 (every byte at length 1) x 32 keys (896480 cases)

@@ -1,1 +1,0 @@
-equiv r3_batch: fast == ref over every sequence of 1..4 branch jobs of 6 kinds x queue fill 0,508..511 (7770 cases)

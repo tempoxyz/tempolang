@@ -1,6 +1,0 @@
-fn shutdown line 8 cost 4 traps 1 unproven 0 raw 0 @total
-fn pool_tick line 12 cost 10 traps 1 unproven 0 raw 0 @total
-fn main line 18 cost 18 traps 2 unproven 0 raw 0 @total
-violation 228 line 15
-summary fns 3 bounded 3 recursive 0 unbounded 0 bound_attr 0 total_attr 3 traps 4 unproven 0 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 1 inferred 0 dropped 0
-queues 0 budgeted 0 over 0 byte_counters 0 ticks 0 drains 0 blocks 0 stage_roots 1 waits 1

@@ -1,1 +1,0 @@
-equiv codec_dec: dec_field == dec_field_strict over fast kinds x args x first bytes x second-byte edges x limits 0..58 (36491264 cases)

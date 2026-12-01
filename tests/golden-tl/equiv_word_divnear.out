@@ -1,2 +1,0 @@
-equiv word_divnear/w_div: fast == ref over 786 values x 510 divisors 2^k-1,2^k+1 and 191 x 191 u64 edges (437341 cases)
-equiv word_divnear/w_mod: fast == ref over 786 values x 510 divisors 2^k-1,2^k+1 and 191 x 191 u64 edges (437341 cases)

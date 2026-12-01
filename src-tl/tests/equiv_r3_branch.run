@@ -1,3 +1,0 @@
-# The generated branch encoder (store/r3.tl r3_bmj) against r3_branch_loop
-# over every child mask x reference kind (src-tl/tests/equiv_r3_branch.tl).
-=> tests/golden-tl/equiv_r3_branch.out

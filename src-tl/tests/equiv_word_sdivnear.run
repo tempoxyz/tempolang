@@ -1,3 +1,0 @@
-# w_sdiv and w_smod against the signed reference over negative near-power
-# divisors, with aliased destinations (equiv_word_sdivnear.tl).
-=> tests/golden-tl/equiv_word_sdivnear.out

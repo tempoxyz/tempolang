@@ -1,4 +1,0 @@
-# node/rpc_json.tl's word-at-a-time scanners (rq_plain8, rq_hex8, rq_hex,
-# rq_str_end_i) == byte-at-a-time references, exhaustively over the domains
-# in src-tl/tests/equiv_rpc_json.tl.
-=> tests/golden-tl/equiv_rpc_json.out

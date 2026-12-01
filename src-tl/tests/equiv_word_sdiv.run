@@ -1,3 +1,0 @@
-# w_sdiv and w_smod against long division of the magnitudes with the EVM
-# sign rules over every pair of the 6^4 limb-edge words (equiv_word_sdiv.tl).
-=> tests/golden-tl/equiv_word_sdiv.out

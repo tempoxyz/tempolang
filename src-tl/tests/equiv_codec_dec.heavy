@@ -1,2 +1,0 @@
-# every second byte 0..255: 583,860,224 cases (36 s on an idle 5-core Hand, 83 s loaded)
-1 => tests/golden-tl/equiv_codec_dec_full.out

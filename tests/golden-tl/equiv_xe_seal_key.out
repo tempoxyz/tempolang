@@ -1,3 +1,0 @@
-equiv xsl_kv: xsl_kv/xsl_kl == rlp_put_u64_s over every i < 2^24 (16777216 cases)
-equiv xsl_hpw: xsl_hpw == hex-prefix spec over i < 2^17 x every nibble start x length 0..8 x flag 0/2 (9559296 cases)
-equiv xsl_hpput: xsl_hpput == hex-prefix spec over i < 2^17 x every nibble start x length 0..8 x flag 0/2 (9559296 cases)
