@@ -349,9 +349,13 @@ cold | disk)
   fi
   LOAD_ACCOUNTS=${LOAD_ACCOUNTS:-$((sg / 2))}
   [ $((LOAD_ACCOUNTS * 2)) -le "$sg" ] || sb_die "load: WORKLOAD=cold: two phases of LOAD_ACCOUNTS=$LOAD_ACCOUNTS senders need more than the dump's $sg signable holders"
+  # LOAD_AMOUNT (1): what each transfer sends; 0 reads the recipient's balance and
+  # stores it back unchanged, a cold read without a write
+  LOAD_AMOUNT=${LOAD_AMOUNT:-1}
+  case $LOAD_AMOUNT in '' | *[!0-9]*) sb_die "load: LOAD_AMOUNT must be a whole number" ;; esac
   mkdir -p "$out/cold"
-  printf 'include:\n  - %s\nmerge:\n  address_pools:\n    bloat_holders:\n      fast:\n        seed: "test test test test test test test test test test test junk"\n        range:\n          - %s\n          - %s\n  templates:\n    tip20_transfer:\n      call:\n        args:\n          - address_pool:\n              pool: bloat_holders\n              select: random\n          - 1\n' \
-    "$spec" "$sg" "$HOLDERS" > "$out/cold/$(basename "$spec")"
+  printf 'include:\n  - %s\nmerge:\n  address_pools:\n    bloat_holders:\n      fast:\n        seed: "test test test test test test test test test test test junk"\n        range:\n          - %s\n          - %s\n  templates:\n    tip20_transfer:\n      call:\n        args:\n          - address_pool:\n              pool: bloat_holders\n              select: random\n          - %s\n' \
+    "$spec" "$sg" "$HOLDERS" "$LOAD_AMOUNT" > "$out/cold/$(basename "$spec")"
   spec=$out/cold/$(basename "$spec")
   export LOAD_TRIM_IDLE=${LOAD_TRIM_IDLE:-1}
   ;;
