@@ -2105,3 +2105,5 @@ fn d3e_stx_acct(i: u64, end: u64, kid: u64) -> u64 {
     if i == 19 { return d3e_n_fvserve; }
     return v3t_xo_n();
 }
+unitless d3e_cq_r.off "an offset in the commit records' header, kept u64: callers pass constants, as d3x_cr's";
+unitless d3e_cq_w.off "an offset in the commit records' header, kept u64: callers pass constants, as d3x_cw's";
