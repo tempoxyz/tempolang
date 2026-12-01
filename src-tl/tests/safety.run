@@ -483,6 +483,20 @@ check0 < tests/safety/ok_once_set.tl => tests/safety/ok_once_set.report
 !1 check0 < tests/safety/reject_once_set_andand.tl => tests/safety/reject_once_set_andand.report
 !1 build0 < tests/safety/reject_once_set_addr.tl => tests/safety/reject_once_set_addr.out
 !1 check0 < tests/safety/reject_once_set_addr.tl => tests/safety/reject_once_set_addr.report
+build0 < tests/safety/ok_once_start.tl
+check0 < tests/safety/ok_once_start.tl => tests/safety/ok_once_start.report
+!1 build0 < tests/safety/reject_once_start_callee.tl => tests/safety/reject_once_start_callee.out
+!1 check0 < tests/safety/reject_once_start_callee.tl => tests/safety/reject_once_start_callee.report
+!1 build0 < tests/safety/reject_once_start_prefix.tl => tests/safety/reject_once_start_prefix.out
+!1 check0 < tests/safety/reject_once_start_prefix.tl => tests/safety/reject_once_start_prefix.report
+!1 build0 < tests/safety/reject_once_start_after.tl => tests/safety/reject_once_start_after.out
+!1 check0 < tests/safety/reject_once_start_after.tl => tests/safety/reject_once_start_after.report
+!1 build0 < tests/safety/reject_once_start_nested.tl => tests/safety/reject_once_start_nested.out
+!1 check0 < tests/safety/reject_once_start_nested.tl => tests/safety/reject_once_start_nested.report
+!1 build0 < tests/safety/reject_once_start_main.tl => tests/safety/reject_once_start_main.out
+!1 check0 < tests/safety/reject_once_start_main.tl => tests/safety/reject_once_start_main.report
+!1 build0 < tests/safety/reject_once_start_branch.tl => tests/safety/reject_once_start_branch.out
+!1 check0 < tests/safety/reject_once_start_branch.tl => tests/safety/reject_once_start_branch.report
 # Word spans checked: under @span(p, n * K) the word p + i * K' (K' <= K)
 # with i < n is inside, and a getter's @span(return, n * K) keeps K at the
 # call; a word past the scale, i <= n, or a 4n-byte getter result given to

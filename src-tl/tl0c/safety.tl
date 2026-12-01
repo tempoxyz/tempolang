@@ -243,6 +243,13 @@ var sf_oep: u64;
 var sf_dal: [u64; SF_FN];
 var sf_st: [u8; SF_FN];
 var sf_stk: [u64; SF_FN];
+// Start-up once-set globals (sf_once_start): per symbol, 1 when an @once
+// function main calls first stores it (or it is that function's guard);
+// per function, 1 when it may run before those calls return (main itself,
+// and every function they reach), and the chain of the @once ones.
+var sf_gst: [u8; SYM_CAP];
+var sf_stx: [u8; SF_FN];
+var sf_stn: [u64; SF_FN];
 var sf_ste: [u64; SF_FN];
 var sf_ord: [u64; SF_FN];
 @capacity(SF_FN, fatal) var sf_nord: u64;
@@ -2760,6 +2767,86 @@ fn sf_once_sets() -> u64 {
             }
         }
         i = i + 1;
+    }
+    sf_once_start();
+    return 0;
+}
+
+// Start-up once-set globals (docs/ARCHITECTURE.md "Once-set globals"). When
+// main's body opens with calls "f();" (no arguments, top-level statements,
+// nothing ahead of them), every function that can run while they have not
+// all returned is main or one they reach in the call graph (tl has no other
+// entry: call2 enters only generated code, nothing takes a tl function's
+// address, and here nothing calls main). Every other function starts after
+// each @once f among them returned, so f's guard and the span globals its
+// region surely stores (sf_once_more's list) are nonzero at its entry, and
+// stay so (sf_gstk). sf_gtrack reads it when a walk first tracks one.
+fn sf_once_start() -> u64 {
+    let m = sf_fi[S_MAIN];
+    if m == 0 || m > n_fl || m > SF_FN {
+        return 0;
+    }
+    let mi = m - 1;
+    let i = 0;
+    while i < n_fl && i < SF_FN fuel SF_FN {
+        let k = sf_ef[i];
+        let k_end = sf_eend(i);
+        while k < k_end && k < SF_MAXE fuel SF_MAXE {
+            if sf_edge[k] == mi {
+                return 0;
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    sf_stx[mi] = 1;
+    let t = sf_bs[mi];
+    let e = sf_be[mi];
+    if t >= e || e > MAX_TOK {
+        return 0;
+    }
+    t = t + 1;
+    let first = 0;
+    while t < e && t < MAX_TOK && t + 3 < e && sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_LP) && sf_isp(t + 2, P_RP) && sf_isp(t + 3, P_SEMI) fuel MAX_TOK {
+        let f = sf_ts(t);
+        if f >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        let fj = sf_fi[f];
+        if fj == 0 || fj > n_fl || fj > SF_FN {
+            break;
+        }
+        let j = fj - 1;
+        sf_reaches(j, SF_FN);
+        let x = 0;
+        while x < n_fl && x < SF_FN fuel SF_FN {
+            if sf_ovis[x] == sf_oep {
+                sf_stx[x] = 1;
+            }
+            x = x + 1;
+        }
+        if sf_once[f] != 0 && sf_stn[j] == 0 && first != j + 1 {
+            sf_stn[j] = first;
+            first = j + 1;
+        }
+        t = t + 4;
+    }
+    let q = 0;
+    while first != 0 && first <= SF_FN && q < SF_FN fuel SF_FN {
+        q = q + 1;
+        let j = first - 1;
+        let g = sf_ogs[j];
+        if g != 0 && g <= SYM_CAP && sf_gstk[g - 1] != 0 {
+            sf_gst[g - 1] = 1;
+        }
+        let h1 = sf_osh[j];
+        let r = 0;
+        while h1 != 0 && h1 <= SYM_CAP && r < SYM_CAP fuel SYM_CAP {
+            r = r + 1;
+            sf_gst[h1 - 1] = 1;
+            h1 = sf_osx[h1 - 1];
+        }
+        first = sf_stn[j];
     }
     return 0;
 }
@@ -5305,7 +5392,14 @@ fn sf_set(s: u64, l: u64, lo: u64, hi: u64) -> u64 {
     if sf_loc[g] != 0 {
         return 0;
     }
-    sf_set(g, 3, 0, sf_ghi(g));
+    // A start-up once-set global outside the start-up calls' reach is
+    // nonzero at entry (sf_once_start).
+    let hi = sf_ghi(g);
+    let lo = 0;
+    if sf_gst[g] != 0 && hi != 0 && sf_cur < SF_FN && sf_stx[sf_cur] == 0 {
+        lo = 1;
+    }
+    sf_set(g, 3, lo, hi);
     let ic1 = sf_ver[g];
     if ic1 >= T0_U64_MAX {
         fail_at(1, 0);

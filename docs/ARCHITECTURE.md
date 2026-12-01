@@ -2744,6 +2744,29 @@ setting the guard first, a return between the guard's set and h's store,
 the region re-entering f through a helper, h stored in a branch, the call on
 one branch, the call right of `&&`, and the guard named by bufaddr) pin it.
 
+Start-up once-set globals (tl0c/safety.tl sf_once_start; tl0c/region.tl
+rg_name tracks one when it is first named). The once-set facts above hold
+only after the call, in the function that makes it; a reader in another
+function (an import step a driver reaches long after its start-up) got
+nothing. When main's body opens with calls `f();` (no arguments, top-level
+statements, nothing ahead of them) and nothing calls main, every function
+that can run before those calls have all returned is main or one they reach
+in the call graph: tl has no other entry (call2 enters only generated code,
+and nothing takes a tl function's address). Every other function starts
+after each `@once` f among them returned, so f's guard and the span globals
+its region surely stores (the list above) are nonzero at its entry, and
+stay so across calls (sf_gstay). Functions the start-up calls reach, main
+itself, a call with arguments, a call after any other statement and a
+non-`@once` wrapper around the `@once` call give nothing. It is a checker
+fact: the machine code is the same. `tests/safety/ok_once_start.tl` (two
+`@once` start-up calls and a plain one, read in a function with no call of
+either, across a call, exit 0) and
+reject_once_start_{callee,prefix,after,nested,main,branch}.tl (each 65: a
+function the initializer itself calls before h's store, a reader called
+among the start-up calls ahead of the initializer, a statement ahead of the
+call, a start-up wrapper that is not `@once`, a program where something
+calls main, h stored in a branch of the region) pin it.
+
 Word spans are checked, not trusted. A RG_SPAN form carries its scale in
 its length (K * SYM_CAP + n, read back by rg_sn and rg_sk), so every copy
 of a form (a let, an argument, a call result) keeps it. In the body of

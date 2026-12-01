@@ -1,0 +1,7 @@
+fn init line 10 cost 7 traps 3 unproven 0 raw 0 @total
+fn init2 line 17 cost 6 traps 2 unproven 0 raw 0 @total
+fn other line 24 cost 2 traps 1 unproven 0 raw 0 @total
+fn put line 27 cost 13 traps 6 unproven 0 raw 0 @total
+fn main line 34 cost 39 traps 1 unproven 0 raw 0 @total
+summary fns 5 bounded 5 recursive 0 unbounded 0 bound_attr 0 total_attr 5 traps 13 unproven 0 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
+region: 4 raw sites and 0 additions proven, 0 call sites checked, 0 functions with requirements

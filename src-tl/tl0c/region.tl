@@ -507,6 +507,12 @@ var rg_fcd: [u64; SYM_CAP];
     if n >= SYM_CAP {
         fail_at(1, 0);
     }
+    if sf_loc[n] == 0 && sf_gst[n] != 0 {
+        // A start-up once-set global, first named here (safety.tl
+        // sf_once_start): tracked, nonzero at entry outside the start-up
+        // calls' reach.
+        sf_gtrack(n);
+    }
     if sf_loc[n] == 3 {
         // A span global (rg_gspans) the interval prover knows nonzero.
         let k = rg_gsp[n];
