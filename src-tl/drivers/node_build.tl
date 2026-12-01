@@ -2217,10 +2217,10 @@ fn main() -> u64 {
         }
         let ek = nb_empty;
         if ek > 0 && num % ek == 0 {
-            vt_build_empty = 1;
+            vt_build_empty = VtBuild.Empty;
         }
         let pr = nb_propose(bh, num, ts, out);
-        vt_build_empty = 0;
+        vt_build_empty = VtBuild.Normal;
         vt_extra_n = 0;
         let td = nb_us();
         let fd = nb_minflt();

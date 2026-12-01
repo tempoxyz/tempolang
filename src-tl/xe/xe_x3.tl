@@ -1608,7 +1608,11 @@ sealed GenesisExpired = x3_gexp;
 const X3_GXP = 65536;              // slots written since genesis an epoch holds at most (x3_gx_hold), else that epoch reads
 var x3_n_rnc: u64;                 // candidates x3_ring_need was given, every epoch
 var x3_gx: GenesisExpired;         // the token, once minted (0: none)
-var x3_gxtry: u64;                 // 1: x3_gexp ran (once a process)
+enum X3Gx {
+    NotRun,
+    Ran, // x3_gexp ran (once a process)
+}
+var x3_gxtry: X3Gx;
 var x3_gxe: u64;                   // x3_ep + 1 of the epoch x3_gx_hold ran for (0: none)
 var x3_gxc: u64;                   // 1: this epoch holds every slot written since genesis
 var x3_n_gxc: u64;                 // epochs that did (x3_gx_hold)
@@ -1726,8 +1730,8 @@ fn x3_gx_cov(nc: u64) -> u64 {
     if x3_gc != 0 {
         return 0;
     }
-    if x3_gxtry == 0 {
-        x3_gxtry = 1;
+    if x3_gxtry == X3Gx.NotRun {
+        x3_gxtry = X3Gx.Ran;
         x3_gx = x3_gexp();
     }
     let gx = x3_gx;

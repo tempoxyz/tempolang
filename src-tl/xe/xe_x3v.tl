@@ -75,7 +75,11 @@ var x3v_n_blk: u64;
 var x3v_n_hot: u64;
 var x3v_n_gen: u64;
 var x3v_n_keep: u64;
-var x3v_kp: u64;                  // 1: this import only follows the cache (x3v_keep: no kernel run)
+enum X3vImp {
+    Run, // the import runs the kernel
+    Keep, // this import only follows the cache (x3v_keep: no kernel run)
+}
+var x3v_kp: X3vImp;
 var x3v_n_drop: u64;
 var x3v_n_bad: u64;
 var x3v_n_fall: u64;
@@ -521,7 +525,7 @@ fn x3v_keep(hdr: u64) -> u64 {
     x3_vm = 1;
     x3_live = 1;
     x3_arm = 1;                      // the import's xe_hot_put sets the journal's mark (h 0)
-    x3v_kp = 1;
+    x3v_kp = X3vImp.Keep;
     return 0;
 }
 
@@ -627,7 +631,7 @@ fn x3v_begin(hdr: u64) -> u64 {
             mem_copy(bufaddr(x3_tag), bufaddr(imp_hash), 32);
             x3_valid = 1;
             x3v_n_keep = wadd(x3v_n_keep, 1);
-            if x3v_kp == 1 {
+            if x3v_kp == X3vImp.Keep {
                 x3_n_keep = wadd(x3_n_keep, 1);
             }
         } else {
@@ -647,7 +651,7 @@ fn x3v_begin(hdr: u64) -> u64 {
     x3_live = 0;
     x3_vm = 0;
     x3_vskip = 0;
-    x3v_kp = 0;
+    x3v_kp = X3vImp.Run;
     let t1 = imp_now_us();
     x3v_u = wadd(x3v_u, wsub(t1, t0));
     if x3v_log == 1 {
