@@ -1014,6 +1014,38 @@ of root, and the consensus thread is busy that long. On disk3 the build runs on 
 (the one-writer table), so the next block cannot run beside the compare and the vote; the overlap needs
 the build off that thread (section 12's forked build child) or the root off it, not a reordering on it.
 
+## 10.2 Disk budget
+
+[disk_budget.md](disk_budget.md) measures the bench box's NVMe ceilings and
+turns them into what the store may ask of the device at 100k tx/s:
+
+- device reads: <= ~4.75 per tx at the natural mix, <= 20.6 per tx with the
+  device saturated;
+- bytes written: <= ~11.7 KB per tx;
+- CPU per device read: <= ~2.1 us to fit all IO in one core, <= ~1 us for a
+  node bound by the device rather than its cores.
+
+Measured today at 100 GiB with load.sh WORKLOAD=disk: 23.6 reads per tx,
+310 KB read per tx (13.1 KB per read, most likely readahead on buffered
+`pread` with md read_ahead_kb 2,048), 34.2 KB written per tx, and 7.2 us of
+CPU per buffered `pread` that misses the page cache.
+
+Split by process (same run, page cache dropped): the execution thread's
+synchronous reads are ~2.8 of the 23.6 reads per tx (12% of read bytes) and
+already fit the ~4.75 budget. The stager and its merge children take ~19 reads
+per tx (about 80% of read bytes) and almost all writes (29.8 of 30.8 MB/s).
+The excess is the stager and merge path, and that is what the pieces below
+target.
+
+Direction: read with O_DIRECT into the store's own cache instead of buffered
+`pread`, and count the merge's cost in bytes written, not pages touched. The
+pieces in flight, each in progress and default off:
+
+- batched merge reads (TL_V2_MRB);
+- page join, so the merge writes fewer, fuller pages (TL_V2_JOIN);
+- readers load only the chunks a merge rewrote (TL_V2_RDCH);
+- a packed whole-run rewrite of the nonce precompile's owner (TL_V2_NRUN).
+
 ## 11. The stager (TL_D3_STX=1 with TL_D3_R3=1, W1 d3v2)
 
 **On by default in v2 bundles** (scripts/harness/tempo sets TL_D3_STX=1 when unset; the binary's default

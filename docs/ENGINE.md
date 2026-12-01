@@ -137,6 +137,8 @@ Status: plan (2026-11-29). It sets budgets for disk3's read, commit and root pat
 - 300k: the whole 24-core box, with txgen on another box. That is 80 core-µs/tx and 3.3 µs/tx on L.
 - 1M: a box with 32 or more physical cores *(est.)*. At 1M, each core-µs per transaction is a whole core, and L has 1.0 µs/tx.
 
+Disk budget (NVMe ceilings, per-tx reads and bytes at 100k tx/s, CPU per IO): [engine/disk_budget.md](engine/disk_budget.md).
+
 ### 10.1 Budget per stage
 
 Each cell holds L µs/tx / parallel core-µs/tx / cores. Cores = parallel core-µs × rate, plus L's share. L is the one serial thread. The consensus thread is separate from it at 300k and 1M (10.6). Every budget is *(est.)*.
