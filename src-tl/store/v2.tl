@@ -3838,6 +3838,13 @@ fn v2_join_set(on: u64) -> u64 {
     return 0;
 }
 
+// 1 when haddr (a hashed owner, 32 bytes) is the owner TL_V2_NRUN rewrites
+// as one packed run (the Nonce precompile's seen set): the join leaves its
+// pages alone. A stub (0) until the packed-run rewrite lands and fills it in.
+@span(haddr, 32) fn v2_nrun_owner(haddr: u64) -> u64 {
+    return 0;
+}
+
 // The bytes records [0, n) of v2_mr use as one page (pf_used), adding
 // until they reach lim; V2_JOINNO when they do not fit one page.
 @span(owner, 32) fn v2_fill1(x: V2Idx, owner: u64, n: u64, lim: u64) -> u64 {
@@ -3950,7 +3957,7 @@ fn v2_join_free(pid: u64) -> u64 {
         } else {
             let n2 = v2_merge_recs(x, d, s, e2);
             let nj = 0;
-            if n2 > 0 && v2_join_on() == 1 && v2_fill1(x, owner, n2, V2_JOINLO) < V2_JOINLO {
+            if n2 > 0 && v2_join_on() == 1 && (x != V2Idx.Fs || v2_nrun_owner(owner) == 0) && v2_fill1(x, owner, n2, V2_JOINLO) < V2_JOINLO {
                 let last = pos2;
                 let it5 = 0;
                 while nj < V2_JOINMAX && it5 < V2_JOINMAX fuel V2_JOINMAX {
