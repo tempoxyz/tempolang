@@ -121,7 +121,11 @@ var xbg_f3: [u64; 64];
 var xbg_n1: u64;
 var xbg_n2: u64;
 var xbg_n3: u64;
-var xbg_tk: [u64; 4672];             // per cell: 1 taken
+enum XbgCell {
+    Free, // on its class's free list
+    Taken, // a raw's bytes, owned by a ref (or about to be)
+}
+var xbg_tk: [XbgCell; 4672];         // per cell
 var xbg_or: [u64; 4672];             // per cell: its record's ref + 1 (0: none yet)
 var xbg_live: u64;                   // cells taken
 var xbg_n_put: u64;                  // raws stored, cells taken back, feeds stopped for want of a cell
@@ -182,7 +186,7 @@ fn xbg_fill() -> u64 {
 
 // Taken cell c's first n bytes (halts unless c is taken and holds n).
 @span(return, n) fn xbg_at(c: u64, n: u64) -> u64 {
-    if xbg_base == 0 || c >= XBG_N || n > xbg_cap(c) || xbg_tk[c] != 1 {
+    if xbg_base == 0 || c >= XBG_N || n > xbg_cap(c) || xbg_tk[c] != XbgCell.Taken {
         exit(70);
     }
     if c < XBG_N1 {
@@ -195,10 +199,10 @@ fn xbg_fill() -> u64 {
 }
 
 fn xbg_got(c: u64) -> u64 {
-    if c >= XBG_N || xbg_tk[c] != 0 {
+    if c >= XBG_N || xbg_tk[c] != XbgCell.Free {
         return XBG_NONE;
     }
-    xbg_tk[c] = 1;
+    xbg_tk[c] = XbgCell.Taken;
     xbg_or[c] = 0;
     xbg_live = wadd(xbg_live, 1);
     return c;
@@ -234,10 +238,10 @@ fn xbg_take1(n: u64) -> u64 {
 
 // Cell c back to its class (0 when it was not taken).
 fn xbg_free(c: u64) -> u64 {
-    if c >= XBG_N || xbg_tk[c] != 1 {
+    if c >= XBG_N || xbg_tk[c] != XbgCell.Taken {
         return 0;
     }
-    xbg_tk[c] = 0;
+    xbg_tk[c] = XbgCell.Free;
     xbg_or[c] = 0;
     xbg_live = wsub(xbg_live, 1);
     if c < XBG_N1 {
@@ -264,7 +268,7 @@ fn xbg_free(c: u64) -> u64 {
 
 // Taken cell c is ref r's record's from now on (its raw_ref names it).
 fn xbg_own(c: u64, r: u64) -> u64 {
-    if c < XBG_N && xbg_tk[c] == 1 {
+    if c < XBG_N && xbg_tk[c] == XbgCell.Taken {
         xbg_or[c] = wadd(r, 1);
         xbg_n_put = wadd(xbg_n_put, 1);
     }
@@ -301,7 +305,7 @@ fn xbg_reclaim() -> u64 {
     let c = 0;
     while c < XBG_N fuel 4672 {
         let o = xbg_or[c];
-        if xbg_tk[c] == 1 && o != 0 {
+        if xbg_tk[c] == XbgCell.Taken && o != 0 {
             if xbg_holds(o - 1, c) == 0 {
                 k = wadd(k, xbg_free(c));
             }
