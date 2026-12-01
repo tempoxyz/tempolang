@@ -1534,12 +1534,15 @@ var sfh_pc: u64;               // store/state.tl st_ahead's chunk of the ring (T
 
 // The store's first-use mappings made at startup (node/val_glue.tl
 // node_start, before any fork), not on the block path: the trie flush's
-// tables (store/mpt_mem.tl mm_fl_map) and the slots overlay (store/state.tl
-// st_x_map), untouched reservations. Not st_init (node_start applies the
-// input's state sizes later). node/state_disk3_stub.tl has the no-op.
+// tables (store/mpt_mem.tl mm_fl_map), the slots overlay (store/state.tl
+// st_x_map) and, with TL_FULL_R3=1, what r3's starts run on
+// (store/state_r3.tl sr3_prep), untouched reservations. Not st_init
+// (node_start applies the input's state sizes later).
+// node/state_disk3_stub.tl has the no-op.
 @init fn st_warm() -> u64 {
     mm_fl_map();
     st_x_map();
+    sr3_prep();
     return 0;
 }
 
