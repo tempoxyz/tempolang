@@ -19,6 +19,25 @@ are about the spec's own declared invariant as tlc run evaluates it
 after every op). Step invariants (old(..), when) are proved in the cell-wise
 form their text states.
 
+## Scoreboard
+
+Of tempo's 47 runtime checks, as their specs state them:
+
+| Status | Checks |
+|---|---|
+| proved for every op (spec-level) | TEMPO-TIP20-SUPPLY-CAP (tip20, tip20_core, tip20_node), TEMPO-TIP20-BALANCE-SUM (as ==, stronger than the check's <=), TEMPO-ACCOUNT-COMMITMENT-KEPT (configurable_once) |
+| proved in a weaker or summed form | TEMPO-FEE5 and TEMPO-FEE5-STEP (summed over tokens, as an equality and per op exactly), TEMPO-AMM14 (summed over pools, without the 1000 margin), TEMPO-DEX10 (internal and escrow totals, no holdings cell in the spec) |
+| level (a) or (b), not proved in Lean | ROLE-AUTHZ, AMM2, AMM3, AMM4, AMM5, AMM30, AMM-EXIT, DEX10-STEP, KEYCHAIN-REVOKED/EXPIRED-KEY-SPENDS, KEYCHAIN-SPEND-LIMIT, ACCOUNT-COMMITMENT-BY-SELF, UPDATE-QUORUM, UPDATE-VERSION, UPGRADE-ROOT, UPGRADE-FRESH, UPGRADE-CONFIG, GRANT-AUTHORITY (per-op ensures and keyed forms; check.tl proves the stated clauses) |
+| level (c): node behaviour | TRANSFER-EVENTS, CLAIM-AUTHORITY, BLOCK-GAS-MONOTONIC and the remaining TEMPO-ACCOUNT-* checks |
+
+Nonces: nonce.tl nonce_mono and ptr_bound, tip20.tl's permit nonce_mono and
+receive_policy_guard's nonce_bound are proved; receive_policy_guard's
+nonce_mono (its counter is set, not only added to) and nonce.tl's
+nonce_u64 are not.
+
+All of these are about the specs under the Lean semantics; README.md says
+what links them to the node.
+
 Headline theorems (Invariants/Headline.lean), in plain terms:
 
 | Theorem | Statement | Catalogue |
