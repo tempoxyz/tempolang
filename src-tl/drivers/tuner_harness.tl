@@ -33,7 +33,9 @@
 // the harness builds context headers without one), its body against the
 // header, and its transactions execute in build mode (node/import.tl
 // imp_build: the header's gas used, receipts root, bloom and state root are
-// the block's outputs, not checks), stopping at the first block that fails.
+// the block's outputs, not checks; imp_build_sys: a pre-T4 block's system
+// txs are validated and run as import runs them), stopping at the first
+// block that fails.
 // The response:
 //
 //   P <block> decode                       block b (or one of its txs) does
@@ -352,6 +354,7 @@ fn main() -> u64 {
     }
     imp_init(imp_sched_spec(chain));
     imp_build = 1;
+    imp_build_sys = ImpSysTx.Run;
     imp_b_skip = 0;
     imp_keep = 1;
     if_txquiet = 1;
