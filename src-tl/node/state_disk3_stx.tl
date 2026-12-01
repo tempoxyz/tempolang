@@ -183,16 +183,34 @@ var d3x_stream: u64;
 var d3x_mpid: u64;
 var d3x_mt0: u64;
 var d3x_mend: u64;
-var d3x_mz: u64;
+// The watched merge child: running, or seen ended (a zombie or gone).
+machine D3xMerge {
+    Running, Ended;
+    Running -> Ended;
+    * -> Running;
+}
+var d3x_mz: D3xMerge;
 var d3x_mwb: u64;
 var d3x_mcpu: u64;
 var d3x_mk: u64;
 var d3x_nfork: u64;                // v2m_stat(0) and (1) as the stager last saw them
 var d3x_nadopt: u64;
-var d3x_adtimed: u64;              // 1: the adoption d3x_mnote sees was timed (d3x_adopt_pre)
+// The adoption d3x_mnote sees: untimed, or timed (d3x_adopt_pre, d3x_mwait).
+machine D3xAdopt {
+    Untimed, Timed;
+    * -> Untimed;
+    * -> Timed;
+}
+var d3x_adtimed: D3xAdopt;
 var d3x_adt: u64;                  // ns of the entry's timed adoption
 var d3x_tdone: u64;                // ns at the last finalization
-var d3x_bl: u64;                   // 1: an entry waited when it ended
+// The last entry: no entry waited when it ended, or one did.
+machine D3xLag {
+    Caught, Waited;
+    Caught -> Waited;
+    * -> Caught;
+}
+var d3x_bl: D3xLag;
 var d3x_q: u64;                    // the entry the stager is at
 var d3x_pb: [u8; 1024];            // a /proc file read
 var d3x_pwn: u64;                  // the mempool process: pins that waited, their ns
@@ -325,7 +343,13 @@ var d3x_sxns: u64;                 // the stager: ns publishing
 const D3X_SXW = 250000000;
 var d3x_sxw: [u8; 64] = "v2sx inst=| fall=| bad=| pub=| skip=| pubus=| dfr=| dto=|";
 var d3x_rb: u64;                   // the ring's bytes in use: D3X_AB, or TL_D3X_RING's
-var d3x_res: u64;                  // 1: resident (TL_D3X_RING set)
+// The ring: windows populated ahead of the head, or resident (TL_D3X_RING).
+machine D3xRing {
+    Mapped, Resident;
+    Mapped -> Resident;
+    * -> Mapped;
+}
+var d3x_res: D3xRing;
 var d3x_lim: u64;                  // the write end published last (D3X_HMAX's value: the highest since the stager's start)
 var d3x_m_hmax: [u8; 48] = "state_disk3: stager write end moved back";
 var d3x_ca: u64;                   // d3x_build: the account entry checked last (0: none)
@@ -524,7 +548,7 @@ fn d3x_reclaim() -> u64 {
 }
 
 fn d3x_reclaim0() -> u64 {
-    if d3x_on != D3xRole.Leader || d3x_ar == 0 || d3x_res == 1 || d3x_ispub() == 0 {
+    if d3x_on != D3xRole.Leader || d3x_ar == 0 || d3x_res == D3xRing.Resident || d3x_ispub() == 0 {
         return 0;
     }
     // the window: D3X_POPW, or two of the last entry's size when that is
@@ -1592,13 +1616,13 @@ fn d3x_pfld(pid: u64, f: u64) -> u64 {
 // zombie (or gone) the time it was seen ended; a zombie's counts are
 // final (exact=1 on its line).
 fn d3x_mwatch() -> u64 {
-    if d3x_on != D3xRole.Stager || d3x_mpid == 0 || d3x_mz == 1 {
+    if d3x_on != D3xRole.Stager || d3x_mpid == 0 || d3x_mz == D3xMerge.Ended {
         return 0;
     }
     let n = d3x_pread(d3x_mpid, 0);
     let now = r3s_now();
     if n == 0 || n > 1023 {
-        d3x_mz = 1;
+        d3x_mz = D3xMerge.Ended;
         d3x_mend = now;
         return 0;
     }
@@ -1655,7 +1679,7 @@ fn d3x_mwatch() -> u64 {
         i = i + 1;
     }
     if st == 'Z' || st == 'X' {
-        d3x_mz = 1;
+        d3x_mz = D3xMerge.Ended;
         d3x_mend = now;
     }
     return 0;
@@ -1687,14 +1711,14 @@ fn d3x_mnote() -> u64 {
     let a = v2m_stat(1);
     if a != d3x_nadopt {
         d3x_nadopt = a;
-        if d3x_adtimed == 0 {
+        if d3x_adtimed == D3xAdopt.Untimed {
             d3x_cadd(D3X_ADIN, 1);
         }
-        d3x_adtimed = 0;
+        d3x_adtimed = D3xAdopt.Untimed;
         if d3x_mpid != 0 {
             let end = d3x_mend;
             let ex = 1;
-            if d3x_mz == 0 {
+            if d3x_mz == D3xMerge.Running {
                 end = now;
                 ex = 0;
             }
@@ -1731,7 +1755,7 @@ fn d3x_mnote() -> u64 {
         d3x_mpid = v2m_pid;
         d3x_mt0 = now;
         d3x_mend = 0;
-        d3x_mz = 0;
+        d3x_mz = D3xMerge.Running;
         d3x_mwb = 0;
         d3x_mcpu = 0;
         d3x_mk = v2m_kfork;
@@ -1745,7 +1769,7 @@ fn d3x_mnote() -> u64 {
 fn d3x_adopt_pre() -> u64 {
     d3x_adt = 0;
     d3x_mwatch();
-    if d3x_mpid == 0 || d3x_mz == 0 || v2m_busy != 1 {
+    if d3x_mpid == 0 || d3x_mz == D3xMerge.Running || v2m_busy != 1 {
         return 0;
     }
     let t = r3s_now();
@@ -1756,7 +1780,7 @@ fn d3x_adopt_pre() -> u64 {
         d3x_cadd(D3X_ADN, 1);
         d3x_cadd(D3X_ADNS, dt);
         d3x_cmax(D3X_ADMAX, dt);
-        d3x_adtimed = 1;
+        d3x_adtimed = D3xAdopt.Timed;
     }
     return d3x_mnote();
 }
@@ -1767,14 +1791,14 @@ fn d3x_mwait() -> u64 {
     let it = 0;
     while v2m_busy == 1 && it < 100000000 fuel 100000000 {
         d3x_mwatch();
-        if d3x_mz == 1 || d3x_mpid == 0 {
+        if d3x_mz == D3xMerge.Ended || d3x_mpid == 0 {
             d3x_rc(v2m_poll(1), 9);
         } else {
             v2wd_nap(1000);
         }
         it = it + 1;
     }
-    d3x_adtimed = 1;
+    d3x_adtimed = D3xAdopt.Timed;
     return d3x_mnote();
 }
 
@@ -1783,13 +1807,13 @@ fn d3x_mwait() -> u64 {
 fn d3x_eline(q: u64, block: u64, t0: u64) -> u64 {
     let now = r3s_now();
     let gap = wsub(now, d3x_tdone);
-    if d3x_bl == 1 && d3x_tdone != 0 {
+    if d3x_bl == D3xLag.Waited && d3x_tdone != 0 {
         d3x_cmax(D3X_GAPMAX, gap);
     }
     let lag = wsub(d3x_cr(D3X_PUT), wadd(q, 1));
-    d3x_bl = 0;
+    d3x_bl = D3xLag.Caught;
     if lag > 0 {
-        d3x_bl = 1;
+        d3x_bl = D3xLag.Waited;
     }
     if d3x_log == 1 {
         d3_say(bufaddr(d3x_m_x), 8);
@@ -2370,7 +2394,16 @@ fn d3xw_read(n: u64) -> u64 {
 var d3xw_np: u64;                  // pages read
 var d3xw_nb: u64;                  // batches
 @capacity(D3XW_B, drop) var d3xw_q: u64; // offsets queued in d3xw_offs (full: read as a batch)
-var d3xw_stop: u64;                // 1: an adoption moved, the merge is over
+// The warmer: going, or stopped (an adoption moved, the merge is over).
+// d3xw_queue and the sweep's pacing set it without a test, so Stopped's
+// edge to itself is declared.
+machine D3xwRun {
+    Going, Stopped;
+    Going -> Stopped;
+    Stopped -> Stopped;
+    * -> Going;
+}
+var d3xw_stop: D3xwRun;
 var d3xw_ad0: u64;                 // v2e_adoptions() at the fork
 var d3xw_bm: u64;                  // mode 1: the positions' bitmap (D3XW_BMAX bytes mapped), 0 none
 var d3xw_bmb: u64;                 // its bytes in use (8 per 64 positions)
@@ -2397,7 +2430,7 @@ fn d3xw_queue(pid: u64) -> u64 {
         d3xw_nb = wadd(d3xw_nb, 1);
         d3xw_q = 0;
         if v2e_adoptions() != d3xw_ad0 {
-            d3xw_stop = 1;
+            d3xw_stop = D3xwRun.Stopped;
         }
     }
     return 0;
@@ -2436,10 +2469,10 @@ fn d3xw_scan() -> u64 {
     let first = V2X_NONE;
     let lastpos = V2X_NONE;
     let l = 0;
-    while l < nl && d3xw_stop == 0 && l < V2L_LCAP fuel V2L_LCAP {
+    while l < nl && d3xw_stop == D3xwRun.Going && l < V2L_LCAP fuel V2L_LCAP {
         let ns = v2l_ns(l);
         let s = 0;
-        while s < ns && d3xw_stop == 0 && s < V2_SSCAP fuel V2_SSCAP {
+        while s < ns && d3xw_stop == D3xwRun.Going && s < V2_SSCAP fuel V2_SSCAP {
             let r = v2l_se(l, s);
             let k1 = v2_k8(mpt_sl(r, V2_SSE, 0, 8));
             if have == 0 || k1 != lastk {
@@ -2553,32 +2586,32 @@ fn d3xw_sweep() -> u64 {
         nw = D3XW_BMAX / 8;
     }
     let w = 0;
-    while w < nw && d3xw_stop == 0 fuel 16777216 {
+    while w < nw && d3xw_stop == D3xwRun.Going fuel 16777216 {
         let word = d3xw_word(w);
         let b = 0;
-        while word != 0 && b < 64 && d3xw_stop == 0 fuel 64 {
+        while word != 0 && b < 64 && d3xw_stop == D3xwRun.Going fuel 64 {
             if (word >> b) & 1 == 1 {
                 if pace == 1 && r % D3XW_B == 0 {
                     let c = d3xw_syscr();
                     if c == V2X_NONE {
-                        d3xw_stop = 1;
+                        d3xw_stop = D3xwRun.Stopped;
                     } else {
                         done = wsub(c, s0);
                     }
                     let it = 0;
-                    while d3xw_stop == 0 && r > wadd(done, D3XW_WIN) && it < 1000000 fuel 1000000 {
+                    while d3xw_stop == D3xwRun.Going && r > wadd(done, D3XW_WIN) && it < 1000000 fuel 1000000 {
                         v2wd_nap(500);
                         d3xw_nwait = wadd(d3xw_nwait, 1);
                         c = d3xw_syscr();
                         if c == V2X_NONE || v2e_adoptions() != d3xw_ad0 {
-                            d3xw_stop = 1;
+                            d3xw_stop = D3xwRun.Stopped;
                         } else {
                             done = wsub(c, s0);
                         }
                         it = it + 1;
                     }
                 }
-                if d3xw_stop == 0 {
+                if d3xw_stop == D3xwRun.Going {
                     if pace == 1 && wadd(r, D3XW_B) < done {
                         d3xw_nskip = wadd(d3xw_nskip, 1);
                     } else {
@@ -2602,7 +2635,7 @@ fn d3xw_run(ppid: u64) -> u64 {
     d3xw_np = 0;
     d3xw_nb = 0;
     d3xw_q = 0;
-    d3xw_stop = 0;
+    d3xw_stop = D3xwRun.Going;
     d3xw_nskip = 0;
     d3xw_nwait = 0;
     d3xw_bm = 0;
@@ -2619,7 +2652,7 @@ fn d3xw_run(ppid: u64) -> u64 {
     if d3xw_bm != 0 {
         d3xw_sweep();
     }
-    if d3xw_q > 0 && d3xw_stop == 0 {
+    if d3xw_q > 0 && d3xw_stop == D3xwRun.Going {
         d3xw_np = wadd(d3xw_np, d3xw_read(d3xw_q));
         d3xw_nb = wadd(d3xw_nb, 1);
     }
@@ -2742,7 +2775,7 @@ fn d3x_child(ppid: u64) -> ! {
     d3x_pz = 0;
     d3x_pa = 0;
     d3x_rb = D3X_AB;
-    d3x_res = 0;
+    d3x_res = D3xRing.Mapped;
     // the default scales with the record budget (d3_mib / 16, 512 at
     // most budgets up to 8 GiB, 640 at 10 GiB, at most the mapping): one
     // block's entries and the kept chain must fit, else d3x_room exits 95
@@ -2762,12 +2795,12 @@ fn d3x_child(ppid: u64) -> ! {
             rmib = D3X_AB / 1048576;
         }
         d3x_rb = wmul(rmib, 1048576);
-        d3x_res = 1;
+        d3x_res = D3xRing.Resident;
     }
     // the ring's first window present before anything forks (d3x_reclaim
     // keeps it ahead of the head from then on), or all of it when resident
     if d3x_ar != 0 {
-        if d3x_res == 1 {
+        if d3x_res == D3xRing.Resident {
             v3t_populate(d3x_ar, D3X_AB, 0, d3x_rb);
             d3x_pa = d3x_rb;
         } else {
@@ -3039,7 +3072,6 @@ unitless d3x_cr.off "an offset in the stager control page, kept u64: callers pas
 unitless d3x_cw.off "an offset in the stager control page, kept u64: callers pass D3X_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
 unitless d3x_cadd.off "an offset in the stager control page, kept u64: callers pass D3X_* consts, as d3x_cr's";
 unitless d3x_cmax.off "an offset in the stager control page, kept u64: callers pass D3X_* consts, as d3x_cr's";
-unitless d3x_adtimed "a 0/1 flag (the adoption d3x_mnote sees was timed), not a time";
 unitless d3x_cwp.off "an offset in the stager control page, kept u64: callers pass D3X_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
 // The shared index's line (store/v2.tl v2sx_stat; dfr and dto the view
 // advances deferred and given up waiting), when it is on.
