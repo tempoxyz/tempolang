@@ -11,7 +11,7 @@ cd "$(dirname "$0")/../.."
 T=$(mktemp -d "${TMPDIR:-/tmp}/xetest.XXXXXX")
 trap 'rm -rf "$T"' EXIT INT TERM
 TLC=tests/crypto/tlc.sh
-L="src-tl/rt.tl src-tl/sys.tl src-tl/xe/xe_rec.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_mem.tl src-tl/xe/xe_aix.tl"
+L="src-tl/rt.tl src-tl/lib/os.tl src-tl/sys.tl src-tl/xe/xe_rec.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_mem.tl src-tl/xe/xe_aix.tl"
 fail=0
 # canary NAME SED: xe_adm.tl edited by SED must fail the property test
 canary() {

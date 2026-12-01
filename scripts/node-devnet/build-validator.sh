@@ -91,13 +91,13 @@ PD3Q=$S/node/pipe_d3q_none.tl
 # (every proposal kept in JOURNAL.cand before the vote, as PIPE_PROPOSE=1's)
 [ -n "${XE_GLUE:-}" ] && VGP="$S/node/pipe_cand.tl $XE_GLUE"
 SD2=$(mktemp -d)
-HEAD="$S/rt.tl $S/world/os.tl $S/sys.tl $S/node/hex.tl"
+HEAD="$S/rt.tl $S/lib/os.tl $S/world/os.tl $S/sys.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 NODE="$CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $S/node/voter.tl $S/node/propose.tl $S/node/admok.tl $S/node/pr_lane.tl $S/node/enc_bnd.tl $S/node/pr_hx.tl $S/node/pr_held.tl $S/node/vt_cert_none.tl $XE_FILES"
 # the validator's list, minus what the node already links and the stub hooks
 SX=""
 for x in $(cat "$S/tests/sx_validator.files"); do
-  case "$x" in rt.tl|sys.tl|rlp.tl|consensus/hooks_stub.tl) continue;; esac
+  case "$x" in rt.tl|lib/os.tl|sys.tl|rlp.tl|consensus/hooks_stub.tl) continue;; esac
   case " $NODE " in *" $S/$x "*) continue;; esac
   # crypto files exec (or CRYPTO_DIR) already links under another path
   case "$x" in crypto/*) case " $NODE " in *"/$(basename "$x") "*) continue;; esac;; esac

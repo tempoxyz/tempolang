@@ -33,7 +33,7 @@ RPC="$RPC_FILES $S/node/rpc_sink_none.tl"
 RPC="$RPC $S/node/rpc_trace_state.tl $S/node/rpc_trace.tl $S/node/rpc_trace_struct.tl $S/node/rpc_trace_parity.tl $S/node/rpc_trace_call.tl"
 # the build's files but its driver; none test-only (scripts/testonly.sh;
 # DRIVER may name a test driver)
-FL="$S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl
+FL="$S/rt.tl $S/lib/os.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl
   $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $FINS $S/node/import.tl $S/exec/par_ahead.tl $S/node/fpx.tl
   $S/node/follow.tl $SNAP $RPC"
 . "$(dirname "$0")/../testonly.sh"

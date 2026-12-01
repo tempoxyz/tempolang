@@ -150,7 +150,6 @@ src-tl/drivers/node_enc_bnd.tl	neb_argv	argv	sys
 src-tl/drivers/node_enc_bnd.tl	neb_perf_open	syscall	sys
 src-tl/drivers/node_follow.tl	ys_memfd	syscall	sys
 src-tl/drivers/node_follow.tl	ys_fdmap	syscall	sys
-src-tl/drivers/node_follow.tl	ys_madv	syscall	sys
 src-tl/drivers/node_follow.tl	ys_exec	syscall	sys
 src-tl/drivers/node_state_disk.tl	d_code	region_global	regions
 src-tl/drivers/ws_client.tl	wc_argv1	argv	sys
@@ -312,6 +311,7 @@ src-tl/lib/json.tl	j_hex_bytes	byte_loop	crypto
 src-tl/lib/mem.tl	mem_alloc64	arena_alloc	regions
 src-tl/lib/mem.tl	mem_sl	region_param	regions
 src-tl/lib/mem.tl	mem_at	region_param	regions
+src-tl/lib/os.tl	os_madv	syscall	sys
 src-tl/mixnet_follow/follow.tl	mf_sys_abi	syscall	sys
 src-tl/net/args.tl	na_arg	argv	sys
 src-tl/net/bstore.tl	bs_tld	region_global	regions
@@ -348,7 +348,6 @@ src-tl/node/handler.tl	hd_eq	byte_loop	crypto
 src-tl/node/handler.tl	hd_cto_at	region_global	regions
 src-tl/node/handler.tl	hd_cdata_at	region_global	regions
 src-tl/node/handler.tl	hd_envp	region_global	regions
-src-tl/node/handler.tl	hd_fk_madv	syscall	sys
 src-tl/node/handler.tl	hd_lg_add	region_global	regions
 src-tl/node/handler.tl	hd_wa_at	region_global	regions
 src-tl/node/handler.tl	hd_hx_rec	region_global	regions
@@ -440,7 +439,6 @@ src-tl/store/mpt.tl	mpt_slw	region_param	regions
 src-tl/store/mpt_mem.tl	mm_at	region_global	regions
 src-tl/store/mpt_mem.tl	mm_os_init	syscall	sys
 src-tl/store/mpt_mem.tl	mm_pf	jit_cpu	sys
-src-tl/store/mpt_mem.tl	mm_madv	syscall	sys
 src-tl/store/r3.tl	r3_pool	region_global	regions
 src-tl/store/r3.tl	r3_lmj_call	jit_cpu	sys
 src-tl/store/r3.tl	r3_bmj_call	jit_cpu	sys
@@ -549,4 +547,3 @@ src-tl/xe/xe_sys.tl	xo_environ	syscall	sys
 src-tl/exec/forks.tl	fk_rt_bufp	region_global	regions
 src-tl/exec/forks.tl	fk_rt_hbp	region_global	regions
 src-tl/xe/xe_adm.tl	xad_at	region_global	regions
-src-tl/xe/xe_sys.tl	xo_madv	syscall	sys

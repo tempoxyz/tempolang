@@ -112,9 +112,9 @@ var v2l_rscan: u64;               // 1: a reader that keeps no union (v2l_rd_sca
     if v2l_ready == 1 {
         return 0;
     }
-    v2l_ar = v2l_shm(V2L_ARB);
-    v2l_tab = v2l_shm(V2L_TB);
-    v2l_ctl = v2l_shm(V2L_CB);
+    v2l_ar = os_shm(V2L_ARB, 2097152, 78);
+    v2l_tab = os_shm(V2L_TB, 2097152, 78);
+    v2l_ctl = os_shm(V2L_CB, 2097152, 78);
     v2l_pid = v2l_getpid();
     v2l_ov = mpt_block(V2L_OVB, 1);
     v2l_ov2 = mpt_block(V2L_OVB, 1);
@@ -125,23 +125,9 @@ var v2l_rscan: u64;               // 1: a reader that keeps no union (v2l_rd_sca
 
 // --- the shared regions ----------------------------------------------------------
 
-// The layer index's shared regions, process ids and page release.
-world v2_delta_os { spawn: v2l_shm, v2l_getpid, v2l_alive; disk: v2l_punch_raw; }
-
-// The index's regions ask for huge pages, as v3t_shm's do: fork(2) copies no
-// page tables of shared memory, so every forked reader (the mempool process,
-// the build and verify children) faults at its first touch of each page;
-// where the host's shmem honours MADV_HUGEPAGE (shmem_enabled advise, the
-// harness's TL_SHMEM_THP) a fault maps 2 MiB. Maps under 2 MiB stay as they are.
-// mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS |
-// MAP_NORESERVE): n bytes shared with the processes forked after it; then,
-// for n of 2 MiB or more, madvise(p, n, MADV_HUGEPAGE), its result ignored.
-@halts("start-up: halts (78) when the shared mmap fails") @span(return, n) fn v2l_shm(n: u64) -> u64 {
-    let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if p > 18446744073709547520 || p == 0 { exit(78); }
-    if n >= 2097152 { syscall6(28, p, n, 14, 0, 0, 0); }
-    return p;
-}
+// The layer index's process ids (its shared regions and page release are
+// lib/os.tl os_shm and os_punch).
+world v2_delta_os { spawn: v2l_getpid, v2l_alive; }
 
 @total fn v2l_getpid() -> u64 {
     return syscall6(39, 0, 0, 0, 0, 0, 0);
@@ -155,10 +141,6 @@ world v2_delta_os { spawn: v2l_shm, v2l_getpid, v2l_alive; disk: v2l_punch_raw; 
         return 1;
     }
     return 0;
-}
-
-@total @span(p, n) fn v2l_punch_raw(p: u64, n: u64) -> u64 {
-    return syscall6(28, p, n, 9, 0, 0, 0);
 }
 
 // The process that writes the shared regions from now on (disk3's stager,
@@ -306,7 +288,7 @@ fn v2l_punch(a: u64, b: u64) -> u64 {
     if y > x && y <= V2L_ARB {
         let len = y - x;
         let q = v2l_at(x, len);
-        v2l_punch_raw(q, len);
+        os_punch(q, len);
         v2l_punched = wadd(v2l_punched, len);
     }
     return 0;

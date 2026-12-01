@@ -13,6 +13,7 @@
 # harness defines the rest: the store's layers, pages and superblock as a
 # model (one merge child, M), and r3's control page words.
 rt.tl
+lib/os.tl
 store/lines.tl
 xe/xe_sys.tl
 !node/state_disk3_stx.tl

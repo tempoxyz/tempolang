@@ -2,6 +2,7 @@
 # owner map and filter shrunk (16 entries, 1,024 bits), so a version's
 # copy and a first version's zeroing touch a few hundred words.
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/layout.tl
 crypto/keccak.tl

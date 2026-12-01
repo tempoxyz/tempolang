@@ -5822,13 +5822,13 @@ fn v2sx_map() -> u64 {
     }
     v2sx_pdir = v2x_dir;
     v2sx_pcb = v2x_cb;
-    v2sx_b0 = v2l_shm(V2SX_BB);
-    v2sx_b1 = v2l_shm(V2SX_BB);
-    v2sx_b2 = v2l_shm(V2SX_BB);
+    v2sx_b0 = os_shm(V2SX_BB, 2097152, 78);
+    v2sx_b1 = os_shm(V2SX_BB, 2097152, 78);
+    v2sx_b2 = os_shm(V2SX_BB, 2097152, 78);
     v2sx_pg[0] = V2_NONE;
     v2sx_pg[1] = V2_NONE;
     v2sx_pg[2] = V2_NONE;
-    v2sx_h = v2l_shm(V2SX_HB);
+    v2sx_h = os_shm(V2SX_HB, 2097152, 78);
     return 0;
 }
 

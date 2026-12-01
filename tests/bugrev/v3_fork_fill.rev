@@ -1,5 +1,5 @@
 # The record table's one writer (docs/engine/disk3.md "Fork safety"): put
-# back an owner handle a fork does not clear (v3t_wof without
+# back an owner handle a fork does not clear (lib/os.tl os_wof without
 # MADV_WIPEONFORK, so the page is plain private memory every child inherits
 # with its 1). That is the hazard before this fix: a forked child of the
 # disk3 validator that read the state through bk_state_* (a recovery or
@@ -11,8 +11,8 @@
 # the owner's index then names an entry it never made: the driver fails.
 class=resource-lifecycle
 fix="this change (v3t_own, V3Own until fork, MADV_WIPEONFORK handle; d3_rd routes a forked process to the reader path or halts)"
-file=store/v3_rt.tl
-edit='s/if p <= 18446744073709547520 && syscall6\(28, p, 4096, 18, 0, 0, 0\) == 0 \{/if p <= 18446744073709547520 {/'
+file=lib/os.tl
+edit='s/if syscall6\(28, p, 4096, 18, 0, 0, 0\) != 0 \{/if p == 0 {/'
 build=files:v3_rt_fork
 run='3 3'
 want='a forked child inserted'

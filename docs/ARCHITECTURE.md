@@ -3121,7 +3121,7 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4981 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !`, in checked and @trusted function bodies alike, in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down. 4756 -> 5001 when @trusted bodies began to count (tlc meter0's x rows): trusted bodies now counted; no site added, and freeing a @trusted function no longer looks like adding halts. Lowered to 4981 when it landed on main: main had removed 20 halt sites since its base.
+Halt ratchet: halts_input <= 4971 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !`, in checked and @trusted function bodies alike, in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down. 4756 -> 5001 when @trusted bodies began to count (tlc meter0's x rows): trusted bodies now counted; no site added, and freeing a @trusted function no longer looks like adding halts. Lowered to 4981 when it landed on main: main had removed 20 halt sites since its base. Lowered to 4971 by the lib/os.tl fold.
 
 Raised from 4822 to 4829 when the fresh-mmap leaves left @trusted (their failure test became the plain comparison with the -errno range the registry reads): the 7 halts they always had count now (v2l_shm, v2i_shm, v2wd_shm, ur_map_ring and ur_map_sqes halt when the mmap fails, xo_wof when the mmap or its MADV_WIPEONFORK fails); no halt was added, and each says @halts("reason").
 
@@ -3141,9 +3141,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 571 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 553 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 4998 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 4940 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3325,7 +3325,7 @@ them).
 The check is source-and-binary, all inputs: it runs on the program, not on
 executions.
 
-Intrinsic class ratchet: raw_intrinsic_fns <= 111 trusted functions under src-tl that still hold a raw syscall6, call2 or mprotect site (scripts/meter.d/syscall.sh; 246 before the intrinsic registry; it only falls: lower it in the push that proves one; docs, "The intrinsic registry").
+Intrinsic class ratchet: raw_intrinsic_fns <= 108 trusted functions under src-tl that still hold a raw syscall6, call2 or mprotect site (scripts/meter.d/syscall.sh; 246 before the intrinsic registry; it only falls: lower it in the push that proves one; docs, "The intrinsic registry").
 
 Syscall contracts ratchet: syscall_contracts <= 32 "// syscall" contracts in src-tl/tl0c/intrinsics.tl (each a contract the kernel is trusted to keep; a new one comes with its differential test in tests/intrin and raises this with a reason).
 
@@ -3798,7 +3798,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/node_enc_bnd.tl` | `neb_perf_open` | perf_event_open(2) with neb_pa, a 128-byte perf_event_attr: the fd or an error |
 | `src-tl/drivers/node_follow.tl` | `ys_memfd` | memfd_create(2) of the NUL-terminated 8-byte global ys_mname: no other memory argument |
 | `src-tl/drivers/node_follow.tl` | `ys_fdmap` | mmap(2) with no hint of n read-write MAP_SHARED and MAP_NORESERVE bytes of fd, a memfd of at least n bytes: a result at or above 2^47 is the kernel's -errno and returns 0, any other maps n bytes |
-| `src-tl/drivers/node_follow.tl` | `ys_madv` | madvise(2) MADV_DONTFORK (10) or MADV_DOFORK (11), its only advice values (halts otherwise), of whole private anonymous mappings ys_dontfork read from /proc/self/maps (start and length as listed): the pages stay mapped in this process, only a fork leaves them out |
 | `src-tl/drivers/node_follow.tl` | `ys_exec` | execve(2) of the exec block ys_execblk wrote at s (s + 64 the NUL-terminated path, s the argv array, s + 16 the envp array, their strings inside its 512 bytes), in a child just forked, then exit_group(2) 127 when execve returns |
 | `src-tl/drivers/node_state_disk.tl` | `d_code` | if_code holds if_code_len bytes once state_code returned IfRes.Ok (the backend sets them together); read only right after that call |
 | `src-tl/drivers/ws_client.tl` | `wc_argv1` | argv: copies command-line argument 1 into the 16-byte wc_arg, at most 16 bytes |
@@ -3964,6 +3963,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/mem.tl` | `mem_alloc64` | arena allocation at init |
 | `src-tl/lib/mem.tl` | `mem_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/lib/mem.tl` | `mem_at` | address inside a span; @pre and a halting check keep i within it |
+| `src-tl/lib/os.tl` | `os_madv` | madvise(2) of [a, a + n), advice only one of 4, 10, 11, 14, 18, 19, 22, 23 (halts on any other). 14, 22 and 23 keep every page mapped with its contents (a huge-page hint, or the pages faulted in): store/mpt_mem.tl's pool, store/state.tl's tables, slabs and overlay, exec's index and cache pages (node/handler.tl hd_fk_madv). 4 (MADV_DONTNEED) zeroes the range, which its callers pass only for ranges whose contents they drop: exec's transient indexes before a worker rebuilds them (node/handler.tl exec_fork_fresh) and xe's spans (xe/xe_sys.tl xo_dontneed). 18/19 (MADV_WIPEONFORK/KEEPONFORK) are passed only for exec's indexes around the in-block workers' fork (node/handler.tl exec_fork_wipe), and 10/11 (MADV_DONTFORK/DOFORK) only for mappings the caller owns around forks of processes that never read them (store/mpt_mem.tl's pool and tables, xe's spans, the private mappings drivers/node_follow.tl reads from /proc/self/maps): this process keeps the pages and their contents, only what a later fork's child inherits changes |
 | `src-tl/mixnet_follow/follow.tl` | `mf_sys_abi` | execve(2) (nr 59: path the executable, a and b the 0-terminated mf_av and mf_env tables) or access(2), chdir(2), unlink(2) (nr 21, 80, 87) of path: every string passed is NUL-terminated (a literal, an argv copy or an mf_pool string mf_len measured) |
 | `src-tl/net/args.tl` | `na_arg` | argv: copies argument i into na_a[0..4095) |
 | `src-tl/net/bstore.tl` | `bs_tld` | bs_tab halts unless word i is inside word table k (a bs_open mem_alloc64 span of its length) |
@@ -4000,7 +4000,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/handler.tl` | `hd_cto_at` | hd_cto[k] is 0 (a create) or po[tf], the decoded to of call k, and hd_ctol[k] its length pl[tf] (hd_calls_of, their only stores); halts unless k < hd_ncalls, the pointer is nonzero and its length is 20 |
 | `src-tl/node/handler.tl` | `hd_cdata_at` | hd_cdata[k] is po[df], the decoded data of call k, hd_clen[k] bytes (hd_calls_of stores both); halts unless k < hd_ncalls and n <= hd_clen[k] |
 | `src-tl/node/handler.tl` | `hd_envp` | hd_env is 0 or the BE_SIZE-byte block env record hd_aa was given (its only assignment); halts on 0 |
-| `src-tl/node/handler.tl` | `hd_fk_madv` | hd_fk_a[i], hd_fk_l[i] are 0 or a page-aligned interior of an exec index (hd_fk_set) or hd_mc's HD_MC_BYTES (exec_nocow_fresh), their only stores; adv is one of its callers' literals 4, 18, 19, 23, which keep the range mapped |
 | `src-tl/node/handler.tl` | `hd_lg_add` | logs.tl's record layout in lg_init's LG_HEAP-byte heap and LG_MAX-entry table; halts unless ntop <= 4 and the 44 + 32 * ntop + n record bytes at lg_hp fit in LG_HEAP, and past LG_MAX logs; copies a20 (20 bytes), ntop topic words and n data bytes |
 | `src-tl/node/handler.tl` | `hd_wa_at` | sg_wa, sg_wa_len are set together (sig_prim: the WebAuthn data, inside the decoded span (a, n) sig_parse read, which stays mapped with the pool; saves restore both); halts unless k == sg_wa_len |
 | `src-tl/node/handler.tl` | `hd_hx_rec` | hd_hx is imp_hx, import.tl's arena_alloc(IMP_MAX_TX * HD_HX) (its only assignment, beside hd_hx_n, the block's tx count); 0 outside the block's hd_hx_n slots, else record tx - hd_hx_t0; halts unless hd_hx_n <= IMP_MAX_TX |
@@ -4093,7 +4092,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/mpt_mem.tl` | `mm_at` | mm_pool maps mm_cap bytes once mm_init set it (mm_os_init halts unless it maps them; state.tl's pool sharing only remaps them MAP_FIXED, and mm_fork_skip's MADV_DONTFORK keeps them mapped in this process); p - mm_pool <= mm_cap and k <= mm_cap - (p - mm_pool) are checked (halts otherwise) |
 | `src-tl/store/mpt_mem.tl` | `mm_os_init` | mmap(2) of n bytes for the pool (halts when it fails, so the result maps n bytes) and madvise(2) MADV_HUGEPAGE on them; mprotect(2) read+exec of img, a page mapped for the stubs alone (mm_pf_build) that nothing writes after: mm_pf_code |
 | `src-tl/store/mpt_mem.tl` | `mm_pf` | call2 of a stub mm_pf_build assembled (mm_os_init sealed it read+exec): + 0 and + 64 only prefetch (never fault, write nothing); + 512 reads node words of the trie its cursor a (in mm_pw) names, and the cursor's 32-byte key, and writes only the cursor |
-| `src-tl/store/mpt_mem.tl` | `mm_madv` | madvise(2): 14 (MADV_HUGEPAGE), 22 (MADV_POPULATE_READ) and 23 (MADV_POPULATE_WRITE) of pool pages, and of store/state.tl's tables, slabs and overlay, keep them mapped with their contents (a hint, or the pages faulted in); 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), and of the pool, tables and slabs store/state.tl mapped at its fixed range around forks of processes that read no state (mm_fork_idle), and of the whole private mappings store/state_r3.tl sr3_scan found in /proc/self/maps (start and length as listed) around forks of r3's workers, which never read them (sr3_fork_skip), so they stay mapped in every process that reads them |
 | `src-tl/store/r3.tl` | `r3_pool` | r3_pw is a global array of R3_PW words, R3_PB bytes: its address (an argument naming a global array passes its address) maps R3_PB bytes |
 | `src-tl/store/r3.tl` | `r3_lmj_call` | calls r3_lmj, generated once by r3_lmj_build in the process that starts r3 and never rewritten, only when it is not 0, with d below 256 in the top byte of the user address ln: it reads only ln[0, 96) and writes only w[49, 169), and returns 0 or len << 16 plus 76 or 77, the message being len bytes from there |
 | `src-tl/store/r3.tl` | `r3_bmj_call` | calls r3_bmj, generated once by r3_bmj_build in the process that starts r3 and never rewritten, only when it is not 0: it reads only xn[0, 768) and writes only w[5, 537), and returns 0 or len << 16 plus 5 or 6, the message being len bytes from w + 5 or w + 6 |
@@ -4200,7 +4198,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_st.tl` | `xs_ctlp` | xs_ctl is 0 or the xs_ctlb-byte shared region xs_open took from xe_mem's plan (xm_at), xs_ctlb >= XS_CTLB; halts on 0 |
 | `src-tl/xe/xe_sys.tl` | `xo_map` | raw syscalls: mmap(NULL, len, PROT_READ   PROT_WRITE, MAP_SHARED or MAP_PRIVATE   MAP_ANONYMOUS, with MAP_HUGETLB   MAP_HUGE_2MB and len = n rounded up to 2 MiB first when asked, else MAP_NORESERVE and len = n), then madvise(MADV_HUGEPAGE or MADV_NOHUGEPAGE) on that mapping, then xo_populate when asked; with XO_HUGE1G and XO_HUGETLB first the same with MAP_HUGE_1GB and len = n rounded up to 1 GiB; halts when the plain mmap fails, so the result maps at least n bytes |
 | `src-tl/xe/xe_sys.tl` | `xo_unmap` | raw syscall: munmap(a, len) of a mapping xo_map made with this n, len rounded to 2 MiB or 1 GiB as xo_map rounded it when got says hugetlb; the caller drops its span |
-| `src-tl/xe/xe_sys.tl` | `xo_madv` | raw syscall: madvise(a, n, how) on the caller's n-byte span at a, how DONTNEED 4 (pages read back as zeros), DONTFORK 10 or DOFORK 11 (only what a later fork inherits); no bytes outside the span |
 | `src-tl/xe/xe_sys.tl` | `xo_reap` | raw syscall: wait4(pid, NULL, 0, NULL): no buffers; the pid reaped or a negative errno |
 | `src-tl/xe/xe_sys.tl` | `xo_environ` | raw syscalls: open(2) of the NUL-terminated path in its own xo_envp read-only, read(2) into the caller's cap bytes at b (its declared span), close(2) |
 <!-- trusted:end -->

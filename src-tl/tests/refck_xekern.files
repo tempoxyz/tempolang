@@ -1,4 +1,5 @@
 rt.tl
+lib/os.tl
 sys.tl
 lib/mem.tl
 xe/xe_sys.tl

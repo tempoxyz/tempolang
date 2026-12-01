@@ -785,7 +785,7 @@ var bs_wst: [u8; 8];       // wait4's status (unused)
 
 // The forked writer's seams (tl0c/det.tl): its process, shared memory and
 // futex calls, its lock, and its naps and clock.
-world bstore_writer { spawn: bs_sysc, bs_shm, bs_fx; disk: bs_flock; clock: bs_nap, bs_clock; }
+world bstore_writer { spawn: bs_sysc, bs_fx; disk: bs_flock; clock: bs_nap, bs_clock; }
 
 // Scalar syscalls tl0c proves (docs/ARCHITECTURE.md, "Typed syscalls"):
 // fork 57, wait4 61 (status into bs_wst, no rusage), getpid 39, getppid
@@ -814,16 +814,8 @@ fn bs_sysc(nr: u64, a: u64, b: u64) -> u64 {
     return syscall6(73, fd, op, 0, 0, 0, 0);
 }
 
-@halts("start-up allocation: halts when the mmap fails") @span(return, n) fn bs_shm(n: u64) -> u64 {
-    let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if p > 18446744073709547520 {
-        rt_fatal(70);
-    }
-    return p;
-}
-
 // The control page and the ring: span globals (tl0c/region.tl), each one's
-// only assignment a bs_shm of a constant length in bs_wstart, so past the
+// only assignment a lib/os.tl os_shm of a constant length in bs_wstart, so past the
 // guard the checker knows their spans.
 @span(return, 4096) fn bs_wcp() -> u64 {
     if bs_wc == 0 {
@@ -1078,10 +1070,10 @@ fn bs_wstart() -> u64 {
         return 1;
     }
     if bs_wc == 0 {
-        bs_wc = bs_shm(4096);
+        bs_wc = os_shm(4096, 0, 70);
     }
     if bs_wr == 0 {
-        bs_wr = bs_shm(BS_WRN);
+        bs_wr = os_shm(BS_WRN, 0, 70);
         // its pages present now (zero), not faulted in by bs_put
         let p = bs_wrg();
         let i = 0;

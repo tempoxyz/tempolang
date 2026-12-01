@@ -285,7 +285,7 @@ fn d3_env_read() -> u64 {
 }
 
 // the world seam: thin syscall wrappers a simulation world replaces
-world state_disk3_os { env: d3_slurp; disk: d3_punch; }
+world state_disk3_os { env: d3_slurp; }
 
 @total @span(dst, cap) fn d3_slurp(dst: u64, cap: u64) -> u64 {
     let fd = syscall6(2, bufaddr(d3_cgp), 0, 0, 0, 0, 0);
@@ -304,11 +304,6 @@ world state_disk3_os { env: d3_slurp; disk: d3_punch; }
     }
     syscall6(3, fd, 0, 0, 0, 0, 0);
     return k;
-}
-
-@total @span(p, n) fn d3_punch(p: u64, n: u64) -> u64 {
-    syscall6(28, p, n, 9, 0, 0, 0);
-    return 0;
 }
 
 // TL_V3_RT_MIB from the environment, in [1, D3_MAX_MIB], else the budget
@@ -540,11 +535,11 @@ fn d3_getpid() -> u64 {
     st_kempty = bufaddr(d3_kempty);
     d3_eroot[0] = 128;
     st_keccak256(bufaddr(d3_eroot), 1, bufaddr(d3_eroot));
-    d3_cix = v3t_shm(D3_CIXB);
-    d3_cent = v3t_shm(D3_CEB);
+    d3_cix = os_shm(D3_CIXB, 1, V3T_HALT);
+    d3_cent = os_shm(D3_CEB, 1, V3T_HALT);
     // shared, as the index and the entries: the split mempool process
     // reads codes the node cached (node/state_disk3_rd.tl)
-    d3_cb = v3t_shm(D3_CBYTES);
+    d3_cb = os_shm(D3_CBYTES, 1, V3T_HALT);
     d3_ga = mpt_block(D3_GAB, 1);
     d3_gs = mpt_block(D3_GSB, 1);
     d3_gen = 1;

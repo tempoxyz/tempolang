@@ -11,7 +11,7 @@ D=$(cd "$(dirname "$0")" && pwd); R=$(cd "$D/../.." && pwd)
 P=${1:?usage: sink.sh <port> [workers]}; N=${2:-2}
 S=${SINK_DIR:-$HOME/mixnet/sink}; mkdir -p "$S"
 if [ ! -x "$S/loadsink" ]; then
-  for x in rt.tl lib/mem.tl lib/layout.tl node/hex.tl sys.tl drivers/loadsink.tl; do cat "$R/src-tl/$x"; printf '\n\034'; done |
+  for x in rt.tl lib/os.tl lib/mem.tl lib/layout.tl node/hex.tl sys.tl drivers/loadsink.tl; do cat "$R/src-tl/$x"; printf '\n\034'; done |
     "$R/seed/tlc" build0 > "$S/loadsink.tmp" && chmod +x "$S/loadsink.tmp" && mv "$S/loadsink.tmp" "$S/loadsink"
 fi
 exec "$S/loadsink" "$P" "$N"

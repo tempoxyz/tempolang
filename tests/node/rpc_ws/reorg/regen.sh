@@ -47,7 +47,7 @@ mkdir -p "$X"; X=$(cd "$X" && pwd)
 trap 'sh scripts/node-rpc/devnet.sh stop "$X/a" > /dev/null 2>&1 || true; sh scripts/node-rpc/devnet.sh stop "$X/b" > /dev/null 2>&1 || true' EXIT
 "${TEMPO:?}" dump-genesis --chain dev 2> /dev/null | sed -n '/^{/,$p' | jq 'del(.config.t14Time, .config.t15Time)' > "$X/genesis.json"
 export GENESIS=$X/genesis.json
-tests/crypto/tlc.sh build0 $S/rt.tl $S/crypto/sha1.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/hex.tl $S/node/ws.tl $S/drivers/ws_client.tl -o "$X/wsc" > /dev/null
+tests/crypto/tlc.sh build0 $S/rt.tl $S/lib/os.tl $S/crypto/sha1.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/hex.tl $S/node/ws.tl $S/drivers/ws_client.tl -o "$X/wsc" > /dev/null
 K0=ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
 A1=0x70997970c51812dc3a010c7d01b50e0d17dc79c8
 A2=0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc

@@ -5,6 +5,7 @@
 # text); the harness defines what they call outside the protocol (the
 # records, the receipts' bytes and trie, the import's buffers).
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/mem.tl
 xe/xe_sys.tl

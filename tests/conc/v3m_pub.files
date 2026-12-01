@@ -3,6 +3,7 @@
 # (header word 0) before its collapse instead of after it, so a reader pins
 # an epoch whose values are not in the entries yet.
 rt.tl
+lib/os.tl
 sys.tl
 crypto/keccak.tl
 crypto/keccak_f.tl

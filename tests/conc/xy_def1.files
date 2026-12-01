@@ -1,6 +1,7 @@
 # mc_xy with L releasing step 4 before its deferred B1 seen ops (a planted
 # bug: L's evictions then run beside the workers' B2 inserts)
 rt.tl
+lib/os.tl
 sys.tl
 store/lines.tl
 xe/xe_sys.tl

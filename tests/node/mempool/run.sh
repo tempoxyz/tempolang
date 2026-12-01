@@ -15,7 +15,7 @@ OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 . "$S/node/sources.sh" > /dev/null
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
-"$TLC" build0 $S/rt.tl $S/sys.tl $S/node/hex.tl $CRYPTO $CODEC $S/node/mempool.tl $S/node/vr_hold.tl $S/drivers/node_mempool.tl -o "$OUT/mp" > /dev/null
+"$TLC" build0 $S/rt.tl $S/lib/os.tl $S/sys.tl $S/node/hex.tl $CRYPTO $CODEC $S/node/mempool.tl $S/node/vr_hold.tl $S/drivers/node_mempool.tl -o "$OUT/mp" > /dev/null
 "$OUT/mp" > "$OUT/o" || { cat "$OUT/o"; echo "mempool: FAIL"; exit 1; }
 cat "$OUT/o"
 # the counts depend on the ring's size (MP_N); the driver checks each of

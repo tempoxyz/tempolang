@@ -21,7 +21,7 @@ run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 
 # build OUT DIR: the canary driver from the store files (and rlp.tl)
 # in DIR.
 build() {
-    "$TLC" build0 src-tl/units.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl $2/rlp.tl $2/mpt.tl $2/mpt_mem.tl \
+    "$TLC" build0 src-tl/units.tl src-tl/lib/os.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl $2/rlp.tl $2/mpt.tl $2/mpt_mem.tl \
         $2/state_root.tl $2/lines.tl $2/kv_rng.tl $2/state.tl $2/state_r3_none.tl \
         $S/drivers/store_canaries.tl -o "$1.sc" >/dev/null 2>&1 || return 1
 }
@@ -72,8 +72,8 @@ mutant value_reuse_overflow mpt_mem.tl 's/if vp == wadd\(n, MM_VIO\) \|\| wadd\(
 # the pages above the high-water mark (live nodes read back as zero).
 # (Anchored on mm_prefault's own call: mm_cow_pop's comes first and the
 # canaries fork no root processes, so path copying never runs there; and
-# mm_madv lets MADV_DONTNEED (4) through.)
-mutant prefault_frees_live mpt_mem.tl 's/mm_madv\(lo, hi - lo, 23\);\n    mm_popd = hi;/mm_madv(mm_pool, wsub(hi, mm_pool), 4);\n    mm_popd = hi;/; s/if adv != 10 && adv != 11 && adv != 23 \{/if adv != 4 && adv != 10 && adv != 11 && adv != 23 {/'
+# lib/os.tl os_madv lets MADV_DONTNEED (4) through.)
+mutant prefault_frees_live mpt_mem.tl 's/os_madv\(lo, hi - lo, 23\);\n    mm_popd = hi;/os_madv(mm_pool, wsub(hi, mm_pool), 4);\n    mm_popd = hi;/'
 # Path copying copies a branch as a leaf (its upper children are lost).
 mutant cow_branch_short mpt_mem.tl 's/    let sz = mm_nsz\(MmKind\(load64\(s\)\)\);\n    mm_pp/    let sz = 128;\n    mm_pp/'
 # The batched flush encodes a height's nodes before the hashes of the

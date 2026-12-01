@@ -1,6 +1,7 @@
 # node/state_disk3_xe.tl with a planted bug: d3_fv_post publishes the
 # head before it stores the request
 rt.tl
+lib/os.tl
 store/lines.tl
 !node/state_disk3_xe.tl
 tests/mc.tl

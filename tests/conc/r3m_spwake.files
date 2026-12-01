@@ -2,6 +2,7 @@
 # (tests/conc/r3sp.files) whose giver wakes the receivers before it stores
 # the ship's done word.
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/layout.tl
 crypto/keccak.tl

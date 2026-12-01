@@ -1,6 +1,7 @@
 # tests/conc/fv.files with a request ring of 2 (D3E_FVN), so posts wait
 # for answers to be taken and slots are reused
 rt.tl
+lib/os.tl
 store/lines.tl
 !node/state_disk3_xe.tl
 tests/mc.tl

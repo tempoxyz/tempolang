@@ -1814,7 +1814,7 @@ fn main() -> u64 {
     }
     if d_evp != 0 {
         // shared before r3_start: the workers inherit the mapping
-        d_snap = r3s_shm(D_SNB2);
+        d_snap = os_shm(D_SNB2, 0, R3S_HALT);
     }
     if rsk != 0 && lag != 0 {
         put_num(97);

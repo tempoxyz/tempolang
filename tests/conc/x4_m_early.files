@@ -1,6 +1,7 @@
 # a planted bug in xe_x4's sealer for tests/conc/cases (src-tl/tests/mc_x4.tl):
 # Z answers (X4_C_DONE) before it serves the request (x4_zserve)
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/mem.tl
 xe/xe_sys.tl

@@ -737,18 +737,18 @@ var v3p_s_stale: u64;             // refused by the rule
 var v3p_s_epoch: Len;             // refused: another epoch
 var v3p_s_notes: u64;
 
-// The shared regions, mapped before any fork (store/v2_delta.tl's v2l_shm),
+// The shared regions, mapped before any fork (lib/os.tl os_shm),
 // by the validator.
 @once fn v3p_side_init() -> u64 {
     if v3p_sready == 1 {
         return 0;
     }
-    v3p_side = v2l_shm(V3P_SB);
-    v3p_vctl = v2l_shm(V3P_VB);
+    v3p_side = os_shm(V3P_SB, 2097152, 78);
+    v3p_vctl = os_shm(V3P_VB, 2097152, 78);
     // shared: disk3's stager (node/state_disk3_stx.tl) notes the layers it
     // makes, the validator reads them
-    v3p_lw = v2l_shm(V3P_LWB);
-    v3p_lwo = v2l_shm(V3P_LOB);
+    v3p_lw = os_shm(V3P_LWB, 2097152, 78);
+    v3p_lwo = os_shm(V3P_LOB, 2097152, 78);
     v3p_spid = v2l_getpid();
     v3p_sready = 1;
     return 0;

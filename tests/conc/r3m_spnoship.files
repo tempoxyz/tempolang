@@ -2,6 +2,7 @@
 # (tests/conc/r3sp.files) whose giver never counts its ship's entries, so a
 # receiver reads none of a moved region's content.
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/layout.tl
 crypto/keccak.tl
