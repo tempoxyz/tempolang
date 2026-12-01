@@ -15,3 +15,10 @@ import Tl0.Commute
 import Tl0.X86
 import Tl0.X86Gen.w_store4_s
 import Tl0.X86Word
+import Tl0.X86Sym
+import Tl0.X86Call
+import Tl0.X86Gen.w_add_c_s
+import Tl0.X86Add
+import Tl0.WordSubAst
+import Tl0.X86Gen.w_sub_s
+import Tl0.X86Sub

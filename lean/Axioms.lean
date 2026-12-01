@@ -104,3 +104,15 @@ import Tl0
 #print axioms Tl0.X86.Word.refines
 #print axioms Tl0.X86.Word.decode_eq
 #print axioms Tl0.X86.Word.arena_of_valid
+#print axioms Tl0.X86.Sym.absRun_sound
+#print axioms Tl0.X86.Sym.absStep_sound
+#print axioms Tl0.X86.exec_mono
+#print axioms Tl0.X86.Add.call_store4
+#print axioms Tl0.X86.Add.src
+#print axioms Tl0.X86.Add.run
+#print axioms Tl0.X86.Add.decode_eq
+#print axioms Tl0.X86.Add.refines
+#print axioms Tl0.X86.Sub.src
+#print axioms Tl0.X86.Sub.run
+#print axioms Tl0.X86.Sub.decode_eq
+#print axioms Tl0.X86.Sub.refines

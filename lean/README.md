@@ -366,6 +366,22 @@ obligation); Tl0/X86Word.lean proves it for word.tl's w_store4_s:
 `Tl0.X86.Word.refines`. scripts/audit.sh (docs/CLAIMS.md) checks the
 generated file against the source, the seed and the ELF again.
 
+Larger functions go through the symbolic executor of Tl0/X86Sym.lean:
+`absRun` runs decoded code over an abstract state (registers known as
+values or as S + c for the entry rsp S, the frame's 8-byte slots by their
+offset from S, the memory outside the frame, the flags) and returns, with
+the state it reaches, the propositions it could not decide itself (loads
+and stores outside the frame, conditional jumps not taken); `absRun_sound`
+says exec reaches a state the result describes once they hold. simp
+evaluates absRun, since offsets, registers and addresses are constants and
+only values are terms. Tl0/X86Call.lean composes runs across a call
+(exec_add, exec_mono over code that agrees). With CALLS (the leaves a
+function's code calls) and DEPTH (its nested source calls), tl0tv.sh --lean
+puts the callees' code in the statement and their frames in K; Tl0/X86Add.lean
+proves the statement for w_add_c_s and the w_store4_s it calls:
+`Tl0.X86.Add.refines` (the executor to the call, Tl0.X86.Word.run for the
+callee, the executor to the return).
+
 What the proof trusts: the Lean kernel; Tl0.Semantics; this model (the
 decoder, each instruction form's meaning, the calling convention as
 Refines states it); the processor. Not tl0tv, tl0c or the seed: the bytes
