@@ -13,11 +13,12 @@
 // block; a block only verified, proposed or on a proposal's path may still
 // be nullified, so its transactions stay, and the builder skips them while
 // such a block is the parent's ancestor), after MP_STRIKES builds it failed
-// in, or after MP_TTL_MS. When the ring's positions are full, the oldest
-// entry makes room only when it is older than MP_HOLD_MS (a straggler);
-// else, while fewer than MP_N entries are live, the oldest live entries
-// move to the tail past the holes (mp_compact), and only a ring of MP_N
-// live entries refuses the newcomer (mp_add). The hashes of the last MP_INC
+// in, at its valid_before when it is a Tempo transaction (0x76) that has
+// one (mp_vb_expire), or after MP_TTL_MS. When the ring's positions are
+// full, the oldest entry makes room only when it is older than
+// MP_HOLD_MS (a straggler); else, while fewer than MP_N entries are live,
+// the oldest live entries move to the tail past the holes (mp_compact),
+// and only a ring of MP_N live entries refuses the newcomer (mp_add). The hashes of the last MP_INC
 // transactions seen in blocks are kept, so one that reaches the mempool
 // after its block (the feed lags the pool) is refused at once. A
 // duplicate of a live entry is refused too.
@@ -105,6 +106,8 @@ var mp_n_bad: u64;                // refused: not hex, empty, too large, or not 
 var mp_n_seen: u64;               // dropped: a block included it
 var mp_n_strike: u64;             // dropped: failed MP_STRIKES builds
 var mp_n_old: u64;                // dropped: older than MP_TTL_MS
+var mp_n_vb: u64;                 // dropped: a 0x76 transaction past its valid_before (mp_vb_expire;
+                                  // not a loss for pl_sink_lost: the pool's copy expired too)
 var mp_n_full: u64;               // dropped: the ring was full, the oldest past MP_HOLD_MS
 var mp_n_refuse: u64;             // refused: the ring was full of entries younger than that
 // Compaction (mp_compact, W4): a full ring of positions with holes (live
@@ -410,6 +413,7 @@ fn mp_drop(s: u64) -> u64 {
         }
         mp_live = lv - 1;
         mp_ix_del(s);
+        mp_vb_unlink(s);
     }
     let h = mp_head;
     let t = mp_tail;
@@ -640,6 +644,7 @@ sealed MpIn = mp_add;
     mp_h64[s] = load64(hh);
     mem_copy(mp_hash_of(s), hh, 32);
     mp_ix_put(s);
+    mp_vb_link(s, mp_vb_of(mp_raw_of(s, n), n));
     let lv = mp_live;
     if lv >= MP_NONE {
         rt_fatal(99);                       // where the old increment trapped
@@ -795,9 +800,11 @@ fn mp_line(a: u64, b: u64) -> u64 {
 }
 
 // Drops entries past MP_TTL_MS (now: ms). Entries arrive in time order,
-// so only the oldest live ones can be past it.
+// so only the oldest live ones can be past it. Then those past their
+// valid_before (mp_vb_expire).
 fn mp_expire(now: u64) -> u64 {
     mp_now = now;
+    mp_vb_expire(now);
     let c = 0;
     let brk = 0;
     while c < MP_N && mp_head < mp_tail fuel MP_N {
@@ -828,6 +835,187 @@ fn mp_expire(now: u64) -> u64 {
     if brk == 0 && c == MP_N && mp_head < mp_tail {
         rt_fatal(97);                       // where the old loop ran out of fuel
     }
+    return 0;
+}
+
+// ---- valid_before ----
+// A Tempo transaction (0x76) whose valid_before (seconds) has passed can
+// never be included again, but the ring dropped one only at MP_TTL_MS
+// (and mp_expire runs only with a feed open), or when a build's selection
+// reached it (propose.tl pr_try). Under overload the backlog filled with
+// expired ones, which still counted in the RPC hold's waiting count
+// (vr_hold.tl: mp_live less the unfinalized blocks' transactions and the
+// build's), so the hold stopped every send while each block struck and
+// executed them again. The field is read at mp_add (mp_vb_of: nine RLP
+// headers, a 0x76 transaction only), not at classification: a validator
+// proposing through xe's pipeline classifies no entry ahead of a build
+// (propose.tl pr_cls_skip), and a backlog's tail is never classified.
+//
+// Entries are not ordered by valid_before, so they hang on a wheel of
+// MP_VBW one-second buckets, doubly linked through mp_vbn / mp_vbp so that
+// mp_drop unlinks one in O(1) whatever drops it (a free slot is never on
+// the wheel). An entry's bucket is its valid_before mod MP_VBW, clamped to
+// the seconds not walked yet (mp_vbs .. mp_vbs + MP_VBW - 1). mp_vb_expire
+// walks the buckets of the seconds from mp_vbs to now: an entry at or past
+// its valid_before is dropped (mp_drop: the hash index, mp_live and the
+// head as for any drop), a later one (clamped, or a lap ahead) moves to
+// the bucket of min(valid_before, the walked second + MP_VBW - 1), past
+// now unless now is that second. Cost per call, bounded whatever the pool
+// holds: one bucket per second elapsed since the last call, at most MP_VBW
+// (a jump of the clock walks each bucket once), and at most MP_VB_MAX
+// entries visited, the rest left to the next call (mp_vbs stays at the
+// unfinished second); a second call in the same second is one compare.
+//
+// An entry an unfinalized block holds (pr_held.tl) is dropped at its
+// valid_before as mp_expire drops one at MP_TTL_MS and pr_try at its
+// valid_before: that block's finalization (mp_seen) finds it gone, as
+// after either of those, and no later block can include it. Until then
+// the hold's bw counts it once less (its block's count still has it).
+const MP_VBW = 512;               // buckets (seconds, a power of two): past the 300 s window
+const MP_VB_MAX = 4096;           // entries one mp_vb_expire visits
+var mp_vb: [u64; MP_N];           // slot's valid_before (s), 0 none
+var mp_vbk: [u64; MP_N];          // its bucket + 1 while on the wheel, 0 off it
+var mp_vbn: [u64; MP_N];          // the next slot + 1 in its bucket, 0 none
+var mp_vbp: [u64; MP_N];          // the previous slot + 1, 0 the bucket's first
+var mp_vbh: [u64; MP_VBW];        // a bucket's first slot + 1, 0 empty
+var mp_vbs: u64;                  // the next second to walk (0: none walked yet)
+
+// A 0x76 transaction's valid_before (seconds) from its EIP-2718 bytes: its
+// list's field 8 (node/tempo.tl S_TEMPO); 0 for none, another type, or
+// bytes that do not parse (then MP_TTL_MS and the build drop it as before).
+@span(p, n) fn mp_vb_of(p: u64, n: u64) -> u64 {
+    if n < 2 || load8(p) != 0x76 {
+        return 0;
+    }
+    let e0 = wadd(p, n);
+    if rlp_list(p + 1, e0) != 0 {
+        return 0;
+    }
+    let o = rd_off;
+    let e = rd_end;
+    let i = 0;
+    while i < 8 fuel 8 {
+        if rlp_hdr(o, e) != 0 {
+            return 0;
+        }
+        o = rd_end;
+        i = i + 1;
+    }
+    if rlp_u64(o, e) != 0 {
+        return 0;
+    }
+    return rd_val;
+}
+
+// Slot s (live) with valid_before vb onto the wheel (none for 0): its
+// bucket's first. The guards below never fire (a free slot is off the
+// wheel: mp_drop) and halt nothing: a bad link only leaves an entry to
+// MP_TTL_MS and the build, as before this wheel.
+fn mp_vb_link(s: u64, vb: u64) -> u64 {
+    if s >= MP_N {
+        return 0;
+    }
+    if mp_vbk[s] != 0 {
+        mp_vb_unlink(s);
+    }
+    mp_vb[s] = vb;
+    if vb == 0 {
+        return 0;
+    }
+    let lo = mp_vbs;
+    let hi = wadd(lo, MP_VBW - 1);
+    let k = vb;
+    if k < lo {
+        k = lo;
+    }
+    if k > hi {
+        k = hi;
+    }
+    let b = k & (MP_VBW - 1);
+    let f = mp_vbh[b];
+    if f > MP_N {
+        return 0;
+    }
+    mp_vbn[s] = f;
+    mp_vbp[s] = 0;
+    if f != 0 {
+        mp_vbp[f - 1] = s + 1;
+    }
+    mp_vbh[b] = s + 1;
+    mp_vbk[s] = b + 1;
+    return 0;
+}
+
+// Slot s off the wheel (mp_drop's, for any drop), if it is on it.
+fn mp_vb_unlink(s: u64) -> u64 {
+    if s >= MP_N {
+        return 0;
+    }
+    let k = mp_vbk[s];
+    if k == 0 {
+        return 0;
+    }
+    let nx = mp_vbn[s];
+    let pv = mp_vbp[s];
+    if k > MP_VBW || nx > MP_N || pv > MP_N {
+        return 0;                           // never: links hold a slot + 1, a bucket + 1
+    }
+    if pv == 0 {
+        mp_vbh[k - 1] = nx;
+    } else {
+        mp_vbn[pv - 1] = nx;
+    }
+    if nx != 0 {
+        mp_vbp[nx - 1] = pv;
+    }
+    mp_vbk[s] = 0;
+    mp_vbn[s] = 0;
+    mp_vbp[s] = 0;
+    mp_vb[s] = 0;
+    return 0;
+}
+
+// Drops the entries whose valid_before is at or before now (ms): the wheel's
+// buckets of the seconds since the last call (see above for the bound).
+fn mp_vb_expire(now: u64) -> u64 {
+    let ns = now / 1000;
+    let c = mp_vbs;
+    if c > ns {
+        return 0;                           // this second walked (or the clock went back)
+    }
+    if ns - c >= MP_VBW {
+        c = wsub(ns, MP_VBW - 1);           // a jump: each bucket once (ns >= MP_VBW)
+    }
+    let v = 0;
+    let k = 0;
+    while c <= ns && k < MP_VBW fuel MP_VBW {
+        k = k + 1;
+        mp_vbs = c;                         // mp_vb_link's lowest second
+        let b = c & (MP_VBW - 1);
+        while v < MP_VB_MAX && mp_vbh[b] != 0 fuel MP_VB_MAX {
+            v = v + 1;
+            let f = mp_vbh[b];
+            if f == 0 || f > MP_N {
+                return 0;                   // never: the loop's test, a slot + 1
+            }
+            let s = f - 1;
+            let vb = mp_vb[s];
+            if mp_st[s] == MpState.Free {
+                mp_vb_unlink(s);            // never: a free slot is off the wheel (mp_drop)
+            } else if vb <= ns {
+                mp_n_vb = wadd(mp_n_vb, 1);
+                mp_drop(s);                 // unlinks it
+            } else {
+                mp_vb_unlink(s);
+                mp_vb_link(s, vb);          // a later bucket than b
+            }
+        }
+        if mp_vbh[b] != 0 {
+            return 0;                       // MP_VB_MAX visited: second c again next call
+        }
+        c = c + 1;
+    }
+    mp_vbs = c;
     return 0;
 }
 
@@ -864,6 +1052,7 @@ fn mp_lb_keep(st: u64, ll: u64) -> u64 {
 const MP_PQ = 65536;
 @insns(500000000000000000) @tick(500000000000000000) fn mp_poll(now: u64) -> u64 {
     mp_now = now;
+    mp_vb_expire(now);            // with no feed too: the RPC-fed validator's case
     if mp_fd == 0 {
         return 0;
     }

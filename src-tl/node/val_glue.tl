@@ -179,7 +179,7 @@ var vg_m_fail: [u8; 8] = " fail";
 var vg_m_ring: [u8; 16] = " rpc_ring ";
 var vg_m_rfile: [u8; 8] = " file ";
 var vg_m_ranon: [u8; 16] = " anonymous";
-var vg_m_mp: [u8; 56] = " mempool live/in/seen/strike/bad/old/full/refused ";
+var vg_m_mp: [u8; 56] = " mempool live/in/seen/strike/bad/old/vb/full/refused ";
 // Build deadline (node/propose.tl vt_build_ms): what executed by then is
 // sealed, so a proposal leaves well inside its view.
 const VG_BUILD_MS = 300;
@@ -422,6 +422,8 @@ var vg_m_npool: [u8; 16] = "node: pool ";
         na_enum(mp_n_bad);
         na_eput(47);
         na_enum(mp_n_old);
+        na_eput(47);
+        na_enum(mp_n_vb);
         na_eput(47);
         na_enum(mp_n_full);
         na_eput(47);
