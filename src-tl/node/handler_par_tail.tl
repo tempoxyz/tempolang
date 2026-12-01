@@ -1754,10 +1754,14 @@ fn px_oempty() -> u64 {
 }
 
 fn exec_par_oclear(on: u64) -> u64 {
-    if on == 1 && px_ot == 0 {
-        px_ot = nd_alloc(PX_OTB);
-        px_olg = nd_alloc(PX_OLB);
-        px_onn = 0;
+    // first use (px_ot is set nowhere else): once in the process, not
+    // per window
+    if on == 1 {
+        if px_ot == 0 {
+            px_ot = nd_alloc(PX_OTB);
+            px_olg = nd_alloc(PX_OLB);
+            px_onn = 0;
+        }
     }
     px_oqn = 0;                  // the last window's notes, gone with its table
     if px_onn != 0 {

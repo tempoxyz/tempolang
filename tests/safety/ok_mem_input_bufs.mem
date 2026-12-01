@@ -1,0 +1,5 @@
+mem bound 16782275 data 4160 text 885 stack 8388608 arena 8388622 maps 0 files 0 sites 2 trusted_sys 0 call2 0 forks 0 trusted_once 0 trusted_grow 0 budget 1073741824
+mem init 16782275 arena 8388622 maps 0 files 0
+mem total 16782275
+mem tree 16782275 parent 16782275 children 0 causes 0
+mem tree form 16782275
