@@ -47,6 +47,10 @@ const XSD_RECW = 20;               // words staged a record: XR_IDX .. XR_REPLAY
 const XSD_SPIN = 200000;           // TSC ticks a shard polls before sleeping
 
 var xsd_k1: [u8; 16] = "TL_XE_SHARD=";
+var xsd_k2: [u8; 24] = "TL_XE_SHARD_RERUN=";   // 1: a flagged round's prefix runs again as a round (step 1's way), not applied in place
+var xsd_k3: [u8; 16] = "TL_XE_SRC=";      // xe's intake (xe_in.tl xin_want): the fork waits for its allocator (xsd_fork)
+var xsd_k4: [u8; 24] = "TL_XE_SHARD_STAGE=";   // 1: rounds stage their records even when the shards hold admission's slab (step 1's way)
+var xsd_k5: [u8; 24] = "TL_XE_SHARD_CORES=";   // 1: P - 1 cores of L's L3 set apart for the shards before the workers fork (xsd_cores)
 enum XsdKnob {
     Unread,
     Read,
@@ -54,7 +58,18 @@ enum XsdKnob {
 var xsd_rd: XsdKnob;               // Read once the knob was read
 @range(8) var xsd_p: u64;          // shards (0: off)
 @range(8) var xsd_np: u64;         // the pool's processes (L included)
-var xsd_up: u64;                   // 0 not started, 1 the pool runs, 2 it could not start
+var xsd_up: u64;                   // xsd_start: 0 not started, 2 ran (xsd_live says whether the pool runs), 3 mapped, its fork left to xsd_fork
+enum XsdLive {
+    Down,
+    Up, // the pool runs (forked by xsd_start, or xsd_fork)
+}
+var xsd_live: XsdLive;
+enum XsdRecs {
+    Staged, // a round's records copied into the staging slab
+    InPlace, // the pool forked after xe's allocator (xsd_fork): rounds read admission's records in place
+}
+var xsd_dir: XsdRecs;
+var xsd_drefs_p: u64;              // a direct round's refs, admission's slots (shared, XSD_REFB)
 enum XsdPin {
     Unplaced,
     Placed, // the first round placed the shards
@@ -99,6 +114,10 @@ var xsd_cpu: [u64; 8];             // shard s's CPU (s >= 1)
 var xsd_l_sok: u64;                // the serial kernel's positions that succeeded
 var xsd_n_sok: u64;
 var xsd_n_fr: [u64; 16];           // flags by reason (xe_par.tl XY_F_*), the run's
+var xsd_l_pre: u64;                // rounds x3_sh_round ended before a position phase A flags whatever the state (xe_par.tl xy_inv_any)
+var xsd_n_pre: u64;
+var xsd_l_pfx: u64;                // flagged rounds whose positions below the flag were applied in place (xe_par.tl xy_prefix)
+var xsd_n_pfx: u64;
 
 // P, or 0 when off (TL_XE_SHARD unset, or outside 2..8).
 fn xsd_on() -> u64 {
@@ -130,6 +149,21 @@ fn xsd_on() -> u64 {
         return bufaddr(xsd_stg0);
     }
     return xsd_stg_p;
+}
+
+// A direct round's refs (shared; before xsd_start mapped them, the
+// unshared stand-in, which no round uses: xsd_dir).
+@span(return, XSD_REFB) fn xsd_drefm() -> u64 {
+    if xsd_drefs_p == 0 {
+        return bufaddr(xsd_refs);
+    }
+    return xsd_drefs_p;
+}
+
+// Admission's records, the first ns (xe_adm.tl: the pool's memory starts
+// with its slots' records).
+@trusted("xad_at returns k bytes of admission's pool memory (its @span(return, k)), halting when the pool holds fewer; k is ns * XR_SZ with ns at most XAD_PMAX (the precondition), so the product does not wrap") @span(return, ns * XR_SZ) @pre(ns <= XAD_PMAX) fn xsd_aslab(ns: u64) -> u64 {
+    return xad_at(0, ns * XR_SZ);
 }
 
 // Result cell q of the round.
@@ -164,7 +198,8 @@ fn xsd_on() -> u64 {
     }
     xsd_res_p = nd_map(XSD_RESB, 1);
     xsd_stg_p = nd_map(XSD_STGB, 1);
-    if xsd_res_p == 0 || xsd_stg_p == 0 {
+    xsd_drefs_p = nd_map(XSD_REFB, 1);
+    if xsd_res_p == 0 || xsd_stg_p == 0 || xsd_drefs_p == 0 {
         return 2;
     }
     xe_m = nd_mmap_shared(XE_BYTES); // xe_nb.tl xe_mm keeps it
@@ -186,13 +221,52 @@ fn xsd_on() -> u64 {
         xsh_k_mdrop = XshMerge.DropLast;             // CANARIES=1 builds: the merge drops the last shard's credits (xe_shfb.tl)
     }
     xy_k_node = XyPlace.Node;
-    xy_k_amask = 0;
+    xy_k_amask = 1 << XM_R_RECS;     // (a pool forked after xm_open: xsd_fork) the workers' page tables over admission's records only
+    xy_k_pfx = XyPrefix.InPlace;     // a flagged round applies its positions below the flag (xe_par.tl xy_prefix)
+    if xe_getenv(bufaddr(xsd_k2), 18) == 1 {
+        xy_k_pfx = XyPrefix.Rerun;
+    }
+    if xe_getenv(bufaddr(xsd_k3), 10) == 1 {
+        // xe's intake runs (TL_XE_SRC=1, xe_in.tl xin_want): the fork waits
+        // for its allocator (xsd_fork, from xin_start), so the shards read
+        // admission's records in place; without that call (no intake after
+        // all) the pool never forks and every round is the serial kernel's
+        xsd_up = 3;
+        return 3;
+    }
+    return xsd_open(p);
+}
+
+// The pool's P - 1 shards forked (xsd_start's mappings made).
+fn xsd_open(p: u64) -> u64 {
+    if xsd_live != XsdLive.Down {
+        return 2;
+    }
     flush();                         // nothing buffered is printed twice
     if xy_open(xe_mm(), p, XSD_SPIN) != 0 {
         return 2;
     }
     xsd_np = p;
-    xsd_up = 1;
+    xsd_live = XsdLive.Up;
+    return 1;
+}
+
+// xe_in.tl xin_start, after xin_init's xm_open and inside its fork window
+// (the state's fixed range left out of the fork, as for the front
+// workers): the pool xsd_start mapped forked now, so the shards hold
+// admission's record slab (XM_R_RECS, shared) and a round reads its
+// positions' records there by their slots (xsd_dir) instead of copies
+// staged by the leader. Nothing when the pool is off or already forked.
+fn xsd_fork() -> u64 {
+    if xsd_up != 3 || xsd_live != XsdLive.Down {
+        return 0;
+    }
+    if xsd_open(xsd_p) != 1 {
+        return 0;
+    }
+    if XSV_ADM == 1 && xm_len(XM_R_RECS) != 0 && xe_getenv(bufaddr(xsd_k4), 18) != 1 {
+        xsd_dir = XsdRecs.InPlace;
+    }
     return 1;
 }
 
@@ -213,7 +287,19 @@ fn xsd_place() -> u64 {
     xsd_pinned = XsdPin.Placed;
     let lc = ly_hot_cpu(LY_R_LEADER);
     let got = 0;
-    if lc == LY_NONE {
+    if lc != LY_NONE && ly_more_cpu(0) != LY_NONE {
+        // the cores xsd_cores set apart, one a shard
+        let s0 = 1;
+        while s0 < xsd_np && s0 < XSD_PMAX fuel XSD_PMAX {
+            let c0 = ly_more_cpu(s0 - 1);
+            if c0 == LY_NONE {
+                break;
+            }
+            xsd_cpu[s0] = c0;
+            got = got + 1;
+            s0 = s0 + 1;
+        }
+    } else if lc == LY_NONE {
         let s = 1;
         while s < xsd_np && s < XSD_PMAX fuel XSD_PMAX {
             if ly_n > 0 && ly_n <= LY_CMAX {
@@ -279,12 +365,26 @@ fn xsd_place() -> u64 {
     return p;
 }
 
+// xe_in.tl xin_listen, once the leader's and admission's cores are
+// reserved and before any worker forks: with TL_XE_SHARD_CORES=1, P - 1
+// more cores of L's L3 set apart for the shards (lib/layout.tl
+// ly_hot_more), which the pool's mask then leaves out, so the front
+// workers, admission's helpers and every worker forked later run elsewhere
+// (r3's workers, forked before, are not moved). How many it set apart.
+fn xsd_cores() -> u64 {
+    let p = xsd_on();
+    if p < 2 || xe_getenv(bufaddr(xsd_k5), 18) != 1 {
+        return 0;
+    }
+    return ly_hot_more(p - 1);
+}
+
 // 1 when the shards can take a round (the pool started, placed).
 fn xsd_ready() -> u64 {
     if xsd_on() == 0 {
         return 0;
     }
-    if xsd_up != 1 {
+    if xsd_live != XsdLive.Up {
         return 0;
     }
     if xsd_pinned == XsdPin.Unplaced {
@@ -312,6 +412,8 @@ fn xsd_block() -> u64 {
     xsd_l_fbus = 0;
     xsd_l_sus = 0;
     xsd_l_sok = 0;
+    xsd_l_pfx = 0;
+    xsd_l_pre = 0;
     return 0;
 }
 
@@ -327,14 +429,24 @@ fn xsd_serial(ok: u64, us: u64) -> u64 {
 
 // One round over the first n staged positions, results to the round's
 // cells (xsd_cell). xy_par's answer: 0 ran, else 1 + the first flag.
-fn xsd_round(n: u64) -> u64 {
-    if n == 0 || n > XSD_NMAX || xsd_up != 1 {
+fn xsd_round(n: u64, dir: u64) -> u64 {
+    if n == 0 || n > XSD_NMAX || xsd_live != XsdLive.Up {
         return 1;
     }
     let b0 = xh_waited(0);
     let u0 = imp_now_us();
     let t0 = xo_tsc();
-    let f = xy_par(xsd_stgm(), XSD_NMAX, xsd_refm(), n, xsd_resm(), 0, bufaddr(xsd_dg), xsd_p);
+    let f = 0;
+    if dir == 1 {
+        // admission's records by their slots (xsd_dir)
+        let ns = xe_adm_cap();
+        if ns == 0 || ns > XAD_PMAX {
+            return 1;
+        }
+        f = xy_par(xsd_aslab(ns), ns, xsd_drefm(), n, xsd_resm(), 0, bufaddr(xsd_dg), xsd_p);
+    } else {
+        f = xy_par(xsd_stgm(), XSD_NMAX, xsd_refm(), n, xsd_resm(), 0, bufaddr(xsd_dg), xsd_p);
+    }
     let t1 = xo_tsc();
     let u1 = imp_now_us();
     xsd_l_rnd = wadd(xsd_l_rnd, 1);
@@ -346,6 +458,10 @@ fn xsd_round(n: u64) -> u64 {
     if f == 0 {
         xsd_l_ptx = wadd(xsd_l_ptx, n);
     } else {
+        if xy_applied > 0 {
+            xsd_l_ptx = wadd(xsd_l_ptx, xy_applied);
+            xsd_l_pfx = wadd(xsd_l_pfx, 1);
+        }
         let r = 0;
         while r < 16 fuel 16 {
             xsd_n_fr[r] = wadd(xsd_n_fr[r], xy_fr[r]);
@@ -380,6 +496,8 @@ fn xsd_done() -> u64 {
     xsd_n_fbus = wadd(xsd_n_fbus, xsd_l_fbus);
     xsd_n_sus = wadd(xsd_n_sus, xsd_l_sus);
     xsd_n_sok = wadd(xsd_n_sok, xsd_l_sok);
+    xsd_n_pfx = wadd(xsd_n_pfx, xsd_l_pfx);
+    xsd_n_pre = wadd(xsd_n_pre, xsd_l_pre);
     return 0;
 }
 
@@ -397,6 +515,8 @@ fn xsd_kv(k: u64, v: u64) -> u64 {
     if k == 9 { put('s'); put('t'); put('g'); put('_'); put('u'); put('s'); }
     if k == 10 { put('n'); put('s'); put('_'); put('t'); put('x'); }
     if k == 11 { put('d'); put('e'); put('f'); put('_'); put('o'); put('k'); }
+    if k == 12 { put('p'); put('f'); put('x'); }
+    if k == 13 { put('p'); put('r'); put('e'); }
     put('=');
     put_num(v);
     return 0;
@@ -426,8 +546,12 @@ fn xsd_print(t: u64) -> u64 {
     let fb = xsd_l_fbus;
     let sus = xsd_l_sus;
     let sok = xsd_l_sok;
+    let pfx = xsd_l_pfx;
+    let pre = xsd_l_pre;
     if t == 1 {
         sok = xsd_n_sok;
+        pfx = xsd_n_pfx;
+        pre = xsd_n_pre;
         rnd = xsd_n_rnd;
         def = xsd_n_def;
         ptx = xsd_n_ptx;
@@ -440,7 +564,7 @@ fn xsd_print(t: u64) -> u64 {
         sus = xsd_n_sus;
     }
     let p = 0;
-    if xsd_up == 1 {
+    if xsd_live == XsdLive.Up {
         p = xsd_p;
     }
     xsd_kv(0, p);
@@ -455,8 +579,11 @@ fn xsd_print(t: u64) -> u64 {
     xsd_kv(9, sus);
     xsd_kv(10, xe_per(us, 1000, ptx));
     xsd_kv(11, sok);
-    if t == 1 {
+    xsd_kv(12, pfx);
+    xsd_kv(13, pre);
+    if t <= 1 {
         // " xsh_why=<XY_F_* reason>:<count>,...": why the shards deferred
+        // (the run's, so far on an XP line)
         put(' '); put('x'); put('s'); put('h'); put('_'); put('w'); put('h'); put('y'); put('=');
         let any = 0;
         let r = 0;

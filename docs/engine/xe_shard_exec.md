@@ -622,3 +622,45 @@ defers nothing; the low input (TL_NB_LOWBAL=3: every third account holds one fee
 defers positions that then succeed on the serial kernel (funded by an earlier credit) and positions that
 fail there (funded only by a later credit), and its chain, built with TL_XE_SHARD=4, is imported by the
 full validator with every root checked (so is shtxg's, P=6).
+
+Step 2 (the round's cost on L):
+
+- **The prefix in place.** With xy_k_pfx (xe_shard.tl sets it; TL_XE_SHARD_RERUN=1 clears it, step 1's way), a round
+  flagged at position f >= 1 applies its positions below f instead of discarding the round and running them again
+  (xe_par.tl xy_prefix). Every position below f passed phase A and no merge check flagged it, and each check holds over
+  a subset as well: phase A depends only on the position's own sender's earlier positions, the recipient and overflow
+  rules on debits and credits that only shrink, the nonce exclusions on pairs a flag below f would have shown. So after
+  the decision every shard fills its debit and credit cells again from the positions below f alone (its own debits,
+  re-derived from the record and the result cell as phase A added them; the credits every shard sent it, by their
+  position), publishes its fee, gas, digest and count partials again, and B1 and B2 take the inserts and evictions
+  below f; L sets the ring pointer and the status count from f. A round over those positions alone would write the
+  same. The flagged position then runs on L's serial kernel and the rest start a new round, as before.
+- **The records in place.** Under xe's intake (TL_XE_SRC=1) the pool's fork waits for xe's allocator: xsd_start maps
+  the arenas and buffers at startup and xe_in.tl xin_start calls xsd_fork after xm_open, inside the window that leaves
+  the state's fixed range out of the fork (as the front workers are forked), so the shards hold admission's record
+  slab (XM_R_RECS, shared; xy_k_amask: their page tables over it alone). A round then hands xy_par that slab and its
+  positions' slots (4 bytes a position, xsd_dir) instead of 160 staged bytes; TL_XE_SHARD_STAGE=1 stages as step 1
+  did. The offline builder (no intake) forks at startup and stages, as before.
+- **A flag known before the round.** Staging stops the round before a candidate phase A flags whatever the state (its
+  shape or its price, gas and window against the block's facts: xe_par.tl xy_inv_any, the same checks in xy_txa's
+  order), so the serial loop runs it at once and no round is spent on it (xsh_pre counts these).
+- **Cores of their own.** TL_XE_SHARD_CORES=1 (xe_in.tl xin_listen, once the leader's and admission's cores are
+  reserved, before any worker forks: xsd_cores) sets P - 1 more free cores of L's L3 apart (lib/layout.tl ly_hot_more,
+  an extra list beside the hot roles'), so the pool's mask, which the front workers and every worker forked later
+  take, leaves them out, and the first round pins each shard to one of them. r3's workers fork before it and are not
+  moved. Off by default; the rows say which CPUs the shards had.
+- Counters: xsh_pfx (flagged rounds whose prefix was applied in place), xsh_pre; xsh_why is on the XP line too (the
+  run's so far).
+- The merge canary: TL_XESH_CANARY=1 in a CANARIES=1 build (src-tl/tests/xe_canary.tl tcx_shmerge, set into
+  xe_shfb.tl xsh_k_mdrop before the fork) makes phase M and the prefix leave out the last shard's credits, so its
+  recipients' balances miss them (tests/xe/run.sh's shard canary leg, tests/node/xe_x3's jlti).
+- Memory outside memory.max: each of the pool's P processes (L included) maps its private memory on hugetlb (xy_pv,
+  XY_PVB = 16 MiB, populated) and the arenas are one hugetlb mapping of XY_ARB x P (6 MiB a shard): 22 MiB x P, 88 MiB
+  at P = 4, to count beside the cgroup's peak (the debit and credit columns and the write-set slices are plain pages,
+  charged).
+
+Exactness tests for the deferral (tests/node/xe_x3 jgti and jlti, tests/node/xe_x3/adv.sh): a sender short at
+position i and funded only by a credit from another shard's transaction at j > i fails as TL_XE=3 and the generic
+path fail it (the receipt's status, gas used and cumulative gas, by position), and with the credit at j < i it
+succeeds; both at P = 2 and 4, in both orders, under TL_XE=4, and imported by the full validator.
+

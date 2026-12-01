@@ -165,6 +165,8 @@ const XY_PV_NL = 15990784;        // nonce table cells in use
 const XY_PV_WS = 16252928;        // the serial kernel's scratch write set
 const XY_PVB = 16777216;
 const XY_KSTOP = 4;               // a debit map key's token for a stopped sender
+const XY_JPASS = 4611686018427387904;  // 2^62: a position-list entry whose transaction passed phase A (xy_pfx)
+const XY_JMASK = 4294967295;      // the position in such an entry
 
 const XY_HALT = 89;
 
@@ -206,7 +208,7 @@ var xy_wh: [u64; 128];            //   first chunk + 1
 @range(131072) var xy_ne: u64;
 @range(131072) var xy_ncl: u64;
 @range(32768) var xy_nnl: u64;
-@range(32768) var xy_nj: u64;
+var xy_nj: u64;                   // this shard's positions in the round (xy_ph_a, for xy_prefix)
 @range(12582912) var xy_wso: u64;
 var xy_fa: u64;                   // first phase A flag (j + 1)
 var xy_nstop: u64;                // 1 once a sender of this shard stopped
@@ -231,6 +233,14 @@ enum XyPlace {
     Node, // a node's pool (xe_shard.tl): the leader keeps its own placement, the columns on plain pages
 }
 var xy_k_node: XyPlace;           // Node (a node's pool, xe_shard.tl): the leader keeps its own placement, the debit/credit columns on plain pages
+enum XyPrefix {
+    Rerun, // a flagged round writes nothing; its caller runs the positions below the flag again
+    InPlace, // a flagged round applies its positions below the first flag (xy_prefix)
+}
+var xy_k_pfx: XyPrefix;           // InPlace (xe_shard.tl): a flagged round applies its positions below the first flag
+var xy_pfx: u64;                  // the round's xy_k_pfx, 1 for InPlace (every shard, from its arguments)
+@range(32768) var xy_lim: u64;    // the round's positions applied: n, or the first flag's (xy_prefix)
+var xy_applied: u64;              // L: positions the last xy_par applied (n, the first flag's below it, or 0)
 
 // ---- memory ----
 
@@ -845,6 +855,43 @@ var xy_k_node: XyPlace;           // Node (a node's pool, xe_shard.tl): the lead
     return 0;
 }
 
+// 1 when phase A flags record r whatever the state (xy_txa's first checks,
+// in its order: XY_F_STATIC's shape and XY_F_INV's price, gas and window
+// against the block's facts in the kernel state m), else 0. A caller that
+// stages a round may stop it before such a position: the shards would flag
+// it, and L's serial kernel runs it either way (xe_shard.tl).
+@total @span(m, XE_BYTES, r, XR_SZ) fn xy_inv_any(m: u64, r: u64) -> u64 {
+    let mi = m + XE_MISC;
+    let a0 = load64(r + XR_IDX);
+    let s = a0 & 4294967295;
+    let t = a0 >> 32;
+    let a1 = load64(r + XR_COLF);
+    let tok = a1 & 65535;
+    let ftk = (a1 >> 16) & 65535;
+    let xf = a1 >> 32;
+    let kind = (xf >> XR_K_SHIFT) & 15;
+    if s >= XE_MAXA || t >= XE_MAXA || tok >= XE_NTOK || ftk >= XE_NTOK || (xf & XE_XF_MASK) != XE_XF_WANT || (kind != XR_K_TRANSFER && kind != XR_K_MEMO) || s == t || load64(r + XR_VA) != 0 {
+        return 1;
+    }
+    let gl = load64(r + XR_GAS);
+    let maxf = load64(r + XR_MAXFEE);
+    let prio = load64(r + XR_PRIO);
+    let vb = load64(r + XR_VB);
+    let intr = load64(r + XR_LEN) >> 32;
+    let now = load64(mi + XM_NOW);
+    let bf = load64(mi + XM_BASEFEE);
+    if prio > maxf || maxf < bf {
+        return 1;
+    }
+    if gl > load64(mi + XM_GASLIM) || gl > XE_TXCAP || gl < intr {
+        return 1;
+    }
+    if vb <= now || vb - now > XE_WINDOW {
+        return 1;
+    }
+    return 0;
+}
+
 // Prefetch for position j, far ahead: its record's three lines and its
 // ring slot.
 @total @span(m, XE_BYTES) @pre(j < XY_NMAX) fn xy_pf_far(m: u64, j: u64) -> u64 {
@@ -907,7 +954,10 @@ fn xy_begin(o: XhOwn) -> u64 {
     xy_wsf = (cfg >> 16) & 1;
     xy_mut = (cfg >> 24) & 255;
     xy_nacct = xh_arg(3);
-    xy_marg = xh_arg(4);
+    let a4 = xh_arg(4);
+    xy_marg = a4 & XY_JMASK;
+    xy_pfx = (a4 >> 32) & 1;
+    xy_lim = n;
     let ms = xh_arg(5);
     if ms != 0 {
         xy_m = ms;
@@ -1036,10 +1086,13 @@ fn xy_ph_a(o: XhOwn) -> u64 {
                     store64(pv + XY_PV_DE + 64 * st + 8, 1);
                 }
                 xy_nstop = 1;
+            } else if xy_pfx == 1 {
+                store64(pv + XY_PV_JL + 8 * q, j | XY_JPASS);    // passed (xy_prefix)
             }
         }
         q = q + 1;
     }
+    xy_nj = nj;
     xy_pub(ar, XY_K_CRED);
     xy_pub(ar, XY_K_INS);
     xy_pub(ar, XY_K_EVI);
@@ -1358,11 +1411,13 @@ fn xy_evictions(o: XhOwn, k: u64) -> u64 {
                     xy_pf_msg(m, ch + 16 + 48 * (e + 8));
                 }
                 let a = ch + 16 + 48 * e;
-                let emit = 0;
-                if xy_wsf != 0 && xy_nfind(pv, a + 16, 0, 0, 0) == 0 {
-                    emit = 1;
+                if load64(a) < xy_lim {
+                    let emit = 0;
+                    if xy_wsf != 0 && xy_nfind(pv, a + 16, 0, 0, 0) == 0 {
+                        emit = 1;
+                    }
+                    nd = wadd(nd, xy_evict(m, d, a + 16, a, k, emit));
                 }
-                nd = wadd(nd, xy_evict(m, d, a + 16, a, k, emit));
                 e = e + 1;
             }
             c = load64(ch + 8);
@@ -1396,7 +1451,9 @@ fn xy_inserts(o: XhOwn, k: u64) -> u64 {
                 if j >= XY_NMAX {
                     exit(XY_HALT);
                 }
-                nd = wadd(nd, xy_insert(m, d, a + 16, a, j, load64(a + 8), k, 1));
+                if j < xy_lim {
+                    nd = wadd(nd, xy_insert(m, d, a + 16, a, j, load64(a + 8), k, 1));
+                }
                 e = e + 1;
             }
             c = load64(ch + 8);
@@ -1520,6 +1577,147 @@ fn xy_ph_b2(o: XhOwn) -> u64 {
     return 0;
 }
 
+// ---- a prefix of a flagged round (xy_k_pfx) ----
+
+// Position j's debits again, as phase A added them (xy_txa: the fee at
+// its gas used and price, the transfer unless it moves nothing), into the
+// debit cells and this shard's partials. j passed phase A on this shard.
+@halts("unreviewed") @span(m, XE_BYTES, dc, XY_DCB) @pre(j < XY_NMAX) fn xy_redebit(m: u64, dc: u64, j: u64) -> u64 {
+    let r = xy_rec(j);
+    let s = load64(r + XR_IDX) & 4294967295;
+    let a1 = load64(r + XR_COLF);
+    let tok = a1 & 65535;
+    let ftk = (a1 >> 16) & 65535;
+    if s >= XE_MAXA || tok >= XE_NTOK || ftk >= XE_NTOK {
+        return 0;                    // (never: phase A ran it on these fields)
+    }
+    let amlo = load64(r + XR_AMT);
+    let amhi = load64(r + XR_AMT + 8);
+    let maxf = load64(r + XR_MAXFEE);
+    let prio = load64(r + XR_PRIO);
+    let bf = load64(m + XE_MISC + XM_BASEFEE);
+    let price = maxf;
+    if prio <= maxf && bf <= maxf - prio {
+        price = bf + prio;
+    }
+    let used = load64(xy_cell(j)) >> 8;
+    if used > XE_TXCAP {
+        return 0;                    // (never: phase A wrote it, at most XE_TXCAP)
+    }
+    let actual = xe_spend(used, price);
+    xy_add128(dc + XY_DCOL * ftk + 32 * s, actual, 0);
+    if (amlo | amhi) != 0 {
+        xy_add128(dc + XY_DCOL * tok + 32 * s, amlo, amhi);
+    }
+    xy_pfee[2 * ftk] = adc(xy_pfee[2 * ftk], actual, 0);
+    xy_pfee[2 * ftk + 1] = adc(xy_pfee[2 * ftk + 1], 0, carry());
+    xy_pgas = wadd(xy_pgas, used);
+    xy_pdg = wadd(xy_pdg, xy_rmix(j, XeStat.Ok | (used << 8)));
+    xy_pnok = wadd(xy_pnok, 1);
+    return 0;
+}
+
+// The round flagged at position lim (xy_k_pfx, lim >= 1), on every shard
+// after the decision: only positions below lim are applied, which is what
+// a round over those positions alone would apply. Each of them passed
+// phase A and no merge check flagged it (lim is the first flag of all),
+// and every check of A and M holds as well over a subset: A depends on a
+// position's own sender's earlier positions (all below it), M's recipient
+// and overflow rules on debits and credits that only shrink, its nonce
+// exclusions on pairs a flag below lim would have shown. So this shard's
+// debit and credit cells are filled again from the positions below lim
+// alone (its own debits; the credits every shard sent it), with the fee,
+// gas, digest and count partials, which it publishes again for L's close;
+// B1 and B2 then take the inserts and evictions below lim (xy_lim), and
+// L sets the ring pointer and status count from lim. The result cells
+// below lim are phase A's.
+fn xy_prefix(o: XhOwn, lim: u64) -> u64 {
+    let d = xh_shard(o);
+    let pv = xy_pvp();
+    let m = xy_st();
+    let dc = xy_dcp();
+    let ar = xy_arena(d);
+    if lim > xy_n {
+        lim = xy_n;                  // (never: L's flag lies inside the round)
+    }
+    xy_lim = lim;
+    let q = 0;
+    while q < xy_ncl && q < XY_DE fuel XY_DE {
+        let key = load64(pv + XY_PV_CL + 8 * q);
+        let tok = key >> 24;
+        let t = key & 16777215;
+        if tok < XE_NTOK && t < XE_MAXA {
+            let cp = dc + XY_DCOL * tok + 32 * t;
+            store64(cp, 0);
+            store64(cp + 8, 0);
+            store64(cp + 16, 0);
+            store64(cp + 24, 0);
+        }
+        q = q + 1;
+    }
+    let i = 0;
+    while i < 8 fuel 8 {
+        xy_pfee[i] = 0;
+        i = i + 1;
+    }
+    xy_pgas = 0;
+    xy_pdg = 0;
+    xy_pnok = 0;
+    let k = 0;
+    while k < xy_nj && k < XY_NMAX fuel XY_NMAX {
+        let e = load64(pv + XY_PV_JL + 8 * k);
+        let j = e & XY_JMASK;
+        if (e & XY_JPASS) != 0 && j < lim {
+            xy_redebit(m, dc, j);
+        }
+        k = k + 1;
+    }
+    let s = 0;
+    while s < xy_p && s < XY_PMAX fuel XY_PMAX {
+        let sa = xy_arena(s);
+        let c = load64(sa + 8 * (8 * d + XY_K_CRED));
+        if xsh_mdrop(s, xy_p) == 1 {
+            c = 0;                   // the merge canary (xe_shfb.tl)
+        }
+        let g = 0;
+        while c != 0 && c <= XY_NCH && g < XY_NCH fuel XY_NCH {
+            let ch = sa + XY_HDRB + XY_CHB * (c - 1);
+            let cnt = load64(ch);
+            let e2 = 0;
+            while e2 < cnt && e2 < 127 fuel 127 {
+                let a = ch + 16 + 32 * e2;
+                let w0 = load64(a);
+                let t2 = w0 & 4294967295;
+                let tk2 = w0 >> 32;
+                let j2 = load64(a + 8);
+                // (phase M halted on an entry out of range already)
+                if t2 < XE_MAXA && tk2 < XE_NTOK && j2 < lim {
+                    // below 2^128: committed plus every credit is (phase M)
+                    let cp2 = dc + XY_DCOL * tk2 + 32 * t2;
+                    if xy_add128(cp2 + 16, load64(a + 16), load64(a + 24)) != 0 {
+                        store64(cp2 + 16, XE_U64);   // saturated, as phase M (never: it flags an overflow)
+                        store64(cp2 + 24, XE_U64);
+                    }
+                }
+                e2 = e2 + 1;
+            }
+            c = load64(ch + 8);
+            g = g + 1;
+        }
+        s = s + 1;
+    }
+    store64(ar + XY_H_GAS, xy_pgas);
+    store64(ar + XY_H_DG, xy_pdg);
+    store64(ar + XY_H_NOK, xy_pnok);
+    let t = 0;
+    while t < XE_NTOK fuel XE_NTOK {
+        store64(ar + XY_H_FEE + 16 * t, xy_pfee[2 * t]);
+        store64(ar + XY_H_FEE + 16 * t + 8, xy_pfee[2 * t + 1]);
+        t = t + 1;
+    }
+    return 0;
+}
+
 // ---- a worker ----
 
 // A worker's life: its private memory, then rounds until a stop.
@@ -1554,7 +1752,10 @@ fn xy_worker(s: u64) -> u64 {
             xh_arrive(g, s, 2);
             xy_ph_m(o);
             let dec = xh_arrive(g, s, 3);
-            if dec == 0 {
+            if dec >= 2 {
+                xy_prefix(o, dec - 2);   // the positions below the first flag (xy_k_pfx)
+            }
+            if dec == 0 || dec >= 2 {
                 xy_ph_b1(o);
                 xh_arrive(g, s, 4);
                 xy_ph_b2(o);
@@ -1752,7 +1953,7 @@ fn xy_close() -> u64 {
 // balance and collected fees per token, the status count.
 @span(m, XE_BYTES) fn xy_lead_close(m: u64) -> u64 {
     let mi = m + XE_MISC;
-    let np = xy_ptr0 + xy_n;
+    let np = xy_ptr0 + xy_lim;
     if np >= XE_RN {
         np = np - XE_RN;
     }
@@ -1783,7 +1984,7 @@ fn xy_close() -> u64 {
         t = t + 1;
     }
     let st = mi + XM_STAT + 8 * XeStat.Ok;
-    store64(st, wadd(load64(st), xy_n));
+    store64(st, wadd(load64(st), xy_lim));
     if xy_wsf != 0 {
         let off = xy_wso;
         if off > XY_SLWL {
@@ -1871,7 +2072,11 @@ fn xy_wfaults(p: u64) -> u64 {
     xh_setarg(1, n);
     xh_setarg(2, p | (xy_k_mode << 8) | (wsf << 16) | ((xy_k_mut & 255) << 24) | (ns << 32));
     xh_setarg(3, xy_k_nacct);
-    xh_setarg(4, xy_k_marg);
+    let pf = 0;
+    if xy_k_pfx == XyPrefix.InPlace {
+        pf = 1;
+    }
+    xh_setarg(4, (xy_k_marg & XY_JMASK) | (pf << 32));
     xh_setarg(5, xy_m);
     xh_setarg(6, refs);
     xh_setarg(7, res);
@@ -1892,11 +2097,8 @@ fn xy_wfaults(p: u64) -> u64 {
     xh_gather(lv, 3);
     let f = xy_lead_decide(m);
     xy_t[2] = xo_tsc();
+    xy_applied = 0;
     if f != 0 {
-        xh_release(lv, 3, 1);
-        xy_ph_end();
-        xh_finish(lv);
-        xy_wfaults(p);
         let r = 0;
         while r < XY_NF fuel XY_NF {
             let c = 0;
@@ -1908,12 +2110,27 @@ fn xy_wfaults(p: u64) -> u64 {
             xy_fr[r] = c;
             r = r + 1;
         }
+    }
+    if f != 0 && (xy_k_pfx != XyPrefix.InPlace || f < 2 || f > n) {
+        xh_release(lv, 3, 1);
+        xy_ph_end();
+        xh_finish(lv);
+        xy_wfaults(p);
         xy_t[3] = xy_t[2];
         xy_t[4] = xo_tsc();
         xy_t[5] = xy_t[4];
         return f;
     }
-    xh_release(lv, 3, 0);
+    if f != 0 {
+        // xy_k_pfx: the positions below the first flag, f - 1 >= 1 of
+        // them, are applied as a round of their own would apply them
+        // (xy_prefix), the flagged one and the rest left to the caller
+        xh_release(lv, 3, wadd(f, 1));   // 2 + the flag's position
+        xy_prefix(o, f - 1);
+    } else {
+        xh_release(lv, 3, 0);
+    }
+    xy_applied = xy_lim;
     xy_ph_b1(o);
     xh_gather(lv, 4);
     let l0 = xo_tsc();
@@ -1931,7 +2148,7 @@ fn xy_wfaults(p: u64) -> u64 {
     xy_t[4] = xo_tsc();
     // L's serial time: the deferred ops and the close (the decision is in M)
     xy_t[5] = wadd(xy_t[4], wsub(l1, l0));
-    return 0;
+    return f;
 }
 
 // The same block (xe_par_block's arguments) on the kernel alone, one

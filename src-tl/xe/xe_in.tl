@@ -445,6 +445,7 @@ fn xin_listen() -> u64 {
         if imp_env(bufaddr(xin_k_ap), 15, 1) != 0 {
             ly_hot(LY_R_ADM);
         }
+        xsd_cores();                 // TL_XE_SHARD_CORES=1: the shards' cores (xe_shard.tl)
         vr_fr_k = ly_use(LY_FRONT, imp_env(bufaddr(vr_k_rpcw), 8, ly_count(LY_FRONT)));
         vr_fr_pend = 0;
         return 0;
@@ -463,6 +464,8 @@ fn xin_start() -> u64 {
     if vr_fr_n == 0 {
         // they read no state: forked without it (node/val_harness.tl)
         vh_fork_idle(1);
+        // TL_XE_SHARD's pool, now that admission's slab is mapped (xe_shard.tl)
+        xsd_fork();
         vr_fr_n = rfr_start(vr_fr_k);
         if xin_aon == 1 && xin_on == 1 {
             // after the workers: it wakes them (their eventfds and ring
