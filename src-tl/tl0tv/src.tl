@@ -7,36 +7,36 @@
 // enumerates the function's paths (tl0tv/path.tl).
 //
 // What it gives each construct (docs/ARCHITECTURE.md, "tl0"):
-//   + - * trap when the result does not fit in 64 bits (a carry, a borrow,
-//   a high half that is not 0); / % trap on a zero divisor; << >> trap on
-//   a count above 63; a[i] traps when i is not below the array's length;
-//   a store to a u8 (store8, a u8 global, element or field) traps on a
-//   value above 255; sar, rotl, rotr trap on a count above 63; wadd, wsub,
-//   wmul wrap; comparisons, ! (x == 0), && and || (short-circuit) give 0
-//   or 1; if and while test a value != 0; "while c fuel N" traps when its
-//   body would start an (N + 1)-th time; a function returns 0 when it ends
-//   without return; arguments run once each, left to right, then the
-//   callee's body runs with them (calls are expanded: tl0tv checks a function
-//   with everything it calls); load64 / load8 read memory, store64 /
-//   store8 write it and give the value; a global array or struct named as a
-//   value is its address. All traps are one outcome (tl0c compiles every
-//   one to the same ud2).
+//   + - * trap when the result does not fit in 64 bits (a carry, a borrow, a
+//   high half that is not 0); / % trap on a zero divisor; << >> trap on a
+//   count above 63; a[i] traps when i is not below the array's length; a
+//   store to a u8 (store8, a u8 global, element or field) traps on a value
+//   above 255; sar, rotl, rotr trap on a count above 63; wadd, wsub, wmul
+//   wrap; comparisons, ! (x == 0), && and || (short-circuit) give 0 or 1; if
+//   and while test a value != 0; "while c fuel N" traps when its body would
+//   start an (N + 1)-th time; a function returns 0 when it ends without
+//   return; arguments run once each, left to right, then the callee's body
+//   runs with them (calls are expanded: tl0tv checks a function with
+//   everything it calls); load64 / load8 read memory, store64 / store8 write
+//   it and give the value; a global array or struct named as a value is its
+//   address. All traps are one outcome (tl0c compiles every one to the same
+//   ud2).
 // exit(x) ends the run with exit code x. Out of scope (the path ends with
 // TVP_OOS and the function is reported so): the other syscalls and the
-// intrinsics that make them (read, write,
-// mmap, arena_alloc, argc, argv, mprotect, call2, syscall6,
-// arena_reserve), calldepth, string literals, more than 8 nested calls.
+// intrinsics that make them (read, write, mmap, arena_alloc, argc, argv,
+// mprotect, call2, syscall6, arena_reserve), calldepth, string literals,
+// more than 8 nested calls.
 // adc(a, b, c) traps when c > 1 and gives a + b + c, its carry out the
 // carry state carry() reads; sbb the same with a - b - c and the borrow.
 //
-// The function's own @pre and @span are assumed (tvq_assume): what a
-// caller must establish, as the checker proves at every checked call. A
-// callee's contract is not assumed: when some call does not prove its
-// @pre or its span lengths, tl0c checks them on entry and a false one
-// traps (tl0c/gen.tl t0_pre_entry and t0_span_entry, tl0c/safety.tl
-// sf_pv_ck and sf_pv_sck), and so does this semantics; a call that breaks
-// what is left unchecked ends the path as ub (no obligation on the
-// machine code), as lean/Tl0/Semantics.lean's Halt.ub.
+// The function's own @pre and @span (a span's region ends below 2^47) are
+// assumed (tvq_assume): what a caller must establish, as the checker proves
+// at every checked call. A callee's contract is not assumed: when some call
+// does not prove its @pre or its spans, tl0c checks them on entry (the span
+// lengths, and in a checked callee the region's end) and a false one traps
+// (tl0c/gen.tl t0_pre_entry and t0_span_entry, tl0c/safety.tl sf_pv_ck and
+// sf_pv_sck), and so does this semantics; a call that breaks what is left
+// unchecked ends the path as ub (no obligation on the machine code).
 
 const TVQ_LOC = 4096;
 const TVQ_ARGS = 16;
@@ -1015,10 +1015,9 @@ const TVQ_TOP = 1000000;
     return 0;
 }
 
-// After "if": the condition, its block, and else if / else. Once a
-// branch is taken, the later conditions are parsed without effects
-// (tvq_live 0) and their blocks skipped; tvq_live is given back on every
-// way out.
+// After "if": the condition, its block, and else if / else. Once a branch
+// is taken, the later conditions are parsed without effects (tvq_live 0) and
+// their blocks skipped; tvq_live is given back on every way out.
 @rec(1024) fn tvq_if(dep: u64) -> u64 {
     if dep == 0 {
         tvq_out(5);
@@ -1217,11 +1216,9 @@ const TVQ_TOP = 1000000;
     return tvq_attrs(1024, fi, 0);
 }
 
-// The conjunction of function fi's @pre and @span (which 0), its @pre
-// alone (1), or its span lengths' bounds alone (2, what tl0c's
-// t0_span_entry checks on entry)
-// alone) over the parameters bound in the current frame.
-// the function whose attributes tvq_attrs reads (tvq_attr's span ends)
+// The conjunction of function fi's @pre and @span (which 0), its @pre alone
+// (1), or what tl0c's t0_span_entry checks on entry (2), over the parameters
+// bound in the current frame; tvq_afi is fi (tvq_attr reads its spans).
 var tvq_afi: u64;
 @rec(1024) fn tvq_attrs(dep: u64, fi: u64, which: u64) -> u64 {
     if fi >= MAX_FN || dep == 0 {
@@ -1339,15 +1336,12 @@ var tvq_s_span: [u8; 8] = "span";
     }
     if tvq_named(s, 1) {
         // @span(p, n, q, m, ...): each length n is a number of mapped bytes,
-        // so it does not wrap and is at most 2^47 (region.tl rg_spans; tl0c
-        // checks a length that is not a constant on entry when some call
-        // does not prove it, gen.tl t0_span_entry), and the region ends
-        // below 2^47: p + n neither carries nor reaches 2^47, what its region
-        // facts claim. On entry (which 2) a checked function checks that end
-        // for the lengths gen.tl t0_span_entry reads (a parameter times K,
-        // or a constant below 2^47), and a false one traps.
+        // so it does not wrap and is at most 2^47 (region.tl rg_spans), and
+        // the region ends below 2^47: p + n neither carries nor reaches 2^47.
+        // On entry (which 2, gen.tl t0_span_entry) a length but a constant
+        // is checked, and in a checked function the end of each span whose
+        // length is a parameter times K or a constant below 2^47.
         let a = tvt_k(1);
-        let fi = tvq_afi;
         let t = lp + 1;
         let k = 0;
         while k < 16 && t < rp && t < MAX_TOK - 2 fuel 16 {
@@ -1373,8 +1367,8 @@ var tvq_s_span: [u8; 8] = "span";
                 let inr = tvt_band(tvt_bnot(tvt_ult(e, pv)), tvt_ult(e, tvt_k(TVQ_MAPPED)));
                 if which != 2 {
                     a = tvt_band(a, inr);
-                } else if fi < MAX_FN && fi < SF_FN && sf_is_checked(fi) && t0s < MAX_TOK {
-                    let lk = rg_slen(fi, t0s);
+                } else if tvq_afi < SF_FN && sf_is_checked(tvq_afi) && t0s < MAX_TOK {
+                    let lk = rg_slen(tvq_afi, t0s);
                     if lk == 2 || (lk == 1 && rg_sc < SF_ADDR_TOP) {
                         a = tvt_band(a, inr);
                     }

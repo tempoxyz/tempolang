@@ -1,8 +1,7 @@
 // tl0tv/sat.tl: the SAT backend of tl0tv, the translation validator that proves
-// bitvector equivalences. The caller bit-blasts its terms into an
-// and-inverter graph (AIG) with tvs_input, tvs_and and the gates built from
-// it, and asks tvs_solve whether some assignment of the inputs makes a
-// literal true.
+// bitvector equivalences. The caller bit-blasts its terms into an and-inverter
+// graph (AIG) with tvs_input, tvs_and and the gates built from it, and asks
+// tvs_solve whether some assignment of the inputs makes a literal true.
 //
 // A literal is 2 * node + negated. Node 0 is the constant false, so literal
 // 0 (TVS_FALSE) is false and 1 (TVS_TRUE) is true. An input node has fanins
@@ -10,19 +9,18 @@
 // (a < b) and hash-consed, so building the same gate twice returns the same
 // node. Nodes are numbered in creation order, so fanins come before gates.
 //
-// tvs_solve(root, conflicts) encodes the cone of influence of root by
-// Tseitin (three clauses per AND gate and root as a unit clause) and runs a
-// CDCL solver over it: two watched literals with blockers (binary clauses
-// propagate from the watch entry alone), first-UIP learning with recursive
-// minimization, non-chronological backjumping, VSIDS activities in a binary
-// heap, phase saving, Luby restarts (100 conflicts a unit) and deletion of
-// half the learned clauses by LBD every 2,000 + 300k conflicts. It answers 1
-// SAT, 0 UNSAT, 2 unknown (out of conflicts or a table full) or 3 (a check
-// failed: a solver bug, treat as unknown). The solver is not trusted: a SAT
-// answer is checked by evaluating the AIG under the model (tvs_model), an
-// UNSAT answer by tvs_check, a separate RUP checker that rebuilds the
-// clauses from the AIG and replays the solver's proof (each learned clause
-// and each deletion, in order).
+// tvs_solve(root, conflicts) encodes the cone of influence of root by Tseitin
+// (three clauses per AND gate and root as a unit clause) and runs a CDCL solver
+// over it: two watched literals with blockers (binary clauses propagate from
+// the watch entry alone), first-UIP learning with recursive minimization,
+// non-chronological backjumping, VSIDS activities in a binary heap, phase
+// saving, Luby restarts (100 conflicts a unit) and deletion of half the learned
+// clauses by LBD every 2,000 + 300k conflicts. It answers 1 SAT, 0 UNSAT, 2
+// unknown (out of conflicts or a table full) or 3 (a check failed: a solver
+// bug, treat as unknown). The solver is not trusted: a SAT answer is checked by
+// evaluating the AIG under the model (tvs_model), an UNSAT answer by tvs_check,
+// a separate RUP checker that rebuilds the clauses from the AIG and replays the
+// solver's proof (each learned clause and each deletion, in order).
 //
 // Each solve starts from scratch; the AIG stays until tvs_reset. Tables are
 // fixed global arrays (4M nodes, 128M clause words, 64M proof words, 64M
@@ -1034,13 +1032,12 @@ priv fn tvs_search(budget: u64) -> u64 {
 
 // ---- The checker ----
 //
-// The trusted part. It numbers its own variables, builds its own clauses
-// from the AIG and reads the solver only through the lemma log and the list
-// of cone nodes (tvs_v2n). Any set of gate definitions is sound: an input
-// assignment that makes the root true extends, by evaluating the AIG, to a
-// model of the root unit and every definition, so if those clauses are
-// unsatisfiable so is the root. A wrong node list can only make the check
-// fail.
+// The trusted part. It numbers its own variables, builds its own clauses from
+// the AIG and reads the solver only through the lemma log and the list of cone
+// nodes (tvs_v2n). Any set of gate definitions is sound: an input assignment
+// that makes the root true extends, by evaluating the AIG, to a model of the
+// root unit and every definition, so if those clauses are unsatisfiable so is
+// the root. A wrong node list can only make the check fail.
 //
 // Each lemma, in order, must be RUP: assigning the negation of its literals
 // and propagating units over the clauses and the earlier lemmas reaches a
