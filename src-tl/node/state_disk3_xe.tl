@@ -366,6 +366,21 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
     return e;
 }
 
+// d3e_hold by kind, for callers that already know it (xc_fill): a slot's
+// mark is the dearer one, so a caller's bound takes one path, not the sum
+// of both kinds' worst steps.
+fn d3e_hold_s(o: V3Own, kid: u64) -> u64 {
+    let e = d3e_rt_slot(xk_addr(kid), xk_slot(kid));
+    v3t_xo_mark_s(o, e);
+    return e;
+}
+
+fn d3e_hold_a(o: V3Own, kid: u64) -> u64 {
+    let e = d3e_rt_acct(xk_addr(kid));
+    v3t_xo_mark_a(o, e);
+    return e;
+}
+
 // The n u32 kids at kids (kn bytes) read ahead into the record table, each
 // entry marked xe-owned, each committed value into out (on bytes, D3E_FE a
 // key). The keys the table lacks go through admission's batch
@@ -450,11 +465,13 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
     if (k == XsKind.Slot) != (d3e_isacct(kid) == 0) || k > XsKind.Acc {
         return IfRes.Invalid;
     }
-    let e = d3e_hold(d3e_rt_own(D3Site.Fill), kid);
+    let o = d3e_rt_own(D3Site.Fill);
     d3e_n_filled = wadd(d3e_n_filled, 1);
+    // the kind checked above: a slot iff k is XsKind.Slot
     if k == XsKind.Slot {
-        return d3e_rt_sget(e, out32);
+        return d3e_rt_sget(d3e_hold_s(o, kid), out32);
     }
+    let e = d3e_hold_a(o, kid);
     let b = bufaddr(d3e_b);
     d3e_rt_aget(e, b);
     if v3t_r(b, 112, 0) == 0 {
