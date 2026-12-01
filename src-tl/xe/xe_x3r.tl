@@ -75,6 +75,7 @@ var x3r_n_ins: u64;
 var x3r_n_win: u64;
 var x3r_n_ns: u64;
 var x3r_n_cov: u64;
+var x3r_n_late: u64;               // tokens minted after the first epoch's try (x3r_step)
 var x3r_info: [u8; 16];          // xn_ring_dump_get's answer: tuples written, P
 var x3r_k1: [u8; 16] = "TL_X3_COV=";
 var x3r_k2: [u8; 16] = "TL_X3_STRICT=";
@@ -335,6 +336,13 @@ fn x3r_step() -> u64 {
     x3r_init();
     if x3r_on == 0 {
         return 0;
+    }
+    // the clean-genesis token, when the first epoch's try found none yet
+    // and the backend's check has since passed (over disk3: the nonce
+    // tables' clean-ring token, xe_nst_d3.tl xn_gnm)
+    if x3_gtry == 1 && x3_gc == 0 && xn_gnm() == 1 {
+        x3_gc = x3_gclean();
+        x3r_n_late = wadd(x3r_n_late, 1);
     }
     let dump = xn_ring_dump_has();
     if xe_x4 == 1 && dump == 0 {

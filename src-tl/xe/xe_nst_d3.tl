@@ -111,10 +111,20 @@ fn xn_lreads() -> u64 {
     return 0;
 }
 
-// xe_nst.tl's xn_gnm: 0, never checked. A disk3 node starts from a
-// datadir at any height, so its genesis lines are not the origin of the
-// state it runs on (x3_gclean then checks the state itself).
-@total fn xn_gnm() -> u64 {
+// xe_nst.tl's xn_gnm. A disk3 node starts from a datadir at any height,
+// so its genesis lines are not the origin of the state it runs on; instead
+// the nonce tables' builder checks (P) at the finalized view it read
+// (node/state_disk3_hot.tl d3h_tokchk: every live slot of the precompile a
+// ring slot, the seen slot of a hash the ring holds, or the pointer). Every
+// state x3 meets descends from that view, so (P) holds for each: 1 once the
+// owner holds the token, else 0 (not checked yet, or not clean).
+fn xn_gnm() -> u64 {
+    if d3h_st == 3 && d3h_me() == 1 {
+        d3h_poll(0);
+    }
+    if d3h_tok == 1 && d3h_me() == 1 {
+        return 1;
+    }
     return 0;
 }
 

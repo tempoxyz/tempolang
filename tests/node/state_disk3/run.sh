@@ -943,6 +943,38 @@ rh=0
 TL_V3_RT_MIB=1 TL_D3H_FEED=0 TL_D3H_CHECK=1 TL_D3H_HKCAN=1 "$W/s3" "$NS" 1 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
 if [ "$rh" = 75 ] && grep -q '^state_disk3: hinted key differs' "$W/h.out"; then ok "hint canary (a taken hashed key off by a bit) caught: exit 75"
 else bad "hint canary not caught: exit $rh"; fi
+# the clean-ring token (node/state_disk3_hot.tl d3h_tokchk: the builder
+# checks, at its view, that every live slot of the precompile is a ring
+# slot, the seen slot of a hash the ring holds or the pointer): the dump
+# above holds that, so its tables hold the token ("token 1 0" on the nonce
+# line); a dump that also holds a live seen entry no ring slot holds
+# (nonce_dump.py's orphan) gets none ("token 0 1"), and with the run's first
+# mark drawing that hash (the driver's argument 16) its seen read goes to
+# the store: every answer the store's (TL_D3H_CHECK=1), the run alike with
+# full mode. Canary: TL_D3H_TOKCAN=1 mints the token without the check, so
+# the orphan's seen slot is answered absent: caught (exit 75).
+cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rh=0
+TL_D3H_WAIT=1 TL_V3_RT_MIB=32 TL_D3H_CHECK=1 "$W/s3" "$NS" 5 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+if [ "$rh" = 0 ] && grep '^state_disk3: nonce ring ' "$W/h.out" | tail -n 1 | grep -q ' token 1 0'; then ok "nonce clean-ring token held on a clean ring"
+else bad "nonce clean-ring token: exit $rh: $(grep '^state_disk3: nonce ring ' "$W/h.out" | tail -n 1)"; fi
+cp "$W/d1.bin" "$W/d3.bin"
+python3 -I tests/node/state_disk3/nonce_dump.py "$W/d3.bin" 400 3 1 0 1
+rm -rf "$W/o.v2" "$W/o.v2.wal"
+TL_V2_BUCKET=16 "$W/dt2" import "$W/o.v2" "$W/d3.bin" < "$W/g.lines" > /dev/null
+OA="1 1 400 0 0 0 0 0 0 0 1"
+rf=0; rh=0
+"$W/sf" "$NS" 5 0 16 "$W/d3.bin" $OA < "$W/g.lines" > "$W/f.out" || rf=$?
+cp --sparse=always "$W/o.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+TL_D3H_WAIT=1 TL_V3_RT_MIB=32 TL_D3H_CHECK=1 "$W/s3" "$NS" 5 0 16 "$W/i.v2" $OA < "$W/g.lines" > "$W/h.out" || rh=$?
+nl=$(grep '^state_disk3: nonce ring ' "$W/h.out" | tail -n 1)
+if [ "$rf/$rh" = 0/0 ] && echo "$nl" | grep -q ' token 0 [1-9]'; then cmp_runs "nonce orphan seen entry: no token, its read from the store" "$W/f.out" "$W/h.out"
+else bad "nonce orphan seen entry: exit full=$rf disk3=$rh: $nl"; fi
+cp --sparse=always "$W/o.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rh=0
+TL_D3H_WAIT=1 TL_V3_RT_MIB=32 TL_D3H_CHECK=1 TL_D3H_TOKCAN=1 "$W/s3" "$NS" 5 0 16 "$W/i.v2" $OA < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+if [ "$rh" = 75 ]; then ok "nonce token canary (minted without the check over an orphan seen entry) caught: exit 75"
+else bad "nonce token canary not caught: exit $rh"; fi
 # and with destroys of the precompile among the workload's (no chain makes
 # one): a committed one drops the tables (off 12), alike before and after
 destroy_runs 2 4

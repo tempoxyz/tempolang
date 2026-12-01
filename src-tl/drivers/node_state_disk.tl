@@ -48,6 +48,10 @@
 //     marks a block in place of the wrap argument's rule. 0 (the default):
 //     nothing more is read or drawn. With print 1, an "N <reads that went
 //     past the ring's last index>" line at the end.
+//   [orphan] (argument 16): 1 draws the run's first mark's hash as 0x5a
+//     repeated (nonce_dump.py's orphan: a live seen entry no ring slot
+//     holds), so its seen read is the one the clean-ring token guards
+//     (node/state_disk3_hot.tl d3h_tokchk); 0 (the default): random.
 // Same summary line and exit status as node_state_full.
 // The node/iface.tl seam's results (a state backend, the precompile
 // dispatch): node/iface.tl declares them, and a program that links a
@@ -104,6 +108,7 @@ var d_nonce: u64;         // 1: d_nonce_op in a quarter of the blocks
 var d_nk: u64;            // ring slots the dump holds (the pointer's start)
 var d_nwrap: u64;         // argument 12: the pointer wraps at it (0: never)
 var d_nahead: u64;        // argument 13: ring slots read past a nonce op's marks (0: none)
+var d_norph: u64;         // argument 16: 1 the first mark draws the orphan's hash (0x5a repeated)
 var d_nmarks: u64;        // argument 14: marks a nonce op makes (0: the wrap argument's rule)
 var d_nhint: u64;         // argument 15: 0 the index offered, 1 the next one (canary), 2 none
 var d_nrw: u64;           // ahead reads that went past the ring's last index to ring[0]
@@ -553,6 +558,13 @@ fn d_nonce_op(step: u64) -> u64 {
         store64(h + 8, d_rand());
         store64(h + 16, d_rand());
         store64(h + 24, d_rand());
+        if d_norph == 1 {
+            d_norph = 2;
+            store64(h, 6510615555426900570);
+            store64(h + 8, 6510615555426900570);
+            store64(h + 16, 6510615555426900570);
+            store64(h + 24, 6510615555426900570);
+        }
         d_nslot(h, 1, b + 160);
         // noted as a seen slot, as selection and the handler's mark note theirs
         // (node/handler.tl hd_seen_note; the build's d_seen_note)
@@ -769,6 +781,7 @@ fn main() -> u64 {
     d_nahead = d_arg_num(13, 0);
     d_nmarks = d_arg_num(14, 0);
     d_nhint = d_arg_num(15, 0);
+    d_norph = d_arg_num(16, 0);
     d_addrs = rt_alloc(D_ADDRB);
     d_gs = rt_alloc(D_GSB);
     prestate_reset();

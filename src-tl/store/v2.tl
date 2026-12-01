@@ -1907,7 +1907,17 @@ var v2q_db: u64;                    // a page's decoded records (524288 bytes)
 // Every slot of owner hk in the store's view (its slot pages, then the live
 // delta layers oldest first) that tab names: its value into vals (entry j
 // at vals[32 j]). The slots found, or V2_NONE when a page does not check or
-// a layer wiped the owner.
+// a layer wiped the owner. Every entry tab does not name with a nonzero
+// value adds 1 to v2q_nun (the caller zeroes it first; a key a later layer
+// zeroed counts too, so it overcounts, never under: node/state_disk3_hot.tl
+// d3h_tokchk denies its token on any).
+var v2q_nun: u64;
+@span(v, 32) fn v2q_nz(v: u64) -> u64 {
+    if (pf_r64(v, 32, 0) | pf_r64(v, 32, 8) | pf_r64(v, 32, 16) | pf_r64(v, 32, 24)) != 0 {
+        return 1;
+    }
+    return 0;
+}
 @span(hk, 32, tab, tb, vals, vb) fn v2q_scan(hk: u64, tab: u64, tb: u64, vals: u64, vb: u64) -> u64 {
     if v2_isopen == 0 || v2q_db == 0 {
         return V2_NONE;
@@ -1940,8 +1950,11 @@ var v2q_db: u64;                    // a page's decoded records (524288 bytes)
             let i = 0;
             while i < d && i < 5461 fuel 5461 {
                 let r = mpt_sl(v2q_db, 524288, 96 * i, 96);
-                if v2q_set(vals, vb, v2q_get(tab, tb, mpt_sl(r, 96, 0, 32)), mpt_sl(r, 96, 32, 32)) == 1 {
+                let j = v2q_get(tab, tb, mpt_sl(r, 96, 0, 32));
+                if v2q_set(vals, vb, j, mpt_sl(r, 96, 32, 32)) == 1 {
                     found = wadd(found, 1);
+                } else if j == V2_NONE && v2q_nz(mpt_sl(r, 96, 32, 32)) == 1 {
+                    v2q_nun = wadd(v2q_nun, 1);
                 }
                 i = i + 1;
             }
@@ -1961,8 +1974,11 @@ var v2q_db: u64;                    // a page's decoded records (524288 bytes)
             if v2_eq32(r2, hk) == 0 {
                 break;
             }
-            if v2q_set(vals, vb, v2q_get(tab, tb, mpt_sl(r2, V2_SSE, 32, 32)), mpt_sl(r2, V2_SSE, 64, 32)) == 1 {
+            let j2 = v2q_get(tab, tb, mpt_sl(r2, V2_SSE, 32, 32));
+            if v2q_set(vals, vb, j2, mpt_sl(r2, V2_SSE, 64, 32)) == 1 {
                 found = wadd(found, 1);
+            } else if j2 == V2_NONE && v2q_nz(mpt_sl(r2, V2_SSE, 64, 32)) == 1 {
+                v2q_nun = wadd(v2q_nun, 1);
             }
             p = p + 1;
         }

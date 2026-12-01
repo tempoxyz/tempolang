@@ -100,6 +100,7 @@ var d3rs_n_ans: u64;                // answered
 var d3rs_n_named: u64;              // of them, named (nonzero)
 var d3rs_n_gen: u64;                // fell back: the generation odd or moved
 var d3rs_n_ep: u64;                 // the tables newer than the view (S > E): re-pinned
+var d3rs_n_untok: u64;              // fell back: a slot the table does not name, and no clean-ring token (node/state_disk3_hot.tl d3h_tok)
 var d3rs_n_unh: u64;                // fell back: not held, or no mapping in this process
 var d3rs_n_chk: u64;                // check mode: equal to the store's
 var d3rs_n_nck: u64;                // check mode: the view moved on, not compared
@@ -130,6 +131,7 @@ fn d3rs_repub() -> u64 {
         return 0;
     }
     let p = d3rs_hd();
+    pf_w64(p, 64, 32, d3h_tok);
     pf_w64(p, 64, 24, d3h_p0);
     pf_w64(p, 64, 16, v3t_epoch);
     pf_w64(p, 64, 8, d3rs_h);
@@ -170,6 +172,7 @@ fn d3rs_held() -> u64 {
     }
     d3rs_h = 1;
     let p = d3rs_hd();
+    pf_w64(p, 64, 32, d3h_tok);
     pf_w64(p, 64, 24, d3h_p0);
     pf_w64(p, 64, 16, v3t_epoch);
     pf_w64(p, 64, 8, 1);
@@ -285,6 +288,10 @@ fn d3rs_g0(nt: u64) -> u64 {
     let j = v2q_get(d3h_q(), D3H_QB, hk);
     if j != V2_NONE && j < D3H_CAP {
         v3t_cp32(v, 32, 0, d3h_svv(j), 32, 0);
+    } else if pf_r64(p, 64, 32) != 1 && cg == 0 {
+        // not named, and no clean-ring token: absent is not known (the store)
+        d3rs_n_untok = wadd(d3rs_n_untok, 1);
+        return 0;
     }
     if pf_r64(p, 64, 0) != g && cg == 0 {
         d3rs_n_gen = wadd(d3rs_n_gen, 1);
@@ -372,6 +379,8 @@ fn d3rs_log() -> u64 {
     put_num(d3rs_n_ep);
     put(32);
     put_num(d3rs_n_unh);
+    put(32);
+    put_num(d3rs_n_untok);
     d3h_puts(bufaddr(d3rs_m3), 32);
     put_num(d3rs_n_chk);
     put(32);
