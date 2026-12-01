@@ -40,6 +40,12 @@
 // loop-counter indices; the rest branches only on public lengths.
 
 const S2_M32 = 4294967295;
+// What one call into x86_jit.tl's sha256 pages runs for n blocks: at most
+// S2_JC + S2_JK * n instructions (the plain page 11 + 3,299 per block, the
+// SHA-NI one 16 + 155), checked against the page sha256_use_jit maps at the
+// node's setup (crypto/hash_jit.tl hj_check_s2 through crypto/jit_bound.tl jb_check).
+const S2_JC = 16;
+const S2_JK = 3299;
 
 var s2k: [u64; 64];
 @range(4294967295) var s2h: [u64; 8];
@@ -603,7 +609,7 @@ fn ct_sha256_block() -> u64 {
 // the tl0 rounds.
 // ct-entry
 // ct-public: p n
-@modifies_assumed("x86_jit.tl's sha256 pages (SHA-NI and plain) store only through their arguments and their own stack (tests/jit_stores)") @trusted("compresses the n 64-byte blocks of caller memory at p, on the SHA-NI code through s2_jit_st (mapped by sha256_use_shani) or the tl0 rounds") fn sha256_blocks(p: u64, n: u64) -> u64 {
+@jit(S2_JC + S2_JK * n, "the sha256 pages (plain and SHA-NI) run n trips of their block loop (the count at st + 288, n >= 1 here: dec; jnz at its bottom), checked at setup (hash_jit.tl hj_check_s2)") @modifies_assumed("x86_jit.tl's sha256 pages (SHA-NI and plain) store only through their arguments and their own stack (tests/jit_stores)") @trusted("compresses the n 64-byte blocks of caller memory at p, on the SHA-NI code through s2_jit_st (mapped by sha256_use_shani) or the tl0 rounds") fn sha256_blocks(p: u64, n: u64) -> u64 {
     if n == 0 {
         return 0;
     }

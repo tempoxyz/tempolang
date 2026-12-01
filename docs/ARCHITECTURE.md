@@ -7581,7 +7581,11 @@ blocks), T the count in rsi, the loop's counter, hence `@pre(ng >= 1)` and the l
 loop runs ng - 1 trips (a jz before it skips it at ng = 1, the last group follows it), so its form in ng
 holds with one trip (61) to spare. tests/jit_bound checks all four against those consts (each equal to
 its page's decoded bound) and measures them (equal to the bound at every count, the IFMA page 61 under
-it).
+it). sha256.tl's sha256_blocks carries `@jit(S2_JC + S2_JK * n)` (the plain page 11 + 3,299 per block,
+the SHA-NI page 16 + 155) and x86_jit.tl's xj_copy `@jit(XJ_CP_C + XJ_CP_K * n)` (5 straight-line
+instructions, its rep movsb's n steps counted as n): hash_use_jit checks the page sha256_use_jit
+mapped (hash_jit.tl hj_check_s2) and builds the copy through jit_bound.tl's jb_build_cp, and
+tests/jit_bound decodes the plain and SHA-NI pages and the copy against the same consts.
 
 The check adds nothing to the node's hot layout: the decoder and jit_bound.tl keep no globals (their
 state is a block from rt_mmap per check), the validator, builder and follower builds link them last
@@ -10919,13 +10923,26 @@ annotation checked, and none taken as given. The meter's plugin
 | modifies_assumed | `@modifies_assumed`: a call2 into generated code stores no tl0 global | jit |
 | cost_assumed | `@cost(N, "reason")` outside gen0 modules: a constant instruction count | checker |
 | cost_event | `@event`: the cost walk counts its calls as 0 | checker |
-| jit | `@jit(N, "reason")`: the cost of generated code, checked at setup, not by the compiler | jit |
+| jit | `@jit(N, "reason")`: the cost of generated code, checked at setup, not by the compiler, when its row in docs/jit_checked.tsv does not hold (below) | jit |
 | uncontended | `@mode(return: uncontended)` on an `@atomic` accessor | checker |
 | mem | `@mem_input`, `@mem_budget`, `@mem_fill`, `@mem_once`, `@mem_grow` | checker |
 | seam | a world seam's function (its body is outside the determinism reach) or a `@nondeterministic` function or file | syscall, or jit for a world's jit capability |
 | unspecced, unrefined | a cell writer with no `@ensures`; a refinement with no proof | checker |
 | ignore | `@ignore("why")`: the error-result rule off at one site | unconverted |
 | legacy | a `@legacy;` file | unconverted |
+
+A `@jit` form counts as checked, not assumed (`checked jit_checked
+setup=FN:test=PAGE FILE:LINE NAME`, counted by `checked: jit_checked N` and
+left out of the total), when its bound is enforced twice: a setup check
+halts the node when the page it built is over the form's consts (the
+function calls crypto/jit_bound.tl's `jb_check` or jit_bound_cp.tl's
+`jb_cp_check` on them, and the sources call it), and tests/jit_bound
+decodes the same page and passes it against them (its line in
+tests/crypto/jit_bound/expected.txt declares their values). docs/jit_checked.tsv
+names that evidence per function, and scripts/assumed.sh verifies each
+piece on the tree every run: a row that fails stays class jit, its reason
+on stderr. What stays written by hand is the trip count at each call, which
+the form's reason names.
 
 What would discharge each class (the feature, not per-function proofs):
 
@@ -10940,7 +10957,7 @@ What would discharge each class (the feature, not per-function proofs):
 | ignore | handling each error result instead of the escape |
 | mem, cost_assumed, cost_event, uncontended | mem.tl proving fill counters against their capacity; cost.tl trip counts for the remaining loops; a per-event budget; modes.tl proving the owned slices disjoint |
 
-Assumed annotations ratchet: assumed_annotations <= 1362 annotations taken on faith (scripts/meter.d/assumed.sh through scripts/assumed.sh; it only falls: a change that drops one lowers it, and raising it needs a reason here).
+Assumed annotations ratchet: assumed_annotations <= 1332 annotations taken on faith (scripts/meter.d/assumed.sh through scripts/assumed.sh; it only falls: a change that drops one lowers it, and raising it needs a reason here).
 
 ### Storage scorecard
 
