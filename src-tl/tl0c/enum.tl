@@ -74,7 +74,7 @@ const EN_MAXM = 1024;
 const EN_LIT = 4294967295;
 const EN_NONE = 18446744073709551615;
 
-var en_text: [u8; 96] = "enum match names count priv _ __en folded expand gate kinds needs Ok ignore machine ";
+var en_text: [u8; 96] = "enum match names count priv _ __en folded expand gate kinds needs Ok ignore machine test ";
 var en_nbuf: [u8; 512];
 var en_sym_enum: u64;           // symbol + 1, 0 when the source never spells it
 var en_sym_match: u64;
@@ -3212,6 +3212,7 @@ fn t0_enum() -> u64 {
     en_sym_ok = en_word(12, 0);
     en_sym_ignore = en_word(13, 0);
     mc_n[12] = en_word(14, 0);
+    mc_n[17] = en_word(15, 0);
     if en_sym_enum == 0 && en_sym_expand == 0 && en_sym_kinds == 0 && en_sym_ignore == 0 && mc_n[12] == 0 {
         return 0;
     }
