@@ -2313,7 +2313,9 @@ sealed IntrOk = hd_intr_ok;
     if HD_FT == 1 {
         hd_ft_count(0);              // node/handler_ft.tl: the lanes' hit counts
     }
-    if hd_ccr == 0 || hd_ctw == 0 || hd_kid == 0 || hd_a_nonce == 0 || hd_b == 0 { exit(99); }   // hd_aa_init and hd_init allocated them
+    if hd_ccr == 0 || hd_ctw == 0 || hd_kid == 0 || hd_a_nonce == 0 || hd_b == 0 {
+        return hd_unav(40);          // hd_aa_init and hd_init allocated them
+    }
     let ccr = hd_ccr; let ctw = hd_ctw; let kid = hd_kid; let anon = hd_a_nonce; let hb = hd_b;   // assigned once: spans kept across calls
     let s = pool_v(tx);
     hd_aa_unsup = 0;
@@ -2408,7 +2410,9 @@ sealed IntrOk = hd_intr_ok;
     // calls
     hd_calls_of(tx);
     let n = hd_ncalls;
-    if n > HD_MAXC { exit(99); }     // hd_calls_of stores at most HD_MAXC calls
+    if n > HD_MAXC {
+        return hd_unav(41);          // hd_calls_of stores at most HD_MAXC calls
+    }
     if n == 0 {
         return hd_inv(6);
     }
@@ -2424,7 +2428,9 @@ sealed IntrOk = hd_intr_ok;
         let c = fld(cs, k);
         let vf = fld(c, 1);
         let vl = pool_l(vf);
-        if vl > 32 { exit(99); }     // FieldKind.Uint 32: the decoder keeps the value within 32 bytes
+        if vl > 32 {
+            return hd_unav(42);      // FieldKind.Uint 32: the decoder keeps the value within 32 bytes
+        }
         if vl != 0 && hd_iszero(pool_span(vf, vl), vl) == 0 {
             return hd_inv(7);       // ValueTransferNotAllowedInAATx
         }
@@ -2496,7 +2502,9 @@ sealed IntrOk = hd_intr_ok;
             if recover_sender(tx, hb + 448) != 0 {
                 return hd_inv(30);
             }
-            if sh_buf == 0 { exit(99); }   // recover_sender ran sh_init, which allocated it
+            if sh_buf == 0 {
+                return hd_unav(43);  // recover_sender ran sh_init, which allocated it
+            }
             hd_copy(kid, sh_buf + 64, 20);
         }
         hd_kc_on = 1;
@@ -2561,7 +2569,9 @@ sealed IntrOk = hd_intr_ok;
         k = k + 1;
     }
     // intrinsic (pre-T14 order: before the warm set)
-    if ctw >= TP_PTR_MAX { exit(99); }   // the arena lies below 2^47
+    if ctw >= TP_PTR_MAX {
+        return hd_unav(44);          // the arena lies below 2^47
+    }
     let intr: Gas = 0;
     let tokens = 0;
     if HD_FT == 1 {
@@ -2569,7 +2579,9 @@ sealed IntrOk = hd_intr_ok;
         k = 0;
         while k < n fuel HD_MAXC {
             let zq = hd_clen[k];          // not zl: the region checker keys a span's length by its name
-            if zq > 16777216 { exit(99); }   // as the loop below
+            if zq > 16777216 {
+                return hd_unav(45);  // as the loop below
+            }
             tokens = wadd(tokens, hd_ft_tokens(hd_cdata_at(k, zq), zq));   // at most 4 * HD_MAXC * 2^24: no wrap
             k = k + 1;
         }
@@ -2581,7 +2593,9 @@ sealed IntrOk = hd_intr_ok;
     }
     while k < n fuel HD_MAXC {
         let zl = hd_clen[k];
-        if zl > 16777216 { exit(99); }   // the loop's fuel trapped past it before
+        if zl > 16777216 {
+            return hd_unav(45);      // a call's data fits a frame: under 2^24 bytes
+        }
         let zd = hd_cdata_at(k, zl);
         let i = 0;
         while i < zl fuel 16777216 {
@@ -2617,7 +2631,9 @@ sealed IntrOk = hd_intr_ok;
     // counts it, and the total with it comes only from hd_intr_total, after
     // the check (#676).
     intr = tp_add(intr, ka_gas);
-    if intr > 4611686018427387904 { exit(99); }   // fuel-bounded counts (1024 calls of 2^24 bytes, 4096 x 65536 keys) times gas constants: far under 2^62
+    if intr > 4611686018427387904 {
+        return hd_unav(46);          // fuel-bounded counts (1024 calls of 2^24 bytes, 4096 x 65536 keys) times gas constants: far under 2^62
+    }
     let iok = hd_intr_ok(gl, intr, ng, floor);
     if iok == 0 {
         return hd_inv(10);
@@ -2633,7 +2649,9 @@ sealed IntrOk = hd_intr_ok;
         } else {
             let h = hd_xw(5);
             tx_fee_payer_hash(tx, sender, h);
-            if sh_r == 0 || sh_s == 0 { exit(99); }   // tx_fee_payer_hash ran sh_init, which allocated them
+            if sh_r == 0 || sh_s == 0 {
+                return hd_unav(43);  // tx_fee_payer_hash ran sh_init, which allocated them
+            }
             if secp256k1_recover(h, sh_recid, sh_r, sh_s, hd_fpay()) != 0 {
                 return hd_inv(11);
             }
@@ -2657,7 +2675,9 @@ sealed IntrOk = hd_intr_ok;
     } else {
         si = sx_slot(sw);
     }
-    if si >= SX_MAXA { exit(99); }   // sx_slot halts rather than return a slot past SX_MAXA
+    if si >= SX_MAXA {
+        return hd_tx_drop(txj, hd_unav(47));   // sx_slot halts rather than return a slot past SX_MAXA
+    }
     ev_origin = si;
     // CREATE with a 2D or expiring nonce key from a caller whose account nonce is
     // zero creates the caller: NewAccountCost on top of intrinsic (handler.rs
@@ -2675,7 +2695,9 @@ sealed IntrOk = hd_intr_ok;
     if load8(ccr) == 0 {
         if HD_FT == 1 {
             let ti = hd_acct(hd_cto_at(0));   // sx_slot(ctw) through hd_acct's cache
-            if ti >= SX_MAXA { exit(99); }
+            if ti >= SX_MAXA {
+                return hd_tx_drop(txj, hd_unav(47));   // as si
+            }
             sx_warm_acct(ti);
         } else {
             sx_warm_acct(sx_slot(ctw));
@@ -2836,7 +2858,10 @@ sealed IntrOk = hd_intr_ok;
             }
         } else if tempo_at(Fork.T1B) {
             hd_aa_enc(tx, 1, hh);
-            let wn = wp; if wn > 16777216 { exit(99); }   // a signing payload fits hd_buf (HD_BUFN) with the sender
+            let wn = wp;
+            if wn > 16777216 {
+                return hd_tx_drop(txj, hd_unav(48));   // a signing payload fits hd_buf (HD_BUFN) with the sender
+            }
             hd_copy(hd_bufp(), enc_at(0, wn), wn);
             hd_copy(mem_sl(hd_bufp(), HD_BUFN, wn, 20), sender, 20);
             keccak256(hd_buf, wp + 20, hh);
@@ -2961,7 +2986,6 @@ sealed IntrOk = hd_intr_ok;
     // register_commitments: an unregistered signing account gets its
     // initial commitment and marker, outside the batch checkpoint
     let crn = hd_cr_n;
-    if crn > 2 { exit(99); }         // hd_ca_role keeps at most two roles
     let rr = 0;
     while rr < crn fuel 2 {
         let rs = hd_cr_s[rr];
@@ -3015,7 +3039,10 @@ sealed IntrOk = hd_intr_ok;
                 sx_make_live(si);
                 let caw = hd_xw(23);
                 ev_create_addr(caw, si, create_nonce);
-                let nt = sx_slot(caw); if nt >= SX_MAXA { exit(99); }   // as si
+                let nt = sx_slot(caw);
+                if nt >= SX_MAXA {
+                    return hd_tx_drop(txj, hd_unav(47));   // as si
+                }
                 sx_warm_acct(nt);
                 st = ev_do_create(EV_REC, si, nt, zero, d, dl, remaining, 0);
             }
@@ -3027,7 +3054,9 @@ sealed IntrOk = hd_intr_ok;
             } else {
                 t = sx_slot(tw);
             }
-            if t >= SX_MAXA { exit(99); }   // as si
+            if t >= SX_MAXA {
+                return hd_tx_drop(txj, hd_unav(47));   // as si
+            }
             sx_warm_acct(t);
             let codei = t;
             let dg = ev_delegate(t);
@@ -3101,7 +3130,9 @@ sealed IntrOk = hd_intr_ok;
     }
     let rf = tp_add(sx_refund, au_rf);
     let rq = gp(GP_MAX_REFUND_QUOTIENT);
-    if rq == 0 { exit(99); }         // the division trapped on 0 before
+    if rq == 0 {
+        return hd_tx_drop(txj, hd_unav(49));   // a fork's refund quotient is nonzero
+    }
     let cap = used / rq;
     if slt(rf, 0) {
         rf = cap;                    // config.rs:255 net-negative refund -> full cap
@@ -3318,6 +3349,13 @@ fn hd_tx_close(j: TxOpen) -> u64 {
     }
     sx_tx_end();
     return 0;
+}
+
+// A bound hd_aa's own code keeps but cannot prove at the use: IfRes.Unavailable
+// with reason k (hd_aa_unsup), so the transaction is refused rather than run.
+fn hd_unav(k: u64) -> u64 {
+    hd_aa_unsup = k;
+    return IfRes.Unavailable;
 }
 
 fn hd_inv(k: u64) -> u64 {
