@@ -2722,7 +2722,7 @@ fn ev_call_out(st: EvStatus, ooff: u64, osz: Paid) -> u64 {
 }
 
 // Address of CREATE2: keccak(0xff ++ sender ++ salt ++ keccak(init))[12:].
-@pre(sender < SX_MAXA) fn ev_create2_addr(d: u64, sender: u64, salt: u64, init: u64, n: u64) -> u64 {
+@pre(sender < SX_MAXA) @span(init, n) fn ev_create2_addr(d: u64, sender: u64, salt: u64, init: u64, n: u64) -> u64 {
     let b = ev_bufp();
     w_to_be(b, 128, acct_addr(sender));
     ev_st8(b, 256, 0, 0xff);

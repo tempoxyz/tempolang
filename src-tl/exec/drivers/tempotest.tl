@@ -176,7 +176,7 @@ fn tn_caddr(w: u64, nonce: Nonce) -> u64 {
     return d;
 }
 
-fn tn_c2addr(w: u64, init: u64, n: u64) -> u64 {
+@span(init, n) fn tn_c2addr(w: u64, init: u64, n: u64) -> u64 {
     let d = w_new();
     ev_create2_addr(d, sx_slot(w), w64(0), init, n);
     sx_reset();
