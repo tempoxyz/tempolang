@@ -59,6 +59,7 @@ const XI_REC = 256;
 const XE_NTOK = 4;
 const XT_REC = 256;
 const XSV_RAWC = 512;
+const XBG_MAX = 131072;     // xe_src.tl's big store cap (MP_MAXTX): xe_x4.tl's raw-length checks
 const XM_R_RECS = 1;
 const XE_RES = 8;
 const XR_SZ = 256;
