@@ -2662,6 +2662,7 @@ exec/word.tl, seed/tlc, TIME=30, JOBS=2:
 | 12ebbdcf (+ pruning's answers kept, negated branches clash) | 81 | 51 | 0 | 0 | 30 | 47 / 47 |
 | 86c7c3ab (the wide forms modeled, on its own) | 81 | 56 | 0 | 0 | 25 | 67 / 67 |
 | 11d2d420 (both: pruning and the wide forms) | 81 | 61 | 0 | 0 | 20 | 67 / 67 |
+| bdb8b9ea (+ loop cuts; span region ends) | 81 | 62 | 0 | 0 | 19 | 130 / 130 |
 
 The same 46 functions validate on each of the first three bases, including
 after main moved cold blocks out of line (782045e1), and the solver's own
@@ -2687,6 +2688,19 @@ conflicts) took 36 to 56 s on the shared Hand, past the 30 s limit; with
 the pruning below it takes 7 s (3 queries). Out of scope on 11d2d420: 16
 at the time limit (Knuth division and what calls it, w_mulp(_s)), w_exp and
 w_exp_s (tl0 paths), w_init and w_new (arena_alloc).
+
+main's seed 1e7302a7 (tl0c c7a61f1a) checks a span's region end on entry
+in a checked function whose @span some call leaves unproven: p + n * K
+neither carrying nor reaching 2^47, and p < 2^47 - m for a constant m.
+tl0tv had assumed only that p + n does not carry, so on that seed every
+word.tl @span function came out a counterexample (tl0 ok, x86 trap) on a
+pointer at or past 2^47, which no caller may pass: 17 of 81 validated.
+tl0tv/src.tl now assumes, for the function's own @span, that each region
+ends below 2^47 (what the region facts claim and the checker proves at
+each call), and at a call it traps where the callee's entry check would
+(a checked callee, the lengths t0_span_entry reads). On bdb8b9ea, with
+the loop cut points that landed since: word.tl 62 of 81, std 50 of 54,
+0 counterexamples, 130 planted bugs refuted.
 
 Scope, the time and solver limits: tl0tv.sh had stopped building on main
 once tlc's suggestions landed (tl0c/suggest.tl calls tlc.tl's diagnostics,
