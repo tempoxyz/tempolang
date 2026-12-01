@@ -728,7 +728,7 @@ fn after(j: u64, v0: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    kmode = 1;
+    kmode = Kmode.Local;
     kself = j;
     let o = 0;
     while o < sx_ob_n fuel SX_OBMAX {
@@ -895,7 +895,7 @@ fn after(j: u64, v0: u64) -> u64 {
 
 fn begin(j: u64) -> u64 {
     sx_select(j);
-    kmode = 1;
+    kmode = Kmode.Local;
     kself = j;
     fl_n = 0;
     return 0;
@@ -2095,7 +2095,7 @@ fn relay_nb() -> u64 {
 fn holds(kind: u64, arg: u64) -> u64 {
     let j = 0;
     while j < c_na fuel MN {
-        kmode = 1;
+        kmode = Kmode.Local;
         kself = j;
         if kind == VoteKind.Nullify {
             if arg <= VMAX && nullified(arg) == 1 {
@@ -2271,7 +2271,7 @@ fn init_state() -> u64 {
     proto_setup(VMAX, loff, 0);
     proto_reset();
     crash_max = 1000000;
-    kmode = 1;
+    kmode = Kmode.Local;
     let x = 0;
     while x < 17600 fuel 17600 {
         r_notar[x] = 0;

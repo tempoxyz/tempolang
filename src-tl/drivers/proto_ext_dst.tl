@@ -112,7 +112,7 @@ fn enqueue(dst: u64, src: u64, kind: u64, arg: u64) -> u64 {
 // Node j learned enough finalize votes for b: merge b's chain into the
 // chain every honest node has finalized so far in b's epoch.
 @pre(j < H && b < MAXB) fn observe_fin(j: u64, b: u64) -> u64 {
-    kmode = 1;
+    kmode = Kmode.Local;
     kself = j;
     if dfin[j * MAXB + b] == 1 || finalized(b) == 0 {
         return 0;
@@ -322,7 +322,7 @@ fn enqueue(dst: u64, src: u64, kind: u64, arg: u64) -> u64 {
 
 @pre(j < H) fn on_enter(j: u64) -> u64 {
     deadline[j] = or_add(now, timeout);
-    kmode = 1;
+    kmode = Kmode.Local;
     kself = j;
     let n = nv;
     if s_view[j] <= n && skip_ok(j) == 1 && leader_idle(j) == 1 {
@@ -378,7 +378,7 @@ fn enqueue(dst: u64, src: u64, kind: u64, arg: u64) -> u64 {
 @pre(j < H) fn drive(j: u64) -> u64 {
     let k = 0;
     while k < 64 fuel 64 {
-        kmode = 1;
+        kmode = Kmode.Local;
         kself = j;
         let a = pick(j);
         if a == NONE {
@@ -513,7 +513,7 @@ fn relay(j: u64, src: u64, kind: u64, arg: u64) -> u64 {
 }
 
 @pre(j < H) fn relay_certs(j: u64) -> u64 {
-    kmode = 1;
+    kmode = Kmode.Local;
     kself = j;
     let e = s_ep[j];
     let n = nv;
@@ -568,7 +568,7 @@ fn relay(j: u64, src: u64, kind: u64, arg: u64) -> u64 {
     if j == 0 {
         or_begin_timer();
     }
-    kmode = 1;
+    kmode = Kmode.Local;
     kself = j;
     if node_enabled(j, K_NULL, v) == 1 {
         step_node(j, act_id(j, K_NULL, v));
@@ -649,7 +649,7 @@ fn byz_step() -> u64 {
 }
 
 @pre(j < H) fn crash(j: u64) -> u64 {
-    if or_on == 1 && j == 0 {
+    if or_on == OrOn.On && j == 0 {
         return 0;
     }
     d_crashes = or_add(d_crashes, 1);
@@ -763,7 +763,7 @@ fn dst_run(seed: u64, views: u64, m: u64, max_steps: u64) -> u64 {
     if below(4) == 0 {
         silent = 1;
     }
-    if or_on == 1 {
+    if or_on == OrOn.On {
         p_crash = 0;
         skip_to = 1000000000000;
         or_run_begin(seed);
@@ -827,11 +827,11 @@ fn dst_run(seed: u64, views: u64, m: u64, max_steps: u64) -> u64 {
         }
         step = step + 1;
     }
-    kmode = 0;
+    kmode = Kmode.Omni;
     if proto_check() != 0 {
         d_viol = 1;
     }
-    if or_on == 1 {
+    if or_on == OrOn.On {
         or_run_end();
     }
     return d_viol;

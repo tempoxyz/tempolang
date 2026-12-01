@@ -35,7 +35,7 @@ fn main() -> u64 {
     }
     let fl = st_argv(2);
     if argc() >= 4 && sd_arg_is(3, 'f', 'e', 'e') {
-        dp_fee_mode = 1;
+        dp_fee_mode = DpFee.Keep;
     }
     st_t0 = w_new();
     j_read_stdin();

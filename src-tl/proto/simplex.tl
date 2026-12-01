@@ -136,7 +136,15 @@ var x_notar: u64;
 var x_null: u64;
 var x_fin: u64;
 
-var kmode: u64;
+// Who knows what: the model checker's omniscient knower of every vote sent
+// (Omni), or node kself with only the votes it received, as in the DST
+// (Local).
+machine Kmode {
+    Omni, Local;
+    * -> Omni;
+    * -> Local;
+}
+var kmode: Kmode;
 var kself: u64;
 @range(1) var r_notar: [u8; 17600];
 @range(1) var r_null: [u8; 128];
@@ -194,7 +202,7 @@ var hmark: [u64; MAXB];
     if w <= 63 {
         bw = w;
     }
-    kmode = 0;
+    kmode = Kmode.Omni;
     crash_max = 1;
     return 0;
 }
@@ -212,14 +220,14 @@ fn quorum() -> u64 {
 
 // What the knower (everyone in kmode 0, kself in kmode 1) knows node i voted.
 @pre(i < N && b < MAXB) fn k_notar(i: u64, b: u64) -> u64 {
-    if kmode == 0 || i == kself {
-        if kmode == 0 && i == BYZ {
+    if kmode == Kmode.Omni || i == kself {
+        if kmode == Kmode.Omni && i == BYZ {
             return 1;
         }
         if s_notar[i * VS + b_view[b]] == b {
             return 1;
         }
-        if kmode == 0 && x_node == i + 1 && x_view == b_view[b] && x_notar == b {
+        if kmode == Kmode.Omni && x_node == i + 1 && x_view == b_view[b] && x_notar == b {
             return 1;
         }
         return 0;
@@ -232,11 +240,11 @@ fn quorum() -> u64 {
 }
 
 @pre(i < N && v <= VMAX) fn k_null(i: u64, v: u64) -> u64 {
-    if kmode == 0 || i == kself {
-        if kmode == 0 && i == BYZ {
+    if kmode == Kmode.Omni || i == kself {
+        if kmode == Kmode.Omni && i == BYZ {
             return 1;
         }
-        if kmode == 0 && x_node == i + 1 && x_view == v && x_null == 1 {
+        if kmode == Kmode.Omni && x_node == i + 1 && x_view == v && x_null == 1 {
             return 1;
         }
         return s_null[i * VS + v];
@@ -249,14 +257,14 @@ fn quorum() -> u64 {
 }
 
 @pre(i < N && b < MAXB) fn k_fin(i: u64, b: u64) -> u64 {
-    if kmode == 0 || i == kself {
-        if kmode == 0 && i == BYZ {
+    if kmode == Kmode.Omni || i == kself {
+        if kmode == Kmode.Omni && i == BYZ {
             return 1;
         }
         if s_fin[i * VS + b_view[b]] == b {
             return 1;
         }
-        if kmode == 0 && x_node == i + 1 && x_view == b_view[b] && x_fin == b {
+        if kmode == Kmode.Omni && x_node == i + 1 && x_view == b_view[b] && x_fin == b {
             return 1;
         }
         return 0;

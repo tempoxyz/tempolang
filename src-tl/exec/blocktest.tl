@@ -179,7 +179,13 @@ var bt_q2len: u64;
 @span(BT_BLKB) @range(140737488355328) var bt_acc: u64;            // accepted blocks: rlp address, length
 @span(BT_BLKB) @range(140737488355328) var bt_accl: u64;
 @capacity(BT_MAXBLK, drop) var bt_nacc: u64;
-var bt_dirty: u64;          // the state holds a rejected block's partial writes
+// The state holds a rejected block's partial writes (Dirty) or none (Clean).
+machine BtDirty {
+    Clean, Dirty;
+    Clean -> Dirty;
+    * -> Clean;
+}
+var bt_dirty: BtDirty;          // the state holds a rejected block's partial writes
 var bt_test: u64;           // the test object
 var bt_fo: [u64; 32];       // field item starts of the list being decoded
 var bt_fe: [u64; 32];       // and ends
@@ -202,7 +208,12 @@ var bt_cb: [u8; 16];        // the EIP-155 suffix (chain id, 0, 0)
 var bt_kb: [u8; 16];        // a trie key (the tx index)
 var bt_rcb: [u8; 288];
 var bt_henc: [u8; 4096];
-var bt_why: u64;            // argv[1] = why
+// Argv[1] = why: explain each failure (Why) or not (Quiet).
+machine BtWhy {
+    Quiet, Why;
+    Quiet -> Why;
+}
+var bt_why: BtWhy;            // argv[1] = why
 var bt_in: u64;             // the block rlp bt_decode was given, and its length
 var bt_inl: u64;
 var bt_gb: u64;             // the genesis header rlp bt_genesis parsed, and its length
@@ -1682,7 +1693,7 @@ fn bt_root(m: u64, out: u64) -> u64 {
     }
     let ef = bt_exec_fork(f);
     bt_set_env(f);
-    bt_dirty = 1;
+    bt_dirty = BtDirty.Dirty;
     // system calls before the transactions
     let aw = bt_tw(7);
     bt_syscall(bt_addr_set(aw, 0x000F3DF6, 0xD732807EF1319FB7, 0xB8BB8522D0BEAC02), h + H_BEACON, 32, f, 0);
@@ -1827,7 +1838,7 @@ fn bt_root(m: u64, out: u64) -> u64 {
     // accepted
     rlp_copy(bt_headp(), bt_curp(), H_SIZE);
     rlp_copy_from(bt_ringp(), BT_RINGB, 32 * (bt_hld(h, H_NUMBER) % 256), h, H_SIZE, H_HASH, 32);
-    bt_dirty = 0;
+    bt_dirty = BtDirty.Clean;
     return 0;
 }
 
@@ -1918,7 +1929,7 @@ fn bt_run_test(test: u64) -> u64 {
         return bt_fail_line(18446744073709551615, ge);
     }
     bt_nacc = 0;
-    bt_dirty = 0;
+    bt_dirty = BtDirty.Clean;
     let blocks = j_get(test, BK_BLOCKS);
     let nb = j_len(blocks);
     let b = 0;
@@ -1926,7 +1937,7 @@ fn bt_run_test(test: u64) -> u64 {
         let blk = j_at(blocks, b);
         let r = j_get(blk, BK_RLP);
         let expect = j_get(blk, K_EXPECT) != 0;
-        if bt_dirty {
+        if bt_dirty == BtDirty.Dirty {
             // back to the last valid block
             bt_genesis();
             let a = 0;
@@ -1935,7 +1946,7 @@ fn bt_run_test(test: u64) -> u64 {
                 bt_import(bt_accb(a, an), an);
                 a = a + 1;
             }
-            bt_dirty = 0;
+            bt_dirty = BtDirty.Clean;
         }
         let n = j_hex_len(r);
         let p = st_hexb(r, n);
@@ -1944,7 +1955,7 @@ fn bt_run_test(test: u64) -> u64 {
             if bad == 0 {
                 return bt_fail_line(b, BE_ACCEPTED);
             }
-            if bt_why {
+            if bt_why == BtWhy.Why {
                 put_s('R', 'E', 'J', 'E');
                 put_s('C', 'T', ' ', 0);
                 j_put_str(st_bt);
@@ -1986,7 +1997,7 @@ fn bt_run_test(test: u64) -> u64 {
         b = b + 1;
     }
     if b < nb { rt_fatal(99); return 1; }      // out of fuel
-    if bt_dirty {
+    if bt_dirty == BtDirty.Dirty {
         bt_genesis();
         let a = 0;
         while a < bt_nacc fuel BT_MAXBLK {
@@ -1994,7 +2005,7 @@ fn bt_run_test(test: u64) -> u64 {
             bt_import(bt_accb(a, an2), an2);
             a = a + 1;
         }
-        bt_dirty = 0;
+        bt_dirty = BtDirty.Clean;
     }
     let lh = j_get(test, BK_LAST);
     if lh != 0 {
@@ -2028,7 +2039,7 @@ fn bt_run_test(test: u64) -> u64 {
     st_head(0);
     st_end();
     bt_pass = wadd(bt_pass, 1);
-    if bt_mode_mut {
+    if bt_mode_mut == BtMut.Mutate {
         bt_mutants();
     }
     return 0;
@@ -2060,9 +2071,9 @@ fn bt_run_test(test: u64) -> u64 {
     if argc() > 1 {
         st_argv(1);
         if st_ld8(st_t0p(), 32, 0) == 'w' {
-            bt_why = 1;
+            bt_why = BtWhy.Why;
         } else if st_ld8(st_t0p(), 32, 0) == 'm' {
-            bt_mode_mut = 1;
+            bt_mode_mut = BtMut.Mutate;
         } else {
             count = 1;
         }
@@ -2103,7 +2114,7 @@ fn bt_run_test(test: u64) -> u64 {
         flush();
         return 0;
     }
-    if bt_mode_mut {
+    if bt_mode_mut == BtMut.Mutate {
         put_s('M', 'U', 'T', 'A');
         put_s('N', 'T', 'S', ' ');
         put_num(bt_mkill);
@@ -2132,7 +2143,12 @@ fn bt_run_test(test: u64) -> u64 {
 
 const BM_N = 25;
 const BM_ACCEPT = 23;       // 23: extra data of 32 bytes; 24: gas limit up by adj - 1 (no txs)
-var bt_mode_mut: u64;
+// The mutation mode (Mutate) or the plain run (Plain).
+machine BtMut {
+    Plain, Mutate;
+    Plain -> Mutate;
+}
+var bt_mode_mut: BtMut;
 @span(BT_MBUFB) @range(140737488355328) var bt_mbuf: u64;           // the mutant block (mmap'd, BT_MBUFB bytes)
 const BT_MBUFB = 67108864;
 @span(H_SIZE) @range(140737488355328) var bt_mbase: u64;          // the last valid block's header record
@@ -2216,7 +2232,7 @@ fn bt_to_block(k: u64) -> u64 {
         bt_import(bt_accb(a, an), an);
         a = a + 1;
     }
-    bt_dirty = 0;
+    bt_dirty = BtDirty.Clean;
     return 0;
 }
 
@@ -2438,7 +2454,7 @@ fn bt_mutants() -> u64 {
                 st_end();
                 bt_fail = wadd(bt_fail, 1);
             }
-            if bt_dirty || bad == 0 {
+            if bt_dirty == BtDirty.Dirty || bad == 0 {
                 bt_to_block(last);
             }
         }
