@@ -220,7 +220,59 @@ var tvp_prune: u64;
 // The side being run, and the paths it may enumerate before forks prune.
 @range(2) var tvp_side: u64;
 const TVP_PRUNE_AFTER = 48;
+// forks pruning may ask the solver about, per function
+const TVP_PQMAX = 20000;
+var tvp_npq: u64;
 var tvp_nprune: u64;
+
+// What pruning answered for fork condition c under path condition pc (both
+// hash-consed terms, so a run that replays a prefix asks the same pair):
+// tvp_pm_get gives the answer (0, 1 or 2) or 3 when it was not asked. Each
+// run replays the decisions of the one before it, so without this every
+// fork of the replayed prefix went to the solver again on every run.
+const TVP_PMCAP = 65536;
+const TVP_PMMASK = 65535;
+var tvp_pmp: [u64; TVP_PMCAP];
+var tvp_pmc: [u64; TVP_PMCAP];
+var tvp_pmv: [u8; TVP_PMCAP];
+@total fn tvp_pm_slot(pc: u64, c: u64) -> u64 {
+    return (wmul(wadd(wmul(pc, 0x9e3779b97f4a7c15), c), 0xbf58476d1ce4e5b9) >> 40) & TVP_PMMASK;
+}
+@total fn tvp_pm_get(pc: u64, c: u64) -> u64 {
+    let h = tvp_pm_slot(pc, c);
+    let k = 0;
+    while k < 64 && tvp_pmp[h] != 0 fuel 64 {
+        if tvp_pmp[h] == pc && tvp_pmc[h] == c {
+            return tvp_pmv[h];
+        }
+        h = (h + 1) & TVP_PMMASK;
+        k = k + 1;
+    }
+    return 3;
+}
+@total fn tvp_pm_put(pc: u64, c: u64, v: u64) -> u64 {
+    let h = tvp_pm_slot(pc, c);
+    let k = 0;
+    while k < 64 fuel 64 {
+        if tvp_pmp[h] == 0 {
+            tvp_pmp[h] = pc;
+            tvp_pmc[h] = c;
+            tvp_pmv[h] = v & 3;
+            return 0;
+        }
+        h = (h + 1) & TVP_PMMASK;
+        k = k + 1;
+    }
+    return 0;
+}
+@total fn tvp_pm_reset() -> u64 {
+    let h = 0;
+    while h < TVP_PMCAP fuel TVP_PMCAP {
+        tvp_pmp[h] = 0;
+        h = h + 1;
+    }
+    return 0;
+}
 
 // The path condition so far, with the assumptions and facts, as a term.
 @total fn tvp_pcterm() -> u64 {
@@ -245,6 +297,8 @@ var tvp_nprune: u64;
 }
 
 @total fn tvp_reset() -> u64 {
+    tvp_pm_reset();
+    tvp_npq = 0;
     tvp_facts = 0;
     tvp_np[0] = 0;
     tvp_np[1] = 0;
@@ -320,11 +374,23 @@ var tvp_nprune: u64;
     if tvp_prune != 0 && tvp_conc == 0 && tvp_np[tvp_side] >= TVP_PRUNE_AFTER {
         // a side the path condition rules out: no decision, kept as a fact
         let pc = tvp_pcterm();
-        let forced = 2;
-        if tvb_sat(tvt_band(pc, c), TVP_PBUDGET) == 0 {
-            forced = 0;
-        } else if tvb_sat(tvt_band(pc, tvt_bnot(c)), TVP_PBUDGET) == 0 {
-            forced = 1;
+        let forced = tvp_pm_get(pc, c);
+        if forced == 3 && tvp_npq < TVP_PQMAX {
+            // pruning's solver calls have their own budget: past it forks
+            // just fork, and the function's queries keep theirs
+            let nq = tvb_nq;
+            forced = 2;
+            tvp_npq = wadd(tvp_npq, 1);
+            if tvb_sat(tvt_band(pc, c), TVP_PBUDGET) == 0 {
+                forced = 0;
+            } else if tvb_sat(tvt_band(pc, tvt_bnot(c)), TVP_PBUDGET) == 0 {
+                forced = 1;
+            }
+            tvb_nq = nq;
+            tvp_pm_put(pc, c, forced);
+        }
+        if forced == 3 {
+            forced = 2;
         }
         if forced != 2 {
             let j = tvp_npc;

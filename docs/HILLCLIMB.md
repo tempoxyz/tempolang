@@ -2659,6 +2659,7 @@ exec/word.tl, seed/tlc, TIME=30, JOBS=2:
 | 74f1781b | 81 | 46 | 0 | 0 | 35 | 49 / 49 |
 | 04a058ab | 81 | 46 | 0 | 0 | 35 | 46 / 46 |
 | e20a023b (cold blocks out of line) | 81 | 46 | 0 | 0 | 35 | 47 / 47 |
+| 12ebbdcf (+ pruning's answers kept, negated branches clash) | 81 | 51 | 0 | 0 | 30 | 47 / 47 |
 
 The same 46 functions validate on each base, including after main moved
 cold blocks out of line (782045e1), and the solver's own test passes.
@@ -2674,6 +2675,46 @@ with its semantics. Next: the four forms in src.tl over byte memory (n is a
 constant 16..256) and the VEX chunks in mach.tl as four 64-bit lanes per
 ymm. The rest of the out-of-scope count (time limits on Knuth division and
 what calls it, data-dependent loop counts, arena_alloc) is as before.
+
+Scope, the time and solver limits: tl0tv.sh had stopped building on main
+once tlc's suggestions landed (tl0c/suggest.tl calls tlc.tl's diagnostics,
+error 65), so it links tl0c's modules but suggest.tl now. Two changes to
+the search: pruning keeps each fork's answer by (path condition, condition)
+for the function (path.tl tvp_pm_*), since every run replays the decisions
+of the one before it and asked the solver about the same forks again, and
+its solver calls have their own count (TVP_PQMAX) apart from the
+function's queries; and a pair of paths whose conditions decide c one way
+and c ^ 1 (the machine's negated branch) the same way clashes outright
+(main.tl tl0tv_base), where it had gone to the solver. w_bitlen, w_bytelen
+and w_clz (each over the tl0 budget) and w_dlen (over the time limit) now
+validate; tl0tv NAME= trace prints where a check spends its time. Out of
+scope on word.tl at TIME=30, by cause:
+
+| cause | before | after | functions |
+|---|---|---|---|
+| VEX wide memory forms (intrinsic 113) | 20 | 20 | w_copy, w_fits64, w_is_zero, w_eq and their callers |
+| time limit: path count (Knuth division) | 8 | 8 | w_divcore, w_divcore_s, w_udivmod, w_modfin, w_addmod, w_addmod_s, w_mulmod, w_mulmod_s |
+| time limit: solver | 3 | 2 | w_mulp_s (validates in 285 s), w_mulp (528 s); w_dlen validates in 8 s |
+| tl0 budget 5 | 3 | 0 | w_bitlen, w_bytelen, w_clz |
+
+src-tl/std (54 functions, the same run): 32 validate, 0 FAIL, 22 out of
+scope: 19 over the time limit (loops whose trip count is a parameter, as
+"while i < n fuel STD_SPAN_MAX": each count is a path), 2 VEX forms, 1
+table (std_sort_u64). Given an hour, w_modfin runs out of a table at
+1,539 s and w_mulmod, w_mulmod_s meet an instruction the machine model
+does not have (x86 206) in a callee. Not done: what the time limits need
+is a check that does not enumerate every path. Knuth division's inner
+loops branch per digit (2^(n (m - n + 1)) paths), and the std loops have
+one path per trip count. Both need cut points at loop heads: run each side
+from a loop's head with its locals as fresh inputs, matched to the
+machine's registers and frame slots that held the same terms when the loop
+was first reached (tl0c's fuel counter counts down as the source's does),
+and check each segment between heads instead of each path. Summaries of
+validated callees (a call of a callee whose machine code was validated
+gives the same fresh inputs on both sides) were tried and dropped:
+tl0c inlines w_mul64, the callee w_mulp_s would summarise, so its machine
+code has no call to summarise, and the callees left are over 3 parameters
+or store to addresses that depend on their arguments.
 
 ## Implemented: AARA on node code
 

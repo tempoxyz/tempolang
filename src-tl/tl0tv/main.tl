@@ -19,7 +19,7 @@
 //      bit-blasted (tl0tv/blast.tl) and decided by tl0tv/sat.tl, whose
 //      "unsatisfiable" a reverse unit propagation checker confirms.
 //
-//   tl0tv PREFIX[=] [super|mutate] < program   (as tlc build0 reads it)
+//   tl0tv PREFIX[=] [super|mutate|trace] < program   (as tlc build0 reads it)
 //
 // Prints, as tv0's driver does, one line per function: "tl0tv: NAME ok (S
 // tl0 paths, M x86 paths, Q queries, C conflicts)", "tl0tv: NAME FAIL
@@ -30,7 +30,9 @@
 // then "tl0tv: V/N functions validated (...)". super adds the search of
 // tl0tv/super.tl on each validated function ("tl0tv: NAME super +OFF ...");
 // mutate plants bugs in each validated function ("tl0tv: NAME mutant +OFF
-// refuted" or "SURVIVES"). Exits 1 when a function has a counterexample or a
+// refuted" or "SURVIVES"); trace prints where a check spends its time: a
+// "p SIDE PATHS PRUNE-QUERIES CONFLICTS PC TERMS" line every 64 paths of a
+// side and a "q PATH ANSWER CONFLICTS PC MACHINE-PATHS" line per query. Exits 1 when a function has a counterexample or a
 // planted bug survives, 2 on a usage error.
 
 const TL0TV_QBUDGET = 200000;
@@ -221,6 +223,19 @@ var tl0tv_tx: [u8; 512] = "tl0tv: | ok (| FAIL counterexample| unknown (| out of
     return a;
 }
 
+// A pc term as the condition it decides: x for x ^ 1 with x boolean (the
+// machine's negated branches), with tl0tv_neg 1 then, so a decision of
+// c ^ 1 one way clashes with a decision of c the other way.
+var tl0tv_neg: u64;
+@total fn tl0tv_base(c: u64) -> u64 {
+    tl0tv_neg = 0;
+    if tvt_op(c) == TO_XOR && tvt_is1(tvt_b(c)) && tvt_isbool(tvt_a(c)) {
+        tl0tv_neg = 1;
+        return tvt_a(c);
+    }
+    return c;
+}
+
 // Mark path i's pc terms (v 1: mark, 0: clear).
 @total fn tl0tv_markpc(i: u64, v: u64) -> u64 {
     if i >= 16384 {
@@ -234,10 +249,10 @@ var tl0tv_tx: [u8; 512] = "tl0tv: | ok (| FAIL counterexample| unknown (| out of
         if j >= TVP_PCPOOL {
             return 0;
         }
-        let t = tvp_poolt[j];
+        let t = tl0tv_base(tvp_poolt[j]);
         if t < TVT_CAP {
             if v {
-                tl0tv_mark[t] = 1 + tvp_poolv[j];
+                tl0tv_mark[t] = 1 + (tvp_poolv[j] ^ tl0tv_neg);
             } else {
                 tl0tv_mark[t] = 0;
             }
@@ -260,8 +275,8 @@ var tl0tv_tx: [u8; 512] = "tl0tv: | ok (| FAIL counterexample| unknown (| out of
         if j >= TVP_PCPOOL {
             return 0;
         }
-        let t = tvp_poolt[j];
-        if t < TVT_CAP && tl0tv_mark[t] != 0 && tl0tv_mark[t] != 1 + tvp_poolv[j] {
+        let t = tl0tv_base(tvp_poolt[j]);
+        if t < TVT_CAP && tl0tv_mark[t] != 0 && tl0tv_mark[t] != 1 + (tvp_poolv[j] ^ tl0tv_neg) {
             return 1;
         }
         k = k + 1;
@@ -298,6 +313,88 @@ var tl0tv_tx: [u8; 512] = "tl0tv: | ok (| FAIL counterexample| unknown (| out of
 }
 
 var tl0tv_cex_i: u64;
+var tl0tv_trace: u64;
+@total fn tl0tv_trpc(i: u64) -> u64 {
+    if i >= 16384 {
+        return 0;
+    }
+    put('P');
+    put_num(i);
+    put('\n');
+    let q = tvp_ppc[i];
+    let n = tvp_ppn[i];
+    let k = 0;
+    while k < n && k < TVP_PCRUN fuel TVP_PCRUN {
+        let j = q + k;
+        if j < TVP_PCPOOL {
+            put(' ');
+            put_num(tvp_poolv[j]);
+            put(' ');
+            put_num(tvp_poolt[j]);
+            put(' ');
+            tvt_print_d(5, tvp_poolt[j]);
+            put('\n');
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+// trace: one line per query (source path, answer, conflicts, pc length),
+// and for a hard one the source path's return and each machine disjunct's
+@total fn tl0tv_tr(s: u64, r: u64, c: u64, i: u64, nm: u64) -> u64 {
+    put('q');
+    put(' ');
+    put_num(s);
+    put(' ');
+    put_num(r);
+    put(' ');
+    put_num(c);
+    put(' ');
+    put_num(tvp_ppn[i & 16383]);
+    put(' ');
+    let nd = 0;
+    let m0 = 0;
+    while m0 < nm && m0 < TVP_PATHS fuel TVP_PATHS {
+        if tl0tv_qm[m0] != 0 {
+            nd = nd + 1;
+        }
+        m0 = m0 + 1;
+    }
+    put_num(nd);
+    put('\n');
+    if s == 40 {
+        tl0tv_trpc(i);
+        m0 = 0;
+        let k = 0;
+        while m0 < nm && m0 < TVP_PATHS && k < 3 fuel TVP_PATHS {
+            if tl0tv_qm[m0] != 0 {
+                tl0tv_trpc(tl0tv_pi(1, m0));
+                k = k + 1;
+            }
+            m0 = m0 + 1;
+        }
+    }
+    if c >= 2000 {
+        put('S');
+        put(' ');
+        tvt_print_d(7, tvp_pret[i & 16383]);
+        put('\n');
+        let m = 0;
+        while m < nm && m < TVP_PATHS fuel TVP_PATHS {
+            if tl0tv_qm[m] != 0 {
+                let j = tl0tv_pi(1, m);
+                put('M');
+                put_num(m);
+                put(' ');
+                tvt_print_d(7, tvp_pret[j & 16383]);
+                put('\n');
+            }
+            m = m + 1;
+        }
+    }
+    flush();
+    return 0;
+}
 var tl0tv_cex_j: u64;
 
 // For each source path, one query: under the contract and its condition,
@@ -358,7 +455,11 @@ var tl0tv_qm: [u64; TVP_PATHS];
         }
         if !(tvt_isk(q) && tvt_v(q) == 0) {
             tl0tv_nq = wadd(tl0tv_nq, 1);
+            let c0 = tvb_conflicts;
             let r = tvb_sat(q, TL0TV_QBUDGET);
+            if tl0tv_trace != 0 {
+                tl0tv_tr(s, r, wsub(tvb_conflicts, c0), i, nm);
+            }
             if r == 1 {
                 tl0tv_cex_i = i;
                 tl0tv_cex_j = tl0tv_which(nm);
@@ -631,6 +732,23 @@ var tl0tv_why_at: u64;
         }
         if tvb_over {
             return 5;
+        }
+        if tl0tv_trace != 0 && (n & 63) == 0 {
+            put('p');
+            put(' ');
+            put_num(s);
+            put(' ');
+            put_num(n);
+            put(' ');
+            put_num(tvp_npq);
+            put(' ');
+            put_num(tvb_conflicts);
+            put(' ');
+            put_num(tvp_npc);
+            put(' ');
+            put_num(tvt_n);
+            put('\n');
+            flush();
         }
         if !tvp_next() {
             return 0;
@@ -950,6 +1068,9 @@ fn main() -> u64 {
     tl0tv_npre = n;
     if argc() > 2 {
         let m = sys_argv(2);
+        if load8(m) == 't' {
+            tl0tv_trace = 1;
+        }
         if load8(m) == 's' {
             tl0tv_super = 1;
         }
