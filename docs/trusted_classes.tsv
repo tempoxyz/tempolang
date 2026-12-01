@@ -239,7 +239,6 @@ src-tl/exec/par_ahead.tl	pax_lg_at	region_global	regions
 src-tl/exec/par_ahead.tl	pax_onote	call_unchecked	regions
 src-tl/exec/par_ahead.tl	pax_affine	syscall	sys
 src-tl/exec/par_ahead.tl	pax_affine_pid	syscall	sys
-src-tl/exec/par_ahead.tl	pax_fresh	syscall	sys
 src-tl/exec/par_ahead.tl	pax_spop	syscall	sys
 src-tl/exec/par_ahead.tl	pax_set_cc	hook	regions
 src-tl/exec/par_ahead.tl	pax_destroy	hook	regions
@@ -283,7 +282,6 @@ src-tl/exec/statetest.tl	st_fb	region_global	regions
 src-tl/exec/statetest.tl	st_hexb	region_param	regions
 src-tl/exec/statetest.tl	st_codeb	region_global	regions
 src-tl/exec/tempo.tl	tp_ifcode	region_global	regions
-src-tl/exec/tempo.tl	tp_bh_acct	region_param	regions
 src-tl/exec/tempo.tl	tp_if_precompile_call	hook	regions
 src-tl/exec/tempo.tl	tp_if_account_call	hook	regions
 src-tl/exec/tempo.tl	tp_cfcode	region_global	regions

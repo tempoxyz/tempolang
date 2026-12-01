@@ -247,7 +247,7 @@ fn tp_wbb_alloc() -> u64 {
 var tp_bh_guard: u64;
 var tp_bh_hit: u64;
 
-@trusted("raw loads of the caller's 20-byte address") fn tp_bh_acct(a20: u64) -> u64 {
+fn tp_bh_acct(a20: u64) -> u64 {
     if load64(a20) == 0x3ac5f12708f90000 && load64(a20 + 8) == 0x53175b33027acb10 && load64(a20 + 12) == 0x3529002053175b33 {
         tp_bh_hit = 1;
     }

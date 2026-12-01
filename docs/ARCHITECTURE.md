@@ -2978,9 +2978,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 634 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 632 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 5515 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 5505 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3711,7 +3711,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_onote` | handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32), px_onote_a when the slot is 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_affine` | sched_setaffinity(2) of this process to the 128-byte mask m |
 | `src-tl/exec/par_ahead.tl` | `pax_affine_pid` | sched_setaffinity(2) of process pid to the 128-byte mask m |
-| `src-tl/exec/par_ahead.tl` | `pax_fresh` | madvise(2) MADV_POPULATE_WRITE of exec's caches and the slots overlay: handler.tl exec_nocow_fresh, store/state.tl st_x_fresh |
 | `src-tl/exec/par_ahead.tl` | `pax_spop` | madvise(2) MADV_POPULATE_WRITE of staging buffer p below n bytes, n at most PAX_STAGE |
 | `src-tl/exec/par_ahead.tl` | `pax_set_cc` | node state interface: the backend's state_set_config_commitment |
 | `src-tl/exec/par_ahead.tl` | `pax_destroy` | node state interface: the backend's state_destroy |
@@ -3755,7 +3754,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/statetest.tl` | `st_hexb` | j_hex_bytes decodes into an arena buffer of j_hex_len(n) bytes; halts unless l == j_hex_len(n) |
 | `src-tl/exec/statetest.tl` | `st_codeb` | acct_set_code's @span(buf, n) proves the stored buffer maps n == acct_code_len(i) bytes; halts unless i < SX_MAXA and l == acct_code_len(i) |
 | `src-tl/exec/tempo.tl` | `tp_ifcode` | if_code holds if_code_len bytes once tp_if_code returned IfRes.Ok (the interface sets them together); halts unless n == if_code_len and if_code != 0 |
-| `src-tl/exec/tempo.tl` | `tp_bh_acct` | raw loads of the caller's 20-byte address |
 | `src-tl/exec/tempo.tl` | `tp_if_precompile_call` | node seam: the embedder's tempo_precompile_call |
 | `src-tl/exec/tempo.tl` | `tp_if_account_call` | node seam: the embedder's tempo_account_call |
 | `src-tl/exec/tempo.tl` | `tp_cfcode` | cf_code maps cf_clen bytes (the frame's code copy); halts unless n == cf_clen |

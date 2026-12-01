@@ -2833,7 +2833,7 @@ fn pax_x_on() -> u64 {
     return st_x_count();
 }
 
-@trusted("madvise(2) MADV_POPULATE_WRITE of exec's caches and the slots overlay: handler.tl exec_nocow_fresh, store/state.tl st_x_fresh") fn pax_fresh() -> u64 {
+fn pax_fresh() -> u64 {
     exec_nocow_fresh();
     return st_x_fresh();
 }
