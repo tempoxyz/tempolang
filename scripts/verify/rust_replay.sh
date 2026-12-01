@@ -52,6 +52,35 @@
 # and OUT/result.json {chain, blocks, txs, accepted, all_ok, first_bad,
 # field, error, genesis_hash, block1_parent, rust_version, chain_tip_hash,
 # split_checks_ok, rr_chunk, wall_s}. Exit 0 only when all_ok.
+# RR_INCR=1: RETH is tempo/v1.19.0 built with scripts/verify/rr_patch/
+# reth-31d05e14-incremental.patch (build-rrp below; "$RETH.rr_patch" holds the
+# patch's sha256), whose import, under TEMPO_RR_INCREMENTAL=1, runs block 1's
+# merkle, hashing and history stages from the base's tables instead of
+# rebuilding them over the whole state. Stock reth 31d05e14 rebuilds there
+# for any chain that starts at block 1 (stages/merkle.rs: from_block == 1;
+# hashing_account.rs and hashing_storage.rs the same; index_account_history.rs
+# and index_storage_history.rs: first_sync, genesis included): at 25 GiB
+# block 1 alone took over 13 min, every replay. Execution, the EVM and the
+# trie's hashing are reth's own, and every block's state root is still
+# computed and checked against its header; only where the stages start from
+# changes. The incremental root trusts the base's trie tables (the dump
+# import writes them), so a replay with RR_INCR=1 needs its base validated for
+# its GENESIS first: check-base replays block 1 with stock RR_STOCK ($SD/bin/
+# tempo-reth: a full rebuild from the hashed state) and with RETH
+# incrementally, both all_ok, which makes the trie tables' root the full
+# rebuild's, and marks the base ($b/.rr_trie_ok-<GENESIS sha256 16>). A row so
+# verified says rust_version "... + rr_patch <sha256 16>", rr_patch and
+# base_trie_ok 1 in result.json. Stock 1.19.0 (RR_INCR unset) stays the
+# default wherever a replay fits.
+#   bash scripts/verify/rust_replay.sh build-rrp [OUT]   that binary, from
+#                tempo/v1.19.0 with the patch applied to its reth checkout in
+#                its own CARGO_HOME ($SD/cargo-rrp), into OUT ($SD/bin/
+#                tempo-1.19.0-rrp) and OUT.rr_patch (needs cargo)
+#   RR_INCR=1 bash scripts/verify/rust_replay.sh check-base CHAIN GENESIS OUT
+#                the base's check above, on CHAIN's block 1 (OUT/stock, OUT/incr)
+# A replay's datadir is the base copied with cp --reflink=auto: extents shared
+# copy on write where the filesystem can (XFS with reflink, btrfs), a full copy
+# elsewhere.
 # Block 0: the replay starts only if block 1's parent is the genesis hash
 # Rust's regenesis wrote (else first_bad 1, field genesis): both nodes'
 # block 0 is the chain spec's genesis header over the dump's state.
@@ -60,19 +89,35 @@ R=$(cd "$(dirname "$0")/../.." && pwd)
 export SD=${SD:-/data/storage}
 DS=${DS:-bloat1gf}
 RETH=${RETH:-$SD/bin/tempo-reth}
-cmd=${1:?usage: rust_replay.sh run CHAIN GENESIS OUT | base | build-main [REF] [OUT]}; shift
+cmd=${1:?usage: rust_replay.sh run CHAIN GENESIS OUT | base | check-base CHAIN GENESIS OUT | build-main [REF] [OUT] | build-rrp [OUT]}; shift
 log() { echo "rust_replay $(date -u +%H:%M:%S): $*" >&2; }
 die() { log "$*"; exit 1; }
 bin_id() { sha256sum "$RETH" | cut -c1-16; }
-base_dir() { echo "${RR_BASE:-$SD/dd/rr-$(bin_id)-$DS}"; }
+PATCH=$R/scripts/verify/rr_patch/reth-31d05e14-incremental.patch
+rrp_id() { sha256sum "$PATCH" | cut -c1-16; }
+# RR_INCR=1 takes only a RETH built with this tree's patch
+incr() { [ "${RR_INCR:-0}" = 1 ]; }
+incr_check() {
+  incr || return 0
+  [ -f "$RETH.rr_patch" ] && [ "$(cat "$RETH.rr_patch")" = "$(sha256sum "$PATCH" | cut -d' ' -f1)" ] ||
+    die "RR_INCR=1: $RETH is not built with $PATCH (build-rrp writes $RETH.rr_patch)"
+}
+cpb() { cp --reflink=auto -a "$1" "$2"; }
+trie_mark() { echo "$1/.rr_trie_ok-$(sha256sum < "$2" | cut -c1-16)"; }
+# the binary that makes bases: RETH, or under RR_INCR=1 the stock RR_STOCK (the
+# patch changes no import or init path), so stock and patched replays share
+# one base
+base_bin() { if [ "${RR_INCR:-0}" = 1 ]; then echo "${RR_STOCK:-$SD/bin/tempo-reth}"; else echo "$RETH"; fi; }
+base_dir() { echo "${RR_BASE:-$SD/dd/rr-$(sha256sum "$(base_bin)" | cut -c1-16)-$DS}"; }
 # RR_INIT=genesis: the base is GENESIS alone (init, no dump)
 make_gen_base() { # GENESIS
-  b=${RR_BASE:-$SD/dd/rr-$(bin_id)-gen-$(sha256sum < "$1" | cut -c1-16)}
+  bb=$(base_bin)
+  b=${RR_BASE:-$SD/dd/rr-$(sha256sum "$bb" | cut -c1-16)-gen-$(sha256sum < "$1" | cut -c1-16)}
   [ -n "$(ls -A "$b" 2> /dev/null)" ] && [ -f "$b/.rr_ok" ] && { echo "$b"; return 0; }
-  [ -x "$RETH" ] || die "no tempo-reth at $RETH"
-  log "init $1 into $b with $("$RETH" --version | head -n 1)"
+  [ -x "$bb" ] || die "no tempo-reth at $bb"
+  log "init $1 into $b with $("$bb" --version | head -n 1)"
   rm -rf "$b"; mkdir -p "$b"
-  "$RETH" init --chain "$1" --datadir "$b" > "$b.init.log" 2>&1 || { tail -5 "$b.init.log" >&2; die "init failed"; }
+  "$bb" init --chain "$1" --datadir "$b" > "$b.init.log" 2>&1 || { tail -5 "$b.init.log" >&2; die "init failed"; }
   touch "$b/.rr_ok"; echo "$b"
 }
 hdr_hash() { # datadir spec height: Rust's hash of the header it holds there
@@ -81,20 +126,50 @@ hdr_hash() { # datadir spec height: Rust's hash of the header it holds there
 }
 
 make_base() {
-  b=$(base_dir)
+  b=$(base_dir); bb=$(base_bin)
   [ -n "$(ls -A "$b" 2> /dev/null)" ] && [ -f "$b/.rr_ok" ] && { echo "$b"; return 0; }
-  [ -x "$RETH" ] || die "no tempo-reth at $RETH"
+  [ -x "$bb" ] || die "no tempo-reth at $bb"
   [ -f "$SD/$DS/state_bloat.bin" ] && [ -f "$SD/$DS/genesis.json" ] || die "no dataset $SD/$DS (stage100.sh data)"
-  log "importing $DS into $b with $("$RETH" --version | head -n 1)"
+  log "importing $DS into $b with $("$bb" --version | head -n 1)"
   rm -rf "$b"; mkdir -p "$b"
-  "$RETH" init --chain "$SD/$DS/genesis.json" --datadir "$b" > "$b.init.log" 2>&1 || { tail -5 "$b.init.log" >&2; die "init failed"; }
-  "$RETH" init-from-binary-dump --chain "$SD/$DS/genesis.json" --datadir "$b" "$SD/$DS/state_bloat.bin" > "$b.dump.log" 2>&1 ||
+  "$bb" init --chain "$SD/$DS/genesis.json" --datadir "$b" > "$b.init.log" 2>&1 || { tail -5 "$b.init.log" >&2; die "init failed"; }
+  "$bb" init-from-binary-dump --chain "$SD/$DS/genesis.json" --datadir "$b" "$SD/$DS/state_bloat.bin" > "$b.dump.log" 2>&1 ||
     { tail -5 "$b.dump.log" >&2; die "init-from-binary-dump failed"; }
   touch "$b/.rr_ok"; echo "$b"
 }
 
 case $cmd in
-base) make_base ;;
+base) incr_check; make_base ;;
+check-base)
+  chain=${1:?check-base CHAIN GENESIS OUT}; gen=${2:?check-base CHAIN GENESIS OUT}; out=${3:?check-base CHAIN GENESIS OUT}
+  incr || die "check-base: RR_INCR=1 with the patched RETH"
+  incr_check
+  stock=${RR_STOCK:-$SD/bin/tempo-reth}
+  [ -x "$stock" ] && [ ! -f "$stock.rr_patch" ] || die "check-base: no stock tempo-reth at $stock (RR_STOCK)"
+  b=$(make_base) || exit 1
+  mkdir -p "$out"
+  RETH=$stock RR_BASE=$b RR_INCR=0 RR_BLOCKS=1 bash "$0" run "$chain" "$gen" "$out/stock" > "$out/stock.log" 2>&1; sr=$?
+  RR_BASE=$b RR_CHECKING=1 RR_BLOCKS=1 bash "$0" run "$chain" "$gen" "$out/incr" > "$out/incr.log" 2>&1; ir=$?
+  log "check-base $b: stock $(cat "$out/stock/summary" 2> /dev/null), incremental $(cat "$out/incr/summary" 2> /dev/null)"
+  [ $sr = 0 ] && [ $ir = 0 ] || die "check-base: block 1 not all_ok both ways (stock $sr, incremental $ir): the base is not marked"
+  echo "stock $(sha256sum < "$stock" | cut -c1-16) rrp $(sha256sum < "$RETH" | cut -c1-16) chain $chain $(date -u +%FT%TZ)" > "$(trie_mark "$b" "$gen")"
+  echo "rust_replay: check-base $b for $(basename "$gen"): base_trie_ok=1" ;;
+build-rrp)
+  out=${1:-$SD/bin/tempo-1.19.0-rrp}; src=$SD/src/tempo-rrp
+  export CARGO_HOME=$SD/cargo-rrp
+  [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+  command -v cargo > /dev/null || die "no cargo"
+  [ -d "$src/.git" ] || git clone -q --filter=blob:none https://github.com/tempoxyz/tempo "$src" || die "clone failed"
+  (cd "$src" && git fetch -q --tags origin && git checkout -q -f tempo/v1.19.0) || die "no tempo/v1.19.0"
+  (cd "$src" && cargo fetch --locked -q) || die "cargo fetch failed"
+  rd=$(ls -d "$CARGO_HOME"/git/checkouts/reth-*/31d05e1 2> /dev/null | head -n 1)
+  [ -d "$rd" ] || die "no reth 31d05e14 checkout under $CARGO_HOME"
+  patch -s -p1 -R --dry-run -d "$rd" < "$PATCH" > /dev/null 2>&1 || patch -s -p1 -d "$rd" < "$PATCH" || die "patch failed in $rd"
+  log "building tempo/v1.19.0 with $(basename "$PATCH")"
+  (cd "$src" && CARGO_TARGET_DIR=$SD/target-tempo-rrp cargo build --locked --offline -q --release --bin tempo) || die "build failed"
+  cp "$SD/target-tempo-rrp/release/tempo" "$out"; sha256sum "$PATCH" | cut -d' ' -f1 > "$out.rr_patch"
+  log "$out: $("$out" --version | head -n 1), rr_patch $(rrp_id)"
+  echo "$out" ;;
 build-main)
   ref=${1:-main}; src=$SD/src/tempo-main
   command -v cargo > /dev/null || { [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"; }
@@ -130,6 +205,12 @@ run)
   p1=$(awk 'NR == 2 { print $3 }' "$out/chain/index.tsv")
   tip=$(awk -v n="$n" '$1 == n { print $2 }' "$out/chain/index.tsv")
   if [ "${RR_INIT:-dump}" = genesis ]; then b=$(make_gen_base "$gen") || exit 1; else b=$(make_base) || exit 1; fi
+  incr_check; rrp=; tok=0; ienv=
+  if incr; then
+    rrp=$(rrp_id); ver="$ver + rr_patch $rrp"; ienv=TEMPO_RR_INCREMENTAL=1
+    if [ -f "$(trie_mark "$b" "$gen")" ]; then tok=1
+    elif [ "${RR_CHECKING:-0}" != 1 ]; then die "RR_INCR=1: base $b is not checked for $gen (check-base)"; fi
+  fi
   # Rust's block 0: regenesis onto GENESIS, as load.sh's Rust arm does. Its
   # header is GENESIS's own (state root over GENESIS's alloc). tempolang's
   # datadir builds block 0 over the init genesis's alloc with the synced
@@ -141,14 +222,14 @@ run)
   # same account), only block 0's header state root differs. block0 in the
   # result says which one the chain links to (genesis, merged or none).
   regen() { # chain spec
-    rm -rf "$dd"; cp -a "$b" "$dd"; rm -f "$dd/.rr_ok"
+    rm -rf "$dd"; cpb "$b" "$dd"; rm -f "$dd/.rr_ok" "$dd"/.rr_trie_ok-*
     "$RETH" regenesis --chain "$1" --datadir "$dd" --sync-validator-config-v2 --color never > "$out/regenesis.log" 2>&1 ||
       { tail -5 "$out/regenesis.log" >&2; die "regenesis failed ($out/regenesis.log)"; }
     sed -n 's/.*new_genesis_hash=\(0x[0-9a-f]*\).*/\1/p' "$out/regenesis.log" | tail -n 1
   }
   dd=$out/dd; spec=$gen; block0=genesis
   if [ "${RR_INIT:-dump}" = genesis ]; then
-    rm -rf "$dd"; cp -a "$b" "$dd"; rm -f "$dd/.rr_ok"
+    rm -rf "$dd"; cpb "$b" "$dd"; rm -f "$dd/.rr_ok" "$dd"/.rr_trie_ok-*
     gh=$(hdr_hash "$dd" "$gen" 0); gh0=$gh
     [ -n "$gh" ] || die "no block 0 in $dd"
   else gh=$(regen "$gen") || exit 1; gh0=$gh; fi
@@ -183,7 +264,8 @@ run)
     ls "$files" | sed "s|^|$files/|" > "$out/files.list"
     log "importing $n blocks ($txs txs) into Rust ($ver) from $(wc -l < "$out/files.list") files"
     # shellcheck disable=SC2046
-    "$RETH" import --chain "$spec" --datadir "$dd" --fail-on-invalid-block --color never \
+    # shellcheck disable=SC2086
+    env $ienv "$RETH" import --chain "$spec" --datadir "$dd" --fail-on-invalid-block --color never \
       $(cat "$out/files.list") > "$out/import.log" 2>&1
     rc=$?
     # the files imported in full: "Chain was fully imported" after each "Importing file i of N"
@@ -215,9 +297,9 @@ run)
   [ "${RR_KEEP:-0}" = 1 ] || rm -rf "$dd"
   wall=$(( $(date +%s) - t0 ))
   esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
-  printf '{"chain":"%s","blocks":%s,"txs":%s,"accepted":%s,"all_ok":%s,"first_bad":%s,"field":"%s","error":"%s","genesis_hash":"%s","block0":"%s","genesis_hash_of_GENESIS":"%s","block1_parent":"%s","rust_tip_hash":"%s","rust_version":"%s","chain_tip_hash":"%s","split_checks_ok":%s,"rr_chunk":%s,"rr_init":"%s","wall_s":%s}\n' \
+  printf '{"chain":"%s","blocks":%s,"txs":%s,"accepted":%s,"all_ok":%s,"first_bad":%s,"field":"%s","error":"%s","genesis_hash":"%s","block0":"%s","genesis_hash_of_GENESIS":"%s","block1_parent":"%s","rust_tip_hash":"%s","rust_version":"%s","chain_tip_hash":"%s","split_checks_ok":%s,"rr_chunk":%s,"rr_init":"%s","rr_patch":"%s","base_trie_ok":%s,"base":"%s","wall_s":%s}\n' \
     "$(esc "$chain")" "$n" "$txs" "$acc" "$([ $ok = 1 ] && echo true || echo false)" "$bad" "$field" "$(esc "$err")" \
-    "$gh" "$block0" "$gh0" "$p1" "$rtip" "$(esc "$ver")" "$tip" "$([ $split_rc = 0 ] && echo true || echo false)" "${RR_CHUNK:-0}" "${RR_INIT:-dump}" "$wall" > "$out/result.json"
+    "$gh" "$block0" "$gh0" "$p1" "$rtip" "$(esc "$ver")" "$tip" "$([ $split_rc = 0 ] && echo true || echo false)" "${RR_CHUNK:-0}" "${RR_INIT:-dump}" "$rrp" "$tok" "$(esc "$b")" "$wall" > "$out/result.json"
   if [ $ok = 1 ]; then s="all_ok"; else s="FIRST BAD block $bad ($field: $err)"; fi
   [ "$block0" != merged ] || s="$s; block 0 = GENESIS's header over the init alloc, not GENESIS's own (Rust's regenesis gives $gh0)"
   echo "rust_replay: $(basename "$chain") blocks 1..$n ($txs txs): Rust $ver accepted $acc of $n: $s ($wall s)" | tee "$out/summary"
