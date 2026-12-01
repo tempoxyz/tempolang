@@ -948,3 +948,36 @@ Machine 6's close (d3e_lok) and machine 21's window were typed before the meter 
 
 Lane 6's known gap: a shared phase word loaded into a let before it is tested isn't counted. Machines 10, 11, 13, 16, 20 and 28 hold such words (D3X_PUT, D3X_TAKEN, D3X_HMAX, the v2e_tab slot words, the v2l sequence word, the feeder's header, D3W_C_W), so they are converted from this inventory rather than from the meter.
 
+
+## 12. Store machines outside disk3
+
+Inventory at main c7f6ba1 of the store places in section 11 that disk3 doesn't own. Machine 38 is reserved for D3sFeed (the r3 feed of a build worker's write set, landing from the r3 lane), so these start at 39. Owners: L the leader or the process that owns the store, S the stager once it owns v2, R r3's workers, V v2's root workers, C the merge child, Y the WAL syncer, P a forked reader or parallel worker, T tests. All of these are process-local unless marked shared.
+
+| # | machine | places (file) | states | plan |
+|---|---|---|---|---|
+| 39 | in-memory store block phase | st_in_block, st_ready (store/state.tl) | Uninit, Idle, InBlock | machine place: Idle -> InBlock in st_begin_*, back in commit or abort, plus the forced resets (st_tab_reset refuses InBlock since 56b06c9) |
+| 40 | root cache | st_root_ok 0-2 (state.tl, state_r3.tl) | none, tables' root, r3's posted root | machine place: 0 -> 1 (root), 0/1 -> 2 (post), 2 -> 1 (wait), any -> 0 (a write mark, a load). Equality with the true root stays sfrun's check |
+| 41 | posted root ticket | sr3_pst 0-2, sr3_seq (state_r3.tl) | None, Posted, Read | session: sr3_post mints a ticket that sr3_take consumes, replacing the sequence compare |
+| 42 | r3 under the in-memory store | sr3_up (state_r3.tl); st_r3, sr3_cfgd, sr3_once are config | Down, Up | machine place; only sr3_pid starts it (runtime, exit 100/74) |
+| 43 | dirty and catch-up marks | ST_A_DIRTY, ST_S_DIRTY, ST_A_MPEND, ST_S_MPEND (**shared**, per record); sr3_pfull | Clean, Dirty; Listed, Full | per-record slab words: runtime and DST. sr3_pfull: machine place, cleared only by sr3_pclear |
+| 44 | slot-table overlay | st_xon (state.tl); st_qon is config | Off, On | machine place: On only before long-lived forks, Off only in st_x_flush |
+| 45 | account listing | sr_open, sr_ext (store/state_root.tl) | Closed, Open(ext) | session AcctOpen (sr_account -> sr_slot uses -> sr_close), or a machine place on sr_open |
+| 46 | v2 datadir open | v2_isopen (36 branches), v2d_isopen, v2wd_isopen (v2.tl, v2_file.tl, v2_wal_file.tl and their sim twins) | Closed, FileOpen, Open | machine place first (Closed -> Open in v2_open/v2_create, back in v2_close and the root-mismatch path); a V2Db session once callers carry it. v2_isopen implying v2d_isopen is unasserted |
+| 47 | WAL open and given mode | v2w_on; v2g_on, v2g_jx (v2_wal.tl) | Closed, Open; Plain -> Given (one-way per open) | machine places. v2_finalize_given sets Given before steps that can fail, so a failed given finalization leaves the mode on: intent unrecorded |
+| 48 | block's WAL sync in flight | v2w_fly, v2wd_sfly (v2_wal.tl, v2_wal_file.tl) | InPlace, Flying | already inside the Blk session (send -> apply -> land); make the flag the WalSync token's value, and v2wd_sync_send return an InFlight token v2wd_sync_wait consumes |
+| 49 | kept-layer encode | v2w_kept (v2_wal.tl) | a calling-order flag between v2b_kept and v2b_log | session: a RootedKept state in Blk deletes the global |
+| 50 | given-roots fold bracket | v2f_use, v2f_chk (v2_root.tl); v2f_sampoff is config | Off, Install, InstallCheck | machine place written only by v2g_flat_begin and v2m_merge_g |
+| 51 | root-ahead rounds | v2r_regroup, v2r_ahuse, v2r_ahepok, v2r_ahm (v2_root.tl) | Grouped/Dirty; NoReuse/Reuse | test drivers only: no node path plans ahead, so v2r_ah_final returns at once and v2r_ahuse stays 0 in the node. Type after a node caller exists |
+| 52 | page and overlay iterators | v2_it_on, v2_ai_on (v2.tl); v2l_it_on/wiped/ph/pend, v2l_ai_on/ph/pend (v2_delta.tl) | Off, On x {Fill, Held} x {pages left, ended} | session SlotIter, making single use linear: today a nested v2_slots_iter silently restarts the outer one, and a view change kills a reader's overlay iterator with no error (v2_next falls back to pages only) |
+| 53 | delta union freshness | v2lu_stale (v2_delta.tl) | Fresh, Stale | machine place; or a fresh-peek token that union reads take, replacing the call-v2lu_fresh-first convention |
+| 54 | io_uring ring per process | ur_state 0-2, ur_why 0-4 (store/uring.tl) | Unset, Up, Off | machine place keyed by pid (runtime); ur_why is the reason, written with the transition |
+| 55 | bulk import | v2e_bulk (v2_eng.tl) | Off, Bulk | session from eng_bulk_begin to eng_bulk_finish |
+| 56 | r3 engine (producer side) | r3_started, r3_remote (store/r3.tl) | Stopped, Forked, Inline, Remote | one machine place for both; R3Prod stays the publish token |
+| 57 | r3 latches and cursors | r3_hlfull, r3_bkfull (exported, **shared**), r3_wsr_on, r3_inahead, r3_isw | Open/Full; Idle/Applying; scoped flags | machine places for the latches and the WSR cursor; r3_inahead and the inline r3_isw bracket as scope tokens |
+| 58 | async root verifier | ta_on, ta_rsp, ta_stale; PV_QUIT (**shared**) (store/trie_async.tl) | Off, On, On+Receipts; Stale latch | session TaOn for start/finish; ta_stale a one-way machine place; PV_QUIT DST |
+| 59 | v3t index move | v3t_mvo, published as header word 16 (**shared**) (store/v3_rt.tl) | Even, Odd | session MoveOpen from v3t_ix_chain to v3t_ix_put; the word stays a seqlock under DST |
+
+Not machines: st_fix, st_trk, st_need_hash (a session at most), st_par_ran, st_pcnt_on, v2w_mfail (an out-parameter), v2g_xk, v2k_xk and v2r_ahforce (test modes), v2r_inw (a worker's mode), st_hlazy, v3p_nopc, r3_ahset (config), v2_pending (a cache valid while two versions match), and the memo caches v3p_ok, v3t_am_ok and v3t_sm_ok (valid under a generation). st_hkv is a one-shot hint (a session HkHint), and v3p_held belongs to machine 13 (the r3 worker's held slot). v2k_xpend is test-only.
+
+Dead code: v2r_own, the only writer of v2r_alt, has no caller in src-tl; it served the sealer that retired with disk2. v2r_alt is always 0 in the node, so v2r_own and v2r_alt can go rather than be typed.
+
