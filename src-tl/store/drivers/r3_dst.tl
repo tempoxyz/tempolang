@@ -463,7 +463,7 @@ fn d_wr() -> u64 {
         d_ws_put(s, a, p);
     } else {
         d_ws_flush();
-        r3_slot(r3_prod(0), d_k(a), d_skp(s), p);
+        r3_slot_sp(r3_prod(0), d_k(a), d_skp(s), p);
     }
     d_touch(1, a, d_skp(s));
     if same != 1 {

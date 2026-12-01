@@ -7258,12 +7258,30 @@ var r3_ahset: u64;
 }
 
 // A storage write: owner and slot the 32-byte hashed keys, val the 32-byte
-// big-endian value (zero deletes).
+// big-endian value (zero deletes). Routed by the fixed partition only (its
+// per-write cost stays constant: no region lookup here); a producer with
+// regions on (r3_config_split) writes through r3_slot_sp instead. Plans
+// come only from r3_slot_sp's samples, so a producer that uses r3_slot
+// alone never makes regions; a write here into a region another worker
+// holds fails that worker's close with R3Err.Split rather than misroute.
 @refines(r3k_ref_step, r3k_abs) @span(owner, 32, slot, 32, val, 32) fn r3_slot(p: R3Prod, owner: u64, slot: u64, val: u64) -> u64 {
+    let w = r3_wof(pf_r8(slot, 32, 0) >> 4);
+    return r3_slot_w(w, owner, slot, val);
+}
+
+// A storage write under regions (r3_config_split): routed by the split
+// table and sampled for the plan (r3_proute), then as r3_slot.
+@span(owner, 32, slot, 32, val, 32) fn r3_slot_sp(p: R3Prod, owner: u64, slot: u64, val: u64) -> u64 {
     let w = r3_wof(pf_r8(slot, 32, 0) >> 4);
     if r3_spl_on != 0 {
         w = r3_proute(owner, slot, w);
     }
+    return r3_slot_w(w, owner, slot, val);
+}
+
+// The SLOT record of a write into worker w's ring.
+@span(owner, 32, slot, 32, val, 32) fn r3_slot_w(w0: u64, owner: u64, slot: u64, val: u64) -> u64 {
+    let w = w0 & 15;
     let at = r3_slot_at(w);
     let sh = r3_sh();
     pf_w64(sh, R3_SHB, at, R3Rec.Slot);

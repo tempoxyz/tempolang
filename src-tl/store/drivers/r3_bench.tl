@@ -136,7 +136,7 @@ var b_cpl: u64;            // the workers' CPU at the last block's root
     if b_wsm == 1 {
         return b_ws_put(0, bufaddr(b_adv), bufaddr(b_key), bufaddr(b_val), 1);
     }
-    r3_slot(r3_prod(0), bufaddr(b_adv), bufaddr(b_key), bufaddr(b_val));
+    r3_slot_sp(r3_prod(0), bufaddr(b_adv), bufaddr(b_key), bufaddr(b_val));
     return 0;
 }
 
@@ -146,7 +146,7 @@ var b_cpl: u64;            // the workers' CPU at the last block's root
     if b_wsm == 1 {
         return b_ws_put(0, bufaddr(b_adv), bufaddr(b_key), bufaddr(b_val), 1);
     }
-    r3_slot(r3_prod(0), bufaddr(b_adv), bufaddr(b_key), bufaddr(b_val));
+    r3_slot_sp(r3_prod(0), bufaddr(b_adv), bufaddr(b_key), bufaddr(b_val));
     return 0;
 }
 
@@ -424,13 +424,13 @@ var b_lvk: [u8; 32];
     }
     b_k32(bufaddr(b_key), 1, i);
     b_v32(bufaddr(b_val), i);
-    r3_slot(r3_prod(0), bufaddr(b_non), bufaddr(b_key), bufaddr(b_val));
+    r3_slot_sp(r3_prod(0), bufaddr(b_non), bufaddr(b_key), bufaddr(b_val));
     b_k32(bufaddr(b_key), 2, i % ring);
     b_k32(bufaddr(b_val), 3, i);
-    r3_slot(r3_prod(0), bufaddr(b_non), bufaddr(b_key), bufaddr(b_val));
+    r3_slot_sp(r3_prod(0), bufaddr(b_non), bufaddr(b_key), bufaddr(b_val));
     if i >= window {
         b_k32(bufaddr(b_key), 1, i - window);
-        r3_slot(r3_prod(0), bufaddr(b_non), bufaddr(b_key), bufaddr(b_zero));
+        r3_slot_sp(r3_prod(0), bufaddr(b_non), bufaddr(b_key), bufaddr(b_zero));
     }
     return 0;
 }
@@ -460,7 +460,7 @@ var b_lvk: [u8; 32];
         // interned before the measured blocks (b_ws_rows)
         return b_ws_put(b_bk[((t % BT) << 20) | (h % 1048576)], b_tk(t), bufaddr(b_key), bufaddr(b_val), 0);
     }
-    r3_slot(r3_prod(0), b_tk(t), bufaddr(b_key), bufaddr(b_val));
+    r3_slot_sp(r3_prod(0), b_tk(t), bufaddr(b_key), bufaddr(b_val));
     return 0;
 }
 
@@ -887,7 +887,7 @@ fn main() -> u64 {
             if b_wsm == 1 {
                 b_ws_put(0, bufaddr(b_fee), bufaddr(b_key), bufaddr(b_val), 1);
             } else {
-                r3_slot(r3_prod(0), bufaddr(b_fee), bufaddr(b_key), bufaddr(b_val));
+                r3_slot_sp(r3_prod(0), bufaddr(b_fee), bufaddr(b_key), bufaddr(b_val));
             }
             f = f + 1;
         }
