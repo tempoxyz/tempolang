@@ -306,6 +306,26 @@ arm_env() { # tag args...
   arm=("DS=$DS" "CPUS=$CPUS" "MEM_CAP=$MEM_CAP" "REF_BUDGET=${REF_BUDGET:-0}" "TPS=$TPS" "DURATION=$DURATION" "PHASES=$PHASES" "COLD=$COLD"
     "TXGEN_CPUS=$TXGEN_CPUS" "TXGEN_PIPES=$TXGEN_PIPES" "TXGEN_WORKERS=${TXGEN_WORKERS:-}" "TXGEN_SEND_ARGS=$TXGEN_SEND_ARGS")
 }
+# PRESET=realmix (scripts/storage/presets/realmix.yml): xe's account index
+# holds at least REALMIX_XE_ACCTS (2097152, the kernel's XE_MAXA) accounts.
+# realmix's recipients are uniform over the dataset's holders (~4M on
+# bloat1gf) and an index is never freed: at 262,144 it filled within the
+# first seconds of a 28k tx/s row and a hot transfer to an account with no
+# index ran in the general segment (x3_why 67: 18% hot of 60% offered; at
+# 2097152 60.1% hot, the cgroup's peak 1 GiB higher). A smaller TL_XE_ACCTS
+# argument is raised to it (said on stderr), so the row's env metric says
+# what ran; other presets keep theirs. rargs: the arguments to run with.
+realmix_accts() {
+  rargs=("$@")
+  local p=${PRESET:-} a i want=${REALMIX_XE_ACCTS:-2097152} have=
+  for a; do case $a in PRESET=*) p=${a#PRESET=} ;; TL_XE_ACCTS=*) have=${a#TL_XE_ACCTS=} ;; esac; done
+  [ "$p" = realmix ] || return 0
+  [ -n "$have" ] || have=${TL_XE_ACCTS:-0}
+  [ "$have" -lt "$want" ] 2> /dev/null || return 0
+  echo "xe_box: PRESET=realmix: TL_XE_ACCTS=$have raised to $want (realmix's recipients are every holder; REALMIX_XE_ACCTS sets it)" >&2
+  rargs=(); for a; do case $a in TL_XE_ACCTS=*) ;; *) rargs+=("$a") ;; esac; done
+  rargs+=("TL_XE_ACCTS=$want"); export TL_XE_ACCTS=$want
+}
 # a TAG's results must not exist (a rerun appended to them, and stage100.sh's
 # GROUP .done list skipped its load): refused, or deleted with FORCE=1
 tag_fresh() { # tag
@@ -369,6 +389,7 @@ run | run-rust)
   tag_fresh "$tag"
   eng=; [ "$impl" = reth ] || { eng=$(rguard "$bundle" "$@") || exit 1; export TL_FRONT_MEM=$bundle; }
   arm_env "$tag" "$@"
+  realmix_accts "$@"; set -- "${rargs[@]}"
   if [ "$impl" != reth ]; then
     echo "elf=$(bmeta "$bundle" elf) engine=$eng bundle=$bundle" > "$SD/results/$tag.producer"
     [ "$eng" = r3 ] || echo '{"metric":"root_inline","value":1}' >> "$SD/results/$tag.jsonl"
@@ -406,6 +427,7 @@ d3run)
   tag_fresh "$tag"
   export TL_FRONT_DISK3=$bundle
   arm_env "$tag" "$@"
+  realmix_accts "$@"; set -- "${rargs[@]}"
   # disk3 roots through r3 whatever TL_FULL_R3 says
   echo "elf=$(bmeta "$bundle" elf) engine=r3 bundle=$bundle" > "$SD/results/$tag.producer"
   # the datadir v2 import every run copies (stage100.sh's tempolang@disk3)
