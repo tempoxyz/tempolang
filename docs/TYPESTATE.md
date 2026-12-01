@@ -273,6 +273,17 @@ parameter or global, or `sv_st[3]`):
   false branch and the body's breaks leave (exhausted fuel traps), so a
   store followed by `break` never reaches the head.
 
+Ordered machines. `machine Stage ordered { Idle, Read = 1, Exec = 2,
+Seal = 3; ... }` declares states whose values ascend in their order (260
+otherwise), and a place of it may be compared with `<`, `<=`, `>` and
+`>=` against a state as well as `==` and `!=` (263 for a machine that is
+not ordered): `if st >= Stage.Exec` narrows the then block to {Exec,
+Seal} and the else to the rest, by value, and compiles to the single
+compare the u64 flag had (tests/machine ok_ordered,
+reject_ordered_narrow, reject_unordered_compare, reject_ordered_values).
+Not yet: returning a place's state from a function of the machine's
+return type (still 263).
+
 Test-only edges. A line that ends with the word `test` (`* -> Idle test;`,
 `Sealed -> Building test;`) declares edges only test code may take: a
 function in a file whose first line is `// @test_only`
