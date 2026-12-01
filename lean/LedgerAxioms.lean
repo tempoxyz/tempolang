@@ -1130,7 +1130,6 @@ import Glue
 #print axioms Glue.be32_eq
 #print axioms Glue.beN_max
 #print axioms Glue.sx_ite_cv
-#print axioms Glue.sx_ite_cv'
 #print axioms Glue.tw_spec
 #print axioms Glue.tb_spec
 #print axioms Glue.store4_spec
