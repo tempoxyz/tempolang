@@ -15,7 +15,6 @@ node/state_disk3_xe.tl:d3e_cq_wait L's wait for the commit records' publisher (a
 store/drivers/r3_cold_bench.tl:cb_nap a benchmark driver's nap: a timed futex wait on its own word nobody wakes, no protocol
 store/drivers/r3_fork.tl:f_stager a test driver of r3's one-producer guard
 store/drivers/r3_fork.tl:x_main a test driver of r3's one-producer guard
-store/r3.tl:r3_apply_move regions' MOVE (r3_config_split, off by default): a receiver waits on the giver's ship word, set once after its dump; no harness yet (tests/store/r3_dst.sh SPLIT runs it at 2..16 workers)
 xe/drivers/xe_sysbench.tl:xb_brounds a benchmark driver of the barrier's futex round trip, no protocol of its own (xe_ring's barrier is model-checked)
 xe/drivers/xe_sysbench.tl:xb_bwait a benchmark driver of the barrier's futex round trip, no protocol of its own (xe_ring's barrier is model-checked)
 xe/xe_fin.tl:xfw_loop the RPC store's filer process: its wait on the job ring's head (a timed futex, 1 ms) and its wake of the job ring's tail; xe_fin links only in the STATE_FILES=xe node (TL_XE_FIN_W=1); no harness yet
