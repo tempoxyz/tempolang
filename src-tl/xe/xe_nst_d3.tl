@@ -324,7 +324,15 @@ fn xn_wf_close() -> u64 {
     if xn_wfront_on() == 0 {
         return 0;
     }
-    return xk_hseal(xs_own(XN_WF_SITE));
+    // the general tier's entries (xe_gw_d3.tl xg_emit), after the hot
+    // segment's, into the parked range
+    let o = xs_own(XN_WF_SITE);
+    let b = xw_unpark(o);
+    if b != 0 {
+        xg_emit(o, b);
+        xw_park(b);
+    }
+    return xk_hseal(o);
 }
 
 // Slot k32 of a20 takes v32; h a handle or 0. The record written (a handle
