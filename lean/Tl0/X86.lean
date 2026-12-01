@@ -525,12 +525,12 @@ def Refines (E : Env) (f : String) (segs : List Seg) (Pre : State → List Word 
       StackOk E s ms vs.length K →
       ∃ n ms', exec c n ms = some ms' ∧ Returned ms ms' ra v s'.mem K
 
-/-- tl0c's @span contract on a function of np parameters: each span
-(parameter k, n bytes) is n bytes the source may touch (in a global or the
-arena's handed-out part) whose end does not wrap; what the checker proves
-at every checked call. -/
+/-- tl0c's @span contract on a function of np parameters: each span (parameter
+k, n bytes) is n bytes the source may touch (in a global or the arena's handed-out
+part) ending below 2^47, as mapped memory does: what the checker proves at every
+checked call, and what tl0c's entry check tests where one is unproven (t0_span_entry). -/
 def spanPre (E : Env) (np : Nat) (spans : List (Nat × Nat)) (s : State) (vs : List Word) : Prop :=
   vs.length = np ∧ ∀ p ∈ spans, ∀ h : p.1 < vs.length,
-    E.valid s (vs[p.1]).toNat p.2 = true ∧ (vs[p.1]).toNat + p.2 < 2 ^ 64
+    E.valid s (vs[p.1]).toNat p.2 = true ∧ (vs[p.1]).toNat + p.2 < 2 ^ 47
 
 end Tl0.X86

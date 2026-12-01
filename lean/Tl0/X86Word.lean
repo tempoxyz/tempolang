@@ -85,33 +85,31 @@ theorem EvC.det {E : Env} {f : String} {vs : List Word} {s s' s'' : State} {v v'
 
 /-! ## The machine: the code returns with the same stores -/
 
-def code : Code := [(4198698, Tl0.X86.Insn.push (Tl0.X86.Operand.reg 5), 1),
- (4198699, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 5) 4, 3),
- (4198702, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.sub) (Tl0.X86.Operand.reg 4) 0x0000000000000000#64, 7),
- (4198709, Tl0.X86.Insn.movRM 1 (Tl0.X86.Operand.mem 5 0x0000000000000028#64), 7),
- (4198716, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000030#64), 7),
- (4198723, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 0 0x0000000000000000#64) 1, 3),
- (4198726, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000030#64), 7),
- (4198733, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.add) (Tl0.X86.Operand.reg 0) 0x0000000000000008#64, 6),
- (4198739, Tl0.X86.Insn.jcc (Tl0.X86.Cond.b) (-4202), 6),
+def code : Code := [(4198691, Tl0.X86.Insn.push (Tl0.X86.Operand.reg 5), 1),
+ (4198692, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 5) 4, 3),
+ (4198695, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.sub) (Tl0.X86.Operand.reg 4) 0x0000000000000000#64, 7),
+ (4198702, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000030#64), 7),
+ (4198709, Tl0.X86.Insn.movImm 1 0x00007fffffffffe0#64, 10),
+ (4198719, Tl0.X86.Insn.aluMR (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 0) 1, 3),
+ (4198722, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) (-4185), 6),
+ (4198728, Tl0.X86.Insn.movRM 1 (Tl0.X86.Operand.mem 5 0x0000000000000028#64), 7),
+ (4198735, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000030#64), 7),
+ (4198742, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 0 0x0000000000000000#64) 1, 3),
  (4198745, Tl0.X86.Insn.movRM 1 (Tl0.X86.Operand.mem 5 0x0000000000000020#64), 7),
- (4198752, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 0 0x0000000000000000#64) 1, 3),
- (4198755, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000030#64), 7),
- (4198762, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.add) (Tl0.X86.Operand.reg 0) 0x0000000000000010#64, 6),
- (4198768, Tl0.X86.Insn.jcc (Tl0.X86.Cond.b) (-4231), 6),
- (4198774, Tl0.X86.Insn.movRM 1 (Tl0.X86.Operand.mem 5 0x0000000000000018#64), 7),
- (4198781, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 0 0x0000000000000000#64) 1, 3),
- (4198784, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000030#64), 7),
- (4198791, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.add) (Tl0.X86.Operand.reg 0) 0x0000000000000018#64, 6),
- (4198797, Tl0.X86.Insn.jcc (Tl0.X86.Cond.b) (-4260), 6),
- (4198803, Tl0.X86.Insn.movRM 1 (Tl0.X86.Operand.mem 5 0x0000000000000010#64), 7),
- (4198810, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 0 0x0000000000000000#64) 1, 3),
- (4198813, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
- (4198818, Tl0.X86.Insn.jmp 5, 5),
- (4198823, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
- (4198828, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 4) 5, 3),
- (4198831, Tl0.X86.Insn.pop 5, 1),
- (4198832, Tl0.X86.Insn.ret, 1)]
+ (4198752, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000030#64), 7),
+ (4198759, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 0 0x0000000000000008#64) 1, 4),
+ (4198763, Tl0.X86.Insn.movRM 1 (Tl0.X86.Operand.mem 5 0x0000000000000018#64), 7),
+ (4198770, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000030#64), 7),
+ (4198777, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 0 0x0000000000000010#64) 1, 4),
+ (4198781, Tl0.X86.Insn.movRM 1 (Tl0.X86.Operand.mem 5 0x0000000000000010#64), 7),
+ (4198788, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000030#64), 7),
+ (4198795, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 0 0x0000000000000018#64) 1, 4),
+ (4198799, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
+ (4198804, Tl0.X86.Insn.jmp 5, 5),
+ (4198809, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
+ (4198814, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 4) 5, 3),
+ (4198817, Tl0.X86.Insn.pop 5, 1),
+ (4198818, Tl0.X86.Insn.ret, 1)]
 
 set_option maxRecDepth 100000 in
 theorem decode_eq : decodeAll [Gen.w_store4_s.seg] = some code := by decide
@@ -124,7 +122,7 @@ theorem step_goal {c : Code} {n : Nat} {s s' : MState} {i : Insn} {len : Nat} {Q
 
 /-- The epilogue (mov rsp, rbp; pop rbp; ret) from any state at its first byte, toward a goal. -/
 theorem tail_goal {s : MState} {R rb : Word} {ra : Nat} {Q : MState → Prop}
-    (hrip : s.rip = 4198828) (hR : s.regs 5 = R) (hm1 : s.mem.read64 R.toNat = rb)
+    (hrip : s.rip = 4198814) (hR : s.regs 5 = R) (hm1 : s.mem.read64 R.toNat = rb)
     (hm2 : s.mem.read64 (R + 8).toNat = BitVec.ofNat 64 ra) (hra2 : ra < 2 ^ 64)
     (hQ : ∀ s' : MState, s'.rip = ra → s'.mem = s.mem → s'.regs rsp = R + 8 + 8 → s'.regs rbp = rb →
       (∀ r, r ≠ rsp → r ≠ rbp → s'.regs r = s.regs r) → Q s') :
@@ -147,14 +145,15 @@ theorem tail_goal {s : MState} {R rb : Word} {ra : Nat} {Q : MState → Prop}
 set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 100000 in
 theorem run (ms : MState) (sp ra : Nat) (d l0 l1 l2 l3 : Word)
-    (hrip : ms.rip = 4198698) (hsp : ms.regs rsp = BitVec.ofNat 64 sp)
+    (hrip : ms.rip = 4198691) (hsp : ms.regs rsp = BitVec.ofNat 64 sp)
     (hsp1 : 8 ≤ sp) (hsp2 : sp + 48 < 2 ^ 64) (hra2 : ra < 2 ^ 64)
     (hra : ∀ x, x = sp → ms.mem.read64 x = BitVec.ofNat 64 ra)
     (h1 : ∀ x, x = sp + 8 → ms.mem.read64 x = l3) (h2 : ∀ x, x = sp + 16 → ms.mem.read64 x = l2)
     (h3 : ∀ x, x = sp + 24 → ms.mem.read64 x = l1) (h4 : ∀ x, x = sp + 32 → ms.mem.read64 x = l0)
     (h5 : ∀ x, x = sp + 40 → ms.mem.read64 x = d)
-    (hd : d.toNat + 32 ≤ sp - 8 ∨ sp + 48 ≤ d.toNat) (hw : d.toNat + 32 < 2 ^ 64) :
-    ∃ ms', exec code 26 ms = some ms' ∧ ms'.rip = ra ∧ ms'.regs rax = 0 ∧
+    (hd : d.toNat + 32 ≤ sp - 8 ∨ sp + 48 ≤ d.toNat) (hw : d.toNat + 32 < 2 ^ 64)
+    (hw47 : d.toNat + 32 < 2 ^ 47) :
+    ∃ ms', exec code 24 ms = some ms' ∧ ms'.rip = ra ∧ ms'.regs rax = 0 ∧
       ms'.regs rsp = ms.regs rsp + 8 ∧
       (∀ r, r ≠ rax → r ≠ rcx → r ≠ rsp → ms'.regs r = ms.regs r) ∧
       ∀ x, ¬ (sp - 8 ≤ x ∧ x < sp) → ms'.mem x = stores ms.mem d.toNat l0 l1 l2 l3 x := by
@@ -170,7 +169,7 @@ theorem run (ms : MState) (sp ra : Nat) (d l0 l1 l2 l3 : Word)
         dec_false, dec_true, Bool.not_false, Bool.not_true, Bool.false_eq_true, Bool.and_false, Bool.false_and,
         Bool.or_false, jumpTo, Option.some.injEq]
     try rfl
-  iterate 22
+  iterate 20
     apply step_goal
     · rfl
     · simp (config := { maxSteps := 4000000 }) (disch := omega) only [step, MState.set, push64,
@@ -255,7 +254,7 @@ theorem refines : Gen.w_store4_s.obligation E0 := by
   dsimp only [List.getElem_cons_zero] at hv
   obtain ⟨hval, hw⟩ := hv
   have harena := arena_of_valid s d.toNat 32 (by decide) hval
-  obtain ⟨c, s', hev, hc, hm⟩ := src s d l0 l1 l2 l3 harena.1 harena.2.1 harena.2.2 hw (by omega)
+  obtain ⟨c, s', hev, hc, hm⟩ := src s d l0 l1 l2 l3 harena.1 harena.2.1 harena.2.2 (by omega) (by omega)
   refine ⟨⟨c, s', hev⟩, ?_⟩
   intro v s'' hev' ms ra hstart hent hmem hra2 _ hst
   obtain ⟨rfl, rfl⟩ := EvC.det hev hev'
@@ -272,7 +271,7 @@ theorem refines : Gen.w_store4_s.obligation E0 := by
     have := hargs
     simp only [Args, List.length_cons, List.length_nil, hspN] at this
     exact this k h
-  have hrip : ms.rip = 4198698 := by
+  have hrip : ms.rip = 4198691 := by
     simp only [List.head?_cons, Option.map_some, Option.some.injEq, Gen.w_store4_s.seg] at hstart
     exact hstart.symm
   obtain ⟨ms', hex, hrip', hrax, hrsp, hregs, hmem'⟩ := run ms sp ra d l0 l1 l2 l3 hrip hsp (by omega) (by omega) hra2
@@ -282,8 +281,8 @@ theorem refines : Gen.w_store4_s.obligation E0 := by
     (fun x hx => by rw [hx]; exact ha 2 (by decide))
     (fun x hx => by rw [hx]; exact ha 1 (by decide))
     (fun x hx => by rw [hx]; exact ha 0 (by decide))
-    (by omega) (by omega)
-  refine ⟨26, ms', hex, hrip', ?_, hrsp, ?_, ?_⟩
+    (by omega) (by omega) hw
+  refine ⟨24, ms', hex, hrip', ?_, hrsp, ?_, ?_⟩
   · rw [hrax, hc]
   · intro r hs h4
     exact hregs r (fun h => hs (Or.inl h)) (fun h => hs (Or.inr (Or.inl h))) h4
