@@ -2289,9 +2289,7 @@ fn rcw_start(n: u64) -> u64 {
         n = RCW_MAXW;
     }
     pr_init();
-    if imp_p_hash == 0 {
-        imp_p_hash = nd_alloc(32);   // the workers' (forked before imp_init), here rather than in each worker's loop
-    }
+    imp_bufs();                      // imp_p_hash for the workers (forked before imp_init), here rather than in each worker's loop
     rcw_base = nd_mmap_shared(RCW_RING);
     nd_pool_note(rcw_base, RCW_RING, ND_P_RCW_BASE);    // halts when the mapping fails
     rcw_n = n;

@@ -185,11 +185,10 @@ unitless imp_p_on "a 0/1 flag: imp_init ran, not a count";
 
 // imp_p_hash on first use: at startup by node/val_glue.tl nd_warm, so a
 // worker forked before imp_init (node/propose.tl rcw_worker) inherits the
-// untouched block in place of making its own; imp_init maps its own.
-@total fn imp_p_hash_buf() -> u64 {
-    if imp_p_hash == 0 {
-        imp_p_hash = nd_alloc(32);
-    }
+// untouched block in place of making its own (imp_bufs, with the other
+// import buffers; a no-op once a driver's main called it).
+fn imp_p_hash_buf() -> u64 {
+    imp_bufs();
     return 0;
 }
 // Deferred state roots (a bulk replay, the follower's Q line): with
@@ -291,12 +290,13 @@ enum SchedChain gate() {
 @needs(imp_v_line) @expand fn imp_sched_spec(chain: u64) -> SchedChain { return SchedChain(chain); }
 @expand fn imp_sched_builtin(chain: u64) -> SchedChain { return SchedChain(chain); }
 
-fn imp_init(chain: SchedChain) -> u64 {
-    imp_chain = chain;
-    exec_start();                // one-time exec start-up (idempotent)
-    imp_px_init();               // TL_PAR workers (in-block parallel execution)
-    st_nocow_set(imp_env(bufaddr(imp_nc_k), 9, 1));   // TL_NOCOW (store/state.tl st_x_on)
-    trie_init();                 // ordered-trie allocations (idempotent)
+// The import buffers, allocated once: node drivers call it first in main,
+// so every import step reads them nonzero (docs/ARCHITECTURE.md, start-up
+// once-set globals); imp_init calls it too for the drivers that do not.
+@once fn imp_bufs() -> u64 {
+    if imp_tmp != 0 {
+        return 0;
+    }
     imp_tmp = nd_alloc(64);
     imp_empty_ommers = nd_alloc(32);
     imp_empty_root = nd_alloc(32);
@@ -309,13 +309,23 @@ fn imp_init(chain: SchedChain) -> u64 {
     imp_root = nd_alloc(32);
     imp_b_rroot = nd_alloc(32);
     imp_p_hash = nd_alloc(32);
-    imp_p_on = 1;
     imp_p_state_root = nd_alloc(32);
     imp_sys = nd_alloc(IMP_MAX_TX);
     imp_skip = nd_alloc(IMP_MAX_TX);
     imp_zero20 = nd_alloc(32);
     imp_ehash = nd_alloc(32);
     imp_bal = nd_alloc(32);
+    return 0;
+}
+
+fn imp_init(chain: SchedChain) -> u64 {
+    imp_chain = chain;
+    exec_start();                // one-time exec start-up (idempotent)
+    imp_px_init();               // TL_PAR workers (in-block parallel execution)
+    st_nocow_set(imp_env(bufaddr(imp_nc_k), 9, 1));   // TL_NOCOW (store/state.tl st_x_on)
+    trie_init();                 // ordered-trie allocations (idempotent)
+    imp_bufs();                  // the import buffers (@once; drivers call it first in main)
+    imp_p_on = 1;
     keccak256(imp_zero20, 0, imp_ehash);
     let t = imp_tmp_m();
     store8(t, 0xc0);
