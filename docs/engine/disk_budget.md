@@ -203,15 +203,25 @@ those caps.
 | node CPU (8 cores) | 80 us, of which IO <= ~10 us | 2,094 us | 26x |
 | CPU per device read | <= 2.1 us (IO in 1 core), <= 1 us (device-bound) | 7.2 us (buffered pread miss, fio) | 3.4x / 7x |
 
-Where the device's IO comes from (A1, <log>.d/disk-cold.procs, /proc/PID/io
-over the measured window): one long-lived child of the validator's root
-process issues 183 MB/s of the 278 MB/s read (66%) and 29.8 of 30.8 MB/s of
-writes; the root process 53 MB/s of reads (19%); short-lived children (4-10 s
-each, forked by that child) 10-14 MB/s of reads and ~5 MB/s of writes each
-while they live. No process uses more than 2.2% of the box's read or write
-bandwidth ceiling. (/proc/PID/io's read_bytes counts readahead the process
-triggered and write_bytes counts pages as they are dirtied, so process rows
-can add up to more than the device served.)
+Where the device's reads come from (<log>.d/disk-cold.procs: each process's
+/proc/PID/io read_bytes over the measured window, grouped by its place in the
+process tree; shares of the rows' sum, which is 1.5-1.9x what the device
+served, since read_bytes counts readahead the process triggered):
+
+| Run | validator root process (L) | stager (its long-lived child) | stager's short-lived children (merges) | other children |
+|---|---|---|---|---|
+| A1, A3 (drop) | 12% | 42-43% | 36-38% | 8% |
+| B2, B3 (no drop) | 16% | 36-37% | 32% | 15% |
+| C1 (WORKLOAD=cold) | 24% | 35% | 34% | 7% |
+
+(A2 and B1 ran before the rows carried a parent pid.) Spread over A's 23.6
+device reads/tx at an equal read size for every process (an assumption:
+the rows give bytes, not IOs), L's own reads are **~2.8/tx**, the stager and
+its merges **~19/tx**, the rest ~1.9. So the read path itself is within the
+budget's ~4.75 reads/tx; the excess is the stager and its merges. The stager
+also writes 29.8 of the 30.8 MB/s written. No process uses more than 2.2% of
+the box's read or write bandwidth ceiling (write_bytes counts pages as they
+are dirtied, so write rows can also exceed the device).
 
 ## Reproduce
 
