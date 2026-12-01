@@ -837,7 +837,7 @@ m4-metal-large AMS (EPYC 9254, sv_gXQvNeYJENzpb), gate 4,060 MHz before every ru
 **Run.** m4-metal-large FRA (EPYC 9254), 4,051-4,060 MHz all-core on CPUs 0-7 by
 xe_box.sh gate (gate_mhz=4060 on every row). Bundles `FULL_R3=1 STATE_FILES=xe`: main bfae3922 (TL_XE_FULL=2 the
 default, the refill from sealed records in) against the same commit plus the change (576af97f; landed rebased as
-8b472f87). xe_box.sh run with TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 TL_FULL_R3=1 TL_XE=3 TL_XE_SRC=1 TL_PAR=0
+271e0fac). xe_box.sh run with TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 TL_FULL_R3=1 TL_XE=3 TL_XE_SRC=1 TL_PAR=0
 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8, arms interleaved (base new x3). Every chain replayed by a
 STATE_FILES=full validator, every root checked: all_ok in all 6 runs (381-385 blocks each), memory events 0/0/0.
 Rust's replay ran on new1 alone (all_ok, 382 blocks, 1,855 s); the other runs skipped it (VERIFY_TL_ONLY=1), so the rows read TL_ONLY.
