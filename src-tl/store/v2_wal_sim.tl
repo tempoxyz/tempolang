@@ -5,7 +5,15 @@
 
 @deterministic;
 
-var v2wd_isopen: u64;
+// The simulated WAL region: closed, or open (store/v2_wal_file.tl's
+// V2wdFile). Its open and close store unconditionally, so each state's
+// edge to itself is declared.
+machine V2wdFile {
+    Closed, Open;
+    Closed -> Open | Closed;
+    Open -> Closed | Open;
+}
+var v2wd_isopen: V2wdFile;
 var v2wd_ctr: u64;
 
 @total fn v2wd_dev() -> u64 {
@@ -17,7 +25,7 @@ var v2wd_ctr: u64;
     if v2d_resv == 0 || v2d_resv > v2wd_dev() {
         return 7;
     }
-    v2wd_isopen = 1;
+    v2wd_isopen = V2wdFile.Open;
     return 0;
 }
 
@@ -66,21 +74,28 @@ var v2wd_ctr: u64;
 
 // The simulated syncer: the sync runs at the wait, so a crash between
 // the send and the wait loses what a real syncer may not have synced yet.
-var v2wd_sfly: u64;
+// A request sent and not waited for yet (store/v2_wal_file.tl's
+// V2wdSync). A send stores Flying whatever it held, and the close Idle.
+machine V2wdSync {
+    Idle, Flying;
+    Idle -> Flying | Idle;
+    Flying -> Idle | Flying;
+}
+var v2wd_sfly: V2wdSync;
 
 @total fn v2wd_sync_send() -> u64 {
-    if v2wd_isopen == 0 {
+    if v2wd_isopen == V2wdFile.Closed {
         return 0;
     }
-    v2wd_sfly = 1;
+    v2wd_sfly = V2wdSync.Flying;
     return 1;
 }
 
 fn v2wd_sync_wait() -> u64 {
-    if v2wd_sfly == 0 {
+    if v2wd_sfly == V2wdSync.Idle {
         return 0;
     }
-    v2wd_sfly = 0;
+    v2wd_sfly = V2wdSync.Idle;
     if v2w_canary == 10 {
         // canary: acknowledged without the sync (must be caught)
         return 0;
@@ -89,8 +104,8 @@ fn v2wd_sync_wait() -> u64 {
 }
 
 @total fn v2wd_close() -> u64 {
-    v2wd_isopen = 0;
-    v2wd_sfly = 0;
+    v2wd_isopen = V2wdFile.Closed;
+    v2wd_sfly = V2wdSync.Idle;
     return 0;
 }
 
