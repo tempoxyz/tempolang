@@ -889,7 +889,7 @@ At 3c2d60a0 (main). The paths are under src-tl/. "Typed" means a tl0c session, s
 
 | edge | where | typed? |
 |---|---|---|
-| journal_persist (write and fdatasync) before any vote send | sx_emit: sx_journal, then sx_queue; vd_flush:1346 sends later (np_bcast) | convention. journal_persist dies on a failed write (40) or fdatasync (42), so its return means durable; jr_fd == 0 (tests) skips it |
+| journal_persist (write and fdatasync) before any vote send | sx_emit: sx_journal, then sx_queue; vd_flush:1346 sends later (np_bcast) | typed: sealed JrOk = sx_journal, and new votes queue only through sx_queue_new, `@ghost(ok) @after(sx_journal)` (bugrev/sx_vote_unjournaled 132, bugrev/sx_vote_journal_unchecked 116); journal_persist dies on a failed write (40) or fdatasync (42), so its return means durable; jr_fd == 0 (tests) skips it |
 | journal_persist before our partial enters a certificate | sx_vote_* writes vt_notar/vt_fin/vt_null[me] before sx_emit. That count is read only at the next sx_tally (sx_on_vote:1738 after sx_step, or :1885 after a deadline nullify), after the journal returned. cct_vote (certificate cache) gets our vote in vd_flush after np_bcast | convention (order inside one thread). A record the journal has no room for halts the voter (sx_journal, rt_fatal 70, as commonware's voter does when a journal append fails), so no partial is counted without its record (simplex_regress full) |
 | bs_durable before the state commit | vg_fin_state @after(bs_durable) (c0c4927, #848; bugrev/bs_commit_unsynced) | typed (132). It checks only that bs_durable was called; the sk_bad -> vd_die(66) check is a convention |
 | FIFO finalization order | sx_report walks the parent views back and reports oldest first (sx_stack); sx_reported is monotone; vg_commit and vt_node_finalized go down vt_path's chain in order; vt_apply and vt_set_tip take a VtLink | ancestor-before-descendant is typed by VtLink (115). Report order and exactly-once (sv_rep) are conventions |
@@ -897,8 +897,7 @@ At 3c2d60a0 (main). The paths are under src-tl/. "Typed" means a tl0c session, s
 | Durable before JOURNAL.cand is dropped | ppc_drop @after(bs_durable) | typed |
 
 - Proposed explicit form (single process, zero-cost):
-  - fn sx_queue_new @after(sx_journal) for new votes; retransmissions keep sx_queue (re = 1).
-  - sealed JrOk = sx_journal == 1;, taken as a ghost by sx_queue_new.
+  - Done: sx_queue_new @after(sx_journal) for new votes (retransmissions keep sx_queue with re = 1), with sealed JrOk = sx_journal taken as its ghost.
   - sealed BsDur = bs_durable == 0;, taken as a ghost by vg_fin_state, so the success is typed too.
 - If bookkeeping moves to a stage after L (cross-process): @after cannot follow an edge across processes. Durable then needs a published "durable through height H" word (writer side, written once) that the commit on L reads before vg_fin_state. Make it a minted unit (unit BsDurH = bs_dur_take) and test it in the DST with a crash between the stage's fdatasync and L's commit.
 

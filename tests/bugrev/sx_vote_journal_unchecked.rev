@@ -1,0 +1,11 @@
+# Planted (no past bug): our vote is queued even when its journal record
+# was not written (sx_journal's 0, the restore path's refusal): the vote
+# goes out with nothing on disk. A JrOk is checked non-zero before
+# sx_queue_new takes it.
+class=out-of-order-state
+fix="this change (sealed JrOk, sx_queue_new)"
+file=consensus/simplex.tl
+edit='s/    let ok = sx_journal\(kind, v, parent, dig\);\n    if ok == 0 \{\n        return 0;\n    \}\n/    let ok = sx_journal(kind, v, parent, dig);\n/'
+build=validator
+expect=116
+at='return sx_queue_new\(kind, v, parent, dig, ok\);'

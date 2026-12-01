@@ -1205,7 +1205,13 @@ fn sx_journal_persist(addr: u64, len: u64) -> u64 {
 var sx_quiet: u64;
 
 // Journal record (SX_JREC bytes): kind, epoch, view, parent, digest.
-@span(dig, 32) fn sx_journal(kind: u64, v: u64, parent: u64, dig: u64) -> u64 {
+// Its answer is a JrOk: the record was written and synced (or, in
+// sx_restore, is already there), since the no-room case halts. A new vote
+// reaches the outbound queue only through sx_queue_new, which takes one,
+// so a vote sent ahead of its record does not compile (116, 132;
+// docs/TYPESTATE.md, JrOk).
+sealed JrOk = sx_journal;
+@span(dig, 32) fn sx_journal(kind: u64, v: u64, parent: u64, dig: u64) -> JrOk {
     if sx_quiet == 1 {
         return 1;
     }
@@ -1238,13 +1244,14 @@ var sx_quiet: u64;
 }
 
 @span(dig, 32) fn sx_emit(kind: VoteKind, v: u64, parent: u64, dig: u64) -> u64 {
-    if sx_journal(kind, v, parent, dig) == 0 {
+    let ok = sx_journal(kind, v, parent, dig);
+    if ok == 0 {
         return 0;
     }
     if sx_ob_n >= SX_OBMAX {
         return 0;
     }
-    return sx_queue(kind, v, parent, dig, 0);
+    return sx_queue_new(kind, v, parent, dig, ok);
 }
 
 // Outbound only (re = 1: a retransmission of a journaled vote).
@@ -1263,6 +1270,13 @@ var sx_quiet: u64;
     }
     sx_ob_n = o + 1;
     return 1;
+}
+
+// A new vote into the outbound queue: only once its record is journaled
+// (ok: sx_journal's answer, a ghost; @after(sx_journal) on every path).
+// Retransmissions of journaled votes call sx_queue with re = 1.
+@ghost(ok) @after(sx_journal) @span(dig, 32) fn sx_queue_new(kind: VoteKind, v: u64, parent: u64, dig: u64, ok: JrOk) -> u64 {
+    return sx_queue(kind, v, parent, dig, 0);
 }
 
 // --- own actions ----------------------------------------------------------

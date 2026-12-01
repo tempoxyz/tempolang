@@ -1,0 +1,11 @@
+# Planted (no past bug): our vote reaches the outbound queue without its
+# journal record (consensus/simplex.tl sx_emit): a crash after the send
+# would let a restart vote again in the same view. sx_queue_new takes the
+# JrOk only sx_journal makes, and is @after(sx_journal).
+class=out-of-order-state
+fix="this change (sealed JrOk, sx_queue_new)"
+file=consensus/simplex.tl
+edit='s/    let ok = sx_journal\(kind, v, parent, dig\);\n    if ok == 0 \{\n        return 0;\n    \}\n/    let ok = 1;\n/'
+build=validator
+expect=132
+at='return sx_queue_new\(kind, v, parent, dig, ok\);'

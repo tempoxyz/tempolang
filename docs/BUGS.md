@@ -422,6 +422,14 @@ byte-identical. Not a compile-time rule yet: tl0c drops an attribute put
 before @expand (an @effect there is error 60), so the list is the lint's,
 not an @effect grant list.
 
+## Planted vote-journal bugs (no past bug)
+
+Our votes are journaled before they are sent (consensus/simplex.tl sx_emit;
+docs/TYPESTATE.md, JrOk): bugrev/sx_vote_unjournaled queues a vote with no
+journal record on its path (132, sx_queue_new `@after(sx_journal)`) and
+bugrev/sx_vote_journal_unchecked queues one past an unchecked journal
+answer (116, the sealed JrOk).
+
 ## Planted xe stage bugs (no past bug)
 
 xe's stage framework (src-tl/xe/xe_stage.tl; docs/TYPESTATE.md, XsgTake)
