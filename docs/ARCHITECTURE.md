@@ -3314,6 +3314,8 @@ halves read their knobs at their first call in each process.
 Testonly ratchet: testonly_linked <= 0 files (test-only files in any node build's file list, scripts/meter.d/testonly.sh; the builds refuse them too).
 
 Canaries ratchet: testonly_canaries <= 0 keys (canary env keys, ending CANARY= or CAN=, named by files the node builds link, scripts/meter.d/testonly.sh; 14 before disk3's moved behind their seams, 7 before the parallel import's and xe's did; it only falls).
+Equivalence ratchet: equivalence >= 214 functions (scripts/meter.d/equiv.sh: tests/equiv/registry.txt's rows, each proven by the driver it names, and the gen0 modules' ops scripts/tv0.sh validates against interp.tl; docs/TYPES_LEDGER.md, "Verification track"; set at 214: the 169 ops of the 18 modules the node links, r3's 5 hot-leaf functions and the 40 other functions of tests/equiv/registry.txt).
+
 
 Raised to 93.8% when gen.tl, tv.tl and their drivers were retired (370,914 of 395,188 function lines, 93.85%). Raised to 87.4% when crypto/bls12381_jit.tl and its bench driver drivers/bls_bench.tl dropped @legacy (304,370 of 348,203 function lines, 87.41%). Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
 346,179 function lines, 86.47%).

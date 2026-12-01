@@ -1,0 +1,5 @@
+rt.tl
+exec/word.tl
+tests/equiv_word_lib.tl
+tests/equiv_word_divlib.tl
+tests/equiv_word_sdiv.tl

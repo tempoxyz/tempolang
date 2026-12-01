@@ -1,0 +1,2 @@
+equiv word_byte/w_byte: fast == ref over 113 index words (0..40, 2^k, wide) x 25362 value words (2865906 cases)
+equiv word_byte/w_signext: fast == ref over 113 index words (0..40, 2^k, wide) x 25362 value words (2865906 cases)

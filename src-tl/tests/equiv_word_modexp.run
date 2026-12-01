@@ -1,0 +1,3 @@
+# w_addmod, w_mulmod and w_exp against composed references over small
+# sets of edge words (equiv_word_modexp.tl): tested, not proven.
+=> tests/golden-tl/equiv_word_modexp.out

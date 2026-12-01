@@ -1,0 +1,3 @@
+equiv word_modexp/w_addmod: fast == ref over 41^3 (a, b, n) triples of edge words (68921 cases)
+equiv word_modexp/w_mulmod: fast == ref over 41^3 (a, b, n) triples of edge words (68921 cases)
+equiv word_modexp/w_exp: fast == ref over 41 bases x 52 exponents (2132 cases)
