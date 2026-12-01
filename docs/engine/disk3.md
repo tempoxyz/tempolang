@@ -1239,6 +1239,7 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   61,671 against off's 58,321 / 58,775); warm seal rose 3.54 -> 7.85 us/tx. Default off until that is profiled.
   At 100 GiB (UNVERIFIED, before TL_V2_NRUN=1) all three switches on lifted warm tx/s 46,058 -> 57,464
   (+25%) and cut the stager's longest warm entry 11.0 -> 0.55 s; FADV alone 49,700 (docs/REAL_STATE.md).
+  On main with TL_V2_NRUN=1 that gain is gone (off 57,955 warm, all three 57,309); reads still -65%.
 - **The page join** (TL_V2_JOIN=1, default 0; store/v2.tl `v2_rewrite`, docs/DISK_NODE.md 7): a page the merge
   encodes again under half full takes in the owner's next page when the union fits one page. Box A/B (2026-12-01,
   the same rows): warm seal 3.54 -> 1.69 us/tx, FS pages written per slot written 0.140 -> 0.127 cold and 0.164 ->
