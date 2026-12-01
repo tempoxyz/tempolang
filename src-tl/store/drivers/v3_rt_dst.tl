@@ -100,11 +100,20 @@
 // "xe marks= releases= writes= wipes= commits=" before the last line.
 //
 // The last line: "v3_rt_dst seed= steps= blocks= commits= drops= aborts=
-// reverts= evicted= wscans= reads= fail=N"; the first 8 mismatches before it with
+// reverts= evicted= wscans= wlog= reads= fail=N"; the first 8 mismatches before it with
 // their step and kind (1-6 account fields and aexists, 7 a slot, 11-12
 // the position, 13-20 an operation's result, 21 live versions or wipes
 // left after every block was dropped, 22 entries left after evicting
-// everything). Exit status 1 when N > 0.
+// everything, 32-36 the write log).
+//
+// The write log (store/v3_rt.tl v3t_wlog_n, v3t_wlog_ent): the model logs
+// every account write, slot write and destroy of the open block in order
+// (the backend's touch before an sstore too), keeps its length at each
+// checkpoint and cuts back to it at a revert. The table's log length must
+// equal it after every open-block step, and every record (its kind, raw
+// address and raw slot; an account the log destroys reads 3) after every
+// revert, before every seal and every 16th step; wlog= counts the records
+// compared. Exit status 1 when N > 0.
 
 const RD_NA = 12;
 const RD_NS = 24;
@@ -149,6 +158,16 @@ var rd_zero: [u8; 32];
 var rd_hka: [u8; 384];          // keccak of each address
 var rd_hks: [u8; 768];          // keccak of each slot key
 var rd_seen: [u64; 288];
+// the open block's write log as the model writes it (store/v3_rt.tl
+// v3t_wlog_*): kind * 65536 + account * 256 + slot, kind 1 an account
+// write, 2 a slot write, 3 a destroy; checkpoints keep its length
+const RD_WLMAX = 65536;
+var rd_wl: [u64; 65536];
+var rd_wln: u64;
+var rd_cpl: [u64; 8];
+var rd_wlc: u64;                // log entries compared
+var rd_wa: [u8; 20];
+var rd_wk: [u8; 32];
 // XE mode: the marked keys (1), and counts
 var rd_xe: u64;
 var rd_xa: [u64; 12];
@@ -160,7 +179,7 @@ var rd_n_xw: u64;
 var rd_n_xwipe: u64;
 var rd_n_xc: u64;
 var rd_xtext: [u8; 64] = "xe marks=| releases=| writes=| wipes=| commits=|";
-var rd_text: [u8; 256] = "v3_rt_dst seed=| steps=| blocks=| commits=| drops=| aborts=| reverts=| evicted=| reads=| fail=|mismatch step=| kind=| acct=| slot=| got=| want=| tip=| open=| wscans=|";
+var rd_text: [u8; 256] = "v3_rt_dst seed=| steps=| blocks=| commits=| drops=| aborts=| reverts=| evicted=| reads=| fail=|mismatch step=| kind=| acct=| slot=| got=| want=| tip=| open=| wscans=| wlog=|";
 
 fn rd_say(id: u64) -> u64 {
     let seg = 0;
@@ -811,6 +830,85 @@ fn rd_chk_pos() -> u64 {
 
 // --- the open block's writes ----------------------------------------------------------
 
+// A write the model logs (rd_wl; past RD_WLMAX only counted: the log is
+// then not compared).
+fn rd_wlog(kind: u64, i: u64, j: u64) -> u64 {
+    if rd_wln < RD_WLMAX {
+        rd_wl[rd_wln] = wadd(wadd(wmul(kind, 65536), wmul(i, 256)), j);
+    }
+    rd_wln = wadd(rd_wln, 1);
+    return 0;
+}
+
+// 1 when the model's log destroys account i.
+fn rd_wl_killed(i: u64) -> u64 {
+    let k = 0;
+    while k < rd_wln && k < RD_WLMAX fuel 65536 {
+        if rd_wl[k] == wadd(196608, wmul(i, 256)) {
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// 1 when the 20 bytes at a equal account i's address.
+@span(a, 20) fn rd_wl_aeq(a: u64, i: u64) -> u64 {
+    let b = rd_ap(i);
+    if load64(a) != load64(b) || load64(a + 8) != load64(b + 8) || load64(a + 12) != load64(b + 12) {
+        return 0;
+    }
+    return 1;
+}
+
+// The table's write log (v3t_wlog_n, v3t_wlog_ent) against the model's:
+// its length every call, every record when all is set (kinds 32 the
+// length, 33 a record's kind, 34 its address, 35 its slot, 36 the record
+// past the end).
+fn rd_wl_chk(all: u64) -> u64 {
+    let n = v3t_wlog_n();
+    if n != rd_wln {
+        return rd_bad(32, 0, 0, n, rd_wln);
+    }
+    if all == 0 || n > RD_WLMAX {
+        return 0;
+    }
+    let wa = bufaddr(rd_wa);
+    let wk = bufaddr(rd_wk);
+    let k = 0;
+    while k < n && k < RD_WLMAX fuel 65536 {
+        let m = rd_wl[k];
+        let kind = m / 65536;
+        let i = (m / 256) % 256;
+        let j = m % 256;
+        let want = 2;
+        if kind != 2 {
+            want = 1;
+            if rd_wl_killed(i) == 1 {
+                want = 3;
+            }
+        }
+        let got = v3t_wlog_ent(k, wa, wk);
+        if got != want {
+            rd_bad(33, i, j, got, want);
+        } else {
+            if i < RD_NA && rd_wl_aeq(wa, i) == 0 {
+                rd_bad(34, i, j, k, 0);
+            }
+            if kind == 2 && j < RD_NS && v3t_eq32(wk, 32, 0, rd_sp(j), 32, 0) == 0 {
+                rd_bad(35, i, j, k, 0);
+            }
+        }
+        rd_wlc = wadd(rd_wlc, 1);
+        k = k + 1;
+    }
+    let g = v3t_wlog_ent(n, wa, wk);
+    if g != 0 {
+        rd_bad(36, 0, 0, g, 0);
+    }
+    return 0;
+}
+
 fn rd_aput(i: u64) -> u64 {
     if rd_xe == 1 && i < RD_NA && rd_xa[i] == 1 {
         return 0;
@@ -839,6 +937,7 @@ fn rd_aput(i: u64) -> u64 {
     rd_tobb(0, wadd(b, 2));
     rd_tobb(32, wadd(b, 6));
     rd_tobb(64, wadd(b, 10));
+    rd_wlog(1, i, 0);
     return v3t_aput(v3t_own(0), e, 1, rd_mg(wadd(b, 1)), rd_bbp(0), rd_bbp(32), rd_bbp(64));
 }
 
@@ -850,6 +949,7 @@ fn rd_akill(i: u64) -> u64 {
     let b = rd_aw(w, i);
     let e = rd_aentry(i);
     v3t_akill(v3t_own(0), e, bufaddr(rd_che));
+    rd_wlog(3, i, 0);
     rd_ms(rd_fa(w, i), 3);
     rd_ms(b, 0);
     rd_ms(wadd(b, 1), 0);
@@ -874,6 +974,7 @@ fn rd_sput(i: u64, j: u64) -> u64 {
         // the backend's touch before an sstore on an absent account
         let a = rd_aentry(i);
         v3t_aput(v3t_own(0), a, 1, 0, bufaddr(rd_zero), bufaddr(rd_che), bufaddr(rd_zero));
+        rd_wlog(1, i, 0);
         rd_ms(rd_fa(w, i), rd_mg(rd_fa(w, i)) | 1);
         rd_ms(b, 1);
         rd_ms(wadd(b, 1), 0);
@@ -886,6 +987,7 @@ fn rd_sput(i: u64, j: u64) -> u64 {
     rd_rword(m);
     let e = rd_sentry(i, j);
     rd_tobb(96, m);
+    rd_wlog(2, i, j);
     return v3t_sput(v3t_own(0), e, rd_bbp(96));
 }
 
@@ -894,6 +996,7 @@ fn rd_checkpoint() -> u64 {
         return 0;
     }
     rd_cpv[rd_cpn] = v3t_checkpoint();
+    rd_cpl[rd_cpn] = rd_wln;
     rd_copy(RD_CPS + rd_cpn, wadd(rd_open, 1));
     rd_cpn = wadd(rd_cpn, 1);
     return 0;
@@ -909,6 +1012,7 @@ fn rd_revert() -> u64 {
         rd_bad(13, k, 0, r, 0);
     }
     rd_copy(wadd(rd_open, 1), RD_CPS + k);
+    rd_wln = rd_cpl[k];
     rd_cpn = k + 1;
     rd_reverts = wadd(rd_reverts, 1);
     return 0;
@@ -930,6 +1034,7 @@ fn rd_seal() -> u64 {
     rd_tip = o;
     rd_open = RD_NONE;
     rd_cpn = 0;
+    rd_wln = 0;
     return 0;
 }
 
@@ -943,6 +1048,7 @@ fn rd_abort() -> u64 {
     rd_tpar[o] = RD_NONE;
     rd_open = RD_NONE;
     rd_cpn = 0;
+    rd_wln = 0;
     rd_aborts = wadd(rd_aborts, 1);
     return 0;
 }
@@ -978,6 +1084,7 @@ fn rd_begin() -> u64 {
     rd_clrfl(x + 1);
     rd_open = x;
     rd_cpn = 0;
+    rd_wln = 0;
     rd_blocks = wadd(rd_blocks, 1);
     return 0;
 }
@@ -1472,11 +1579,21 @@ fn rd_step1() -> u64 {
         } else if r < 85 {
             rd_revert();
         } else if r < 94 {
+            rd_wl_chk(1);
             rd_seal();
         } else if r < 96 {
             rd_abort();
         } else {
             rd_read();
+        }
+        // the write log: its length every step, every record after a
+        // revert and every 16th step
+        if r >= 80 && r < 85 {
+            rd_wl_chk(1);
+        } else if rd_step % 16 == 0 {
+            rd_wl_chk(1);
+        } else {
+            rd_wl_chk(0);
         }
         rd_chk_pos();
         return 0;
@@ -2601,6 +2718,7 @@ fn rd_report(seed: u64, steps: u64) -> u64 {
     rd_saynum(6, rd_reverts);
     rd_saynum(7, rd_evicted);
     rd_saynum(18, v3t_stat(6));
+    rd_saynum(19, rd_wlc);
     rd_saynum(8, rd_reads);
     rd_saynum(9, rd_fail);
     put(10);

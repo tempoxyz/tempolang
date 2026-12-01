@@ -1639,6 +1639,59 @@ fn v3t_sown(o: V3Own, e: u64) -> u64 {
     return v3t_jn;
 }
 
+
+// --- the open block's write log (node/state_disk3.tl d3_wlog_*) -------------------
+// The journal is the open block's write log: one record per v3t_aput,
+// v3t_sput and v3t_akill (v3t_jpush), in write order, cut back by
+// v3t_revert; v3t_begin, v3t_seal and v3t_abort empty it. Each record
+// names a version of the open block, and the version its entry, so a
+// record's raw key is its entry's (account entry: address at 24; slot
+// entry: address at 32, slot at 64). The journal's length lives in the
+// owner's private v3t_jn: a forked process has its own stale copy, so the
+// callers answer only in the owner.
+
+// The open block's writes logged so far (v3t_checkpoint's value).
+@insns(11)
+@total fn v3t_wlog_n() -> u64 {
+    return v3t_jn;
+}
+
+// Record i of the log: its raw address to a20 and, for a slot, its raw
+// slot to k32; 1 an account, 2 a slot, 3 an account the open block
+// destroyed (its version carries a wipe mark: set by a v3t_akill on the
+// log, at or after record i, and kept by later writes), 0 when i is past
+// the log.
+@insns(416)
+@span(a20, 20, k32, 32) fn v3t_wlog_ent(i: u64, a20: u64, k32: u64) -> u64 {
+    if i >= v3t_jn || v3t_jslab == 0 {
+        return 0;
+    }
+    let j = v3t_j(i);
+    let kind = v3t_r(j, V3T_JE, 0);
+    let v = v3t_r(j, V3T_JE, 8);
+    if kind == 1 || kind == 3 {
+        let q = v3t_av(v);
+        let p = v3t_a(v3t_r(q, V3T_AV, 8));
+        store64(a20, load64(p + 24));
+        store64(a20 + 8, load64(p + 32));
+        store64(a20 + 12, load64(p + 36));
+        if v3t_r(q, V3T_AV, 40) != 0 {
+            return 3;
+        }
+        return 1;
+    }
+    if kind == 2 || kind == 4 {
+        let qs = v3t_sv(v);
+        let ps = v3t_s(v3t_r(qs, V3T_SV, 8));
+        store64(a20, load64(ps + 32));
+        store64(a20 + 8, load64(ps + 40));
+        store64(a20 + 12, load64(ps + 44));
+        v3t_cp32(k32, 32, 0, ps, V3T_SE, 64);
+        return 2;
+    }
+    return v3t_halt(V3T_HALT);
+}
+
 // Journal record j undone.
 @span(jr, V3T_JE) fn v3t_undo(o: V3Own, jr: u64) -> u64 {
     let kind = v3t_r(jr, V3T_JE, 0);

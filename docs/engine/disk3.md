@@ -233,6 +233,16 @@ V2 datadir tool imports for disk3 too.
   halts there (exit 92, `state_disk3: a forked process read the state with no reader slot: pid P`)
   before it touches the table. store/drivers/v3_rt_fork.tl (tests/store/v3_rt.sh) and
   bugrev/v3_fork_fill, bugrev/v3_own_token, bugrev/v3_own_write keep it so.
+- **The open block's write log** (`d3_wlog_n`, `d3_wlog_mark`, `d3_wlog_ent`; store/v3_rt.tl
+  `v3t_wlog_n`, `v3t_wlog_ent`): the record table's journal read as a log for xe's arena invalidation:
+  one record per `v3t_aput`, `v3t_sput` and `v3t_akill` (the backend's touch included), in write order,
+  cut back by a revert and emptied by begin, seal and abort. `d3_wlog_ent(i, a20, k32)` copies record i's
+  raw address (and a slot's raw slot) from its entry and answers 1 an account, 2 a slot, 3 an account the
+  open block destroyed (its version carries a wipe mark, from an akill at or after record i, so its
+  storage is wiped), 0 past the log. Straight-line (`@insns` 11 and 416 at the table, 40 and 450 with the
+  owner check). Owner only: the length is the owner's private `v3t_jn`, so a forked process reads an
+  empty log. tests/store/v3_rt.sh's model logs the same writes and compares the length after every
+  open-block step and every record after each revert, before each seal and every 16th step (`wlog=`).
 - Exits: 89 no store, 90 + rc % 10 a store call failed, 92 a forked process at the table (a read with no
   reader slot, or an insert), 93 a forked writer, 100 a forked process's r3 stream, 95 a table full, 96 a
   code past 16 MiB, 97 a storage check that needs slot preimages (unused now: hashed keys answer it).

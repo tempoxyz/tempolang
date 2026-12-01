@@ -2060,3 +2060,38 @@ fn sf_store_block() -> u64 {
     }
     return d3_n_evict;
 }
+
+// --- the open block's write log (xe's arena invalidation) ---------------------------
+// store/v3_rt.tl v3t_wlog_*: the open block's account writes, slot writes
+// and destroys in write order, net of reverts (the record table's
+// journal). Owner only: a forked process has no journal, so it reads an
+// empty log.
+
+// The open block's writes logged so far.
+@insns(40)
+fn d3_wlog_n() -> u64 {
+    if v3t_isown() == 0 {
+        return 0;
+    }
+    return v3t_wlog_n();
+}
+
+// The log's length now: a mark d3_wlog_ent reads from (d3_wlog_n's value;
+// a revert below it cuts the log back past it).
+@insns(40)
+fn d3_wlog_mark() -> u64 {
+    return d3_wlog_n();
+}
+
+// Write i of the log: its raw address to a20 and, for a slot, its raw slot
+// to k32; 1 an account, 2 a slot, 3 an account the open block destroyed
+// (at or after write i: its storage is wiped), 0 past the log or outside
+// the owner.
+@insns(450)
+@span(a20, 20, k32, 32) fn d3_wlog_ent(i: u64, a20: u64, k32: u64) -> u64 {
+    if v3t_isown() == 0 {
+        return 0;
+    }
+    return v3t_wlog_ent(i, a20, k32);
+}
+
