@@ -1,1 +1,1 @@
-tl0c: error 262 line 15: illegal transition: pp_phase may hold Phase.Idle, which has no edge to Phase.Sealed
+tl0c: error 262 line 15: illegal transition: pp_phase may hold Phase.Sealed, which has no edge to Phase.Sealed
