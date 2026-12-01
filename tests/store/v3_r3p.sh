@@ -25,9 +25,9 @@ trap 'rm -rf "$T"' EXIT
 S=src-tl/store
 L="src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl"
 # shellcheck disable=SC2086
-"$TLC" build0 $L $S/v2_sim.tl $S/v2_wal_sim.tl $S/r3_sys.tl $S/r3.tl $S/v3_r3p.tl $S/drivers/v3_r3p_dst.tl -o "$T/sim" >/dev/null || { echo "v3_r3p build (simdisk) FAILED"; exit 1; }
+"$TLC" build0 $L $S/v2_sim.tl $S/v2_wal_sim.tl $S/v2_sim_batch.tl $S/r3_sys.tl $S/r3.tl $S/v3_r3p.tl $S/drivers/v3_r3p_dst.tl -o "$T/sim" >/dev/null || { echo "v3_r3p build (simdisk) FAILED"; exit 1; }
 # shellcheck disable=SC2086
-"$TLC" build0 $L $S/v2_file.tl $S/v2_wal_file.tl $S/r3_sys.tl $S/r3.tl $S/v3_r3p.tl $S/drivers/v3_r3p_dst.tl -o "$T/file" >/dev/null || { echo "v3_r3p build (file) FAILED"; exit 1; }
+"$TLC" build0 $L $S/v2_file.tl $S/v2_wal_file.tl $S/uring.tl $S/v2_file_batch.tl $S/r3_sys.tl $S/r3.tl $S/v3_r3p.tl $S/drivers/v3_r3p_dst.tl -o "$T/file" >/dev/null || { echo "v3_r3p build (file) FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 fail=0
 runs=0
@@ -54,10 +54,24 @@ while [ "$s" -le "$SEEDS" ]; do
         b=$(( (s + r) % 2 * 2 + 2 ))
         one "file R=$r seed $s bucket $b" "$T/file" $s 20 "$BLOCKS" $b $r "$T/state.v2" 0
         one "file R=$r seed $s bucket $b restarts" "$T/file" $s 20 "$BLOCKS" $b $r "$T/state.v2" $(( s % 5 + 3 ))
+        # r3's read-ahead (PF 1): the same roots, with pages read ahead
+        one "file R=$r seed $s bucket $b read-ahead" "$T/file" $s 20 "$BLOCKS" $b $r "$T/state.v2" $(( s % 3 * 4 )) 0 0 1
+        case "$LAST" in *" pf=0 "*) echo "v3_r3p FAIL read-ahead R=$r seed $s read no page: $LAST"; fail=1 ;; esac
     done
     s=$((s + 1))
 done
 echo "$LAST"
+# canary 5 (the read-ahead caches each page under the next page's tag,
+# unchecked: a stale page served) with forked workers over a file
+caught=0
+s=1
+while [ $s -le 12 ] && [ $caught -eq 0 ]; do
+    rm -f "$T/state.v2" "$T/state.v2.wal" "$T/wal.v2"
+    out=$(run timeout 600 "$T/file" $((s * 7)) 30 60 2 2 "$T/state.v2" 0 5 0 1 2>&1)
+    case "$(echo "$out" | tail -n 1)" in *" fail=0") ;; *) caught=$s ;; esac
+    s=$((s + 1))
+done
+if [ $caught -eq 0 ]; then echo "v3_r3p FAIL canary 5 (stale read-ahead page) never caught"; fail=1; else echo "v3_r3p canary 5 (stale read-ahead page) caught at seed $caught"; fi
 # canary 1 (a wrong NODE hash) inline and forked; canary 2 (no reader
 # epoch) with forked workers over a file
 for c in "1 sim 0 0" "1 file 2 F" "2 file 2 F"; do

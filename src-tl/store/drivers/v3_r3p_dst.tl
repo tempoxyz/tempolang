@@ -1,7 +1,7 @@
 // v3_r3p_dst.tl: store/r3.tl's roots over store/v3_r3p.tl (its provider over
 // datadir v2) against store/v2.tl's own roots (tests/store/v3_r3p.sh).
 //
-//   v3_r3p_dst SEED BASE BLOCKS BUCKET R PATH RESTART [CANARY [BIG]]
+//   v3_r3p_dst SEED BASE BLOCKS BUCKET R PATH RESTART [CANARY [BIG [PF]]]
 //
 // A datadir v2 (a file at PATH, or the simulated device when PATH is 0)
 // grows BASE blocks of random contents (RP_NA accounts with up to RP_NS
@@ -50,6 +50,7 @@ var rp_bn: BlockNum;
 var rp_v2ns: u64;               // v2_root_pending's time, summed
 var rp_r3ns: u64;               // r3's close to root, summed (writes streamed as staged)
 var rp_big: u64;                // BIG: every block's writes x 8
+var rp_pfr: u64;                // pages the workers' read-ahead read (PF 1; printed " pf=")
 var rp_words: [u8; 128] = "v3_r3p_dst seed=| blocks=| roots=| sums=| leafreads=| restarts=| v2rootus=| r3rootus=| fail=|";
 
 fn rp_word(k: u64) -> u64 {
@@ -327,6 +328,10 @@ fn main() -> u64 {
     let restart = rp_arg(7, 0);
     v3p_canary = rp_arg(8, 0);
     rp_big = rp_arg(9, 0);
+    // PF 1: r3's read-ahead (store/r3.tl r3_pf_scan, store/v3_r3p.tl
+    // r3p_prefetch): every root still v2's; canary 5 (a page cached under
+    // the next page's tag, unchecked) must fail
+    r3_config_pf(rp_arg(10, 0));
     let file = 0;
     if argc() > 6 {
         let pn = rp_argv(6);
@@ -403,6 +408,11 @@ fn main() -> u64 {
             break;
         }
     }
+    let pw = 0;
+    while pw < r && pw < 16 fuel 16 {
+        rp_pfr = wadd(rp_pfr, r3_wstat(pw, 32));
+        pw = pw + 1;
+    }
     rp_stop();
     rp_ok(v2w_close() == 0, 42);
     rp_word(0);
@@ -421,6 +431,7 @@ fn main() -> u64 {
     put_num(rp_v2ns / 1000);
     rp_word(7);
     put_num(rp_r3ns / 1000);
+    put(32); put('p'); put('f'); put('='); put_num(rp_pfr);
     rp_word(8);
     put_num(rp_fail);
     put(10);

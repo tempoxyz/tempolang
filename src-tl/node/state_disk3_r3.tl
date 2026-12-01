@@ -111,6 +111,10 @@ var d3s_k_ep: [u8; 16] = "TL_D3_R3_EPOCH=";
 var d3s_k_mib: [u8; 16] = "TL_D3_R3_MIB=";
 var d3s_mib: u64;
 var d3s_k_xu: [u8; 16] = "TL_D3_R3_XU=";
+// TL_D3_R3_PF=1: r3's workers read ahead the pages their reveals will ask
+// for, in one batch a drain (store/r3.tl r3_pf_scan, store/v3_r3p.tl
+// r3p_prefetch); 0, the default: each reveal reads its pages one at a time
+var d3s_k_pf: [u8; 16] = "TL_D3_R3_PF=";
 // r3's eviction under the stager (d3s_evict): TL_D3_R3_EVICT=K the idle
 // closes (0, the default: off), TL_D3_R3_EVALL=1 (tests) at every new
 // generation rather than past three quarters of the budget,
@@ -396,6 +400,8 @@ fn d3s_start() -> u64 {
     d3s_epoch = d3s_env(bufaddr(d3s_k_ep), 15, n, 256);
     d3s_mib = d3s_env(bufaddr(d3s_k_mib), 13, n, d3s_mib_def(ly_mib(), d3s_nw));
     d3s_xu = d3s_env(bufaddr(d3s_k_xu), 12, n, 0);
+    // before r3 starts: its workers inherit it
+    r3_config_pf(d3s_env(bufaddr(d3s_k_pf), 12, n, 0));
     d3s_evk = d3s_env(bufaddr(d3s_k_evk), 15, n, 0);
     d3s_evall = d3s_env(bufaddr(d3s_k_eva), 15, n, 0);
     // the test builds' canary (tests/d3_canary.tl d3t_r3_evcan)

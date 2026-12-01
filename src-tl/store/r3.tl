@@ -302,6 +302,8 @@ const R3_C_RVNS = 832;
 const R3_C_PNS = 840;
 const R3_C_PRD = 848;
 const R3_C_PCL = 856;
+const R3_C_PFR = 864;     // pages the provider's read-ahead read (r3_wstat 32)
+const R3_C_PFNS = 872;    // ns in it (r3_wstat 33)
 var r3_remote: u64;       // producer: 1 while its workers are another process's children
 var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
@@ -1746,6 +1748,127 @@ var r3_sloc: u64;         // the pool word holding the stub a walk returned
 var r3_sld: u64;          // its depth, when it is a lazy child (R3_LZ)
 
 var r3_rvns: u64;         // ns this worker spent in r3_reveal (R3_C_RVNS)
+
+// ---- read-ahead of cold nodes (r3_config_pf; disk3's TL_D3_R3_PF) ----
+// Before a drain applies its records, every record of the ring not looked
+// at yet (up to R3_PFH hints a call) is walked down this worker's tries
+// along its key: a path that ends at a stub, a lazy child or a slot not
+// loaded yet is one the apply will reveal from the provider, so the
+// provider is told first (r3p_prefetch: the store reads the pages those
+// reveals will ask for in one batch, into its page cache). Hints only
+// warm the provider's cache: every answer is still the provider's, read
+// as before, so a hint can be wrong (a path an earlier record of the same
+// drain changes) and cost a read but never change a root.
+const R3_PFH = 1024;
+const R3_PFE = 80;        // a hint: st @0 | depth @8 | owner 32 @16 | key 32 @48
+const R3_PFB = 81920;
+var r3_pfon: u64;         // 1: hints (set before the workers fork)
+var r3_pfhw: u64;         // the ring index looked at up to
+var r3_pfh: [u8; 81920];
+var r3_pfk: [u64; 4];
+var r3_n_pfh: u64;        // hints given
+var r3_n_pfc: u64;        // r3p_prefetch calls
+
+@total fn r3_config_pf(on: u64) -> u64 {
+    r3_pfon = on & 1;
+    return 0;
+}
+
+// Records [tail, head) of this worker's ring (at rbase) looked at from where
+// the last call stopped: the hints, then one r3p_prefetch.
+@total fn r3_pf_scan(rbase: u64, tail: u64, head: u64) -> u64 {
+    let i = r3_pfhw;
+    if i < tail || i > head {
+        i = tail;
+    }
+    let n = 0;
+    let it = 0;
+    while i < head && n < R3_PFH && it < R3_RCAP fuel 65536 {
+        it = it + 1;
+        let at = rbase + ((i & (R3_RCAP - 1)) << 7);
+        if at <= R3_SHB_REC {
+            let rp = mpt_sl(r3_sh(), R3_SHB, at, 128);
+            let kind = R3Rec(load64(rp));
+            if kind == R3Rec.Slot {
+                n = r3_pf_probe(1, mpt_sl(rp, 128, 16, 32), mpt_sl(rp, 128, 48, 32), n);
+            } else if kind == R3Rec.Acct {
+                n = r3_pf_probe(0, mpt_sl(rp, 128, 16, 32), mpt_sl(rp, 128, 16, 32), n);
+            }
+        }
+        i = i + 1;
+    }
+    r3_pfhw = i;
+    if n > 0 && n <= R3_PFH {
+        r3p_prefetch(mpt_sl(bufaddr(r3_pfh), R3_PFB, 0, R3_PFB), n);
+        r3_n_pfc = wadd(r3_n_pfc, 1);
+        r3_n_pfh = wadd(r3_n_pfh, n);
+    }
+    return 0;
+}
+
+// The key at key (owner own when st is 1: a storage trie; st 0 the account
+// trie) walked down this worker's nodes: a hint (r3_pfh[n]) when the walk
+// ends where a reveal or a slot's load will be needed; the new count.
+@total @span(own, 32, key, 32) fn r3_pf_probe(st: u64, own: u64, key: u64, n: u64) -> u64 {
+    if n >= R3_PFH {
+        return n;
+    }
+    let j = 0;
+    while j < 4 fuel 4 {
+        r3_pfk[j] = bswap(load64(key + (j << 3)));
+        j = j + 1;
+    }
+    let rb = 1;
+    if st == 1 {
+        rb = r3_owner_find(bswap(load64(own)), bswap(load64(own + 8)), bswap(load64(own + 16)), bswap(load64(own + 24)));
+    }
+    let d = 0;
+    if rb == 0 {
+        d = 1;
+    } else if rb < R3_PU - 16 {
+        let n0 = r3_pfk[0] >> 60;
+        if ((r3_g(rb, R3_W_LD) >> n0) & 1) == 0 {
+            d = 1;
+        } else {
+            let c = r3_g(rb, R3_W_KID + n0);
+            let pd = 0;
+            let it = 0;
+            while c != 0 && d == 0 && it < 64 fuel 64 {
+                it = it + 1;
+                if c == R3_LZ {
+                    d = pd + 1;
+                } else if c >= R3_PU - 16 {
+                    c = 0;
+                } else {
+                    let h = r3_g(c, 0);
+                    let k = h & 255;
+                    let b = (h >> 24) & 63;
+                    if k == R3Kind.Stub {
+                        d = b;
+                        if d == 0 {
+                            d = 1;
+                        }
+                    } else if k == R3Kind.Branch {
+                        let nib = (r3_pfk[(b >> 4) & 3] >> (60 - ((b & 15) << 2))) & 15;
+                        pd = b;
+                        c = r3_g(c, R3_W_KID + nib);
+                    } else {
+                        c = 0;
+                    }
+                }
+            }
+        }
+    }
+    if d == 0 {
+        return n;
+    }
+    let e = mpt_sl(bufaddr(r3_pfh), R3_PFB, n * R3_PFE, R3_PFE);
+    pf_w64(e, R3_PFE, 0, st);
+    pf_w64(e, R3_PFE, 8, d);
+    rlp_copy_from(e, R3_PFE, 16, own, 32, 0, 32);
+    rlp_copy_from(e, R3_PFE, 48, key, 32, 0, 32);
+    return n + 1;
+}
 
 @halts("unreviewed") fn r3_reveal(rb: u64, s1: u64) -> u64 {
     let t0 = r3s_now();
@@ -5166,6 +5289,9 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
     if tail == head {
         return 0;
     }
+    if r3_pfon == 1 && r3_inline == 0 {
+        r3_pf_scan(rbase, tail, head);
+    }
     // apply time: this call's, less its hash-ahead passes (two clock reads
     // a call, not a record)
     let ta = r3s_now();
@@ -5310,6 +5436,11 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
     r3s_pdeath(ppid);
     r3_w = w;
     r3_wsetup();
+    if r3_pfon == 1 {
+        // this process's batched reads (its own ring: rings do not survive
+        // the fork), off the run path
+        r3p_pf_open();
+    }
     let ro = 1024 * (w & 15);
     let idle = 0;
     let it = 0;
@@ -7780,6 +7911,9 @@ var r3_stat_every: u64;
     let pns = r3p_dsum(29, 4);
     put(' '); put('r'); put('v'); put('='); put_num(rv); put('/'); put_num(rvn / 1000000);
     put(' '); put('p'); put('v'); put('='); put_num(pcl); put('/'); put_num(prd); put('/'); put_num(pns / 1000000);
+    let pfr = r3p_dsum(32, 5);
+    let pfn = r3p_dsum(33, 6);
+    put(' '); put('p'); put('f'); put('='); put_num(pfr); put('/'); put_num(pfn / 1000000);
     put(10);
     flush();
     r3p_n = 0;
@@ -7864,7 +7998,7 @@ var r3p_last2: [u64; 128];
 // its live nodes by kind at the last close (leaves, branches, stubs, long
 // leaves, root blocks), k 22 its lazy children.
 @total fn r3_wstat(w: u64, k: u64) -> u64 {
-    if w >= R3_WMAX || k > 31 {
+    if w >= R3_WMAX || k > 33 {
         return 0;
     }
     if k >= 28 {
