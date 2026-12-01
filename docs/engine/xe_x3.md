@@ -676,6 +676,62 @@ and seen reads 0.23, cold fills 0.05, the rest the hints (taking the
 workers' jobs and this thread's share of the far end). With r3 roots the
 follower now imports faster than the leader includes (194k vs 135k).
 
+**One decode a replayed block** (Dec 1 2026, node/voter.tl vt_node_block_ahead,
+node/val_glue.tl vg_store_replay). The block a replay posts ahead (h + 1, kept
+while h imports) was decoded whole into pool slot 0 only to find and hash its
+transactions, and h's import then decoded h again, so every block was decoded
+twice and its transactions hashed twice (mempool.tl mp_txh: mp_hx holds one
+block's hashes, by then the next block's). Now:
+
+- vt_node_block_ahead decodes the block's header alone (vt_decode_hdr: its
+  number, time and parent, and the digest, the keccak of its bytes) and finds
+  its transactions by their RLP headers; each one is hashed (keccak256_many,
+  256 at a time) into its bank of vt_vs_hx and posted to the sender workers.
+  Its import decodes it once (vt_apply). Without the workers, with a live pool
+  or a list that does not scan, it is vt_node_block's.
+- Each bank keeps its block's transaction hashes (vt_vs_hk), vt_vs_block's
+  too, and vt_vs_hints and vt_mp_hints take them (vt_vs_hx_use, mempool.tl
+  mp_hx_set) instead of hashing the block again.
+- vg_store_replay imports block h + 1 from the buffer vg_sr_ahead read it
+  into (two buffers, swapped) instead of reading and checking its record
+  again (bs_read: a pread and the record's FNV).
+- vt_node_verify's already-executed path (a block this validator built or
+  verified, with vt_ctx_on) reads only the header's consensus context, so it
+  decodes the header alone too (vt_decode_hdr, vt_ctx_ok_at; vt_n_ctxdec
+  counts them): it runs once for each of a leader's own proposals, which
+  decoded the whole block (about 6 ms for a 20,000-transaction block at
+  0.32 us a transaction).
+
+On the bench box (Dec 1 2026, one m4-metal-large in AMS, EPYC 9254, cores 0-7
+at 4,051 MHz gated): one xe_box.sh load with this change (TL_XE=3
+TL_FULL_R3=1 TL_XE_SRC=1, 150k offered): the leader included 132,098 tx/s,
+396 blocks, 8,245,181 transactions, Rust tempo 1.19.0 replaying all 396 with
+every check passing. Its store replayed by xe_verify_box.sh (ARMS=xe_vfy_r3,
+N=1 a call) into the bundle before (main at 2c725b53) and after, interleaved,
+every replay all_ok:
+
+| arm | before: import tx/s | after: import tx/s | median gain |
+|---|---|---|---|
+| xe_vfy_r3 | 203,268 / 205,718 / 205,303 (**205,303**) | 225,901 / 223,810 / 235,590 (**225,901**) | +10% |
+
+The stages (us a transaction over the 8,245,181, mean of the three):
+
+| stage | before | after |
+|---|---|---|
+| between blocks (st_io) | 1.33 | 1.00 |
+| decode (the import's own, the only one) | 0.31 | 0.31 |
+| senders and xe_vfy_begin (st_snd) | 1.48 | 1.32 |
+| execution | 0.54 | 0.51 |
+| receipts root | 0.61 | 0.61 |
+| state root | 0.29 | 0.31 |
+| total | 4.88 | 4.38 |
+
+The same A/B on the tree before 1c874da2 (which made a peer block's arrival
+decode lazy under xe's verify, so the block posted ahead was decoded whole
+there), at 210c45a7 on an FRA box with its own load (393 blocks, 8,239,661
+transactions, Rust 1.19.0 all_ok): 198,450 to 232,574 tx/s (+17%), the
+between-blocks stage 1.60 to 0.99 us a transaction.
+
 Local check (dev run on the shared Hand, direction only): tests/xe/multi.sh
 GOSSIP=1's store replayed (34,000 transactions, 249 blocks, same tip
 digest), x3_prep's time 389 ms -> 38 ms and the catch-up's mp_hints 0 ->

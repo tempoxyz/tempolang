@@ -933,6 +933,17 @@ var mp_n_hxhit: u64;              // mp_txh calls that found their block's hashe
     return 0;
 }
 
+// mp_hx set to the block with hash d32's n transaction hashes, as a
+// mp_txh for it would leave it, once the caller copied them in
+// (node/voter.tl vt_vs_hx_use: the bank its arrival hashed them into).
+@span(d32, 32) @pre(n <= MP_HXN) fn mp_hx_set(d32: u64, n: u64) -> u64 {
+    mp_hx_n = n;
+    mem_copy(bufaddr(mp_hx_d), d32, 32);
+    mp_hx_ok = 1;
+    mp_hx_kon = 0;
+    return 0;
+}
+
 // Transaction k's hash in mp_hx.
 @span(return, 32) @pre(k < MP_HXN) fn mp_hxp(k: u64) -> u64 {
     return mem_sl(bufaddr(mp_hx), MP_HXBYTES, 32 * k, 32);
