@@ -1046,6 +1046,13 @@ pieces in flight, each in progress and default off:
 - readers load only the chunks a merge rewrote (TL_V2_RDCH);
 - a packed whole-run rewrite of the nonce precompile's owner (TL_V2_NRUN).
 
+Measured at main a5853e7 on the bench box (bloat75gf, 150k tx/s offered, 90 s
+phases, N=5 interleaved, medians, TL_D3_MERGE_K=32): 56,198 cold and 57,464 warm
+tx/s. Each merge writes ~800-950 MB; writes come to 2.15 KB per tx cold and
+2.39 KB per tx warm, inside the ~11.7 KB budget. Merge children read 0.16 KB per
+tx cold and 2.0 KB per tx warm from the device, and spend 10.6 us (cold) and
+12.7 us (warm) of CPU per tx.
+
 ## 11. The stager (TL_D3_STX=1 with TL_D3_R3=1, W1 d3v2)
 
 **On by default in v2 bundles** (scripts/harness/tempo sets TL_D3_STX=1 when unset; the binary's default
@@ -1158,6 +1165,13 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   ~16% more admitted, a1b957b5 survives with 49.2k cold / 46.5k warm). Tests: tests/node/state_disk3/run.sh
   runs the stager with merges every block at TL_D3X_WARM=1, 2 and 0, alike, each warmer printing its line
   "state_disk3: merge read-ahead pages P batches B ms T skip S naps N".
+- **Merge counters and cadence.** With TL_D3X_LOG=1 each forked merge's adoption prints an "X mstat" line
+  (store/v2_merge.tl): for the nonce precompile's storage (nonce_) and for every owner (all_), the slots
+  staged (sl), pages read from the device (pr), page cache hits (ph), pages written (pw), bytes written
+  (wb), time (ns) and buckets given and rebuilt (bg/br), plus the owners rewritten (ow); m_ fields count
+  the whole merge child. At 150k tx/s offered on bloat75gf, TL_D3_MERGE_K does not set the cadence: the
+  layer-byte trigger (layer bytes above half the 1 GiB budget, v2l_bytes > budget/2) forks a merge every
+  ~13-14 layers whether K is 32 or 96.
 - **The ring resident** (TL_D3X_RING=N MiB, 64..1024, default the record budget's MiB / 16 within 512..1024:
   640 at 10 GiB; 0: given back as above). One block's entries and the kept chain must fit in it
   (`d3x_room` exits 95 when they cannot), so a node whose blocks carry many more transactions than the
