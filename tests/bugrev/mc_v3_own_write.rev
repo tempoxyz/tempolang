@@ -13,4 +13,5 @@ edit='s/(fn v3t_own\(site: u64\) -> V3Own \{\n    if v3t_wof0 == 0) \|\| pf_r64\
 test='sh tests/conc/run.sh v3_fork_evict'
 # (run.sh names a planted case's unexpected error by the list's file id:
 # @2 is store/v3_rt.tl, tests/conc/v3.files)
-want='mc: error writers (store/v3_rt.tl|@2):3561 p1 '
+# (the writer's line is any: v3_rt.tl moves often; the word and the two writers are the catch)
+want='mc: error writers (store/v3_rt.tl|@2):[0-9]+ p1 word r3\+0 also p0 '
