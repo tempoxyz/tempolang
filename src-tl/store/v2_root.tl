@@ -97,7 +97,15 @@ var v2r_r: u64;                   // root workers (1: all in this process)
 var v2r_fresh: u64;               // 1: fork the workers for each round
 var v2r_live: u64;                // workers 1..v2r_live - 1 are running
 var v2r_owner: u64;               // the pid that started them
-var v2r_inw: u64;                 // 1 in a worker
+// This process's side of the root workers: the process that starts them,
+// or a worker (v2r_serve, entered once per worker with whatever its parent
+// held).
+machine V2rSide {
+    Owner, Worker;
+    Owner -> Worker;
+    Worker -> Worker;
+}
+var v2r_inw: V2rSide;
 var v2r_gen: u64;
 var v2r_lost: u64;                // workers that did not answer
 var v2r_rounds: u64;
@@ -1564,7 +1572,7 @@ fn v2r_part_r(w: u64, j0: u64, n: u64) -> u64 {
 // ahead jobs [j0, j1) (the ahead regions; a bad page marks its job and is
 // not fatal); op 0 or a closed socket ends it.
 fn v2r_serve(w: u64) -> u64 {
-    v2r_inw = 1;
+    v2r_inw = V2rSide.Worker;
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
         it = it + 1;
@@ -1741,7 +1749,7 @@ fn v2r_start() -> u64 {
 // Every worker told to stop, killed and reaped (only by the process that
 // started them; a forked copy just forgets them).
 fn v2r_stop() -> u64 {
-    if v2r_inw == 1 {
+    if v2r_inw == V2rSide.Worker {
         return 0;
     }
     if v2r_live > 1 && v2r_getpid() == v2r_owner {
@@ -1872,7 +1880,7 @@ fn v2r_begin() -> u64 {
     v2r_rf = v2r_prf;
     v2r_o = v2r_po;
     v2r_h = v2r_ph;
-    if v2r_workers() <= 1 || v2r_inw == 1 {
+    if v2r_workers() <= 1 || v2r_inw == V2rSide.Worker {
         return 0;
     }
     if v2r_live > 1 && v2r_getpid() != v2r_owner {
@@ -2040,7 +2048,7 @@ var v2r_ahns: u64;
 
 // 1 when this process may plan ahead.
 fn v2r_ah_ok() -> u64 {
-    if v2r_ahen != 2 || v2r_ref == 1 || v2r_inw == 1 {
+    if v2r_ahen != 2 || v2r_ref == 1 || v2r_inw == V2rSide.Worker {
         return 0;
     }
     if v2r_workers() <= 1 && v2r_ahforce == 0 {
