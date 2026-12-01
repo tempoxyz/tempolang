@@ -357,10 +357,11 @@ var v2m_t_free: u64;              // making the free list
 // page cache hits, pw pages written, wb their bytes, ns its time; bg / br
 // its storage tries' dirty buckets given a record or rebuilt (the root);
 // ow owners rewritten; m_ the whole child, root, TT, index and meta pages
-// included.
+// included; joins / joinx the pages the page join absorbed (TL_V2_JOIN, 0
+// with it off) and of them across an index chunk edge.
 var v2m_naddr: [u8; 32] = "NONCE";   // the Nonce precompile, 0x4e4f4e4345 00.. (node/state_disk3_hot.tl d3h_naddr)
 var v2m_m_xs: [u8; 16] = "X mstat g=";
-var v2m_m_oc: [u8; 256] = " nonce_sl= nonce_pr= nonce_ph= nonce_pw= nonce_wb= nonce_ns= nonce_bg= nonce_br= all_ow= all_sl= all_pr= all_ph= all_pw= all_wb= all_ns= all_bg= all_br= m_pr= m_ph= m_pw= m_wb= m_ns=";
+var v2m_m_oc: [u8; 288] = " nonce_sl= nonce_pr= nonce_ph= nonce_pw= nonce_wb= nonce_ns= nonce_bg= nonce_br= all_ow= all_sl= all_pr= all_ph= all_pw= all_wb= all_ns= all_bg= all_br= m_pr= m_ph= m_pw= m_wb= m_ns= joins= joinx=";
 
 fn v2oc_init() -> u64 {
     if v2oc_sh != 0 || v2r_envv(4, 0, 0, 1) != 1 {
@@ -394,9 +395,9 @@ fn v2oc_say() -> u64 {
     // each label up to its '=', then its word
     let p = 0;
     let k = 0;
-    while k < 22 && p < 256 fuel 22 {
+    while k < V2OC_K && p < 288 fuel 24 {
         let n = 0;
-        while p < 256 && n < 16 fuel 16 {
+        while p < 288 && n < 16 fuel 16 {
             let c2 = v2m_m_oc[p];
             p = p + 1;
             n = n + 1;

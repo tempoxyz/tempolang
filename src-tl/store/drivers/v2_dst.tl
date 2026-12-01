@@ -1046,6 +1046,23 @@ var vd_ub: [u8; 4096];          // 512 u64: a trie's touched buckets
 var vd_fast: u64;               // argument 16: 1 the merges take the records unchecked (v2g_selfcheck 0)
 var vd_fcan: u64;               // canary 48: NODE hashes wrong, 49: counts wrong
 var vd_fwords: [u8; 80] = "v2_dst flat installs=| checks=| taken=| dropped=| full=|";
+var vd_jwords: [u8; 48] = "v2_dst join joins=| edge=| fs_chunks=|";
+
+fn vd_jword(k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 48 && w < k fuel 48 {
+        if vd_jwords[i] == '|' {
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    while i < 48 && vd_jwords[i] != '|' fuel 48 {
+        put(vd_jwords[i]);
+        i = i + 1;
+    }
+    return 0;
+}
 
 @pre(a < VD_NA) fn vd_touch(a: u64, s: u64) -> u64 {
     if vd_tch_on == 0 {
@@ -4187,6 +4204,14 @@ fn main() -> u64 {
     }
     let mevery = vd_arg(13, 0);
     vd_dbg = vd_arg(17, 0);
+    // argument 18 (tests/store/v2_dst.sh's join runs): a chunk a commit
+    // rebuilds splits past that many index entries (store/v2_index.tl
+    // v2x_tcap, 4..167; 0 the real 168), so the joins meet chunk edges
+    let tc = vd_arg(18, 0);
+    if tc > 167 {
+        tc = 0;
+    }
+    v2x_tcap = tc;
     if vd_ahead == 1 {
         v2r_ah_config(1);
     }
@@ -4556,6 +4581,17 @@ fn main() -> u64 {
     // every delta adoption matched its superblock whole (store/v2_merge.tl
     // v2m_dx_verify; a mismatch was read whole instead)
     vd_ok(v2m_stat(22) == 0, 122);
+    if v2_join_on() == 1 {
+        // page join (TL_V2_JOIN=1): pages absorbed, of them across an
+        // index chunk edge, and the index's FS chunks at the end
+        vd_jword(0);
+        put_num(v2_joins);
+        vd_jword(1);
+        put_num(v2_joinx);
+        vd_jword(2);
+        put_num(v2x_nchunks(V2Idx.Fs));
+        put(10);
+    }
     vd_word(0);
     put(vd_mode);
     vd_word(1);

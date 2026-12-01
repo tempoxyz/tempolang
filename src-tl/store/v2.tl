@@ -227,12 +227,15 @@ var v2_writes: u64;
 // (v2oc_end). In every other process (v2oc_on 0) a hook is a compare.
 const V2OC_N = 9;                 // a class: slots | reads | hits | writes | bytes | ns | given | rebuilt | owners
 const V2OC_W = 27;                // V2OC_N * 3
-const V2OC_B = 176;               // the shared area: 22 words in v2oc_end's order
+const V2OC_K = 24;                // the shared area's words: 22 per owner and merge, then the page join's 2
+const V2OC_B = 192;               // V2OC_K * 8, in v2oc_end's order
 @span(V2OC_B) var v2oc_sh: u64;   // 0, or the shared area
 var v2oc_on: u64;                 // the shared area a forked merge child counts into, else 0
 var v2oc_own: [u8; 32];
 var v2oc_c: [u64; 27];
 var v2oc_t: [u64; 12];            // a class's marks: reads | hits | writes | ns
+var v2oc_j0: u64;                 // v2_joins at the child's start
+var v2oc_jx0: u64;                // v2_joinx at the child's start
 // The WAL (store/v2_wal.tl) the superblock covers: the ring offset of the
 // first record after its block, and that record's sequence number
 var v2_wal_lw: u64;
@@ -3645,9 +3648,15 @@ fn v2_samek8(x: V2Idx, a: u64, b: u64) -> u64 {
 // [s, e) of kind into v2_mr: the count. Slots: a zero value deletes;
 // accounts: one that does not exist after the batch is deleted.
 fn v2_merge_recs(x: V2Idx, d: u64, s: u64, e: u64) -> u64 {
+    return v2_merge_recs_at(x, d, s, e, 0);
+}
+
+// v2_merge_recs written into v2_mr from k0 (a join appends a page's records
+// after the ones before it): the new count.
+fn v2_merge_recs_at(x: V2Idx, d: u64, s: u64, e: u64, k0: u64) -> u64 {
     let i = 0;
     let j = s;
-    let k = 0;
+    let k = k0;
     let it = 0;
     while (i < d || j < e) && it < 8388608 fuel 8388608 {
         it = it + 1;
@@ -3929,6 +3938,85 @@ fn v2_patch_checks(on: u64) -> u64 {
     return 0;
 }
 
+// Page join (docs/DISK_NODE.md 7: "split at 100%, join below 50%";
+// TL_V2_JOIN=1, default 0, read once per process): a page the merge
+// encodes again whose records fill under half a page takes in the owner's
+// next page (the same k1; for FA any next page) when the union fits one
+// page, and again while it stays under half, up to V2_JOINMAX pages. The
+// next page's staged items join it (they route there and follow in staged
+// order); its entry goes (a Replace with no entries) and both old pages
+// are freed once the superblock that stops naming them is durable, as
+// every replaced page is (v2_pfree_later: readers' epochs hold them). Keys
+// that routed to the absorbed page route to the merged one, whose first
+// key is the first page's: strict fences hold, since every key of the next
+// page is at or past its entry's k2. Not on the patch path (its fill does
+// not change) nor for new or wiped runs.
+const V2_JOINMAX = 4;
+const V2_JOINLO = 2048;           // under half a page
+const V2_JOINNO = 65535;          // v2_fill1: the records do not fit one page
+var v2_join: u64;                 // 0 unread, else 1 + on (TL_V2_JOIN or v2_join_set)
+var v2_joins: u64;                // pages absorbed
+var v2_joinx: u64;                // of those, across an index chunk edge
+var v2_jpos: [u64; 4];            // V2_JOINMAX: the absorbed positions
+
+fn v2_join_on() -> u64 {
+    if v2_join == 0 {
+        v2_join = 1 + v2r_envv(5, 0, 0, 1);
+    }
+    if v2_join == 2 {
+        return 1;
+    }
+    return 0;
+}
+
+// Tests and drivers: the join on (1) or off (0), whatever TL_V2_JOIN says.
+fn v2_join_set(on: u64) -> u64 {
+    v2_join = 1 + (on & 1);
+    return 0;
+}
+
+// 1 when haddr (a hashed owner, 32 bytes) is the owner TL_V2_NRUN rewrites
+// as one packed run (the Nonce precompile's seen set): the join leaves its
+// pages alone. A stub (0) until the packed-run rewrite lands and fills it in.
+@span(haddr, 32) fn v2_nrun_owner(haddr: u64) -> u64 {
+    return 0;
+}
+
+// The bytes records [0, n) of v2_mr use as one page (pf_used), adding
+// until they reach lim; V2_JOINNO when they do not fit one page.
+@span(owner, 32) fn v2_fill1(x: V2Idx, owner: u64, n: u64, lim: u64) -> u64 {
+    let mode = PF_FS_BIS;
+    if x == V2Idx.Fs && (v2_flags & 1) != 0 {
+        mode = mode | PF_FS_PRE;
+    }
+    let pg = v2_pgb(8);
+    v2_pinit(x, pg, owner, mode);
+    let i = 0;
+    while i < n && i < V2_MRCAP fuel V2_MRCAP {
+        if v2_padd(x, pg, i) == 0 {
+            return V2_JOINNO;
+        }
+        let u = pf_used(pg, 4096);
+        if u >= lim {
+            return u;
+        }
+        i = i + 1;
+    }
+    return pf_used(pg, 4096);
+}
+
+// An absorbed page's id: freed once the superblock is durable (canary 6:
+// at once, so this merge may write over a page the durable superblock and
+// every reader still name).
+fn v2_join_free(pid: u64) -> u64 {
+    if v2_canary == 6 && pid >= 2 && v2_nfl < V2_FLCAP {
+        v2_plw(0, v2_nfl, pid);
+        v2_nfl = v2_nfl + 1;
+        return 0;
+    }
+    return v2_pfree_later(pid);
+}
+
 // The page rewrite of one owner's (or, x = V2Idx.Fa, the accounts') sorted
 // staged items [i, j) of kind: ops on index x.
 @span(owner, 32) fn v2_rewrite(x: V2Idx, owner: u64, wiped: u64, i: u64, j: u64) -> u64 {
@@ -4002,9 +4090,67 @@ fn v2_patch_checks(on: u64) -> u64 {
             v2x_op_ent(k1, v2_k8(v2_decr(0)), pid, pf_r32(pg, 4096, 12));
         } else {
             let n2 = v2_merge_recs(x, d, s, e2);
+            let nj = 0;
+            if n2 > 0 && v2_join_on() == 1 && (x != V2Idx.Fs || v2_nrun_owner(owner) == 0) && v2_fill1(x, owner, n2, V2_JOINLO) < V2_JOINLO {
+                let last = pos2;
+                let it5 = 0;
+                while nj < V2_JOINMAX && it5 < V2_JOINMAX fuel V2_JOINMAX {
+                    it5 = it5 + 1;
+                    let p = v2x_next(x, last);
+                    if p == V2X_NONE {
+                        break;
+                    }
+                    let pe = v2x_at(x, p);
+                    if v2x_k1(pe) != k1 {
+                        break;
+                    }
+                    // the staged items that route to the next page follow
+                    let e3 = e2;
+                    let it6 = 0;
+                    while e3 < j && v2_route(x, k1, v2_sk8(kind, e3), first) == p && it6 < V2_SSCAP fuel V2_SSCAP {
+                        e3 = e3 + 1;
+                        it6 = it6 + 1;
+                    }
+                    let pg2 = v2_pgb(9);
+                    if v2_pget(v2x_pid(pe), v2x_cs(pe), pkind, pg2) == 0 {
+                        return 2;
+                    }
+                    let d2 = v2_decode(x, pg2, owner);
+                    if v2_bad != 0 {
+                        return 2;
+                    }
+                    if v2_canary == 5 && d2 > 0 {
+                        d2 = d2 - 1;
+                    }
+                    let n3 = v2_merge_recs_at(x, d2, e2, e3, n2);
+                    let u = v2_fill1(x, owner, n3, V2_JOINNO);
+                    if u > 4096 {
+                        break;
+                    }
+                    v2_jpos[nj] = p;
+                    nj = nj + 1;
+                    n2 = n3;
+                    e2 = e3;
+                    last = p;
+                    if u >= V2_JOINLO {
+                        break;
+                    }
+                }
+            }
             v2x_op_begin(pos2, V2xOp.Replace);
             v2_pfree_later(v2x_pid(ent));
             v2_encode(x, owner, n2);
+            let q = 0;
+            while q < nj && q < V2_JOINMAX fuel V2_JOINMAX {
+                let p2 = v2_jpos[q];
+                v2x_op_begin(p2, V2xOp.Replace);
+                v2_join_free(v2x_pid(v2x_at(x, p2)));
+                if p2 / 256 != pos2 / 256 {
+                    v2_joinx = wadd(v2_joinx, 1);
+                }
+                q = q + 1;
+            }
+            v2_joins = wadd(v2_joins, nj);
         }
         s = e2;
     }
@@ -4731,6 +4877,7 @@ fn v2_reset() -> u64 {
 // at block 0 with the empty root: 0, or 6/7 as v2d_open.
 @span(path, 4096) fn v2_create(path: u64, flags: u64) -> u64 {
     v2_setup();
+    v2_join_on();
     if v2_isopen == 1 {
         return 6;
     }
@@ -5088,6 +5235,7 @@ fn v2_free_map() -> u64 {
 // superblock's. 0, 4 the newest commit damaged, 6, 7.
 @span(path, 4096) fn v2_open(path: u64) -> u64 {
     v2_setup();
+    v2_join_on();
     if v2_isopen == 1 {
         return 6;
     }
@@ -5650,7 +5798,7 @@ fn v2oc_get(k: u64) -> u64 {
     if v2oc_sh == 0 {
         return 0;
     }
-    if k >= 22 {
+    if k >= V2OC_K {
         return 0;
     }
     return pf_r64(v2oc_sh, V2OC_B, 8 * k);
@@ -5669,6 +5817,8 @@ fn v2oc_begin() -> u64 {
         i = i + 1;
     }
     v2oc_mark(2);
+    v2oc_j0 = v2_joins;
+    v2oc_jx0 = v2_joinx;
     return 0;
 }
 
@@ -5699,6 +5849,10 @@ fn v2oc_end() -> u64 {
         v2oc_put(17 + m, v2oc_c[19 + m]);
         m = m + 1;
     }
+    // the page join (TL_V2_JOIN; 0 with it off): pages absorbed, and of
+    // them across an index chunk edge
+    v2oc_put(22, wsub(v2_joins, v2oc_j0));
+    v2oc_put(23, wsub(v2_joinx, v2oc_jx0));
     v2oc_on = 0;
     return 0;
 }
@@ -5708,7 +5862,7 @@ fn v2oc_put(k: u64, v: u64) -> u64 {
     if v2oc_sh == 0 {
         return 0;
     }
-    if k >= 22 {
+    if k >= V2OC_K {
         return 0;
     }
     return pf_w64(v2oc_sh, V2OC_B, 8 * k, v);
