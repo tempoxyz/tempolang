@@ -431,14 +431,14 @@ var md_clk: u64;
 @trusted("mc harness: stub (the shared index, TL_V2_SHX: the view advance's, not the restart's)") fn d3x_sx_pub() -> u64 { return 0; }
 
 // d3x_mwatch reads the watched merge child's /proc/<pid>/stat without
-// waiting: it sees it ended (a zombie, d3x_mz 1) once the child exited.
+// waiting: it sees it ended (a zombie, d3x_mz Ended) once the child exited.
 // Its CPU and bytes-written counts are not modelled.
 @trusted("mc harness: model of node/state_disk3_stx.tl d3x_mwatch: the child seen ended once its EXIT word holds it") fn d3x_mwatch() -> u64 {
-    if d3x_on != D3xRole.Stager || d3x_mpid <= 1000 || d3x_mz == 1 {
+    if d3x_on != D3xRole.Stager || d3x_mpid <= 1000 || d3x_mz == D3xMerge.Ended {
         return 0;
     }
     if mc_hld(md_st + MD_EXIT) >= d3x_mpid - 1000 {
-        d3x_mz = 1;
+        d3x_mz = D3xMerge.Ended;
         d3x_mend = r3s_now();
     }
     return 0;
