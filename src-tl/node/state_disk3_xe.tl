@@ -1002,6 +1002,7 @@ fn d3e_tipof(x: u64) -> u64 {
 fn d3_xe_close(num: BlockNum) -> XcClosed {
     d3e_owner(22);
     let bn = d3s_bn;
+    d3s_dq_close();
     r3_close(r3_prod(D3sProd.Close), bn);
     d3s_bn = wadd(bn, 1);
     d3e_lnum = num;

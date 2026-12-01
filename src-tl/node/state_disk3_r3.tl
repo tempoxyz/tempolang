@@ -107,6 +107,23 @@ var d3s_k_on: [u8; 16] = "TL_D3_R3=";
 var d3s_k_w: [u8; 16] = "TL_D3_R3_W=";
 var d3s_k_fl: [u8; 16] = "TL_D3_R3_FLUSH=";
 var d3s_k_ep: [u8; 16] = "TL_D3_R3_EPOCH=";
+// TL_D3S_SDEFER (default 0; 1 on): a slot written on L (d3s_sput) is
+// queued, not streamed to r3 at once; the block's queue streams at the
+// close (d3s_post, d3_xe_close), each slot's value then, before r3_close.
+// A slot written twice streams its final value twice (as the live path
+// streams each write). A queue that outlives its path (the top moved: an
+// undo or a fork switch) is dropped, since d3s_sync then streams the path
+// from the table; a full one streams at once. L's per-put r3 stream was
+// 0.35 us/tx at 10 GiB (docs/REAL_STATE.md).
+var d3s_k_sdef: [u8; 16] = "TL_D3S_SDEFER=";
+var d3s_sdefer: u64;
+const D3S_DQN = 262144;
+var d3s_dq: [u64; 262144];
+@range(262145) var d3s_ndq: u64;
+var d3s_dqtop: u64;               // the top the queue was made on
+var d3s_n_dqf: u64;               // queued slots streamed at a close, dropped, early flushes
+var d3s_n_dqd: u64;
+var d3s_n_dqe: u64;
 // Under the stager r3 restarts once a worker's resident tries pass
 // TL_D3_R3_MIB MiB (default 1536; 0: never): the stager forks the new
 // workers (d3s_xrestart; docs/engine/r3_bound.md).
@@ -407,6 +424,7 @@ fn d3s_start() -> u64 {
     d3s_flush = d3s_env(bufaddr(d3s_k_fl), 15, n, 4096);
     v3p_pmode = d3s_env(bufaddr(d3s_k_prov), 14, n, 0) & 3;
     d3s_epoch = d3s_env(bufaddr(d3s_k_ep), 15, n, 256);
+    d3s_sdefer = d3s_env(bufaddr(d3s_k_sdef), 14, n, 0);
     d3s_mib = d3s_env(bufaddr(d3s_k_mib), 13, n, d3s_mib_def(ly_mib(), d3s_nw));
     d3s_xu = d3s_env(bufaddr(d3s_k_xu), 12, n, 0);
     // before r3 starts: its workers inherit it
@@ -711,9 +729,64 @@ fn d3s_own() -> u64 {
     d3s_own();
     let rc = v3t_sput(v3t_own(D3Site.Sput), s, val);
     if d3s_live() == 1 {
-        d3s_slot_e(s);
+        if d3s_sdefer == 1 {
+            d3s_dq_add(s);
+        } else {
+            d3s_slot_e(s);
+        }
     }
     return rc;
+}
+
+// Slot entry s queued for the close (TL_D3S_SDEFER): a queue of another
+// top is dropped first; a full one streams now.
+fn d3s_dq_add(s: u64) -> u64 {
+    let top = d3_top();
+    if d3s_ndq > 0 && d3s_dqtop != top {
+        d3s_n_dqd = wadd(d3s_n_dqd, d3s_ndq);
+        d3s_ndq = 0;
+    }
+    if d3s_ndq >= D3S_DQN {
+        d3s_n_dqe = wadd(d3s_n_dqe, 1);
+        d3s_dq_close();
+    }
+    if d3s_ndq < D3S_DQN {
+        d3s_dq[d3s_ndq] = s;
+        d3s_ndq = d3s_ndq + 1;
+        d3s_dqtop = top;
+    }
+    return 0;
+}
+
+// The queue streamed (its path still the one r3 follows) or dropped.
+fn d3s_dq_close() -> u64 {
+    let n = d3s_ndq;
+    d3s_ndq = 0;
+    if n == 0 {
+        return 0;
+    }
+    if d3s_dqtop != d3_top() || d3s_top != d3s_dqtop {
+        d3s_n_dqd = wadd(d3s_n_dqd, n);
+        return 0;
+    }
+    let i = 0;
+    while i < n && i < D3S_DQN fuel D3S_DQN {
+        d3s_slot_e(d3s_dq[i]);
+        i = i + 1;
+    }
+    d3s_n_dqf = wadd(d3s_n_dqf, n);
+    return 0;
+}
+
+// Counters: 0 queued slots streamed at a close, 1 dropped, 2 early flushes.
+@total fn d3s_dq_stat(i: u64) -> u64 {
+    if i == 0 {
+        return d3s_n_dqf;
+    }
+    if i == 1 {
+        return d3s_n_dqd;
+    }
+    return d3s_n_dqe;
 }
 
 @span(ch, 32) fn d3s_akill(e: u64, ch: u64) -> u64 {
@@ -1662,6 +1735,7 @@ fn d3s_post() -> R3Close {
         d3s_regp();
         d3s_n_restart = wadd(d3s_n_restart, 1);
     }
+    d3s_dq_close();
     d3s_sync();
     d3s_pt0 = r3s_now();
     d3s_ctop = d3_top();
