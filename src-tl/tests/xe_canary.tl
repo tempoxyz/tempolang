@@ -14,7 +14,8 @@
 //                    taken without its checks (x3_gexp, x3_gx_cov)
 //   TL_XE4_CANARY=1  the sealer Z's first hot receipt one gas higher
 //   TL_XE4_CANARY=2  L takes the ring as exact without loading it (x4_covered)
-//   TL_XESH_CANARY=1 Track B's shard deltas merged in reverse shard order
+//   TL_XESH_CANARY=1 Track B's merge drops the last shard's credits; 2 it
+//                    applies the first credit twice
 // Each process reads them once, at its first call (Z inherits its leader's).
 @trusted("test-only canaries: xe's kernel knobs the tests set");
 
@@ -76,7 +77,7 @@ fn tcx_x4() -> u64 {
     return tcx_4v;
 }
 
-fn tcx_shmerge() -> u64 {
+fn tcx_shcredit() -> u64 {
     tcx_load();
     return tcx_shv;
 }

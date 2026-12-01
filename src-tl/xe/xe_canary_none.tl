@@ -40,8 +40,10 @@ fn tcx_x4() -> u64 {
     return 0;
 }
 
-// TL_XESH_CANARY (Track B, TL_XE_SHARD=P): 1 the shards' deltas merged in
-// reverse shard order (tests/xe/run.sh's shard legs must catch it)
-fn tcx_shmerge() -> u64 {
+// TL_XESH_CANARY (Track B, TL_XE_SHARD=P), read by the block-end merge of
+// the shards' credit deltas (a commutative sum, so no order bug to plant):
+// 1 the last shard's credits dropped, 2 the first credit applied twice
+// (tests/xe/run.sh's shard legs must catch both)
+fn tcx_shcredit() -> u64 {
     return 0;
 }
