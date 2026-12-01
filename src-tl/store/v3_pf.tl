@@ -100,7 +100,14 @@ var v3p_md: u64;                  // V3P_MB: digest addresses
 @capacity(16384, fatal) var v3p_np: u64;
 var v3p_ar: [u8; 208];             // PF_AR: the account record pf_fa_find found
 var v3p_warm: u64;                // 1: pages read go into v2's page cache too
-var v3p_nopc: u64;                // 1: never take a page from v2's page cache
+// v2's page cache: pages may be taken from it, or never (tests/store/v3_pf.sh
+// picks one at each run's start).
+machine V3pPcache {
+    Use, Bypass;
+    Use -> Bypass;
+    * -> Use;
+}
+var v3p_nopc: V3pPcache;
 var v3p_pfcanary: u64;              // tests/store/v3_pf.sh: 1 the layers ignored, 2 a layer's wipe ignored; the side table's: 3 pops not noted, 4 wipes not noted, 5 the rule not applied, 6 the seqlock not checked
 var v3p_batches: u64;
 var v3p_keys: u64;
@@ -423,7 +430,7 @@ fn v3p_rdpages() -> u64 {
         let p = v3p_ppp(j);
         let pid = pf_r64(p, V3P_PE, 0);
         let st = V3pPgSt.Io;
-        if v3p_nopc == 0 {
+        if v3p_nopc == V3pPcache.Use {
             let s = v2_pc_hit(pid, pf_r64(p, V3P_PE, 8), PageKind(pf_r64(p, V3P_PE, 16)));
             if s != V2_NONE {
                 // answered in place: the area index holds the cache slot
