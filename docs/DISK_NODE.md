@@ -738,10 +738,11 @@ Measured (REAL_STATE.md "Build path", 2026-11-23), and what it changes:
   CHURN argument measures it: a fixed live set, each block adding and
   deleting as many keys. Under TL_D3X_LOG=1 each forked merge's "X mstat"
   line counts joins= (pages absorbed) and joinx= (of them across a chunk
-  edge). A 2026-12-01 box diagnostic (bloat75gf, 150k offered, INVALID(mem)
-  rows, docs/REAL_STATE.md) with it on: the datadir grew to 74.9-76.5 GB
-  after the phases instead of 80.2-80.5 GB, and FS pages written per slot
-  written fell 0.140 -> 0.127 cold, 0.166 -> 0.126 warm. Default off.
+  edge). A 2026-12-01 box A/B (bloat75gf, 150k offered, N=3,
+  docs/REAL_STATE.md) with it on: FS pages written per slot written fell
+  0.140 -> 0.127 cold and 0.164 -> 0.123 warm, warm seal 3.54 -> 1.69
+  us/tx, the datadir after the phases 78.7-79.0 GB instead of 80.7-81.5,
+  for 9-14% more merge CPU; tx/s within the runs' spread. Default off.
 
 Expected: commit and checkpoint, 26% of the thread → ~1 µs/tx (the append).
 Device writes per transfer from ~75 KB (v1: random 4 KiB copy-on-write leaves
