@@ -93,6 +93,8 @@ var mp_tail: u64;
 const MP_RAWB = 4294967296;
 const MP_BUD = 4303355904;        // MP_RAWB and the static tables (8,388,608 bytes)
 const MP_RCMAX = 4096;            // slots one admission's release looks at
+const MP_RCB = 64;                // and before them, the slots behind the ring's head
+const MP_RCNN = 4160;             // MP_RCB + MP_RCMAX
 @capacity(MP_N, evict, MP_BUD) var mp_live: u64;
 @bytes(mp_live) var mp_rawb: u64;
 var mp_cls: [u64; MP_N];          // bit k: slot s's class-k buffer is counted in mp_rawb
@@ -528,12 +530,42 @@ fn mp_compact() -> u64 {
     return mp_rbig;
 }
 
+// Slot q's buffers of the classes from 4 KiB up that no live entry holds
+// (a free slot's, back to its slab one, and a live slot's outgrown ones)
+// released, unless q is s (the slot being filled): the bytes released,
+// which the caller takes out of mp_rawb.
+fn mp_relq(q: u64, s: u64) -> u64 {
+    if q >= MP_N {
+        rt_fatal(99);
+        return 0;
+    }
+    let rel = 0;
+    let j = 3;
+    while q != s && j <= MP_RCL fuel MP_RCL {
+        let cj = 512 << j;
+        let b = wadd(mp_rb[j], wmul(q, cj));
+        let cb = (mp_cls[q] >> j) & 1;
+        if cb == 1 && (mp_st[q] == MpState.Free || mp_raw[q] != b) {
+            mp_release(mem_sl(mp_rbigs(), MP_RBIGN, wsub(b, mp_rbig), cj), cj);
+            mp_cls[q] = mp_cls[q] & (511 - (1 << j));
+            rel = wadd(rel, cj);
+            mp_n_release = wadd(mp_n_release, 1);
+            if mp_raw[q] == b {
+                mp_raw[q] = wadd(mp_rb[0], wmul(q, MP_SLOT));
+                mp_cap[q] = MP_SLOT;
+            }
+        }
+        j = j + 1;
+    }
+    return rel;
+}
+
 // Slot s's buffer of class k (rc = 512 << k bytes, 1 <= k <= MP_RCL),
 // counted in mp_rawb from its first use (mp_cls bit k): 1 when it is
 // counted already or fits the budget, after releasing buffers no live
-// entry holds when it would not (up to MP_RCMAX slots from mp_rcur on, of
-// the classes from 4 KiB up: a free slot's buffers, back to its slab one,
-// and a live slot's outgrown ones); 0 when it still does not fit.
+// entry holds when it would not (mp_relq: first the MP_RCB slots behind
+// the ring's head, the entries that left it last, then up to MP_RCMAX
+// slots from mp_rcur on); 0 when it still does not fit.
 fn mp_rawtake(s: u64, k: u64, rc: u64) -> u64 {
     if s >= MP_N || k == 0 || k > MP_RCL || rc > MP_MAXTX || rc != (512 << k) {
         rt_fatal(99);
@@ -547,30 +579,20 @@ fn mp_rawtake(s: u64, k: u64, rc: u64) -> u64 {
         lim = MP_RAWB;
     }
     let it = 0;
-    while it < MP_RCMAX && wadd(mp_rawb, rc) > lim fuel MP_RCMAX {
-        let q = mp_rcur & (MP_N - 1);
-        mp_rcur = (q + 1) & (MP_N - 1);
-        let j = 3;
-        while q != s && j <= MP_RCL fuel MP_RCL {
-            let cj = 512 << j;
-            let b = wadd(mp_rb[j], wmul(q, cj));
-            let cb = (mp_cls[q] >> j) & 1;
-            if cb == 1 && (mp_st[q] == MpState.Free || mp_raw[q] != b) {
-                mp_release(mem_sl(mp_rbigs(), MP_RBIGN, wsub(b, mp_rbig), cj), cj);
-                mp_cls[q] = mp_cls[q] & (511 - (1 << j));
-                if mp_rawb < cj {
-                    rt_fatal(99);           // never: bit j was counted
-                    return 0;
-                }
-                mp_rawb = mp_rawb - cj;
-                mp_n_release = wadd(mp_n_release, 1);
-                if mp_raw[q] == b {
-                    mp_raw[q] = wadd(mp_rb[0], wmul(q, MP_SLOT));
-                    mp_cap[q] = MP_SLOT;
-                }
-            }
-            j = j + 1;
+    while it < MP_RCNN && wadd(mp_rawb, rc) > lim fuel MP_RCNN {
+        let q = 0;
+        if it < MP_RCB {
+            q = mp_slot(wsub(mp_head, it + 1));
+        } else {
+            q = mp_rcur & (MP_N - 1);
+            mp_rcur = (q + 1) & (MP_N - 1);
         }
+        let r = mp_relq(q, s);
+        if mp_rawb < r {
+            rt_fatal(99);               // never: the released buffers were counted
+            return 0;
+        }
+        mp_rawb = mp_rawb - r;
         it = it + 1;
     }
     if wadd(mp_rawb, rc) > lim {
