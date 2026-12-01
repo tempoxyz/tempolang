@@ -228,6 +228,8 @@ src-tl/tl0c/intrinsics.tl, one "// intrinsic NAME: contract; test: PATH"
 line per intrinsic, with its table in docs/ARCHITECTURE.md), the committed
 seed binary, and the kernel ABI (stated assumptions).
 
+Every commit that removes (or adds) a @trusted regenerates, in the same commit, docs/ARCHITECTURE.md's trusted table (the rows between <!-- trusted:begin --> and <!-- trusted:end -->, from scripts/meter.sh --rows), drops (or classifies) its docs/trusted_classes.tsv row and lowers the trusted ratchets; otherwise meter --check fails trusted_table on main once lanes land together.
+
 The ratchet (scripts/meter.sh, landed in a5a99cf2): every run prints the
 @trusted functions and their function lines in all and per directory
 ("trusteddir") and the intrinsics in the trusted base; --check fails above
