@@ -26,6 +26,8 @@
 //                            x86_jit.tl's keccak builders, then jb_check
 //                            against keccak.tl's KJ_C/KJ_K and KJ8_C/KJ8_K
 //                            (keccak_jit.tl's kj_build* call these)
+//   jb_build_cp()            x86_jit.tl's xj_copy_build, then jb_check
+//                            against its XJ_CP_C/XJ_CP_K (hash_jit.tl)
 //
 // The pages it bounds (anything else is a JB_E* error, so never a bound
 // that is not computed):
@@ -816,3 +818,10 @@ fn jb_build8() -> u64 {
     return f;
 }
 @kinds("outside the node: compares its TZ_, XD_ kinds as numbers");
+
+// x86_jit.tl's byte copy, against its XJ_CP_C/XJ_CP_K.
+fn jb_build_cp() -> u64 {
+    let f = xj_copy_build();
+    jb_check(f, XJ_CP_C, XJ_CP_K, 8);
+    return f;
+}

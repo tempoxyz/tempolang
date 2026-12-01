@@ -298,6 +298,8 @@ fn xj_begin() -> u64 {
 // a checked wrapper that proves both spans (node/voter.tl vt_rx_save's
 // receipts, node/state_disk3_stx.tl d3x_put_at's stager entries).
 var xj_cpf: u64;                   // the generated copy (0: not built)
+const XJ_CP_C = 5;                 // what one call runs (xj_copy's @jit)
+const XJ_CP_K = 1;
 var xj_cpc: [u8; 16];              // its control block (dst, src)
 fn xj_copy_build() -> u64 {
     if xj_cpf != 0 {
@@ -316,7 +318,7 @@ fn xj_copy_build() -> u64 {
     return f;
 }
 
-@trusted("runs xj_copy_build's rep movsb page through call2 on the 16-byte block xj_cpc (dst, src): it writes only the n bytes at dst (the caller's span) from the n at src; halts when it is not built") @span(dst, n, src, n) fn xj_copy(dst: u64, src: u64, n: u64) -> u64 {
+@jit(XJ_CP_C + XJ_CP_K * n, "the copy page is straight-line, 5 instructions with its rep movsb, which steps n times: counted as n; checked at setup (jit_bound.tl jb_build_cp)") @trusted("runs xj_copy_build's rep movsb page through call2 on the 16-byte block xj_cpc (dst, src): it writes only the n bytes at dst (the caller's span) from the n at src; halts when it is not built") @span(dst, n, src, n) fn xj_copy(dst: u64, src: u64, n: u64) -> u64 {
     if xj_cpf == 0 { exit(95); }
     store64(bufaddr(xj_cpc), dst); store64(bufaddr(xj_cpc) + 8, src); return call2(xj_cpf, bufaddr(xj_cpc), n);
 }
