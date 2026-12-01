@@ -79,6 +79,14 @@
 #          token (x3_gexp=0: a genesis seen value above every block time),
 #          so that transaction, a replay from genesis, is refused (x3_why
 #          56 > 0)
+#   exp    MIX "1 0 0 0 1" with valid_before 3 s (VALID=3): EIP-1559 and
+#          0x76 expiring-nonce transfers, more than five blocks' worth, so
+#          from block 6 (3 s) the expiring ones still queued have expired:
+#          the selection skips them (xpipe_exp > 0, src-tl/xe/xe_pipe.tl
+#          xe_sel_take: freed, their mempool entries dropped) and no block
+#          strikes one (xpipe_struck 0) or is executed again (xpipe_rx 0:
+#          blocks executed more than once), on TL_XE=3's path and on the
+#          general one (TL_XE unset)
 #   r3, r3mix  txg and mix on a builder whose state roots go through r3
 #          (FULL_R3=1, store/state_r3.tl, on with TL_FULL_R3=1; TL_XE3_R3E_N=7: the hot
 #          segment's writes stream to r3 every 7 writes, xe_x3.tl
@@ -139,6 +147,14 @@ fail=0
 f() { echo "xe_x3: $*"; fail=1; }
 kv() { echo "$2" | tr ' ' '\n' | sed -n "s/^$1=//p" | head -1; }
 gzip -dc tests/node/val_full/genesis.json.gz | jq '.config.t14Time = 0 | .config.t15Time = 0' > "$W/genesis-t15.json"
+# exp's checks on a RESULT line ($1) of the run named $2: expired
+# transactions skipped at selection, none struck, no block executed twice
+exp_ck() {
+  echo "xe_x3: exp: $2: txs=$(kv txs "$1") blocks=$(kv blocks "$1") xpipe_exp=$(kv xpipe_exp "$1") xpipe_struck=$(kv xpipe_struck "$1") xpipe_rx=$(kv xpipe_rx "$1") xpipe_drop=$(kv xpipe_drop "$1")"
+  v=$(kv xpipe_exp "$1"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "exp: $2: xpipe_exp=$v (want > 0: expired transactions skipped at selection)"
+  [ "$(kv xpipe_struck "$1")" = 0 ] || f "exp: $2: xpipe_struck=$(kv xpipe_struck "$1") (want 0: no block strikes an expired transaction)"
+  [ "$(kv xpipe_rx "$1")" = 0 ] || f "exp: $2: xpipe_rx=$(kv xpipe_rx "$1") (want 0: no block executed more than once)"
+}
 # gsn's genesis: val_full's plus a live seen entry for the replay hash of
 # block 4's last hot transaction in txg's chain (the same transactions:
 # bench.sh signs them from the accounts and the C line alone)
@@ -151,8 +167,8 @@ gsn_gen() {
   [ -n "$sk" ] || return 1
   gzip -dc tests/node/val_full/genesis.json.gz | jq --arg k "$sk" '.alloc["0x4e4f4e4345000000000000000000000000000000"].storage = {($k): "0x10000000000"}' > "$W/genesis-seen.json"
 }
-for inp in ${X3_ONLY:-txg mix memo decoy empty empmix cut t15 t15mix cap noacct evt evf evm rpl gcl gpf gsn r3 r3mix}; do
-  acc=800; per=2; txg=1; mix=1; zmix=; decoy=0; empty=0; gl=4000000000; ring=0; live=0; noacct=0; accts=; bms=500; feed=0; rpl=; r3=0; cold=0
+for inp in ${X3_ONLY:-txg mix memo decoy empty empmix cut t15 t15mix cap noacct evt evf evm rpl gcl gpf gsn exp r3 r3mix}; do
+  acc=800; per=2; txg=1; mix=1; zmix=; decoy=0; empty=0; gl=4000000000; ring=0; live=0; noacct=0; accts=; bms=500; feed=0; rpl=; r3=0; cold=0; valid=25
   gen=tests/node/val_full/genesis.json.gz; check=1
   case $inp in
     txg) ;;
@@ -173,6 +189,7 @@ for inp in ${X3_ONLY:-txg mix memo decoy empty empmix cut t15 t15mix cap noacct 
     gcl) acc=2000; per=4; bms=2000; feed=1500; decoy=3; rpl="40 900" ;;
     gpf) acc=2000; per=4; bms=2000; feed=1500; decoy=3; rpl="40 900"; cold=8 ;;
     gsn) gen=$W/genesis-seen.json; [ -s "$gen" ] || gsn_gen || { f "gsn: no seen key for its genesis"; continue; } ;;
+    exp) acc=600; per=3; txg=0; mix="1 0 0 0 1"; valid=3 ;;
     r3) r3=1 ;;
     r3mix) acc=600; per=3; txg=0; mix="1 1 1 1 30 1"; r3=1 ;;
     *) f "unknown input $inp"; continue ;;
@@ -183,7 +200,7 @@ for inp in ${X3_ONLY:-txg mix memo decoy empty empmix cut t15 t15mix cap noacct 
   # -r3), the validator on its mpt_mem roots
   sfx=; fr3=0; vr3=
   if [ $r3 = 1 ]; then sfx=-r3; fr3=1; vr3=0; export TL_FULL_R3=1 TL_XE3_R3E_N=7; else unset TL_FULL_R3 TL_XE3_R3E_N; fi
-  out=$(W=$W REPLAY="$rpl" ACCOUNTS=$acc PER=$per TXG=$txg MIX="$mix" ZMIX="$zmix" GAS_LIMIT=$gl BMS=$bms FEED=$feed RCW=0 SIGNERS=4 VALID=25 \
+  out=$(W=$W REPLAY="$rpl" ACCOUNTS=$acc PER=$per TXG=$txg MIX="$mix" ZMIX="$zmix" GAS_LIMIT=$gl BMS=$bms FEED=$feed RCW=0 SIGNERS=4 VALID=$valid \
     GENESIS=$gen XE_PIPE=1 XE=3 CHECK=$check FULL_R3=$fr3 VR3=$vr3 CANARIES=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$inp: bench failed: $(echo "$out" | tail -3)"; continue; }
   r=$(echo "$out" | grep '^RESULT blocks=' | head -1)
   [ $r3 = 0 ] || grep -q '^state_full: r3 roots' "$W/out" || f "$inp: the builder's roots did not go through r3"
@@ -220,6 +237,7 @@ for inp in ${X3_ONLY:-txg mix memo decoy empty empmix cut t15 t15mix cap noacct 
          v=$(kv x3_esk "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_esk=$v (want > 0: empty slots held without a read)" ;;
     gsn) v=$(kv x3_why "$r" | tr ',' '\n' | sed -n 's/^56://p'); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: the genesis entry's replay was not refused (x3_why=$(kv x3_why "$r"))" ;;
   esac
+  [ "$inp" = exp ] && exp_ck "$r" TL_XE=3
   # the clean-genesis token: on every input on a genesis with no
   # NonceManager storage (the first epoch then reads nothing: x3_cov > 0,
   # but on gpf's, whose first epoch starts past the ring's prefix), never
@@ -248,6 +266,10 @@ for inp in ${X3_ONLY:-txg mix memo decoy empty empmix cut t15 t15mix cap noacct 
   nb=$(ls -td "$W"/bin-*/ | head -1)nb-xe-xepipe$sfx
   in=$(echo "$out" | sed -n 's/^bench: input //p' | tail -1)
   [ -s "$in" ] || { f "$inp: no input"; continue; }
+  if [ "$inp" = exp ]; then
+    ra=$("$nb" $bms $feed 0 0 0 0 0 1 0 < "$in" 2> /dev/null | grep '^RESULT blocks=') || f "$inp: TL_XE unset run failed"
+    exp_ck "$ra" "TL_XE unset"
+  fi
   "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.a" || f "$inp: TL_XE unset chain run failed"
   TL_XE=3 TL_XE3_ARRIVAL=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.b" || f "$inp: TL_XE=3 arrival-order chain run failed"
   TL_XE=3 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.p" || f "$inp: TL_XE=3 chain run failed"

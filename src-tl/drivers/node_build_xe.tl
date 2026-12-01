@@ -9,8 +9,10 @@
 //   block, retried) xpipe_cut= (left for a later block) xpipe_slow= (blocks
 //   verified as a peer's) xpipe_dead= (refs of blocks never finalized, queued
 //   again) xpipe_big= (left to the mempool: over a raw cell) xpipe_snd=
-//   (senders fed)
-var nbx_w: [u8; 128] = "xpipe xpipe_in xpipe_fin xpipe_drop xpipe_struck xpipe_cut xpipe_slow xpipe_dead xpipe_big xpipe_snd ";
+//   (senders fed) xpipe_rx= (blocks executed more than once: a struck
+//   transaction, xe_pipe.tl xe_exec_run's rounds)
+var nbx_w: [u8; 128] = "xpipe xpipe_in xpipe_fin xpipe_drop xpipe_struck xpipe_cut xpipe_slow xpipe_dead xpipe_big xpipe_snd xpipe_rx ";
+var nbx_rx: u64;                   // proposals executed more than once (xpp_l_rounds > 1)
 
 // TL_NB_SEENK=<k> (a test knob: tests/node/xe_x3's gsn input): after the
 // k-th proposal, "nbx seenk <slot>" with the NonceManager seen slot key of
@@ -26,6 +28,9 @@ var nbx_np: u64;                   // proposals made
     }
     let r = xg_propose(parent, view, ts_ms, out);
     nbx_np = wadd(nbx_np, 1);
+    if xpp_l_rounds > 1 {
+        nbx_rx = wadd(nbx_rx, 1);
+    }
     if nbx_sk != 0 && nbx_np == nbx_sk && xe_mode == 3 && x3_h > 0 && x3_h <= PR_MAXTX {
         put('n'); put('b'); put('x'); put(' '); put('s'); put('e'); put('e'); put('n'); put('k'); put(' ');
         nb_hex(x3_rec(x3_h - 1) + XR_SEEN, 32);
@@ -66,6 +71,7 @@ fn nb_prop_summary() -> u64 {
     nbx_kw(7, xpp_n_dead);
     nbx_kw(8, xsv_n_big);
     nbx_kw(9, xsv_n_snd);
+    nbx_kw(10, nbx_rx);
     x3_result();                     // TL_XE=3 (src-tl/xe/xe_x3.tl): x3_hot= x3_gen= ...
     xfp_result();                    // footprints (src-tl/xe/xe_fp.tl): xfp_n= xfp_keys= ...
     return 0;
