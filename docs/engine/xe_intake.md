@@ -624,18 +624,41 @@ flowchart LR
   then 50 us timed naps (1 ms once idle for ~2,048 passes, so an idle node's admission wakes 1,000 times a
   second).
 - **Two admissions, one slab.** Admission's process admits the hot records into pool slots 0 .. the pool's slots -
-  XIN_GEN (xin_alo) and footprint slots below XIN_FPA (8,192); the consensus process keeps the top XIN_GEN
-  (16,384) slots and the other footprint slots for the general records it pools from its mempool (xin_mfeed,
+  xin_gen (xin_alo) and footprint slots below XIN_FPA (8,192); the consensus process keeps the top xin_gen
+  slots and the other footprint slots for the general records it pools from its mempool (xin_mfeed,
   xe_adm_put), queues them on the leader's queue itself and frees them itself (xe_adm.tl xe_adm_part: each
   process's xe_adm hands out only its slots). The workers' "txpool is full" bound reads admission's pooled count
   with the leader's slots counted full, so xin_full_at() keeps its meaning. A general ref is a top slot, past the
   v0 feed's XSV_N (131,072) at the default 2^18 slots, so the pipeline's sealed-block entries own refs up to
   XAD_PMAX (xe_pipe.tl xpp_own): with XSV_N cells there, every finalized general ref stayed out and the leader's
-  slots filled once. TL_XE_GEN=<slots> (a test's) leaves the leader fewer than XIN_GEN; `bash tests/xe/gen.sh`
+  slots filled once. TL_XE_GEN=<slots> sets the leader's general slots; `bash tests/xe/gen.sh`
   (GROUP=xe, xe_gen) sends a lone xe validator 96 general transactions with 32 such slots and checks that all
   land and the leader's pool is back to 0.
+- **The general slots' share.** xin_gen (xe_in.tl xin_gen_slots, chosen in xin_init and logged as the pool
+  line's `gen=`) is half the pool (XIN_GDIV), at most MP_N (131,072: a general record is a mempool entry
+  until its block finalized, so more never fill), or TL_XE_GEN=<slots>, always leaving admission's process two
+  rings' worth (2 x XIN_N). Under overload both processes' slots fill, and the leader's one FIFO queue
+  (xe_src_adm.tl) lands each tier at its share of the refs in flight: with the old 16,384 of 2^18 slots, general
+  transactions landed at a fraction of their offered share while hot ones held the rest of the queue; with half,
+  they land at their offered share up to half of what lands (a mix that offers more sets TL_XE_GEN). The
+  two partitions stay disjoint stacks (xe_adm_part), so neither process ever hands out the other's slot.
+  `bash tests/xe/mix.sh` (GROUP=xe, xe_mix), share run: a lone xe validator takes 24,000 general
+  transactions (EIP-1559 TIP-20, 2D nonces, AlphaUSD fees, fee payers) and 4,000 hot ones at once; with the
+  old split the block of the last hot one held 16,384 general and 4,000 hot (general 80.4% against 85.7%
+  offered; the other 7,616 general two blocks later), with half the pool all 28,000 (85.7%).
+- **Expired general transactions.** A mempool entry leaves the mempool only at finalization, a dropped ref or
+  MP_TTL_MS (120 s), never at its valid_before, and with the leader's slots full xin_mfeed's cursor waits, so
+  an entry could expire before it was pooled; pooled, it struck at execution and went round the queue
+  XSV_TRIES times. xin_mfeed skips a 0x76 entry whose valid_before is at or before the head's timestamp
+  (xin_mexp, admission's rule) and counts it (the stats line's `mexp <skipped>/<still in the mempool>`); the
+  entry stays for the mempool's own eviction. The RPC hold's waiting count (node/val_rpc.tl vr_wait_cnt)
+  leaves those still in the mempool out (xin_xlive publishes them as vr_hold.tl's vrh_xexp; vrh_live), so
+  they do not hold the RPC, under which xe's intake refuses general sends "txpool is full", for their 120 s.
+  mix.sh's exp run (TL_XE_GEN=64): 32 general 0x76 transactions valid 4 s wait behind 64 fillers; before, all
+  32 were pooled and struck three times each (XP struck= summing to 96) and the hold counted 32 waiting after
+  the last valid one landed; now mexp 32/32, no strike, every other one lands and the count is 0.
 - **The pool's size, at startup.** xe_seam_node.tl xe_adm_size picks the slots once, before xm_open and any fork,
-  and logs them ("node: xe pool slots=N by=floor|rate|memory|TL_XE_POOL rate= memory_max= slab_mb="):
+  and logs them ("node: xe pool slots=N by=floor|rate|memory|TL_XE_POOL rate= memory_max= slab_mb= gen="):
   TL_XE_POOL=<slots> when set (at least 65,536); else, when TL_XE_POOL_RATE=<tx/s> is set, 2 s of that rate,
   at most what 2% of the cgroup's memory.max buys at XAD_SLOTCOST (1,280) bytes a slot, at least 2^18; else (the
   default, and also when memory.max is unlimited or unreadable) the floor, 2^18 (262,144: pools of 200k and 300k

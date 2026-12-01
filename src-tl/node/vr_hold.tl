@@ -71,6 +71,16 @@ var vrh_log: u64;                  // 1: an "RH" line at each hold change (diagn
 var vrh_inf: u64;                  // transactions in the unfinalized blocks (vg_inf_count)
 var vrh_seln: u64;                 // selected by the build under way, not noted yet
 var vrh_bw: u64;                   // the last bw published
+var vrh_xexp: u64;                 // live mempool entries xe's intake left unpooled, expired (src-tl/xe/xe_in.tl xin_xlive): not waiting
+
+// The mempool's live entries that can wait: live less the expired ones
+// xe's intake left there unpooled (xexp, vrh_xexp: 0 without it).
+@total fn vrh_live(live: u64, xexp: u64) -> u64 {
+    if xexp >= live {
+        return 0;
+    }
+    return live - xexp;
+}
 
 // The builder's waiting entries: live less the unfinalized blocks' inf and
 // the build's sel, 0 when those are more.

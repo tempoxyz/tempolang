@@ -272,19 +272,20 @@ fn vr_wait_cnt() -> u64 {
         return vrh_cnt;
     }
     vrh_ring = 0;
-    vrh_cnt = vrh_bwait(mp_live, vrh_inf, vrh_seln);
+    vrh_cnt = vrh_bwait(vrh_live(mp_live, vrh_xexp), vrh_inf, vrh_seln);
     return vrh_cnt;
 }
 
 // The consensus process's side of the count (node/vr_hold.tl): bw from
-// mp_live, the unfinalized blocks' transactions (vrh_inf, as node/val_glue.tl
+// mp_live (less the expired entries xe's intake left there: vrh_live,
+// vrh_xexp), the unfinalized blocks' transactions (vrh_inf, as node/val_glue.tl
 // vg_inf_pub last counted them) and the build's selection (vrh_seln), then
 // the ready records taken (tk), on the shared words; with no mempool
 // process only kept.
 var vrh_tk: u64;
 fn vr_wait_pub(tk: u64) -> u64 {
     vrh_tk = tk;
-    vrh_bw = vrh_bwait(mp_live, vrh_inf, vrh_seln);
+    vrh_bw = vrh_bwait(vrh_live(mp_live, vrh_xexp), vrh_inf, vrh_seln);
     if spv_role == SpvRole.Consensus {
         let cp = spv_ctlp();
         mem_st64(cp, 512, VRH_C_W / 8, vrh_bw);
