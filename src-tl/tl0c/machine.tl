@@ -75,7 +75,8 @@
 // (0: an enum, which ends at its }), 12 the word machine's symbol + 1,
 // 13 the global places' count when mc_st holds every function's row (0:
 // it does not), 14 and 15 the innermost loop's break and continue sets +
-// 1 (0: none), 16 the places a call2 may store.
+// 1 (0: none), 16 the places a call2 may store, 17 the word test's
+// symbol + 1, 18 the function being checked is test code (mc_testok).
 // mc_pl, mc_place's answer: 0 key + 1 (0: none, a slot by an
 // expression), 1 machine, 2 base, 3 the place's end, 4 and 5 its index
 // tokens, 6 a bare array name. mc_cm, mc_cmp's answer: 0 key + 1, 1
@@ -89,6 +90,11 @@ var mc_cm: [u64; 4];
 var mc_is: [u8; EN_MAXE];
 var mc_rst: [u64; EN_MAXE];
 var mc_adj: [u64; EN_MAXV];
+// The same for the test-only edges (a line ending "test;"): legal only in
+// test code (mc_testok).
+var mc_trst: [u64; EN_MAXE];
+var mc_tadj: [u64; EN_MAXV];
+var mc_tdrv: [u8; 16] = "test driver";
 
 // Per symbol: a scalar global place's or a global array place's machine +
 // 1; a global place's number (its bit in mc_fw + 1, its column in mc_st
@@ -347,6 +353,16 @@ fn mc_scan(i: u64) -> u64 {
             mc_fail(260, line, 3);
         }
         j = j + 2;
+        // a line "A -> B | C test;": its edges are test-only (tst: the
+        // word's token)
+        let tst = MAX_TOK;
+        let sc = j;
+        while sc < rb && en_p(sc, P_SEMI) == 0 fuel MAX_TOK {
+            sc = sc + 1;
+        }
+        if sc > j + 1 && sc < MAX_TOK && mc_n[17] != 0 && en_isid(sc - 1, mc_n[17]) {
+            tst = sc - 1;
+        }
         let more = 1;
         let n = 0;
         while more && n < 128 && j < rb fuel 128 {
@@ -360,9 +376,9 @@ fn mc_scan(i: u64) -> u64 {
             if x >= EN_MAXV || y >= EN_MAXV {
                 fail_at(1, 0);
             }
-            let had = mc_adj[x];
+            let had = mc_adj[x] | mc_tadj[x];
             if all {
-                had = mc_rst[id];
+                had = mc_rst[id] | mc_trst[id];
             }
             if ((had >> b) & 1) != 0 {
                 en_err(260, line);
@@ -377,14 +393,21 @@ fn mc_scan(i: u64) -> u64 {
                 en_sym(en_vm[y]);
                 en_end();
             }
-            if all {
-                mc_rst[id] = had | (1 << b);
+            if all && tst < MAX_TOK {
+                mc_trst[id] = mc_trst[id] | (1 << b);
+            } else if all {
+                mc_rst[id] = mc_rst[id] | (1 << b);
+            } else if tst < MAX_TOK {
+                mc_tadj[x] = mc_tadj[x] | (1 << b);
             } else {
-                mc_adj[x] = had | (1 << b);
+                mc_adj[x] = mc_adj[x] | (1 << b);
             }
             j = j + 1;
             if j >= rb {
                 mc_fail(260, line, 3);
+            }
+            if j == tst {
+                j = j + 1;
             }
             if en_p(j, P_SEMI) {
                 more = 0;
@@ -710,6 +733,69 @@ fn mc_tok_out(i: u64) -> u64 {
         a = a + 1;
     }
     return m;
+}
+
+// The states of machine id with a test-only edge to state b.
+@total fn mc_into_t(id: u64, b: u64) -> u64 {
+    if id >= EN_MAXE || b >= 64 {
+        return 0;
+    }
+    if ((mc_trst[id] >> b) & 1) != 0 {
+        return T0_U64_MAX;
+    }
+    let vf = en_vfirst[id];
+    let nv = en_nv[id];
+    if vf >= EN_MAXV {
+        return 0;
+    }
+    let m = 0;
+    let a = 0;
+    while a < nv && a < 64 fuel 64 {
+        let x = vf + a;
+        if x < EN_MAXV && ((mc_tadj[x] >> b) & 1) != 0 {
+            m = m | (1 << a);
+        }
+        a = a + 1;
+    }
+    return m;
+}
+
+// Whether function i is test code, where test-only edges are legal: its
+// file's first line is "// @test_only" (tl0c/scope.tl fs_test, the mark
+// scripts/testonly.sh keeps out of every node build), or it is
+// @trusted("test driver...").
+@total fn mc_testok(i: u64) -> u64 {
+    if i >= MAX_FN || i >= SF_FN {
+        return 0;
+    }
+    let f = sf_file_of(fl_tok[i]);
+    if f < MAX_FILES1 && fs_test[f] != 0 {
+        return 1;
+    }
+    let s = fl_sym[i];
+    if s >= SYM_CAP {
+        return 0;
+    }
+    let tr = sf_trs[s];
+    if tr == 0 {
+        return 0;
+    }
+    let t = tr - 1;
+    if t >= MAX_TOK || tok_kind[t] != TK_STR || tok_len[t] < 11 {
+        return 0;
+    }
+    let o = tok_val[t];
+    if o >= STR_CAP - 16 {
+        return 0;
+    }
+    let k = 0;
+    while k < 11 fuel 11 {
+        if str_pool[o + k] != mc_tdrv[k] {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
 }
 
 // The bit of state b + 1 (0 when out of range).
@@ -2029,7 +2115,11 @@ fn mc_tok_out(i: u64) -> u64 {
     let r = 0;
     while r < 64 && bad == 0 fuel 64 {
         if ((m >> r) & 1) != 0 {
-            bad = have & (mc_into(id, r) ^ T0_U64_MAX);
+            let into = mc_into(id, r);
+            if mc_n[18] != 0 {
+                into = into | mc_into_t(id, r);
+            }
+            bad = have & (into ^ T0_U64_MAX);
             tb = r;
         }
         r = r + 1;
@@ -2365,6 +2455,7 @@ fn mc_tok_out(i: u64) -> u64 {
     }
     mc_n[6] = st + 1;
     mc_n[7] = i;
+    mc_n[18] = mc_testok(i);
     mc_n[8] = 0;
     mc_n[9] = 0;
     // machine-typed parameters and locals
