@@ -516,8 +516,9 @@ fn d3h_tokchk(oh: u64) -> u64 {
     if v2q_put(t, D3H_TQB, hk, V2_NONE - 1) == 0 {
         return 0;
     }
-    // every other key, put when first met, its value in the view kept
-    pf_zero(mpt_sl(rv, D3H_TRB, D3H_RB, D3H_RB), D3H_RB);
+    // every other key, put when first met, its value in the view kept (rv's
+    // upper half is zero: punched before every try, and scan 1 writes the
+    // ring's half only)
     v2q_xon = 1;
     v2q_x0 = D3H_CAP;
     v2q_xn = 0;
@@ -527,10 +528,10 @@ fn d3h_tokchk(oh: u64) -> u64 {
     if n == V2_NONE {
         return 0;
     }
-    // the layers a held view reads may still grow (finalized blocks
-    // appended after scan 1): a key scan 2 met that is the seen slot of a
-    // hash the ring holds as scan 2 read it is the ring's, not outside it
-    // (a block writes ring[ptr] and seen[h] in one layer)
+    // a backstop (both scans read one held view, so it should not fire): a
+    // key scan 2 met that is the seen slot of a hash the ring holds as scan 2
+    // read it is the ring's, not outside it (a block writes ring[ptr] and
+    // seen[h] in one layer)
     i = 0;
     while i < D3H_CAP fuel D3H_CAP {
         let h2 = mpt_sl(rv, D3H_TRB, 32 * i, 32);
