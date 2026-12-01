@@ -481,7 +481,17 @@ closed, landing under the next block: 123) and bugrev/xw_se_set_owner_store
 its empty @modifies frame: 131), and bugrev/xe_x4_take_unposted (TL_XE=4's
 leader takes the sealer's receipts root with its own clock instead of
 x4_fin's answer, so for a block whose FIN it never posted: 115, since
-x4_take takes an X4Fin only x4_fin makes). tests/xe/run.sh's node
+x4_take takes an X4Fin only x4_fin makes). Path properties on the verify
+cache: bugrev/x3_seal_unfollowed (a failed execution's path that skips
+x3_after, so x3_sealed could tag arenas holding the failed rounds' writes
+as the sealed block's post-state: 132, x3_sealed @after(x3_after)) and
+bugrev/xe_vfy_end_unbegun (the voter ends xe's verification of a peer block
+it never began, so xe_vfy_end would seal the cache from the previous
+block's flags: 132, xe_vfy_end @after(xe_vfy_begin)). The import's
+recovery facts: bugrev/hx_fill_unrecovered (hd_hx_fill reads
+recover_sender's signature scratch on a path that did not recover that
+transaction, so the facts would be the previous one's: 132, hd_hx_fill
+@after(recover_sender)). tests/xe/run.sh's node
 differential catches the run-time side: a chain that differs from the full
 node's, a kernel that runs no transaction, or proposals over twice the full
 node's time.
