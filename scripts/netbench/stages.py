@@ -413,7 +413,13 @@ def main():
         if os.path.isdir(R):
             ca = f'{R}/cloud-artifacts'
             base = next((os.path.join(ca, z) for z in sorted(os.listdir(ca)) if os.path.isdir(os.path.join(ca, z))), None) if os.path.isdir(ca) else None
-            for ph, name in ((1, 'baseline-1'), (2, 'feature-1')):
+            # the phases in the order they ran (run-order.txt, run-pairs > 1:
+            # baseline-1 feature-1 baseline-2 ...): the ph-th node start
+            try:
+                order = open(f'{R}/run-order.txt').read().split()
+            except FileNotFoundError:
+                order = ['baseline-1', 'feature-1']
+            for ph, name in enumerate(order, 1):
                 try:
                     d = json.load(open(f'{R}/{name}/txgen-report.json'))
                 except FileNotFoundError:
