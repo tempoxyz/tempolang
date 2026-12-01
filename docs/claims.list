@@ -1,0 +1,283 @@
+# The claims ledger's source (scripts/claims.sh renders docs/CLAIMS.md from
+# it; scripts/audit.sh holds every proved and validated row to its evidence).
+# One block a claim, blocks separated by a blank line, "key: value" lines:
+#
+#   id         a name ([a-z0-9_]+)
+#   claim      what the project says is true
+#   scope      what code it is about
+#   status     proved     kernel-checked Lean, the audit passing
+#              checked    discharged by tempolang's own checker
+#              validated  tl0tv, per function, results in docs/claims/tl0tv.tsv
+#              tested     DST, oracle, fuzz, replay or vectors
+#              assumed    stated by an annotation the checker takes on trust (the
+#                         count of such annotations; scripts/assumed.sh counts them)
+#   trusts     what the status rests on, in words
+#   tcb        the files of that trusted base (counted by the ratchet, lines)
+#   measure    a shell command (from the repository root) printing one line:
+#              the count the row shows; $CL is scripts/claims.sh's cache
+#              (target/claims) where a slow tool's kept output lives
+#   reproduce  the command that reproduces the status
+#   theorem    proved rows: the Lean theorem (scripts/audit.sh checks its
+#              axioms and that its statement names about's first function)
+#   about      proved rows: FILE:FN,FN... the source the theorem is about;
+#              sha is the sha256 of those definitions (scripts/claims.sh
+#              --slice FILE FN...), which the audit recomputes
+#   copy       proved rows: the file the Lean side reads that source from,
+#              which must equal the definitions byte for byte
+#   gen        proved machine-code rows: the file scripts/tl0tv.sh --lean
+#              generated; the audit rebuilds the program and compares bytes
+
+id: notrap
+claim: Checked code cannot trap or stop the process
+scope: src-tl outside tests and benches: function lines checked by default or @total, with no halt site
+status: checked
+trusts: tl0c's interval prover and region checks (tl0c/safety.tl, region.tl, infer.tl, pure.tl, checked.tl), the contracts of @trusted functions and of the compiler intrinsics, seed/tlc
+tcb: src-tl/tl0c/safety.tl src-tl/tl0c/region.tl src-tl/tl0c/infer.tl src-tl/tl0c/pure.tl src-tl/tl0c/checked.tl
+measure: awk '$1 == "checked" { c = $2 } $1 == "total" { t = $2 } END { if (t) printf "%d of %d function lines (%.1f%%)\n", c, t, 100 * c / t }' "$CL/meter-halts.out"
+reproduce: sh scripts/meter.sh --check
+
+id: tip20_conserve
+claim: TIP-20 conserves supply: sum(balance) == total_supply holds at genesis and after every op
+scope: examples/tip20.tl and examples/tip20_core.tl (the TIP-20 ledger), and the node modules gen0 generates from them
+status: checked
+trusts: the tl-ledger checker (src-tl/check.tl) and its Fourier-Motzkin prover (src-tl/prover.tl), the ledger's lexer and parser, seed/tlc; for the node, gen0 regenerating the module byte for byte (scripts/meter.sh "proven"); xe's TIP-20 hot path is separate code and only tested
+tcb: src-tl/check.tl src-tl/prover.tl src-tl/lex.tl src-tl/parse.tl src-tl/gen0.tl
+measure: for f in examples/tip20.tl examples/tip20_core.tl; do "$TL0C" check "$f" 2>&1 | tail -n 1; done | sed 's/^examples\///' | paste -sd ';' -
+reproduce: seed/tlc check examples/tip20.tl
+
+id: det
+claim: Consensus code is deterministic: no clock, address, environment or unordered iteration reaches a consensus result
+scope: the files tl0c/det.tl's scope names (node/, exec/, store/, xe/, consensus/ and the rest of docs/ARCHITECTURE.md's determinism scope)
+status: checked
+trusts: tl0c/det.tl, the @det escapes it counts (det_escaped), seed/tlc
+tcb: src-tl/tl0c/det.tl
+measure: if [ -s "$CL/meter.out" ]; then awk '$1 == "deterministic" || $1 == "det_escaped" { printf "%s %s %s; ", $1, $2, $3 } END { printf "\n" }' "$CL/meter.out"; else echo "not measured here (scripts/claims.sh --cache meter runs scripts/meter.sh)"; fi
+reproduce: sh scripts/meter.sh --check
+
+id: cells_specced
+claim: Every node function that writes a nonce, balance or supply cell states its effect, and the checker proves it
+scope: the functions the four node builds link (validator full, xe, disk3, follower)
+status: checked
+trusts: tl0c/ensures.tl and tl0c/specs.tl, the @unspecced escapes, seed/tlc
+tcb: src-tl/tl0c/ensures.tl src-tl/tl0c/specs.tl
+measure: if [ -s "$CL/meter.out" ]; then awk '$1 == "specs_proven" || $1 == "specs_escaped" { printf "%s %s %s; ", $1, $2, $3 } END { printf "\n" }' "$CL/meter.out"; else echo "not measured here (scripts/claims.sh --cache meter runs scripts/meter.sh)"; fi
+reproduce: sh scripts/meter.sh --check
+
+id: tl0tv_word
+claim: tl0c's x86-64 code for a function refines the function's tl0 semantics (per function, translation-validated)
+scope: every function of src-tl/exec/word.tl, compiled in its program (rt.tl, word.tl, tests/tl0tv/word_main.tl)
+status: validated
+trusts: tl0tv's statement of tl0's semantics (tl0tv/src.tl) and of the x86 subset (tl0tv/mach.tl), the shared decoder x86dec.tl, the term rewrites (tl0tv/term.tl), the bit-blaster (tl0tv/blast.tl), the RUP checker in tl0tv/sat.tl (the CDCL search is not trusted), the checker's entry facts, seed/tlc compiling tl0tv; a row is stale (refused) once the function, a callee, tl0c's sources or the seed change
+tcb: src-tl/tl0tv/src.tl src-tl/tl0tv/mach.tl src-tl/tl0tv/term.tl src-tl/tl0tv/blast.tl src-tl/tl0tv/sat.tl src-tl/x86dec.tl
+measure: sh scripts/claims.sh --tl0tv-count
+reproduce: sh scripts/claims.sh --tl0tv (runs scripts/tl0tv.sh, rewrites docs/claims/tl0tv.tsv)
+
+id: tvx_disk3
+claim: tl0c's x86-64 code for the disk3 validator's functions refines their tl0 semantics (per function, translation-validated)
+scope: every function of the disk3 validator's build0 input (scripts/node-devnet/build-validator.sh STATE_FILES=disk3)
+status: validated
+trusts: tvx's semantics of tl0 and x86 (src-tl/tvx/src.tl, x86s.tl, check.tl), its rewrites (tvx/term.tl), the checker facts the strict count does not assume, seed/tlc
+tcb: src-tl/tvx/src.tl src-tl/tvx/x86s.tl src-tl/tvx/check.tl src-tl/tvx/term.tl
+measure: if [ -s "$CL/meter.out" ]; then awk '$1 == "tvx" || $1 == "tvx_strict" || $1 == "tvx_share" { printf "%s %s %s; ", $1, $2, $3 } END { printf "\n" }' "$CL/meter.out"; else echo "not measured here (scripts/claims.sh --cache meter runs scripts/meter.sh)"; fi
+reproduce: sh scripts/tvx.sh
+
+id: w_add_c_s_sum
+claim: exec/word.tl's w_add_c_s computes the 256-bit sum mod 2^256 and returns the carry, leaving the caller's locals, depth and events alone
+scope: src-tl/exec/word.tl w_add_c_s and the w_store4, w_store4_s it calls, as tl0's Lean semantics runs them
+status: proved
+trusts: the Lean kernel and the axioms propext, Quot.sound, Classical.choice; tl0's Lean semantics (lean/Tl0/Semantics.lean, fuzzed against tl0c's native code by scripts/lean-diff.sh); the Lean parser's reading of the source (lean/Tl0/Parse.lean, checked against the copy by #guard)
+tcb: lean/Tl0/Semantics.lean lean/Tl0/Syntax.lean lean/Tl0/Parse.lean
+theorem: Tl0.Examples.w_add_c_s_correct
+about: src-tl/exec/word.tl:w_add_c_s,w_store4,w_store4_s,w_add_c
+copy: lean/examples/word_add.tl
+sha: 0fc90efcc8b33f0dda333422ae7844dc18baf7b9d28fb6448380651feda2c442
+measure: sh scripts/claims.sh --slice src-tl/exec/word.tl w_store4 w_store4_s w_add_c w_add_c_s | cut -c1-16 | sed 's/^/source sha256 /'
+reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
+
+id: w_pick_x86
+claim: tl0c's x86-64 code for exec/word.tl's w_pick refines its tl0 semantics: it returns the limb its index picks, or the fill past 3, with rsp and the callee-saved registers back and nothing written outside its frame
+scope: the bytes seed/tlc emits for w_pick in its program (rt.tl, word.tl, tests/tl0tv/word_main.tl), against src-tl/exec/word.tl w_pick
+status: proved
+trusts: the Lean kernel and its three axioms; tl0's Lean semantics; the x86-64 model and decoder (lean/Tl0/X86.lean: the instruction forms, flags and tl0c's calling convention as Refines states it); that the bytes are the ELF's (scripts/audit.sh rebuilds the program with seed/tlc and compares); the processor
+tcb: lean/Tl0/Semantics.lean lean/Tl0/Syntax.lean lean/Tl0/Parse.lean lean/Tl0/X86.lean
+theorem: Tl0.X86.Bit.Pick.refines
+about: src-tl/exec/word.tl:w_pick
+gen: lean/Tl0/X86Gen/w_pick.lean
+sha: cc4733902ef638d81c5372a1457afb587afa241fd78c538d2f0b4d59c1f57017
+measure: sh scripts/claims.sh --slice src-tl/exec/word.tl w_pick | cut -c1-16 | sed 's/^/source sha256 /'
+reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
+
+id: w_nlz32_x86
+claim: tl0c's x86-64 code for exec/word.tl's w_nlz32 refines its tl0 semantics: it returns the leading-zero count of the low 32 bits by the source's binary search, with rsp and the callee-saved registers back and nothing written outside its frame
+scope: the bytes seed/tlc emits for w_nlz32 in its program (rt.tl, word.tl, tests/tl0tv/word_main.tl), against src-tl/exec/word.tl w_nlz32
+status: proved
+trusts: the Lean kernel and its three axioms; tl0's Lean semantics; the x86-64 model and decoder (lean/Tl0/X86.lean: the instruction forms, flags, the shifts and tl0c's calling convention as Refines states it); that the bytes are the ELF's (scripts/audit.sh rebuilds the program with seed/tlc and compares); the processor
+tcb: lean/Tl0/Semantics.lean lean/Tl0/Syntax.lean lean/Tl0/Parse.lean lean/Tl0/X86.lean
+theorem: Tl0.X86.Clz.Nlz32.refines
+about: src-tl/exec/word.tl:w_nlz32
+gen: lean/Tl0/X86Gen/w_nlz32.lean
+sha: 351a1d0a2f9d9fae21c512a7718130790ed3132266586e50d6599bccc8079da3
+measure: sh scripts/claims.sh --slice src-tl/exec/word.tl w_nlz32 | cut -c1-16 | sed 's/^/source sha256 /'
+reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
+
+id: w_ld_x86
+claim: tl0c's x86-64 code for exec/word.tl's w_ld refines its tl0 semantics under its @span and @pre: it returns limb i of the 32-byte word at a (i < 4) by one indexed load, rsp and the callee-saved registers back, nothing written outside its frame
+scope: the 58 bytes seed/tlc emits for w_ld in its program (rt.tl, word.tl, tests/tl0tv/word_main.tl), against src-tl/exec/word.tl w_ld
+status: proved
+trusts: the Lean kernel and its three axioms; tl0's Lean semantics; the x86-64 model and decoder (lean/Tl0/X86.lean: the instruction forms, flags and tl0c's calling convention as Refines states it); that the bytes are the ELF's (scripts/audit.sh rebuilds the program with seed/tlc and compares); the processor
+tcb: lean/Tl0/Semantics.lean lean/Tl0/Syntax.lean lean/Tl0/Parse.lean lean/Tl0/X86.lean
+theorem: Tl0.X86.Proof.w_ld.refines
+about: src-tl/exec/word.tl:w_ld
+gen: lean/Tl0/X86Gen/w_ld.lean
+sha: 722300106b1808021b442f5b0a64e4d74ef9028148801c5bd7a39d2fff71e0ca
+measure: sh scripts/claims.sh --slice src-tl/exec/word.tl w_ld | cut -c1-16 | sed 's/^/source sha256 /'
+reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
+
+id: w_st_x86
+claim: tl0c's x86-64 code for exec/word.tl's w_st refines its tl0 semantics under its @span and @pre: it stores v as limb i of the 32-byte word at d (i < 4) by one indexed store and returns 0, rsp and the callee-saved registers back, nothing else written outside its frame
+scope: the 77 bytes seed/tlc emits for w_st in its program (rt.tl, word.tl, tests/tl0tv/word_main.tl), against src-tl/exec/word.tl w_st
+status: proved
+trusts: the Lean kernel and its three axioms; tl0's Lean semantics; the x86-64 model and decoder (lean/Tl0/X86.lean: the instruction forms, flags and tl0c's calling convention as Refines states it); that the bytes are the ELF's (scripts/audit.sh rebuilds the program with seed/tlc and compares); the processor
+tcb: lean/Tl0/Semantics.lean lean/Tl0/Syntax.lean lean/Tl0/Parse.lean lean/Tl0/X86.lean
+theorem: Tl0.X86.Proof.w_st.refines
+about: src-tl/exec/word.tl:w_st
+gen: lean/Tl0/X86Gen/w_st.lean
+sha: 15487396c021e914db1dbbcf84a34143003e72c57c5994a624bd0a76dfe4961c
+measure: sh scripts/claims.sh --slice src-tl/exec/word.tl w_st | cut -c1-16 | sed 's/^/source sha256 /'
+reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
+
+id: w_bswap_x86
+claim: tl0c's x86-64 code for exec/word.tl's w_bswap refines its tl0 semantics under its contract (no @span): it returns x with its eight bytes reversed (one bswap), rsp and the callee-saved registers back, nothing written outside its frame
+scope: the 43 bytes seed/tlc emits for w_bswap in its program (rt.tl, word.tl, tests/tl0tv/word_main.tl), against src-tl/exec/word.tl w_bswap
+status: proved
+trusts: the Lean kernel and its three axioms; tl0's Lean semantics; the x86-64 model and decoder (lean/Tl0/X86.lean: the instruction forms, flags and tl0c's calling convention as Refines states it); that the bytes are the ELF's (scripts/audit.sh rebuilds the program with seed/tlc and compares); the processor
+tcb: lean/Tl0/Semantics.lean lean/Tl0/Syntax.lean lean/Tl0/Parse.lean lean/Tl0/X86.lean
+theorem: Tl0.X86.Proof.w_bswap.refines
+about: src-tl/exec/word.tl:w_bswap
+gen: lean/Tl0/X86Gen/w_bswap.lean
+sha: 140124b99b61fe4184164f661211284629ec13ed358874182e4cea7ff0217e82
+measure: sh scripts/claims.sh --slice src-tl/exec/word.tl w_bswap | cut -c1-16 | sed 's/^/source sha256 /'
+reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
+
+id: lean_det
+claim: tl0's Lean semantics is deterministic: a program has at most one outcome
+scope: lean/Tl0/Semantics.lean (the theorem is in lean/Tl0/Determinism.lean)
+status: proved
+trusts: the Lean kernel and its three axioms
+tcb: lean/Tl0/Semantics.lean lean/Tl0/Syntax.lean
+theorem: Tl0.deterministic
+about: lean/Tl0/Determinism.lean:-
+sha: 3b5743634a7c1533914d0a5ba4a4d8b92eb25b890fad0b7a212fc5183cd7d051
+measure: echo "the semantics' own property"
+reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
+
+id: lean_link
+claim: Per-function refinements compose across calls: when every function of one program refines the same-named function of another, every piece of code does
+scope: lean/Tl0/Refine.lean (Refines over Tl0/WP.lean's wp semantics)
+status: proved
+trusts: the Lean kernel and its three axioms; the wp semantics' adequacy (Tl0.adequacy, also proved)
+tcb: lean/Tl0/Semantics.lean lean/Tl0/Syntax.lean lean/Tl0/WP.lean
+theorem: Tl0.link
+about: lean/Tl0/Refine.lean:-
+sha: 2ad5aedc08a6e649a9973419663e88601e8b3aaab56f4d1964e68c2f1bd1875a
+measure: echo "the semantics' own property"
+reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
+
+id: native_lean
+claim: tl0c's native code computes what tl0's Lean semantics computes
+scope: random core-tl0 programs and mutants of exec/word.tl, u256.tl and lib/mem.tl
+status: tested
+trusts: the fuzzer's coverage (lean/Tl0/Gen.lean, Mutate.lean); every run it compares agreed
+tcb:
+measure: if [ -s "$CL/lean-diff.out" ]; then grep -E '^(grammar|mutants):' "$CL/lean-diff.out" | paste -sd ';' -; else echo "not measured here (GROUP=lean bash scripts/test.sh: 200 programs and mutants a run)"; fi
+reproduce: sh scripts/lean-diff.sh 200 1
+
+id: native_interp
+claim: Native code matches the interpreter on the precompile traces Rust tempo recorded
+scope: tests/oracle/*.trc.gz replayed on interp.tl and on native code, with planted bugs that must be caught
+status: tested
+trusts: the traces' coverage; Rust tempo recorded them
+tcb:
+measure: printf '%s traces, %s planted bugs\n' "$(ls tests/oracle/*.trc.gz | wc -l)" "$(grep -cv '^[[:space:]]*\(#\|$\)' tests/oracle/mutants.txt)"
+reproduce: GROUP=oracle bash scripts/test.sh
+
+id: golden_rust
+claim: The tl-ledger tools give the outputs the deleted Rust implementation gave
+scope: tests/golden/*.tar.gz: lexer, parser, checker, prover, interpreter and tlc cases frozen from the Rust implementation
+status: tested
+trusts: the cases' coverage
+tcb:
+measure: n=0; for a in tests/golden/*.tar.gz; do n=$((n + $(tar -tzf "$a" | grep -c '\.out$'))); done; echo "$n cases in $(ls tests/golden/*.tar.gz | wc -l) archives"
+reproduce: bash scripts/test.sh
+
+id: rust_roots
+claim: State roots match Rust tempo: chains tempolang produced replay in Rust tempo with the same roots and tip hash
+scope: xe, in-memory and disk3 chains on bench boxes and AWS (docs/VERIFICATION.md section 1)
+status: tested
+trusts: box runs recorded in docs/VERIFICATION.md (not rerun by this ledger); Rust tempo 1.19.0 as the reference
+tcb:
+measure: awk '/^\*\*Chains replayed\*\*/ { on = 1 } on && /^\| [a-z]/ && !/^\| chains/ { n++ } on && /^$/ && n { exit } END { printf "%d chain sets in the replay table, every one all_ok in Rust 1.19.0\n", n }' docs/VERIFICATION.md
+reproduce: scripts/verify/rust_replay.sh (on a box: docs/VERIFICATION.md, Reproduce)
+
+id: bugrev
+claim: Every past bug, put back into the real tree, is refused by the build or a named test
+scope: tests/bugrev/*.rev (docs/BUGS.md)
+status: tested
+trusts: the corpus' coverage of past bugs
+tcb:
+measure: echo "$(ls tests/bugrev/*.rev | wc -l) cases"
+reproduce: GROUP=bugrev bash scripts/test.sh
+
+id: seed_fixpoint
+claim: The seed compiler rebuilds itself byte for byte from src-tl
+scope: seed/tlc and src-tl/tlc.files
+status: tested
+trusts: the seed binary (seed/SHA256) as the first compiler: a fixpoint shows the sources and the binary agree, not that either is right
+tcb:
+measure: echo "seed sha256 $(cut -c1-16 seed/SHA256)"
+reproduce: sh scripts/bootstrap.sh
+
+id: assumed_trusted
+claim: Functions marked @trusted meet the contract their callers rely on
+scope: every @trusted function under src-tl (docs/ARCHITECTURE.md's trusted table)
+status: assumed
+trusts: the @trusted reason and review; nothing checks the body
+tcb:
+measure: f=$CL/assumed.out; [ -s "$f" ] || { [ -f scripts/assumed.sh ] && sh scripts/assumed.sh --summary > "$f" 2> /dev/null; }; if [ -s "$f" ]; then grep -m 1 "^assumed: trusted " "$f" | sed "s/^assumed: trusted /trusted: /; s/$/ annotations/" || echo "no trusted line in scripts/assumed.sh --summary"; else echo "not measured here (scripts/assumed.sh --summary counts it)"; fi
+reproduce: sh scripts/assumed.sh --summary
+
+id: assumed_modifies
+claim: A function's @modifies_assumed frame lists every global it writes
+scope: the @modifies_assumed annotations the node builds link
+status: assumed
+trusts: the annotation; tl0c/ensures.tl takes the frame as given
+tcb:
+measure: f=$CL/assumed.out; [ -s "$f" ] || { [ -f scripts/assumed.sh ] && sh scripts/assumed.sh --summary > "$f" 2> /dev/null; }; if [ -s "$f" ]; then grep -m 1 "^assumed: modifies_assumed " "$f" | sed "s/^assumed: modifies_assumed /modifies_assumed: /; s/$/ annotations/" || echo "no modifies_assumed line in scripts/assumed.sh --summary"; else echo "not measured here (scripts/assumed.sh --summary counts it)"; fi
+reproduce: sh scripts/assumed.sh --summary
+
+id: assumed_cost
+claim: A constant @cost(N) bounds the function's instruction count, as the @insns budgets take it
+scope: @cost(N, "reason") constants under src-tl (gen0 modules' computed @cost lines excluded)
+status: assumed
+trusts: the annotation; the cost walk takes the constant as given
+tcb:
+measure: f=$CL/assumed.out; [ -s "$f" ] || { [ -f scripts/assumed.sh ] && sh scripts/assumed.sh --summary > "$f" 2> /dev/null; }; if [ -s "$f" ]; then grep -m 1 "^assumed: cost_assumed " "$f" | sed "s/^assumed: cost_assumed /cost_assumed: /; s/$/ annotations/" || echo "no cost_assumed line in scripts/assumed.sh --summary"; else echo "not measured here (scripts/assumed.sh --summary counts it)"; fi
+reproduce: sh scripts/assumed.sh --summary
+
+id: assumed_seams
+claim: The world seams behave as their stated contracts say
+scope: world seam functions and @nondeterministic functions or files under src-tl (tl0c/det.tl ends the determinism reach at them)
+status: assumed
+trusts: the seam contracts; the host behind them is outside the checker
+tcb:
+measure: f=$CL/assumed.out; [ -s "$f" ] || { [ -f scripts/assumed.sh ] && sh scripts/assumed.sh --summary > "$f" 2> /dev/null; }; if [ -s "$f" ]; then grep -m 1 "^assumed: seam " "$f" | sed "s/^assumed: seam /seam: /; s/$/ annotations/" || echo "no seam line in scripts/assumed.sh --summary"; else echo "not measured here (scripts/assumed.sh --summary counts it)"; fi
+reproduce: sh scripts/assumed.sh --summary
+
+id: assumed_atomic
+claim: @atomic ownership claims hold: an accessor's result declared owned (@mode(return: uncontended)) is not written by another thread
+scope: the @atomic accessors under src-tl with @mode(return: uncontended)
+status: assumed
+trusts: the annotation; the ownership is not checked
+tcb:
+measure: f=$CL/assumed.out; [ -s "$f" ] || { [ -f scripts/assumed.sh ] && sh scripts/assumed.sh --summary > "$f" 2> /dev/null; }; if [ -s "$f" ]; then grep -m 1 "^assumed: uncontended " "$f" | sed "s/^assumed: uncontended /uncontended: /; s/$/ annotations/" || echo "no uncontended line in scripts/assumed.sh --summary"; else echo "not measured here (scripts/assumed.sh --summary counts it)"; fi
+reproduce: sh scripts/assumed.sh --summary

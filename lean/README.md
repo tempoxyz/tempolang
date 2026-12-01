@@ -656,3 +656,74 @@ takes from src-tl/node now (one token changed in a proved function of
 pc_lg_tip20_core.tl fails here), and every Gen0 module that reads a file
 through include_str is elaborated again (so an extract regenerated without
 its Ast fails on Gen0/Ast.lean's guard).
+
+## Machine code: Tl0/X86.lean
+
+A model of the x86-64 subset tl0c emits, over the same Mem: `decodeSeg`
+decodes a code segment's bytes by a linear sweep (refusing every byte
+sequence outside the subset), `exec` runs the decoded instructions, and
+`Refines E f segs Pre K dmax` states that tl0c's code for f refines f's
+semantics: under Pre (for tl0c's @span, `spanPre`) and a depth below dmax
+the source call ends normally, and the code, from any entry state that
+passes the arguments by tl0c's convention (the last of up to three in rax,
+then rcx, rdx; more on the stack) with the source's memory and a stack
+outside every object the source may touch, returns to the caller with the
+source's value, rsp + 8 and every register but rax, rcx, rdx, rsi and rdi
+back, and the source's memory outside its K-byte frame.
+
+`scripts/tl0tv.sh --lean NAME OUT FILE...` writes the statement for a
+function tl0tv validated (Tl0/X86Gen/NAME.lean: its source text, its code
+bytes at the ELF's address, after checking them against the ELF, and the
+obligation); Tl0/X86Word.lean proves it for word.tl's w_store4_s:
+`Tl0.X86.Word.refines`. scripts/audit.sh (docs/CLAIMS.md) checks the
+generated file against the source, the seed and the ELF again.
+
+Tl0/X86Bit.lean proves it for w_pick (`Tl0.X86.Bit.Pick.refines`, one
+machine run per path). Tl0/X86Clz.lean proves it for w_nlz32
+(`Tl0.X86.Clz.Nlz32.refines`) without a run per path: each instruction is a
+lemma naming the next state by its rip, registers and memory (`st_*`), and
+each block of the binary search (cmp, jae, or, shl; and the last cmp
+against 2^31) a lemma over any code holding it at any address (`blk_shl`,
+`blk_lo`), so the 32 paths are five block applications between the
+prologue and the epilogue; the source side runs the evaluator once, with
+its branches kept as if-then-else (`bind_ite`, `leave_ite`). The whole file
+checks in about 10 s.
+Tl0/X86Cmp.lean proves it for w_lt_s (`Tl0.X86.Cmp.refines`), the 256-bit
+compare, the same way: `iter` is one iteration at any limb k (the two loads,
+their address carries, which the @span contract rules out, and the
+compare's three ends: return 1, return 0, the next limb or the loop's end),
+so the four iterations are four applications of it, and the value is `lt4`,
+the top differing limb pair's verdict. It checks in under a minute.
+
+Larger functions go through the symbolic executor of Tl0/X86Sym.lean:
+`absRun` runs decoded code over an abstract state (registers known as
+values or as S + c for the entry rsp S, the frame's 8-byte slots by their
+offset from S, the memory outside the frame, the flags) and returns, with
+the state it reaches, the propositions it could not decide itself (loads
+and stores outside the frame, conditional jumps not taken); `absRun_sound`
+says exec reaches a state the result describes once they hold. simp
+evaluates absRun, since offsets, registers and addresses are constants and
+only values are terms. Tl0/X86Call.lean composes runs across a call
+(exec_add, exec_mono over code that agrees). With CALLS (the leaves a
+function's code calls) and DEPTH (its nested source calls), tl0tv.sh --lean
+puts the callees' code in the statement and their frames in K; Tl0/X86Add.lean
+proves the statement for w_add_c_s and the w_store4_s it calls:
+`Tl0.X86.Add.refines`; Tl0/X86Sub.lean and Tl0/X86Neg.lean do w_sub_s and w_neg_s (the executor to the call, Tl0.X86.Word.run for the
+callee, the executor to the return).
+
+At seed 1e7302a7 (tl0c c7a61f1a: a checked function whose @span a call
+leaves unproven checks the region's end on entry) tl0c's code for
+w_store4_s, w_lt_s, w_load_be32_s, w_store_be32_s, w_add_c_s, w_sub_s and
+w_neg_s changed, and tl0tv no longer validates them: it finds inputs where
+the new entry check traps and tl0's semantics returns. Their statements
+(Tl0/X86Gen/NAME.lean) and proofs (X86Word, X86Cmp, X86Proof/w_load_be32_s,
+X86Proof/w_store_be32_s, X86Add, X86Sub, X86Neg) are about the code of the
+seed each statement records, so they are out of docs/claims.list until
+tl0tv validates the new code and the statements are regenerated and
+re-proved. w_ld, w_st, w_pick, w_nlz32 and w_bswap kept their code (the
+last three moved, and their proofs moved with them) and keep their rows.
+
+What the proof trusts: the Lean kernel; Tl0.Semantics; this model (the
+decoder, each instruction form's meaning, the calling convention as
+Refines states it); the processor. Not tl0tv, tl0c or the seed: the bytes
+are the ELF's, and the decoder reads them.

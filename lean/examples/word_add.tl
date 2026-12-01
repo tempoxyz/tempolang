@@ -11,7 +11,7 @@
 @trusted("passes its three 32-byte word cells") fn w_add_c(d: u64, a: u64, b: u64) -> u64 {
     return w_add_c_s(d, a, b);
 }
-@span(d, 32, a, 32, b, 32) fn w_add_c_s(d: u64, a: u64, b: u64) -> u64 {
+@zero_alloc(strict) @span(d, 32, a, 32, b, 32) fn w_add_c_s(d: u64, a: u64, b: u64) -> u64 {
     let a0 = load64(a);
     let a1 = load64(a + 8);
     let a2 = load64(a + 16);

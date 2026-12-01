@@ -29,8 +29,8 @@
 #              val_full (and par), sync_bench, fin_follow, conc (the
 #              model checker's cases, tests/conc/run.sh); tlnet, bloat, rpconly,
 #              lean, ledger (lean/Invariants: axioms, spec ASTs, the
-#              ledger semantics against tlc run) and tl0tv (tl0c's machine code against tl0's semantics,
-#              scripts/tl0tv.sh) run only when named
+#              ledger semantics against tlc run), tl0tv (tl0c's machine code against tl0's semantics,
+#              scripts/tl0tv.sh) and claims (scripts/audit.sh) run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
 #   SHARD=i/n  only the i-th of n slices of src-tl/tests, of the oracle's
@@ -1288,6 +1288,25 @@ if [ -f scripts/ledger-axioms.sh ] && case ",${GROUP:-}," in *,ledger,*) true ;;
     bad ledger_diff "$(grep -E '^DIVERGE|diverged' "$T/ledger-diff.log" | head -n 4 | tr '\n' ' ')"
   fi
   took ledger
+fi
+
+# HOOK: the claims audit (scripts/audit.sh, docs/CLAIMS.md): every proved
+# row's theorem kernel-checked with no axiom past propext, Quot.sound and
+# Classical.choice, its statement naming its code, its source and code bytes
+# unchanged; every validated row fresh; and tests/claims/run.sh's planted
+# failures each refused. Only when GROUP names claims: it needs elan.
+if [ -f scripts/audit.sh ] && case ",${GROUP:-}," in *,claims,*) true ;; *) false ;; esac && want claims; then
+  if TL0C="$TL0C" sh scripts/audit.sh > "$T/claims.log" 2>&1 && TL0C="$TL0C" sh tests/claims/run.sh > "$T/claims-planted.log" 2>&1; then
+    ok "claims ($(tail -n 1 "$T/claims.log" | sed 's/^audit: ok: //'); $(tail -n 1 "$T/claims-planted.log"))"
+  else
+    bad claims "$(grep -h 'FAIL' "$T/claims.log" "$T/claims-planted.log" | head -n 4 | tr '\n' ' ')"
+  fi
+  if sh scripts/x86-diff.sh 3000 1 "$T/x86diff" > "$T/x86diff.log" 2>&1; then
+    ok "x86 model ($(grep '^x86-diff: [0-9]' "$T/x86diff.log" | sed 's/^x86-diff: //'))"
+  else
+    bad x86_diff "$(grep -E 'DIVERGE|FAIL' "$T/x86diff.log" | head -n 4 | tr '\n' ' ')"
+  fi
+  took claims
 fi
 
 # A network of tempolang validators only (tests/node/tlnet/run.sh): 5 of 7
