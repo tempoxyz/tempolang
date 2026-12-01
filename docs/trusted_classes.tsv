@@ -121,14 +121,7 @@ src-tl/crypto/secp256k1.tl	k6_rtab	jit_cpu	crypto
 src-tl/crypto/secp256k1.tl	k6_adds	crypto_core	crypto
 src-tl/crypto/secp256k1.tl	k6_shamir	jit_cpu	crypto
 src-tl/crypto/secp256k1.tl	ecb_ninv	jit_cpu	crypto
-src-tl/crypto/secp256k1.tl	ecv_fill	region_global	crypto
-src-tl/crypto/secp256k1.tl	ecv_gaddr	crypto_core	crypto
-src-tl/crypto/secp256k1.tl	ecv_lane_put	region_global	crypto
-src-tl/crypto/secp256k1.tl	ecv_lane_copy	region_global	crypto
-src-tl/crypto/secp256k1.tl	ecv_got	region_global	crypto
 src-tl/crypto/secp256k1.tl	ecv_run	jit_cpu	crypto
-src-tl/crypto/secp256k1.tl	ecv_inv8n	region_global	crypto
-src-tl/crypto/secp256k1.tl	ecv_inv8p	region_global	crypto
 src-tl/crypto/secp256k1.tl	ecv_batch	jit_cpu	crypto
 src-tl/crypto/secp256k1.tl	ecv_sqrt	jit_cpu	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_word	region_global	crypto
