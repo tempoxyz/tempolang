@@ -1,0 +1,14 @@
+# xe_nb.tl xe_init took TL_XE as read: 0 off, 1 X-M1, 2 shadow, 3 the hot
+# segment, 4 with the sealer, and any other value fell through to whichever
+# branch tested it last, so TL_XE=5 ran silently as some mode (the offline
+# builder built its blocks; the validator started and ran them). The fix
+# (xe_mode_env) answers XE_MODE_BAD for anything above 4 and the node
+# refuses to start; the edit lets every value below 255 through again, and
+# tests/node/xe_x3's TL_XE=5 run on txg builds blocks instead of being
+# refused.
+class=missing-validation
+fix="fix(xe): refuse a TL_XE that names no mode at node start"
+file=xe/xe_nb.tl
+edit='s/    let v = xe_getenv\(bufaddr\(xe_k1\), 6\);\n    if v <= 4 \{/    let v = xe_getenv(bufaddr(xe_k1), 6);\n    if v <= 254 {/'
+test='X3_ONLY=txg sh tests/node/xe_x3/run.sh "$TL0C"'
+want='TL_XE=5 \(no mode\) ran'

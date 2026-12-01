@@ -211,3 +211,8 @@ drv_fuel_nounit 1
 d3h_owner_wipe 60 mem
 mc_fline_commit_159 20
 mc_commit_unsynced 20
+x3_first_hot 140 solo
+xe_mode_unknown 55
+xsg_dead_stage 5
+xsg_drop_marks 5
+xn_stop_unjoined 5
