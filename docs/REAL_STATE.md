@@ -46,8 +46,10 @@ CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, N=3 interleaved, every load befo
 - **Memory** (de9119278's rule): every over-disk3 run valid, memory.events high/max/oom/oom_kill 0/0/0/0,
   workingset_refault_file 0. Every xem run was OOM-killed (exit 137): INVALID(mem: oom=1, anon+shmem 99.3% of the cap
   at 10 GiB, 92.3% at 75 GiB).
-- Main's restart canary TL_D3S_XCAN=1 is red at this commit (a fix is in progress); it does not touch these
-  throughput rows.
+- Main's restart canary TL_D3S_XCAN=1 is not red: it was green on main at 796cc9e54 (20 passed, 0 failed, twice).
+  It does not touch these throughput rows.
+- r3's eviction under the stager (TL_D3_R3_EVICT) is off in these rows. It had a merge-root bug under
+  TL_D3_R3_PROV=0, fixed or being fixed; none of these rows ran it.
 
 | 150k offered | Included tx/s (3 runs) | Median | Offered | Block p50 / p99 | CPU / tx | Cores | anon+shmem / file peak | Chain import |
 |---|---|---|---|---|---|---|---|---|
