@@ -322,7 +322,7 @@ fn sc_root() -> u64 {
     }
     st_par_w = 3;
     st_par_split = 1000;
-    st_compact();
+    st_compact_load();
     st_par_w = 0;
     sc_check(mm_gap > 0, 9, 4, 1);
     state_root(r2);

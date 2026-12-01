@@ -1813,6 +1813,7 @@ fn node_start(gen: u64) -> u64 {
     // the handler's and exec's buffers, mapped before any fork (node/handler.tl hd_static_init)
     hd_static_init();
     nd_warm();    // the node's first-use buffers at startup, before any fork
+    st_warm();    // the store's first-use mappings, before any fork (node/state_full.tl)
     // the history ring's MiB (node/state_full.tl sfh_init; 0: its default)
     nd_sfh_mb = imp_env(bufaddr(vg_k_sfh), 10, 0);
     sf_hist_warm();               // that ring mapped now, before any fork (node/state_full.tl)
