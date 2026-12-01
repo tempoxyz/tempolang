@@ -69,8 +69,9 @@ done
 SNAP=$S/node/snap.tl
 case " $ST " in *"/state_full.tl "*) ;; *) SNAP="$S/node/snap_stub.tl";; esac
 # disk3's speculative build child (node/state_disk3_fx.tl, which calls into
-# node/propose.tl) in place of sources.sh's stubs for the store-only builds
-if [ "${SF_DISK:-0}" = 3 ]; then HOOKS=$(echo " $HOOKS " | sed "s| $S/node/state_disk3_fxs.tl | $S/node/state_disk3_fx.tl |; s|^ *||; s| *$||"); fi
+# node/propose.tl; with it the worker's selection, node/state_disk3_pws.tl)
+# in place of sources.sh's stubs for the store-only builds
+if [ "${SF_DISK:-0}" = 3 ]; then HOOKS=$(echo " $HOOKS " | sed "s| $S/node/state_disk3_fxs.tl | $S/node/state_disk3_fx.tl $S/node/state_disk3_pwr.tl $S/node/state_disk3_pws.tl |; s|^ *||; s| *$||"); fi
 VGP="$S/node/val_glue_prop.tl"
 # the store interface: the in-memory fake for STATE_FILES=full only; disk3
 # (sources.sh SF_DISK=3) links its own pp_st_* (node/state_disk3_pipe.tl),
@@ -80,8 +81,11 @@ VGP="$S/node/val_glue_prop.tl"
 PST=${PIPE_ST-}
 [ -n "$PST" ] || [ "${SF_DISK:-0}" != 0 ] || PST="$S/node/pipe_st_full.tl"
 [ "${SF_DISK:-0}" = 3 ] || PST="$PST $S/node/pipe_st_sf.tl"
-# PIPE_XE: node/pipe.tl's xe build provider (default node/pipe_xe_none.tl's stubs)
-[ "${PIPE_PROPOSE:-0}" = 1 ] && VGP="$S/node/pipe.tl $PST ${PIPE_XE:-$S/node/pipe_xe_none.tl} $S/node/pipe_cand.tl $S/node/pipe_glue.tl"
+# PIPE_XE: node/pipe.tl's xe build provider (default node/pipe_xe_none.tl's stubs);
+# its disk3 build-worker provider: node/pipe_d3q.tl on disk3, else node/pipe_d3q_none.tl's stubs
+PD3Q=$S/node/pipe_d3q_none.tl
+[ "${SF_DISK:-0}" = 3 ] && PD3Q=$S/node/pipe_d3q.tl
+[ "${PIPE_PROPOSE:-0}" = 1 ] && VGP="$S/node/pipe.tl $PST ${PIPE_XE:-$S/node/pipe_xe_none.tl} $PD3Q $S/node/pipe_cand.tl $S/node/pipe_glue.tl"
 # STATE_FILES=xe: xe's glue (sources.sh XE_GLUE, src-tl/xe/xe_glue.tl), a
 # lone validator proposing through xe's pipeline, after node/pipe_cand.tl
 # (every proposal kept in JOURNAL.cand before the vote, as PIPE_PROPOSE=1's)
