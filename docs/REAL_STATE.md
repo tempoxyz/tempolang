@@ -500,6 +500,14 @@ L: per-block XP/P lines over the whole run.
   a block of disk3's commit, finalize and view advance on L. With TL_XE_SRC=0 the same reads were 0.11-0.16 per
   transaction (386fc444's counters, same box).
 
+## xe leader on main 7bf82568: the prune lane's total and the profile (2026-12-01)
+
+*Scope: lone validator, tip20 hot shape, bloat1gf, 150k offered, TL_XE_FULL=1, 60 s cold. Not a node-vs-node comparison.*
+
+m4-metal-large AMS (EPYC 9254, sv_zZOo0lK6OaKQY), gate 4,059-4,060 MHz before every run; a2d472ce against 7bf82568 at text pads 0/1024/2048, interleaved; every chain replayed all_ok by a STATE_FILES=full validator. L CPU 5.20-5.22 -> 4.15-4.19 us/tx (-20%), L busy 81-82% -> 66-67%, landed 138.6-139.4k -> 140.6-141.0k.
+
+**Where L's 4.16 us/tx goes (perf, 12.3k samples; JIT given to its caller):** execution 1.91 (x3_hot 0.83: x3_prep 0.35, of it x3_walk 0.17 and keccak 0.10; x3_keys 0.18; x3_ring_need 0.11 since #967; xe_block_begin -> x3_put_nonce 0.34: its sstores 0.18, the early r3 stream 0.09, its slot-table prefetch 0.12; the receipts root xsl_mpt_root 0.40), finalize 0.95 (rpc_after_block 0.49: receipt-log encoding 0.23, kernel 0.07; vt_at/ovl_open 0.17; mp_seen_n 0.14; ovl_commit 0.09), seal 0.59 (ovl_seal 0.23 self, xpp_txroot 0.20, the block's candidate copy kept on disk before the vote ppc_keep 0.08 kernel), broadcast np_build/pp_cpy 0.11, admission's drain 0.10. keccak256_many under all of it 0.73. Syscalls on L in 8 s: 23,641 clock_gettime, 1,910 futex, 1,844 nanosleep, 1,550 getrusage, 1,542 poll, 377 write (125 us each: ppc_keep's appends).
+
 ## xe leader on main 44364cf0: the three cuts stacked, and the profile (2026-11-30)
 
 *Scope: lone validator, tip20 hot shape, bloat1gf, 150k offered, TL_XE_FULL=1, 60 s cold. Not a node-vs-node comparison.*
