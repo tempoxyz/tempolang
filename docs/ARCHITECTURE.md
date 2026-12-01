@@ -2550,6 +2550,37 @@ the store (`moved`), a store one byte past K (`past`), a mask from a
 variable (`var`), a wrapping offset (`wrap`) and a second global set from
 a local copy plus 8 (`alias`).
 
+Once-set globals (tl0c/safety.tl sf_once_sets, sf_once_post, sf_gstay).
+Most node buffers are span globals an initializer allocates once, read in
+functions that cannot see a guard, so a read where the interval prover does
+not know g nonzero got no span. Two facts give one without a runtime check.
+When a call of an `@once` function f returns, its guard var G is nonzero (73
+proves the region sets G before anything can enter it again and that every
+assignment of G leaves it nonzero), and so is every span global h whose one
+assignment in the program is a top-level statement `h = A(...);` of f's region
+ahead of every return in it, A an allocation (as 73 reads G's: arena_alloc,
+mmap, a fresh wrapper such as nd_alloc) or a function whose
+`@span(return, K)` gives K >= 1 bytes, when every assignment of G is in f's
+region and f is on no call cycle: G nonzero means f's region started, and
+since nothing in it can enter f again or return before h's store, h was
+stored, never to be stored again. Neither G nor h may have a nonzero
+initializer, a bufaddr argument naming it (a raw store could set it) or a
+local, parameter or field of its name. And since none of these globals can
+go back to 0, a call that may store one keeps a known-nonzero lower bound
+(sf_gstay; any other tracked global still goes back to [0, hi]). The fact
+is set at the call in the walk itself, so a call in one branch, or on the
+right of `&&` or `||`, gives nothing after the join, and a read in a function
+that does not call f (an import step under a driver's lazy `imp_init`) gets
+nothing: that needs facts at function entry (the meet over call sites) and an
+allocation that dominates main's loop. It is a checker fact: the machine code
+is the same. `tests/safety/ok_once_set.tl` (both guard shapes, a read after
+another call and after a call in a branch, exit 0) and
+reject_once_set_{before,zero,two,return,cycle,branch,cond,andand,addr}.tl
+(each 65: a read before the call, h stored 0 elsewhere, another @once region
+setting the guard first, a return between the guard's set and h's store,
+the region re-entering f through a helper, h stored in a branch, the call on
+one branch, the call right of `&&`, and the guard named by bufaddr) pin it.
+
 Word spans are checked, not trusted. A RG_SPAN form carries its scale in
 its length (K * SYM_CAP + n, read back by rg_sn and rg_sk), so every copy
 of a form (a let, an argument, a call result) keeps it. In the body of

@@ -220,6 +220,17 @@ var sf_og: [u64; SYM_CAP];
 var sf_oset: [u8; SF_FN];
 var sf_ogs: [u64; SF_FN];
 var sf_shf: [u64; SYM_CAP];
+// Once-set globals (sf_once_sets, after sf_sccs; docs/ARCHITECTURE.md
+// "Once-set globals"): per symbol, 1 when no store can leave it 0 once it
+// is nonzero (the walk keeps its lower bound across calls); per function,
+// the first other global a return from it leaves nonzero (+ 1) and per
+// symbol the next one (+ 1); per symbol, its assignments in the program,
+// and 1 when a bufaddr argument names it or its initializer is not 0.
+var sf_gstk: [u8; SYM_CAP];
+var sf_osh: [u64; SF_FN];
+var sf_osx: [u64; SYM_CAP];
+var sf_gasn: [u64; SYM_CAP];
+var sf_gadr: [u8; SYM_CAP];
 var sf_shp: [u64; SYM_CAP];
 // The shadowing local's scope end (its block's closing brace); per @once
 // function the token of its guard var's set; sf_reaches' marks and queue.
@@ -2229,7 +2240,7 @@ fn sf_gh_call(n: u64) -> u64 {
                 hit = ((sf_mb[x] >> (bi % 64)) & 1) != 0;
             }
             if hit {
-                sf_set(g, 3, 0, sf_ghi(g));
+                sf_set(g, 3, sf_gstay(g), sf_ghi(g));
                 let ic2 = sf_ver[g];
                 if ic2 >= T0_U64_MAX {
                     fail_at(1, 0);
@@ -2651,6 +2662,219 @@ fn sf_once_assigns() -> u64 {
     return 0;
 }
 
+
+// Once-set globals (docs/ARCHITECTURE.md "Once-set globals"). When a call
+// of @once function f returns, its guard var G is nonzero: 73 proves the
+// region sets G before anything can enter it again, and that every
+// assignment of G anywhere leaves it nonzero. Another global h is nonzero
+// too when h is a span global (rg_gspans) whose one assignment in the
+// program is a top-level statement "h = A(...);" of f's region, A an
+// allocation (as 73 reads G's: sf_alloc_at or sf_fresh) or a function
+// whose @span(return, K) gives K >= 1 bytes, ahead of every return in the
+// region; every assignment of G is in f's region; f is on no call cycle;
+// and neither G nor h is named by a bufaddr argument, has a nonzero
+// initializer or a local, parameter or field of its name. Then G nonzero
+// means f's region started, and since nothing it calls can enter f again
+// and nothing in it returns before h's store, it stored h, and h is never
+// stored again. Both never go back to 0 (sf_gstk), so a walk keeps a
+// known-nonzero lower bound across later calls (sf_gstay).
+fn sf_once_sets() -> u64 {
+    let n = t0_n_tok;
+    if n > MAX_TOK {
+        fail_at(1, 0);
+    }
+    let t = 1;
+    while t < n && t + 6 < n fuel MAX_TOK {
+        if sf_tk(t) == TK_IDENT {
+            let s = sf_ts(t);
+            if s >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            if sf_isp(t + 1, P_EQ) && !sf_isp(sf_csub(t, 1), P_DOT) && !sf_iskw(sf_csub(t, 1), S_LET) {
+                if sf_iskw(sf_csub(t, 1), S_VAR) {
+                    sf_gadr[s] = 1;
+                } else {
+                    let ca = sf_gasn[s];
+                    if ca < T0_U64_MAX {
+                        sf_gasn[s] = ca + 1;
+                    }
+                }
+            }
+            if sf_iskw(sf_csub(t, 1), S_VAR) && sf_isp(t + 3, P_EQ) && !(sf_tk(t + 4) == TK_NUM && sf_tv(t + 4) == 0 && sf_isp(t + 5, P_SEMI)) {
+                sf_gadr[s] = 1;
+            }
+            if s == S_BUFADDR && sf_isp(t + 1, P_LP) {
+                let e = sf_match(t + 1);
+                let u = t + 2;
+                while u < e && u < n fuel MAX_TOK {
+                    if sf_tk(u) == TK_IDENT {
+                        let a = sf_ts(u);
+                        if a >= SYM_CAP {
+                            fail_at(1, 0);
+                        }
+                        sf_gadr[a] = 1;
+                    }
+                    u = u + 1;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    let i = 0;
+    while i < n_fl && i < SF_FN fuel SF_FN {
+        sf_osh[i] = 0;
+        let gs = sf_ogs[i];
+        if gs != 0 && gs <= SYM_CAP && sf_once[sf_fs(i)] != 0 {
+            let g = gs - 1;
+            if rg_gshd[g] == 0 && sf_gadr[g] == 0 {
+                sf_gstk[g] = 1;
+                sf_once_more(i, g);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Function i's list gains global h (its one assignment is in i).
+fn sf_os_add(i: u64, h: u64) -> u64 {
+    if i >= SF_FN || h >= SYM_CAP || h >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    sf_osx[h] = sf_osh[i];
+    sf_osh[i] = h + 1;
+    return 0;
+}
+
+// The other globals @once function i's region (guard var g) surely stores
+// before a return from i (sf_once_sets).
+fn sf_once_more(i: u64, g: u64) -> u64 {
+    if i >= SF_FN || g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if sf_cyc[i] != 0 {
+        return 0;
+    }
+    let rs = sf_ors[i];
+    let re = sf_ore[i];
+    if rs == 0 || re > MAX_TOK - 8 || rs >= re {
+        return 0;
+    }
+    // every assignment of G is in the region
+    let ng = 0;
+    let j = rs;
+    while j < re fuel MAX_TOK {
+        if sf_tk(j) == TK_IDENT && sf_tv(j) == g && sf_isp(j + 1, P_EQ) && !sf_isp(sf_csub(j, 1), P_DOT) && !sf_iskw(sf_csub(j, 1), S_LET) {
+            if ng >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            ng = ng + 1;
+        }
+        j = j + 1;
+    }
+    if ng != sf_gasn[g] {
+        return 0;
+    }
+    // the region's top-level stores ahead of its first return
+    let d = 0;
+    j = rs;
+    while j < re fuel MAX_TOK {
+        if sf_isp(j, P_LB) {
+            if d >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            d = d + 1;
+        } else if sf_isp(j, P_RB) {
+            if d == 0 {
+                return 0;
+            }
+            d = d - 1;
+        } else if sf_iskw(j, S_RETURN) {
+            return 0;
+        } else if d == 0 && sf_tk(j) == TK_IDENT && sf_isp(j + 1, P_EQ) && (j == rs || sf_isp(sf_csub(j, 1), P_SEMI) || sf_isp(sf_csub(j, 1), P_RB)) {
+            let h = sf_ts(j);
+            if h >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            let r = j + 2;
+            if h != g && rg_gcand(h) && rg_gsp[h] != 0 && rg_gbad[h] == 0 && rg_gshd[h] == 0 && sf_gadr[h] == 0 && sf_gasn[h] == 1 && sf_tk(r) == TK_IDENT && sf_isp(r + 1, P_LP) && sf_isp(sf_match(r + 1) + 1, P_SEMI) {
+                let al = sf_alloc_at(r) || sf_fresh(sf_ts(r));
+                if !al {
+                    let k = rg_grhs(r);
+                    al = k != 0 && k != SF_NONE && rg_gdep == 0;
+                }
+                if al {
+                    sf_gstk[h] = 1;
+                    sf_os_add(i, h);
+                }
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// After a call of n returns: the globals it leaves nonzero (sf_once_sets).
+fn sf_once_post(n: u64) -> u64 {
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if sf_fi[n] == 0 || sf_once[n] == 0 {
+        return 0;
+    }
+    let j = sf_fn_of(n);
+    if j >= SF_FN {
+        fail_at(1, 0);
+    }
+    let g = sf_ogs[j];
+    if g != 0 && g <= SYM_CAP && sf_gstk[g - 1] != 0 {
+        sf_once_nz(g - 1);
+    }
+    let h1 = sf_osh[j];
+    let q = 0;
+    while h1 != 0 && q < SYM_CAP fuel SYM_CAP {
+        q = q + 1;
+        let h = h1 - 1;
+        if h >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        sf_once_nz(h);
+        h1 = sf_osx[h];
+    }
+    return 0;
+}
+
+// Global h is known nonzero from here (sf_once_post).
+fn sf_once_nz(h: u64) -> u64 {
+    if h >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if sf_loc[h] == 0 {
+        sf_gtrack(h);
+    }
+    let hi = sf_ghi(h);
+    if sf_loc[h] == 3 && hi != 0 {
+        sf_set(h, 3, 1, hi);
+        let v = sf_ver[h];
+        if v >= T0_U64_MAX {
+            fail_at(1, 0);
+        }
+        sf_ver[h] = v + 1;
+    }
+    return 0;
+}
+
+// A tracked global's lower bound after a call that may store it: 1 when
+// it is known nonzero now and never goes back to 0 (sf_gstk), else 0.
+@total fn sf_gstay(g: u64) -> u64 {
+    if g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if sf_gstk[g] != 0 && sf_vlo[g] != 0 && sf_ghi(g) != 0 {
+        return 1;
+    }
+    return 0;
+}
 
 // ---- high-water and first-use blocks ----
 //
@@ -5007,7 +5231,7 @@ fn sf_set(s: u64, l: u64, lo: u64, hi: u64) -> u64 {
             fail_at(1, 0);
         }
         if sf_loc[g] == 3 {
-            sf_set(g, 3, 0, sf_ghi(g));
+            sf_set(g, 3, sf_gstay(g), sf_ghi(g));
             let ic2 = sf_ver[g];
             if ic2 >= T0_U64_MAX {
                 fail_at(1, 0);
@@ -6738,6 +6962,7 @@ fn sf_call(n: u64) -> u64 {
         es_call_pre(n, base, na);
         es_mcall(n);
         sf_gh_call(n);
+        sf_once_post(n);
     }
     if sf_user(n) && sf_pcol {
         if n >= SYM_CAP {
@@ -9734,6 +9959,7 @@ fn sf_check() -> u64 {
     sf_once_assigns();
     sf_dfs();
     sf_sccs();
+    sf_once_sets();
     sf_infer_ranges();
     sf_param_ranges();
     // Size taint's summaries (tl0c/taint.tl), which the walks' sinks read.

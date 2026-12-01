@@ -251,7 +251,7 @@ mechanism, not per-function proofs.
 
 | class | what the reason stands for (the obligation) | regions lane | crypto lane | syscall lane | general mechanism |
 |---|---|---|---|---|---|
-| region_global | a global pointer is 0 or a block, mapping or shared region of known size made once; the index is checked or masked | 440 | 17 | 0 | span globals (tl0c/region.tl rg_gspans) widened: any @span(return, n) allocator, constant-expression sizes, returns after a halt never reached, regions carved from one mapping (xm_at), pointer tables, (pointer, length) global pairs |
+| region_global | a global pointer is 0 or a block, mapping or shared region of known size made once; the index is checked or masked | 440 | 17 | 0 | span globals (tl0c/region.tl rg_gspans) widened: any @span(return, n) allocator, constant-expression sizes, returns after a halt never reached, regions carved from one mapping (xm_at), pointer tables, (pointer, length) global pairs; once-set globals (tl0c/safety.tl sf_once_sets: nonzero after a call of the @once function whose region stores them, kept across later calls) |
 | region_param | a pointer parameter or call result has the bytes the caller promises | 89 | 8 | 0 | the promise as a declared @span / @span(return) the checker proves at every call |
 | call_unchecked | a wrapper over code that was not checked yet | 119 | 0 | 0 | none needed once the callee checks: the wrapper's own sites prove |
 | hook | a seam the node or a driver defines (several definitions) | 42 | 0 | 0 | each definition checked in the build that links it |
