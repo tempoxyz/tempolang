@@ -1233,6 +1233,19 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   process idle (no split prefetch) the banks were published for 3 of ~62 adoptions (skip=59); with the
   knob 62 were published, none skipped, 56 installed by the validator, runs alike; busy alike too; canary
   TL_V2SX_CAN=3 (the mempool process installs banks all the same) caught by the miss check.
+  **TL_V2_RDCH=1** (default 0, until a box A/B; store/v2.tl `v2rc_*`, docs/DISK_NODE.md 9.6): a view advance
+  that loads (no bank, a refused bank, TL_D3R_SXOWN=1's mempool process, TL_V2_SHX=0) reads again only the
+  chunks whose directory record (both keys, page id, checksum) the new generation changed and keeps the
+  reader's own buffers for the rest; one moving off a bank copies the bank's unchanged chunks and checks the
+  bank's state word after the copy (a full load, rdch_fail, when the stager rewrote it meanwhile). The bank
+  install itself is unchanged (every directory record checked, then the pointers switched). The L line then
+  ends "rdch_ld= rdch_keep= rdch_copy= rdch_read= rdch_full= rdch_fail= rdch_chunks= rdch_us=" (the
+  validator's own advances; v2rc_stat). What it can save is the chunks no merge touched: P pages a merge
+  rewrites at random touch about C(1 - e^(-P/C)) of C chunks, so the saving is large only when a merge's
+  rewritten pages are few against the index's chunks (hot keys, frequent merges) and small otherwise
+  (est.). Tests (sx_runs): rdch (with banks), rdch-own (TL_D3R_SXOWN=1), rdch-off (TL_V2_SHX=0) and
+  rdch-chk (TL_V2_RDCH=2: every kept chunk compared with its page) alike, rdch_ld >= 1 and rdch_fail = 0;
+  rdch-can (TL_V2_RDCH=7: each load keeps one changed slot-index chunk as it was, no banks) caught.
 - **Memory line**: every TL_D3_MEM idle passes between blocks (default 64; 0 none) "state_disk3 mem:
   r3 MiB s max m table MiB t budget MiB b ring MiB r freed MiB f pinned p skipped k": r3's workers'
   trie nodes in use (r3_wstat 7, 128 bytes a unit) summed and the largest worker's, the record table's

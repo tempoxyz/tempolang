@@ -156,6 +156,9 @@ part 2 && [ -f tests/store/v2g.sh ] && { sh tests/store/v2g.sh ${V2G:-2 60} || f
 part 1 && [ -f tests/store/v2_ring.sh ] && { sh tests/store/v2_ring.sh || fail=1; }
 # datadir v2's M2 path (WAL, delta layers, merger) on a real file under SIGKILL
 part 2 && [ -f tests/store/v2_kill.sh ] && { sh tests/store/v2_kill.sh ${V2_KILL:-} || fail=1; }
+# a forked reader's advances reloading only the changed index chunks
+# (store/v2.tl TL_V2_RDCH) against every chunk read, banks, canary
+part 1 && [ -f tests/store/v2_rdch.sh ] && { sh tests/store/v2_rdch.sh ${V2_RDCH:-} || fail=1; }
 # disk3's batched cold reads (store/v3_pf.tl) against v2's own reads
 part 1 && [ -f tests/store/v3_pf.sh ] && { sh tests/store/v3_pf.sh || fail=1; }
 # the bloat holders WORKLOAD=cold loads send to (scripts/storage/holders.py)
