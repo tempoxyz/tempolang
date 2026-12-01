@@ -22,9 +22,12 @@
 // diff) builds inline (pr_begin, pp_xbuild) in the same call. Each job
 // taken prints
 //   PQ <number> n=<transactions> sel=<1: the worker selected> post_us=
-//     job_us= (pickup to done) wait_us= (L's wait for it) take_us=
-//     apply_us= wsel_us= (the worker's pool apply and selection)
-//     posted= taken= refused= resync= mismatch= ckbad= (totals)
+//     job_us= (pickup to done) wait_us= (L's wait for it at the take)
+//     take_us= apply_us= wsel_us= (the worker's pool apply and
+//     selection) posted= taken= refused= resync= mismatch= ckbad=
+//     (totals) early=<1: posted at the end of the last call, TL_D3_PWE>
+//     age_us=<the post's end to the take's wait> eposted= etaken= (early
+//     jobs posted, and taken up by the next call: totals)
 
 @deterministic;
 
@@ -33,12 +36,27 @@ enum D3qPj {
     Posted,
 }
 var d3q_pj: D3qPj;                    // the block pp_exec executes is a worker job
-var d3q_ppar: [u8; 32];               // its parent
 var d3q_rxk: [u8; 32];                // its receipts' key until pp_post keeps them
-var d3q_pw0: u64;                     // L's wait's start (r3s_now)
-var d3q_ppus: u64;                    // the job's post us
-var d3q_npost: u64;                   // jobs posted
 var d3q_ntake: u64;                   // jobs taken
+// (its parent d3q_ppar, post us d3q_ppus, post end d3q_pw0 and the posts
+// d3q_npost: node/state_disk3_pws.tl d3q_pp_post's)
+// TL_D3_PWE=1 (off by default): the next block's job armed at the end of
+// each pipelined call (d3q_pp_arm, from node/pipe_glue.tl) on the pending
+// block's provisional digest, and posted (node/state_disk3_pws.tl
+// d3q_eidle, from the node's idle step) once the next call is due within
+// the worker's last job time, so the worker builds it while the validator
+// is between calls; the next call's step c takes it (d3q_pp_begin) when
+// its parent is still that digest and it has no extra data, else drops it.
+enum D3qPe {
+    Unread,
+    Off,
+    On,
+}
+var d3q_pe: D3qPe;
+var d3q_kpe: [u8; 16] = "TL_D3_PWE=";
+var d3q_eu: u64;                      // 1: this call's job is the early one (the PQ line's early=)
+var d3q_age: u64;                     // the taken job's age at the take's wait (us)
+var d3q_estg: [u64; 8];               // the call's build stages, kept across the early post
 
 // 1 when the pipeline's provider is the build worker: TL_D3_PW=1. The
 // worker and its mappings come from the node's idle step (node/
@@ -70,39 +88,132 @@ session Build {
 // provisional when pp_exec gave the build no real parent hash (PP_PROV).
 @span(parent, 32) fn d3q_pp_begin(parent: u64, view: View, ts_ms: Millis) -> Selected {
     d3q_pj = D3qPj.No;
+    d3q_eu = 0;
+    if d3q_ej != D3qEj.No {
+        // the job armed at the last call's end (d3q_pp_arm): this block's
+        // when it was posted and is still live on this parent, else dropped
+        // (the worker finishes it on its own) or never posted
+        let ej = d3q_ej;
+        d3q_ej = D3qEj.No;
+        if ej == D3qEj.Posted && ovl_pw_live() == 1 && d3q_pj_live() == 1 && vt_extra_n == 0 && mem_eq(parent, bufaddr(d3q_ppar), 32) == 1 {
+            d3q_pj = D3qPj.Posted;
+            d3q_eu = 1;
+            d3q_neuse = wadd(d3q_neuse, 1);
+            pr_fx_t0 = imp_now_ms();            // the take's deadline from now
+            pr_fee_own(ts_ms, 0);
+            return 1;
+        }
+        if ej == D3qEj.Posted {
+            pr_fx_reap(0);
+            d3q_pipe(0, 0);
+        }
+    }
     if ovl_pw_on() == 1 && d3b_v[1] != 0 {
-        pr_fx_reap(0);
-        pr_sp_ok = 0;
-        let h = pr_fxm();
-        pr_fx_gen = wadd(pr_fx_gen, 1);
-        store64(h, pr_fx_gen);
-        store64(h + 8, 1);
-        store64(h + 32, view);
-        store64(h + 40, vt_ctx_pview);
-        store64(h + 48, vt_ctx_epoch);
-        store64(h + 56, ts_ms);
-        mem_copy(h + 104, parent, 32);
-        store64(h + PR_FX_RX, 0);
-        store64(h + 368, 0);
-        pr_fx_t0 = imp_now_ms();
         let prov = 0;
         if imp_b_preal == 0 {
             prov = 1;
         }
-        d3q_pipe(1, prov);
-        let t0 = r3s_now();
-        if ovl_pw_post(parent, view, ts_ms) == 1 {
-            mem_copy(bufaddr(d3q_ppar), parent, 32);
+        if d3q_pp_post(parent, view, ts_ms, prov) == 1 {
             d3q_pj = D3qPj.Posted;
-            d3q_pw0 = r3s_now();
-            d3q_ppus = wsub(d3q_pw0, t0) / 1000;
-            d3q_npost = wadd(d3q_npost, 1);
             pr_fee_own(ts_ms, 0);           // (pp_xbuild's @after: on every path; the post resolved it)
             return 1;
         }
-        d3q_pipe(0, 0);
     }
     return pr_begin(parent, view, ts_ms);
+}
+
+// 1 when TL_D3_PWE=1 (read once).
+fn d3q_pe_on() -> u64 {
+    if d3q_pe == D3qPe.Unread {
+        d3q_pe = D3qPe.Off;
+        if imp_env(bufaddr(d3q_kpe), 10, 0) == 1 {
+            d3q_pe = D3qPe.On;
+        }
+    }
+    if d3q_pe == D3qPe.On {
+        return 1;
+    }
+    return 0;
+}
+
+// node/pipe_glue.tl after a pipelined call proposed out on view (its
+// cadence set, TL_D3_PWE=1): the next block's job armed on the pending
+// block's provisional digest (or, with none pending, on out) with this
+// call's context, due when the next
+// call is (node/val_glue.tl vg_pace_wait on out); posted here when that is
+// within the worker's last job time (the proposal's measures, node_propose's
+// P line, and the sealed block's bytes, pp_redone's, put back after it),
+// else from the idle step (node/state_disk3_pws.tl d3q_eidle). 1 posted,
+// else 0.
+@span(out, 32) fn d3q_pp_arm(view: View, out: u64) -> u64 {
+    if d3q_ej == D3qEj.Posted && ovl_pw_live() == 1 {
+        return 0;
+    }
+    d3q_ej = D3qEj.No;
+    if pp_prov != PpProv.D3w || d3q_pe_on() == 0 || ovl_pw_on() == 0 || vt_extra_n != 0 {
+        return 0;
+    }
+    // on the pending block (step c's next block), or with none pending on
+    // out itself (the next call's step b: pp_fresh on a real parent)
+    let t = pp_tok[0];
+    if t != 0 {
+        let q = pp_slot(t);
+        mem_copy(bufaddr(d3q_ppar), bufaddr(pp_dg) + 32 * q, 32);
+        d3q_ets = pp_tm[q];
+        d3q_eprov = 1;
+    } else {
+        let so = vt_find(out);
+        if so >= VT_N {
+            return 0;
+        }
+        mem_copy(bufaddr(d3q_ppar), out, 32);
+        d3q_ets = vt_ms[so];
+        d3q_eprov = 0;
+    }
+    d3q_estep = pp_tsstep;
+    d3q_eview = view;
+    d3q_eep = vt_ctx_epoch;
+    d3q_epv = vt_ctx_pview;
+    let now = vt_now_ms();
+    d3q_edue = wadd(now, vg_pace_wait(out, sk_now_ms()));
+    d3q_etry = 0;
+    d3q_ej = D3qEj.Armed;
+    if d3q_edue > wadd(now, d3q_elead) || mp_live == 0 || d3b_v[1] == 0 {
+        return 0;
+    }
+    let nsel = pr_nsel;
+    let gas = pr_gas;
+    let ms = pr_ms;
+    let msel = pr_ms_sel;
+    let mex = pr_ms_exec;
+    let cap = pr_selcap;
+    let pre = pr_pre;
+    let code = vt_propose_code;
+    let g = 0;
+    while g < PR_G_N && g < 8 fuel 8 {
+        d3q_estg[g] = pr_stg[g];
+        g = g + 1;
+    }
+    d3q_etry = now;
+    let ok = d3q_epost();
+    pr_nsel = nsel;
+    pr_gas = gas;
+    pr_ms = ms;
+    pr_ms_sel = msel;
+    pr_ms_exec = mex;
+    pr_selcap = cap;
+    pr_pre = pre;
+    vt_propose_code = code;
+    g = 0;
+    while g < PR_G_N && g < 8 fuel 8 {
+        pr_stg[g] = d3q_estg[g];
+        g = g + 1;
+    }
+    let s = vt_find(out);
+    if s < VT_N {
+        pp_xbuf(vt_raw[s], vt_len[s]);
+    }
+    return ok;
 }
 
 // pp_xbuild's step for a posted job: its block open on the parent with
@@ -115,8 +226,10 @@ fn d3q_pp_build(b: Selected, view: View) -> PpErr {
     if w == 0 {
         w = 30000;
     }
+    let tw = r3s_now();
+    d3q_age = wsub(tw, d3q_pw0) / 1000;
     let st = ovl_pw_wait(wadd(wadd(pr_fx_t0, w), PR_FX_WAIT_MS));
-    let wt = wsub(r3s_now(), d3q_pw0) / 1000;
+    let wt = wsub(r3s_now(), tw) / 1000;
     pr_fx_reap(st);
     if st != 2 {
         let e = PpErr.Exec;
@@ -173,6 +286,7 @@ fn d3q_pp_build(b: Selected, view: View) -> PpErr {
         }
     }
     d3q_ntake = wadd(d3q_ntake, 1);
+    d3q_ejob(wsub(load64(h + D3B_TE), load64(h + D3B_TP)) / 1000000);   // TL_D3_PWE's lead (node/state_disk3_pws.tl)
     d3q_pp_line(wt, wsub(r3s_now(), t0) / 1000);
     return PpErr.Ok;
 }
@@ -191,6 +305,10 @@ var d3q_k10: [u8; 8] = "refused";
 var d3q_k11: [u8; 8] = "resync";
 var d3q_k12: [u8; 8] = "mismatch";
 var d3q_k13: [u8; 8] = "ckbad";
+var d3q_k14: [u8; 8] = "early";
+var d3q_k15: [u8; 8] = "age_us";
+var d3q_k16: [u8; 8] = "eposted";
+var d3q_k17: [u8; 8] = "etaken";
 
 // " k=v" (k: an 8-byte key, 0-padded).
 @span(k, 8) fn d3q_pp_kv(k: u64, v: u64) -> u64 {
@@ -236,6 +354,10 @@ fn d3q_pp_line(wt: u64, tk: u64) -> u64 {
     d3q_pp_kv(bufaddr(d3q_k11), d3q_stat(2));
     d3q_pp_kv(bufaddr(d3q_k12), d3q_stat(5));
     d3q_pp_kv(bufaddr(d3q_k13), d3q_stat(6));
+    d3q_pp_kv(bufaddr(d3q_k14), d3q_eu);
+    d3q_pp_kv(bufaddr(d3q_k15), d3q_age);
+    d3q_pp_kv(bufaddr(d3q_k16), d3q_nearly);
+    d3q_pp_kv(bufaddr(d3q_k17), d3q_neuse);
     put(10);
     return 0;
 }

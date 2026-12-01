@@ -16,3 +16,4 @@ session Build {
     return pr_begin(parent, view, ts_ms);   // (provider 0's: never reached here)
 }
 fn d3q_pp_build(b: Selected, view: View) -> PpErr { return PpErr.Exec; }
+@total @span(out, 32) fn d3q_pp_arm(view: View, out: u64) -> u64 { return 0; }
