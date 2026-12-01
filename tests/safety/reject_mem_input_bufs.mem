@@ -1,0 +1,10 @@
+mem bound 17188258813 data 56 text 965 stack 8388608 arena 17179869184 maps 0 files 0 sites 6 trusted_sys 0 call2 0 forks 0 trusted_once 0 trusted_grow 0
+mem init 8389629 arena 0 maps 0 files 0
+mem total 17188258813
+mem site line 25 bytes 4194315194311 kind arena
+mem site line 26 bytes 4194315194311 kind arena
+mem site line 19 bytes 5014005014 kind arena
+mem tree 17188258813 parent 17188258813 children 0 causes 0
+mem tree form 17188258813
+violation 212 line 19
+violation 212 line 26

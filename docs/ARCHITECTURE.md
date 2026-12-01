@@ -2116,6 +2116,22 @@ pl_put, node/val_glue.tl vg_bd_keep and consensus/outcome.tl oc_keep, the
 same leak as 5143bacc, found by 215 and left for the block-path allocation
 work.
 
+Input paths (peer, RPC and block input) take nothing per input from the
+arena in the node builds: every function an input handler reaches has a
+per-call form (`mem f`) of 0 but the startup reservations, first-use
+blocks and once regions it calls. Two did not: consensus/epoch.tl ep_save
+took its PATH.tmp and directory names (4,104 bytes a call) from the arena
+on every epoch transition, and node/handler_par_tail.tl exec_par_oclear's
+window tables (6 MiB) counted once per TL_PARX window in the followers
+(yf_import's arena "mem why" line), its first-use guard `on == 1 &&
+px_ot == 0` being no first-use block. ep_save names them in fixed buffers
+(a path over 4,096 bytes is refused, as before) and exec_par_oclear's
+guard is a block of its own; tests/safety ok_mem_input_bufs and
+reject_mem_input_bufs (212 for the old shapes) pin both. The follower
+with the stub state (node/state_store.tl) still copies every code it is
+given into the arena (bk_state_set_code, prestate_account): that is its
+state, which has an account capacity (SV_MAXA) but no code-bytes one.
+
 `tlc mem0 v` prints every site's bytes per call (`mem s FN line L k K d
 DEST n BYTES CALLEE`) and every walked function's forms (`mem f`), to find
 where a bound comes from.
