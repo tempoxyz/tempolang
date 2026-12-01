@@ -2775,7 +2775,18 @@ var vt_rxh: [u8; 24];
         return 0;
     }
     xe_kept_own();                   // xe's sealer done with the kept receipts' buffers, or other ones (src-tl/xe/xe_x4.tl; a no-op without xe)
-    let e = vt_at(n, 0, 0);
+    let e = 0;
+    if n > 0 && ovl_at_or_above(vt_dg(vt_link(n - 1))) == 1 {
+        // the state stands at the last block finalized or at a block
+        // sealed on it (node/pipe.tl's pending block): every block of the
+        // chain has its overlay applied, so they are committed where they
+        // stand and the blocks above them stay applied (the next proposal
+        // builds on them), as vt_at would leave the state but for those
+        state_abort();
+        e = vt_parent_at(n);
+    } else {
+        e = vt_at(n, 0, 0);
+    }
     let rx = vt_wants_receipts();
     let i = 0;
     while e == 0 && i < n fuel VT_DEPTH {
@@ -2841,7 +2852,11 @@ var vt_rxh: [u8; 24];
     }
     vt_free_below();
     vt_prune();
-    vt_rewind_rec();
+    if e == 0 {
+        vt_rewind_lazy();            // the blocks left applied above the tip stay so (ovl_commit)
+    } else {
+        vt_rewind_rec();
+    }
     return 0;
 }
 

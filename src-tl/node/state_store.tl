@@ -1485,6 +1485,7 @@ fn ovl_mirror2_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) ->
 fn ovl_ws_apply(p: u64, n: u64) -> u64 { return IfRes.Invalid; }
 fn ovl_home() -> u64 { return IfRes.Ok; }
 fn ovl_home_lazy() -> u64 { return IfRes.Ok; }
+@total @span(d32, 32) fn ovl_at_or_above(d32: u64) -> u64 { return 0; }
 @total fn ovl_settle() -> u64 { return IfRes.Ok; }
 var bk_home_due: u64;              // node/state_full.tl's lazy head: never here
 @total @span(addr20, 20) fn bk_state_home_a(addr20: u64, whole: u64) -> u64 { return 0; }

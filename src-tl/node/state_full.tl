@@ -1042,8 +1042,24 @@ fn sf_under(i: u64, x: u64) -> u64 {
     if x >= SF_OV_MAX || st_in_block == 1 {
         return IfRes.Invalid;
     }
-    sf_lazy_set(0);
-    sf_position(x);
+    // cn: the overlays committed, the first cn of the path once positioned.
+    // With x on the applied path below its end (a block sealed on it, as
+    // node/pipe.tl's pending block on the block finalized), the overlays
+    // above x stay applied over the new head, which is due (sf_lazy, as
+    // ovl_home_lazy leaves it), instead of unapplied here and applied
+    // again by the next ovl_open on them.
+    let cn = 0;
+    while cn < sf_depth && sf_path[cn] != x fuel SF_OV_MAX {
+        cn = cn + 1;
+    }
+    if cn + 1 < sf_depth && sf_open == 0 {
+        cn = cn + 1;
+        sf_lazy_set(1);
+    } else {
+        sf_lazy_set(0);
+        sf_position(x);
+        cn = sf_depth;
+    }
     if st_fetch == 1 {
         // the disk store (node/state_disk2.tl): the path is final
         st_back(StBack.Final, sf_ov_num[x], 0, 0);
@@ -1052,13 +1068,13 @@ fn sf_under(i: u64, x: u64) -> u64 {
     // oldest first, as a commit's write set (op 5)
     if sf_m2on() == 1 {
         let g = 0;
-        while g < sf_depth fuel SF_OV_MAX {
+        while g < cn fuel SF_OV_MAX {
             sf_m2_ovl(sf_path[g]);
             g = g + 1;
         }
     }
     let h = 0;
-    while h < sf_depth fuel SF_OV_MAX {
+    while h < cn fuel SF_OV_MAX {
         let o = sf_path[h];
         if if_nohist == 0 {
             sfh_file(sf_ov_first[o], sf_ov_num[o], sf_ov_rs[o], sf_ov_rn[o]);
@@ -1094,7 +1110,23 @@ fn sf_under(i: u64, x: u64) -> u64 {
         }
         i = i + 1;
     }
-    sf_depth = 0;
+    // the overlays left applied (above x) are the path now
+    let kd = 0;
+    if cn < sf_depth {
+        kd = sf_depth - cn;
+    }
+    let g = 0;
+    while g < kd fuel SF_OV_MAX {
+        let s = wadd(cn, g);
+        if s < SF_OV_MAX && g < SF_OV_MAX {
+            sf_path[g] = sf_path[s];
+        }
+        g = g + 1;
+    }
+    if kd >= SF_OV_MAX {
+        exit(93);
+    }
+    sf_depth = kd;
     st_cp32(bufaddr(sf_hb), d32);
     // the tries at the committed overlay are at the head now; at the old
     // head, or at a freed overlay, they are not
@@ -1105,7 +1137,9 @@ fn sf_under(i: u64, x: u64) -> u64 {
     }
     sf_tfreed();
     sf_gc();
-    sf_compact();
+    if sf_cdue() == 1 {
+        sf_compact();
+    }
     if sf_ml != 0 {
         sf_ml_op(2, d32, d32, 0, bufaddr(sf_mlhb), 0);
     }
@@ -1116,6 +1150,27 @@ fn sf_under(i: u64, x: u64) -> u64 {
 // ovl_commit ends with StBack.Idle on a disk store (st_fetch 1), as
 // store/state.tl's st_commit_one does: the commit is over, and
 // STATE_FILES=disk2 may empty the tables there (node/state_disk2_ev.tl).
+
+// 1 when the pool is due a compaction: the records below sf_pn no live
+// overlay holds are at least four times those the live ones hold. A block
+// sealed on the one committed (node/pipe.tl's pending block) is live at
+// every commit, so compacting each time copied its records once more per
+// block; this copies the live records once every few blocks, the pool at
+// most about five times them. With none live sf_gc emptied it.
+fn sf_cdue() -> u64 {
+    let live = 0;
+    let i = 0;
+    while i < SF_OV_MAX fuel SF_OV_MAX {
+        if sf_ov_live[i] == 1 {
+            live = wadd(live, sf_ov_rn[i]);
+        }
+        i = i + 1;
+    }
+    if wsub(sf_pn, live) >= wmul(live, 4) {
+        return 1;
+    }
+    return 0;
+}
 
 // Moves the live overlays' records to the front of the pool, in pool order
 // (each moves down, so a forward word copy is safe), and frees the rest.
@@ -1204,6 +1259,28 @@ fn sf_compact() -> u64 {
     sf_lazy_set(0);
     sf_position(SF_NONE);
     return IfRes.Ok;
+}
+
+// 1 when the state stands at overlay d32 or at one sealed above it, with
+// no block open: ovl_commit(d32) then commits without positioning
+// (node/voter.tl vt_fin_ovl).
+@span(d32, 32) fn ovl_at_or_above(d32: u64) -> u64 {
+    sf_init();
+    if sf_open == 1 || st_in_block == 1 {
+        return 0;
+    }
+    let x = sf_find(d32);
+    if x >= SF_OV_MAX {
+        return 0;
+    }
+    let p = 0;
+    while p < sf_depth fuel SF_OV_MAX {
+        if sf_path[p] == x {
+            return 1;
+        }
+        p = p + 1;
+    }
+    return 0;
 }
 
 // ovl_home without the positioning: the head is due (sf_lazy) while sealed
