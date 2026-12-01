@@ -3374,13 +3374,16 @@ var v2f_took: u64;                // records kept by finalizations
 var v2f_drop: u64;                // records dropped when taken (no trie, another depth)
 var v2f_full: u64;                // records dropped: the map full
 
-fn v2f_init() -> u64 {
-    if v2f_m == 0 {
-        v2f_m = mpt_block(V2F_MB, 1);
-        v2f_ix = mpt_block(V2F_IB, 1);
-        v2f_p = mpt_block(V2F_PB, 1);
-        v2f_gen = 1;
+var v2f_ready: u64;
+@once fn v2f_init() -> u64 {
+    if v2f_ready == 1 {
+        return 0;
     }
+    v2f_m = mpt_block(V2F_MB, 1);
+    v2f_ix = mpt_block(V2F_IB, 1);
+    v2f_p = mpt_block(V2F_PB, 1);
+    v2f_gen = 1;
+    v2f_ready = 1;
     return 0;
 }
 
@@ -3775,11 +3778,19 @@ var v2f_unk: u64;                 // account buckets rebuilt: a storage root und
 }
 
 // A merge's start (store/v2_merge.tl v2g_flat_begin, with records).
-fn v2f_merge_start() -> u64 {
-    if v2f_sr == 0 {
-        v2f_sr = mpt_block(V2F_SRB, 1);
-        v2f_tt = mpt_block(V2_TCAP, 1);
+var v2f_srready: u64;
+@once fn v2f_sr_init() -> u64 {
+    if v2f_srready == 1 {
+        return 0;
     }
+    v2f_sr = mpt_block(V2F_SRB, 1);
+    v2f_tt = mpt_block(V2_TCAP, 1);
+    v2f_srready = 1;
+    return 0;
+}
+
+fn v2f_merge_start() -> u64 {
+    v2f_sr_init();
     if v2f_tt == 0 {
         exit(V2_HALT);
     }
