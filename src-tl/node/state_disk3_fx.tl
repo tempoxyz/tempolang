@@ -466,6 +466,9 @@ fn ovl_kid_early() -> u64 {
             ovl_pw_failed();
             pr_fx_reap(3);
             vt_n_spec_lost = wadd(vt_n_spec_lost, 1);
+            if d3q_lastwhy() == 9 && d3q_job != D3qJob.Pipe {
+                vg_spec_again();               // the worker selected nothing yet: again, with the arrivals since (node/val_glue.tl)
+            }
             return 0;
         }
     } else if load64(h + 8) != 2 {
@@ -1589,9 +1592,24 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
 // The worker's failures, by the live job's D3B_WHY (L, pr_fx_take).
 fn ovl_pw_failed() -> u64 {
     let h = pr_fxm();
-    d3q_failed();                              // TL_D3_PWSEL: a replica the worker refused resyncs
+    let qw = d3q_failed();                     // TL_D3_PWSEL: a replica the worker refused resyncs
     d3b_c[5] = wadd(d3b_c[5], 1);
     let w = load64(h + D3B_WHY);
+    // PWF <parent number + 1> why=<D3B_WHY> sel=<D3Q_WWHY, 11: read the parent's hash>
+    put('P');
+    put('W');
+    put('F');
+    put(' ');
+    put_num(wadd(load64(h + D3B_PR), 1));
+    put(' ');
+    put('w');
+    put('=');
+    put_num(w);
+    put(' ');
+    put('s');
+    put('=');
+    put_num(qw);
+    put(10);
     if w == 4 {
         d3b_c[7] = wadd(d3b_c[7], 1);
     }
