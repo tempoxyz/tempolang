@@ -747,7 +747,7 @@ parent:  reap ─> v2e_release ─> Free           L under S: d3x_drain ─> d3x
 
 ### 38. Build worker's write-set feed into r3 (D3sFeed)
 
-On main since 60401df (L's side), off by default behind TL_D3SF. A build job W publishes its write set's records, with their keys already hashed, at transaction boundaries. L forwards them into r3 while W builds on base b, so the take (ovl_load) adopts them without streaming them again, and r3 hashes only the tail. W's side, the chunker and D3B_WEND, is the pipelined-node lane's and is not on main yet.
+On main: L's side since 60401df and 76040cd (off by default behind TL_D3SF), W's side since 56633ad (node/state_disk3_fx.tl's d3b_chunk and ovl_pw_feed, off by default behind TL_D3_PWCH). A build job W publishes its write set's records, with their keys already hashed, at transaction boundaries. L forwards them into r3 while W builds on base b, so the take (ovl_load) adopts them without streaming them again, and r3 hashes only the tail. W's side, the chunker, is the pipelined-node lane's.
 
 - **Typed**: session D3sFeed (node/state_disk3_r3.tl:912): -> SfArmed by d3sf_arm; SfArmed -> SfFeeding by d3sf_start; SfFeeding: d3sf_fwd; SfFeeding -> by d3sf_park and -> SfFeeding by d3sf_unpark (the live feed across L's loop, parks d3sf_tok); SfFeeding -> by d3sf_adopt, d3sf_undo or d3sf_forget. One feed at a time, all on L.
 - **Arm**: d3sf_arm (r3:982) needs r3 at the base with no block open (d3s_top == d3_top() == b). It does not need b's close to be posted: a node seals b only after b's root closed, and the test harness seals without roots. Every forward checks that no close has been posted since the arm (d3s_bn).
@@ -760,9 +760,13 @@ On main since 60401df (L's side), off by default behind TL_D3SF. A build job W p
   - forget: a restart or eviction (d3s_stop and d3s_xrestart call d3sf_lost, r3:351 and :1503). r3 has forgotten the fed records.
 - **The base's own commit keeps the feed**: d3s_commit10 does not undo when it commits b itself (d3sf_committed, r3:877). b becomes the head and r3 doesn't move. Undoing there would end every feed while a lone validator finalizes the block W builds on. A commit that syncs goes through d3s_sync's undo.
 - **No undo from SfArmed**: the first forward follows the arm at once, so SfArmed never parks.
-- **W's word** (when it lands): D3B_WEND has one writer, W, and only moves forward within a job. W writes a chunk's payload, then the header's chunk count and running hash, then D3B_WEND last. L zeroes it, with D3B_WGEN = the job's generation, in d3b_post before D3B_SEQ. L reads it before the chunk and never writes it during the job.
+- **W's words** (node/state_disk3_fx.tl:650-654): D3B_WEND @3784 (bytes published), D3B_WN @3792 (records), D3B_WH @3800 (running hash from D3SF_H0), D3B_WGEN @3808 (L: the job's generation) and D3B_WCN @3816 (chunks).
+  - W publishes at a transaction boundary once TL_D3_PWCH_N records (default 2,048) were written, and at the job's end (ovl_pw_tick, d3b_chunk:1269). It appends the records (kinds 7, 5 and 6, keys hashed in W), then WN and WH, then WEND last, and wakes the futex on WEND.
+  - A chunk that would pass the area less D3B_RXRES sets WEND to D3B_WVOID instead (d3b_cx_void:1301). The feed is void, and the whole write set is dumped as without the knob.
+  - **One writer, checked at 56633ad**: W writes WEND only while running a job (d3b_chunk and d3b_cx_void, reached from ovl_pw_tick and the job's end). It only moves forward, and WVOID, the largest value, is terminal. L writes it only in d3b_post (:999), zeroing WEND, WN, WH and WCN and setting WGEN before D3B_SEQ. ovl_pw_post (:888) refuses to post while the worker is still on an abandoned job (D3B_DONE != the last generation posted), so L and W never write it at the same time. L reads it in ovl_pw_feed (:764) before the chunk.
+  - The chunks' hash canary is TL_D3_PWCH_CAN in tests/d3c_front.tl.
 - **Checks**: TL_D3SF_CAN 1-4 are caught, read through the test seam (d3t_sf_can), so testonly_canaries stays 0. TL_D3SF_T=5 feeds on a base with no close since its seal, then roots it twice (the first close ends the feed): the roots must be equal, exit 79 otherwise. CAN=4 undoes after r3_close and must be caught.
-- **Fusion**: the take's adopt is one (section 10), measured by a box A/B (N=3, N >= 6 over K=4 pads under ~4%) once W's chunker lands.
+- **Fusion**: the take's adopt is one (section 10). Its box A/B is running: lone validator, 150k offered, N=3, TL_D3_PW against TL_D3_PW + TL_D3_PWCH + TL_D3SF.
 
 ## 7. Child processes
 
@@ -919,6 +923,10 @@ kept only when it wins a box A/B (N=3, or N ≥ 6 over K=4 layout pads when the 
   - Machine 17's d3x_advance after machine 5's last step: v3t_commit1's epoch publish and d3h_track.
   - When S is already done, the drain, the advance and the eviction limit fold into the commit's own epoch bump instead of the next block's d3x_pre.
   - Owner: the view-advance lane together with the finalize/commit lane.
+
+- **Take-adopt** (machine 38, the build worker's feed): W hashes each record's key once and publishes it in chunks; L streams it into r3 while W builds, and the take adopts the records instead of streaming and hashing them again, so r3 hashes only the tail.
+  - Landed off by default: TL_D3_PWCH (W) with TL_D3SF (L).
+  - Measured by the pipelined-node lane's box A/B: lone validator, 150k offered, N=3, TL_D3_PW against TL_D3_PW + TL_D3_PWCH + TL_D3SF. It stays off by default unless that A/B wins.
 
 ## 11. The implicit_state worklist over disk3 and the store
 
