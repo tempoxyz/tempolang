@@ -1149,3 +1149,4 @@ import Glue
 #print axioms Glue.beN_store_be32
 #print axioms Glue.store_be32_spec
 #print axioms Glue.to_be_spec
+#print axioms Glue.max32_spec
