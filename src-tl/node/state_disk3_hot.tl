@@ -79,7 +79,10 @@
 // such storage (D3H_GCLEAN: read from tests/store/vectors' genesis files,
 // whose state roots tests/store/vectors/state_roots.txt pins and the
 // chains' block 0 commits to; tests/node/state_disk3/gclean.py checks the
-// list against them). Any other genesis gets no genesis token (only the
+// list against them). The state the node runs on at the anchor must also be that block's (its
+// root the root block 0 commits to: d3h_gen_anchor), and gclean.py checks the
+// pins against node/import.tl's imp_gh_*. Any other genesis or state gets no
+// genesis token (only the
 // builder's check can mint one there).
 //
 // Exits: 75 a table accessor outside the mapping.
@@ -189,6 +192,8 @@ var d3h_gtok: D3hTok;                  // 1: the anchored genesis is one pinned 
 // precompile: presto (mainnet) and moderato (testnet).
 var d3h_gc0: [u8; 64] = "49d7ec7085e77bf5a403d0fcb4cfc42a4084a89dfff60477579c5e09c9e03c54";
 var d3h_gc1: [u8; 64] = "ba49153e6f3996a340f3fe3d69e7c0826b717ae672cb115cf0527cada0b78e9e";
+var d3h_gnroot: u64;                // 1: the last anchor's block-0 root was not the state's (no genesis token)
+unitless d3h_gnroot "a 0/1 count of the last anchor's root mismatch, not a root";
 var d3h_gcan: u64;                  // 1 (the test builds' canary TL_D3H_GCAN, tests/d3_canary.tl d3t_h_env): the genesis token for any genesis
 var d3h_tokcan: u64;                // 1 (the test builds' canary TL_D3H_TOKCAN, tests/d3_canary.tl d3t_h_env): the token without the check
 var d3h_tokun: u64;                 // the check's live slots outside the ring and its seen set (the builder's at hdr 56)
@@ -385,9 +390,21 @@ fn d3h_init() -> u64 {
     return 1;
 }
 
-// The validator anchored to genesis hash gen32 (node/state_disk3.tl
-// state_gen_anchored): the genesis token when it is pinned clean.
-@span(gen32, 32) fn d3h_gen_anchor(gen32: u64) -> u64 {
+// The validator anchored to genesis hash gen32, whose block 0 commits to
+// state root root32, with cur32 the root of the state this node runs on
+// (node/state_disk3.tl state_gen_anchored): the genesis token when the hash
+// is pinned clean AND cur32 is root32. The hash names the genesis; the root
+// check makes the state that genesis's own, so a state-bloat dump laid over
+// the alloc (the bench's: its root is the alias's, not block 0's), a
+// datadir past genesis or any other state gets no genesis token (only the
+// builder's check can mint one there). TL_D3H_GCAN=1 (the test builds'
+// canary) skips the pin, never the root check.
+@span(gen32, 32, root32, 32, cur32, 32) fn d3h_gen_anchor(gen32: u64, root32: StateRoot, cur32: u64) -> u64 {
+    d3h_gnroot = 0;
+    if v3t_eq32(root32, 32, 0, cur32, 32, 0) == 0 {
+        d3h_gnroot = 1;
+        return 0;
+    }
     if d3h_gcan == 1 || d3h_hexeq(gen32, bufaddr(d3h_gc0)) == 1 || d3h_hexeq(gen32, bufaddr(d3h_gc1)) == 1 {
         d3h_gtok = D3hTok.Held;
         d3rs_repub();

@@ -252,7 +252,7 @@ fn prestate_reset() -> u64 {
 
 // The genesis hash the validator anchored to (node/val_glue.tl vg_anchor0):
 // nothing here (this backend checks the genesis it seals itself, sf_gnm).
-@span(gen32, 32) fn state_gen_anchored(gen32: u64) -> u64 {
+@span(gen32, 32, root32, 32) fn state_gen_anchored(gen32: u64, root32: StateRoot) -> u64 {
     return 0;
 }
 

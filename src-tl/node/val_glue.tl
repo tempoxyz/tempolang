@@ -1032,10 +1032,13 @@ var vg_rawa: u64;
 
 // Block 0 (n bytes in raw) as the anchor: the voter's genesis digest into
 // gen, epoch 0's identity from its extra data, kept for the devp2p peers.
+var vg_g0root: [u8; 32];         // block 0's header state root (vg_anchor0)
 fn vg_anchor0(gen: u64, n: u64) -> u64 {
     if vt_anchor(raw, n) != 0 {
         vd_die(60);
     }
+    // block 0's committed state root, while its decode is the pool's
+    mem_copy(bufaddr(vg_g0root), pool_span(fld(imp_inner(fld(0, 0)), I_STATE_ROOT), 32), 32);
     vg_anchored = VgAnch.Yes;
     // epoch 0's identity, from the genesis outcome
     if ep_hdr(mem_sl(vg_rawb(), RAW_CAP, 0, n), n) == 1 && ep_h_xn != 0 {
@@ -1045,7 +1048,7 @@ fn vg_anchor0(gen: u64, n: u64) -> u64 {
     mem_copy(gen, bufaddr(vt_tip), 32);
     // the state backend learns the genesis it is anchored to (disk3's
     // clean-ring token, node/state_disk3_hot.tl d3h_gen_anchor)
-    state_gen_anchored(bufaddr(vt_tip));
+    state_gen_anchored(bufaddr(vt_tip), bufaddr(vg_g0root));
     // block 0 for the devp2p peers (node_dw_block)
     if n <= VG_GEN_MAX {
         vg_gen_raw = nd_alloc(n);

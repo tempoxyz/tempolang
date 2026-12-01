@@ -2346,11 +2346,18 @@ fn prestate_bloat_begin() -> u64 {
 }
 
 // The state root block 0's header carries.
-// The genesis hash the validator anchored to (node/val_glue.tl vg_anchor0):
-// the nonce tables' genesis token (node/state_disk3_hot.tl d3h_gen_anchor).
-@span(gen32, 32) fn state_gen_anchored(gen32: u64) -> u64 {
-    return d3h_gen_anchor(gen32);
+// The genesis hash the validator anchored to and the state root its block 0
+// commits to (node/val_glue.tl vg_anchor0): the nonce tables' genesis
+// token (node/state_disk3_hot.tl d3h_gen_anchor), only while the state this
+// node runs on is that block's.
+@span(gen32, 32, root32, 32) fn state_gen_anchored(gen32: u64, root32: StateRoot) -> u64 {
+    let cur = bufaddr(d3_ganr);
+    if state_root(cur) != IfRes.Ok {
+        return 0;
+    }
+    return d3h_gen_anchor(gen32, root32, cur);
 }
+var d3_ganr: [u8; 32];
 
 @span(out32, 32) fn state_genesis_root(out32: u64) -> u64 {
     d3_init();
