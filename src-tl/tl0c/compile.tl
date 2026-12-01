@@ -74,7 +74,10 @@ fn tl0c_syms() -> u64 {
         if lb >= ASM_MAX_LABELS {
             fail_at(1, 0);
         }
-        t0_sym_line(asm_label_pos[lb], s + 1);
+        // a forwarder compiled in place at every call has no code
+        if asm_label_pos[lb] != 0 {
+            t0_sym_line(asm_label_pos[lb], s + 1);
+        }
         i = i + 1;
     }
     if t0_cold_pos != 0 {
@@ -107,8 +110,24 @@ fn t0_sym_budgets() -> u64 {
                 if t0_cold_pos != 0 {
                     pe = t0_cold_pos;
                 }
-                if i + 1 < n_fl {
-                    pe = t0_sym_pos(fl_sym[i + 1]);
+                // the next function in the source order with code of its
+                // own there, else where that order ends (gen_program puts
+                // the forwarders it left out after it)
+                let de = t0_dfr_end;
+                if de < ASM_MAX_LABELS && asm_label_pos[de] != 0 && asm_label_pos[de] < pe {
+                    pe = asm_label_pos[de];
+                }
+                let k = i + 1;
+                let fd = 0;
+                while k < n_fl && fd == 0 fuel MAX_FN {
+                    if k >= MAX_FN {
+                        fail_at(1, 0);
+                    }
+                    if il_dfr[k] == 0 {
+                        pe = t0_sym_pos(fl_sym[k]);
+                        fd = 1;
+                    }
+                    k = k + 1;
                 }
                 bg_syms_line(b, ELF_TEXT_BASE + ELF_HDR, pa, pe);
             }
