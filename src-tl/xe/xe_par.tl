@@ -173,11 +173,33 @@ const XY_JMASK = 4294967295;      // the position in such an entry
 
 const XY_HALT = 89;
 
+// the pool's own shared buffers, at their maxima (mapped MAP_NORESERVE, so
+// what a round does not touch costs nothing)
+const XY_REGB = 100663296;        // XY_PMAX * XY_ARB: the arenas
+const XY_WSRB = 201326592;        // XY_PMAX * XY_SLB: the write-set slices
+const XY_REFB = 131072;           // XY_NMAX * 4: a round's refs
+const XY_RESB = 262144;           // XY_NMAX * XE_RES: its result cells
+const XY_STGB = 8388608;          // XY_NMAX * XR_SZ: records staged for it
+const XY_RNDB = 8781824;          // the three in one mapping (xy_rnd): refs, cells, staged records
+const XY_RND_RES = 131072;        // the cells' offset in it
+const XY_RND_STG = 393216;        // the staged records'
+const XY_SLABB = 134217728;       // XY_NSMAX * XR_SZ: a registered slab (xy_add_slab)
+
 const XY_H_FLT = 1080;            // arena header: the shard's page faults in its last round
 
-var xy_m: u64;                    // the kernel's state (XE_BYTES, shared)
-var xy_reg: u64;                  // the arenas (xy_np * XY_ARB, shared)
-var xy_wsr: u64;                  // the write-set slices (xy_np * XY_SLB, shared)
+@span(XE_BYTES) var xy_m: u64;    // the kernel's state (shared): xy_open's, xy_use's, a worker's from the registered ones (xy_msel)
+@span(XE_BYTES) var xy_m0: u64;   // the states a worker may be told to run on, registered before the fork (xy_open, xy_add)
+@span(XE_BYTES) var xy_m1: u64;
+@span(XE_BYTES) var xy_m2: u64;
+@span(XE_BYTES) var xy_m3: u64;
+@span(XE_BYTES) var xy_m4: u64;
+@span(XE_BYTES) var xy_m5: u64;
+@span(XE_BYTES) var xy_m6: u64;
+@span(XE_BYTES) var xy_m7: u64;
+@span(XY_SLABB) var xy_sl0: u64;  // a record slab the workers read in place (xy_add_slab, before the fork)
+var xy_reg: u64;                  // the arenas (XY_REGB, shared: every shard a pool may have)
+var xy_wsr: u64;                  // the write-set slices (XY_WSRB, shared)
+var xy_rnd: u64;                  // a round's refs (the pool's copy), its result cells and the records staged for it (XY_RNDB, shared)
 var xy_pv: u64;                   // private memory (XY_PVB)
 var xy_dc: u64;                   // debits and credits (XY_DCB, shared)
 @range(16) var xy_np: u64;
@@ -186,12 +208,10 @@ var xy_dgw: [u64; 4];             // the last block's digest words
 var xy_t: [u64; 8];               // the leader's phase timestamps (TSC)
 var xy_fr: [u64; 16];             // flags by reason, the last flagged block
 
-// the round, from L's arguments: the slab (xy_ns records), the refs (xy_n
-// u32), the result cells (xy_n, shared: the shards write them)
-var xy_slab: u64;
-var xy_ns: u64;
-var xy_refs: u64;
-var xy_res: u64;
+// the round, from L's arguments: its slab (xy_sel: 0 the staged records,
+// 1 xy_sl0), the refs (xy_n u32 in xy_rfb), the result cells (xy_n in
+// xy_rsb: the shards write them, L copies them to its caller's)
+var xy_sel: u64;
 @range(32768) var xy_n: u64;
 @range(16) var xy_p: u64;
 @range(15) var xy_me: u64;
@@ -247,25 +267,42 @@ var xy_applied: u64;              // L: positions the last xy_par applied (n, th
 
 // ---- memory ----
 
-@trusted("xy_m is 0 or an XE_BYTES-byte kernel state the leader named (xy_open, xy_use; a worker takes it from the round's arguments), each mapped shared by the leader's caller before the pool's fork; halts on 0") @span(return, XE_BYTES) fn xy_st() -> u64 {
+@span(return, XE_BYTES) fn xy_st() -> u64 {
     if xy_m == 0 {
         exit(XY_HALT);
     }
     return xy_m;
 }
 
-@trusted("xy_reg is 0 or the xy_np * XY_ARB-byte shared mapping xy_open made (its only assignment); s is checked below xy_np, so arena s lies inside it; halts on 0") @span(return, XY_ARB) fn xy_arena(s: u64) -> u64 {
-    if xy_reg == 0 || s >= xy_np {
+@span(return, XY_REGB) fn xy_regm() -> u64 {
+    if xy_reg == 0 {
         exit(XY_HALT);
     }
-    return xy_reg + XY_ARB * s;
+    return xy_reg;
 }
 
-@trusted("xy_wsr is 0 or the xy_np * XY_SLB-byte shared mapping xy_open made; s is checked below xy_np; halts on 0") @span(return, XY_SLB) fn xy_slice(s: u64) -> u64 {
-    if xy_wsr == 0 || s >= xy_np {
+@span(return, XY_WSRB) fn xy_wsrm() -> u64 {
+    if xy_wsr == 0 {
         exit(XY_HALT);
     }
-    return xy_wsr + XY_SLB * s;
+    return xy_wsr;
+}
+
+@span(return, XY_RNDB) fn xy_rndm() -> u64 {
+    if xy_rnd == 0 {
+        exit(XY_HALT);
+    }
+    return xy_rnd;
+}
+
+// Arena s of the pool (s below xy_np).
+@span(return, XY_ARB) @pre(s < XY_PMAX) fn xy_arena(s: u64) -> u64 {
+    return xy_regm() + XY_ARB * s;
+}
+
+// Write-set slice s.
+@span(return, XY_SLB) @pre(s < XY_PMAX) fn xy_slice(s: u64) -> u64 {
+    return xy_wsrm() + XY_SLB * s;
 }
 
 @span(return, XY_PVB) fn xy_pvp() -> u64 {
@@ -282,28 +319,30 @@ var xy_applied: u64;              // L: positions the last xy_par applied (n, th
     return xy_dc;
 }
 
-// Ref j of the round's block (u32, little-endian).
-@trusted("xe_par_block's and xe_ser_block's caller maps xy_n u32 refs at xy_refs; j is checked below xy_n, so its 4 bytes lie inside; halts on 0") fn xy_ref(j: u64) -> u64 {
-    if xy_refs == 0 || j >= xy_n {
-        exit(XY_HALT);
-    }
-    let a = xy_refs + 4 * j;
+// Ref j of the round's block (u32, little-endian, the pool's copy).
+@pre(j < XY_NMAX) fn xy_ref(j: u64) -> u64 {
+    let a = xy_rndm() + 4 * j;
     return load8(a) | (load8(a + 1) << 8) | (load8(a + 2) << 16) | (load8(a + 3) << 24);
 }
 
-@trusted("the record (XR) of position j: the caller maps xy_ns records of XR_SZ bytes at xy_slab (admission's pool slab); its ref is checked below xy_ns; halts on 0") @span(return, XR_SZ) fn xy_rec(j: u64) -> u64 {
+// The record (XR) of position j: in the registered slab (xy_sel 1), else
+// staged at its position (its ref j).
+@span(return, XR_SZ) @pre(j < XY_NMAX) fn xy_rec(j: u64) -> u64 {
     let q = xy_ref(j);
-    if xy_slab == 0 || q >= xy_ns {
-        exit(XY_HALT);
+    if xy_sel == 1 {
+        if xy_sl0 != 0 && q < XY_NSMAX {
+            return xy_sl0 + XR_SZ * q;
+        }
+    } else if q < XY_NMAX {
+        return xy_rndm() + XY_RND_STG + XR_SZ * q;
     }
-    return xy_slab + XR_SZ * q;
+    exit(XY_HALT);                   // a ref past its slab, or no slab registered
+    return 0;
 }
 
-@trusted("result cell j: the caller maps xy_n cells of XE_RES bytes at xy_res, shared with the pool's workers (mapped before the fork); j is checked below xy_n; halts on 0") @span(return, XE_RES) fn xy_cell(j: u64) -> u64 {
-    if xy_res == 0 || j >= xy_n {
-        exit(XY_HALT);
-    }
-    return xy_res + XE_RES * j;
+// Result cell j of the round (the pool's).
+@span(return, XE_RES) @pre(j < XY_NMAX) fn xy_cell(j: u64) -> u64 {
+    return xy_rndm() + XY_RND_RES + XE_RES * j;
 }
 
 
@@ -314,14 +353,23 @@ var xy_applied: u64;              // L: positions the last xy_par applied (n, th
     return xy_arena(s) + XY_HDRB + XY_CHB * c + 16 + e * esz;
 }
 
-@trusted("a message address taken from this round's lists (an entry of a chunk in an arena, kept in a table or a deferred list): checked to lie in the arenas with 48 bytes left, which every chunk entry has (a chunk or the slack page follows each chunk)") @span(return, 48) fn xy_msg(a: u64) -> u64 {
-    if xy_reg == 0 || a < xy_reg + XY_HDRB || a > xy_reg + XY_ARB * xy_np - 48 {
-        exit(XY_HALT);
+// A message address taken from this round's lists (an entry of a chunk in
+// an arena, kept in a table or a deferred list): its 48 bytes, checked to
+// lie in the arenas.
+@span(return, 48) fn xy_msg(a: u64) -> u64 {
+    let b = xy_regm();
+    let off = XY_REGB;               // (a below the arenas: refused below)
+    if a >= b {
+        off = a - b;
     }
-    return a;
+    if off > XY_REGB - 48 {
+        exit(XY_HALT);
+        return 0;
+    }
+    return b + off;
 }
 
-@span(return, XE_WSB) fn xy_slw(s: u64, off: Off) -> u64 {
+@span(return, XE_WSB) @pre(s < XY_PMAX) fn xy_slw(s: u64, off: Off) -> u64 {
     if off > XY_SLWL {
         exit(XY_HALT);
     }
@@ -330,14 +378,14 @@ var xy_applied: u64;              // L: positions the last xy_par applied (n, th
 
 // Word w of arena s's header.
 @total fn xy_hrd(s: u64, w: u64) -> u64 {
-    if w > XY_HDRB - 8 {
+    if w > XY_HDRB - 8 || s >= XY_PMAX {
         return 0;
     }
     return load64(xy_arena(s) + w);
 }
 
 @total fn xy_hwr(s: u64, w: u64, v: u64) -> u64 {
-    if w > XY_HDRB - 8 {
+    if w > XY_HDRB - 8 || s >= XY_PMAX {
         return 0;
     }
     store64(xy_arena(s) + w, v);
@@ -346,7 +394,7 @@ var xy_applied: u64;              // L: positions the last xy_par applied (n, th
 
 // Chunk c of arena s: its count (k 0) or next chunk + 1 (k 8).
 @total fn xy_crd(s: u64, c: u64, k: u64) -> u64 {
-    if c >= XY_NCH || k > 8 {
+    if c >= XY_NCH || k > 8 || s >= XY_PMAX {
         return 0;
     }
     return load64(xy_arena(s) + XY_HDRB + XY_CHB * c + k);
@@ -983,11 +1031,8 @@ fn xy_begin(o: XhOwn) -> u64 {
         exit(XY_HALT);
     }
     xy_me = d;
-    xy_slab = xh_arg(0);
+    xy_sel = xh_arg(0);
     xy_n = n;
-    xy_ns = cfg >> 32;
-    xy_refs = xh_arg(6);
-    xy_res = xh_arg(7);
     xy_p = p;
     xy_mode = (cfg >> 8) & 255;
     xy_wsf = (cfg >> 16) & 1;
@@ -997,10 +1042,7 @@ fn xy_begin(o: XhOwn) -> u64 {
     xy_marg = a4 & XY_JMASK;
     xy_pfx = (a4 >> 32) & 1;
     xy_lim = n;
-    let ms = xh_arg(5);
-    if ms != 0 {
-        xy_m = ms;
-    }
+    xy_msel(xh_arg(5));
     let m = xy_st();
     let ptr = load64(m + XE_MISC + XM_PTR);
     if ptr >= XE_RN {
@@ -1009,6 +1051,9 @@ fn xy_begin(o: XhOwn) -> u64 {
     xy_ptr0 = ptr;
     xy_now = load64(m + XE_MISC + XM_NOW);
     xy_wreset();
+    if d >= XY_PMAX {
+        return 0;
+    }
     let ar = xy_arena(d);
     let w = 1024;
     while w < XY_HDRB fuel 512 {
@@ -1043,6 +1088,9 @@ fn xy_begin(o: XhOwn) -> u64 {
 // Budget: ~3 ns/tx (one record line read, one list word).
 fn xy_ph_route(o: XhOwn) -> u64 {
     let d = xh_shard(o);
+    if d >= XY_PMAX {
+        return 0;
+    }
     let ar = xy_arena(d);
     let n = xy_n;
     let p = xy_p;
@@ -1075,6 +1123,9 @@ fn xy_ph_a(o: XhOwn) -> u64 {
     let pv = xy_pvp();
     let m = xy_st();
     let dc = xy_dcp();
+    if d >= XY_PMAX {
+        return 0;
+    }
     let ar = xy_arena(d);
     let nj = 0;
     let s = 0;
@@ -1186,6 +1237,9 @@ fn xy_ph_m(o: XhOwn) -> u64 {
     let pv = xy_pvp();
     let m = xy_st();
     let dc = xy_dcp();
+    if d >= XY_PMAX {
+        return 0;
+    }
     let ar = xy_arena(d);
     let s = 0;
     while s < xy_p && s < XY_PMAX fuel XY_PMAX {
@@ -1355,6 +1409,9 @@ fn xy_ph_m(o: XhOwn) -> u64 {
 // hash is inserted again in the block (it then emits the insert's value).
 @halts("unreviewed") @span(m, XE_BYTES, h, 32) fn xy_evict(m: u64, d: u64, h: u64, a: u64, k: u64, emit: u64) -> u64 {
     if d != XY_PMAX && xy_safe(m, d, xe_seen_home(load64(h))) == 0 {
+        if d >= XY_PMAX {
+            return 0;
+        }
         let ar = xy_arena(d);
         let eo = xy_put(ar, 0, k, 8);
         if eo > XY_ARB - 48 {
@@ -1398,6 +1455,9 @@ fn xy_ph_m(o: XhOwn) -> u64 {
         }
     }
     if d != XY_PMAX && xy_safe(m, d, xe_seen_home(load64(h))) == 0 {
+        if d >= XY_PMAX {
+            return 0;
+        }
         let ar = xy_arena(d);
         let eo = xy_put(ar, 0, k, 8);
         if eo > XY_ARB - 48 {
@@ -1507,6 +1567,9 @@ fn xy_ph_b1(o: XhOwn) -> u64 {
     let d = xh_shard(o);
     let m = xy_st();
     let pv = xy_pvp();
+    if d >= XY_PMAX {
+        return 0;
+    }
     let ar = xy_arena(d);
     let dc = xy_dcp();
     let q = 0;
@@ -1557,6 +1620,9 @@ fn xy_ph_b1(o: XhOwn) -> u64 {
 // Budget: ~25 ns/tx (one ring slot, one seen probe).
 fn xy_ph_b2(o: XhOwn) -> u64 {
     let d = xh_shard(o);
+    if d >= XY_PMAX {
+        return 0;
+    }
     let ar = xy_arena(d);
     let nd = 0;
     if xy_mut == 2 {
@@ -1672,6 +1738,9 @@ fn xy_prefix(o: XhOwn, lim: u64) -> u64 {
     let pv = xy_pvp();
     let m = xy_st();
     let dc = xy_dcp();
+    if d >= XY_PMAX {
+        return 0;
+    }
     let ar = xy_arena(d);
     if lim > xy_n {
         lim = xy_n;                  // (never: L's flag lies inside the round)
@@ -1819,19 +1888,25 @@ fn xy_plan(np: u64) -> u64 {
     if np == 0 || np > XY_PMAX {
         return 1;
     }
-    if xm_plan(XM_R_PAR, XY_ARB * np, 2097152) != 0 {
-        return 1;
-    }
-    if xm_plan(XM_R_PDC, XY_DCB, 2097152) != 0 {
-        return 1;
-    }
-    return xm_plan(XM_R_PWS, XY_SLB * np, 2097152);
+    // (the arenas and write-set slices are xy_open's own mappings, at the
+    // pool's maximum: XM_R_PAR and XM_R_PWS stay unplanned)
+    return xm_plan(XM_R_PDC, XY_DCB, 2097152);
+}
+
+// Record slot q of the pool's staging and ref slot q of its refs copy, for
+// a caller that stages its round itself and runs it with xy_run (sel 0).
+@span(return, XR_SZ) @pre(q < XY_NMAX) fn xy_stg_rec(q: u64) -> u64 {
+    return xy_rndm() + XY_RND_STG + XR_SZ * q;
+}
+
+@span(return, 4) @pre(q < XY_NMAX) fn xy_ref_at(q: u64) -> u64 {
+    return xy_rndm() + 4 * q;
 }
 
 // Open the pool: np processes (this one is shard 0), over the kernel state
 // m (XE_BYTES, mapped shared by the caller before this call), polling spin
 // TSC ticks before sleeping. Pins this process to its CPU. 0, or 1.
-fn xy_open(m: u64, np: u64, spin: u64) -> u64 {
+@span(m, XE_BYTES) fn xy_open(m: u64, np: u64, spin: u64) -> u64 {
     if m == 0 || np == 0 || np > XY_PMAX || xy_reg != 0 {
         return 1;
     }
@@ -1839,14 +1914,18 @@ fn xy_open(m: u64, np: u64, spin: u64) -> u64 {
         return 1;
     }
     xy_m = m;
+    xy_add(m);
     xy_np = np;
-    if xm_base != 0 && xm_len(XM_R_PAR) >= XY_ARB * np && xm_len(XM_R_PDC) >= XY_DCB && xm_len(XM_R_PWS) >= XY_SLB * np {
-        xy_reg = xm_at(XM_R_PAR, XY_ARB * np);
+    // the arenas and slices at the pool's maximum, the first np arenas
+    // faulted in (the rest never touched); the refs, cells and staged
+    // records at a round's
+    xy_reg = xo_map(XY_REGB, XO_HUGETLB);
+    xo_populate(xy_regm(), XY_ARB * np);
+    xy_wsr = xo_map(XY_WSRB, 0);
+    xy_rnd = xo_map(XY_RNDB, 0);
+    if xm_base != 0 && xm_len(XM_R_PDC) >= XY_DCB {
         xy_dc = xm_at(XM_R_PDC, XY_DCB);
-        xy_wsr = xm_at(XM_R_PWS, XY_SLB * np);
     } else {
-        xy_reg = xo_map(XY_ARB * np, XO_HUGETLB | XO_POP);
-        xy_wsr = xo_map(XY_SLB * np, 0);
         if xy_k_node == XyPlace.Own {
             xy_dc = xo_map(XY_DCB, XO_HUGETLB);
         } else {
@@ -1886,12 +1965,91 @@ fn xy_open(m: u64, np: u64, spin: u64) -> u64 {
 }
 
 // Run the next blocks over the kernel state m instead (XE_BYTES, mapped
-// shared before xy_open forked the pool, as every state the pool runs on).
-fn xy_use(m: u64) -> u64 {
+// shared before xy_open forked the pool, as every state the pool runs on,
+// and registered then: xy_open's own, or xy_add's).
+@span(m, XE_BYTES) fn xy_use(m: u64) -> u64 {
     if m != 0 {
         xy_m = m;
     }
     return 0;
+}
+
+// Before xy_open forks the pool: one more state m (XE_BYTES, mapped shared)
+// a round may run on (xy_use), at most 8 with xy_open's. 1 when it is
+// registered (now or before), else 0 (a round on it runs nowhere: xy_par
+// answers 1).
+@span(m, XE_BYTES) fn xy_add(m: u64) -> u64 {
+    if m == 0 {
+        return 0;
+    }
+    if xy_mreg(m) == 1 {
+        return 1;
+    }
+    if xy_m0 == 0 {
+        xy_m0 = m;
+    } else if xy_m1 == 0 {
+        xy_m1 = m;
+    } else if xy_m2 == 0 {
+        xy_m2 = m;
+    } else if xy_m3 == 0 {
+        xy_m3 = m;
+    } else if xy_m4 == 0 {
+        xy_m4 = m;
+    } else if xy_m5 == 0 {
+        xy_m5 = m;
+    } else if xy_m6 == 0 {
+        xy_m6 = m;
+    } else if xy_m7 == 0 {
+        xy_m7 = m;
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
+// 1 when state m is registered (xy_add).
+@total fn xy_mreg(m: u64) -> u64 {
+    if m != 0 && (m == xy_m0 || m == xy_m1 || m == xy_m2 || m == xy_m3 || m == xy_m4 || m == xy_m5 || m == xy_m6 || m == xy_m7) {
+        return 1;
+    }
+    return 0;
+}
+
+// A worker's state for the round: the registered one the leader named
+// (xy_par runs a round only on a registered state, so one matches).
+fn xy_msel(want: u64) -> u64 {
+    if want == 0 {
+        return 0;
+    }
+    if want == xy_m0 {
+        xy_m = xy_m0;
+    } else if want == xy_m1 {
+        xy_m = xy_m1;
+    } else if want == xy_m2 {
+        xy_m = xy_m2;
+    } else if want == xy_m3 {
+        xy_m = xy_m3;
+    } else if want == xy_m4 {
+        xy_m = xy_m4;
+    } else if want == xy_m5 {
+        xy_m = xy_m5;
+    } else if want == xy_m6 {
+        xy_m = xy_m6;
+    } else if want == xy_m7 {
+        xy_m = xy_m7;
+    }
+    return 0;
+}
+
+// Before xy_open forks the pool: a slab of XY_NSMAX records the workers
+// then read in place (admission's, xe_shard.tl), so a round over it
+// (xy_par with this slab) copies no record. 1 when registered.
+@span(slab, XY_SLABB) fn xy_add_slab(slab: u64) -> u64 {
+    if slab == 0 || xy_reg != 0 {
+        return 0;
+    }
+    xy_sl0 = slab;
+    return 1;
 }
 
 fn xy_close() -> u64 {
@@ -2089,10 +2247,70 @@ fn xy_wfaults(p: u64) -> u64 {
         store64(dg + 24, 0);
         return 0;
     }
-    let m = xy_st();
-    if slab == 0 || refs == 0 || res == 0 || ns == 0 || ns > XY_NSMAX || n > XY_NMAX || p == 0 || p > xy_np || load64(m + XE_MISC + XM_PARTS) != 7 {
+    if slab == 0 || refs == 0 || res == 0 || ns == 0 || ns > XY_NSMAX || n > XY_NMAX || xy_rnd == 0 {
         return 1;
     }
+    // the refs into the pool's copy; the records read in place from the
+    // registered slab, else staged at their positions
+    let sel = 0;
+    if slab == xy_sl0 && xy_sl0 != 0 {
+        sel = 1;
+    }
+    let j = 0;
+    while j < n && j < XY_NMAX fuel XY_NMAX {
+        let a = refs + 4 * j;
+        let q = load8(a) | (load8(a + 1) << 8) | (load8(a + 2) << 16) | (load8(a + 3) << 24);
+        if q >= ns {
+            return 1;
+        }
+        let d = xy_ref_at(j);
+        if sel == 1 {
+            store8(d, q & 255);
+            store8(d + 1, (q >> 8) & 255);
+            store8(d + 2, (q >> 16) & 255);
+            store8(d + 3, (q >> 24) & 255);
+        } else {
+            store8(d, j & 255);
+            store8(d + 1, (j >> 8) & 255);
+            store8(d + 2, (j >> 16) & 255);
+            store8(d + 3, 0);
+            let dr = xy_stg_rec(j);
+            let sr = slab + XR_SZ * q;
+            let w = 0;
+            while w < 32 fuel 32 {
+                store64(dr + 8 * w, load64(sr + 8 * w));
+                w = w + 1;
+            }
+        }
+        j = j + 1;
+    }
+    let f = xy_run(sel, n, ws, dg, p);
+    // the result cells to the caller's
+    let c = 0;
+    while c < n && c < XY_NMAX fuel XY_NMAX {
+        store64(res + XE_RES * c, load64(xy_cell(c)));
+        c = c + 1;
+    }
+    return f;
+}
+
+// A round of n positions whose refs are in the pool's copy (xy_rfbm) and
+// whose records are in the registered slab (sel 1) or staged at their
+// positions (sel 0: xy_stg_rec); results in the pool's cells (xy_cell).
+// xy_par's answer.
+@span(dg, 32) fn xy_run(sel: u64, n: u64, ws: u64, dg: u64, p: u64) -> u64 {
+    if n == 0 || n > XY_NMAX {
+        return 1;
+    }
+    let m = xy_st();
+    if p == 0 || p > xy_np || load64(m + XE_MISC + XM_PARTS) != 7 || xy_mreg(xy_m) == 0 || (sel == 1 && xy_sl0 == 0) {
+        return 1;
+    }
+    let ns = XY_NMAX;
+    if sel == 1 {
+        ns = XY_NSMAX;
+    }
+    xy_sel = sel;
     let o = xh_own();
     if xh_shard(o) != 0 {
         exit(XY_HALT);
@@ -2101,7 +2319,7 @@ fn xy_wfaults(p: u64) -> u64 {
     if ws != 0 {
         wsf = 1;
     }
-    xh_setarg(0, slab);
+    xh_setarg(0, sel);
     xh_setarg(1, n);
     xh_setarg(2, p | (xy_k_mode << 8) | (wsf << 16) | ((xy_k_mut & 255) << 24) | (ns << 32));
     xh_setarg(3, xy_k_nacct);
@@ -2111,8 +2329,8 @@ fn xy_wfaults(p: u64) -> u64 {
     }
     xh_setarg(4, (xy_k_marg & XY_JMASK) | (pf << 32));
     xh_setarg(5, xy_m);
-    xh_setarg(6, refs);
-    xh_setarg(7, res);
+    xh_setarg(6, 0);
+    xh_setarg(7, 0);
     xy_t[0] = xo_tsc();
     let lv = xh_post(o, XH_OP_RUN);
     if lv == 0 {
@@ -2196,10 +2414,6 @@ fn xy_wfaults(p: u64) -> u64 {
     if n > XY_NMAX || slab == 0 || refs == 0 || res == 0 || ns == 0 || ns > XY_NSMAX {
         return 1;
     }
-    xy_slab = slab;
-    xy_ns = ns;
-    xy_refs = refs;
-    xy_res = res;
     xy_n = n;
     let first = 0;
     let r = 0;
@@ -2233,7 +2447,11 @@ fn xy_wfaults(p: u64) -> u64 {
         }
         let k = 0;
         while k < nb && k < XE_BATCH fuel XE_BATCH {
-            let w0 = load64(xy_cell(i + k));
+            let ik = i + k;
+            let w0 = 0;
+            if ik < n {
+                w0 = load64(res + XE_RES * ik);
+            }
             if (w0 & 255) != XeStat.Ok && first == 0 {
                 first = i + k + 1;
             }

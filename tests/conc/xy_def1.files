@@ -13,9 +13,9 @@ xe/xe_rec.tl
 edit xe/xe_par.tl s/(    let s = 1;\n    while s < )np( && s < XY_PMAX fuel XY_PMAX \{\n        let cpu = s;)/${1}1$2/
 edit xe/xe_par.tl s/    xo_pin\(c0\);\n/\n/
 edit xe/xe_par.tl s/XO_PRIV \| XO_HUGETLB \| XO_POP/XO_PRIV/g
-edit xe/xe_par.tl s/xo_map\(XY_ARB \* np, XO_HUGETLB \| XO_POP\)/xo_map(XY_ARB * np, XO_NOTHP)/
+edit xe/xe_par.tl s/xo_map\(XY_REGB, XO_HUGETLB\)/xo_map(XY_REGB, XO_NOTHP)/
 edit xe/xe_par.tl s/xo_map\(XY_DCB, XO_HUGETLB\)/xo_map(XY_DCB, XO_NOTHP)/
-edit xe/xe_par.tl s/xo_map\(XY_SLB \* np, 0\)/xo_map(XY_SLB * np, XO_NOTHP)/
+edit xe/xe_par.tl s/xo_map\(XY_WSRB, 0\)/xo_map(XY_WSRB, XO_NOTHP)/
 edit xe/xe_par.tl s/(    xy_lead_deferred\(m, XY_K_DEF1\);\n)(    let l1 = xo_tsc\(\);\n)(    xh_release\(lv, 4, 0\);\n)/$2$3$1/
 tests/mc.tl
 tests/mc_xy.tl
