@@ -144,7 +144,13 @@ var sr3_pa: u64;                   // the catch-up lists: account records
 @capacity(ST_D_CAP, drop) var sr3_pan: u64;
 var sr3_ps: u64;                   // and slot records
 @capacity(ST_D_CAP, drop) var sr3_psn: u64;
-var sr3_pfull: u64;                // 1: a list filled up (the catch-up rebuilds)
+// The catch-up lists: room, or full (the catch-up rebuilds) until sr3_pclear.
+machine Sr3Lists {
+    Room, Full;
+    Room -> Full;
+    * -> Room;
+}
+var sr3_pfull: Sr3Lists;
 var sr3_rt: [u8; 32];
 var sr3_n_skip: u64;               // mappings the last start left out of the workers
 // counters
@@ -160,7 +166,15 @@ var sr3_ns_wait: u64;              // the wait for the root after the close, ns
 var sr3_n_early: u64;              // mid-block streams (sr3_early)
 var sr3_n_post: u64;               // roots posted (sr3_post) and read later
 // the posted root (sr3_post, sr3_take)
-var sr3_pst: u64;                  // 0 none, 1 posted (r3_close(sr3_pbn), not read yet), 2 read (sr3_prt)
+// The posted root: none, posted (r3_close(sr3_pbn), not read yet) or read
+// (sr3_prt). sr3_post posts or roots at once after an sr3_wait it cannot
+// see the outcome of, so either store is legal from every state.
+machine Sr3Post {
+    None = 0, Posted = 1, Read = 2;
+    * -> Posted;
+    * -> Read;
+}
+var sr3_pst: Sr3Post;
 var sr3_pbn: u64;                  // its close
 var sr3_seq: u64;                  // the latest ticket
 var sr3_prt: [u8; 32];             // its root, once read
@@ -579,7 +593,7 @@ fn sr3_pclear() -> u64 {
         }
     }
     sr3_psn = 0;
-    sr3_pfull = 0;
+    sr3_pfull = Sr3Lists.Room;
     return 0;
 }
 
@@ -599,13 +613,13 @@ fn sr3_rebase() -> u64 {
 
 // Account record a listed for the catch-up.
 @span(a, ST_A_SIZE) fn sr3_pend_a(a: u64) -> u64 {
-    if load64(a + ST_A_MPEND) != 0 || sr3_pfull == 1 {
+    if load64(a + ST_A_MPEND) != 0 || sr3_pfull == Sr3Lists.Full {
         return 0;
     }
     let pl = sr3_pa_s();
     let k = sr3_pan;
     if k >= SR3_PMAX {
-        sr3_pfull = 1;
+        sr3_pfull = Sr3Lists.Full;
         return 0;
     }
     store64(pl + 8 * k, a);
@@ -615,13 +629,13 @@ fn sr3_rebase() -> u64 {
 }
 
 @span(s, ST_S_SIZE) fn sr3_pend_s(s: u64) -> u64 {
-    if load64(s + ST_S_MPEND) != 0 || sr3_pfull == 1 {
+    if load64(s + ST_S_MPEND) != 0 || sr3_pfull == Sr3Lists.Full {
         return 0;
     }
     let pl = sr3_ps_s();
     let k = sr3_psn;
     if k >= SR3_PMAX {
-        sr3_pfull = 1;
+        sr3_pfull = Sr3Lists.Full;
         return 0;
     }
     store64(pl + 8 * k, s);
@@ -707,7 +721,7 @@ fn sr3_stream1(early: u64) -> u64 {
 // in order, the last value stands), and the block's root streams the
 // rest. 1 when it streamed; 0 when r3 does not run in this process.
 fn sr3_early() -> u64 {
-    if st_r3 == 0 || sr3_up == 0 || st_in_block == 0 || sr3_inl == 1 || r3_isprod() == 0 {
+    if st_r3 == 0 || sr3_up == 0 || st_in_block == StBlock.Between || sr3_inl == 1 || r3_isprod() == 0 {
         return 0;
     }
     let t0 = r3s_now();
@@ -737,7 +751,7 @@ fn sr3_close1() -> u64 {
 // with nothing changed since its post (st_root_ok 2) it is the tables' root
 // (st_rootb, st_root_ok 1). 1 then (the caller's sr3_cap may follow), else 0.
 fn sr3_wait() -> u64 {
-    if sr3_pst != 1 {
+    if sr3_pst != Sr3Post.Posted {
         return 0;
     }
     let t1 = r3s_now();
@@ -745,7 +759,7 @@ fn sr3_wait() -> u64 {
     if e != 0 {
         return sr3_fail(e);
     }
-    sr3_pst = 2;
+    sr3_pst = Sr3Post.Read;
     sr3_ns_wait = wadd(sr3_ns_wait, wsub(r3s_now(), t1));
     sr3_n_roots = wadd(sr3_n_roots, 1);
     if st_root_ok == RootCache.Posted {
@@ -767,7 +781,7 @@ fn sr3_wait() -> u64 {
     sr3_seq = wadd(sr3_seq, 1);
     if st_r3 == 1 && sr3_up == 1 && st_root_ok != RootCache.Fresh {
         sr3_pbn = sr3_close1();
-        sr3_pst = 1;
+        sr3_pst = Sr3Post.Posted;
         // Posted from Stale or Fresh (the close's calls may have rooted)
         if st_root_ok != RootCache.Posted {
             st_root_ok = RootCache.Posted;
@@ -782,14 +796,14 @@ fn sr3_wait() -> u64 {
     // r3 off or not started (a start roots through the tries), or nothing
     // changed since the last root: the root now
     state_root(bufaddr(sr3_prt));
-    sr3_pst = 2;
+    sr3_pst = Sr3Post.Read;
     return sr3_seq;
 }
 
 // The second half: ticket t's root (sr3_post's latest) into out32, waited
 // for when it is still being computed. 0; halts (74) on any other ticket.
 @run @span(out32, 32) fn sr3_take(t: u64, out32: u64) -> u64 {
-    if t == 0 || t != sr3_seq || sr3_pst == 0 {
+    if t == 0 || t != sr3_seq || sr3_pst == Sr3Post.None {
         return sr3_fail(R3Err.Seq);
     }
     if sr3_wait() == 1 {
@@ -815,7 +829,7 @@ fn sr3_root() -> u64 {
         }
         st_root_mm();
         // r3's base: the tries at this root (see "start")
-        if st_in_block == 1 && r3s_getpid() == sr3_pid {
+        if st_in_block == StBlock.Open && r3s_getpid() == sr3_pid {
             sr3_pclear();
             sr3_go();
         }
@@ -994,7 +1008,7 @@ fn sr3_mm_root() -> u64 {
     sr3_n_cur = wadd(sr3_n_cur, 1);
     st_cp32(bufaddr(sr3_rt), bufaddr(st_rootb));
     let full = 0;
-    if sr3_pfull == 1 || wsub(wsub(mm_pp, mm_pool), mm_gap) > mm_pool_size() / 4 * 3 {
+    if sr3_pfull == Sr3Lists.Full || wsub(wsub(mm_pp, mm_pool), mm_gap) > mm_pool_size() / 4 * 3 {
         full = 1;
     }
     let again = 0;

@@ -94,7 +94,7 @@ fn ck(id: u64, got: u64, want: u64) -> u64 {
 // Discards the open block as ovl_drop(0) does (its writes undone, the
 // state left at its parent), without passing 0 for a digest.
 fn ovl_drop_open() -> u64 {
-    if st_in_block == 1 {
+    if st_in_block == StBlock.Open {
         state_abort();
     }
     return 0;
