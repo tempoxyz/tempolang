@@ -1834,6 +1834,9 @@ fn node_start(gen: u64) -> u64 {
     vg_build_ms = VG_BUILD_MS;
     vg_sel_ms = VG_SEL_MS;
     vg_block_ms = VG_BLOCK_MS;
+    // the state's tables and pools mapped now, at the sizes presize set and
+    // before the state loads (node/state_full.tl sf_warm)
+    sf_warm();
     let chain = 4217;
     let inited = 0;
     let num = 0;

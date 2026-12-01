@@ -1512,6 +1512,15 @@ var sfh_pc: u64;               // store/state.tl st_ahead's chunk of the ring (T
     return 0;
 }
 
+// The store's tables, slabs and pools (sf_init) at startup (node/val_glue.tl
+// node_start, once vg_state_presize applied the input's sizes and before
+// the tag loop that loads the state), not at the first state call on the
+// block path (node/state_disk3_stub.tl has the no-op).
+@init fn sf_warm() -> u64 {
+    sf_init();
+    return 0;
+}
+
 @total @once fn sfh_init() -> u64 {
     if sfh_pool == 0 {
         sfh_pool = nd_mmap(SFH_POOL);
