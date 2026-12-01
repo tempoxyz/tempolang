@@ -3907,21 +3907,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/peers.tl` | `np_key` | np_keys is 0 or npv_init's keys, which npv_init's @span(keys, NP_KEYB) proves maps NP_KEYB bytes (its only assignment); i < np_n <= NP_MAX is checked, so its 32 bytes at 32 * i lie inside; halts otherwise |
 | `src-tl/net/peers.tl` | `np_peername` | getpeername(2) into np_sa (16 bytes, length in np_salen) |
 | `src-tl/net/resolver.tl` | `rv_msgs` | rv_m and rv_mn are set only in rv_decode, from its @span(m, n) parameters, so rv_m maps rv_mn bytes; m == rv_m and n == rv_mn are checked |
-| `src-tl/net/rlpx.tl` | `rx_ax` | call into crypto/aes_ctr.tl: ax_init of the AX_SIZE-byte context x (rx_derive passes a connection's RX_XENC, RX_XDEC or RX_XMAC) under a 32-byte key |
 | `src-tl/net/rlpx.tl` | `rx_ecb` | call into crypto/aes_ctr.tl: one AES block, 16 bytes in and out |
-| `src-tl/net/rlpx.tl` | `rx_kx` | call into crypto/keccak_stream.tl: kx_init of the KX_SIZE-byte state k (rx_derive passes a connection's RX_XKA or RX_XKB) |
 | `src-tl/net/rlpx.tl` | `rx_kxu` | call into crypto/keccak_stream.tl: absorb n caller bytes |
 | `src-tl/net/rlpx.tl` | `rx_kxd` | call into crypto/keccak_stream.tl: the 32-byte digest |
 | `src-tl/net/rlpx_dial.tl` | `dl_arg` | argv: copies argument i into dl_fk, at most max bytes (max < 4096) |
 | `src-tl/net/sock.tl` | `sk_random` | getrandom(2) loop into the caller's buffer buf..buf+n |
 | `src-tl/net/stream.tl` | `ns_tr_new` | call into crypto (transcript.tl) |
-| `src-tl/net/stream.tl` | `ns_tr_fork` | call into crypto (transcript.tl) |
-| `src-tl/net/stream.tl` | `ns_tr_commit` | call into crypto (transcript.tl) |
-| `src-tl/net/stream.tl` | `ns_tr_sum` | call into crypto (transcript.tl) |
-| `src-tl/net/stream.tl` | `ns_tr_noise` | call into crypto (transcript.tl) |
-| `src-tl/net/stream.tl` | `ns_ed_sign` | call into crypto (ed25519.tl) |
-| `src-tl/net/stream.tl` | `ns_ed_verify` | call into crypto (ed25519.tl) |
-| `src-tl/net/stream.tl` | `ns_x` | call into crypto (x25519.tl) |
 | `src-tl/net/stream.tl` | `ns_cp_seal` | call into crypto (chacha20poly1305.tl) |
 | `src-tl/net/stream.tl` | `ns_cp_open` | call into crypto (chacha20poly1305.tl) |
 | `src-tl/node/codec.tl` | `pool_span` | dec_field sets po[f] and pl[f] together to bytes inside the [p, lim) it decodes (dec_txl_at inside the list payload dec_listof recorded), which the caller keeps mapped while it reads the pool; f >= POOL or n != pl[f] halts (checked here) |

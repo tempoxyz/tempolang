@@ -91,7 +91,7 @@ var rx_sig: [u8; 65];
 
 // An AES-256 context under key (IV zero) in x, one of the connection
 // block's RX_X* contexts.
-@trusted("call into crypto/aes_ctr.tl: ax_init of the AX_SIZE-byte context x (rx_derive passes a connection's RX_XENC, RX_XDEC or RX_XMAC) under a 32-byte key") @span(key, 32) fn rx_ax(x: u64, key: u64) -> u64 {
+@span(x, AX_SIZE, key, 32) fn rx_ax(x: u64, key: u64) -> u64 {
     return ax_init(x, key, 32, 0);
 }
 
@@ -100,7 +100,7 @@ var rx_sig: [u8; 65];
 }
 
 // The keccak stream state at k (a connection's RX_XKA or RX_XKB), reset.
-@trusted("call into crypto/keccak_stream.tl: kx_init of the KX_SIZE-byte state k (rx_derive passes a connection's RX_XKA or RX_XKB)") fn rx_kx(k: u64) -> u64 {
+@span(k, KX_SIZE) fn rx_kx(k: u64) -> u64 {
     kx_init(k);
     return k;
 }
@@ -520,12 +520,12 @@ fn rx_list(m: u64) -> u64 {
 
 // A MAC state: keccak.init((mac-secret ^ nonce) || pkt), in the state at
 // k (reset first).
-@span(c, RX_SIZE, nonce, 32) fn rx_macinit(c: u64, k: u64, nonce: u64, po: u64, n: u64) -> u64 {
+@span(c, RX_SIZE, k, KX_SIZE, nonce, 32) fn rx_macinit(c: u64, k: u64, nonce: u64, po: u64, n: u64) -> u64 {
     if po > RX_DATA {
         rt_fatal(70);
         return 0;
     }
-    k = rx_kx(k);
+    rx_kx(k);                    // resets the state at k (and returns k)
     let i = 0;
     while i < 32 fuel 32 {
         rx_sd[i] = mem_ld8(c, RX_SIZE, RX_MACS + i) ^ mem_ld8(nonce, 32, i);
@@ -555,11 +555,11 @@ fn rx_list(m: u64) -> u64 {
     rx_kh(64, c + RX_AESS);         // aes-secret
     rx_cpd(rx_h, 128, 32, c + RX_AESS, 32);
     rx_kh(64, c + RX_MACS);         // mac-secret
-    rx_st(c, RX_ENC, rx_ax(rx_at(c, RX_XENC), c + RX_AESS));
-    rx_st(c, RX_DEC, rx_ax(rx_at(c, RX_XDEC), c + RX_AESS));
-    rx_st(c, RX_MACC, rx_ax(rx_at(c, RX_XMAC), c + RX_MACS));
-    let a = rx_macinit(c, rx_at(c, RX_XKA), c + ro, RX_AUTH, rx_ld(c, RX_AUTHN));
-    let k = rx_macinit(c, rx_at(c, RX_XKB), c + io, RX_ACK, rx_ld(c, RX_ACKN));
+    rx_st(c, RX_ENC, rx_ax(c + RX_XENC, c + RX_AESS));
+    rx_st(c, RX_DEC, rx_ax(c + RX_XDEC, c + RX_AESS));
+    rx_st(c, RX_MACC, rx_ax(c + RX_XMAC, c + RX_MACS));
+    let a = rx_macinit(c, c + RX_XKA, c + ro, RX_AUTH, rx_ld(c, RX_AUTHN));
+    let k = rx_macinit(c, c + RX_XKB, c + io, RX_ACK, rx_ld(c, RX_ACKN));
     if rx_ld(c, RX_INIT) == 1 {
         rx_st(c, RX_EMAC, a);
         rx_st(c, RX_IMAC, k);
