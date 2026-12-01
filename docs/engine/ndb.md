@@ -1,0 +1,81 @@
+# NDB: the Nonce precompile's storage in its own database (TL_D3_NDB)
+
+*Status: design, building behind TL_D3_NDB (default 0). Requires TL_D3_R3=1 and TL_D3_STX=1 (refused otherwise).*
+
+The Nonce precompile (0x4e4f4e4345 00..) holds the expiring-nonce ring (3,000,000 slots from T11, 300,000
+before), its pointer, the seen set (seen[h] for every h in the ring) and the 2D nonces (slot 0's mapping). Under
+disk3 today they are v2 slots of one owner: every merge rewrites that owner's run whole (TL_V2_NRUN,
+`v2_rewrite_run`: about 78k pages a merge at 75 GiB, 87-89% of a merge's FS pages before NRUN), r3's shared
+workers hold and hash its trie beside every other trie, and node/state_disk3_hot.tl (d3h) keeps a resident copy
+of the ring and seen set in front of v2 as the owner's miss answer.
+
+Its size is bounded: at most 3,000,000 ring slots and as many seen entries (plus the pointer and the 2D nonces),
+about 410 MB in v2q's tables. The entries stay in the state trie (consensus with Rust tempo 1.19.0). NDB changes
+only where the node keeps them:
+
+- **(a) A store of its own.** The owner's finalized slots live in a resident table (store/ndb.tl, `ndb_`) with
+  its own WAL (`ndb.wal`) and checkpoint (`ndb.ckpt`), never in v2's staging, layers, pages or merges.
+  `v2_rewrite_run` never runs for it; v2 keeps the owner's account, whose storage root is given.
+- **(b) A root worker of its own.** A forked process (store/ndb_root.tl, `ndr_`) holds the owner's storage trie
+  fully resident (store/mpt_mem.tl) at r3's position, applies the owner's writes as they stream, and posts one
+  32-byte storage root per close. r3 never sees the owner's leaves: `r3_slot` diverts them (store/r3.tl, the
+  external owner, `r3_config_xown` mode Ext), and the NonceManager account leaf takes the posted root in phase 2.
+- **(c) Versions through the overlay.** Nothing answers from an unversioned table: the record table's version
+  chains, overlays and journal hold every pending write of the owner's slots as they hold any slot's; NDB answers
+  only record-table misses, with the finalized value, and forked readers at an older epoch get that epoch's
+  value from the table's version chains.
+- **(d) Crash consistency.** A checkpoint is written by the merge child that flips the superblock, at that
+  merge's block M, and the superblock names it (generation, block M, the storage root at M, the NDB WAL position
+  after M). Restart loads the checkpoint the superblock names, refuses one whose block or root differs, replays
+  NDB's WAL up to v2's recovered head B, and refuses unless the root worker's root at B equals the storage root
+  in v2's NonceManager account at B.
+
+## Data path
+
+```mermaid
+flowchart LR
+  L[validator L: record table] -- r3_slot owner diverted --> NR[NDB root worker: mpt_mem trie at r3's position]
+  NR -- root N, shared word --> R3[r3 phase 2: NonceManager leaf]
+  L -- d3x entries: owner slot ops --> S[stager]
+  S -- WAL record, fdatasync before v2's --> W[(ndb.wal)]
+  S -- apply at epoch E --> T[(NDB table, shared, versioned)]
+  S -- v2_finalize_given: account + given root, no owner slots --> V2[(v2)]
+  V2 -- merge child at block M --> C[(ndb.ckpt at M)]
+  T -- miss answers: newest --> L
+  T -- miss answers at E --> RD[forked readers]
+```
+
+## The table (store/ndb.tl)
+
+One MAP_SHARED | MAP_NORESERVE mapping made at open before any fork: a header page, 2^23 cells of 80 bytes
+(hashed slot, value, stamp, previous version) in open addressing with no entry moves, and a version arena. The
+writer is the stager (L before the stager forks, at open). A write at epoch E (L's commit count of that block,
+carried in the d3x entry) appends the cell's old (value, stamp, prev) to the arena, then sets the value, stamp
+E and prev, under the cell's seqlock word. A key is never removed: a zero value is a version like any other.
+L reads the newest value (every key it misses was last changed at or before the stager's DONE, the record
+table's eviction limit); a forked reader at E walks prev to the newest version at or before E and refuses (pin
+newer) when the chain leaves the arena. The arena keeps the versions of the last K epochs (bytes-bounded).
+
+## Durability
+
+- **WAL**: per finalized block, the stager appends (block, epoch, the owner's slot ops as (hashed slot, value),
+  the storage root after the block, checksum) to ndb.wal and fdatasyncs it before v2's record for that block, so
+  NDB's durable head is v2's or one block ahead, never behind.
+- **Checkpoint**: every NDB_CK-th merge (and when ndb.wal passes its budget) the merge child writes every live
+  (hashed slot, value) at block M to ndb.ckpt.<slot> with its block, root and checksum, fsyncs it between
+  v2m_sync and v2m_flip, and the superblock it flips records it at 144..199 (generation, block, root, WAL seq)
+  with flag bit NDB at 104. Between checkpoints the superblock carries the last one forward.
+- **Restart**: v2 opens and replays its WAL to B (the owner's storage root of each record from the record header's
+  given root, never from slots). NDB loads the checkpoint the superblock names (refused, exit 4, when its header
+  block or root differs from the superblock's: TL_NDB_CAN=1 writes one a block off, which must be caught),
+  replays ndb.wal's records in (M, B], drops those past B, and forks the root worker over it; its root at B must
+  equal v2's NonceManager storage root at B (exit 4 otherwise).
+- **First open of a datadir**: the table is built from v2's pages of the owner (the d3h builder's `v2q_scan`), and
+  checkpointed at the superblock's block before the first block runs. From then on v2's run for the owner is
+  never read or merged again.
+
+## Status
+
+Baseline counters (TL_D3_R3_STATS > 0 and TL_D3X_LOG=1): the r3: line's nx=records/apply ms/nodes hashed/hash ms
+(the owner's share of r3's workers), the stager's X n= line's wal= (the block's WAL record bytes), wsl= (its
+slots) and wns= (of them the owner's), beside X mstat's nonce_ fields (its merge pages).

@@ -140,6 +140,7 @@ var d3s_n_xcatch: u64;             // records the catch-ups streamed
 var d3s_xo: [u8; 192];             // a catch-up op
 var d3s_xh: [u8; 128];             // its entry's header
 var d3s_k_st: [u8; 16] = "TL_D3_R3_STATS=";
+var d3s_xow: [u8; 32];             // keccak of the Nonce precompile's address (r3_config_xown)
 var d3s_k_wm: [u8; 16] = "TL_D3_R3_WARM=";
 var d3s_wm: u64;                   // the warm-up: 0 off, else ms the store's open waits for it (TL_D3_R3_WARM)
 var d3s_wo: [u8; 32];              // the Nonce precompile's hashed address
@@ -422,6 +423,10 @@ fn d3s_start() -> u64 {
     d3sf_can = d3t_sf_can();
     // an "r3:" line of root timings every that many roots (0: none)
     r3_stat_every = d3s_env(bufaddr(d3s_k_st), 15, n, 0);
+    // with it, the Nonce precompile's storage trie's share of the workers'
+    // work on that line (nx=; store/r3.tl r3_config_xown), before r3 starts
+    st_keccak256(bufaddr(d3h_naddr), 20, bufaddr(d3s_xow));
+    r3_config_xown(r3_stat_every, bufaddr(d3s_xow));
     // the warm-up's wait at open, ms (0: no warm-up)
     d3s_wm = d3s_env(bufaddr(d3s_k_wm), 14, n, 30000);
     // 1: the open does not wait for it (default 0 until a box A/B)

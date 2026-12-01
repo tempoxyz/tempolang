@@ -160,6 +160,56 @@ fn v2w_sum(s: u64, off: Off, n: u64) -> u64 {
 
 // --- the record -----------------------------------------------------------------
 
+// The last record encoded: its padded bytes, its slots, and of them the
+// Nonce precompile's (the owner run's owner, store/v2.tl v2nr_own, under
+// TL_V2_NRUN; the stager's X n= line, node/state_disk3_stx.tl).
+var v2w_xst: [u64; 3];
+
+@total fn v2w_xstat(k: u64) -> u64 {
+    if k >= 3 {
+        return 0;
+    }
+    return v2w_xst[k];
+}
+
+// v2w_xst from the record of n bytes in v2w_buf (either encoder's).
+fn v2w_xcount(n: u64) -> u64 {
+    let h = v2w_at(0, V2W_HDR);
+    let na = pf_r64(h, V2W_HDR, 40);
+    let ns = pf_r64(h, V2W_HDR, 48);
+    v2w_xst[0] = n;
+    v2w_xst[1] = ns;
+    v2w_xst[2] = 0;
+    if na > V2_SACAP || ns > V2_SSCAP || v2nr_mode == 0 {
+        return 0;
+    }
+    // the owner's position among the record's accounts
+    let ox = V2_SACAP;
+    let q = 0;
+    while q < na && q < V2_SACAP fuel V2_SACAP {
+        if v2_nrun_owner(mpt_sl(v2w_at(V2W_HDR + q * V2W_AE, V2W_AE), V2W_AE, 32, 32)) == 1 {
+            ox = q;
+            break;
+        }
+        q = q + 1;
+    }
+    if ox == V2_SACAP {
+        return 0;
+    }
+    let o = V2W_HDR + na * V2W_AE;
+    let xn = 0;
+    let i = 0;
+    while i < ns && i < V2_SSCAP fuel V2_SSCAP {
+        if pf_r64(v2w_at(o, V2W_SE), V2W_SE, 0) == ox {
+            xn = xn + 1;
+        }
+        o = o + V2W_SE;
+        i = i + 1;
+    }
+    v2w_xst[2] = xn;
+    return 0;
+}
+
 // The rooted staged batch as a record in v2w_buf for block (seq v2w_seq,
 // parent root the committed one): its padded length, or 0 when it does
 // not fit the buffer.
@@ -369,6 +419,7 @@ fn v2b_log(r: Rooted) -> Logged {
         v2w_rc = 9;
         return 0;
     }
+    v2w_xcount(n);
     let at = v2w_pos;
     let skip = 0;
     if n > wsub(v2w_size, at) || at > v2w_size {

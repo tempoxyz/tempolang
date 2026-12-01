@@ -207,6 +207,11 @@ var d3x_m_fin: [u8; 16] = " fin_us=";
 var d3x_m_gap: [u8; 16] = " gap_us=";
 var d3x_m_ad: [u8; 16] = " ad_us=";
 var d3x_m_wt: [u8; 8] = " w=";
+// the block's WAL record (store/v2_wal.tl v2w_xstat): bytes, slots, the
+// Nonce precompile's slots
+var d3x_m_wal: [u8; 8] = " wal=";
+var d3x_m_wsl: [u8; 8] = " wsl=";
+var d3x_m_wns: [u8; 8] = " wns=";
 var d3x_m_k: [u8; 8] = " k=";
 var d3x_m_dur: [u8; 16] = " dur_ms=";
 var d3x_m_wb: [u8; 8] = " wb=";
@@ -1809,6 +1814,12 @@ fn d3x_eline(q: u64, block: u64, t0: u64) -> u64 {
         put_num(d3x_adt / 1000);
         d3_say(bufaddr(d3x_m_wt), 8);
         put_num(d3x_wall());
+        d3_say(bufaddr(d3x_m_wal), 8);
+        put_num(v2w_xstat(0));
+        d3_say(bufaddr(d3x_m_wsl), 8);
+        put_num(v2w_xstat(1));
+        d3_say(bufaddr(d3x_m_wns), 8);
+        put_num(v2w_xstat(2));
         put(10);
         flush();
     }

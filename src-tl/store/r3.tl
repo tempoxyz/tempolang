@@ -4245,14 +4245,87 @@ var r3_xs: [u8; 2048];
 }
 
 // Phase 1 of a close: flush the touched slots, export their summaries.
-@halts("unreviewed") fn r3_phase1(q: u64) -> u64 {
-    r3_hot_mark_all();
+// The Nonce precompile's storage trie's share of the workers' work
+// (r3_config_xown, before r3_start: the workers inherit it), on the r3:
+// line as nx=records/apply ms/nodes hashed/hash ms, summed over the
+// workers: its SLOT records applied and their apply time (reveals
+// included), and the nodes of its trie hashed and the time, its root
+// block collected and hashed on its own ahead of the others' in phase 1
+// and in each hash-ahead pass (so its hashing batches are its own).
+machine R3Xo {
+    Off, Stat;
+    * -> Off;
+    * -> Stat;
+}
+var r3_xmode: R3Xo;
+var r3_xh: [u64; 4];      // its hashed owner, BE words (as r3_ow)
+var r3_xc: [u64; 4];      // worker: records, apply ns, nodes hashed, hash ns
+const R3_C_XST = 928;     // ctl: r3_xc (r3_wstat 34..37)
+
+@span(owner32, 32) fn r3_config_xown(on: u64, owner32: u64) -> u64 {
+    r3_xmode = R3Xo.Off;
+    if on != 0 {
+        r3_xmode = R3Xo.Stat;
+    }
+    r3_xh[0] = bswap(load64(owner32));
+    r3_xh[1] = bswap(load64(owner32 + 8));
+    r3_xh[2] = bswap(load64(owner32 + 16));
+    r3_xh[3] = bswap(load64(owner32 + 24));
+    return 0;
+}
+
+// 1: the 32 bytes at p are the watched owner.
+@span(p, 32) fn r3_isx(p: u64) -> u64 {
+    if bswap(load64(p)) == r3_xh[0] && bswap(load64(p + 8)) == r3_xh[1] && bswap(load64(p + 16)) == r3_xh[2] && bswap(load64(p + 24)) == r3_xh[3] {
+        return 1;
+    }
+    return 0;
+}
+
+// The touched root block of the watched owner (its index in r3_tl), else
+// R3_TCAP.
+@total fn r3_xtl() -> u64 {
+    if r3_xmode != R3Xo.Stat {
+        return R3_TCAP;
+    }
     let i = 0;
     while i < r3_ntl && i < R3_TCAP fuel 1048576 {
-        r3_collect_rb(r3_tl[i]);
+        let rb = r3_tl[i];
+        if r3_g(rb, 1) == r3_xh[0] && r3_g(rb, 2) == r3_xh[1] && r3_g(rb, 3) == r3_xh[2] && r3_g(rb, 4) == r3_xh[3] {
+            return i;
+        }
         i = i + 1;
     }
+    return R3_TCAP;
+}
+
+// Every touched root block collected for r3_run_jobs (phase 1's and the
+// hash-ahead's), the watched owner's first and hashed alone when counted.
+@total fn r3_collect_tl() -> u64 {
+    let xi = r3_xtl();
+    if xi < r3_ntl && xi < R3_TCAP {
+        let t0 = r3s_now();
+        let h0 = r3_nhash;
+        r3_collect_rb(r3_tl[xi]);
+        r3_run_jobs();
+        r3_xc[2] = wadd(r3_xc[2], wsub(r3_nhash, h0));
+        r3_xc[3] = wadd(r3_xc[3], wsub(r3s_now(), t0));
+    }
+    let i = 0;
+    while i < r3_ntl && i < R3_TCAP fuel 1048576 {
+        if i != xi {
+            r3_collect_rb(r3_tl[i]);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+@halts("unreviewed") fn r3_phase1(q: u64) -> u64 {
+    r3_hot_mark_all();
+    r3_collect_tl();
     r3_run_jobs();
+    let i = 0;
     r3_ops = 0;
     let xo = r3_xoff(r3_w, q);
     let cnt = 0;
@@ -5028,6 +5101,11 @@ fn r3_close_end(c: R3Combined, q: u64, bn: R3Close) -> u64 {
     }
     r3_shw(1024 * (r3_w & 15) + R3_C_FOOT, r3_foot());
     r3_shw(1024 * (r3_w & 15) + R3_C_RVNS, r3_rvns);
+    let xs = 0;
+    while xs < 4 fuel 4 {
+        r3_shw(1024 * (r3_w & 15) + R3_C_XST + (xs << 3), r3_xc[xs]);
+        xs = xs + 1;
+    }
     r3_pub_nk();
     r3_cur = wadd(r3_cur, 1);
     return 0;
@@ -5262,7 +5340,14 @@ var r3_wkk: [u64; 64];
         if kind == R3Rec.Slot {
             // applied from the ring: the producer does not reuse a record
             // before the tail passes it
-            r3_apply_slot_at(rp);
+            if r3_xmode == R3Xo.Stat && r3_isx(mpt_sl(rp, 128, 16, 32)) == 1 {
+                let tx = r3s_now();
+                r3_apply_slot_at(rp);
+                r3_xc[0] = wadd(r3_xc[0], 1);
+                r3_xc[1] = wadd(r3_xc[1], wsub(r3s_now(), tx));
+            } else {
+                r3_apply_slot_at(rp);
+            }
             tail = tail + 1;
         } else if r3_rec_copy(rp) != R3_RE {
             return r3_halt(R3_HALT);
@@ -5317,11 +5402,7 @@ var r3_wkk: [u64; 64];
         if r3_flush_ops != 0 && r3_ops >= r3_flush_ops {
             let tf = r3s_now();
             r3_inahead = R3Pass.Ahead;
-            let i = 0;
-            while i < r3_ntl && i < R3_TCAP fuel 1048576 {
-                r3_collect_rb(r3_tl[i]);
-                i = i + 1;
-            }
+            r3_collect_tl();
             r3_run_jobs();
             r3_inahead = R3Pass.Apply;
             r3_ops = 0;
@@ -8662,6 +8743,7 @@ var r3p_last: [u64; 256];
 var r3p_wlast: [u64; 64];  // r3p_line's last wait counters: worker w's at 4 w ..
 var r3_stat_every: u64;
 
+
 @total fn r3p_line() -> u64 {
     put('r'); put('3'); put(':'); put(' ');
     put_num(r3p_n);
@@ -8710,6 +8792,14 @@ var r3_stat_every: u64;
     let pfr = r3p_dsum(32, 5);
     let pfn = r3p_dsum(33, 6);
     put(' '); put('p'); put('f'); put('='); put_num(pfr); put('/'); put_num(pfn / 1000000);
+    if r3_xmode == R3Xo.Stat {
+        let xr = r3p_xsum(34, 0);
+        let xa = r3p_xsum(35, 1);
+        let xh = r3p_xsum(36, 2);
+        let xn = r3p_xsum(37, 3);
+        put(' '); put('n'); put('x'); put('='); put_num(xr); put('/'); put_num(xa / 1000000);
+        put('/'); put_num(xh); put('/'); put_num(xn / 1000000);
+    }
     // the wait counters' change, summed over the workers (r3_wait_stat 0,
     // 3, 4, 1 and 6): sleeps on an empty ring, the producer's wakes, its
     // sleeps on a full ring, and sleeps the backstop ended with work waiting
@@ -8757,6 +8847,21 @@ var r3_stat_every: u64;
 
 // Every worker's stat k's change since the last line (slot j of r3p_last2).
 var r3p_last2: [u64; 128];
+var r3p_last3: [u64; 64];
+
+// The same over r3p_last3 (the nx= field's words, slot j < 4).
+@total fn r3p_xsum(k: u64, j: u64) -> u64 {
+    let s = 0;
+    let w = 0;
+    while w < r3_r && w < 16 fuel 16 {
+        let v = r3_wstat(w, k);
+        let ix = ((w << 2) + (j & 3)) & 63;
+        s = wadd(s, wsub(v, r3p_last3[ix]));
+        r3p_last3[ix] = v;
+        w = w + 1;
+    }
+    return s;
+}
 
 @total fn r3p_dsum(k: u64, j: u64) -> u64 {
     let s = 0;
@@ -8831,8 +8936,11 @@ var r3p_last2: [u64; 128];
 // k 17..21: its live nodes by kind at the last close (leaves, branches, stubs, long
 // leaves, root blocks), k 22 its lazy children.
 @total fn r3_wstat(w: u64, k: u64) -> u64 {
-    if w >= R3_WMAX || k > 33 {
+    if w >= R3_WMAX || k > 37 {
         return 0;
+    }
+    if k >= 34 {
+        return r3_shr(1024 * w + R3_C_XST + ((k - 34) << 3));
     }
     if k >= 28 {
         return r3_shr(1024 * w + R3_C_RVNS + ((k - 28) << 3));
