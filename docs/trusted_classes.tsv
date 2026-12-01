@@ -2,7 +2,6 @@ file	function	class	lane
 src-tl/check.tl	ck_rec_at	region_param	regions
 src-tl/consensus/certs.tl	cct_send_h	hook	regions
 src-tl/consensus/certs.tl	cct_recover_x	call_unchecked	regions
-src-tl/consensus/certs.tl	cct_identp	region_global	regions
 src-tl/consensus/codec.tl	cw_win	region_param	regions
 src-tl/consensus/codec.tl	cw_payload_s	region_global	regions
 src-tl/consensus/codec.tl	cw_vsig_s	region_global	regions
@@ -18,8 +17,6 @@ src-tl/consensus/dkg.tl	dkx_fr_mul	call_unchecked	regions
 src-tl/consensus/dkg.tl	dkx_fr_add	call_unchecked	regions
 src-tl/consensus/dkg.tl	dkx_fr_to_mont	call_unchecked	regions
 src-tl/consensus/dkg.tl	dkx_fr_from_mont	call_unchecked	regions
-src-tl/consensus/dkg.tl	dk_sk_m	region_global	regions
-src-tl/consensus/dkg.tl	dk_pk_m	region_global	regions
 src-tl/consensus/dkg.tl	dk_pcoef_of	region_global	regions
 src-tl/consensus/dkg.tl	dk_dealersw	region_global	regions
 src-tl/consensus/dkg.tl	dk_playersw	region_global	regions
@@ -31,7 +28,6 @@ src-tl/consensus/epoch.tl	ep_hx	region_global	regions
 src-tl/consensus/epoch.tl	ep_hpar	region_global	regions
 src-tl/consensus/epoch.tl	ep_rename	syscall	sys
 src-tl/consensus/epoch.tl	ep_readall	syscall	sys
-src-tl/consensus/outcome.tl	oc_kp_of	region_global	regions
 src-tl/consensus/outcome.tl	ocx_g2_set_inf	call_unchecked	regions
 src-tl/consensus/sign.tl	cws_coef_of	region_global	regions
 src-tl/consensus/sign.tl	cws_m	region_global	regions
@@ -70,7 +66,6 @@ src-tl/consensus/verify.tl	cwx_ct_g1_set_inf	call_unchecked	regions
 src-tl/consensus/verify.tl	cwx_g1_mul_u64_pub	call_unchecked	regions
 src-tl/consensus/verify.tl	cwx_g1_mul_x2_jac	call_unchecked	regions
 src-tl/consensus/verify.tl	cwx_h2c_q	call_unchecked	regions
-src-tl/consensus/verify.tl	cwv_h2cb	region_global	regions
 src-tl/consensus/verify.tl	cwv_bptr_of	region_global	regions
 src-tl/consensus/verify.tl	cwv_getrandom	syscall	sys
 src-tl/crypto/bls12381_jit.tl	bj_b	jit_cpu	crypto
@@ -340,8 +335,6 @@ src-tl/net/bstore.tl	bs_tst	region_global	regions
 src-tl/net/bstore.tl	bs_ed	region_global	regions
 src-tl/net/bstore.tl	bs_sys_open	syscall	sys
 src-tl/net/conn.tl	nc_g_out	region_global	regions
-src-tl/net/devp2p.tl	dp_outb	region_global	regions
-src-tl/net/devp2p.tl	dp_tmpb	region_global	regions
 src-tl/net/devp2p.tl	dw_in_msg	region_global	regions
 src-tl/net/dpeers.tl	dw_sys_recv	syscall	sys
 src-tl/net/dpeers.tl	dw_sys_send	syscall	sys
@@ -356,16 +349,13 @@ src-tl/net/dpeers.tl	dw_out_at	region_global	regions
 src-tl/net/ecies.tl	ei_ctx	call_unchecked	regions
 src-tl/net/ecies.tl	ei_ctr	call_unchecked	regions
 src-tl/net/ecies.tl	ei_mul	call_unchecked	regions
-src-tl/net/p2p_fetch.tl	pf_cg	region_global	regions
 src-tl/net/p2p_fetch.tl	pf_arg_fk	argv	sys
 src-tl/net/p2p_fetch.tl	pf_arg_pa	argv	sys
 src-tl/net/peers.tl	np_g_c	region_global	regions
-src-tl/net/peers.tl	np_g_sk	region_global	regions
 src-tl/net/peers.tl	np_key	region_global	regions
 src-tl/net/peers.tl	np_recv	syscall	sys
 src-tl/net/peers.tl	np_sendto	syscall	sys
 src-tl/net/peers.tl	np_peername	syscall	sys
-src-tl/net/resolver.tl	rv_txg	region_global	regions
 src-tl/net/resolver.tl	rv_msgs	region_global	regions
 src-tl/net/rlpx.tl	rx_ax	call_unchecked	regions
 src-tl/net/rlpx.tl	rx_ecb	call_unchecked	regions
@@ -451,7 +441,6 @@ src-tl/node/vpx.tl	vpx_ehp	region_global	regions
 src-tl/node/vpx.tl	vpx_sl	region_param	regions
 src-tl/oracle/native_g0.tl	g0n_const	call_unchecked	regions
 src-tl/proto/mc.tl	mc_slot	region_global	regions
-src-tl/proto/mc.tl	mc_rp	region_global	regions
 src-tl/proto/mc.tl	mc_tab_ld	region_global	regions
 src-tl/proto/mc.tl	mc_tab_st	region_global	regions
 src-tl/proto/mc.tl	mc_inf_ld	region_global	regions
@@ -460,9 +449,6 @@ src-tl/proto/mc_hc.tl	hc_ld48	region_global	regions
 src-tl/proto/mc_hc.tl	hc_st48	region_global	regions
 src-tl/proto/mc_hc.tl	hc_tab_st	region_global	regions
 src-tl/proto/mc_hc.tl	hc_qat	region_global	regions
-src-tl/proto/mc_hc.tl	hc_chat	region_global	regions
-src-tl/proto/mc_hc.tl	hc_sp	region_global	regions
-src-tl/proto/simplex_sym.tl	sy_sp	region_global	regions
 src-tl/rlp.tl	rlp_at	region_param	regions
 src-tl/rlp.tl	rlp_bad	other	regions
 src-tl/rlp.tl	rlp_check	region_param	regions

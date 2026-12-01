@@ -90,8 +90,8 @@ var dk_llog: [u8; 4] = "log";
 var dk_rhex: [u8; 72] = "73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001";
 
 var dk_ready: u64;
-var dk_sk: u64;
-var dk_pk: u64;
+@span(32) var dk_sk: u64;
+@span(32) var dk_pk: u64;
 var dk_tr: u64;
 var dk_buf: u64;
 var dk_sum: u64;
@@ -238,15 +238,15 @@ fn dk_hexval(c: u64) -> u64 {
 }
 
 @span(return, DK_BUFN) fn dk_buf_m() -> u64 {
-    if dk_buf == 0 { rt_fatal(70); return 0; }
+    dk_bufs();
     return dk_buf;
 }
 @span(return, 32) fn dk_sum_m() -> u64 {
-    if dk_sum == 0 { rt_fatal(70); return 0; }
+    dk_bufs();
     return dk_sum;
 }
 @span(return, TR_BYTES) fn dk_tr_m() -> u64 {
-    if dk_tr == 0 { rt_fatal(70); return 0; }
+    dk_bufs();
     return dk_tr;
 }
 @span(return, 32) fn dk_dsum_m() -> u64 {
@@ -254,80 +254,89 @@ fn dk_hexval(c: u64) -> u64 {
     return dk_dsum;
 }
 @span(return, 64) fn dk_tmp_m() -> u64 {
-    if dk_tmp == 0 { rt_fatal(70); return 0; }
+    dk_bufs();
     return dk_tmp;
 }
 @span(return, 96) fn dk_e1_m() -> u64 {
-    if dk_e1 == 0 { rt_fatal(70); return 0; }
+    dk_bufs();
     return dk_e1;
 }
 @span(return, 96) fn dk_e2_m() -> u64 {
-    if dk_e2 == 0 { rt_fatal(70); return 0; }
+    dk_bufs();
     return dk_e2;
 }
 @span(return, 32) fn dk_r_m() -> u64 {
-    if dk_r == 0 { rt_fatal(70); return 0; }
+    dk_bufs();
     return dk_r;
 }
 // ct-secret: return
 @span(return, 32) fn dk_share_m() -> u64 {
-    if dk_share == 0 { rt_fatal(70); return 0; }
+    dk_bufs();
     return dk_share;
 }
 @span(return, 128) fn dk_reply_m() -> u64 {
-    if dk_reply == 0 { rt_fatal(70); return 0; }
+    dk_bufs();
     return dk_reply;
 }
 @span(return, DK_PUBN) fn dk_pub_m() -> u64 {
-    if dk_pub == 0 { rt_fatal(70); return 0; }
+    dk_bufs();
     return dk_pub;
 }
 // ct-secret: return
 @span(return, DK_32N) fn dk_priv_m() -> u64 {
-    if dk_priv == 0 { rt_fatal(70); return 0; }
+    dk_bufs();
     return dk_priv;
 }
 @span(return, DK_64N) fn dk_ack_m() -> u64 {
-    if dk_ack == 0 { rt_fatal(70); return 0; }
+    dk_bufs();
     return dk_ack;
 }
 @span(return, DK_32N) fn dk_lph_m() -> u64 {
-    if dk_lph == 0 { rt_fatal(70); return 0; }
+    dk_bufs();
     return dk_lph;
 }
 @span(return, DK_32N) fn dk_rev_m() -> u64 {
-    if dk_rev == 0 { rt_fatal(70); return 0; }
+    dk_bufs();
     return dk_rev;
 }
-@trusted("dk_sk is 0 or the 32-byte key dk_init was given (its only assignment; dk_init's @span makes its callers prove 32 bytes); halts on 0") @span(return, 32) fn dk_sk_m() -> u64 {
+@span(return, 32) fn dk_sk_m() -> u64 {
     if dk_sk == 0 { rt_fatal(70); return 0; }
     return dk_sk;
 }
-@trusted("dk_pk is 0 or the 32-byte key dk_init was given (its only assignment; dk_init's @span makes its callers prove 32 bytes); halts on 0") @span(return, 32) fn dk_pk_m() -> u64 {
+@span(return, 32) fn dk_pk_m() -> u64 {
     if dk_pk == 0 { rt_fatal(70); return 0; }
     return dk_pk;
 }
 
+// The scratch dk_init uses, mapped once (their only assignments): each
+// getter calls dk_bufs first, so its global is nonzero (once-set globals).
+@once fn dk_bufs() -> u64 {
+    if dk_tr == 0 {
+        dk_tr = mem_alloc8(TR_BYTES);
+        dk_buf = mem_alloc8(DK_BUFN);
+        dk_sum = mem_alloc8(32);
+        dk_tmp = mem_alloc8(64);
+        dk_e1 = mem_alloc8(96);
+        dk_e2 = mem_alloc8(96);
+        dk_r = mem_alloc8(32);
+        dk_share = mem_alloc8(32);
+        dk_reply = mem_alloc8(128);
+        dk_pub = mem_alloc8(DK_PUBN);
+        dk_priv = mem_alloc8(DK_32N);
+        dk_ack = mem_alloc8(DK_64N);
+        dk_lph = mem_alloc8(DK_32N);
+        dk_rev = mem_alloc8(DK_32N);
+    }
+    return 0;
+}
+
 @span(sk, 32, pk, 32) fn dk_init(sk: u64, pk: u64) -> u64 {
+    dk_bufs();
     if dk_ready == 1 {
         return 0;
     }
     dk_sk = sk;
     dk_pk = pk;
-    dk_tr = mem_alloc8(TR_BYTES);
-    dk_buf = mem_alloc8(DK_BUFN);
-    dk_sum = mem_alloc8(32);
-    dk_tmp = mem_alloc8(64);
-    dk_e1 = mem_alloc8(96);
-    dk_e2 = mem_alloc8(96);
-    dk_r = mem_alloc8(32);
-    dk_share = mem_alloc8(32);
-    dk_reply = mem_alloc8(128);
-    dk_pub = mem_alloc8(DK_PUBN);
-    dk_priv = mem_alloc8(DK_32N);
-    dk_ack = mem_alloc8(DK_64N);
-    dk_lph = mem_alloc8(DK_32N);
-    dk_rev = mem_alloc8(DK_32N);
     let i = 0;
     while i < 32 fuel 32 {
         // hex digits: each value is below 16

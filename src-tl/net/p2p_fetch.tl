@@ -57,7 +57,7 @@ var pf_pip: [u64; PF_MAXP];
 var pf_pport: [u64; PF_MAXP];
 @range(31) var pf_cur: u64;   // < PF_MAXP
 
-var pf_c: u64;
+@span(RX_SIZE) var pf_c: u64;
 var pf_fd: u64;
 var pf_tempo: u64;            // the peer offers tempo/1
 var pf_rid: u64;              // the last request id
@@ -158,7 +158,7 @@ fn pf_mul(a: u64, b: u64) -> u64 {
 // net/rlpx.tl, net/sock.tl, net/forkid.tl, rlp.tl's writers) and the raw
 // leaves of this tool (argv, exit, arena allocation): each is one call.
 // pf_c: the connection block of the current peer (pf_dial sets it).
-@trusted("pf_c is 0 or the RX_SIZE-byte block pf_session got from rx_blk (pf_dial, its only assignment); halts on 0") @span(return, RX_SIZE) fn pf_cg() -> u64 {
+@span(return, RX_SIZE) fn pf_cg() -> u64 {
     if pf_c == 0 {
         rt_fatal(70);
         return 0;

@@ -2974,7 +2974,7 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4769 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
+Halt ratchet: halts_input <= 4756 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
 
 Raised from 4822 to 4829 when the fresh-mmap leaves left @trusted (their failure test became the plain comparison with the -errno range the registry reads): the 7 halts they always had count now (v2l_shm, v2i_shm, v2wd_shm, ur_map_ring and ur_map_sqes halt when the mmap fails, xo_wof when the mmap or its MADV_WIPEONFORK fails); no halt was added, and each says @halts("reason").
 
@@ -2994,9 +2994,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 610 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 596 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 5398 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 5273 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3488,7 +3488,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/check.tl` | `ck_rec_at` | ck_record allocates every kept record with CK_REC_WORDS words |
 | `src-tl/consensus/certs.tl` | `cct_send_h` | node hook: defined by the node or driver |
 | `src-tl/consensus/certs.tl` | `cct_recover_x` | call into crypto (bls12381_fr.tl) |
-| `src-tl/consensus/certs.tl` | `cct_identp` | cct_ident is 0 or cct_init's ident, which its @span(ident, 96) proved (its only assignment) and its caller keeps mapped for the epoch; halts on 0 |
 | `src-tl/consensus/codec.tl` | `cw_win` | b has m bytes mapped (its @span, which callers prove); the check keeps [b + off, b + off + len) inside them |
 | `src-tl/consensus/codec.tl` | `cw_payload_s` | cw_payload is cw_zero (64 bytes) or the 32 bytes cw_take(32) checked inside the decoded buffer; cw_sok bit 0 says it is whole; halts unless it is cw_zero or inside the cw_begin buffer (cw_inbuf) |
 | `src-tl/consensus/codec.tl` | `cw_vsig_s` | cw_vsig is the 48 bytes cw_take(48) checked inside the decoded buffer when cw_sok bit 1 is set; halts unless it is inside the cw_begin buffer (cw_inbuf) |
@@ -3504,8 +3503,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/dkg.tl` | `dkx_fr_add` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
 | `src-tl/consensus/dkg.tl` | `dkx_fr_to_mont` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
 | `src-tl/consensus/dkg.tl` | `dkx_fr_from_mont` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
-| `src-tl/consensus/dkg.tl` | `dk_sk_m` | dk_sk is 0 or the 32-byte key dk_init was given (its only assignment; dk_init's @span makes its callers prove 32 bytes); halts on 0 |
-| `src-tl/consensus/dkg.tl` | `dk_pk_m` | dk_pk is 0 or the 32-byte key dk_init was given (its only assignment; dk_init's @span makes its callers prove 32 bytes); halts on 0 |
 | `src-tl/consensus/dkg.tl` | `dk_pcoef_of` | dk_pcoef / dk_pcn are dk_round's coef and cn, set together from its @span(coef, cn) (their only assignment) and kept mapped by its caller for the round; halts unless n is dk_pcn and dk_pcoef is set |
 | `src-tl/consensus/dkg.tl` | `dk_dealersw` | dk_dealers / dk_dealersn are dk_round's dealers and dn, set together from its @span(dealers, dn) (their only assignment) and kept mapped by its caller for the round; halts unless n is dk_dealersn |
 | `src-tl/consensus/dkg.tl` | `dk_playersw` | dk_players / dk_playersn are dk_round's players and pn, set together from its @span(players, pn) (their only assignment) and kept mapped by its caller for the round; halts unless n is dk_playersn |
@@ -3517,7 +3514,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/epoch.tl` | `ep_hpar` | ep_h_b / ep_h_n are assigned only in ep_hdr: zeroed at its start, set to its b / n only at its successful end, after ep_h_parent (field 0, rd_len 32) was set by that same call; b maps n bytes by ep_hdr's @span(b, n) and stays mapped (the arena never frees); halts unless ep_h_b != 0 and ep_h_parent..+32 lies inside ep_h_b..+ep_h_n |
 | `src-tl/consensus/epoch.tl` | `ep_rename` | rename(2) syscall |
 | `src-tl/consensus/epoch.tl` | `ep_readall` | open(2)/read(2) syscalls into the caller's buffer s..s+cap |
-| `src-tl/consensus/outcome.tl` | `oc_kp_of` | oc_kb is 0 or the OC_KB-byte mapping oc_init made (its only assignment), slot i its OC_LCAP bytes at OC_LCAP * i; halts unless i < OC_NK, oc_kb != 0 and n <= OC_LCAP |
 | `src-tl/consensus/outcome.tl` | `ocx_g2_set_inf` | call into crypto (bls12381): d is an fe slot index, which its @slots checks, not an address |
 | `src-tl/consensus/sign.tl` | `cws_coef_of` | cws_coef / cws_cn are set only by cws_poly from its @span(coef, n) with n == 96 * t (callers keep it mapped); halts unless n is cws_cn and 96 * cws_t |
 | `src-tl/consensus/sign.tl` | `cws_m` | cws_msg is 0 or the 256-byte mapping made here (its only assignment) |
@@ -3556,7 +3552,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/verify.tl` | `cwx_g1_mul_u64_pub` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_g1_mul_x2_jac` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_h2c_q` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwv_h2cb` | h2c_buf is 0 or the 1024-byte arena_alloc of h2c's init (its only assignment); halts on 0 |
 | `src-tl/consensus/verify.tl` | `cwv_bptr_of` | cwv_bptr[k] and cwv_blen[k] are set together from cw_cbuf and cw_clen (cwv_batch_add), a span cw_decode_cert got; halts unless n is cwv_blen[k] |
 | `src-tl/consensus/verify.tl` | `cwv_getrandom` | getrandom(2) into cwv_dg; a halting check keeps it inside |
 | `src-tl/crypto/bls12381_jit.tl` | `bj_b` | stores one byte at bj_pos in the JIT page bj_code (the BJ_PAGE-byte page bj_init maps); bj_pos is that page's fill counter, @capacity(BJ_PAGE, trusted) |
@@ -3828,8 +3823,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/bstore.tl` | `bs_ed` | entry e's 32 bytes in bs_edig, the 32*bs_cap-byte mem_alloc8 span bs_open made when it set bs_cap (its only assignment); halts unless e < bs_cap |
 | `src-tl/net/bstore.tl` | `bs_sys_open` | open(2) syscall |
 | `src-tl/net/conn.tl` | `nc_g_out` | nc_out is 0 or the rt_alloc(nc_cap) block nc_room made (its only assignment), nc_cap >= 65536; halts on 0 |
-| `src-tl/net/devp2p.tl` | `dp_outb` | dp_out is 0 or the DP_OUT-byte block dp_bufs made (its only assignment); halts on 0 |
-| `src-tl/net/devp2p.tl` | `dp_tmpb` | dp_tmp is 0 or the DP_TMP-byte block dp_bufs made (its only assignment); halts on 0 |
 | `src-tl/net/devp2p.tl` | `dw_in_msg` | dp_msg maps dp_n bytes (dp_take set both to the frame or dp_tmp); a..a+n inside it is checked here; halts otherwise |
 | `src-tl/net/dpeers.tl` | `dw_sys_recv` | recvfrom(2) of at most n bytes into buf, MSG_DONTWAIT |
 | `src-tl/net/dpeers.tl` | `dw_sys_send` | sendto(2) of n bytes from buf, MSG_DONTWAIT   MSG_NOSIGNAL |
@@ -3844,16 +3837,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/ecies.tl` | `ei_ctx` | call into crypto/aes_ctr.tl: the AES-128-CTR context under ei_k, in ei_cx (AX_SIZE = 1056 bytes) |
 | `src-tl/net/ecies.tl` | `ei_ctr` | call into crypto/aes_ctr.tl: CTR keystream over n caller bytes |
 | `src-tl/net/ecies.tl` | `ei_mul` | call into crypto/secp256k1_ecdh.tl: the constant-time ladder |
-| `src-tl/net/p2p_fetch.tl` | `pf_cg` | pf_c is 0 or the RX_SIZE-byte block pf_session got from rx_blk (pf_dial, its only assignment); halts on 0 |
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_fk` | argv: copies argument i into pf_fk[0..4095), its length |
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_pa` | argv: copies argument i into pf_pa[0..4095), its length |
 | `src-tl/net/peers.tl` | `np_g_c` | np_c[i] is 0 or the NS_BYTES-byte mem_alloc8 block npv_init made (its only assignment); halts on 0 |
-| `src-tl/net/peers.tl` | `np_g_sk` | np_sk is 0 or npv_init's sk, which npv_init's @span(sk, 32) proves maps 32 bytes (its only assignment); halts on 0 |
 | `src-tl/net/peers.tl` | `np_key` | np_keys is 0 or npv_init's keys, which npv_init's @span(keys, NP_KEYB) proves maps NP_KEYB bytes (its only assignment); i < np_n <= NP_MAX is checked, so its 32 bytes at 32 * i lie inside; halts otherwise |
 | `src-tl/net/peers.tl` | `np_recv` | recvfrom(2) MSG_DONTWAIT into the caller's buffer buf..buf+n |
 | `src-tl/net/peers.tl` | `np_sendto` | sendto(2) MSG_DONTWAIT   MSG_NOSIGNAL from the caller's buffer buf..buf+n |
 | `src-tl/net/peers.tl` | `np_peername` | getpeername(2) into np_sa (16 bytes, length in np_salen) |
-| `src-tl/net/resolver.tl` | `rv_txg` | rv_tx is 0 or rv_txb + RV_HEAD, the last RV_TXN bytes of the RV_TXBN-byte block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_msgs` | rv_m and rv_mn are set only in rv_decode, from its @span(m, n) parameters, so rv_m maps rv_mn bytes; m == rv_m and n == rv_mn are checked |
 | `src-tl/net/rlpx.tl` | `rx_ax` | call into crypto/aes_ctr.tl: ax_init of the AX_SIZE-byte context x (rx_derive passes a connection's RX_XENC, RX_XDEC or RX_XMAC) under a 32-byte key |
 | `src-tl/net/rlpx.tl` | `rx_ecb` | call into crypto/aes_ctr.tl: one AES block, 16 bytes in and out |
@@ -3939,7 +3929,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpx_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/oracle/native_g0.tl` | `g0n_const` | g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it) |
 | `src-tl/proto/mc.tl` | `mc_slot` | mc_states_mem maps mc_alloc * KW words (mc_init sets both together); k < mc_alloc is checked, so the slot's KW words lie inside it |
-| `src-tl/proto/mc.tl` | `mc_rp` | mc_r1..mc_r4 are 0 or the KW * 8 + 8-byte mappings mc_init made (their only assignments); halts on 0 or k past 4 |
 | `src-tl/proto/mc.tl` | `mc_tab_ld` | mc_table maps mc_slots words (mc_init sets both together); halts unless n is mc_slots and the table is mapped; mc_ld checks i < n |
 | `src-tl/proto/mc.tl` | `mc_tab_st` | mc_table maps mc_slots words (mc_init sets both together); halts unless n is mc_slots and the table is mapped; mc_st checks i < n |
 | `src-tl/proto/mc.tl` | `mc_inf_ld` | mc_info maps mc_alloc words (mc_init sets both together); halts unless n is mc_alloc and it is mapped; mc_ld checks i < n |
@@ -3948,9 +3937,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/proto/mc_hc.tl` | `hc_st48` | unaligned 6-byte slot store into hc_table, which maps hc_talloc bytes (hc_init sets both together, its only assignments); halts unless the table is mapped, 6 * n + 8 <= hc_talloc and s < n, so the 8 bytes at 6 * s lie inside it |
 | `src-tl/proto/mc_hc.tl` | `hc_tab_st` | hc_table maps hc_talloc bytes (hc_init sets both together, its only assignments); halts unless n <= hc_talloc / 8 (so n * 8 <= hc_talloc), the table is mapped and k < n |
 | `src-tl/proto/mc_hc.tl` | `hc_qat` | hc_q maps hc_qalloc * KW words (hc_init sets both together); off + KW * 8 <= hc_qalloc * KW * 8 is checked, else it halts |
-| `src-tl/proto/mc_hc.tl` | `hc_chat` | hc_chain is 0 or the KW * 8 * HC_CHAIN-byte mapping hc_init made (its only assignment); halts on 0 or k past HC_CHAIN |
-| `src-tl/proto/mc_hc.tl` | `hc_sp` | hc_tmp, hc_cur, hc_viol_state, hc_target and hc_pred are 0 or the KW * 8 + 8-byte mappings hc_init made (their only assignments); halts on 0 or k past 5 |
-| `src-tl/proto/simplex_sym.tl` | `sy_sp` | sy_orig, sy_cand, sy_best and sy_save are 0 or KW * 8 + 8-byte mappings from mem_alloc8 (their only assignments); halts on 0 or k past 4 |
 | `src-tl/rlp.tl` | `rlp_at` | [p, p + n) is the caller's buffer: rlp_hdr's callers decode inside bytes they hold and pass its end as lim, and rlp_uint reads the payload rlp_str found inside them |
 | `src-tl/rlp.tl` | `rlp_bad` | traps: it never returns |
 | `src-tl/rlp.tl` | `rlp_check` | buf + off and buf + end are addresses in the caller's buffer |
@@ -10920,7 +10906,7 @@ What would discharge each class (the feature, not per-function proofs):
 | ignore | handling each error result instead of the escape |
 | mem, cost_assumed, cost_event, uncontended | mem.tl proving fill counters against their capacity; cost.tl trip counts for the remaining loops; a per-event budget; modes.tl proving the owned slices disjoint |
 
-Assumed annotations ratchet: assumed_annotations <= 1376 annotations taken on faith (scripts/meter.d/assumed.sh through scripts/assumed.sh; it only falls: a change that drops one lowers it, and raising it needs a reason here).
+Assumed annotations ratchet: assumed_annotations <= 1362 annotations taken on faith (scripts/meter.d/assumed.sh through scripts/assumed.sh; it only falls: a change that drops one lowers it, and raising it needs a reason here).
 
 ### Storage scorecard
 

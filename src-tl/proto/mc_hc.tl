@@ -120,16 +120,27 @@ fn hc_mix(x: u64) -> u64 {
 }
 
 // The address of trace chain entry k (KW words).
-@trusted("hc_chain is 0 or the KW * 8 * HC_CHAIN-byte mapping hc_init made (its only assignment); halts on 0 or k past HC_CHAIN") @span(return, KW * 8) fn hc_chat(k: u64) -> u64 {
-    if hc_chain == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+@span(return, KW * 8) fn hc_chat(k: u64) -> u64 {
+    hc_regs();
     if k < HC_CHAIN {
-        return mem_at(hc_chain, HC_CHAIN * KW * 8, k * KW * 8);
+        return mem_sl(hc_chain, HC_CHAIN * KW * 8, k * KW * 8, KW * 8);
     }
     rt_fatal(70);
     return hc_chain;
+}
+
+// The scratch states and the trace chain, mapped once (their only
+// assignments) and reused by every run.
+@once fn hc_regs() -> u64 {
+    if hc_tmp == 0 {
+        hc_tmp = mem_alloc8(KW * 8 + 8);
+        hc_cur = mem_alloc8(KW * 8 + 8);
+        hc_viol_state = mem_alloc8(KW * 8 + 8);
+        hc_target = mem_alloc8(KW * 8 + 8);
+        hc_pred = mem_alloc8(KW * 8 + 8);
+        hc_chain = mem_alloc8(KW * 8 * HC_CHAIN);
+    }
+    return 0;
 }
 
 // Allocate (the arena only grows, so regions are reused) and zero the table.
@@ -147,14 +158,7 @@ fn hc_init(lg: u64, qcap: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    if hc_tmp == 0 {
-        hc_tmp = mem_alloc8(KW * 8 + 8);
-        hc_cur = mem_alloc8(KW * 8 + 8);
-        hc_viol_state = mem_alloc8(KW * 8 + 8);
-        hc_target = mem_alloc8(KW * 8 + 8);
-        hc_pred = mem_alloc8(KW * 8 + 8);
-        hc_chain = mem_alloc8(KW * 8 * HC_CHAIN);
-    }
+    hc_regs();
     hc_lg = lg;
     let slots = 1 << lg;
     hc_slots = slots;
@@ -194,25 +198,23 @@ fn hc_init(lg: u64, qcap: u64) -> u64 {
     return 0;
 }
 
-// The regions hc_init maps, through halting getters the checker trusts.
-@trusted("hc_tmp, hc_cur, hc_viol_state, hc_target and hc_pred are 0 or the KW * 8 + 8-byte mappings hc_init made (their only assignments); halts on 0 or k past 5") @span(return, KW * 8) fn hc_sp(k: u64) -> u64 {
-    let p = 0;
+// The regions hc_regs maps: the getter calls it first, so each global is
+// nonzero (once-set globals).
+@pre(k >= 1 && k <= 5) @span(return, KW * 8) fn hc_sp(k: u64) -> u64 {
+    hc_regs();
     if k == 1 {
-        p = hc_tmp;
-    } else if k == 2 {
-        p = hc_cur;
-    } else if k == 3 {
-        p = hc_viol_state;
-    } else if k == 4 {
-        p = hc_target;
-    } else if k == 5 {
-        p = hc_pred;
+        return hc_tmp;
     }
-    if p == 0 {
-        rt_fatal(70);
-        return 0;
+    if k == 2 {
+        return hc_cur;
     }
-    return p;
+    if k == 3 {
+        return hc_viol_state;
+    }
+    if k == 4 {
+        return hc_target;
+    }
+    return hc_pred;
 }
 
 // Canonicalize the packed state at addr and look it up: 1 if new (its

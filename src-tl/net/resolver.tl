@@ -220,7 +220,7 @@ var rv_ngot: u64;
 var rv_nid: u64;
 @range(16) var rv_rr: u64;
 // rv_txb + RV_HEAD
-@range(140737488357376) var rv_tx: u64;
+@span(RV_TXN) var rv_tx: u64;
 
 @range(140737488355328) var rv_sdig: u64;
 @range(140737488355328) var rv_sbuf: u64;
@@ -251,7 +251,7 @@ var rv_inreq: u64;
 var rv_served: u64;
 var rv_serr: u64;
 var rv_late: u64;
-@range(140737488355328) var rv_txb: u64;
+@span(RV_TXBN) var rv_txb: u64;
 var rv_kin: [u64; 3];
 var rv_kok: [u64; 3];
 var rv_fstored: u64;
@@ -319,12 +319,21 @@ var rv_m_cut: [u8; 16] = " cut ";
 var rv_m_ms: [u8; 8] = " ms ";
 var rv_hexd: [u8; 16] = "0123456789abcdef";
 
+// The transaction buffer and its last RV_TXN bytes, mapped once (their only
+// assignments) and reused by a later rv_init.
+@once fn rv_txbufs() -> u64 {
+    if rv_txb == 0 {
+        rv_txb = arena_alloc(RV_HEAD + RV_BMAX + RV_CMAX + 64);
+        rv_tx = mem_sl(rv_txb, RV_TXBN, RV_HEAD, RV_TXN);
+    }
+    return 0;
+}
+
 fn rv_init(now: u64) -> u64 {
     mpt_init();
     rv_dig = arena_alloc(32 * RV_W);
     rv_got_dig = arena_alloc(32);
-    rv_txb = arena_alloc(RV_HEAD + RV_BMAX + RV_CMAX + 64);
-    rv_tx = rv_txb + RV_HEAD;
+    rv_txbufs();
     rv_nbuf = arena_alloc(RV_CMAX * RV_NN);
     rv_fdig = arena_alloc(32 * RV_NF);
     rv_fbuf = arena_alloc(RV_CMAX * RV_NF);
@@ -366,18 +375,12 @@ const RV_LBUFN = 8389696;
 }
 
 @span(return, RV_TXBN) fn rv_txbg() -> u64 {
-    if rv_txb == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    rv_txbufs();
     return rv_txb;
 }
 
-@trusted("rv_tx is 0 or rv_txb + RV_HEAD, the last RV_TXN bytes of the RV_TXBN-byte block rv_init made (its only assignment); halts on 0") @span(return, RV_TXN) fn rv_txg() -> u64 {
-    if rv_tx == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+@span(return, RV_TXN) fn rv_txg() -> u64 {
+    rv_txbufs();
     return rv_tx;
 }
 

@@ -131,10 +131,9 @@ fn mc_copy(dst: u64, src: u64) -> u64 {
     return 0;
 }
 
-// Empty the table the last run filled, then size the regions for this run.
-// Regions only grow (there is no munmap), so one sized for the largest run
-// is reused.
-fn mc_init(cap: u64) -> u64 {
+// The scratch states, mapped once (their only assignments) and reused by
+// every run.
+@once fn mc_regs() -> u64 {
     if mc_tmp == 0 {
         mc_tmp = mem_alloc8(KW * 8 + 8);
         mc_r1 = mem_alloc8(KW * 8 + 8);
@@ -142,6 +141,14 @@ fn mc_init(cap: u64) -> u64 {
         mc_r3 = mem_alloc8(KW * 8 + 8);
         mc_r4 = mem_alloc8(KW * 8 + 8);
     }
+    return 0;
+}
+
+// Empty the table the last run filled, then size the regions for this run.
+// Regions only grow (there is no munmap), so one sized for the largest run
+// is reused.
+fn mc_init(cap: u64) -> u64 {
+    mc_regs();
     mc_clear();
     let c = cap;
     if c >= MC_FUEL {
@@ -168,32 +175,25 @@ fn mc_init(cap: u64) -> u64 {
     return 0;
 }
 
-// The regions mc_init maps, through halting getters the checker trusts:
-// each global is 0 or the mapping mc_init made (their only assignments).
+// The regions mc_regs maps: each getter calls it first, so its global is
+// nonzero (once-set globals).
 @span(return, KW * 8) fn mc_tp() -> u64 {
-    if mc_tmp == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    mc_regs();
     return mc_tmp;
 }
 
-@trusted("mc_r1..mc_r4 are 0 or the KW * 8 + 8-byte mappings mc_init made (their only assignments); halts on 0 or k past 4") @span(return, KW * 8) fn mc_rp(k: u64) -> u64 {
-    let p = 0;
+@pre(k >= 1 && k <= 4) @span(return, KW * 8) fn mc_rp(k: u64) -> u64 {
+    mc_regs();
     if k == 1 {
-        p = mc_r1;
-    } else if k == 2 {
-        p = mc_r2;
-    } else if k == 3 {
-        p = mc_r3;
-    } else if k == 4 {
-        p = mc_r4;
+        return mc_r1;
     }
-    if p == 0 {
-        rt_fatal(70);
-        return 0;
+    if k == 2 {
+        return mc_r2;
     }
-    return p;
+    if k == 3 {
+        return mc_r3;
+    }
+    return mc_r4;
 }
 
 // The hash table (mc_slots words) and the parent/action info (mc_alloc

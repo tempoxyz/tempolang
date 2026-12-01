@@ -217,11 +217,12 @@ fn sy_tree() -> u64 {
     return 0;
 }
 
-fn sy_init() -> u64 {
+@once fn sy_init() -> u64 {
     if sy_orig == 0 {
         sy_orig = mem_alloc8(KW * 8 + 8);
         sy_cand = mem_alloc8(KW * 8 + 8);
         sy_best = mem_alloc8(KW * 8 + 8);
+        sy_save = mem_alloc8(KW * 8 + 8);
         // 012 102 | 021 120 201 210
         let k = 0;
         while k < 18 fuel 18 {
@@ -250,24 +251,20 @@ fn sy_init() -> u64 {
     return 0;
 }
 
-// sy_orig, sy_cand, sy_best (sy_init) and sy_save (proto_canon) through a
-// halting getter the checker trusts.
-@trusted("sy_orig, sy_cand, sy_best and sy_save are 0 or KW * 8 + 8-byte mappings from mem_alloc8 (their only assignments); halts on 0 or k past 4") @span(return, KW * 8) fn sy_sp(k: u64) -> u64 {
-    let p = 0;
+// sy_orig, sy_cand, sy_best and sy_save, which sy_init maps once: the
+// getter calls it first, so each global is nonzero (once-set globals).
+@pre(k >= 1 && k <= 4) @span(return, KW * 8) fn sy_sp(k: u64) -> u64 {
+    sy_init();
     if k == 1 {
-        p = sy_orig;
-    } else if k == 2 {
-        p = sy_cand;
-    } else if k == 3 {
-        p = sy_best;
-    } else if k == 4 {
-        p = sy_save;
+        return sy_orig;
     }
-    if p == 0 {
-        rt_fatal(70);
-        return 0;
+    if k == 2 {
+        return sy_cand;
     }
-    return p;
+    if k == 3 {
+        return sy_best;
+    }
+    return sy_save;
 }
 
 fn sy_find_free() -> u64 {
@@ -386,9 +383,6 @@ fn sy_canon() -> u64 {
 // (unpacked) state as it was.
 fn proto_canon(addr: u64) -> u64 {
     sy_init();
-    if sy_save == 0 {
-        sy_save = mem_alloc8(KW * 8 + 8);
-    }
     proto_pack(sy_sp(4));
     proto_unpack(addr);
     sy_canon();

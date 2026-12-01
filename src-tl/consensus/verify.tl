@@ -336,7 +336,7 @@ const CWV_H2CB = 1024;
 }
 
 // h2c's scratch (crypto/bls12381_h2c.tl).
-@trusted("h2c_buf is 0 or the 1024-byte arena_alloc of h2c's init (its only assignment); halts on 0") @span(return, CWV_H2CB) fn cwv_h2cb() -> u64 {
+@span(return, CWV_H2CB) fn cwv_h2cb() -> u64 {
     if h2c_buf == 0 {
         rt_fatal(70);
         return 0;

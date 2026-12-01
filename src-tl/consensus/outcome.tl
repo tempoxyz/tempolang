@@ -119,28 +119,29 @@ const OC_KB = 67108864;     // OC_NK * OC_LCAP: oc_kb's bytes
 const OC_NEXTN = 4096;      // oc_outcome's next: 1 + 32 nn bytes, nn < 128
 
 @span(return, 64) fn oc_tmp_m() -> u64 {
-    if oc_tmp == 0 { rt_fatal(70); return 0; }
+    oc_init();
     return oc_tmp;
 }
 
 @span(return, OC_DLB) fn oc_dl_m() -> u64 {
-    if oc_dl == 0 { rt_fatal(70); return 0; }
+    oc_init();
     return oc_dl;
 }
 
 @span(return, 96) fn oc_e1_m() -> u64 {
-    if oc_e1 == 0 { rt_fatal(70); return 0; }
+    oc_init();
     return oc_e1;
 }
 
 @span(return, 96) fn oc_e2_m() -> u64 {
-    if oc_e2 == 0 { rt_fatal(70); return 0; }
+    oc_init();
     return oc_e2;
 }
 
 // The kept extra data in slot i, n bytes of it.
-@trusted("oc_kb is 0 or the OC_KB-byte mapping oc_init made (its only assignment), slot i its OC_LCAP bytes at OC_LCAP * i; halts unless i < OC_NK, oc_kb != 0 and n <= OC_LCAP") @span(return, n) fn oc_kp_of(i: u64, n: u64) -> u64 {
-    if i >= OC_NK || oc_kb == 0 || n > OC_LCAP {
+@span(return, n) fn oc_kp_of(i: u64, n: u64) -> u64 {
+    oc_init();
+    if i >= OC_NK || n > OC_LCAP {
         rt_fatal(70);
         return 0;
     }
