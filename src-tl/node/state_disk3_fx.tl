@@ -836,6 +836,34 @@ fn ovl_pw_need() -> u64 {
     return 1;
 }
 
+// TL_D3_PWPIN=1 (off by default): the worker and the validator each on a
+// CPU of its own, when their mask holds two or more: the validator onto
+// the mask's first CPU once the worker forked (d3b_forked), the worker
+// onto its second (d3b_loop's start, after ly_child), so neither shares
+// or trades a core with the other (lib/layout.tl ly_pin_nth). The node's
+// other processes still float.
+machine D3bPin {
+    Unread, Off, On;
+    Unread -> Off | On;
+}
+var d3b_pin: D3bPin;
+var d3b_kpin: [u8; 16] = "TL_D3_PWPIN=";
+
+// 1 when TL_D3_PWPIN=1 (read once, before the fork: the worker has its
+// parent's answer).
+fn d3b_pin_on() -> u64 {
+    if d3b_pin == D3bPin.Unread {
+        d3b_pin = D3bPin.Off;
+        if imp_env(bufaddr(d3b_kpin), 12, 0) == 1 {
+            d3b_pin = D3bPin.On;
+        }
+    }
+    if d3b_pin == D3bPin.On {
+        return 1;
+    }
+    return 0;
+}
+
 // The worker's reader slot armed and parked through its fork: 1, else 0.
 fn d3b_pre() -> u64 {
     let h = pr_fxm();
@@ -849,6 +877,7 @@ fn d3b_pre() -> u64 {
         return 0;
     }
     d3w_park(a, 0);
+    d3b_pin_on();                              // (read before the fork)
     d3q_pre();                                 // TL_D3_PWSEL's region and replica (node/state_disk3_pws.tl)
     // the jobs it takes are those posted after this (read before the fork)
     d3b_v[5] = load64(h + D3B_SEQ);
@@ -869,6 +898,9 @@ fn d3b_forked(pid: u64) -> u64 {
         return 0;
     }
     d3w_park(a, pid);
+    if d3b_pin_on() == 1 {
+        ly_pin_nth(0, 0, 2);
+    }
     d3b_v[1] = pid;
     d3b_v[2] = load64(pr_fxm() + D3B_DONE);
     d3b_c[8] = wadd(d3b_c[8], 1);
@@ -1072,6 +1104,9 @@ fn ovl_pw_wait(dl: u64) -> u64 {
 // imp_pdeath's PR_SET_PDEATHSIG). Its state word when its fuel ends.
 fn d3b_loop() -> u64 {
     imp_bp_on = 0;
+    if d3b_pin_on() == 1 {
+        ly_pin_nth(0, 1, 2);
+    }
     let h = pr_fxm();
     nd_prefault(h, PR_FX_SZ, 0);
     if imp_rq_buf == 0 {
