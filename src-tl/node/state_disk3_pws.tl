@@ -25,13 +25,19 @@
 //                 L's, else the job fails and L resyncs (RESET: W drops
 //                 everything, L ships every live entry). A diff larger than
 //                 the region, or a post refused after the diff, resyncs too.
-//                 W classifies its own entries (pr_classify: decode, the
-//                 sender a recovery worker found, its job's position per
-//                 entry L's: D3Q_RJA, or its cache's, else recovered),
-//                 exactly those an
-//                 inline selection would: every entry L classified, and the
-//                 ones it had not, up to the first one whose recovery worker
-//                 is still busy (D3Q_CQ, rcw_pending's frontier at the post).
+//                 Then L's classifications (d3q_cdiff: a record of each
+//                 entry L classified whose classification W does not hold:
+//                 pr_classify's per-entry results, a function of the bytes
+//                 and the fork) and their checksum, which W installs
+//                 (d3q_capply) without decoding or recovering anything; with
+//                 TL_D3_PWCLS=0 none, and W classifies them itself. W
+//                 classifies the entries an inline selection would that it
+//                 has no classification of (pr_classify: decode, the sender
+//                 a recovery worker found, its job's position per entry L's:
+//                 D3Q_RJA, or its cache's, else recovered): every entry L
+//                 classified, and the ones it had not, up to the first one
+//                 whose recovery worker is still busy (D3Q_CQ, rcw_pending's
+//                 frontier at the post).
 //   the selection W: imp_p_*, the consensus context, the extra data, the
 //                 selection's caps and deadlines (vt_build_ms, vt_sel_ms,
 //                 pr_xns, pr_zns, pr_mns, the build's start pr_t0) are job
@@ -77,6 +83,50 @@ enum D3qJob {
 }
 var d3q_on: D3qKnob;
 var d3q_kon: [u8; 16] = "TL_D3_PWSEL=";
+// TL_D3_PWCLS, read once with TL_D3_PWSEL: L ships its classifications
+// (on, the default) or W classifies every entry itself (TL_D3_PWCLS=0)
+enum D3qCk {
+    Unread,
+    On,
+    Off,
+}
+var d3q_con: D3qCk;
+var d3q_kcls: [u8; 16] = "TL_D3_PWCLS=";
+// TL_D3_PWWARM, read once with TL_D3_PWSEL: W notes the committed reads
+// its jobs find outside L's record table and L fills them into it at its
+// idle step (on, the default), or not (TL_D3_PWWARM=0)
+var d3q_won: D3qCk;
+var d3q_kwarm: [u8; 16] = "TL_D3_PWWARM=";
+fn d3q_warm_on() -> u64 {
+    if d3q_won == D3qCk.Unread {
+        d3q_won = D3qCk.On;
+        if d3_env_num(bufaddr(d3q_kwarm), 13, 1, 0) == 0 {
+            d3q_won = D3qCk.Off;
+        }
+    }
+    if d3q_won == D3qCk.On {
+        return 1;
+    }
+    return 0;
+}
+// L: the misses of W's last job (d3q_mtake), filled from d3q_mqi on
+// (d3q_mdrain)
+const D3Q_MQB = 524288;               // D3R_TMB
+var d3q_mqb: [u8; 524288];
+var d3q_mqn: u64;
+var d3q_mqi: u64;
+fn d3q_cls_on() -> u64 {
+    if d3q_con == D3qCk.Unread {
+        d3q_con = D3qCk.On;
+        if d3_env_num(bufaddr(d3q_kcls), 12, 1, 0) == 0 {
+            d3q_con = D3qCk.Off;
+        }
+    }
+    if d3q_con == D3qCk.On {
+        return 1;
+    }
+    return 0;
+}
 var d3q_job: D3qJob;
 // L: node/pipe.tl's provider is the build worker (node/pipe_d3q.tl)
 enum D3qPp {
@@ -127,7 +177,327 @@ fn d3q_pre() -> u64 {
         return 0;
     }
     d3q_rinit();
+    d3q_crinit();
     return 1;
+}
+
+// --- the classifications (L ships what it classified; W installs them) ---
+//
+// pr_classify's per-entry results are a function of the entry's bytes and
+// the fork alone (node/propose.tl: the sender, its access key, gas limit,
+// max fees, nonce and nonce check, the replay hash or nonce key, the
+// validity window, the fee check and token, the fee payer and its max
+// fee, the access key check and its limits; with a recovery worker's
+// take also the replay hash's seen slot, pr_xs, and the fee payer's
+// balance slot, node/pr_lane.tl prl_tab). At each post L ships, after the
+// pool's diff, each entry it holds classified (MpState.Ok) whose
+// classification W does not hold (d3q_chf, d3q_chk: the fork and hash key
+// it shipped, cleared where the pool's diff ships the slot again) as a
+// record in the region's D3Q_CA, and a checksum over every entry it holds
+// classified (d3q_cmix). W installs each record whose slot still holds the
+// same hash key (pr_unlink, the fields, pr_hf, MpState.Ok; d3q_wcls links
+// it) and fails the job (8, a resync) when its checksum over the entries
+// L had classified (d3q_lok) differs. W never decodes or recovers those.
+//
+// A record (8-byte aligned): 0 slot | mask << 32, 8 hash key, 16 fork + 1,
+// 24 pr_g, pr_mf, pr_pay, pr_hs, pr_nchk, pr_non, pr_va, pr_vb, pr_fk,
+// pr_kc, pr_kty, pr_kka, pr_kl (13 words), 128 sender (20), 152 fee payer
+// (20), 176 max fee (32); then, by the mask's bits: 1 the replay hash
+// (32), 2 the nonce key (32), 4 the fee token (24: 20), 8 the access key
+// (24: 20) and the max fee and priority fee per gas (32 each), 16 its
+// limits (pr_kl x 64), 32 the seen slot pair (128), 64 the balance slot
+// record (PRL_W).
+const D3Q_CRH = 208;                  // a record's fixed part
+
+// The classification of slot s as the checksum mixes it.
+@pre(s < MP_N) fn d3q_cmix(s: u64) -> u64 {
+    let x = wadd(mp_h64[s], wmul(pr_hf[s], 0x9e3779b97f4a7c15));
+    x = wadd(x, wmul(pr_g[s] ^ (pr_mf[s] << 7), 0xbf58476d1ce4e5b9));
+    x = wadd(x, wmul(pr_non[s] ^ (pr_nchk[s] << 61) ^ (pr_fk[s] << 58) ^ (pr_kc[s] << 56), 0x94d049bb133111eb));
+    x = wadd(x, wmul(pr_va[s] ^ (pr_vb[s] << 1) ^ (pr_pay[s] << 2) ^ (pr_hs[s] << 3), 0xd6e8feb86659fd93));
+    x = wadd(x, load64(pr_from_at(s)) ^ load64(pr_payer_at(s)));
+    return wadd(wmul(x, wadd(s, 1)), s);
+}
+
+// L, before the worker's fork (d3q_pre): W will hold every classification
+// L holds.
+fn d3q_crinit() -> u64 {
+    let s = 0;
+    while s < MP_N fuel MP_N {
+        d3q_chf[s] = 0;
+        if mp_st[s] == MpState.Ok {
+            d3q_chf[s] = pr_hf[s];
+            d3q_chk[s] = mp_h64[s];
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+
+// L: entry s's record at offset o of the records: its bytes, 0 when it
+// does not fit.
+@pre(s < MP_N) fn d3q_crec(s: u64, o: u64) -> u64 {
+    let g = d3q_m();
+    let mk = 0;
+    let n = D3Q_CRH;
+    let nc = pr_nchk[s];
+    if nc == PrNonce.Exp {
+        mk = mk | 1;
+        n = n + 32;
+        if pr_xs != 0 {
+            mk = mk | 32;
+            n = n + 128;
+        }
+    }
+    if nc == PrNonce.TwoD {
+        mk = mk | 2;
+        n = n + 32;
+    }
+    if pr_fk[s] != PrFee.None {
+        mk = mk | 4;
+        n = n + 24;
+    }
+    let kl = 0;
+    if pr_kc[s] != PrKey.None {
+        mk = mk | 8;
+        n = n + 88;
+        kl = pr_kl[s];
+        if pr_kc[s] == PrKey.Inline && kl > 0 && kl <= PR_KL {
+            mk = mk | 16;
+            n = n + kl * 64;
+        } else {
+            kl = 0;
+        }
+    }
+    let e = mem_sl(bufaddr(prl_tab), PRL_TAB, s * PRL_W, PRL_W);
+    if mem_ld8(e, PRL_W, 52) == 1 {
+        mk = mk | 64;
+        n = n + PRL_W;
+    }
+    let nn = n;
+    if nn > D3Q_CRMAX || wadd(o, nn) > D3Q_CMAX {
+        return 0;
+    }
+    let r = mem_sl(g, D3Q_SZ, wadd(D3Q_CA, o), nn);
+    let r0 = mem_sl(r, nn, 0, D3Q_CRH);
+    store64(r0, s | (mk << 32));
+    store64(r0 + 8, mp_h64[s]);
+    store64(r0 + 16, pr_hf[s]);
+    store64(r0 + 24, pr_g[s]);
+    store64(r0 + 32, pr_mf[s]);
+    store64(r0 + 40, pr_pay[s]);
+    store64(r0 + 48, pr_hs[s]);
+    store64(r0 + 56, pr_nchk[s]);
+    store64(r0 + 64, pr_non[s]);
+    store64(r0 + 72, pr_va[s]);
+    store64(r0 + 80, pr_vb[s]);
+    store64(r0 + 88, pr_fk[s]);
+    store64(r0 + 96, pr_kc[s]);
+    store64(r0 + 104, pr_kty[s]);
+    store64(r0 + 112, pr_kka[s]);
+    store64(r0 + 120, kl);
+    mem_copy(mem_sl(r0, D3Q_CRH, 128, 20), pr_from_at(s), 20);
+    mem_copy(mem_sl(r0, D3Q_CRH, 152, 20), pr_payer_at(s), 20);
+    mem_copy(mem_sl(r0, D3Q_CRH, 176, 32), pr_maxw_at(s), 32);
+    let p = D3Q_CRH;
+    if (mk & 1) == 1 {
+        mem_copy(mem_sl(r, nn, p, 32), pr_xh_at(s), 32);
+        p = p + 32;
+    }
+    if (mk & 2) == 2 {
+        mem_copy(mem_sl(r, nn, p, 32), pr_nkey_at(s), 32);
+        p = p + 32;
+    }
+    if (mk & 4) == 4 {
+        mem_copy(mem_sl(r, nn, p, 20), pr_ftok_at(s), 20);
+        p = p + 24;
+    }
+    if (mk & 8) == 8 {
+        mem_copy(mem_sl(r, nn, p, 20), pr_kid_at(s), 20);
+        mem_copy(mem_sl(r, nn, p + 24, 32), pr_mfw_at(s), 32);
+        mem_copy(mem_sl(r, nn, p + 56, 32), pr_prw_at(s), 32);
+        p = p + 88;
+    }
+    let j = 0;
+    while j < kl && j < PR_KL fuel PR_KL {
+        mem_copy(mem_sl(r, nn, p, 64), pr_klim_at(s, j), 64);
+        p = p + 64;
+        j = j + 1;
+    }
+    if (mk & 32) == 32 {
+        mem_copy(mem_sl(r, nn, p, 128), pr_xs_at(s), 128);
+        p = p + 128;
+    }
+    if (mk & 64) == 64 {
+        mem_copy(mem_sl(r, nn, p, PRL_W), e, PRL_W);
+    }
+    return nn;
+}
+
+// L, after the pool's diff (d3q_post): the records of the classifications
+// W lacks and the checksum of all L holds. 1, else 0 (they did not fit).
+fn d3q_cdiff() -> u64 {
+    let g = d3q_m();
+    store64(g + D3Q_CON, d3q_cls_on());
+    store64(g + D3Q_CN, 0);
+    if d3q_cls_on() == 0 {
+        return 1;
+    }
+    let o = 0;
+    let ck = 0;
+    let q = mp_head;
+    let c = 0;
+    while q < mp_tail && c < MP_N fuel MP_N {
+        let s = mp_slot(q);
+        if mp_st[s] == MpState.Ok {
+            ck = wadd(ck, d3q_cmix(s));
+            if d3q_chf[s] != pr_hf[s] || d3q_chk[s] != mp_h64[s] {
+                let n = d3q_crec(s, o);
+                if n == 0 {
+                    return 0;
+                }
+                o = wadd(o, n);
+                d3q_chf[s] = pr_hf[s];
+                d3q_chk[s] = mp_h64[s];
+                d3q_c[19] = wadd(d3q_c[19], 1);
+            }
+        }
+        q = q + 1;
+        c = c + 1;
+    }
+    store64(g + D3Q_CN, o);
+    store64(g + D3Q_CCK, ck);
+    return 1;
+}
+
+// W, after the pool's diff (d3q_apply): L's records installed, then the
+// checksum of the classifications W holds of the entries L had classified.
+// 0, else 8 (they are not L's).
+fn d3q_capply() -> u64 {
+    let g = d3q_m();
+    if load64(g + D3Q_CON) != 1 {
+        return 0;
+    }
+    let cn = load64(g + D3Q_CN);
+    if cn > D3Q_CMAX {
+        return 8;
+    }
+    let o = 0;
+    let c = 0;
+    let ni = 0;
+    while o < cn && c < MP_N fuel MP_N {
+        c = c + 1;
+        if wadd(o, D3Q_CRH) > cn {
+            return 8;
+        }
+        let r0 = mem_sl(g, D3Q_SZ, wadd(D3Q_CA, o), D3Q_CRH);
+        let w0 = load64(r0);
+        let s = w0 & 4294967295;
+        let mk = w0 >> 32;
+        let kl = load64(r0 + 120);
+        if s >= MP_N || mk > 127 || kl > PR_KL || load64(r0 + 56) > 3 || load64(r0 + 88) > 4 || load64(r0 + 96) > 2 {
+            return 8;
+        }
+        let n = D3Q_CRH;
+        if (mk & 1) == 1 { n = n + 32; }
+        if (mk & 2) == 2 { n = n + 32; }
+        if (mk & 4) == 4 { n = n + 24; }
+        if (mk & 8) == 8 { n = n + 88; }
+        if (mk & 16) == 16 { n = n + kl * 64; }
+        if (mk & 32) == 32 { n = n + 128; }
+        if (mk & 64) == 64 { n = n + PRL_W; }
+        let nn = n;
+        if wadd(o, nn) > cn || ((mk & 16) == 0 && kl != 0) || ((mk & 32) == 32 && pr_xs == 0) {
+            return 8;
+        }
+        let r = mem_sl(g, D3Q_SZ, wadd(D3Q_CA, o), nn);
+        o = wadd(o, nn);
+        let hf1 = load64(r0 + 16);
+        if mp_st[s] == MpState.Free || mp_h64[s] != load64(r0 + 8) {
+            continue;                          // (not L's entry: the checksum tells)
+        }
+        if mp_st[s] == MpState.Ok && pr_hf[s] == hf1 {
+            continue;                          // W classified it the same (a function of the bytes and the fork)
+        }
+        pr_unlink(s);
+        pr_g[s] = load64(r0 + 24);
+        pr_mf[s] = load64(r0 + 32);
+        pr_pay[s] = load64(r0 + 40);
+        pr_hs[s] = load64(r0 + 48);
+        pr_nchk[s] = load64(r0 + 56);
+        pr_non[s] = load64(r0 + 64);
+        pr_va[s] = load64(r0 + 72);
+        pr_vb[s] = load64(r0 + 80);
+        pr_fk[s] = load64(r0 + 88);
+        pr_kc[s] = load64(r0 + 96);
+        pr_kty[s] = load64(r0 + 104);
+        pr_kka[s] = load64(r0 + 112);
+        pr_kl[s] = kl;
+        pr_bfc[s] = 0;
+        pr_gapc[s] = 0;
+        pr_feec[s] = 0;
+        pr_timec[s] = 0;
+        mem_copy(pr_from_at(s), mem_sl(r0, D3Q_CRH, 128, 20), 20);
+        mem_copy(pr_payer_at(s), mem_sl(r0, D3Q_CRH, 152, 20), 20);
+        mem_copy(pr_maxw_at(s), mem_sl(r0, D3Q_CRH, 176, 32), 32);
+        let p = D3Q_CRH;
+        if (mk & 1) == 1 {
+            mem_copy(pr_xh_at(s), mem_sl(r, nn, p, 32), 32);
+            p = p + 32;
+        }
+        if (mk & 2) == 2 {
+            mem_copy(pr_nkey_at(s), mem_sl(r, nn, p, 32), 32);
+            p = p + 32;
+        }
+        if (mk & 4) == 4 {
+            mem_copy(pr_ftok_at(s), mem_sl(r, nn, p, 20), 20);
+            p = p + 24;
+        }
+        if (mk & 8) == 8 {
+            mem_copy(pr_kid_at(s), mem_sl(r, nn, p, 20), 20);
+            mem_copy(pr_mfw_at(s), mem_sl(r, nn, p + 24, 32), 32);
+            mem_copy(pr_prw_at(s), mem_sl(r, nn, p + 56, 32), 32);
+            p = p + 88;
+        }
+        let j = 0;
+        while j < kl && j < PR_KL fuel PR_KL {
+            mem_copy(pr_klim_at(s, j), mem_sl(r, nn, p, 64), 64);
+            p = p + 64;
+            j = j + 1;
+        }
+        if (mk & 32) == 32 {
+            mem_copy(pr_xs_at(s), mem_sl(r, nn, p, 128), 128);
+            p = p + 128;
+        }
+        if (mk & 64) == 64 {
+            mem_copy(mem_sl(bufaddr(prl_tab), PRL_TAB, s * PRL_W, PRL_W), mem_sl(r, nn, p, PRL_W), PRL_W);
+        }
+        pr_hf[s] = hf1;
+        rcw_jp[s] = 0;
+        mp_st[s] = MpState.Ok;
+        ni = ni + 1;
+    }
+    if o < cn {
+        return 8;
+    }
+    d3q_wq(6, ni);
+    // the checksum: every entry L had classified
+    let ck = 0;
+    let q = mp_head;
+    let k = 0;
+    while q < mp_tail && k < MP_N fuel MP_N {
+        let s = mp_slot(q);
+        if mp_st[s] == MpState.Ok && d3q_lok[s] == D3qLok.Yes {
+            ck = wadd(ck, d3q_cmix(s));
+        }
+        q = q + 1;
+        k = k + 1;
+    }
+    store64(g + D3Q_WCCK, ck);
+    if ck != load64(g + D3Q_CCK) {
+        return 8;
+    }
+    return 0;
 }
 
 // node/pipe_d3q.tl's choice (pp_init): the pipeline's blocks are jobs.
@@ -145,6 +515,7 @@ fn d3q_idle() -> u64 {
     if d3q_ppw != D3qPp.On || if_par_veto == 0 || d3b_enabled() == 0 {
         return 0;
     }
+    d3q_mdrain();
     pr_fx_init();
     if pr_fx == 0 || ovl_pw_live() == 1 || ovl_pw_need() == 0 {
         return 0;
@@ -230,7 +601,8 @@ session Build {
     if xn > D3Q_XMAX || (xn > 0 && vt_extra == 0) {
         return 0;
     }
-    if d3q_diff() == 0 {
+    if d3q_diff() == 0 || d3q_cdiff() == 0 {
+        d3q_rs = D3qRs.Need;
         d3q_c[2] = wadd(d3q_c[2], 1);
         return 0;
     }
@@ -352,7 +724,7 @@ session Build {
 // W: the entries an inline selection would classify, classified (every
 // one L had, those it had not up to the frontier cq), the lanes linked,
 // as pr_sel_run's pass does; then nothing left for pr_sel_run's own pass
-// (pr_pcq at the tail).
+// (pr_pcq at the tail). Returns how many it classified.
 @grant(decode) fn d3q_wcls(ts: u64, view: View, cq: u64) -> u64 {
     let hf = imp_hf_at(ts / 1000);
     let hf1 = hf_num(hf) + 1;
@@ -366,11 +738,13 @@ session Build {
     }
     let q = mp_head;
     let c = 0;
+    let n = 0;
     while q < mp_tail && c < MP_N fuel MP_N {
         let s = mp_slot(q);
         let st = mp_st[s];
         if (st == MpState.New && (d3q_lok[s] == D3qLok.Yes || q < cq)) || (st == MpState.Ok && pr_hf[s] != hf1) {
             pr_classify(s, ts, view, hf);
+            n = n + 1;
             if pr_dqn >= nb {
                 pr_dresolve(hf);
             }
@@ -383,7 +757,7 @@ session Build {
     pr_dresolve(hf);
     pr_dfr_on = 0;
     pr_pcq = mp_tail;
-    return 0;
+    return n;
 }
 
 // W, d3b_job's build step (node/state_disk3_fx.tl, on the open base): a
@@ -398,16 +772,108 @@ session Build {
     store64(g + D3Q_WN, none);
     store64(g + D3Q_WDN, none);
     store64(g + D3Q_WBH, none);
+    let z = 0;
+    while z < D3Q_WQN fuel D3Q_WQN {
+        d3q_wq(z, none);
+        z = z + 1;
+    }
+    store64(g + D3Q_WMN, none);
+    if d3q_warm_on() == 1 {
+        d3r_tmn = 0;
+        d3r_tmon = D3rTm.On;
+    }
     let why = d3q_wsel_run();
     store64(g + D3Q_WWHY, why);
     if why != 0 {
+        d3q_wnote();
         return why;
     }
     let e = d3b_build(h, gen);
     if e == 3 && (if_bh_miss == 1 || tp_bh_hit == 1) {
         store64(g + D3Q_WBH, wadd(none, 1));
     }
+    d3q_wnote();
     return e;
+}
+
+// --- the misses (W notes, L fills) ---
+//
+// A committed read W makes through its forked reader (node/state_disk3_rd.tl
+// d3r_cacct, d3r_cslot) that L's record table does not hold goes to W's
+// epoch cache, else the store, and its answer stays W's: the table fills
+// only in L. A key that only W reads (a fee payer's user token at the fee
+// manager, which L reads only when it selects) misses in every job, from
+// the store whenever the epoch moved. So W notes each such key
+// (d3r_tmiss), and L, after the job, fills them at its idle step
+// (d3q_mdrain: node/state_disk3.tl d3_acct and d3_slot, its own read miss
+// path: the committed value into the table, as a read of L's would put
+// it). That changes no value anyone reads, only where W finds it.
+
+// W, after a selecting job's selection and build: its misses into the
+// region (D3Q_MA, D3Q_WMN), the note off.
+fn d3q_wnote() -> u64 {
+    let n = d3r_tmn;
+    d3r_tmon = D3rTm.Off;
+    if n > D3R_TMN {
+        n = D3R_TMN;
+    }
+    let g = d3q_m();
+    if n > 0 {
+        mem_copy(mem_sl(g, D3Q_SZ, D3Q_MA, D3R_TMB), bufaddr(d3r_tmb), n * D3R_TME);
+    }
+    store64(g + D3Q_WMN, n);
+    d3r_tmn = 0;
+    return 0;
+}
+
+// L, once W's job is done (taken or failed): its misses kept for the idle
+// step (a list not drained yet is replaced: the newer job's).
+fn d3q_mtake() -> u64 {
+    if d3q_warm_on() == 0 || d3q_g == 0 {
+        return 0;
+    }
+    let g = d3q_m();
+    let n = load64(g + D3Q_WMN);
+    if n > D3R_TMN {
+        n = D3R_TMN;
+    }
+    if n > 0 {
+        mem_copy(bufaddr(d3q_mqb), mem_sl(g, D3Q_SZ, D3Q_MA, D3R_TMB), n * D3R_TME);
+    }
+    d3q_mqn = n;
+    d3q_mqi = 0;
+    d3q_c[20] = wadd(d3q_c[20], n);
+    return 0;
+}
+
+// L's idle step (d3q_idle): up to D3Q_MQK of W's misses filled into the
+// table (and at most D3Q_MQUS us), each through L's own miss path.
+const D3Q_MQK = 1024;
+const D3Q_MQUS = 2000;
+fn d3q_mdrain() -> u64 {
+    if d3q_mqi >= d3q_mqn || d3_store != 1 || d3_getpid() != d3_pid {
+        return 0;
+    }
+    let t0 = imp_now_us();
+    let k = 0;
+    let i = d3q_mqi;
+    while i < d3q_mqn && i < D3R_TMN && k < D3Q_MQK fuel D3Q_MQK {
+        let e = mem_sl(bufaddr(d3q_mqb), D3Q_MQB, i * D3R_TME, D3R_TME);
+        let a = mem_sl(e, D3R_TME, 8, 20);
+        if load64(e) == 2 {
+            d3_slot(a, mem_sl(e, D3R_TME, 32, 32));
+        } else {
+            d3_acct(a);
+        }
+        i = i + 1;
+        k = k + 1;
+        if k % 64 == 0 && wsub(imp_now_us(), t0) >= D3Q_MQUS {
+            break;
+        }
+    }
+    d3q_mqi = i;
+    d3q_c[21] = wadd(d3q_c[21], k);
+    return k;
 }
 
 // W: the selection and its block (see the file's header); 0, else 8, 9
@@ -433,6 +899,13 @@ session Build {
     }
     mh_on = 1;                                 // node/pr_held.tl's marks are L's: the state answers
     if d3q_apply() != 0 {
+        store64(g + D3Q_WAUS, wsub(imp_now_us(), t0));
+        return 8;
+    }
+    let ti = imp_now_us();
+    let ce = d3q_capply();
+    d3q_wq(7, wsub(imp_now_us(), ti));
+    if ce != 0 {
         store64(g + D3Q_WAUS, wsub(imp_now_us(), t0));
         return 8;
     }
@@ -473,17 +946,30 @@ session Build {
     pr_strict = load64(g + D3Q_STRICT);
     pr_nanc = load64(g + D3Q_NANC);
     pr_pid = wadd(pr_pid, 1);
+    let tf = imp_now_us();
     pr_fee_own(ts, 1);
     if vt_fee_recipient != 0 {
         mem_copy(vt_fee_recipient, h + D3B_FR, 20);
     }
+    d3q_wq(1, wsub(imp_now_us(), tf));
     let c0 = vt_n_sel_cap;
     let c1 = vt_n_sel_full;
     let c2 = vt_n_sel_slow;
     pr_dlon = PrDl.List;
     pr_dln = 0;
-    d3q_wcls(ts, view, load64(g + D3Q_CQ));
+    let tc = imp_now_us();
+    let h0 = vt_n_rcw_hit;
+    let h1 = vt_n_rcw_cls;
+    let h2 = vt_n_dfr;
+    d3q_wq(5, d3q_wcls(ts, view, load64(g + D3Q_CQ)));
+    d3q_wq(27, wsub(vt_n_rcw_hit, h0));
+    d3q_wq(28, wsub(vt_n_rcw_cls, h1));
+    d3q_wq(29, wsub(vt_n_dfr, h2));
+    let tm = imp_now_us();
+    d3q_wq(0, wsub(tm, tc));
+    d3q_wpre();
     pr_sel_run(ts, view);
+    d3q_wpost(tm);
     pr_dlon = PrDl.Drop;
     store64(g + D3Q_WCAP, wsub(vt_n_sel_cap, c0));
     store64(g + D3Q_WCAP + 8, wsub(vt_n_sel_full, c1));
@@ -523,6 +1009,7 @@ session Build {
     }
     // the block with zero roots (as pr_build makes it) and the senders'
     // hints, where d3b_build reads them (d3b_post's on L without it)
+    let tb = imp_now_us();
     let len = pr_block(ts, view, bufaddr(pr_zero), bufaddr(pr_eroot), bufaddr(pr_eroot), bufaddr(pr_zero), 0);
     if len == 0 || len > PR_CAP || len > PR_FX_RAW {
         return 10;
@@ -549,7 +1036,73 @@ session Build {
     store64(h + 72, wsub(imp_now_ms(), pr_t0));
     store64(h + 88, n);
     store64(h + 96, pr_selcap);
-    store64(g + D3Q_WSUS, wsub(imp_now_us(), t1));
+    let te = imp_now_us();
+    d3q_wq(4, wsub(te, tb));
+    store64(g + D3Q_WSUS, wsub(te, t1));
+    return 0;
+}
+
+// W: split word i of the job (D3Q_WQ) set to v.
+fn d3q_wq(i: u64, v: u64) -> u64 {
+    if i >= D3Q_WQN {
+        return 0;
+    }
+    mem_st64(d3q_m(), D3Q_SZ / 8, D3Q_WQ / 8 + i, v);
+    return 0;
+}
+
+// The split word i W wrote (D3Q_WQ).
+fn d3q_wqr(i: u64) -> u64 {
+    if i >= D3Q_WQN {
+        return 0;
+    }
+    return mem_ld64(d3q_m(), D3Q_SZ / 8, D3Q_WQ / 8 + i);
+}
+
+// W, before pr_sel_run: the counters its split is the change of (the
+// words it writes after it), kept in d3q_wq0.
+var d3q_wq0: [u64; 18];
+fn d3q_wpre() -> u64 {
+    let k = 0;
+    while k < PR_RD_N && k < 4 fuel 4 {
+        d3q_wq0[1 + k] = pr_rd_stat(k, 0);
+        d3q_wq0[5 + k] = pr_rd_stat(k, 1);
+        k = k + 1;
+    }
+    d3q_wq0[9] = d3r_stat(0);
+    d3q_wq0[10] = d3r_stat(5);
+    d3q_wq0[11] = d3r_stat(1);
+    d3q_wq0[12] = vt_n_build_stale;
+    d3q_wq0[13] = vt_n_build_gap;
+    d3q_wq0[14] = vt_n_build_fee;
+    d3q_wq0[15] = vt_n_build_basefee;
+    d3q_wq0[0] = wadd(vt_n_build_time, vt_n_build_expired);
+    d3q_wq0[4 + 12] = vt_n_build_gas;
+    d3q_wq0[5 + 12] = pr_stg[PR_G_LRES];
+    return 0;
+}
+
+// W, after pr_sel_run (begun at t0 us): the split's selection words.
+fn d3q_wpost(t0: u64) -> u64 {
+    d3q_wq(2, wsub(imp_now_us(), t0));
+    d3q_wq(3, wsub(pr_stg[PR_G_LRES], d3q_wq0[17]));
+    d3q_wq(19, mp_live);
+    d3q_wq(20, vt_n_lanes);
+    d3q_wq(21, wsub(vt_n_build_stale, d3q_wq0[12]));
+    d3q_wq(22, wsub(vt_n_build_gap, d3q_wq0[13]));
+    d3q_wq(23, wsub(vt_n_build_fee, d3q_wq0[14]));
+    d3q_wq(24, wsub(vt_n_build_basefee, d3q_wq0[15]));
+    d3q_wq(25, wsub(wadd(vt_n_build_time, vt_n_build_expired), d3q_wq0[0]));
+    d3q_wq(26, wsub(vt_n_build_gas, d3q_wq0[16]));
+    let k = 0;
+    while k < PR_RD_N && k < 4 fuel 4 {
+        d3q_wq(8 + k, wsub(pr_rd_stat(k, 0), d3q_wq0[1 + k]));
+        d3q_wq(12 + k, wsub(pr_rd_stat(k, 1), d3q_wq0[5 + k]));
+        k = k + 1;
+    }
+    d3q_wq(16, wsub(d3r_stat(0), d3q_wq0[9]));
+    d3q_wq(17, wsub(d3r_stat(5), d3q_wq0[10]));
+    d3q_wq(18, wsub(d3r_stat(1), d3q_wq0[11]));
     return 0;
 }
 
@@ -652,6 +1205,7 @@ fn d3q_took(ok: u64) -> u64 {
     }
     d3q_c[1] = wadd(d3q_c[1], 1);
     d3q_c[16] = wadd(d3q_c[16], pr_nsel);
+    d3q_mtake();
     let dn = load64(g + D3Q_WDN);
     let i = 0;
     while i < dn && i < PR_DLN fuel PR_DLN {
@@ -676,6 +1230,57 @@ fn d3q_took(ok: u64) -> u64 {
     d3q_c[13] = wadd(d3q_c[13], load64(g + D3Q_WAUS));
     d3q_c[14] = wadd(d3q_c[14], load64(g + D3Q_WSUS));
     d3q_line();
+    d3q_wline(0);
+    return 0;
+}
+
+// W's split of the job taken (D3Q_WQ's words, see node/state_disk3_pwr.tl):
+//   PQW <number> n=<transactions> cls_us own_us sel_us lres_us blk_us ncls
+//     inst inst_us r_non r_seen r_fee r_key u_non u_seen u_fee u_key crd
+//     chit cmiss live lanes stale gap feeheld basefee time gas rcwhit
+//     rcwcls dfr wm (W's misses noted) fl (L's fills so far)
+var d3q_kw: [u8; 240] = "cls_us  own_us  sel_us  lres_us blk_us  ncls    inst    inst_us r_non   r_seen  r_fee   r_key   u_non   u_seen  u_fee   u_key   crd     chit    cmiss   live    lanes   stale   gap     feeheld basefee time    gas     rcwhit  rcwcls  dfr     ";
+// (PQF: the same of a selecting job that failed, its D3Q_WWHY first.)
+fn d3q_wline(f: u64) -> u64 {
+    put('P');
+    put('Q');
+    if f == 0 {
+        put('W');
+    } else {
+        put('F');
+    }
+    put(' ');
+    put_num(wadd(imp_p_number, 1));
+    put(' ');
+    put('n');
+    put('=');
+    put_num(pr_nsel);
+    if f != 0 {
+        put(' ');
+        put('w');
+        put('=');
+        put_num(f);
+    }
+    let i = 0;
+    while i < D3Q_WQN && i < 30 fuel 30 {
+        put(' ');
+        let j = 0;
+        while j < 8 fuel 8 {
+            let c = d3q_kw[i * 8 + j];
+            if c == ' ' {
+                break;
+            }
+            put(c);
+            j = j + 1;
+        }
+        put('=');
+        put_num(d3q_wqr(i));
+        i = i + 1;
+    }
+    // W's misses noted, and L's fills so far (d3q_c 21)
+    d3q_kv(72, 2, load64(d3q_m() + D3Q_WMN));
+    d3q_kv(74, 2, d3q_c[21]);
+    put(10);
     return 0;
 }
 
@@ -712,7 +1317,7 @@ fn d3q_mline(n: u64) -> u64 {
     return 0;
 }
 
-var d3q_k: [u8; 80] = "taken shipped resync refused mismatch ckbad dropped listed emptylslwatws";
+var d3q_k: [u8; 80] = "taken shipped resync refused mismatch ckbad dropped listed emptylslwatwswmfl";
 // " k=v" with k the n bytes at offset o of d3q_k.
 fn d3q_kv(o: u64, n: u64, v: u64) -> u64 {
     put(' ');
@@ -777,6 +1382,10 @@ fn d3q_failed() -> u64 {
         d3q_c[9] = wadd(d3q_c[9], 1);
     }
     d3q_why = w;
+    if w != 0 {
+        d3q_wline(w);
+    }
+    d3q_mtake();
     if load64(g + D3Q_WBH) == 1 {
         d3q_why = 11;
     }

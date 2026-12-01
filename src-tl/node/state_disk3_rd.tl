@@ -1372,6 +1372,34 @@ fn d3r_cchk_bad(kind: u64) -> ! {
 // The committed account addr at the pinned view (or a newer one) into out
 // (v3t_rd_a's layout: exists @0, nonce @8, balance @16, code hash @48, cc
 // @80, stored storage @112).
+// Committed reads the record table did not hold, noted (d3r_tmon On:
+// disk3's build worker selecting, node/state_disk3_pws.tl d3q_wnote, which
+// hands them to the validator to fill into its table at its idle step, so
+// the worker's later jobs find them there; Off in every other process):
+// up to D3R_TMN keys of D3R_TME bytes, kind (1 an account, 2 a slot),
+// address (20 at 8), slot (32 at 32). A note changes no answer.
+const D3R_TMN = 8192;
+const D3R_TME = 64;
+const D3R_TMB = 524288;      // D3R_TMN * D3R_TME
+enum D3rTm {
+    Off,
+    On,
+}
+var d3r_tmon: D3rTm;
+@capacity(D3R_TMN, drop) var d3r_tmn: u64;   // full: the rest of the job's misses are not noted
+var d3r_tmb: [u8; 524288];
+@span(addr, 20, slot, 32) fn d3r_tmiss(addr: u64, slot: u64, k: u64) -> u64 {
+    if d3r_tmon != D3rTm.On || d3r_tmn >= D3R_TMN {
+        return 0;
+    }
+    let e = mem_sl(bufaddr(d3r_tmb), D3R_TMB, d3r_tmn * D3R_TME, D3R_TME);
+    store64(e, k);
+    mem_copy(mem_sl(e, D3R_TME, 8, 20), addr, 20);
+    mem_copy(mem_sl(e, D3R_TME, 32, 32), slot, 32);
+    d3r_tmn = d3r_tmn + 1;
+    return 0;
+}
+
 @span(addr, 20, out, 128) fn d3r_cacct(addr: u64, out: u64) -> u64 {
     d3r_view();
     d3r_n_reads = wadd(d3r_n_reads, 1);
@@ -1383,6 +1411,7 @@ fn d3r_cchk_bad(kind: u64) -> ! {
             return 0;
         }
         if r == 0 {
+            d3r_tmiss(addr, bufaddr(d3r_sv), 1);
             // the epoch's cache, else the store (then cached)
             let ce = d3r_cae(v3t_ahash(addr));
             if v3t_r(ce, D3R_CAE, 24) == wadd(d3r_ev, 1) && v3t_aeq(ce, D3R_CAE, 0, addr) == 1 {
@@ -1444,6 +1473,7 @@ fn d3r_cchk_bad(kind: u64) -> ! {
             }
         }
         if r == 0 {
+            d3r_tmiss(addr, slot, 2);
             let ce = d3r_cse(v3t_shash(addr, slot));
             if v3t_r(ce, D3R_CSE, 56) == wadd(d3r_ev, 1) && v3t_eq32(ce, D3R_CSE, 24, slot, 32, 0) == 1 && v3t_aeq(ce, D3R_CSE, 0, addr) == 1 {
                 d3r_n_chit = wadd(d3r_n_chit, 1);

@@ -1595,6 +1595,7 @@ fn pr_lres(l: u64) -> u64 {
     if l != PR_LOOSE {
         let k = pr_lkey_at(l);
         let kd = PrNonce(load64(k + 24));
+        let rt = pr_rd_go(PR_RD_NON);
         if kd == PrNonce.Acct {
             @ignore("an unreadable nonce leaves pr_lst at MP_NONE, handled below") if tp_if_account(k, bufaddr(pr_acct), mem_sl(bufaddr(pr_acct), 64, 32, 32)) == IfRes.Ok {
                 pr_lst[l] = if_nonce;
@@ -1605,6 +1606,7 @@ fn pr_lres(l: u64) -> u64 {
                 pr_lst[l] = hd_be64(bufaddr(pr_v));
             }
         }
+        pr_rd_end(PR_RD_NON, rt);
     }
     let st = pr_lst[l];
     if st == MP_NONE {
@@ -1916,6 +1918,43 @@ fn pr_usd(tok20: u64) -> u64 {
     return v != 0 && v > pr_now;
 }
 
+// The selection's state checks by kind, for disk3's build worker's split
+// (node/state_disk3_pws.tl, its PQW line): each counted, every
+// PR_RD_EVERY-th timed (two clock reads) and counted for that many.
+const PR_RD_NON = 0;               // a lane's nonce at the parent (pr_lres: an account or a 2D nonce slot)
+const PR_RD_SEEN = 1;              // an expiring nonce's seen slot (pr_seen)
+const PR_RD_FEE = 2;               // the fee payer's token and balance (pr_fee_ok)
+const PR_RD_KEY = 3;               // an access key's row and limit (pr_key_ok)
+const PR_RD_N = 4;
+const PR_RD_EVERY = 16;
+var pr_rdn: [u64; 4];              // checks made
+var pr_rdu: [u64; 4];              // their us (sampled)
+// Counts a check of kind k: its start (us) when this one is timed, else 0.
+fn pr_rd_go(k: u64) -> u64 {
+    let i = k % PR_RD_N;
+    let n = pr_rdn[i];
+    pr_rdn[i] = wadd(n, 1);
+    if n % PR_RD_EVERY != 0 {
+        return 0;
+    }
+    return wadd(imp_now_us(), 1);
+}
+// A timed check of kind k (t its pr_rd_go) ends.
+fn pr_rd_end(k: u64, t: u64) -> u64 {
+    if t == 0 {
+        return 0;
+    }
+    let i = k % PR_RD_N;
+    pr_rdu[i] = wadd(pr_rdu[i], wmul(wsub(wadd(imp_now_us(), 1), t), PR_RD_EVERY));
+    return 0;
+}
+@total fn pr_rd_stat(i: u64, u: u64) -> u64 {
+    if u == 1 {
+        return pr_rdu[i % PR_RD_N];
+    }
+    return pr_rdn[i % PR_RD_N];
+}
+
 // Takes entry s (at its lane's nonce) into the block if it passes its
 // time, expiring nonce and fee checks and fits: 1 taken.
 @pre(s < MP_N) fn pr_try(s: u64) -> u64 {
@@ -1935,7 +1974,10 @@ fn pr_usd(tok20: u64) -> u64 {
             pr_sdrop(s, 0);
             return 0;
         }
-        if pr_seen(s) == 1 {
+        let rts = pr_rd_go(PR_RD_SEEN);
+        let sn = pr_seen(s);
+        pr_rd_end(PR_RD_SEEN, rts);
+        if sn == 1 {
             // replayed: for good when the parent is the finalized tip,
             // else it may be an unfinalized ancestor's (as for nonces)
             vt_n_build_expired = wadd(vt_n_build_expired, 1);
@@ -1971,10 +2013,15 @@ fn pr_usd(tok20: u64) -> u64 {
         return 0;
     }
     let fk = 1;
-    if pr_fee_ok(s) == 0 {
+    let rtf = pr_rd_go(PR_RD_FEE);
+    let fo = pr_fee_ok(s);
+    pr_rd_end(PR_RD_FEE, rtf);
+    if fo == 0 {
         fk = 0;
     } else {
+        let rk = pr_rd_go(PR_RD_KEY);
         fk = pr_key_ok(s);
+        pr_rd_end(PR_RD_KEY, rk);
     }
     if fk != 1 {
         if pr_feec[s] == 0 {
