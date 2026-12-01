@@ -3214,13 +3214,17 @@ node/mempool.tl mp_poll (bound 414,958,602,096,607,347): it reads the
 mempool source at most MP_PQ = 65,536 steps a call, a step one whole line
 (mp_line, whose trace print path through rt.tl's flush is most of the
 bound) or one read; lines left wait in the buffer for the next call.
-Before, a read loop around a per-byte loop around mp_line passed 2^62. A
-trial @tick on more roots (not landed) gives:
+Before, a read loop around a per-byte loop around mp_line passed 2^62. The
+JIT pages the validator's turns call carry @jit now (crypto/sha256.tl
+sha256_blocks, crypto/x86_jit.tl xj_copy, checked at setup by
+crypto/hash_jit.tl through jit_bound.tl, and by tests/jit_bound, so
+scripts/assumed.sh counts them jit_checked). A trial @tick on more roots
+(not landed) gives:
 
 | root | bound |
 |---|---|
-| sx_on_block, sx_on_timeout, sx_on_vote, sx_on_cert, cct_drain, vd_seed_drain | none: call2 into the sha256 and copy pages without @jit (crypto/sha256.tl sha256_blocks, crypto/x86_jit.tl xj_copy); with @jit(16 + 3,299 n) and @jit(5 + n), checked at setup by jit_bound.tl's decoder (two more assumed annotations, so not landed yet), next crypto/keccak.tl keccak256_many, which hashes lengths it loads from memory, then block import and finalization (imp_execute, the RPC pool's pending forms) |
-| vd_seed_drain | also sha256_update: it passes sha256_blocks (len - i) / 64, not a size (a chunked loop gives C + K * len but leaves 83 callers without a safety.tl cost bound) |
+| sx_on_block, sx_on_timeout, sx_on_vote, sx_on_cert, cct_drain | none: crypto/keccak.tl keccak256_many hashes lengths it loads from memory (size n of keccak256); past it, block import and finalization (imp_execute, the RPC pool's pending forms) |
+| vd_seed_drain | none: sha256_update: it passes sha256_blocks (len - i) / 64, not a size (a chunked loop gives C + K * len but leaves 83 callers without a safety.tl cost bound) |
 | pl_evict, pl_trim | none: pl_cut walks a nonce lane up to PL_N entries, each pl_sink_del at 9.3 * 10^15 (spv_cp's copies have no linear form) |
 | rv_tick | 34,394,955,605,145,437 (rv_bf_next_req's walk) |
 | rv_sy_tick | 1,173,513,522,584,354 |
