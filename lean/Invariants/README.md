@@ -162,6 +162,30 @@ does not run that semantics; what links them, and what is missing:
    invariant; for the node, a refinement proof between that tl0 and the spec
    op is needed (the WP layer's job), or a gen0 module.
 
+TIP-20's value-moving ops reach gen0's tl0 in Lean, past (3): every
+ensures and modifies clause of tip20_core's transfer, transfer_from and
+approve and of tip20_node's approve holds of the functions the node links
+(Gen0/Spec.lean: transfer_spec, transfer_from_spec, approve_spec,
+node_approve_spec), composing gen0's refinement proofs (lean/README.md,
+"gen0's output refines the ops") with the clause proofs
+(Invariants/Tip20/Clauses.lean, which also proves every clause of
+tip20.tl's transfer, transfer_with_memo, transfer_from,
+transfer_from_with_memo and approve at the spec level). The call returns
+0 exactly when the op's requires hold and its arithmetic fits u256, and
+then the store its memory represents meets every clause; otherwise it
+returns the revert's error number with the store unchanged, or LR_FAULT.
+Assumed: the refines theorems' hypotheses (the extract is gen0's output,
+checked at build time; the storage hosts meet their get/put contracts;
+the arguments lie in the data segment apart from the workspace; a depth
+bound) and tl0's Lean semantics, (4) as above. Not covered: the node's
+hand-written glue around the calls (pc_tip20.tl np_t20_xfer_em, whose
+validate_transfer checks what tip20.tl states as paused, policy and
+recipient clauses; np_t20_consume, the allowance spend; np_t20_move and
+gen0's wrapper tlg_tip20_core_do_transfer, which decodes the 20/20/32-byte
+big-endian inputs and encodes the revert), the keychain hooks, the
+Transfer and Approval events, and tl0c's x86-64 for these functions.
+CATALOGUE.md lists each clause with its two theorems.
+
 Level (c) invariants (CATALOGUE.md: events, signatures, receipts, markers,
 cross-transaction authority, block gas) are about node behaviour across
 transactions and blocks; no single-op ledger semantics states them.
