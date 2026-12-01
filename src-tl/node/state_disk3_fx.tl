@@ -680,7 +680,9 @@ var d3b_fr: [u8; 32];            // L: the take's beneficiary
 // 30 of chunks void (the area's room), 31 takes the chunks' check refused
 var d3b_c: [u64; 32];
 // d3b_x (TL_D3_PWCH): 0 the knob (0 unread, 1 on, 2 off), 1 records a
-// chunk waits for, 2 hk, 4 the job's chunks (0 none, 1 on, 2
+// chunk waits for, 2 hk (with 2 added for the job's last chunk, d3b_wset:
+// a chunk before it leaves the keys an earlier one published for it,
+// node/state_disk3_rd.tl's chunks), 4 the job's chunks (0 none, 1 on, 2
 // void), 5 bytes published, 6 records, 7 the running hash, 8 chunks, 9
 // ns in ovl_pw_tick's chunks (D3B_TCH)
 var d3b_x: [u64; 16];
@@ -1239,7 +1241,9 @@ fn d3b_job(gen: u64) -> u64 {
 // write set dumped. Its length, or more than cap when it does not fit.
 fn d3b_wset(h: u64, cap: u64) -> u64 {
     if d3b_x[4] == 1 {
+        d3b_x[2] = d3b_x[2] | 2;                   // the last chunk (ovl_cx_dump's hk bit 2)
         d3b_chunk(h);
+        d3b_x[2] = d3b_x[2] & 1;
     }
     if d3b_x[4] == 1 {
         ovl_cx_end();

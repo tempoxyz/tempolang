@@ -160,14 +160,16 @@ fn dkc_mix(x: u64, off: u64, n: u64) -> u64 {
     return d3sf_mix(x, dkc_w(), DKC_WB, off, n);
 }
 
-// The child: the records written since its last chunk appended (none: nothing).
-fn dkc_cx_chunk() -> u64 {
+// The child: the records written since its last chunk appended (none:
+// nothing); last 2 for the block's last chunk (ovl_cx_dump's hk bit: the
+// keys earlier chunks left for it, node/state_disk3_rd.tl), else 0.
+fn dkc_cx_chunk(last: u64) -> u64 {
     let we = dkc_cxwe;
     if we >= DKC_WB {
         exit(84);
     }
     let room = DKC_WB - we;
-    let n = ovl_cx_dump(mem_sl(dkc_w(), DKC_WB, we, room), room, dkc_cxhk);
+    let n = ovl_cx_dump(mem_sl(dkc_w(), DKC_WB, we, room), room, dkc_cxhk | last);
     if n > room {
         exit(84);
     }
@@ -193,7 +195,7 @@ fn d_kid_tick(depth: u64) -> u64 {
     if ovl_cx_dirty() < dkc_cxn {
         return 0;
     }
-    return dkc_cx_chunk();
+    return dkc_cx_chunk(0);
 }
 
 // keccak of the n bytes at the write set's offset a equal to the 32 at
@@ -410,7 +412,7 @@ fn d_kid_end(step: u64) -> u64 {
     let c = dkc_c();
     let wn = 0;
     if dkc_cxkid == 1 {
-        dkc_cx_chunk();                            // the last chunk
+        dkc_cx_chunk(2);                           // the last chunk
         ovl_cx_end();
         dkc_cxkid = 0;
         wn = dkc_cxwe;
