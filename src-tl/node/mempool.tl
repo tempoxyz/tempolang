@@ -1144,10 +1144,11 @@ var sc_tab: u64;
 var vt_n_sc_put: u64;
 var vt_n_sc_hit: u64;
 
-var sc_envp: [u8; 24] = "/proc/self/environ";
+var sc_envp: [u8; 4096] = "/proc/self/environ";   // 4096: the open contract reads PATH_MAX bytes at a path
 var sc_envb: [u8; 65536];
 
-@trusted("open(2) of the 0-terminated global path sc_envp, read-only (a raw syscall)") fn sc_sys_open() -> u64 {
+// open(2) of the 0-terminated global path sc_envp, read-only.
+@total fn sc_sys_open() -> u64 {
     return syscall6(2, bufaddr(sc_envp), 0, 0, 0, 0, 0);
 }
 

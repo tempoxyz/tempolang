@@ -434,9 +434,12 @@ var xo_envp: [u8; 24] = "/proc/self/environ";
 
 // A small file whose NUL-terminated path is in xo_path (xo_path_put
 // builds it) into xo_fbuf: its length, 0 when it cannot be read.
-var xo_path: [u8; 128];
+var xo_path: [u8; 4096];         // 4096: the open contract reads PATH_MAX bytes at a path; xo_path_put writes bytes 0..126
 var xo_fbuf: [u8; 64];
-@trusted("raw syscalls: open(2) of the path in its own 128-byte xo_path read-only (xo_path_put keeps byte 127 NUL), read(2) of at most 63 bytes into its own 64-byte xo_fbuf, close(2)") fn xo_readf() -> u64 {
+// open(2) of the path in its own xo_path read-only (xo_path_put keeps byte
+// 127 NUL), read(2) of at most 63 bytes into its own 64-byte xo_fbuf,
+// close(2).
+@total fn xo_readf() -> u64 {
     xo_path[127] = 0;
     let fd = syscall6(2, bufaddr(xo_path), 0, 0, 0, 0, 0);
     if xo_bad(fd) == 1 {

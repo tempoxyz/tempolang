@@ -167,7 +167,17 @@ world rpc_fw_os { clock: fw_now_us; net: fw_ep, rfr_wake; env: fw_rlimit; }
 // listener's queue until load stopped. Rust tempo and txgen raise theirs too.
 const FW_NOFILE = 65536;
 var fw_rl: [u8; 16];
-@trusted("getrlimit(2) (op 97) or setrlimit(2) (op 160) of RLIMIT_NOFILE with the 16-byte rlimit buffer fw_rl: the kernel touches no other memory") fn fw_rlimit(op: u64) -> u64 { if op != 97 && op != 160 { return 22; } return syscall6(op, 7, bufaddr(fw_rl), 0, 0, 0, 0); }
+// getrlimit(2) (op 97) or setrlimit(2) (op 160) of RLIMIT_NOFILE with the
+// 16-byte rlimit buffer fw_rl; 22 for any other op.
+@total fn fw_rlimit(op: u64) -> u64 {
+    if op == 97 {
+        return syscall6(97, 7, bufaddr(fw_rl), 0, 0, 0, 0);
+    }
+    if op == 160 {
+        return syscall6(160, 7, bufaddr(fw_rl), 0, 0, 0, 0);
+    }
+    return 22;
+}
 fn fw_nofile() -> u64 {
     if fw_rlimit(97) != 0 {
         return 0;
@@ -185,8 +195,25 @@ fn fw_nofile() -> u64 {
 }
 
 // epoll(7): op 0 waits for at most n events into ev (12 bytes each: u32
-// events, u64 data, packed), else epoll_ctl of fd with the event at ev.
-@trusted("epoll_wait(2) of at most n 12-byte events into ev (op 0), else epoll_ctl(2) of fd with the 12-byte event at ev (n >= 1): the kernel touches no other memory") @span(ev, n * 12) fn fw_ep(ep: u64, op: u64, fd: u64, ev: u64, n: u64, ms: u64) -> u64 { if n == 0 { return wsub(0, 22); } if op == 0 { return syscall6(232, ep, ev, n, ms, 0, 0); } return syscall6(233, ep, op, fd, ev, 0, 0); }
+// events, u64 data, packed), else epoll_ctl of fd with the event at ev;
+// -EINVAL for n 0. The wait's count is a constant per call, as the
+// epoll_wait contract proves 12 bytes per event: FW_EV (256) when n is at
+// least that, else 16 when n is, else 1 (its waits pass FW_EV and 16).
+@total @span(ev, n * 12) fn fw_ep(ep: u64, op: u64, fd: u64, ev: u64, n: u64, ms: u64) -> u64 {
+    if n == 0 {
+        return wsub(0, 22);
+    }
+    if op == 0 {
+        if n >= FW_EV {
+            return syscall6(232, ep, ev, FW_EV, ms, 0, 0);
+        }
+        if n >= 16 {
+            return syscall6(232, ep, ev, 16, ms, 0, 0);
+        }
+        return syscall6(232, ep, ev, 1, ms, 0, 0);
+    }
+    return syscall6(233, ep, op, fd, ev, 0, 0);
+}
 
 // A request body p..p+n through node/rpc.tl (rpc_ws.tl's forwarder) in a
 // front worker: ph 1 stages its eth_sendRawTransaction calls into the ring

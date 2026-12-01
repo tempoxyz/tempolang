@@ -22,12 +22,19 @@ world v2_file_os { disk: v2d_open_fd, v2d_grow_fd, v2d_pread1, v2d_pwrite1, v2d_
 
 // 0 opened with data, 1 opened empty (new), 6 locked, 7 cannot open (or
 // missing, without create).
-@trusted("raw syscalls: open(O_RDWR | O_CLOEXEC, with O_CREAT when create is 1) of v2d_path, which v2d_open NUL-terminates within its 4096 bytes; flock(LOCK_EX | LOCK_NB), retried 50 times 20 ms apart (nanosleep on its own 16-byte v2d_ts) while another process holds it; fstat into its own 256-byte v2d_st (st_size at +48); close on failure") fn v2d_open_fd(create: u64) -> u64 {
-    let fl = 524290;
+// open(O_RDWR | O_CLOEXEC, with O_CREAT when create is 1: a constant per
+// call, as the open contract asks) of v2d_path, which v2d_open
+// NUL-terminates within its 4096 bytes; flock(LOCK_EX | LOCK_NB), retried 50
+// times 20 ms apart (nanosleep on its own 16-byte v2d_ts) while another
+// process holds it; fstat into its own 256-byte v2d_st (st_size at +48);
+// close on failure.
+@total fn v2d_open_fd(create: u64) -> u64 {
+    let fd = 0;
     if create == 1 {
-        fl = 524354;
+        fd = syscall6(2, bufaddr(v2d_path), 524354, 420, 0, 0, 0);
+    } else {
+        fd = syscall6(2, bufaddr(v2d_path), 524290, 420, 0, 0, 0);
     }
-    let fd = syscall6(2, bufaddr(v2d_path), fl, 420, 0, 0, 0);
     if slt(fd, 0) == 1 {
         return 7;
     }

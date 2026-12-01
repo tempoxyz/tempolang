@@ -123,8 +123,17 @@ fn r3s_wstatus() -> u64 {
     return 0;
 }
 
-@trusted("raw syscall: madvise(a, n, advice) on the caller's n-byte span at a, advice MADV_HUGEPAGE (14, a hint) or MADV_POPULATE_WRITE (23, the pages faulted in, zero as they were) from its two callers below: no contents change; its result is ignored") @span(a, n) fn r3s_madv(a: u64, n: u64, advice: u64) -> u64 {
-    syscall6(28, a, n, advice, 0, 0, 0);
+// madvise(a, n, advice) on the caller's n-byte span at a, advice
+// MADV_HUGEPAGE (14, a hint) or MADV_POPULATE_WRITE (23, the pages faulted
+// in, zero as they were), a constant per call; any other advice is no call.
+// Its result is ignored.
+@total @span(a, n) fn r3s_madv(a: u64, n: u64, advice: u64) -> u64 {
+    if advice == 14 {
+        syscall6(28, a, n, 14, 0, 0, 0);
+    }
+    if advice == 23 {
+        syscall6(28, a, n, 23, 0, 0, 0);
+    }
     return 0;
 }
 

@@ -294,7 +294,12 @@ world dpeers_net { net: dw_sys_recv, dw_sys_send, dw_sys_opt, dw_sys_socket, dw_
     return syscall6(288, dw_lfd, bufaddr(dw_aaddr), bufaddr(dw_alen), 2048, 0, 0);
 }
 
-@trusted("poll(2) on the k pollfds of dw_pfd (k <= 20), no wait") fn dw_sys_poll(k: u64) -> u64 {
+// poll(2) on the k pollfds of dw_pfd, no wait; -EINVAL for k above its 20
+// (its one caller halts on that first).
+@total fn dw_sys_poll(k: u64) -> u64 {
+    if k > 20 {
+        return wsub(0, 22);
+    }
     return syscall6(7, bufaddr(dw_pfd), k, 0, 0, 0, 0);
 }
 

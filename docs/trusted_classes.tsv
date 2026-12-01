@@ -113,7 +113,6 @@ src-tl/crypto/drivers/bls_bench.tl	bb_argv	argv	crypto
 src-tl/crypto/drivers/keccak_many.tl	km_guard	syscall	crypto
 src-tl/crypto/hooks.tl	srq_flush	region_param	crypto
 src-tl/crypto/jit_map.tl	jm_env_read	syscall	crypto
-src-tl/crypto/jit_map.tl	jm_open_line	syscall	crypto
 src-tl/crypto/jit_map.tl	jm_nb	region_param	crypto
 src-tl/crypto/keccak.tl	keccak_permute_jit	jit_cpu	crypto
 src-tl/crypto/keccak.tl	keccak256_jit	jit_cpu	crypto
@@ -150,7 +149,6 @@ src-tl/crypto/secp256k1.tl	ecv_batch	jit_cpu	crypto
 src-tl/crypto/secp256k1.tl	ecv_sqrt	jit_cpu	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_word	region_global	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_cpuid	jit_cpu	crypto
-src-tl/crypto/secp256k1_jit.tl	kv_env_open	syscall	crypto
 src-tl/crypto/sha256.tl	sha256_copy	byte_loop	crypto
 src-tl/crypto/sha256.tl	sha256_blocks	jit_cpu	crypto
 src-tl/crypto/sha256.tl	sha256_update	byte_loop	crypto
@@ -274,7 +272,6 @@ src-tl/exec/par_ahead.tl	pax_g_off	region_global	regions
 src-tl/exec/par_ahead.tl	pax_g_pp	region_global	regions
 src-tl/exec/par_ahead.tl	pax_lg_at	region_global	regions
 src-tl/exec/par_ahead.tl	pax_onote	call_unchecked	regions
-src-tl/exec/par_ahead.tl	pax_read	syscall	sys
 src-tl/exec/par_ahead.tl	pax_affine	syscall	sys
 src-tl/exec/par_ahead.tl	pax_affine_pid	syscall	sys
 src-tl/exec/par_ahead.tl	pax_fresh	syscall	sys
@@ -407,7 +404,6 @@ src-tl/net/devp2p.tl	dw_in_msg	region_global	regions
 src-tl/net/dpeers.tl	dw_sys_recv	syscall	sys
 src-tl/net/dpeers.tl	dw_sys_send	syscall	sys
 src-tl/net/dpeers.tl	dw_sys_accept	syscall	sys
-src-tl/net/dpeers.tl	dw_sys_poll	syscall	sys
 src-tl/net/dpeers.tl	dw_block_n	hook	regions
 src-tl/net/dpeers.tl	dw_cpw	region_param	regions
 src-tl/net/dpeers.tl	dw_gp_at	region_global	regions
@@ -427,7 +423,6 @@ src-tl/net/peers.tl	np_key	region_global	regions
 src-tl/net/peers.tl	np_recv	syscall	sys
 src-tl/net/peers.tl	np_sendto	syscall	sys
 src-tl/net/peers.tl	np_peername	syscall	sys
-src-tl/net/peers.tl	np_pollfds	syscall	sys
 src-tl/net/resolver.tl	rv_txg	region_global	regions
 src-tl/net/resolver.tl	rv_msgs	region_global	regions
 src-tl/net/rlpx.tl	rx_ax	call_unchecked	regions
@@ -470,11 +465,9 @@ src-tl/node/import.tl	imp_rt_put	region_param	regions
 src-tl/node/import.tl	imp_rq_roots	region_param	regions
 src-tl/node/import.tl	imp_pa_at	region_global	regions
 src-tl/node/import.tl	imp_env_read	syscall	sys
-src-tl/node/import.tl	cr_open	syscall	sys
 src-tl/node/mempool.tl	mp_sys_open	syscall	sys
 src-tl/node/mempool.tl	mp_raw_of	region_global	regions
 src-tl/node/mempool.tl	mp_key	region_param	regions
-src-tl/node/mempool.tl	sc_sys_open	syscall	sys
 src-tl/node/pc.tl	np_arg	region_param	regions
 src-tl/node/pc_dex.tl	dx_alloc	arena_alloc	regions
 src-tl/node/pc_p384_jit.tl	p384j_rd	region_global	regions
@@ -484,15 +477,12 @@ src-tl/node/pipe.tl	pp_xhist	call_unchecked	regions
 src-tl/node/rlp.tl	enc_at	region_global	regions
 src-tl/node/rlp.tl	mem_copy	byte_loop	crypto
 src-tl/node/rpc.tl	rs_fdmap	syscall	sys
-src-tl/node/rpc_fw.tl	fw_rlimit	syscall	sys
-src-tl/node/rpc_fw.tl	fw_ep	syscall	sys
 src-tl/node/rpc_http.tl	rhl_req	call_unchecked	regions
 src-tl/node/rpc_json.tl	rq_at	region_param	regions
 src-tl/node/rpc_pool.tl	pl_rawn	region_global	regions
 src-tl/node/rpc_trace.tl	trf_code	region_param	regions
 src-tl/node/snap.tl	sn_tab	region_global	regions
 src-tl/node/state_disk3.tl	d3_raw	region_param	regions
-src-tl/node/state_disk3_hot.tl	d3h_wait	syscall	sys
 src-tl/node/state_disk3_pfb.tl	d3pf_snd	region_param	regions
 src-tl/node/state_disk3_pfb.tl	d3pf_need	region_param	regions
 src-tl/node/state_disk3_pftx.tl	d3pf_coinbase	region_global	regions
@@ -573,7 +563,6 @@ src-tl/store/r3.tl	r3_jbatch	jit_cpu	sys
 src-tl/store/r3.tl	r3_wse	region_global	regions
 src-tl/store/r3.tl	r3_kte	region_global	regions
 src-tl/store/r3_sys.tl	r3s_rdonly	syscall	sys
-src-tl/store/r3_sys.tl	r3s_madv	syscall	sys
 src-tl/store/simdisk.tl	sd_at	region_global	regions
 src-tl/store/simdisk.tl	sd_bread	region_param	regions
 src-tl/store/state.tl	st_mapat	syscall	sys
@@ -622,9 +611,7 @@ src-tl/store/uring.tl	ur_scribble	region_param	regions
 src-tl/store/uring.tl	ur_env_read	syscall	sys
 src-tl/store/v2_eng.tl	v2e_env_read	syscall	sys
 src-tl/store/v2_eng.tl	v2e_cc_in	region_param	regions
-src-tl/store/v2_file.tl	v2d_open_fd	syscall	sys
 src-tl/store/v2_root.tl	v2r_env_read	syscall	sys
-src-tl/store/v2_wal_file.tl	v2wd_open_fd	syscall	sys
 src-tl/sys.tl	sys_open	syscall	sys
 src-tl/sys.tl	sys_argv_raw	argv	sys
 src-tl/sys.tl	sys_execve	syscall	sys
@@ -677,7 +664,6 @@ src-tl/xe/xe_sys.tl	xo_map	syscall	sys
 src-tl/xe/xe_sys.tl	xo_unmap	syscall	sys
 src-tl/xe/xe_sys.tl	xo_reap	syscall	sys
 src-tl/xe/xe_sys.tl	xo_environ	syscall	sys
-src-tl/xe/xe_sys.tl	xo_readf	syscall	sys
 src-tl/exec/forks.tl	fk_rt_bufp	region_global	regions
 src-tl/exec/forks.tl	fk_rt_hbp	region_global	regions
 src-tl/xe/xe_adm.tl	xad_at	region_global	regions

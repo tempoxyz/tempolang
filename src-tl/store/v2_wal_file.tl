@@ -22,12 +22,16 @@ var v2wd_path: [u8; 4096];
 // over the simulated disk).
 world v2_wal_file_os { disk: v2wd_open_fd, v2wd_grow_fd, v2wd_pread1, v2wd_pwrite1, v2wd_sync, v2wd_syncer_loop, v2wd_close; spawn: v2wd_syncer_start, v2wd_sync_req, v2wd_sync_ans, v2wd_sync_close_fds, v2wd_fork, v2wd_wait, v2wd_kill, v2wd_getpid, v2wd_pdeath, v2wd_shm; rand: v2wd_nonce; clock: v2wd_nap; }
 
-@trusted("raw syscalls: open(O_RDWR | O_CLOEXEC, with O_CREAT when create is 1) of v2wd_path, which v2wd_open NUL-terminates within its 4096 bytes; fstat into its own 256-byte v2wd_st (st_size at +48); close on failure") fn v2wd_open_fd(create: u64) -> u64 {
-    let fl = 524290;
+// open(O_RDWR | O_CLOEXEC, with O_CREAT when create is 1: a constant per
+// call) of v2wd_path, which v2wd_open NUL-terminates within its 4096 bytes;
+// fstat into its own 256-byte v2wd_st (st_size at +48); close on failure.
+@total fn v2wd_open_fd(create: u64) -> u64 {
+    let fd = 0;
     if create == 1 {
-        fl = 524354;
+        fd = syscall6(2, bufaddr(v2wd_path), 524354, 420, 0, 0, 0);
+    } else {
+        fd = syscall6(2, bufaddr(v2wd_path), 524290, 420, 0, 0, 0);
     }
-    let fd = syscall6(2, bufaddr(v2wd_path), fl, 420, 0, 0, 0);
     if slt(fd, 0) == 1 {
         return 7;
     }
