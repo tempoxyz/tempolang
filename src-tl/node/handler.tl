@@ -4043,6 +4043,100 @@ var hd_sn: u64;          // length of the last hd_set_len
 // authorize_key for sender at time now (validated by hd_ka_check): the key
 // row, its limits and call-scope tree, and KeyAuthorized. 0, or 1 when the
 // state is not what a fresh key needs (unavailable).
+// validate_call_scopes (account_keychain/mod.rs) over the key authorization's
+// allowed_calls c, a non-empty list: 1 when tempo persists them, 0 when it
+// refuses them with InvalidCallScope, which rejects the transaction. Targets
+// are distinct (from T3); each scope (validate_call_scope, from T4 before any
+// is written, before T4 inside upsert_target_scope: the same verdict) has a
+// nonzero target and distinct selectors, and a rule that lists recipients
+// is a TIP-20 transfer, approve or transferWithMemo rule on a TIP-20 target
+// (before T4 one with code, read as with_loaded_account reads it, warming
+// it) with no zero and no repeated recipient. has_duplicates_metered's gas
+// is not charged: from T1B the authorization runs with unlimited gas.
+@grant(txstate) fn hd_ka_scopes_ok(c: u64) -> u64 {
+    let n = pool_l(c);               // each scope a pool slot: n <= POOL
+    let j = 0;
+    while j < n && j < POOL fuel POOL {
+        let tj = pool_span(fld(fld(c, j), 0), 20);   // FieldKind.Fix 20
+        let i = j + 1;
+        while i < n && i < POOL fuel POOL {
+            if hd_eq(tj, pool_span(fld(fld(c, i), 0), 20), 20) {
+                return 0;
+            }
+            i = i + 1;
+        }
+        j = j + 1;
+    }
+    let s = 0;
+    while s < n && s < POOL fuel POOL {
+        let sc = fld(c, s);
+        let tg = pool_span(fld(sc, 0), 20);
+        if hd_iszero(tg, 20) {
+            return 0;
+        }
+        let rules = fld(sc, 1);
+        let nr = pool_l(rules);
+        let k = 0;
+        while k < nr && k < POOL fuel POOL {
+            let sk = pool_span(fld(fld(rules, k), 0), 4);   // FieldKind.Fix 4
+            let k2 = k + 1;
+            while k2 < nr && k2 < POOL fuel POOL {
+                if hd_eq(sk, pool_span(fld(fld(rules, k2), 0), 4), 4) {
+                    return 0;
+                }
+                k2 = k2 + 1;
+            }
+            k = k + 1;
+        }
+        let tip20 = 2;               // unknown until a rule asks
+        let r = 0;
+        while r < nr && r < POOL fuel POOL {
+            let ru = fld(rules, r);
+            let rl = fld(ru, 1);
+            let nrec = pool_l(rl);
+            if nrec != 0 {
+                if kc_is_constrained(pool_span(fld(ru, 0), 4)) == 0 {
+                    return 0;
+                }
+                if tip20 == 2 {
+                    tip20 = np_is_tip20(tg);
+                    if tip20 == 1 && tempo_before(Fork.T4) {
+                        let aw = hd_kb(37);
+                        w_from_be(aw, tg, 0, 20);
+                        let ai = sx_slot(aw);
+                        tip20 = 0;
+                        if ai < SX_MAXA {    // sx_slot halts past the table
+                            sx_warm_acct(ai);
+                            tip20 = acct_code_len(ai) > 0 || tp_cmiss[ai] == 1;
+                        }
+                    }
+                }
+                if tip20 == 0 {
+                    return 0;
+                }
+                let m = 0;
+                while m < nrec && m < POOL fuel POOL {
+                    let rm = pool_span(fld(rl, m), 20);   // FieldKind.Fix 20
+                    if hd_iszero(rm, 20) {
+                        return 0;
+                    }
+                    let m2 = m + 1;
+                    while m2 < nrec && m2 < POOL fuel POOL {
+                        if hd_eq(rm, pool_span(fld(rl, m2), 20), 20) {
+                            return 0;
+                        }
+                        m2 = m2 + 1;
+                    }
+                    m = m + 1;
+                }
+            }
+            r = r + 1;
+        }
+        s = s + 1;
+    }
+    return 1;
+}
+
 @grant(txstate) @span(sender, 20) @ghost(j) fn hd_ka_apply(ka: u64, sender: u64, now: u64, j: TxOpen) -> u64 {
     hd_ka_init();
     let a = fld(ka, 0);
@@ -4181,7 +4275,12 @@ var hd_sn: u64;          // length of the last hd_set_len
     }
     if tempo_at(Fork.T3) && adm == 0 {
         // replace_allowed_calls: key_scopes[lk] = { is_scoped, targets (Set,
-        // 2 slots), target_scopes }
+        // 2 slots), target_scopes }; a refused scope list rejects the tx
+        // whatever the writes before it did
+        let cv = hd_ka_optf(a, 5);
+        if cv != 0 && pool_l(cv) != 0 && hd_ka_scopes_ok(cv) == 0 {
+            return 2;                // InvalidCallScope
+        }
         let base = hd_kb(13);
         hd_map(base, lk, 32, 2);
         let tl = hd_kb(14);
