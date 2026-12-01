@@ -528,9 +528,9 @@ fn rs_txl_fp(t: u64) -> u64 {
         return 0; // never: a decoded block holds at most IMP_MAX_TX transactions
     }
     let rc = 0;
-    if imp_kept_num == wadd(num, 1) && imp_kept_n == ntx && imp_kept_over == 0 && imp_exec_reached >= 2 {
+    if imp_kept_num == wadd(num, 1) && imp_kept_n == ntx && imp_kept_over == 0 && (imp_exec_reached == ImpReach.Executed || imp_exec_reached == ImpReach.Rooted) {
         rc = RS_F_RCPT;
-        if imp_exec_reached == 3 {
+        if imp_exec_reached == ImpReach.Rooted {
             rc = RS_F_RCPT | RS_F_ROOTS;
         }
     }

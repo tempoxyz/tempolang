@@ -1045,7 +1045,7 @@ fn xpp_txroot() -> u64 {
     mem_copy(bufaddr(xpp_rr), imp_b_rroot_m(), 32);
     mem_copy(bufaddr(xpp_bl), imp_bloom_m(), 256);
     xpp_gas = imp_b_gas;
-    let reached = imp_exec_reached;
+    let reached = imp_reach_word();
     let num = wadd(imp_p_number, 1);
     let te = xpp_txroot();
     if te != 0 {

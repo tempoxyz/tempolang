@@ -1494,7 +1494,7 @@ fn nbk_fill(k: u64) -> u64 {
         pr_gas = load64(sl + 16);
         let t3 = nb_us();
         pr_skipped = 0;
-        imp_exec_reached = 0;
+        imp_exec_reached = ImpReach.None;
         if ok == 1 && pr_root(ts, num) != 0 {
             ok = 0;
         }

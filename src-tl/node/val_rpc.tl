@@ -1123,7 +1123,7 @@ var spv_rn: u64;
     let kn = 0;
     let used = 0;
     let f = 0;
-    if rx == 1 && imp_kept_over == 0 && imp_exec_reached >= 2 {
+    if rx == 1 && imp_kept_over == 0 && (imp_exec_reached == ImpReach.Executed || imp_exec_reached == ImpReach.Rooted) {
         kn = imp_kept_n;
         used = imp_kept_used;
         f = 1;
@@ -1147,7 +1147,7 @@ var spv_rn: u64;
     store64(q + 8, kum);
     store64(q + 16, kn);
     store64(q + 24, used);
-    store64(q + 32, imp_exec_reached);
+    store64(q + 32, imp_reach_word());
     store64(q + 40, f);
     mem_copy(q + 48, raw, n);
     let o = 48 + pad;
@@ -1195,12 +1195,12 @@ var spv_rn: u64;
         imp_kept_n = kn;
         imp_kept_used = used;
         imp_kept_over = 0;
-        imp_exec_reached = load64(q + 32);
+        imp_reach_set(load64(q + 32));
     } else {
         imp_kept_n = 0;
         imp_kept_num = 0;
         imp_kept_over = 1;
-        imp_exec_reached = 0;
+        imp_exec_reached = ImpReach.None;
     }
     vr_n_blk = wadd(vr_n_blk, 1);
     return rpc_after_block(mem_sl(q, SPV_OB, 48, n), n, q, 0);

@@ -747,7 +747,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     let body_v = b2v(e != 0);
     let txr_v = 2 - 2 * imp_tx_root_checked;
     e = imp_execute(0);
-    let r = imp_exec_reached;
+    let r = imp_reach_word();
     let send_v = 2;
     if r >= 1 {
         send_v = 0;

@@ -212,7 +212,50 @@ var imp_p_blob_used: u64;
 // Per-block outcomes of imp_body and imp_execute.
 var imp_tx_root_checked: u64; // 1 when the tx root was verified
 unitless imp_tx_root_checked "a 0/1 flag: the transactions root was verified, not a root";
-var imp_exec_reached: u64;    // 0 none, 1 senders, 2 executed, 3 roots matched
+// How far imp_execute1 took the block (docs/STATE_MACHINES_PIPELINE.md, 1):
+// reset at its entry, then the sender loop, the execution, the roots
+// matched (or the state root deferred). Read as a number only through
+// imp_reach_word, set back from one only through imp_reach_set.
+machine ImpReach {
+    None, Senders = 1, Executed = 2, Rooted = 3;
+    None -> Senders;
+    Senders -> Executed;
+    Executed -> Rooted;
+    * -> None;
+}
+var imp_exec_reached: ImpReach;
+
+// imp_exec_reached as a number (0 None, 1 Senders, 2 Executed, 3 Rooted),
+// for a copy that crosses a process (val_rpc.tl) or outlives the block
+// (voter.tl's receipts, the follower's verdicts).
+fn imp_reach_word() -> u64 {
+    if imp_exec_reached == ImpReach.Rooted {
+        return 3;
+    }
+    if imp_exec_reached == ImpReach.Executed {
+        return 2;
+    }
+    if imp_exec_reached == ImpReach.Senders {
+        return 1;
+    }
+    return 0;
+}
+
+// imp_exec_reached back from imp_reach_word's number w (a restore, along
+// the edges from None).
+fn imp_reach_set(w: u64) -> u64 {
+    imp_exec_reached = ImpReach.None;
+    if w >= 1 {
+        imp_exec_reached = ImpReach.Senders;
+        if w >= 2 {
+            imp_exec_reached = ImpReach.Executed;
+            if w >= 3 {
+                imp_exec_reached = ImpReach.Rooted;
+            }
+        }
+    }
+    return 0;
+}
 var imp_gas_sum: Gas;
 
 // The buffers imp_init maps, as spans (span globals: each is 0 until
@@ -2080,7 +2123,7 @@ fn imp_execute(blk: u64) -> u64 {
             // anything that failed after the sender loop
             let se = imp_px_senders(blk);
             if se != 0 {
-                imp_exec_reached = 0;
+                imp_exec_reached = ImpReach.None;
                 e = se;
             }
         }
@@ -6386,7 +6429,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     let inner = imp_inner(hdr);
     let txs = fld(blk, B_TXS);
     let n = pool_l(txs);
-    imp_exec_reached = 0;
+    imp_exec_reached = ImpReach.None;
     imp_rq_on = 0;
     imp_gas_sum = 0;
     hd_hx_n = 0;
@@ -6520,7 +6563,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     hd_ftk_block(pool_v(txs), n, imp_senders_m(), imp_px_on);   // sets hd_hx_t0, hd_hx_n
     imp_sn_ftk = wadd(imp_sn_ftk, wsub(imp_now_us(), sn1));
     imp_st_mark(ST_SND);
-    imp_exec_reached = 1;
+    imp_exec_reached = ImpReach.Senders;
     let pe = imp_pre_execution(blk);
     if pe != 0 {
         return pe;
@@ -6615,7 +6658,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         imp_px_on = 0;
         let se = imp_px_senders(blk);
         if se != 0 {
-            imp_exec_reached = 0;
+            imp_exec_reached = ImpReach.None;
             return se;
         }
     }
@@ -6793,7 +6836,11 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         tp_bh_guard = 0;
         return ImpErr.UnavExec;           // BLOCKHASH of a block the ring lacks
     }
-    imp_exec_reached = 2;
+    // one step on (the store's begin and the execution's calls may move
+    // imp_exec_reached as far as tl0c can tell: it stays where they left it)
+    if imp_exec_reached == ImpReach.Senders {
+        imp_exec_reached = ImpReach.Executed;
+    }
     let r0 = 0;
     if imp_px_on == 1 {
         r0 = imp_now_us();
@@ -6857,7 +6904,9 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     }
     if imp_root_every > 1 && imp_u(hdr, I_NUMBER) % imp_root_every != 0 {
         imp_root_deferred = 1;
-        imp_exec_reached = 3;
+        if imp_exec_reached == ImpReach.Executed {
+            imp_exec_reached = ImpReach.Rooted;
+        }
         return 0;
     }
     imp_root_deferred = 0;
@@ -6872,7 +6921,9 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     if mem_eq(imp_root_m(), pool_span(fld(inner, I_STATE_ROOT), 32), 32) == 0 {
         return ImpErr.StateRoot;
     }
-    imp_exec_reached = 3;
+    if imp_exec_reached == ImpReach.Executed {
+        imp_exec_reached = ImpReach.Rooted;
+    }
     return 0;
 }
 

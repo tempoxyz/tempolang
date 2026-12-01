@@ -3007,7 +3007,7 @@ var pr_rt_n: u64;
                     vtx_ovl_seal(out);
                 }
                 // its receipts are the build's, whose roots it seals
-                if imp_exec_reached == 2 && imp_b_defer == 0 {
+                if imp_exec_reached == ImpReach.Executed && imp_b_defer == 0 {
                     vt_rx_save(out, 3);
                 }
                 vt_mark_ok(s);

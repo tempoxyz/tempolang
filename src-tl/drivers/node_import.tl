@@ -546,13 +546,13 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     if e == 0 || e == ImpErr.UnavStateRoot {
         e = gl_canary(num, e);
     }
-    if imp_exec_reached >= 1 {
+    if imp_exec_reached != ImpReach.None {
         n_senders = wadd(n_senders, 1);
     }
-    if imp_exec_reached >= 2 {
+    if imp_exec_reached == ImpReach.Executed || imp_exec_reached == ImpReach.Rooted {
         n_exec = wadd(n_exec, 1);
     }
-    if imp_exec_reached >= 2 && e != ImpErr.GasSum {
+    if (imp_exec_reached == ImpReach.Executed || imp_exec_reached == ImpReach.Rooted) && e != ImpErr.GasSum {
         n_gas_ok = wadd(n_gas_ok, 1);
         if pool_l(fld(0, B_TXS)) > 0 {
             n_exec_tx = wadd(n_exec_tx, 1);

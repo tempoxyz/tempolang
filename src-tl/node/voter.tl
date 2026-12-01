@@ -2317,11 +2317,11 @@ fn vt_settle(site: VtSite) -> u64 {
             // sealed after the vote (vt_settle)
             vt_ds = 1;
             mem_copy(bufaddr(vt_ds_d), vt_dg(c), 32);
-            vt_ds_reached = imp_exec_reached;
+            vt_ds_reached = imp_reach_word();
             vt_ds_t = imp_now_us();
             vt_n_ds = wadd(vt_n_ds, 1);
         } else {
-            vt_rx_save(bufaddr(vt_dig) + c * 32, imp_exec_reached);
+            vt_rx_save(bufaddr(vt_dig) + c * 32, imp_reach_word());
             q2 = vt_nv(14, q2);
             if ov == 1 {
                 if ovl_seal(vt_dg(c)) == IfRes.Ok {
@@ -2583,7 +2583,7 @@ const VT_RXCAP = 71303176;
 }
 
 fn vt_rx_save(d32: u64, reached: u64) -> u64 {
-    if VT_RX == 0 || vt_wants_receipts() == 0 || imp_kept_over == 1 || imp_exec_reached < 2 {
+    if VT_RX == 0 || vt_wants_receipts() == 0 || imp_kept_over == 1 || imp_exec_reached == ImpReach.None || imp_exec_reached == ImpReach.Senders {
         return 0;
     }
     let n = imp_kept_n;
@@ -2670,7 +2670,7 @@ var vt_rxh: [u8; 24];
     imp_kept_used = ku;
     imp_kept_num = load64(bufaddr(vt_rxh) + 16);
     imp_kept_over = 0;
-    imp_exec_reached = 2;
+    imp_reach_set(2);
     return vt_rx_save(d32, 3);
 }
 
@@ -2697,7 +2697,7 @@ var vt_rxh: [u8; 24];
             imp_kept_n = n;
             imp_kept_used = u;
             imp_kept_over = 0;
-            imp_exec_reached = vt_rx_reached[e];
+            imp_reach_set(vt_rx_reached[e]);
             vt_n_rxhit = wadd(vt_n_rxhit, 1);
             return 1;
         }

@@ -2556,7 +2556,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         fpx_hand(rp, rawlen);       // node/fpx.tl: the persistent TL_PAR workers take it
     }
     e = imp_execute(0);
-    let r = imp_exec_reached;
+    let r = imp_reach_word();
     let send_v = 2;
     if r >= 1 {
         send_v = 0;
