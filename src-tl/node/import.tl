@@ -2004,6 +2004,14 @@ var imp_epoch_len: Len;
 // build's and the parallel committer's root and loop times.
 unit ImpUs;
 var imp_build: u64;
+// 1: build mode validates and runs a block's own system txs as import does
+// (drivers/tuner_harness.tl: tempo's fuzz engine executes them), not
+// refuses them as a builder that never includes one
+enum ImpSysTx {
+    Refuse,   // a builder's own block holds none
+    Run,      // validate and run them as import does (drivers/tuner_harness.tl)
+}
+var imp_build_sys: ImpSysTx;
 var imp_bad_tx: u64;
 var imp_b_gas: Gas;
 var imp_b_rroot: RcptRoot;     // 32
@@ -6734,7 +6742,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
             continue;
         }
         if load8(sy + k) == 1 {
-            if imp_build == 1 {
+            if imp_build == 1 && imp_build_sys == ImpSysTx.Refuse {
                 if skipping == 1 {
                     imp_skip_tx(k);
                     k = k + 1;

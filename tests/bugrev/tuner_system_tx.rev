@@ -1,0 +1,13 @@
+# The tuner harness driver (drivers/tuner_harness.tl) runs blocks in build
+# mode, and node/import.tl's build path refused every system tx (a builder
+# never includes one), so a pre-T4 block holding the subblocks metadata
+# system tx failed with SystemTx where tempo's fuzz engine executes it (0
+# gas, success). imp_build_sys lets build mode validate and run a block's own
+# system txs as import does; the driver sets it. Clearing it makes
+# tests/tuner's block_system_tx_t3 request fail again.
+class=parity-semantics
+fix="tuner system txs (2026-12-01)"
+file=drivers/tuner_harness.tl
+edit='s/    imp_build_sys = ImpSysTx.Run;/    imp_build_sys = ImpSysTx.Refuse;/'
+test='sh tests/tuner/run.sh tests/crypto/tlc.sh'
+want='block_system_tx_t3: differs'
