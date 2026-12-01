@@ -14,6 +14,10 @@
 # Writes RUN_DIR/rr-<phase>/ (rust_replay.sh's OUT: summary, result.json) and
 # prints one line a phase: "aws_replay: <run> <phase> <rust_replay summary>".
 # Exit 0 only when every phase is all_ok.
+# Known gap (2026-12-01): it rejects every chain at block 1, Rust's own
+# (run 46533732581) included, with block 0 matching, so the state rebuilt here
+# is not yet the benchmark snapshot's; an AWS chain counts as replayed only
+# once this accepts a Rust chain.
 # Env: SD (/data/storage), RETH (default $SD/bin/tempo-1.19.0, downloaded from
 # the v1.19.0 release when missing), XTASK (tempo-xtask; default built from
 # tempoxyz/tempo at XTASK_REF, tempo/v1.19.0, into $SD/bin/tempo-xtask-<ref>),

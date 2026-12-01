@@ -78,6 +78,80 @@ queueing, the consensus thread's block handling), not bandwidth. Verify through 
 senders stage grows (2.0 to 3.4 us/tx): the kernel's prefix recovers senders that the generic path
 took as hints.
 
+## WIRE A/B: block parts version 2 with channel 3 off (TL_BP_V=2 TL_BP_CH3=0), 2026-12-01
+
+**A loss on both rigs: the short-id path rebuilds almost no block under load, and with channel 3 off
+every block then waits on the resolver.** Arm a is main at aa6f9e12833513aae1d91f3b6d386cdacf05811b,
+arm b the same build with TL_BP_V=2 TL_BP_CH3=0 (2f61d5dbf's flags).
+
+Bench box (m4-metal-large, EPYC 9254, FRA), ab.sh landed, VAL_STATE=xe, 60k offered, ENV VXLOG=1 TL_XE=3
+TL_NETPROF=1 TL_STAGES=1, N=3 interleaved; **all 6 chains replayed by Rust 1.19.0, all_ok** (350-409
+blocks, 1.8-3.1M transactions each):
+
+| | a: main | b: TL_BP_V=2 TL_BP_CH3=0 |
+|---|---|---|
+| landed tx/s (median of 3) | **46,891** [46,891, 46,665, 47,436] | **27,888** [27,888, 28,958, 27,648] (-40.1%, CI [-21,444, -16,222], loss) |
+| interval (ms) | 544-561 | 1,002-1,037 |
+| propagate (ms) | 40-42 | 494-524 |
+| build / verify (ms) | 195-204 / 261-270 | 184-194 / 279-293 |
+| bytes a tx in, channel 3 / channel 6 | 143-164 / 8-17 | 0 / 7-8 |
+
+AWS (4 x c6id.8xlarge, 50k offered, --max-pending 0, --tl.vxlog 1, TL_NETPROF=1), aws.sh AB=1: both
+arms as the two phases of one workflow run, order alternating; runs 46545381959 and 46545382000
+(us-east-1), 46548397938 (us-west-2: no c6id.8xlarge capacity left in us-east-1 for the third),
+scripts/netbench/ab_sum.py medians over the three rounds:
+
+| median (rounds) | a: main | b: TL_BP_V=2 TL_BP_CH3=0 |
+|---|---|---|
+| included tx/s | 30,957 [30,895, 30,957, 31,008] | 20,301 [20,635, 20,301, 19,522] (-34%) |
+| bytes a tx in, channel 3 (blocks) | 182.0 | 0 |
+| bytes a tx in, channel 6 (gossip and parts) | 201.4 | 205.2 |
+| busiest link | 0.80% | 0.56% |
+| interval / build / propagate / verify (ms) | 438 / 159 / 28.4 / 218 | 1,135 / 213 / 482 / 351 |
+| unresolved short ids (miss + ambiguous over ids) | - | 22.6% [22.0, 26.2, 22.6] |
+| mempool process: cores, us per included tx | 1.00, 32.4 | 0.77, 38.0 |
+
+On AWS txgen sends each transaction to one validator, so when a block's parts arrive a peer still
+lacks ~23% of its transactions (gossip is behind by about a block); a block with any miss is not
+rebuilt (1-2 of ~50 a validator built in the window, the rest unused), and with channel 3 off it
+then comes through the resolver, ~450 ms later. Channel 6 barely changes: gossip is ~195 of its ~200
+bytes a transaction, the parts ~10. Before TL_BP_CH3=0 can help, a miss has to be fetched (REQ/RSP of
+the missing transactions, the grace period of bparts_shortid.md section 3) rather than dropping the
+rebuild. These AWS numbers are DEV: the AWS replay does not hold yet (next section).
+
+## Replay, and the AWS runs of 2026-11-30 and 12-01
+
+**Replay tooling.** Bench box: scripts/bench-box/ab.sh keeps validator 0's block store from every
+landed and lone run and has Rust 1.19.0 re-execute each chain block by block once all runs end
+(RR=1, the default; scripts/verify/rust_replay.sh with RR_INIT=genesis on the localnet genesis).
+AWS: the workflow branch exports validator 0's raw blocks after every phase;
+scripts/netbench/aws_replay.sh regenerates the state the run started on (tempo-xtask
+generate-state-bloat --size 10000 --token 0..3, checked against the sha256 the run recorded:
+50235d99... for every run here, us-east-1 and us-west-2) and replays each phase.
+
+**Runs 46537266192 and 46537284054 measured an unknown build.** They were dispatched with a
+10-character sha (744d1fbce0). The workflow could not resolve it in its shallow clone, packed nothing
+and ran whatever bundle sat at the empty-sha path (tempolang//xe-d3/tempo). Their rows below are kept
+as DEV with that caveat; aws.sh now refuses anything but a full 40-hex sha.
+
+**The AWS replay does not hold yet: it rejects Rust's own chain.** aws_replay.sh rejects every chain
+at block 1, an empty block, with block 0 matching (for 46537266192: state root 0x7c4f9f7c...
+claimed, 0x53aa9878... computed, block 0 0xa12faf1d... on both sides), and it rejects the tuned
+Rust run 46533732581's own chain the same way (0 of 394). So the state it rebuilds (init on the
+run's genesis.json, the regenerated bloat dumped, regenesis) is not the one the benchmark's
+snapshot holds, and a block-1 rejection says nothing about either implementation. Until it accepts
+a Rust chain, every AWS row here is DEV. The bench-box replay holds (all_ok on every chain above).
+
+| AWS 4 x c6id.8xlarge, 50k offered, --max-pending 0, TL_NETPROF=1, --tl.vxlog 1 | tx/s (stages window) | interval = build + propagate + verify + rest (ms) | mempool process |
+|---|---|---|---|
+| 46537266192 us-east-1 baseline-1 / feature-1 | 29,108 / 31,219 | 394 = 127 + 22 + 182 + 61; 442 = 166 + 29 + 219 + 26 | 1.00 cores, 34.4 / 32.1 us/tx |
+| 46537284054 us-west-2 baseline-1 / feature-1 | 30,746 / 32,362 | 435 = 156 + 27 + 215 + 38; 492 = 184 + 32 + 246 + 25 | 1.00 cores, 32.6 / 30.8 us/tx |
+
+Rust 1.19.0 tuned (the verify/aws-tuned workflow branch: --consensus.verification-mode deferred
+--engine.share-execution-cache-with-payload-builder), us-east-1, same harness: runs 46533732581,
+46533734003, 46533905343, phases 16,868 / 17,373, 17,416 / 17,512, 16,833 / 17,003 tx/s (chain
+tx/s); run means 17,121, 17,464, 16,918, median **17,121** (N=3).
+
 ## Commands
 
     # box: setup once, then N=3 interleaved, stages per run under ~/bench-box/runs/<id>/landed-*/stages.txt
@@ -87,3 +161,9 @@ took as hints.
     # AWS: xe over disk3 against Rust 1.19.0, N=3 rounds, both orders
     GO=1 IMPL=xe-d3 ROUNDS=3 TL_ARGS="--tl.vxlog 1" TL_ENV=TL_NETPROF=1 SEND_ARGS="--max-pending 0" sh scripts/netbench/aws.sh
     python3 scripts/netbench/stages.py results/netbench-<utc>/r1-xe-d3
+    # WIRE-style A/B on AWS: both arms in each workflow run, then the arms side by side
+    AB=1 GO=1 IMPL=xe-d3 TL_ARGS="--tl.vxlog 1" TL_ENV_A=TL_NETPROF=1 TL_ENV_B=TL_NETPROF=1,TL_BP_V=2,TL_BP_CH3=0 \
+      SEND_ARGS="--max-pending 0" OUT=results/ab-wire sh scripts/netbench/aws.sh
+    python3 scripts/netbench/ab_sum.py results/ab-wire
+    # Rust 1.19.0 replays every phase validator 0 exported (on a box: builds tempo-xtask, makes the bloat once)
+    bash scripts/netbench/aws_replay.sh results/ab-wire/r1-ab

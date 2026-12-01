@@ -2653,6 +2653,11 @@ links carry under 1% of 12.5 Gbit/s.
 | same harness, Rust 1.19.0 untuned, run 46515631381 | 13,173 / 12,856 | | reference arm, untuned |
 | bench box, 4 xe validators f37d377d, ab.sh landed, N=3 | 32,409 | 704 = 259 + 48 + 357 + 33 | TL_ONLY: four agree on every digest |
 | same, TL_XE_VERIFY=1 | 35,980 (+11.0%) | 629 = 268 + 44 + 280 + 36 | TL_ONLY |
+| AWS xe-d3, runs 46537266192 (us-east-1) and 46537284054 (us-west-2), 2 phases each | 29,108 / 31,219; 30,746 / 32,362 | 394-492 = 127-184 + 22-32 + 182-246 + 25-61 | DEV: unknown build (a 10-character ref the workflow could not resolve ran the empty-sha bundle) |
+| Rust 1.19.0 tuned (verify/aws-tuned: deferred verification, shared execution cache), runs 46533732581, 46533734003, 46533905343, us-east-1 | median 17,121 (run means 17,121, 17,464, 16,918) | | reference arm, N=3 |
+| bench box, 4 xe validators aa6f9e12, ab.sh landed, N=3 | **46,891** | 544-561 = 195-204 + 40-42 + 261-270 + 39-44 | Rust 1.19.0 replay all_ok 3 of 3 |
+| same, TL_BP_V=2 TL_BP_CH3=0 | **27,888 (-40.1%)** | 1,002-1,037 = 184-194 + 494-524 + 279-293 + 35-55 | Rust 1.19.0 replay all_ok 3 of 3: loss |
+| AWS xe-d3 aa6f9e12, A/B in one run each, N=3 (2 us-east-1, 1 us-west-2) | 30,957 vs 20,301 with TL_BP_V=2 TL_BP_CH3=0 (-34%) | 438 = 159 + 28 + 218 + rest; 1,135 = 213 + 482 + 351 + rest | DEV: aws_replay.sh rejects even Rust's own AWS chain at block 1, so no AWS chain is replayed yet; 22.6% of short ids unresolved |
 
 ## Networked: AWS 4 validators (2026-11-27)
 
