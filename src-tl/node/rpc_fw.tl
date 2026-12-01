@@ -382,13 +382,18 @@ var fw_k_ur: [u8; 16] = "TL_FW_URING=";
     return 0;
 }
 
-// Word f of connection c's j-th pending request.
+// Word f of connection c's j-th pending request. Queue position i of every
+// connection is one run of FW_CN entries (i-major), and a queue that empties
+// starts again at position 0 (fw_answer_conn): a worker's pending requests
+// sit in the first runs, a few pages of fw_q and fw_pa however many
+// connections it holds, where c-major cells left two pages of fw_pa and
+// fw_q's 1 KiB written for every connection (its private memory).
 @total fn fw_qa(c: u64, j: u64, f: u64) -> u64 {
     let i = wadd(fw_cg(c, FC_QH), j) % FW_PQ;
     if c >= FW_CN || f >= 4 {
         return 0;
     }
-    return (c * FW_PQ + i) * 4 + f;
+    return (i * FW_CN + c) * 4 + f;
 }
 
 @total fn fw_qg(c: u64, j: u64, f: u64) -> u64 {
@@ -432,7 +437,7 @@ var fw_k_ur: [u8; 16] = "TL_FW_URING=";
         rt_fatal(93);
     }
     let i = wadd(fw_cg(c, FC_QH), j) % FW_PQ;
-    return mem_sl(fw_pa, FW_PAT, (c * FW_PQ + i) * FW_PAB, FW_PAB);
+    return mem_sl(fw_pa, FW_PAT, (i * FW_CN + c) * FW_PAB, FW_PAB);
 }
 
 // 1 when the validator admitted each of ring entries [a, a + n) (pl_admit's
@@ -1344,7 +1349,12 @@ fn fw_answer_conn(c: u64, d: u64) -> u64 {
         if fw_cg(c, FC_FD) == 0 {
             return 0;
         }
-        fw_cs(c, FC_QH, wadd(fw_cg(c, FC_QH), 1) % FW_PQ);
+        // an empty queue starts again at position 0 (fw_qa)
+        if qn == 1 {
+            fw_cs(c, FC_QH, 0);
+        } else {
+            fw_cs(c, FC_QH, wadd(fw_cg(c, FC_QH), 1) % FW_PQ);
+        }
         fw_cs(c, FC_QN, qn - 1);
         did = 1;
     }
@@ -1764,9 +1774,13 @@ fn fw_child(armed: PdArmed) -> u64 {
     nd_pool_note(fw_ib, FW_IBT, ND_P_FW_IB);
     fw_ob = nd_mmap_sparse(FW_OBT);
     nd_pool_note(fw_ob, FW_OBT, ND_P_FW_OB);
-    fw_sb = nd_mmap_shared(FW_SB);
+    // the stash and the precomputed answers are this worker's alone (mapped
+    // after its fork) and touched a few KiB at a time: 4 KiB pages, as
+    // fw_ib and fw_ob (on huge pages each touched 2 MiB counted whole
+    // against the worker's private memory)
+    fw_sb = nd_mmap_sparse(FW_SB);
     nd_pool_note(fw_sb, FW_SB, ND_P_FW_SB);
-    fw_pa = nd_mmap_shared(FW_PAT);
+    fw_pa = nd_mmap_sparse(FW_PAT);
     nd_pool_note(fw_pa, FW_PAT, ND_P_FW_PA);
     let i = 0;
     while i < FW_CN fuel FW_CN {
