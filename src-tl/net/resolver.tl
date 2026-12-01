@@ -278,7 +278,20 @@ var rv_bf_plo: u64;
 var rv_bf_phi: u64;
 var rv_bf_lastfull: u64;
 var rv_bf_h: u64;
-var rv_bf_st: u64;
+// The backfill request's state (docs/STATE_MACHINES_PIPELINE.md, 13): Idle
+// (or scanning for the next missing height), Want (rv_bf_h wanted), Sent
+// (asked rv_bf_peer, rv_bf_dl set), Checked (the response passed the
+// certificate check: rv_bf_store or rv_bf_reject next). Want -> Want is
+// rv_bf_next_req's scan: its loop starts with every state (tl0c follows no
+// fixed point over a loop), though only Idle enters it.
+machine RvBf {
+    Idle, Want = 1, Sent = 2, Checked = 3;
+    Idle -> Want;
+    Want -> Sent | Idle | Want;
+    Sent -> Want | Checked;
+    Checked -> Idle | Want;
+}
+var rv_bf_st: RvBf;
 var rv_bf_next: u64;
 var rv_bf_tried: u64;
 var rv_bf_peer: u64;
@@ -1043,8 +1056,9 @@ fn rv_bf_stored(h: u64) -> u64 {
 }
 
 // The height in flight failed with peer rv_bf_peer: the next peer, or skip.
+@state(rv_bf_st, RvBf.Sent | RvBf.Checked)
 fn rv_bf_fail(now: u64) -> u64 {
-    rv_bf_st = 1;
+    rv_bf_st = RvBf.Want;
     rv_bf_next = mem_add(now, RV_BF_GAP);
     let all = 1;
     let nn = np_n;
@@ -1061,7 +1075,7 @@ fn rv_bf_fail(now: u64) -> u64 {
     }
     if all == 1 {
         rv_bf_skip = mem_inc(rv_bf_skip);
-        rv_bf_st = 0;
+        rv_bf_st = RvBf.Idle;
         rv_bf_cur = mem_sub(rv_bf_h, 1);
     }
     return 0;
@@ -1078,7 +1092,7 @@ fn rv_bf_next_req(now: u64) -> u64 {
     if bs_cap == 0 || now < rv_bf_next || rv_bf_busy(now) == 1 {
         return 0;
     }
-    if rv_bf_st == 2 {
+    if rv_bf_st == RvBf.Sent {
         if now < rv_bf_dl {
             return 0;
         }
@@ -1086,7 +1100,7 @@ fn rv_bf_next_req(now: u64) -> u64 {
         rv_bf_fail(now);
         return 0;
     }
-    if rv_bf_st == 0 {
+    if rv_bf_st == RvBf.Idle {
         // the next height the store lacks
         let n = 0;
         while n < RV_BF_SCAN fuel RV_BF_SCAN {
@@ -1108,14 +1122,14 @@ fn rv_bf_next_req(now: u64) -> u64 {
             let se = bs_by_height(rv_bf_cur);
             if se == U64_ALL || bs_ecl(se) == 0 {
                 rv_bf_h = rv_bf_cur;
-                rv_bf_st = 1;
+                rv_bf_st = RvBf.Want;
                 rv_bf_tried = 0;
                 break;
             }
             rv_bf_cur = mem_sub(rv_bf_cur, 1);
             n = n + 1;
         }
-        if rv_bf_st == 0 {
+        if rv_bf_st == RvBf.Idle {
             return 0;
         }
     }
@@ -1155,7 +1169,11 @@ fn rv_bf_tick(now: u64) -> u64 {
     if rv_send(p, rv_txg(), k) == 1 {
         rv_sy_spend(p, now);
         rv_bf_req = mem_inc(rv_bf_req);
-        rv_bf_st = 2;
+        // rv_bf_next_req built k for the wanted height (Want); the send's
+        // calls may move rv_bf_st as far as tl0c can tell
+        if rv_bf_st == RvBf.Want {
+            rv_bf_st = RvBf.Sent;
+        }
         rv_bf_peer = p;
         rv_bf_dl = mem_add(now, RV_TMO);
     }
@@ -1265,7 +1283,7 @@ fn rv_bf_check(m: u64) -> u64 {
 // The response rv_on_msg returned 4 for passed the certificate check: store
 // it (m: the message).
 fn rv_bf_store(m: u64) -> u64 {
-    if rv_bf_st != 3 {
+    if rv_bf_st != RvBf.Checked {
         return 0;
     }
     let had = bs_by_height(rv_bf_h) != U64_ALL;
@@ -1282,7 +1300,7 @@ fn rv_bf_store(m: u64) -> u64 {
             ok = bs_put(rv_bf_h, rv_bf_digg(), mem_sl(mm, mn, off, ncl), ncl, mem_sl(mm, mn, bo, bl), bl);
         }
     }
-    rv_bf_st = 0;
+    rv_bf_st = RvBf.Idle;
     rv_bf_cur = mem_sub(rv_bf_h, 1);
     if ok == 1 {
         rv_bf_got = mem_inc(rv_bf_got);
@@ -1294,7 +1312,7 @@ fn rv_bf_store(m: u64) -> u64 {
 
 // The certificate of the response rv_on_msg returned 4 for failed.
 fn rv_bf_reject(now: u64) -> u64 {
-    if rv_bf_st != 3 {
+    if rv_bf_st != RvBf.Checked {
         return 0;
     }
     rv_bf_bad = mem_inc(rv_bf_bad);
@@ -2080,7 +2098,7 @@ fn rv_match(from: u64) -> u64 {
     if rv_sy_on == 1 && rv_sy_resp(from, m, now) == 1 {
         return 0;
     }
-    if rv_bf_st == 2 && rv_bf_rid == rv_id && rv_bf_peer == from {
+    if rv_bf_st == RvBf.Sent && rv_bf_rid == rv_id && rv_bf_peer == from {
         if rv_kind == 2 {
             rv_bf_err = mem_inc(rv_bf_err);
             rv_bf_fail(now);
@@ -2092,7 +2110,7 @@ fn rv_match(from: u64) -> u64 {
             rv_bf_fail(now);
             return 0;
         }
-        rv_bf_st = 3;
+        rv_bf_st = RvBf.Checked;
         return 4;
     }
     let off = rv_off;
