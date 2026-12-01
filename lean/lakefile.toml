@@ -21,3 +21,6 @@ root = "LedgerMain"
 
 [[lean_lib]]
 name = "Gen0"
+
+[[lean_lib]]
+name = "Glue"
