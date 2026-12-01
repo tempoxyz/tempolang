@@ -799,10 +799,10 @@ fn g_nrun_pick() -> u64 {
         a = a + 1;
     }
     v2nr_config(g_ah(best), mode);
-    return v2nr_canary(v2r_envk(bufaddr(g_nrck), 12, 0, 0, 4));
+    return v2nr_canary(v2nr_envk(bufaddr(g_nrck), 12, 0, 0, 4));
 }
 
-// The run's totals with TL_V2_NRUN (store/v2_merge.tl v2nr_stat): runs,
+// The run's totals with TL_V2_NRUN (store/v2_nrun.tl v2nr_stat): runs,
 // source pages read from the device, pages written, in-line merges,
 // merges.
 var g_nw: [u8; 160] = "v2g_dst nrun runs=| pr=| pw=| inline=| merges=|";

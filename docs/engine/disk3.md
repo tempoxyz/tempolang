@@ -1250,8 +1250,8 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   process idle (no split prefetch) the banks were published for 3 of ~62 adoptions (skip=59); with the
   knob 62 were published, none skipped, 56 installed by the validator, runs alike; busy alike too; canary
   TL_V2SX_CAN=3 (the mempool process installs banks all the same) caught by the miss check.
-- **The Nonce owner's run** (TL_V2_NRUN, default 1 since the box A/B below; store/v2.tl `v2nr_`, store/v2_merge.tl
-  `v2nr_open`, `v2nr_adopt`). The Nonce precompile's storage is one FS run that every merge dirties whole
+- **The Nonce owner's run** (TL_V2_NRUN, default 1 since the box A/B below; store/v2.tl `v2nr_`, its counters' sums
+  and X mstat fields store/v2_nrun.tl). The Nonce precompile's storage is one FS run that every merge dirties whole
   (ring replaces, seen inserts and deletes over hashed keys), so today's per-page rewrite reads and writes
   each of its pages every merge and never coalesces neighbours. With TL_V2_NRUN=1 the store's open names
   the precompile's hashed owner (state_disk3.tl, beside `v2w_config`), and a commit or merge that has

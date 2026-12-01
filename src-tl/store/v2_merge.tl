@@ -166,7 +166,7 @@ fn v2m_done(f: Flipped) -> u64 {
     v2_abort();
     v2l_reset();
     v2m_merges = wadd(v2m_merges, 1);
-    // an in-line merge: the owner run's counters (v2nr_inl_done)
+    // an in-line merge: the owner run's counters (store/v2_nrun.tl)
     return v2nr_inl_done();
 }
 
@@ -364,7 +364,7 @@ var v2m_t_free: u64;              // making the free list
 // merge owner's own process, no v2m_child: a restart's d3x_r3_settle,
 // v2_given_settle, a close's) count nothing and print no X mstat line,
 // except with TL_V2_NRUN: then the same line with k=0, the counters' words
-// 0 and the owner run's nr_ fields (v2nr_report, v2oc_line).
+// 0 and the owner run's nr_ fields (store/v2_nrun.tl v2nr_report).
 var v2m_naddr: [u8; 32] = "NONCE";   // the Nonce precompile, 0x4e4f4e4345 00.. (node/state_disk3_hot.tl d3h_naddr)
 var v2m_m_xs: [u8; 16] = "X mstat g=";
 var v2m_m_oc: [u8; 256] = " nonce_sl= nonce_pr= nonce_ph= nonce_pw= nonce_wb= nonce_ns= nonce_bg= nonce_br= all_ow= all_sl= all_pr= all_ph= all_pw= all_wb= all_ns= all_bg= all_br= m_pr= m_ph= m_pw= m_wb= m_ns=";
@@ -388,7 +388,7 @@ fn v2oc_say() -> u64 {
 
 // An X mstat line for generation g over kl layers: the counters' words
 // (oc 1; 0 writes zeros: an in-line merge, which no child counted), then
-// the owner run's nr_ fields (v2nr_fields, TL_V2_NRUN). One write.
+// the owner run's nr_ fields (store/v2_nrun.tl v2nr_fields). One write.
 fn v2oc_line(g: u64, kl: u64, oc: u64) -> u64 {
     flush();
     let i = 0;
@@ -682,7 +682,7 @@ fn v2m_child(ppid: u64) -> ! {
     v2oc_begin();
     v2m_dxon = V2On.On;
     v2x_xrec_start();
-    // the owner run's counters (store/v2.tl v2nr_): this child's merge
+    // the owner run's counters (store/v2_nrun.tl): this child's merge
     v2nr_kid = ppid;
     let t0 = v2r_ns();
     let rc = 0;
@@ -1900,7 +1900,7 @@ fn v2m_dx_verify() -> u64 {
     v2_wal_lw = pf_r64(sb, 4096, 120);
     v2_wal_seq = pf_r64(sb, 4096, 128);
     v2_npf = 0;
-    // the owner run's counters (store/v2.tl v2nr_)
+    // the owner run's counters (store/v2_nrun.tl)
     v2nr_adopt(g, 0);
     v2l_drop(v2m_kfork);
     v2l_publish();
@@ -2583,132 +2583,3 @@ fn v2e_reserve_gen() -> u64 {
 }
 
 unitless v2e_view "writes the engine's counters into out (a snapshot) and returns 0; not a consensus view";
-
-// --- the owner run's counters (store/v2.tl v2nr_, TL_V2_NRUN) --------------------
-// The merge owner (the node, or disk3's stager) maps the run's shared
-// counters once at the WAL's open, before anything forks (v2nr_open); a
-// merge child (v2nr_kid) writes them, and each merge's counters, summed
-// at the adoption (v2nr_adopt), go on the adoption's X mstat line
-// (v2oc_say: its nr_ fields) with TL_D3X_LOG=1; an in-line merge, which
-// has no adoption, prints the same line (v2oc_line) with k=0 and the
-// counters' words 0.
-var v2nr_kid: u64;                // in a forked merge child the forking process's pid, else 0
-var v2nr_mt0: u64;                // an in-line merge's start (ns)
-var v2nr_cum: [u64; 32];          // totals: the per-merge counters (0-18), then 27 in-line merges | 28 merges
-var v2nr_pv: [u64; 16];
-var v2nr_lb: [u8; 192] = " nr_runs= nr_oldp= nr_pr= nr_ph= nr_pw= nr_recs= nr_fill_pm= nr_ms= nr_old= fs_ms= merge_ms= nr_inline= nr_keep= nr_whole=";
-const V2NR_S_MNS = 16;
-
-// At the WAL's open, before anything forks: the counters' page mapped once.
-fn v2nr_open() -> u64 {
-    if v2nr_mode == 0 {
-        return 0;
-    }
-    if v2nr_st == 0 {
-        v2nr_set_st(v2wd_shm(4096));
-    }
-    return 0;
-}
-
-// An in-line merge's end (v2m_done, not in a merge child).
-fn v2nr_inl_done() -> u64 {
-    if v2nr_mode == 0 || v2nr_kid != 0 {
-        return 0;
-    }
-    v2nr_sset(V2NR_S_MNS, wsub(v2r_ns(), v2nr_mt0));
-    v2nr_cum[27] = wadd(v2nr_cum[27], 1);
-    return v2nr_adopt(v2_gen, 1);
-}
-
-// The merge's counters into the totals.
-fn v2nr_take() -> u64 {
-    let k = 0;
-    while k < 19 fuel 19 {
-        if k != 14 {
-            v2nr_cum[k] = wadd(v2nr_cum[k], v2nr_sget(k));
-        }
-        k = k + 1;
-    }
-    v2nr_cum[28] = wadd(v2nr_cum[28], 1);
-    return 0;
-}
-
-// The merge owner, once generation g is adopted (v2m_adopt, or after an
-// in-line merge: inl 1): the merge's counters.
-fn v2nr_adopt(g: u64, inl: u64) -> u64 {
-    if v2nr_mode == 0 {
-        return 0;
-    }
-    v2nr_take();
-    return v2nr_report(g, inl);
-}
-
-// This merge's nr_ fields (TL_D3X_LOG=1): its counters (fill: bytes used,
-// header and directory included, in permille of the pages' 4,096 bytes)
-// and the total of in-line merges; an adoption's go on
-// its X mstat line (v2oc_say calls v2nr_fields), an in-line merge's (inl
-// 1, or no counters page) on the same line with k=0 and the counters'
-// words 0 (v2oc_line).
-fn v2nr_report(g: u64, inl: u64) -> u64 {
-    if v2nr_log != 1 {
-        return 0;
-    }
-    let pw = v2nr_sget(V2NR_S_PW);
-    let k = 0;
-    while k < 4 fuel 4 {
-        v2nr_pv[k] = v2nr_sget(k);
-        k = k + 1;
-    }
-    v2nr_pv[4] = pw;
-    v2nr_pv[5] = v2nr_sget(V2NR_S_RECS);
-    v2nr_pv[6] = 0;
-    let dv = wmul(pw, 4096);
-    if dv > 0 {
-        v2nr_pv[6] = wmul(v2nr_sget(V2NR_S_USED), 1000) / dv;
-    }
-    v2nr_pv[7] = v2nr_sget(V2NR_S_NS) / 1000000;
-    v2nr_pv[8] = v2nr_sget(V2NR_S_OLD);
-    v2nr_pv[9] = v2nr_sget(V2NR_S_FSNS) / 1000000;
-    v2nr_pv[10] = v2nr_sget(V2NR_S_MNS) / 1000000;
-    v2nr_pv[11] = v2nr_cum[27];
-    v2nr_pv[12] = v2nr_sget(V2NR_S_KEEP);
-    v2nr_pv[13] = v2nr_sget(V2NR_S_WHOLE);
-    if inl == 0 && v2oc_sh != 0 {
-        return 0;
-    }
-    return v2oc_line(g, 0, 0);
-}
-
-// The merge's nr_ fields (v2nr_report) onto the line being written (TL_V2_NRUN).
-fn v2nr_fields() -> u64 {
-    if v2nr_mode == 0 {
-        return 0;
-    }
-    let p = 0;
-    let f = 0;
-    while f < 14 && p < 192 fuel 14 {
-        let n = 0;
-        while p < 192 && n < 16 fuel 16 {
-            let c = v2nr_lb[p];
-            p = p + 1;
-            n = n + 1;
-            put(c);
-            if c == '=' {
-                break;
-            }
-        }
-        put_num(v2nr_pv[f]);
-        f = f + 1;
-    }
-    return 0;
-}
-
-// Totals (drivers): 0-18 the per-merge counters summed (store/v2.tl
-// V2NR_S_*; 17 pages kept, 18 runs rewritten whole), 27 in-line merges
-// (no merge child: simdisk's, a restart's, a close's), 28 merges.
-fn v2nr_stat(i: u64) -> u64 {
-    if i >= 32 {
-        return 0;
-    }
-    return v2nr_cum[i];
-}

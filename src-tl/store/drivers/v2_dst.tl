@@ -971,10 +971,10 @@ fn vd_nrun_pick() -> u64 {
         a = a + 1;
     }
     v2nr_config(vd_ha(best), mode);
-    return v2nr_canary(v2r_envk(bufaddr(vd_nrck), 12, 0, 0, 4));
+    return v2nr_canary(v2nr_envk(bufaddr(vd_nrck), 12, 0, 0, 4));
 }
 
-// The run's totals (store/v2_merge.tl v2nr_stat) with TL_V2_NRUN.
+// The run's totals (store/v2_nrun.tl v2nr_stat) with TL_V2_NRUN.
 var vd_nwords: [u8; 240] = "v2_dst nrun runs=| oldp=| pr=| ph=| pw=| recs=| used=| old=| inline=| merges=|";
 fn vd_nstats() -> u64 {
     if v2nr_mode == 0 {

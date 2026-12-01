@@ -4016,7 +4016,8 @@ fn v2_patch_checks(on: u64) -> u64 {
     return 0;
 }
 
-// --- the owner run (TL_V2_NRUN; docs/engine/disk3.md 11) ------------------------
+// --- the owner run (TL_V2_NRUN; docs/engine/disk3.md 11; its counters' sums and
+// X mstat fields: store/v2_nrun.tl) ----------------------------------------------
 // One configured owner (hashed: the node's Nonce precompile) whose FS run a
 // commit rewrites whole and packed (TL_V2_NRUN >= 1, v2nr_config before the
 // open): when the owner has staged slots and is not wiped, its pages are
@@ -4066,6 +4067,56 @@ var v2nr_kc: [u8; 24] = "TL_V2_NRUN_CHECK=";
 var v2nr_kl: [u8; 24] = "TL_D3X_LOG=";
 var v2nr_kn: [u8; 24] = "TL_V2_NRUN=";
 
+// The number after key (kl bytes, its '=' included) in the environment
+// (store/v2_root.tl v2r_env_read), in [lo, hi], else def: the switches.
+@span(key, kl) fn v2nr_envk(key: u64, kl: u64, def: u64, lo: u64, hi: u64) -> u64 {
+    let n = v2r_env_read();
+    if n > V2R_ENVB || kl == 0 || kl > 24 {
+        return def;
+    }
+    let i = 0;
+    let prev = 0;
+    while i < n && i < V2R_ENVB fuel 131073 {
+        if prev == 0 {
+            let k = 0;
+            let ok = 1;
+            while k < kl && ok == 1 fuel 25 {
+                let q = i + k;
+                if q >= n || q >= V2R_ENVB || v2r_envb[q] != load8(key + k) {
+                    ok = 0;
+                }
+                k = k + 1;
+            }
+            if ok == 1 {
+                let v = 0;
+                let got = 0;
+                let q2 = i + kl;
+                let it = 0;
+                while it < 9 fuel 9 {
+                    it = it + 1;
+                    if q2 >= n || q2 >= V2R_ENVB || v > 100000000 {
+                        break;
+                    }
+                    let c = v2r_envb[q2];
+                    if c < '0' || c > '9' {
+                        break;
+                    }
+                    v = v * 10 + (c - '0');
+                    got = 1;
+                    q2 = q2 + 1;
+                }
+                if got == 1 && v >= lo && v <= hi {
+                    return v;
+                }
+                return def;
+            }
+        }
+        prev = v2r_envb[i];
+        i = i + 1;
+    }
+    return def;
+}
+
 // The run's owner (hashed) and mode (0 off; any value >= 1 is on, kept
 // as 1), before the open; the switches from the environment.
 @span(own, 32) fn v2nr_config(own: u64, mode: u64) -> u64 {
@@ -4079,8 +4130,8 @@ var v2nr_kn: [u8; 24] = "TL_V2_NRUN=";
     }
     v2_cp32(bufaddr(v2nr_own), own);
     v2nr_mode = m;
-    v2nr_chk = v2r_envk(bufaddr(v2nr_kc), 17, 0, 0, 1);
-    v2nr_log = v2r_envk(bufaddr(v2nr_kl), 11, 0, 0, 1);
+    v2nr_chk = v2nr_envk(bufaddr(v2nr_kc), 17, 0, 0, 1);
+    v2nr_log = v2nr_envk(bufaddr(v2nr_kl), 11, 0, 0, 1);
     return 0;
 }
 
@@ -4097,7 +4148,7 @@ fn v2nr_canary(c: u64) -> u64 {
 // TL_V2_NRUN from the environment (the drivers' switch: 0 off, any value
 // >= 1 on; v2nr_config keeps it as 1).
 fn v2nr_env_mode() -> u64 {
-    return v2r_envk(bufaddr(v2nr_kn), 11, 0, 0, 100000000);
+    return v2nr_envk(bufaddr(v2nr_kn), 11, 0, 0, 100000000);
 }
 
 // 1 when haddr hk is the configured run owner (TL_V2_NRUN >= 1).

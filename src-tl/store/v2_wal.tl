@@ -1593,7 +1593,7 @@ fn v2w_read_copy(at: u64, seq: u64) -> u64 {
     }
     v2w_on = 1;
     v2e_init();
-    // the owner run's buffers (store/v2_merge.tl v2nr_open), before anything forks
+    // the owner run's counters (store/v2_nrun.tl v2nr_open), before anything forks
     v2nr_open();
     v2k_init();
     v2g_on = 0;
