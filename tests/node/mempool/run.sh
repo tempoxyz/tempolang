@@ -33,6 +33,8 @@ if [ "$st" = 1 ] && grep -q '^mempool compact accepted=0 ' "$OUT/c0"; then echo 
 # expiring transactions (0x76) leave at their valid_before with no feed open
 # (node/mempool.tl mp_vb_expire), and the RPC hold's waiting count drops
 grep -q '^mempool valid_before left=3 waiting_before=8 waiting_after=5 live=2$' "$OUT/o" || { echo "mempool: valid_before FAIL"; exit 1; }
+# the TTL with no feed open (an RPC-fed validator): entries past MP_TTL_MS leave
+grep -q '^mempool ttl left=2 live=0$' "$OUT/o" || { echo "mempool: ttl without a feed FAIL ($(grep '^mempool ttl' "$OUT/o"))"; exit 1; }
 # a full mp_ix (put) and a full mp_incx (lookup) halt with 97
 for m in ix inc; do
     st=0; "$OUT/mp" $m > "$OUT/f" || st=$?

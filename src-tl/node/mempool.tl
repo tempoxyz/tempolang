@@ -1052,7 +1052,11 @@ fn mp_lb_keep(st: u64, ll: u64) -> u64 {
 const MP_PQ = 65536;
 @insns(500000000000000000) @tick(500000000000000000) fn mp_poll(now: u64) -> u64 {
     mp_now = now;
-    mp_vb_expire(now);            // with no feed too: the RPC-fed validator's case
+    // with no feed too (the RPC-fed validator's case: mp_fd 0), so the
+    // TTL and valid_before (mp_expire runs mp_vb_expire) run there:
+    // before, the return below came first and an entry no block took
+    // lived until the ring needed its position
+    mp_expire(now);
     if mp_fd == 0 {
         return 0;
     }
@@ -1105,7 +1109,7 @@ const MP_PQ = 65536;
     }
     // the steps ran out with lines left: they wait at the front
     mp_ll = mp_lb_keep(st, ll);
-    mp_expire(now);
+    mp_expire(now);                 // again: the entries the feed just added
     return added;
 }
 

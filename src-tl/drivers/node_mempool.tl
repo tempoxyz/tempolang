@@ -206,6 +206,7 @@ var tm_kmv: [u8; 16] = "moved";
 var tm_kvb: [u8; 32] = "mempool valid_before left=";
 var tm_kw0: [u8; 16] = "waiting_before";
 var tm_kw1: [u8; 16] = "waiting_after";
+var tm_kttl: [u8; 24] = "mempool ttl left=";
 
 // A full index table (argument ix: mp_ix, inc: mp_incx): a put or a
 // lookup must halt with 97, never drop the insert or answer absent.
@@ -568,7 +569,7 @@ fn main() -> u64 {
     mp_poll(t7 + 101000);
     tm_fail(mp_live == 3);
     tm_fail(tm_live76(6, s7 + 1000) == 1);
-    mp_poll(t7 + 1000000);
+    mp_vb_expire(t7 + 1000000);       // the wheel itself: past MP_TTL_MS, mp_poll's TTL would take them first (8)
     tm_fail(mp_live == 2);
     tm_fail(tm_live76(6, s7 + 1000) == 0);
     tm_fail(tm_live76(5, 0) == 1);
@@ -586,10 +587,10 @@ fn main() -> u64 {
     }
     tm_fail(TM_VBN == MP_VB_MAX + 100);
     tm_fail(mp_live == MP_VB_MAX + 102);
-    mp_poll(t7 + 1010000);
+    mp_vb_expire(t7 + 1010000);
     tm_fail(mp_live == 102);
     tm_fail(tm_nlive() == 102);
-    mp_poll(t7 + 1010000);
+    mp_vb_expire(t7 + 1010000);
     tm_fail(mp_live == 2);
     tm_fail(tm_live76(1000, s7 + 1010) == 0);
     tm_fail(tm_live76(wadd(1000, TM_VBN - 1), s7 + 1010) == 0);
@@ -600,6 +601,19 @@ fn main() -> u64 {
     tm_kv(bufaddr(tm_kw0), w0);
     tm_kv(bufaddr(tm_kw1), w7);
     tm_kv(bufaddr(tm_kc), mp_live);
+    put('\n');
+    // 8. the TTL with no feed open (the RPC-fed validator's case): mp_poll
+    // runs mp_expire before it returns for want of a feed, so the two
+    // entries left from 7 (added at t7, past MP_TTL_MS now) leave.
+    tm_fail(mp_live == 2);
+    let o8 = mp_n_old;
+    mp_poll(t7 + 1010001);
+    let l8 = mp_live;
+    tm_fail(l8 == 0);
+    tm_fail(wsub(mp_n_old, o8) == 2);
+    tm_puts(bufaddr(tm_kttl), 24);
+    put_num(wsub(2, l8));
+    tm_kv(bufaddr(tm_kc), l8);
     put('\n');
     flush();
     if tm_bad != 0 {
