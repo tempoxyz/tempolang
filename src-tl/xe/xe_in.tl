@@ -90,7 +90,7 @@ const XIN_IDB = 262144;        // XIN_N * XFE_IDMAX
 const XIN_ANS = 4096;          // an answer's room
 const XIN_QN = XAD_PMAX;       // the ready and fin rings' u32 refs at most (xin_qn: the pool's slots, a power of two)
 const XIN_RAP = 3;             // admission's own process's role (TL_XE_ADM_PROC=1)
-const XIN_GEN = 16384;         // with it: the pool slots the consensus process keeps for general records (the top ones)
+const XIN_GEN = 16384;         // with it: the pool slots the consensus process keeps for general records (the top ones; xin_gen)
 const XIN_FPA = 8192;          // and the footprint slots admission's process takes (the rest are the consensus process's)
 const XIN_RQN = 16384;         // the request ring's entries (xe_seam_node.tl XSN_RQE bytes each)
 const XIN_C_HEAD = 512;        // control page: the leader's head facts: seq @512, timestamp @520, gas limit @528, number @536, per-tx gas cap @544, base fee @552
@@ -124,7 +124,8 @@ var xin_fq: u64;
 // any fork, so every role holds the same values).
 var xin_cap: u64;              // the pool's slots
 var xin_qn: u64;               // the ready and fin rings' entries: the power of two at least xin_cap
-var xin_alo: u64;              // xin_cap - XIN_GEN: refs below are admission's process's (with xin_aon)
+var xin_alo: u64;              // xin_cap - xin_gen: refs below are admission's process's (with xin_aon)
+var xin_gen: u64;              // the general slots: XIN_GEN, or fewer with TL_XE_GEN=<slots> (a test's)
 var xin_full: u64;             // xin_cap - XIN_N: xin_full_at()
 var xin_ctl: u64;              // 4096 shared bytes: version, chain, gtx, gzero, gfloor, pooled
 var xin_role: u64;             // this process: 0 none, 1 admission and the leader (only the leader when xin_aon), 2 a worker, 3 admission's own process
@@ -134,6 +135,7 @@ var xin_rqq: u64;              // the request ring (admission -> the leader)
 var xin_k_ap: [u8; 16] = "TL_XE_ADM_PROC=";
 var xin_k_cpu: [u8; 16] = "TL_XE_ADM_CPU=";
 var xin_k_sb: [u8; 16] = "TL_XE_SEEN_SB=";   // a test's: the seen cache's buckets (xe_seam_node.tl xsn_ap_map)
+var xin_k_gen: [u8; 16] = "TL_XE_GEN=";      // a test's: fewer general slots than XIN_GEN (tests/xe/gen.sh)
 var xin_ahd: [u64; 4];         // admission's process: the head facts it took (seq, timestamp, gas limit, number)
 var xin_aidle: u64;            // passes in a row that found nothing
 var xin_n_wait: u64;           // passes a ring waited for a balance (the parked table full), records sent today's path again (XadRej.Fwd), passes, sleeps
@@ -375,7 +377,14 @@ fn xin_init(k: u64) -> u64 {
         return 0;
     }
     xin_cap = pn;
-    xin_alo = pn - XIN_GEN;
+    // the general slots: TL_XE_GEN lowers them (a test's, so a few dozen
+    // general transactions go past them), never raises them
+    let g = imp_env(bufaddr(xin_k_gen), 10, XIN_GEN);
+    if g == 0 || g > XIN_GEN {
+        g = XIN_GEN;
+    }
+    xin_gen = g;
+    xin_alo = pn - g;
     xin_full = pn - XIN_N;
     xin_qn = xad_p2m(pn) + 1;
     xs_open(XFP_KCAP, XFP_WCAP);
@@ -2088,7 +2097,7 @@ fn xin_apub() -> u64 {
     store64(c + XIN_C_A + 8, xin_n_adm);
     store64(c + XIN_C_A + 16, xin_n_rdy);
     store64(c + XIN_C_A + 24, xin_n_fin);
-    store64(c + XIN_C_A + 32, wsub(xe_adm_pooled(), XIN_GEN));
+    store64(c + XIN_C_A + 32, wsub(xe_adm_pooled(), xin_gen));
     store64(c + XIN_C_A + 40, xin_n_fp);
     store64(c + XIN_C_A + 48, xin_n_wait);
     store64(c + XIN_C_A + 56, xin_n_fwd);
