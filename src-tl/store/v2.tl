@@ -5396,7 +5396,7 @@ fn v2_parse() -> u64 {
     }
     let own = bufaddr(v2_key2);
     let lean = 0;
-    if v2_rd_idx == 2 {
+    if v2_rd_idx == V2Reader.Lean {
         lean = 1;
     }
     let t = 0;
@@ -5700,10 +5700,18 @@ fn v2_free_map() -> u64 {
 // advance to a new generation loads only the index chunks (v2_load_index),
 // not every TT page (an open's second's worth on a 10 GB store). Its tries
 // are left empty: it must not root, export or merge.
-var v2_rd_idx: u64;
+// Which reader this is: a full one (the zero state), an index-only one
+// (v2_rd_index_only, set unconditionally at its setup) or a lean index-only
+// one (v2_rd_lean_on, only from Index).
+machine V2Reader {
+    Full, Index = 1, Lean = 2;
+    * -> Index;
+    Index -> Lean;
+}
+var v2_rd_idx: V2Reader;
 
 @total fn v2_rd_index_only() -> u64 {
-    v2_rd_idx = 1;
+    v2_rd_idx = V2Reader.Index;
     return 0;
 }
 
@@ -5718,8 +5726,8 @@ var v2_rd_idx: u64;
 var v2_lvskip: u64;               // tries made lean since the last reset (v2_sp halts while nonzero)
 
 @total fn v2_rd_lean_on() -> u64 {
-    if v2_rd_idx == 1 {
-        v2_rd_idx = 2;
+    if v2_rd_idx == V2Reader.Index {
+        v2_rd_idx = V2Reader.Lean;
     }
     return 0;
 }
@@ -5778,7 +5786,14 @@ var v2sx_nsi: u64;
 // without the directory check (their reads meet wrong pages), 3 a
 // reader that refused banks (v2sx_refuse) installs them all the same
 var v2sx_canary: u64;
-var v2sx_nobank: u64;            // 1: this reader installs no bank (v2sx_refuse)
+// Whether this reader installs the owner's banks, or refuses them from
+// v2sx_refuse on (which may run again on a reader that already refused).
+machine V2sxBanks {
+    Take, Refuse;
+    Take -> Refuse;
+    Refuse -> Refuse;
+}
+var v2sx_nobank: V2sxBanks;
 
 // The header and both banks mapped (before the owner forks; v2x_init
 // done): 0, or 1 when the index is not set up.
@@ -5958,7 +5973,7 @@ fn v2sx_own() -> u64 {
 // the bank rule). 1 when its index is a bank's now: it must move its view
 // again (a load) before it reads.
 fn v2sx_refuse() -> u64 {
-    v2sx_nobank = 1;
+    v2sx_nobank = V2sxBanks.Refuse;
     return v2sx_in;
 }
 
@@ -5974,7 +5989,7 @@ fn v2sx_install(g: u64) -> u64 {
     if v2sx_h == 0 || v2sx_pdir == 0 || v2x_dir != v2sx_pdir {
         return 1;
     }
-    if v2sx_nobank == 1 && v2sx_canary != 3 {
+    if v2sx_nobank == V2sxBanks.Refuse && v2sx_canary != 3 {
         v2sx_nfall = wadd(v2sx_nfall, 1);
         return 1;
     }
@@ -6093,7 +6108,7 @@ fn v2_rd_load(g: u64) -> u64 {
     let t1 = v2r_ns();
     let rc = v2_load(sb);
     let t2 = v2r_ns();
-    if rc == 0 && v2_rd_idx != 0 {
+    if rc == 0 && v2_rd_idx != V2Reader.Full {
         // the owner's published index when it has this generation's
         if v2sx_install(g) != 0 {
             rc = v2_load_index();
