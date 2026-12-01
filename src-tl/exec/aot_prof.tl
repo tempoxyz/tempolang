@@ -15,6 +15,7 @@ var ap_t0: [u64; 1026];
 var ap_ch: [u64; 1026];
 var ap_k: [u64; AP_N];
 var ap_v: [u64; 40960];          // per row: len frames gas self incl
+var ap_h: [u8; 262144];          // per row: the 32-byte keccak256 of its code, taken when the row is made
 var ap_tot: [u64; 4];
 var ap_ln: [u8; 256];
 var ap_ll: u64;
@@ -74,7 +75,9 @@ fn ap_enter(depth: u64) -> u64 {
     return wadd(wmul(load64(bufaddr(ap_ts)), 1000000000), load64(bufaddr(ap_ts) + 8));
 }
 
-fn ap_leave(depth: u64, code: u64, clen: u64, gin: Gas, left: Gas) -> u64 {
+// code keys the row (the frame's analysis block); src is the frame's
+// clen code bytes, hashed once when the row is made.
+@span(src, clen) fn ap_leave(depth: u64, code: u64, src: u64, clen: u64, gin: Gas, left: Gas) -> u64 {
     if depth > 1024 {
         return 0;
     }
@@ -101,6 +104,7 @@ fn ap_leave(depth: u64, code: u64, clen: u64, gin: Gas, left: Gas) -> u64 {
         k = k + 1;
     }
     if ap_k[e] == 0 || ap_k[e] == code {
+        let was = ap_k[e];
         ap_k[e] = code;
         let r = 5 * (e & 8191);
         ap_v[r] = clen;
@@ -108,6 +112,15 @@ fn ap_leave(depth: u64, code: u64, clen: u64, gin: Gas, left: Gas) -> u64 {
         ap_v[r + 2] = wadd(ap_v[r + 2], used);
         ap_v[r + 3] = wadd(ap_v[r + 3], me);
         ap_v[r + 4] = wadd(ap_v[r + 4], dt);
+        if was == 0 {
+            keccak256_mem(src, clen);
+            let hb = 32 * (e & 8191);
+            let i = 0;
+            while i < 32 fuel 32 {
+                ap_h[hb + i] = kout[i];
+                i = i + 1;
+            }
+        }
     }
     if depth == 0 {
         let t = wadd(ap_tot[3], 1);
@@ -179,10 +192,10 @@ fn ap_dump() -> u64 {
         ap_pk[np & 63] = best;
         np = np + 1;
         let r = 5 * (best & 8191);
-        keccak256_mem(ap_k[best & 8191], ap_v[r]);
+        let hb = 32 * (best & 8191);
         let j = 0;
         while j < 64 fuel 64 {
-            let h = (kout[j / 2] >> (4 - 4 * (j % 2))) & 15;
+            let h = (ap_h[hb + j / 2] >> (4 - 4 * (j % 2))) & 15;
             let c = h + 48;
             if h > 9 {
                 c = h + 87;
