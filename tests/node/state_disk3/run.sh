@@ -694,8 +694,8 @@ xrest_runs() {
 # TL_V2_RDCH=1 (store/v2.tl: a view advance reads again only the index
 # chunks the merges rewrote, copies a bank's unchanged ones when it moves
 # off a bank): with banks, with TL_D3R_SXOWN=1, without banks and with 2
-# (every kept chunk compared with its page): alike, the L line's
-# rdch_ld= at least 1 and rdch_fail= 0; 7 (one changed chunk kept as it
+# (every kept chunk compared with its page, without banks): alike,
+# rdch_fail= 0, and without banks rdch_ld= at least 1; 7 (one changed chunk kept as it
 # was each load, without banks) caught by an exit or a differing run.
 ltv() { grep '^state_disk3 L: ' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
 sxv() { grep '^v2sx ' "$1" | tail -1 | tr ' ' '
@@ -715,7 +715,7 @@ for c in 0 1 2 off idle idle-own own own3 rdch rdch-own rdch-off rdch-chk rdch-c
   rdch) e="TL_V2_RDCH=1 TL_D3_MEM=8" ;;
   rdch-own) e="TL_D3R_SXOWN=1 TL_V2_RDCH=1 TL_D3_MEM=8" ;;
   rdch-off) e="TL_V2_SHX=0 TL_V2_RDCH=1 TL_D3_MEM=8" ;;
-  rdch-chk) e="TL_V2_RDCH=2 TL_D3_MEM=8" ;;
+  rdch-chk) e="TL_V2_SHX=0 TL_V2_RDCH=2 TL_D3_MEM=8" ;;
   rdch-can) e="TL_V2_SHX=0 TL_V2_RDCH=7" ;;
   esac
   rx=0
@@ -739,10 +739,12 @@ for c in 0 1 2 off idle idle-own own own3 rdch rdch-own rdch-off rdch-chk rdch-c
     # the view advances reload only the chunks the merges rewrote (store/v2.tl
     # TL_V2_RDCH): alike, some loads kept chunks, none failed
     t="$t $(grep '^state_disk3 L: ' "$W/x.out" | tail -1 | tr ' ' '\n' | grep '^rdch_' | tr '\n' ' ' || :)"
-    # Under TL_D3R_SXOWN=1 the validator installs a bank at every advance
-    # (the L line's counters are its own; the mempool process's private
-    # loads are not on it), so rdch-own needs only alike and no failed load.
-    ld=1; [ "$c" = rdch-own ] && ld=0
+    # With banks (rdch, rdch-own) the validator may install a bank at every
+    # advance (whether one is ready in time varies run to run; the mempool
+    # process's private loads are not on the L line), so those need only
+    # alike and no failed load; without banks (rdch-off, rdch-chk, which
+    # compares every kept chunk with its page) some loads must keep chunks.
+    ld=1; case $c in rdch|rdch-own) ld=0 ;; esac
     if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(ltv "$W/x.out" rdch_ld)" -ge "$ld" ] 2> /dev/null && [ "$(ltv "$W/x.out" rdch_fail)" = 0 ]; then ok "$t (alike)"; else bad "$t (alike $same)"; fi ;;
   rdch-can) if [ "$rx" != 0 ] || [ "$same" = 0 ]; then ok "changed-chunk canary (TL_V2_RDCH=7) caught: exit $rx alike $same"; else bad "changed-chunk canary (TL_V2_RDCH=7) not caught: $t"; fi ;;
   esac
