@@ -597,6 +597,7 @@ const VT_VSB = 4;
 var vt_vs_jp: [u64; 262144];       // bank b's transaction k at b * IMP_MAX_TX + k: its job's position + 1, 0 none
 var vt_vs_d: [u8; 128];            // the block bank b is for, at 32 b
 var vt_vs_nb: [u64; 4];            // and its transactions (0: none)
+var vt_vs_ms: [u64; 262144];       // bank b's transaction k: its pool slot + 1 at the arrival's mp_find, 0 none (vt_mp_hints' first probe)
 var vt_vs_w: u64;                  // banks taken (the next one: vt_vs_w % VT_VSB)
 var vt_vs_np: u64;                 // the last block's: jobs posted (node/val_glue.tl's vx line)
 var vt_vs_prep: u64;               // and vt_vs_block's time
@@ -1025,6 +1026,13 @@ fn vt_vs_jpk(b: u64, k: u64) -> u64 {
     }
     return vt_vs_jp[b * IMP_MAX_TX + k];
 }
+// Bank b's pool slot + 1 for transaction k at its arrival (0: none).
+fn vt_vs_msk(b: u64, k: u64) -> u64 {
+    if b >= VT_VSB || k >= IMP_MAX_TX {
+        return 0;
+    }
+    return vt_vs_ms[b * IMP_MAX_TX + k];
+}
 fn vt_vs_block() -> u64 {
     if vs_n == 0 || vt_find(bufaddr(imp_hash)) >= VT_N {
         return 0;
@@ -1061,8 +1069,16 @@ fn vt_vs_block() -> u64 {
     let k = 0;
     while k < n && k < MP_HXN fuel IMP_MAX_TX {
         vt_vs_jp[o + k] = 0;
+        vt_vs_ms[o + k] = 0;
         let h = mp_hxp(k);
-        if pool == 0 || (mp_find(h) >= MP_N && sc_get(h) == 0) {
+        let ps = MP_NONE;
+        if pool == 1 {
+            ps = mp_find(h);
+            if ps < MP_N {
+                vt_vs_ms[o + k] = ps + 1;
+            }
+        }
+        if pool == 0 || (ps >= MP_N && sc_get(h) == 0) {
             let r = dec_tx_raw(wadd(base, k));     // the bytes mp_txh hashed
             if r < POOL {
                 let rn = pool_l(r);
@@ -1358,6 +1374,15 @@ fn vt_mp_hints(hdr: u64) -> u64 {
     if vbk < VT_VSB {
         vs = 1;
     }
+    // the slots a first walk found (vt_vs_block at the arrival, or
+    // vt_rw_early), each probed before the table
+    let ms = 0;
+    if vs == 1 {
+        ms = 2;
+    } else if vt_mps_n == n && mem_eq(bufaddr(vt_mps_d), bufaddr(imp_hash), 32) == 1 {
+        ms = 1;
+    }
+    vt_mps_n = 0;
     let vl0 = vt_n_vsw_late;
     let vw0 = vt_n_vsw_wus;
     let vsu = wadd(imp_now_us(), VT_VS_WAIT_US);
@@ -1365,7 +1390,13 @@ fn vt_mp_hints(hdr: u64) -> u64 {
     while k < n && k < MP_HXN fuel IMP_MAX_TX {
         vtx_hint_flag(k, 1);
         let h = mp_hxp(k);
-        let s = mp_find(h);
+        let c = 0;
+        if ms == 2 {
+            c = vt_vs_msk(vbk, k);
+        } else if ms == 1 {
+            c = vt_mps[k];
+        }
+        let s = mp_find_at(h, c);
         mh_mark(s);
         if s < MP_N && mp_st[s] == MpState.Ok && pr_hf[s] == hf1 && pr_hs[s] == 1 {
             vtx_hint_flag(k, 0);
@@ -1468,6 +1499,12 @@ const VT_RWT = 65536;              // the early table's slots (a power of two)
 const VT_RW_W = 168;               // RCW_SZ / 8: a job's words
 var vt_rwt: [u64; 65536];          // a transaction hash's slot: its job's position + 1
 var vt_rw_u: [u64; 65536];         // vt_mp_hints' unhinted transactions (IMP_MAX_TX entries)
+// vt_rw_early's mp_find of each transaction (slot + 1, 0 none) for the
+// block vt_mps_d of vt_mps_n transactions (0: none), so vt_mp_hints' walk
+// probes the slot instead of the pool's table again (mempool.tl mp_find_at)
+var vt_mps: [u64; 65536];
+var vt_mps_n: u64;
+var vt_mps_d: [u8; 32];
 var vt_rw_k: [u64; 65536];         // vt_rw_help's list: transaction index
 var vt_rw_j: [u64; 65536];         // and its job's position + 1 (0: none)
 var vt_rw_qk: [u64; 256];          // this thread's batch: the index by queue position
@@ -1553,6 +1590,10 @@ fn vt_rw_workers() -> u64 {
 @pre(k < MP_HXN) fn vt_rw_pooled(k: u64, hf1: u64) -> u64 {
     let h = mp_hxp(k);
     let s = mp_find(h);
+    vt_mps[k] = 0;
+    if s < MP_N {
+        vt_mps[k] = s + 1;
+    }
     if s < MP_N && mp_st[s] == MpState.Ok && pr_hf[s] == hf1 && pr_hs[s] == 1 {
         return 1;
     }
@@ -1585,6 +1626,7 @@ fn vt_rw_workers() -> u64 {
     if mp_txh(0) != n {
         return 0;
     }
+    vt_mps_n = 0;
     let k = 0;
     while k < n && k < MP_HXN fuel IMP_MAX_TX {
         if vt_rw_pooled(k, hf1) == 0 {
@@ -1596,6 +1638,8 @@ fn vt_rw_workers() -> u64 {
         }
         k = k + 1;
     }
+    vt_mps_n = n;
+    mem_copy(bufaddr(vt_mps_d), d32, 32);
     return 0;
 }
 

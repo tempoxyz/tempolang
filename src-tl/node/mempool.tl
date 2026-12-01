@@ -498,6 +498,19 @@ fn mp_compact() -> u64 {
     return MP_NONE;
 }
 
+// mp_find(h32), given c, slot + 1 of an entry that held h32 earlier (0:
+// none known): that slot while it is still live with h32's hash (the table
+// never holds a hash twice, so it is mp_find's answer), else mp_find.
+@keyed(mp_hk) @span(h32, 32) fn mp_find_at(h32: u64, c: u64) -> u64 {
+    if c != 0 && c <= MP_N {
+        let s = c - 1;
+        if mp_st[s] != MpState.Free && mp_h64[s] == mp_key(h32) && mem_eq(mp_hash_of(s), h32, 32) == 1 {
+            return s;
+        }
+    }
+    return mp_find(h32);
+}
+
 // The one live entry whose hash begins with the 8 bytes k (mp_h64, as
 // mp_key reads them), or MP_NONE when none does and MP_NONE - 1 when two or
 // more do (block parts' short ids: node/val_glue.tl vgb_bp2_txs).
