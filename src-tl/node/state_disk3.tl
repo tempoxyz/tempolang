@@ -184,6 +184,7 @@ var d3_evk: u64;                   // tests (tests/d3_canary.tl d3t_sizes, TL_D3
 var d3_evn: u64;
 var d3_rslot: u64;                 // the v2 reader slot reserved for the split mempool process (v2e_reserve's id + 1, 0 none)
 var d3_sxk: [u8; 16] = "TL_D3R_SXOWN=";
+var d3_sxk_src: [u8; 16] = "TL_XE_SRC=";
 var d3_sxown: u64;                 // 1: that slot never reads a shared index bank (node/state_disk3_rd.tl d3r_start, node/state_disk3_stx.tl d3x_sx_min)
 var d3_envb: [u8; 131072];
 var d3_m_store: [u8; 48] = "\nstate_disk3: no store (the F line) opened\n";
@@ -2447,8 +2448,15 @@ fn sb_store_load(path: u64) -> u64 {
         if d3_rslot != 0 {
             st_fork_rd = 1;
             // set before the stager and the mempool process fork, so both
-            // see it (TL_D3R_SXOWN, docs/engine/disk3.md "The shared index")
-            d3_sxown = d3_env_num(bufaddr(d3_sxk), 13, 0, 0);
+            // see it (TL_D3R_SXOWN, docs/engine/disk3.md "The shared index";
+            // default 1 with xe's intake, TL_XE_SRC=1: at 10 GiB the mempool
+            // process's pin held the banks, the stager skipped 7-8 of ~11
+            // generations and L loaded each index itself, docs/REAL_STATE.md)
+            let sxd = 0;
+            if d3_env_num(bufaddr(d3_sxk_src), 10, 0, 0) == 1 {
+                sxd = 1;
+            }
+            d3_sxown = d3_env_num(bufaddr(d3_sxk), 13, sxd, 0);
         }
     }
     // the cold-read prefetch's reads set up here, not in the block path

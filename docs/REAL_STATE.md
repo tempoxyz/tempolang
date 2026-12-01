@@ -195,6 +195,28 @@ child: 2.25), but a lone validator loses 25-28%: the post (21 ms), the worker's 
 serial on its critical path where the inline build took ~200 ms. Details, perf and the store-side asks: docs/engine/disk3.md
 section 12, "The persistent build worker".
 
+## xe over disk3 at 10 GiB: the mempool process leaves the index banks (TL_D3R_SXOWN on with xe intake, 2026-12-01)
+
+**At 10 GiB the mempool process's reader pinned old generations, so the stager had no free index bank for 7-8 of every ~11 generations and the validator loaded each of those indexes itself, on L. With TL_D3R_SXOWN=1 (now the default with TL_XE_SRC=1) every advance installs a bank: L's index time falls from 0.30-0.31 s to 0.001-0.11 s a 30 s run. Included tx/s show no loss (medians 93,151 -> 94,331, +1.3%, within noise).**
+One m4-metal-large (AMS), clock gate 4,060-4,061 MHz on every row. xe_box.sh d3run at main 5a7756b7 (pack.sh STATE_FILES=xe
+XE_COLD=disk3 FULL_R3=1, TL_D3X_VSCAN on by default), bloat10gf (SIZE_MIB=10240), 150k offered, TXGEN_PIPES=4
+TXGEN_CPUS=8-23,32-47, CPUS=0-7, MEM_CAP=24G, cold phase 30 s, the run arguments of the TL_D3X_VSCAN section below, with
+TL_D3R_SXOWN=0 or 1. Three rounds, interleaved (a b, b a, a b). memory.events 0/0/0 on every row, cgroup peak up to 21.5 GiB.
+
+| arm | included tx/s (runs) | median | bank installs / fallbacks | ldi_us (s) | view_us (s) |
+|---|---|---|---|---|---|
+| TL_D3R_SXOWN=0 | 93,069 / 93,151 / 94,310 | 93,151 | 2 / 8 | 0.30-0.31 | 0.73-0.75 |
+| **TL_D3R_SXOWN=1** | 95,754 / 94,331 / 94,292 | **94,331** | 8-10 / 0-2 | 0.001-0.11 | 0.43-0.54 |
+
+- Rust tempo 1.19.0 replayed the first SXOWN=1 chain block by block, 206 of 206 blocks, all_ok. The other chains were not
+  replayed.
+- What remains of the view advance on L is the meta chain's parse (ldm_us 0.42-0.45 s a run, ~0.15 us/tx), the next cut.
+- The saving on L is ~0.1 us/tx, under what N=3 resolves, so the row claims the bank mechanism and no loss, not a gain.
+- xe_box.sh's clock gate reads Bzy_MHz through turbostat, which needs the msr module (sudo modprobe msr) and root. Without
+  it the gate printed no MHz on two boxes, and show recorded 2,500.
+- On xe over disk3 the build child (node/state_disk3_kid.tl d3c_arm) forks only under the shadow (state_disk3_sh.tl), so
+  cb0f18586's kept view never runs there: the L line's kclaims stays 0.
+
 ## xe over disk3: the validator's view keeps no layer union (TL_D3X_VSCAN, 2026-11-30)
 
 **With xe's intake the validator's v2 view keeps no union of the delta layers (TL_D3X_VSCAN, on by default with TL_XE_SRC=1 since the combined A/B below). A view advance then copies the layers' ids instead of merging every live layer back in at each new generation. The view advances' time on L falls from 1.44-1.89 s to 0.11 s over a 30 s run, and included tx/s rise from 94,622 to 101,191 (+6.9%, N=3 medians).**
