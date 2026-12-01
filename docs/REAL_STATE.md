@@ -46,6 +46,25 @@ scripts/engine/xe_box.sh d3run, one bundle (pack.sh STATE_FILES=xe XE_COLD=disk3
 | **TL_X3_COV=1 c1 / c2** | 52,767 / 52,528 | 3.20M / 3.20M | **0.75 s (0.235) / 0.71 s (0.222)** | **0.99M (0.31) / 0.95M (0.30)** | 2,995,904 / 2,998,289 | 0.25 s / 0.24 s | **293-300** / 423-427 ms |
 
 The remaining fill is the blocks before coverage holds (the feeder's 46 windows, one a block; coverage from about block 50 on, x3r_cov=1 in 239-240 XP lines) and the slots between the tables' pointer and the tip each window reads on L. A correctness run (w14chk, 30 s, TL_X3_STRICT=1 TL_X3R_CHECK=1 TL_D3H_CHECK=1) read every one of 2,289,664 installed slots back from the node at the tip: all equal (x3r_bad=0), Rust all_ok over 125 blocks. The full validator's replay of these disk3 chains stops at block 1, the known block-0 header gap above.
+## disk3 merge-I/O switches: off against JOIN, RDCH, FADV (and the parked MRB) on, bloat75gf at 150k (2026-12-01; DIAGNOSTIC, INVALID(mem))
+
+**Diagnostic only: every row is INVALID(mem) (the cgroup met memory.max at MEM_CAP=24G, no OOM kill), so none is a scoreboard row, and no Rust replay was run.** One m4-metal-large (EPYC 9254), clock gate 4,060 MHz; scripts/engine/mio_ab.sh on one build of wip/mio-all 362fb018, bloat75gf, 150k tx/s offered, interleaved rounds. "on" is TL_V2_MRB=1 TL_D3X_WARM=0 TL_V2_FADV=1 TL_V2_JOIN=1 TL_V2_RDCH=1; MRB (batched merge reads) and WARM=0 (no warmer) are not in what landed. Medians, cold | warm.
+
+| metric | off (N=3) | on, all (N=3) |
+|---|---|---|
+| tx/s | 55,691 / 57,766 | 57,686 / 50,892 |
+| seal us/tx | 1.18 / 4.37 | 0.96 / 5.33 |
+| merge bytes written / tx | 1,536 / 694 | 1,397 / 457 |
+| device read B/tx | 289 / 1,747 | 96 / 513 |
+| device write B/tx | 3,386 / 3,353 | 3,167 / 3,061 |
+| merge CPU us/tx | 7.16 / 4.22 | 7.66 / 3.88 |
+| merge median ms | 3,860 / 5,805 | 4,170 / 6,780 |
+| datadir after the phases (from 48.25 GB) | 80.2-80.5 GB | 74.9-76.5 GB |
+| FS pages written per slot written | 0.140 / 0.166 | 0.127 / 0.126 |
+
+- A second split, N=2: JOIN+RDCH 56,407 / 54,715 tx/s; MRB+WARM0+FADV 55,352 / 50,265 (warm merges 7.5 s against 5.8 s off).
+- So MRB does not replace the warmer (ring misses ~40%, the plan phase's reads unbatched): it is parked and not on main. FADV cut cold device reads 289 -> ~130 B/tx; JOIN cut the datadir's growth (80.3 -> 77.6 GB in its split) and cold seal 1.18 -> 0.92 us/tx.
+- JOIN, RDCH and FADV landed default off (docs/engine/disk3.md section 11); they stay off until a valid row (memory under the cap, Rust-replayed).
 
 ## xe at 400k asked: the baseline row of record at 401256e05, two-box, Rust-replayed (2026-11-30)
 

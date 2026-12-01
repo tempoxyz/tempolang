@@ -1078,9 +1078,12 @@ Direction: read with O_DIRECT into the store's own cache instead of buffered
 `pread`, and count the merge's cost in bytes written, not pages touched. The
 pieces in flight, each in progress and default off:
 
-- batched merge reads (TL_V2_MRB);
-- page join, so the merge writes fewer, fuller pages (TL_V2_JOIN);
-- readers load only the chunks a merge rewrote (TL_V2_RDCH);
+- batched merge reads (TL_V2_MRB): parked after the 2026-12-01 box diagnostic
+  (docs/REAL_STATE.md): it did not replace the warmer (ring misses ~40%, the
+  plan phase unbatched) and is not on main;
+- page join, so the merge writes fewer, fuller pages (TL_V2_JOIN, landed default off);
+- readers load only the chunks a merge rewrote (TL_V2_RDCH, landed default off);
+- POSIX_FADV_RANDOM on the datadir file (TL_V2_FADV, landed default off);
 - a packed whole-run rewrite of the nonce precompile's owner (TL_V2_NRUN).
 
 Measured at main a5853e7 on the bench box (bloat75gf, 150k tx/s offered, 90 s
@@ -1208,12 +1211,23 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   (wb), time (ns) and buckets given and rebuilt (bg/br), plus the owners rewritten (ow); m_ fields count
   the whole merge child. At 150k tx/s offered on bloat75gf, TL_D3_MERGE_K does not set the cadence: the
   layer-byte trigger (layer bytes above half the 1 GiB budget, v2l_bytes > budget/2) forks a merge every
-  ~13-14 layers whether K is 32 or 96.
+  ~13-14 layers whether K is 32 or 96. The line ends with joins= and joinx=: the pages the page join absorbed
+  (TL_V2_JOIN, below; 0 with it off) and of them across an index chunk edge.
 - **No readahead on the datadir file** (TL_V2_FADV=1, default 0 until a box A/B; docs/DISK_NODE.md 9.3):
   POSIX_FADV_RANDOM on state.v2's descriptor after each open, before anything forks, so the merge's reads,
   the warmer's and the readers' bring only the 4 KiB pages they ask for instead of the
   device's readahead window (read_ahead_kb on an md array can be 2 MiB). The stager's children inherit it
   with the descriptor. scripts/engine/mio_ab.sh's RA_KB=n arm word sets the devices' readahead instead.
+  Box diagnostic (2026-12-01, one m4-metal-large (EPYC 9254, clock gate 4,060 MHz), bloat75gf, 150k tx/s offered, MEM_CAP=24G, scripts/engine/mio_ab.sh over wip/mio-all 362fb018; every row INVALID(mem) (the cgroup met memory.max, no OOM), so diagnostics, not scoreboard rows; no Rust replay; docs/REAL_STATE.md): with it, cold device reads
+  fell from 289 to ~130 B/tx (96 with every switch on). Default off until a valid row.
+- **The page join** (TL_V2_JOIN=1, default 0; store/v2.tl `v2_rewrite`, docs/DISK_NODE.md 7): a page the merge
+  encodes again under half full takes in the owner's next page when the union fits one page. Box diagnostic
+  (2026-12-01, same box and caveats): JOIN+RDCH N=2 56,407 cold / 54,715 warm tx/s against off's N=3 55,691 /
+  57,766; with every switch on the datadir after the phases grew to 74.9-76.5 GB instead of 80.2-80.5 GB (from the
+  48.25 GB import), cold seal 1.18 -> 0.92-0.96 us/tx, FS pages written per slot written 0.140 -> 0.127 cold and
+  0.166 -> 0.126 warm. Default off until a valid row.
+- **Readers keep unchanged index chunks** (TL_V2_RDCH=1, default 0; below, under the shared index): measured only
+  together with JOIN in the 2026-12-01 diagnostic above (N=2, INVALID(mem)); default off.
 - **The ring resident** (TL_D3X_RING=N MiB, 64..1024, default the record budget's MiB / 16 within 512..1024:
   640 at 10 GiB; 0: given back as above). One block's entries and the kept chain must fit in it
   (`d3x_room` exits 95 when they cannot), so a node whose blocks carry many more transactions than the
