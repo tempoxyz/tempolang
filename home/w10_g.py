@@ -1,0 +1,15 @@
+import os,re,sys
+os.chdir(os.path.expanduser('~/repos/tl-alloc'))
+def take_head(p):
+    s=open(p).read()
+    s=re.sub(r'<<<<<<< [^\n]*\n(.*?)=======\n.*?>>>>>>> [^\n]*\n', lambda m:m.group(1), s, flags=re.S)
+    open(p,'w').write(s)
+take_head('docs/ARCHITECTURE.md'); take_head('docs/scorecard.txt')
+p='docs/scorecard.txt'; s=open(p).read()
+s=re.sub(r'^max trusted_lines (\d+)$', lambda m:'max trusted_lines %d'%(int(m.group(1))-5), s, flags=re.M)
+s=re.sub(r'^max trusted_fns (\d+)$', lambda m:'max trusted_fns %d'%(int(m.group(1))-1), s, flags=re.M)
+open(p,'w').write(s)
+p='docs/ARCHITECTURE.md'; s=open(p).read()
+s=re.sub(r'^(Trusted ratchet: trusted <= )(\d+)', lambda m:m.group(1)+str(int(m.group(2))-1), s, flags=re.M)
+s=re.sub(r'^(Trusted lines ratchet: trusted_lines <= )(\d+)', lambda m:m.group(1)+str(int(m.group(2))-5), s, flags=re.M)
+open(p,'w').write(s)
