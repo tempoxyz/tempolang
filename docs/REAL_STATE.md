@@ -20,6 +20,19 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe in memory on small machines: hot cores counted from the CPU quota (lib/layout.tl, 92c47eb0), Rust-replayed (2026-12-01)
+
+Main a42e1c2f against 92c47eb0 on it (hot cores counted from the cgroup's CPU quota, none held below 6 cores and the leader's alone at 6-7, every pool at least 2). Neither arm sets a worker count in its environment. Bench box: m4-metal-large LON, server sv_ewOM5GjLXNp8E, EPYC 9254, 4,060-4,061 MHz all-core on CPUs 0-7 (xe_box.sh gate before every run). scripts/engine/xe_box.sh run with VERIFY=0, then verify of every chain: bloat1gf, tip20 at 150k offered, cold 60 s, MEM_CAP=24G, TXGEN_CPUS=8-23,32-47, TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000. The 4-CPU rows add cpu.max "400000 100000" to the load cgroup. N=3 per arm, interleaved (main, change, change, main, main, change), three code layouts per arm (TL_TEXT_PAD 0, 192, 384). Every chain was replayed by Rust tempo 1.19.0 (sha 697ea978e6a1914b2740365b293b890f865b9f57: rust_import_ok=1, rust_blocks = verify_n) and imported all_ok by main's STATE_FILES=full validator (FULL_R3=0).
+
+| node | main a42e1c2f, tx/s (3 runs) | median | 92c47eb0, tx/s (3 runs) | median | |
+|---|---|---|---|---|---|
+| CPUs 0-7, cpu.max 4 CPUs | 92,205 / 93,233 / 93,050 (layout: leader=0 adm=1 pool=2-7 front=2) | 93,050 | 109,333 / 108,879 / 108,675 (nothing held, pool=0-7 front=4) | **108,879** | **+17.0%** |
+| CPUs 0-5 (6 cores) | 129,772 / 131,122 / 130,275 (leader=0 adm=1 front=4) | 130,275 | 134,198 / 132,762 / 135,085 (leader=0 front=5) | 134,198 | +3.0%, within noise (N=3; a sub-4% claim needs N>=6 over 4 layouts) |
+
+- Block p50 under the quota: 318-320 ms on main, 271-273 ms with the change; blocks finalized per run 315-321 against 348-349.
+- At 8 CPUs without a quota the layout is the same before and after (leader=0 adm=1 front=6), so no row is claimed there; a 4-CPU cpuset holds no core on either arm. 7 cores were not measured.
+- docs/TYPES_LEDGER.md "Perf: auto-saturate worker pools" has the rule and the earlier TL_ONLY rows.
+
 ## disk3 all-cold at 75 GiB (gas cost model's S1), two-box, Rust replay not finished (2026-12-01)
 
 *Scope: lone validator, WORKLOAD=cold (recipients uniform over the dump's holders) at 50k offered, one pipe, 120 s; docs/engine/gascost.md's S1 arm. Not a node-vs-node comparison.*
