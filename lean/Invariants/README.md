@@ -54,7 +54,7 @@ statement: require (a conjunction, short-circuiting; false reverts with the
 require's name), let, assignment (= += -=: right side, keys, current value,
 checked arithmetic, the u128 bound, then the write lands at once, so aliases
 see it), if/else, for over an array argument, walk over a linked list
-(65536 links and 16384 writes at most, then revert walk). Expressions are
+(2^24 links at most, then it stops, as gen0's loop does). Expressions are
 checked u256: + and * fault past 2^256 - 1, - below 0, / by 0. A revert or a
 fault rolls the op back. This is interp.tl's semantics, read from its source.
 

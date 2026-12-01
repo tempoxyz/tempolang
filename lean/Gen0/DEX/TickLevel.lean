@@ -1,9 +1,8 @@
 /-
   get_tick_level (a rollback op of stablecoin_dex_node) refines its ledger op: OpPostRB, on every
-  run where the ledger's walk does not stop early. The spec's walk (Ledger.walkLoop) reverts with
-  "walk" when it reaches a nonzero cursor with no fuel left (65536 turns) or with 16384 writes
-  journaled; gen0's loop has no such limits (it runs up to 2^24 turns), so on those runs the two
-  differ and the theorem assumes the ledger's outcome is not that revert (hwalk).
+  run. The spec's walk (Ledger.walkLoop) and gen0's loop both stop after 2^24 links (a cap no
+  transaction's gas reaches: each link reads metered cells), so the code's counter j and the walk's
+  fuel add up to 2^24 at every turn.
 -/
 import Gen0.DEX.OrdKit
 import Gen0.Loop
@@ -94,12 +93,12 @@ def tlInv {E : Env} (M : Mod E) {a : Word} (H : Host E (Own M.wb M.fl a.toNat)) 
     (S : Ledger.Store) (r : Ledger.Outcome × Ledger.Store) (k : Nat) (s : State) : Prop :=
   ∃ (m : Mem) (cr : Bool) (cv j : Word) (c : Ledger.Ctx) (F : Nat), s = ok_st4 σ M.w a j cv m cr ∧
     H.Rel m c.store ∧ r = okRes S (Rk c [Ledger.walkLoop tlWalkF 4 39 true F (W m (a.toNat + 128))]) ∧
-    W m M.wb = 0 ∧ k + j.toNat = 16777216 ∧ j.toNat + F = 65536
+    W m M.wb = 0 ∧ k + j.toNat = 16777216 ∧ j.toNat + F = 16777216
 
 set_option maxHeartbeats 4000000 in
 theorem tl_iter {E : Env} (M : Mod E) (F : Fns E) {a : Word} (H : Host E (Own M.wb M.fl a.toNat))
     (σ : State) (S : Ledger.Store) (r : Ledger.Outcome × Ledger.Store) (hA : Args M a.toNat)
-    (hwalk : r.1 ≠ .stop (.revert "walk")) (hdep : σ.depth + 6 ≤ maxDepth) (k : Nat) (s : State)
+    (hdep : σ.depth + 6 ≤ maxDepth) (k : Nat) (s : State)
     (hs : tlInv M H σ S r k s) :
     Wp E (.expr (.bin .land (.bin .eq (.call "lr_iszero" [.bin .add (.var "a") (.num 128#64)]) (.num 0#64))
         (.bin .lt (.var "j175") (.num 16777216#64)))) s
@@ -142,20 +141,22 @@ theorem tl_iter {E : Env} (M : Mod E) (F : Fns E) {a : Word} (H : Host E (Own M.
     dx_ret ⟨0, _, _, rfl, rfl, ok_done hrun hR⟩
   simp only [hv0, decide_false, Tl0.bool, Bool.false_eq_true, ite_false, ite_true]
   sx_red
-  have hjlt : j.toNat < 16777216 := by omega
   have e1 : ((1 : Word) != 0) = true := by decide
   have e2 : ¬ ((1 : Word) = 0) := by decide
   split
   case isFalse h => exact absurd rfl h
+  by_cases hjlt : j.toNat < 16777216
+  case neg =>
+    -- gen0's loop at its cap, and the walk out of fuel: the ledger's run is done
+    have hF0 : Fu = 0 := by omega
+    simp only [hjlt, decide_false, Tl0.bool, Bool.false_eq_true, ite_true, reduceCtorEq, ite_false, Post.bind_ok']
+    rw [hF0, Rk_walk_out] at hrun
+    repeat sx_step
+    dx_ret ⟨0, _, _, rfl, rfl, ok_done hrun hR⟩
   simp only [hjlt, decide_true, ite_true, e1, e2, ite_false]
   obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-  by_cases hF : Fu = 0 ∨ Ledger.walkJournal ≤ c.writes
-  · exfalso
-    apply hwalk
-    rw [hrun, Rk_walk_early hv0 hF]
-    rfl
   obtain ⟨F', rfl⟩ : ∃ F', Fu = F' + 1 := ⟨Fu - 1, by omega⟩
-  rw [Rk_walk_step hv0 (by omega), Rk_tlWalk] at hrun
+  rw [Rk_walk_step hv0, Rk_tlWalk] at hrun
   obtain ⟨c1, hc1⟩ : ∃ c1, c1 = { c with args := Ledger.upd c.args 4 v } := ⟨_, rfl⟩
   rw [← hc1] at hrun
   have hca : c1.args = Ledger.upd c.args 4 v := by rw [hc1]
@@ -382,9 +383,7 @@ theorem tl_iter {E : Env} (M : Mod E) (F : Fns E) {a : Word} (H : Host E (Own M.
 set_option maxHeartbeats 4000000 in
 theorem get_tick_level_refines {E : Env} (M : Mod E) (F : Fns E) {a : Word} (H : Host E (Own M.wb M.fl a.toNat))
     (σ : State) (S : Ledger.Store) (arrs : Nat → List Nat) (hA : Args M a.toNat)
-    (hz : W σ.mem M.wb = 0) (hI : Init M σ.mem) (hR : H.Rel σ.mem S) (hdep : σ.depth + 6 ≤ maxDepth)
-    (hwalk : (Ledger.runOp Ledger.Specs.stablecoin_dex_node op_get_tick_level (argv σ.mem a.toNat) arrs S).1 ≠
-      .stop (.revert "walk")) :
+    (hz : W σ.mem M.wb = 0) (hI : Init M σ.mem) (hR : H.Rel σ.mem S) (hdep : σ.depth + 6 ≤ maxDepth) :
     Wp E (.call "tlg_stablecoin_dex_node_get_tick_level" [a]) σ
       (OpPostRB H σ (Ledger.runOp Ledger.Specs.stablecoin_dex_node op_get_tick_level (argv σ.mem a.toNat) arrs S)) := by
   have hA' := hA
@@ -395,7 +394,7 @@ theorem get_tick_level_refines {E : Env} (M : Mod E) (F : Fns E) {a : Word} (H :
   have hfj : M.fl + 8 ≤ M.wb ∨ M.wb + 1216 ≤ M.fl := M.disjF
   obtain ⟨hw1, hw2, hw3⟩ := hwd
   obtain ⟨hf1, hf2, hf3⟩ := hfd
-  generalize hr : Ledger.runOp _ _ _ _ _ = r at hwalk
+  generalize hr : Ledger.runOp _ _ _ _ _ = r
   have hrun := hr.symm
   rw [ok_runOp] at hrun
   generalize hA1 : W σ.mem (a.toNat + 32) = A1
@@ -584,7 +583,7 @@ theorem get_tick_level_refines {E : Env} (M : Mod E) (F : Fns E) {a : Word} (H :
   repeat sx_step
   dx_copy va128
   rw [Rk_walk (v := c.store.get (38, 0, 0)) (by dx_ev), Rk_last_nil] at hrun
-  refine sx_while_inv (tlInv M H σ S r) ?_ (fun k s hs => tl_iter M F H σ S r hA' hwalk hdep k s hs)
-  exact ⟨m, _, _, 0, c, 65536, rfl, hR, by rw [hrun, va128]; rfl, z, rfl, rfl⟩
+  refine sx_while_inv (tlInv M H σ S r) ?_ (fun k s hs => tl_iter M F H σ S r hA' hdep k s hs)
+  exact ⟨m, _, _, 0, c, 16777216, rfl, hR, by rw [hrun, va128]; rfl, z, rfl, rfl⟩
 
 end Gen0.DEX

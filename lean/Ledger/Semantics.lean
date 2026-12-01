@@ -18,9 +18,11 @@
     rolls the op back: the state is as before the op.
   - for x in xs runs its body once per element, x bound to it; walk runs
     its body for v = HEAD, then NEXT[v] (NEXT, for a scalar NEXT), while v
-    is not 0, at most 65536 times and while the op has journaled fewer than
-    16384 writes; a walk that stops with v not 0 reverts with the name walk
-    (interp.tl's IT_WALK_FUEL, IT_WALK_JR).
+    is not 0, at most 2^24 times (interp.tl's IT_WALK_FUEL, the cap of
+    gen0's loop), then stops. The reference's walk has no limit of its own:
+    gas ends it, each link reading metered cells (at least 100 gas a read,
+    so a 30M-gas transaction walks fewer than 300,000 links), far below the
+    cap.
 -/
 import Ledger.Syntax
 import Ledger.Store
@@ -115,16 +117,15 @@ def forLoop (f : Ctx → Except Stop Ctx) (ep : Nat) : List Nat → Ctx → Exce
       let c' ← f { c with args := upd c.args ep v }
       forLoop f ep vs c'
 
-def walkFuel : Nat := 65536
-def walkJournal : Nat := 16384
+def walkFuel : Nat := 16777216
 
-/-- The walk's loop from cursor value v, with fuel iterations left. -/
+/-- The walk's loop from cursor value v, with fuel iterations left; out of
+fuel it stops, as gen0's loop does. -/
 def walkLoop (f : Ctx → Except Stop Ctx) (ep next : Nat) (nextScalar : Bool) :
     Nat → Nat → Ctx → Except Stop Ctx
-  | 0, v, c => if v = 0 then .ok c else .error (.revert "walk")
+  | 0, _, c => .ok c
   | fuel + 1, v, c =>
     if v = 0 then .ok c
-    else if walkJournal ≤ c.writes then .error (.revert "walk")
     else do
       let c' ← f { c with args := upd c.args ep v }
       let k0 := if nextScalar then 0 else c'.args ep

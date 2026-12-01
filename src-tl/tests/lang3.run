@@ -38,6 +38,7 @@ cost tests/lang3/for_loop.tl => tests/golden-tl/lang3/for_loop.cost.out
 run tests/lang3/arith_rt.tl < tests/lang3/arith_rt.cmds => tests/golden-tl/lang3/arith_rt.run.out
 run tests/lang3/for_loop.tl < tests/lang3/for_loop.cmds => tests/golden-tl/lang3/for_loop.run.out
 run tests/lang3/walk.tl < tests/lang3/walk.cmds => tests/golden-tl/lang3/walk.run.out
+run tests/lang3/walk_journal.tl < tests/lang3/walk_journal.cmds => tests/golden-tl/lang3/walk_journal.run.out
 run tests/lang3/rollback.tl < tests/lang3/rollback.cmds => tests/golden-tl/lang3/rollback.run.out
 # Structurally certified foreach counters: positive plus reset/write/control negatives.
 check tests/lang3/for_count.tl => tests/golden-tl/lang3/for_count.out
