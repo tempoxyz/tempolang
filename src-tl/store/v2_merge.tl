@@ -31,6 +31,8 @@ var v2m_tmp: [u8; 136];
 // Every layer staged as one batch over the pages (the overlay off), and
 // its root checked against the committed one.
 fn v2m_plan() -> Planned {
+    v2_ms_reset();
+    let r0 = v2_reads;
     if v2_isopen == 0 {
         v2m_rc = 12;
         return 0;
@@ -108,6 +110,7 @@ fn v2m_plan() -> Planned {
         flush();
         return v2_halt(V2_HALT + 23);
     }
+    v2_ms_set(0, wsub(v2_reads, r0));
     return 1;
 }
 
@@ -120,13 +123,28 @@ fn v2m_cancel(p: Planned) -> u64 {
 // The batch as pages, TT pages, index chunks and the meta chain (not yet
 // durable).
 fn v2m_write(p: Planned) -> Written {
+    let r0 = v2_reads;
+    let e0 = v2d_batch_enters();
+    if v2_mrb_on() == 1 {
+        // the rewrite's reads in index order, batched (store/v2.tl's
+        // TL_V2_MRB section), inside this step and in this process
+        v2_mrb_init();
+        v2_mrb_ph = 1;
+        if v2_mrb >= 3 {
+            // tests: every page the write reads from the device
+            v2_pc_clear();
+        }
+    }
     let rc = v2_commit_data(v2g_mk);
+    v2_mrb_ph = 0;
     if rc != 0 {
         v2m_rc = rc;
         return 0;
     }
     v2_meta_build();
     v2_meta_write();
+    v2_ms_set(1, wsub(v2_reads, r0));
+    v2_ms_set(3, wsub(v2d_batch_enters(), e0));
     return 1;
 }
 
@@ -167,8 +185,26 @@ fn v2m_done(f: Flipped) -> u64 {
 }
 
 // Every layer merged into pages: 0, 6 (writes staged), 9, 12, or a
-// commit's code.
+// commit's code. Under TL_D3X_LOG=1, once the shared area is mapped (v2m_init
+// before the first fork, or a driver's v2oc_init: no mapping here, on the
+// run phase's reach), an in-line merge (not a forked child's, which counts
+// from v2m_child and prints at its adoption) counts the same way and
+// prints its own X mstat line.
 fn v2m_merge() -> u64 {
+    if v2oc_on != 0 || v2oc_sh == 0 {
+        return v2m_merge1();
+    }
+    let k = v2l_fcount();
+    v2oc_begin();
+    let rc = v2m_merge1();
+    v2oc_end();
+    if k > 0 && rc == 0 {
+        v2oc_say_k(k);
+    }
+    return rc;
+}
+
+fn v2m_merge1() -> u64 {
     if v2l_fcount() == 0 {
         return 0;
     }
@@ -294,6 +330,11 @@ var v2m_ready: u64;
     v2m_tm = mpt_block(V2_TCAP, 1);
     v2m_rst = V2WD_RUN;
     v2oc_init();
+    // the merger's batched reads (store/v2.tl TL_V2_MRB), mapped here,
+    // before any merger forks
+    if v2_mrb_on() == 1 {
+        v2_mrb_init();
+    }
     v2m_ready = 1;
     return 0;
 }
@@ -310,10 +351,16 @@ var v2m_ready: u64;
 // page cache hits, pw pages written, wb their bytes, ns its time; bg / br
 // its storage tries' dirty buckets given a record or rebuilt (the root);
 // ow owners rewritten; m_ the whole child, root, TT, index and meta pages
-// included.
+// included. Then the batched merge reads (TL_V2_MRB, store/v2.tl v2_ms; 0
+// with it off): rd_plan / rd_write pages the plan and the write read, ub
+// ring batches, ubsub io_uring enters in the write, hit / miss / fb ring
+// hits, misses and fallbacks, pch page-cache hits on the rewrite's reads,
+// seq sequence entries, ovf entries past its capacity, short ring pages not
+// read whole; and the page join (TL_V2_JOIN): joins pages absorbed, joinx
+// of them across an index chunk edge.
 var v2m_naddr: [u8; 32] = "NONCE";   // the Nonce precompile, 0x4e4f4e4345 00.. (node/state_disk3_hot.tl d3h_naddr)
 var v2m_m_xs: [u8; 16] = "X mstat g=";
-var v2m_m_oc: [u8; 256] = " nonce_sl= nonce_pr= nonce_ph= nonce_pw= nonce_wb= nonce_ns= nonce_bg= nonce_br= all_ow= all_sl= all_pr= all_ph= all_pw= all_wb= all_ns= all_bg= all_br= m_pr= m_ph= m_pw= m_wb= m_ns=";
+var v2m_m_oc: [u8; 384] = " nonce_sl= nonce_pr= nonce_ph= nonce_pw= nonce_wb= nonce_ns= nonce_bg= nonce_br= all_ow= all_sl= all_pr= all_ph= all_pw= all_wb= all_ns= all_bg= all_br= m_pr= m_ph= m_pw= m_wb= m_ns= rd_plan= rd_write= ub= ubsub= hit= miss= fb= pch= seq= ovf= short= joins= joinx=";
 
 fn v2oc_init() -> u64 {
     if v2oc_sh != 0 || v2r_envv(4, 0, 0, 1) != 1 {
@@ -326,6 +373,11 @@ fn v2oc_init() -> u64 {
 
 // The adoption's X mstat line (one write).
 fn v2oc_say() -> u64 {
+    return v2oc_say_k(v2m_kfork);
+}
+
+// The X mstat line of a merge of k layers.
+fn v2oc_say_k(k: u64) -> u64 {
     if v2oc_sh == 0 {
         return 0;
     }
@@ -343,13 +395,13 @@ fn v2oc_say() -> u64 {
     put(' ');
     put('k');
     put('=');
-    put_num(v2m_kfork);
+    put_num(k);
     // each label up to its '=', then its word
     let p = 0;
-    let k = 0;
-    while k < 22 && p < 256 fuel 22 {
+    let w = 0;
+    while w < V2OC_K && p < 384 fuel 35 {
         let n = 0;
-        while p < 256 && n < 16 fuel 16 {
+        while p < 384 && n < 16 fuel 16 {
             let c2 = v2m_m_oc[p];
             p = p + 1;
             n = n + 1;
@@ -358,8 +410,8 @@ fn v2oc_say() -> u64 {
                 break;
             }
         }
-        put_num(v2oc_get(k));
-        k = k + 1;
+        put_num(v2oc_get(w));
+        w = w + 1;
     }
     put(10);
     flush();
@@ -596,9 +648,26 @@ fn v2e_adoptions() -> u64 {
 
 // --- the job ---------------------------------------------------------------------
 
+// In the forked merger, for the batched reads (store/v2.tl TL_V2_MRB): its
+// own io_uring (store/v2_file_batch.tl v2d_batch_open; a ring the forker
+// made is not this process's), set up once here. No forker sets the flag,
+// so every merger, a fresh copy, sets up its own after its fork.
+var v2m_uready: u64;
+@once fn v2m_ring_open() -> u64 {
+    if v2m_uready == 1 {
+        return 0;
+    }
+    v2d_batch_open();
+    v2m_uready = 1;
+    return 0;
+}
+
 // In the child: the merge, then exit with its code (never returns).
 fn v2m_child(ppid: u64) -> ! {
     v2wd_pdeath(ppid);
+    if v2_mrb_on() == 1 {
+        v2m_ring_open();
+    }
     // the kept (unfinalized) segments are this copy's to undo: the merge
     // roots the finalized state
     v2_seg_clear();

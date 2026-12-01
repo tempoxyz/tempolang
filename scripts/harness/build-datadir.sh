@@ -12,7 +12,7 @@ mkdir -p "$(dirname "$OUT")"
 TLC=${TLC:-tests/store/tlc}
 S=src-tl
 T=$S/store
-E="$T/mpt_mem.tl $T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_file.tl $T/v2_import.tl $T/v2_eng.tl"
+E="$T/mpt_mem.tl $T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_file.tl $T/uring.tl $T/v2_file_batch.tl $T/v2_import.tl $T/v2_eng.tl"
 # shellcheck disable=SC2086
 "$TLC" build0 $S/rt.tl $S/lib/layout.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/rlp.tl \
   $S/store/mpt.tl $S/store/state_root.tl $E $S/store/datadir.tl $S/store/datadir_import.tl \

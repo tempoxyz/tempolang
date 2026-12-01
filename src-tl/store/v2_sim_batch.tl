@@ -13,6 +13,11 @@ var v2db_pages: u64;
     return 0;
 }
 
+// store/v2_file_batch.tl's ring enters: the simulated device has no ring.
+@total fn v2d_batch_enters() -> u64 {
+    return 0;
+}
+
 @span(offs, n * 8, pages, cap) fn v2d_read_batch(offs: u64, pages: u64, cap: u64, n: u64) -> u64 {
     if n > V2DB_MAX || n > cap / 4096 {
         exit(74);

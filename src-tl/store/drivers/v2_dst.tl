@@ -4113,6 +4113,9 @@ fn vd_arg(i: u64, d: u64) -> u64 {
 }
 
 fn main() -> u64 {
+    // TL_D3X_LOG=1: the merges' X mstat lines, in-line merges' too (the
+    // shared area mapped here, before anything forks)
+    v2oc_init();
     let mode = 'd';
     if argc() > 1 {
         vd_argv(1, 8);

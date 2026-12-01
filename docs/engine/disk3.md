@@ -1172,6 +1172,26 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   the whole merge child. At 150k tx/s offered on bloat75gf, TL_D3_MERGE_K does not set the cadence: the
   layer-byte trigger (layer bytes above half the 1 GiB budget, v2l_bytes > budget/2) forks a merge every
   ~13-14 layers whether K is 32 or 96.
+- **The merge's own reads batched** (TL_V2_MRB, default 0 until a box A/B; store/v2.tl's "batched page
+  reads" section). The warmer above only fills the page cache; the merge still reads every page it rewrites
+  with one synchronous 4 KiB pread. With TL_V2_MRB=1 the merge child, inside its write step, first routes
+  every staged item as v2_rewrite will, without reading: the (page id, checksum) of each page it will read,
+  in index order (FS owners in haddr order; FA after its compaction), repeats and pages its page cache holds
+  left out. v2_rewrite's reads then come from a ring of 2 chunks of 2,048 pages (16 MiB, mapped at v2m_init
+  before the fork), each read in one v2d_read_batch (io_uring on a ring the child sets up after its fork,
+  buffered reads on the datadir's fd, 64 in flight) when the rewrite reaches it. A ring page passes v2_pget's
+  checks (kind, page check, the parent's checksum) and fills the page cache as v2_pget does (`v2_pc_fill`, with
+  the page id's reuse stamp; the sequence leaves out pages `v2_pc_hit` serves); a page the
+  sequence does not hold next, or one that fails a check, is read by v2_pget (counted as miss and fb), so
+  the pages written are the same bytes with the switch off. The plan phase's leaf reads are not batched.
+  **Its stats** go on the per-merge "X mstat" line (TL_D3X_LOG=1, below), after the per-owner fields:
+  "rd_plan= rd_write= ub= ubsub= hit= miss= fb= pch= seq= ovf= short= joins= joinx=": pages read in the plan
+  and the write, ring batches and io_uring enters, ring hits, misses, fallbacks, page-cache hits, sequence
+  entries, entries past its capacity, ring pages not read whole, and (TL_V2_JOIN) pages joined and of them
+  across an index chunk edge; all 0 with the switches off. An in-line merge prints its own line. Tests: tests/store/v2_dst.sh's MRB section (every
+  mode's whole output alike off, on with the page cache emptied before each write, and with every 7th
+  entry left out; hits, misses and no fallback in the stats; canary 8, the ring serving the next entry's
+  page with the checks off, caught).
 - **The ring resident** (TL_D3X_RING=N MiB, 64..1024, default the record budget's MiB / 16 within 512..1024:
   640 at 10 GiB; 0: given back as above). One block's entries and the kept chain must fit in it
   (`d3x_room` exits 95 when they cannot), so a node whose blocks carry many more transactions than the
@@ -1247,7 +1267,7 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   all_ns= all_bg= all_br= m_pr= m_ph= m_pw= m_wb= m_ns=": nonce_ the Nonce precompile's storage, all_ every owner,
   over the merge's FS rewrite (staged slots, FS pages read from the device and hit in the page cache, pages
   written and their bytes, ns; ow owners rewritten) and its storage tries' dirty buckets (bg given a bucket record,
-  br rebuilt), m_ the whole child (root, FA, TT, index and meta pages too).
+  br rebuilt), m_ the whole child (root, FA, TT, index and meta pages too). The batched merge reads' and the page join's fields follow (TL_V2_MRB above); an in-line merge prints its own line.
 - **TL_D3X_SETTLE=stream** (A1; default merge). A restart under the stager forks the new workers over the pages as
   they are, at generation G, instead of merging every layer first (`d3x_r3_settle`, 5.3-8.4 s in box runs): the
   stager publishes G (D3X_R3G), forks, answers P = q, and takes no entry and adopts nothing until the validator

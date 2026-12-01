@@ -1015,6 +1015,16 @@ preimages; canaries 15 (adoption ignores reader epochs) and 16 (adoption
 keeps the TT page ids of the fork), each caught. tests/store/v2_dst.sh
 keeps the in-line merge under every crash class.
 
+Batched merge reads (TL_V2_MRB=1, default 0; store/v2.tl): the merge
+routes every staged item to its page before the rewrite, without reading,
+and serves v2_rewrite's page reads in that (index) order from a ring of
+2,048-page chunks, each one v2d_read_batch (io_uring in the forked merger,
+page by page on simdisk), every page checked as v2_pget checks it; any
+other read falls back to v2_pget. Its counters (ring batches, hits,
+misses, fallbacks and the rest) go on the per-merge "X mstat" line under
+TL_D3X_LOG=1 (store/v2_merge.tl v2oc_say; docs/engine/disk3.md section 11
+lists its fields).
+
 ### 9.4 One root per block, as built (§4.1)
 
 node/state_disk2.tl and node/state_disk2_kept.tl keep every sealed block's
