@@ -9,6 +9,8 @@
 
 @deterministic;
 
+use std::os;
+
 var fol_eof: u64;
 var fol_scan: u64;   // inb[ip..fol_scan] holds no newline
 var fol_ts: [u8; 16]; // struct timespec
@@ -20,12 +22,9 @@ var fol_ncap: u64;   // lines dropped that way (cap_full CapKind.Input)
     return 0;
 }
 
-// The follower's world seam (tl0c/det.tl): its clock read.
-world follow_os { clock: fol_now_us; }
 // Wall clock in microseconds (clock_gettime(CLOCK_REALTIME), syscall 228).
 @total fn fol_now_us() -> u64 {
-    syscall6(228, 0, bufaddr(fol_ts), 0, 0, 0, 0);
-    return wadd(wmul(load64(bufaddr(fol_ts)), 1000000), load64(bufaddr(fol_ts) + 8) / 1000);
+    return std_os_clock_ns(0, bufaddr(fol_ts)) / 1000;
 }
 
 // Moves inb[ip..in_len] to the front (fol_line calls it with ip <= fol_scan

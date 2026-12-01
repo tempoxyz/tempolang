@@ -2520,12 +2520,12 @@ fn sf_al_seal() -> u64 {
 
 // CLOCK_MONOTONIC in ms.
 var sf_tsb: [u8; 16];
+use std::os;
+
 // the world seam: thin syscall wrappers a simulation world replaces
-world state_full_os { clock: sf_ms; disk: sf_bl_read, sf_sys_open, sf_sys_stat, sf_unmap; }
+world state_full_os { disk: sf_bl_read, sf_sys_open, sf_sys_stat, sf_unmap; }
 fn sf_ms() -> Millis {
-    let ts = bufaddr(sf_tsb);
-    syscall6(228, 1, ts, 0, 0, 0, 0);
-    return wadd(wmul(load64(ts), 1000), load64(ts + 8) / 1000000);
+    return std_os_clock_ns(1, bufaddr(sf_tsb)) / 1000000;
 }
 
 fn prestate_bloat_begin() -> u64 {

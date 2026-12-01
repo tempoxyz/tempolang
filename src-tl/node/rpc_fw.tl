@@ -86,8 +86,10 @@ var fw_efd: [u64; 16];       // and its eventfd + 1
 // with entries out: its asleep word).
 var fw_one: [u8; 8];
 var fw_xone: [u8; 8];
+use std::os;
+
 // the world seam: thin syscall wrappers a simulation world replaces
-world rpc_fw_os { clock: fw_now_us; net: fw_ep, rfr_wake; env: fw_rlimit; }
+world rpc_fw_os { net: fw_ep, rfr_wake; env: fw_rlimit; }
 
 @total fn rfr_wake(s: u64) -> u64 {
     if s >= FW_MAX || fw_efd[s] == 0 {
@@ -429,8 +431,7 @@ var fw_k_ur: [u8; 16] = "TL_FW_URING=";
 }
 
 @total fn fw_now_us() -> u64 {
-    syscall6(228, 1, bufaddr(fw_ts), 0, 0, 0, 0);
-    return wadd(wmul(load64(bufaddr(fw_ts)), 1000000), load64(bufaddr(fw_ts) + 8) / 1000);
+    return std_os_clock_ns(1, bufaddr(fw_ts)) / 1000;
 }
 
 @total fn fw_ctl(op: u64, fd: u64, data: u64, ev: u64) -> u64 {

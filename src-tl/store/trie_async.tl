@@ -100,12 +100,14 @@ var ta_cn: u64;               // reader: its token's bytes from there
 var ta_cz: u64;               // reader: the bytes of the message at ta_cp, once used
 var ta_tk: [u8; 16];          // writer: a token (position, bytes)
 
+use std::os;
+
 // The channel to the forked root verifiers (pipes and a shared page, so
 // spawn): ta_write_all writes until done, ta_take reads one 16-byte token,
 // ta_await polls the pipe, pv_wait waits on a shared progress word
 // (sched_yield, nanosleep, wait4 WNOHANG); clock: pv_now reads the
 // monotonic clock for its spin budget.
-world trie_async_os { spawn: ta_write_all, ta_take, ta_await, pv_wait; clock: pv_now; }
+world trie_async_os { spawn: ta_write_all, ta_take, ta_await, pv_wait; }
 
 @trusted("raw write(2) loop of n bytes from a caller buffer at p") fn ta_write_all(fd: u64, p: u64, n: u64) -> u64 {
     let t0 = imp_now_us();
@@ -838,9 +840,7 @@ var pv_ts: u64;
 var pv_nowb: [u8; 16];        // pv_now's clock_gettime result
 
 fn pv_now() -> u64 {
-    let ts = bufaddr(pv_nowb);
-    syscall6(228, 1, ts, 0, 0, 0, 0);
-    return wadd(wmul(load64(ts), 1000000), load64(ts + 8) / 1000);
+    return std_os_clock_ns(1, bufaddr(pv_nowb)) / 1000;
 }
 
 // Waits for a progress word: yields for up to 300 us, then sleeps 20 us

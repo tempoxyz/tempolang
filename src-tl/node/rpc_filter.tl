@@ -93,12 +93,13 @@ var rk_pending_flt: [u8; 8] = "pending";
     return 0;
 }
 
+use std::os;
+
 // the world seam: thin syscall wrappers a simulation world replaces
-world rpc_filter_os { clock: flt_now; rand: flt_getrandom; }
+world rpc_filter_os { rand: flt_getrandom; }
 
 fn flt_now() -> u64 {
-    syscall6(228, 1, bufaddr(flt_ts), 0, 0, 0, 0);
-    return load64(bufaddr(flt_ts));
+    return std_os_clock_ns(1, bufaddr(flt_ts)) / 1000000000;
 }
 
 // 16 random bytes into flt_rnd.

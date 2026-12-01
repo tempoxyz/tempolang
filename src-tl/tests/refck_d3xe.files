@@ -18,6 +18,7 @@ store/pages.tl
 store/v2_index.tl
 std/bytes.tl
 store/v2.tl
+std/os.tl
 store/v2_root.tl
 store/v2_delta.tl
 store/v2_wal.tl

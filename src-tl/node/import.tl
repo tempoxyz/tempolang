@@ -2009,12 +2009,14 @@ var imp_clk: [u8; 16];    // clock_gettime(2)'s timespec
     return imp_now_us() / 1000;
 }
 
+use std::os;
+
 // The import's world seam (tl0c/det.tl): its clocks and instruction counter,
 // the TL_PAR workers' process primitives (kill, wait4, futex, clone,
 // setpgid, barrier, parent-death signal, affinity), stderr, the environment
 // and the critical-path profile's file.
 world import_os {
-    clock: imp_now_us, imp_ins_now, imp_px_clkc, cr_now, cr_slowdown;
+    clock: imp_ins_now, cr_slowdown;
     spawn: px_kill, pr_fx_end, imp_px_futex, imp_px_proc, imp_wm_alive, imp_px_pdone, imp_px_bar, imp_pdeath, imp_px_reap, imp_px_waitall, imp_rc_pin;
     out: imp_pxs_oflush;
     env: imp_env_read;
@@ -2023,8 +2025,7 @@ world import_os {
 // The monotonic clock in us (the parallel import's timings too).
 // clock_gettime(CLOCK_MONOTONIC) into the 16-byte imp_clk, read back as us.
 @bound(IMP_STEP_COST) @total fn imp_now_us() -> u64 {
-    syscall6(228, 1, bufaddr(imp_clk), 0, 0, 0, 0);
-    return wadd(wmul(load64(bufaddr(imp_clk)), 1000000), load64(bufaddr(imp_clk) + 8) / 1000);
+    return std_os_clock_ns(1, bufaddr(imp_clk)) / 1000;
 }
 
 // The offline builder's instruction counter (drivers/node_build.tl, its
@@ -2999,9 +3000,7 @@ var imp_px_ck: [u8; 16];
     if imp_px_tim >= 2 {
         c = 3;                   // CLOCK_THREAD_CPUTIME_ID
     }
-    syscall6(228, c, bufaddr(imp_px_ck), 0, 0, 0, 0);
-    let ts = bufaddr(imp_px_ck);
-    return wadd(wmul(load64(ts), 1000000), load64(ts + 8) / 1000);
+    return std_os_clock_ns(c, bufaddr(imp_px_ck)) / 1000;
 }
 
 // ---- stage timers (TL_STAGES=1, read at imp_init) ---------------------------
@@ -7253,9 +7252,7 @@ var cr_hk: [u8; 16] = "TL_TA_HOLD=";
 var ta_hold: u64;
 
 @total fn cr_now() -> u64 {
-    let t = bufaddr(cr_ts);
-    syscall6(228, 1, t, 0, 0, 0, 0);
-    return wadd(wmul(load64(t), 1000000000), load64(t + 8));
+    return std_os_clock_ns(1, bufaddr(cr_ts));
 }
 
 @halts("unreviewed") @span(return, CR_MAPSZ) fn cr_map_m() -> u64 {

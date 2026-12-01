@@ -63,13 +63,14 @@ var rh_ts: [u8; 16];
 // drops their SYNs, which clients retry only after 1, 3 and 7 s, so a
 // short backlog showed up as requests stalling for seconds.
 const RH_BACKLOG = 65535;
+use std::os;
+
 // the world seam: thin syscall wrappers a simulation world replaces
-world rpc_http_os { net: rh_sock, rh_ready, rh_write, rh_write_more; clock: rh_now_s; }
+world rpc_http_os { net: rh_sock, rh_ready, rh_write, rh_write_more; }
 
 // The wall clock in seconds (clock_gettime(CLOCK_REALTIME), syscall 228).
 @total fn rh_now_s() -> u64 {
-    syscall6(228, 0, bufaddr(rh_ts), 0, 0, 0, 0);
-    return load64(bufaddr(rh_ts));
+    return std_os_clock_ns(0, bufaddr(rh_ts)) / 1000000000;
 }
 
 // 1 when this request is to be answered 503 (rh_lb).

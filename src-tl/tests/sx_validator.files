@@ -32,6 +32,7 @@ net/conn.tl
 net/args.tl
 net/p2p.tl
 net/peers.tl
+std/os.tl
 net/bstore.tl
 net/resolver.tl
 net/sxres.tl

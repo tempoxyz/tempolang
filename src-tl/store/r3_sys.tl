@@ -11,12 +11,14 @@ const R3S_HALT = 86;
 var r3s_ts: [u8; 16];
 var r3s_ws: [u8; 16];
 
+use std::os;
+
 // The seam of r3's system calls: each function named here is the syscall
 // with its argument and result handling only. spawn: shared and private
 // anonymous mappings for the forked workers, fork, wait4, kill, futex,
 // getpid, prctl, mprotect and madvise hints (no contents change); clock:
 // clock_gettime.
-world r3_sys_os { spawn: r3s_shm, r3s_wof, r3s_fork, r3s_rdonly, r3s_getpid, r3s_pdeath, r3s_futex, r3s_reap, r3s_kill, r3s_madv; clock: r3s_clock; }
+world r3_sys_os { spawn: r3s_shm, r3s_wof, r3s_fork, r3s_rdonly, r3s_getpid, r3s_pdeath, r3s_futex, r3s_reap, r3s_kill, r3s_madv; }
 
 @halts("start-up allocation: halts when the mmap fails") @span(return, n) fn r3s_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
@@ -67,8 +69,7 @@ world r3_sys_os { spawn: r3s_shm, r3s_wof, r3s_fork, r3s_rdonly, r3s_getpid, r3s
 
 // clock_gettime(clock) into its own 16-byte r3s_ts: nanoseconds.
 @total fn r3s_clock(clock: u64) -> u64 {
-    syscall6(228, clock, bufaddr(r3s_ts), 0, 0, 0, 0);
-    return wadd(wmul(load64(bufaddr(r3s_ts)), 1000000000), load64(bufaddr(r3s_ts) + 8));
+    return std_os_clock_ns(clock, bufaddr(r3s_ts));
 }
 
 // CLOCK_MONOTONIC, in nanoseconds.

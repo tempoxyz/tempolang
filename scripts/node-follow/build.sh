@@ -37,5 +37,12 @@ FL="$S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/
 # shellcheck disable=SC2086
 testonly_refuse node-follow $FL $JITCK
 # shellcheck disable=SC2086
+# the std modules these files use (scripts/std.sh), linked after rt.tl, so
+# a TLC that only concatenates its files (meter.d/specs.sh, mem-meter.sh)
+# builds them too
+# shellcheck disable=SC2086
+STD=$(sh "$(dirname "$0")/../std.sh" deps $FL ${DRIVER:-$S/drivers/node_follow.tl} $JITCK) || exit 2
+FL="$S/rt.tl $STD ${FL#"$S/rt.tl"}"
+# shellcheck disable=SC2086
 "$TLC" build0 $FL ${DRIVER:-$S/drivers/node_follow.tl} $JITCK -o "$OUTB" > /dev/null
 echo "built $OUTB"
