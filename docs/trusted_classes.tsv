@@ -231,7 +231,6 @@ src-tl/exec/pc_jit.tl	pcj_stp	region_global	regions
 src-tl/exec/pc_jit.tl	pcj_run	jit_cpu	sys
 src-tl/exec/pc_kzg.tl	pck_raw_bytes	call_unchecked	regions
 src-tl/exec/pc_modexp.tl	pcm_cost	other	regions
-src-tl/exec/precompile.tl	pc_x_bls_gas	crypto_core	crypto
 src-tl/exec/precompile.tl	pc_wld	region_param	regions
 src-tl/exec/root.tl	er_sr_root	call_unchecked	regions
 src-tl/exec/state.tl	sx_lw	region_param	regions
