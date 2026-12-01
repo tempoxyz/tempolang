@@ -152,6 +152,33 @@ Rust 1.19.0 tuned (the verify/aws-tuned workflow branch: --consensus.verificatio
 46533734003, 46533905343, phases 16,868 / 17,373, 17,416 / 17,512, 16,833 / 17,003 tx/s (chain
 tx/s); run means 17,121, 17,464, 16,918, median **17,121** (N=3).
 
+### AWS: intake off the ceiling, 0784223ee against ea6864be3 (dev: one run, 3 interleaved pairs, not Rust-replayed)
+
+Run 46541867715: 4 x c6id.8xlarge in us-west-2, xe-d3, bloat 10 GiB, txgen tip20 (every
+transaction 0x76) at 50k offered, --max-pending 0, --tl.vxlog 1 --tl.env TL_NETPROF=1, baseline
+ea6864be3 and feature 0784223ee (this change, before its rebase) on the same hosts, phases b1 f1 b2 f2 b3 f3.
+
+Before, each validator's mempool process spent ~80% of its CPU admitting peers' transactions, at
+~51 us each (validator 0, baseline-1: 1.55M admitted in 79.3 s). pl_rec_take refused every 0x76
+recovery job, so admission recovered each gossiped sender again on the mempool thread, although a
+recovery worker had already recovered it. The node's own RPC transactions came with their front
+worker's sender. Peers' copies are not duplicates: each validator received each of the other
+three validators' RPC transactions once (the stats line's intake dup is 0), so a hash filter has
+nothing to drop. With the job's sender taken (0784223ee), a peer's transaction costs ~8.4 us
+(validator 0, feature-1: 2.26M in 19.0 s; rjob take/wait/miss 2,273,863/0/0).
+
+| per phase, b1 / b2 / b3 against f1 / f2 / f3 | ea6864be3 | 0784223ee |
+|---|---|---|
+| included tx/s | 31,180 / 31,158 / 28,396 | 30,945 / 31,410 / 31,306 |
+| mempool process, us per included tx (v0-v3) | 31.9-35.2 | 15.9-17.1 |
+| mempool process (cores) | 0.995-1.004 | 0.499-0.531 |
+| interval = build + propagate + verify + rest (ms) | 440 = 165 + 28 + 214 + 25; 420; 338 | 372 = 97 + 24 + 187 + 62; 371; 371 |
+| build per led tx / verify per verified tx (us) | 9.8-13.8 / 15.5-16.9 | 8.0-9.6 / 15.4-17.3 |
+
+Included tx/s did not move: once intake has room (half a core), nothing is saturated, and the
+interval is the serial path. The next leader's verify is 50% of it and the leader's build 26%.
+Links stay under 0.9% of 12.5 Gbit/s.
+
 ## Commands
 
     # box: setup once, then N=3 interleaved, stages per run under ~/bench-box/runs/<id>/landed-*/stages.txt
