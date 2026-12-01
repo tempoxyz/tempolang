@@ -171,6 +171,7 @@ var v2r_key4: [u8; 16] = "TL_V2_SEAL2=";
 var v2r_key5: [u8; 16] = "TL_D3X_LOG=";
 var v2r_key6: [u8; 16] = "TL_V2_JOIN=";
 var v2r_key7: [u8; 16] = "TL_V2_RDCH=";
+var v2r_key8: [u8; 16] = "TL_V2_FADV=";
 
 @halts("halt primitive: stops the process") fn v2r_halt(code: u64) -> ! {
     exit(code);
@@ -301,8 +302,8 @@ fn v2r_hash(cnt: u64) -> u64 {
 }
 
 // Key sel (0 TL_V2_ROOTW=, 2 TL_V2_RECHECK=, 3 TL_V2_SEAL2=, 4 TL_D3X_LOG=,
-// 5 TL_V2_JOIN=, 6 TL_V2_RDCH=; 1 was root-ahead's TL_V2_AHEAD=, deleted)
-// from the environment, in [lo, hi], else def.
+// 5 TL_V2_JOIN=, 6 TL_V2_RDCH=, 7 TL_V2_FADV=; 1 was root-ahead's
+// TL_V2_AHEAD=, deleted) from the environment, in [lo, hi], else def.
 fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
     let n = v2r_env_read();
     if n > V2R_ENVB {
@@ -311,7 +312,7 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
     let kl = 12;
     if sel == 2 {
         kl = 14;
-    } else if sel == 4 || sel == 5 || sel == 6 {
+    } else if sel == 4 || sel == 5 || sel == 6 || sel == 7 {
         kl = 11;
     }
     let i = 0;
@@ -333,6 +334,8 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
                     kc = v2r_key6[k];
                 } else if sel == 6 {
                     kc = v2r_key7[k];
+                } else if sel == 7 {
+                    kc = v2r_key8[k];
                 }
                 if q >= n || q >= V2R_ENVB || v2r_envb[q] != kc {
                     ok = 0;

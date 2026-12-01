@@ -52,6 +52,12 @@ fn v2d_grow(size: u64) -> u64 {
     return 0;
 }
 
+// store/v2_file.tl's readahead advice (TL_V2_FADV): the simulated disk
+// reads no more than it is asked for, so there is nothing to advise.
+@total fn v2d_fadv_fd() -> u64 {
+    return 0;
+}
+
 fn v2d_close() -> u64 {
     v2d_isopen = 0;
     return 0;
