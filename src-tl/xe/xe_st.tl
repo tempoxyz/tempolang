@@ -821,13 +821,22 @@ const XS_FP_MAX = 48;     // entries of one op's footprint (6144 bytes, imp_fp_c
 // A block's range being written: opened by the owner, filled by xw_put
 // (the owner's own entries, first) and xw_take (each shard's slice), closed
 // by xw_end, which gives its entry count (its first index: xw_off).
+// A block's open range lives across the many writes of its block (the
+// node's xn_wr, xe_nst_d3.tl, under TL_XE_D3P2=1): the block driver opens it
+// and parks it (xw_park), each write unparks, puts and parks it again, and
+// the close unparks it for xw_end. One range at a time: the parking slot
+// holds at most one token, and an unpark with none parked gives 0.
 session XwBlock {
     -> XwOpen by xw_begin;
     XwOpen: xw_put;
     XwOpen: xw_put_kk;
     XwOpen: xw_take;
     XwOpen -> by xw_end;
+    XwOpen -> by xw_park;
+    -> XwOpen by xw_unpark;
+    parks xw_pk;
 }
+var xw_pk: [u64; 1];                // the parked open range's token (0: none)
 
 // Open block n's range (the token is n + 1; 0 when the ring is full).
 // the owner opens a range: only its own range start moves
@@ -839,6 +848,24 @@ session XwBlock {
     }
     xs_boff = xw_head();
     return n + 1;
+}
+
+// Park the open range b (the owner's, between its block's writes): 0, or 1
+// when a range is parked already (b is then dropped: the caller ended it).
+@total fn xw_park(b: XwOpen) -> u64 {
+    if xw_pk[0] != 0 {
+        return 1;
+    }
+    xw_pk[0] = b + 0;
+    return 0;
+}
+
+// The parked range, taken out (0: none parked). The owner's only: a forked
+// child's copy of the slot is stale.
+@total fn xw_unpark(o: XsOwn) -> XwOpen {
+    let t = xw_pk[0];
+    xw_pk[0] = 0;
+    return t;
 }
 
 // Word 0 of kid's entry of kind (kid 1..xs_kcap - 1, kind <= XsKind.Del):
