@@ -4,6 +4,7 @@
   Quot.sound and Classical.choice).
 -/
 import Invariants
+import Gen0
 
 #print axioms Invariants.tip20_cap_bound
 #print axioms Invariants.tip20_supply_bound
@@ -229,3 +230,16 @@ import Invariants
 #print axioms Invariants.Tip20.tip20_allowance_changes
 #print axioms Invariants.Tip20.tip20_allowance_raise_owner
 #print axioms Invariants.Tip20.tip20_infinite_allowance
+#print axioms Gen0.lr_set_spec
+#print axioms Gen0.lr_cmp_spec
+#print axioms Gen0.lr_add_spec
+#print axioms Gen0.lr_sub_spec
+#print axioms Gen0.ws_spec
+#print axioms Gen0.transfer_run
+#print axioms Gen0.mint_run
+#print axioms Gen0.burn_run
+#print axioms Gen0.transfer_from_run
+#print axioms Gen0.transfer_refines
+#print axioms Gen0.mint_refines
+#print axioms Gen0.burn_refines
+#print axioms Gen0.transfer_from_refines

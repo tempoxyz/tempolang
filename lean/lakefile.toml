@@ -1,6 +1,6 @@
 name = "tl0"
 version = "0.1.0"
-defaultTargets = ["Tl0", "tl0lean", "Ledger", "Invariants", "ledgerlean"]
+defaultTargets = ["Tl0", "tl0lean", "Ledger", "Invariants", "ledgerlean", "Gen0"]
 
 [[lean_lib]]
 name = "Tl0"
@@ -18,3 +18,6 @@ name = "Invariants"
 [[lean_exe]]
 name = "ledgerlean"
 root = "LedgerMain"
+
+[[lean_lib]]
+name = "Gen0"

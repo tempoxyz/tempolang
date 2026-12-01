@@ -364,3 +364,57 @@ sh scripts/ledger-axioms.sh                # axioms, no sorry, spec ASTs at thei
 sh scripts/ledger-diff.sh 300 1            # every spec, both generators, against tlc run
 GROUP=ledger sh scripts/test.sh            # both, as a test (opt-in: needs elan)
 ```
+
+## gen0's output refines the ops (lean/Gen0/)
+
+gen0 compiles a tl-ledger spec to the tl0 module the node links
+(src-tl/node/pc_lg_*.tl). lean/Gen0/ proves, for tip20_core, that the tl0
+functions gen0 emits for transfer, mint, burn and transfer_from refine the
+ledger ops they come from: from any state, the call returns normally,
+changes only memory and the carry, and
+
+- when the ledger op completes, returns 0 and leaves the store the op
+  leaves;
+- when it reverts (require ... else NAME), returns gen0's number for NAME
+  (InvalidRecipient 1, InsufficientBalance 2, UnderOverflow 3,
+  SupplyCapExceeded 4, InsufficientAllowance 5) and leaves the store as it
+  was;
+- when it faults (overflow, underflow), returns LR_FAULT, and the caller
+  rolls the op back as it does for any fault.
+
+The tl0 side is the functions as gen0 writes them, extracted verbatim from
+src-tl/node/pc_lg_tip20_core.tl and src-tl/node/pc_lg.tl by
+lean/Gen0/extract.sh into examples/gen0_tip20_core.tl and read by the
+core parser (Gen0/Ast.lean, checked by a #guard at build time). The ledger
+side is Ledger.runOp over Ledger.Specs.tip20_core (Gen0/Ops.lean unfolds each
+op into its case split; each op's AST is checked against the spec's by rfl).
+
+The storage hosts tlg_tip20_core_get and _put call into the node, outside
+the core subset, so the theorems hold for every host meeting a contract
+(Gen0/Host.lean): a relation Rel between memory and the ledger's store that
+does not depend on the bytes the op owns (its 1152-byte workspace and its
+argument words); get writes the cell's value into its 32-byte destination
+and touches no other owned byte; put stores a word into the cell and touches
+no owned byte. The other assumptions: the arguments and the workspace are in
+the data segment and disjoint, the workspace's first word (the zero key) is
+0, and three call levels of depth remain.
+
+```
+  Gen0/extract.sh       copies gen0's functions out of the node's sources (examples/gen0_tip20_core.tl)
+  Gen0/ast.py           writes Gen0/Ast.lean from tl0lean ast of the extract
+  Gen0/Src.lean         the extract is still gen0's output, verbatim
+  Gen0/Sx.lean          forward symbolic execution over the wp judgement
+  Gen0/Word.lean        lr_set, lr_cmp: one word written; the limbs compared from the top
+  Gen0/AddSub.lean      lr_add, lr_sub: 256-bit add and subtract with carry out
+  Gen0/Ops.lean         the four ops as the ledger runs them
+  Gen0/Host.lean        the module (Mod), the hosts' contracts (Host), the frame (Ag)
+  Gen0/Transfer.lean    transfer_refines (with the outcome relation Matches)
+  Gen0/Mint.lean        mint_refines
+  Gen0/Burn.lean        burn_refines
+  Gen0/TransferFrom.lean transfer_from_refines
+```
+
+`lake build Gen0` checks them, and that every function and constant of
+examples/gen0_tip20_core.tl is still in gen0's output verbatim
+(Gen0/Src.lean); Invariants imports Gen0, so scripts/ledger-axioms.sh builds
+them and checks their axioms (LedgerAxioms.lean) with the invariants'.

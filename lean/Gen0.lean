@@ -1,0 +1,19 @@
+/-
+  gen0's tl0 output for tip20_core (src-tl/node/pc_lg_tip20_core.tl, with
+  node/pc_lg.tl's word arithmetic) refines the tl-ledger ops it was generated
+  from: transfer, mint, burn and transfer_from, over the ledger semantics
+  (Ledger.Semantics) and tl0's wp semantics (Tl0.WP), for every storage host
+  that meets the get / put contracts (Gen0/Host.lean). lean/README.md has the
+  statement and its assumptions.
+-/
+import Gen0.Src
+import Gen0.Ast
+import Gen0.Sx
+import Gen0.Word
+import Gen0.AddSub
+import Gen0.Ops
+import Gen0.Host
+import Gen0.Transfer
+import Gen0.Mint
+import Gen0.Burn
+import Gen0.TransferFrom
