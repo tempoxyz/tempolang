@@ -1916,6 +1916,16 @@ fn d3_commit_to0(x: u64) -> u64 {
     return 0;
 }
 
+// The record table's eviction inside a sync window of the nonce tables
+// (node/state_disk3_hot.tl's session D3Sync).
+session D3Sync {
+    SyOpen: d3_evict_sy;
+}
+
+fn d3_evict_sy(s: SyOpen, o: V3Own, abud: u64, sbud: u64) -> u64 {
+    return v3t_evict_idle(o, abud, sbud);
+}
+
 fn d3_evict_idle() -> u64 {
     if v3t_stat(0) <= v3t_budget(1) && v3t_stat(1) <= v3t_budget(2) {
         return 0;
@@ -1930,15 +1940,15 @@ fn d3_evict_idle() -> u64 {
     }
     // the nonce ring's tables take what commits wrote first: an evicted
     // entry's committed value leaves the table
-    d3h_sync();
+    let s = d3h_sync();
     let o = v3t_own(D3Site.Evict);
-    let n = v3t_evict_idle(o, v3t_budget(1), v3t_budget(2));
+    let n = d3_evict_sy(s, o, v3t_budget(1), v3t_budget(2));
     if d3x_on == 1 && (v3t_stat(0) > v3t_budget(1) || v3t_stat(1) > v3t_budget(2)) && d3x_v < v3t_epoch {
         // what the stager's view held back: the view moved on, again
         d3x_advance();
-        n = wadd(n, v3t_evict_idle(o, v3t_budget(1), v3t_budget(2)));
+        n = wadd(n, d3_evict_sy(s, o, v3t_budget(1), v3t_budget(2)));
     }
-    d3h_after_evict();
+    d3h_after_evict(s);
     if n > 0 {
         d3_n_evict = wadd(d3_n_evict, 1);
         if d3_mib < 64 {

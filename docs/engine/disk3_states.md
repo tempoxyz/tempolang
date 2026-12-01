@@ -55,7 +55,7 @@ Owners:
 | 18 | forked reader's epoch view | X | d3r_on, d3r_ev, d3r_vev | no | Reader token from d3r_start |
 | 19 | hot tables lifecycle | L, F | d3h_st 0/1/2/3, d3h_why | no | peek tokens; builder an outlives session |
 | 20 | builder and feeder protocol | L, F | shared header words, d3hf_seq | no | FeedReq locally; cross-process by DST |
-| 21 | hot sync window | L | d3rs_g odd/even, d3rs_d depth, d3h_p0... | no | D3Sync: sync -> evict -> after_evict |
+| 21 | hot sync window | L | d3rs_g odd/even, d3rs_d depth, d3h_p0...; the window is session D3Sync | window: yes | depth and odd/even stay DST |
 | 22 | answer prediction cursor | L | d3h_exp/ev/sv/hkv | no | hkv linear; the rest stays as caches |
 | 23 | feeder residency window | L | d3hf_cs/cn, rcs/rcn/rmk | no | none (performance only), DST |
 | 24 | r3 engine lifecycle | L, R | d3s_up, d3s_top, d3s_ncap, d3s_wpend | no | R3Up outlives, parks v3p_slot |
@@ -653,7 +653,10 @@ parent:  reap ─> v2e_release ─> Free           L under S: d3x_drain ─> d3x
   - A sync and an after_evict come in strict pairs, with only the eviction between them. Early returns (hot:835, :842) leave the window for after_evict to close, and nothing checks the pairing.
   - The commit reaches d3h_track before v3t_commit1. That is ordering only.
   - The readers' argument is prose (rds:41-60), checked by TL_D3H_CHECK and rds's canary mode 3.
-- **Typing**: D3Sync: -> SyOpen by d3h_sync; the eviction and d3h_seen_set as uses; SyOpen -> by d3h_after_evict. A missing after_evict becomes error 124, and an eviction outside a sync stops compiling. It lands together with machine 5's Idle.
+- **Typed**: session D3Sync (state_disk3_hot.tl, with a piece in state_disk3.tl): -> SyOpen by d3h_sync (it always opens a window, so it returns the literal 1 after its body, now d3h_sync0); SyOpen: d3_evict_sy (the record table's eviction, a use); SyOpen -> by d3h_after_evict. d3_evict_idle passes the token from the sync through both evictions to after_evict.
+  - A window left open (after_evict skipped) is 124, closed twice is 123, and d3_evict_sy without an open window doesn't compile. v3t_evict_idle itself stays callable without a window (store/drivers/v3_rt_dst.tl has no nonce tables), so only disk3's path is held to the rule.
+  - Still runtime: the nested lock in d3h_seen_set, d3rs_unheld's depth reset, and the readers' odd/even generation.
+  - Not byte-identical: the wrapper and the eviction use add a call or two per eviction pass, between blocks. Roots and receipts are unchanged.
 
 ### 22. Answer prediction cursor
 

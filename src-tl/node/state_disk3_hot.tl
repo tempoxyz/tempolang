@@ -823,7 +823,22 @@ fn d3h_sync_one(i: u64) -> u64 {
 // Before an eviction (between blocks, node/state_disk3.tl d3_idle): what
 // commits wrote to the ring and the seen set since the last build or sync,
 // into the tables.
-fn d3h_sync() -> u64 {
+// The sync window (docs/engine/disk3_states.md machine 21): d3h_sync opens
+// it (the readers' generation odd while the tables are held), the eviction
+// runs inside it (node/state_disk3.tl d3_evict_sy, a use), and
+// d3h_after_evict closes it (rebuilding the tables when the sync dropped
+// them). A sync left open, or closed twice, does not compile.
+session D3Sync {
+    -> SyOpen by d3h_sync;
+    SyOpen -> by d3h_after_evict;
+}
+
+fn d3h_sync() -> SyOpen {
+    d3h_sync0();
+    return 1;
+}
+
+fn d3h_sync0() -> u64 {
     if d3h_st == 3 && d3h_pid == d3_getpid() {
         // the builder's tables are needed now: wait for it
         d3h_poll(1);
@@ -994,7 +1009,7 @@ fn d3h_track() -> u64 {
 
 // After an eviction: a ring that may have come round is read again, here,
 // over the finalized store (the kept layers popped first).
-fn d3h_after_evict() -> u64 {
+fn d3h_after_evict(s: SyOpen) -> u64 {
     if d3h_st == 0 && d3h_mem != 0 && d3h_pid == d3_getpid() {
         d3_kpop_to(0);
         let p = d3h_ptr_store();

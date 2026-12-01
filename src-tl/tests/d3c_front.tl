@@ -392,9 +392,9 @@ fn dkc_watcher(step: u64) -> u64 {
         // view: caught)
         bk_state_abort();
         d3x_sync();
-        d3h_sync();
-        v3t_evict_idle(v3t_own(D3Site.Evict), 0, 0);
-        d3h_after_evict();
+        let s = d3h_sync();
+        d3_evict_sy(s, v3t_own(D3Site.Evict), 0, 0);
+        d3h_after_evict(s);
         if bk_state_begin_block(step, 0) != IfRes.Ok {
             exit(77);
         }
