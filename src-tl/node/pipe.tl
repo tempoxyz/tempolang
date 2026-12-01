@@ -71,6 +71,28 @@
 // ratchet a box run must stay under) is the @budget attribute on its
 // function (pp_xbegin, pp_xbuild, pp_post, pp_attach, pp_seal, pp_done),
 // checked by scripts/engine/budget.py: docs/engine/budgets.md.
+//
+// The build provider (pp_prov, set once by the glue at its start): 0 the
+// steps above over node/propose.tl's pr_build and pr_seal; 1 xe's
+// (src-tl/xe/xe_pp.tl, docs/engine/xe_pipe_roots.md step 3), whose
+// functions each legacy step below hands its work to: xe_pp_begin (the
+// selection's start, its pr_fee_own on every path), xe_pp_live (pp_exec's
+// test for a block ahead), xe_pp_build (through the checked Build step
+// pp_xe_build, in pp_xbuild's place), xe_pp_seal (the provisional seal,
+// through pp_pseal), xe_pp_roots (pp_roots: the real seal's receipts and
+// transactions roots and bloom), xe_pp_block and xe_pp_bytes (the real
+// block), xe_pp_sealed (pp_hx's place at the real seal), xe_pp_forget and
+// xe_pp_unbuild (a dropped block) and xe_pp_propose (vt_node_propose's
+// place for what the pipeline leaves). node/pipe_xe_none.tl's stubs link
+// in every PIPE_PROPOSE=1 build but xe's (the build var PIPE_XE names the
+// file), so with pp_prov 0 the program runs as without the provider.
+// pp_flags' PP_F_NOROOTS (pp_prov 1; pp_init clears it with any other
+// provider): the provisional header carries no state, receipts or
+// transactions root and a zero bloom (xe_pp_seal; pp_post leaves pr_*'s
+// roots alone), and the real seal takes those roots from xe_pp_roots. A
+// block whose roots it cannot give is dropped and the call proposes through
+// pp_xpropose, in the same call (pp_n_rmiss), as pp_fresh does after a
+// failed post: the chain never stalls on it.
 
 @deterministic;
 
@@ -94,6 +116,14 @@ const PP_W_BEGIN = 3;              // the selection failed (pr_begin)
 const PP_W_POST = 8;               // the provisional seal failed
 
 var pp_ready: u64;
+enum PpProv {
+    Pr,                 // node/propose.tl's pr_build and pr_seal
+    Xe,                 // xe's (src-tl/xe/xe_pp.tl)
+}
+var pp_prov: PpProv;               // the build provider, set by the glue at its start
+var pp_flags: u64;                 // PP_F_* (pp_set_flags; pp_init keeps PP_F_NOROOTS only with xe's provider)
+const PP_F_NOROOTS = 1;            // the provisional seal carries no root; the real seal takes them from the provider
+var pp_n_rmiss: u64;               // real seals the provider gave no roots for: the call went to pp_xpropose (the PP line's rmiss)
 var pp_on: u64;                    // TL_PIPE=1
 var pp_tsstep: u64;                // TL_PIPE_TS=<ms>: the next block's timestamp is the last one's plus that (tests); 0: max(now, last + 1)
 var pp_k_on: [u8; 16] = "TL_PIPE=";
@@ -171,13 +201,21 @@ var pp_hxn: [u64; 2];              // their transactions + 1 (0: none kept)
 // node/state_full.tl are @legacy, not checked yet) ----
 session Build {
     -> Selected by pp_xbegin;
+    -> Selected by xe_pp_begin;
     Selected -> by pp_xbuild;
+    Selected -> by pp_xe_build;
+    Selected: xe_pp_build;
 }
 @budget(stage=select, us_tx=0.5, ratchet=16, field=PP.sel_us|P.s*1000, per=PP.nt)
 @budget(stage=select.merge, us_tx=0.3, ratchet=12.5, field=P.merge_us, per=PP.nt)
 @budget(stage=select.cls, us_tx=0.1, ratchet=4.0, field=P.cls_us, per=PP.nt)
 @budget(stage=select.pick, us_tx=0.1, ratchet=0.9, field=PP.sel_us-P.cls_us-P.merge_us|P.s*1000-P.cls_us-P.merge_us, per=PP.nt)
-@span(parent, 32) fn pp_xbegin(parent: u64, view: View, ts_ms: Millis) -> Selected { return pr_begin(parent, view, ts_ms); }
+@span(parent, 32) fn pp_xbegin(parent: u64, view: View, ts_ms: Millis) -> Selected {
+    if pp_prov == PpProv.Xe {
+        return xe_pp_begin(parent, view, ts_ms);
+    }
+    return pr_begin(parent, view, ts_ms);
+}
 @budget(stage=execute, us_tx=5.0, ratchet=26, field=PP.exe_us|P.x*1000, per=PP.nt)
 @after(pr_fee_own) @grant(build) @trusted("node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound") fn pp_xbuild(b: Selected, view: View) -> PpErr {
     if imp_rq_buf == 0 {
@@ -244,9 +282,86 @@ session Build {
     }
     return 1;
 }
+// pp_xbuild's step with xe's provider (pp_prov 1): the selection
+// xe_pp_begin readied executed by xe_pp_build under imp_b_defer (no state
+// root here: pp_st_defer posts it); Ok with the block open, else its
+// answer with the state rewound. Under PP_F_NOROOTS the roots are the
+// real seal's (pp_roots); the provider keeps its own work estimate, and
+// stages its receipts as it does (imp_rq_buf is not mapped here: nothing
+// reads pr_build's staged receipts on this path).
+@after(pr_fee_own) @grant(build) fn pp_xe_build(b: Selected, view: View) -> PpErr {
+    if pr_nsel == 0 {
+        vt_rewind();
+        return PpErr.None;
+    }
+    imp_b_defer = 1;
+    pr_skipped = 0;
+    let e = xe_pp_build(b, view);
+    imp_b_defer = 0;
+    if e != PpErr.Ok {
+        vt_rewind();
+        return e;
+    }
+    return PpErr.Ok;
+}
+// The provisional seal (pp_post's): pp_xseal, or xe_pp_seal with xe's
+// provider; 1 when sealed with its overlay, else 0.
+@after(pr_fee_own) fn pp_pseal(parent: u64, ts: Millis, view: View, out: u64) -> u64 {
+    if pp_prov == PpProv.Xe {
+        if xe_pp_seal(parent, ts, view, out) != 1 || ovl_has(out) != 1 {
+            return 0;
+        }
+        return 1;
+    }
+    return pp_xseal(parent, ts, view, out);
+}
+// The real seal's receipts root, bloom and transactions root of the block
+// in slot q under PP_F_NOROOTS (its provider's: xe_pp_roots); 0 with them
+// in the slot, 1 when the provider has none (the seal fails, the block is
+// dropped). 0 with nothing done without PP_F_NOROOTS (pp_xbuild computed
+// them).
+fn pp_roots(r: u64) -> u64 {
+    let q = pp_r(r);
+    if (pp_flags & PP_F_NOROOTS) == 0 {
+        return 0;
+    }
+    if pp_prov == PpProv.Xe {
+        if xe_pp_roots(bufaddr(pp_rc) + 32 * q, bufaddr(pp_bm) + 256 * q, bufaddr(pp_tx) + 32 * q) == 0 {
+            return 0;
+        }
+    }
+    pp_n_rmiss = wadd(pp_n_rmiss, 1);
+    return 1;
+}
+// pp_flags set to f (the provider's glue, at its start).
+fn pp_set_flags(f: u64) -> u64 {
+    pp_flags = f;
+    return 0;
+}
 // node/propose.tl's pr_block: the block of pr_sel on the parent record into pr_buf; its length.
-@after(pr_fee_own) fn pp_xblock(ts: Millis, view: View, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: Gas) -> u64 { return pr_block(ts, view, sr32, txr32, rr32, bloom, gas); }
-@span(parent, 32, out, 32) fn pp_xpropose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 { return vt_node_propose(parent, view, ts_ms, out); }
+@after(pr_fee_own) fn pp_xblock(ts: Millis, view: View, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: Gas) -> u64 {
+    if pp_prov == PpProv.Xe {
+        return xe_pp_block(ts, view, sr32, txr32, rr32, bloom, gas);
+    }
+    return pr_block(ts, view, sr32, txr32, rr32, bloom, gas);
+}
+@span(parent, 32, out, 32) fn pp_xpropose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
+    if pp_prov == PpProv.Xe {
+        return xe_pp_propose(parent, view, ts_ms, out);
+    }
+    return vt_node_propose(parent, view, ts_ms, out);
+}
+// 1 when a block can be executed ahead: the mempool holds entries (xe's
+// provider: its ready queue too, xe_pp_live).
+fn pp_live() -> u64 {
+    if pp_prov == PpProv.Xe {
+        return xe_pp_live();
+    }
+    if mp_live == 0 {
+        return 0;
+    }
+    return 1;
+}
 @trusted("store/state.tl's state_sload / state_sstore (@legacy, not checked yet) on pp_hbuf (96 bytes): the open block's EIP-2935 history slot (num - 1) % 8191 rewritten from old32 to new32 when it holds old32; 1 when rewritten") fn pp_xhist(num: u64, old32: u64, new32: u64) -> u64 {
     let a = bufaddr(pp_hbuf);
     let k = a + 32;
@@ -274,6 +389,9 @@ session Build {
 }
 // The first n bytes of node/propose.tl's pr_buf; halts on n > PR_CAP.
 @span(return, n) fn pp_xbytes(n: u64) -> u64 {
+    if pp_prov == PpProv.Xe {
+        return xe_pp_bytes(n);
+    }
     return mem_sl(pr_bufm(), PR_CAP, 0, n);
 }
 fn pp_xbuf(p: u64, n: u64) -> u64 {
@@ -429,7 +547,7 @@ session BlockPipe {
     let q = pp_r(r);
     pp_bhre = 0;
     imp_b_preal = 0;
-    if mode == PP_PROV && mp_live == 0 {
+    if mode == PP_PROV && pp_live() == 0 {
         pr_fee_own(ts, 0);         // no block: no beneficiary to resolve (pp_xbegin resolves it on every other path)
         return 0;
     }
@@ -451,7 +569,12 @@ session BlockPipe {
         pp_why = PP_W_BEGIN;
         return 0;
     }
-    let e = pp_xbuild(b, view);
+    let e = PpErr.Exec;
+    if pp_prov == PpProv.Xe {
+        e = pp_xe_build(b, view);
+    } else {
+        e = pp_xbuild(b, view);
+    }
     imp_b_preal = 0;
     pp_c_exe = wadd(pp_c_exe, wsub(imp_now_us(), t1));
     if e != PpErr.Ok {
@@ -517,16 +640,20 @@ fn pp_pend_full() -> u64 {
     }
     pp_psel(q, 1);
     pp_prec(q, 1);
-    mem_copy(bufaddr(pr_txroot), bufaddr(pp_tx) + 32 * q, 32);
-    mem_copy(bufaddr(pr_rr), bufaddr(pp_rc) + 32 * q, 32);
-    mem_copy(bufaddr(pr_bl), bufaddr(pp_bm) + 256 * q, 256);
+    if (pp_flags & PP_F_NOROOTS) == 0 {
+        // (under PP_F_NOROOTS the slot holds an earlier block's roots: the
+        // provisional seal takes none)
+        mem_copy(bufaddr(pr_txroot), bufaddr(pp_tx) + 32 * q, 32);
+        mem_copy(bufaddr(pr_rr), bufaddr(pp_rc) + 32 * q, 32);
+        mem_copy(bufaddr(pr_bl), bufaddr(pp_bm) + 256 * q, 256);
+    }
     pr_gas = pp_gs[q];
     let t2 = imp_now_us();
     // its transactions kept as their bytes (node/codec.tl dec_lazy): the
     // seal reads the header alone
     let dl = dec_lazy;
     dec_lazy = 1;
-    let sv = pp_xseal(parent, pp_tm[q], view, bufaddr(pp_dg) + 32 * q);
+    let sv = pp_pseal(parent, pp_tm[q], view, bufaddr(pp_dg) + 32 * q);
     dec_lazy = dl;
     if sv != 1 {
         pp_c_psl = wadd(pp_c_psl, wsub(imp_now_us(), t2));
@@ -596,7 +723,10 @@ fn pp_attach(p: Posted) -> Attached {
     if s < VT_N && vt_st[s] == VtSt.Valid {
         pp_psel(q, 1);
         pp_prec(q, 1);
-        let len = pp_xblock(pp_tm[q], view, bufaddr(pp_rt) + 32 * q, bufaddr(pp_tx) + 32 * q, bufaddr(pp_rc) + 32 * q, bufaddr(pp_bm) + 256 * q, pp_gs[q]);
+        let len = PR_CAP + 1;
+        if pp_roots(q) == 0 {
+            len = pp_xblock(pp_tm[q], view, bufaddr(pp_rt) + 32 * q, bufaddr(pp_tx) + 32 * q, bufaddr(pp_rc) + 32 * q, bufaddr(pp_bm) + 256 * q, pp_gs[q]);
+        }
         let de = 1;
         if len <= PR_CAP {
             // the header alone is read (node/codec.tl dec_lazy)
@@ -618,7 +748,11 @@ fn pp_attach(p: Posted) -> Attached {
                 mem_copy(bufaddr(vt_dig) + s * 32, out, 32);
                 if_bh_put(pp_nm[q], out);
                 pp_rx_rename(dq, out);
-                pp_hx(q, out);
+                if pp_prov == PpProv.Xe {
+                    xe_pp_sealed(dq, out);
+                } else {
+                    pp_hx(q, out);
+                }
                 ok = 1;
             }
         }
@@ -684,6 +818,9 @@ fn pp_fix(x: Executed, prov: u64, d32: u64) -> u64 {
 }
 
 fn pp_drop_x(x: Executed) -> u64 {
+    if pp_prov == PpProv.Xe {
+        xe_pp_unbuild();
+    }
     vt_rewind();
     return 0;
 }
@@ -778,6 +915,9 @@ fn pp_hx_arm() -> u64 {
 
 // The candidate slot holding provisional digest d32 freed.
 @span(d32, 32) fn pp_vt_forget(d32: u64) -> u64 {
+    if pp_prov == PpProv.Xe {
+        xe_pp_forget(d32);
+    }
     let s = vt_find(d32);
     if s >= VT_N {
         return 0;
@@ -835,6 +975,9 @@ fn pp_init() -> u64 {
     vt_init();
     pp_on = imp_env(bufaddr(pp_k_on), 8, 0);
     pp_tsstep = imp_env(bufaddr(pp_k_ts), 11, 0);
+    if pp_prov != PpProv.Xe && (pp_flags & PP_F_NOROOTS) != 0 {
+        pp_set_flags(wsub(pp_flags, PP_F_NOROOTS));   // (only a provider gives the real seal its roots)
+    }
     return 0;
 }
 
@@ -940,12 +1083,18 @@ fn pp_flush() -> u64 {
         vt_propose_code = PP_E_STORE;
         return 0;
     }
+    let rm0 = pp_n_rmiss;
     let sd = pp_seal(ro, view, out);
     if sd == 0 {
         if b != 0 {
             pp_drop_x(b);
         }
         vt_rewind();
+        if pp_n_rmiss != rm0 {
+            // the provider had no roots for it: proposed now by pp_xpropose
+            pp_n_idle = wadd(pp_n_idle, 1);
+            return pp_xpropose(parent, view, pp_tm[q], out);
+        }
         vt_propose_code = PrNoBlock.Invalid;
         return 0;
     }

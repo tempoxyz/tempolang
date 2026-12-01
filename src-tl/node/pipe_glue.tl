@@ -63,6 +63,7 @@ var ppg_k20: [u8; 8] = "rxhit";
 var ppg_k21: [u8; 8] = "hx";
 var ppg_k22: [u8; 8] = "hxhit";
 var ppg_k23: [u8; 8] = "full";
+var ppg_k24: [u8; 8] = "rmiss";
 
 // The cadence the next call waits for (vg_block_ms, read by
 // node/val_glue.tl vg_pace_wait before node_propose builds): a block
@@ -211,6 +212,7 @@ var ppg_k23: [u8; 8] = "full";
     vg_kv(bufaddr(ppg_k11), 8, pp_n_local);
     vg_kv(bufaddr(ppg_k12), 8, pp_n_empty);
     vg_kv(bufaddr(ppg_k23), 8, pp_last_full);
+    vg_kv(bufaddr(ppg_k24), 8, pp_n_rmiss);
     vg_kv(bufaddr(ppg_k13), 8, pp_why);
     vg_kv(bufaddr(ppg_k14), 8, pp_c_sel);
     vg_kv(bufaddr(ppg_k15), 8, pp_c_exe);

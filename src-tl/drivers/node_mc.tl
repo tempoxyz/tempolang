@@ -539,6 +539,7 @@ var pp_n_reexec: u64;
 var pp_n_drop: u64;
 var pp_n_idle: u64;
 var pp_n_local: u64;
+var pp_n_rmiss: u64;
 var pp_last_piped: u64;
 var pp_last_pre_ms: u64;
 var pp_last_wait_us: u64;

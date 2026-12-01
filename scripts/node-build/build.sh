@@ -5,7 +5,8 @@
 # env: STATE_FILES (default full; xe adds src-tl/xe/xe.files; with XE_PIPE=1
 # it proposes through xe's pipeline: drivers/node_build_xe.tl); PIPE_PROPOSE=1 links the pipelined
 # propose (node/pipe.tl, its store interface PIPE_ST, default
-# node/pipe_st_full.tl, and drivers/node_build_pipe.tl: proposals through
+# node/pipe_st_full.tl, its xe build provider PIPE_XE, default
+# node/pipe_xe_none.tl's stubs, and drivers/node_build_pipe.tl: proposals through
 # pp_propose when TL_PIPE=1) in place of drivers/node_build_prop.tl
 set -eu
 TLC=$1; O=$2
@@ -26,7 +27,8 @@ NBP="$S/drivers/node_build_prop.tl"
 PST=${PIPE_ST-}
 [ -n "$PST" ] || [ "${SF_DISK:-0}" != 0 ] || PST="$S/node/pipe_st_full.tl"
 [ "${SF_DISK:-0}" = 3 ] || PST="$PST $S/node/pipe_st_sf.tl"
-[ "${PIPE_PROPOSE:-0}" = 1 ] && NBP="$S/node/pipe.tl $PST $S/drivers/node_build_pipe.tl"
+# PIPE_XE: node/pipe.tl's xe build provider (default node/pipe_xe_none.tl's stubs)
+[ "${PIPE_PROPOSE:-0}" = 1 ] && NBP="$S/node/pipe.tl $PST ${PIPE_XE:-$S/node/pipe_xe_none.tl} $S/drivers/node_build_pipe.tl"
 # XE_PIPE=1 (with STATE_FILES=xe): proposals through xe's pipeline
 # (src-tl/xe/xe_pipe.tl)
 [ -n "$XE_FILES" ] && [ "${XE_PIPE:-0}" = 1 ] && NBP="$S/drivers/node_build_xe.tl"
