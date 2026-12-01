@@ -114,7 +114,7 @@ sampled every 0.5 s. memory.events high / max / oom were 0 / 0 / 0 in all 27 run
 
 ## xe over disk3: the validator's view keeps no layer union (TL_D3X_VSCAN, 2026-11-30)
 
-**With xe's intake the validator's v2 view keeps no union of the delta layers (TL_D3X_VSCAN=1, off by default). A view advance then copies the layers' ids instead of merging every live layer back in at each new generation. The view advances' time on L falls from 1.44-1.89 s to 0.11 s over a 30 s run, and included tx/s rise from 94,622 to 101,191 (+6.9%, N=3 medians).**
+**With xe's intake the validator's v2 view keeps no union of the delta layers (TL_D3X_VSCAN, on by default with TL_XE_SRC=1 since the combined A/B below). A view advance then copies the layers' ids instead of merging every live layer back in at each new generation. The view advances' time on L falls from 1.44-1.89 s to 0.11 s over a 30 s run, and included tx/s rise from 94,622 to 101,191 (+6.9%, N=3 medians).**
 One m4-metal-large (AMS, server sv_BDXM5EY8z5rpk, EPYC 9254), clock gate 4,060-4,061 MHz before every run.
 scripts/engine/xe_box.sh d3run on one bundle (pack.sh STATE_FILES=xe XE_COLD=disk3 FULL_R3=1, at 371ea7a3), bloat1gf,
 150k offered, TXGEN_PIPES=4 TXGEN_CPUS=8-23,32-47, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s. Run arguments:
@@ -135,9 +135,12 @@ totals over the run's 192 commits.
 - By the arm's means, view_us per included transaction is ~0.55 -> 0.04 us and pre_us ~0.44 -> 0.03 us (over 30 s at
   each run's tx/s). With the union gone, the advance's remainder is the meta chain (ldm_us 33-48 ms a run) and the
   index (ldi_us ~76 ms, mostly banks).
-- Off by default: these runs predate cb0f18586, whose build child keeps the validator's view only when that view has a
-  union (v2lu_is_fresh), so with TL_D3X_VSCAN=1 the child takes the newest view as before. The two are to be measured
-  together before the default changes.
+- With cb0f18586's kept child view (it keeps the validator's view only when that view has a union, so with the knob on
+  the child takes the newest view as before), main 44da217aa, the same settings on one m4-metal-large (AMS, 4,060 MHz
+  gate every run), three interleaved rounds: TL_D3X_VSCAN=0 92,530 / 92,713 / 94,138 (median 92,713), =1 97,329 /
+  96,380 / 97,645 (median 97,329, +5.0%). view_us 1.56-1.75 -> 0.11-0.12 s a run, pre_us 1.14-1.40 -> 0.04-0.10 s,
+  commit_us 1.69-1.86 -> 1.51-1.55 s, p99 block 542-607 -> 421-428 ms; memory.events 0/0/0, cgroup peak 18.7-19.3 GiB.
+  Rust 1.19.0 replayed the first =1 chain block by block, 204 of 204, all_ok. So the default is on with xe's intake.
 - p99 block time drops from 523-579 ms to 428-429 ms. The advances that each re-merged the layers were the long blocks.
 
 ## xe over disk3: the store-off-L landing by its knobs on one binary (main bfae3922), and three disk3 knobs (2026-11-30)

@@ -279,7 +279,8 @@ var d3x_kring: [u8; 16] = "TL_D3X_RING=";
 // adoption waits, up to D3X_SXW ns, for the stager to have handled the
 // generation (d3x_sx_ready)
 var d3x_ksx: [u8; 16] = "TL_V2_SHX=";
-// TL_D3X_VSCAN (default 0; 1 on): the validator's own view keeps no union
+// TL_D3X_VSCAN (default 1 with xe's intake, TL_XE_SRC=1, else 0; 0 off, 1
+// on): the validator's own view keeps no union
 // of the delta layers (store/v2_delta.tl v2l_rd_scan), as the forked
 // readers' (TL_D3R_SCAN) already do: a view advance takes the layers' ids
 // only, instead of merging every live layer back into a union at each new
@@ -289,9 +290,11 @@ var d3x_ksx: [u8; 16] = "TL_V2_SHX=";
 // (docs/REAL_STATE.md): the view advances' time on L 1.44-1.89 s -> 0.11 s
 // a 30 s run, included tx/s +6.9%, before a build child kept the
 // validator's view (state_disk2_rd.tl sd2r_keep: only a view with a union,
-// so with this on the child takes the newest view). Off until both are
-// measured together.
+// so with this on the child takes the newest view). Measured with that
+// child on main 44da217aa: +5.0% tx/s (docs/REAL_STATE.md). Without xe's
+// intake the validator reads the store itself, so the union stays there.
 var d3x_kvscan: [u8; 16] = "TL_D3X_VSCAN=";
+var d3x_kxsrc: [u8; 16] = "TL_XE_SRC=";
 var d3x_vscan: u64;
 var d3x_sxt0: u64;                 // the first deferred advance's time (0: none)
 var d3x_n_sxdfr: u64;              // advances deferred, and given up waiting
@@ -2763,7 +2766,11 @@ fn d3x_child(ppid: u64) -> ! {
     // the store's shared regions are the stager's to write from here on
     v2l_set_owner(pid);
     d3x_on = 1;
-    if d3_env_num(bufaddr(d3x_kvscan), 13, 0, 0) == 1 {
+    let vsd = 0;
+    if d3_env_num(bufaddr(d3x_kxsrc), 10, 0, 0) == 1 {
+        vsd = 1;
+    }
+    if d3_env_num(bufaddr(d3x_kvscan), 13, vsd, 0) == 1 {
         d3x_vscan = v2l_rd_scan();
     }
     sd2r_start(slot);
