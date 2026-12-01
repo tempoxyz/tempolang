@@ -2593,11 +2593,16 @@ fn x3_sh_round(j: u64, nc: u64, h: u64, left: u64) -> u64 {
     }
     let drm = xsd_drefm();
     let mm0 = xe_mm();
-    while n < XSD_NMAX fuel XSD_NMAX {
-        let e = wadd(j, n);
-        if e >= nc || e >= PR_MAXTX {
-            break;
-        }
+    // e: the candidate staged next; n: the round's positions; np: the
+    // candidates left out (xsd_pl), each refused by the kernel before it
+    // reads any state (xe_par.tl xy_inv_early), so its result is the same
+    // whenever it runs and it takes no ring slot: with every transaction
+    // hot first (not TL_XE3_ARRIVAL, where a refusal ends the segment) it
+    // runs on L's serial kernel now and the round goes on past it, its gas
+    // limit still counted against what is left of the block
+    let e = j;
+    let np = 0;
+    while n < XSD_NMAX && e < nc && e < PR_MAXTX fuel PR_MAXTX {
         let pk = x3_cand[e];
         if pk >= PR_MAXTX {
             break;
@@ -2607,27 +2612,56 @@ fn x3_sh_round(j: u64, nc: u64, h: u64, left: u64) -> u64 {
         if g > left || sum > left - g {
             break;
         }
+        let lo = 0;
         if xy_inv_any(mm0, r) == 1 {
-            // the shards would flag it whatever the state: the round ends
-            // before it, and the serial loop runs it (xe_par.tl xy_inv_any)
-            xsd_l_pre = wadd(xsd_l_pre, 1);
-            break;
-        }
-        if dir == 1 {
-            let sl = xpp_ref(pk) & XAD_PMK;
-            if sl >= acap {
+            if x3_arr == 0 && np < XSD_NMAX && xy_inv_early(mm0, r) == 1 {
+                lo = 1;
+            } else {
+                // the shards would flag it whatever the state: the round
+                // ends before it, and the serial loop runs it
+                xsd_l_pre = wadd(xsd_l_pre, 1);
                 break;
             }
-            xe_st32(mem_sl(drm, XSD_REFB, 4 * n, 4), sl);
+        }
+        if lo == 1 {
+            if np < XSD_NMAX {
+                xsd_pl[np] = e;
+                np = np + 1;
+            }
         } else {
-            xsd_stage(n, r);
+            if dir == 1 {
+                let sl = xpp_ref(pk) & XAD_PMK;
+                if sl >= acap {
+                    break;
+                }
+                xe_st32(mem_sl(drm, XSD_REFB, 4 * n, 4), sl);
+            } else {
+                xsd_stage(n, r);
+            }
+            xsd_sq[n] = e;
+            n = n + 1;
         }
         sum = sum + g;
-        n = n + 1;
+        e = e + 1;
     }
     if n < 2 || n > PR_MAXTX - h {
         return 0;
     }
+    // the candidates left out, on L's serial kernel (results kept by
+    // candidate for x3_hot's loop: xsd_pcw, stamped xsd_ser)
+    let wsb0 = xe_wsm();
+    let pc = bufaddr(xsd_pcell);
+    let q0 = 0;
+    while q0 < np && q0 < XSD_NMAX fuel XSD_NMAX {
+        let e0 = xsd_pl[q0];
+        if e0 < PR_MAXTX && x3_cand[e0] < PR_MAXTX {
+            xe_tx1(mm0, x3_rec(x3_cand[e0]), pc, wsb0, 0);
+            xsd_pcw[e0] = load64(pc);
+            xsd_pst[e0] = xsd_ser;
+        }
+        q0 = q0 + 1;
+    }
+    xsd_l_skp = wadd(xsd_l_skp, np);
     // each position's ring slot as the serial loop reads it (the tables'
     // bases taken once, outside the loops)
     let mm = xe_mm();
@@ -2659,6 +2693,7 @@ fn x3_sh_round(j: u64, nc: u64, h: u64, left: u64) -> u64 {
     xsd_l_sus = wadd(xsd_l_sus, wsub(imp_now_us(), ts));
     let f = xsd_round(n, dir);
     let k = n;
+    let cov = wsub(e, j);            // the candidates from j the round and the serial kernel took
     if f != 0 {
         // flagged at f - 1: the round applied the positions before it
         // (xe_par.tl xy_prefix), or (TL_XE_SHARD_RERUN=1, or a flag at the
@@ -2677,7 +2712,13 @@ fn x3_sh_round(j: u64, nc: u64, h: u64, left: u64) -> u64 {
         if tries >= 4 && xy_applied != k {
             k = 0;
         }
-        xsd_skip = wadd(wadd(j, k), 1);
+        // the flagged position's candidate runs on the serial kernel next
+        let ef = e;
+        if k < n && k < XSD_NMAX {
+            ef = xsd_sq[k];
+        }
+        cov = wsub(ef, j);
+        xsd_skip = wadd(ef, 1);
     }
     let c = 0;
     while c < k && c < XSD_NMAX fuel XSD_NMAX {
@@ -2687,7 +2728,7 @@ fn x3_sh_round(j: u64, nc: u64, h: u64, left: u64) -> u64 {
         }
         c = c + 1;
     }
-    return k;
+    return cov;
 }
 
 // The proposal on parent (its selection in xpp_refs, xpp_n) at ts_ms: the
@@ -2966,12 +3007,16 @@ fn x3_sh_round(j: u64, nc: u64, h: u64, left: u64) -> u64 {
             // round ran (its scratch and result cell written as xe_tx1's
             // below would be, a plain success)
             let shr = 0;
+            let pre = 0;
             if xsd_on() != 0 {
                 if j >= xsd_hi {
                     xsd_hi = wadd(j, x3_sh_round(j, nc, h, left));
                 }
                 if j < xsd_hi {
                     shr = 1;
+                    if xsd_pst[j] == xsd_ser {
+                        pre = 1;             // left out of the round: the serial kernel's result (x3_sh_round)
+                    }
                 }
             }
             let x = x3_tsp(h);
@@ -3014,7 +3059,13 @@ fn x3_sh_round(j: u64, nc: u64, h: u64, left: u64) -> u64 {
                     xsd_serial(sok, wsub(imp_now_us(), tf0));
                 }
             }
-            let cw = load64(cl);
+            let cw = 0;
+            if pre == 1 {
+                cw = xsd_pcw[j];
+                xsd_serial(0, 0);
+            } else {
+                cw = load64(cl);
+            }
             let st = XeStat(cw & 255);
             if st != XeStat.Ok {
                 if st == XeStat.Revert {
