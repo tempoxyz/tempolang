@@ -89,6 +89,7 @@ def fuzz (tl0c : String) (count seed : Nat) (out : String) (args : List String) 
   IO.FS.createDirAll dir
   let base ← probeArena tl0c dir
   IO.println s!"arena base (ASLR off): {base}"
+  (← IO.getStdout).flush
   let cfg : Diff.Cfg := { tl0c, dir, arenaBase := base }
   let mut st : Stats := {}
   for i in [0:count] do
@@ -96,18 +97,24 @@ def fuzz (tl0c : String) (count seed : Nat) (out : String) (args : List String) 
     let p := Gen.program s.toUInt64 cd
     let (v, _) ← Diff.check cfg p
     st ← record cfg out st s!"grammar seed {s}" p v budget
-    if (i + 1) % 1000 == 0 then
+    if (i + 1) % 500 == 0 then
       IO.println s!"[{i + 1}] {firstLine (summary st)}"
       (← IO.getStdout).flush
   let gram := st
   -- mutants of real functions
   let mut mst : Stats := {}
   for path in corpus do
-    let src ← IO.FS.readFile path
+    -- a+b+c: the files concatenated, as one program (later files may call earlier ones)
+    let mut src := ""
+    for f in path.splitOn "+" do src := src ++ (← IO.FS.readFile f) ++ "
+"
+
     match Mutate.corpus src with
     | .error e => IO.println s!"corpus {path}: {e}"
     | .ok c =>
       IO.println s!"corpus {path}: {c.fns.length} core functions, {c.targets.length} targets"
+      (← IO.getStdout).flush
+      if c.targets.isEmpty then continue
       let per := count / 4 / corpus.length
       for i in [0:per] do
         let s := seed + 1000000 + i

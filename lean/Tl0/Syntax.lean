@@ -3,9 +3,14 @@
   semantics covers. Values are u64 words; storage is u8 and u64 (scalars
   and fixed arrays as globals, raw bytes through load8/load64/store8/
   store64 in the arena); functions take and return words; loops carry
-  fuel. Out of the core: structs, initialized globals, read/mmap/argv/
-  mprotect/call2/syscall6/arena_reserve, consts (the parser folds them to
-  numbers), and the Rust-style sugar (tl0c desugars it before codegen).
+  fuel. Structs, arrays of arrays and arrays of structs are globals of
+  .agg type, reached through element and field addresses (Intr.elem,
+  Intr.field) under load8/load64/store8/store64; initialized globals carry
+  their bytes; enums are numbers (Intr.variant, Intr.cast) and a match is
+  the if/else chain tl0c's enum.tl rewrites it to (Intr.mark). Out of the
+  core: read/mmap/argv/mprotect/call2/syscall6/arena_reserve/rdtsc, consts
+  (the parser folds them to numbers), and the Rust-style sugar (tl0c
+  desugars it before codegen).
 -/
 namespace Tl0
 
@@ -21,15 +26,19 @@ def Scalar.size : Scalar → Nat
   | .u8 => 1
   | .u64 => 8
 
-/-- A global's type: a scalar or a fixed array of scalars. -/
+/-- A global's type: a scalar, a fixed array of scalars, or an aggregate (a
+struct, an array of arrays or of structs) of size bytes, src its type as
+tl0 spells it, reached only through addresses (Intr.elem, Intr.field). -/
 inductive Ty where
   | scalar (s : Scalar)
   | array (s : Scalar) (n : Nat)
+  | agg (src : String) (size : Nat)
   deriving Repr, BEq, DecidableEq, Inhabited
 
 def Ty.size : Ty → Nat
   | .scalar s => s.size
   | .array s n => n * s.size
+  | .agg _ n => n
 
 inductive BinOp where
   | add | sub | mul | div | mod
@@ -44,6 +53,22 @@ inductive Intr where
   | wadd | wsub | wmul | mulhi | sar | slt | neg | bnot | rotl | rotr | bswap
   | adc | sbb | carry
   | arenaAlloc | exit | calldepth | prefetch
+  /-- the wide memory forms (gen.tl t0_vop): n, the last argument, a number in 16..256 -/
+  | vcopy | vzero | viszero | veq
+  | load32 | store32 | store64nt
+  | mfence | sfence | fenceSl | pause
+  /-- An element's address: base + stride * i (args [base, i]), a bounds trap
+  unless i < n. The parser's form of g[i] on an aggregate. -/
+  | elem (n stride : Nat)
+  /-- A field's address: base + off (args [base]); f names the field. -/
+  | field (f : String) (off : Nat)
+  /-- An enum's variant e.v (or e.count): the number val. -/
+  | variant (e v : String) (val : Nat)
+  /-- The cast e(x): x. -/
+  | cast (e : String)
+  /-- 1, whatever its arguments (numbers): marks a match lowered to its
+  if/else chain ("match") and the covered last arm in its else ("arm"). -/
+  | mark (kind : String)
   deriving Repr, BEq, DecidableEq, Inhabited
 
 def Intr.arity : Intr → Nat
@@ -51,6 +76,13 @@ def Intr.arity : Intr → Nat
   | .store8 | .store64 | .wadd | .wsub | .wmul | .mulhi | .sar | .slt | .rotl | .rotr => 2
   | .adc | .sbb => 3
   | .carry | .calldepth => 0
+  | .vcopy | .veq => 3
+  | .vzero | .viszero | .store32 | .store64nt => 2
+  | .load32 => 1
+  | .mfence | .sfence | .fenceSl | .pause => 0
+  | .elem .. => 2
+  | .field .. | .cast _ => 1
+  | .variant .. | .mark _ => 0
 
 def Intr.name : Intr → String
   | .load8 => "load8" | .load64 => "load64" | .store8 => "store8" | .store64 => "store64"
@@ -60,10 +92,22 @@ def Intr.name : Intr → String
   | .adc => "adc" | .sbb => "sbb" | .carry => "carry"
   | .arenaAlloc => "arena_alloc" | .exit => "exit" | .calldepth => "calldepth"
   | .prefetch => "prefetch"
+  | .vcopy => "vcopy" | .vzero => "vzero" | .viszero => "viszero" | .veq => "veq"
+  | .load32 => "load32" | .store32 => "store32" | .store64nt => "store64_nt"
+  | .mfence => "mfence" | .sfence => "sfence" | .fenceSl => "fence_sl" | .pause => "pause"
+  | .elem n k => s!"(elem {n} {k})" | .field f _ => s!"(field {f})"
+  | .variant e v _ => s!"{e}.{v}" | .cast e => e | .mark k => s!"(mark {k})"
 
+/-- The intrinsics a program names (the others are the parser's forms). -/
 def Intr.all : List Intr :=
   [.load8, .load64, .store8, .store64, .wadd, .wsub, .wmul, .mulhi, .sar, .slt, .neg,
-   .bnot, .rotl, .rotr, .bswap, .adc, .sbb, .carry, .arenaAlloc, .exit, .calldepth, .prefetch]
+   .bnot, .rotl, .rotr, .bswap, .adc, .sbb, .carry, .arenaAlloc, .exit, .calldepth, .prefetch,
+   .vcopy, .vzero, .viszero, .veq, .load32, .store32, .store64nt, .mfence, .sfence, .fenceSl, .pause]
+
+/-- elem, field, variant, cast and mark: the parser's forms, no tl0 name. -/
+def Intr.isForm : Intr → Bool
+  | .elem .. | .field .. | .variant .. | .cast _ | .mark _ => true
+  | _ => false
 
 def Intr.ofName? (s : String) : Option Intr := Intr.all.find? (·.name == s)
 
@@ -111,6 +155,8 @@ structure Fn where
 structure Global where
   name : String
   ty : Ty
+  /-- an initialized global's bytes (a string at most its size; the rest 0) -/
+  init : Option (List (BitVec 8)) := none
   deriving Repr, BEq, Inhabited
 
 /-- A program: its globals and functions in source order (one file, or several
@@ -118,6 +164,11 @@ concatenated: the core has no priv). -/
 structure Program where
   globals : List Global
   fns : List Fn
+  /-- struct declarations, in order: fields as (name, type as tl0 spells it);
+  for printing (the layout is in the globals' types and the field offsets) -/
+  structs : List (String × List (String × String)) := []
+  /-- enum declarations: variants and their values; for printing -/
+  enums : List (String × List (String × Nat)) := []
   deriving Repr, BEq, Inhabited
 
 end Tl0

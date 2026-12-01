@@ -105,7 +105,7 @@ theorem commute {E : Env} {σ : State} {addr : Nat} {va vb : Word} (hs : Setup E
 first (the op reverts) but passes after the credit. -/
 
 /-- One u64 global c at the start of the data segment. -/
-def cellEnv : Env := ⟨[], [("c", ⟨dataBase, .scalar .u64⟩)], dataBase + 8, defaultArenaBase⟩
+def cellEnv : Env := ⟨[], [("c", ⟨dataBase, .scalar .u64⟩)], dataBase + 8, defaultArenaBase, []⟩
 
 def cellState : State := { locals := [("a", 1), ("b", 1)] }
 

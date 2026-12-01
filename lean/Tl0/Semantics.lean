@@ -40,6 +40,8 @@ def defaultArenaBase : Nat := 0x7f0000000000
 
 inductive Trap where
   | add | sub | mul | div | shift | bounds | u8 | fuel | depth | carryIn | arena | write
+  /-- store32 of a value of 2^32 or more -/
+  | u32
   deriving Repr, BEq, DecidableEq, Inhabited
 
 inductive Halt where
@@ -74,6 +76,15 @@ def Mem.write64 (m : Mem) (a : Nat) (v : Word) : Mem :=
 
 def Mem.bytes (m : Mem) (a n : Nat) : List (BitVec 8) := (List.range n).map fun i => m (a + i)
 
+/-- bs stored from a on. -/
+def Mem.setBytes (m : Mem) (a : Nat) : List (BitVec 8) → Mem
+  | [] => m
+  | b :: bs => (m.set a b).setBytes (a + 1) bs
+
+/-- The 4 bytes at a, little endian, zero-extended. -/
+def Mem.read32 (m : Mem) (a : Nat) : Word :=
+  (m (a + 3) ++ m (a + 2) ++ m (a + 1) ++ m a).zeroExtend 64
+
 structure State where
   mem : Mem := Mem.zero
   /-- innermost first; a block drops what it declared -/
@@ -97,6 +108,8 @@ structure Env where
   /-- the end of the globals: [dataBase, dataEnd) is the data segment -/
   dataEnd : Nat
   arenaBase : Nat := defaultArenaBase
+  /-- the initialized globals' bytes, by address (the rest of memory is 0) -/
+  init : List (Nat × List (BitVec 8)) := []
 
 def roundUp8 (n : Nat) : Nat := (n + 7) / 8 * 8
 
@@ -105,23 +118,29 @@ def roundUp8 (n : Nat) : Nat := (n + 7) / 8 * 8
 def sizeClass (n : Nat) : Nat :=
   if n ≤ 1048576 then 0 else (List.range 21).foldl (fun c k => if n > 1048576 * 2 ^ k then k + 1 else c) 1
 
-/-- tl0c's layout_vars for uninitialized globals: the small ones (at most
-1 MiB) in declaration order, then each larger size class in declaration
+/-- tl0c's layout_vars: the initialized globals in declaration order, then
+the small ones (at most 1 MiB), then each larger size class in declaration
 order, each at the next 8-byte aligned offset of the RW segment at
 0x10000000. -/
 def layout (gs : List Global) : List (String × GInfo) × Nat :=
-  let classes := (List.range 22).map fun c => gs.filter fun g => sizeClass g.ty.size == c
-  let (acc, off) := classes.flatten.foldl (fun (acc, off) g =>
+  let classes := (List.range 22).map fun c => gs.filter fun g => g.init.isNone && sizeClass g.ty.size == c
+  let (acc, off) := (gs.filter (·.init.isSome) ++ classes.flatten).foldl (fun (acc, off) g =>
       let a := roundUp8 off
       ((g.name, { addr := dataBase + a, ty := g.ty }) :: acc, a + g.ty.size)) ([], 0)
   (acc.reverse, dataBase + off)
 
 def Env.ofProgram (p : Program) (arenaBase : Nat := defaultArenaBase) : Env :=
   let (gl, e) := layout p.globals
-  { fns := p.fns, globals := gl, dataEnd := e, arenaBase }
+  { fns := p.fns, globals := gl, dataEnd := e, arenaBase,
+    init := p.globals.filterMap fun g => g.init.bind fun bs =>
+      ((gl.find? (·.1 == g.name)).map fun (_, gi) => (gi.addr, bs)) }
 
 def Env.fn? (E : Env) (f : String) : Option Fn := E.fns.find? (·.name == f)
 def Env.glob? (E : Env) (g : String) : Option GInfo := (E.globals.find? (·.1 == g)).map (·.2)
+
+/-- The state a run starts in: memory 0 but for the initialized globals. -/
+def Env.initState (E : Env) : State :=
+  { mem := E.init.foldl (fun m (a, bs) => m.setBytes a bs) Mem.zero }
 
 /-- [a, a + n) lies in the data segment or in the arena's handed-out part. -/
 def Env.valid (E : Env) (s : State) (a n : Nat) : Bool :=
@@ -250,6 +269,59 @@ def intrinsic (E : Env) (i : Intr) (vs : List Word) (s : State) : R Word :=
   | .exit => match vs with | [c] => .halt (.exit c) s | _ => bad
   | .calldepth => match vs with | [] => .ok (BitVec.ofNat 64 s.depth) s | _ => bad
   | .prefetch => match vs with | [_] => .ok 0 s | _ => bad
+  | .vcopy => match vs with
+    | [d, a, n] =>
+      if n.toNat < 16 ∨ n.toNat > 256 then .halt (.ub "vcopy: n outside 16..256") s
+      else if E.valid s a.toNat n.toNat && E.valid s d.toNat n.toNat then
+        .ok 0 { s with mem := s.mem.setBytes d.toNat (s.mem.bytes a.toNat n.toNat) }
+      else .halt (.ub "vcopy outside every object") s
+    | _ => bad
+  | .vzero => match vs with
+    | [d, n] =>
+      if n.toNat < 16 ∨ n.toNat > 256 then .halt (.ub "vzero: n outside 16..256") s
+      else if E.valid s d.toNat n.toNat then
+        .ok 0 { s with mem := s.mem.setBytes d.toNat (List.replicate n.toNat 0) }
+      else .halt (.ub "vzero outside every object") s
+    | _ => bad
+  | .viszero => match vs with
+    | [a, n] =>
+      if n.toNat < 16 ∨ n.toNat > 256 then .halt (.ub "viszero: n outside 16..256") s
+      else if E.valid s a.toNat n.toNat then
+        .ok (bool ((s.mem.bytes a.toNat n.toNat).all (· == 0))) s
+      else .halt (.ub "viszero outside every object") s
+    | _ => bad
+  | .veq => match vs with
+    | [a, b, n] =>
+      if n.toNat < 16 ∨ n.toNat > 256 then .halt (.ub "veq: n outside 16..256") s
+      else if E.valid s a.toNat n.toNat && E.valid s b.toNat n.toNat then
+        .ok (bool (s.mem.bytes a.toNat n.toNat == s.mem.bytes b.toNat n.toNat)) s
+      else .halt (.ub "veq outside every object") s
+    | _ => bad
+  | .load32 => match vs with
+    | [a] => if E.valid s a.toNat 4 then .ok (s.mem.read32 a.toNat) s
+        else .halt (.ub "load32 outside every object") s
+    | _ => bad
+  | .store32 => match vs with
+    | [a, v] =>
+      if v.toNat ≥ 2 ^ 32 then .halt (.trap .u32) s
+      else if E.valid s a.toNat 4 then
+        let bs := [v.extractLsb' 0 8, v.extractLsb' 8 8, v.extractLsb' 16 8, v.extractLsb' 24 8]
+        .ok v { s with mem := s.mem.setBytes a.toNat bs }
+      else .halt (.ub "store32 outside every object") s
+    | _ => bad
+  | .store64nt => match vs with
+    | [a, v] =>
+      if E.valid s a.toNat 8 then .ok v { s with mem := s.mem.write64 a.toNat v }
+      else .halt (.ub "store64_nt outside every object") s
+    | _ => bad
+  | .mfence | .sfence | .fenceSl | .pause => match vs with | [] => .ok 0 s | _ => bad
+  | .elem n k => match vs with
+    | [b, i] => if i.toNat < n then .ok (b + BitVec.ofNat 64 (k * i.toNat)) s else .halt (.trap .bounds) s
+    | _ => bad
+  | .field _ off => match vs with | [b] => .ok (b + BitVec.ofNat 64 off) s | _ => bad
+  | .variant _ _ v => match vs with | [] => .ok (BitVec.ofNat 64 v) s | _ => bad
+  | .cast _ => match vs with | [x] => .ok x s | _ => bad
+  | .mark _ => .ok 1 s
 
 /-- Drop the locals a block declared, keeping the first n. -/
 def R.scope (n : Nat) : R Flow → R Flow
@@ -406,7 +478,9 @@ def runWith (E : Env) (gas : Nat) (s : State := {}) : Outcome :=
   | .ok v s => ⟨.exit v, s.events.reverse⟩
   | .halt h s => ⟨h, s.events.reverse⟩
 
-def run (p : Program) (gas : Nat := 100000000) : Outcome := runWith (Env.ofProgram p) gas
+def run (p : Program) (gas : Nat := 100000000) : Outcome :=
+  let E := Env.ofProgram p
+  runWith E gas E.initState
 
 /-- The bytes written to fd 1, in order. -/
 def Outcome.stdout (o : Outcome) : List (BitVec 8) :=

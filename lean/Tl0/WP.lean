@@ -326,6 +326,7 @@ theorem run_succ (E : Env) (g : Nat) {α : Type} (c : Code α) (s : State) :
         obtain ⟨b, ty⟩ := gi
         cases ty with
         | scalar sc => rfl
+        | agg _ _ => rfl
         | array sc n =>
           dsimp only
           by_cases h : iv.toNat < n

@@ -2,10 +2,15 @@
   The core AST printed back as tl0 source tl0c compiles: binary operators
   with the fewest parentheses tl0c's precedence climbing (gen.tl's
   gen_binop levels) needs, so the two parsers' precedence is tested too.
+  The parser's forms print as the surface tl0 they stand for
+  (Tl0/Surface.lean): loads and stores at places as g[i].f, variants as
+  E.V, casts as E(x), a lowered match as match.
 -/
 import Tl0.Syntax
+import Tl0.Surface
 
 namespace Tl0.Print
+open Tl0.Surface
 
 def BinOp.level : BinOp → Nat
   | .lor => 1 | .land => 2
@@ -31,11 +36,28 @@ partial def expr (min : Nat) : Expr → String
     if lv < min then s!"({s})" else s
   | .lnot a => s!"!{expr 10 a}"
   | .call f args => s!"{f}({args_ args})"
-  | .intr i args => s!"{i.name}({args_ args})"
+  | .intr i args => intr expr i args
   | .write fd b o l => s!"write({expr 1 fd}, {b}, {expr 1 o}, {expr 1 l})"
   | .addr g => s!"bufaddr({g})"
 
 partial def args_ (es : List Expr) : String := ", ".intercalate (es.map (expr 1))
+
+/-- An intrinsic or a parser form, sub-expressions printed by pe. -/
+partial def intr (pe : Nat → Expr → String) (i : Intr) (args : List Expr) : String :=
+  match i, args with
+  | .load8, [a] | .load64, [a] => match placeView a with
+    | some (g, steps) => place pe g steps
+    | none => s!"{i.name}({pe 1 a})"
+  | .variant e v _, _ => s!"{e}.{v}"
+  | .cast e, [x] => s!"{e}({pe 1 x})"
+  | .mark _, _ => "1"
+  | .elem .., _ | .field .., _ => "0"
+  | _, _ => s!"{i.name}({", ".intercalate (args.map (pe 1))})"
+
+partial def place (pe : Nat → Expr → String) (g : String) (steps : List Step) : String :=
+  g ++ String.join (steps.map fun st => match st with
+    | .idx i => s!"[{pe 1 i}]"
+    | .fld f => s!".{f}")
 end
 
 /-- In a user call's arguments a global array is its name (tl0c passes its address). -/
@@ -50,7 +72,23 @@ def expr' : Expr → String
 partial def ind (n : Nat) : String := String.ofList (List.replicate (4 * n) ' ')
 
 mutual
-partial def stmt (d : Nat) : Stmt → String
+partial def stmt (d : Nat) (st : Stmt) : String :=
+  match matchView st with
+  | some (scrut, arms, wild) =>
+    s!"{ind d}match {exprTop scrut} " ++ "{\n" ++
+      String.join (arms.map fun (vs, b) =>
+        s!"{ind (d + 1)}{" | ".intercalate (vs.map exprTop)} => " ++ blk (d + 1) b ++ "\n") ++
+      (match wild with
+       | some w => s!"{ind (d + 1)}_ => " ++ blk (d + 1) w ++ "\n"
+       | none => "") ++ ind d ++ "}\n"
+  | none => stmt0 d st
+
+partial def stmt0 (d : Nat) : Stmt → String
+  | .expr (.intr i [a, v]) =>
+    match i, placeView a with
+    | .store8, some (g, steps) | .store64, some (g, steps) =>
+      s!"{ind d}{place exprU g steps} = {exprTop v};\n"
+    | _, _ => s!"{ind d}{exprTop (.intr i [a, v])};\n"
   | .decl x e => s!"{ind d}let {x} = {exprTop e};\n"
   | .assign x e => s!"{ind d}{x} = {exprTop e};\n"
   | .store g i e => s!"{ind d}{g}[{exprTop i}] = {exprTop e};\n"
@@ -82,7 +120,7 @@ partial def exprU (min : Nat) : Expr → String
     if lv < min then s!"({s})" else s
   | .lnot a => s!"!{exprU 10 a}"
   | .index g i => s!"{g}[{exprU 1 i}]"
-  | .intr i args => s!"{i.name}({", ".intercalate (args.map (exprU 1))})"
+  | .intr i args => intr exprU i args
   | .write fd b o l => s!"write({exprU 1 fd}, {b}, {exprU 1 o}, {exprU 1 l})"
   | e => expr min e
 end
@@ -93,13 +131,35 @@ def scalar : Scalar → String
 def ty : Ty → String
   | .scalar s => scalar s
   | .array s n => s!"[{scalar s}; {n}]"
+  | .agg src _ => src
+
+/-- A string literal tl0c's lexer reads back as bs. -/
+def strLit (bs : List (BitVec 8)) : String :=
+  let esc (c : Char) : String :=
+    if c == '\n' then "\\n" else if c == '\t' then "\\t" else if c == '\r' then "\\r"
+    else if c.toNat == 0 then "\\0" else if c == '\\' then "\\\\" else if c == '"' then "\\\""
+    else c.toString
+  let chars := match String.fromUTF8? (ByteArray.mk (bs.map fun (b : BitVec 8) => b.toNat.toUInt8).toArray) with
+    | some s => s.toList
+    | none => bs.map fun (b : BitVec 8) => Char.ofNat b.toNat
+  "\"" ++ String.join (chars.map esc) ++ "\""
+
+def global (g : Global) : String :=
+  match g.init with
+  | some bs => s!"var {g.name}: {ty g.ty} = {strLit bs};\n"
+  | none => s!"var {g.name}: {ty g.ty};\n"
 
 def fn (f : Fn) : String :=
   let ps := ", ".intercalate (f.params.map (· ++ ": u64"))
   s!"fn {f.name}({ps}) -> u64 " ++ blk 0 f.body ++ "\n"
 
 def program (p : Program) : String :=
-  "@legacy;\n" ++ String.join (p.globals.map fun g => s!"var {g.name}: {ty g.ty};\n") ++
+  "@legacy;\n" ++
+    String.join (p.structs.map fun (n, fs) =>
+      s!"struct {n} " ++ "{ " ++ String.join (fs.map fun (f, t) => s!"{f}: {t}, ") ++ "}\n") ++
+    String.join (p.enums.map fun (n, vs) =>
+      s!"enum {n} " ++ "{ " ++ String.join (vs.map fun (v, k) => s!"{v} = {k}, ") ++ "}\n") ++
+    String.join (p.globals.map global) ++
     String.join (p.fns.map fn)
 
 end Tl0.Print

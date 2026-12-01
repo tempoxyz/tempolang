@@ -41,6 +41,8 @@ structure Corpus where
   targets : List String
   /-- per function, which parameters are addresses -/
   ptrParams : List (String × List Bool)
+  structs : List (String × List (String × String)) := []
+  enums : List (String × List (String × Nat)) := []
 
 mutual
 partial def exprHas (p : Expr → Bool) (e : Expr) : Bool :=
@@ -69,45 +71,44 @@ def pointerParams (fns : List Fn) : List (String × List Bool) := Id.run do
     tbl := fns.map fun f =>
       (f.name, f.params.map fun x =>
         f.body.any (stmtHas fun e => match e with
-          | .intr i (a :: _) => (i == .load8 || i == .load64 || i == .store8 || i == .store64) && mentions x a
+          | .intr i (a :: r) =>
+            ([Intr.load8, .load64, .store8, .store64, .load32, .store32, .store64nt, .vzero, .viszero].contains i
+              && mentions x a) ||
+            ((i == .vcopy || i == .veq) && (mentions x a || (r.head?.map (mentions x)).getD false))
           | .call g as =>
             let ps := (tbl.lookup g).getD []
             (List.range as.length).any fun k => ps.getD k false && as[k]! == .var x
           | _ => false))
   return tbl
 
+/-- rt_fatal(code), the runtime's halt, for corpus code that calls it: exit(code). -/
+def rtFatal : Fn :=
+  { name := "rt_fatal", params := ["c"], body := [.expr (.intr .exit [.var "c"]), .ret (some (.num 0))] }
+
 def corpus (src : String) : Except String Corpus := do
   let toks ← lex src
   let (its, _) ← itemsLenient.run { toks }
-  let mut consts : List (String × Nat) := []
-  let mut globals : Array Global := #[]
-  let mut raw : Array Fn := #[]
-  for it in its do
-    match it with
-    | .const n e => match cval consts e with
-      | .ok v => consts := consts ++ [(n, v)]
-      | .error _ => pure ()
-    | .var n t => match t with
-      | .scalar s => globals := globals.push { name := n, ty := .scalar s }
-      | .array s (.inl k) => globals := globals.push { name := n, ty := .array s k }
-      | .array s (.inr k) => match consts.lookup k with
-        | some v => globals := globals.push { name := n, ty := .array s v }
-        | none => pure ()
-    | .fn f => raw := raw.push f
+  let ctx0 ← Parse.decls its (lenient := true)
+  let mut raw : Array Fn := its.filterMap fun it => match it with | .fn f => some f | _ => none
+  let calls (g : String) (f : Fn) := f.body.any (stmtHas fun e => match e with | .call h _ => h == g | _ => false)
+  if !raw.any (·.name == "rt_fatal") && raw.any (calls "rt_fatal") then raw := #[rtFatal] ++ raw
   -- drop functions that do not resolve, until none is left to drop
   let mut keep := raw.toList
   let mut done := false
   let mut out : List Fn := []
   while !done do
-    let ctx : Parse.Ctx := { consts, globals := globals.toList, fns := keep.map (·.name) }
+    let ctx : Parse.Ctx := { ctx0 with fns := keep.map (·.name) }
     let res := keep.map fun f => (f, f.body.mapM (rstmt ctx))
     let ok := res.filterMap fun (f, r) => match r with | .ok b => some { f with body := b } | .error _ => none
     done := ok.length == keep.length
     keep := keep.filter fun f => ok.any (·.name == f.name)
     out := ok
   let isAlloc := fun (e : Expr) => match e with | .intr .arenaAlloc _ => true | _ => false
-  let targets := out.filter (fun f => !f.params.isEmpty && !f.body.any (stmtHas isAlloc)) |>.map (·.name)
-  return { globals := globals.toList, fns := out, targets, ptrParams := pointerParams out }
+  let targets := out.filter (fun f => !f.params.isEmpty && !f.body.any (stmtHas isAlloc) && f.name != "rt_fatal")
+    |>.map (·.name)
+  return { globals := ctx0.globals, fns := out, targets, ptrParams := pointerParams out,
+           structs := ctx0.structs.map fun (n, fs) => (n, fs.map fun (f, t) => (f, t.show)),
+           enums := ctx0.enums }
 
 /-! Mutations -/
 
@@ -240,8 +241,11 @@ def mutant (c : Corpus) (seed : UInt64) : Program := Id.run do
     let dumpFn : Fn := { name := "dump", params := [], body := dump shown ++ [.ret (some (.num 0))] }
     let mainFn : Fn := { name := "main", params := [], body := [
         .decl "r" (.call "body" []), .expr (.call "dump" []), .ret (some (.var "r"))] }
+    let hasAgg := shown.any fun g => match g.ty with | .agg .. => true | _ => false
     return { globals := { name := "ob", ty := .array .u8 8 } :: c.globals,
-             fns := putFn :: fns ++ [{ name := "body", params := [], body := body.toList }, dumpFn, mainFn] }
+             fns := putFn :: (if hasAgg then [dumpwFn, dumpbFn] else []) ++ fns ++
+               [{ name := "body", params := [], body := body.toList }, dumpFn, mainFn],
+             structs := c.structs, enums := c.enums }
   return gen.run' seed
 
 end Tl0.Mutate

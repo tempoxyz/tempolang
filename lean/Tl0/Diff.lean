@@ -19,24 +19,50 @@ structure Native where
   status : Nat := 0
   stdout : List (BitVec 8) := []
 
-def sh (cmd : String) (args : Array String := #[]) : IO IO.Process.Output :=
-  IO.Process.output { cmd := "sh", args := #["-c", cmd, "sh"] ++ args }
+/-- The harness itself could not start a process (the host's process or
+thread limit), as against tl0c or the program failing. -/
+def forkFailed (msg : String) : Bool :=
+  ["Cannot fork", "Resource temporarily unavailable", "resource exhausted", "fork: retry"].any
+    fun m => (msg.splitOn m).length > 1
 
-/-- Compile src with tl0c (build0) in dir and run it. -/
-def runNative (tl0c dir src : String) : IO Native := do
+/-- sh -c cmd, started again while the host cannot spawn it. -/
+def sh (cmd : String) (args : Array String := #[]) : IO IO.Process.Output := do
+  let spec : IO.Process.SpawnArgs := { cmd := "sh", args := #["-c", cmd, "sh"] ++ args }
+  for k in [0:30] do
+    try return ← IO.Process.output spec
+    catch e => if forkFailed (toString e) then IO.sleep (UInt32.ofNat (100 * (k + 1))) else throw e
+  IO.Process.output spec
+
+/-- Compile src with tl0c (build0) in dir and run it, once. -/
+def runNative1 (tl0c dir src : String) : IO (Native × Bool) := do
   IO.FS.writeFile s!"{dir}/p.tl" (src ++ "\n\x1c")
   let c ← sh "\"$1\" build0 < \"$2/p.tl\" > \"$2/p.elf\"" #[tl0c, dir]
   if c.exitCode != 0 then
-    return { rejected := some ((c.stderr ++ c.stdout).trimAscii.toString.take 300 |>.toString) }
+    let m := (c.stderr ++ c.stdout).trimAscii.toString
+    return ({ rejected := some (m.take 300 |>.toString) }, forkFailed m)
   -- python3 tells a signal (a negative returncode) from an exit status of 128 or more
   let r ← sh ("chmod +x \"$1/p.elf\"; python3 -I -c 'import subprocess, sys\n" ++
     "try:\n r = subprocess.run([\"setarch\", \"x86_64\", \"-R\", sys.argv[1]], stdout=open(sys.argv[2], \"wb\"), " ++
     "stderr=subprocess.DEVNULL, timeout=20).returncode\n" ++
     "except subprocess.TimeoutExpired:\n r = 124\n" ++
     "print(r if r >= 0 else 1000 - r)' \"$1/p.elf\" \"$1/p.out\"") #[dir]
-  let status := r.stdout.trimAscii.toString.toNat?.getD 999
-  let out ← IO.FS.readBinFile s!"{dir}/p.out"
-  return { status, stdout := out.toList.map fun b => BitVec.ofNat 8 b.toNat }
+  -- no status printed: the wrapper never ran the program (or setarch could not exec it)
+  match r.stdout.trimAscii.toString.toNat? with
+  | none => return ({ rejected := some s!"harness: {r.stderr.trimAscii.toString.take 200}" }, true)
+  | some status =>
+    let out ← IO.FS.readBinFile s!"{dir}/p.out"
+    return ({ status, stdout := out.toList.map fun b => BitVec.ofNat 8 b.toNat }, false)
+
+/-- runNative1, again while the harness could not fork (at most 20 tries,
+backing off): a crowded host is not a divergence. -/
+def runNative (tl0c dir src : String) : IO Native := do
+  let mut last : Native := {}
+  for k in [0:20] do
+    let (n, retry) ← runNative1 tl0c dir src
+    if !retry then return n
+    last := n
+    IO.sleep (UInt32.ofNat (200 * (k + 1)))
+  return { last with rejected := some s!"harness: {last.rejected.getD ""}" }
 
 inductive Verdict where
   /-- how it ended (exit, or the trap's kind) and how many bytes it wrote -/
@@ -87,7 +113,8 @@ def check (cfg : Cfg) (p : Program) : IO (Verdict × String) := do
   match Parse.program src with
   | .error e => return (.ub s!"parse: {e}", src)
   | .ok p' =>
-    let o := runWith (Env.ofProgram p' cfg.arenaBase) cfg.gas
+    let E := Env.ofProgram p' cfg.arenaBase
+    let o := runWith E cfg.gas E.initState
     let n ← runNative cfg.tl0c cfg.dir src
     return (classify o n, src)
 
@@ -101,7 +128,9 @@ partial def shrinkExpr : Expr → List Expr
   | .bin op a b => [a, b, .num 0] ++ (shrinkExpr a).map (.bin op · b) ++ (shrinkExpr b).map (.bin op a ·)
   | .lnot a => [a, .num 0] ++ (shrinkExpr a).map .lnot
   | .call f args => [.num 0] ++ (shrinkList args).map (.call f ·)
-  | .intr i args => args ++ [.num 0] ++ (shrinkList args).map (.intr i ·)
+  | .intr i args =>
+    -- a parser form's operands are addresses or indexes: shrink inside them only
+    (if i.isForm then [] else args) ++ [.num 0] ++ (shrinkList args).map (.intr i ·)
   | .write .. => [.num 0]
   | .addr _ => []
 
