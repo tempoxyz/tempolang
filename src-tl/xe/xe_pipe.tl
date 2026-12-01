@@ -697,6 +697,43 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     return xe_ld32(mem_sl(bufaddr(xpp_refs), XPP_REFB, wmul(i, 4), 4));
 }
 
+// TL_PIPE's queue log (src-tl/xe/xe_pp.tl): while xpp_lg_cap is not 0 the ops a
+// build makes on xe's queue (a ref back to its head, xpp_requeue: a cut, or
+// a failed build's refs; to its tail with a try counted, xpp_retry: a
+// failed transaction) are logged in order instead, then made once the block
+// is built on (xe_pp.tl xpb_commit), or dropped with the block, whose selection
+// then goes back whole: a block executed ahead and dropped leaves the queue
+// as it found it. Each ref of a selection is logged at most once (it leaves
+// the block when logged).
+var xpp_lg_cap: u64;                 // the log's room: PR_MAXTX while logging, 0 off
+var xpp_lg: [u64; PR_MAXTX];         // ref | op << 32 (0 to the head, 1 to the tail)
+var xpp_lg_n: u64;
+fn xpp_lgput(r: u64, op: u64) -> u64 {
+    let i = xpp_lg_n;
+    if i >= xpp_lg_cap || i >= PR_MAXTX {
+        // (never: a ref is logged once a selection) the op made now
+        if op == 1 {
+            return xe_src_retry(r);
+        }
+        return xe_src_requeue(r);
+    }
+    xpp_lg[i] = (r & 4294967295) | (op << 32);
+    xpp_lg_n = wadd(i, 1);
+    return 1;
+}
+fn xpp_requeue(r: u64) -> u64 {
+    if xpp_lg_cap != 0 {
+        return xpp_lgput(r, 0);
+    }
+    return xe_src_requeue(r);
+}
+fn xpp_retry(r: u64) -> u64 {
+    if xpp_lg_cap != 0 {
+        return xpp_lgput(r, 1);
+    }
+    return xe_src_retry(r);
+}
+
 // Every ref of the block being built back to the queue's head, in order.
 fn xpp_back_all() -> u64 {
     let n = xpp_n;
@@ -705,7 +742,7 @@ fn xpp_back_all() -> u64 {
     }
     while n > 0 fuel PR_MAXTX {
         n = n - 1;
-        xe_src_requeue(xe_ld32(bufaddr(xpp_refs) + n * 4));
+        xpp_requeue(xe_ld32(bufaddr(xpp_refs) + n * 4));
     }
     xpp_n = 0;
     return 0;
@@ -804,7 +841,7 @@ fn xpp_hints(b: u64) -> u64 {
     while k > cut fuel PR_MAXTX {
         k = k - 1;
         if wadd(b, k) < PR_MAXTX {
-            xe_src_requeue(xpp_ref(wadd(b, k)));
+            xpp_requeue(xpp_ref(wadd(b, k)));
         }
         xpp_l_cut = wadd(xpp_l_cut, 1);
     }
@@ -817,7 +854,7 @@ fn xpp_hints(b: u64) -> u64 {
     while k < cut && j <= wadd(b, k) && wadd(b, k) < PR_MAXTX fuel PR_MAXTX {
         let r = xpp_ref(wadd(b, k));
         if load8(sk + k) == 1 {
-            xe_src_retry(r);
+            xpp_retry(r);
             xpp_l_struck = wadd(xpp_l_struck, 1);
         } else {
             if j < PR_MAXTX {

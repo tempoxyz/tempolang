@@ -86,6 +86,9 @@ PST=${PIPE_ST-}
 # lone validator proposing through xe's pipeline, after node/pipe_cand.tl
 # (every proposal kept in JOURNAL.cand before the vote, as PIPE_PROPOSE=1's)
 [ -n "${XE_GLUE:-}" ] && VGP="$S/node/pipe_cand.tl $XE_GLUE"
+# with PIPE_PROPOSE=1: node/pipe.tl and xe's provider first (sources.sh
+# XE_PIPE_FILES): the glue proposes through pp_propose with TL_PIPE=1
+[ -n "${XE_GLUE:-}" ] && [ -n "${XE_PIPE_FILES:-}" ] && VGP="$XE_PIPE_FILES $S/node/pipe_cand.tl $XE_GLUE"
 SD2=$(mktemp -d)
 HEAD="$S/rt.tl $S/world/os.tl $S/sys.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"

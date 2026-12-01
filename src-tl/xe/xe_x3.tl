@@ -2932,7 +2932,7 @@ fn x3_keys(h: u64) -> u64 {
             z = z - 1;
             if x3_rsn[z] != 0 {
                 x3_why(x3_rsn[z]);
-                xe_src_requeue(xe_ld32(mem_sl(tb, XPP_REFB, wmul(z, 4), 4)));
+                xpp_requeue(xe_ld32(mem_sl(tb, XPP_REFB, wmul(z, 4), 4)));
                 xpp_l_cut = wadd(xpp_l_cut, 1);
             }
         }

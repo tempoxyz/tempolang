@@ -35,4 +35,8 @@ PST=${PIPE_ST-}
 # XE_PIPE=1 (with STATE_FILES=xe): proposals through xe's pipeline
 # (src-tl/xe/xe_pipe.tl)
 [ -n "$XE_FILES" ] && [ "${XE_PIPE:-0}" = 1 ] && NBP="$S/drivers/node_build_xe.tl"
+# with PIPE_PROPOSE=1 too: node/pipe.tl and xe's provider (sources.sh
+# XE_PIPE_FILES), proposals through pp_propose when TL_PIPE=1 (xe_pp.tl
+# xe_pp_glue); drivers/node_build_xe_pp.tl: the journal's test kill, none
+[ -n "$XE_FILES" ] && [ "${XE_PIPE:-0}" = 1 ] && [ -n "$XE_PIPE_FILES" ] && NBP="$XE_PIPE_FILES $S/drivers/node_build_xe_pp.tl $S/drivers/node_build_xe.tl"
 "$TLC" build0 $HEAD $CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $S/node/voter.tl $S/node/propose.tl $S/node/admok.tl $S/node/pr_lane.tl $S/node/enc_bnd.tl $S/node/pr_hx.tl $S/node/pr_held.tl $S/node/vpx.tl $S/node/vt_cert_none.tl $S/node/val_rpc_none.tl $XE_FILES $S/drivers/node_build.tl $NBP $JITCK -o "$O"

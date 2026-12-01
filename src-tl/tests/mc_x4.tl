@@ -68,6 +68,7 @@ const MX_MAXN = 16;
 var xe_x4: u64;
 var x3_jset: u64;
 var imp_b_cut: u64;
+var imp_b_xdr: u64;    // node/import.tl's: 0, TL_PIPE's deferred answers (xe_x4.tl x4_keep_ans) are not modeled
 var xpp_n: u64;
 var imp_kept_used: u64;
 var imp_kept: u64;

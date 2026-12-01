@@ -209,7 +209,20 @@ var xgg_k22: [u8; 8] = "fhx";
         xgg_nospec(nv);
     }
     xgg_full_init();
-    let r = xg_propose(parent, view, ts_ms, out);
+    let r = 0;
+    if nv <= 1 {
+        // TL_PIPE=1 (xe_pp.tl, with PIPE_PROPOSE=1): through node/pipe.tl,
+        // the block returned executed in the call before; our own DKG
+        // dealer log (vg_can_log: below the epoch's boundary) carried in the
+        // header it seals, as node/pipe_glue.tl carries it
+        let xok = 0;
+        if vt_extra_n != 0 && vt_extra_n == vd_dlogn && vt_extra == bufaddr(vd_dlog) {
+            xok = 1;
+        }
+        r = xe_pp_glue(parent, view, ts_ms, out, xok);
+    } else {
+        r = xg_propose(parent, view, ts_ms, out);
+    }
     xgg_full_after(r);
     if r != 1 {
         if xpp_xfail == 1 {
@@ -264,6 +277,7 @@ var xgg_k22: [u8; 8] = "fhx";
         vg_kv(bufaddr(xgg_k21), 8, xpp_n_fnote);
     }
     vg_kv(bufaddr(xgg_k22), 8, xpp_n_fhx);
+    xe_pp_xp();                     // TL_PIPE=1's (src-tl/xe/xe_pp.tl): pp=1 pp_piped= pp_wait_us= ...
     xe_summary();                   // the kernel's counters (src-tl/xe/xe_nb.tl; nothing with TL_XE off)
     x3_summary();                   // TL_XE=3's (src-tl/xe/xe_x3.tl)
     x3v_summary();                  // TL_XE_VERIFY=1's (src-tl/xe/xe_x3v.tl)

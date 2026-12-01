@@ -47,3 +47,11 @@ fn tcx_x4() -> u64 {
 fn tcx_shcredit() -> u64 {
     return 0;
 }
+
+// TL_XE_PP_CANARY (TL_PIPE's xe provider, xe/xe_pp.tl and
+// node/pipe_st_r3.tl): 1 the real seal's receipts root flipped, 2 the
+// provisional header carries a receipts root, 3 the third state root taken
+// is the one before
+fn tcx_pp() -> u64 {
+    return 0;
+}

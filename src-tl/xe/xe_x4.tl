@@ -106,7 +106,12 @@ const X4_LOGM = 507;               // transferWithMemo's: 0xf9 0x01 0xf8, 157 + 
 // the header and the list's header in front of them (x4_rs_block)
 const X4_BODY = 131072;            // where the items start: room for the block's header before them
 const X4_BB = 8519680;             // X4_BODY + XPP_CAP
-const X4_SHT = 9043968;            // the shared region: Z's control region (X4_SHB), then the block buffer (X4_BB)
+// two such buffers, by the block serial's parity (block serial b's list at
+// (b & 1) * X4_BB + X4_BODY): Z writes block N + 1's list while N's bytes,
+// sealed later under TL_PIPE's deferred roots (src-tl/xe/xe_pp.tl), are
+// still in the other (docs/engine/xe_pipe_roots.md step 2)
+const X4_BB2 = 17039360;           // 2 * X4_BB
+const X4_SHT = 17563648;           // the shared region: Z's control region (X4_SHB), then the block buffers (X4_BB2)
 
 var x4_sh: u64;                    // Z's control region (shared), mapped once before the fork
 var x4_vb: u64;                    // Z: its values (private)
@@ -125,7 +130,7 @@ var x4_kforced: u64;               // L: 1 when x4_start turned imp_keep on (no 
 var x4_txr: u64;                   // TL_XE4_TXR
 var x4_rseal: u64;                 // TL_XE_RSEAL's value: 1, the transactions root and list are Z's, L writes the header only
 var x4_bb: u64;                    // the block buffer (X4_BB bytes, shared) with TL_XE_RSEAL
-var x4_bz: u64;                    // the block serial whose sealed block is in x4_bb, from x4_bs (x4_rs_block); 0: in xpp_buf
+var x4_bz: u64;                    // the block serial whose sealed block is in x4_bb, from x4_bs (x4_rs_at); 0: in xpp_buf
 var x4_bs: u64;
 var x4_ready: u64;
 var x4_zero: [u8; 32];
@@ -168,6 +173,28 @@ var x4_l_bkus: u64;
 var x4_n_txus: u64;
 var x4_n_bkus: u64;
 var x4_n_rs: u64;
+// TL_PIPE's deferred roots (src-tl/xe/xe_pp.tl: the provisional seal takes
+// no root): in xe_pp_build's builds (node/import.tl imp_b_xdr) x4_take leaves Z's answer to
+// the block's FIN for later (x4_dseq, x4_dblk). L copies it into x4_a*
+// (two entries, by the block serial's parity) once Z answered: at the next
+// block's HOT post, which waits for it anyway, or when the real seal asks
+// for it (x4_ans), so Z's control page can take the next block's posts.
+var x4_dseq: u64;                  // the deferred FIN's sequence number (0: none pending)
+var x4_dblk: u64;                  // its block serial
+var x4_ak: [u64; 2];               // the block serial each entry holds (0 none)
+var x4_aerr: [u64; 2];
+var x4_atxr: [u64; 2];             // its request's X4_C_TXR, X4_C_BODY and X4_C_N
+var x4_abody: [u64; 2];
+var x4_an: [u64; 2];
+var x4_abt: [u64; 2];              // Z's X4_C_BT, X4_C_BLH, X4_C_BOK
+var x4_ablh: [u64; 2];
+var x4_abok: [u64; 2];
+var x4_arr: [u8; 64];              // its receipts root, transactions root and hot bloom
+var x4_atr: [u8; 64];
+var x4_abl: [u8; 512];
+var x4_l_dwus: u64;                // us L waited for a deferred answer (x4_ans) in this proposal
+var x4_n_dwus: u64;
+var x4_n_dkeep: u64;               // deferred answers kept
 
 // The shared region (X4_SHT bytes, mapped once before Z's fork): Z's
 // control region, then TL_XE_RSEAL's block buffer, touched only when used.
@@ -189,18 +216,18 @@ var x4_n_rs: u64;
     return x4_bc;
 }
 
-@span(return, X4_BB) fn x4_bbm() -> u64 {
-    return mem_sl(x4_regm(), X4_SHT, X4_SHB, X4_BB);
+@span(return, X4_BB2) fn x4_bbm() -> u64 {
+    return mem_sl(x4_regm(), X4_SHT, X4_SHB, X4_BB2);
 }
 // The last sealed block's first byte (xe_pipe.tl xpp_len bytes): in x4_bb
 // when x4_rs_block wrote it, else xpp_buf.
 @span(return, XPP_CAP) fn x4_bkp() -> u64 {
-    if x4_bz != 0 && x4_bs <= X4_BODY {
-        return mem_sl(x4_bbm(), X4_BB, x4_bs, XPP_CAP);
+    if x4_bz != 0 && x4_bs <= X4_BB + X4_BODY {
+        return mem_sl(x4_bbm(), X4_BB2, x4_bs, XPP_CAP);
     }
     if xpp_buf == 0 {
         // (never: the proposal's start maps it, xe_pipe.tl xpp_init)
-        return mem_sl(x4_bbm(), X4_BB, 0, XPP_CAP);
+        return mem_sl(x4_bbm(), X4_BB2, 0, XPP_CAP);
     }
     return xpp_buf;
 }
@@ -389,6 +416,7 @@ fn x4_hot(h: u64, n: u64) -> u64 {
     }
     x4_l_wus = 0;
     x4_l_zns = 0;
+    x4_keep_ans();                   // a deferred answer (TL_PIPE) before the page takes this block's posts
     let kept = imp_kept_m();
     let cum = 0;
     let off = 0;
@@ -586,6 +614,14 @@ fn x4_take(t0: X4Fin) -> u64 {
     if t0 == 0 {
         return 0;
     }
+    if imp_b_xdr != 0 {
+        // TL_PIPE's deferred roots: the answer is read at the real seal
+        x4_dseq = x4_seq;
+        x4_dblk = x4_blk;
+        x4_n_blk = wadd(x4_n_blk, 1);
+        x4_n_hot = wadd(x4_n_hot, x4_h);
+        return 0;
+    }
     let tw = imp_now_us();
     let e = x4_wait(x4_seq);
     if e != 0 {
@@ -622,6 +658,119 @@ fn x4_take(t0: X4Fin) -> u64 {
     return 0;
 }
 
+// ---- L: the deferred answers (TL_PIPE, src-tl/xe/xe_pp.tl) --------------------------
+// The deferred answer copied into its entry once Z gave it (the page's
+// last answer is the deferred FIN's): 1 when kept now.
+fn x4_keep_ans() -> u64 {
+    if x4_dseq == 0 || x4_seq != x4_dseq || x4_rd(X4_C_DONE) != x4_dseq {
+        return 0;
+    }
+    let e = x4_rd(X4_C_ERR);
+    let q = x4_dblk & 1;
+    x4_ak[q] = x4_dblk;
+    x4_aerr[q] = e;
+    x4_atxr[q] = x4_rd(X4_C_TXR);
+    x4_abody[q] = x4_rd(X4_C_BODY);
+    x4_an[q] = x4_rd(X4_C_N);
+    x4_abt[q] = x4_rd(X4_C_BT);
+    x4_ablh[q] = x4_rd(X4_C_BLH);
+    x4_abok[q] = x4_rd(X4_C_BOK);
+    xe_cp32(mem_sl(bufaddr(x4_arr), 64, 32 * q, 32), x4_c32(X4_C_RR));
+    xe_cp32(mem_sl(bufaddr(x4_atr), 64, 32 * q, 32), x4_c32(X4_C_TR));
+    rlp_copy(mem_sl(bufaddr(x4_abl), 512, 256 * q, 256), mem_sl(x4_shm(), X4_SHB, X4_C_BL, 256), 256);
+    x4_l_zns = x4_rd(X4_C_ZNS);
+    x4_n_zns = wadd(x4_n_zns, x4_l_zns);
+    x4_dseq = 0;
+    x4_n_dkeep = wadd(x4_n_dkeep, 1);
+    return 1;
+}
+// Block serial blk's answer kept (waited for when it is the page's last
+// post): 1 when its entry holds it and Z gave no error, else 0 (Z was not asked, or the
+// answer was overwritten: never while the pipeline keeps one block ahead).
+fn x4_ans(blk: u64) -> u64 {
+    if blk == 0 {
+        return 0;
+    }
+    let q = blk & 1;
+    if x4_ak[q] == blk {
+        return x4_ans_ok(q);
+    }
+    if x4_dseq == 0 || x4_dblk != blk {
+        return 0;
+    }
+    let tw = imp_now_us();
+    x4_wait(x4_dseq);
+    x4_l_dwus = wadd(x4_l_dwus, wsub(imp_now_us(), tw));
+    x4_n_dwus = wadd(x4_n_dwus, wsub(imp_now_us(), tw));
+    x4_keep_ans();
+    if x4_ak[q] == blk {
+        return x4_ans_ok(q);
+    }
+    return 0;
+}
+// 1 when entry q's answer is Z's roots (no error: a block Z refused is
+// sealed on the sequential path, whose x4_take halts on it), else 0.
+fn x4_ans_ok(q: u64) -> u64 {
+    if x4_aerr[q & 1] != 0 {
+        return 0;
+    }
+    return 1;
+}
+// Z's hot receipts' log lists written for the block of the last HOT post
+// (its answer, or a later one, given): before node/voter.tl vt_rx_save
+// copies imp_kept_logs at a provisional seal, which takes no root.
+fn x4_logs_wait() -> u64 {
+    if x4_seq == 0 {
+        return 0;
+    }
+    let d = x4_rd(X4_C_DONE);
+    if d == x4_seq || (x4_dseq != 0 && d == x4_dseq) {
+        return 0;
+    }
+    if x4_dseq != 0 && x4_dseq == x4_seq {
+        // (the FIN followed the HOT: Z answers the latest post)
+        x4_ans(x4_dblk);
+        return 0;
+    }
+    x4_wait(x4_seq);
+    return 0;
+}
+// Entry blk's receipts root into rr32, its hot bloom ORed into bl (256
+// bytes), and its transactions root into txr32 when Z computed it: 1, else
+// 0 (no transactions root: TL_XE4_TXR and TL_XE_RSEAL off).
+@span(rr32, 32, bl, 256, txr32, 32) fn x4_ans_roots(blk: u64, rr32: u64, bl: u64, txr32: u64) -> u64 {
+    let q = blk & 1;
+    xe_cp32(rr32, mem_sl(bufaddr(x4_arr), 64, 32 * q, 32));
+    let sb = mem_sl(bufaddr(x4_abl), 512, 256 * q, 256);
+    let i = 0;
+    while i <= 248 fuel 32 {
+        store64(bl + i, load64(bl + i) | load64(sb + i));
+        i = i + 8;
+    }
+    if x4_atxr[q] != 1 {
+        return 0;
+    }
+    xe_cp32(txr32, mem_sl(bufaddr(x4_atr), 64, 32 * q, 32));
+    return 1;
+}
+// 1 when entry blk holds Z's transactions list of the block's n
+// transactions (TL_XE_RSEAL): the list's serial the block's.
+fn x4_ans_list(blk: u64, n: u64) -> u64 {
+    let q = blk & 1;
+    if x4_rseal != 1 || x4_bb == 0 || x4_ak[q] != blk || x4_aerr[q] != 0 || x4_atxr[q] != 1 || x4_abody[q] != 1 {
+        return 0;
+    }
+    if x4_abok[q] != blk || x4_an[q] != n {
+        return 0;
+    }
+    return 1;
+}
+// The block around entry blk's list (x4_rs_at), for the real seal.
+@after(pr_fee_own) @span(sr, 32, txr, 32, rr, 32, bl, 256) fn x4_ans_block(blk: u64, ts_ms: Millis, view: View, sr: u64, txr: u64, rr: u64, bl: u64, gas: Gas) -> u64 {
+    let q = blk & 1;
+    return x4_rs_at(blk, x4_abt[q], x4_ablh[q], ts_ms, view, sr, txr, rr, bl, gas);
+}
+
 // ---- L: the seal from Z's transactions list (TL_XE_RSEAL=1) --------------------------
 // 1 when Z's answer to this block's FIN holds its transactions root and its
 // transactions list (x4_bb): the block x4_take took (x4_tk) of n
@@ -651,8 +800,15 @@ fn x4_rs_ok(n: u64) -> u64 {
 // xpp_hoff and xpp_hlen set (the header item's offset from x4_bkp), else 0
 // (nothing set: the caller builds the block on L).
 @after(pr_fee_own) @span(sr, 32, txr, 32, rr, 32, bl, 256) fn x4_rs_block(ts_ms: Millis, view: View, sr: u64, txr: u64, rr: u64, bl: u64, gas: Gas) -> u64 {
-    let t = x4_rd(X4_C_BT);
-    let lh = x4_rd(X4_C_BLH);
+    return x4_rs_at(x4_blk, x4_rd(X4_C_BT), x4_rd(X4_C_BLH), ts_ms, view, sr, txr, rr, bl, gas);
+}
+// x4_rs_block around block serial blk's list (in the buffer of its
+// parity; t the items' bytes, lh the list's header bytes).
+@after(pr_fee_own) @span(sr, 32, txr, 32, rr, 32, bl, 256) fn x4_rs_at(blk: u64, t: u64, lh: u64, ts_ms: Millis, view: View, sr: u64, txr: u64, rr: u64, bl: u64, gas: Gas) -> u64 {
+    let base = wmul(blk & 1, X4_BB);
+    if blk == 0 {
+        return 0;
+    }
     if xpp_buf == 0 || lh == 0 || lh > 9 || t > XPP_CAP {
         return 0;
     }
@@ -673,11 +829,11 @@ fn x4_rs_ok(n: u64) -> u64 {
     mem_copy(xpp_buf + bh, xpp_buf + 9, hl);
     xpp_p = 0;
     xpp_hdr(0xc0, pay);
-    let s = wsub(X4_BODY, front);
+    let s = wadd(base, wsub(X4_BODY, front));
     let fh = wadd(bh, hl);
-    mem_copy(mem_sl(x4_bbm(), X4_BB, s, fh), xpp_buf, fh);
+    mem_copy(mem_sl(x4_bbm(), X4_BB2, s, fh), xpp_buf, fh);
     x4_bs = s;
-    x4_bz = x4_blk;
+    x4_bz = blk;
     xpp_hoff = bh;
     xpp_hlen = hl;
     xpp_len = wadd(bh, pay);
@@ -1100,10 +1256,10 @@ fn x4_zgen(typ: u64, st: u64, cum: u64, lo: u64, ll: u64, o: u64) -> u64 {
         return 0;
     }
     let len = wadd(hl, rl);
-    if o > X4_BB - 9 || len > X4_BB - o {
+    if o > X4_BB2 - 9 || len > X4_BB2 - o {
         return 0;
     }
-    let hd = mem_sl(x4_bbm(), X4_BB, o, 9);
+    let hd = mem_sl(x4_bbm(), X4_BB2, o, 9);
     if hl == 1 {
         store8(hd, wadd(0x80, rl) & 255);
     } else if hl > 1 {
@@ -1111,7 +1267,7 @@ fn x4_zgen(typ: u64, st: u64, cum: u64, lo: u64, ll: u64, o: u64) -> u64 {
         store8(hd, wadd(0xb7, k) & 255);
         x4_be(mem_sl(hd, 9, 1, 8), rl, k);
     }
-    mem_copy(mem_sl(x4_bbm(), X4_BB, wadd(o, hl), rl), raw, rl);
+    mem_copy(mem_sl(x4_bbm(), X4_BB2, wadd(o, hl), rl), raw, rl);
     return len;
 }
 // Z, TL_XE_RSEAL: the list's end (the ommers' and withdrawals' empty lists
@@ -1119,18 +1275,19 @@ fn x4_zgen(typ: u64, st: u64, cum: u64, lo: u64, ll: u64, o: u64) -> u64 {
 // and the words L reads (x4_rs_ok): 0, else X4_E_BUF. TL_XE4_CANARY=3
 // flips a bit of the first item's first byte, so the chain must differ.
 fn x4_zlist(bo: u64, blk: u64) -> u64 {
-    if bo < X4_BODY || bo > X4_BB - 2 {
+    let base = wmul(blk & 1, X4_BB);
+    if bo < wadd(base, X4_BODY) || bo > wsub(wadd(base, X4_BB), 2) {
         return X4_E_BUF;
     }
-    let t = wsub(bo, X4_BODY);
-    let e2 = mem_sl(x4_bbm(), X4_BB, bo, 2);
+    let t = wsub(bo, wadd(base, X4_BODY));
+    let e2 = mem_sl(x4_bbm(), X4_BB2, bo, 2);
     store8(e2, 0xc0);
     store8(e2 + 1, 0xc0);
     let lh = xpp_hlen_of(t);
     if lh > 9 {
         return X4_E_BUF;
     }
-    let d = mem_sl(x4_bbm(), X4_BB, wsub(X4_BODY, lh), 9);
+    let d = mem_sl(x4_bbm(), X4_BB2, wsub(wadd(base, X4_BODY), lh), 9);
     if lh < 2 {
         store8(d, wadd(0xc0, t) & 255);
     } else {
@@ -1139,7 +1296,7 @@ fn x4_zlist(bo: u64, blk: u64) -> u64 {
         x4_be(mem_sl(d, 9, 1, 8), t, k);
     }
     if tcx_x4() == 3 && t > 0 {
-        let c = mem_sl(x4_bbm(), X4_BB, X4_BODY, 1);
+        let c = mem_sl(x4_bbm(), X4_BB2, wadd(base, X4_BODY), 1);
         store8(c, (load8(c) ^ 1) & 255);
     }
     x4_wr(X4_C_BT, t);
@@ -1266,7 +1423,7 @@ fn x4_zlist(bo: u64, blk: u64) -> u64 {
                 body = 1;
             }
             x4_wr(X4_C_BOK, 0);
-            let bo = X4_BODY;
+            let bo = wadd(wmul(blk & 1, X4_BB), X4_BODY);
             let j = 0;
             while j < n && j < PR_MAXTX fuel PR_MAXTX {
                 let rf2 = load64(x4_ref(j)) & X3_U32;

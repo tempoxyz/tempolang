@@ -126,6 +126,13 @@ PC="$PC$DEX_MODULES"
 # node/val_glue_prop.tl.
 XE_FILES=""
 XE_GLUE=""
+# STATE_FILES=xe with PIPE_PROPOSE=1: node/pipe.tl with xe's build provider
+# (PIPE_XE, default src-tl/xe/xe_pp.tl: docs/engine/xe_pipe_roots.md step
+# 3) and its store interface over the in-memory state (node/pipe_st_sf.tl's
+# overlay rename, node/pipe_st_r3.tl's deferred root through r3; over disk3
+# both are node/state_disk3_pipe.tl's), which the builder and the validator
+# link after XE_FILES; xe/xe_pp_none.tl leaves XE_FILES
+XE_PIPE_FILES=""
 # r3's workers default to half the CPUs, no more than the cgroup's memory
 # holds at SR3_WMIB MiB each (store/state_r3.tl, lib/layout.tl ly_r3): the
 # full node mirrors its state into the mempool process, xe's intake does
@@ -141,8 +148,14 @@ if [ "${STATE_FILES:-}" = xe ]; then
   if [ "${XE_COLD:-}" = disk3 ]; then
     XE_FILES=$(echo " $XE_FILES " | sed "s| $S/xe/xe_nst.tl | $S/xe/xe_nst_d3.tl |")
     STATE_FILES=disk3
+    XPST=""
   else
     STATE_FILES=full
+    XPST="$S/node/pipe_st_sf.tl $S/node/pipe_st_r3.tl"
+  fi
+  if [ "${PIPE_PROPOSE:-0}" = 1 ]; then
+    XE_FILES=$(echo " $XE_FILES " | sed "s| $S/xe/xe_pp_none.tl | |; s|^ *||; s| *$||")
+    XE_PIPE_FILES="$S/node/pipe.tl $XPST ${PIPE_XE:-$S/xe/xe_pp.tl}"
   fi
   # xe's intake (src-tl/xe/xe_in.tl): node/rpc_files.sh links this copy of
   # rpc_fw.tl with FW_XE = 1, then xe_in.tl; scripts/node-devnet/build-validator.sh
