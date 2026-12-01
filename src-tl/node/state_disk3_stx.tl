@@ -123,8 +123,14 @@ const D3X_GEN = 360;               // the generation + 1 (0: none yet)
 const D3X_GCL = 368;               // the close + 1 of its pages' block (0: not known)
 // The stager's bell: every publish and restart request bumps it, and the
 // stager reads it before it looks at R3REQ and PUT and sleeps on it, so a
-// request wakes a stager asleep for an entry (validator)
+// request wakes a stager asleep for an entry. One writer per half of its
+// futex word (d3x_bell), so no bump is lost once the publisher is another
+// process (docs/engine/disk3_states.md machine 33): D3X_BELL_PUB, the low 16
+// bits, the publisher's (D3XPub); D3X_BELL_REQ, the next 16, the
+// validator's restart requests
 const D3X_BELL = 376;
+const D3X_BELL_PUB = 0;
+const D3X_BELL_REQ = 1;
 // Who publishes entries (d3x_pub), a three-state machine in one word:
 // D3X_PUB_OWNER (0) the validator, the record table's owner, from the open;
 // -> D3X_PUB_HANDED (1) at d3x_pub_hand, before the fork of the process that
@@ -838,6 +844,18 @@ fn d3x_head_block() -> u64 {
     return v3t_cp32(out32, 32, 0, d3x_croot(), 32, 0);
 }
 
+// The bell rung by its writer's half (D3X_BELL_PUB or D3X_BELL_REQ): that
+// half's 16 bits stepped (wrapping), the other half untouched, then the
+// stager woken. The stager compares the whole word, so either step wakes it.
+@pre(half <= 1) fn d3x_bell(half: u64) -> u64 {
+    let at = wadd(D3X_BELL, wmul(half, 2));
+    let c = d3x_cbase();
+    let v = pf_r16(c, D3X_CRB, at);
+    pf_w16(c, D3X_CRB, at, wadd(v, 1) & 65535);
+    r3s_wake(d3x_cwp(D3X_BELL));
+    return 0;
+}
+
 // --- the publisher (D3XPub) -------------------------------------------------------------
 
 // 1 in the process that publishes entries (see D3XPub), else 0.
@@ -1344,8 +1362,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
     v3t_cp32(bufaddr(d3x_hroot), 32, 0, root, 32, 0);
     d3x_put = wadd(q, 1);
     d3x_cw(D3X_PUT, d3x_put);
-    d3x_cw(D3X_BELL, wadd(d3x_cr(D3X_BELL), 1));
-    r3s_wake(d3x_cwp(D3X_BELL));
+    d3x_bell(D3X_BELL_PUB);
     return 0;
 }
 
@@ -1822,8 +1839,7 @@ fn d3x_r3_request(nw: u64, fl: u64) -> u64 {
     d3x_cw(D3X_R3ARG, nw);
     d3x_cw(D3X_R3FL, fl);
     d3x_cw(D3X_R3REQ, n);
-    d3x_cw(D3X_BELL, wadd(d3x_cr(D3X_BELL), 1));
-    r3s_wake(d3x_cwp(D3X_BELL));
+    d3x_bell(D3X_BELL_REQ);
     // the wait sleeps on the ACK it checked: an answer stored after that
     // read changes the word, so the wait returns at once
     let it = 0;
