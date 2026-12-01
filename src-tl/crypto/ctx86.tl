@@ -47,7 +47,30 @@ var cx_m_jcc: [u8; 64] = ": conditional jump that is neither the trap nor a loop
 var cx_m_jun: [u8; 64] = ": conditional jump to a label no if, loop, && or || names\n";
 var cx_m_call: [u8; 64] = ": call to a function that is not ct_\n";
 var cx_fn_start: [u64; MAX_FN];
+// the end of function i's code: the next function with code's start, or
+// asm_len (CX_NOCODE for a function tl0c emitted no code for)
+var cx_fn_end: [u64; MAX_FN];
 var cx_nviol: u64;
+// a function tl0c emitted no code for (inlined into every caller and
+// dropped, such as a forwarder whose @ghost parameters are erased): its
+// start and end; its code is checked where it was inlined
+const CX_NOCODE = 0x8000000000000000;
+// the first function's code with code of its own (runtime glue before it)
+var cx_code0: u64;
+var cx_m_stop: [u8; 64] = "ctx86: FAIL: stopped before its report, exit ";
+
+// Stop with exit code c, saying so: ctx86 never ends without a report or
+// this line, so a caller cannot read a silent stop as no violation.
+fn cx_stop(c: u64) -> ! {
+    flush();
+    cx_puts(cx_m_stop, 64);
+    put_num(c);
+    put('
+');
+    flush();
+    rt_fatal(c);
+    return 0;
+}
 
 // The NUL-terminated string at a (n bytes mapped; stops at n).
 @span(a, n)
@@ -110,11 +133,11 @@ fn cx_add_file(off: u64, n: u64) -> u64 {
         cx_puts(cx_path, 512);
         put('\n');
         flush();
-        rt_fatal(2);
+        cx_stop(2);
     }
     let l = len;
     if l >= MAX_SRC - 2 {
-        rt_fatal(3);
+        cx_stop(3);
     }
     // every read but the last adds a byte, so MAX_SRC reads fill src
     let it = 0;
@@ -124,11 +147,11 @@ fn cx_add_file(off: u64, n: u64) -> u64 {
             break;
         }
         if r > MAX_SRC - l {
-            rt_fatal(2);
+            cx_stop(2);
         }
         l = l + r;
         if l + 2 >= MAX_SRC {
-            rt_fatal(3);
+            cx_stop(3);
         }
         it = it + 1;
     }
@@ -152,7 +175,7 @@ fn cx_add_file(off: u64, n: u64) -> u64 {
 fn cx_read_list() -> u64 {
     let n = cx_argv(1);
     if n > 511 {
-        rt_fatal(2);
+        cx_stop(2);
     }
     cx_arg[n] = 0;
     let fd = cx_open(bufaddr(cx_arg));
@@ -161,7 +184,7 @@ fn cx_read_list() -> u64 {
         cx_puts(cx_arg, 512);
         put('\n');
         flush();
-        rt_fatal(2);
+        cx_stop(2);
     }
     let m = 0;
     let it = 0;
@@ -175,7 +198,7 @@ fn cx_read_list() -> u64 {
     }
     cx_close(fd);
     if m > 65535 {
-        rt_fatal(2);
+        cx_stop(2);
     }
     let i = 0;
     // each path takes at least one byte of the list
@@ -206,7 +229,7 @@ fn cx_read_list() -> u64 {
         }
         cx_path[k] = 0;
         if k < off {
-            rt_fatal(2);
+            cx_stop(2);
         }
         cx_add_file(off, k - off);
         t = t + 1;
@@ -282,7 +305,7 @@ fn cx_viol(s: u64, off: u64, msg: u64) -> u64 {
 // The signed 32-bit value at asm_code[p..p + 4].
 fn cx_rel32(p: u64) -> u64 {
     if p >= ASM_CAP - 3 {
-        rt_fatal(4);
+        cx_stop(4);
     }
     return asm_code[p] | (asm_code[p + 1] << 8) | (asm_code[p + 2] << 16) | (asm_code[p + 3] << 24);
 }
@@ -290,11 +313,11 @@ fn cx_rel32(p: u64) -> u64 {
 // The code offset of label l (its position, which x86.tl stores plus 1).
 fn cx_pos(l: u64) -> u64 {
     if l >= ASM_MAX_LABELS {
-        rt_fatal(4);
+        cx_stop(4);
     }
     let v = asm_label_pos[l];
     if v == 0 || v > ASM_CAP {
-        rt_fatal(4);
+        cx_stop(4);
     }
     return v - 1;
 }
@@ -302,13 +325,17 @@ fn cx_pos(l: u64) -> u64 {
 // The code offset of function i's label.
 fn cx_fn_pos(i: u64) -> u64 {
     if i >= MAX_FN {
-        rt_fatal(4);
+        cx_stop(4);
     }
     let s = fl_sym[i];
     if s >= SYM_CAP {
-        rt_fatal(4);
+        cx_stop(4);
     }
-    return cx_pos(fn_label[s]);
+    let l = fn_label[s];
+    if l < ASM_MAX_LABELS && asm_label_pos[l] == 0 {
+        return CX_NOCODE;
+    }
+    return cx_pos(l);
 }
 
 // tl0c's passes over src, as tl0c_main runs them.
@@ -354,7 +381,7 @@ fn cx_call_ok(tgt: u64) -> u64 {
 // epilogue (an if whose arm only returns jumps there)?
 fn cx_ev_target(f: u64, tgt: u64) -> u64 {
     if f >= MAX_FN {
-        rt_fatal(4);
+        cx_stop(4);
     }
     let e0 = ic_f0[f];
     let e1 = ic_f1[f];
@@ -376,16 +403,13 @@ fn cx_ev_target(f: u64, tgt: u64) -> u64 {
 // start, or an entry past its prologue) or in the runtime code tl0c emits
 // before the first function (its allocator and syscall glue)?
 fn cx_any_fn(tgt: u64) -> u64 {
-    if n_fl > 0 && tgt < cx_fn_start[0] {
+    if n_fl > 0 && tgt < cx_code0 {
         return 1;
     }
     let j = 0;
     while j < n_fl && j < MAX_FN fuel MAX_FN {
-        let b = asm_len;
-        if j + 1 < n_fl && j + 1 < MAX_FN {
-            b = cx_fn_start[j + 1];
-        }
-        if cx_fn_start[j] <= tgt && tgt < b {
+        let b = cx_fn_end[j];
+        if cx_fn_start[j] != CX_NOCODE && cx_fn_start[j] <= tgt && tgt < b {
             return 1;
         }
         j = j + 1;
@@ -432,7 +456,7 @@ fn cx_scan(s: u64, a: u64, b: u64, trap: u64, f: u64, rel: u64) -> u64 {
                         cx_tv = cx_inc(cx_tv);
                         let off = at - a;
                         if off < 2 {
-                            rt_fatal(4);
+                            cx_stop(4);
                         }
                         if rel {
                             // no cost event names its target: a branch
@@ -451,7 +475,7 @@ fn cx_scan(s: u64, a: u64, b: u64, trap: u64, f: u64, rel: u64) -> u64 {
                     cx_tv = cx_inc(cx_tv);
                     let off = at - a;
                     if off < 1 {
-                        rt_fatal(4);
+                        cx_stop(4);
                     }
                     cx_viol(s, off - 1, cx_m_call);
                 }
@@ -470,6 +494,22 @@ fn main() -> u64 {
         cx_fn_start[i] = cx_fn_pos(i);
         i = i + 1;
     }
+    // each function's end: the next start with code, backwards
+    let nx = asm_len;
+    let r = n_fl;
+    if r > MAX_FN {
+        r = MAX_FN;
+    }
+    while r > 0 fuel MAX_FN {
+        r = r - 1;
+        if cx_fn_start[r] == CX_NOCODE {
+            cx_fn_end[r] = CX_NOCODE;
+        } else {
+            cx_fn_end[r] = nx;
+            nx = cx_fn_start[r];
+        }
+    }
+    cx_code0 = nx;
     let trap = cx_pos(t0_g_trap);
     // the source half: which functions handle a secret, and its rules
     tt_run();
@@ -481,15 +521,14 @@ fn main() -> u64 {
     while i < n_fl && i < MAX_FN fuel MAX_FN {
         let s = fl_sym[i];
         let a = cx_fn_start[i];
-        let b = asm_len;
-        if i + 1 < n_fl && i + 1 < MAX_FN {
-            b = cx_fn_start[i + 1];
-        }
+        let b = cx_fn_end[i];
         let tv0 = cx_tv;
-        if cx_is_ct(s) {
+        if a == CX_NOCODE {
+            // no code of its own: checked inside its callers
+        } else if cx_is_ct(s) {
             nct = cx_inc(nct);
             if b >= a && b - a < ASM_CAP && bytes < 0x8000000000000000 {
-                bytes = bytes + (b - a);
+                bytes = wadd(bytes, b - a);
             }
             cx_scan(s, a, b, trap, i, 0);
         } else if tt_tainted(i) {
