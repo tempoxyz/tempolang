@@ -187,6 +187,182 @@ fn v3p_hold() -> u64 {
     return k;
 }
 
+// ---- read-ahead (store/r3.tl r3_pf_scan) ----
+// r3p_pf_open, in a forked worker before its loop: its page batch's buffers
+// and this process's io_uring (store/v2_file_batch.tl v2d_batch_open; pread
+// when the kernel refuses). r3p_prefetch(h, n): every hint (r3's walk of a
+// record's key ended at a stub at depth d, or a slot to load) names the
+// pages the reveal will read: the leaves under the key's first max(d, D)
+// nibbles (D the trie's bucket depth; a reveal above D reads summaries,
+// which are in memory, and its reveals below go down to the bucket), at
+// most V3P_PFP pages a hint. Every one not in v2's page cache is read in
+// one batch (v2d_read_batch) and put in the cache only when it is the page
+// its index entry names (pf_page_ok, its checksum): the reveal's v2_pget
+// then hits. Nothing else changes, so an early read cannot change an
+// answer. Canary 5 (TL tests): each page put in the cache under the next
+// page's tag, unchecked (a stale page served).
+const V3P_PFN = 1024;             // pages a batch
+const V3P_PFP = 8;                // pages a hint
+var v3p_pfon: u64;
+var v3p_pfbuf: [u8; 4194304];     // V3P_PFN pages (touched only with the read-ahead on)
+var v3p_pfoff: [u8; 8192];        // their file offsets (8 bytes each)
+var v3p_pfpid: [u64; 1024];
+var v3p_pfcs: [u64; 1024];
+var v3p_pfkd: [u64; 1024];
+var v3p_n_pfr: u64;               // pages the read-ahead read
+var v3p_n_pfx: u64;               // of them not put in the cache (checksum)
+
+var v3p_pfring: u64;
+
+// Once a process: its ring (a forked worker's own, made in it; a restart's
+// new workers are new processes, so each makes one).
+@once fn v3p_pf_ring() -> u64 {
+    if v3p_pfring == 1 {
+        return 0;
+    }
+    v2d_batch_open();
+    v3p_pfring = 1;
+    return 0;
+}
+
+fn r3p_pf_open() -> u64 {
+    if v3p_pfon == 1 {
+        return 0;
+    }
+    v3p_pf_ring();
+    v3p_pfon = 1;
+    return 0;
+}
+
+// The pages of hint e (owner, key, depth) not in the cache added to the
+// batch from m: the new count.
+@span(e, 80) fn v3p_pf_hint(e: u64, m: u64) -> u64 {
+    let st = pf_r64(e, 80, 0);
+    let d = pf_r64(e, 80, 8);
+    let owner = mpt_sl(e, 80, 16, 32);
+    let key = mpt_sl(e, 80, 48, 32);
+    let t = 0;
+    if st == 1 {
+        t = v2_trie_find(owner);
+    }
+    let dt = 0;
+    if t != V2_NONE {
+        dt = v2_tr_d(v2_trp(t));
+    }
+    let dd = d;
+    if dd < dt {
+        dd = dt;
+    }
+    if dd == 0 {
+        dd = 1;
+    }
+    if dd > 15 {
+        dd = 15;
+    }
+    let x = V2Idx.Fs;
+    let kind = PageKind.Fs;
+    let k1 = v2_k8(owner);
+    if st == 0 {
+        x = V2Idx.Fa;
+        kind = PageKind.Fa;
+        k1 = 0;
+    }
+    let pr = v3p_pre(key, dd);
+    let lo8 = v2_lo8(pr, dd);
+    let hi8 = v2_hi8(pr, dd);
+    let pos = v2x_find(x, k1, lo8);
+    if pos == V2X_NONE {
+        pos = v2x_next(x, V2X_NONE);
+    } else if v2x_k1(v2x_at(x, pos)) != k1 {
+        pos = v2x_next(x, pos);
+    }
+    let got = 0;
+    let mm = m;
+    while pos != V2X_NONE && got < V3P_PFP && mm < V3P_PFN fuel 8 {
+        let ie = v2x_at(x, pos);
+        if v2x_k1(ie) != k1 || v2x_k2(ie) > hi8 {
+            break;
+        }
+        let pid = v2x_pid(ie);
+        let cs = v2x_cs(ie);
+        got = got + 1;
+        if pid >= 2 && pid < v2_np && pid <= 4294967295 && cs <= 4294967295 && v2_pc_tag(pid & (V2_PCN - 1)) != ((pid << 32) | cs) {
+            let dup = 0;
+            let q = 0;
+            while q < mm && q < V3P_PFN fuel 1024 {
+                if v3p_pfpid[q] == pid {
+                    dup = 1;
+                    break;
+                }
+                q = q + 1;
+            }
+            if dup == 0 {
+                v3p_pfpid[mm] = pid;
+                v3p_pfcs[mm] = cs;
+                v3p_pfkd[mm] = kind;
+                mm = mm + 1;
+            }
+        }
+        pos = v2x_next(x, pos);
+    }
+    return mm;
+}
+
+@span(h, 81920) fn r3p_prefetch(h: u64, n: u64) -> u64 {
+    if v3p_pfon != 1 || n > 1024 {
+        return 0;
+    }
+    v3p_hold();
+    let t0 = r3s_now();
+    let off0 = v2l_off;
+    if v2g_on == 1 {
+        v2l_off = 1;
+    }
+    let m = 0;
+    let j = 0;
+    while j < n && j < 1024 && m < V3P_PFN fuel 1024 {
+        m = v3p_pf_hint(mpt_sl(h, 81920, j * 80, 80), m);
+        j = j + 1;
+    }
+    v2l_off = off0;
+    if m == 0 || m > V3P_PFN {
+        return 0;
+    }
+    let i = 0;
+    while i < m fuel 1024 {
+        let pid0 = v3p_pfpid[i & 1023];
+        pf_w64(bufaddr(v3p_pfoff), 8192, (i & 1023) << 3, wmul(pid0, 4096));
+        i = i + 1;
+    }
+    v2d_read_batch(bufaddr(v3p_pfoff), bufaddr(v3p_pfbuf), 4194304, m);
+    i = 0;
+    while i < m && i < V3P_PFN fuel 1024 {
+        let pg = mpt_sl(bufaddr(v3p_pfbuf), 4194304, i * 4096, 4096);
+        let pid = v3p_pfpid[i];
+        let tag = (pid << 32) | v3p_pfcs[i];
+        if v3p_canary == 5 {
+            let i2 = (i + 1) % m;
+            pid = v3p_pfpid[i2];
+            tag = (pid << 32) | v3p_pfcs[i2];
+            rlp_copy_from(v2_pcp(pid & (V2_PCN - 1)), 4096, 0, pg, 4096, 0, 4096);
+            v2_pc_set(pid & (V2_PCN - 1), tag);
+        } else if pf_page_ok(pg, 4096, PageKind(v3p_pfkd[i])) == 1 && pf_r32(pg, 4096, 12) == v3p_pfcs[i] {
+            rlp_copy_from(v2_pcp(pid & (V2_PCN - 1)), 4096, 0, pg, 4096, 0, 4096);
+            v2_pc_set(pid & (V2_PCN - 1), tag);
+        } else {
+            v3p_n_pfx = wadd(v3p_n_pfx, 1);
+        }
+        i = i + 1;
+    }
+    v3p_n_pfr = wadd(v3p_n_pfr, m);
+    if r3_sh0 != 0 {
+        let b = 1024 * (r3_w & 15);
+        r3_shw(b + R3_C_PFR, wadd(r3_shr(b + R3_C_PFR), m));
+        r3_shw(b + R3_C_PFNS, wadd(r3_shr(b + R3_C_PFNS), wsub(r3s_now(), t0)));
+    }
+    return m;
+}
+
 // One answer's time and page reads added to this worker's provider words
 // (store/r3.tl R3_C_PNS, R3_C_PRD, R3_C_PCL; the r3: line's pv=).
 fn v3p_pv_add(t0: u64, m0: u64) -> u64 {
