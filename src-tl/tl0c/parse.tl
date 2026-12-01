@@ -234,6 +234,40 @@ fn t0_depth_now() -> u64 {
     return 0;
 }
 
+// Step past the token at tp: the new tp.
+@total fn p_adv() -> u64 {
+    let t = tp;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    tp = t + 1;
+    return t + 1;
+}
+
+// The token at tp is of kind k (60): step past it, the new tp.
+@total fn p_tok(k: u64) -> u64 {
+    let t = tp;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] != k {
+        t0_fail(60);
+    }
+    tp = t + 1;
+    return t + 1;
+}
+
+// tp at an opener: the index of the token after it; tp moves past its
+// match (safety.tl sf_match).
+@total fn p_group() -> u64 {
+    let t = tp;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    tp = sf_match(t) + 1;
+    return t + 1;
+}
+
 // ---- constant expressions ----
 // cexpr: numbers, earlier consts, + - * / % << >> & | ^ and ( ), folded
 // while parsed (P::eval): overflow, / or % by zero and shifts above 63 are
