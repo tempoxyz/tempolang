@@ -96,6 +96,8 @@ const XSL_RE = 48;                // a node's reference slot: its length @0, its
 const XSL_REB = 18874368;         // XSL_MAXND * XSL_RE
 const XSL_SB = 4194304;           // the encoding scratch
 const XSL_SBT = 4194368;          // XSL_SB and 64 bytes of slack (an inline node's 32-byte copy)
+const XSL_SBF = 65536;            // a batch's bytes in the scratch before xsl_hash flushes it (L2-resident: the copies' stores and keccak's reads hit it)
+const XSL_PFD = 8;                // leaves ahead whose values xsl_leaf prefetches
 const XSL_VMAX = 1048576;         // a value's bytes, at most
 const XSL_HB = 4096;              // messages a hash batch, at most
 const XSL_NLEV = 40;              // levels, at most (each at most two per key nibble)
@@ -1030,6 +1032,32 @@ fn xsl_nput(t: u64, x: u64, off: Off, p: u64) -> u64 {
     return n;
 }
 
+// Prefetches the value of node x of trie t when it is a leaf whose value
+// is the caller's bytes (xsl_leaf's, XSL_PFD leaves later): the raw
+// transactions lie scattered in admission's arena, and each copy waited
+// on its misses (a hint: any x, any address, nothing read or faulted).
+fn xsl_pf(t: u64, x: u64) -> u64 {
+    if x >= XSL_MAXND || (xsl_nk[x] & 255) != 0 {
+        return 0;
+    }
+    let i = xsl_nc[x];
+    if i >= XSL_MAXN {
+        return 0;
+    }
+    let a = xsl_tp[i];
+    let l = xsl_tl[i];
+    if t != 0 {
+        a = xsl_qp[i];
+        l = xsl_ql[i];
+    }
+    let j = 0;
+    while j < l && j < XSL_VMAX fuel 16384 {
+        prefetch(wadd(a, j));
+        j = j + 64;
+    }
+    return 0;
+}
+
 // Leaf x of trie t whose value is a copy (a raw transaction, or
 // xsl_put_gen's receipt) at the scratch's offset o: its RLP's length; 0
 // when it would end past the scratch (the caller flushes and writes it at
@@ -1050,6 +1078,7 @@ fn xsl_nput(t: u64, x: u64, off: Off, p: u64) -> u64 {
     if len == 0 {
         return 0;
     }
+    xsl_pf(t, wadd(x, XSL_PFD));
     let d = mpt_sl(bufaddr(xsl_sb), XSL_SB, wadd(o, wsub(len, vl)), vl);
     if t == 0 {
         xsl_vcopy(d, xsl_tsrc(i, vl), vl);
@@ -1197,9 +1226,11 @@ fn xsl_nput(t: u64, x: u64, off: Off, p: u64) -> u64 {
 
 // Encodes and hashes the levels of the layout bottom-up, values from trie
 // t, into out (the root's hash). Each level's nodes are encoded into the
-// scratch and hashed in batches; a node under 32 bytes is copied into its
-// reference slot instead (inline), except the root, hashed whatever its
-// length. A level is flushed before the level above it is encoded.
+// scratch and hashed in batches of about XSL_SBF bytes (a batch that
+// filled the 4 MiB scratch missed L2 on every copy's store and every
+// keccak read); a node under 32 bytes is copied into its reference slot
+// instead (inline), except the root, hashed whatever its length. A level
+// is flushed before the level above it is encoded.
 @span(out, 32) fn xsl_hash(t: u64, out: u64) -> u64 {
     let lv = xsl_nlev;
     if lv >= XSL_NLEV {
@@ -1212,7 +1243,7 @@ fn xsl_nput(t: u64, x: u64, off: Off, p: u64) -> u64 {
         let o = 0;
         let h = 0;
         while x < e && x < XSL_MAXND fuel XSL_MAXND {
-            if o > XSL_SB || h >= XSL_HB {
+            if o > XSL_SBF || h >= XSL_HB {
                 xsl_flush(h);
                 o = 0;
                 h = 0;
