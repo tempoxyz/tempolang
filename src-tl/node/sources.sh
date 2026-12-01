@@ -243,7 +243,7 @@ if [ "${STATE_FILES:-}" = full ]; then
   fi
   STATE_FILES="$STATE_FILES $SD/sf_exec.tl"
 fi
-ST=${STATE_FILES:-$S/node/witness.tl $S/node/state_store.tl}
+ST=${STATE_FILES:-$S/node/witness.tl $S/node/witness_store_none.tl $S/node/state_store.tl}
 # STATE_FILES=disk3: store/mpt.tl (from EXEC or TRIE) links ahead of the
 # state files, so its span accessors mpt_sl and mpt_slw, which the store's
 # hot paths (pages.tl, v2*.tl) call, inline there (tl0c inlines a function

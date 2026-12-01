@@ -6,6 +6,11 @@
 // rest shared), del collapses a branch left with one child (which needs
 // that child's node in the witness), and wt_root rehashes only new nodes:
 // a node decoded from hash H keeps H as its reference.
+// A backing store may stand behind the table (node/witness_store_none.tl
+// is none): wt_fault(h) is asked for a node the table lacks and may wt_add
+// it, and wt_fresh(rlp, cap, n, h) sees every node the trie hashes (a new node
+// of 32 bytes or more, and every root; n <= cap), so an embedder can keep the
+// post-state's nodes (tempoflare's Durable Object store).
 // Prefix wt_. Needs keccak256(src, n, dst), rt_alloc, mem_copy, mem_eq,
 // rlp.tl's decoder (rlp_hdr) and span writers (rlp_put_*_s).
 //
@@ -473,6 +478,14 @@ fn wt_resolve(id: u64) -> u64 {
         exit(84);
     }
     let key = wt_tkey[s];
+    if key == 0 && wt_fault(h) == 1 {
+        // the backing store (wt_fault) added it
+        s = wt_slot(h);
+        if s >= WT_TCAP {
+            exit(84);
+        }
+        key = wt_tkey[s];
+    }
     if key == 0 {
         wt_missing = wadd(wt_missing, 1);
         if wt_debug == 1 {
@@ -897,6 +910,7 @@ fn wt_enc(id: u64, out: u64) -> u64 {
     let h = wt_alloc(32);
     keccak256(e, n, h);
     wn_h[id] = h;
+    wt_fresh(e, WT_ENCN, n, h);
     let w = rlp_put_bytes_s(buf, cap, off, h, 32);
     wt_sp = save;
     return w;
@@ -923,7 +937,10 @@ fn wt_root(id: u64, out32: u64) -> u64 {
     let save = wt_sp;
     let e = wt_salloc(WT_ENCN);
     let n = wt_enc_d(WT_REC, id, e, WT_ENCN);
-    keccak256(e, n, out32);
+    let hh = wt_salloc(32);
+    keccak256(e, n, hh);
+    mem_copy(out32, hh, 32);
+    wt_fresh(e, WT_ENCN, n, hh);
     wt_sp = save;
     return 0;
 }

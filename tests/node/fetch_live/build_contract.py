@@ -5,7 +5,7 @@ ORACLE_COMMON_SOURCES = [
 ]
 ORACLE_BUILD_SOURCES = {
     'node_state': ORACLE_COMMON_SOURCES + [
-        'node/iface.tl', 'node/witness.tl', 'node/state_store.tl', 'node/state_api.tl',
+        'node/iface.tl', 'node/witness.tl', 'node/witness_store_none.tl', 'node/state_store.tl', 'node/state_api.tl',
         'drivers/node_state.tl',
     ],
     'grind': ORACLE_COMMON_SOURCES + ['drivers/node_state_grind.tl'],
