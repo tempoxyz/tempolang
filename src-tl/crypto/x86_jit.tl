@@ -63,12 +63,19 @@ const XJ_SHL = 4;
 const XJ_SHR = 5;
 const XJ_PAGE = 65536;
 
-var xj_code: u64;
+// The page the forms write (xj_begin's mmap, or a caller's XJ_PAGE-byte
+// buffer): every store of it proves XJ_PAGE bytes (a declared span global).
+@span(XJ_PAGE) var xj_code: u64;
 @capacity(XJ_PAGE, trusted) var xj_pos: u64;
 var xj_b2_fn: u64;
 var xj_s2_fn: u64;
 
-@trusted("stores one byte at xj_pos in the JIT buffer xj_code (the 64 KiB page xj_begin maps); xj_pos is that page's fill counter, @capacity(XJ_PAGE, trusted)") fn xj_b(x: u64) -> u64 {
+// One byte at xj_pos in the page xj_code; halts (exit 94) rather than
+// write past its XJ_PAGE bytes or with no page.
+fn xj_b(x: u64) -> u64 {
+    if xj_code == 0 || xj_pos >= XJ_PAGE {
+        exit(94);
+    }
     store8(xj_code + xj_pos, x & 255);
     xj_pos = xj_pos + 1;
     return 0;
@@ -267,7 +274,7 @@ fn xj_asm_ret() -> u64 {
 
 // Starts a function in a fresh page; returns the caller's buffer position
 // packed so xj_end can restore it (xj_code/xj_pos are saved in globals).
-var xj_saved_code: u64;
+@span(XJ_PAGE) var xj_saved_code: u64;
 var xj_saved_pos: u64;
 // The code size of the function xj_end last closed.
 var xj_len: u64;
@@ -1099,7 +1106,11 @@ fn xjk_fwd(jcc: u64) -> u64 {
 // The 4 bytes at offset at of the JIT page set to v (little-endian): the
 // rel32 of a forward branch xjk_fwd or xjk_fwd5 emitted, which xjk_land
 // and xjk_land5 set.
-@trusted("patches the 4 bytes at offset at (at + 4 <= xj_pos: the rel32 of a forward jcc xjk_fwd or jmp/call xjk_fwd5 emitted) in the JIT page xj_code") fn xj_patch32(at: u64, v: u64) -> u64 {
+// (halts, exit 94, unless the 4 bytes lie in the page xj_code)
+fn xj_patch32(at: u64, v: u64) -> u64 {
+    if xj_code == 0 || at > XJ_PAGE - 4 {
+        exit(94);
+    }
     let i = 0;
     while i < 4 fuel 4 {
         store8(xj_code + at + i, (v >> (8 * i)) & 255);
