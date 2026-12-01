@@ -79,11 +79,14 @@ while read -r id st thm about want copy gen; do
         if [ "$gen" != - ]; then
             if [ ! -f "$gen" ]; then fail "$id: no generated statement $gen"; continue; fi
             fn=$(echo $fns | cut -d' ' -f1)
-            [ "$(sed -n 's/^  source-sha256: //p' "$gen")" = "$want" ] || fail "$id: $gen was generated from another $fn (source-sha256)"
+            [ "$(sed -n 's/^  source-sha256: //p' "$gen")" = "$(sh scripts/claims.sh --about "$f:$fn")" ] || fail "$id: $gen was generated from another $fn (source-sha256)"
             # tl0c-sha256 records the seed that generated it; what binds the proof to
             # this seed is the byte and address comparison below (a seed that emits
             # the same code for the function keeps the proof)
-            grep -q "^  Refines E \"$fn\" \[seg\] " "$gen" || fail "$id: $gen's obligation is not Refines E \"$fn\""
+            # the segments: seg for fn, seg1.. for the leaves its "calls:" line names, in order
+            calls=$(sed -n 's/^  calls: \([^(]*\) (DEPTH=[0-9]*)$/\1/p' "$gen")
+            segl=seg; i=0; for c in $calls; do i=$((i + 1)); segl="$segl, seg$i"; done
+            grep -qF "  Refines E \"$fn\" [$segl] " "$gen" || fail "$id: $gen's obligation is not Refines E \"$fn\" [$segl]"
             # the source string: the definitions, escaped as scripts/tl0tv.sh --lean writes them
             s=$(awk -v NAMES="$fn" '{ if (!on && match($0, /fn [A-Za-z_][A-Za-z0-9_]*\(/)) { nm = substr($0, RSTART + 3, RLENGTH - 4); if (nm == NAMES) on = 1 }
                   if (on) { print; if ($0 == "}") on = 0 } }' "$f" | sed 's/\\/\\\\/g; s/"/\\"/g' | awk '{ printf "%s\\n", $0 }')
@@ -96,15 +99,22 @@ while read -r id st thm about want copy gen; do
                 { fail "$id: seed/tlc does not build $prog"; continue; }
             addr=$(awk -v n="$fn" '$2 == n { print $1 }' "$T/prog.syms")
             [ -n "$addr" ] || { fail "$id: no symbol $fn"; continue; }
-            sed -n '/^def seg : Seg := /,/\] }$/p' "$gen" > "$T/seg"
-            base=$(sed -n 's/^def seg : Seg := { base := \([0-9]*\),.*/\1/p' "$T/seg")
-            [ "$base" = "$((0x$addr))" ] || fail "$id: $gen puts $fn at $base, the ELF at $((0x$addr))"
-            sed '1d; $ s/\] }$//' "$T/seg" | tr -d ' ' | tr ',' '\n' | grep . > "$T/gbytes"
-            od -An -v -tu1 -j $((0x$addr - 0x400000)) -N "$(wc -l < "$T/gbytes")" "$T/prog.elf" | tr -s ' \n' '\n\n' | grep . > "$T/ebytes"
-            cmp -s "$T/gbytes" "$T/ebytes" || fail "$id: $gen's code bytes are not the ELF's for $fn"
-            # the function ends where the bytes do: the next symbol
-            next=$(awk '{ print $1 }' "$T/prog.syms" | LC_ALL=C sort | awk -v a="$addr" 'f { print; exit } $1 == a { f = 1 }')
-            [ -z "$next" ] || [ $((0x$next - 0x$addr)) = "$(wc -l < "$T/gbytes")" ] || fail "$id: $gen's code is not the whole of $fn ($(wc -l < "$T/gbytes") of $((0x$next - 0x$addr)) bytes)"
+            i=0
+            for sf in $fn $calls; do
+                sn=seg; [ $i = 0 ] || sn=seg$i
+                i=$((i + 1))
+                addr=$(awk -v n="$sf" '$2 == n { print $1 }' "$T/prog.syms")
+                [ -n "$addr" ] || { fail "$id: no symbol $sf"; continue; }
+                sed -n "/^def $sn : Seg := /,/\] }$/p" "$gen" > "$T/seg"
+                base=$(sed -n "s/^def $sn : Seg := { base := \([0-9]*\),.*/\1/p" "$T/seg")
+                [ "$base" = "$((0x$addr))" ] || fail "$id: $gen puts $sf at $base, the ELF at $((0x$addr))"
+                sed '1d; $ s/\] }$//' "$T/seg" | tr -d ' ' | tr ',' '\n' | grep . > "$T/gbytes"
+                od -An -v -tu1 -j $((0x$addr - 0x400000)) -N "$(wc -l < "$T/gbytes")" "$T/prog.elf" | tr -s ' \n' '\n\n' | grep . > "$T/ebytes"
+                cmp -s "$T/gbytes" "$T/ebytes" || fail "$id: $gen's code bytes are not the ELF's for $sf"
+                # the function ends where the bytes do: the next symbol
+                next=$(awk '{ print $1 }' "$T/prog.syms" | LC_ALL=C sort | awk -v a="$addr" 'f { print; exit } $1 == a { f = 1 }')
+                [ -z "$next" ] || [ $((0x$next - 0x$addr)) = "$(wc -l < "$T/gbytes")" ] || fail "$id: $gen's code is not the whole of $sf ($(wc -l < "$T/gbytes") of $((0x$next - 0x$addr)) bytes)"
+            done
         fi
         ;;
     validated)

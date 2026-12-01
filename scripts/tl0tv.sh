@@ -28,8 +28,12 @@
 # (Tl0.X86.Refines) under NAME's @span contract, with the sha256 of the
 # source slice (NAME's definition), of the code bytes and of $TL0C. One
 # segment: a call leaves it (the callee's code is not in the statement), so
-# only a leaf's statement can be proved. Exit 1 when NAME is not validated
-# or its contract is other than constant @span lengths.
+# only a leaf's statement can be proved, unless CALLS names the leaves NAME's
+# code calls: then each one's code (the ELF's bytes from its symbol to the
+# next) is a segment of the statement too, the frame adds the deepest call's
+# stack arguments, return address and callee frame, and DEPTH (default 0)
+# nested source calls lower the depth bound to maxDepth - DEPTH. Exit 1 when
+# NAME is not validated or its contract is other than constant @span lengths.
 #
 # Prints tl0tv's line per function ("tl0tv: NAME ok (...)", "tl0tv: NAME
 # FAIL counterexample ...", "tl0tv: NAME unknown (...)", "tl0tv: NAME out of
@@ -113,6 +117,28 @@ if [ "${1:-}" = --lean ]; then
     set -- $(head -n 11 "$OUT/lean.bytes" | tr '\n' ' ')
     [ "$1 $2 $3 $4 $5 $6 $7" = "85 72 137 229 72 129 236" ] || { echo "tl0tv --lean: $ln: not tl0c's prologue"; exit 1; }
     K=$((8 + $8 + 256 * $9 + 65536 * ${10} + 16777216 * ${11}))
+    # CALLS: the leaves the code calls, each from the ELF at its symbol to the next one
+    calls=${CALLS:-}; depth=${DEPTH:-0}; segs=seg; ci=0; kc=0
+    : > "$OUT/lean.calls"
+    for cf in $calls; do
+        ci=$((ci + 1))
+        ca=$(awk -v n="$cf" '$2 == n { print $1 }' "$OUT/lean.syms")
+        [ -n "$ca" ] || { echo "tl0tv --lean: $ln: callee $cf has no symbol"; exit 1; }
+        cn=$(awk '{ print $1 }' "$OUT/lean.syms" | LC_ALL=C sort | awk -v a="$ca" 'f { print; exit } $1 == a { f = 1 }')
+        [ -n "$cn" ] || { echo "tl0tv --lean: $ln: callee $cf is the last symbol"; exit 1; }
+        clen=$((0x$cn - 0x$ca))
+        od -An -v -tu1 -j $((0x$ca - 0x400000)) -N $clen "$OUT/lean.elf" | tr -s ' \n' '\n\n' | grep . > "$OUT/lean.c$ci"
+        set -- $(head -n 11 "$OUT/lean.c$ci" | tr '\n' ' ')
+        [ "$1 $2 $3 $4 $5 $6 $7" = "85 72 137 229 72 129 236" ] || { echo "tl0tv --lean: $ln: callee $cf: not tl0c's prologue"; exit 1; }
+        ck=$((8 + $8 + 256 * $9 + 65536 * ${10} + 16777216 * ${11}))
+        cnp=$(grep -h -m 1 "fn $cf(" $files | sed "s/.*fn $cf(\([^)]*\)).*/\1/" | tr ',' '\n' | grep -c ':')
+        cst=0; [ "$cnp" -le 3 ] || cst=$((8 * cnp))
+        [ $((cst + 8 + ck)) -le $kc ] || kc=$((cst + 8 + ck))
+        echo "$ci $cf $((0x$ca))" >> "$OUT/lean.calls"
+        segs="$segs, seg$ci"
+    done
+    K=$((K + kc))
+    dm=maxDepth; [ "$depth" = 0 ] || dm="(maxDepth - $depth)"
     ssha=$(printf '%s\n' "$src" | sha256sum | cut -c1-64)
     bsha=$(sha256sum < "$OUT/lean.bytes" | cut -c1-64)
     tsha=$(sha256sum < "$TL0C" | cut -c1-64)
@@ -129,6 +155,7 @@ if [ "${1:-}" = --lean ]; then
         echo "  code-sha256: $bsha"
         echo "  tl0c-sha256: $tsha"
         echo "  program: $files"
+        [ -z "$calls" ] || echo "  calls: $calls (DEPTH=$depth)"
         echo "-/"
         echo "import Tl0.X86"
         echo ""
@@ -142,14 +169,26 @@ if [ "${1:-}" = --lean ]; then
         echo "def seg : Seg := { base := $base, bytes := ["
         tr '\n' ' ' < "$OUT/lean.bytes" | fold -w 96 -s | sed 's/ *$//; s/ /, /g; s/^/  /; s/$/,/' | sed '$ s/,$//'
         echo "] }"
+        while read -r ci cf cb; do
+            echo ""
+            echo "/-- tl0c's code for $cf, which $ln calls, at its address. -/"
+            echo "def seg$ci : Seg := { base := $cb, bytes := ["
+            tr '\n' ' ' < "$OUT/lean.c$ci" | fold -w 96 -s | sed 's/ *$//; s/ /, /g; s/^/  /; s/$/,/' | sed '$ s/,$//'
+            echo "] }"
+        done < "$OUT/lean.calls"
         echo ""
         echo "/-- Where tl0c's traps jump (rt.tl's ud2). -/"
         echo "def trap : Nat := $trap"
         echo ""
         echo "/-- The obligation: in a program environment E holding $ln, its code"
-        echo "refines its semantics under @span, with a frame of $K bytes. -/"
+        if [ -z "$calls" ]; then
+            echo "refines its semantics under @span, with a frame of $K bytes. -/"
+        else
+            echo "and the code of the functions it calls refine its semantics under @span,"
+            echo "with a frame of $K bytes (its calls' included), at call depths below $dm. -/"
+        fi
         echo "def obligation (E : Env) : Prop :="
-        echo "  Refines E \"$ln\" [seg] (spanPre E $np [$sl]) $K maxDepth"
+        echo "  Refines E \"$ln\" [$segs] (spanPre E $np [$sl]) $K $dm"
         echo ""
         echo "end Tl0.X86.Gen.$ns"
     } > "$outf"
