@@ -709,7 +709,7 @@ var vg_m_sf: [u8; 16] = " state file ";
 var vg_m_ms: [u8; 8] = " ms";
 
 // The path at ip (NUL-terminated, at most 4095 bytes), in a new buffer.
-fn vg_path_at() -> u64 {
+@span(return, 4096) fn vg_path_at() -> u64 {
     skip_sp();
     let p = nd_alloc(4096);
     let n = 0;

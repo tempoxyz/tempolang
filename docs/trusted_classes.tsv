@@ -318,7 +318,6 @@ src-tl/net/args.tl	na_arg	argv	sys
 src-tl/net/bstore.tl	bs_tld	region_global	regions
 src-tl/net/bstore.tl	bs_tst	region_global	regions
 src-tl/net/bstore.tl	bs_ed	region_global	regions
-src-tl/net/bstore.tl	bs_sys_open	syscall	sys
 src-tl/net/conn.tl	nc_g_out	region_global	regions
 src-tl/net/devp2p.tl	dw_in_msg	region_global	regions
 src-tl/net/dpeers.tl	dw_sys_accept	syscall	sys
@@ -366,7 +365,6 @@ src-tl/node/handler.tl	hd_lg_add	region_global	regions
 src-tl/node/handler.tl	hd_wa_at	region_global	regions
 src-tl/node/handler.tl	hd_hx_rec	region_global	regions
 src-tl/node/handler_par_tail.tl	px_pn_rec	region_global	regions
-src-tl/node/handler_par_tail.tl	px_exec_tx	hook	regions
 src-tl/node/handler_par_tail.tl	px_hint_find	hook	regions
 src-tl/node/hex.tl	nd_map	syscall	sys
 src-tl/node/hex.tl	nd_prefault	syscall	sys
@@ -374,9 +372,7 @@ src-tl/node/import.tl	imp_logs_of	region_global	regions
 src-tl/node/import.tl	imp_rt_put	region_param	regions
 src-tl/node/import.tl	imp_rq_roots	region_param	regions
 src-tl/node/import.tl	imp_pa_at	region_global	regions
-src-tl/node/mempool.tl	mp_sys_open	syscall	sys
 src-tl/node/mempool.tl	mp_raw_of	region_global	regions
-src-tl/node/mempool.tl	mp_key	region_param	regions
 src-tl/node/pc.tl	np_arg	region_param	regions
 src-tl/node/pc_dex.tl	dx_alloc	arena_alloc	regions
 src-tl/node/pc_p384_jit.tl	p384j_rd	region_global	regions
@@ -397,8 +393,6 @@ src-tl/node/state_disk3_pftx.tl	d3pf_coinbase	region_global	regions
 src-tl/node/state_disk3_rd.tl	d3m_ext	region_param	regions
 src-tl/node/state_full.tl	sf_r32	region_param	regions
 src-tl/node/state_full.tl	sf_ext	region_param	regions
-src-tl/node/state_full.tl	sf_sys_open	syscall	sys
-src-tl/node/state_full.tl	sf_sys_stat	syscall	sys
 src-tl/node/state_full.tl	sf_unmap	syscall	sys
 src-tl/node/val_glue.tl	vg_rawb	region_global	regions
 src-tl/node/val_glue.tl	vg_gbp	region_global	regions

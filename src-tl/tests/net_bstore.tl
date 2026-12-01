@@ -82,7 +82,7 @@ var tb_tmp: u64;
 var tb_tmp2: u64;
 var tb_req: u64;
 var tb_dec: u64;
-var tb_full: u64;
+@span(TB_PATHN) var tb_full: u64;
 @capacity(TB_MAX, drop) var tb_pass: u64;
 @capacity(TB_MAX, drop) var tb_fail: u64;
 var tb_rng: u64;
@@ -646,6 +646,9 @@ fn tb_reopen() -> u64 {
     if bs_fd != 0 {
         sys_close(bs_fd);
         bs_fd = 0;
+    }
+    if tb_full == 0 {
+        return 0;
     }
     return bs_open(tb_full, RV_SCAP);
 }
@@ -1446,7 +1449,9 @@ fn main() -> u64 {
     // bounded: room for 256
     sys_close(bs_fd);
     bs_fd = 0;
-    bs_open(tb_full, 256);
+    if tb_full != 0 {
+        bs_open(tb_full, 256);
+    }
     let bok = 0;
     let h = TB_N - 100;
     while h <= TB_N fuel 128 {

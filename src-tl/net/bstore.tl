@@ -464,7 +464,7 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
 }
 
 // open(path, O_RDWR | O_CREAT, 0644)
-@trusted("open(2) syscall") fn bs_sys_open(path: u64) -> u64 {
+@span(path, 4096) fn bs_sys_open(path: u64) -> u64 {
     return syscall6(SYS_OPEN, path, 66, 420, 0, 0, 0);
 }
 
@@ -511,7 +511,7 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
     return BS_HDR;
 }
 
-fn bs_open(path: u64, cap: u64) -> u64 {
+@span(path, 4096) fn bs_open(path: u64, cap: u64) -> u64 {
     // this process's writer drained and gone before the tables change
     bs_wstop();
     if cap > BS_CAPMAX {
