@@ -6118,10 +6118,8 @@ fn v2_close() -> u64 {
     if v2_isopen == 0 {
         return 0;
     }
-    // the root workers hold the datadir's fd (and its flock); nothing
-    // planned ahead holds past the close
+    // the root workers hold the datadir's fd (and its flock)
     v2r_stop();
-    v2r_ah_drop();
     v2_abort();
     v2d_close();
     v2_isopen = 0;

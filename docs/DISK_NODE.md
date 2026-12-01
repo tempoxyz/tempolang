@@ -354,44 +354,19 @@ loops (v2_trie_update, v2_owner_root) stay as the reference
   over a real datadir, read-only, and prints each block's root, which must
   be the same at every R and on the reference.
 
-Root-ahead is 4.3. Not yet: batched page reads in the workers' gather (store/uring.tl), a decode of
+Root-ahead (4.3) is deleted. Not yet: batched page reads in the workers' gather (store/uring.tl), a decode of
 only a bucket's key range of a page, and a cache of hot buckets' leaves
 across blocks.
 
-### 4.3 Root-ahead (store/v2_root.tl)
+### 4.3 Root-ahead (deleted)
 
-While a block executes, the node (node/state_disk2.tl `sd2_ahead`, every
-256 slot listings) notes every listed slot of a live account at its current
-value (`v2r_ah_note`), and `v2r_ah_go` plans a job for every bucket of a
-trie with buckets whose notes changed since its last plan: the notes as
-staged leaves, over the delta layers' leaves of the range, with its page
-refs, in a second set of shared regions. Workers 1..R-1 build these jobs
-(op 2 on the worker socket) while the parent keeps executing; the parent
-never builds an ahead job when workers run. The notes stay sorted: each
-pass merges the new ones in.
-
-At the root, a storage bucket reuses an ahead summary only when four things
-hold: the base is the one the plan read (superblock generation, delta layer
-count and bytes, overlay switch: the epoch; a pass that sees it move waits
-for the outstanding rounds and drops every entry), the trie and bucket are
-the same, the ahead job finished cleanly (its worker read every page it
-named with the right checksum; a bad page marks the job instead of
-stopping the worker), and the bucket's staged leaves at the root are byte
-for byte the planned ones. A bucket's summary is a function of exactly
-those inputs, so an ahead result is a hint: a mid-transaction value, a
-revert, an abort, a reused state record or a parent block finalized in
-between only costs a rebuild. A forked copy of the node (a speculative
-build) neither plans nor reuses. Off with `TL_V2_AHEAD=0`, and without
-workers. The account trie is rooted at the end, as before.
-
-Tests (tests/store/v2_root.sh): v2_dst's argument 15 notes every put and
-plans every 8 puts, in-line over simdisk (modes d, D, C at every R) and
-over a file through the workers (d with every committed root against
-tl-trie, K at 4 and 8 workers, a lost worker during ahead rounds); mode A
-runs the dangerous orders on purpose (a plan over a base that moved, a
-stale value, a plan that holds), and mutants that skip the value or the
-epoch check fail it at every seed. Not yet: the account trie and owners
-without buckets ahead, and the layers' lookups in planning (M2).
+Root-ahead (store/v2_root.tl `v2r_ah_*`: buckets planned and built by the
+root workers while a block executed, reused at the root when the base and
+the staged leaves matched) had one node caller, disk2's `sd2_ahead`, and
+went with it: disk3 never noted or planned ahead, so in the node every
+root's `v2r_ah_final` returned at once and nothing was reused. Its code, its
+v2_dst modes (A, Y, argument 15), its v2_root_bench argument and its
+tests/store/v2_root.sh runs are deleted. History: git log -S v2r_ah_go.
 
 ## 5. Durability
 
@@ -969,10 +944,7 @@ to the model. tests/node/state_disk2/run.sh runs the node over it.
   names under a trie the node no longer holds are queued as pages the next
   commit stops naming, so the next merge frees them. A finalize waits for a running merge
   only past 4 `v2w_k` layers, the whole budget or half the ring
-  (`v2m_stat(2)` counts those stalls). Before it forks, every root-ahead
-  round (§4.3) is answered (`v2r_ah_wait`): a round planned over an index
-  an adoption replaced may read pages the free list now holds. A close
-  waits and merges the rest;
+  (`v2m_stat(2)` counts those stalls). A close waits and merges the rest;
   a close that writes nothing (`v2w_drop`) kills the child, and recovery
   finds whichever superblock it made durable. The job is typed: `V2MJob {
   -> MjLive by v2m_fork; MjLive -> park / unpark; MjLive: v2m_exited; MjLive

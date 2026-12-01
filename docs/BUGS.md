@@ -531,10 +531,9 @@ poll that finds the child still running adopts its superblock anyway,
 before v2m_reap: 132) and bugrev/v2m_tt_clean_early (the TT pages' dirty
 flags cleared before the fork, so the child writes none of them: 132).
 
-The merge's other two edges and the datadir's open order (docs/TYPESTATE.md,
+The merge's other edge and the datadir's open order (docs/TYPESTATE.md,
 V2MJob's path properties and the open order's) have none either:
-bugrev/v2m_fork_ahead (the child forked before the root-ahead rounds are
-answered: 132), bugrev/v2g_adopt_first (the given export applied before the
+bugrev/v2g_adopt_first (the given export applied before the
 adoption: 132), bugrev/v2w_recover_unopened (the WAL replayed before
 v2_open read the superblock: 132), bugrev/d3c_open_unopened (the build
 child's reader slot reserved before the open: 132) and

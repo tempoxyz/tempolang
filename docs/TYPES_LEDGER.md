@@ -849,8 +849,7 @@ checks stay as defence in depth.
   under the Build steps' grant (`@effect(build)`: pr_end, pp_xbuild,
   pp_xseal, pr_pipe_build, node_build's nbk_sealer). No flag. Per block.
 - store/v2_merge.tl v2m_start, v2m_poll: v2m_tt_clean after v2m_fork,
-  v2m_fork after v2r_ah_wait, v2m_adopt after v2m_reap, v2g_adopt after
-  v2m_adopt (`@after`; v2g_adopt's generation check stays). Per merge.
+  v2m_adopt after v2m_reap, v2g_adopt after v2m_adopt (`@after`; v2g_adopt's generation check stays). Per merge.
 - store/v2_wal.tl v2w_open, node/state_disk3.tl sb_store_load: v2w_recover
   after v2_open; d3c_open after d3_open; d3x_open after d3c_open (order only:
   v2_isopen and d3_store stay run-time checks). Open time.
