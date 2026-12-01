@@ -135,7 +135,15 @@ var np_lping: u64;
 // dialer's key, 1 Syn, 2 Ack), bytes of the current frame buffered, the
 // deadline; the handshake states (NS_BYTES each) and frame buffers.
 var np_hfd: [u64; NP_PEND];
-var np_hst: [u64; NP_PEND];
+// A pending slot's handshake stage: Key (the dialer's key), Syn, Ack; a
+// slot taken for a new connection starts at Key (np_hadd).
+machine NpHs {
+    Key, Syn = 1, Ack = 2;
+    Key -> Syn;
+    Syn -> Ack;
+    * -> Key;
+}
+var np_hst: [NpHs; NP_PEND];
 var np_hn: [u64; NP_PEND];
 var np_hdl: [u64; NP_PEND];
 var np_hc: u64;
@@ -770,18 +778,10 @@ fn np_accept() -> u64 {
         return 0;
     }
     np_hfd[p] = fd;
-    np_hst[p] = 0;
+    np_hst[p] = NpHs.Key;
     np_hn[p] = 0;
     np_hdl[p] = mem_add(now, NP_HS_MS);
     return 1;
-}
-
-// The frame size of stage st (each < 128: a one-byte varint).
-@total fn np_hwant(st: u64) -> u64 {
-    if st == 1 {
-        return NS_SYN;
-    }
-    return 32;
 }
 
 // Byte off of pending slot p's frame buffer.
@@ -804,7 +804,11 @@ fn np_accept() -> u64 {
 // complete; 1 when the connection became a member's.
 @pre(p < NP_PEND) fn np_hstep(p: u64) -> u64 {
     let fd = np_hfd[p];
-    let want = np_hwant(np_hst[p]);
+    // the frame size of the stage (each < 128: a one-byte varint)
+    let want = 32;
+    if np_hst[p] == NpHs.Syn {
+        want = NS_SYN;
+    }
     let w1 = want + 1;
     let h = np_hn[p];
     if h > w1 || w1 > 160 {
@@ -833,7 +837,7 @@ fn np_accept() -> u64 {
         return np_hreject(p);
     }
     let c = np_g_hc() + NS_BYTES * p;
-    if np_hst[p] == 0 {
+    if np_hst[p] == NpHs.Key {
         // the bouncer: only committee members other than us go further
         let i = np_index(hs + 1);
         // np_index gives a member index (< np_n <= NP_MAX) or U64_ALL
@@ -841,10 +845,10 @@ fn np_accept() -> u64 {
             return np_hreject(p);
         }
         ns_copy(c + NS_PEER, hs + 1, 32);
-        np_hst[p] = 1;
+        np_hst[p] = NpHs.Syn;
         return 0;
     }
-    if np_hst[p] == 1 {
+    if np_hst[p] == NpHs.Syn {
         // nc_init reads the clock after the Syn arrived, as commonware does
         // (it rewrites NS_PEER only in ns_listen_start, from the copy)
         let peer = hs + 128;
@@ -862,7 +866,7 @@ fn np_accept() -> u64 {
         if np_wr(fd, sa + NS_SYNACK, k) != k {
             return np_hreject(p);
         }
-        np_hst[p] = 2;
+        np_hst[p] = NpHs.Ack;
         return 0;
     }
     if ns_listen_end(c, hs + 1) != NsErr.None {
