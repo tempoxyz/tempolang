@@ -227,7 +227,7 @@ fn d3rs_unlock() -> u64 {
     if v3t_zero(slot32) == 1 {
         return 0;
     }
-    let k = mpt_sl(bufaddr(hd_snk), 2097152, 32 * (load64(slot32 + 24) & 65535), 32);
+    let k = mpt_sl(bufaddr(hd_snk), HD_SNK_B, 32 * (load64(slot32 + 24) & HD_SNK_M), 32);
     return v3t_eq32(slot32, 32, 0, k, 32, 0);
 }
 

@@ -494,10 +494,14 @@ var hd_mc_miss: u64;
 // STATE_FILES=disk3's miss answer (node/state_disk3_hot.tl d3h_noted) takes
 // a slot equal to its entry as some seen[h]: absent from the resident seen
 // set, zero. Other builds only write it.
-var hd_snk: [u8; 2097152];
+// HD_SNK_B bytes, HD_SNK_M + 1 entries: a wasm-tf build (the stateless
+// follower, no disk3) only writes it, so it keeps one entry there.
+const HD_SNK_B = 2097152 - TL_WASM_TF * (2097152 - 32);
+const HD_SNK_M = 65535 - TL_WASM_TF * 65535;
+var hd_snk: [u8; HD_SNK_B];
 
 @span(k32, 32) fn hd_seen_note(k32: u64) -> u64 {
-    hd_copy(mem_sl(bufaddr(hd_snk), 2097152, 32 * (load64(k32 + 24) & 65535), 32), k32, 32);
+    hd_copy(mem_sl(bufaddr(hd_snk), HD_SNK_B, 32 * (load64(k32 + 24) & HD_SNK_M), 32), k32, 32);
     return 0;
 }
 

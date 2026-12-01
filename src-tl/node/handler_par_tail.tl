@@ -1548,10 +1548,10 @@ var px_obm: [u64; 16384];
 // key, and 2 MB of them stay in the committer's L2 where px_ot's 4 MB did
 // not. A slot made since the fork has no such record in either, so it
 // stays in px_ot like the accounts' keys.
-const PX_DSN = 2097152;       // px_dso's bytes: records of the first 256 MB of the slab
-var px_dso: [u8; 2097152];    // writer + 1, or PX_OFOR (0: nobody this window)
-const PX_DSL = 131072;
-var px_dsl: [u64; 131072];    // indices set this window, the first PX_DSL of them
+const PX_DSN = 2097152 - TL_WASM_TF * (2097152 - 4096); // px_dso's bytes: records of the first 256 MB of the slab (wasm-tf: no TL_PAR workers)
+var px_dso: [u8; PX_DSN];    // writer + 1, or PX_OFOR (0: nobody this window)
+const PX_DSL = 131072 - TL_WASM_TF * (131072 - 512);
+var px_dsl: [u64; PX_DSL];    // indices set this window, the first PX_DSL of them
 var px_dsn: u64;
 var px_dsb: u64;              // the slab's base at the fork (0: no record owners)
 var px_dse: u64;              // the end of its records then
