@@ -299,6 +299,11 @@ var d3x_ksx: [u8; 16] = "TL_V2_SHX=";
 var d3x_kvscan: [u8; 16] = "TL_D3X_VSCAN=";
 var d3x_kxsrc: [u8; 16] = "TL_XE_SRC=";
 var d3x_vscan: u64;
+// TL_V2_RDLEAN (default 0; 1 on): the validator's view advances parse each
+// generation's tries lean (store/v2.tl v2_rd_lean_on): no summaries and no
+// TT page setup, which its reads never use; the parse was L's whole advance
+// at 10 GiB once the banks served the index (TL_D3R_SXOWN).
+var d3x_klean: [u8; 16] = "TL_V2_RDLEAN=";
 var d3x_sxt0: u64;                 // the first deferred advance's time (0: none)
 var d3x_n_sxdfr: u64;              // advances deferred, and given up waiting
 var d3x_n_sxto: u64;
@@ -2791,6 +2796,9 @@ fn d3x_child(ppid: u64) -> ! {
         d3x_vscan = v2l_rd_scan();
     }
     sd2r_start(slot);
+    if d3_env_num(bufaddr(d3x_klean), 13, 0, 0) == 1 {
+        v2_rd_lean_on();
+    }
     d3x_v = ep;
     d3x_vadopt = v2e_adoptions();
     v3t_evict_lim(v3t_own(D3Site.Evlim), wadd(ep, 1));

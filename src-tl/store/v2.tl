@@ -799,6 +799,10 @@ fn v2_pfree_later(pid: u64) -> u64 {
 
 // Summary i of level k of trie t.
 @span(return, V2_SE) fn v2_sp(t: u64, k: u64, i: u64) -> u64 {
+    if v2_lvskip != 0 {
+        // a lean reader's tries hold no summaries (v2_rd_lean_on)
+        exit(V2_HALT);
+    }
     let r = v2_trp(t);
     let d = v2_tr_d(r);
     if k > d || d > V2_DMAX || i >= v2_p16(k) {
@@ -848,6 +852,13 @@ fn v2_pfree_later(pid: u64) -> u64 {
 // A fresh trie (zeroed summaries: every one EMPTY) of depth d for owner
 // (kind 0), or the account trie (kind 1, t = 0, at open or create).
 @span(owner, 32) fn v2_trie_new(owner: u64, kind: u64, d: u64) -> u64 {
+    return v2_trie_mk(owner, kind, d, 0);
+}
+
+// v2_trie_new, from v2_parse with lean 1 in a lean reader (v2_rd_lean_on):
+// no summaries zeroed (only the root paths read them, and v2_sp halts from
+// here on) and no TT pages filled (v2_parse writes every one right after).
+@span(owner, 32) fn v2_trie_mk(owner: u64, kind: u64, d: u64, lean: u64) -> u64 {
     if d > V2_DMAX || v2_ntr >= V2_TCAP {
         return v2_halt(V2_HALT + 3);
     }
@@ -875,10 +886,16 @@ fn v2_pfree_later(pid: u64) -> u64 {
     pf_w64(r, V2_TRE, 64, ttn);
     pf_w64(r, V2_TRE, 72, v2_tthw);
     pf_w64(r, V2_TRE, 80, 1);
-    if bytes > 0 {
+    if lean == 1 {
+        v2_lvskip = wadd(v2_lvskip, 1);
+    }
+    if bytes > 0 && lean != 1 {
         pf_zero(mpt_sl(v2_lv, V2_LVB, v2_lvhw, bytes), bytes);
     }
     let j = 0;
+    if lean == 1 {
+        j = ttn;
+    }
     while j < ttn && j < V2_TTCAP fuel V2_TTCAP {
         let e = v2_ttp(t, j);
         pf_w64(e, 16, 0, 0);
@@ -5130,6 +5147,7 @@ fn v2_commit_data(tries: u64) -> u64 {
 // --- open, create, close --------------------------------------------------------
 
 fn v2_reset() -> u64 {
+    v2_lvskip = 0;
     v2_pc_clear();
     v2_abort();
     v2l_reset();
@@ -5317,6 +5335,10 @@ fn v2_parse() -> u64 {
         x = x + 1;
     }
     let own = bufaddr(v2_key2);
+    let lean = 0;
+    if v2_rd_idx == 2 {
+        lean = 1;
+    }
     let t = 0;
     while t < ntr && t < V2_TCAP fuel V2_TCAP {
         v2_mr32(own);
@@ -5329,7 +5351,7 @@ fn v2_parse() -> u64 {
         if (t == 0 && kind != 1) || (t != 0 && kind != 0) {
             return 2;
         }
-        let t2 = v2_trie_new(own, kind, d);
+        let t2 = v2_trie_mk(own, kind, d, lean);
         if ttn != pf_r64(v2_trp(t2), V2_TRE, 64) {
             return 2;
         }
@@ -5622,6 +5644,23 @@ var v2_rd_idx: u64;
 
 @total fn v2_rd_index_only() -> u64 {
     v2_rd_idx = 1;
+    return 0;
+}
+
+// A lean index-only reader (v2_rd_idx 2; node/state_disk3_stx.tl,
+// TL_V2_RDLEAN): an advance's parse makes each trie without its summaries
+// (left as the last load had them; only the root paths read them) and
+// without filling the TT pages v2_parse writes right after (v2_trie_mk).
+// That setup was L's view advance at 10 GiB: 225 of 229 samples, ~0.15
+// us/tx (docs/REAL_STATE.md). v2_sp halts once a trie was made so
+// (v2_lvskip): such a reader must not root, as an index-only one must not
+// anyway.
+var v2_lvskip: u64;               // tries made lean since the last reset (v2_sp halts while nonzero)
+
+@total fn v2_rd_lean_on() -> u64 {
+    if v2_rd_idx == 1 {
+        v2_rd_idx = 2;
+    }
     return 0;
 }
 
@@ -5994,7 +6033,7 @@ fn v2_rd_load(g: u64) -> u64 {
     let t1 = v2r_ns();
     let rc = v2_load(sb);
     let t2 = v2r_ns();
-    if rc == 0 && v2_rd_idx == 1 {
+    if rc == 0 && v2_rd_idx != 0 {
         // the owner's published index when it has this generation's
         if v2sx_install(g) != 0 {
             rc = v2_load_index();
