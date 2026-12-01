@@ -158,7 +158,14 @@ var st_tgen: u64;     // bumped whenever the tries change (node/state_full.tl sf
 // of the dirty marks are then r3's: a record not marked dirty holds the
 // value r3 last took. Builds without the engine link store/state_r3_none.tl.
 var st_r3: u64;
-var st_in_block: u64;
+// A block: none open (between blocks), or open from st_begin_* until its
+// commit, abort, a load or a reset.
+machine StBlock {
+    Between, Open;
+    Between -> Open;
+    * -> Between;
+}
+var st_in_block: StBlock;
 var st_number: BlockNum;
 var st_cnew: u64;     // code entries created since the last commit
 @capacity(ST_CN_CAP, drop) var st_cnewn: u64;
@@ -171,7 +178,12 @@ var st_dsrt: u64;     // st_sync: the dirty records ordered by trie key
 // st_track_begin: records written since (bit i of st_trk_a / st_trk_s for
 // account / slot record i), and the code entries from st_trk_cn on: what
 // a delta snapshot (node/snap.tl) holds
-var st_trk: u64;
+// Write tracking for a delta snapshot: off, or on from st_track_begin.
+machine StTrack {
+    Off, On;
+    * -> On;
+}
+var st_trk: StTrack;
 var st_trk_a: u64;
 var st_trk_s: u64;
 var st_trk_cn: u64;
@@ -918,7 +930,7 @@ var st_hint_n: u64;   // offers taken
     let h = wmul(st_h4(a, load64(slot32), load64(slot32 + 8), load64(slot32 + 16)) ^ load64(slot32 + 24), 0x9E3779B97F4A7C15);
     h = st_hfold(h ^ (h >> 29));
     st_spf_tab(st_stab, st_scap, h, stage);
-    if st_xon == 1 && st_xmem != 0 {
+    if st_xon == StXOverlay.On && st_xmem != 0 {
         st_spf_tab(st_xmem, ST_XCAP, h, stage);
     }
     return 1;
@@ -956,14 +968,19 @@ var st_hint_n: u64;   // offers taken
 // very key instead of hashing it. A memo, never cleared: the key it holds
 // always maps to its own hash.
 var st_hs_b: [u8; 64];
-var st_hs_v: u64;      // 1: st_hs_b holds an offer
+// The offer: none yet, or one in st_hs_b (a new offer replaces it).
+machine StOffer {
+    None, Held;
+    * -> Held;
+}
+var st_hs_v: StOffer;
 var st_hs_n: u64;      // stats: offers taken
 
 @total @span(k32, 32, h32, 32) fn bk_state_hslot_offer(k32: u64, h32: u64) -> u64 {
     let b = bufaddr(st_hs_b);
     st_cp32(b, k32);
     st_cp32(b + 32, h32);
-    st_hs_v = 1;
+    st_hs_v = StOffer.Held;
     return 1;
 }
 
@@ -974,7 +991,7 @@ var st_hs_n: u64;      // stats: offers taken
         return 0;
     }
     let b = bufaddr(st_hs_b);
-    if st_hs_v == 1 && veq(b, slot32, 32) {
+    if st_hs_v == StOffer.Held && veq(b, slot32, 32) {
         store64(dst, load64(b + 32));
         store64(dst + 8, load64(b + 40));
         store64(dst + 16, load64(b + 48));
@@ -1184,7 +1201,13 @@ const ST_XCAP = 4194304 - TL_WASM * (4194304 - 262144);   // cells (32 MiB, popu
 const ST_XMAX = 2097152;   // entries (half full at most)
 var st_nocow: u64;         // TL_NOCOW (import.tl imp_init): 1 unless 0; 2: canary, overlay entries never found
 var st_xmem: u64;
-var st_xon: u64;           // 1: new entries go in the overlay
+// The overlay: off, or on (new entries go in it) until st_x_flush.
+machine StXOverlay {
+    Off, On;
+    Off -> On;
+    On -> Off;
+}
+var st_xon: StXOverlay;
 @capacity(ST_XMAX, drop) var st_xn: u64;   // its entries (past ST_XMAX: the big table)
 
 // The slots table's overlay (TL_PAR). Forked workers share the big table's
@@ -1199,7 +1222,12 @@ var st_xon: u64;           // 1: new entries go in the overlay
 const ST_QCAP = 65536;     // cells of each small table
 const ST_QMAX = 32768;     // entries of each (half full at most)
 var st_qmem: u64;          // two tables, then two logs of their used cells
-var st_qon: u64;           // 1: new entries go in the new table
+// The two small tables: off, or on (new entries go in the new one).
+machine StQTables {
+    Off, On;
+    * -> On;
+}
+var st_qon: StQTables;
 @range(1) var st_qo: u64;  // which table is the old one (0 or 1)
 var st_qm: u64;            // old table's log entries already moved
 var st_qn: [u64; 2];       // log entries of each table
@@ -1239,10 +1267,10 @@ var st_qn: [u64; 2];       // log entries of each table
         exit(81);
     }
     let c = st_cell(st_stab, st_scap, st_probe_s(st_stab, st_scap, k));
-    if load64(c) != 0 || (st_qmem == 0 && st_xon == 0) {
+    if load64(c) != 0 || (st_qmem == 0 && st_xon == StXOverlay.Off) {
         return c;
     }
-    if st_xon == 1 && st_xmem != 0 {
+    if st_xon == StXOverlay.On && st_xmem != 0 {
         let x = st_cell(st_xmem, ST_XCAP, st_probe_s(st_xmem, ST_XCAP, k));
         if load64(x) != 0 && st_nocow != 2 {
             return x;
@@ -1274,7 +1302,7 @@ var st_qn: [u64; 2];       // log entries of each table
         t = 0;
     }
     let qn = st_qn[t];
-    if mk == 1 && st_qon == 1 && qn < ST_QMAX {
+    if mk == 1 && st_qon == StQTables.On && qn < ST_QMAX {
         let nt = st_q_tab(t);
         let nq = st_cell(nt, ST_QCAP, st_probe_s(nt, ST_QCAP, k));
         store64(st_q_log(t) + 8 * qn, nq);
@@ -1342,7 +1370,7 @@ fn st_q_turn() -> u64 {
     }
     st_q_drain();
     st_qo = st_q_new();
-    st_qon = 1;
+    st_qon = StQTables.On;
     return 0;
 }
 
@@ -1366,13 +1394,13 @@ fn st_q_turn() -> u64 {
 
 // Before forking processes that live on: new slot entries in the overlay.
 fn st_x_on() -> u64 {
-    if st_nocow == 0 || st_ready == 0 || st_xon == 1 {
+    if st_nocow == 0 || st_ready == 0 || st_xon == StXOverlay.On {
         return 0;
     }
     if st_xmem == 0 {
         st_xmem = mpt_block(ST_X_B, 1);
     }
-    st_xon = 1;
+    st_xon = StXOverlay.On;
     return 0;
 }
 
@@ -1381,7 +1409,7 @@ fn st_x_on() -> u64 {
 // MADV_POPULATE_WRITE), not a read and a write fault per page as probes and
 // new entries first touch them at random.
 fn st_x_fresh() -> u64 {
-    if st_xon == 1 {
+    if st_xon == StXOverlay.On {
         mm_madv(st_xmem, 8 * ST_XCAP, 23);
         mm_madv(st_aslab, wmul(wadd(wmul(ST_A_SIZE, st_an), 4095) / 4096, 4096), 23);   // and the records so far:
         mm_madv(st_sslab, wmul(wadd(wmul(ST_S_SIZE, st_sn), 4095) / 4096, 4096), 23);   // no copy-on-write fault as journals first write them
@@ -1395,7 +1423,7 @@ fn st_x_fresh() -> u64 {
 
 // Every overlay entry in the big table, the overlay empty and off.
 fn st_x_flush() -> u64 {
-    if st_xon == 0 {
+    if st_xon == StXOverlay.Off {
         return 0;
     }
     if st_xmem != 0 && st_stab != 0 {
@@ -1414,7 +1442,7 @@ fn st_x_flush() -> u64 {
         }
     }
     st_xn = 0;
-    st_xon = 0;
+    st_xon = StXOverlay.Off;
     return 0;
 }
 
@@ -1542,7 +1570,7 @@ fn st_q_flush() -> u64 {
 
 @span(a, ST_A_SIZE) fn st_dirty_a(a: u64) -> u64 {
     st_root_ok = 0;
-    if st_trk == 1 && st_trk_a != 0 {
+    if st_trk == StTrack.On && st_trk_a != 0 {
         st_bit_set(st_trk_a, st_awl, wsub(a, st_aslab) / ST_A_SIZE);
     }
     if load64(a + ST_A_DIRTY) == 0 && st_nojr == 0 {
@@ -1558,7 +1586,7 @@ fn st_q_flush() -> u64 {
 
 @span(s, ST_S_SIZE) fn st_dirty_s(s: u64) -> u64 {
     st_root_ok = 0;
-    if st_trk == 1 && st_trk_s != 0 {
+    if st_trk == StTrack.On && st_trk_s != 0 {
         st_bit_set(st_trk_s, st_swl, wsub(s, st_sslab) / ST_S_SIZE);
     }
     if load64(s + ST_S_DIRTY) == 0 && st_nojr == 0 {
@@ -1660,10 +1688,10 @@ fn st_q_flush() -> u64 {
 
 // st_begin_one without a parent root to check.
 fn st_begin_any(number: BlockNum) -> u64 {
-    if st_ready == 0 || st_in_block == 1 {
+    if st_ready == 0 || st_in_block == StBlock.Open {
         return IfRes.Invalid;
     }
-    st_in_block = 1;
+    st_in_block = StBlock.Open;
     st_number = number;
     st_jn = 0;
     st_jep = wadd(st_jep, 1);
@@ -1674,7 +1702,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
 // Block number opens over the state whose root is the 32 bytes at
 // parent_root32 (0: no check, never read).
 @span(parent_root32, 32) fn st_begin_one(number: BlockNum, parent_root32: StateRoot) -> u64 {
-    if st_ready == 0 || st_in_block == 1 {
+    if st_ready == 0 || st_in_block == StBlock.Open {
         return IfRes.Invalid;
     }
     // (a process forked after r3's start cannot root: store/state_r3.tl)
@@ -2146,7 +2174,7 @@ fn st_commit_one() -> u64 {
     st_cnewn = 0;
     st_jn = 0;
     st_jep = wadd(st_jep, 1);
-    st_in_block = 0;
+    st_in_block = StBlock.Between;
     if st_fetch == 1 { st_back(StBack.Idle, 0, 0, 0); }
     return IfRes.Ok;
 }
@@ -2160,7 +2188,7 @@ fn st_commit_one() -> u64 {
     }
     state_revert(0);
     st_nwiped = 0;
-    st_in_block = 0;
+    st_in_block = StBlock.Between;
     return IfRes.Ok;
 }
 
@@ -2531,13 +2559,13 @@ fn st_compact() -> u64 {
     st_atrie = 0;
     st_dan = 0;
     st_dsn = 0;
-    if st_need_hash == 1 {
+    if st_need_hash == StSlotKeys.Unhashed {
         if st_par_w < 2 || st_sfd == 0 || st_par_hash(st_par_w) != 0 {
             st_hash_range(0, st_sn);
         }
-        st_need_hash = 0;
+        st_need_hash = StSlotKeys.Hashed;
     }
-    if st_par_w > 1 && st_pcnt_on != 0 && st_compact_par() == 0 {
+    if st_par_w > 1 && st_pcnt_on != StPCounts.None && st_compact_par() == 0 {
         let j = 0;
         while j < st_an && j < ST_LIST_MAX fuel ST_LIST_MAX {
             let pa = st_arec(j);
@@ -2603,7 +2631,12 @@ const ST_PAR_MAX = 64;
 const ST_PAR_BPS = 640;     // pool bytes per slot a region gets (about 2x)
 var st_par_w: u64;
 var st_pcnt: u64;           // 8 per account record: its slot count
-var st_pcnt_on: u64;        // 1 once a loader gave the counts
+// The slot counts per account record: none, or given by a loader.
+machine StPCounts {
+    None, Given;
+    * -> Given;
+}
+var st_pcnt_on: StPCounts;
 var st_tkn: u64;
 var st_preg: [u64; 64];     // region starts
 var st_plen: [u64; 64];
@@ -2615,7 +2648,13 @@ var st_pload: [u64; 64];  // slots per worker
 // workers over contiguous ranges of the slot slab, which st_share_slab
 // maps shared (a memfd) before the load's first slot, or here in one
 // process. The slab is mapped private again after the rebuild.
-var st_need_hash: u64;
+// The loaded slots' trie keys: hashed, or still to hash (st_compact).
+machine StSlotKeys {
+    Hashed, Unhashed;
+    * -> Unhashed;
+    Unhashed -> Hashed;
+}
+var st_need_hash: StSlotKeys;
 var st_sfd: u64;            // the slab's memfd while shared (0: private)
 var st_slen: u64;
 var st_hsrc: u64;           // 3 x ST_HB words: keccak256_many's sources, lengths, results
@@ -2747,7 +2786,7 @@ fn st_wait(pid: u64) -> u64 {
 // Account record a has k slots (a loader, for st_compact_par).
 fn st_load_count(a: u64, k: u64) -> u64 {
     store64(st_pcnt_at(wsub(a, st_aslab) / ST_A_SIZE), k);
-    st_pcnt_on = 1;
+    st_pcnt_on = StPCounts.Given;
     return 0;
 }
 
@@ -3143,7 +3182,7 @@ fn st_tab_reset() -> u64 {
     if st_ready == 0 {
         return st_init();
     }
-    if st_in_block != 0 {
+    if st_in_block != StBlock.Between {
         return 1;
     }
     st_q_flush();
@@ -3180,7 +3219,7 @@ fn st_tab_reset() -> u64 {
     st_atrie = 0;
     st_tgen = wadd(st_tgen, 1);
     st_root_ok = 0;
-    st_in_block = 0;
+    st_in_block = StBlock.Between;
     st_number = 0;
     return 0;
 }
@@ -3266,7 +3305,7 @@ fn st_load_done(number: BlockNum) -> u64 {
     st_number = number;
     st_jn = 0;
     st_jep = wadd(st_jep, 1);
-    st_in_block = 0;
+    st_in_block = StBlock.Between;
     st_compact();
     st_unshare_slab();
     st_root_ok = 0;
@@ -3282,7 +3321,7 @@ fn st_load_done(number: BlockNum) -> u64 {
 
 // (the bitmaps: st_init maps them)
 @total fn st_track_begin() -> u64 {
-    st_trk = 1;
+    st_trk = StTrack.On;
     st_trk_cn = st_cn;
     return 0;
 }
@@ -3350,7 +3389,7 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
 // 1 when the state can be imaged now: fixed addresses, memory mode,
 // between blocks, every trie hashed and nothing dirty.
 @total fn st_img_ready() -> u64 {
-    if st_ready == 0 || st_fix == 0 || st_in_block != 0 || st_sfd != 0 {
+    if st_ready == 0 || st_fix == 0 || st_in_block != StBlock.Between || st_sfd != 0 {
         return 0;
     }
     if st_jn != 0 || st_dan != 0 || st_dsn != 0 || st_root_ok != 1 {
@@ -3488,7 +3527,7 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
     st_dsn = 0;
     st_cnewn = 0;
     st_nwiped = 0;
-    st_in_block = 0;
+    st_in_block = StBlock.Between;
     st_root_ok = 0;
     return 0;
 }

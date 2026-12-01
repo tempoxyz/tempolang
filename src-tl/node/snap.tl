@@ -652,7 +652,7 @@ fn snap_write(epoch_len: Len) -> u64 {
     sn_init();
     sf_init();
     let t0 = fol_now_us();
-    if st_in_block == 1 {
+    if st_in_block == StBlock.Open {
         state_abort();
     }
     sn_err = 0;
@@ -913,7 +913,7 @@ fn snap_load() -> u64 {
     let nohash = 0;
     if sn_par > 1 && st_share_slab() == 0 {
         nohash = 1;
-        st_need_hash = 1;
+        st_need_hash = StSlotKeys.Unhashed;
     }
     let i = 0;
     while i < na && i < ST_LIST_MAX fuel ST_LIST_MAX {
@@ -1354,7 +1354,7 @@ fn snap_image_write(epoch_len: Len) -> u64 {
     sn_init();
     sf_init();
     let t0 = fol_now_us();
-    if st_in_block == 1 {
+    if st_in_block == StBlock.Open {
         state_abort();
     }
     state_root(sn_s() + 64);
