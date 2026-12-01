@@ -1672,6 +1672,10 @@ world node_host {
     imp_kept_logs_map();
     imp_p_hash_buf();
     vg_gb_buf();
+    // the BN254 precompiles' generated code (crypto/bn254_jit.tl: its page
+    // mapped and written once, here before any fork rather than at the
+    // first 0x06-0x08 call; bnj_ready still answers bnj_off)
+    bnj_init();
     return 0;
 }
 
