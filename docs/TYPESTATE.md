@@ -274,6 +274,29 @@ on the kind-family check (160) the way an enum does, so one shared
 set-once machine can live in rt.tl (tests/machine/shared_once.tl and
 family_user.tl, built as two files).
 
+An `@once` guard may be a machine place (docs/ARCHITECTURE.md, `@once`):
+its set value is the machine's terminal state, the one the zero state's
+only edge leads to, with no edge out but to itself, found by the
+machine's structure (tl0c/safety.tl sf_once_setval), so
+
+    machine Once {
+        Unset, Ready;
+        Unset -> Ready;
+        Ready -> Ready;
+    }
+    var ready: Once;
+    @once fn init() -> u64 {
+        if ready == Once.Ready {
+            return 0;
+        }
+        ready = Once.Ready;
+        ...
+    }
+
+is rule 73's guard with 262 checking the same set; storing another state,
+another machine's state, or a machine whose zero state has two edges out
+is 73 (tests/safety ok_once_machine, reject_once_machine_*).
+
 Relation to the other types: sessions (120-127) follow tokens and their
 linearity; a machine's place is its own owner, and 263 is its linearity
 (no copy of the state outlives the next store). Units and sealed types

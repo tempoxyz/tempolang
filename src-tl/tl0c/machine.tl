@@ -90,6 +90,8 @@ var mc_gp: [u64; SYM_CAP];
 var mc_ga: [u64; SYM_CAP];
 var mc_abit: [u64; SYM_CAP];
 var mc_hid: [u8; SYM_CAP];
+// Per symbol: mc_gmach's answer + 1 (0: not asked yet).
+var mc_gm: [u64; SYM_CAP];
 // Per function: the array places a call of it may store (bit 63: also any
 // past the 63rd).
 var mc_fw: [u64; SF_FN];
@@ -656,6 +658,72 @@ fn mc_tok_out(i: u64) -> u64 {
         return 0;
     }
     return x - vf;
+}
+
+// For @once guards (safety.tl sf_once_setval, read before mc_check
+// numbers the places): scalar global g's machine + 1, 0 when g is no
+// machine place. g is the symbol tl0c/scope.tl left in the tokens; en_gv
+// is keyed by the one before it, as mc_check reads both. Each answer is
+// kept in mc_gm (+ 1; 0 not asked yet): the walks ask per function.
+@total fn mc_gmach(g: u64) -> u64 {
+    if mc_n[0] == 0 || g >= SYM_CAP {
+        return 0;
+    }
+    let c = mc_gm[g];
+    if c != 0 {
+        return c - 1;
+    }
+    let r = 0;
+    let y = 0;
+    while y < n_sym && y < SYM_CAP && r == 0 fuel SYM_CAP {
+        if y == g || (sc_file[y] != 0 && sc_new[y] == g) {
+            let e = en_gv[y];
+            if e != 0 && e <= EN_MAXE && mc_is[e - 1] != 0 {
+                r = e;
+            }
+        }
+        y = y + 1;
+    }
+    mc_gm[g] = r + 1;
+    return r;
+}
+
+// The value of state b of machine id (its const's value).
+@total fn mc_sval(id: u64, b: u64) -> u64 {
+    if id >= EN_MAXE {
+        return EN_NONE;
+    }
+    let x = en_vfirst[id] + b;
+    if b >= en_nv[id] || x >= EN_MAXV {
+        return EN_NONE;
+    }
+    let c = en_post_sym(en_vm[x]);
+    if c >= SYM_CAP {
+        return EN_NONE;
+    }
+    return cn_val[c];
+}
+
+// The value token t gives scalar global g in a test or a store: a number
+// for a plain global; for a machine place one of its machine's states (the
+// variant symbol enum.tl leaves), never a number or another machine's
+// state. EN_NONE otherwise.
+@total fn mc_gval(g: u64, t: u64) -> u64 {
+    if t >= MAX_TOK {
+        return EN_NONE;
+    }
+    let m1 = mc_gmach(g);
+    if m1 == 0 {
+        if tok_kind[t] == TK_NUM {
+            return tok_val[t];
+        }
+        return EN_NONE;
+    }
+    let b = mc_var(t, m1 - 1);
+    if b == 0 {
+        return EN_NONE;
+    }
+    return mc_sval(m1 - 1, b - 1);
 }
 
 // Every state of machine id.

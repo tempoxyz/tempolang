@@ -210,9 +210,9 @@ var sf_en: [u64; SF_FN];
 var sf_edge: [u64; SF_MAXE];
 // @once: per function symbol; per edge, whether its call sits in its
 // caller's guarded region (sf_reach does not follow it); per function, the
-// region's tokens [sf_ors, sf_ore), its guard's test (1 for "== 1"), its
+// region's tokens [sf_ors, sf_ore), its guard's test (1 for "== S"), its
 // guard var + 1, and per var symbol 1 if it guards some @once function,
-// | 2 if some guard tests "== 1"; the fn and token of a local of its name.
+// | 2 if some guard tests "== S"; the fn and token of a local of its name.
 var sf_once: [u8; SYM_CAP];
 var sf_pon: u64;
 var sf_eon: [u8; SF_MAXE];
@@ -2382,13 +2382,73 @@ fn sf_graph() -> u64 {
     return 0;
 }
 
+// The value an @once guard var G holds once its region has run, the one
+// place 73 reads it from: 1 for a u64 guard; for a guard of machine type M
+// (tl0c/machine.tl), M's terminal state: the state the zero state's only
+// edge leads to, whose only edge out, if any, goes to itself, so no store
+// the machine allows takes G back or on (262). Found by M's structure,
+// never by a state's name. SF_NONE when M has no such state (73).
+@total fn sf_once_setval(g: u64) -> u64 {
+    let m1 = mc_gmach(g);
+    if m1 == 0 {
+        return 1;
+    }
+    let id = m1 - 1;
+    if id >= EN_MAXE {
+        return SF_NONE;
+    }
+    let vf = en_vfirst[id];
+    let nv = en_nv[id];
+    if nv > 64 || vf >= EN_MAXV || nv > EN_MAXV - vf {
+        return SF_NONE;
+    }
+    let z = SF_NONE;
+    let a = 0;
+    while a < nv fuel 64 {
+        if mc_sval(id, a) == 0 {
+            z = a;
+        }
+        a = a + 1;
+    }
+    if z >= nv {
+        return SF_NONE;
+    }
+    let rst = mc_rst[id];
+    let xz = vf + z;
+    if xz >= EN_MAXV {
+        return SF_NONE;
+    }
+    let out = mc_adj[xz] | rst;
+    if out == 0 || (out & (out - 1)) != 0 || ((out >> z) & 1) != 0 {
+        return SF_NONE;
+    }
+    let b = 0;
+    while b < 63 && ((out >> b) & 1) == 0 fuel 64 {
+        b = b + 1;
+    }
+    if b >= nv {
+        return SF_NONE;
+    }
+    let xb = vf + b;
+    if xb >= EN_MAXV {
+        return SF_NONE;
+    }
+    if ((mc_adj[xb] | rst) & ((1 << b) ^ T0_U64_MAX)) != 0 {
+        return SF_NONE;
+    }
+    return mc_sval(id, b);
+}
+
 // @once fn i (body tokens [b, e]): its body opens with a guard on a
-// global scalar var G, either "if G == 1 { return ...; }" or
+// global scalar var G, either "if G == S { return ...; }" or
 // "if G != 0 { return ...; }" (the region is the rest of the body), or
-// "if G == 0 { ... }" (the region is that block); no else. Allocation and
-// calls in the region are not run-phase reach (@run, 61): G's every
-// assignment in the program is in the region and sets it nonzero (1 for
-// "== 1"; a nonzero literal or an allocation result otherwise), and the
+// "if G == 0 { ... }" (the region is that block); no else. S is G's set
+// value (sf_once_setval: 1, or a machine guard's terminal state; 0 is a
+// machine guard's zero state, each given as the state's name, mc_gval).
+// Allocation and calls in the region are not run-phase reach (@run, 61):
+// G's every assignment in the program is in the region and sets it
+// nonzero (S for "== S" and for a machine guard; a nonzero literal or an
+// allocation result otherwise), and the
 // region sets G on every path to its exit before anything can enter it
 // again: a top-level statement "G = ...;" of the region, with no return
 // before it and no call before it that can reach the function
@@ -2403,21 +2463,22 @@ fn sf_once_region(i: u64, b: u64, e: u64) -> u64 {
         fail_at(1, 0);
     }
     let line = sf_tl(fl_tok[i]);
-    if !sf_iskw(t, S_IF) || sf_tk(t + 1) != TK_IDENT || sf_tk(t + 3) != TK_NUM || !sf_isp(t + 4, P_LB) {
+    if !sf_iskw(t, S_IF) || sf_tk(t + 1) != TK_IDENT || !sf_isp(t + 4, P_LB) {
         return sf_viol(73, line);
     }
     if t >= MAX_TOK - 1 {
         fail_at(1, 0);
     }
     let g = tok_val[t + 1];
-    if t >= MAX_TOK - 3 {
-        fail_at(1, 0);
-    }
-    let v = tok_val[t + 3];
     if g >= SYM_CAP {
         fail_at(1, 0);
     }
     if gv_def[g] == 0 || sf_user(g) {
+        return sf_viol(73, line);
+    }
+    let sv = sf_once_setval(g);
+    let v = mc_gval(g, t + 3);
+    if sv == SF_NONE || v == SF_NONE {
         return sf_viol(73, line);
     }
     let m = sf_match(t + 4);
@@ -2428,7 +2489,7 @@ fn sf_once_region(i: u64, b: u64, e: u64) -> u64 {
         sf_ors[i] = t + 5;
         sf_ore[i] = m;
         sf_ogv[i] = SF_NONE;
-    } else if (sf_isp(t + 2, P_EQEQ) && v == 1) || (sf_isp(t + 2, P_NE) && v == 0) {
+    } else if (sf_isp(t + 2, P_EQEQ) && v == sv) || (sf_isp(t + 2, P_NE) && v == 0) {
         // The guard block is one return statement.
         if !sf_iskw(t + 5, S_RETURN) || sf_find_p(t + 5, P_SEMI) != sf_csub(m, 1) {
             return sf_viol(73, line);
@@ -2643,8 +2704,9 @@ fn sf_fresh(f: u64) -> u64 {
 
 // Every assignment to an @once guard var G (a local or parameter of the
 // same name, to its block's end, aside): inside the region of an @once function guarded on G,
-// and setting it nonzero, to 1 when some guard tests "G == 1" (73). Every
-// @once function's region assigns its G.
+// and setting it nonzero, to its set value (sf_once_setval) when some
+// guard tests "G == S" or G is a machine place (73). Every @once
+// function's region assigns its G.
 fn sf_once_assigns() -> u64 {
     let i = 0;
     while i < n_fl fuel SF_FN {
@@ -2669,8 +2731,10 @@ fn sf_once_assigns() -> u64 {
                     if g >= SYM_CAP {
                         fail_at(1, 0);
                     }
-                    if (sf_og[g] & 2) != 0 {
-                        ok = ok && sf_tk(r) == TK_NUM && sf_tv(r) == 1 && sf_isp(r + 1, P_SEMI);
+                    let sv = sf_once_setval(g);
+                    let set = sv != SF_NONE && mc_gval(g, r) == sv && sf_isp(r + 1, P_SEMI);
+                    if (sf_og[g] & 2) != 0 || mc_gmach(g) != 0 {
+                        ok = ok && set;
                     } else {
                         if r >= MAX_TOK {
                             fail_at(1, 0);
@@ -2962,6 +3026,24 @@ fn sf_once_post(n: u64) -> u64 {
     return 0;
 }
 
+// A once-set global's lower bound (h's known upper bound hi != 0): for an
+// @once guard var its set value (sf_once_setval: every assignment stores
+// it, or for a u64 guard of the "!= 0" shape some nonzero value, and 1 is
+// the least), else 1, the least nonzero value (a span global the region
+// stores an allocation into).
+@total fn sf_once_lo(h: u64, hi: u64) -> u64 {
+    if h >= SYM_CAP {
+        return 1;
+    }
+    if sf_og[h] != 0 {
+        let sv = sf_once_setval(h);
+        if sv != 0 && sv != SF_NONE && sv <= hi {
+            return sv;
+        }
+    }
+    return 1;
+}
+
 // Global h is known nonzero from here (sf_once_post).
 fn sf_once_nz(h: u64) -> u64 {
     if h >= SYM_CAP {
@@ -2972,7 +3054,7 @@ fn sf_once_nz(h: u64) -> u64 {
     }
     let hi = sf_ghi(h);
     if sf_loc[h] == 3 && hi != 0 {
-        sf_set(h, 3, 1, hi);
+        sf_set(h, 3, sf_once_lo(h, hi), hi);
         let v = sf_ver[h];
         if v >= T0_U64_MAX {
             fail_at(1, 0);
@@ -5400,7 +5482,7 @@ fn sf_set(s: u64, l: u64, lo: u64, hi: u64) -> u64 {
     let hi = sf_ghi(g);
     let lo = 0;
     if sf_gst[g] != 0 && hi != 0 && sf_cur < SF_FN && sf_stx[sf_cur] == 0 {
-        lo = 1;
+        lo = sf_once_lo(g, hi);
     }
     sf_set(g, 3, lo, hi);
     let ic1 = sf_ver[g];
