@@ -89,7 +89,7 @@ var dd_gs: u64;              // 0 or dd_gs_cap entries (dd_gse)
 @range(DD_GS_MAXE) var dd_gs_n: u64;
 var dd_gs_hits: u64;
 
-var dd_msgs: [u8; 1100] = "cannot read stdin|genesis lines: storage of an address that is not the account before it|cannot open state dump|truncated state dump header|invalid state dump magic|unsupported state dump version|unsupported state dump flags|empty state dump block|truncated state dump entry|empty state dump|state bloat references account missing from genesis:|store open failed, rc|store holds an incomplete import (rerun init-from-binary-dump)|genesis account is missing from --chain alloc:|bad hex|store meta missing or not Store Format 2|malformed line|warning: synced account state root differs from --chain genesis state root|bad argument|";
+var dd_msgs: [u8; 1100] = "cannot read stdin|genesis lines: storage of an address that is not the account before it|cannot open state dump|truncated state dump header|invalid state dump magic|unsupported state dump version|unsupported state dump flags|empty state dump block|truncated state dump entry|empty state dump|state bloat references account missing from genesis:|store open failed, rc|store holds an incomplete import (rerun init-from-binary-dump)|genesis account is missing from --chain alloc:|bad hex|store meta missing or not Store Format 2|malformed line|warning: synced account state root differs from --chain genesis state root|bad argument|genesis lines: more accounts than the tool holds|genesis lines: more storage slots than the tool holds|";
 
 fn dd_init() -> u64 {
     if dd_ready == 1 {
@@ -191,8 +191,8 @@ fn dd_ch(p: u64) -> u64 {
 }
 
 // The datadir tool's OS seam: the monotonic clock (timings only), stderr
-// messages before exit, and stdin reads.
-world datadir_os { clock: dd_now_ms; out: dd_emsg, dd_enl, dd_ehex, dd_fail_num; disk: dd_sys_read; }
+// messages (dd_err, dd_err_num), and stdin reads.
+world datadir_os { clock: dd_now_ms; out: dd_emsg, dd_enl, dd_ehex, dd_err_num; disk: dd_sys_read; }
 @total fn dd_now_ms() -> Millis {
     syscall6(228, 1, bufaddr(dd_ts), 0, 0, 0, 0);
     return wadd(wmul(load64(bufaddr(dd_ts)), 1000), load64(bufaddr(dd_ts) + 8) / 1000000);
@@ -229,12 +229,23 @@ var dd_pfx: [u8; 16] = "tl-datadir: \n";
     return 0;
 }
 
-@halts("halt primitive: stops the process") fn dd_fail(k: u64, code: u64) -> ! {
-    flush();
-    dd_emsg(k);
-    dd_enl();
-    exit(code);
-    return 0;
+// The first error of a command: its exit code, 0 while there is none. A
+// step that refuses its input (malformed lines, a bad dump, an unusable store
+// path, an engine result code) prints its message, sets dd_ec and returns;
+// each caller checks it and stops, and the command returns it as the tool's
+// exit code (store/drivers/datadir_tool.tl main).
+var dd_ec: u64;
+
+// Message k on stderr and code (non-zero) as the command's error, the first
+// one only; returns code.
+fn dd_err(k: u64, code: u64) -> u64 {
+    if dd_ec == 0 {
+        flush();
+        dd_emsg(k);
+        dd_enl();
+        dd_ec = code;
+    }
+    return code;
 }
 
 var dd_hexd: [u8; 16] = "0123456789abcdef";
@@ -262,7 +273,23 @@ var dd_hexd: [u8; 16] = "0123456789abcdef";
     return 0;
 }
 
-fn dd_fail_num(k: u64, v: u64, code: u64) -> ! {
+// dd_err with the n bytes at p in hex after the message.
+@span(p, n) @pre(n <= 32) fn dd_err_hex(k: u64, p: u64, n: u64, code: u64) -> u64 {
+    if dd_ec == 0 {
+        flush();
+        dd_emsg(k);
+        dd_ehex(p, n);
+        dd_enl();
+        dd_ec = code;
+    }
+    return code;
+}
+
+// dd_err with v in decimal after the message.
+fn dd_err_num(k: u64, v: u64, code: u64) -> u64 {
+    if dd_ec != 0 {
+        return code;
+    }
     flush();
     dd_emsg(k);
     store8(bufaddr(dd_x), ' ');
@@ -280,8 +307,8 @@ fn dd_fail_num(k: u64, v: u64, code: u64) -> ! {
     syscall6(1, 2, bufaddr(dd_x), 1, 0, 0, 0);
     syscall6(1, 2, bufaddr(dd_x) + 41 - i, i, 0, 0, 0);
     dd_enl();
-    exit(code);
-    return n;
+    dd_ec = code;
+    return code;
 }
 
 // ---- stdout ----
@@ -368,11 +395,13 @@ fn dd_read_stdin() -> u64 {
         }
         if slt(r, 0) == 1 {
             if r != wsub(0, 4) {
-                dd_fail(0, 2);
+                dd_err(0, 2);
+                return 0;
             }
         } else {
             if r >= room {
-                dd_fail(0, 2);
+                dd_err(0, 2);
+                return 0;
             }
             dd_in_len = DD_IN_CAP - (room - r);
         }
@@ -431,14 +460,14 @@ fn dd_tok() -> u64 {
 // Hex digits src[s..e) right-aligned into dst[0..n) (zero padded).
 @span(src, e, dst, n) @pre(n <= 32 && e <= DD_IN_CAP) fn dd_hex_fixed(src: u64, s: u64, e: u64, dst: u64, n: u64) -> u64 {
     if s > e || e - s > 2 * n {
-        dd_fail(14, 5);
+        return dd_err(14, 5);
     }
     eng_z(dst, n);
     let d = e - s;
     let t = mpt_sl(src, e, s, d);
     let nb = (d + 1) / 2;
     if nb > n {
-        dd_fail(14, 5);
+        return dd_err(14, 5);
     }
     // an odd count: the first digit alone is the low nibble of byte j
     let j = n - nb;
@@ -458,7 +487,7 @@ fn dd_tok() -> u64 {
             i = i + 2;
         }
         if hi > 15 || lo > 15 {
-            dd_fail(14, 5);
+            return dd_err(14, 5);
         }
         if j >= n {
             exit(70);
@@ -484,7 +513,8 @@ fn dd_tok() -> u64 {
     let d = e - s;
     let h = d / 2;
     if d % 2 != 0 || h > cap {
-        dd_fail(14, 5);
+        dd_err(14, 5);
+        return 0;
     }
     let t = mpt_sl(dd_inp(), DD_IN_CAP, s, d);
     let o = mpt_sl(dst, cap, 0, h);
@@ -494,7 +524,8 @@ fn dd_tok() -> u64 {
         let hi = std_hex_val(load8(q));
         let lo = std_hex_val(load8(q + 1));
         if hi > 15 || lo > 15 {
-            dd_fail(14, 5);
+            dd_err(14, 5);
+            return 0;
         }
         store8(o + i, hi * 16 + lo);
         i = i + 1;
@@ -507,18 +538,21 @@ fn dd_tok_dec() -> u64 {
     let s = dd_tks;
     let e = dd_tke;
     if e <= s {
-        dd_fail(16, 5);
+        dd_err(16, 5);
+        return 0;
     }
     let d = e - s;
     if d > 64 {
-        dd_fail(16, 5);
+        dd_err(16, 5);
+        return 0;
     }
     let v = 0;
     let i = 0;
     while i < d fuel 64 {
         let c = dd_ch(s + i);
         if c < '0' || c > '9' {
-            dd_fail(16, 5);
+            dd_err(16, 5);
+            return 0;
         }
         v = wadd(wmul(v, 10), c - '0');
         i = i + 1;
@@ -552,7 +586,7 @@ fn dd_tok_dec() -> u64 {
     if load64(e + 24) == 0 {
         let n = dd_set_n;
         if n >= DD_SET_CAP / 4 * 3 {
-            exit(60);
+            return dd_err(19, 60);
         }
         dd_set_n = n + 1;
         rlp_copy(e, addr, 20);
@@ -587,9 +621,11 @@ fn dd_tok_dec() -> u64 {
     return h ^ (h >> 31);
 }
 
+// Maps the genesis slot table for n slots; 0, or the error (dd_err) when the
+// genesis lines hold more slots than it can.
 fn dd_gs_alloc(n: u64) -> u64 {
     if n > DD_GS_MAXE / 2 {
-        exit(60);
+        return dd_err(20, 60);
     }
     let cap = 1024;
     let t = 0;
@@ -598,7 +634,7 @@ fn dd_gs_alloc(n: u64) -> u64 {
         cap = cap * 2;
     }
     if cap > DD_GS_MAXE {
-        exit(60);
+        return dd_err(20, 60);
     }
     dd_gs = mpt_block(cap * DD_GS_E, 1);
     dd_gs_cap = cap;
@@ -658,6 +694,10 @@ fn dd_parse_a() -> u64 {
     if cl > DD_CODE_CAP {
         exit(70);
     }
+    if dd_ec != 0 {
+        dd_cl = 0;
+        return 0;
+    }
     st_keccak256(dd_codep(), cl, bufaddr(dd_h));
     dd_cl = cl;
     return nonce;
@@ -683,14 +723,22 @@ fn dd_gen(mode: u64) -> u64 {
         if c == 'C' {
             dd_ip = ls + 1;
             dd_chain = dd_tok_dec();
+            if dd_ec != 0 {
+                return 0;
+            }
         } else if c == 'A' {
             dd_ip = ls + 1;
             let nonce = dd_parse_a();
+            if dd_ec != 0 {
+                return 0;
+            }
             let cl = dd_cl;
             rlp_copy(bufaddr(dd_cur), bufaddr(dd_a), 20);
             open = 1;
             if (mode & DD_GEN_SET) != 0 {
-                dd_set_put(bufaddr(dd_a), ls);
+                if dd_set_put(bufaddr(dd_a), ls) != 0 {
+                    return 0;
+                }
             }
             if (mode & DD_GEN_SR) != 0 {
                 sr_account(bufaddr(dd_a), nonce, bufaddr(dd_b), bufaddr(dd_h));
@@ -707,8 +755,12 @@ fn dd_gen(mode: u64) -> u64 {
             dd_tok_fixed(bufaddr(dd_a), 20);
             dd_tok_fixed(bufaddr(dd_s), 32);
             dd_tok_fixed(bufaddr(dd_v), 32);
+            if dd_ec != 0 {
+                return 0;
+            }
             if open == 0 || eng_eq(bufaddr(dd_a), bufaddr(dd_cur), 20) == 0 {
-                dd_fail(1, 5);
+                dd_err(1, 5);
+                return 0;
             }
             if (mode & DD_GEN_SR) != 0 {
                 sr_slot(bufaddr(dd_s), bufaddr(dd_v));
@@ -784,7 +836,7 @@ fn dd_bulk_config(ram_mib: u64, entries: u64) -> u64 {
         ram = DD_BULK_RAM_MIB;
     }
     if ram > 16777216 || entries > 1099511627776 {
-        dd_fail(18, 2);
+        return dd_err(18, 2);
     }
     let disk = (entries * 1024 + 256 * 1048576 + 8388608) / 4096 + 8192;
     dd_reserve(1073741824 + 2 * ram * 128 * 4096 + disk * 64 + 536870912);
@@ -793,18 +845,19 @@ fn dd_bulk_config(ram_mib: u64, entries: u64) -> u64 {
     return 0;
 }
 
-// Opens the store and reads its meta into dd_meta; exits on failure.
+// Opens the store and reads its meta into dd_meta; 0, or the error (dd_err)
+// when the path holds no usable store.
 fn dd_open(path: u64) -> u64 {
     let rc = eng_open(path, DD_OPEN_RAM_MIB);
     if rc == 5 {
-        dd_fail(12, 4);
+        return dd_err(12, 4);
     }
     if rc != 0 {
-        dd_fail_num(11, rc, 4);
+        return dd_err_num(11, rc, 4);
     }
     let n = eng_meta(bufaddr(dd_meta));
     if n < DD_META_LEN || eng_eq(bufaddr(dd_meta), bufaddr(dd_mmagic), 8) == 0 || dd_get_be64(bufaddr(dd_meta) + 8) != DD_FORMAT {
-        dd_fail(15, 4);
+        return dd_err(15, 4);
     }
     return 0;
 }
@@ -812,18 +865,29 @@ fn dd_open(path: u64) -> u64 {
 // ---- init ----
 
 fn dd_cmd_init(path: u64) -> u64 {
-    dd_bulk_config(DD_OPEN_RAM_MIB, 1048576);
+    if dd_bulk_config(DD_OPEN_RAM_MIB, 1048576) != 0 {
+        return dd_ec;
+    }
     dd_init();
     let t0 = dd_now_ms();
     dd_read_stdin();
+    if dd_ec != 0 {
+        return dd_ec;
+    }
     // count first (bulk sizing), then one pass: alloc root + bulk load
     dd_gen(0);
+    if dd_ec != 0 {
+        return dd_ec;
+    }
     eng_bulk_begin(path, wadd(dd_gslots, 1));
     dd_gen(DD_GEN_SR | DD_GEN_BULK);
+    if dd_ec != 0 {
+        return dd_ec;
+    }
     dd_meta_build(0, 0, 0, 0);
     let rc = eng_bulk_finish(bufaddr(dd_meta), DD_META_LEN, bufaddr(dd_root));
     if rc != 0 {
-        dd_fail_num(11, rc, 4);
+        return dd_err_num(11, rc, 4);
     }
     eng_close();
     put('i');
@@ -862,6 +926,9 @@ fn dd_cmd_init(path: u64) -> u64 {
 @span(addrs, DD_ADDRS * 20) @pre(n <= DD_ADDRS) fn dd_cmd_regenesis(path: u64, addrs: u64, n: u64) -> u64 {
     dd_init();
     dd_read_stdin();
+    if dd_ec != 0 {
+        return dd_ec;
+    }
     // sort + dedup (insertion sort; a handful of addresses)
     let i = 1;
     while i < n fuel 4096 {
@@ -893,15 +960,20 @@ fn dd_cmd_init(path: u64) -> u64 {
         exit(70);
     }
     dd_gen(DD_GEN_SET | DD_GEN_SR);
+    if dd_ec != 0 {
+        return dd_ec;
+    }
     // every account must be in the new alloc (before any write)
     i = 0;
     while i < m fuel 4096 {
         if dd_set_get(dd_addr_at(addrs, n, i)) == 0 {
-            dd_fail_hex(13, dd_addr_at(addrs, n, i), 20, 3);
+            return dd_err_hex(13, dd_addr_at(addrs, n, i), 20, 3);
         }
         i = i + 1;
     }
-    dd_open(path);
+    if dd_open(path) != 0 {
+        return dd_ec;
+    }
     let flags = dd_get_be64(bufaddr(dd_meta) + 80);
     let entries = dd_get_be64(bufaddr(dd_meta) + 56);
     let pairs = dd_get_be64(bufaddr(dd_meta) + 64);
@@ -916,6 +988,9 @@ fn dd_cmd_init(path: u64) -> u64 {
         }
         dd_ip = off;
         let nonce = dd_parse_a();
+        if dd_ec != 0 {
+            return dd_ec;
+        }
         let cl = dd_cl;
         eng_del_account(a);
         if cl > 0 {
@@ -930,6 +1005,9 @@ fn dd_cmd_init(path: u64) -> u64 {
             dd_tok_fixed(bufaddr(dd_s), 20);
             dd_tok_fixed(bufaddr(dd_s), 32);
             dd_tok_fixed(bufaddr(dd_v), 32);
+            if dd_ec != 0 {
+                return dd_ec;
+            }
             if eng_is0(bufaddr(dd_v), 32) == 0 {
                 eng_put_slot(a, bufaddr(dd_s), bufaddr(dd_v));
             }
@@ -944,7 +1022,7 @@ fn dd_cmd_init(path: u64) -> u64 {
     eng_set_meta(bufaddr(dd_meta), DD_META_LEN);
     let rc = eng_commit(0);
     if rc != 0 {
-        dd_fail_num(11, rc, 4);
+        return dd_err_num(11, rc, 4);
     }
     eng_root(bufaddr(dd_root));
     eng_close();
@@ -1079,7 +1157,7 @@ fn dd_j(k: u64) -> u64 {
         e = e + 1;
     }
     if e < p || e - p != 40 {
-        dd_fail(18, 2);
+        return dd_err(18, 2);
     }
     return dd_hex_fixed(s, p, e, dst, 20);
 }
@@ -1089,8 +1167,12 @@ fn dd_j(k: u64) -> u64 {
 // keccak(slot), in that order.
 @span(addr_s, 4096) fn dd_cmd_db_state(path: u64, addr_s: u64, limit: u64) -> u64 {
     dd_init();
-    dd_parse_addr_str(addr_s, bufaddr(dd_a));
-    dd_open(path);
+    if dd_parse_addr_str(addr_s, bufaddr(dd_a)) != 0 {
+        return 0;
+    }
+    if dd_open(path) != 0 {
+        return 0;
+    }
     let found = eng_account(bufaddr(dd_a), bufaddr(dd_acc));
     dd_j(0);
     if found == 0 {
@@ -1193,7 +1275,9 @@ fn dd_j(k: u64) -> u64 {
 
 fn dd_cmd_dump_lines(path: u64) -> u64 {
     dd_init();
-    dd_open(path);
+    if dd_open(path) != 0 {
+        return dd_ec;
+    }
     put('C');
     put(' ');
     put_num(dd_get_be64(bufaddr(dd_meta) + 16));
@@ -1214,8 +1298,12 @@ fn dd_cmd_dump_lines(path: u64) -> u64 {
 
 @span(addr_s, 4096) fn dd_cmd_get_account(path: u64, addr_s: u64) -> u64 {
     dd_init();
-    dd_parse_addr_str(addr_s, bufaddr(dd_a));
-    dd_open(path);
+    if dd_parse_addr_str(addr_s, bufaddr(dd_a)) != 0 {
+        return dd_ec;
+    }
+    if dd_open(path) != 0 {
+        return dd_ec;
+    }
     if eng_account(bufaddr(dd_a), bufaddr(dd_acc)) == 0 {
         flush();
         return 1;
@@ -1228,8 +1316,12 @@ fn dd_cmd_dump_lines(path: u64) -> u64 {
 
 @span(addr_s, 4096) fn dd_cmd_slots(path: u64, addr_s: u64, limit: u64) -> u64 {
     dd_init();
-    dd_parse_addr_str(addr_s, bufaddr(dd_a));
-    dd_open(path);
+    if dd_parse_addr_str(addr_s, bufaddr(dd_a)) != 0 {
+        return dd_ec;
+    }
+    if dd_open(path) != 0 {
+        return dd_ec;
+    }
     dd_put_s_lines(bufaddr(dd_a), limit);
     flush();
     eng_close();
@@ -1238,7 +1330,9 @@ fn dd_cmd_dump_lines(path: u64) -> u64 {
 
 fn dd_cmd_meta(path: u64) -> u64 {
     dd_init();
-    dd_open(path);
+    if dd_open(path) != 0 {
+        return dd_ec;
+    }
     eng_root(bufaddr(dd_root));
     put('m');
     put('e');
@@ -1276,7 +1370,12 @@ fn dd_cmd_meta(path: u64) -> u64 {
 fn dd_cmd_put_lines(path: u64, block: u64) -> u64 {
     dd_init();
     dd_read_stdin();
-    dd_open(path);
+    if dd_ec != 0 {
+        return dd_ec;
+    }
+    if dd_open(path) != 0 {
+        return dd_ec;
+    }
     dd_ip = 0;
     let n = 0;
     // every line moves dd_ip past at least one byte (dd_eol)
@@ -1288,6 +1387,9 @@ fn dd_cmd_put_lines(path: u64, block: u64) -> u64 {
         if c == 'A' {
             dd_ip = ls + 1;
             let nonce = dd_parse_a();
+            if dd_ec != 0 {
+                return dd_ec;
+            }
             let cl = dd_cl;
             if cl > 0 {
                 eng_put_code(bufaddr(dd_h), dd_codep(), cl);
@@ -1298,10 +1400,15 @@ fn dd_cmd_put_lines(path: u64, block: u64) -> u64 {
             dd_tok_fixed(bufaddr(dd_a), 20);
             dd_tok_fixed(bufaddr(dd_s), 32);
             dd_tok_fixed(bufaddr(dd_v), 32);
+            if dd_ec != 0 {
+                return dd_ec;
+            }
             eng_put_slot(bufaddr(dd_a), bufaddr(dd_s), bufaddr(dd_v));
         } else if c == 'D' {
             dd_ip = ls + 1;
-            dd_tok_fixed(bufaddr(dd_a), 20);
+            if dd_tok_fixed(bufaddr(dd_a), 20) != 0 {
+                return dd_ec;
+            }
             eng_del_account(bufaddr(dd_a));
         }
         if c == 'A' || c == 'S' || c == 'D' {
@@ -1311,7 +1418,7 @@ fn dd_cmd_put_lines(path: u64, block: u64) -> u64 {
     }
     let rc = eng_commit(block);
     if rc != 0 {
-        dd_fail_num(11, rc, 4);
+        return dd_err_num(11, rc, 4);
     }
     eng_root(bufaddr(dd_root));
     eng_close();
@@ -1335,13 +1442,21 @@ fn dd_cmd_put_lines(path: u64, block: u64) -> u64 {
 fn dd_cmd_set_meta(path: u64) -> u64 {
     dd_init();
     dd_read_stdin();
+    if dd_ec != 0 {
+        return dd_ec;
+    }
     dd_gen(DD_GEN_SR);
-    dd_open(path);
+    if dd_ec != 0 {
+        return dd_ec;
+    }
+    if dd_open(path) != 0 {
+        return dd_ec;
+    }
     dd_meta_build(dd_get_be64(bufaddr(dd_meta) + 56), dd_get_be64(bufaddr(dd_meta) + 64), dd_get_be64(bufaddr(dd_meta) + 72), dd_get_be64(bufaddr(dd_meta) + 80));
     eng_set_meta(bufaddr(dd_meta), DD_META_LEN);
     let rc = eng_commit(0);
     if rc != 0 {
-        dd_fail_num(11, rc, 4);
+        return dd_err_num(11, rc, 4);
     }
     eng_close();
     return dd_cmd_meta(path);
@@ -1351,7 +1466,13 @@ fn dd_cmd_set_meta(path: u64) -> u64 {
 fn dd_cmd_alloc_root() -> u64 {
     dd_init();
     dd_read_stdin();
+    if dd_ec != 0 {
+        return dd_ec;
+    }
     dd_gen(DD_GEN_SR);
+    if dd_ec != 0 {
+        return dd_ec;
+    }
     dd_put0x(bufaddr(dd_aroot), 32);
     put('\n');
     flush();

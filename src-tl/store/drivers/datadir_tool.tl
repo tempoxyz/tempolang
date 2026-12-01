@@ -31,20 +31,26 @@ var dt_usage: [u8; 64] = "usage: datadir_tool <command> <state> [args] (see sour
     return argv(i, dt_av, 0, 4095);
 }
 
-@halts("halt primitive: stops the process") fn dt_die() -> ! {
+// The usage line on stderr; returns 2, the usage exit code main returns.
+fn dt_usage_err() -> u64 {
     syscall6(1, 2, bufaddr(dt_usage), 59, 0, 0, 0);
-    exit(2);
-    return 0;
+    return 2;
 }
 
-// Argument i, 0-terminated, into the 4200-byte buf; its length (0: absent).
+// 1 once an argument was too long or not a number (dt_arg, dt_num): main
+// then returns the usage error.
+var dt_bad: u64;
+
+// Argument i, 0-terminated, into the 4200-byte buf; its length (0: absent,
+// or too long: dt_bad).
 @span(buf, 4200) fn dt_arg(i: u64, buf: u64) -> u64 {
     if i >= argc() {
         return 0;
     }
     let n = dt_argv(i);
     if n > 4095 {
-        dt_die();
+        dt_bad = 1;
+        return 0;
     }
     rlp_copy(buf, bufaddr(dt_av), n);
     store8(buf + n, 0);
@@ -57,7 +63,8 @@ var dt_usage: [u8; 64] = "usage: datadir_tool <command> <state> [args] (see sour
     while i < 20 && load8(buf + i) != 0 fuel 21 {
         let c = load8(buf + i);
         if c < '0' || c > '9' {
-            dt_die();
+            dt_bad = 1;
+            return 0;
         }
         v = wadd(wmul(v, 10), c - '0');
         i = i + 1;
@@ -86,13 +93,14 @@ var dt_usage: [u8; 64] = "usage: datadir_tool <command> <state> [args] (see sour
     return 99;
 }
 
+// Exit codes: the command's (dd_ec on a refused input), 2 on a usage error.
 fn main() -> u64 {
     if argc() < 2 {
-        dt_die();
+        return dt_usage_err();
     }
     let n = dt_argv(1);
     if n == 0 || n > 60 {
-        dt_die();
+        return dt_usage_err();
     }
     rlp_copy(bufaddr(dt_cmd), bufaddr(dt_av), n);
     let c = dt_which(n);
@@ -100,7 +108,7 @@ fn main() -> u64 {
         return dd_cmd_alloc_root();
     }
     if dt_arg(2, bufaddr(dt_p1)) == 0 {
-        dt_die();
+        return dt_usage_err();
     }
     let st = bufaddr(dt_p1);
     if c == 0 {
@@ -108,11 +116,14 @@ fn main() -> u64 {
     }
     if c == 1 {
         if dt_arg(3, bufaddr(dt_p2)) == 0 {
-            dt_die();
+            return dt_usage_err();
         }
         let ram = 0;
         if dt_arg(4, bufaddr(dt_p3)) != 0 {
             ram = dt_num(bufaddr(dt_p3));
+        }
+        if dt_bad != 0 {
+            return dt_usage_err();
         }
         return dd_cmd_import(st, bufaddr(dt_p2), ram);
     }
@@ -123,19 +134,24 @@ fn main() -> u64 {
             na = ac - 3;
         }
         if na > DD_ADDRS {
-            dt_die();
+            return dt_usage_err();
         }
         let i = 0;
         while i < na fuel 101 {
             dt_arg(3 + i, bufaddr(dt_p2));
-            dd_parse_addr_str(bufaddr(dt_p2), mpt_sl(bufaddr(dt_addrs), DD_ADDRS * 20, 20 * i, 20));
+            if dt_bad != 0 {
+                return dt_usage_err();
+            }
+            if dd_parse_addr_str(bufaddr(dt_p2), mpt_sl(bufaddr(dt_addrs), DD_ADDRS * 20, 20 * i, 20)) != 0 {
+                return dd_ec;
+            }
             i = i + 1;
         }
         return dd_cmd_regenesis(st, bufaddr(dt_addrs), na);
     }
     if c == 3 || c == 5 || c == 6 {
         if dt_arg(3, bufaddr(dt_p2)) == 0 {
-            dt_die();
+            return dt_usage_err();
         }
         let lim = 100;
         if c == 6 {
@@ -144,9 +160,12 @@ fn main() -> u64 {
         if dt_arg(4, bufaddr(dt_p3)) > 0 {
             lim = dt_num(bufaddr(dt_p3));
         }
+        if dt_bad != 0 {
+            return dt_usage_err();
+        }
         if c == 3 {
             dd_cmd_db_state(st, bufaddr(dt_p2), lim);
-            return 0;
+            return dd_ec;
         }
         if c == 5 {
             return dd_cmd_get_account(st, bufaddr(dt_p2));
@@ -164,11 +183,13 @@ fn main() -> u64 {
         if dt_arg(3, bufaddr(dt_p2)) > 0 {
             b = dt_num(bufaddr(dt_p2));
         }
+        if dt_bad != 0 {
+            return dt_usage_err();
+        }
         return dd_cmd_put_lines(st, b);
     }
     if c == 9 {
         return dd_cmd_set_meta(st);
     }
-    dt_die();
-    return 2;
+    return dt_usage_err();
 }

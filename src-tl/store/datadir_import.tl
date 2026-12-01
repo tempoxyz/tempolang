@@ -57,29 +57,37 @@ world datadir_import_os { disk: dd_sys_open_ro, dd_sys_close, dd_sys_fsize, dd_s
     return k;
 }
 
+// The block header at h: its pair count, or 0 with the error (dd_err) when
+// the dump is malformed or names an account missing from the genesis.
 @span(h, 40) fn dd_check_header(h: u64) -> u64 {
     if eng_eq(h, bufaddr(dd_sbmagic), 8) == 0 {
-        dd_fail(4, 3);
+        dd_err(4, 3);
+        return 0;
     }
     if load8(h + 8) != 0 || load8(h + 9) != 1 {
-        dd_fail(5, 3);
+        dd_err(5, 3);
+        return 0;
     }
     if load8(h + 10) != 0 || load8(h + 11) != 0 {
-        dd_fail(6, 3);
+        dd_err(6, 3);
+        return 0;
     }
     let pairs = dd_get_be64(h + 32);
     if pairs == 0 {
-        dd_fail(7, 3);
+        dd_err(7, 3);
+        return 0;
     }
     if dd_set_get(h + 12) == 0 {
-        dd_fail_hex(10, h + 12, 20, 3);
+        dd_err_hex(10, h + 12, 20, 3);
+        return 0;
     }
     return pairs;
 }
 
 // Walks every block header (pread) and checks the whole dump as
 // format.rs's read_dump and import.rs's account check would, before
-// anything is written. Returns the pair count; blocks in dd_blocks.
+// anything is written. Returns the pair count; blocks in dd_blocks; 0 with
+// the error (dd_err) when the dump is refused.
 fn dd_sb_validate(fd: u64, size: u64) -> u64 {
     let off = 0;
     let pairs = 0;
@@ -88,15 +96,21 @@ fn dd_sb_validate(fd: u64, size: u64) -> u64 {
     while blocks < 4294967296 && off < size fuel 4294967296 {
         let rest0 = size - off;
         if rest0 < 40 {
-            dd_fail(3, 3);
+            dd_err(3, 3);
+            return 0;
         }
         if dd_pread(fd, bufaddr(dd_x), 40, off) != 40 {
-            dd_fail(3, 3);
+            dd_err(3, 3);
+            return 0;
         }
         let p = dd_check_header(bufaddr(dd_x));
+        if dd_ec != 0 {
+            return 0;
+        }
         let rest = rest0 - 40;
         if p > rest / 64 {
-            dd_fail(8, 3);
+            dd_err(8, 3);
+            return 0;
         }
         // p * 64 <= rest: the block ends inside the dump
         off = wadd(wadd(off, 40), wmul(p, 64));
@@ -104,7 +118,8 @@ fn dd_sb_validate(fd: u64, size: u64) -> u64 {
         blocks = blocks + 1;
     }
     if blocks == 0 || off < size {
-        dd_fail(9, 3);
+        dd_err(9, 3);
+        return 0;
     }
     dd_blocks = blocks;
     return pairs;
@@ -173,13 +188,18 @@ fn dd_rleft() -> u64 {
 }
 
 // The next block's header at the read position: its account in dd_cur and
-// its pair count (the position moves past it).
+// its pair count (the position moves past it); 0 with the error (dd_err)
+// when the dump changed since dd_sb_validate.
 fn dd_sb_header() -> u64 {
     if dd_fill(40) == 0 {
-        dd_fail(3, 3);
+        dd_err(3, 3);
+        return 0;
     }
     let h = mpt_sl(dd_rbp(), DD_RBUF, dd_rpos, 40);
     let left = dd_check_header(h);
+    if dd_ec != 0 {
+        return 0;
+    }
     rlp_copy(bufaddr(dd_cur), h + 12, 20);
     let pos = dd_rpos;
     if pos > DD_RBUF - 40 {
@@ -189,10 +209,12 @@ fn dd_sb_header() -> u64 {
     return left;
 }
 
-// How many of a block's left pairs are buffered (at least one; reads more).
+// How many of a block's left pairs are buffered (at least one; reads more);
+// 0 with the error (dd_err) when the dump ends early.
 fn dd_sb_run(left: u64) -> u64 {
     if dd_fill(64) == 0 {
-        dd_fail(8, 3);
+        dd_err(8, 3);
+        return 0;
     }
     let k = dd_rleft() / 64;
     if k > left {
@@ -234,7 +256,8 @@ fn dd_sb_skip(k: u64) -> u64 {
 
 const DD_PAIRS_MAX = 1099511627776;   // 64 TiB of pairs
 
-// Streams the (validated) dump into eng_bulk_slot; returns non-zero entries.
+// Streams the (validated) dump into eng_bulk_slot; returns non-zero entries
+// (the caller checks dd_ec: a dump that changed since its check stops it).
 fn dd_sb_stream(fd: u64) -> u64 {
     if dd_rb == 0 {
         dd_rb = mpt_block(DD_RBUF, 1);
@@ -247,11 +270,17 @@ fn dd_sb_stream(fd: u64) -> u64 {
     while t < 4294967296 && dd_fill(1) == 1 fuel 4294967296 {
         t = t + 1;
         let left = dd_sb_header();
+        if dd_ec != 0 {
+            return entries;
+        }
         let gst = dd_set_has_storage(bufaddr(dd_cur));
         let u = 0;
         while u < DD_PAIRS_MAX && left > 0 fuel DD_PAIRS_MAX {
             u = u + 1;
             let k = dd_sb_run(left);
+            if dd_ec != 0 {
+                return entries;
+            }
             let j = 0;
             while j < k fuel 262144 {
                 let p = dd_sb_pair(j);
@@ -325,19 +354,36 @@ var dd_hwm: [u8; 8] = "VmHWM:";
         est = dd_sys_fsize(sfd) / 64;
         dd_sys_close(sfd);
     }
-    dd_bulk_config(ram_mib, est + 1048576);
+    if dd_bulk_config(ram_mib, est + 1048576) != 0 {
+        return dd_ec;
+    }
     dd_init();
     let t0 = dd_now_ms();
     dd_read_stdin();
+    if dd_ec != 0 {
+        return dd_ec;
+    }
     dd_gen(0);
-    dd_gs_alloc(wadd(dd_gslots, 1));
+    if dd_ec != 0 {
+        return dd_ec;
+    }
+    if dd_gs_alloc(wadd(dd_gslots, 1)) != 0 {
+        return dd_ec;
+    }
     dd_gen(DD_GEN_SET | DD_GEN_GS);
+    if dd_ec != 0 {
+        return dd_ec;
+    }
     let fd = dd_sys_open_ro(dump);
     if slt(fd, 0) == 1 {
-        dd_fail(2, 3);
+        return dd_err(2, 3);
     }
     let size = dd_sys_fsize(fd);
     let pairs = dd_sb_validate(fd, size);
+    if dd_ec != 0 {
+        dd_sys_close(fd);
+        return dd_ec;
+    }
     let blocks = dd_blocks;
     let t1 = dd_now_ms();
     eng_bulk_begin(path, wadd(wadd(pairs, dd_gslots), 1));
@@ -350,13 +396,19 @@ var dd_hwm: [u8; 8] = "VmHWM:";
         entries = dd_sb_stream(fd);
     }
     dd_sys_close(fd);
+    if dd_ec != 0 {
+        return dd_ec;
+    }
     let t2 = dd_now_ms();
     // genesis after the dump (import.rs appends genesis storage after it)
     dd_gen(DD_GEN_SR | DD_GEN_BULK);
+    if dd_ec != 0 {
+        return dd_ec;
+    }
     dd_meta_build(entries, pairs, size, 1);
     let rc = eng_bulk_finish(bufaddr(dd_meta), DD_META_LEN, bufaddr(dd_root));
     if rc != 0 {
-        dd_fail_num(11, rc, 4);
+        return dd_err_num(11, rc, 4);
     }
     eng_close();
     let t3 = dd_now_ms();
