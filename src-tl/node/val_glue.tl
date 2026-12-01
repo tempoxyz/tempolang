@@ -1709,6 +1709,9 @@ world node_host {
     // mapped and written once, here before any fork rather than at the
     // first 0x06-0x08 call; bnj_ready still answers bnj_off)
     bnj_init();
+    // and the P-384 precompile's (node/pc_p384_jit.tl, which p384_init
+    // then finds written)
+    p384_jit_init();
     return 0;
 }
 
