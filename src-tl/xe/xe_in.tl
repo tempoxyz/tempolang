@@ -180,6 +180,7 @@ var xin_hh: u64;
 var xin_bc: [u64; 4096];       // decided requests held behind a parked record (their own, or their connection's first): connection, position
 var xin_bp: [u64; 4096];
 @capacity(XIN_N, drop) var xin_nheld: u64;
+var xin_n_stale: u64;          // listed positions found freed (never; xin_fw_answers)
 enum XinHeld {
     No, // not on the held list
     Held, // decided, held behind a parked record (on the held list)
@@ -231,7 +232,7 @@ var xin_f0: u64;               // this process's page faults when its role start
 var xin_fs: u64;               // admission's faults at the last stats line
 var xin_fx: u64;               // faults inside xe's own calls (a worker's flushes; admission's drains)
 var xin_fxs: u64;              // admission's xin_fx at the last stats line
-const XIN_C_FLT = 1024;        // control page: worker s's page faults since its role started @1024 + 64 s, inside its flushes @+8
+const XIN_C_FLT = 1024;        // control page: worker s's page faults since its role started @1024 + 64 s, inside its flushes @+8, listed positions found freed @+16
 
 // Admission's and the leader's tables (xe_adm.tl, xe_src_adm.tl: ~37 MiB
 // of private globals; the pending and debit tables are touched at random,
@@ -1149,18 +1150,28 @@ fn xin_fw_answers(d: u64) -> u64 {
         let hi = xin_hh & XIN_NM;
         let p = xin_hp[hi];
         let c = xin_hc[hi];
-        if xin_decided(p) == 0 {
-            break;
-        }
-        fw_answer_conn(c, d);
-        if xin_ab[p & XIN_NM] == 0 && fw_cg(c, FC_FD) != 0 {
-            if xin_nheld >= XIN_N || xin_held(c, p) == 0 {
+        if wsub(p, xin_free) >= XIN_N {
+            // never: a listed position is not freed (the loop below stops at
+            // the list's oldest); one that was would read another
+            // position's answered flag and stop the list for good. Dropped
+            // and counted (the stats line's fwq stale, which the tests
+            // require 0)
+            xin_n_stale = wadd(xin_n_stale, 1);
+            store64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * (xin_s & 15) + 16, 8), xin_n_stale);
+        } else {
+            if xin_decided(p) == 0 {
                 break;
             }
-            xin_bc[xin_nheld & XIN_NM] = c;
-            xin_bp[xin_nheld & XIN_NM] = p;
-            xin_bk[p & XIN_NM] = XinHeld.Held;
-            xin_nheld = xin_nheld + 1;
+            fw_answer_conn(c, d);
+            if xin_ab[p & XIN_NM] == 0 && fw_cg(c, FC_FD) != 0 {
+                if xin_nheld >= XIN_N || xin_held(c, p) == 0 {
+                    break;
+                }
+                xin_bc[xin_nheld & XIN_NM] = c;
+                xin_bp[xin_nheld & XIN_NM] = p;
+                xin_bk[p & XIN_NM] = XinHeld.Held;
+                xin_nheld = xin_nheld + 1;
+            }
         }
         xin_hh = wadd(xin_hh, 1);
         if xin_hn > 0 {
@@ -1173,6 +1184,16 @@ fn xin_fw_answers(d: u64) -> u64 {
     while xin_free != xin_next && k < XIN_N fuel XIN_N {
         let i = xin_free & XIN_NM;
         if xin_ab[i] == 0 || xin_bk[i] == XinHeld.Held || xin_decided(xin_free) == 0 || xin_parked(xin_free) == 1 {
+            break;
+        }
+        // a position still on the list stays until the loop above takes it
+        // off: xin_fw_held (or a verdict, or the ring's tail, admission's
+        // process moving either meanwhile) can answer the list's oldest after
+        // that loop stopped at it, and freeing it then reset its answered
+        // flag for the position that reuses it, so the list never moved
+        // again: the worker stopped answering the connection, then staging
+        // anything once the list filled
+        if xin_hn > 0 && xin_free == xin_hp[xin_hh & XIN_NM] {
             break;
         }
         xin_ab[i] = 0;
@@ -2031,6 +2052,15 @@ fn xin_stats_end() -> u64 {
         na_eput(47);
         na_enum(xin_sv(1, 15, 0));
     }
+    // the workers' listed positions found freed (xin_fw_answers: 0)
+    let st = 0;
+    w = 0;
+    while w < xin_k && w < 16 fuel 16 {
+        st = wadd(st, load64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * w + 16, 8)));
+        w = w + 1;
+    }
+    na_eputs(bufaddr(xin_m_fwq), 11);
+    na_enum(st);
     // admission's time in passes that had work (us)
     na_eputs(bufaddr(xin_m_ab), 10);
     na_enum(xin_sv(ap, 14, xin_abusy) / 1000);
@@ -2048,6 +2078,7 @@ fn xin_stats_end() -> u64 {
 }
 
 var xin_m_ab: [u8; 16] = " abusy_us ";
+var xin_m_fwq: [u8; 16] = " fwq stale ";
 var xin_m_dg: [u8; 8] = " dgive ";
 var xin_m_ap: [u8; 72] = " ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/sx/pass/nap/flt/park ";
 

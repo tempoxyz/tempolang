@@ -684,7 +684,13 @@ flowchart LR
     are still decided in arrival order. The worker sets a decided request held behind a parked record (its
     own, or its connection's first request's) aside and answers it when that verdict comes, so other
     connections' answers go on meanwhile; one connection's answers stay in request order, and the worker
-    frees ring positions in order, so a parked record still holds its ring's room until it is decided. With
+    frees ring positions in order, so a parked record still holds its ring's room until it is decided, and
+    it frees none its staged list (xin_hp, the requests in staging order its answer pass walks) still holds:
+    the held requests' answers (xin_fw_held) can answer the list's oldest after that pass stopped at it (a
+    verdict or the ring's tail moving meanwhile), and freeing it then left the list's head a reused position
+    whose answered flag was the next request's, so the pass never moved again and the worker stopped
+    answering that connection, then staging anything once the list filled (in about one tests/xe/hol.sh run
+    in ten; its `fwq stale` stats field, 0, counts a listed position found freed). With
     the table full a record waits in its ring as before (the records behind it with it; their senders are
     asked in the same pass, so one leader step fills them all). A sender with no index yet (admission
     indexes a sender only once it pays, section 5) has a cell by address instead, asked for and waited on (or

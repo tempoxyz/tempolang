@@ -1,5 +1,5 @@
 import socket, sys, threading, time
-# hol_post.py <port> <flood txs> <probe txs> <answers> <flood conns> <probe conns> <flood window> <probe window>
+# hol_post.py <port> <flood txs> <probe txs> <answers> <flood conns> <probe conns> <flood window> <probe window> [<answer timeout s>]
 # Two loads at once, each eth_sendRawTransaction request pipelined over
 # keep-alive HTTP/1.1 connections (at most <window> unanswered on each):
 #  - flood: lines "<key> <raw>", hot transfers only, on <flood conns>
@@ -9,10 +9,12 @@ import socket, sys, threading, time
 #    in file order (one sender's nonces, keyed by its index, arrive in order).
 # Each request's line of <answers>, flood ones first, then probe ones, in
 # file order: "<f|p> <class> <sent ms> <answered ms> <body>" (wall-clock ms;
-# answered -1 and body {"error":"no answer"} when none came).
+# answered -1 and body {"error":"no answer"} when none came: a connection
+# that waits <answer timeout> (300) s for its next answer gives up).
 port = int(sys.argv[1])
 ff, pf, ansf = sys.argv[2], sys.argv[3], sys.argv[4]
 fc, pc, fw, pw = int(sys.argv[5]), int(sys.argv[6]), int(sys.argv[7]), int(sys.argv[8])
+tmo = int(sys.argv[9]) if len(sys.argv) > 9 else 300
 def load(fn, probe):
     out = []
     for l in open(fn):
@@ -34,7 +36,7 @@ def run(kind, k, nc, win):
     idx = [i for i in range(len(txs)) if txs[i][0] == kind and txs[i][1] % nc == k]
     if not idx:
         return
-    s = socket.create_connection(('127.0.0.1', port), timeout=300)
+    s = socket.create_connection(('127.0.0.1', port), timeout=tmo)
     s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     rq = [req(i) for i in idx]
     go.wait()
@@ -61,7 +63,10 @@ def run(kind, k, nc, win):
                     continue
             break
         if ng < ns and (ns == len(idx) or ns - ng >= win):
-            d = s.recv(1 << 20)
+            try:
+                d = s.recv(1 << 20)
+            except socket.timeout:
+                break
             if not d:
                 break
             buf += d

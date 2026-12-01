@@ -24,12 +24,13 @@
 # + seal_us + fin_us).
 # usage: hol_send.sh <rpc port> <prefix> <node_keys> <node_load> [validator pid]
 #   env: HOL_NF, HOL_FC, HOL_FW, HOL_NPG, HOL_NPH, HOL_PC, HOL_PW, HOL_WARM,
-#        HOL_BUSY, HOL_SIGNP (4), HOL_WAIT (180)
+#        HOL_BUSY, HOL_SIGNP (4), HOL_WAIT (180), HOL_TMO (60: s a connection
+#        waits for its next answer before it gives up, its rest "no answer")
 set -u
 PORT=$1; PFX=$2; KEYS=$3; LOAD=$4; VPID=${5:-}
 NF=${HOL_NF:-40000}; FC=${HOL_FC:-4}; FW=${HOL_FW:-256}
 NPG=${HOL_NPG:-2000}; NPH=${HOL_NPH:-3000}; PC=${HOL_PC:-8}; PW=${HOL_PW:-32}
-WARM=${HOL_WARM:-500}; BUSY=${HOL_BUSY:-2000}; SIGNP=${HOL_SIGNP:-4}; WAIT=${HOL_WAIT:-180}
+WARM=${HOL_WARM:-500}; BUSY=${HOL_BUSY:-2000}; SIGNP=${HOL_SIGNP:-4}; WAIT=${HOL_WAIT:-180}; TMO=${HOL_TMO:-60}
 P0=0x20c0000000000000000000000000000000000000; P1=0x20c0000000000000000000000000000000000001
 D=$(cd "$(dirname "$0")" && pwd -P)
 : > "$PFX.hookerr"
@@ -92,10 +93,16 @@ echo "hol_send: warm-up: $wa of $WARM hot admitted, $inc included"
 # the flood and the probe at once, right after a block
 next_block
 h0=$(head_n); t=$(now_ms)
-python3 -I "$D/hol_post.py" "$PORT" "$PFX.flood" "$PFX.probe" "$PFX.ans" "$FC" "$PC" "$FW" "$PW" || :
+python3 -I "$D/hol_post.py" "$PORT" "$PFX.flood" "$PFX.probe" "$PFX.ans" "$FC" "$PC" "$FW" "$PW" "$TMO" || :
 na=$(grep -c '"result":"0x[0-9a-f]\{64\}"' "$PFX.ans" || :); nt=$(wc -l < "$PFX.ans")
 echo "hol_send: sent $nt in $(( $(now_ms) - t )) ms after block $h0: $na admitted"
 [ "$na" = "$nt" ] || err "admitted $na of $nt: $(grep -v '"result":"0x' "$PFX.ans" | cut -d' ' -f5- | sort | uniq -c | sort -rn | head -n 2 | tr '\n' ' ' | cut -c1-300)"
+# a connection that stopped getting answers (its requests after it "no
+# answer"): which, after how many
+paste -d' ' <(awk '{ print $1 }' "$PFX.flood" "$PFX.probe") <(cut -d' ' -f1,4 "$PFX.ans") |
+  awk -v fc="$FC" -v pc="$PC" '{ c = ($2 == "f") ? "flood " ($1 % fc) : "probe " ($1 % pc); n[c]++; if ($3 < 0) s[c]++; else a[c]++ }
+    END { for (c in s) printf "connection %s: no answer after %d of %d\n", c, a[c], n[c] }' > "$PFX.stuck"
+[ ! -s "$PFX.stuck" ] || err "a connection stopped getting answers: $(head -n 3 "$PFX.stuck" | tr '\n' ';')"
 sed -n 's/^\([fp]\) \([gh]\) .*"result":"\(0x[0-9a-f]\{64\}\)".*/\3 \1\2/p' "$PFX.ans" > "$PFX.cls"
 end=$(( $(now_ms) + WAIT * 1000 )); inc=0
 while :; do

@@ -21,7 +21,11 @@
 #    300 ms): a general answer, and the hot ones behind it, do not wait for
 #    the leader's build (before TL_XE_GADM: p90 about one build);
 #  - the probe's answers while the flood lasted at least MIN_RATE (500) a
-#    second.
+#    second;
+#  - every connection answered to its last request (tests/xe/hol_send.sh
+#    names one that stopped: HOL_TMO (60) s without an answer), and no front
+#    worker freed a position its staged list still held (the stats line's
+#    fwq stale 0).
 # usage: bash tests/xe/hol.sh   env: VAL (an xe validator ELF; built when
 #        unset), VAL_T (400), VAL_K (3000), GAS_LIMIT (4000000000), MIN_BUSY,
 #        MIN_BUILD, MIN_RATE, LAT_MAX (300), HOL_* (tests/xe/hol_send.sh's),
@@ -80,6 +84,12 @@ else
 fi
 st=$(cat "$P.out" "$P.err" 2> /dev/null | grep -a 'node: xin in/adm' | tail -n 1 || :)
 echo "xe_hol: admission's last stats line: ${st:-none}" | cut -c1-400
+# a front worker never frees a position its staged list still holds (src-tl/
+# xe/xe_in.tl xin_fw_answers): one that did left the list's head a position
+# nobody answers again, and the connection, then the worker, stopped
+fs=$(echo "$st" | sed -n 's/.* fwq stale \([0-9][0-9]*\) .*/\1/p')
+[ "${fs:-x}" = 0 ] && echo "xe_hol: no front worker freed a position it still listed (fwq stale 0): ok" ||
+  { echo "xe_hol: FAIL front workers freed positions they still listed: fwq stale ${fs:-missing}"; fail=1; }
 if [ $fail = 0 ]; then echo "xe_hol: ok"; [ -n "${KEEP:-}" ] || rm -rf "$W"
 else echo "xe_hol: FAIL (work dir $W)"; fi
 exit $fail
