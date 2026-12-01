@@ -1887,7 +1887,7 @@ fn vd_kept_run(seed: u64, blocks: u64, crash: u64) -> u64 {
         // a layer kept before its root gets it now, with the next batch
         // staged (mode w)
         v2k_xattach();
-        if v2k_xk == 1 {
+        if v2k_xk == V2kXk.Export {
             // the batch restaged from the pending layer it is published as,
             // as a sealer process stages it (store/v2_wal.tl v2_stage_pending)
             vd_ok(v2_pub_pending(b) == 0, 120);
@@ -4243,11 +4243,11 @@ fn main() -> u64 {
     } else if can == 44 {
         vd_gsrbad = 1;           // a quarter of the storage roots passed wrong: the layer's account reads must catch them
     } else if can == 40 {
-        v2k_canary = 1;          // store/v2_wal.tl: the import drops the accounts' rooted fields (mode u)
+        v2k_canary = V2kCanary.Unrooted;          // store/v2_wal.tl: the import drops the accounts' rooted fields (mode u)
     } else if can == 60 {
-        v2k_canary = 2;          // store/v2_wal.tl: the waiting layer rooted with it in view (mode p)
+        v2k_canary = V2kCanary.InView;          // store/v2_wal.tl: the waiting layer rooted with it in view (mode p)
     } else if can == 61 {
-        v2k_canary = 4;          // store/v2_wal.tl: attach rewrites the waiting layer's entries in place (mode p)
+        v2k_canary = V2kCanary.InPlace;          // store/v2_wal.tl: attach rewrites the waiting layer's entries in place (mode p)
     } else if can == 62 {
         v2m_dxcan = V2On.On;           // store/v2_merge.tl: the merger's delta omits a page it freed (file runs: v2m_dx_verify finds it, tag 122)
     } else if can >= 30 {
@@ -4338,13 +4338,13 @@ fn main() -> u64 {
     if mode == 'w' {
         // U with every block kept before its root and given it after
         // (store/v2_wal.tl v2_keep_defer, v2_keep_attach)
-        v2k_xk = 2;
+        v2k_xk = V2kXk.Defer;
         mode = 'U';
     }
     if mode == 'u' {
         // U with every keep's root exported, undone and imported again
         // (store/v2_wal.tl v2k_xk: the node taking a root another process made)
-        v2k_xk = 1;
+        v2k_xk = V2kXk.Export;
         mode = 'U';
     }
     if mode == 'U' || mode == 'V' {
