@@ -66,6 +66,7 @@ fn xpp_multi_on() -> u64 { return 1; }
 }
 fn xe_src_ready() -> u64 { return 0; }
 fn xe_src_live() -> u64 { return 0; }
+fn xe_src_big(k: u64) -> u64 { return 0; }
 fn x3_summary() -> u64 { return 0; }
 fn x3v_summary() -> u64 { return 0; }
 fn xfp_summary() -> u64 { return 0; }
