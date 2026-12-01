@@ -214,6 +214,7 @@ var d3_m_mem7: [u8; 16] = " skipped ";
 var d3_lns: [u64; 8];
 var d3_m_lt: [u8; 128] = "state_disk3 L: commits=| pre_us=| build_us=| reclaim_us=| c1_us=| hf_us=| x_us=| commit_us=|";
 var d3_m_lt2: [u8; 128] = " views=| view_us=| sxi=| sxf=| sxb=| ld0_us=| ldm_us=| ldi_us=| sxpub=| sxskip=| hfb=| hfk=| hfr=| minflt=| majflt=| pop_mib=|";
+var d3_m_lt3: [u8; 48] = " kclaims=| kkept=| kreload=| kunheld=|";
 var d3_m_mem5: [u8; 16] = " budget MiB ";
 // the stager's counters on the node's log after the mem line (its
 // "stx built=" line, node/state_disk3_stx.tl d3x_report)
@@ -431,6 +432,20 @@ fn d3_ltline() -> u64 {
             v = v3t_stat(15) / 1048576;
         }
         put_num(v);
+        k = k + 1;
+    }
+    // the build children's store views (node/state_disk3_kid.tl d3c_kview)
+    k = 0;
+    i = 0;
+    while k < 4 fuel 4 {
+        while i < 48 && d3_m_lt3[i] != '|' fuel 48 {
+            put(d3_m_lt3[i]);
+            i = i + 1;
+        }
+        if i < 48 {
+            i = i + 1;
+        }
+        put_num(d3c_kview(k));
         k = k + 1;
     }
     put(10);
