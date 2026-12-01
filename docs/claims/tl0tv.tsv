@@ -1,7 +1,7 @@
 # tl0tv's results on every function of exec/word.tl (scripts/claims.sh --tl0tv)
 # program: src-tl/rt.tl src-tl/exec/word.tl tests/tl0tv/word_main.tl
-# seed-sha256 6d1cd4061db434e77fd5e9aa1bcbb9b65a00cb52074da35d0daa4eda9bbe149b
-# tl0c-sha256 e56577920674d6ddcf927ab6cccb1499e42f66e2fc01140c55435977a778e66b (src-tl/tl0c, x86.tl, x86dec.tl, elf.tl, rt.tl, sys.tl)
+# seed-sha256 658e77d0bdbb7ca63ef6ba3bed9026d1cc817b466d50ed100560eb550c3c680e
+# tl0c-sha256 c2c0ff3b3d54bca8aff59ceb24a89d65c0235b18db2dcc2b832d2f1e5d115592 (src-tl/tl0c, x86.tl, x86dec.tl, elf.tl, rt.tl, sys.tl)
 # fn	result	closure-sha256 (the definition and every callee's: scripts/claims.sh --closure)	tl0tv's line
 w_ld	ok	722300106b1808021b442f5b0a64e4d74ef9028148801c5bd7a39d2fff71e0ca	ok (3 tl0 paths, 1 x86 paths, 2 queries, 162 conflicts)
 w_st	ok	15487396c021e914db1dbbcf84a34143003e72c57c5994a624bd0a76dfe4961c	ok (3 tl0 paths, 1 x86 paths, 2 queries, 162 conflicts)

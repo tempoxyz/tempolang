@@ -11094,8 +11094,8 @@ Quot.sound and Classical.choice, that does not exist, or whose statement
 does not name the function it claims (for machine code, the generated
 obligation `Refines E "FN"`); a proved row whose source definitions no
 longer have the row's sha256, whose Lean-side copy differs from them, or
-whose generated statement (scripts/tl0tv.sh --lean) was made by another
-seed or carries code bytes other than the ones seed/tlc gives the symbol;
+whose generated statement (scripts/tl0tv.sh --lean) carries code bytes or
+an address other than the ones seed/tlc gives the symbol now;
 and validated results made at another seed or for a function that (or a
 callee of which) has changed since. It runs as GROUP=claims in
 scripts/test.sh (opt-in: it needs elan); `scripts/audit.sh --no-lean` runs
