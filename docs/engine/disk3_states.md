@@ -67,6 +67,7 @@ Owners:
 | 30 | prefetch key list | L, M, K | v3k_n, v3k_nres, d3pf_apend | no | KeyList token reset -> consumer |
 | 31 | record-cache reset and eviction limit | L | st_tab_reset (no callers); v3t_evlim, v3t_hpass | no | Drained token for evict_lim; d3_nk == 0 pre |
 | 32 | stager publisher role | L, then the finalize stage | control word D3X_PUBH | D3XPub (landing) | forward-only; already a token |
+| 38 | build worker's feed into r3 | L (W writes D3B_WEND) | D3sFeed session, parks d3sf_tok | yes (60401df) | W's word by DST once it lands |
 | 33 | block handoff L -> F -> R, S | L, F, R, S | XSG slot words, D3X_PUT/TAKEN/DBLK, an ack word | no | XsgSlot + commit step on L, F's phases as stack flow, DST for the words |
 | 34 | stager bell | L, then L and F | D3X_BELL counter (offset 376) | no | one 16-bit half per writer in one futex word |
 | 35 | merge schedule and job | S (or L) | v2m_busy, v2m_job, kfork/gfork; v2m_after's thresholds | V2MJob, Merge | busy as a peek; one job at a time as a machine place |
@@ -343,6 +344,7 @@ This is the graph the commit split (state_iface.md 7.1) moves through, per block
   - L's side of H1, H5, H9 is the XsgSlot session proposed in docs/STATE_MACHINES.md, extended with a commit step: XsgSealed -> XsgCommitted by the commit post.
   - F's side is XsgTake, with the phases in order as linear steps on its stack: Coalesced -> Streamed -> Registered -> Published -> Acked. They run in one F function per block, so they type as stack flow.
   - The words between processes (H2, H3, H6, H7, H8) stay DST: tests/mc_d3x for H6 and H7, tests/mc_xstage for H1, H5 and H9, and a new model of the ack word for H8.
+- **The finalize stage's contract** (W12, 3ae73a2f): F calls d3x_pub_claim() once. After COMMIT(E) and r3's CLOSED it calls d3_fin_publish(d3x_pub(site)), which is the Published step (H6). It returns the count published, or D3E_NONE on a roots-ring overrun, which must stop the node. F calls d3x_reclaim between epochs. The record counts are the shared d3e_cq words: @0 written, @8 published. Until a stage claims the publisher role, L publishes inline.
 - **What ADMIT can name from this**: the finalize stage owns Coalesced, Streamed, Published and Acked. L owns Open, Closed, Registered, COMMIT, Released and the drop.
 
 ### 34. Stager bell (D3X_BELL)
@@ -743,6 +745,25 @@ parent:  reap ─> v2e_release ─> Free           L under S: d3x_drain ─> d3x
   - Canaries d3t_p_root and d3t_p_shown.
 - **Typing**: D3pDef with parks d3p_tok[1]. pp_st_defer starts it, the attach and the drop end it, and settle is a use. A stale deferral is triggered from unrelated store paths, so it stays runtime. This is BlockPipe's half on the store side.
 
+### 38. Build worker's write-set feed into r3 (D3sFeed)
+
+On main since 60401df (L's side), off by default behind TL_D3SF. A build job W publishes its write set's records, with their keys already hashed, at transaction boundaries. L forwards them into r3 while W builds on base b, so the take (ovl_load) adopts them without streaming them again, and r3 hashes only the tail. W's side, the chunker and D3B_WEND, is the pipelined-node lane's and is not on main yet.
+
+- **Typed**: session D3sFeed (node/state_disk3_r3.tl:912): -> SfArmed by d3sf_arm; SfArmed -> SfFeeding by d3sf_start; SfFeeding: d3sf_fwd; SfFeeding -> by d3sf_park and -> SfFeeding by d3sf_unpark (the live feed across L's loop, parks d3sf_tok); SfFeeding -> by d3sf_adopt, d3sf_undo or d3sf_forget. One feed at a time, all on L.
+- **Arm**: d3sf_arm (r3:982) needs r3 at the base with no block open (d3s_top == d3_top() == b). It does not need b's close to be posted: a node seals b only after b's root closed, and the test harness seals without roots. Every forward checks that no close has been posted since the arm (d3s_bn).
+- **Ends**:
+  - adopt: the take replays the same records. Their count and running hash must match, or it resends.
+  - undo: the fed keys are sent again at their current values, through d3s_flush_cap's path, with destroyed accounts rebuilt first. Causes:
+    - the job abandoned or refused;
+    - the table's position moved (d3s_sync calls d3sf_void(D3SF_W_MOVED), r3:651);
+    - a close (d3s_post calls d3sf_void(D3SF_W_CLOSE) first, before the restart decisions, d3s_sync and r3_close, r3:1607 and :1644), so a close's root never includes fed records.
+  - forget: a restart or eviction (d3s_stop and d3s_xrestart call d3sf_lost, r3:351 and :1503). r3 has forgotten the fed records.
+- **The base's own commit keeps the feed**: d3s_commit10 does not undo when it commits b itself (d3sf_committed, r3:877). b becomes the head and r3 doesn't move. Undoing there would end every feed while a lone validator finalizes the block W builds on. A commit that syncs goes through d3s_sync's undo.
+- **No undo from SfArmed**: the first forward follows the arm at once, so SfArmed never parks.
+- **W's word** (when it lands): D3B_WEND has one writer, W, and only moves forward within a job. W writes a chunk's payload, then the header's chunk count and running hash, then D3B_WEND last. L zeroes it, with D3B_WGEN = the job's generation, in d3b_post before D3B_SEQ. L reads it before the chunk and never writes it during the job.
+- **Checks**: TL_D3SF_CAN 1-4 are caught, read through the test seam (d3t_sf_can), so testonly_canaries stays 0. TL_D3SF_T=5 feeds on a base with no close since its seal, then roots it twice (the first close ends the feed): the roots must be equal, exit 79 otherwise. CAN=4 undoes after r3_close and must be caught.
+- **Fusion**: the take's adopt is one (section 10), measured by a box A/B (N=3, N >= 6 over K=4 pads under ~4%) once W's chunker lands.
+
 ## 7. Child processes
 
 ### 27. Build child (both sides)
@@ -951,7 +972,7 @@ Lane 6's known gap: a shared phase word loaded into a let before it is tested is
 
 ## 12. Store machines outside disk3
 
-Inventory at main c7f6ba1 of the store places in section 11 that disk3 doesn't own. Machine 38 is reserved for D3sFeed (the r3 feed of a build worker's write set, landing from the r3 lane), so these start at 39. Owners: L the leader or the process that owns the store, S the stager once it owns v2, R r3's workers, V v2's root workers, C the merge child, Y the WAL syncer, P a forked reader or parallel worker, T tests. All of these are process-local unless marked shared.
+Inventory at main c7f6ba1 of the store places in section 11 that disk3 doesn't own. Machine 38 is D3sFeed (section 6), so these start at 39. Owners: L the leader or the process that owns the store, S the stager once it owns v2, R r3's workers, V v2's root workers, C the merge child, Y the WAL syncer, P a forked reader or parallel worker, T tests. All of these are process-local unless marked shared.
 
 | # | machine | places (file) | states | plan |
 |---|---|---|---|---|
