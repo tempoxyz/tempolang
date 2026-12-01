@@ -1094,3 +1094,13 @@ unitless b_put_ms "prints nanoseconds as milliseconds and returns 0, not a time"
 }
 unitless r3p_advance.view "the provider's own view token (disk3: a store generation; the test driver: a slot index), not a quantity";
 unitless b_root_ok.bn "the bench's block number, printed with r3_root's error";
+
+// r3's read-ahead (store/r3.tl r3_pf_scan): this provider reads no device,
+// so hints do nothing.
+@total fn r3p_pf_open() -> u64 {
+    return 0;
+}
+
+@total @span(h, 81920) fn r3p_prefetch(h: u64, n: u64) -> u64 {
+    return 0;
+}

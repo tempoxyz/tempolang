@@ -1658,3 +1658,13 @@ fn rnd() -> u64 {
 @total fn r3p_advance(view: u64) -> u64 {
     return 1;
 }
+
+// r3's read-ahead (store/r3.tl r3_pf_scan): this provider reads no device,
+// so hints do nothing.
+@total fn r3p_pf_open() -> u64 {
+    return 0;
+}
+
+@total @span(h, 81920) fn r3p_prefetch(h: u64, n: u64) -> u64 {
+    return 0;
+}
