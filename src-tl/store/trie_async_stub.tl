@@ -6,7 +6,13 @@
 var ta_on: u64;
 var ta_canary: u64;
 var ta_shipped: u64;
-var ta_stale: u64;
+// The executor's own tries: fresh, or stale once any block's dirty marks
+// went to the verifier (#428); never cleared.
+machine TaTries {
+    Fresh, Stale;
+    * -> Stale;
+}
+var ta_stale: TaTries;
 var ta_checked: u64;
 var ta_bad: u64;
 var ta_first_bad: u64;
