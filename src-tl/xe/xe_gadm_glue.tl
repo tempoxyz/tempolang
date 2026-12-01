@@ -108,6 +108,7 @@ fn spv_gchild(armed: PdArmed) -> u64 {
         }
         let k = vr_fr_drain(wadd(t1, SPV_PUMP_US));
         rpc_admit_flush();
+        k = wadd(k, spv_gserve());
         if did > 0 || k > 0 {
             busy = wadd(busy, wsub(imp_now_us(), t0));
             idle = 0;
@@ -205,3 +206,168 @@ fn spv_gdrain() -> u64 {
     spv_drain_us = wadd(spv_drain_us, wsub(imp_now_us(), t0));
     return spv_l_drain;
 }
+
+// --- the RPC's pending reads (TL_XE_GADM=1) ----------------------------------------------
+// With the process running, the RPC pool that holds the RPC's general
+// transactions is the process's, not the consensus process's, which still
+// answers eth_getTransactionCount at "pending" and eth_getTransactionByHash
+// (node/rpc.tl, from its RPC store first). So node/rpc_pool.tl's pending
+// reads there (rpool_pending_nonce, rpool_tx_by_hash, through pl_sink_nonce
+// and pl_sink_tx below) ask the process over the shared words: the
+// question (its kind, the account nonce, the address or hash), then its
+// number at SPV_C_GQS; the process answers between its passes (spv_gserve:
+// its pool's pending nonce past that account nonce, or a pooled
+// transaction's raw bytes and sender in the op 6 scratch spv_ob, which
+// nothing else uses with the process) and writes the number at SPV_C_GQA.
+// The consensus process waits up to SPV_GQ_US for the answer, else answers
+// from its own pool (counted: spv_n_gqto). An answer is the process's pool
+// as of the question, which holds every transaction whose admission it
+// answered before.
+enum SpvGq {
+    None,
+    Nonce, // the pending nonce: the account nonce past the sender's pooled transactions
+    Tx, // a pooled transaction by hash
+}
+const SPV_C_GQS = 128;        // the question's number (the consensus process's)
+const SPV_C_GQA = 136;        // the number answered (the process's)
+const SPV_C_GQK = 144;        // its kind (SpvGq)
+const SPV_C_GQN = 152;        // the account nonce
+const SPV_C_GQR = 160;        // the answer: the pending nonce, or the raw bytes' length (0: not pooled)
+const SPV_C_GQX = 192;        // the address (20 bytes) or the hash (32)
+const SPV_GQ_US = 250000;     // the consensus process's wait for an answer
+const SPV_C_GQT = 168;        // questions not answered within SPV_GQ_US (the consensus process's count)
+const SPV_GQ_RAW = 64;        // spv_ob: the sender at 0 (20 bytes), the raw bytes from here
+var spv_gqn: u64;             // questions asked (the consensus process)
+var spv_n_gqto: u64;          // and not answered within SPV_GQ_US
+var spv_n_gans: u64;          // questions answered (the process)
+
+// node/rpc_pool.tl's pending reads in xe's validator (under FW_XE, so the
+// other builds link neither): pl_sink_nonce, address a20's pending nonce
+// past account nonce n from the process's pool, PL_NONE when this process's
+// pool answers (no process, or no answer in time); pl_sink_tx, 1 the pooled
+// transaction with hash h32 written from the process's pool, 0 not pooled
+// there, 2 when this process's pool answers.
+@span(a20, 20) fn pl_sink_nonce(a20: u64, n: u64) -> Nonce {
+    if spv_gp == 1 {
+        return spv_gnonce(a20, n);
+    }
+    return PL_NONE;
+}
+
+@span(h32, 32) fn pl_sink_tx(h32: u64) -> u64 {
+    if spv_gp == 1 {
+        return spv_gtx(h32);
+    }
+    return 2;
+}
+
+// The consensus process: question k (its kind and fields written) asked,
+// then its answer waited for: 1 answered, 0 not within SPV_GQ_US (or the
+// process is gone).
+@nondeterministic("waits on general admission's process for its pool's answer to an RPC read: the clock bounds the wait; RPC serving only, outside block results") fn spv_gask(k: SpvGq) -> u64 {
+    let c = spv_ctlp();
+    store64(c + SPV_C_GQK, k);
+    spv_gqn = wadd(spv_gqn, 1);
+    let q = spv_gqn;
+    xo_fence();
+    store64(c + SPV_C_GQS, q);
+    let t0 = imp_now_us();
+    let it = 0;
+    while load64(c + SPV_C_GQA) != q fuel 18446744073709551615 {
+        it = wadd(it, 1);
+        if (it & 63) == 0 {
+            if wsub(imp_now_us(), t0) >= SPV_GQ_US {
+                spv_n_gqto = wadd(spv_n_gqto, 1);
+                store64(c + SPV_C_GQT, spv_n_gqto);
+                return 0;
+            }
+            nd_yield();
+        } else {
+            xo_pause();
+        }
+    }
+    xo_fence();
+    return 1;
+}
+
+// pl_sink_nonce with the process: address a20's pending
+// nonce past account nonce n from the process's pool, PL_NONE when it did
+// not answer (this process's pool answers then).
+@span(a20, 20) fn spv_gnonce(a20: u64, n: Nonce) -> Nonce {
+    let c = spv_ctlp();
+    mem_copy(mem_sl(c, 4096, SPV_C_GQX, 20), a20, 20);
+    store64(c + SPV_C_GQN, n);
+    if spv_gask(SpvGq.Nonce) == 0 {
+        return PL_NONE;
+    }
+    return load64(c + SPV_C_GQR);
+}
+
+// pl_sink_tx with the process: the transaction with hash
+// h32 written (rj) as a pending one when the process's pool holds it: 1, 0
+// when it does not; 2 when it did not answer.
+@span(h32, 32) fn spv_gtx(h32: u64) -> u64 {
+    let c = spv_ctlp();
+    mem_copy(mem_sl(c, 4096, SPV_C_GQX, 32), h32, 32);
+    if spv_gask(SpvGq.Tx) == 0 {
+        return 2;
+    }
+    let n = load64(c + SPV_C_GQR);
+    if n == 0 {
+        return 0;
+    }
+    if n > PL_BUFCAP || n > SPV_OB - SPV_GQ_RAW || spv_ob == 0 {
+        return 2;
+    }
+    let q = mem_sl(spv_ob, SPV_OB, 0, SPV_OB);
+    mem_copy(pl_buf, mem_sl(q, SPV_OB, SPV_GQ_RAW, n), n);
+    mem_copy(bufaddr(spv_gfr), q, 20);
+    pl_tx_json_buf(n, h32, bufaddr(spv_gfr));
+    return 1;
+}
+var spv_gfr: [u8; 32];
+
+// General admission's process, between its passes: the consensus process's
+// question answered from its pool (1), or 0 when none waits.
+fn spv_gserve() -> u64 {
+    let c = spv_ctlp();
+    let q = load64(c + SPV_C_GQS);
+    if q == load64(c + SPV_C_GQA) {
+        return 0;
+    }
+    xo_fence();
+    let k = load64(c + SPV_C_GQK);
+    let x = mem_sl(c, 4096, SPV_C_GQX, 32);
+    let r = 0;
+    if k == SpvGq.Nonce {
+        r = rpool_pending_nonce(x, load64(c + SPV_C_GQN));
+    } else if k == SpvGq.Tx {
+        // rpool_raw: 0 when not pooled, else its length (its bytes at rpool_rawp)
+        let n = rpool_raw(x);
+        if n > 0 && n <= SPV_OB - SPV_GQ_RAW && spv_ob != 0 {
+            let i = pl_find_hash(x);
+            if i < PL_N {
+                let o = mem_sl(spv_ob, SPV_OB, 0, SPV_OB);
+                mem_copy(mem_sl(o, SPV_OB, SPV_GQ_RAW, n), rpool_rawp, n);
+                mem_copy(o, pl_fromp(i), 20);
+                r = n;
+            }
+        }
+    }
+    store64(c + SPV_C_GQR, r);
+    xo_fence();
+    store64(c + SPV_C_GQA, q);
+    spv_n_gans = wadd(spv_n_gans, 1);
+    return 1;
+}
+
+// node/spv.tl spv_child_line's part: " gq <answered>/<not answered in time>".
+var spv_m_gq: [u8; 8] = " gq ";
+fn spv_gline() -> u64 {
+    na_eputs(bufaddr(spv_m_gq), 4);
+    na_enum(spv_n_gans);
+    na_eput(47);
+    na_enum(load64(spv_ctlp() + SPV_C_GQT));
+    return 0;
+}
+

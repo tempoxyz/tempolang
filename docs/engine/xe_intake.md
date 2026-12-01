@@ -797,10 +797,20 @@ flowchart LR
   spv rings: the 1 GiB state ring prefaulted), the second copy section 7 removed; tests/xe/in.sh checks
   the default (no mempool process, one process holds the state).
 
-Not yet: the consensus process's RPC does not see general admission's pending pool
-(eth_getTransactionByHash of a pending general transaction, a pending nonce); a transaction both peers'
-gossip (the consensus process's pool) and the RPC (general admission's) bring is pooled in both (the
-builder's mempool takes it once).
+- The RPC's pending reads: the consensus process still answers eth_getTransactionCount at "pending" and
+  eth_getTransactionByHash (its RPC store first), while the pool that holds the RPC's general transactions is
+  general admission's. So its pool reads (node/rpc_pool.tl rpool_pending_nonce, rpool_tx_by_hash, through
+  src-tl/xe/xe_gadm_glue.tl pl_sink_nonce and pl_sink_tx) ask that process over the shared words (spv_gnonce, spv_gtx:
+  the question, then its number; the process answers between its passes, spv_gserve, from its pool: the
+  pending nonce past the account nonce the consensus process read, or a pooled transaction's raw bytes and
+  sender in the op 6 scratch, which the consensus process writes as the pending object). It waits up to
+  250 ms, else answers from its own pool, counted: the process's stats line ends ` gq <answered>/<late>`.
+  tests/xe/gpend.sh (GROUP=xe, xe_gpend) checks both reads of queued EIP-1559, 2D-nonce, fee-token and
+  sponsored transactions, with TL_XE_GADM=1 and without (before: the latest nonce, and null, with it).
+
+Not yet: txpool_* and pending filters in the consensus process do not see general admission's pool; a
+transaction both peers' gossip (the consensus process's pool) and the RPC (general admission's) bring is
+pooled in both (the builder's mempool takes it once).
 
 Test: `bash tests/xe/hol.sh` (scripts/test.sh GROUP=xe, xe_hol): a lone xe validator (TL_XE_SRC=1,
 TL_XE_GADM=1, VAL_K 3000 ms, a 4G gas limit) builds big blocks back to back from a flood of 40,000 hot

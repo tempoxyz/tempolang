@@ -1646,6 +1646,16 @@ if [ -f tests/xe/hol.sh ] && grp xe && want xe_hol && command -v python3 > /dev/
   if bash tests/xe/hol.sh > "$T/xe_hol.log" 2>&1; then ok "xe_hol ($(grep -h 'answered in p90' "$T/xe_hol.log" | tail -n 1 | sed 's/^xe_hol: //' | cut -c1-200))"; else bad xe_hol "$(grep FAIL "$T/xe_hol.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_hol
 fi
+# The RPC's reads of pooled general transactions (tests/xe/gpend.sh: a lone
+# xe validator, with TL_XE_GADM=1 and without): eth_getTransactionCount at
+# "pending" and eth_getTransactionByHash of queued EIP-1559, 2D-nonce,
+# fee-token and sponsored transactions answer from the pool that holds them,
+# general admission's own process's with TL_XE_GADM=1
+# (src-tl/xe/xe_gadm_glue.tl spv_gnonce, spv_gtx).
+if [ -f tests/xe/gpend.sh ] && grp xe && want xe_gpend; then
+  if bash tests/xe/gpend.sh > "$T/xe_gpend.log" 2>&1; then ok "xe_gpend ($(grep -h 'gadm=1: general' "$T/xe_gpend.log" | tail -n 1 | sed 's/^xe_gpend: //' | cut -c1-200))"; else bad xe_gpend "$(grep FAIL "$T/xe_gpend.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_gpend
+fi
 
 # Blocks of 30,000+ transactions through xe's intake (tests/xe/big.sh: a
 # lone STATE_FILES=xe validator with TL_XE_SRC=1 takes a burst in one block;

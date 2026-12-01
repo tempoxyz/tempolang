@@ -3183,6 +3183,14 @@ fn pl_announce(i: u64) -> u64 {
 // past the sender's pooled transactions at n, n + 1, ... (reth's highest
 // consecutive transaction + 1).
 @span(a20, 20) fn rpool_pending_nonce(a20: u64, n: u64) -> Nonce {
+    // xe's validator, whose RPC pool may be another process's, answers
+    // from it (src-tl/xe/xe_gadm_glue.tl pl_sink_nonce)
+    if FW_XE == 1 {
+        let far = pl_sink_nonce(a20, n);
+        if far != PL_NONE {
+            return far;
+        }
+    }
     if pl_ready == PlReady.Unset || pl_count == 0 {
         return n;
     }
@@ -3217,6 +3225,14 @@ var rpool_rawp: u64;
 
 // eth_getTransactionByHash for a pooled transaction: 1 when written.
 @span(h32, 32) fn rpool_tx_by_hash(h32: u64) -> u64 {
+    // xe's validator, whose RPC pool may be another process's, answers
+    // from it (src-tl/xe/xe_gadm_glue.tl pl_sink_tx: 2 when it does not)
+    if FW_XE == 1 {
+        let far = pl_sink_tx(h32);
+        if far != 2 {
+            return far;
+        }
+    }
     if pl_ready == PlReady.Unset || pl_count == 0 {
         return 0;
     }

@@ -528,6 +528,13 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
     }
     vg_in_stats();
     vg_pool_stats();
+    // xe's general admission (src-tl/xe/xe_gadm_glue.tl): the RPC's pending
+    // reads it answered
+    if FW_XE == 1 {
+        if spv_gp == 2 {
+            spv_gline();
+        }
+    }
     if vrh_log == 1 {
         na_eputs(bufaddr(spv_m_clk), 16);
         na_enum(imp_now_ms());
