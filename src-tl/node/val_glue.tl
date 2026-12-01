@@ -5891,7 +5891,7 @@ var vg_n_ew: u64;            // proposals deferred so
     // before it selects (node/spv.tl spv_drain; TL_SPLITVAL's consensus
     // process only)
     spv_drain();
-    if what == 0 && vg_ew_ms > 0 && spv_l_drain == 0 && vrh_bwait(mp_live, vrh_inf, 0) == 0 {
+    if what == 0 && vg_ew_ms > 0 && spv_l_drain == 0 && vrh_bwait(vrh_live(mp_live, vrh_xexp), vrh_inf, 0) == 0 {
         if vg_ew_v != wadd(view, 1) {
             vg_ew_v = wadd(view, 1);
             vg_ew_t0 = pnow;
