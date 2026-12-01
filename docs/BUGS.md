@@ -50,6 +50,158 @@ records; out-of-order and wrong state: typestate; the property language
 index, capacity, unbounded cost, resource lifecycle, validate-before-access
 and the rest: G2-A (the bugs worker).
 
+## What the compiler enforces, by class
+
+Every class of past bug, with the rule that now rejects it and one real
+bug the rule rejects: its bugrev case puts the fixed bug back into the real
+file, and the build must stop with that rule on the bug's line. "enforced"
+means at least one real (not planted) bug of the class is rejected at
+compile time: by tl0c (an error number), tlc check (a two-state spec),
+gen0 (a record rule) or cttaint and ctx86 (constant time). "test only"
+means the class's real bugs are caught only by a test the case runs
+(refinement checkers, crash and model checkers, differential runs).
+"planted only" means only planted bugs (no past bug) exercise the rule.
+Results are from the light gate on main at `d340ce2c` (run 46745750807),
+which runs every case; the last column counts real bugs rejected at
+compile time / real bugs caught by a test / planted cases, and names any
+case that did not pass there.
+
+| class | status | rule that rejects it | one real bug: file, fix, case, result | compile / test / planted |
+|---|---|---|---|---|
+| out-of-order / wrong state | enforced | tl0c 72, 80, 90, 115, 116, 121, 122, 132 | node/voter.tl, fixed in #119 da8bc711: bugrev/certify_held_119, error 80 at node/voter.tl:2472 | 23 / 16 / 70, failing: bugrev/x3_first_hot |
+| resource lifecycle (workers, children, waits) | enforced | tl0c 115, 118, 122, 124, 132 | node/import.tl, fixed in #654 84af7b17: bugrev/fallback_push_654, error 132 at node/import.tl:6215 | 24 / 13 / 5 |
+| missing validation | enforced | tl0c 115, 116, 124, 132, 237 | node/handler.tl, fixed in #145 f5095bc7: bugrev/aa_chain_ignored_145, error 116 at node/handler.tl:2636 | 9 / 10 / 1 |
+| capacity | enforced | tl0c 65, 72, 74, 90, 128, 136 | node/handler_par_tail.tl, fixed in #432 871e5afb: bugrev/aara_bw_clear_probe_432, error 136 at node/handler_par_tail.tl:293 | 8 / 11 / 0 |
+| stale read | enforced | tl0c 115, 127 | node/rpc_fw.tl, fixed in #644 6b293337: bugrev/rfr_unstaged, error 127 at node/rpc_fw.tl:1254 | 2 / 16 / 1 |
+| unbounded cost | enforced | tl0c 65, 90, 115, 136, 211, 224 | exec/tempo.tl, fixed in #214 650e64f2: bugrev/aara_write_back_all_214, error 136 at exec/tempo.tl:2754 | 10 / 6 / 0 |
+| unchecked index / bounds | enforced | tl0c 65 | node/vectors.tl, fixed in #574 bac42182: bugrev/get_hex_cap, error 65 at node/vectors.tl:210 | 9 / 1 / 0 |
+| constant time | enforced | cttaint and ctx86 (branch, index, loop, pubarg) | crypto/chacha20poly1305.tl, fixed in 82384f3e: bugrev/ct_cp_tag_eq, cttaint: ct_cp_tag_eq crypto/chacha20poly1305.tl:838: branch | 14 / 0 / 0, failing: bugrev/ct_dk_scalar_ok, bugrev/ct_dk_share_eq, bugrev/ct_sm_lookup_index |
+| missing gas charge (incl. a read the reference charges) | enforced | tl0c 112, 132; gen0 error[stale_read]; tlc check, two-state spec (error[ensures]) | examples/precompiles/tip403_registry.tl, fixed in #670 679b84cc: bugrev/counter_read_670, 325: error[ensures]: op `set_policy_admin` may break `ensures read(policy_id_counter) when | 5 / 0 / 0 |
+| gas order | enforced | tl0c 111, 132 | node/handler.tl, fixed in #676 eb6470f9: bugrev/intr_nonce_early, error 111 at node/handler.tl:2615 | 2 / 0 / 3 |
+| wrong fork gate | enforced | tl0c 89, 163 | node/pc_kc.tl, fixed in #104 23db3e08: bugrev/genesis_t0_104, error 89 at node/pc_kc.tl:561 | 2 / 5 / 0 |
+| reference parity | enforced | tl0c 90 | node/handler.tl, fixed in #141 ba58870f: bugrev/fee_balance_cold, error 90 at node/handler.tl:1079 | 2 / 5 / 1 |
+| overflow / width | enforced | gen0 error[input_width]; gen0 error[width_view] | examples/precompiles/storage_credits.tl, fixed in #673 09fe4ec6: bugrev/credits_width_673, error[width_view]: `credits` is published as a uint64 (node view, node read), so it is a f | 2 / 5 / 0, failing: bugrev/xe_adm_cd_bit |
+| unit mix-up and narrowed counter wrap | enforced | tl0c 147 | store/r3.tl, fixed in 1812e072: bugrev/r3_close8_wrap, error 147 at store/r3.tl:1359 | 2 / 0 / 0 |
+| run-phase allocation | enforced | tl0c 61 | node/state_disk3_r3.tl, fixed in 3c602d5e: bugrev/r3_restart_jit, error 61 at line 191: return mmap(n); | 3 / 1 / 0 |
+| validate before access | enforced | tl0c 116 | node/pc_dex.tl, fixed in #675 431ae287: bugrev/dex_withdraw_token, error 116 at node/pc_dex.tl:1705 | 2 / 0 / 0 |
+| uncleared padding | enforced | gen0 gen0: has bytes no cell holds | examples/precompiles/tip403_registry.tl, fixed in #672 4c2c9da9: bugrev/policy_pad_672, line 1239: the packed word of policy_type has bytes no cell holds: declare them (node pad  | 1 / 1 / 0 |
+| checker unsound | enforced | tl0c 65, 116 | exec/tx.tl, fixed in tl0c never-returning callees (2026-11-29: bugrev/noret_callee_index, error 65 at exec/tx.tl:887 | 3 / 3 / 0 |
+| test-only code in node builds | enforced | tl0c 43 | node/import.tl, fixed in fix(node): the parallel import's and xe': bugrev/par_canary_node, error 43 at node/import.tl:4691 | 1 / 3 / 0 |
+| wrong state write | planted only | none at compile time | bugrev/acct_set_nonce_index (wrong-state-write: error 130 at line 100601: return 0;) | 0 / 0 / 7 |
+| harness and config | test only | none at compile time: the bench harness and lints refuse them (tests/harness/guards.sh: inline_root, self_verify, bench_self, bench_chain, unverified, rustreplay, doc_cut, doc_append, generic_env, preflight); bugrev/list_deleted_file | src-tl/tests/aara.files naming a deleted file, fixed in fa968fa0: bugrev/list_deleted_file, FAIL lint/files | 0 / 1 / 0 |
+| codegen | test only | none at compile time | tests/dst imm_rdx_ptr and scripts/tv.sh translation validation catch #62 (d4b30c68) at run time | 0 / 0 / 0 |
+| dropped result | unenforced | tl0c error 95 rejects a dropped pure result (tests/safety/reject_pure_drop), but the class's one real bug is a written flag never read, which 95 does not cover | c639e65a (node/rpc_trace_struct.tl tr_over): caught by tests/node/rpc only | 0 / 0 / 0 |
+| use before set (init order) | test only | none at compile time | 8208c413 (xe/xe_in.tl xin_pub_facts before gas_set_fork): bugrev/xe_gas_table_early, the refinement checker refck_xein | 0 / 1 / 0 |
+| duplicate unchecked path | unenforced | scorecard.sh duplicates ratchet (not a compile rule) | #57 string tails: one store, np_store_str (bugrev/str_tail_57 is uncleared padding) | 0 / 0 / 0 |
+
+The tl0c errors above, by number:
+
+| error | what it rejects |
+|---|---|
+| 43 | an undeclared name: test-only state is not linked into node builds |
+| 61 | run-phase allocation: no mmap, brk or arena growth reachable from the block path (@run) |
+| 65 | checked by default: every trap site (bounds, overflow, loop fuel, recursion) proven unreachable |
+| 72 | a call that does not prove its callee's @pre |
+| 74 | a @capacity counter grown without its eviction or halt |
+| 80 | exhaustive match: a match on an enum handles every variant |
+| 89 | a folded fork variant cannot be compared |
+| 90 | @effect capability used outside its grants |
+| 111 | a unit used as another (sealed nonce gas the gas total cannot add) |
+| 112 | units on keys and slots: a struct key or header slot of the wrong kind |
+| 115 | sealed token: only its validator makes it |
+| 116 | sealed token: used only once its check ran |
+| 118 | a token used after a fork (until fork) |
+| 121 | session: a step from a state with no such transition |
+| 122 | session: a token stored outside its steps |
+| 124 | session: a token left unended at an exit |
+| 127 | session: a step taken from the wrong state |
+| 128 | probe table: a store after a probe needs the full-table halt |
+| 132 | @after path order: the call comes after its prerequisite on every path |
+| 136 | static cost (AARA): a loop or callee over its budget |
+| 147 | a narrowed unit decides nothing alone (masked counter compared as the full one) |
+| 163 | a fork schedule built only through the chainspec (V lines) reader |
+| 211 | an untrusted value with no bound |
+| 224 | a halt in @total code without @halts |
+| 237 | an error result that falls through |
+
+In all: 124 real bugs are rejected at compile time, 97 more are caught
+only by a test, 88 cases are planted; 5 cases did not pass at
+`d340ce2c`. Classes with no compile-time rule for a real bug:
+wrong state write (planted only), harness and config (test only), codegen (test only), dropped result (unenforced), use before set (init order) (test only), duplicate unchecked path (unenforced). The target corpus's
+open rows (docs/TYPES_LEDGER.md) are the bugs no case puts back yet.
+
+Of the five, the three constant-time cases (ct_dk_scalar_ok,
+ct_dk_share_eq, ct_sm_lookup_index) pass from `2987a0bd`: before it ctx86
+skipped a function with no code of its own inside its callers and found no
+violation (#1001). bugrev/xe_adm_cd_bit and bugrev/x3_first_hot pass on a
+5-core host but not on the 4-vCPU runner, so they stay listed as failing
+until they pass there.
+
+Regenerate this section from tests/bugrev's .rev files (class=, the rule:
+expect=, spec=, gen0= or ct=) and a light-gate run's PASS lines; a case
+counts as planted when docs/BUGS.md names it only under a "Planted"
+heading.
+
+## Bugs the compiler caught before they landed
+
+Real defects a rule rejected before any report of them, counted apart from
+the corpus above (bugs found at run time, then pinned with a bugrev case).
+Two kinds:
+
+- latent: existing code a newly added rule refused, fixed in the commit
+  that added the rule. 29 on main (23 in node, consensus,
+  store and compiler code, 6 in test drivers and tooling).
+- in-flight: a change under review that a rule refused for a real defect,
+  fixed before it merged. 0 are on record: no commit message or pull
+  request on main says a rule refused a real defect in a change before it
+  merged (the rule hits recorded in review were false positives or policy,
+  such as #409's error 71 and #437's error 61). Lane branches' rejected
+  builds are not kept anywhere public, so this count is a floor, not a
+  measurement.
+
+Besides those, two bugs landed but never ran: tl0c refused the disk3
+validator's build with error 61 (run-phase allocation) after
+`37645e2e` and `31719a0`, until `9c9d142e` and `3c602d5e` fixed them;
+they are in the fix-commit table above.
+
+By rule: error 65 9, error 73 8, error 116 4, error 119 3, error 90 2, cttaint 2, error 74 1.
+Sources: every commit message on main and every merged pull request's
+text, each candidate checked against its diff. Left out: a rule's hit
+the change says was unreachable, annotation-only changes, false
+positives, and checker bugs the soundness fuzzer found.
+
+| commit | rule | file | defect |
+|---|---|---|---|
+| `47d4f388` | error 90 | net/p2p_fetch.tl | With GENESISHEX "-" the dial read the peer's Status before sending its own and answered the peer's eth requests in the meantime, so eth messages went out ahead of our Status (eth/68 requires Status first). |
+| `17e4d085` | error 90 | drivers/node_build.tl | In the offline builder's pipelined mode, the executor marked every entry it left out before the cut as struck, so later nonces that pr_strike had kept got struck. |
+| `#717` | error 116 | node/pc_dex.tl (dx_debit) | dx_debit read TIP-20 policy and pause state without first checking that the token is a TIP-20; the reference fails InvalidToken before it touches storage. |
+| `#717` | error 116 | node/pc_dex.tl (order placement) | Placing an order did not validate the escrow and non-escrow tokens as TIP-20 before the authorization and pause checks. |
+| `#717` | error 116 | node/pc_dex.tl (flip-order placement) | Placing a flip order did not validate either token as TIP-20 before the pause checks. |
+| `#717` | error 116 | node/pc_sys.tl (np_factory) | createTokenWithLogo wrote the logo URI without first validating the token address as TIP-20. |
+| `3c696f59` | error 65 | node/pc_kc.tl (kc_ak) | kc_ak built a 40-byte preimage in a 32-byte scratch word and wrote 8 bytes past it into the next word. |
+| `6f5081c1` | error 65 | node/pc_kc.tl (np_kc_host_limit) | np_kc_host_limit built 104 bytes in a 32-byte scratch word and overran the next three words. |
+| `6f5081c1` | error 65 | node/pc_sys.tl (tf_addr) | tf_addr built a 64-byte preimage in a 32-byte scratch word and overran the next word. |
+| `6f5081c1` | error 65 | node/pc_sys.tl (np_p256_addr) | np_p256_addr copied a 64-byte public key into a 32-byte scratch word and overran the next word. |
+| `1fc6914e` | error 65 | node/pc_ca.tl (ca_register, ca_update, ca_upgrade) | These functions built 64- and 96-byte event topics in a 32-byte scratch word and overran the next words. |
+| `0eeb97bb` | error 65 | node/pc_sys.tl (np_kc_spend) | np_kc_spend built a 40-byte preimage in a 32-byte scratch word and wrote 8 bytes past it. |
+| `9c4962f7` | error 65 | node/pc_guard.tl (gd_store) | gd_store built 128 bytes of TransferBlocked topics in a 32-byte scratch word and overran three words. |
+| `cfe867f9` | error 65 | node/rpc_pool.tl (pl_intrinsic) | The access-list and authorization-list walks ran under a fixed 4096-step budget below the counts a transaction within the pool's size limit can carry, so a large enough transaction trapped the node. |
+| `056c82f3` | error 65 | node/rpc_pool.tl (pl_qsel) | The quickselect's outer loop ran under a fixed 4096-step budget while its rounds are bounded only by the candidate count, which could trap on a full subpool. |
+| `337e3d88 (#296)` | error 73 | node/handler.tl (hd_lg_add) | The transaction handler's log table was written past its capacity with no full check. |
+| `337e3d88 (#296)` | error 73 | lib/json.tl (j_push/pop) | The JSON reader's pop used an unchecked base, which could move the stack pointer out of range. |
+| `337e3d88 (#296)` | error 73 | store/mpt.tl | The trie truncated to a mark that was never checked against its capacity. |
+| `337e3d88 (#296)` | error 74 | spf/zpc_keychain.tl | A key authorization's scopes past the decoder's tables were silently truncated instead of failing the transaction. |
+| `337e3d88 (#296)` | error 73 | tl0c (compiler loop table) | tl0c incremented its loop depth for a while's condition before checking MAX_LOOPS. |
+| `2fbca997 (#826)` | cttaint | consensus/dkg.tl (dk_reack) | When a dealer resent its dealing, the private share was compared with an early-exit byte compare, so the timing depended on the secret. |
+| `e9e3eaa7 (#790)` | cttaint | consensus/dkg.tl (dk_scalar_ok) | The range check on a dealer's share scalar used an early-exit compare and an early-return scan, so its run time depended on the secret scalar. |
+| `a8862282` | error 119 | oracle/replay.tl (native_mirror) | native_mirror walked a journal of up to 65,537 entries with only MAX_STMTS of fuel, so a full journal trapped. |
+| `337e3d88 (#296)` | error 73 | tests/lib/tl0_gen.tl (test tooling) | A test generator's take stored past its table without a room check. |
+| `337e3d88 (#296)` | error 73 | store/drivers/trie_gen.tl (test tooling) | The trie generator's address table grew past TG_MAXK with no check. |
+| `337e3d88 (#296)` | error 73 | tests/fuzz_mut.tl (test tooling, pool) | The mutation fuzzer's pool list was written without a room check. |
+| `337e3d88 (#296)` | error 73 | tests/fuzz_mut.tl (test tooling, edits) | The mutation fuzzer's edit list was written without a room check. |
+| `1c8cbfac` | error 119 | drivers/simplex_codec.tl (test driver) | The driver copied stdin with 1 MiB of fuel over a length bounded by MAX_SRC, so any input over 1 MiB trapped. |
+| `a8862282` | error 119 | test drivers: p256, bls, ecrecover, sign, node_load, tx_sign, node_pc_p384, zpc_t_script, rpc_bench | The input loops ran with 1 MiB, 1,000,000 or 100,000 of fuel over a length bounded by MAX_SRC, so a larger input trapped. |
+
 ## Bug table
 
 One row per bug (a commit that fixed several gets one row per class where
