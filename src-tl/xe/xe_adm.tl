@@ -179,7 +179,7 @@ const XAD_NTOK = 4;            // token columns: the kernel's XE_NTOK (xe_kern.t
 // refusal codes (XR flags bits 8-15)
 // The flags a verdict keeps: all but the admitted bit (2) and the refusal
 // code (bits 8-15); the calldata's offset (bits 16-27, XR_CD_SHIFT) and the
-// hot kind stay. 0xffff00fb.
+// hot kind stay. 0xffff00fb. Read only by xad_vkeep (scripts/lint-tree.sh).
 const XAD_FLKEEP = 4294902011;
 
 enum XadRej {
@@ -735,10 +735,17 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 
 // ---- admission ----
 
+// A verdict's flags: fl with the verdict's own fields (the admitted bit and
+// the refusal code, bits 2 and 8-15) replaced by v, every other flag kept
+// (the hot bit and kind, the sender bit, the calldata's offset). The one
+// place the keep mask XAD_FLKEEP is read (scripts/lint-tree.sh); its calls
+// are the verdict writers. @expand: the ELF is the one written by hand.
+@expand fn xad_vkeep(fl: u64, v: u64) -> u64 { return (fl & XAD_FLKEEP) | v; }
+
 @insns(51)
 @total @span(r, XR_SZ) fn xad_refuse(r: u64, code: XadRej) -> u64 {
-    let f = (xr_flags(r) & XAD_FLKEEP) | ((code & 255) << 8);
-    store64(r + XR_COLF, (load64(r + XR_COLF) & 4294967295) | (f << 32));
+    let f = xad_vkeep(xr_flags(r), (code & 255) << 8);
+    store64(r + XR_COLF, xr_colf_set(r, f));
     xad_n_ref[code & 15] = wadd(xad_n_ref[code & 15], 1);
     return XAD_NONE;
 }
@@ -988,7 +995,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     xad_nf = top - 1;
     let ref = xad_fs[top - 1] & XAD_PMK;
     let d = xad_rec(ref);
-    let nf = (fl & XAD_FLKEEP) | XR_F_ADMIT;
+    let nf = xad_vkeep(fl, XR_F_ADMIT);
     if hot == 0 {
         nf = nf & 4294967054;               // the general tier: no hot bit, no hot kind (bits 4-7)
     }

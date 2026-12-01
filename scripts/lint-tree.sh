@@ -21,6 +21,15 @@
 #                   and a unit added to one alone broke the other's builds
 #                   (9c96a0f7 declared them in rt.tl only: the store group
 #                   stopped building, error 24).
+#   xr flags        no store of an xe record's flags word (XR_COLF)
+#                   outside src-tl/xe/xe_rec.tl but of xe_rec.tl's
+#                   xr_colf_set, xr_colf_or or xr_colf_of, so their calls
+#                   are the list of flag rewriters, and a verdict's keep
+#                   mask XAD_FLKEEP read only by xe_adm.tl's xad_vkeep:
+#                   6abe707's verdict rewrite dropped the calldata offset's
+#                   low bit in a raw store with its own mask (the test and
+#                   bench drivers, src-tl/tests and drivers/, model or plant
+#                   records).
 #   generic env     no script takes BIN or ONLY from the environment
 #                   (${BIN:-...}, ${ONLY-...}) but the few whose interface
 #                   they are: scripts/test.sh and its runners select tests
@@ -67,6 +76,10 @@ g=$(printf '%s\n' "$files" | grep -E '[.](sh|run|heavy)$' | while read -r f; do
   [ -f "$f" ] && grep -nE '[$][{](BIN|ONLY)(:?[-=?+])' "$f" | grep -v '^[0-9]*:[[:space:]]*#' | sed "s|^|$f:|" | head -2
 done | head -5)
 [ -z "$g" ] || { echo "lint-tree: a script takes a generic name from the environment (test.sh selects tests by ONLY; BIN is whatever the host set): $(echo "$g" | cut -c1-120 | tr '\n' ';') name it for what it is (FOLLOW_BIN, TL_VAL_BIN, XE_M1_INPUTS)"; bad=1; }
+x=$(printf '%s\n' "$files" | grep '^src-tl/.*\.tl$' | grep -v '^src-tl/tests/\|/drivers/\|^src-tl/xe/xe_rec\.tl$' | while read -r f; do [ -f "$f" ] && grep -nE 'store64\([^;]*XR_COLF' "$f" | grep -vE 'store64\([a-z0-9_]+ \+ XR_COLF, (xr_colf_set|xr_colf_or|xr_colf_of)\(' | sed "s|^|$f:|" | head -2; done | head -5)
+[ -z "$x" ] || { echo "lint-tree: a raw store of an xe record's flags word: $(echo "$x" | cut -c1-120 | tr '\n' ';') store xe_rec.tl's xr_set_colf, or a value of xr_colf_set, xr_colf_or or xr_colf_of"; bad=1; }
+k=$(printf '%s\n' "$files" | grep '^src-tl/.*\.tl$' | grep -v '^src-tl/tests/\|/drivers/' | while read -r f; do [ -f "$f" ] && grep -n 'XAD_FLKEEP' "$f" | grep -vE '^[0-9]+:(const XAD_FLKEEP = |@expand fn xad_vkeep\(|// )' | sed "s|^|$f:|" | head -2; done | head -5)
+[ -z "$k" ] || { echo "lint-tree: a verdict's keep mask read outside xad_vkeep: $(echo "$k" | cut -c1-120 | tr '\n' ';') compute the verdict's flags with xe_adm.tl's xad_vkeep"; bad=1; }
 if [ -f src-tl/units.tl ] && [ -f src-tl/rt.tl ] && [ "$(grep '^unit ' src-tl/rt.tl)" != "$(grep '^unit ' src-tl/units.tl)" ]; then
   echo "lint-tree: src-tl/units.tl and src-tl/rt.tl declare different units: keep their 'unit' lines identical"; bad=1
 fi

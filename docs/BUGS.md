@@ -403,6 +403,21 @@ equivocation: code 85) and bugrev/sxmc_equiv_kept (a signer's second
 notarize of a view replaces its first, which the model's vote counting
 does not see: code 91).
 
+## xe record flags (6abe707's class)
+
+An xe record's flags word (XR_COLF: the hot bit and kind, the sender bit,
+the verdict's admitted bit and refusal code, the calldata offset) is stored
+outside src-tl/xe/xe_rec.tl only with a value of its @expand rewriters
+xr_colf_set, xr_colf_or or xr_colf_of, and a verdict's keep mask XAD_FLKEEP
+is read only by xe_adm.tl's @expand xad_vkeep: scripts/lint-tree.sh refuses
+anything else outside the test and bench drivers, so the rewriters' calls
+are the list of flag writers. bugrev/xr_flags_raw_6abe707 puts 6abe707's
+hand-masked rewrite back into xin_park; the lint refuses it. The expanders
+compile to the expressions written by hand, so the validators are
+byte-identical. Not a compile-time rule yet: tl0c drops an attribute put
+before @expand (an @effect there is error 60), so the list is the lint's,
+not an @effect grant list.
+
 ## Planted xe stage bugs (no past bug)
 
 xe's stage framework (src-tl/xe/xe_stage.tl; docs/TYPESTATE.md, XsgTake)

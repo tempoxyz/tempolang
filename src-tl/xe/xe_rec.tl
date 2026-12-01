@@ -117,6 +117,28 @@ const XR_NOCOL = 65535;
     return 0;
 }
 
+// A record's flags word rewritten once it was written: the store's value
+// is one of these, and nothing else may be (scripts/lint-tree.sh refuses a
+// store of XR_COLF outside this file whose value is not one of them), so
+// their calls are the list of flag rewriters (a verdict's rewrite keeps
+// every flag but its own fields: xe_adm.tl xad_vkeep; 6abe707 dropped the
+// calldata offset's low bit in a store with its own mask). They are
+// @expand: each call is the expression itself, so the ELF is the one
+// written by hand. r's word with its flags := f:
+@expand fn xr_colf_set(r: u64, f: u64) -> u64 {
+    return (load64(r + XR_COLF) & 4294967295) | (f << 32);
+}
+
+// r's word with its flags |= f:
+@expand fn xr_colf_or(r: u64, f: u64) -> u64 {
+    return load64(r + XR_COLF) | ((f & 4294967295) << 32);
+}
+
+// s's whole word (a verdict copied into another copy of the record):
+@expand fn xr_colf_of(s: u64) -> u64 {
+    return load64(s + XR_COLF);
+}
+
 @insns(15)
 @total @span(r, XR_SZ) fn xr_raw_len(r: u64) -> Len {
     return load64(r + XR_LEN) & 4294967295;

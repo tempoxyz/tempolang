@@ -1546,8 +1546,8 @@ fn xin_ready() -> u64 {
     xin_n_park = wadd(xin_n_park, 1);
     // its entry: not decided yet (the code bits, as xad_refuse writes them,
     // without counting a refusal)
-    let fl = (xr_flags(r) & XAD_FLKEEP) | (XadRej.Wait << 8);
-    store64(r + XR_COLF, (load64(r + XR_COLF) & 4294967295) | (fl << 32));
+    let fl = xad_vkeep(xr_flags(r), XadRej.Wait << 8);
+    store64(r + XR_COLF, xr_colf_set(r, fl));
     return 1;
 }
 
@@ -1607,7 +1607,7 @@ fn xin_wretry() -> u64 {
                     }
                     let s = wsub(xin_wsv[e], 1) & 15;
                     let q = xq_ent(xin_q[s], xin_wpv[e], XR_SZ);
-                    store64(q + XR_COLF, load64(x + XR_COLF));
+                    store64(q + XR_COLF, xr_colf_of(x));
                     wake = wake | (1 << s);
                     xin_wsv[e] = 0;
                     xin_wb[b] = wsub(xin_wb[b], 1);

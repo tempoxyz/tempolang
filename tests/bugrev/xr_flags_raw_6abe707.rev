@@ -1,0 +1,14 @@
+# 6abe707 (fix(xe): admission's verdict keeps the calldata offset's low bit
+# and drops a stale refusal code): put back a verdict rewrite done by hand,
+# a raw store of the record's flags word with its own mask (0xfffefffb,
+# which cleared bit 16, the calldata offset's low bit, so a transferWithMemo
+# at an odd offset read its memo one byte early and the receipts root was
+# wrong). XR_COLF is stored only with a value of src-tl/xe/xe_rec.tl's
+# @expand rewriters, and a verdict's keep mask read only by xe_adm.tl's
+# xad_vkeep: the tree's lint refuses the raw store.
+class=out-of-order-state
+fix="6abe707 (the mask); this change (xe_rec.tl's flag rewriters, lint-tree's xr flags check)"
+file=xe/xe_in.tl
+edit='s/    let fl = xad_vkeep\(xr_flags\(r\), XadRej.Wait << 8\);\n    store64\(r \+ XR_COLF, xr_colf_set\(r, fl\)\);/    let fl = (xr_flags(r) & 4294901755) | (XadRej.Wait << 8);\n    store64(r + XR_COLF, (load64(r + XR_COLF) & 4294967295) | (fl << 32));/'
+test='sh scripts/lint-tree.sh'
+want="a raw store of an xe record's flags word: src-tl/xe/xe_in.tl:[0-9]+"

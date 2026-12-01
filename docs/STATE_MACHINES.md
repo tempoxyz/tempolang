@@ -34,7 +34,7 @@ Owners (the process or role that takes a transition):
 | XY parallel kernel phases (Track B) | xe_par | the XhRound steps | `@after` chain route, A, M, B1, B2 | yes |
 | X4: L and Z, request and answer | xe_x4, xe_x3 | X4Fin | x4_take `@after(x4_fin)`; session X4Child; an mc_x4 harness | partly |
 | **Transactions** | | | | |
-| XrVerdict: a record's admission verdict in its XR flags | xe_rec, xe_adm, xe_in | nothing on the word | ghost session XrDecide in A; every flags store through one `@effect(xrflag)` accessor | yes (cmp) |
+| XrVerdict: a record's admission verdict in its XR flags | xe_rec, xe_adm, xe_in | every rewrite and the keep mask through @expand helpers, held by lint | ghost session XrDecide in A; an @effect grant list once tl0c allows it on @expand | yes (cmp) |
 | XadSlot / XlRef: an admission pool slot | xe_adm, xe_src_adm, xe_in | rings only (XqBatch) | sessions XlRef (L) and XaSlot (A) with `parks`; a counted fault in xad_free | near (peeks) |
 | XinPos: a front worker's ring position, and the held list | xe_in, rpc_fw | FrontReq (today's path) | FrontReq's xe arm, `parks xin_ab`; DST for close and park | yes |
 | XinLoop: admission's loop, seqlock cells, the request ring | xe_in, xe_seam_node | GasReady, XqBatch | writer session Sq per seqlock; xsn_unk becomes a result code | Sq yes; result no |
@@ -265,11 +265,12 @@ The path a finalized block takes on L at main a8b25016, in order, and the XSG st
   - The kernel runs only XE_XF_WANT records.
   - XR_SEEN_KID is written by L before the kernel runs.
 - **Typed today:**
+  - Every rewrite of the flags word stores a value of xe_rec.tl's @expand xr_colf_set, xr_colf_or or xr_colf_of, and a verdict's keep mask is read only by xe_adm.tl's @expand xad_vkeep (xad_refuse, xe_adm_one, xin_park; xin_wretry and xfe_flag rewrite too); scripts/lint-tree.sh refuses anything else outside the test and bench drivers (bugrev/xr_flags_raw_6abe707). Whole-word constructions keep xr_set_colf (front end, admission's pool copies, the v0 feed, x3's prep and walk). A compile-time grant list waits on tl0c: an @effect before @expand is error 60.
   - The ring run is XqBatch; the verdict code is not typed.
   - xin_wretry writes a released entry through xq_ent, outside XqBatch's RgFull: an ownership extension that no token shows.
   - SenderOk and AfOk type the node path's verdicts, not the XR flags word.
 - **Proposed explicit form:**
-  - Route every flags store through one inlined accessor `@effect(xrflag) fn xr_wflags(r, f)`, granted to xfe_flag, xfe_t76, xad_refuse, xe_adm_one, xin_park, xin_wretry, x3_prep and x3_walk. A raw `store64(r + XR_COLF, ...)` would still bypass it, so the four raw sites (xe_adm.tl:739, xe_fe.tl:1445, xe_in.tl:1549, :1609) move to the accessor. Likely byte-identical; check with cmp.
+  - Done for rewrites, by lint (above). Left: a compile-time grant list (@effect on an @expand function), and whole-word constructions (xr_set_colf) under it, which needs grants in the front end, the v0 feed, x3 and the shard code once Track B's writers land.
   - A parked-entry session `-> XrParked by xin_park; XrParked -> by xin_wretry_one; parks xin_wsv;` would make "parked and never decided" 124.
   - Keeping each verdict to one ring entry stays a run-time rule (refck_xein checks the verdicts).
 

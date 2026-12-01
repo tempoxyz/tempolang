@@ -1442,7 +1442,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 // Record x's flags |= f.
 @insns(28)
 @span(x, XR_SZ) fn xfe_flag(x: u64, f: u64) -> u64 {
-    store64(x + XR_COLF, load64(x + XR_COLF) | ((f & 4294967295) << 32));
+    store64(x + XR_COLF, xr_colf_or(x, f));
     return 0;
 }
 
