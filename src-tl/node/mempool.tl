@@ -831,75 +831,91 @@ fn mp_expire(now: u64) -> u64 {
     return 0;
 }
 
-// Reads what the source has (never blocks); returns the entries added.
-// The clock moves without a source too: gossip, devp2p and RPC entries
-// take their arrival time from it (mp_t).
-fn mp_poll(now: u64) -> u64 {
+// Moves the line buffer's bytes [st, ll) to its front; returns their count.
+fn mp_lb_keep(st: u64, ll: u64) -> u64 {
+    let lb = mp_lbp();
+    if ll > MP_LB || st > ll {
+        rt_fatal(99);               // st <= ll <= MP_LB
+        return 0;
+    }
+    let rest = ll - st;
+    if st > 0 {
+        let k = 0;
+        while k < rest fuel MP_LB {
+            let q = st + k;
+            if q >= MP_LB {
+                rt_fatal(99);       // st + rest = ll <= MP_LB
+                return 0;
+            }
+            store8(lb + k, load8(lb + q));
+            k = k + 1;
+        }
+    }
+    return rest;
+}
+
+// Reads what the source has (never blocks), at most MP_PQ steps a call: a
+// step takes one whole line from the buffer or reads more. What is left
+// (lines already read, the rest in the descriptor) waits for the next call,
+// so one turn's work is a constant (@tick: the line handler's bound,
+// mp_line, times MP_PQ). Returns the entries added. The clock moves
+// without a source too: gossip, devp2p and RPC entries take their arrival
+// time from it (mp_t).
+const MP_PQ = 65536;
+@insns(500000000000000000) @tick(500000000000000000) fn mp_poll(now: u64) -> u64 {
     mp_now = now;
     if mp_fd == 0 {
         return 0;
     }
     let lb = mp_lbp();
     let added = 0;
+    let ll = mp_ll;                 // bytes in the buffer
+    let st = 0;                     // the first one not taken
+    let sc = 0;                     // [st, sc) has no newline
     let it = 0;
-    let brk = 0;
-    while it < 4096 fuel 4096 {
+    while it < MP_PQ fuel MP_PQ {
         it = it + 1;
-        let ll = mp_ll;
-        if ll >= MP_LB {
-            rt_fatal(99);                   // mp_ll is a partial line, shorter than MP_LB
+        if ll > MP_LB || st > ll {
+            rt_fatal(99);           // st <= ll <= MP_LB
             return 0;
         }
-        let r = mp_read_lb(ll);
-        if r == 0 || r > MP_LB {
-            brk = 1;
-            break;                // nothing now (EOF of a file, EAGAIN) or an error
+        let i = st;
+        if sc > st && sc <= ll {
+            i = sc;
         }
-        let end = ll + r;
-        if end > MP_LB {
-            rt_fatal(99);                   // read returns at most what it was asked for
-            return 0;
-        }
-        let st = 0;
-        let i = ll;
-        while i < end fuel MP_LB {
+        while i < ll fuel MP_LB {
             if load8(lb + i) == '\n' {
-                if mp_skip == 0 {
-                    added = wadd(added, mp_line(st, i));
-                }
-                mp_skip = 0;
-                st = i + 1;
+                break;
             }
             i = i + 1;
         }
-        // keep the partial last line
-        if st > end {
-            rt_fatal(99);
-            return 0;
-        }
-        let rest = end - st;
-        if rest == MP_LB {
-            mp_skip = 1;          // overlong: drop it up to its newline
-            mp_n_bad = wadd(mp_n_bad, 1);
-            rest = 0;
-        } else if st > 0 && rest > 0 {
-            let k = 0;
-            while k < rest fuel MP_LB {
-                let q = st + k;
-                if q >= MP_LB {
-                    rt_fatal(99);           // st + rest = end <= MP_LB
-                    return 0;
-                }
-                store8(lb + k, load8(lb + q));
-                k = k + 1;
+        if i < ll {
+            if mp_skip == 0 {
+                added = wadd(added, mp_line(st, i));
             }
+            mp_skip = 0;
+            st = i + 1;
+            sc = st;
+            continue;
         }
-        mp_ll = rest;
+        // no whole line: keep the partial last one at the front, then read
+        if st == 0 && ll == MP_LB {
+            mp_skip = 1;            // overlong: drop it up to its newline
+            mp_n_bad = wadd(mp_n_bad, 1);
+            ll = 0;
+        } else {
+            ll = mp_lb_keep(st, ll);
+        }
+        st = 0;
+        sc = ll;
+        let r = mp_read_lb(ll);
+        if r == 0 || r > MP_LB - ll {
+            break;                  // nothing now (EOF of a file, EAGAIN) or an error
+        }
+        ll = ll + r;
     }
-    if brk == 0 {
-        rt_fatal(97);                       // where the old loop ran out of fuel
-        return 0;
-    }
+    // the steps ran out with lines left: they wait at the front
+    mp_ll = mp_lb_keep(st, ll);
     mp_expire(now);
     return added;
 }
