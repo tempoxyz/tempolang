@@ -568,6 +568,7 @@ fn v2e_advance_lim(slot: u64, lim: u64) -> u64 {
             }
             let o = v2l_view_word(6);
             v2l_pin_set(i, wadd(o, 1), me);
+            v2rc_pin_was(pf_r64(v2e_sp(i), 16, 0), v2e_rgen);
             pf_w64(v2e_sp(i), 16, 0, wadd(g, 1));
             // the pins visible before the view's recheck below: the owner's
             // reclaim fences before it reads the pins (store/v2_delta.tl
@@ -617,6 +618,7 @@ fn v2e_advance_gen(slot: u64) -> u64 {
             v2wd_nap(50);
         } else {
             let g = v2l_view_word(1);
+            v2rc_pin_was(pf_r64(v2e_sp(i), 16, 0), v2e_rgen);
             pf_w64(v2e_sp(i), 16, 0, wadd(g, 1));
             // the pin visible before the recheck (v2e_advance_lim's fence)
             mfence();
