@@ -3644,6 +3644,13 @@ var r3_nevf: u64;             // evictions the provider refused
     if r3p_advance(view) != 0 {
         r3_nevf = wadd(r3_nevf, 1);
         r3_shw(1024 * (r3_w & 15) + R3_C_EVF, r3_nevf);
+        // with regions on, workers' views must stay equal: a move hands a
+        // region to a worker that reveals its unshipped part from its own
+        // view, so one left behind would read stale prefixes. Its next
+        // close fails (R3Err.Split) and the caller restarts r3
+        if r3_spl_on != 0 {
+            r3_spfail(84);
+        }
         return 0;
     }
     // r3_cur is the epoch of close nb (the next): close e's is nb - e less
@@ -7039,6 +7046,12 @@ var r3_pl_w: [u64; 16];      // the worker of each child
     r3_inline = 0;
     r3_flush_ops = flush_ops;
     r3_reset_sh();
+    // no regions over workers another process forks (r3_plan refuses to
+    // plan there; the new workers have no region tries): the producer
+    // routes by the fixed partition from here on
+    r3_tv = 0;
+    r3_spn = 0;
+    r3_nsm = 0;
     r3_remote = 1;
     r3_reset_prod();
     return 0;

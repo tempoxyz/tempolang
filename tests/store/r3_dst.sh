@@ -333,6 +333,12 @@ for a in "5 300 4 3 0 3000 1 0 19 5 0 0 0 0 0 0 0 1 2" "6 600 8 0 0 400 2 0 0 5 
     runs=$((runs + 1)); nspl=$((nspl + 1))
     case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*" splits="*) [ $rc -eq 0 ] || { echo "r3 FAIL split long rc=$rc ($a): $out"; fail=1; } ;; *) echo "r3 FAIL split long rc=$rc ($a): $out"; fail=1 ;; esac
 done
+# 92: worker 0's view advances refused under regions: the close must fail
+# with R3Err.Split (exit 3, w0_hashes=15), never a wrong root
+for r in 2 4; do
+    out=$(timeout 300 "$T/dst" 1 300 $r 64 92 300 2 0 0 5 2 0 0 0 0 60 2 1 2 2>&1); rc=$?
+    case "$out" in *" w0_hashes=15 "*) [ $rc -eq 3 ] || { echo "r3 FAIL canary 92 (views) R=$r rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL canary 92 (views) R=$r not R3Err.Split (rc=$rc): $out"; fail=1 ;; esac
+done
 for c in 25 26; do
     for r in 2 4; do
         timeout 300 "$T/dst" 1 60 $r 0 $c 1500 1 0 0 5 0 0 0 0 0 0 0 1 2 >/dev/null 2>&1; rc=$?

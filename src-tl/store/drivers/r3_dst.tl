@@ -76,7 +76,9 @@
 // (an owner's slot or a region) picked from the block's sampled writes,
 // shipping its content between workers; SPLIT 1: only when a worker took
 // over 1.5 times the mean. Every root, storage root and bucket record must
-// still be the model's. Prints " splits= moves=".
+// still be the model's. Prints " splits= moves=". CANARY 92 (with EVICT
+// and SPLIT): worker 0 refuses every view advance; r3 must stop with
+// R3Err.Split (exit 3, w0_hashes=15) rather than give a wrong root.
 
 const DA = 1024;          // accounts
 const DS = 262144;        // slot entries
@@ -1629,7 +1631,7 @@ fn main() -> u64 {
     b_freeze();
     // CANARY 90 (this driver's): a restart keeps the old base, so the new
     // workers reveal written prefixes at their old content
-    if canary != 90 && canary != 91 {
+    if canary != 90 && canary != 91 && canary != 92 {
         r3_config(canary, 0);
     }
     let inl = 0;
@@ -1970,6 +1972,11 @@ fn d_evict_point(c: u64) -> u64 {
 // view (canary 91: kept).
 @total fn r3p_advance(view: u64) -> u64 {
     if d_snap == 0 {
+        return 1;
+    }
+    // CANARY 92 (with SPLIT): worker 0's advances are refused, so its view
+    // lags the others'; r3 must stop (R3Err.Split), not root stale reveals
+    if d_dcan == 92 && r3_w == 0 {
         return 1;
     }
     if d_dcan != 91 {
