@@ -678,6 +678,17 @@ obligation); Tl0/X86Word.lean proves it for word.tl's w_store4_s:
 `Tl0.X86.Word.refines`. scripts/audit.sh (docs/CLAIMS.md) checks the
 generated file against the source, the seed and the ELF again.
 
+Tl0/X86Bit.lean proves it for w_pick (`Tl0.X86.Bit.Pick.refines`, one
+machine run per path). Tl0/X86Clz.lean proves it for w_nlz32
+(`Tl0.X86.Clz.Nlz32.refines`) without a run per path: each instruction is a
+lemma naming the next state by its rip, registers and memory (`st_*`), and
+each block of the binary search (cmp, jae, or, shl; and the last cmp
+against 2^31) a lemma over any code holding it at any address (`blk_shl`,
+`blk_lo`), so the 32 paths are five block applications between the
+prologue and the epilogue; the source side runs the evaluator once, with
+its branches kept as if-then-else (`bind_ite`, `leave_ite`). The whole file
+checks in about 10 s.
+
 What the proof trusts: the Lean kernel; Tl0.Semantics; this model (the
 decoder, each instruction form's meaning, the calling convention as
 Refines states it); the processor. Not tl0tv, tl0c or the seed: the bytes
