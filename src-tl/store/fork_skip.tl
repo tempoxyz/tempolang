@@ -40,7 +40,7 @@ const FKS_NR = 4096;               // mappings listed at most
 const FKS_MIN = 16777216;          // smaller mappings fork with the child
 const FKS_LOW = 68719476736;       // 2^36: the program's own image lies below
 
-var fks_mapsp: [u8; 16] = "/proc/self/maps";
+var fks_mapsp: [u8; 4096] = "/proc/self/maps";   // PATH_MAX: open(2) is given 4096 bytes
 var fks_maps: [u8; 4194304];       // the caller's read (BSS: touched as read)
 var fks_ra: [u64; 4096];           // the listed mappings: start
 var fks_rl: [u64; 4096];           // and length
@@ -48,7 +48,7 @@ var fks_rl: [u64; 4096];           // and length
 var fks_priv: u64;                 // fks_scan: 1 when a private mapping overlaps [wa, wa + wan)
 
 // The NUL-terminated path the caller reads into fks_buf().
-@span(return, 16) fn fks_path() -> u64 {
+@span(return, 4096) fn fks_path() -> u64 {
     return bufaddr(fks_mapsp);
 }
 

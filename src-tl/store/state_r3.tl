@@ -117,7 +117,7 @@ enum Sr3Site {
     Proof,               // sr3_pf_run's proof requests
 }
 
-var sr3_envpath: [u8; 32] = "/proc/self/environ";
+var sr3_envpath: [u8; 4096] = "/proc/self/environ";   // PATH_MAX: open(2) is given 4096 bytes
 var sr3_env: [u8; 65536];
 var sr3_envn: u64;
 var sr3_k_on: [u8; 16] = "TL_FULL_R3=";
@@ -173,7 +173,7 @@ world state_r3_os { env: sr3_slurp; spawn: sr3_memfd, sr3_mapsh; disk: sr3_pwrit
 // The file at the NUL-terminated path read into p[0..n): the bytes read,
 // 0 when it cannot be opened or read (node/state_full.tl's sf_sys_open and
 // sf_bl_read).
-@span(p, n) fn sr3_slurp(path: u64, p: u64, n: u64) -> u64 {
+@span(path, 4096, p, n) fn sr3_slurp(path: u64, p: u64, n: u64) -> u64 {
     let fd = sf_sys_open(path);
     if slt(fd, 0) == 1 {
         return 0;

@@ -199,7 +199,7 @@ var dbx_t256: [u8; 16] = "total_b256";
 // Bytes 16..48 of worker 0's first ring entry: the staged call's hash (node/rpc_fw.tl rfr_ent).
 @total @span(return, 32) fn dbx_stg_hash() -> u64 { return mem_sl(rfr_ent(0, 0), RFR_ES, 16, 32); }
 @trusted("argv: copies command-line argument i (at most 23 bytes) into the 24-byte dbx_arg") fn dbx_argv(i: u64) -> u64 { return argv(i, dbx_arg, 0, 23); }
-@trusted("raw syscall: getsockname(fd) into its own 16-byte dbx_sa, the length in its own 8-byte dbx_sal") fn dbx_getsockname(fd: u64) -> u64 { return syscall6(51, fd, bufaddr(dbx_sa), bufaddr(dbx_sal), 0, 0, 0); }
+fn dbx_getsockname(fd: u64) -> u64 { return syscall6(51, fd, bufaddr(dbx_sa), bufaddr(dbx_sal), 0, 0, 0); }
 @total fn dbx_epoll_create() -> u64 { return syscall6(291, 0, 0, 0, 0, 0, 0); }
 @total fn dbx_epoll_ctl(ep: u64, op: u64, fd: u64) -> u64 { return syscall6(233, ep, op, fd, bufaddr(dbx_ev), 0, 0); }
 @total fn dbx_epoll_wait(ep: u64) -> u64 { return syscall6(232, ep, bufaddr(dbx_ev), 1, 0, 0, 0); }
@@ -1252,7 +1252,7 @@ fn dbx_p10(v: u64) -> u64 {
 
 // ---- syscalls (SYS 1) ----------------------------------------------------------
 
-var dbx_sa: [u8; 16];
+var dbx_sa: [u8; 128];           // getsockname writes at most 128 (the contract)
 var dbx_sal: [u8; 8];
 var dbx_tv: [u8; 16];
 var dbx_ev: [u8; 16];

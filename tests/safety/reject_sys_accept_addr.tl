@@ -1,5 +1,5 @@
-// accept(2) with an address buffer: the kernel writes the peer's address
-// there, which the table does not size, so the typed syscall is not proven.
+// accept(2) with a 16-byte address buffer and no length word: the table
+// wants 128 bytes at it and 4 at lenp, so the typed syscall is not proven.
 // Expected: tl0c: error 65 line 7 (the accept)
 var sa: [u8; 16];
 

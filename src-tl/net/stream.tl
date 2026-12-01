@@ -120,19 +120,19 @@ var ns_sum2: [u8; 32];
     return tr_new(t, ns, n, ver);
 }
 
-@trusted("call into crypto (transcript.tl)") fn ns_tr_fork(t: u64, label: u64, n: u64, dst: u64) -> u64 {
+@span(t, TR_BYTES, label, n, dst, TR_BYTES) fn ns_tr_fork(t: u64, label: u64, n: u64, dst: u64) -> u64 {
     return tr_fork(t, label, n, dst);
 }
 
-@trusted("call into crypto (transcript.tl)") fn ns_tr_commit(t: u64, data: u64, n: u64) -> u64 {
+@span(t, TR_BYTES, data, n) fn ns_tr_commit(t: u64, data: u64, n: u64) -> u64 {
     return tr_commit(t, data, n);
 }
 
-@trusted("call into crypto (transcript.tl)") fn ns_tr_sum(t: u64, out: u64) -> u64 {
+@span(t, TR_BYTES, out, 32) fn ns_tr_sum(t: u64, out: u64) -> u64 {
     return tr_summarize(t, out);
 }
 
-@trusted("call into crypto (transcript.tl)") fn ns_tr_noise(t: u64, label: u64, n: u64, out: u64, outn: u64) -> u64 {
+@span(t, TR_BYTES, label, n, out, outn) fn ns_tr_noise(t: u64, label: u64, n: u64, out: u64, outn: u64) -> u64 {
     return tr_noise(t, label, n, out, outn);
 }
 
@@ -140,19 +140,19 @@ var ns_sum2: [u8; 32];
     return ed25519_pubkey(sk, out);
 }
 
-@trusted("call into crypto (ed25519.tl)") fn ns_ed_sign(sk: u64, msg: u64, n: u64, out: u64) -> u64 {
-    return ed25519_sign_ns(sk, 0, 0, msg, n, out);
+@span(sk, 32, msg, n, out, 64) @pre(n <= 1099511627776) fn ns_ed_sign(sk: u64, msg: u64, n: u64, out: u64) -> u64 {
+    return ed25519_sign_ns(sk, msg, 0, msg, n, out);   // no namespace: nslen 0, so ns (msg) is never read
 }
 
-@trusted("call into crypto (ed25519.tl)") fn ns_ed_verify(pk: u64, msg: u64, n: u64, sig: u64) -> u64 {
-    return ed25519_verify_ns(pk, 0, 0, msg, n, sig);
+@span(pk, 32, msg, n, sig, 64) @pre(n <= 1099511627776) fn ns_ed_verify(pk: u64, msg: u64, n: u64, sig: u64) -> u64 {
+    return ed25519_verify_ns(pk, msg, 0, msg, n, sig);   // no namespace: nslen 0, so ns (msg) is never read
 }
 
 @span(out, 32, sk, 32) fn ns_x_base(out: u64, sk: u64) -> u64 {
     return x25519_base(out, sk);
 }
 
-@trusted("call into crypto (x25519.tl)") fn ns_x(out: u64, sk: u64, u: u64) -> u64 {
+@span(out, 32, sk, 32, u, 32) fn ns_x(out: u64, sk: u64, u: u64) -> u64 {
     return x25519(out, sk, u);
 }
 
@@ -222,8 +222,8 @@ var ns_sum2: [u8; 32];
     return d == 0;
 }
 
-@total @span(c, NS_BYTES) fn ns_tr(c: u64) -> u64 {
-    return ns_at(c, NS_TR);
+@total @span(c, NS_BYTES, return, TR_BYTES) fn ns_tr(c: u64) -> u64 {
+    return c + NS_TR;
 }
 
 @span(c, NS_BYTES) fn ns_commit_u64(c: u64, v: u64) -> u64 {
@@ -250,7 +250,7 @@ var ns_sum2: [u8; 32];
 }
 
 // The Syn part up to the signed summary (into c + NS_SUM).
-@span(c, NS_BYTES) fn ns_ks_syn(c: u64, td: u64, pkl: u64, pkd: u64, epkd: u64) -> u64 {
+@span(c, NS_BYTES, pkl, 32, pkd, 32, epkd, 32) fn ns_ks_syn(c: u64, td: u64, pkl: u64, pkd: u64, epkd: u64) -> u64 {
     let t = ns_tr(c);
     ns_commit_u64(c, td);
     ns_tr_commit(t, pkl, 32);
@@ -260,11 +260,11 @@ var ns_sum2: [u8; 32];
     ns_tr_commit(t, epkd, 32);
     // ct-declassify: the summary the dialer signs covers public handshake
     // fields only (the shared secret is committed later)
-    return ns_tr_sum(t, ns_at(c, NS_SUM));
+    return ns_tr_sum(t, c + NS_SUM);
 }
 
 // After the Syn signature: V0 binds the dialer identity here.
-@span(c, NS_BYTES) fn ns_ks_syn_post(c: u64, pkd: u64) -> u64 {
+@span(c, NS_BYTES, pkd, 32) fn ns_ks_syn_post(c: u64, pkd: u64) -> u64 {
     if ns_ld(c, NS_SV) == 0 {
         ns_tr_commit(ns_tr(c), pkd, 32);
     }
@@ -272,16 +272,16 @@ var ns_sum2: [u8; 32];
 }
 
 // The SynAck part up to the signed summary (into c + NS_SUM).
-@span(c, NS_BYTES) fn ns_ks_synack(c: u64, tl: u64, epkl: u64) -> u64 {
+@span(c, NS_BYTES, epkl, 32) fn ns_ks_synack(c: u64, tl: u64, epkl: u64) -> u64 {
     ns_commit_u64(c, tl);
     ns_tr_commit(ns_tr(c), epkl, 32);
     // ct-declassify: the summary the listener signs covers public handshake
     // fields only (the shared secret is committed later)
-    return ns_tr_sum(ns_tr(c), ns_at(c, NS_SUM));
+    return ns_tr_sum(ns_tr(c), c + NS_SUM);
 }
 
 // commit(shared secret); conf_l2d into l2d, conf_d2l into d2l.
-@span(c, NS_BYTES) fn ns_ks_secret(c: u64, ss: u64, l2d: u64, d2l: u64) -> u64 {
+@span(c, NS_BYTES, ss, 32, l2d, 32, d2l, 32) fn ns_ks_secret(c: u64, ss: u64, l2d: u64, d2l: u64) -> u64 {
     let t = ns_tr(c);
     let tmp = bufaddr(ns_tmp);
     ns_tr_commit(t, ss, 32);
@@ -293,7 +293,7 @@ var ns_sum2: [u8; 32];
 }
 
 // The CUPS keys into kl2d and kd2l (T is forked in place for V1).
-@span(c, NS_BYTES) fn ns_ks_cups(c: u64, kl2d: u64, kd2l: u64) -> u64 {
+@span(c, NS_BYTES, kl2d, 32, kd2l, 32) fn ns_ks_cups(c: u64, kl2d: u64, kd2l: u64) -> u64 {
     let t = ns_tr(c);
     if ns_ld(c, NS_CV) == 1 {
         ns_tr_fork(t, bufaddr(ns_l_cups), 23, t);
@@ -333,33 +333,33 @@ var ns_sum2: [u8; 32];
     ns_copy(c + NS_PEER, peer, 32);
     ns_ks_start(c, ns, nsn);
     let td = ns_ld(c, NS_TIME);
-    ns_ks_syn(c, td, ns_at(c, NS_PEER), ns_at(c, NS_PK), ns_at(c, NS_EPK));
+    ns_ks_syn(c, td, c + NS_PEER, c + NS_PK, c + NS_EPK);
     ns_put_be64(out, td);
     ns_copy(out + 8, c + NS_EPK, 32);
-    ns_ed_sign(ns_at(c, NS_SK), ns_at(c, NS_SUM), 32, mem_at(out, NS_SYN, 40));
-    ns_ks_syn_post(c, ns_at(c, NS_PK));
+    ns_ed_sign(c + NS_SK, c + NS_SUM, 32, out + 40);
+    ns_ks_syn_post(c, c + NS_PK);
     return NS_SYN;
 }
 
-@span(c, NS_BYTES, m, NS_SYNACK) fn ns_dial_end(c: u64, m: u64, out: u64) -> NsErr {
+@span(c, NS_BYTES, m, NS_SYNACK, out, NS_ACK) fn ns_dial_end(c: u64, m: u64, out: u64) -> NsErr {
     let tl = mem_get_be64(m);
     if ns_time_ok(c, tl) == 0 {
         return NsErr.Time;
     }
-    ns_ks_synack(c, tl, mem_at(m, NS_SYNACK, 8));
-    if ns_ed_verify(ns_at(c, NS_PEER), ns_at(c, NS_SUM), 32, mem_at(m, NS_SYNACK, 40)) != 0 {
+    ns_ks_synack(c, tl, m + 8);
+    if ns_ed_verify(c + NS_PEER, c + NS_SUM, 32, m + 40) != 0 {
         return NsErr.Sig;
     }
-    if ns_x(ns_at(c, NS_SS), ns_at(c, NS_ESK), mem_at(m, NS_SYNACK, 8)) != 0 {
+    if ns_x(c + NS_SS, c + NS_ESK, m + 8) != 0 {
         return NsErr.Epk;
     }
-    ns_ks_secret(c, ns_at(c, NS_SS), bufaddr(ns_sum2), out);
+    ns_ks_secret(c, c + NS_SS, bufaddr(ns_sum2), out);
     // ct-declassify: the confirmation check's verdict
     if ns_eq(ns_sum2, m + 104, 32) == 0 {
         return NsErr.Conf;
     }
     // dialer: receives l2d, sends d2l
-    ns_ks_cups(c, ns_at(c, NS_RKEY), ns_at(c, NS_SKEY));
+    ns_ks_cups(c, c + NS_RKEY, c + NS_SKEY);
     ns_st(c, NS_DEAD, 0);
     return NsErr.None;
 }
@@ -372,20 +372,20 @@ var ns_sum2: [u8; 32];
         return NsErr.Time;
     }
     ns_ks_start(c, ns, nsn);
-    ns_ks_syn(c, td, ns_at(c, NS_PK), ns_at(c, NS_PEER), mem_at(m, NS_SYN, 8));
-    if ns_ed_verify(ns_at(c, NS_PEER), ns_at(c, NS_SUM), 32, mem_at(m, NS_SYN, 40)) != 0 {
+    ns_ks_syn(c, td, c + NS_PK, c + NS_PEER, m + 8);
+    if ns_ed_verify(c + NS_PEER, c + NS_SUM, 32, m + 40) != 0 {
         return NsErr.Sig;
     }
-    ns_ks_syn_post(c, ns_at(c, NS_PEER));
+    ns_ks_syn_post(c, c + NS_PEER);
     let tl = ns_ld(c, NS_TIME);
-    ns_ks_synack(c, tl, ns_at(c, NS_EPK));
+    ns_ks_synack(c, tl, c + NS_EPK);
     ns_put_be64(out, tl);
     ns_copy(out + 8, c + NS_EPK, 32);
-    ns_ed_sign(ns_at(c, NS_SK), ns_at(c, NS_SUM), 32, mem_at(out, NS_SYNACK, 40));
-    if ns_x(ns_at(c, NS_SS), ns_at(c, NS_ESK), mem_at(m, NS_SYN, 8)) != 0 {
+    ns_ed_sign(c + NS_SK, c + NS_SUM, 32, out + 40);
+    if ns_x(c + NS_SS, c + NS_ESK, m + 8) != 0 {
         return NsErr.Epk;
     }
-    ns_ks_secret(c, ns_at(c, NS_SS), mem_at(out, NS_SYNACK, 104), ns_at(c, NS_CONF));
+    ns_ks_secret(c, c + NS_SS, out + 104, c + NS_CONF);
     return NsErr.None;
 }
 
@@ -395,7 +395,7 @@ var ns_sum2: [u8; 32];
         return NsErr.Conf;
     }
     // listener: sends l2d, receives d2l
-    ns_ks_cups(c, ns_at(c, NS_SKEY), ns_at(c, NS_RKEY));
+    ns_ks_cups(c, c + NS_SKEY, c + NS_RKEY);
     ns_st(c, NS_DEAD, 0);
     return NsErr.None;
 }

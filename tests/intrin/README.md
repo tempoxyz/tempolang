@@ -92,6 +92,7 @@ checks ("tight": one byte less faults).
 | 293 pipe2 (fds, flags): 8 bytes; 53 socketpair (d, t, p, sv): 8 bytes at sv | fd.tl, sock.tl | both fds written and used | 7: -EFAULT (each) |
 | 41 socket, 50 listen, 290 eventfd2, 291 epoll_create1, 33 dup2: no memory | sock.tl, fd.tl | AF_UNIX sockets, listen, an eventfd and an epoll fd used below, dup2 to fd 200 | (no memory) |
 | 43 accept, 288 accept4 (fd, 0, 0, flags): no memory | sock.tl | each accepts a queued connection on an abstract Unix address | (no memory) |
+| 51 getsockname, 52 getpeername (fd, a, lenp), 43 accept, 288 accept4 with an address: 4 bytes at lenp, 128 at a | sock.tl | the listener's, a connected socket's and the accepted peer's abstract Unix address into 128 bytes with *lenp 4096 (more than the buffer): the kernel writes the 16-byte address and sets *lenp to 16 | no (the kernel writes the address's length, not 128) |
 | 42 connect, 49 bind (fd, a, n): n bytes at a; 54 setsockopt (fd, level, opt, v, n): n bytes at v | sock.tl | a 16-byte abstract sockaddr_un; SO_SNDBUF of 4 bytes | n - 1: -EFAULT (each) |
 | 55 getsockopt (fd, SOL_SOCKET, SO_ERROR, v, lenp): 4 bytes at v and at lenp | sock.tl | SO_ERROR into 4 bytes, *lenp stays 4 | v 3: -EFAULT; lenp 3: -EFAULT |
 | 44 sendto, 45 recvfrom (fd, b, n, flags, 0, 0): as write and read | sock.tl | 100 bytes and the rest of a span from byte 40, through a socketpair; the bytes arrive | no (short counts) |
