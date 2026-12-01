@@ -21,10 +21,16 @@
 
 @deterministic;
 
+// sd2r_hold: whether sd2r_begin keeps the view (a machine).
+enum Sd2rHold {
+    Free,
+    Held,
+}
+
 const SD2R_TRIES = 8;
 
 var sd2r_on: u64;                 // 1: this process is a reader
-var sd2r_hold: u64;               // 1: sd2r_begin keeps the view (a check over several scans that must see one view: node/state_disk3_hot.tl d3h_tokchk); a failed read still moves it (sd2r_retry)
+var sd2r_hold: Sd2rHold;               // 1: sd2r_begin keeps the view (a check over several scans that must see one view: node/state_disk3_hot.tl d3h_tokchk); a failed read still moves it (sd2r_retry)
 var sd2r_again: u64;              // reads run again after an advance
 var sd2r_slot_id: u64;            // the reader slot it holds (v2e_reserve's id + 1)
 var sd2r_adopt: u64;              // the node's adoptions at its last advance
@@ -135,7 +141,7 @@ fn sd2r_unhold() -> u64 {
 // sd2r_unhold, or in sd2r_retry should a page still read freed).
 fn sd2r_begin() -> u64 {
     if sd2r_on == 1 {
-        if sd2r_hold == 0 && v2e_adoptions() != sd2r_adopt && sd2r_held == 0 && sd2r_ready() == 1 {
+        if sd2r_hold == Sd2rHold.Free && v2e_adoptions() != sd2r_adopt && sd2r_held == 0 && sd2r_ready() == 1 {
             let n0 = sd2r_ns_adv;
             sd2r_advance();
             sd2r_n_radv = wadd(sd2r_n_radv, 1);

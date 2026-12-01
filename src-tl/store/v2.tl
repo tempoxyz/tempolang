@@ -1914,12 +1914,17 @@ var v2q_db: u64;                    // a page's decoded records (524288 bytes)
 // overwrite its value as they do a named key's: vals then holds each
 // unnamed key's value in the view.
 var v2q_nun: u64;
-var v2q_xon: u64;
+// v2q_scan's unnamed keys: skipped, or put into the table (a machine).
+enum V2qUn {
+    Skip,
+    Collect,
+}
+var v2q_xon: V2qUn;
 var v2q_x0: u64;
 var v2q_xn: u64;
 var v2q_xmax: u64;
 @span(tab, tb, k, 32) fn v2q_un(tab: u64, tb: u64, k: u64) -> u64 {
-    if v2q_xon == 0 {
+    if v2q_xon == V2qUn.Skip {
         return V2_NONE;
     }
     if v2q_xn >= v2q_xmax {

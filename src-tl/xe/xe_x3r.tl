@@ -56,16 +56,36 @@
 
 @deterministic;
 
+// A knob or a one-shot flag of this file (a machine, not a number).
+enum X3rFlag {
+    Off,
+    On,
+}
+
+// The load's state this epoch (x3r_st).
+enum X3rSt {
+    Loading,   // windows asked for and installed
+    Covered,   // every slot held with the clean-genesis token (x4_covered)
+    Held,      // every slot held, no token (yet): only the candidates' own seen reads stay
+    Gave,      // a value did not read: on demand this epoch
+}
+
+// The dump channel as this side sees it (x3r_out).
+enum X3rOut {
+    Idle,
+    Asked,
+}
+
 const X3R_N = 65536;               // ring indices a window (node/state_disk3_hot.tl D3HD_N)
 const X3R_WMAX = 1000000;          // P .. T longer than this: the window skipped (asked again)
 
-var x3r_on: u64;                   // TL_X3_COV: 1 on, 0 off
-var x3r_strict: u64;               // TL_X3_STRICT: 1 halts on a ring read on L once covered
-var x3r_ready: u64;
+var x3r_on: X3rFlag;                   // TL_X3_COV: 1 on, 0 off
+var x3r_strict: X3rFlag;               // TL_X3_STRICT: 1 halts on a ring read on L once covered
+var x3r_ready: X3rFlag;
 var x3r_ep: u64;                   // x3_ep + 1 of the epoch the load belongs to (0 none)
-var x3r_st: u64;                   // 0 loading, 1 covered, 2 loaded without the clean-genesis token, 3 gave up (this epoch)
+var x3r_st: X3rSt;                   // 0 loading, 1 covered, 2 loaded without the clean-genesis token, 3 gave up (this epoch)
 var x3r_next: u64;                 // the next ring index to ask for
-var x3r_out: u64;                  // 1: a window asked for, from x3r_ri, x3r_rn indices
+var x3r_out: X3rOut;                  // 1: a window asked for, from x3r_ri, x3r_rn indices
 var x3r_ri: u64;
 var x3r_rn: u64;
 var x3r_cep: u64;                  // x3_ep + 1 of the last epoch covered (strict)
@@ -80,43 +100,46 @@ var x3r_info: [u8; 16];          // xn_ring_dump_get's answer: tuples written, P
 var x3r_k1: [u8; 16] = "TL_X3_COV=";
 var x3r_k2: [u8; 16] = "TL_X3_STRICT=";
 var x3r_k3: [u8; 16] = "TL_X3R_WAIT=";
-var x3r_wait: u64;                 // TL_X3R_WAIT: 1 (tests) L waits on the feeder for every window
+var x3r_wait: X3rFlag;                 // TL_X3R_WAIT: 1 (tests) L waits on the feeder for every window
 var x3r_k4: [u8; 16] = "TL_X3R_CHECK=";
-var x3r_check: u64;                // TL_X3R_CHECK: 1 (tests) every slot installed read back from the node; a difference halts (75)
+var x3r_check: X3rFlag;                // TL_X3R_CHECK: 1 (tests) every slot installed read back from the node; a difference halts (75)
 var x3r_n_chk: u64;
 var x3r_n_bad: u64;                 // strict and check failures (tests: x3r_bad must be 0)
-var x3r_gave: u64;                 // 1 once a gave-up load was counted (this epoch)
+var x3r_gave: X3rFlag;                 // 1 once a gave-up load was counted (this epoch)
 var x3r_ci: [u8; 32];
 var x3r_ck: [u8; 32];
 var x3r_cv: [u8; 32];
 
 fn x3r_init() -> u64 {
-    if x3r_ready == 1 {
+    if x3r_ready == X3rFlag.On {
         return 0;
     }
-    x3r_ready = 1;
-    x3r_on = 0;
+    x3r_ready = X3rFlag.On;
+    x3r_on = X3rFlag.Off;
     if xe_getenv(bufaddr(x3r_k1), 10) == 1 {
-        x3r_on = 1;
+        x3r_on = X3rFlag.On;
     }
-    x3r_strict = 0;
+    x3r_strict = X3rFlag.Off;
     if xe_getenv(bufaddr(x3r_k2), 13) == 1 {
-        x3r_strict = 1;
+        x3r_strict = X3rFlag.On;
     }
-    x3r_wait = 0;
+    x3r_wait = X3rFlag.Off;
     if xe_getenv(bufaddr(x3r_k3), 12) == 1 {
-        x3r_wait = 1;
+        x3r_wait = X3rFlag.On;
     }
-    x3r_check = 0;
+    x3r_check = X3rFlag.Off;
     if xe_getenv(bufaddr(x3r_k4), 13) == 1 {
-        x3r_check = 1;
+        x3r_check = X3rFlag.On;
     }
     return 0;
 }
 
 // 1 when coverage may be claimed under TL_XE=3 (xe_x4.tl x4_covered).
 @total fn x3r_cov_on() -> u64 {
-    return x3r_on;
+    if x3r_on == X3rFlag.On {
+        return 1;
+    }
+    return 0;
 }
 
 // The ring distance from a to b (b - a mod XE_RN), both below XE_RN.
@@ -242,7 +265,7 @@ fn x3r_take() -> u64 {
             if e != 0 && xe_w32z(rs) == 0 && xe_seen_find(mm, rs) == 0 {
                 xe_seen_put(mm, rs, i, e);
             }
-            if x3r_check == 1 {
+            if x3r_check == X3rFlag.On {
                 x3r_chk(i, rs, e);
             }
         }
@@ -260,12 +283,12 @@ fn x3r_finish() -> u64 {
     if x4_covered() == 0 {
         let t = load64(xe_misc() + XM_PTR);
         if x3r_runs(t, XE_RN) == 0 {
-            x3r_st = 3;
+            x3r_st = X3rSt.Gave;
             return 0;
         }
     }
     if x4_covered() == 1 {
-        x3r_st = 1;
+        x3r_st = X3rSt.Covered;
         x3r_cep = wadd(x3_ep, 1);
         x3r_n_cov = wadd(x3r_n_cov, 1);
         return 1;
@@ -275,10 +298,10 @@ fn x3r_finish() -> u64 {
         // every slot held, but no clean-genesis token (yet): x3_ring_need's
         // (a) and (b) read nothing, its candidates' own seen reads stay;
         // covered once the token is minted (x3r_step)
-        x3r_st = 2;
+        x3r_st = X3rSt.Held;
         return 0;
     }
-    x3r_st = 3;
+    x3r_st = X3rSt.Gave;
     return 0;
 }
 
@@ -287,14 +310,14 @@ fn x3r_finish() -> u64 {
 fn x3r_mem() -> u64 {
     let p0 = load64(xe_misc() + XM_PTR);
     if p0 >= XE_RN {
-        x3r_st = 3;
+        x3r_st = X3rSt.Gave;
         return 0;
     }
     let rn = x3_l_rfn;
     let ok = x3_ring_sync(p0, XE_RN);
     x3_l_rfn = rn;
     if ok == 0 {
-        x3r_st = 3;
+        x3r_st = X3rSt.Gave;
         return 0;
     }
     return x3r_finish();
@@ -303,33 +326,33 @@ fn x3r_mem() -> u64 {
 // Over disk3: the last window's answer installed (when it is the one
 // asked for), then the next window asked for.
 fn x3r_poll() -> u64 {
-    if x3r_out == 1 {
+    if x3r_out == X3rOut.Asked {
         let r = xn_ring_dump_get(bufaddr(x3r_info));
         if r == 1 {
-            x3r_out = 0;
+            x3r_out = X3rOut.Idle;
             if x3r_ri == x3r_next {
                 let k = x3r_take();
                 if k == 2 {
-                    x3r_st = 3;
+                    x3r_st = X3rSt.Gave;
                 } else if k == 1 {
                     x3r_next = wadd(x3r_next, x3r_rn);
                 }
             }
         } else if r == 2 {
-            x3r_out = 0;
+            x3r_out = X3rOut.Idle;
             x3r_n_ns = wadd(x3r_n_ns, 1);
         }
     }
-    if x3r_st == 0 && x3r_next >= XE_RN {
+    if x3r_st == X3rSt.Loading && x3r_next >= XE_RN {
         x3r_finish();
     }
-    if x3r_st == 0 && x3r_out == 0 && x3r_next < XE_RN {
+    if x3r_st == X3rSt.Loading && x3r_out == X3rOut.Idle && x3r_next < XE_RN {
         let n = XE_RN - x3r_next;
         if n > X3R_N {
             n = X3R_N;
         }
         if xn_ring_dump_req(x3r_next, n) == 1 {
-            x3r_out = 1;
+            x3r_out = X3rOut.Asked;
             x3r_ri = x3r_next;
             x3r_rn = n;
         }
@@ -342,7 +365,7 @@ fn x3r_poll() -> u64 {
 fn x3r_step() -> u64 {
     x3r_l_us = 0;
     x3r_init();
-    if x3r_on == 0 {
+    if x3r_on == X3rFlag.Off {
         return 0;
     }
     // the clean-genesis token, when the first epoch's try found none yet
@@ -358,16 +381,16 @@ fn x3r_step() -> u64 {
     }
     if x3r_ep != wadd(x3_ep, 1) {
         x3r_ep = wadd(x3_ep, 1);
-        x3r_st = 0;
+        x3r_st = X3rSt.Loading;
         x3r_next = 0;
-        x3r_gave = 0;
+        x3r_gave = X3rFlag.Off;
     }
-    if x3r_st == 2 && x4_covered() == 1 {
-        x3r_st = 1;                  // the token came after the load
+    if x3r_st == X3rSt.Held && x4_covered() == 1 {
+        x3r_st = X3rSt.Covered;                  // the token came after the load
         x3r_cep = wadd(x3_ep, 1);
         x3r_n_cov = wadd(x3r_n_cov, 1);
     }
-    if x3r_st != 0 {
+    if x3r_st != X3rSt.Loading {
         return 0;
     }
     let t0 = imp_now_us();
@@ -380,9 +403,9 @@ fn x3r_step() -> u64 {
         // TL_X3R_WAIT=1 (tests): L waits on the feeder for every window,
         // so a short run loads the whole ring through the same install
         let it = 0;
-        while x3r_wait == 1 && x3r_st == 0 && it < 4096 fuel 4096 {
-            if x3r_out == 1 && xn_ring_dump_wait() == 0 {
-                x3r_st = 3;
+        while x3r_wait == X3rFlag.On && x3r_st == X3rSt.Loading && it < 4096 fuel 4096 {
+            if x3r_out == X3rOut.Asked && xn_ring_dump_wait() == 0 {
+                x3r_st = X3rSt.Gave;
             } else {
                 x3r_poll();
             }
@@ -394,8 +417,8 @@ fn x3r_step() -> u64 {
         x3r_l_us = t1 - t0;
         x3r_n_us = wadd(x3r_n_us, x3r_l_us);
     }
-    if x3r_strict == 1 && x3r_st == 3 && x3r_gave == 0 {
-        x3r_gave = 1;
+    if x3r_strict == X3rFlag.On && x3r_st == X3rSt.Gave && x3r_gave == X3rFlag.Off {
+        x3r_gave = X3rFlag.On;
         x3r_n_bad = wadd(x3r_n_bad, 1);
     }
     return 0;
@@ -404,7 +427,7 @@ fn x3r_step() -> u64 {
 // x3_ring_need about to read the node (not covered): with TL_X3_STRICT=1,
 // a halt when this epoch was covered (coverage lost without a drop).
 fn x3r_need_reads() -> u64 {
-    if x3r_strict == 1 && x3r_cep != 0 && x3r_cep == wadd(x3_ep, 1) {
+    if x3r_strict == X3rFlag.On && x3r_cep != 0 && x3r_cep == wadd(x3_ep, 1) {
         x3r_n_bad = wadd(x3r_n_bad, 1);
     }
     return 0;
@@ -414,11 +437,11 @@ fn x3r_need_reads() -> u64 {
 // line (t 0: this proposal's us) or the RESULT line (t 1: totals); nothing
 // when off.
 fn x3r_print(t: u64) -> u64 {
-    if x3r_on == 0 {
+    if x3r_on == X3rFlag.Off {
         return 0;
     }
     put(' '); put('x'); put('3'); put('r'); put('_'); put('c'); put('o'); put('v'); put('=');
-    if x3r_st == 1 && x3r_ep == wadd(x3_ep, 1) {
+    if x3r_st == X3rSt.Covered && x3r_ep == wadd(x3_ep, 1) {
         put_num(1);
     } else {
         put_num(0);
@@ -435,11 +458,11 @@ fn x3r_print(t: u64) -> u64 {
     }
     put(' '); put('x'); put('3'); put('r'); put('_'); put('n'); put('s'); put('=');
     put_num(x3r_n_ns);
-    if x3r_check == 1 {
+    if x3r_check == X3rFlag.On {
         put(' '); put('x'); put('3'); put('r'); put('_'); put('c'); put('h'); put('k'); put('=');
         put_num(x3r_n_chk);
     }
-    if x3r_check == 1 || x3r_strict == 1 {
+    if x3r_check == X3rFlag.On || x3r_strict == X3rFlag.On {
         put(' '); put('x'); put('3'); put('r'); put('_'); put('b'); put('a'); put('d'); put('=');
         put_num(x3r_n_bad);
     }

@@ -86,6 +86,20 @@
 
 @deterministic;
 
+// The clean-ring tokens (d3h_tok: the builder's check; d3h_gtok: the
+// anchored genesis), each a machine: held or not.
+enum D3hTok {
+    No,
+    Held,
+}
+
+// The process a d3h_build runs in (d3h_inbld): the token's check runs in
+// the builder child only.
+enum D3hRole {
+    Owner,
+    Builder,
+}
+
 const D3H_CAP = 3000000;            // ring capacity (T11; 300,000 before, within it)
 // Before T11 the precompile's pointer wraps at 300,000 (node/pc_lg_nonce.tl
 // check_and_mark, its pre_t11 slot), from T11 at D3H_CAP. The tables hold
@@ -169,8 +183,8 @@ var d3h_w: [u8; 32];
 var d3h_v: [u8; 32];
 var d3h_hkv: u64;                   // 1: d3h_hk is keccak of d3h_raw2, the slot d3h_answer was last asked
 var d3h_raw2: [u8; 32];
-var d3h_tok: u64;                   // 1: the clean-ring token held (sticky in the owner; the builder's at hdr 48)
-var d3h_gtok: u64;                  // 1: the anchored genesis is one pinned clean (d3h_gen_anchor; not reset by d3h_init)
+var d3h_tok: D3hTok;                   // 1: the clean-ring token held (sticky in the owner; the builder's at hdr 48)
+var d3h_gtok: D3hTok;                  // 1: the anchored genesis is one pinned clean (d3h_gen_anchor; not reset by d3h_init)
 // The genesis block hashes pinned as holding no storage under the
 // precompile: presto (mainnet) and moderato (testnet).
 var d3h_gc0: [u8; 64] = "49d7ec7085e77bf5a403d0fcb4cfc42a4084a89dfff60477579c5e09c9e03c54";
@@ -178,7 +192,7 @@ var d3h_gc1: [u8; 64] = "ba49153e6f3996a340f3fe3d69e7c0826b717ae672cb115cf0527ca
 var d3h_gcan: u64;                  // 1 (the test builds' canary TL_D3H_GCAN, tests/d3_canary.tl d3t_h_env): the genesis token for any genesis
 var d3h_tokcan: u64;                // 1 (the test builds' canary TL_D3H_TOKCAN, tests/d3_canary.tl d3t_h_env): the token without the check
 var d3h_tokun: u64;                 // the check's live slots outside the ring and its seen set (the builder's at hdr 56)
-var d3h_inbld: u64;
+var d3h_inbld: D3hRole;
 // The check's table and its values: mapped at d3h_init (before any fork,
 // outside the run phase), touched only by the builder, which punches them
 // after its check; d3h_tokfree punches them again at a build's start, at
@@ -327,7 +341,7 @@ fn d3h_init() -> u64 {
     if d3h_trv == 0 {
         d3h_trv = nd_shm(D3H_TRB);
     }
-    d3h_tok = 0;
+    d3h_tok = D3hTok.No;
     d3h_tokun = 0;
     d3h_pid = d3_getpid();
     d3h_st = 0;
@@ -341,7 +355,7 @@ fn d3h_init() -> u64 {
 // 1 when the clean-ring token is held (the builder's check or the
 // anchored genesis).
 @total fn d3h_tokh() -> u64 {
-    if d3h_tok == 1 || d3h_gtok == 1 {
+    if d3h_tok == D3hTok.Held || d3h_gtok == D3hTok.Held {
         return 1;
     }
     return 0;
@@ -375,10 +389,13 @@ fn d3h_init() -> u64 {
 // state_gen_anchored): the genesis token when it is pinned clean.
 @span(gen32, 32) fn d3h_gen_anchor(gen32: u64) -> u64 {
     if d3h_gcan == 1 || d3h_hexeq(gen32, bufaddr(d3h_gc0)) == 1 || d3h_hexeq(gen32, bufaddr(d3h_gc1)) == 1 {
-        d3h_gtok = 1;
+        d3h_gtok = D3hTok.Held;
         d3rs_repub();
     }
-    return d3h_gtok;
+    if d3h_gtok == D3hTok.Held {
+        return 1;
+    }
+    return 0;
 }
 
 // The token check's pages given back (a builder that died mid-check).
@@ -452,10 +469,10 @@ fn d3h_tokchk(oh: u64) -> u64 {
         if stop == 0 {
             // one view across its two scans: begin keeps it; only a failed
             // read (sd2r_retry) moves it, which the counts below see
-            sd2r_hold = 1;
+            sd2r_hold = Sd2rHold.Held;
             let a0 = wadd(sd2r_agains(), sd2r_n_radv);
             let r = d3h_tokchk1(oh, t, rv);
-            sd2r_hold = 0;
+            sd2r_hold = Sd2rHold.Free;
             let moved = 0;
             if wadd(sd2r_agains(), sd2r_n_radv) != a0 {
                 moved = 1;
@@ -492,7 +509,7 @@ fn d3h_tokchk(oh: u64) -> u64 {
         }
         i = i + 1;
     }
-    v2q_xon = 0;
+    v2q_xon = V2qUn.Skip;
     if d3h_scant(oh, t, D3H_TQB, rv, D3H_RB) == V2_NONE {
         return 0;
     }
@@ -519,12 +536,12 @@ fn d3h_tokchk(oh: u64) -> u64 {
     // every other key, put when first met, its value in the view kept (rv's
     // upper half is zero: punched before every try, and scan 1 writes the
     // ring's half only)
-    v2q_xon = 1;
+    v2q_xon = V2qUn.Collect;
     v2q_x0 = D3H_CAP;
     v2q_xn = 0;
     v2q_xmax = D3H_CAP;
     let n = d3h_scant(oh, t, D3H_TQB, rv, D3H_TRB);
-    v2q_xon = 0;
+    v2q_xon = V2qUn.Skip;
     if n == V2_NONE {
         return 0;
     }
@@ -614,7 +631,7 @@ fn d3h_build() -> u64 {
     }
     // the clean-ring token: checked in the builder only (an owner's
     // rebuild keeps what it holds: the token is sticky)
-    if d3h_inbld == 1 {
+    if d3h_inbld == D3hRole.Builder {
         pf_w64(d3h_hdr(), 64, 48, d3h_tokchk(oh));
         pf_w64(d3h_hdr(), 64, 56, d3h_tokun);
     }
@@ -650,7 +667,7 @@ fn d3h_child(slot: u64, ppid: u64) -> ! {
     // it dies with the node (store/v2_wal_file.tl v2wd_pdeath)
     v2wd_pdeath(ppid);
     d3h_nice();
-    d3h_inbld = 1;
+    d3h_inbld = D3hRole.Builder;
     v2e_finonly = 1;
     sd2r_start(slot);
     let h = d3h_hdr();
@@ -716,7 +733,7 @@ fn d3h_adopt() -> u64 {
     d3h_nf = pf_r64(h, 64, 24);
     d3h_ms = pf_r64(h, 64, 40);
     if pf_r64(h, 64, 48) == 1 {
-        d3h_tok = 1;
+        d3h_tok = D3hTok.Held;
     }
     d3h_tokun = pf_r64(h, 64, 56);
     d3h_exp = d3h_p0;
@@ -2065,7 +2082,11 @@ fn d3h_log(n: u64) -> u64 {
     put(32);
     put_num(d3h_tokun);
     put(32);
-    put_num(d3h_gtok);
+    if d3h_gtok == D3hTok.Held {
+        put_num(1);
+    } else {
+        put_num(0);
+    }
     if d3h_st == 2 {
         d3h_puts(bufaddr(d3h_m6), 16);
         put_num(d3h_why);
