@@ -79,3 +79,8 @@ import Invariants
 #print axioms Ledger.once_step
 #print axioms Ledger.Store.sum_set
 #print axioms Ledger.Store.get_set
+#print axioms Invariants.receive_policy_guard_solvent
+#print axioms Invariants.stablecoin_dex_base_cap
+#print axioms Invariants.tip20_channel_reserve_reserved
+#print axioms Invariants.zone_factory_zone_id_bound
+#print axioms Invariants.zone_factory_zone_id_mono

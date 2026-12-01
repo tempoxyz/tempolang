@@ -67,8 +67,12 @@ on a spec's AST by the kernel (decide +kernel), never trusted:
   path, with fresh symbols for cell reads (cached until their state is
   written, so a let of a cell and a later write of it agree), adding up what
   each write does to the invariant's linear form (coefficient times new
-  minus old value), with the path's require facts and the invariant before
-  the op for <= forms. chk_sound proves a passing op keeps the form.
+  minus old value). A path passes when the change is 0 (for ==) or the form
+  after it is at most 0 (for <=), shown from the path's facts (its requires,
+  the conditions of the ifs it took, the negation of a one-comparison if it
+  did not take, and that every subtraction it evaluated did not underflow)
+  and, for <=, the invariant before the op, combining at most two facts.
+  chk_sound proves a passing op keeps the form.
 - invLin / inv_kept (LinInv.lean): the spec's own declared invariant (sum(m)
   == x, or one comparison of sums, scalar cells and constants) as a form,
   exactly when tlc run's evaluation of it holds.
@@ -128,7 +132,8 @@ transactions and blocks; no single-op ledger semantics states them.
   scalar cells; a form keyed by a universally quantified key is next.
 - Loops in the linear checker (it fails an op with a for or walk that writes
   the form's states; such ops are proved only when they leave the form alone).
-- The checker's incompleteness on receive_policy_guard solvent,
-  tip20_channel_reserve reserved, stablecoin_dex's caps: check.tl proves
-  them; the Lean checker needs two facts per certificate or alias splits.
+- Declared invariants the checker does not prove (CATALOGUE.md lists
+  them): bounds that need a parameter's type (the theorems assume nothing
+  about argument values), stablecoin_dex quote_cap and books_bound, the
+  loop ops of tip403_registry. check.tl proves them.
 - Steps 1, 3, 4 above in Lean; ROLE-AUTHZ and the per-op ensures clauses.

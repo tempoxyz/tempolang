@@ -20,4 +20,8 @@ theorem tip20_channel_reserve_cap_bound : Kept tip20_channel_reserve (fun s => (
 theorem tip20_channel_reserve_holders : Kept tip20_channel_reserve (fun s => (tip20_channel_reserve.inv "holders").holds s = true) :=
   kept_inv tip20_channel_reserve "holders" (by decide +kernel)
 
+/-- tip20_channel_reserve.tl invariant reserved, as tlc run checks it: channel escrows equal the reserve balance. -/
+theorem tip20_channel_reserve_reserved : Kept tip20_channel_reserve (fun s => (tip20_channel_reserve.inv "reserved").holds s = true) :=
+  kept_inv tip20_channel_reserve "reserved" (by decide +kernel)
+
 end Invariants

@@ -30,7 +30,7 @@ Headline theorems (Invariants/Headline.lean), in plain terms:
 | `Invariants.nonce_nonce_mono` | no nonce.tl op lowers any nonces[a][k] | nonce.tl nonce_mono |
 | `Invariants.tip20_nonce_mono` | no tip20.tl op lowers any permit_nonces[a] | tip20.tl nonce_mono |
 
-All invariant theorems (48, plus the 4 headline ones):
+All invariant theorems (53, plus the 4 headline ones):
 
 | Theorem | Spec | Clause | What / catalogue |
 |---|---|---|---|
@@ -82,6 +82,11 @@ All invariant theorems (48, plus the 4 headline ones):
 | `Invariants.validator_config_v2_count_mono` | examples/precompiles/validator_config_v2.tl | step invariant count_mono | validators are only added |
 | `Invariants.validator_config_v2_init_once` | examples/precompiles/validator_config_v2.tl | step invariant init_once | initialised stays initialised |
 | `Invariants.validator_config_v2_node_validator_count_u32` | examples/precompiles/validator_config_v2_node.tl | invariant validator_count_u32 | validator count fits u32 |
+| `Invariants.receive_policy_guard_solvent` | examples/precompiles/receive_policy_guard.tl | invariant solvent | sum(balances) == escrowed: receipts' balances equal the escrowed total |
+| `Invariants.stablecoin_dex_base_cap` | examples/precompiles/stablecoin_dex.tl | invariant base_cap | base balances plus ask escrow fit u128 |
+| `Invariants.tip20_channel_reserve_reserved` | examples/precompiles/tip20_channel_reserve.tl | invariant reserved | channel escrows equal the reserve balance |
+| `Invariants.zone_factory_zone_id_bound` | examples/precompiles/zone_factory.tl | invariant zone_id_bound | zone ids fit u32 |
+| `Invariants.zone_factory_zone_id_mono` | examples/precompiles/zone_factory.tl | step invariant zone_id_mono | zone ids only go up |
 
 Controls (Invariants/Controls.lean): five mutants (tip20 mint without its
 supply write, mint without its cap require, burn without its debit, nonce.tl
@@ -92,14 +97,14 @@ increment_nonce, a distribute_fees) show the premises hold in states where
 the ops complete and move the cells.
 
 Declared invariants the checker does not prove (check.tl does): tip20
-policy_bound (needs the u64 parameter type), current_committee epoch_bound,
-receive_policy_guard solvent (store_blocked), stablecoin_dex base_cap,
-quote_cap and books_bound, tip20_channel_reserve reserved (close),
-tip403_registry counter_bound and created_fit (a loop's op), validator_config
-epoch_bound, every keyed (per-key) bound, and the step invariants whose
-writes are not all += / -= / a constant (tip403 counter_mono, version_mono,
-revoked_once, revoked_dead, receipt_no_grow, book_once, balance_down,
-pubkey_once, reserve_user_u128, nonce_u64).
+policy_bound, current_committee epoch_bound and validator_config
+epoch_bound (each needs its u64 parameter's type, which the theorems do not
+assume: they quantify over every argument value), stablecoin_dex quote_cap
+(swap_exact_out_ask) and books_bound, tip403_registry counter_bound and
+created_fit (an op with loops), every keyed (per-key) bound, and the step
+invariants whose writes are not all += / -= / a constant (tip403
+counter_mono, version_mono, revoked_once, revoked_dead, receipt_no_grow,
+book_once, balance_down, pubkey_once, reserve_user_u128, nonce_u64).
 
 
 This file lists every check in tempo's `crates/invariants` (INVARIANTS.md, 47 IDs), plus the nonce invariants. For each one it says what the Rust check compares and which tempolang code covers it. It also gives the level at which a Lean proof would state it.

@@ -575,12 +575,44 @@ theorem factOf_ok (ρ args : Nat → Nat) (n : Nat) (op : Cmp) (a b : T) (x y : 
     · exact ⟨lab, by rw [dab]; omega⟩
     · exact ⟨lba, by rw [dba]; omega⟩
 
+/-- A subtraction that evaluated did not underflow: b - a <= 0 for every
+sub a b inside a term that evaluated. -/
+def subFacts : T → List Form
+  | .sub a b => diffF b a :: (subFacts a ++ subFacts b)
+  | .add a b | .mul a b | .div a b => subFacts a ++ subFacts b
+  | _ => []
+
+theorem subFacts_ok (ρ args : Nat → Nat) (n : Nat) : ∀ (t : T) (v : Nat), evalT ρ args t = some v → t.lt n = true →
+    ∀ f ∈ subFacts t, f.lt n ∧ formVal ρ args f ≤ 0
+  | .lit _, _, _, _, f, hf | .arg _, _, _, _, f, hf | .sym _, _, _, _, f, hf => by simp [subFacts] at hf
+  | .sub a b, v, h, hl, f, hf => by
+    simp only [evalT, Option.bind_eq_some_iff] at h
+    obtain ⟨x, hx, y, hy, h⟩ := h
+    simp only [T.lt, Bool.and_eq_true] at hl
+    simp only [subFacts, List.mem_cons, List.mem_append] at hf
+    rcases hf with rfl | hf | hf
+    · refine ⟨addF_lt (linT_lt b hl.2) (negF_lt (linT_lt a hl.1)), ?_⟩
+      split at h
+      · rename_i hle
+        simp only [diffF, formVal_add, formVal_neg, linT_formVal ρ args a x hx, linT_formVal ρ args b y hy]; omega
+      · cases h
+    · exact subFacts_ok ρ args n a x hx hl.1 f hf
+    · exact subFacts_ok ρ args n b y hy hl.2 f hf
+  | .add a b, v, h, hl, f, hf | .mul a b, v, h, hl, f, hf | .div a b, v, h, hl, f, hf => by
+    simp only [evalT, Option.bind_eq_some_iff] at h
+    obtain ⟨x, hx, y, hy, _⟩ := h
+    simp only [T.lt, Bool.and_eq_true] at hl
+    simp only [subFacts, List.mem_append] at hf
+    rcases hf with hf | hf
+    · exact subFacts_ok ρ args n a x hx hl.1 f hf
+    · exact subFacts_ok ρ args n b y hy hl.2 f hf
+
 def condSym (σ : Sym) : List Atom → Sym
   | [] => σ
   | a :: r =>
     let x := symE σ a.l
     let y := symE x.2 a.r
-    condSym { y.2 with facts := factOf a.op x.1 y.1 ++ y.2.facts } r
+    condSym { y.2 with facts := factOf a.op x.1 y.1 ++ subFacts x.1 ++ subFacts y.1 ++ y.2.facts } r
 
 theorem evalCond_true {c : Ctx} {a : Atom} {r : List Atom} (h : evalCond c (a :: r) = .ok true) :
     ∃ x y, c.eval a.l = .ok x ∧ c.eval a.r = .ok y ∧ a.op.holds x y = true ∧ evalCond c r = .ok true := by
@@ -602,18 +634,25 @@ theorem condSym_ok {L k A s0 c} : ∀ (cs : List Atom) (σ : Sym) (ρ : Nat → 
     have l1' := T.lt_mono o2.next _ l1
     have fo := factOf_ok ρ2 c.args _ a.op _ _ x y e1' e2 l1' l2 hh
     have g2 := o2.good
+    have s1 := subFacts_ok ρ2 c.args _ _ x e1' l1'
+    have s2 := subFacts_ok ρ2 c.args _ _ y e2 l2
     have g3 : Good L k A s0 { (symE (symE σ a.l).2 a.r).2 with
-        facts := factOf a.op (symE σ a.l).1 (symE (symE σ a.l).2 a.r).1 ++ (symE (symE σ a.l).2 a.r).2.facts } ρ2 c :=
+        facts := factOf a.op (symE σ a.l).1 (symE (symE σ a.l).2 a.r).1 ++ subFacts (symE σ a.l).1 ++
+          subFacts (symE (symE σ a.l).2 a.r).1 ++ (symE (symE σ a.l).2 a.r).2.facts } ρ2 c :=
       { g2 with
         factsB := fun f hf => by
           simp only [List.mem_append] at hf
-          rcases hf with hf | hf
+          rcases hf with ((hf | hf) | hf) | hf
           · exact (fo f hf).1
+          · exact (s1 f hf).1
+          · exact (s2 f hf).1
           · exact g2.factsB f hf
         factsV := fun f hf => by
           simp only [List.mem_append] at hf
-          rcases hf with hf | hf
+          rcases hf with ((hf | hf) | hf) | hf
           · exact (fo f hf).2
+          · exact (s1 f hf).2
+          · exact (s2 f hf).2
           · exact g2.factsV f hf }
     obtain ⟨ρ3, o3⟩ := condSym_ok r _ ρ2 g3 hr
     exact ⟨ρ3, o1.trans (o2.trans (SymOk.trans (⟨g3, fun _ _ => rfl, Nat.le_refl _, rfl, rfl⟩ :
@@ -651,6 +690,64 @@ theorem certOk_sound (ρ args : Nat → Nat) (A : Form) (facts : List Form) (ds 
   · have := nonpos_sound ρ args _ h; have := hf f hm; simp only [formVal_add, formVal_neg, hd] at *; omega
   · have := nonpos_sound ρ args _ h; have := hf f hm; simp only [formVal_add, formVal_neg, hd] at *; omega
 
+/-- G is at most 0: directly, or less one path fact. -/
+def certLe (G : Form) (facts : List Form) : Bool :=
+  nonpos G || facts.any (fun f => nonpos (addF G (negF f))) ||
+    facts.any (fun f => facts.any (fun g => nonpos (addF (addF G (negF f)) (negF g))))
+
+theorem certLe_sound (ρ args : Nat → Nat) (G : Form) (facts : List Form)
+    (hf : ∀ f ∈ facts, formVal ρ args f ≤ 0) (h : certLe G facts = true) : formVal ρ args G ≤ 0 := by
+  simp only [certLe, Bool.or_eq_true, List.any_eq_true] at h
+  rcases h with (h | ⟨f, hm, h⟩) | ⟨f, hm, g, hg, h⟩
+  · exact nonpos_sound ρ args _ h
+  · have := nonpos_sound ρ args _ h; have := hf f hm; simp only [formVal_add, formVal_neg] at *; omega
+  · have := nonpos_sound ρ args _ h; have := hf f hm; have := hf g hg
+    simp only [formVal_add, formVal_neg] at *; omega
+
+/-- For ==: the change is at most 0 and at least 0, each shown directly or
+from one path fact (a require's == gives both directions). -/
+def eqOk (facts : List Form) (delta : List (Int × T)) : Bool :=
+  certLe (normD delta) facts && certLe (negF (normD delta)) facts
+
+theorem eqOk_sound (ρ args : Nat → Nat) (facts : List Form) (ds : List (Int × T))
+    (hf : ∀ f ∈ facts, formVal ρ args f ≤ 0) (he : ∀ d ∈ ds, (evalT ρ args d.2).isSome)
+    (h : eqOk facts ds = true) : dsum ρ args ds = 0 := by
+  have hd : formVal ρ args (normD ds) = dsum ρ args ds := by rw [dsum_norm ρ args ds he]; rfl
+  simp only [eqOk, Bool.and_eq_true] at h
+  have h1 := certLe_sound ρ args _ facts hf h.1
+  have h2 := certLe_sound ρ args _ facts hf h.2
+  rw [formVal_neg] at h2
+  omega
+
+/-- The negated comparison. -/
+def Cmp.neg : Cmp → Cmp
+  | .le => .gt | .lt => .ge | .ge => .lt | .gt => .le | .eq => .ne | .ne => .eq
+
+theorem Cmp.holds_neg (op : Cmp) (x y : Nat) (h : op.holds x y = false) : op.neg.holds x y = true := by
+  cases op <;> simp_all [Cmp.holds, Cmp.neg] <;> omega
+
+/-- The facts an else branch may use: the negation of a one-atom condition. -/
+def elseSym (σ : Sym) : List Atom → Sym
+  | [a] => condSym σ [⟨a.op.neg, a.l, a.r⟩]
+  | _ => σ
+
+theorem elseSym_ok {L k A s0 c} (cs : List Atom) (σ : Sym) (ρ : Nat → Nat) (g : Good L k A s0 σ ρ c)
+    (h : evalCond c cs = .ok false) : ∃ ρ', SymOk L k A s0 σ (elseSym σ cs) ρ ρ' c := by
+  match cs, h with
+  | [a], h =>
+    simp only [elseSym]
+    apply condSym_ok _ σ ρ g
+    simp only [evalCond, bind_ok] at h
+    obtain ⟨x, hx, y, hy, h⟩ := h
+    have hn : a.op.holds x y = false := by
+      cases hh : a.op.holds x y
+      · rfl
+      · simp [hh, evalCond] at h
+    simp only [evalCond, bind_ok]
+    exact ⟨x, hx, y, hy, by simp [Cmp.holds_neg _ _ _ hn]⟩
+  | [], h => exact ⟨ρ, SymOk.refl g⟩
+  | _ :: _ :: _, h => exact ⟨ρ, SymOk.refl g⟩
+
 /-! The checker. -/
 
 def updT (f : Nat → T) (i : Nat) (t : T) : Nat → T := fun j => if j = i then t else f j
@@ -666,7 +763,7 @@ statements processed; out of fuel fails). le: the invariant is a <= one
 (form A), else an equality kept exactly. -/
 def chk (L : Lin) (A : Form) (le : Bool) : Nat → List Stmt → Sym → Bool
   | 0, _, _ => false
-  | _ + 1, [], σ => if le then certOk A σ.facts σ.delta else finalOk false σ.delta
+  | _ + 1, [], σ => if le then certOk A σ.facts σ.delta else eqOk σ.facts σ.delta
   | n + 1, .require cs _ :: rest, σ => chk L A le n rest (condSym σ cs)
   | n + 1, .letL i e :: rest, σ =>
     let r := symE σ e
@@ -682,7 +779,7 @@ def chk (L : Lin) (A : Form) (le : Bool) : Nat → List Stmt → Sym → Bool
     chk L A le n rest { r4.2 with
       cache := ((st, r2.1, r3.1), tn) :: r4.2.cache.filter (fun x => x.1.1 != st)
       delta := (co, tn) :: (-co, r4.1) :: r4.2.delta }
-  | n + 1, .ite cs t f :: rest, σ => chk L A le n (t ++ rest) (condSym σ cs) && chk L A le n (f ++ rest) σ
+  | n + 1, .ite cs t f :: rest, σ => chk L A le n (t ++ rest) (condSym σ cs) && chk L A le n (f ++ rest) (elseSym σ cs)
   | _ + 1, .forIn _ _ _ :: _, _ => false
   | _ + 1, .walk _ _ _ _ _ :: _, _ => false
 
@@ -706,7 +803,7 @@ theorem chk_sound (L : Lin) (k : Int) (A : Form) (le : Bool) (u : Nat → Bool) 
     have hd := g.delta
     cases le
     · simp only [chk, Bool.false_eq_true, ↓reduceIte] at h
-      have := (finalOk_sound ρ c.args false σ.delta g.deltaE h).1 rfl
+      have := eqOk_sound ρ c.args σ.facts σ.delta g.factsV g.deltaE h
       exact ⟨fun _ => by omega, fun h => absurd h (by simp)⟩
     · simp only [chk, ↓reduceIte] at h
       refine ⟨fun h => absurd h (by simp), fun _ hpre => ?_⟩
@@ -817,7 +914,8 @@ theorem chk_sound (L : Lin) (k : Int) (A : Form) (le : Bool) (u : Nat → Bool) 
     obtain ⟨c1, ⟨b, hb0, hb⟩, he⟩ := he
     cases b
     · simp only [Bool.false_eq_true, ↓reduceIte] at hb
-      exact chk_sound L k A le u s0 n (f ++ rest) σ ρ c c' g h.2 (by rw [execB_append, hb]; exact he)
+      obtain ⟨ρ', o⟩ := elseSym_ok cs σ ρ g hb0
+      exact chk_sound L k A le u s0 n (f ++ rest) _ ρ' c c' o.good h.2 (by rw [execB_append, hb]; exact he)
     · simp only [↓reduceIte] at hb
       obtain ⟨ρ', o⟩ := condSym_ok cs σ ρ g hb0
       exact chk_sound L k A le u s0 n (t ++ rest) _ ρ' c c' o.good h.1 (by rw [execB_append, hb]; exact he)

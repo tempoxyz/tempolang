@@ -44,4 +44,8 @@ theorem stablecoin_dex_books_mono : stablecoin_dex.stateIdx "book_keys_len" = 12
       s.get (12, a, b) ≤ (step stablecoin_dex o args arrs s).get (12, a, b) :=
   ⟨by decide +kernel, kept_mono stablecoin_dex 12 (by decide +kernel)⟩
 
+/-- stablecoin_dex.tl invariant base_cap, as tlc run checks it: base balances plus ask escrow fit u128. -/
+theorem stablecoin_dex_base_cap : Kept stablecoin_dex (fun s => (stablecoin_dex.inv "base_cap").holds s = true) :=
+  kept_inv stablecoin_dex "base_cap" (by decide +kernel)
+
 end Invariants

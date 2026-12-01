@@ -16,4 +16,8 @@ namespace Invariants
 theorem receive_policy_guard_nonce_bound : Kept receive_policy_guard (fun s => (receive_policy_guard.inv "nonce_bound").holds s = true) :=
   kept_inv receive_policy_guard "nonce_bound" (by decide +kernel)
 
+/-- receive_policy_guard.tl invariant solvent, as tlc run checks it: sum(balances) == escrowed: receipts' balances equal the escrowed total. -/
+theorem receive_policy_guard_solvent : Kept receive_policy_guard (fun s => (receive_policy_guard.inv "solvent").holds s = true) :=
+  kept_inv receive_policy_guard "solvent" (by decide +kernel)
+
 end Invariants
