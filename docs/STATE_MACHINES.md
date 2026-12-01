@@ -59,9 +59,9 @@ Owners (the process or role that takes a transition):
 | Block store writer (TL_BS_W) | bstore | world seams | `unit BsP`, reserve/publish session | check cmp |
 | Classic pipeline (TL_PIPE=1) and propose.tl | propose, pipe | Build, BlockPipe, @effect(build) | enum PpWhy | yes |
 | **Roots, seal and the state seam** | | | | |
-| R3Close: an r3 worker's close | store/r3 | session R3Close, unit R3Cl8 | nothing more at compile time | n/a |
+| R3Close: an r3 worker's close | store/r3 | session R3Close, unit R3Cl8 | unit R3Epoch for r3_cur (types only) | yes |
 | r3 root hand-off (close numbers) | r3, state_r3, state_disk3_r3 | R3Prod, unit R3Close | a minted unit per producer | partly |
-| sr3 ticket and st_root_ok | state_r3, state | nothing | `unit Sr3Ticket` | yes |
+| sr3 ticket and st_root_ok | state_r3, state | nothing | `unit Sr3Ticket` (test-only path; needs a test-driver change) | no (driver change) |
 | disk3 early close (d3_pre_*) | state_disk3 | R3Close, holding close + 1 | its own flag, then a minted unit | no |
 | disk3 pipeline deferral (d3p_*) | state_disk3_pipe | nothing | session D3pDefer | no |
 | XwBlock: a block's write-set range | xe_st | XwBlock, XsOwn | `unit XwLen = xw_end` | yes |
@@ -70,7 +70,7 @@ Owners (the process or role that takes a transition):
 | Owner handles across a fork | xe_st, r3, xe_nst_d3 | XsOwn, R3Prod, V3Own | a V3Own ghost on xn_jn, xn_jmark, xn_jent | yes |
 | Shard entries on xq rings | xe_ring, xe_st | XqBatch, XwBlock | `RgFree: xw_se_set` | yes |
 | disk3 xe seam pending blocks (D3_XE=1) | state_disk3_xe | R3Close | session D3eBlk with its first caller | no (no caller yet) |
-| Ordered-trie roots and receipts | xe_seal | nothing | `unit XslPost` | yes |
+| Ordered-trie roots and receipts | xe_seal | nothing | `unit XslPost` (needs xsl_block restructured) | no (check cmp) |
 | Lazy head after a seal | state_full, voter | nothing | `@effect(headread)` | yes |
 | Journal mark and the cache's tag | xe_nst, xe_nst_d3, xe_x3 | nothing | `unit XnMark` | yes |
 | xe_mem startup regions | xe_mem | nothing | `sealed XmOpened` | yes |
@@ -1127,6 +1127,11 @@ So the live xe roots are: in memory, store/state_r3.tl's record stream (xn_root_
 - Invariants: closes are taken in order, one per number (r3_close comment "blocks close in order, from any first number"; r3_cur incremented only in r3_close_end). W0 writes the 32 root bytes before the slot's sequence word and word 320 (store order; x86 TSO, no fence). The leaf header keeps only bn & 255: an equality of R3Cl8 values decides nothing alone, R3_H_HL (bit 40) decides (tl0c units 147; tests r3_dst WRAP, d6e1b57).
 - Typed today: session R3Close (step order, once each, 127 on a failed barrier); unit R3Close / R3Cl8. Implicit: monotone r3_cur and the bn+1 word encoding.
 - Proposed explicit form: nothing more at compile time; the sequence-word rule (payload before word, readers compare the word with bn+1) stays a run-time check (r3_root's R3Err.Seq) plus DST, since the words are shared memory written by other processes.
+- Review corrections (main a6155834):
+  - r3_cur is the worker's epoch, the close count + 1 (store/r3.tl:3391; 1 at start, :5131; incremented in r3_close_end, :4681), not the close number; the block being applied is r3_blk_q (set in r3_close_p1, :4618). Close numbers start from any first number, so r3_cur != bn in general: the "applying bn" row is r3_blk_q == bn.
+  - The worker never checks a Close record's bn: r3_drain reads it off the ring (:5067) and calls r3_close_w(bn) (:5071). "Closes in order, one per number" is the producer's invariant (r3_close posts one Close per worker ring, :5858), not one W enforces.
+  - The unit is mixed: var r3_cur: R3Close holds an epoch while every R3Close parameter holds a close number, and R3Cl8 is computed from r3_cur (r3_heat :1273), so comparing r3_cur with a bn compiles. Proposed explicit form: a unit R3Epoch for r3_cur, with R3Cl8 = R3Epoch & 255 (types only).
+  - Owner: with r3_inline == 1 (TL_FULL_R3_ONL, d3s_inl) L runs every worker's close itself inside r3_close, through r3_drain (:5870-5882).
 
 ### r3 root hand-off (post/take, close numbers)
 - Where: r3_close(p: R3Prod, bn) r3.tl:5843 posts; r3_ready :5871 peeks word 320; r3_root(bn, out) :5937 waits (r3_wait_p3) and reads slot bn%64. Three producers on L: sr3_close1 store/state_r3.tl:700 (in memory), d3s_post node/state_disk3_r3.tl:1097 (disk3), d3_xe_close state_disk3_xe.tl:940 (D3_XE seam, tests only). Producer handle: unit R3Prod = r3_prod until fork (r3.tl:280, r3_prod :325).
@@ -1144,6 +1149,11 @@ So the live xe roots are: in memory, store/state_r3.tl's record stream (xn_root_
 - Invariants: close numbers strictly increase per engine (only the three producers add 1); a root is read only for a number posted and at most 63 closes old; a restart forgets every root (d3s_post settles the deferred one first); R3Prod never crosses a fork (MADV_WIPEONFORK page, tl0c 118).
 - Typed today: R3Prod (minted until fork), R3Close as a plain unit on sr3_bn, d3s_bn, d3e_lbn, d3p_bn, d3e_bn[]. Implicit: sr3_pbn is a plain u64 (state_r3.tl:154) though it holds a close; d3_pre_bn holds close + 1 (state_disk3.tl:1533) and is taken back by arithmetic; 0 is a valid close number, so a "0 = failed step" token cannot carry one.
 - Proposed explicit form: type sr3_pbn as R3Close (types only, byte-identical). A minted unit per producer (unit D3sClose = d3s_post;, unit Sr3Close = sr3_close1;) taken by d3s_take / sr3_wait makes a root read for a number no post made a 115; byte-identical only if d3_pre_bn stops storing bn+1 (TYPESTATE's root-verdict row: that arithmetic turns the unit plain), i.e. keep a separate d3_pre_set flag: a code change, needs a bench A/B. Window and staleness stay run-time (R3Err.Seq).
+- Review corrections (main a6155834):
+  - The producer is always L. Under the stager (TL_D3_STX=1) the stager only forks and reaps the workers (d3x_r3_fork, state_disk3_stx.tl:1869) and owns their reader slots (R3_C_SLOT, r3.tl:296; r3_remote); it never posts.
+  - Missing edge: next -> posted -> read in one call, with no ticket: sr3_root (store/state_r3.tl:796-805: sr3_close1, then r3_root), the in-memory validator's path through state_root; on disk3 d3s_root (state_disk3_r3.tl:1078).
+  - The rings are not Close-only: the producer posts r3_evict records after each close under the stager (d3s_evict, state_disk3_r3.tl:1135, :1165, naming a close e < d3s_bn) and Warm records (d3s_warm).
+  - Lines on main: d3_xe_close :962 (its r3_close :965), d3_xe_root :1000 (its r3_root :1010), r3_close :5858, r3_ready :5886, r3_root :5952.
 
 ### In-memory posted root (sr3 ticket, st_root_ok)
 - Where: store/state_r3.tl:72-96 (contract), sr3_post :735, sr3_take :763, sr3_wait :714, sr3_root :776, sr3_early :684; store/state.tl:151 st_root_ok. Reached from xe by xn_root_early (xe/xe_nst.tl:262) via x3_r3_tick (xe_x3.tl:2649) and the import's state_root.
@@ -1163,6 +1173,10 @@ So the live xe roots are: in memory, store/state_r3.tl's record stream (xn_root_
 - Invariants: at most one root posted; a take never passes N's root as N+1's (a write resets root_ok to 0); sr3_early streams records already final at the call (a record written again is marked and streamed again; r3 applies in order); st_tgen moves on every stream so cached tries (xpm walk cache, sf_tclean) notice.
 - Typed today: nothing (ticket is a u64).
 - Proposed explicit form: unit Sr3Ticket = sr3_post; taken by sr3_take: a take with a hand-written ticket is 115; zero-cost (types only). The latest-ticket rule stays run-time (exit 74), since a dropped ticket is allowed.
+- Review corrections (main a6155834):
+  - sr3_post and sr3_take have no validator caller: their callers are drivers/node_state_full.tl:630-884 (a test driver) and the stub store/state_r3_none.tl:23, :31. The validator roots through state_root -> sr3_root. "Reached from xe by xn_root_early / x3_r3_tick" describes sr3_early only.
+  - Missing transitions: with st_ready 0, sr3_post returns ticket 0 and changes nothing (:736), and sr3_take(0) halts with 74 (:764); over the memory cap sr3_post reads its own post at once (sr3_capd, :748), posted -> read inside the post; sr3_root reads a posted root (:777), then closes again (:796), posted -> read outside sr3_take; seq + 1 happens before the branch, so the fallback path increments it too (:742).
+  - unit Sr3Ticket is not types-only as proposed: tl0c's units refuse a plain value into a minted unit outside its maker (115), and the test driver holds the ticket as let tk = 0; tk = sr3_post() (d_pipe :661, the loop at :855), so it needs a flag beside a ticket that is never reset (a test-driver change), and state_r3_none.tl needs the same unit. It guards a test-only path.
 
 ### disk3 early close (d3_pre_*)
 - Where: node/state_disk3.tl state_root_pre :1544, d3_pre_ok :1576, d3_close :1475 (the take at :1497-1507); called from node/import.tl:6713 (build) and :6738 (verify, root-every blocks) before the receipts root.
@@ -1179,6 +1193,10 @@ So the live xe roots are: in memory, store/state_r3.tl's record stream (xn_root_
 - Invariants: the early close is taken only for an unmoved, unwritten position (d3_wv counts writes and stream moves); an unread early close costs a root slot, never a wrong root.
 - Typed today: d3_pre_bn declared R3Close but holds close + 1.
 - Proposed explicit form: see the hand-off row (separate flag, then a minted unit); the snapshot comparison stays run-time.
+- Review corrections (main a6155834):
+  - Not every d3_close path clears d3_pre_bn: the no-writes / head-root exit (state_disk3.tl:1482-1487) and the cached-tip exit (:1488-1494) return before the reset (:1507), so the early close survives (early -> early, left set). Harmless: d3_pre_ok compares d3s_bn, top, d3_wv and the restarts, and state_root_pre zeroes it first (:1544).
+  - Missing guards: state_root_pre first settles a deferred d3p root (d3p_settle(1), :1557), and refuses in the split mempool process (d3_rd).
+  - Callers on main: node/import.tl:6759 (build) and :6784 (verify); state_root_pre is at :1543.
 
 ### disk3 pipeline deferral (d3p_blk / d3p_have / d3p_stale)
 - Where: node/state_disk3_pipe.tl: d3p_clear :70, d3p_wrote :90, d3p_gone :99, d3p_committed :111, d3p_on_path :120, d3p_apply :173, d3p_take :195, d3p_settle :214, pp_st_defer :222, pp_st_ready :241, pp_st_attach :251, pp_st_drop :301. Callers: node/pipe.tl:507 (defer), :572 (attach); d3s_post settles it.
@@ -1206,6 +1224,10 @@ So the live xe roots are: in memory, store/state_r3.tl's record stream (xn_root_
 - Invariants: root before seal is satisfied by collecting before any root of a position on the deferred path; a stale root is never applied (it returns 9 and the caller roots again); at most one block deferred.
 - Typed today: pp_st_* are lifecycle steps not yet typed (lifecycle.list "root"); TYPESTATE's multi-step table lists d3p_* as run-time.
 - Proposed explicit form: session D3pDefer { -> D3pOn by pp_st_defer; D3pOn: pp_st_ready; D3pOn -> by pp_st_attach; D3pOn -> by pp_st_drop; parks d3p_blk; } once pp_st_defer returns a token (today 0 = deferred, 1 = refused) as a sealed valid value (sealed D3pOk = pp_st_defer == 0;). The parked one-slot global makes the check a peek, a branch the ELF lacks: not byte-identical; keep stale-detection as a run-time check and add a DST canary for "attach after write" (d3t_p_root exists for a wrong root only).
+- Review corrections (main a6155834):
+  - node/pipe.tl is not linked into xe builds (scripts/node-devnet/build-validator.sh:84 replaces VGP with pipe_cand.tl and XE_GLUE), so with STATE_FILES=xe XE_COLD=disk3 no pp_st_defer runs and d3p_blk stays 0. The machine is live only with PIPE_PROPOSE=1 STATE_FILES=disk3.
+  - The attach also keeps the slot as v2's next layer: d3p_take(1) -> d3p_apply -> d3p_keep -> d3s_keep (state_disk3_pipe.tl:132-170), a d3x_build entry under the stager: a "kept" outcome after "sealed root applied". d3p_apply also sets d3_root and d3_root_ok when x is the tip and no block is open (:185). The defer also refuses on d3_root_ok == 1 and in d3_rd (:227).
+  - Callers: pp_st_drop at pipe.tl:534 and :695, pp_st_rename at :614; pp_st_ready has only test callers (tests/refck_pipe.tl:621). It settles in d3_close (state_disk3.tl:1480), state_root_pre (:1557), d3_commit1 (:1795, d3p_take(1)) followed by d3p_committed (:1860), and d3s_post (state_disk3_r3.tl:1117: 32 closes later, or a restart).
 
 ### Write-set block range (XwBlock)
 - Where: xe/xe_st.tl:849 session XwBlock; xw_begin :861, xw_put_kk :900, xw_put :923, xw_take :1200, xw_end :940, xw_off :945, xw_release :953, xw_coalesce :1059 (its list xw_co_at :1149, xw_co_first :1155), xw_co_late :1125 (line numbers at b6c4cec); control page words XS_C_HEAD 64, XS_C_TAIL 128 (xe_st.tl:105-112); xs_boff (owner-private range start).
@@ -1343,6 +1365,10 @@ So the live xe roots are: in memory, store/state_r3.tl's record stream (xn_root_
 - Invariants: values stay mapped and unchanged until the root returns (raw arena, mpt arena); xsl_mpt_root only for keys rlp(0..n-1), 2 <= n <= XSL_MAXN, else the caller's trie_root (xe_rroot returns 0 with the trie untouched); one writer per shared word, payload before sequence word (x86 TSO).
 - Typed today: nothing.
 - Proposed explicit form: unit XslPost = xsl_hpost; taken by xsl_hwait (types only, byte-identical). The put/root latch (xsl_bad) is already a fail-closed run-time check; a session for it would need a per-block token through xpp_txroot and x4_zserve's loops (code change).
+- Review corrections (main a6155834):
+  - Z reuses one set of columns within one answer: x4_zserve (xe_x4.tl:941) puts the receipts (:999, :1040) and roots them (:1048), then puts the tx bytes into the same xsl_tp / xsl_tl slots 0..n-1 (:1061) and roots them (:1065): an edge rooted -> putting inside one Z answer, with the invariant that the receipts root is taken before the tx puts.
+  - unit XslPost is not types-only as proposed: xsl_block (xe_seal.tl:1860-1875) holds the post as let q = 0; q = xsl_hpost(n); ... xsl_hwait(q, out), which tl0c's units refuse (115 at :1875); it needs restructuring, and xsl_block is linked into the validator (only tests call it: tests/xe_seal.tl:651, tests/mc_xseal.tl:82).
+  - Landing separately (TL_XE_RSEAL=1): the sealed block's tx root becomes Z's (xe_seal_block takes x4_rs_txr when x4_rs_ok(n) holds; xpp_txroot is the fallback); Z's tx-root loop also writes each block item and the list's end, with a new Z word X4_C_BOK (0 at the loop's start, blk at the list's end) and L's x4_bz / x4_bs (whether the last block is in x4_bb or xpp_buf). x4_sealed's check "Z's tx root == xpp_txr" is then vacuous, so only peers verify Z's tx root. Add these rows when it lands.
 
 ### TL_XE=4 L <-> Z sealer
 - Where: xe/xe_x4.tl x4_start :221, x4_post :291, x4_wait :269, x4_hot :319, x4_put :396, x4_leave :425, x4_fin :469 (unit X4Fin :468), x4_take :524, x4_sealed :553, x4_zserve :932, x4_zmain :1070; call order in xe_x3.tl x3_after :3126 (x4_fin, x3_after1, x4_take) and x3_hot :2503 (x4_hot).
@@ -1462,6 +1488,12 @@ So the live xe roots are: in memory, store/state_r3.tl's record stream (xn_root_
 | tx-root leaf | xpp_txroot xe_pipe.tl:874 (xsl_val of raw bytes, xsl_root) | L (Z too with TL_XE4_TXR) | raw arena | xpp_txr |
 
 Fusion seams the data flow shows: the kernel's written cell, its xn_wr record and (with the write set) its xw_put entry name the same key, and the key's hashed slot is already in the key table once sealed (no second keccak); the r3 leaf needs only that hashed key, the value and the nibble. On the receipt side, x4_zhot builds the receipt bytes that xsl_val then points at, so encode and the ordered-trie leaf (xsl_leaf: header + value copy, then keccak batch) can be one pass per receipt; the shape is fixed by n alone.
+- Review corrections (main a6155834):
+  - Emit: xn_wr and xn_wr_h are in xe/xe_nst.tl:55, :67 (memory) and xe_nst_d3.tl:185, :42 (disk3); on main xe_hot_put is xe_x3.tl:3111, x3_put_bal :2863, x3_put_nonce :2945, x3_keys :2259, x3_order :2714, x3_r3_tick :2847.
+  - Early root stream on disk3: xn_root_early is a no-op there (xe_nst_d3.tl:374); each write streams to r3 as it is made (d3s_aput / d3s_sput -> d3s_live -> d3s_acct_e / d3s_slot_e, state_disk3_r3.tl:680-700), so on disk3 emit and the r3 record are already one call (fusion b).
+  - Root leaf: r3_slot (r3.tl:5530) is the slot record the stream uses; r3_wsr (:5651) is the write-set path, which only tests reach on main.
+  - Receipts on main: x4_zhot :784, x4_abits :682, x4_zgen :886, x3_tail :3023, imp_receipt_tail :1019, imp_receipt_enc :1052.
+  - Missing row: the block item. xpp_block's per-transaction item copy on L reads the same raw bytes as the tx-root leaf; under TL_XE_RSEAL=1 (landing) Z does both in one pass per transaction (xsl_val, then x4_zitem), fusion (c)'s raw-bytes seam on the tx side.
 
 ### Open questions
 - xe_r3.tl and the D3_XE seam's close/root/register/commit calls have no validator caller at 3c2d60a0: is the write-set path (xw_* -> xr3_* / xc_block -> d3_commit) the target for TL_XE=4, replacing sr3's record stream, or a second backend? The answer decides which of the two hand-offs gets the typed close token first.
