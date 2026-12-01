@@ -504,11 +504,15 @@ var rwp_fork_max: u64;
         }
         // the answers the workers share (node/rpc_memo.tl) and the live
         // generation, mapped before any clone
-        // (the front workers' ring: node/rpc_fw.tl rfr_start)
+        // (the front workers' ring: node/rpc_fw.tl rfr_start); once: an
+        // epoll set that fails below leaves rwp_ep 0, and the next call
+        // keeps this mapping (no worker has seen it) rather than another
         if rwp_front == 0 {
             rjm_init();
         }
-        rwp_live = nd_mmap_shared(RWP_LIVE);   // halts when the mapping fails
+        if rwp_live == 0 {
+            rwp_live = nd_mmap_shared(RWP_LIVE);   // halts when the mapping fails
+        }
         // the CPUs this process may run on (lib/layout.tl)
         if wmul(2, rwp_n) <= ly_cpus() {
             rwp_hold = 1;

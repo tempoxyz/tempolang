@@ -2131,7 +2131,14 @@ path over 4,096 bytes is refused, as before), exec_par_oclear's guard is
 a block of its own, and nc_room takes a whole record's bytes (NS_RMAX +
 64) on first use, nc_send and nc_recv refusing longer records before it
 as they did; tests/safety ok_mem_input_bufs and reject_mem_input_bufs
-(212 and 213 for the old shapes) pin the three. The follower
+(212 and 213 for the old shapes) pin the three. node/rpc_workers.tl
+rwp_fresh mapped the live generation's page (RWP_LIVE) under `rwp_ep ==
+0`, a guard set only after an epoll set that can fail, so every call
+counted it (the follower calls rwp_fresh per input line, the validator
+per front-worker start through rfr_start and val_rpc.tl vr_fr_go); the
+mapping is a first-use block of its own (`if rwp_live == 0`), and the
+followers' `mem total` fell by 1.23e13 bytes, the validators' by
+1.23e12. The follower
 with the stub state (node/state_store.tl) still copies every code it is
 given into the arena (bk_state_set_code, prestate_account): that is its
 state, which has an account capacity (SV_MAXA) but no code-bytes one.
