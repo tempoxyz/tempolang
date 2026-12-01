@@ -145,6 +145,8 @@ build0 < tests/session/ok_ghost_token.tl
 !1 build0 < tests/machine/reject_store_cast.tl => tests/machine/reject_store_cast.out
 !1 build0 < tests/machine/reject_store_number.tl => tests/machine/reject_store_number.out
 !1 build0 < tests/machine/reject_store_place.tl => tests/machine/reject_store_place.out
+!1 build0 < tests/machine/reject_store_param.tl => tests/machine/reject_store_param.out
+!1 build0 < tests/machine/reject_store_param_other.tl => tests/machine/reject_store_param_other.out
 !1 build0 < tests/machine/reject_unknown_state.tl => tests/machine/reject_unknown_state.out
 build0 < tests/machine/ok_bytes_flag.tl
 build0 < tests/machine/ok_bytes_machine.tl
@@ -158,4 +160,5 @@ build0 < tests/machine/ok_set_once.tl
 build0 < tests/machine/ok_set_once_flag.tl
 build0 < tests/machine/ok_slots.tl
 build0 < tests/machine/ok_state.tl
+build0 < tests/machine/ok_store_param.tl
 !1 build0 < tests/units/reject_fuel_nounit.tl => tests/units/reject_fuel_nounit.out
