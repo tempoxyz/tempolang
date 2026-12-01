@@ -2184,6 +2184,9 @@ var vg_cpu_ts: [u8; 16];
 var vg_m_dup: [u8; 32] = " dup put/post/adm/ref/job ";
 var vg_m_dupus: [u8; 24] = " us new/ref/put ";
 var vg_m_cpu: [u8; 16] = " cpu self/fw ";
+// senders admission took from recovery jobs (node/val_rpc.tl pl_rec_take),
+// of which it spun for, and jobs not done in time (recovered on its thread)
+var vg_m_rjob: [u8; 24] = " rjob take/wait/miss ";
 
 // 1 when the transaction with hash h32 is in a committed block the RPC
 // still holds (its receipt index), with the filter on.
@@ -2815,6 +2818,12 @@ var vg_m_pool: [u8; 64] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/
     na_enum(vg_us_ref / 1000);
     na_eput(47);
     na_enum(vg_us_put / 1000);
+    na_eputs(bufaddr(vg_m_rjob), 24);
+    na_enum(vr_n_rec);
+    na_eput(47);
+    na_enum(vr_n_rec_wait);
+    na_eput(47);
+    na_enum(vr_n_rec_miss);
     na_eputs(bufaddr(vg_m_cpu), 16);
     na_enum(vg_cpu_ms(0));
     na_eput(47);

@@ -663,9 +663,13 @@ var vr_rawp: u64;
 // ring (pl_rec_post) before the batch is answered, and pl_admit takes each
 // sender from its job (pl_rec_take: by hash, spinning briefly for its
 // worker) instead of recovering it on the validator's thread; 99 when
-// there is none, it is not done yet, it is a keychain signature's or a 0x76
-// transaction's (whose sender only a front worker's call brings), and
-// pl_admit recovers it itself. The job then serves the mempool entry's classification too.
+// there is none, it is not done yet or it is a keychain signature's, and
+// pl_admit recovers it itself. A 0x76 transaction's comes from a job too
+// (a peer's, from the intake queue's posts): pl_admit asks only after
+// tx_direct_secp (a primitive secp256k1 signature, sg_user 0, as
+// recover_sender would leave it), and the worker ran the same
+// recover_sender on the same bytes (rcw_one, which flags a keychain one at
+// +56). The job then serves the mempool entry's classification too.
 var vr_pf_cur: u64;                // the batch's next job position
 var vr_pf_hi: u64;                 // and the end of its jobs
 var vr_rec_jp: u64;                // the job pl_rec_take last used + 1
@@ -736,7 +740,7 @@ fn pl_rec_batch() -> u64 {
         }
         return 99;
     }
-    if vr_on == 0 || rcw_n == 0 || vr_pf_cur >= vr_pf_hi || vr_pf_hi > rcw_post || pl_t >= POOL || TxType(po[pl_t]) == TxType.Tempo {
+    if vr_on == 0 || rcw_n == 0 || vr_pf_cur >= vr_pf_hi || vr_pf_hi > rcw_post || pl_t >= POOL {
         return 99;
     }
     // the batch's next job, as a rule; else a few after it
