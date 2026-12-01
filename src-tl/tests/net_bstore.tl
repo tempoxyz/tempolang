@@ -821,7 +821,10 @@ var tb_m_anc2: [u8; 48] = "ancestor certificates added";
             pr = 2;
         }
         rv_bf_tried = rv_bf_tried | (1 << pr);
-        rv_bf_st = 2;
+        // rv_bf_next_req left the request Want; the reply it sends makes it Sent
+        if rv_bf_st == RvBf.Want {
+            rv_bf_st = RvBf.Sent;
+        }
         rv_bf_peer = pr;
         rv_bf_dl = mem_add(now, RV_TMO);
         let bl = tb_len[h];
@@ -963,7 +966,13 @@ fn tb_local_walk() -> u64 {
     rv_bf_top = 0;
     rv_bf_cur = 0;
     rv_bf_phi = 0;
-    rv_bf_st = 0;
+    // a fresh process: back to Idle by RvBf's edges (Sent has none to Idle)
+    if rv_bf_st == RvBf.Sent {
+        rv_bf_st = RvBf.Want;
+    }
+    if rv_bf_st != RvBf.Idle {
+        rv_bf_st = RvBf.Idle;
+    }
     tb_check(rv_open(p, tb_slen(p, TB_PATHN)), 70);
     let h = 1;
     while h <= 1200 fuel 1200 {
@@ -1027,7 +1036,10 @@ fn tb_local_walk() -> u64 {
             pr = 2;
         }
         rv_bf_tried = rv_bf_tried | (1 << pr);
-        rv_bf_st = 2;
+        // rv_bf_next_req left the request Want; the reply it sends makes it Sent
+        if rv_bf_st == RvBf.Want {
+            rv_bf_st = RvBf.Sent;
+        }
         rv_bf_peer = pr;
         rv_bf_dl = now + RV_TMO;
         if rv_bf_next_req(now + 1) != 0 {
