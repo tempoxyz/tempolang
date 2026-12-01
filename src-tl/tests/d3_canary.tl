@@ -36,7 +36,20 @@ fn d3t_env(n: u64) -> u64 {
     v3p_canary = d3s_env(bufaddr(d3t_k_pc), 14, n, 0);
     // r3's catch-up under the stager (d3t_s_kind, d3t_s_pq, d3t_x_ro)
     d3t_xcan = d3s_env(bufaddr(d3t_k_s), 12, n, 0);
+    // the build worker's feed (node/state_disk3_r3.tl D3sFeed)
+    d3t_sfcan = d3s_env(bufaddr(d3t_k_sf), 12, n, 0);
     return 0;
+}
+
+// TL_D3SF_CAN=K, the build worker's feed (node/state_disk3_r3.tl d3sf_can):
+// 1 a fed value off by a bit (the load's hash finds it), 2 the same with
+// that check skipped, 3 an undo that sends nothing again, 4 a close that
+// ends the feed after r3_close
+var d3t_k_sf: [u8; 16] = "TL_D3SF_CAN=";
+var d3t_sfcan: u64;
+
+fn d3t_sf_can() -> u64 {
+    return d3t_sfcan;
 }
 
 fn d3t_sizes() -> u64 {

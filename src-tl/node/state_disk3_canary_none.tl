@@ -41,6 +41,12 @@ fn d3t_sizes() -> u64 {
     return 0;
 }
 
+// node/state_disk3_r3.tl: the build worker's feed canary (D3sFeed,
+// d3sf_can), read at r3's start
+fn d3t_sf_can() -> u64 {
+    return 0;
+}
+
 // the stager's copy of them at at, got of them (node/state_disk3_stx.tl)
 fn d3t_stx_bk(at: u64, got: u64) -> u64 {
     return 0;

@@ -880,8 +880,12 @@ fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
         let sz = 0;
         if kind == 4 && left >= 32 {
             sz = 32;
+        } else if kind == 7 && left >= 64 {
+            sz = 64;
         } else if kind == 1 && left >= 144 {
             sz = 144;
+        } else if kind == 5 && left >= 176 {
+            sz = 176;
         } else if kind == 3 && left >= 48 {
             // a code: stepped over (ovl_load checks its length again)
             let len = pf_r64(q, n, wadd(w, 40));
@@ -893,8 +897,11 @@ fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
                 return n;
             }
             sz = wadd(48, pad);
-        } else if kind == 2 && left >= 96 {
+        } else if (kind == 2 && left >= 96) || (kind == 6 && left >= 160) {
             sz = 96;
+            if kind == 6 {
+                sz = 160;
+            }
             rlp_copy_from(k, 832, wmul(m, 52), q, n, wadd(w, 8), 20);
             rlp_copy_from(k, 832, wadd(wmul(m, 52), 20), q, n, wadd(w, 32), 32);
             m = m + 1;
@@ -939,14 +946,19 @@ fn ovl_load(p: u64, n: u64) -> u64 {
             return IfRes.Invalid;
         }
         let kind = pf_r64(q, n, w);
-        if kind == 4 && left >= 32 {
+        let w0 = w;
+        if (kind == 4 && left >= 32) || (kind == 7 && left >= 64) {
             let e = d3_acct(mpt_sl(q, n, wadd(w, 8), 20));
             if v3t_aexists(e) == 1 {
                 d3_wrote();
                 d3s_akill(e, bufaddr(d3_kempty));
             }
-            w = wadd(w, 32);
-        } else if kind == 1 && left >= 144 {
+            if kind == 7 {
+                w = wadd(w, 64);
+            } else {
+                w = wadd(w, 32);
+            }
+        } else if (kind == 1 && left >= 144) || (kind == 5 && left >= 176) {
             let e1 = d3_acct(mpt_sl(q, n, wadd(w, 8), 20));
             if pf_r64(q, n, wadd(w, 40)) == 0 {
                 if v3t_aexists(e1) == 1 {
@@ -957,8 +969,12 @@ fn ovl_load(p: u64, n: u64) -> u64 {
                 d3_wrote();
                 d3s_aput(e1, 1, pf_r64(q, n, wadd(w, 32)), mpt_sl(q, n, wadd(w, 48), 32), mpt_sl(q, n, wadd(w, 80), 32), mpt_sl(q, n, wadd(w, 112), 32));
             }
-            w = wadd(w, 144);
-        } else if kind == 2 && left >= 96 {
+            if kind == 5 {
+                w = wadd(w, 176);
+            } else {
+                w = wadd(w, 144);
+            }
+        } else if (kind == 2 && left >= 96) || (kind == 6 && left >= 160) {
             let s = d3_slot(mpt_sl(q, n, wadd(w, 8), 20), mpt_sl(q, n, wadd(w, 32), 32));
             let a = v3t_sacct(s);
             let val = mpt_sl(q, n, wadd(w, 64), 32);
@@ -968,7 +984,11 @@ fn ovl_load(p: u64, n: u64) -> u64 {
                 d3_touch(a);
                 d3s_sput(s, val);
             }
-            w = wadd(w, 96);
+            if kind == 6 {
+                w = wadd(w, 160);
+            } else {
+                w = wadd(w, 96);
+            }
         } else if kind == 3 && left >= 48 {
             let len = pf_r64(q, n, wadd(w, 40));
             let pad = wmul(wadd(len, 7) / 8, 8);
@@ -987,6 +1007,11 @@ fn ovl_load(p: u64, n: u64) -> u64 {
             w = wadd(w, wadd(48, pad));
         } else {
             return IfRes.Invalid;
+        }
+        if d3sf_adgen != 0 {
+            // the take adopts what r3 was fed (node/state_disk3_r3.tl
+            // d3sf_load): the bytes it replays, checked against them
+            d3sf_replayed(q, n, w0, w);
         }
         d3c_n_lrec = wadd(d3c_n_lrec, 1);
         k = k + 1;

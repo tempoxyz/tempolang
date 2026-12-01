@@ -79,6 +79,7 @@ enum D3sProd {
     Warm = 8,              // d3s_warm
     Xcatch,            // d3s_xcatch
     Evict,             // d3s_evict
+    Feed,              // d3sf_send
 }
 
 var d3s_on: u64;
@@ -347,6 +348,7 @@ fn d3s_regp() -> u64 {
 }
 
 fn d3s_stop() -> u64 {
+    d3sf_lost();
     r3_stop(r3_prod(D3sProd.Stop));
     let w = 0;
     while w < 16 fuel 16 {
@@ -403,12 +405,14 @@ fn d3s_start() -> u64 {
     // before r3 starts: its workers inherit it
     r3_config_pf(d3s_env(bufaddr(d3s_k_pf), 12, n, 0));
     d3s_evk = d3s_env(bufaddr(d3s_k_evk), 15, n, 0);
+    d3sf_on = d3s_env(bufaddr(d3sf_k), 8, n, 0);
     d3s_evall = d3s_env(bufaddr(d3s_k_eva), 15, n, 0);
     // the test builds' canary (tests/d3_canary.tl d3t_r3_evcan)
     d3s_evcan = d3t_r3_evcan();
     // the test builds' canary knobs (tests/d3_canary.tl; a no-op in a node:
     // node/state_disk3_canary_none.tl)
     d3t_env(n);
+    d3sf_can = d3t_sf_can();
     // an "r3:" line of root timings every that many roots (0: none)
     r3_stat_every = d3s_env(bufaddr(d3s_k_st), 15, n, 0);
     // the warm-up's wait at open, ms (0: no warm-up)
@@ -643,6 +647,8 @@ fn d3s_sync() -> u64 {
     }
     d3s_np = n;
     d3s_top = top;
+    // a live feed was on the old position (node/state_disk3_r3.tl D3sFeed)
+    d3sf_void(D3SF_W_MOVED);
     return 0;
 }
 
@@ -650,6 +656,13 @@ fn d3s_sync() -> u64 {
 // position); else r3 was synced, which streamed the write with the rest.
 fn d3s_live() -> u64 {
     if d3s_up == 0 {
+        return 0;
+    }
+    if d3sf_adgen != 0 {
+        // the take adopts what the feed sent (d3sf_load): nothing streams
+        if d3s_top != d3_top() {
+            d3sf_rbad = wadd(d3sf_rbad, 1);
+        }
         return 0;
     }
     if d3s_top != d3_top() {
@@ -860,6 +873,9 @@ fn d3s_commit10(x: u64) -> u64 {
     }
     let rc = v3t_commit1(ow, x);
     if rc == 0 && d3s_np > 0 && d3s_p[0] == x {
+        if d3s_np == 1 {
+            d3sf_committed(x);
+        }
         let n = d3s_np;
         let i = 1;
         while i < n && i < D3_OV fuel D3_OV {
@@ -873,6 +889,487 @@ fn d3s_commit10(x: u64) -> u64 {
     }
     d3s_fins = wadd(d3s_fins, 1);
     return rc;
+}
+
+// --- the build worker's feed (D3sFeed, docs/engine/disk3_states.md machine 38) ---
+//
+// The persistent build worker (W, node/state_disk3_fx.tl) publishes its
+// block's write set in chunks while it executes: whole records (ovl_load's
+// kinds, and 5, 6, 7 with their hashed keys), cut at transaction
+// boundaries, and after them D3B_WEND, the bytes published (W its only
+// writer, forward only within a job). This process, r3's only producer
+// (d3s_own), forwards them into r3 as they appear (d3sf_feed, at its wait
+// points), so at the take r3 has hashed all but the tail; the take's load
+// (d3sf_load) gives the table the same records in the same order and r3
+// nothing again. While a feed is live r3 holds its base slot's state plus
+// what was fed, so it lives only while r3 is at the base: d3s_top and
+// d3_top the base, no close and no restart since the arm. Anything that
+// would move r3 ends it first (d3sf_moved: a move of the table's position,
+// d3s_sync; a close, d3s_post; a void the build worker's glue reports,
+// d3sf_void), which sends the fed keys again at their visible values
+// (d3s_flush_cap's capture, as a revert's); a restart forgets it (r3 starts
+// again from the table). The token waits in d3sf_tok between L's steps.
+session D3sFeed {
+    -> SfArmed by d3sf_arm;
+    SfArmed -> SfFeeding by d3sf_start;
+    SfFeeding: d3sf_fwd;
+    SfFeeding -> by d3sf_park;
+    -> SfFeeding by d3sf_unpark;
+    SfFeeding -> by d3sf_adopt;
+    SfFeeding -> by d3sf_undo;
+    SfFeeding -> by d3sf_forget;
+    parks d3sf_tok;
+}
+
+const D3SF_H0 = 0xCBF29CE484222325;
+// why a feed ended (d3sf_n's index)
+const D3SF_W_MOVED = 6;           // the table's position moved (d3s_sync)
+const D3SF_W_CLOSE = 7;           // a close (d3s_post)
+const D3SF_W_VOID = 8;            // the glue's void (taint, kill, a cut below the base, refused, abandoned)
+const D3SF_W_TAKE = 9;            // the take found r3 off the base, another job, or a bad record
+const D3SF_W_BAD = 10;            // a forward past the area or inside a record
+const D3SF_W_MISM = 11;           // the load replayed other bytes than were fed
+const D3SF_W_LOST = 12;           // r3 restarted (forgotten, nothing sent)
+
+var d3sf_tok: [u64; 1];
+var d3sf_k: [u8; 16] = "TL_D3SF=";
+var d3sf_on: u64;                 // TL_D3SF (0: d3sf_feed arms nothing)
+var d3sf_can: u64;                // the tests' canary (TL_D3SF_CAN, src-tl/tests/d3_canary.tl d3t_sf_can; 0 in a node): 1 a fed value off by a bit, which the load finds; 2 the same, its check skipped; 3 an undo that sends nothing again; 4 a close that undoes after r3_close
+var d3sf_ws: u64;                 // the job's write-set area (W's)
+var d3sf_cap: u64;                // its bytes
+var d3sf_gen: u64;                // the job's generation (the token's value)
+var d3sf_base: u64;               // the slot it builds on (V3T_NONE: the head)
+var d3sf_rs: u64;                 // r3's restarts at the arm
+var d3sf_bn: R3Close;             // r3's next close at the arm
+var d3sf_fed: u64;                // bytes forwarded
+var d3sf_h: u64;                  // their running hash
+var d3sf_adgen: u64;              // the job ovl_load is adopting (0: none): writes stream nothing
+var d3sf_rh: u64;                 // the bytes it replayed: their hash, their end
+var d3sf_rn: u64;
+var d3sf_rbad: u64;               // writes while adopting with r3 off the open slot
+var d3sf_cn: u64;                 // slot records fed since the arm (the canary's)
+var d3sf_hk: [u8; 32];
+var d3sf_hs: [u8; 32];
+var d3sf_cv: [u8; 32];
+// counters: 0 arms, 1 forwards, 2 records, 3 bytes, 4 adopted, 5 keys sent
+// again, 6..12 ends by why (D3SF_W_*), 13 forward ns, 14 arms refused (r3
+// not at the base)
+var d3sf_n: [u64; 16];
+
+fn d3sf_cnt(i: u64, v: u64) -> u64 {
+    if i < 16 {
+        d3sf_n[i] = wadd(d3sf_n[i], v);
+    }
+    return 0;
+}
+
+@total fn d3sf_stat(i: u64) -> u64 {
+    if i >= 16 {
+        return 0;
+    }
+    return d3sf_n[i];
+}
+
+// 1 when r3 is still where the live feed armed: its base, nothing closed or
+// restarted since.
+fn d3sf_ok() -> u64 {
+    if d3s_up != 1 || d3s_top != d3sf_base || d3s_bn != d3sf_bn || d3s_stat(6) != d3sf_rs {
+        return 0;
+    }
+    return 1;
+}
+
+fn d3sf_arm(ws: u64, cap: u64, base: u64, gen: u64) -> SfArmed {
+    if gen == 0 || ws == 0 || cap == 0 || d3sf_on != 1 || d3s_up != 1 {
+        return 0;
+    }
+    // r3 at the base, no block open (a base is sealed only after its
+    // root's close, so records from here are past it: r3's rings keep
+    // their order)
+    if d3s_top != base || d3_top() != base {
+        d3sf_cnt(14, 1);
+        return 0;
+    }
+    d3sf_ws = ws;
+    d3sf_cap = cap;
+    d3sf_base = base;
+    d3sf_gen = gen;
+    d3sf_rs = d3s_stat(6);
+    d3sf_bn = d3s_bn;
+    d3sf_fed = 0;
+    d3sf_h = D3SF_H0;
+    d3sf_cn = 0;
+    d3sf_cnt(0, 1);
+    return gen;
+}
+
+fn d3sf_start(a: SfArmed) -> SfFeeding {
+    return a;
+}
+
+fn d3sf_park(f: SfFeeding) -> u64 {
+    d3sf_tok[0] = f;
+    return 0;
+}
+
+fn d3sf_unpark() -> SfFeeding {
+    let t = d3sf_tok[0];
+    d3sf_tok[0] = 0;
+    return t;
+}
+
+// A record's bytes at w (left of them in the area): 0 when it is not one
+// (an unknown kind, or past left).
+@span(q, n) fn d3sf_rsz(q: u64, n: u64, w: u64, left: u64) -> u64 {
+    if left < 8 {
+        return 0;
+    }
+    let kind = pf_r64(q, n, w);
+    let sz = 0;
+    if kind == 1 {
+        sz = 144;
+    } else if kind == 2 {
+        sz = 96;
+    } else if kind == 4 {
+        sz = 32;
+    } else if kind == 5 {
+        sz = 176;
+    } else if kind == 6 {
+        sz = 160;
+    } else if kind == 7 {
+        sz = 64;
+    } else if kind == 3 && left >= 48 {
+        let len = pf_r64(q, n, wadd(w, 40));
+        if len > D3_CODE_CAP {
+            return 0;
+        }
+        sz = wadd(48, wmul(wadd(len, 7) / 8, 8));
+    }
+    if sz > left {
+        return 0;
+    }
+    return sz;
+}
+
+// h with the sz bytes at w mixed in (sz a multiple of 8: every record's is).
+@span(q, n) fn d3sf_mix(h: u64, q: u64, n: u64, w: u64, sz: u64) -> u64 {
+    let x = h;
+    if n < 8 {
+        return x;
+    }
+    let lim = n - 8;
+    let i = 0;
+    while i < sz && i < 8388608 fuel 1048576 {
+        let o = wadd(w, i);
+        if o > lim {
+            break;
+        }
+        x = wmul(x ^ pf_r64(q, n, o), 0x9E3779B97F4A7C15);
+        x = x ^ (x >> 31);
+        i = i + 8;
+    }
+    return x;
+}
+
+// ovl_load's replay of the bytes [w0, w) while it adopts (its check that
+// they are the bytes fed).
+@span(q, n) fn d3sf_replayed(q: u64, n: u64, w0: u64, w: u64) -> u64 {
+    if w < w0 {
+        return 0;
+    }
+    d3sf_rh = d3sf_mix(d3sf_rh, q, n, w0, w - w0);
+    d3sf_rn = w;
+    return 0;
+}
+
+// The record at w into r3 (its hashed keys taken from it, or made here for
+// ovl_dump's kinds 1, 2 and 4): 1 when the canary sent a value off by a bit.
+@span(q, n) fn d3sf_send(q: u64, n: u64, w: u64, kind: u64) -> u64 {
+    let p = r3_prod(D3sProd.Feed);
+    let hk = bufaddr(d3sf_hk);
+    let hs = bufaddr(d3sf_hs);
+    if kind == 4 || kind == 7 || kind == 1 || kind == 5 {
+        if kind == 7 {
+            v3t_cp32(hk, 32, 0, mpt_sl(q, n, wadd(w, 32), 32), 32, 0);
+        } else if kind == 5 {
+            v3t_cp32(hk, 32, 0, mpt_sl(q, n, wadd(w, 144), 32), 32, 0);
+        } else {
+            st_keccak256(mpt_sl(q, n, wadd(w, 8), 20), 20, hk);
+        }
+        if kind == 4 || kind == 7 || pf_r64(q, n, wadd(w, 40)) == 0 {
+            r3_delacct(p, hk);
+            return 0;
+        }
+        r3_acct(p, hk, pf_r64(q, n, wadd(w, 32)), mpt_sl(q, n, wadd(w, 48), 32), mpt_sl(q, n, wadd(w, 80), 32), mpt_sl(q, n, wadd(w, 112), 32));
+        return 0;
+    }
+    if kind == 2 || kind == 6 {
+        if kind == 6 {
+            v3t_cp32(hk, 32, 0, mpt_sl(q, n, wadd(w, 96), 32), 32, 0);
+            v3t_cp32(hs, 32, 0, mpt_sl(q, n, wadd(w, 128), 32), 32, 0);
+        } else {
+            st_keccak256(mpt_sl(q, n, wadd(w, 8), 20), 20, hk);
+            st_keccak256(mpt_sl(q, n, wadd(w, 32), 32), 32, hs);
+        }
+        let val = mpt_sl(q, n, wadd(w, 64), 32);
+        d3sf_cn = wadd(d3sf_cn, 1);
+        if d3sf_can != 0 && d3sf_can != 3 && d3sf_cn == 1 {
+            // the canary: a fed value off by a bit, its bytes unchanged
+            let cv = bufaddr(d3sf_cv);
+            v3t_cp32(cv, 32, 0, val, 32, 0);
+            pf_w8(cv, 32, 31, pf_r8(cv, 32, 31) ^ 1);
+            r3_slot(p, hk, hs, cv);
+            return 1;
+        }
+        r3_slot(p, hk, hs, val);
+    }
+    return 0;
+}
+
+// The area's records [d3sf_fed, end) forwarded into r3: 0, or 1 when end is
+// past the area or inside a record.
+fn d3sf_fwd(f: SfFeeding, end: u64) -> u64 {
+    if end < d3sf_fed || end > d3sf_cap {
+        return 1;
+    }
+    let t0 = r3s_now();
+    let n = d3sf_cap;
+    let q = d3_raw(d3sf_ws, n);
+    let w = d3sf_fed;
+    let h = d3sf_h;
+    let k = 0;
+    while w < end && k < 4294967296 fuel 4294967296 {
+        let sz = d3sf_rsz(q, n, w, end - w);
+        if sz == 0 {
+            d3sf_fed = w;
+            d3sf_h = h;
+            return 1;
+        }
+        if d3sf_send(q, n, w, pf_r64(q, n, w)) == 1 && d3sf_can == 1 {
+            // what was sent is not what the bytes say: the hash says so too
+            h = h ^ 1;
+        }
+        h = d3sf_mix(h, q, n, w, sz);
+        d3sf_cnt(2, 1);
+        w = wadd(w, sz);
+        k = k + 1;
+    }
+    d3sf_cnt(3, wsub(w, d3sf_fed));
+    d3sf_fed = w;
+    d3sf_h = h;
+    d3sf_cnt(1, 1);
+    d3sf_cnt(13, wsub(r3s_now(), t0));
+    return 0;
+}
+
+// The keys of the records fed sent again at their visible values (the
+// accounts a record destroyed rebuilt first, so their storage is the
+// store's again), through d3s_flush_cap.
+fn d3sf_resend() -> u64 {
+    if d3s_up != 1 {
+        return 0;
+    }
+    if d3s_ncap != 0 {
+        d3s_flush_cap();
+    }
+    let n = d3sf_cap;
+    let q = d3_raw(d3sf_ws, n);
+    let pass = 0;
+    while pass < 2 fuel 2 {
+        let w = 0;
+        let k = 0;
+        while w < d3sf_fed && w < n && k < 4294967296 fuel 4294967296 {
+            let sz = d3sf_rsz(q, n, w, d3sf_fed - w);
+            if sz == 0 {
+                break;
+            }
+            let kind = pf_r64(q, n, w);
+            let x = 0;
+            if kind == 4 || kind == 7 || ((kind == 1 || kind == 5) && pf_r64(q, n, wadd(w, 40)) == 0) {
+                if pass == 0 {
+                    x = (d3_acct(mpt_sl(q, n, wadd(w, 8), 20)) & D3S_E) | D3S_RB;
+                }
+            } else if pass == 1 && (kind == 1 || kind == 5) {
+                x = d3_acct(mpt_sl(q, n, wadd(w, 8), 20)) & D3S_E;
+            } else if pass == 1 && (kind == 2 || kind == 6) {
+                x = (d3_slot(mpt_sl(q, n, wadd(w, 8), 20), mpt_sl(q, n, wadd(w, 32), 32)) & D3S_E) | D3S_SLOT;
+            }
+            if x != 0 {
+                if d3s_ncap >= D3S_CAP {
+                    d3s_flush_cap();
+                }
+                d3s_push(x);
+                d3sf_cnt(5, 1);
+            }
+            w = wadd(w, sz);
+            k = k + 1;
+        }
+        // a destroyed account rebuilt before the writes that follow it
+        d3s_flush_cap();
+        pass = pass + 1;
+    }
+    return 0;
+}
+
+fn d3sf_clear() -> u64 {
+    d3sf_ws = 0;
+    d3sf_cap = 0;
+    d3sf_gen = 0;
+    d3sf_fed = 0;
+    return 0;
+}
+
+// A feed ended: what it fed sent again at the current position.
+fn d3sf_undo(f: SfFeeding, why: u64) -> u64 {
+    d3sf_cnt(why, 1);
+    if d3sf_can != 3 {
+        d3sf_resend();
+    }
+    return d3sf_clear();
+}
+
+// A feed r3 forgot (a restart: the new workers start from the table).
+fn d3sf_forget(f: SfFeeding) -> u64 {
+    d3sf_cnt(D3SF_W_LOST, 1);
+    return d3sf_clear();
+}
+
+fn d3sf_adopt(f: SfFeeding) -> u64 {
+    d3sf_cnt(4, 1);
+    return d3sf_clear();
+}
+
+// L's wait points (the build worker's glue, between its own steps): job gen's
+// records published up to end (D3B_WEND, read before them) in the area ws
+// (cap bytes), the job building on slot base, forwarded into r3. The bytes
+// fed so far (0: none, r3 not at the base yet, or the feed off).
+fn d3sf_feed(ws: u64, cap: u64, end: u64, base: u64, gen: u64) -> u64 {
+    let f = d3sf_unpark();
+    if f == 0 {
+        return d3sf_begin(ws, cap, end, base, gen);
+    }
+    if gen != d3sf_gen || ws != d3sf_ws || cap != d3sf_cap {
+        return d3sf_undo(f, D3SF_W_VOID);
+    }
+    if d3sf_ok() == 0 {
+        return d3sf_undo(f, D3SF_W_MOVED);
+    }
+    if d3sf_fwd(f, end) != 0 {
+        return d3sf_undo(f, D3SF_W_BAD);
+    }
+    d3sf_park(f);
+    return d3sf_fed;
+}
+
+fn d3sf_begin(ws: u64, cap: u64, end: u64, base: u64, gen: u64) -> u64 {
+    let a = d3sf_arm(ws, cap, base, gen);
+    if a == 0 {
+        return 0;
+    }
+    let f = d3sf_start(a);
+    if f == 0 {
+        return 0;
+    }
+    if d3sf_fwd(f, end) != 0 {
+        return d3sf_undo(f, D3SF_W_BAD);
+    }
+    d3sf_park(f);
+    return d3sf_fed;
+}
+
+// The live feed ended by why (the glue's void, or this file's moves):
+// what it fed sent again.
+fn d3sf_void(why: u64) -> u64 {
+    if d3sf_adgen != 0 {
+        return 0;
+    }
+    let f = d3sf_unpark();
+    if f == 0 {
+        return 0;
+    }
+    return d3sf_undo(f, why);
+}
+
+// r3 restarted (d3s_stop, d3s_xrestart): the live feed forgotten.
+fn d3sf_lost() -> u64 {
+    let f = d3sf_unpark();
+    if f == 0 {
+        return 0;
+    }
+    return d3sf_forget(f);
+}
+
+// d3s_commit10 made slot x the head: a feed on x is on the head now.
+fn d3sf_committed(x: u64) -> u64 {
+    if d3sf_tok[0] != 0 && d3sf_base == x {
+        d3sf_base = V3T_NONE;
+    }
+    return 0;
+}
+
+// The take: write set gen (n bytes at p) loaded into the open block (opened on
+// the feed's base, nothing written in it yet). With the feed live there, its
+// tail forwarded, the load adopts what r3 was fed: the table's writes stream
+// nothing, and r3's position is the open slot. Else the plain load (a live
+// feed ended first). ovl_load's result.
+fn d3sf_load(p: u64, n: u64, gen: u64) -> u64 {
+    let f = d3sf_unpark();
+    if f == 0 {
+        return ovl_load(p, n);
+    }
+    let o = v3t_open_slot();
+    if gen != d3sf_gen || p != d3sf_ws || n > d3sf_cap || d3sf_ok() == 0 || o >= D3_OV || v3t_par(o) != d3sf_base || v3t_ov_alist(o) != 0 || v3t_ov_slist(o) != 0 || d3s_np >= D3_OV {
+        d3sf_undo(f, D3SF_W_TAKE);
+        return ovl_load(p, n);
+    }
+    if d3sf_fwd(f, n) != 0 {
+        d3sf_undo(f, D3SF_W_BAD);
+        return ovl_load(p, n);
+    }
+    // r3 at the open slot (d3s_sync's bookkeeping, nothing streamed)
+    let np = d3s_np;
+    if np >= D3_OV {
+        d3sf_undo(f, D3SF_W_TAKE);
+        return ovl_load(p, n);
+    }
+    d3s_p[np] = o;
+    d3s_np = np + 1;
+    d3s_top = o;
+    d3sf_rh = D3SF_H0;
+    d3sf_rn = 0;
+    d3sf_rbad = 0;
+    d3sf_adgen = gen;
+    let rc = ovl_load(p, n);
+    d3sf_adgen = 0;
+    if rc == IfRes.Ok && d3sf_rn == n && n == d3sf_fed && d3sf_rbad == 0 && (d3sf_rh == d3sf_h || d3sf_can == 2) {
+        d3sf_adopt(f);
+        return rc;
+    }
+    // not the records fed: the fed keys and the slot's sent again
+    d3sf_undo(f, D3SF_W_MISM);
+    if d3s_up == 1 && v3t_open_slot() == o {
+        d3s_ncap = 0;
+        d3s_cap_slot(o);
+        d3s_flush_cap();
+    }
+    return rc;
+}
+
+// The first record boundary at or past t in the n bytes at p (n when none):
+// tests cut a write set into slices with it.
+fn d3sf_cut(p: u64, n: u64, t: u64) -> u64 {
+    let q = d3_raw(p, n);
+    let w = 0;
+    let k = 0;
+    while w < t && w < n && k < 4294967296 fuel 4294967296 {
+        let sz = d3sf_rsz(q, n, w, n - w);
+        if sz == 0 {
+            return n;
+        }
+        w = wadd(w, sz);
+        k = k + 1;
+    }
+    return w;
 }
 
 // --- roots ----------------------------------------------------------------------------
@@ -1003,6 +1500,7 @@ const D3S_E_XVIEW = 124;           // TL_D3X_SETTLE=stream: the validator's view
 // (node/state_disk3_xe.tl d3e_xpath); the kept slots and the path stream
 // at the next sync, as after any restart.
 fn d3s_xrestart() -> u64 {
+    d3sf_lost();
     r3_stop(r3_prod(D3sProd.Stop));
     // the first step that failed (one exit for them all)
     let e = 0;
@@ -1102,6 +1600,12 @@ var d3s_m_xr: [u8; 32] = "state_disk3: r3 restart ";
 // it (r3 keeps the last 64).
 fn d3s_post() -> R3Close {
     d3_owner();
+    // a close holds no fed records (the take's adopted them, else they go
+    // first: an undo after r3_close would leave them in this close's root;
+    // TL_D3SF_CAN=4 does that, which tests must catch)
+    if d3sf_can != 4 {
+        d3sf_void(D3SF_W_CLOSE);
+    }
     let dch = 0;
     if d3x_on == 1 {
         // the stager's store: r3 is not restarted (its workers would read
@@ -1136,6 +1640,9 @@ fn d3s_post() -> R3Close {
     d3s_ctop = d3_top();
     d3s_cbn = d3s_bn;
     r3_close(r3_prod(D3sProd.Close), d3s_bn);
+    if d3sf_can == 4 {
+        d3sf_void(D3SF_W_CLOSE);
+    }
     let bn = d3s_bn;
     d3s_bn = wadd(d3s_bn, 1);
     d3s_evict();

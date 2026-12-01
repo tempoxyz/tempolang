@@ -289,6 +289,72 @@ kid_runs() {
     fi
   done
 }
+# The build worker's feed (W2, node/state_disk3_r3.tl D3sFeed, TL_D3SF=1),
+# driven by src-tl/tests/d3c_front.tl's TL_D3SF_T over the build child:
+# each child's write set is fed into r3 at the position the child built on,
+# before its block opens, in three slices cut at record boundaries (as the
+# build worker's chunks), and the load adopts it (1: the table's writes
+# stream nothing, the tail is fed at the take); or it is fed and given up,
+# by a void (2) or by a close at the base (3), which ends it first, with
+# r3's root at the base taken before the feed and after it equal (every
+# key sent again; else exit 79). Every G, E, R and C line alike with full
+# mode, at r3 inline, 2 workers and 2 with the stager, with the adopts (1)
+# or ends (2, 3) counted and no mismatch; and as 1 with the write set in
+# the kinds that carry their hashed keys (4: the build worker's 5, 6, 7).
+# And fed at the base (whether or not it was rooted before its seal), then rooted there twice:
+# the first close ends the feed before r3_close, so both roots are equal
+# (5); its canary, the undo after r3_close (TL_D3SF_CAN=4), is caught.
+# Canaries: a fed value off by a bit (TL_D3SF_CAN=1) is found by the load's
+# hash and every key sent again: alike; the same with the check skipped (2)
+# is caught; an undo that sends nothing again (3) is caught. FEED_ONLY=1:
+# only these.
+feedv() { grep '^feed ' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
+feed_can() { # env...: 0 when the run differs from full mode or fails
+  cp --sparse=always "$W/a.v2" "$W/k.v2"; rm -f "$W/k.v2.wal"
+  local rk=0
+  env TL_D3C_T=1 "$@" "$W/s3" "$STEPS" "$KS" 0 16 "$W/k.v2" 1 < "$W/g.lines" > "$W/kd.out" 2>&1 || rk=$?
+  [ "$rk" != 0 ] && return 0
+  diff <(grep '^[GERC] ' "$W/kf.out") <(grep '^[GERC] ' "$W/kd.out") > /dev/null && return 1
+  return 0
+}
+feed_runs() {
+  for KS in $(seq 1 "$SEEDS"); do
+    "$W/sf" "$STEPS" "$KS" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/kf.out" || bad "feed seed $KS: full run exit $?"
+    for e in "TL_D3_R3_W=0" "TL_D3_R3_W=2" "TL_D3_R3_W=2 TL_D3_STX=1"; do
+      for t in 1 2 3 4 5; do
+        tag="feed $t seed $KS $e"
+        # shellcheck disable=SC2086
+        if kid_one "$tag" "$W/kf.out" 1 TL_D3_R3=1 TL_D3SF=1 TL_D3SF_T=$t $e; then
+          ad=$(feedv "$W/kd.out" adopted); vo=$(feedv "$W/kd.out" void)
+          mi=$(feedv "$W/kd.out" mism); lo=$(kidv "$W/kd.out" kid loaded)
+          if { [ "$t" = 1 ] || [ "$t" = 4 ]; } && [ "${ad:-0}" -ge 10 ] && [ "${mi:-1}" = 0 ] && [ "$ad" -ge $((${lo:-0} - 2)) ]; then
+            cmp_runs "$tag: $ad of $lo loaded write sets adopted ($(feedv "$W/kd.out" recs) records fed, $(feedv "$W/kd.out" take) refused at the take, $(feedv "$W/kd.out" moved) ended by a move)" "$W/kf.out" "$W/kd.out"
+          elif [ "$t" = 5 ] && [ "$(feedv "$W/kd.out" close)" -ge 10 ] && [ "${ad:-1}" = 0 ]; then
+            cmp_runs "$tag: $(feedv "$W/kd.out" close) fed at the base and ended by a close there: the two roots equal" "$W/kf.out" "$W/kd.out"
+          elif [ "$t" != 1 ] && [ "$t" != 4 ] && [ "$(feedv "$W/kd.out" void)$(feedv "$W/kd.out" close)" != 00 ] && [ "${ad:-1}" = 0 ] && [ "$(feedv "$W/kd.out" resent)" -ge 10 ]; then
+            cmp_runs "$tag: $(feedv "$W/kd.out" void) voided, $(feedv "$W/kd.out" close) ended by a close, $(feedv "$W/kd.out" resent) keys sent again, the base's root unmoved" "$W/kf.out" "$W/kd.out"
+          else bad "$tag: $(grep '^feed ' "$W/kd.out") $(grep '^kid ' "$W/kd.out" | cut -c1-80)"; fi
+        fi
+      done
+    done
+  done
+  local c2=0 c3=0 c4=0
+  for KS in 1 2 3; do
+    "$W/sf" "$STEPS" "$KS" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/kf.out" || :
+    if kid_one "feed canary 1 seed $KS" "$W/kf.out" 1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3SF=1 TL_D3SF_T=1 TL_D3SF_CAN=1; then
+      mi=$(feedv "$W/kd.out" mism)
+      if [ "${mi:-0}" -ge 1 ]; then
+        cmp_runs "feed: a fed value off by a bit found by the load's hash in $mi blocks, sent again (seed $KS)" "$W/kf.out" "$W/kd.out"
+      else bad "feed canary 1 seed $KS: $(grep '^feed ' "$W/kd.out")"; fi
+    fi
+    feed_can TL_D3_R3=1 TL_D3_R3_W=2 TL_D3SF=1 TL_D3SF_T=1 TL_D3SF_CAN=2 && c2=$((c2 + 1))
+    feed_can TL_D3_R3=1 TL_D3_R3_W=2 TL_D3SF=1 TL_D3SF_T=2 TL_D3SF_CAN=3 && c3=$((c3 + 1))
+    feed_can TL_D3_R3=1 TL_D3_R3_W=2 TL_D3SF=1 TL_D3SF_T=5 TL_D3SF_CAN=4 && c4=$((c4 + 1))
+  done
+  [ "$c2" -ge 1 ] && ok "feed: a fed value off by a bit with the load's check skipped caught in $c2 of 3 seeds" || bad "feed: the unchecked-adopt canary not caught"
+  [ "$c3" -ge 1 ] && ok "feed: an undo that sends nothing again caught in $c3 of 3 seeds" || bad "feed: the no-resend canary not caught"
+  [ "$c4" -ge 1 ] && ok "feed: a close that ends the feed after r3_close caught in $c4 of 3 seeds" || bad "feed: the late-undo canary not caught"
+}
 # verifier workers (W1, node/state_disk3_par.tl, driven by
 # src-tl/tests/d3w_front.tl): N = 2..4 forked workers read every key the
 # workload can touch through their base (the stager's ring entries of the
@@ -568,6 +634,11 @@ if [ -n "${XREST_ONLY:-}" ]; then
   echo "state_disk3: $PASS passed, $FAIL failed"
   [ "$FAIL" = 0 ]
   exit
+fi
+if [ -n "${FEED_ONLY:-}" ]; then
+  feed_runs
+  echo "state_disk3: $PASS passed, $FAIL failed"
+  [ "$FAIL" = 0 ]; exit
 fi
 if [ -n "${KID_ONLY:-}" ]; then
   kid_runs
@@ -1338,6 +1409,7 @@ else bad "wrap: $(grep '^FAIL' "$W/wrap.out" | head -n 3 | tr '
 fi
 if [ -z "${PART:-}" ]; then
   kid_runs
+  feed_runs
   par_runs
 fi
 echo "state_disk3: $PASS passed, $FAIL failed"

@@ -71,6 +71,26 @@ var dkc_miss: u64;                // their reads that missed the table
 var dkc_kept: u64;                // the claims that kept the validator's view
 var dkc_unhold: u64;              // and of them those a read moved on
 var dkc_wbytes: u64;
+// TL_D3SF_T (node/state_disk3_r3.tl's D3sFeed, with TL_D3SF=1): each loaded
+// write set fed into r3 before its block opens, in three slices at record
+// boundaries (as a build worker's chunks), the rest at the load, which
+// adopts them (1); or fed and then given up (2: voided; 3: a close at the
+// base, which voids it first), r3 rooted at the base before the feed and
+// after it, the two roots equal (exit 79 when not: a key fed and not sent
+// again), then the plain load; or fed with no close at the base since it
+// was sealed, then rooted there twice, the first close ending the feed:
+// both roots equal (5: a close's root holds no fed record); or as 1 with the write set first rewritten
+// into the kinds that carry their hashed keys (5, 6, 7: the build worker's),
+// which the feed sends without hashing and ovl_load loads (4).
+// "feed arms= ..." with the kid line.
+var dkc_ksf: [u8; 16] = "TL_D3SF_T=";
+var dkc_sf: u64;
+var dkc_sfgen: u64;
+var dkc_hb: u64;                  // TL_D3SF_T=4: the write set with hashed keys (private)
+var dkc_hn: u64;                  // its bytes (0: the child's is loaded)
+var dkc_ra: [u8; 32];
+var dkc_rb: [u8; 32];
+var dkc_m_sf: [u8; 48] = "feed: r3's root at the base moved at step ";
 // the watchers (TL_D3C_T=2)
 const DKC_NK = 17408;             // keys at most: 256 accounts, 256 x 64 slots, 512 genesis slots
 const DKC_VB = 139264;            // DKC_NK * 8
@@ -100,6 +120,51 @@ var dkc_bv: [u8; 96];
     return mpt_sl(dkc_cp, DKC_CB, 0, DKC_CB);
 }
 
+@span(return, DKC_WB) fn dkc_h() -> u64 {
+    if dkc_hb == 0 {
+        exit(95);
+    }
+    return mpt_sl(dkc_hb, DKC_WB, 0, DKC_WB);
+}
+
+// The child's write set (wn bytes) rewritten into dkc_h with hashed keys
+// (kinds 1, 2, 4 to 5, 6, 7; codes as they are): its bytes, or DKC_WB + 1
+// when it does not fit.
+fn dkc_hashed(wn: u64) -> u64 {
+    let q = dkc_w();
+    let o = dkc_h();
+    let w = 0;
+    let e = 0;
+    let k = 0;
+    while w < wn && wn <= DKC_WB && k < 4294967296 fuel 4294967296 {
+        let sz = d3sf_rsz(q, DKC_WB, w, wn - w);
+        if sz == 0 || wadd(e, wadd(sz, 64)) > DKC_WB {
+            return DKC_WB + 1;
+        }
+        let kind = pf_r64(q, DKC_WB, w);
+        rlp_copy_from(o, DKC_WB, e, q, DKC_WB, w, sz);
+        if kind == 1 {
+            pf_w64(o, DKC_WB, e, 5);
+            st_keccak256(mpt_sl(q, DKC_WB, wadd(w, 8), 20), 20, mpt_sl(o, DKC_WB, wadd(e, 144), 32));
+            e = wadd(e, 176);
+        } else if kind == 2 {
+            pf_w64(o, DKC_WB, e, 6);
+            st_keccak256(mpt_sl(q, DKC_WB, wadd(w, 8), 20), 20, mpt_sl(o, DKC_WB, wadd(e, 96), 32));
+            st_keccak256(mpt_sl(q, DKC_WB, wadd(w, 32), 32), 32, mpt_sl(o, DKC_WB, wadd(e, 128), 32));
+            e = wadd(e, 160);
+        } else if kind == 4 {
+            pf_w64(o, DKC_WB, e, 7);
+            st_keccak256(mpt_sl(q, DKC_WB, wadd(w, 8), 20), 20, mpt_sl(o, DKC_WB, wadd(e, 32), 32));
+            e = wadd(e, 64);
+        } else {
+            e = wadd(e, sz);
+        }
+        w = wadd(w, sz);
+        k = k + 1;
+    }
+    return e;
+}
+
 @span(return, DKC_WB) fn dkc_w() -> u64 {
     if dkc_wb == 0 {
         exit(95);
@@ -119,6 +184,11 @@ fn dkc_init() -> u64 {
         dkc_vh = mpt_block(DKC_VB, 1);
     }
     dkc_wev = d3_env_num(bufaddr(dkc_kwev), 11, 0, 0);
+    dkc_sf = d3_env_num(bufaddr(dkc_ksf), 10, 0, 0);
+    if dkc_sf == 4 {
+        dkc_hb = mpt_block(DKC_WB, 1);
+    }
+
     dkc_bn = d3_env_num(bufaddr(dkc_bk), 13, 0, 0);
     if dkc_bn != 0 && dkc_cp == 0 {
         dkc_cp = v2l_shm(DKC_CB);
@@ -586,6 +656,10 @@ fn d_kid(step: u64) -> u64 {
     dkc_forks = wadd(dkc_forks, 1);
     let code = dkc_wait(pid);
     d3c_reaped();
+    let gen = 0;
+    if code == 0 && dkc_sf != 0 {
+        gen = dkc_feed();
+    }
     bk_state_begin_block(step, 0);
     if code == 81 {
         dkc_moved = wadd(dkc_moved, 1);
@@ -602,7 +676,13 @@ fn d_kid(step: u64) -> u64 {
     }
     let c = dkc_c();
     let wn = pf_r64(c, DKC_CB, 0);
-    if wn > DKC_WB || ovl_load(dkc_w(), wn) != IfRes.Ok {
+    let lp = dkc_w();
+    let ln = wn;
+    if dkc_sf == 4 && gen != 0 {
+        lp = dkc_h();
+        ln = dkc_hn;
+    }
+    if wn > DKC_WB || d3sf_load(lp, ln, gen) != IfRes.Ok {
         put_num(step);
         put(10);
         flush();
@@ -625,6 +705,93 @@ fn d_kid(step: u64) -> u64 {
     dkc_wbytes = wadd(dkc_wbytes, wn);
     dkc_loaded = wadd(dkc_loaded, 1);
     return 1;
+}
+
+// The child's write set fed into r3 at the position it built on (TL_D3SF_T):
+// its generation.
+fn dkc_feed() -> u64 {
+    let wn = pf_r64(dkc_c(), DKC_CB, 0);
+    if wn > DKC_WB {
+        return 0;
+    }
+    dkc_sfgen = wadd(dkc_sfgen, 1);
+    let gen = dkc_sfgen;
+    let base = d3_top();
+    let w = dkc_w();
+    let m = wn;
+    if dkc_sf == 4 {
+        m = dkc_hashed(wn);
+        if m > DKC_WB {
+            return 0;
+        }
+        w = dkc_h();
+        dkc_hn = m;
+    }
+    let given = 0;
+    if (dkc_sf == 2 || dkc_sf == 3) && d3s_stat(0) == 1 {
+        given = 1;
+        d3s_root(bufaddr(dkc_ra));
+    }
+    let k = 1;
+    while k < 4 fuel 4 {
+        d3sf_feed(w, DKC_WB, d3sf_cut(w, m, wmul(m, k) / 4), base, gen);
+        k = k + 1;
+    }
+    if dkc_sf == 5 && d3s_stat(0) == 1 {
+        d3sf_feed(w, DKC_WB, m, base, gen);
+        d3s_root(bufaddr(dkc_rb));
+        d3s_root(bufaddr(dkc_ra));
+        if v3t_eq32(bufaddr(dkc_ra), 32, 0, bufaddr(dkc_rb), 32, 0) == 0 {
+            flush();
+            d3_say(bufaddr(dkc_m_sf), 48);
+            put_num(dkc_sfgen);
+            put(10);
+            flush();
+            exit(79);
+        }
+        return 0;
+    }
+    if given == 0 {
+        return gen;
+    }
+    d3sf_feed(w, DKC_WB, m, base, gen);
+    if dkc_sf == 2 {
+        d3sf_void(D3SF_W_VOID);
+    }
+    d3s_root(bufaddr(dkc_rb));
+    if v3t_eq32(bufaddr(dkc_ra), 32, 0, bufaddr(dkc_rb), 32, 0) == 0 {
+        flush();
+        d3_say(bufaddr(dkc_m_sf), 48);
+        put_num(dkc_sfgen);
+        put(10);
+        flush();
+        exit(79);
+    }
+    return 0;
+}
+
+var dkc_sfw: [u8; 192] = "feed arms=| fwd=| recs=| bytes=| adopted=| resent=| moved=| close=| void=| take=| bad=| mism=| lost=| fwd_us=| refused=|";
+
+fn dkc_feed_line() -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < 15 fuel 15 {
+        while i < 192 && dkc_sfw[i] != '|' && dkc_sfw[i] != 0 fuel 192 {
+            put(dkc_sfw[i]);
+            i = i + 1;
+        }
+        if i < 192 {
+            i = i + 1;
+        }
+        let v = d3sf_stat(k);
+        if k == 13 {
+            v = d3sf_stat(13) / 1000;
+        }
+        put_num(v);
+        k = k + 1;
+    }
+    put(10);
+    return 0;
 }
 
 // "kid forks= loaded= moved= hs= other= last= slots= ring= pre_us= pre_ops=
@@ -658,6 +825,9 @@ fn dkc_line() -> u64 {
         k = k + 1;
     }
     put(10);
+    if dkc_sf != 0 {
+        dkc_feed_line();
+    }
     return flush();
 }
 

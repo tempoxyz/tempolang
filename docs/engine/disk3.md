@@ -1583,6 +1583,58 @@ off by default. What would make the take nearly free and the base free is the st
   at; `v3t_afill`/`v3t_sfill`, store/v3_rt.tl:1137 and 1483, when the store's epoch is unchanged), or the
   cache keeps a miss across epochs while no commit wrote the key (its table stamp) or wiped its account.
 
+### 12.1 Feeding r3 while a build worker executes (W2, D3sFeed, TL_D3SF=1; node/state_disk3_r3.tl d3sf_*)
+
+The persistent build worker (W3, TL_D3_PW) builds the next block in another process (W) while the validator (L) goes on; its take loads W's write set and roots it with r3, all on L's path. r3's
+rings keep one producer, L. W publishes its write set in chunks while it executes: whole records cut at
+transaction boundaries, in ovl_load's format, with kinds 5, 6 and 7 carrying their hashed keys (an account 176
+bytes: kind 1's fields, then its hk at 144; a slot 160: kind 2's, then the account's hk at 96 and the slot's at
+128; a destroy 64: kind 4's, then the hk at 32), destroys, codes, accounts and slots in that order within a
+chunk. W writes D3B_WEND (the bytes published) after the chunk's bytes; it has one writer and only moves forward
+within a job. L calls d3sf_feed (the area, its capacity, D3B_WEND as read, the job's base slot, its generation) at
+its wait points. While r3 is at the base (d3s_top and d3_top are the base, with no block open, no close and no
+restart since the arm), it forwards the new records through r3_acct, r3_slot and r3_delacct, in order, and keeps
+a running hash of their bytes. At the take the block opens on the base and d3sf_load replaces ovl_load: it
+forwards the tail, moves r3's position to the open slot without streaming anything, then runs ovl_load. That gives
+the table the same records in the same order, and while it adopts, the table's writes stream nothing
+(d3s_live). ovl_load hashes the bytes it replays. A different length or hash ends the adopt: every fed key and
+every key of the slot goes to r3 again at its visible value.
+
+A live feed waits in d3sf_tok (session D3sFeed: arm, start, forward as a use, park and unpark, then adopt, undo or
+forget). Anything that would move r3 away from the base ends it first by an undo, which sends the fed keys again
+at their visible values through d3s_flush_cap's capture, destroyed accounts rebuilt first. The causes are:
+
+- a move of the table's position (the end of d3s_sync);
+- a close (the start of d3s_post);
+- the glue's d3sf_void, for a job given up, refused, tainted or killed, or cut below its base.
+
+A restart (d3s_stop, d3s_xrestart) forgets it: the new workers start from the table. A commit of the base itself
+keeps it, because the base becomes the head and r3 does not move (d3sf_committed).
+
+Tested in tests/node/state_disk3/run.sh (FEED_ONLY=1) over src-tl/tests/d3c_front.tl's build child, with
+TL_D3SF_T set to:
+
+- 1: the child's write set is fed in three slices at record boundaries before its block opens, and the load
+  adopts it with the tail;
+- 2: the write set is fed, then voided;
+- 3: the write set is fed, then a close at the base ends it. In 2 and 3, r3's root at the base is the same before
+  and after (exit 79 otherwise);
+- 4: as 1, with the write set in kinds 5, 6 and 7.
+- 5: the write set is fed with no root required at the base, then the base is rooted twice; the first close ends
+  the feed before r3_close, so the two roots are equal (exit 79 otherwise).
+
+Every R and C line matches full mode at r3 inline, at 2 workers, and at 2 workers with the stager. There are four
+canaries:
+
+- TL_D3SF_CAN=1: a fed value off by a bit is found by the load's hash, every key is sent again, and the run
+  matches;
+- TL_D3SF_CAN=2: the same with the check skipped is caught;
+- TL_D3SF_CAN=3: an undo that sends nothing again is caught.
+- TL_D3SF_CAN=4: a close that ends the feed after r3_close (its root holds fed records) is caught.
+
+The glue's calls (d3sf_feed at the voter's loop and at ovl_pw_wait's slices, d3sf_load in the take, d3sf_void on
+the job's void events) come with the persistent worker's landing. Until then nothing in a node calls d3sf_feed.
+
 ## 13. The xe seam: disk3 as xe's cold tier
 
 The in-memory execution engine xe keeps the tip of every key it touches in its own arenas, so disk3 makes no
