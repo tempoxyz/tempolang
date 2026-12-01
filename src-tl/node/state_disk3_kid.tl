@@ -90,7 +90,13 @@ session D3cKid {
 
 var d3c_tok: [u64; 1];
 var d3c_slot: u64;                 // the child's v2 reader slot (v2e_reserve's id + 1, 0 none)
-var d3c_armed: u64;                // 1 from an arm to its release
+// A child: armed from d3c_arm to its release (d3c_unpin).
+machine D3cArm {
+    Idle, Armed;
+    Idle -> Armed;
+    * -> Idle;
+}
+var d3c_armed: D3cArm;
 var d3c_cpid: u64;                 // the parked child's pid
 var d3c_xb: u64;                   // D3C_XB bytes, private
 var d3c_path: [u64; 1040];         // the path from the committed head to P, oldest first
@@ -103,11 +109,22 @@ var d3c_xn: u64;                   // export bytes
 var d3c_xo: u64;                   // export ops
 var d3c_kid: u64;                  // 1 in a claimed child
 var d3c_wp0: u64;                  // the child: the base's last write position
-var d3c_sealed: u64;
+// The child's block: open, or sealed once (d3c_seal keeps its digest).
+machine D3cSeal {
+    Open, Sealed;
+    Open -> Sealed;
+}
+var d3c_sealed: D3cSeal;
 var d3c_sdig: [u8; 32];
 var d3c_pdig: [u8; 33280];         // per path slot: its digest at the arm
 var d3c_nc: u64;                   // path slots committed since the arm
-var d3c_taint: u64;                // 1: something off the path committed while the child was armed
+// Since the arm: only the path committed, or something off it (d3c_commit).
+machine D3cPath {
+    Clean, Tainted;
+    Clean -> Tainted;
+    * -> Clean;
+}
+var d3c_taint: D3cPath;
 // The build child's canaries live in the test builds only
 // (tests/d3_canary.tl d3t_c_*; node/state_disk3_canary_none.tl here).
 var d3c_ob: [u8; 192];
@@ -168,7 +185,13 @@ const D3C_LGS = 96;
 var d3c_lg: u64;                   // D3C_LGB bytes, shared
 var d3c_lgon: u64;                 // TL_D3_KFOLD
 var d3c_klg: [u8; 16] = "TL_D3_KFOLD=";
-var d3c_flive: u64;                // 1 from an arm until the next: the log may be folded
+// The fill log: foldable from an arm (with a log) until the next arm.
+machine D3cFold {
+    Dead, Live;
+    Dead -> Live;
+    * -> Dead;
+}
+var d3c_flive: D3cFold;
 var d3c_fpos: u64;                 // the validator: bytes of the log folded
 var d3c_lgend: u64;                // the child: its log's end
 var d3c_n_lg: u64;                 // the child: records logged
@@ -421,7 +444,7 @@ fn d3c_refuse() -> u64 {
 // does not fit, or no reader slot is free.
 fn d3c_arm(d32: u64) -> D3cArmed {
     d3_init();
-    if v3t_isown() == 0 || d3_store != 1 || d3c_armed != 0 || d3c_tok[0] != 0 || d3c_slot == 0 || d3c_xb == 0 {
+    if v3t_isown() == 0 || d3_store != 1 || d3c_armed != D3cArm.Idle || d3c_tok[0] != 0 || d3c_slot == 0 || d3c_xb == 0 {
         d3c_refuse();
         return 0;
     }
@@ -504,16 +527,16 @@ fn d3c_arm(d32: u64) -> D3cArmed {
         j = j + 1;
     }
     d3c_nc = 0;
-    d3c_taint = 0;
-    d3c_armed = 1;
+    d3c_taint = D3cPath.Clean;
+    d3c_armed = D3cArm.Armed;
     // the fill log empty for this child (written before the fork), the
     // last child's view words counted first
-    d3c_flive = 0;
+    d3c_flive = D3cFold.Dead;
     d3c_kview_take();
     if d3c_lg != 0 {
         pf_w64(mpt_sl(d3c_lg, D3C_LGB, 0, D3C_LGB), D3C_LGB, 0, D3C_LG0);
         d3c_fpos = D3C_LG0;
-        d3c_flive = 1;
+        d3c_flive = D3cFold.Live;
     }
     d3c_n_arm = wadd(d3c_n_arm, 1);
     d3c_n_ring = wadd(d3c_n_ring, k);
@@ -564,7 +587,7 @@ fn d3c_release(a: D3cArmed) -> u64 {
 // the store at a view of its own with the stager) is kept as it was.
 fn d3c_unpin() -> u64 {
     d3c_unpin_slot(d3c_slot);
-    d3c_armed = 0;
+    d3c_armed = D3cArm.Idle;
     return 0;
 }
 
@@ -605,7 +628,7 @@ fn d3c_reaped() -> u64 {
 // set (ovl_load answers IfRes.Invalid until the next arm), since an epoch
 // pinned after this commit would not be a prefix of its path.
 fn d3c_commit(x: u64) -> u64 {
-    if (d3c_armed == 0 && d3c_flive == 0) || d3c_taint == 1 {
+    if (d3c_armed == D3cArm.Idle && d3c_flive == D3cFold.Dead) || d3c_taint == D3cPath.Tainted {
         return 0;
     }
     if d3c_nc < d3c_pn && d3c_nc < D3C_PN && x < D3_OV {
@@ -614,7 +637,7 @@ fn d3c_commit(x: u64) -> u64 {
             return 0;
         }
     }
-    d3c_taint = 1;
+    d3c_taint = D3cPath.Tainted;
     d3c_n_taint = wadd(d3c_n_taint, 1);
     if d3c_cpid != 0 {
         v2wd_kill(d3c_cpid);
@@ -625,7 +648,7 @@ fn d3c_commit(x: u64) -> u64 {
 // 1 when the last armed child's write set may be loaded (nothing off its
 // path committed while it was armed).
 @total fn d3c_ws_ok() -> u64 {
-    if d3c_taint == 1 {
+    if d3c_taint == D3cPath.Tainted {
         return 0;
     }
     return 1;
@@ -637,7 +660,7 @@ fn d3c_commit(x: u64) -> u64 {
 // armed slot with the path's writes as its overlay's base. Returns 0; exits
 // (81, 83, 84) when it cannot.
 fn d3c_claim(a: D3cArmed) -> u64 {
-    if v3t_isown() == 1 || d3r_on != 0 || d3c_armed != 1 || d3c_slot == 0 {
+    if v3t_isown() == 1 || d3r_on != 0 || d3c_armed != D3cArm.Armed || d3c_slot == 0 {
         exit(D3cExit.Bad);
     }
     d3c_kid = 1;
@@ -834,11 +857,11 @@ fn d3c_inexact() -> u64 {
 // stays the overlay it dumps.
 // (A verifier worker's block too: node/state_disk3_par.tl.)
 @span(d32, 32) fn d3c_seal(d32: u64) -> u64 {
-    if d3r_inblk == 0 || d3c_sealed == 1 {
+    if d3r_inblk == 0 || d3c_sealed == D3cSeal.Sealed {
         return IfRes.Invalid;
     }
     v3t_cp32(bufaddr(d3c_sdig), 32, 0, d32, 32, 0);
-    d3c_sealed = 1;
+    d3c_sealed = D3cSeal.Sealed;
     return IfRes.Ok;
 }
 
@@ -852,7 +875,7 @@ fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
         return D3C_WS_NONE;
     }
     if d32 != 0 {
-        if d3c_sealed == 0 || v3t_eq32(d3_raw(d32, 32), 32, 0, bufaddr(d3c_sdig), 32, 0) == 0 {
+        if d3c_sealed == D3cSeal.Open || v3t_eq32(d3_raw(d32, 32), 32, 0, bufaddr(d3c_sdig), 32, 0) == 0 {
             return D3C_WS_NONE;
         }
     }
@@ -973,7 +996,7 @@ fn ovl_cx_dump(out: u64, cap: u64, hk: u64) -> u64 {
 // whose path a commit left (d3c_commit; the caller drops the block).
 fn ovl_load(p: u64, n: u64) -> u64 {
     d3_init();
-    if v3t_isown() == 0 || d3_store != 1 || p == 0 || d3_need_block() == 1 || d3c_taint == 1 {
+    if v3t_isown() == 0 || d3_store != 1 || p == 0 || d3_need_block() == 1 || d3c_taint == D3cPath.Tainted {
         return IfRes.Invalid;
     }
     d3_owner();
@@ -1211,7 +1234,7 @@ fn d3c_lgroom(n: u64) -> u64 {
 // there is nothing to fold or it may not (another process, no child armed
 // since the last fold may run, a commit off its path).
 fn d3c_fold(max: u64) -> u64 {
-    if d3c_flive == 0 || d3c_taint == 1 || v3t_isown() == 0 || d3_store != 1 || d3c_lg == 0 {
+    if d3c_flive == D3cFold.Dead || d3c_taint == D3cPath.Tainted || v3t_isown() == 0 || d3_store != 1 || d3c_lg == 0 {
         return 0;
     }
     let lg = mpt_sl(d3c_lg, D3C_LGB, 0, D3C_LGB);
