@@ -350,6 +350,47 @@ fn xin_pool_say() -> u64 {
     return 0;
 }
 
+// xe's regions planned and mapped (xe_mem.tl: one mapping, before any fork):
+// the account index (acap accounts), admission's pool, n front workers'
+// staging, xe's key table and write-set ring. 0, or 1.
+fn xin_map(n: u64, acap: u64) -> u64 {
+    xe_adm_size();
+    xin_pool_say();
+    if acap > XAI_CAPMAX / 2 {
+        return 1;
+    }
+    if xai_plan(2 * acap) != 0 || xe_adm_plan() != 0 || xe_fe_plan(n) != 0 || xs_plan(XFP_KCAP, XFP_WCAP) != 0 || xm_open(XO_POP) != 0 || xai_init(acap, wadd(imp_now_us(), 7)) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// xe over disk3's phase 2 (TL_XE_D3P2=1, node/state_disk3_xe.tl
+// d3_xe_p2_start, from xe/xe_nst_d3.tl xn_p2_regions): xe's regions mapped
+// before the store opens, so its stager and r3's workers fork over them,
+// sized for the most front workers xin_init takes (16), and xe's key table
+// and ring this process's (xs_open). xin_init then uses them as mapped. 1
+// when they are (now or before), 0 when they cannot be.
+// whether xin_premap mapped them
+machine XinPre {
+    No, Yes;
+    No -> Yes;
+}
+var xin_pre: XinPre;
+fn xin_premap() -> u64 {
+    if xin_pre == XinPre.Yes {
+        return 1;
+    }
+    if xin_on != 0 || xin_map(16, xin_acap()) != 0 {
+        return 0;
+    }
+    if xs_open(XFP_KCAP, XFP_WCAP) != 0 {
+        return 0;
+    }
+    xin_pre = XinPre.Yes;
+    return 1;
+}
+
 // The consensus process, before the front workers fork (xin_start),
 // with k front workers to come: xe's allocator (the account index, admission's pool, the workers' xe_fe
 // staging) and one ring and arena per worker. 1 when on.
@@ -373,9 +414,7 @@ fn xin_init(k: u64) -> u64 {
     if xin_aon == 1 {
         ar = XIN_RAP;
     }
-    xe_adm_size();
-    xin_pool_say();
-    if xai_plan(2 * acap) != 0 || xe_adm_plan() != 0 || xe_fe_plan(n) != 0 || xs_plan(XFP_KCAP, XFP_WCAP) != 0 || xm_open(XO_POP) != 0 || xai_init(acap, wadd(imp_now_us(), 7)) != 0 {
+    if xin_pre == XinPre.No && xin_map(n, acap) != 0 {
         return 0;
     }
     // the pool's size (xe_adm_plan chose it): the split, the rings, the
