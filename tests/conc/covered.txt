@@ -42,10 +42,12 @@ xe/xe_seal.tl:xsl_hpost
 xe/xe_seal.tl:xsl_hwait
 xe/xe_seal.tl:xsl_serve
 xe/xe_seal.tl:xsl_stop
+xe/xe_stage.tl:xsg_close
 xe/xe_stage.tl:xsg_done
 xe/xe_stage.tl:xsg_drop
 xe/xe_stage.tl:xsg_next
 xe/xe_stage.tl:xsg_post
+xe/xe_stage.tl:xsg_sealed
 xe/xe_stage.tl:xsg_wait_done
 xe/xe_stage.tl:xsg_wait_free
 xe/xe_topo.tl:xn_child
