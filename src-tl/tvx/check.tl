@@ -476,32 +476,8 @@ fn tvc_fn(i: u64) -> u64 {
 }
 
 var tvc_m305: [u8; 32] = "src-memory-bound";
-fn tvc_lit305() -> u64 {
-    let i = 0;
-    while i < 32 fuel 32 {
-        let c = tvc_m305[i];
-        if c == 0 {
-            return 0;
-        }
-        put(c);
-        i = i + 1;
-    }
-    return 0;
-}
 
 var tvc_m304: [u8; 32] = "src-unproven-elided";
-fn tvc_lit304() -> u64 {
-    let i = 0;
-    while i < 32 fuel 32 {
-        let c = tvc_m304[i];
-        if c == 0 {
-            return 0;
-        }
-        put(c);
-        i = i + 1;
-    }
-    return 0;
-}
 
 // Print the skip reason tvc_why.
 fn tvc_putskip() -> u64 {
@@ -527,19 +503,19 @@ fn tvc_putskip() -> u64 {
         return 0;
     }
     if w == 305 {
-        tvc_lit305();
+        tvh_putsel(bufaddr(tvc_m305), 32, 0);
         return 0;
     }
     if w == 304 {
-        tvc_lit304();
+        tvh_putsel(bufaddr(tvc_m304), 32, 0);
         return 0;
     }
     if w == 306 {
-        tvl_lit306();
+        tvh_putsel(bufaddr(tvl_m306), 32, 0);
         return 0;
     }
     if w == 307 {
-        tvl_lit307();
+        tvh_putsel(bufaddr(tvl_m307), 32, 0);
         return 0;
     }
     if w == 301 {

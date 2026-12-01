@@ -1019,29 +1019,5 @@ fn tvl_s_cut(a: u64, fz: u64, v: u64) -> u64 {
 }
 
 var tvl_m306: [u8; 32] = "loop-invariant-guess";
-fn tvl_lit306() -> u64 {
-    let i = 0;
-    while i < 32 fuel 32 {
-        let c = tvl_m306[i];
-        if c == 0 {
-            return 0;
-        }
-        put(c);
-        i = i + 1;
-    }
-    return 0;
-}
 
 var tvl_m307: [u8; 32] = "loop-path-mismatch";
-fn tvl_lit307() -> u64 {
-    let i = 0;
-    while i < 32 fuel 32 {
-        let c = tvl_m307[i];
-        if c == 0 {
-            return 0;
-        }
-        put(c);
-        i = i + 1;
-    }
-    return 0;
-}
