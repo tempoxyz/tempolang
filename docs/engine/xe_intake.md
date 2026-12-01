@@ -522,7 +522,11 @@ flowchart LR
 - Answers, per connection in order with its other requests: admitted, xe_fe's answer (rpc_one's bytes); XAD_R_DUP,
   {"code":-32000,"message":"already known"}; XAD_R_FULL, {"code":-32003,"message":"txpool is full"}; and while
   admission's pool holds xin_full_at() (the pool's slots - 4096) refs or more, "txpool is full" at once, before staging, with no hold
-  loop. Any other refusal (the balance, the window, a bad signature, ...) sends that request on today's path from
+  loop. The RPC hold (TL_RPC_HOLD, node/val_rpc.tl vr_hold_tick: today's path's waiting count) waits for nothing here either:
+  xin_start sets no hold wait (rfr_hold_ms 0) before the front workers fork, so while it is on a request xe's intake does
+  not take is refused "txpool is full" at once, before decode. Held for TL_RPC_HOLD_MS, it stalled the hot requests
+  behind it on its connection, and one whose valid_before passed in the hold was refused after it all the same
+  (tests/xe/hold.sh, GROUP=xe, xe_hold). Any other refusal (the balance, the window, a bad signature, ...) sends that request on today's path from
   there, so its answer is pl_admit's whatever it says.
 - General tier: everything that is not xe_fe's hot shape (EIP-1559 transactions, 0x76 ones on protocol or 2D
   nonces, fee-token payers, sponsored ones, several calls) and the hot-shape ones admission refuses for a reason
