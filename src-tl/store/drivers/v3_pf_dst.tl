@@ -304,9 +304,9 @@ fn pd_check(n: u64) -> u64 {
         // (kept under the knob: old tags meet reused ids more often)
         v2_pc_clear();
     }
-    v3p_nopc = 0;
+    v3p_nopc = V3pPcache.Use;
     if pd_below(4) == 0 {
-        v3p_nopc = 1;
+        v3p_nopc = V3pPcache.Bypass;
     }
     v3p_warm = pd_below(2);
     let e0 = v3p_vepoch();
