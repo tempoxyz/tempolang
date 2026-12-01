@@ -1,0 +1,11 @@
+# Planted (no past bug): KECCAK256 hashes memory before its charge (the
+# expansion and the hash's word gas, one ev_mem_u). Put back by moving the
+# hash above the charge, on the size operand's own length: ev_mkeccak takes
+# only the Paid the charge returns, so the Unpaid length is 218.
+class=gas-order
+fix="charge before touch: ev_mem_u returns the Paid length the hash takes"
+file=exec/evm.tl
+edit='s/(        let n = ev_mem_u\(ev_a\(0\), ev_len\(ev_a\(1\)\), gp\(GP_KECCAK_WORD\), 0\);\n        if n == EV_NOPAY \{\n            return EvStatus.Err;\n        \}\n)        ev_mkeccak\(ev_a\(1\), n\);\n/        ev_mkeccak(ev_a(1), ev_len(ev_a(1)));\n$1/'
+build=follow
+expect=218
+at='ev_mkeccak\(ev_a\(1\), ev_len'

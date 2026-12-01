@@ -5,7 +5,7 @@
 // charged either way (pc_call).
 
 @deterministic;
-@span(buf, len) fn pc_p256(buf: u64, off: Off, len: Len) -> u64 {
+@span(buf, len) fn pc_p256(buf: u64, off: Off, len: PcPaid) -> u64 {
     pc_out_len = p256_verify_precompile(pc_inp(buf, off, len), len, pc_outp());
     return 0;
 }

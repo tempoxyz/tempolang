@@ -8,7 +8,7 @@ var pcb_in: [u8; 192];
 
 // pcb_in[0..n) = the input bytes [s, s+n), zero past its end.
 @pre(n <= 192 && s <= 64)
-@span(buf, len) fn pcb_load(buf: u64, off: Off, len: Len, s: u64, n: u64) -> u64 {
+@span(buf, len) fn pcb_load(buf: u64, off: Off, len: PcPaid, s: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 192 {
         pcb_in[i] = pc_in(buf, off, len, s + i) & 255;
@@ -19,7 +19,7 @@ var pcb_in: [u8; 192];
 
 // --- 0x01 ecrecover ---
 
-@span(buf, len) fn pc_ecrecover(buf: u64, off: Off, len: Len) -> u64 {
+@span(buf, len) fn pc_ecrecover(buf: u64, off: Off, len: PcPaid) -> u64 {
     pcb_load(buf, off, len, 0, 128);
     let i = 0;
     while i < 31 fuel 31 {

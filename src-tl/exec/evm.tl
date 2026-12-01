@@ -19,6 +19,14 @@ enum EvStatus {
 
 const EV_FH = 8589934592;      // frame heap bytes (own MAP_NORESERVE mapping: 1024 frames of 1 MB memory fit)
 const EV_MEMCAP = 67108864;    // EVM memory above this is treated as out of gas
+// A length whose gas was charged: only ev_mem_u, the memory expansion's
+// charge (with the copy, hash, log data or init code gas of the same
+// length), turns the Unpaid length a stack operand or a call gives into
+// one (tl0c/units.tl: an Unpaid where a Paid goes is 218, a plain value
+// 219). Every copy, hash and load of call input or of memory past its
+// size takes a Paid, so a copy moved above its charge does not compile.
+unit Paid = ev_mem_u of Unpaid;
+const EV_NOPAY = 18446744073709551615;     // ev_mem_u: the gas ran out
 const EV_NF = 22;
 const EV_MAXDEPTH = 1024;
 // The call cycle's @rec budget (ev_exec_frame, ev_run, ev_loop, ev_step,
@@ -268,7 +276,7 @@ fn ev_pc_add(n: u64) -> u64 {
     return cf_jd;
 }
 
-@trusted("cf_mem has cf_mwords * 32 bytes (ev_mem grows it); off + n checked against it, n == 0 passes; halts otherwise") @span(return, n) fn ev_mwin(off: u64, n: u64) -> u64 {
+@trusted("cf_mem has cf_mwords * 32 bytes (ev_mem grows it); off + n checked against it, n == 0 passes; halts otherwise") @span(return, n) fn ev_mwin(off: u64, n: Paid) -> u64 {
     if n != 0 && (wadd(off, n) < off || wadd(off, n) > wmul(cf_mwords, 32) || mulhi(cf_mwords, 32) != 0) { rt_fatal(99); return 0; }
     return ev_add(cf_mem, off);
 }
@@ -425,69 +433,105 @@ fn ev_memcost(w: u64) -> u64 {
     return ev_add(ev_mul(gp(GP_MEMORY), w), ev_mul(w, w) / 512);
 }
 
-// Expand memory to cover [off, off + size); charges the expansion. 1 ok, 0 out of gas.
-fn ev_mem_u(off_w: u64, size: u64) -> u64 {
+// The charge for size bytes of memory at the offset word off_w: expand
+// memory to cover [off, off + size) and charge the expansion, then wg gas a
+// 32-byte word and bg gas a byte of size (the copy, hash, log data or init
+// code gas of that length), in that order. Returns size, now Paid, with
+// ev_moff = off; EV_NOPAY when the gas runs out (a size or end past
+// EV_MEMCAP is out of gas). size 0 is paid as is, with no expansion and
+// ev_moff = 0.
+fn ev_mem_u(off_w: u64, size: Unpaid, wg: u64, bg: u64) -> Paid {
     ev_moff = 0;
     if size == 0 {
-        return 1;
+        return 0;
     }
     if w_fits64(off_w) == 0 {
-        return 0;
+        return EV_NOPAY;
     }
     let off = w_low64(off_w);
     if off > EV_MEMCAP || size > EV_MEMCAP || off + size > EV_MEMCAP {
-        return 0;
+        return EV_NOPAY;
     }
     ev_moff = off;
     let w = ev_words(off + size);
-    if w <= cf_mwords {
-        return 1;
-    }
-    let c = ev_sub(ev_memcost(w), ev_memcost(cf_mwords));
-    if ev_use(c) == 0 {
-        return 0;
-    }
-    let need = w * 32;
-    if need > cf_mcap {
-        let cap = ev_mul(cf_mcap, 2);
-        if cap < need {
-            cap = need;
+    if w > cf_mwords {
+        let c = ev_sub(ev_memcost(w), ev_memcost(cf_mwords));
+        if ev_use(c) == 0 {
+            return EV_NOPAY;
         }
-        if cap < 1024 {
-            cap = 1024;
+        let need = w * 32;
+        if need > cf_mcap {
+            let cap = ev_mul(cf_mcap, 2);
+            if cap < need {
+                cap = need;
+            }
+            if cap < 1024 {
+                cap = 1024;
+            }
+            let m = ev_alloc(cap);
+            if cf_mwords > 0 {
+                ev_move(m, cf_mem, ev_mul(cf_mwords, 32));
+            }
+            cf_mem = m;
+            cf_mcap = cap;
         }
-        let m = ev_alloc(cap);
-        if cf_mwords > 0 {
-            ev_move(m, cf_mem, ev_mul(cf_mwords, 32));
-        }
-        cf_mem = m;
-        cf_mcap = cap;
+        cf_mwords = w;
     }
-    cf_mwords = w;
-    return 1;
+    if wg != 0 && ev_use(ev_mul(wg, ev_words(size))) == 0 {
+        return EV_NOPAY;
+    }
+    if bg != 0 && ev_use(ev_mul(bg, size)) == 0 {
+        return EV_NOPAY;
+    }
+    return size;
 }
 
-fn ev_mem(off_w: u64, size_w: u64) -> u64 {
-    if w_is_zero(size_w) {
-        ev_moff = 0;
-        return 1;
-    }
+// The memory a stack operand pair (offset word, size word) names, charged:
+// its paid length, or EV_NOPAY.
+fn ev_mem(off_w: u64, size_w: u64) -> Paid {
+    return ev_mem_u(off_w, ev_len(size_w), 0, 0);
+}
+
+// A size word as the length it asks for, not yet paid: one past 2^64 is
+// u64 max, which no charge pays (past EV_MEMCAP is out of gas).
+@total fn ev_len(size_w: u64) -> Unpaid {
     if w_fits64(size_w) == 0 {
-        return 0;
-    }
-    return ev_mem_u(off_w, w_low64(size_w));
-}
-
-// size word as u64 (callers ran ev_mem first, so it fits or is zero).
-@total fn ev_size(size_w: u64) -> u64 {
-    if w_is_zero(size_w) {
-        return 0;
+        return 18446744073709551615;
     }
     return w_low64(size_w);
 }
 
+// The copy of n paid bytes into memory the charge covered (dst, at
+// ev_moff): ev_pad_rd's.
+fn ev_copy_pad(dst: u64, src: u64, slen: u64, off_w: u64, n: Paid) -> u64 {
+    return ev_pad_rd(dst, src, slen, off_w, n);
+}
+
+// The move of n paid bytes into memory the charge covered.
+fn ev_mmove(d: u64, s: u64, n: Paid) -> u64 {
+    return ev_move(d, s, n);
+}
+
+// The move of the first min(avail, n) bytes at s into memory the charge
+// for n covered (a call's return data into its output area).
+fn ev_mmove_upto(d: u64, s: u64, avail: u64, n: Paid) -> u64 {
+    let m = avail;
+    if m > n {
+        m = n;
+    }
+    if m > 0 {
+        ev_move(d, s, m);
+    }
+    return 0;
+}
+
+// keccak256 of the n paid bytes of memory at ev_moff into the word d.
+fn ev_mkeccak(d: u64, n: Paid) -> u64 {
+    return w_keccak(d, cf_mem, ev_moff, n);
+}
+
 // dst[0..n) = src[off..off+n) with zero fill past slen; off is a word.
-fn ev_copy_pad(dst: u64, src: u64, slen: u64, off_w: u64, n: u64) -> u64 {
+fn ev_pad_rd(dst: u64, src: u64, slen: u64, off_w: u64, n: u64) -> u64 {
     if n == 0 {
         return 0;
     }
@@ -1789,11 +1833,8 @@ fn ev_op_logret(op: u64) -> EvStatus {
         if cf_static {
             return EvStatus.Err;
         }
-        if ev_mem(ev_a(0), ev_a(1)) == 0 {
-            return EvStatus.Err;
-        }
-        let n = ev_size(ev_a(1));
-        if ev_use(ev_mul(gp(GP_LOG_DATA), n)) == 0 {
+        let n = ev_mem_u(ev_a(0), ev_len(ev_a(1)), 0, gp(GP_LOG_DATA));
+        if n == EV_NOPAY {
             return EvStatus.Err;
         }
         let la = ev_addrp(cf_self);
@@ -1804,10 +1845,11 @@ fn ev_op_logret(op: u64) -> EvStatus {
         return EvStatus.Cont;
     }
     if op == 0xf3 || op == 0xfd {
-        if ev_mem(ev_a(0), ev_a(1)) == 0 {
+        let n = ev_mem(ev_a(0), ev_a(1));
+        if n == EV_NOPAY {
             return EvStatus.Err;
         }
-        cf_olen = ev_size(ev_a(1));
+        cf_olen = n;
         cf_oaddr = ev_add(cf_mem, ev_moff);
         ev_pop(2);
         if op == 0xf3 {
@@ -1936,13 +1978,11 @@ fn ev_op_logret(op: u64) -> EvStatus {
     return EvStatus.Cont;
 }
 
-// CALLDATACOPY / CODECOPY / RETURNDATACOPY / MCOPY style: dst word, n bytes.
-fn ev_copy_cost(dst_w: u64, size_w: u64) -> u64 {
-    if ev_mem(dst_w, size_w) == 0 {
-        return 0;
-    }
-    let n = ev_size(size_w);
-    return ev_use(ev_mul(gp(GP_COPY), ev_words(n)));
+// CALLDATACOPY / CODECOPY / RETURNDATACOPY / MCOPY style: the charge for
+// the memory at dst_w and the copy of the size word's bytes: the paid
+// length, or EV_NOPAY.
+fn ev_copy_cost(dst_w: u64, size_w: u64) -> Paid {
+    return ev_mem_u(dst_w, ev_len(size_w), gp(GP_COPY), 0);
 }
 
 @total fn ev_if_blockhash(d: u64, n: u64) -> u64 {
@@ -1977,14 +2017,11 @@ fn ev_blockhash(d: u64, n: u64) -> u64 {
 fn ev_env_op(op: u64) -> u64 {
     ev_pc_add(1);
     if op == 0x20 {
-        if ev_mem(ev_a(0), ev_a(1)) == 0 {
+        let n = ev_mem_u(ev_a(0), ev_len(ev_a(1)), gp(GP_KECCAK_WORD), 0);
+        if n == EV_NOPAY {
             return EvStatus.Err;
         }
-        let n = ev_size(ev_a(1));
-        if ev_use(ev_mul(gp(GP_KECCAK_WORD), ev_words(n))) == 0 {
-            return EvStatus.Err;
-        }
-        w_keccak(ev_a(1), cf_mem, ev_moff, n);
+        ev_mkeccak(ev_a(1), n);
         ev_pop(1);
         return EvStatus.Cont;
     }
@@ -2026,7 +2063,7 @@ fn ev_env_op(op: u64) -> u64 {
         return ev_pushw(cf_value) + EvStatus.Cont;
     }
     if op == 0x35 {
-        ev_copy_pad(ev_buf, cf_data, cf_dlen, ev_a(0), 32);
+        ev_pad_rd(ev_buf, cf_data, cf_dlen, ev_a(0), 32);
         w_from_be(ev_a(0), ev_buf, 0, 32);
         return EvStatus.Cont;
     }
@@ -2034,10 +2071,10 @@ fn ev_env_op(op: u64) -> u64 {
         return ev_push64(cf_dlen) + EvStatus.Cont;
     }
     if op == 0x37 || op == 0x39 {
-        if ev_copy_cost(ev_a(0), ev_a(2)) == 0 {
+        let n = ev_copy_cost(ev_a(0), ev_a(2));
+        if n == EV_NOPAY {
             return EvStatus.Err;
         }
-        let n = ev_size(ev_a(2));
         if op == 0x37 {
             ev_copy_pad(ev_add(cf_mem, ev_moff), cf_data, cf_dlen, ev_a(1), n);
         } else {
@@ -2053,7 +2090,8 @@ fn ev_env_op(op: u64) -> u64 {
         return ev_pushw(ev_price) + EvStatus.Cont;
     }
     if op == 0x3c {
-        if ev_copy_cost(ev_a(1), ev_a(3)) == 0 {
+        let n = ev_copy_cost(ev_a(1), ev_a(3));
+        if n == EV_NOPAY {
             return EvStatus.Err;
         }
         if ev_cold_acct_skip(0, gp(GP_WARM)) {
@@ -2064,7 +2102,6 @@ fn ev_env_op(op: u64) -> u64 {
         if ev_use(ev_access(i)) == 0 {
             return EvStatus.Err;
         }
-        let n = ev_size(ev_a(3));
         ev_copy_pad(ev_add(cf_mem, ev_moff), sx_code[i], sx_clen[i], ev_a(2), n);
         ev_pop(4);
         return EvStatus.Cont;
@@ -2079,15 +2116,16 @@ fn ev_env_op(op: u64) -> u64 {
             return EvStatus.Err;
         }
         let off = w_low64(o);
-        let n = w_low64(s);
-        if off > cf_rdlen || n > cf_rdlen - off {
+        let sz = w_low64(s);
+        if off > cf_rdlen || sz > cf_rdlen - off {
             return EvStatus.Err;
         }
-        if ev_copy_cost(ev_a(0), s) == 0 {
+        let n = ev_copy_cost(ev_a(0), s);
+        if n == EV_NOPAY {
             return EvStatus.Err;
         }
         if n > 0 {
-            ev_move(ev_add(cf_mem, ev_moff), ev_add(cf_rd, off), n);
+            ev_mmove(ev_add(cf_mem, ev_moff), ev_add(cf_rd, off), n);
         }
         ev_pop(3);
         return EvStatus.Cont;
@@ -2201,26 +2239,28 @@ fn ev_jump_ok(d: u64) -> u64 {
         return EvStatus.Cont;
     }
     if op == 0x51 {
-        if ev_mem_u(ev_a(0), 32) == 0 {
+        let n = ev_mem_u(ev_a(0), 32, 0, 0);
+        if n == EV_NOPAY {
             return EvStatus.Err;
         }
-        w_from_be(ev_a(0), cf_mem, ev_moff, 32);
+        w_from_be(ev_a(0), ev_mwin(ev_moff, n), 0, 32);
         return EvStatus.Cont;
     }
     if op == 0x52 {
-        if ev_mem_u(ev_a(0), 32) == 0 {
+        let n = ev_mem_u(ev_a(0), 32, 0, 0);
+        if n == EV_NOPAY {
             return EvStatus.Err;
         }
-        w_to_be(cf_mem, ev_moff, ev_a(1));
+        w_to_be(ev_mwin(ev_moff, n), 0, ev_a(1));
         ev_pop(2);
         return EvStatus.Cont;
     }
     if op == 0x53 {
-        if ev_mem_u(ev_a(0), 1) == 0 {
+        let n = ev_mem_u(ev_a(0), 1, 0, 0);
+        if n == EV_NOPAY {
             return EvStatus.Err;
         }
-        let mn = ev_mul(cf_mwords, 32);
-        ev_st8(ev_mwin(0, mn), mn, ev_moff, w_ld(stk + (EV_SLO - 64) + (cf_sp << 5), 0) & 255);
+        ev_st8(ev_mwin(ev_moff, n), n, 0, w_ld(stk + (EV_SLO - 64) + (cf_sp << 5), 0) & 255);
         ev_pop(2);
         return EvStatus.Cont;
     }
@@ -2289,16 +2329,17 @@ fn ev_jump_ok(d: u64) -> u64 {
         let dw = ev_a(0);
         let sw = ev_a(1);
         let zw = ev_a(2);
-        if ev_mem(sw, zw) == 0 {
+        let ns = ev_mem(sw, zw);
+        if ns == EV_NOPAY {
             return EvStatus.Err;
         }
         let so = ev_moff;
-        if ev_copy_cost(dw, zw) == 0 {
+        let n = ev_copy_cost(dw, zw);
+        if n == EV_NOPAY {
             return EvStatus.Err;
         }
-        let n = ev_size(zw);
         if n > 0 {
-            ev_move(ev_add(cf_mem, ev_moff), ev_add(cf_mem, so), n);
+            ev_mmove(ev_add(cf_mem, ev_moff), ev_add(cf_mem, so), n);
         }
         ev_pop(3);
         return EvStatus.Cont;
@@ -2395,7 +2436,7 @@ fn ev_drop_rd() -> u64 {
 }
 
 // Precompile n on in[0..len) with gas: status as a frame's; sets ev_r_*.
-@span(inp, n) @pre(i < SX_MAXA) fn ev_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> EvStatus {
+@span(inp, n) @pre(i < SX_MAXA) fn ev_precompile(i: u64, inp: u64, n: Unpaid, gas: Gas) -> EvStatus {
     if tempo_on() && tp_is_precompile(acct_addr(i)) {
         return tp_precompile(i, inp, n, gas);   // tempo.tl
     }
@@ -2443,9 +2484,9 @@ fn ev_drop_rd() -> u64 {
 var ec_hasv: u64;
 var ec_nz: u64;
 @range(67108864) var ec_ioff: u64;
-var ec_isz: u64;
+var ec_isz: Paid;
 @range(67108864) var ec_ooff: u64;
-var ec_osz: u64;
+var ec_osz: Paid;
 @range(65535) var ec_target: u64;
 @range(65535) var ec_codei: u64;
 var ec_send: u64;
@@ -2463,16 +2504,16 @@ fn ev_call_pre(op: u64) -> u64 {
     if op == 0xf1 && nz && cf_static {
         return EvStatus.Err;
     }
-    if ev_mem(ev_a(k), ev_a(k + 1)) == 0 {
+    let isz = ev_mem(ev_a(k), ev_a(k + 1));
+    if isz == EV_NOPAY {
         return EvStatus.Err;
     }
     let ioff = ev_moff;
-    let isz = ev_size(ev_a(k + 1));
-    if ev_mem(ev_a(k + 2), ev_a(k + 3)) == 0 {
+    let osz = ev_mem(ev_a(k + 2), ev_a(k + 3));
+    if osz == EV_NOPAY {
         return EvStatus.Err;
     }
     let ooff = ev_moff;
-    let osz = ev_size(ev_a(k + 3));
     let pre = gp(GP_WARM);
     if nz {
         pre = ev_add(pre, gp(GP_CALL_VALUE));
@@ -2531,17 +2572,11 @@ fn ev_call_pre(op: u64) -> u64 {
 }
 
 // ev_call's end: gas back, the return data and its copy into memory.
-fn ev_call_out(st: EvStatus, ooff: u64, osz: u64) -> u64 {
+fn ev_call_out(st: EvStatus, ooff: u64, osz: Paid) -> u64 {
     cf_gas = ev_add(cf_gas, ev_r_gas);
     cf_rd = ev_r_out;
     cf_rdlen = ev_r_len;
-    let n = osz;
-    if cf_rdlen < n {
-        n = cf_rdlen;
-    }
-    if n > 0 {
-        ev_move(ev_add(cf_mem, ooff), cf_rd, n);
-    }
+    ev_mmove_upto(ev_add(cf_mem, ooff), cf_rd, cf_rdlen, osz);
     return ev_push64(st == EvStatus.Ok) + EvStatus.Cont;
 }
 
@@ -2801,7 +2836,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
 // CREATE CREATE2 up to the depth and balance checks: operands, memory,
 // init code gas; EvStatus.Err, or EvStatus.Cont with the init code at ecr_off, ecr_n.
 @range(67108864) var ecr_off: Off;
-var ecr_n: u64;
+var ecr_n: Paid;
 
 fn ev_create_pre(op: u64) -> EvStatus {
     if cf_static {
@@ -2810,21 +2845,24 @@ fn ev_create_pre(op: u64) -> EvStatus {
     if tempo_create_allowed(cf_self) == 0 {
         return EvStatus.Err;               // seam: zone CONTRACT_DEPLOYER_ALLOWLIST (halt NotActivated)
     }
-    if ev_mem(ev_a(1), ev_a(2)) == 0 {
+    let nm = ev_mem(ev_a(1), ev_a(2));
+    if nm == EV_NOPAY {
+        return EvStatus.Err;
+    }
+    if nm > gp(GP_MAX_INITCODE) {
+        return EvStatus.Err;
+    }
+    // the init code's words (CREATE2 hashes them too), charged on the
+    // memory its expansion already covers
+    let wg = gp(GP_INITCODE_WORD);
+    if op == 0xf5 {
+        wg = ev_add(wg, gp(GP_KECCAK_WORD));
+    }
+    let n = ev_mem_u(ev_a(1), nm, wg, 0);
+    if n == EV_NOPAY {
         return EvStatus.Err;
     }
     let off = ev_moff;
-    let n = ev_size(ev_a(2));
-    if n > gp(GP_MAX_INITCODE) {
-        return EvStatus.Err;
-    }
-    let g = ev_mul(gp(GP_INITCODE_WORD), ev_words(n));
-    if op == 0xf5 {
-        g = ev_add(g, ev_mul(gp(GP_KECCAK_WORD), ev_words(n)));
-    }
-    if ev_use(g) == 0 {
-        return EvStatus.Err;
-    }
     let vw = ev_tw(2);
     w_copy(vw, ev_a(0));
     let salt = ev_tw(3);

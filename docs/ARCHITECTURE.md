@@ -1394,6 +1394,44 @@ check0` lists them with the other violations. `tlc check0` ends with
 "units: D types (S sealed), A annotations, C checked sites (K in checked
 functions)".
 
+Paid forms (charge before touch). `unit P = f of U;` is a minted unit
+that is a U paid for: only f, the function that charges for a U, makes
+one, and a P goes wherever a U does (it adds and compares with one as
+plain). Outside f a U, or another paid form of U, where a P goes is 218
+(the length is used before its charge) and a plain value 219 (a length
+nobody charged); tests/units ok_paid, reject_paid_before_charge,
+reject_paid_forged, reject_paid_other_charge. rt.tl's `unit Unpaid;` is a
+length that untrusted input gives: a stack operand's size word, a call's
+input. exec/evm.tl's `unit Paid = ev_mem_u of Unpaid;`: ev_mem_u charges
+the memory expansion and then the per-word or per-byte gas of the same
+length (the copy, hash, log data or init code gas) and returns the length
+paid, or EV_NOPAY when the gas ran out; ev_mem and ev_copy_cost return
+its Paid. Every copy, hash and load of call input or of memory past its
+size takes a Paid: ev_copy_pad (CALLDATACOPY, CODECOPY, EXTCODECOPY),
+ev_mmove (RETURNDATACOPY, MCOPY), ev_mmove_upto (a call's return data),
+ev_mkeccak (KECCAK256), ev_mwin (LOG data, MLOAD, MSTORE, MSTORE8, a
+call's input area, CREATE and CREATE2 init code, which CREATE2 hashes); a call's input and output areas (ec_isz, ec_osz) and the init
+code (ecr_n) are Paid. exec/precompile.tl's `unit PcPaid = pc_pay of
+Unpaid;`: pc_call and pc_modexp take the input as an Unpaid, pc_pay is the
+charge (cost within the gas, else all of it), and the whole input
+(pc_inp) and the readers behind it (the hashes, the memo, the bn254,
+blake2f, KZG, BLS, P256 and ecrecover entries, modexp's operand loads)
+take a PcPaid. A CALL's Paid input is still an Unpaid to the precompile
+(218 if passed as its PcPaid): paid memory is not paid input. Before the
+charge only pc_in reads input bytes: the header bytes a gas rule needs
+(modexp's three lengths and exponent head, blake2f's rounds and flag).
+bugrev/cbt_calldatacopy_before_charge, cbt_keccak_before_charge and
+cbt_sha256_before_charge move a copy or a hash above its charge: 218. The
+change is gas for gas the same (tests/evm/run.sh Cancun, blocktest smoke,
+tempotest, the pc_*_check suites, node vectors and the oracle identical
+to the tree before it). Tempo's own precompiles (node/pc.tl np_dispatch)
+charge their input cost in each module's abi entry (gen0's
+np_use(np_input_cost(n))), not typed yet: two hand-written entries read
+input before that charge, node/pc_guard.tl gd_cap (the receipt's offset
+word and 320 bytes) and node/pc_nitro.tl zv_args (the 480-byte head and up
+to 24,576 bytes of the proof), both bounded and both before a charge that
+runs either way.
+
 Past bugs it rejects (tests/units, run by src-tl/tests/units.run: each
 reject_X.tl is the buggy shape and must stop with its error and line,
 each ok_X.tl the fixed one and must build):

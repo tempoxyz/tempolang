@@ -62,7 +62,7 @@ var pcb_d2: [u8; 512] = "1000100009230884085508320812079607820770075907490740073
 }
 
 // bls2537_init runs in exec_init (init.tl).
-@span(buf, len) fn pc_bls(n: u64, buf: u64, off: Off, len: Len) -> u64 {
+@span(buf, len) fn pc_bls(n: u64, buf: u64, off: Off, len: PcPaid) -> u64 {
     // bls2537_call's bound (10^6 G1 MSM pairs): far past what any gas
     // limit pays for, so pc_call never gets here with more
     if len > 160000000 {

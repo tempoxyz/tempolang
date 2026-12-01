@@ -102,7 +102,7 @@ fn pcm_pst(i: u64, v: u64) -> u64 {
 
 // The 32-byte big-endian input word at byte s as a u64; sets pcm_big when
 // it does not fit in 40 bits (the caller masks the result to 40 bits).
-@span(buf, len) fn pcm_word(buf: u64, off: Off, len: Len, s: u64) -> u64 {
+@span(buf, len) fn pcm_word(buf: u64, off: Off, len: Unpaid, s: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < 32 fuel 32 {
@@ -121,7 +121,7 @@ fn pcm_pst(i: u64, v: u64) -> u64 {
 
 // Big-endian bytes [s, s+n) into limbs of a; returns the limb count
 // (at least 1).
-@span(buf, len, a, PCM_LIMBS * 8) fn pcm_load(a: u64, buf: u64, off: Off, len: Len, s: u64, n: u64) -> u64 {
+@span(buf, len, a, PCM_LIMBS * 8) fn pcm_load(a: u64, buf: u64, off: Off, len: PcPaid, s: u64, n: u64) -> u64 {
     if n > PCM_NMAX4 {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -411,8 +411,10 @@ fn pcm_reduce(ul: u64) -> u64 {
     return mc * iter;
 }
 
-// Status as pc_call's: 0 ok, 1 failure (all gas), 2 unsupported size.
-@span(buf, len) fn pc_modexp(buf: u64, off: Off, len: Len, gas: Gas) -> u64 {
+// Status as pc_call's: 0 ok, 1 failure (all gas), 2 unsupported size. The
+// gas rule reads the three lengths and the exponent's head (pc_in) before
+// the charge; the operands are loaded from the paid input after it.
+@span(buf, len) fn pc_modexp(buf: u64, off: Off, len: Unpaid, gas: Gas) -> u64 {
     pcm_big = 0;
     let bs = pcm_word(buf, off, len, 0) & PCM_M40;
     let bbig = pcm_big;
@@ -505,11 +507,10 @@ fn pcm_reduce(ul: u64) -> u64 {
         // only es is huge: mult complexity 0
         cost = 200;
     }
-    if cost > gas {
-        pc_gas = gas;
+    let pl = pc_pay(len, cost, gas);
+    if pl > len {
         return 1;
     }
-    pc_gas = cost;
     pc_out_len = 0;
     if ms == 0 {
         return 0;
@@ -526,7 +527,7 @@ fn pcm_reduce(ul: u64) -> u64 {
         i = i + 1;
     }
     pc_out_len = ms;
-    let ml = pcm_load(pcm_mp(), buf, off, len, 96 + bs + es, ms);
+    let ml = pcm_load(pcm_mp(), buf, off, pl, 96 + bs + es, ms);
     if ml > PCM_NMAX {
         rt_fatal(SPAN_BAD);     // pcm_load returns at most PCM_NMAX limbs
         return 0;
@@ -550,7 +551,7 @@ fn pcm_reduce(ul: u64) -> u64 {
         return 0;
     }
     // base mod m into pcm_b (via the product buffer)
-    let bl = pcm_load(pcm_pp(), buf, off, len, 96, bs);
+    let bl = pcm_load(pcm_pp(), buf, off, pl, 96, bs);
     pcm_reduce(bl);
     i = 0;
     while i < n fuel PCM_LIMBS {
@@ -576,7 +577,7 @@ fn pcm_reduce(ul: u64) -> u64 {
     let started = 0;
     let k = 0;
     while k < es fuel 1099511627776 {
-        let c = pc_in(buf, off, len, 96 + bs + k);
+        let c = pc_in(buf, off, pl, 96 + bs + k);
         let t = 0;
         while t < 8 fuel 8 {
             if started == 1 {

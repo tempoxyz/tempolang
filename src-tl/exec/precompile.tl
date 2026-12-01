@@ -19,6 +19,13 @@ const PC_BLK_CAP = 256;
 const PC_LEN_MAX = 140737488355328;
 
 var pc_gas: Gas;
+// The input's length once the precompile's gas for it is within the
+// call's: only pc_pay makes one (tl0c/units.tl: an Unpaid where a PcPaid
+// goes is 218, a plain value 219), and the whole input (pc_inp) is read
+// only through one. The gas rules read a few header bytes before it
+// (pc_in: modexp's lengths and exponent head, blake2f's rounds).
+unit PcPaid = pc_pay of Unpaid;
+const PC_NOPAY = 18446744073709551615;
 @range(140737488355328) var pc_out: u64;
 var pc_out_len: Len;
 var pc_ready: u64;
@@ -81,17 +88,36 @@ fn pc_init() -> u64 {
     return q;
 }
 
-// The input's address: the caller's buffer buf at offset off, with len
-// bytes mapped there (the span every precompile reads).
-@span(buf, len, return, len) fn pc_inp(buf: u64, off: Off, len: Len) -> u64 {
-    if off != 0 { rt_fatal(SPAN_BAD); return 0; }
+// The charge for a precompile's input of len bytes: when cost is within
+// gas, pc_gas = cost and len is paid; else pc_gas = gas (all of it) and
+// PC_NOPAY.
+@ensures(result == len when result != PC_NOPAY)
+fn pc_pay(len: Unpaid, cost: Gas, gas: Gas) -> PcPaid {
+    if cost > gas {
+        pc_gas = gas;
+        return PC_NOPAY;
+    }
+    pc_gas = cost;
+    return len;
+}
+
+// A paid input length as the Len of the span it maps.
+@total fn pc_len(len: PcPaid) -> u64 {
+    return len;
+}
+
+// The input's address: the caller's buffer buf, with len paid bytes mapped
+// there (the span every precompile reads); pc_call halts on an offset off
+// other than 0 on entry.
+@span(buf, len, return, len) fn pc_inp(buf: u64, off: Off, len: PcPaid) -> u64 {
     return buf;
 }
 
-// The byte i of the input, zero past its end.
-@span(buf, len) fn pc_in(buf: u64, off: Off, len: Len, i: u64) -> u64 {
+// The byte i of the input, zero past its end: a header byte a gas rule
+// reads before the charge, or a byte of the paid input.
+@span(buf, len) fn pc_in(buf: u64, off: Off, len: Unpaid, i: u64) -> u64 {
     if i < len {
-        return span_ld8(pc_inp(buf, off, len), len, i);
+        return span_ld8(buf, len, i);
     }
     return 0;
 }
@@ -108,50 +134,51 @@ fn pc_init() -> u64 {
     return pc_sha_blocks(p, n);
 }
 
-@total @span(p, len, out, 32) fn pc_x_ripemd160(p: u64, len: Len, out: u64) -> u64 {
+@total @span(p, len, out, 32) fn pc_x_ripemd160(p: u64, len: PcPaid, out: u64) -> u64 {
     return ripemd160_precompile(p, len, out);
 }
 
-@total @span(p, len, out, 64) fn pc_x_bn254_add(p: u64, len: Len, out: u64) -> u64 {
+@total @span(p, len, out, 64) fn pc_x_bn254_add(p: u64, len: PcPaid, out: u64) -> u64 {
     return bn254_add_precompile(p, len, out);
 }
 
-@total @span(p, len, out, 64) fn pc_x_bn254_mul(p: u64, len: Len, out: u64) -> u64 {
+@total @span(p, len, out, 64) fn pc_x_bn254_mul(p: u64, len: PcPaid, out: u64) -> u64 {
     return bn254_mul_precompile(p, len, out);
 }
 
-@total @span(p, len, out, 32) fn pc_x_bn254_pairing(p: u64, len: Len, out: u64) -> u64 {
+@total @span(p, len, out, 32) fn pc_x_bn254_pairing(p: u64, len: PcPaid, out: u64) -> u64 {
     if len > 192000000 {
         return 0;
     }
     return bn254_pairing_precompile(p, len, out);
 }
 
-@total @span(p, len, out, 64) fn pc_x_blake2f(p: u64, len: Len, out: u64) -> u64 {
+@total @span(p, len, out, 64) fn pc_x_blake2f(p: u64, len: PcPaid, out: u64) -> u64 {
     return blake2f_precompile(p, len, out);
 }
 
-@trusted("precompile: pc_bls_gas for any input length, as before (its @pre bounds its cost walk, not its arithmetic)") fn pc_x_bls_gas(n: u64, len: Len) -> Gas {
+@trusted("precompile: pc_bls_gas for any input length, as before (its @pre bounds its cost walk, not its arithmetic)") fn pc_x_bls_gas(n: u64, len: Unpaid) -> Gas {
     return pc_bls_gas(n, len);
 }
 
 // --- sha256 (pc_jit.tl: SHA-NI, else crypto/x86_jit.tl generated code, else crypto/sha256.tl) ---
 
-// Fills the 64-byte block k of the padded message (big-endian bit length).
-@span(buf, len) fn pc_pad_block(buf: u64, off: Off, len: Len, k: u64) -> u64 {
+// Fills the 64-byte block k of the padded message (big-endian bit length)
+// of the len bytes at p.
+@span(p, len) fn pc_pad_block(p: u64, len: Len, k: u64) -> u64 {
     if k > 288230376151711743 {
         rt_fatal(SPAN_BAD);     // k * 64 + 63 would overflow
         return 0;
     }
     let i = 0;
     while i < 64 fuel 64 {
-        let p = k * 64 + i;
+        let q = k * 64 + i;
         let v = 0;
-        if p == len {
+        if q == len {
             v = 0x80;
         }
-        if p < len {
-            v = pc_in(buf, off, len, p) & 255;
+        if q < len {
+            v = span_ld8(p, len, q) & 255;
         }
         span_st8(pc_blkp(), PC_BLK_CAP, i, v & 255);     // v is a byte already
         i = i + 1;
@@ -178,9 +205,15 @@ fn pc_put_len(k: u64, len: Len, nblocks: u64) -> u64 {
     return 0;
 }
 
-@span(buf, len, out, 32) fn pc_sha256(buf: u64, off: Off, len: Len, out: u64) -> u64 {
+// sha256 of the paid input (precompile 0x02).
+@span(buf, len, out, 32) fn pc_sha256(buf: u64, off: Off, len: PcPaid, out: u64) -> u64 {
+    return pc_sha256_at(pc_inp(buf, off, len), len, out);
+}
+
+// sha256 of the len bytes at p into out.
+@span(p, len, out, 32) fn pc_sha256_at(p: u64, len: u64, out: u64) -> u64 {
     if pc_jit_mode == 2 {
-        return pc_x_sha256_to(pc_inp(buf, off, len), len, out);
+        return pc_x_sha256_to(p, len, out);
     }
     if len > 2305843009213693951 {
         rt_fatal(SPAN_BAD);     // the bit length len * 8 would overflow
@@ -196,13 +229,13 @@ fn pc_put_len(k: u64, len: Len, nblocks: u64) -> u64 {
     pc_h[7] = 1541459225;
     let nblocks = (len + 9 + 63) / 64;
     let nf = len / 64;
-    pc_x_sha_blocks(pc_inp(buf, off, len), len, nf);
+    pc_x_sha_blocks(p, len, nf);
     // nblocks - nf padded blocks: 1 or 2
     let np = (len % 64 + 72) / 64;
     let t = 0;
     while t < np fuel 2 {
         let k = nf + t;
-        pc_pad_block(buf, off, len, k);
+        pc_pad_block(p, len, k);
         pc_put_len(k, len, nblocks);
         pc_x_sha_blocks(pc_blkp(), PC_BLK_CAP, 1);
         t = t + 1;
@@ -228,17 +261,17 @@ const PC_MEMO_SZ = PC_MEMO_CAP + 8;     // pc_memo_buf's bytes
 const PC_MEMO_W = PC_MEMO_CAP / 8;
 @range(140737488355328) var pc_memo_buf: u64;
 var pc_memo_n: u64;
-var pc_memo_len: Len;
+var pc_memo_len: PcPaid;
 var pc_memo_out: [u64; 4];
 
 // The n bytes at byte o of p, a span of len bytes, as a span of its own.
-@span(p, len, return, n) fn pc_sub(p: u64, len: Len, o: u64, n: u64) -> u64 {
+@span(p, len, return, n) fn pc_sub(p: u64, len: PcPaid, o: u64, n: u64) -> u64 {
     if o > len || n > len - o { rt_fatal(SPAN_BAD); return 0; }
     return p + o;
 }
 
 // Word w of p, a span of len bytes (w < len / 8: the word lies inside it).
-@trusted("w < len / 8, checked: bytes 8w .. 8w + 8 lie inside the len bytes at p; halts otherwise") @span(p, len) fn pc_wld(p: u64, len: Len, w: u64) -> u64 {
+@trusted("w < len / 8, checked: bytes 8w .. 8w + 8 lie inside the len bytes at p; halts otherwise") @span(p, len) fn pc_wld(p: u64, len: PcPaid, w: u64) -> u64 {
     if w >= len / 8 { rt_fatal(SPAN_BAD); return 0; }
     return span_ld64(p, len / 8, w);
 }
@@ -246,7 +279,7 @@ var pc_memo_out: [u64; 4];
 // 1 and pc_out = the cached digest when (n, input) matches the last hash.
 // p is the input (pc_inp), len bytes; a remembered input is at most
 // PC_MEMO_CAP bytes, so a longer one never hits.
-@span(p, len) fn pc_memo_hit(n: u64, p: u64, len: Len) -> u64 {
+@span(p, len) fn pc_memo_hit(n: u64, p: u64, len: PcPaid) -> u64 {
     if pc_memo_n != n || pc_memo_len != len || pc_memo_buf == 0 {
         return 0;
     }
@@ -281,7 +314,7 @@ var pc_memo_out: [u64; 4];
     return 1;
 }
 
-@span(p, len) fn pc_memo_put(n: u64, p: u64, len: Len) -> u64 {
+@span(p, len) fn pc_memo_put(n: u64, p: u64, len: PcPaid) -> u64 {
     if len > PC_MEMO_CAP {
         pc_memo_n = 0;
         return 0;
@@ -314,11 +347,11 @@ var pc_memo_out: [u64; 4];
 
 // --- dispatch ---
 
-@span(buf, len) fn pc_call(n: u64, buf: u64, off: Off, len: Len, gas: Gas) -> u64 {
+@span(buf, len) fn pc_call(n: u64, buf: u64, off: Off, len: Unpaid, gas: Gas) -> u64 {
     pc_gas = 0;
     pc_out_len = 0;
-    if len > PC_LEN_MAX {
-        rt_fatal(SPAN_BAD);     // not mapped: inputs lie below 2^47
+    if len > PC_LEN_MAX || off != 0 {
+        rt_fatal(SPAN_BAD);     // not mapped: inputs lie below 2^47, at buf itself
         return 0;
     }
     if n == 2 || n == 3 || n == 4 {
@@ -330,32 +363,30 @@ var pc_memo_out: [u64; 4];
         if n == 3 {
             cost = 600 + 120 * w;
         }
-        if cost > gas {
-            pc_gas = gas;
+        let pl = pc_pay(len, cost, gas);
+        if pl > len {
             return 1;
         }
-        pc_gas = cost;
         if n == 4 {
-            if len > PC_OUT_CAP {
+            if pl > PC_OUT_CAP {
                 return 2;
             }
-            pc_inp(buf, off, len);      // halts on off != 0, as before
             let i = 0;
-            while i < len fuel PC_OUT_CAP {
-                span_st8(pc_outp(), PC_OUT_CAP, i, span_ld8(pc_inp(buf, off, len), len, i) & 255);
+            while i < pl fuel PC_OUT_CAP {
+                span_st8(pc_outp(), PC_OUT_CAP, i, span_ld8(pc_inp(buf, off, pl), pl, i) & 255);
                 i = i + 1;
             }
-            pc_out_len = len;
-        } else if pc_memo_hit(n, pc_inp(buf, off, len), len) == 1 {
+            pc_out_len = pc_len(pl);
+        } else if pc_memo_hit(n, pc_inp(buf, off, pl), pl) == 1 {
             pc_out_len = 32;
         } else {
             if n == 2 {
-                pc_sha256(buf, off, len, pc_outp());
+                pc_sha256(buf, off, pl, pc_outp());
             } else {
-                pc_x_ripemd160(pc_inp(buf, off, len), len, pc_outp());
+                pc_x_ripemd160(pc_inp(buf, off, pl), pl, pc_outp());
             }
             pc_out_len = 32;
-            pc_memo_put(n, pc_inp(buf, off, len), len);
+            pc_memo_put(n, pc_inp(buf, off, pl), pl);
         }
         return 0;
     }
@@ -368,21 +399,21 @@ var pc_memo_out: [u64; 4];
         } else if n == 8 {
             cost = 45000 + 34000 * (len / 192);
         }
-        if cost > gas || len > 192 * 100000 {
+        let pl = pc_pay(len, cost, gas);
+        if pl > len || len > 192 * 100000 {
             pc_gas = gas;
             return 1;
         }
-        pc_gas = cost;
         let st = 0;
         if n == 1 {
-            st = pc_ecrecover(buf, off, len);
+            st = pc_ecrecover(buf, off, pl);
         } else {
             if n == 6 {
-                pc_out_len = pc_x_bn254_add(pc_inp(buf, off, len), len, pc_outp());
+                pc_out_len = pc_x_bn254_add(pc_inp(buf, off, pl), pl, pc_outp());
             } else if n == 7 {
-                pc_out_len = pc_x_bn254_mul(pc_inp(buf, off, len), len, pc_outp());
+                pc_out_len = pc_x_bn254_mul(pc_inp(buf, off, pl), pl, pc_outp());
             } else {
-                pc_out_len = pc_x_bn254_pairing(pc_inp(buf, off, len), len, pc_outp());
+                pc_out_len = pc_x_bn254_pairing(pc_inp(buf, off, pl), pl, pc_outp());
             }
             if pc_out_len == 0 {
                 st = 1;
@@ -402,12 +433,11 @@ var pc_memo_out: [u64; 4];
         return st;
     }
     if n == 10 {
-        if gas < 50000 {
-            pc_gas = gas;
+        let pl = pc_pay(len, 50000, gas);
+        if pl > len {
             return 1;
         }
-        pc_gas = 50000;
-        let st = pc_kzg(buf, off, len);
+        let st = pc_kzg(buf, off, pl);
         if st != 0 {
             pc_gas = gas;
             pc_out_len = 0;
@@ -416,12 +446,11 @@ var pc_memo_out: [u64; 4];
     }
     if n >= 11 && n <= 17 {
         let cost = pc_x_bls_gas(n, len);
-        if cost > gas {
-            pc_gas = gas;
+        let pl = pc_pay(len, cost, gas);
+        if pl > len {
             return 1;
         }
-        pc_gas = cost;
-        let st = pc_bls(n, buf, off, len);
+        let st = pc_bls(n, buf, off, pl);
         if st == 1 {
             pc_gas = gas;
             pc_out_len = 0;
@@ -429,22 +458,21 @@ var pc_memo_out: [u64; 4];
         return st;
     }
     if n == 256 {
-        if gas < 6900 {
-            pc_gas = gas;
+        let pl = pc_pay(len, 6900, gas);
+        if pl > len {
             return 1;
         }
-        pc_gas = 6900;
-        return pc_p256(buf, off, len);
+        return pc_p256(buf, off, pl);
     }
     if n == 9 {
         // EIP-152: gas = rounds (the BE u32 at in[0..4]), charged only for
         // well-formed input; crypto/blake2f.tl checks the length and flag.
-        pc_inp(buf, off, len);      // halts on off != 0, as before
         let bad = 1;
         let rounds = 0;
         if len == 213 {
-            rounds = (span_ld8(pc_inp(buf, off, len), len, 0) << 24) | (span_ld8(pc_inp(buf, off, len), len, 1) << 16) | (span_ld8(pc_inp(buf, off, len), len, 2) << 8) | span_ld8(pc_inp(buf, off, len), len, 3);
-            if span_ld8(pc_inp(buf, off, len), len, 212) <= 1 && rounds <= gas {
+            // the rounds and the final flag, read for the gas rule
+            rounds = (pc_in(buf, off, len, 0) << 24) | (pc_in(buf, off, len, 1) << 16) | (pc_in(buf, off, len, 2) << 8) | pc_in(buf, off, len, 3);
+            if pc_in(buf, off, len, 212) <= 1 && rounds <= gas {
                 bad = 0;
             }
         }
@@ -452,11 +480,16 @@ var pc_memo_out: [u64; 4];
             pc_gas = gas;
             return 1;
         }
-        pc_gas = rounds;
-        pc_out_len = pc_x_blake2f(pc_inp(buf, off, len), len, pc_outp());
+        let pl = pc_pay(len, rounds, gas);
+        if pl > len {
+            return 1;
+        }
+        pc_out_len = pc_x_blake2f(pc_inp(buf, off, pl), pl, pc_outp());
         return 0;
     }
     return 2;
 }
 unitless pc_put_len "pads block k with the message's bit length; its result is always 0, not a length (its len parameter is a Len)";
+unitless pc_sha256_at.len "the byte length of the span at p: the paid input (pc_sha256) or a part of it the KZG check hashes (48 bytes)";
+unitless pc_len "turns a paid input length into the plain length of the span it maps (the result of pc_pay's charge)";
 unitless pc_x_sha_blocks.len "the span's byte length (pc_sha256 passes the const PC_BLK_CAP); kept u64: seed/tlc inlines this small helper and binds a literal or const argument as an immediate only for a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";

@@ -1,0 +1,11 @@
+# Planted (no past bug): the sha256 precompile hashes its input before its
+# gas is charged (pc_call's pc_pay for 60 + 12 a word). Put back by running
+# the hash above the charge, on the call's input length: pc_sha256 takes
+# only the PcPaid pc_pay returns, so the Unpaid length is 218.
+class=gas-order
+fix="charge before touch: pc_pay returns the PcPaid length the input's readers take"
+file=exec/precompile.tl
+edit='s/(        let pl = pc_pay\(len, cost, gas\);\n        if pl > len \{\n            return 1;\n        \}\n        if n == 4 \{\n)/        if n == 2 {\n            pc_sha256(buf, off, len, pc_outp());\n        }\n$1/'
+build=follow
+expect=218
+at='pc_sha256\(buf, off, len, pc_outp\(\)\);'

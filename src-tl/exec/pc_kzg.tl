@@ -82,13 +82,13 @@ fn pck_init() -> u64 {
     return 0;
 }
 
-@span(buf, len) fn pc_kzg(buf: u64, off: Off, len: Len) -> u64 {
+@span(buf, len) fn pc_kzg(buf: u64, off: Off, len: PcPaid) -> u64 {
     if len != 192 {
         return 1;
     }
     let p = pc_inp(buf, off, len);
     // versioned hash
-    pc_sha256(pc_sub(pc_inp(buf, off, len), len, 96, 48), 0, 48, pck_tmpp());
+    pc_sha256_at(pc_sub(pc_inp(buf, off, len), len, 96, 48), 48, pck_tmpp());
     if span_ld8(p, 192, 0) != 1 {
         return 1;
     }

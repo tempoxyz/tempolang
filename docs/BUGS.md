@@ -776,4 +776,17 @@ name bugrev/NAME in the bug's row above. Classes already closed with a small
 program keep their tests/safety or tests/units reject_ case; bugrev is for
 showing the rule catches the bug where it was, in the real file.
 
+## Planted copy-before-charge bugs (no past bug)
+
+exec/evm.tl's memory charge (ev_mem_u) returns the length it charged as a
+`Paid` (`unit Paid = ev_mem_u of Unpaid;`), and exec/precompile.tl's input
+charge (pc_pay) a `PcPaid`; the copies, hashes and loads take only those
+(docs/ARCHITECTURE.md, "Units and sealed types": paid forms). No such bug
+was found in exec/ (every copy, hash and load came after its charge);
+these cases put the shape back: bugrev/cbt_calldatacopy_before_charge
+(CALLDATACOPY and CODECOPY copy before ev_copy_cost: 218),
+bugrev/cbt_keccak_before_charge (KECCAK256 hashes before its charge: 218)
+and bugrev/cbt_sha256_before_charge (the sha256 precompile hashes before
+pc_pay: 218).
+
 <!-- end: docs/BUGS.md; add new rows and sections above this line -->
