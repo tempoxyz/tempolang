@@ -241,7 +241,8 @@ fn prestate_reset() -> u64 {
 // prestate line or state file loads), checked once there: 0 not checked
 // (no genesis sealed by prestate_reset, or a store that fetches), 1 none,
 // 2 some. xe's clean-genesis token reads it (src-tl/xe/xe_nst.tl xn_gnm,
-// xe_x3.tl x3_gclean).
+// xe_x3.tl x3_gclean); with 2 the same check scans that storage for the
+// expired-genesis token (sf_gx_scan below).
 var sf_gnm: u64;
 var sf_gnm_a: [u8; 20] = "NONCE";      // 0x4e4f4e4345 then 15 zero bytes
 fn sf_gnm_check() -> u64 {
@@ -252,7 +253,174 @@ fn sf_gnm_check() -> u64 {
         sf_gnm = 1;
     } else {
         sf_gnm = 2;
+        sf_gx_scan();
     }
+    return 0;
+}
+
+// The genesis ring's expiry (xe's expired-genesis token: src-tl/xe/xe_nst.tl
+// xn_gx, xe_x3.tl x3_gexp), checked once with sf_gnm when the genesis holds
+// NonceManager storage (sf_gnm 2): sf_gx 1 when every one of its slots is
+// the ring pointer (slot 3, below SF_GX_RN: sf_gxp), a ring slot
+// (keccak256(u(i) . u(2)), i < SF_GX_RN) or a word that fits a u64 (a seen
+// entry, or anything else the precompile does not write: its largest such
+// word is sf_gxt, so every genesis seen value is at most sf_gxt); 2 when
+// not (a word above 2^64 - 1 at a slot that is not a ring slot, which may
+// be a seen entry no block time ever passes). A ring slot's word may be
+// small too (it then only raises sf_gxt). The words above 2^64 - 1 are
+// counted (B), then the ring slots holding such a word (R, i from 0 up
+// until R reaches B): R = B says each of the B is a ring slot. sf_gxv
+// keeps the genesis words of ring slots sf_gxp - 1 (mod SF_GX_RN),
+// SF_GX_RN0 - 1 and SF_GX_RN - 1 (zero for an empty slot), the slots xe
+// reads to tell that the ring did not come round since this genesis. One
+// pass over the account's slots and at most SF_GX_RN ring keys hashed and
+// looked up, at the seal only.
+const SF_GX_RN = 3000000;           // the ring's capacity from T11 (xe_kern.tl XE_RN)
+const SF_GX_RN0 = 300000;           // and before (xe_x3.tl X3_RN0)
+const SF_GX_KB = 256;               // ring keys hashed together
+var sf_gx: u64;
+var sf_gxt: u64;
+var sf_gxp: u64;
+var sf_gxv: [u8; 96];
+const SF_GX_B = 90112;              // the scan's buffer: 64 scratch, 256 preimages, keys and their three pointer arrays
+var sf_gx_b: u64;
+
+@span(return, SF_GX_B) fn sf_gxm() -> u64 {
+    if sf_gx_b == 0 {
+        sf_gx_b = nd_mmap(SF_GX_B);
+    }
+    if sf_gx_b == 0 { exit(99); }
+    return sf_gx_b;
+}
+
+// v (32 bytes, big-endian) fits a u64: its first 24 bytes zero.
+@span(v, 32) fn sf_gx_fits(v: u64) -> u64 {
+    if load64(v) != 0 || load64(v + 8) != 0 || load64(v + 16) != 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// u(i) . u(2), the preimage of ring slot i's key, at p (64 bytes).
+@span(p, 64) fn sf_gx_pre(p: u64, i: u64) -> u64 {
+    store64(p, 0);
+    store64(p + 8, 0);
+    store64(p + 16, 0);
+    store64(p + 24, bswap(i));
+    store64(p + 32, 0);
+    store64(p + 40, 0);
+    store64(p + 48, 0);
+    store64(p + 56, bswap(2));
+    return 0;
+}
+
+// The genesis word of ring slot i (record table ar) into out32.
+@span(ar, ST_A_SIZE, out32, 32) fn sf_gx_word(ar: u64, i: u64, out32: u64) -> u64 {
+    let pre = mem_sl(sf_gxm(), SF_GX_B, 0, 64);
+    let k = mem_sl(sf_gxm(), SF_GX_B, 64, 32);
+    sf_gx_pre(pre, i);
+    keccak256(pre, 64, k);
+    store64(out32, 0);
+    store64(out32 + 8, 0);
+    store64(out32 + 16, 0);
+    store64(out32 + 24, 0);
+    let s = st_sget(ar, k);
+    if s != 0 {
+        mem_copy(out32, st_sr(s) + ST_S_VAL, 32);
+    }
+    return 0;
+}
+
+// Of ring slots i .. i + SF_GX_KB - 1 below SF_GX_RN, those holding a
+// word above 2^64 - 1: their keys hashed together (keccak256_many_short),
+// then looked up.
+@span(ar, ST_A_SIZE) fn sf_gx_batch(ar: u64, i: u64) -> u64 {
+    let a = sf_gxm();
+    let j = 0;
+    while j < SF_GX_KB fuel SF_GX_KB {
+        let pm = mem_sl(a, SF_GX_B, 128 + 64 * j, 64);
+        sf_gx_pre(pm, wadd(i, j));
+        store64(a + 65536 + 8 * j, pm);
+        store64(a + 65536 + 8 * (SF_GX_KB + j), 64);
+        store64(a + 65536 + 8 * (2 * SF_GX_KB + j), mem_sl(a, SF_GX_B, 16512 + 32 * j, 32));
+        j = j + 1;
+    }
+    keccak256_many_short(SF_GX_KB, a + 65536, a + 65536 + 8 * SF_GX_KB, a + 65536 + 16 * SF_GX_KB, 64);
+    let n = 0;
+    let j2 = 0;
+    while j2 < SF_GX_KB && wadd(i, j2) < SF_GX_RN fuel SF_GX_KB {
+        let s = st_sget(ar, mem_sl(a, SF_GX_B, 16512 + 32 * j2, 32));
+        if s != 0 {
+            let v = mem_sl(st_sr(s), ST_S_SIZE, ST_S_VAL, 32);
+            if st_is_zero32(v) == 0 && sf_gx_fits(v) == 0 {
+                n = n + 1;
+            }
+        }
+        j2 = j2 + 1;
+    }
+    return n;
+}
+
+fn sf_gx_scan() -> u64 {
+    sf_gx = 2;
+    let a = st_aget(bufaddr(sf_gnm_a));
+    if a == 0 {
+        return 0;
+    }
+    let ar = st_ar(a);
+    // the slots: the pointer, the largest word that fits a u64, and how
+    // many do not
+    let gp = 0;
+    let tg = 0;
+    let big = 0;
+    let s = load64(ar + ST_A_SLOTS);
+    let n = 0;
+    while s != 0 && n < ST_LIST_MAX fuel ST_LIST_MAX {
+        let sr = st_sr(s);
+        let v = sr + ST_S_VAL;
+        if st_is_zero32(v) == 0 {
+            let r = sr + ST_S_RAW;
+            if load64(r) == 0 && load64(r + 8) == 0 && load64(r + 16) == 0 && bswap(load64(r + 24)) == 3 {
+                if sf_gx_fits(v) == 0 {
+                    return 0;
+                }
+                gp = bswap(load64(v + 24));
+                if gp >= SF_GX_RN {
+                    return 0;
+                }
+            } else if sf_gx_fits(v) == 1 {
+                let w = bswap(load64(v + 24));
+                if w > tg {
+                    tg = w;
+                }
+            } else {
+                big = big + 1;
+            }
+        }
+        n = n + 1;
+        s = load64(sr + ST_S_NEXT);
+    }
+    if s != 0 {
+        return 0;
+    }
+    // the ring slots holding a word above 2^64 - 1, from slot 0 up, until
+    // they number big (sf_gx_batch: SF_GX_KB a call)
+    let rb = 0;
+    let i = 0;
+    while rb < big && i < SF_GX_RN fuel 11719 {
+        rb = rb + sf_gx_batch(ar, i);
+        i = i + SF_GX_KB;
+    }
+    if rb != big {
+        return 0;
+    }
+    let g = bufaddr(sf_gxv);
+    sf_gx_word(ar, (gp + SF_GX_RN - 1) % SF_GX_RN, g);
+    sf_gx_word(ar, SF_GX_RN0 - 1, g + 32);
+    sf_gx_word(ar, SF_GX_RN - 1, g + 64);
+    sf_gxt = tg;
+    sf_gxp = gp;
+    sf_gx = 1;
     return 0;
 }
 

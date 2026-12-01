@@ -118,6 +118,25 @@ fn xn_lreads() -> u64 {
     return 0;
 }
 
+// xe_nst.tl's genesis ring expiry: 0, never checked (as xn_gnm), so no
+// expired-genesis token (xe_x3.tl x3_gexp).
+var xn_gxz: [u8; 96];
+@total fn xn_gx() -> u64 {
+    return 0;
+}
+
+@total fn xn_gxt() -> u64 {
+    return 0;
+}
+
+@total fn xn_gxp() -> u64 {
+    return 0;
+}
+
+@span(return, 96) fn xn_gxv() -> u64 {
+    return bufaddr(xn_gxz);
+}
+
 // 1 when a20 is the expiring-nonce precompile and its ring and seen tables
 // answer the record table's misses (node/state_disk3_hot.tl, held: d3h_st
 // 1): its ring slots and seen entries are read from memory there, so a
