@@ -131,3 +131,11 @@ import Tl0
 #print axioms Tl0.X86.Proof.w_bswap.run
 #print axioms Tl0.X86.Proof.w_bswap.decode_eq
 #print axioms Tl0.X86.Proof.w_bswap.refines
+#print axioms Tl0.X86.Proof.w_load_be32_s.src
+#print axioms Tl0.X86.Proof.w_load_be32_s.run
+#print axioms Tl0.X86.Proof.w_load_be32_s.decode_eq
+#print axioms Tl0.X86.Proof.w_load_be32_s.refines
+#print axioms Tl0.X86.Proof.w_store_be32_s.src
+#print axioms Tl0.X86.Proof.w_store_be32_s.run
+#print axioms Tl0.X86.Proof.w_store_be32_s.decode_eq
+#print axioms Tl0.X86.Proof.w_store_be32_s.refines
