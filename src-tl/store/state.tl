@@ -149,7 +149,18 @@ var st_rootb: [u8; 32];
 var st_nibb: [u8; 64];
 var st_erb: [u8; 32];    // mpt_eroot, the empty trie's root
 var st_atrie: u64;    // account trie root node
-var st_root_ok: u64;  // 1: st_rootb is the tables' root; 2: r3's posted root will be (store/state_r3.tl sr3_post: nothing changed since); 0: neither
+// The root cache (docs/engine/disk3_states.md machine 40): Fresh when
+// st_rootb is the tables' root, Posted when r3's posted root will be
+// (nothing changed since sr3_post), Stale otherwise. Any write or load
+// makes it Stale; only a root makes it Fresh.
+machine RootCache {
+    Stale, Fresh = 1, Posted = 2;
+    Stale -> Fresh | Posted;
+    Fresh -> Fresh | Posted;
+    Posted -> Fresh;
+    * -> Stale;
+}
+var st_root_ok: RootCache;  // 1: st_rootb is the tables' root; 2: r3's posted root will be (store/state_r3.tl sr3_post: nothing changed since); 0: neither
 var st_tgen: u64;     // bumped whenever the tries change (node/state_full.tl sf_tpos)
 // 1: state_root's root comes from the r3 engine (store/state_r3.tl
 // sr3_root, TL_FULL_R3): the dirty records are streamed to its workers
@@ -383,7 +394,7 @@ var st_mfn: [u8; 16];      // a memfd's name
     }
     st_cp32(bufaddr(st_erb), mpt_eroot);
     st_atrie = 0;
-    st_root_ok = 0;
+    st_root_ok = RootCache.Stale;
     st_jep = 1;
     st_mem_a = 0;
     st_ready = 1;
@@ -1547,7 +1558,7 @@ fn st_q_flush() -> u64 {
 }
 
 @span(a, ST_A_SIZE) fn st_dirty_a(a: u64) -> u64 {
-    st_root_ok = 0;
+    st_root_ok = RootCache.Stale;
     if st_trk == 1 && st_trk_a != 0 {
         st_bit_set(st_trk_a, st_awl, wsub(a, st_aslab) / ST_A_SIZE);
     }
@@ -1563,7 +1574,7 @@ fn st_q_flush() -> u64 {
 }
 
 @span(s, ST_S_SIZE) fn st_dirty_s(s: u64) -> u64 {
-    st_root_ok = 0;
+    st_root_ok = RootCache.Stale;
     if st_trk == 1 && st_trk_s != 0 {
         st_bit_set(st_trk_s, st_swl, wsub(s, st_sslab) / ST_S_SIZE);
     }
@@ -2101,7 +2112,7 @@ fn state_root_pre() -> u64 {
     if st_ready == 0 {
         return IfRes.Unavailable;
     }
-    if st_root_ok != 1 {
+    if st_root_ok != RootCache.Fresh {
         if st_r3 == 1 {
             sr3_root();
         } else {
@@ -2130,7 +2141,7 @@ fn st_root_mm() -> u64 {
     mm_root_node = st_atrie;
     mm_root(bufaddr(st_rootb));
     mpt_node_max = saved;
-    st_root_ok = 1;
+    st_root_ok = RootCache.Fresh;
     return 0;
 }
 
@@ -2553,7 +2564,7 @@ fn st_compact() -> u64 {
             j = j + 1;
         }
         mpt_node_max = saved;
-        st_root_ok = 0;
+        st_root_ok = RootCache.Stale;
         return 0;
     }
     mm_reset();
@@ -2582,7 +2593,7 @@ fn st_compact() -> u64 {
         i = i + 1;
     }
     mpt_node_max = saved;
-    st_root_ok = 0;
+    st_root_ok = RootCache.Stale;
     return 0;
 }
 
@@ -3185,7 +3196,7 @@ fn st_tab_reset() -> u64 {
     mm_reset();
     st_atrie = 0;
     st_tgen = wadd(st_tgen, 1);
-    st_root_ok = 0;
+    st_root_ok = RootCache.Stale;
     st_in_block = 0;
     st_number = 0;
     return 0;
@@ -3275,7 +3286,7 @@ fn st_load_done(number: BlockNum) -> u64 {
     st_in_block = 0;
     st_compact();
     st_unshare_slab();
-    st_root_ok = 0;
+    st_root_ok = RootCache.Stale;
     return 0;
 }
 
@@ -3359,7 +3370,7 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
     if st_ready == 0 || st_fix == 0 || st_in_block != 0 || st_sfd != 0 {
         return 0;
     }
-    if st_jn != 0 || st_dan != 0 || st_dsn != 0 || st_root_ok != 1 {
+    if st_jn != 0 || st_dan != 0 || st_dsn != 0 || st_root_ok != RootCache.Fresh {
         return 0;
     }
     return 1;
@@ -3495,7 +3506,7 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
     st_cnewn = 0;
     st_nwiped = 0;
     st_in_block = 0;
-    st_root_ok = 0;
+    st_root_ok = RootCache.Stale;
     return 0;
 }
 
@@ -3523,6 +3534,5 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
     return s0;
 }
 
-unitless st_root_ok "a flag (0, 1 or 2): whether st_rootb holds the tables' root, not a root";
 unitless st_need_hash "a flag: the loaded slots' trie keys are still to hash";
 unitless st_sl.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
