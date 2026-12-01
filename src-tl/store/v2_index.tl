@@ -68,7 +68,6 @@ var v2x_nch: [u64; 2];            // chunks per index
 @range(16777217) var v2x_nope: u64;
 var v2x_opx: V2Idx;               // the index the open op list is for
 @range(169) var v2x_tcap: u64;     // tests: a chunk a commit rebuilds splits past this many entries (0: V2X_ICAP), so small indexes have chunk edges
-var v2x_ready: u64;
 // chunk pages a commit replaced or removed (store/v2.tl frees them once
 // its superblock is durable): their page ids
 var v2x_gone: u64;               // V2X_FREEB
@@ -79,10 +78,8 @@ var v2x_gone: u64;               // V2X_FREEB
     return 0;
 }
 
-@once fn v2x_init() -> u64 {
-    if v2x_ready == 1 {
-        return 0;
-    }
+// Called once, from store/v2.tl's v2_setup (its @once region).
+fn v2x_init() -> u64 {
     v2x_dir = mpt_block(V2X_DIRB, 1);
     v2x_dtmp = mpt_block(V2X_DTB, 1);
     v2x_cb = mpt_block(V2X_CBB, 1);
@@ -91,7 +88,6 @@ var v2x_gone: u64;               // V2X_FREEB
     v2x_ops = mpt_block(V2X_OPB, 1);
     v2x_ope = mpt_block(V2X_EPB, 1);
     v2x_g = mpt_block(V2X_GB, 1);
-    v2x_ready = 1;
     return 0;
 }
 

@@ -256,6 +256,13 @@ var v2_rehash: Len;
         return 0;
     }
     v2x_init();
+    // the switches' buffers (TL_V2_MRB, TL_V2_RDCH), here before anything forks
+    if v2_mrb_on() == 1 {
+        v2_mrb_map();
+    }
+    if v2rc_on() == 1 {
+        v2rc_mk();
+    }
     v2_lv = mpt_block(V2_LVB, 1);
     v2_tr = mpt_block(V2_TRB, 1);
     v2_tso = mpt_block(262144, 1);
@@ -785,8 +792,12 @@ var v2_mrb_ring: u64;             // V2_MRB_RB
 var v2_mrb_seq: u64;              // V2_MRB_SB
 var v2_mrb_offs: u64;             // V2_MRB_OB
 var v2_mrb_flt: u64;              // V2_MRB_FB
-var v2_mrb_ready: u64;
-var v2_mrb_ph: u64;               // 0 not a merge's commit, 1 a merge's (v2m_write), 2 v2_rewrite's reads come from the sequence
+enum V2MrbPh {
+    Off,                          // not a merge's commit
+    Merge,                        // a merge's (v2m_write)
+    Seq,                          // v2_rewrite's reads come from the sequence
+}
+var v2_mrb_ph: V2MrbPh;
 @capacity(V2_MRB_SCAP, drop) var v2_mrb_n: u64;    // sequence entries of this phase
 var v2_mrb_c: u64;                // the next entry expected
 var v2_mrb_push: u64;             // entries added this phase (mode 3 leaves every 7th out)
@@ -842,22 +853,19 @@ fn v2_mrb_on() -> u64 {
     return 0;
 }
 
-@once fn v2_mrb_init() -> u64 {
-    if v2_mrb_ready == 1 {
-        return 0;
-    }
+// Called once, from v2_setup (its @once region), with TL_V2_MRB on.
+fn v2_mrb_map() -> u64 {
     v2_mrb_ring = mpt_block(V2_MRB_RB, 1);
     v2_mrb_seq = mpt_block(V2_MRB_SB, 1);
     v2_mrb_offs = mpt_block(V2_MRB_OB, 1);
     v2_mrb_flt = mpt_block(V2_MRB_FB, 1);
-    v2_mrb_ready = 1;
     return 0;
 }
 
 // The rewrite's reads off the sequence again (a merge's commit stays one).
 fn v2_mrb_done() -> u64 {
-    if v2_mrb_ph == 2 {
-        v2_mrb_ph = 1;
+    if v2_mrb_ph == V2MrbPh.Seq {
+        v2_mrb_ph = V2MrbPh.Merge;
     }
     return 0;
 }
@@ -949,7 +957,7 @@ fn v2_mrb_fill(e: u64) -> u64 {
 // v2_pget for v2_rewrite: from the ring when the sequence holds the page
 // next (see above), else v2_pget.
 @span(dst, 4096) fn v2_pget_seq(pid: u64, cs: u64, kind: PageKind, dst: u64) -> u64 {
-    if v2_mrb_ph != 2 || v2_mrb_seq == 0 || v2_mrb_ring == 0 {
+    if v2_mrb_ph != V2MrbPh.Seq || v2_mrb_seq == 0 || v2_mrb_ring == 0 {
         return v2_pget(pid, cs, kind, dst);
     }
     if pid < 2 || pid >= v2_np || pid > 4294967295 || cs > 4294967295 {
@@ -5034,9 +5042,9 @@ fn v2_commit_data(tries: u64) -> u64 {
         return rc2;
     }
     // a merge's reads in index order, batched (TL_V2_MRB)
-    if v2_mrb_ph >= 1 && v2_mrb_ready == 1 {
+    if v2_mrb_ph != V2MrbPh.Off && v2_mrb_flt != 0 {
         v2_mrb_seq_fs();
-        v2_mrb_ph = 2;
+        v2_mrb_ph = V2MrbPh.Seq;
     }
     // FS: owners in haddr order (every owner with staged slots has a staged
     // account: v2_put_slot makes one)
@@ -5120,11 +5128,11 @@ fn v2_commit_data(tries: u64) -> u64 {
         }
         q = q + 1;
     }
-    if v2_mrb_ph >= 1 && v2_mrb_ready == 1 {
+    if v2_mrb_ph != V2MrbPh.Off && v2_mrb_flt != 0 {
         v2_mrb_reset();
         v2_mrb_seq_owner(V2Idx.Fa, zero, 0, 0, n);
         v2_ms_add(8, v2_mrb_n);
-        v2_mrb_ph = 2;
+        v2_mrb_ph = V2MrbPh.Seq;
     }
     return v2_rewrite(V2Idx.Fa, zero, 0, 0, n);
 }
@@ -6058,13 +6066,12 @@ fn v2sx_stat(i: u64) -> u64 {
 // be caught).
 const V2RC_BMB = 131072;          // V2X_CBCAP / 8: old buffers kept
 var v2rc_mode: u64;               // TL_V2_RDCH + 1 once read (0: not read)
-var v2rc_ready: u64;
 var v2rc_old: u64;                // V2X_DIRB: the directory the reader leaves
 var v2rc_bm: u64;                 // V2RC_BMB
 var v2rc_onc: [u64; 2];           // its chunks per index
 var v2rc_ohw: u64;                // its buffers' high water
 var v2rc_src: u64;                // 0 none (full load), 1 own buffers, 2 a bank's
-var v2rc_bad: u64;                // 1: the own index is not v2_gen's (a load failed, or a bank holds it)
+var v2rc_badg: u64;               // 0, or generation + 1 of the last load whose own index is not that generation's (it failed, or a bank holds it)
 var v2rc_held: u64;               // 1: the advance's slot pinned the index's generation or older until now
 var v2rc_bk: u64;                 // the bank installed, its state word then (0: none)
 var v2rc_bkw: u64;
@@ -6115,14 +6122,11 @@ fn v2rc_bset(b: u64) -> u64 {
     return pf_w8(v2rc_bm, V2RC_BMB, i, pf_r8(v2rc_bm, V2RC_BMB, i) | (1 << (b % 8)));
 }
 
-// The saved directory and the kept buffers' bits, mapped at first use.
-@once fn v2rc_mk() -> u64 {
-    if v2rc_ready == 1 {
-        return 0;
-    }
+// The saved directory and the kept buffers' bits: called once, from
+// v2_setup (its @once region), with TL_V2_RDCH on.
+fn v2rc_mk() -> u64 {
     v2rc_old = mpt_block(V2X_DIRB, 1);
     v2rc_bm = mpt_block(V2RC_BMB, 1);
-    v2rc_ready = 1;
     return 0;
 }
 
@@ -6150,7 +6154,9 @@ fn v2rc_save() -> u64 {
     if v2rc_on() == 0 {
         return 0;
     }
-    v2rc_mk();
+    if v2rc_old == 0 || v2rc_bm == 0 {
+        return 0;
+    }
     let held = v2rc_held;
     v2rc_held = 0;
     if held == 0 {
@@ -6162,7 +6168,7 @@ fn v2rc_save() -> u64 {
         if v2rc_bkw == 0 || v2rc_bk >= V2SX_NB || v2sx_hr(64 * v2rc_bk) != v2rc_bkw {
             return 0;
         }
-    } else if v2rc_bad == 1 {
+    } else if v2rc_badg != 0 {
         return 0;
     }
     let x = 0;
@@ -6362,14 +6368,14 @@ fn v2rc_after(g: u64, rc: u64) -> u64 {
     }
     v2rc_bkw = 0;
     if rc != 0 {
-        v2rc_bad = 1;
+        v2rc_badg = wadd(g, 1);
     } else if v2sx_in == 1 {
         // a bank's: the own buffers hold an older generation
-        v2rc_bad = 1;
+        v2rc_badg = wadd(g, 1);
         v2rc_bk = v2sx_cur;
         v2rc_bkw = wadd(g, 1);
     } else {
-        v2rc_bad = 0;
+        v2rc_badg = 0;
     }
     return 0;
 }

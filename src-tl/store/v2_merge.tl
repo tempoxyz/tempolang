@@ -128,15 +128,14 @@ fn v2m_write(p: Planned) -> Written {
     if v2_mrb_on() == 1 {
         // the rewrite's reads in index order, batched (store/v2.tl's
         // TL_V2_MRB section), inside this step and in this process
-        v2_mrb_init();
-        v2_mrb_ph = 1;
+        v2_mrb_ph = V2MrbPh.Merge;
         if v2_mrb >= 3 {
             // tests: every page the write reads from the device
             v2_pc_clear();
         }
     }
     let rc = v2_commit_data(v2g_mk);
-    v2_mrb_ph = 0;
+    v2_mrb_ph = V2MrbPh.Off;
     if rc != 0 {
         v2m_rc = rc;
         return 0;
@@ -330,11 +329,6 @@ var v2m_ready: u64;
     v2m_tm = mpt_block(V2_TCAP, 1);
     v2m_rst = V2WD_RUN;
     v2oc_init();
-    // the merger's batched reads (store/v2.tl TL_V2_MRB), mapped here,
-    // before any merger forks
-    if v2_mrb_on() == 1 {
-        v2_mrb_init();
-    }
     v2m_ready = 1;
     return 0;
 }
