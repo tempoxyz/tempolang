@@ -637,6 +637,7 @@ var v2_pc_hits: u64;
 // ignores the stamp (the rule before it), which that count must catch.
 var v2_pc_tbits: u64;
 var v2_pc_canary: u64;
+var v2_pc_miss: u64;              // page reads v2_pget made (its cache missed)
 
 @span(return, 4096) fn v2_pcp(s: u64) -> u64 {
     if v2_pc == 0 || s >= V2_PCN {
@@ -730,6 +731,7 @@ fn v2_pc_hit(pid: u64, cs: u64, kind: PageKind) -> u64 {
         v2_pc_hits = wadd(v2_pc_hits, 1);
         return 1;
     }
+    v2_pc_miss = wadd(v2_pc_miss, 1);
     if v2_pread(pid, dst) != 0 {
         v2_corrupt(2);
         return 0;
