@@ -2053,14 +2053,14 @@ fn st_begin_any(number: BlockNum) -> u64 {
     return st_jn;
 }
 
-@refines(rs_revert, rk_check_all) fn state_revert(cp: u64) -> u64 {
+@refines(rs_revert, rk_check_all) @drain(ST_J_CAP) fn state_revert(cp: u64) -> u64 {
     if st_ready == 0 {
         return IfRes.Unavailable;
     }
     if cp > st_jn {
         return IfRes.Invalid;
     }
-    while st_jn > cp fuel 1099511627776 {
+    while st_jn > cp fuel ST_J_CAP {
         st_jn = st_jn - 1;
         st_undo(st_jent(st_jn));
     }

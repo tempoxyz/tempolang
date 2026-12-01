@@ -41,6 +41,10 @@ const SPV_PUMP_US = 1500;     // a pump's time slice
 // records while the ring held 25-30k (a 10-12 MB backlog), and each such
 // block paid a block's fixed costs for a fifth of its arrivals.
 const SPV_DRAIN_US = 40000;
+// At most this many ready records a pump (@drain): a record is at least 16
+// bytes, so the ring could hold millions, while a drain's time slice takes
+// ~30k. The rest stay on the ring for the next pump, as when the slice ends.
+const SPV_TAKE_Q = 65536;
 var spv_n_drain: u64;         // records spv_drain took
 var spv_drain_us: u64;        // and its time (us)
 var spv_l_drain: u64;         // the last drain's records (the P line's dr=)
@@ -269,11 +273,11 @@ fn spv_drain() -> u64 {
 }
 
 // The ready ring into the builder's mempool for at most slice us.
-fn spv_pump_for(slice: u64) -> u64 {
+@drain(SPV_TAKE_Q) fn spv_pump_for(slice: u64) -> u64 {
     let t0 = imp_now_us();
     let k = 0;
     let more = 0;
-    while 1 fuel 18446744073709551615 {
+    while k < SPV_TAKE_Q fuel SPV_TAKE_Q {
         let typ = 0;
         if spv_rdy != 0 {
             typ = spv_rget(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, spv_sbp(), SPV_SB);
@@ -285,11 +289,14 @@ fn spv_pump_for(slice: u64) -> u64 {
             spv_n_take1 = wadd(spv_n_take1, 1);
         }
         spv_take(typ);
-        k = wadd(k, 1);
+        k = k + 1;
         if (k & 31) == 0 && imp_now_us() >= wadd(t0, slice) {
             more = 1;
             break;
         }
+    }
+    if k == SPV_TAKE_Q {
+        more = 1;                    // the quota: the rest waits for the next pump
     }
     spv_n_take = wadd(spv_n_take, k);
     vg_inf_pub();                    // the RPC hold's count (node/vr_hold.tl): what left the ring for the
