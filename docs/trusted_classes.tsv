@@ -142,9 +142,7 @@ src-tl/crypto/secp256k1_jit.tl	kj_cpuid	jit_cpu	crypto
 src-tl/crypto/sha256.tl	sha256_blocks	jit_cpu	crypto
 src-tl/crypto/sha256.tl	sha256_update	byte_loop	crypto
 src-tl/crypto/sha256.tl	sha256_final	byte_loop	crypto
-src-tl/crypto/sha256_shani.tl	sha256_use_x86	jit_cpu	crypto
 src-tl/crypto/x86_jit.tl	xj_b	jit_cpu	crypto
-src-tl/crypto/x86_jit.tl	xj_begin	syscall	crypto
 src-tl/crypto/x86_jit.tl	xj_end	syscall	crypto
 src-tl/crypto/x86_jit.tl	xj_copy	jit_cpu	crypto
 src-tl/crypto/x86_jit.tl	xj_probe	jit_cpu	crypto

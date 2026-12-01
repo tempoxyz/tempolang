@@ -274,7 +274,7 @@ var xj_len: u64;
 // The builders' names in the perf map (jit_map.tl), by xj_end site.
 var xj_jm_names: [u8; 128] = "jit_blake2b jit_sha256 jit_shani_probe jit_sha256_ni jit_keccak jit_xgetbv jit_keccak_avx512 jit_keccak_avx512_x8 jit_copy";
 
-@trusted("mmap(2) of a fresh XJ_PAGE-byte page for the function being built; xj_pos restarts at 0 in it") fn xj_begin() -> u64 {
+fn xj_begin() -> u64 {
     xj_saved_code = xj_code;
     xj_saved_pos = xj_pos;
     xj_code = mmap(XJ_PAGE);

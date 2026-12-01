@@ -29,7 +29,6 @@ fn sha256_use_shani() -> u64 {
 // no SHA extensions; same H / count layout at st); returns 1.
 var s2_x86_st: u64;
 
-@trusted("JIT code emission (x86_jit.tl's xj_sha256_build) and its 512-byte state, allocated once; arena_alloc halts when the arena is full")
 fn sha256_use_x86() -> u64 {
     if s2_x86_st == 0 {
         s2_x86_st = arena_alloc(512);
