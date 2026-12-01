@@ -84,3 +84,7 @@ import Invariants
 #print axioms Invariants.tip20_channel_reserve_reserved
 #print axioms Invariants.zone_factory_zone_id_bound
 #print axioms Invariants.zone_factory_zone_id_mono
+#print axioms Invariants.tip20_policy_bound
+#print axioms Invariants.current_committee_epoch_bound
+#print axioms Invariants.validator_config_epoch_bound
+#print axioms Ledger.kept_invT

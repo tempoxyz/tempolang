@@ -8,3 +8,4 @@ import Ledger.Frame
 import Ledger.Conserve
 import Ledger.LinInv
 import Ledger.Kept
+import Ledger.Typed

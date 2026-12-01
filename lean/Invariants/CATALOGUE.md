@@ -30,7 +30,7 @@ Headline theorems (Invariants/Headline.lean), in plain terms:
 | `Invariants.nonce_nonce_mono` | no nonce.tl op lowers any nonces[a][k] | nonce.tl nonce_mono |
 | `Invariants.tip20_nonce_mono` | no tip20.tl op lowers any permit_nonces[a] | tip20.tl nonce_mono |
 
-All invariant theorems (53, plus the 4 headline ones):
+All invariant theorems (56, plus the 4 headline ones; the last three, in Invariants/Typed.lean, assume the arguments fit their parameters' types, as the node's decoding guarantees):
 
 | Theorem | Spec | Clause | What / catalogue |
 |---|---|---|---|
@@ -87,6 +87,9 @@ All invariant theorems (53, plus the 4 headline ones):
 | `Invariants.tip20_channel_reserve_reserved` | examples/precompiles/tip20_channel_reserve.tl | invariant reserved | channel escrows equal the reserve balance |
 | `Invariants.zone_factory_zone_id_bound` | examples/precompiles/zone_factory.tl | invariant zone_id_bound | zone ids fit u32 |
 | `Invariants.zone_factory_zone_id_mono` | examples/precompiles/zone_factory.tl | step invariant zone_id_mono | zone ids only go up |
+| `Invariants.tip20_policy_bound` | examples/tip20.tl | invariant policy_bound | transfer policy id fits u64 (on arguments that fit their types) |
+| `Invariants.current_committee_epoch_bound` | examples/precompiles/current_committee.tl | invariant epoch_bound | epoch fits u64 (on arguments that fit their types) |
+| `Invariants.validator_config_epoch_bound` | examples/precompiles/validator_config.tl | invariant epoch_bound | next DKG ceremony epoch fits u64 (on arguments that fit their types) |
 
 Controls (Invariants/Controls.lean): five mutants (tip20 mint without its
 supply write, mint without its cap require, burn without its debit, nonce.tl
@@ -96,10 +99,7 @@ four concrete runs (an in-cap mint, an over-cap mint reverting, an
 increment_nonce, a distribute_fees) show the premises hold in states where
 the ops complete and move the cells.
 
-Declared invariants the checker does not prove (check.tl does): tip20
-policy_bound, current_committee epoch_bound and validator_config
-epoch_bound (each needs its u64 parameter's type, which the theorems do not
-assume: they quantify over every argument value), stablecoin_dex quote_cap
+Declared invariants the checker does not prove (check.tl does): stablecoin_dex quote_cap
 (swap_exact_out_ask) and books_bound, tip403_registry counter_bound and
 created_fit (an op with loops), every keyed (per-key) bound, and the step
 invariants whose writes are not all += / -= / a constant (tip403

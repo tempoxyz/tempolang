@@ -21,6 +21,7 @@ spec file and that file's sha256.
       Ledger/Conserve.lean   the verified linear-invariant checker (chk_sound)
       Ledger/LinInv.lean     invariants as linear forms (inv_kept)
       Ledger/Kept.lean       the theorems' statements (Kept, kept_*)
+      Ledger/Typed.lean      KeptT: on arguments that fit their parameters' types
       Ledger/Specs/*.lean    each spec's AST, generated, with its sha256
       Invariants/*.lean      the theorems, per spec; Headline.lean; Controls.lean
       LedgerAxioms.lean      #print axioms of every theorem
@@ -133,7 +134,8 @@ transactions and blocks; no single-op ledger semantics states them.
 - Loops in the linear checker (it fails an op with a for or walk that writes
   the form's states; such ops are proved only when they leave the form alone).
 - Declared invariants the checker does not prove (CATALOGUE.md lists
-  them): bounds that need a parameter's type (the theorems assume nothing
-  about argument values), stablecoin_dex quote_cap and books_bound, the
-  loop ops of tip403_registry. check.tl proves them.
+  them): stablecoin_dex quote_cap and books_bound, the loop ops of
+  tip403_registry. check.tl proves them. (Bounds that follow from a
+  parameter's type are proved in Invariants/Typed.lean, on arguments that
+  fit their types; every other theorem assumes nothing about arguments.)
 - Steps 1, 3, 4 above in Lean; ROLE-AUTHZ and the per-op ensures clauses.
