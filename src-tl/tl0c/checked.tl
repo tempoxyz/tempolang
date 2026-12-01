@@ -563,21 +563,21 @@ fn tl0c_meter0() -> u64 {
         }
         i = i + 1;
     }
-    // h <first line> <last line> <1 if @halts>: each checked function,
-    // for scripts/meter.sh's halt count (calls of exit and of "-> !"
-    // functions in its lines).
+    // h <first> <last> <v>: each function, v @halts (0 or 1) if checked, else 2
     i = 0;
     while i < mt_n fuel SF_FN {
+        let v = 2;
         if mt_tot[i] || (mode == 0 && mt_tr[i] == 0) {
-            put('h');
-            put(' ');
-            put_num(mt_l0[i]);
-            put(' ');
-            put_num(mt_l1[i]);
-            put(' ');
-            put_num(mt_h[i]);
-            put(10);
+            v = mt_h[i];
         }
+        put('h');
+        put(' ');
+        put_num(mt_l0[i]);
+        put(' ');
+        put_num(mt_l1[i]);
+        put(' ');
+        put_num(v);
+        put(10);
         i = i + 1;
     }
     if (mode & SF_M_TRUSTED) != 0 && (mode & SF_M_LEGACY) == 0 {

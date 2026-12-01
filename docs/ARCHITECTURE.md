@@ -2396,7 +2396,9 @@ no trap and no halt:
   net/, consensus/, proto/, crypto/, lib/ and world/ (a peer's block,
   message or transaction reaches them): a new halt there fails it unless
   another goes, and the ratchet only goes down. `--halts` runs that part
-  alone (seconds, for tests/bugrev). A bugrev case that puts one halt back checks its own function with `--halts-in FILE:FN MAX` (more than MAX halt sites fails), so it stays exact when the ratchet has slack from halts removed elsewhere.
+  alone (seconds, for tests/bugrev). Halt sites in @trusted function
+  bodies (tlc meter0's x rows) count in halts_input too, the meter's
+  "in @trusted bodies" part, so freeing a function never moves the count. A bugrev case that puts one halt back checks its own function with `--halts-in FILE:FN MAX` (more than MAX halt sites fails), so it stays exact when the ratchet has slack from halts removed elsewhere.
 
 Landing it: the 612 functions in input-facing files that said `@total`
 and halt now say `@halts("unreviewed")` (`@halts` blocks parameter inference
@@ -3053,7 +3055,7 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4756 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
+Halt ratchet: halts_input <= 5001 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !`, in checked and @trusted function bodies alike, in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down. 4756 -> 5001 when @trusted bodies began to count (tlc meter0's x rows): trusted bodies now counted; no site added, and freeing a @trusted function no longer looks like adding halts.
 
 Raised from 4822 to 4829 when the fresh-mmap leaves left @trusted (their failure test became the plain comparison with the -errno range the registry reads): the 7 halts they always had count now (v2l_shm, v2i_shm, v2wd_shm, ur_map_ring and ur_map_sqes halt when the mmap fails, xo_wof when the mmap or its MADV_WIPEONFORK fails); no halt was added, and each says @halts("reason").
 

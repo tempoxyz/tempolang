@@ -162,6 +162,16 @@ function hsites(x,   k) {
 }
 BEGIN { getline hre < HREF; HRE = "(^|[^A-Za-z0-9_])(" hre ")[ \t]*\\(" }
 /^F / { f = $2; g = ($3 == "G"); d = f; sub(/^src-tl\//, "", d); if (d ~ /\//) sub(/\/.*/, "", d); else d = "(top)"; nsrc = 0; next }
+# h <first> <last> 2: a function the meter does not count as checked
+# (@trusted, or in a @trusted or @legacy file): its halt sites count in
+# halts_input too, so freeing one never looks like adding halts
+/^h / && $4 == 2 {
+    if (nsrc == 0) { while ((getline ln < f) > 0) src[++nsrc] = ln; close(f) }
+    k = 0
+    for (i = $2; i <= $3; i++) k += hsites(src[i])
+    if (d ~ /^(node|store|exec|xe|net|consensus|proto|crypto|lib|world)$/) { HI += k; HT += k }
+    next
+}
 # h <first> <last> <@halts>: a checked function; one that calls a halt
 # primitive, or says it may (@halts), counts as halting, not checked
 /^h / {
@@ -188,10 +198,11 @@ END {
     close("LC_ALL=C sort")
     # input-facing halt sites, for scripts/meter.d/halts.sh
     printf "haltin %d\n", HI
+    printf "haltin_trusted %d\n", HT
     # the share in tenths of a percent, rounded down, for the ratchet
     printf "share %d\n", N ? int(1000 * C / N) : 0
 }' "$T/raw" > "$T/sum"
-grep -v '^share \|^haltin ' "$T/sum"
+grep -v '^share \|^haltin' "$T/sum"
 if [ "$mode" = --halts-in ]; then
     hk=$(awk -v key="$hin" '$1 == key { print $2; exit }' "$T/hfn")
     [ -n "$hk" ] || { echo "meter: FAIL: no checked function $hin" >&2; exit 1; }
