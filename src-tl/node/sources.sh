@@ -147,6 +147,8 @@ if [ "${STATE_FILES:-}" = xe ]; then
     # from XE_FILES, not again below
     D3_XE=${D3_XE:-1}
     D3_XE_IN_XE=1
+    # phase 2's general-tier front, off: xg_tip_set for xn_wr (xe/xe_gw_d3_none.tl)
+    XE_FILES="$XE_FILES $S/xe/xe_gw_d3_none.tl"
     # whose xc_fill takes xe_cold_mem.tl's place (section 7's phase 1 copy,
     # which no node path calls)
     if [ "$D3_XE" = 1 ]; then XE_FILES=$(echo " $XE_FILES " | sed "s| $S/xe/xe_cold_mem.tl | |"); fi
