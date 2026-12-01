@@ -97,12 +97,13 @@
 //                                      XR_NOCOL: the transaction is admitted
 //                                      as the general tier (the node's:
 //                                      xe_adm_tcol below)
-//   xe_adm_hot(token20) -> 0 / 1       1 when the token may run the hot kind
+//   xe_adm_hot(token20) -> 0 / 1 / 2   1 when the token may run the hot kind
 //                                      (its transfer policy is ALLOW_ALL at the
 //                                      head); else the transaction is admitted
 //                                      as the general tier: XR_F_HOT cleared,
 //                                      no token column (asked once per token
-//                                      per head, xad_hotq's cache)
+//                                      per head, xad_hotq's cache; 2: not
+//                                      known yet, not hot and not cached)
 //   xe_adm_fpc(c20, snd20, inp, n, out6144) -> entries
 //                                      the storage footprint of the call
 //                                      inp[0..n] by snd20 to c20 (gen0's
@@ -610,7 +611,7 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 // memn short). Its own tables are faulted
 // in by the caller where it runs (xe_in.tl xin_pop_tables in the validator,
 // after the node's last fork; xe_adm_touch in a driver).
-@insns(5243147)
+@insns(5244062)
 @span(mem, memn) fn xe_adm_init(mem: u64, memn: u64, cap: u64) -> u64 {
     if xad_ready == 1 {
         return 0;
@@ -814,8 +815,12 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     if xad_hv[i] != 0 && xad_hk0[i] == w0 && xad_hk1[i] == w1 && xad_hk2[i] == w2 {
         return wsub(xad_hv[i], 1);
     }
+    let h = xe_adm_hot(t);
+    if h == 2 {
+        return 0;                   // not known yet (asked): not kept for the head
+    }
     let v = 0;
-    if xe_adm_hot(t) != 0 {
+    if h != 0 {
         v = 1;
     }
     xad_hk0[i] = w0;
@@ -1558,7 +1563,9 @@ fn xe_adm_part(lo: u64, hi: u64, flo: u64, fhi: u64) -> u64 {
 // Admission in its own process (src-tl/xe/xe_in.tl): no token column past
 // the two xe_adm_init fixes (pathUSD 0, AlphaUSD 1) is taken here, since the
 // leader's x3 numbers the later ones in its own process (xe_idx.tl
-// xi_tokid): a hot record of another token is admitted as the general tier.
+// xi_tokid): a hot record of another token takes the column the leader
+// published with the token's policy (xe_seam_node.tl xe_adm_col,
+// xsn_tok_col), and is admitted as the general tier until it has one.
 @total fn xe_adm_tfix() -> u64 {
     xad_ntk = XAD_NTOK;
     return 0;
