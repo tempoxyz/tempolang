@@ -444,7 +444,7 @@ fn tlg_storage_credits_read_credits(x0: u64) -> PcStatus {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 31, 1);
+        w_from_be(a + 32, np_arg(inp, n, 0), 31, 1);
         tlg_storage_credits_m = 1;
         tlg_storage_credits_err = PcStatus.Ok;
         let e = tlg_storage_credits_set_mode(a);
@@ -470,7 +470,7 @@ fn tlg_storage_credits_read_credits(x0: u64) -> PcStatus {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
         tlg_storage_credits_m = 1;
         tlg_storage_credits_err = PcStatus.Ok;
         let e = tlg_storage_credits_set_budget(a);
@@ -491,7 +491,7 @@ fn tlg_storage_credits_read_credits(x0: u64) -> PcStatus {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         tlg_storage_credits_m = 1;
         tlg_storage_credits_err = PcStatus.Ok;
         tlg_storage_credits_get(a + 32, tlg_storage_credits_S_credits, a, a);
@@ -506,7 +506,7 @@ fn tlg_storage_credits_read_credits(x0: u64) -> PcStatus {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         tlg_storage_credits_m = 1;
         tlg_storage_credits_err = PcStatus.Ok;
         tlg_storage_credits_get(a + 32, tlg_storage_credits_S_credit_mode, a, a);
@@ -521,7 +521,7 @@ fn tlg_storage_credits_read_credits(x0: u64) -> PcStatus {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         tlg_storage_credits_m = 1;
         tlg_storage_credits_err = PcStatus.Ok;
         tlg_storage_credits_get(a + 32, tlg_storage_credits_S_budget, a, a);

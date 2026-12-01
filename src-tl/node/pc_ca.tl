@@ -463,7 +463,7 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
 }
 
 @total @span(inp, n) fn ca_derive(inp: u64, n: u64) -> PcStatus {
-    if n > KC_MAXN || np_need(n, 3) == 0 || hd_iszero(np_arg(inp, 1), 31) == 0 {
+    if n > KC_MAXN || np_need(n, 3) == 0 || hd_iszero(np_arg(inp, n, 1), 31) == 0 {
         return np_rev_empty();
     }
     let el = bufaddr(ca_nob);
@@ -471,8 +471,8 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
         return np_rev_empty();
     }
     let cnt = ca_n;
-    let thr = load8(np_arg(inp, 1) + 31);
-    let salt = np_arg(inp, 0);
+    let thr = load8(np_arg(inp, n, 1) + 31);
+    let salt = np_arg(inp, n, 0);
     let e = ca_check(el, cnt, thr, 0, 0);
     if e != 0 {
         return np_rev(e);
@@ -506,11 +506,11 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
     return np_ret_addr(acct);
 }
 
-@total fn ca_get(inp: u64, n: u64) -> PcStatus {
+@total @span(inp, n) fn ca_get(inp: u64, n: u64) -> PcStatus {
     if np_need(n, 1) == 0 {
         return np_rev_empty();
     }
-    let r = ca_acct(np_arg_addr(inp, 0));
+    let r = ca_acct(np_arg_addr(inp, n, 0));
     if r != PcStatus.Ok {
         return r;
     }
@@ -518,11 +518,11 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
 }
 
 @total @span(caller20, 20, inp, n) fn ca_update(caller20: u64, inp: u64, n: u64) -> PcStatus {
-    if n > KC_MAXN || np_need(n, 3) == 0 || hd_iszero(np_arg(inp, 1), 31) == 0 {
+    if n > KC_MAXN || np_need(n, 3) == 0 || hd_iszero(np_arg(inp, n, 1), 31) == 0 {
         return np_rev_empty();
     }
     // current: (bytes32 salt, uint64 version, uint8 threshold, owners[]) at an offset
-    let off = kc_u64w(np_arg(inp, 0));
+    let off = kc_u64w(np_arg(inp, n, 0));
     if n < 4 || off > n - 4 {
         return np_rev_empty();                  // (n < 4: redundant after np_need)
     }
@@ -581,7 +581,7 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
     if version == 0xffffffffffffffff {
         return np_rev(CA_E_INVALID_CONFIG);
     }
-    let nthr = load8(np_arg(inp, 1) + 31);
+    let nthr = load8(np_arg(inp, n, 1) + 31);
     let e = ca_check(nel, ncnt, nthr, version + 1, caller20);
     if e != 0 {
         return np_rev(e);
@@ -618,7 +618,7 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
 }
 
 @total @span(caller20, 20, inp, n) fn ca_upgrade(caller20: u64, inp: u64, n: u64) -> PcStatus {
-    if n > KC_MAXN || np_need(n, 2) == 0 || hd_iszero(np_arg(inp, 0), 31) == 0 {
+    if n > KC_MAXN || np_need(n, 2) == 0 || hd_iszero(np_arg(inp, n, 0), 31) == 0 {
         return np_rev_empty();
     }
     let el = bufaddr(ca_nob);
@@ -626,7 +626,7 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
         return np_rev_empty();
     }
     let cnt = ca_n;
-    let thr = load8(np_arg(inp, 0) + 31);
+    let thr = load8(np_arg(inp, n, 0) + 31);
     let r = np_mut();
     if r != PcStatus.Ok {
         return r;
@@ -1093,7 +1093,7 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
         if r != PcStatus.Ok {
             return r;
         }
-        r = np_ca_vsig_at(account20, np_arg(inp, 0), inp + so, n - so, sl);
+        r = np_ca_vsig_at(account20, np_arg(inp, n, 0), inp + so, n - so, sl);
         if r != PcStatus.Ok {
             return r;
         }
