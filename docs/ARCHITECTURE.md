@@ -10710,6 +10710,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | disk3's verifier workers (node/state_disk3_par.tl) | mc_d3w | a kept base holds exactly the hand's bytes; a kept block read no commit made after its hand | 7 planted check removals |
 | xe's forked fill reader and the block store's writer (node/state_disk3_xe.tl, net/bstore.tl) | mc_fv, mc_bs | requests and entries race-free; no lost wake with timeouts off (every post, put and stop changes the sleeper's futex word) | the head published before what it announces (fv_m_order, bs_m_order: races); before the fix both stops slept out their timeout (fv_stop, bs_stop) |
 | TL_PAR's publish/nap, imp_px_bar, the phase marks, TL_PARX's phase-1 words, the warm-build mailbox (node/import.tl, exec/par_ahead.tl) | mc_px | the committer gives up a dead worker's records and never naps after; a fallback for every transaction given up pending (#654); one writer per barrier word; at most one warm-build post at a time | bugrev/mc_parx_sibling_654, mc_parx_push_654 (#654), mc_px_given_up, mc_wm_stale_done; the warm-build post's check-then-act, now an exclusive claim (px_wm_two_posts, px_wm_post_window: two posters raced before it) |
+| the follower's persistent TL_PAR workers: the mirror ring's publish, wake and replay, their done words, a dead worker and a full ring (node/fpx.tl over state_full.tl's sf_ml_put1) | mc_fpx | no lost wake on the ring with timeouts off (fpx_idle's 400 ms give-up passes only when no worker can move), ring entries read only after they are published and never written over unread, commits replayed in order before each hand, one writer per ring length, replayed length and done word, a dead worker noticed at the next hand or the last wait | 4 planted: the hand's fpx_wake gone, the ring's length published before its entry, sf_ml_put1's room check gone, imp_px_pdone's wait4 gone |
 | disk2's root workers and attach (retired; models from git history) | mc_model_v2r, mc_model_attach | own regions: results are f(own jobs); bump-and-flip: a reader's copy is whole | bugrev/sealer_shared_regions_mc, attach_inplace_mc |
 
 Findings: no must-fail case is left on the real code; each finding
@@ -10765,7 +10766,7 @@ tests/conc/unmodeled.txt. `scripts/meter.sh` (its plugin scripts/meter.d/conc.sh
 futex functions, M model-checked, U unmodeled, N unlisted; H harnesses" and
 meter conc_checked, and `--check` fails on an unlisted one or when M drops below the ratchet.
 
-Concurrency ratchet: conc_checked >= 52 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
+Concurrency ratchet: conc_checked >= 54 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
 
 What it rests on: the bound (PB preemptions, the workloads' sizes; no case
 is unbounded), x86-TSO as the memory model (non-temporal stores' weaker

@@ -385,3 +385,34 @@ px_wm_stale px 4 wm 1 1 1 0 1
 # header clears, the payload copy, sufficed, fenced or not)
 px_wm_two_posts px 1 wm 1 0 0 0 1
 px_wm_post_window px 2 wm 1 0 1 0 1
+# the follower's persistent TL_PAR workers (src-tl/node/fpx.tl over
+# state_full.tl's mirror ring; src-tl/tests/mc_fpx.tl, tests/conc/fpx.files):
+#   NW NB NC DIE AT FULL PB RUNS TOUT
+# the committer hands NB blocks to NW workers through the ring (fpx_hand),
+# logging NC commits after each, then waits for the last (fpx_idle) and
+# stops them. TOUT 0 throughout: no wait leans on its timeout (the workers'
+# 1 s ring wait, fpx_idle's 400 ms give-up), so a lost wake deadlocks.
+fpx_w1 fpx 2 1 2 1 0 0 0 1 0 0
+fpx_w1_pb2 fpx 4 1 2 1 0 0 0 2 0 0
+# a ring of 512 bytes wraps in the third block
+fpx_wrap fpx 2 1 3 1 0 0 0 1 0 0
+# two workers on one ring and one wake
+fpx_w2 fpx 4 2 1 1 0 0 0 1 0 0
+fpx_w2_hand fpx 2 2 1 0 0 0 0 1 0 0
+# worker 1 dies in its run of block 1: the hand of block 2 finds it
+# through imp_px_pdone's wait4 and stops the other; with one block, the
+# last wait finds it
+fpx_dead fpx 2 2 2 1 1 1 0 1 0 0
+fpx_dead_last fpx 2 2 1 0 1 1 0 1 0 0
+# five commits between two hands outrun the sleeping worker: the ring fills
+# (sf_mlbad), the next hand stops it (fpx_r_bad), no entry is overwritten
+fpx_full fpx 2 1 2 5 0 0 1 1 0 0
+# planted (tests/conc/fpx_m_*.files): the hand's fpx_wake gone (the last
+# block's hand is slept through), the ring's length published before its
+# entry, sf_ml_put1's room check gone (a worker reads an entry written
+# over: its length check exits 9), imp_px_pdone's wait4 gone (a dead
+# worker never noticed: the committer polls until no worker can move)
+!deadlock fpx_m_nowake fpx_m_nowake 1 1 2 1 0 0 0 1 0 0
+!race fpx_m_order fpx_m_order 1 1 2 1 0 0 0 1 0 0
+!crash fpx_m_room fpx_m_room 1 1 2 5 0 0 1 1 0 0
+!deadlock fpx_m_blind fpx_m_blind 1 2 2 1 1 1 0 1 0 0
