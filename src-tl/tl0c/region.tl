@@ -819,6 +819,16 @@ var rg_mk: u64;
                 }
             }
         }
+        // Off the base by bk * b, with b + d <= q and q == n / K known,
+        // bk <= K (safety.tl sf_dv_room): K * d bytes past it, less lv.
+        if bs != SF_NONE && bk >= 1 && n < SYM_CAP {
+            let dk = sf_dv_room(bs, bk, n);
+            if dk > lv {
+                rg_xk = RG_AVAIL;
+                rg_xv = dk - lv;
+                return 1;
+            }
+        }
         // The span's base plus b, with a stable local v == n - b known
         // (safety.tl sf_bc_let): a span of length v.
         if bs != SF_NONE && bk == 1 && ks == 1 && lv == 0 {

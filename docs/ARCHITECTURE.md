@@ -2589,6 +2589,37 @@ behind an if), _break (a break before the step: the tail is unbounded),
 _rest_moved (P moved after R) and _rest_other (R from a length that is
 not the span's) keep their 65.
 
+Division facts and down cursors (the word tail after a block cursor).
+`let q = x / K;` (x and q locals, K >= 1 a number or const) records
+q == x / K until either is assigned (`safety.tl` sf_dv_let), so
+K * q <= x <= K * q + K - 1: `x - K * q` (or `x - q * K`, the same K) is
+proven with K - 1 as its high bound (sf_binop), and on a span of at
+least x bytes an offset `K' * i` with K' <= K and i + d <= q known leaves
+K * d bytes (`region.tl` rg_add, sf_dv_room: x - K' * i >= K * (q - i)).
+`let x = y;` (y a local) records x <= y and y <= x (sf_cp_let), and
+`x = x - c;` (c >= 1 a number or const; the `-` traps on a borrow, so it is
+exact) carries each x + d <= r known before it to x + d + c <= r
+(sf_dec_carry). A down cursor `while X > T fuel F` whose body assigns X
+once, as a top-level `X = X - S;` ahead of every continue (sf_inc_ok),
+entered with X <= R, R a local the body never assigns or declares, keeps
+X <= R at its head (sf_dc_shape, through the block cursor's head facts):
+X only steps down. With T the three tokens `K * Q`, Q == R / K known on
+entry and Q not assigned in the body, every trip has X > K * Q and lowers
+X by S from at most R, and R - K * Q <= K - 1, so the loop runs at most
+ceil((K - 1) / S) trips, a bound sf_iters cannot see (its decreasing rule
+takes a one-token T). This is keccak.tl keccak256's tail: `w = rem / 8`
+whole words at `src + off + 8 * i` (i < w), then `j = rem` stepped down
+to `8 * w` reading `src + off + j`, and `1 << (8 * (rem - 8 * w))`.
+tests/safety ok_div_tail.tl (a span's words and bytes, and a block
+absorb's tail, exit 17) proves; reject_div_scale (w = n / 4 read as
+8-byte words), _le (i <= w), _moved (x lowered after w), _quot_moved (w
+raised), _wide (x - 16 * w with w = x / 8), _other (y - 8 * w, the fact is
+x's), _shift (x - 9 * w is up to 8: a shift by 64), reject_dc_entry (j from
+an unrelated m), _width (an 8-byte read at j + 1 <= n), _up (the body also
+raises j), _bound_moved (R shrinks in the body), _fuel (7 trips, fuel 6),
+_fuel_k (w = n / 16: 15 trips, fuel 8), _fuel_entry (j not at most n) and
+_wrap (a step of 2 may pass 0) keep their 65.
+
 Scaled span lengths. A length may be scaled by a number or const K from
 1 to 2^16: `@span(p, n * 8)` says p has 8n bytes, the contract of a word
 accessor whose `@pre(i < n)` indexes 8-byte words (a single-token length
