@@ -651,9 +651,14 @@ Step 2 (the round's cost on L):
   moved. Off by default; the rows say which CPUs the shards had.
 - Counters: xsh_pfx (flagged rounds whose prefix was applied in place), xsh_pre; xsh_why is on the XP line too (the
   run's so far).
-- The merge canary: TL_XESH_CANARY=1 in a CANARIES=1 build (src-tl/tests/xe_canary.tl tcx_shmerge, set into
-  xe_shfb.tl xsh_k_mdrop before the fork) makes phase M and the prefix leave out the last shard's credits, so its
-  recipients' balances miss them (tests/xe/run.sh's shard canary leg, tests/node/xe_x3's jlti).
+- The credit canaries: TL_XESH_CANARY in a CANARIES=1 build (src-tl/tests/xe_canary.tl tcx_shcredit, set into
+  xe_shfb.tl xsh_k_mdrop before the fork): 1 makes phase M and the prefix leave out the last shard's credits, 2 makes
+  a shard apply the first credit it merges twice; each changes its recipients' balances (tests/xe/run.sh's shard
+  canary legs, tests/node/xe_x3's jlti, must catch both).
+- A block's flag cap: after TL_XE_SHARD_FLCAP flagged rounds (default 8) the block's rest runs on the serial kernel
+  (xe_shard.tl xsd_cap; xsh_cap counts the blocks), and each flagged round's first flag is counted by class on the
+  XP and RESULT lines (xsh_d_shape, xsh_d_bal, xsh_d_zero, xsh_d_hash, xsh_d_other; xsh_sticky: positions skipped
+  for a stopped sender).
 - Memory outside memory.max: each of the pool's P processes (L included) maps its private memory on hugetlb (xy_pv,
   XY_PVB = 16 MiB, populated) and the arenas are one hugetlb mapping of XY_ARB x P (6 MiB a shard): 22 MiB x P, 88 MiB
   at P = 4, to count beside the cgroup's peak (the debit and credit columns and the write-set slices are plain pages,
