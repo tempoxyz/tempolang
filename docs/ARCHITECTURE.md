@@ -1742,7 +1742,7 @@ Millis`). A session's park table (`parks T;`, docs/TYPESTATE.md,
 "Parking") is typed already, since only the session's transitions store
 into it (122), so it is not counted. tests/units/meter_state.tl pins meter0's rows.
 
-State ratchet: implicit_state <= 725 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines).
+State ratchet: implicit_state <= 724 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines).
 
 #### Memory bounds
 
