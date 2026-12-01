@@ -2246,6 +2246,11 @@ fn d3e_stx_stage(off: Off, n: Len, num: BlockNum) -> u64 {
     if n > xs_wcap {
         return 95;
     }
+    // the range is still xe's: L releases a block's range only past the
+    // watermark (phase 2's retention, d3e_p2_release)
+    if off < xw_tail() {
+        return d3e_stx_released(off, num);
+    }
     let end = wadd(off, n);
     d3e_sdn = 0;
     let i = off;
@@ -2391,3 +2396,284 @@ fn d3e_stx_acct(i: u64, end: u64, kid: u64) -> u64 {
 }
 unitless d3e_cq_r.off "an offset in the commit records' header, kept u64: callers pass constants, as d3x_cr's";
 unitless d3e_cq_w.off "an offset in the commit records' header, kept u64: callers pass constants, as d3x_cw's";
+
+var d3e_m_rel: [u8; 64] = "\nstate_disk3: xe stager: a range released before its stage, at ";
+fn d3e_stx_released(off: Off, num: BlockNum) -> u64 {
+    flush();
+    d3_say(bufaddr(d3e_m_rel), 64);
+    put_num(off);
+    d3_say(bufaddr(d3e_m_rblk), 8);
+    put_num(num);
+    put(10);
+    flush();
+    return 95;
+}
+
+// --- phase 2 (TL_XE_D3P2, docs/engine/state_iface.md 7.1) ---------------------------------
+// The node's block lifecycle over the seam, L only. TL_XE_D3P2=1 (off by
+// default until its box A/B wins) turns it on at the store's open when xe's
+// write front is linked (xe/xe_nst_d3.tl xn_wfront_on: the general tier's
+// tip store live, so no key has two writers) and xe's state regions are
+// this process's (xs_isown); else it says why and phase 1 stays (bk_state
+// on L). Under it node/state_disk3.tl's block calls take these paths:
+//   bk_state_begin_block -> d3_xe_p2_open: the block's write-set range
+//     opened (xw_begin) and parked (xw_park) for xn_wr's writes;
+//   state_root / bk_state_commit -> d3_xe_p2_root: the range closed (the
+//     kids sealed, xn_wf_close; xw_unpark, xw_end), streamed into r3
+//     (xc_block), r3 closed and rooted (d3_xe_close, d3_xe_root): the root;
+//   ovl_open -> the parent's digest kept; ovl_seal -> d3_xe_p2_seal: the
+//     block registered on it (d3_block_ws);
+//   bk_state_abort, ovl_drop of the open block, xn_block_close with ok 0 ->
+//     d3_xe_p2_reject: a closed block undone (xc_undo), never registered;
+//     an open one closed first, so its entries are undone the same way;
+//   ovl_commit -> d3_xe_p2_commit: a registered block, the head's child,
+//     committed (d3_commit: its commit record for the stager), its ring range
+//     kept until the stager and r3 are past it (d3_xe_committed), then
+//     released (xw_release) with the watermark (xs_set_committed);
+//   ovl_drop -> d3_xe_drop: a pending block and its descendants forgotten,
+//     no commit record ever.
+// A block is registered only once rooted (d3_block_ws takes the parked
+// close), and only a registered block commits (d3_commit halts on any
+// other digest), in chain order (its parent must be the head).
+machine D3P2 {
+    Off, On;
+    Off -> On;
+}
+var d3e_p2: D3P2;
+// The block L has: none (Idle), its range open (Open), closed and rooted
+// (Shut, until it is registered or undone).
+machine D3P2Blk {
+    Idle, Open, Shut;
+    Idle -> Open;
+    Open -> Shut;
+    Shut -> Idle;
+    * -> Idle;
+}
+var d3e_p2b: D3P2Blk;
+var d3e_k_p2: [u8; 16] = "TL_XE_D3P2=";
+var d3e_p2num: BlockNum;           // the block's number
+var d3e_p2off: u64;                // its closed range [off, off + n)
+var d3e_p2n: u64;
+var d3e_p2root: [u8; 32];          // its root (d3_xe_root)
+var d3e_p2par: [u8; 32];           // the digest the next block is built on (ovl_open)
+// committed blocks whose ring range waits for the watermark: number, range end
+const D3E_P2Q = 64;
+var d3e_p2qn: [u64; 64];
+var d3e_p2qe: [u64; 64];
+var d3e_p2qh: u64;                 // pushed
+var d3e_p2qt: u64;                 // released
+var d3e_n_p2blk: u64;              // blocks registered
+var d3e_n_p2rej: u64;              // blocks undone
+var d3e_n_p2com: u64;              // blocks committed
+var d3e_n_p2rel: u64;              // ranges released
+var d3e_m_p2no: [u8; 64] = "state_disk3: TL_XE_D3P2=1 refused, phase 1 kept: ";
+var d3e_m_p2wf: [u8; 48] = "xe's write front is not linked";
+var d3e_m_p2xs: [u8; 48] = "xe's state regions are not open";
+
+@total fn d3_xe_p2_on() -> u64 {
+    if d3e_p2 == D3P2.On {
+        return 1;
+    }
+    return 0;
+}
+
+// L, before the store opens (node/state_disk3.tl sb_store_load): phase 2
+// on when asked and possible. 1 when on.
+fn d3_xe_p2_start() -> u64 {
+    if d3e_p2 == D3P2.On || d3s_env(bufaddr(d3e_k_p2), 11, d3_env_read(), 0) != 1 {
+        return 0;
+    }
+    xn_p2_set(1);
+    if xn_wfront_on() != 1 {
+        return d3e_p2_refuse(bufaddr(d3e_m_p2wf));
+    }
+    if xs_isown() != 1 {
+        return d3e_p2_refuse(bufaddr(d3e_m_p2xs));
+    }
+    d3_xe_attach();
+    d3e_p2 = D3P2.On;
+    return 1;
+}
+
+@span(why, 48) fn d3e_p2_refuse(why: u64) -> u64 {
+    xn_p2_set(0);
+    d3_say(bufaddr(d3e_m_p2no), 50);
+    d3_say(why, 48);
+    put(10);
+    return 0;
+}
+
+// L, once the store is open: the seam's head is the store's.
+@span(d32, 32) fn d3_xe_p2_ready(d32: u64, num: BlockNum) -> u64 {
+    if d3e_p2 != D3P2.On {
+        return 0;
+    }
+    d3_xe_head(d32, num);
+    v3t_cp32(bufaddr(d3e_p2par), 32, 0, d32, 32, 0);
+    return 0;
+}
+
+// ovl_open: the next block is built on d32 (0: the head).
+@span(d32, 32) fn d3_xe_p2_parent(d32: u64) -> u64 {
+    d3_xe_p2_reject();
+    return v3t_cp32(bufaddr(d3e_p2par), 32, 0, d32, 32, 0);
+}
+
+fn d3_xe_p2_parent_head() -> u64 {
+    d3_xe_p2_reject();
+    return v3t_cp32(bufaddr(d3e_p2par), 32, 0, bufaddr(d3e_head), 32, 0);
+}
+
+// bk_state_begin_block: block num's range opened and parked.
+fn d3_xe_p2_open(num: BlockNum) -> u64 {
+    d3_xe_p2_reject();
+    d3e_p2b = D3P2Blk.Idle;
+    let o = xs_own(31);
+    let b = xw_begin(o, num);
+    if b == 0 {
+        return IfRes.Invalid;
+    }
+    if xw_park(b) != 0 {
+        return IfRes.Invalid;
+    }
+    d3e_p2num = num;
+    d3e_p2b = D3P2Blk.Open;
+    return IfRes.Ok;
+}
+
+// The open range closed, streamed, closed in r3 and rooted (L).
+fn d3e_p2_close() -> u64 {
+    xn_wf_close();
+    let o = xs_own(32);
+    let b = xw_unpark(o);
+    if b == 0 {
+        // the caller resets the block (no range: nothing to undo)
+        return IfRes.Invalid;
+    }
+    let n = xw_end(b);
+    let off = xw_off();
+    if d3t_e_p2(8) == 1 && n > 0 {
+        // canary 8: the last write never reaches r3
+        xc_block(o, off, n - 1);
+    } else {
+        xc_block(o, off, n);
+    }
+    let c = d3_xe_close(d3e_p2num);
+    d3_xe_root(c, bufaddr(d3e_p2root));
+    d3e_p2off = off;
+    d3e_p2n = n;
+    if d3e_p2b == D3P2Blk.Open {
+        d3e_p2b = D3P2Blk.Shut;
+    }
+    return IfRes.Ok;
+}
+
+// state_root, bk_state_commit: the block's root into out32 (its range
+// closed first when open).
+@span(out32, 32) fn d3_xe_p2_root(out32: u64) -> u64 {
+    if d3e_p2b == D3P2Blk.Open {
+        if d3e_p2_close() != IfRes.Ok {
+            d3e_p2b = D3P2Blk.Idle;
+            v3t_z32(out32, 32, 0);
+            return IfRes.Invalid;
+        }
+    }
+    if d3e_p2b != D3P2Blk.Shut {
+        v3t_z32(out32, 32, 0);
+        return IfRes.Invalid;
+    }
+    return v3t_cp32(out32, 32, 0, bufaddr(d3e_p2root), 32, 0);
+}
+
+// The last closed range (tests): its first index (which 0) or count (1).
+fn d3_xe_p2_range(which: u64) -> u64 {
+    if which == 0 {
+        return d3e_p2off;
+    }
+    return d3e_p2n;
+}
+
+// ovl_seal: the closed block registered as d32 on the parent ovl_open named.
+@span(d32, 32) fn d3_xe_p2_seal(d32: u64) -> u64 {
+    if d3e_p2b == D3P2Blk.Open {
+        if d3e_p2_close() != IfRes.Ok {
+            d3e_p2b = D3P2Blk.Idle;
+            return IfRes.Invalid;
+        }
+    }
+    if d3e_p2b != D3P2Blk.Shut {
+        return IfRes.Invalid;
+    }
+    d3_block_ws(d32, bufaddr(d3e_p2par), d3e_p2off, d3e_p2n);
+    d3e_p2b = D3P2Blk.Idle;
+    d3e_n_p2blk = wadd(d3e_n_p2blk, 1);
+    return IfRes.Ok;
+}
+
+// A block L will not register: undone in r3 (closed first when open).
+// Nothing when L has none.
+fn d3_xe_p2_reject() -> u64 {
+    if d3e_p2b == D3P2Blk.Open {
+        if d3e_p2_close() != IfRes.Ok {
+            d3e_p2b = D3P2Blk.Idle;
+            return 0;
+        }
+    }
+    if d3e_p2b != D3P2Blk.Shut {
+        return 0;
+    }
+    xc_undo(xs_own(33), d3e_p2off, d3e_p2n);
+    d3e_p2b = D3P2Blk.Idle;
+    d3e_n_p2rej = wadd(d3e_n_p2rej, 1);
+    return 1;
+}
+
+// ovl_commit: registered block d32 committed (the head's child), then the
+// ring released up to every committed block the stager and r3 are past.
+@span(d32, 32) fn d3_xe_p2_commit(d32: u64) -> u64 {
+    let g = bufaddr(d3e_p2rg);
+    let x = d3e_find(d32);
+    // only a registered block, the head's child (chain order): else refused
+    if x >= D3E_OV || d3e_par[x] != D3E_NONE || d3_ws_of(d32, g) != 0 {
+        return IfRes.Invalid;
+    }
+    let num = d3e_num[x];
+    let end = wadd(pf_r64(g, 16, 0), pf_r64(g, 16, 8));
+    d3_commit(d32);
+    d3e_n_p2com = wadd(d3e_n_p2com, 1);
+    if wsub(d3e_p2qh, d3e_p2qt) >= D3E_P2Q {
+        // the watermark is 64 blocks behind: the oldest released when it
+        // passes, else the ring keeps it (counted by the next release)
+        d3e_p2_release();
+    }
+    if wsub(d3e_p2qh, d3e_p2qt) < D3E_P2Q {
+        let q = d3e_p2qh % D3E_P2Q;
+        d3e_p2qn[q] = num;
+        d3e_p2qe[q] = end;
+        d3e_p2qh = wadd(d3e_p2qh, 1);
+    }
+    d3e_p2_release();
+    return IfRes.Ok;
+}
+var d3e_p2rg: [u8; 16];
+
+// The committed ranges at or below the watermark released, oldest first.
+fn d3e_p2_release() -> u64 {
+    let w = d3_xe_committed();
+    let o = xs_own(34);
+    if w > xs_committed() {
+        xs_set_committed(o, w);
+    }
+    let k = 0;
+    while d3e_p2qt < d3e_p2qh && k < D3E_P2Q fuel 64 {
+        let q = d3e_p2qt % D3E_P2Q;
+        if d3e_p2qn[q] > w && d3t_e_p2(9) == 0 {
+            break;
+        }
+        xw_release(o, d3e_p2qe[q]);
+        d3e_p2qt = wadd(d3e_p2qt, 1);
+        d3e_n_p2rel = wadd(d3e_n_p2rel, 1);
+        k = k + 1;
+    }
+    return k;
+}

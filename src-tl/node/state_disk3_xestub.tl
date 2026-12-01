@@ -32,3 +32,38 @@ fn d3_xe_open() -> u64 {
 fn d3_xe_hist(num: BlockNum) -> u64 {
     return 0;
 }
+
+// Phase 2 (node/state_disk3_xe.tl d3_xe_p2_*): never on without the seam.
+@total fn d3_xe_p2_on() -> u64 {
+    return 0;
+}
+fn d3_xe_p2_start() -> u64 {
+    return 0;
+}
+@span(d32, 32) fn d3_xe_p2_ready(d32: u64, num: BlockNum) -> u64 {
+    return 0;
+}
+@span(d32, 32) fn d3_xe_p2_parent(d32: u64) -> u64 {
+    return 0;
+}
+fn d3_xe_p2_parent_head() -> u64 {
+    return 0;
+}
+fn d3_xe_p2_open(num: BlockNum) -> u64 {
+    return IfRes.Invalid;
+}
+@span(out32, 32) fn d3_xe_p2_root(out32: u64) -> u64 {
+    return IfRes.Invalid;
+}
+@span(d32, 32) fn d3_xe_p2_seal(d32: u64) -> u64 {
+    return IfRes.Invalid;
+}
+fn d3_xe_p2_reject() -> u64 {
+    return 0;
+}
+@span(d32, 32) fn d3_xe_p2_commit(d32: u64) -> u64 {
+    return IfRes.Invalid;
+}
+@span(d32, 32) fn d3_xe_drop(d32: u64) -> u64 {
+    return 0;
+}

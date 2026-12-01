@@ -194,7 +194,7 @@ if [ "${STATE_FILES:-}" = disk3 ]; then
   # without it the no-op entries (node/state_disk3_sh_none.tl)
   if [ "${D3_SHADOW:-}" = 1 ]; then D3SH=$S/node/state_disk3_sh.tl; else D3SH=$S/node/state_disk3_sh_none.tl; fi
   if [ "${D3_XE:-}" = 1 ] && [ "${D3_XE_IN_XE:-}" = 1 ]; then D3XE="$S/node/state_disk3_dix.tl $S/node/state_disk3_xe_canary_none.tl $S/node/state_disk3_xe.tl"
-  elif [ "${D3_XE:-}" = 1 ]; then D3XE="$S/xe/xe_sys.tl $S/xe/xe_mem.tl $S/xe/xe_ring.tl $S/xe/xe_st.tl $S/node/state_disk3_dix.tl $S/node/state_disk3_xe_canary_none.tl $S/node/state_disk3_xe.tl"; else D3XE=$S/node/state_disk3_xestub.tl; fi
+  elif [ "${D3_XE:-}" = 1 ]; then D3XE="$S/xe/xe_sys.tl $S/xe/xe_mem.tl $S/xe/xe_ring.tl $S/xe/xe_st.tl $S/node/state_disk3_dix.tl $S/node/state_disk3_xe_canary_none.tl $S/node/state_disk3_xe.tl $S/node/state_disk3_xen_none.tl"; else D3XE=$S/node/state_disk3_xestub.tl; fi
   if [ -f "$X/node_adapter.tl" ] && grep -q '^var na_full_state' "$X/node_adapter.tl"; then
     echo 'fn sf_exec_full() -> u64 { na_full_state = 1; return 0; }' > "$SD3/sf_exec.tl"
   else
