@@ -146,6 +146,9 @@ fn d3q_idle() -> u64 {
         return 0;
     }
     pr_fx_init();
+    if pr_fx != 0 && d3b_v[1] != 0 && d3q_ej == D3qEj.Armed {
+        d3q_eidle();                           // TL_D3_PWE: the pipeline's next job (node/pipe_d3q.tl d3q_pp_arm)
+    }
     if pr_fx == 0 || ovl_pw_live() == 1 || ovl_pw_need() == 0 {
         return 0;
     }
@@ -154,6 +157,15 @@ fn d3q_idle() -> u64 {
         pr_pw_park(c);
     }
     return 1;
+}
+
+// 1 while the live job is node/pipe.tl's (node/pipe_d3q.tl): the node's
+// idle step leaves it to the next call (TL_D3_PWE posts one between calls).
+@total fn d3q_pj_live() -> u64 {
+    if d3q_job == D3qJob.Pipe && ovl_pw_live() == 1 {
+        return 1;
+    }
+    return 0;
 }
 
 // The live job's kind and parent (node/pipe_d3q.tl before ovl_pw_post:
@@ -796,4 +808,150 @@ fn d3q_lastwhy() -> u64 {
     }
     return d3q_c[i];
 }
+
+// --- TL_D3_PWE: node/pipe.tl's next job posted between calls ---
+//
+// node/pipe_d3q.tl d3q_pp_arm arms it at a pipelined call's end (the
+// pending block's provisional digest d3q_ppar, its timestamp and this
+// call's context); d3q_eidle posts it from the node's idle step once the
+// next call is due within d3q_elead (the worker's last job: the post's end
+// to its done, plus D3Q_ELEAD_MS), a refused post (nothing to select yet)
+// again every D3Q_ETRY_MS; node/pipe_d3q.tl d3q_pp_begin takes it up.
+enum D3qEj {
+    No,
+    Armed,
+    Posted,
+}
+const D3Q_ELEAD_MS = 5;
+const D3Q_ETRY_MS = 5;
+var d3q_ej: D3qEj;
+var d3q_ppar: [u8; 32];               // the armed or posted job's parent (and node/pipe_d3q.tl's posted job's)
+var d3q_ets: u64;                     // the parent's header timestamp (ms)
+var d3q_eprov: u64;                   // 1: the parent is the pending block's provisional digest, 0 a real block
+var d3q_ereal: [u8; 32];              // a real parent's digest (imp_b_preal's)
+var d3q_estep: u64;                   // node/pipe.tl pp_tsstep when armed (TL_PIPE_TS)
+var d3q_eview: View;
+var d3q_eep: u64;
+var d3q_epv: u64;
+var d3q_edue: u64;                    // the next call's due time (vt_now_ms)
+var d3q_elead: u64;                   // ms before it the job is posted
+var d3q_etry: u64;                    // the last post tried (vt_now_ms)
+var d3q_nearly: u64;                  // early jobs posted
+var d3q_neuse: u64;                   // early jobs the next call took up
+var d3q_ppus: u64;                    // the last job's post us
+var d3q_pw0: u64;                     // the last job's post end (r3s_now)
+var d3q_npost: u64;                   // node/pipe.tl's jobs posted
+
+// node/pipe.tl's job on parent posted as pr_fork posts one (its header
+// words, then ovl_pw_post: L's selection with TL_D3_PWSEL off, the
+// worker's with it on), prov 1 when parent's hash is provisional: 1, else
+// 0 (not posted).
+@span(parent, 32) fn d3q_pp_post(parent: u64, view: View, ts_ms: Millis, prov: u64) -> u64 {
+    pr_fx_reap(0);
+    pr_sp_ok = 0;
+    let h = pr_fxm();
+    pr_fx_gen = wadd(pr_fx_gen, 1);
+    store64(h, pr_fx_gen);
+    store64(h + 8, 1);
+    store64(h + 32, view);
+    store64(h + 40, vt_ctx_pview);
+    store64(h + 48, vt_ctx_epoch);
+    store64(h + 56, ts_ms);
+    mem_copy(h + 104, parent, 32);
+    store64(h + PR_FX_RX, 0);
+    store64(h + 368, 0);
+    pr_fx_t0 = imp_now_ms();
+    d3q_pipe(1, prov);
+    let t0 = r3s_now();
+    if ovl_pw_post(parent, view, ts_ms) == 1 {
+        mem_copy(bufaddr(d3q_ppar), parent, 32);
+        d3q_pw0 = r3s_now();
+        d3q_ppus = wsub(d3q_pw0, t0) / 1000;
+        d3q_npost = wadd(d3q_npost, 1);
+        return 1;
+    }
+    d3q_pipe(0, 0);
+    return 0;
+}
+
+// The armed job posted now, at the timestamp node/pipe.tl pp_next_ts
+// gives the pending block's successor now, with its call's context: 1,
+// else 0 (still armed).
+fn d3q_epost() -> u64 {
+    let ts = wadd(d3q_ets, 1);
+    if d3q_estep > 0 {
+        ts = wadd(d3q_ets, d3q_estep);
+    } else {
+        let now = vt_now_ms();
+        if now > d3q_ets {
+            ts = now;
+        }
+    }
+    let e0 = vt_ctx_epoch;
+    let p0 = vt_ctx_pview;
+    let xn = vt_extra_n;
+    vt_ctx_epoch = d3q_eep;
+    vt_ctx_pview = d3q_epv;
+    vt_extra_n = 0;
+    // node/pipe.tl pp_exec's: a provisional parent's hash withheld, a
+    // real one's known
+    imp_b_preal = 0;
+    imp_b_defer = 1;
+    if d3q_eprov == 0 {
+        mem_copy(bufaddr(d3q_ereal), bufaddr(d3q_ppar), 32);
+        imp_b_preal = bufaddr(d3q_ereal);
+        imp_b_defer = 0;
+    }
+    let ok = d3q_pp_post(bufaddr(d3q_ppar), d3q_eview, ts, d3q_eprov);
+    imp_b_defer = 0;
+    imp_b_preal = 0;
+    vt_ctx_epoch = e0;
+    vt_ctx_pview = p0;
+    vt_extra_n = xn;
+    if ok == 1 {
+        d3q_ej = D3qEj.Posted;
+        d3q_nearly = wadd(d3q_nearly, 1);
+        return 1;
+    }
+    vt_rewind_rec();
+    return 0;
+}
+
+// A taken job's time, ms from the post's end to the worker done: the lead
+// the next armed job is posted with, the larger of 5/4 of it and 7/8 of
+// the last lead, plus D3Q_ELEAD_MS (a job that runs over its lead is
+// waited for at the take), at most 1 s.
+fn d3q_ejob(ms: u64) -> u64 {
+    let a = wmul(ms, 5) / 4;
+    let b = wmul(wsub(d3q_elead, D3Q_ELEAD_MS), 7) / 8;
+    if d3q_elead < D3Q_ELEAD_MS {
+        b = 0;
+    }
+    if b > a {
+        a = b;
+    }
+    if a > 1000 {
+        a = 1000;
+    }
+    d3q_elead = wadd(a, D3Q_ELEAD_MS);
+    return 0;
+}
+
+// The node's idle step (d3q_idle): the armed job posted once the next call
+// is due within d3q_elead. 1 posted, else 0.
+fn d3q_eidle() -> u64 {
+    if d3q_ej != D3qEj.Armed || mp_live == 0 || ovl_pw_live() == 1 {
+        return 0;
+    }
+    let now = vt_now_ms();
+    if wadd(now, d3q_elead) < d3q_edue {
+        return 0;
+    }
+    if d3q_etry != 0 && now < wadd(d3q_etry, D3Q_ETRY_MS) {
+        return 0;
+    }
+    d3q_etry = now;
+    return d3q_epost();
+}
+
 unitless d3q_wcls.ts "the header timestamp in ms as node/propose.tl pr_sel_run and pr_preclassify take it (a u64 they divide into imp_hf_at seconds)";

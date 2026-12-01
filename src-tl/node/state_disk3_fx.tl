@@ -446,6 +446,9 @@ session Build {
 // loaded, else 0 (nothing finished, or the take failed: counted lost).
 fn ovl_kid_early() -> u64 {
     d3q_idle();                                // node/pipe.tl's provider: its worker (node/state_disk3_pws.tl)
+    if d3q_pj_live() == 1 {
+        return 0;                              // the pipeline's job (TL_D3_PWE): its next call takes it
+    }
     let pw = ovl_pw_live();
     if if_par_veto == 0 || pr_fx == 0 || (pr_fx_pid[0] == 0 && pw == 0) {
         return 0;
