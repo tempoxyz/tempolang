@@ -10904,6 +10904,45 @@ as the source file it was made from. A one-line file a build writes
 | spec_only | tl-ledger programs under examples/ with no gen0 module in a build |
 | spec_only_twins | spec-only programs whose reference crate (crates/precompiles/src/<name>/, from the leading comment) a hand-written node file also cites |
 
+### Assumed annotations
+
+`scripts/assumed.sh` lists every annotation under src-tl (but src-tl/tests
+and src-tl/bench*) that the compiler takes on faith instead of checking, one
+line each (`assumed CLASS WHY FILE:LINE NAME`), with why it is still
+assumed; `--summary` prints only the counts. The goal is 0: every
+annotation checked, and none taken as given. The meter's plugin
+(`scripts/meter.d/assumed.sh`) counts them all as one number.
+
+| class | taken as given | WHY |
+|---|---|---|
+| trusted | a `@trusted` function's body (one per row of the trusted table) | its class in docs/trusted_classes.tsv: syscall; jit_cpu is jit; region_global, region_param and arena_alloc are raw_memory; argv, hook, futex_atomic, crypto_core and byte_loop are checker; call_unchecked, other and an unclassified row are unconverted |
+| trusted_caller | a `@pre`, `@span`/`@span0` on a parameter or `@cstr` that a `@trusted` body, or a function of a `@legacy;` file, calls without a proof (each such function once) | that of its first such caller |
+| modifies_assumed | `@modifies_assumed`: a call2 into generated code stores no tl0 global | jit |
+| cost_assumed | `@cost(N, "reason")` outside gen0 modules: a constant instruction count | checker |
+| cost_event | `@event`: the cost walk counts its calls as 0 | checker |
+| jit | `@jit(N, "reason")`: the cost of generated code, checked at setup, not by the compiler | jit |
+| uncontended | `@mode(return: uncontended)` on an `@atomic` accessor | checker |
+| mem | `@mem_input`, `@mem_budget`, `@mem_fill`, `@mem_once`, `@mem_grow` | checker |
+| seam | a world seam's function (its body is outside the determinism reach) or a `@nondeterministic` function or file | syscall, or jit for a world's jit capability |
+| unspecced, unrefined | a cell writer with no `@ensures`; a refinement with no proof | checker |
+| ignore | `@ignore("why")`: the error-result rule off at one site | unconverted |
+| legacy | a `@legacy;` file | unconverted |
+
+What would discharge each class (the feature, not per-function proofs):
+
+| class | what discharges it |
+|---|---|
+| trusted raw_memory (region_global, region_param, arena_alloc) | region.tl spans carried through (pointer, length) global pairs set together, pointer tables and @span(return) results of set-once globals; a halting getter that already proves counts its halt sites in halts_input, so each such drop also raises that ratchet |
+| trusted syscall, syscall seams | typed syscalls: each remaining number's buffers and results as a contract in tl0c/intrinsics.tl (the registry sf_sys_ok reads); a seam stays a declared OS boundary, discharged only when the simulation world's definition of it is checked against the same contract |
+| trusted jit, modifies_assumed, jit, jit seams | contracts the emitters prove about the code they emit (entry, stores, trip count), checked on the emitted bytes by tvx-style validation at build time instead of crypto/jit_bound.tl's setup-time decode |
+| trusted checker (argv, hook, byte_loop, crypto_core) | argv as an intrinsic with a span; each hook definition checked in the build that links it; interval facts on limbs and byte loops over caller spans |
+| trusted unconverted, trusted_caller | nothing new: they fall as their callees and callers come off @trusted |
+| unspecced | @ensures clauses over heap words and cell setters (tl0c/specs.tl) |
+| ignore | handling each error result instead of the escape |
+| mem, cost_assumed, cost_event, uncontended | mem.tl proving fill counters against their capacity; cost.tl trip counts for the remaining loops; a per-event budget; modes.tl proving the owned slices disjoint |
+
+Assumed annotations ratchet: assumed_annotations <= 1404 annotations taken on faith (scripts/meter.d/assumed.sh through scripts/assumed.sh; it only falls: a change that drops one lowers it, and raising it needs a reason here).
+
 ### Storage scorecard
 
 The storage axes of the node, measured on a box (not in CI: they need a
