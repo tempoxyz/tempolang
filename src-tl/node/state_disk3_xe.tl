@@ -420,7 +420,15 @@ fn d3e_hold_a(o: V3Own, kid: u64) -> u64 {
     let o = v3t_own(D3Site.Fill);
     let k = 0;
     while k < n fuel 18446744073709551615 {
-        d3e_fill1(o, pf_r32(kids, kn, wmul(k, 4)), mpt_sl(out, on, wmul(k, D3E_FE), D3E_FE));
+        let kid = pf_r32(kids, kn, wmul(k, 4));
+        let q = mpt_sl(out, on, wmul(k, D3E_FE), D3E_FE);
+        d3e_fill1(o, kid, q);
+        if d3e_isacct(kid) == 1 && v3t_r(q, D3E_FE, 0) == 1 && v3t_r(q, D3E_FE, 112) == 0 {
+            // its stored storage unknown here: asked of the reader, whose
+            // answer d3_fv_take keeps in the entry (d3e_fv_srne), so a
+            // later fill answers it without a store read on L
+            d3e_srne_post(kid);
+        }
         k = k + 1;
     }
     return 0;
@@ -1596,6 +1604,9 @@ var d3e_n_fvres: u64;              //    skipped: resident already
 var d3e_n_fvstale: u64;            //    refused by the epoch rule
 var d3e_n_fvkey: u64;              //    skipped: the kid's key changed since
 var d3e_n_fvown: u64;              //    a slot skipped: its owner not resident and its answer refused
+var d3e_n_fvsrnek: u64;            // L: a resident account's stored-storage word taken from an answer
+var d3e_n_srpost: u64;             // L: accounts posted for it (d3e_srne_post)
+var d3e_n_fvsrne: u64;             // the reader: answers whose stored-storage word it made exact (d3e_fv_srne)
 var d3e_n_fvserve: u64;            // the reader: answers written
 var d3e_fvchk: u64;                // TL_D3E_FVCHK=1 (tests, L): every answer inserted is compared with the store at the committed head; a difference halts (75)
 var d3e_k_fvchk: [u8; 16] = "TL_D3E_FVCHK=";
@@ -1746,7 +1757,19 @@ fn d3_fv_take() -> u64 {
         return 0;
     }
     if slot == 0 {
-        if v3t_afind(a20) != 0 {
+        let ea = v3t_afind(a20);
+        if ea != 0 {
+            // resident: only its stored-storage word, when the entry lacks it
+            // and the answer holds (the same committed value)
+            let st = pf_r64(e, D3E_FVE, 208);
+            if st > 2 {
+                st = 2;
+            }
+            if v3t_asrne(ea) == 0 && st != 0 && pf_r64(e, D3E_FVE, 96) == 1 && d3e_fv_ok(pf_r64(e, D3E_FVE, 8), 0) == 1 {
+                v3t_aset_srne(o, ea, st);
+                d3e_n_fvsrnek = wadd(d3e_n_fvsrnek, 1);
+                return 0;
+            }
             d3e_n_fvres = wadd(d3e_n_fvres, 1);
             return 0;
         }
@@ -1886,6 +1909,49 @@ fn d3_fv_serve(max: u64) -> u64 {
     return m;
 }
 
+// An account answer's stored-storage word (@112: 1 empty, 2 not, 3 a zero
+// root a given finalization left unknown, which has_storage takes as not
+// empty) made exact in the reader, off L, when the table did not know it
+// (0): the store's storage root at the pinned epoch exactly, as
+// node/state_disk3_rd.tl d3r_has_storage reads it. The leader's has_storage
+// for a key xe holds then needs no store read (docs/engine/state_iface.md
+// 7.1). The answer is read again when the view moved to make it exact.
+@span(a20, 20, out, 128) fn d3e_fv_srne(a20: u64, out: u64) -> u64 {
+    if v3t_r(out, 128, 0) == 0 || v3t_r(out, 128, 112) != 0 {
+        return 0;
+    }
+    let ev0 = d3r_ev;
+    d3r_exact();
+    if d3r_ev != ev0 {
+        d3r_cacct(a20, out);
+        if v3t_r(out, 128, 0) == 0 || v3t_r(out, 128, 112) != 0 {
+            return 0;
+        }
+    }
+    let st = 1;
+    let b = bufaddr(d3r_v2a);
+    if sd2r_account(a20, b) == 1 && v3t_eq32(b, 136, 72, bufaddr(d3_eroot), 32, 0) == 0 {
+        st = 2;
+        if v3t_zero(mpt_sl(b, 136, 72, 32)) == 1 {
+            st = 3;
+        }
+    }
+    d3e_n_fvsrne = wadd(d3e_n_fvsrne, 1);
+    return v3t_w(out, 128, 112, st);
+}
+
+// d3e_fill1's request for an account whose stored storage the table does
+// not know: posted to the forked reader, when one runs (d3_fv_post).
+var d3e_srk: [u8; 8];
+fn d3e_srne_post(kid: u64) -> u64 {
+    if d3e_fvc == 0 {
+        return 0;
+    }
+    pf_w32(bufaddr(d3e_srk), 8, 0, kid);
+    d3e_n_srpost = wadd(d3e_n_srpost, 1);
+    return d3_fv_post(bufaddr(d3e_srk), 4);
+}
+
 // The reader's answer for kid into e: its key as xe's key table holds it
 // now, and the committed value of that key with the epoch it holds at
 // (d3r_ev after the read: the reader protocol may move its view on).
@@ -1899,6 +1965,7 @@ fn d3_fv_serve(max: u64) -> u64 {
     let a20 = mpt_sl(e, D3E_FVE, 32, 20);
     if d3e_isacct(kid) == 1 {
         d3r_cacct(a20, mpt_sl(e, D3E_FVE, 96, 128));
+        d3e_fv_srne(a20, mpt_sl(e, D3E_FVE, 96, 128));
         pf_w64(e, D3E_FVE, 8, d3r_ev);
         pf_w64(e, D3E_FVE, 24, 1);
         return 1;
@@ -1907,6 +1974,7 @@ fn d3_fv_serve(max: u64) -> u64 {
     d3r_cslot(a20, mpt_sl(e, D3E_FVE, 56, 32), mpt_sl(e, D3E_FVE, 96, 32));
     pf_w64(e, D3E_FVE, 8, d3r_ev);
     d3r_cacct(a20, mpt_sl(e, D3E_FVE, 224, 128));
+    d3e_fv_srne(a20, mpt_sl(e, D3E_FVE, 224, 128));
     pf_w64(e, D3E_FVE, 16, d3r_ev);
     pf_w64(e, D3E_FVE, 24, 7);
     return 1;
