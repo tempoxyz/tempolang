@@ -140,28 +140,29 @@ Main a42e1c2f against 92c47eb0 on it (hot cores counted from the cgroup's CPU qu
 - At 8 CPUs without a quota the layout is the same before and after (leader=0 adm=1 front=6), so no row is claimed there; a 4-CPU cpuset holds no core on either arm. 7 cores were not measured.
 - docs/TYPES_LEDGER.md "Perf: auto-saturate worker pools" has the rule and the earlier TL_ONLY rows.
 
-## disk3 all-cold at 75 GiB (gas cost model's S1), two-box, Rust replay not finished (2026-12-01)
+## disk3 all-cold at 75 GiB (gas cost model's S1), two-box, Rust-replayed (2026-12-01)
 
 *Scope: lone validator, WORKLOAD=cold (recipients uniform over the dump's holders) at 50k offered, one pipe, 120 s; docs/engine/gascost.md's S1 arm. Not a node-vs-node comparison.*
 
-Box T (m4-metal-large FRA, EPYC 9254, clock gate 4,060-4,061 MHz on cores 0-7, nothing else on it) ran
-scripts/engine/gascost/run.sh arms 3 S1 on bloat75gf with the disk3 bundle of main 7c68681 (CPUS=0-7 MEM_CAP=24G
-COLD=1, TXGEN_CPUS=8-15,32-39, LOAD_ACCOUNTS=2000). Box R (a second m4-metal-large) imported the dump into Rust
-1.19.0 at the same time; each run's chain moved T -> R with copy_files.
+Box T (m4-metal-large FRA, EPYC 9254, clock gate 4,060 MHz on cores 0-7, nothing else on it) ran
+scripts/engine/gascost/run.sh arms 3 S1 on bloat75gf with the disk3 bundle of main 2bb708b (after #934, at
+TL_D3_R3_PROV=0, the default then, so not the PROV=3 configuration; CPUS=0-7 MEM_CAP=24G COLD=1, TXGEN_CPUS=8-15,32-39,
+LOAD_ACCOUNTS=2000). Its disk3 import took 10 m 15 s. Each chain moved to the hosted Hand, then box T was deleted.
+Box R (a second m4-metal-large) imported the dump into stock Rust 1.19.0 (80.9 min), passed
+rust_replay.sh check-base --root (stored trie root equal to the import's root, 256 sampled leaves, 0 bad), and
+replayed every chain with RR_INCR=1: Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6, base_trie_ok root.
 
-| run | included tx/s | block p50 / p99, ms | node CPU us/tx | device read B/tx | OOM / oom_kill | peak anon+shmem | memory.max events (file cache) | Rust 1.19.0 replay |
-|---|---|---|---|---|---|---|---|---|
-| r1 | 2,941 | 347 / 4,282 | 883 | 32,810 | 0 / 0 | 16.6 GB (64% of the cap) | 3,556 | not finished |
-| r2 | 3,020 | 350 / 4,016 | 874 | 33,330 | 0 / 0 | 16.3 GB (63%) | 3,549 | not finished |
-| r3 | 2,933 | 344 / 4,376 | 890 | 32,715 | 0 / 0 | 16.5 GB (64%) | 3,461 | not finished |
+| run | included tx/s | block p50 / p99, ms | node CPU us/tx | device read B/tx | INVALID(mem) rescore | peak anon+shmem | Rust 1.19.0 + rr_patch replay |
+|---|---|---|---|---|---|---|---|
+| r1 | 4,507 | 373 / 623 | 495 | 42,818 | VALID (0 oom / oom_kill) | 13.03 GiB (54.3% of the cap) | all_ok, 426 of 426 blocks (566,220 txs) |
+| r2 | 4,521 | 373 / 727 | 493 | 42,558 | VALID | 13.05 GiB (54.4%) | all_ok, 426 of 426 (571,077) |
+| r3 | 4,518 | 374 / 709 | 493 | 42,546 | VALID | 12.98 GiB (54.1%) | all_ok, 426 of 426 (565,474) |
 
-- **Median 2,941 tx/s [2,933-3,020], UNVERIFIED**: valid under the INVALID(mem) rule (no OOM, anon+shmem 63-64% of
-  memory.max), but no chain is replayed yet, so the row does not count.
-- The replay didn't fit R's 2 h: the base import (init-from-binary-dump) took 80.5 min (09:31-10:52 UTC, 317 GB
-  datadir), and each replay's block 1 then ran MerkleExecute over the whole state from checkpoint 0 (reth's ETA 26 min,
-  then IndexStorageHistory) with the box due to expire; the replays were stopped at 10:58 UTC and both boxes deleted.
-  The chains (r1-r3 .store, 96-99 MB each, finalized heights 363 / 359 / 362) and genesis were not kept off the boxes.
-- Rerun once rust_replay.sh's base leaves reth's pipeline past block 0 (W2's fix), the same two-box method.
+- **Median 4,518 tx/s [4,507-4,521], verified.** That is 236 Mgas/s, 26% of the 909 Mgas/s gas limit: one full
+  all-cold block takes about 2.12 s against its 550 ms slot. r3 restarted 0 times (8 a run at 7c68681, which measured
+  2,941 [2,933-3,020] unverified on the same harness); serial build 202 us/tx and root wait 115 us/tx.
+- memory.max events (file cache only) 8,088-8,326 a run; refault_file 0.77-0.86M; pgmajfault 129.
+- Each replay took 833-838 s, all three in parallel on box R.
 
 ## r3: proofs from the workers' tries and where r3's workers run (2026-11-30)
 
