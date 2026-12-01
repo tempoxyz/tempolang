@@ -2130,15 +2130,19 @@ work.
 Input paths (peer, RPC and block input) take nothing per input from the
 arena in the node builds: every function an input handler reaches has a
 per-call form (`mem f`) of 0 but the startup reservations, first-use
-blocks and once regions it calls. Two did not: consensus/epoch.tl ep_save
+blocks and once regions it calls. Three did not: consensus/epoch.tl ep_save
 took its PATH.tmp and directory names (4,104 bytes a call) from the arena
 on every epoch transition, and node/handler_par_tail.tl exec_par_oclear's
 window tables (6 MiB) counted once per TL_PARX window in the followers
 (yf_import's arena "mem why" line), its first-use guard `on == 1 &&
-px_ot == 0` being no first-use block. ep_save names them in fixed buffers
-(a path over 4,096 bytes is refused, as before) and exec_par_oclear's
-guard is a block of its own; tests/safety ok_mem_input_bufs and
-reject_mem_input_bufs (212 for the old shapes) pin both. The follower
+px_ot == 0` being no first-use block; and net/conn.tl nc_room regrew the
+record buffer (by doubling) to each new largest record a peer sent, the
+smaller ones left in the arena. ep_save names them in fixed buffers (a
+path over 4,096 bytes is refused, as before), exec_par_oclear's guard is
+a block of its own, and nc_room takes a whole record's bytes (NS_RMAX +
+64) on first use, nc_send and nc_recv refusing longer records before it
+as they did; tests/safety ok_mem_input_bufs and reject_mem_input_bufs
+(212 and 213 for the old shapes) pin the three. The follower
 with the stub state (node/state_store.tl) still copies every code it is
 given into the arena (bk_state_set_code, prestate_account): that is its
 state, which has an account capacity (SV_MAXA) but no code-bytes one.
