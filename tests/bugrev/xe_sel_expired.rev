@@ -1,0 +1,14 @@
+# xe_pipe.tl xe_sel_take took refs whose valid_before had passed at the
+# block's timestamp: nothing before execution read the expiry, so the
+# import struck each one, the block was executed again and the ref went
+# back to the queue's tail until XSV_TRIES blocks had struck it. The fix
+# reads each ref's valid_before at selection (xpp_vb) and drops an expired
+# one there; the edit takes the check out again, and tests/node/xe_x3's exp
+# input (valid_before 3 s, more than five blocks' worth) sees its blocks
+# strike the expired transactions (xpipe_struck > 0).
+class=missing-validation
+fix="fix(xe): the selection drops refs whose valid_before passed"
+file=xe/xe_pipe.tl
+edit='s/        if vb != 0 && vb <= ts \{\n            xe_src_drop\(r\);/        if vb != 0 \&\& vb <= ts \&\& XPP_ROUNDS == 0 {\n            xe_src_drop(r);/'
+test='X3_ONLY=exp sh tests/node/xe_x3/run.sh "$TL0C"'
+want='exp: TL_XE=3: xpipe_struck=[1-9]'
