@@ -1742,11 +1742,27 @@ Off by default; both need TL_D3_PW=1.
   fails the job (D3Q_WWHY 8) when its checksum differs from L's.
 - **The selection in W** (node/state_disk3_pws.tl d3q_wsel_run, on the base d3w_begin opened at P). P's record, the consensus
   context, the extra data, the caps and deadlines (vt_build_ms, vt_sel_ms, pr_xns, pr_zns, pr_mns, pr_t0, pr_nanc) and L's
-  recovery-worker positions come in as job words. W classifies the entries an inline selection would: every entry L had
-  classified, and the others up to D3Q_CQ, the first arrival whose recovery worker is still busy at the post. It then runs
+  recovery-worker positions come in as job words. W installs L's classifications (below), then classifies the entries an
+  inline selection would that it holds no classification of: every entry L had classified, and the others up to D3Q_CQ, the
+  first arrival whose recovery worker is still busy at the post. It then runs
   pr_fee_own and pr_sel_run with pr_dlon List (node/propose.tl pr_sdrop and pr_sreject: drops and refusals listed, nothing
   dropped in place), and writes pr_block and pr_hints where d3b_build reads them.
   The result holds the selected slots with their hash keys and lengths and the drop list.
+- **L's classifications** (d3q_cdiff, d3q_capply; TL_D3_PWCLS=0 turns them off). pr_classify's per-entry results are a
+  function of the entry's bytes and the fork alone. After the pool's diff L ships a record of each entry it holds classified
+  whose classification W lacks (d3q_chf, d3q_chk: the fork and hash key shipped, cleared wherever the diff ships the slot
+  again): sender, access key, gas limit, max fees, nonce and its check, replay hash or nonce key, validity window, fee check,
+  token, payer and max fee, the access key check and its limits, and with a recovery worker's take the seen slot pair
+  (pr_xs) and the payer's balance slot (node/pr_lane.tl prl_tab). It also ships a checksum over every entry it holds
+  classified (d3q_cmix). W installs each record whose slot still holds that hash key, without decoding or recovering, and
+  fails the job (8: a resync) when its own checksum over the entries L had classified differs.
+- **The warm-up** (d3r_tmiss, d3q_wnote, d3q_mtake, d3q_mdrain; TL_D3_PWWARM=0 turns it off). W's committed reads go through
+  its forked reader: L's record table, else W's epoch cache, else the store, and only L fills the table. A key only W reads
+  (a payer's user token at the fee manager, which L reads only when it selects itself) missed in every job, from the store
+  whenever the epoch moved. W notes each committed read the table did not hold (node/state_disk3_rd.tl, at most D3R_TMN a
+  job), and L fills them at its idle step through its own miss path (node/state_disk3.tl d3_slot, d3_acct: the committed
+  value, as L's own read would put it there), at most D3Q_MQK keys and about 2 ms a call. No value changes, only where W
+  finds it.
 - **The take** (d3q_tsel, d3q_took). Every selected slot must still hold the same hash key and length in L's pool, else the
   take is refused and L builds inline. Then the header is remade and the body compared, as before. W's drops are applied only
   where the hash key still matches.
@@ -1759,7 +1775,8 @@ Off by default; both need TL_D3_PW=1.
   d3q_pp_build, in pp_xbuild's place, waits for the job and takes it with the block left open on the parent, W's write set
   loaded (d3q_ttail), its roots, gas and receipts W's. pp_post then defers its state root as for an inline block.
   The worker is forked from node_idle (d3q_idle), never on the block path. A job that was not posted builds as provider 0
-  does, in the same call. Each taken job prints a PQ line: post_us, job_us, wait_us, take_us, apply_us, wsel_us.
+  does, in the same call. Each taken job prints a PQ line: post_us, job_us, wait_us, take_us, apply_us, wsel_us; with
+  TL_D3_PWSEL also a PQW line, W's split of the job (node/state_disk3_pwr.tl D3Q_WQ's words), and PQF for a failed one.
 
 **Measured on the Hand (shared 5 vCPUs, not a bench box), 2026-12-01.** tests/node/pipe_devnet with PER=60 CHUNK=3000,
 STEPS="1 2", one binary run three times. All three chains were verified by REF, every root checked. txs and PP call_us are
@@ -1777,6 +1794,26 @@ the serial post + job + take grows from 54.6 to 75.0 ms a job. W classifies ever
 or recovered), and its merge's nonce, balance and seen reads go through its base, colder than L's table. Next steps: ship L's
 classification records instead of the raw entries' state, keep W's reads warm across jobs, and take the job after the pending
 block's attach and real seal (pp_step d) rather than inside pp_exec.
+
+**W's selection after L's classifications and the warm-up, measured on the Hand, 2026-12-01.** The same harness and settings,
+one binary per row (the before row the 7eaee7903 build). Means over the taken jobs of over 1,000 transactions but the first
+(the PQ and PQW lines). W's split per transaction: its classification (pr_classify of what it holds no classification of),
+the install of L's records with the checksum, the merge (pr_sel_run, its fee, nonce, seen and key checks timed one in 16),
+pr_block and the hints; committed reads are those past W's base layer, by where they were answered.
+
+| W (TL_PIPE=1 TL_D3_R3=1 TL_D3_PW=1 TL_D3_PWSEL=1) | W selection | classify | install | merge (of it fee checks) | committed reads: cache, store | L: post, wait, take |
+|---|---|---|---|---|---|---|
+| before | 5.66 us/tx | - | - | - | - | 2.24, 68.7, 2.53 ms |
+| L's records, no warm-up (TL_D3_PWWARM=0) | 2.94 us/tx | 0.10 | 0.30 | 2.74 (2.03) | 2.05: 1.70, 0.32 | 2.64, 61.0, 4.10 ms |
+| L's records and the warm-up (default) | 1.63 us/tx | 0.10 | 0.11 | 1.45 (1.03) | 2.05: 0.19, 0.035 | 2.49, 53.3, 2.51 ms |
+| shadow (TL_D3_PWSEL=2: L also selects, so its reads fill the table) | 1.42 us/tx | 0.07 | 0.31 | 1.26 (0.88) | 2.08: 0, 0 | 7.87, 53.3, 3.39 ms |
+
+W now selects at about L's own cost (inline: 5.8 ms for 3,050 transactions, 1.9 us/tx). After two jobs the warm-up leaves
+about 50 store reads a job (the new expiring nonces' seen slots). A second run of the default row measured 2.21 us/tx: one job
+found 3,000 arrivals L had not classified at the post, which W classifies itself at about 10 us each. TL_D3_PW=1 alone: post
+6.72 ms, wait 53.7, take 2.99, PP call 72.5 ms; inline: selection 5.8 ms, execution 50.8, PP call 60.3 ms; the default row
+68.9 ms. Some posts select nothing (PQF lines: live = the pending block's entries, all stale at its state), when a block's
+job is posted before the next chunk arrives.
 
 ## 13. The xe seam: disk3 as xe's cold tier
 
