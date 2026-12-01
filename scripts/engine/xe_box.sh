@@ -30,7 +30,9 @@
 #                                                          scripts/harness/pack.sh) on DS's datadir v2
 #                                                          import, then verify as run does (the full
 #                                                          validator starts from a tempolang@mem import
-#                                                          of the same dataset, made once)
+#                                                          of the same dataset, made once; VERIFY_STATE=disk3:
+#                                                          disk3's validator, VERIFY_BUNDLE or
+#                                                          $SD/bundle/tl-disk3, on a copy of the v2 import)
 #   sudo -E bash scripts/engine/xe_box.sh verify TAG       the run's block store (kept by load.sh's
 #                                                          LOAD_STORE) replayed block by block by Rust
 #                                                          tempo (rverify: scripts/verify/rust_replay.sh)
@@ -48,6 +50,7 @@
 #                                                          after each load
 #   bash scripts/engine/xe_box.sh rverify TAG N HASH       Rust's replay of blocks 1..N alone
 #   bash scripts/engine/xe_box.sh guard-run BUNDLE [VAR=value ...]
+#   bash scripts/engine/xe_box.sh guard-d3verify          the bundle d3run's verify replays with
 #   bash scripts/engine/xe_box.sh guard-verify PRODUCER ENGINE VERIFIER
 #                                                          the checks run and verify make first (below)
 # env, the same for every arm (run, run-rust, d3run; VAR=value arguments of
@@ -66,7 +69,13 @@
 # imports it, packed into $SD/bundle-verify-full-COMMIT when absent: keyed by
 # this tree's commit, rebuilt every call from a tree with changes under
 # src-tl, seed or scripts, so a bundle from another tree is never used),
-# VERIFY_PORT (18990: the first free port from it), FWPD_MAX_KB
+# VERIFY_PORT (18990: the first free port from it), VERIFY_SETTLE (60: the
+# seconds verify waits for the Rust replay's processes to exit and for no
+# process to hold the import or the block store it copies), VERIFY_ENV
+# (VAR=value words: the only environment tempolang's replay gets beside
+# PATH, HOME, TMPDIR and TL_BUNDLE_DIR; it runs under env -i, so the run's
+# TL_* knobs and arm settings never reach it, and verify prints the command
+# and environment it ran, TAG.verify.cmd), FWPD_MAX_KB
 # (32768: a front worker keeps only its buffers' touched pages; huge pages on
 # its per-connection buffers once took 300 MB each), ROOT_INLINE, VERIFY_SELF
 # (below).
@@ -126,7 +135,7 @@ set -u
 R=$(cd "$(dirname "$0")/../.." && pwd); cd "$R" || exit 1
 export SD=${SD:-/data/storage}
 DS=${DS:-bloat1gf}
-cmd=${1:?usage: xe_box.sh setup|gate|pack|run|run-rust|d3run|show|rescore|verify|guard-run|guard-verify}; shift
+cmd=${1:?usage: xe_box.sh setup|gate|pack|run|run-rust|d3run|show|rescore|verify|guard-run|guard-verify|guard-d3verify}; shift
 GATE_MIN=${GATE_MIN:-3900}
 MEM_INVALID_PCT=${MEM_INVALID_PCT:-90}
 # memv TAG: the row's memory fields and its INVALID(mem) verdict (the rule
@@ -196,10 +205,35 @@ port_busy() {
   local h; h=$(printf '%04X' "$1")
   awk -v h=":$h" '$4 == "0A" && substr($2, length($2) - 4) == h { f = 1 } END { exit !f }' /proc/net/tcp /proc/net/tcp6 2> /dev/null
 }
+# holders PATH...: the PIDs with a file at or under a PATH open, or their
+# working directory there (/proc/PID/fd, cwd), this shell's own excepted
+holders() {
+  local a=() x
+  for x; do a+=(-o -lname "$x" -o -lname "$x/*" -o -lname "$x (deleted)"); done
+  find /proc/[0-9]*/fd /proc/[0-9]*/cwd -maxdepth 1 \( -false "${a[@]}" \) -print 2> /dev/null |
+    sed -n 's|^/proc/\([0-9]*\)/.*|\1|p' | sort -un | grep -vxF -e "$$" -e "$BASHPID"
+}
+# settle WHAT PATH...: wait until no process holds a PATH, VERIFY_SETTLE
+# (60) s at most; else name the holders and fail
+settle() {
+  local w=$1 end h p; shift
+  end=$(( $(date +%s) + ${VERIFY_SETTLE:-60} ))
+  while h=$(holders "$@"); [ -n "$h" ] && [ "$(date +%s)" -lt $end ]; do sleep 0.2; done
+  [ -n "$h" ] || return 0
+  echo "xe_box: verify: $w still held after ${VERIFY_SETTLE:-60} s (VERIFY_SETTLE) by:$(for p in $h; do printf ' %s (%s)' "$p" "$(tr '\0' ' ' < "/proc/$p/cmdline" 2> /dev/null | head -c 120)"; done)" >&2
+  return 1
+}
 # the default verifier bundle for this tree: keyed by its commit, unique per
 # call when the tree has changes
 VFULL=$SD/bundle-verify-full-$(git -c safe.directory='*' rev-parse --short=12 HEAD 2> /dev/null || echo nogit)
 [ -z "$(git -c safe.directory='*' status --porcelain -- src-tl seed scripts 2> /dev/null)" ] || VFULL=$VFULL-dirty-$$-$(date +%s)
+# the bundle verify replays d3run's chain with: VERIFY_STATE=disk3, disk3's
+# own validator (VERIFY_BUNDLE, default $SD/bundle/tl-disk3), whose store a
+# full validator cannot open (its F line: "state file ... fail 12", exit
+# 63); else the full one (VERIFY_BUNDLE, default VFULL)
+d3_verifier() {
+  if [ "${VERIFY_STATE:-full}" = disk3 ]; then echo "${VERIFY_BUNDLE:-$SD/bundle/tl-disk3}"; else echo "${VERIFY_BUNDLE:-$VFULL}"; fi
+}
 # a bundle's "tempolang-bundle" stub line (scripts/harness/pack.sh): KEY's value
 bmeta() { head -c 4096 "$1" 2> /dev/null | sed -n "s/^# tempolang-bundle:.* $2=\([^ ]*\).*/\1/p" | head -1; }
 # rguard BUNDLE [VAR=value ...]: the engine run's leader roots with (r3, or
@@ -259,7 +293,7 @@ cpus_off() {
 # uses, for row_pre's env metric
 arm_env() { # tag args...
   _t=$1; shift
-  for _a; do case $_a in CPUS=* | MEM_CAP=* | REF_BUDGET=* | REF_CPUS=* | REF_MEM_CAP=* | TPS=* | DURATION=* | PHASES=* | COLD=* | TXGEN_*=*) export "${_a?}" ;; esac; done
+  for _a; do case $_a in CPUS=* | MEM_CAP=* | REF_BUDGET=* | REF_CPUS=* | REF_MEM_CAP=* | TPS=* | DURATION=* | PHASES=* | COLD=* | TXGEN_*=* | VERIFY=* | VERIFY_*=*) export "${_a?}" ;; esac; done
   if [ "${REF_BUDGET:-0}" = 1 ]; then CPUS=${REF_CPUS:-0-7,16-23}; MEM_CAP=${REF_MEM_CAP:-60G}; fi
   CPUS=${CPUS:-0-7}; MEM_CAP=${MEM_CAP:-24G}
   TXGEN_CPUS=${TXGEN_CPUS:-$(cpus_off "$CPUS")}
@@ -316,6 +350,8 @@ pack)
   echo "xe_box: pack $out: state_files=$bs root=$br elf=$(bmeta "$out" elf)" ;;
 guard-run)
   rguard "$@" ;;
+guard-d3verify)
+  d3_verifier ;;
 guard-verify)
   # PRODUCER: a bundle and its leader's engine (r3 or mpt_mem); VERIFIER: a
   # bundle; prints the TL_FULL_R3 the verifier runs with, or refuses
@@ -376,15 +412,18 @@ d3run)
   imp3="$SD/dd/tempolang@disk3-$DS"
   [ -n "$(ls -A "$imp3" 2> /dev/null)" ] || { rm -rf "$imp3"; GROUP=imp-d3 AXES=import sh scripts/storage/stage100.sh import tempolang@disk3; }
   [ -n "$(ls -A "$imp3" 2> /dev/null)" ] || { echo "xe_box: disk3 import of $DS failed ($imp3 is empty)" >&2; exit 1; }
-  # the verifier's state: the same dataset imported for the full validator
+  # the verifier (d3_verifier): VERIFY_STATE=disk3, disk3's own on a copy of
+  # that import; else the full validator on the same dataset imported for it
   # (a v0 datadir: tempolang@mem with the full bundle), made once
-  full=${VERIFY_BUNDLE:-$VFULL}
-  if [ "${VERIFY:-1}" != 0 ]; then
+  full=$(d3_verifier)
+  if [ "${VERIFY:-1}" != 0 ] && [ "${VERIFY_STATE:-full}" != disk3 ]; then
     [ -x "$full" ] || STATE_FILES=full sh scripts/harness/pack.sh "$full" > "$SD/results/$tag.verify.pack" 2>&1 ||
       { echo "xe_box: d3run $tag: packing the full bundle failed ($SD/results/$tag.verify.pack)" >&2; exit 1; }
     impm="$SD/dd/tempolang@mem-$DS"
     [ -n "$(ls -A "$impm" 2> /dev/null)" ] || { rm -rf "$impm"; TL_FRONT_MEM=$full GROUP=imp-mem AXES=import sh scripts/storage/stage100.sh import tempolang@mem; }
   fi
+  [ "${VERIFY:-1}" = 0 ] || [ "${VERIFY_STATE:-full}" != disk3 ] || [ -x "$full" ] ||
+    { echo "xe_box: d3run $tag: no disk3 verifier at $full (VERIFY_BUNDLE, default $SD/bundle/tl-disk3)" >&2; exit 1; }
   row_pre "$tag" "$@" "${arm[@]}"
   env "$@" LOAD_STORE="$SD/results/$tag.store" LOAD_CHAIN="$SD/results/$tag.chain" XE_CHAIN_RAW=0 LOAD_MEMSTAT="$SD/results/$tag.memstat" LOAD_LOGFILE="$SD/results/$tag.logname" GROUP="$tag" sh scripts/storage/stage100.sh load tempolang@disk3 || echo "xe_box: d3run $tag failed" >&2
   [ "${VERIFY:-1}" = 0 ] || VERIFY_BUNDLE=$full bash "$0" verify "$tag" ;;
@@ -427,7 +466,17 @@ verify)
     # v0 import's on the bloat datasets, so a full validator cannot take its
     # chain; it re-executes every block through disk3's import path (not x3)
     if [ "${VERIFY_STATE:-full}" = disk3 ]; then
-      imp=$SD/dd/tempolang@disk3-$DS; full=${VERIFY_BUNDLE:-$SD/bundle/tl-disk3}
+      imp=$SD/dd/tempolang@disk3-$DS; full=$(d3_verifier)
+    fi
+    # the verifier's state files match the datadir: a full validator on the
+    # v2 import stops at its F line ("state file ... fail 12": SbErr.Format,
+    # node/store_load_stub.tl; exit 63) before block 1, and disk3's cannot
+    # open a v0 datadir
+    vsf=$(bmeta "$full" state_files)
+    if [ "${VERIFY_STATE:-full}" = disk3 ] && [ "$vsf" = full ]; then
+      echo "xe_box: verify $tag: refused: VERIFY_STATE=disk3 replays the datadir v2 import, and $full is a STATE_FILES=full validator (its F line would fail 12, exit 63): give disk3's bundle (VERIFY_BUNDLE, default $SD/bundle/tl-disk3)" >&2; exit 1
+    elif [ "${VERIFY_STATE:-full}" != disk3 ] && [ "$vsf" = disk3 ]; then
+      echo "xe_box: verify $tag: refused: $full is a STATE_FILES=disk3 validator, and the replay is on the v0 import $imp: set VERIFY_STATE=disk3" >&2; exit 1
     fi
     [ -n "$(ls -A "$imp" 2> /dev/null)" ] || { echo "xe_box: verify $tag: no imported datadir $imp" >&2; exit 1; }
     # the verifier is not the producer: another build, the other root engine
@@ -439,8 +488,18 @@ verify)
     if [ "${VERIFY_STATE:-full}" = disk3 ]; then vfr=; ven=r3
     else vfr=0; ven=mpt_mem; [ "$pen" = r3 ] || { vfr=1; [ "$(bmeta "$full" root)" != r3 ] || ven=r3; }; fi
     self=0; vguard "$pel" "$pen" "$(bmeta "$full" elf)" "$ven" || { [ $? = 2 ] && self=1; } || exit 1
+    # nothing (the Rust replay's leftovers, a load's node) still writing the
+    # import or the block store while they are copied
+    settle "$tag: the import $imp or the block store $st" "$imp" "$st" ||
+      { echo "xe_box: verify $tag: refused: a process holds the replay's inputs" >&2; exit 1; }
+    # the validator's environment: PATH, HOME, TMPDIR (TL_BUNDLE_DIR) and
+    # VERIFY_ENV's words only, never the run's TL_* knobs or arm settings
+    venv=("PATH=$PATH" "HOME=${HOME:-/root}" "TMPDIR=${TMPDIR:-/tmp}")
+    [ -z "${TL_BUNDLE_DIR:-}" ] || venv+=("TL_BUNDLE_DIR=$TL_BUNDLE_DIR")
+    for a in ${VERIFY_ENV:-}; do case $a in [A-Za-z_]*=*) venv+=("$a") ;; *) echo "xe_box: verify $tag: VERIFY_ENV: $a is not VAR=value" >&2; exit 1 ;; esac; done
+    [ -z "$vfr" ] || venv+=("TL_FULL_R3=$vfr")
     rm -rf "$vd"; cp -a "$imp" "$vd"
-    "$full" regenesis --chain "$nd/genesis.json" --datadir "$vd" --sync-validator-config-v2 > "$vo.regenesis" 2>&1 ||
+    env -i "${venv[@]}" "$full" regenesis --chain "$nd/genesis.json" --datadir "$vd" --sync-validator-config-v2 > "$vo.regenesis" 2>&1 ||
       { echo "xe_box: verify $tag: regenesis failed ($vo.regenesis)" >&2; rm -rf "$vd"; exit 1; }
     # the harness's node input for that datadir (tempo node --tl.dry-run; no
     # RPC) and its validator, following only (no share), on a copy of the
@@ -452,7 +511,7 @@ verify)
     # replay started may still hold its port for a moment
     vport=${VERIFY_PORT:-18990}; i=0
     while port_busy "$vport" && [ $i -lt 200 ]; do vport=$((vport + 1)); i=$((i + 1)); done
-    "$full" node --datadir "$vd" --chain "$nd/genesis.json" --consensus.signing-key "$nd/127.0.0.1:8000/signing.key" \
+    env -i "${venv[@]}" "$full" node --datadir "$vd" --chain "$nd/genesis.json" --consensus.signing-key "$nd/127.0.0.1:8000/signing.key" \
       --consensus.listen-address 127.0.0.1:$vport --tl.dry-run > "$vo.dry" 2> "$vo.dryerr" || { echo "xe_box: verify $tag: dry run failed ($vo.dryerr)" >&2; exit 1; }
     in=$(sed -n 's/.*node input \([^ ]*\) (.*/\1/p' "$vo.dryerr" | head -1)
     read -r bin port _ _ g _ < "$vo.dry"
@@ -464,7 +523,10 @@ verify)
     # the replay needs none, and each is a port to collide on
     grep -v '^[HJQXY] ' "$in" > "$vo.in"
     # in its own process group, so every process it forks stops with it
-    setsid env ${vfr:+TL_FULL_R3=$vfr} "$bin" "$port" "$sk" - "$g" 60 "$vo.vs/journal" < "$vo.in" > "$vo.out" 2> "$vo.err" & p=$!
+    # the command and environment it runs with, for the next failure
+    printf 'env -i %s %s %s <signing key> - %s 60 %s < %s (datadir %s, a fresh copy of %s; verifier %s)\n' "${venv[*]}" "$bin" "$port" "$g" "$vo.vs/journal" "$vo.in" "$vd" "$imp" "$full" > "$vo.cmd"
+    echo "xe_box: verify $tag: replay: $(cat "$vo.cmd")"
+    setsid env -i "${venv[@]}" "$bin" "$port" "$sk" - "$g" 60 "$vo.vs/journal" < "$vo.in" > "$vo.out" 2> "$vo.err" & p=$!
     # until it caught up (the replay's end) or exited, VERIFY_TIMEOUT (7200) s at most
     end=$(( $(date +%s) + ${VERIFY_TIMEOUT:-7200} ))
     while ! grep -q '^node: caught up to ' "$vo.out" && kill -0 $p 2> /dev/null && [ "$(date +%s)" -lt $end ]; do sleep 1; done
@@ -557,8 +619,15 @@ rverify)
   wm verify_n "$n"
   if [ $rg = 2 ]; then wm rust_import_ok 0; wm rust_blocks 0; wm rust_first_bad 0; wm rust_field '"skipped"'; exit 0; fi
   rm -rf "$ro"
-  RETH=$reth RR_BLOCKS=$n bash "${VERIFY_RR:-$R/scripts/verify/rust_replay.sh}" run "$SD/results/$tag.store" "$SD/$DS/node-devnet/genesis.json" "$ro" > "$ro.log" 2>&1
-  rc=$?
+  # in its own process group: every process it forks (tempo-reth import)
+  # exits, or is stopped, before anything reads past the replay
+  setsid env RETH="$reth" RR_BLOCKS="$n" bash "${VERIFY_RR:-$R/scripts/verify/rust_replay.sh}" run "$SD/results/$tag.store" "$SD/$DS/node-devnet/genesis.json" "$ro" > "$ro.log" 2>&1 & rp=$!
+  wait $rp; rc=$?
+  i=0; while kill -0 -- -$rp 2> /dev/null && [ $i -lt $(( ${VERIFY_SETTLE:-60} * 5 )) ]; do sleep 0.2; i=$((i + 1)); done
+  if kill -0 -- -$rp 2> /dev/null; then
+    echo "xe_box: rverify $tag: the Rust replay's processes outlived it by ${VERIFY_SETTLE:-60} s (VERIFY_SETTLE): stopped" >&2
+    kill -9 -- -$rp 2> /dev/null
+  fi
   all=false; acc=0; blk=0; fb=1; fld=no_result; tip=; wall=0; ver=
   if [ -s "$ro/result.json" ]; then
     IFS=$'\t' read -r all acc blk fb fld tip wall ver < <(jq -r '[.all_ok, .accepted, .blocks, .first_bad, (if .field == "" then "-" else .field end), .chain_tip_hash, .wall_s, .rust_version] | @tsv' "$ro/result.json")

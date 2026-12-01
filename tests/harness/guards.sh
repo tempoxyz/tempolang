@@ -37,6 +37,15 @@
 #                 only with max events valid, oom_kill invalid, anon+shmem
 #                 92% invalid, 80% with max events valid, a row without
 #                 samples "no samples, rerun", one rescored from its samples)
+#   d3verify      d3run's disk3 self-check (VERIFY_STATE=disk3): d3run hands
+#                 verify disk3's bundle, not the full one (whose F line on the
+#                 v2 import failed "state file ... fail 12", exit 63, after
+#                 the Rust replay); a full verifier is refused up front; with
+#                 a stub Rust replay that leaves a process holding the import
+#                 for a second, the self-check waits for it and passes (and
+#                 VERIFY_SETTLE=0 refuses, naming it); the validator runs
+#                 under env -i (no TL_* from the run), with VERIFY_ENV's
+#                 words, and verify prints the command it ran
 #
 # usage: sh tests/harness/guards.sh [CASE...]   prints PASS/FAIL harness/CASE
 set -u
@@ -229,6 +238,69 @@ if want rustreplay; then
   grep -q '^bad .* rust_first_bad=3 .* rust_field=state_root$' "$T/rs" || { ok=0; bad rustreplay "the disagreement's block and field not shown: $(grep '^bad ' "$T/rs")"; }
   grep -q '^good tps=120000 .*verify_n=5 rust_import_ok=1 rust_blocks=5 ' "$T/rs" || { ok=0; bad rustreplay "Rust's full replay lost its tx/s: $(grep '^good ' "$T/rs")"; }
   [ $ok = 0 ] || pass "rustreplay (a tempolang-only import, Rust with 0 blocks, Rust disagreeing, refused as verified)"
+fi
+if want d3verify; then
+  ok=1; S=$T/d3; I=$S/dd/tempolang@disk3-bloat1gf; N=$S/bloat1gf/node-devnet
+  mkdir -p "$S/results" "$S/bin" "$S/bundle" "$I" "$N/127.0.0.1:8000"
+  echo '{}' > "$N/genesis.json"; echo 0x01 > "$N/127.0.0.1:8000/signing.key"
+  printf complete > "$I/state.v2"; echo 'F 1 0xaaaa n=2' > "$S/node.log"
+  printf '#!/bin/sh\necho "Tempo Version: 0.0.0-fake"\n' > "$S/bin/tempo-reth"
+  # the stub Rust replay: all_ok, and a process outside its group that
+  # rewrites the import's state file for a second, holding it open
+  cat > "$S/bin/rr.sh" << 'EOF'
+#!/bin/sh
+mkdir -p "$4"
+echo '{"all_ok":true,"accepted":2,"blocks":2,"first_bad":0,"field":"","chain_tip_hash":"0xaaaa","wall_s":1,"rust_version":"fake"}' > "$4/result.json"
+setsid sh -c 'exec 3< "$1/state.v2"; printf partial > "$1/state.v2"; sleep 1; printf complete > "$1/state.v2"' _ "$RR_HOLD" < /dev/null > /dev/null 2>&1 &
+sleep 0.2
+EOF
+  # the fake disk3 bundle: regenesis, and a dry run naming its validator and
+  # node input (the datadir's state file as the F line); the validator
+  # records its environment, and stops as a full build does ("fail 12",
+  # exit 63) on a state file caught mid-write
+  for v in disk3:2222 full:3333; do
+    printf '#!/bin/sh\n# tempolang-bundle: state_files=%s root=r3 elf=%s\n' "${v%%:*}" "${v#*:}" > "$S/bundle/tl-${v%%:*}"
+    cat >> "$S/bundle/tl-${v%%:*}" << 'EOF'
+case $1 in
+regenesis) exit 0 ;;
+node)
+  while [ $# -gt 0 ]; do [ "$1" = --datadir ] && d=$2; shift; done
+  echo "F $d/state.v2" > "$d/node.in"
+  echo "$(dirname "$0")/val 9 x x 0x00 x"; echo "tempo: node input $d/node.in (fake)" >&2 ;;
+esac
+EOF
+  done
+  cat > "$S/bundle/val" << 'EOF'
+#!/bin/sh
+env > "$(dirname "$0")/val.env"
+read -r _ f
+[ "$(cat "$f")" = complete ] || { echo "node: state file $f fail 12"; echo "sx_validator: fail 63" >&2; exit 63; }
+echo "node: from the block store 2 blocks 1..2"; echo "node: caught up to 2 aaaa"
+EOF
+  chmod +x "$S/bin/tempo-reth" "$S/bin/rr.sh" "$S/bundle/tl-disk3" "$S/bundle/tl-full" "$S/bundle/val"
+  for t in d1 d2 d3; do
+    echo x > "$S/results/$t.store"; echo "$S/node.log" > "$S/results/$t.logname"; : > "$S/results/$t.jsonl"
+    echo "elf=1111 engine=r3 bundle=x" > "$S/results/$t.producer"
+  done
+  dv() { t=$1; shift; env SD=$S VERIFY_STATE=disk3 VERIFY_SELF=1 VERIFY_RETH=$S/bin/tempo-reth VERIFY_RR=$S/bin/rr.sh RR_HOLD=$I "$@" $X verify "$t" > "$T/dv.$t" 2>&1; }
+  # 1. the bundle d3run passes verify: disk3's own unless VERIFY_BUNDLE
+  [ "$(SD=$S VERIFY_STATE=disk3 $X guard-d3verify)" = "$S/bundle/tl-disk3" ] || { ok=0; bad d3verify "d3run's disk3 verifier is not $S/bundle/tl-disk3: $(SD=$S VERIFY_STATE=disk3 $X guard-d3verify)"; }
+  [ "$(SD=$S VERIFY_STATE=disk3 VERIFY_BUNDLE=$S/x $X guard-d3verify)" = "$S/x" ] || { ok=0; bad d3verify "VERIFY_BUNDLE not d3run's verifier"; }
+  # 2. a full validator for the v2 import: refused before any replay
+  if dv d1 VERIFY_BUNDLE=$S/bundle/tl-full; then ok=0; bad d3verify "a STATE_FILES=full verifier of the v2 import passed"
+  elif ! grep -q 'refused: VERIFY_STATE=disk3 replays the datadir v2 import, and .* is a STATE_FILES=full validator' "$T/dv.d1"; then ok=0; bad d3verify "full verifier refused for another reason: $(head -c 300 "$T/dv.d1")"; fi
+  # 3. no wait for the import's holder: refused, naming it
+  if dv d2 VERIFY_SETTLE=0; then ok=0; bad d3verify "the self-check ran on an import a process still held"
+  elif ! grep -q "still held after 0 s (VERIFY_SETTLE) by: [0-9]* (sh -c exec 3<" "$T/dv.d2"; then ok=0; bad d3verify "VERIFY_SETTLE=0 failed for another reason: $(head -c 400 "$T/dv.d2")"; fi
+  sleep 1.5
+  # 4. the d3run sequence: the Rust replay, its leftover holding the import
+  # for a second, then the self-check: it waits, and passes in a clean env
+  dv d3 TL_V2_NRUN=7 COLD=1 VERIFY_ENV="TL_GUARD=1" || { ok=0; bad d3verify "the self-check after the Rust replay failed: $(grep -v '^xe_box: verify d3: no chain' "$T/dv.d3" | head -c 400)"; }
+  grep -q '^xe_box: verify d3: replayed blocks 1..2 .*all_ok' "$T/dv.d3" || { ok=0; bad d3verify "no all_ok line: $(head -c 300 "$T/dv.d3")"; }
+  grep -q '^xe_box: verify d3: replay: env -i PATH=.* TL_GUARD=1 .*/val 9 <signing key> - 0x00 60 ' "$T/dv.d3" || { ok=0; bad d3verify "the replay's command and env not printed: $(grep 'replay:' "$T/dv.d3")"; }
+  grep -q '^TL_GUARD=1$' "$S/bundle/val.env" 2> /dev/null || { ok=0; bad d3verify "VERIFY_ENV did not reach the validator"; }
+  grep -qE '^(TL_V2_NRUN|COLD|VERIFY_[A-Z_]*)=' "$S/bundle/val.env" 2> /dev/null && { ok=0; bad d3verify "the run's env reached the validator: $(grep -E '^(TL_V2_NRUN|COLD|VERIFY_)' "$S/bundle/val.env" | tr '\n' ' ')"; }
+  [ $ok = 0 ] || pass "d3verify (disk3's verifier, a full one refused, waits for the replay's holder, env -i)"
 fi
 if want pack_owner; then
   # root writes anywhere: the case needs a user whose -w can fail
