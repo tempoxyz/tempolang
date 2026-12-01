@@ -14,10 +14,8 @@
 //                    taken without its checks (x3_gexp, x3_gx_cov)
 //   TL_XE4_CANARY=1  the sealer Z's first hot receipt one gas higher
 //   TL_XE4_CANARY=2  L takes the ring as exact without loading it (x4_covered)
-//   TL_XESH_CANARY=1 Track B's merge drops the last shard's credits
-//                    (xe_shard.tl xsd_start, xe_shfb.tl xsh_mdrop)
-//   TL_XE_SHARD_CANARY=1  TL_XE_SHARD's shards defer every hot position to
-//                    the leader's serial kernel (xe_shard.tl, xe_shfb.tl)
+//   TL_XESH_CANARY=1 Track B's merge drops the last shard's credits; 2 it
+//                    applies the first credit twice
 // Each process reads them once, at its first call (Z inherits its leader's).
 @trusted("test-only canaries: xe's kernel knobs the tests set");
 
@@ -25,14 +23,12 @@ var tcx_k1: [u8; 16] = "TL_XE_CANARY=";
 var tcx_k2: [u8; 16] = "TL_XE3_CANARY=";
 var tcx_k3: [u8; 16] = "TL_XE4_CANARY=";
 var tcx_k4: [u8; 16] = "TL_XESH_CANARY=";
-var tcx_k5: [u8; 24] = "TL_XE_SHARD_CANARY=";
 var tcx_rd: u64;
 var tcx_bv: u64;      // 1 armed, 2 spent
 var tcx_zv: u64;
 var tcx_3v: u64;
 var tcx_4v: u64;
 var tcx_shv: u64;
-var tcx_sv: u64;
 
 fn tcx_load() -> u64 {
     if tcx_rd == 1 {
@@ -52,7 +48,6 @@ fn tcx_load() -> u64 {
     }
     tcx_4v = xe_getenv(bufaddr(tcx_k3), 14);
     tcx_shv = xe_getenv(bufaddr(tcx_k4), 15);
-    tcx_sv = xe_getenv(bufaddr(tcx_k5), 19);
     return 0;
 }
 
@@ -82,12 +77,7 @@ fn tcx_x4() -> u64 {
     return tcx_4v;
 }
 
-fn tcx_shmerge() -> u64 {
+fn tcx_shcredit() -> u64 {
     tcx_load();
     return tcx_shv;
-}
-
-fn tcx_shd() -> u64 {
-    tcx_load();
-    return tcx_sv;
 }
