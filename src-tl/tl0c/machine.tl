@@ -2039,19 +2039,48 @@ fn mc_tok_out(i: u64) -> u64 {
     return 0;
 }
 
+// The states a store's right side, the name at t, gives a place of
+// machine id when it is a parameter or local of the same machine: the
+// states it may hold in set s (every state where s holds none for it);
+// 0 when it is no such name (a global place's state stays a copy, 261).
+@total fn mc_srcset(t: u64, id: u64, s: u64) -> u64 {
+    if t >= MAX_TOK || mc_tk(t) != TK_IDENT {
+        return 0;
+    }
+    let v = mc_tv(t);
+    if v >= SYM_CAP || mc_lss[v] != mc_n[6] || mc_lsm[v] != id + 1 {
+        return 0;
+    }
+    let all = mc_full(id);
+    let k = mc_kfind(v, 1, 0);
+    if k == 0 {
+        return all;
+    }
+    let m = mc_get(s, k - 1) & all;
+    if m == 0 {
+        return all;
+    }
+    return m;
+}
+
 // The store "place = rhs" (the place at t with mc_place's answer k1, id,
-// base; its = at q0, the ; at q) with state set s.
+// base; its = at q0, the ; at q) with state set s. The right side is one
+// of the machine's states, or a parameter or local of the same machine
+// (mc_srcset), whose every state must be reachable by an edge from every
+// state the place may hold.
 @total fn mc_store(t: u64, q0: u64, q: u64, s: u64, k1: u64, id: u64, base: u64) -> u64 {
     if q0 >= MAX_TOK {
         return 0;
     }
     let line = mc_line(t);
-    let b = 0;
+    let m = 0;
     if q == q0 + 2 {
-        b = mc_var(q0 + 1, id);
+        m = mc_bit(mc_var(q0 + 1, id));
+        if m == 0 {
+            m = mc_srcset(q0 + 1, id, s);
+        }
     }
-    let m = mc_bit(b);
-    if m == 0 || b == 0 {
+    if m == 0 {
         if mc_err(261, line) {
             en_sym(base % SYM_CAP);
             mc_m(7);
@@ -2062,7 +2091,17 @@ fn mc_tok_out(i: u64) -> u64 {
     if k1 != 0 {
         have = mc_get(s, k1 - 1);
     }
-    let bad = have & (mc_into(id, b - 1) ^ T0_U64_MAX);
+    // the first target some state the place may hold has no edge to
+    let bad = 0;
+    let tb = 0;
+    let r = 0;
+    while r < 64 && bad == 0 fuel 64 {
+        if ((m >> r) & 1) != 0 {
+            bad = have & (mc_into(id, r) ^ T0_U64_MAX);
+            tb = r;
+        }
+        r = r + 1;
+    }
     if bad != 0 && mc_err(262, line) {
         let a = 0;
         while a < 63 && ((bad >> a) & 1) == 0 fuel 64 {
@@ -2073,7 +2112,7 @@ fn mc_tok_out(i: u64) -> u64 {
         mc_m(9);
         mc_say(id, 1 << a);
         mc_m(10);
-        mc_say(id, m);
+        mc_say(id, 1 << tb);
     }
     if k1 != 0 && mc_get(s, k1 - 1) != 0 {
         mc_put(s, k1 - 1, m);
@@ -2294,11 +2333,13 @@ fn mc_tok_out(i: u64) -> u64 {
         if id1 != 0 {
             mc_lsm[x] = id1;
             mc_lss[x] = mc_n[6];
-            let b = 0;
+            let m = 0;
             if q == q0 + 2 {
-                b = mc_var(q0 + 1, id1 - 1);
+                m = mc_bit(mc_var(q0 + 1, id1 - 1));
+                if m == 0 {
+                    m = mc_srcset(q0 + 1, id1 - 1, s);
+                }
             }
-            let m = mc_bit(b);
             if m == 0 {
                 if mc_err(261, mc_line(t)) {
                     en_sym(x);
