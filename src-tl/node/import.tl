@@ -151,8 +151,8 @@ var imp_bloom: u64;      // 256
 var imp_rbloom: u64;     // 256
 var imp_root: StateRoot;       // 32
 var imp_sys: u64;        // 1 byte per tx: 1 for a Tempo system tx
-var imp_zero20: u64;     // 32 zero bytes
-var imp_ehash: CodeHash;      // 32: keccak("")
+@span(32) var imp_zero20: u64;     // 32 zero bytes
+@span(32) var imp_ehash: CodeHash;      // 32: keccak("")
 var imp_bal: u64;        // 32 scratch
 const IMP_MAX_TX = 65536;
 // Steps a constant-time stage of the block pipeline may take (a header
