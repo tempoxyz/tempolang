@@ -3414,6 +3414,8 @@ fn main() -> u64 {
         rv_open(bufaddr(vd_jbuf), ep_strlen(bufaddr(vd_jbuf), VD_JCAP));
     }
     dk_init(sk, bufaddr(vd_mypk));
+    // simplex's buffers (its getters map them on first use otherwise)
+    sx_mem_init();
     // the epoch to start in: the state file's, else epoch 0 from genesis
     let gen = bufaddr(vd_gen);
     if jpath != 0 {

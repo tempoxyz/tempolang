@@ -2255,7 +2255,7 @@ var rv_sy_app: u64;
 var rv_m_sy: [u8; 48] = " sync req/got/err/tmo/bad/applied ";
 
 // The catch-up window's arena blocks, on first use.
-fn rv_sy_alloc() -> u64 {
+@once fn rv_sy_alloc() -> u64 {
     if rv_sy_buf == 0 {
         rv_sy_buf = rt_alloc(RV_SY_SLOT * RV_SY_W);
         rv_sy_dig = rt_alloc(32 * RV_SY_W);
@@ -2269,34 +2269,22 @@ const RV_SY_BUFN = 536936448;
 const RV_SY_DIGN = 2048;
 
 @span(return, RV_SY_BUFN) fn rv_sy_bufg() -> u64 {
-    if rv_sy_buf == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    rv_sy_alloc();
     return rv_sy_buf;
 }
 
 @span(return, RV_SY_DIGN) fn rv_sy_digg() -> u64 {
-    if rv_sy_dig == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    rv_sy_alloc();
     return rv_sy_dig;
 }
 
 @span(return, 32) fn rv_sy_tipg() -> u64 {
-    if rv_sy_tip == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    rv_sy_alloc();
     return rv_sy_tip;
 }
 
 @span(return, 32) fn rv_sy_hbg() -> u64 {
-    if rv_sy_hb == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    rv_sy_alloc();
     return rv_sy_hb;
 }
 
@@ -2929,7 +2917,7 @@ var rv_dv_ccl: u64;
 var rv_dv_hh: u64;
 
 // The deferred finalizations' arena block, on first use.
-fn rv_dv_alloc() -> u64 {
+@once fn rv_dv_alloc() -> u64 {
     if rv_dv_buf == 0 {
         rv_dv_buf = rt_alloc(RV_DV_CL * RV_DV_N);
     }
@@ -2939,10 +2927,7 @@ fn rv_dv_alloc() -> u64 {
 const RV_DV_BUFN = 65536;
 
 @span(return, RV_DV_BUFN) fn rv_dv_bufg() -> u64 {
-    if rv_dv_buf == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    rv_dv_alloc();
     return rv_dv_buf;
 }
 

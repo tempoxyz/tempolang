@@ -248,7 +248,7 @@ var sx_fin_view: [View; SX_OBMAX];
 var sx_fin_dig: u64;
 var sx_fin_total: [u64; SX_NI];
 
-fn sx_mem_init() -> u64 {
+@once fn sx_mem_init() -> u64 {
     if sx_ready == 1 {
         return 0;
     }
@@ -279,82 +279,52 @@ const SX_PKSN = 2048;      // SX_NI * SX_NMAX * 32
 
 // The mappings by their sizes (load and test; a use before sx_mem_init halts).
 @span(return, SX_DIGN) fn sx_dig_m() -> u64 {
-    if sx_dig == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    sx_mem_init();
     return sx_dig;
 }
 
 @span(return, SX_IDN) fn sx_findig_m() -> u64 {
-    if sx_findig == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    sx_mem_init();
     return sx_findig;
 }
 
 @span(return, SX_JBN) fn sx_jbuf_m() -> u64 {
-    if sx_jbuf == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    sx_mem_init();
     return sx_jbuf;
 }
 
 @span(return, SX_TMPN) fn sx_tmp_m() -> u64 {
-    if sx_tmp == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    sx_mem_init();
     return sx_tmp;
 }
 
 @span(return, SX_OBN) fn sx_ob_dig_m() -> u64 {
-    if sx_ob_dig == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    sx_mem_init();
     return sx_ob_dig;
 }
 
 @span(return, SX_OBN) fn sx_fin_dig_m() -> u64 {
-    if sx_fin_dig == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    sx_mem_init();
     return sx_fin_dig;
 }
 
 @span(return, SX_IDN) fn sx_mem_m() -> u64 {
-    if sx_mem == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    sx_mem_init();
     return sx_mem;
 }
 
 @span(return, SX_IDN) fn sx_anc_dig_m() -> u64 {
-    if sx_anc_dig == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    sx_mem_init();
     return sx_anc_dig;
 }
 
 @span(return, SX_SAN) fn sa_dig_m() -> u64 {
-    if sa_dig == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    sx_mem_init();
     return sa_dig;
 }
 
 @span(return, SX_CERTN) fn sx_cert_m() -> u64 {
-    if sx_cert == 0 {
-        rt_fatal(70);
-        return 0;
-    }
+    sx_mem_init();
     return sx_cert;
 }
 

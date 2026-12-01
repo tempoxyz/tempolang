@@ -56,7 +56,7 @@ const VC_MAXN = 256;
 }
 
 @span(return, VC_BUF) fn vc_b() -> u64 {
-    if vc_buf == 0 { rt_fatal(70); return 0; }
+    vcv_init();
     return vc_buf;
 }
 
