@@ -223,6 +223,42 @@ while [ $s -le 12 ] && [ $caught = 0 ]; do
     s=$((s + 1))
 done
 if [ $caught = 0 ]; then echo "v2_kill canary 6 (join) NOT caught in 12 seeds"; fail=1; else echo "v2_kill canary 6 (join) caught (seed $caught)"; fi
+# readahead advice on a file (TL_V2_FADV=1: POSIX_FADV_RANDOM after each
+# open of the datadir file; forked merges and readers inherit the open file
+# description): mode D passes, every open advised and none refused; with
+# strace on the host, the fadvise64 calls it sees are those (all RANDOM),
+# and none with it off
+fg=0
+fb=0
+s=1
+while [ $s -le $SEEDS ]; do
+    rm -f "$T/f.v2" "$T/f.v2.wal"
+    out=$(env TL_V2_FADV=1 "$T/v2k" D $s 150 2 $((s % 2)) 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
+    last=$(echo "$out" | tail -n 1)
+    case "$last" in
+        *" fail=0") [ $rc -eq 0 ] || { echo "v2_kill FAIL fadv D seed $s rc=$rc: $last"; fail=1; } ;;
+        *) echo "v2_kill FAIL fadv D seed $s rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+    esac
+    v=$(echo "$out" | sed -n 's/^v2_dst fadv given=\([0-9]*\) refused=\([0-9]*\)$/\1 \2/p' | tail -n 1)
+    set -- ${v:-0 0}
+    [ "$1" -ge 1 ] || { echo "v2_kill FAIL fadv D seed $s: no advice given"; fail=1; }
+    fg=$((fg + $1)); fb=$((fb + $2))
+    s=$((s + 1))
+done
+[ $fb -eq 0 ] || { echo "v2_kill FAIL fadv: $fb advices refused"; fail=1; }
+if command -v strace >/dev/null 2>&1; then
+    rm -f "$T/f.v2" "$T/f.v2.wal"
+    out=$(env TL_V2_FADV=1 strace -f -qq -e trace=fadvise64 -o "$T/fadv.st" "$T/v2k" D 1 60 2 1 0 1 0 0 "$T/f.v2" 2>&1)
+    v=$(echo "$out" | sed -n 's/^v2_dst fadv given=\([0-9]*\) .*/\1/p' | tail -n 1)
+    n=$(grep -c 'fadvise64(.*POSIX_FADV_RANDOM) = 0' "$T/fadv.st")
+    a=$(grep -c 'fadvise64(' "$T/fadv.st")
+    if [ "${v:-0}" -ge 1 ] && [ "$n" = "$v" ] && [ "$a" = "$n" ]; then echo "v2_kill fadv strace: $n fadvise64 RANDOM calls, as advised"; else echo "v2_kill FAIL fadv strace: given=$v random=$n all=$a"; fail=1; fi
+    rm -f "$T/f.v2" "$T/f.v2.wal"
+    strace -f -qq -e trace=fadvise64 -o "$T/fadv0.st" env -u TL_V2_FADV "$T/v2k" D 1 60 2 1 0 1 0 0 "$T/f.v2" > /dev/null 2>&1
+    a=$(grep -c 'fadvise64(' "$T/fadv0.st")
+    [ "$a" = 0 ] && echo "v2_kill fadv off: no fadvise64 calls" || { echo "v2_kill FAIL fadv off: $a fadvise64 calls"; fail=1; }
+fi
+echo "v2_kill file D TL_V2_FADV=1 given=$fg refused=$fb"
 # given roots on a file: forked merges export, adoptions import, and load
 # from the new superblock's TT pages every trie the merge made or deepened
 # (their count must not be 0 over the runs)
