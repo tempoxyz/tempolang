@@ -714,8 +714,7 @@ sealed TsOk = imp_ts_ok;
     }
     let n = pool_l(lst);
     if n > IMP_MAX_TX {
-        rt_fatal(97);            // more items than a block holds (the loop's fuel)
-        return ImpErr.UnavCap;
+        return ImpErr.UnavCap;   // more items than a block holds (the loop's fuel)
     }
     let k = 0;
     while k < n fuel IMP_MAX_TX {
@@ -1404,8 +1403,7 @@ fn imp_keep_tx(k: u64) -> u64 {
     let txs = fld(blk, B_TXS);
     let n = pool_l(txs);
     if n > IMP_MAX_TX {
-        rt_fatal(97);            // more transactions than a block holds (the loop's fuel)
-        return ImpErr.SystemTx;
+        return ImpErr.SystemTx;  // more transactions than a block holds (the loop's fuel)
     }
     let sys = imp_sys_m();
     let k = 0;
@@ -1839,8 +1837,7 @@ fn imp_is_payment(t: u64, hf: Hardfork) -> u64 {
             let cs = fld(c, 4);
             let nc = pool_l(cs);
             if nc > IMP_MAX_TX {
-                rt_fatal(97);    // more calls than the loop's fuel
-                return 0;
+                return 0;        // more calls than the loop's fuel: not a payment
             }
             let k = 0;
             while k < nc fuel IMP_MAX_TX {
@@ -1864,8 +1861,7 @@ fn imp_is_payment(t: u64, hf: Hardfork) -> u64 {
             return 0;
         }
         if nc > IMP_MAX_TX {
-            rt_fatal(97);        // more calls than the loop's fuel
-            return 0;
+            return 0;            // more calls than the loop's fuel: not a payment
         }
         let ka = fld(c, T_KEYAUTH);
         if pool_p(ka) == 1 {
@@ -6054,8 +6050,7 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     let txs = fld(blk, B_TXS);
     let n = pool_l(txs);
     if n > IMP_MAX_TX {
-        rt_fatal(97);
-        return 0;
+        return ImpErr.UnavCap;   // more transactions than a block holds (the loop's fuel)
     }
     let t0 = pool_v(txs);
     let k = 0;
