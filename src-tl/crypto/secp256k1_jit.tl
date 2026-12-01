@@ -1637,6 +1637,10 @@ fn kj_have_adx() -> u64 {
     if kj_adx_off == 1 {
         return 0;
     }
+    // wasm has no cpuid (and no JIT): no features
+    if TL_WASM != 0 {
+        return 0;
+    }
     let f = xjn_probe_build();
     let buf = rt_alloc(16);
     kj_cpuid(f, 0, buf);
