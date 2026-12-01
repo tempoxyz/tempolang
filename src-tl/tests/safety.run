@@ -517,6 +517,8 @@ check0 < tests/safety/ok_once_set.tl => tests/safety/ok_once_set.report
 !1 check0 < tests/safety/reject_once_set_addr.tl => tests/safety/reject_once_set_addr.report
 build0 < tests/safety/ok_once_start.tl
 check0 < tests/safety/ok_once_start.tl => tests/safety/ok_once_start.report
+build0 < tests/safety/ok_once_start_machine.tl
+check0 < tests/safety/ok_once_start_machine.tl => tests/safety/ok_once_start_machine.report
 !1 build0 < tests/safety/reject_once_start_callee.tl => tests/safety/reject_once_start_callee.out
 !1 check0 < tests/safety/reject_once_start_callee.tl => tests/safety/reject_once_start_callee.report
 !1 build0 < tests/safety/reject_once_start_prefix.tl => tests/safety/reject_once_start_prefix.out
@@ -529,6 +531,16 @@ check0 < tests/safety/ok_once_start.tl => tests/safety/ok_once_start.report
 !1 check0 < tests/safety/reject_once_start_main.tl => tests/safety/reject_once_start_main.report
 !1 build0 < tests/safety/reject_once_start_branch.tl => tests/safety/reject_once_start_branch.out
 !1 check0 < tests/safety/reject_once_start_branch.tl => tests/safety/reject_once_start_branch.report
+build0 < tests/safety/ok_once_machine.tl
+check0 < tests/safety/ok_once_machine.tl => tests/safety/ok_once_machine.report
+!1 build0 < tests/safety/reject_once_machine_mid.tl => tests/safety/reject_once_machine_mid.out
+!1 check0 < tests/safety/reject_once_machine_mid.tl => tests/safety/reject_once_machine_mid.report
+!1 build0 < tests/safety/reject_once_machine_other.tl => tests/safety/reject_once_machine_other.out
+!1 check0 < tests/safety/reject_once_machine_other.tl => tests/safety/reject_once_machine_other.report
+!1 build0 < tests/safety/reject_once_machine_fork.tl => tests/safety/reject_once_machine_fork.out
+!1 check0 < tests/safety/reject_once_machine_fork.tl => tests/safety/reject_once_machine_fork.report
+!1 build0 < tests/safety/reject_once_machine_u64.tl => tests/safety/reject_once_machine_u64.out
+!1 check0 < tests/safety/reject_once_machine_u64.tl => tests/safety/reject_once_machine_u64.report
 # Word spans checked: under @span(p, n * K) the word p + i * K' (K' <= K)
 # with i < n is inside, and a getter's @span(return, n * K) keeps K at the
 # call; a word past the scale, i <= n, or a 4n-byte getter result given to

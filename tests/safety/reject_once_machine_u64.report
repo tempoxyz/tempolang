@@ -1,0 +1,11 @@
+fn init line 9 cost 7 traps 2 unproven 0 raw 0 alloc run @total
+fn on_msg line 17 cost 14 traps 1 unproven 0 raw 2 run @run @total
+fn main line 22 cost 17 traps 1 unproven 0 raw 0 @total
+site 19 kind 15
+site 20 kind 15
+violation 73 line 9
+violation 65 line 19
+violation 65 line 20
+violation 61 line 14
+summary fns 3 bounded 3 recursive 0 unbounded 0 bound_attr 0 total_attr 3 traps 4 unproven 0 raw 2 alloc_fns 1 run_reach 2 alloc_in_run 1 violations 4 inferred 0 dropped 0
+static run_report 0 alloc_in_run_report 0 run_lazy 0 run_alloc_fns 1 warm 0
