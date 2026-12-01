@@ -555,7 +555,7 @@ fn d3x_reclaim0() -> u64 {
         d3x_span(from, to, 0);
         d3x_pa = to;
     }
-    if d3x_punch == 0 || d3c_armed == 1 {
+    if d3x_punch == 0 || d3c_armed == D3cArm.Armed {
         return 0;
     }
     let hi = d3x_tail(d3x_head);
