@@ -80,6 +80,27 @@ A block at the limit holds 500M / 52,315 = **9,557 all-cold transfers**. The nod
 the best run 9,392). That is 311 Mgas/s against the limit's 909: one full block takes **1.61 s** against its 550 ms slot,
 **2.9x over** (est. from the median). The ceiling is serial: build plus root is 234 us per transaction at S1.
 
+## Verified rerun: all-cold at 10 GiB, main 3ac2cf5, every chain replayed by Rust 1.19.0 (2026-12-01)
+
+The S1 arm (all-cold at 50,000 offered) again, N=3, on a fresh m4-metal-large (gate 4,057-4,061 MHz) with the bundle of
+main 3ac2cf5 and VERIFY=1: xe_box.sh verify has Rust 1.19.0 (697ea978) import every block of each run's chain, one
+block per pipeline run, each state root checked. Memory is scored by the rule: invalid only on an OOM kill, or on
+anon + shmem at 90% or more of MEM_CAP (24 GiB); a cgroup that reaches memory.max on page cache alone is valid.
+
+| run | included tx/s | Rust replay | OOM / oom events | peak anon + shmem | memory.max events (page cache) | block p50 / p99, ms |
+|---|---|---|---|---|---|---|
+| r1 | 9,322 | all_ok, 403 of 403 blocks | 0 / 0 | 16.8 GB (65% of the cap) | 3,162 | 367 / 520 |
+| r2 | 9,375 | all_ok, 405 of 405 | 0 / 0 | 16.6 GB (64%) | 3,016 | 367 / 518 |
+| r3 | 9,370 | all_ok, 400 of 400 | 0 / 0 | 16.8 GB (65%) | 3,054 | 366 / 4,232 |
+
+- **All-cold ceiling at 3ac2cf5: 9,370 tx/s [9,322-9,375]**, all three valid. That is 490 Mgas/s, 54% of the 909 Mgas/s
+  limit, so a full all-cold block takes **1.02 s against its 550 ms slot (1.86x)**. It replaces the 5,937 [5,729-9,392] at
+  a5853e7 above: main's store work since then moved the ceiling (two of the three a5853e7 runs were near 5.8k, one at 9.4k).
+- Serial thread at S1: build 95.6 us/tx, root wait 48.1 (a5853e7: 148.2 and 85.7); node CPU 282 us/tx; 0.88 device reads
+  and 11.4 KB written by the merge a transaction; r3 restarts 3 a run.
+- 75 and 100 GiB are not rerun with a replay: Rust's import of the dump alone takes ~86 min at 75 GiB (the 75 GiB section
+  of docs/REAL_STATE.md) and more at 100, which with the loads exceeds a bench box's 2 h life.
+
 ## 75 GiB (bloat75gf), medians of N=3 with [min-max]
 
 The same box type and gate (4,059-4,061 MHz), the same node code, and the same arms. H, C0 and C1 were offered 1,500 tx/s,
@@ -162,7 +183,7 @@ transfers takes **3.72 s against its 550 ms slot, 6.8x over** (est. from the med
 
 | Dataset | All-cold ceiling, tx/s | Share of the gas limit | One full all-cold block | Cold read, serial | Cold write, serial |
 |---|---|---|---|---|---|
-| 10 GiB | 5,937 [5,729-9,392] | 34% | 1.61 s (2.9x the slot) | 24.6 us | 72.7 us |
+| 10 GiB (3ac2cf5, replayed) | 9,370 [9,322-9,375] | 54% | 1.02 s (1.86x the slot) | 24.6 us (a5853e7) | 72.7 us (a5853e7) |
 | 75 GiB | 3,214 [3,156-3,218] | 18% | 2.97 s (5.4x) | 36.5 us | 306.7 us |
 | 100 GiB | 2,568 [2,554-2,579] | 15% | 3.72 s (6.8x) | 37.3 us | 432.6 us |
 
@@ -177,12 +198,14 @@ the merges' contention raise the serial cost per transfer from 402 to 521 us at 
 
 | Operation | Gas now | 10 GiB, h=1 | 10 GiB, h=2 | 75 GiB, h=1 | 75 GiB, h=2 | 100 GiB, h=1 | 100 GiB, h=2 |
 |---|---|---|---|---|---|---|---|
-| all-cold transfer (2 cold reads + 1 cold write) | 52,315 | 153,000 | 306,000 | 283,000 | 566,000 | 354,000 | 708,000 |
+| all-cold transfer (2 cold reads + 1 cold write) | 52,315 | 97,000 | 194,000 | 283,000 | 566,000 | 354,000 | 708,000 |
 | warm read (in the hot set, or earlier in the transaction) | 100 | 100 | 100 | 100 | 100 | 100 | 100 |
 | warm write | 2,900 | 2,900 | 2,900 | 2,900 | 2,900 | 2,900 | 2,900 |
-| **cold read** (a present or an absent key) | 2,100 | 22,000 | 53,000 | 24,000 | 52,000 | 24,000 | 50,000 |
-| **cold write**, over its cold read | 2,900 + 2,100 | 65,000 | 156,000 | 191,000 | 420,000 | **262,000** | 564,000 |
+| **cold read** (a present or an absent key) | 2,100 | 11,000 | 31,000 | 24,000 | 52,000 | 24,000 | 50,000 |
+| **cold write**, over its cold read | 2,900 + 2,100 | 32,000 | 90,000 | 191,000 | 420,000 | **262,000** | 564,000 |
 | new slot (0 to nonzero) | 250,000 (TIP-1000) | unchanged | unchanged | unchanged | at least the cold write | at least the cold write | at least the cold write |
+
+The 10 GiB columns use the replayed ceiling at 3ac2cf5 (9,370 tx/s), split between reads and the write by a5853e7's per-operation serial costs; 75 and 100 GiB use a5853e7's ceilings, not yet replayed.
 
 - **Price to the largest state validators must carry.** At 100 GiB with h=1, a cold read is priced 11x today's
   (24k against 2.1k) and a cold write 52x (262k against 5k). An all-cold transfer would then cost 6.8x a transfer today.
