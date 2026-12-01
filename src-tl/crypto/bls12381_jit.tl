@@ -62,7 +62,9 @@ const BJ_E12 = 576;
 // ct-public: jit flag (cpuid), read by the dispatching functions
 var bj_on: u64;
 var bj_tried: u64;
-var bj_code: u64;
+// The page the kernels are written to (bj_init's rt_mmap): every store of
+// it proves BJ_PAGE bytes (a declared span global).
+@span(BJ_PAGE) var bj_code: u64;
 @capacity(BJ_PAGE, trusted) var bj_pos: u64;
 // Entry points (code addresses), one per dispatching function.
 // ct-public: kernel address
@@ -158,8 +160,12 @@ var bj_r_mladd: u64;
 var bj_f_mldbl: u64;
 var bj_f_mladd: u64;
 
-@trusted("stores one byte at bj_pos in the JIT page bj_code (the BJ_PAGE-byte page bj_init maps); bj_pos is that page's fill counter, @capacity(BJ_PAGE, trusted)")
+// One byte at bj_pos in the page bj_code; halts (exit 94) rather than
+// write past its BJ_PAGE bytes or with no page.
 fn bj_b(x: u64) -> u64 {
+    if bj_code == 0 || bj_pos >= BJ_PAGE {
+        exit(94);
+    }
     store8(bj_code + bj_pos, x & 255);
     bj_pos = bj_pos + 1;
     return 0;
@@ -2012,9 +2018,10 @@ fn bj_entry(n: u64, r: u64) -> u64 {
 world bls_jit { env: bj_cpuid7_ebx; jit: g1_mul_x2_jac, ml_dbl, ml_add, g2_mul_absx_jac, h2c_mul_jac; }
 
 // bj_code's BJ_PAGE bytes become read+exec (prot 5) or read+write (3).
-@trusted("mprotect(2) of bj_code, the BJ_PAGE-byte page bj_init mapped with rt_mmap")
+@trusted("mprotect(2) of bj_code, the BJ_PAGE-byte page bj_init mapped with rt_mmap, to read+exec (5) or read+write (3), never unmapped")
 fn bj_prot(prot: u64) -> u64 {
-    mprotect(bj_code, BJ_PAGE, prot);
+    let f = bj_code;
+    mprotect(f, BJ_PAGE, prot);
     return 0;
 }
 
