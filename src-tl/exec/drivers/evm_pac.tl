@@ -356,10 +356,10 @@ fn pc_an(p: u64, n: u64, m: u64) -> u64 {
     w_zero(w);
     gas_set_fork(FORK_OSAKA, gas_tempo);
     pc_check(gas_ver != gv);
-    ev_exec_frame(EV_REC, stop, 1, c, s, w, 0, 0, 0, 1000, 0);
+    pc_check(ev_exec_frame(EV_REC, stop, 1, c, s, w, 0, 0, 0, 1000, 0) == EvStatus.Ok);
     pc_check(ev_tab[0x1e] != EV_TBAD);
     gas_set_fork(FORK_CANCUN, gas_tempo);
-    ev_exec_frame(EV_REC, stop, 1, c, s, w, 0, 0, 0, 1000, 0);
+    pc_check(ev_exec_frame(EV_REC, stop, 1, c, s, w, 0, 0, 0, 1000, 0) == EvStatus.Ok);
     pc_check(ev_tab[0x1e] == EV_TBAD);
     q = 0;
     let same = 1;
