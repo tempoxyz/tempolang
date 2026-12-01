@@ -51,8 +51,9 @@
 #   AB=1 GO=1 IMPL=xe-d3 TL_ARGS="--tl.vxlog 1" TL_ENV_A=TL_NETPROF=1 #     TL_ENV_B=TL_NETPROF=1,TL_BP_V=2,TL_BP_CH3=0 SEND_ARGS="--max-pending 0" sh scripts/netbench/aws.sh
 # Each phase's chain is validator 0's export (cloud-artifacts/<region>/
 # validator-0/chain/<phase>.br.zst): scripts/netbench/aws_replay.sh has Rust
-# re-execute it block by block. ROUND_FROM (default 1) starts at that round,
-# so rounds can go out from separate invocations at once (ROUND_FROM=2 ROUNDS=2).
+# re-execute it block by block. ROUND_FROM (default 1, both modes) starts at
+# that round, so rounds can go out from separate invocations at once
+# (ROUND_FROM=2 ROUNDS=2).
 # Needs gh logged in with workflow dispatch on that repository; nothing else
 # local: the workflow assumes its AWS role through OIDC and fetches a
 # tempoxyz/tempolang token through STS.
@@ -128,7 +129,7 @@ feature-1 a
 fi
 echo "netbench: $IMPL tempolang:$IMPL@$TL_REF${TLA:+ ($TLA)} vs Rust $RUST_REF, $VALIDATORS validators in $REGIONS, bloat ${BLOAT} GiB, $TPS tx/s for ${DURATION} s, $ROUNDS rounds" | tee "$OUT/plan"
 if [ "$SMOKE" = 1 ]; then ROUNDS=0; dispatch "smoke-$IMPL" "tempolang:$IMPL@$TL_REF" "$TLA"; fi
-r=1
+r=${ROUND_FROM:-1}
 while [ $r -le "$ROUNDS" ]; do
   # alternate which goes first
   if [ $((r % 2)) = 1 ]; then

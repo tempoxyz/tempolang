@@ -117,7 +117,29 @@ rebuilt (1-2 of ~50 a validator built in the window, the rest unused), and with 
 then comes through the resolver, ~450 ms later. Channel 6 barely changes: gossip is ~195 of its ~200
 bytes a transaction, the parts ~10. Before TL_BP_CH3=0 can help, a miss has to be fetched (REQ/RSP of
 the missing transactions, the grace period of bparts_shortid.md section 3) rather than dropping the
-rebuild. These AWS numbers are DEV: the AWS replay does not hold yet (next section).
+rebuild. Rust 1.19.0 re-executed both phases of all three runs block by block: all_ok (next section).
+
+## TL_NRECV A/B: receiver processes, 2026-12-01
+
+**Noise: the receive work leaves the consensus thread, but there is almost none to move.** Both arms
+are 590afecae26429a42cd1a4b2f9958207a14a8f30 (TL_NRECV, off by default), and arm b adds TL_NRECV=1.
+Bench box (m4-metal-large, EPYC 9254, FRA), ab.sh landed N=3 interleaved, VAL_STATE=xe, 60k offered,
+ENV VXLOG=1 TL_XE=3 TL_XE_MULTI=1 TL_XE_VERIFY=1 TL_NETPROF=1 TL_STAGES=1. All 6 runs had
+conflicts=0 and fail=0, and **Rust 1.19.0 replayed all 6 chains, all_ok** (423-429 blocks,
+3.09-3.21M transactions each).
+
+| | a: TL_NRECV off | b: TL_NRECV=1 |
+|---|---|---|
+| landed tx/s (median of 3) | 51,045 [50,169, 52,172, 51,045] | 51,667 [52,504, 51,667, 50,725] (+1.2%, the rounds overlap) |
+| interval / build / verify (ms) | 492-501 / 216-219 / 203-212 | 484-504 / 216-227 / 202-214 |
+| propagate (ms) | 29.3, 27.6, 27.7 | 29.7, 32.9, 27.7 |
+| consensus thread rd / open (us per landed tx) | 0.044-0.045 / 0.059-0.061 | 0 / 0 |
+| receiver processes rd / open (us per landed tx) | - | 0.047-0.050 / 0.056-0.064 |
+
+(The netprof figures are the four validators' means: the last stat line's cumulative counters over
+the run's landed transactions.) Reading and opening peers' records costs ~0.1 us per transaction.
+At ~25k transactions a block that is ~2.5 ms of a ~500 ms interval, so moving it off the consensus
+thread cannot change landed tx/s on this rig, and propagate (28-33 ms) is not that work.
 
 ## Replay, and the AWS runs of 2026-11-30 and 12-01
 
@@ -125,22 +147,44 @@ rebuild. These AWS numbers are DEV: the AWS replay does not hold yet (next secti
 landed and lone run and has Rust 1.19.0 re-execute each chain block by block once all runs end
 (RR=1, the default; scripts/verify/rust_replay.sh with RR_INIT=genesis on the localnet genesis).
 AWS: the workflow branch exports validator 0's raw blocks after every phase;
-scripts/netbench/aws_replay.sh regenerates the state the run started on (tempo-xtask
-generate-state-bloat --size 10000 --token 0..3, checked against the sha256 the run recorded:
-50235d99... for every run here, us-east-1 and us-west-2) and replays each phase.
+scripts/netbench/aws_replay.sh rebuilds the state the run started on and replays each phase, the
+phases at once (RR_PAR=1).
 
 **Runs 46537266192 and 46537284054 measured an unknown build.** They were dispatched with a
 10-character sha (744d1fbce0). The workflow could not resolve it in its shallow clone, packed nothing
 and ran whatever bundle sat at the empty-sha path (tempolang//xe-d3/tempo). Their rows below are kept
 as DEV with that caveat; aws.sh now refuses anything but a full 40-hex sha.
 
-**The AWS replay does not hold yet: it rejects Rust's own chain.** aws_replay.sh rejects every chain
-at block 1, an empty block, with block 0 matching (for 46537266192: state root 0x7c4f9f7c...
-claimed, 0x53aa9878... computed, block 0 0xa12faf1d... on both sides), and it rejects the tuned
-Rust run 46533732581's own chain the same way (0 of 394). So the state it rebuilds (init on the
-run's genesis.json, the regenerated bloat dumped, regenesis) is not the one the benchmark's
-snapshot holds, and a block-1 rejection says nothing about either implementation. Until it accepts
-a Rust chain, every AWS row here is DEV. The bench-box replay holds (all_ok on every chain above).
+**The AWS replay holds (2026-12-01).** Until then aws_replay.sh rejected every chain at block 1,
+Rust's own included (the tuned run 46533732581: 0 of 394), because it built the state on the run's
+own genesis.json. The benchmark does not. Its snapshot is built once, by the run its marker names
+(chain-identity/block-snapshots_*_state-snapshot-cache.json, benchmark_id), and that run's builder
+inits on a first genesis made before any validator exists, with placeholder addresses
+(10.255.0.1-4:8000, the run log's first "Validators:" line), then imports the bloat. Every later run
+restores that snapshot and regenesises it onto its own genesis (--sync-validator-config-v2). The
+genesis that gives the snapshot's state is the source run's genesis.json with ValidatorConfigV2 as
+the placeholders make it: 8 of that account's 40 slots differ from the run's own, because two
+mappings are keyed by address. Rust's block 1 state root over the rebuilt state matches only that
+history. scripts/netbench/aws_snapshot_src.sh fetches the source run's genesis, its placeholder
+list and seed, and the state root its builder logged after the import. aws_replay.sh regenerates
+ValidatorConfigV2 with tempo-xtask generate-devnet, inits on that genesis and dumps the bloat. It
+refuses to replay unless its import root equals the builder's. Then it regenesises onto each phase's
+genesis and imports.
+
+| AWS run (snapshot source run, its builder's import root) | Rust 1.19.0's import root | phases replayed by Rust 1.19.0, block by block |
+|---|---|---|
+| 46533732581, tuned Rust (46110575078 Rust builder, 0xc6b48ea6...) | 0xc6b48ea6... (equal) | baseline-1 394 of 394 (1,674,701 txs), feature-1 378 of 378 (1,715,192): **all_ok** |
+| 46545381959, WIRE A/B r1, xe-d3 (46105521955 tempolang builder, 0x46c898e6...) | 0x46c898e6... (equal) | 433 of 433 (2,979,377), 299 of 299 (2,003,187): **all_ok** |
+| 46545382000, WIRE A/B r2, xe-d3 (same) | (same base) | 271 of 271 (2,022,966), 438 of 438 (2,927,050): **all_ok** |
+| 46548397938, WIRE A/B r3, xe-d3, us-west-2 (same) | (same base) | 406 of 406 (3,008,196), 227 of 227 (1,989,161): **all_ok** |
+
+The xe-d3 snapshot is tempolang's (block-snapshots/tempolang-v1/store-format-3), built by
+tempolang's own import, and Rust's root over the same inputs equals the root tempolang logged. That
+is an independent check of tempolang's bloat import. Each phase takes 15-22 minutes on an
+m4-metal-large box, run at once. Most of that is block 1's history indexing over the 170M bloat
+entries (about 8 minutes). So the WIRE A/B rows above (main 30,957 vs TL_BP_V=2 TL_BP_CH3=0 20,301
+included tx/s) are replayed results, not DEV. The two runs below measured an unknown build
+(above), so they stay DEV however they replay. The bench-box replay held throughout (all_ok on every chain above).
 
 | AWS 4 x c6id.8xlarge, 50k offered, --max-pending 0, TL_NETPROF=1, --tl.vxlog 1 | tx/s (stages window) | interval = build + propagate + verify + rest (ms) | mempool process |
 |---|---|---|---|
@@ -178,6 +222,46 @@ nothing to drop. With the job's sender taken (0784223ee), a peer's transaction c
 Included tx/s did not move: once intake has room (half a core), nothing is saturated, and the
 interval is the serial path. The next leader's verify is 50% of it and the leader's build 26%.
 Links stay under 0.9% of 12.5 Gbit/s.
+
+## AWS 4-validator comparison against tuned Rust, 2026-12-01
+
+**xe-d3 on main 3fa678cec07ad6d9957c4f19506702b5b3d3a3ba: 29,851 included tx/s against tuned Rust's
+17,145 (medians of 3 runs each), 1.74x. That ratio is a floor: the xe-d3 arm measures the load
+generator.** At 80k offered, txgen sent only 27.9-30.9k/s in each xe-d3 phase (2.51-2.78M in 90 s),
+and the validators included 99.2-99.7% of what it sent. The xe-d3 bundle runs with its defaults plus --tl.vxlog 1 and
+TL_NETPROF=1. The Rust arm is 1.19.0 on the verify/aws-tuned branch with
+--consensus.verification-mode deferred --engine.share-execution-cache-with-payload-builder. Both
+run on 4 x c6id.8xlarge in us-west-2, tip20, 80k offered, MCR 4000, --max-pending 0
+--signing-workers 16, 90 s phases, 2 phases a run. Each set's 3 runs went out at once. Included
+tx/s is txgen's: the window's transactions over its 90 s.
+
+| | runs (phases) | run means | median | over Rust |
+|---|---|---|---|---|
+| xe-d3 at 3fa678cec (intake off the ceiling, above) | 46579263888 (29,656 / 30,045), 46579309371 (30,745 / 30,484), 46579354357 (27,997 / 27,725) | 29,851, 30,615, 27,861 | **29,851** | **1.74x** |
+| xe-d3 at 322b0144b65110f4e0ee249e3e643b32584ed332 (before it) | 46573450126 (29,183 / 29,450), 46573450176 (24,269 / 24,410), 46573449582 (23,417 / 23,874) | 29,317, 24,340, 23,646 | 24,340 | 1.42x |
+| Rust 1.19.0 tuned, ~10 minutes after the 322b0144b set | 46575248301 (17,209 / 17,251), 46575256646 (17,052 / 17,213), 46575263117 (17,160 / 17,129) | 17,230, 17,133, 17,145 | 17,145 | |
+
+At 322b0144b every validator's mempool process was busy a whole core in every phase (the stages
+verdict names mempool_cores on v0-v3). Two of the three runs then built only 8.2-8.5k transactions a
+block: the interval was 345-349 ms = build 77-80 + propagate 15-16 + verify 137-143 + rest 107-119,
+so ~110 ms of each interval waited for transactions. At 3fa678cec validator 0, the only validator whose
+log was kept for these runs, is saturated nowhere in any phase. The runs build 10.9-13.9k
+transactions a block, its link stays under 0.9%, and the run means spread 9% instead of 25%. The previous DEV figure (30,750 vs 17,314, 1.78x, on 32a3346a6) used
+another offer and arms run at different times. The 3fa678cec set ran ~40 minutes after the Rust
+set. These six xe-d3 runs and three Rust runs are not yet Rust-replayed (scripts/netbench/
+aws_replay.sh; the WIRE runs above are).
+
+**The load generator's ceiling.** txgen-tempo generate prepares each transaction on one thread
+(template substitution and encoding), at ~31k/s, with signing_in_flight=1 in its progress lines. The
+workflow test branch's --pregen (in bench-args, tempo-multi-region-benchmark c965575) generates
+the whole workload as deferred-signing envelopes into a file before the clock starts: 9M envelopes
+in 187 s, 48k/s. But one bench send, signing each transaction at dispatch, then sent 2.57M in 90 s
+at a 60k target, 28.6k/s, all of them included (run 46588216714, xe-d3 at 3fa678cec; the workflow
+failed afterwards, so the run is DEV). So a single bench send is a second ceiling at ~29-31k/s.
+tip20's transactions are all 0x76 on expiring nonces, which do not depend on each other, so the
+next step is K bench send processes over K shards of the pregenerated file, each at 1/K of the
+offer. The tempolang rows here stay a floor until a phase leaves sends not included or the mempool
+backs up.
 
 ## Commands
 
