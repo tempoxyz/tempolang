@@ -51,8 +51,10 @@
 #    freed and loaded again, at 1, 4 and 16 workers, up to 2000 closes;
 #    canaries 91 (the view kept) and 24 (the close ignored) must fail;
 #  - the late pass (TAIL, TAILHOT; store/r3.tl r3_config_tail): a
-#    hash-ahead pass before each block's predicted end, with and without the
-#    hot leaves hashed in it, at R = 0 .. 16 and over the close number's wrap;
+#    hash-ahead pass before each block's predicted end, by records (TAIL > 1)
+#    or adaptive (TAIL 1: timed from the last block's pace and the passes'
+#    ns a write), with and without the hot leaves hashed in it, at R = 0 .. 16
+#    and over the close number's wrap;
 #  - the pinned genesis roots (tests/store/vectors/state_roots.txt:
 #    mainnet, sepolia, holesky, tempo presto, moderato, dev) through
 #    store/drivers/r3_lines.tl, inline and with 4 workers.
@@ -390,8 +392,9 @@ out=$(timeout 120 "$T/fork" 0 14 $thp 2>&1); rc=$?
 nfork=$((nfork + 1))
 case "$out" in *" ok=1"*) [ $rc -eq 0 ] || { echo "r3 FAIL madv rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL madv rc=$rc: $out"; fail=1 ;; esac
 # the late pass (store/r3.tl r3_config_tail): a hash-ahead pass TAIL
-# records before each block's predicted end (blocks here vary in size, so it
-# lands anywhere, or not at all), alone and with the hot leaves listed so far
+# records before each block's predicted end, or (TAIL 1) the adaptive passes
+# timed from the last block (blocks here vary in size, so they land anywhere,
+# or not at all), alone and with the hot leaves listed so far
 # marked and hashed in it (TAILHOT 1, with a hot set so leaves are hot),
 # inline and at 1..16 workers, flush passes on and off, lagged roots
 ntail=0
@@ -399,7 +402,7 @@ for s in 1 2 3 4; do
     for r in 0 1 4 8 16; do
         f=$(( (s + r) % 3 * 5 ))
         lag=$(( (s + r) % 2 ))
-        for th in "16 0" "200 1" "600 1"; do
+        for th in "16 0" "200 1" "600 1" "1 0" "1 1"; do
             set -- $th
             out=$(timeout 300 "$T/dst" $s "$BLOCKS" $r $f 0 1500 $(( (s + r) % 3 )) $lag 0 $(( (s + r) % 3 * 2 + 1 )) $(( (s + r) % 4 )) 0 0 0 0 70 0 1 0 0 $1 $2 2>&1); rc=$?
             runs=$((runs + 1)); ntail=$((ntail + 1))

@@ -67,9 +67,10 @@
 // TAIL T (store/r3.tl r3_config_tail): a late hash-ahead pass T records
 // before each block's predicted end (the previous block's records; this
 // driver's blocks vary in size, so it lands anywhere in a block or not at
-// all); TAILHOT 1: that pass marks and hashes the hot leaves listed so far
-// (the close's walk of them, mid-block). Every root must still be the
-// model's.
+// all); TAIL 1: the adaptive late passes (up to 4 a block, timed from the
+// last block's pace and the passes' ns a write); TAILHOT 1: those passes
+// mark and hash the hot leaves listed so far (the close's walk of them,
+// mid-block). Every root must still be the model's.
 
 const DA = 1024;          // accounts
 const DS = 262144;        // slot entries

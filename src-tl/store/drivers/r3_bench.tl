@@ -473,12 +473,29 @@ var b_nts: [u8; 16];
     b_kv('b', 'k', 0, b_wc(w, 5) / nb);
     b_kv('c', 'h', 'n', b_wc(w, 6) / nb);
     b_kv('c', 'j', 0, b_wc(w, 7) / nb);
+    // the close's timeline per block, us from r3_close (store/r3.tl
+    // r3_wstat 42..46): phase 1 began, its phase 1 done, the barrier
+    // passed, its phase 2 done, (worker 0) the root published
+    b_kv('t', '0', 0, b_wt(w, 0) / nb / 1000);
+    b_kv('t', '1', 0, b_wt(w, 1) / nb / 1000);
+    b_kv('t', '2', 0, b_wt(w, 2) / nb / 1000);
+    b_kv('t', '3', 0, b_wt(w, 3) / nb / 1000);
+    b_kv('t', '4', 0, b_wt(w, 4) / nb / 1000);
+    b_kv('m', '0', 0, b_wt(w, 5) / nb / 1000);
+    b_kv('m', '1', 0, b_wt(w, 6) / nb / 1000);
+    b_kv('b', 'l', 0, b_wt(w, 7) / nb / 1000);
     put(10);
     return 0;
 }
 
 var b_svc: [u64; 128];     // each worker's close counters (r3_wstat 34..41) at the first measured block
 var b_nblk: u64;           // measured blocks
+var b_svt: [u64; 128];     // each worker's close timeline (r3_wstat 42..46) at the first measured block
+
+// Worker w's close timeline sum j (r3_wstat 42 + j, ns) since the first measured block.
+@total fn b_wt(w: u64, j: u64) -> u64 {
+    return wsub(r3_wstat(w, 42 + (j & 7)), b_svt[((w & 15) << 3) | (j & 7)]);
+}
 
 // Worker w's close counter j (r3_wstat 34 + j) since the first measured block.
 @total fn b_wc(w: u64, j: u64) -> u64 {
@@ -708,6 +725,7 @@ fn main() -> u64 {
         let jc = 0;
         while jc < 8 fuel 8 {
             b_svc[(wc0 << 3) | jc] = r3_wstat(wc0, 34 + jc);
+            b_svt[(wc0 << 3) | jc] = r3_wstat(wc0, 42 + jc);
             jc = jc + 1;
         }
         wc0 = wc0 + 1;
@@ -952,6 +970,31 @@ fn main() -> u64 {
     put(' '); put('c'); put('l'); put('o'); put('s'); put('e'); put('_'); put('w'); put('='); put_num(cwr / nbw);
     put(' '); put('l'); put('a'); put('t'); put('e'); put('='); put_num(lps);
     put(' '); put('t'); put('a'); put('i'); put('l'); put('='); put_num(r3_tailw); put(','); put_num(r3_tailhot);
+    // the close's timeline, us a block from r3_close (store/r3.tl r3_ctl):
+    // the latest worker's phase 1 start, phase 1 end, barrier pass and
+    // phase 2 end, then worker 0's root (ctl_us=t0/t1/t2/t3/t4)
+    put(' '); put('c'); put('t'); put('l'); put('_'); put('u'); put('s'); put('=');
+    let nbk = b_nblk;
+    if nbk == 0 {
+        nbk = 1;
+    }
+    let tj = 0;
+    while tj < 8 fuel 8 {
+        let tm = 0;
+        let tw = 0;
+        while tw < rr && tw < 16 fuel 16 {
+            let tv = b_wt(tw, tj);
+            if tv > tm {
+                tm = tv;
+            }
+            tw = tw + 1;
+        }
+        if tj > 0 {
+            put('/');
+        }
+        put_num(tm / nbk / 1000);
+        tj = tj + 1;
+    }
     put(' '); put('c'); put('p'); put('u'); put('_'); put('w'); put('_'); put('m'); put('a'); put('x'); put('_'); put('u'); put('s'); put('_'); put('t'); put('x'); put('=');
     b_put_ms(b_milli(cmax, ntx));
     put(' '); put('w'); put('r'); put('i'); put('t'); put('e'); put('s'); put('_'); put('t'); put('x'); put('_'); put('k'); put('=');

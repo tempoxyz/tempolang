@@ -361,6 +361,9 @@ const R3_C_PFNS = 872;    // ns in it (r3_wstat 33)
 // answer areas the worker has not written yet.
 const R3_C_PFD = 920;
 const R3_C_CST = 928;     // close sub-phases, 8 words (r3_cst; r3_wstat 34..41)
+const R3_C_CTL = 648;     // the close's timeline, 8 words (r3_ctl; r3_wstat 42..49)
+const R3_C_CT0 = 992;     // this worker's phase 1 start of its last close (ns), for the others' timeline
+const R3_C_CT1 = 1000;    // its phase 1 end
 // The producer's workers: its own children (r3_respawn) or another
 // process's (disk3's stager, after r3_rings_reset). r3_stop keeps it, so a
 // stopped engine still knows whose children it last ran.
@@ -4251,6 +4254,7 @@ var r3_xs: [u8; 2048];
     let hc0 = r3_nhash;
     let jc0 = r3_njobs;
     r3_cst[3] = wadd(r3_cst[3], r3_ops);
+    r3_cops = r3_ops;
     r3_hot_mark_all();
     let tc1 = r3s_now();
     let i = 0;
@@ -4261,6 +4265,14 @@ var r3_xs: [u8; 2048];
     r3_run_jobs();
     r3_ops = 0;
     let tc2 = r3s_now();
+    // the close's hashing is a pass too: its ns per write (x16) seeds the
+    // adaptive late passes' estimate when no flush_ops pass ran
+    if r3_tailw == 1 && r3_hns == 0 {
+        let cw = r3_cops;
+        if cw >= 256 && cw < 1099511627776 {
+            r3_hns = wmul(wsub(tc2, tc1), 16) / cw;
+        }
+    }
     r3_cst[0] = wadd(r3_cst[0], wsub(tc1, tc0));
     r3_cst[1] = wadd(r3_cst[1], wsub(tc2, tc1));
     r3_cst[6] = wadd(r3_cst[6], wsub(r3_nhash, hc0));
@@ -4960,6 +4972,16 @@ var r3_twait: u64;
 var r3_stat: [u64; 16];
 var r3_cerr: u64;
 var r3_ct: [u64; 5];
+// The close's timeline, summed over closes, each ns from the producer's
+// r3_close (its time at the block's root slot + 48): 0 this worker's phase
+// 1 began (the close record reached, its wake and the records before it
+// applied), 1 its phase 1 done, 2 the barrier passed (every worker's phase
+// 1 done), 3 its phase 2 done, 4 (worker 0) the root published; per close
+// over the workers (each as this worker read them after the barrier): 5 the
+// last worker's phase 1 start, 6 the last one's phase 1 end, and 7 the
+// barrier's own latency (this worker passing it, less 6).
+var r3_ctl: [u64; 8];
+var r3_ctr: u64;          // worker 0: when it published the root
 
 session R3Close {
     -> R3Flushed by r3_close_p1;
@@ -4970,6 +4992,7 @@ session R3Close {
 
 fn r3_close_p1(q: u64, bn: R3Close) -> R3Flushed {
     r3_ct[0] = r3s_now();
+    r3_shw(1024 * (r3_w & 15) + R3_C_CT0, r3_ct[0]);
     r3_blk_q = bn;
     r3_phase1(q);
     // a region error (r3_spfail) fails the close before its exports count
@@ -4977,6 +5000,7 @@ fn r3_close_p1(q: u64, bn: R3Close) -> R3Flushed {
         return 0;
     }
     r3_ct[1] = r3s_now();
+    r3_shw(1024 * (r3_w & 15) + R3_C_CT1, r3_ct[1]);
     r3_shw(1024 * (r3_w & 15) + 192, wadd(bn, 1));
     r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * (r3_w & 15) + 192, 8));
     return 1;
@@ -4990,6 +5014,28 @@ fn r3_close_bar(f: R3Flushed, bn: R3Close) -> R3Synced {
         return 0;
     }
     r3_ct[2] = r3s_now();
+    // the timeline's per-close maxima (every worker's phase 1 times, which
+    // each stored before its barrier word)
+    let tcl = r3_shr(R3_OOFF + 64 * (bn % 64) + 48);
+    let m0 = 0;
+    let m1 = 0;
+    let v = 0;
+    while v < r3_r && v < R3_WMAX fuel 16 {
+        let a0 = r3_shr(1024 * v + R3_C_CT0);
+        let a1 = r3_shr(1024 * v + R3_C_CT1);
+        if a0 > m0 {
+            m0 = a0;
+        }
+        if a1 > m1 {
+            m1 = a1;
+        }
+        v = v + 1;
+    }
+    if tcl != 0 && m0 >= tcl && m1 >= m0 && r3_ct[2] >= m1 {
+        r3_ctl[5] = wadd(r3_ctl[5], wsub(m0, tcl));
+        r3_ctl[6] = wadd(r3_ctl[6], wsub(m1, tcl));
+        r3_ctl[7] = wadd(r3_ctl[7], wsub(r3_ct[2], m1));
+    }
     return f;
 }
 
@@ -5017,8 +5063,19 @@ fn r3_close_end(c: R3Combined, q: u64, bn: R3Close) -> u64 {
         r3_shw(ro, wadd(bn, 1));
         r3_shw(320, wadd(bn, 1));
         r3s_wake(mpt_sl(r3_sh(), R3_SHB, 320, 8));
+        r3_ctr = r3s_now();
     }
     let t4 = r3s_now();
+    let tcl = r3_shr(R3_OOFF + 64 * (bn % 64) + 48);
+    if tcl != 0 && tcl <= r3_ct[0] {
+        r3_ctl[0] = wadd(r3_ctl[0], wsub(r3_ct[0], tcl));
+        r3_ctl[1] = wadd(r3_ctl[1], wsub(r3_ct[1], tcl));
+        r3_ctl[2] = wadd(r3_ctl[2], wsub(r3_ct[2], tcl));
+        r3_ctl[3] = wadd(r3_ctl[3], wsub(r3_ct[3], tcl));
+        if r3_w == 0 && r3_ctr >= tcl {
+            r3_ctl[4] = wadd(r3_ctl[4], wsub(r3_ctr, tcl));
+        }
+    }
     r3_stat[0] = wadd(r3_stat[0], wsub(r3_ct[1], r3_ct[0]));
     r3_stat[1] = wadd(r3_stat[1], wsub(r3_ct[2], r3_ct[1]));
     r3_stat[2] = wadd(r3_stat[2], wsub(r3_ct[3], r3_ct[2]));
@@ -5041,6 +5098,11 @@ fn r3_close_end(c: R3Combined, q: u64, bn: R3Close) -> u64 {
     let cs = 0;
     while cs < 8 fuel 8 {
         r3_shw(1024 * (r3_w & 15) + R3_C_CST + (cs << 3), r3_cst[cs]);
+        cs = cs + 1;
+    }
+    cs = 0;
+    while cs < 8 fuel 8 {
+        r3_shw(1024 * (r3_w & 15) + R3_C_CTL + (cs << 3), r3_ctl[cs]);
         cs = cs + 1;
     }
     r3_shw(1024 * (r3_w & 15) + R3_C_FOOT, r3_foot());
@@ -5245,6 +5307,7 @@ var r3_wkk: [u64; 64];
 // so far are marked and hashed in it too, as the close would): its ns.
 @halts("unreviewed") fn r3_ahead_pass(hot: u64) -> u64 {
     let tf = r3s_now();
+    let ops0 = r3_ops;
     if hot == 1 {
         r3_hot_mark_all();
     }
@@ -5259,6 +5322,15 @@ var r3_wkk: [u64; 64];
     r3_ops = 0;
     let df = wsub(r3s_now(), tf);
     r3_stat[9] = wadd(r3_stat[9], df);
+    // this pass's ns per write (x16), for the adaptive late passes
+    if ops0 >= 256 && ops0 < 1099511627776 && df < 1099511627776 {
+        let h16 = wmul(df, 16) / ops0;
+        if r3_hns == 0 {
+            r3_hns = h16;
+        } else {
+            r3_hns = wadd(wmul(r3_hns, 3), h16) / 4;
+        }
+    }
     return df;
 }
 
@@ -5273,13 +5345,45 @@ var r3_tailhot: u64;      // 1: the late pass hashes the hot leaves listed so fa
 var r3_brec0: u64;        // r3_nrec at the last close
 var r3_bprev: u64;        // the last block's records
 var r3_late: u64;         // 1: this block's late pass ran
+var r3_nlate: u64;        // adaptive late passes this block
+var r3_hns: u64;          // a hash-ahead pass's ns per write, x16 (average of the last ones)
+var r3_bns: u64;          // the last block's ns from this worker's close before it to its close record
+var r3_tce: u64;          // when this worker's last close ended
+var r3_cops: u64;         // the writes left to the last close (since its last pass)
 var r3_cst: [u64; 8];     // close sub-phases (r3_wstat 34..): 0 hot marks ns, 1 phase-1 hashing ns, 2 exports ns, 3 writes left to the close, 4 late passes, 5 ring records waiting at the close record, 6 hashes and 7 jobs in the close's phase 1
 
 @total fn r3_late_due() -> u64 {
+    if r3_tailw == 1 {
+        return r3_late_adapt();
+    }
     if r3_tailw == 0 || r3_late == 1 || r3_bprev <= r3_tailw || r3_ops == 0 {
         return 0;
     }
     if wsub(r3_nrec, r3_brec0) >= r3_bprev - r3_tailw {
+        return 1;
+    }
+    return 0;
+}
+
+// The adaptive late passes (r3_config_tail(1, hot)): checked every 64
+// records, a pass starts once the block's predicted rest (the last block's
+// records less this one's so far, at the last block's pace) is at most twice
+// the pass's predicted time (its writes at the last passes' ns a write) plus
+// 200 us, so the pass ends before the close record arrives and the close
+// finds only the records since; at most 4 a block. With no estimate yet (the
+// first block, a first pass) it waits for the flush_ops passes.
+@total fn r3_late_adapt() -> u64 {
+    let bp = r3_bprev;
+    let recs = wsub(r3_nrec, r3_brec0);
+    if bp == 0 || r3_bns == 0 || r3_hns == 0 || r3_nlate >= 4 || r3_ops < 64 || recs >= bp || (recs & 63) != 0 {
+        return 0;
+    }
+    if bp > 1099511627776 || r3_bns > 1099511627776 || r3_ops > 1099511627776 || r3_hns > 1099511627776 {
+        return 0;
+    }
+    let rem = wmul(wsub(bp, recs), r3_bns / bp);
+    let pass = wmul(r3_ops, r3_hns) / 16;
+    if rem <= wadd(wmul(pass, 2), 200000) {
         return 1;
     }
     return 0;
@@ -5370,6 +5474,10 @@ var r3_cst: [u64; 8];     // close sub-phases (r3_wstat 34..): 0 hot marks ns, 1
             r3_bprev = wsub(r3_nrec, r3_brec0);
             r3_brec0 = r3_nrec;
             r3_late = 0;
+            r3_nlate = 0;
+            if r3_tce != 0 {
+                r3_bns = wsub(r3s_now(), r3_tce);
+            }
             tail = tail + 1;
             r3_tail_set(ro, tail);
             r3_stat[4] = wadd(r3_stat[4], wsub(wsub(r3s_now(), ta), tfl));
@@ -5378,6 +5486,7 @@ var r3_cst: [u64; 8];     // close sub-phases (r3_wstat 34..): 0 hot marks ns, 1
                 r3_shw(ro + 384, e);
                 return 2;
             }
+            r3_tce = r3s_now();
             return 1;
         } else if kind == R3Rec.Stop {
             tail = tail + 1;
@@ -5392,6 +5501,7 @@ var r3_cst: [u64; 8];     // close sub-phases (r3_wstat 34..): 0 hot marks ns, 1
         } else if r3_late_due() == 1 {
             // the late pass: the block's predicted end is near
             r3_late = 1;
+            r3_nlate = wadd(r3_nlate, 1);
             r3_cst[4] = wadd(r3_cst[4], 1);
             tfl = wadd(tfl, r3_ahead_pass(r3_tailhot));
         }
@@ -8837,6 +8947,8 @@ var r3_pf_why: u64;                // the last r3_pf_get that answered 1: where 
 // Block bn's writes end (blocks close in order, from any first number).
 @run @refines(r3k_ref_step, r3k_abs) @total fn r3_close(p: R3Prod, bn: R3Close) -> u64 {
     r3p_tc[bn & 63] = r3s_now();
+    // the close's time, for the workers' timeline (r3_ctl)
+    r3_shw(R3_OOFF + 64 * (bn % 64) + 48, r3p_tc[bn & 63]);
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let at = r3_slot_at(w);
@@ -9060,8 +9172,11 @@ var r3p_last2: [u64; 128];
 // k 17..21: its live nodes by kind at the last close (leaves, branches, stubs, long
 // leaves, root blocks), k 22 its lazy children.
 @total fn r3_wstat(w: u64, k: u64) -> u64 {
-    if w >= R3_WMAX || k > 41 {
+    if w >= R3_WMAX || k > 49 {
         return 0;
+    }
+    if k >= 42 {
+        return r3_shr(1024 * w + R3_C_CTL + ((k - 42) << 3));
     }
     if k >= 34 {
         return r3_shr(1024 * w + R3_C_CST + ((k - 34) << 3));

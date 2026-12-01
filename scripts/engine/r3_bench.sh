@@ -24,11 +24,13 @@
 # SPLITS (regions, r3_bench.tl argument 21: "0" default; "0 1" compares the
 # fixed partition with load-based regions; the summary adds the busiest
 # worker's CPU and the skew),
-# TAILS (the late pass, r3_bench.tl arguments 23 and 24, store/r3.tl
-# r3_config_tail: each config T or T,H: a hash-ahead pass T records before
-# a block's predicted end, H 1 hashing the hot leaves in it too; "0"
-# default, off; "0 1024" compares; the summary adds close_h, the hashes in a
-# worker's close per block).
+# TAILS (the late passes, r3_bench.tl arguments 23 and 24, store/r3.tl
+# r3_config_tail: each config T or T,H: T > 1 one hash-ahead pass T records
+# before a block's predicted end, T 1 the adaptive ones (timed so each ends
+# before the close), H 1 hashing the hot leaves in them too; "0" default,
+# off; "0 1 1024" compares; the summary adds close_h, the hashes in a
+# worker's close per block, and ctl_us, the close's timeline per run:
+# store/drivers/r3_bench.tl's t0/t1/t2/t3/t4/m0/m1/bl, us a block).
 # An ADVS spec shorter than its six fields takes r3_bench.tl's defaults for
 # the rest (1, 10000, 3, 0, 0), so SPLIT, SPMIN and the TAILS fields land at
 # their own positions (arguments 21..24).
@@ -78,9 +80,9 @@ for bloat in ${BLOATS:-0 41000000 420000000}; do
         for sp in ${SPLITS:-0}; do
         for tl in ${TAILS:-0}; do
         awk -v bloat=$bloat -v nh=$nh -v adv=$adv -v sp=$sp -v tl=$tl '
-          { for (i = 1; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] } r[NR] = v["root_ms_med"]; c[NR] = v["cpu_us_tx"]; h[NR] = v["hashes_tx"]; s[NR] = v["skew_k"]; m[NR] = v["cpu_w_max_us_tx"]; p[NR] = v["p90"]; ch[NR] = v["close_h"]; hw[NR] = v["hashes_write_k"] }
+          { for (i = 1; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] } r[NR] = v["root_ms_med"]; c[NR] = v["cpu_us_tx"]; h[NR] = v["hashes_tx"]; s[NR] = v["skew_k"]; m[NR] = v["cpu_w_max_us_tx"]; p[NR] = v["p90"]; ch[NR] = v["close_h"]; hw[NR] = v["hashes_write_k"]; ctl = ctl (NR > 1 ? "," : "") v["ctl_us"] }
           function med(a, n,   i, j, t, b) { for (i = 1; i <= n; i++) b[i] = a[i]; for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) if (b[j] + 0 < b[i] + 0) { t = b[i]; b[i] = b[j]; b[j] = t } return b[int((n + 1) / 2)] " (" b[1] "-" b[n] ")" }
-          END { print "r3_bench summary bloat=" bloat " nohot=" nh " advs=" adv " split=" sp " tails=" tl " N=" NR " root_ms_med=" med(r, NR) " p90=" med(p, NR) " cpu_us_tx=" med(c, NR) " cpu_w_max_us_tx=" med(m, NR) " skew_k=" med(s, NR) " hashes_tx=" med(h, NR) " hashes_write_k=" med(hw, NR) " close_h=" med(ch, NR) }' "$T/runs.$bloat.$nh.$adv.$sp.$tl"
+          END { print "r3_bench summary bloat=" bloat " nohot=" nh " advs=" adv " split=" sp " tails=" tl " N=" NR " root_ms_med=" med(r, NR) " p90=" med(p, NR) " cpu_us_tx=" med(c, NR) " cpu_w_max_us_tx=" med(m, NR) " skew_k=" med(s, NR) " hashes_tx=" med(h, NR) " hashes_write_k=" med(hw, NR) " close_h=" med(ch, NR) " ctl_us=" ctl }' "$T/runs.$bloat.$nh.$adv.$sp.$tl"
         done
         done
       done
