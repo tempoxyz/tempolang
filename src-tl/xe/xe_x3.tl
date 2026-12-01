@@ -104,7 +104,7 @@ use std::bytes;
 @deterministic;
 
 const X3_AR = 128;                 // an account's cache record
-const X3_ARB = 134217728;          // XI_MAX * X3_AR
+const X3_ARB = 268435456;          // XI_MAX * X3_AR
 const X3_AFE = 0;                  // the epoch its facts (flags byte) were filled in, 0 none
 const X3_ABE = 8;                  // + 8 t: the epoch its balance in token t was filled in
 const X3_ADS = 40;                 // + 8 t: the block serial that listed the cell as written
@@ -125,8 +125,8 @@ const X3_TPRE = 128;               // a keccak preimage (64)
 const X3_TSTR = 192;               // the trie key of its seen entry's slot (keccak256 of the seen key)
 const X3_TRTR = 224;               // the trie key of its ring slot (when the slot was empty: a new record)
 const X3_RESB = 262144;            // PR_MAXTX * XE_RES: the result cells
-const X3_RMN = 8388608;            // reverse map cells at most: a slot key -> account index + 1 (u32), 8 per account of the cap (xi_cap: three keys an account, load <= 3/8)
-const X3_RMB = 33554432;           // X3_RMN * 4: mapped whole, touched only in the first 8 x xi_cap() cells (x3_rmask)
+const X3_RMN = 16777216;           // reverse map cells at most: a slot key -> account index + 1 (u32), 8 per account of the cap (xi_cap: three keys an account, load <= 3/8)
+const X3_RMB = 67108864;           // X3_RMN * 4: mapped whole, touched only in the first 8 x xi_cap() cells (x3_rmask)
 const X3_DLN = 98304;              // dirty cells a block (3 a transaction)
 const X3_DLB = 786432;             // X3_DLN * 8
 const X3_SB = 512;
