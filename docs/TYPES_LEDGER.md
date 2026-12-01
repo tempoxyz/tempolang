@@ -666,8 +666,10 @@ pool=2-7 front=6 adms=1 r3=4 ... vsw=4 rcw=2 bsw=1" (a starred count is
 a default of a pool this process did not start).
 
 Hot roles: xe's intake reserves the leader's core and admission's on the
-L3 with the most allowed cores (from 6 cores; at most a third of them),
-pins both, and every forked worker narrows itself to the remaining CPUs
+L3 with the most allowed cores, as many as e allows, e being the allowed
+cores or the cgroup's CPU quota when that is less: none below 6, the
+leader's alone at 6 and 7, a third of e from 8 (small-machine rule,
+below), pins them, and every forked worker narrows itself to the remaining CPUs
 (ly_child); r3's workers also take the leader's core, which waits for them
 at a block's close (TL_FULL_R3_ONL=0 keeps them off it).
 
@@ -675,14 +677,14 @@ at a block's close (TL_FULL_R3_ONL=0 keeps them off it).
 |---|---|---|---|---|
 | RPC front workers | node/val_rpc.tl, xe/xe_in.tl | 2 (4 over a disk store) | f, 2..16 | TL_RPCW |
 | xe admission | xe/xe_in.tl | 1, pinned to XE_TOPO's CPU 4 | 1, on its own core beside the leader's | TL_XE_ADM_PROC, TL_XE_ADM_CPU |
-| r3 (full, xe) | store/state_r3.tl | build-time 4 (xe) / 2 (full) | n/2, 1..16, at most m / 6144 (xe) or 12288 (full) | TL_FULL_R3_W |
-| r3 (disk3) | node/state_disk3_r3.tl | 4 | n/2, 1..16, at most m/4 / 1536 | TL_D3_R3_W |
-| v2 roots | store/v2_root.tl | 8 | n, 1..16 | TL_V2_ROOTW |
-| v2 import | store/v2_import.tl | its own sched_getaffinity | n, 1..32, at most m / 512 | TL_V2_WORKERS |
+| r3 (full, xe) | store/state_r3.tl | build-time 4 (xe) / 2 (full) | n/2, 2..16, at most m / 6144 (xe) or 12288 (full) | TL_FULL_R3_W |
+| r3 (disk3) | node/state_disk3_r3.tl | 4 | n/2, 2..16, at most m/4 / 1536 | TL_D3_R3_W |
+| v2 roots | store/v2_root.tl | 8 | n, 2..16 | TL_V2_ROOTW |
+| v2 import | store/v2_import.tl | its own sched_getaffinity | n, 2..32, at most m / 512 | TL_V2_WORKERS |
 | TL_PAR (full validator) | node/val_glue.tl | n/4 (own probe) | n/4; 0 in an xe validator (below) | TL_PAR |
-| verify senders | node/voter.tl | n/2 (own probe) | n/2, 1..16 | TL_VSW |
+| verify senders | node/voter.tl | n/2 (own probe) | n/2, 2..16 | TL_VSW |
 | recovery workers | node/val_glue.tl | 2 | n/4, 2..16 | W line (TL_RECW) |
-| pipelined verifiers | drivers/node_follow.tl | 4 | n/2, 1..16 | O line |
+| pipelined verifiers | drivers/node_follow.tl | 4 | n/2, 2..16 | O line |
 | block-store writer | node/val_glue.tl | off | on from 4 CPUs | TL_BS_W |
 | follower root pinning | node/import.tl imp_rc_pin | its own probe | ly_pin_nth | TL_RC |
 
@@ -720,6 +722,33 @@ ab8-auto-1 (blocks 1..345) and ab12-auto-1 (1..379) all_ok.
 At 12 CPUs both arms build blocks at the selection cap (31,890 txs), so
 the cadence, not the build, sets the rate. A bigger plan than
 m4-metal-large was not available; 0-11 is the larger allotment on it.
+
+Small machines (2026-12-01): the hot roles held cores counted from the
+cores alone, so an 8-CPU machine under a 4-CPU cpu.max quota reserved the
+leader's and admission's cores, 2 of its 4 CPUs, and ran 2 front workers.
+Now ly_hotcap counts e, the allowed cores or the quota when less: no core
+held below 6, the leader's alone at 6 and 7, a third of e from 8 (8 and up
+unchanged); every pool's default is at least 2 (LY_FLOOR; only a memory
+cap takes r3 or v2 import to 1, and TL_PAR keeps 0 below 8 CPUs). On main
+before this a plain 4-CPU cpuset held nothing and ran 2 verify senders
+(n/2): a single verify sender comes only from the quota case or an
+earlier branch.
+
+Bench (m4-metal-large LON, sv_ewOM5GjLXNp8E, 4,060-4,061 MHz on CPUs
+0-7 before every run): main a42e1c2f against the change on it, no worker
+count in the environment, xe in memory, bloat1gf, 150k offered, cold 60 s,
+MEM_CAP=24G, three code layouts per arm, interleaved; every chain imported
+all_ok by main's full validator (FULL_R3=0; Rust's replay skipped,
+VERIFY_TL_ONLY=1, rows TL_ONLY).
+
+| node | main tx/s (3 runs) | median | change tx/s (3 runs) | median | |
+|---|---|---|---|---|---|
+| CPUs 0-7, cpu.max 4 CPUs | 93,489 / 93,378 / 93,409 (leader=0 adm=1 front=2) | 93,409 | 109,190 / 108,744 / 109,198 (nothing held, front=4) | **109,190** | +16.9% |
+| CPUs 0-7, no quota | 134,362 / 133,472 / 134,729 | 134,362 | 134,354 / 134,714 / 134,855 | 134,714 | +0.3%, within noise (same layout) |
+
+A 4-CPU cpuset holds no core on main or with the change (same layout but
+the floors, which leave it unchanged at 4 CPUs), so it was not rerun;
+6- and 7-core machines (2 cores held before, 1 now) were not measured.
 
 Didn't pay (kept out):
 - r3's workers on the pool's CPUs only, 8 CPUs: 102,567 / 105,706 /
