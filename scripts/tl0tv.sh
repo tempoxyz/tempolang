@@ -119,7 +119,7 @@ echo "tl0tv: $nok/$nfn functions of $progs programs translation-validated ($nfai
 
 # 3. planted bugs in validated functions: each must be refuted
 k=0; n=0
-for fn in w_add_c_s w_sub_s w_neg_s w_lt_s w_slt_s w_eq w_mul64 w_nlz32 w_clz64 w_shl w_sar w_signext w_byte w_pick w_from_be_s; do
+for fn in w_add_c_s w_sub_s w_neg_s w_lt_s w_slt_s w_eq w_is_zero w_fits64 w_copy w_mul64 w_nlz32 w_clz64 w_shl w_sar w_signext w_byte w_pick w_from_be_s; do
     grep -q "^tl0tv: $fn ok (" "$OUT/word.res" 2> /dev/null || continue
     timeout $((TIME * 4)) "$OUT/tl0tv" "$fn=" mutate < "$OUT/word.in" > "$OUT/mut.out" 2>&1
     while read -r line; do

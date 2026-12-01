@@ -53,6 +53,9 @@ const TVF_INC = 4;
 const TVF_MUL = 5;
 const TVF_NEG = 6;
 const TVF_CF = 7;
+// vptest: ZF when src1 & src2 is 0 (tvm_fres the OR of its bytes), CF
+// when ~src1 & src2 is 0 (tvm_fcf), SF and OF 0
+const TVF_PTEST = 8;
 
 var tvm_r: [u64; 16];
 var tvm_r0: [u64; 16];
@@ -335,7 +338,7 @@ var tvm_xd: [u8; XD_SZ];
 var tvm_epc: u64;
 
 // Decode the instruction at p0: 0 when it is out of scope (a legacy
-// prefix, VEX / EVEX, a byte x86dec does not know, a rip-relative operand).
+// prefix, EVEX, a byte x86dec does not know, a rip-relative operand).
 @total fn tvm_decode(p0: u64) -> u64 {
     let s = bufaddr(tvm_xd);
     xd_set(s, XD_W_LIM, ASM_CAP);
@@ -346,7 +349,7 @@ var tvm_epc: u64;
         tvm_oos(10);
         return 0;
     }
-    if xd_get(s, XD_W_K) == TZ_K_UNK || xd_get(s, XD_W_VEX) != 0 || n == 0 || n > 15 {
+    if xd_get(s, XD_W_K) == TZ_K_UNK || xd_get(s, XD_W_VEX) > 1 || n == 0 || n > 15 {
         tvm_oos(18);
         return 0;
     }
@@ -458,7 +461,7 @@ var tvm_lda: [u64; TVM_LDS];
     if k == TVF_NEG {
         return tvt_ne(tvt_and(tvm_fa, m), tvt_k(0));
     }
-    if k == TVF_CF || k == TVF_INC {
+    if k == TVF_CF || k == TVF_INC || k == TVF_PTEST {
         return tvm_fcf;
     }
     return 0;
@@ -471,7 +474,7 @@ var tvm_lda: [u64; TVM_LDS];
     if k == TVF_SUB {
         return tvt_eq(tvt_and(tvm_fa, m), tvt_and(tvm_fb, m));
     }
-    if k == TVF_ADD || k == TVF_LOGIC || k == TVF_INC || k == TVF_NEG {
+    if k == TVF_ADD || k == TVF_LOGIC || k == TVF_INC || k == TVF_NEG || k == TVF_PTEST {
         return tvt_eq(tvt_and(tvm_fres, m), tvt_k(0));
     }
     return 0;
@@ -482,6 +485,9 @@ var tvm_lda: [u64; TVM_LDS];
     let k = tvm_fk;
     if k == TVF_SUB || k == TVF_ADD || k == TVF_LOGIC || k == TVF_INC || k == TVF_NEG {
         return tvm_sign(tvm_fres, tvm_fw);
+    }
+    if k == TVF_PTEST {
+        return tvt_k(0);
     }
     return 0;
 }
@@ -513,7 +519,7 @@ var tvm_lda: [u64; TVM_LDS];
     } else if base == 0 {
         if tvm_fk == TVF_MUL {
             c = tvt_ne(tvm_fres, tvt_k(0));
-        } else if tvm_fk == TVF_LOGIC {
+        } else if tvm_fk == TVF_LOGIC || tvm_fk == TVF_PTEST {
             c = tvt_k(0);
         }
     } else if base == 12 || base == 14 {
@@ -521,7 +527,7 @@ var tvm_lda: [u64; TVM_LDS];
         let lt = 0;
         if tvm_fk == TVF_SUB && tvm_fw == 64 {
             lt = tvt_slt(tvm_fa, tvm_fb);
-        } else if tvm_fk == TVF_LOGIC {
+        } else if tvm_fk == TVF_LOGIC || tvm_fk == TVF_PTEST {
             lt = tvm_sf();
         }
         if lt != 0 {
@@ -605,6 +611,9 @@ var tvm_lda: [u64; TVM_LDS];
         w = 64;
     }
     let bx = tvm_rex & 1;
+    if xd_get(bufaddr(tvm_xd), XD_W_VEX) == 1 {
+        return tvm_stepv(p0);
+    }
     if xd_get(bufaddr(tvm_xd), XD_W_MAP) == 1 {
         return tvm_step0f(b, w);
     }
@@ -909,6 +918,145 @@ var tvm_lda: [u64; TVM_LDS];
     return 0;
 }
 
+// ---- the vector registers and tl0c's VEX forms ----
+//
+// tl0c's wide memory forms (tl0c/gen.tl t0_vop) are VEX loads and stores
+// (vmovdqu), vpor, vpxor and vptest on xmm / ymm registers, and
+// vzeroupper when the machine description asks for it. A vector register
+// is its 32 bytes, byte j of register r the term tvm_y[32 r + j] (0: not
+// written on this path, then its entry value, an input byte of its own);
+// memory is read and written a byte at a time (tvm_mrd and tvm_mwr at
+// width 8, in address order), which is what the 16 or 32 bytes of one
+// access are. A VEX.128 form (L 0) writes its destination's low 16 bytes
+// and zeroes the upper 16. Any other VEX form is out of scope.
+const TVM_V_YMM = 1048576;
+var tvm_y: [u64; 512];
+var tvm_vt: [u64; 32];
+
+@total fn tvm_vclear() -> u64 {
+    let i = 0;
+    while i < 512 fuel 512 {
+        tvm_y[i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Byte j of vector register r.
+@total fn tvm_yb(r: u64, j: u64) -> u64 {
+    let i = 32 * (r & 15) + (j & 31);
+    let v = tvm_y[i];
+    if v == 0 {
+        v = tvt_and(tvt_var(TVM_V_YMM + i), tvt_k(255));
+        tvm_y[i] = v;
+    }
+    return v;
+}
+
+// Byte j of the r/m operand: a register's, or memory's at its address + j.
+@total fn tvm_vrm(j: u64) -> u64 {
+    if tvm_misreg {
+        return tvm_yb(tvm_mrm, j);
+    }
+    return tvm_mrd(tvt_add(tvm_maddr, tvt_k(j)), 8);
+}
+
+// Write tvm_vt's first nb bytes (16 or 32) to register r, zeroing the
+// rest when nb is 16.
+@total fn tvm_vput(r: u64, nb: u64) -> u64 {
+    let j = 0;
+    while j < 32 fuel 32 {
+        let v = tvt_k(0);
+        if j < nb {
+            v = tvm_vt[j];
+        }
+        tvm_y[32 * (r & 15) + j] = v;
+        j = j + 1;
+    }
+    return 0;
+}
+
+// A VEX instruction at p0 (decoded): its L bit is in the prefix, the
+// second byte of c5's or the third of c4's.
+@total fn tvm_stepv(p0: u64) -> u64 {
+    let s = bufaddr(tvm_xd);
+    let pb = tvm_byte(p0);
+    let l = 0;
+    if pb == 0xc5 {
+        l = (tvm_byte(wadd(p0, 1)) >> 2) & 1;
+    } else if pb == 0xc4 {
+        l = (tvm_byte(wadd(p0, 2)) >> 2) & 1;
+    } else {
+        tvm_oos(26);
+        return 0;
+    }
+    let m = xd_get(s, XD_W_MAP);
+    let op = xd_get(s, XD_W_OP);
+    let pp = xd_get(s, XD_W_PP);
+    let vv = xd_get(s, XD_W_VV) & 15;
+    let r = tvm_mreg;
+    let nb = 16 + 16 * l;
+    let j = 0;
+    if m == 1 && op == 0x77 && pp == 0 && l == 0 {
+        // vzeroupper: every register's upper 16 bytes 0
+        let i = 0;
+        while i < 512 fuel 512 {
+            if (i & 31) >= 16 {
+                tvm_y[i] = tvt_k(0);
+            }
+            i = i + 1;
+        }
+        return 0;
+    }
+    if m == 1 && pp == 2 && op == 0x6f && vv == 0 {
+        // vmovdqu v, r/m
+        while j < nb && j < 32 fuel 32 {
+            tvm_vt[j] = tvm_vrm(j);
+            j = j + 1;
+        }
+        return tvm_vput(r, nb);
+    }
+    if m == 1 && pp == 2 && op == 0x7f && vv == 0 && tvm_misreg == 0 {
+        // vmovdqu m, v: the bytes in address order
+        while j < nb && j < 32 fuel 32 {
+            tvm_mwr(tvt_add(tvm_maddr, tvt_k(j)), 8, tvm_yb(r, j));
+            j = j + 1;
+        }
+        return 0;
+    }
+    if m == 1 && pp == 1 && (op == 0xeb || op == 0xef) {
+        // vpor / vpxor v, vvvv, r/m
+        while j < nb && j < 32 fuel 32 {
+            let a = tvm_yb(vv, j);
+            let b = tvm_vrm(j);
+            if op == 0xeb {
+                tvm_vt[j] = tvt_or(a, b);
+            } else {
+                tvm_vt[j] = tvt_xor(a, b);
+            }
+            j = j + 1;
+        }
+        return tvm_vput(r, nb);
+    }
+    if m == 2 && pp == 1 && op == 0x17 && vv == 0 {
+        // vptest v, r/m: ZF from v & r/m, CF from ~v & r/m
+        let z = tvt_k(0);
+        let c = tvt_k(0);
+        while j < nb && j < 32 fuel 32 {
+            let a = tvm_yb(r, j);
+            let b = tvm_vrm(j);
+            z = tvt_or(z, tvt_and(a, b));
+            c = tvt_or(c, tvt_and(tvt_xor(a, tvt_k(255)), b));
+            j = j + 1;
+        }
+        tvm_setf(TVF_PTEST, 0, 0, z, 64);
+        tvm_fcf = tvt_eq(c, tvt_k(0));
+        return 0;
+    }
+    tvm_oos(26);
+    return 0;
+}
+
 // The 0x0f opcodes (b the second byte).
 @total fn tvm_step0f(b: u64, w: u64) -> u64 {
     if b >= 0x80 && b <= 0x8f {
@@ -1033,6 +1181,7 @@ var tvm_lda: [u64; TVM_LDS];
 
 @total fn tvm_init(np: u64) -> u64 {
     tvm_frame_clear();
+    tvm_vclear();
     let r = 0;
     while r < 16 fuel 16 {
         tvm_r[r] = tvt_var(TVM_V_REG + r);

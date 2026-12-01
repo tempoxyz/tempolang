@@ -449,8 +449,33 @@ var tvb_cy: u64;
     return e;
 }
 
+// Address term a as a base and a constant offset: x + k is (x, k), a
+// constant k is (0, k), anything else (a, 0). tvb_ofs is the offset.
+var tvb_ofs: u64;
+@total fn tvb_split(a: u64) -> u64 {
+    if tvt_isk(a) {
+        tvb_ofs = tvt_v(a);
+        return 0;
+    }
+    if tvt_op(a) == TO_ADD && tvt_isk(tvt_b(a)) {
+        tvb_ofs = tvt_v(tvt_b(a));
+        return tvt_a(a);
+    }
+    tvb_ofs = 0;
+    return a;
+}
+
+// Two addresses that cannot be equal: the same base, different offsets
+// (x + k1 = x + k2 exactly when k1 = k2, mod 2^64).
+@total fn tvb_apart(a: u64, b: u64) -> u64 {
+    let xa = tvb_split(a);
+    let ka = tvb_ofs;
+    let xb = tvb_split(b);
+    return xa == xb && ka != tvb_ofs;
+}
+
 // Functional consistency of the loads: equal size, version and address
-// give equal values.
+// give equal values (no constraint for addresses that cannot be equal).
 @total fn tvb_ackermann() -> u64 {
     let c = TVS_TRUE;
     let i = 0;
@@ -460,7 +485,7 @@ var tvb_cy: u64;
         let j = i + 1;
         while j < n && j < TVB_LDS fuel TVB_LDS {
             let y = tvb_lds[j];
-            if tvt_op(x) == tvt_op(y) && tvt_v(x) == tvt_v(y) {
+            if tvt_op(x) == tvt_op(y) && tvt_v(x) == tvt_v(y) && !tvb_apart(tvt_a(x), tvt_a(y)) {
                 let ea = tvb_eqlit(tvt_a(x), tvt_a(y));
                 c = tvs_and(c, tvs_or(tvs_not(ea), tvb_eqlit(x, y)));
             }

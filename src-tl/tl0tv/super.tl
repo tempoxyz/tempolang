@@ -144,6 +144,7 @@ var tvo_dsp: [u64; 8];
 // Fresh inputs: every register an input, rbp the frame pointer, rsp below.
 @total fn tvo_fresh() -> u64 {
     tvm_frame_clear();
+    tvm_vclear();
     tvp_run_begin();
     tvm_sp0 = tvt_var(TVM_V_SP);
     let r = 0;
@@ -874,7 +875,7 @@ var tvo_pn: u64;
         if k >= TVO_INS {
             return 0;
         }
-        if tvo_ibr[k] != 0 || (k > w && tvo_itg[k] != 0) || tvo_ik[k] == TZ_K_UNK || tvo_ik[k] == TZ_K_SYS {
+        if tvo_ibr[k] != 0 || (k > w && tvo_itg[k] != 0) || tvo_ik[k] == TZ_K_UNK || tvo_ik[k] == TZ_K_SYS || tvo_ik[k] == TZ_K_VEC {
             return 0;
         }
         bytes = wadd(bytes, tvo_il[k]);
