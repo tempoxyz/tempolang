@@ -40,6 +40,33 @@ enum XshDefer {
     All, // defer every position (the canary)
 }
 var xsh_k_all: XshDefer;
+enum XshMerge {
+    Every, // every shard's credits merged once
+    DropLast, // the last shard's credits left out (the canary, TL_XESH_CANARY=1)
+    TwiceFirst, // a shard's first credit applied twice (the canary, TL_XESH_CANARY=2)
+}
+var xsh_k_mdrop: XshMerge;
+
+// The credit canaries (TL_XESH_CANARY, set by the node from its CANARIES=1
+// seam tcx_shcredit before the pool's fork, never from the environment
+// here), each a merge bug that changes the chain (tests/xe/run.sh's shard
+// canary legs must see both): xsh_mdrop is 1 when phase M on a shard is to
+// leave out the credits shard s of p sent it, for the last shard (1);
+// xsh_mtwice is 1 when a shard is to apply the first credit it merges twice
+// (2).
+@total fn xsh_mdrop(s: u64, p: u64) -> u64 {
+    if xsh_k_mdrop == XshMerge.DropLast && p >= 2 && s + 1 == p {
+        return 1;
+    }
+    return 0;
+}
+
+@total fn xsh_mtwice() -> u64 {
+    if xsh_k_mdrop == XshMerge.TwiceFirst {
+        return 1;
+    }
+    return 0;
+}
 
 @total fn xsh_fb_need(i: u64, sh: u64) -> u64 {
     if xsh_k_all == XshDefer.All {
