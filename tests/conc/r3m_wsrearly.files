@@ -27,4 +27,4 @@ edit store/r3_sys.tl s/(\@halts\("halt primitive: stops the process"\) fn r3s_ex
 # the instrumented load8 returns a u64: the region checker's byte range
 # (pf_r16 and the like build words from bytes) comes back with a mask
 edit store/pages.tl s/\bload8\(((?:[^()]++|\((?1)\))*)\)/(load8($1) & 255)/g
-edit store/r3.tl s/(    let sh = r3_sh\(\);\n)(    pf_w64\(sh, R3_SHB, at, R3Rec\.Wsr\);)/$1    r3_publish(w, 1); r3_head[w] = wsub(r3_head[w], 1);$2/
+edit store/r3.tl s/(    let sh = r3_sh\(\);\n)(    pf_w64\(sh, R3_SHB, at, R3Rec\.Wsr\);)/$1    r3_publish(w, 1); if w < R3_WMAX { r3_head[w] = wsub(r3_head[w], 1); }$2/
