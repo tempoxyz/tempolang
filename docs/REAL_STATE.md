@@ -533,6 +533,18 @@ L: per-block XP/P lines over the whole run.
   a block of disk3's commit, finalize and view advance on L. With TL_XE_SRC=0 the same reads were 0.11-0.16 per
   transaction (386fc444's counters, same box).
 
+## xe node on main ad30a07a: the leader after the prune lane, and where the rest of the node's CPU goes (2026-12-01)
+
+*Scope: lone validator, tip20 hot shape, bloat1gf, 150k offered with txgen on the node's box (CPUs 8-47), TL_XE_FULL=1, 60 s cold. Not a node-vs-node comparison.*
+
+m4-metal-large AMS (EPYC 9254, sv_LqG158BVd0BOg), gate 4,060 MHz; two runs, both chains replayed all_ok by a STATE_FILES=full validator: landed 139,410 / 140,395, node CPU 42.8 / 42.2 us/tx over 5.97 / 5.92 of CPUS=0-7, L 3.77 / 3.72 us/tx (61-63% busy).
+
+**The leader (perf on L, 11.1k samples, 3.77 us/tx).** Nothing left above 0.2 us/tx is repeated work: execution 1.67 (the receipts root xsl_mpt_root 0.41 and the tx root xpp_txroot 0.21, both at keccak's bound since #965; the nonce write x3_put_nonce 0.35: the node state's sstores plus the r3 stream, each written once), finalize 0.82 (rpc_after_block 0.36: kernel 0.08 is first touch of the never-wrapping 6 GiB RPC ring, owned by the static-allocation lane), seal 0.57 (ovl_seal 0.20 after #983's prefetch), broadcast 0.11. keccak256_many 0.65 in all.
+
+**The whole node (perf -a on CPUS=0-7, 76.5k samples, 42.2 us/tx):** eight front workers ~31 us/tx (2.7-4.5 each), admission's process 3.7, L ~3.5, four r3 workers ~4.4 (1.1 each), the rest under 1. In each front worker: ~24-32% sender recovery (ec_recover_batch and its JIT, once per transaction, batches of eight), ~25-33% kernel under fw_send and ~5% under fw_read (loopback TCP to txgen on the same box), parse, hex and keccaks ~10%. strace -c over 6 s per front: ~52-59k sendto and as many recvfrom against ~350-560 epoll_waits, i.e. one send and one receive per connection per loop (fw_dirty, io_uring batching on by default), ~0.5 sends per landed transaction: already the minimum for one answer per request. Admission: xe_adm_one 18%, xai_find_r 8%, xsn_kv_get 6%, kernel ~25% (its loop's waits and the fronts' eventfd wakes, written only when a worker sleeps). r3 workers: futex waits, ~650 a second each, nearly all EAGAIN.
+
+**Where the next node-CPU cut is:** not in pruning repeated work, which the profile no longer shows above 0.5 us/tx of node CPU. The fronts' cost is per request (a send and a receive per connection per loop, and TCP's own cost on loopback) and per signature (recovery once): many transactions per request (JSON-RPC batches or a framed binary ingress, docs/EXEC_ENGINE.md's intake row) is a protocol change, outside this lane.
+
 ## xe leader on main 7bf82568: the prune lane's total and the profile (2026-12-01)
 
 *Scope: lone validator, tip20 hot shape, bloat1gf, 150k offered, TL_XE_FULL=1, 60 s cold. Not a node-vs-node comparison.*
