@@ -52,6 +52,15 @@ const TVQ_OUT = 2;
 const TVQ_EXIT = 3;
 // a call broke its callee's contract where tl0c checks nothing (Lean's ub)
 const TVQ_UB = 4;
+// the run reached a loop's cut point (tl0tv/cut.tl)
+const TVQ_CUT = 5;
+// the fuel left of each loop running, outermost first (terms, so a run that
+// starts at a cut point can start with a counter it does not know), and the
+// call sites of the calls running (each one's callee name token)
+const TVQ_FLS = 64;
+var tvq_flv: [u64; TVQ_FLS];
+var tvq_nfl: u64;
+var tvq_cst: [u64; TVQ_DEPTH];
 // mapped memory lies below 2^47 (region.tl rg_spans)
 const TVQ_MAPPED = 140737488355328;
 
@@ -576,6 +585,7 @@ var tvq_argv: [u64; 128];
         return tvt_k(0);
     }
     let b = cd * TVQ_ARGS;
+    tvq_cst[cd] = wsub(tvq_t, 2);
     tvq_cd = cd + 1;
     let na = tvq_args(dep - 1, b);
     let r = tvq_apply(dep - 1, s, b, na);
@@ -873,7 +883,10 @@ const TVQ_TOP = 1000000;
             v = tvq_expr(dep - 1, 1);
         }
         tvq_want(P_SEMI);
-        tvq_ret = v;
+        // an exit in the expression keeps its code in tvq_ret
+        if tvq_abort != TVQ_EXIT {
+            tvq_ret = v;
+        }
         tvq_st = TVQ_RETURN;
         return 0;
     }
@@ -1013,21 +1026,45 @@ const TVQ_TOP = 1000000;
     }
     let lb = j + 2;
     let endt = t0_block_end(lb);
+    let lv = tvq_nfl;
+    if lv >= TVQ_FLS {
+        tvq_out(23);
+        return 0;
+    }
+    tvq_flv[lv] = tvt_k(fl);
+    tvq_nfl = lv + 1;
     let it = 0;
     while it < TVQ_STEPS && tvq_abort == 0 fuel TVQ_STEPS {
         tvq_t = tw;
+        // cut mode: a run that starts here takes the cut's state now
+        let fresh = 0;
+        if tvc_on != 0 && tvq_live != 0 && tvq_pure == 0 {
+            fresh = tvc_src_head(tw, lv);
+        }
         let c = tvq_expr(dep - 1, 1);
         if tvq_abort != 0 {
-            return 0;
-        }
-        if tvp_fork(tvt_truthy(c)) == 0 {
+            // at a cut's start the condition held without a trap
+            if fresh != 0 && tvq_abort == TVQ_TRAP {
+                tvq_abort = TVQ_UB;
+            }
             break;
         }
-        if fl == 0 {
-            tvq_trap(8);
-            return 0;
+        if tvp_fork(tvt_truthy(c)) == 0 {
+            if fresh != 0 {
+                tvq_abort = TVQ_UB;
+            }
+            break;
         }
-        fl = fl - 1;
+        if fresh == 0 && tvc_on != 0 && tvq_live != 0 && tvq_pure == 0 && tvc_src_arrive(tw, lv) != 0 {
+            tvq_abort = TVQ_CUT;
+            break;
+        }
+        let f = tvq_flv[lv];
+        if tvp_fork(tvt_eq(f, tvt_k(0))) {
+            tvq_trap(8);
+            break;
+        }
+        tvq_flv[lv] = tvt_sub(f, tvt_k(1));
         tvq_block(dep - 1, lb);
         if tvq_st == TVQ_BREAK {
             tvq_st = TVQ_NORMAL;
@@ -1041,6 +1078,7 @@ const TVQ_TOP = 1000000;
         }
         it = it + 1;
     }
+    tvq_nfl = lv;
     tvq_t = endt;
     return 0;
 }
@@ -1059,6 +1097,7 @@ const TVQ_TOP = 1000000;
     tvq_abort = 0;
     tvq_cd = 0;
     tvq_steps = 0;
+    tvq_nfl = 0;
     tvq_cy = tvp_cy0();
     tvq_bind_params(fi, TVQ_TOP, 0);
     tvq_body(1024, fi);
@@ -1073,6 +1112,9 @@ const TVQ_TOP = 1000000;
         kind = TVP_UB;
     } else if tvq_abort == TVQ_OUT {
         kind = TVP_OOS;
+    } else if tvq_abort == TVQ_CUT {
+        kind = TVP_CUT;
+        r = tvt_k(1);
     } else if tvq_st == TVQ_RETURN {
         r = tvq_ret;
     }

@@ -76,8 +76,11 @@ var tvm_mreg: u64;
 var tvm_misreg: u64;
 var tvm_mrm: u64;
 var tvm_maddr: u64;
-// a run ended: 1 returned, 2 trapped, 3 faulted, 4 out of scope, 5 exit
+// a run ended: 1 returned, 2 trapped, 3 faulted, 4 out of scope, 5 exit,
+// 6 reached a loop's cut point (tl0tv/cut.tl)
 var tvm_end: u64;
+// the return address of each call being followed (a cut point's context)
+var tvm_rets: [u64; 32];
 
 @total fn tvm_byte(p: u64) -> u64 {
     if p < ASM_CAP {
@@ -849,6 +852,7 @@ var tvm_lda: [u64; TVM_LDS];
             tvm_oos(16);
             return 0;
         }
+        tvm_rets[tvm_depth] = tvm_epc;
         tvm_depth = tvm_depth + 1;
         tvm_push(tvt_k(TVM_RTAG | tvm_epc));
         tvm_pc = t;
@@ -1081,10 +1085,18 @@ var tvm_lda: [u64; TVM_LDS];
     tvp_run_begin();
     tvm_init(np);
     tvm_pc = start;
+    // cut mode: a run may start at a loop's cut point, and ends at one
+    if tvc_on != 0 {
+        tvc_mach_begin();
+    }
     let n = 0;
     while n < TVM_STEPS && tvm_end == 0 fuel TVM_STEPS {
         if tvm_pc == tvm_trap {
             tvm_end = 2;
+            break;
+        }
+        if n > 0 && tvc_on != 0 && tvc_mach_at() {
+            tvm_end = 6;
             break;
         }
         tvm_step();
@@ -1111,6 +1123,9 @@ var tvm_lda: [u64; TVM_LDS];
     } else if tvm_end == 5 {
         kind = TVP_EXIT;
         ret = tvm_r[7];
+    } else if tvm_end == 6 {
+        kind = TVP_CUT;
+        ret = tvt_k(1);
     }
     tvp_end(1, kind, ret, conv);
     return 0;

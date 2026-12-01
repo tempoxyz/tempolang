@@ -31,6 +31,9 @@ const TVP_FAULT = 4;
 const TVP_EXIT = 5;
 // the source broke a callee's unchecked contract: nothing to compare
 const TVP_UB = 6;
+// the run reached a loop's cut point (tl0tv/cut.tl): its state is the
+// path's snapshot, compared with the cut's candidate invariants
+const TVP_CUT = 7;
 const TVP_PBUDGET = 20000;
 
 var tvp_dec: [u8; TVP_DEC];
@@ -188,10 +191,53 @@ var tvp_cmu: [u8; TVP_CMCAP];
         let h = tvp_cm_slot(wadd(a, i));
         if tvp_cmu[h] != 0 {
             v = v | (tvp_cmv[h] << (8 * i));
+        } else if tvp_cm_seed != 0 {
+            v = v | (tvp_cm_byte(wadd(a, i)) << (8 * i));
         }
         i = i + 1;
     }
     return v;
+}
+// Random tests (tl0tv/cut.tl tvc_refute): a byte never written is a hash
+// of its address and the test's seed (0 when tvp_cm_seed is 0), except
+// the bytes of a global scalar the checker bounds, which stay 0 so the
+// bound holds.
+var tvp_cm_seed: u64;
+@total fn tvp_cm_byte(a: u64) -> u64 {
+    let b = 0;
+    while b < 8 fuel 8 {
+        if a >= b {
+            let g = a - b;
+            let h = tvp_gslot(g);
+            let k = 0;
+            while k < 64 && tvp_ga[h] != 0 fuel 64 {
+                if tvp_ga[h] == g && tvp_gn[h] > b {
+                    return 0;
+                }
+                h = (h + 1) & TVP_GMASK;
+                k = k + 1;
+            }
+        }
+        b = b + 1;
+    }
+    // per 8-byte word: zero, a small number or random bytes, so loads
+    // meet zeros and equal values often
+    let x = wmul(wadd(a >> 3, wmul(tvp_cm_seed, 0x9e3779b97f4a7c15)), 0xbf58476d1ce4e5b9);
+    x = x ^ (x >> 31);
+    x = wmul(x, 0x94d049bb133111eb);
+    x = x ^ (x >> 29);
+    let kind = x & 3;
+    if kind == 0 {
+        return 0;
+    }
+    if kind == 1 {
+        if (a & 7) == 0 {
+            return (x >> 8) % 5;
+        }
+        return 0;
+    }
+    let y = wmul(wadd(x, a & 7), 0x9e3779b97f4a7c15);
+    return (y >> 40) & 255;
 }
 // A write of n bytes of v at a (keep 1: an initial byte, not over one
 // already there).
@@ -319,9 +365,11 @@ var tvp_pmv: [u8; TVP_PMCAP];
     tvp_ndec = 0;
     tvp_npc = 0;
     tvp_nst = 0;
+    tvp_vbase = 0;
     tvp_why = 0;
     tvp_why_at = 0;
     tvp_tkind = 0;
+    tvc_run_begin();
     return 0;
 }
 
@@ -354,12 +402,22 @@ var tvp_pmv: [u8; TVP_PMCAP];
     return 2;
 }
 
-// The branch a run takes on boolean condition c (1 when c holds).
+// The branch a run takes on boolean condition c (1 when c holds). In cut
+// mode (tl0tv/cut.tl) a run that starts at a loop's cut point first
+// replays the forks that led there, and every result is logged.
 @total fn tvp_fork(c: u64) -> u64 {
     if c == 0 {
         tvp_oos(1, 0);
         return 0;
     }
+    if tvc_rp_on != 0 {
+        return tvc_fork_replay();
+    }
+    let d = tvp_fork1(c);
+    tvc_fork_log(d);
+    return d;
+}
+@total fn tvp_fork1(c: u64) -> u64 {
     if tvt_isk(c) {
         return tvt_v(c) != 0;
     }
@@ -367,52 +425,46 @@ var tvp_pmv: [u8; TVP_PMCAP];
     if kd != 2 {
         return kd;
     }
-    if tvp_npc >= TVP_PCRUN {
-        tvp_oos(2, 0);
-        return 0;
-    }
-    if tvp_prune != 0 && tvp_conc == 0 && tvp_np[tvp_side] >= TVP_PRUNE_AFTER {
-        // a side the path condition rules out: no decision, kept as a fact
-        let pc = tvp_pcterm();
-        let forced = tvp_pm_get(pc, c);
-        if forced == 3 && tvp_npq < TVP_PQMAX {
-            // pruning's solver calls have their own budget: past it forks
-            // just fork, and the function's queries keep theirs
-            let nq = tvb_nq;
-            forced = 2;
-            tvp_npq = wadd(tvp_npq, 1);
-            if tvb_sat(tvt_band(pc, c), TVP_PBUDGET) == 0 {
-                forced = 0;
-            } else if tvb_sat(tvt_band(pc, tvt_bnot(c)), TVP_PBUDGET) == 0 {
-                forced = 1;
-            }
-            tvb_nq = nq;
-            tvp_pm_put(pc, c, forced);
-        }
-        if forced == 3 {
-            forced = 2;
-        }
-        if forced != 2 {
-            let j = tvp_npc;
-            if j < TVP_PCRUN {
-                tvp_pct[j] = c;
-                tvp_pcv[j] = forced & 1;
-                tvp_npc = j + 1;
-            }
-            tvp_nprune = wadd(tvp_nprune, 1);
-            return forced;
-        }
-    }
     let k = tvp_ndec;
     if k >= TVP_DEC || tvp_npc >= TVP_PCRUN {
         tvp_oos(2, 0);
         return 0;
     }
+    // Every fork the path has not decided takes a slot of tvp_dec, a forced
+    // one too (2 | its side: never flipped), so a run that replays a prefix
+    // meets each recorded result at its own fork: when pruning starts (after
+    // TVP_PRUNE_AFTER paths) a fork of the prefix that was a decision stays
+    // one, rather than being forced and shifting the decisions after it onto
+    // the wrong forks (which skipped paths).
     let d = 0;
     if k < tvp_nfix {
-        d = tvp_dec[k];
+        d = tvp_dec[k] & 1;
     } else {
         tvp_dec[k] = 0;
+        if tvp_prune != 0 && tvp_conc == 0 && tvp_np[tvp_side] >= TVP_PRUNE_AFTER {
+            // a side the path condition rules out: no decision, kept as a fact
+            let pc = tvp_pcterm();
+            let forced = tvp_pm_get(pc, c);
+            if forced == 3 && tvp_npq < TVP_PQMAX {
+                // pruning's solver calls have their own budget: past it forks
+                // just fork, and the function's queries keep theirs
+                let nq = tvb_nq;
+                forced = 2;
+                tvp_npq = wadd(tvp_npq, 1);
+                if tvb_sat(tvt_band(pc, c), TVP_PBUDGET) == 0 {
+                    forced = 0;
+                } else if tvb_sat(tvt_band(pc, tvt_bnot(c)), TVP_PBUDGET) == 0 {
+                    forced = 1;
+                }
+                tvb_nq = nq;
+                tvp_pm_put(pc, c, forced);
+            }
+            if forced == 0 || forced == 1 {
+                tvp_dec[k] = 2 | forced;
+                d = forced;
+                tvp_nprune = wadd(tvp_nprune, 1);
+            }
+        }
     }
     tvp_ndec = k + 1;
     let j = tvp_npc;
@@ -439,8 +491,12 @@ var tvp_pmv: [u8; TVP_PMCAP];
     return 0;
 }
 
+// The memory version a load reads: the stores so far, after the version
+// the run started from (0 at the function's entry; a cut point's own
+// version, tl0tv/cut.tl, when the run starts there).
+var tvp_vbase: u64;
 @total fn tvp_ver() -> u64 {
-    return tvp_nst;
+    return wadd(tvp_vbase, tvp_nst);
 }
 
 // A store of size n (8 or 1) of value v at address a.
@@ -479,6 +535,7 @@ var tvp_cy: u64;
     if s > 1 {
         return 0;
     }
+    tvc_end_check(s);
     let p = tvp_np[s];
     let npc = tvp_npc;
     let nst = tvp_nst;
@@ -523,6 +580,7 @@ var tvp_cy: u64;
         tvp_nspool = q + 1;
         j = j + 1;
     }
+    tvc_end_path(i, k);
     tvp_np[s] = p + 1;
     return 0;
 }

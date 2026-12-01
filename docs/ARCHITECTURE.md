@@ -10347,7 +10347,14 @@ Bench commands (box or devnet):
   "tl0tv: NAME ok (...)" or "tl0tv: NAME FAIL counterexample ..." (the
   inputs and both outcomes, run again concretely), unknown or out of scope;
   planted bugs (negated jumps, an add made a sub) in validated functions
-  must each be refuted. `tl0tv NAME= super` searches validated code for
+  must each be refuted. A function that runs a loop is checked first with
+  cut points at its loops' heads (tl0tv/cut.tl): each side runs from the
+  entry and from each cut to the next cut, the cut's state as fresh inputs
+  tied by candidate invariants (a slot keeps its value, a source local
+  equals the register or frame slot that held it, a fuel counter moves with
+  a local, ranges, the first arrival's path facts) that Houdini drops until
+  every segment holds them; then random concrete tests and every path.
+  `tl0tv NAME= super` searches validated code for
   cheaper equivalent windows (tl0tv/super.tl). No `@trusted`, no
   `@legacy`. It was written apart from tvx (group tv, "tvx: translation
   validation of tl0c's x86" below), with its own source semantics, machine

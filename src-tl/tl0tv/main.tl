@@ -46,6 +46,17 @@ var tl0tv_super: u64;
 var tl0tv_exact: u64;
 // tl0tv PREFIX mutate: planted bugs in each validated function's code
 var tl0tv_mutate: u64;
+// 1: no cut points (tl0tv/cut.tl), every path as before
+var tl0tv_nocut: u64;
+// After cut mode and the random tests gave up on a function with loops:
+// each side stops after TL0TV_BOUND paths, and a pair of the paths taken
+// that disagree is still a counterexample (no proof otherwise).
+const TL0TV_BOUND = 384;
+var tl0tv_bounded: u64;
+// 1 + the only offset to plant bugs at (0: every one)
+var tl0tv_monly: u64;
+// 1: print each function's code (hex) and its loop bodies instead
+var tl0tv_dump: u64;
 // the last check's result: 0 validated, 1 counterexample, 2 unknown, 3 out of scope
 var tl0tv_last: u64;
 var tl0tv_nkill: u64;
@@ -754,7 +765,7 @@ var tl0tv_why_at: u64;
             return 0;
         }
         n = n + 1;
-        if n >= TVP_SIDE_MAX {
+        if n >= TVP_SIDE_MAX || (tl0tv_bounded != 0 && n >= TL0TV_BOUND) {
             return 4;
         }
     }
@@ -851,43 +862,137 @@ var tl0tv_after: u64;
             na = na + 1;
         }
         if at < ASM_CAP {
-            let old = asm_code[at];
-            asm_code[at] = old ^ x;
-            let c0 = tl0tv_nval;
-            let c1 = tl0tv_ncex;
-            let c2 = tl0tv_nunk;
-            let c3 = tl0tv_noos;
-            let c4 = tl0tv_tpaths;
-            let c5 = tl0tv_tq;
-            tl0tv_quiet = 1;
-            tl0tv_check(i, trap);
-            tl0tv_quiet = 0;
-            tl0tv_nval = c0;
-            tl0tv_ncex = c1;
-            tl0tv_nunk = c2;
-            tl0tv_noos = c3;
-            tl0tv_tpaths = c4;
-            tl0tv_tq = c5;
-            asm_code[at] = old;
-            tl0tv_p(0);
-            if i < MAX_FN {
-                tl0tv_put_sym(fl_sym[i]);
-            }
-            tl0tv_p(16);
-            tl0tv_put('+');
-            tl0tv_putn(wsub(p, st));
-            tl0tv_nmut = wadd(tl0tv_nmut, 1);
-            if tl0tv_last == 1 {
-                tl0tv_nkill = wadd(tl0tv_nkill, 1);
-                tl0tv_p(17);
-            } else {
-                tl0tv_nsurv = wadd(tl0tv_nsurv, 1);
-                tl0tv_p(18);
-            }
-            tl0tv_put('\n');
-            flush();
+            tl0tv_mut1(i, trap, at, x, wsub(p, st));
         }
         k = k + 1;
+    }
+    tl0tv_loop_mutants(i, trap, st, end);
+    return 0;
+}
+
+// One planted bug: byte at of the code xor x, checked quietly, then put
+// back; prints its verdict at offset off.
+@total fn tl0tv_mut1(i: u64, trap: u64, at: u64, x: u64, off: u64) -> u64 {
+    if at >= ASM_CAP || (tl0tv_monly != 0 && tl0tv_monly != wadd(off, 1)) {
+        return 0;
+    }
+    let old = asm_code[at];
+    asm_code[at] = (old ^ x) & 255;
+    let c0 = tl0tv_nval;
+    let c1 = tl0tv_ncex;
+    let c2 = tl0tv_nunk;
+    let c3 = tl0tv_noos;
+    let c4 = tl0tv_tpaths;
+    let c5 = tl0tv_tq;
+    tl0tv_quiet = 1;
+    tl0tv_check(i, trap);
+    tl0tv_quiet = 0;
+    if tl0tv_trace != 0 {
+        put('v');
+        put(' ');
+        put_num(tl0tv_last);
+        put('\n');
+    }
+    tl0tv_nval = c0;
+    tl0tv_ncex = c1;
+    tl0tv_nunk = c2;
+    tl0tv_noos = c3;
+    tl0tv_tpaths = c4;
+    tl0tv_tq = c5;
+    asm_code[at] = old;
+    tl0tv_p(0);
+    if i < MAX_FN {
+        tl0tv_put_sym(fl_sym[i]);
+    }
+    tl0tv_p(16);
+    tl0tv_put('+');
+    tl0tv_putn(off);
+    tl0tv_nmut = wadd(tl0tv_nmut, 1);
+    if tl0tv_last == 1 {
+        tl0tv_nkill = wadd(tl0tv_nkill, 1);
+        tl0tv_p(17);
+    } else {
+        tl0tv_nsurv = wadd(tl0tv_nsurv, 1);
+        tl0tv_p(18);
+    }
+    tl0tv_put('\n');
+    flush();
+    return 0;
+}
+
+// Planted bugs in loop bodies (between an IC_LOOP event and its IC_POOL,
+// tl0c/cost.tl), up to 4: an add of an immediate to a register made a sub
+// (81 or 83 /0 to /5: the induction runs backwards), a cmp's operands
+// swapped (39 and 3b) ahead of an ordered jcc. Each must come out a
+// counterexample, as tl0tv_mutants' do.
+var tl0tv_lstk: [u64; 64];
+@total fn tl0tv_loop_mutants(i: u64, trap: u64, st: u64, end: u64) -> u64 {
+    let n = tvo_decode(st, end);
+    let nm = 0;
+    let k = 0;
+    while k < n && k < TVO_INS && nm < 4 fuel TVO_INS {
+        let p = tvo_ip[k];
+        if tl0tv_inloop(p, st) {
+            let q = p;
+            let b = 0;
+            if q < ASM_CAP {
+                b = asm_code[q];
+            }
+            if (b & 0xf0) == 0x40 && q < ASM_CAP - 1 {
+                q = q + 1;
+                b = asm_code[q];
+            }
+            if (b == 0x81 || b == 0x83) && q < ASM_CAP - 2 && (asm_code[q + 1] & 0xf8) == 0xc0 {
+                tl0tv_mut1(i, trap, q + 1, 0x28, wsub(p, st));
+                nm = nm + 1;
+            } else if (b == 0x39 || b == 0x3b) && k + 1 < n && tl0tv_ordered_jcc(tvo_ip[k + 1]) {
+                // (a swap ahead of je or jne is the same test)
+                tl0tv_mut1(i, trap, q, 2, wsub(p, st));
+                nm = nm + 1;
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Whether the instruction at p is a conditional jump that is not je/jne.
+@total fn tl0tv_ordered_jcc(p: u64) -> u64 {
+    if p >= ASM_CAP - 1 {
+        return 0;
+    }
+    let b = asm_code[p];
+    let cc = 4;
+    if b >= 0x70 && b <= 0x7f {
+        cc = b & 15;
+    } else if b == 0x0f && asm_code[p + 1] >= 0x80 && asm_code[p + 1] <= 0x8f {
+        cc = asm_code[p + 1] & 15;
+    }
+    return cc != 4 && cc != 5;
+}
+
+// Whether code position p (in a function starting at st) is in a loop's
+// body: some IC_LOOP event at or before it whose IC_POOL comes after it.
+@total fn tl0tv_inloop(p: u64, st: u64) -> u64 {
+    let e = ic_n;
+    if e > IC_CAP {
+        e = IC_CAP;
+    }
+    let d = 0;
+    let x = 0;
+    while x < e fuel IC_CAP {
+        let q = ic_ep[x];
+        if q > p {
+            return d > 0;
+        }
+        if q >= st {
+            if ic_ek[x] == IC_LOOP {
+                d = wadd(d, 1);
+            } else if ic_ek[x] == IC_POOL && d > 0 {
+                d = d - 1;
+            }
+        }
+        x = x + 1;
     }
     return 0;
 }
@@ -941,6 +1046,60 @@ var tl0tv_whys: [u8; 96] = "? table decisions stores terms paths budget intrinsi
     }
     let start = tl0tv_pos(fn_label[sym]);
     let np = fn_np[sym];
+    // a function that runs a loop: first with cut points at its loops'
+    // heads (tl0tv/cut.tl), then random tests, then every path
+    if tl0tv_nocut == 0 && tvc_has_loop(i) {
+        let rc = tvc_check(i, start, np);
+        if tl0tv_trace != 0 {
+            put('c');
+            put(' ');
+            put_num(rc);
+            put(' ');
+            put_num(tvc_n);
+            put(' ');
+            put_num(tvc_runs);
+            put('\n');
+            flush();
+        }
+        if rc == 0 {
+            tl0tv_last = 0;
+            tl0tv_nval = wadd(tl0tv_nval, 1);
+            if tl0tv_super != 0 {
+                tl0tv_after = 1;
+            }
+            tl0tv_p(0);
+            tl0tv_put_sym(sym);
+            tl0tv_p(1);
+            tl0tv_putn(tvc_tp0);
+            tl0tv_p(5);
+            tl0tv_putn(tvc_tp1);
+            tl0tv_p(6);
+            tl0tv_putn(tvc_tq);
+            tl0tv_p(7);
+            tl0tv_putn(tvb_conflicts);
+            tl0tv_p(8);
+            tvc_put_cuts(tvc_n);
+            if tl0tv_inf {
+                tl0tv_p(9);
+            }
+            tl0tv_put(')');
+            tl0tv_put('\n');
+            flush();
+            tl0tv_tpaths = wadd(tl0tv_tpaths, wadd(tvc_tp0, tvc_tp1));
+            tl0tv_tq = wadd(tl0tv_tq, tvc_tq);
+            return 0;
+        }
+        if tvc_refute(i, start, np) {
+            tl0tv_last = 1;
+            tl0tv_ncex = wadd(tl0tv_ncex, 1);
+            tl0tv_p(0);
+            tl0tv_put_sym(sym);
+            tvc_print_cex(np);
+            flush();
+            return 0;
+        }
+        tl0tv_bounded = 1;
+    }
     tvb_reset();
     tvt_reset();
     tvs_reset();
@@ -963,10 +1122,42 @@ var tl0tv_whys: [u8; 96] = "? table decisions stores terms paths budget intrinsi
     tvp_prune = 1;
     tvp_nprune = 0;
     let w0 = tl0tv_side(0, i, 0, np);
+    // bounded: the paths taken so far, for a counterexample only
+    let part = 0;
+    if tl0tv_bounded != 0 && w0 == 4 {
+        w0 = 0;
+        part = 1;
+    }
+    if tl0tv_trace != 0 {
+        put('s');
+        put(' ');
+        put_num(w0);
+        put(' ');
+        put_num(tvp_np[0]);
+        put('\n');
+        let z = 0;
+        while z < tvp_np[0] && z < 64 fuel 64 {
+            put('k');
+            put(' ');
+            put_num(tvp_pk[z]);
+            put(' ');
+            put_num(tvp_ppn[z]);
+            put(' ');
+            tvt_print_d(4, tvp_pret[z]);
+            put('\n');
+            z = z + 1;
+        }
+        flush();
+    }
     let w1 = 0;
     if w0 == 0 {
         w1 = tl0tv_side(1, i, start, np);
+        if tl0tv_bounded != 0 && w1 == 4 {
+            w1 = 0;
+            part = 1;
+        }
     }
+    tl0tv_bounded = 0;
     if w0 != 0 || w1 != 0 {
         tl0tv_noos = wadd(tl0tv_noos, 1);
         tl0tv_p(4);
@@ -996,6 +1187,18 @@ var tl0tv_whys: [u8; 96] = "? table decisions stores terms paths budget intrinsi
         asm = tvt_band(asm, fx);
     }
     let r = tl0tv_pairs(asm);
+    if part != 0 && r != 1 {
+        // no disagreement among the paths taken: no proof either
+        tl0tv_noos = wadd(tl0tv_noos, 1);
+        tl0tv_p(4);
+        tl0tv_p(26);
+        tl0tv_putn(TL0TV_BOUND);
+        tl0tv_put(')');
+        tl0tv_put('\n');
+        tl0tv_last = 3;
+        flush();
+        return 0;
+    }
     tl0tv_last = r;
     if tvb_over && r == 0 {
         r = 2;
@@ -1071,11 +1274,39 @@ fn main() -> u64 {
         if load8(m) == 't' {
             tl0tv_trace = 1;
         }
+        // xOFF: trace the planted bugs at code offset OFF only
+        if load8(m) == 'x' {
+            tl0tv_mutate = 1;
+            tl0tv_trace = 1;
+            let k = 1;
+            let v = 0;
+            while k < 12 && load8(m + k) >= '0' && load8(m + k) <= '9' && v < 100000000 fuel 12 {
+                v = wadd(wmul(v, 10), wsub(load8(m + k), '0'));
+                k = k + 1;
+            }
+            tl0tv_monly = wadd(v, 1);
+            if load8(m + k) == 'n' {
+                tl0tv_nocut = 1;
+            }
+        }
+        // tm: trace while planting bugs
+        if load8(m) == 't' && load8(m + 1) == 'm' {
+            tl0tv_mutate = 1;
+        }
         if load8(m) == 's' {
             tl0tv_super = 1;
         }
         if load8(m) == 'm' {
             tl0tv_mutate = 1;
+        }
+        if load8(m) == 'n' {
+            tl0tv_nocut = 1;
+            if load8(m + 1) == 't' {
+                tl0tv_trace = 1;
+            }
+        }
+        if load8(m) == 'd' {
+            tl0tv_dump = 1;
         }
     }
     read_all();
@@ -1085,7 +1316,14 @@ fn main() -> u64 {
     let trap = tl0tv_pos(t0_g_trap);
     let i = 0;
     while i < n_fl && i < MAX_FN fuel MAX_FN {
-        if tl0tv_match(fl_sym[i]) {
+        if tl0tv_match(fl_sym[i]) && tl0tv_dump != 0 {
+            let s0 = fl_sym[i];
+            if s0 < SYM_CAP {
+                let st = tl0tv_pos(fn_label[s0]);
+                let en = tl0tv_end(st);
+                tvc_dump(st, en);
+            }
+        } else if tl0tv_match(fl_sym[i]) {
             tl0tv_after = 0;
             tl0tv_nfn = wadd(tl0tv_nfn, 1);
             tl0tv_check(i, trap);

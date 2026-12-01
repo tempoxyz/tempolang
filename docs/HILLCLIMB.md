@@ -2716,6 +2716,88 @@ tl0c inlines w_mul64, the callee w_mulp_s would summarise, so its machine
 code has no call to summarise, and the callees left are over 3 parameters
 or store to addresses that depend on their arguments.
 
+## Implemented: loop cut points in tl0tv
+
+Loops whose trip count is a parameter (and Knuth division's per-digit
+branches) put a function past tl0tv's time limit: every trip count is a
+path. src-tl/tl0tv/cut.tl checks such a function in segments instead,
+before falling back to random tests and then to every path (main.tl
+tl0tv_check; `tl0tv NAME= n` skips it):
+
+- The cut point is a loop's head once its condition held: on the source,
+  the loop's condition token with the call sites running there; on the
+  machine, the body's first instruction (tl0c's IC_LOOP event: tl0c rotates
+  loops, so the body is reached from the top condition and the bottom one's
+  back edge), with the return addresses of the calls followed there.
+- Each side runs from the entry and from each cut to the next cut it
+  reaches. A run that starts at a cut has the cut's state: every source
+  local in scope, the fuel left of every running loop (src.tl keeps it as a
+  term now, tvq_flv), the carry; the sixteen registers and every frame slot
+  an arrival wrote; memory a version of its own (path.tl tvp_vbase). The
+  source gets there by replaying the fork results of the run that first
+  reached the cut (installing the states of the cuts on the way as that run
+  had them), then evaluates the condition again: false or a trap there
+  obliges nothing, since every real arrival held it.
+- The state is fresh inputs tied by candidate invariants from the first
+  arrival (a pair of paths, one per side, whose conditions hold together):
+  a slot keeps its value; a source local equals a register or frame slot
+  that held the same term (tl0c's fuel counter counts down as the source's
+  does); a fuel counter plus or minus a local is constant (a loop tl0c
+  compiled with no counter traps in the source only where that local ran
+  out); a source slot's range (widened in steps by a counterexample); each
+  decision on the first arrival's path. Every arrival at a cut, in every
+  segment, must hold all of the cut's standing candidates with the same
+  stores so far; a counterexample whose arrivals break some drops those
+  (Houdini) and the cut's segment runs again; any other mismatch ends cut
+  mode. When nothing drops, the candidates hold at the first arrival and
+  are inductive, so by induction on the cuts a run passes both sides make
+  the same stores and end the same way.
+- A loop in a callee is a cut only when each call running there is a whole
+  statement (x = f(...); let x = f(...); return f(...); f(...);), so the
+  interpreter holds no operand the state misses; a loop met in another
+  context is no cut, on either side, for that function.
+- Random tests (cut.tl tvc_refute): inputs a model of the function's
+  assumptions with parameters pinned to random values, memory a hash of the
+  address (words zero, small or random; bounded global scalars 0), both
+  sides run concretely; a disagreement is a confirmed counterexample. Then
+  every path, bounded to 384 per side for such a function: a pair of those
+  paths that disagree is a counterexample, and no proof otherwise.
+
+Two fixes found on the way, both in what main already ran:
+
+- path.tl: once pruning started (after 48 paths of a side) a fork of the
+  replayed prefix that had been a decision could be pruned, which consumed
+  no decision and shifted the rest of the prefix onto the wrong forks, so
+  the search skipped paths. A planted bug (a loop counter's add made a sub
+  in std_table_find) validated that way in this lane before the fix. Every undecided fork now takes a
+  decision slot, a forced one marked so it is never flipped.
+- src.tl: an exit inside a return's expression (return f(w_s()) where
+  w_s halts) had its code overwritten by the return's value.
+
+Planted bugs now also go into loop bodies (main.tl tl0tv_loop_mutants: an
+add of an immediate made a sub, a cmp's operands swapped ahead of an
+ordered jcc; a swap ahead of je/jne is the same test), and scripts/tl0tv.sh
+plants them in eleven std functions validated through cuts.
+
+exec/word.tl and src-tl/std, seed/tlc, TIME=30, on main 3d4cf5c3:
+
+| | word.tl validated | std validated | planted bugs refuted |
+|---|---|---|---|
+| before | 51 / 81 | 32 / 54 | 47 / 47 |
+| after | 53 / 81 (+ w_mulp, w_mulp_s) | 49 / 54 | 53 / 53 word, plus std's |
+
+std: 17 of the 19 loops-past-the-time-limit validate (span fill, copy,
+eq, find8; bitset count, zero; hex encode, decode; sort sift, is_sorted,
+find; table find, zero, put, get, has, len), each in a second or two with
+one cut. Left: std_fmt_bytes, std_fmt_hexbytes (time limit), std_fmt_dec
+and std_fmt_hex (VEX forms), std_sort_u64. Knuth division (w_divcore,
+w_divcore_s, w_udivmod, w_modfin, w_addmod(_s), w_mulmod(_s)) is still out
+of scope: cut mode reaches the outer and inner loops but ends on a
+mismatch no candidate explains (an index such as j = c1 - t that only an
+invariant relating two locals bounds, which the candidates above do not
+state), then the bounded search runs out of time. x86 206 (a push or pop
+whose rsp is not a frame address) in w_mulmod's callee is not modelled yet.
+
 ## Implemented: AARA on node code
 
 Goal: the cost checker (tl0c/cost.tl, @insns) should reject the node's own

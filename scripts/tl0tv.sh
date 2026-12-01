@@ -38,7 +38,7 @@ mkdir -p "$OUT"
 # links what tlc links (all but tl0c/compile.tl, the build0 driver, and
 # tl0c/suggest.tl, tlc's suggestions, which call tlc.tl's diagnostics).
 TL0CM=$(sed -n -e '/^tl0c\/compile\.tl$/d' -e '/^tl0c\/suggest\.tl$/d' -e '/^tl0c\//p' -e '/^x86dec\.tl$/p' seed/FILES | sed "s|^|$S/|" | tr '\n' ' ')
-TL0TV="$S/rt.tl $S/sys.tl $S/x86.tl $S/elf.tl $TL0CM$S/tl0tv/term.tl $S/tl0tv/path.tl $S/tl0tv/sat.tl $S/tl0tv/blast.tl $S/tl0tv/src.tl $S/tl0tv/mach.tl $S/tl0tv/super.tl $S/tl0tv/main.tl"
+TL0TV="$S/rt.tl $S/sys.tl $S/x86.tl $S/elf.tl $TL0CM$S/tl0tv/term.tl $S/tl0tv/path.tl $S/tl0tv/sat.tl $S/tl0tv/blast.tl $S/tl0tv/src.tl $S/tl0tv/mach.tl $S/tl0tv/super.tl $S/tl0tv/cut.tl $S/tl0tv/main.tl"
 SAT="$S/rt.tl $S/tl0tv/sat.tl tests/tl0tv/sat.tl"
 
 build() {
@@ -122,6 +122,18 @@ k=0; n=0
 for fn in w_add_c_s w_sub_s w_neg_s w_lt_s w_slt_s w_eq w_mul64 w_nlz32 w_clz64 w_shl w_sar w_signext w_byte w_pick w_from_be_s; do
     grep -q "^tl0tv: $fn ok (" "$OUT/word.res" 2> /dev/null || continue
     timeout $((TIME * 4)) "$OUT/tl0tv" "$fn=" mutate < "$OUT/word.in" > "$OUT/mut.out" 2>&1
+    while read -r line; do
+        case $line in
+            "tl0tv: $fn mutant "*" refuted") k=$((k + 1)); n=$((n + 1)) ;;
+            "tl0tv: $fn mutant "*" SURVIVES") n=$((n + 1)); bad=$((bad + 1)); echo "FAIL $line" ;;
+        esac
+    done < "$OUT/mut.out"
+done
+# and in std functions validated through loop cut points (tl0tv/cut.tl),
+# with the planted bugs in their loop bodies
+for fn in std_span_fill std_span_copy std_span_find8 std_bitset_count std_bitset_zero std_table_find std_table_zero std_hex_encode std_sort_is_sorted std_sort_sift std_sort_find; do
+    grep -q "^tl0tv: $fn ok (" "$OUT/std.res" 2> /dev/null || continue
+    timeout $((TIME * 4)) "$OUT/tl0tv" "$fn=" mutate < "$OUT/std.in" > "$OUT/mut.out" 2>&1
     while read -r line; do
         case $line in
             "tl0tv: $fn mutant "*" refuted") k=$((k + 1)); n=$((n + 1)) ;;
