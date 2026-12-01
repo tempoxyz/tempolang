@@ -2811,31 +2811,87 @@ const WM_IDLE_MS = 50;
     return imp_wm_pay;
 }
 
-// Builder: posts the block just decoded from raw (rl bytes, its hints in
-// imp_hint) to the persistent workers; 1 posted (imp_execute then commits
-// their records), else 0 (it runs alone).
-@nondeterministic("hands a build to the warm workers over shared memory, probing the other builder's process and forking and reaping (wait4) a child that ends the previous build; a refused hand runs the build serially") @halts("unreviewed") fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
-    imp_wm_pend = 0;
+// A post's hint count: the block's n senders' hints when the decoder left
+// one for each transaction (imp_hint_n), else none.
+@total fn imp_wm_nh(n: u64) -> u64 {
+    if imp_hint_n == n {
+        return n;
+    }
+    return 0;
+}
+// A post's raw block bytes rounded up to words, or 0 past the payload.
+@total fn imp_wm_pad(rl: u64) -> u64 {
+    if rl > WM_PAY {
+        return 0;
+    }
+    return (rl + 7) / 8 * 8;
+}
+// Whether imp_wm_hand posts the block just decoded (rl bytes): its
+// transaction count, or 0 when it runs alone (warm builds off or this
+// process no builder, a count outside imp_px_min..IMP_MAX_TX, a payload past
+// WM_PAY, or a block imp_px_hot runs serially). Checked deterministic, as is
+// imp_wm_fill: only the post's handshake around them is process coordination.
+@halts("unreviewed") fn imp_wm_fit(rl: u64) -> u64 {
     if imp_wm == 0 || imp_wm_box == 0 || imp_px_pool == 0 || imp_px_role != 0 || imp_px_w == 0 || imp_px_mem == 0 {
         return 0;
     }
     let n = pool_l(fld(0, B_TXS));
-    if n < imp_px_min || n > IMP_MAX_TX || n == 0 {
+    if n < imp_px_min || n > IMP_MAX_TX || n == 0 || rl > WM_PAY {
         return 0;
     }
     let nh = 0;
     if imp_hint_n == n {
         nh = n;
     }
-    if rl > WM_PAY {
-        return 0;
-    }
-    let pad = (rl + 7) / 8 * 8;
-    if WM_RAW + pad + 21 * nh > WM_PAY {
+    if WM_RAW + (rl + 7) / 8 * 8 + 21 * nh > WM_PAY {
         return 0;
     }
     if imp_px_hot(fld(0, B_TXS), n) != 0 {
-        return 0;                    // imp_execute1 runs it serially: the workers would only spend the cores
+        return 0;
+    }
+    return n;
+}
+// The post's writes under the claim: clears the n transactions' headers and
+// writes generation g's payload (raw's rl bytes padded to pad, nh hints);
+// 1 written, 0 (nothing written) when they would not fit, which imp_wm_fit
+// already refused.
+@halts("unreviewed") fn imp_wm_fill(g: u64, raw: u64, rl: u64, n: u64, nh: u64, pad: u64) -> u64 {
+    if n > IMP_MAX_TX || nh > IMP_MAX_TX || rl > pad || pad > WM_PAY || WM_RAW + pad + 21 * nh > WM_PAY {
+        return 0;
+    }
+    let k = 0;
+    while k < n fuel IMP_MAX_TX {
+        ipx_hclear(k);
+        k = k + 1;
+    }
+    let p = imp_wm_py();
+    store64(p, g);
+    store64(p + 8, rl);
+    store64(p + 16, nh);
+    store64(p + 24, imp_b_defer);
+    store64(p + 32, 0);
+    mem_copy(p + 40, imp_p_hash, 32);
+    if imp_b_preal != 0 {
+        store64(p + 32, 1);
+        mem_copy(p + 72, imp_b_preal, 32);
+    }
+    mem_copy(p + WM_RAW, raw, rl);
+    if nh > 0 {
+        mem_copy(wadd(p, WM_RAW + pad), imp_hint, 21 * nh);
+    }
+    return 1;
+}
+
+// Builder: posts the block just decoded from raw (rl bytes, its hints in
+// imp_hint) to the persistent workers; 1 posted (imp_execute then commits
+// their records), else 0 (it runs alone).
+@nondeterministic("hands a build to the warm workers over shared memory, probing the other builder's process and forking and reaping (wait4) a child that ends the previous build; a refused hand runs the build serially") @halts("unreviewed") fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
+    imp_wm_pend = 0;
+    let n = imp_wm_fit(rl);
+    let nh = imp_wm_nh(n);
+    let pad = imp_wm_pad(rl);
+    if n == 0 {
+        return 0;                    // not posted (imp_wm_fit); a hot block: imp_execute1 runs it serially: the workers would only spend the cores
     }
     let bx = imp_wm_bx();
     let me = nd_getpid();
@@ -2859,26 +2915,11 @@ const WM_IDLE_MS = 50;
         imp_wm_miss = wadd(imp_wm_miss, 1);
         return 0;
     }
-    let k = 0;
-    while k < n fuel IMP_MAX_TX {
-        ipx_hclear(k);
-        k = k + 1;
-    }
     let g = wadd(g0, 1);
-    let p = imp_wm_py();
-    store64(p, g);
-    store64(p + 8, rl);
-    store64(p + 16, nh);
-    store64(p + 24, imp_b_defer);
-    store64(p + 32, 0);
-    mem_copy(p + 40, imp_p_hash, 32);
-    if imp_b_preal != 0 {
-        store64(p + 32, 1);
-        mem_copy(p + 72, imp_b_preal, 32);
-    }
-    mem_copy(p + WM_RAW, raw, rl);
-    if nh > 0 {
-        mem_copy(wadd(p, WM_RAW + pad), imp_hint, 21 * nh);
+    if imp_wm_fill(g, raw, rl, n, nh, pad) == 0 {
+        store64(cl, 0);
+        imp_wm_miss = wadd(imp_wm_miss, 1);
+        return 0;
     }
     store64(bx, g);
     store64(bx + 24, imp_now_us());
