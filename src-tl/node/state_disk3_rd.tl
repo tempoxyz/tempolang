@@ -1512,7 +1512,7 @@ fn d3r_cchk_bad(kind: u64) -> ! {
 // at or before v3t_rd_lag_need, at most d). Otherwise the store, as before.
 
 fn d3r_side_on() -> u64 {
-    if d3pf_sd == 0 || (d3c_kid != 1 && d3w_v[7] != 1) {
+    if d3pf_sd == D3pfSide.Off || (d3c_kid != 1 && d3w_v[7] != 1) {
         return 0;
     }
     return 1;
