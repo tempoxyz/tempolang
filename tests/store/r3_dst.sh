@@ -53,6 +53,14 @@
 #  - the pinned genesis roots (tests/store/vectors/state_roots.txt:
 #    mainnet, sepolia, holesky, tempo presto, moderato, dev) through
 #    store/drivers/r3_lines.tl, inline and with 4 workers.
+#  - the external owner (XO 1; store/r3.tl r3_config_xown mode Ext,
+#    docs/engine/ndb.md (b)): account 0's storage written through the
+#    model seam (store/r3x_model.tl), never held by the workers (the
+#    run fails if the provider is asked about it), deleted and re-created in odd
+#    seeds; every root and storage root the model's from scratch, inline
+#    and at 1, 4 and 16 workers, with hash-ahead, lagged roots, bucket
+#    records, regions, restarts and eviction; canary 93 (the seam's roots a
+#    bit off) must fail.
 #  - one producer (store/drivers/r3_fork.tl; docs/engine/r3.md "One
 #    producer"): a child forked after r3 started calls each publish entry
 #    with a token it makes itself (r3_slot, r3_acct, r3_delacct, r3_close,
@@ -95,15 +103,15 @@ trap 'rm -rf "$T"' EXIT
 S=src-tl/store
 C="src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl"
 # shellcheck disable=SC2086
-"$TLC" build0 $C $S/mpt_mem.tl src-tl/xe/xe_sys.tl $S/r3_sys.tl $S/r3.tl $S/drivers/r3_dst.tl -o "$T/dst" >/dev/null || { echo "r3 build (dst) FAILED"; exit 1; }
+"$TLC" build0 $C $S/mpt_mem.tl src-tl/xe/xe_sys.tl $S/r3_sys.tl $S/r3.tl $S/r3x_model.tl $S/drivers/r3_dst.tl -o "$T/dst" >/dev/null || { echo "r3 build (dst) FAILED"; exit 1; }
 # shellcheck disable=SC2086
-"$TLC" build0 $C src-tl/xe/xe_sys.tl $S/r3_sys.tl $S/r3.tl $S/r3_nostore.tl $S/drivers/r3_lines.tl -o "$T/lines" >/dev/null || { echo "r3 build (lines) FAILED"; exit 1; }
+"$TLC" build0 $C src-tl/xe/xe_sys.tl $S/r3_sys.tl $S/r3.tl $S/r3x_none.tl $S/r3_nostore.tl $S/drivers/r3_lines.tl -o "$T/lines" >/dev/null || { echo "r3 build (lines) FAILED"; exit 1; }
 # shellcheck disable=SC2086
 "$TLC" build0 $(sed 's|^|src-tl/|' src-tl/tests/r3_fork.files) -o "$T/fork" >/dev/null || { echo "r3 build (fork) FAILED"; exit 1; }
 
 "$TLC" build0 src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl $S/drivers/genesis_vec.tl -o "$T/gv" >/dev/null || { echo "r3 build (genesis_vec) FAILED"; exit 1; }
 # shellcheck disable=SC2086
-"$TLC" build0 $C src-tl/xe/xe_sys.tl $S/r3_sys.tl $S/r3.tl $S/r3_nostore.tl $S/drivers/r3_bmj_dst.tl -o "$T/bmj" >/dev/null || { echo "r3 build (bmj) FAILED"; exit 1; }
+"$TLC" build0 $C src-tl/xe/xe_sys.tl $S/r3_sys.tl $S/r3.tl $S/r3x_none.tl $S/r3_nostore.tl $S/drivers/r3_bmj_dst.tl -o "$T/bmj" >/dev/null || { echo "r3 build (bmj) FAILED"; exit 1; }
 fail=0
 runs=0
 s=1
@@ -347,6 +355,31 @@ for c in 25 26; do
         if [ $rc -eq 0 ]; then echo "r3 FAIL canary $c (regions) at R=$r was not caught"; fail=1; fi
     done
 done
+# the external owner (XO 1, argument 21; store/r3.tl r3_config_xown mode
+# Ext, store/r3x_model.tl the seam): account 0's storage written through
+# the model seam, never held by the workers, deleted and re-created in odd
+# seeds; every root and storage root the model's, inline and at 1, 4 and 16
+# workers; canary 93 (the seam posts each root a bit off) must fail
+nxo=0
+for s in 1 2 3 4 5 6; do
+    for r in 0 1 4 16; do
+        f=$(( (s + r) % 3 * 3 ))
+        lag=$(( (s + r / 4) % 2 ))
+        bkd=$(( (s + r) % 4 ))
+        out=$(timeout 300 "$T/dst" $s 30 $r $f 0 1500 $(( (s + r) % 3 )) $lag 0 5 $bkd 0 0 0 0 0 0 0 0 0 1 2>&1); rc=$?
+        runs=$((runs + 1)); nxo=$((nxo + 1))
+        case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*" xo=1 xw="[1-9]*) [ $rc -eq 0 ] || { echo "r3 FAIL xo rc=$rc seed=$s R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL xo rc=$rc seed=$s R=$r flush=$f lag=$lag bkd=$bkd: $out"; fail=1 ;; esac
+    done
+done
+for a in "3 60 4 0 0 1500 1 0 0 5 1 0 0 0 0 0 0 0 2 0 1" "7 300 4 64 0 40 1 0 0 5 0 0 0 0 97 60 0 0 0 0 1" "1 300 4 0 0 300 1 0 0 5 0 0 0 0 0 0 5 1 0 0 1" "5 200 16 3 0 3000 1 0 19 5 2 0 0 0 0 70 0 0 0 0 1"; do
+    out=$(timeout 600 "$T/dst" $a 2>&1); rc=$?
+    runs=$((runs + 1)); nxo=$((nxo + 1))
+    case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*" xo=1 xw="[1-9]*) [ $rc -eq 0 ] || { echo "r3 FAIL xo long rc=$rc ($a): $out"; fail=1; } ;; *) echo "r3 FAIL xo long rc=$rc ($a): $out"; fail=1 ;; esac
+done
+for r in 0 1 4 16; do
+    timeout 120 "$T/dst" 1 12 $r 0 93 800 1 0 0 5 0 0 0 0 0 0 0 0 0 0 1 >/dev/null 2>&1; rc=$?
+    if [ $rc -ne 1 ]; then echo "r3 FAIL canary 93 (the external owner's roots a bit off) at R=$r was not caught (rc=$rc)"; fail=1; fi
+done
 # workers forked by another process (mode 8), and its canary (mode 9: the
 # workers' r3 map read-only, so they die; the parent must fail, not hang)
 for r in 1 4 16; do
@@ -380,5 +413,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set, $nev with evictions, $nspl with regions split and moved, $npf with every proof against mpt_mem), 33 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag; 27 and 28: a lost wake; 29: a cut proof path), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set, $nev with evictions, $nspl with regions split and moved, $npf with every proof against mpt_mem, $nxo with an external owner), 34 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag; 27 and 28: a lost wake; 29: a cut proof path; 93: the external owner's roots a bit off), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail

@@ -20,6 +20,8 @@ only where the node keeps them:
   fully resident (store/mpt_mem.tl) at r3's position, applies the owner's writes as they stream, and posts one
   32-byte storage root per close. r3 never sees the owner's leaves: `r3_slot` diverts them (store/r3.tl, the
   external owner, `r3_config_xown` mode Ext), and the NonceManager account leaf takes the posted root in phase 2.
+  r3's side is built (docs/engine/r3.md "The external owner": the r3x_* seam, XROOT, R3_A_XR), with a model seam
+  (store/r3x_model.tl) under tests/store/r3_dst.sh; store/r3x_none.tl links everywhere else.
 - **(c) Versions through the overlay.** Nothing answers from an unversioned table: the record table's version
   chains, overlays and journal hold every pending write of the owner's slots as they hold any slot's; NDB answers
   only record-table misses, with the finalized value, and forked readers at an older epoch get that epoch's

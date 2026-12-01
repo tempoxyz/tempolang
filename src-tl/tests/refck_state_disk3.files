@@ -32,6 +32,7 @@ store/v3_rt.tl
 xe/xe_sys.tl
 store/r3_sys.tl
 store/r3.tl
+store/r3x_none.tl
 store/v3_r3p.tl
 tests/d3_canary.tl
 node/state_disk3.tl
