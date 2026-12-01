@@ -252,9 +252,12 @@ unit VgView = VgPos & 4294967295;
 var vg_sp_pview: VgView;
 var vg_sp_epoch: Epoch;
 var vg_sp_any: u64;               // 1 once a speculative build was wanted
+var vg_sp_rt: u64;                 // a speculative build tried again not before this (sk_now_ms; vg_spec_again)
+const VG_SP_RETRY_MS = 10;
 var vg_m_sp: [u8; 24] = " spec built/used ";
 var vg_m_fk: [u8; 32] = " spec forks/waits/lost ";
 var vg_m_skip: [u8; 32] = " spec other leader ";
+var vg_m_again: [u8; 16] = " spec again ";
 var vg_m_kd: [u8; 88] = " disk3 kids refused/taken/failed/early, sums pre_ms/build_ms/fork_ms/take_ms ";   // node/state_disk3_fx.tl ovl_kid_stat
 var vg_m_kd2: [u8; 48] = " kids txs/reads/store/cache/minflt/claim_ms ";
 var vg_m_pw: [u8; 24] = " disk3 build worker ";   // node/state_disk3_fx.tl ovl_pw_stat 0..31 (TL_D3_PW)
@@ -527,6 +530,8 @@ var vg_m_npool: [u8; 16] = "node: pool ";
         }
         na_eputs(vg_m_skip, 32);
         na_enum(vg_n_sp_skip);
+        na_eputs(vg_m_again, 16);
+        na_enum(vg_n_sp_again);
         na_eputs(vg_m_mh, 40);
         na_enum(vt_n_mh_blk);
         na_eput('/');
@@ -5427,12 +5432,34 @@ fn vg_spec_want(digest: u64, v: VgView) -> u64 {
     return 1;
 }
 
+// The last speculative build came back with nothing selected (disk3's
+// build worker selecting its job found no entry ready: node/state_disk3_fx.tl
+// ovl_kid_early): built again for the same parent and view from the idle
+// step, VG_SP_RETRY_MS from now, with the arrivals since.
+fn vg_spec_again() -> u64 {
+    if vg_sp_any == 0 || vg_sp_pend == 1 {
+        return 0;
+    }
+    vg_sp_pend = 1;
+    vg_sp_rt = wadd(sk_now_ms(), VG_SP_RETRY_MS);
+    vg_n_sp_again = wadd(vg_n_sp_again, 1);
+    return 1;
+}
+var vg_n_sp_again: u64;            // speculative builds tried again (vg_spec_again)
+
 // The pending speculative build: not near an epoch's boundary (its
 // outcome, re-proposal and dealer logs go through node_propose).
 @run(report) fn vg_spec_run() -> u64 {
     vg_sp_pend = 0;
     if pr_ready == 0 {
         return 0;
+    }
+    if vg_sp_rt != 0 {
+        if sk_now_ms() < vg_sp_rt {
+            vg_sp_pend = 1;          // tried again (vg_spec_again) after VG_SP_RETRY_MS
+            return 0;
+        }
+        vg_sp_rt = 0;
     }
     if vg_other_leads(vg_sp_view) == 1 {
         vg_n_sp_skip = wadd(vg_n_sp_skip, 1);
