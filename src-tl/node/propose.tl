@@ -3054,7 +3054,7 @@ var pr_rt_n: u64;
 // else VT_NONE with vt_propose_code set (the state rewound).
 // vt_fee_recipient on first use (pr_init and node/val_glue.tl nd_warm make
 // it at startup).
-@total fn pr_fee_buf() -> u64 {
+@total @once fn pr_fee_buf() -> u64 {
     if vt_fee_recipient == 0 {
         vt_fee_recipient = nd_alloc(32);
     }

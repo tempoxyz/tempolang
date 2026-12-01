@@ -123,7 +123,7 @@ const RTK_N = 66;               // rtk_names'
 const RTP_N = 400;              // rtp_msgs'
 const TRF_DEP = 1100;           // frame nesting: 1024 calls deep under the root, and the batch root
 
-@total fn trp_init() -> u64 {
+@total @once fn trp_init() -> u64 {
     if trp_bh == 0 {
         trp_bh = nd_alloc(256 * 32);
     }

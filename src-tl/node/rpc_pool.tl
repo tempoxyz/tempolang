@@ -373,7 +373,7 @@ var pl_env_n: u64;                 // rpc_n_blocks + 1 and rs_head + 1 when pl_e
 var pl_env_h: u64;
 // pl_head_env's saved env, on first use (made at startup by
 // node/val_glue.tl nd_warm).
-@total fn pl_envsave_buf() -> u64 {
+@total @once fn pl_envsave_buf() -> u64 {
     if pl_envsave == 0 {
         pl_envsave = nd_alloc(BE_SIZE);
     }
