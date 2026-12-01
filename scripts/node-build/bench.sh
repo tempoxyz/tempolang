@@ -108,7 +108,7 @@ glines() { if [ -n "$GLINES" ]; then cat "$GLINES"; else sh src-tl/node/genesis.
 # test-only halves (src-tl/tests/canary.tl, tempo_canary.tl, xe_canary.tl):
 # binaries of their own (bin-SRC hashes the flag and those files). CHECK's
 # validator is built without them.
-SRC=$( { cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl src-tl/xe/*.tl src-tl/xe/xe.files src-tl/tests/canary.tl src-tl/tests/tempo_canary.tl src-tl/tests/xe_canary.tl; echo "canaries=${CANARIES:-0}"; } | sha256sum | cut -c1-12)
+SRC=$( { cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl src-tl/xe/*.tl src-tl/xe/xe.files src-tl/tests/canary.tl src-tl/tests/tempo_canary.tl src-tl/tests/xe_canary.tl; echo "canaries=${CANARIES:-0}"; [ -z "${TL_OPT:-}${TL_OPT_OFF:-}" ] || echo "opt=${TL_OPT:-}/${TL_OPT_OFF:-}"; } | sha256sum | cut -c1-12)
 B=${BENCH_BIN:-$W/bin-$SRC}; mkdir -p "$B"
 one() { # one <out> <files under src-tl>
   o=$1; shift
