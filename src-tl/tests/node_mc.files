@@ -71,6 +71,7 @@ store/state.tl
 store/state_r3_none.tl
 node/canary_none.tl
 node/state_full_canary_none.tl
+std/os.tl
 node/state_full.tl
 node/store_load_stub.tl
 exec/span.tl

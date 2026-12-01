@@ -27,6 +27,7 @@ store/mpt.tl
 net/sock.tl
 net/args.tl
 net/p2p.tl
+std/os.tl
 net/bstore.tl
 net/resolver.tl
 consensus/vote.tl

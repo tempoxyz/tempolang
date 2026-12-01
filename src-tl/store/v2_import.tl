@@ -44,6 +44,7 @@
 // @trusted leaves below (rows in ARCHITECTURE.md's trusted table).
 
 use std::bytes;
+use std::os;
 
 @deterministic;
 
@@ -142,7 +143,7 @@ var v2i_pgk: u64;                 // V2I_PGKB: k1 | k2 per page
 // The import's OS seam: its forked workers, their shared memory and pipes,
 // spool files, the CPU count (the default worker count) and the clock
 // (timings only).
-world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait, v2i_pipe, v2i_wmsg, v2i_rmsg, v2i_close; disk: v2i_spool_open, v2i_pread1, v2i_pwrite1; env: v2i_ncpu; clock: v2i_now; }
+world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait, v2i_pipe, v2i_wmsg, v2i_rmsg, v2i_close; disk: v2i_spool_open, v2i_pread1, v2i_pwrite1; env: v2i_ncpu; }
 
 // mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS |
 // MAP_NORESERVE): n bytes shared with the processes forked after it.
@@ -242,8 +243,7 @@ world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait,
 
 // clock_gettime(CLOCK_MONOTONIC) into its own 16-byte v2i_ms: milliseconds.
 @total fn v2i_now() -> u64 {
-    syscall6(228, 1, bufaddr(v2i_ms), 0, 0, 0, 0);
-    return wadd(wmul(load64(bufaddr(v2i_ms)), 1000), load64(bufaddr(v2i_ms) + 8) / 1000000);
+    return std_os_clock_ns(1, bufaddr(v2i_ms)) / 1000000;
 }
 
 fn v2i_hash(cnt: u64) -> u64 {

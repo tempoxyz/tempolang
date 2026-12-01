@@ -53,7 +53,7 @@ done
 # check0: every std function @total and proven. The modules are named one
 # by one (scripts/meter.sh counts only files a build list or script names),
 # and the list must be every src-tl/std/*.tl.
-MODS="src-tl/std/bitset.tl src-tl/std/bytes.tl src-tl/std/fixed_vec.tl src-tl/std/fmt.tl src-tl/std/hex.tl src-tl/std/ring.tl src-tl/std/sort.tl src-tl/std/span.tl src-tl/std/table.tl src-tl/std/u256.tl"
+MODS="src-tl/std/bitset.tl src-tl/std/bytes.tl src-tl/std/fixed_vec.tl src-tl/std/fmt.tl src-tl/std/hex.tl src-tl/std/os.tl src-tl/std/ring.tl src-tl/std/sort.tl src-tl/std/span.tl src-tl/std/table.tl src-tl/std/u256.tl"
 [ "$(ls src-tl/std/*.tl | LC_ALL=C sort | tr '\n' ' ')" = "$MODS " ] && ok "module list" || bad "module list" "tests/std/run.sh's MODS is not every src-tl/std/*.tl"
 printf 'fn main() -> u64 { return 0; }\n' > "$T/main.tl"
 for f in src-tl/rt.tl $MODS "$T/main.tl"; do cat "$f"; printf '\n\034'; done > "$T/all.tl"

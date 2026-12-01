@@ -36,6 +36,7 @@
 @deterministic;
 
 use std::hex;
+use std::os;
 
 const DD_FORMAT = 2;
 const DD_META_LEN = 104;
@@ -192,10 +193,9 @@ fn dd_ch(p: u64) -> u64 {
 
 // The datadir tool's OS seam: the monotonic clock (timings only), stderr
 // messages before exit, and stdin reads.
-world datadir_os { clock: dd_now_ms; out: dd_emsg, dd_enl, dd_ehex, dd_fail_num; disk: dd_sys_read; }
+world datadir_os { out: dd_emsg, dd_enl, dd_ehex, dd_fail_num; disk: dd_sys_read; }
 @total fn dd_now_ms() -> Millis {
-    syscall6(228, 1, bufaddr(dd_ts), 0, 0, 0, 0);
-    return wadd(wmul(load64(bufaddr(dd_ts)), 1000), load64(bufaddr(dd_ts) + 8) / 1000000);
+    return std_os_clock_ns(1, bufaddr(dd_ts)) / 1000000;
 }
 
 // ---- messages (stderr) ----

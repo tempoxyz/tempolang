@@ -13,6 +13,7 @@ store/pages.tl
 store/mpt_mem.tl
 store/kv_rng.tl
 store/lines.tl
+std/os.tl
 store/r3_sys.tl
 store/r3.tl
 store/r3_nostore.tl

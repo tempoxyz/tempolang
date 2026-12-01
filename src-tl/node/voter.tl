@@ -58,6 +58,8 @@
 
 @deterministic;
 
+use std::os;
+
 const VT_N = 256;
 // A slot's state, for
 // the answers that must decide every state: vt_node_certify matches on it
@@ -350,12 +352,9 @@ const VT_SLOTB = 134217728;     // a block's bytes at most (node/vectors.tl RAW_
     return 0;
 }
 
-// The voter's world seam (tl0c/det.tl): its wall clock.
-world voter_os { clock: vt_now_ms; }
 // clock_gettime(CLOCK_REALTIME) into the 16-byte vt_ts, read back as ms.
 @total fn vt_now_ms() -> Millis {
-    syscall6(228, 0, bufaddr(vt_ts), 0, 0, 0, 0);
-    return wadd(wmul(load64(bufaddr(vt_ts)), 1000), load64(bufaddr(vt_ts) + 8) / 1000000);
+    return std_os_clock_ns(0, bufaddr(vt_ts)) / 1000000;
 }
 
 @total @span(d32, 32) fn vt_find(d32: u64) -> u64 {

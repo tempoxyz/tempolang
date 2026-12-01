@@ -57,6 +57,7 @@ they were and are std modules by name (std::mem, std::io, std::rlp below).
 |---|---|---|
 | std::bytes | std/bytes.tl | `std_bytes_zero32(p)`, `std_bytes_cp32(d, s)`, `std_bytes_cp20(d, s)`, `std_bytes_is_zero32(p)`, `std_bytes_eq32(a, b)`, `std_bytes_be64(p)`, `std_bytes_put_be64(p, v)` |
 | std::hex | std/hex.tl | `std_hex_val(c)` (0..15, 16 for a non-digit), `std_hex_digit(v)`, `std_hex_decode(d, dn, s, sn)`, `std_hex_encode(d, dn, s, sn)` (STD_HEX_BAD on a bad digit, odd length or short buffer) |
+| std::os | std/os.tl | `std_os_clock_ns(clk, ts)`: clock_gettime(clk) into the 16 bytes at ts, as nanoseconds; its world `std_os` is the clock seam the node, store, xe, net and exec clock wrappers (xo_now, r3s_clock, dd_now_ms, ...) reach through |
 | std::u256 | std/u256.tl | `std_u256_set64(d, v)`, `std_u256_add(d, a, b)` -> carry, `std_u256_sub(d, a, b)` -> borrow, `std_u256_cmp(a, b)` (0 <, 1 ==, 2 >); 4 limbs little-endian at a 32-byte address, d may alias a or b; uses std::bytes for zero and equality |
 | std::span | std/span.tl | `std_span_split_at(b, n, k)`, `std_span_fill(b, n, v)`, `std_span_copy(d, dn, s, sn)`, `std_span_eq(a, an, b, bn)`, `std_span_find8(b, n, c)`; element access and the length-carrying sub-slice are std::mem's |
 | std::fixed_vec | std/fixed_vec.tl | a block of n words, capacity n - 1: `std_fixed_vec_init`, `_len`, `_push` (@must, 0 when full), `_get`, `_set`, `_pop`, `_clear` |

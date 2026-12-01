@@ -653,15 +653,16 @@ sealed MpIn = mp_add;
     return 1;
 }
 
+use std::os;
+
 // The mempool's world seam (tl0c/det.tl): its feed, the trace clock and the
 // sender cache's environment switch.
-world mempool_os { disk: mp_sys_open, mp_read_lb; clock: mp_tr_us; env: sc_sys_open, sc_sys_read, sc_sys_close; }
+world mempool_os { disk: mp_sys_open, mp_read_lb; env: sc_sys_open, sc_sys_read, sc_sys_close; }
 
 // clock_gettime(2) CLOCK_REALTIME into the 16-byte global mp_trts, in
 // microseconds (checked: tl0c/safety.tl sf_sys_ok).
 @total fn mp_tr_us() -> u64 {
-    syscall6(228, 0, bufaddr(mp_trts), 0, 0, 0, 0);
-    return wadd(wmul(load64(bufaddr(mp_trts)), 1000000), load64(bufaddr(mp_trts) + 8) / 1000);
+    return std_os_clock_ns(0, bufaddr(mp_trts)) / 1000;
 }
 
 fn mp_tr_tx(tag: u64, h32: u64) -> u64 {

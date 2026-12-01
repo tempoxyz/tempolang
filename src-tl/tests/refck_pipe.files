@@ -13,6 +13,7 @@ store/state.tl
 store/state_r3_none.tl
 tests/refck_pipe_full.tl
 tests/sf_canary.tl
+std/os.tl
 node/state_full.tl
 node/state_api.tl
 node/store_load_stub.tl

@@ -432,6 +432,8 @@ fn bs_prune() -> u64 {
 
 // --- file ------------------------------------------------------------------------
 
+use std::os;
+
 // The world seam of the block store's file (tl0c/det.tl).
 world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_sys_trunc; }
 
@@ -785,7 +787,7 @@ var bs_wst: [u8; 8];       // wait4's status (unused)
 
 // The forked writer's seams (tl0c/det.tl): its process, shared memory and
 // futex calls, its lock, and its naps and clock.
-world bstore_writer { spawn: bs_sysc, bs_shm, bs_fx; disk: bs_flock; clock: bs_nap, bs_clock; }
+world bstore_writer { spawn: bs_sysc, bs_shm, bs_fx; disk: bs_flock; clock: bs_nap; }
 
 // Scalar syscalls tl0c proves (docs/ARCHITECTURE.md, "Typed syscalls"):
 // fork 57, wait4 61 (status into bs_wst, no rusage), getpid 39, getppid
@@ -877,8 +879,7 @@ fn bs_nap(us: u64) -> u64 {
 
 // a syscall tl0c proves (its own static buffer)
 fn bs_clock() -> u64 {
-    syscall6(228, 1, bufaddr(bs_wts), 0, 0, 0, 0);
-    return wadd(wmul(load64(bufaddr(bs_wts)), 1000000000), load64(bufaddr(bs_wts) + 8));
+    return std_os_clock_ns(1, bufaddr(bs_wts));
 }
 
 @total @span(a, 8) fn bs_fx(a: u64, op: u64, v: u64) -> u64 {

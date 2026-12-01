@@ -51,10 +51,11 @@ var ap_pk: [u64; 64];
     return 0;
 }
 
+use std::os;
+
 // The profile's OS seam (tl0c/det.tl): the clock it times frames with, the
 // environment read that turns it on, and the profile file it writes.
 world aot_prof_os {
-    clock: ap_now;
     env: ap_env_read;
     disk: ap_sys;
 }
@@ -70,8 +71,7 @@ fn ap_enter(depth: u64) -> u64 {
 
 // clock_gettime(CLOCK_MONOTONIC) into the 16-byte ap_ts: nanoseconds.
 @total fn ap_now() -> u64 {
-    syscall6(228, 1, bufaddr(ap_ts), 0, 0, 0, 0);
-    return wadd(wmul(load64(bufaddr(ap_ts)), 1000000000), load64(bufaddr(ap_ts) + 8));
+    return std_os_clock_ns(1, bufaddr(ap_ts));
 }
 
 fn ap_leave(depth: u64, code: u64, clen: u64, gin: Gas, left: Gas) -> u64 {
