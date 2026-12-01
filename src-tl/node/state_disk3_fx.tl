@@ -769,11 +769,12 @@ fn ovl_pw_feed() -> u64 {
         d3b_sf[1] = we;
         return d3b_sf_void();
     }
-    // the base named by P's digest (d3sf_feed_d: armed once P is sealed
-    // and r3 stands on it, or P is the committed head); while it returns 0
+    // the base named by P's digest and state root (d3sf_feed_dr: armed once
+    // r3 stands on P, sealed, or still open with its root taken and P's,
+    // or P the committed head); while it returns 0
     // (not armed yet) we is not kept as fed, so the next hook tries again
     let cap = PR_FX_SZ - PR_FX_HDR - PR_FX_RAW;
-    let fed = d3sf_feed_d(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, cap), cap, we, mem_sl(h, PR_FX_SZ, D3B_PH, 32), d3b_v[2]);
+    let fed = d3sf_feed_dr(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, cap), cap, we, mem_sl(h, PR_FX_SZ, D3B_PH, 32), mem_sl(h, PR_FX_SZ, D3B_PS, 32), d3b_v[2]);
     if fed != 0 {
         d3b_sf[1] = we;
         d3b_sf[3] = d3b_v[2];

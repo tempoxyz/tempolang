@@ -948,6 +948,7 @@ var d3sf_rh: u64;                 // the bytes it replayed: their hash, their en
 var d3sf_rn: u64;
 var d3sf_rbad: u64;               // writes while adopting with r3 off the open slot
 var d3sf_cn: u64;                 // slot records fed since the arm (the canary's)
+var d3sf_wv: u64;                 // the table's write count at the arm (d3_wv): a base still open takes no write
 var d3sf_hk: [u8; 32];
 var d3sf_hs: [u8; 32];
 var d3sf_cv: [u8; 32];
@@ -955,6 +956,12 @@ var d3sf_cv: [u8; 32];
 // again, 6..12 ends by why (D3SF_W_*), 13 forward ns, 14 arms refused (r3
 // not at the base)
 var d3sf_n: [u64; 16];
+var d3sf_m0: [u8; 32] = "state_disk3: r3 feed arms ";
+var d3sf_m1: [u8; 16] = " adopted ";
+var d3sf_m2: [u8; 16] = " refused ";
+var d3sf_m3: [u8; 16] = " undone ";
+var d3sf_m4: [u8; 16] = " records ";
+var d3sf_m5: [u8; 16] = " fwd_us ";
 
 fn d3sf_cnt(i: u64, v: u64) -> u64 {
     if i < 16 {
@@ -976,6 +983,9 @@ fn d3sf_ok() -> u64 {
     if d3s_up != 1 || d3s_top != d3sf_base || d3s_bn != d3sf_bn || d3s_stat(6) != d3sf_rs {
         return 0;
     }
+    if v3t_open_slot() == d3sf_base && d3_wv != d3sf_wv {
+        return 0;
+    }
     return 1;
 }
 
@@ -983,13 +993,20 @@ fn d3sf_arm(ws: u64, cap: u64, base: u64, gen: u64) -> SfArmed {
     if gen == 0 || ws == 0 || cap == 0 || d3sf_on != 1 || d3s_up != 1 {
         return 0;
     }
-    // r3 at the base, no block open (a base is sealed only after its
-    // root's close, so records from here are past it: r3's rings keep
-    // their order)
-    if d3s_top != base || d3_top() != base || v3t_open_slot() != V3T_NONE {
+    // r3 at the base and no other block open: the base sealed, or still
+    // open with its close posted and its root taken (d3sf_feed_dr), and no
+    // write to it from here (d3sf_ok: r3's rings keep their order, so the
+    // records go after the base's)
+    let o = v3t_open_slot();
+    if d3s_top != base || d3_top() != base || (o != V3T_NONE && o != base) {
         d3sf_cnt(14, 1);
         return 0;
     }
+    if o == base && (d3s_ctop != base || wadd(d3s_cbn, 1) != d3s_bn) {
+        d3sf_cnt(14, 1);
+        return 0;
+    }
+    d3sf_wv = d3_wv;
     d3sf_ws = ws;
     d3sf_cap = cap;
     d3sf_base = base;
@@ -1279,6 +1296,27 @@ fn d3sf_feed(ws: u64, cap: u64, end: u64, base: u64, gen: u64) -> u64 {
         base = V3T_NONE;
     }
     return d3sf_feed(ws, cap, end, base, gen);
+}
+
+// d3sf_feed_d, and before P is sealed: P's block still open here, its close
+// the last r3 posted and the root r3 took for it P's state root (32 bytes at
+// r32: the root the job's header names), so the open slot is P's and r3
+// stands on it. A lone validator seals P only after its own step, so the
+// feed arms while W executes, not at the take.
+@span(d32, 32, r32, 32) fn d3sf_feed_dr(ws: u64, cap: u64, end: u64, d32: u64, r32: u64, gen: u64) -> u64 {
+    if d3sf_tok[0] != 0 || d3_find(d32) != D3_NONE || v3t_eq32(bufaddr(d3_head), 32, 0, d32, 32, 0) == 1 {
+        return d3sf_feed_d(ws, cap, end, d32, gen);
+    }
+    let o = v3t_open_slot();
+    if o >= D3_OV || d3s_top != o || d3s_ctop != o || wadd(d3s_cbn, 1) != d3s_bn || d3s_lrbn != d3s_bn {
+        d3sf_cnt(14, 1);
+        return 0;
+    }
+    if v3t_eq32(bufaddr(d3s_lr), 32, 0, r32, 32, 0) == 0 {
+        d3sf_cnt(14, 1);
+        return 0;
+    }
+    return d3sf_feed(ws, cap, end, o, gen);
 }
 
 fn d3sf_begin(ws: u64, cap: u64, end: u64, base: u64, gen: u64) -> u64 {
@@ -1754,8 +1792,14 @@ fn d3s_evstat(i: u64) -> u64 {
         return d3s_fail(e);
     }
     d3s_n_roots = wadd(d3s_n_roots, 1);
+    // the last root taken, for the build worker's feed (d3sf_feed_dr)
+    v3t_cp32(bufaddr(d3s_lr), 32, 0, out32, 32, 0);
+    d3s_lrbn = wadd(bn, 1);
     return 0;
 }
+
+var d3s_lr: [u8; 32];              // the last root d3s_take took
+var d3s_lrbn: R3Close;             // its close's number + 1 (0: none)
 
 var d3s_pt0: u64;                  // d3s_post's close time (ns)
 
@@ -2163,6 +2207,23 @@ fn d3s_report() -> u64 {
         put_num(d3s_evstat(1));
         d3_say(bufaddr(d3s_m_ev2), 16);
         put_num(d3s_evstat(2));
+        put(10);
+        flush();
+    }
+    if d3sf_on == 1 {
+        // "state_disk3: r3 feed arms A adopted D refused R undone U records N fwd_us T"
+        d3_say(bufaddr(d3sf_m0), 32);
+        put_num(d3sf_stat(0));
+        d3_say(bufaddr(d3sf_m1), 16);
+        put_num(d3sf_stat(4));
+        d3_say(bufaddr(d3sf_m2), 16);
+        put_num(d3sf_stat(14));
+        d3_say(bufaddr(d3sf_m3), 16);
+        put_num(wadd(wadd(d3sf_stat(6), d3sf_stat(7)), wadd(wadd(d3sf_stat(8), d3sf_stat(9)), wadd(d3sf_stat(10), d3sf_stat(11)))));
+        d3_say(bufaddr(d3sf_m4), 16);
+        put_num(d3sf_stat(2));
+        d3_say(bufaddr(d3sf_m5), 16);
+        put_num(d3sf_stat(13) / 1000);
         put(10);
         flush();
     }
