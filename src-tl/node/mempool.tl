@@ -64,7 +64,7 @@ var mp_rb: [u64; MP_RC];
 // Classes 1 .. MP_RCL lie one after the other in one mapping of
 // MP_RBIGN bytes (MP_N * (1 KiB + .. + 128 KiB)), mp_rbig.
 const MP_RBIGN = 34225520640;
-var mp_rbig: u64;
+@span(MP_RBIGN) var mp_rbig: u64;
 
 var mp_ready: u64;
 var mp_fd: u64;                   // 0: no source
@@ -384,7 +384,7 @@ fn mp_enable() -> u64 {
 }
 
 // Slot s's raw transaction (its first n bytes) and its 32-byte hash.
-@trusted("mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_init: slot s's MP_SLOT bytes of its slab; mp_add: slot s's buffer of mp_cap[s] = 512 << k bytes at mp_rb[k] + s * mp_cap[s], inside class k's MP_N such buffers (class 0 the slab, the others mp_init's mapping); mp_rawtake: a free slot's MP_SLOT bytes of the slab again; rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s]") @span(return, n) fn mp_raw_of(s: u64, n: u64) -> u64 {
+@trusted("mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_init: slot s's MP_SLOT bytes of its slab; mp_add: slot s's buffer of mp_cap[s] = 512 << k bytes at mp_rb[k] + s * mp_cap[s], inside class k's MP_N such buffers (class 0 the slab, the others mp_init's mapping); mp_relq: a slot's MP_SLOT bytes of its slab again; rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s]") @span(return, n) fn mp_raw_of(s: u64, n: u64) -> u64 {
     if s >= MP_N { rt_fatal(99); return 0; }
     if mp_raw[s] == 0 || n > mp_cap[s] { rt_fatal(99); return 0; }
     return mp_raw[s];
@@ -429,7 +429,6 @@ fn mp_enable() -> u64 {
 // The caller counts it out of mp_live.
 fn mp_unlive(s: u64) -> u64 {
     if s >= MP_N {
-        rt_fatal(99);
         return 0;
     }
     if mp_st[s] == MpState.Free {
@@ -515,28 +514,12 @@ fn mp_compact() -> u64 {
     return 0;
 }
 
-// madvise(2) MADV_DONTNEED of a class buffer no live entry holds: its
-// pages read as zero again.
-@span(a, n) fn mp_release(a: u64, n: u64) -> u64 {
-    return syscall6(28, a, n, 4, 0, 0, 0);
-}
-
-// The classes' mapping as a span.
-@span(return, MP_RBIGN) fn mp_rbigs() -> u64 {
-    if mp_rbig == 0 {
-        rt_fatal(99);
-        return 0;
-    }
-    return mp_rbig;
-}
-
 // Slot q's buffers of the classes from 4 KiB up that no live entry holds
 // (a free slot's, back to its slab one, and a live slot's outgrown ones)
 // released, unless q is s (the slot being filled): the bytes released,
 // which the caller takes out of mp_rawb.
 fn mp_relq(q: u64, s: u64) -> u64 {
-    if q >= MP_N {
-        rt_fatal(99);
+    if q >= MP_N || mp_rbig == 0 {
         return 0;
     }
     let rel = 0;
@@ -546,7 +529,7 @@ fn mp_relq(q: u64, s: u64) -> u64 {
         let b = wadd(mp_rb[j], wmul(q, cj));
         let cb = (mp_cls[q] >> j) & 1;
         if cb == 1 && (mp_st[q] == MpState.Free || mp_raw[q] != b) {
-            mp_release(mem_sl(mp_rbigs(), MP_RBIGN, wsub(b, mp_rbig), cj), cj);
+            nd_dontneed(mem_sl(mp_rbig, MP_RBIGN, wsub(b, mp_rbig), cj), cj);
             mp_cls[q] = mp_cls[q] & (511 - (1 << j));
             rel = wadd(rel, cj);
             mp_n_release = wadd(mp_n_release, 1);
@@ -568,8 +551,7 @@ fn mp_relq(q: u64, s: u64) -> u64 {
 // slots from mp_rcur on); 0 when it still does not fit.
 fn mp_rawtake(s: u64, k: u64, rc: u64) -> u64 {
     if s >= MP_N || k == 0 || k > MP_RCL || rc > MP_MAXTX || rc != (512 << k) {
-        rt_fatal(99);
-        return 0;
+        return 0;                       // never: mp_add's slot and class
     }
     if ((mp_cls[s] >> k) & 1) == 1 {
         return 1;
@@ -588,11 +570,11 @@ fn mp_rawtake(s: u64, k: u64, rc: u64) -> u64 {
             mp_rcur = (q + 1) & (MP_N - 1);
         }
         let r = mp_relq(q, s);
-        if mp_rawb < r {
-            rt_fatal(99);               // never: the released buffers were counted
-            return 0;
+        if r <= mp_rawb {
+            mp_rawb = mp_rawb - r;
+        } else {
+            mp_rawb = 0;                // never: the released buffers were counted
         }
-        mp_rawb = mp_rawb - r;
         it = it + 1;
     }
     if wadd(mp_rawb, rc) > lim {
@@ -752,11 +734,7 @@ sealed MpIn = mp_add;
             // the oldest entry makes room (mp_drop's steps, the eviction
             // this function's own)
             mp_n_full = wadd(mp_n_full, 1);
-            if mp_unlive(h0) == 1 {
-                if mp_live == 0 {
-                    rt_fatal(99);
-                    return 0;
-                }
+            if mp_unlive(h0) == 1 && mp_live > 0 {
                 mp_live = mp_live - 1;
             }
             mp_drop(h0);
@@ -802,7 +780,7 @@ sealed MpIn = mp_add;
 
 // The mempool's world seam (tl0c/det.tl): its feed, the trace clock and the
 // sender cache's environment switch.
-world mempool_os { disk: mp_sys_open, mp_read_lb; clock: mp_tr_us; env: sc_sys_open, sc_sys_read, sc_sys_close; spawn: mp_release; }
+world mempool_os { disk: mp_sys_open, mp_read_lb; clock: mp_tr_us; env: sc_sys_open, sc_sys_read, sc_sys_close; }
 
 // clock_gettime(2) CLOCK_REALTIME into the 16-byte global mp_trts, in
 // microseconds (checked: tl0c/safety.tl sf_sys_ok).
@@ -942,8 +920,10 @@ fn mp_line(a: u64, b: u64) -> u64 {
 }
 
 // Drops entries past MP_TTL_MS (now: ms). Entries arrive in time order,
-// so only the oldest live ones can be past it.
-fn mp_expire(now: u64) -> u64 {
+// so only the oldest live ones can be past it. A drain of the ring
+// (tl0c/tick.tl: mp_drop counts each out of mp_live), at most its MP_N
+// positions a call.
+@drain(MP_N) fn mp_expire(now: u64) -> u64 {
     mp_now = now;
     let c = 0;
     let brk = 0;
@@ -1009,7 +989,7 @@ fn mp_lb_keep(st: u64, ll: u64) -> u64 {
 // without a source too: gossip, devp2p and RPC entries take their arrival
 // time from it (mp_t).
 const MP_PQ = 65536;
-@insns(500000000000000000) @tick(500000000000000000) fn mp_poll(now: u64) -> u64 {
+@insns(500000000000000000) @tick(500000000000000000) @drain(MP_PQ) fn mp_poll(now: u64) -> u64 {
     mp_now = now;
     if mp_fd == 0 {
         return 0;

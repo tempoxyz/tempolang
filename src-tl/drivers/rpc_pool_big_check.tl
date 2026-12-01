@@ -29,6 +29,14 @@ fn pb_fail(ok: u64) -> u64 {
     return 0;
 }
 
+// pl_bigm as a span (pl_maps mapped it).
+@span(return, PL_BIGB) fn pb_big() -> u64 {
+    if pl_bigm == 0 {
+        exit(1);
+    }
+    return pl_bigm;
+}
+
 // Entry of n bytes live at slot i, after pl_bigtake counted its pages.
 fn pb_live(i: u64, n: u64) -> u64 {
     if i >= PL_N {
@@ -54,7 +62,7 @@ fn main() -> u64 {
     pb_fail(taken == 4);
     pb_fail(pl_bigb == 4 * PL_MAXIN);
     // slot 1's bytes, written as an entry's would be
-    span_st8(pl_bigs(), PL_BIGB, PL_MAXIN + 100, 7);
+    span_st8(pb_big(), PL_BIGB, PL_MAXIN + 100, 7);
     // full, every slot live: a fifth is refused, nothing released
     let refused = wsub(1, pl_bigtake(4, PL_MAXIN));
     pb_fail(refused == 1);
@@ -67,7 +75,7 @@ fn main() -> u64 {
     pb_live(4, PL_MAXIN);
     pb_fail(pl_n_bigrel == 1);
     pb_fail(pl_bigt[1] == 0);
-    let zero = span_ld8(pl_bigs(), PL_BIGB, PL_MAXIN + 100) == 0;
+    let zero = span_ld8(pb_big(), PL_BIGB, PL_MAXIN + 100) == 0;
     pb_fail(zero);
     // entry 2 is replaced by a 1,500-byte one in place: its pages past the
     // first one make room for a 2-page newcomer at slot 5

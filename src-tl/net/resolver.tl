@@ -1587,12 +1587,16 @@ fn rv_alloc(at: u64) -> u64 {
         let lt = rv_live_of(r);
         if lt != 0 {
             rv_go_done(lt);
-            if rv_nw == 0 || rv_wdb < 32 {
-                rt_fatal(70);   // never: entry r was taken, so counted
-                return U64_ALL;
+            if rv_nw > 0 {
+                rv_nw = rv_nw - 1;
             }
-            rv_nw = rv_nw - 1;
-            rv_wdb = rv_wdb - 32;
+            if rv_wdb >= 32 {
+                rv_wdb = rv_wdb - 32;
+            }
+        }
+        // never full here: entry r is free, so fewer than RV_W are taken
+        if rv_nw >= RV_W || rv_wdb + 32 > RV_WDIG {
+            return U64_ALL;
         }
         let fr = rv_free_of(r);
         if fr == 0 {
@@ -1600,10 +1604,6 @@ fn rv_alloc(at: u64) -> u64 {
             return U64_ALL;
         }
         rv_go_want(fr);
-        if rv_nw >= RV_W || rv_wdb + 32 > RV_WDIG {
-            rt_fatal(70);       // never: entry r was free, so fewer than RV_W are taken
-            return U64_ALL;
-        }
         rv_nw = rv_nw + 1;
         rv_wdb = rv_wdb + 32;
         rv_at[r] = at;

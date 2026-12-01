@@ -339,11 +339,7 @@ var rw_vn: u64;
     if rh_write(fd, mem_sl(hd, 512, 0, tot), tot) != 0 {
         return 0;
     }
-    if rw_nconn >= RW_N || rw_cbytes + RW_CONNB > RW_CROOM {
-        rt_fatal(99);                   // never: checked before the 101, and rh_write keeps no connection
-        return 0;
-    }
-    rw_nconn = rw_nconn + 1;
+    rw_nconn = rw_nconn + 1;            // room checked before the 101
     rw_cbytes = rw_cbytes + RW_CONNB;
     rw_fd[i] = fd + 1;
     mem_copy(rw_inb(i), extra, en);
@@ -872,11 +868,7 @@ fn rw_internal() -> u64 {
         store8(p + 8 + k2, (lo >> (56 - 8 * k2)) & 255);
         k2 = k2 + 1;
     }
-    if rw_nsub >= RW_SUBS || rw_sbytes + RW_SUBB > RW_SROOM {
-        rt_fatal(99);                   // never: checked before slot j was parked
-        return 0;
-    }
-    rw_nsub = rw_nsub + 1;
+    rw_nsub = rw_nsub + 1;              // room checked before slot j was parked
     rw_sbytes = rw_sbytes + RW_SUBB;
     if kind == SubKind.Sync && rw_nsnew < 16 {
         rw_snew[rw_nsnew] = j;

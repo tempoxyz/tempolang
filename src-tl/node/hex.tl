@@ -514,12 +514,19 @@ var nd_rb: [u8; 8];
     return 0;
 }
 
+// madvise(2) MADV_DONTNEED of n mapped bytes at a no entry needs any more
+// (node/mempool.tl's and node/rpc_pool.tl's buffer budgets): their pages
+// read as zero again.
+@span(a, n) fn nd_dontneed(a: u64, n: u64) -> u64 {
+    return syscall6(28, a, n, 4, 0, 0, 0);
+}
+
 // The node's world seam (tl0c/det.tl): stdout and stdin (as world/os.tl's,
 // repeated so every node build has them), its process model (forked
 // workers over shared memory) and its randomness.
 world node_os {
     out: flush;
     env: read_all;
-    spawn: nd_fork, nd_shm, nd_mmap_shared, nd_map, nd_getpid, nd_getppid, nd_yield, nd_getaff, nd_reap, nd_lfd_drop;
+    spawn: nd_fork, nd_shm, nd_mmap_shared, nd_map, nd_getpid, nd_getppid, nd_yield, nd_getaff, nd_reap, nd_lfd_drop, nd_dontneed;
     rand: nd_random64;
 }

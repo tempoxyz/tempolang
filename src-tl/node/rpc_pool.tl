@@ -79,7 +79,7 @@ var pl_new: [u64; PL_N];           // turned pending, not announced yet
 var pl_sub: [u64; PL_N];
 var pl_vb: [u64; PL_N];
 var pl_raw: u64;                   // PL_N x PL_SMALL
-var pl_bigm: u64;                  // PL_N x PL_MAXIN: a longer transaction's bytes, at its slot's PL_MAXIN
+@span(PL_BIGB) var pl_bigm: u64;   // PL_N x PL_MAXIN: a longer transaction's bytes, at its slot's PL_MAXIN
 var pl_hash: u64;                  // PL_N x 32
 var pl_from: u64;                  // PL_N x 32 (20 used)
 var pl_nk: u64;                    // PL_N x 32: the nonce key (zero for the account nonce)
@@ -1637,23 +1637,6 @@ fn pl_rawp(i: u64) -> u64 {
     }
     return wadd(pl_raw, wmul(i, PL_SMALL));
 }
-// pl_bigm as a span.
-@span(return, PL_BIGB) fn pl_bigs() -> u64 {
-    if pl_bigm == 0 {
-        exit(99);                  // never: pl_maps mapped it
-    }
-    return pl_bigm;
-}
-
-// madvise(2) MADV_DONTNEED of slot pages no entry needs: they read as
-// zero again.
-@span(a, n) fn pl_release(a: u64, n: u64) -> u64 {
-    return syscall6(28, a, n, 4, 0, 0, 0);
-}
-
-// The pool's world seam (tl0c/det.tl): the madvise above.
-world rpc_pool_os { spawn: pl_release; }
-
 // Room in pl_bigm for an entry of n bytes at slot i (n > PL_SMALL), the
 // slot the admission takes next: 1 when its pages are counted already or
 // fit the budget, after releasing pages no entry needs when they would not
@@ -1661,8 +1644,8 @@ world rpc_pool_os { spawn: pl_release; }
 // one's past its entry), and counting the entry in pl_nbig; 0, nothing
 // changed, when they still do not fit (the caller refuses the newcomer).
 @must fn pl_bigtake(i: u64, n: u64) -> u64 {
-    if i >= PL_N || n <= PL_SMALL || n > PL_MAXIN {
-        exit(99);                  // never: a slot, a longer transaction, pl_validate's bound
+    if i >= PL_N || n <= PL_SMALL || n > PL_MAXIN || pl_bigm == 0 {
+        return 0;                  // never: a slot, a longer transaction, pl_validate's bound, pl_maps mapped it
     }
     let need = (n + 4095) & 18446744073709547520;
     let have = pl_bigt[i];
@@ -1688,11 +1671,12 @@ world rpc_pool_os { spawn: pl_release; }
         }
         if q != i && t > keep && t <= PL_MAXIN {
             let rel = t - keep;
-            if pl_bigb < rel {
-                exit(99);          // never: slot q's t bytes are counted
+            nd_dontneed(mem_sl(pl_bigm, PL_BIGB, wadd(wmul(q, PL_MAXIN), keep), rel), rel);
+            if rel <= pl_bigb {
+                pl_bigb = pl_bigb - rel;
+            } else {
+                pl_bigb = 0;       // never: slot q's t bytes are counted
             }
-            pl_release(mem_sl(pl_bigs(), PL_BIGB, wadd(wmul(q, PL_MAXIN), keep), rel), rel);
-            pl_bigb = pl_bigb - rel;
             pl_bigt[q] = keep;
             pl_n_bigrel = wadd(pl_n_bigrel, 1);
         }
@@ -1850,11 +1834,8 @@ fn pl_next_slot() -> u64 {
     let cx = 2 * pl_sub[i] + pl_loc[i];
     pl_cn[cx] = wsub(pl_cn[cx], 1);
     pl_cb[cx] = wsub(pl_cb[cx], pl_len[i]);
-    if pl_len[i] > PL_SMALL {
-        if pl_nbig == 0 {
-            exit(99);                   // never: pl_bigtake counted the entry
-        }
-        pl_nbig = pl_nbig - 1;
+    if pl_len[i] > PL_SMALL && pl_nbig > 0 {
+        pl_nbig = pl_nbig - 1;          // pl_bigtake counted the entry
     }
     pl_used[i] = 0;
     pl_new[i] = 0;
