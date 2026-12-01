@@ -450,3 +450,21 @@ fn xn_jacct(i: u64) -> u64 {
 @total fn xn_root_early() -> u64 {
     return 0;
 }
+
+// The block's close on L (xe_x3.tl x3_after, xe_x3v.tl x3v_keep's end): once
+// per executed or verified block, after its writes and before the seal (ok
+// 0: refused or failed, its close ends in xc_undo). Phase 2
+// (docs/engine/state_iface.md 7.1) ends the block's write-set range here
+// and the emit hangs off it; until the seam is attached it only counts.
+var xn_bc_n: u64;                  // closes of executed blocks
+var xn_bc_rej: u64;                // closes of refused or failed blocks
+var xn_bc_num: BlockNum;           // the last close's block
+@total fn xn_block_close(num: BlockNum, ok: u64) -> u64 {
+    if ok == 1 {
+        xn_bc_n = wadd(xn_bc_n, 1);
+    } else {
+        xn_bc_rej = wadd(xn_bc_rej, 1);
+    }
+    xn_bc_num = num;
+    return 0;
+}
