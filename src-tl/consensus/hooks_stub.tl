@@ -186,3 +186,11 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
 @total @span(base, n) fn rs_fset(base: u64, n: u64) -> u64 {
     return 0;
 }
+
+// node/import.tl's buffers, which sx_validator's main allocates first: none
+// in the stub build.
+// Not @once: with nothing to guard it ends main's @once prefix here, which
+// allocates nothing in this build either.
+@total fn imp_bufs() -> u64 {
+    return 0;
+}
