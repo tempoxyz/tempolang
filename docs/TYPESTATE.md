@@ -265,7 +265,9 @@ Not yet: an `@ensures` that keeps or pins the place (`@ensures(pp_phase ==
 Phase.Sealed when result == 0)`) leaves every state after the call rather
 than the pinned one; struct fields are not places; a stale read through a
 helper that only compares (lending the place) is 263 until mc_ctx_ok
-allows it.
+allows it. r3's per-worker control words live in shared memory (r3_shw /
+r3_shr), not in places, so they stay outside the machine checker, covered
+by the r3 DST and mc_r3.
 
 ## From Hydro
 

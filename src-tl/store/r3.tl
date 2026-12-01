@@ -226,9 +226,25 @@ var r3_sh0: u64;          // the shared mapping
 var r3_r: u64;            // workers
 var r3_inline: u64;       // 1: no fork, the parent is worker 0
 var r3_w: u64;            // this process's worker index
-var r3_isw: u64;          // 1 in a worker (or the inline parent while it works)
+// Which side of the rings this process runs: the producer's, or a worker's
+// (a forked worker from r3_wsetup on, or the inline parent while it drains).
+// Its stores come at function entries and after calls (r3_wsetup, r3_drain)
+// where it may hold either state, so each state's edge to itself is declared.
+machine R3Side {
+    Producer, Working;
+    Producer -> Working | Producer;
+    Working -> Producer | Working;
+}
+var r3_isw: R3Side;
 var r3_pid: [u64; 16];
-var r3_started: u64;
+// The engine: workers running (r3_start, a restart's r3_reset_prod) or
+// stopped (r3_stop, r3_kill_all).
+machine R3Run {
+    Stopped, Started;
+    Stopped -> Started;
+    * -> Stopped;
+}
+var r3_started: R3Run;
 var r3_err: u64;
 var r3_canary: u64;       // tests: 25 a move ships no region's content below its node, 26 each worker's last region item left out of the slots it builds; 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 12 no bucket records, 13 bucket counts never change, 14 each area's first record dropped, 8 skips the close's walk of the hot leaves, 20 a lazy child's stub keeps the walk's nibble (not its own) at depth d - 1, 21 a repack drops the references it should move, 22 a hot leaf's count goes on from the 8-bit close number alone, 23 a close's export areas rewritten under the old block's tag, 27 a publish never wakes a sleeping worker, 28 a worker never wakes the producer sleeping on its full ring, 29 a proof path cut after a branch
 var r3_flush_ops: u64;    // writes between flushes of the dirty slots (0: only at close)
@@ -292,7 +308,7 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
 
 // A halt: a worker first says so in its err word (its parent stops waiting).
 @halts("halt primitive: stops the process") fn r3_halt(code: u64) -> ! {
-    if r3_sh0 != 0 && r3_isw == 1 {
+    if r3_sh0 != 0 && r3_isw == R3Side.Working {
         r3_shw(1024 * (r3_w & 15) + 384, 100 + code);
     }
     exit(code);
@@ -342,7 +358,15 @@ const R3_C_PFNS = 872;    // ns in it (r3_wstat 33)
 // stores anything else there (a sleep announcement) lets the producer read
 // answer areas the worker has not written yet.
 const R3_C_PFD = 920;
-var r3_remote: u64;       // producer: 1 while its workers are another process's children
+// The producer's workers: its own children (r3_respawn) or another
+// process's (disk3's stager, after r3_rings_reset). r3_stop keeps it, so a
+// stopped engine still knows whose children it last ran.
+machine R3Kids {
+    Own, Stager;
+    * -> Own;
+    * -> Stager;
+}
+var r3_remote: R3Kids;
 var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
 @span(return, 4096) fn r3_wp() -> u64 {
@@ -1357,7 +1381,14 @@ const R3_HLCAP = 262144;
 var r3_hlrb: [u64; 262144];
 var r3_hlk: [u64; 1048576];
 @range(262144) var r3_nhl: u64;
-var r3_hlfull: u64;
+// The hot list: room for another leaf, or full (this block's hot writes
+// mark as cold ones do) until the close's r3_hot_mark_all empties it.
+machine R3HotList {
+    Room, Full;
+    Room -> Full;
+    * -> Room;
+}
+var r3_hlfull: R3HotList;
 
 // After the walk wrote leaf l (key r3_kw) of root block rb: its path's
 // marks, or none when it is hot (listed the first time).
@@ -1367,7 +1398,7 @@ var r3_hlfull: u64;
     if r3_nohot == 1 || h == 0 {
         return r3_mark(r3_np);
     }
-    if r3_hlfull == 1 {
+    if r3_hlfull == R3HotList.Full {
         return r3_mark(r3_np);
     }
     if h == 2 {
@@ -1375,7 +1406,7 @@ var r3_hlfull: u64;
         if n >= R3_HLCAP {
             // the list is full: this block's writes mark as cold ones do,
             // and no pass leaves a hot leaf
-            r3_hlfull = 1;
+            r3_hlfull = R3HotList.Full;
             return r3_mark(r3_np);
         }
         r3_hlrb[n] = rb;
@@ -1409,7 +1440,7 @@ var r3_hlfull: u64;
         i = i + 1;
     }
     r3_nhl = 0;
-    r3_hlfull = 0;
+    r3_hlfull = R3HotList.Room;
     return 0;
 }
 
@@ -3095,7 +3126,7 @@ const R3_QPF = 16;
         // in a hash-ahead pass, a node that is done in this pass (anything
         // but a deferred branch) need not be descended into again: its bit
         // leaves its deferred parent's (or root block's) mask
-        if r3_inahead == 1 && pdef == 1 && (k != R3Kind.Branch || bx >= r3_ahk) {
+        if r3_inahead == R3Pass.Ahead && pdef == 1 && (k != R3Kind.Branch || bx >= r3_ahk) {
             let pn = r3_nd(par >> 9);
             store64(pn + 80, load64(pn + 80) & not(1 << (par & 15)));
         }
@@ -3103,7 +3134,7 @@ const R3_QPF = 16;
         // when its parent holds no reference to it (read only then)
         if k == R3Kind.Leaf || k == R3Kind.Long {
             let skip = 0;
-            if r3_inahead == 1 && dirty == 1 && rdep == d && r3_hot(hd) == 1 && r3_nohot == 0 && r3_hlfull == 0 {
+            if r3_inahead == R3Pass.Ahead && dirty == 1 && rdep == d && r3_hot(hd) == 1 && r3_nohot == 0 && r3_hlfull == R3HotList.Room {
                 // hot, so listed: the close walks its key and hashes it
                 // there, and this pass leaves it (its bit goes with the
                 // parent's mask), when its parent already holds a
@@ -3141,7 +3172,7 @@ const R3_QPF = 16;
             // dirty (their masks kept) for the close: every pass would
             // rehash them, and the close's pass does them once
             let defer = 0;
-            if r3_inahead == 1 && bx < r3_ahk {
+            if r3_inahead == R3Pass.Ahead && bx < r3_ahk {
                 defer = 1;
             }
             if defer == 1 {
@@ -3397,13 +3428,22 @@ const R3_QPF = 16;
         n = n + 1;
     }
     r3_s(rb, R3_W_XM, r3_g(rb, R3_W_XM) | m);
-    if r3_inahead == 0 {
+    if r3_inahead == R3Pass.Apply {
         r3_s(rb, R3_W_MASK, 0);
     }
     return 0;
 }
 
-var r3_inahead: u64;      // 1 during a hash-ahead pass
+// The collect's pass: the close's (or an inline apply's), or a hash-ahead
+// pass (the flush's or the warm-up's) that leaves deferred branches dirty.
+// Its stores come after calls (r3_collect_rb, r3_run_jobs) and in loops
+// where it may hold either state, so each state's edge to itself is declared.
+machine R3Pass {
+    Apply, Ahead;
+    Apply -> Ahead | Apply;
+    Ahead -> Apply | Ahead;
+}
+var r3_inahead: R3Pass;
 var r3_ahk: u64;          // its depth cutoff (r3_config_ahead; R3_AHK by default)
 var r3_ndefer: u64;       // branches deferred to the close (counted)
 var r3_nvisit: u64;       // nodes the collects visited
@@ -4379,7 +4419,16 @@ var r3_bmep: [u64; 1048576];   // block epoch (r3_cur) last touched
 var r3_bdl: [u64; 1048576];    // this block's touched entries
 @range(1048576) var r3_nbd: u64;
 var r3_nbm: u64;
-var r3_bkfull: u64;            // 1: the map or a list overflowed (no records until a restart)
+// Bucket records: kept, or overflowed (the map or a list full: no records
+// until r3_bk_reset). An overflow noted again after a call that may have
+// noted it is Overflowed -> Overflowed.
+machine R3Buckets {
+    Recording, Overflowed;
+    Recording -> Overflowed;
+    Overflowed -> Overflowed;
+    * -> Recording;
+}
+var r3_bkfull: R3Buckets;
 var r3_bkbad: u64;             // records not written: walk and count disagree
 var r3_bkn: u64;               // records written
 var r3_wd: u64;                // the last walk's leaf delta: 1 made, 2^64 - 1 removed, 0 none
@@ -4419,7 +4468,7 @@ var r3_bkrec: [u8; 296];
         l = l + 1;
     }
     if l == 64 || r3_nbm >= R3_BMCAP / 2 {
-        r3_bkfull = 1;
+        r3_bkfull = R3Buckets.Overflowed;
         return R3_BMCAP;
     }
     if r3_bmrb[i] == 0 {
@@ -4437,7 +4486,7 @@ var r3_bkrec: [u8; 296];
 // After a write of key r3_kw to root block rb (r3_wd its leaf delta): its
 // bucket's count and this block's list.
 @total fn r3_bk_note(rb: u64) -> u64 {
-    if r3_bkfull == 1 || r3_canary == 12 {
+    if r3_bkfull == R3Buckets.Overflowed || r3_canary == 12 {
         return 0;
     }
     let d = r3_bk_depth(rb);
@@ -4456,7 +4505,7 @@ var r3_bkrec: [u8; 296];
     if r3_bmep[e] != r3_cur {
         let n = r3_nbd;
         if n >= R3_BMCAP - 1 {
-            r3_bkfull = 1;
+            r3_bkfull = R3Buckets.Overflowed;
             return 0;
         }
         r3_bmep[e] = r3_cur;
@@ -4591,7 +4640,11 @@ var r3_bkrec: [u8; 296];
             r3_shw(bo + 16, 0);
         }
         r3_shw(bo, 0);
-        r3_shw(bo + 8, r3_bkfull);
+        if r3_bkfull == R3Buckets.Overflowed {
+            r3_shw(bo + 8, 1);
+        } else {
+            r3_shw(bo + 8, 0);
+        }
     }
     let n = r3_shr(bo);
     let i = 0;
@@ -4610,7 +4663,7 @@ var r3_bkrec: [u8; 296];
         if want == 1 {
             let r = wsub(rb, 1);
             let d = r3_bk_depth(r);
-            if d >= 1 && d <= 6 && r3_bkfull == 0 {
+            if d >= 1 && d <= 6 && r3_bkfull == R3Buckets.Recording {
                 if n >= R3_BKCAP {
                     r3_shw(bo + 8, 1);
                 } else if r3_bk_sum(r, r3_bmb[e], d, r3_bmc[e]) == 1 && (r3_canary != 14 || n != 0) {
@@ -4623,7 +4676,7 @@ var r3_bkrec: [u8; 296];
         i = i + 1;
     }
     r3_shw(bo, n);
-    if r3_bkfull != 0 {
+    if r3_bkfull != R3Buckets.Recording {
         r3_shw(bo + 8, 1);
     }
     if acct == 1 {
@@ -4645,7 +4698,7 @@ var r3_bkrec: [u8; 296];
     }
     r3_nbm = 0;
     r3_nbd = 0;
-    r3_bkfull = 0;
+    r3_bkfull = R3Buckets.Recording;
     let j = 0;
     while j < R3_DCAP fuel 2097152 {
         let rb = r3_dir[j];
@@ -4869,7 +4922,7 @@ var r3_twait: u64;
             xo_pause();
             if it > r3_spin {
                 r3s_wait(mpt_sl(r3_sh(), R3_SHB, off, 8), cur, 200000);
-                if r3_isw == 0 && it % 64 == 0 && r3_inline == 0 {
+                if r3_isw == R3Side.Producer && it % 64 == 0 && r3_inline == 0 {
                     let x = 0;
                     while x < r3_r && x < R3_WMAX fuel 16 {
                         if r3_wdead(x) == 1 {
@@ -5261,14 +5314,14 @@ var r3_wkk: [u64; 64];
         }
         if r3_flush_ops != 0 && r3_ops >= r3_flush_ops {
             let tf = r3s_now();
-            r3_inahead = 1;
+            r3_inahead = R3Pass.Ahead;
             let i = 0;
             while i < r3_ntl && i < R3_TCAP fuel 1048576 {
                 r3_collect_rb(r3_tl[i]);
                 i = i + 1;
             }
             r3_run_jobs();
-            r3_inahead = 0;
+            r3_inahead = R3Pass.Apply;
             r3_ops = 0;
             let df = wsub(r3s_now(), tf);
             tfl = wadd(tfl, df);
@@ -5285,7 +5338,7 @@ var r3_wkk: [u64; 64];
 
 // The setup every worker runs first: its account slots from the provider.
 @total fn r3_wsetup() -> u64 {
-    r3_isw = 1;
+    r3_isw = R3Side.Working;
     let oi = 0;
     while oi < 64 fuel 64 {
         r3_oc[oi] = 0;
@@ -6691,7 +6744,7 @@ var r3_pl_w: [u64; 16];      // the worker of each child
         w = w + 1;
     }
     let ok = 1;
-    if r3_spl_on == 0 || r3_inline == 1 || rr < 2 || r3_remote == 1 || r3_sp0 == 0 || r3_nsm < 8 || tot < r3_spmin {
+    if r3_spl_on == 0 || r3_inline == 1 || rr < 2 || r3_remote == R3Kids.Stager || r3_sp0 == 0 || r3_nsm < 8 || tot < r3_spmin {
         ok = 0;
     }
     // the last version taken by every worker
@@ -7086,7 +7139,7 @@ var r3_pl_w: [u64; 16];      // the worker of each child
 // at each close). flush_ops: writes between hashing passes (0: only at
 // the close). Returns 0, or 1 when a fork failed.
 @total fn r3_start(r: u64, inline: u64, flush_ops: u64) -> u64 {
-    if r3_started == 1 {
+    if r3_started == R3Run.Started {
         return 0;
     }
     // the JIT keccak in this process before the workers fork (they inherit
@@ -7130,8 +7183,9 @@ var r3_pl_w: [u64; 16];      // the worker of each child
 
 // This process becomes (again) the producer of a started r3 with empty
 // rings (its forks' children see the token's page zero).
+@state(r3_started, R3Run.Stopped)
 @total fn r3_reset_prod() -> u64 {
-    r3_started = 1;
+    r3_started = R3Run.Started;
     r3_ppid = r3s_getpid();
     r3_prod_set(1);
     let w = 0;
@@ -7149,7 +7203,7 @@ var r3_pl_w: [u64; 16];      // the worker of each child
 // the first start (a first-use allocation) and the JIT keccak r3_start set
 // up are reused. Returns as r3_start.
 @halts("unreviewed") fn r3_respawn(r: u64, inline: u64, flush_ops: u64) -> u64 {
-    if r3_started == 1 {
+    if r3_started == R3Run.Started {
         return 0;
     }
     if r < 1 || r > R3_WMAX {
@@ -7176,13 +7230,13 @@ var r3_pl_w: [u64; 16];      // the worker of each child
     } else {
         r3_reset_sh();
     }
-    r3_remote = 0;
+    r3_remote = R3Kids.Own;
     r3_reset_prod();
     r3_split_reset();
     if r3_inline == 1 {
         r3_w = 0;
         r3_wsetup();
-        r3_isw = 0;
+        r3_isw = R3Side.Producer;
         return 0;
     }
     let me = r3_ppid;
@@ -7218,7 +7272,7 @@ var r3_pl_w: [u64; 16];      // the worker of each child
 // the producer again. 0, or 1 when refused (r3 running, a worker, not the
 // process that started r3, no mapping, r out of range).
 @total fn r3_rings_reset(r: u64, flush_ops: u64) -> u64 {
-    if r3_started == 1 || r3_isw == 1 || r3_sh0 == 0 || r3_ppid == 0 || r3s_getpid() != r3_ppid || r < 1 || r > R3_WMAX {
+    if r3_started == R3Run.Started || r3_isw == R3Side.Working || r3_sh0 == 0 || r3_ppid == 0 || r3s_getpid() != r3_ppid || r < 1 || r > R3_WMAX {
         return 1;
     }
     r3_r = r;
@@ -7231,7 +7285,7 @@ var r3_pl_w: [u64; 16];      // the worker of each child
     r3_tv = 0;
     r3_spn = 0;
     r3_nsm = 0;
-    r3_remote = 1;
+    r3_remote = R3Kids.Stager;
     r3_reset_prod();
     return 0;
 }
@@ -7245,7 +7299,7 @@ var r3_pl_w: [u64; 16];      // the worker of each child
 // process, in a worker, or without r3's mapping.
 @span(ro, 512) fn r3_fork_workers(r: u64, flush_ops: u64, ro: u64, ro_n: u64) -> u64 {
     let me = r3s_getpid();
-    if r3_isprod() == 1 || r3_isw == 1 || r3_sh0 == 0 || me == r3_ppid || r < 1 || r > R3_WMAX || ro_n > 32 {
+    if r3_isprod() == 1 || r3_isw == R3Side.Working || r3_sh0 == 0 || me == r3_ppid || r < 1 || r > R3_WMAX || ro_n > 32 {
         return r3_halt(R3_HALT + 52);
     }
     r3_r = r;
@@ -7335,7 +7389,7 @@ var r3_rf_st: u64;         // its wait status (exit code << 8, or the signal)
     if w >= R3_WMAX {
         return 1;
     }
-    if r3_remote == 0 {
+    if r3_remote == R3Kids.Own {
         if r3s_reap(r3_pid[w], 1) != 0 {
             return 1;
         }
@@ -7465,9 +7519,9 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
     while wsub(r3_head[w], r3_ptail[w]) >= R3_RCAP - 2 && it < 1099511627776 fuel 1099511627776 {
         it = it + 1;
         if r3_inline == 1 {
-            r3_isw = 1;
+            r3_isw = R3Side.Working;
             r3_drain();
-            r3_isw = 0;
+            r3_isw = R3Side.Producer;
         }
         r3_ptail[w] = r3_shr(ro + 128);
         if r3_shr(ro + 384) != 0 {
@@ -7730,10 +7784,10 @@ var r3_wq_steps: u64;      // stats: steps taken
 
 // The queued owner's hash-ahead pass.
 @total fn r3_warm_hash(rb: u64) -> u64 {
-    r3_inahead = 1;
+    r3_inahead = R3Pass.Ahead;
     r3_collect_rb(rb);
     r3_run_jobs();
-    r3_inahead = 0;
+    r3_inahead = R3Pass.Apply;
     return 0;
 }
 
@@ -8305,9 +8359,9 @@ var r3_pfs_mo: [u64; 16];
         w = w + 1;
     }
     if r3_inline == 1 {
-        r3_isw = 1;
+        r3_isw = R3Side.Working;
         r3_drain();
-        r3_isw = 0;
+        r3_isw = R3Side.Producer;
     }
     let e = r3_wait_all(R3_C_PFD, seq);
     if e != 0 {
@@ -8579,17 +8633,17 @@ var r3_pf_why: u64;                // the last r3_pf_get that answered 1: where 
         r3_plan(bn);
     }
     if r3_inline == 1 {
-        r3_isw = 1;
+        r3_isw = R3Side.Working;
         let it = 0;
         while it < 1099511627776 fuel 1099511627776 {
             it = it + 1;
             let r = r3_drain();
             if r != 0 {
-                r3_isw = 0;
+                r3_isw = R3Side.Producer;
                 return 0;
             }
         }
-        r3_isw = 0;
+        r3_isw = R3Side.Producer;
     }
     return 0;
 }
@@ -8817,7 +8871,7 @@ var r3p_last2: [u64; 128];
     }
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
-        if r3_remote == 1 {
+        if r3_remote == R3Kids.Stager {
             // another process's children: it reaps them
             let pid = r3_shr(1024 * w + R3_C_PID);
             if pid != 0 {
@@ -8829,14 +8883,14 @@ var r3p_last2: [u64; 128];
         }
         w = w + 1;
     }
-    r3_started = 0;
+    r3_started = R3Run.Stopped;
     r3_prod_set(0);
     return 0;
 }
 
 // Stop the workers and reap them.
 @total fn r3_stop(p: R3Prod) -> u64 {
-    if r3_started == 0 || r3_inline == 1 {
+    if r3_started == R3Run.Stopped || r3_inline == 1 {
         return 0;
     }
     let w = 0;
@@ -8858,7 +8912,7 @@ var r3p_last2: [u64; 128];
             t = t + 1;
         }
         if r3_wdead(w) == 0 {
-            if r3_remote == 1 {
+            if r3_remote == R3Kids.Stager {
                 // another process's worker
                 r3s_kill(r3_shr(1024 * w + R3_C_PID), 9);
             } else if r3_pid[w] != 0 {
@@ -8868,7 +8922,7 @@ var r3p_last2: [u64; 128];
         }
         w = w + 1;
     }
-    r3_started = 0;
+    r3_started = R3Run.Stopped;
     r3_prod_set(0);
     return 0;
 }

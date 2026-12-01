@@ -49,7 +49,7 @@ var v3p_n_build: u64;
 // In a forked worker: its reader slot held (once), so the pages and layers
 // of its view stay. The inline engine reads the node's own view.
 fn v3p_hold() -> u64 {
-    if v3p_held == 1 || r3_inline == 1 || r3_isw == 0 || v3p_canary == 2 {
+    if v3p_held == 1 || r3_inline == 1 || r3_isw == R3Side.Producer || v3p_canary == 2 {
         return 0;
     }
     v3p_held = 1;
@@ -567,7 +567,7 @@ fn v3p_catchup(n: u64) -> u64 {
 var v3p_n_adv: u64;
 
 fn r3p_advance(view: u64) -> u64 {
-    if r3_inline == 1 || r3_isw == 0 {
+    if r3_inline == 1 || r3_isw == R3Side.Producer {
         return 1;
     }
     v3p_hold();

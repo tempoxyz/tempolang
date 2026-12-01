@@ -33,10 +33,10 @@
 //       a new leaf, then W);
 //   D   a delete (the leaf freed);
 //   Q   a hash-ahead pass meeting the leaf (r3_hot, under the pass's own
-//       r3_nohot == 0 && r3_hlfull == 0);
+//       r3_nohot == 0 && r3_hlfull == R3HotList.Room);
 //   K   the close's walk of the list (r3_hot_mark_all);
 //   C   any change of r3_cur (a close's + 1, a wrap, a restart's 1);
-//   F   other keys filling the list (r3_hlfull = 1).
+//   F   other keys filling the list (r3_hlfull = R3HotList.Full).
 // The reference (rh_ref_close: what the root needs; docs/engine/r3.md):
 //   P1  a W that marks no path happens while (rb, k) is listed (after it);
 //   P2  a Q that would leave the leaf (r3_hot true, N == 0, F == 0) happens
@@ -75,7 +75,7 @@
 //   A2 [checked, mode 3] only r3_written and r3_hot_mark_all write the list
 //      (r3_nhl, r3_hlfull, r3_hlk, r3_hlrb); R3_H_HL appears only in r3_heat,
 //      r3_written, r3_walk_mark and r3_hot; the one call of r3_hot is under
-//      r3_nohot == 0 && r3_hlfull == 0; the close calls r3_hot_mark_all once,
+//      r3_nohot == 0 && r3_hlfull == R3HotList.Room; the close calls r3_hot_mark_all once,
 //      in r3_phase1, before it hashes (r3_collect_rb).
 //   A3 [tested, modes 1 and 2 on real blocks] the frame: no other code
 //      changes a leaf header's bits 24..40 (the hashing, moves under a
@@ -285,7 +285,10 @@ var rh_words: [u8; 1024] = "refck_r3hot: REJECT what=| close=| trace=| ep=| cnt=
     let rc = rh_cur(cur, ep ^ (cnt << 7) ^ (hl << 3));
     r3_cur = rc;
     r3_nohot = n & 1;
-    r3_hlfull = f & 1;
+    r3_hlfull = R3HotList.Room;
+    if (f & 1) == 1 {
+        r3_hlfull = R3HotList.Full;
+    }
     let n0 = 0;
     if cap == 1 {
         n0 = RH_CAP;
@@ -311,7 +314,10 @@ var rh_words: [u8; 1024] = "refck_r3hot: REJECT what=| close=| trace=| ep=| cnt=
         rh_bwhat = 19;
         return 1;
     }
-    rh_full = r3_hlfull;
+    rh_full = 0;
+    if r3_hlfull == R3HotList.Full {
+        rh_full = 1;
+    }
     let h = load64(ln);
     rh_ep = (h >> 24) & 255;
     rh_cnt = (h >> 32) & 255;
@@ -331,7 +337,10 @@ var rh_words: [u8; 1024] = "refck_r3hot: REJECT what=| close=| trace=| ep=| cnt=
 @trusted("test driver: drives r3's own functions on its harness trie; a trap here fails the check") fn rh_k(present: u64, ep: u64, cnt: u64, hl: u64, l: u64, f: u64) -> u64 {
     let ln = r3_nd(rh_leaf);
     store64(ln, rh_hdr(ep, cnt, hl));
-    r3_hlfull = f & 1;
+    r3_hlfull = R3HotList.Room;
+    if (f & 1) == 1 {
+        r3_hlfull = R3HotList.Full;
+    }
     r3_nhl = 0;
     if l == 1 {
         r3_hlrb[0] = 1;
@@ -353,7 +362,7 @@ var rh_words: [u8; 1024] = "refck_r3hot: REJECT what=| close=| trace=| ep=| cnt=
     rh_ep = (h >> 24) & 255;
     rh_cnt = (h >> 32) & 255;
     rh_hl = (h >> 40) & 1;
-    if r3_nhl != 0 || r3_hlfull != 0 {
+    if r3_nhl != 0 || r3_hlfull != R3HotList.Room {
         rh_bwhat = 19;
         return 1;
     }
@@ -372,7 +381,7 @@ var rh_words: [u8; 1024] = "refck_r3hot: REJECT what=| close=| trace=| ep=| cnt=
 
 // The reference's pass (P2): a pass may leave the leaf only while its key
 // is listed. The engine's pass leaves it when r3_hot is 1 under its own
-// r3_nohot == 0 && r3_hlfull == 0 (A2): rh_ref_pass(hot, l, n, f) is 1 when
+// r3_nohot == 0 && r3_hlfull == R3HotList.Room (A2): rh_ref_pass(hot, l, n, f) is 1 when
 // that is allowed.
 @trusted("test driver: a predicate") fn rh_ref_pass(hot: u64, l: u64, n: u64, f: u64) -> u64 {
     if hot == 1 && n == 0 && f == 0 && l == 0 {
@@ -455,7 +464,7 @@ var rh_words: [u8; 1024] = "refck_r3hot: REJECT what=| close=| trace=| ep=| cnt=
                         cap = cap + 1;
                     }
                     // Q: the pass leaves the leaf when r3_hot and its own
-                    // r3_nohot == 0 && r3_hlfull == 0 (A2); with l = 0
+                    // r3_nohot == 0 && r3_hlfull == R3HotList.Room (A2); with l = 0
                     // allowed by INV only when hl is 0
                     if rh_ref_pass(rh_q(ep, cnt, hl, cur), 0, n, f) == 0 && (hl == 0 || rh_inv == 0) {
                         rh_note(13, 1, ep, cnt, hl, 0, f, n, 0, cur);
@@ -893,7 +902,7 @@ var rh_s: [u64; 8];
 
 // ---- the static premises (mode 3): store/r3.tl on stdin ----
 
-var rh_pat: [u8; 2048] = "fn r3_heat(|fn r3_hot(|fn r3_written(|fn r3_walk_mark(|fn r3_hot_mark_all(|fn r3_phase1(|r3_cur|r3_cur & 255|R3_H_HL|r3_hot(|r3_nohot == 0 && r3_hlfull == 0|r3_nhl = |r3_hlfull = |r3_hlk[|r3_hlrb[|r3_hot_mark_all()|r3_collect_rb(|const R3_H_HL|r3_cur & 511|r3_ops = 0;|r3_nhl = 0;|r3_mark(|r3_mark(r3_np)|";
+var rh_pat: [u8; 2048] = "fn r3_heat(|fn r3_hot(|fn r3_written(|fn r3_walk_mark(|fn r3_hot_mark_all(|fn r3_phase1(|r3_cur|r3_cur & 255|R3_H_HL|r3_hot(|r3_nohot == 0 && r3_hlfull == R3HotList.Room|r3_nhl = |r3_hlfull = |r3_hlk[|r3_hlrb[|r3_hot_mark_all()|r3_collect_rb(|const R3_H_HL|r3_cur & 511|r3_ops = 0;|r3_nhl = 0;|r3_mark(|r3_mark(r3_np)|";
 var rh_pb: [u8; 64];
 var rh_pl: u64;
 
@@ -1320,7 +1329,10 @@ var sv: [u64; 24];
 @trusted("test driver: saves r3's globals around the harness calls") fn sv_save() -> u64 {
     sv[0] = r3_cur;
     sv[1] = r3_nohot;
-    sv[2] = r3_hlfull;
+    sv[2] = 0;
+    if r3_hlfull == R3HotList.Full {
+        sv[2] = 1;
+    }
     sv[3] = r3_nhl;
     sv[4] = r3_np;
     sv[5] = r3_ops;
@@ -1339,7 +1351,10 @@ var sv: [u64; 24];
 @trusted("test driver: puts back r3's globals saved by sv_save") fn sv_back() -> u64 {
     r3_cur = sv[0];
     r3_nohot = sv[1];
-    r3_hlfull = sv[2];
+    r3_hlfull = R3HotList.Room;
+    if sv[2] == 1 {
+        r3_hlfull = R3HotList.Full;
+    }
     r3_nhl = sv[3] % (RH_CAP + 1);
     r3_np = sv[4] % 72;
     r3_ops = sv[5];

@@ -802,7 +802,7 @@ var t_ks: [u64; 1048576];     // mode 1: the slots of the last odd block
 
 // Reveals summed over the R workers.
 fn t_wrev(r: u64) -> u64 {
-    if r3_started == 0 {
+    if r3_started == R3Run.Stopped {
         return 0;
     }
     let c = 0;
@@ -816,7 +816,7 @@ fn t_wrev(r: u64) -> u64 {
 
 // Worker CPU ns summed over the R workers at their last close.
 fn t_wcpu(r: u64) -> u64 {
-    if r3_started == 0 {
+    if r3_started == R3Run.Stopped {
         return 0;
     }
     let c = 0;

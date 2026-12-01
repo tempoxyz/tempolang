@@ -539,7 +539,7 @@ fn g_r3_start() -> u64 {
         }
         w = w + 1;
     }
-    if r3_started == 1 {
+    if r3_started == R3Run.Started {
         g_ok(r3_respawn(n, inl, 0) == 0, 51);
     } else {
         g_ok(r3_start(n, inl, 0) == 0, 51);
