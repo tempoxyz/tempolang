@@ -1,1 +1,0 @@
-/home/hand/tf-core/tests/cf/core_stub.tl

@@ -1,1 +1,0 @@
-/home/hand/tf-core/scripts/cf-tlc.sh
