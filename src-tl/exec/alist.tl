@@ -63,63 +63,63 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
 }
 
 @span(return, AL_ABYTES) fn al_ap() -> u64 {
-    if al_a == 0 { rt_fatal(99); return 0; }
+    al_init();
     return al_a;
 }
 
 @span(return, AL_AHT_BYTES) fn al_ahtp() -> u64 {
-    if al_aht == 0 { rt_fatal(99); return 0; }
+    al_init();
     return al_aht;
 }
 
 @span(return, AL_KBYTES) fn al_kp() -> u64 {
-    if al_k == 0 { rt_fatal(99); return 0; }
+    al_init();
     return al_k;
 }
 
 @span(return, AL_KA_BYTES) fn al_kap() -> u64 {
-    if al_ka == 0 { rt_fatal(99); return 0; }
+    al_init();
     return al_ka;
 }
 
 @span(return, AL_KHT_BYTES) fn al_khtp() -> u64 {
-    if al_kht == 0 { rt_fatal(99); return 0; }
+    al_init();
     return al_kht;
 }
 
 @span(return, AL_XBYTES) fn al_xp() -> u64 {
-    if al_x == 0 { rt_fatal(99); return 0; }
+    al_init();
     return al_x;
 }
 
 @span(return, 64) fn al_tp() -> u64 {
-    if al_t == 0 { rt_fatal(99); return 0; }
+    al_init();
     return al_t;
 }
 
 // Entry windows for al_eq and the access-list key/address scratch.
 @pre(i < AL_AMAX) @span(return, 20) fn al_aat(i: u64) -> u64 {
-    if al_a == 0 || i >= AL_AMAX { rt_fatal(99); return 0; }
+    al_init();
     return al_a + 20 * i;
 }
 
 @pre(j < AL_KMAX) @span(return, 32) fn al_kat(j: u64) -> u64 {
-    if al_k == 0 || j >= AL_KMAX { rt_fatal(99); return 0; }
+    al_init();
     return al_k + 32 * j;
 }
 
 @pre(i < AL_XMAX) @span(return, 20) fn al_xat(i: u64) -> u64 {
-    if al_x == 0 || i >= AL_XMAX { rt_fatal(99); return 0; }
+    al_init();
     return al_x + 20 * i;
 }
 
 @span(return, 20) fn al_tw() -> u64 {
-    if al_t == 0 { rt_fatal(99); return 0; }
+    al_init();
     return al_t + 32;
 }
 
 @span(return, 20) fn al_tk() -> u64 {
-    if al_t == 0 { rt_fatal(99); return 0; }
+    al_init();
     return al_t + 44;
 }
 

@@ -198,7 +198,6 @@ fn tempo_set_registered(addr_w: u64, on: u64) -> u64 {
 const TP_CCB = 2097152;       // 32 * 65536: tp_cc's bytes
 @span(return, TP_CCB) fn tp_ccb() -> u64 {
     tp_cc_alloc();
-    if tp_cc == 0 { rt_fatal(99); return 0; }
     return tp_cc;
 }
 
@@ -211,7 +210,7 @@ const TP_CCB = 2097152;       // 32 * 65536: tp_cc's bytes
 
 // The lazily allocated per-slot tables (32 * SX_MAXA bytes each, kept
 // below 2^47 by arena_alloc): each allocates on first use.
-fn tp_cc_alloc() -> u64 {
+@once fn tp_cc_alloc() -> u64 {
     if tp_cc == 0 {
         tp_cc = rt_alloc(32 * 65536);
     }
@@ -1271,7 +1270,7 @@ const TP_SXSB = 4194304;    // 8 * SX_MAXS
 const TP_SXAB = 524288;     // 8 * SX_MAXA
 
 @span(return, TP_SXSB) fn px_efg() -> u64 {
-    if px_ef == 0 { rt_fatal(93); return 0; }
+    px_ef_alloc();
     return px_ef;
 }
 
@@ -1321,14 +1320,14 @@ fn px_room(n: u64) -> u64 {
 
 // px_begin's entry flags and window tables, on first use or at startup
 // (node/handler.tl hd_static_init).
-fn px_ef_alloc() -> u64 {
+@once fn px_ef_alloc() -> u64 {
     if px_ef == 0 {
         px_ef = rt_alloc(8 * SX_MAXS);
     }
     return 0;
 }
 
-fn px_dt_alloc() -> u64 {
+@once fn px_dt_alloc() -> u64 {
     if px_dt == 0 {
         px_dt = rt_alloc(PX_DROW * PX_DMAX + 64);
         px_pt = rt_alloc(PX_PROW * PX_PMAX + 96);
@@ -1594,7 +1593,7 @@ const PX_PMAX = 8;
 const PX_PTB = 1056;        // PX_PROW * PX_PMAX + 96
 
 @span(return, PX_PTB) fn px_ptg() -> u64 {
-    if px_pt == 0 { rt_fatal(93); return 0; }
+    px_dt_alloc();
     return px_pt;
 }
 
@@ -1724,7 +1723,8 @@ const PX_UMAX = 8;
 
 // Row i of the table.
 @span(return, PX_UROW) fn px_urp(i: u64) -> u64 {
-    if px_ut == 0 || i >= PX_UMAX { rt_fatal(93); return 0; }
+    px_dt_alloc();
+    if i >= PX_UMAX { rt_fatal(93); return 0; }
     return px_ut + PX_UROW * i;
 }
 
@@ -1998,12 +1998,12 @@ const PX_WSB = 1048576;     // 8 * PX_WSN
 const PX_WSLB = 786432;     // 8 * PX_WSMAX
 
 @span(return, PX_WSB) fn px_wsg() -> u64 {
-    if px_ws == 0 { rt_fatal(93); return 0; }
+    px_ws_alloc();
     return px_ws;
 }
 
 @span(return, PX_WSLB) fn px_wslg() -> u64 {
-    if px_wsl == 0 { rt_fatal(93); return 0; }
+    px_ws_alloc();
     return px_wsl;
 }
 
@@ -2098,7 +2098,7 @@ fn px_whas(h: u64) -> u64 {
 // The table and its used list, on first use or at startup (node/handler.tl
 // hd_static_init). arena_alloc's bytes are zeroed, so the table starts empty
 // without a pass over its 1 MiB.
-fn px_ws_alloc() -> u64 {
+@once fn px_ws_alloc() -> u64 {
     if px_ws == 0 {
         px_ws = rt_alloc(8 * PX_WSN);
         px_wsl = rt_alloc(8 * PX_WSMAX);

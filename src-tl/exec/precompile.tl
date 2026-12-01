@@ -33,7 +33,7 @@ var pc_fork: u64;
 var pc_h: [u64; 8];
 @range(140737488355328) var pc_blk: u64;
 
-fn pc_init() -> u64 {
+@once fn pc_init() -> u64 {
     if pc_ready == 1 {
         return 0;
     }
@@ -45,17 +45,17 @@ fn pc_init() -> u64 {
 }
 
 @span(return, PC_OUT_CAP) fn pc_outp() -> u64 {
-    if pc_out == 0 { rt_fatal(SPAN_BAD); return 0; }
+    pc_init();
     return pc_out;
 }
 
 @span(return, PC_BLK_CAP) fn pc_blkp() -> u64 {
-    if pc_blk == 0 { rt_fatal(SPAN_BAD); return 0; }
+    pc_init();
     return pc_blk;
 }
 
 @span(return, PC_MEMO_SZ) fn pc_memop() -> u64 {
-    if pc_memo_buf == 0 { rt_fatal(SPAN_BAD); return 0; }
+    pc_init();
     return pc_memo_buf;
 }
 

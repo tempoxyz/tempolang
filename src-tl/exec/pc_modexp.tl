@@ -28,7 +28,7 @@ var pcm_ready: u64;
 var pcm_n: u64;
 var pcm_big: u64;
 
-fn pcm_init() -> u64 {
+@once fn pcm_init() -> u64 {
     if pcm_ready == 1 {
         return 0;
     }
@@ -43,23 +43,23 @@ fn pcm_init() -> u64 {
 
 // The buffers pcm_init made (their only assignments); each halts on 0.
 @span(return, PCM_LIMBS * 8) fn pcm_mp() -> u64 {
-    if pcm_m == 0 { rt_fatal(SPAN_BAD); return 0; }
+    pcm_init();
     return pcm_m;
 }
 @span(return, PCM_LIMBS * 8) fn pcm_bp() -> u64 {
-    if pcm_b == 0 { rt_fatal(SPAN_BAD); return 0; }
+    pcm_init();
     return pcm_b;
 }
 @span(return, PCM_LIMBS * 8) fn pcm_rp() -> u64 {
-    if pcm_r == 0 { rt_fatal(SPAN_BAD); return 0; }
+    pcm_init();
     return pcm_r;
 }
 @span(return, PCM_LIMBS * 8) fn pcm_vnp() -> u64 {
-    if pcm_vn == 0 { rt_fatal(SPAN_BAD); return 0; }
+    pcm_init();
     return pcm_vn;
 }
 @span(return, PCM_PL * 8) fn pcm_pp() -> u64 {
-    if pcm_p == 0 { rt_fatal(SPAN_BAD); return 0; }
+    pcm_init();
     return pcm_p;
 }
 
