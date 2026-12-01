@@ -113,7 +113,16 @@ var d3r_lag: u64;
 var d3r_vd: u64;             // the view holds every block up to this epoch
 var d3r_vu: u64;             // and none past this one (while no adoption moved it)
 var d3r_vad: u64;            // v2e_adoptions() when it was taken (sd2r_begin moves it after one)
-var d3r_vhold: u64;          // 1: the view is the validator's, kept from the fork (d3r_start)
+// The view: the validator's, kept from the fork (d3r_start), until a miss
+// needs a newer one (d3r_lag_view).
+// d3r_start sets it without a test (once per reader), so Kept's edge to
+// itself is declared.
+machine D3rView {
+    Moving, Kept;
+    Kept -> Moving | Kept;
+    Moving -> Kept;
+}
+var d3r_vhold: D3rView;
 var d3r_why: u64;            // TL_D3R_WHY=1: each key read from the store classified (d3r_whyk)
 var d3r_k_why: [u8; 16] = "TL_D3R_WHY=";
 var d3r_whyc: [u64; 4];      // store reads whose key the table's index lacks, holds; read ahead: lacks, holds
@@ -161,7 +170,17 @@ var d3r_m_cchk: [u8; 48] = "state_disk3: rd cache answer differs, kind ";
 var d3r_fo: [u8; 128];
 var d3r_fv: [u8; 32];
 var d3r_inblk: u64;
-var d3r_bon: u64;            // 1: the overlay holds a base layer (the build child's preload)
+// The overlay's base layer (the build child's preload): none, or held from
+// d3r_base_end.
+// d3r_base_end sets it without a test (its callers begin the base first),
+// so Held's edge to itself is declared.
+machine D3rBase {
+    None, Held;
+    None -> Held;
+    Held -> Held;
+    * -> None;
+}
+var d3r_bon: D3rBase;
 var d3r_ban: u64;            // its account records
 var d3r_bsn: u64;            // its slot records
 var d3r_ixcap: [u64; 2];     // the index's cells in use, accounts and slots (powers of two, D3R_ACAP0 and D3R_SCAP0 until a base sizes them)
@@ -320,12 +339,12 @@ fn d3r_line() -> u64 {
 // it finalized need (0: never waits; a miss's rule asks for more only after
 // eviction's limit passed the view or a wipe committed past it).
 fn d3r_lag_view(need: u64) -> u64 {
-    if d3r_vhold == 1 {
+    if d3r_vhold == D3rView.Kept {
         // the kept view answers until a miss needs a newer one
         if need <= d3r_vd {
             return 0;
         }
-        d3r_vhold = 0;
+        d3r_vhold = D3rView.Moving;
         sd2r_unhold();
     }
     if d3x_done() < need {
@@ -358,13 +377,13 @@ fn d3r_nobank() -> u64 {
 
 fn d3r_miss_ok(ev: u64) -> u64 {
     d3r_nobank();
-    if d3r_vhold == 1 && d3t_c_kept() == 1 {
+    if d3r_vhold == D3rView.Kept && d3t_c_kept() == 1 {
         // the canary: the kept view taken as the pinned epoch's
         return 1;
     }
     if d3r_lag == 1 {
         let u = d3r_vu;
-        if v2e_adoptions() != d3r_vad && d3r_vhold == 0 {
+        if v2e_adoptions() != d3r_vad && d3r_vhold == D3rView.Moving {
             // an adoption since the view: sd2r_begin may have moved it on
             u = d3x_started();
         }
@@ -490,7 +509,7 @@ fn d3r_start(slot: u64) -> u64 {
         d3r_vu = v3t_rd_epoch();
         d3r_vad = v2e_adoptions();
         d3r_vev = 1;
-        d3r_vhold = 1;
+        d3r_vhold = D3rView.Kept;
     }
     d3r_cchk = d3s_env(bufaddr(d3r_k_cchk), 12, d3_env_read(), 0);
     d3r_why = d3s_env(bufaddr(d3r_k_why), 11, d3_env_read(), 0);
@@ -605,7 +624,7 @@ fn d3r_clear() -> u64 {
     d3r_cn = 0;
     d3r_cbn = 0;
     d3r_hg = wadd(d3r_hg, 1);
-    if d3r_bon == 1 {
+    if d3r_bon == D3rBase.Held {
         return d3r_to_base();
     }
     let i = 1;
@@ -672,7 +691,7 @@ fn d3r_to_base() -> u64 {
 
 // 1 when the overlay is read: a block is open, or a base layer is held.
 @total fn d3r_ov() -> u64 {
-    if d3r_inblk == 1 || d3r_bon == 1 {
+    if d3r_inblk == 1 || d3r_bon == D3rBase.Held {
         return 1;
     }
     return 0;
@@ -699,7 +718,7 @@ fn d3r_to_base() -> u64 {
 // (verifier workers: node/state_disk3_par.tl). The cells are cleared
 // under the old size first (d3r_clear walks the records' own cells).
 fn d3r_base_begin(nops: u64) -> u64 {
-    d3r_bon = 0;
+    d3r_bon = D3rBase.None;
     d3r_inblk = 0;
     d3r_clear();
     d3r_ixcap[0] = d3r_cap(wadd(nops, D3R_ARES), D3R_ACAP0, D3R_ACAP);
@@ -771,7 +790,7 @@ fn d3r_base_end() -> u64 {
     d3r_ban = d3r_an;
     d3r_bsn = d3r_sn;
     d3r_jn = 0;
-    d3r_bon = 1;
+    d3r_bon = D3rBase.Held;
     return d3r_wp;
 }
 
