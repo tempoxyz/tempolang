@@ -6845,7 +6845,7 @@ unitless imp_genesis_root_ok "a 0/1 flag: the alloc root matched the header, not
 const IMP_G_ACCT_BYTES = 125829120;   // IMP_G_ACCTS * IMP_GA
 const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
 
-@total fn imp_g_alloc() -> u64 {
+@total @once fn imp_g_alloc() -> u64 {
     if imp_g_acct == 0 {
         imp_g_nonce = nd_alloc(8);
         imp_g_extra = nd_alloc(65536);
