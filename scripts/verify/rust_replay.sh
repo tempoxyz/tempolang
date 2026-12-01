@@ -85,6 +85,10 @@
 # Rust's regenesis wrote (else first_bad 1, field genesis): both nodes'
 # block 0 is the chain spec's genesis header over the dump's state.
 set -u
+# A chain of ~1,000 blocks or more leaves Rust's datadir with more RocksDB
+# files than a 1,024 soft limit, and the tip-hash read (hdr_hash) then fails
+# to open the database ("Too many open files"): take the hard limit.
+ulimit -n "$(ulimit -Hn)" 2> /dev/null || :
 R=$(cd "$(dirname "$0")/../.." && pwd)
 export SD=${SD:-/data/storage}
 DS=${DS:-bloat1gf}
@@ -121,7 +125,7 @@ make_gen_base() { # GENESIS
   touch "$b/.rr_ok"; echo "$b"
 }
 hdr_hash() { # datadir spec height: Rust's hash of the header it holds there
-  "$RETH" db --datadir "$1" --chain "$2" --color never get static-file headers "$3" 2> /dev/null |
+  "$RETH" db --datadir "$1" --chain "$2" --color never get static-file headers "$3" 2>> "${HDR_ERR:-/dev/null}" |
     awk '/^BlockHash/ { f = 1; next } f && /0x/ { gsub(/[" ]/, ""); print; exit }'
 }
 
@@ -275,7 +279,8 @@ run)
       acc=$(( last_ok * RR_CHUNK )); [ $acc -le "$n" ] || acc=$n
     else acc=$last_ok; fi
     # Rust's own hash of the last block it holds, against the chain's
-    if [ "$acc" -gt 0 ]; then rtip=$(hdr_hash "$dd" "$spec" "$acc"); fi
+    # (its errors in OUT/hdr.err: an empty hash fails the run as block_hash)
+    if [ "$acc" -gt 0 ]; then HDR_ERR=$out/hdr.err rtip=$(hdr_hash "$dd" "$spec" "$acc"); fi
     if [ $rc = 0 ] && [ "$acc" = "$n" ] && [ "$rtip" = "$tip" ]; then ok=1
     elif [ $rc = 0 ] && [ "$acc" = "$n" ]; then
       bad=$n; field=block_hash; err="Rust hashes block $n $rtip, the chain $tip"
