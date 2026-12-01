@@ -7,7 +7,7 @@
 
   source-sha256: 140124b99b61fe4184164f661211284629ec13ed358874182e4cea7ff0217e82
   code-sha256: 6959643991f96f3d46f8cbfa56f8d244c1b5d859a206755d42ea10604c0842fc
-  tl0c-sha256: 658e77d0bdbb7ca63ef6ba3bed9026d1cc817b466d50ed100560eb550c3c680e
+  tl0c-sha256: 1e7302a7ff885f7f55ebb23b619dda243815ebcc7107955008c311c2840f335a
   program: src-tl/rt.tl src-tl/exec/word.tl tests/tl0tv/word_main.tl
 -/
 import Tl0.X86
@@ -19,12 +19,12 @@ open Tl0
 def source : String := "@total fn w_bswap(x: u64) -> u64 {\n    return bswap(x);\n}\n"
 
 /-- tl0c's code for w_bswap at its address. -/
-def seg : Seg := { base := 4218327, bytes := [
+def seg : Seg := { base := 4217775, bytes := [
   85, 72, 137, 229, 72, 129, 236, 16, 0, 0, 0, 72, 137, 133, 248, 255, 255, 255, 72, 139, 133, 248, 255, 255, 255, 72, 15,
   200, 233, 5, 0, 0, 0, 184, 0, 0, 0, 0, 72, 137, 236, 93, 195] }
 
 /-- Where tl0c's traps jump (rt.tl's ud2). -/
-def trap : Nat := 4218327
+def trap : Nat := 4217775
 
 /-- The obligation: in a program environment E holding w_bswap, its code
 refines its semantics under @span, with a frame of 24 bytes. -/

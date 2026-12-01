@@ -131,39 +131,39 @@ theorem src (s : State) (l0 l1 l2 l3 fill i : Word) (hd : s.depth + 1 ≤ maxDep
 
 /-! ## The machine -/
 
-def code : Code := [(4216490, Tl0.X86.Insn.push (Tl0.X86.Operand.reg 5), 1),
- (4216491, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 5) 4, 3),
- (4216494, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.sub) (Tl0.X86.Operand.reg 4) 0x0000000000000000#64, 7),
- (4216501,
+def code : Code := [(4215938, Tl0.X86.Insn.push (Tl0.X86.Operand.reg 5), 1),
+ (4215939, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 5) 4, 3),
+ (4215942, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.sub) (Tl0.X86.Operand.reg 4) 0x0000000000000000#64, 7),
+ (4215949,
   Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.mem 5 0x0000000000000010#64) 0x0000000000000000#64,
   11),
- (4216512, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ne) 12, 6),
- (4216518, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000038#64), 7),
- (4216525, Tl0.X86.Insn.jmp 104, 5),
- (4216530,
+ (4215960, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ne) 12, 6),
+ (4215966, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000038#64), 7),
+ (4215973, Tl0.X86.Insn.jmp 104, 5),
+ (4215978,
   Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.mem 5 0x0000000000000010#64) 0x0000000000000001#64,
   11),
- (4216541, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ne) 12, 6),
- (4216547, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000030#64), 7),
- (4216554, Tl0.X86.Insn.jmp 75, 5),
- (4216559,
+ (4215989, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ne) 12, 6),
+ (4215995, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000030#64), 7),
+ (4216002, Tl0.X86.Insn.jmp 75, 5),
+ (4216007,
   Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.mem 5 0x0000000000000010#64) 0x0000000000000002#64,
   11),
- (4216570, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ne) 12, 6),
- (4216576, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000028#64), 7),
- (4216583, Tl0.X86.Insn.jmp 46, 5),
- (4216588,
+ (4216018, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ne) 12, 6),
+ (4216024, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000028#64), 7),
+ (4216031, Tl0.X86.Insn.jmp 46, 5),
+ (4216036,
   Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.mem 5 0x0000000000000010#64) 0x0000000000000003#64,
   11),
- (4216599, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ne) 12, 6),
- (4216605, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000020#64), 7),
- (4216612, Tl0.X86.Insn.jmp 17, 5),
- (4216617, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000018#64), 7),
- (4216624, Tl0.X86.Insn.jmp 5, 5),
- (4216629, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
- (4216634, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 4) 5, 3),
- (4216637, Tl0.X86.Insn.pop 5, 1),
- (4216638, Tl0.X86.Insn.ret, 1)]
+ (4216047, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ne) 12, 6),
+ (4216053, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000020#64), 7),
+ (4216060, Tl0.X86.Insn.jmp 17, 5),
+ (4216065, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0x0000000000000018#64), 7),
+ (4216072, Tl0.X86.Insn.jmp 5, 5),
+ (4216077, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
+ (4216082, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 4) 5, 3),
+ (4216085, Tl0.X86.Insn.pop 5, 1),
+ (4216086, Tl0.X86.Insn.ret, 1)]
 
 set_option maxRecDepth 100000 in
 theorem decode_eq : decodeAll [Gen.w_pick.seg] = some code := by decide
@@ -171,7 +171,7 @@ theorem decode_eq : decodeAll [Gen.w_pick.seg] = some code := by decide
 set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 100000 in
 theorem run (ms : MState) (sp ra : Nat) (l0 l1 l2 l3 fill i : Word)
-    (hrip : ms.rip = 4216490) (hsp : ms.regs rsp = BitVec.ofNat 64 sp)
+    (hrip : ms.rip = 4215938) (hsp : ms.regs rsp = BitVec.ofNat 64 sp)
     (hsp1 : 8 ≤ sp) (hsp2 : sp + 56 < 2 ^ 64) (hra2 : ra < 2 ^ 64)
     (hra : ∀ x, x = sp → ms.mem.read64 x = BitVec.ofNat 64 ra)
     (h0 : ∀ x, x = sp + 48 → ms.mem.read64 x = l0) (h1 : ∀ x, x = sp + 40 → ms.mem.read64 x = l1)
@@ -226,7 +226,7 @@ theorem refines : Gen.w_pick.obligation E1 := by
     have := hargs
     simp only [Args, List.length_cons, List.length_nil, hspN] at this
     exact this k h
-  have hrip : ms.rip = 4216490 := by
+  have hrip : ms.rip = 4215938 := by
     simp only [List.head?_cons, Option.map_some, Option.some.injEq, Gen.w_pick.seg] at hstart
     exact hstart.symm
   obtain ⟨n, ms', hex, hrip', hrax, hrsp, hregs, hmem'⟩ := run ms sp ra l0 l1 l2 l3 fill i hrip hsp

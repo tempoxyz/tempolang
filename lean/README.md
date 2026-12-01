@@ -711,6 +711,18 @@ proves the statement for w_add_c_s and the w_store4_s it calls:
 `Tl0.X86.Add.refines`; Tl0/X86Sub.lean and Tl0/X86Neg.lean do w_sub_s and w_neg_s (the executor to the call, Tl0.X86.Word.run for the
 callee, the executor to the return).
 
+At seed 1e7302a7 (tl0c c7a61f1a: a checked function whose @span a call
+leaves unproven checks the region's end on entry) tl0c's code for
+w_store4_s, w_lt_s, w_load_be32_s, w_store_be32_s, w_add_c_s, w_sub_s and
+w_neg_s changed, and tl0tv no longer validates them: it finds inputs where
+the new entry check traps and tl0's semantics returns. Their statements
+(Tl0/X86Gen/NAME.lean) and proofs (X86Word, X86Cmp, X86Proof/w_load_be32_s,
+X86Proof/w_store_be32_s, X86Add, X86Sub, X86Neg) are about the code of the
+seed each statement records, so they are out of docs/claims.list until
+tl0tv validates the new code and the statements are regenerated and
+re-proved. w_ld, w_st, w_pick, w_nlz32 and w_bswap kept their code (the
+last three moved, and their proofs moved with them) and keep their rows.
+
 What the proof trusts: the Lean kernel; Tl0.Semantics; this model (the
 decoder, each instruction form's meaning, the calling convention as
 Refines states it); the processor. Not tl0tv, tl0c or the seed: the bytes

@@ -276,46 +276,46 @@ theorem src (s : State) (x : Word) (hd : s.depth + 1 ≤ maxDepth) :
 
 /-! ## The machine -/
 
-def code : Code := [(4207104, Tl0.X86.Insn.push (Tl0.X86.Operand.reg 5), 1),
- (4207105, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 5) 4, 3),
- (4207108, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.sub) (Tl0.X86.Operand.reg 4) 0x0000000000000020#64, 7),
- (4207115, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 0xffffffffffffffe8#64) 0, 7),
- (4207122, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0xffffffffffffffe8#64), 7),
- (4207129, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 6) 0, 3),
- (4207132, Tl0.X86.Insn.movImm 7 0x0000000000000000#64, 5),
- (4207137, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 6) 0x0000000000010000#64, 7),
- (4207144, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) 11, 6),
- (4207150, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.or) (Tl0.X86.Operand.reg 7) 0x0000000000000010#64, 7),
- (4207157, Tl0.X86.Insn.shiftI (Tl0.X86.ShiftOp.shl) (Tl0.X86.Operand.reg 6) 16, 4),
- (4207161, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 6) 0x0000000001000000#64, 7),
- (4207168, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) 11, 6),
- (4207174, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.or) (Tl0.X86.Operand.reg 7) 0x0000000000000008#64, 7),
- (4207181, Tl0.X86.Insn.shiftI (Tl0.X86.ShiftOp.shl) (Tl0.X86.Operand.reg 6) 8, 4),
- (4207185, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 6) 0x0000000010000000#64, 7),
- (4207192, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) 11, 6),
- (4207198, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.or) (Tl0.X86.Operand.reg 7) 0x0000000000000004#64, 7),
- (4207205, Tl0.X86.Insn.shiftI (Tl0.X86.ShiftOp.shl) (Tl0.X86.Operand.reg 6) 4, 4),
- (4207209, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 6) 0x0000000040000000#64, 7),
- (4207216, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) 11, 6),
- (4207222, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.or) (Tl0.X86.Operand.reg 7) 0x0000000000000002#64, 7),
- (4207229, Tl0.X86.Insn.shiftI (Tl0.X86.ShiftOp.shl) (Tl0.X86.Operand.reg 6) 2, 4),
- (4207233, Tl0.X86.Insn.movImm 1 0x0000000080000000#64, 5),
- (4207238, Tl0.X86.Insn.aluMR (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 6) 1, 3),
- (4207241, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) 7, 6),
- (4207247, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.or) (Tl0.X86.Operand.reg 7) 0x0000000000000001#64, 7),
- (4207254, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 0) 7, 3),
- (4207257, Tl0.X86.Insn.jmp 5, 5),
- (4207262, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
- (4207267, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 4) 5, 3),
- (4207270, Tl0.X86.Insn.pop 5, 1),
- (4207271, Tl0.X86.Insn.ret, 1)]
+def code : Code := [(4207200, Tl0.X86.Insn.push (Tl0.X86.Operand.reg 5), 1),
+ (4207201, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 5) 4, 3),
+ (4207204, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.sub) (Tl0.X86.Operand.reg 4) 0x0000000000000020#64, 7),
+ (4207211, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 0xffffffffffffffe8#64) 0, 7),
+ (4207218, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 0xffffffffffffffe8#64), 7),
+ (4207225, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 6) 0, 3),
+ (4207228, Tl0.X86.Insn.movImm 7 0x0000000000000000#64, 5),
+ (4207233, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 6) 0x0000000000010000#64, 7),
+ (4207240, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) 11, 6),
+ (4207246, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.or) (Tl0.X86.Operand.reg 7) 0x0000000000000010#64, 7),
+ (4207253, Tl0.X86.Insn.shiftI (Tl0.X86.ShiftOp.shl) (Tl0.X86.Operand.reg 6) 16, 4),
+ (4207257, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 6) 0x0000000001000000#64, 7),
+ (4207264, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) 11, 6),
+ (4207270, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.or) (Tl0.X86.Operand.reg 7) 0x0000000000000008#64, 7),
+ (4207277, Tl0.X86.Insn.shiftI (Tl0.X86.ShiftOp.shl) (Tl0.X86.Operand.reg 6) 8, 4),
+ (4207281, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 6) 0x0000000010000000#64, 7),
+ (4207288, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) 11, 6),
+ (4207294, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.or) (Tl0.X86.Operand.reg 7) 0x0000000000000004#64, 7),
+ (4207301, Tl0.X86.Insn.shiftI (Tl0.X86.ShiftOp.shl) (Tl0.X86.Operand.reg 6) 4, 4),
+ (4207305, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 6) 0x0000000040000000#64, 7),
+ (4207312, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) 11, 6),
+ (4207318, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.or) (Tl0.X86.Operand.reg 7) 0x0000000000000002#64, 7),
+ (4207325, Tl0.X86.Insn.shiftI (Tl0.X86.ShiftOp.shl) (Tl0.X86.Operand.reg 6) 2, 4),
+ (4207329, Tl0.X86.Insn.movImm 1 0x0000000080000000#64, 5),
+ (4207334, Tl0.X86.Insn.aluMR (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 6) 1, 3),
+ (4207337, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) 7, 6),
+ (4207343, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.or) (Tl0.X86.Operand.reg 7) 0x0000000000000001#64, 7),
+ (4207350, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 0) 7, 3),
+ (4207353, Tl0.X86.Insn.jmp 5, 5),
+ (4207358, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
+ (4207363, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 4) 5, 3),
+ (4207366, Tl0.X86.Insn.pop 5, 1),
+ (4207367, Tl0.X86.Insn.ret, 1)]
 
 set_option maxRecDepth 100000 in
 theorem decode_eq : decodeAll [Gen.w_nlz32.seg] = some code := by decide
 
 set_option maxHeartbeats 8000000 in
 theorem run (ms : MState) (sp ra : Nat) (x : Word)
-    (hrip : ms.rip = 4207104) (hsp : ms.regs rsp = BitVec.ofNat 64 sp)
+    (hrip : ms.rip = 4207200) (hsp : ms.regs rsp = BitVec.ofNat 64 sp)
     (hsp1 : 40 ≤ sp) (hsp2 : sp + 16 < 2 ^ 64) (hra2 : ra < 2 ^ 64)
     (hra : ms.mem.read64 sp = BitVec.ofNat 64 ra) (hx : ms.regs rax = x) :
     Reach code ms (fun ms' => ms'.rip = ra ∧ ms'.regs rax = nlz32 x ∧
@@ -328,19 +328,19 @@ theorem run (ms : MState) (sp ra : Nat) (x : Word)
   -- the prologue
   refine go _ (by rw [hrip]; rfl) (st_push 5 _ ms) ?_
   rintro s1 ⟨r1, g1, m1⟩
-  refine go _ (by rw [show s1.rip = 4207105 by omega]; rfl) (st_movRR 5 4 _ s1) ?_
+  refine go _ (by rw [show s1.rip = 4207201 by omega]; rfl) (st_movRR 5 4 _ s1) ?_
   rintro s2 ⟨r2, g2, m2⟩
-  refine go _ (by rw [show s2.rip = 4207108 by omega]; rfl) (st_subI 4 _ _ s2) ?_
+  refine go _ (by rw [show s2.rip = 4207204 by omega]; rfl) (st_subI 4 _ _ s2) ?_
   rintro s3 ⟨r3, g3, m3⟩
-  refine go _ (by rw [show s3.rip = 4207115 by omega]; rfl) (st_store 5 _ 0 _ s3) ?_
+  refine go _ (by rw [show s3.rip = 4207211 by omega]; rfl) (st_store 5 _ 0 _ s3) ?_
   rintro s4 ⟨r4, g4, m4⟩
-  refine go _ (by rw [show s4.rip = 4207122 by omega]; rfl) (st_load 0 5 _ _ s4) ?_
+  refine go _ (by rw [show s4.rip = 4207218 by omega]; rfl) (st_load 0 5 _ _ s4) ?_
   rintro s5 ⟨r5, g5, m5⟩
-  refine go _ (by rw [show s5.rip = 4207129 by omega]; rfl) (st_movRR 6 0 _ s5) ?_
+  refine go _ (by rw [show s5.rip = 4207225 by omega]; rfl) (st_movRR 6 0 _ s5) ?_
   rintro s6 ⟨r6, g6, m6⟩
-  refine go _ (by rw [show s6.rip = 4207132 by omega]; rfl) (st_movImm 7 _ _ s6) ?_
+  refine go _ (by rw [show s6.rip = 4207228 by omega]; rfl) (st_movImm 7 _ _ s6) ?_
   rintro s7 ⟨r7, g7, m7⟩
-  have q7 : s7.rip = 4207137 := by omega
+  have q7 : s7.rip = 4207233 := by omega
   have k5 : s3.regs 5 = ms.regs rsp - 8 := by simp [g3, g2, g1]
   have k0 : s3.regs 0 = x := by
     rw [g3, if_neg (by decide), g2, if_neg (by decide), g1, if_neg (by decide)]; exact hx
@@ -372,11 +372,11 @@ theorem run (ms : MState) (sp ra : Nat) (x : Word)
   have o : ∀ r, r ≠ 1 → r ≠ 6 → r ≠ 7 → t5.regs r = s7.regs r := by
     intro r h1 h6 h7; rw [o5 r h1 h7, o4 r h6 h7, o3 r h6 h7, o2 r h6 h7, o1 r h6 h7]
   have tm : t5.mem = s4.mem := by rw [mm5, mm4, mm3, mm2, mm1, m7, m6, m5]
-  have q5 : t5.rip = 4207254 := by omega
+  have q5 : t5.rip = 4207350 := by omega
   -- the epilogue
   refine go _ (by rw [q5]; rfl) (st_movRR 0 7 _ t5) ?_
   rintro e1 ⟨u1, f1, l1⟩
-  refine go _ (by rw [show e1.rip = 4207257 by omega]; rfl) (st_jmp _ _ e1) ?_
+  refine go _ (by rw [show e1.rip = 4207353 by omega]; rfl) (st_jmp _ _ e1) ?_
   rintro e2 ⟨u2, f2, l2⟩
   refine go _ (by rw [u2, u1, q5]; rfl) (st_movRR 4 5 _ e2) ?_
   rintro e3 ⟨u3, f3, l3⟩
@@ -433,7 +433,7 @@ theorem refines : Gen.w_nlz32.obligation E1 := by
     simp only [Args, List.length_cons, List.length_nil] at h0
     rw [if_pos (by omega)] at h0
     simpa [argReg] using h0 0 (by simp)
-  have hrip : ms.rip = 4207104 := by
+  have hrip : ms.rip = 4207200 := by
     simp only [List.head?_cons, Option.map_some, Option.some.injEq, Gen.w_nlz32.seg] at hstart
     exact hstart.symm
   obtain ⟨n, ms', hex, hrip', hrax, hrsp, hregs, hmem'⟩ :=

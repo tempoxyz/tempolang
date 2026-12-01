@@ -7,7 +7,7 @@
 
   source-sha256: 15487396c021e914db1dbbcf84a34143003e72c57c5994a624bd0a76dfe4961c
   code-sha256: 64a1c47fb193b90ccf30ac8ed72558f15e4071500bbfc48be8fc9278cc6e6c08
-  tl0c-sha256: 658e77d0bdbb7ca63ef6ba3bed9026d1cc817b466d50ed100560eb550c3c680e
+  tl0c-sha256: 1e7302a7ff885f7f55ebb23b619dda243815ebcc7107955008c311c2840f335a
   program: src-tl/rt.tl src-tl/exec/word.tl tests/tl0tv/word_main.tl
 -/
 import Tl0.X86

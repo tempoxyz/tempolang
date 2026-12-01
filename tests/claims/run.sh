@@ -15,9 +15,11 @@ sha=$(sh scripts/claims.sh --about src-tl/exec/word.tl:w_store4_s)
 sed '/fn w_store4_s(/,/^}/ s/store64(d + 8, l1)/store64(d + 16, l1)/' src-tl/exec/word.tl > "$T/word.tl"
 # the generated statement with one code byte changed (the first 72, REX.W, made 73)
 sed '/^def seg/,/\] }/ s/^  85, 72,/  85, 73,/' lean/Tl0/X86Gen/w_store4_s.lean > "$T/gen.lean"
-# a validated table: one function's callees changed, and another seed
-awk -F '\t' 'BEGIN { OFS = "\t" } /^# seed-sha256 / { print "# seed-sha256 0000000000000000000000000000000000000000000000000000000000000000"; next }
-    !/^#/ && $1 == "w_add_c_s" { $3 = "0" $3; $3 = substr($3, 1, 64) } { print }' docs/claims/tl0tv.tsv > "$T/tl0tv.tsv"
+# a validated table: one function's callees changed (the first the table
+# validates), and another seed
+vf=$(awk -F '\t' '!/^#/ && $2 == "ok" { print $1; exit }' docs/claims/tl0tv.tsv)
+awk -F '\t' -v vf="$vf" 'BEGIN { OFS = "\t" } /^# seed-sha256 / { print "# seed-sha256 0000000000000000000000000000000000000000000000000000000000000000"; next }
+    !/^#/ && $1 == vf { $3 = "0" $3; $3 = substr($3, 1, 64) } { print }' docs/claims/tl0tv.tsv > "$T/tl0tv.tsv"
 cat > "$T/planted.lean" << 'EOF'
 namespace Tl0.Claims.Planted
 theorem withSorry : (2 : Nat) + 2 = 5 := by sorry
@@ -50,7 +52,7 @@ want "a missing theorem" "missing: no theorem Tl0.Claims.Planted.notThere"
 want "a changed source" "stale: .*word.tl changed since the proof"
 want "changed code bytes" "bytes: .*code bytes are not the ELF's"
 want "another seed" "tl0tv ran at seed 000000000000"
-want "a changed callee" "w_add_c_s changed (or a callee did)"
+want "a changed callee" "$vf changed (or a callee did)"
 [ $rc = 1 ] || { echo "claims planted: FAIL the audit exited $rc, not 1"; ok=-1; }
 echo "claims planted: $ok of $n planted failures refused"
 [ $ok = $n ]
