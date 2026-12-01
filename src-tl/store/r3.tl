@@ -291,6 +291,14 @@ const R3_C_GONE = 736;
 const R3_C_FOOT = 744;    // the worker's pool footprint in units (r3_foot), as of its last close (r3_wstat 23)
 const R3_C_EVN = 752;     // storage tries this worker evicted (r3_wstat 24)
 const R3_C_EVF = 760;     // evictions the provider's view refused (r3_wstat 25)
+// where reveals spend (r3_wstat 28..31, the r3: line's rv= and pv=): ns in
+// r3_reveal (provider calls included), published at each close; and the
+// provider's own counters, which it adds itself (store/v3_r3p.tl): ns in
+// its answers, page reads that missed its page cache, answers
+const R3_C_RVNS = 784;
+const R3_C_PNS = 792;
+const R3_C_PRD = 800;
+const R3_C_PCL = 808;
 var r3_remote: u64;       // producer: 1 while its workers are another process's children
 var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
@@ -1720,7 +1728,16 @@ var r3_vbs: [u8; 256];
 var r3_sloc: u64;         // the pool word holding the stub a walk returned
 var r3_sld: u64;          // its depth, when it is a lazy child (R3_LZ)
 
+var r3_rvns: u64;         // ns this worker spent in r3_reveal (R3_C_RVNS)
+
 @halts("unreviewed") fn r3_reveal(rb: u64, s1: u64) -> u64 {
+    let t0 = r3s_now();
+    let rc = r3_reveal1(rb, s1);
+    r3_rvns = wadd(r3_rvns, wsub(r3s_now(), t0));
+    return rc;
+}
+
+@halts("unreviewed") fn r3_reveal1(rb: u64, s1: u64) -> u64 {
     // a lazy child (the walk's key's first r3_sld nibbles) a stub first
     let s0 = s1;
     if s1 == R3_LZ {
@@ -4677,6 +4694,7 @@ fn r3_close_end(c: R3Combined, q: u64, bn: R3Close) -> u64 {
         s = s + 1;
     }
     r3_shw(1024 * (r3_w & 15) + R3_C_FOOT, r3_foot());
+    r3_shw(1024 * (r3_w & 15) + R3_C_RVNS, r3_rvns);
     r3_pub_nk();
     r3_cur = wadd(r3_cur, 1);
     return 0;
@@ -5940,12 +5958,37 @@ var r3_stat_every: u64;
         put_num(sum); put('/'); put_num(mx);
         i = i + 1;
     }
+    // reveals: count / ms; the provider: answers / page reads / ms (every
+    // worker's, since the last line)
+    let rv = r3p_dsum(6, 0);
+    let rvn = r3p_dsum(28, 1);
+    let pcl = r3p_dsum(31, 2);
+    let prd = r3p_dsum(30, 3);
+    let pns = r3p_dsum(29, 4);
+    put(' '); put('r'); put('v'); put('='); put_num(rv); put('/'); put_num(rvn / 1000000);
+    put(' '); put('p'); put('v'); put('='); put_num(pcl); put('/'); put_num(prd); put('/'); put_num(pns / 1000000);
     put(10);
     flush();
     r3p_n = 0;
     r3p_wait = 0;
     r3p_lat = 0;
     return 0;
+}
+
+// Every worker's stat k's change since the last line (slot j of r3p_last2).
+var r3p_last2: [u64; 128];
+
+@total fn r3p_dsum(k: u64, j: u64) -> u64 {
+    let s = 0;
+    let w = 0;
+    while w < r3_r && w < 16 fuel 16 {
+        let v = r3_wstat(w, k);
+        let ix = ((w << 3) + (j & 7)) & 127;
+        s = wadd(s, wsub(v, r3p_last2[ix]));
+        r3p_last2[ix] = v;
+        w = w + 1;
+    }
+    return s;
 }
 
 // Root of block bn into out (32 bytes): 0, or an error (a worker's).
@@ -6008,8 +6051,11 @@ var r3_stat_every: u64;
 // its live nodes by kind at the last close (leaves, branches, stubs, long
 // leaves, root blocks), k 22 its lazy children.
 @total fn r3_wstat(w: u64, k: u64) -> u64 {
-    if w >= R3_WMAX || k > 25 {
+    if w >= R3_WMAX || k > 31 {
         return 0;
+    }
+    if k >= 28 {
+        return r3_shr(1024 * w + R3_C_RVNS + ((k - 28) << 3));
     }
     if k == 23 {
         return r3_shr(1024 * w + R3_C_FOOT);

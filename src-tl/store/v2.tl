@@ -591,6 +591,7 @@ const V2_PCT = 65536;             // V2_PCN * 8: tags, pid << 32 | cs (0: empty)
 var v2_pc: u64;                   // V2_PCB
 var v2_pct: u64;                  // V2_PCT
 var v2_pc_hits: u64;
+var v2_pc_miss: u64;              // page reads v2_pget made (its cache missed)
 
 @span(return, 4096) fn v2_pcp(s: u64) -> u64 {
     if v2_pc == 0 || s >= V2_PCN {
@@ -636,6 +637,7 @@ fn v2_pc_clear() -> u64 {
             return 1;
         }
     }
+    v2_pc_miss = wadd(v2_pc_miss, 1);
     if v2_pread(pid, dst) != 0 {
         v2_corrupt(2);
         return 0;
