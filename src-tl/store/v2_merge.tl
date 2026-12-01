@@ -31,6 +31,8 @@ var v2m_tmp: [u8; 136];
 // Every layer staged as one batch over the pages (the overlay off), and
 // its root checked against the committed one.
 fn v2m_plan() -> Planned {
+    v2_ms_reset();
+    let r0 = v2_reads;
     if v2_isopen == 0 {
         v2m_rc = 12;
         return 0;
@@ -108,6 +110,7 @@ fn v2m_plan() -> Planned {
         flush();
         return v2_halt(V2_HALT + 23);
     }
+    v2_ms_set(3, wsub(v2_reads, r0));
     return 1;
 }
 
@@ -120,13 +123,32 @@ fn v2m_cancel(p: Planned) -> u64 {
 // The batch as pages, TT pages, index chunks and the meta chain (not yet
 // durable).
 fn v2m_write(p: Planned) -> Written {
+    let r0 = v2_reads;
+    let e0 = v2d_batch_enters();
+    v2_mst_on();
+    if v2_mrb_on() == 1 {
+        // the rewrite's reads in index order, batched (store/v2.tl's
+        // TL_V2_MRB section), inside this step and in this process
+        v2_mrb_init();
+        v2_mrb_want = 1;
+        if v2_mrb >= 3 {
+            // tests: every page the write reads from the device
+            v2_pc_clear();
+        }
+    }
     let rc = v2_commit_data(v2g_mk);
+    v2_mrb_want = 0;
+    v2_mrb_act = 0;
     if rc != 0 {
         v2m_rc = rc;
         return 0;
     }
+    let w0 = v2_writes;
     v2_meta_build();
     v2_meta_write();
+    v2_ms_set(11, wsub(v2_writes, w0));
+    v2_ms_set(4, wsub(v2_reads, r0));
+    v2_ms_set(14, wsub(v2d_batch_enters(), e0));
     return 1;
 }
 
@@ -163,6 +185,10 @@ fn v2m_done(f: Flipped) -> u64 {
     v2_abort();
     v2l_reset();
     v2m_merges = wadd(v2m_merges, 1);
+    if v2m_inch == 0 && v2_mst == 2 {
+        // an in-line merge's line (a forked one's: its adoption, v2m_poll)
+        v2ms_line(v2m_merges, 0);
+    }
     return 0;
 }
 
@@ -293,8 +319,158 @@ var v2m_ready: u64;
     v2m_b = mpt_block(V2M_BMB, 1);
     v2m_tm = mpt_block(V2_TCAP, 1);
     v2m_rst = V2WD_RUN;
+    // the merger's batched reads (store/v2.tl TL_V2_MRB) and its stats
+    // slots, mapped here, before any merger forks
+    if v2_mrb_on() == 1 {
+        v2_mrb_init();
+    }
+    if v2_mst_on() == 1 {
+        v2ms_shm = v2wd_shm(V2MS_SB);
+    }
     v2m_ready = 1;
     return 0;
+}
+
+// --- merge stats (TL_V2_MSTAT=1 or TL_D3X_LOG=1) -------------------------------
+// The forked merger copies store/v2.tl's v2_ms into slot v2m_forks % 2 of
+// a shared mapping (two 4 KiB slots: word 0 the fork's index + 1, written
+// last, then the V2MS_N stats) before it exits; the adoption (v2m_poll)
+// prints the slot of the fork it reaped, one line, when its header names
+// that fork. An in-line merge prints its own (v2m_done). The line:
+// "X mstat n=<fork, or merge in-line> slots= accts= dirty= rd_plan=
+// rd_write= wr_fs= wr_patch= wr_fa= wr_code= wr_tt= wr_ix= wr_meta= lbytes=
+// ub= ubsub= hit= miss= fb= pch= seq= ovf= short= top=k8:keys:rd:wr:tot,..."
+// (store/v2.tl's stats section says what each counts; k8 in hex).
+const V2MS_SB = 8192;
+var v2ms_shm: u64;                // V2MS_SB
+var v2m_inch: u64;                // 1 in the forked merger
+var v2ms_hd: [u8; 16] = "X mstat n=";
+var v2ms_lab: [u8; 192] = "slots accts dirty rd_plan rd_write wr_fs wr_patch wr_fa wr_code wr_tt wr_ix wr_meta lbytes ub ubsub hit miss fb pch seq ovf short top ";
+
+// Word i of stats slot sl (0 its header, 1 + f stat f), 0 when unmapped.
+fn v2ms_get(sl: u64, i: u64) -> u64 {
+    if v2ms_shm == 0 || sl > 1 || i > V2MS_N {
+        return 0;
+    }
+    return pf_r64(v2ms_shm, V2MS_SB, wadd(wmul(sl, 4096), wmul(i, 8)));
+}
+
+// In the forked merger: its stats into slot v2m_forks % 2, the header last.
+fn v2ms_put() -> u64 {
+    if v2ms_shm == 0 {
+        return 0;
+    }
+    let b = wmul(v2m_forks % 2, 4096);
+    let i = 0;
+    while i < V2MS_N fuel 64 {
+        pf_w64(v2ms_shm, V2MS_SB, wadd(b, wmul(i + 1, 8)), v2_ms_get(i));
+        i = i + 1;
+    }
+    pf_w64(v2ms_shm, V2MS_SB, b, wadd(v2m_forks, 1));
+    return 0;
+}
+
+// Stat f from src (0 this process's v2_ms, 1 + sl stats slot sl).
+fn v2ms_val(src: u64, f: u64) -> u64 {
+    if src == 0 {
+        return v2_ms_get(f);
+    }
+    return v2ms_get(src - 1, f + 1);
+}
+
+// Label k of v2ms_lab, then " " before it and "=" after.
+fn v2ms_lbl(k: u64) -> u64 {
+    put(32);
+    let i = 0;
+    let n = 0;
+    while i < 192 fuel 192 {
+        let c = v2ms_lab[i];
+        if c == 0 {
+            break;
+        }
+        if c == 32 {
+            n = n + 1;
+            if n > k {
+                break;
+            }
+        } else if n == k {
+            put(c);
+        }
+        i = i + 1;
+    }
+    put(61);
+    return 0;
+}
+
+fn v2ms_hex(v: u64) -> u64 {
+    let i = 0;
+    while i < 16 fuel 16 {
+        let d = (v >> (60 - 4 * i)) & 15;
+        if d < 10 {
+            put(48 + d);
+        } else {
+            put(87 + d);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The stats line of merge n from src (see v2ms_val).
+fn v2ms_line(n: u64, src: u64) -> u64 {
+    let i = 0;
+    while i < 16 fuel 16 {
+        let c = v2ms_hd[i];
+        if c == 0 {
+            break;
+        }
+        put(c);
+        i = i + 1;
+    }
+    put_num(n);
+    let k = 0;
+    while k < 19 fuel 19 {
+        v2ms_lbl(k);
+        put_num(v2ms_val(src, k));
+        k = k + 1;
+    }
+    let e = 0;
+    while e < 3 fuel 3 {
+        v2ms_lbl(19 + e);
+        put_num(v2ms_val(src, 60 + e));
+        e = e + 1;
+    }
+    v2ms_lbl(22);
+    let nt = v2ms_val(src, 19);
+    let t = 0;
+    while t < nt && t < 8 fuel 8 {
+        if t > 0 {
+            put(44);
+        }
+        v2ms_hex(v2ms_val(src, 20 + t * 5));
+        let f = 1;
+        while f < 5 fuel 4 {
+            put(58);
+            put_num(v2ms_val(src, 20 + t * 5 + f));
+            f = f + 1;
+        }
+        t = t + 1;
+    }
+    put(10);
+    flush();
+    return 0;
+}
+
+// At the adoption of fork v2m_forks: its line, when its slot names it.
+fn v2ms_adopted() -> u64 {
+    if v2ms_shm == 0 || v2m_forks == 0 {
+        return 0;
+    }
+    let sl = (v2m_forks - 1) % 2;
+    if v2ms_get(sl, 0) != v2m_forks {
+        return 0;
+    }
+    return v2ms_line(v2m_forks, sl + 1);
 }
 
 // --- reader epochs ---------------------------------------------------------------
@@ -530,6 +706,11 @@ fn v2e_adoptions() -> u64 {
 // In the child: the merge, then exit with its code (never returns).
 fn v2m_child(ppid: u64) -> ! {
     v2wd_pdeath(ppid);
+    v2m_inch = 1;
+    if v2_mrb_on() == 1 {
+        // this process's own io_uring (the forker's ring is not its own)
+        v2d_batch_open();
+    }
     // the kept (unfinalized) segments are this copy's to undo: the merge
     // roots the finalized state
     v2_seg_clear();
@@ -540,6 +721,7 @@ fn v2m_child(ppid: u64) -> ! {
     } else {
         rc = v2m_merge();
     }
+    v2ms_put();
     return v2wd_exit(rc);
 }
 
@@ -685,6 +867,9 @@ fn v2m_poll(block: u64) -> u64 {
         return v2_halt(st);
     }
     let ra = v2m_adopt();
+    if ra == 0 {
+        v2ms_adopted();
+    }
     if ra == 0 && v2g_jx == 1 {
         return v2g_adopt();
     }

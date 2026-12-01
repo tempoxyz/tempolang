@@ -66,6 +66,8 @@
 # reads and storage roots through the waiting layer; canary 60 (the waiting
 # layer rooted with it in view) and 61 (attach rewrites the account entries
 # a forked reader may read, in place) run in p.
+# Then the merge's batched reads (TL_V2_MRB, store/v2.tl): each mode's
+# output alike with them off and on, and canary 6 caught (see the end).
 # Usage: sh tests/store/v2_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -76,7 +78,7 @@ T=${TMPDIR:-/tmp}/tl-store-v2.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-"$TLC" build0 src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_sim.tl $S/v2_wal_sim.tl $S/drivers/v2_dst.tl -o "$T/v2_dst" >/dev/null || { echo "v2_dst build FAILED"; exit 1; }
+"$TLC" build0 src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_sim.tl $S/v2_wal_sim.tl $S/v2_sim_batch.tl $S/drivers/v2_dst.tl -o "$T/v2_dst" >/dev/null || { echo "v2_dst build FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 # ONE="MODE SEED BLOCKS BUCKET PRE": that run alone (tests/bugrev's cases)
 if [ -n "${ONE:-}" ]; then
@@ -257,5 +259,44 @@ for c in 48 49 50 51; do
     elif [ $code != $want ]; then echo "v2_dst canary $c caught (seed $caught) with exit $code, not $want"; fail=1
     else echo "v2_dst canary $c caught (seed $caught, exit $code)"; fi
 done
+# The merge's batched reads (store/v2.tl TL_V2_MRB): every mode's whole
+# output (roots, reads, pages, power losses) the same with them off, on
+# with the page cache emptied before each merge's write (2: every page the
+# rewrite reads from the ring), and that with every 7th sequence entry left
+# out (3: those read by v2_pget, as misses); the merges' stats lines
+# (TL_V2_MSTAT=1) must show ring hits, the misses at 3 and no fallback.
+# Canary 6 (the ring serves the next entry's page with the checks off) must
+# be caught. The whole script also runs with TL_V2_MRB set in the
+# environment (every run above with the merge's reads batched).
+mr=0
+mhit=0
+mmiss=0
+mfb=0
+for m in D C X G H I U V u w p P; do
+    for s in 1 2; do
+        for b in 2 0; do
+            p=$(( (s + b) % 2 ))
+            ref=$(run env -u TL_V2_MRB "$T/v2_dst" $m $s $BLOCKS $b $p 2>&1)
+            for v in 2 3; do
+                out=$(run env TL_V2_MRB=$v TL_V2_MSTAT=1 "$T/v2_dst" $m $s $BLOCKS $b $p 2>&1)
+                mr=$((mr + 1))
+                st=$(echo "$out" | grep '^X mstat ' | awk '{ for (i = 2; i <= NF; i++) { split($i, a, "="); if (a[1] == "hit") h += a[2]; if (a[1] == "miss") x += a[2]; if (a[1] == "fb") f += a[2] } } END { printf "%d %d %d", h, x, f }')
+                set -- $st
+                mhit=$((mhit + $1)); mfb=$((mfb + $3))
+                [ $v = 3 ] && mmiss=$((mmiss + $2))
+                [ "$(echo "$out" | grep -v '^X mstat ')" = "$ref" ] || { echo "v2_dst FAIL mrb $v $m seed $s bucket $b pre $p: output differs from TL_V2_MRB=0"; fail=1; }
+            done
+        done
+    done
+done
+echo "v2_dst mrb runs=$mr hits=$mhit misses=$mmiss fallbacks=$mfb"
+[ $mhit -gt 0 ] && [ $mmiss -gt 0 ] && [ $mfb -eq 0 ] || { echo "v2_dst FAIL mrb: no ring hits, no misses at 3, or fallbacks"; fail=1; }
+s=1; caught=0
+while [ $s -le 40 ] && [ $caught = 0 ]; do
+    last=$(run env TL_V2_MRB=2 "$T/v2_dst" D $s 120 2 0 6 2>&1 | tail -n 1)
+    case "$last" in *" fail=0") ;; *) caught=$s ;; esac
+    s=$((s + 1))
+done
+if [ $caught = 0 ]; then echo "v2_dst canary 6 NOT caught in 40 seeds"; fail=1; else echo "v2_dst canary 6 caught (seed $caught)"; fi
 [ $fail -eq 0 ] && echo "v2_dst PASS"
 exit $fail

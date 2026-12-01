@@ -36,6 +36,12 @@ fn v2d_batch_open() -> u64 {
     return ur_on();
 }
 
+// io_uring_enter calls this process made so far (store/uring.tl's
+// ur_n_enter; store/v2.tl's merge stats).
+@total fn v2d_batch_enters() -> u64 {
+    return ur_n_enter;
+}
+
 @span(offs, n * 8, pages, cap) fn v2d_read_batch(offs: u64, pages: u64, cap: u64, n: u64) -> u64 {
     if n > V2DB_MAX || n > cap / 4096 {
         exit(74);

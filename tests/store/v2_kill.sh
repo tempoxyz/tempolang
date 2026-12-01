@@ -58,7 +58,7 @@ T=${TMPDIR:-/tmp}/tl-store-v2k.$$
 mkdir -p "$T/d"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-"$TLC" build0 src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_file.tl $S/v2_wal_file.tl $S/drivers/v2_dst.tl -o "$T/v2k" >/dev/null || { echo "v2_kill build FAILED"; exit 1; }
+"$TLC" build0 src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_file.tl $S/v2_wal_file.tl $S/uring.tl $S/v2_file_batch.tl $S/drivers/v2_dst.tl -o "$T/v2k" >/dev/null || { echo "v2_kill build FAILED"; exit 1; }
 fail=0
 acked=0
 made=$("$T/v2k" K $SEED $BLOCKS 2 1 "$T/d/state.v2" 1 1 2>&1)

@@ -649,6 +649,273 @@ fn v2_pc_clear() -> u64 {
     return 1;
 }
 
+// --- the merge's batched page reads (TL_V2_MRB=1; default 0, off) ---------------
+// A merge's page rewrite (v2_rewrite) reads each page it changes with one
+// synchronous 4 KiB read (v2_pget). With TL_V2_MRB=1 the merge first routes
+// every staged item as v2_rewrite will, without reading (v2_mrb_seq_owner):
+// the (page id, checksum) of every page it will read, in the order it reads
+// them, which is index order (FS: owners in haddr order; FA after its
+// compaction). The index does not change before v2x_ops_apply, so the
+// routing is the rewrite's own. A repeated id, and a page the page cache
+// holds, is left out. The rewrite's reads then come from a ring of V2_MRB_R
+// chunks of V2_MRB_CH pages, each read in one v2d_read_batch when the
+// rewrite reaches it (store/v2_file_batch.tl: io_uring on the datadir's
+// buffered fd, set up by the forked merger itself after its fork;
+// store/v2_sim_batch.tl: page by page on simdisk). A page served from the
+// ring passes v2_pget's checks (id range, page check, kind, the parent's
+// checksum) and fills the page cache as v2_pget does; a page the sequence
+// does not hold within V2_MRB_LA entries of its cursor (a miss), or a ring
+// page that fails a check (a fallback), is read by v2_pget instead. So the
+// pages a merge writes, and every byte of them, are the same with it off.
+// Buffers (mapped once: store/v2_merge.tl v2m_init before the merger forks;
+// an in-line merge at its first use): ring 16 MiB, sequence 8 MiB, filter
+// 512 KiB. Canary 6 (tests/store/v2_dst.sh): the ring serves the next
+// entry's page with the checks off (must be caught).
+const V2_MRB_CH = 2048;
+const V2_MRB_RB = 16777216;       // 2 chunks * V2_MRB_CH * 4096
+const V2_MRB_CB = 8388608;        // V2_MRB_CH * 4096: one chunk
+const V2_MRB_OB = 16384;          // V2_MRB_CH * 8: a chunk's device offsets
+const V2_MRB_SCAP = 1048576;      // sequence entries: pid << 32 | cs
+const V2_MRB_SB = 8388608;
+const V2_MRB_FN = 65536;          // the sequence's repeat filter: tags
+const V2_MRB_FB = 524288;
+const V2_MRB_LA = 4;
+// 0 unread, 1 off (TL_V2_MRB=0), 2 on (1); tests: 3 (2) on with the page
+// cache emptied before each merge's write, so every page it reads comes
+// through the ring or v2_pget, 4 (3) that and every 7th entry left out
+var v2_mrb: u64;
+var v2_mst: u64;                  // 0 unread, 1 off, 2 merge stats lines (TL_V2_MSTAT=1 or TL_D3X_LOG=1)
+var v2_mrb_ring: u64;             // V2_MRB_RB
+var v2_mrb_seq: u64;              // V2_MRB_SB
+var v2_mrb_offs: u64;             // V2_MRB_OB
+var v2_mrb_flt: u64;              // V2_MRB_FB
+var v2_mrb_ready: u64;
+var v2_mrb_want: u64;             // 1: the commit is a merge's (v2m_write)
+var v2_mrb_act: u64;              // 1: v2_rewrite's reads come from the sequence
+@capacity(V2_MRB_SCAP, drop) var v2_mrb_n: u64;    // sequence entries of this phase
+var v2_mrb_c: u64;                // the next entry expected
+var v2_mrb_push: u64;             // entries added this phase (mode 3 leaves every 7th out)
+var v2_mrb_ck: [u64; 2];          // the chunk + 1 ring slot r holds (0: none)
+var v2_rw_req: u64;               // pages v2_rewrite asked for
+
+// Merge stats (store/v2_merge.tl prints them, one line per merge, with
+// TL_V2_MSTAT=1 or TL_D3X_LOG=1; v2m_plan zeroes them): 0 staged slots | 1
+// staged accounts | 2 dirty accounts | 3 pages read by the plan | 4 by the
+// write | FS pages written: 5 encoded, 6 patched | 7 FA pages | 8 code
+// pages | 9 TT pages | 10 index pages | 11 meta pages | 12 logical bytes
+// (per slot 32 + its value's significant bytes, per staged account 104) |
+// 13 ring batches | 14 io_uring enters in the write | ring 15 hits, 16
+// misses, 17 fallbacks | 18 page-cache hits | 19 owners in the top list |
+// 20 + 5 k: the k-th owner by FS pages written (k8, keys, pages asked for,
+// pages written, its FS pages after the merge when it has 1024 keys or
+// more, else 0) | 60 sequence entries | 61 entries past the sequence's
+// capacity | 62 ring pages not read whole.
+const V2MS_N = 64;
+var v2_ms: [u64; 64];
+
+@total fn v2_ms_get(i: u64) -> u64 {
+    if i >= V2MS_N {
+        return 0;
+    }
+    return v2_ms[i];
+}
+
+@total fn v2_ms_set(i: u64, v: u64) -> u64 {
+    if i < V2MS_N {
+        v2_ms[i] = v;
+    }
+    return 0;
+}
+
+@total fn v2_ms_add(i: u64, v: u64) -> u64 {
+    if i < V2MS_N {
+        v2_ms[i] = wadd(v2_ms[i], v);
+    }
+    return 0;
+}
+
+@total fn v2_ms_reset() -> u64 {
+    let i = 0;
+    while i < V2MS_N fuel 64 {
+        v2_ms[i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// TL_V2_MRB (read once per process): 1 when a merge's reads are batched.
+fn v2_mrb_on() -> u64 {
+    if v2_mrb == 0 {
+        v2_mrb = 1 + v2r_envv(4, 0, 0, 3);
+    }
+    if v2_mrb >= 2 {
+        return 1;
+    }
+    return 0;
+}
+
+// TL_V2_MSTAT=1 or TL_D3X_LOG=1 (read once per process): 1 when merges
+// keep per-owner stats and print their line.
+fn v2_mst_on() -> u64 {
+    if v2_mst == 0 {
+        v2_mst = 1;
+        if v2r_envv(5, 0, 0, 1) == 1 || v2r_envv(6, 0, 0, 1) == 1 {
+            v2_mst = 2;
+        }
+    }
+    if v2_mst == 2 {
+        return 1;
+    }
+    return 0;
+}
+
+@once fn v2_mrb_init() -> u64 {
+    if v2_mrb_ready == 1 {
+        return 0;
+    }
+    v2_mrb_ring = mpt_block(V2_MRB_RB, 1);
+    v2_mrb_seq = mpt_block(V2_MRB_SB, 1);
+    v2_mrb_offs = mpt_block(V2_MRB_OB, 1);
+    v2_mrb_flt = mpt_block(V2_MRB_FB, 1);
+    v2_mrb_ready = 1;
+    return 0;
+}
+
+// An empty sequence for the next phase.
+fn v2_mrb_reset() -> u64 {
+    v2_mrb_n = 0;
+    v2_mrb_c = 0;
+    v2_mrb_push = 0;
+    v2_mrb_ck[0] = 0;
+    v2_mrb_ck[1] = 0;
+    if v2_mrb_flt != 0 {
+        pf_zero(v2_mrb_flt, V2_MRB_FB);
+    }
+    return 0;
+}
+
+// Page pid with checksum cs appended to the sequence, unless out of range
+// (v2_pget reports it), held by the page cache or already in it.
+fn v2_mrb_add(pid: u64, cs: u64) -> u64 {
+    if v2_mrb_flt == 0 || v2_mrb_seq == 0 || pid < 2 || pid >= v2_np || pid > 4294967295 || cs > 4294967295 {
+        return 0;
+    }
+    let t = (pid << 32) | cs;
+    if v2_pc_tag(pid & (V2_PCN - 1)) == t {
+        return 0;
+    }
+    let f = (pid & (V2_MRB_FN - 1)) * 8;
+    if pf_r64(v2_mrb_flt, V2_MRB_FB, f) == t {
+        return 0;
+    }
+    pf_w64(v2_mrb_flt, V2_MRB_FB, f, t);
+    v2_mrb_push = wadd(v2_mrb_push, 1);
+    if v2_mrb == 4 && v2_mrb_push % 7 == 3 {
+        return 0;
+    }
+    if v2_mrb_n >= V2_MRB_SCAP {
+        v2_ms_add(61, 1);
+        return 0;
+    }
+    pf_w64(v2_mrb_seq, V2_MRB_SB, v2_mrb_n * 8, t);
+    v2_mrb_n = v2_mrb_n + 1;
+    return 0;
+}
+
+// m <= V2_MRB_CH pages at the offsets v2_mrb_offs holds into ring slot r,
+// in one batch: how many could not be read whole.
+fn v2_mrb_rd(r: u64, m: u64) -> u64 {
+    if v2_mrb_offs == 0 || v2_mrb_ring == 0 || m > V2_MRB_CH || r > 1 {
+        return m;
+    }
+    let pg = mpt_sl(v2_mrb_ring, V2_MRB_RB, r * V2_MRB_CB, V2_MRB_CB);
+    return v2d_read_batch(v2_mrb_offs, pg, V2_MRB_CB, m);
+}
+
+// The chunk of the sequence holding entry e (e < v2_mrb_n) in the ring,
+// read in one batch unless it is there: its ring slot.
+fn v2_mrb_fill(e: u64) -> u64 {
+    let k = e / V2_MRB_CH;
+    let r = k & 1;
+    if v2_mrb_ck[r] == k + 1 {
+        return r;
+    }
+    if v2_mrb_seq == 0 || v2_mrb_offs == 0 || v2_mrb_ring == 0 || e >= v2_mrb_n {
+        return r;
+    }
+    let b = k * V2_MRB_CH;
+    let m = wsub(v2_mrb_n, b);
+    if m > V2_MRB_CH {
+        m = V2_MRB_CH;
+    }
+    let i = 0;
+    while i < m fuel V2_MRB_CH {
+        let t = pf_r64(v2_mrb_seq, V2_MRB_SB, wmul(wadd(b, i), 8));
+        pf_w64(v2_mrb_offs, V2_MRB_OB, i * 8, wmul(t >> 32, 4096));
+        i = i + 1;
+    }
+    if m > 0 {
+        let bad = v2_mrb_rd(r, m);
+        v2_ms_add(62, bad);
+        v2_ms_add(13, 1);
+        v2_reads = wadd(v2_reads, m);
+    }
+    v2_mrb_ck[r] = k + 1;
+    return r;
+}
+
+// v2_pget for v2_rewrite: from the ring when the sequence holds the page
+// next (see above), else v2_pget.
+@span(dst, 4096) fn v2_pget_seq(pid: u64, cs: u64, kind: PageKind, dst: u64) -> u64 {
+    if v2_mrb_act == 0 || v2_mrb_seq == 0 || v2_mrb_ring == 0 {
+        return v2_pget(pid, cs, kind, dst);
+    }
+    if pid < 2 || pid >= v2_np || pid > 4294967295 || cs > 4294967295 {
+        return v2_pget(pid, cs, kind, dst);
+    }
+    let t = (pid << 32) | cs;
+    let c = v2_mrb_c;
+    let at = V2_NONE;
+    let la = 0;
+    while la < V2_MRB_LA && c < v2_mrb_n fuel V2_MRB_LA {
+        if pf_r64(v2_mrb_seq, V2_MRB_SB, c * 8) == t {
+            at = c;
+            break;
+        }
+        c = c + 1;
+        la = la + 1;
+    }
+    let s = pid & (V2_PCN - 1);
+    if v2_pc_tag(s) == t {
+        // v2_pget serves it from the page cache
+        if at != V2_NONE {
+            v2_mrb_c = at + 1;
+        }
+        v2_ms_add(18, 1);
+        return v2_pget(pid, cs, kind, dst);
+    }
+    if at == V2_NONE {
+        v2_ms_add(16, 1);
+        return v2_pget(pid, cs, kind, dst);
+    }
+    v2_mrb_c = at + 1;
+    let sv = at;
+    if v2_canary == 6 && at + 1 < v2_mrb_n {
+        sv = at + 1;
+    }
+    let r = v2_mrb_fill(sv);
+    let src = mpt_sl(v2_mrb_ring, V2_MRB_RB, wadd(wmul(r, V2_MRB_CB), wmul(sv % V2_MRB_CH, 4096)), 4096);
+    if v2_canary != 6 && (pf_page_ok(src, 4096, kind) == 0 || pf_r32(src, 4096, 12) != cs) {
+        v2_ms_add(17, 1);
+        return v2_pget(pid, cs, kind, dst);
+    }
+    rlp_copy_from(dst, 4096, 0, src, 4096, 0, 4096);
+    rlp_copy_from(v2_pcp(s), 4096, 0, dst, 4096, 0, 4096);
+    v2_pc_set(s, t);
+    v2_ms_add(15, 1);
+    return 1;
+}
+
 // A free page id (a page no durable superblock names), growing the file.
 fn v2_palloc() -> u64 {
     if v2_nfl > 0 {
@@ -3852,7 +4119,8 @@ fn v2_patch_checks(on: u64) -> u64 {
         }
         let ent = v2x_at(x, pos2);
         let pg = v2_pgb(0);
-        if v2_pget(v2x_pid(ent), v2x_cs(ent), pkind, pg) == 0 {
+        v2_rw_req = wadd(v2_rw_req, 1);
+        if v2_pget_seq(v2x_pid(ent), v2x_cs(ent), pkind, pg) == 0 {
             return 2;
         }
         let d = v2_decode(x, pg, owner);
@@ -3873,6 +4141,135 @@ fn v2_patch_checks(on: u64) -> u64 {
             v2_encode(x, owner, n2);
         }
         s = e2;
+    }
+    return 0;
+}
+
+// TL_V2_MRB: the pages v2_rewrite(x, owner, wiped, i, j) will read, in its
+// order, appended to the sequence: its routing without the reads.
+@span(owner, 32) fn v2_mrb_seq_owner(x: V2Idx, owner: u64, wiped: u64, i: u64, j: u64) -> u64 {
+    let kind = 0;
+    let k1 = 0;
+    if x == V2Idx.Fs {
+        k1 = v2_k8(owner);
+    } else {
+        kind = 1;
+    }
+    let first = v2_first(x, k1);
+    if v2_canary == 4 && wiped == 1 && first != V2X_NONE {
+        wiped = 0;
+    }
+    if first == V2X_NONE || wiped == 1 {
+        return 0;
+    }
+    let s = i;
+    let it3 = 0;
+    while s < j && it3 < V2_SSCAP fuel V2_SSCAP {
+        it3 = it3 + 1;
+        let pos2 = v2_route(x, k1, v2_sk8(kind, s), first);
+        let e2 = wadd(s, 1);
+        let it4 = 0;
+        while e2 < j && v2_route(x, k1, v2_sk8(kind, e2), first) == pos2 && it4 < V2_SSCAP fuel V2_SSCAP {
+            e2 = e2 + 1;
+            it4 = it4 + 1;
+        }
+        let ent = v2x_at(x, pos2);
+        v2_mrb_add(v2x_pid(ent), v2x_cs(ent));
+        s = e2;
+    }
+    return 0;
+}
+
+// TL_V2_MRB: the FS rewrite's sequence, every owner as v2_commit_data
+// walks them.
+fn v2_mrb_seq_fs() -> u64 {
+    v2_mrb_reset();
+    let i = 0;
+    let q = 0;
+    while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
+        let sa = v2_sap(v2_u32(0, V2_SSCAP + q));
+        let hk = mpt_sl(sa, V2_SAE, 32, 32);
+        let j = i;
+        while j < v2_nso && v2_eq32(v2_ssp(v2_u32(0, j)), hk) == 1 && j < V2_SSCAP fuel V2_SSCAP {
+            j = j + 1;
+        }
+        let wiped = 0;
+        if (pf_r64(sa, V2_SAE, 64) & V2_OP_WIPE) != 0 {
+            wiped = 1;
+        }
+        if j > i || wiped == 1 {
+            v2_mrb_seq_owner(V2Idx.Fs, hk, wiped, i, j);
+        }
+        i = j;
+        q = q + 1;
+    }
+    v2_ms_add(60, v2_mrb_n);
+    return 0;
+}
+
+// Merge stats: owner hk's staged slots [i, j) in the logical bytes, and the
+// owner in the top list by FS pages written (rd pages asked for, wr written).
+@span(hk, 32) fn v2_ms_owner(hk: u64, i: u64, j: u64, rd: u64, wr: u64) -> u64 {
+    let s = i;
+    while s < j && s < V2_SSCAP fuel V2_SSCAP {
+        let v = mpt_sl(v2_ssp(v2_u32(0, s)), V2_SSE, 64, 32);
+        let z = 0;
+        while z < 32 && pf_r8(v, 32, z) == 0 fuel 32 {
+            z = z + 1;
+        }
+        v2_ms_add(12, 64 - z);
+        s = s + 1;
+    }
+    let n = v2_ms_get(19);
+    if n > 8 {
+        return 0;
+    }
+    let k = n;
+    if n == 8 {
+        if wr <= v2_ms_get(58) {
+            return 0;
+        }
+        k = 7;
+    }
+    while k > 0 && v2_ms_get(20 + (k - 1) * 5 + 3) < wr fuel 8 {
+        let f = 0;
+        while f < 5 fuel 5 {
+            v2_ms_set(20 + k * 5 + f, v2_ms_get(20 + (k - 1) * 5 + f));
+            f = f + 1;
+        }
+        k = k - 1;
+    }
+    v2_ms_set(20 + k * 5, v2_k8(hk));
+    v2_ms_set(21 + k * 5, wsub(j, i));
+    v2_ms_set(22 + k * 5, rd);
+    v2_ms_set(23 + k * 5, wr);
+    v2_ms_set(24 + k * 5, 0);
+    if n < 8 {
+        v2_ms_set(19, n + 1);
+    }
+    return 0;
+}
+
+// Merge stats, after the FS index ops applied: each listed owner's FS pages
+// when it has 1024 keys or more (its run of the index walked from its first).
+fn v2_ms_totals() -> u64 {
+    let n = v2_ms_get(19);
+    let k = 0;
+    while k < n && k < 8 fuel 8 {
+        if v2_ms_get(21 + k * 5) >= 1024 {
+            let k1 = v2_ms_get(20 + k * 5);
+            let pos = v2_first(V2Idx.Fs, k1);
+            let c = 0;
+            while pos != V2X_NONE && c < 4294967296 fuel 4294967296 {
+                if v2x_k1(v2x_at(V2Idx.Fs, pos)) != k1 {
+                    break;
+                }
+                c = c + 1;
+                pos = v2x_next(V2Idx.Fs, pos);
+            }
+            v2_ms_set(24 + k * 5, c);
+        }
+        k = k + 1;
     }
     return 0;
 }
@@ -4467,10 +4864,24 @@ fn v2_commit(block: u64) -> u64 {
 // deepened or dropped, and the dirty TT pages and index chunks: 0, or 2.
 fn v2_commit_data(tries: u64) -> u64 {
     v2_undo_on = 0;
+    let w0 = v2_writes;
     let rc2 = v2_commit_codes();
+    v2_ms_add(8, wsub(v2_writes, w0));
     if rc2 != 0 {
         return rc2;
     }
+    v2_ms_set(0, v2_nso);
+    v2_ms_set(1, v2_nsa);
+    if v2_mst == 2 {
+        v2_ms_add(12, wmul(v2_nsa, 104));
+    }
+    // a merge's reads in index order, batched (TL_V2_MRB)
+    if v2_mrb_want == 1 && v2_mrb_ready == 1 {
+        v2_mrb_seq_fs();
+        v2_mrb_act = 1;
+    }
+    let w1 = v2_writes;
+    let p1 = v2_patches;
     // FS: owners in haddr order (every owner with staged slots has a staged
     // account: v2_put_slot makes one)
     v2x_ops_begin(V2Idx.Fs);
@@ -4488,24 +4899,41 @@ fn v2_commit_data(tries: u64) -> u64 {
             wiped = 1;
         }
         if j > i || wiped == 1 {
+            let rq0 = v2_rw_req;
+            let ww0 = v2_writes;
             if v2_rewrite(V2Idx.Fs, hk, wiped, i, j) != 0 {
+                v2_mrb_act = 0;
                 return 2;
+            }
+            if v2_mst == 2 {
+                v2_ms_owner(hk, i, j, wsub(v2_rw_req, rq0), wsub(v2_writes, ww0));
             }
         }
         i = j;
         q = q + 1;
     }
+    v2_mrb_act = 0;
+    let pt = wsub(v2_patches, p1);
+    v2_ms_add(6, pt);
+    v2_ms_add(5, wsub(wsub(v2_writes, w1), pt));
     if i != v2_nso {
         return v2_halt(V2_HALT + 16);
     }
     v2x_ops_apply();
+    if v2_mst == 2 {
+        v2_ms_totals();
+    }
     // FA: the accounts whose leaf changes
+    let w2 = v2_writes;
     v2x_ops_begin(V2Idx.Fa);
     let zero = bufaddr(v2_val);
     v2_zero32(zero);
     if v2_fa_rewrite(zero) != 0 {
+        v2_mrb_act = 0;
         return 2;
     }
+    v2_mrb_act = 0;
+    v2_ms_add(7, wsub(v2_writes, w2));
     v2x_ops_apply();
     v2_undo_keep();
     if tries == 1 {
@@ -4514,8 +4942,12 @@ fn v2_commit_data(tries: u64) -> u64 {
     if v2_bad != 0 {
         return 2;
     }
+    let w3 = v2_writes;
     v2_write_tt();
+    let w4 = v2_writes;
+    v2_ms_add(9, wsub(w4, w3));
     v2_write_ix();
+    v2_ms_add(10, wsub(v2_writes, w4));
     return 0;
 }
 
@@ -4532,6 +4964,13 @@ fn v2_commit_data(tries: u64) -> u64 {
             n = wadd(n, 1);
         }
         q = q + 1;
+    }
+    v2_ms_set(2, n);
+    if v2_mrb_want == 1 && v2_mrb_ready == 1 {
+        v2_mrb_reset();
+        v2_mrb_seq_owner(V2Idx.Fa, zero, 0, 0, n);
+        v2_ms_add(60, v2_mrb_n);
+        v2_mrb_act = 1;
     }
     return v2_rewrite(V2Idx.Fa, zero, 0, 0, n);
 }

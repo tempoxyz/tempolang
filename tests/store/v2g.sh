@@ -27,9 +27,9 @@ trap 'rm -rf "$T"' EXIT
 S=src-tl/store
 L="src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl"
 # shellcheck disable=SC2086
-"$TLC" build0 $L $S/v2_sim.tl $S/v2_wal_sim.tl $S/r3_sys.tl $S/r3.tl $S/v3_r3p.tl $S/drivers/v2g_dst.tl -o "$T/sim" >/dev/null || { echo "v2g build (simdisk) FAILED"; exit 1; }
+"$TLC" build0 $L $S/v2_sim.tl $S/v2_wal_sim.tl $S/v2_sim_batch.tl $S/r3_sys.tl $S/r3.tl $S/v3_r3p.tl $S/drivers/v2g_dst.tl -o "$T/sim" >/dev/null || { echo "v2g build (simdisk) FAILED"; exit 1; }
 # shellcheck disable=SC2086
-"$TLC" build0 $L $S/v2_file.tl $S/v2_wal_file.tl $S/r3_sys.tl $S/r3.tl $S/v3_r3p.tl $S/drivers/v2g_dst.tl -o "$T/file" >/dev/null || { echo "v2g build (file) FAILED"; exit 1; }
+"$TLC" build0 $L $S/v2_file.tl $S/v2_wal_file.tl $S/uring.tl $S/v2_file_batch.tl $S/r3_sys.tl $S/r3.tl $S/v3_r3p.tl $S/drivers/v2g_dst.tl -o "$T/file" >/dev/null || { echo "v2g build (file) FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 fail=0
 LAST=
