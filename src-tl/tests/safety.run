@@ -417,6 +417,32 @@ build0 < tests/safety/ok_span_global_fold.tl
 check0 < tests/safety/ok_span_global_fold.tl => tests/safety/ok_span_global_fold.report
 build0 < tests/safety/ok_span_global_decl.tl
 check0 < tests/safety/ok_span_global_decl.tl => tests/safety/ok_span_global_decl.report
+!1 build0 < tests/safety/reject_span_global_align_alias.tl => tests/safety/reject_span_global_align_alias.out
+!1 check0 < tests/safety/reject_span_global_align_alias.tl => tests/safety/reject_span_global_align_alias.report
+!1 build0 < tests/safety/reject_span_global_align_before.tl => tests/safety/reject_span_global_align_before.out
+!1 check0 < tests/safety/reject_span_global_align_before.tl => tests/safety/reject_span_global_align_before.report
+!1 build0 < tests/safety/reject_span_global_align_loop.tl => tests/safety/reject_span_global_align_loop.out
+!1 check0 < tests/safety/reject_span_global_align_loop.tl => tests/safety/reject_span_global_align_loop.report
+!1 build0 < tests/safety/reject_span_global_align_mask.tl => tests/safety/reject_span_global_align_mask.out
+!1 check0 < tests/safety/reject_span_global_align_mask.tl => tests/safety/reject_span_global_align_mask.report
+!1 build0 < tests/safety/reject_span_global_align_moved.tl => tests/safety/reject_span_global_align_moved.out
+!1 check0 < tests/safety/reject_span_global_align_moved.tl => tests/safety/reject_span_global_align_moved.report
+!1 build0 < tests/safety/reject_span_global_align_other.tl => tests/safety/reject_span_global_align_other.out
+!1 check0 < tests/safety/reject_span_global_align_other.tl => tests/safety/reject_span_global_align_other.report
+!1 build0 < tests/safety/reject_span_global_align_past.tl => tests/safety/reject_span_global_align_past.out
+!1 check0 < tests/safety/reject_span_global_align_past.tl => tests/safety/reject_span_global_align_past.report
+!1 build0 < tests/safety/reject_span_global_align_reset.tl => tests/safety/reject_span_global_align_reset.out
+!1 check0 < tests/safety/reject_span_global_align_reset.tl => tests/safety/reject_span_global_align_reset.report
+!1 build0 < tests/safety/reject_span_global_align_slack.tl => tests/safety/reject_span_global_align_slack.out
+!1 check0 < tests/safety/reject_span_global_align_slack.tl => tests/safety/reject_span_global_align_slack.report
+!1 build0 < tests/safety/reject_span_global_align_under.tl => tests/safety/reject_span_global_align_under.out
+!1 check0 < tests/safety/reject_span_global_align_under.tl => tests/safety/reject_span_global_align_under.report
+!1 build0 < tests/safety/reject_span_global_align_var.tl => tests/safety/reject_span_global_align_var.out
+!1 check0 < tests/safety/reject_span_global_align_var.tl => tests/safety/reject_span_global_align_var.report
+!1 build0 < tests/safety/reject_span_global_align_wrap.tl => tests/safety/reject_span_global_align_wrap.out
+!1 check0 < tests/safety/reject_span_global_align_wrap.tl => tests/safety/reject_span_global_align_wrap.report
+build0 < tests/safety/ok_span_global_align.tl
+check0 < tests/safety/ok_span_global_align.tl => tests/safety/ok_span_global_align.report
 # Word spans checked: under @span(p, n * K) the word p + i * K' (K' <= K)
 # with i < n is inside, and a getter's @span(return, n * K) keeps K at the
 # call; a word past the scale, i <= n, or a 4n-byte getter result given to

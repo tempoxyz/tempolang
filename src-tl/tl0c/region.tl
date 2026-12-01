@@ -887,6 +887,54 @@ var rg_mk: u64;
     return 1;
 }
 
+// x & m where x has form (lk, lv, ll, lr) and m is the constant in
+// [mlo, mhi] (mlo == mhi): when m is 2^64 - A with A a power of two (an
+// alignment mask, ~(A - 1)), x & m is x - (x mod A), x minus at most
+// A - 1, so as rg_sub of [0, A - 1]: it keeps the form when x's offset is
+// at least A - 1 (ll >= A - 1: "(bufaddr(g) + 63) & ~63" is a span of
+// size(g) - 63 bytes at or above g's base), with no byte fewer left.
+// Any other mask, or an offset below the slack (the result could fall
+// under the base), is no form. Sets rg_x*, and returns 1 when it kept one.
+@total fn rg_align(lk: u64, lv: u64, ll: u64, lr: u64, mlo: u64, mhi: u64) -> u64 {
+    if (lk != RG_AVAIL && lk != RG_SPAN) || mlo != mhi {
+        return 0;
+    }
+    // a1 = ~m = A - 1; A a power of two below 2^64: a1 + 1 has no bit of a1
+    let a1 = T0_U64_MAX - mlo;
+    if a1 >= T0_U64_MAX || (a1 & (a1 + 1)) != 0 {
+        return 0;
+    }
+    return rg_sub(lk, lv, ll, lr, 0, a1);
+}
+
+// Whether the value just walked (rg_x*) proves declared span global s's
+// K bytes by its own region (an RG_AVAIL or RG_SPAN form with K >= 1
+// bytes at it): then it is nonzero too, since a mapped byte is never at
+// address 0 (Linux maps nothing below mmap_min_addr, and tl programs never
+// map at a fixed address), so the store leaves s known nonzero for the
+// rest of the walk (rg_name then gives its span) until a call or a branch
+// join drops that fact. No side effects.
+@total fn rg_gnz(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if rg_gdec[s] == 0 || (rg_xk != RG_AVAIL && rg_xk != RG_SPAN) {
+        return 0;
+    }
+    let k = rg_gsp[s];
+    if k == 0 || k > SF_ADDR_TOP {
+        return 0;
+    }
+    let v = rg_xv;
+    if rg_xk == RG_AVAIL {
+        return v >= k;
+    }
+    if v > T0_U64_MAX - SF_ADDR_TOP {
+        return 0;
+    }
+    return v + k <= rg_slo(rg_xr);
+}
+
 // After rg_sub returned 1, for a - the interval prover could not prove.
 @total fn rg_sub_ok() -> u64 {
     if sf_quiet || sf_infer {
