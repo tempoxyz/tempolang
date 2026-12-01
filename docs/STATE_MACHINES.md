@@ -656,7 +656,7 @@ Today's path decodes a transaction 6-7 times and hashes it once or twice. The de
 
 ### XadSlot: an admission pool slot (free -> pooled -> ready ring -> leader -> fin ring -> free)
 - Where: `xe/xe_adm.tl`: `xad_fs`/`xad_nf` free stack, `xad_live[ref]` (0 free, else the debit key, `XAD_DKG` for `xe_adm_put`'s), `xad_rdq`/`xad_lq` ready and requeue FIFOs; :840 `xe_adm_one`, :1021 `xe_adm_put`, :1069 `xad_free`, :1102 `xe_adm_drop`, :1109 `xe_adm_fin`, :1123 `xad_pop1`, :1155 `xe_adm_requeue`, :1526 `xe_adm_part`. `xe/xe_in.tl:1334 xin_ready`, :1304 `xin_fins`, :1706 `xin_mfeed`, :2261 `xin_lready`, :2276 `xin_lown`, :2284 `xin_lfree`, :2295 `xin_lref`. `xe/xe_src_adm.tl`: `xsa_st[ref]` (0 admission's, 1 READY, 2 OUT), `xsa_try`, :144 `xsa_pump`, :229 `xsa_pop`, :246 `xsa_requeue`, :286 `xsa_retry` (XSV_TRIES 3, `xe/xe_src.tl:52`), :256 `xsa_drop`, :112 `xsa_give`, :73 `xsa_flush`, :300 `xsa_fin`. `xe/xe_pipe.tl:546 xe_sel_take` (pop, gone, held), :1112 `xfn_fin`, :1124 `xfn_back`.
-- Owner: A owns slots 0..xin_alo (`xe_adm_part(0, xin_alo, 0, XIN_FPA)`, `xe/xe_in.tl:546`); the consensus process L owns the top XIN_GEN (16,384) for general records. L alone writes `xsa_*`.
+- Owner: A owns slots 0..xin_alo (`xe_adm_part(0, xin_alo, 0, XIN_FPA)`, `xe/xe_in.tl:546`); the consensus process L owns the top XIN_GEN (16,384; fewer with TL_XE_GEN) for general records. L alone writes `xsa_*`. `xpp_own` has a cell for every ref up to XAD_PMAX: a ref without one is never freed or requeued from a sealed-block entry.
 
 | state | encoding |
 |---|---|
