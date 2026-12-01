@@ -374,6 +374,56 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
     return def;
 }
 
+// The number after key (kl bytes, its '=' included) in the environment, in
+// [lo, hi], else def (store/v2.tl's TL_V2_NRUN switches).
+@span(key, kl) fn v2r_envk(key: u64, kl: u64, def: u64, lo: u64, hi: u64) -> u64 {
+    let n = v2r_env_read();
+    if n > V2R_ENVB || kl == 0 || kl > 24 {
+        return def;
+    }
+    let i = 0;
+    let prev = 0;
+    while i < n && i < V2R_ENVB fuel 131073 {
+        if prev == 0 {
+            let k = 0;
+            let ok = 1;
+            while k < kl && ok == 1 fuel 25 {
+                let q = i + k;
+                if q >= n || q >= V2R_ENVB || v2r_envb[q] != load8(key + k) {
+                    ok = 0;
+                }
+                k = k + 1;
+            }
+            if ok == 1 {
+                let v = 0;
+                let got = 0;
+                let q2 = i + kl;
+                let it = 0;
+                while it < 9 fuel 9 {
+                    it = it + 1;
+                    if q2 >= n || q2 >= V2R_ENVB || v > 100000000 {
+                        break;
+                    }
+                    let c = v2r_envb[q2];
+                    if c < '0' || c > '9' {
+                        break;
+                    }
+                    v = v * 10 + (c - '0');
+                    got = 1;
+                    q2 = q2 + 1;
+                }
+                if got == 1 && v >= lo && v <= hi {
+                    return v;
+                }
+                return def;
+            }
+        }
+        prev = v2r_envb[i];
+        i = i + 1;
+    }
+    return def;
+}
+
 @total fn v2r_ns() -> u64 {
     syscall6(228, 1, bufaddr(v2r_tsb), 0, 0, 0, 0);
     return wadd(wmul(load64(bufaddr(v2r_tsb)), 1000000000), load64(bufaddr(v2r_tsb) + 8));
