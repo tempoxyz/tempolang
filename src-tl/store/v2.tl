@@ -4064,6 +4064,16 @@ fn v2_join_set(on: u64) -> u64 {
 // An absorbed page's id: freed once the superblock is durable (canary 6:
 // at once, so this merge may write over a page the durable superblock and
 // every reader still name).
+// 1 while a join's extra ops and frees (V2_JOINMAX more of each) fit
+// under the commit's op list and free list with room to spare, so a join
+// never takes either past its cap: past that point pages split as before.
+fn v2_join_room() -> u64 {
+    if v2x_nops + 2 * V2_JOINMAX + 2 >= V2X_OCAP || v2_npf + V2_JOINMAX + 1 >= V2_PFCAP {
+        return 0;
+    }
+    return 1;
+}
+
 fn v2_join_free(pid: u64) -> u64 {
     if v2_canary == 6 && pid >= 2 && v2_nfl < V2_FLCAP {
         v2_plw(0, v2_nfl, pid);
@@ -4147,7 +4157,7 @@ fn v2_join_free(pid: u64) -> u64 {
         } else {
             let n2 = v2_merge_recs(x, d, s, e2);
             let nj = 0;
-            if n2 > 0 && v2_join_on() == 1 && (x != V2Idx.Fs || v2_nrun_owner(owner) == 0) && v2_fill1(x, owner, n2, V2_JOINLO) < V2_JOINLO {
+            if n2 > 0 && v2_join_on() == 1 && (x != V2Idx.Fs || v2_nrun_owner(owner) == 0) && v2_join_room() == 1 && v2_fill1(x, owner, n2, V2_JOINLO) < V2_JOINLO {
                 let last = pos2;
                 let it5 = 0;
                 while nj < V2_JOINMAX && it5 < V2_JOINMAX fuel V2_JOINMAX {

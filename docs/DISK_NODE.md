@@ -723,7 +723,10 @@ Measured (REAL_STATE.md "Build path", 2026-11-23), and what it changes:
   page's index entry is replaced with none, in the same op list (the two
   entries may sit in different index chunks), and both old pages are freed
   like any replaced page (`v2_pfree_later`: after the flip, behind reader
-  epochs). Keys that routed to the absorbed page route to the merged one;
+  epochs). A join is skipped once its up to 4 more ops and frees would
+  come near the commit's op list or free list caps (`v2_join_room`), so it
+  never makes a merge halt where a plain rewrite would not. Keys that
+  routed to the absorbed page route to the merged one;
   strict fences hold since every key of the next page is at or past its
   entry. `v2_joins` counts pages absorbed. Only the right neighbour is
   taken. Tests: tests/store/v2_dst.sh runs every mode with it on and index
