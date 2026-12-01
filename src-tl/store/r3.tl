@@ -5354,6 +5354,8 @@ const R3_SPT = 4194304;      // one table version's bytes (versions & 1)
 const R3_SPOWN = 4096;       // owner map entries (an owner's slot)
 const R3_SPNODE = 4096;      // split nodes
 const R3_SPREG = 4096;       // regions
+const R3_SPPROBE = 8;        // owner map probes: r3_spown places an entry within them
+const R3_SPDMAX = 16;        // split nodes lie above depth 16 (a key's first word)
 const R3_SP_FLT = 64;        // filter: 65536 bits by (owner, slot)
 const R3_SP_OWN = 8256;      // owner map: o0..o3, slot, child (6 words)
 const R3_SP_NOD = 204864;    // nodes: depth, 16 children (17 words)
@@ -5457,24 +5459,34 @@ var r3_sperr: u64;
     return h;
 }
 
-// The owner-map entry of (r3_ow, n) in version v: its index + 1 (0: none).
+// The owner-map entry of (r3_ow, n) in version v: its index + 1 (0:
+// none). An entry's word 4 is its tag, (hash << 4) | n, unique in its
+// probe run (r3_spown), so the probes read two words each and only the
+// tag's entry compares the owner; at most R3_SPPROBE probes, as r3_spown
+// places them (r3_slot's per-write bound).
 @halts("unreviewed") fn r3_spfind(v: u64, n: u64) -> u64 {
     let h = r3_sph(r3_ow[0], r3_ow[1], r3_ow[2], r3_ow[3], n);
     let f = h & 65535;
-    let fw = r3_spr(R3_SPT * (v & 1) + R3_SP_FLT + ((f >> 6) << 3));
+    let tb = R3_SPT * (v & 1);
+    let sp = r3_sp();
+    let fw = pf_r64(sp, R3_SPMB, tb + R3_SP_FLT + ((f >> 6) << 3));
     if ((fw >> (f & 63)) & 1) == 0 {
         return 0;
     }
+    let tag = (h << 4) | (n & 15);
     let i = (h >> 16) & (R3_SPOWN - 1);
     let it = 0;
-    while it < R3_SPOWN fuel 4096 {
+    while it < R3_SPPROBE fuel 8 {
         it = it + 1;
-        let c = r3_spr(r3_sp_own(v, i, 5));
-        if c == 0 {
+        let e = tb + R3_SP_OWN + 48 * i;
+        if pf_r64(sp, R3_SPMB, e + 40) == 0 {
             return 0;
         }
-        if r3_spr(r3_sp_own(v, i, 4)) == n && r3_spr(r3_sp_own(v, i, 0)) == r3_ow[0] && r3_spr(r3_sp_own(v, i, 1)) == r3_ow[1] && r3_spr(r3_sp_own(v, i, 2)) == r3_ow[2] && r3_spr(r3_sp_own(v, i, 3)) == r3_ow[3] {
-            return wadd(i, 1);
+        if pf_r64(sp, R3_SPMB, e + 32) == tag {
+            if pf_r64(sp, R3_SPMB, e) == r3_ow[0] && pf_r64(sp, R3_SPMB, e + 8) == r3_ow[1] && pf_r64(sp, R3_SPMB, e + 16) == r3_ow[2] && pf_r64(sp, R3_SPMB, e + 24) == r3_ow[3] {
+                return wadd(i, 1);
+            }
+            return 0;
         }
         i = (i + 1) & (R3_SPOWN - 1);
     }
@@ -5482,22 +5494,27 @@ var r3_sperr: u64;
 }
 
 // The region of key r3_kw of owner r3_ow in version v: its index + 1 (0:
-// the fixed partition's).
+// the fixed partition's). A node's depth is its parent's + 1 from 1 and
+// below R3_SPDMAX (r3_plan), so the walk is at most R3_SPDMAX - 1 nodes and
+// reads its nibbles from the key's first word.
 @halts("unreviewed") fn r3_sroute(v: u64) -> u64 {
     let oi = r3_spfind(v, r3_kw[0] >> 60);
     if oi == 0 {
         return 0;
     }
-    let c = r3_spr(r3_sp_own(v, oi - 1, 5));
+    let tb = R3_SPT * (v & 1);
+    let sp = r3_sp();
+    let c = pf_r64(sp, R3_SPMB, tb + R3_SP_OWN + 48 * ((oi - 1) & (R3_SPOWN - 1)) + 40);
+    let k0 = r3_kw[0];
     let it = 0;
-    while (c & R3_CH_NODE) != 0 && it < 64 fuel 64 {
+    while (c & R3_CH_NODE) != 0 && it < R3_SPDMAX fuel 16 {
         it = it + 1;
-        let ni = c & R3_CH_IX;
-        let d = r3_spr(r3_sp_nod(v, ni, 0));
-        if d >= 64 {
+        let nd = tb + R3_SP_NOD + 136 * (c & (R3_SPNODE - 1));
+        let d = pf_r64(sp, R3_SPMB, nd);
+        if d >= R3_SPDMAX || (c & R3_CH_IX) >= R3_SPNODE {
             return r3_spfail(61);
         }
-        c = r3_spr(r3_sp_nod(v, ni, 1 + r3_knib(d)));
+        c = pf_r64(sp, R3_SPMB, nd + 8 + (((k0 >> (60 - (d << 2))) & 15) << 3));
     }
     if (c & R3_CH_REG) == 0 {
         return r3_spfail(61);
@@ -6472,7 +6489,8 @@ var r3_pl_w: [u64; 16];      // the worker of each child
 }
 
 // The owner entry of (owner of sample u, its first nibble) in version v,
-// made when absent: its index.
+// made when absent: its index. Within R3_SPPROBE probes of its hash, its
+// tag unique there (r3_spfind); else the version is dropped.
 @halts("unreviewed") fn r3_spown(v: u64, u: u64) -> u64 {
     let j = 0;
     while j < 4 fuel 4 {
@@ -6481,12 +6499,13 @@ var r3_pl_w: [u64; 16];      // the worker of each child
     }
     let n = r3_smk[(u & 8191) << 2] >> 60;
     let h = r3_sph(r3_ow[0], r3_ow[1], r3_ow[2], r3_ow[3], n);
+    let tag = (h << 4) | (n & 15);
     let f = h & 65535;
     let fo = R3_SPT * (v & 1) + R3_SP_FLT + ((f >> 6) << 3);
     r3_spw(fo, r3_spr(fo) | (1 << (f & 63)));
     let i = (h >> 16) & (R3_SPOWN - 1);
     let it = 0;
-    while it < R3_SPOWN fuel 4096 {
+    while it < R3_SPPROBE fuel 8 {
         it = it + 1;
         if r3_spr(r3_sp_own(v, i, 5)) == 0 {
             j = 0;
@@ -6494,9 +6513,14 @@ var r3_pl_w: [u64; 16];      // the worker of each child
                 r3_spw(r3_sp_own(v, i, j), r3_ow[j]);
                 j = j + 1;
             }
-            r3_spw(r3_sp_own(v, i, 4), n);
+            r3_spw(r3_sp_own(v, i, 4), tag);
             r3_spw(R3_SPT * (v & 1) + 16, wadd(r3_spr(R3_SPT * (v & 1) + 16), 1));
             return i;
+        }
+        if r3_spr(r3_sp_own(v, i, 4)) == tag {
+            // the same tag (another owner's, or this slot's entry): its
+            // version is dropped
+            return r3_spfail(68);
         }
         i = (i + 1) & (R3_SPOWN - 1);
     }
@@ -6673,7 +6697,7 @@ var r3_pl_w: [u64; 16];      // the worker of each child
     let nr0 = r3_spr(R3_SPT * (v & 1));
     let nn0 = r3_spr(R3_SPT * (v & 1) + 8);
     let split = 0;
-    if (two == 1 || r3_spl_on == 2) && (wmul(cu, rr) > ns || r3_spl_on == 2) && nr0 < R3_SPREG - 200 && nn0 < R3_SPNODE - 16 && d0 < 48 {
+    if (two == 1 || r3_spl_on == 2) && (wmul(cu, rr) > ns || r3_spl_on == 2) && nr0 < R3_SPREG - 200 && nn0 < R3_SPNODE - 16 && d0 < R3_SPDMAX {
         split = 1;
     }
     if r3_spl_on == 2 && (bn & 1) == 1 {
@@ -6691,10 +6715,11 @@ var r3_pl_w: [u64; 16];      // the worker of each child
         r3_nmove = wadd(r3_nmove, 1);
     } else {
         // the deepest prefix with 60% of the unit's samples (12 nibbles
-        // past the unit's at most)
+        // past the unit's at most; nodes above depth R3_SPDMAX, so a
+        // write's route is bounded: r3_sroute)
         let dp = d0;
         let it = 0;
-        while dp < wadd(d0, 12) && dp < 48 && it < 12 fuel 12 {
+        while dp < wadd(d0, 12) && dp < R3_SPDMAX - 1 && it < 12 fuel 12 {
             it = it + 1;
             let c = 0;
             while c < 16 fuel 16 {
