@@ -14,6 +14,10 @@
 //                          and the rest
 //   tlc check0             the same program's safety report (tl0c/safety.tl:
 //                          cost bounds, trap sites, allocation in run)
+//   tlc check0 --suggest   the report, then the annotations each function
+//                          could carry as proven (tl0c/suggest.tl)
+//   tlc check0 --facts     the report, then each function's certificate and
+//                          each file's audit surface (tl0c/suggest.tl)
 //   tlc meter0             one tl0 file's function lines checked, @trusted
 //                          and @legacy (tl0c/checked.tl, scripts/meter.sh)
 //   tlc mem0               the same program's memory bound: per kind, as a
@@ -25,6 +29,8 @@
 //   tlc facts FILE         check, then each op's footprint, cell algebra, cost
 //                          and the states' widths (docs/HILLCLIMB.md,
 //                          "Implemented: facts")
+//   tlc facts --suggest FILE  the same check, then the facts clause of each
+//                          op that has none (tl0c/suggest.tl)
 //   tlc bench              not yet (exit 2)
 //
 // check prints what src/main.rs printed, byte for byte. A parse
@@ -3236,6 +3242,9 @@ fn main() -> u64 {
     if sf_is_check0(cmd) && argc() == 2 {
         return tl0c_check0();
     }
+    if sf_is_check0(cmd) && argc() == 3 && sg_arg(sys_argv(2)) != 0 {
+        return sg_check0(sg_arg(sys_argv(2)));
+    }
     if ds0_is_cmd(cmd) && argc() == 2 {
         return ds0_main();
     }
@@ -3271,6 +3280,9 @@ fn main() -> u64 {
     }
     if tlc_facts_cmd(cmd) && argc() == 3 {
         return tlc_facts();
+    }
+    if tlc_facts_cmd(cmd) && argc() == 4 && sg_arg(sys_argv(2)) == SG_SUGGEST {
+        return sg_facts();
     }
     return tlc_usage();
 }

@@ -1,0 +1,39 @@
+cert t_reset line 11 total default lines 4 traps 1 unproven 0
+cert t_reset line 11 insns inferred 12
+cert t_reset line 11 alloc inferred none
+cert t_reset line 11 rests_on 0 lines 0
+cert t_put line 16 total default lines 9 traps 3 unproven 0
+cert t_put line 16 insns inferred 24
+cert t_put line 16 alloc inferred none
+cert t_put line 16 rests_on 0 lines 0
+cert t_find line 27 total default lines 10 traps 5 unproven 0
+cert t_find line 27 insns inferred 194
+cert t_find line 27 pure_in inferred(Tg)
+cert t_find line 27 alloc inferred none
+cert t_find line 27 rests_on 0 lines 0
+cert second line 39 total default lines 3 traps 2 unproven 0
+cert second line 39 span inferred(p, 16)
+cert second line 39 insns inferred 12
+cert second line 39 alloc inferred none
+cert second line 39 rests_on 0 lines 0
+cert inc line 44 total declared lines 3 traps 2 unproven 0
+cert inc line 44 pre inferred(a <= 18446744073709551614)
+cert inc line 44 insns inferred 12
+cert inc line 44 stage inferred(a: block)
+cert inc line 44 alloc inferred none
+cert inc line 44 rests_on 0 lines 0
+cert peek line 49 total trusted lines 3 traps 1 unproven 0
+cert peek line 49 insns inferred 12
+cert peek line 49 alloc inferred none
+cert peek line 49 rests_on 1 lines 3 peek
+cert charge line 54 total default lines 3 traps 1 unproven 0
+cert charge line 54 insns inferred 14
+cert charge line 54 stage inferred(x: block, y: const)
+cert charge line 54 alloc inferred none
+cert charge line 54 rests_on 0 lines 0
+cert main line 58 total default lines 14 traps 5 unproven 0
+cert main line 58 insns inferred 246
+cert main line 58 alloc inferred none
+cert main line 58 rests_on 1 lines 3 peek
+audit file 0 first t_reset fns 8 trusted_fns 1 trusted_lines 3 unproven 0 surface 3
+audit: files 1 fns 8 surface 3

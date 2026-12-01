@@ -1,0 +1,13 @@
+suggest 11 fn t_reset: @insns(12)
+suggest 16 fn t_put: @insns(24)
+suggest 27 fn t_find: @insns(194)
+suggest 27 fn t_find: @pure_in(Tg)
+suggest 39 fn second: @span(p, 16)
+suggest 39 fn second: @insns(12)
+suggest 44 fn inc: @pre(a <= 18446744073709551614)
+suggest 44 fn inc: @insns(12)
+suggest 44 fn inc: @stage(a: block)
+suggest 54 fn charge: @insns(14)
+suggest 54 fn charge: @stage(x: block, y: const)
+suggest 58 fn main: @insns(246)
+suggest: total 0 span 1 pre 1 insns 7 pure_in 1 stage 2

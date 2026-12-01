@@ -1,0 +1,19 @@
+cert one line 7 total inferred lines 3 traps 1 unproven 0
+cert one line 7 insns inferred 11
+cert one line 7 alloc inferred none
+cert one line 7 rests_on 0 lines 0
+cert get line 11 total inferred lines 6 traps 2 unproven 0
+cert get line 11 insns inferred 14
+cert get line 11 alloc inferred none
+cert get line 11 rests_on 0 lines 0
+cert down line 18 total unchecked lines 6 traps 2 unproven 1
+cert down line 18 insns inferred inf
+cert down line 18 rec inferred
+cert down line 18 alloc inferred none
+cert down line 18 rests_on 0 lines 0
+cert main line 25 total unchecked lines 4 traps 5 unproven 1
+cert main line 25 insns inferred inf
+cert main line 25 alloc inferred none
+cert main line 25 rests_on 0 lines 0
+audit file 0 first one fns 4 trusted_fns 0 trusted_lines 0 unproven 2 surface 2
+audit: files 1 fns 4 surface 2

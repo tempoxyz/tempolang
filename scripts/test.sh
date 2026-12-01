@@ -462,6 +462,14 @@ if [ -f tests/autototal/run.sh ] && want autototal; then
   if TL0C="$TL0C" sh tests/autototal/run.sh > "$T/autototal" 2>&1; then ok autototal; else bad autototal "$(grep FAIL "$T/autototal" | head -3 | tr '\n' ' ')"; fi
 fi
 
+# Annotation suggestions and certificates (tests/suggest/run.sh): tlc check0
+# --suggest and --facts against their goldens, scripts/suggest.sh --apply's
+# round trip (check0 clean, the same ELF, nothing left to suggest) and the
+# tl-ledger facts clauses' (--ledger --apply).
+if [ -f tests/suggest/run.sh ] && want suggest; then
+  if TL0C="$TL0C" sh tests/suggest/run.sh > "$T/suggest" 2>&1; then ok suggest; else bad suggest "$(grep FAIL "$T/suggest" | head -3 | tr '\n' ' ')"; fi
+fi
+
 # Build lists (src-tl/tests/*.files, through scripts/list.sh): every path
 # exists, and no list repeats tl-exec's list instead of saying @exec.
 if want lint/files; then

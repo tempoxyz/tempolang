@@ -1,0 +1,5 @@
+suggest 7 fn one: @total
+suggest 7 fn one: @insns(11)
+suggest 11 fn get: @total
+suggest 11 fn get: @insns(14)
+suggest: total 2 span 0 pre 0 insns 2 pure_in 0 stage 0
