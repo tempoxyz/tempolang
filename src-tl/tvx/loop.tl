@@ -622,7 +622,7 @@ fn tvl_swrite(n: u64) -> u64 {
 fn tvl_assigned(s: u64, b: u64, e: u64) -> u64 {
     let i = b;
     while i < e && i < MAX_TOK - 2 fuel MAX_TOK {
-        if tvs_kind(i) == TK_IDENT && tvs_val(i) == s && tvs_isp(i + 1, P_EQ) {
+        if tvh_kind(i) == TK_IDENT && tvh_val(i) == s && tvh_isp(i + 1, P_EQ) {
             return 1;
         }
         i = i + 1;
@@ -745,7 +745,7 @@ fn tvl_inc_at(t: u64, xs: u64) -> u64 {
     if t >= MAX_TOK - 7 {
         return 0;
     }
-    return tvs_kind(t) == TK_IDENT && tvs_val(t) == xs && tvs_isp(t + 1, P_EQ) && tvs_kind(t + 2) == TK_IDENT && tvs_val(t + 2) == xs && tvs_isp(t + 3, P_PLUS) && tvs_kind(t + 4) == TK_NUM && tvs_val(t + 4) == 1 && tvs_isp(t + 5, P_SEMI);
+    return tvh_kind(t) == TK_IDENT && tvh_val(t) == xs && tvh_isp(t + 1, P_EQ) && tvh_kind(t + 2) == TK_IDENT && tvh_val(t + 2) == xs && tvh_isp(t + 3, P_PLUS) && tvh_kind(t + 4) == TK_NUM && tvh_val(t + 4) == 1 && tvh_isp(t + 5, P_SEMI);
 }
 
 // tl0c's counted-loop lemma (gen.tl t0_counted), re-checked on the tokens:
@@ -757,15 +757,15 @@ fn tvl_counted(c: u64, j: u64, fv: u64) -> u64 {
     if c >= MAX_TOK - 4 || j >= MAX_TOK - 9 || c >= j {
         return 0;
     }
-    if !(tvs_kind(c) == TK_IDENT && tvs_isp(c + 1, P_LT)) {
+    if !(tvh_kind(c) == TK_IDENT && tvh_isp(c + 1, P_LT)) {
         return 0;
     }
-    let xs = tvs_val(c);
+    let xs = tvh_val(c);
     if tvs_local(xs) == 0 {
         return 0;
     }
-    let ck = tvs_kind(c + 2);
-    let cv = tvs_val(c + 2);
+    let ck = tvh_kind(c + 2);
+    let cv = tvh_val(c + 2);
     let bound = 0;
     if ck == TK_NUM {
         bound = cv;
@@ -790,14 +790,14 @@ fn tvl_counted(c: u64, j: u64, fv: u64) -> u64 {
     if bound > fv {
         return 0;
     }
-    if !(c + 3 == j || tvs_isp(c + 3, P_ANDAND)) {
+    if !(c + 3 == j || tvh_isp(c + 3, P_ANDAND)) {
         return 0;
     }
     let d = 0;
     let i = c + 3;
     while i < j fuel MAX_TOK {
-        if tvs_kind(i) == TK_P {
-            let v = tvs_val(i);
+        if tvh_kind(i) == TK_P {
+            let v = tvh_val(i);
             if v == P_LP || v == P_LS {
                 d = wadd(d, 1);
             } else if (v == P_RP || v == P_RS) && d > 0 {
@@ -809,7 +809,7 @@ fn tvl_counted(c: u64, j: u64, fv: u64) -> u64 {
         i = i + 1;
     }
     let b = j + 2;
-    if tvs_isp(b, P_LB) == 0 {
+    if tvh_isp(b, P_LB) == 0 {
         return 0;
     }
     let m = sf_match(b);
@@ -824,19 +824,19 @@ fn tvl_counted(c: u64, j: u64, fv: u64) -> u64 {
     let top = tvl_inc_at(b + 1, xs);
     if top == 0 {
         qx = e - 7;
-        if !(tvs_isp(qx - 1, P_SEMI) || tvs_isp(qx - 1, P_LB) || tvs_isp(qx - 1, P_RB)) {
+        if !(tvh_isp(qx - 1, P_SEMI) || tvh_isp(qx - 1, P_LB) || tvh_isp(qx - 1, P_RB)) {
             return 0;
         }
-        if tvl_inc_at(qx, xs) == 0 || tvs_isp(qx + 6, P_RB) == 0 {
+        if tvl_inc_at(qx, xs) == 0 || tvh_isp(qx + 6, P_RB) == 0 {
             return 0;
         }
     }
     i = b + 1;
     while i < e && i < MAX_TOK - 2 fuel MAX_TOK {
-        if i != qx && tvs_kind(i) == TK_IDENT && tvs_val(i) == xs && (tvs_isp(i + 1, P_EQ) || tvs_isp(i + 1, P_COLON)) {
+        if i != qx && tvh_kind(i) == TK_IDENT && tvh_val(i) == xs && (tvh_isp(i + 1, P_EQ) || tvh_isp(i + 1, P_COLON)) {
             return 0;
         }
-        if top == 0 && tvs_iskw(i, S_CONTINUE) {
+        if top == 0 && tvh_iskw(i, S_CONTINUE) {
             return 0;
         }
         i = i + 1;
@@ -889,8 +889,8 @@ fn tvl_s_cut(a: u64, fz: u64, v: u64) -> u64 {
     let c0 = t + 1;
     let j = c0;
     let w = 0;
-    while w < MAX_TOK && j < MAX_TOK - 4 && tvs_iskw(j, S_FUEL) == 0 fuel MAX_TOK {
-        if tvs_kind(j) == TK_EOF {
+    while w < MAX_TOK && j < MAX_TOK - 4 && tvh_iskw(j, S_FUEL) == 0 fuel MAX_TOK {
+        if tvh_kind(j) == TK_EOF {
             tvs_stop(TSR_SYNTAX);
             return 0;
         }
@@ -902,8 +902,8 @@ fn tvl_s_cut(a: u64, fz: u64, v: u64) -> u64 {
         return 0;
     }
     let fv = 0;
-    let fk = tvs_kind(j + 1);
-    let fs = tvs_val(j + 1);
+    let fk = tvh_kind(j + 1);
+    let fs = tvh_val(j + 1);
     if fk == TK_NUM {
         fv = fs;
     } else if fk == TK_IDENT && fs < SYM_CAP && cn_def[fs] != 0 {
@@ -913,7 +913,7 @@ fn tvl_s_cut(a: u64, fz: u64, v: u64) -> u64 {
         return 0;
     }
     let b = j + 2;
-    if tvs_isp(b, P_LB) == 0 {
+    if tvh_isp(b, P_LB) == 0 {
         tvs_stop(TSR_SYNTAX);
         return 0;
     }

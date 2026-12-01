@@ -67,8 +67,8 @@ id: tl0tv_word
 claim: tl0c's x86-64 code for a function refines the function's tl0 semantics (per function, translation-validated)
 scope: every function of src-tl/exec/word.tl, compiled in its program (rt.tl, word.tl, tests/tl0tv/word_main.tl)
 status: validated
-trusts: tl0tv's statement of tl0's semantics (tl0tv/src.tl) and of the x86 subset (tl0tv/mach.tl), the shared decoder x86dec.tl, the term rewrites (tl0tv/term.tl), the bit-blaster (tl0tv/blast.tl), the RUP checker in tl0tv/sat.tl (the CDCL search is not trusted), the checker's entry facts, seed/tlc compiling tl0tv; a row is stale (refused) once the function, a callee, tl0c's sources or the seed change
-tcb: src-tl/tl0tv/src.tl src-tl/tl0tv/mach.tl src-tl/tl0tv/term.tl src-tl/tl0tv/blast.tl src-tl/tl0tv/sat.tl src-tl/x86dec.tl
+trusts: tl0tv's statement of tl0's semantics (tl0tv/src.tl) and of the x86 subset (tl0tv/mach.tl), the shared decoder x86dec.tl, the token reading and operator precedence it shares with tvx (tvshare.tl), the term rewrites (tl0tv/term.tl), the bit-blaster (tl0tv/blast.tl), the RUP checker in tl0tv/sat.tl (the CDCL search is not trusted), the checker's entry facts, seed/tlc compiling tl0tv; a row is stale (refused) once the function, a callee, tl0c's sources or the seed change
+tcb: src-tl/tl0tv/src.tl src-tl/tl0tv/mach.tl src-tl/tl0tv/term.tl src-tl/tl0tv/blast.tl src-tl/tl0tv/sat.tl src-tl/x86dec.tl src-tl/tvshare.tl
 measure: sh scripts/claims.sh --tl0tv-count
 reproduce: sh scripts/claims.sh --tl0tv (runs scripts/tl0tv.sh, rewrites docs/claims/tl0tv.tsv)
 
@@ -76,8 +76,8 @@ id: tvx_disk3
 claim: tl0c's x86-64 code for the disk3 validator's functions refines their tl0 semantics (per function, translation-validated)
 scope: every function of the disk3 validator's build0 input (scripts/node-devnet/build-validator.sh STATE_FILES=disk3)
 status: validated
-trusts: tvx's semantics of tl0 and x86 (src-tl/tvx/src.tl, x86s.tl, check.tl), its rewrites (tvx/term.tl), the checker facts the strict count does not assume, seed/tlc
-tcb: src-tl/tvx/src.tl src-tl/tvx/x86s.tl src-tl/tvx/check.tl src-tl/tvx/term.tl
+trusts: tvx's semantics of tl0 and x86 (src-tl/tvx/src.tl, x86s.tl, check.tl, and the token reading and operator precedence it shares with tl0tv, tvshare.tl), its rewrites (tvx/term.tl), the checker facts the strict count does not assume, seed/tlc
+tcb: src-tl/tvx/src.tl src-tl/tvx/x86s.tl src-tl/tvx/check.tl src-tl/tvx/term.tl src-tl/tvshare.tl
 measure: if [ -s "$CL/meter.out" ]; then awk '$1 == "tvx" || $1 == "tvx_strict" || $1 == "tvx_share" { printf "%s %s %s; ", $1, $2, $3 } END { printf "\n" }' "$CL/meter.out"; else echo "not measured here (scripts/claims.sh --cache meter runs scripts/meter.sh)"; fi
 reproduce: sh scripts/tvx.sh
 

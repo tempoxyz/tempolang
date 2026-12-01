@@ -273,8 +273,8 @@ var tvi_bufa: u64;      // and address
         }
         if k == bp {
             let t = tvs_tp;
-            let s = tvs_val(t);
-            if tvs_kind(t) != TK_IDENT || s >= SYM_CAP || gv_def[s] == 0 {
+            let s = tvh_val(t);
+            if tvh_kind(t) != TK_IDENT || s >= SYM_CAP || gv_def[s] == 0 {
                 tvs_stop(TSR_INTR);
                 return 0;
             }

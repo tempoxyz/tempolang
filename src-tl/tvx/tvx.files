@@ -34,6 +34,7 @@ tl0c/checked.tl
 tl0c/infer.tl
 tl0c/pure.tl
 tl0c/own.tl
+tvshare.tl
 tvx/term.tl
 tvx/path.tl
 tvx/x86s.tl

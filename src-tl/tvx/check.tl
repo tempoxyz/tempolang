@@ -373,27 +373,6 @@ fn tvc_verdict() -> u64 {
     return 0;
 }
 
-@total fn tvc_putmsg(r: u64) -> u64 {
-    let k = 0;
-    let i = 0;
-    while i < 128 fuel 128 {
-        let c = tvc_fmsgs[i];
-        if c == 0 {
-            return 0;
-        }
-        if c == '|' {
-            k = wadd(k, 1);
-            if k > r {
-                return 0;
-            }
-        } else if k == r {
-            put(c);
-        }
-        i = i + 1;
-    }
-    return 0;
-}
-
 const TVC_MAXP = 4096;
 
 // Function i's result: 0 ok (tvc_paths, tvc_assumed), 1 skip, 2 fail.
@@ -532,7 +511,7 @@ fn tvc_putskip() -> u64 {
         put('r');
         put('c');
         put('-');
-        tvs_rname(tvc_ov[1]);
+        tvh_putsel(bufaddr(tvs_msgs), 256, tvc_ov[1]);
         if tvc_ov[1] == TSR_INTR && tvs_isym != 0 {
             put('-');
             tvx_put_sym(tvs_isym);

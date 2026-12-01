@@ -874,9 +874,9 @@ fn tve_runslice(f: u64) -> u64 {
     let ts = 0;
     let t = b + 1;
     while t < e && t < MAX_TOK - 2 && ts == 0 fuel MAX_TOK {
-        if tvs_iskw(t, S_LET) && tvs_kind(t + 1) == TK_IDENT && tvs_val(t + 1) == sf {
+        if tvh_iskw(t, S_LET) && tvh_kind(t + 1) == TK_IDENT && tvh_val(t + 1) == sf {
             let u = t;
-            while u < e && u < MAX_TOK && tvs_isp(u, P_SEMI) == 0 fuel MAX_TOK {
+            while u < e && u < MAX_TOK && tvh_isp(u, P_SEMI) == 0 fuel MAX_TOK {
                 u = u + 1;
             }
             ts = u + 1;
@@ -886,7 +886,7 @@ fn tve_runslice(f: u64) -> u64 {
     let te = 0;
     t = ts;
     while ts != 0 && t < e && t < MAX_TOK - 2 && te == 0 fuel MAX_TOK {
-        if tvs_iskw(t, S_IF) && tvs_kind(t + 1) == TK_IDENT && tvs_val(t + 1) == st {
+        if tvh_iskw(t, S_IF) && tvh_kind(t + 1) == TK_IDENT && tvh_val(t + 1) == st {
             te = t;
         }
         t = t + 1;

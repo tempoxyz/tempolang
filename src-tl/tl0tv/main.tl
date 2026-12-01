@@ -97,7 +97,7 @@ var tl0tv_quiet: u64;
 }
 @total fn tl0tv_puth(v: u64) -> u64 {
     if tl0tv_quiet == 0 {
-        tvt_put_hex(v);
+        tvh_put_hex(v);
     }
     return 0;
 }
@@ -1380,7 +1380,7 @@ fn main() -> u64 {
     }
     read_all();
     tl0tv_compile();
-    tvq_index_fns();
+    tvh_index_fns();
     tvp_globals();
     let trap = tl0tv_pos(t0_g_trap);
     let i = 0;

@@ -1787,7 +1787,7 @@ var tvc_seen: [u8; MAX_FN];
         if tvc_tkind(t) == TK_IDENT && tvc_isp(wadd(t, 1), P_LP) {
             let s = tvc_tval(t);
             if s < SYM_CAP && fn_def[s] != 0 {
-                let f1 = tvq_fidx[s];
+                let f1 = tvh_fidx[s];
                 if f1 != 0 && f1 <= MAX_FN && tvc_hl(dep - 1, f1 - 1) {
                     return 1;
                 }

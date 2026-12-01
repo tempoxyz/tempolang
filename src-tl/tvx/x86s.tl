@@ -874,24 +874,6 @@ fn tvx86_put_sym(s: u64) -> u64 {
     return 0;
 }
 
-// v in hex, at least d digits (d <= 16).
-fn tvx86_put_hex(v: u64, d: u64) -> u64 {
-    let n = 16;
-    while n > 1 && n > d && ((v >> ((n - 1) * 4)) & 15) == 0 fuel 16 {
-        n = n - 1;
-    }
-    while n > 0 fuel 16 {
-        n = n - 1;
-        let x = (v >> ((n * 4) & 63)) & 15;
-        if x < 10 {
-            put('0' + x);
-        } else {
-            put('a' + x - 10);
-        }
-    }
-    return 0;
-}
-
 // The bytes of code p.. up to n of them (to lim), as hex pairs.
 fn tvx86_put_bytes(p: u64, n: u64, lim: u64) -> u64 {
     if p >= ASM_CAP {
@@ -906,7 +888,7 @@ fn tvx86_put_bytes(p: u64, n: u64, lim: u64) -> u64 {
         if i > 0 {
             put(' ');
         }
-        tvx86_put_hex(asm_code[q], 2);
+        tvh_hex(asm_code[q], 2);
         i = i + 1;
     }
     return 0;
@@ -2226,7 +2208,7 @@ fn tvx86_run(i: u64) -> u64 {
         if tvx86_tron != 0 {
             put(' ');
             put(' ');
-            tvx86_put_hex(wsub(pc, a), 4);
+            tvh_hex(wsub(pc, a), 4);
             put(':');
             put(' ');
             tvx86_put_bytes(pc, l, b);

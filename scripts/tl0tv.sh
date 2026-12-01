@@ -57,7 +57,7 @@ mkdir -p "$OUT"
 # links (all but tl0c/compile.tl, the build0 driver, and tl0c/suggest.tl,
 # tlc's suggestions, which call tlc.tl's diagnostics).
 TL0CM=$(sed -n -e '/^tl0c\/compile\.tl$/d' -e '/^tl0c\/suggest\.tl$/d' -e '/^tl0c\//p' -e '/^x86dec\.tl$/p' -e '/^wasm\//p' seed/FILES | sed "s|^|$S/|" | tr '\n' ' ')
-TL0TV="$S/rt.tl $S/sys.tl $S/x86.tl $S/elf.tl $TL0CM$S/tl0tv/term.tl $S/tl0tv/path.tl $S/tl0tv/sat.tl $S/tl0tv/blast.tl $S/tl0tv/src.tl $S/tl0tv/mach.tl $S/tl0tv/super.tl $S/tl0tv/cut.tl $S/tl0tv/main.tl"
+TL0TV="$S/rt.tl $S/sys.tl $S/x86.tl $S/elf.tl $TL0CM$S/tvshare.tl $S/tl0tv/term.tl $S/tl0tv/path.tl $S/tl0tv/sat.tl $S/tl0tv/blast.tl $S/tl0tv/src.tl $S/tl0tv/mach.tl $S/tl0tv/super.tl $S/tl0tv/cut.tl $S/tl0tv/main.tl"
 SAT="$S/rt.tl $S/tl0tv/sat.tl tests/tl0tv/sat.tl"
 
 build() {

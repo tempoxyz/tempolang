@@ -155,7 +155,7 @@ fn main() -> u64 {
         if xc_uk[k] != 0 {
             put('u');
             xc_word('n', 'k', ':');
-            tvx86_put_hex(wsub(xc_uk[k], 1), 8);
+            tvh_hex(wsub(xc_uk[k], 1), 8);
             put(' ');
             put_num(xc_un[k]);
             put(' ');
