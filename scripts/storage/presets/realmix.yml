@@ -36,6 +36,11 @@
 # never its own sponsor). realmix-setup.yml funds the sponsors and the three
 # pools; load.sh runs it once per node before the phases (the split setup), so
 # the workload itself has no setup and runs with any TXGEN_PIPES.
+# Recipients are uniform over every holder, the pessimistic case kept on
+# purpose: xe's account index (never freed) must cover them, so
+# scripts/engine/xe_box.sh runs this preset with TL_XE_ACCTS at least
+# 2097152 (REALMIX_XE_ACCTS); at 262,144 hot transfers past the first
+# seconds ran in the general segment.
 # valid_for_secs over 30 s on 2D and protocol nonces needs txgen with
 # valid_before on those lanes (TXGEN_REF in scripts/storage/stage100.sh).
 chain_id: 1337
