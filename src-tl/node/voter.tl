@@ -242,7 +242,14 @@ var vt_nv_t: u64;
 // next vt_at executes it again (vt_n_dsfail: never on a healthy node,
 // tests/node/tlnet/verify_net.sh checks it).
 var vt_ds_want: u64;
-var vt_ds: u64;             // 1: block vt_ds_d executed on the state, not sealed yet
+// Open: block vt_ds_d executed on the state, not sealed yet (one at a time;
+// vt_settle seals it).
+machine VtDs {
+    None, Open = 1;
+    None -> Open;
+    Open -> None;
+}
+var vt_ds: VtDs;
 var vt_ds_d: [u8; 32];
 var vt_ds_reached: u64;     // its imp_exec_reached (vt_rx_save)
 var vt_ds_t: u64;           // when it was left open (us)
@@ -2214,10 +2221,10 @@ fn vt_ad_save() -> u64 {
 // sealed (an overlay no slot names would never be pruned); that and a seal
 // that fails count in vt_n_dsfail. 1 when a block was open.
 fn vt_settle(site: VtSite) -> u64 {
-    if vt_ds == 0 {
+    if vt_ds == VtDs.None {
         return 0;
     }
-    vt_ds = 0;
+    vt_ds = VtDs.None;
     let t0 = imp_now_us();
     vt_ds_gap = wsub(t0, vt_ds_t);
     vt_ds_site = site;
@@ -2313,9 +2320,10 @@ fn vt_settle(site: VtSite) -> u64 {
             return e;
         }
         let q2 = vt_nv(13, t1);
-        if ov == 1 && mark == 1 && vt_ds_want == 1 && i + 1 == n {
-            // sealed after the vote (vt_settle)
-            vt_ds = 1;
+        if ov == 1 && mark == 1 && vt_ds_want == 1 && i + 1 == n && vt_ds == VtDs.None {
+            // sealed after the vote (vt_settle; never with one open: every
+            // reader of the state settles first)
+            vt_ds = VtDs.Open;
             mem_copy(bufaddr(vt_ds_d), vt_dg(c), 32);
             vt_ds_reached = imp_reach_word();
             vt_ds_t = imp_now_us();
@@ -2436,7 +2444,7 @@ var vt_pd: [u8; 32];             // vt_prune: an overlay digest
     }
     let e = vt_at(n, 1, 1);
     q = imp_now_us();
-    if vt_ds == 0 {
+    if vt_ds == VtDs.None {
         vt_rewind_lazy();           // its overlays stay applied (vt_at rewound a failure)
     }
     vt_nv(17, q);
