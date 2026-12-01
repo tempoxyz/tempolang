@@ -479,6 +479,16 @@ fn xin_start() -> u64 {
     flush();
     na_eflush();
     if vr_fr_n == 0 {
+        // no RPC hold wait (node/rpc_fw.tl fw_hold, rfr_hold_ms, read by
+        // the workers forked below): while the hold is on, a request xe's
+        // intake does not take is refused "txpool is full" at once, before
+        // decode, as a hot one is at admission's pool bound (xin_fw_try);
+        // held, it stalled the connection's hot requests behind it, and a
+        // transaction whose valid_before passed in the hold was refused
+        // after it all the same
+        if xin_on == 1 {
+            rfr_hold_ms = 0;
+        }
         // they read no state: forked without it (node/val_harness.tl)
         vh_fork_idle(1);
         vr_fr_n = rfr_start(vr_fr_k);

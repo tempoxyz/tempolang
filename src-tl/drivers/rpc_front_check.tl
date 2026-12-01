@@ -2,7 +2,12 @@
 // Stdin is the funded rpc_pool genesis. argv: port, control pipe read fd.
 // H/U force hold/unhold without changing production thresholds; S reports
 // ring/admission counters (the last: calls admitted with the worker's
-// sender), Q exits. No blocks are built or workers renewed.
+// sender), Q exits. T runs the validator's hold step (node/val_rpc.tl
+// vr_hold_tick, TL_RPC_HOLD's count and hysteresis) and reports whether it
+// holds, the front workers' hold word and the waiting count; D takes one
+// live entry out of the mempool, as a block that included it does, and
+// reports the live count left (tests/node/rpc_front/hold.py). No blocks are
+// built or workers renewed.
 var fc_ctl: [u8; 8];
 var fc_poll: [u8; 8];
 var fc_bhb: [u8; 64];       // the 64 bytes bh points at
@@ -23,6 +28,18 @@ fn fc_dec(arg: u64) -> u64 {
     return n;
 }
 fn node_gossip_tx(p: u64, n: u64) -> u64 { return 0; }
+// One live mempool entry dropped (D), as a block that included it drops it.
+fn fc_drop_one() -> u64 {
+    let s = 0;
+    while s < MP_N fuel MP_N {
+        if mp_st[s] != MpState.Free {
+            mp_drop(s);
+            return 1;
+        }
+        s = s + 1;
+    }
+    return 0;
+}
 fn dw_announce(p: u64, n: u64, h32: u64) -> u64 { return 0; }
 fn main() -> u64 {
     let port = fc_dec(1);
@@ -99,7 +116,17 @@ fn main() -> u64 {
             if cmd == 'Q' { break; }
             if cmd == 'H' { rfr_hold_set(1); }
             if cmd == 'U' { rfr_hold_set(0); }
+            if cmd == 'D' { fc_drop_one(); }
+            if cmd == 'T' { vr_hold_tick(); }
             put(cmd);
+            if cmd == 'T' {
+                put(' '); put_num(vr_hold);
+                put(' '); put_num(load64(rfr_hdr(63)));
+                put(' '); put_num(vrh_cnt);
+            }
+            if cmd == 'D' {
+                put(' '); put_num(mp_live);
+            }
             if cmd == 'S' {
                 put(' '); put_num(vr_n_fr);
                 put(' '); put_num(rfr_hold_sum(16));
