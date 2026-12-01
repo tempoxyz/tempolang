@@ -55,6 +55,11 @@ fn sr3_post() -> u64 {
     return 0;
 }
 
+// No pool shared with r3's workers (store/state.tl's loads).
+@total fn sr3_reshare() -> u64 {
+    return 0;
+}
+
 // The tries are the root's already.
 @total fn sr3_mm_cur() -> u64 {
     return 0;
