@@ -20,7 +20,10 @@ JITCK_LAST=1
 . "$S/node/sources.sh" > /dev/null
 # snapshots (P / U lines) need the full state
 # and so do asynchronous state roots (D line)
-case " $ST " in *"/state_full.tl "*) SNAP="$S/node/snap.tl $S/store/trie_async.tl";; *) SNAP="$S/node/snap_stub.tl $S/store/trie_async_stub.tl";; esac
+# SNAP_FILES overrides them for a state backend outside src-tl (an embedder
+# passing its own STATE_FILES list, such as tempoflare's store)
+if [ -n "${SNAP_FILES:-}" ]; then SNAP=$SNAP_FILES; else
+case " $ST " in *"/state_full.tl "*) SNAP="$S/node/snap.tl $S/store/trie_async.tl";; *) SNAP="$S/node/snap_stub.tl $S/store/trie_async_stub.tl";; esac; fi
 # the JSON-RPC (node/rpc*.tl; "H <port>" / "J <request>" lines)
 . "$S/node/rpc_files.sh"
 RPC="$RPC_FILES $S/node/rpc_sink_none.tl"

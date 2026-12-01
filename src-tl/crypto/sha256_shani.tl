@@ -16,6 +16,10 @@
 
 @total
 fn sha256_use_shani() -> u64 {
+    // wasm: no generated code, the tl0 path (tl0c/parse.tl TL_WASM)
+    if TL_WASM != 0 {
+        return sha256_use_generic();
+    }
     if xjn_have() != 1 {
         s2_jit_fn = 0;
         return 0;
@@ -41,6 +45,10 @@ fn sha256_use_x86() -> u64 {
 // The fastest generated code the CPU runs: SHA-NI (returns 2), else the
 // plain x86-64 rounds (returns 1).
 fn sha256_use_jit() -> u64 {
+    // wasm: no generated code, the tl0 path (tl0c/parse.tl TL_WASM)
+    if TL_WASM != 0 {
+        return sha256_use_generic();
+    }
     if sha256_use_shani() == 1 {
         return 2;
     }

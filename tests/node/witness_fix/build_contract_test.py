@@ -411,7 +411,8 @@ class ParserInputHandoff(unittest.TestCase):
         self.assertEqual(re.findall(r'\bwf_capture\s*=(?!=)\s*([^;]+);', source), ['rt_alloc(WF_CAPTURE_MAP)'])
         self.assertIn('const WF_CAPTURE_MAP = 276824072;', source)
         self.assertGreaterEqual(276824072, 268435456 + 8388608)
-        self.assertIn('const JS_CAP = 268435456;', source)
+        # 256 MiB on x86 (TL_WASM 0); wasm's static memory takes 64 MiB
+        self.assertIn('const JS_CAP = 268435456 - TL_WASM * (268435456 - 67108864);', source)
         self.assertIn('const WF_CAP = 8388608;', source)
         self.assertIn('@span(return, JS_CAP) fn js_ib()', source)
         self.assertIn('@span(return, JS_CAP) fn j_ib()', source)
