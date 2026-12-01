@@ -218,7 +218,7 @@ function, after enum.tl has made each match an if chain.
 | error | what it rejects |
 |---|---|
 | 260 | a malformed machine: a line that is neither `A -> B \| C;` nor `* -> B;`, an unknown state in a line, a state or an edge declared twice, more than 64 states, no state of value 0 |
-| 261 | a store into a place of anything but one of its machine's states: a number, a computed value, another place's state, a cast `Phase(x)`, a call's result |
+| 261 | a store into a place of anything but one of its machine's states, or a parameter or local of the same machine: a number, a computed value, a global place's state, a cast `Phase(x)`, a call's result, another machine's parameter |
 | 262 | an illegal transition: `place = Phase.B` where some state the place may hold at that point has no edge to B (`A -> A` only when declared) |
 | 263 | a copy: a place read anywhere but as an operand of `==` or `!=` with one of its states inside an if's or a while's condition, as a match scrutinee, or lent (below) (no `let x = place`, no `let ok = place == Phase.A`, no returning or arithmetic, no passing but lending): a decision is made on the live state, never on a stale copy |
 | 264 | a call of a function declared `@state(place, ...)` where the place may hold a state outside the declared set |
@@ -236,6 +236,12 @@ parameter or global, or `sv_st[3]`):
   continue, a call that never returns) only the else's states go on;
 - after `place = Phase.B`: {B}; a store into `sv_st[j]` may reach
   `sv_st[i]` (B joins its states) unless both are different numbers;
+- `place = x` (or `let y: Phase = x;`), x a parameter or local of type
+  Phase: x's known states, each checked as a transition from each state
+  the place may hold (262 names the first pair with no edge), so
+  `if x == Phase.Idle { return 1; } pp_phase = x;` stores the rest; the
+  place then holds x's states (tests/machine ok_store_param,
+  reject_store_param, reject_store_param_other);
 - an assignment to an index name forgets its slots' states;
 - after a call: its states joined with the states the callee may store
   there, itself or through its callees (its stored-state summary, mc_mods:
