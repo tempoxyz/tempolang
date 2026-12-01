@@ -1047,6 +1047,28 @@ var vd_fast: u64;               // argument 16: 1 the merges take the records un
 var vd_fcan: u64;               // canary 48: NODE hashes wrong, 49: counts wrong
 var vd_fwords: [u8; 80] = "v2_dst flat installs=| checks=| taken=| dropped=| full=|";
 var vd_jwords: [u8; 48] = "v2_dst join joins=| edge=| fs_chunks=|";
+var vd_fawords: [u8; 32] = "v2_dst fadv given=| refused=|";
+
+// "v2_dst fadv given= refused=" (TL_V2_FADV=1, store/v2.tl v2_fadv_stat):
+// this process's readahead advices on the datadir file, and those the
+// kernel refused.
+fn vd_fadv_line() -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < 2 fuel 2 {
+        while i < 32 && vd_fawords[i] != '|' && vd_fawords[i] != 0 fuel 32 {
+            put(vd_fawords[i]);
+            i = i + 1;
+        }
+        if i < 32 {
+            i = i + 1;
+        }
+        put_num(v2_fadv_stat(k));
+        k = k + 1;
+    }
+    put(10);
+    return 0;
+}
 
 fn vd_jword(k: u64) -> u64 {
     let i = 0;
@@ -4632,6 +4654,9 @@ fn main() -> u64 {
         vd_jword(2);
         put_num(v2x_nchunks(V2Idx.Fs));
         put(10);
+    }
+    if v2_fadv_on() == 1 {
+        vd_fadv_line();
     }
     vd_word(0);
     put(vd_mode);

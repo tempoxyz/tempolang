@@ -1209,6 +1209,11 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   the whole merge child. At 150k tx/s offered on bloat75gf, TL_D3_MERGE_K does not set the cadence: the
   layer-byte trigger (layer bytes above half the 1 GiB budget, v2l_bytes > budget/2) forks a merge every
   ~13-14 layers whether K is 32 or 96.
+- **No readahead on the datadir file** (TL_V2_FADV=1, default 0 until a box A/B; docs/DISK_NODE.md 9.3):
+  POSIX_FADV_RANDOM on state.v2's descriptor after each open, before anything forks, so the merge's reads,
+  the warmer's and the readers' bring only the 4 KiB pages they ask for instead of the
+  device's readahead window (read_ahead_kb on an md array can be 2 MiB). The stager's children inherit it
+  with the descriptor. scripts/engine/mio_ab.sh's RA_KB=n arm word sets the devices' readahead instead.
 - **The ring resident** (TL_D3X_RING=N MiB, 64..1024, default the record budget's MiB / 16 within 512..1024:
   640 at 10 GiB; 0: given back as above). One block's entries and the kept chain must fit in it
   (`d3x_room` exits 95 when they cannot), so a node whose blocks carry many more transactions than the
