@@ -40,9 +40,16 @@ var v3k_l: u64;                   // V3K_B
 var v3k_ht: u64;                  // V3K_HB
 @capacity(16384, drop) var v3k_n: u64;
 var v3k_misses: u64;              // keys dropped: the list was full
-var v3k_nres: u64;                // 1: the nonce ring and seen set are resident
-                                  // (disk2's v2q_*, node/state_disk2_hot.tl):
-                                  // v3k_expiring and v3k_ring add nothing
+// The nonce ring and seen set: read ahead with the keys, or resident
+// (disk2's v2q_*, node/state_disk2_hot.tl): v3k_expiring and v3k_ring add
+// nothing. Each block (and the mempool process per transaction) sets it
+// afresh.
+machine V3kNonce {
+    Streamed, Resident;
+    * -> Streamed;
+    * -> Resident;
+}
+var v3k_nres: V3kNonce;
 var v3k_pre: [u8; 64];            // a mapping's preimage
 var v3k_sl: [u8; 32];
 var v3k_a: [u8; 32];              // an address built here (20 bytes)
@@ -294,7 +301,7 @@ fn v3k_hset(c: u64, v: u64) -> u64 {
 // The expiring nonce hash h (keccak256(encode_for_signing || sender)):
 // expiring_nonce_seen[h].
 @span(h, 32) fn v3k_expiring(h: u64) -> u64 {
-    if v3k_nres == 1 {
+    if v3k_nres == V3kNonce.Resident {
         return 0;
     }
     return v3k_map(v3k_nonce(), h, 32, V3K_NONCE_SEEN);
@@ -317,7 +324,7 @@ fn v3k_hset(c: u64, v: u64) -> u64 {
 // the pointer, the ring slots (whose old hashes' seen entries are a second
 // read, v3k_expiring of each).
 fn v3k_ring(ptr: u64, n: u64) -> u64 {
-    if v3k_nres == 1 {
+    if v3k_nres == V3kNonce.Resident {
         return 0;
     }
     v3k_fixed(v3k_nonce(), V3K_NONCE_PTR);

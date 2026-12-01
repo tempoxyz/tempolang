@@ -81,7 +81,16 @@ var d3pf_m13: [u8; 16] = " batch reads ";
 var d3pf_m14: [u8; 16] = " store a/s ";
 var d3pf_m15: [u8; 16] = " again/drop ";
 // admission's prefetch (the split mempool process; d3pf_admit)
-var d3pf_sd: u64;                  // 1 (the validator): the side table is up, misses and batches ask it first
+// The side table (the validator): up, so misses and batches ask it first;
+// the mempool process turns it off (d3pf_ainit). d3pf_init (@once) sets it
+// without a test, so Up's edge to itself is declared.
+machine D3pfSide {
+    Off, Up;
+    Off -> Up;
+    Up -> Up;
+    * -> Off;
+}
+var d3pf_sd: D3pfSide;
 var d3pf_blk: u64;                 // TL_V3_PF_BLK (default 1): 0 derives no keys at block begin
 var d3pf_bkey: [u8; 16] = "TL_V3_PF_BLK=";
 // TL_V3_PF_ADM (default 1): what the split mempool process's reads ahead feed.
@@ -244,7 +253,7 @@ fn d3pf_open() -> u64 {
         v3p_side_init();
         v3p_open_epoch();
         v3p_sfirst = 1;
-        d3pf_sd = 1;
+        d3pf_sd = D3pfSide.Up;
         // tests/node/state_disk3's canary (TL_V3_PF=9 in the test builds,
         // tests/d3_canary.tl): the side table's rule not applied
         d3t_pf_side(d3pf_on);
@@ -447,7 +456,7 @@ fn d3pf_line() -> u64 {
     put_num(d3_n_store_a);
     d3_say(bufaddr(d3pf_m7), 8);
     put_num(d3_n_store_s);
-    if d3pf_sd == 1 {
+    if d3pf_sd == D3pfSide.Up {
         d3_say(bufaddr(d3pf_m10), 16);
         put_num(d3pf_xa);
         d3_say(bufaddr(d3pf_m7), 8);
@@ -513,9 +522,9 @@ fn d3pf_tick() -> u64 {
     }
     // the ring and seen set held resident (node/state_disk3_hot.tl answers
     // their misses without IO): their keys are not read ahead
-    v3k_nres = 0;
+    v3k_nres = V3kNonce.Streamed;
     if d3h_st == 1 {
-        v3k_nres = 1;
+        v3k_nres = V3kNonce.Resident;
     }
     v3k_reset();
     v3k_block_fees(coinbase, v3k_c20(0x20c00000, 0));
@@ -526,7 +535,7 @@ fn d3pf_tick() -> u64 {
             let tx = wadd(t0, k);
             if v3k_from_tx(tx, d3pf_snd(senders, k)) == 1 {
                 ne = wadd(ne, 1);
-                if v3k_nres == 0 {
+                if v3k_nres == V3kNonce.Streamed {
                     if v3k_exph(tx, d3pf_snd(senders, k), bufaddr(d3pf_h)) == 1 {
                         v3k_expiring(bufaddr(d3pf_h));
                     }
@@ -621,7 +630,7 @@ fn d3pf_tick() -> u64 {
 // (the validator, node/state_disk3.tl's d3_acct): 0 none (read the store),
 // 1 absent, 2 present (its record at out, v2_account's layout).
 @span(addr20, 20, out, 136) fn d3pf_side_acct(addr20: u64, out: u64) -> u64 {
-    if d3pf_sd == 0 {
+    if d3pf_sd == D3pfSide.Off {
         return 0;
     }
     let hk = bufaddr(d3pf_hk);
@@ -636,7 +645,7 @@ fn d3pf_tick() -> u64 {
 // The same for slot (addr20, slot32) (d3_slot, a slot the store must
 // answer): 1 with its value at v, else 0 (v untouched: read the store).
 @span(addr20, 20, slot32, 32, v, 32) fn d3pf_side_slot(addr20: u64, slot32: u64, v: u64) -> u64 {
-    if d3pf_sd == 0 {
+    if d3pf_sd == D3pfSide.Off {
         return 0;
     }
     let hk = bufaddr(d3pf_hk);
@@ -667,7 +676,7 @@ fn d3pf_tick() -> u64 {
     v2d_batch_open();
     v3p_warm = 1;
     v3p_sfirst = 0;
-    d3pf_sd = 0;
+    d3pf_sd = D3pfSide.Off;
     d3pf_aready = 1;
     return 0;
 }
@@ -705,7 +714,7 @@ var d3pf_apend: u64;               // transactions in the list since the last fl
     if v3k_n >= D3PF_FLUSH || d3pf_apend >= D3PF_ATX {
         d3pf_aflush();
     }
-    v3k_nres = 1;
+    v3k_nres = V3kNonce.Resident;
     if v3k_from_tx(t, a20) == 1 {
         // an expiring nonce: its seen[h] is new, so absent (the resident
         // seen set answers only hashes it holds, node/state_disk3_hot.tl):
@@ -885,7 +894,7 @@ fn d3pf_aline() -> u64 {
     v3p_warm = 0;
     v3p_sfirst = 0;
     d3pf_kblk = wadd(d3pf_kblk, 1);
-    v3k_nres = 1;
+    v3k_nres = V3kNonce.Resident;
     v3k_reset();
     v3k_block_fees(coinbase, v3k_c20(0x20c00000, 0));
     let k = k0;
