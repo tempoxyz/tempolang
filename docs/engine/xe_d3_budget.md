@@ -48,6 +48,8 @@ cap is the senders' answered rate (55-57k offered against 2,000 in-flight slots)
 
 ## Changes
 
+- 2026-12-01, TL_V2_RDLEAN on by default with TL_XE_SRC=1: the validator's view parses its tries lean (no summaries, no TT page setup; 225 of 229 advance samples were v2_trie_new). At 10 GiB, N=3: parse on L 0.42 -> 0.011 s a 30 s run, view advances 0.42-0.49 -> 0.012 s; tx/s no loss (95,138 -> 95,707); Rust all_ok 209/209 (docs/REAL_STATE.md). Block begin's view advance on L is now ~0.004 us/tx, from 1.05.
+
 - 2026-12-01, TL_D3R_SXOWN on by default with TL_XE_SRC=1: at 10 GiB every view advance installs an index bank (fallbacks 8 -> 0-2 a run), L's index time 0.30 -> 0.001-0.11 s a 30 s run (~0.1 us/tx); tx/s no loss (93,151 -> 94,331, N=3); Rust all_ok 206/206 (docs/REAL_STATE.md). Left on the advance: the meta chain's parse, ~0.15 us/tx at 10 GiB.
 
 - 2026-11-30, TL_D3X_VSCAN (on by default with TL_XE_SRC=1; with cb0f18586's kept child view on main 44da217aa, N=3: 92,713 -> 97,329 tx/s, +5.0%, Rust all_ok 204/204): the validator's view keeps no layer union, so a block-begin advance stops re-merging every live layer. On one m4-metal-large, bloat1gf, 150k, N=3 interleaved: view advances on L 1.44-1.89 -> 0.11 s a 30 s run (~0.55 -> 0.04 us/tx), d3x_pre ~0.44 -> 0.03 us/tx, included 94,622 -> 101,191 tx/s (+6.9%), p99 block 523-579 -> 428 ms; Rust 1.19.0 all_ok over 207 blocks (docs/REAL_STATE.md). Left on the advance: the meta chain's parse and the index install.

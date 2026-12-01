@@ -293,6 +293,32 @@ child: 2.25), but a lone validator loses 25-28%: the post (21 ms), the worker's 
 serial on its critical path where the inline build took ~200 ms. Details, perf and the store-side asks: docs/engine/disk3.md
 section 12, "The persistent build worker".
 
+## xe over disk3 at 10 GiB: the validator's view parses its tries lean (TL_V2_RDLEAN on with xe intake, 2026-12-01)
+
+**With the index banks serving every advance (TL_D3R_SXOWN), L's view advance at 10 GiB was the meta chain's parse, and
+the parse was v2_trie_new's fresh-trie setup. A lean index-only reader (TL_V2_RDLEAN=1, now the default with
+TL_XE_SRC=1) skips it: the parse on L falls from 0.42 s to 0.011 s a 30 s run (view advances 0.42-0.49 -> 0.012 s), and
+included tx/s show no loss (medians 95,138 -> 95,707, +0.6%, within noise).**
+Profile first: perf record -g on the node's CPUs 0-7 for 20 s mid-load (bloat10gf, 150k, main, default knobs; symbols from
+the bundle's .syms by scripts/prof.sh's mapping). Of 229 samples under d3x_advance, 227 are in v2_parse and 225 of those in
+v2_trie_new, which zeroes each trie's summaries and fills its TT pages (v2_parse writes every TT page right after);
+v2_load_chain (the meta pages' reads) is 2. An index-only reader never reads summaries (only the root, commit and fix paths
+do), so a lean reader skips both; store/v2.tl's v2_sp halts in a process that made a trie lean.
+A/B: one m4-metal-large (AMS), clock gate 4,059-4,060 MHz on every row (msr module loaded), xe_box.sh d3run at a25b12e9
+(main plus the knob), bloat10gf, 150k offered, the run arguments of the sections below, TL_V2_RDLEAN=0 or 1, three rounds
+interleaved. memory.events 0/0/0, cgroup peak 19.5-20.0 GiB.
+
+| arm | included tx/s (runs) | median | ldm_us (s) | view_us (s) | pre_us (s) |
+|---|---|---|---|---|---|
+| TL_V2_RDLEAN=0 | 94,413 / 95,138 / 96,983 | 95,138 | 0.42 | 0.42-0.49 | 0.12-0.34 |
+| **TL_V2_RDLEAN=1** | 95,707 / 96,715 / 95,612 | **95,707** | **0.011-0.012** | **0.012-0.013** | 0.006-0.012 |
+
+- Rust tempo 1.19.0 replayed the first lean chain block by block, 209 of 209 blocks, all_ok. The other chains were not
+  replayed.
+- With TL_D3X_VSCAN, TL_D3R_SXOWN and this, the block-begin view advance on L is ~0.004 us/tx at 10 GiB, from 1.05
+  (docs/engine/xe_d3_budget.md). The saving here is ~0.14 us/tx, under what N=3 resolves: the row claims the mechanism and
+  no loss.
+
 ## xe over disk3 at 10 GiB: the mempool process leaves the index banks (TL_D3R_SXOWN on with xe intake, 2026-12-01)
 
 **At 10 GiB the mempool process's reader pinned old generations, so the stager had no free index bank for 7-8 of every ~11 generations and the validator loaded each of those indexes itself, on L. With TL_D3R_SXOWN=1 (now the default with TL_XE_SRC=1) every advance installs a bank: L's index time falls from 0.30-0.31 s to 0.001-0.11 s a 30 s run. Included tx/s show no loss (medians 93,151 -> 94,331, +1.3%, within noise).**
