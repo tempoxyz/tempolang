@@ -76,6 +76,8 @@ import Invariants
 #print axioms Ledger.frame_step
 #print axioms Ledger.mono_step
 #print axioms Ledger.anti_step
+#print axioms Ledger.leadReq_pre
+#print axioms Ledger.kframe_step
 #print axioms Ledger.once_step
 #print axioms Ledger.Store.sum_set
 #print axioms Ledger.Store.get_set
@@ -93,3 +95,13 @@ import Invariants
 #print axioms Invariants.validator_config_v2_node_active_down
 #print axioms Invariants.validator_config_v2_node_count_mono
 #print axioms Ledger.opUp_sound
+#print axioms Invariants.configurable_account_update_config_auth
+#print axioms Invariants.configurable_account_update_config_post
+#print axioms Invariants.configurable_account_upgrade_account_auth
+#print axioms Invariants.configurable_account_upgrade_account_post
+#print axioms Invariants.configurable_account_register_post
+#print axioms Invariants.configurable_account_set_authority_frame
+#print axioms Invariants.configurable_account_commitment_by_self
+#print axioms Invariants.Controls.refuse_update_without_caller_check
+#print axioms Invariants.Controls.update_config_runs
+#print axioms Invariants.Controls.upgrade_account_runs

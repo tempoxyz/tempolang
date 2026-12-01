@@ -4,6 +4,7 @@ import Invariants.Steps
 import Invariants.Typed
 import Invariants.account_keychain
 import Invariants.configurable_account
+import Invariants.configurable_account_contracts
 import Invariants.fee_manager_node
 import Invariants.fees
 import Invariants.nonce

@@ -22,6 +22,7 @@ spec file and that file's sha256.
       Ledger/LinInv.lean     invariants as linear forms (inv_kept)
       Ledger/Kept.lean       the theorems' statements (Kept, kept_*)
       Ledger/Typed.lean      KeptT: on arguments that fit their parameters' types
+      Ledger/Contract.lean   per-op contracts: leading requires, keyed frames
       Ledger/Specs/*.lean    each spec's AST, generated, with its sha256
       Invariants/*.lean      the theorems, per spec; Headline.lean; Controls.lean
       LedgerAxioms.lean      #print axioms of every theorem

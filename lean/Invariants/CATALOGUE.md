@@ -27,7 +27,8 @@ Of tempo's 47 runtime checks, as their specs state them:
 |---|---|
 | proved for every op (spec-level) | TEMPO-TIP20-SUPPLY-CAP (tip20, tip20_core, tip20_node), TEMPO-TIP20-BALANCE-SUM (as ==, stronger than the check's <=), TEMPO-ACCOUNT-COMMITMENT-KEPT (configurable_once) |
 | proved in a weaker or summed form | TEMPO-FEE5 and TEMPO-FEE5-STEP (summed over tokens, as an equality and per op exactly), TEMPO-AMM14 (summed over pools, without the 1000 margin), TEMPO-DEX10 (internal and escrow totals, no holdings cell in the spec) |
-| level (a) or (b), not proved in Lean | ROLE-AUTHZ, AMM2, AMM3, AMM4, AMM5, AMM30, AMM-EXIT, DEX10-STEP, KEYCHAIN-REVOKED/EXPIRED-KEY-SPENDS, KEYCHAIN-SPEND-LIMIT, ACCOUNT-COMMITMENT-BY-SELF, UPDATE-QUORUM, UPDATE-VERSION, UPGRADE-ROOT, UPGRADE-FRESH, UPGRADE-CONFIG, GRANT-AUTHORITY (per-op ensures and keyed forms; check.tl proves the stated clauses) |
+| proved as per-op contracts (ledger part; the transient words are state, their seeding from the transaction is level c) | TEMPO-ACCOUNT-COMMITMENT-BY-SELF, UPDATE-QUORUM, UPDATE-VERSION (the version; the salt is not ledger state), UPGRADE-ROOT, UPGRADE-FRESH, UPGRADE-CONFIG (version 1; the hash is not ledger state) |
+| level (a) or (b), not proved in Lean | ROLE-AUTHZ, AMM2, AMM3, AMM4, AMM5, AMM30, AMM-EXIT, DEX10-STEP, KEYCHAIN-REVOKED/EXPIRED-KEY-SPENDS, KEYCHAIN-SPEND-LIMIT, GRANT-AUTHORITY (per-op ensures and keyed forms; check.tl proves the stated clauses) |
 | level (c): node behaviour | TRANSFER-EVENTS, CLAIM-AUTHORITY, BLOCK-GAS-MONOTONIC and the remaining TEMPO-ACCOUNT-* checks |
 
 Nonces: nonce.tl nonce_mono and ptr_bound, tip20.tl's permit nonce_mono and
@@ -112,6 +113,25 @@ All invariant theorems (60, plus the 4 headline ones; the three in Invariants/Ty
 | `Invariants.stablecoin_dex_node_books_mono` | examples/precompiles/stablecoin_dex_node.tl | step invariant books_mono | books are only added |
 | `Invariants.validator_config_v2_node_active_down` | examples/precompiles/validator_config_v2_node.tl | step invariant active_down | the active count never rises |
 | `Invariants.validator_config_v2_node_count_mono` | examples/precompiles/validator_config_v2_node.tl | step invariant count_mono | validators are only added |
+
+Per-op contracts (Invariants/configurable_account_contracts.lean, over
+Ledger/Contract.lean: leadReq_pre, an op that completes started where its
+leading requires held; kframe_step, keyed modifies frames; exact post-states
+by unfolding the body):
+
+| Theorem | Statement | Catalogue |
+|---|---|---|
+| `Invariants.configurable_account_update_config_auth` | an update_config that completes had sender != 0, directly_authorized_account == sender, configurable[sender], current_version == config_version[sender] < U64_MAX in the state before it | TEMPO-ACCOUNT-UPDATE-QUORUM (ledger part) |
+| `Invariants.configurable_account_update_config_post` | its state after is the state before with config_version[sender] + 1, nothing else | TEMPO-ACCOUNT-UPDATE-VERSION (the version), modifies |
+| `Invariants.configurable_account_upgrade_account_auth` | an upgrade_account that completes had tx_origin == sender, upgrade_eligibility == PRIMITIVE_ROOT (not HAS_AUTHORIZATION_LIST), no code and !configurable[sender] before it | TEMPO-ACCOUNT-UPGRADE-ROOT, TEMPO-ACCOUNT-UPGRADE-FRESH |
+| `Invariants.configurable_account_upgrade_account_post` | its state after sets configurable[sender] and config_version[sender] = 1, nothing else | TEMPO-ACCOUNT-UPGRADE-CONFIG (version 1), modifies |
+| `Invariants.configurable_account_register_post` | register always completes; it sets configurable and config_version = version for an account without a commitment, and changes nothing otherwise | registration (COMMITMENT-BY-SELF's first case) |
+| `Invariants.configurable_account_set_authority_frame` | set_authority writes only tx_origin, directly_authorized_account, upgrade_eligibility | modifies |
+| `Invariants.configurable_account_commitment_by_self` | for every op, a change of configurable[a] or config_version[a] is at a == sender (b == 0) by update_config, upgrade_account, or register of an account with no commitment | TEMPO-ACCOUNT-COMMITMENT-BY-SELF (ledger frame) |
+
+Its controls: update_config without its caller require loses the
+authorization atom from its leading requires; an update and a migration run
+in concrete states and revert when the caller or the commitment is wrong.
 
 Controls (Invariants/Controls.lean): five mutants (tip20 mint without its
 supply write, mint without its cap require, burn without its debit, nonce.tl
