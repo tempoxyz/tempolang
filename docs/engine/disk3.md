@@ -1250,7 +1250,7 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   process idle (no split prefetch) the banks were published for 3 of ~62 adoptions (skip=59); with the
   knob 62 were published, none skipped, 56 installed by the validator, runs alike; busy alike too; canary
   TL_V2SX_CAN=3 (the mempool process installs banks all the same) caught by the miss check.
-- **The Nonce owner's run** (TL_V2_NRUN, default 0; store/v2.tl `v2nr_`, store/v2_merge.tl
+- **The Nonce owner's run** (TL_V2_NRUN, default 1 since the box A/B below; store/v2.tl `v2nr_`, store/v2_merge.tl
   `v2nr_open`, `v2nr_adopt`). The Nonce precompile's storage is one FS run that every merge dirties whole
   (ring replaces, seen inserts and deletes over hashed keys), so today's per-page rewrite reads and writes
   each of its pages every merge and never coalesces neighbours. With TL_V2_NRUN=1 the store's open names
@@ -1272,9 +1272,32 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
 
   | Switch | Default | What |
   |---|---|---|
-  | TL_V2_NRUN | 0 | 1: the Nonce owner's run rewritten whole and packed |
+  | TL_V2_NRUN | 1 | 1: the Nonce owner's run rewritten whole and packed; 0 the per-page rewrite |
   | TL_V2_NRUN_CHECK | 0 | 1: every page the run rewrite writes decoded back and compared with its records (a difference is corruption, exit 94) |
   | TL_V2NR_CAN | 0 | tests: 4 one old position's Replace dropped |
+
+  Box A/B (2026-12-01; m4-metal-large, EPYC 9254, clock gate 4,070 MHz on cores 0-7; bloat75gf, stage100
+  load at 150k offered, CPUS=0-7 MEM_CAP=24G COLD=1, 90 s phases, TL_D3X_LOG=1; interleaved, N=5 a
+  arm; medians, cold / warm):
+
+  | | NRUN=0 | NRUN=1 |
+  |---|---|---|
+  | disk3 tx/s | 55,678 / 54,728 | **57,896 / 61,806** (+4.0% / +12.9%, ranges apart) |
+  | warm block p99 ms | 2,851 | 838 |
+  | longest merge s | 19.7 | 13.1 |
+  | merge writer device writes KB/tx | 2.16 / 2.30 | 1.54 / 1.51 |
+  | merge children device reads KB/tx | 0.16 / 2.25 | 0.10 / 0.72 |
+  | merge CPU us/tx | 10.6 / 12.2 | 9.2 / 9.3 |
+  | node cgroup CPU us/tx | 81.1 / 79.9 | 79.0 / 77.9 |
+  | Nonce owner pages written a merge | 131k / 154k | 78k / 78k (fill 993 permille) |
+
+  The Nonce owner was 87-89% of a merge's FS pages written and preads at NRUN=0 (X mstat). xe over disk3
+  (STATE_FILES=xe XE_COLD=disk3, same load, N=3, while another process imported on the box, both arms
+  under it): 62,072 / 51,307 -> 72,854 / 71,653 tx/s, warm p99 6,417 -> 1,279 ms. Rust tempo 1.19.0
+  replayed every block of a disk3 NRUN=1 chain (bloat10gf, 373 blocks), an xe-over-disk3 NRUN=1 chain
+  (417 blocks) and a disk3 NRUN=0 control (366 blocks), all_ok. Keeping the run resident in shared
+  buffers as well (no preads: an NRUN=2 prototype) took the warm reads to 0.40 KB/tx but cost more
+  merge CPU and was no faster than NRUN=1 (60,251 warm), so it is not here.
 
   Tests: tests/store/v2_dst.sh, v2g.sh and v2_kill.sh run their drivers at TL_V2_NRUN=1 (the run owner:
   the driver's owner with the most slots), canary 4 caught by the index checks or the state comparison;

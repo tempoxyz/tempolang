@@ -170,7 +170,7 @@ var d3_pwk: [u8; 16] = "TL_V2_PREWRITE=";
 var d3_hck: [u8; 16] = "TL_D3H_CHECK=";
 var d3_mkk: [u8; 16] = "TL_D3_MERGE_K=";
 // TL_V2_NRUN (store/v2.tl v2nr_): the Nonce precompile's storage merged as
-// one packed run (1), kept resident in shared buffers too (2); 0 off
+// one packed run (1, the default since the box A/B, docs/engine/disk3.md 11); 0 off
 var d3_nrk: [u8; 16] = "TL_V2_NRUN=";
 var d3_nrh: [u8; 32];
 var d3_ppk: [u8; 16] = "TL_V3_RT_POP=";
@@ -2417,7 +2417,7 @@ fn sb_store_load(path: u64) -> u64 {
     v2w_config(d3_env_num(bufaddr(d3_mkk), 14, 0, 0), 0, 0);
     // the Nonce precompile's storage as one packed run (TL_V2_NRUN >= 1):
     // its hashed owner, before the open maps the run's buffers
-    let nr = d3_env_num(bufaddr(d3_nrk), 11, 0, 0);
+    let nr = d3_env_num(bufaddr(d3_nrk), 11, 1, 0);
     if nr >= 1 {
         st_keccak256(bufaddr(d3h_naddr), 20, bufaddr(d3_nrh));
         v2nr_config(bufaddr(d3_nrh), nr);
