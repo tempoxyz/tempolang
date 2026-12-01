@@ -168,6 +168,7 @@ var d3_key: [u8; 16] = "TL_V3_RT_MIB=";
 var d3_spk: [u8; 16] = "TL_SPLITVAL=";
 var d3_pwk: [u8; 16] = "TL_V2_PREWRITE=";
 var d3_hck: [u8; 16] = "TL_D3H_CHECK=";
+var d3_sprek: [u8; 16] = "TL_D3H_SPRE=";
 var d3_mkk: [u8; 16] = "TL_D3_MERGE_K=";
 // TL_V2_NRUN (store/v2.tl v2nr_): the Nonce precompile's storage merged as
 // one packed run (1, the default since the box A/B, docs/engine/disk3.md 11); 0 off
@@ -2458,6 +2459,7 @@ fn sb_store_load(path: u64) -> u64 {
     d3_init();
     d3h_init();
     d3h_check = d3_env_num(bufaddr(d3_hck), 13, 0, 0);
+    d3h_spre = d3_env_num(bufaddr(d3_sprek), 12, 0, 0) & 1;
     // the test builds' canaries (tests/d3_canary.tl d3t_h_*)
     d3t_h_env();
     // the nonce feeder (node/state_disk3_hot.tl d3hf_*; TL_D3H_FEED=0: off)

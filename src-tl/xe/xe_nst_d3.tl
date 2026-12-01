@@ -66,6 +66,27 @@ fn xn_hk_on() -> u64 {
 @total @span(k32, 32, t32, 32) fn xn_hk_hint(k32: u64, t32: u64) -> u64 {
     return st_hk_hint(k32, t32);
 }
+// TL_D3H_SPRE=1: x3 tells disk3's nonce tables that the seen read it is
+// about to make is seen[h]'s (its round 2 hashed the slot in a batch), so
+// the answer after a ring answer needs no keccak (state_disk3_hot.tl
+// d3h_sp_hint, d3h_sp_take). Default 0 until its box A/B wins.
+@total fn xn_sp_on() -> u64 {
+    if d3h_spre == 1 {
+        return 1;
+    }
+    return 0;
+}
+@span(k32, 32, h32, 32) fn xn_sp_hint(k32: u64, h32: u64) -> u64 {
+    return d3h_sp_hint(k32, h32);
+}
+// seen slots matched by a hint, and waiting ones hashed at a later read
+@total fn xn_sp_taken() -> u64 {
+    return d3h_n_spt;
+}
+@total fn xn_sp_late() -> u64 {
+    return d3h_n_spl;
+}
+
 // the hints the state took (a record-table miss it answered without a keccak)
 @total fn xn_hk_taken() -> u64 {
     return st_hk_nt;

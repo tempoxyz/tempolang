@@ -2213,6 +2213,7 @@ fn x3_ring_need(nc: u64) -> u64 {
     if hk == 1 {
         x3_hk_r1(nc);
     }
+    let sp = xn_sp_on();
     if pf == 1 {
         xn_pf_flush();
     }
@@ -2375,6 +2376,9 @@ fn x3_ring_need(nc: u64) -> u64 {
                     }
                     if hk == 1 {
                         xn_hk_hint(x2 + X3_TOK, x3_hkrp(j2));
+                    }
+                    if sp == 1 {
+                        xn_sp_hint(x2 + X3_TOK, rs2);   // X3_TOK is keccak(rs2 . HD_SEEN)
                     }
                     let nz2 = x3_nm_u64h(x2 + X3_TOK, hs2 + 8);
                     if gon == 1 {
@@ -3836,7 +3840,7 @@ fn x3_done(exe: u64) -> u64 {
 
 // ---- counters ----------------------------------------------------------------------
 
-var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us x3_gn x3_gh x3_cov x3_esk x3_gclean x3_gexp x3_gxc x3_gxp x3_gxn x3_keep x3_hk x3_hkt ";
+var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us x3_gn x3_gh x3_cov x3_esk x3_gclean x3_gexp x3_gxc x3_gxp x3_gxn x3_keep x3_hk x3_hkt x3_sp x3_spl ";
 
 // Word k of x3_w, then "=" v.
 fn x3_kv(k: u64, v: u64) -> u64 {
@@ -3912,6 +3916,8 @@ fn x3_summary() -> u64 {
     x3_kv(36, x3_n_keep);
     x3_kv(37, x3_n_hk);
     x3_kv(38, xn_hk_taken());
+    x3_kv(39, xn_sp_taken());
+    x3_kv(40, xn_sp_late());
     x3_wprint(0);
     x4_print(0);
     x3r_print(0);
@@ -4004,6 +4010,8 @@ fn x3_result() -> u64 {
     x3_kv(36, x3_n_keep);
     x3_kv(37, x3_n_hk);
     x3_kv(38, xn_hk_taken());
+    x3_kv(39, xn_sp_taken());
+    x3_kv(40, xn_sp_late());
     x3_wprint(1);
     x4_print(1);
     x3r_print(1);
