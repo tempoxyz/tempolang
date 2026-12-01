@@ -176,6 +176,43 @@ def read_ra(path):
         i += 1
     return ','.join(out) or None
 
+def read_procs(path):
+    # load.sh's <log>.d/disk-<phase>.procs (diskio.py: pid comm/ppid/threads r_mbs w_mbs r_bw_pct
+    # w_bw_pct syscalls_s seen_s): each process's device-read MB over its seen time, grouped as
+    # docs/engine/disk_budget.md does: L (the root, the one whose parent is not listed), the stager
+    # (the root's child with the most children), its children (the merges and their helpers), the rest
+    try:
+        rows = [l.split() for l in open(path).read().splitlines()[1:]]
+    except OSError:
+        return None
+    ps = {}
+    for f in rows:
+        if len(f) < 8:
+            continue
+        c = f[1].split('/')
+        try:
+            rm, life = float(f[2]), float(f[7])
+        except ValueError:
+            continue
+        ps[f[0]] = (c[1] if len(c) > 1 else '?', rm * life, c[0])
+    if not ps:
+        return None
+    roots = [p for p, v in ps.items() if v[0] not in ps]
+    if not roots:
+        return None
+    L = max(roots, key=lambda p: ps[p][1])
+    kids = {}
+    for p, v in ps.items():
+        kids.setdefault(v[0], []).append(p)
+    rk = kids.get(L, [])
+    stx = max(rk, key=lambda p: len(kids.get(p, []))) if rk else None
+    g = {'L': 0.0, 'stager': 0.0, 'merges': 0.0, 'other': 0.0}
+    for p, v in ps.items():
+        k = 'L' if p == L else 'stager' if p == stx else 'merges' if stx and v[0] == stx else 'other'
+        g[k] += v[1]
+    tot = sum(g.values()) or 1.0
+    return {k: (round(b, 1), round(100 * b / tot, 1)) for k, b in g.items()}
+
 def med(xs):
     xs = [x for x in xs if x is not None]
     return statistics.median(xs) if xs else None
@@ -265,6 +302,7 @@ def run_metrics(rs, tag):
     L = parse_log(log) if log else parse_log('')
     disk = read_disk(os.path.join(rs, 'mio', tag + '.disk'))
     r['phases'] = {}
+    r['procs'] = read_procs(log + '.d/disk-cold.procs') if log else None
     for ph in ('cold', 'warm'):
         w = window(read_blocks(log + '.d/blocks-%s.jsonl' % ph)) if log else None
         if w:
@@ -325,6 +363,8 @@ def main(argv):
                 print('  %-4s %s' % (ph, ' '.join('%s=%s' % (c[1], fmt(p.get(c[0]), c[2])) for c in COLS)))
                 if p.get('mstat'):
                     print('       mstat n=%d %s' % (p['mstat_n'], ' '.join('%s=%s' % (k, fmt(v)) for k, v in sorted(p['mstat'].items()))))
+            if m.get('procs'):
+                print('  cold device reads by process (MB, share): ' + ' '.join('%s=%s:%s%%' % (k, v[0], v[1]) for k, v in m['procs'].items()))
             if not m['phases']:
                 print('  no counted phase (no blocks-<phase>.jsonl: the load failed? %s)' % (m['log'] or 'no logname'))
         print('per arm, medians over runs (cold | warm):')
