@@ -69,6 +69,16 @@
 // every publish and restart request rings; d3x_r3_request on the ACK it
 // checked.
 
+// the stager's publisher role (node/state_disk3_stx.tl, its lines blanked
+// here): the harness's L is the publisher
+unit D3XPub = d3x_pub until fork;
+fn d3x_pub(site: u64) -> D3XPub {
+    return 1;
+}
+fn d3x_nput() -> u64 {
+    return d3x_put;
+}
+
 const V2WD_RUN = 18446744073709551615;
 const V2L_LCAP = 4096;
 const R3_C_SLOT = 728;

@@ -849,9 +849,12 @@ fn d3x_head_block() -> u64 {
 // stager woken. The stager compares the whole word, so either step wakes it.
 @pre(half <= 1) fn d3x_bell(half: u64) -> u64 {
     let at = wadd(D3X_BELL, wmul(half, 2));
-    let c = d3x_cbase();
-    let v = pf_r16(c, D3X_CRB, at);
-    pf_w16(c, D3X_CRB, at, wadd(v, 1) & 65535);
+    // byte by byte (its half has one writer; the stager only compares the
+    // word, and any step of a byte changes it)
+    let v = pf_r8(d3x_cbase(), D3X_CRB, at) | (pf_r8(d3x_cbase(), D3X_CRB, wadd(at, 1)) << 8);
+    let n = wadd(v, 1) & 65535;
+    pf_w8(d3x_cbase(), D3X_CRB, at, n & 255);
+    pf_w8(d3x_cbase(), D3X_CRB, wadd(at, 1), n >> 8);
     r3s_wake(d3x_cwp(D3X_BELL));
     return 0;
 }

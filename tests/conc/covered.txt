@@ -5,8 +5,8 @@ node/import.tl:imp_px_bar
 node/import.tl:imp_px_nap
 node/import.tl:imp_px_pub
 node/import.tl:imp_wm_hand
+node/state_disk3_stx.tl:d3x_bell
 node/state_disk3_stx.tl:d3x_child
-node/state_disk3_stx.tl:d3x_publish
 node/state_disk3_stx.tl:d3x_r3_fork
 node/state_disk3_stx.tl:d3x_r3_layers
 node/state_disk3_stx.tl:d3x_r3_request
