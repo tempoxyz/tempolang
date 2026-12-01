@@ -776,7 +776,7 @@ fn ev_is_precompile_w(a: u64) -> u64 {
 
 // ev_exec_frame's end: the frame's status st, gas left and output, then
 // the caller's frame back.
-@pre(depth <= 1025 && mark <= EV_FH) fn ev_frame_leave(st: EvStatus, mark: u64, clen: u64, gas: Gas, depth: u64) -> EvStatus {
+@span(code, clen) @pre(depth <= 1025 && mark <= EV_FH) fn ev_frame_leave(st: EvStatus, mark: u64, code: u64, clen: u64, gas: Gas, depth: u64) -> EvStatus {
     let b = depth * EV_NF;
     if ev_trace == 3 {
         tr_frame_end(st);            // trace.tl: the frame's last step's gas cost
@@ -805,7 +805,7 @@ fn ev_is_precompile_w(a: u64) -> u64 {
         ol = 0;
     }
     if ap_state == 2 {
-        ap_leave(depth, cf_code, clen, gas, left);
+        ap_leave(depth, cf_code, code, clen, gas, left);
     }
     ev_ftop = mark;
     let out = ev_alloc_nz(ol);
@@ -820,7 +820,7 @@ fn ev_is_precompile_w(a: u64) -> u64 {
 @span(code, clen, value, 32) @rec(EV_REC) @pre(r >= 4 && self < SX_MAXA && caller < SX_MAXA && depth <= 1025) fn ev_exec_frame(r: u64, code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: Gas, depth: u64) -> EvStatus {
     let mark = ev_frame_enter(code, clen, self, caller, value, data, dlen, stat, gas, depth);
     let st = ev_run(r - 1);
-    return ev_frame_leave(st, mark, clen, gas, depth);
+    return ev_frame_leave(st, mark, code, clen, gas, depth);
 }
 
 // Opcode table for the dispatch loop, rebuilt from gas.tl's op_gas /
