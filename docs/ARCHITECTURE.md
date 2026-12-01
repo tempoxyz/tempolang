@@ -1137,7 +1137,18 @@ allocation). Their facts change the machine code in one way, proven sums
   not set G on every path before anything can enter it again: the set must
   be a top-level statement of the region, with no `return` and no call that
   can reach the function before it (a local named G shadows it only to its
-  block's closing brace, here and for 74). Without an attribute,
+  block's closing brace, here and for 74). G's set value S (the 1 of
+  `== 1`) is read in one place, tl0c/safety.tl sf_once_setval: 1 for a u64
+  G; for a G of machine type M (docs/TYPESTATE.md, "Machines"), M's
+  terminal state, the state M's zero state's only edge leads to, whose only
+  edge out, if any, goes to itself, found by the machine's structure and
+  never by a state's name. Such a guard names its states (`if G ==
+  Once.Ready { return ...; }`, `if G != Once.Unset`, `if G ==
+  Once.Unset { ... }`), every assignment of G must store S, and a machine
+  with no such state, a guard compared with another machine's state or a
+  u64 guard compared with a state is 73; the once-set facts below hold for
+  it as for a u64 guard (tests/safety ok_once_machine,
+  reject_once_machine_{mid,other,fork,u64}). Without an attribute,
   an allocation inside `if T || ... { ... }` whose every term is `P == 0`
   (the block assigns P an allocation) or `P < X` / `X > P` (the block
   records a new capacity in P), P a global or a global array's element, is
@@ -2775,7 +2786,8 @@ reject_once_set_{before,zero,two,return,cycle,branch,cond,andand,addr}.tl
 (each 65: a read before the call, h stored 0 elsewhere, another @once region
 setting the guard first, a return between the guard's set and h's store,
 the region re-entering f through a helper, h stored in a branch, the call on
-one branch, the call right of `&&`, and the guard named by bufaddr) pin it.
+one branch, the call right of `&&`, and the guard named by bufaddr) pin it;
+`tests/safety/ok_once_machine.tl` pins it for a machine guard.
 
 Start-up once-set globals (tl0c/safety.tl sf_once_start; tl0c/region.tl
 rg_name tracks one when it is first named). The once-set facts above hold
@@ -2799,6 +2811,10 @@ function the initializer itself calls before h's store, a reader called
 among the start-up calls ahead of the initializer, a statement ahead of the
 call, a start-up wrapper that is not `@once`, a program where something
 calls main, h stored in a branch of the region) pin it.
+Both facts take a guard's lower bound from its set value (sf_once_lo reads
+sf_once_setval: 1 for a u64 guard, a machine guard's terminal state), and 1
+for a span global; `tests/safety/ok_once_start_machine.tl` pins the
+start-up fact for machine guards.
 
 Word spans are checked, not trusted. A RG_SPAN form carries its scale in
 its length (K * SYM_CAP + n, read back by rg_sn and rg_sk), so every copy
@@ -11300,7 +11316,7 @@ Claims proved ratchet: claims_proved >= 15 rows (scripts/meter.d/claims.sh throu
 
 Claims validated ratchet: claims_validated >= 52 functions (word.tl's functions tl0tv validated whose definition and callees are unchanged since, docs/claims/tl0tv.tsv; 52 of 81 at seed f88953ae with a 60 s limit, with tl0c c7a61f1a's @span entry checks modeled (17 without); it only rises)
 
-Claims trusted base ratchet: claims_tcb_lines <= 62189 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
+Claims trusted base ratchet: claims_tcb_lines <= 62187 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
 
 Raised from 61541 to 62189 on main 54fb8789d: 61541 was measured at #997's own base, and docs/claims.list's rows (unchanged) trust main's current copies of their files, which measure 62189 (scripts/claims.sh --meter), so the meter failed this line on main once #992 landed.
 
