@@ -703,13 +703,26 @@ fn v2e_adoptions() -> u64 {
 
 // --- the job ---------------------------------------------------------------------
 
+// In the forked merger, for the batched reads (store/v2.tl TL_V2_MRB): its
+// own io_uring (store/v2_file_batch.tl v2d_batch_open; a ring the forker
+// made is not this process's), set up once here. No forker sets the flag,
+// so every merger, a fresh copy, sets up its own after its fork.
+var v2m_uready: u64;
+@once fn v2m_ring_open() -> u64 {
+    if v2m_uready == 1 {
+        return 0;
+    }
+    v2d_batch_open();
+    v2m_uready = 1;
+    return 0;
+}
+
 // In the child: the merge, then exit with its code (never returns).
 fn v2m_child(ppid: u64) -> ! {
     v2wd_pdeath(ppid);
     v2m_inch = 1;
     if v2_mrb_on() == 1 {
-        // this process's own io_uring (the forker's ring is not its own)
-        v2d_batch_open();
+        v2m_ring_open();
     }
     // the kept (unfinalized) segments are this copy's to undo: the merge
     // roots the finalized state

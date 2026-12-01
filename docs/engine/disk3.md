@@ -1109,6 +1109,30 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   ~16% more admitted, a1b957b5 survives with 49.2k cold / 46.5k warm). Tests: tests/node/state_disk3/run.sh
   runs the stager with merges every block at TL_D3X_WARM=1, 2 and 0, alike, each warmer printing its line
   "state_disk3: merge read-ahead pages P batches B ms T skip S naps N".
+- **The merge's own reads batched** (TL_V2_MRB, default 0 until a box A/B; store/v2.tl's "batched page
+  reads" section). The warmer above only fills the page cache; the merge still reads every page it rewrites
+  with one synchronous 4 KiB pread. With TL_V2_MRB=1 the merge child, inside its write step, first routes
+  every staged item as v2_rewrite will, without reading: the (page id, checksum) of each page it will read,
+  in index order (FS owners in haddr order; FA after its compaction), repeats and pages its page cache holds
+  left out. v2_rewrite's reads then come from a ring of 2 chunks of 2,048 pages (16 MiB, mapped at v2m_init
+  before the fork), each read in one v2d_read_batch (io_uring on a ring the child sets up after its fork,
+  buffered reads on the datadir's fd, 64 in flight) when the rewrite reaches it. A ring page passes v2_pget's
+  checks (kind, page check, the parent's checksum) and fills the page cache as v2_pget does; a page the
+  sequence does not hold next, or one that fails a check, is read by v2_pget (counted as miss and fb), so
+  the pages written are the same bytes with the switch off. The plan phase's leaf reads are not batched.
+  **Merge stats** (TL_V2_MSTAT=1, or TL_D3X_LOG=1): the child copies its counters into one of two 4 KiB
+  shared slots (by fork index), and the adoption (`v2m_poll`) prints one line per adopted merge, "X mstat
+  n=<fork> slots= accts= dirty= rd_plan= rd_write= wr_fs= wr_patch= wr_fa= wr_code= wr_tt= wr_ix= wr_meta=
+  lbytes= ub= ubsub= hit= miss= fb= pch= seq= ovf= short= top=k8:keys:rd:wr:tot,...": staged slots and
+  accounts, dirty accounts, pages read in the plan and the write, pages written by FS encode and patch, FA,
+  codes, TT, index and meta, logical bytes (per slot 32 plus its value's significant bytes, per account
+  104), ring batches and io_uring enters, ring hits, misses, fallbacks, page-cache hits, sequence entries,
+  entries past its capacity, ring pages not read whole, and the 8 owners with the most FS pages written
+  (k8 in hex, keys, pages asked for, written, and the owner's FS pages after the merge for owners of 1,024
+  keys or more). An in-line merge prints its own line. Tests: tests/store/v2_dst.sh's MRB section (every
+  mode's whole output alike off, on with the page cache emptied before each write, and with every 7th
+  entry left out; hits, misses and no fallback in the stats; canary 6, the ring serving the next entry's
+  page with the checks off, caught).
 - **The ring resident** (TL_D3X_RING=N MiB, 64..1024, default the record budget's MiB / 16 within 512..1024:
   640 at 10 GiB; 0: given back as above). One block's entries and the kept chain must fit in it
   (`d3x_room` exits 95 when they cannot), so a node whose blocks carry many more transactions than the
