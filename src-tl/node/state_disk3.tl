@@ -1779,10 +1779,19 @@ fn d3_keep(x: u64) -> u64 {
 
 // Sealed slot x (a child of the committed head, on the path) finalized
 // into the store as block number and collapsed.
-fn d3_commit1(x: u64) -> u64 {
-    if x >= D3_OV {
-        return d3_die(95);
-    }
+// One slot's finalization, in its order as a session (docs/engine/disk3_states.md
+// machine 5): off-path children killed and the table positioned, then the
+// slot staged (the bottom kept layer published, or the path staged), then
+// the nonce tables follow the commit, then the record table's commit. A step
+// skipped, repeated or reordered does not compile.
+session D3Fin {
+    -> FinPos by d3_fin_pos;
+    FinPos -> FinStaged by d3_fin_stage;
+    FinStaged -> FinHot by d3h_commit;
+    FinHot -> by d3s_commit1;
+}
+
+fn d3_fin_pos(x: u64) -> FinPos {
     // a forked build child armed on a path x is not on: killed first
     // (node/state_disk3_kid.tl); so are verifier workers of a hand whose
     // path x is not on, and the hand is marked (node/state_disk3_par.tl)
@@ -1794,9 +1803,10 @@ fn d3_commit1(x: u64) -> u64 {
     if d3p_blk != 0 && d3p_x == x {
         d3p_take(1);
     }
-    // a destroy changes slots of its account the table never read: the
-    // stager's store at the head before any read after it
-    let wipes = v3t_ov_wipes(x);
+    return 1;
+}
+
+fn d3_fin_stage(p: FinPos, x: u64, wipes: u64) -> FinStaged {
     if d3_nk > 0 && d3_kept[0] == x {
         // its rooted batch is the bottom kept layer: final without a root
         v3t_store_ahead(v3t_own(D3Site.Store));
@@ -1851,8 +1861,27 @@ fn d3_commit1(x: u64) -> u64 {
         v = v3t_av_next(v);
         k = k + 1;
     }
-    d3h_commit(x);
-    if d3s_commit1(x) != 0 {
+    return p;
+}
+
+fn d3_commit1(x: u64) -> u64 {
+    if x >= D3_OV {
+        return d3_die(95);
+    }
+    let p = d3_fin_pos(x);
+    // a destroy changes slots of its account the table never read: the
+    // stager's store at the head before any read after it
+    let wipes = v3t_ov_wipes(x);
+    // each step hands its token on (never 0: the branches below always run)
+    let st = d3_fin_stage(p, x, wipes);
+    let rc = 1;
+    if st != 0 {
+        let h = d3h_commit(st, x);
+        if h != 0 {
+            rc = d3s_commit1(h, x);
+        }
+    }
+    if rc != 0 {
         return d3_die(95);
     }
     // the deferred block final (its root kept for pp_st_attach), or
@@ -1906,8 +1935,8 @@ fn d3_commit_to0(x: u64) -> u64 {
     // may evict
     d3x_tick();
     v3t_ahead();
-    d3_evict_idle();
-    d3hf_step();
+    let e = d3_evict_idle();
+    d3hf_step(e);
     d3s_warm_poll();
     // a forked child's reads folded in while it runs (node/state_disk3_kid.tl:
     // nothing without one, or once a commit left its path)
@@ -1926,7 +1955,20 @@ fn d3_evict_sy(s: SyOpen, o: V3Own, abud: u64, sbud: u64) -> u64 {
     return v3t_evict_idle(o, abud, sbud);
 }
 
-fn d3_evict_idle() -> u64 {
+// Between blocks, the nonce feeder's window is inserted only after the
+// record table's eviction (d3_idle; docs/engine/disk3_states.md machine 5):
+// d3_evict_idle makes the token d3hf_step takes.
+session D3Idle {
+    -> IdEvicted by d3_evict_idle;
+    IdEvicted -> by d3hf_step;
+}
+
+fn d3_evict_idle() -> IdEvicted {
+    d3_evict_idle0();
+    return 1;
+}
+
+fn d3_evict_idle0() -> u64 {
     if v3t_stat(0) <= v3t_budget(1) && v3t_stat(1) <= v3t_budget(2) {
         return 0;
     }

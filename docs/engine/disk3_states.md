@@ -39,7 +39,7 @@ Owners:
 | 2 | overlay slot (v3t) | L | v3t_ov_st[x] 0/1/2, v3t_open, v3t_on[x], v3t_tip | no | peek-and-step session, parks v3t_ov_st |
 | 3 | version chain | L (W13 under phase 2) | entry word 8 chain, per-slot lists | no | follows 2: writes take OvOpen |
 | 4 | open-block journal | L | v3t_jn, checkpoint as plain u64 | no | Jcp session; block epoch in cp |
-| 5 | finalize and commit sequence, idle sequence | L | call order in d3_commit1 / d3_idle | no | linear stack session (Fin, Idle) |
+| 5 | finalize and commit sequence, idle sequence | L | sessions D3Fin (d3_commit1) and D3Idle (d3_idle) | yes | the commit_to0 return stays to check |
 | 6 | xe pending block and close | L | d3e_st[x], d3e_r3*; the close is session XeClose (parks d3e_tok) | close: yes | peek-and-step over d3e_st |
 | 7 | block write range (phase 2) | L, then S/R | XwBlock (xst:849), xs_set_committed, xw_release | open only | extend XwBlock to Closed, Coalesced, Staged, Released |
 | 8 | xe-owned entry mark | L | V3T_XO bit, v3t_n_xo | no | runtime and DST (lives in a slab) |
@@ -225,11 +225,12 @@ After the loop it runs v3t_position(NONE), d3_root_at_tip and d3_idle.
 
 - **Invariants**: readers rely on wep being written before epoch, which DST checks. The order of the other steps is a convention, checked only by canaries (tests/d3_canary).
 - **Modes**: TL_D3_STX, TL_D3_R3*, TL_PIPE, TL_D3H_FEED, TL_D3HF_KEEP, TL_D3H_WAIT, TL_D3_CFUSE.
-- **Typing**:
-  - Fin: -> FPos by the position step; FPos -> FStaged by the staging branch; FStaged -> FHot by d3h_commit; FHot -> by d3s_commit1.
-  - Idle: -> IEv by d3h_sync; IEv -> IAfter by the eviction; IAfter -> by d3h_after_evict, with d3hf_step taking IAfter.
-  - Both live on one function's stack, with no globals, so they can be typed today.
-  - The ignored return of d3_commit_to0 becomes a sealed result that the callers must check. That changes what a failed commit does (exit rather than go on), so it lands as its own commit.
+- **Typed** (state_disk3.tl, with steps in state_disk3_hot.tl and state_disk3_r3.tl):
+  - session D3Fin: -> FinPos by d3_fin_pos (steps 1-3: off-path children killed, v3t_position, the deferred root taken); FinPos -> FinStaged by d3_fin_stage (steps 4-6: the bottom kept layer published or the path staged, the wipes' d3x_sync, the code bits); FinStaged -> FinHot by d3h_commit (step 7); FinHot -> by d3s_commit1 (step 8, v3t_commit1). d3_commit1 runs the four in order and then d3p_committed.
+  - session D3Idle: -> IdEvicted by d3_evict_idle; IdEvicted -> by d3hf_step, so the nonce feeder's adopt can't run before the eviction.
+  - A step skipped (112), repeated (123) or dropped (124) doesn't compile; checked by skipping d3h_commit (112). The two results are checked non-zero (127), and those branches are never taken.
+  - Still open: d3_commit_to0's ignored return (section 8), and v3t_commit1's own internal order (wep before epoch), which stays under DST.
+  - Not byte-identical: the stages are now functions of their own. Roots and receipts are unchanged.
 
 ## 2. The xe seam
 

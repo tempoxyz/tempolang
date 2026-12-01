@@ -836,7 +836,7 @@ fn d3s_drop(x: u64) -> u64 {
 // d3_commit1's v3t_commit1 (the table positioned at x): r3's bottom slot
 // becomes the head (nothing changes for r3); another fork's position is
 // synced to x first.
-fn d3s_commit1(x: u64) -> u64 {
+fn d3s_commit1(h: FinHot, x: u64) -> u64 {
     let t0 = r3s_now();
     let rc = d3s_commit10(x);
     d3_lt(3, t0);

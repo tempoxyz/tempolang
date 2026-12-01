@@ -1032,7 +1032,12 @@ fn d3h_after_evict(s: SyOpen) -> u64 {
 // v3t_commit1): a destroy of the precompile in it would empty the store's
 // slots of it under the tables, so they are dropped (no chain destroys a
 // precompile; a workload may).
-fn d3h_commit(x: u64) -> u64 {
+fn d3h_commit(s: FinStaged, x: u64) -> FinHot {
+    d3h_commit0(x);
+    return s;
+}
+
+fn d3h_commit0(x: u64) -> u64 {
     if d3h_st == 0 || d3h_st == 2 || d3h_me() == 0 {
         return 0;
     }
@@ -1465,7 +1470,7 @@ fn d3hf_adopt(b: u64, p: u64) -> u64 {
 // owner: the done buffer's entries inserted, and the next window asked
 // for: from the pointer, three times the last block's advance and 1,024
 // more (at most D3HF_N).
-fn d3hf_step() -> u64 {
+fn d3hf_step(e: IdEvicted) -> u64 {
     let t0 = r3s_now();
     let rc = d3hf_step0();
     d3_lt(4, t0);
