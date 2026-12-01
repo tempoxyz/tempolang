@@ -38,7 +38,6 @@ const TSR_LMAP = 16;
 
 var tvs_msgs: [u8; 256] = "ok|while|struct|div-const|intrinsic|span-entry|deep|name|syntax|env|string|array-arg|break|call|noret|inline-ambiguous|loop-map|";
 
-var tvs_tp: u64;        // the current token
 var tvs_fn: u64;        // the function index being validated
 var tvs_st: u64;        // nonzero once the run stopped (outcome set)
 var tvs_rflag: u64;     // a return was executed (in the current body)
@@ -86,14 +85,6 @@ var tvs_eqw: [u8; SYM_CAP];
 // x86 never tested the trap that ended the run (any check, also u8 stores)
 var tvs_tnx: u64;
 
-fn tvs_adv() -> u64 {
-    let t = tvs_tp;
-    if t < MAX_TOK {
-        tvs_tp = t + 1;
-    }
-    return 0;
-}
-
 fn tvs_stop(r: u64) -> u64 {
     if tvs_st == 0 {
         tvs_st = 1;
@@ -102,16 +93,8 @@ fn tvs_stop(r: u64) -> u64 {
     return 0;
 }
 
-fn tvs_eatp(p: u64) -> u64 {
-    if tvh_isp(tvs_tp, p) {
-        tvs_adv();
-        return 1;
-    }
-    return 0;
-}
-
 fn tvs_wantp(p: u64) -> u64 {
-    if tvs_eatp(p) == 0 {
+    if tvh_eatp(p) == 0 {
         tvs_stop(TSR_SYNTAX);
         return 0;
     }
@@ -329,7 +312,7 @@ fn tvs_apply(p: u64, a: u64, b: u64, t: u64) -> u64 {
 fn tvs_skipexpr(min: u64) -> u64 {
     let q = 0;
     while q < MAX_TOK fuel MAX_TOK {
-        let t = tvs_tp;
+        let t = tvh_tp;
         if t >= MAX_TOK - 1 {
             tvs_stop(TSR_SYNTAX);
             return 0;
@@ -340,7 +323,7 @@ fn tvs_skipexpr(min: u64) -> u64 {
                 tvs_stop(TSR_SYNTAX);
                 return 0;
             }
-            tvs_tp = e + 1;
+            tvh_tp = e + 1;
         } else if tvh_isp(t, P_RP) || tvh_isp(t, P_COMMA) || tvh_isp(t, P_SEMI) || tvh_isp(t, P_RS) || tvh_isp(t, P_LB) || tvh_kind(t) == TK_EOF || tvh_iskw(t, S_FUEL) {
             return 0;
         } else {
@@ -348,7 +331,7 @@ fn tvs_skipexpr(min: u64) -> u64 {
             if b != 0 && b < min {
                 return 0;
             }
-            tvs_tp = t + 1;
+            tvh_tp = t + 1;
         }
         q = q + 1;
     }
@@ -366,13 +349,13 @@ fn tvs_skipexpr(min: u64) -> u64 {
         if tvs_st != 0 {
             return 0;
         }
-        let t = tvs_tp;
+        let t = tvh_tp;
         let b = tvh_level(t);
         if b == 0 || b < min {
             return a;
         }
         let p = tvh_val(t);
-        tvs_adv();
+        tvh_adv();
         if p == P_ANDAND || p == P_OROR {
             // a's truth decides whether the right side runs
             let c = tvp_decide(tvt_ne(a, tvt_k(0)));
@@ -403,8 +386,8 @@ var tvs_esz: u64;
         tvs_stop(TSR_DEEP);
         return 0;
     }
-    let lb = tvs_tp;
-    tvs_adv();
+    let lb = tvh_tp;
+    tvh_adv();
     if s >= SYM_CAP || gv_def[s] == 0 {
         tvs_stop(TSR_NAME);
         return 0;
@@ -425,7 +408,7 @@ var tvs_esz: u64;
         return 0;
     }
     tvs_wantp(P_RS);
-    if tvh_isp(tvs_tp, P_DOT) || tvh_isp(tvs_tp, P_LS) {
+    if tvh_isp(tvh_tp, P_DOT) || tvh_isp(tvh_tp, P_LS) {
         tvs_stop(TSR_STRUCT);
         return 0;
     }
@@ -444,17 +427,17 @@ var tvs_esz: u64;
         tvs_stop(TSR_DEEP);
         return 0;
     }
-    let t = tvs_tp;
-    if tvs_eatp(P_BANG) {
+    let t = tvh_tp;
+    if tvh_eatp(P_BANG) {
         let v = tvs_unary(dep - 1);
         return tvt_bool(tvt_eq(v, tvt_k(0)));
     }
     let k = tvh_kind(t);
     if k == TK_NUM {
-        tvs_adv();
+        tvh_adv();
         return tvt_k(tvh_val(t));
     }
-    if tvs_eatp(P_LP) {
+    if tvh_eatp(P_LP) {
         let v = tvs_expr(dep - 1, 1);
         tvs_wantp(P_RP);
         return v;
@@ -468,18 +451,18 @@ var tvs_esz: u64;
         return 0;
     }
     let s = tvh_val(t);
-    tvs_adv();
-    if tvh_isp(tvs_tp, P_LP) {
+    tvh_adv();
+    if tvh_isp(tvh_tp, P_LP) {
         return tvs_call(dep - 1, s);
     }
-    if tvh_isp(tvs_tp, P_LS) {
+    if tvh_isp(tvh_tp, P_LS) {
         let a = tvs_index(dep - 1, s);
         if tvs_st != 0 {
             return 0;
         }
         return tvc_load(TVC_SRC, a, tvs_esz);
     }
-    if tvh_isp(tvs_tp, P_DOT) {
+    if tvh_isp(tvh_tp, P_DOT) {
         tvs_stop(TSR_STRUCT);
         return 0;
     }
@@ -535,7 +518,7 @@ var tvs_a2: u64;
         if tvs_st != 0 {
             return n;
         }
-        if tvs_eatp(P_RP) {
+        if tvh_eatp(P_RP) {
             tvs_a0 = v0;
             tvs_a1 = v1;
             tvs_a2 = v2;
@@ -563,7 +546,7 @@ var tvs_a2: u64;
 
 // bufaddr(g): g's address.
 fn tvs_bufaddr() -> u64 {
-    let t = tvs_tp;
+    let t = tvh_tp;
     if t >= MAX_TOK - 4 {
         tvs_stop(TSR_SYNTAX);
         return 0;
@@ -573,7 +556,7 @@ fn tvs_bufaddr() -> u64 {
         tvs_stop(TSR_INTR);
         return 0;
     }
-    tvs_tp = t + 1;
+    tvh_tp = t + 1;
     return tvt_k(gv_addr[s]);
 }
 
@@ -943,8 +926,8 @@ fn tvs_contract(f: u64, mode: u64, cb: u64) -> u64 {
         if ps == 0 || ps >= MAX_TOK {
             return 0;
         }
-        let t1 = tvs_tp;
-        tvs_tp = ps;
+        let t1 = tvh_tp;
+        tvh_tp = ps;
         let q = 0;
         while q < 64 fuel 64 {
             let v = tvs_expr(dep - 1, 3);
@@ -964,22 +947,22 @@ fn tvs_contract(f: u64, mode: u64, cb: u64) -> u64 {
                 tvp_assume(p);
                 tvs_nassume = wadd(tvs_nassume, 1);
             }
-            if tvs_eatp(P_ANDAND) == 0 {
+            if tvh_eatp(P_ANDAND) == 0 {
                 break;
             }
             q = q + 1;
         }
-        tvs_tp = t1;
+        tvh_tp = t1;
         return 0;
     }
     if ps == 0 || ps >= MAX_TOK {
         tvs_stop(TSR_SYNTAX);
         return 0;
     }
-    let t0 = tvs_tp;
-    tvs_tp = ps;
+    let t0 = tvh_tp;
+    tvh_tp = ps;
     let v = tvs_expr(dep - 1, 1);
-    tvs_tp = t0;
+    tvh_tp = t0;
     if tvs_st != 0 {
         return 0;
     }
@@ -993,9 +976,9 @@ fn tvs_contract(f: u64, mode: u64, cb: u64) -> u64 {
         tvs_stop(TSR_DEEP);
         return 0;
     }
-    let lp = tvs_tp;
-    tvs_adv();
-    let at = tvs_tp;
+    let lp = tvh_tp;
+    tvh_adv();
+    let at = tvh_tp;
     let fx = 0;
     if s < SYM_CAP {
         fx = tvh_fidx[s];
@@ -1012,7 +995,7 @@ fn tvs_contract(f: u64, mode: u64, cb: u64) -> u64 {
             if tvs_st != 0 {
                 return 0;
             }
-            if tvs_eatp(P_RP) {
+            if tvh_eatp(P_RP) {
                 break;
             }
             if k > 0 {
@@ -1021,7 +1004,7 @@ fn tvs_contract(f: u64, mode: u64, cb: u64) -> u64 {
                 }
             }
             if md_ghost_arg(s, k) {
-                tvs_tp = md_arg_skip(tvs_tp);
+                tvh_tp = md_arg_skip(tvh_tp);
             } else {
                 let v = tvs_expr(dep - 1, 1);
                 if tvs_st != 0 {
@@ -1076,7 +1059,7 @@ fn tvs_contract(f: u64, mode: u64, cb: u64) -> u64 {
         // the callee's body, its parameters bound, the caller's locals hidden
         let eb0 = tvs_eb;
         let en0 = tvs_en;
-        let tp0 = tvs_tp;
+        let tp0 = tvh_tp;
         tvs_eb = en0;
         let b = tvs_params(f, 1, cb);
         if tvs_st != 0 || b == 0 {
@@ -1089,10 +1072,10 @@ fn tvs_contract(f: u64, mode: u64, cb: u64) -> u64 {
         if tvs_st != 0 {
             return 0;
         }
-        tvs_tp = b;
+        tvh_tp = b;
         tvs_rflag = 0;
         tvs_rv = tvt_k(0);
-        tvs_adv();
+        tvh_adv();
         // an accessor guard the checker proved false at this call is not
         // compiled (gen.tl t0_gd_skip): assumed false here
         let nt = 0;
@@ -1100,7 +1083,7 @@ fn tvs_contract(f: u64, mode: u64, cb: u64) -> u64 {
             nt = lp - 1;
         }
         if nt < MAX_TOK && sf_pvs[nt] == 4 && f < SF_FN && sf_bs[f] == b && sf_gd_fn(f) && sf_gdz > b + 1 && sf_gdz < MAX_TOK {
-            tvs_tp = sf_gdz;
+            tvh_tp = sf_gdz;
             tvs_nassume = wadd(tvs_nassume, 1);
         }
         tvs_body(dep - 1);
@@ -1111,7 +1094,7 @@ fn tvs_contract(f: u64, mode: u64, cb: u64) -> u64 {
         tvs_rflag = 0;
         tvs_eb = eb0;
         tvs_en = en0;
-        tvs_tp = tp0;
+        tvh_tp = tp0;
         tvs_cn = cb;
         return r;
     }
@@ -1230,9 +1213,9 @@ fn tvs_contract(f: u64, mode: u64, cb: u64) -> u64 {
 
 // ---- statements ----
 
-// Skip the block at "{" (tvs_tp) to after its "}".
+// Skip the block at "{" (tvh_tp) to after its "}".
 fn tvs_skipblock() -> u64 {
-    let t = tvs_tp;
+    let t = tvh_tp;
     if tvh_isp(t, P_LB) == 0 {
         tvs_stop(TSR_SYNTAX);
         return 0;
@@ -1242,12 +1225,12 @@ fn tvs_skipblock() -> u64 {
         tvs_stop(TSR_SYNTAX);
         return 0;
     }
-    tvs_tp = e + 1;
+    tvh_tp = e + 1;
     return 0;
 }
 
 // The block at "{": its statements until a return (tvs_rflag) or a stop;
-// tvs_tp after its "}" (when it ran to the end).
+// tvh_tp after its "}" (when it ran to the end).
 @rec(TVS_DEP) fn tvs_block(dep: u64) -> u64 {
     if dep == 0 {
         tvs_stop(TSR_DEEP);
@@ -1271,7 +1254,7 @@ fn tvs_skipblock() -> u64 {
         if tvs_st != 0 || tvs_rflag != 0 || tvs_jf != 0 {
             return 0;
         }
-        if tvs_eatp(P_RB) {
+        if tvh_eatp(P_RB) {
             tvs_en = en0;
             return 0;
         }
@@ -1301,12 +1284,12 @@ fn tvs_skipblock() -> u64 {
         // skip the else chain
         let q = 0;
         while q < 4096 fuel 4096 {
-            if tvh_iskw(tvs_tp, S_ELSE) == 0 {
+            if tvh_iskw(tvh_tp, S_ELSE) == 0 {
                 return 0;
             }
-            tvs_adv();
-            if tvh_iskw(tvs_tp, S_IF) {
-                tvs_adv();
+            tvh_adv();
+            if tvh_iskw(tvh_tp, S_IF) {
+                tvh_adv();
                 tvs_skipexpr(1);
             }
             tvs_skipblock();
@@ -1321,10 +1304,10 @@ fn tvs_skipblock() -> u64 {
     if tvs_st != 0 {
         return 0;
     }
-    if tvh_iskw(tvs_tp, S_ELSE) {
-        tvs_adv();
-        if tvh_iskw(tvs_tp, S_IF) {
-            tvs_adv();
+    if tvh_iskw(tvh_tp, S_ELSE) {
+        tvh_adv();
+        if tvh_iskw(tvh_tp, S_IF) {
+            tvh_adv();
             return tvs_if(dep - 1);
         }
         tvs_block(dep - 1);
@@ -1337,27 +1320,27 @@ fn tvs_skipblock() -> u64 {
         tvs_stop(TSR_DEEP);
         return 0;
     }
-    let t = tvs_tp;
+    let t = tvh_tp;
     if t >= MAX_TOK - 4 {
         tvs_stop(TSR_SYNTAX);
         return 0;
     }
     if tvh_iskw(t, S_LET) {
-        tvs_adv();
-        let n = tvh_val(tvs_tp);
-        tvs_adv();
-        if tvs_eatp(P_COLON) {
+        tvh_adv();
+        let n = tvh_val(tvh_tp);
+        tvh_adv();
+        if tvh_eatp(P_COLON) {
             // the type, to "="
             let w = 0;
-            while w < 64 && tvh_isp(tvs_tp, P_EQ) == 0 fuel 64 {
-                tvs_adv();
+            while w < 64 && tvh_isp(tvh_tp, P_EQ) == 0 fuel 64 {
+                tvh_adv();
                 w = w + 1;
             }
         }
         tvs_wantp(P_EQ);
-        let ge = md_ghost_end(tvs_tp);
+        let ge = md_ghost_end(tvh_tp);
         if ge != 0 {
-            tvs_tp = ge;
+            tvh_tp = ge;
             return 0;
         }
         let v = tvs_expr(dep - 1, 1);
@@ -1368,7 +1351,7 @@ fn tvs_skipblock() -> u64 {
         return 0;
     }
     if tvh_iskw(t, S_IF) {
-        tvs_adv();
+        tvh_adv();
         return tvs_if(dep - 1);
     }
     if tvh_iskw(t, S_WHILE) {
@@ -1383,16 +1366,16 @@ fn tvs_skipblock() -> u64 {
         if tvh_iskw(t, S_BREAK) {
             jk = 1;
         }
-        tvs_adv();
+        tvh_adv();
         if tvs_wantp(P_SEMI) {
             tvs_jf = jk;
         }
         return 0;
     }
     if tvh_iskw(t, S_RETURN) {
-        tvs_adv();
+        tvh_adv();
         let v = tvt_k(0);
-        if tvs_eatp(P_SEMI) == 0 {
+        if tvh_eatp(P_SEMI) == 0 {
             v = tvs_expr(dep - 1, 1);
             tvs_wantp(P_SEMI);
         }
@@ -1408,7 +1391,7 @@ fn tvs_skipblock() -> u64 {
     // assignment to a name or an element, or an expression statement
     if tvh_kind(t) == TK_IDENT && tvh_isp(t + 1, P_EQ) {
         let s = tvh_val(t);
-        tvs_tp = t + 2;
+        tvh_tp = t + 2;
         let l = tvs_local(s);
         let v = tvs_expr(dep - 1, 1);
         tvs_wantp(P_SEMI);
@@ -1442,7 +1425,7 @@ fn tvs_skipblock() -> u64 {
         let e = sf_match(t + 1);
         if e > t && e < MAX_TOK - 1 && tvh_isp(e + 1, P_EQ) {
             let s = tvh_val(t);
-            tvs_tp = t + 1;
+            tvh_tp = t + 1;
             let a = tvs_index(dep - 1, s);
             if tvs_st != 0 {
                 return 0;
@@ -1464,7 +1447,7 @@ fn tvs_skipblock() -> u64 {
         }
     }
     tvs_expr(dep - 1, 1);
-    if tvh_isp(tvs_tp, P_EQ) {
+    if tvh_isp(tvh_tp, P_EQ) {
         tvs_stop(TSR_STRUCT);
         return 0;
     }
@@ -1518,7 +1501,7 @@ fn tvs_run(i: u64) -> u64 {
     if tvs_st != 0 {
         return 0;
     }
-    tvs_tp = b;
+    tvh_tp = b;
     tvs_block(TVS_DEP);
     if tvs_st != 0 {
         return 0;

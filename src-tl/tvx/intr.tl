@@ -272,7 +272,7 @@ var tvi_bufa: u64;      // and address
             return 0;
         }
         if k == bp {
-            let t = tvs_tp;
+            let t = tvh_tp;
             let s = tvh_val(t);
             if tvh_kind(t) != TK_IDENT || s >= SYM_CAP || gv_def[s] == 0 {
                 tvs_stop(TSR_INTR);
@@ -291,7 +291,7 @@ var tvi_bufa: u64;      // and address
             tvi_bufa = gv_addr[s];
             tvi_bufn = ty_b[ty];
             tvi_av[k] = tvt_k(gv_addr[s]);
-            tvs_adv();
+            tvh_adv();
         } else {
             let v = tvs_expr(dep - 1, 1);
             if tvs_st != 0 {

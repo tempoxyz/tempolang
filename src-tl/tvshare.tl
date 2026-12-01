@@ -1,10 +1,11 @@
 // tvshare.tl (prefix tvh_): what the two translation validators share,
 // tl0tv (src-tl/tl0tv/, docs/CERTIFIED.md) and tvx (src-tl/tvx/,
-// drivers/tvx.tl): the source side's reading of tl0c's token table, the
-// binary operators' precedence levels, the symbol -> function index map,
-// and the printing of hex words and of '|'-separated message lists. Both
-// build it (scripts/tl0tv.sh, tvx/tvx.files), so both claims rows that rest
-// on them (docs/claims.list tl0tv_word, tvx_disk3) trust it.
+// drivers/tvx.tl): the source side's cursor in tl0c's token table and its
+// reading of the tokens, the binary operators' precedence levels, the
+// symbol -> function index map, and the printing of hex words and of
+// '|'-separated message lists. Both build it (scripts/tl0tv.sh,
+// tvx/tvx.files), so both claims rows that rest on them (docs/claims.list
+// tl0tv_word, tvx_disk3) trust it.
 
 // fn index + 1 of each function symbol (tvh_index_fns)
 var tvh_fidx: [u64; SYM_CAP];
@@ -23,6 +24,18 @@ var tvh_fidx: [u64; SYM_CAP];
 }
 
 // ---- tokens ----
+
+// The current token: the source side's cursor in tl0c's token table.
+var tvh_tp: u64;
+
+// Step to the next token (not past the table).
+@total fn tvh_adv() -> u64 {
+    let t = tvh_tp;
+    if t < MAX_TOK {
+        tvh_tp = t + 1;
+    }
+    return 0;
+}
 
 // Token t's kind (TK_EOF past the table) and value.
 @total fn tvh_kind(t: u64) -> u64 {
@@ -43,6 +56,14 @@ var tvh_fidx: [u64; SYM_CAP];
 }
 @total fn tvh_iskw(t: u64, s: u64) -> u64 {
     return tvh_kind(t) == TK_IDENT && tvh_val(t) == s;
+}
+// Consume punctuation p at the current token: 1 when it was there.
+@total fn tvh_eatp(p: u64) -> u64 {
+    if tvh_isp(tvh_tp, p) {
+        tvh_adv();
+        return 1;
+    }
+    return 0;
 }
 
 // The precedence level of the binary operator at token t (1 || .. 9 * / %;

@@ -875,13 +875,13 @@ fn tvl_s_cut(a: u64, fz: u64, v: u64) -> u64 {
     return 0;
 }
 
-// while cond fuel F { body } at tvs_tp ("while").
+// while cond fuel F { body } at tvh_tp ("while").
 @rec(TVS_DEP) fn tvs_while(dep: u64) -> u64 {
     if dep == 0 {
         tvs_stop(TSR_DEEP);
         return 0;
     }
-    let t = tvs_tp;
+    let t = tvh_tp;
     if t >= MAX_TOK - 8 {
         tvs_stop(TSR_SYNTAX);
         return 0;
@@ -974,12 +974,12 @@ fn tvl_s_cut(a: u64, fz: u64, v: u64) -> u64 {
     let it = 0;
     let q = 0;
     while q < 4 fuel 4 {
-        tvs_tp = c0;
+        tvh_tp = c0;
         let c = tvs_expr(dep - 1, 1);
         if tvs_st != 0 {
             return 0;
         }
-        if tvs_tp != j {
+        if tvh_tp != j {
             tvs_stop(TSR_SYNTAX);
             return 0;
         }
@@ -988,7 +988,7 @@ fn tvl_s_cut(a: u64, fz: u64, v: u64) -> u64 {
             return tvl_s_cut(a, fz, v);
         }
         if v == 0 {
-            tvs_tp = e + 1;
+            tvh_tp = e + 1;
             return 0;
         }
         if fl != 0 {
@@ -998,7 +998,7 @@ fn tvl_s_cut(a: u64, fz: u64, v: u64) -> u64 {
             fz = tvt_sub(fz, tvt_k(1));
         }
         it = 1;
-        tvs_tp = b;
+        tvh_tp = b;
         tvs_lsp = wadd(tvs_lsp, 1);
         tvs_block(dep - 1);
         tvs_lsp = wsub(tvs_lsp, 1);
@@ -1008,7 +1008,7 @@ fn tvl_s_cut(a: u64, fz: u64, v: u64) -> u64 {
         }
         if tvs_jf == 1 {
             tvs_jf = 0;
-            tvs_tp = e + 1;
+            tvh_tp = e + 1;
             return 0;
         }
         tvs_jf = 0;
