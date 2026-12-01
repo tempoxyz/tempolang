@@ -29,20 +29,20 @@
 
 @deterministic;
 
-const XI_MAX = 1048576;          // accounts the index holds (below the kernel's XE_MAXA)
-const XI_NONE = 1048576;         // no index: the table is full
+const XI_MAX = 2097152;          // accounts the index holds: the kernel's XE_MAXA (indexes 0 .. XE_MAXA - 1)
+const XI_NONE = 2097152;         // no index: the table is full
 const XI_REC = 256;              // bytes an account
-const XI_RB = 268435456;         // XI_MAX * XI_REC
-const XI_TCAP = 2097152;         // table slots: 2 * XI_MAX, so the load stays at most 1/2
-const XI_TMASK = 2097151;
-const XI_TB = 16777216;          // XI_TCAP * 8
+const XI_RB = 536870912;         // XI_MAX * XI_REC
+const XI_TCAP = 4194304;         // table slots: 2 * XI_MAX, so the load stays at most 1/2
+const XI_TMASK = 4194303;
+const XI_TB = 33554432;          // XI_TCAP * 8
 const XI_AMIN = 1024;            // the smallest account cap TL_XE_ACCTS takes
 
 // The account cap: TL_XE_ACCTS (rounded up to a power of two, XI_AMIN ..
 // XI_MAX; unset: XI_MAX) accounts, read once by xi_init. The table uses its
 // first 2 x xi_amax slots (xi_tmask + 1), so its resident size follows the
 // cap: every slot of the used part is touched (homes are random), 8 bytes
-// each, 16 MiB at XI_MAX, 2 MiB at 131,072. A new account past the cap
+// each, 32 MiB at XI_MAX, 2 MiB at 131,072. A new account past the cap
 // gets XI_NONE (the generic path), counted in xi_nfull.
 
 // An account's record.
@@ -95,8 +95,8 @@ var xi_tab: u64;       // XI_TB bytes: index + 1 per slot, 0 empty
 var xi_acc: u64;       // XI_RB bytes: the records
 var xi_tok: u64;       // XT_B bytes
 var xi_fix: u64;       // XF_B bytes
-@capacity(1048576, drop) var xi_n: u64;    // accounts indexed
-@range(1048577) var xi_amax: u64;          // the account cap (0 before xi_init: XI_MAX)
+@capacity(2097152, drop) var xi_n: u64;    // accounts indexed
+@range(2097153) var xi_amax: u64;          // the account cap (0 before xi_init: XI_MAX)
 var xi_tmask: u64;                         // 2 * xi_amax - 1 (0 before xi_init: XI_TMASK)
 var xi_nfull: u64;                         // new accounts refused at the cap
 var xi_k_acc: [u8; 16] = "TL_XE_ACCTS=";
