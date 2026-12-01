@@ -607,7 +607,7 @@ fn keccak_final(rem: u64, pad: u64) -> u64 {
     return keccak_final(rem, pad);
 }
 
-@trusted("hashes len bytes of caller memory at addr for callers whose pointers are not spans (EVM code in exec/aot_prof.tl's table, w_keccak's buffers); keccak_sponge_mem checks the absorb under @span(addr, len)") fn keccak256_mem(addr: u64, len: u64) -> u64 {
+@span(addr, len) fn keccak256_mem(addr: u64, len: u64) -> u64 {
     return keccak_sponge_mem(addr, len, 0x01);
 }
 

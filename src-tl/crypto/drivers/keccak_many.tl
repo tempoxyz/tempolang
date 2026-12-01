@@ -145,7 +145,7 @@ fn km_test(mode: u64) -> u64 {
     k_use_ref = 1;
     let i = 0;
     while i < KM_CNT fuel KM_CNT {
-        keccak256_mem(load64(bufaddr(km_srcs) + 8 * i), load64(bufaddr(km_lens) + 8 * i));
+        keccak256_mem(bufaddr(km_buf) + km_off[i], km_len[i]);
         let j = 0;
         while j < 32 fuel 32 {
             km_ref[32 * i + j] = kout[j];
