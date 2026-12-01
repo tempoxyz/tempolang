@@ -644,6 +644,7 @@ fn t0_lex() -> u64 {
     sf_tt_ok = 0;
     let i = 0;
     let line = 1;
+    scope_test_only(0);
     // src holds the source.
     let n = len;
     if n > MAX_SRC {
@@ -670,6 +671,7 @@ fn t0_lex() -> u64 {
                 // A file separator (tl0c/scope.tl): the next token starts
                 // a file.
                 scope_file_break();
+                scope_test_only(i + 1);
                 i = i + 1;
             } else if c == '/' && lx_get(i + 1) == '/' {
                 while i < n && src[i] != '\n' fuel MAX_SRC {
