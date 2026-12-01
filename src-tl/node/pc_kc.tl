@@ -1014,7 +1014,7 @@ var kc_sbb: [u8; 32];
 // there until the result or a revert, after the sort). Past KC_DDN keys
 // (2M: tens of megabytes of input, far past any block's gas) the call is
 // np_uns(99), as getAllowedCalls past np_out.
-const KC_DDN = 2097152;         // NP_OUTCAP / 8
+const KC_DDN = NP_OUTCAP / 8;
 const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
 
 @total @span(return, db) @pre(db <= NP_OUTCAP) fn kc_ddbuf(db: u64) -> u64 {

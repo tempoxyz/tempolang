@@ -21,7 +21,7 @@
 
 @deterministic;
 
-const HD_OUTCAP = 268435456;     // receipt log list bytes (mmap'd)
+const HD_OUTCAP = 268435456 - TL_WASM_TF * (268435456 - 1048576);     // receipt log list bytes (mmap'd)
 const HD_SCALE = 1000000000000;  // TEMPO_GAS_PRICE_SCALING_FACTOR (1e12)
 // Byte sizes of the fixed scratch allocations (constants, so the checker
 // gives the globals that hold them their spans: span globals).
@@ -392,9 +392,10 @@ var hd_ac: [u64; 512];
 // entries a half (32 MB each, mmap'd: untouched pages cost nothing): a
 // block's senders, recipients and their nonce keys come back blocks later,
 // past what 4,096 entries kept.
-const HD_MC_N = 262144;
+const HD_MC_N = 262144 - TL_WASM_TF * (262144 - 4096);
 const HD_MC_BYTES = 2 * HD_MC_N * 128;  // hd_mc
-const HD_MC_SH = 46;     // 64 - log2(HD_MC_N)
+const HD_MC_HSPAN = HD_MC_N * 128 - 24;  // a half's span hd_mc_get indexes (its last entry's words to 104)
+const HD_MC_SH = 46 + TL_WASM_TF * 6;     // 64 - log2(HD_MC_N)
 var hd_mc: u64;
 var hd_mc_hit: u64;     // lookups that found their digest (stats)
 var hd_mc_miss: u64;
@@ -404,7 +405,7 @@ var hd_mc_miss: u64;
     return hd_b;
 }
 
-@span(return, 67108864) fn hd_mcp() -> u64 {
+@span(return, HD_MC_BYTES) fn hd_mcp() -> u64 {
     if hd_mc == 0 { exit(99); }
     return hd_mc;
 }
@@ -438,7 +439,7 @@ var hd_mc_miss: u64;
 // s0..s3 are the entry's second four words, and the second half is
 // pad32(s0) when m is 1 (hd_map), else s0..s3 as they are; it is written to
 // b[32..64] only on a miss.
-@total @span(out32, 32, b, 64, c, 33554408) fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: u64) -> u64 {
+@total @span(out32, 32, b, 64, c, HD_MC_HSPAN) fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: u64) -> u64 {
     let w0 = load64(b);
     let w1 = load64(b + 8);
     let w2 = load64(b + 16);
@@ -500,10 +501,14 @@ var hd_mc_miss: u64;
 // STATE_FILES=disk3's miss answer (node/state_disk3_hot.tl d3h_noted) takes
 // a slot equal to its entry as some seen[h]: absent from the resident seen
 // set, zero. Other builds only write it.
-var hd_snk: [u8; 2097152];
+// HD_SNK_B bytes, HD_SNK_M + 1 entries: a wasm-tf build (the stateless
+// follower, no disk3) only writes it, so it keeps one entry there.
+const HD_SNK_B = 2097152 - TL_WASM_TF * (2097152 - 32);
+const HD_SNK_M = 65535 - TL_WASM_TF * 65535;
+var hd_snk: [u8; HD_SNK_B];
 
 @span(k32, 32) fn hd_seen_note(k32: u64) -> u64 {
-    hd_copy(mem_sl(bufaddr(hd_snk), 2097152, 32 * (load64(k32 + 24) & 65535), 32), k32, 32);
+    hd_copy(mem_sl(bufaddr(hd_snk), HD_SNK_B, 32 * (load64(k32 + 24) & HD_SNK_M), 32), k32, 32);
     return 0;
 }
 
@@ -1923,7 +1928,7 @@ const HD_RING_PTR = 3;
 
 var hd_a_nonce: Addr20;     // 0x4e4f4e4345 00.. (20 bytes)
 var hd_buf: u64;         // signing payload || sender (mmap'd)
-const HD_BUFN = 16777280;  // hd_buf's bytes: 16 MiB + 64
+const HD_BUFN = 16777280 - TL_WASM_TF * (16777280 - 524352);  // hd_buf's bytes: 16 MiB + 64
 var hd_ctw: u64;         // call target words (HD_MAXC)
 var hd_ccr: u64;         // call is CREATE flags (HD_MAXC bytes)
 var hd_aa_inited: u64;
@@ -2839,7 +2844,7 @@ sealed IntrOk = hd_intr_ok;
             }
         } else if tempo_at(Fork.T1B) {
             hd_aa_enc(tx, 1, hh);
-            let wn = wp; if wn > 16777216 { exit(99); }   // a signing payload fits hd_buf (HD_BUFN) with the sender
+            let wn = wp; if wn > HD_BUFN - 64 { exit(99); }   // a signing payload fits hd_buf (HD_BUFN) with the sender
             hd_copy(hd_bufp(), enc_at(0, wn), wn);
             hd_copy(mem_sl(hd_bufp(), HD_BUFN, wn, 20), sender, 20);
             keccak256(hd_buf, wp + 20, hh);

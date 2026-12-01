@@ -34,8 +34,8 @@ const VC_E_NOT_FOUND = 0x580e542f;   // ValidatorNotFound()
 const VC_E_PUBKEY = 0xa2d0fee8;      // InvalidPublicKey()
 const VC_E_HOSTPORT = 0xad764df2;    // NotHostPort(string,string,string)
 const VC_E_IPPORT = 0x89ac2be7;      // NotIpPort(string,string,string)
-const VC_STRCAP = 8388608;           // longest string (calldata-bounded)
-const VC_NCH = 262145;               // VC_STRCAP / 32 + 1
+const VC_STRCAP = 8388608 - TL_WASM_TF * (8388608 - 262144);           // longest string (calldata-bounded)
+const VC_NCH = 262145 - TL_WASM_TF * (262145 - 8193);               // VC_STRCAP / 32 + 1
 const VC_MSG_LEN = 97;
 
 var vc_msgs: [u8; VC_MSG_LEN] = "inboundAddressoutboundAddressinput was not of the form `<ip>:<port>`Parse(AddrParseError(Socket))";
@@ -50,17 +50,17 @@ var vc_in: u64;          // loaded record: inbound address bytes: bufaddr(vc_inb
 var vc_in_len: Len;
 var vc_out: u64;         // loaded record: outbound address bytes: bufaddr(vc_outb)
 var vc_out_len: Len;
-const VC_STRBUF = 8388672;           // VC_STRCAP + 64
+const VC_STRBUF = 8388672 - TL_WASM_TF * (8388672 - 262208);           // VC_STRCAP + 64
 var vc_pkb: [u8; 32];
 var vc_s1b: [u8; 32];
-var vc_inb: [u8; 8388672];
-var vc_outb: [u8; 8388672];
+var vc_inb: [u8; VC_STRBUF];
+var vc_outb: [u8; VC_STRBUF];
 var vc_sl: u64;          // vc_load_str: length
 var vc_sp: u64;          // vc_arg_str: data pointer / length
 var vc_sn: u64;
 var vc_so: u64;          // vc_arg_str: the data's offset in the call input
-const VC_LZN = 25165888;             // 3 VC_STRCAP + 64
-const VC_LZ2 = 50331776;             // 2 VC_LZN
+const VC_LZN = 25165888 - TL_WASM_TF * (25165888 - 786496);             // 3 VC_STRCAP + 64
+const VC_LZ2 = 50331776 - TL_WASM_TF * (50331776 - 1572992);             // 2 VC_LZN
 var vc_lzm: [u8; VC_LZ2]; // string arguments 0 and 1, copied (from_utf8_lossy: 3 VC_STRCAP each)
 
 @once @total fn vc_init() -> u64 {

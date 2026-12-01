@@ -33,13 +33,13 @@
 
 @deterministic;
 
-const LG_MAX = 1048576;       // logs per transaction
+const LG_MAX = 1048576 - TL_WASM_TF * (1048576 - 65536);       // logs per transaction
 // record bytes (mmap'd, touched on use); 64 MiB in wasm's static memory
-const LG_HEAP = 1073741824 - TL_WASM * (1073741824 - 67108864);
+const LG_HEAP = 1073741824 - TL_WASM * (1073741824 - 67108864) - TL_WASM_TF * (67108864 - 1048576);
 const LG_HEAPW = LG_HEAP / 8;  // words
 const LG_RTOP = LG_HEAP - 24;  // past it no record header fits
 const LG_KEEP = 0xffffffffffffffff;   // jpos of an lg_append log
-const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
+const LG_TABB = 8388616 - TL_WASM_TF * (8388616 - 524296);      // 8 * (LG_MAX + 1): lg_tab's bytes
 
 var lg_ready: u64;
 @capacity(LG_MAX, fatal) var lg_n: u64;

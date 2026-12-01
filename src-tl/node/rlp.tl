@@ -33,7 +33,7 @@ var cap_full: u64;
 
 // ---- encoder ----
 
-const ENC_CAP = 33554432;
+const ENC_CAP = 33554432 - TL_WASM_TF * (33554432 - 2097152);
 var wb: u64;    // arena address of the output buffer
 // trusted: a byte cursor moved by variable lengths (each room check is
 // wp + n > ENC_CAP, which the interval prover does not relate)

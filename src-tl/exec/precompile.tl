@@ -259,7 +259,7 @@ fn pc_put_len(k: u64, len: Len, nblocks: u64) -> u64 {
 // --- one-entry memo for the hash precompiles (pure functions; a contract
 // hashing the same buffer in a loop pays the hash once) ---
 
-const PC_MEMO_CAP = 1048576;
+const PC_MEMO_CAP = 1048576 - TL_WASM_TF * (1048576 - 262144);
 const PC_MEMO_SZ = PC_MEMO_CAP + 8;     // pc_memo_buf's bytes
 const PC_MEMO_W = PC_MEMO_CAP / 8;
 @range(140737488355328) var pc_memo_buf: u64;

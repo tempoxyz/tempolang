@@ -50,7 +50,9 @@ const NP_DEBUG = 0;       // 1: print "PCG <addr> <selector> <gas used> <status>
 // Return or revert data: a static array whose pages fill in as written, so the
 // cap only bounds outputs no block gas limit could pay for (getAllowedCalls
 // reads one storage slot per word it returns).
-const NP_OUTCAP = 16777216;
+// 2.5 MiB in a wasm-tf core: 65,536 words (node/pc_lg_current_committee.tl,
+// node/pc_sys.tl's sequencers) and a 16,000-chunk rpc_url
+const NP_OUTCAP = 16777216 - TL_WASM_TF * (16777216 - 2621440);
 
 const E_STATIC_CALL = 0xbeaba5b7;     // StaticCallNotAllowed()
 const E_DELEGATE_CALL = 0x0d89438e;   // DelegateCallNotAllowed()

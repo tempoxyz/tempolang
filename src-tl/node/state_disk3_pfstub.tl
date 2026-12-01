@@ -30,7 +30,11 @@
 // node/handler.tl's seen slot keys noted, which node/state_disk3_hot.tl
 // d3h_noted reads: none here (no handler; the state drivers note their own,
 // tests/node/state_disk/build.sh).
-var hd_snk: [u8; 2097152];
+// HD_SNK_B bytes, HD_SNK_M + 1 entries: a wasm-tf build (the stateless
+// follower, no disk3) only writes it, so it keeps one entry there.
+const HD_SNK_B = 2097152 - TL_WASM_TF * (2097152 - 32);
+const HD_SNK_M = 65535 - TL_WASM_TF * 65535;
+var hd_snk: [u8; HD_SNK_B];
 
 // node/handler_ft.tl's ring hint for node/state_disk3_hot.tl d3h_ring_at:
 // never set without the handler.

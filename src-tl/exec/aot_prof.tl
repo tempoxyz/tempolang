@@ -22,7 +22,10 @@ var ap_ll: u64;
 var ap_pk: [u64; 64];
 @range(140737488355328) var ap_eb: u64;   // the environment's bytes (1 MiB mmap)
 
-@span(return, 1048576) fn ap_ebp() -> u64 {
+// AP_EB bytes (wasm-tf: no /proc, a page), read(2) of at most AP_EBR.
+const AP_EB = 1048576 - TL_WASM_TF * (1048576 - 4096);
+const AP_EBR = AP_EB - 576;
+@span(return, AP_EB) fn ap_ebp() -> u64 {
     if ap_eb == 0 { rt_fatal(99); return 0; }
     return ap_eb;
 }
@@ -34,13 +37,13 @@ var ap_pk: [u64; 64];
         let n = ap_env_read();
         let i = 0;
         let m = 0;
-        // read(2) returns at most 1048000 bytes, so i < 1048000 cuts nothing
-        while i < n && i < 1048000 && slt(n, 0) == 0 fuel 1048576 {
-            if span_ld8(ap_ebp(), 1048576, i) == 0 {
+        // read(2) returns at most AP_EBR bytes, so i < AP_EBR cuts nothing
+        while i < n && i < AP_EBR && slt(n, 0) == 0 fuel AP_EB {
+            if span_ld8(ap_ebp(), AP_EB, i) == 0 {
                 m = 0;
-            } else if m >= 0 && m < 11 && span_ld8(ap_ebp(), 1048576, i) == ap_key[m] {
+            } else if m >= 0 && m < 11 && span_ld8(ap_ebp(), AP_EB, i) == ap_key[m] {
                 m = m + 1;
-                if m == 11 && (i + 1 == n || span_ld8(ap_ebp(), 1048576, i + 1) == 0) {
+                if m == 11 && (i + 1 == n || span_ld8(ap_ebp(), AP_EB, i + 1) == 0) {
                     ap_state = 2;
                 }
             } else {
@@ -218,11 +221,11 @@ fn ap_dump() -> u64 {
 // mmap ap_eb once and read /proc/self/environ into it: read(2)'s result
 // (at most 1048000 bytes), or the negative error.
 @trusted("open, read and close of /proc/self/environ into the 1 MiB ap_eb, at most 1048000 bytes") fn ap_env_read() -> u64 {
-    ap_eb = mmap(1048576);
+    ap_eb = mmap(AP_EB);
     let fd = syscall6(2, bufaddr(ap_envp), 0, 0, 0, 0, 0);
     let n = 0;
     if slt(fd, 0) == 0 {
-        n = syscall6(0, fd, ap_eb, 1048000, 0, 0, 0);
+        n = syscall6(0, fd, ap_eb, AP_EBR, 0, 0, 0);
         syscall6(3, fd, 0, 0, 0, 0, 0);
     }
     return n;

@@ -1546,7 +1546,7 @@ fn ea_pairs() -> u64 {
             let f = eal_af_admit(t, bufaddr(pl_from20));
             let fs = bufaddr(ea_fs);
             hd_copy(fs, bufaddr(af_sl), 32);
-            let sn = mem_sl(bufaddr(hd_snk), 2097152, 32 * (load64(fs + 24) & 65535), 32);
+            let sn = mem_sl(bufaddr(hd_snk), HD_SNK_B, 32 * (load64(fs + 24) & HD_SNK_M), 32);
             hd_zero(sn, 32);
             af_on = 0;
             let r = ea_exec(t);

@@ -361,13 +361,13 @@ var hd_ftg_s: [u8; 160];
 // writes) nothing is hashed ahead.
 // The ring slots keccak256(pad32(ptr) || pad32(HD_RING)) depend on the
 // pointer alone: hd_ftk_ring hashes HD_FTK_RN consecutive ones at a time.
-const HD_FTK_MAX = 65536;      // IMP_MAX_TX
+const HD_FTK_MAX = 65536 - TL_WASM_TF * (65536 - 8192);      // IMP_MAX_TX
 // A record: the hash (0..32), pad32(HD_SEEN) (32..64: the seen slot's
 // preimage is 0..64), the seen slot (64..96), the sender (96..116) and the
 // serial that made it (120..128; 0 never).
 const HD_FTK_REC = 128;
-const HD_FTK_RECB = 8388608;   // HD_FTK_MAX * HD_FTK_REC
-const HD_FTK_SB = 2097152;     // HD_FTK_MAX * 32: the senders' block
+const HD_FTK_RECB = 8388608 - TL_WASM_TF * (8388608 - 1048576);   // HD_FTK_MAX * HD_FTK_REC
+const HD_FTK_SB = HD_FTK_MAX * 32;     // the senders' block
 const HD_FTK_B = 256;          // messages a keccak256_many call
 const HD_FTK_PS = 512;         // bytes a message
 const HD_FTK_PB = 131072;      // HD_FTK_B * HD_FTK_PS
@@ -1639,7 +1639,7 @@ fn hd_ftp_sigpay(tx: u64) -> u64 {
 // HD_FTDBG: the payload hd_ftp_sigpay wrote against tx_sigenc's.
 @grant(decode) fn hd_ftp_check(tx: u64) -> u64 {
     let a = wp;
-    if a > 16777216 { exit(99); }
+    if a > HD_BUFN - 64 { exit(99); }
     hd_copy(hd_bufp(), enc_at(0, a), a);
     tx_sigenc(tx);
     let b = wp;
@@ -1757,8 +1757,9 @@ fn hd_ftw_clear() -> u64 {
 // direct-mapped table of HD_BL_N entries (its 4 words of bytes and the
 // packed indices with its length, nonzero once filled): a hit compares the
 // whole item and its length, so the bits are always its hash's.
-const HD_BL_N = 65536;
-const HD_BL_B = 2621440;     // HD_BL_N * 40
+const HD_BL_N = 65536 - TL_WASM_TF * (65536 - 16384);
+const HD_BL_B = 2621440 - TL_WASM_TF * (2621440 - 655360);     // HD_BL_N * 40
+const HD_BL_SH = 48 + TL_WASM_TF * 2;    // 64 - log2(HD_BL_N)
 var hd_bl_c: u64;
 var hd_bl_h: [u8; 32];
 
@@ -1808,7 +1809,7 @@ var hd_bl_mt: u64;
 // hd_bl's entry for the item k0..k3 (its offset): kept or not.
 fn hd_bl_at(k0: u64, k1: u64, k2: u64, k3: u64) -> u64 {
     let h = wmul(k0 ^ wmul(k1, 0x9E3779B97F4A7C15) ^ wmul(k2 ^ k3, 0xC2B2AE3D27D4EB4F), 0x165667B19E3779F9);
-    return 40 * (h >> 48);           // the top 16 bits: HD_BL_N entries
+    return 40 * (h >> HD_BL_SH);     // the top bits: HD_BL_N entries
 }
 
 // The packed indices of the item (n bytes at a, its words k0..k3) from its
