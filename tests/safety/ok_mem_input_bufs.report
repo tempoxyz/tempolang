@@ -1,0 +1,8 @@
+fn save line 17 cost 8 traps 3 unproven 0 raw 0
+fn win line 25 cost 9 traps 4 unproven 1 raw 0
+fn main line 35 cost 23000004 traps 4 unproven 0 raw 0
+site 32 kind 1
+summary fns 3 bounded 3 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 11 unproven 1 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
+region: 1 raw sites and 1 additions proven, 0 call sites checked, 0 functions with requirements
+infer save line 17
+infer: 1 functions, 8 lines
