@@ -89,6 +89,20 @@ var xsd_dg: [u8; 32];              // xy_par's digest words (unused)
 var xsd_skip: u64;                 // x3_sh_round: candidates below this run serially (this block)
 var xsd_hi: u64;                   // x3_hot: candidates below this a round ran (this block)
 var xsd_fl: u64;                   // flagged rounds this block
+var xsd_k6: [u8; 24] = "TL_XE_SHARD_FLCAP=";   // flagged rounds a block, at most (default XSD_FLCAP), before its rest runs serially
+const XSD_FLCAP = 8;
+var xsd_flcap: u64;                // 0 until read
+// a proposal's (l) and the run's (n) deferrals by the first flag's reason
+// (xe_par.tl XY_F_*): shape (STATIC, INV), balance (FEE, AMT), zero (ZSND,
+// ZRCV), hash/ring (REPLAY, RING, DUP, EVINS), other (OVF, FEEOVF, the
+// hook); sticky: positions a round skipped for a stopped sender; cap:
+// blocks that reached the flag cap (their rest on the serial kernel)
+var xsd_l_dr: [u64; 5];
+var xsd_n_dr: [u64; 5];
+var xsd_l_stk: u64;
+var xsd_n_stk: u64;
+var xsd_l_cap: u64;
+var xsd_n_cap: u64;
 // the last proposal's (l) and the run's (n) counters
 var xsd_l_rnd: u64;                // rounds that ran
 var xsd_l_def: u64;                // positions the leader's serial kernel ran (deferred, or no round)
@@ -429,6 +443,13 @@ fn xsd_block() -> u64 {
     xsd_l_pfx = 0;
     xsd_l_pre = 0;
     xsd_l_skp = 0;
+    xsd_l_stk = 0;
+    xsd_l_cap = 0;
+    let dz = 0;
+    while dz < 5 fuel 5 {
+        xsd_l_dr[dz] = 0;
+        dz = dz + 1;
+    }
     xsd_ser = wadd(xsd_ser, 1);
     return 0;
 }
@@ -483,8 +504,27 @@ fn xsd_round(n: u64, dir: u64) -> u64 {
             xsd_n_fr[r] = wadd(xsd_n_fr[r], xy_fr[r]);
             r = r + 1;
         }
+        let c = xy_fclass();
+        if c < 5 {
+            xsd_l_dr[c] = wadd(xsd_l_dr[c], 1);
+        }
+        xsd_l_stk = wadd(xsd_l_stk, xy_lsk);
     }
     return f;
+}
+
+// The block's flag cap (TL_XE_SHARD_FLCAP, default XSD_FLCAP): past it a
+// block's rest runs on the serial kernel, so a block flagging every few
+// positions costs at most that many split rounds.
+fn xsd_cap() -> u64 {
+    if xsd_flcap == 0 {
+        let c = xe_getenv(bufaddr(xsd_k6), 18);
+        if c == 0 {
+            c = XSD_FLCAP;
+        }
+        xsd_flcap = c;
+    }
+    return xsd_flcap;
 }
 
 // us of t ticks at the rounds' measured rate.
@@ -515,6 +555,13 @@ fn xsd_done() -> u64 {
     xsd_n_pfx = wadd(xsd_n_pfx, xsd_l_pfx);
     xsd_n_pre = wadd(xsd_n_pre, xsd_l_pre);
     xsd_n_skp = wadd(xsd_n_skp, xsd_l_skp);
+    xsd_n_stk = wadd(xsd_n_stk, xsd_l_stk);
+    xsd_n_cap = wadd(xsd_n_cap, xsd_l_cap);
+    let dn = 0;
+    while dn < 5 fuel 5 {
+        xsd_n_dr[dn] = wadd(xsd_n_dr[dn], xsd_l_dr[dn]);
+        dn = dn + 1;
+    }
     return 0;
 }
 
@@ -535,6 +582,13 @@ fn xsd_kv(k: u64, v: u64) -> u64 {
     if k == 12 { put('p'); put('f'); put('x'); }
     if k == 13 { put('p'); put('r'); put('e'); }
     if k == 14 { put('s'); put('k'); put('i'); put('p'); }
+    if k == 15 { put('d'); put('_'); put('s'); put('h'); put('a'); put('p'); put('e'); }
+    if k == 16 { put('d'); put('_'); put('b'); put('a'); put('l'); }
+    if k == 17 { put('d'); put('_'); put('z'); put('e'); put('r'); put('o'); }
+    if k == 18 { put('d'); put('_'); put('h'); put('a'); put('s'); put('h'); }
+    if k == 19 { put('d'); put('_'); put('o'); put('t'); put('h'); put('e'); put('r'); }
+    if k == 20 { put('s'); put('t'); put('i'); put('c'); put('k'); put('y'); }
+    if k == 21 { put('c'); put('a'); put('p'); }
     put('=');
     put_num(v);
     return 0;
@@ -602,6 +656,22 @@ fn xsd_print(t: u64) -> u64 {
     xsd_kv(12, pfx);
     xsd_kv(13, pre);
     xsd_kv(14, skp);
+    let di = 0;
+    while di < 5 fuel 5 {
+        if t == 1 {
+            xsd_kv(15 + di, xsd_n_dr[di]);
+        } else {
+            xsd_kv(15 + di, xsd_l_dr[di]);
+        }
+        di = di + 1;
+    }
+    if t == 1 {
+        xsd_kv(20, xsd_n_stk);
+        xsd_kv(21, xsd_n_cap);
+    } else {
+        xsd_kv(20, xsd_l_stk);
+        xsd_kv(21, xsd_l_cap);
+    }
     if t <= 1 {
         // " xsh_why=<XY_F_* reason>:<count>,...": why the shards deferred
         // (the run's, so far on an XP line)
