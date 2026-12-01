@@ -64,10 +64,14 @@ var ta_buf: u64;
 var ta_n: u64;
 var ta_shm: u64;              // shared page: checked, bad, first bad
 var ta_shipped: u64;
-// 1 once any block's dirty marks went to the verifier (set by the caller of
-// ta_ship): the executor's own tries are stale from then on, also after
-// ta_finish (#428); never cleared
-var ta_stale: u64;
+// Stale once any block's dirty marks went to the verifier (set by the
+// caller of ta_ship): the executor's own tries are stale from then on, also
+// after ta_finish (#428); never cleared.
+machine TaTries {
+    Fresh, Stale;
+    * -> Stale;
+}
+var ta_stale: TaTries;
 var ta_checked: u64;
 var ta_bad: u64;
 var ta_first_bad: u64;
@@ -79,7 +83,14 @@ var ta_vidle_us: u64;         // verifier: time waiting for the next block's byt
 // second process of their own, fed through its own ring and pipe, so the
 // state verifier does state work only.
 const TA_RHDR = 16;           // receipts message: number u64, bytes u64, then the receipts section
-var ta_rsp: u64;              // 1: the receipts verifier runs
+// The receipts verifier: none, or running (forked by ta_start) until
+// ta_finish merges its counts.
+machine TaRcpt {
+    Off, Runs;
+    * -> Off;
+    Off -> Runs;
+}
+var ta_rsp: TaRcpt;
 var ta_rfd: u64;
 var ta_rpid: u64;
 var ta_rbuf: u64;
@@ -130,7 +141,7 @@ fn ta_mmap_sh(n: u64) -> u64 { return syscall6(9, 0, n, 3, 0x21, wsub(0, 1), 0);
 
 @trusted("raw write(2) loop of n bytes from a caller buffer at p") fn ta_write_all(fd: u64, p: u64, n: u64) -> u64 {
     let t0 = imp_now_us();
-    if ta_rsp == 1 && fd == ta_rfd {
+    if ta_rsp == TaRcpt.Runs && fd == ta_rfd {
         cr_wk(CR_BLOCK, CR_RSLOT);
     } else {
         cr_wk(CR_BLOCK, CR_VSLOT);
@@ -355,7 +366,7 @@ fn ta_await() -> u64 {
     ta_pid = pid;
     ta_n = 0;
     ta_shipped = 0;
-    ta_rsp = 0;
+    ta_rsp = TaRcpt.Off;
     ta_rpid = 0;
     ta_rn = 0;
     ta_f[0] = 0;
@@ -394,7 +405,7 @@ fn ta_await() -> u64 {
             } else {
                 ta_rfd = rw;
                 ta_rpid = rp;
-                ta_rsp = 1;
+                ta_rsp = TaRcpt.Runs;
                 imp_rq_dis = 1;
             }
         }
@@ -478,7 +489,7 @@ fn ta_await() -> u64 {
     let rq = 0;
     if imp_rq_on == 1 {
         rq = TA_RQH + imp_rq_n;
-        if ta_rsp == 0 || TA_RHDR + rq > TA_CAP {
+        if ta_rsp == TaRcpt.Off || TA_RHDR + rq > TA_CAP {
             exit(83);
         }
         ta_rn = ta_room(1, ta_rn, TA_RHDR + rq);
@@ -572,7 +583,7 @@ fn ta_await() -> u64 {
     }
     ta_flush();
     ta_close(ta_fd);
-    if ta_rsp == 1 {
+    if ta_rsp == TaRcpt.Runs {
         ta_close(ta_rfd);
     }
     let st = ta_tmp;
@@ -584,7 +595,7 @@ fn ta_await() -> u64 {
     }
     let st2 = ta_tmp + 8;
     store64(st2, 0);
-    if ta_rsp == 1 {
+    if ta_rsp == TaRcpt.Runs {
         cr_wk(CR_BLOCK, CR_RSLOT);
         r = ta_wait4(ta_rpid, st2);
         while r == wsub(0, 4) fuel 1048576 {
@@ -607,11 +618,11 @@ fn ta_await() -> u64 {
     if ta_bad == 0 && (ta_checked != ta_shipped || (load64(st) & 65535) != 0) {
         ta_bad = 1;
     }
-    if ta_rsp == 1 {
+    if ta_rsp == TaRcpt.Runs {
         // merged as one verifier would have: the first bad block of either,
         // and checked counts the blocks before it (a block shipped without
         // receipts counts as checked by the receipts verifier)
-        ta_rsp = 0;
+        ta_rsp = TaRcpt.Off;
         let rb = load64(ta_shm + 40);
         let rf = load64(ta_shm + 48);
         let rc = load64(ta_shm + 56) + (ta_shipped - ta_rshipped);

@@ -718,7 +718,7 @@ fn line_head(num: u64) -> u64 {
 // 44). Returns 1 when the state's root is checked and matched (also when
 // nothing was deferred).
 fn root_settle(num: u64) -> u64 {
-    if ta_on == 1 || ta_stale == 1 {
+    if ta_on == 1 || ta_stale == TaTries.Stale {
         // the executor's tries are stale once a block shipped (D line), also
         // after ta_finish: the verifier has the roots (#428)
         return 0;
@@ -2660,7 +2660,7 @@ fn yf_import() -> u64 {
         if ta_on == 1 {
             ta_rq_root = pool_span(fld(inner, I_RECEIPTS_ROOT), 32);
             ta_rq_bloom = pool_span(fld(inner, I_BLOOM), 256);
-            ta_stale = 1;
+            ta_stale = TaTries.Stale;
             ta_ship(num, pool_span(fld(inner, I_STATE_ROOT), 32));
         }
     } else if e <= 100 || e >= 107 {
