@@ -46,12 +46,14 @@ var spv_drain_us: u64;        // and its time (us)
 var spv_l_drain: u64;         // the last drain's records (the P line's dr=)
 
 
+use std::os;
+
 // World seam (tl0c/det.tl): the sleep, and the consensus process's check
 // that its mempool process runs (spv_alive's wait4).
-world spv_os { clock: spv_nanosleep; spawn: spv_wait_nohang; }
+world spv_os { spawn: spv_wait_nohang; }
 // Raw syscalls without memory arguments, and the calls into files that are
 // not checked yet, each a one-line audited forwarder.
-@halts("unreviewed") fn spv_nanosleep() -> u64 { return syscall6(35, bufaddr(spv_ts), 0, 0, 0, 0, 0); }
+@halts("unreviewed") fn spv_nanosleep() -> u64 { return std_os_nanosleep(bufaddr(spv_ts)); }
 @halts("halt primitive: stops the process") fn spv_exit_group(code: u64) -> ! { return syscall6(231, code, 0, 0, 0, 0, 0); }
 
 // The state ring, the record payload buffer and the state record header

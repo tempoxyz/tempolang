@@ -15,9 +15,11 @@
 var jm_state: u64;
 var jm_fd: u64;
 var jm_env_path: [u8; 24] = "/proc/self/environ";
+use std::os;
+
 // The world seam of the JIT map (tl0c/det.tl): the environment switch and
 // the perf map file.
-world jit { env: jm_env_read; disk: jm_open, jm_open_line, jm_write_line; }
+world jit { env: jm_env_read; disk: jm_open, jm_open_line; }
 var jm_key: [u8; 16] = "TL_PERFMAP=";
 var jm_tmp: [u8; 16] = "/tmp/perf-";
 var jm_ext: [u8; 8] = ".map";
@@ -175,7 +177,7 @@ fn jm_putdec(v: u64) -> u64 {
 }
 
 @total fn jm_write_line() -> u64 {
-    syscall6(1, jm_fd, bufaddr(jm_line), jm_len, 0, 0, 0);
+    std_os_write(jm_fd, bufaddr(jm_line), jm_len);
     return 0;
 }
 

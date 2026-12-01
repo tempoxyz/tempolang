@@ -180,8 +180,10 @@ var sn_cnc: u64;
 // ---- syscalls: each a typed site (tl0c/safety.tl sf_sys_ok), paths in
 // their 4096 bytes ----
 
+use std::os;
+
 // the world seam: thin syscall wrappers a simulation world replaces
-world snap_disk { disk: sn_open, sn_close, sn_commit, sn_fsize, sn_pread, sn_write, sn_map_ro, sn_map_at, sn_pread_data; }
+world snap_disk { disk: sn_open, sn_commit, sn_fsize, sn_pread, sn_write, sn_map_ro, sn_map_at, sn_pread_data; }
 
 // open(2) of the NUL-terminated path in its 4096 bytes: to write (w 1:
 // O_WRONLY | O_CREAT | O_TRUNC, mode 0644) or to read (w 0). The fd or a
@@ -194,7 +196,7 @@ world snap_disk { disk: sn_open, sn_close, sn_commit, sn_fsize, sn_pread, sn_wri
 }
 
 @total fn sn_close(fd: u64) -> u64 {
-    return syscall6(3, fd, 0, 0, 0, 0, 0);
+    return std_os_close(fd);
 }
 
 // fsync(2) of fd (keep 0: ftruncate(2) to off instead) and close(2);

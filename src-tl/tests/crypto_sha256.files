@@ -1,6 +1,7 @@
 rt.tl
 sys.tl
 crypto/sha256.tl
+std/os.tl
 crypto/jit_map.tl
 crypto/x86_jit.tl
 crypto/sha256_shani.tl

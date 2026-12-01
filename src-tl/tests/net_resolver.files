@@ -18,8 +18,8 @@ net/sock.tl
 net/conn.tl
 net/args.tl
 net/p2p.tl
-net/peers.tl
 std/os.tl
+net/peers.tl
 net/bstore.tl
 net/resolver.tl
 tests/net_resolver.tl

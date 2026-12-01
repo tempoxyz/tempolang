@@ -787,7 +787,7 @@ var bs_wst: [u8; 8];       // wait4's status (unused)
 
 // The forked writer's seams (tl0c/det.tl): its process, shared memory and
 // futex calls, its lock, and its naps and clock.
-world bstore_writer { spawn: bs_sysc, bs_shm, bs_fx; disk: bs_flock; clock: bs_nap; }
+world bstore_writer { spawn: bs_sysc, bs_shm, bs_fx; disk: bs_flock; }
 
 // Scalar syscalls tl0c proves (docs/ARCHITECTURE.md, "Typed syscalls"):
 // fork 57, wait4 61 (status into bs_wst, no rusage), getpid 39, getppid
@@ -873,7 +873,7 @@ fn bs_wcw(k: u64, v: u64) -> u64 {
 fn bs_nap(us: u64) -> u64 {
     store64(bufaddr(bs_wts), 0);
     store64(bufaddr(bs_wts) + 8, (us % 1000000) * 1000);
-    syscall6(35, bufaddr(bs_wts), 0, 0, 0, 0, 0);
+    std_os_nanosleep(bufaddr(bs_wts));
     return 0;
 }
 

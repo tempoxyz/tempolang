@@ -63,6 +63,7 @@
 // block's range.
 
 use std::bytes;
+use std::os;
 
 @deterministic;
 
@@ -153,7 +154,7 @@ var xs_m_own: [u8; 40] = "\nxe_st: owner call outside the owner: ";
 
 // The OS seam of the state interface (tl0c/det.tl): thin syscall wrappers.
 world xe_st_os {
-    spawn: xs_pmap, xs_wof, xs_getpid;
+    spawn: xs_pmap, xs_wof;
 }
 
 // n private bytes (the owner's own queues), faulted in now.
@@ -177,7 +178,7 @@ world xe_st_os {
 }
 
 @total fn xs_getpid() -> u64 {
-    return syscall6(39, 0, 0, 0, 0, 0, 0);
+    return std_os_getpid();
 }
 
 // ---- the regions (each base was set once by xs_open) ----

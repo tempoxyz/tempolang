@@ -2,6 +2,7 @@ rt.tl world/os.tl
 lib/mem.tl
 lib/layout.tl
 sys.tl
+std/os.tl
 node/hex.tl
 rlp.tl
 crypto/sha256.tl

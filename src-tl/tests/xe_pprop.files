@@ -1,5 +1,6 @@
 rt.tl
 sys.tl
+std/os.tl
 xe/xe_sys.tl
 xe/xe_mem.tl
 xe/xe_rec.tl

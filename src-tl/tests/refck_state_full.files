@@ -1,4 +1,5 @@
 rt.tl
+std/os.tl
 node/hex.tl
 rlp.tl
 lib/mem.tl
@@ -16,7 +17,6 @@ store/state.tl
 store/state_r3_none.tl
 tests/refck_state_full_m.tl
 tests/sf_canary.tl
-std/os.tl
 node/state_full.tl
 node/state_api.tl
 node/store_load_stub.tl

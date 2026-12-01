@@ -18,7 +18,7 @@ use std::os;
 // anonymous mappings for the forked workers, fork, wait4, kill, futex,
 // getpid, prctl, mprotect and madvise hints (no contents change); clock:
 // clock_gettime.
-world r3_sys_os { spawn: r3s_shm, r3s_wof, r3s_fork, r3s_rdonly, r3s_getpid, r3s_pdeath, r3s_futex, r3s_reap, r3s_kill, r3s_madv; }
+world r3_sys_os { spawn: r3s_shm, r3s_wof, r3s_fork, r3s_rdonly, r3s_pdeath, r3s_futex, r3s_reap, r3s_kill, r3s_madv; }
 
 @halts("start-up allocation: halts when the mmap fails") @span(return, n) fn r3s_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
@@ -56,7 +56,7 @@ world r3_sys_os { spawn: r3s_shm, r3s_wof, r3s_fork, r3s_rdonly, r3s_getpid, r3s
 }
 
 @total fn r3s_getpid() -> u64 {
-    return syscall6(39, 0, 0, 0, 0, 0, 0);
+    return std_os_getpid();
 }
 
 @halts("a forked child: exits when its parent already died") fn r3s_pdeath(ppid: u64) -> u64 {

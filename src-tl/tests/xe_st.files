@@ -3,6 +3,7 @@ crypto/keccak.tl
 crypto/keccak_f.tl
 store/kv_rng.tl
 store/lines.tl
+std/os.tl
 xe/xe_sys.tl
 xe/xe_mem.tl
 xe/xe_ring.tl

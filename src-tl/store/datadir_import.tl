@@ -5,8 +5,10 @@
 var dd_sbmagic: [u8; 8] = "TEMPOSB";
 var dd_st: [u8; 256];        // fstat's struct stat (dd_sys_fsize)
 
+use std::os;
+
 // The TEMPOSB reader's file syscalls.
-world datadir_import_os { disk: dd_sys_open_ro, dd_sys_close, dd_sys_fsize, dd_sys_pread; }
+world datadir_import_os { disk: dd_sys_open_ro, dd_sys_fsize, dd_sys_pread; }
 
 // Its open fd, or a negative errno; path is NUL-terminated in its 4200 bytes.
 @total @span(path, 4200) fn dd_sys_open_ro(path: u64) -> u64 {
@@ -14,7 +16,7 @@ world datadir_import_os { disk: dd_sys_open_ro, dd_sys_close, dd_sys_fsize, dd_s
 }
 
 @total fn dd_sys_close(fd: u64) -> u64 {
-    return syscall6(3, fd, 0, 0, 0, 0, 0);
+    return std_os_close(fd);
 }
 
 // The open file's size (0 when fstat fails).

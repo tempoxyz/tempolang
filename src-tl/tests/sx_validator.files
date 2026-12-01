@@ -8,6 +8,7 @@ crypto/bls12381_consts.tl
 crypto/bls12381_h2c_consts.tl
 crypto/bls12381_fp.tl
 crypto/bls12381_fpmul.tl
+std/os.tl
 crypto/jit_map.tl
 crypto/bls12381_jit.tl
 crypto/bls12381_tower.tl
@@ -32,7 +33,6 @@ net/conn.tl
 net/args.tl
 net/p2p.tl
 net/peers.tl
-std/os.tl
 net/bstore.tl
 net/resolver.tl
 net/sxres.tl

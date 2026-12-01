@@ -83,6 +83,7 @@
 // pr_ms is the last build's time in ms.
 
 use std::bytes;
+use std::os;
 
 @deterministic;
 
@@ -2094,14 +2095,13 @@ var vt_n_sel_wait: u64;           // selections that left recent arrivals to the
 }
 // The proposer's world seam (tl0c/det.tl): its sleep, and forking and probing its worker and speculative-build children.
 world propose_os {
-    clock: rcw_nap;
     spawn: rcw_fork, pr_dk_dead, pr_fx_zgone, pr_fx_spawn;
 }
 // Sleeps ns nanoseconds.
 @total fn rcw_nap(ns: u64) -> u64 {
     store64(bufaddr(rcw_ts), 0);
     store64(bufaddr(rcw_ts) + 8, ns);
-    return syscall6(35, bufaddr(rcw_ts), 0, 0, 0, 0, 0);
+    return std_os_nanosleep(bufaddr(rcw_ts));
 }
 
 // Worker w: runs the jobs of its positions until the validator exits.

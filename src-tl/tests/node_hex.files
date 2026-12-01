@@ -1,4 +1,5 @@
 rt.tl
+std/os.tl
 node/hex.tl
 lib/mem.tl
 lib/layout.tl

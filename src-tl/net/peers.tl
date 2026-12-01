@@ -114,8 +114,10 @@ var np_ocap: u64;             // each outbound buffer's capacity in use (np_stat
 var np_owraps: u64;           // records sealed at a buffer's start, bytes still queued at its end
 var np_oprog: [u64; NP_MAX];
 var np_keys: u64;
+use std::os;
+
 // The world seam of the peer sockets (tl0c/det.tl).
-world peers { net: np_connect, np_nodelay, np_nonblock, np_peername, np_pollfds, np_recv, np_sendto, np_xdrain, nq_kick, nq_drain, nr_kick, nr_drain; spawn: np_qmap, np_qsys; }
+world peers { net: np_connect, np_nodelay, np_nonblock, np_peername, np_pollfds, np_recv, np_sendto, nq_kick, nr_kick, nr_drain; spawn: np_qmap, np_qsys; }
 
 @range(16) var np_n: u64;
 var np_me: u64;
@@ -1642,7 +1644,7 @@ var np_xbuf: [u8; 8];
 
 // Drains np_xfd's count (read(2) of its 8 bytes into np_xbuf): a net seam.
 fn np_xdrain() -> u64 {
-    syscall6(0, wsub(np_xfd, 1), bufaddr(np_xbuf), 8, 0, 0, 0);
+    std_os_read(wsub(np_xfd, 1), bufaddr(np_xbuf), 8);
     return 0;
 }
 
@@ -2048,7 +2050,7 @@ fn nq_kick(s: u64) -> u64 {
 
 // This sender's eventfd count read away (read(2) into np_qrd): a net seam.
 fn nq_drain() -> u64 {
-    syscall6(0, wsub(np_qefd, 1), bufaddr(np_qrd), 8, 0, 0, 0);
+    std_os_read(wsub(np_qefd, 1), bufaddr(np_qrd), 8);
     return 0;
 }
 

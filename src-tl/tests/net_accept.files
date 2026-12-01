@@ -13,5 +13,6 @@ net/sock.tl
 net/conn.tl
 net/p2p.tl
 net/args.tl
+std/os.tl
 net/peers.tl
 tests/net_accept.tl
