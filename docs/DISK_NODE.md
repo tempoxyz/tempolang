@@ -712,6 +712,28 @@ Measured (REAL_STATE.md "Build path", 2026-11-23), and what it changes:
   fsyncs, flips the superblock and frees the layers. It never blocks a block:
   if it falls behind, the layers grow up to a budget (default 2 GiB); past it,
   finalization waits, and a counter shows it.
+- **Join, as built** (TL_V2_JOIN=1, default 0; store/v2.tl `v2_rewrite`):
+  until it, pages only split (greedy: the first page full, the rest in the
+  next), so a key set that churns (inserts split full pages, deletes thin
+  the rest) left pages ever emptier. With it, a page the merge encodes
+  again (not one it only patches, nor a new or wiped run) whose records
+  fill under half a page takes in the owner's next page (for FA, any next
+  page) with the staged items that route to it, when the union fits one
+  page, and again while it stays under half, up to 4 pages. The next
+  page's index entry is replaced with none, in the same op list (the two
+  entries may sit in different index chunks), and both old pages are freed
+  like any replaced page (`v2_pfree_later`: after the flip, behind reader
+  epochs). Keys that routed to the absorbed page route to the merged one;
+  strict fences hold since every key of the next page is at or past its
+  entry. `v2_joins` counts pages absorbed. Only the right neighbour is
+  taken. Tests: tests/store/v2_dst.sh runs every mode with it on and index
+  chunks of 8 entries (argument 18, store/v2_index.tl `v2x_tcap`), so
+  joins cross chunk edges, and canaries 5 (the join drops the absorbed
+  page's last record) and 6 (the absorbed page freed at once, caught by a
+  power loss); tests/store/v2_kill.sh runs mode D on a file with it on and
+  canary 6, caught by a forked reader. store/drivers/v2_given_bench.tl's
+  CHURN argument measures it: a fixed live set, each block adding and
+  deleting as many keys.
 
 Expected: commit and checkpoint, 26% of the thread → ~1 µs/tx (the append).
 Device writes per transfer from ~75 KB (v1: random 4 KiB copy-on-write leaves

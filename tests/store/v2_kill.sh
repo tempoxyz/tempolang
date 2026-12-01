@@ -46,6 +46,10 @@
 #     G and H again with the records installed unchecked
 #     (TL_V2_RECHECK=9999, argument 16); canaries 48-51 (as
 #     tests/store/v2_dst.sh's) must fail with their exit codes.
+#  7. Page join on a file (TL_V2_JOIN=1, index chunks of 8 entries):
+#     mode D's forked merges join pages while forked readers hold the
+#     pages they replace; canary 6 (the absorbed page freed at once, so a
+#     merge writes over a page readers and the node still name) must fail.
 # Usage: sh tests/store/v2_kill.sh [KILLS] [BLOCKS] [SEED] [SEEDS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -165,6 +169,28 @@ for c in 15 16 23 30; do
     done
     if [ $caught = 0 ]; then echo "v2_kill canary $c NOT caught in 12 seeds"; fail=1; else echo "v2_kill canary $c caught (seed $caught)"; fi
 done
+# page join on a file: forked merges join, forked readers check
+s=1
+while [ $s -le $SEEDS ]; do
+    for p in 0 1; do
+        rm -f "$T/f.v2" "$T/f.v2.wal"
+        out=$(env TL_V2_JOIN=1 "$T/v2k" D $s 150 2 $p 0 1 0 0 "$T/f.v2" 0 0 0 0 0 0 0 8 2>&1); rc=$?
+        last=$(echo "$out" | tail -n 1)
+        case "$last" in
+            *" fail=0") [ $rc -eq 0 ] || { echo "v2_kill FAIL join D seed $s pre $p rc=$rc: $last"; fail=1; } ;;
+            *) echo "v2_kill FAIL join D seed $s pre $p rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+        esac
+    done
+    s=$((s + 1))
+done
+s=1; caught=0
+while [ $s -le 12 ] && [ $caught = 0 ]; do
+    rm -f "$T/f.v2" "$T/f.v2.wal"
+    last=$(env TL_V2_JOIN=1 "$T/v2k" D $s 150 2 1 6 1 0 0 "$T/f.v2" 0 0 0 0 0 0 0 8 2>&1 | tail -n 1)
+    case "$last" in *" fail=0") ;; *) caught=$s ;; esac
+    s=$((s + 1))
+done
+if [ $caught = 0 ]; then echo "v2_kill canary 6 (join) NOT caught in 12 seeds"; fail=1; else echo "v2_kill canary 6 (join) caught (seed $caught)"; fi
 # given roots on a file: forked merges export, adoptions import, and load
 # from the new superblock's TT pages every trie the merge made or deepened
 # (their count must not be 0 over the runs)
