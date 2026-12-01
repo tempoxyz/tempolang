@@ -20,6 +20,29 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## disk3 all-cold at 75 GiB (gas cost model's S1), two-box, Rust replay not finished (2026-12-01)
+
+*Scope: lone validator, WORKLOAD=cold (recipients uniform over the dump's holders) at 50k offered, one pipe, 120 s; docs/engine/gascost.md's S1 arm. Not a node-vs-node comparison.*
+
+Box T (m4-metal-large FRA, EPYC 9254, clock gate 4,060-4,061 MHz on cores 0-7, nothing else on it) ran
+scripts/engine/gascost/run.sh arms 3 S1 on bloat75gf with the disk3 bundle of main 7c68681 (CPUS=0-7 MEM_CAP=24G
+COLD=1, TXGEN_CPUS=8-15,32-39, LOAD_ACCOUNTS=2000). Box R (a second m4-metal-large) imported the dump into Rust
+1.19.0 at the same time; each run's chain moved T -> R with copy_files.
+
+| run | included tx/s | block p50 / p99, ms | node CPU us/tx | device read B/tx | OOM / oom_kill | peak anon+shmem | memory.max events (file cache) | Rust 1.19.0 replay |
+|---|---|---|---|---|---|---|---|---|
+| r1 | 2,941 | 347 / 4,282 | 883 | 32,810 | 0 / 0 | 16.6 GB (64% of the cap) | 3,556 | not finished |
+| r2 | 3,020 | 350 / 4,016 | 874 | 33,330 | 0 / 0 | 16.3 GB (63%) | 3,549 | not finished |
+| r3 | 2,933 | 344 / 4,376 | 890 | 32,715 | 0 / 0 | 16.5 GB (64%) | 3,461 | not finished |
+
+- **Median 2,941 tx/s [2,933-3,020], UNVERIFIED**: valid under the INVALID(mem) rule (no OOM, anon+shmem 63-64% of
+  memory.max), but no chain is replayed yet, so the row does not count.
+- The replay didn't fit R's 2 h: the base import (init-from-binary-dump) took 80.5 min (09:31-10:52 UTC, 317 GB
+  datadir), and each replay's block 1 then ran MerkleExecute over the whole state from checkpoint 0 (reth's ETA 26 min,
+  then IndexStorageHistory) with the box due to expire; the replays were stopped at 10:58 UTC and both boxes deleted.
+  The chains (r1-r3 .store, 96-99 MB each, finalized heights 363 / 359 / 362) and genesis were not kept off the boxes.
+- Rerun once rust_replay.sh's base leaves reth's pipeline past block 0 (W2's fix), the same two-box method.
+
 ## xe over disk3: TL_X3_COV after the clean-ring token, a diagnostic A/B (2026-12-01): no default change
 
 *Scope: one m4-metal-small (12 cores: CPUS=0-5, TXGEN_CPUS=6-11), shared with the gate runs for most of the A/B, lone validator, bloat1gf, 150k offered, 60 s cold. A diagnostic, not a row of record.*

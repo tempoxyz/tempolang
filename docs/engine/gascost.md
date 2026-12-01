@@ -234,6 +234,34 @@ The 10 GiB columns use the replayed ceiling at 3ac2cf5 (9,370 tx/s), split betwe
 - **Exclusions**: the expiring-nonce seen set (one random new key per transaction) is never hot and stays under its fixed
   13,000 charge. Its storage moves out of the merge path in its own lane.
 
+## Two boxes for a Rust replay at 75 GiB and up
+
+A bench box lives 2 h (box-server's cap for create and patch). At 75 GiB, Rust 1.19.0's import of the dump alone
+(scripts/verify/rust_replay.sh base: init, then init-from-binary-dump) took 80.5 min and wrote a 317 GB datadir,
+so the loads and the replay can't share a box, and the import must stay off the box that measures. Use two
+m4-metal-large boxes created together, both attached with attach_box:
+
+- **R (replay)**, as soon as it is up:
+
+      sudo -E env BIN_FROM=<bins> TL_FRONT_DISK3=<bundle> DS=bloat75gf SIZE_MIB=76800 sh scripts/storage/stage100.sh prep
+      sudo -E env DS=bloat75gf SIZE_MIB=76800 sh scripts/storage/stage100.sh data
+      sudo -E env DS=bloat75gf RETH=/data/storage/bin/tempo-reth bash scripts/verify/rust_replay.sh base
+
+- **T (measure)**, nothing else on it: `run.sh setup`, then `run.sh arms 3 S1` with VERIFY=0. Each load keeps its chain
+  in $SD/results/TAG.store. The heights it finalized are the node log's last "final ok/pending/fail N".
+- Move each TAG.store and $SD/$DS/node-devnet/genesis.json from T to R with copy_files (~100 MB a chain at 75 GiB),
+  then delete T. On R, once the base exists, run the three replays in parallel. `cp -a` of the base reflinks on R's XFS,
+  so each copy is instant:
+
+      sudo -E env DS=bloat75gf RETH=/data/storage/bin/tempo-reth RR_BLOCKS=<finalized> \
+        bash scripts/verify/rust_replay.sh run <TAG.store> <genesis.json> /data/storage/rr-<TAG>
+
+- **Not yet enough at 75 GiB.** The base leaves reth's pipeline at checkpoint 0, so each replay's block 1 runs
+  MerkleExecute and IndexStorageHistory over the whole state: reth's ETA was 26 min for MerkleExecute alone. With
+  the import's 80.5 min, R ran out of time (docs/REAL_STATE.md, "disk3 all-cold at 75 GiB"). This waits on
+  rust_replay.sh's base advancing the pipeline past block 0. 100 GiB's import is longer still, so it can't fit either
+  until then.
+
 ## Reproduce
 
 ```
