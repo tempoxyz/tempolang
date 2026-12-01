@@ -15,3 +15,10 @@ import Tl0.Commute
 import Tl0.X86
 import Tl0.X86Gen.w_store4_s
 import Tl0.X86Word
+import Tl0.X86Tac
+import Tl0.X86Gen.w_ld
+import Tl0.X86Gen.w_st
+import Tl0.X86Gen.w_bswap
+import Tl0.X86Proof.w_ld
+import Tl0.X86Proof.w_st
+import Tl0.X86Proof.w_bswap
