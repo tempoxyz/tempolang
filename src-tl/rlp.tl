@@ -44,7 +44,7 @@ var rd_end: u64;
 @untrusted var rd_val: u64;
 
 // The n bytes at p as a span: [p, p + n) is bytes the caller holds.
-@trusted("[p, p + n) is the caller's buffer: rlp_hdr's callers decode inside bytes they hold and pass its end as lim") @span(return, n) fn rlp_at(p: u64, n: u64) -> u64 {
+@trusted("[p, p + n) is the caller's buffer: rlp_hdr's callers decode inside bytes they hold and pass its end as lim, and rlp_uint reads the payload rlp_str found inside them") @span(return, n) fn rlp_at(p: u64, n: u64) -> u64 {
     return p;
 }
 
@@ -150,7 +150,7 @@ fn rlp_hdr(p: u64, lim: u64) -> u64 {
 
 // A canonical unsigned integer of at most maxb bytes; the span stays in
 // rd_off/rd_len (empty for zero), and rd_val holds it when it fits in u64.
-@trusted("raw byte loads of rd_off..rd_off+rd_len, which rlp_str checked against lim") fn rlp_uint(p: u64, lim: u64, maxb: u64) -> u64 {
+@total fn rlp_uint(p: u64, lim: u64, maxb: u64) -> u64 {
     let e = rlp_str(p, lim);
     if e != 0 {
         return e;
@@ -158,14 +158,16 @@ fn rlp_hdr(p: u64, lim: u64) -> u64 {
     if rd_len > maxb {
         return RLP_E_TOOBIG;
     }
-    if rd_len > 0 && load8(rd_off) == 0 {
+    let n = rd_len;
+    let q = rlp_at(rd_off, n);
+    if n > 0 && load8(q) == 0 {
         return RLP_E_LEADZERO;
     }
     rd_val = 0;
-    if rd_len <= 8 {
+    if n <= 8 {
         let i = 0;
-        while i < rd_len fuel 8 {
-            rd_val = (rd_val << 8) | load8(rd_off + i);
+        while i < n fuel 8 {
+            rd_val = (rd_val << 8) | load8(q + i);
             i = i + 1;
         }
     }
