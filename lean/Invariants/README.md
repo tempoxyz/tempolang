@@ -25,6 +25,9 @@ spec file and that file's sha256.
       Ledger/Contract.lean   per-op contracts: leading requires, keyed frames
       Ledger/Specs/*.lean    each spec's AST, generated, with its sha256
       Invariants/*.lean      the theorems, per spec; Headline.lean; Controls.lean
+      Invariants/Policy/Chk.lean  a checker that steps over loops and guards writes by key
+      Invariants/Policy/*.lean    TIP-403 registry: ids only grow, records written once
+      Invariants/Dex/*.lean       DEX: placed orders only drain, book_once, balance_down
       LedgerAxioms.lean      #print axioms of every theorem
       LedgerMain.lean        ledgerlean: ast, lean, replay, gen, check
 

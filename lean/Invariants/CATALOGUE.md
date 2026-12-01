@@ -118,6 +118,16 @@ All invariant theorems (60, plus the 4 headline ones; the three in Invariants/Ty
 | `Invariants.stablecoin_dex_node_books_mono` | examples/precompiles/stablecoin_dex_node.tl | step invariant books_mono | books are only added |
 | `Invariants.validator_config_v2_node_active_down` | examples/precompiles/validator_config_v2_node.tl | step invariant active_down | the active count never rises |
 | `Invariants.validator_config_v2_node_count_mono` | examples/precompiles/validator_config_v2_node.tl | step invariant count_mono | validators are only added |
+| `Invariants.Policy.tip403_registry_counter_bound` | examples/precompiles/tip403_registry.tl | invariant counter_bound | policy id counter fits u64 (ops with loops) |
+| `Invariants.Policy.tip403_registry_created_fit` | examples/precompiles/tip403_registry.tl | invariant created_fit | a created policy id fits u64 (ops with loops) |
+| `Invariants.Policy.tip403_registry_counter_mono` | examples/precompiles/tip403_registry.tl | step invariant counter_mono | policy ids never go back |
+| `Invariants.Policy.tip403_registry_records_once` | examples/precompiles/tip403_registry.tl | cells of policy_type, compound_* | a policy's type and compound sub-policies are written once (ids below max(counter, 2) keep them) |
+| `Invariants.Policy.tip403_registry_type_forever` | examples/precompiles/tip403_registry.tl | cells of policy_type, compound_*, any op sequence | an existing policy keeps its type and compound sub-policies for good |
+| `Invariants.Dex.stablecoin_dex_books_bound` | examples/precompiles/stablecoin_dex.tl | invariant books_bound | book count fits u32 |
+| `Invariants.Dex.stablecoin_dex_orders_down` | examples/precompiles/stablecoin_dex.tl | cells of ask_rem, bid_rem, bid_escrow, order_maker, order_flip | a placed order (id below order_seq) never gains remaining, escrow, maker or flip |
+| `Invariants.Dex.stablecoin_dex_orders_forever` | examples/precompiles/stablecoin_dex.tl | the same, any op sequence | a placed order's escrow only drains, for good |
+| `Invariants.Dex.stablecoin_dex_book_once` | examples/precompiles/stablecoin_dex.tl | step invariant book_once | a book's position, once set, never changes |
+| `Invariants.Dex.stablecoin_dex_node_balance_down` | examples/precompiles/stablecoin_dex_node.tl | step invariant balance_down | the node module never raises a DEX balance |
 
 Per-op contracts (Invariants/configurable_account_contracts.lean, over
 Ledger/Contract.lean: leadReq_pre, an op that completes started where its
@@ -147,12 +157,13 @@ increment_nonce, a distribute_fees) show the premises hold in states where
 the ops complete and move the cells.
 
 Declared invariants the checker does not prove (check.tl does): stablecoin_dex quote_cap
-(swap_exact_out_ask) and books_bound, tip403_registry counter_bound and
-created_fit (an op with loops), every keyed (per-key) bound, and the step
-invariants whose writes are not all += / -= / a constant (tip403
-counter_mono (its op has loops), version_mono,
-receipt_no_grow, book_once, balance_down, pubkey_once, reserve_user_u128:
-keyed cells whose writes are not all += / -= / a constant).
+(swap_exact_out_ask), every keyed (per-key) bound, and the step invariants
+whose writes are not all += / -= / a constant (version_mono,
+receipt_no_grow, pubkey_once, reserve_user_u128: keyed cells whose writes
+are not all += / -= / a constant). Invariants.Chk (Policy/Chk.lean), which
+steps over loops, prunes infeasible paths and guards writes by key, proves
+tip403_registry counter_bound, created_fit and counter_mono, stablecoin_dex
+books_bound and book_once, and stablecoin_dex_node balance_down.
 
 
 This file lists every check in tempo's `crates/invariants` (INVARIANTS.md, 47 IDs), plus the nonce invariants. For each one it says what the Rust check compares and which tempolang code covers it. It also gives the level at which a Lean proof would state it.

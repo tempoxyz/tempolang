@@ -134,3 +134,9 @@ import Invariants
 #print axioms Invariants.Policy.tip403_registry_counter_mono
 #print axioms Invariants.Policy.tip403_registry_records_once
 #print axioms Invariants.Policy.tip403_registry_type_forever
+#print axioms Invariants.Dex.stablecoin_dex_books_bound
+#print axioms Invariants.Dex.stablecoin_dex_orders_down
+#print axioms Invariants.Dex.stablecoin_dex_seq_up
+#print axioms Invariants.Dex.stablecoin_dex_orders_forever
+#print axioms Invariants.Dex.stablecoin_dex_book_once
+#print axioms Invariants.Dex.stablecoin_dex_node_balance_down
