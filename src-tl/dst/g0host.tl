@@ -13,8 +13,7 @@
 //   3 RESET ns, ns state kinds (0 scalar, 1 map, 2 two-key map), n, then
 //     n key words of 4 limbs: the pool; every cell 0
 //   4 CALL op rollback nargs, then nargs words of 4 limbs
-// The reply to a CALL, on stdout: r (0, the 1-based error, LR_FAULT,
-// GH_WALK + s when walk statement s went past interp.tl's limits, or
+// The reply to a CALL, on stdout: r (0, the 1-based error, LR_FAULT, or
 // GH_MISS when the module named a key outside the pool), n, then
 // n x (state, a, b, 4 limbs): every cell the op wrote, once each in the
 // order of their first writes, with its value after the op. A rollback op
@@ -22,28 +21,19 @@
 // their old values). The host writes GH_READY first and exits 0 at the end
 // of stdin.
 //
-// Walks: interp.tl reverts a walk with its token once it would start a
-// link past IT_WALK_FUEL (65,536) links, or with IT_WALK_JR (16,384)
-// writes journalled in the op, its stand-in for the gas the node meters on
-// every link read; the DST has no gas, so a cyclic list would run the
-// module to its 2^24-link cap. scripts/dst-host.sh puts a call of gh_walk
-// at the top of each walk loop of the host's copy of the module (gen0's
-// "while lr_iszero(CUR) == 0 && jS < 16777216 ..." head, jS the walk's
-// links so far, where interp.tl's n counts the same), which ends the op
-// with GH_WALK + S under interp.tl's own condition. Then every write of
-// the op is put back, as interp.tl's revert does for any op, and the
-// reply lists the cells with their old values, as for a rollback op.
+// Walks: scripts/dst-host.sh lowers the cap at the head of each walk loop
+// of the host's copy of the module (gen0's "while lr_iszero(CUR) == 0 &&
+// jS < 16777216 ..." head) to dst/native_g0.tl's DN_WALK_CAP, interp.tl's
+// cap in the DST, so a cyclic list stops at the same link on both sides.
 
 const GH_READY = 8314034186051424256;
 const GH_MISS = 4294967294;
 const GH_STATES = 64;
 const GH_POOL = 32;
 const GH_CELLS = 65536;
-// interp.tl's journal: its op's statements and a walk's IT_WALK_JR more
+// the op's writes: its statements and a walk's DN_WALK_CAP links, a few
+// writes each
 const GH_LOG = 81920;
-const GH_WALK = 1099511627776;
-const GH_WALK_FUEL = 65536;
-const GH_WALK_JR = 16384;
 
 var gh_c: [u64; 262144];
 var gh_pool: [u64; 128];
@@ -249,15 +239,6 @@ var pa_len: u64;
     return 0;
 }
 
-// 1 when a walk at the top of a loop with j links behind it would go past
-// interp.tl's limits (see the header): the op then ends with GH_WALK + S.
-@total fn gh_walk(j: u64) -> u64 {
-    if j >= GH_WALK_FUEL || gh_nlog >= GH_WALK_JR {
-        return 1;
-    }
-    return 0;
-}
-
 // Put back a failed rollback op's writes, newest first.
 @total fn gh_rollback() -> u64 {
     let k = gh_nlog;
@@ -296,11 +277,7 @@ fn gh_call() -> u64 {
     gh_nlog = 0;
     gh_miss = 0;
     let r = g0m_call(op, bufaddr(gh_args));
-    let wk = 0;
-    if r >= GH_WALK && r - GH_WALK < GH_WALK {
-        wk = 1;
-    }
-    if (r != 0 && rb != 0) || wk != 0 {
+    if r != 0 && rb != 0 {
         gh_rollback();
     }
     if gh_miss != 0 {

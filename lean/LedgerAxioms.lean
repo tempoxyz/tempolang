@@ -798,7 +798,7 @@ import Gen0
 #print axioms Gen0.DEX.Rk_walk
 #print axioms Gen0.DEX.Rk_walk_step
 #print axioms Gen0.DEX.Rk_walk_stop
-#print axioms Gen0.DEX.Rk_walk_early
+#print axioms Gen0.DEX.Rk_walk_out
 #print axioms Gen0.DEX.Rk_ite_t
 #print axioms Gen0.DEX.Rk_ite_f
 #print axioms Gen0.DEX.ok_rev

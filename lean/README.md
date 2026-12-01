@@ -601,13 +601,12 @@ and Host.rv says the store relation does not depend on the 32-byte global
 tlg_stablecoin_dex_node_rv, the value price_to_tick leaves with its revert.
 
 get_tick_level walks a tick level's order list (the spec's walk) with a
-while loop, proved with sx_while_inv (TickLevel.lean). It refines the spec
-where the spec's walk does not stop at its own limits (hwalk): the ledger's
-walk reverts with "walk" after 65536 turns or once the op has journaled 16384
-writes (interp.tl's IT_WALK_FUEL and IT_WALK_JR, Ledger.walkLoop), about
-2,700 to 4,000 orders at 4 to 6 writes a turn, while gen0's loop has no such
-check and runs up to 2^24 turns. call_refines and the carried theorems take
-the same premise for op 19.
+while loop, proved with sx_while_inv (TickLevel.lean), on every run. Tempo's
+walk (get_price_level from T12) has no limit of its own: its gas ends it,
+each order read metered. The spec's walk (Ledger.walkLoop, interp.tl's
+IT_WALK_FUEL) stops after 2^24 links as gen0's loop does, a cap no
+transaction's gas reaches (at least 100 gas a read, 30M gas a transaction);
+the code's counter and the walk's fuel add up to 2^24 at every turn.
 
 Carried over the journal (Gen0/DEX/Carry.lean): the book count fits a u32
 (call_books_bound), books are only added (call_books_mono), and the

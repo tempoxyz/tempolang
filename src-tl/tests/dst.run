@@ -34,14 +34,11 @@
 7 2 2000 1 < tests/dst/imm_rdx_ptr.tl
 7 2 2000 2 < tests/dst/imm_rdx_ptr.tl
 7 2 2000 3 < tests/dst/imm_rdx_ptr.tl
-# Walks past interp.tl's limits (65,536 links, or 16,384 writes journalled
-# in the op, its stand-in for gas): the module host ends the module's walk
-# at the same point (dst/g0host.tl gh_walk), so a cyclic list reverts with
-# the walk's token on both sides, in every generator mode
-# (tests/lang3/walk.tl links any ids). tests/dst/walk_jr.tl ends a walk
-# one write either side of the journal limit (run1 ok, run2 reverts).
-0x5eed0001 1 1000 0 < tests/lang3/walk.tl => sha256 bde5cde819146267ca47d05f1741c261a1cfba50cfb4688e69109ae496fb3cfd
-0x5eed0001 1 600 1 < tests/lang3/walk.tl => sha256 70226ddeba43312bec91eba045c8eb3972e8a91225e7352a892d4c44846595bb
-0x5eed0001 1 600 2 < tests/lang3/walk.tl => sha256 db5d21bfd2440af66064fb05133140b02b72fb27e5530abb7c5cb8a25071fe59
-0x5eed0001 1 600 3 < tests/lang3/walk.tl => sha256 c9806f989c39d5edf0b1e799e5386f943165b09384db78e735f0e7610c870315
-0x5eed0001 1 400 < tests/dst/walk_jr.tl => sha256 2cc3ccd40cc646e48f0c63e0b5ebe9609aecc3089524c58fa368c003f0d10bf9
+# Walks stop after DN_WALK_CAP (4,096) links on both sides (interp.tl's cap,
+# lowered in the DST, and the module host's copy of gen0's loop head), so a
+# cyclic list ends at the same link, in every generator mode
+# (tests/lang3/walk.tl links any ids).
+0x5eed0001 1 1000 0 < tests/lang3/walk.tl => sha256 6c44b258960881de5058674beccd47bb4c36139b4420303baa81f112b8b656df
+0x5eed0001 1 600 1 < tests/lang3/walk.tl => sha256 844e853c940f710f4ae681c31fcbbc3decf1b4919bbd56d348a676da24580dce
+0x5eed0001 1 600 2 < tests/lang3/walk.tl => sha256 d30a01176189211e9327667196d952191a92c111834ff41bf2811b76808f5675
+0x5eed0001 1 600 3 < tests/lang3/walk.tl => sha256 39653711e4e542f9f7d34b9b5a8096c64f87bcb1b3d6b94049adf92c987b8acc

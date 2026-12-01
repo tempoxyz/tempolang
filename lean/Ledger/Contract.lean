@@ -151,19 +151,15 @@ theorem kf_walkLoop (st i ep next : Nat) (ns : Bool) (hep : ep ≠ i) (f : Ctx �
     (hf : ∀ c c', f c = .ok c' → KF st i c c') :
     ∀ (fuel v : Nat) (c c' : Ctx), walkLoop f ep next ns fuel v c = .ok c' → KF st i c c'
   | 0, v, c, c', h => by
-    simp only [walkLoop] at h
-    split at h
-    · simp only [Except.ok.injEq] at h; subst h; exact KF.refl st i c
-    · cases h
+    simp only [walkLoop, Except.ok.injEq] at h
+    subst h; exact KF.refl st i c
   | fuel + 1, v, c, c', h => by
     simp only [walkLoop] at h
     split at h
     · simp only [Except.ok.injEq] at h; subst h; exact KF.refl st i c
-    · split at h
-      · cases h
-      · simp only [bind_ok] at h
-        obtain ⟨c1, h1, h2⟩ := h
-        exact (KF.bind c v hep).trans ((hf _ _ h1).trans (kf_walkLoop st i ep next ns hep f hf fuel _ c1 c' h2))
+    · simp only [bind_ok] at h
+      obtain ⟨c1, h1, h2⟩ := h
+      exact (KF.bind c v hep).trans ((hf _ _ h1).trans (kf_walkLoop st i ep next ns hep f hf fuel _ c1 c' h2))
 
 mutual
 theorem kf_execS (u : Nat → Bool) (st i : Nat) : ∀ (s : Stmt) (c c' : Ctx), kfS st i s = true →
