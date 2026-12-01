@@ -1593,6 +1593,24 @@ const D3E_FVQB = 131072;           // the request ring: a kid a word
 const D3E_FVE = 384;               // an answer: 0 kid | 8 ev | 16 the owner's ev | 24 flags (1 answered, 2 owner, 4 a slot) | 32 addr 20 | 56 slot 32 | 96 value (D3E_FE: an account in v3t_rd_a's layout, a slot's word) | 224 the owner account (128)
 const D3E_FVB = 6291456;           // D3E_FVN * D3E_FVE
 const D3E_FVC = 4096;              // control: 0 requests posted (L) | 64 answered (the reader) | 128 stop (L) | 192 posts and stops (L; the reader's futex word: every post and the stop change it)
+const D3E_FVH = 2147483648;            // a request word's flag (bit 31, above every kid: XS_CAPMAX): the history slot (D3E_FVHM its index)
+const D3E_FVHM = 8191;                 // ... below 8191
+// The history read-ahead (TL_D3E_FVH=1): Off, or On once d3_xe_open forked
+// its reader (the fv rings up for the history slot alone, no seam attached).
+machine D3Fvh {
+    Off, On;
+    Off -> On;
+    On -> Off;
+}
+var d3e_fvh: D3Fvh;
+var d3e_fvhpid: u64;                   // the reader's pid
+var d3e_fvhb: u64;                     // the blocks closed since the open
+var d3e_n_hpost: u64;                  // history keys asked
+var d3e_n_hsync: u64;                  // first closes that waited for the reader
+var d3e_k_fvh: [u8; 16] = "TL_D3E_FVH=";
+var d3e_hka: [u8; 20];                  // the history contract 0x0000F90827F1C53a10cb7A02335B175320002935
+var d3e_hks: [u8; 32];                  // its slot, big-endian
+var d3e_hkq: [u8; 8];                  // a history request (d3e_hpost)
 var d3e_fvq: u64;                  // D3E_FVQB (shared)
 var d3e_fva: u64;                  // D3E_FVB (shared)
 var d3e_fvc: u64;                  // D3E_FVC (shared)
@@ -1637,9 +1655,18 @@ fn d3e_fvq_at(i: u64) -> u64 {
     return pf_r64(d3e_fvq, D3E_FVQB, (i % D3E_FVN) * 8);
 }
 
+// The fv rings' owner on L: the attached seam (d3e_owner), or, before any
+// attach, the history read-ahead alone (d3e_fvh: the record table's owner).
+fn d3e_fvown(site: u64) -> u64 {
+    if d3e_on != 1 && d3e_fvh == D3Fvh.On && v3t_isown() == 1 {
+        return 0;
+    }
+    return d3e_owner(site);
+}
+
 // L, before it forks the reader: the rings and the control page, shared.
 fn d3_fv_open() -> u64 {
-    d3e_owner(26);
+    d3e_fvown(26);
     if d3e_fvc != 0 {
         return 0;
     }
@@ -1653,7 +1680,7 @@ fn d3_fv_open() -> u64 {
 // posted (the rest would overwrite answers not taken yet: counted, and
 // their fills take the old paths). Wakes the reader.
 @span(kids, kn) fn d3_fv_post(kids: u64, kn: u64) -> u64 {
-    d3e_owner(27);
+    d3e_fvown(27);
     if d3e_fvc == 0 {
         return 0;
     }
@@ -1708,6 +1735,26 @@ fn d3e_fv_ok(ev: u64, slot: u64) -> u64 {
     return 1;
 }
 
+// The epoch rule for a slot answer read at ev: d3e_fv_ok's, except for the
+// history slot (a D3E_FVH request). Only the block that writes index k,
+// (b - 1) % 8191 == k, changes that slot, and d3_xe_hist asks for the index
+// of the block after next, so no commit between the read and the take
+// changes it: the answer holds unless a wipe committed after ev (the
+// contract cannot be destroyed; checked anyway) or ev is past the table's
+// epoch.
+fn d3e_fv_okk(kid: u64, ev: u64) -> u64 {
+    if (kid & D3E_FVH) == 0 {
+        return d3e_fv_ok(ev, 1);
+    }
+    if d3t_e_fv() == 1 {
+        return 1;
+    }
+    if ev > v3t_epoch || v3t_wep > ev {
+        return 0;
+    }
+    return 1;
+}
+
 // Account addr20's entry from an answer r (v3t_rd_a's layout), as the miss
 // path fills one (node/state_disk3.tl d3_afill_rec: an unknown stored
 // storage, the store's zero root, taken as not empty).
@@ -1726,7 +1773,7 @@ fn d3e_fv_ok(ev: u64, slot: u64) -> u64 {
 // L: every answer the reader wrote since the last take, inserted when it
 // holds (see above): the entries inserted.
 fn d3_fv_take() -> u64 {
-    d3e_owner(29);
+    d3e_fvown(29);
     if d3e_fvc == 0 {
         return 0;
     }
@@ -1748,15 +1795,23 @@ fn d3_fv_take() -> u64 {
 @span(e, D3E_FVE) fn d3e_fv_take1(o: V3Own, e: u64) -> u64 {
     let kid = pf_r64(e, D3E_FVE, 0);
     let fl = pf_r64(e, D3E_FVE, 24);
-    if (fl & 1) == 0 || kid == 0 || kid >= xs_kcap {
-        return 0;
-    }
     let slot = (fl >> 2) & 1;
     let a20 = mpt_sl(e, D3E_FVE, 32, 20);
     let s32 = mpt_sl(e, D3E_FVE, 56, 32);
-    if slot + d3e_isacct(kid) != 1 || v3t_aeq(e, D3E_FVE, 32, xk_addr(kid)) == 0 || (slot == 1 && v3t_eq32(s32, 32, 0, xk_slot(kid), 32, 0) == 0) {
-        d3e_n_fvkey = wadd(d3e_n_fvkey, 1);
-        return 0;
+    if (kid & D3E_FVH) != 0 {
+        // the history slot's answer: its key is the request's, not an xe kid's
+        if (fl & 1) == 0 || slot != 1 || d3e_hkey(kid & D3E_FVHM) == 0 || v3t_aeq(e, D3E_FVE, 32, bufaddr(d3e_hka)) == 0 || v3t_eq32(s32, 32, 0, bufaddr(d3e_hks), 32, 0) == 0 {
+            d3e_n_fvkey = wadd(d3e_n_fvkey, 1);
+            return 0;
+        }
+    } else {
+        if (fl & 1) == 0 || kid == 0 || kid >= xs_kcap {
+            return 0;
+        }
+        if slot + d3e_isacct(kid) != 1 || v3t_aeq(e, D3E_FVE, 32, xk_addr(kid)) == 0 || (slot == 1 && v3t_eq32(s32, 32, 0, xk_slot(kid), 32, 0) == 0) {
+            d3e_n_fvkey = wadd(d3e_n_fvkey, 1);
+            return 0;
+        }
     }
     if slot == 0 {
         let ea = v3t_afind(a20);
@@ -1790,7 +1845,7 @@ fn d3_fv_take() -> u64 {
         d3e_n_fvres = wadd(d3e_n_fvres, 1);
         return 0;
     }
-    if d3e_fv_ok(pf_r64(e, D3E_FVE, 8), 1) == 0 {
+    if d3e_fv_okk(kid, pf_r64(e, D3E_FVE, 8)) == 0 {
         d3e_n_fvstale = wadd(d3e_n_fvstale, 1);
         return 0;
     }
@@ -1863,7 +1918,7 @@ fn d3_fv_stop() -> u64 {
 // L (tests and the bench): until the reader answered every request posted
 // (at most about tries x 20 us): 1, or 0 when it did not in time.
 fn d3_fv_sync(tries: u64) -> u64 {
-    d3e_owner(31);
+    d3e_fvown(31);
     if d3e_fvc == 0 {
         return 0;
     }
@@ -1960,6 +2015,15 @@ fn d3e_srne_post(kid: u64) -> u64 {
 @span(e, D3E_FVE) fn d3e_fv_answer(kid: u64, e: u64) -> u64 {
     pf_zero(e, D3E_FVE);
     pf_w64(e, D3E_FVE, 0, kid);
+    if (kid & D3E_FVH) != 0 {
+        // the history slot asked by d3_xe_hist: the contract's slot
+        if d3e_hkey(kid & D3E_FVHM) == 0 {
+            return 0;
+        }
+        rlp_copy_from(e, D3E_FVE, 32, bufaddr(d3e_hka), 20, 0, 20);
+        rlp_copy_from(e, D3E_FVE, 56, bufaddr(d3e_hks), 32, 0, 32);
+        return d3e_fv_aslot(e);
+    }
     if kid == 0 || kid >= xs_kcap {
         return 0;
     }
@@ -1973,6 +2037,13 @@ fn d3e_srne_post(kid: u64) -> u64 {
         return 1;
     }
     rlp_copy_from(e, D3E_FVE, 56, xk_slot(kid), 32, 0, 32);
+    return d3e_fv_aslot(e);
+}
+
+// A slot answer into e, whose key (@32 the address, @56 the slot) is set:
+// its committed value and its owner account, each with its epoch.
+@span(e, D3E_FVE) fn d3e_fv_aslot(e: u64) -> u64 {
+    let a20 = mpt_sl(e, D3E_FVE, 32, 20);
     d3r_cslot(a20, mpt_sl(e, D3E_FVE, 56, 32), mpt_sl(e, D3E_FVE, 96, 32));
     pf_w64(e, D3E_FVE, 8, d3r_ev);
     d3r_cacct(a20, mpt_sl(e, D3E_FVE, 224, 128));
@@ -1980,6 +2051,132 @@ fn d3e_srne_post(kid: u64) -> u64 {
     pf_w64(e, D3E_FVE, 16, d3r_ev);
     pf_w64(e, D3E_FVE, 24, 7);
     return 1;
+}
+
+// --- the EIP-2935 history slot read ahead (fvh) --------------------------------------------
+// Block N's system call writes slot (N - 1) % 8191 of the history contract
+// (node/import.tl, exec/node_adapter.tl na_hist_key): a key no transaction
+// names, so admission never reads it ahead, and its miss would read the
+// store on L in every block. With TL_D3E_FVH=1 the store's open forks the
+// fv reader (d3_xe_open, before any attach) and each block's close asks it
+// for the key two blocks on (d3_xe_hist), taking the answers already
+// written first, so the key is resident when its block writes it (the epoch
+// rule above, as every fv answer). The process's first close asks for the
+// next block's key too and waits for the reader (d3_fv_sync: the reader
+// reads, L only waits), so only the first block after a start misses.
+
+// The history key of index i (< 8191) into d3e_hka / d3e_hks: 1, or 0 for an
+// index out of range.
+fn d3e_hkey(i: u64) -> u64 {
+    if i >= 8191 {
+        return 0;
+    }
+    let a = bufaddr(d3e_hka);
+    pf_zero(a, 20);
+    pf_w8(a, 20, 2, 0xf9); pf_w8(a, 20, 3, 0x08); pf_w8(a, 20, 4, 0x27); pf_w8(a, 20, 5, 0xf1);
+    pf_w8(a, 20, 6, 0xc5); pf_w8(a, 20, 7, 0x3a); pf_w8(a, 20, 8, 0x10); pf_w8(a, 20, 9, 0xcb);
+    pf_w8(a, 20, 10, 0x7a); pf_w8(a, 20, 11, 0x02); pf_w8(a, 20, 12, 0x33); pf_w8(a, 20, 13, 0x5b);
+    pf_w8(a, 20, 14, 0x17); pf_w8(a, 20, 15, 0x53); pf_w8(a, 20, 16, 0x20); pf_w8(a, 20, 17, 0x00);
+    pf_w8(a, 20, 18, 0x29); pf_w8(a, 20, 19, 0x35);
+    let s = bufaddr(d3e_hks);
+    pf_zero(s, 32);
+    pf_w8(s, 32, 30, (i >> 8) & 255);
+    pf_w8(s, 32, 31, i & 255);
+    return 1;
+}
+
+// L, at the end of the store's open (node/state_disk3.tl d3_open's last
+// step, the stager running): with TL_D3E_FVH=1 the fv rings mapped, a
+// reader slot reserved and the reader forked. Off by default.
+fn d3_xe_open() -> u64 {
+    if d3e_on == 1 || d3e_fvh == D3Fvh.On || v3t_isown() != 1 {
+        return 0;
+    }
+    if d3s_env(bufaddr(d3e_k_fvh), 11, d3_env_read(), 0) != 1 {
+        return 0;
+    }
+    d3e_fvchk = d3s_env(bufaddr(d3e_k_fvchk), 13, d3_env_read(), 0);
+    // no reader slot left, or the fork failed: the read-ahead stays off
+    // (the history key's miss reads the store, as without the knob)
+    let slot = v2e_reserve();
+    if slot == 0 {
+        return 0;
+    }
+    d3e_fvh = D3Fvh.On;
+    d3_fv_open();
+    flush();
+    let me = xo_getpid();
+    let pid = xo_fork();
+    if pid == 0 {
+        xo_pdeath(me);
+        d3_fv_reader(slot);
+        d3_fv_loop();
+        flush();
+        xo_exit(0);
+    }
+    if pid >= 9223372036854775808 {
+        d3e_fvh = D3Fvh.Off;
+        return 0;
+    }
+    d3e_fvhpid = pid;
+    return 0;
+}
+
+// L, at block num's close (xe/xe_nst_d3.tl xn_block_close): the answers
+// written so far taken, then the history key block num + 2 writes asked
+// (num + 1's too at the first close, waited for).
+fn d3_xe_hist(num: BlockNum) -> u64 {
+    if d3e_fvh != D3Fvh.On || d3e_on == 1 {
+        return 0;
+    }
+    d3_fv_take();
+    if d3e_fvhb == 0 {
+        d3e_hpost(num % 8191);
+        d3e_hpost(wadd(num, 1) % 8191);
+        d3e_n_hsync = wadd(d3e_n_hsync, 1);
+        if d3_fv_sync(500) == 1 {
+            d3_fv_take();
+        }
+    } else {
+        d3e_hpost(wadd(num, 1) % 8191);
+    }
+    d3e_fvhb = wadd(d3e_fvhb, 1);
+    if (d3e_fvhb & 255) == 2 {
+        d3e_fvh_line();
+    }
+    return 0;
+}
+
+// "state_disk3: xe fvh closes N asked N taken N stale N full N" at the
+// second close and every 256th after it (stdout, as the backend's other
+// lines): taken counts every fv answer inserted, here the history slots.
+var d3e_m_fvh: [u8; 32] = "state_disk3: xe fvh closes ";
+var d3e_m_fva: [u8; 8] = " asked ";
+var d3e_m_fvt: [u8; 8] = " taken ";
+var d3e_m_fvs: [u8; 8] = " stale ";
+var d3e_m_fvf: [u8; 8] = " full ";
+fn d3e_fvh_line() -> u64 {
+    d3_say(bufaddr(d3e_m_fvh), 27);
+    put_num(d3e_fvhb);
+    d3_say(bufaddr(d3e_m_fva), 7);
+    put_num(d3e_n_hpost);
+    d3_say(bufaddr(d3e_m_fvt), 7);
+    put_num(d3e_n_fvtake);
+    d3_say(bufaddr(d3e_m_fvs), 7);
+    put_num(d3e_n_fvstale);
+    d3_say(bufaddr(d3e_m_fvf), 6);
+    put_num(d3e_n_fvfull);
+    put(10);
+    return 0;
+}
+
+// The history key of index i asked of the reader.
+fn d3e_hpost(i: u64) -> u64 {
+    let q = bufaddr(d3e_hkq);
+    pf_w32(q, 8, 0, D3E_FVH | i);
+    let m = d3_fv_post(q, 4);
+    d3e_n_hpost = wadd(d3e_n_hpost, m);
+    return m;
 }
 
 // The reader's loop: answers until L asks it to stop, sleeping on word 192

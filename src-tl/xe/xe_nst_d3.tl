@@ -459,12 +459,14 @@ fn xn_jacct(i: u64) -> u64 {
 var xn_bc_n: u64;                  // closes of executed blocks
 var xn_bc_rej: u64;                // closes of refused or failed blocks
 var xn_bc_num: BlockNum;           // the last close's block
-@total fn xn_block_close(num: BlockNum, ok: u64) -> u64 {
+fn xn_block_close(num: BlockNum, ok: u64) -> u64 {
     if ok == 1 {
         xn_bc_n = wadd(xn_bc_n, 1);
     } else {
         xn_bc_rej = wadd(xn_bc_rej, 1);
     }
     xn_bc_num = num;
+    // the EIP-2935 history key two blocks on read ahead off L (TL_D3E_FVH=1)
+    d3_xe_hist(num);
     return 0;
 }

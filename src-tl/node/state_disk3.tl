@@ -2498,6 +2498,9 @@ fn sb_store_load(path: u64) -> u64 {
     // TL_D3_STX=1: the stager owns the store from here on
     // (node/state_disk3_stx.tl)
     d3x_open();
+    // TL_D3E_FVH=1: the history slot's reader (node/state_disk3_xe.tl
+    // d3_xe_open; a no-op without the seam)
+    d3_xe_open();
     return 0;
 }
 

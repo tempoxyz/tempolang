@@ -22,3 +22,13 @@ fn d3e_xcatch(p: R3Prod, off: Off, n: Len) -> u64 {
 fn d3e_xpath(p: R3Prod) -> u64 {
     return 0;
 }
+
+// The EIP-2935 history slot read ahead (node/state_disk3_xe.tl d3_xe_open,
+// d3_xe_hist): none without the seam.
+fn d3_xe_open() -> u64 {
+    return 0;
+}
+
+fn d3_xe_hist(num: BlockNum) -> u64 {
+    return 0;
+}
