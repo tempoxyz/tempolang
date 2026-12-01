@@ -1751,11 +1751,12 @@ var r3_rvns: u64;         // ns this worker spent in r3_reveal (R3_C_RVNS)
 
 // ---- read-ahead of cold nodes (r3_config_pf; disk3's TL_D3_R3_PF) ----
 // Before a drain applies its records, every record of the ring not looked
-// at yet (up to R3_PFH hints a call) is walked down this worker's tries
+// at yet is walked down this worker's tries
 // along its key: a path that ends at a stub, a lazy child or a slot not
 // loaded yet is one the apply will reveal from the provider, so the
 // provider is told first (r3p_prefetch: the store reads the pages those
-// reveals will ask for in one batch, into its page cache). Hints only
+// reveals will ask for in one batch a call, into its page cache; a call
+// per R3_PFC hints, so every record the drain applies is covered). Hints only
 // warm the provider's cache: every answer is still the provider's, read
 // as before, so a hint can be wrong (a path an earlier record of the same
 // drain changes) and cost a read but never change a root.
@@ -1775,15 +1776,33 @@ var r3_n_pfc: u64;        // r3p_prefetch calls
 }
 
 // Records [tail, head) of this worker's ring (at rbase) looked at from where
-// the last call stopped: the hints, then one r3p_prefetch.
+// the last call stopped, R3_PFC hints and one r3p_prefetch at a time.
 @total fn r3_pf_scan(rbase: u64, tail: u64, head: u64) -> u64 {
     let i = r3_pfhw;
     if i < tail || i > head {
         i = tail;
     }
+    // until every record this drain will apply was looked at: one call of
+    // 1024 hints left most of a large drain unread, and the provider reads
+    // at most V3P_PFN pages (V3P_PFP a hint) a call
+    let c = 0;
+    while i < head && c < 256 fuel 256 {
+        c = c + 1;
+        i = r3_pf_batch(rbase, i, head);
+    }
+    r3_pfhw = i;
+    return 0;
+}
+
+const R3_PFC = 128;       // hints a r3p_prefetch (128 * V3P_PFP <= V3P_PFN)
+
+// Records from i (to head) looked at until R3_PFC hints, then one
+// r3p_prefetch: where it stopped.
+@total fn r3_pf_batch(rbase: u64, i0: u64, head: u64) -> u64 {
+    let i = i0;
     let n = 0;
     let it = 0;
-    while i < head && n < R3_PFH && it < R3_RCAP fuel 65536 {
+    while i < head && n < R3_PFC && it < R3_RCAP fuel 65536 {
         it = it + 1;
         let at = rbase + ((i & (R3_RCAP - 1)) << 7);
         if at <= R3_SHB_REC {
@@ -1797,13 +1816,12 @@ var r3_n_pfc: u64;        // r3p_prefetch calls
         }
         i = i + 1;
     }
-    r3_pfhw = i;
     if n > 0 && n <= R3_PFH {
         r3p_prefetch(mpt_sl(bufaddr(r3_pfh), R3_PFB, 0, R3_PFB), n);
         r3_n_pfc = wadd(r3_n_pfc, 1);
         r3_n_pfh = wadd(r3_n_pfh, n);
     }
-    return 0;
+    return i;
 }
 
 // The key at key (owner own when st is 1: a storage trie; st 0 the account
