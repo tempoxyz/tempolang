@@ -297,7 +297,46 @@ cold)
   spec=$out/cold/$(basename "$spec")
   export LOAD_TRIM_IDLE=${LOAD_TRIM_IDLE:-1}
   ;;
-*) sb_die "load: WORKLOAD is hot or cold" ;;
+kv)
+  # WORKLOAD=kv: exactly two keyed state reads and two keyed writes a
+  # transaction, the steady-state model's shape (docs/engine/kv2.md): a
+  # pathUSD transfer that also pays its fee in pathUSD, so the sender's one
+  # balance slot (read, fee and amount debited, written) and the recipient's
+  # (read, credited, written) are the only keyed slots it touches; the rest
+  # (the fee manager's balance, the token's policy, the expiring-nonce ring)
+  # are the same few slots for every transaction. Metrics stay on the load
+  # axes (budget.py, xe_box.sh show): a kv row is told apart by its tag and
+  # the stderr line below. KV_DIST picks both keys:
+  #   hot      senders uniform over the pipeline's LOAD_ACCOUNTS (default
+  #            1,250), recipients uniform over KV_HOT (65,536) holders
+  #   zipf     senders Zipf(KV_ZIPF_S, 0.99) over the pipeline's
+  #            LOAD_ACCOUNTS (default SIGNABLE / (2 * TXGEN_PIPES)),
+  #            recipients Zipf(KV_ZIPF_S) over every unsignable holder
+  #   uniform  senders uniform over LOAD_ACCOUNTS as zipf's, recipients
+  #            uniform over every unsignable holder
+  # Rank 1 is the pool's first index. Senders sign from a pool of their own
+  # per pipeline (slot_spec), so zipf has one rank-1 sender per pipeline.
+  # Needs txgen built with scripts/storage/txgen-kv.patch (select: zipf, no
+  # per-sender nonce reads before the phase, so cold senders stay cold) and
+  # a dataset whose balances carry a Zipf-hot sender for a whole phase
+  # (BLOAT_BALANCE=1099511627775: 2^40 - 1, ~210M transfers' fees).
+  [ -f "$SD/$ds/state_bloat.bin" ] || sb_die "load: WORKLOAD=kv needs the dataset's dump ($SD/$ds/state_bloat.bin)"
+  sg=${SIGNABLE:-10000}; KV_DIST=${KV_DIST:-uniform}; KV_ZIPF_S=${KV_ZIPF_S:-0.99}; KV_HOT=${KV_HOT:-65536}
+  case $KV_DIST in
+  hot) LOAD_ACCOUNTS=${LOAD_ACCOUNTS:-1250}; ssel='select: random'; rsel='select: random'
+    rlo=$sg; rhi=$((sg + KV_HOT)); [ "$rhi" -le "$HOLDERS" ] || sb_die "load: KV_HOT=$KV_HOT past the dump's $HOLDERS holders" ;;
+  zipf) LOAD_ACCOUNTS=${LOAD_ACCOUNTS:-$((sg / (2 * TXGEN_PIPES)))}; ssel="select: { zipf: $KV_ZIPF_S }"; rsel=$ssel; rlo=$sg; rhi=$HOLDERS ;;
+  uniform) LOAD_ACCOUNTS=${LOAD_ACCOUNTS:-$((sg / (2 * TXGEN_PIPES)))}; ssel='select: random'; rsel='select: random'; rlo=$sg; rhi=$HOLDERS ;;
+  *) sb_die "load: KV_DIST is hot, zipf or uniform" ;;
+  esac
+  mkdir -p "$out/kv"
+  printf 'include:\n  - %s\nmerge:\n  address_pools:\n    kv_holders:\n      fast:\n        seed: "test test test test test test test test test test test junk"\n        range:\n          - %s\n          - %s\n  templates:\n    tip20_transfer:\n      from:\n        pool: users\n        %s\n      fee_token: "0x20c0000000000000000000000000000000000000"\n      call:\n        to: "0x20c0000000000000000000000000000000000000"\n        args:\n          - address_pool:\n              pool: kv_holders\n              %s\n          - 1\n' \
+    "$spec" "$rlo" "$rhi" "$ssel" "$rsel" > "$out/kv/$(basename "$spec")"
+  spec=$out/kv/$(basename "$spec")
+  echo "storage: load $impl $ds WORKLOAD=kv KV_DIST=$KV_DIST: senders $LOAD_ACCOUNTS a pipeline ($ssel), recipients [$rlo, $rhi) ($rsel)" >&2
+  export LOAD_TRIM_IDLE=${LOAD_TRIM_IDLE:-1}
+  ;;
+*) sb_die "load: WORKLOAD is hot, cold or kv" ;;
 esac
 # TXGEN_VALID_SECS (unset: the preset's own valid_for_secs, tip20's 10 s):
 # every expiring template's validity window, 1 to 30 s (txgen's bound), in an
