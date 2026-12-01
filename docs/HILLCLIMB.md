@@ -2660,7 +2660,8 @@ exec/word.tl, seed/tlc, TIME=30, JOBS=2:
 | 04a058ab | 81 | 46 | 0 | 0 | 35 | 46 / 46 |
 | e20a023b (cold blocks out of line) | 81 | 46 | 0 | 0 | 35 | 47 / 47 |
 | 12ebbdcf (+ pruning's answers kept, negated branches clash) | 81 | 51 | 0 | 0 | 30 | 47 / 47 |
-| 86c7c3ab (the wide forms modeled) | 81 | 56 | 0 | 0 | 25 | 67 / 67 |
+| 86c7c3ab (the wide forms modeled, on its own) | 81 | 56 | 0 | 0 | 25 | 67 / 67 |
+| 11d2d420 (both: pruning and the wide forms) | 81 | 61 | 0 | 0 | 20 | 67 / 67 |
 
 The same 46 functions validate on each of the first three bases, including
 after main moved cold blocks out of line (782045e1), and the solver's own
@@ -2674,18 +2675,18 @@ writes any), and tl0tv/mach.tl models the 16 ymm registers byte by byte
 and tl0c's VEX forms: vmovdqu loads and stores, vpor, vpxor, vptest (ZF
 and CF) and vzeroupper; any other VEX form is out of scope. That wins back
 w_copy, w_fits64, w_is_zero, w_eq, w_byte, w_signext, w_shl, w_shr_fill,
-w_shr and w_sar (56). The byte loads made every query carry hundreds of
+w_shr and w_sar (56 on 86c7c3ab; 61 on 11d2d420 with the pruning below,
+std 32 of 54). The byte loads made every query carry hundreds of
 load pairs, so tl0tv/blast.tl now adds no Ackermann constraint for two
 addresses that are the same base plus different constants (they cannot be
 equal): w_shl 38 s -> 2 s, w_signext 144 s -> 6 s on the shared Hand. The
 planted bugs add each vpor made a vpxor (and the reverse) and each VEX.256
 load made VEX.128, and run on w_eq, w_is_zero, w_fits64 and w_copy too;
-all 67 are refuted. std: 32 of 54, as before. The 57th of
-docs/CERTIFIED.md's 60 s run, w_div1_s (short division, 231,513
-conflicts), validates in 36 to 56 s on the shared Hand and so is past the
-default 30 s limit; it uses no wide form. The rest of the out-of-scope count
-(time limits on Knuth division and what calls it, data-dependent loop
-counts, arena_alloc) is as before.
+all 67 are refuted. On 86c7c3ab, w_div1_s (short division, 231,513
+conflicts) took 36 to 56 s on the shared Hand, past the 30 s limit; with
+the pruning below it takes 7 s (3 queries). Out of scope on 11d2d420: 16
+at the time limit (Knuth division and what calls it, w_mulp(_s)), w_exp and
+w_exp_s (tl0 paths), w_init and w_new (arena_alloc).
 
 Scope, the time and solver limits: tl0tv.sh had stopped building on main
 once tlc's suggestions landed (tl0c/suggest.tl calls tlc.tl's diagnostics,
