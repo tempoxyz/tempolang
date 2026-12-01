@@ -40,6 +40,9 @@
 // makes one; the differential workload does) drops the tables (off 12). Only the store's owner process answers: the split
 // mempool process and the builder read the store.
 //
+// Prefetch (node/state_disk3_pf.tl, d3pf): while the tables are held
+// (v3k_nres 1) it derives no ring or seen keys, so those misses come here.
+//
 // Exits: 75 a table accessor outside the mapping.
 
 const D3H_CAP = 3000000;            // ring capacity (T11; 300,000 before, within it)
@@ -210,6 +213,7 @@ fn d3h_init() -> u64 {
 
 fn d3h_off(why: u64) -> u64 {
     d3h_st = 2;
+    v3k_nres = 0;
     d3h_why = why;
     d3h_zero();
     d3h_log(0);
@@ -284,6 +288,7 @@ fn d3h_build() -> u64 {
     }
     d3h_exp = d3h_p0;
     d3h_st = 1;
+    v3k_nres = 1;
     d3h_ms = wadd(d3h_ms, wsub(d3h_now(), t0));
     pf_w64(d3h_hdr(), 64, 32, nr);
     pf_w64(d3h_hdr(), 64, 40, d3h_ms);
@@ -370,6 +375,7 @@ fn d3h_adopt() -> u64 {
     d3h_ev = 0;
     d3h_sv = 0;
     d3h_st = 1;
+    v3k_nres = 1;
     d3h_log(pf_r64(h, 64, 32));
     return 1;
 }
@@ -630,6 +636,7 @@ fn d3h_sync() -> u64 {
         // the ring may have come round since: read it all again after the
         // eviction
         d3h_st = 0;
+        v3k_nres = 0;
         return 0;
     }
     let t0 = d3h_now();
