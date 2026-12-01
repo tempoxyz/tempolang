@@ -455,7 +455,8 @@ Medians +77.8% cold, +85.2% warm, at +6.4 GB peak (under MEM_CAP=24G).
   every TL_V2_RECHECK-th merge (16) rebuilds and compares them (exit 119), and the given-root check still
   holds every installed hash. r3 learns a trie's depth once per start, so after an adoption that loaded a
   trie at a new depth (`v2g_stat(11)` moved) r3 restarts at its next root (counted as depthrestarts).
-- **The provider** (store/v3_r3p.tl) answers from the pages alone under given roots (`v2l_off` around every
+- **The provider** (store/v3_r3p.tl; below a bucket each worker keeps the leaves it read and answers with
+  their branch, TL_D3_R3_PROV, docs/engine/r3.md "Cold buckets") answers from the pages alone under given roots (`v2l_off` around every
   `r3p_sum` and `r3p_leaves`): a state at or after r3's base whose summaries and leaves agree. r3 starts and
   restarts over the pages with the finalized layers above them streamed first (`v3p_catchup`: each layer's
   accounts, then its slots, oldest first), so it never asks about a prefix a layer changed; the slots above

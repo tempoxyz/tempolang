@@ -1,7 +1,8 @@
 // evm_fuse: ev_run's fused pairs (a PUSH, DUP or SWAP and the op after it
 // in one step, the JUMPDEST a jump lands on in the same step; evm.tl
-// ev_an_build marks them) against ev_run with fusion off (ev_trace 4, no
-// output). Random programs (PUSH0..PUSH32, DUP, SWAP, arithmetic, MLOAD and
+// ev_an_build marks them) and its blocks (ev_bx: one gas and stack check a
+// straight-line run), each on and off (ev_bx_no), against ev_run with
+// fusion off (ev_trace 4, no output). Random programs (PUSH0..PUSH32, DUP, SWAP, arithmetic, MLOAD and
 // MSTORE, GAS, POP, forward, backward and bad jumps, JUMPDESTs), each run
 // from the frame heap and from a copy kept by code hash at a sweep of gas
 // limits, so it runs out of gas at every point, between the two ops of a
@@ -130,6 +131,10 @@ fn fz_runk(p: u64, n: u64, g: u64, tr: u64) -> u64 {
     fz_keep(fz_run(code, cap, n, g, 4));
     fz_check(fz_same(fz_run(code, cap, n, g, 0)), 1);
     fz_check(fz_same(fz_runk(p, n, g, 0)), 2);
+    // fused one op at a time (no blocks: evm.tl ev_bx)
+    ev_bx_no = EvBx.Steps;
+    fz_check(fz_same(fz_run(code, cap, n, g, 0)), 3);
+    ev_bx_no = EvBx.Blocks;
     return 0;
 }
 
@@ -278,7 +283,11 @@ fn fz_gen(code: u64) -> u64 {
             }
             n = fz_b(code, n, 0x57);
         } else {
-            n = fz_b(code, n, 0x58);
+            // PC, MSIZE and context reads (ev_bx runs them in a block)
+            let e = fz_next() % 6;
+            let o = 0x58;
+            if e == 1 { o = 0x59; } else if e == 2 { o = 0x34; } else if e == 3 { o = 0x36; } else if e == 4 { o = 0x30; } else if e == 5 { o = 0x33; }
+            n = fz_b(code, n, o);
         }
         k = k + 1;
     }
@@ -304,6 +313,76 @@ fn fz_gen(code: u64) -> u64 {
         f = f + 1;
     }
     return n;
+}
+
+// Byte i (0 the most significant) of an edge word of kind k (fz_arith):
+// 0, 1, 2^64 - 1, 2^64, 2^128 - 1, 2^255, 2^256 - 1, 2^255 - 1, random,
+// random below 2^192, a random shift, a shift across a limb, 256.
+fn fz_wbyte(k: u64, i: u64) -> u64 {
+    if k == 1 { return i == 31; }
+    if k == 2 { if i >= 24 { return 255; } return 0; }
+    if k == 3 { return i == 23; }
+    if k == 4 { if i >= 16 { return 255; } return 0; }
+    if k == 5 { if i == 0 { return 128; } return 0; }
+    if k == 6 { return 255; }
+    if k == 7 { if i == 0 { return 127; } return 255; }
+    if k == 8 { return fz_next() & 255; }
+    if k == 9 { if i < 8 { return 0; } return fz_next() & 255; }
+    if k == 10 { if i == 31 { return fz_next() & 255; } return 0; }
+    if k == 11 {
+        if i != 31 { return 0; }
+        let c = fz_next() % 6;
+        if c == 0 { return 0x40; } else if c == 1 { return 0x80; } else if c == 2 { return 0xc0; } else if c == 3 { return 0xe0; } else if c == 4 { return 0xa0; }
+        return 0x3f;
+    }
+    if k == 12 { return i == 30; }
+    return 0;
+}
+
+// PUSH32 of an edge word of kind k at code[n]; the new length.
+fn fz_push_w(code: u64, n: u64, k: u64) -> u64 {
+    let m = fz_b(code, n, 0x7f);
+    let i = 0;
+    while i < 32 fuel 32 {
+        m = fz_b(code, m, fz_wbyte(k, i));
+        i = i + 1;
+    }
+    return m;
+}
+
+// The two-operand arithmetic, comparisons and shifts on every pair of
+// edge words (their result returned): blocks against one op at a time
+// and unfused.
+fn fz_arith(code: u64) -> u64 {
+    let oi = 0;
+    while oi < 16 fuel 16 {
+        let op = 0x01;
+        if oi == 1 { op = 0x03; } else if oi == 2 { op = 0x10; } else if oi == 3 { op = 0x11; } else if oi == 4 { op = 0x12; }
+        else if oi == 5 { op = 0x13; } else if oi == 6 { op = 0x14; } else if oi == 7 { op = 0x1b; } else if oi == 8 { op = 0x1c; }
+        else if oi == 9 { op = 0x1d; } else if oi == 10 { op = 0x16; } else if oi == 11 { op = 0x17; } else if oi == 12 { op = 0x18; }
+        else if oi == 13 { op = 0x02; } else if oi == 14 { op = 0x1a; } else if oi == 15 { op = 0x15; }
+        let ka = 0;
+        while ka < 13 fuel 13 {
+            let kb = 0;
+            while kb < 13 fuel 13 {
+                let n = fz_push_w(code, 0, kb);
+                n = fz_push_w(code, n, ka);
+                n = fz_b(code, n, op);
+                n = fz_b(code, n, 0x5f);
+                n = fz_b(code, n, 0x52);
+                n = fz_b(code, n, 0x60);
+                n = fz_b(code, n, 32);
+                n = fz_b(code, n, 0x5f);
+                n = fz_b(code, n, 0xf3);
+                let p = fz_kept(code, FZ_CODE, n);
+                fz_pair(code, FZ_CODE, p, n, 100000);
+                kb = kb + 1;
+            }
+            ka = ka + 1;
+        }
+        oi = oi + 1;
+    }
+    return 0;
 }
 
 @span(code, cap) fn fz_kept(code: u64, cap: u64, n: u64) -> u64 {
@@ -405,6 +484,11 @@ fn main() -> u64 {
         fz_check(fz_run(code, FZ_CODE, n, 100000, 0) == EvStatus.Err && ev_halt_op == 0x60 && ev_halt_sp == 1024, 23 + q);
         q = q + 1;
     }
+    // on a stream of its own, so the random programs below stay as they were
+    let rs = fz_rng;
+    fz_rng = 29;
+    fz_arith(code);
+    fz_rng = rs;
     // random programs at a sweep of gas limits, fused against unfused
     let k = 0;
     while k < 400 fuel 400 {

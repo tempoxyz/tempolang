@@ -396,6 +396,232 @@ fn pcm_reduce(ul: u64) -> u64 {
     return 0;
 }
 
+// ---- 256-bit fast path: odd moduli of at most 32 bytes ----
+// The same b^e mod m as the limb code below, in 4 64-bit limbs:
+// Montgomery multiplication (CIOS, R = 2^256) with 4-bit fixed windows
+// over the exponent. The base is reduced and R^2 mod m found by the
+// generic reduction (pcm_reduce); the result goes back to pcm_r as 32-bit
+// limbs for the output loop. pcf_v holds PCF_NV 4-limb values: 0..15 the
+// window table b^k R mod m, then the accumulator, R^2 mod m, 1 and the
+// base.
+const PCF_NV = 20;
+const PCF_ACC = 16;
+const PCF_R2 = 17;
+const PCF_ONE = 18;
+const PCF_B = 19;
+var pcf_v: [u64; 80];
+var pcf_p0: u64;
+var pcf_p1: u64;
+var pcf_p2: u64;
+var pcf_p3: u64;
+var pcf_n0: u64;
+
+// d = a b / 2^256 mod m (pcf_p, pcf_n0), fully reduced, for a, b < m;
+// d may alias a or b.
+@pre(d < PCF_NV && a < PCF_NV && b < PCF_NV) fn pcf_mont(d: u64, a: u64, b: u64) -> u64 {
+    let a0 = pcf_v[4 * a]; let a1 = pcf_v[4 * a + 1]; let a2 = pcf_v[4 * a + 2]; let a3 = pcf_v[4 * a + 3];
+    let b0 = pcf_v[4 * b]; let b1 = pcf_v[4 * b + 1]; let b2 = pcf_v[4 * b + 2]; let b3 = pcf_v[4 * b + 3];
+    let p0 = pcf_p0; let p1 = pcf_p1; let p2 = pcf_p2; let p3 = pcf_p3; let n0 = pcf_n0;
+    let t0 = 0; let t1 = 0; let t2 = 0; let t3 = 0; let t4 = 0; let t5 = 0;
+    let lo = 0; let hi = 0; let c = 0; let m = 0; let s = 0;
+    // t += a * b0
+    c = 0;
+    lo = wmul(a0, b0); hi = mulhi(a0, b0); t0 = adc(t0, lo, 0); hi = wadd(hi, carry()); t0 = adc(t0, c, 0); c = wadd(hi, carry());
+    lo = wmul(a1, b0); hi = mulhi(a1, b0); t1 = adc(t1, lo, 0); hi = wadd(hi, carry()); t1 = adc(t1, c, 0); c = wadd(hi, carry());
+    lo = wmul(a2, b0); hi = mulhi(a2, b0); t2 = adc(t2, lo, 0); hi = wadd(hi, carry()); t2 = adc(t2, c, 0); c = wadd(hi, carry());
+    lo = wmul(a3, b0); hi = mulhi(a3, b0); t3 = adc(t3, lo, 0); hi = wadd(hi, carry()); t3 = adc(t3, c, 0); c = wadd(hi, carry());
+    t4 = adc(t4, c, 0); t5 = carry();
+    // t = (t + m p) / 2^64
+    m = wmul(t0, n0);
+    lo = wmul(m, p0); hi = mulhi(m, p0); s = adc(t0, lo, 0); c = wadd(hi, carry());
+    lo = wmul(m, p1); hi = mulhi(m, p1); s = adc(t1, lo, 0); hi = wadd(hi, carry()); s = adc(s, c, 0); c = wadd(hi, carry()); t0 = s;
+    lo = wmul(m, p2); hi = mulhi(m, p2); s = adc(t2, lo, 0); hi = wadd(hi, carry()); s = adc(s, c, 0); c = wadd(hi, carry()); t1 = s;
+    lo = wmul(m, p3); hi = mulhi(m, p3); s = adc(t3, lo, 0); hi = wadd(hi, carry()); s = adc(s, c, 0); c = wadd(hi, carry()); t2 = s;
+    t3 = adc(t4, c, 0); t4 = wadd(t5, carry());
+    // t += a * b1
+    c = 0;
+    lo = wmul(a0, b1); hi = mulhi(a0, b1); t0 = adc(t0, lo, 0); hi = wadd(hi, carry()); t0 = adc(t0, c, 0); c = wadd(hi, carry());
+    lo = wmul(a1, b1); hi = mulhi(a1, b1); t1 = adc(t1, lo, 0); hi = wadd(hi, carry()); t1 = adc(t1, c, 0); c = wadd(hi, carry());
+    lo = wmul(a2, b1); hi = mulhi(a2, b1); t2 = adc(t2, lo, 0); hi = wadd(hi, carry()); t2 = adc(t2, c, 0); c = wadd(hi, carry());
+    lo = wmul(a3, b1); hi = mulhi(a3, b1); t3 = adc(t3, lo, 0); hi = wadd(hi, carry()); t3 = adc(t3, c, 0); c = wadd(hi, carry());
+    t4 = adc(t4, c, 0); t5 = carry();
+    // t = (t + m p) / 2^64
+    m = wmul(t0, n0);
+    lo = wmul(m, p0); hi = mulhi(m, p0); s = adc(t0, lo, 0); c = wadd(hi, carry());
+    lo = wmul(m, p1); hi = mulhi(m, p1); s = adc(t1, lo, 0); hi = wadd(hi, carry()); s = adc(s, c, 0); c = wadd(hi, carry()); t0 = s;
+    lo = wmul(m, p2); hi = mulhi(m, p2); s = adc(t2, lo, 0); hi = wadd(hi, carry()); s = adc(s, c, 0); c = wadd(hi, carry()); t1 = s;
+    lo = wmul(m, p3); hi = mulhi(m, p3); s = adc(t3, lo, 0); hi = wadd(hi, carry()); s = adc(s, c, 0); c = wadd(hi, carry()); t2 = s;
+    t3 = adc(t4, c, 0); t4 = wadd(t5, carry());
+    // t += a * b2
+    c = 0;
+    lo = wmul(a0, b2); hi = mulhi(a0, b2); t0 = adc(t0, lo, 0); hi = wadd(hi, carry()); t0 = adc(t0, c, 0); c = wadd(hi, carry());
+    lo = wmul(a1, b2); hi = mulhi(a1, b2); t1 = adc(t1, lo, 0); hi = wadd(hi, carry()); t1 = adc(t1, c, 0); c = wadd(hi, carry());
+    lo = wmul(a2, b2); hi = mulhi(a2, b2); t2 = adc(t2, lo, 0); hi = wadd(hi, carry()); t2 = adc(t2, c, 0); c = wadd(hi, carry());
+    lo = wmul(a3, b2); hi = mulhi(a3, b2); t3 = adc(t3, lo, 0); hi = wadd(hi, carry()); t3 = adc(t3, c, 0); c = wadd(hi, carry());
+    t4 = adc(t4, c, 0); t5 = carry();
+    // t = (t + m p) / 2^64
+    m = wmul(t0, n0);
+    lo = wmul(m, p0); hi = mulhi(m, p0); s = adc(t0, lo, 0); c = wadd(hi, carry());
+    lo = wmul(m, p1); hi = mulhi(m, p1); s = adc(t1, lo, 0); hi = wadd(hi, carry()); s = adc(s, c, 0); c = wadd(hi, carry()); t0 = s;
+    lo = wmul(m, p2); hi = mulhi(m, p2); s = adc(t2, lo, 0); hi = wadd(hi, carry()); s = adc(s, c, 0); c = wadd(hi, carry()); t1 = s;
+    lo = wmul(m, p3); hi = mulhi(m, p3); s = adc(t3, lo, 0); hi = wadd(hi, carry()); s = adc(s, c, 0); c = wadd(hi, carry()); t2 = s;
+    t3 = adc(t4, c, 0); t4 = wadd(t5, carry());
+    // t += a * b3
+    c = 0;
+    lo = wmul(a0, b3); hi = mulhi(a0, b3); t0 = adc(t0, lo, 0); hi = wadd(hi, carry()); t0 = adc(t0, c, 0); c = wadd(hi, carry());
+    lo = wmul(a1, b3); hi = mulhi(a1, b3); t1 = adc(t1, lo, 0); hi = wadd(hi, carry()); t1 = adc(t1, c, 0); c = wadd(hi, carry());
+    lo = wmul(a2, b3); hi = mulhi(a2, b3); t2 = adc(t2, lo, 0); hi = wadd(hi, carry()); t2 = adc(t2, c, 0); c = wadd(hi, carry());
+    lo = wmul(a3, b3); hi = mulhi(a3, b3); t3 = adc(t3, lo, 0); hi = wadd(hi, carry()); t3 = adc(t3, c, 0); c = wadd(hi, carry());
+    t4 = adc(t4, c, 0); t5 = carry();
+    // t = (t + m p) / 2^64
+    m = wmul(t0, n0);
+    lo = wmul(m, p0); hi = mulhi(m, p0); s = adc(t0, lo, 0); c = wadd(hi, carry());
+    lo = wmul(m, p1); hi = mulhi(m, p1); s = adc(t1, lo, 0); hi = wadd(hi, carry()); s = adc(s, c, 0); c = wadd(hi, carry()); t0 = s;
+    lo = wmul(m, p2); hi = mulhi(m, p2); s = adc(t2, lo, 0); hi = wadd(hi, carry()); s = adc(s, c, 0); c = wadd(hi, carry()); t1 = s;
+    lo = wmul(m, p3); hi = mulhi(m, p3); s = adc(t3, lo, 0); hi = wadd(hi, carry()); s = adc(s, c, 0); c = wadd(hi, carry()); t2 = s;
+    t3 = adc(t4, c, 0); t4 = wadd(t5, carry());
+    // t < 2p: one conditional subtraction
+    let u0 = sbb(t0, p0, 0); let u1 = sbb(t1, p1, carry()); let u2 = sbb(t2, p2, carry()); let u3 = sbb(t3, p3, carry());
+    let bw = carry();
+    let o = 4 * d;
+    if t4 != 0 || bw == 0 {
+        pcf_v[o] = u0; pcf_v[o + 1] = u1; pcf_v[o + 2] = u2; pcf_v[o + 3] = u3;
+    } else {
+        pcf_v[o] = t0; pcf_v[o + 1] = t1; pcf_v[o + 2] = t2; pcf_v[o + 3] = t3;
+    }
+    return 0;
+
+}
+
+// 64-bit limb k of the n 32-bit limbs at a (a PCM_LIMBS buffer).
+@span(a, PCM_LIMBS * 8) fn pcf_l64(a: u64, n: u64, k: u64) -> u64 {
+    let lo = 0;
+    let hi = 0;
+    if 2 * k < n {
+        lo = pcm_ld(a, 2 * k) & PCM_M32;
+    }
+    if 2 * k + 1 < n {
+        hi = pcm_ld(a, 2 * k + 1) & PCM_M32;
+    }
+    return lo | (hi << 32);
+}
+
+// Value s from the n 32-bit limbs at a.
+@span(a, PCM_LIMBS * 8) @pre(s < PCF_NV) fn pcf_load(s: u64, a: u64, n: u64) -> u64 {
+    let k = 0;
+    while k < 4 fuel 4 {
+        pcf_v[4 * s + k] = pcf_l64(a, n, k);
+        k = k + 1;
+    }
+    return 0;
+}
+
+@pre(d < PCF_NV && s < PCF_NV) fn pcf_copy(d: u64, s: u64) -> u64 {
+    let k = 0;
+    while k < 4 fuel 4 {
+        pcf_v[4 * d + k] = pcf_v[4 * s + k];
+        k = k + 1;
+    }
+    return 0;
+}
+
+// One exponent nibble w into the accumulator (st: 1 once a nonzero nibble
+// started it); the new st.
+@pre(w < 16) fn pcf_nib(w: u64, st: u64) -> u64 {
+    if st == 1 {
+        pcf_mont(PCF_ACC, PCF_ACC, PCF_ACC);
+        pcf_mont(PCF_ACC, PCF_ACC, PCF_ACC);
+        pcf_mont(PCF_ACC, PCF_ACC, PCF_ACC);
+        pcf_mont(PCF_ACC, PCF_ACC, PCF_ACC);
+        if w != 0 {
+            pcf_mont(PCF_ACC, PCF_ACC, w);
+        }
+        return 1;
+    }
+    if w != 0 {
+        pcf_copy(PCF_ACC, w);
+        return 1;
+    }
+    return 0;
+}
+
+// pcm_r = pcm_b ^ e mod m for the es exponent bytes at 96 + bs, with
+// pcm_m odd, pcm_n <= 8 limbs (pcm_setmod ran) and pcm_b reduced: 0, or 1
+// with nothing written when pcm_n is 0 or above 8 (never: the caller
+// checked it), so the generic loop runs instead.
+@span(buf, len) fn pcf_run(buf: u64, off: Off, len: PcPaid, bs: u64, es: u64) -> u64 {
+    let n = pcm_n;
+    if n == 0 || n > 8 {
+        return 1;
+    }
+    pcf_p0 = pcf_l64(pcm_mp(), n, 0);
+    pcf_p1 = pcf_l64(pcm_mp(), n, 1);
+    pcf_p2 = pcf_l64(pcm_mp(), n, 2);
+    pcf_p3 = pcf_l64(pcm_mp(), n, 3);
+    // -m^-1 mod 2^64 (Newton: each step doubles the correct low bits)
+    let p0 = pcf_p0;
+    let x = p0;
+    let it = 0;
+    while it < 6 fuel 6 {
+        x = wmul(x, wsub(2, wmul(p0, x)));
+        it = it + 1;
+    }
+    pcf_n0 = wsub(0, x);
+    // R^2 = 2^512 mod m: limb 16 of the product buffer
+    let i = 0;
+    while i < 18 fuel 18 {
+        pcm_pst(i, 0);
+        i = i + 1;
+    }
+    pcm_pst(16, 1);
+    pcm_reduce(17);
+    let k = 0;
+    while k < 4 fuel 4 {
+        let lo = 0;
+        let hi = 0;
+        if 2 * k < n {
+            lo = pcm_pld(2 * k) & PCM_M32;
+        }
+        if 2 * k + 1 < n {
+            hi = pcm_pld(2 * k + 1) & PCM_M32;
+        }
+        pcf_v[4 * PCF_R2 + k] = lo | (hi << 32);
+        pcf_v[4 * PCF_ONE + k] = 0;
+        k = k + 1;
+    }
+    pcf_v[4 * PCF_ONE] = 1;
+    pcf_load(PCF_B, pcm_bp(), n);
+    pcf_mont(0, PCF_R2, PCF_ONE);       // R mod m: 1
+    pcf_mont(1, PCF_B, PCF_R2);         // b R mod m
+    let w = 2;
+    while w < 16 fuel 16 {
+        pcf_mont(w, w - 1, 1);
+        w = w + 1;
+    }
+    let st = 0;
+    let j = 0;
+    while j < es fuel 1099511627776 {
+        let c = pc_in(buf, off, len, 96 + bs + j) & 255;
+        st = pcf_nib(c >> 4, st);
+        st = pcf_nib(c & 15, st);
+        j = j + 1;
+    }
+    if st == 0 {
+        pcf_copy(PCF_ACC, 0);
+    }
+    pcf_mont(PCF_ACC, PCF_ACC, PCF_ONE);
+    i = 0;
+    while i < n fuel 8 {
+        let v = pcf_v[4 * PCF_ACC + i / 2];
+        if i % 2 == 1 {
+            v = v >> 32;
+        }
+        pcm_st(pcm_rp(), i, v & PCM_M32);
+        i = i + 1;
+    }
+    return 0;
+}
+
 @total fn pcm_bitlen8(c: u64) -> u64 {
     let n = 0;
     let v = c;
@@ -559,6 +785,11 @@ fn pcm_reduce(ul: u64) -> u64 {
         pcm_st(pcm_rp(), i, 0);
         i = i + 1;
     }
+    if n <= 8 && (pcm_ld(pcm_mp(), 0) & 1) == 1 {
+        if pcf_run(buf, off, pl, bs, es) == 0 {
+            return pcm_out(ms, n);
+        }
+    }
     pcm_st(pcm_rp(), 0, 1);
     // r = 1 mod m
     let n2 = 2 * n + 1;
@@ -591,17 +822,21 @@ fn pcm_reduce(ul: u64) -> u64 {
         }
         k = k + 1;
     }
-    // r as ms big-endian bytes
-    i = 0;
-    while i < ms fuel PCM_F4 {
+    return pcm_out(ms, n);
+}
+
+// pcm_r (n limbs) as ms big-endian bytes of the output.
+fn pcm_out(olen: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < olen fuel PCM_F4 {
         let q = i / 4;
         let c = 0;
         if q < n {
             c = (pcm_ld(pcm_rp(), q) >> (8 * (i % 4))) & 255;
         }
         let i1 = i + 1;
-        if i1 <= ms {
-            span_st8(pc_outp(), PC_OUT_CAP, ms - i1, c & 255);   // c is a byte already
+        if i1 <= olen {
+            span_st8(pc_outp(), PC_OUT_CAP, olen - i1, c & 255);   // c is a byte already
         }
         i = i + 1;
     }

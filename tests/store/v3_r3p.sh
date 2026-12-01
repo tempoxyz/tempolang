@@ -58,6 +58,11 @@ while [ "$s" -le "$SEEDS" ]; do
         one "file R=$r seed $s bucket $b read-ahead" "$T/file" $s 20 "$BLOCKS" $b $r "$T/state.v2" $(( s % 3 * 4 )) 0 0 1
         case "$LAST" in *" pf=0 "*) echo "v3_r3p FAIL read-ahead R=$r seed $s read no page: $LAST"; fail=1 ;; esac
     done
+    # the provider as before its kept buckets (v3p_pmode 3: no bucket kept,
+    # the leaves themselves below a bucket) and with each part alone
+    for o in 1 2 3; do
+        one "file R=2 seed $s bucket 4 provider off $o" "$T/file" $s 20 "$BLOCKS" 4 2 "$T/state.v2" 0 0 0 0 $o
+    done
     s=$((s + 1))
 done
 echo "$LAST"
@@ -73,8 +78,9 @@ while [ $s -le 12 ] && [ $caught -eq 0 ]; do
 done
 if [ $caught -eq 0 ]; then echo "v3_r3p FAIL canary 5 (stale read-ahead page) never caught"; fail=1; else echo "v3_r3p canary 5 (stale read-ahead page) caught at seed $caught"; fi
 # canary 1 (a wrong NODE hash) inline and forked; canary 2 (no reader
-# epoch) with forked workers over a file
-for c in "1 sim 0 0" "1 file 2 F" "2 file 2 F"; do
+# epoch) and 6 (a kept leaf's hashed reference off by a bit) with forked
+# workers over a file
+for c in "1 sim 0 0" "1 file 2 F" "2 file 2 F" "6 file 2 F"; do
     set -- $c
     caught=0
     s=1

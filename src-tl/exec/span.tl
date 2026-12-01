@@ -62,9 +62,16 @@ const SPAN_BAD = 70;
     return 0;
 }
 
-// a[0..n] = 0, 8 bytes at a time then the tail.
+// a[0..n] = 0, 256 bytes at a time (vzero), then 8, then the tail.
 @span(a, n) @pre(n <= 8589934592) fn ex_zero_s(a: u64, n: u64) -> u64 {
     let i = 0;
+    while i < n fuel 33554432 {
+        if n - i < 256 {
+            break;
+        }
+        vzero(a + i, 256);
+        i = i + 256;
+    }
     while i < n fuel 1073741824 {
         if n - i < 8 {
             break;
