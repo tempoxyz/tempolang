@@ -164,7 +164,26 @@ var d3h_nj: u64;
 var d3h_nf: u64;
 var d3h_exp: u64;                   // the ring slot predicted next
 var d3h_ev: u64;                    // 1: d3h_eraw is ring[d3h_exp]'s slot
-var d3h_sv: u64;                    // 1: d3h_sraw is seen[the ring slot just answered]'s slot
+var d3h_sv: u64;                    // 1: d3h_sraw is seen[the ring slot just answered]'s slot; 2 (TL_D3H_SPRE) d3h_sh is its hash, the slot not yet hashed
+// TL_D3H_SPRE (xe_nst_d3.tl xn_sp_on): after a ring answer the seen slot of
+// its hash is not hashed at once (d3h_sslot); the hash waits in d3h_sh
+// (d3h_sv 2), and the next read takes x3's hint that it is that seen slot
+// (d3h_sp_hint: x3_ring_need's round 2 hashed seen keys in its
+// keccak256_many batch), else hashes it then. TL_D3H_CHECK=1 hashes every
+// hinted one and halts (75) on a difference.
+var d3h_spre: u64;                  // TL_D3H_SPRE: 1 on (state_disk3.tl sb_store_load reads it)
+var d3h_sh: [u8; 32];
+// x3's seen-slot hint (d3h_sp_hint): Held when d3h_sps is keccak(d3h_sph . 1)
+// for the next read.
+enum D3hSp {
+    No,
+    Held,
+}
+var d3h_spv: D3hSp;
+var d3h_sps: [u8; 32];
+var d3h_sph: [u8; 32];
+var d3h_n_spt: u64;                 // seen slots matched by a hint, without a keccak
+var d3h_n_spl: u64;                 // waiting seen slots hashed at a later read (no hint for it)
 var d3h_hr: u64;                    // answers: ring, seen, absent seen; to the store
 var d3h_hs: u64;
 var d3h_ha: u64;
@@ -988,6 +1007,36 @@ var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
     return 0;
 }
 
+// x3's hint (TL_D3H_SPRE): slot32 is keccak(h32 . 1), seen[h32]'s slot,
+// hashed in x3_ring_need's batch; for the next read only.
+@span(slot32, 32, h32, 32) fn d3h_sp_hint(slot32: u64, h32: u64) -> u64 {
+    v3t_cp32(bufaddr(d3h_sps), 32, 0, slot32, 32, 0);
+    v3t_cp32(bufaddr(d3h_sph), 32, 0, h32, 32, 0);
+    d3h_spv = D3hSp.Held;
+    return 0;
+}
+
+// 1 when the hint names slot32 as the seen slot of the hash waiting in
+// d3h_sh (d3h_sv 2), else 0; the hint is gone either way. Check mode
+// hashes it and halts (75) when it differs.
+var d3h_mspre: [u8; 48] = "state_disk3: hinted seen slot differs";
+@span(slot32, 32) fn d3h_sp_take(slot32: u64) -> u64 {
+    if d3h_spv == D3hSp.No {
+        return 0;
+    }
+    d3h_spv = D3hSp.No;
+    if v3t_eq32(slot32, 32, 0, bufaddr(d3h_sps), 32, 0) == 0 || v3t_eq32(bufaddr(d3h_sph), 32, 0, bufaddr(d3h_sh), 32, 0) == 0 {
+        return 0;
+    }
+    if d3h_check != 0 {
+        let x = bufaddr(d3h_cmp);
+        d3h_sslot(bufaddr(d3h_sh), x);
+        d3h_same(x, slot32, bufaddr(d3h_mspre), 0);
+    }
+    d3h_n_spt = wadd(d3h_n_spt, 1);
+    return 1;
+}
+
 // d3h_answer's: 0 not answered, else the path (1 seen, 2 absent seen, 3 ring).
 @span(addr20, 20, slot32, 32, out32, 32) fn d3h_answer1(addr20: u64, slot32: u64, out32: u64) -> u64 {
     d3h_hkv = 0;
@@ -1013,6 +1062,16 @@ var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
         d3h_hs = wadd(d3h_hs, 1);
         return 1;
     }
+    if d3h_sv == 2 {
+        if d3h_sp_take(slot32) == 1 {
+            v3t_z32(out32, 32, 0);
+            d3h_ha = wadd(d3h_ha, 1);
+            return 2;
+        }
+        d3h_sslot(bufaddr(d3h_sh), bufaddr(d3h_sraw));
+        d3h_sv = 1;
+        d3h_n_spl = wadd(d3h_n_spl, 1);
+    }
     if d3h_sv == 1 && v3t_eq32(slot32, 32, 0, bufaddr(d3h_sraw), 32, 0) == 1 {
         v3t_z32(out32, 32, 0);
         d3h_ha = wadd(d3h_ha, 1);
@@ -1032,9 +1091,15 @@ var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
     let h = d3h_rv(i);
     v3t_cp32(out32, 32, 0, h, 32, 0);
     d3h_sv = 0;
+    d3h_spv = D3hSp.No;
     if v3t_zero(h) == 0 {
-        d3h_sslot(h, bufaddr(d3h_sraw));
-        d3h_sv = 1;
+        if d3h_spre == 1 {
+            v3t_cp32(bufaddr(d3h_sh), 32, 0, h, 32, 0);
+            d3h_sv = 2;
+        } else {
+            d3h_sslot(h, bufaddr(d3h_sraw));
+            d3h_sv = 1;
+        }
     }
     d3h_exp = i + 1;
     if d3h_exp >= D3H_CAP || (d3h_small == 1 && d3h_exp >= d3h_cap0) {
