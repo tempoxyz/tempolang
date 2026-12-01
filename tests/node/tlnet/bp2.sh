@@ -16,9 +16,15 @@
 #  - CH3=0 (TL_BP_CH3=0): the channel 3 copy was left out for v2 peers
 #    (c3skip above 0), so the rebuilt blocks and the resolver alone carried
 #    the blocks;
-#  - MISS=<n> (TL_BP2_MISS: every n-th received id taken as missing):
-#    streams left unused (unused above 0), and the blocks still came (on
-#    channel 3, or with CH3=0 through the resolver);
+#  - the proposers took their seal's hashes for the ids ("bp2f
+#    late/req/rsp/got/fbad/ftmo/hxr/rqin" sums: hxr above 0);
+#  - MISS=<n> (TL_BP2_MISS: every n-th received id taken as missing, never
+#    looked up again): those ids fetched from the stream's leader (REQs
+#    sent and answered, transactions fetched above 0, none bad) and their
+#    blocks rebuilt;
+#  - RSP0=<n> (TL_BP2_RSP0: every n-th REQ answered with nothing held, with
+#    MISS): streams left unused (unused above 0), and the blocks still came
+#    (on channel 3, or with CH3=0 through the resolver);
 #  - FULL=<n> (TL_BP2_FULL): every n-th transaction sent whole (full above
 #    0), rebuilt blocks still verify.
 # Prints the sums and the part bytes per transaction sent (bp sent bytes
@@ -26,7 +32,7 @@
 # usage: tests/node/tlnet/bp2.sh <tlc>   (from the repository root; needs curl, jq, python3)
 # env: TLNET_BIN (the validator; default built from this tree), NONCES (2000),
 #      CHUNK (500), FEED_MS (300), WAIT (seconds, 240), PORT (RPC base port,
-#      18980), CH3 (1), MISS (0), FULL (0), KEEP, LOGS
+#      18980), CH3 (1), MISS (0), RSP0 (0), FULL (0), KEEP, LOGS
 #      (the consensus ports are the localnet's 8200..8600: one run per host,
 #      tests/node/tlnet/lock.sh)
 set -eu
@@ -45,7 +51,7 @@ chmod +x "$OUT/sign"
 . "$D/lock.sh"
 tlnet_lock
 B=${PORT:-18980}; W=${WAIT:-240}; N=${NONCES:-2000}; CH=${CHUNK:-500}; FMS=${FEED_MS:-300}
-C3=${CH3:-1}; MS=${MISS:-0}; FU=${FULL:-0}
+C3=${CH3:-1}; MS=${MISS:-0}; FU=${FULL:-0}; RZ=${RSP0:-0}
 gzip -dc $D/genesis.json.gz > "$OUT/genesis.json"
 gzip -dc $D/node0.txt.gz > "$OUT/node0.txt"
 SLOTS="2 3 4 5 6"
@@ -63,7 +69,7 @@ done
 for i in $SLOTS; do
   : > "$OUT/m$i"
   { echo "M $OUT/m$i"; echo "H $((B + i))"; echo "G *"; echo "I 2"; echo "P 0"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
-  env TL_BP_V=2 TL_BP_CH3=$C3 TL_BP2_MISS=$MS TL_BP2_FULL=$FU "$V" "8${i}00" "$(cat "$OUT/key$i")" "$OUT/share$i" "$OUT/genesis.json" 1000 "$OUT/j$i" 2000 0 < "$OUT/in$i" >> "$OUT/o$i" 2>> "$OUT/e$i" &
+  env TL_BP_V=2 TL_BP_CH3=$C3 TL_BP2_MISS=$MS TL_BP2_RSP0=$RZ TL_BP2_FULL=$FU "$V" "8${i}00" "$(cat "$OUT/key$i")" "$OUT/share$i" "$OUT/genesis.json" 1000 "$OUT/j$i" 2000 0 < "$OUT/in$i" >> "$OUT/o$i" 2>> "$OUT/e$i" &
   PIDS="$PIDS $!"
 done
 call() { curl -s -m 10 -X POST -H 'content-type: application/json' --data "$2" "http://127.0.0.1:$((B + $1))"; }
@@ -104,17 +110,20 @@ done
 [ "$nb" = 0 ] && [ "$nx" = 0 ] && [ "$nv" -gt 0 ] && r=ok || r=bad
 check "every proposal verified ($nv verified)" $r "($nb invalid, $nx X lines)"
 add() { echo "$1 $2" | awk '{ n = split($1, x, "/"); split($2, y, "/"); o = ""; for (k = 1; k <= n; k++) o = o (k > 1 ? "/" : "") x[k] + y[k]; print o }'; }
-sum=0/0/0/0/0/0/0/0/0; s2=0/0/0/0/0/0/0/0/0/0
+sum=0/0/0/0/0/0/0/0/0; s2=0/0/0/0/0/0/0/0/0/0; s3=0/0/0/0/0/0/0/0
 for i in $SLOTS; do
   s=$(grep -ao 'bp sent/bytes/in/end/hit/miss/match/mismatch/drop [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $3 }')
   q=$(grep -ao 'bp2 ids/full/miss/amb/built/ldbad/unused/c3skip/hello/stx [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $3 }')
   echo "  slot $i: bp sent/bytes/in/end/hit/miss/match/mismatch/drop ${s:-none} bp2 ids/full/miss/amb/built/ldbad/unused/c3skip/hello/stx ${q:-none}"
-  sum=$(add "$sum" "${s:-0/0/0/0/0/0/0/0/0}"); s2=$(add "$s2" "${q:-0/0/0/0/0/0/0/0/0/0}")
+  r3=$(grep -ao 'bp2f late/req/rsp/got/fbad/ftmo/hxr/rqin [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $3 }')
+  echo "  slot $i: bp2f late/req/rsp/got/fbad/ftmo/hxr/rqin ${r3:-none}"
+  sum=$(add "$sum" "${s:-0/0/0/0/0/0/0/0/0}"); s2=$(add "$s2" "${q:-0/0/0/0/0/0/0/0/0/0}"); s3=$(add "$s3" "${r3:-0/0/0/0/0/0/0/0}")
 done
+h3() { echo "$s3" | cut -d/ -f"$1"; }
 f() { echo "$sum" | cut -d/ -f"$1"; }
 g() { echo "$s2" | cut -d/ -f"$1"; }
 bpt=$(awk -v b="$(f 2)" -v t="$(g 10)" 'BEGIN { if (t > 0) printf "%.2f", b / t; else print "n/a" }')
-echo "  total: bp sent/bytes/in/end/hit/miss/match/mismatch/drop $sum bp2 ids/full/miss/amb/built/ldbad/unused/c3skip/hello/stx $s2; part bytes per transaction sent $bpt"
+echo "  total: bp sent/bytes/in/end/hit/miss/match/mismatch/drop $sum bp2 ids/full/miss/amb/built/ldbad/unused/c3skip/hello/stx $s2 bp2f late/req/rsp/got/fbad/ftmo/hxr/rqin $s3; part bytes per transaction sent $bpt"
 [ -z "${LOGS:-}" ] || { mkdir -p "$LOGS"; cp "$OUT"/o? "$OUT"/e? "$LOGS"/ 2> /dev/null || :; }
 [ "$(g 1)" -gt 0 ] && [ "$(g 5)" -gt 0 ] && [ "$(g 6)" = 0 ] && [ "$(g 9)" -gt 0 ] && r=ok || r=bad
 check "ids received $(g 1), blocks rebuilt $(g 5), list digests differing $(g 6), HELLOs $(g 9)" $r
@@ -122,9 +131,19 @@ if [ "$C3" = 0 ]; then
   [ "$(g 8)" -gt 0 ] && r=ok || r=bad
   check "channel 3 copies left out $(g 8)" $r
 fi
+[ "$(h3 7)" -gt 0 ] && r=ok || r=bad
+check "streams sent with the seal's hashes $(h3 7)" $r
 if [ "$MS" -gt 0 ]; then
-  [ "$(g 7)" -gt 0 ] && r=ok || r=bad
-  check "streams left unused $(g 7) (ids taken as missing $(g 3)), their blocks still came" $r
+  [ "$(h3 2)" -gt 0 ] && [ "$(h3 3)" -gt 0 ] && [ "$(h3 4)" -gt 0 ] && [ "$(h3 8)" -gt 0 ] && r=ok || r=bad
+  check "ids taken as missing $(g 3): REQs $(h3 2), RSPs $(h3 3), transactions fetched $(h3 4), REQs answered $(h3 8)" $r
+  if [ "$RZ" = 0 ]; then
+    [ "$(h3 5)" = 0 ] && r=ok || r=bad
+    check "fetched entries bad $(h3 5)" $r
+  fi
+fi
+if [ "$RZ" -gt 0 ]; then
+  [ "$(g 7)" -gt 0 ] && [ "$(h3 5)" -gt 0 ] && r=ok || r=bad
+  check "streams left unused $(g 7) (entries not held $(h3 5)), their blocks still came" $r
 fi
 if [ "$FU" -gt 0 ]; then
   [ "$(g 2)" -gt 0 ] && r=ok || r=bad

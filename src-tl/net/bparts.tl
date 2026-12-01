@@ -61,6 +61,8 @@ const BP_VER2 = 2;              // short-id parts (below, "Version 2")
 const BP_F_FINAL = 1;
 const BP_F_ABORT = 2;
 const BP_F_HELLO = 4;           // version 2 only, alone: the sender reads version 2
+const BP_F_REQ = 8;             // version 2 only, alone: a receiver asks a part's transactions of its leader
+const BP_F_RSP = 16;            // version 2 only, alone: the leader's answer
 const BP_HDR = 27;              // tag, version, flags, epoch, view, index
 const BP_ENV = 132;             // part 0's env record (before the extra data)
 const BP_FIN = 40;              // the final part's digest and count
@@ -804,6 +806,14 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
 // byte, bit 1 version 2, and an id kinds byte, bit 0 kind 0) says its sender
 // reads version 2. A version 1 receiver refuses every version 2 message
 // (BpErr.Tag).
+// A REQ (flags BP_F_REQ alone; epoch, view and index name a part of the
+// stream) asks the stream's leader for some of that part's transactions:
+//   m        u64 LE   positions, 1..BP_TXS
+//   then m positions within the part, u16 LE each, ascending, below BP_TXS.
+// Its RSP (flags BP_F_RSP alone, the REQ's epoch, view and index) answers:
+//   m        u64 LE   entries, 1..BP_TXS
+//   then per entry, ascending by position: the position (u16 LE), the
+//   length (u64 LE; 0: the leader no longer holds it) and the raw bytes.
 
 // Part p (n bytes) of version 2 (its second byte BP_VER2) checked and read
 // into bpd_* as bp_dec reads version 1's: BpErr.None, or the error. A HELLO
@@ -842,6 +852,9 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
             return BpErr.Abort;
         }
         return BpErr.None;
+    }
+    if f == BP_F_REQ || f == BP_F_RSP {
+        return bp2_fdec(p, n, f);
     }
     if f >= 3 {
         return BpErr.Flags;
@@ -1206,4 +1219,164 @@ var bpe_ld: [u8; 32];
     store8(h + 27, 3);
     store8(h + 28, 1);
     return BP2_HELLO;
+}
+
+// ---- version 2: fetching single transactions (REQ, RSP) ----
+
+// A u16 LE at offset o of p (n bytes); 65536 past the end.
+@span(p, n) fn bp2_ld16(p: u64, n: u64, o: u64) -> u64 {
+    if o > n || n - o < 2 {
+        return 65536;
+    }
+    return load8(mem_sl(p, n, o, 1)) | (load8(mem_sl(p, n, o + 1, 1)) << 8);
+}
+
+// A REQ or RSP (flags f) of p (n bytes) checked: bpd_k its count, bpd_ids
+// (a REQ) its first position or bpd_tx (an RSP) its first entry, bpd_txn
+// the entries' bytes.
+@span(p, n) @pre(n <= BP_PMAX) fn bp2_fdec(p: u64, n: u64, f: u64) -> BpErr {
+    if n < BP_HDR + 8 {
+        return BpErr.Count;
+    }
+    let m = load64(mem_sl(p, n, BP_HDR, 8));
+    if m == 0 || m > BP_TXS {
+        return BpErr.Count;
+    }
+    let o = BP_HDR + 8;
+    let j = 0;
+    let last = 0;
+    if f == BP_F_REQ {
+        if n - o != 2 * m {
+            return BpErr.Trail;
+        }
+        while j < m fuel BP_TXS {
+            let q = bp2_ld16(p, n, o + 2 * j);
+            if q >= BP_TXS || (j > 0 && q <= last) {
+                return BpErr.Tx;
+            }
+            last = q;
+            j = j + 1;
+        }
+        bpd_k = m;
+        bpd_ids = o;
+        bpd_tx = o;
+        bpd_txn = n - o;
+        return BpErr.None;
+    }
+    while j < m fuel BP_TXS {
+        if o > n || n - o < 10 {
+            return BpErr.Tx;
+        }
+        let q = bp2_ld16(p, n, o);
+        let len = load64(mem_sl(p, n, o + 2, 8));
+        if q >= BP_TXS || (j > 0 && q <= last) {
+            return BpErr.Tx;
+        }
+        let r = n - o;
+        if r < 10 || len > r - 10 {
+            return BpErr.Tx;
+        }
+        o = o + 10 + len;
+        last = q;
+        j = j + 1;
+    }
+    if o != n {
+        return BpErr.Trail;
+    }
+    bpd_k = m;
+    bpd_tx = BP_HDR + 8;
+    bpd_txn = n - (BP_HDR + 8);
+    return BpErr.None;
+}
+
+// Position j of the REQ bp2_dec just read (p, n bytes); 65536 past them.
+@span(p, n) fn bp2_req_at(p: u64, n: u64, j: u64) -> u64 {
+    if j >= bpd_k || j >= BP_TXS {
+        return 65536;
+    }
+    return bp2_ld16(p, n, wadd(bpd_ids, 2 * j));
+}
+
+// Walking the RSP bp2_dec just read: bp2_rit0, then bp2_rnext per entry: 1
+// with its position bpw_q and its bytes at offset bpw_t, bpw_m of them (0:
+// not held), 0 past the last.
+var bpw_q: u64;
+@total fn bp2_rit0() -> u64 {
+    bpw_i = 0;
+    bpw_k = bpd_k;
+    bpw_fo = bpd_tx;
+    return 0;
+}
+
+@span(p, n) fn bp2_rnext(p: u64, n: u64) -> u64 {
+    let i = bpw_i;
+    if i >= bpw_k || i >= BP_TXS {
+        return 0;
+    }
+    bpw_i = i + 1;
+    let o = bpw_fo;
+    if o > n || n - o < 10 {
+        return 0;
+    }
+    let len = load64(mem_sl(p, n, o + 2, 8));
+    let r = n - o;
+    if r < 10 || len > r - 10 {
+        return 0;
+    }
+    bpw_q = bp2_ld16(p, n, o);
+    bpw_t = o + 10;
+    bpw_m = len;
+    bpw_fo = o + 10 + len;
+    return 1;
+}
+
+// A REQ or RSP's header (flags f) at b (cap bytes), its count 0: the
+// offset of its first position or entry, 0 when cap is too small.
+@span(b, cap) fn bp2_fput(b: u64, cap: u64, f: u64, epoch: Epoch, view: View, idx: u64) -> u64 {
+    if cap < BP_HDR + 8 {
+        return 0;
+    }
+    let h = mem_sl(b, cap, 0, BP_HDR + 8);
+    store8(h, BP_TAG);
+    store8(h + 1, BP_VER2);
+    store8(h + 2, f);
+    store64(h + 3, epoch);
+    store64(h + 11, view);
+    store64(h + 19, idx);
+    store64(h + 27, 0);
+    return BP_HDR + 8;
+}
+
+// Position q added to the REQ at b (cap bytes) at offset o, its count
+// raised: the next offset, 0 when it does not fit.
+@span(b, cap) fn bp2_req_add(b: u64, cap: u64, o: u64, q: u64) -> u64 {
+    if cap < BP_HDR + 8 || o > cap || cap - o < 2 || q >= BP_TXS {
+        return 0;
+    }
+    store8(mem_sl(b, cap, o, 1), q & 255);
+    store8(mem_sl(b, cap, o + 1, 1), q >> 8);
+    let c = mem_sl(b, cap, BP_HDR, 8);
+    store64(c, wadd(load64(c), 1));
+    return o + 2;
+}
+
+// Entry q (m bytes at t; m 0: not held) added to the RSP at b (cap bytes)
+// at offset o, its count raised: the next offset, 0 when it does not fit.
+@span(b, cap, t, m) fn bp2_rsp_add(b: u64, cap: u64, o: u64, q: u64, t: u64, m: u64) -> u64 {
+    if cap < BP_HDR + 8 || o > cap || cap - o < 10 || q >= BP_TXS {
+        return 0;
+    }
+    let r = cap - o;
+    if r < 10 || m > r - 10 || m > BP_PMAX {
+        return 0;
+    }
+    store8(mem_sl(b, cap, o, 1), q & 255);
+    store8(mem_sl(b, cap, o + 1, 1), q >> 8);
+    store64(mem_sl(b, cap, o + 2, 8), m);
+    if m > 0 {
+        bp_copy(mem_sl(b, cap, o + 10, m), t, m);
+    }
+    let c = mem_sl(b, cap, BP_HDR, 8);
+    store64(c, wadd(load64(c), 1));
+    return o + 10 + m;
 }

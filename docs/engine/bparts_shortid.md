@@ -1,6 +1,7 @@
 # Short-id block parts (design for 1M tx/s)
 
-W6, 2026-11-30. Status: steps 2, 3 and 5 landed behind TL_BP_V=2 (section 7). docs/ENGINE.md section 10.6 budgets block parts at 8-16 B
+W6, 2026-11-30. Status: steps 2, 3 and 5 landed behind TL_BP_V=2 (section 7), with the grace period and the
+per-transaction fetch of section 3 (section 8). docs/ENGINE.md section 10.6 budgets block parts at 8-16 B
 per transaction per peer at 1M tx/s. Today a block costs ~205 B per transaction per peer.
 
 Block parts (net/bparts.tl, sent and received by node/val_glue.tl's vg_bp_* section) carry a view's
@@ -275,3 +276,38 @@ TL_BP_CH3=0. Under heavier load one validator missed 1,015 of 6,836 ids, about 7
 That calls for the grace period of section 3 before step 6 (default on). Next: the grace period, the AWS A/B
 of step 4 (bytes per transaction on both channels, included tx/s), and the leader's hashing off its thread
 (xe's seal already keeps the hashes).
+
+## 8. Grace period, fetch and the seal's hashes (landed)
+
+- **Pending ids.** An id with no live entry, or two, no longer leaves the stream unused. It is pending: its
+  position is kept (vg_bp2_pl) and looked up again from node_idle at most every millisecond, after spv_pump has
+  moved the mempool process's ready transactions into the builder's mempool. Records go into the slot in arrival
+  order and each position points at its record (vg_bp2_ro), so the block is rebuilt in position order whatever
+  order the positions resolved in. The final part's header and trailer bytes, list digest, digest and count are
+  kept, so the block is built when the last pending position resolves, from node_idle or an RSP.
+- **Fetch (REQ, RSP).** TL_BP2_GRACE_MS (default 10) after a part came, its positions still pending go to the
+  stream's leader in one REQ (flags 8: part index in the header, then the positions as u16). The leader keeps its
+  last two streams' transaction offsets and part boundaries and answers one RSP (flags 16: per position its
+  length and raw bytes, 0 when not held) from the block still in its voter slot (vt_find of the stream's digest).
+  A fetched transaction counts only when its keccak256 begins with the id. A position answered 0 or with another
+  hash, or no full answer within TL_BP2_FETCH_MS (default 1000) of the stream's first REQ, leaves the stream unused
+  (the old fallback: channel 3, or the resolver with TL_BP_CH3=0). The leader answers between its builds, so on a
+  loaded host answers took over 100 ms (10 of 84 streams timed out at 100 ms in the loopback test below, none at
+  1000 ms); the resolver still runs independently, so a long timeout costs nothing when the fetch fails.
+- **The seal's hashes.** The sender takes the block's transaction hashes from mp_hx when the seal kept them for
+  this digest (node/pr_hx.tl pr_hx_seal, xe/xe_pipe.tl xe_seal_keep; TL_FIN_HX=1) instead of hashing every
+  transaction on the consensus thread (bp2f hxr counts it).
+- **Counters.** The stats line adds "bp2f late/req/rsp/got/fbad/ftmo/hxr/rqin": ids resolved by a later lookup,
+  REQs sent, RSPs received, transactions fetched, fetched entries not held or with another hash, streams whose
+  fetch timed out, streams sent with the seal's hashes, REQs answered. "bp2 miss" and "amb" still count ids
+  unresolved when their part came; "unused" counts streams given up.
+- **Tests.** net_bparts adds REQ and RSP round trips and malformed cases (229 checks). tests/node/tlnet/bp2.sh
+  checks hxr, and with MISS=n (taken as missing, never looked up again) that the ids were fetched with none bad;
+  RSP0=n (TL_BP2_RSP0: every n-th REQ answered with nothing held) checks the fallback. scripts/test.sh runs
+  tlnet_bp2, tlnet_bp2_ch3 (CH3=0 MISS=97) and tlnet_bp2_rsp0 (CH3=0 MISS=97 RSP0=3).
+
+Loopback smoke (hosted Hand, 5 validators, 10,000 transfers, CH3=0 MISS=97, DEV, not a benchmark): 84 of 84
+streams rebuilt, 0 unused; 490 ids unresolved at their part (412 of them forced), 65 resolved by a later lookup
+and 425 fetched in 33 REQs, none bad; 8 streams sent with the seal's hashes; 11.3 part bytes per transaction
+sent. Still to do: the AWS A/B with MEASURE's harness, ids streamed during the build (TL_BP=1 still sends
+version 1) with followers resolving from part 0, and default on.

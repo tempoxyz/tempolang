@@ -3431,22 +3431,37 @@ var vg_bp_itn: u64;
 // from gossip, and the final part with the block's header and trailer bytes
 // and the list digest (keccak256 of the transactions' hashes in order).
 // TL_BP_V=2 runs the receiver too, and the sender as TL_BP=2 does (right
-// before the channel 3 broadcast), whatever the "I" line says. A receiver
-// resolves each id in its builder's mempool (node/mempool.tl mp_find64: the
-// one live entry with those 8 bytes); a part's full entries come whole. At
-// the final part, a stream whose every id resolved and whose resolved
-// transactions give the list digest is rebuilt into the block's RLP and
-// handed to node_block as a channel 3 block would be (vt_node_block checks
-// its header against the digest; the import checks every root): the
-// follower starts on the block without its channel 3 copy. An id with no
-// entry or two (an ambiguous one) or a list digest that differs leaves the
-// stream unused: the block comes on channel 3, or, with TL_BP_CH3=0, through
-// the resolver that node_verify asks for any block it lacks. TL_BP_CH3=0
-// leaves the channel 3 broadcast out for every peer that sent a HELLO within
-// VG_BP2_FRESH_MS (each v2 node sends one to its gossip peers every
-// VG_BP2_HELLO_MS); tempo, zempo and version 1 peers send none and keep it.
+// before the channel 3 broadcast), whatever the "I" line says. The sender
+// takes the hashes its seal kept for the block's finalization (mp_hx:
+// node/pr_hx.tl pr_hx_seal, xe/xe_pipe.tl xe_seal_keep) when they are this
+// block's, else hashes every transaction (keccak256_many).
+//
+// A receiver resolves each id in its builder's mempool (node/mempool.tl
+// mp_find64: the one live entry with those 8 bytes); a part's full entries
+// come whole. An id with no entry or two (an ambiguous one) is pending: it
+// is looked up again at most every millisecond from node_idle (gossip still
+// in the mempool process reaches the builder's mempool through spv_pump),
+// and once TL_BP2_GRACE_MS (default VG_BP2_GRACE_MS) passed since its part
+// came, the part's pending positions are asked of the stream's leader in one
+// REQ (net/bparts.tl), which answers them in one RSP from the block it
+// proposed (still in its voter slot). A fetched transaction counts only
+// when its hash begins with the id. Once the final part came and nothing is
+// pending, a stream whose resolved transactions give the list digest is
+// rebuilt into the block's RLP and handed to node_block as a channel 3 block
+// would be (vt_node_block checks its header against the digest; the import
+// checks every root): the follower starts on the block without its channel 3
+// copy. A list digest that differs, a transaction the leader no longer holds
+// or one whose hash differs, or no answer within TL_BP2_FETCH_MS (default
+// VG_BP2_FETCH_MS) of the first REQ leaves the stream unused: the block
+// comes on channel 3, or, with TL_BP_CH3=0, through the resolver that
+// node_verify asks for any block it lacks. TL_BP_CH3=0 leaves the channel 3
+// broadcast out for every peer that sent a HELLO within VG_BP2_FRESH_MS
+// (each v2 node sends one to its gossip peers every VG_BP2_HELLO_MS); tempo,
+// zempo and version 1 peers send none and keep it.
 // Tests only: TL_BP2_FULL=<n> sends every n-th transaction whole,
-// TL_BP2_MISS=<n> takes every n-th received id as missing.
+// TL_BP2_MISS=<n> takes every n-th received id as missing (it is not looked
+// up again, only fetched), TL_BP2_RSP0=<n> answers every n-th REQ with
+// nothing held (its stream is left unused).
 const VG_BP2_MAXTX = 65536;          // a block's transactions at most (node/import.tl IMP_MAX_TX)
 const VG_BP2_HCAP = 2097152;         // VG_BP2_MAXTX hashes
 const VG_BP2_HCAP2 = 4194304;        // per slot (BP_NS)
@@ -3454,15 +3469,32 @@ const VG_BP2_SCAP = 2621440;         // a part going out: BP2_FCAP of full entri
 const VG_BP2_BCAP = 9568256;         // a rebuilt block: VG_BP_RCAP, BP_SKMAX and the list headers
 const VG_BP2_HELLO_MS = 1000;
 const VG_BP2_FRESH_MS = 3500;
+const VG_BP2_GRACE_MS = 10;          // a part's pending ids are looked up this long before they are fetched
+const VG_BP2_FETCH_MS = 1000;        // a stream's first REQ waits this long for its answers at most (a leader answers between its builds)
+const VG_BP2_PMAX = 4096;            // a stream's parts at most (both sides: more leaves it unused)
+const VG_BP2_PN = 8192;              // VG_BP2_PMAX per slot (BP_NS)
+const VG_BP2_RN = 131072;            // VG_BP2_MAXTX per slot (BP_NS)
+const VG_BP2_QCAP = 4136;            // a REQ: BP_HDR, its count and BP_TXS positions
+const VG_BP2_FK = 262144;            // the final parts' block bytes kept, BP_SKMAX per slot
+const VG_BP2_LOW = 4294967295;       // a pending entry's position (its bit 32: taken as missing)
 var vg_k_bpv: [u8; 16] = "TL_BP_V=";
 var vg_k_bpc3: [u8; 16] = "TL_BP_CH3=";
 var vg_k_bpf: [u8; 16] = "TL_BP2_FULL=";
 var vg_k_bpm: [u8; 16] = "TL_BP2_MISS=";
+var vg_k_bpg: [u8; 16] = "TL_BP2_GRACE_MS=";
+var vg_k_bpt: [u8; 16] = "TL_BP2_FETCH_MS=";
+var vg_k_bpz: [u8; 16] = "TL_BP2_RSP0=";
+var vg_k_bphx: [u8; 16] = "TL_FIN_HX=";
 var vg_bp_v: u64;                    // 2: version 2 parts
 var vg_bp_c3: u64;                   // 0: no channel 3 block to v2 peers
 var vg_bp2_fe: u64;                  // TL_BP2_FULL
 var vg_bp2_me: u64;                  // TL_BP2_MISS
 var vg_bp2_mc: u64;                  // its count
+var vg_bp2_gr: u64;                  // TL_BP2_GRACE_MS
+var vg_bp2_ft: u64;                  // TL_BP2_FETCH_MS
+var vg_bp2_ze: u64;                  // TL_BP2_RSP0
+var vg_bp2_zc: u64;                  // its count
+var vg_bp2_hxm: u64;                 // TL_FIN_HX (1: the seal's kept hashes are the block's)
 var vg_bp2_ht: u64;                  // the last HELLO sent (ms) + 1
 var vg_bp2_hp: [u64; 16];            // per peer (net/peers.tl NP_MAX): its last HELLO (ms) + 1
 var vga_bp2_tx: [u8; VG_BP2_SCAP];
@@ -3472,24 +3504,71 @@ const VG_BP2_WCAP = 524288;          // VG_BP2_MAXTX words
 var vg_bp2_src: [u8; VG_BP2_WCAP];   // keccak256_many's arrays (u64 words)
 var vg_bp2_len: [u8; VG_BP2_WCAP];
 var vg_bp2_dst: [u8; VG_BP2_WCAP];
-var vga_bp2_rh: [u8; VG_BP2_HCAP2];  // the receiver's hashes, per slot at s * VG_BP2_HCAP
-var vg_bp2_rk: [u64; BP_NS];
-var vg_bp2_on: [u64; BP_NS];         // 1: the slot's stream is version 2
-var vg_bp2_bad: [u64; BP_NS];        // 1: an id did not resolve (the stream goes unused)
+// The sender's last two streams, kept for the REQs (index w = vg_bp2_sw % 2):
+// epoch, view, the block's digest and length, its transactions' offsets
+// and lengths in it, each part's first transaction.
+var vg_bp2_sw: u64;
+var vg_bp2_sep: [Epoch; BP_NS];
+var vg_bp2_svw: [View; BP_NS];
+var vg_bp2_son: [u64; BP_NS];        // nonzero: kept (its sequence + 1)
+var vga_bp2_sd: [u8; 64];
+var vg_bp2_sl: [u64; BP_NS];
+var vg_bp2_sc: [u64; BP_NS];         // transactions
+var vg_bp2_snp: [u64; BP_NS];        // parts
+var vg_bp2_so: [u64; VG_BP2_RN];
+var vg_bp2_sm: [u64; VG_BP2_RN];
+var vg_bp2_sp: [u64; VG_BP2_PN];
+// The receiver, per slot s: positions (a transaction's index in the
+// stream) at s * VG_BP2_MAXTX, parts at s * VG_BP2_PMAX.
+var vga_bp2_rh: [u8; VG_BP2_HCAP2];  // the receiver's hashes, per slot at s * VG_BP2_HCAP, by position
+var vg_bp2_rk: [u64; BP_NS];         // positions so far
+var vg_bp2_on: [u64; BP_NS];         // nonzero: the slot's stream is version 2
+var vg_bp2_act: [u64; BP_NS];        // nonzero: still being resolved (not built, not given up)
+var vg_bp2_bad: [u64; BP_NS];        // 1: it cannot be built (a cap, a fetch failed)
+var vg_bp2_sep_r: [Epoch; BP_NS];    // its epoch and view
+var vg_bp2_vw: [View; BP_NS];
+var vg_bp2_ro: [u64; VG_BP2_RN];     // position: its record's offset in the slot's records + 1, 0 pending
+var vg_bp2_pid: [u64; VG_BP2_RN];    // position: its id (pending ones)
+var vg_bp2_pl: [u64; VG_BP2_RN];     // the pending positions, ascending (bit 32: taken as missing)
+var vg_bp2_pc: [u64; BP_NS];         // their entries
+var vg_bp2_pn: [u64; BP_NS];         // positions still pending
+var vg_bp2_pf: [u64; VG_BP2_PN];     // part: its first position
+var vg_bp2_pt: [u64; VG_BP2_PN];     // its arrival (ms)
+var vg_bp2_pq: [u64; VG_BP2_PN];     // its REQ's time (ms) + 1, 0 none yet
+var vg_bp2_np: [u64; BP_NS];         // parts
+var vg_bp2_tq: [u64; BP_NS];         // the first REQ (ms) + 1, 0 none
+var vg_bp2_tr: [u64; BP_NS];         // the last lookup again (ms) + 1
+var vg_bp2_fin: [u64; BP_NS];        // nonzero: the final part came, its bytes kept:
+var vga_bp2_fk: [u8; VG_BP2_FK];     // the block's header bytes then those after its list, at s * BP_SKMAX
+var vg_bp2_fpn: [u64; BP_NS];
+var vg_bp2_fqn: [u64; BP_NS];
+var vga_bp2_fld: [u8; 64];           // the list digest, at 32 * s
+var vga_bp2_fdg: [u8; 64];           // the header digest
+var vg_bp2_ftot: [u64; BP_NS];       // the stream's count
 var vga_bp2_blk: [u8; VG_BP2_BCAP];
 var vga_bp2_d: [u8; 32];
 var vga_bp2_rl: [u8; 32];
+var vga_bp2_q: [u8; VG_BP2_QCAP];    // a REQ going out
 var vg_n_bp2_ids: u64;               // ids received
 var vg_n_bp2_full: u64;              // full entries received
-var vg_n_bp2_miss: u64;              // ids no entry held
-var vg_n_bp2_amb: u64;               // ids two entries held
+var vg_n_bp2_miss: u64;              // ids no entry held when their part came
+var vg_n_bp2_amb: u64;               // ids two entries held then
 var vg_n_bp2_built: u64;             // blocks rebuilt and handed on
 var vg_n_bp2_ldbad: u64;             // streams whose list digest differed
-var vg_n_bp2_unused: u64;            // ended streams left unused (an id unresolved, a cap)
+var vg_n_bp2_unused: u64;            // streams left unused (a fetch failed, a cap)
 var vg_n_bp2_skip: u64;              // channel 3 copies left out (TL_BP_CH3=0)
 var vg_n_bp2_hello: u64;             // HELLOs received
 var vg_n_bp2_stx: u64;               // transactions sent (ids and full entries)
+var vg_n_bp2_late: u64;              // pending ids resolved by a later lookup
+var vg_n_bp2_req: u64;               // REQs sent
+var vg_n_bp2_rsp: u64;               // RSPs received
+var vg_n_bp2_got: u64;               // transactions fetched
+var vg_n_bp2_fbad: u64;              // fetched entries not held or whose hash differs
+var vg_n_bp2_ftmo: u64;              // streams whose fetch timed out
+var vg_n_bp2_hxr: u64;               // streams sent with the seal's hashes
+var vg_n_bp2_rqin: u64;              // REQs answered
 var vg_m_bp2: [u8; 80] = " bp2 ids/full/miss/amb/built/ldbad/unused/c3skip/hello/stx ";
+var vg_m_bp2f: [u8; 64] = " bp2f late/req/rsp/got/fbad/ftmo/hxr/rqin ";
 
 // node_start: the version 2 settings (TL_BP_V=2 turns the parts on).
 fn vg_bp2_init() -> u64 {
@@ -3497,6 +3576,10 @@ fn vg_bp2_init() -> u64 {
     vg_bp_c3 = imp_env(bufaddr(vg_k_bpc3), 10, 1);
     vg_bp2_fe = imp_env(bufaddr(vg_k_bpf), 12, 0);
     vg_bp2_me = imp_env(bufaddr(vg_k_bpm), 12, 0);
+    vg_bp2_gr = imp_env(bufaddr(vg_k_bpg), 16, VG_BP2_GRACE_MS);
+    vg_bp2_ft = imp_env(bufaddr(vg_k_bpt), 16, VG_BP2_FETCH_MS);
+    vg_bp2_ze = imp_env(bufaddr(vg_k_bpz), 12, 0);
+    vg_bp2_hxm = imp_env(bufaddr(vg_k_bphx), 10, 1);
     if vg_bp_v == 2 {
         vg_bp = 2;
         vg_bp_pid = nd_getpid();
@@ -3528,14 +3611,32 @@ fn vg_bp2_stats() -> u64 {
     na_enum(vg_n_bp2_hello);
     na_eput(47);
     na_enum(vg_n_bp2_stx);
+    na_eputs(bufaddr(vg_m_bp2f), 42);
+    na_enum(vg_n_bp2_late);
+    na_eput(47);
+    na_enum(vg_n_bp2_req);
+    na_eput(47);
+    na_enum(vg_n_bp2_rsp);
+    na_eput(47);
+    na_enum(vg_n_bp2_got);
+    na_eput(47);
+    na_enum(vg_n_bp2_fbad);
+    na_eput(47);
+    na_enum(vg_n_bp2_ftmo);
+    na_eput(47);
+    na_enum(vg_n_bp2_hxr);
+    na_eput(47);
+    na_enum(vg_n_bp2_rqin);
     return 0;
 }
 
-// node_idle: a HELLO to the gossip peers every VG_BP2_HELLO_MS.
+// node_idle: the pending ids (vg_bp2_poll), and a HELLO to the gossip
+// peers every VG_BP2_HELLO_MS.
 fn vg_bp2_idle(now: u64) -> u64 {
     if vg_bp_v != 2 || vg_inrun == 0 || nd_getpid() != vg_bp_pid {
         return 0;
     }
+    vg_bp2_poll(now);
     let u = wadd(now, 1);
     let h = vg_bp2_ht;
     if h != 0 && u >= h && u - h < VG_BP2_HELLO_MS {
@@ -3590,6 +3691,65 @@ fn vg_bp2_skip(now: u64) -> u64 {
     return 1;
 }
 
+// The block's hashes from its seal (mp_hx, kept for its finalization) into
+// vga_bp2_h when they are block d's c transactions'. 1 taken.
+@span(d, 32) fn vgb_bp2_hx(d: u64, c: u64) -> u64 {
+    if vg_bp2_hxm != 1 || mp_hx_ok != 1 || mp_hx_n != c || c == 0 || c > VG_BP2_MAXTX || c > MP_HXN {
+        return 0;
+    }
+    if mem_eq(bufaddr(mp_hx_d), d, 32) == 0 {
+        return 0;
+    }
+    mem_copy(mem_sl(bufaddr(vga_bp2_h), VG_BP2_HCAP, 0, 32 * c), mem_sl(bufaddr(mp_hx), MP_HXBYTES, 0, 32 * c), 32 * c);
+    vg_n_bp2_hxr = wadd(vg_n_bp2_hxr, 1);
+    return 1;
+}
+
+// The stream about to go out kept for the REQs (w: its index): its
+// transactions' offsets and lengths (vg_bp2_src's, vg_bp2_len's), its
+// block's digest d and length n.
+@span(d, 32) fn vgb_bp2_keep(w: u64, d: u64, n: u64, c: u64) -> u64 {
+    if w >= BP_NS || c > VG_BP2_MAXTX {
+        return 0;
+    }
+    vg_bp2_son[w] = 0;
+    let i = 0;
+    while i < c fuel VG_BP2_MAXTX {
+        let x = w * VG_BP2_MAXTX + i;
+        if x >= VG_BP2_RN {
+            return 0;
+        }
+        vg_bp2_so[x] = mem_ld64(bufaddr(vg_bp2_src), VG_BP2_MAXTX, i);
+        vg_bp2_sm[x] = mem_ld64(bufaddr(vg_bp2_len), VG_BP2_MAXTX, i);
+        i = i + 1;
+    }
+    vg_bp2_sep[w] = vg_bp_sep;
+    vg_bp2_svw[w] = vg_bp_sv;
+    bp_cp32(mem_sl(bufaddr(vga_bp2_sd), 64, 32 * w, 32), d);
+    vg_bp2_sl[w] = n;
+    vg_bp2_sc[w] = c;
+    vg_bp2_snp[w] = 0;
+    vg_bp2_son[w] = wadd(vg_bp2_sw, 1);
+    return 1;
+}
+
+// Kept stream w's part j starts at transaction i.
+fn vgb_bp2_kpart(w: u64, j: u64, i: u64) -> u64 {
+    if w >= BP_NS || j >= VG_BP2_PMAX {
+        if w < BP_NS {
+            vg_bp2_son[w] = 0;              // past the parts kept: no REQ of it is answered
+        }
+        return 0;
+    }
+    let x = w * VG_BP2_PMAX + j;
+    if x >= VG_BP2_PN {
+        return 0;
+    }
+    vg_bp2_sp[x] = i;
+    vg_bp2_snp[w] = j + 1;
+    return 1;
+}
+
 // TL_BP_V=2: the finished block b (n bytes, digest d) sent as version 2
 // parts. 1 sent.
 @span(d, 32, b, n) fn vg_bp2_send_blk(d: u64, b: u64, n: u64) -> u64 {
@@ -3612,7 +3772,7 @@ fn vg_bp2_skip(now: u64) -> u64 {
         mem_copy(mem_sl(bufaddr(vga_bp_sx), BP_XMAX, 0, xn), mem_sl(b, n, vg_bp_pxo, xn), xn);
     }
     vg_bp_xn = xn;
-    // every transaction's hash
+    // every transaction's offset and length
     let hb = bufaddr(vga_bp2_h);
     let q = to;
     let c = 0;
@@ -3632,8 +3792,13 @@ fn vg_bp2_skip(now: u64) -> u64 {
     if q != te {
         return 0;
     }
-    vgb_bp2_hash(c, b, n);
-    keccak256(hb, 32 * c, bufaddr(vga_bp2_ld));
+    // their hashes: the seal's, else hashed here
+    if vgb_bp2_hx(d, c) == 0 {
+        if vgb_bp2_hash(c, b, n) == 0 {
+            return 0;
+        }
+    }
+    keccak256(mem_sl(hb, VG_BP2_HCAP, 0, 32 * c), 32 * c, bufaddr(vga_bp2_ld));
     // the header's bytes and those after the transaction list
     let pn = he - hs;
     let qn = n - te;
@@ -3656,15 +3821,22 @@ fn vg_bp2_skip(now: u64) -> u64 {
     vg_bp_sep = vg_bp_pep;
     vg_bp_sv = vg_bp_pv;
     vg_bp_si = 0;
+    let w = vg_bp2_sw % BP_NS;
+    vg_bp2_sw = wadd(vg_bp2_sw, 1);
+    vgb_bp2_keep(w, d, n, c);
+    vgb_bp2_kpart(w, 0, 0);
     bp2_reset();
     let i = 0;
     while i < c && i < VG_BP2_MAXTX fuel VG_BP2_MAXTX {
         if vgb_bp2_one(i, b, n) == 0 {
             // the part is full: send it, then this transaction opens the next
             if bpe_k == 0 || vgb_bp2_flush(0, bufaddr(vga_bp_z32), 0) == 0 {
+                vg_bp2_son[w] = 0;
                 return 0;
             }
+            vgb_bp2_kpart(w, vg_bp_si, i);
             if vgb_bp2_one(i, b, n) == 0 {
+                vg_bp2_son[w] = 0;
                 return 0;
             }
         }
@@ -3761,15 +3933,107 @@ fn vgb_bp2_hello(now: u64) -> u64 {
     return 0;
 }
 
-// Slot s's stream gets one transaction: its record (raw bytes t, m of them)
-// and its hash h (32 bytes). 1, 0 when it does not fit.
-@span(t, m, h, 32) fn vgb_bp2_rec(s: u64, t: u64, m: u64, h: u64) -> u64 {
-    if s >= BP_NS || vg_bp_rxbad[s] == 1 {
+// A REQ (p, n bytes, bp2_dec read it) from peer np_from: answered with one
+// RSP from the kept stream of its epoch and view, each position's raw bytes
+// from the block still in its voter slot, or nothing held.
+@span(p, n) fn vgb_bp2_req_in(p: u64, n: u64) -> u64 {
+    let f = np_from;
+    if f >= NP_MAX {
         return 0;
     }
+    vg_n_bp2_rqin = wadd(vg_n_bp2_rqin, 1);
+    let w = BP_NS;
+    let k = 0;
+    while k < BP_NS fuel BP_NS {
+        if vg_bp2_son[k] != 0 && vg_bp2_sep[k] == bpd_epoch && vg_bp2_svw[k] == bpd_view {
+            w = k;
+        }
+        k = k + 1;
+    }
+    let j = bpd_idx;
+    let base = 0;
+    let end = 0;
+    let vs = VT_N;
+    if w < BP_NS && j < vg_bp2_snp[w] && j < VG_BP2_PMAX {
+        let x = w * VG_BP2_PMAX + j;
+        if x + 1 < VG_BP2_PN {
+            base = vg_bp2_sp[x];
+            end = vg_bp2_sc[w];
+            if j + 1 < vg_bp2_snp[w] {
+                end = vg_bp2_sp[x + 1];
+            }
+            vs = vt_find(mem_sl(bufaddr(vga_bp2_sd), 64, 32 * w, 32));
+        }
+    }
+    if vg_bp2_ze > 0 {
+        vg_bp2_zc = wadd(vg_bp2_zc, 1);
+        if vg_bp2_zc % vg_bp2_ze == 0 {
+            vs = VT_N;                      // TL_BP2_RSP0: nothing held
+        }
+    }
+    let bl = 0;
+    if vs < VT_N {
+        bl = vt_len[vs];
+        if w >= BP_NS || bl != vg_bp2_sl[w] {
+            vs = VT_N;
+        }
+    }
+    return vgb_bp2_rsp_out(f, p, n, w, vs, bl, base, end);
+}
+
+// The RSP to REQ p (n bytes) for peer f: positions base + q below end of
+// kept stream w, from voter slot vs (its block bl bytes), or nothing held
+// when vs is VT_N.
+@span(p, n) fn vgb_bp2_rsp_out(f: u64, p: u64, n: u64, w: u64, vs: u64, bl: u64, base: u64, end: u64) -> u64 {
+    if vs < VT_N {
+        return vgb_bp2_rsp_fill(f, p, n, w, vt_rawb(vs, bl), bl, 1, base, end);
+    }
+    return vgb_bp2_rsp_fill(f, p, n, w, bufaddr(vga_bp2_rl), 32, 0, base, end);
+}
+
+// vgb_bp2_rsp_out's answer, from block b (bl bytes) when held is 1.
+@span(p, n, b, bl) fn vgb_bp2_rsp_fill(f: u64, p: u64, n: u64, w: u64, b: u64, bl: u64, held: u64, base: u64, end: u64) -> u64 {
+    let ob = bufaddr(vga_bp2_tx);
+    let o = bp2_fput(ob, VG_BP2_SCAP, BP_F_RSP, bpd_epoch, bpd_view, bpd_idx);
+    let m = bpd_k;
+    let j = 0;
+    while j < m && o != 0 fuel BP_TXS {
+        let q = bp2_req_at(p, n, j);
+        let i = wadd(base, q);
+        let o2 = 0;
+        if held == 1 && q < BP_TXS && i < end && i < VG_BP2_MAXTX && w < BP_NS {
+            let x = w * VG_BP2_MAXTX + i;
+            if x < VG_BP2_RN {
+                let it = vg_bp2_so[x];
+                let mm = vg_bp2_sm[x];
+                if mm > 0 && it <= bl && mm <= bl - it {
+                    o2 = bp2_rsp_add(ob, VG_BP2_SCAP, o, q, mem_sl(b, bl, it, mm), mm);
+                }
+            }
+        }
+        if o2 == 0 {
+            o2 = bp2_rsp_add(ob, VG_BP2_SCAP, o, q, ob, 0);
+        }
+        o = o2;
+        j = j + 1;
+    }
+    let ln = o;
+    if ln == 0 || ln > VG_BP2_SCAP || f >= NP_MAX {
+        return 0;
+    }
+    np_send0(f, 6, 0, mem_sl(ob, VG_BP2_SCAP, 0, ln), ln);
+    return 1;
+}
+
+// Slot s's position i takes its transaction: its record (raw bytes t, m of
+// them) and its hash h (32 bytes). 1, 0 when it does not fit.
+@span(t, m, h, 32) fn vgb_bp2_put(s: u64, i: u64, t: u64, m: u64, h: u64) -> u64 {
+    if s >= BP_NS || i >= VG_BP2_MAXTX || vg_bp_rxbad[s] == 1 {
+        return 0;
+    }
+    let y = s * VG_BP2_MAXTX + i;
     let o = vg_bp_rxn[s];
-    let k = vg_bp2_rk[s];
-    if o > VG_BP_RCAP || k >= VG_BP2_MAXTX {
+    if y >= VG_BP2_RN || o > VG_BP_RCAP {
         vg_bp_rxbad[s] = 1;
         return 0;
     }
@@ -3788,44 +4052,125 @@ fn vgb_bp2_hello(now: u64) -> u64 {
     vg_bp_rxn[s] = o + 8 + m;
     vg_bp_rxk[s] = wadd(vg_bp_rxk[s], 1);
     let rh = mem_sl(bufaddr(vga_bp2_rh), VG_BP2_HCAP2, s * VG_BP2_HCAP, VG_BP2_HCAP);
-    bp_cp32(mem_sl(rh, VG_BP2_HCAP, 32 * k, 32), h);
-    vg_bp2_rk[s] = k + 1;
+    bp_cp32(mem_sl(rh, VG_BP2_HCAP, 32 * i, 32), h);
+    vg_bp2_ro[y] = o + 1;
     return 1;
 }
 
-// The version 2 part p (n bytes) bp2_dec read, placed in slot s: each id
-// resolved in the mempool, each full entry taken, into the slot's records.
-@span(p, n) fn vgb_bp2_txs(s: u64, p: u64, n: u64) -> u64 {
+// Slot s's position i is pending with id d (z 1: taken as missing).
+fn vgb_bp2_pend(s: u64, i: u64, d: u64, z: u64) -> u64 {
+    if s >= BP_NS || i >= VG_BP2_MAXTX {
+        return 0;
+    }
+    let c = vg_bp2_pc[s];
+    if c >= VG_BP2_MAXTX {
+        vg_bp2_bad[s] = 1;
+        return 0;
+    }
+    let x = s * VG_BP2_MAXTX + c;
+    let y = s * VG_BP2_MAXTX + i;
+    if x >= VG_BP2_RN || y >= VG_BP2_RN {
+        vg_bp2_bad[s] = 1;
+        return 0;
+    }
+    vg_bp2_pid[y] = d;
+    vg_bp2_pl[x] = i | ((z & 1) << 32);
+    vg_bp2_pc[s] = c + 1;
+    vg_bp2_pn[s] = wadd(vg_bp2_pn[s], 1);
+    return 1;
+}
+
+// Slot s opens a version 2 stream (part 0 of epoch e, view v).
+fn vgb_bp2_open(s: u64, e: Epoch, v: View) -> u64 {
     if s >= BP_NS {
         return 0;
     }
+    vg_bp2_on[s] = wadd(s, 1);
+    vg_bp2_act[s] = wadd(s, 1);
+    vg_bp2_bad[s] = 0;
+    vg_bp2_rk[s] = 0;
+    vg_bp2_pc[s] = 0;
+    vg_bp2_pn[s] = 0;
+    vg_bp2_np[s] = 0;
+    vg_bp2_tq[s] = 0;
+    vg_bp2_tr[s] = 0;
+    vg_bp2_fin[s] = 0;
+    vg_bp2_sep_r[s] = e;
+    vg_bp2_vw[s] = v;
+    return 1;
+}
+
+// Slot s's stream is not built: counted once, its resolving stopped.
+fn vgb_bp2_drop(s: u64) -> u64 {
+    if s < BP_NS && vg_bp2_act[s] != 0 {
+        vg_bp2_act[s] = 0;
+        vg_n_bp2_unused = wadd(vg_n_bp2_unused, 1);
+    }
+    return 0;
+}
+
+// The version 2 part p (n bytes) bp2_dec read, placed in slot s at now
+// (ms): each id resolved in the mempool or left pending, each full entry
+// taken, into the slot's records.
+@span(p, n) fn vgb_bp2_txs(s: u64, p: u64, n: u64, now: u64) -> u64 {
+    if s >= BP_NS || vg_bp2_act[s] == 0 {
+        return 0;
+    }
+    let j = vg_bp2_np[s];
+    if j >= VG_BP2_PMAX {
+        vg_bp2_bad[s] = 1;
+        return 0;
+    }
+    let x = s * VG_BP2_PMAX + j;
+    if x >= VG_BP2_PN {
+        vg_bp2_bad[s] = 1;
+        return 0;
+    }
+    vg_bp2_pf[x] = vg_bp2_rk[s];
+    vg_bp2_pt[x] = now;
+    vg_bp2_pq[x] = 0;
+    vg_bp2_np[s] = j + 1;
     bp2_it0();
     let w = bp2_next(p, n);
-    let j = 0;
-    while w != 0 && j < BP_TXS fuel BP_TXS {
+    let e = 0;
+    while w != 0 && e < BP_TXS fuel BP_TXS {
+        let i = vg_bp2_rk[s];
+        if i >= VG_BP2_MAXTX {
+            vg_bp2_bad[s] = 1;
+            return 0;
+        }
+        let y = s * VG_BP2_MAXTX + i;
+        if y >= VG_BP2_RN {
+            vg_bp2_bad[s] = 1;
+            return 0;
+        }
+        vg_bp2_ro[y] = 0;
         if w == 1 {
             vg_n_bp2_ids = wadd(vg_n_bp2_ids, 1);
             let ms = MP_NONE;
-            let drop = 0;
+            let z = 0;
             if vg_bp2_me > 0 {
                 vg_bp2_mc = wadd(vg_bp2_mc, 1);
                 if vg_bp2_mc % vg_bp2_me == 0 {
-                    drop = 1;
+                    z = 1;
                 }
             }
-            if drop == 0 {
+            if z == 0 && vg_bp2_bad[s] == 0 {
                 ms = mp_find64(bpw_id);
             }
             if ms == MP_NONE - 1 {
                 vg_n_bp2_amb = wadd(vg_n_bp2_amb, 1);
-                vg_bp2_bad[s] = 1;
             } else if ms >= MP_N {
                 vg_n_bp2_miss = wadd(vg_n_bp2_miss, 1);
-                vg_bp2_bad[s] = 1;
-            } else if vg_bp2_bad[s] == 0 {
-                let m = mp_len[ms];
-                if vgb_bp2_rec(s, mp_raw_of(ms, m), m, mp_hash_of(ms)) == 0 {
-                    vg_bp2_bad[s] = 1;
+            }
+            if vg_bp2_bad[s] == 0 {
+                if ms < MP_N {
+                    let m = mp_len[ms];
+                    if vgb_bp2_put(s, i, mp_raw_of(ms, m), m, mp_hash_of(ms)) == 0 {
+                        vg_bp2_bad[s] = 1;
+                    }
+                } else {
+                    vgb_bp2_pend(s, i, bpw_id, z);
                 }
             }
         } else {
@@ -3835,52 +4180,100 @@ fn vgb_bp2_hello(now: u64) -> u64 {
             if vg_bp2_bad[s] == 0 && t <= n && m <= n - t {
                 let tp = mem_sl(p, n, t, m);
                 keccak256(tp, m, bufaddr(vga_bp2_rl));
-                if vgb_bp2_rec(s, tp, m, bufaddr(vga_bp2_rl)) == 0 {
+                if vgb_bp2_put(s, i, tp, m, bufaddr(vga_bp2_rl)) == 0 {
                     vg_bp2_bad[s] = 1;
                 }
             }
         }
+        vg_bp2_rk[s] = i + 1;
         w = bp2_next(p, n);
-        j = j + 1;
+        e = e + 1;
     }
     return 0;
 }
 
-// The final part p (n bytes) of slot s's version 2 stream, every id
-// resolved: the list digest checked, the block rebuilt (an RLP list of the
-// header's bytes, the transaction list of the slot's records, a legacy
-// one's list as it is and a typed one's bytes as a string, then the bytes
-// after the list) and handed to node_block. 1 handed on.
-@span(p, n) fn vgb_bp2_end(s: u64, p: u64, n: u64) -> u64 {
-    if s >= BP_NS || vg_bp2_on[s] == 0 {
+// The final part p (n bytes) of slot s's version 2 stream at now (ms): its
+// block bytes, list digest, header digest and count kept, and the block
+// built now when nothing is pending (else vg_bp2_poll builds it).
+@span(p, n) fn vgb_bp2_end(s: u64, p: u64, n: u64, now: u64) -> u64 {
+    if s >= BP_NS || vg_bp2_act[s] == 0 {
+        return 0;
+    }
+    let pre = bpd_pre;
+    let pn = bpd_pren;
+    let post = bpd_post;
+    let qn = bpd_postn;
+    let lo = bpd_ldig;
+    if vg_bp2_bad[s] == 1 || pn > BP_SKMAX || qn > BP_SKMAX - pn || pre > n || pn > n - pre || post > n || qn > n - post {
+        return vgb_bp2_drop(s);
+    }
+    if lo > n || n - lo < 32 {
+        return vgb_bp2_drop(s);
+    }
+    let fk = mem_sl(bufaddr(vga_bp2_fk), VG_BP2_FK, s * BP_SKMAX, BP_SKMAX);
+    if pn > 0 {
+        mem_copy(mem_sl(fk, BP_SKMAX, 0, pn), mem_sl(p, n, pre, pn), pn);
+    }
+    if qn > 0 {
+        mem_copy(mem_sl(fk, BP_SKMAX, pn, qn), mem_sl(p, n, post, qn), qn);
+    }
+    vg_bp2_fpn[s] = pn;
+    vg_bp2_fqn[s] = qn;
+    bp_cp32(mem_sl(bufaddr(vga_bp2_fld), 64, 32 * s, 32), mem_sl(p, n, lo, 32));
+    bp_cp32(mem_sl(bufaddr(vga_bp2_fdg), 64, 32 * s, 32), bufaddr(bps_dig));
+    vg_bp2_ftot[s] = bps_n;
+    vg_bp2_fin[s] = wadd(bps_n, 1);
+    if vg_bp2_pn[s] == 0 {
+        return vgb_bp2_build(s);
+    }
+    vg_bp2_poll(now);
+    return 0;
+}
+
+// Slot s's stream, every position resolved and its final part kept: the
+// list digest checked, the block rebuilt (an RLP list of the header's
+// bytes, the transaction list of the slot's records in position order, a
+// legacy one's list as it is and a typed one's bytes as a string, then the
+// bytes after the list) and handed to node_block. 1 handed on.
+fn vgb_bp2_build(s: u64) -> u64 {
+    if s >= BP_NS || vg_bp2_act[s] == 0 || vg_bp2_fin[s] == 0 {
         return 0;
     }
     let k = vg_bp2_rk[s];
     let rn = vg_bp_rxn[s];
-    if vg_bp2_bad[s] == 1 || vg_bp_rxbad[s] == 1 || k != bps_n || k > VG_BP2_MAXTX || rn > VG_BP_RCAP {
-        vg_n_bp2_unused = wadd(vg_n_bp2_unused, 1);
-        return 0;
+    if vg_bp2_bad[s] == 1 || vg_bp_rxbad[s] == 1 || vg_bp2_pn[s] != 0 || k != vg_bp2_ftot[s] || k > VG_BP2_MAXTX || rn > VG_BP_RCAP {
+        return vgb_bp2_drop(s);
     }
     let rh = mem_sl(bufaddr(vga_bp2_rh), VG_BP2_HCAP2, s * VG_BP2_HCAP, VG_BP2_HCAP);
     keccak256(mem_sl(rh, VG_BP2_HCAP, 0, 32 * k), 32 * k, bufaddr(vga_bp2_rl));
-    let lo = bpd_ldig;
-    if lo > n || n - lo < 32 || mem_eq(bufaddr(vga_bp2_rl), mem_sl(p, n, lo, 32), 32) == 0 {
+    if mem_eq(bufaddr(vga_bp2_rl), mem_sl(bufaddr(vga_bp2_fld), 64, 32 * s, 32), 32) == 0 {
         vg_n_bp2_ldbad = wadd(vg_n_bp2_ldbad, 1);
-        return 0;
+        return vgb_bp2_drop(s);
     }
     let rx = mem_sl(bufaddr(vga_bp_rx), VG_BP_RCAP2, s * VG_BP_RCAP, VG_BP_RCAP);
     // the transaction list's payload
     let pl = 0;
-    let o = 0;
     let i = 0;
-    while i < k && o < rn fuel VG_BP2_MAXTX {
+    while i < k fuel VG_BP2_MAXTX {
+        let y = s * VG_BP2_MAXTX + i;
+        if y >= VG_BP2_RN {
+            return vgb_bp2_drop(s);
+        }
+        let o1 = vg_bp2_ro[y];
+        if o1 == 0 || o1 > rn {
+            return vgb_bp2_drop(s);
+        }
+        let o = o1 - 1;
+        if o >= rn {
+            return vgb_bp2_drop(s);
+        }
         let r = rn - o;
         if r < 8 {
-            return 0;
+            return vgb_bp2_drop(s);
         }
         let m = load64(mem_sl(rx, VG_BP_RCAP, o, 8));
         if m == 0 || m > r - 8 {
-            return 0;
+            return vgb_bp2_drop(s);
         }
         let f = load8(mem_sl(rx, VG_BP_RCAP, o + 8, 1));
         if f >= 0xc0 || (m == 1 && f < 0x80) {
@@ -3888,60 +4281,328 @@ fn vgb_bp2_hello(now: u64) -> u64 {
         } else {
             pl = wadd(pl, wadd(rlp_hlen(m), m));
         }
-        o = o + 8 + m;
         i = i + 1;
     }
-    let pre = bpd_pre;
-    let pn = bpd_pren;
-    let post = bpd_post;
-    let qn = bpd_postn;
-    if i != k || o != rn || pn > n || pre > n - pn || qn > n || post > n - qn || pl > VG_BP_RCAP + 4 * VG_BP2_MAXTX {
-        return 0;
+    let pn = vg_bp2_fpn[s];
+    let qn = vg_bp2_fqn[s];
+    if pn > BP_SKMAX || qn > BP_SKMAX - pn || pl > VG_BP_RCAP + 4 * VG_BP2_MAXTX {
+        return vgb_bp2_drop(s);
     }
     let ob = wadd(wadd(pn, wadd(rlp_hlen(pl), pl)), qn);
     let tot = wadd(rlp_hlen(ob), ob);
     if tot > VG_BP2_BCAP {
-        vg_n_bp2_unused = wadd(vg_n_bp2_unused, 1);
-        return 0;
+        return vgb_bp2_drop(s);
     }
+    let fk = mem_sl(bufaddr(vga_bp2_fk), VG_BP2_FK, s * BP_SKMAX, BP_SKMAX);
     let bb = bufaddr(vga_bp2_blk);
     let w = rlp_put_hdr_s(bb, VG_BP2_BCAP, 0, 0xc0, ob);
-    mem_copy(mem_sl(bb, VG_BP2_BCAP, w, pn), mem_sl(p, n, pre, pn), pn);
+    if w > VG_BP2_BCAP || pn > VG_BP2_BCAP - w {
+        return vgb_bp2_drop(s);
+    }
+    mem_copy(mem_sl(bb, VG_BP2_BCAP, w, pn), mem_sl(fk, BP_SKMAX, 0, pn), pn);
     w = w + pn;
     w = w + rlp_put_hdr_s(bb, VG_BP2_BCAP, w, 0xc0, pl);
-    o = 0;
     i = 0;
-    while i < k && o < rn fuel VG_BP2_MAXTX {
+    while i < k fuel VG_BP2_MAXTX {
+        let y = s * VG_BP2_MAXTX + i;
+        if y >= VG_BP2_RN || w > VG_BP2_BCAP {
+            return vgb_bp2_drop(s);
+        }
+        let o1 = vg_bp2_ro[y];
+        if o1 == 0 || o1 > rn {
+            return vgb_bp2_drop(s);
+        }
+        let o = o1 - 1;
+        if o >= rn {
+            return vgb_bp2_drop(s);
+        }
         let r = rn - o;
-        if r < 8 || w > VG_BP2_BCAP {
-            return 0;
+        if r < 8 {
+            return vgb_bp2_drop(s);
         }
         let m = load64(mem_sl(rx, VG_BP_RCAP, o, 8));
         if m == 0 || m > r - 8 {
-            return 0;
+            return vgb_bp2_drop(s);
         }
         let t = mem_sl(rx, VG_BP_RCAP, o + 8, m);
         let f = load8(t);
         if f < 0xc0 && (m != 1 || f >= 0x80) {
             w = w + rlp_put_hdr_s(bb, VG_BP2_BCAP, w, 0x80, m);
         }
+        if w > VG_BP2_BCAP || m > VG_BP2_BCAP - w {
+            return vgb_bp2_drop(s);
+        }
         mem_copy(mem_sl(bb, VG_BP2_BCAP, w, m), t, m);
         w = w + m;
-        o = o + 8 + m;
         i = i + 1;
     }
-    mem_copy(mem_sl(bb, VG_BP2_BCAP, w, qn), mem_sl(p, n, post, qn), qn);
+    if w > VG_BP2_BCAP || qn > VG_BP2_BCAP - w {
+        return vgb_bp2_drop(s);
+    }
+    mem_copy(mem_sl(bb, VG_BP2_BCAP, w, qn), mem_sl(fk, BP_SKMAX, pn, qn), qn);
     w = w + qn;
     if w != tot {
-        return 0;
+        return vgb_bp2_drop(s);
     }
     vg_n_bp2_built = wadd(vg_n_bp2_built, 1);
-    bp_cp32(bufaddr(vga_bp2_d), bufaddr(bps_dig));
+    bp_cp32(bufaddr(vga_bp2_d), mem_sl(bufaddr(vga_bp2_fdg), 64, 32 * s, 32));
     bp_drop(s);
     vgb_sx_abort(s, BpWhy.None);
     vg_bp2_on[s] = 0;
+    vg_bp2_act[s] = 0;
+    // as a channel 6 message's (from node_idle, the last message's channel may be 3)
+    let ch = np_ch;
+    np_ch = 6;
     node_block(bufaddr(vga_bp2_d), mem_sl(bb, VG_BP2_BCAP, 0, tot), tot);
+    np_ch = ch;
     return 1;
+}
+
+// Slot s's pending ids looked up again (all but those taken as missing):
+// the resolved ones leave the pending list.
+fn vgb_bp2_again(s: u64) -> u64 {
+    if s >= BP_NS {
+        return 0;
+    }
+    let c = vg_bp2_pc[s];
+    let w = 0;
+    let j = 0;
+    while j < c && j < VG_BP2_MAXTX fuel VG_BP2_MAXTX {
+        let x = s * VG_BP2_MAXTX + j;
+        if x >= VG_BP2_RN {
+            return 0;
+        }
+        let e = vg_bp2_pl[x];
+        let i = e & VG_BP2_LOW;
+        if i >= VG_BP2_MAXTX {
+            vg_bp2_bad[s] = 1;
+            return 0;
+        }
+        let y = s * VG_BP2_MAXTX + i;
+        if y >= VG_BP2_RN {
+            vg_bp2_bad[s] = 1;
+            return 0;
+        }
+        if vg_bp2_ro[y] == 0 {
+            let done = 0;
+            if (e >> 32) == 0 {
+                let ms = mp_find64(vg_bp2_pid[y]);
+                if ms < MP_N {
+                    let m = mp_len[ms];
+                    if vgb_bp2_put(s, i, mp_raw_of(ms, m), m, mp_hash_of(ms)) == 0 {
+                        vg_bp2_bad[s] = 1;
+                        return 0;
+                    }
+                    done = 1;
+                    vg_n_bp2_late = wadd(vg_n_bp2_late, 1);
+                    vg_bp2_pn[s] = wsub(vg_bp2_pn[s], 1);
+                }
+            }
+            if done == 0 {
+                let xw = s * VG_BP2_MAXTX + w;
+                if xw < VG_BP2_RN {
+                    vg_bp2_pl[xw] = e;
+                }
+                w = w + 1;
+            }
+        }
+        j = j + 1;
+    }
+    vg_bp2_pc[s] = w;
+    return 1;
+}
+
+// Slot s's REQs at now (ms): one per part whose TL_BP2_GRACE_MS passed with
+// positions still pending and no REQ yet, to the stream's leader.
+fn vgb_bp2_reqs(s: u64, now: u64) -> u64 {
+    if s >= BP_NS {
+        return 0;
+    }
+    let c = vg_bp2_pc[s];
+    let np = vg_bp2_np[s];
+    let to = bpx_from[s];
+    if to >= NP_MAX || np > VG_BP2_PMAX {
+        return 0;
+    }
+    let qb = bufaddr(vga_bp2_q);
+    let part = 0;
+    let cur = VG_BP2_PMAX;
+    let o = 0;
+    let j = 0;
+    while j < c && j < VG_BP2_MAXTX fuel VG_BP2_MAXTX {
+        let x = s * VG_BP2_MAXTX + j;
+        if x >= VG_BP2_RN {
+            return 0;
+        }
+        let i = vg_bp2_pl[x] & VG_BP2_LOW;
+        let y = VG_BP2_RN;
+        if i < VG_BP2_MAXTX {
+            y = s * VG_BP2_MAXTX + i;
+        }
+        if y < VG_BP2_RN && vg_bp2_ro[y] == 0 {
+            // its part: the last whose first position is at most i
+            let g = 0;
+            while g < VG_BP2_PMAX fuel VG_BP2_PMAX {
+                let pp = wadd(part, 1);
+                if pp >= np || pp >= VG_BP2_PMAX {
+                    break;
+                }
+                let xn = s * VG_BP2_PMAX + pp;
+                if xn >= VG_BP2_PN || vg_bp2_pf[xn] > i {
+                    break;
+                }
+                part = pp;
+                g = g + 1;
+            }
+            let pc = part;
+            if pc >= VG_BP2_PMAX {
+                return 0;
+            }
+            let xp = s * VG_BP2_PMAX + pc;
+            if xp >= VG_BP2_PN {
+                return 0;
+            }
+            if part != cur {
+                vgb_bp2_qsend(s, cur, o, to, now);
+                cur = part;
+                o = 0;
+                let t = vg_bp2_pt[xp];
+                let u = wadd(now, 1);
+                if vg_bp2_pq[xp] == 0 && u > t && u - t > vg_bp2_gr {
+                    o = bp2_fput(qb, VG_BP2_QCAP, BP_F_REQ, vg_bp2_sep_r[s], vg_bp2_vw[s], part);
+                }
+            }
+            let f = vg_bp2_pf[xp];
+            if o != 0 && i >= f {
+                o = bp2_req_add(qb, VG_BP2_QCAP, o, i - f);
+            }
+        }
+        j = j + 1;
+    }
+    vgb_bp2_qsend(s, cur, o, to, now);
+    return 1;
+}
+
+// The REQ for slot s's part j (o bytes, none when 0) sent to peer to.
+fn vgb_bp2_qsend(s: u64, j: u64, o: u64, to: u64, now: u64) -> u64 {
+    if s >= BP_NS || j >= VG_BP2_PMAX || o <= BP_HDR + 8 || o > VG_BP2_QCAP || to >= NP_MAX {
+        return 0;
+    }
+    let x = s * VG_BP2_PMAX + j;
+    if x >= VG_BP2_PN {
+        return 0;
+    }
+    vg_bp2_pq[x] = wadd(now, 1);
+    if vg_bp2_tq[s] == 0 {
+        vg_bp2_tq[s] = wadd(now, 1);
+    }
+    vg_n_bp2_req = wadd(vg_n_bp2_req, 1);
+    np_send0(to, 6, 0, mem_sl(bufaddr(vga_bp2_q), VG_BP2_QCAP, 0, o), o);
+    return 1;
+}
+
+// An RSP (p, n bytes, bp2_dec read it): each entry of a pending position of
+// the slot streaming its epoch and view taken when its hash begins with the
+// position's id; one not held, or another, gives the stream up.
+@span(p, n) fn vgb_bp2_rsp_in(p: u64, n: u64) -> u64 {
+    vg_n_bp2_rsp = wadd(vg_n_bp2_rsp, 1);
+    let s = BP_NS;
+    let k = 0;
+    while k < BP_NS fuel BP_NS {
+        if vg_bp2_act[k] != 0 && vg_bp2_sep_r[k] == bpd_epoch && vg_bp2_vw[k] == bpd_view {
+            s = k;
+        }
+        k = k + 1;
+    }
+    let j = bpd_idx;
+    if s >= BP_NS || j >= vg_bp2_np[s] || j >= VG_BP2_PMAX {
+        return 0;
+    }
+    let x = s * VG_BP2_PMAX + j;
+    if x + 1 >= VG_BP2_PN {
+        return 0;
+    }
+    let base = vg_bp2_pf[x];
+    let end = vg_bp2_rk[s];
+    if j + 1 < vg_bp2_np[s] {
+        end = vg_bp2_pf[x + 1];
+    }
+    bp2_rit0();
+    let e = 0;
+    while bp2_rnext(p, n) == 1 && e < BP_TXS fuel BP_TXS {
+        let i = wadd(base, bpw_q);
+        let t = bpw_t;
+        let m = bpw_m;
+        let y = VG_BP2_RN;
+        if i < VG_BP2_MAXTX {
+            y = s * VG_BP2_MAXTX + i;
+        }
+        if i < end && y < VG_BP2_RN && vg_bp2_ro[y] == 0 && vg_bp2_bad[s] == 0 {
+            let ok = 0;
+            if m > 0 && t <= n && m <= n - t {
+                let tp = mem_sl(p, n, t, m);
+                keccak256(tp, m, bufaddr(vga_bp2_rl));
+                if load64(bufaddr(vga_bp2_rl)) == vg_bp2_pid[y] && vgb_bp2_put(s, i, tp, m, bufaddr(vga_bp2_rl)) == 1 {
+                    ok = 1;
+                    vg_n_bp2_got = wadd(vg_n_bp2_got, 1);
+                    vg_bp2_pn[s] = wsub(vg_bp2_pn[s], 1);
+                }
+            }
+            if ok == 0 {
+                vg_n_bp2_fbad = wadd(vg_n_bp2_fbad, 1);
+                vg_bp2_bad[s] = 1;
+            }
+        }
+        e = e + 1;
+    }
+    if vg_bp2_bad[s] == 1 {
+        return vgb_bp2_drop(s);
+    }
+    if vg_bp2_pn[s] == 0 && vg_bp2_fin[s] != 0 {
+        return vgb_bp2_build(s);
+    }
+    return 0;
+}
+
+// node_idle (and each final part) at now (ms): each slot's version 2
+// stream still resolving: given up when it cannot be built, its slot was
+// emptied or reused, or its fetch timed out; else its pending ids looked
+// up again (at most every millisecond), its parts' REQs sent once their
+// grace passed, and its block built once nothing is pending after the
+// final part.
+fn vg_bp2_poll(now: u64) -> u64 {
+    let u = wadd(now, 1);
+    let s = 0;
+    while s < BP_NS fuel BP_NS {
+        if vg_bp2_act[s] != 0 {
+            if vg_bp2_bad[s] == 1 || bpx_st[s] == 0 || bpx_view[s] != vg_bp2_vw[s] || bpx_epoch[s] != vg_bp2_sep_r[s] {
+                vgb_bp2_drop(s);
+            } else {
+                if vg_bp2_pn[s] > 0 {
+                    let tr = vg_bp2_tr[s];
+                    if tr == 0 || u < tr || u - tr >= 1 {
+                        vg_bp2_tr[s] = u;
+                        vgb_bp2_again(s);
+                    }
+                }
+                if vg_bp2_pn[s] > 0 && vg_bp2_bad[s] == 0 {
+                    vgb_bp2_reqs(s, now);
+                    let tq = vg_bp2_tq[s];
+                    if tq != 0 && u > tq && u - tq > vg_bp2_ft {
+                        vg_n_bp2_ftmo = wadd(vg_n_bp2_ftmo, 1);
+                        vg_bp2_bad[s] = 1;
+                    }
+                }
+                if vg_bp2_bad[s] == 1 {
+                    vgb_bp2_drop(s);
+                } else if vg_bp2_pn[s] == 0 && vg_bp2_fin[s] != 0 {
+                    vgb_bp2_build(s);
+                }
+            }
+        }
+        s = s + 1;
+    }
+    return 0;
 }
 
 // ---- receiving ----
@@ -4096,6 +4757,12 @@ fn vg_bp_view(now: u64) -> u64 {
         if e == BpErr.None && bpd_flags == BP_F_HELLO {
             return vgb_bp2_hello(now);
         }
+        if e == BpErr.None && bpd_flags == BP_F_REQ {
+            return vgb_bp2_req_in(p, n);
+        }
+        if e == BpErr.None && bpd_flags == BP_F_RSP {
+            return vgb_bp2_rsp_in(p, n);
+        }
     } else {
         e = bp_dec(p, n);
     }
@@ -4129,18 +4796,17 @@ fn vg_bp_view(now: u64) -> u64 {
         }
         let en = BP_ENV + xn;
         vgb_sx_begin(s, bpd_epoch, bpd_view, mem_sl(p, n, BP_HDR, en), en);
+        vgb_bp2_drop(s);
         vg_bp2_on[s] = 0;
-        vg_bp2_bad[s] = 0;
-        vg_bp2_rk[s] = 0;
         if bpd_ver == BP_VER2 {
-            vg_bp2_on[s] = 1;
+            vgb_bp2_open(s, bpd_epoch, bpd_view);
         }
     }
     let tn = bpd_txn;
     let to = bpd_tx;
     if (a & BP_A_TXS) != 0 && bpd_ver == BP_VER2 {
-        if vg_bp2_on[s] == 1 {
-            vgb_bp2_txs(s, p, n);
+        if vg_bp2_on[s] != 0 {
+            vgb_bp2_txs(s, p, n, now);
         }
     } else if (a & BP_A_TXS) != 0 && tn > 0 {
         if vgb_sx_txs(s, mem_sl(p, n, to, tn), tn, bpd_k) == 0 {
@@ -4154,7 +4820,7 @@ fn vg_bp_view(now: u64) -> u64 {
         vg_n_bp_end = wadd(vg_n_bp_end, 1);
         vgb_sx_end(s, bufaddr(bps_dig), bps_n);
         if bpd_ver == BP_VER2 {
-            vgb_bp2_end(s, p, n);
+            vgb_bp2_end(s, p, n, now);
         }
     }
     return a;
@@ -4294,7 +4960,7 @@ fn vg_bp_slots() -> u64 {
             }
         }
         // a version 2 stream left unused holds only what resolved: not compared
-        if vg_bp2_on[h] == 1 {
+        if vg_bp2_on[h] != 0 {
             vg_bp2_on[h] = 0;
         } else if vgb_bp_same(h, d, b, n) == 1 {
             vg_n_bp_match = wadd(vg_n_bp_match, 1);

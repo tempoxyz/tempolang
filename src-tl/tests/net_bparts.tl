@@ -762,6 +762,66 @@ fn tb_v2() -> u64 {
     n = bp2_put(b, TB_CAP, 0, 7, 63, 1, bufaddr(tb_env), bufaddr(tb_x), 0, bufaddr(tb_d), 0);
     tb_check(n == BP_HDR + 9 + 256 + 8 * BP_TXS && tb_dec2(n) == BpErr.None && bpd_k == BP_TXS && bpd_nf == 0, 425);
     tb_check(bp2_put(b, 1000, 0, 7, 63, 1, bufaddr(tb_env), bufaddr(tb_x), 0, bufaddr(tb_d), 0) == 0, 426);
+    tb_fetch();
+    return 0;
+}
+
+// REQ and RSP: encoded and read back, and every malformed one refused.
+fn tb_fetch() -> u64 {
+    let b = bufaddr(tb_b);
+    // a REQ for part 3 of view 64: positions 1, 5, 2047
+    let o = bp2_fput(b, TB_CAP, BP_F_REQ, 7, 64, 3);
+    o = bp2_req_add(b, TB_CAP, o, 1);
+    o = bp2_req_add(b, TB_CAP, o, 5);
+    o = bp2_req_add(b, TB_CAP, o, 2047);
+    tb_check(o == BP_HDR + 14 && bp2_req_add(b, TB_CAP, o, BP_TXS) == 0, 430);
+    if o != BP_HDR + 14 {
+        return 0;
+    }
+    let n = BP_HDR + 14;
+    let e = tb_dec2(n);
+    tb_check(e == BpErr.None && bpd_flags == BP_F_REQ && bpd_epoch == 7 && bpd_view == 64 && bpd_idx == 3 && bpd_k == 3, 431);
+    let p = mem_sl(b, TB_CAP, 0, n);
+    tb_check(bp2_req_at(p, n, 0) == 1 && bp2_req_at(p, n, 1) == 5 && bp2_req_at(p, n, 2) == 2047 && bp2_req_at(p, n, 3) == 65536, 432);
+    // malformed: a trailing byte, a short one, positions not ascending, a zero count, too many
+    tb_check(tb_dec2(n + 1) == BpErr.Trail && tb_dec2(n - 1) == BpErr.Trail && tb_dec2(BP_HDR + 4) == BpErr.Count, 433);
+    store8(b + BP_HDR + 10, 1);
+    tb_check(tb_dec2(n) == BpErr.Tx, 434);
+    store8(b + BP_HDR + 10, 5);
+    store64(b + BP_HDR, 0);
+    tb_check(tb_dec2(n) == BpErr.Count, 435);
+    store64(b + BP_HDR, BP_TXS + 1);
+    tb_check(tb_dec2(n) == BpErr.Count, 436);
+    // an RSP: position 1 with 7 bytes, position 9 not held
+    o = bp2_fput(b, TB_CAP, BP_F_RSP, 7, 64, 3);
+    o = bp2_rsp_add(b, TB_CAP, o, 1, bufaddr(tb_t), 7);
+    o = bp2_rsp_add(b, TB_CAP, o, 9, bufaddr(tb_t), 0);
+    tb_check(o == BP_HDR + 35, 437);
+    if o != BP_HDR + 35 {
+        return 0;
+    }
+    let m = BP_HDR + 35;
+    e = tb_dec2(m);
+    tb_check(e == BpErr.None && bpd_flags == BP_F_RSP && bpd_k == 2 && bpd_idx == 3, 438);
+    let q = mem_sl(b, TB_CAP, 0, m);
+    bp2_rit0();
+    let w1 = bp2_rnext(q, m);
+    let q1 = bpw_q;
+    let m1 = bpw_m;
+    let t1 = bpw_t;
+    tb_check(w1 == 1 && q1 == 1 && m1 == 7 && t1 == BP_HDR + 18, 439);
+    tb_check(mem_eq(mem_sl(b, TB_CAP, BP_HDR + 18, 7), bufaddr(tb_t), 7) == 1, 440);
+    let w2 = bp2_rnext(q, m);
+    tb_check(w2 == 1 && bpw_q == 9 && bpw_m == 0 && bp2_rnext(q, m) == 0, 441);
+    // malformed: a length past the end, a trailing byte, positions not ascending, a cap too small
+    tb_check(tb_dec2(m + 1) == BpErr.Trail && tb_dec2(m - 1) == BpErr.Tx, 442);
+    store8(b + BP_HDR + 25, 1);
+    tb_check(tb_dec2(m) == BpErr.Tx, 443);
+    store8(b + BP_HDR + 25, 9);
+    tb_check(tb_dec2(m) == BpErr.None, 444);
+    tb_check(bp2_rsp_add(b, BP_HDR + 20, BP_HDR + 8, 1, bufaddr(tb_t), 7) == 0 && bp2_fput(b, 20, BP_F_RSP, 7, 64, 3) == 0, 445);
+    // a version 1 receiver refuses both
+    tb_check(tb_dec(m) == BpErr.Tag, 446);
     return 0;
 }
 
