@@ -1278,28 +1278,33 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   | TL_V2_NRUN_CHECK | 0 | 1: every page the run rewrite writes decoded back and compared with its records (a difference is corruption, exit 94) |
   | TL_V2NR_CAN | 0 | tests: 4 one old position's Replace dropped |
 
-  Box A/B (2026-12-01; m4-metal-large, EPYC 9254, clock gate 4,070 MHz on cores 0-7; bloat75gf, stage100
-  load at 150k offered, CPUS=0-7 MEM_CAP=24G COLD=1, 90 s phases, TL_D3X_LOG=1; interleaved, N=5 a
-  arm; medians, cold / warm):
+  Box A/B on main 90a9cfd, where TL_V2_NRUN=1 became the default (2026-12-01; m4-metal-large, EPYC 9254,
+  clock gate 4,060 MHz on cores 0-7, nothing else on the box; bloat75gf, stage100 load at 150k offered,
+  CPUS=0-7 MEM_CAP=24G COLD=1, 90 s phases, TL_D3X_LOG=1; interleaved 0 1 1 0 0 1, N=3 an arm; every
+  row valid under the INVALID(mem) rule, anon+shmem 75-81% of memory.max; medians, cold / warm):
 
-  | | NRUN=0 | NRUN=1 |
-  |---|---|---|
-  | disk3 tx/s | 55,678 / 54,728 | **57,896 / 61,806** (+4.0% / +12.9%, ranges apart) |
-  | warm block p99 ms | 2,851 | 838 |
-  | longest merge s | 19.7 | 13.1 |
-  | merge writer device writes KB/tx | 2.16 / 2.30 | 1.54 / 1.51 |
-  | merge children device reads KB/tx | 0.16 / 2.25 | 0.10 / 0.72 |
-  | merge CPU us/tx | 10.6 / 12.2 | 9.2 / 9.3 |
-  | node cgroup CPU us/tx | 81.1 / 79.9 | 79.0 / 77.9 |
-  | Nonce owner pages written a merge | 131k / 154k | 78k / 78k (fill 993 permille) |
+  | | disk3 NRUN=0 | disk3 NRUN=1 | xe over disk3 NRUN=0 | xe over disk3 NRUN=1 |
+  |---|---|---|---|---|
+  | tx/s | 56,772 / 52,191 | **58,004 / 64,242** | 69,346 / 41,932 | **78,816 / 78,769** |
+  | warm block p99 ms | 924 | 863 | 5,611 | 1,143 |
+  | longest merge s | 16.9 | 11.6 | 17.7 | 12.4 |
+  | merge writer device writes KB/tx | 2.09 / 2.33 | 1.54 / 1.44 | 2.15 / 2.31 | 1.52 / 1.43 |
+  | merge children device reads KB/tx | 0.16 / 2.06 | 0.11 / 0.80 | 0.20 / 3.20 | 0.07 / 0.84 |
+  | merge CPU us/tx | 10.1 / 12.3 | 8.9 / 8.8 | 10.4 / 13.0 | 8.9 / 8.6 |
+  | node cgroup CPU us/tx | 81.1 / 81.5 | 79.5 / 76.4 | 71.4 / 76.9 | 69.0 / 68.1 |
+  | Nonce owner pages written a merge | 131k / 153k | 78k / 78k | 139k / 151k | 78k / 76k |
 
-  The Nonce owner was 87-89% of a merge's FS pages written and preads at NRUN=0 (X mstat). xe over disk3
-  (STATE_FILES=xe XE_COLD=disk3, same load, N=3, while another process imported on the box, both arms
-  under it): 62,072 / 51,307 -> 72,854 / 71,653 tx/s, warm p99 6,417 -> 1,279 ms. Rust tempo 1.19.0
-  replayed every block of a disk3 NRUN=1 chain (bloat10gf, 373 blocks), an xe-over-disk3 NRUN=1 chain
-  (417 blocks) and a disk3 NRUN=0 control (366 blocks), all_ok. Keeping the run resident in shared
-  buffers as well (no preads: an NRUN=2 prototype) took the warm reads to 0.40 KB/tx but cost more
-  merge CPU and was no faster than NRUN=1 (60,251 warm), so it is not here.
+  disk3 +2.2% cold and +23% warm, xe over disk3 +13.7% cold and +88% warm (ranges apart in both warm
+  columns). At NRUN=0 the Nonce owner is 87-89% of a merge's FS pages written and preads (X mstat); at
+  NRUN=1 every busy merge rewrites it whole (nr_whole = merges) at 993 permille of 4,096 bytes. An
+  earlier N=5 A/B of the pre-landing code (bloat75gf, same load) agreed: disk3 55,678 / 54,728 ->
+  57,896 / 61,806. Rust tempo 1.19.0 replayed every block of a disk3 NRUN=1 chain (bloat10gf, 373
+  blocks), an xe-over-disk3 NRUN=1 chain (417 blocks) and a disk3 NRUN=0 control (366 blocks), all_ok;
+  the 75 GiB chains were not replayed (docs/REAL_STATE.md). At 100 GiB in the disk budget's mode
+  (WORKLOAD=disk LOAD_DROP=1, bloat100gfs, ~750 tx/s) a merge carries too few Nonce writes for the
+  whole-run path (nr_whole 0, ~20k Nonce pages a merge in both arms) and the arms are alike. Keeping
+  the run resident in shared buffers as well (an NRUN=2 prototype, no preads) took warm merge reads to
+  0.40 KB/tx but cost more merge CPU and was no faster than NRUN=1, so it is not here.
 
   Tests: tests/store/v2_dst.sh, v2g.sh and v2_kill.sh run their drivers at TL_V2_NRUN=1 (the run owner:
   the driver's owner with the most slots), canary 4 caught by the index checks or the state comparison;

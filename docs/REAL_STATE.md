@@ -20,6 +20,34 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## disk3 and xe over disk3: the Nonce owner's run rewritten whole and packed (TL_V2_NRUN=1, default since 90a9cfd), N=3 (2026-12-01)
+
+*Scope: lone validator, tip20 hot shape at 150k offered, bloat75gf, 90 s cold and warm phases. Not a node-vs-node comparison.*
+
+One m4-metal-large at a time (FRA, EPYC 9254, clock gate 4,060 MHz on cores 0-7, nothing else on the box),
+stage100 load via scripts/engine/loadprof/run.sh, CPUS=0-7 MEM_CAP=24G COLD=1 TXGEN_PIPES=4 TXGEN_CPUS=8-23
+LOAD_ACCOUNTS=1250 --max-pending 0 TL_D3X_LOG=1, bundles of main 90a9cfd (disk3, and STATE_FILES=xe
+XE_COLD=disk3), TL_V2_NRUN=0 set for the control, interleaved 0 1 1 0 0 1. Every row valid under the
+INVALID(mem) rule (no OOM, anon+shmem 75-81% of memory.max).
+
+| run | NRUN=0 tx/s cold / warm | NRUN=1 tx/s cold / warm | warm p99 ms 0 / 1 | merge device writes, warm KB/tx 0 / 1 | merge device reads, warm KB/tx 0 / 1 |
+|---|---|---|---|---|---|
+| disk3 | 56,772 / 52,191 [55,519-57,053 / 50,140-53,260] | **58,004 / 64,242** [57,846-58,215 / 63,862-64,402] | 924 / 863 | 2.33 / 1.44 | 2.06 / 0.80 |
+| xe over disk3 | 69,346 / 41,932 [68,978-70,694 / 41,738-43,555] | **78,816 / 78,769** [78,017-78,968 / 78,706-79,431] | 5,611 / 1,143 | 2.31 / 1.43 | 3.20 / 0.84 |
+
+- **UNVERIFIED at 75 GiB**: these chains were not replayed. Rust 1.19.0's base import of bloat75gf took 86 min on
+  an earlier box and block 1 then rebuilt the whole trie (~35 min), past a box's 2 h; the replay fix that starts
+  block 1 from the base's tables (71f292843, rr_patch) landed after these runs. Correctness rests on the 10 GiB
+  replays: Rust 1.19.0 replayed every block of a disk3 NRUN=1 chain (bloat10gf, 373 blocks, 5.36M tx), an xe over
+  disk3 NRUN=1 chain (417 blocks, 8.06M tx) and a disk3 NRUN=0 control (366 blocks), all_ok (bundles of the same run
+  rewrite before rebasing, b77d103).
+- What changed: the Nonce precompile's storage (ring and seen set under hashed keys) is 87-89% of each merge's FS
+  pages written and read at NRUN=0, all of it dirty every merge; NRUN=1 rewrites it in one pass packed (78k pages a
+  merge against 131-153k). docs/engine/disk3.md section 11.
+- 100 GiB disk mode (WORKLOAD=disk LOAD_DROP=1, bloat100gfs, N=3): ~750 tx/s in both arms; a merge carries too few
+  Nonce writes for the whole-run path (nr_whole 0), so no effect. The device writes ~44 KB/tx in both arms against
+  the budget's 11.7, from the stager and its merges, not this owner.
+
 ## xe at 400k asked, the row of record at 4d98b0600: TL_XE=3 and TL_XE=4, two-box, Rust-replayed (2026-12-01)
 
 **xe includes 168,590 tx/s at 400k asked (TL_XE=3, +11.4% over 151,339 at 401256e05), 8.1x Rust tempo and 3.2x the in-memory node; TL_XE=4 at the same arguments includes 158,978. The leader's serial path is 4.61 us/tx (XP 3.84 + finalize 0.74).**
