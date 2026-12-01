@@ -28,12 +28,17 @@ Of tempo's 47 runtime checks, as their specs state them:
 | proved for every op (spec-level) | TEMPO-TIP20-SUPPLY-CAP (tip20, tip20_core, tip20_node), TEMPO-TIP20-BALANCE-SUM (as ==, stronger than the check's <=), TEMPO-ACCOUNT-COMMITMENT-KEPT (configurable_once) |
 | proved in a weaker or summed form | TEMPO-FEE5 and TEMPO-FEE5-STEP (summed over tokens, as an equality and per op exactly), TEMPO-AMM14 (summed over pools, without the 1000 margin), TEMPO-DEX10 (internal and escrow totals, no holdings cell in the spec) |
 | proved as per-op contracts (ledger part; the transient words are state, their seeding from the transaction is level c) | TEMPO-ACCOUNT-COMMITMENT-BY-SELF, UPDATE-QUORUM, UPDATE-VERSION (the version; the salt is not ledger state), UPGRADE-ROOT, UPGRADE-FRESH, UPGRADE-CONFIG (version 1; the hash is not ledger state) |
-| level (a) or (b), not proved in Lean | ROLE-AUTHZ, AMM2, AMM3, AMM4, AMM5, AMM30, AMM-EXIT, DEX10-STEP, KEYCHAIN-REVOKED/EXPIRED-KEY-SPENDS, KEYCHAIN-SPEND-LIMIT, GRANT-AUTHORITY (per-op ensures and keyed forms; check.tl proves the stated clauses) |
+| level (a) or (b), not proved in Lean | ROLE-AUTHZ, AMM2, AMM3, AMM4, AMM5, AMM30, AMM-EXIT, DEX10-STEP, GRANT-AUTHORITY (per-op ensures and keyed forms; check.tl proves the stated clauses) |
+| proved per op and over whole runs of the spec (lean/Invariants/Keychain/) | KEYCHAIN-REVOKED-KEY-SPENDS (revoked_once, revoke_permanent), KEYCHAIN-EXPIRED-KEY-SPENDS (expired_never_spends), KEYCHAIN-SPEND-LIMIT per op (xfer_ok, approve_ok: non-periodic exact, periodic within remaining or max; the block sum is level c) |
 | level (c): node behaviour | TRANSFER-EVENTS, CLAIM-AUTHORITY, BLOCK-GAS-MONOTONIC and the remaining TEMPO-ACCOUNT-* checks |
 
 Nonces: nonce.tl nonce_mono and ptr_bound, tip20.tl's permit nonce_mono and
-receive_policy_guard's nonce_bound and nonce_mono are proved; nonce.tl's
-nonce_u64 is not.
+receive_policy_guard's nonce_bound and nonce_mono are proved, and so is
+nonce.tl's nonce_u64 (lean/Invariants/Nonce/Ops.lean). Over whole runs
+(any ops, any arguments, the host writing externs, a clock that never goes
+back; lean/Invariants/Nonce/Run.lean), a used 2D nonce never becomes current
+again and a marked (hash, valid_before) never marks again
+(lean/Invariants/Nonce/Replay.lean).
 
 All of these are about the specs under the Lean semantics; README.md says
 what links them to the node.
@@ -145,9 +150,9 @@ Declared invariants the checker does not prove (check.tl does): stablecoin_dex q
 (swap_exact_out_ask) and books_bound, tip403_registry counter_bound and
 created_fit (an op with loops), every keyed (per-key) bound, and the step
 invariants whose writes are not all += / -= / a constant (tip403
-counter_mono (its op has loops), version_mono, revoked_once, revoked_dead,
-receipt_no_grow, book_once, balance_down, pubkey_once, reserve_user_u128,
-nonce_u64: keyed cells whose writes are not all += / -= / a constant).
+counter_mono (its op has loops), version_mono,
+receipt_no_grow, book_once, balance_down, pubkey_once, reserve_user_u128:
+keyed cells whose writes are not all += / -= / a constant).
 
 
 This file lists every check in tempo's `crates/invariants` (INVARIANTS.md, 47 IDs), plus the nonce invariants. For each one it says what the Rust check compares and which tempolang code covers it. It also gives the level at which a Lean proof would state it.

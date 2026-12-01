@@ -62,7 +62,7 @@ theorem incr_completes (args : Nat → Nat) (arrs : Nat → List Nat) (s : Store
   simp only [runOp]
   rw [u128]
   simp only [incr, nonce, List.getElem_cons_zero, execB, execS, evalCond, Ctx.eval, evalE,
-    ok_bind, Cmp.holds, assignStep, AOp.apply, hk, hn, hw, decide_true, decide_false, ↓reduceIte,
+    Cmp.holds, assignStep, AOp.apply, hk, hn, hw, decide_true, ↓reduceIte,
     Bool.false_and, Bool.false_eq_true, ne_eq, not_false_eq_true, bind, Except.bind]
 
 /-- Key 0 is the protocol nonce: no op of nonce.tl moves nonces[a][0]. -/

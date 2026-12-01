@@ -96,7 +96,7 @@ theorem expiring_no_replay (args : Nat → Nat) (arrs : Nat → List Nat) (s t :
 
 /-- While the clock is below a live hash's expiry, every run leaves it
 recorded: it cannot be evicted early. -/
-theorem live_reach {h : Nat} {s t : Store} (hr : Reach nonce 5 s t) (hl : s.get (5, 0, 0) < s.get (1, h, 0))
+theorem live_reach {h : Nat} {s t : Store} (hr : Reach nonce 5 s t) (_hl : s.get (5, 0, 0) < s.get (1, h, 0))
     (ht : t.get (5, 0, 0) < s.get (1, h, 0)) : t.get (1, h, 0) = s.get (1, h, 0) := by
   rcases recorded_reach (h := h) (vb := s.get (1, h, 0)) hr (Or.inl rfl) with h' | h'
   · exact h'

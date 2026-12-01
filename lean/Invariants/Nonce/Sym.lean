@@ -93,7 +93,7 @@ theorem ok_of_wp {sp : Spec} {o : Op} {args : Nat → Nat} {arrs : Nat → List 
     (hok : (runOp sp o args arrs s).1 = .ok) : Q (step sp o args arrs s) := by
   unfold step runOp at *
   split at hok
-  · rename_i c hc; simp only [hc]; exact wpB_sound _ _ _ _ c hw hc
+  · rename_i c hc; exact wpB_sound _ _ _ _ c hw hc
   · simp at hok
 
 /-- An op whose every path is refused reverts or faults: it does not
