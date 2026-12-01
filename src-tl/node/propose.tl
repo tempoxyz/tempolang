@@ -116,6 +116,7 @@ var vt_n_propose: u64;
 var vt_n_propose_fail: u64;
 var vt_propose_code: u64;
 const PR_CAP = 8388608;            // block bytes: reth's MAX_RLP_BLOCK_SIZE, tempo's cap
+const PR_BAD = 8388609;            // PR_CAP + 1: pr_p once a write ran past pr_buf or the list stack (every later write refuses too; pr_block_w returns 0)
 const PR_MAXTX = 32768;              // selected txs a block (PR_CAP and the build deadline end it sooner)
 const PR_TRIES = 24;
 const PR_CC = 4096;                 // selection balance cache entries (power of 2)
@@ -472,7 +473,8 @@ var pr_rhx: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b
     return 0;
 }
 
-// pr_buf's next k bytes, at pr_p (halts past PR_CAP).
+// pr_buf's next k bytes, at pr_p (halts past PR_CAP; the callers check
+// first and set pr_p to PR_BAD instead).
 @span(return, k) fn pr_b_at(k: u64) -> u64 {
     let p = pr_p;
     if p > PR_CAP { exit(95); }
@@ -480,17 +482,16 @@ var pr_rhx: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b
     return mem_sl(pr_bufm(), PR_CAP, p, k);
 }
 
-fn pr_b(x: u64) -> u64 {
+@pre(x <= 255) fn pr_b(x: u64) -> u64 {
     let p = pr_p;
-    if p >= PR_CAP || x > 255 { rt_fatal(97); return 0; }
+    if p >= PR_CAP { pr_p = PR_BAD; return 0; }
     mem_st8(pr_bufm(), PR_CAP, p, x);
     pr_p = p + 1;
     return 0;
 }
 
 // The k big-endian bytes of v (k <= 8).
-fn pr_u64_be(v: u64, k: u64) -> u64 {
-    if k > 8 { rt_fatal(97); return 0; }
+@pre(k <= 8) fn pr_u64_be(v: u64, k: u64) -> u64 {
     let j = 0;
     let sh = k;
     while j < k && sh > 0 fuel 8 {
@@ -507,7 +508,7 @@ fn pr_u64_be(v: u64, k: u64) -> u64 {
         return pr_b(base + n);
     }
     let k = be_len(n);
-    if k > 8 { rt_fatal(97); return 0; }
+    if k > 8 { pr_p = PR_BAD; return 0; }
     pr_b(base + 55 + k);
     return pr_u64_be(n, k);
 }
@@ -515,6 +516,8 @@ fn pr_u64_be(v: u64, k: u64) -> u64 {
 fn pr_str(p: u64, n: u64) -> u64 {
     if n == 1 {
         // the byte in its place, which stays when below 0x80
+        let p0 = pr_p;
+        if p0 >= PR_CAP { pr_p = PR_BAD; return 0; }
         let d = pr_b_at(1);
         mem_copy(d, p, 1);
         if mem_ld8(d, 1, 0) < 0x80 {
@@ -523,6 +526,8 @@ fn pr_str(p: u64, n: u64) -> u64 {
         }
     }
     pr_hdr(0x80, n);
+    let q = pr_p;
+    if q > PR_CAP || n > PR_CAP - q { pr_p = PR_BAD; return 0; }
     mem_copy(pr_b_at(n), p, n);
     pr_p = wadd(pr_p, n);
     return 0;
@@ -536,7 +541,7 @@ fn pr_u64(v: u64) -> u64 {
         return pr_b(v);
     }
     let k = be_len(v);
-    if k > 8 { rt_fatal(97); return 0; }
+    if k > 8 { pr_p = PR_BAD; return 0; }
     pr_b(0x80 + k);
     return pr_u64_be(v, k);
 }
@@ -544,7 +549,7 @@ fn pr_u64(v: u64) -> u64 {
 fn pr_open() -> u64 {
     let sp = pr_sp;
     let p = pr_p;
-    if sp >= 16 || p > PR_CAP - 9 { rt_fatal(97); return 0; }
+    if sp >= 16 || p > PR_CAP - 9 { pr_p = PR_BAD; return 0; }
     pr_stk[sp] = p;
     pr_sp = sp + 1;
     pr_p = p + 9;
@@ -560,21 +565,21 @@ fn pr_close() -> u64 {
 // (pr_block_w's transactions and empty lists).
 fn pr_close_n(x: u64) -> u64 {
     let sp = pr_sp;
-    if sp == 0 || sp > 16 { rt_fatal(97); return 0; }
+    if sp == 0 || sp > 16 { pr_p = PR_BAD; return 0; }
     sp = sp - 1;
     pr_sp = sp;
     let s = pr_stk[sp];
     let e = pr_p;
-    if e > PR_CAP || e < 9 { rt_fatal(97); return 0; }
+    if e > PR_CAP || e < 9 { pr_p = PR_BAD; return 0; }
     let e9 = e - 9;
-    if s > PR_CAP || s > e9 { rt_fatal(97); return 0; }
+    if s > PR_CAP || s > e9 { pr_p = PR_BAD; return 0; }
     let pay = e9 - s;
     pr_p = s;
     pr_hdr(0xc0, wadd(pay, x));
     let q = pr_p;
-    if q < s { rt_fatal(97); return 0; }
+    if q < s { pr_p = PR_BAD; return 0; }
     let h = q - s;
-    if h > 9 { rt_fatal(97); return 0; }
+    if h > 9 { pr_p = PR_BAD; return 0; }
     // h <= 9: a copy to a lower address (mem_copy's forward words)
     let b = pr_bufm();
     mem_copy(mem_sl(b, PR_CAP, s + h, pay), mem_sl(b, PR_CAP, s + 9, pay), pay);
@@ -682,8 +687,9 @@ fn pr_block_w(ts_ms: Millis, view: View, sr32: u64, txr32: u64, rr32: u64, bloom
     }
     pr_b(0xc0);                     // ommers
     pr_b(0xc0);                     // withdrawals
-    // the lengths pr_item_w counted are the bytes it wrote (one function)
-    if pr_p != e { return 0; }
+    // the lengths pr_item_w counted are the bytes it wrote (one function);
+    // a write that did not fit (pr_p at PR_BAD) refuses the block as well
+    if pr_p != e || pr_p > PR_CAP { return 0; }
     return pr_p;
 }
 
@@ -698,12 +704,14 @@ fn pr_block_w(ts_ms: Millis, view: View, sr32: u64, txr32: u64, rr32: u64, bloom
 // Entry s as a block's list item, its length in bytes: written at pr_p
 // when w is 1 (a legacy transaction as its RLP list, a typed one as a
 // string), else only counted (pr_block_w's transactions' list header).
-fn pr_item_w(s: u64, w: u64) -> Len {
-    if s >= MP_N { rt_fatal(97); return 0; }
+@pre(s < MP_N) fn pr_item_w(s: u64, w: u64) -> Len {
     let n = mp_len[s];
     let raw = mp_raw_of(s, n);
     if n != 0 && mem_ld8(raw, n, 0) >= 0xc0 {
-        if w == 1 {
+        let q = pr_p;
+        if w == 1 && (q > PR_CAP || n > PR_CAP - q) {
+            pr_p = PR_BAD;
+        } else if w == 1 {
             mem_copy(pr_b_at(n), raw, n);
             pr_p = wadd(pr_p, n);
         }
@@ -719,7 +727,7 @@ fn pr_item_w(s: u64, w: u64) -> Len {
 }
 
 // Entry s as a block's list item at pr_p.
-fn pr_item(s: u64) -> u64 {
+@pre(s < MP_N) fn pr_item(s: u64) -> u64 {
     pr_item_w(s, 1);
     return 0;
 }
