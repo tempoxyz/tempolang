@@ -1814,6 +1814,61 @@ found 3,000 arrivals L had not classified at the post, which W classifies itself
 68.9 ms. Some posts select nothing (PQF lines: live = the pending block's entries, all stale at its state), when a block's
 job is posted before the next chunk arrives.
 
+### 12.3 The worker's job ready at the propose (TL_D3_PWE, W3; node/pipe_d3q.tl, node/state_disk3_pws.tl d3q_e*)
+
+Off by default; needs TL_PIPE=1 TL_D3_PW=1 (with or without TL_D3_PWSEL). The provider in 12.2 posted each pipelined block
+at pp_step's step c and waited for it in the same call, so the worker only moved work off L: L's call still waited the whole
+job (PQ wait_us ~45-70 ms on the Hand). With TL_D3_PWE=1 the job runs between calls:
+
+- **Armed at the call's end** (d3q_pp_arm, from node/pipe_glue.tl after the PP line): on the pending block's provisional
+  digest (the block step c would execute next), or, with none pending, on the returned block itself (the next call's step b,
+  pp_fresh, on a real parent). Its timestamp is pp_next_ts's at the post; its context is this call's. A call with extra data
+  arms nothing. The job is due when the next call is (node/val_glue.tl vg_pace_wait on the returned block).
+- **Posted from the idle step** (d3q_eidle, from d3q_idle) once the next call is due within the lead: 5/4 of the last taken
+  job's post-to-done time (or 7/8 of the last lead, whichever is larger) plus 5 ms. When the next call is due at once (the
+  pending block stopped at a cap) it is posted in d3q_pp_arm, the proposal's measures put back for node_propose's P line. A
+  post that selects nothing is tried again every 5 ms. The idle step's early take (ovl_kid_early) leaves a pipeline job alone.
+- **Taken by the next call** (d3q_pp_begin): when it is live, its parent is that call's step c (or b) parent and the call has
+  no extra data, the call skips its post and goes straight to the take; otherwise the job is dropped and the call posts as
+  before. The PQ line's wait_us is now the take's own wait; early=1 marks such a job, age_us its age at the take.
+
+The speculative path for several validators already posts at the parent's verdict (vg_spec_want, then vg_spec_run from the
+idle step) and takes the job at node_propose, or earlier at the idle step once it finished (ovl_kid_early). With
+TL_D3_PWSEL=1 a job whose selection came back empty (no entry ready at the verdict: the parent's own transactions are
+still live and stale at its state) is now posted again 10 ms later from the idle step (vg_spec_again; the stats line's spec
+again), and every failed worker job prints a PWF line with the worker's reason.
+
+**Measured on the Hand (shared 5 vCPUs, not a bench box), 2026-12-01, c170a7f24.** tests/node/pipe_devnet PER=60 CHUNK=3000
+STEPS="1 2", one binary; every chain verified by REF (all_ok). Means (p50) over the jobs of over 1,000 transactions; PP call
+over the calls whose next block held over 1,000; interval between consecutive finalized heights:
+
+| VAL_ENV (with TL_PIPE=1 TL_D3_R3=1) | L: post | L: wait at the take | L: take | PP call | W selection | interval |
+|---|---|---|---|---|---|---|
+| inline | - | - | - | 67.6 (65.8) ms | - | 368 ms |
+| TL_D3_PW=1 | 6.9 ms | 53.8 (52.0) ms | 2.5 ms | 66.2 (64.4) ms | - | 367 ms |
+| TL_D3_PW=1 TL_D3_PWE=1 | 7.2 ms (between calls) | 6.3 (0.001) ms | 2.8 ms | 8.2 (5.6) ms | - | 280 ms |
+| TL_D3_PW=1 TL_D3_PWSEL=1 | 2.3 ms | 59.3 (55.2) ms | 3.4 ms | 72.5 (60.5) ms | 2.23 us/tx | 369 ms |
+| TL_D3_PW=1 TL_D3_PWSEL=1 TL_D3_PWE=1 | 2.2 ms (between calls) | 9.9 (0.001) ms | 3.9 ms | 4.8 (5.1) ms | 2.82 us/tx | 274 ms |
+
+With TL_D3_PWE 25 of 27 and 21 of 26 jobs were posted early and taken by the next call; the jobs that still waited were
+posted late (their chunk arrived after the post was due) or ran over their lead. W selection here is the mean over every
+job, the first ones included (12.2's table leaves the first out). The shadow runs (TL_D3_PWSEL=2, with and without
+TL_D3_PWE, and with VAL_K=0) kept mismatch=0 ckbad=0.
+
+tests/node/tlnet/pipe_spec.sh, VAL_STATE=disk3, 5 validators (slots 0 and 1 of the localnet never run, so their views time
+out and the proposals after them have no speculative block: the pre=0 column), NONCES=6000 CHUNK=100 FEED_MS=200, proposals
+of 100 transactions or more, node_propose's wait_us p50 (count):
+
+| VAL_ENV (with TL_PIPE=1) | taken at the propose (pre=1) | loaded at the idle step (pre=2) | none (pre=0) | interval p50 |
+|---|---|---|---|---|
+| inline | - | 2.0 ms (9) | 53.6 ms (11) | 405 ms |
+| TL_D3_PW=1 | 4.2 ms (4) | 2.5 ms (7) | 50.2 ms (11) | 392 ms |
+| TL_D3_PW=1 TL_D3_PWSEL=1 | 13.6 ms (5) | 2.9 ms (5) | 48.3 ms (12) | 400 ms |
+
+On the Hand the worker's speculative block is ready at the propose about as often as the inline one; the AWS loss in the
+TL_D3_PW A/B (docs/engine/netbench_stages.md: node_propose waited 257-286 ms with the worker) does not reproduce here, where
+blocks hold ~1,400 transactions against ~16,700 there.
+
 ## 13. The xe seam: disk3 as xe's cold tier
 
 The in-memory execution engine xe keeps the tip of every key it touches in its own arenas, so disk3 makes no
