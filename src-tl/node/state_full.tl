@@ -2126,9 +2126,9 @@ fn ovl_mirror_commits(on: u64) -> u64 {
 // The open block's write set from its journal (each record's first entry
 // holds its value before the block), changed values only, as op 5; a
 // changed code hash carries its code (sf_ml_code).
-@nondeterministic("logs the committed block's write set to the TL_PAR mirror and mempool streams only in the process that opened them (an inline getpid compare); the write set itself comes from the block") fn sf_ml_commit() -> u64 {
+fn sf_ml_commit() -> u64 {
     let r1 = 0;
-    if sf_ml != 0 && sf_mlc == 1 && sf_mlbad == 0 && syscall6(39, 0, 0, 0, 0, 0, 0) == sf_mlpid {
+    if sf_ml != 0 && sf_mlc == 1 && sf_mlbad == 0 && nd_getpid() == sf_mlpid {
         r1 = 1;
     }
     let r2 = sf_m2on();
@@ -2328,11 +2328,11 @@ var sf_m2why: u64;            // which check set sf_m2bad
 @total fn ovl_mirror2_bad() -> u64 { return sf_m2bad + 2 * sf_m2why; }
 @total fn ovl_mirror2_n() -> u64 { return sf_m2n; }
 
-@nondeterministic("whether the mempool stream is on in this process: an inline getpid compare, so a forked child never writes the parent's stream") @total fn sf_m2on() -> u64 {
+@total fn sf_m2on() -> u64 {
     if sf_m2 == 0 || sf_m2bad == 1 {
         return 0;
     }
-    if syscall6(39, 0, 0, 0, 0, 0, 0) != sf_m2pid {
+    if nd_getpid() != sf_m2pid {
         return 0;
     }
     return 1;
@@ -2560,7 +2560,7 @@ fn sf_al_seal() -> u64 {
 // CLOCK_MONOTONIC in ms.
 var sf_tsb: [u8; 16];
 // the world seam: thin syscall wrappers a simulation world replaces
-world state_full_os { clock: sf_ms; disk: sf_bl_read, sf_sys_open, sf_sys_stat, sf_unmap; }
+world state_full_os { clock: sf_ms; disk: sf_bl_read, sf_sys_open, sf_sys_stat, sf_unmap, sf_close; }
 fn sf_ms() -> Millis {
     let ts = bufaddr(sf_tsb);
     syscall6(228, 1, ts, 0, 0, 0, 0);
@@ -2663,6 +2663,8 @@ fn prestate_bloat_begin() -> u64 {
 
 // open(2) O_RDONLY, stat(2) and munmap(2) for the genesis state files.
 @span(path, 4096) fn sf_sys_open(path: u64) -> u64 { return syscall6(2, path, 0, 0, 0, 0, 0); }
+// close(2) of fd.
+@total fn sf_close(fd: u64) -> u64 { return syscall6(3, fd, 0, 0, 0, 0, 0); }
 var sf_stb: [u8; 256];
 @span(path, 4096) fn sf_sys_stat(path: u64) -> u64 { return syscall6(4, path, bufaddr(sf_stb), 0, 0, 0, 0); }
 @trusted("munmap(2) of the n bytes at p that the caller mapped and drops after (prestate_bloat_file's mmap(n), node/snap.tl's sn_map_ro(fd, n))") fn sf_unmap(p: u64, n: u64) -> u64 { return syscall6(11, p, n, 0, 0, 0, 0); }
@@ -2691,7 +2693,7 @@ var sf_bl_magic: [u8; 8] = "TEMPOSB";
 // magic, version or flags, a block of 0 pairs, an empty file; then an
 // account that is no genesis account. 0, or an SbErr; on an error the
 // caller stops the node (the state is partly loaded).
-@nondeterministic("loads the genesis state-bloat dump from its file and closes the fd inline: the loaded state depends only on the file's bytes") @span(path, 4096) fn prestate_bloat_file(path: u64) -> u64 {
+@span(path, 4096) fn prestate_bloat_file(path: u64) -> u64 {
     if prestate_bloat_begin() != 0 {
         return SbErr.Sealed;
     }
@@ -2794,7 +2796,7 @@ var sf_bl_magic: [u8; 8] = "TEMPOSB";
             left = wsub(left, m);
         }
     }
-    syscall6(3, fd, 0, 0, 0, 0, 0);
+    sf_close(fd);
     sf_unmap(buf, SF_BL_BUF);
     sf_unmap(src, SF_BL_IDX);
     sf_unmap(hk, SF_BL_HK);
@@ -2846,14 +2848,14 @@ var sf_cfg_set: SfCfg;
 // format (sb_store_load: 0 ok, else its own error code, SbErr.Format from
 // the stub when the build has no store_load.tl). Either way block 0 keeps
 // the alloc-only root (the alias above). 0, or the error.
-@nondeterministic("opens the genesis state file to read its magic, closes the fd inline, and loads it by its format: depends only on the file's bytes") @span(path, 4096) fn prestate_load_file(path: u64) -> u64 {
+@span(path, 4096) fn prestate_load_file(path: u64) -> u64 {
     let fd = sf_sys_open(path);
     if slt(fd, 0) == 1 {
         return SbErr.Open;
     }
     let m = bufaddr(sf_tb) + 192;
     let g = sf_bl_read(fd, m, 8);
-    syscall6(3, fd, 0, 0, 0, 0, 0);
+    sf_close(fd);
     let dump = 0;
     if g == 8 && st_eq(m, bufaddr(sf_bl_magic), 8) == 1 {
         dump = 1;

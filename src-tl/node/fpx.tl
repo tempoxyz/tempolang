@@ -175,14 +175,14 @@ world fpx_os { clock: fpx_nap; }
 }
 
 // Ends the workers.
-@nondeterministic("SIGKILLs and reaps (wait4) the persistent import workers and clears the pool state: process management, not block results") @total fn fpx_stop() -> u64 {
+@total fn fpx_stop() -> u64 {
     let w = 0;
     while w < fpx_n && w < 64 fuel 64 {
         let pid = imp_px_pid[w];
         if pid != 0 {
-            syscall6(62, pid, 9, 0, 0, 0, 0);
+            imp_px_kill(pid, 9);
             let i = 0;
-            while syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0) == wsub(0, 4) && i < 1048576 fuel 1048576 {
+            while imp_px_wait4(pid, 0) == wsub(0, 4) && i < 1048576 fuel 1048576 {
                 i = i + 1;
             }
             px_gone(w);
@@ -198,7 +198,7 @@ world fpx_os { clock: fpx_nap; }
 
 // Forks the workers over the committer's committed state (between blocks);
 // 1 started.
-@nondeterministic("forks the persistent import workers over shared memory; when fewer start than asked it stops them and blocks run without them, with the same results") fn fpx_start() -> u64 {
+fn fpx_start() -> u64 {
     if fpx_ctl == 0 {
         return 0;
     }
@@ -219,7 +219,7 @@ world fpx_os { clock: fpx_nap; }
     fpx_ppid = nd_getpid();
     w = 0;
     while w < fpx_n && w < PX_MAXW fuel 64 {
-        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        let pid = nd_fork();
         if pid == 0 {
             fpx_worker(w, imp_pdeath_lfd(fpx_ppid));
         }

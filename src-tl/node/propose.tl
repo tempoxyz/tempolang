@@ -2254,7 +2254,7 @@ var vt_n_sel_wait: u64;           // selections that left recent arrivals to the
 }
 // The proposer's world seam (tl0c/det.tl): its sleep, and forking and probing its worker and speculative-build children.
 world propose_os {
-    clock: rcw_nap;
+    clock: rcw_nap, pr_fx_nap;
     spawn: rcw_fork, pr_dk_dead, pr_fx_zgone, pr_fx_spawn;
 }
 // Sleeps ns nanoseconds.
@@ -3822,6 +3822,8 @@ session FxChild {
 var pr_fx_gen: u64;
 var pr_fx_t0: u64;
 var pr_fx_ts: [u8; 16];            // nanosleep's timespec
+// nanosleep(2) for the timespec in pr_fx_ts.
+@total fn pr_fx_nap() -> u64 { return syscall6(35, bufaddr(pr_fx_ts), 0, 0, 0, 0, 0); }
 var vt_n_spec_forks: u64;          // children started
 var vt_n_spec_waits: u64;          // proposals that waited for their child
 var vt_n_spec_lost: u64;           // children that failed or were not waited for
@@ -4150,7 +4152,7 @@ var pr_fx_dd: PrFxDd;                 // 1 (val_glue node_propose): the overlay'
 // 0. With pr_fx_dd its overlay is left to the next call (pr_fx_ps: found by its digest), which
 // node_propose makes after it broadcast the block: the peers start their
 // verification without waiting for the load.
-@nondeterministic("takes the speculative build child's proposal when it matches the parent, view and age, waiting for it (0.2 ms nanosleep) until a monotonic-clock deadline: the proposal's contents depend on timing, validators re-execute it") @span(parent, 32, out, 32) fn pr_fx_take(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
+@span(parent, 32, out, 32) fn pr_fx_take(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     if pr_fx_ps == PrFxPs.Pending {
         let ps = vt_find(pr_fxm() + 136);
         if ps < VT_N && mem_eq(bufaddr(vt_par) + ps * 32, parent, 32) == 1 { return pr_fx_load(ps, parent); }
@@ -4186,7 +4188,7 @@ var pr_fx_dd: PrFxDd;                 // 1 (val_glue node_propose): the overlay'
         while k < 100000000 && load64(h + 8) == 1 && imp_now_ms() < dl fuel 100000000 {
             store64(bufaddr(pr_fx_ts), 0);
             store64(bufaddr(pr_fx_ts) + 8, 200000);         // 0.2 ms
-            syscall6(35, bufaddr(pr_fx_ts), 0, 0, 0, 0, 0);
+            pr_fx_nap();
             pb_fx_pump();                          // TL_BP=1: its parts go out meanwhile
             k = k + 1;
         }
