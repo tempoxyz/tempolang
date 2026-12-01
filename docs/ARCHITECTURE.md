@@ -2958,7 +2958,7 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4829 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
+Halt ratchet: halts_input <= 4804 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
 
 Raised from 4822 to 4829 when the fresh-mmap leaves left @trusted (their failure test became the plain comparison with the -errno range the registry reads): the 7 halts they always had count now (v2l_shm, v2i_shm, v2wd_shm, ur_map_ring and ur_map_sqes halt when the mmap fails, xo_wof when the mmap or its MADV_WIPEONFORK fails); no halt was added, and each says @halts("reason").
 
@@ -2978,9 +2978,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 659 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 635 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 5623 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 5527 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3646,27 +3646,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/dst/rng.tl` | `dst_argv` | calls the argv builtin, which writes at most 64 bytes into dst_abuf ([u8; 64]) |
 | `src-tl/exec/aot_prof.tl` | `ap_env_read` | open, read and close of /proc/self/environ into the 1 MiB ap_eb, at most 1048000 bytes |
 | `src-tl/exec/aot_prof.tl` | `ap_sys` | open, write of ap_ln[0..ap_ll) (ap_ll <= 255) and close of the profile file |
-| `src-tl/exec/blocktest.tl` | `bt_depp` | bt_dep is 0 or the BT_QBUF-byte mmap bt_main made (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_q1p` | bt_q1 is 0 or the BT_QBUF-byte mmap bt_main made (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_q2p` | bt_q2 is 0 or the BT_QBUF-byte mmap bt_main made (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_rbufp` | bt_rbuf is 0 or the BT_RBUF-byte mmap bt_main made (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_mbufp` | bt_mbuf is 0 or the BT_MBUFB-byte mmap bt_main made (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_sbufp` | bt_sbuf is 0 or the BT_SBUF-byte mmap bt_main made (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_bloomp` | bt_bloom is 0 or the 256-byte block bt_main allocated (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_tbloomp` | bt_tbloom is 0 or the 256-byte block bt_main allocated (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_toffp` | bt_toff is 0 or the 8 * BT_MAXTX-byte mmap bt_main made (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_tlenp` | bt_tlen is 0 or the 8 * BT_MAXTX-byte mmap bt_main made (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_roffp` | bt_roff is 0 or the 8 * BT_MAXTX-byte mmap bt_main made (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_rlenp` | bt_rlen is 0 or the 8 * BT_MAXTX-byte mmap bt_main made (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_accp` | bt_acc is 0 or the 8 * BT_MAXBLK-byte mmap bt_main made (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_acclp` | bt_accl is 0 or the 8 * BT_MAXBLK-byte mmap bt_main made (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_curp` | bt_cur is 0 or the H_SIZE-byte header record bt_main allocated (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_headp` | bt_head is 0 or the H_SIZE-byte header record bt_main allocated (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_mbasep` | bt_mbase is 0 or the H_SIZE-byte header record bt_main allocated (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_ringp` | bt_ring is 0 or the 256 * 32-byte block bt_main allocated (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_mzerop` | bt_mzero is 0 or the 64-byte block bt_main allocated (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_bp` | bt_b is 0 or the 4096-byte block bt_main allocated (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_wp` | bt_w is 0 or the 32 * 32-byte block bt_main allocated (its only assignment); halts on 0 |
 | `src-tl/exec/blocktest.tl` | `bt_accb` | bt_acc[a] maps bt_accl[a] bytes (bt_run, the only writer, stores both from one st_hexb span of that length); a < bt_nacc <= BT_MAXBLK and n == bt_accl[a] checked; halts otherwise |
 | `src-tl/exec/blocktest.tl` | `bt_mutb` | bt_mbuf is 0 or the BT_MBUFB-byte mmap bt_main made (its only assignment); bt_mstart..bt_mstart + ml inside it checked; halts otherwise |
 | `src-tl/exec/blocktest.tl` | `bt_rw` | checks s..s + l inside the block rlp [bt_in, bt_in + bt_inl) bt_decode was given (its @span(p, n)), the genesis rlp [bt_gb, bt_gb + bt_gbl) (st_hexb's @span(return, n), bt_genesis its only writer), or an accepted block bt_accb(a) maps; halts otherwise |
@@ -3721,12 +3700,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/forks.tl` | `fk_rt_bufp` | fk_rt_buf[id] is 0 or fk_alloc8(zr_len(id)) from fk_rt_alloc (its only assignment); halts unless n == zr_len(id) and the buffer is there |
 | `src-tl/exec/forks.tl` | `fk_rt_hbp` | fk_rt_hb[id] is 0 or rt_alloc(32) from fk_rt_alloc (its only assignment); halts on 0 |
 | `src-tl/exec/hash.tl` | `w_keccak` | raw stores of the 32-byte digest into the WORD at d |
-| `src-tl/exec/logs.tl` | `lg_h` | lg_heap is 0 or the LG_HEAP-byte mapping lg_init made (its only assignment); halts on 0 |
-| `src-tl/exec/logs.tl` | `lg_t` | lg_tab is 0 or the LG_TABB-byte mapping lg_init made (its only assignment); halts on 0 |
 | `src-tl/exec/logs.tl` | `lg_cp` | passes out + off and lg_h() + h, n bytes each, inside the checked ranges: off + n <= cap and h + n <= LG_HEAP |
 | `src-tl/exec/logs.tl` | `lg_stkw` | cf_stk is 0 or ev_frame_enter's stack base, with 32 * 2048 bytes above it (EV_STKB); halts on cf_stk == 0, t >= 4, j >= 4 or unless 3 + t <= cf_sp <= 1024, so ev_a(2 + t) = cf_stk + 32 * (cf_sp - 3 - t) is a 32-byte slot of that stack |
 | `src-tl/exec/logs.tl` | `lg_rp` | hp + len <= LG_HEAP, checked: the record lies inside lg_h()'s LG_HEAP bytes; halts otherwise |
-| `src-tl/exec/logs.tl` | `lg_o` | lg_out is 0 or the LG_HEAP-byte mapping lg_init made (its only assignment); halts on 0 |
 | `src-tl/exec/node_adapter.tl` | `na_extra` | if_extra..+if_extra_len is the extra-data field of the header import.tl decoded (both set together, before exec_block_end); halts unless l is that length and a non-empty field has a pointer |
 | `src-tl/exec/node_adapter.tl` | `na_np_committee` | node/pc.tl's np_init and the generated committee entry: the np 32-byte keys at a + off of the header's extra data, a zeroed np_tw word as the sender |
 | `src-tl/exec/par_ahead.tl` | `pax_g_tab` | pax_tab is 0 or the nd_shm map pax_init makes (its only assignment) of PAX_REG0 + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0 |

@@ -38,43 +38,36 @@ const LG_HEAP = 1073741824;   // record bytes (mmap'd, touched on use)
 const LG_HEAPW = 134217728;   // LG_HEAP / 8 words
 const LG_RTOP = 1073741800;   // LG_HEAP - 24: past it no record header fits
 const LG_KEEP = 0xffffffffffffffff;   // jpos of an lg_append log
+const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
 
 var lg_ready: u64;
 @capacity(LG_MAX, fatal) var lg_n: u64;
-@range(140737488355328) var lg_tab: u64;    // record offsets, LG_MAX + 1 words
-@range(140737488355328) var lg_heap: u64;
+@span(LG_TABB) @range(140737488355328) var lg_tab: u64;    // record offsets, LG_MAX + 1 words
+@span(LG_HEAP) @range(140737488355328) var lg_heap: u64;
 var lg_hp: u64;     // bytes used
-@range(140737488355328) var lg_out: u64;    // RLP output buffer (mmap'd)
+@span(LG_HEAP) @range(140737488355328) var lg_out: u64;    // RLP output buffer (mmap'd)
 
-const LG_TOP = 140737488355328;   // 2^47: every mapping lies below it
 
 @once fn lg_init() -> u64 {
     if lg_ready == 0 {
         lg_ready = 1;
-        let t = tr_mmap(8 * (LG_MAX + 1));
-        let h = tr_mmap(LG_HEAP);
-        let o = tr_mmap(LG_HEAP);
-        if t >= LG_TOP { rt_fatal(93); return 0; }
-        if h >= LG_TOP { rt_fatal(93); return 0; }
-        if o >= LG_TOP { rt_fatal(93); return 0; }
-        lg_tab = t;
-        lg_heap = h;
-        lg_out = o;
+        lg_tab = tr_mmap(LG_TABB);
+        lg_heap = tr_mmap(LG_HEAP);
+        lg_out = tr_mmap(LG_HEAP);
     }
     return 0;
 }
 
 
-// lg_heap and lg_tab through these: both stay 0 until lg_init maps them (its
-// only assignments), so a call before it halts instead of reaching address 0.
-const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
-@trusted("lg_heap is 0 or the LG_HEAP-byte mapping lg_init made (its only assignment); halts on 0") @span(return, LG_HEAP) fn lg_h() -> u64 {
-    if lg_heap == 0 { rt_fatal(93); return 0; }
+// lg_heap, lg_tab and lg_out through these: each maps them first (lg_init, their
+// only assignments), so no read reaches address 0.
+@span(return, LG_HEAP) fn lg_h() -> u64 {
+    lg_init();
     return lg_heap;
 }
 
-@trusted("lg_tab is 0 or the LG_TABB-byte mapping lg_init made (its only assignment); halts on 0") @span(return, LG_TABB) fn lg_t() -> u64 {
-    if lg_tab == 0 { rt_fatal(93); return 0; }
+@span(return, LG_TABB) fn lg_t() -> u64 {
+    lg_init();
     return lg_tab;
 }
 // Heap bytes and words by offset.
@@ -477,8 +470,8 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
     return lg_item_at(k, out, cap, 0);
 }
 
-@trusted("lg_out is 0 or the LG_HEAP-byte mapping lg_init made (its only assignment); halts on 0") @span(return, LG_HEAP) fn lg_o() -> u64 {
-    if lg_out == 0 { rt_fatal(93); return 0; }
+@span(return, LG_HEAP) fn lg_o() -> u64 {
+    lg_init();
     return lg_out;
 }
 
