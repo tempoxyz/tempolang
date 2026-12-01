@@ -40,7 +40,13 @@ var nbx_np: u64;                   // proposals made
     nb_blk = x4_bkp();
     nb_blk_n = xpp_len;
     if xe_pp_inbuf() == 1 {
-        // TL_PIPE=1: the pipeline's block, in pr_buf (node/pipe.tl pp_redone)
+        // TL_PIPE=1: the pipeline's block is its candidate slot's
+        // (node/pipe.tl pp_seal's vt_keep_slot; pp_redone leaves pr_buf),
+        // copied into pr_buf for the chain's lines
+        let s = vt_find(out);
+        if s < VT_N {
+            pp_xbuf(vt_raw[s], vt_len[s]);
+        }
         nb_blk = pr_buf;
         nb_blk_n = pr_p;
     }

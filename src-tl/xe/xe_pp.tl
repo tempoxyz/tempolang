@@ -715,8 +715,9 @@ fn xe_pp_want() -> u64 {
     return r;
 }
 
-// 1 when the last proposal's block is in pr_buf (pr_p bytes: node/pipe.tl
-// pp_redone), not left to xg_propose (pp_why 0).
+// 1 when the last proposal's block was sealed by node/pipe.tl, not left
+// to xg_propose (pp_why 0): its bytes are its candidate slot's (vt_raw,
+// vt_len of its digest; node/pipe.tl pp_redone leaves pr_buf).
 fn xe_pp_inbuf() -> u64 {
     if pp_prov == PpProv.Xe && pp_why == 0 {
         return 1;

@@ -4,8 +4,9 @@
 # src-tl/xe/xe_pp.tl; the provisional digest carries no root, block N + 1
 # executes while r3 roots N and the sealer Z builds N's receipts root)
 # against TL_XE=4 and TL_XE=4 TL_XE_RSEAL=1, on one bundle built with
-# PIPE_PROPOSE=1 (TL_PIPE unset: xe_pipe.tl's xg_propose, as a build without
-# it). Run from a checkout's root on an m4-metal-large box prepared by
+# PIPE_PROPOSE=1 (TL_PIPE=0, given explicitly on every arm without the
+# pipeline: xe_pipe.tl's xg_propose, as a build without it). Run from a
+# checkout's root on an m4-metal-large box prepared by
 # xe_box.sh setup.
 #   STATE_FILES=xe FULL_R3=1 PIPE_PROPOSE=1 bash scripts/engine/xe_pp_ab.sh pack [BUNDLE]
 #   sudo -E bash scripts/engine/xe_pp_ab.sh run [BUNDLE] [PREFIX]
@@ -25,9 +26,9 @@
 # wait / idle split from psamp's serial-thread samples (serial_states). The
 # r3 wait is what step 3 removes from L.
 # AB=1: only the two arms of the pipeline's A/B, r (A: TL_XE=4
-# TL_XE_RSEAL=1, TL_PIPE unset) and p (B: the same with TL_PIPE=1), as
+# TL_XE_RSEAL=1 TL_PIPE=0) and p (B: the same with TL_PIPE=1), as
 # w1 r1 p1 r2 p2 r3 p3. XE3=1 adds TL_XE=3's pair after each round's, t
-# (TL_XE=3) and q (TL_XE=3 TL_PIPE=1: the same pipeline, the receipts root
+# (TL_XE=3 TL_PIPE=0) and q (TL_XE=3 TL_PIPE=1: the same pipeline, the receipts root
 # on L). EXTRA: VAR=value words appended to every arm's environment. The
 # load is xe_box.sh run's (TPS; for txgen on a second box scripts/storage/load.sh's
 # TXGEN_SSH, TXGEN_NODE_HOST, TXGEN_* and LOAD_ACCOUNTS, from the environment), e.g.
@@ -56,9 +57,9 @@ case $cmd in
     bash scripts/engine/xe_box.sh gate | tee "$SD/results/$P.gate0" || true
     for arm in w1 $ARMS; do
       case $arm in
-        b*) e="$ENV" ;;
-        r*) e="$ENV TL_XE_RSEAL=1" ;;
-        t*) e="$ENV3" ;;
+        b*) e="$ENV TL_PIPE=0" ;;
+        r*) e="$ENV TL_XE_RSEAL=1 TL_PIPE=0" ;;
+        t*) e="$ENV3 TL_PIPE=0" ;;
         q*) e="$ENV3 TL_PIPE=1" ;;
         *) e="$ENV TL_XE_RSEAL=1 TL_PIPE=1" ;;
       esac

@@ -729,14 +729,18 @@ fn pp_attach(p: Posted) -> Attached {
         }
         let de = 1;
         if len <= PR_CAP {
-            // the header alone is read (node/codec.tl dec_lazy)
-            let dl = dec_lazy;
-            dec_lazy = 1;
-            de = vt_decode(pp_xbytes(len), len);
-            dec_lazy = dl;
+            // the header alone decoded (node/voter.tl vt_decode_hdr: pool
+            // slot 0, no transaction walked) and its digest the keccak of
+            // its bytes, as vt_node_block_ahead reads one
+            let bn = len;
+            let bk = pp_xbytes(bn);
+            de = vt_decode_hdr(bk, bn);
+            if de == 0 {
+                keccak256(mem_sl(bk, bn, wsub(vt_dh_p, bk), vt_dh_n), vt_dh_n, bufaddr(imp_hash));
+            }
         }
         if de == 0 {
-            let hdr = fld(0, 0);
+            let hdr = 0;
             let e = imp_header_alone(hdr);
             if e == 0 && imp_have_parent == 1 {
                 e = imp_header_parent(hdr);
@@ -1125,19 +1129,29 @@ fn pp_flush() -> u64 {
         }
     }
     // the sealed block's bytes for the caller (the next block's seal
-    // replaced pr_buf), the state back at the tip as after a build
+    // replaced pr_buf), the state back at the tip as after a build: for
+    // xe's provider as xe_seal_block leaves it (vt_rewind_lazy: the sealed
+    // overlays' records left applied, since the next call builds on the
+    // block posted now and the finalization starts from there), not homed
+    // with the tip decoded whole at every call
     pp_redone(out, q);
-    vt_rewind();
+    if pp_prov == PpProv.Xe {
+        vt_rewind_lazy();
+    } else {
+        vt_rewind();
+    }
     vt_propose_code = 0;
     vt_n_propose = wadd(vt_n_propose, 1);
     return 1;
 }
 
-// pr_buf, pr_p, pr_nsel and pr_gas: the block at out (slot q).
+// pr_buf, pr_p, pr_nsel and pr_gas: the block at out (slot q). xe's
+// provider leaves pr_buf: its block is read from its candidate slot
+// (vt_raw), which pp_seal's vt_keep_slot wrote, not copied a second time.
 @span(out, 32) fn pp_redone(out: u64, q: u64) -> u64 {
     let r = pp_r(q);
     let s = vt_find(out);
-    if s < VT_N {
+    if s < VT_N && pp_prov != PpProv.Xe {
         pp_xbuf(vt_raw[s], vt_len[s]);
     }
     pr_nsel = pp_ns[r];
