@@ -3271,14 +3271,16 @@ tl0c/cost.tl, so a change that grows one past its budget does not compile;
 docs/TYPES_LEDGER.md, "proofs to speed"; set when the leader's per-transaction
 helpers, xe_tx1 and xe_batch were budgeted).
 
-Determinism ratchet: deterministic >= 210584 function lines (tl0c/det.tl:
+Determinism ratchet: deterministic >= 236372 function lines (tl0c/det.tl:
 functions of `@deterministic` files and functions, less the world's seam
 functions and the escaped ones; docs/HILLCLIMB.md, "Implemented:
 determinism" and "Default on: node/, exec/, store/, xe/"; raised from 24021
 when the rule became the default in node/, exec/, store/ and xe/: 210,584 of
-437,362 function lines, 48.1%).
+437,362 function lines, 48.1%). Raised to 233,254 when sched_yield joined the hints that keep
+memory (the TL_PAR workers, the warm builder's idle wait and fpx lost their
+escapes) and net/bparts.tl was marked; the escape ratchet fell to 3,503 then.
 
-Determinism scope: consensus proto world node exec store xe (tl0c/det.tl:
+Determinism scope: consensus proto world net node exec store xe (tl0c/det.tl:
 every .tl file of these directories but their drivers/ that has functions
 carries `@deterministic;` or `@nondeterministic("why");`, so the rule
 applies to every function there unless a reason says why not;
@@ -3288,13 +3290,17 @@ the count at 0, so a new file is checked by default).
 Determinism scope ratchet: det_unmarked <= 0 files (the scope's files
 without either marker; scripts/meter.d/det.sh lists them as detunmarked).
 
-Determinism escape ratchet: det_escaped <= 4131 function lines (the lines of
+Determinism escape ratchet: det_escaped <= 3503 function lines (the lines of
 `@nondeterministic("why")` functions and of escaped files under src-tl: 51
 functions and net/p2p_fetch.tl when it was set; it only goes down, in the
 push that narrows an escape into a seam; the warm-build post's claim took it
 to 4232 for a while, until imp_wm_hand's checks and its payload writes moved
 out into checked code, node/import.tl imp_wm_fit and imp_wm_fill, leaving
 only the handshake with the other builder escaped: 4131 measured then).
+
+Off the consensus path: node/rpc_*.tl node/val_harness.tl exec/statetest.tl exec/blocktest.tl net/p2p_fetch.tl (the JSON-RPC server and its workers, the follower's block fetcher over devp2p, the validator's metrics and faucet harness, and the statetest and blocktest commands: they answer clients, report, or run fixtures, and no block, state, receipt or vote is computed in them; scripts/meter.d/det.sh leaves them out of the consensus path's share).
+
+Determinism consensus ratchet: det_consensus_gap <= 1143 lines (function lines of consensus-path files, the determinism scope's files but drivers/ and those the line above names, that are neither deterministic nor a seam's: escaped functions and files; it only goes down, to 0, when every consensus-path line is checked; scripts/meter.d/det.sh's detgap lines name the files, its detcons lines give the share per directory).
 
 Units ratchet: units_typed >= 1092 declarations (the domain-named globals, parameters and results of node/, exec/, store/, xe/, consensus/ and net/ that carry a unit: scripts/meter.d/units.sh, "Domain units by default"). Raise it as coverage grows.
 

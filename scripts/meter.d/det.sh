@@ -10,10 +10,32 @@
 # ratchet: det_unmarked <= 0" (its directories are the "Determinism scope:"
 # line's; a file there but under drivers/ that has functions and neither
 # @deterministic; nor @nondeterministic("why"); is unmarked).
+#
+# The consensus path: the scope's files but drivers/ and the files the
+# "Off the consensus path:" line names (shell patterns under src-tl/, such
+# as node/rpc_*.tl). Its gap is every function line there that is neither
+# deterministic nor the world's (a seam function): escaped functions and
+# files, unmarked files. "Determinism consensus ratchet: det_consensus_gap
+# <= N" only goes down; at 0 every consensus-path line is checked.
+# detcons lines give the share per directory, deterministic over function
+# lines less seams.
 set -eu
 scope=$(sed -n 's/^Determinism scope: \([a-z0-9 ]*\)(.*/\1/p' docs/ARCHITECTURE.md | head -1)
-awk -v SCOPE="$scope" '
+off=$(sed -n 's/^Off the consensus path: \([a-z0-9_ ./*]*\)(.*/\1/p' docs/ARCHITECTURE.md | head -1)
+# every metered file an off-path pattern names (set -f: the patterns are
+# matched here, not by the shell)
+: > "$METER_DIR/detoff"
+while read -r f; do
+    r=${f#src-tl/}
+    set -f
+    for p in $off; do
+        case $r in $p) echo "$f" >> "$METER_DIR/detoff"; break ;; esac
+    done
+    set +f
+done < "$METER_DIR/files"
+awk -v SCOPE="$scope" -v OFF="$off" '
 function pct(a, b) { return b ? sprintf("%.1f%%", 100 * a / b) : "-" }
+FILENAME ~ /detoff$/ { isoff[$1] = 1; next }
 /^F / { f = $2; d = f; sub(/^src-tl\//, "", d); if (d ~ /\//) sub(/\/.*/, "", d); else d = "(top)"; next }
 /^C / { n = $2 + $4 + $6; fl = n; tot[d] += n; N += n; next }
 /^D / {
@@ -24,6 +46,12 @@ function pct(a, b) { return b ? sprintf("%.1f%%", 100 * a / b) : "-" }
     SL += $6
     # the scope: every file there but drivers/ with functions has a mode
     if ((" " SCOPE " ") ~ (" " d " ") && f !~ /\/drivers\// && $7 == 0 && fl > 0) { printf "detunmarked %s\n", f; U++ }
+    # the consensus path: its deterministic lines and its gap
+    if ((" " SCOPE " ") ~ (" " d " ") && f !~ /\/drivers\// && !(f in isoff)) {
+        g = fl - $6 - $2
+        cd[d] += $2; cg[d] += g; CD += $2; CG += g
+        if (g > 0) printf "detgap %s %d\n", f, g
+    }
     next
 }
 END {
@@ -31,5 +59,8 @@ END {
     close("LC_ALL=C sort")
     printf "meter deterministic %d lines %s of function lines (seams %d lines)\n", DD, pct(DD, N), SL
     printf "meter det_escaped %d lines escaped: %d files, %d functions\n", XL, E, EF
+    for (k in cd) printf "detcons %s deterministic %d of %d (%s)\n", k, cd[k], cd[k] + cg[k], pct(cd[k], cd[k] + cg[k]) | "LC_ALL=C sort"
+    close("LC_ALL=C sort")
+    printf "meter det_consensus_gap %d lines on the consensus path not checked deterministic (%s checked; off the path: %s)\n", CG, pct(CD, CD + CG), OFF
     printf "meter det_unmarked %d files in the determinism scope (%s) without @deterministic; or @nondeterministic\n", U, SCOPE
-}' "$METER_DIR/raw"
+}' "$METER_DIR/detoff" "$METER_DIR/raw"
