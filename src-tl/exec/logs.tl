@@ -200,7 +200,7 @@ var lg_hp: u64;     // bytes used
         lg_sb(d + i, span_ld8(data, n, i));
         i = i + 1;
     }
-    if tr_on == 1 && keep == 0 {
+    if tr_on == TrOn.On && keep == 0 {
         let rl = 44 + 32 * ntop + n;
         tr_log(ln, lg_rp(hp, rl), rl);    // trace.tl
     }

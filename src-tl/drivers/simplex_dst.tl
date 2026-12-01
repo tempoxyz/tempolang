@@ -311,7 +311,7 @@ fn dbroadcast(from: u64, kind: u64, v: u64, parent: u64, blk: u64) -> u64 {
 
 // Check voter j's outbound votes against model node j, then send them.
 @pre(j < N) fn dprocess(j: u64) -> u64 {
-    kmode = 1;
+    kmode = Kmode.Local;
     kself = j;
     let o = 0;
     while o < sx_ob_n fuel SX_OBMAX {
@@ -534,7 +534,7 @@ fn dcrash() -> u64 {
         return 0;
     }
     sx_restore(dnow);
-    kmode = 1;
+    kmode = Kmode.Local;
     kself = j;
     if node_enabled(j, K_CRASH, 0) == 1 {
         node_apply(j, K_CRASH, 0);
@@ -580,7 +580,7 @@ fn dcrash() -> u64 {
     proto_setup(views, seed % 4, 0);
     proto_reset();
     crash_max = 1000;
-    kmode = 1;
+    kmode = Kmode.Local;
     let x = 0;
     while x < 17600 fuel 17600 {
         r_notar[x] = 0;

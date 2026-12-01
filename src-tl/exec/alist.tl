@@ -43,8 +43,22 @@ var al_ready: u64;
 @range(140737488355328) var al_kht: u64;        // AL_KHT u64: index + 1
 @range(140737488355328) var al_x: u64;          // AL_XMAX x 20
 @capacity(AL_XMAX, drop) var al_xn: u64;
-var al_full: u64;
-var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
+// The access list hit a cap (Full) or has room (Room).
+machine AlFull {
+    Room, Full;
+    Room -> Full;
+    Full -> Full;
+    * -> Room;
+}
+var al_full: AlFull;
+// The fork's built-in precompiles are excluded from the list (Excluded) or
+// listed like any address (Listed).
+machine AlPre {
+    Listed, Excluded;
+    * -> Excluded;
+    * -> Listed;
+}
+var al_pre: AlPre;        // 1: the fork's built-in precompiles are excluded
 @range(140737488355328) var al_t: u64;          // 64 scratch
 
 @once @total fn al_init() -> u64 {
@@ -138,8 +152,8 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     al_an = 0;
     al_kn = 0;
     al_xn = 0;
-    al_full = 0;
-    al_pre = 1;
+    al_full = AlFull.Room;
+    al_pre = AlPre.Excluded;
     return 0;
 }
 
@@ -193,7 +207,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
             }
             let i = al_an;
             if i >= AL_AMAX {
-                al_full = 1;
+                al_full = AlFull.Full;
                 return AL_AMAX;
             }
             let k = 0;
@@ -234,7 +248,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
         if e == 0 {
             let j = al_kn;
             if j >= AL_KMAX {
-                al_full = 1;
+                al_full = AlFull.Full;
                 return 0;
             }
             let k = 0;
@@ -284,7 +298,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
         }
         i = i + 1;
     }
-    if al_pre == 0 {
+    if al_pre == AlPre.Listed {
         return 0;
     }
     let z = 0;

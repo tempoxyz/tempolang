@@ -625,7 +625,7 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
 @total @span(aw, 32) fn np_acct_warm(aw: u64) -> u64 {
     let f = sx_lookup(aw);
     if f == 0 {
-        if tp_pcw_on == 1 && tp_pcw_is_s(aw) == 1 {
+        if tp_pcw_on == TpPcw.On && tp_pcw_is_s(aw) == 1 {
             return 1;
         }
         return 0;

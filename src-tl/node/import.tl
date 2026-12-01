@@ -6874,19 +6874,19 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     let env = imp_block_env(hdr);
     // BLOCKHASH(number - 1): the parent hash the header names (checked
     // against the head by imp_header_parent when there is one).
-    tp_bh_guard = 0;
-    na_bh_nohist = 0;
+    tp_bh_guard = TpBhGuard.Off;
+    na_bh_nohist = NaBhHist.Hist;
     if imp_b_defer == 1 {
-        na_bh_nohist = 1;
-        tp_bh_guard = 1;
+        na_bh_nohist = NaBhHist.NoHist;
+        tp_bh_guard = TpBhGuard.On;
         if imp_b_preal != 0 {
             mem_copy(env + BE_PARENT_HASH, imp_b_preal, 32);
-            tp_bh_guard = 0;
+            tp_bh_guard = TpBhGuard.Off;
         }
     }
-    tp_bh_hit = 0;
+    tp_bh_hit = TpBhHit.Miss;
     let num = imp_u(hdr, I_NUMBER);
-    if num > 0 && tp_bh_guard == 0 {
+    if num > 0 && tp_bh_guard == TpBhGuard.Off {
         if_bh_put(num - 1, env + BE_PARENT_HASH);
     }
     if_bh_miss = 0;
@@ -7136,8 +7136,8 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     if exec_block_end(env) != IfRes.Ok {
         return ImpErr.UnavExec;
     }
-    if if_bh_miss == 1 || tp_bh_hit == 1 {
-        tp_bh_guard = 0;
+    if if_bh_miss == 1 || tp_bh_hit == TpBhHit.Hit {
+        tp_bh_guard = TpBhGuard.Off;
         return ImpErr.UnavExec;           // BLOCKHASH of a block the ring lacks
     }
     // one step on (the store's begin and the execution's calls may move
@@ -7153,7 +7153,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     if imp_build == 1 && imp_b_defer == 1 {
         imp_b_gas = imp_gas_sum;
         imp_trie_open = 0;
-        tp_bh_guard = 0;
+        tp_bh_guard = TpBhGuard.Off;
         mem_copy(imp_b_rroot, imp_empty_root, 32);
         mem_copy(imp_root, imp_empty_root, 32);
         imp_b_root_us = 0;

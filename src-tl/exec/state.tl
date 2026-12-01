@@ -87,7 +87,13 @@ var sx_gen: u64;           // bumped by sx_reset: code addresses are stable with
 // one loaded later). sx_dfull (the first transaction after sx_dl_on) makes
 // the next boundaries scan everything, as do builds without sx_dl_on.
 var sx_lists: u64;
-var sx_dfull: u64;
+// The dirty lists overflowed (Full) or hold every change (Room).
+machine SxDfull {
+    Room, Full;
+    * -> Full;
+    * -> Room;
+}
+var sx_dfull: SxDfull;
 var sx_dser: u64;
 var sx_dla: u64;
 var sx_dlam: u64;
@@ -168,7 +174,7 @@ fn sx_dl_on() -> u64 {
     sx_dln = 0;
     sx_dlen = 0;
     sx_nln = 0;
-    sx_dfull = 1;
+    sx_dfull = SxDfull.Full;
     sx_lists = 1;
     return 0;
 }
@@ -216,7 +222,7 @@ fn sx_dl_on() -> u64 {
     sx_dser = wadd(sx_dser, 1);
     sx_dln = 0;
     sx_dlen = 0;
-    sx_dfull = 0;
+    sx_dfull = SxDfull.Room;
     return 0;
 }
 
@@ -1525,7 +1531,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 
 @ensures(result == 0 && jr_n == 0 && sx_refund == 0)
 @halts("unreviewed") fn sx_tx_begin() -> u64 {
-    if sx_lists == 1 && sx_dfull == 0 {
+    if sx_lists == 1 && sx_dfull == SxDfull.Room {
         let q = 0;
         let dn = sx_dln;
         while q < dn fuel SX_MAXA {
@@ -1589,10 +1595,10 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 }
 
 @ensures(result == 0 && jr_n == 0) fn sx_tx_end() -> u64 {
-    if tr_on == 1 {
+    if tr_on == TrOn.On {
         sx_h_tr_pre();               // trace.tl
     }
-    if sx_lists == 1 && sx_dfull == 0 {
+    if sx_lists == 1 && sx_dfull == SxDfull.Room {
         let q = 0;
         while q < sx_dln && q < SX_MAXA fuel SX_MAXA {
             let x = sx_dla_at(q);
@@ -1616,7 +1622,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
         sx_tclear();
         jr_n = 0;
         sx_sidx_due();
-        if tr_on == 1 {
+        if tr_on == TrOn.On {
             sx_h_tr_post();
         }
         return 0;
@@ -1641,7 +1647,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     sx_tclear();
     jr_n = 0;
     sx_sidx_due();
-    if tr_on == 1 {
+    if tr_on == TrOn.On {
         sx_h_tr_post();
     }
     return 0;

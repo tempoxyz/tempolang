@@ -65,7 +65,13 @@ var tp_miss: u64;         // 1: state.tl misses load from state_* (node adapter)
 // deletes it). tp_cur: the slot / entry the iface is asked to load.
 @range(1) var tp_load_failed: u64;
 var tp_live_empty: u64;
-var tp_warming: u64;
+// A warm-only pass with no lazy-load retry (Warming) or the run (Run).
+machine TpWarm {
+    Run, Warming;
+    Run -> Warming;
+    Warming -> Run | Warming;
+}
+var tp_warming: TpWarm;
 var tp_blobfee_fixed: u64;   // 1: ev_blobfee is set per block by the embedder (tx.tl keeps it)
 var tp_cur: u64;
 var tp_apend: [u8; 65536];   // SX_MAXA
@@ -244,18 +250,31 @@ fn tp_wbb_alloc() -> u64 {
 // (0x0000F90827F1C53a10cb7A02335B175320002935, whose newest slot holds
 // the provisional parent hash) sets tp_bh_hit, and the node treats the
 // block as unavailable (built again once the hash is known).
-var tp_bh_guard: u64;
-var tp_bh_hit: u64;
+// a load of the EIP-2935 history account is guarded (On) or not (Off).
+machine TpBhGuard {
+    Off, On;
+    * -> Off;
+    Off -> On;
+}
+var tp_bh_guard: TpBhGuard;
+// A guarded history load happened (Hit) or not (Miss).
+machine TpBhHit {
+    Miss, Hit;
+    Miss -> Hit;
+    Hit -> Hit;
+    * -> Miss;
+}
+var tp_bh_hit: TpBhHit;
 
 fn tp_bh_acct(a20: u64) -> u64 {
     if load64(a20) == 0x3ac5f12708f90000 && load64(a20 + 8) == 0x53175b33027acb10 && load64(a20 + 12) == 0x3529002053175b33 {
-        tp_bh_hit = 1;
+        tp_bh_hit = TpBhHit.Hit;
     }
     return 0;
 }
 
 @span(addr20, 20, bal32, 32, codehash32, 32) fn tp_if_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
-    if tp_bh_guard == 1 {
+    if tp_bh_guard == TpBhGuard.On {
         tp_bh_acct(addr20);
     }
     return state_account(addr20, bal32, codehash32);
@@ -359,7 +378,7 @@ fn tp_cc_set(i: u64, h32: u64) -> u64 {
     }
     let c = tp_cc_ptr(i);
     let st = tp_if_cc(addr20, c);
-    if px_rec == 1 {
+    if px_rec == PxRec.Rec {
         px_r_cc(addr20, st, c);
     }
     if st != IfRes.Ok {
@@ -857,9 +876,22 @@ fn tp_op_ef() -> u64 {
 // Loading all of them recorded as many account reads a transaction (a
 // third of a transfer's record) and cost a worker as much again as the
 // transfer, since every recorded transaction starts on emptied caches.
-var tp_pcw_on: u64;
+// the precompile warm list is armed (On) or not (Off).
+machine TpPcw {
+    Off, On;
+    Off -> On;
+    On -> On;
+    * -> Off;
+}
+var tp_pcw_on: TpPcw;
 var tp_pcw_n: u64;                   // precompiles 1 ..= n
-var tp_pcw_hi: u64;                  // and 0x100
+// The precompile warm list holds 0x100 (Yes) or not (No).
+machine TpPcwHi {
+    No, Yes;
+    * -> No;
+    No -> Yes;
+}
+var tp_pcw_hi: TpPcwHi;                  // and 0x100
 
 @trusted("passes state.tl's 32-byte address cell i (i < SX_MAXA)") @pre(i < SX_MAXA) fn tp_pcw_is(i: u64) -> u64 {
     return tp_pcw_is_s(sx_addr + 32 * i);
@@ -873,7 +905,7 @@ var tp_pcw_hi: u64;                  // and 0x100
     if a >= 1 && a <= tp_pcw_n {
         return 1;
     }
-    if a == 256 && tp_pcw_hi == 1 {
+    if a == 256 && tp_pcw_hi == TpPcwHi.Yes {
         return 1;
     }
     return 0;
@@ -884,13 +916,13 @@ fn tp_warm_precompiles(fork: u64) -> u64 {
     let pw = tp_tw(14);
     let p = 1;
     let pn = pc_count(f);            // pc_count sets pc_fork: the same each call
-    if px_rec == 1 {
+    if px_rec == PxRec.Rec {
         tp_pcw_n = pn;
-        tp_pcw_hi = 0;
+        tp_pcw_hi = TpPcwHi.No;
         if pc_is_precompile(256, f) {
-            tp_pcw_hi = 1;
+            tp_pcw_hi = TpPcwHi.Yes;
         }
-        tp_pcw_on = 1;
+        tp_pcw_on = TpPcw.On;
         // the precompiles the cache already holds (tp_pcw_is's addresses
         // 1..pn and 256), each looked up rather than every cached account
         // visited per transaction (#214's class)
@@ -900,7 +932,7 @@ fn tp_warm_precompiles(fork: u64) -> u64 {
             if q == pn + 1 {
                 a = 256;
             }
-            if q <= pn || tp_pcw_hi == 1 {
+            if q <= pn || tp_pcw_hi == TpPcwHi.Yes {
                 w_set64(pw, a);
                 let s1 = sx_lookup(pw);
                 if s1 != 0 && s1 <= SX_MAXA {
@@ -1248,16 +1280,37 @@ enum PxKind {
     End,
 }
 
-var px_rec: u64;          // recording this tx (worker)
+// A TL_PAR worker is recording this tx (Rec) or not (Off).
+machine PxRec {
+    Off, Rec;
+    Off -> Rec | Off;
+    Rec -> Off | Rec;
+}
+var px_rec: PxRec;          // recording this tx (worker)
 var px_div: u64;          // writes are recorded, not passed to the node
 var px_keep: u64;         // worker under sender affinity: passed on as well
 @range(140737488355328) var px_buf: u64;
 var px_cap: u64;
 var px_pos: u64;
-var px_bad: u64;          // the record cannot be replayed (full, soft load, read after a write)
+// The record cannot be replayed (Bad) or can (Ok).
+machine PxBad {
+    Ok, Bad;
+    Ok -> Bad;
+    Bad -> Bad;
+    * -> Ok;
+}
+var px_bad: PxBad;          // the record cannot be replayed (full, soft load, read after a write)
 var px_nw: u64;           // writes recorded in this tx
 var px_fee: u64;          // inside a fee window
-var px_famt: u64;         // a fee window amount was 2^192 or more
+// A fee window amount was 2^192 or more, or no room was left (Over), or none
+// was (Ok).
+machine PxFamt {
+    Ok, Over;
+    Ok -> Over;
+    Over -> Over;
+    * -> Ok;
+}
+var px_famt: PxFamt;         // a fee window amount was 2^192 or more
 var px_ser: u64;          // this tx's serial for px_ef
 @range(140737488355328) var px_ef: u64;   // SX_MAXS words: per storage entry: px_ser << 3 | 1 touched in a fee or delta window | 2 outside | 4 in a delta window
 @range(140737488355328) var px_dt: u64;   // delta-window slots (px_drow), then two scratch words
@@ -1277,7 +1330,7 @@ const TP_SXAB = 524288;     // 8 * SX_MAXA
 
 fn px_room(n: u64) -> u64 {
     if tp_add(px_pos, n) > px_cap {
-        px_bad = 1;
+        px_bad = PxBad.Bad;
         return 0;
     }
     return 1;
@@ -1345,18 +1398,18 @@ fn px_dt_alloc() -> u64 {
     px_buf = buf;
     px_cap = cap;
     px_pos = 0;
-    px_bad = 0;
+    px_bad = PxBad.Ok;
     px_nw = 0;
     px_fee = 0;
-    px_famt = 0;
+    px_famt = PxFamt.Ok;
     px_ser = wadd(px_ser, 1);
     px_nd = 0;
     px_np = 0;
     px_nu = 0;
     px_dt_alloc();
     tp_wbb_alloc();
-    tp_pcw_on = 0;
-    px_rec = 1;
+    tp_pcw_on = TpPcw.Off;
+    px_rec = PxRec.Rec;
     if px_keep > 1 {
         rt_fatal(99); return 0;
     }
@@ -1367,14 +1420,14 @@ fn px_dt_alloc() -> u64 {
 // Ends the record: its length, or 0 when it cannot be replayed. Marks the
 // additive storage reads.
 fn px_end() -> u64 {
-    px_rec = 0;
-    tp_pcw_on = 0;
+    px_rec = PxRec.Off;
+    tp_pcw_on = TpPcw.Off;
     px_div = 0;
     if px_room(8) == 0 {
         return 0;
     }
     px_u(PxKind.End);
-    if px_bad == 1 {
+    if px_bad == PxBad.Bad {
         return 0;
     }
     let p = 0;
@@ -1392,7 +1445,7 @@ fn px_end() -> u64 {
                 rt_fatal(99); return 0;
             }
             let f = span_ld64(px_efg(), SX_MAXS, se);
-            @ignore("a stored status word compared with Ok, not a call's failure") if (f >> 3) == px_ser && (f & 3) == 1 && px_famt == 0 && span_ld64(a, 19, 9) == IfRes.Ok {
+            @ignore("a stored status word compared with Ok, not a call's failure") if (f >> 3) == px_ser && (f & 3) == 1 && px_famt == PxFamt.Ok && span_ld64(a, 19, 9) == IfRes.Ok {
                 if px_np != 0 && px_prow(a + 16, a + 40) != 0 {
                     if (f & 4) != 0 && px_pneed(a + 16, a + 40, a + 80, a + 120) == 1 {
                         span_st64(a, 19, 14, 3);
@@ -1510,13 +1563,13 @@ const PX_DMAX = 16;
 }
 
 @span(a20, 20, k32, 32) fn px_dval(a20: u64, k32: u64, x: u64) -> u64 {
-    if px_rec == 0 {
+    if px_rec == PxRec.Off {
         return 0;
     }
     let r = px_drow(a20, k32);
     if r == 0 {
         if px_nd == PX_DMAX {
-            px_famt = 1;          // no room: no gains replayed in this tx
+            px_famt = PxFamt.Over;          // no room: no gains replayed in this tx
             return 0;
         }
         r = px_dt + PX_DROW * px_nd;
@@ -1534,7 +1587,7 @@ const PX_DMAX = 16;
 // A check that the slot's word v is at least word m, writing nothing: the
 // slot took the value v - m as far as the check is concerned.
 @span(a20, 20, k32, 32) fn px_dcheck(a20: u64, k32: u64, v: u64, m: u64) -> u64 {
-    if px_rec == 0 {
+    if px_rec == PxRec.Off {
         return 0;
     }
     if w_lt(v, m) {
@@ -1546,7 +1599,7 @@ const PX_DMAX = 16;
 }
 
 @span(a20, 20, k32, 32) fn px_dfail(a20: u64, k32: u64) -> u64 {
-    if px_rec == 0 {
+    if px_rec == PxRec.Off {
         return 0;
     }
     let z = px_dt + PX_DROW * PX_DMAX;
@@ -1614,13 +1667,13 @@ const PX_PTB = 1056;        // PX_PROW * PX_PMAX + 96
 }
 
 @span(a20, 20, k32, 32) fn px_pval(a20: u64, k32: u64, hi: u64, lo: u64) -> u64 {
-    if px_rec == 0 {
+    if px_rec == PxRec.Off {
         return 0;
     }
     let r = px_prow(a20, k32);
     if r == 0 {
         if px_np == PX_PMAX {
-            px_famt = 1;          // no room: no gains replayed in this tx
+            px_famt = PxFamt.Over;          // no room: no gains replayed in this tx
             return 0;
         }
         r = px_pt + PX_PROW * px_np;
@@ -1641,7 +1694,7 @@ const PX_PTB = 1056;        // PX_PROW * PX_PMAX + 96
 
 // A check that the slot's high half hi is at least word m, writing nothing.
 @span(a20, 20, k32, 32) fn px_pcheck(a20: u64, k32: u64, hi: u64, m: u64) -> u64 {
-    if px_rec == 0 {
+    if px_rec == PxRec.Off {
         return 0;
     }
     let r = px_prow(a20, k32);
@@ -1657,7 +1710,7 @@ const PX_PTB = 1056;        // PX_PROW * PX_PMAX + 96
 }
 
 @span(a20, 20, k32, 32) fn px_pfail(a20: u64, k32: u64) -> u64 {
-    if px_rec == 0 {
+    if px_rec == PxRec.Off {
         return 0;
     }
     let z = px_pt + PX_PROW * PX_PMAX;
@@ -1758,7 +1811,7 @@ const PX_UMAX = 8;
     let j = px_ui(a20, k32);
     if j == 0 {
         if px_nu == PX_UMAX {
-            px_famt = 1;          // no room: no gains replayed in this tx
+            px_famt = PxFamt.Over;          // no room: no gains replayed in this tx
             return 0;
         }
         let r = px_ut + PX_UROW * px_nu;
@@ -1774,7 +1827,7 @@ const PX_UMAX = 8;
 const PX_ONES64 = 18446744073709551615;
 
 @span(a20, 20, k32, 32) fn px_ucheck(a20: u64, k32: u64, old: u64, amount: u64, cap: u64) -> u64 {
-    if px_rec == 0 {
+    if px_rec == PxRec.Off {
         return 0;
     }
     let j = px_unew(a20, k32);
@@ -1796,7 +1849,7 @@ const PX_ONES64 = 18446744073709551615;
 }
 
 @span(a20, 20, k32, 32) fn px_ufail(a20: u64, k32: u64) -> u64 {
-    if px_rec == 0 {
+    if px_rec == PxRec.Off {
         return 0;
     }
     let j = px_unew(a20, k32);
@@ -1833,15 +1886,15 @@ const PX_ONES64 = 18446744073709551615;
 
 // a fee window adds or subtracts the word w
 @span(w, 32) fn px_fee_amt(w: u64) -> u64 {
-    if px_rec == 1 && w_ld(w, 3) != 0 {
-        px_famt = 1;
+    if px_rec == PxRec.Rec && w_ld(w, 3) != 0 {
+        px_famt = PxFamt.Over;
     }
     return 0;
 }
 
 @span(a20, 20) @total fn px_exists(a20: u64) -> u64 {
     let x = tp_if_exists(a20);
-    if px_rec == 1 {
+    if px_rec == PxRec.Rec {
         px_r_ans(PxKind.RExists, a20, x);
     }
     return x;
@@ -1849,7 +1902,7 @@ const PX_ONES64 = 18446744073709551615;
 
 @span(a20, 20) fn px_rhead(k: PxKind, a20: u64, n: u64) -> u64 {
     if px_nw != 0 {
-        px_bad = 1;
+        px_bad = PxBad.Bad;
     }
     if px_room(n) == 0 {
         return 0;
@@ -1875,7 +1928,7 @@ const PX_ONES64 = 18446744073709551615;
 @span(a20, 20, k32, 32, v32, 32) fn px_r_slot(e: u64, a20: u64, k32: u64, st: u64, v32: u64) -> u64 {
     px_touch(e);
     if px_nw != 0 {
-        px_bad = 1;
+        px_bad = PxBad.Bad;
     }
     if px_room(160) == 1 {
         px_u(PxKind.RSlot);
@@ -1918,7 +1971,7 @@ const PX_ONES64 = 18446744073709551615;
 
 // tp_write_back's node writes, through the record when px_rec is on
 @span(a20, 20) @pre(a20 < TP_ADDR_MAX) fn px_destroy(a20: u64) -> u64 {
-    if px_rec == 1 {
+    if px_rec == PxRec.Rec {
         px_whead(PxKind.WDestroy, a20, 32);
     }
     if px_div == 1 {
@@ -1929,7 +1982,7 @@ const PX_ONES64 = 18446744073709551615;
 }
 
 @span(a20, 20, code, n) @pre(a20 < TP_ADDR_MAX) fn px_set_code(a20: u64, code: u64, n: u64) -> u64 {
-    if px_rec == 1 && px_whead(PxKind.WCode, a20, tp_add(48, n)) == 1 {
+    if px_rec == PxRec.Rec && px_whead(PxKind.WCode, a20, tp_add(48, n)) == 1 {
         px_u(n);
         px_b(code, n);
     }
@@ -1941,7 +1994,7 @@ const PX_ONES64 = 18446744073709551615;
 }
 
 @span(a20, 20, bal32, 32, ch32, 32) @pre(a20 < TP_ADDR_MAX) fn px_set_account(a20: u64, nonce: Nonce, bal32: u64, ch32: CodeHash) -> u64 {
-    if px_rec == 1 && px_whead(PxKind.WAcct, a20, 112) == 1 {
+    if px_rec == PxRec.Rec && px_whead(PxKind.WAcct, a20, 112) == 1 {
         px_u(nonce);
         px_b(bal32, 32);
         px_b(ch32, 32);
@@ -1955,7 +2008,7 @@ const PX_ONES64 = 18446744073709551615;
 }
 
 @span(a20, 20, h32, 32) @pre(a20 < TP_ADDR_MAX) fn px_set_cc(a20: u64, h32: u64) -> u64 {
-    if px_rec == 1 && px_whead(PxKind.WCc, a20, 64) == 1 {
+    if px_rec == PxRec.Rec && px_whead(PxKind.WCc, a20, 64) == 1 {
         px_b(h32, 32);
     }
     if px_div == 1 {
@@ -1966,7 +2019,7 @@ const PX_ONES64 = 18446744073709551615;
 }
 
 @span(a20, 20, k32, 32, v32, 32) @pre(a20 < TP_ADDR_MAX) fn px_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
-    if px_rec == 1 && px_whead(PxKind.WSlot, a20, 104) == 1 {
+    if px_rec == PxRec.Rec && px_whead(PxKind.WSlot, a20, 104) == 1 {
         px_b(k32, 32);
         px_b(v32, 32);
         px_u(0);                 // hint (node/handler.tl px_hints)
@@ -2027,20 +2080,26 @@ var px_wk1: u64;
 var px_wk2: u64;
 var px_wkt: u64;
 var px_wkh: u64;
-var px_wkv: u64;              // 1: px_wkh holds the account half
+// px_wkh holds the account half (Held) or nothing yet (Empty).
+machine PxWkv {
+    Empty, Held;
+    Empty -> Held;
+    Held -> Held;
+}
+var px_wkv: PxWkv;              // 1: px_wkh holds the account half
 @span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn px_whk(a20: u64, k32: u64, tag: u64) -> u64 {
     let a0 = load64(a20);
     let a1 = load64(a20 + 8);
     let a2 = load64(a20 + 12);
     let ha = px_wkh;
-    if px_wkv == 0 || a0 != px_wk0 || a1 != px_wk1 || a2 != px_wk2 || tag != px_wkt {
+    if px_wkv == PxWkv.Empty || a0 != px_wk0 || a1 != px_wk1 || a2 != px_wk2 || tag != px_wkt {
         ha = sx_mix(a0 ^ wmul(a1, SX_K3) ^ wmul(a2 ^ tag, SX_K2));   // px_wh0's
         px_wk0 = a0;
         px_wk1 = a1;
         px_wk2 = a2;
         px_wkt = tag;
         px_wkh = ha;
-        px_wkv = 1;
+        px_wkv = PxWkv.Held;
     }
     let h = ha ^ wmul(w_ld(k32, 0), SX_K1) ^ wmul(w_ld(k32, 1), SX_K3) ^ wmul(w_ld(k32, 2), SX_K2) ^ wmul(w_ld(k32, 3), 0x2545F4914F6CDD1D);
     h = sx_mix(h);
@@ -2216,7 +2275,7 @@ var px_hm_h1: u64;
     }
     tp_chv[i] = 0;
     tp_wbv[i] = 0;
-    if tp_pcw_on == 1 && tp_pcw_is(i) == 1 {
+    if tp_pcw_on == TpPcw.On && tp_pcw_is(i) == 1 {
         sx_warm[i] = 1;              // a precompile, warm since the tx began (tp_warm_precompiles)
     }
     if tp_miss == 0 {
@@ -2230,7 +2289,7 @@ var px_hm_h1: u64;
     tp_live_empty = 0;
     tp_cur = i;
     let st = tp_if_account(b + 12, b + 32, b + 64);
-    if px_rec == 1 {
+    if px_rec == PxRec.Rec {
         px_r_acct(b + 12, st, b + 32, b + 64);
     }
     tp_apend[i] = tp_load_failed;
@@ -2299,8 +2358,8 @@ var px_hm_h1: u64;
     if tp_cmiss[i] == 0 || tp_miss == 0 {
         return 0;
     }
-    if px_rec == 1 {
-        px_bad = 1;
+    if px_rec == PxRec.Rec {
+        px_bad = PxBad.Bad;
     }
     tp_code_retry = 1;
     tp_cur = i;
@@ -2325,11 +2384,11 @@ var px_hm_h1: u64;
     if i >= SX_MAXA {
         rt_fatal(99); return 0;
     }
-    if tp_apend[i] == 0 || tp_warming == 1 || tp_miss == 0 {
+    if tp_apend[i] == 0 || tp_warming == TpWarm.Warming || tp_miss == 0 {
         return 0;
     }
-    if px_rec == 1 {
-        px_bad = 1;
+    if px_rec == PxRec.Rec {
+        px_bad = PxBad.Bad;
     }
     let b = tp_mbb();
     w_store_be32(b, sx_addr + 32 * i);
@@ -2409,14 +2468,14 @@ fn tp_hit_slot_pre(e: u64) -> u64 {
     if e >= SX_MAXS {
         rt_fatal(99); return 0;
     }
-    if px_rec == 1 {
+    if px_rec == PxRec.Rec {
         px_touch(e);
     }
-    if tp_spend[e] == 0 || tp_warming == 1 || tp_miss == 0 {
+    if tp_spend[e] == 0 || tp_warming == TpWarm.Warming || tp_miss == 0 {
         return 0;
     }
-    if px_rec == 1 {
-        px_bad = 1;
+    if px_rec == PxRec.Rec {
+        px_bad = PxBad.Bad;
     }
     let a = sx_sto + SX_SE * e;
     let ai = sx_ef(e, 0);
@@ -2480,7 +2539,7 @@ fn tp_miss_slot_post(e: u64, st: u64) -> u64 {
     }
     let a = sx_sto + SX_SE * e;
     let b = tp_mbb();
-    if px_rec == 1 {
+    if px_rec == PxRec.Rec {
         px_r_slot(e, b + 12, b + 32, st, b + 64);
     }
     tp_spend[e] = tp_load_failed;
@@ -2507,7 +2566,7 @@ fn tp_miss_slot_post(e: u64, st: u64) -> u64 {
     }
     let a20 = tp_addr20(sx_addr + 32 * i, 0);
     let h = tp_if_has_storage(a20);
-    if px_rec == 1 {
+    if px_rec == PxRec.Rec {
         px_r_ans(PxKind.RHasst, a20, h);
     }
     if h == 1 {
@@ -2536,7 +2595,14 @@ const TP_WLN = 131072;       // the dirty and loaded lists' accounts, 2 * SX_MAX
 // falls back to writing at once (tp_wb_unsorted is 1 until it does).
 @range(140737488355328) var tp_wlm: u64;  // SX_MAXA words: tp_wlser when listed
 var tp_wlser: u64;
-var tp_wb_unsorted: u64;
+// The write-back lists are unsorted (Unsorted) or sorted (Sorted).
+machine TpWbSort {
+    Sorted, Unsorted;
+    Sorted -> Unsorted;
+    Unsorted -> Unsorted;
+    * -> Sorted;
+}
+var tp_wb_unsorted: TpWbSort;
 var tp_eln: u64;
 
 const TP_WLB = 1048576;     // 8 * TP_WLN
@@ -2569,10 +2635,10 @@ fn tp_wb_alloc() -> u64 {
 
 fn tp_wb_lists() -> u64 {
     tp_wb_alloc();
-    if tp_bat == 1 && px_rec == 0 && px_div == 0 {
+    if tp_bat == TpBat.Batched && px_rec == PxRec.Off && px_div == 0 {
         return tp_wb_lists_marked();
     }
-    tp_wb_unsorted = 0;
+    tp_wb_unsorted = TpWbSort.Sorted;
     let n = 0;
     let q = 0;
     while q < sx_dln fuel SX_MAXA {
@@ -2658,15 +2724,15 @@ fn tp_wb_lists_marked() -> u64 {
         q = q + 1;
     }
     tp_eln = sx_dlen;
-    tp_wb_unsorted = 1;
+    tp_wb_unsorted = TpWbSort.Unsorted;
     return sx_dlen;
 }
 
 // Sorts tp_wb_lists_marked's lists (distinct already) as tp_wb_lists would
 // have left them.
 fn tp_wb_sort() -> u64 {
-    if tp_wb_unsorted == 1 {
-        tp_wb_unsorted = 0;
+    if tp_wb_unsorted == TpWbSort.Unsorted {
+        tp_wb_unsorted = TpWbSort.Sorted;
         if tp_wln > TP_WLN || tp_eln > SX_MAXS {
             rt_fatal(99); return 0;
         }
@@ -2682,27 +2748,27 @@ fn tp_wb_sort() -> u64 {
 // transaction after sx_dl_on): the one whole-cache visit on the
 // per-transaction path (#214); a transaction with its lists halts here.
 @grant(cachescan) fn tp_wb_full_na() -> u64 {
-    if sx_lists == 1 && sx_dfull == 0 {
+    if sx_lists == 1 && sx_dfull == SxDfull.Room {
         rt_fatal(99); return 0;
     }
     return acct_count();
 }
 
 @grant(cachescan) fn tp_wb_full_ns() -> u64 {
-    if sx_lists == 1 && sx_dfull == 0 {
+    if sx_lists == 1 && sx_dfull == SxDfull.Room {
         rt_fatal(99); return 0;
     }
     return sto_count();
 }
 
 fn tp_write_back() -> u64 {
-    if tp_bat == 1 && sx_lists == 1 && sx_dfull == 0 && px_rec == 0 && px_div == 0 && tp_wb_bat_direct() == 1 {
+    if tp_bat == TpBat.Batched && sx_lists == 1 && sx_dfull == SxDfull.Room && px_rec == PxRec.Off && px_div == 0 && tp_wb_bat_direct() == 1 {
         sx_nl_clear();
         return tp_bat_bound();
     }
     let lists = 0;
     let ne = 0;
-    if sx_lists == 1 && sx_dfull == 0 {
+    if sx_lists == 1 && sx_dfull == SxDfull.Room {
         lists = 1;
         ne = tp_wb_lists();
     }
@@ -2716,8 +2782,8 @@ fn tp_write_back() -> u64 {
     if na > SX_MAXA || ne > SX_MAXS {
         rt_fatal(99); return 0;      // never: the lists hold distinct accounts and entries
     }
-    if tp_bat == 1 {
-        if lists == 1 && px_rec == 0 && px_div == 0 && tp_wb_gone(na) == 0 {
+    if tp_bat == TpBat.Batched {
+        if lists == 1 && px_rec == PxRec.Off && px_div == 0 && tp_wb_gone(na) == 0 {
             tp_bat_add(na, ne);
             return tp_bat_bound();
         }
@@ -2933,7 +2999,7 @@ fn tp_bat_ent(e: u64) -> u64 {
             let ac20 = tp_addr20(acct_addr(i), 0);
             let cur = tp_mbb() + 64;
             let st = tp_if_cc(ac20, cur);
-            if px_rec == 1 {
+            if px_rec == PxRec.Rec {
                 px_r_cc(ac20, st, cur);
             }
             if st != IfRes.Ok || w_eq(cur, tp_cc_ptr(i)) == 0 {
@@ -2946,7 +3012,7 @@ fn tp_bat_ent(e: u64) -> u64 {
     let k32 = tp_mbb() + 64;
     let v32 = tp_mbb() + 96;
     let hk = 0;
-    if tp_hk_off == 0 && px_rec == 0 && px_div == 0 {
+    if tp_hk_off == TpHkOff.Offers && px_rec == PxRec.Off && px_div == 0 {
         hk = 1;
     }
     q = 0;
@@ -3008,7 +3074,13 @@ var tp_hk_s: [u8; 2048];         // keccak256_many's arrays: TP_HK_W words each
 var tp_hk_l: [u8; 2048];
 var tp_hk_d: [u8; 2048];
 var tp_hk_q0: u64;               // the window's first entry (an index into tp_wb_run's list)
-var tp_hk_off: u64;              // 1: the backend takes no offer
+// The backend takes no hash offers (Off) or takes them (Offers).
+machine TpHkOff {
+    Offers, Off;
+    Offers -> Off;
+    Off -> Off;
+}
+var tp_hk_off: TpHkOff;              // 1: the backend takes no offer
 var tp_hk_n: u64;                // stats: hashes offered
 
 // The window of tp_wb_run's entries q0 .. q0 + TP_HK_W (its arguments as it
@@ -3066,7 +3138,7 @@ fn tp_hk_offer(q: u64) -> u64 {
     }
     let k = mem_sl(bufaddr(tp_hk_kb), TP_HK_BB, 64 * j, 64);
     if state_hslot_offer(mem_sl(k, 64, 0, 32), mem_sl(k, 64, 32, 32)) == 0 {
-        tp_hk_off = 1;
+        tp_hk_off = TpHkOff.Off;
     }
     tp_hk_n = wadd(tp_hk_n, 1);
     return 0;
@@ -3093,7 +3165,13 @@ fn tp_hk_offer(q: u64) -> u64 {
 // TL_WBTX=1 (the per-tx path, for A/B runs).
 // TL_WBCANARY=1 skips one changed entry in the first flush that has one, so
 // the state root must break (tests/node/par).
-var tp_bat: u64;
+// write-back is batched per block (Batched) or per tx (PerTx).
+machine TpBat {
+    PerTx, Batched;
+    * -> PerTx;
+    PerTx -> Batched;
+}
+var tp_bat: TpBat;
 var tp_bser: u64;        // the lists' serial: marks equal to it are listed
 @range(140737488355328) var tp_ba: u64;    // accounts (SX_MAXA words)
 @range(140737488355328) var tp_bam: u64;   // SX_MAXA words
@@ -3146,12 +3224,12 @@ fn tp_bat_alloc() -> u64 {
 
 @bound(64) fn tp_bat_begin(on: u64) -> u64 {
     tp_bat_reset();
-    tp_bat = 0;
+    tp_bat = TpBat.PerTx;
     if on == 0 {
         return 0;
     }
     tp_bat_alloc();
-    tp_bat = 1;
+    tp_bat = TpBat.Batched;
     return 0;
 }
 
@@ -3165,11 +3243,11 @@ fn tp_bat_reset() -> u64 {
 
 // The block's last flush; later write-backs (exec_block_end's) run per tx.
 fn tp_bat_end() -> u64 {
-    if tp_bat == 0 {
+    if tp_bat == TpBat.PerTx {
         return IfRes.Ok;
     }
     let r = tp_bat_flush();
-    tp_bat = 0;
+    tp_bat = TpBat.PerTx;
     return r;
 }
 
@@ -3212,7 +3290,7 @@ fn tp_bat_end() -> u64 {
 }
 
 fn tp_bat_flush() -> u64 {
-    if tp_bat == 0 || (tp_ban == 0 && tp_ben == 0) {
+    if tp_bat == TpBat.PerTx || (tp_ban == 0 && tp_ben == 0) {
         return IfRes.Ok;
     }
     sx_sort(tp_bag(), tp_ban);
