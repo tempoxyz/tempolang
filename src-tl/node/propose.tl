@@ -983,18 +983,18 @@ fn pr_cls_nhead(t: u64, s: u64, hf: Hardfork, h32: u64) -> u64 {
     pr_sel[0] = s; pr_nsel = 1;
     let len = pr_block_decode(ts, view, bufaddr(pr_zero), bufaddr(pr_eroot), bufaddr(pr_eroot), bufaddr(pr_zero), 0);
     pr_nsel = keepn; pr_sel[0] = keep;
-    if vt_decode_s(pr_bufm(), len, 0) != 0 || pool_l(fld(0, B_TXS)) != 1 { mp_reject(s); return 0; }
+    if vt_decode_s(pr_bufm(), len, 0) != 0 || pool_l(fld(0, B_TXS)) != 1 { pr_sreject(s); return 0; }
     let t = pool_v(fld(0, B_TXS));
     // canonical: the mempool hash is the hash of the block's encoding
     enc_init();
     enc_tx_2718(t);
     let n = mp_len[s];
     if wp != n || n > ENC_CAP || mem_eq(enc_at(0, n), mp_raw_of(s, n), n) == 0 || imp_is_system(t) == 1 {
-        mp_reject(s);
+        pr_sreject(s);
         return 0;
     }
     if tx_sbn(t) == 1 {
-        mp_reject(s);
+        pr_sreject(s);
         return 0;
     }
     let ty = TxType(pool_o(t));
@@ -1057,7 +1057,7 @@ fn pr_cls_nhead(t: u64, s: u64, hf: Hardfork, h32: u64) -> u64 {
     }
     rcw_jp[s] = 0;
     if rs != IfRes.Ok && rs != IfRes.Unavailable {
-        mp_reject(s);                // no valid signature: never imports
+        pr_sreject(s);                // no valid signature: never imports
         return 0;
     }
     if rs == IfRes.Ok {
@@ -1094,7 +1094,7 @@ fn pr_cls_nhead(t: u64, s: u64, hf: Hardfork, h32: u64) -> u64 {
         }
         pr_cls_nonce(t, s, hf, pr_from_at(s), mp_hash_of(s));
         if pr_fee_class(t, s, hf) == 2 {
-            mp_reject(s);            // no valid fee payer: never imports
+            pr_sreject(s);            // no valid fee payer: never imports
             return 0;
         }
         if kc == 1 {
@@ -1138,7 +1138,7 @@ fn pr_dresolve(hf: Hardfork) -> u64 {
         let qp = pr_dq_p[i];
         if s >= MP_N || qp >= 256 { rt_fatal(97); return 0; }
         if srq_rc[qp] != IfRes.Ok {
-            mp_reject(s);
+            pr_sreject(s);
         } else {
             // pr_fee_class took the sender as the fee payer before it was
             // in (a queued entry has no fee payer signature)
@@ -1547,6 +1547,45 @@ fn pr_lresolve(l: u64) -> u64 {
 // NonceManager's address (hd_aa_init's 32-byte block, its only assignment).
 @span(return, 32) fn pr_anon() -> u64 { if hd_a_nonce == 0 { exit(95); } return hd_a_nonce; }
 
+// A selection's drop of entry s (a nonce below its lane's, an expired or
+// replayed one, a revoked key; unl 1: off its lane first): dropped now,
+// or with pr_dlon List (disk3's build worker selecting on its copy of the
+// pool, node/state_disk3_pws.tl) kept and listed in pr_dl (at most
+// PR_DLN; the rest stay for a later selection), which the validator drops
+// at the take where each entry's hash still matches.
+const PR_DLN = 8192;
+enum PrDl {
+    Drop,
+    List,
+}
+var pr_dlon: PrDl;
+var pr_dln: u64;
+var pr_dl: [u64; PR_DLN];
+fn pr_sdrop(s: u64, unl: u64) -> u64 {
+    if pr_dlon == PrDl.List {
+        let k = pr_dln;
+        if k < PR_DLN {
+            pr_dl[k] = s;
+            pr_dln = k + 1;
+        }
+        return 0;
+    }
+    if unl == 1 {
+        pr_unlink(s);
+    }
+    return mp_drop(s);
+}
+// pr_classify's refusal of entry s (not a transaction, no valid signature
+// or fee payer): mp_reject, or listed as pr_sdrop lists (the refusal is a
+// function of the bytes and the fork alone, so the validator's would be
+// the same).
+fn pr_sreject(s: u64) -> u64 {
+    if pr_dlon == PrDl.List {
+        return pr_sdrop(s, 0);
+    }
+    return mp_reject(s);
+}
+
 fn pr_lres(l: u64) -> u64 {
     if l >= PR_LMAX { rt_fatal(99); return 0; }
     pr_lbid[l] = pr_bid;
@@ -1595,8 +1634,7 @@ fn pr_lres(l: u64) -> u64 {
         if pr_out[p] != pr_pid && pr_fly[p] == 0 {
             vt_n_build_stale = wadd(vt_n_build_stale, 1);
             if pr_nanc == 0 {
-                pr_unlink(p);
-                mp_drop(p);
+                pr_sdrop(p, 1);
             }
         }
         p = n;
@@ -1886,7 +1924,7 @@ fn pr_usd(tok20: u64) -> u64 {
     let now = pr_now;
     if pr_vb[s] != 0 && now >= pr_vb[s] {
         vt_n_build_expired = wadd(vt_n_build_expired, 1);
-        mp_drop(s);
+        pr_sdrop(s, 0);
         return 0;
     }
     let wait = 0;
@@ -1896,7 +1934,7 @@ fn pr_usd(tok20: u64) -> u64 {
     if pr_nchk[s] == PrNonce.Exp {
         if pr_vb[s] == 0 || (hf_before(pr_shf, Hardfork.T12) && pr_non[s] != 0) {
             vt_n_build_expired = wadd(vt_n_build_expired, 1);
-            mp_drop(s);
+            pr_sdrop(s, 0);
             return 0;
         }
         if pr_seen(s) == 1 {
@@ -1904,7 +1942,7 @@ fn pr_usd(tok20: u64) -> u64 {
             // else it may be an unfinalized ancestor's (as for nonces)
             vt_n_build_expired = wadd(vt_n_build_expired, 1);
             if pr_nanc == 0 {
-                mp_drop(s);
+                pr_sdrop(s, 0);
             }
             return 0;
         }
@@ -1948,7 +1986,7 @@ fn pr_usd(tok20: u64) -> u64 {
         // a revoked or expired key: for good when the parent is the
         // finalized tip (else an unfinalized ancestor may have done it)
         if fk == 2 && pr_nanc == 0 {
-            mp_drop(s);
+            pr_sdrop(s, 0);
         }
         return 0;
     }
