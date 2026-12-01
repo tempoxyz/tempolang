@@ -504,6 +504,14 @@ fn main() -> u64 {
     tb_tight(CP_CC16_C, CP_CC16_K);
     tb_page(cj_pz_build(), 103, CP_PZ_C, CP_PZ_K);
     tb_tight(CP_PZ_C, CP_PZ_K);
+    // sha256.tl's S2_JC/S2_JK (the SHA-NI page, 16 + 155, only on CPUs with
+    // it: hash_jit.tl checks it at setup) and x86_jit.tl's copy, whose
+    // declared 1 a byte is its rep movsb's steps (not tight)
+    tb_page(xj_sha256_build(), 1, S2_JC, S2_JK);
+    tb_tight(S2_JC, S2_JK);
+    tb_page(xj_copy_build(), 8, XJ_CP_C, XJ_CP_K);
+    tb_cmax = 0;
+    tb_kmax = 0;
     tb_synthetic();
     flush();
     xj_begin();
