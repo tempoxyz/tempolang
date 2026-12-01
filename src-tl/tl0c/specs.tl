@@ -67,37 +67,6 @@ var sp_st: [u8; 48] = "-\0ensured\0unspecced\0generated\0missing\0stale\0";
 
 // ---- pass 1 ----
 
-// Whether symbol s spells sp_kw's word w (0 nonce, 1 balance, 2 supply).
-@total fn sp_is(s: u64, w: u64) -> u64 {
-    if s >= SYM_CAP {
-        fail_at(1, 0);
-    }
-    let i = 0;
-    let k = 0;
-    while k < w && i < 24 fuel 24 {
-        if sp_kw[i] == 0 {
-            k = k + 1;
-        }
-        i = i + 1;
-    }
-    let n = sym_len[s];
-    let st = sym_start[s];
-    let j = 0;
-    while j < n && j < 8 fuel 8 {
-        let q = i + j;
-        let p = st + j;
-        if q >= 24 || p >= POOL_CAP {
-            return 0;
-        }
-        if sp_kw[q] == 0 || sym_pool[p] != sp_kw[q] {
-            return 0;
-        }
-        j = j + 1;
-    }
-    let q = i + n;
-    return n < 8 && q < 24 && sp_kw[q] == 0;
-}
-
 // sf_attrs read @cell (m 0) or @unspecced (m 1); tp is after the word.
 @total fn sp_attr(m: u64) -> u64 {
     if eat_p(P_LP) == 0 {
@@ -121,11 +90,11 @@ var sp_st: [u8; 48] = "-\0ensured\0unspecced\0generated\0missing\0stale\0";
     }
     let s = sf_ts(tp);
     let k = 0;
-    if sp_is(s, 0) {
+    if es_is(s, 0, bufaddr(sp_kw)) {
         k = 1;
-    } else if sp_is(s, 1) {
+    } else if es_is(s, 1, bufaddr(sp_kw)) {
         k = 2;
-    } else if sp_is(s, 2) {
+    } else if es_is(s, 2, bufaddr(sp_kw)) {
         k = 3;
     } else {
         t0_fail(60);

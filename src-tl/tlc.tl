@@ -3427,23 +3427,23 @@ fn main() -> u64 {
     if tlc_is(cmd, TS_C_BUILD0) && argc() == 3 && tlc_insnsck_arg(sys_argv(2)) {
         return tl0c_insnsck();
     }
-    if sf_is_check0(cmd) && argc() == 2 {
+    if sf_arg_is(cmd, bufaddr(sf_cmd)) && argc() == 2 {
         return tl0c_check0();
     }
-    if sf_is_check0(cmd) && argc() == 3 && sg_arg(sys_argv(2)) != 0 {
+    if sf_arg_is(cmd, bufaddr(sf_cmd)) && argc() == 3 && sg_arg(sys_argv(2)) != 0 {
         return sg_check0(sg_arg(sys_argv(2)));
     }
     if ds0_is_cmd(cmd) && argc() == 2 {
         return ds0_main();
     }
-    if mt_is_meter0(cmd) && argc() == 2 {
+    if sf_arg_is(cmd, bufaddr(mt_w)) && argc() == 2 {
         return tl0c_meter0();
     }
     if mm_is_mem0(cmd) && (argc() == 2 || argc() == 3) {
         mm_verb = argc() == 3;
         return tl0c_mem0();
     }
-    if in_is_infer0(cmd) && argc() == 2 {
+    if sf_arg_is(cmd, bufaddr(in_cmd)) && argc() == 2 {
         return tl0c_infer0();
     }
     if tlc_is(cmd, TS_C_BENCH) {

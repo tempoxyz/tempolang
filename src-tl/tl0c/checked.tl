@@ -169,21 +169,6 @@ var mt_ru: [u64; SF_FN];
 @capacity(SF_FN, fatal) var mt_n: u64;
 var mt_w: [u8; 16] = "meter0";
 
-// Whether the NUL-terminated argument at a is "meter0".
-@span(a, 8) fn mt_is_meter0(a: u64) -> u64 {
-    let i = 0;
-    while i < 8 fuel 8 {
-        if load8(a + i) != mt_w[i] {
-            return 0;
-        }
-        if mt_w[i] == 0 {
-            return 1;
-        }
-        i = i + 1;
-    }
-    return 0;
-}
-
 // A string token's text (t1 = token + 1; 0 prints "-").
 @total fn mt_str(t1: u64) -> u64 {
     if t1 == 0 {

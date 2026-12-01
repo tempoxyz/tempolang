@@ -514,20 +514,6 @@ fn in_widen_all() -> u64 {
 
 var in_cmd: [u8; 8] = "infer0";
 
-@span(a, 8) fn in_is_infer0(a: u64) -> u64 {
-    let i = 0;
-    while i < 8 fuel 8 {
-        if load8(a + i) != in_cmd[i] {
-            return 0;
-        }
-        if in_cmd[i] == 0 {
-            return 1;
-        }
-        i = i + 1;
-    }
-    return 0;
-}
-
 // The same passes as check0; one line per function,
 //
 //     f <file> <first line> <last line> <state> <name>

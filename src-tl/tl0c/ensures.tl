@@ -460,16 +460,17 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
 
 // ---- terms ----
 
-// Whether symbol s spells es_words' word w (0 result, 1 old, 2 when, 3
-// u64at).
-@total fn es_is(s: u64, w: u64) -> u64 {
+// Whether symbol s spells word w of the NUL-separated words at ws (24
+// bytes): es_words' (0 result, 1 old, 2 when, 3 u64at) or specs.tl's
+// sp_kw (0 nonce, 1 balance, 2 supply).
+@total @span(ws, 24) fn es_is(s: u64, w: u64, ws: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
     let i = 0;
     let k = 0;
     while k < w && i < 24 fuel 24 {
-        if es_words[i] == 0 {
+        if load8(ws + i) == 0 {
             k = k + 1;
         }
         i = i + 1;
@@ -483,13 +484,13 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
         if q >= 24 || p >= POOL_CAP {
             return 0;
         }
-        if es_words[q] == 0 || sym_pool[p] != es_words[q] {
+        if load8(ws + q) == 0 || sym_pool[p] != load8(ws + q) {
             return 0;
         }
         j = j + 1;
     }
     let q = i + n;
-    return n < 8 && q < 24 && es_words[q] == 0;
+    return n < 8 && q < 24 && load8(ws + q) == 0;
 }
 
 // u64at(p, K) at t (p a @span parameter of function j, K a number or
@@ -542,14 +543,14 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
         return t;
     }
     let s = sf_ts(t);
-    if es_is(s, 3) && sf_isp(t + 1, P_LP) {
+    if es_is(s, 3, bufaddr(es_words)) && sf_isp(t + 1, P_LP) {
         if es_wterm(t, j) == 0 {
             return t;
         }
         es_tk = ES_K_WORD;
         return t + 6;
     }
-    if es_is(s, 1) && sf_isp(t + 1, P_LP) && tok_kind[t + 2] == TK_IDENT && es_is(sf_ts(t + 2), 3) && sf_isp(t + 3, P_LP) {
+    if es_is(s, 1, bufaddr(es_words)) && sf_isp(t + 1, P_LP) && tok_kind[t + 2] == TK_IDENT && es_is(sf_ts(t + 2), 3, bufaddr(es_words)) && sf_isp(t + 3, P_LP) {
         // old(u64at(p, K)): the word on entry.
         if es_wterm(t + 2, j) == 0 || !sf_isp(t + 8, P_RP) {
             return t;
@@ -557,7 +558,7 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
         es_tk = ES_K_OWORD;
         return t + 9;
     }
-    if es_is(s, 1) && sf_isp(t + 1, P_LP) && tok_kind[t + 2] == TK_IDENT && sf_isp(t + 3, P_LS) {
+    if es_is(s, 1, bufaddr(es_words)) && sf_isp(t + 1, P_LP) && tok_kind[t + 2] == TK_IDENT && sf_isp(t + 3, P_LS) {
         // old(g[x]), old(g[x]) + K or old(g[x]) - K: the element on entry.
         if es_cterm(t + 2, j) == 0 || !sf_isp(t + 6, P_RP) {
             return t;
@@ -584,7 +585,7 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
         es_tk = ES_K_CELL;
         return t + 4;
     }
-    if es_is(s, 1) && sf_isp(t + 1, P_LP) {
+    if es_is(s, 1, bufaddr(es_words)) && sf_isp(t + 1, P_LP) {
         if tok_kind[t + 2] != TK_IDENT || !sf_isp(t + 3, P_RP) {
             return t;
         }
@@ -616,7 +617,7 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
         es_tk = ES_K_PAR;
         es_tx = s;
         es_tpk = k;
-    } else if es_is(s, 0) {
+    } else if es_is(s, 0, bufaddr(es_words)) {
         es_tk = ES_K_RES;
     } else if sf_gscalar(s) {
         es_tk = ES_K_GLB;
@@ -1063,7 +1064,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
             if d > 0 {
                 d = d - 1;
             }
-        } else if d == 0 && tok_kind[t] == TK_IDENT && es_is(sf_ts(t), 2) {
+        } else if d == 0 && tok_kind[t] == TK_IDENT && es_is(sf_ts(t), 2, bufaddr(es_words)) {
             return t;
         }
         t = t + 1;
