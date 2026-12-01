@@ -87,7 +87,22 @@ var d3e_rmax: u64;                 // the end of the newest registered range: a 
 var d3e_hnum: BlockNum;
 var d3e_lnum: BlockNum;                 // the last close's block number and close
 var d3e_lbn: R3Close;
-var d3e_lok: u64;
+// The last close until its block is registered or undone (docs/engine/disk3_states.md
+// machine 6): d3_xe_close makes it, d3_xe_root parks it once r3 rooted the
+// close, and d3_block_ws (registered) or xc_undo (a rejected block) ends it.
+// A block registered without a close, or a rejected close left for the next
+// block, stops at d3_block_ws's run-time check (77, site 9); a close never
+// rooted does not compile (124). A newer close supersedes a rooted one.
+session XeClose {
+    -> XcClosed by d3_xe_close;
+    XcClosed -> by d3_xe_root;
+    -> XcRooted by d3e_unpark;
+    XcRooted -> by d3e_registered;
+    XcRooted -> by d3e_unclose;
+    XcRooted -> by d3e_superseded;
+    parks d3e_tok;
+}
+var d3e_tok: [u64; 1];
 // roots taken, by close % D3E_RR
 var d3e_rbn: [R3Close; 1024];
 var d3e_rroot: [u8; 32768];
@@ -777,6 +792,13 @@ fn d3e_of_range(off: Off) -> u64 {
     // a pending block's range, or one never registered (a block L closed,
     // rooted and rejected)
     let x = d3e_of_range(off);
+    if x >= D3E_OV {
+        // a rejected block: its close ends here
+        let t = d3e_unpark();
+        if t != 0 {
+            d3e_unclose(t);
+        }
+    }
     let j = n;
     j = d3t_e_undo(j, x);
     let g = 0;
@@ -937,15 +959,14 @@ fn d3e_tipof(x: u64) -> u64 {
 }
 
 // L: the entries streamed so far end block num in r3: r3's close.
-fn d3_xe_close(num: BlockNum) -> R3Close {
+fn d3_xe_close(num: BlockNum) -> XcClosed {
     d3e_owner(22);
     let bn = d3s_bn;
     r3_close(r3_prod(D3sProd.Close), bn);
     d3s_bn = wadd(bn, 1);
     d3e_lnum = num;
     d3e_lbn = bn;
-    d3e_lok = 1;
-    return bn;
+    return 1;
 }
 
 @span(return, n) fn d3e_xat(pos: u64, n: u64) -> u64 {
@@ -972,11 +993,20 @@ fn d3e_xalloc(n: u64) -> u64 {
     return at;
 }
 
-// L: close bn's root into out32 (waiting while r3's workers root it), its
-// storage roots and bucket records kept for the block's commit (r3 keeps
-// them only until block bn + 2 closes).
-@span(out32, 32) fn d3_xe_root(bn: R3Close, out32: u64) -> u64 {
+// L: the last close's root into out32 (waiting while r3's workers root it),
+// its storage roots and bucket records kept for the block's commit (r3 keeps
+// them only until block bn + 2 closes); the close parked for d3_block_ws or
+// xc_undo.
+@span(out32, 32) fn d3_xe_root(c: XcClosed, out32: u64) -> u64 {
     d3e_owner(23);
+    // a newer close supersedes one neither registered nor undone (a close
+    // that only read r3's root): d3_block_ws takes the last one
+    let old = d3e_unpark();
+    if old != 0 {
+        d3e_superseded(old);
+    }
+    d3e_tok[0] = c;
+    let bn = d3e_lbn;
     let e = r3_root(bn, out32);
     if e != 0 {
         return d3s_fail(e);
@@ -1012,6 +1042,24 @@ fn d3e_xalloc(n: u64) -> u64 {
             d3e_rbk[r] = bytes;
         }
     }
+    return 0;
+}
+
+@total fn d3e_unpark() -> XcRooted {
+    let c = d3e_tok[0];
+    d3e_tok[0] = 0;
+    return c;
+}
+
+@total fn d3e_registered(t: XcRooted) -> u64 {
+    return 0;
+}
+
+@total fn d3e_unclose(t: XcRooted) -> u64 {
+    return 0;
+}
+
+@total fn d3e_superseded(t: XcRooted) -> u64 {
     return 0;
 }
 
@@ -1075,7 +1123,7 @@ fn d3e_free(x: u64) -> u64 {
 @insns(725)
 @refines(xsk_ref_do, xsk_abs) @span(d32, 32, parent32, 32) fn d3_block_ws(d32: u64, parent32: u64, off: Off, n: Len) -> u64 {
     d3e_owner_x(9);
-    if n > xs_wcap || d3e_lok != 1 || d3e_ishead(d32) == 1 {
+    if n > xs_wcap || d3e_tok[0] == 0 || d3e_ishead(d32) == 1 {
         return d3e_bad(9);
     }
     let p = d3e_find(parent32);
@@ -1111,7 +1159,10 @@ fn d3e_free(x: u64) -> u64 {
     d3e_n[x] = n;
     d3e_num[x] = d3e_lnum;
     d3e_bn[x] = bn;
-    d3e_lok = 0;
+    let t = d3e_unpark();
+    if t != 0 {
+        d3e_registered(t);
+    }
     d3e_r3pos = x;
     d3e_r3x = 0;
     if wadd(off, n) > d3e_rmax {

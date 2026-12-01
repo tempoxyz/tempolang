@@ -40,7 +40,7 @@ Owners:
 | 3 | version chain | L (W13 under phase 2) | entry word 8 chain, per-slot lists | no | follows 2: writes take OvOpen |
 | 4 | open-block journal | L | v3t_jn, checkpoint as plain u64 | no | Jcp session; block epoch in cp |
 | 5 | finalize and commit sequence, idle sequence | L | call order in d3_commit1 / d3_idle | no | linear stack session (Fin, Idle) |
-| 6 | xe pending block and close | L | d3e_st[x], d3e_lok, d3e_r3* | no | XClosed token; peek-and-step over d3e_st |
+| 6 | xe pending block and close | L | d3e_st[x], d3e_r3*; the close is session XeClose (parks d3e_tok) | close: yes | peek-and-step over d3e_st |
 | 7 | block write range (phase 2) | L, then S/R | XwBlock (xst:849), xs_set_committed, xw_release | open only | extend XwBlock to Closed, Coalesced, Staged, Released |
 | 8 | xe-owned entry mark | L | V3T_XO bit, v3t_n_xo | no | runtime and DST (lives in a slab) |
 | 9 | pending-digest index | L | d3e_st with d3d_in | no | peek session, parks d3e_st |
@@ -256,7 +256,9 @@ After the loop it runs v3t_position(NONE), d3_root_at_tip and d3_idle.
     7. d3x_sync, when the block had wipes.
 - **Invariants**: d3e_bad exits 77 with a site number. DST in tests/refck_d3xe and tests/d3xe_seam.
 - **Typing**:
-  - d3e_lok becomes a linear token: -> XClosed by d3_xe_close; XClosed -> by d3_block_ws. This is plain stack flow once the caller passes the token along, and it is the first commit of section 9.
+  - **Typed** (session XeClose in state_disk3_xe.tl, replacing d3e_lok): d3_xe_close makes XcClosed and d3_xe_root takes it and parks it in d3e_tok[1]. The parked XcRooted is ended by d3_block_ws (registered), by xc_undo of a range no pending block holds (a rejected block), or by the next d3_xe_root (a newer close supersedes one that only read r3's root, as the refinement checker's forced closes do).
+  - A close never rooted, or rooted twice, no longer compiles (124, 123). A store into d3e_tok outside the session is 122. A d3_block_ws with nothing parked still exits 77 (site 9) at run time, since its callers hold no token.
+  - Behavior change on one path only: xc_undo of a rejected block now ends its close, so a d3_block_ws after it without a fresh close exits 77. Before, d3e_lok stayed 1 and the block was registered with the rejected block's close. Production code doesn't call these functions yet. The seam tests (tests/node/state_disk3/xe.sh, refck_d3xe and its bugrev cases) give the same results.
   - The pending table becomes a peek-and-step session with parks d3e_st.
 
 ### 7. Block write range (xe's write set, phase 2)

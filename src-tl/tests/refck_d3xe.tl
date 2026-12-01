@@ -1115,9 +1115,9 @@ var xsk_mk: [u64; 12];
 
 // r3 closed and rooted: the root into out.
 @trusted("refinement checker driver") fn xsk_closeroot(num: u64, out: u64) -> u64 {
-    let bn = d3_xe_close(num);
-    d3_xe_root(bn, out);
-    return bn;
+    let c = d3_xe_close(num);
+    d3_xe_root(c, out);
+    return 0;
 }
 
 // 1 when the range [off, off + n) holds a DEL.
