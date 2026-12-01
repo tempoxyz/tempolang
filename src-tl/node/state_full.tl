@@ -818,6 +818,30 @@ fn sf_set_add(e: u64) -> u64 {
     return 0;
 }
 
+// ovl_seal's hint for journal entry j, some entries ahead of its walk (none
+// past jn): the capture set cells sf_set_add's probe of its record starts
+// at and the table record whose value the walk reads. Both land at random
+// in tables larger than the caches, so without it each entry waits on its
+// misses in turn.
+fn sf_seal_pf(j: u64, jn: u64) -> u64 {
+    if j >= jn || sf_set_key == 0 || sf_set_ep == 0 || sf_set_ri == 0 {
+        return 0;
+    }
+    let jr = st_jent(j);
+    let e = load64(jr + 8);
+    let h = (wmul(e >> 3, 0x9E3779B97F4A7C15) >> 40) & sf_set_m;
+    let q = 8 * ((sf_set_c + h) & (SF_SET2 - 1));
+    prefetch(sf_set_ep + q);
+    prefetch(sf_set_key + q);
+    prefetch(sf_set_ri + q);
+    if load64(jr) == 1 {
+        prefetch(st_ar(e) + ST_A_NONCE);
+    } else {
+        prefetch(st_sr(e) + ST_S_VAL);
+    }
+    return 0;
+}
+
 @refines(rs_ovl_seal, rk_check_all) @span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
     sf_init();
     if sf_open == 0 || st_in_block == 0 || sf_find(d32) != SF_NONE {
@@ -841,6 +865,7 @@ fn sf_set_add(e: u64) -> u64 {
     let rs = sf_pn;
     let j = 0;
     while j < jn fuel ST_J_CAP {
+        sf_seal_pf(wadd(j, 16), jn);
         let jr = st_jent(j);
         let e = load64(jr + 8);
         if sf_set_add(e) == 1 {
