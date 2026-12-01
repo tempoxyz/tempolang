@@ -640,9 +640,12 @@ const D3B_BO = 3776;       // W: base ops
 // A chunk that would pass the area less D3B_RXRES (the receipts' room)
 // ends the chunks: D3B_WEND becomes D3B_WVOID (no feed: what was published
 // is void) and the whole write set is dumped from the area's start, as
-// without the knob. The take checks D3B_WH over the write set unless it is
-// void (with TL_D3SF=1 the feed's own replay check stands in for it: the
-// take hashes nothing more). The records are kinds 7, 5 and 6 (the hashed
+// without the knob; with TL_D3SF=1 and chunks already published the job
+// fails instead (D3B_WHY 6: L builds), since L may still be forwarding
+// them or reading them again for its undo (tests/conc/cases d3sf_void).
+// The take checks D3B_WH over the write set unless it is void (with
+// TL_D3SF=1 the feed's own replay check stands in for it: the take hashes
+// nothing more). The records are kinds 7, 5 and 6 (the hashed
 // keys appended, keccak'd in W, so L's feed hashes no key);
 // TL_D3_PWCH_HK=0 gives kinds 4, 1 and 2.
 // (The flipped-byte canary of the chunks' hash is the build child's in the
@@ -1228,7 +1231,8 @@ fn d3b_job(gen: u64) -> u64 {
 
 // The job's write set ended in the area (cap bytes): with chunks the last
 // one (the rest of the block's writes), else (none, or void) the whole
-// write set dumped. Its length, or more than cap when it does not fit.
+// write set dumped. Its length, or more than cap when it does not fit or
+// the chunks went void after some were published with the feed on.
 fn d3b_wset(h: u64, cap: u64) -> u64 {
     if d3b_x[4] == 1 {
         d3b_chunk(h);
@@ -1238,6 +1242,12 @@ fn d3b_wset(h: u64, cap: u64) -> u64 {
         return d3b_x[5];
     }
     ovl_cx_end();
+    if d3b_x[4] == 2 && d3b_x[5] > 0 && d3b_sf_on() == 1 {
+        // void after chunks were published: L may be forwarding them or
+        // reading them again for its undo (d3sf_fwd, d3sf_resend), so the
+        // dump must not rewrite them; the job fails (6) and L builds
+        return wadd(cap, 1);
+    }
     return ovl_dump(0, mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, cap), cap);
 }
 

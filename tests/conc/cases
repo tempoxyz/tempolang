@@ -542,18 +542,20 @@ vs_done_two voter 2 2 1 2 1 0 0 1 0 3
 # the same prefix, each record once and in order, and only while r3 stands
 # at the feed's base; a feed that ends sends the keys it fed again; the
 # take adopts what was fed. S 0 the whole job, 1 r3 moved off the base
-# after L's second feed, 2 a close there, 4 the first chunk void (nothing
-# published)
+# after L's second feed, 2 a close there, 3 the last chunk void after two
+# were published (the job fails: d3b_wset does not dump the write set over
+# them), 4 the first chunk void (nothing published: the dump)
 d3sf_feed d3sf 2 0 2 2
 d3sf_feed_k4 d3sf 2 0 4 2
 d3sf_feed_pb3 d3sf 4 0 2 3
 d3sf_moved d3sf 2 1 2 2
 d3sf_closed d3sf 2 2 2 2
+d3sf_void d3sf 2 3 2 2
 d3sf_void1 d3sf 2 4 2 2
-# found: S 3, the last chunk void after two were published: d3b_wset dumps
-# the whole write set from the area's start over the chunks L may be
-# forwarding (d3sf_fwd) or reading again for its undo (d3sf_resend)
-!race d3sf_void_dump d3sf 1 3 2 2
+# fixed: S 3 before the fix, d3b_wset's dump of the whole write set from
+# the area's start over the chunks L may be forwarding (d3sf_fwd) or
+# reading again for its undo (d3sf_resend): a race
+!race d3sf_void_dump d3sf_m_dump 1 3 2 2
 # planted (tests/conc/d3sf_m_*.files): d3b_chunk stores D3B_WEND before the
 # chunk's bytes, ovl_pw_feed forwards past the D3B_WEND it read (races);
 # d3sf_feed without its check that r3 is still at the base (a record sent
