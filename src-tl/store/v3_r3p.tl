@@ -175,13 +175,29 @@ fn v3p_hold() -> u64 {
 // node/state_disk3_r3.tl d3s_catchup), so it never asks about a prefix the
 // layers changed.
 @span(owner, 32, key, 32, out, R3_SB) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
+    let t0 = r3s_now();
+    let m0 = v2_pc_miss;
     let off0 = v2l_off;
     if v2g_on == 1 && v3p_canary != 3 {
         v2l_off = 1;
     }
     let k = v3p_sum1(st, owner, key, d, out);
     v2l_off = off0;
+    v3p_pv_add(t0, m0);
     return k;
+}
+
+// One answer's time and page reads added to this worker's provider words
+// (store/r3.tl R3_C_PNS, R3_C_PRD, R3_C_PCL; the r3: line's pv=).
+fn v3p_pv_add(t0: u64, m0: u64) -> u64 {
+    if r3_sh0 == 0 {
+        return 0;
+    }
+    let b = 1024 * (r3_w & 15);
+    r3_shw(b + R3_C_PNS, wadd(r3_shr(b + R3_C_PNS), wsub(r3s_now(), t0)));
+    r3_shw(b + R3_C_PRD, wadd(r3_shr(b + R3_C_PRD), wsub(v2_pc_miss, m0)));
+    r3_shw(b + R3_C_PCL, wadd(r3_shr(b + R3_C_PCL), 1));
+    return 0;
 }
 
 @span(owner, 32, key, 32, buf, V3P_LVB) fn r3p_leaves(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
@@ -189,8 +205,11 @@ fn v3p_hold() -> u64 {
     if v2g_on == 1 && v3p_canary != 3 {
         v2l_off = 1;
     }
+    let t0 = r3s_now();
+    let m0 = v2_pc_miss;
     let n = v3p_leaves1(st, owner, key, d, buf, cap);
     v2l_off = off0;
+    v3p_pv_add(t0, m0);
     return n;
 }
 
