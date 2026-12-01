@@ -28,3 +28,7 @@ import Tl0.X86Gen.w_bswap
 import Tl0.X86Proof.w_ld
 import Tl0.X86Proof.w_st
 import Tl0.X86Proof.w_bswap
+import Tl0.X86Gen.w_load_be32_s
+import Tl0.X86Gen.w_store_be32_s
+import Tl0.X86Proof.w_load_be32_s
+import Tl0.X86Proof.w_store_be32_s

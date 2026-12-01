@@ -37,6 +37,21 @@ rbp, and the code states their displacements as negations (-8#64) rather
 than as literals of 2^63 and up, which simp does not get through. -/
 theorem add_neg_sub (x y : Word) : x + -y = x - y := by rw [BitVec.sub_eq_add_neg]
 
+/-- A register written twice: the later write shadows the earlier (keeps
+the register file a short chain of ifs as the run goes on). -/
+theorem ite_shadow1 {α : Sort _} (c : Prop) [Decidable c] (a b e : α) :
+    (if c then a else if c then b else e) = (if c then a else e) := by
+  by_cases h : c <;> simp [h]
+
+theorem ite_shadow2 {α : Sort _} (c d : Prop) [Decidable c] [Decidable d] (a b e1 e2 : α) :
+    (if c then a else if d then b else if c then e1 else e2) = (if c then a else if d then b else e2) := by
+  by_cases h : c <;> simp [h]
+
+theorem ite_shadow3 {α : Sort _} (c d f : Prop) [Decidable c] [Decidable d] [Decidable f] (a b g e1 e2 : α) :
+    (if c then a else if d then b else if f then g else if c then e1 else e2) =
+      (if c then a else if d then b else if f then g else e2) := by
+  by_cases h : c <;> simp [h]
+
 theorem dec_false (p : Prop) [Decidable p] (h : ¬ p) : decide p = false := decide_eq_false h
 theorem dec_true (p : Prop) [Decidable p] (h : p) : decide p = true := decide_eq_true h
 
@@ -117,7 +132,7 @@ macro_rules
         Tl0.X86.rdi, Fin.isValue, Fin.reduceEq, reduceIte, Nat.reduceAdd, Nat.reduceSub, Nat.reduceMul,
         Nat.reduceMod, Nat.reducePow, BitVec.reduceToNat, ite_true, ite_false, BitVec.toNat_add,
         BitVec.toNat_sub, BitVec.toNat_mul, BitVec.toNat_ofNat, BitVec.sub_zero, BitVec.add_zero,
-        Nat.add_zero, Nat.zero_add, Nat.mod_eq_of_lt, Nat.sub_add_cancel, Tl0.X86.Tac.wrap_l, Tl0.X86.Tac.wrap_r, Tl0.X86.Tac.add_neg_sub, Tl0.X86.Tac.rd_eq, Tl0.X86.Tac.rd_far,
+        Nat.add_zero, Nat.zero_add, Nat.mod_eq_of_lt, Nat.sub_add_cancel, Tl0.X86.Tac.wrap_l, Tl0.X86.Tac.wrap_r, Tl0.X86.Tac.add_neg_sub, Tl0.X86.Tac.ite_shadow1, Tl0.X86.Tac.ite_shadow2, Tl0.X86.Tac.ite_shadow3, Tl0.X86.Tac.rd_eq, Tl0.X86.Tac.rd_far,
         Tl0.X86.Tac.dec_false, Tl0.X86.Tac.dec_true, Bool.not_false, Bool.not_true, Bool.false_eq_true,
         Bool.and_false, Bool.false_and, Bool.or_false, Tl0.X86.jumpTo, Option.some.injEq, $ls,*])
 

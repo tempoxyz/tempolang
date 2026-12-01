@@ -185,6 +185,32 @@ sha: 140124b99b61fe4184164f661211284629ec13ed358874182e4cea7ff0217e82
 measure: sh scripts/claims.sh --slice src-tl/exec/word.tl w_bswap | cut -c1-16 | sed 's/^/source sha256 /'
 reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
 
+id: w_load_be32_s_x86
+claim: tl0c's x86-64 code for exec/word.tl's w_load_be32_s refines its tl0 semantics under its @span contract: it writes the 32 big-endian bytes at p as the four little-endian limbs at d (limb k is the word at p + 24 - 8k byte-reversed; d may overlap p) and returns 0, rsp and the callee-saved registers back, nothing else written outside its frame
+scope: the 275 bytes seed/tlc emits for w_load_be32_s in its program (rt.tl, word.tl, tests/tl0tv/word_main.tl), against src-tl/exec/word.tl w_load_be32_s
+status: proved
+trusts: the Lean kernel and its three axioms; tl0's Lean semantics; the x86-64 model and decoder (lean/Tl0/X86.lean: the instruction forms, flags and tl0c's calling convention as Refines states it); that the bytes are the ELF's (scripts/audit.sh rebuilds the program with seed/tlc and compares); the processor
+tcb: lean/Tl0/Semantics.lean lean/Tl0/Syntax.lean lean/Tl0/Parse.lean lean/Tl0/X86.lean
+theorem: Tl0.X86.Proof.w_load_be32_s.refines
+about: src-tl/exec/word.tl:w_load_be32_s
+gen: lean/Tl0/X86Gen/w_load_be32_s.lean
+sha: c95b46687eaf1cfe3d74a380c307aa0b834cf506525cfab69022fe9858c2a138
+measure: sh scripts/claims.sh --slice src-tl/exec/word.tl w_load_be32_s | cut -c1-16 | sed 's/^/source sha256 /'
+reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
+
+id: w_store_be32_s_x86
+claim: tl0c's x86-64 code for exec/word.tl's w_store_be32_s refines its tl0 semantics under its @span contract: it writes the word at a as 32 big-endian bytes at p (the word at p + 8k is limb 3 - k byte-reversed; p may overlap a) and returns 0, rsp and the callee-saved registers back, nothing else written outside its frame
+scope: the 268 bytes seed/tlc emits for w_store_be32_s in its program (rt.tl, word.tl, tests/tl0tv/word_main.tl), against src-tl/exec/word.tl w_store_be32_s
+status: proved
+trusts: the Lean kernel and its three axioms; tl0's Lean semantics; the x86-64 model and decoder (lean/Tl0/X86.lean: the instruction forms, flags and tl0c's calling convention as Refines states it); that the bytes are the ELF's (scripts/audit.sh rebuilds the program with seed/tlc and compares); the processor
+tcb: lean/Tl0/Semantics.lean lean/Tl0/Syntax.lean lean/Tl0/Parse.lean lean/Tl0/X86.lean
+theorem: Tl0.X86.Proof.w_store_be32_s.refines
+about: src-tl/exec/word.tl:w_store_be32_s
+gen: lean/Tl0/X86Gen/w_store_be32_s.lean
+sha: 0757723ea671b2db8529496c7bf8c6edd61d6ca4ff6847265bc1b15a5c34282d
+measure: sh scripts/claims.sh --slice src-tl/exec/word.tl w_store_be32_s | cut -c1-16 | sed 's/^/source sha256 /'
+reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
+
 id: lean_det
 claim: tl0's Lean semantics is deterministic: a program has at most one outcome
 scope: lean/Tl0/Semantics.lean (the theorem is in lean/Tl0/Determinism.lean)
