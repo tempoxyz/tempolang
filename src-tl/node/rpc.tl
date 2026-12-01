@@ -197,7 +197,7 @@ world rpc_ring_os { disk: rs_fmap, rs_fdmap; }
     imp_kept_logs_map();
     // the fee payers kept beside them (node/import.tl), present from the start
     nd_prefault(bufaddr(imp_kept_fpb), IMP_KEPT_REC, 1);
-    imp_kept_fp = 1;
+    imp_kept_fp = ImpFp.On;
     imp_keep = 1;
     // node/rpc_logz.tl's dictionary, index and buffers. With xe's filer
     // process (TL_XE_FIN_W=1, src-tl/xe/xe_fin.tl) the dictionary is
@@ -217,7 +217,7 @@ world rpc_ring_os { disk: rs_fmap, rs_fdmap; }
     if fwr == 1 {
         lz_dict = nd_mmap_shared(LZ_DBM);
         if lz_dict != 0 {
-            lz_nw = 1;
+            lz_nw = LzDict.Shared;
         }
     } else {
         lz_dict = lzw_map(LZ_DBM, lsh);
@@ -588,7 +588,7 @@ fn rs_txl_fp(t: u64) -> u64 {
     // its lists encoded later (node/rpc_logz.tl lz_pend_step), unless xe's
     // filer is the dictionary's one writer (lz_noenc)
     let pend = 0;
-    if rc != 0 && logs_n > 0 && lz_noenc == 0 {
+    if rc != 0 && logs_n > 0 && lz_noenc == LzEnc.Here {
         pend = 1;
     }
     return rs_link(rec, o, total, pend);
@@ -603,13 +603,18 @@ var rs_p_rc: u64;
 var rs_p_logs: u64;
 var rs_p_hash: [u8; 32];
 var rs_p_txs: u64;
-var rs_p_live: u64;
+// Whether rs_prep's decode of the block is live for rs_fill.
+enum RsPrep {
+    Idle,
+    Live,
+}
+var rs_p_live: RsPrep;
 var rs_p_ts: Timestamp;          // the block's timestamp (rs_link moves rpc_head_ts to it)
 
 // rs_prep's decode let go (rs_fill not to follow).
 fn rs_p_end() -> u64 {
-    if rs_p_live == 1 {
-        rs_p_live = 0;
+    if rs_p_live == RsPrep.Live {
+        rs_p_live = RsPrep.Idle;
         rs_pool_release();
     }
     return 0;
@@ -696,14 +701,14 @@ fn rs_p_end() -> u64 {
     rs_p_rc = rc;
     rs_p_logs = logs_n;
     rs_p_txs = txs;
-    rs_p_live = 1;
+    rs_p_live = RsPrep.Live;
     return wadd(RS_HDR + ntx * RS_TX + n, logs_n + certlen);
 }
 
 // Tx k's fee payer from its execution (node/import.tl imp_kept_fp) into
 // out20 when it is kept for this block: 1, else 0.
 @span(out20, 20) fn rs_kept_fp(k: u64, out20: u64) -> u64 {
-    if imp_kept_fp == 0 || k >= IMP_MAX_TX {
+    if imp_kept_fp == ImpFp.Off || k >= IMP_MAX_TX {
         return 0;
     }
     let f = mem_sl(bufaddr(imp_kept_fpb), IMP_KEPT_REC, k * 32, 32);
@@ -747,11 +752,11 @@ fn rs_drop_from(num: u64) -> u64 {
     let rc = rs_p_rc;
     let logs_n = rs_p_logs;
     let txs = rs_p_txs;
-    if rs_p_live == 0 || ntx > IMP_MAX_TX || logs_n > IMP_KEPT_CAP {
+    if rs_p_live == RsPrep.Idle || ntx > IMP_MAX_TX || logs_n > IMP_KEPT_CAP {
         rs_p_end();
         return 1; // never: rs_prep's
     }
-    rs_p_live = 0;
+    rs_p_live = RsPrep.Idle;
     let lgo = RS_HDR + ntx * RS_TX + n;
     // never short: rs_prep sized it
     if total < lgo {

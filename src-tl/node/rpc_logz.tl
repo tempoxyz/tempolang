@@ -50,10 +50,20 @@ const LZ_TXWB = 1048576;     // lz_txw: IMP_MAX_TX (65536) entries of 16 bytes
 var lz_dict: u64;            // LZ_DBM
 var lz_ix: u64;              // LZ_HTB
 var lz_n: u64;               // values in the dictionary
-var lz_nw: u64;              // 1: lz_dict is shared and the first word of its last page holds
+// Whether the dictionary is shared with its count in its last page
+// (lz_nw), and which process encodes (lz_noenc).
+enum LzDict {
+    Private, // this process's own: its count is lz_n
+    Shared, // shared with xe's filer (TL_XE_FIN_W=1): the count in its last page
+}
+enum LzEnc {
+    Here, // this process encodes
+    Filer, // xe's filer is the dictionary's one writer
+}
+var lz_nw: LzDict;              // 1: lz_dict is shared and the first word of its last page holds
                              // lz_n as published: xe's filer process appends (TL_XE_FIN_W=1,
                              // src-tl/xe/xe_fin.tl), every reader takes it
-var lz_noenc: u64;           // 1: this process never encodes (xe's filer is the dictionary's writer)
+var lz_noenc: LzEnc;           // 1: this process never encodes (xe's filer is the dictionary's writer)
 var lz_scr: u64;             // LZ_SCRB: rs_logs' decoded list
 var lz_chk: u64;             // LZ_SCRB: lz_enc's round trip
 var lz_eb: u64;              // LZ_SCRB: lz_enc's output
@@ -141,7 +151,7 @@ var lz_pfe: [u64; 8];        // per list (k & 7) its recipient's index cell + 1 
 // The dictionary's values as readers see them: the shared count when the
 // filer process appends (lz_nw), else lz_n.
 @total fn lz_cnt() -> u64 {
-    if lz_nw == 0 || lz_dict == 0 {
+    if lz_nw == LzDict.Private || lz_dict == 0 {
         return lz_n;
     }
     let v = load64(mem_sl(lz_dict, LZ_DBM, LZ_DB, 8));
@@ -161,7 +171,7 @@ var lz_pfe: [u64; 8];        // per list (k & 7) its recipient's index cell + 1 
 // are encoded (the filer, before it publishes the record; lz_pend_apply,
 // before it rewrites one), not once a value.
 fn lz_publish() -> u64 {
-    if lz_nw == 0 || lz_dict == 0 {
+    if lz_nw == LzDict.Private || lz_dict == 0 {
         return 0;
     }
     // the first word of the dictionary's last page
@@ -948,7 +958,7 @@ var lz_n_left: u64;
 
 // Marks slot s (block num) pending (node/rpc.tl, after storing it raw).
 @total fn lz_pend_set(s: u64, num: u64) -> u64 {
-    if lz_noenc == 1 {
+    if lz_noenc == LzEnc.Filer {
         return 0;                   // xe's filer encodes (its lists stay raw here)
     }
     lz_pend_on = 1;

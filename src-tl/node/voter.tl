@@ -2654,7 +2654,7 @@ const VT_RXCAP = 73400328;
     vt_copy(vtx_rxm(e, 0, k), imp_senders_m(), IMP_KEPT_REC, k);
     vt_copy(vtx_rxm(e, IMP_KEPT_REC, k), imp_kept_m(), IMP_KEPT_REC, k);
     vt_copy(vtx_rxm(e, 3 * IMP_KEPT_REC, u), imp_kept_logs_m(), IMP_KEPT_CAP, u);
-    if imp_kept_fp != 0 {
+    if imp_kept_fp != ImpFp.Off {
         vt_copy(vtx_rxm(e, 2 * IMP_KEPT_REC, k), bufaddr(imp_kept_fpb), IMP_KEPT_REC, k);   // the fee payers (node/import.tl imp_kept_fp)
     }
     mem_copy(bufaddr(vt_rx_dig) + 32 * e, d32, 32);
@@ -2754,7 +2754,7 @@ var vt_rxh: [u8; 24];
     vt_copy(mem_sl(imp_senders_m(), IMP_KEPT_REC, 0, k), vtx_rxm(e, 0, k), k, k);
     vt_copy(mem_sl(imp_kept_m(), IMP_KEPT_REC, 0, k), vtx_rxm(e, IMP_KEPT_REC, k), k, k);
     vt_copy(mem_sl(imp_kept_logs_m(), IMP_KEPT_CAP, 0, u), vtx_rxm(e, 3 * IMP_KEPT_REC, u), u, u);
-    if imp_kept_fp != 0 {
+    if imp_kept_fp != ImpFp.Off {
         vt_copy(mem_sl(bufaddr(imp_kept_fpb), IMP_KEPT_REC, 0, k), vtx_rxm(e, 2 * IMP_KEPT_REC, k), k, k);
     }
     imp_kept_num = vt_rx_num[e];

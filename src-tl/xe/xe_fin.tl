@@ -115,7 +115,18 @@ var xfh_n_pool: u64;             // blocks filed with mp_hx's hashes,
 var xfh_n_rec: u64;              // with a job's, hashed in the store
 var xfh_n_kec: u64;
 
-var xfw_on: u64;                 // 0 off; 1 the leader with its filer; 2 the filer
+// Which side of the filer this process is.
+enum XfwRole {
+    Off, // no filer
+    Leader, // the leader, with its filer
+    Filer, // the filer
+}
+// Whether the filer met a record that cannot be (xfw_alive stops the node).
+enum XfwRec {
+    Ok,
+    Bad,
+}
+var xfw_on: XfwRole;                 // 0 off; 1 the leader with its filer; 2 the filer
 var xfw_pid: u64;
 var xfw_m: u64;                  // the shared mapping (XFW_MB bytes: the control page, the job ring, the record ring) or 0
 var xfw_jhd: u64;                // leader: the job ring's head; record ring's tail
@@ -135,7 +146,7 @@ var xfw_post_max: u64;           // the largest post's and rs_put's us
 var xfw_put_max: u64;
 var xfw_said: u64;               // the next stats line (ms)
 var xfw_alive_due: u64;          // the next liveness check (imp_now_ms)
-var xfw_bad: u64;                // 1: a record that cannot be (the node stops: xfw_alive)
+var xfw_bad: XfwRec;                // 1: a record that cannot be (the node stops: xfw_alive)
 var xfw_m_line: [u8; 40] = "node: xfw posted/filed/stored ";
 var xfw_m_lag: [u8; 8] = " lag ";
 var xfw_k_post: [u8; 8] = "post_us";
@@ -251,7 +262,7 @@ var xfw_hd: u64;
 // none (the filer hashes them).
 @span(d32, 32) fn xfh_load(d32: u64, num: u64) -> u64 {
     xfh_n = XFH_NONE;
-    if xfw_on != 1 {
+    if xfw_on != XfwRole.Leader {
         return 0;
     }
     let f = mp_hx_find(d32);
@@ -293,7 +304,7 @@ fn xfh_note(kept: u64) -> u64 {
     } else if kept == 2 {
         k = XFW_C_HREC;
     }
-    if xfw_on == 2 {
+    if xfw_on == XfwRole.Filer {
         xfw_cadd(k, 1);
         return 0;
     }
@@ -321,7 +332,7 @@ fn xfh_note(kept: u64) -> u64 {
 // with TL_XE_FIN_W=1 and the RPC on, the shared page and rings, then the
 // filer forked. 1 when it runs.
 fn xfw_start() -> u64 {
-    if xfw_on != 0 || vr_on == 0 || spv_role != 0 || rpc_on == 0 {
+    if xfw_on != XfwRole.Off || vr_on == 0 || spv_role != 0 || rpc_on == 0 {
         return 0;
     }
     if imp_env(bufaddr(xfw_k), 12, 0) != 1 || lz_n > LZ_DCAP {
@@ -343,7 +354,7 @@ fn xfw_start() -> u64 {
     xo_populate(xfw_rrg(), XFW_RN);
     // the dictionary and its count are shared already (node/rpc.tl
     // rpc_init under TL_XE_FIN_W=1)
-    if lz_nw == 0 {
+    if lz_nw == LzDict.Private {
         return 0;
     }
     let pp = xo_getpid();
@@ -362,9 +373,9 @@ fn xfw_start() -> u64 {
         return 0;
     }
     xfw_pid = pid;
-    xfw_on = 1;
+    xfw_on = XfwRole.Leader;
     // the filer is the dictionary's one writer from here (node/rpc_logz.tl)
-    lz_noenc = 1;
+    lz_noenc = LzEnc.Filer;
     vga_puts(bufaddr(xfw_m_on), 40);
     put_num(pid);
     put(10);
@@ -380,7 +391,7 @@ fn xfw_child(pp: u64) -> u64 {
     // mapping's): no fault in its loop
     xo_populate(xfw_jrg(), XFW_RN);
     xo_populate(xfw_rrg(), XFW_RN);
-    xfw_on = 2;
+    xfw_on = XfwRole.Filer;
     xfw_loop();
     return 0;
 }
@@ -446,7 +457,7 @@ fn xfw_loop() -> u64 {
         if k > 0 {
             vt_copy(mem_sl(imp_senders_m(), IMP_KEPT_REC, 0, k), mem_sl(q, nb, o, k), k, k);
             vt_copy(mem_sl(imp_kept_m(), IMP_KEPT_REC, 0, k), mem_sl(q, nb, ko, k), k, k);
-            if imp_kept_fp != 0 {
+            if imp_kept_fp != ImpFp.Off {
                 vt_copy(mem_sl(bufaddr(imp_kept_fpb), IMP_KEPT_REC, 0, k), mem_sl(q, nb, fo, k), k, k);
             }
         }
@@ -544,7 +555,7 @@ fn xfw_rnone() -> u64 {
 // them) to the filer. 1 when the filer takes it (the caller files
 // nothing), 0 when there is no filer.
 @span(raw, n) fn xfw_post(raw: u64, n: u64, rx: u64) -> u64 {
-    if xfw_on != 1 {
+    if xfw_on != XfwRole.Leader {
         return 0;
     }
     let t0 = imp_now_us();
@@ -601,7 +612,7 @@ fn xfw_rnone() -> u64 {
     if k > 0 {
         vt_copy(mem_sl(q, tot, o, k), imp_senders_m(), IMP_KEPT_REC, k);
         vt_copy(mem_sl(q, tot, ko, k), imp_kept_m(), IMP_KEPT_REC, k);
-        if imp_kept_fp != 0 {
+        if imp_kept_fp != ImpFp.Off {
             vt_copy(mem_sl(q, tot, fo, k), bufaddr(imp_kept_fpb), IMP_KEPT_REC, k);
         }
     }
@@ -629,7 +640,7 @@ fn xfw_rnone() -> u64 {
 // The records the filer returned, filed in order (node/rpc.tl rs_put):
 // how many.
 fn xfw_take() -> u64 {
-    if xfw_on != 1 {
+    if xfw_on != XfwRole.Leader {
         return 0;
     }
     let r = xfw_rrg();
@@ -649,7 +660,7 @@ fn xfw_take() -> u64 {
             if len > XFW_EMAX {
                 // never (the filer writes at most XFW_EMAX): the node
                 // stops at the next liveness check (xfw_alive)
-                xfw_bad = 1;
+                xfw_bad = XfwRec.Bad;
                 return k;
             }
             xfw_n_filed = wadd(xfw_n_filed, 1);
@@ -680,13 +691,13 @@ fn xfw_take() -> u64 {
 fn xfw_drain() -> u64 {
     let k = xfw_take();
     let now = imp_now_ms();
-    if xfw_on == 1 && now >= xfw_alive_due {
+    if xfw_on == XfwRole.Leader && now >= xfw_alive_due {
         xfw_alive_due = wadd(now, 1000);
         xfw_alive();
     }
     if now >= xfw_said {
         if xfw_said != 0 {
-            if xfw_on == 1 {
+            if xfw_on == XfwRole.Leader {
                 xfw_line();
             }
             xfh_line();
@@ -702,7 +713,7 @@ fn xfw_alive() -> u64 {
     if xfw_pid == 0 {
         return 0;
     }
-    if xfw_bad == 1 || xo_wait4(xfw_pid, 1) == xfw_pid {
+    if xfw_bad == XfwRec.Bad || xo_wait4(xfw_pid, 1) == xfw_pid {
         na_eputs(bufaddr(xfw_m_dead), 37);
         na_enum(xo_wstat);
         na_eput(10);
@@ -749,7 +760,7 @@ fn xfh_line() -> u64 {
     let hp = xfh_n_pool;
     let hr = xfh_n_rec;
     let hh = xfh_n_kec;
-    if xfw_on == 1 {
+    if xfw_on == XfwRole.Leader {
         hp = wadd(hp, xfw_cr(XFW_C_HPOOL));
         hr = wadd(hr, xfw_cr(XFW_C_HREC));
         hh = wadd(hh, xfw_cr(XFW_C_HHASH));

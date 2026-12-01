@@ -237,7 +237,7 @@ fn x4_fork_skip(on: u64) -> u64 {
     // no fee payers kept here (node/import.tl imp_kept_fp): Z keeps the hot
     // transactions' receipts in its own copy, so the RPC store recovers
     // their fee payers as before
-    imp_kept_fp = 0;
+    imp_kept_fp = ImpFp.Off;
     if imp_keep == 0 {
         x4_kforced = 1;
     }

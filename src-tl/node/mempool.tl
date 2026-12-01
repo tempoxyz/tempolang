@@ -960,7 +960,12 @@ var mp_n_hxhit: u64;              // mp_txh calls that found their block's hashe
 // transaction k when it came from this process's mempool, and finalization
 // (mp_seen_n) takes only those out of it; the others never entered it.
 var mp_hx_pm: [u64; 8192];        // MP_HXR * MP_HXN / 64
-var mp_hx_pon: [u64; 8];
+// Whether slot i's mempool marks (mp_hx_pm) are set.
+enum MpPon {
+    Off,
+    On,
+}
+var mp_hx_pon: [MpPon; 8];
 var mp_n_hxskip: u64;             // kept hashes finalization left alone (not pooled)
 
 // The next mp_txh is for the block with hash d32 (its hashes are kept for it).
@@ -1017,7 +1022,7 @@ fn mp_hx_open() -> u64 {
     }
     mp_hx_ok[s] = 0;
     mp_hx_n[s] = 0;
-    mp_hx_pon[s] = 0;
+    mp_hx_pon[s] = MpPon.Off;
     mp_hx_c = s;
     mp_hx_next = (s + 1) & 7;
     return s;
@@ -1032,7 +1037,7 @@ fn mp_hx_pclear(n: u64) -> u64 {
         mp_hx_pm[(c * 1024 + w) & 8191] = 0;
         w = w + 1;
     }
-    mp_hx_pon[c] = 1;
+    mp_hx_pon[c] = MpPon.On;
     return 0;
 }
 
@@ -1047,7 +1052,7 @@ fn mp_hx_pclear(n: u64) -> u64 {
 // mempool: every one unless the slot's seal marked which were pooled.
 @pre(k < MP_HXN) fn mp_hx_pooled(k: u64) -> u64 {
     let c = mp_hx_c & 7;
-    if mp_hx_pon[c] == 0 {
+    if mp_hx_pon[c] == MpPon.Off {
         return 1;
     }
     return (mp_hx_pm[(c * 1024 + k / 64) & 8191] >> (k % 64)) & 1;
