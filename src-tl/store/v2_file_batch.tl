@@ -40,7 +40,7 @@ fn v2d_batch_open() -> u64 {
     if n > V2DB_MAX || n > cap / 4096 {
         exit(74);
     }
-    if v2d_isopen == 0 {
+    if v2d_isopen == V2dFile.Closed {
         return n;
     }
     v2db_init();
