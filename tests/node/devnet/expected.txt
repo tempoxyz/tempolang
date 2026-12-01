@@ -126,7 +126,7 @@ jl: summary blocks=961 first=0 last=960 hash_ok=961 linked=960 executed=960 exec
 epoch21: blk 0 0x8034f90dd1b9fd8a0192678ae8250b4c1cd317278d37b1b8149f64e4468c35b0 txs=0 genesis=ok
 epoch21: fin_identity 0 epoch=0 kind=new
 epoch21: blk 19 0xddc7fb61277e3d70139dd222a4045b419665f0374ba8c75a605881478eb8bf1f txs=0 link=ok hdr=ok body=ok txroot=ok senders=ok exec=ok gas=ok rcpt=ok bloom=ok state=bad fin=ok code=state_root
-epoch21: summary blocks=20 first=0 last=19 hash_ok=20 linked=19 executed=19 exec_with_txs=0 gas_ok=19 rcpt_ok=19 bloom_ok=19 state_ok=18 all_ok=20 reorgs=0 gaps=0 txs_total=0 fin_ok=19 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=0 nonpay=0 sys=0 dkg_checked=0 boundary_ok=0 gas_used=0
+epoch21: summary blocks=20 first=0 last=19 hash_ok=20 linked=19 executed=19 exec_with_txs=0 gas_ok=19 rcpt_ok=19 bloom_ok=19 state_ok=18 all_ok=19 reorgs=0 gaps=0 txs_total=0 fin_ok=19 fin_bad=0 fin_na=0 fin_desc=0 fin_pend=0 pay=0 nonpay=0 sys=0 dkg_checked=0 boundary_ok=0 gas_used=0
 epoch21: exited 7
 t13: blk 0 0x8034f90dd1b9fd8a0192678ae8250b4c1cd317278d37b1b8149f64e4468c35b0 txs=0 genesis=ok
 t13: fin_identity 0 epoch=0 kind=new
