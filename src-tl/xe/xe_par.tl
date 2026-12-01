@@ -531,7 +531,7 @@ var xy_applied: u64;              // L: positions the last xy_par applied (n, th
         if e == 0 {
             let i = xy_ne;
             if i >= XY_DE {
-                exit(XY_HALT);       // at most 4 keys a transaction of XY_NMAX
+                break;               // at most 4 keys a transaction of XY_NMAX: halts below
             }
             xy_ne = i + 1;
             store64(pv + XY_PV_DT + 8 * ci, i + 1);
@@ -585,7 +585,7 @@ var xy_applied: u64;              // L: positions the last xy_par applied (n, th
             if add != 0 {
                 let q = xy_nnl;
                 if q >= XY_NMAX {
-                    exit(XY_HALT);
+                    break;           // more new entries than positions: halts below
                 }
                 store64(cp, h0);
                 store64(cp + 8, a);
@@ -975,24 +975,19 @@ var xy_applied: u64;              // L: positions the last xy_par applied (n, th
 // Copy the round's arguments; reset the lists and partials.
 fn xy_begin(o: XhOwn) -> u64 {
     let d = xh_shard(o);
-    if d >= XY_PMAX || d >= xy_np {
+    let n = xh_arg(1);
+    let cfg = xh_arg(2);
+    let p = cfg & 255;
+    // the shard, the round's size and the pool's width as L posted them
+    if d >= XY_PMAX || d >= xy_np || n > XY_NMAX || p == 0 || p > XY_PMAX {
         exit(XY_HALT);
     }
     xy_me = d;
     xy_slab = xh_arg(0);
-    let n = xh_arg(1);
-    if n > XY_NMAX {
-        exit(XY_HALT);
-    }
     xy_n = n;
-    let cfg = xh_arg(2);
     xy_ns = cfg >> 32;
     xy_refs = xh_arg(6);
     xy_res = xh_arg(7);
-    let p = cfg & 255;
-    if p == 0 || p > XY_PMAX {
-        exit(XY_HALT);
-    }
     xy_p = p;
     xy_mode = (cfg >> 8) & 255;
     xy_wsf = (cfg >> 16) & 1;
