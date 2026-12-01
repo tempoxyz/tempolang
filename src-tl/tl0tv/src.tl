@@ -689,6 +689,9 @@ var tvq_argv: [u64; 128];
             // bufaddr(g): parsed as a value, g a global array: its address
             return x;
         }
+        if s == S_VCOPY || s == S_VZERO || s == S_VISZERO || s == S_VEQ {
+            return tvq_wide(s, x, y, tvq_arg(b, 2));
+        }
         tvq_out(13);
         return tvt_k(0);
     }
@@ -734,6 +737,79 @@ var tvq_argv: [u64; 128];
     tvq_fbase = fb;
     tvq_t = back;
     return r;
+}
+
+// The wide memory forms over byte memory (tl0c/lex.tl S_VCOPY..S_VEQ):
+// n, the last argument, a constant 16..256 (tl0c refuses anything else,
+// error 39; a term that is not a constant is out of scope here).
+// viszero(a, n) is 1 when the n bytes at a are all 0, else 0; veq(a, b, n)
+// is 1 when the n bytes at a equal the n at b, else 0; vcopy(d, s, n)
+// reads the n bytes at s, all before it writes any (a memmove), then
+// writes them at d, and vzero(d, n) writes n zero bytes at d; both give 0.
+// A run's stores are compared in order (tl0tv/main.tl), and one form's
+// byte order, like a byte written twice with the same value, is not
+// observable in tl0, so vcopy and vzero write their bytes in one fixed
+// order: c-byte blocks (c 32, or 16 when n is below 32) at 0, c, 2c, ...
+// while one fits, then, when c does not divide n, the block ending at n
+// (its first bytes written again); each block's bytes in address order.
+var tvq_vb: [u64; 256];
+@total fn tvq_wide(s: u64, x: u64, y: u64, z: u64) -> u64 {
+    let two = s == S_VCOPY || s == S_VEQ;
+    let nt = y;
+    if two {
+        nt = z;
+    }
+    let n = tvt_v(nt);
+    if !tvt_isk(nt) || n < 16 || n > 256 {
+        tvq_out(23);
+        return tvt_k(0);
+    }
+    let ver = tvp_ver();
+    if s == S_VISZERO || s == S_VEQ {
+        let acc = tvt_k(0);
+        let i = 0;
+        while i < n && i < 256 fuel 256 {
+            let v = tvp_ld(1, ver, tvt_add(x, tvt_k(i)));
+            if s == S_VEQ {
+                v = tvt_xor(v, tvp_ld(1, ver, tvt_add(y, tvt_k(i))));
+            }
+            acc = tvt_or(acc, v);
+            i = i + 1;
+        }
+        return tvt_eq(acc, tvt_k(0));
+    }
+    let i = 0;
+    while i < n && i < 256 fuel 256 {
+        let v = tvt_k(0);
+        if s == S_VCOPY {
+            v = tvp_ld(1, ver, tvt_add(y, tvt_k(i)));
+        }
+        tvq_vb[i] = v;
+        i = i + 1;
+    }
+    let c = 32;
+    if n < 32 {
+        c = 16;
+    }
+    let o = 0;
+    let k = 0;
+    while o < n && k < 16 fuel 16 {
+        let st = o;
+        if wadd(o, c) > n && n >= c {
+            st = n - c;
+        }
+        let j = 0;
+        while j < c fuel 32 {
+            let i = wadd(st, j);
+            if i < 256 {
+                tvp_store(tvt_add(x, tvt_k(i)), tvq_vb[i], 1);
+            }
+            j = j + 1;
+        }
+        o = wadd(o, c);
+        k = k + 1;
+    }
+    return tvt_k(0);
 }
 
 // Bind function fi's parameters to the arguments at b (VAR k when
@@ -1145,10 +1221,13 @@ const TVQ_TOP = 1000000;
 // alone (1), or its span lengths' bounds alone (2, what tl0c's
 // t0_span_entry checks on entry)
 // alone) over the parameters bound in the current frame.
+// the function whose attributes tvq_attrs reads (tvq_attr's span ends)
+var tvq_afi: u64;
 @rec(1024) fn tvq_attrs(dep: u64, fi: u64, which: u64) -> u64 {
     if fi >= MAX_FN || dep == 0 {
         return tvt_k(1);
     }
+    tvq_afi = fi;
     let t0 = tvq_t;
     let pure0 = tvq_pure;
     tvq_pure = 1;
@@ -1262,13 +1341,18 @@ var tvq_s_span: [u8; 8] = "span";
         // @span(p, n, q, m, ...): each length n is a number of mapped bytes,
         // so it does not wrap and is at most 2^47 (region.tl rg_spans; tl0c
         // checks a length that is not a constant on entry when some call
-        // does not prove it, gen.tl t0_span_entry), and p + n does not
-        // carry
+        // does not prove it, gen.tl t0_span_entry), and the region ends
+        // below 2^47: p + n neither carries nor reaches 2^47, what its region
+        // facts claim. On entry (which 2) a checked function checks that end
+        // for the lengths gen.tl t0_span_entry reads (a parameter times K,
+        // or a constant below 2^47), and a false one traps.
         let a = tvt_k(1);
+        let fi = tvq_afi;
         let t = lp + 1;
         let k = 0;
         while k < 16 && t < rp && t < MAX_TOK - 2 fuel 16 {
             let p = tvq_val(t);
+            let t0s = t + 2;
             tvq_t = t + 2;
             let pok0 = tvq_pok;
             tvq_pok = tvt_k(1);
@@ -1285,8 +1369,15 @@ var tvq_s_span: [u8; 8] = "span";
                 if !tvt_isk(n) {
                     a = tvt_band(a, tvt_band(okn, tvt_ule(n, tvt_k(TVQ_MAPPED))));
                 }
+                let e = tvt_add(pv, n);
+                let inr = tvt_band(tvt_bnot(tvt_ult(e, pv)), tvt_ult(e, tvt_k(TVQ_MAPPED)));
                 if which != 2 {
-                    a = tvt_band(a, tvt_bnot(tvt_ult(tvt_add(pv, n), pv)));
+                    a = tvt_band(a, inr);
+                } else if fi < MAX_FN && fi < SF_FN && sf_is_checked(fi) && t0s < MAX_TOK {
+                    let lk = rg_slen(fi, t0s);
+                    if lk == 2 || (lk == 1 && rg_sc < SF_ADDR_TOP) {
+                        a = tvt_band(a, inr);
+                    }
                 }
             }
             tvq_abort = 0;

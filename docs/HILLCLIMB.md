@@ -2660,21 +2660,47 @@ exec/word.tl, seed/tlc, TIME=30, JOBS=2:
 | 04a058ab | 81 | 46 | 0 | 0 | 35 | 46 / 46 |
 | e20a023b (cold blocks out of line) | 81 | 46 | 0 | 0 | 35 | 47 / 47 |
 | 12ebbdcf (+ pruning's answers kept, negated branches clash) | 81 | 51 | 0 | 0 | 30 | 47 / 47 |
+| 86c7c3ab (the wide forms modeled, on its own) | 81 | 56 | 0 | 0 | 25 | 67 / 67 |
+| 11d2d420 (both: pruning and the wide forms) | 81 | 61 | 0 | 0 | 20 | 67 / 67 |
+| bdb8b9ea (+ loop cuts; span region ends) | 81 | 62 | 0 | 0 | 19 | 130 / 130 |
 
-The same 46 functions validate on each base, including after main moved
-cold blocks out of line (782045e1), and the solver's own test passes.
-46, not the 57 of docs/CERTIFIED.md's run on 9113cfd0: main's
-word.tl now uses the wide memory forms (vcopy, viszero, veq: fe9425c2,
-deee0425), which tl0c emits as VEX.256 loads, stores, vpor / vpxor and one
-vptest. tl0tv's source semantics (tl0tv/src.tl) has no rule for them and its
-machine model (tl0tv/mach.tl) no ymm registers, so w_copy, w_fits64,
-w_is_zero and w_eq, and the functions that call them (w_byte, w_signext,
-w_shl, w_shr_fill, w_shr, w_sar), are out of scope rather than validated.
-That is a coverage gap, not a counterexample: no function's code disagrees
-with its semantics. Next: the four forms in src.tl over byte memory (n is a
-constant 16..256) and the VEX chunks in mach.tl as four 64-bit lanes per
-ymm. The rest of the out-of-scope count (time limits on Knuth division and
-what calls it, data-dependent loop counts, arena_alloc) is as before.
+The same 46 functions validate on each of the first three bases, including
+after main moved cold blocks out of line (782045e1), and the solver's own
+test passes. main's word.tl uses the wide memory forms (vcopy, viszero,
+veq: fe9425c2, deee0425), which tl0c emits as VEX loads, stores, vpor /
+vpxor and vptest; on the first three bases tl0tv had no rule for them, so
+w_copy, w_fits64, w_is_zero, w_eq and the functions that call them were
+out of scope. Now tl0tv/src.tl states vcopy, vzero, viszero and veq over
+byte memory (n a constant 16..256; vcopy reads all n bytes before it
+writes any), and tl0tv/mach.tl models the 16 ymm registers byte by byte
+and tl0c's VEX forms: vmovdqu loads and stores, vpor, vpxor, vptest (ZF
+and CF) and vzeroupper; any other VEX form is out of scope. That wins back
+w_copy, w_fits64, w_is_zero, w_eq, w_byte, w_signext, w_shl, w_shr_fill,
+w_shr and w_sar (56 on 86c7c3ab; 61 on 11d2d420 with the pruning below,
+std 32 of 54). The byte loads made every query carry hundreds of
+load pairs, so tl0tv/blast.tl now adds no Ackermann constraint for two
+addresses that are the same base plus different constants (they cannot be
+equal): w_shl 38 s -> 2 s, w_signext 144 s -> 6 s on the shared Hand. The
+planted bugs add each vpor made a vpxor (and the reverse) and each VEX.256
+load made VEX.128, and run on w_eq, w_is_zero, w_fits64 and w_copy too;
+all 67 are refuted. On 86c7c3ab, w_div1_s (short division, 231,513
+conflicts) took 36 to 56 s on the shared Hand, past the 30 s limit; with
+the pruning below it takes 7 s (3 queries). Out of scope on 11d2d420: 16
+at the time limit (Knuth division and what calls it, w_mulp(_s)), w_exp and
+w_exp_s (tl0 paths), w_init and w_new (arena_alloc).
+
+main's seed 1e7302a7 (tl0c c7a61f1a) checks a span's region end on entry
+in a checked function whose @span some call leaves unproven: p + n * K
+neither carrying nor reaching 2^47, and p < 2^47 - m for a constant m.
+tl0tv had assumed only that p + n does not carry, so on that seed every
+word.tl @span function came out a counterexample (tl0 ok, x86 trap) on a
+pointer at or past 2^47, which no caller may pass: 17 of 81 validated.
+tl0tv/src.tl now assumes, for the function's own @span, that each region
+ends below 2^47 (what the region facts claim and the checker proves at
+each call), and at a call it traps where the callee's entry check would
+(a checked callee, the lengths t0_span_entry reads). On bdb8b9ea, with
+the loop cut points that landed since: word.tl 62 of 81, std 50 of 54,
+0 counterexamples, 130 planted bugs refuted.
 
 Scope, the time and solver limits: tl0tv.sh had stopped building on main
 once tlc's suggestions landed (tl0c/suggest.tl calls tlc.tl's diagnostics,

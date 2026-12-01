@@ -866,8 +866,9 @@ var tl0tv_after: u64;
 
 // Planted bugs (the negative control): in function i's code [st, end),
 // each conditional jump but the first (the depth guard) with its
-// condition negated, and each add r/m, r or add r, r/m made a sub; up to 4
-// of each. Every one must come out a counterexample (killed) or the
+// condition negated, each add r/m, r or add r, r/m made a sub, each VEX
+// vpor made a vpxor (and the reverse) and each VEX.256 vmovdqu load made a
+// VEX.128 one (its upper 16 bytes then 0); up to 4 of each. Every one must come out a counterexample (killed) or the
 // validator could not tell that code from the program; one that comes out
 // validated is printed SURVIVED (an equivalent mutant passes too: a jump
 // to the next instruction, an add of 0).
@@ -876,6 +877,7 @@ var tl0tv_after: u64;
     let k = 0;
     let nj = 0;
     let na = 0;
+    let nv = 0;
     while k < n && k < TVO_INS fuel TVO_INS {
         let p = tvo_ip[k];
         let q = p;
@@ -904,6 +906,26 @@ var tl0tv_after: u64;
             at = q;
             x = 0x28;
             na = na + 1;
+        } else if (b == 0xc5 || b == 0xc4) && nv < 4 {
+            // the byte with L (and pp), then the opcode
+            let lb = wadd(q, 1);
+            if b == 0xc4 {
+                lb = wadd(q, 2);
+            }
+            let ob = wadd(lb, 1);
+            if ob < ASM_CAP && lb < ASM_CAP {
+                let op = asm_code[ob];
+                let lv = asm_code[lb];
+                if op == 0xeb || op == 0xef {
+                    at = ob;
+                    x = 0x04;
+                    nv = nv + 1;
+                } else if op == 0x6f && (lv & 4) != 0 {
+                    at = lb;
+                    x = 0x04;
+                    nv = nv + 1;
+                }
+            }
         }
         if at < ASM_CAP {
             tl0tv_mut1(i, trap, at, x, wsub(p, st));

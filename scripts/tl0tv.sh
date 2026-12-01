@@ -52,10 +52,11 @@ S=src-tl
 sup=""
 if [ "${1:-}" = -s ]; then sup=super; shift; fi
 mkdir -p "$OUT"
-# tl0c's modules (and x86dec.tl) from seed/FILES, in its order, so tl0tv
-# links what tlc links (all but tl0c/compile.tl, the build0 driver, and
-# tl0c/suggest.tl, tlc's suggestions, which call tlc.tl's diagnostics).
-TL0CM=$(sed -n -e '/^tl0c\/compile\.tl$/d' -e '/^tl0c\/suggest\.tl$/d' -e '/^tl0c\//p' -e '/^x86dec\.tl$/p' seed/FILES | sed "s|^|$S/|" | tr '\n' ' ')
+# tl0c's modules (and x86dec.tl, and wasm/, which tl0c/wasm.tl writes its
+# modules with) from seed/FILES, in its order, so tl0tv links what tlc
+# links (all but tl0c/compile.tl, the build0 driver, and tl0c/suggest.tl,
+# tlc's suggestions, which call tlc.tl's diagnostics).
+TL0CM=$(sed -n -e '/^tl0c\/compile\.tl$/d' -e '/^tl0c\/suggest\.tl$/d' -e '/^tl0c\//p' -e '/^x86dec\.tl$/p' -e '/^wasm\//p' seed/FILES | sed "s|^|$S/|" | tr '\n' ' ')
 TL0TV="$S/rt.tl $S/sys.tl $S/x86.tl $S/elf.tl $TL0CM$S/tl0tv/term.tl $S/tl0tv/path.tl $S/tl0tv/sat.tl $S/tl0tv/blast.tl $S/tl0tv/src.tl $S/tl0tv/mach.tl $S/tl0tv/super.tl $S/tl0tv/cut.tl $S/tl0tv/main.tl"
 SAT="$S/rt.tl $S/tl0tv/sat.tl tests/tl0tv/sat.tl"
 
@@ -291,7 +292,7 @@ echo "tl0tv: $nok/$nfn functions of $progs programs translation-validated ($nfai
 
 # 3. planted bugs in validated functions: each must be refuted
 k=0; n=0
-for fn in w_add_c_s w_sub_s w_neg_s w_lt_s w_slt_s w_eq w_mul64 w_nlz32 w_clz64 w_shl w_sar w_signext w_byte w_pick w_from_be_s; do
+for fn in w_add_c_s w_sub_s w_neg_s w_lt_s w_slt_s w_eq w_is_zero w_fits64 w_copy w_mul64 w_nlz32 w_clz64 w_shl w_sar w_signext w_byte w_pick w_from_be_s; do
     grep -q "^tl0tv: $fn ok (" "$OUT/word.res" 2> /dev/null || continue
     timeout $((TIME * 4)) "$OUT/tl0tv" "$fn=" mutate < "$OUT/word.in" > "$OUT/mut.out" 2>&1
     while read -r line; do
