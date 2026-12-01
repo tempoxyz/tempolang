@@ -188,7 +188,7 @@ var xin_n_in: u64;             // records drained, admitted, refs published to t
 var xin_n_adm: u64;
 var xin_n_rdy: u64;
 var xin_n_fin: u64;
-var xin_n_mp: u64;             // general records from the mempool, never proposable (empty or over XBG_MAX bytes: an alert), footprints kept
+var xin_n_mp: u64;             // general records pooled from the mempool (xin_mfeed: the stats line's mp, cumulative); xin_n_big: never proposable ones (empty or over XBG_MAX: an alert); xin_n_fp: footprints kept
 var xin_n_big: u64;
 var xin_n_fp: u64;
 var xin_mq: u64;               // the mempool ring position fed up to (xin_mfeed)
