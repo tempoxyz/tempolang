@@ -310,8 +310,8 @@ This is the graph the commit split (state_iface.md 7.1) moves through, per block
  Closed (xw_end, d3_xe_close) ──XSG POSTED/CLOSED(N)──> Coalesced (xw_coalesce)
                                                            │ xc_block / d3_r3_range
                                                          Streamed ─────────────────> close(bn)
-                                                           │ d3_block_ws                │
-                                                         Registered <──root ring d3e_xa─┘ RootClosed
+                                                           │                            │
+ Registered (d3_block_ws) <───────── root ring d3e_xa ──────────────────────┘ RootClosed
  consensus finalizes N
  COMMIT(N) posted ─────────XSG SEALED + commit word───> Published (d3x_build_xe, d3x_publish
    (d3_commit bookkeeping,                                │  under D3XPub; D3X_PUT, bell)
@@ -329,7 +329,7 @@ This is the graph the commit split (state_iface.md 7.1) moves through, per block
 | H1 | Closed -> Coalesced | L -> F | XSG POSTED, then CLOSED, for epoch N (xsg_post, xsg_close) | the range [xw_begin, xw_end) is immutable from CLOSED on: L writes no entry of N after it |
 | H2 | Coalesced -> Streamed | F -> R | r3's input ring (d3_r3_range's offset equals d3e_r3hw, xe:657) | one producer per close: R3Prod moves from L to F with the stream, and the expiring-nonce slices that L streams early (xr3_part) go through F or stop at CLOSED |
 | H3 | Streamed -> RootClosed | R -> F, L | the roots ring d3e_xa, mapped before the forks | L reads N's root only after R writes it; the seal waits on that (pipe.tl's deferred root) |
-| H4 | Registered | F | d3_block_ws: d3e_st[x] and d3d_in | **open:** today d3_block_ws, d3_commit and d3_xe_drop all write d3e_st under d3e_owner, which is L. If F registers, d3e_st has two writers. Either L registers when it sees RootClosed, or the pending table moves to F entirely, with L asking F to drop. To be decided by the seam lane and the finalize/commit lane |
+| H4 | RootClosed -> Registered | R -> L | d3_block_ws on L: d3e_st[x] and d3d_in | **rule (settled 2026-11-30):** d3e_st keeps one writer, L. L registers N once it sees N's root in the roots ring. d3_commit and d3_xe_drop stay on L too. F only reads the pending table and publishes |
 | H5 | COMMIT(N) posted | L -> F | a commit word, N in chain order (XSG has no COMMIT phase on main) | N commits only after N-1 commits, and only when N is Registered and not Dropped |
 | H6 | Published | F -> S | D3X_PUT, then the bell (machine 34) | publishing needs D3XPub claimed by F (machine 32); FIFO by q (stx:1237's exit 95) |
 | H7 | Taken, Durable | S -> F | D3X_TAKEN; D3X_DBLK >= N (stx:2055) | DBLK only moves forward |
@@ -340,7 +340,7 @@ This is the graph the commit split (state_iface.md 7.1) moves through, per block
   - L's side of H1, H5, H9 is the XsgSlot session proposed in docs/STATE_MACHINES.md, extended with a commit step: XsgSealed -> XsgCommitted by the commit post.
   - F's side is XsgTake, with the phases in order as linear steps on its stack: Coalesced -> Streamed -> Registered -> Published -> Acked. They run in one F function per block, so they type as stack flow.
   - The words between processes (H2, H3, H6, H7, H8) stay DST: tests/mc_d3x for H6 and H7, tests/mc_xstage for H1, H5 and H9, and a new model of the ack word for H8.
-- **What ADMIT can name from this**: the finalize stage owns Coalesced, Streamed, Registered (if H4 lands that way), Published and Acked. L owns Open, Closed, COMMIT, Released and the drop.
+- **What ADMIT can name from this**: the finalize stage owns Coalesced, Streamed, Published and Acked. L owns Open, Closed, Registered, COMMIT, Released and the drop.
 
 ### 34. Stager bell (D3X_BELL)
 
@@ -349,8 +349,8 @@ This is the graph the commit split (state_iface.md 7.1) moves through, per block
   - d3x_publish (stx:1248), the publisher: L today.
   - d3x_r3_request (stx:1726), r3's restart request, from d3s_xrestart (r3:1017): L.
 - **After the split**, d3x_publish runs on F while d3x_r3_request stays on L. That makes two writers. A lost bump delays S's wake by up to 100 ms and loses nothing else, because S rereads D3X_PUT and D3X_R3REQ on every pass.
-- **Rule: single writer per byte, one futex word.** The bell becomes two 16-bit counters inside its low 32 bits: bytes 0-1 for L (r3 requests), bytes 2-3 for the publisher role (the D3XPub holder). Each writer bumps only its own half with pf_w16. S's futex still waits on the one 32-bit word, and either change wakes it. tl has no atomic add (its @atomic covers loads and stores), so this beats a lock-prefixed add, which would need a trusted primitive. A wrap needs 65,536 bumps by one writer between S's read and its wait, which can't happen within one pass.
-- **Owner after the split**: the publisher half belongs to the finalize stage once it claims D3XPub. The L half stays with L as long as r3 restarts run on L. If the r3 stream (H2) moves to F with its restarts, both halves are F's and the bell has one writer again.
+- **Rule (settled 2026-11-30): one writer per 16-bit half, one futex word.** No new trusted primitive. The bell becomes two 16-bit counters inside its low 32 bits: bytes 0-1 for L (r3 requests), bytes 2-3 for the publisher role (the D3XPub holder). Each writer bumps only its own half with pf_w16. S's futex still waits on the one 32-bit word, and either change wakes it. tl has no atomic add (its @atomic covers loads and stores), so this beats a lock-prefixed add, which would need a trusted primitive. A wrap needs 65,536 bumps by one writer between S's read and its wait, which can't happen within one pass.
+- **Owner after the split**: F holds the publisher half once it claims D3XPub. L holds the r3-restart half as long as r3 restarts run on L. If the r3 stream (H2) moves to F with its restarts, both halves are F's and the bell has one writer again.
 - **Typing**: the publisher half is written only through a function that takes D3XPub (a use), so a bump by a process that doesn't hold the role stops compiling. Who writes the other half is a runtime fact (pid), checked by a DST case: two writers bump while S sleeps, and S must wake within one pass.
 
 ## 2b. The merger
