@@ -734,7 +734,12 @@ fn dkc_feed() -> u64 {
     }
     let k = 1;
     while k < 4 fuel 4 {
-        d3sf_feed(w, DKC_WB, d3sf_cut(w, m, wmul(m, k) / 4), base, gen);
+        if (gen & 1) == 1 && base != V3T_NONE && base < D3_OV {
+            // every other job names its base by its block's digest
+            d3sf_feed_d(w, DKC_WB, d3sf_cut(w, m, wmul(m, k) / 4), d3_digp(base), gen);
+        } else {
+            d3sf_feed(w, DKC_WB, d3sf_cut(w, m, wmul(m, k) / 4), base, gen);
+        }
         k = k + 1;
     }
     if dkc_sf == 5 && d3s_stat(0) == 1 {

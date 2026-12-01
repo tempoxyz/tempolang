@@ -986,7 +986,7 @@ fn d3sf_arm(ws: u64, cap: u64, base: u64, gen: u64) -> SfArmed {
     // r3 at the base, no block open (a base is sealed only after its
     // root's close, so records from here are past it: r3's rings keep
     // their order)
-    if d3s_top != base || d3_top() != base {
+    if d3s_top != base || d3_top() != base || v3t_open_slot() != V3T_NONE {
         d3sf_cnt(14, 1);
         return 0;
     }
@@ -1259,6 +1259,26 @@ fn d3sf_feed(ws: u64, cap: u64, end: u64, base: u64, gen: u64) -> u64 {
     }
     d3sf_park(f);
     return d3sf_fed;
+}
+
+// d3sf_feed with the job's base named by its block's digest (32 bytes at
+// d32): the sealed slot that holds it, or the head once it is committed. A
+// job posted while its base is still open or unsealed (the network's early
+// fork: L posts N + 1 while it verifies N) arms once N is sealed there and r3
+// stands on it; until then nothing is fed.
+@span(d32, 32) fn d3sf_feed_d(ws: u64, cap: u64, end: u64, d32: u64, gen: u64) -> u64 {
+    if d3sf_tok[0] != 0 {
+        return d3sf_feed(ws, cap, end, d3sf_base, gen);
+    }
+    let base = d3_find(d32);
+    if base == D3_NONE {
+        if v3t_eq32(bufaddr(d3_head), 32, 0, d32, 32, 0) == 0 {
+            d3sf_cnt(14, 1);
+            return 0;
+        }
+        base = V3T_NONE;
+    }
+    return d3sf_feed(ws, cap, end, base, gen);
 }
 
 fn d3sf_begin(ws: u64, cap: u64, end: u64, base: u64, gen: u64) -> u64 {
