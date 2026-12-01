@@ -127,3 +127,5 @@ import Invariants
 #print axioms Invariants.Keychain.revoked_reach
 #print axioms Invariants.Nonce.live_reach
 #print axioms Ledger.Run.reach_trans
+#print axioms Invariants.Keychain.max_u128_row
+#print axioms Invariants.Keychain.max_u128_reach

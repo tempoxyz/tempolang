@@ -29,7 +29,7 @@ Of tempo's 47 runtime checks, as their specs state them:
 | proved in a weaker or summed form | TEMPO-FEE5 and TEMPO-FEE5-STEP (summed over tokens, as an equality and per op exactly), TEMPO-AMM14 (summed over pools, without the 1000 margin), TEMPO-DEX10 (internal and escrow totals, no holdings cell in the spec) |
 | proved as per-op contracts (ledger part; the transient words are state, their seeding from the transaction is level c) | TEMPO-ACCOUNT-COMMITMENT-BY-SELF, UPDATE-QUORUM, UPDATE-VERSION (the version; the salt is not ledger state), UPGRADE-ROOT, UPGRADE-FRESH, UPGRADE-CONFIG (version 1; the hash is not ledger state) |
 | level (a) or (b), not proved in Lean | ROLE-AUTHZ, AMM2, AMM3, AMM4, AMM5, AMM30, AMM-EXIT, DEX10-STEP, GRANT-AUTHORITY (per-op ensures and keyed forms; check.tl proves the stated clauses) |
-| proved per op and over whole runs of the spec (lean/Invariants/Keychain/) | KEYCHAIN-REVOKED-KEY-SPENDS (revoked_once, revoke_permanent), KEYCHAIN-EXPIRED-KEY-SPENDS (expired_never_spends), KEYCHAIN-SPEND-LIMIT per op (xfer_ok, approve_ok: non-periodic exact, periodic within remaining or max; the block sum is level c) |
+| proved per op and over whole runs of the spec (lean/Invariants/Keychain/) | KEYCHAIN-REVOKED-KEY-SPENDS (revoked_once, revoke_permanent), KEYCHAIN-EXPIRED-KEY-SPENDS (expired_never_spends), KEYCHAIN-SPEND-LIMIT per op (xfer_ok, approve_ok: non-periodic exact, periodic within remaining or max; the block sum is level c), and max_u128_row for every op and run (Limits.lean) |
 | level (c): node behaviour | TRANSFER-EVENTS, CLAIM-AUTHORITY, BLOCK-GAS-MONOTONIC and the remaining TEMPO-ACCOUNT-* checks |
 
 Nonces: nonce.tl nonce_mono and ptr_bound, tip20.tl's permit nonce_mono and
