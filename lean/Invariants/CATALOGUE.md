@@ -31,9 +31,8 @@ Of tempo's 47 runtime checks, as their specs state them:
 | level (c): node behaviour | TRANSFER-EVENTS, CLAIM-AUTHORITY, BLOCK-GAS-MONOTONIC and the remaining TEMPO-ACCOUNT-* checks |
 
 Nonces: nonce.tl nonce_mono and ptr_bound, tip20.tl's permit nonce_mono and
-receive_policy_guard's nonce_bound are proved; receive_policy_guard's
-nonce_mono (its counter is set, not only added to) and nonce.tl's
-nonce_u64 are not.
+receive_policy_guard's nonce_bound and nonce_mono are proved; nonce.tl's
+nonce_u64 is not.
 
 All of these are about the specs under the Lean semantics; README.md says
 what links them to the node.
@@ -49,7 +48,7 @@ Headline theorems (Invariants/Headline.lean), in plain terms:
 | `Invariants.nonce_nonce_mono` | no nonce.tl op lowers any nonces[a][k] | nonce.tl nonce_mono |
 | `Invariants.tip20_nonce_mono` | no tip20.tl op lowers any permit_nonces[a] | tip20.tl nonce_mono |
 
-All invariant theorems (56, plus the 4 headline ones; the last three, in Invariants/Typed.lean, assume the arguments fit their parameters' types, as the node's decoding guarantees):
+All invariant theorems (60, plus the 4 headline ones; the three in Invariants/Typed.lean assume the arguments fit their parameters' types, as the node's decoding guarantees):
 
 | Theorem | Spec | Clause | What / catalogue |
 |---|---|---|---|
@@ -109,6 +108,10 @@ All invariant theorems (56, plus the 4 headline ones; the last three, in Invaria
 | `Invariants.tip20_policy_bound` | examples/tip20.tl | invariant policy_bound | transfer policy id fits u64 (on arguments that fit their types) |
 | `Invariants.current_committee_epoch_bound` | examples/precompiles/current_committee.tl | invariant epoch_bound | epoch fits u64 (on arguments that fit their types) |
 | `Invariants.validator_config_epoch_bound` | examples/precompiles/validator_config.tl | invariant epoch_bound | next DKG ceremony epoch fits u64 (on arguments that fit their types) |
+| `Invariants.receive_policy_guard_nonce_mono` | examples/precompiles/receive_policy_guard.tl | step invariant nonce_mono | the receipt nonce never goes back |
+| `Invariants.stablecoin_dex_node_books_mono` | examples/precompiles/stablecoin_dex_node.tl | step invariant books_mono | books are only added |
+| `Invariants.validator_config_v2_node_active_down` | examples/precompiles/validator_config_v2_node.tl | step invariant active_down | the active count never rises |
+| `Invariants.validator_config_v2_node_count_mono` | examples/precompiles/validator_config_v2_node.tl | step invariant count_mono | validators are only added |
 
 Controls (Invariants/Controls.lean): five mutants (tip20 mint without its
 supply write, mint without its cap require, burn without its debit, nonce.tl
@@ -122,8 +125,9 @@ Declared invariants the checker does not prove (check.tl does): stablecoin_dex q
 (swap_exact_out_ask) and books_bound, tip403_registry counter_bound and
 created_fit (an op with loops), every keyed (per-key) bound, and the step
 invariants whose writes are not all += / -= / a constant (tip403
-counter_mono, version_mono, revoked_once, revoked_dead, receipt_no_grow,
-book_once, balance_down, pubkey_once, reserve_user_u128, nonce_u64).
+counter_mono (its op has loops), version_mono, revoked_once, revoked_dead,
+receipt_no_grow, book_once, balance_down, pubkey_once, reserve_user_u128,
+nonce_u64: keyed cells whose writes are not all += / -= / a constant).
 
 
 This file lists every check in tempo's `crates/invariants` (INVARIANTS.md, 47 IDs), plus the nonce invariants. For each one it says what the Rust check compares and which tempolang code covers it. It also gives the level at which a Lean proof would state it.

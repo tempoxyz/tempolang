@@ -761,13 +761,14 @@ def newVal (aop : AOp) (cur e : T) : T :=
 /-- Every path of the body, from symbolic state σ, passes (fuel bounds the
 statements processed; out of fuel fails). le: the invariant is a <= one
 (form A), else an equality kept exactly. -/
-def chk (L : Lin) (A : Form) (le : Bool) : Nat → List Stmt → Sym → Bool
+def chk (L : Lin) (A : Form) (le up : Bool) : Nat → List Stmt → Sym → Bool
   | 0, _, _ => false
-  | _ + 1, [], σ => if le then certOk A σ.facts σ.delta else eqOk σ.facts σ.delta
-  | n + 1, .require cs _ :: rest, σ => chk L A le n rest (condSym σ cs)
+  | _ + 1, [], σ => if le then certOk A σ.facts σ.delta
+    else if up then certLe (negF (normD σ.delta)) σ.facts else eqOk σ.facts σ.delta
+  | n + 1, .require cs _ :: rest, σ => chk L A le up n rest (condSym σ cs)
   | n + 1, .letL i e :: rest, σ =>
     let r := symE σ e
-    chk L A le n rest { r.2 with locs := updT r.2.locs i r.1 }
+    chk L A le up n rest { r.2 with locs := updT r.2.locs i r.1 }
   | n + 1, .assign st k0 k1 aop e :: rest, σ =>
     let r1 := symE σ e
     let r2 := symE r1.2 k0
@@ -776,10 +777,10 @@ def chk (L : Lin) (A : Form) (le : Bool) : Nat → List Stmt → Sym → Bool
     let tn := newVal aop r4.1 r1.1
     let co := coefOf L st
     (!(scalarIn L st) || (r2.1 == .lit 0 && r3.1 == .lit 0)) &&
-    chk L A le n rest { r4.2 with
+    chk L A le up n rest { r4.2 with
       cache := ((st, r2.1, r3.1), tn) :: r4.2.cache.filter (fun x => x.1.1 != st)
       delta := (co, tn) :: (-co, r4.1) :: r4.2.delta }
-  | n + 1, .ite cs t f :: rest, σ => chk L A le n (t ++ rest) (condSym σ cs) && chk L A le n (f ++ rest) (elseSym σ cs)
+  | n + 1, .ite cs t f :: rest, σ => chk L A le up n (t ++ rest) (condSym σ cs) && chk L A le up n (f ++ rest) (elseSym σ cs)
   | _ + 1, .forIn _ _ _ :: _, _ => false
   | _ + 1, .walk _ _ _ _ _ :: _, _ => false
 
@@ -792,21 +793,28 @@ theorem execB_append (u : Nat → Bool) : ∀ (a b : List Stmt) (c : Ctx),
     | error e => simp [bind, Except.bind]
     | ok c1 => simp only [bind, Except.bind]; exact execB_append u r b c1
 
-theorem chk_sound (L : Lin) (k : Int) (A : Form) (le : Bool) (u : Nat → Bool) (s0 : Store) :
+theorem chk_sound (L : Lin) (k : Int) (A : Form) (le up : Bool) (u : Nat → Bool) (s0 : Store) :
     ∀ (n : Nat) (ss : List Stmt) (σ : Sym) (ρ : Nat → Nat) (c c' : Ctx),
-      Good L k A s0 σ ρ c → chk L A le n ss σ = true → execB u ss c = .ok c' →
-      (le = false → linVal L c'.store = linVal L s0) ∧
+      Good L k A s0 σ ρ c → chk L A le up n ss σ = true → execB u ss c = .ok c' →
+      (le = false → up = false → linVal L c'.store = linVal L s0) ∧
+      (le = false → up = true → linVal L s0 ≤ linVal L c'.store) ∧
       (le = true → linVal L s0 + k ≤ 0 → linVal L c'.store + k ≤ 0)
   | 0, _, _, _, _, _, _, h, _ => by simp [chk] at h
   | n + 1, [], σ, ρ, c, c', g, h, he => by
     simp only [execB, Except.ok.injEq] at he; subst he
     have hd := g.delta
     cases le
-    · simp only [chk, Bool.false_eq_true, ↓reduceIte] at h
-      have := eqOk_sound ρ c.args σ.facts σ.delta g.factsV g.deltaE h
-      exact ⟨fun _ => by omega, fun h => absurd h (by simp)⟩
+    · cases up
+      · simp only [chk, Bool.false_eq_true, ↓reduceIte] at h
+        have := eqOk_sound ρ c.args σ.facts σ.delta g.factsV g.deltaE h
+        exact ⟨fun _ _ => by omega, fun _ h => absurd h (by simp), fun h => absurd h (by simp)⟩
+      · simp only [chk, Bool.false_eq_true, ↓reduceIte] at h
+        have h1 := certLe_sound ρ c.args _ σ.facts g.factsV h
+        have hd2 : formVal ρ c.args (normD σ.delta) = dsum ρ c.args σ.delta := by rw [dsum_norm ρ c.args σ.delta g.deltaE]; rfl
+        rw [formVal_neg, hd2] at h1
+        exact ⟨fun _ h => absurd h (by simp), fun _ _ => by omega, fun h => absurd h (by simp)⟩
     · simp only [chk, ↓reduceIte] at h
-      refine ⟨fun h => absurd h (by simp), fun _ hpre => ?_⟩
+      refine ⟨fun h => absurd h (by simp), fun h => absurd h (by simp), fun _ hpre => ?_⟩
       have := certOk_sound ρ c.args A σ.facts σ.delta (by rw [g.aV]; exact hpre) g.factsV g.deltaE h
       rw [g.aV] at this; omega
   | n + 1, .require cs nm :: rest, σ, ρ, c, c', g, h, he => by
@@ -816,7 +824,7 @@ theorem chk_sound (L : Lin) (k : Int) (A : Form) (le : Bool) (u : Nat → Bool) 
     cases b <;> simp at hb
     subst hb
     obtain ⟨ρ', o⟩ := condSym_ok cs σ ρ g hb0
-    exact chk_sound L k A le u s0 n rest _ ρ' c c' o.good h he
+    exact chk_sound L k A le up u s0 n rest _ ρ' c c' o.good h he
   | n + 1, .letL i e :: rest, σ, ρ, c, c', g, h, he => by
     simp only [chk] at h
     simp only [execB, execS, bind_ok] at he
@@ -824,7 +832,7 @@ theorem chk_sound (L : Lin) (k : Int) (A : Form) (le : Bool) (u : Nat → Bool) 
     simp only [Except.ok.injEq] at hc1; subst hc1
     obtain ⟨ρ', o, ev, lt⟩ := symE_ok e σ v g hv
     have g' := o.good
-    refine chk_sound L k A le u s0 n rest _ ρ' _ c' ?_ h he
+    refine chk_sound L k A le up u s0 n rest _ ρ' _ c' ?_ h he
     exact { g' with
       locs := fun j => by
         simp only [updT, upd]; split
@@ -876,7 +884,7 @@ theorem chk_sound (L : Lin) (k : Int) (A : Form) (le : Bool) (u : Nat → Bool) 
       rw [hsc.1] at e2''; rw [hsc.2] at e3'
       simp only [evalT, Option.some.injEq] at e2'' e3'
       exact ⟨e2''.symm, e3'.symm⟩
-    refine chk_sound L k A le u s0 n rest _ ρ4 _ c' ?_ h he
+    refine chk_sound L k A le up u s0 n rest _ ρ4 _ c' ?_ h he
     exact { g4 with
       cache := fun x hx => by
         simp only [List.mem_cons, List.mem_filter, bne_iff_ne, ne_eq] at hx
@@ -915,10 +923,10 @@ theorem chk_sound (L : Lin) (k : Int) (A : Form) (le : Bool) (u : Nat → Bool) 
     cases b
     · simp only [Bool.false_eq_true, ↓reduceIte] at hb
       obtain ⟨ρ', o⟩ := elseSym_ok cs σ ρ g hb0
-      exact chk_sound L k A le u s0 n (f ++ rest) _ ρ' c c' o.good h.2 (by rw [execB_append, hb]; exact he)
+      exact chk_sound L k A le up u s0 n (f ++ rest) _ ρ' c c' o.good h.2 (by rw [execB_append, hb]; exact he)
     · simp only [↓reduceIte] at hb
       obtain ⟨ρ', o⟩ := condSym_ok cs σ ρ g hb0
-      exact chk_sound L k A le u s0 n (t ++ rest) _ ρ' c c' o.good h.1 (by rw [execB_append, hb]; exact he)
+      exact chk_sound L k A le up u s0 n (t ++ rest) _ ρ' c c' o.good h.1 (by rw [execB_append, hb]; exact he)
   | n + 1, .forIn _ _ _ :: _, _, _, _, _, _, h, _ => by simp [chk] at h
   | n + 1, .walk _ _ _ _ _ :: _, _, _, _, _, _, h, _ => by simp [chk] at h
 
@@ -1030,13 +1038,14 @@ def chkFuel : Nat := 100000
 /-- A passing op keeps the form (eq), or keeps linVal L + k at most 0 (le),
 from every state and on every argument. -/
 theorem conserve_step (sp : Spec) (o : Op) (L : Lin) (k : Int) (le : Bool) (n : Nat)
-    (h : chk L (formA L k) le n o.body (symInit L) = true) (args : Nat → Nat) (arrs : Nat → List Nat) (s : Store) :
+    (h : chk L (formA L k) le false n o.body (symInit L) = true) (args : Nat → Nat) (arrs : Nat → List Nat) (s : Store) :
     (le = false → linVal L (step sp o args arrs s) = linVal L s) ∧
     (le = true → linVal L s + k ≤ 0 → linVal L (step sp o args arrs s) + k ≤ 0) := by
   unfold step runOp
   split
   · rename_i c hc
-    exact chk_sound L k (formA L k) le sp.u128 s n o.body (symInit L) _ _ c (good_init L k s args arrs) h hc
+    have r := chk_sound L k (formA L k) le false sp.u128 s n o.body (symInit L) _ _ c (good_init L k s args arrs) h hc
+    exact ⟨fun hl => r.1 hl rfl, r.2.2⟩
   · exact ⟨fun _ => rfl, fun _ h => h⟩
 
 /-! Ops that write none of the form's states keep it (no checker run). -/
@@ -1082,7 +1091,7 @@ theorem avoid_step (sp : Spec) (o : Op) (L : Lin) (hok : okB (avoidTest (L.map (
 
 /-- One op keeps the form: it writes none of its states, or chk passes. -/
 def opKeeps (L : Lin) (k : Int) (le : Bool) (o : Op) : Bool :=
-  okB (avoidTest (L.map (·.2.st))) o.body || chk L (formA L k) le chkFuel o.body (symInit L)
+  okB (avoidTest (L.map (·.2.st))) o.body || chk L (formA L k) le false chkFuel o.body (symInit L)
 
 theorem opKeeps_sound (sp : Spec) (o : Op) (L : Lin) (k : Int) (le : Bool) (h : opKeeps L k le o = true)
     (args : Nat → Nat) (arrs : Nat → List Nat) (s : Store) :
@@ -1093,5 +1102,22 @@ theorem opKeeps_sound (sp : Spec) (o : Op) (L : Lin) (k : Int) (le : Bool) (h : 
   · have := avoid_step sp o L h args arrs s
     exact ⟨fun _ => this, fun _ hp => by rw [this]; exact hp⟩
   · exact conserve_step sp o L k le _ h args arrs s
+
+/-! A form no op lowers: a step invariant old(F) <= F. -/
+
+def opUp (L : Lin) (o : Op) : Bool :=
+  okB (avoidTest (L.map (·.2.st))) o.body || chk L (formA L 0) false true chkFuel o.body (symInit L)
+
+theorem opUp_sound (sp : Spec) (o : Op) (L : Lin) (h : opUp L o = true)
+    (args : Nat → Nat) (arrs : Nat → List Nat) (s : Store) :
+    linVal L s ≤ linVal L (step sp o args arrs s) := by
+  simp only [opUp, Bool.or_eq_true] at h
+  rcases h with h | h
+  · rw [avoid_step sp o L h args arrs s]; exact Int.le_refl _
+  · unfold step runOp
+    split
+    · rename_i c hc
+      exact (chk_sound L 0 (formA L 0) false true sp.u128 s _ o.body (symInit L) _ _ c (good_init L 0 s args arrs) h hc).2.1 rfl rfl
+    · exact Int.le_refl _
 
 end Ledger

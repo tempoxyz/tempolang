@@ -49,18 +49,19 @@ theorem good_initT (L : Lin) (k : Int) (o : Op) (s0 : Store) (args : Nat → Nat
     factsV := fun f hf => (argFacts_ok o (rho0 L s0) args L.length ha f hf).2 }
 
 theorem conserveT_step (sp : Spec) (o : Op) (L : Lin) (k : Int) (le : Bool) (n : Nat)
-    (h : chk L (formA L k) le n o.body (symInitT L o) = true) (args : Nat → Nat) (ha : ArgsOk o args)
+    (h : chk L (formA L k) le false n o.body (symInitT L o) = true) (args : Nat → Nat) (ha : ArgsOk o args)
     (arrs : Nat → List Nat) (s : Store) :
     (le = false → linVal L (step sp o args arrs s) = linVal L s) ∧
     (le = true → linVal L s + k ≤ 0 → linVal L (step sp o args arrs s) + k ≤ 0) := by
   unfold step runOp
   split
   · rename_i c hc
-    exact chk_sound L k (formA L k) le sp.u128 s n o.body (symInitT L o) _ _ c (good_initT L k o s args arrs ha) h hc
+    have r := chk_sound L k (formA L k) le false sp.u128 s n o.body (symInitT L o) _ _ c (good_initT L k o s args arrs ha) h hc
+    exact ⟨fun hl => r.1 hl rfl, r.2.2⟩
   · exact ⟨fun _ => rfl, fun _ h => h⟩
 
 def opKeepsT (L : Lin) (k : Int) (le : Bool) (o : Op) : Bool :=
-  okB (avoidTest (L.map (·.2.st))) o.body || chk L (formA L k) le chkFuel o.body (symInitT L o)
+  okB (avoidTest (L.map (·.2.st))) o.body || chk L (formA L k) le false chkFuel o.body (symInitT L o)
 
 theorem opKeepsT_sound (sp : Spec) (o : Op) (L : Lin) (k : Int) (le : Bool) (h : opKeepsT L k le o = true)
     (args : Nat → Nat) (ha : ArgsOk o args) (arrs : Nat → List Nat) (s : Store) :

@@ -88,3 +88,8 @@ import Invariants
 #print axioms Invariants.current_committee_epoch_bound
 #print axioms Invariants.validator_config_epoch_bound
 #print axioms Ledger.kept_invT
+#print axioms Invariants.receive_policy_guard_nonce_mono
+#print axioms Invariants.stablecoin_dex_node_books_mono
+#print axioms Invariants.validator_config_v2_node_active_down
+#print axioms Invariants.validator_config_v2_node_count_mono
+#print axioms Ledger.opUp_sound

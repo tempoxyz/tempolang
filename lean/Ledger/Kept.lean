@@ -61,4 +61,10 @@ theorem kept_lin_le (sp : Spec) (L : Lin) (k : Int) (h : specKeeps sp L k true =
     Kept sp (fun s => linVal L s + k ≤ 0) :=
   fun o ho args arrs s hs => (opKeeps_sound sp o L k true (List.all_eq_true.mp h o ho) args arrs s).2 rfl hs
 
+/-- No op lowers the form L (a step invariant old(F) <= F, proved on every path). -/
+theorem kept_up (sp : Spec) (L : Lin) (h : sp.ops.all (opUp L) = true) :
+    ∀ o ∈ sp.ops, ∀ (args : Nat → Nat) (arrs : Nat → List Nat) (s : Store),
+      linVal L s ≤ linVal L (step sp o args arrs s) :=
+  fun o ho args arrs s => opUp_sound sp o L (List.all_eq_true.mp h o ho) args arrs s
+
 end Ledger
