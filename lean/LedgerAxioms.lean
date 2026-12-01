@@ -1135,3 +1135,5 @@ import Glue
 #print axioms Glue.V.nz20_spec
 #print axioms Glue.V.valid_to_spec
 #print axioms Glue.V.inbound_spec
+#print axioms Glue.V.rto_spec
+#print axioms Glue.V.vpol_spec
