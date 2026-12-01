@@ -1141,3 +1141,8 @@ import Glue
 #print axioms Glue.W_lt_iff
 #print axioms Glue.lt_spec
 #print axioms Glue.gt_spec
+#print axioms Glue.sx_decl_g
+#print axioms Glue.sx_assign_g
+#print axioms Glue.sub_limb
+#print axioms Glue.sub_words
+#print axioms Glue.sub_spec
