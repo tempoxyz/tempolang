@@ -104,3 +104,13 @@ import Tl0
 #print axioms Tl0.X86.Word.refines
 #print axioms Tl0.X86.Word.decode_eq
 #print axioms Tl0.X86.Word.arena_of_valid
+#print axioms Tl0.X86.Bit.Pick.src
+#print axioms Tl0.X86.Bit.Pick.run
+#print axioms Tl0.X86.Bit.Pick.refines
+#print axioms Tl0.X86.Bit.Pick.decode_eq
+#print axioms Tl0.X86.Clz.blk_shl
+#print axioms Tl0.X86.Clz.blk_lo
+#print axioms Tl0.X86.Clz.Nlz32.src
+#print axioms Tl0.X86.Clz.Nlz32.run
+#print axioms Tl0.X86.Clz.Nlz32.refines
+#print axioms Tl0.X86.Clz.Nlz32.decode_eq

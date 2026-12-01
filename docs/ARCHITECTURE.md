@@ -11183,8 +11183,12 @@ outside its frame. tl0tv emits the machine side (`tl0tv NAME= lean`) for a
 validated function; lean/Tl0/X86Word.lean proves it for word.tl's
 w_store4_s. Still trusted there: the Lean kernel, tl0's Lean semantics, the
 x86 model and decoder, and the processor; not tl0tv, tl0c or the seed.
+lean/Tl0/X86Bit.lean and lean/Tl0/X86Clz.lean do the same for w_pick and
+w_nlz32 (the second by per-instruction and per-block lemmas, so its 32
+paths cost five block applications), which the shift forms (shl, shr, sar
+by an immediate, 1 or cl) in the model make possible.
 
-Claims proved ratchet: claims_proved >= 4 rows (scripts/meter.d/claims.sh through scripts/claims.sh --meter: proved rows whose source still has the row's sha256; it only rises)
+Claims proved ratchet: claims_proved >= 6 rows (scripts/meter.d/claims.sh through scripts/claims.sh --meter: proved rows whose source still has the row's sha256; it only rises)
 
 Claims validated ratchet: claims_validated >= 43 functions (word.tl's functions tl0tv validated whose definition and callees are unchanged since, docs/claims/tl0tv.tsv; 43 of 81 at the first count, on a loaded Hand with a 60 s limit; it only rises)
 
