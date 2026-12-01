@@ -1,14 +1,15 @@
 /-
   exec/word.tl's 256-bit add (w_add_c_s and the w_store4 it calls), as the
-  parser reads lean/examples/word_add.tl (a verbatim copy). Generated with
-  tl0lean ast examples/word_add.tl; the #guard checks it is still what the
-  parser reads from the copy.
+  parser reads lean/examples/word_add.tl (a verbatim copy, which
+  scripts/audit.sh checks against word.tl). Generated with tl0lean ast
+  examples/word_add.tl; the #guard checks it is still what the parser reads
+  from the copy, which wordAddSrc includes.
 -/
 import Tl0.Parse
 
 namespace Tl0.Examples
 
-def wordAddSrc : String := "@trusted(\"passes its 32-byte word cell\") fn w_store4(d: u64, l0: u64, l1: u64, l2: u64, l3: u64) -> u64 {\n    return w_store4_s(d, l0, l1, l2, l3);\n}\n@span(d, 32) fn w_store4_s(d: u64, l0: u64, l1: u64, l2: u64, l3: u64) -> u64 {\n    store64(d, l0);\n    store64(d + 8, l1);\n    store64(d + 16, l2);\n    store64(d + 24, l3);\n    return 0;\n}\n@trusted(\"passes its three 32-byte word cells\") fn w_add_c(d: u64, a: u64, b: u64) -> u64 {\n    return w_add_c_s(d, a, b);\n}\n@span(d, 32, a, 32, b, 32) fn w_add_c_s(d: u64, a: u64, b: u64) -> u64 {\n    let a0 = load64(a);\n    let a1 = load64(a + 8);\n    let a2 = load64(a + 16);\n    let a3 = load64(a + 24);\n    let b0 = load64(b);\n    let b1 = load64(b + 8);\n    let b2 = load64(b + 16);\n    let b3 = load64(b + 24);\n    let r0 = wadd(a0, b0);\n    let c = r0 < a0;\n    let s1 = wadd(a1, b1);\n    let c1 = s1 < a1;\n    let r1 = wadd(s1, c);\n    c = c1 | (r1 < s1);\n    let s2 = wadd(a2, b2);\n    let c2 = s2 < a2;\n    let r2 = wadd(s2, c);\n    c = c2 | (r2 < s2);\n    let s3 = wadd(a3, b3);\n    let c3 = s3 < a3;\n    let r3 = wadd(s3, c);\n    c = c3 | (r3 < s3);\n    w_store4(d, r0, r1, r2, r3);\n    return c;\n}\n"
+def wordAddSrc : String := include_str "../examples/word_add.tl"
 
 def wordAdd : Program :=
 { globals := [],
