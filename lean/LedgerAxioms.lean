@@ -347,5 +347,11 @@ import Gen0
 #print axioms Gen0.FMN.get_pool_id_refines
 #print axioms Gen0.FMN.setters_cmpCode_eq_one
 #print axioms Gen0.FMN.distribute_fees_refines
+#print axioms Gen0.FMN.OpPostRB.journal
+#print axioms Gen0.FMN.amm_W_far
+#print axioms Gen0.FMN.amm_W_own
+#print axioms Gen0.FMN.amm_W_keep
+#print axioms Gen0.FMN.amm_rs_run
+#print axioms Gen0.FMN.rebalance_swap_refines
 #print axioms Gen0.FMN.set_validator_token_refines
 #print axioms Gen0.FMN.set_user_token_refines

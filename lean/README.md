@@ -498,9 +498,31 @@ tip20_node shape (MODULE's ops over Ledger.Specs.MODULE).
   spec's invariants carried (Carry.lean: call_steps, call_keeps;
   call_nonce_mono, no replay: no op the dispatcher runs lowers a 2D nonce;
   call_ptr_bound).
-- fee_manager_node (Gen0/FMN/): 15 of its 18 ops (the views, set_user_token,
-  set_validator_token, distribute_fees); its Host adds lr_mulc to the
-  multiply and divide contracts.
+- fee_manager_node (Gen0/FMN/): 16 of its 18 ops (the views,
+  set_user_token, set_validator_token, distribute_fees, rebalance_swap); its
+  Host adds lr_mulc to the multiply and divide contracts.
+
+Rollback ops (fee_manager_node's mint and burn) may revert after a put: the
+cells written before the revert are the embedder's to roll back
+(src-tl/gen0.tl's header). Their refinement theorems use MatchesRB (a revert
+gives the error's number and some store in memory), and over a journal
+(Gen0/FMN/Journal.lean, Host.withJournal) the embedder's rollback restores
+the start store (OpPostJ). The journal is an explicit Host obligation:
+Journal.undo m is the memory after the embedder rolls the call's journal
+back, and get, put and the word helpers keep what undo m holds. The node
+meets it: a metered put is np_sstore (src-tl/node/pc.tl) and an unmetered
+one hd_sstore (src-tl/node/handler.tl), both through sx_sto_write, which
+journals the old value (jr_push JrKind.Sto, src-tl/exec/state.tl); the
+module's pending packed words are flushed on a revert too, so their writes
+are journaled the same way; the mint path's step hook (fe_mint_xfer, a
+TIP-20 move, src-tl/node/pc_fee.tl) writes through the same store. A nonzero
+return becomes a revert status (tlg_fee_manager_node_rev, then
+if_pc_success = 0 in tempo_precompile_call, src-tl/node/pc.tl), and every
+caller of the precompile seam snapshots the journal before the call and runs
+jr_revert on a failed one: the EVM's CALL (src-tl/exec/evm.tl), the
+transaction's top-level call (src-tl/exec/tx.tl) and the AA handler's calls
+(src-tl/node/handler.tl). The ghost cells (out, out_b, step) are per-call
+outputs in the module's node buffer, read only on success.
 
 Lake does not track the files include_str reads, so a warm build passes
 Gen0/Src.lean's and Gen0/Ast.lean's guards after a change to the node's
