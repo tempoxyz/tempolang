@@ -4,8 +4,10 @@
   from: transfer, mint, burn, approve, transfer_from, set_supply_cap and the
   dispatcher tlg_tip20_core_call, over the ledger semantics
   (Ledger.Semantics) and tl0's wp semantics (Tl0.WP), for every storage host
-  that meets the get / put contracts (Gen0/Host.lean). lean/README.md has the
-  statement and its assumptions.
+  that meets the get / put contracts (Gen0/Host.lean). Every invariant the
+  spec's ops keep carries over to the dispatcher (Gen0/Carry.lean), supply
+  conservation included. lean/README.md has the statement and its
+  assumptions.
 -/
 import Gen0.Src
 import Gen0.Ast
@@ -20,3 +22,4 @@ import Gen0.Burn
 import Gen0.TransferFrom
 import Gen0.Approve
 import Gen0.Call
+import Gen0.Carry

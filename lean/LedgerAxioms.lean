@@ -251,3 +251,10 @@ import Gen0
 #print axioms Gen0.OpPost_mono
 #print axioms Gen0.ops_none
 #print axioms Gen0.call_refines
+#print axioms Gen0.call_keeps
+#print axioms Gen0.conserve_holds
+#print axioms Gen0.supply_bound_holds
+#print axioms Gen0.cap_bound_holds
+#print axioms Gen0.call_conserves
+#print axioms Gen0.call_supply_bound
+#print axioms Gen0.call_cap_bound

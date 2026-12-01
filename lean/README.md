@@ -388,6 +388,24 @@ the spec's order); for op >= 6 it returns LR_FAULT and changes nothing. Its
 span is 256 bytes of arguments, so its hosts' contract is over that span, and
 a host for a span meets every narrower op's contract (Host.mono).
 
+The spec's invariants carry over (Gen0/Carry.lean): for every predicate P
+that tip20_core's ops keep (Ledger.Kept, as lean/Invariants/ proves them),
+call_keeps says that when the dispatcher returns anything but LR_FAULT the
+hosts' store is one where P holds. Supply conservation in gen0's code is
+
+```
+theorem call_conserves (M : ModC E) (H : Host E (Own M.wb a.toNat 256)) ...
+    (hR : H.Rel σ.mem S) (hS : (S.sum 0 : Int) = S.get (2, 0, 0)) :
+    Wp E (.call "tlg_tip20_core_call" [op, a]) σ
+      (KeepsPost H σ fun S' => (S'.sum 0 : Int) = S'.get (2, 0, 0))
+```
+
+(state 0 is balance, 2 total_supply): from a store whose balances sum to the
+total supply, every op the dispatcher runs returns normally, and unless it
+returns LR_FAULT (which the caller rolls back) it leaves a store where they
+still do. call_supply_bound and call_cap_bound carry total_supply <=
+supply_cap and supply_cap <= u128::MAX the same way.
+
 The tl0 side is the functions as gen0 writes them, extracted verbatim from
 src-tl/node/pc_lg_tip20_core.tl and src-tl/node/pc_lg.tl by
 lean/Gen0/extract.sh into examples/gen0_tip20_core.tl and read by the
@@ -420,6 +438,7 @@ the data segment and disjoint, the workspace's first word (the zero key) is
   Gen0/TransferFrom.lean transfer_from_refines
   Gen0/Approve.lean     approve_refines, set_supply_cap_refines (ModC: the whole module)
   Gen0/Call.lean        call_refines: the dispatcher (sx_ret_call, Host.mono)
+  Gen0/Carry.lean       call_keeps, call_conserves: the spec's invariants in gen0's code
 ```
 
 `lake build Gen0` checks them, and that every function and constant of

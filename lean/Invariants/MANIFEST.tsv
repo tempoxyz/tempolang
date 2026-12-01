@@ -156,3 +156,6 @@ Invariants.Tip20.tip20_mint_within_cap	examples/tip20.tl	6234b1bf9430114d21b65cd
 Invariants.Tip20.tip20_allowance_changes	examples/tip20.tl	6234b1bf9430114d21b65cd7e11b4b15655cdd4e4d00ce85769e34be50cce8ca	cells of allowance, per op exact	an allowance changes only by its owner setting it or its spender spending exactly the amount, never from u256::MAX
 Invariants.Tip20.tip20_allowance_raise_owner	examples/tip20.tl	6234b1bf9430114d21b65cd7e11b4b15655cdd4e4d00ce85769e34be50cce8ca	cells of allowance	only the owner raises an allowance (approve, permit)
 Invariants.Tip20.tip20_infinite_allowance	examples/tip20.tl	6234b1bf9430114d21b65cd7e11b4b15655cdd4e4d00ce85769e34be50cce8ca	cells of allowance	an infinite allowance is never spent
+Gen0.call_conserves	examples/tip20_core.tl	88d995829945a61e20d6cae9e8f2e1b9e90259274709272165e4fd30c066cd63	invariant conserve, in gen0's code (src-tl/node/pc_lg_tip20_core.tl)	TEMPO-TIP20-BALANCE-SUM
+Gen0.call_supply_bound	examples/tip20_core.tl	88d995829945a61e20d6cae9e8f2e1b9e90259274709272165e4fd30c066cd63	invariant supply_bound, in gen0's code (src-tl/node/pc_lg_tip20_core.tl)	TEMPO-TIP20-SUPPLY-CAP
+Gen0.call_cap_bound	examples/tip20_core.tl	88d995829945a61e20d6cae9e8f2e1b9e90259274709272165e4fd30c066cd63	invariant cap_bound, in gen0's code (src-tl/node/pc_lg_tip20_core.tl)	TEMPO-TIP20-SUPPLY-CAP (the cap's own bound)
