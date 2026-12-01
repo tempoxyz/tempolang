@@ -2,6 +2,8 @@
 # (tests/conc/meter.sh; docs/ARCHITECTURE.md, "Concurrency: model checking the real code").
 drivers/engine_decode.tl:dbx_futex_wake a benchmark of FUTEX_WAKE's cost on a private word nobody waits on: no protocol
 node/state_disk3_fx.tl:d3b_job the persistent build worker (TL_D3_PW, off by default): its done word D3B_DONE, written last after the result words, then FUTEX_WAKE; no harness yet (d3w.files covers the reader slot and hand it builds on)
+node/state_disk3_fx.tl:d3b_chunk the build worker's chunk of its write set (TL_D3_PWCH, off by default): the chunk's bytes, D3B_WN and D3B_WH, then D3B_WEND written last and FUTEX_WAKE; no harness yet (mc_d3w gets L's reader with the feed)
+node/state_disk3_fx.tl:d3b_cx_void the build worker's chunks given up (TL_D3_PWCH: the area's room ran out): D3B_WEND set to 2^64 - 1, then FUTEX_WAKE; no harness yet
 node/state_disk3_fx.tl:d3b_loop the persistent build worker's wait on the job word D3B_SEQ (100 ms FUTEX_WAIT, compared against the last job taken): no harness yet
 node/state_disk3_fx.tl:d3b_post the validator's job post to the build worker: the job words, then D3B_SEQ written last, then FUTEX_WAKE; no harness yet
 node/state_disk3_fx.tl:ovl_pw_wait the validator's wait on the build worker's D3B_DONE (1 ms FUTEX_WAIT slices to the build deadline, the worker reaped when dead): no harness yet

@@ -26,3 +26,5 @@
 @total fn ovl_pw_failed() -> u64 { return 0; }
 @total fn ovl_pw_stat(i: u64) -> u64 { return 0; }
 @total fn ovl_pw_need() -> u64 { return 0; }
+@total fn ovl_pw_tick() -> u64 { return 0; }
+@total fn ovl_pw_feed() -> u64 { return 0; }

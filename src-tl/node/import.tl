@@ -6720,6 +6720,9 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         if imp_keep == 1 {
             imp_keep_tx(wsub(wadd(k, xe_hot_base()), xe_hot_skip()));
         }
+        if imp_b_defer == 1 {
+            ovl_pw_tick();                 // disk3's build worker: a chunk of its write set (node/state_disk3_fx.tl TL_D3_PWCH)
+        }
         kk = wadd(kk, 1);
         k = k + 1;
     }

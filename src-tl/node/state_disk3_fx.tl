@@ -56,6 +56,8 @@ var d3k_on: D3kKnob;
 var d3k_kon: [u8; 16] = "TL_D3_FX=";
 var d3k_real: [u8; 32];            // the child's imp_b_preal: its parent's (real) digest
 var d3k_sr: [u8; 32];              // the take's state root
+var d3k_tk: [u64; 4];              // the last take's ovl_load, state_root and seal us (ovl_kid_take)
+var d3k_sfg: u64;                  // nonzero: the take loads through the feed (d3sf_load), the job's generation
 var d3k_n_fork: u64;               // children forked
 var d3k_n_ref: u64;                // arms refused (built in this process)
 var d3k_n_take: u64;               // write sets loaded and sealed
@@ -345,7 +347,39 @@ session Build {
     pr_init();
     state_abort();
     let ok = 0;
-    if ovl_open(parent) == IfRes.Ok && bk_state_begin_block(num, 0) == IfRes.Ok && ovl_load(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, wn), wn) == IfRes.Ok && state_root(bufaddr(d3k_sr)) == IfRes.Ok {
+    // the take's split (d3k_tk: load, root, seal us; node/state_disk3_fx.tl d3b_take sums them)
+    d3k_tk[0] = 0;
+    d3k_tk[1] = 0;
+    d3k_tk[2] = 0;
+    let lo = 0;
+    let ta = imp_now_us();
+    if ovl_open(parent) == IfRes.Ok && bk_state_begin_block(num, 0) == IfRes.Ok {
+        ta = imp_now_us();
+        let lr = 0;
+        if d3k_sfg != 0 {
+            lr = d3sf_load(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, wn), wn, d3k_sfg);
+        } else {
+            lr = ovl_load(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, wn), wn);
+        }
+        if lr == IfRes.Ok {
+            lo = 1;
+        } else {
+            lo = 0;                                // a bad write set: refused below
+        }
+    } else {
+        lo = 0;                                    // not opened: refused below
+    }
+    let tb = imp_now_us();
+    d3k_tk[0] = wsub(tb, ta);
+    let ro = 0;
+    if lo == 1 && state_root(bufaddr(d3k_sr)) == IfRes.Ok {
+        ro = 1;
+    } else {
+        ro = 0;                                    // a step failed: refused below
+    }
+    let tc = imp_now_us();
+    d3k_tk[1] = wsub(tc, tb);
+    if ro == 1 {
         let pb = mem_sl(pr_bufm(), PR_CAP, 0, len);
         mem_copy(pb, mem_sl(h, PR_FX_SZ, PR_FX_HDR, len), len);
         let dl = dec_lazy;
@@ -383,6 +417,7 @@ session Build {
         ok = 0;                                    // a step failed: refused below
     }
     vt_rewind();
+    d3k_tk[2] = wsub(imp_now_us(), tc);
     if ok == 0 {
         d3k_n_tfail = wadd(d3k_n_tfail, 1);
         return 0;
@@ -587,6 +622,38 @@ const D3B_TE = 3736;       // W: done (r3s_now ns)
 const D3B_FL = 3744;       // W: its minor faults over the job
 const D3B_RD = 3752;       // W: reads, store reads, epoch-cache answers (3 words)
 const D3B_BO = 3776;       // W: base ops
+// TL_D3_PWCH=1 (with TL_D3_PW=1; docs/engine/disk3_states.md machine 38,
+// D3sFeed, W's side): the worker streams its write set into the mapping
+// in chunks while it executes, so the validator can load each one into r3
+// before the job ends. At a transaction boundary (node/import.tl's build
+// loop calls ovl_pw_tick) once TL_D3_PWCH_N records (default 2,048) were
+// written since the last chunk, and at the job's end (the deadline cut's
+// executed prefix included), the records written since the last chunk
+// (node/state_disk3_rd.tl d3r_cx_dump: destroys, codes, accounts, slots)
+// are appended to the write-set area (PR_FX_HDR + PR_FX_RAW, where the
+// take's ovl_load reads), then D3B_WN (the records so far), D3B_WH
+// (d3b_mix over the area so far) and D3B_WEND (its bytes so far) last,
+// and a futex wake on D3B_WEND. The last chunk ends the write set (h + 24
+// is D3B_WEND), the receipts after it, then D3B_DONE as without the knob.
+// L zeroes D3B_WEND, D3B_WN, D3B_WH and D3B_WCN and sets D3B_WGEN at the
+// post, before D3B_SEQ; only W moves D3B_WEND, forward only within a job.
+// A chunk that would pass the area less D3B_RXRES (the receipts' room)
+// ends the chunks: D3B_WEND becomes D3B_WVOID (no feed: what was published
+// is void) and the whole write set is dumped from the area's start, as
+// without the knob. The take checks D3B_WH over the write set unless it is
+// void (with TL_D3SF=1 the feed's own replay check stands in for it: the
+// take hashes nothing more). The records are kinds 7, 5 and 6 (the hashed
+// keys appended, keccak'd in W, so L's feed hashes no key);
+// TL_D3_PWCH_HK=0 gives kinds 4, 1 and 2.
+// (The flipped-byte canary of the chunks' hash is the build child's in the
+// disk3 test, src-tl/tests/d3c_front.tl TL_D3_PWCH_CAN.)
+const D3B_WEND = 3784;     // W: the write set's bytes published (chunks), D3B_WVOID none
+const D3B_WN = 3792;       // W: their records
+const D3B_WH = 3800;       // W: their running hash (d3b_mix from D3SF_H0)
+const D3B_WGEN = 3808;     // L: the generation of the job they belong to
+const D3B_WCN = 3816;      // W: chunks published
+const D3B_RXRES = 16777216;
+const D3B_WVOID = 18446744073709551615;
 const D3B_RESPAWN = 8;
 // d3b_v: 0 on (0 unread, 1 on, 2 off), 1 the worker's pid, 2 the last
 // generation posted, 3 the live job's generation (0 none), 4 its hand, 5 the
@@ -606,8 +673,26 @@ var d3b_fr: [u8; 32];            // L: the take's beneficiary
 // sum decode + roots + dump us, 14 sum handoff us (worker done to take
 // start), 15 sum take us, 16 worker minor faults, 17 validator minor
 // faults (post + take), 18 txs taken, 19 worker reads, 20 store reads, 21
-// epoch-cache answers, 22 sum worker job us, 23 jobs abandoned, 24 base ops
+// epoch-cache answers, 22 sum worker job us, 23 jobs abandoned, 24 base ops,
+// 25 sum take ovl_load us, 26 sum take state_root us, 27 sum take seal us,
+// 28 chunks taken (TL_D3_PWCH), 29 takes whose write set came in chunks,
+// 30 of chunks void (the area's room), 31 takes the chunks' check refused
 var d3b_c: [u64; 32];
+// d3b_x (TL_D3_PWCH): 0 the knob (0 unread, 1 on, 2 off), 1 records a
+// chunk waits for, 2 hk, 4 the job's chunks (0 none, 1 on, 2
+// void), 5 bytes published, 6 records, 7 the running hash, 8 chunks
+var d3b_x: [u64; 16];
+var d3b_kcx: [u8; 16] = "TL_D3_PWCH=";
+var d3b_kcn: [u8; 16] = "TL_D3_PWCH_N=";
+var d3b_kch: [u8; 16] = "TL_D3_PWCH_HK=";
+// L's side of the feed (W2's D3sFeed, node/state_disk3_r3.tl d3sf_*) with
+// TL_D3_PWCH=1 and TL_D3SF=1: d3sf_feed with the write-set area and
+// D3B_WEND as read at the voter's hooks (val_glue vg_dl_run) and
+// ovl_pw_wait's 1 ms slices, d3sf_load in the take in place of ovl_load,
+// d3sf_void where the chunks no longer belong to a take. d3b_sf 0 the
+// knob (0 unread, 1 on, 2 off), 1 the D3B_WEND fed up to, 3 the job fed
+var d3b_sf: [u64; 8];
+var d3b_ksf: [u8; 16] = "TL_D3SF=";
 
 fn d3b_enabled() -> u64 {
     if d3b_v[0] == 0 {
@@ -620,6 +705,80 @@ fn d3b_enabled() -> u64 {
         return 1;
     }
     return 0;
+}
+
+// 1 when the worker streams its write set in chunks (TL_D3_PWCH=1).
+fn d3b_cx_on() -> u64 {
+    if d3b_x[0] == 0 {
+        d3b_x[0] = 2;
+        if d3_env_num(bufaddr(d3b_kcx), 11, 0, 0) == 1 {
+            d3b_x[0] = 1;
+        }
+        d3b_x[1] = d3_env_num(bufaddr(d3b_kcn), 13, 2048, 0);
+        if d3b_x[1] == 0 {
+            d3b_x[1] = 1;
+        }
+        d3b_x[2] = 1;
+        if d3_env_num(bufaddr(d3b_kch), 14, 1, 0) == 0 {
+            d3b_x[2] = 0;
+        }
+    }
+    if d3b_x[0] == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when L feeds the worker's chunks into r3 as they come (TL_D3_PWCH=1
+// and TL_D3SF=1).
+fn d3b_sf_on() -> u64 {
+    if d3b_sf[0] == 0 {
+        d3b_sf[0] = 2;
+        if d3b_cx_on() == 1 && d3_env_num(bufaddr(d3b_ksf), 8, 0, 0) == 1 {
+            d3b_sf[0] = 1;
+        }
+    }
+    if d3b_sf[0] == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// The job's feed given up (node/state_disk3_r3.tl d3sf_void: what r3 was
+// fed sent again at the table's values): a job abandoned, refused, its
+// worker dead, or the next one posted.
+fn d3b_sf_void() -> u64 {
+    d3b_sf[1] = 0;
+    d3b_sf[3] = 0;
+    return d3sf_void(D3SF_W_VOID);
+}
+
+// The live job's chunks published since the last poll fed (L: the voter's
+// hooks, val_glue vg_dl_run, and ovl_pw_wait's 1 ms slices).
+fn ovl_pw_feed() -> u64 {
+    // (the last job posted: pr_fx_reap drops it as live before its take)
+    if d3b_v[2] == 0 || pr_fx == 0 || d3b_sf_on() == 0 {
+        return 0;
+    }
+    let h = pr_fxm();
+    let we = load64(h + D3B_WEND);
+    if we == d3b_sf[1] || load64(h + D3B_WGEN) != d3b_v[2] {
+        return 0;
+    }
+    if we == D3B_WVOID {
+        d3b_sf[1] = we;
+        return d3b_sf_void();
+    }
+    // the base named by P's digest (d3sf_feed_d: armed once P is sealed
+    // and r3 stands on it, or P is the committed head); while it returns 0
+    // (not armed yet) we is not kept as fed, so the next hook tries again
+    let cap = PR_FX_SZ - PR_FX_HDR - PR_FX_RAW;
+    let fed = d3sf_feed_d(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, cap), cap, we, mem_sl(h, PR_FX_SZ, D3B_PH, 32), d3b_v[2]);
+    if fed != 0 {
+        d3b_sf[1] = we;
+        d3b_sf[3] = d3b_v[2];
+    }
+    return fed;
 }
 
 // 1 when the build worker is on (TL_D3_PW=1) in this disk3 validator.
@@ -658,6 +817,9 @@ fn ovl_pw_need() -> u64 {
         d3w_reaped(0);
         d3b_v[1] = 0;
         d3b_v[3] = 0;
+        if d3b_sf_on() == 1 {
+            d3b_sf_void();                         // a dead worker's chunks
+        }
     }
     if d3b_v[6] >= D3B_RESPAWN {
         return 0;
@@ -828,6 +990,17 @@ session Build {
     let gen = load64(h);
     d3b_v[2] = gen;
     d3b_v[3] = gen;
+    // the chunks' words (TL_D3_PWCH), before the generation: the last
+    // job's feed void first (an abandoned take's); the feed names the base
+    // by P's digest (D3B_PH, ovl_pw_feed)
+    if d3b_sf_on() == 1 {
+        d3b_sf_void();
+    }
+    store64(h + D3B_WEND, 0);
+    store64(h + D3B_WN, 0);
+    store64(h + D3B_WH, 0);
+    store64(h + D3B_WCN, 0);
+    store64(h + D3B_WGEN, gen);
     store64(h + D3B_SEQ, gen);
     imp_px_futex(mem_sl(h, PR_FX_SZ, D3B_SEQ, 8), 1, 1, 0);
     return 1;
@@ -848,8 +1021,12 @@ fn ovl_pw_wait(dl: u64) -> u64 {
         if d3b_v[1] != 0 && (k & 63) == 63 && r3s_reap(d3b_v[1], 1) != 0 {
             d3w_reaped(0);
             d3b_v[1] = 0;
+            if d3b_sf_on() == 1 {
+                d3b_sf_void();                     // a dead worker's chunks
+            }
             break;
         }
+        ovl_pw_feed();                             // the chunks published meanwhile
         k = k + 1;
     }
     if gen == 0 || load64(h + D3B_DONE) != gen {
@@ -987,6 +1164,14 @@ fn d3b_job(gen: u64) -> u64 {
     imp_b_maxtx = load64(h + D3B_MX);
     imp_b_root_us = 0;
     imp_b_defer = 1;
+    d3b_x[4] = 0;
+    if d3b_cx_on() == 1 && ovl_cx_begin(d3b_x[2]) == 1 {
+        d3b_x[4] = 1;
+        d3b_x[5] = 0;
+        d3b_x[6] = 0;
+        d3b_x[7] = D3SF_H0;
+        d3b_x[8] = 0;
+    }
     let e = imp_execute(0);
     imp_b_defer = 0;
     imp_build = 0;
@@ -1025,7 +1210,7 @@ fn d3b_job(gen: u64) -> u64 {
     }
     store64(h + D3B_GAS, imp_b_gas);
     let cap = PR_FX_SZ - PR_FX_HDR - PR_FX_RAW;
-    let w = ovl_dump(0, mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, cap), cap);
+    let w = d3b_wset(h, cap);
     if w > cap {
         return 6;
     }
@@ -1039,6 +1224,128 @@ fn d3b_job(gen: u64) -> u64 {
     store64(h + 432, e2);
     store64(h + D3B_TW, wsub(imp_now_us(), t2));
     return 0;
+}
+
+// The job's write set ended in the area (cap bytes): with chunks the last
+// one (the rest of the block's writes), else (none, or void) the whole
+// write set dumped. Its length, or more than cap when it does not fit.
+fn d3b_wset(h: u64, cap: u64) -> u64 {
+    if d3b_x[4] == 1 {
+        d3b_chunk(h);
+    }
+    if d3b_x[4] == 1 {
+        ovl_cx_end();
+        return d3b_x[5];
+    }
+    ovl_cx_end();
+    return ovl_dump(0, mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, cap), cap);
+}
+
+// The worker's chunk (TL_D3_PWCH): the records written since the last one
+// appended to the write-set area and published (the knob's comment). 1,
+// else 0 (they did not fit: the chunks void).
+fn d3b_chunk(h: u64) -> u64 {
+    let a = PR_FX_HDR + PR_FX_RAW;
+    let lim = PR_FX_SZ - a - D3B_RXRES;
+    let we = d3b_x[5];
+    if we > lim {
+        return d3b_cx_void(h);
+    }
+    let room = lim - we;
+    let n = ovl_cx_dump(mem_sl(h, PR_FX_SZ, a + we, room), room, d3b_x[2]);
+    if n > room {
+        return d3b_cx_void(h);
+    }
+    if n == 0 {
+        return 1;
+    }
+    d3b_x[7] = d3b_mix(d3b_x[7], a + we, n);
+    d3b_x[6] = wadd(d3b_x[6], ovl_cx_nrec());
+    d3b_x[5] = wadd(we, n);
+    d3b_x[8] = wadd(d3b_x[8], 1);
+    store64(h + D3B_WN, d3b_x[6]);
+    store64(h + D3B_WH, d3b_x[7]);
+    store64(h + D3B_WCN, d3b_x[8]);
+    store64(h + D3B_WEND, d3b_x[5]);
+    imp_px_futex(mem_sl(h, PR_FX_SZ, D3B_WEND, 8), 1, 1, 0);
+    return 1;
+}
+
+// The chunks' running hash (D3B_WH): from x, the n bytes of pr_fx's
+// mapping at off mixed in by node/state_disk3_r3.tl's d3sf_mix (a word at a
+// time, 4 MiB a call). The worker's runs over the write-set area from its
+// start (from D3SF_H0) to each chunk's end, so the validator checks a chunk
+// from the hash at the last one's end.
+fn d3b_mix(x: u64, off: Off, n: Len) -> u64 {
+    let m = pr_fxm();
+    let y = x;
+    let d = 0;
+    let it = 0;
+    while d < n && it < 64 fuel 64 {
+        let k = n - d;
+        if k > 4194304 {
+            k = 4194304;
+        }
+        y = d3sf_mix(y, m, PR_FX_SZ, wadd(off, d), k);
+        d = wadd(d, k);
+        it = it + 1;
+    }
+    return y;
+}
+
+// The job's chunks void (the area's room ran out): D3B_WEND says so, and
+// the write set is dumped whole at the job's end. 0.
+fn d3b_cx_void(h: u64) -> u64 {
+    d3b_x[4] = 2;
+    ovl_cx_end();
+    store64(h + D3B_WEND, D3B_WVOID);
+    imp_px_futex(mem_sl(h, PR_FX_SZ, D3B_WEND, 8), 1, 1, 0);
+    return 0;
+}
+
+// node/import.tl's build loop after each transaction of a build whose root
+// is deferred (imp_b_defer): in the worker's job with chunks, a chunk once enough records were written
+// since the last one, the block's batched writes (exec/tempo.tl tp_bat)
+// written back first.
+fn ovl_pw_tick() -> u64 {
+    if d3b_x[4] != 1 || imp_px_on != 0 {
+        return 0;
+    }
+    if wadd(ovl_cx_dirty(), wadd(tp_ban, tp_ben)) < d3b_x[1] {
+        return 0;
+    }
+    if tp_bat_flush() != IfRes.Ok {
+        return d3b_cx_void(pr_fxm());
+    }
+    if ovl_cx_dirty() == 0 {
+        return 0;
+    }
+    return d3b_chunk(pr_fxm());
+}
+
+// The take's check of the job's chunks (TL_D3_PWCH): 1 when the write set
+// (wn bytes) is what they published (its hash) or they are void, else 0.
+fn d3b_cx_take(h: u64, wn: u64) -> u64 {
+    if d3b_cx_on() == 0 {
+        return 1;
+    }
+    let we = load64(h + D3B_WEND);
+    if we == D3B_WVOID {
+        d3b_c[30] = wadd(d3b_c[30], 1);
+        return 1;
+    }
+    let cap = PR_FX_SZ - PR_FX_HDR - PR_FX_RAW;
+    if load64(h + D3B_WGEN) != d3b_v[2] || we != wn || we > cap {
+        d3b_c[31] = wadd(d3b_c[31], 1);
+        return 0;
+    }
+    if d3b_sf_on() == 0 && d3b_mix(D3SF_H0, PR_FX_HDR + PR_FX_RAW, we) != load64(h + D3B_WH) {
+        d3b_c[31] = wadd(d3b_c[31], 1);
+        return 0;
+    }
+    d3b_c[28] = wadd(d3b_c[28], load64(h + D3B_WCN));
+    d3b_c[29] = wadd(d3b_c[29], 1);
+    return 1;
 }
 
 // --- the take (L) ---
@@ -1089,6 +1396,14 @@ fn d3b_job(gen: u64) -> u64 {
 // the worker executed, then the child's take (load, r3's root, seal). 1,
 // else 0 (the proposal builds in this process).
 @grant(decode) @span(parent, 32) fn d3b_take(parent: u64) -> u64 {
+    let ok = d3b_take1(parent);
+    if ok == 0 && d3b_sf_on() == 1 {
+        d3b_sf_void();                             // a refused take's chunks
+    }
+    return ok;
+}
+
+@grant(decode) @span(parent, 32) fn d3b_take1(parent: u64) -> u64 {
     let t0 = r3s_now();
     let f0 = vg_minflt();
     let h = pr_fxm();
@@ -1101,6 +1416,9 @@ fn d3b_job(gen: u64) -> u64 {
     let wn = load64(h + 24);
     let cap = PR_FX_SZ - PR_FX_HDR - PR_FX_RAW;
     if n == 0 || n > PR_MAXTX || len0 > PR_FX_RAW || wn > cap || d3w_hand_ok(d3b_v[4]) == 0 {
+        return 0;
+    }
+    if d3b_cx_take(h, wn) == 0 {
         return 0;
     }
     pr_init();
@@ -1196,7 +1514,14 @@ fn d3b_job(gen: u64) -> u64 {
     store64(h + 328, imp_ms(hdr));
     mem_copy(mem_sl(h, PR_FX_SZ, PR_FX_HDR, len), pb, len);
     store64(h + 16, len);
+    if d3b_sf_on() == 1 {
+        ovl_pw_feed();                             // the last chunk
+        if load64(h + D3B_WEND) != D3B_WVOID {
+            d3k_sfg = d3b_v[2];                    // ovl_kid_take loads through d3sf_load
+        }
+    }
     let ok = ovl_kid_take(h, parent);
+    d3k_sfg = 0;
     if ok == 1 {
         d3b_c[3] = wadd(d3b_c[3], 1);
         d3b_c[18] = wadd(d3b_c[18], pr_nsel);
@@ -1213,6 +1538,9 @@ fn d3b_job(gen: u64) -> u64 {
         d3b_c[21] = wadd(d3b_c[21], load64(h + D3B_RD + 16));
         d3b_c[22] = wadd(d3b_c[22], wsub(te, load64(h + D3B_TG)) / 1000);
         d3b_c[24] = wadd(d3b_c[24], load64(h + D3B_BO));
+        d3b_c[25] = wadd(d3b_c[25], d3k_tk[0]);
+        d3b_c[26] = wadd(d3b_c[26], d3k_tk[1]);
+        d3b_c[27] = wadd(d3b_c[27], d3k_tk[2]);
         let tg = load64(h + D3B_TG);
         let tp = load64(h + D3B_TP);
         if tg > tp {
@@ -1251,10 +1579,18 @@ fn ovl_pw_failed() -> u64 {
     return 0;
 }
 
+// 0..31 d3b_c; 32..47 the feed's counters (node/state_disk3_r3.tl
+// d3sf_stat 0..15); 48 1 when L feeds the chunks (TL_D3_PWCH, TL_D3SF).
 @total fn ovl_pw_stat(i: u64) -> u64 {
-    if i >= 32 {
-        return 0;
+    if i < 32 {
+        return d3b_c[i];
     }
-    return d3b_c[i];
+    if i < 48 {
+        return d3sf_stat(i - 32);
+    }
+    if i == 48 && d3b_sf[0] == 1 {
+        return 1;
+    }
+    return 0;
 }
 unitless d3k_s_ms "a sum of the build children's store reads (d3r_stat 1), a count, not milliseconds";

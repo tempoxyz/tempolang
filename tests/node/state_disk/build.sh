@@ -54,6 +54,7 @@ fn d_seen_note(k32: u64) -> u64 { return 0; }
 @span(a20, 20, k32, 32, out32, 32) fn d_ring_rd(h: u64, a20: u64, k32: u64, out32: u64) -> u64 { return state_sload(a20, k32, out32); }
 fn d_kid(step: u64) -> u64 { return 0; }
 fn d_kid_end(step: u64) -> u64 { return 0; }
+fn d_kid_tick(depth: u64) -> u64 { return 0; }
 PPEOF
 EXTRA="$S/node/store_load_stub.tl $TMPD/kept0.tl $TMPD/pp_fake.tl"
 if [ "$MODE" = disk3 ]; then

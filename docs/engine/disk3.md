@@ -1578,10 +1578,35 @@ shared export ring), `d3w_begin` (the newest epoch pinned, the hand's base appli
 Every word has one writer: L writes the job words and `D3B_SEQ`, W the result words and `D3B_DONE`; a post
 while W still runs an abandoned job builds in L instead (no double buffer). The worker never writes the table
 or r3's rings (d3w's rules: 92, 100); a skipped transaction fails the job (the proposal builds in L). Its
-counters are the stats line's `disk3 build worker` (ovl_pw_stat 0..24: posted, refused busy/other, taken,
+counters are the stats line's `disk3 build worker` (ovl_pw_stat 0..31: posted, refused busy/other, taken,
 takes failed, jobs failed, cuts, skips, forks, then sums of post, queue, execution, base, decode+roots+dump,
 handoff and take us, the worker's and the validator's minor faults, transactions, reads, store reads,
-epoch-cache answers, job us, jobs dropped (taken or not) and base ops).
+epoch-cache answers, job us, jobs dropped (taken or not) and base ops; then the take's split, sums of its
+`ovl_load`, `state_root` and seal/keep us; then TL_D3_PWCH's chunks taken, takes whose write set came in chunks,
+jobs whose chunks went void and takes the chunks' check refused).
+
+**The write set in chunks (TL_D3_PWCH=1 with TL_D3_PW=1, off by default; W's side of D3sFeed,
+docs/engine/disk3_states.md machine 38).** The worker streams its write set into the mapping while it
+executes, so L can load each chunk into r3 before the job ends and the take hashes only the last one. At a
+transaction boundary (node/import.tl's build loop calls `ovl_pw_tick` in a build with its root deferred) once
+TL_D3_PWCH_N records (default 2,048) were written since the last chunk (exec's batched writes, `tp_bat`,
+written back first), and at the job's end (the deadline cut's executed prefix included), W appends the
+records written since the last chunk (node/state_disk3_rd.tl `d3r_cx_dump`: destroys, codes, accounts, slots,
+d3r_dump's kinds) to the write-set area at PR_FX_HDR + PR_FX_RAW, then stores `D3B_WN` (records so far),
+`D3B_WH` (the running hash `d3b_mix`: node/state_disk3_r3.tl's d3sf_mix over the area from its start, from
+D3SF_H0) and `D3B_WEND` (bytes so far) last, and wakes `D3B_WEND`'s futex. `d3r_jpush` (every write of a block) stamps a
+record with the chunk and lists it the first time, so a chunk walks only its own records, not d3r_dump's
+every entry. The chunks loaded in order leave the table as the one write set does (a key's last chunk holds
+its last value; a destroy comes before the creation and the slots written after it; a slot written before
+its account's latest destroy is in no later chunk). The last chunk ends the write set (h + 24 = D3B_WEND),
+the receipts follow, then `D3B_DONE`. L zeroes D3B_WEND, D3B_WN, D3B_WH and D3B_WCN and sets D3B_WGEN at the
+post, before D3B_SEQ; only W moves D3B_WEND, forward within a job. A chunk that would pass the area less
+16 MiB (the receipts' room) ends the chunks: D3B_WEND becomes 2^64 - 1 (what was published is void) and the
+whole write set is dumped from the area's start as without the knob. With TL_D3SF=1, L feeds the chunks into
+r3 as they come (section 12.1) and the take loads through d3sf_load; without it the take loads the chunks as one
+write set after checking D3B_WGEN, D3B_WEND = h + 24 and D3B_WH. The records are kinds 7, 5 and 6 (4, 1 and 2
+with keccak(addr) and keccak(slot) appended, computed in W, so L hashes no key); TL_D3_PWCH_HK=0 gives 4, 1
+and 2. Header words: D3B_WEND 3784, D3B_WN 3792, D3B_WH 3800, D3B_WGEN 3808, D3B_WCN 3816.
 
 **Measured, lone validator at 150k offered (2026-11-30, wip/w3-pw a524b33).** An m4-metal-large bench box
 (EPYC 9254, FRA2, server sv_w8MVaoAwwN23g, governor performance, 48 busy loops 3,366-3,374 MHz; FRA had no
@@ -1698,8 +1723,9 @@ canaries:
 - TL_D3SF_CAN=3: an undo that sends nothing again is caught.
 - TL_D3SF_CAN=4: a close that ends the feed after r3_close (its root holds fed records) is caught.
 
-The glue's calls (d3sf_feed at the voter's loop and at ovl_pw_wait's slices, d3sf_load in the take, d3sf_void on
-the job's void events) come with the persistent worker's landing. Until then nothing in a node calls d3sf_feed.
+The glue's calls are W's chunker's (node/state_disk3_fx.tl, TL_D3_PWCH=1 with TL_D3SF=1): d3sf_feed at the
+voter's hooks (val_glue vg_dl_run) and at ovl_pw_wait's 1 ms slices, d3sf_load in the take, d3sf_void when a job
+is refused, its worker dies or the next job is posted.
 
 ## 13. The xe seam: disk3 as xe's cold tier
 

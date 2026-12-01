@@ -860,6 +860,46 @@ fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
     return d3r_dump(d3_raw(out, cap), cap, wp0);
 }
 
+// --- chunked write sets (TL_D3_PWCH, node/state_disk3_fx.tl) ----------------------------
+
+// Chunks begun for the block open in the build child or a verifier worker
+// (node/state_disk3_rd.tl d3r_cx_*; hk 1: kinds 7, 5 and 6): 1, else 0.
+fn ovl_cx_begin(hk: u64) -> u64 {
+    if (d3c_kid != 1 && d3w_v[7] != 1) || d3r_on != 1 || d3r_inblk != 1 {
+        return 0;
+    }
+    let wp0 = d3c_wp0;
+    if d3w_v[7] == 1 {
+        wp0 = d3w_v[9];
+    }
+    d3r_cx_begin(wp0, hk);
+    return 1;
+}
+
+// The block's records written since the last chunk at out (cap bytes),
+// then a new chunk: its length, or D3C_WS_NONE (not begun, or they do not
+// fit: the caller dumps the whole write set with ovl_dump instead).
+fn ovl_cx_dump(out: u64, cap: u64, hk: u64) -> u64 {
+    if (d3c_kid != 1 && d3w_v[7] != 1) || d3r_on != 1 || d3r_inblk != 1 || out == 0 || cap == 0 {
+        return D3C_WS_NONE;
+    }
+    return d3r_cx_dump(out, cap, hk);
+}
+
+// Records written since the last chunk (0 when no chunks are kept).
+@total fn ovl_cx_dirty() -> u64 {
+    return d3r_cx_dirty();
+}
+
+// Records in the last chunk ovl_cx_dump wrote.
+@total fn ovl_cx_nrec() -> u64 {
+    return d3r_cx_nrec();
+}
+
+@total fn ovl_cx_end() -> u64 {
+    return d3r_cx_end();
+}
+
 // ovl_load's next group of slot records from byte w of the write set q (n
 // bytes): the home cells of up to V3T_BG of their keys loaded, then the
 // entries those cells name (store/v3_rt.tl v3t_bwarm), so their probes'

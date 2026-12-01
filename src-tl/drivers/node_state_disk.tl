@@ -758,6 +758,8 @@ fn d_block(step: u64) -> u64 {
                 state_revert(d_cps[depth]);
             }
         }
+        // a step with no checkpoint open: the build child's chunk boundary (src-tl/tests/d3c_front.tl)
+        d_kid_tick(depth);
         d_writes = wadd(d_writes, 1);
         o = o + 1;
     }

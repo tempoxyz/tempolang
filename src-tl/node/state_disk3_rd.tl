@@ -601,6 +601,7 @@ fn d3r_start(slot: u64) -> u64 {
 // The codes set here go with it: only the block's records name them (a
 // base's codes are in the node's shared cache, node/state_disk3_kid.tl).
 fn d3r_clear() -> u64 {
+    d3r_cxon = D3rCx.Off;
     d3r_cn = 0;
     d3r_cbn = 0;
     d3r_hg = wadd(d3r_hg, 1);
@@ -882,8 +883,268 @@ fn d3r_base_end() -> u64 {
     return w;
 }
 
+// --- chunks: a build worker's write set streamed while it executes ------------------
+// node/state_disk3_fx.tl's persistent build worker (TL_D3_PWCH) publishes
+// its block's write set in chunks at transaction boundaries, so the
+// validator can load each one while the worker goes on. A chunk holds the
+// records the block wrote since the last chunk, in d3r_dump's kinds and in
+// this order: kind 4 for each account destroyed since (its wipe past the
+// last chunk's write position); kind 3 for a code set here that an account
+// written since names (once a job, and only one the shared cache lacks);
+// kind 1 for each account written since that exists; kind 2 for each slot
+// written since that reads its value (its account's wipe at or below the
+// base's, or before the slot's write). With hk 1, kinds 7, 5 and 6 in
+// place of 4, 1 and 2: the same fields with the hashed keys appended
+// (kind 7: keccak(addr) at 32; 5: at 144; 6: the account's at 96 and
+// keccak(slot) at 128). Loaded in order (node/state_disk3_kid.tl
+// ovl_load), the chunks leave the block's table as d3r_dump's one write set
+// does: a key's last chunk holds its value at the end, a destroy comes
+// before the creation and the slots written after it, and a slot written
+// before its account's latest destroy is in no chunk after that destroy's,
+// which zeroes it. Chunks are cut only between transactions, so no revert
+// crosses one. d3r_jpush (every write of a block goes through it) stamps a
+// record with the chunk and lists it the first time, so a chunk walks only
+// its own records. Off (d3r_cxon) unless the worker begins them.
+const D3R_CXHB = 10485800;   // (D3R_AN + 1) * 40: an account record's job stamp and keccak(addr)
+enum D3rCx {
+    Off,
+    On,                      // chunks kept (d3r_cx_begin to d3r_cx_end or the block's end)
+}
+var d3r_cxon: D3rCx;
+var d3r_cxid: u64;           // the current chunk's stamp (only grows)
+var d3r_cxjob: u64;          // the current job's stamp (only grows)
+var d3r_cxwp: u64;           // the write position at the last chunk's end
+var d3r_cxwp0: u64;          // the base's last write position
+var d3r_cxa: [u64; 262145];  // stamps, by record (D3R_AN + 1)
+var d3r_cxs: [u64; 1048577];  // (D3R_SN + 1)
+var d3r_cxla: [u64; 262144];  // the chunk's account records, in first-write order
+var d3r_cxls: [u64; 1048576]; // and its slot records
+var d3r_cxh: [u8; 10485800];  // by account record: the job's stamp and keccak(addr) (hk 1; D3R_CXHB)
+var d3r_cxna: u64;
+var d3r_cxns: u64;
+var d3r_cxnr: u64;           // records in the last chunk
+var d3r_cxcs: [u64; 4096];   // a code set here (D3R_CC): the job that put it in a chunk
+var d3r_cxk: [u8; 32];
+
+// Chunks begun for the open block (its base applied, before its first
+// write): the next chunk starts at the base's last write position wp0.
+fn d3r_cx_begin(wp0: u64, hk: u64) -> u64 {
+    d3r_cxid = wadd(d3r_cxid, 1);
+    d3r_cxjob = wadd(d3r_cxjob, 1);
+    d3r_cxwp = wp0;
+    d3r_cxwp0 = wp0;
+    d3r_cxna = 0;
+    d3r_cxns = 0;
+    d3r_cxnr = 0;
+    d3r_cxon = D3rCx.On;
+    return 0;
+}
+
+@total fn d3r_cx_end() -> u64 {
+    d3r_cxon = D3rCx.Off;
+    d3r_cxna = 0;
+    d3r_cxns = 0;
+    return 0;
+}
+
+// Records written since the last chunk (each counted once).
+@total fn d3r_cx_dirty() -> u64 {
+    if d3r_cxon == D3rCx.Off {
+        return 0;
+    }
+    return wadd(d3r_cxna, d3r_cxns);
+}
+
+// Records in the last chunk d3r_cx_dump wrote.
+@total fn d3r_cx_nrec() -> u64 {
+    return d3r_cxnr;
+}
+
+// Record r of kind (1 account, 2 slot) about to be written: listed in the
+// chunk the first time.
+fn d3r_cx_mark(kind: u64, r: u64) -> u64 {
+    if kind == 1 {
+        if r == 0 || r > D3R_AN || d3r_cxna >= D3R_AN {
+            return 0;
+        }
+        if d3r_cxa[r] != d3r_cxid {
+            d3r_cxa[r] = d3r_cxid;
+            d3r_cxla[d3r_cxna] = r;
+            d3r_cxna = wadd(d3r_cxna, 1);
+        }
+        return 0;
+    }
+    if r == 0 || r > D3R_SN || d3r_cxns >= D3R_SN {
+        return 0;
+    }
+    if d3r_cxs[r] != d3r_cxid {
+        d3r_cxs[r] = d3r_cxid;
+        d3r_cxls[d3r_cxns] = r;
+        d3r_cxns = wadd(d3r_cxns, 1);
+    }
+    return 0;
+}
+
+// keccak(addr) of account record r into out (computed once a job).
+@span(out, 32) fn d3r_cx_ahk(r: u64, out: u64) -> u64 {
+    if r == 0 || r > D3R_AN {
+        return pf_zero(out, 32);                   // (never: a record of the overlay)
+    }
+    let e = mpt_sl(bufaddr(d3r_cxh), D3R_CXHB, wmul(r, 40), 40);
+    if v3t_r(e, 40, 0) != d3r_cxjob {
+        st_keccak256(d3r_a(r), 20, mpt_sl(e, 40, 8, 32));
+        v3t_w(e, 40, 0, d3r_cxjob);
+    }
+    return v3t_cp32(out, 32, 0, e, 40, 8);
+}
+
+// The chunk: the records written since the last one at out (cap bytes),
+// as the section's top says. Its length, then a new chunk begins; or
+// 18446744073709551615 when they do not fit or the block left an account
+// absent without destroying it (d3r_dump's): the chunks end there (the
+// caller dumps the whole write set with d3r_dump, which needs no list).
+fn d3r_cx_dump(out: u64, cap: u64, hk: u64) -> u64 {
+    if d3r_cxon == D3rCx.Off || out == 0 || cap == 0 {
+        return 18446744073709551615;
+    }
+    let o = d3_raw(out, cap);
+    let wp0 = d3r_cxwp0;
+    let w = 0;
+    let nr = 0;
+    let hx = 0;
+    if hk == 1 {
+        hx = 1;
+    }
+    let da = wadd(32, wmul(32, hx));               // kind 4, or 7
+    let aa = wadd(144, wmul(32, hx));              // kind 1, or 5
+    let sa = wadd(96, wmul(64, hx));               // kind 2, or 6
+    let i = 0;
+    while i < d3r_cxna && i < D3R_AN fuel D3R_AN {
+        let r = d3r_cxla[i];
+        let pw = d3r_a(r);
+        if (v3t_r(pw, D3R_AE, 24) & 2) == 2 && v3t_r(pw, D3R_AE, 144) > d3r_cxwp {
+            if w > cap || cap - w < da {
+                return 18446744073709551615;
+            }
+            pf_zero(mpt_sl(o, cap, w, da), da);
+            pf_w64(o, cap, w, wadd(4, wmul(3, hx)));
+            rlp_copy_from(o, cap, wadd(w, 8), pw, D3R_AE, 0, 24);
+            if hx == 1 {
+                d3r_cx_ahk(r, mpt_sl(o, cap, wadd(w, 32), 32));
+            }
+            w = wadd(w, da);
+            nr = wadd(nr, 1);
+        }
+        i = i + 1;
+    }
+    // codes first, then the accounts that name them
+    i = 0;
+    while i < d3r_cxna && i < D3R_AN fuel D3R_AN {
+        let p = d3r_a(d3r_cxla[i]);
+        if (v3t_r(p, D3R_AE, 24) & 2) == 2 && v3t_r(p, D3R_AE, 32) != 0 {
+            let ch = mpt_sl(p, D3R_AE, 80, 32);
+            if v3t_eq32(ch, 32, 0, bufaddr(d3_kempty), 32, 0) == 0 && d3_cfind(ch) == 0 {
+                let m = d3r_cfind(ch);
+                if m != 0 && m <= D3R_CC && d3r_cxcs[m - 1] != d3r_cxjob {
+                    let e = d3r_ce(m);
+                    let len = v3t_r(e, D3R_CE, 40);
+                    let pad = wmul(wadd(len, 7) / 8, 8);
+                    if len > D3R_CODE_CAP || w > cap {
+                        return 18446744073709551615;
+                    }
+                    let room = cap - w;
+                    if room < 48 || room - 48 < pad {
+                        return 18446744073709551615;
+                    }
+                    pf_w64(o, cap, w, 3);
+                    v3t_cp32(o, cap, wadd(w, 8), ch, 32, 0);
+                    pf_w64(o, cap, wadd(w, 40), len);
+                    if pad > 0 {
+                        pf_zero(mpt_sl(o, cap, wadd(w, 48), pad), pad);
+                    }
+                    rlp_copy_from(o, cap, wadd(w, 48), d3r_cbytes(v3t_r(e, D3R_CE, 32), len), len, 0, len);
+                    w = wadd(w, wadd(48, pad));
+                    nr = wadd(nr, 1);
+                    d3r_cxcs[m - 1] = d3r_cxjob;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < d3r_cxna && i < D3R_AN fuel D3R_AN {
+        let r2 = d3r_cxla[i];
+        let p2 = d3r_a(r2);
+        if (v3t_r(p2, D3R_AE, 24) & 2) == 2 {
+            if v3t_r(p2, D3R_AE, 32) == 0 {
+                // destroyed in this chunk (above) or an earlier one
+                if v3t_r(p2, D3R_AE, 144) <= wp0 {
+                    return 18446744073709551615;
+                }
+            } else {
+                if w > cap || cap - w < aa {
+                    return 18446744073709551615;
+                }
+                pf_w64(o, cap, w, wadd(1, wmul(4, hx)));
+                rlp_copy_from(o, cap, wadd(w, 8), p2, D3R_AE, 0, 24);
+                pf_w64(o, cap, wadd(w, 32), v3t_r(p2, D3R_AE, 40));
+                pf_w64(o, cap, wadd(w, 40), 1);
+                v3t_cp32(o, cap, wadd(w, 48), p2, D3R_AE, 48);
+                v3t_cp32(o, cap, wadd(w, 80), p2, D3R_AE, 80);
+                v3t_cp32(o, cap, wadd(w, 112), p2, D3R_AE, 112);
+                if hx == 1 {
+                    d3r_cx_ahk(r2, mpt_sl(o, cap, wadd(w, 144), 32));
+                }
+                w = wadd(w, aa);
+                nr = wadd(nr, 1);
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < d3r_cxns && i < D3R_SN fuel D3R_SN {
+        let q = d3r_s(d3r_cxls[i]);
+        if (v3t_r(q, D3R_SE, 56) & 2) == 2 {
+            let wipe = 0;
+            let a = d3r_afind(mpt_sl(q, D3R_SE, 0, 20), 0);
+            if a != 0 {
+                wipe = v3t_r(d3r_a(a), D3R_AE, 144);
+            }
+            if wipe <= wp0 || v3t_r(q, D3R_SE, 64) > wipe {
+                if w > cap || cap - w < sa {
+                    return 18446744073709551615;
+                }
+                pf_w64(o, cap, w, wadd(2, wmul(4, hx)));
+                rlp_copy_from(o, cap, wadd(w, 8), q, D3R_SE, 0, 24);
+                v3t_cp32(o, cap, wadd(w, 32), q, D3R_SE, 24);
+                v3t_cp32(o, cap, wadd(w, 64), q, D3R_SE, 72);
+                if hx == 1 {
+                    if a != 0 {
+                        d3r_cx_ahk(a, mpt_sl(o, cap, wadd(w, 96), 32));
+                    } else {
+                        st_keccak256(q, 20, mpt_sl(o, cap, wadd(w, 96), 32));
+                    }
+                    st_keccak256(mpt_sl(q, D3R_SE, 24, 32), 32, mpt_sl(o, cap, wadd(w, 128), 32));
+                }
+                w = wadd(w, sa);
+                nr = wadd(nr, 1);
+            }
+        }
+        i = i + 1;
+    }
+    d3r_cxnr = nr;
+    d3r_cxwp = d3r_wp;
+    d3r_cxid = wadd(d3r_cxid, 1);
+    d3r_cxna = 0;
+    d3r_cxns = 0;
+    return w;
+}
+
 // Record r of kind (1 account, 2 slot) journaled before a write.
 fn d3r_jpush(kind: u64, r: u64) -> u64 {
+    if d3r_cxon == D3rCx.On {
+        d3r_cx_mark(kind, r);
+    }
     if d3r_jn >= D3R_JN {
         return d3_die(95);
     }

@@ -51,6 +51,9 @@
 # Build child (W1, node/state_disk3_kid.tl): blocks built by forked children
 # over the path preloaded and loaded by the validator, and watchers reading
 # while it commits; see kid_runs. KID_ONLY=1: only these.
+# Chunked write sets (W3, TL_D3_PWCH): the build child's write set streamed
+# in chunks and loaded in order, alike with one write set; see chunk_runs.
+# PWCH_ONLY=1: only these (KID_ONLY runs them too).
 # Verifier workers (W1, node/state_disk3_par.tl): N forked workers reading
 # through their base while the validator verifies and goes on, and
 # persistent ones taking a hand per block; see par_runs. PAR_ONLY=1: only
@@ -357,6 +360,69 @@ feed_runs() {
   [ "$c3" -ge 1 ] && ok "feed: an undo that sends nothing again caught in $c3 of 3 seeds" || bad "feed: the no-resend canary not caught"
   [ "$c4" -ge 1 ] && ok "feed: a close that ends the feed after r3_close caught in $c4 of 3 seeds" || bad "feed: the late-undo canary not caught"
 }
+# chunked write sets (W3, TL_D3_PWCH: node/state_disk3_fx.tl's build
+# worker streams its write set in chunks; node/state_disk3_rd.tl
+# d3r_cx_dump), driven by the build child (src-tl/tests/d3c_front.tl):
+# with TL_D3_PWCH=1 and small chunks (TL_D3_PWCH_N=4 and 1 records: a
+# block here writes at most 24 times) the child appends a chunk at each
+# step of its block with no checkpoint open once that many records were
+# written since the last one, and at its end,
+# and this process checks the chunks' running hash and loads them in order:
+# every G, E, R and C line alike with full mode and with the same seed's
+# child run without chunks (one write set), in v2 and r3 (inline and the
+# stager), chunks counted and none refused; with the hashed keys appended
+# (TL_D3_PWCH_HK=1: kinds 7, 5 and 6, each key's keccak checked before
+# the load) alike and none bad, and those fed into r3 by W2's feed
+# (TL_D3SF=1 TL_D3SF_T=1) and adopted at the load. Canary: a byte of the
+# first chunk flipped after its hash (TL_D3_PWCH_CAN=1) is refused (those
+# blocks executed here) and the run stays alike. PWCH_ONLY=1: only these.
+chunk_runs() {
+  local cb=0
+  for KS in $(seq 1 "$SEEDS"); do
+    "$W/sf" "$STEPS" "$KS" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/kf.out" || bad "chunk seed $KS: full run exit $?"
+    for e in "TL_D3_R3=0" "TL_D3_R3=1 TL_D3_R3_W=0" "TL_D3_R3=1 TL_D3_R3_W=1 TL_D3_STX=1"; do
+      # shellcheck disable=SC2086
+      kid_one "chunk seed $KS $e: one write set" "$W/kf.out" 1 $e || continue
+      cp "$W/kd.out" "$W/k1.out"
+      for n in 4 1; do
+        t="chunk seed $KS $e N=$n"
+        # shellcheck disable=SC2086
+        if kid_one "$t" "$W/kf.out" 1 $e TL_D3_PWCH=1 TL_D3_PWCH_N=$n; then
+          lo=$(kidv "$W/kd.out" kid loaded); ot=$(kidv "$W/kd.out" kid other)
+          ch=$(kidv "$W/kd.out" kidcx chunks); cbad=$(kidv "$W/kd.out" kidcx bad)
+          if [ "${lo:-0}" -ge 10 ] && [ "$ot" = 0 ] && [ "${ch:-0}" -gt "$lo" ] && [ "$cbad" = 0 ] && diff <(grep '^[GERC] ' "$W/k1.out") <(grep '^[GERC] ' "$W/kd.out") > /dev/null; then
+            cmp_runs "$t: $lo write sets loaded from $ch chunks, alike with one write set" "$W/kf.out" "$W/kd.out"
+          else bad "$t: $(grep '^kid' "$W/kd.out" | tr '\n' ' ')"; fi
+        fi
+      done
+    done
+    t="chunk seed $KS hk"
+    if kid_one "$t" "$W/kf.out" 1 TL_D3_R3=1 TL_D3_R3_W=1 TL_D3_PWCH=1 TL_D3_PWCH_N=4 TL_D3_PWCH_HK=1; then
+      lo=$(kidv "$W/kd.out" kid loaded); ch=$(kidv "$W/kd.out" kidcx chunks); hb=$(kidv "$W/kd.out" kidcx hk_bad); cbad=$(kidv "$W/kd.out" kidcx bad)
+      if [ "${lo:-0}" -ge 10 ] && [ "${ch:-0}" -gt "$lo" ] && [ "$hb" = 0 ] && [ "$cbad" = 0 ]; then
+        cmp_runs "$t: $lo write sets of kinds 7, 5 and 6 from $ch chunks, every hashed key keccak's" "$W/kf.out" "$W/kd.out"
+      else bad "$t: $(grep '^kid' "$W/kd.out" | tr '\n' ' ')"; fi
+    fi
+    # the chunks (kinds 7, 5 and 6) fed into r3 as W2's feed takes them
+    # (TL_D3SF_T=1: in three slices before the block opens, the rest at the
+    # load), and adopted
+    t="chunk seed $KS fed"
+    if kid_one "$t" "$W/kf.out" 1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_PWCH=1 TL_D3_PWCH_N=4 TL_D3_PWCH_HK=1 TL_D3SF=1 TL_D3SF_T=1; then
+      lo=$(kidv "$W/kd.out" kid loaded); ch=$(kidv "$W/kd.out" kidcx chunks); ad=$(feedv "$W/kd.out" adopted); mi=$(feedv "$W/kd.out" mism)
+      if [ "${lo:-0}" -ge 10 ] && [ "${ch:-0}" -gt "$lo" ] && [ "${ad:-0}" -ge $((${lo:-0} - 2)) ] && [ "${mi:-1}" = 0 ]; then
+        cmp_runs "$t: $ad of $lo chunked write sets ($ch chunks) fed and adopted" "$W/kf.out" "$W/kd.out"
+      else bad "$t: $(grep '^feed ' "$W/kd.out") $(grep '^kid' "$W/kd.out" | tr '
+' ' ' | cut -c1-200)"; fi
+    fi
+    if kid_one "chunk canary seed $KS" "$W/kf.out" 1 TL_D3_PWCH=1 TL_D3_PWCH_N=4 TL_D3_PWCH_CAN=1; then
+      cbad=$(kidv "$W/kd.out" kidcx bad)
+      if [ "${cbad:-0}" -ge 1 ] && diff <(grep '^[GERC] ' "$W/kf.out") <(grep '^[GERC] ' "$W/kd.out") > /dev/null; then
+        cb=$((cb + cbad))
+      else bad "chunk canary seed $KS: $(grep '^kid' "$W/kd.out" | tr '\n' ' ')"; fi
+    fi
+  done
+  [ "$cb" -ge 1 ] && ok "chunk: a byte flipped after its chunk's hash refused in $cb write sets (executed here, alike)" || bad "chunk: the flipped-byte canary not caught"
+}
 # verifier workers (W1, node/state_disk3_par.tl, driven by
 # src-tl/tests/d3w_front.tl): N = 2..4 forked workers read every key the
 # workload can touch through their base (the stager's ring entries of the
@@ -644,6 +710,13 @@ if [ -n "${FEED_ONLY:-}" ]; then
 fi
 if [ -n "${KID_ONLY:-}" ]; then
   kid_runs
+  chunk_runs
+  echo "state_disk3: $PASS passed, $FAIL failed"
+  [ "$FAIL" = 0 ]
+  exit
+fi
+if [ -n "${PWCH_ONLY:-}" ]; then
+  chunk_runs
   echo "state_disk3: $PASS passed, $FAIL failed"
   [ "$FAIL" = 0 ]
   exit
@@ -1474,6 +1547,7 @@ fi
 if [ -z "${PART:-}" ]; then
   kid_runs
   feed_runs
+  chunk_runs
   par_runs
 fi
 echo "state_disk3: $PASS passed, $FAIL failed"

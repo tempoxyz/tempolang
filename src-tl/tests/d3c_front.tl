@@ -113,6 +113,187 @@ var dkc_bdig: [u8; 96];           // the chain's digests
 var dkc_bpos: [u8; 32];           // where the workload stood
 var dkc_bv: [u8; 96];
 
+// TL_D3_PWCH=1 (with TL_D3C_T=1): the child streams its write set in
+// chunks as node/state_disk3_fx.tl's build worker does (ovl_cx_*): at a
+// step of the workload's block with no checkpoint open (d_kid_tick, the
+// worker's transaction boundary), once TL_D3_PWCH_N records (default
+// 2,048) were written since the last chunk, and at the block's end, each
+// appended to the write set's buffer, the running hash (dkc_mix, from
+// D3SF_H0) and the chunks at DKC_CB 160 and 168. This process checks the hash over the
+// write set before it loads it: a mismatch (TL_D3_PWCH_CAN=1 flips a byte
+// of the first chunk after its hash) has the block executed here.
+// TL_D3_PWCH_HK=1: kinds 7, 5 and 6, whose hashed keys this process
+// checks (keccak) before the load (a bad one also has the block executed
+// here). With TL_D3SF_T the checked write set is then fed as the child's. "kidcx chunks= bad= hk_bad="
+// after the kid line.
+var dkc_cx: u64;                  // TL_D3_PWCH
+var dkc_cxn: u64;                 // TL_D3_PWCH_N
+var dkc_cxhk: u64;                // TL_D3_PWCH_HK
+var dkc_cxcan: u64;               // TL_D3_PWCH_CAN
+var dkc_kcx: [u8; 16] = "TL_D3_PWCH=";
+var dkc_kcn: [u8; 16] = "TL_D3_PWCH_N=";
+var dkc_kch: [u8; 16] = "TL_D3_PWCH_HK=";
+var dkc_kcc: [u8; 16] = "TL_D3_PWCH_CAN=";
+var dkc_cxkid: u64;               // the child: 1 while its chunks are kept
+var dkc_cxwe: u64;                // the child: bytes published
+var dkc_cxwh: u64;                // the child: their hash
+var dkc_cxc: u64;                 // the child: its chunks
+var dkc_cxchunks: u64;            // chunks of the write sets loaded
+var dkc_cxbad: u64;               // write sets whose hash did not match
+var dkc_cxhkbad: u64;             // write sets with a wrong hashed key
+var dkc_cxk: [u8; 32];
+
+fn dkc_cx_init() -> u64 {
+    dkc_cx = d3_env_num(bufaddr(dkc_kcx), 11, 0, 0);
+    dkc_cxn = d3_env_num(bufaddr(dkc_kcn), 13, 2048, 0);
+    if dkc_cxn == 0 {
+        dkc_cxn = 1;
+    }
+    dkc_cxhk = d3_env_num(bufaddr(dkc_kch), 14, 0, 0);
+    dkc_cxcan = d3_env_num(bufaddr(dkc_kcc), 15, 0, 0);
+    return 0;
+}
+
+// node/state_disk3_fx.tl's d3b_mix over the write set's buffer: from x,
+// its n bytes at off mixed in (node/state_disk3_r3.tl d3sf_mix).
+fn dkc_mix(x: u64, off: u64, n: u64) -> u64 {
+    return d3sf_mix(x, dkc_w(), DKC_WB, off, n);
+}
+
+// The child: the records written since its last chunk appended (none: nothing).
+fn dkc_cx_chunk() -> u64 {
+    let we = dkc_cxwe;
+    if we >= DKC_WB {
+        exit(84);
+    }
+    let room = DKC_WB - we;
+    let n = ovl_cx_dump(mem_sl(dkc_w(), DKC_WB, we, room), room, dkc_cxhk);
+    if n > room {
+        exit(84);
+    }
+    if n == 0 {
+        return 0;
+    }
+    let p = mem_sl(dkc_w(), DKC_WB, we, n);
+    dkc_cxwh = dkc_mix(dkc_cxwh, we, n);
+    dkc_cxwe = wadd(we, n);
+    dkc_cxc = wadd(dkc_cxc, 1);
+    if dkc_cxcan == 1 && dkc_cxc == 1 && n > 8 {
+        mem_st8(p, n, 8, (mem_ld8(p, n, 8) ^ 1) & 255);
+    }
+    return 0;
+}
+
+// The driver's block after each step (depth: its open checkpoints): the
+// child's chunk once enough records were written since the last one.
+fn d_kid_tick(depth: u64) -> u64 {
+    if dkc_cxkid != 1 || depth != 0 {
+        return 0;
+    }
+    if ovl_cx_dirty() < dkc_cxn {
+        return 0;
+    }
+    return dkc_cx_chunk();
+}
+
+// keccak of the n bytes at the write set's offset a equal to the 32 at
+// offset b: 1, else 0.
+fn dkc_cx_hk(a: u64, n: u64, b: u64) -> u64 {
+    let q = dkc_w();
+    let k = bufaddr(dkc_cxk);
+    st_keccak256(mpt_sl(q, DKC_WB, a, n), n, k);
+    return v3t_eq32(k, 32, 0, q, DKC_WB, b);
+}
+
+// The write set's n bytes (kinds 7, 5 and 6): 1 when every hashed key is
+// the keccak of its key, else 0 (or a record ovl_load does not know).
+fn dkc_cx_hkok(n: u64) -> u64 {
+    let q = dkc_w();
+    if n > DKC_WB {
+        return 0;
+    }
+    let w = 0;
+    let it = 0;
+    while w < n && it < 4194304 fuel 4194304 {
+        it = it + 1;
+        let left = n - w;
+        if left < 8 {
+            return 0;
+        }
+        let kind = pf_r64(q, DKC_WB, w);
+        let sz = 0;
+        if kind == 3 && left >= 48 {
+            let len = pf_r64(q, DKC_WB, wadd(w, 40));
+            let pad = wmul(wadd(len, 7) / 8, 8);
+            if len > DKC_WB || pad > left - 48 {
+                return 0;
+            }
+            sz = wadd(48, pad);
+        } else if kind == 7 && left >= 64 {
+            if dkc_cx_hk(wadd(w, 8), 20, wadd(w, 32)) == 0 {
+                return 0;
+            }
+            sz = 64;
+        } else if kind == 5 && left >= 176 {
+            if dkc_cx_hk(wadd(w, 8), 20, wadd(w, 144)) == 0 {
+                return 0;
+            }
+            sz = 176;
+        } else if kind == 6 && left >= 160 {
+            if dkc_cx_hk(wadd(w, 8), 20, wadd(w, 96)) == 0 || dkc_cx_hk(wadd(w, 32), 32, wadd(w, 128)) == 0 {
+                return 0;
+            }
+            sz = 160;
+        } else {
+            return 0;
+        }
+        w = wadd(w, sz);
+    }
+    return 1;
+}
+
+// The parent: the child's chunked write set (wn bytes) checked, its hash
+// (and with hk its hashed keys): 1 to load it, else 0 (counted: the block
+// executes here).
+fn dkc_cx_take(wn: u64) -> u64 {
+    let c = dkc_c();
+    if wn > DKC_WB || dkc_mix(D3SF_H0, 0, wn) != pf_r64(c, DKC_CB, 160) {
+        dkc_cxbad = wadd(dkc_cxbad, 1);
+        return 0;
+    }
+    if dkc_cxhk == 1 && dkc_cx_hkok(wn) == 0 {
+        dkc_cxhkbad = wadd(dkc_cxhkbad, 1);
+        return 0;
+    }
+    dkc_cxchunks = wadd(dkc_cxchunks, pf_r64(c, DKC_CB, 168));
+    return 1;
+}
+
+var dkc_cxwords: [u8; 32] = "kidcx chunks=| bad=| hk_bad=|";
+fn dkc_cx_line() -> u64 {
+    let k = 0;
+    let i = 0;
+    while k < 3 fuel 3 {
+        while i < 32 && dkc_cxwords[i] != '|' fuel 32 {
+            put(dkc_cxwords[i]);
+            i = i + 1;
+        }
+        if i < 32 {
+            i = i + 1;
+        }
+        let x = dkc_cxchunks;
+        if k == 1 {
+            x = dkc_cxbad;
+        } else if k == 2 {
+            x = dkc_cxhkbad;
+        }
+        put_num(x);
+        k = k + 1;
+    }
+    put(10);
+    return 0;
+}
+
 @span(return, DKC_CB) fn dkc_c() -> u64 {
     if dkc_cp == 0 {
         exit(95);
@@ -190,6 +371,7 @@ fn dkc_init() -> u64 {
     }
 
     dkc_bn = d3_env_num(bufaddr(dkc_bk), 13, 0, 0);
+    dkc_cx_init();
     if dkc_bn != 0 && dkc_cp == 0 {
         dkc_cp = v2l_shm(DKC_CB);
     }
@@ -226,7 +408,17 @@ fn d_kid_end(step: u64) -> u64 {
         return dkw_kid_end(step);
     }
     let c = dkc_c();
-    let wn = ovl_dump(0, dkc_w(), DKC_WB);
+    let wn = 0;
+    if dkc_cxkid == 1 {
+        dkc_cx_chunk();                            // the last chunk
+        ovl_cx_end();
+        dkc_cxkid = 0;
+        wn = dkc_cxwe;
+        pf_w64(c, DKC_CB, 160, dkc_cxwh);
+        pf_w64(c, DKC_CB, 168, dkc_cxc);
+    } else {
+        wn = ovl_dump(0, dkc_w(), DKC_WB);
+    }
     pf_w64(c, DKC_CB, 0, wn);
     pf_w64(c, DKC_CB, 8, d_rng);
     pf_w64(c, DKC_CB, 16, d_sum);
@@ -645,6 +837,12 @@ fn d_kid(step: u64) -> u64 {
     if pid == 0 {
         d3c_claim(a);
         bk_state_begin_block(step, 0);
+        if dkc_cx == 1 && ovl_cx_begin(dkc_cxhk) == 1 {
+            dkc_cxkid = 1;
+            dkc_cxwe = 0;
+            dkc_cxwh = D3SF_H0;
+            dkc_cxc = 0;
+        }
         return 2;
     }
     if pid >= 9223372036854775808 {
@@ -656,11 +854,20 @@ fn d_kid(step: u64) -> u64 {
     dkc_forks = wadd(dkc_forks, 1);
     let code = dkc_wait(pid);
     d3c_reaped();
+    // a chunked write set (TL_D3_PWCH) checked first: refused, the block
+    // executes here
+    let cxok = 1;
+    if code == 0 && dkc_cx == 1 && dkc_cx_take(pf_r64(dkc_c(), DKC_CB, 0)) == 0 {
+        cxok = 0;
+    }
     let gen = 0;
-    if code == 0 && dkc_sf != 0 {
+    if code == 0 && cxok == 1 && dkc_sf != 0 {
         gen = dkc_feed();
     }
     bk_state_begin_block(step, 0);
+    if code == 0 && cxok == 0 {
+        return 0;
+    }
     if code == 81 {
         dkc_moved = wadd(dkc_moved, 1);
         return 0;
@@ -832,6 +1039,9 @@ fn dkc_line() -> u64 {
     put(10);
     if dkc_sf != 0 {
         dkc_feed_line();
+    }
+    if dkc_cx == 1 {
+        dkc_cx_line();
     }
     return flush();
 }

@@ -257,7 +257,8 @@ var vg_m_fk: [u8; 32] = " spec forks/waits/lost ";
 var vg_m_skip: [u8; 32] = " spec other leader ";
 var vg_m_kd: [u8; 88] = " disk3 kids refused/taken/failed/early, sums pre_ms/build_ms/fork_ms/take_ms ";   // node/state_disk3_fx.tl ovl_kid_stat
 var vg_m_kd2: [u8; 48] = " kids txs/reads/store/cache/minflt/claim_ms ";
-var vg_m_pw: [u8; 24] = " disk3 build worker ";   // node/state_disk3_fx.tl ovl_pw_stat 0..24 (TL_D3_PW)
+var vg_m_pw: [u8; 24] = " disk3 build worker ";   // node/state_disk3_fx.tl ovl_pw_stat 0..31 (TL_D3_PW)
+var vg_m_pwsf: [u8; 16] = " disk3 feed ";             // its 32..47 (node/state_disk3_r3.tl d3sf_stat 0..15), with TL_D3_PWCH and TL_D3SF
 var vg_m_mh: [u8; 40] = " held blocks/marked/skipped/read ";  // node/pr_held.tl: kept blocks marked, entries marked, selection skips without a state read, replay/expiry drops that read state
 var vg_m_cmp: [u8; 24] = " mempool compacted ";   // node/mempool.tl mp_compact: entries moved to the tail so a ring with holes admits
 var vg_m_px: [u8; 48] = " par blocks/rep/run/nap/late/self ";   // with TL_PAR: verified, rebuilt and built (children's included); the committer's naps on records, records given up, txs run with the workers given up (this process's)
@@ -502,12 +503,23 @@ var vg_m_npool: [u8; 16] = "node: pool ";
             if ovl_pw_on() == 1 {
                 na_eputs(vg_m_pw, 20);
                 let pi = 0;
-                while pi < 25 fuel 25 {
+                while pi < 32 fuel 32 {
                     if pi > 0 {
                         na_eput('/');
                     }
                     na_enum(ovl_pw_stat(pi));
                     pi = pi + 1;
+                }
+                if ovl_pw_stat(48) == 1 {
+                    na_eputs(vg_m_pwsf, 12);
+                    let si = 32;
+                    while si < 48 fuel 16 {
+                        if si > 32 {
+                            na_eput('/');
+                        }
+                        na_enum(ovl_pw_stat(si));
+                        si = si + 1;
+                    }
                 }
             }
         }
@@ -5245,6 +5257,7 @@ var vg_dl_ts: Millis;
 fn vg_dl_run() -> u64 {
     vt_settle(VtSite.Dl);             // a verified block's seal (voter.tl vt_ds)
     pb_fx_pump();                    // TL_BP=1: a speculative child's parts, on every hook (node/pr_bp.tl)
+    ovl_pw_feed();                   // TL_D3_PWCH + TL_D3SF: the build worker's chunks into r3 (node/state_disk3_fx.tl)
     if vg_dl_on == 0 {
         return 0;
     }
