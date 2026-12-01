@@ -27,8 +27,22 @@ var sr_ready: SrOnce;
 var sr_buf: [u8; 4096];
 var sr_mark: u64;
 var sr_smark: u64;
-var sr_open: u64;
-var sr_ext: u64;     // 1: the open account has a commitment (sr_buf + 128)
+// The account being listed: none, or open in sr_buf (sr_account), until
+// sr_close hashes it into the trie or sr_begin drops it.
+machine SrAcct {
+    Closed, Open;
+    * -> Closed;
+    * -> Open;
+}
+var sr_open: SrAcct;
+// The open account's config commitment (sr_buf + 128): none, or one.
+machine SrExt {
+    Plain, Committed;
+    * -> Plain;
+    Plain -> Committed;
+    Committed -> Committed;
+}
+var sr_ext: SrExt;
 
 // Startup only (a second call is a no-op).
 fn sr_init() -> u64 {
@@ -41,7 +55,7 @@ fn sr_begin() -> u64 {
     if sr_ready == SrOnce.Unset {
         exit(78);
     }
-    sr_open = 0;
+    sr_open = SrAcct.Closed;
     sr_mark = mpt_mark();
     return 0;
 }
@@ -49,10 +63,10 @@ fn sr_begin() -> u64 {
 // The account being listed: addr at sr_buf, nonce word at +32, balance at
 // +64, code hash at +96.
 fn sr_close() -> u64 {
-    if sr_open == 0 {
+    if sr_open == SrAcct.Closed {
         return 0;
     }
-    sr_open = 0;
+    sr_open = SrAcct.Closed;
     let b = bufaddr(sr_buf);
     let sroot = b + 512;
     mpt_root(sr_smark, sroot);
@@ -68,7 +82,7 @@ fn sr_close() -> u64 {
     if o > 512 - 34 {
         exit(77);
     }
-    if sr_ext == 1 {
+    if sr_ext == SrExt.Committed {
         store8(pay + o, 0xa1);
         store8(pay + o + 1, 0);
         rlp_copy(pay + o + 2, b + 128, 32);
@@ -95,22 +109,22 @@ fn sr_close() -> u64 {
     rlp_wr_be_s(b, 64, 56, nonce, 8);
     rlp_copy(b + 64, bal32, 32);
     rlp_copy(b + 96, codehash32, 32);
-    sr_ext = 0;
-    sr_open = 1;
+    sr_ext = SrExt.Plain;
+    sr_open = SrAcct.Open;
     sr_smark = mpt_mark();
     return 0;
 }
 
 // The open account's config commitment (zero: no extension).
 @span(cc32, 32) fn sr_account_ext(cc32: u64) -> u64 {
-    if sr_open == 0 {
+    if sr_open == SrAcct.Closed {
         exit(77);
     }
-    sr_ext = 0;
+    sr_ext = SrExt.Plain;
     let i = 0;
     while i < 32 fuel 32 {
         if load8(cc32 + i) != 0 {
-            sr_ext = 1;
+            sr_ext = SrExt.Committed;
         }
         i = i + 1;
     }
@@ -119,7 +133,7 @@ fn sr_close() -> u64 {
 }
 
 @span(slot32, 32, val32, 32) fn sr_slot(slot32: u64, val32: u64) -> u64 {
-    if sr_open == 0 {
+    if sr_open == SrAcct.Closed {
         exit(77);
     }
     let b = bufaddr(sr_buf);
