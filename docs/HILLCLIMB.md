@@ -3134,6 +3134,33 @@ reason the report shows:
 
 Every production ELF is byte-identical (the budgets are analysis only).
 
+Later (queue budgets for the rest): the queues listed above as having no
+counter or no bytes now declare a capacity, a byte budget and a full
+policy, and the heap their entries hold is a @bytes counter:
+
+| queue | counter | policy | budget | heap counted |
+|---|---|---|---|---|
+| mempool ring (node/mempool.tl) | mp_live, MP_N | evict (oldest past MP_HOLD_MS, else refused) | MP_BUD: 8 MiB of tables + MP_RAWB 4 GiB | mp_rawb: each slot's buffer of a class from 1 KiB up, from first use until released |
+| resolver wants (net/resolver.tl) | rv_nw, RV_W | evict (oldest waiting; all in flight: shed) | RV_WB 2 KiB | rv_wdb: 32-byte digest per entry |
+| resolver local queue | rv_lqn, RV_NL | drop (the peers are asked instead) | RV_LQB 128 | none |
+| WebSocket connections (node/rpc_ws.tl) | rw_nconn, RW_N | reject (no 101: served as plain HTTP) | RW_CBUD | rw_cbytes: frames + fragmented message, 2 MiB each |
+| WebSocket subscriptions | rw_nsub, RW_SUBS | reject (-32603) | RW_SBUD | rw_sbytes: id + logs filter per entry |
+| gossip keys (node/val_glue.tl) | vg_g_n, VG_GMAX | drop | VG_GKEYB 512 | vg_g_kb: 32 bytes per key |
+| RPC pool longer transactions (node/rpc_pool.tl) | pl_nbig, PL_N | reject ("txpool is full", pl_n_bigfull) | PL_BIGBUD 4 GiB | pl_bigb: each slot's touched pl_bigm pages |
+
+Behaviour under normal load is unchanged: the mempool's larger classes
+share one MAP_NORESERVE mapping (mp_rbig) instead of one per class, and
+both buffer pools keep a freed slot's pages touched (no fault on reuse).
+Only when a new buffer would pass its budget are buffers no live entry
+holds released (MADV_DONTNEED, a world seam spawn in each file): the
+mempool looks at the MP_RCB slots behind the ring's head, then a rotating
+window of MP_RCMAX; the pool a rotating window of PL_BIGRC slots below
+pl_hw. When that does not make room the newcomer is refused. Tests of the
+full case: tests/node/mempool (mp raw: 8 buffers of 128 KiB), rpc_ws (the
+257th subscription), rpc_shed (drivers/rpc_pool_big_check.tl). check0 on
+the validator build: 82 queues, 30 budgeted, 6 byte counters, none over,
+violations only the 78 reports.
+
 ## Implemented: tick
 
 Status: on main, same pass. Errors 226, 227, 229 and 230.
