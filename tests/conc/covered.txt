@@ -7,6 +7,8 @@ node/import.tl:imp_px_bar
 node/import.tl:imp_px_nap
 node/import.tl:imp_px_pub
 node/import.tl:imp_wm_hand
+node/state_disk3_fx.tl:d3b_chunk
+node/state_disk3_fx.tl:d3b_cx_void
 node/state_disk3_stx.tl:d3x_bell
 node/state_disk3_stx.tl:d3x_child
 node/state_disk3_stx.tl:d3x_fail
