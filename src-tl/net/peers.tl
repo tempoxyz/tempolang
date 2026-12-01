@@ -2479,7 +2479,8 @@ fn np_nq_start(n: u64) -> u64 {
         let pid = np_qsys(56, 0);
         if pid == 0 {
             ly_child();
-            return nq_run(me, s, n);
+            nq_run(me, s, n);
+            exit(0);    // never: nq_run exits (231)
         }
         if sk_bad(pid) {
             nq_killall();
