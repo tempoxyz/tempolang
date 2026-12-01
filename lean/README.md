@@ -483,7 +483,29 @@ differences:
   Gen0/T20N/Flags.lean   is_paused, has_role, user_reward_info, approve, burn, burn_from
   Gen0/T20N/Admin.lean   set_role, renounce_role, set_role_admin, pause, unpause,
                          set_supply_cap, set_next_quote
+  Gen0/T20N/Arith.lean   quote_token, next_quote_token, change_policy, get_pending_rewards
+  Gen0/T20N/Call.lean    call_refines: the dispatcher, all 34 ops
+  Gen0/T20N/Carry.lean   call_steps, call_keeps, call_supply_kept, call_conserves
 ```
+
+Every op of the module refines its ledger op, and the dispatcher
+tlg_tip20_node_call(op, a) the spec's op number op (call_refines). The
+TIP-20 invariants proved on the spec carry over (Gen0/T20N/Carry.lean): the
+node module's ops never move supply or balances (the reference's transfer,
+mint and burn run in the node's step after the op, outside gen0's module;
+Invariants.tip20_node_supply_kept and _balance_kept), so in gen0's code
+
+```
+theorem call_supply_kept (M : Mod E) (F : Fns E) (H : Host E (Own M.wb M.fl a.toNat)) ...
+    (hR : H.Rel σ.mem S) ... :
+    Wp E (.call "tlg_tip20_node_call" [op, a]) σ (StepPost H σ S fun S S' =>
+      (∀ x y, S'.get (4, x, y) = S.get (4, x, y)) ∧ ∀ x y, S'.get (5, x, y) = S.get (5, x, y))
+```
+
+(state 4 is total_supply, 5 balances): every op the dispatcher runs returns
+normally and, unless it returns LR_FAULT (rolled back), leaves the hosts'
+store with the total supply and every balance as they were; and
+call_conserves carries sum(balances) == total_supply the same way.
 
 ### Other node modules (lean/Gen0/Nonce/, lean/Gen0/FMN/)
 
