@@ -63,7 +63,7 @@ var x3r_on: u64;                   // TL_X3_COV: 1 on, 0 off
 var x3r_strict: u64;               // TL_X3_STRICT: 1 halts on a ring read on L once covered
 var x3r_ready: u64;
 var x3r_ep: u64;                   // x3_ep + 1 of the epoch the load belongs to (0 none)
-var x3r_st: u64;                   // 0 loading, 1 covered, 3 gave up (this epoch)
+var x3r_st: u64;                   // 0 loading, 1 covered, 2 loaded without the clean-genesis token, 3 gave up (this epoch)
 var x3r_next: u64;                 // the next ring index to ask for
 var x3r_out: u64;                  // 1: a window asked for, from x3r_ri, x3r_rn indices
 var x3r_ri: u64;
@@ -270,6 +270,14 @@ fn x3r_finish() -> u64 {
         x3r_n_cov = wadd(x3r_n_cov, 1);
         return 1;
     }
+    let gc = x3_gc;
+    if gc == 0 {
+        // every slot held, but no clean-genesis token (yet): x3_ring_need's
+        // (a) and (b) read nothing, its candidates' own seen reads stay;
+        // covered once the token is minted (x3r_step)
+        x3r_st = 2;
+        return 0;
+    }
     x3r_st = 3;
     return 0;
 }
@@ -353,6 +361,11 @@ fn x3r_step() -> u64 {
         x3r_st = 0;
         x3r_next = 0;
         x3r_gave = 0;
+    }
+    if x3r_st == 2 && x4_covered() == 1 {
+        x3r_st = 1;                  // the token came after the load
+        x3r_cep = wadd(x3_ep, 1);
+        x3r_n_cov = wadd(x3r_n_cov, 1);
     }
     if x3r_st != 0 {
         return 0;
