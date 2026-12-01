@@ -41,6 +41,22 @@ fn st_use(p: u64, n: u64) -> u64 {
     return st_tab[2] * 2;
 }
 
+// a session's park table (SQ)
+session StJob {
+    -> StLive by st_on;
+    StLive -> by st_park;
+    parks st_job;
+}
+var st_job: [u64; 4];
+fn st_on(k: u64) -> StLive {
+    return k;
+}
+fn st_park(s: u64, t: StLive) -> u64 {
+    st_job[s & 3] = t;
+    return 0;
+}
+
 fn main() -> u64 {
+    st_park(0, st_on(1));
     return st_use(0, 0);
 }

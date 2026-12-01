@@ -611,6 +611,7 @@ fn tl0c_meter0() -> u64 {
 //     SX <line> <name>                  name or name[..] an operand of + - * / % << >>, or compared with no constant
 //     SP <line> <name>                  name a whole argument of a call (an array's address)
 //     SN <line> <name>                  a let or a parameter of that name: the file's local
+//     SQ <line> <name>                  a "parks name;" line of a session item (its park table)
 //
 // (SX, SP and SN once a name and file, at the first).
 //
@@ -622,7 +623,7 @@ fn tl0c_meter0() -> u64 {
 // condition: alone, under !, or an operand of && or ||), a (place &
 // constant there), m (a match scrutinee). Whether a name is a const, a
 // variable or a place the rule counts is state.sh's join.
-var ist_w: [u8; 24] = "matchenummachine";
+var ist_w: [u8; 32] = "matchenummachinesessionparks";
 // per symbol: the SN (1), SX (2) and SP (4) rows printed (one each a file)
 var ist_once: [u8; SYM_CAP];
 // the constant operand ist_how found: its first token and its length
@@ -637,7 +638,7 @@ var ist_vn: u64;
     let k = 0;
     while k < n && k < 8 fuel 8 {
         let q = o + k;
-        if q >= 24 {
+        if q >= 32 {
             return 0;
         }
         if un_nb(s, k) != ist_w[q] {
@@ -1232,11 +1233,35 @@ var ist_vn: u64;
     return 0;
 }
 
+// A session item at t ("session NAME { ... }"): an SQ row for each of its
+// "parks T;" lines (w: the symbol of "parks" + 1).
+@total fn ist_session(t: u64, w: u64) -> u64 {
+    if t >= MAX_TOK - 8 || ist_name(t + 1) == 0 || un_tp(t + 2, P_LB) == 0 {
+        return 0;
+    }
+    let e = sf_match(t + 2);
+    if e >= MAX_TOK - 8 {
+        return 0;
+    }
+    let j = t + 3;
+    while j < e fuel MAX_TOK {
+        if ist_word(j, w) && (un_tp(j - 1, P_SEMI) || un_tp(j - 1, P_LB)) && ist_name(j + 1) && un_tp(j + 2, P_SEMI) {
+            ist_head('S', 'Q', ist_line(j));
+            mt_sym_put(un_tv(j + 1));
+            put(10);
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
 // From tl0c_meter0, on the file's tokens: the rows above.
 @total fn ist_meter0() -> u64 {
     let wm = 0;
     let we = 0;
     let wn = 0;
+    let ws = 0;
+    let wp = 0;
     let y = S_NW_LAST + 1;
     while y < n_sym && y < SYM_CAP fuel SYM_CAP {
         if ist_is(y, 0, 5) {
@@ -1245,6 +1270,10 @@ var ist_vn: u64;
             we = y + 1;
         } else if ist_is(y, 9, 7) {
             wn = y + 1;
+        } else if ist_is(y, 16, 7) {
+            ws = y + 1;
+        } else if ist_is(y, 23, 5) {
+            wp = y + 1;
         }
         y = y + 1;
     }
@@ -1279,6 +1308,8 @@ var ist_vn: u64;
             ist_item(t);
         } else if d == 0 && (ist_word(t, we) || ist_word(t, wn)) {
             nx = ist_decl(t, ist_word(t, wn));
+        } else if d == 0 && ist_word(t, ws) {
+            ist_session(t, wp);
         } else if d > 0 && un_tk(t) == TK_IDENT && (v == S_IF || v == S_WHILE || ist_word(t, wm)) {
             ist_cond(t, ist_cond_end(t), wm);
         } else if d > 0 && un_tk(t) == TK_IDENT && (v == S_STORE64 || v == S_STORE32 || v == S_STORE8 || v == S_STORE64_NT) {

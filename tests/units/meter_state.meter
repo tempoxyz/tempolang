@@ -1,7 +1,9 @@
-C 27 T 0 L 0
+C 35 T 0 L 0
 D 0 0 0 0 0 0
 h 19 42 0
-h 44 46 0
+h 51 53 0
+h 54 57 0
+h 59 62 0
 U 0 0 0
 SK 3 ST_IDLE 0
 SK 4 ST_RUN 2
@@ -50,3 +52,8 @@ SB 38 k c st_ph
 SA 39 st_buf
 SP 39 st_ph
 SX 41 st_tab
+SQ 48 st_job
+SV 50 st_job u64 1 -
+SN 54 s
+SN 54 t
+SS 55 st_job c t

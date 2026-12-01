@@ -1777,7 +1777,10 @@ leaves the count by becoming a machine (`var g: Phase` is not a u64);
 one that is really a quantity leaves by taking its unit (`var sq_retry:
 Millis`). A session's park table (`parks T;`, docs/TYPESTATE.md,
 "Parking") is typed already, since only the session's transitions store
-into it (122), so it is not counted. tests/units/meter_state.tl pins meter0's rows.
+into it (122), so it is not counted: meter0 prints an `SQ T` row for
+each `parks T;` line inside a `session NAME { ... }` item, and state.sh
+leaves out every T those rows name. tests/units/meter_state.tl pins
+meter0's rows.
 
 State ratchet: implicit_state <= 716 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines).
 
