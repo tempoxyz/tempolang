@@ -445,3 +445,43 @@ fpx_full fpx 2 1 2 5 0 0 1 1 0 0
 !race fpx_m_order fpx_m_order 1 1 2 1 0 0 0 1 0 0
 !crash fpx_m_room fpx_m_room 1 1 2 5 0 0 1 1 0 0
 !deadlock fpx_m_blind fpx_m_blind 1 2 2 1 1 1 0 1 0 0
+
+# the voter's sender workers (src-tl/node/voter.tl vs_post, vs_wake, vs_take,
+# vs_worker over the ring and its eventcount: src-tl/tests/mc_voter.tl,
+# tests/conc/voter.files). Futex timeouts off but where the poster dies
+# (the workers' parent check is a timeout's by design).
+# voter W B J PB RUNS TOUT SW MID WAIT EMPTY DIE NOQ
+vs_one voter 2 1 1 2 2
+vs_blocks voter 2 1 2 2 2 0 0 0 0 3
+# 6 jobs in a ring of 4: a slot still with its worker is not posted
+vs_wrap voter 2 1 2 3 2 0 0 0 0 3
+# a block with no jobs before each block: its wake finds no new job
+vs_empty voter 2 1 2 1 2 0 0 0 0 0 1
+vs_two voter 4 2 1 2 2
+# vs_post's mid-block wake every 2 posts
+vs_mid voter 2 2 1 4 1 0 0 0 2
+# the recovery unqueued (vs_worker stores the code itself)
+vs_noq voter 2 2 1 2 1 0 0 0 0 3 0 0 1
+# the poster dies after its first post, before any wake: the worker leaves
+# through its parent check (64 idle waits, each past its timeout)
+vs_poster_dead voter 1 1 1 2 2 0 1 0 0 0 0 1
+# a worker dies in its first job: the poster takes nothing it did not store
+vs_worker_dead voter 2 2 1 2 2 0 0 0 0 3 0 2
+# vs_post resets a reused job's done word (store64(j + 8, 0)) before the
+# worker stores it done: two writers of one synchronization word, ordered
+# (the reset follows vs_post's read of the earlier job's done, the worker's
+# store its read of the new position), and redundant (vs_take compares the
+# word with the job's own position, which no earlier job of the slot
+# stored). A finding of this harness; voter_m_fix drops the reset
+!writers vs_done_writers voter 1 1 1 2 2 0 0 1
+vsfix_wrap voter_m_fix 2 1 2 3 2 0 0 1 0 3
+vsfix_two voter_m_fix 2 2 1 2 1 0 0 1 0 3
+# planted bugs: vs_wake's FUTEX_WAKE wakes nobody; vs_wake wakes without
+# bumping the count; the worker reads the count after the job's posted word
+# (lost wakes); vs_post publishes the position before the job; the worker
+# stores the done word before a queued job's code (races)
+!deadlock vs_nowake voter_m_nowake 1 1 1 2 2
+!deadlock vs_nobump voter_m_nobump 1 1 1 1 2
+!deadlock vs_late voter_m_late 1 1 1 1 2
+!race vs_pubfirst voter_m_pubfirst 1 1 1 1 2
+!race vs_doneearly voter_m_doneearly 1 1 1 1 2 0 0 0 0 3
