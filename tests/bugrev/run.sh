@@ -199,6 +199,8 @@ one() {
       *) fail "$name" "unknown ct=$ct"; return ;;
     esac
     if (cd "$d" && "$d/ctx86" "$lst") > "$d/out" 2>&1; then fail "$name" "the reintroduced bug passed ctx86 and cttaint"; return; fi
+    # a run that stopped before its report found nothing: never a pass
+    grep -q '^cttaint [^:]*: ' "$d/out" || { fail "$name" "ctx86 stopped before its report: $(tail -n 1 "$d/out" | cut -c1-160)"; return; }
     v=$(grep -m1 -F " $rel:" "$d/out")
     [ -n "$v" ] || { fail "$name" "no violation in $file: $(grep -m1 '^ct' "$d/out" | cut -c1-160)"; return; }
     echo "$v" | grep -qF -- "$diag" || { fail "$name" "want $diag, got: $v"; return; }
