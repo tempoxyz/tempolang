@@ -144,7 +144,6 @@ src-tl/drivers/engine_admit_state.tl	state_set_account	call_unchecked	regions
 src-tl/drivers/engine_admit_state.tl	state_sstore	call_unchecked	regions
 src-tl/drivers/engine_admit_state.tl	state_set_code	call_unchecked	regions
 src-tl/drivers/engine_decode.tl	dbx_argv	argv	sys
-src-tl/drivers/engine_decode.tl	dbx_getsockname	syscall	sys
 src-tl/drivers/interp.tl	cmd_op	region_global	regions
 src-tl/drivers/node_build.tl	nb_perf_open	syscall	sys
 src-tl/drivers/node_enc_bnd.tl	neb_argv	argv	sys
@@ -320,7 +319,6 @@ src-tl/net/bstore.tl	bs_tst	region_global	regions
 src-tl/net/bstore.tl	bs_ed	region_global	regions
 src-tl/net/conn.tl	nc_g_out	region_global	regions
 src-tl/net/devp2p.tl	dw_in_msg	region_global	regions
-src-tl/net/dpeers.tl	dw_sys_accept	syscall	sys
 src-tl/net/dpeers.tl	dw_block_n	hook	regions
 src-tl/net/dpeers.tl	dw_cpw	region_param	regions
 src-tl/net/dpeers.tl	dw_gp_at	region_global	regions
@@ -334,7 +332,6 @@ src-tl/net/p2p_fetch.tl	pf_arg_fk	argv	sys
 src-tl/net/p2p_fetch.tl	pf_arg_pa	argv	sys
 src-tl/net/peers.tl	np_g_c	region_global	regions
 src-tl/net/peers.tl	np_key	region_global	regions
-src-tl/net/peers.tl	np_peername	syscall	sys
 src-tl/net/resolver.tl	rv_msgs	region_global	regions
 src-tl/net/rlpx.tl	rx_ecb	call_unchecked	regions
 src-tl/net/rlpx.tl	rx_kxu	call_unchecked	regions

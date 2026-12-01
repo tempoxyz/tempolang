@@ -2905,7 +2905,9 @@ n bytes at b, as a span of n or as the rest of one (`p + k` with `n - k`,
 the sub-span rule above); pipe2 (293) needs 8 bytes at fds; wait4 (61)
 4 bytes of status and a zero rusage; poll (7) 8 bytes per pollfd; socket
 (41) and listen (50) none; accept (43) and accept4 (288) none, with a zero
-address and length; connect (42) and bind (49) of (fd, a, n) n bytes at a;
+address and length, and with an address 128 bytes at it and 4 at its length
+(the kernel copies at most sizeof(struct sockaddr_storage)), as getsockname
+(51) and getpeername (52) of (fd, a, lenp); connect (42) and bind (49) of (fd, a, n) n bytes at a;
 setsockopt (54) of (fd, level, opt, v, n) n bytes at v; sendto (44) and
 recvfrom (45) as write and read, with a zero address and length;
 sched_yield (24) and getpid (39) none; clock_gettime (228) of (clk, ts)
@@ -3006,8 +3008,7 @@ and envp string arrays), memfd_create (a name read to its NUL), munmap and
 mremap (they unmap pages regions rely on), mprotect, other mmaps (an
 executable mapping, a hint), MADV_DONTFORK (a child loses the pages), brk,
 rt_sigaction (a handler is a code address), io_uring_enter (its SQEs name
-buffers anywhere), perf_event_open, getsockname, getpeername and accept with
-an address (the kernel writes as many bytes as *lenp says), writev, sendmsg,
+buffers anywhere), perf_event_open, writev, sendmsg,
 recvmsg and ioctl. tests/safety `ok_sys_intrin.tl` (exit 0) runs every new
 contract, and `reject_sys_futex_word.tl` (a 4-byte futex word),
 `reject_sys_futex_timeout.tl` (an 8-byte timeout), `reject_sys_mmap_exec.tl`
@@ -3258,7 +3259,9 @@ executions.
 
 Intrinsic class ratchet: raw_intrinsic_fns <= 176 trusted functions under src-tl that still hold a raw syscall6, call2 or mprotect site (scripts/meter.d/syscall.sh; 246 before the intrinsic registry; it only falls: lower it in the push that proves one; docs, "The intrinsic registry").
 
-Syscall contracts ratchet: syscall_contracts <= 31 "// syscall" contracts in src-tl/tl0c/intrinsics.tl (each a contract the kernel is trusted to keep; a new one comes with its differential test in tests/intrin and raises this with a reason).
+Syscall contracts ratchet: syscall_contracts <= 32 "// syscall" contracts in src-tl/tl0c/intrinsics.tl (each a contract the kernel is trusted to keep; a new one comes with its differential test in tests/intrin and raises this with a reason).
+
+Raised from 31 to 32 by getsockname (51), getpeername (52) and accept (43, 288) with an address: 4 bytes at lenp and 128 at the address, since the kernel copies min(*lenp, the address's length) bytes and an address is at most sizeof(struct sockaddr_storage); tests/intrin/sock.tl checks each with *lenp past the buffer. The socket wrappers that took the peer's address (net/dpeers.tl dw_sys_accept, net/peers.tl np_peername, drivers/engine_decode.tl dbx_getsockname) are checked code with it.
 
 Ratchet: legacy files <= 0 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
@@ -3711,7 +3714,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_admit_state.tl` | `state_sstore` | the count build's state front: ea_note, then node/state_full.tl's bk_state_sstore (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit_state.tl` | `state_set_code` | the count build's state front: node/state_full.tl's bk_state_set_code (@legacy, not checked yet) |
 | `src-tl/drivers/engine_decode.tl` | `dbx_argv` | argv: copies command-line argument i (at most 23 bytes) into the 24-byte dbx_arg |
-| `src-tl/drivers/engine_decode.tl` | `dbx_getsockname` | raw syscall: getsockname(fd) into its own 16-byte dbx_sa, the length in its own 8-byte dbx_sal |
 | `src-tl/drivers/interp.tl` | `cmd_op` | lang3 array arguments are stored raw into the di_ab arena block (DI_AWORDS * 32 bytes), each count checked against DI_AWORDS before the stores |
 | `src-tl/drivers/node_build.tl` | `nb_perf_open` | perf_event_open(2) of the attr nb_pa, 128 bytes whose size field (128) is all the kernel reads; no other memory argument |
 | `src-tl/drivers/node_enc_bnd.tl` | `neb_argv` | argv builtin: argument i, at most 31 bytes, into the 32-byte neb_arg |
@@ -3891,7 +3893,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/bstore.tl` | `bs_ed` | entry e's 32 bytes in bs_edig, the 32*bs_cap-byte mem_alloc8 span bs_open made when it set bs_cap (its only assignment); halts unless e < bs_cap |
 | `src-tl/net/conn.tl` | `nc_g_out` | nc_out is 0 or the rt_alloc(nc_cap) block nc_room made (its only assignment, made with nc_cap's), nc_cap >= 65536; halts on 0 and unless n <= nc_cap |
 | `src-tl/net/devp2p.tl` | `dw_in_msg` | dp_msg maps dp_n bytes (dp_take set both to the frame or dp_tmp); a..a+n inside it is checked here; halts otherwise |
-| `src-tl/net/dpeers.tl` | `dw_sys_accept` | accept4(2) SOCK_NONBLOCK, the peer's address into dw_aaddr/dw_alen |
 | `src-tl/net/dpeers.tl` | `dw_block_n` | node_dw_block's hash 0 asks by number: it reads no hash bytes |
 | `src-tl/net/dpeers.tl` | `dw_cpw` | halts unless word i (bytes 8i..8i+8) lies inside the n-byte spans dst and src |
 | `src-tl/net/dpeers.tl` | `dw_gp_at` | dw_gp maps dw_gn bytes (dw_get / dw_block recorded the hook's length); gn == dw_gn and a..a+n inside it are checked here; halts otherwise |
@@ -3905,7 +3906,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_pa` | argv: copies argument i into pf_pa[0..4095), its length |
 | `src-tl/net/peers.tl` | `np_g_c` | np_c[i] is 0 or the NS_BYTES-byte mem_alloc8 block npv_init made (its only assignment); halts on 0 |
 | `src-tl/net/peers.tl` | `np_key` | np_keys is 0 or npv_init's keys, which npv_init's @span(keys, NP_KEYB) proves maps NP_KEYB bytes (its only assignment); i < np_n <= NP_MAX is checked, so its 32 bytes at 32 * i lie inside; halts otherwise |
-| `src-tl/net/peers.tl` | `np_peername` | getpeername(2) into np_sa (16 bytes, length in np_salen) |
 | `src-tl/net/resolver.tl` | `rv_msgs` | rv_m and rv_mn are set only in rv_decode, from its @span(m, n) parameters, so rv_m maps rv_mn bytes; m == rv_m and n == rv_mn are checked |
 | `src-tl/net/rlpx.tl` | `rx_ecb` | call into crypto/aes_ctr.tl: one AES block, 16 bytes in and out |
 | `src-tl/net/rlpx.tl` | `rx_kxu` | call into crypto/keccak_stream.tl: absorb n caller bytes |

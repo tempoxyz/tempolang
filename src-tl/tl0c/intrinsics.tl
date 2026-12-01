@@ -87,6 +87,7 @@
 // syscall 293 pipe2 (fds, flags): 8 bytes at fds; 53 socketpair (d, t, p, sv): 8 bytes at sv
 // syscall 41 socket, 50 listen, 290 eventfd2, 291 epoll_create1, 33 dup2: no memory
 // syscall 43 accept, 288 accept4 (fd, 0, 0, flags): no memory
+// syscall 51 getsockname, 52 getpeername (fd, a, lenp), and 43 accept, 288 accept4 with an address (fd, a, lenp, flags): 4 bytes at lenp and 128 at a (the kernel copies min(*lenp, the address's length) bytes, and an address is at most sizeof(struct sockaddr_storage), 128, whatever *lenp says)
 // syscall 42 connect, 49 bind (fd, a, n): n bytes at a; 54 setsockopt (fd, level, opt, v, n): n bytes at v
 // syscall 55 getsockopt (fd, SOL_SOCKET, SO_ERROR, v, lenp): 4 bytes at v and at lenp
 // syscall 44 sendto, 45 recvfrom (fd, b, n, flags, 0, 0): as write and read
@@ -102,8 +103,7 @@
 // MADV_DONTFORK (10: a child loses the pages), brk (12), rt_sigaction
 // (13: a handler is a code address), io_uring_enter (426: its SQEs name
 // buffers anywhere), perf_event_open (298: the kernel reads as many bytes
-// as the attr says), getsockname, getpeername and accept with an address
-// (the kernel writes as many bytes as *lenp says), writev, sendmsg,
+// as the attr says), writev, sendmsg,
 // recvmsg (iovecs), ioctl.
 
 // The argument at stack index i is one value (a literal or a constant).
@@ -160,7 +160,14 @@ fn sf_sys_ok(base: u64) -> u64 {
         return 1;
     }
     if v == 43 || v == 288 {
-        return sf_ash[base + 2] == 0 && sf_ash[base + 3] == 0;
+        if sf_ash[base + 2] == 0 && sf_ash[base + 3] == 0 {
+            return 1;
+        }
+        return rg_span_ok(base + 2, SF_NONE, 128) && rg_span_ok(base + 3, SF_NONE, 4);
+    }
+    // getsockname, getpeername: the address's 128 bytes and lenp's 4
+    if v == 51 || v == 52 {
+        return rg_span_ok(base + 2, SF_NONE, 128) && rg_span_ok(base + 3, SF_NONE, 4);
     }
     if v == 42 || v == 49 {
         return rg_span_ok(base + 2, base + 3, 0);

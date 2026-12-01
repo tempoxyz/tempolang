@@ -3,7 +3,9 @@
 // socketpair (53) 8 bytes at sv; socket (41), listen (50), accept (43)
 // and accept4 (288) with no address: no memory; bind (49) and connect
 // (42) n bytes of address; setsockopt (54) n bytes of value; getsockopt
-// SO_ERROR (55) 4 bytes at v and at lenp; sendto (44) and recvfrom (45)
+// SO_ERROR (55) 4 bytes at v and at lenp; getsockname (51), getpeername
+// (52) and accept, accept4 with an address 128 bytes at it and 4 at lenp,
+// whatever *lenp says; sendto (44) and recvfrom (45)
 // as write and read. Buffers end at a guard page; the tight checks start
 // one byte later.
 @trusted("differential tests of the kernel's syscall contracts: raw sites on purpose");
@@ -44,6 +46,26 @@ fn main() -> ! {
     let c2 = ok_(41, 4, syscall6(41, 1, 524289, 0, 0, 0, 0));
     eq_(42, 3, syscall6(42, c2, ad, 16, 0, 0, 0), 0);
     ok_(43, 1, syscall6(43, l, 0, 0, 0, 0, 0));
+    // with an address: 128 bytes at a and 4 at lenp, *lenp (4096) past the
+    // buffer; the kernel writes the 16-byte address and sets *lenp to 16
+    let pa = gbuf(128);
+    let pl = gbuf(4);
+    store32(pl, 4096);
+    eq_(51, 1, syscall6(51, l, pa, pl, 0, 0, 0), 0);
+    yes(51, 2, load32(pl) == 16 && load8(pa) == 1 && load8(pa + 3) == 't', load32(pl));
+    store32(pl, 4096);
+    eq_(52, 1, syscall6(52, c, pa, pl, 0, 0, 0), 0);
+    yes(52, 2, load32(pl) == 16 && load8(pa + 7) == 't', load32(pl));
+    let c3 = ok_(41, 5, syscall6(41, 1, 524289, 0, 0, 0, 0));
+    eq_(42, 4, syscall6(42, c3, ad, 16, 0, 0, 0), 0);
+    store32(pl, 4096);
+    ok_(288, 2, syscall6(288, l, pa, pl, 524288, 0, 0));
+    yes(288, 3, load32(pl) <= 128, load32(pl));
+    let c4 = ok_(41, 6, syscall6(41, 1, 524289, 0, 0, 0, 0));
+    eq_(42, 5, syscall6(42, c4, ad, 16, 0, 0, 0), 0);
+    store32(pl, 4096);
+    ok_(43, 2, syscall6(43, l, pa, pl, 0, 0, 0));
+    yes(43, 3, load32(pl) <= 128, load32(pl));
     // setsockopt(c, SOL_SOCKET, SO_SNDBUF, v, 4)
     let v = gbuf(4);
     store8(v + 2, 1);
