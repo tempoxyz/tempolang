@@ -830,9 +830,9 @@ parent:  reap ─> v2e_release ─> Free           L under S: d3x_drain ─> d3x
 Each item is a behavior question or a latent bug, not a typing question. Each lands as its own commit, with a test,
 before the machine it belongs to is typed:
 
-- d3_commit_to0 returns 1 when x is not sealed, and both callers ignore it (machine 5).
+- d3_commit_to0 returns 1 when x is not sealed, and both callers ignore it (machine 5). Machine 5's steps are typed (D3Fin, D3Idle, 1f0e6b2); this return is still open.
 - v3t_veil's rule that "nothing writes while hidden" has no check (machine 2).
-- v2e_hold checks only that the epoch is nonzero: not state == 1, the pid, or a second hold (machine 13).
+- ~~v2e_hold checks only that the epoch is nonzero~~: fixed in 56b06c9 (it refuses, with a plain 0, a slot whose state word isn't 1 or whose layer pin another process holds) (machine 13).
 - No production path releases d3_xe_reserve's reader slot (machine 13).
 - d3x_reclaim0 tests the boolean d3c_armed, not D3cKid's token, so the two can disagree (machines 11 and 27).
 - A checkpoint from an earlier block is accepted when it is ≤ jn (machine 4).
