@@ -1766,7 +1766,7 @@ fn vd_kept_run(seed: u64, blocks: u64, crash: u64) -> u64 {
             } else {
                 rc = v2_finalize_kept(fb);
             }
-            if sd_crashed == 1 {
+            if sd_crashed == SdPower.Lost {
                 vd_crashes = wadd(vd_crashes, 1);
                 sd_crash();
                 vd_kreopen(fb, 0);
@@ -2067,7 +2067,7 @@ fn vd_pipe_run(seed: u64, blocks: u64, crash: u64) -> u64 {
             } else {
                 rc = v2_finalize_kept(fb);
             }
-            if sd_crashed == 1 {
+            if sd_crashed == SdPower.Lost {
                 vd_crashes = wadd(vd_crashes, 1);
                 sd_crash();
                 vd_kreopen(fb, 0);
@@ -2905,7 +2905,7 @@ fn vd_cm_check(orc: u64) -> u64 {
 // code 0 passed, 1 failed (printed), 3 power lost at op j and the image
 // sent on q, 4 recovery took fewer than j ops.
 fn vd_cm_wrun(rep: u64, q: u64) -> ! {
-    sd_selon = 1;
+    sd_selon = SdSel.Chosen;
     sd_crash();
     sd_ops = 0;
     if vd_cm_j != 0 {
@@ -2916,7 +2916,7 @@ fn vd_cm_wrun(rep: u64, q: u64) -> ! {
     let rec = sd_ops;
     let code = 0;
     if vd_cm_j != 0 {
-        if sd_crashed == 1 {
+        if sd_crashed == SdPower.Lost {
             let i = 0;
             while i < sd_n_pend && i < SD_PEND_MAX fuel SD_PEND_MAX {
                 sd_sel[i] = vd_cm_sel2;
@@ -3567,9 +3567,9 @@ fn vd_cm_work(blocks: u64) -> u64 {
     pf_zero(bufaddr(vd_cm_meta), 264);
     vd_cm_model(0);
     vd_cm_phase_set(1, 0, 0);
-    sd_cm_on = 1;
+    sd_cm_on = SdCm.On;
     if vd_cm_from > 1 {
-        sd_cm_on = 0;
+        sd_cm_on = SdCm.Off;
     }
     let rc = vd_create(vd_cm_pre);
     vd_ok(rc == 0, 30);
@@ -3612,7 +3612,7 @@ fn vd_cm_work(blocks: u64) -> u64 {
         }
         vd_cm_model(b);
         if b == vd_cm_from {
-            sd_cm_on = 1;
+            sd_cm_on = SdCm.On;
         }
         if b == blocks / 2 + 1 && vd_cm_big == 0 {
             // two layers left unmerged for the replay below
@@ -3659,7 +3659,7 @@ fn vd_cm_work(blocks: u64) -> u64 {
     if sd_cm_mine(wadd(sd_ops, 1)) == 1 {
         sd_cm_emit(wadd(sd_ops, 1));
     }
-    sd_cm_on = 0;
+    sd_cm_on = SdCm.Off;
     return 0;
 }
 
@@ -3782,7 +3782,7 @@ fn vd_cm_main(seed: u64, blocks: u64, bucket: u64, pre: u64) -> u64 {
     }
     vd_hkeys(1);
     sd_init(VD_CMDEV, seed);
-    sd_faults = 1;
+    sd_faults = SdFaults.On;
     let K = 0;
     let fails = 0;
     let firstk = 0;
@@ -4227,7 +4227,7 @@ fn main() -> u64 {
         i = i + 1;
     }
     sd_init(VD_SIM, seed);
-    sd_faults = 1;
+    sd_faults = SdFaults.On;
     if mode == 'x' {
         sd_rot_pct = 30;
         sd_mis_pct = 30;
@@ -4317,7 +4317,7 @@ fn main() -> u64 {
         }
         let ack = v2_block();
         let rc = vd_commit(b);
-        if sd_crashed == 1 {
+        if sd_crashed == SdPower.Lost {
             vd_crashes = wadd(vd_crashes, 1);
             sd_crash();
             let damaged = sd_flag(6) | sd_flag(7);
