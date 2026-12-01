@@ -20,6 +20,42 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe at 400k asked, the row of record at 4d98b0600: TL_XE=3 and TL_XE=4, two-box, Rust-replayed (2026-12-01)
+
+**xe includes 168,590 tx/s at 400k asked (TL_XE=3, +11.4% over 151,339 at 401256e05), 8.1x Rust tempo and 3.2x the in-memory node; TL_XE=4 at the same arguments includes 158,978. The leader's serial path is 4.61 us/tx (XP 3.84 + finalize 0.74).**
+Main 4d98b0600: SHARD's stack (general records past the leader's slots, transactions over 512 bytes), IFACE's three
+commits and the region-end entry check's seed; not SCHED's landA. The row of record's method (the 401256e05 section
+below): one m4-metal-large node box in AMS, txgen on a second m4-metal-large (TXGEN_SSH, 8 pipes, LOAD_ACCOUNTS=625,
+TXGEN_CPUS=0-47 on the txgen box), bloat1gf, tip20 hot, node CPUS=0-7, MEM_CAP=24G, cold phase 30 s, N=3 interleaved
+(rounds rotating the four arms), gate_mhz 4,060 and valid in every tempolang run.
+
+- **xe**: TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8 TL_RPC_HOLD=110000
+  TL_POOL_PENDING=120000 (42657e2d2's arguments; TL_XE_FULL=2 the default). **xe4**: the same with TL_XE=4.
+- **Verifier**: Rust tempo 1.19.0 replayed every tempolang chain block by block (rust_import_ok=1) and a FULL_R3=0
+  mpt_mem validator replayed it again (import_ok=1, import_self=0): 9 of 9.
+- **Memory** (de9119278's rule): no run is INVALID(mem); memory.events high / max / oom / oom_kill 0 in all twelve;
+  workingset_refault_file 0. Peak anon+shmem 16.5 GiB for xe (69% of the cap), 18.2 GiB (76%) for the in-memory node.
+- **Leader**: XP (sel + exe + seal + xe_fin_poll) plus the F line's finalize, per transaction, median over full blocks.
+
+| 400k asked | Included tx/s (3 runs) | Median | Offered | Block p50 / p99 | CPU / tx | Cores | cgroup peak | anon+shmem / file peak | Chain import |
+|---|---|---|---|---|---|---|---|---|---|
+| **xe (TL_XE=3)** | 168,590 / 168,880 / 164,905 | **168,590** | 264.1-265.9k | 168-175 / 415-437 ms | 35.6-36.3 us | 6.0 | 22.9-23.0 GB | 16.5 / 11.7 GiB | Rust all_ok 3/3 |
+| xe4 (TL_XE=4) | 158,760 / 159,654 / 158,978 | **158,978** | 252.4-254.1k | 169-170 / 418-469 ms | 36.3 us | 5.8 | 22.7-22.8 GB | 16.5 / 11.5 GiB | Rust all_ok 3/3 |
+| in-memory node | 51,670 / 52,127 / 51,918 | **51,918** | 56.2-56.7k | 372-374 / 429-442 ms | 59.3-59.6 us | 3.1 | 23.0-23.1 GB | 18.2 / 10.6 GiB | Rust all_ok 3/3 |
+| Rust tempo | 20,623 / 20,894 / 21,367 | **20,894** | 23.5-24.4k | 291-296 / 475-553 ms | 321-332 us | 6.8 | 13.1-13.3 GB | 9.0 / 3.7 GiB | |
+
+| Leader, us per tx | XP | F (finalize) | XP + F |
+|---|---|---|---|
+| xe (TL_XE=3), 3 runs | 3.80-3.93 | 0.74 | **4.55-4.68** |
+| xe4 (TL_XE=4), 3 runs | 3.71-3.77 | 0.75 | **4.47-4.54** |
+| 401256e05 (TL_XE=3) | 4.06-4.12 | 0.92-0.93 | 4.98-5.06 |
+
+- Both xe arms are node-bound (2.4-2.7M sends refused). Against 401256e05: +11.4% included, the leader -0.43 us/tx
+  (finalize -0.19), block p50 188-191 -> 168-175 ms, CPU 39.2 -> 35.6-36.3 us/tx.
+- TL_XE=4 spends less leader time per transaction (4.51 against 4.61) yet includes 5.7% less; its runs took 4% less
+  offer (252-254k against 264-266k) at the same refusal count.
+- The in-memory node and Rust took everything they were sent; their own intake paced the offer.
+
 ## xe in memory on small machines: hot cores counted from the CPU quota (lib/layout.tl, 92c47eb0), Rust-replayed (2026-12-01)
 
 Main a42e1c2f against 92c47eb0 on it (hot cores counted from the cgroup's CPU quota, none held below 6 cores and the leader's alone at 6-7, every pool at least 2). Neither arm sets a worker count in its environment. Bench box: m4-metal-large LON, server sv_ewOM5GjLXNp8E, EPYC 9254, 4,060-4,061 MHz all-core on CPUs 0-7 (xe_box.sh gate before every run). scripts/engine/xe_box.sh run with VERIFY=0, then verify of every chain: bloat1gf, tip20 at 150k offered, cold 60 s, MEM_CAP=24G, TXGEN_CPUS=8-23,32-47, TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000. The 4-CPU rows add cpu.max "400000 100000" to the load cgroup. N=3 per arm, interleaved (main, change, change, main, main, change), three code layouts per arm (TL_TEXT_PAD 0, 192, 384). Every chain was replayed by Rust tempo 1.19.0 (sha 697ea978e6a1914b2740365b293b890f865b9f57: rust_import_ok=1, rust_blocks = verify_n) and imported all_ok by main's STATE_FILES=full validator (FULL_R3=0).
