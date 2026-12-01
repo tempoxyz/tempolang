@@ -159,6 +159,7 @@ var xfw_k_rd: [u8; 8] = "rdrop";
 var xfw_k_w: [u8; 8] = "waits";
 var xfw_m_dead: [u8; 48] = "node: xfw filer process died, status ";
 var xfw_m_on: [u8; 40] = "node: xfw filer process ";
+var xfw_m_lzw: [u8; 8] = " lzw ";      // then node/rpc_logz.tl lzw_pid: 0, no encoder process (rpc_init)
 
 // The control page and the rings, in one shared mapping: a span global
 // whose only assignment is xfw_start's nd_shm(XFW_MB), which sets xfw_on
@@ -378,6 +379,8 @@ fn xfw_start() -> u64 {
     lz_noenc = LzEnc.Filer;
     vga_puts(bufaddr(xfw_m_on), 40);
     put_num(pid);
+    vga_puts(bufaddr(xfw_m_lzw), 8);
+    put_num(lzw_pid);
     put(10);
     flush();
     return 1;

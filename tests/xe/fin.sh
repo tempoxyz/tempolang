@@ -11,7 +11,10 @@
 #    readable at once with a receipt for each of its transactions, every
 #    block from 1 to the head served and the first block's receipts, REF
 #    (STATE_FILES=full) imported the chain read over the RPC with every root
-#    checked (pipe_devnet step 2), and the filer ran (its startup line);
+#    checked (pipe_devnet step 2), and the filer ran (its startup line)
+#    as the log dictionary's one writer: the ring file-backed, and no
+#    receipt-log encoder process beside it (TL_XE_FIN_W=1 supersedes
+#    TL_RPC_LZW: the startup line's "lzw 0");
 #  - big: tests/xe/big.sh's arm in the scoreboard mode (TL_XE=3,
 #    TL_FULL_R3=1): a block of MIN_BIG (30,000) or more transactions read
 #    whole over the RPC (tests/xe/big_send.sh) and REF's
@@ -27,6 +30,8 @@
 #        N_BIG (34000), MIN_BIG (30000), W (work dir, kept with KEEP=1 or
 #        on failure)
 set -euo pipefail
+# (a check reads a log with grep -qs FILES, not cat | grep -q: under
+# pipefail, grep -q's early exit makes cat's write fail once a log is long)
 R=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$R"
 W=${W:-$(mktemp -d "${TMPDIR:-/tmp}/xe_fin.XXXXXX")}
@@ -67,8 +72,15 @@ o=$W/in/lone
 if grep -q '^pipe_devnet: ok' "$W/in.log"; then echo "xe_fin: in: lone run: ok"; else echo "xe_fin: FAIL in: lone run: $(grep '^FAIL' "$W/in.log" | head -3 | tr '\n' ' ')"; fail=1; fi
 [ ! -s "$o.hookerr" ] || { echo "xe_fin: FAIL in: in_send.sh: $(head -n 3 "$o.hookerr" | tr '\n' ' ')"; fail=1; }
 grep -q 'REF imported its rpc chain.*all_ok' "$W/in.log" && echo "xe_fin: in: $(grep -o 'REF imported its rpc chain[^(]*' "$W/in.log" | head -1): ok" || { echo "xe_fin: FAIL in: REF did not import the chain read over the RPC"; fail=1; }
-if cat "$o.out" "$o.err" 2> /dev/null | grep -q '^node: xfw filer process [0-9]'; then echo "xe_fin: in: the filer process ran: ok"
+if grep -qs '^node: xfw filer process [0-9]' "$o.out" "$o.err"; then echo "xe_fin: in: the filer process ran: ok"
 else echo "xe_fin: FAIL in: no filer process (node: xfw filer process)"; fail=1; fi
+# one writer of the log dictionary: with the filer on and the RPC ring
+# file-backed (where the receipt-log encoder process would fork,
+# node/rpc_logz.tl lzw_want), no encoder process starts (lzw 0)
+if grep -qs '^node: rpc_ring [0-9]* file ' "$o.out" "$o.err"; then
+  if grep -qs '^node: xfw filer process [0-9]* lzw 0$' "$o.out" "$o.err"; then echo "xe_fin: in: one dictionary writer, no encoder process beside the filer: ok"
+  else echo "xe_fin: FAIL in: an encoder process beside the filer ($(cat "$o.out" "$o.err" | grep -m1 '^node: xfw filer process'))"; fail=1; fi
+else echo "xe_fin: FAIL in: the RPC ring is not file-backed, so the one-writer check proves nothing"; fail=1; fi
 # the admitted, less in_send.sh's U underpriced ones (their lines in
 # $o.under): answered with their hash, refused by admission for their fee,
 # never landed (tests/xe/in.sh's count)
@@ -92,7 +104,7 @@ grep -q '^pipe_devnet: ok' "$W/big.log" || { echo "xe_fin: FAIL big: $(grep '^FA
 grep -q '^big_send: ok   the validator alive' "$W/big.log" || { echo "xe_fin: FAIL big: big_send.sh did not finish"; fail=1; }
 [ "$(grep -c '^big_ref: ok' "$W/big.log" || :)" = 2 ] || { echo "xe_fin: FAIL big: big_ref.sh: REF's answers not compared"; fail=1; }
 grep -q 'REF imported its rpc chain.*all_ok\|REF replayed its block store.*every root checked' "$W/big.log" || { echo "xe_fin: FAIL big: REF did not check its chain's roots"; fail=1; }
-cat "$W/big/lone.out" "$W/big/lone.err" 2> /dev/null | grep -q '^node: xfw filer process [0-9]' || { echo "xe_fin: FAIL big: no filer process"; fail=1; }
+grep -qs '^node: xfw filer process [0-9]' "$W/big/lone.out" "$W/big/lone.err" || { echo "xe_fin: FAIL big: no filer process"; fail=1; }
 n=$(sed -n 's/^big_send: ok   the biggest block, [0-9]*, holds \([0-9]*\) .*/\1/p' "$W/big.log" | head -1)
 echo "xe_fin: $(( $(date +%s) - t0 )) s"
 if [ $fail = 0 ]; then echo "xe_fin: ok (the filer's records served and compared, a block of ${n:-?} transactions)"; [ -n "${KEEP:-}" ] || rm -rf "$W"
