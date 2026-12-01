@@ -1,0 +1,31 @@
+[package]
+name = "sr-h2h"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+reth-engine-tree = { workspace = true, features = ["asm-keccak"] }
+reth-provider = { workspace = true, features = ["test-utils"] }
+reth-db = { workspace = true, features = ["mdbx"] }
+reth-db-api.workspace = true
+reth-db-common.workspace = true
+reth-chainspec.workspace = true
+reth-storage-overlay.workspace = true
+reth-trie.workspace = true
+reth-trie-db.workspace = true
+reth-tasks = { workspace = true, features = ["rayon"] }
+reth-primitives-traits.workspace = true
+reth-ethereum-primitives.workspace = true
+reth-storage-api.workspace = true
+reth-node-types.workspace = true
+alloy-primitives = { workspace = true, features = ["std", "asm-keccak", "keccak-cache-global"] }
+alloy-consensus.workspace = true
+alloy-genesis.workspace = true
+tikv-jemallocator = { workspace = true }
+libc.workspace = true
+metrics-util = { workspace = true, features = ["debugging"] }
+metrics.workspace = true
+
+[lints]
