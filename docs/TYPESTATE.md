@@ -255,7 +255,16 @@ parameter or global, or `sv_st[3]`):
   nothing. A slot by a global's name may hold every state after a call
   that may store that global. The callee's own stores are checked from
   its own entry set (every state, or its `@state`), which holds every
-  state a caller can reach it in;
+  state a caller can reach it in. A fork's child branch stores the
+  child's copy: in `if pid == 0 { ... }`, pid a fork's result (an earlier
+  `pid = F(...)` or `let pid = F(...)`, F a fork as units.tl's
+  un_fork_at reads it) and the block the child's alone (no return,
+  break or continue in it, its last statement a call that never
+  returns), the block's stores and the calls only it makes are left out
+  of the function's summary, so a function that forks a worker which
+  sets its role leaves the parent's known set as it was
+  (tests/machine ok_fork_child; a child branch that can return is the
+  caller's too, reject_fork_child_return);
 - branches join by union; a loop's head holds what enters it joined with
   what its body's end and its continues bring back, iterated to a fixed
   point (sets are masks of at most 64 states: each round adds one or the
