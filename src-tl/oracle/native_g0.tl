@@ -283,7 +283,7 @@ var nat_cw_b: [u8; 32];
 
 // The module's constant word c (c < n_consts, its own constant count, which
 // gen0 emits no name for).
-@trusted("g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it)") @span(return, 32) fn g0n_const(c: u64) -> u64 { return g0m_const(c); }
+@span(return, 32) fn g0n_const(c: u64) -> u64 { return g0m_const(c); }
 
 @total fn g0n_rollback() -> u64 { return rollback(); }
 @halts("a test or tool: bad input or a failed check stops it");

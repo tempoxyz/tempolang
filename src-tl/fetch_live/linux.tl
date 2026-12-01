@@ -39,7 +39,6 @@ fn fl_len(p: u64) -> u64 {
     return fl_die(70);
 }
 // The string at p as the span of its n = fl_len(p) bytes before the NUL.
-@trusted("p is NUL-terminated with n = fl_len(p) bytes before its NUL (fl_len's contract), so [p, p + n] is mapped; halts (70) unless n < FL_STR")
 @span(return, n) fn fl_sp(p: u64, n: u64) -> u64 { if n >= FL_STR { return fl_die(70); } return p; }
 // Raw Linux x86-64 calls the kernel table of tl0c does not type. Halts
 // (70) on any other number.

@@ -414,7 +414,7 @@ fn bt_inside(s: u64, l: u64, b: u64, bl: u64) -> u64 {
 }
 
 // A name's buffer for j_name_add: n bytes (and 8 more, as allocated before).
-@trusted("rt_alloc(n + 8) is a span of n + 8 bytes, so its first n are one; arena_alloc halts when the arena is full") @span(return, n) fn bt_name_alloc(n: u64) -> u64 {
+@span(return, n) fn bt_name_alloc(n: u64) -> u64 {
     return rt_alloc(n + 8);
 }
 
@@ -2454,11 +2454,11 @@ fn bt_mutants() -> u64 {
     return ecrecover_address(v);
 }
 
-@trusted("store/mpt.tl's mpt_put: k holds kl bytes (bt_kb) and v vl bytes of the block rlp bt_import decoded, whose bounds blocktest does not carry as spans yet") fn bz_mpt_put(k: u64, kl: u64, v: u64, vl: u64) -> u64 {
+fn bz_mpt_put(k: u64, kl: u64, v: u64, vl: u64) -> u64 {
     return mpt_put(k, kl, v, vl);
 }
 
-@trusted("crypto/sha256.tl's sha256_to, not checked yet: sha256 of src[0..n] into dst") fn bz_sha256_to(src: u64, n: u64, dst: u64) -> u64 {
+fn bz_sha256_to(src: u64, n: u64, dst: u64) -> u64 {
     return sha256_to(src, n, dst);
 }
 

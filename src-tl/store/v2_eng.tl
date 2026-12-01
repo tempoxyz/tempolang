@@ -193,7 +193,7 @@ fn eng_accounts_iter() -> u64 {
 
 var v2e_cc: [u8; 32];
 
-@trusted("cc is 0 or a caller's 32-byte TIP-1108 commitment (eng_put_account's contract, as eng.tl's eng_bulk_cc)") fn v2e_cc_in(cc: u64) -> u64 {
+fn v2e_cc_in(cc: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         let c = 0;

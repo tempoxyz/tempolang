@@ -40,7 +40,7 @@ var lp_chld_default: [u8; 32];
 // copy (flb_copy/flb_cat/flb_fmt write the NUL), sys_argv's buffer, an
 // lp_env entry lp_env_decode found NUL-terminated, or a suffix of one.
 // Callers ask for at most the bytes before and including that NUL.
-@trusted("launcher C strings: p is a NUL-terminated launcher string (literal global, lp_copy/lp_cat/lp_dec arena copy, sys_argv buffer, lp_env_decode entry, or a suffix of one) and n is at most its length plus its NUL") @span(return, n)
+@span(return, n)
 fn lp_sp(p: u64, n: u64) -> u64 { return p; }
 @total fn lp_len(p: u64) -> u64 {
     if p == 0 { return 0; }

@@ -186,7 +186,7 @@ fn d_set_dig(p: u64, n: u64, t: u64) -> u64 {
 }
 
 // The code state_code left in if_code and if_code_len.
-@trusted("if_code holds if_code_len bytes once state_code returned IfRes.Ok (the backend sets them together); read only right after that call") @span(return, n) fn d_code(n: u64) -> u64 {
+@span(return, n) fn d_code(n: u64) -> u64 {
     return if_code;
 }
 

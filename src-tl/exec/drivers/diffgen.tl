@@ -113,7 +113,7 @@ fn dg_kst(i: u64, v: u64) -> u64 {
     return dg_st(dg_kbp(), DG_KB, i, v);
 }
 
-@trusted("secp256k1_sign.tl's sign_hash, not checked yet: signs the 32-byte hash h with the 32-byte key k into the 65-byte sig") fn dg_sign_hash(h: u64, k: u64, sig: u64) -> u64 { return sign_hash(h, k, sig); }
+fn dg_sign_hash(h: u64, k: u64, sig: u64) -> u64 { return sign_hash(h, k, sig); }
 
 @total fn dg_next() -> u64 {
     let x = dg_s;

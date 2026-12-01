@@ -155,12 +155,12 @@ struct Ring { head: u64, len: u64, cap: u64, }
 }
 
 // Slot s of the caller's key array of n words (map_insert's contract).
-@trusted("raw load of the caller's n-word key array; @pre keeps s below n") @pre(s < n)
+@pre(s < n)
 priv fn cap_key_ld(keys: u64, n: u64, s: u64) -> u64 {
     return load64(keys + 8 * s);
 }
 
-@trusted("raw store into the caller's n-word key array; @pre keeps s below n") @pre(s < n)
+@pre(s < n)
 priv fn cap_key_st(keys: u64, n: u64, s: u64, key: u64) -> u64 {
     store64(keys + 8 * s, key);
     return 0;

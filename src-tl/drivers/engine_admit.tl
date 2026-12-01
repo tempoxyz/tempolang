@@ -141,8 +141,8 @@ const EA_PC = 1048576;
 
 fn eal_pl_lost_fill(a20: u64, kind: NonceKind, key32: u64, nonce: u64) -> u64 { return pl_lost_fill(pl_lfpk(a20, kind, key32), nonce); }
 @grant(lanegap) fn eal_pl_remove(i: u64) -> u64 { return pl_remove(i); }
-@trusted("node/val_rpc.tl's vr_anchor of the n block bytes at b (ea_gen_synth's block, a buffer without a span)") fn eal_vr_anchor(b: u64, n: u64) -> u64 { return vr_anchor(b, n); }
-@trusted("node/val_rpc.tl's spv_sink of a pool entry's n raw bytes at p and its 32-byte hash at h32 (node/rpc_pool.tl's entry slots, which carry no span)") fn eal_spv_sink(p: u64, n: u64, h32: u64) -> u64 { return spv_sink(p, n, h32); }
+fn eal_vr_anchor(b: u64, n: u64) -> u64 { return vr_anchor(b, n); }
+fn eal_spv_sink(p: u64, n: u64, h32: u64) -> u64 { return spv_sink(p, n, h32); }
 fn eal_state_begin_block(number: u64, root32: u64) -> u64 { return state_begin_block(number, root32); }
 fn eal_state_abort() -> u64 { return state_abort(); }
 @trusted("the state front's state_account of the 20 bytes at a20 into the 32-byte bal32 and codehash32 (@legacy or trusted)") fn eal_state_account(a20: u64, bal32: u64, ch32: u64) -> u64 { return state_account(a20, bal32, ch32); }
@@ -444,7 +444,7 @@ fn ea_p10(x: u64, m: u64) -> u64 {
 
 // What engine_admit_state.tl's front calls per state call: a20 and s32 are
 // 0 or 20 and 32 bytes (the front's trusted forwarders pass them on).
-@trusted("the state front's arguments: a20 is 0 or a 20-byte address, s32 0 or a 32-byte slot, as node/iface.tl's state calls take them") fn ea_note(kind: u64, a20: u64, s32: u64) -> u64 {
+fn ea_note(kind: u64, a20: u64, s32: u64) -> u64 {
     if ea_cnt_on == 0 {
         return 0;
     }

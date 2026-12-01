@@ -141,7 +141,6 @@ var t0_at_line: u64;
 // of parentheses, ifs, loops, unary operators, nested calls or array types)
 // is an error, not a trap. Called first in a function of every recursive
 // cycle of the parser, the code generator and the safety checker.
-@trusted("the runtime's call-depth counter: r10, which every prologue and epilogue keeps")
 fn t0_depth_now() -> u64 {
     return calldepth();
 }

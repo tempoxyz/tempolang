@@ -774,7 +774,7 @@ var dd_mmagic: [u8; 8] = "TLDDMET1";
 const DD_OPEN_RAM_MIB = 1024;
 const DD_BULK_RAM_MIB = 8192;
 
-@trusted("arena_reserve halts when it fails") fn dd_reserve(n: u64) -> u64 {
+fn dd_reserve(n: u64) -> u64 {
     return arena_reserve(n);
 }
 

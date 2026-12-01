@@ -180,7 +180,7 @@ var xb_s_htouch: [u8; 16] = "huge_touch";
 var xb_k_nopop: [u8; 16] = " pop=fallback";
 
 // The bytes of the global array s up to its first NUL, at most n.
-@trusted("load8 of s[0..n): s names a global byte array of at least n bytes (each caller passes one with its declared size)") fn xb_ps(s: u64, n: u64) -> u64 {
+fn xb_ps(s: u64, n: u64) -> u64 {
     let i = 0;
     while i < n && i < 64 fuel 64 {
         let c = load8(s + i);
