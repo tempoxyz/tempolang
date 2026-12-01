@@ -733,7 +733,12 @@ Measured (REAL_STATE.md "Build path", 2026-11-23), and what it changes:
   power loss); tests/store/v2_kill.sh runs mode D on a file with it on and
   canary 6, caught by a forked reader. store/drivers/v2_given_bench.tl's
   CHURN argument measures it: a fixed live set, each block adding and
-  deleting as many keys.
+  deleting as many keys. Under TL_D3X_LOG=1 each forked merge's "X mstat"
+  line counts joins= (pages absorbed) and joinx= (of them across a chunk
+  edge). A 2026-12-01 box diagnostic (bloat75gf, 150k offered, INVALID(mem)
+  rows, docs/REAL_STATE.md) with it on: the datadir grew to 74.9-76.5 GB
+  after the phases instead of 80.2-80.5 GB, and FS pages written per slot
+  written fell 0.140 -> 0.127 cold, 0.166 -> 0.126 warm. Default off.
 
 Expected: commit and checkpoint, 26% of the thread → ~1 µs/tx (the append).
 Device writes per transfer from ~75 KB (v1: random 4 KiB copy-on-write leaves
