@@ -69,3 +69,8 @@ fn sr3_post() -> u64 {
 @total fn sr3_early() -> u64 {
     return 0;
 }
+
+// No engine: no workers read the tries (state_r3.tl's pool generation).
+@total fn sr3_pool_w() -> u64 {
+    return 0;
+}

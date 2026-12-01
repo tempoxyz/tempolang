@@ -2106,6 +2106,12 @@ fn state_root_pre() -> u64 {
 // The root from the mpt_mem tries: the dirty records inserted, the changed
 // nodes hashed (st_rootb, st_root_ok).
 fn st_root_mm() -> u64 {
+    // dirty records change the tries: r3's forked workers must not be
+    // reading them (store/state_r3.tl sr3_pool_w); with none, nothing is
+    // written (a compaction counts itself)
+    if st_dan != 0 || st_dsn != 0 {
+        sr3_pool_w();
+    }
     if wsub(wsub(mm_pp, mm_pool), mm_gap) > mm_pool_size() / 4 * 3 {
         st_compact();
     }
@@ -2514,6 +2520,7 @@ fn st_put_slots(n: u64) -> u64 {
 // mid-block: the journal holds records, not trie nodes. state_root calls it
 // when the pool is three quarters full. Memory mode only.
 fn st_compact() -> u64 {
+    sr3_pool_w();
     st_tgen = wadd(st_tgen, 1);
     let saved = mpt_node_max;
     mpt_node_max = 1024;
@@ -2845,6 +2852,7 @@ var st_par_ran: u64;
     if st_par_ran == 1 {
         return 1;
     }
+    sr3_pool_w();
     st_par_ran = 1;
     let nw = st_par_w;
     if nw > ST_PAR_MAX {
@@ -3128,6 +3136,7 @@ fn st_back(op: StBack, x: u64, y: u64, z: u64)-> ! {
 // since an open block's records are what the reset unlinks; 1 with nothing
 // reset when one is.
 fn st_tab_reset() -> u64 {
+    sr3_pool_w();
     if st_ready == 0 {
         return st_init();
     }
@@ -3244,11 +3253,13 @@ fn st_tab_reset() -> u64 {
 
 // Loading done: block number; memory mode rebuilds every trie.
 fn st_load_done(number: BlockNum) -> u64 {
-    // r3's posted root read before the rebuild rewrites the tries its
-    // workers read (store/state_r3.tl)
+    // r3's state is not the loaded one: its posted root read and its
+    // workers stopped before the rebuild rewrites the tries they read
+    // (store/state_r3.tl); it starts again over the new tries
     if st_r3 == 1 {
-        sr3_wait();
+        sr3_rebase();
     }
+    sr3_pool_w();
     st_number = number;
     st_jn = 0;
     st_jep = wadd(st_jep, 1);
@@ -3256,10 +3267,6 @@ fn st_load_done(number: BlockNum) -> u64 {
     st_compact();
     st_unshare_slab();
     st_root_ok = 0;
-    // r3's state is not the loaded one: it starts again over these tries
-    if st_r3 == 1 {
-        sr3_rebase();
-    }
     return 0;
 }
 
@@ -3447,6 +3454,12 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
 // The globals of the words at w (st_img_same 0), once the regions are
 // mapped; the root is computed again by the next state_root.
 @span(w, ST_IMG_B) fn st_img_take(w: u64) -> u64 {
+    // the image's tries hold its state, r3 does not: it stops here and
+    // starts again over them
+    if st_r3 == 1 {
+        sr3_rebase();
+    }
+    sr3_pool_w();
     let g = w + 8 * ST_IMG_FP;
     st_an = load64(g);
     st_sn = load64(g + 8);
@@ -3474,10 +3487,6 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
     st_nwiped = 0;
     st_in_block = 0;
     st_root_ok = 0;
-    // the image's tries hold its state, r3 does not
-    if st_r3 == 1 {
-        sr3_rebase();
-    }
     return 0;
 }
 

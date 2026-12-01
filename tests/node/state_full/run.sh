@@ -32,6 +32,9 @@
 #     state_root_full, at 2 and 4 workers and inline; canary 6 (a mutant
 #     of store/r3.tl: a leaf's count goes on from its 8-bit close number
 #     alone) must be caught at block 259.
+#     Canary 7 (a mutant of store/state_r3.tl: the tries' catch-up writes
+#     the shared pool without stopping r3's workers) must stop the run with
+#     the provider's error (the pool's generation word moved).
 #     drivers/node_state_cc_full.tl: TIP-1108 config commitments in the
 #     account leaves (roots against alloy-trie's, incremental and
 #     state_root_full), the journal and overlay switches.
@@ -124,6 +127,22 @@ mkdir -p "$OUT/m3" "$OUT/m4" "$OUT/m5"
 mutant 3 's/(return sr3_fail\(R3Err\.Seq\);\n    \}\n)    if sr3_wait\(\) == 1 \{\n        sr3_cap\(\);\n    \}\n/$1/'
 mutant 4 's/(    sr3_stream1\(1\);\n(    \/\/[^\n]*\n)*)    st_tgen = wadd\(st_tgen, 1\);\n/$1/'
 mutant 5 's/    if st_root_ok == 2 \{\n        st_cp32\(bufaddr\(st_rootb\)/    if st_root_ok != 1 {\n        st_cp32(bufaddr(st_rootb)/'
+# Canary 7: the tries' catch-up without stopping r3's workers first (the
+# pool they read written under them): the pool's generation
+# (store/state_r3.tl sr3_pool_w, xe/xe_r3p_mem.tl xpm_gen_ok) must stop the
+# run at the workers' next reveal with the provider's halt (error 194: 100 +
+# R3_HALT 87 + the provider's error 7), exit 74.
+mkdir -p "$OUT/m7"
+perl -0pe 's/        sr3_stop\(\);\n        again = 1;\n//' "$SR3" > "$OUT/m7/state_r3.tl"
+if cmp -s "$SR3" "$OUT/m7/state_r3.tl"; then echo "canary 7: mutant not applied"; fail=1; else
+  MSF=$(echo " $SF " | sed "s| $SR3 | $OUT/m7/state_r3.tl |")
+  if "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $MSF \
+    $S/node/state_full.tl $S/node/state_api.tl $S/sys.tl $S/drivers/node_state_full.tl -o "$OUT/m7/sf" > /dev/null; then
+    rc=0
+    TL_FULL_R3=1 "$OUT/m7/sf" 500 2 0 50 1 < "$OUT/presto_genesis.txt" > "$OUT/m7/log" 2>&1 || rc=$?
+    if [ $rc = 74 ] && grep -q 'r3 failed, error 194$' "$OUT/m7/log"; then echo "presto_genesis: canary 7 caught (provider error)"; else echo "presto_genesis: canary 7 NOT caught: exit $rc, $(grep -v '^state_full: r3 roots' "$OUT/m7/log" | head -n 3 | tr '\n' ' ')"; fail=1; fi
+  else echo "canary 7: build failed"; fail=1; fi
+fi
 # r3's leaf close numbers coming round (the driver's wrap run, argument 6:
 # keys hot in one block, written twice with r3's mid-block stream between,
 # then again 255, 256, 257, 511 and 512 blocks later; 640 blocks, each

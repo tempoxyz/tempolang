@@ -7,12 +7,15 @@
 // The tries are store/state.tl's: the account trie (st_atrie) and each
 // account record's storage trie (ST_A_SNODE), store/mpt_mem.tl tries whose
 // nodes cache their references once state_root has run. r3_start forks the
-// workers; each one reads the private copy-on-write snapshot it inherited,
-// which is r3's base when r3_start runs right after state_root (no write to
-// the store in between: state.tl changes its tries only inside state_root,
-// so they are the last root's at any other time). Writes the store takes
-// after the fork are invisible to the workers, and r3 asks only about
-// prefixes it never wrote, so a base snapshot answers every question. An
+// workers right after state_root, so the tries are r3's base. The node pool
+// that holds them is MAP_SHARED (a memfd: store/state_r3.tl sr3_share), so
+// the workers read the caller's own pages, not a snapshot: the caller
+// writes the tries only after it stopped the workers (state_r3.tl's
+// catch-up, rebuild and loads), and r3 asks only about prefixes it never
+// wrote, so the shared base answers every question. The pool's generation
+// word (state_r3.tl sr3_pool_w; xpm_gen_map) checks that: a forked worker
+// halts with the provider's error when it moved since the worker's base
+// (xpm_gen_ok). An
 // inline engine (r3_start inline 1) runs the provider in the caller at each
 // close and reads the live tries: a later state, which r3's consistency
 // rule allows only while it holds no write r3 has not applied, so the
@@ -21,10 +24,12 @@
 //
 // Preconditions (the store's side, at r3_start): state_root has just run
 // (every node on a walked path is clean; a dirty one halts the worker with
-// R3Err.Prov); the node pool, the account slab and st_atrie are private
-// mappings the workers inherit (no MADV_DONTFORK around r3_start:
-// mpt_mem.tl mm_fork_skip / mm_fork_idle; no shared slab:
-// state.tl st_share_slab); st_fetch is 0 (the tables are the whole state).
+// R3Err.Prov); the node pool is mapped in the workers (shared,
+// state_r3.tl sr3_share, or a private copy-on-write snapshot when sharing
+// failed) and nothing writes it while they run (the generation word above);
+// the hashed-owner index is built right before the fork (xpm_ix_build),
+// since the account slab is left out of the workers (state_r3.tl
+// sr3_fork_skip); st_fetch is 0 (the tables are the whole state).
 //
 // Answers, for the first d nibbles of key (st 0: the account trie, st 1:
 // the storage trie of the hashed owner), walking from the trie's root
@@ -107,6 +112,8 @@ var xpm_rst: u64;
 var xpm_rgen: u64;
 var xpm_rroot: XpmNode;
 var xpm_rown: [u64; 4];
+var xpm_genp: u64;                // the pool's generation: a shared page, its word 0 (xpm_gen_map; 0: none)
+var xpm_g0: u64;                  // its value at this base (xpm_ix_build)
 var xpm_canary: u64;              // tests: 1 a NODE answer's reference off by a bit, 2 a small branch answered as NODE (keccak of its inline encoding)
 // counters of this process: 0 sums, 1 NODE answers, 2 LEAF, 3 EMPTY,
 // 4 LEAVES answers, 5 leaves listed, 6 index entries, 7 index build ns
@@ -138,6 +145,48 @@ var xpm_n: [u64; 8];
     return r3_halt(R3_HALT + R3Err.Prov);
 }
 
+// The pool's generation (store/state_r3.tl sr3_pool_w): a word in a page
+// shared with every process forked after xpm_gen_map, which
+// store/state_r3.tl's sr3_cfg calls once at startup. Without it (tests of
+// the provider alone) nothing is checked.
+@once fn xpm_gen_map() -> u64 {
+    if xpm_genp == 0 {
+        xpm_genp = r3s_shm(4096);
+    }
+    return 0;
+}
+
+// The tries are about to change (sr3_pool_w): one more generation.
+@total fn xpm_gen_bump() -> u64 {
+    if xpm_genp == 0 {
+        return 0;
+    }
+    store64(xpm_genp, wadd(load64(xpm_genp), 1));
+    return 0;
+}
+
+// The generation now (0 without the page).
+@total fn xpm_gen() -> u64 {
+    if xpm_genp == 0 {
+        return 0;
+    }
+    return load64(xpm_genp);
+}
+
+// A forked worker's base still the pool's: halts (the provider's error)
+// when the generation moved since xpm_ix_build took it. Not checked inline
+// (the caller's tries move at each state_root, after each close) or
+// without the page.
+fn xpm_gen_ok() -> u64 {
+    if xpm_genp == 0 || r3_inline == 1 {
+        return 0;
+    }
+    if xpm_gen() != xpm_g0 {
+        return xpm_bad();
+    }
+    return 0;
+}
+
 // ---- the hashed-owner index ----
 
 // The index answers in this process: built here, and in a worker only by
@@ -164,6 +213,7 @@ fn xpm_has(i: u64) -> u64 {
 
 fn xpm_ix_build() -> u64 {
     let t0 = r3s_now();
+    xpm_g0 = xpm_gen();
     let n = st_an;
     let c = 0;
     let i = 0;
@@ -547,6 +597,7 @@ fn xpm_kept(root: XpmNode) -> u64 {
 // root, the key's nibbles, the walk and the answer.
 @insns(28454481574) @span(owner, 32, key, 32, out, 288) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> R3Sum {
     xpm_count(0, 1);
+    xpm_gen_ok();
     if d == 0 || d > 64 {
         return R3Sum(xpm_bad());
     }
@@ -664,6 +715,7 @@ fn xpm_kept(root: XpmNode) -> u64 {
 }
 
 @span(owner, 32, key, 32, buf, 917504) fn r3p_leaves(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
+    xpm_gen_ok();
     if d == 0 || d > 64 {
         return xpm_bad();
     }

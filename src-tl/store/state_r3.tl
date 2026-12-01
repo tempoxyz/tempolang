@@ -38,9 +38,10 @@
 //            are the root's again, and checks their root against r3's
 //            (exit 76). Past SR3_PMAX records, or with the pool three
 //            quarters full, it rebuilds the tries from the tables
-//            (st_compact) and restarts forked workers over them (the
-//            rebuild wrote every pool page, which the workers' snapshot
-//            would otherwise keep).
+//            (st_compact) and restarts forked workers over them. The
+//            pool is shared with the workers (sr3_share), so the catch-up
+//            stops them first; every write to the tries moves the pool's
+//            generation (sr3_pool_w), which their provider checks.
 //   rebase   a load (st_load_done, st_img_take) replaces the tables
 //            without marks: r3 stops, and a later root starts it again.
 //            An inline engine keeps its tries in this process and cannot
@@ -245,6 +246,9 @@ world state_r3_os { env: sr3_slurp; spawn: sr3_memfd, sr3_mapsh; disk: sr3_pwrit
     sr3_pa = mpt_block(ST_D_B, 1);
     sr3_ps = mpt_block(ST_D_B, 1);
     sr3_pid = r3s_getpid();
+    // the pool's generation word, shared with every process forked from
+    // now on (mapped once, here at startup: no run-phase mapping)
+    xpm_gen_map();
     st_r3 = 1;
     // the node pool shared from now on (st_init just mapped it, before any
     // load and any fork), so neither r3's workers nor any other process
@@ -367,6 +371,18 @@ var sr3_shfd: u64;                 // the pool's memfd (0: none yet)
 var sr3_shend: u64;                // [mm_pool, sr3_shend) maps it (0: nothing)
 var sr3_shok: u64;                 // sr3_scan: 1 when every mapping over that range is shared
 var sr3_n_share: u64;              // bytes copied into it (stats)
+
+// The pool's generation: a word in a shared page (sr3_cfg maps it:
+// xe/xe_r3p_mem.tl xpm_gen_map) that any process adds one to before it
+// writes the tries (sr3_pool_w, from state.tl's st_root_mm, st_compact,
+// st_compact_par, st_tab_reset, st_load_done, st_img_take and the catch-up
+// here). A forked worker's provider took it at its base (xpm_ix_build,
+// right before the fork) and halts with the provider's error when it has
+// moved (xpm_gen_ok), so a write to the shared pool while workers read it
+// stops the run instead of revealing nodes of another state.
+@total fn sr3_pool_w() -> u64 {
+    return xpm_gen_bump();
+}
 
 @trusted("memfd_create(2) of the NUL-terminated 16-byte sr3_mfn, then ftruncate(2) to n bytes (sparse); the fd, or 0 when either fails (the fd closed)") fn sr3_memfd(n: u64) -> u64 {
     let fd = syscall6(319, bufaddr(sr3_mfn), 0, 0, 0, 0, 0);
@@ -888,6 +904,7 @@ fn sr3_capd() -> u64 {
 // storage trie hashed in one flush, then the accounts; the root into
 // st_rootb. Right after a root (no dirty record), so the tries end at it.
 fn sr3_catchup() -> u64 {
+    sr3_pool_w();
     let saved = mpt_node_max;
     mpt_node_max = 1024;
     st_tgen = wadd(st_tgen, 1);
