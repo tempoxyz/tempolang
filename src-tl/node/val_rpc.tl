@@ -187,7 +187,7 @@ fn vr_fr_go() -> u64 {
         // every pool entry removed, the block builder's copy too
         let i = 0;
         while i < PL_N fuel PL_N {
-            if pl_used[i] != 0 {
+            if pl_used[i] != PlSlot.Free {
                 vrl_pl_drop(i);
                 n = wadd(n, 1);
             }
@@ -217,7 +217,7 @@ fn vr_hold_tick() -> u64 {
     let hw = vrh_want(c, vr_hold_n, vrh_hw);
     let hb = 0;
     let p = pl_scn(PL_PENDING);
-    if pl_ready == 1 {
+    if pl_ready == PlReady.Ready {
         hb = vrh_back(p, pl_scb(PL_PENDING), pl_cap_p, pl_capb_p, vrh_pn, vrh_hb);
     }
     if hb != vrh_hb {
@@ -712,7 +712,7 @@ var vr_n_rec_miss: u64;            // jobs not done in time: recovered here
 const VR_SPIN = 20000;             // reads of a job's done word (some 20 us)
 fn pl_rec_on() -> u64 {
     // never from a front worker (node/rpc_workers.tl): the ring is the validator's
-    if vr_on == 1 && rcw_n != 0 && rwp_role == 0 {
+    if vr_on == 1 && rcw_n != 0 && rwp_role == RwpRole.Main {
         return 1;
     }
     return 0;
@@ -728,7 +728,7 @@ fn pl_rec_batch() -> u64 {
 // Posts n raw bytes at p (hash h32) as a job: its position + 1, 0 when the
 // ring has no free job.
 @span(p, n, h32, 32) fn pl_rec_post(p: u64, n: u64, h32: u64) -> u64 {
-    if vr_on == 0 || rcw_n == 0 || rcw_ro == 1 || n > RCW_PAY || rwp_role == 1 {
+    if vr_on == 0 || rcw_n == 0 || rcw_ro == 1 || n > RCW_PAY || rwp_role == RwpRole.Worker {
         return 0;
     }
     let pos = rcw_post;
@@ -1129,7 +1129,7 @@ var spv_rn: u64;
     if spv_rdy == 0 || spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 1, rh, 152, p, n) == 0 {
         // counted (pl_sink_lost): the pool offers it again after the block
         spv_n_rdrop = wadd(spv_n_rdrop, 1);
-        pl_sink_miss = 1;
+        pl_sink_miss = PlSinkMiss.Missed;
         return 0;
     }
     spv_n_rput = wadd(spv_n_rput, 1);

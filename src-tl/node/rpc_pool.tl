@@ -65,8 +65,20 @@ enum NonceKind {
     Expiring,
 }
 
-var pl_ready: u64;
-var pl_used: [u64; PL_N];
+// Ready once pl_init has run.
+machine PlReady {
+    Unset, Ready;
+    Unset -> Ready;
+}
+var pl_ready: PlReady;
+// Per slot: Used while it holds a transaction, Free otherwise.
+machine PlSlot {
+    Free, Used;
+    Free -> Used;
+    Used -> Used;
+    * -> Free;
+}
+var pl_used: [PlSlot; PL_N];
 var pl_len: [Len; PL_N];
 var pl_kind: [u64; PL_N];
 @cell(nonce) var pl_nonce: [Nonce; PL_N];
@@ -142,7 +154,14 @@ var plf_gas: Gas;
 var plf_mf: u64;
 var plf_mp: u64;
 var plf_chain: u64;
-var plf_has_chain: u64;
+// Yes: the transaction names a chain id.
+machine PlfChain {
+    No, Yes;
+    No -> Yes;
+    Yes -> Yes;
+    * -> No;
+}
+var plf_has_chain: PlfChain;
 var plf_kind: NonceKind;
 var plf_vb: u64;
 var plf_va: u64;
@@ -198,10 +217,10 @@ var pm_wei2: [u8; 8] = " wei";
 var pm_create: [u8; 24] = "contract creation";
 
 fn pl_init() -> u64 {
-    if pl_ready == 1 {
+    if pl_ready == PlReady.Ready {
         return 0;
     }
-    pl_ready = 1;
+    pl_ready = PlReady.Ready;
     pl_cap_p = imp_env(bufaddr(pk_cap_p), 16, PL_CAP_P);
     pl_cap_q = imp_env(bufaddr(pk_cap_q), 15, PL_CAP_Q);
     let mbp = imp_env(bufaddr(pk_capb_p), 19, PL_CAPB_MB);
@@ -383,7 +402,7 @@ var pl_env_h: u64;
 fn pl_head_env() -> u64 {
     pl_envsave_buf();
     let s = rs_slot(rs_head);
-    if rs_have == 0 || s == RS_NONE {
+    if rs_have == RsHave.Empty || s == RS_NONE {
         return 1;
     }
     // the same head as last time: its env is pl_env already
@@ -676,7 +695,7 @@ fn pl_u64f(f: u64) -> u64 {
     plf_vb = 0;
     plf_va = 0;
     plf_ncalls = 0;
-    plf_has_chain = 1;
+    plf_has_chain = PlfChain.Yes;
     plf_mp = 0;
     pl_has_value = 0;
     if ty == TxType.Legacy {
@@ -696,9 +715,9 @@ fn pl_u64f(f: u64) -> u64 {
         plf_mf = pl_u64f(fld(s, 1));
         plf_gas = pool_v(fld(s, 2));
         let v = pool_v(fld(s, 6));
-        plf_has_chain = 0;
+        plf_has_chain = PlfChain.No;
         if v >= 35 {
-            plf_has_chain = 1;
+            plf_has_chain = PlfChain.Yes;
             plf_chain = (v - 35) / 2;
         }
         return 0;
@@ -1206,7 +1225,7 @@ fn pl_validate(n: u64) -> u64 {
             return pl_fail_msg(32000);
         }
     }
-    if plf_has_chain == 1 && plf_chain != pl_envw(BE_CHAIN_ID) {
+    if plf_has_chain == PlfChain.Yes && plf_chain != pl_envw(BE_CHAIN_ID) {
         pl_m_reset();
         pl_m_lit(bufaddr(pm_chain), 40);
         pl_m_dec(pl_envw(BE_CHAIN_ID));
@@ -1310,7 +1329,14 @@ var pl_n_gfull: u64;               // peers' transactions refused: the pool full
 var pl_n_glow: u64;                // ... nonce too low (a block took it first)
 var pl_n_gother: u64;              // ... anything else (already known among them)
 var pl_sink_new: u64;              // 1 while pl_sink_add gets an entry that first turned pending
-var pl_sink_miss: u64;             // set by a sink that could not take it (TL_SPLITVAL's full
+// Missed: a sink could not take the transaction.
+machine PlSinkMiss {
+    Taken, Missed;
+    Taken -> Missed;
+    Missed -> Missed;
+    * -> Taken;
+}
+var pl_sink_miss: PlSinkMiss;
                                    // ready ring): rpool_on_block offers it again, still new
 var pl_sink_from: u64;             // and its sender (20 bytes; 0 outside pl_announce)
 var pl_sink_peer: u64;             // 1 while it is the transaction a peer just sent (not gossiped back)
@@ -1484,7 +1510,7 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
 }
 
 @keyed(pl_hk) fn pl_find_hash(h32: u64) -> u64 {
-    if pl_ready == 0 {
+    if pl_ready == PlReady.Unset {
         return PL_NONE;
     }
     let k = load64(h32);
@@ -1512,7 +1538,7 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
 // The entry at sender a20, nonce kind, nonce key and nonce n (expiring
 // nonces never collide: each is its own), PL_NONE when none.
 @keyed(pl_hk) @span(a20, 20, key32, 32) fn pl_at(a20: u64, kind: NonceKind, key32: u64, n: u64) -> u64 {
-    if kind == NonceKind.Expiring || pl_ready == 0 {
+    if kind == NonceKind.Expiring || pl_ready == PlReady.Unset {
         return PL_NONE;
     }
     let k = pl_lkey(a20, kind, key32, n);
@@ -1635,7 +1661,7 @@ fn pl_rawp(i: u64) -> u64 {
         exit(99);                  // never: one put a nanosecond would take 584 years
     }
     pl_count = pl_count + 1;
-    pl_used[i] = 1;
+    pl_used[i] = PlSlot.Used;
     pl_len[i] = n;
     mem_copy(pl_rawp(i), pl_buf, n);
     mem_copy(pl_hashp(i), h32, 32);
@@ -1707,7 +1733,7 @@ fn pl_rawp(i: u64) -> u64 {
     if i >= PL_N {
         exit(99);                  // never: slots are below PL_N
     }
-    if pl_used[i] == 0 {
+    if pl_used[i] == PlSlot.Free {
         return 0;
     }
     pl_ix_del(0, i);
@@ -1749,7 +1775,7 @@ fn pl_rawp(i: u64) -> u64 {
     let cx = 2 * pl_sub[i] + pl_loc[i];
     pl_cn[cx] = wsub(pl_cn[cx], 1);
     pl_cb[cx] = wsub(pl_cb[cx], pl_len[i]);
-    pl_used[i] = 0;
+    pl_used[i] = PlSlot.Free;
     pl_new[i] = 0;
     if pl_count == 0 {
         exit(99);                       // never: slot i was used, so pl_count counts it
@@ -1975,7 +2001,7 @@ fn pl_place(i: u64, sn: u64) -> u64 {
     let k = 0;
     while k < n fuel PL_N {
         let i = pl_nl[k];
-        if pl_used[i] == 1 && pl_new[i] == 1 && pl_sub[i] == PL_PENDING {
+        if pl_used[i] == PlSlot.Used && pl_new[i] == 1 && pl_sub[i] == PL_PENDING {
             pl_new[i] = 0;
             pl_announce(i);
         }
@@ -2263,7 +2289,7 @@ fn pl_evict(i: u64, sub: u64) -> u64 {
     if i >= PL_N {
         exit(99);                  // never: slots are below PL_N
     }
-    if pl_used[i] == 0 {
+    if pl_used[i] == PlSlot.Free {
         return 0;
     }
     if pl_sub[i] == PL_PENDING {
@@ -2299,7 +2325,7 @@ fn pl_evict(i: u64, sub: u64) -> u64 {
     let cb = 0;
     let i = 0;
     while i < pl_hw && i < PL_N fuel PL_N {
-        if pl_used[i] == 1 && pl_sub[i] == sub && i != prot && (gonly == 0 || pl_loc[i] == 0) {
+        if pl_used[i] == PlSlot.Used && pl_sub[i] == sub && i != prot && (gonly == 0 || pl_loc[i] == 0) {
             let k = pl_key(i);
             if k < lim && m < PL_N {
                 pl_kk[m] = k;
@@ -2601,7 +2627,7 @@ fn pl_fit(i: u64) -> u64 {
     if all == 1 || pl_nexp > 0 {
         let i = 0;
         while i < pl_hw && i < PL_N fuel PL_N {
-            if pl_used[i] == 1 {
+            if pl_used[i] == PlSlot.Used {
                 if pl_kind[i] == NonceKind.Expiring && pl_vb[i] != 0 && pl_vb[i] <= ts {
                     pl_remove(i);
                 } else if all == 1 {
@@ -2619,12 +2645,12 @@ fn pl_fit(i: u64) -> u64 {
     if pl_sink_lost() == 1 {
         let j2 = 0;
         while j2 < pl_hw && j2 < PL_N fuel PL_N {
-            if pl_used[j2] == 1 && pl_sub[j2] == PL_PENDING {
+            if pl_used[j2] == PlSlot.Used && pl_sub[j2] == PL_PENDING {
                 pl_sink_new = 1 - pl_gsp[j2];
-                pl_sink_miss = 0;
+                pl_sink_miss = PlSinkMiss.Taken;
                 let rn_j2 = pl_len[j2];
                 pl_sink_add(pl_rawn(j2, rn_j2), rn_j2, pl_hashp(j2));
-                if pl_sink_miss == 0 {
+                if pl_sink_miss == PlSinkMiss.Taken {
                     pl_gsp[j2] = 1;
                 }
                 pl_sink_new = 0;
@@ -3070,11 +3096,11 @@ fn pl_announce(i: u64) -> u64 {
     pl_sink_new = 1 - pl_gsp[i];
     pl_gsp[i] = 1;
     pl_sink_from = pl_fromp(i);
-    pl_sink_miss = 0;
+    pl_sink_miss = PlSinkMiss.Taken;
     pl_sink_peer = pl_gadm == 1 && pl_direct == i + 1;   // the entries it promoted still go out
     let rn_i = pl_len[i];
     pl_sink_add(pl_rawn(i, rn_i), rn_i, pl_hashp(i));
-    if pl_sink_miss == 1 && pl_sink_new == 1 {
+    if pl_sink_miss == PlSinkMiss.Missed && pl_sink_new == 1 {
         pl_gsp[i] = 0;
     }
     pl_sink_new = 0;
@@ -3157,7 +3183,7 @@ fn pl_announce(i: u64) -> u64 {
 // past the sender's pooled transactions at n, n + 1, ... (reth's highest
 // consecutive transaction + 1).
 @span(a20, 20) fn rpool_pending_nonce(a20: u64, n: u64) -> Nonce {
-    if pl_ready == 0 || pl_count == 0 {
+    if pl_ready == PlReady.Unset || pl_count == 0 {
         return n;
     }
     let z = pl_tw(4);
@@ -3178,7 +3204,7 @@ fn pl_announce(i: u64) -> u64 {
 // bytes), 0 when the pool does not hold it.
 var rpool_rawp: u64;
 @span(h32, 32) fn rpool_raw(h32: u64) -> u64 {
-    if pl_ready == 0 || pl_count == 0 {
+    if pl_ready == PlReady.Unset || pl_count == 0 {
         return 0;
     }
     let i = pl_find_hash(h32);
@@ -3191,7 +3217,7 @@ var rpool_rawp: u64;
 
 // eth_getTransactionByHash for a pooled transaction: 1 when written.
 @span(h32, 32) fn rpool_tx_by_hash(h32: u64) -> u64 {
-    if pl_ready == 0 || pl_count == 0 {
+    if pl_ready == PlReady.Unset || pl_count == 0 {
         return 0;
     }
     let i = pl_find_hash(h32);
@@ -3274,7 +3300,7 @@ fn pl_same_key(a: u64, b: u64) -> u64 {
     pl_ordn = 0;
     let i = 0;
     while i < pl_hw && i < PL_N fuel PL_N {
-        if pl_used[i] == 1 && pl_sub[i] == sub && pl_ordn < PL_N && (one == 0 || mem_eq(pl_fromp(i), a20, 20) == 1) {
+        if pl_used[i] == PlSlot.Used && pl_sub[i] == sub && pl_ordn < PL_N && (one == 0 || mem_eq(pl_fromp(i), a20, 20) == 1) {
             let j = pl_ordn;
             while j > 0 && j < PL_N && pl_before(i, pl_ord[j - 1]) == 1 fuel PL_N {
                 pl_ord[j] = pl_ord[j - 1];
@@ -3574,7 +3600,7 @@ fn m_txpool_from() -> u64 {
 // the validator (with rfr_all, every call was staged: no second hex decode).
 @span(m, mn) @pre(mn <= 65536) fn rfr_dispatch(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_sendRaw) == 0 {
-        rfr_main = 1;
+        rfr_main = RfrMain.Main;
         return rpc_fail(1, 32601, rm_nometh, 24);
     }
     if rfr_ph == 2 && rfr_all == 1 {
@@ -3597,20 +3623,20 @@ fn m_txpool_from() -> u64 {
         return rpc_fail(1, 32602, pm_empty, 24);
     }
     if rfr_ph == 1 {
-        if rfr_shed == 1 {
+        if rfr_shed == RfrShed.Shed {
             let hs = rfr_hdr(rwp_ms);
             mem_st64(hs, 16, 2, wadd(mem_ld64(hs, 16, 2), 1));
             return rpc_fail(1, 32003, pm_full, 16);
         }
-        if rfr_main == 1 || rfr_again == 1 {
+        if rfr_main == RfrMain.Main || rfr_again == RfrAgain.Again {
             return 1;
         }
         if n > RFR_RAW || rfr_ns == RFR_MAXB {
-            rfr_main = 1;
+            rfr_main = RfrMain.Main;
             return 1;
         }
         if rfr_ns >= rfr_room {
-            rfr_again = 1;
+            rfr_again = RfrAgain.Again;
             return 1;
         }
         let i = wadd(rfr_base, rfr_ns);

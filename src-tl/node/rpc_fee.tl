@@ -429,13 +429,20 @@ var rf_tg: [u64; IMP_MAX_TX];   // and each one's gas
 
 // A JSON number (non-negative, at most 6 fraction digits) as an integer
 // * RF_PSCALE; rpc_bad on anything else, rf_neg when it is negative.
-var rf_neg: u64;
+// Neg when the value read is negative.
+machine RfSign {
+    Pos, Neg;
+    Pos -> Neg;
+    Neg -> Neg;
+    * -> Pos;
+}
+var rf_neg: RfSign;
 @span(a, n) @total fn rf_pct_num(a: u64, n: u64) -> u64 {
     rpc_bad = 0;
-    rf_neg = 0;
+    rf_neg = RfSign.Pos;
     let p = 0;
     if n > 0 && load8(a) == '-' {
-        rf_neg = 1;
+        rf_neg = RfSign.Neg;
         p = 1;
     }
     let v = 0;
@@ -697,7 +704,7 @@ fn m_fee_history() -> u64 {
         return rpc_inv();
     }
     // pending reads as latest
-    if rpc_sel_pend == 1 && rs_have == 1 {
+    if rpc_sel_pend == RpcSelPend.Pending && rs_have == RsHave.Stored {
         s0 = rs_slot(rs_head);
     }
     let has_p = 0;
@@ -723,7 +730,7 @@ fn m_fee_history() -> u64 {
             let en = rq_en[i];
             let v = rf_pct_num(rq_elem(i, en), en);
             if rpc_bad == 1 { return rpc_inv(); }
-            if rf_neg == 1 && v != 0 { bad = 1; }
+            if rf_neg == RfSign.Neg && v != 0 { bad = 1; }
             if v > 100 * RF_PSCALE { bad = 1; }
             if i < RF_MAXP {
                 rf_pct[i] = v;
@@ -752,8 +759,8 @@ fn m_fee_history() -> u64 {
         cnt = RF_MAXB;
     }
     let tagged = load8(rq_param(1, 2) + 1) != '0';
-    if tagged == 0 && (rs_have == 0 || rpc_sel_num > rs_head) {
-        rpc_unav = 1;
+    if tagged == 0 && (rs_have == RsHave.Empty || rpc_sel_num > rs_head) {
+        rpc_unav = RpcUnav.Unav;
         return rpc_fail(1, 32602, rm_beyond, 32);
     }
     if s0 == RS_NONE {
@@ -779,7 +786,7 @@ fn m_fee_history() -> u64 {
     while i < cnt fuel RF_MAXB {
         let s = rs_slot(start + i);
         if s == RS_NONE {
-            rpc_unav = 1;
+            rpc_unav = RpcUnav.Unav;
             return rpc_fail(1, 32602, rm_badrange, 32);
         }
         rs_pool_mark();

@@ -61,7 +61,13 @@ var rs_ht_key: u64;          // RS_HT u64 (first 8 bytes of the hash, | 1)
 var rs_ht_num: u64;          // RS_HT u64: block number
 var rs_txht: u64;            // tx hash table cells: rs_cap / 512, at least RS_TXHT
 var rs_tx_tab: u64;          // rs_txht 16-byte cells: key, then block number << 16 | index in block
-var rs_have: u64;            // a block is stored
+// Empty until the first block is stored, Stored after.
+machine RsHave {
+    Empty, Stored;
+    Empty -> Stored;
+    Stored -> Stored;
+}
+var rs_have: RsHave;
 var rs_head: u64;            // head (latest) block number
 var rpc_head_ts: Timestamp;  // the head block's timestamp (rh_stale)
 // For a load balancer in front (the H line's seventh number, rh_lb): 1 when
@@ -70,7 +76,14 @@ var rpc_head_ts: Timestamp;  // the head block's timestamp (rh_stale)
 // range outside the blocks it keeps or past its head, state outside its
 // history, a pending tag), so rh_serve answers it HTTP 503 and the balancer
 // asks another node; rpc_handle clears it per request body.
-var rpc_unav: u64;
+// Unav: this request reached a block or state the node does not hold (cleared per request).
+machine RpcUnav {
+    Avail, Unav;
+    Avail -> Unav;
+    Unav -> Unav;
+    * -> Avail;
+}
+var rpc_unav: RpcUnav;
 var rs_tmp: u64;             // 256 scratch
 var rs_bloom: u64;           // 256 scratch
 var rpc_on: u64;
@@ -626,7 +639,7 @@ fn rs_p_end() -> u64 {
 // already canonical).
 @span(h32, 32) fn rs_same(num: u64, h32: u64, rc: u64) -> u64 {
     let ss = num % RS_SLOTS;
-    if rs_have == 1 && num <= rs_head && rs_num[ss] == wadd(num, 1) && mem_eq(rs_rec(ss) + 32, h32, 32) == 1 && (rc == 0 || (load64(rs_rec(ss) + 24) & RS_F_RCPT) != 0) {
+    if rs_have == RsHave.Stored && num <= rs_head && rs_num[ss] == wadd(num, 1) && mem_eq(rs_rec(ss) + 32, h32, 32) == 1 && (rc == 0 || (load64(rs_rec(ss) + 24) & RS_F_RCPT) != 0) {
         return 1;
     }
     return 0;
@@ -723,7 +736,7 @@ fn rs_p_end() -> u64 {
 // A reorg or a re-sent block num: every stored block from num to the head
 // dropped.
 fn rs_drop_from(num: u64) -> u64 {
-    if rs_have == 1 && num <= rs_head {
+    if rs_have == RsHave.Stored && num <= rs_head {
         rws_on_reorg(num, rs_head);
         rjm_reorgs = wadd(rjm_reorgs, 1);
         let m = num;
@@ -901,7 +914,7 @@ fn rs_drop_from(num: u64) -> u64 {
     rs_fifo_push(s, o);
     rs_ht_put(rec + 32, num);
     rs_head = num;
-    rs_have = 1;
+    rs_have = RsHave.Stored;
     rpc_head_ts = rs_p_ts;           // rs_prep's (the follower's load balancer reads it, rh_stale)
     rpc_n_blocks = wadd(rpc_n_blocks, 1);
     rpool_on_block();
@@ -1677,7 +1690,13 @@ var rpc_fa_n: u64;
 var rpc_ft: u64;             // 4 x 16 x 32
 var rpc_ft_n: [u64; 4];      // 0: any
 var rpc_ft_k: u64;           // topic positions given
-var rpc_f_ok: u64;           // 1 once rpc_filter has read a filter (rpc_fa / rpc_ft are mapped at startup)
+// Read once rpc_filter has read a filter.
+machine RpcFOk {
+    Unread, Read;
+    Unread -> Read;
+    Read -> Read;
+}
+var rpc_f_ok: RpcFOk;
 
 // Element i of the last rq_elems over a[0..n]: its first m bytes (they
 // lie in a; halts otherwise).
@@ -1795,7 +1814,7 @@ var rpc_tp_o: [u64; 4];      // topic position j: its offset in the topics value
 var rpc_tp_n: [u64; 4];
 @total @span(o, n) fn rpc_filter(o: u64, n: u64) -> u64 {
     rpc_fbuf();
-    rpc_f_ok = 1;
+    rpc_f_ok = RpcFOk.Read;
     rpc_fa_n = 0;
     rpc_ft_k = 0;
     if rpc_fa == 0 {
@@ -2008,8 +2027,8 @@ fn m_logs() -> u64 {
         rj_end_arr();
         return 0;
     }
-    if rs_have == 0 {
-        rpc_unav = 1;
+    if rs_have == RsHave.Empty {
+        rpc_unav = RpcUnav.Unav;
         rj_arr();
         rj_end_arr();
         return 0;
@@ -2045,10 +2064,10 @@ fn m_logs() -> u64 {
     }
     if to > rs_head {
         to = rs_head;
-        rpc_unav = 1;
+        rpc_unav = RpcUnav.Unav;
     }
     if from > rs_head {
-        rpc_unav = 1;
+        rpc_unav = RpcUnav.Unav;
         rj_arr();
         rj_end_arr();
         return 0;
@@ -2066,7 +2085,7 @@ fn m_logs() -> u64 {
                 rpc_logs_block(s);
             }
         } else {
-            rpc_unav = 1;    // a block the ring no longer (or never) held
+            rpc_unav = RpcUnav.Unav;    // a block the ring no longer (or never) held
         }
         b = wadd(b, 1);
         c = c + 1;
@@ -2078,9 +2097,14 @@ fn m_logs() -> u64 {
 // tempo's NATIVE_BALANCE_PLACEHOLDER (4242...42, 76 digits) as a word.
 var rpc_native_dec: [u8; 80] = "4242424242424242424242424242424242424242424242424242424242424242424242424242";
 var rpc_nat_w: [u8; 32];
-var rpc_nat_ok: u64;
+// Ready once rpc_nat_w holds the placeholder word.
+machine RpcNat {
+    Unset, Ready;
+    Unset -> Ready;
+}
+var rpc_nat_ok: RpcNat;
 @total fn rpc_native_word() -> u64 {
-    if rpc_nat_ok == 1 {
+    if rpc_nat_ok == RpcNat.Ready {
         return 0;
     }
     let i = 0;
@@ -2108,7 +2132,7 @@ var rpc_nat_ok: u64;
         }
         k = k + 1;
     }
-    rpc_nat_ok = 1;
+    rpc_nat_ok = RpcNat.Ready;
     return 0;
 }
 
@@ -2136,7 +2160,7 @@ var rpc_nat_ok: u64;
 
 // The state block argument (param i, default latest) must be the head.
 fn rpc_head_state(i: u64) -> u64 {
-    if rs_have == 0 {
+    if rs_have == RsHave.Empty {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
     if i < rpc_np && i < 64 {
@@ -2182,12 +2206,26 @@ fn rh_nf() -> u64 {
 // number, timestamp, base fee and fork). rpc_one goes back to the head after
 // each request (rh_home). Anything the history does not reach answers
 // "historical state unavailable", as before.
-var rh_on: u64;
+// Hist while the state is positioned at an older block (rh_goto), Head after rh_home.
+machine RhOn {
+    Head, Hist;
+    Head -> Hist;
+    Hist -> Hist;
+    * -> Head;
+}
+var rh_on: RhOn;
 // 1 once a request needs the process that roots the state: a read worker
 // forked off r3's producer cannot position or prove its copy
 // (node/rpc_proof_full.tl pf_ready sets it), so node/rpc_workers.tl's
 // rwp_req hands the request to that process instead of answering it.
-var rpc_main_need: u64;
+// Yes once this request needs the process that roots the state.
+machine RpcMainNeed {
+    No, Yes;
+    No -> Yes;
+    Yes -> Yes;
+    * -> No;
+}
+var rpc_main_need: RpcMainNeed;
 var rh_env: [u8; 256];          // the head's env, put back by rh_home
 var rh_hf: u64;
 var rpc_n_hist: u64;            // requests answered at an older block (stats)
@@ -2197,7 +2235,7 @@ fn rh_goto(s: u64, b: u64) -> u64 {
     if b == rs_head {
         return 0;
     }
-    if rh_on == 1 || s == RS_NONE || b > rs_head || rs_head - b > PF_WINDOW {
+    if rh_on == RhOn.Hist || s == RS_NONE || b > rs_head || rs_head - b > PF_WINDOW {
         return rpc_fail(1, 32000, rm_hist, 32);
     }
     let save = pn;
@@ -2215,16 +2253,16 @@ fn rh_goto(s: u64, b: u64) -> u64 {
     rh_hf = if_state_hf;
     imp_block_env(hdr);
     pn = save;
-    rh_on = 1;
+    rh_on = RhOn.Hist;
     rpc_n_hist = wadd(rpc_n_hist, 1);
     return 0;
 }
 
 fn rh_home() -> u64 {
-    if rh_on == 1 {
+    if rh_on == RhOn.Hist {
         mem_copy(imp_env, bufaddr(rh_env), BE_SIZE);
         if_state_hf = rh_hf;
-        rh_on = 0;
+        rh_on = RhOn.Head;
     }
     return pf_home();
 }
@@ -2397,7 +2435,7 @@ var rpc_dec: [u8; 24];
         return rpc_inv();
     }
     if s == RS_NONE {
-        if rpc_sel_pend == 1 {
+        if rpc_sel_pend == RpcSelPend.Pending {
             return rpc_fail(1, 32001, rm_blocknf, 16);
         }
         return rj_null();
@@ -2577,7 +2615,7 @@ var rf_crc: u64;
     } else {
         return rpc_fail(1, 32000, rm_nogenesis, 32);
     }
-    if rs_have == 0 {
+    if rs_have == RsHave.Empty {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
     rs_pool_mark();
@@ -2720,7 +2758,7 @@ var rf_p: u64;
 
 // The highest stored block with a certificate (within RS_SLOTS of the head).
 @total fn rpc_latest_cert() -> u64 {
-    if rs_have == 0 {
+    if rs_have == RsHave.Empty {
         return RS_NONE;
     }
     let b = rs_head;
@@ -2822,7 +2860,7 @@ var rpc_extra_ret: u64;
     if rfr_ph != 0 { return rfr_dispatch(m, mn); }
     if rq_eq(m, mn, rn_chainId) == 1 { return rj_qty(imp_chain); }
     if rq_eq(m, mn, rn_blockNumber) == 1 {
-        if rs_have == 0 { rpc_unav = 1; return rj_qty(0); }
+        if rs_have == RsHave.Empty { rpc_unav = RpcUnav.Unav; return rj_qty(0); }
         return rj_qty(rs_head);
     }
     if rq_eq(m, mn, rn_getBlockByNumber) == 1 { return m_block_by(0); }
@@ -2995,7 +3033,7 @@ var rpc_null_id: [u8; 8] = "null";
             rj_key(rk_result);
             ro_reset();
             if rpc_pending_at(pp, pn) == 1 {
-                rpc_unav = 1;
+                rpc_unav = RpcUnav.Unav;
             }
             let pr = rj_n;
             // node/rpc_memo.tl: a kept answer, else dispatch and keep it
@@ -3011,7 +3049,7 @@ var rpc_null_id: [u8; 8] = "null";
             rjm_kc = 0;
             rh_home();
             if r == 0 && rpc_null_at(pr) == 1 {
-                rpc_unav = 1;
+                rpc_unav = RpcUnav.Unav;
             }
         }
     }
@@ -3024,7 +3062,7 @@ var rpc_null_id: [u8; 8] = "null";
     }
     if r != 0 {
         if rpc_err_unav() == 1 {
-            rpc_unav = 1;
+            rpc_unav = RpcUnav.Unav;
         }
         rpc_n_err = wadd(rpc_n_err, 1);
         rj_n = mark;
@@ -3070,7 +3108,7 @@ var rpc_null_id: [u8; 8] = "null";
 // A request body a..a+n (one object or a batch) into rj/rj_n.
 @span(a, n) fn rpc_handle(a: u64, n: u64) -> u64 {
     rj_init();
-    rpc_unav = 0;
+    rpc_unav = RpcUnav.Avail;
     rpc_req_base = 0;
     if n > 268435456 {
         // never: a request body is far smaller (rh_serve's RH_BUF)

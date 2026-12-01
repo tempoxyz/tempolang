@@ -51,17 +51,29 @@ var trl_some: [u8; 8] = "Some(";
 const TRL_HALTN = 235;          // trl_halts' bytes: each name and its '|'
 const TRL_OPSN = 1900;
 var trl_off: [Off; 257];
-var trl_ready: u64;
-var trl_nost: u64;              // disableStorage
+// Ready once trl_init has run.
+machine TrlReady {
+    Unset, Ready;
+    Unset -> Ready;
+}
+var trl_ready: TrlReady;
+// NoStorage: disableStorage was asked.
+machine TrlNost {
+    Storage, NoStorage;
+    Storage -> NoStorage;
+    NoStorage -> NoStorage;
+    * -> Storage;
+}
+var trl_nost: TrlNost;
 var trl_wb: [u8; 32];           // a stack word, big-endian
 var trl_kb: [u8; 72];           // a storage key as an object key: 0x, 64 digits, NUL
 var trl_eb: [u8; 64];           // a halting step's "Some(<halt>)"
 
 fn trl_init() -> u64 {
-    if trl_ready == 1 {
+    if trl_ready == TrlReady.Ready {
         return 0;
     }
-    trl_ready = 1;
+    trl_ready = TrlReady.Ready;
     let p = 0;
     let k = 0;
     while k < 256 fuel 256 {
@@ -102,7 +114,7 @@ fn trl_parse(i: u64) -> u64 {
     tr_st_stack = 1;
     tr_st_mem = 0;
     tr_st_rd = 0;
-    trl_nost = 0;
+    trl_nost = TrlNost.Storage;
     if i >= rpc_np || i >= 64 {
         return 0;
     }
@@ -117,7 +129,7 @@ fn trl_parse(i: u64) -> u64 {
     if trl_opt(o, n, rk_disableStack) == 1 { tr_st_stack = 0; }
     if trl_opt(o, n, rk_enableMemory) == 1 { tr_st_mem = 1; }
     if trl_opt(o, n, rk_enableReturnData) == 1 { tr_st_rd = 1; }
-    if trl_opt(o, n, rk_dstorage) == 1 { trl_nost = 1; }
+    if trl_opt(o, n, rk_dstorage) == 1 { trl_nost = TrlNost.NoStorage; }
     return 0;
 }
 
@@ -400,7 +412,7 @@ fn trf_struct() -> u64 {
     rj_key(rk_structLogs);
     rj_arr();
     let n = tr_nst;
-    if trl_nost == 0 {
+    if trl_nost == TrlNost.Storage {
         trl_sm_begin(n);
     }
     if tr_batch == 1 {
@@ -458,7 +470,7 @@ fn trf_struct() -> u64 {
             }
             rj_end_arr();
         }
-        if trl_nost == 0 && trl_change(i) == 1 {
+        if trl_nost == TrlNost.Storage && trl_change(i) == 1 {
             trl_storage(i);
         }
         let rf = tr_s1(i, 5);

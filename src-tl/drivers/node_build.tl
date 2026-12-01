@@ -1651,7 +1651,7 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
     if pid > 18446744073709547520 {
         px_exit(70);
     }
-    mp_on = 0;                  // the selector's mempool: blocks drop nothing here
+    mp_on = MpWatch.Off;                  // the selector's mempool: blocks drop nothing here
     sf_ws_code = 1;             // the selector reads nonces and balances, never code
     if nbk_on == 1 {
         pr_dk_open();               // NBK_HDR + NBP_D * IMP_RQ_CAP bytes (node/propose.tl PR_DK_MAP)

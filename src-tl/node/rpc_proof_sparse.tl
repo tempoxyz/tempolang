@@ -27,8 +27,22 @@ var pf_h: [u8; 64];    // scratch
 var pf_wv: u64;      // value bytes of the last pf_get
 var pf_wvl: u64;
 var pf_vgen: u64;     // ws_post_gen + 1 of the trie whose root was checked
-var pf_vok: u64;      // 1: that root is the head header's state root
-var pf_miss: u64;     // 1: the request reached a node the witness lacks
+// Head: the root is the head header's state root.
+machine PfVok {
+    No, Head;
+    No -> Head;
+    Head -> Head;
+    * -> No;
+}
+var pf_vok: PfVok;
+// Missed: the request reached a node the witness lacks.
+machine PfMiss {
+    Ok, Missed;
+    Ok -> Missed;
+    Missed -> Missed;
+    * -> Ok;
+}
+var pf_miss: PfMiss;
 var pf_misses: u64;   // proof_miss lines printed
 
 // ws_post's root (state_store.tl maps it with the witness state).
@@ -40,7 +54,7 @@ var pf_misses: u64;   // proof_miss lines printed
 }
 
 fn pf_ready() -> u64 {
-    pf_miss = 0;
+    pf_miss = PfMiss.Ok;
     if ws_post_ok == 0 || ws_post_gen != ws_gen {
         return 1;
     }
@@ -48,16 +62,16 @@ fn pf_ready() -> u64 {
     // header's (checked once per trie)
     if pf_vgen != wadd(ws_post_gen, 1) {
         pf_vgen = wadd(ws_post_gen, 1);
-        pf_vok = 0;
+        pf_vok = PfVok.No;
         let s = rs_slot(rs_head);
         if s != RS_NONE && rpc_open(s) == 1 {
             let sr = fld(imp_inner(fld(rpc_root, 0)), 3);
             if sr < POOL && pl[sr] == 32 && mem_eq(pool_span(sr, 32), pf_post_rootp(), 32) == 1 {
-                pf_vok = 1;
+                pf_vok = PfVok.Head;
             }
         }
     }
-    if pf_vok == 0 {
+    if pf_vok == PfVok.No {
         return 1;
     }
     return 0;
@@ -72,10 +86,10 @@ fn pf_ready() -> u64 {
 // After every eth_getProof (rpc_proof.tl m_get_proof): a request that
 // reached a missing node at the head prints its proof_miss line.
 fn pf_home() -> u64 {
-    if pf_miss == 0 {
+    if pf_miss == PfMiss.Ok {
         return 0;
     }
-    pf_miss = 0;
+    pf_miss = PfMiss.Ok;
     pf_misses = wadd(pf_misses, 1);
     let p = pf_cat(0, rm_pf_miss, 80);
     pf_emit(p);
@@ -144,7 +158,7 @@ fn pf_walk(id: u64, emit: u64) -> u64 {
             return 0;
         }
         if k == WtKind.Hash {
-            pf_miss = 1;
+            pf_miss = PfMiss.Missed;
             return 2;
         }
         if emit == 1 {

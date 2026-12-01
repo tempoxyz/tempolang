@@ -1002,7 +1002,7 @@ fn xpp_pooled(r: u64) -> u64 {
 @span(d32, 32) fn xe_seal_keep(d32: u64) -> u64 {
     let mode = imp_env(bufaddr(pr_hx_k), 10, 1);
     let n = xpp_n;
-    if mode == 0 || imp_b_defer == 1 || mp_on == 0 || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
+    if mode == 0 || imp_b_defer == 1 || mp_on == MpWatch.Off || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
         return 0;
     }
     mp_hx_open();
@@ -1045,7 +1045,7 @@ fn xpp_pooled(r: u64) -> u64 {
     }
     let mode = imp_env(bufaddr(pr_hx_k), 10, 1);
     let n = xfn_cnt[i];
-    if mode == 0 || mp_on == 0 || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
+    if mode == 0 || mp_on == MpWatch.Off || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
         return 0;
     }
     mp_hx_open();

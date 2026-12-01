@@ -412,7 +412,7 @@ var vg_m_npool: [u8; 16] = "node: pool ";
         na_eput(47);
         na_enum(dw_n_served);
     }
-    if mp_on == 1 {
+    if mp_on == MpWatch.On {
         na_eputs(vg_m_mp, 56);
         na_enum(mp_live);
         na_eput(47);
@@ -2478,7 +2478,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 // mempool at once, as before.
 fn vg_iq_put(p: u64, n: u64, from20: u64) -> u64 {
     if vr_on == 0 {
-        if mp_on == 1 {
+        if mp_on == MpWatch.On {
             return mp_add(p, n);
         }
         return 0;
@@ -2792,7 +2792,7 @@ var vg_m_hold: [u8; 40] = " hold n/ms/req/req_ms/shed/drop ";
 // entries demoted by an eviction before them, and eviction scans.
 var vg_m_pool: [u8; 64] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/shed ";
 @total fn vg_pool_stats() -> u64 {
-    if vr_on == 0 || pl_ready == 0 {
+    if vr_on == 0 || pl_ready == PlReady.Unset {
         return 0;
     }
     na_eputs(vg_m_pool, 56);
@@ -5178,7 +5178,7 @@ fn vg_devp2p_line() -> u64 {
 // alone, so it requests what it missed while it was away.
 const VG_DW_POOL = 16384;
 @total fn node_dw_live(i: u64) -> u64 {
-    if mp_on == 0 {
+    if mp_on == MpWatch.Off {
         return 0;
     }
     // a tempolang peer has the pool from channel 6 (dw_skip_tl)

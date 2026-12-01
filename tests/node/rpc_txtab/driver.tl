@@ -64,7 +64,7 @@ fn main() -> u64 {
     rs_len[s] = total;
     rs_fifo_push(s, o);
     rs_head = num;
-    rs_have = 1;
+    rs_have = RsHave.Stored;
     x = 0;
     while x < ntx fuel 20 {
         rs_found_idx = 99999;

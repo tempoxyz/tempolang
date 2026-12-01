@@ -64,7 +64,14 @@ var mp_rb: [u64; MP_RC];
 
 var mp_ready: u64;
 var mp_fd: u64;                   // 0: no source
-var mp_on: u64;                   // 1: blocks are watched (mp_open, mp_enable)
+// Off: applied blocks are not watched; On: mp_open or mp_enable watches them (node_build's selector turns it Off).
+machine MpWatch {
+    Off, On;
+    Off -> On;
+    On -> On;
+    * -> Off;
+}
+var mp_on: MpWatch;
 const MP_SLOT = 512;               // a slot's own buffer (mp_init's slab)
 var mp_raw: [u64; MP_N];
 var mp_cap: [u64; MP_N];
@@ -84,7 +91,14 @@ var mp_hk: u64;                   // the tables' key (nd_random64 at mp_init)
 @keyed(mp_hk) var mp_incx: [u64; MP_INCXN];     // included keys, 0 empty
 var mp_lb: u64;
 var mp_ll: u64;
-var mp_skip: u64;                 // dropping the rest of an overlong line
+// Drop while the rest of an overlong line is dropped, up to its newline; Keep otherwise.
+machine MpSkip {
+    Keep, Drop;
+    Keep -> Drop;
+    Drop -> Drop;
+    * -> Keep;
+}
+var mp_skip: MpSkip;
 var mp_tx: u64;                   // MP_MAXTX scratch
 var mp_hh: u64;                   // 32 scratch
 var mp_hh_pre: u64;               // mp_add's hash when the caller has it (32), else 0
@@ -117,7 +131,13 @@ var mp_n_refuse: u64;             // refused: the ring was full of entries young
 const MP_CMP_MAX = 4096;          // entries one admission may move
 var mp_n_compact: u64;            // entries moved to the tail
 var mp_cmp_k: [u8; 16] = "TL_MP_COMPACT=";
-var mp_cmp_on: u64;               // 0 not read yet, 1 off, 2 on
+// Compaction's switch, read once on first use: Unread, then Off, or On when its env flag is set.
+machine MpCmp {
+    Unread, Off, On;
+    Unread -> Off;
+    Off -> On;
+}
+var mp_cmp_on: MpCmp;
 
 // The table index a key starts its probe at: keyed, so it is not a fixed
 // function of the key's bytes.
@@ -342,7 +362,7 @@ fn mp_touch() -> u64 {
         return 0;
     }
     mp_fd = fd;
-    mp_on = 1;
+    mp_on = MpWatch.On;
     return 1;
 }
 
@@ -353,7 +373,7 @@ fn mp_touch() -> u64 {
 // Watches applied blocks (mp_seen) without a source: drivers that mp_add.
 fn mp_enable() -> u64 {
     mp_init();
-    mp_on = 1;
+    mp_on = MpWatch.On;
     return 0;
 }
 
@@ -438,14 +458,14 @@ fn mp_drop(s: u64) -> u64 {
 // mp_head then steps past the holes behind it. Up to MP_CMP_MAX moves; 1
 // when a position is free after.
 fn mp_compact() -> u64 {
-    if mp_cmp_on == 0 {
-        mp_cmp_on = 1;
+    if mp_cmp_on == MpCmp.Unread {
+        mp_cmp_on = MpCmp.Off;
         if mp_env_flag(bufaddr(mp_cmp_k), 14) != 0 {
-            mp_cmp_on = 2;
+            mp_cmp_on = MpCmp.On;
         }
     }
     let k = 0;
-    while k < MP_CMP_MAX && mp_cmp_on == 2 fuel MP_CMP_MAX {
+    while k < MP_CMP_MAX && mp_cmp_on == MpCmp.On fuel MP_CMP_MAX {
         let hd = mp_head;
         let tl = mp_tail;
         if hd > tl || tl >= MP_NONE - 1 {
@@ -1083,17 +1103,17 @@ const MP_PQ = 65536;
             i = i + 1;
         }
         if i < ll {
-            if mp_skip == 0 {
+            if mp_skip == MpSkip.Keep {
                 added = wadd(added, mp_line(st, i));
             }
-            mp_skip = 0;
+            mp_skip = MpSkip.Keep;
             st = i + 1;
             sc = st;
             continue;
         }
         // no whole line: keep the partial last one at the front, then read
         if st == 0 && ll == MP_LB {
-            mp_skip = 1;            // overlong: drop it up to its newline
+            mp_skip = MpSkip.Drop;            // overlong: drop it up to its newline
             mp_n_bad = wadd(mp_n_bad, 1);
             ll = 0;
         } else {
@@ -1140,7 +1160,14 @@ var mp_hx: [u8; MP_HXALL];
 var mp_hx_c: u64;                 // the current slot (below MP_HXR)
 var mp_hx_next: u64;              // the next slot to take when none is free
 var mp_hx_n: [u64; 8];            // hashes in slot i
-var mp_hx_ok: [u64; 8];           // 1: slot i holds block mp_hx_d[i]'s
+// Held: mp_hx holds block mp_hx_d's transaction hashes; Stale: it does not.
+machine MpHx {
+    Stale, Held;
+    Stale -> Held;
+    Held -> Held;
+    * -> Stale;
+}
+var mp_hx_ok: [MpHx; 8];           // 1: slot i holds block mp_hx_d[i]'s
 var mp_hx_d: [u8; 256];           // MP_HXR * 32
 var mp_hx_key: [u8; 32];          // the block the next mp_txh is for, when mp_hx_kon
 var mp_hx_kon: u64;
@@ -1182,7 +1209,7 @@ var mp_n_hxskip: u64;             // kept hashes finalization left alone (not po
 @span(d32, 32) fn mp_hx_find(d32: u64) -> u64 {
     let i = 0;
     while i < MP_HXR fuel MP_HXR {
-        if mp_hx_ok[i] == 1 && mem_eq(mem_sl(bufaddr(mp_hx_d), 256, 32 * i, 32), d32, 32) == 1 {
+        if mp_hx_ok[i] == MpHx.Held && mem_eq(mem_sl(bufaddr(mp_hx_d), 256, 32 * i, 32), d32, 32) == 1 {
             return i;
         }
         i = i + 1;
@@ -1207,13 +1234,13 @@ fn mp_hx_open() -> u64 {
     let s = mp_hx_next & 7;
     while i < MP_HXR fuel MP_HXR {
         let t = (mp_hx_next + i) & 7;
-        if mp_hx_ok[t] == 0 {
+        if mp_hx_ok[t] == MpHx.Stale {
             s = t;
             break;
         }
         i = i + 1;
     }
-    mp_hx_ok[s] = 0;
+    mp_hx_ok[s] = MpHx.Stale;
     mp_hx_n[s] = 0;
     mp_hx_pon[s] = MpPon.Off;
     mp_hx_c = s;
@@ -1257,7 +1284,7 @@ fn mp_hx_pclear(n: u64) -> u64 {
 @span(d32, 32) fn mp_hx_free(d32: u64) -> u64 {
     let i = mp_hx_find(d32);
     if i < MP_HXR {
-        mp_hx_ok[i] = 0;
+        mp_hx_ok[i] = MpHx.Stale;
     }
     return 0;
 }
@@ -1273,11 +1300,11 @@ fn mp_hx_pclear(n: u64) -> u64 {
     let c = mp_hx_c & 7;
     let o = mp_hx_find(d32);
     if o < MP_HXR && o != c {
-        mp_hx_ok[o] = 0;
+        mp_hx_ok[o] = MpHx.Stale;
     }
     mp_hx_n[c] = n;
     mem_copy(mem_sl(bufaddr(mp_hx_d), 256, 32 * c, 32), d32, 32);
-    mp_hx_ok[c] = 1;
+    mp_hx_ok[c] = MpHx.Held;
     return 0;
 }
 
@@ -1389,7 +1416,7 @@ fn mp_hx_pclear(n: u64) -> u64 {
 // The transactions of the decoded block in pool slot blk were included:
 // drop them and remember their hashes.
 @effect(final) fn mp_seen(blk: u64) -> u64 {
-    if mp_on == 0 {
+    if mp_on == MpWatch.Off {
         return 0;
     }
     return mp_seen_n(mp_txh(blk));
@@ -1400,7 +1427,7 @@ fn mp_hx_pclear(n: u64) -> u64 {
 // 1 done, 0 not kept (the caller decodes it and calls mp_seen, which keys
 // its hashes to that block as mp_hx_for asked).
 @effect(final) fn mp_seen_kept() -> u64 {
-    if mp_on == 0 {
+    if mp_on == MpWatch.Off {
         mp_hx_kon = 0;
         return 1;
     }
@@ -1503,7 +1530,13 @@ fn mp_reject(s: u64) -> u64 {
 const SC_N = 131072;              // a power of two
 const SC_SZ = 80;
 var sc_k: [u8; 16] = "TL_SIGCACHE=";
-var sc_on: u64;                   // 0 not read yet, 1 off, 2 on
+// The switch, read once on first use: Unread, then Off, or On when sc_env says so.
+machine ScOn {
+    Unread, Off, On;
+    Unread -> Off;
+    Off -> On;
+}
+var sc_on: ScOn;
 var sc_tab: u64;
 var vt_n_sc_put: u64;
 var vt_n_sc_hit: u64;
@@ -1602,13 +1635,13 @@ fn sc_env() -> u64 {
 }
 
 fn sc_enabled() -> u64 {
-    if sc_on == 0 {
-        sc_on = 1;
+    if sc_on == ScOn.Unread {
+        sc_on = ScOn.Off;
         if sc_env() != 0 {
-            sc_on = 2;
+            sc_on = ScOn.On;
         }
     }
-    if sc_on != 2 {
+    if sc_on != ScOn.On {
         return 0;
     }
     sc_tab_buf();

@@ -993,13 +993,13 @@ fn xin_fw_ready(c: u64) -> u64 {
     let bo = w1 & 4294967295;
     let bn = w1 >> 32;
     let room = wsub(wadd(fw_cons, RFR_N), fw_cur);
-    if bo > FW_IB || bn > FW_IB - bo || fw_dwait == 1 || room == 0 || room > RFR_N || fw_hn >= RFR_N {
+    if bo > FW_IB || bn > FW_IB - bo || fw_dwait == FwDwait.Wait || room == 0 || room > RFR_N || fw_hn >= RFR_N {
         return 0;
     }
     let base = fw_cur;
     let ns = fw_rpc(1, base, room, mem_sl(fw_ibuf(c), FW_IB, bo, bn), bn);
-    rfr_shed = 0;
-    if rfr_main == 1 || rfr_again == 1 || ns > room {
+    rfr_shed = RfrShed.No;
+    if rfr_main == RfrMain.Main || rfr_again == RfrAgain.Again || ns > room {
         fw_flush();
         return 0;
     }

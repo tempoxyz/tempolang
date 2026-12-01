@@ -264,7 +264,7 @@ fn rpc_head_json(full: u64) -> u64 {
 @total fn rs_slot(n: u64) -> u64 {
     let s = n % RS_SLOTS;
     let v = rs_num[s];
-    if rs_have == 0 || n > rs_head || v == 0 || v - 1 != n {
+    if rs_have == RsHave.Empty || n > rs_head || v == 0 || v - 1 != n {
         return RS_NONE;
     }
     return s;
@@ -302,11 +302,18 @@ fn rpc_head_json(full: u64) -> u64 {
 var rpc_bad: u64;
 var rpc_sel_num: u64;
 var rpc_sel_hash: u64;       // 1: selected by hash (EIP-1898)
-var rpc_sel_pend: u64;       // 1: "pending"
+// Pending: the block parameter was "pending".
+machine RpcSelPend {
+    Other, Pending;
+    Other -> Pending;
+    Pending -> Pending;
+    * -> Other;
+}
+var rpc_sel_pend: RpcSelPend;
 @total @span(a, n) @pre(n <= 268435456) fn rpc_sel_tag(a: u64, n: u64) -> u64 {
     rpc_bad = 0;
     rpc_sel_hash = 0;
-    rpc_sel_pend = 0;
+    rpc_sel_pend = RpcSelPend.Other;
     if n > 0 && load8(a) == '{' {
         if rq_get(a, n, rk_blockHash) == 1 {
             return rpc_sel_val(a, n, rq_voff, rq_vn, 1);
@@ -356,12 +363,12 @@ var rpc_sel_pend: u64;       // 1: "pending"
 // that is itself an object) is malformed, as reth's BlockNumberOrTag reads it.
 @total @span(a, n) @pre(n <= 268435456) fn rpc_sel_num_tag(a: u64, n: u64) -> u64 {
     if rq_is_str(a, n, rt_pending) == 1 {
-        rpc_sel_pend = 1;
+        rpc_sel_pend = RpcSelPend.Pending;
         rpc_sel_num = rs_head;
         return RS_NONE;
     }
     if rq_is_str(a, n, rt_latest) == 1 || rq_is_str(a, n, rt_finalized) == 1 || rq_is_str(a, n, rt_safe) == 1 {
-        if rs_have == 0 {
+        if rs_have == RsHave.Empty {
             rpc_sel_num = 0;
             return RS_NONE;
         }
@@ -424,7 +431,7 @@ var rpc_sel_pend: u64;       // 1: "pending"
 @total @span(a, n) @pre(n <= 268435456) fn rpc_sel_id(a: u64, n: u64) -> u64 {
     if n == 68 && load8(a) == '"' && load8(a + 1) == '0' && (load8(a + 2) == 'x' || load8(a + 2) == 'X') {
         rpc_sel_hash = 1;
-        rpc_sel_pend = 0;
+        rpc_sel_pend = RpcSelPend.Other;
         let s = rpc_sel_hashv(a, n);
         if s != RS_NONE {
             rpc_sel_num = load64(rs_rec(s));

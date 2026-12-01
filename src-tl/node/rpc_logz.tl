@@ -214,7 +214,7 @@ fn lz_publish() -> u64 {
 // Dictionary value id (32 bytes; halts past the dictionary).
 @total @span(return, 32) fn lz_val(id: u64) -> u64 {
     if lz_dict == 0 || id >= lz_cnt() || id >= LZ_DCAP {
-        lz_bad = 1;                 // never: the decoder checks id < lz_cnt() first
+        lz_bad = LzBad.Bad;                 // never: the decoder checks id < lz_cnt() first
         return lz_vp();
     }
     return mem_sl(lz_dict, LZ_DBM, id * 32, 32);
@@ -595,13 +595,20 @@ var lz_ti: [u64; 4];
 
 var lz_in: u64;              // the encoded input (in lz_ib): length, position
 var lz_ii: u64;
-var lz_bad: u64;             // set when the input ran short or named an unknown value
+// Bad once the input ran short or named an unknown value.
+machine LzBad {
+    Ok, Bad;
+    Ok -> Bad;
+    Bad -> Bad;
+    * -> Ok;
+}
+var lz_bad: LzBad;
 var lz_wsel: u64;            // the output: lz_scr (0) or lz_chk (1); its position
 var lz_wp: u64;
 var lz_dry: u64;             // 1: count lz_wp, write nothing
 @total fn lz_get() -> u64 {
     if lz_ii >= lz_in {
-        lz_bad = 1;
+        lz_bad = LzBad.Bad;
         return 0;
     }
     let v = 0;
@@ -622,7 +629,7 @@ var lz_dry: u64;             // 1: count lz_wp, write nothing
         }
         i = i + 1;
     }
-    lz_bad = 1;
+    lz_bad = LzBad.Bad;
     return v;
 }
 @total fn lz_wb(v: u64) -> u64 {
@@ -654,7 +661,7 @@ var lz_dry: u64;             // 1: count lz_wp, write nothing
 // n input bytes copied out (counted while dry)
 @total fn lz_wcp(n: u64) -> u64 {
     if lz_ib == 0 || lz_in > LZ_SCRB || lz_ii > lz_in || n > lz_in - lz_ii {
-        lz_bad = 1;
+        lz_bad = LzBad.Bad;
         return 0;
     }
     lz_wn(mem_sl(lz_ib, LZ_SCRB, lz_ii, n), n);
@@ -723,14 +730,14 @@ var lz_dry: u64;             // 1: count lz_wp, write nothing
     let h = lz_get();
     let nt = h & 7;
     if nt > 4 || h > 31 {
-        lz_bad = 1;
+        lz_bad = LzBad.Bad;
         return 0;
     }
     lz_wb(148);                 // a 20-byte string
     if (h & 8) != 0 {
         let id = lz_getv();
         if id >= lz_cnt() {
-            lz_bad = 1;
+            lz_bad = LzBad.Bad;
             return 0;
         }
         lz_wn(mem_sl(lz_val(id), 32, 12, 20), 20);
@@ -754,7 +761,7 @@ var lz_dry: u64;             // 1: count lz_wp, write nothing
         } else {
             let id = lz_getv();
             if id >= lz_cnt() {
-                lz_bad = 1;
+                lz_bad = LzBad.Bad;
                 return 0;
             }
             lz_wn(lz_val(id), 32);
@@ -764,7 +771,7 @@ var lz_dry: u64;             // 1: count lz_wp, write nothing
     if (h & 16) != 0 {
         let nw = lz_getv();
         if nw > LZ_SCR / 32 {
-            lz_bad = 1;
+            lz_bad = LzBad.Bad;
             return 0;
         }
         lz_whdr(128, nw * 32);
@@ -772,7 +779,7 @@ var lz_dry: u64;             // 1: count lz_wp, write nothing
         while w < nw && w < 32768 fuel 32768 {
             let z = lz_get();
             if z > 32 {
-                lz_bad = 1;
+                lz_bad = LzBad.Bad;
                 return 0;
             }
             lz_wz(z);
@@ -782,7 +789,7 @@ var lz_dry: u64;             // 1: count lz_wp, write nothing
     } else {
         let dn = lz_getv();
         if dn > LZ_SCR {
-            lz_bad = 1;
+            lz_bad = LzBad.Bad;
             return 0;
         }
         let b0 = 128;
@@ -809,7 +816,7 @@ var lz_dry: u64;             // 1: count lz_wp, write nothing
     mem_copy(mem_sl(lz_ib, LZ_SCRB, 0, n), p, n);
     lz_in = n;
     lz_ii = 0;
-    lz_bad = 0;
+    lz_bad = LzBad.Ok;
     let c = lz_getv();
     if c > LZ_SCR {
         return 1;
@@ -819,13 +826,13 @@ var lz_dry: u64;             // 1: count lz_wp, write nothing
     lz_wp = 0;
     lz_dry = 1;
     let i = 0;
-    while i < c && i < 1048576 && lz_bad == 0 fuel 1048576 {
+    while i < c && i < 1048576 && lz_bad == LzBad.Ok fuel 1048576 {
         lz_dlog(s20, 1);
         i = i + 1;
     }
     let pl = lz_wp;
     lz_dry = 0;
-    if lz_bad != 0 || pl > LZ_SCR {
+    if lz_bad != LzBad.Ok || pl > LZ_SCR {
         return 1;
     }
     lz_dp = wsub(16, lz_hdrlen(pl)) & 15;
@@ -834,11 +841,11 @@ var lz_dry: u64;             // 1: count lz_wp, write nothing
     lz_ii = 0;
     lz_getv();
     i = 0;
-    while i < c && i < 1048576 && lz_bad == 0 fuel 1048576 {
+    while i < c && i < 1048576 && lz_bad == LzBad.Ok fuel 1048576 {
         lz_dlog(s20, 0);
         i = i + 1;
     }
-    if lz_bad != 0 || lz_ii != n || lz_wp != 16 + pl {
+    if lz_bad != LzBad.Ok || lz_ii != n || lz_wp != 16 + pl {
         return 1;
     }
     lz_dn = wsub(16 + pl, lz_dp);
@@ -848,7 +855,14 @@ var lz_dry: u64;             // 1: count lz_wp, write nothing
 // ---- the store's readers ---------------------------------------------------------
 
 var rs_lgn: u64;             // rs_logs_len: the list's length
-var rs_lgenc: u64;           // 1: it is lz_scr's decoded copy (at lz_dp)
+// Decoded: the lists read are lz_scr's decoded copy; Raw: the ring's own bytes.
+machine RsLgenc {
+    Raw, Decoded;
+    Raw -> Decoded;
+    Decoded -> Decoded;
+    * -> Raw;
+}
+var rs_lgenc: RsLgenc;
 
 // The receipt logs of tx entry e (RS_TX bytes) of slot s as their RLP list:
 // its length (0: no logs), decoding an encoded list into lz_scr, where
@@ -857,7 +871,7 @@ var rs_lgenc: u64;           // 1: it is lz_scr's decoded copy (at lz_dp)
     let w = load64(e + 120);
     let n = w & LZ_LEN;
     rs_lgn = n;
-    rs_lgenc = 0;
+    rs_lgenc = RsLgenc.Raw;
     if (w & LZ_ENC) == 0 || n == 0 {
         return n;
     }
@@ -867,7 +881,7 @@ var rs_lgenc: u64;           // 1: it is lz_scr's decoded copy (at lz_dp)
         return 0;
     }
     rs_lgn = lz_dn;
-    rs_lgenc = 1;
+    rs_lgenc = RsLgenc.Decoded;
     return lz_dn;
 }
 
@@ -877,7 +891,7 @@ var rs_lgenc: u64;           // 1: it is lz_scr's decoded copy (at lz_dp)
     if n != rs_lgn {
         rt_fatal(99);
     }
-    if rs_lgenc == 1 {
+    if rs_lgenc == RsLgenc.Decoded {
         let dp = lz_dp;
         if lz_scr != 0 && dp <= 16 {
             return mem_sl(lz_scr, LZ_SCRB, dp, n);
@@ -948,7 +962,14 @@ var rs_lgenc: u64;           // 1: it is lz_scr's decoded copy (at lz_dp)
 
 const LZ_IDLE_TX = 2048;     // lists a lz_pend_step call encodes at most
 
-var lz_pend_on: u64;         // a block's lists wait to be encoded
+// Waiting: a block's lists wait to be encoded.
+machine LzPend {
+    None, Waiting;
+    None -> Waiting;
+    Waiting -> Waiting;
+    * -> None;
+}
+var lz_pend_on: LzPend;
 var lz_pend_s: u64;          // its slot, number + 1
 var lz_pend_num: u64;
 var lz_pend_k: u64;          // the next tx to stage, lz_stage's bytes so far
@@ -961,13 +982,13 @@ var lz_n_left: u64;
     if lz_noenc == LzEnc.Filer {
         return 0;                   // xe's filer encodes (its lists stay raw here)
     }
-    lz_pend_on = 1;
+    lz_pend_on = LzPend.Waiting;
     lz_pend_s = s;
     lz_pend_num = wadd(num, 1);
     lz_pend_k = 0;
     lz_pend_u = 0;
     if lzw_pid == LZW_GONE {
-        lz_pend_on = 0;             // the process given up may still write the dictionary: left raw
+        lz_pend_on = LzPend.None;             // the process given up may still write the dictionary: left raw
         return 0;
     }
     lzw_post(s);
@@ -982,30 +1003,30 @@ fn lz_pend_step(budget: u64) -> u64 {
     if lzw_r != 0 && lzw_take(budget) == 1 {
         return 1;
     }
-    if lz_pend_on == 0 {
+    if lz_pend_on == LzPend.None {
         return 0;
     }
     let s = lz_pend_s;
     if s >= RS_SLOTS || rs_num[s] != lz_pend_num || lz_stage == 0 || lz_txw == 0 || lz_eb == 0 {
-        lz_pend_on = 0;             // dropped by a reorg: nothing to rewrite
+        lz_pend_on = LzPend.None;             // dropped by a reorg: nothing to rewrite
         return 0;
     }
     let l = rs_len[s];
     let rec = rs_at(s, 0, l);
     if l < RS_HDR {
-        lz_pend_on = 0;
+        lz_pend_on = LzPend.None;
         return 0;
     }
     let ntx = load64(rec + 8);
     if ntx > IMP_MAX_TX {
-        lz_pend_on = 0;
+        lz_pend_on = LzPend.None;
         return 0;
     }
     let c = lz_stage_run(s, ntx, budget);
     if c == 1 {
         return 1;
     }
-    lz_pend_on = 0;
+    lz_pend_on = LzPend.None;
     if c == 0 {
         lz_pend_apply(s, ntx, lz_pend_u);
     }
@@ -1347,7 +1368,7 @@ fn lzw_take(budget: u64) -> u64 {
             if wsub(imp_now_us(), t0) > LZW_WAIT_US {
                 lzw_pid = LZW_GONE; // the process stopped answering: no request again
                 lzw_r = 0;
-                lz_pend_on = 0;     // left raw (the process may still write the dictionary)
+                lz_pend_on = LzPend.None;     // left raw (the process may still write the dictionary)
                 return 0;
             }
             let d = lzw_rd(LZW_DONE);
@@ -1368,7 +1389,7 @@ fn lzw_take(budget: u64) -> u64 {
         return 0;
     }
     let s = lz_pend_s;
-    lz_pend_on = 0;
+    lz_pend_on = LzPend.None;
     if s < RS_SLOTS && rs_num[s] == lz_pend_num && rs_off[s] == lzw_rd(LZW_OFF) && rs_len[s] == lzw_rd(LZW_LEN) {
         lz_pend_apply(s, lzw_rd(LZW_NTX), lzw_rd(LZW_U));
     }

@@ -99,7 +99,7 @@ fn mh_mark(s: u64) -> u64 {
 // d32, the block decoded in slot 0): its entries marked. Not a deferred
 // seal's provisional digest (no chain ever holds it).
 @span(d32, 32) fn mh_seal(d32: u64) -> u64 {
-    if imp_b_defer == 1 || mp_on == 0 {
+    if imp_b_defer == 1 || mp_on == MpWatch.Off {
         return 0;
     }
     mh_begin(d32, imp_u(fld(0, 0), I_NUMBER));

@@ -32,7 +32,14 @@ var pf_nib: [u8; 64];      // 64 nibbles of the hashed key
 var pf_h: [u8; 32];        // scratch
 var pf_head_root: [u8; 32]; // the head's root (pf_ready)
 var pf_root: [u8; 32];     // the root of the state the proofs read (the head's, or pf_goto's block's)
-var pf_r3: u64;            // 1: this request's nodes from r3's workers (store/state_r3.tl sr3_pf_*)
+// R3: this request's nodes come from r3's workers; Main: from this process.
+machine PfR3 {
+    Main, R3;
+    Main -> R3;
+    R3 -> R3;
+    * -> Main;
+}
+var pf_r3: PfR3;
 var pf_r3i: u64;           // the batch's first storage key (pf_keys)
 var pf_r3n: u64;           // its storage keys
 var pf_r3a: u64;           // 1: its request 0 is the account
@@ -48,10 +55,10 @@ var pf_r3o: [u8; 65536];   // a slot's nodes
 // consensus process went on finalizing. Such a request answers unavailable
 // (node/rpc.tl rh_goto: "historical state unavailable") instead.
 fn pf_ready() -> u64 {
-    pf_r3 = 0;
+    pf_r3 = PfR3.Main;
     if sr3_pf_mode() == 2 {
         // a read worker forked off r3's producer: the producer answers
-        rpc_main_need = 1;
+        rpc_main_need = RpcMainNeed.Yes;
         return 1;
     }
     // the head positioned first when it is due (state_full.tl ovl_settle:
@@ -63,7 +70,7 @@ fn pf_ready() -> u64 {
         return 1;
     }
     if sr3_pf_mode() == 1 {
-        pf_r3 = 1;
+        pf_r3 = PfR3.R3;
     } else {
         // the tries: at the root already, but for an inline r3's
         // (store/state_r3.tl sr3_mm_cur catches them up)
@@ -85,7 +92,7 @@ fn pf_ready() -> u64 {
         pf_home();
         return 1;
     }
-    if pf_r3 == 0 {
+    if pf_r3 == PfR3.Main {
         sr3_mm_cur();
     }
     st_cp32(bufaddr(pf_root), bufaddr(pf_h));
@@ -128,7 +135,7 @@ var pf_n_off: u64;
 unitless pf_n_off "a count of the requests that turned r3's answers off, not an offset";
 unitless pf_r3_off "0 always: it turns r3's answers off, not an offset";
 fn pf_r3_off() -> u64 {
-    pf_r3 = 0;
+    pf_r3 = PfR3.Main;
     if pf_n_off == 0 && sr3_stat(15) != 0 {
         flush();
         let i = 0;
@@ -210,7 +217,7 @@ fn pf_r3_off() -> u64 {
     if a != 0 {
         ex = 1;
     }
-    if pf_r3 == 1 && pf_r3_acct(addr20, ex) != 0 {
+    if pf_r3 == PfR3.R3 && pf_r3_acct(addr20, ex) != 0 {
         pf_r3_off();
     }
     if a == 0 {
@@ -224,7 +231,7 @@ fn pf_r3_off() -> u64 {
     pf_nonce = load64(mem_sl(r, ST_A_SIZE, ST_A_NONCE, 8));
     st_cp32(bufaddr(pf_bal), mem_sl(r, ST_A_SIZE, ST_A_BAL, 32));
     st_cp32(bufaddr(pf_ch), mem_sl(r, ST_A_SIZE, ST_A_CH, 32));
-    if pf_r3 == 1 {
+    if pf_r3 == PfR3.R3 {
         st_cp32(bufaddr(pf_sroot), bufaddr(pf_r3sr));
         return 1;
     }
@@ -279,7 +286,7 @@ fn pf_r3_off() -> u64 {
 }
 
 @span(addr20, 20) fn pf_acct_nodes(addr20: u64) -> u64 {
-    if pf_r3 == 1 {
+    if pf_r3 == PfR3.R3 {
         return pf_r3_emit(bufaddr(pf_r3oa));
     }
     return pf_walk(st_atrie, addr20, 20);
@@ -326,7 +333,7 @@ fn pf_r3_off() -> u64 {
     if a == 0 {
         return 0;
     }
-    if pf_r3 == 1 {
+    if pf_r3 == PfR3.R3 {
         if pf_r3_slot(addr20, key32) == 0 {
             return pf_r3_emit(bufaddr(pf_r3o));
         }
