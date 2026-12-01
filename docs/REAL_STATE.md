@@ -449,25 +449,28 @@ scripts/engine/xe_box.sh d3run, one bundle (pack.sh STATE_FILES=xe XE_COLD=disk3
 | **TL_X3_COV=1 c1 / c2** | 52,767 / 52,528 | 3.20M / 3.20M | **0.75 s (0.235) / 0.71 s (0.222)** | **0.99M (0.31) / 0.95M (0.30)** | 2,995,904 / 2,998,289 | 0.25 s / 0.24 s | **293-300** / 423-427 ms |
 
 The remaining fill is the blocks before coverage holds (the feeder's 46 windows, one a block; coverage from about block 50 on, x3r_cov=1 in 239-240 XP lines) and the slots between the tables' pointer and the tip each window reads on L. A correctness run (w14chk, 30 s, TL_X3_STRICT=1 TL_X3R_CHECK=1 TL_D3H_CHECK=1) read every one of 2,289,664 installed slots back from the node at the tip: all equal (x3r_bad=0), Rust all_ok over 125 blocks. The full validator's replay of these disk3 chains stops at block 1, the known block-0 header gap above.
-## disk3 merge-I/O switches: off against JOIN, RDCH, FADV (and the parked MRB) on, bloat75gf at 150k (2026-12-01; DIAGNOSTIC, INVALID(mem))
+## disk3 merge-I/O switches, one at a time against off, bloat75gf at 150k (2026-12-01): no default changes
 
-**Diagnostic only: every row is INVALID(mem) (the cgroup met memory.max at MEM_CAP=24G, no OOM kill), so none is a scoreboard row, and no Rust replay was run.** One m4-metal-large (EPYC 9254), clock gate 4,060 MHz; scripts/engine/mio_ab.sh on one build of wip/mio-all 362fb018, bloat75gf, 150k tx/s offered, interleaved rounds. "on" is TL_V2_MRB=1 TL_D3X_WARM=0 TL_V2_FADV=1 TL_V2_JOIN=1 TL_V2_RDCH=1; MRB (batched merge reads) and WARM=0 (no warmer) are not in what landed. Medians, cold | warm.
+**At 75 GiB and 150k offered no switch moves included tx/s past the run-to-run spread (off's warm runs span 53.7-64.5k), so all three stay off. FADV (POSIX_FADV_RANDOM on state.v2) cuts device reads 55-65% and major faults ~10x. JOIN (page join under half full) cuts warm seal 52%, FS pages written per slot written 9-25% and the datadir's growth 7%, for 9-14% more merge CPU.** Rows are valid under the memory rule of de9119278: no OOM, peak anon+shmem 74.9-76.6% of MEM_CAP; file cache met memory.max. tx/s is UNVERIFIED: no Rust replay was run. One m4-metal-large in AMS (EPYC 9254, server sv_dmkONWdyo5jL1, performance governor), clock gate 4,059-4,060 MHz before every run. scripts/engine/mio_ab.sh used one build of the landed switches at 4826b3bb (main ad30a07a + JOIN, RDCH, FADV), bloat75gf, MEM_CAP=24G, CPUS=0-7, TXGEN_PIPES=4, TXGEN_CPUS=8-23, 90 s cold then 90 s warm, N=3 interleaved, TL_D3X_LOG=1. Medians, cold / warm.
 
-| metric | off (N=3) | on, all (N=3) |
-|---|---|---|
-| tx/s | 55,691 / 57,766 | 57,686 / 50,892 |
-| seal us/tx | 1.18 / 4.37 | 0.96 / 5.33 |
-| merge bytes written / tx | 1,536 / 694 | 1,397 / 457 |
-| device read B/tx | 289 / 1,747 | 96 / 513 |
-| device write B/tx | 3,386 / 3,353 | 3,167 / 3,061 |
-| merge CPU us/tx | 7.16 / 4.22 | 7.66 / 3.88 |
-| merge median ms | 3,860 / 5,805 | 4,170 / 6,780 |
-| datadir after the phases (from 48.25 GB) | 80.2-80.5 GB | 74.9-76.5 GB |
-| FS pages written per slot written | 0.140 / 0.166 | 0.127 / 0.126 |
+| metric | off | TL_V2_JOIN=1 | TL_V2_FADV=1 |
+|---|---|---|---|
+| tx/s | 58,321 / 58,775 | 57,997 / 59,840 | 57,700 / 61,671 |
+| seal us/tx | 0.98 / 3.54 | 0.84 / 1.69 | 0.98 / 7.85 |
+| stager: finalize s summed, longest gap ms | 37.8, 9,138 / 41.9, 7,923 | 37.7, 8,379 / 41.8, 12,450 | 37.0, 9,113 / 24.0, 2,090 |
+| merge median ms | 3,430 / 5,102 | 3,777 / 4,732 | 3,422 / 4,917 |
+| merge CPU us/tx | 7.04 / 6.95 | 8.05 / 7.59 | 7.55 / 7.47 |
+| merge bytes written / tx | 1,528 / 1,547 | 1,547 / 1,374 | 1,668 / 1,776 |
+| FS pages written per slot written | 0.140 / 0.164 | 0.127 / 0.123 | 0.141 / 0.165 |
+| device read B/tx | 269 / 1,931 | 239 / 981 | 122 / 682 |
+| device write B/tx | 3,399 / 3,535 | 3,273 / 3,094 | 3,501 / 3,321 |
+| major faults (run), refault_file (M) | 268-433, 3.4-3.7 | 80-96, 1.6-1.8 | 32, 1.6-2.1 |
+| datadir after the phases (from 48.25 GB) | 80.7-81.5 GB | 78.7-79.0 GB | 79.6-80.1 GB |
 
-- A second split, N=2: JOIN+RDCH 56,407 / 54,715 tx/s; MRB+WARM0+FADV 55,352 / 50,265 (warm merges 7.5 s against 5.8 s off).
-- So MRB does not replace the warmer (ring misses ~40%, the plan phase's reads unbatched): it is parked and not on main. FADV cut cold device reads 289 -> ~130 B/tx; JOIN cut the datadir's growth (80.3 -> 77.6 GB in its split) and cold seal 1.18 -> 0.92 us/tx.
-- JOIN, RDCH and FADV landed default off (docs/engine/disk3.md section 11); they stay off until a valid row (memory under the cap, Rust-replayed).
+- FADV's warm seal rose (3.54 -> 7.85 us/tx, one 37 ms seal) while the stager's warm finalize time fell 43% and its longest gap went from 7.9 s to 2.1 s. That needs a profile before FADV is a default.
+- TL_V2_RDCH (readers keep unchanged index chunks) was not given its own arm: on the Hand it reads 38-62% fewer chunk pages per view advance. At 75 GiB a merge's ~175k random page rewrites touch ~67% of ~156k chunks, so the model expects at most ~33% fewer.
+- An earlier box the same day (one m4-metal-large in FRA, server sv_dexA0qobz5lQV, wip/mio-all 362fb018, scored under the old memory rule and not re-scorable: no anon+shmem samples) ran all switches together with batched merge reads (TL_V2_MRB) and the warmer off. Warm tx/s fell 57,766 -> 50,892. Its N=2 split put that on MRB without the warmer (warm merges 7.5 s against 5.8 s): MRB's ring missed ~40% and the plan phase's reads were not batched, so MRB was parked and is not on main.
+- Tiered or LSM merges were evaluated, not built: at this size a merge takes ~1.1M transactions and the Nonce owner's pages are saturated, so tiers gain nothing. The model and counts are on wip/mio-tier.
 
 ## xe at 400k asked: the baseline row of record at 401256e05, two-box, Rust-replayed (2026-11-30)
 
