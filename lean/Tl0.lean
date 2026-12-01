@@ -21,3 +21,10 @@ import Tl0.X86Gen.w_nlz32
 import Tl0.X86Clz
 import Tl0.X86Gen.w_lt_s
 import Tl0.X86Cmp
+import Tl0.X86Tac
+import Tl0.X86Gen.w_ld
+import Tl0.X86Gen.w_st
+import Tl0.X86Gen.w_bswap
+import Tl0.X86Proof.w_ld
+import Tl0.X86Proof.w_st
+import Tl0.X86Proof.w_bswap
