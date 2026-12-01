@@ -69,7 +69,14 @@
 #      /sys/kernel/mm/transparent_hugepage/shmem_enabled"; give the other
 #      arm the setting's old value so every run starts from its own),
 #      VAL_STATE (the validators' STATE_FILES for landed and lone, e.g. xe; unset:
-#      build-validator.sh's default; its binary is kept as val-VAL_STATE)
+#      build-validator.sh's default; its binary is kept as val-VAL_STATE),
+#      RR (default 1: keep validator 0's block store from every landed and lone
+#      run and have Rust re-execute each chain block by block once all runs end,
+#      scripts/verify/rust_replay.sh with RR_INIT=genesis on the run's localnet
+#      genesis; the summary ends with one rr line a run, all_ok or the first
+#      bad block; 0 skips it), RR_RETH (the Rust binary, default
+#      ~/devnet/bin/tempo-1.19.0: setup.sh's), RR_KEEP (1 keeps the stores and
+#      the split chains after the replay)
 # Each landed or lone run also leaves scripts/netbench/stages.py's per-validator
 # stage accounting of its validators' logs (stages.txt, stages.json; VXLOG=1 and
 # TL_NETPROF=1 in ENV_A / ENV_B fill its verify and link columns).
@@ -77,6 +84,7 @@ set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); cd "$R"
 A=${1:?usage: ab.sh <ref a> <ref b>}; B=${2:?usage: ab.sh <ref a> <ref b>}
 WORK=${WORK:-$HOME/bench-box}; N=${N:-3}; MODES=${MODES:-landed replay}
+RR=${RR:-1}; RR_RETH=${RR_RETH:-$HOME/devnet/bin/tempo-1.19.0}; RR_KEEP=${RR_KEEP:-0}
 MIX=${MIX:-1 0 0 0 1}; VALID=${VALID:-240}
 NV=${VALIDATORS:-4}; RATE=${RATE:-60000}; SECS=${SECS:-60}; WARM=${WARM:-15}; SETTLE=${SETTLE:-10}
 START_S=${START_S:-120}; ACCOUNTS=${ACCOUNTS:-10000}; FIRST=${FIRST:-10}
@@ -166,6 +174,8 @@ landed() { # landed <arm> <round>
   blocks=$(echo "$ll" | sed -n 's/.* blocks=\([0-9]*\) .*/\1/p'); blocks=${blocks:-0}
   [ "$conf" = 0 ] && [ "$fail" = 0 ] && [ "$blocks" -gt 0 ] || v=0
   for d in "$NET"/run/v*/; do cp "$d/out" "$lg/$(basename "$d").log" 2> /dev/null || true; done
+  # validator 0's block store (JOURNAL.blocks: its finalized blocks), for the Rust replay below
+  if [ "$RR" = 1 ]; then st=$(ls "$NET"/data/v0-*.journal.blocks 2> /dev/null | head -n 1); [ -z "$st" ] || cp "$st" "$lg/v0.store"; fi
   # the same window as landed.sh's (its lo= and hi= heights)
   sw=$(echo "$ll" | sed -n 's/.* lo=\([0-9]*\) hi=\([0-9]*\).*/\1:\2/p')
   python3 scripts/netbench/stages.py ${sw:+--blocks $sw} --json "$lg/stages.json" "$lg" > "$lg/stages.txt" 2>&1 || true
@@ -205,5 +215,19 @@ for r in $(seq 0 $((N - 1))); do
     "$m" "$arm" "$r"
   done; done
 done
+# Rust 1.19.0 re-executes every landed and lone run's chain block by block
+# (scripts/verify/rust_replay.sh, RR_INIT=genesis from the run's localnet
+# genesis), after all runs so it never shares the box with one
+if [ "$RR" = 1 ]; then
+  for lg in "$O"/landed-* "$O"/lone-*; do
+    [ -d "$lg" ] || continue
+    case $lg in */lone-*) g=$WORK/localnet1/genesis.json;; *) g=$WORK/localnet/genesis.json;; esac
+    if [ ! -s "$lg/v0.store" ]; then echo "rr $(basename "$lg") no_store" | tee -a "$O/rr"; continue; fi
+    SD=$WORK/rr RETH=$RR_RETH RR_INIT=genesis bash scripts/verify/rust_replay.sh run "$lg/v0.store" "$g" "$lg/rr" > "$lg/rr.log" 2>&1
+    echo "rr $(basename "$lg") $(cat "$lg/rr/summary" 2> /dev/null || echo "failed: $(tail -n 1 "$lg/rr.log")")" | tee -a "$O/rr"
+    [ "$RR_KEEP" = 1 ] || rm -rf "$lg/rr/chain" "$lg/rr/files" "$lg/rr/chain.br" "$lg/v0.store"
+  done
+fi
 echo "== summary ($O)" | tee "$O/summary"
 awk -f scripts/bench-box/stats.awk "$RES" | tee -a "$O/summary"
+[ ! -s "$O/rr" ] || { echo "== Rust replay ($(grep -c ': all_ok' "$O/rr") of $(wc -l < "$O/rr") all_ok)"; cat "$O/rr"; } | tee -a "$O/summary"

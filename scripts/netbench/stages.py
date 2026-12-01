@@ -68,6 +68,9 @@ from breakdown import logs  # noqa: E402
 CH = ['votes', 'certs', 'resolver', 'blocks', 'fetch', 'dkg', 'gossip', 'other']
 ST = ['io', 'dec', 'hdr', 'body', 'snd', 'pre', 'exec', 'end', 'rroot', 'sroot', 'commit', 'snap']
 LOOP = 'loop ms poll ch0-7/handle ch0-7/wait/intake/idle/rest/all'
+# TL_BP_V=2's counters on the stat line (node/val_glue.tl vg_bp2_stats)
+BP2 = 'bp2 ids/full/miss/amb/built/ldbad/unused/c3skip/hello/stx'
+BP2K = BP2.split()[1].split('/')
 
 
 def grp(s, lab):
@@ -122,6 +125,7 @@ class V:
 
     def __init__(self, ls):
         self.P, self.vx, self.F, self.stat, self.mp, self.tip, self.xvb = {}, {}, {}, [], [], [], {}
+        self.bp2 = []
         for s in ls:
             if s.startswith('P ') and ' t=' in s:
                 p = s.split()
@@ -157,6 +161,9 @@ class V:
                 c = grp(s, 'cpu self/fw')
                 if len(p) > 2 and p[2].isdigit() and c:
                     self.tip.append((int(p[2]), c))
+                q = grp(s, BP2)
+                if len(p) > 2 and p[2].isdigit() and q and len(q) == len(BP2K):
+                    self.bp2.append((int(p[2]), q))
 
 
 def span(xs, lo, hi, key):
@@ -234,7 +241,16 @@ def analyse(Vs, lo, hi, txs_total=None, link_gbit=12.5):
                 link = dict(in_mbit=r2(mi, 1), out_mbit=r2(mo, 1), util=r2(max(mi, mo) / (link_gbit * 1000), 4),
                             out_by_ch={CH[i]: r2(bo[i] * 8 / dt / 1000, 1) for i in range(8) if bo[i]},
                             bytes_out_tx=r2(sum(bo) * scale / txs, 1) if txs else None,
-                            bytes_in_tx=r2(sum(bi) * scale / txs, 1) if txs else None)
+                            bytes_in_tx=r2(sum(bi) * scale / txs, 1) if txs else None,
+                            bytes_in_tx_by_ch={CH[i]: r2(bi[i] * scale / txs, 1) for i in range(8) if bi[i]} if txs else None,
+                            bytes_out_tx_by_ch={CH[i]: r2(bo[i] * scale / txs, 1) for i in range(8) if bo[i]} if txs else None)
+        # TL_BP_V=2's counters (on the tip line) over the window's heights
+        s3 = span(x.bp2, lo, hi, lambda e: e[0])
+        if s3:
+            q = sub(s3[1][1], s3[0][1])
+            r['bp2'] = dict(zip(BP2K, q))
+            # ids no mempool entry resolved (a miss, or two entries sharing it)
+            r['bp2']['unresolved'] = r2((q[2] + q[3]) / q[0], 5) if q[0] else None
             sa, sb = a.get('sync'), b.get('sync')
             if sa and sb and len(sa) > 1:
                 r['store_sync_us'] = sb[1] - sa[1]
@@ -352,6 +368,12 @@ def show(name, r):
         if l:
             p.append(f"link in/out {l['in_mbit']}/{l['out_mbit']} Mbit/s ({100 * l['util']:.2f}%), out by channel {l['out_by_ch']}, "
                      f"bytes a tx in/out {l['bytes_in_tx']}/{l['bytes_out_tx']}")
+            bt = l.get('bytes_in_tx_by_ch') or {}
+            if bt:
+                p.append(f"bytes a tx in: ch3 blocks {bt.get('blocks', 0)}, ch6 gossip and parts {bt.get('gossip', 0)}")
+        if x.get('bp2'):
+            q = x['bp2']
+            p.append(f"bp2 ids {q['ids']} unresolved {q['unresolved']} (miss {q['miss']}, amb {q['amb']}), blocks built {q['built']} unused {q['unused']}, ch3 skipped {q['c3skip']}")
         if c:
             p.append(f"consensus thread ms over {c['span_s']} s: handle {c['handle_ms']} wait {c['wait_ms']} intake {c['intake_ms']} idle {c['idle_ms']} rest {c['rest_ms']}")
         if x['rpc_cores'] is not None:

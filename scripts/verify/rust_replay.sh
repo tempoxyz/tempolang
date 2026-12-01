@@ -16,6 +16,8 @@
 #                genesis.json (load.sh regenesises its datadir copy onto it)
 #       OUT      a new directory: chain/ (blocks/<n>.rlp, index.tsv),
 #                import.log, result.json, summary
+#   RR_INIT=genesis bash scripts/verify/rust_replay.sh run STORE GENESIS OUT
+#                a bench-box devnet's chain from its localnet genesis (ab.sh)
 #   bash scripts/verify/rust_replay.sh base         the cached imported
 #                datadir for $DS and $RETH (below), made when missing
 #   bash scripts/verify/rust_replay.sh build-main [REF] [OUT]  tempo-reth from
@@ -36,7 +38,13 @@
 # RR_BLOCKS (unset: every block the chain holds from 1; N: blocks 1..N only,
 # the heights the run finalized, so blocks stored past it are not claimed; a
 # chain holding fewer than N replays what it holds and result.json's blocks
-# says how many).
+# says how many), RR_INIT (dump: the default above, the dataset's dump under
+# GENESIS by regenesis; genesis: a chain whose state is GENESIS's alloc alone,
+# such as a bench-box devnet's (scripts/bench-box/setup.sh's WORK/localnet):
+# the base is tempo-reth init --chain GENESIS, no dataset and no regenesis,
+# made once per binary and GENESIS as $SD/dd/rr-<RETH's sha256 16>-gen-
+# <GENESIS's sha256 16>). A CHAIN ending .br.zst or .br.gz (an AWS run's
+# chain export, scripts/netbench/aws.sh) is decompressed into OUT first.
 #
 # Prints and writes OUT/summary:
 #   rust_replay: <chain> blocks 1..N (T txs): Rust <version> accepted A of N:
@@ -57,6 +65,20 @@ log() { echo "rust_replay $(date -u +%H:%M:%S): $*" >&2; }
 die() { log "$*"; exit 1; }
 bin_id() { sha256sum "$RETH" | cut -c1-16; }
 base_dir() { echo "${RR_BASE:-$SD/dd/rr-$(bin_id)-$DS}"; }
+# RR_INIT=genesis: the base is GENESIS alone (init, no dump)
+make_gen_base() { # GENESIS
+  b=${RR_BASE:-$SD/dd/rr-$(bin_id)-gen-$(sha256sum < "$1" | cut -c1-16)}
+  [ -n "$(ls -A "$b" 2> /dev/null)" ] && [ -f "$b/.rr_ok" ] && { echo "$b"; return 0; }
+  [ -x "$RETH" ] || die "no tempo-reth at $RETH"
+  log "init $1 into $b with $("$RETH" --version | head -n 1)"
+  rm -rf "$b"; mkdir -p "$b"
+  "$RETH" init --chain "$1" --datadir "$b" > "$b.init.log" 2>&1 || { tail -5 "$b.init.log" >&2; die "init failed"; }
+  touch "$b/.rr_ok"; echo "$b"
+}
+hdr_hash() { # datadir spec height: Rust's hash of the header it holds there
+  "$RETH" db --datadir "$1" --chain "$2" --color never get static-file headers "$3" 2> /dev/null |
+    awk '/^BlockHash/ { f = 1; next } f && /0x/ { gsub(/[" ]/, ""); print; exit }'
+}
 
 make_base() {
   b=$(base_dir)
@@ -91,6 +113,10 @@ run)
   [ -s "$chain" ] || die "no chain $chain"; [ -s "$gen" ] || die "no genesis $gen"
   [ -x "$RETH" ] || die "no tempo-reth at $RETH"
   mkdir -p "$out"; t0=$(date +%s)
+  case $chain in
+    *.br.zst) zstd -q -d -c "$chain" > "$out/chain.br" || die "zstd -d $chain failed"; chain=$out/chain.br ;;
+    *.br.gz) gzip -d -c "$chain" > "$out/chain.br" || die "gzip -d $chain failed"; chain=$out/chain.br ;;
+  esac
   ver=$("$RETH" --version | sed -n 's/^Tempo Version: //p; s/^Commit SHA: /sha /p' | tr '\n' ' ' | sed 's/ $//')
   kind=--store; case $chain in *.br) kind=--br ;; esac
   rm -rf "$out/chain"
@@ -103,7 +129,7 @@ run)
   txs=$(awk -v n="$n" 'NR > 1 && $1 <= n { s += $10 } END { print s + 0 }' "$out/chain/index.tsv")
   p1=$(awk 'NR == 2 { print $3 }' "$out/chain/index.tsv")
   tip=$(awk -v n="$n" '$1 == n { print $2 }' "$out/chain/index.tsv")
-  b=$(make_base) || exit 1
+  if [ "${RR_INIT:-dump}" = genesis ]; then b=$(make_gen_base "$gen") || exit 1; else b=$(make_base) || exit 1; fi
   # Rust's block 0: regenesis onto GENESIS, as load.sh's Rust arm does. Its
   # header is GENESIS's own (state root over GENESIS's alloc). tempolang's
   # datadir builds block 0 over the init genesis's alloc with the synced
@@ -121,8 +147,12 @@ run)
     sed -n 's/.*new_genesis_hash=\(0x[0-9a-f]*\).*/\1/p' "$out/regenesis.log" | tail -n 1
   }
   dd=$out/dd; spec=$gen; block0=genesis
-  gh=$(regen "$gen") || exit 1; gh0=$gh
-  if [ "$gh" != "$p1" ] && [ "${RR_BLOCK0:-auto}" = auto ] && [ -f "$SD/$DS/genesis.json" ]; then
+  if [ "${RR_INIT:-dump}" = genesis ]; then
+    rm -rf "$dd"; cp -a "$b" "$dd"; rm -f "$dd/.rr_ok"
+    gh=$(hdr_hash "$dd" "$gen" 0); gh0=$gh
+    [ -n "$gh" ] || die "no block 0 in $dd"
+  else gh=$(regen "$gen") || exit 1; gh0=$gh; fi
+  if [ "$gh" != "$p1" ] && [ "${RR_INIT:-dump}" != genesis ] && [ "${RR_BLOCK0:-auto}" = auto ] && [ -f "$SD/$DS/genesis.json" ]; then
     vc=0xcccccccc00000000000000000000000000000001
     jq -c --arg a "$vc" '.alloc | with_entries(.key |= (ascii_downcase | if startswith("0x") then . else "0x" + . end)) | {($a): .[$a]}' "$gen" > "$out/merged.vc"
     jq -c --slurpfile v "$out/merged.vc" '.alloc | with_entries(.key |= (ascii_downcase | if startswith("0x") then . else "0x" + . end)) + $v[0]' "$SD/$DS/genesis.json" > "$out/merged.alloc"
@@ -163,10 +193,7 @@ run)
       acc=$(( last_ok * RR_CHUNK )); [ $acc -le "$n" ] || acc=$n
     else acc=$last_ok; fi
     # Rust's own hash of the last block it holds, against the chain's
-    if [ "$acc" -gt 0 ]; then
-      rtip=$("$RETH" db --datadir "$dd" --chain "$spec" --color never get static-file headers "$acc" 2> /dev/null |
-        awk '/^BlockHash/ { f = 1; next } f && /0x/ { gsub(/[" ]/, ""); print; exit }')
-    fi
+    if [ "$acc" -gt 0 ]; then rtip=$(hdr_hash "$dd" "$spec" "$acc"); fi
     if [ $rc = 0 ] && [ "$acc" = "$n" ] && [ "$rtip" = "$tip" ]; then ok=1
     elif [ $rc = 0 ] && [ "$acc" = "$n" ]; then
       bad=$n; field=block_hash; err="Rust hashes block $n $rtip, the chain $tip"
@@ -188,9 +215,9 @@ run)
   [ "${RR_KEEP:-0}" = 1 ] || rm -rf "$dd"
   wall=$(( $(date +%s) - t0 ))
   esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
-  printf '{"chain":"%s","blocks":%s,"txs":%s,"accepted":%s,"all_ok":%s,"first_bad":%s,"field":"%s","error":"%s","genesis_hash":"%s","block0":"%s","genesis_hash_of_GENESIS":"%s","block1_parent":"%s","rust_tip_hash":"%s","rust_version":"%s","chain_tip_hash":"%s","split_checks_ok":%s,"rr_chunk":%s,"wall_s":%s}\n' \
+  printf '{"chain":"%s","blocks":%s,"txs":%s,"accepted":%s,"all_ok":%s,"first_bad":%s,"field":"%s","error":"%s","genesis_hash":"%s","block0":"%s","genesis_hash_of_GENESIS":"%s","block1_parent":"%s","rust_tip_hash":"%s","rust_version":"%s","chain_tip_hash":"%s","split_checks_ok":%s,"rr_chunk":%s,"rr_init":"%s","wall_s":%s}\n' \
     "$(esc "$chain")" "$n" "$txs" "$acc" "$([ $ok = 1 ] && echo true || echo false)" "$bad" "$field" "$(esc "$err")" \
-    "$gh" "$block0" "$gh0" "$p1" "$rtip" "$(esc "$ver")" "$tip" "$([ $split_rc = 0 ] && echo true || echo false)" "${RR_CHUNK:-0}" "$wall" > "$out/result.json"
+    "$gh" "$block0" "$gh0" "$p1" "$rtip" "$(esc "$ver")" "$tip" "$([ $split_rc = 0 ] && echo true || echo false)" "${RR_CHUNK:-0}" "${RR_INIT:-dump}" "$wall" > "$out/result.json"
   if [ $ok = 1 ]; then s="all_ok"; else s="FIRST BAD block $bad ($field: $err)"; fi
   [ "$block0" != merged ] || s="$s; block 0 = GENESIS's header over the init alloc, not GENESIS's own (Rust's regenesis gives $gh0)"
   echo "rust_replay: $(basename "$chain") blocks 1..$n ($txs txs): Rust $ver accepted $acc of $n: $s ($wall s)" | tee "$out/summary"

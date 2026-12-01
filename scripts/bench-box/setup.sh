@@ -2,6 +2,7 @@
 # Prepares a fresh box (or Hand) for scripts/bench-box/ab.sh, once:
 #   - packages: build tools, jq, curl, git, util-linux (taskset), bc
 #   - ~/devnet/bin/tempo (the release the devnet's genesis tool matches),
+#     ~/devnet/bin/tempo-1.19.0 (ab.sh's Rust replay, RR=1),
 #     ~/devnet/bin/age (the tl validators decrypt their keys with it),
 #     cast (scripts/mixnet/fund.sh and blast.sh derive the mnemonic accounts)
 #   - WORK/localnet: a 4-validator generate-localnet (tempo-xtask built from
@@ -40,6 +41,12 @@ if [ ! -x "$HOME/devnet/bin/tempo" ]; then
   a=tempo-v$VERSION-x86_64-unknown-linux-gnu
   curl -sfL "https://github.com/tempoxyz/tempo/releases/download/tempo%2Fv$VERSION/$a.tar.gz" | tar -xz -C "$HOME/devnet/bin"
   mv "$HOME/devnet/bin/$a" "$HOME/devnet/bin/tempo"
+fi
+# Rust tempo 1.19.0, the reference ab.sh's Rust replay (RR=1) runs every landed chain through
+if [ ! -x "$HOME/devnet/bin/tempo-1.19.0" ]; then
+  a=tempo-v1.19.0-x86_64-unknown-linux-gnu; t=$(mktemp -d)
+  curl -sfL "https://github.com/tempoxyz/tempo/releases/download/tempo%2Fv1.19.0/$a.tar.gz" | tar -xz -C "$t"
+  mv "$t/$a" "$HOME/devnet/bin/tempo-1.19.0"; rm -rf "$t"
 fi
 if [ ! -x "$HOME/devnet/bin/age" ]; then
   t=$(mktemp -d); curl -sfL https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-linux-amd64.tar.gz | tar -xz -C "$t"

@@ -40,6 +40,19 @@
 #      TL_ARGS (node args for the tempolang arm only, e.g. "--tl.vxlog 1"), TL_ENV
 #      (TL_* knobs for the tempolang arm, comma-separated, e.g.
 #      "TL_XE_VERIFY=1,TL_NETPROF=1": scripts/harness/tempo's --tl.env)
+#
+# A/B of two tempolang arms on the same hosts (AB=1): one workflow run a round
+# with both phases tempolang, ROUNDS rounds, arm a the baseline phase in odd
+# rounds and the feature phase in even ones (the workflow always runs
+# baseline then feature), no Rust run. TL_REF_A / TL_REF_B (default TL_REF)
+# and TL_ENV_A / TL_ENV_B (each arm's --tl.env, added to TL_ARGS) set the
+# arms; each round's download is OUT/r<n>-ab, its phases' arms in
+# OUT/r<n>-ab.arms ("baseline-1 a" / "feature-1 b" or the reverse), e.g.
+#   AB=1 GO=1 IMPL=xe-d3 TL_ARGS="--tl.vxlog 1" TL_ENV_A=TL_NETPROF=1 #     TL_ENV_B=TL_NETPROF=1,TL_BP_V=2,TL_BP_CH3=0 SEND_ARGS="--max-pending 0" sh scripts/netbench/aws.sh
+# Each phase's chain is validator 0's export (cloud-artifacts/<region>/
+# validator-0/chain/<phase>.br.zst): scripts/netbench/aws_replay.sh has Rust
+# re-execute it block by block. ROUND_FROM (default 1) starts at that round,
+# so rounds can go out from separate invocations at once (ROUND_FROM=2 ROUNDS=2).
 # Needs gh logged in with workflow dispatch on that repository; nothing else
 # local: the workflow assumes its AWS role through OIDC and fetches a
 # tempoxyz/tempolang token through STS.
@@ -53,14 +66,24 @@ DURATION=${DURATION:-90}; ACCOUNTS=${ACCOUNTS:-1000}; MCR=${MCR:-2000}; PRESET=$
 HARDFORK=${HARDFORK:-T13}; PAIRS=${PAIRS:-1}
 TLA="${TL_ARGS:-}${TL_ENV:+ --tl.env $TL_ENV}"; TLA=${TLA# }
 OUT=${OUT:-results/netbench-$(date -u +%Y%m%dT%H%M%SZ)}
-case "$TL_REF" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;; *) TL_REF=$(git rev-parse --verify "origin/$TL_REF^{commit}" 2> /dev/null || echo "$TL_REF") ;; esac
-dispatch() { # name ref [node args [branch]]
-  name=$1; nargs=${3:-}; br=${4:-$BR}
-  set -- gh workflow run "$WF" -R "$R" --ref "$br" -f cloud=aws -f baseline="$2" -f feature="$2" \
+# Every ref goes out as a full 40-hex sha: the workflow resolves a short one
+# in a shallow clone, and when that fails it packs nothing and runs whatever
+# bundle sits at the empty-sha path (tempolang//<impl>/tempo), so a run of a
+# short sha measures an unknown build.
+full_sha() { # ref: its full sha, or exit
+  case $1 in *[!0-9a-f]*|'') x=$(git rev-parse --verify -q "origin/$1^{commit}" 2> /dev/null || git rev-parse --verify -q "$1^{commit}" 2> /dev/null) ;;
+    *) x=$(git rev-parse --verify -q "$1^{commit}" 2> /dev/null || echo "$1") ;; esac
+  case $x in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) echo "$x" ;;
+    *) echo "netbench: cannot resolve $1 to a full sha here (git fetch first)" >&2; exit 2 ;; esac
+}
+TL_REF=$(full_sha "$TL_REF") || exit 2
+dispatch() { # name ref [node args [branch [feature ref [feature node args]]]]
+  name=$1; nargs=${3:-}; br=${4:-$BR}; fref=${5:-$2}; fargs=${6-$nargs}
+  set -- gh workflow run "$WF" -R "$R" --ref "$br" -f cloud=aws -f baseline="$2" -f feature="$fref" \
     -f baseline-hardfork="$HARDFORK" -f feature-hardfork="$HARDFORK" -f preset="$PRESET" -f duration="$DURATION" \
     -f bloat="$BLOAT" -f validator-count="$VALIDATORS" -f regions="$REGIONS" -f tps="$TPS" -f accounts="$ACCOUNTS" \
     -f max-concurrent-requests="$MCR" -f run-pairs="$PAIRS" ${SEND_ARGS:+-f bench-args="$SEND_ARGS"} \
-    ${nargs:+-f baseline-args="$nargs" -f feature-args="$nargs"}
+    ${nargs:+-f baseline-args="$nargs"} ${fargs:+-f feature-args="$fargs"}
   if [ "${GO:-0}" != 1 ]; then echo "$*"; return 0; fi
   # the run's own URL from gh's answer: a time window also matches runs others dispatch meanwhile
   t0=$(date -u +%Y-%m-%dT%H:%M:%SZ); o=$("$@" 2>&1) || { echo "$o" >&2; return 1; }
@@ -80,6 +103,29 @@ dispatch() { # name ref [node args [branch]]
   gh run view "$id" -R "$R" --log > "$OUT/$name.log" 2>&1 || :
 }
 mkdir -p "$OUT"
+if [ "${AB:-0}" = 1 ]; then
+  ra=$(full_sha "${TL_REF_A:-$TL_REF}") || exit 2
+  rb=$(full_sha "${TL_REF_B:-$TL_REF}") || exit 2
+  aa="${TL_ARGS:-}${TL_ENV_A:+ --tl.env $TL_ENV_A}"; aa=${aa# }
+  ab="${TL_ARGS:-}${TL_ENV_B:+ --tl.env $TL_ENV_B}"; ab=${ab# }
+  echo "netbench: A/B a=tempolang:$IMPL@$ra ($aa) b=tempolang:$IMPL@$rb ($ab), $VALIDATORS validators in $REGIONS, bloat ${BLOAT} GiB, $TPS tx/s for ${DURATION} s, $ROUNDS rounds" | tee "$OUT/plan"
+  r=${ROUND_FROM:-1}
+  while [ $r -le "$ROUNDS" ]; do
+    if [ $((r % 2)) = 1 ]; then
+      printf 'baseline-1 a
+feature-1 b
+' > "$OUT/r$r-ab.arms"
+      dispatch "r$r-ab" "tempolang:$IMPL@$ra" "$aa" "$BR" "tempolang:$IMPL@$rb" "$ab"
+    else
+      printf 'baseline-1 b
+feature-1 a
+' > "$OUT/r$r-ab.arms"
+      dispatch "r$r-ab" "tempolang:$IMPL@$rb" "$ab" "$BR" "tempolang:$IMPL@$ra" "$aa"
+    fi
+    r=$((r + 1))
+  done
+  exit 0
+fi
 echo "netbench: $IMPL tempolang:$IMPL@$TL_REF${TLA:+ ($TLA)} vs Rust $RUST_REF, $VALIDATORS validators in $REGIONS, bloat ${BLOAT} GiB, $TPS tx/s for ${DURATION} s, $ROUNDS rounds" | tee "$OUT/plan"
 if [ "$SMOKE" = 1 ]; then ROUNDS=0; dispatch "smoke-$IMPL" "tempolang:$IMPL@$TL_REF" "$TLA"; fi
 r=1
