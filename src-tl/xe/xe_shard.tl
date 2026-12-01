@@ -269,6 +269,9 @@ fn xsd_fork() -> u64 {
     if xsd_up != 3 || xsd_live != XsdLive.Down {
         return 0;
     }
+    if XSV_ADM == 1 && xm_len(XM_R_RECS) >= XSD_ASLB {
+        xy_add_slab(xsd_aslab());    // the workers read admission's records in place (xe_par.tl xy_rec)
+    }
     if xsd_open(xsd_p) != 1 {
         return 0;
     }
