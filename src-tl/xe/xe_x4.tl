@@ -83,6 +83,8 @@ const X4_C_ZN = 528;               // Z: receipts it built for the answer
 const X4_C_BT = 536;               // Z: the transactions list's items, bytes (with X4_C_BODY)
 const X4_C_BLH = 544;              // Z: the list's RLP header, bytes (in front of X4_BODY)
 const X4_C_BOK = 552;              // Z: the block serial whose list x4_bb holds (0: none)
+const X4_C_KDONE = 560;            // Z: the last request whose kept receipts' buffers it is done with (hot log lists written, general receipts read), before its roots
+const X4_KSPIN = 65536;            // L: x4_kown's pause polls for KDONE before it sleeps on DONE
 const X4_C_RR = 576;               // Z: the receipts root (32 bytes)
 const X4_C_TR = 640;               // Z: the transactions root (32 bytes, with X4_C_TXR)
 const X4_C_BL = 768;               // Z: the hot receipts' bloom (256 bytes)
@@ -189,8 +191,12 @@ var x4_abok: [u64; 2];
 var x4_arr: [u8; 64];              // its receipts root, transactions root and hot bloom
 var x4_atr: [u8; 64];
 var x4_abl: [u8; 512];
-var x4_l_dwus: u64;                // us L waited for a deferred answer (x4_ans) in this proposal
+var x4_l_dwus: u64;                // us L waited for a deferred answer (x4_ans, x4_drain) in this proposal
 var x4_n_dwus: u64;
+var x4_n_kw: u64;                  // x4_kown's waits for KDONE
+var x4_zq: u64;                    // Z: the request it serves (x4_zmain's)
+var x4_rxb: u64;                   // the block serial whose kept receipts wait for Z's hot log lists (x4_rx_defer), 0 none
+var x4_n_drw: u64;                 // x4_drain's waits (Z still on the block before)
 var x4_n_dkeep: u64;               // deferred answers kept
 
 // The shared region (X4_SHT bytes, mapped once before Z's fork): Z's
@@ -710,23 +716,101 @@ fn x4_ans_ok(q: u64) -> u64 {
     }
     return 1;
 }
-// Z's hot receipts' log lists written for the block of the last HOT post
-// (its answer, or a later one, given): before node/voter.tl vt_rx_save
-// copies imp_kept_logs at a provisional seal, which takes no root.
-fn x4_logs_wait() -> u64 {
-    if x4_seq == 0 {
+// The kept receipts of a block built with deferred roots (its provisional
+// seal, src-tl/xe/xe_pp.tl, waits for no answer): when Z has not answered
+// the last post, the hot segment's log lists (the first x4_used bytes of
+// imp_kept_logs, Z's) are copied later (node/voter.tl vt_rx_dhu,
+// vt_rx_fill): the length of that part, set before vt_rx_save, else 0.
+fn x4_rx_defer() -> u64 {
+    x4_rxb = 0;
+    if x4_seq == 0 || x4_used == 0 || x4_kept_done() == 1 {
         return 0;
     }
-    let d = x4_rd(X4_C_DONE);
-    if d == x4_seq || (x4_dseq != 0 && d == x4_dseq) {
+    x4_rxb = x4_blk;
+    vt_rx_dhu = x4_used;
+    return x4_used;
+}
+// The pending kept receipts' hot log lists copied once Z answered their
+// block's last post (it is still the page's last: x4_drain runs before
+// the next post and before anything writes imp_kept_logs), else dropped
+// (Z refused it: the block is not sealed with its answer).
+fn x4_rx_fill() -> u64 {
+    let b = x4_rxb;
+    if b == 0 {
         return 0;
     }
-    if x4_dseq != 0 && x4_dseq == x4_seq {
-        // (the FIN followed the HOT: Z answers the latest post)
-        x4_ans(x4_dblk);
+    if x4_seq != 0 && x4_blk == b && x4_kept_done() == 0 {
+        return 0;                    // (Z still on it)
+    }
+    x4_rxb = 0;
+    if x4_seq == 0 || x4_blk != b || x4_rd(X4_C_ERR) != 0 {
+        vt_rx_pe = 0;
         return 0;
     }
-    x4_wait(x4_seq);
+    return vt_rx_fill(imp_kept_logs_m());
+}
+// 1 when Z is done with the kept receipts' buffers for the last post: it
+// answered it, or said so (X4_C_KDONE) before its roots.
+fn x4_kept_done() -> u64 {
+    if x4_rd(X4_C_DONE) == x4_seq || x4_rd(X4_C_KDONE) == x4_seq {
+        return 1;
+    }
+    return 0;
+}
+// node/voter.tl vt_fin_ovl's start (the finalization's vt_rx_load copies a
+// finalized block's receipts back into imp_kept and imp_kept_logs) and an
+// import's (xe_nb.tl xe_block_begin), outside this build's own hot
+// segment: until Z is done with those buffers for its last post (KDONE:
+// it built the hot log lists and read the general receipts; its roots,
+// the transactions root and the list may still be running), then the
+// pending kept receipts filled. The wait counts in x4_l_dwus.
+fn x4_kown() -> u64 {
+    if xe_x4 == 0 || x4_started == 0 || x4_pid == 0 || x4_seq == 0 || x4_on == 1 {
+        return 0;
+    }
+    if x4_kept_done() == 0 {
+        let tw = imp_now_us();
+        let it = 0;
+        while it < X4_KSPIN && x4_kept_done() == 0 fuel X4_KSPIN {
+            xo_pause();
+            it = it + 1;
+        }
+        if x4_kept_done() == 0 {
+            x4_wait(x4_seq);
+        }
+        let dw = wsub(imp_now_us(), tw);
+        x4_l_dwus = wadd(x4_l_dwus, dw);
+        x4_n_dwus = wadd(x4_n_dwus, dw);
+        x4_n_kw = wadd(x4_n_kw, 1);
+    }
+    x4_rx_fill();
+    return 0;
+}
+fn xe_kept_own() -> u64 {
+    return x4_kown();
+}
+// Before L's next block writes Z's kept receipts' buffers (its hot
+// segment, xe_x3.tl ahead of x4_hot): Z's answer to the last post waited for and
+// kept (TL_PIPE's deferred answer, x4_keep_ans), then the pending kept
+// receipts filled (x4_rx_fill). With TL_PIPE=1 this is where L meets Z
+// for block N: after N + 1's selection and hot segment ran, not at N's
+// provisional seal. Its wait counts in x4_l_dwus.
+// Not while this build's own hot segment is Z's (x4_on: from its HOT post
+// to x4_fin), whose general receipts the import writes past Z's.
+fn x4_drain() -> u64 {
+    if xe_x4 == 0 || x4_started == 0 || x4_pid == 0 || x4_seq == 0 || x4_on == 1 {
+        return 0;
+    }
+    if x4_rd(X4_C_DONE) != x4_seq {
+        let tw = imp_now_us();
+        x4_wait(x4_seq);
+        let dw = wsub(imp_now_us(), tw);
+        x4_l_dwus = wadd(x4_l_dwus, dw);
+        x4_n_dwus = wadd(x4_n_dwus, dw);
+        x4_n_drw = wadd(x4_n_drw, 1);
+    }
+    x4_keep_ans();
+    x4_rx_fill();
     return 0;
 }
 // Entry blk's receipts root into rr32, its hot bloom ORed into bl (256
@@ -1320,6 +1404,9 @@ fn x4_zlist(bo: u64, blk: u64) -> u64 {
         x4_zblk = blk;
         x4_zh = h;
         x4_zoff = o;
+        if (op & X4_OP_FIN) == 0 {
+            x4_wr(X4_C_KDONE, x4_zq);    // its hot log lists written: the kept buffers are L's again
+        }
     }
     if e == 0 && (op & X4_OP_FIN) != 0 {
         if x4_zblk != blk || x4_zh != h {
@@ -1381,6 +1468,9 @@ fn x4_zlist(bo: u64, blk: u64) -> u64 {
             }
             k = k + 1;
         }
+        // the general receipts read and the hot log lists written: the
+        // kept buffers are L's again (x4_kown), before the roots
+        x4_wr(X4_C_KDONE, x4_zq);
         if e == 0 {
             if xsl_root(n, x4_c32(X4_C_RR)) != 0 {
                 e = X4_E_ROOT;
@@ -1470,6 +1560,7 @@ fn x4_zmain(ppid: u64) -> u64 {
             if q2 == X4_STOP {
                 xo_exit(0);
             }
+            x4_zq = q2;
             x4_zserve();
             store64(mem_sl(sh, X4_SHB, X4_C_DONE, 8), q2);
             xo_wake(mem_sl(sh, X4_SHB, X4_C_DONE, 8), 1);

@@ -2937,6 +2937,7 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
     if xe_x4 == 1 {
         // TL_XE=4: the hot segment's receipts to the sealer (xe_x4.tl)
         let t4 = imp_now_us();
+        x4_drain();                  // Z's answer to the block before kept, before this block's rows
         x4_hot(h, xpp_n);
         x3_l_t2 = imp_now_us();
         x3_l_rus = wsub(wsub(x3_l_t2, t4), x4_l_once);

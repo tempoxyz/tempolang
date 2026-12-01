@@ -30,6 +30,7 @@
 // node/voter.tl: a block finalized (its digest); xe_pipe.tl's frees the refs of
 // xe's sealed block with that digest
 @total @span(d32, 32) fn xe_fin_note(d32: u64) -> u64 { return 0; }
+@total fn xe_kept_own() -> u64 { return 0; }
 // node/voter.tl: a finalized block's kept hashes from xe's records (xe_pipe.tl); none here
 @total @span(d32, 32) fn xe_fin_hx(d32: u64) -> u64 { return 0; }
 // node/val_glue.tl node_start's startup call: xe's buffers mapped before the

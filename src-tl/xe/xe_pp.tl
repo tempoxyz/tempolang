@@ -511,9 +511,12 @@ var xpb_pp: [u8; 32];
     xpb_x3_sealed(1, out);               // the cache reflects it, as d'
     let k = xpb_kept();
     xe_fin_keep(k, out, parent, num);
-    // the kept receipts' hot log lists are Z's (pp_post's vt_rx_save next)
+    // the kept receipts' hot log lists are Z's: pp_post's vt_rx_save next
+    // copies the rest now and leaves them to x4_drain (N + 1's hot segment,
+    // or an import's start) or to this block's real seal, so the
+    // provisional seal waits for no answer of Z
     if xpb_zb[q] != 0 && VT_RX == 1 && vt_wants_receipts() == 1 {
-        x4_logs_wait();
+        x4_rx_defer();
     }
     xpp_l_seal = wsub(imp_now_us(), t0);
     xpb_n_pseal = wadd(xpb_n_pseal, 1);
@@ -543,6 +546,7 @@ var xpb_pp: [u8; 32];
         if x4_ans(zb) != 1 {
             return 1;
         }
+        x4_rx_fill();                    // its kept receipts' hot log lists, when no block followed it yet
         let zt = x4_ans_roots(zb, rr32, bloom, txr32);
         if zt == 0 || x4_ans_list(zb, xpp_n) == 0 {
             if xpp_txroot() != 0 {
@@ -646,6 +650,7 @@ var xpb_pp: [u8; 32];
     // its kept receipts forgotten: a block built again on the same parent,
     // timestamp and gas has the same provisional digest, and its real seal
     // renames what it keeps (node/pipe.tl pp_rx_rename)
+    vt_rx_unfill(d32);
     let e = 0;
     while e < VT_RXN fuel VT_RXN {
         if vt_rx_ok[e] == 1 && mem_eq(bufaddr(vt_rx_dig) + 32 * e, d32, 32) == 1 {
@@ -783,6 +788,9 @@ var xpb_w12: [u8; 16] = "xpb_back";
 var xpb_w13: [u8; 16] = "x4_dkeep";
 var xpb_w14: [u8; 16] = "x4_dwus";
 var xpb_w15: [u8; 16] = "xpb_bad";
+var xpb_w16: [u8; 16] = "x4_drw";
+var xpb_w17: [u8; 16] = "vt_rxfill";
+var xpb_w18: [u8; 16] = "x4_kw";
 fn xe_pp_result() -> u64 {
     if xe_pp_want() == 0 {
         return 0;
@@ -803,5 +811,8 @@ fn xe_pp_result() -> u64 {
     xpb_kv(bufaddr(xpb_w13), x4_n_dkeep);
     xpb_kv(bufaddr(xpb_w14), x4_n_dwus);
     xpb_kv(bufaddr(xpb_w15), xpb_n_bad);
+    xpb_kv(bufaddr(xpb_w16), x4_n_drw);
+    xpb_kv(bufaddr(xpb_w17), vt_n_rxfill);
+    xpb_kv(bufaddr(xpb_w18), x4_n_kw);
     return 0;
 }

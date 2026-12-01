@@ -117,6 +117,29 @@ flowchart LR
    the chains byte for byte. The builder runs its blocks back to back, so r3's share of L there is small
    next to the bench box's 24-26%; the box's rows are scripts/engine/xe_pp_ab.sh's (TL_XE=4 /
    TL_XE_RSEAL=1 / TL_XE_RSEAL=1 TL_PIPE=1, N=3 interleaved, the clock gate, every row verified).
+   **The provisional seal waits for nothing (step 3's rework).** On the box (7b417797e, TL_XE=4
+   TL_XE_RSEAL=1, TL_PIPE=1 against TL_PIPE=0, N=3) L's r3 wait went to 0 but landed tx/s moved +0.7%
+   (150k), +2.2% (250k) and -6.6% (400k, two-box): the provisional seals cost 0.84-1.41 us/tx, of it a
+   wait for Z of 0.6-1.0 us/tx. The cause: with the RPC on, pp_post's vt_rx_save copies the block's kept
+   receipts, whose hot log lists Z writes, so the provisional seal waited for Z's whole answer to the
+   block's FIN (x4_logs_wait, through x4_ans) right after the block's build: Z's receipts root,
+   transactions root and list overlapped nothing. The rework:
+   - the provisional seal saves the kept receipts but the hot log lists (node/voter.tl vt_rx_dhu: the
+     senders, the rows and the general segment's logs, all L's) and leaves the entry pending;
+     vt_rx_fill copies the hot log lists once Z wrote them (x4_rx_defer, x4_rx_fill);
+   - Z says when it is done with the kept receipts' buffers (X4_C_KDONE: its hot log lists written and
+     the general receipts read), before its roots, the transactions root and the list;
+   - whatever writes those buffers first waits for that word, not for the answer, and fills the
+     pending entry: the finalization's vt_rx_load (node/voter.tl vt_fin_ovl's xe_kept_own) and any
+     import (xe_nb.tl xe_block_begin), through x4_kown; the next block's hot segment waits for the
+     answer itself, as before (x4_drain, ahead of x4_hot), and the real seal fills the entry when no
+     block followed (xe_pp_roots);
+   - a dropped block's pending entry is dropped (vt_rx_unfill), so its receipts come from executing it
+     again, as before.
+   So Z's roots for block N run while L finishes N's post, returns, finalizes N - 1 and selects and
+   executes N + 1's hot segment, and the real seal of N finds Z's answer kept. The waits that are
+   left are in pp_zw_us (x4_l_dwus: x4_kown's for KDONE, x4_drain's for the answer, x4_ans's) and
+   counted in RESULT x4_kw and x4_drw.
    The design's text as written before it was built follows.
 
    The design: xe plugs into pipe.tl's build-provider hook (xe_pp_build, W3's) as

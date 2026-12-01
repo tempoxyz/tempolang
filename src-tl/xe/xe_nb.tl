@@ -480,6 +480,7 @@ fn xe_init() -> u64 {
 // the call, fee and nonce steps are unchanged.
 @span(env, BE_SIZE) fn xe_block_begin(t0: u64, n: u64, env: u64, ok: u64) -> u64 {
     xe_init();                       // the node calls no xe_init of its own: TL_XE is read here on first use
+    x4_kown();                       // TL_XE=4: this import's kept receipts in buffers Z does not use (xe_x4.tl)
     xe_act = 0;
     xe_in = 0;
     xe_wrote = 0;

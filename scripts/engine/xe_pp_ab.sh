@@ -24,13 +24,29 @@
 # L's CPU (loadprof/breakdown.py serial_us_tx) and L's on-CPU / r3 roots
 # wait / idle split from psamp's serial-thread samples (serial_states). The
 # r3 wait is what step 3 removes from L.
+# AB=1: only the two arms of the pipeline's A/B, r (A: TL_XE=4
+# TL_XE_RSEAL=1, TL_PIPE unset) and p (B: the same with TL_PIPE=1), as
+# w1 r1 p1 r2 p2 r3 p3. XE3=1 adds TL_XE=3's pair after each round's, t
+# (TL_XE=3) and q (TL_XE=3 TL_PIPE=1: the same pipeline, the receipts root
+# on L). EXTRA: VAR=value words appended to every arm's environment. The
+# load is xe_box.sh run's (TPS; for txgen on a second box scripts/storage/load.sh's
+# TXGEN_SSH, TXGEN_NODE_HOST, TXGEN_* and LOAD_ACCOUNTS, from the environment), e.g.
+#   AB=1 TPS=150000 sudo -E bash scripts/engine/xe_pp_ab.sh run B pp150
+#   AB=1 TPS=400000 TXGEN_SSH=<user@txgen box> TXGEN_NODE_HOST=<this box> TXGEN_PIPES=8 \
+#     TXGEN_CPUS=0-47 LOAD_ACCOUNTS=625 sudo -E bash scripts/engine/xe_pp_ab.sh run B pp400
+#   AB=1 bash scripts/engine/xe_pp_ab.sh show pp150 B      (the same AB and XE3 as run's)
 set -eu
 cmd=${1:-}; shift || true
 SD=${SD:-/data/storage}
 B=${1:-$SD/bundle-xe-pp}
 P=${2:-pp}
-ENV="TL_XE=4 TL_XE_SRC=1 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_PAR=0 TL_WARM_BUILD=0 TL_BS_W=1 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000"
+ENV="TL_XE=4 TL_XE_SRC=1 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_PAR=0 TL_WARM_BUILD=0 TL_BS_W=1 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000${EXTRA:+ $EXTRA}"
+ENV3=$(echo "$ENV" | sed 's/TL_XE=4/TL_XE=3/')
 ARMS="b1 r1 p1 b2 r2 p2 b3 r3 p3"
+if [ "${AB:-0}" = 1 ]; then
+  ARMS=""
+  for i in 1 2 3; do ARMS="$ARMS r$i p$i"; [ "${XE3:-0}" = 1 ] && ARMS="$ARMS t$i q$i"; done
+fi
 case $cmd in
   pack)
     [ "${PIPE_PROPOSE:-0}" = 1 ] || { echo "xe_pp_ab: pack: PIPE_PROPOSE=1 (the bundle links node/pipe.tl and xe's provider)" >&2; exit 2; }
@@ -42,6 +58,8 @@ case $cmd in
       case $arm in
         b*) e="$ENV" ;;
         r*) e="$ENV TL_XE_RSEAL=1" ;;
+        t*) e="$ENV3" ;;
+        q*) e="$ENV3 TL_PIPE=1" ;;
         *) e="$ENV TL_XE_RSEAL=1 TL_PIPE=1" ;;
       esac
       # shellcheck disable=SC2086

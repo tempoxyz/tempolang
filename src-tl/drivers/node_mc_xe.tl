@@ -30,6 +30,7 @@
 @total fn xe_vfy_end(e: u64) -> u64 { return 0; }
 @total @span(out, 32) fn xe_rroot(out: u64) -> u64 { return 0; }
 @total @span(d32, 32) fn xe_fin_note(d32: u64) -> u64 { return 0; }
+@total fn xe_kept_own() -> u64 { return 0; }
 @total @span(d32, 32) fn xe_fin_hx(d32: u64) -> u64 { return 0; }
 
 // xe_pipe.tl's proposal: the plain build

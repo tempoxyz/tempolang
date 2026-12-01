@@ -2563,6 +2563,15 @@ var vt_rx_reached: [u64; 4];
 var vt_rx_next: u64;
 var vt_n_rxsave: u64;
 var vt_n_rxhit: u64;
+// A builder whose first log bytes are still being written by another
+// process (xe's sealer Z writes the hot segment's log lists: src-tl/xe/xe_x4.tl)
+// sets vt_rx_dhu to their length before vt_rx_save: the save copies the
+// rest and leaves the entry pending (not ok), and vt_rx_fill copies those
+// bytes once their writer is done, before imp_kept_logs is written again.
+var vt_rx_dhu: u64;
+var vt_rx_pe: u64;                 // the pending entry + 1, 0 none
+var vt_rx_phu: u64;                // its log bytes vt_rx_fill copies (from imp_kept_logs' start)
+var vt_n_rxfill: u64;
 
 // An entry's mapping: the most a block keeps (n * 64 + u + 8 with n <=
 // IMP_MAX_TX, u <= IMP_KEPT_CAP: 2 * IMP_KEPT_REC + IMP_KEPT_CAP + 8),
@@ -2583,6 +2592,9 @@ const VT_RXCAP = 71303176;
 }
 
 fn vt_rx_save(d32: u64, reached: u64) -> u64 {
+    let hu = vt_rx_dhu;
+    vt_rx_dhu = 0;
+    vt_rx_pe = 0;
     if VT_RX == 0 || vt_wants_receipts() == 0 || imp_kept_over == 1 || imp_exec_reached < 2 {
         return 0;
     }
@@ -2600,16 +2612,63 @@ fn vt_rx_save(d32: u64, reached: u64) -> u64 {
     let k = n * 32;
     vt_copy(vtx_rxm(e, 0, k), imp_senders_m(), IMP_KEPT_REC, k);
     vt_copy(vtx_rxm(e, k, k), imp_kept_m(), IMP_KEPT_REC, k);
-    vt_copy(vtx_rxm(e, n * 64, u), imp_kept_logs_m(), IMP_KEPT_CAP, u);
+    if hu > 0 && hu <= u {
+        let m = u - hu;
+        let o = n * 64 + hu;
+        vt_copy(vtx_rxm(e, o, m), mem_sl(imp_kept_logs_m(), IMP_KEPT_CAP, hu, m), m, m);
+    } else {
+        hu = 0;
+        vt_copy(vtx_rxm(e, n * 64, u), imp_kept_logs_m(), IMP_KEPT_CAP, u);
+    }
     mem_copy(bufaddr(vt_rx_dig) + 32 * e, d32, 32);
     vt_rx_num[e] = imp_kept_num;
     vt_rx_n[e] = n;
     vt_rx_used[e] = u;
     vt_rx_reached[e] = reached;
-    vt_rx_ok[e] = 1;
     vt_rx_next = (e + 1) % VT_RXN;
     vt_n_rxsave = wadd(vt_n_rxsave, 1);
+    if hu > 0 {
+        vt_rx_pe = e + 1;
+        vt_rx_phu = hu;
+        return 1;
+    }
+    vt_rx_ok[e] = 1;
     return 1;
+}
+
+// The pending entry's first log bytes (vt_rx_dhu's) from src, the kept
+// logs buffer the block was executed into, which still holds them: the
+// entry ok. Its caller knows their writer is done and nothing else wrote
+// that buffer since the save. 1 when filled.
+@span(src, IMP_KEPT_CAP) fn vt_rx_fill(src: u64) -> u64 {
+    let p = vt_rx_pe;
+    vt_rx_pe = 0;
+    if p == 0 || p > VT_RXN {
+        return 0;
+    }
+    let e = p - 1;
+    let n = vt_rx_n[e];
+    let hu = vt_rx_phu;
+    if n > IMP_MAX_TX || hu > vt_rx_used[e] || hu > IMP_KEPT_CAP {
+        return 0;
+    }
+    vt_copy(vtx_rxm(e, n * 64, hu), src, IMP_KEPT_CAP, hu);
+    vt_rx_ok[e] = 1;
+    vt_n_rxfill = wadd(vt_n_rxfill, 1);
+    return 1;
+}
+
+// The pending entry dropped (never ok: its block is executed again for
+// its receipts), when it is block d32's, or any with d32 0.
+@span(d32, 32) fn vt_rx_unfill(d32: u64) -> u64 {
+    let p = vt_rx_pe;
+    if p == 0 || p > VT_RXN {
+        return 0;
+    }
+    if mem_eq(bufaddr(vt_rx_dig) + 32 * (p - 1), d32, 32) == 1 {
+        vt_rx_pe = 0;
+    }
+    return 0;
 }
 
 // A forked build's receipts for the validator (node/propose.tl
@@ -2715,6 +2774,7 @@ var vt_rxh: [u8; 24];
         px_exit(70);
         return 0;
     }
+    xe_kept_own();                   // xe's sealer done with the kept receipts' buffers, or other ones (src-tl/xe/xe_x4.tl; a no-op without xe)
     let e = vt_at(n, 0, 0);
     let rx = vt_wants_receipts();
     let i = 0;
