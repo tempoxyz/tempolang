@@ -18,10 +18,13 @@
 // the changed chunks are read from their pages (checked; 4 unchecked).
 // CANARY 62: the child's delta omits a page it freed (the check must find
 // it: vbad > 0, every slot still read back right).
+// TL_V2_NRUN=1 (store/v2.tl v2nr_, with TL_V2_NRUN_CHECK): the run owner,
+// at the create and each open, is the owner with the most slots (dx_pick).
 // Prints "v2_dx adopts=A delta=D whole=W reread=R chunks=C rebuilt=B
-// ad_us=U reads=N fail=F ... vbad=V" (B: chunks rebuilt from the child's
-// ops; R: read again from their pages; V: delta adoptions the check found
-// wrong).
+// ad_us=U reads=N fail=F ... vbad=V nr_runs=X nr_whole=Y nr_keep=Z" (B:
+// chunks rebuilt from the child's ops; R: read again from their pages; V:
+// delta adoptions the check found wrong; X, Y, Z: the owner's runs
+// rewritten, rewritten whole and pages kept, store/v2_nrun.tl v2nr_stat).
 
 const DX_NV = 16777216;
 var dx_ver: [u8; 16777216];        // owner * slots + slot: 0 absent, else the value's version
@@ -38,18 +41,19 @@ var dx_out: [u8; 32];
 var dx_z: [u8; 32];
 var dx_one: [u8; 32];
 
-var dx_words: [u8; 192] = "v2_dx adopts=| delta=| whole=| reread=| chunks=| ad_us=| reads=| fail=| rebuilt=| chain_us=| parse_us=| free_us=| meta_pages=| vbad=|";
+var dx_hk: [u8; 32];
+var dx_words: [u8; 256] = "v2_dx adopts=| delta=| whole=| reread=| chunks=| ad_us=| reads=| fail=| rebuilt=| chain_us=| parse_us=| free_us=| meta_pages=| vbad=| nr_runs=| nr_whole=| nr_keep=|";
 
 fn dx_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 192 && w < k fuel 192 {
+    while i < 256 && w < k fuel 256 {
         if dx_words[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 192 && dx_words[i] != '|' && dx_words[i] != 0 fuel 192 {
+    while i < 256 && dx_words[i] != '|' && dx_words[i] != 0 fuel 256 {
         put(dx_words[i]);
         i = i + 1;
     }
@@ -177,6 +181,36 @@ fn dx_check_all() -> u64 {
     return 0;
 }
 
+// TL_V2_NRUN (store/v2.tl v2nr_), before the create and each open: the
+// run owner is the owner with the most slots in the model (owner 0 when
+// none has any), as store/drivers/v2_dst.tl picks it.
+fn dx_pick() -> u64 {
+    let mode = v2nr_env_mode();
+    if mode == 0 {
+        return 0;
+    }
+    let best = 0;
+    let bn = 0;
+    let o = 0;
+    while o < dx_no && o < 1024 fuel 1024 {
+        let n = 0;
+        let s = 0;
+        while s < dx_ns && s < DX_NV fuel DX_NV {
+            if dx_getv(o, s) != 0 {
+                n = n + 1;
+            }
+            s = s + 1;
+        }
+        if n > bn {
+            bn = n;
+            best = o;
+        }
+        o = o + 1;
+    }
+    st_keccak256(dx_mkaddr(best), 20, bufaddr(dx_hk));
+    return v2nr_config(bufaddr(dx_hk), mode);
+}
+
 fn dx_fin(b: u64) -> u64 {
     let rc = v2_finalize(b);
     dx_ok(rc == 0, 30);
@@ -241,6 +275,7 @@ fn main() -> u64 {
     }
     dx_path[pn] = 0;
     let path = bufaddr(dx_path);
+    dx_pick();
     dx_ok(v2w_create(path, 0) == 0, 31);
     // the accounts, then every slot, 20,000 a block
     let b = 1;
@@ -307,6 +342,7 @@ fn main() -> u64 {
     let us = wsub(v2m_stat(10), us0);
     dx_check_all();
     dx_ok(v2w_close() == 0, 32);
+    dx_pick();
     dx_ok(v2w_open(path) == 0, 33);
     dx_check_all();
     let j2 = 0;
@@ -319,6 +355,7 @@ fn main() -> u64 {
         return rc3;
     }
     dx_ok(v2w_close() == 0, 34);
+    dx_pick();
     dx_ok(v2w_open(path) == 0, 35);
     dx_check_all();
     dx_ok(v2w_close() == 0, 36);
@@ -355,6 +392,12 @@ fn main() -> u64 {
     put_num(dx_fail);
     dx_word(13);
     put_num(v2m_stat(22));
+    dx_word(14);
+    put_num(v2nr_stat(0));
+    dx_word(15);
+    put_num(v2nr_stat(18));
+    dx_word(16);
+    put_num(v2nr_stat(17));
     put(10);
     flush();
     if dx_fail != 0 {

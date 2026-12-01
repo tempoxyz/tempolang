@@ -13,7 +13,11 @@
 # mode D on a file (tries promoted and deepened after a fork), checked the
 # same way. The canary (62: the export omits a page the child freed) must
 # be found by the check (vbad > 0: those adoptions read whole instead) with
-# every slot still read back right (fail=0).
+# every slot still read back right (fail=0). The driver's arms run with
+# the owner run off (TL_V2_NRUN=0) and packed (TL_V2_NRUN=1, store/v2.tl
+# v2nr_: the run owner is the owner with the most slots, and every page
+# the run rewrite writes is decoded back, TL_V2_NRUN_CHECK=1); packed, some
+# runs must be rewritten (nr_runs > 0).
 # Usage: sh tests/store/v2_dx.sh [SEEDS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -29,20 +33,29 @@ val() { echo "$1" | sed -n "s/.* $2=\([0-9]*\).*/\1/p"; }
 s=1
 while [ $s -le $SEEDS ]; do
     # arm 0: the child's index ops applied; arm 3: its record ignored, the
-    # changed chunks read from their pages
-    for arm in 0 3; do
-        rm -rf "$T/d"; mkdir -p "$T/d"
-        out=$(cd "$T/d" && "$T/v2dx" state.v2 $s 8 60000 48 20 4 $arm 2>&1); rc=$?
-        last=$(echo "$out" | tail -n 1)
-        echo "v2_dx seed $s arm $arm: $last"
-        d=$(val "$last" delta); w=$(val "$last" whole); rr=$(val "$last" reread); rb=$(val "$last" rebuilt); ch=$(val "$last" chunks)
-        case "$last" in
-            *" fail=0"*) [ $rc -eq 0 ] || { echo "v2_dx FAIL seed $s arm $arm rc=$rc"; fail=1; } ;;
-            *) echo "v2_dx FAIL seed $s arm $arm rc=$rc: $(echo "$out" | head -n 3 | tr '\n' ' ')"; fail=1 ;;
-        esac
-        [ "${d:-0}" -gt 0 ] && [ "${w:-1}" -eq 0 ] || { echo "v2_dx FAIL seed $s arm $arm: delta=$d whole=$w (every adoption must take the delta)"; fail=1; }
-        if [ $arm = 0 ]; then n=${rb:-0}; z=${rr:-1}; else n=${rr:-0}; z=${rb:-1}; fi
-        [ "$n" -gt 0 ] && [ "$n" -lt "${ch:-0}" ] && [ "$z" -eq 0 ] || { echo "v2_dx FAIL seed $s arm $arm: rebuilt=$rb reread=$rr of chunks=$ch (some chunks taken the arm's way, others kept)"; fail=1; }
+    # changed chunks read from their pages; each with the owner run off
+    # and packed
+    for nr in 0 1; do
+        for arm in 0 3; do
+            rm -rf "$T/d"; mkdir -p "$T/d"
+            out=$(cd "$T/d" && TL_V2_NRUN=$nr TL_V2_NRUN_CHECK=$nr "$T/v2dx" state.v2 $s 8 60000 48 20 4 $arm 2>&1); rc=$?
+            last=$(echo "$out" | tail -n 1)
+            echo "v2_dx seed $s nrun $nr arm $arm: $last"
+            d=$(val "$last" delta); w=$(val "$last" whole); rr=$(val "$last" reread); rb=$(val "$last" rebuilt); ch=$(val "$last" chunks); runs=$(val "$last" nr_runs)
+            case "$last" in
+                *" fail=0"*) [ $rc -eq 0 ] || { echo "v2_dx FAIL seed $s nrun $nr arm $arm rc=$rc"; fail=1; } ;;
+                *) echo "v2_dx FAIL seed $s nrun $nr arm $arm rc=$rc: $(echo "$out" | head -n 3 | tr '\n' ' ')"; fail=1 ;;
+            esac
+            [ "${d:-0}" -gt 0 ] && [ "${w:-1}" -eq 0 ] || { echo "v2_dx FAIL seed $s nrun $nr arm $arm: delta=$d whole=$w (every adoption must take the delta)"; fail=1; }
+            if [ $arm = 0 ]; then n=${rb:-0}; z=${rr:-1}; else n=${rr:-0}; z=${rb:-1}; fi
+            [ "$n" -gt 0 ] && [ "$n" -lt "${ch:-0}" ] && [ "$z" -eq 0 ] || { echo "v2_dx FAIL seed $s nrun $nr arm $arm: rebuilt=$rb reread=$rr of chunks=$ch (some chunks taken the arm's way, others kept)"; fail=1; }
+            # the packed rewrite ran (nr_runs: the owner's runs rewritten), and only with it on
+            if [ $nr = 1 ]; then
+                [ "${runs:-0}" -gt 0 ] || { echo "v2_dx FAIL seed $s nrun 1 arm $arm: nr_runs=$runs (the owner's run never rewritten)"; fail=1; }
+            else
+                [ "${runs:-1}" -eq 0 ] || { echo "v2_dx FAIL seed $s nrun 0 arm $arm: nr_runs=$runs"; fail=1; }
+            fi
+        done
     done
     s=$((s + 1))
 done
