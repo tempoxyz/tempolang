@@ -17,10 +17,13 @@
 // Hot roles. The consensus process (the leader, L) and, where the build
 // has them, admission (A) and the sealer (Z) spin and want a core each.
 // A build that pins them reserves them (ly_hot, before its workers fork;
-// today xe's intake, xe/xe_in.tl, L and A): with at least LY_HOTMIN cores,
-// each takes the next free core of the L3 with the most allowed cores, L
-// first (another L3 only once that one is full; at most a third of the
-// cores), each with its SMT siblings. The pool mask (ly_pm) is the allowed
+// today xe's intake, xe/xe_in.tl, L and A): each takes the next free core
+// of the L3 with the most allowed cores, L first (another L3 only once that
+// one is full), each with its SMT siblings, as many as ly_hotcap allows for
+// e, the allowed cores or the cgroup's CPU quota when that is less: none
+// below LY_HOTMIN (6), one (the leader's) below LY_HOTALL (8), else a
+// third of e. A 4-CPU quota on a big machine counts as 4, not as its cores:
+// reserving 2 of them there left the pools 2 CPUs. The pool mask (ly_pm) is the allowed
 // CPUs minus the reserved cores: every forked pool worker narrows itself to
 // it (ly_child), so nothing a pool runs shares a core with a hot role.
 // With fewer cores (a small Hand), or in a build that reserves nothing,
@@ -30,14 +33,16 @@
 // (n less the reserved cores' CPUs), m the memory in MiB:
 //   front workers   f, 2 to 16           (node/rpc_fw.tl FW_MAX)
 //   admission       1
-//   r3 (full / xe)  n/2, 1 to 16, at most m / the build's MiB per worker
-//   r3 (disk3)      n/2, 1 to 16, at most m/4 / 1536 MiB
-//   v2 roots        n, 1 to 16
-//   v2 import       n, 1 to 32, at most m / 512 MiB
-//   TL_PAR          n/4 (0 below 2), at most 16
-//   verify senders  n/2, 1 to 16         (node/voter.tl TL_VSW)
+//   r3 (full / xe)  n/2, 2 to 16, at most m / the build's MiB per worker
+//   r3 (disk3)      n/2, 2 to 16, at most m/4 / 1536 MiB
+//   v2 roots        n, 2 to 16
+//   v2 import       n, 2 to 32, at most m / 512 MiB
+//   TL_PAR          n/4 (0 below 2: two workers lose to sequential), at most 16
+//   verify senders  n/2, 2 to 16         (node/voter.tl TL_VSW)
 //   recovery        n/4, 2 to 16         (node/propose.tl, the W line)
-//   pipelined forks n/2, 1 to 16         (drivers/node_follow.tl O line)
+//   pipelined forks n/2, 2 to 16         (drivers/node_follow.tl O line)
+// Every pool of workers runs at least 2 (LY_FLOOR) by default; only a
+// memory cap (r3, v2 import) may take one below it, to 1.
 //   bstore writer   1 from 4 CPUs        (net/bstore.tl TL_BS_W)
 //   RPC pool slots  the power of two from 131,072 that holds both subpools'
 //                   caps with room to spare, at most node/rpc_pool.tl's
@@ -56,7 +61,9 @@ world layout { env: ly_probe; spawn: ly_aff; out: ly_report_to, ly_pool_report_t
 
 const LY_NONE = 18446744073709551615;
 const LY_CMAX = 1024;          // CPUs a 128-byte mask names
-const LY_HOTMIN = 6;           // cores before hot roles get their own
+const LY_HOTMIN = 6;           // cores before hot roles get their own (the leader's)
+const LY_HOTALL = 8;           // cores before the other hot roles get theirs
+const LY_FLOOR = 2;            // a pool's fewest workers by default
 const LY_RMAX = 4;             // hot roles: L, A, Z and one more
 
 // hot roles (ly_hot, ly_hot_cpu, ly_pin)
@@ -509,9 +516,26 @@ fn ly_probe() -> u64 {
     return ly_pool_mask();
 }
 
+// How many cores hot roles may hold: e is the allowed cores, or the
+// cgroup's CPU quota when that is less; none below LY_HOTMIN, one (the
+// leader's) below LY_HOTALL, else a third of e.
+@total fn ly_hotcap() -> u64 {
+    let e = ly_nc;
+    if ly_q != 0 && ly_q < e {
+        e = ly_q;
+    }
+    if e < LY_HOTMIN {
+        return 0;
+    }
+    if e < LY_HOTALL {
+        return 1;
+    }
+    return e / 3;
+}
+
 // Reserves the next free core for hot role r: on the leader's L3 while it
 // has one, else on the L3 with the most free cores. Its CPU, LY_NONE when
-// none (too few cores, or a third of them held already).
+// none (ly_hotcap's cores are held already).
 @total fn ly_take(r: u64) -> u64 {
     if r >= LY_RMAX {
         return LY_NONE;
@@ -519,7 +543,7 @@ fn ly_probe() -> u64 {
     if ly_rcpu[r] != LY_NONE {
         return ly_rcpu[r];
     }
-    if ly_nc < LY_HOTMIN || wmul(wadd(ly_nr, 1), 3) > ly_nc {
+    if ly_nr >= ly_hotcap() {
         return LY_NONE;
     }
     let l = ly_l3l;
@@ -618,7 +642,7 @@ fn ly_count(p: u64) -> u64 {
     let n = ly_cpus();
     let m = ly_mib();
     if p == LY_FRONT {
-        return ly_clamp(ly_pool(), 2, 16);
+        return ly_clamp(ly_pool(), LY_FLOOR, 16);
     }
     if p == LY_ADM {
         return 1;
@@ -627,7 +651,7 @@ fn ly_count(p: u64) -> u64 {
         return ly_r3(0);
     }
     if p == LY_R3D3 {
-        let w = ly_clamp(n / 2, 1, 16);
+        let w = ly_clamp(n / 2, LY_FLOOR, 16);
         let mw = m / 4 / 1536;
         if mw < w {
             w = ly_clamp(mw, 1, 16);
@@ -635,10 +659,10 @@ fn ly_count(p: u64) -> u64 {
         return w;
     }
     if p == LY_V2ROOT {
-        return ly_clamp(n, 1, 16);
+        return ly_clamp(n, LY_FLOOR, 16);
     }
     if p == LY_V2IMP {
-        let w = ly_clamp(n, 1, 32);
+        let w = ly_clamp(n, LY_FLOOR, 32);
         let mw = m / 512;
         if mw < w {
             w = ly_clamp(mw, 1, 32);
@@ -653,13 +677,13 @@ fn ly_count(p: u64) -> u64 {
         return ly_clamp(w, 2, 16);
     }
     if p == LY_VSW {
-        return ly_clamp(n / 2, 1, 16);
+        return ly_clamp(n / 2, LY_FLOOR, 16);
     }
     if p == LY_RCW {
-        return ly_clamp(n / 4, 2, 16);
+        return ly_clamp(n / 4, LY_FLOOR, 16);
     }
     if p == LY_PIPE {
-        return ly_clamp(n / 2, 1, 16);
+        return ly_clamp(n / 2, LY_FLOOR, 16);
     }
     if p == LY_BSW {
         if n >= 4 {
@@ -677,8 +701,8 @@ fn ly_count(p: u64) -> u64 {
 // sender.md, "Sizing"): one per LY_NS_K pool CPUs beyond the hot roles
 // (the consensus thread, the leader and the sealer: LY_NS_RES, less the
 // cores ly_hot reserved, which the pool's CPUs already exclude), and no
-// more than one per LY_NS_M members, rounded up; at least 1, at most p
-// and 16 (net/peers.tl NQ_SMAX). A member costs its sender ~0.12 us/tx of
+// more than one per LY_NS_M members, rounded up; at least LY_FLOOR (fewer
+// only for fewer members), at most p and 16 (net/peers.tl NQ_SMAX). A member costs its sender ~0.12 us/tx of
 // seal and write (AWS: 0.37 us/tx for 3 members), so LY_NS_M members are
 // ~0.5 us/tx, half a core at 1M tx/s (est.); more senders than that only
 // add wake-ups (each sleeps between entries).
@@ -691,8 +715,8 @@ fn ly_nsend(p: u64) -> u64 {
     if ly_nr < LY_NS_RES {
         r = LY_NS_RES - ly_nr;
     }
-    let s = 1;
-    if f > r {
+    let s = LY_FLOOR;
+    if f > r && (f - r) / LY_NS_K > s {
         s = (f - r) / LY_NS_K;
     }
     if p > 0 {
@@ -715,7 +739,7 @@ fn ly_nsend(p: u64) -> u64 {
 // its state into the mempool process, xe does not): n/2, 1 to 16, no more
 // than fit.
 fn ly_r3(mib: u64) -> u64 {
-    let w = ly_clamp(ly_cpus() / 2, 1, 16);
+    let w = ly_clamp(ly_cpus() / 2, LY_FLOOR, 16);
     if mib > 0 {
         let mw = ly_mib() / mib;
         if mw < w {

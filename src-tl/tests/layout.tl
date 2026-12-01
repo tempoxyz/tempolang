@@ -89,6 +89,14 @@ fn main() -> u64 {
     // cores: it gets one
     tl_show(8, 1, 6, 0, 65536, 3);
     tl_show(9, 1, 6, 0, 65536, 3);
+    // small machines: 6 and 7 cores hold the leader's core alone; a 4-CPU
+    // and a 7-CPU quota on a 48-CPU box count as 4 and 7 cores (none, one)
+    tl_show(6, 1, 6, 0, 24576, 3);
+    tl_show(7, 1, 6, 0, 24576, 3);
+    tl_show(48, 2, 6, 4, 24576, 3);
+    tl_show(48, 2, 6, 7, 24576, 3);
+    // 2 CPUs: every pool at its floor of 2
+    tl_show(2, 1, 6, 0, 8192, 3);
     // the RPC pool's store (node/rpc_pool.tl: 1,536 bytes a slot, from
     // 131,072 to 524,288): the defaults, the harness's 120,000, a cap past
     // the most slots (clamped), and a small cgroup that holds fewer slots
