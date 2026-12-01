@@ -277,7 +277,7 @@ fn d3r_pin() -> u64 {
     }
     if d3r_vev != wadd(ev, 1) {
         // the stager's store at ev before a view of it (node/state_disk3_stx.tl)
-        if d3x_on == 1 && d3x_done() < ev {
+        if d3x_on == D3xRole.Leader && d3x_done() < ev {
             d3r_n_wait = wadd(d3r_n_wait, 1);
         }
         d3x_pin_wait(ev);
@@ -376,7 +376,7 @@ fn d3r_miss_ok(ev: u64) -> u64 {
         }
         return 0;
     }
-    if d3x_on == 1 {
+    if d3x_on == D3xRole.Leader {
         return d3x_miss_ok(ev);
     }
     return v3t_rd_miss_ok(ev);
@@ -444,7 +444,7 @@ fn d3r_start(slot: u64) -> u64 {
     }
     v2e_finonly = 1;
     d3r_lag = 0;
-    if d3x_on == 1 {
+    if d3x_on == D3xRole.Leader {
         d3r_lag = d3s_env(bufaddr(d3r_k_lag), 11, d3_env_read(), 0);
     }
     // A forked child with a lagging view keeps the validator's own (the
@@ -1519,7 +1519,7 @@ fn d3r_side_on() -> u64 {
 }
 
 fn d3r_side_held(d: u64, kslot: u64) -> u64 {
-    if d3x_on == 0 || d >= d3r_ev {
+    if d3x_on == D3xRole.Off || d >= d3r_ev {
         return 1;
     }
     if d3r_lag == 1 && v3t_rd_evseq() == d3r_s0 && v3t_rd_lag_need(d3r_ev, kslot) <= d {
@@ -1535,7 +1535,7 @@ fn d3r_side_held(d: u64, kslot: u64) -> u64 {
         return 0;
     }
     let d = 0;
-    if d3x_on == 1 {
+    if d3x_on == D3xRole.Leader {
         d = d3x_done();
     }
     let r = d3pf_side_acct(addr, b);
@@ -1555,7 +1555,7 @@ fn d3r_side_held(d: u64, kslot: u64) -> u64 {
         return 0;
     }
     let d = 0;
-    if d3x_on == 1 {
+    if d3x_on == D3xRole.Leader {
         d = d3x_done();
     }
     let v = bufaddr(d3r_sv2);

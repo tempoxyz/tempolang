@@ -1314,7 +1314,7 @@ fn d3e_wipes(o: V3Own, off: Off, n: Len) -> u64 {
 @span(d32, 32) fn d3_commit(d32: u64) -> u64 {
     d3e_owner(13);
     let x = d3e_find(d32);
-    if x >= D3E_OV || d3e_par[x] != D3E_NONE || d3x_on != 1 {
+    if x >= D3E_OV || d3e_par[x] != D3E_NONE || d3x_on != D3xRole.Leader {
         return d3e_bad(13);
     }
     let o = v3t_own(D3Site.XeCommit);
@@ -1461,7 +1461,7 @@ fn d3e_cq_room(seq: u64) -> u64 {
 // The watermark xe publishes (xs_set_committed): the newest block the
 // stager finalized; r3 closed each block before its commit.
 fn d3_xe_committed() -> BlockNum {
-    if d3x_on != 1 {
+    if d3x_on != D3xRole.Leader {
         return d3e_hnum;
     }
     return d3x_cr(D3X_DBLK);
@@ -1487,7 +1487,7 @@ fn d3_xe_idle() -> u64 {
 // roots); else the restart waits for the next idle (counted). The workers'
 // sizes are as of their last close, so none since the last restart: none.
 fn d3e_xrs() -> u64 {
-    if d3x_on != 1 || d3s_up != 1 || d3s_bn == d3e_xrbn || d3s_over() == 0 {
+    if d3x_on != D3xRole.Leader || d3s_up != 1 || d3s_bn == d3e_xrbn || d3s_over() == 0 {
         return 0;
     }
     let ok = 1;

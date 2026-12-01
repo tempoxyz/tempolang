@@ -368,7 +368,7 @@ fn d3_prefetch() -> u64 {
 // (v3t_evict_lim), so a key it lacks last changed at or before V, and the
 // view only moves past V.
 fn d3pf_run() -> u64 {
-    if d3x_on != 1 {
+    if d3x_on != D3xRole.Leader {
         v3p_run();
         return 1;
     }
@@ -465,7 +465,7 @@ fn d3pf_line() -> u64 {
         d3_say(bufaddr(d3pf_m7), 8);
         put_num(v3p_sstat(5));
     }
-    if d3x_on == 1 {
+    if d3x_on == D3xRole.Leader {
         // with the stager: batches run again on a freed page, and dropped
         d3_say(bufaddr(d3pf_m15), 16);
         put_num(d3pf_bagain);

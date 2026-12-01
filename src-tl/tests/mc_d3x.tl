@@ -434,7 +434,7 @@ var md_clk: u64;
 // waiting: it sees it ended (a zombie, d3x_mz 1) once the child exited.
 // Its CPU and bytes-written counts are not modelled.
 @trusted("mc harness: model of node/state_disk3_stx.tl d3x_mwatch: the child seen ended once its EXIT word holds it") fn d3x_mwatch() -> u64 {
-    if d3x_on != 2 || d3x_mpid <= 1000 || d3x_mz == 1 {
+    if d3x_on != D3xRole.Stager || d3x_mpid <= 1000 || d3x_mz == 1 {
         return 0;
     }
     if mc_hld(md_st + MD_EXIT) >= d3x_mpid - 1000 {
@@ -554,7 +554,8 @@ var md_clk: u64;
 }
 
 @trusted("mc harness: the validator") fn md_val() -> u64 {
-    d3x_on = 1;
+    d3x_on = D3xRole.Off;
+    d3x_on = D3xRole.Leader;
     d3x_alloc = md_ne;
     d3x_put = 0;
     v3p_slot[0] = MD_VSLOT;

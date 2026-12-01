@@ -359,7 +359,7 @@ fn d3s_stop() -> u64 {
     let w = 0;
     while w < 16 fuel 16 {
         // under the stager the slots are its to release (d3x_r3_fork)
-        if v3p_slot[w] != 0 && d3x_on != 1 {
+        if v3p_slot[w] != 0 && d3x_on != D3xRole.Leader {
             v2e_release(v3p_slot[w]);
             v3p_slot[w] = 0;
         }
@@ -1634,7 +1634,7 @@ fn d3s_post() -> R3Close {
         d3sf_void(D3SF_W_CLOSE);
     }
     let dch = 0;
-    if d3x_on == 1 {
+    if d3x_on == D3xRole.Leader {
         // the stager's store: r3 is not restarted (its workers would read
         // this process's summaries), its records stop after a depth change
         d3x_depth_moved();
@@ -1644,10 +1644,10 @@ fn d3s_post() -> R3Close {
         d3s_n_drest = wadd(d3s_n_drest, 1);
     }
     let rs = 0;
-    if d3x_on != 1 && d3s_inl == 0 && (dch == 1 || (d3s_epoch > 0 && d3s_fins >= d3s_epoch && (v2l_fcount() <= 8 || d3s_fins >= wmul(d3s_epoch, 2)))) {
+    if d3x_on != D3xRole.Leader && d3s_inl == 0 && (dch == 1 || (d3s_epoch > 0 && d3s_fins >= d3s_epoch && (v2l_fcount() <= 8 || d3s_fins >= wmul(d3s_epoch, 2)))) {
         rs = 1;
     }
-    if d3x_on == 1 && d3s_inl == 0 && d3s_over() == 1 && d3s_xe_free() == 1 {
+    if d3x_on == D3xRole.Leader && d3s_inl == 0 && d3s_over() == 1 && d3s_xe_free() == 1 {
         rs = 2;
     }
     if d3p_blk != 0 && (rs != 0 || wsub(d3s_bn, d3p_bn) >= 32) {
@@ -1685,7 +1685,7 @@ fn d3s_post() -> R3Close {
 // for K closes (store/r3.tl r3_evict). A worker that cannot move refuses
 // (r3_wstat 25). The restart past the budget (d3s_over) stays the fallback.
 fn d3s_evict() -> u64 {
-    if d3s_evk == 0 || d3x_on != 1 || d3s_inl == 1 || d3s_up != 1 {
+    if d3s_evk == 0 || d3x_on != D3xRole.Leader || d3s_inl == 1 || d3s_up != 1 {
         return 0;
     }
     d3x_gen_read();
@@ -1839,7 +1839,7 @@ fn d3s_keep(x: u64) -> u64 {
             return 0;
         }
     }
-    if d3x_on == 1 {
+    if d3x_on == D3xRole.Leader {
         // the stager's entry built now, published at the commit
         // (node/state_disk3_stx.tl): no v2 layer here
         let rec = 0;
@@ -1910,7 +1910,7 @@ fn d3s_fin(x: u64) -> u64 {
     // the second close's bucket records (no kept layer is left: the arena's
     // start is free)
     let bkn = 0;
-    if d3_nk == 0 && d3x_on != 1 {
+    if d3_nk == 0 && d3x_on != D3xRole.Leader {
         bkn = d3s_bk_copy(d3s_cbn, 0, D3S_BKA);
     }
     if d3_oroot_ok[x] == 1 && v3t_eq32(bufaddr(d3s_fr), 32, 0, d3_orootp(x), 32, 0) != 1 {
@@ -1921,13 +1921,13 @@ fn d3s_fin(x: u64) -> u64 {
         flush();
         exit(73);
     }
-    if d3x_on != 1 {
+    if d3x_on != D3xRole.Leader {
         d3_stage_path(x, V3T_NONE);
     }
     d3s_n_fin = wadd(d3s_n_fin, 1);
     // the test builds' canary: a root off by a bit (tests/d3_canary.tl)
     d3t_fin(d3s_n_fin, bufaddr(d3s_fr));
-    if d3x_on == 1 {
+    if d3x_on == D3xRole.Leader {
         // the stager stages and finalizes it (node/state_disk3_stx.tl)
         v3t_store_ahead(v3t_own(D3Site.Store));
         let xp = d3x_pub(4);
