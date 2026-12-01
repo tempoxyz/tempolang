@@ -1510,7 +1510,7 @@ const PX_DMAX = 16;
     return 0;
 }
 
-fn px_dval(a20: u64, k32: u64, x: u64) -> u64 {
+@span(a20, 20, k32, 32) fn px_dval(a20: u64, k32: u64, x: u64) -> u64 {
     if px_rec == 0 {
         return 0;
     }
@@ -1534,7 +1534,7 @@ fn px_dval(a20: u64, k32: u64, x: u64) -> u64 {
 
 // A check that the slot's word v is at least word m, writing nothing: the
 // slot took the value v - m as far as the check is concerned.
-fn px_dcheck(a20: u64, k32: u64, v: u64, m: u64) -> u64 {
+@span(a20, 20, k32, 32) fn px_dcheck(a20: u64, k32: u64, v: u64, m: u64) -> u64 {
     if px_rec == 0 {
         return 0;
     }
@@ -1546,7 +1546,7 @@ fn px_dcheck(a20: u64, k32: u64, v: u64, m: u64) -> u64 {
     return px_dval(a20, k32, s);
 }
 
-fn px_dfail(a20: u64, k32: u64) -> u64 {
+@span(a20, 20, k32, 32) fn px_dfail(a20: u64, k32: u64) -> u64 {
     if px_rec == 0 {
         return 0;
     }
@@ -1559,7 +1559,7 @@ fn px_dfail(a20: u64, k32: u64) -> u64 {
 // at v32, took only delta-window values: 1 with need32 (big-endian) the
 // least value the committer's slot must hold for the same outcome,
 // r - lowest + 1; 0 when the lowest value was 0 or no window named it.
-fn px_need(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
+@span(a20, 20, k32, 32) fn px_need(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
     let r = px_drow(a20, k32);
     if r == 0 || w_is_zero(r + 56) {
         return 0;
@@ -1614,7 +1614,7 @@ const PX_PTB = 1056;        // PX_PROW * PX_PMAX + 96
     return 0;
 }
 
-fn px_pval(a20: u64, k32: u64, hi: u64, lo: u64) -> u64 {
+@span(a20, 20, k32, 32) fn px_pval(a20: u64, k32: u64, hi: u64, lo: u64) -> u64 {
     if px_rec == 0 {
         return 0;
     }
@@ -1641,7 +1641,7 @@ fn px_pval(a20: u64, k32: u64, hi: u64, lo: u64) -> u64 {
 }
 
 // A check that the slot's high half hi is at least word m, writing nothing.
-fn px_pcheck(a20: u64, k32: u64, hi: u64, m: u64) -> u64 {
+@span(a20, 20, k32, 32) fn px_pcheck(a20: u64, k32: u64, hi: u64, m: u64) -> u64 {
     if px_rec == 0 {
         return 0;
     }
@@ -1657,7 +1657,7 @@ fn px_pcheck(a20: u64, k32: u64, hi: u64, m: u64) -> u64 {
     return 0;
 }
 
-fn px_pfail(a20: u64, k32: u64) -> u64 {
+@span(a20, 20, k32, 32) fn px_pfail(a20: u64, k32: u64) -> u64 {
     if px_rec == 0 {
         return 0;
     }
@@ -1675,7 +1675,7 @@ fn px_pfail(a20: u64, k32: u64) -> u64 {
 // need32 the least high half (r's - lowest + 1) and the most low half
 // (2^128 - 1 - (highest - r's)) the committer's slot may hold for the same
 // outcome, 16 big-endian bytes each; 0 when the lowest high half was 0.
-fn px_pneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
+@span(a20, 20, k32, 32) fn px_pneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
     let r = px_prow(a20, k32);
     if r == 0 || w_is_zero(r + 56) {
         return 0;
@@ -1745,7 +1745,7 @@ const PX_UMAX = 8;
     return 0;
 }
 
-fn px_urow(a20: u64, k32: u64) -> u64 {
+@span(a20, 20, k32, 32) fn px_urow(a20: u64, k32: u64) -> u64 {
     let j = px_ui(a20, k32);
     if j == 0 {
         return 0;
@@ -1755,7 +1755,7 @@ fn px_urow(a20: u64, k32: u64) -> u64 {
 
 // 1 + the index of the slot's row, made with the most room when new; 0 when
 // the table is full.
-fn px_unew(a20: u64, k32: u64) -> u64 {
+@span(a20, 20, k32, 32) fn px_unew(a20: u64, k32: u64) -> u64 {
     let j = px_ui(a20, k32);
     if j == 0 {
         if px_nu == PX_UMAX {
@@ -1774,7 +1774,7 @@ fn px_unew(a20: u64, k32: u64) -> u64 {
 }
 const PX_ONES64 = 18446744073709551615;
 
-fn px_ucheck(a20: u64, k32: u64, old: u64, amount: u64, cap: u64) -> u64 {
+@span(a20, 20, k32, 32) fn px_ucheck(a20: u64, k32: u64, old: u64, amount: u64, cap: u64) -> u64 {
     if px_rec == 0 {
         return 0;
     }
@@ -1796,7 +1796,7 @@ fn px_ucheck(a20: u64, k32: u64, old: u64, amount: u64, cap: u64) -> u64 {
     return 0;
 }
 
-fn px_ufail(a20: u64, k32: u64) -> u64 {
+@span(a20, 20, k32, 32) fn px_ufail(a20: u64, k32: u64) -> u64 {
     if px_rec == 0 {
         return 0;
     }
@@ -1810,7 +1810,7 @@ fn px_ufail(a20: u64, k32: u64) -> u64 {
 // The record's capped slot read as the big-endian value at v32: 1 with
 // need32 (big-endian) the most the committer's slot may hold for the same
 // outcome, r + least room; 0 when a check failed, r is 0 or the sum wraps.
-fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
+@span(a20, 20, k32, 32) fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
     let j = px_ui(a20, k32);
     if j == 0 {
         return 0;
