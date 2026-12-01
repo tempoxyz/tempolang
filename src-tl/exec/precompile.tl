@@ -157,7 +157,10 @@ fn pc_pay(len: Unpaid, cost: Gas, gas: Gas) -> PcPaid {
     return blake2f_precompile(p, len, out);
 }
 
-@trusted("precompile: pc_bls_gas for any input length, as before (its @pre bounds its cost walk, not its arithmetic)") fn pc_x_bls_gas(n: u64, len: Unpaid) -> Gas {
+@total fn pc_x_bls_gas(n: u64, len: Unpaid) -> Gas {
+    if len >= 4294967296 {
+        return 18446744073709551615;     // past any gas: pc_pay charges it all
+    }
     return pc_bls_gas(n, len);
 }
 
