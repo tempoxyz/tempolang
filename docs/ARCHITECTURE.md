@@ -10776,7 +10776,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | the voter's sender workers: the job ring, its eventcount (vs_wake, vs_worker) and the job handoff (vs_post, vs_take) (node/voter.tl) | mc_voter | no lost wake with timeouts off (a ring that wraps, a mid-block wake, a wake with no new job); a job a worker decodes is one whole posted transaction and a sender vs_take gives is its own (payload race-free); a dead worker costs only its jobs; the workers leave a dead poster through their parent check (timeouts on) | 5 planted: the wake removed, the count not bumped, the count read after the job (lost wakes); the position published before the job, the done word before the code (races); the done word's second writer, vs_post's reset, fixed (vs_done_writers: one writer per word) |
 | disk2's root workers and attach (retired; models from git history) | mc_model_v2r, mc_model_attach | own regions: results are f(own jobs); bump-and-flip: a reader's copy is whole | bugrev/sealer_shared_regions_mc, attach_inplace_mc |
 
-Findings: one must-fail case is left, benign: x4_zserve reads X4_C_OP
+Findings: no live finding is left; one must-fail case stays, benign: x4_zserve reads X4_C_OP
 and X4_C_N before it knows which post they belong to (L's next post
 can land between Z's sequence number load and them): a race on payload
 words, benign under x86-TSO since L stores OP last and a FIN read before
@@ -10822,17 +10822,17 @@ restarts r3); it sleeps on a bell (D3X_BELL) that every publish and
 request rings, read before both words (d3x_req_woken). d3x_r3_request
 read ACK twice (1 ms); it sleeps on the value it checked
 (d3x_ack_woken). d3x_r3_fork's TL_D3X_SETTLE=stream wait read HELD
-twice the same way (1 ms; d3x_stream, d3x_stream_idle, d3x_stream2). vs_post reset a
-reused job's done word before the worker stored it done (two writers of
-one synchronization word, ordered and redundant: vs_take and vs_post's
-reuse check compare the word with a position no earlier job of the slot
-stored); only the worker stores it now, and vs_done_writers passes with
-one writer per word.
+twice the same way (1 ms; d3x_stream, d3x_stream_idle, d3x_stream2).
 d3x_fail and d3x_rc woke TAKEN without changing it, so a validator
 between d3x_wait1's d3x_check and its futex wait slept through a
 stager's failure until its 1 ms timeout; d3x_wait1 sleeps on TBELL, read
 before TAKEN and ERR, which every take and the failure bump after their
-own stores (d3x_fail_lost, d3x_fail_lost_rc).
+own stores (d3x_fail_lost, d3x_fail_lost_rc). vs_post reset a reused
+job's done word before the worker stored it done (two writers of one
+synchronization word, ordered and redundant: vs_take and vs_post's reuse
+check compare the word with a position no earlier job of the slot
+stored); only the worker stores it now, and vs_done_writers passes with
+one writer per word.
 
 The rule, on by default: every function under src-tl (but src-tl/tests)
 that makes a futex call (tests/conc/futex_fns.sh: xo_wait, xo_wake, a raw
