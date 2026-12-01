@@ -72,11 +72,30 @@ var sd_rngw: [u8; 8];
 @range(SD_PEND_BYTES) var sd_data_used: u64;
 var sd_ops: u64;
 var sd_crash_at: u64;
-var sd_crashed: u64;
-var sd_faults: u64;
+// The simulated power: up, or lost at op sd_crash_at (every later write
+// and fsync dropped) until sd_crash or sd_init brings it back.
+machine SdPower {
+    Up, Lost;
+    Up -> Lost;
+    * -> Up;
+}
+var sd_crashed: SdPower;
+// The random fault model: off, or on (sd_init's first call, a driver).
+machine SdFaults {
+    Off, On;
+    * -> On;
+}
+var sd_faults: SdFaults;
 var sd_rot_pct: u64;
 var sd_mis_pct: u64;
-var sd_dropped: u64;
+// A write dropped since the last crash (sd_crash then restores the whole
+// durable image).
+machine SdDrop {
+    None, Dropped;
+    * -> Dropped;
+    Dropped -> None;
+}
+var sd_dropped: SdDrop;
 
 @span(return, n) fn sd_alloc(n: u64) -> u64 {
     return arena_alloc(n);
@@ -184,7 +203,7 @@ var sd_dropped: u64;
         sd_mem = sd_alloc(total);
         sd_memsz = total;
         sd_size = size;
-        sd_faults = 1;
+        sd_faults = SdFaults.On;
     } else {
         if size != sd_size || total != sd_memsz {
             exit(72);
@@ -198,22 +217,22 @@ var sd_dropped: u64;
     sd_data_used = 0;
     sd_ops = 0;
     sd_crash_at = 0;
-    sd_crashed = 0;
+    sd_crashed = SdPower.Up;
     return 0;
 }
 
 // Counts a disk op; 1 when it must be dropped.
 @total fn sd_tick() -> u64 {
-    if sd_crashed == 1 {
+    if sd_crashed == SdPower.Lost {
         return 1;
     }
     sd_ops = wadd(sd_ops, 1);
-    if sd_cm_on == 1 && sd_cm_mine(sd_ops) == 1 {
+    if sd_cm_on == SdCm.On && sd_cm_mine(sd_ops) == 1 {
         // the enumerator: a power loss here, sent before the op applies
         sd_cm_emit(sd_ops);
     }
     if sd_crash_at != 0 && sd_ops >= sd_crash_at {
-        sd_crashed = 1;
+        sd_crashed = SdPower.Lost;
         return 1;
     }
     return 0;
@@ -312,7 +331,7 @@ var sd_dropped: u64;
         // The dying process still reads what it wrote (its page cache);
         // sd_crash() resets every byte to the durable image.
         sd_copy(sd_curp(off, n), src, n);
-        sd_dropped = 1;
+        sd_dropped = SdDrop.Dropped;
         return 0;
     }
     sd_copy(sd_curp(off, n), src, n);
@@ -446,7 +465,7 @@ var sd_dropped: u64;
         }
         return 2;
     }
-    if sd_faults == 0 {
+    if sd_faults == SdFaults.Off {
         sd_event(0);
         return 2;
     }
@@ -499,7 +518,7 @@ var sd_dropped: u64;
         i = i + 1;
     }
     let mis = n;
-    if sd_selon == 1 {
+    if sd_selon == SdSel.Chosen {
         // the enumerator's outcome, in issue order
         i = 0;
         while i < n && i < SD_PEND_MAX fuel SD_PEND_MAX {
@@ -521,7 +540,7 @@ var sd_dropped: u64;
             sd_perm[j] = a;
             i = i - 1;
         }
-        if sd_faults == 1 && n != 0 && sd_mis_pct != 0 && kvr_next(rng) % 100 < sd_mis_pct {
+        if sd_faults == SdFaults.On && n != 0 && sd_mis_pct != 0 && kvr_next(rng) % 100 < sd_mis_pct {
             mis = kvr_next(rng) % n;
         }
         i = 0;
@@ -552,14 +571,14 @@ var sd_dropped: u64;
         }
     }
     let full = mis != n;
-    if sd_selon == 0 && sd_faults == 1 && sd_rot_pct != 0 && kvr_next(rng) % 100 < sd_rot_pct {
+    if sd_selon == SdSel.Random && sd_faults == SdFaults.On && sd_rot_pct != 0 && kvr_next(rng) % 100 < sd_rot_pct {
         if sd_rot() == 1 {
             full = 1;
         }
     }
-    if sd_dropped == 1 {
+    if sd_dropped == SdDrop.Dropped {
         full = 1;
-        sd_dropped = 0;
+        sd_dropped = SdDrop.None;
     }
     let sz = sd_size;
     if full == 1 {
@@ -577,7 +596,7 @@ var sd_dropped: u64;
     }
     sd_n_pend = 0;
     sd_data_used = 0;
-    sd_crashed = 0;
+    sd_crashed = SdPower.Up;
     sd_crash_at = 0;
     return n;
 }
@@ -605,9 +624,20 @@ var sd_dropped: u64;
 // rebuilds that device with sd_recv_img / sd_recv_pend in a process that
 // ran no store code, and recovers each outcome there.
 var sd_sel: [u64; SD_PEND_MAX];
-var sd_selon: u64;
+// Crash outcomes: drawn from the RNG, or chosen by the enumerator (sd_sel).
+machine SdSel {
+    Random, Chosen;
+    Random -> Chosen;
+}
+var sd_selon: SdSel;
 var sd_landed: u64;
-var sd_cm_on: u64;
+// The crash-point enumerator: off, or emitting before each op of its lane.
+machine SdCm {
+    Off, On;
+    Off -> On;
+    On -> Off;
+}
+var sd_cm_on: SdCm;
 var sd_cm_fd: u64;
 var sd_cm_mod: u64;
 var sd_cm_lane: u64;

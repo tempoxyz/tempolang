@@ -59,7 +59,10 @@ fn v2d_close() -> u64 {
 
 // 1 once the simulated power loss happened (every later write is dropped).
 @total fn v2d_crashed() -> u64 {
-    return sd_crashed;
+    if sd_crashed == SdPower.Lost {
+        return 1;
+    }
+    return 0;
 }
 unitless v2d_read.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
 unitless v2d_write.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
