@@ -2597,7 +2597,14 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
 // kernel (xsd_skip). The positions that ran, each a plain success; 0 when
 // the next candidate is the serial loop's.
 fn x3_sh_round(j: u64, nc: u64, h: u64, left: u64) -> u64 {
-    if x3_vm == 1 || j < xsd_skip || xsd_fl >= 64 || h > j || nc > PR_MAXTX {
+    if x3_vm == 1 || j < xsd_skip || h > j || nc > PR_MAXTX {
+        return 0;
+    }
+    if xsd_fl >= xsd_cap() {
+        // the block's flag cap: its rest on the serial kernel (xe_shard.tl xsd_cap)
+        if xsd_l_cap == 0 {
+            xsd_l_cap = wadd(xsd_l_cap, 1);
+        }
         return 0;
     }
     if xsd_ready() == 0 {
