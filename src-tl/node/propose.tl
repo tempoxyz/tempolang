@@ -3910,9 +3910,8 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     let at = parent;
     if vt_have_tip == 1 && mem_eq(parent, bufaddr(vt_tip), 32) == 1 { at = bufaddr(vt_tip); }
     let h = pr_fxm();
-    let ok = 0;
     let wn = mem_ld64(h, PR_FX_SZ / 8, 3);      // the write set's length (a bad one: not loaded)
-    @ignore("any failed step leaves ok 0, handled on the next lines") if vtx_ovl_open(at) == IfRes.Ok && pr_x_begin_block(s) == IfRes.Ok && wn <= PR_FX_SZ - PR_FX_HDR - PR_FX_RAW && ovl_load(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, wn), wn) == IfRes.Ok && vtx_ovl_seal(mem_sl(h, PR_FX_SZ, 136, 32)) == IfRes.Ok { ok = 1; }
+    let ok = vtx_ovl_open(at) == IfRes.Ok && pr_x_begin_block(s) == IfRes.Ok && wn <= PR_FX_SZ - PR_FX_HDR - PR_FX_RAW && ovl_load(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, wn), wn) == IfRes.Ok && vtx_ovl_seal(mem_sl(h, PR_FX_SZ, 136, 32)) == IfRes.Ok;
     vt_rewind_rec();                            // the tip by its kept record (no decode)
     if ok == 0 { vt_n_spec_lost = wadd(vt_n_spec_lost, 1); return 0; }
     vt_mark_ok(s);

@@ -1472,9 +1472,7 @@ fn nbk_fill(k: u64) -> u64 {
         if pr_at_parent(par, ts) == 0 {
             nbk_fill(k);
             let wl = load64(res + 16);
-            @ignore("any failed step leaves ok 0") if wl <= NBP_WS && vpl_state_begin_block(num, 0) == IfRes.Ok && ovl_load(mem_sl(res, NBP_RES, 64 + PR_MAXTX, wl), wl) == IfRes.Ok {
-                ok = 1;
-            }
+            ok = wl <= NBP_WS && vpl_state_begin_block(num, 0) == IfRes.Ok && ovl_load(mem_sl(res, NBP_RES, 64 + PR_MAXTX, wl), wl) == IfRes.Ok;
         }
         if nbk_badb == num {
             ok = 0;

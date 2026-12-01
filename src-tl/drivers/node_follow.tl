@@ -726,10 +726,7 @@ fn root_settle(num: u64) -> u64 {
     if imp_root_deferred == 0 {
         return 1;
     }
-    let ok = 0;
-    @ignore("a root that cannot be computed reports not ok: ok stays 0") if state_root(bufaddr(fl_tmp)) == IfRes.Ok && mem_eq(bufaddr(fl_tmp), imp_p_sroot_m(), 32) == 1 {
-        ok = 1;
-    }
+    let ok = state_root(bufaddr(fl_tmp)) == IfRes.Ok && mem_eq(bufaddr(fl_tmp), imp_p_sroot_m(), 32) == 1;
     imp_root_deferred = 0;
     if ok == 1 {
         root_say(num, 1);
