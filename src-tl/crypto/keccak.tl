@@ -535,7 +535,7 @@ fn keccak_final(rem: u64, pad: u64) -> u64 {
     return 0;
 }
 
-@trusted("absorbs len bytes of caller memory at addr; the tail below KECCAK_RATE bytes goes to kblk") fn keccak_sponge_mem(addr: u64, len: u64, pad: u64) -> u64 {
+@span(addr, len) fn keccak_sponge_mem(addr: u64, len: u64, pad: u64) -> u64 {
     if k_jit_avx != 0 && k_use_ref == 0 {
         if k_ready == 0 {
             keccak_init();
@@ -607,7 +607,7 @@ fn keccak_final(rem: u64, pad: u64) -> u64 {
     return keccak_final(rem, pad);
 }
 
-fn keccak256_mem(addr: u64, len: u64) -> u64 {
+@trusted("hashes len bytes of caller memory at addr for callers whose pointers are not spans (EVM code in exec/aot_prof.tl's table, w_keccak's buffers); keccak_sponge_mem checks the absorb under @span(addr, len)") fn keccak256_mem(addr: u64, len: u64) -> u64 {
     return keccak_sponge_mem(addr, len, 0x01);
 }
 
@@ -682,6 +682,6 @@ fn keccak256_buf(off: u64, len: u64) -> u64 {
     return 0;
 }
 
-fn sha3_256_mem(addr: u64, len: u64) -> u64 {
+@span(addr, len) fn sha3_256_mem(addr: u64, len: u64) -> u64 {
     return keccak_sponge_mem(addr, len, 0x06);
 }

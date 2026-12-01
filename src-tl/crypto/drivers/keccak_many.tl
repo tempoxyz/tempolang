@@ -28,7 +28,9 @@ var km_ts: [u8; 16];
 // digest destinations for keccak256_many (u64 words), and the reference
 // digests.
 var km_buf: [u8; KM_BUF];
-@range(KM_BUF) var km_off: [u64; KM_CNT];
+@range(KM_BUF - 8192) var km_off: [u64; KM_CNT];
+// message i's length (km_lens' word i), for the checked calls
+@range(4500) var km_len: [u64; KM_CNT];
 var km_srcs: [u8; 34400];
 var km_lens: [u8; 34400];
 var km_dsts: [u8; 34400];
@@ -111,6 +113,7 @@ fn km_fill() -> u64 {
             exit(6);
         }
         km_off[i] = off;
+        km_len[i] = n;
         store64(bufaddr(km_srcs) + 8 * i, bufaddr(km_buf) + off);
         store64(bufaddr(km_lens) + 8 * i, n);
         let j = 0;
@@ -148,7 +151,7 @@ fn km_test(mode: u64) -> u64 {
             km_ref[32 * i + j] = kout[j];
             j = j + 1;
         }
-        sha3_256_mem(load64(bufaddr(km_srcs) + 8 * i), load64(bufaddr(km_lens) + 8 * i));
+        sha3_256_mem(bufaddr(km_buf) + km_off[i], km_len[i]);
         j = 0;
         while j < 32 fuel 32 {
             km_ref3[32 * i + j] = kout[j];
@@ -221,7 +224,7 @@ fn km_test(mode: u64) -> u64 {
     i = 0;
     while i < KM_CNT fuel KM_CNT {
         keccak256(load64(bufaddr(km_srcs) + 8 * i), load64(bufaddr(km_lens) + 8 * i), one);
-        sha3_256_mem(load64(bufaddr(km_srcs) + 8 * i), load64(bufaddr(km_lens) + 8 * i));
+        sha3_256_mem(bufaddr(km_buf) + km_off[i], km_len[i]);
         let j = 0;
         while j < 32 fuel 32 {
             if km_one[j] != km_ref[32 * i + j] || kout[j] != km_ref3[32 * i + j] {
