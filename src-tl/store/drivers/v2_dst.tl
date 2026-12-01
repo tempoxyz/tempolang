@@ -1498,6 +1498,10 @@ fn vd_reader_adv(slot: u64, ppid: u64) -> u64 {
     }
     store64(vd_digb() + 40000 + 8 * (slot % 64), pc);
     vd_rdch_line(gens);
+    if v2rc_stat(9) != 0 {
+        // TL_V2_RDCH=2 found a kept chunk unlike its page
+        bad = 1;
+    }
     v2e_unpin(p);
     if bad != 0 {
         return v2wd_exit(bad);

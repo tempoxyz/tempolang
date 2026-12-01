@@ -13,10 +13,11 @@
 # generation into a shared bank (v2sx_*: installed, nothing loaded) and
 # every other one (the reader moves off a bank onto its own buffers: the
 # bank's unchanged chunks copied); TL_V2_RDCH=2 (every kept chunk compared
-# with its page, a mismatch halts) with and without banks. Then the canary
+# with its page, a mismatch counted: mis=, the reader's exit 5) with and
+# without banks. Then the canary
 # (v2_canary 7: each load keeps one changed slot-index chunk as it was)
 # must be caught: a digest differs (reader exit 1) with TL_V2_RDCH=1, the
-# page comparison halts (exit 122) with 2.
+# page comparison counts it (exit 5) with 2.
 # Prints "v2_rdch <arm>: <the reader's line>" per run.
 # Usage: sh tests/store/v2_rdch.sh [SEEDS] [SLOTS]
 set -u
@@ -67,6 +68,6 @@ st=$(echo "$NODE" | sed -n 's/.* reader=\([0-9]*\).*/\1/p')
 if [ "${st:-0}" = 1 ]; then echo "v2_rdch canary 7 caught (a digest differed)"; else echo "v2_rdch FAIL canary 7 not caught: $NODE"; fail=1; fi
 arm canary-verify 2 1 0 7 0
 st=$(echo "$NODE" | sed -n 's/.* reader=\([0-9]*\).*/\1/p')
-if [ "${st:-0}" = 122 ]; then echo "v2_rdch canary 7 caught by the page comparison (exit 122)"; else echo "v2_rdch FAIL canary 7 not caught by the page comparison: $NODE"; fail=1; fi
+if [ "${st:-0}" = 5 ]; then echo "v2_rdch canary 7 caught by the page comparison (exit 5)"; else echo "v2_rdch FAIL canary 7 not caught by the page comparison: $NODE"; fail=1; fi
 [ $fail -eq 0 ] && echo "v2_rdch PASS"
 exit $fail

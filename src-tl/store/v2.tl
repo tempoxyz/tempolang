@@ -5413,8 +5413,9 @@ fn v2sx_stat(i: u64) -> u64 {
 // rewritten meanwhile: the bank's state word must still name the
 // generation installed after the copy, else a full load, counted; the
 // owner clears it before it rewrites a bank, x86 TSO keeps both sides'
-// order). TL_V2_RDCH=2 also reads every kept chunk's page and halts
-// (V2_HALT + 29) unless it equals the kept buffer; 7 (tests, as v2_canary
+// order). TL_V2_RDCH=2 also reads every kept chunk's page and counts it
+// (v2rc_stat 9) and fails the load (corrupt: the retry loads whole) unless
+// it equals the kept buffer; 7 (tests, as v2_canary
 // 7): each load keeps one changed chunk of the slot index as it was (must
 // be caught).
 const V2RC_BMB = 131072;          // V2X_CBCAP / 8: old buffers kept
@@ -5437,6 +5438,7 @@ var v2rc_nfull: u64;              // full loads: no usable old index
 var v2rc_nfail: u64;              // full loads after the bank moved or a buffer named twice
 var v2rc_ntot: u64;               // chunks of every generation loaded (a full load's reads)
 var v2rc_ns: u64;
+var v2rc_nmis: u64;               // TL_V2_RDCH=2: kept chunks that differed from their page
 
 // 1 when on (TL_V2_RDCH read once; inherited by forks).
 fn v2rc_on() -> u64 {
@@ -5449,23 +5451,27 @@ fn v2rc_on() -> u64 {
     return 0;
 }
 
+// Saved record ci of index x; out of range (callers keep x < 2 and ci
+// below the saved count, so never), a zero record no record matches.
+var v2rc_z: [u8; 48];
 @span(return, V2X_DE) fn v2rc_de(x: u64, ci: u64) -> u64 {
     if v2rc_old == 0 || x > 1 || ci >= V2X_DCAP {
-        exit(V2X_HALT);
+        return mpt_sl(bufaddr(v2rc_z), V2X_DE, 0, V2X_DE);
     }
     return mpt_sl(v2rc_old, V2X_DIRB, (x * V2X_DCAP + ci) * V2X_DE, V2X_DE);
 }
 
+// Old buffer b kept already (1 out of range: never kept twice).
 fn v2rc_bit(b: u64) -> u64 {
     if v2rc_bm == 0 || b >= V2X_CBCAP {
-        exit(V2X_HALT);
+        return 1;
     }
     return (pf_r8(v2rc_bm, V2RC_BMB, b / 8) >> (b % 8)) & 1;
 }
 
 fn v2rc_bset(b: u64) -> u64 {
     if v2rc_bm == 0 || b >= V2X_CBCAP {
-        exit(V2X_HALT);
+        return 0;
     }
     let i = b / 8;
     return pf_w8(v2rc_bm, V2RC_BMB, i, pf_r8(v2rc_bm, V2RC_BMB, i) | (1 << (b % 8)));
@@ -5691,7 +5697,10 @@ fn v2rc_index() -> u64 {
                 let w = 0;
                 while w < 4096 fuel 512 {
                     if pf_r64(q, 4096, w) != pf_r64(pg, 4096, w) {
-                        return v2_halt(V2_HALT + 29);
+                        // counted; the load fails (its retry loads whole)
+                        v2rc_nmis = wadd(v2rc_nmis, 1);
+                        v2_corrupt(2);
+                        return 2;
                     }
                     w = w + 8;
                 }
@@ -5730,7 +5739,8 @@ fn v2rc_after(g: u64, rc: u64) -> u64 {
 // Counters: 0 loads that kept chunks, 1 chunks kept, 2 copied from a
 // bank, 3 read, 4 full loads (no usable old index), 5 full loads after the
 // bank moved or a buffer was named twice, 6 chunks of every generation
-// loaded (what full loads would read), 7 us in the index loads, 8 1 when on.
+// loaded (what full loads would read), 7 us in the index loads, 8 1 when
+// on, 9 kept chunks that differed from their page (TL_V2_RDCH=2).
 fn v2rc_stat(i: u64) -> u64 {
     if i == 0 {
         return v2rc_nld;
@@ -5755,6 +5765,9 @@ fn v2rc_stat(i: u64) -> u64 {
     }
     if i == 7 {
         return v2rc_ns / 1000;
+    }
+    if i == 9 {
+        return v2rc_nmis;
     }
     return v2rc_on();
 }

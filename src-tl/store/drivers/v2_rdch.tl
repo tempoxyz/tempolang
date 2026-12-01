@@ -27,7 +27,8 @@
 // installed; ldm_us, ldi_us: v2_rd_load's us in the meta chain and the
 // indexes, store/v2.tl v2sx_stat 8 and 9, either way), the node
 // "v2_rdch adopts=A reader=S fail=F" (S the reader's exit status: 0 every
-// check matched, 1 a digest differed, 3 an advance failed, 4 no check).
+// check matched, 1 a digest differed, 3 an advance failed, 4 no check,
+// 5 TL_V2_RDCH=2 found a kept chunk unlike its page: mis=, v2rc_stat 9).
 
 const DX_NV = 16777216;
 const RC_SHB = 262144;            // at 0: stop; 8: the reader's generation + 1; 16: 1 once the reader is done; from 32 16 per block b % 16382 (b + 1 | digest)
@@ -49,7 +50,7 @@ var rc_dg: u64;                   // the model's digest
 var rc_sh: u64;                   // RC_SHB shared with the reader
 var rc_advrd: u64;
 
-var rc_words: [u8; 160] = "v2_rdch reader adv=| checked=| skipped=| advreads=| loads=| kept=| copied=| read=| full=| fail=| chunks=| us=| inst=| ldm_us=| ldi_us=|";
+var rc_words: [u8; 160] = "v2_rdch reader adv=| checked=| skipped=| advreads=| loads=| kept=| copied=| read=| full=| fail=| chunks=| us=| inst=| ldm_us=| ldi_us=| mis=|";
 var rc_words2: [u8; 160] = "v2_rdch adopts=| reader=| fail=|";
 
 @span(w, 160) fn rc_word(w: u64, k: u64) -> u64 {
@@ -129,7 +130,8 @@ fn dx_ok(c: u64, tag: u64) -> u64 {
 fn dx_vi(o: u64, s: u64) -> u64 {
     let i = wadd(wmul(o, dx_ns), s);
     if i >= DX_NV {
-        exit(3);
+        dx_fail = wadd(dx_fail, 1);
+        return 0;
     }
     return i;
 }
@@ -164,14 +166,14 @@ fn dx_put(o: u64, s: u64, del: u64) -> u64 {
 
 fn rc_shr(off: u64) -> u64 {
     if rc_sh == 0 || off > RC_SHB - 8 {
-        exit(3);
+        return 0;
     }
     return pf_r64(rc_sh, RC_SHB, off);
 }
 
 fn rc_shw(off: u64, v: u64) -> u64 {
     if rc_sh == 0 || off > RC_SHB - 8 {
-        exit(3);
+        return 0;
     }
     return pf_w64(rc_sh, RC_SHB, off, v);
 }
@@ -187,7 +189,7 @@ fn dx_fin(b: u64) -> u64 {
         put_num(rc);
         put(10);
         flush();
-        exit(rc);
+        return rc;
     }
     let o = 32 + 16 * (b % 16382);
     rc_shw(o + 8, rc_dg);
@@ -241,7 +243,7 @@ fn rc_dig_store() -> u64 {
     return 0;
 }
 
-// The reader (never returns): see the header.
+// The reader: see the header; its exit status (main returns it).
 fn rc_reader(slot: u64, ppid: u64, kind: u64) -> u64 {
     v2wd_pdeath(ppid);
     if kind == 0 {
@@ -249,7 +251,7 @@ fn rc_reader(slot: u64, ppid: u64, kind: u64) -> u64 {
     }
     let p = v2e_take(slot);
     if p == 0 {
-        return v2wd_exit(3);
+        return 3;
     }
     let w0 = bufaddr(rc_words);
     let adv = 0;
@@ -303,14 +305,18 @@ fn rc_reader(slot: u64, ppid: u64, kind: u64) -> u64 {
     rc_put(w0, 12, v2sx_stat(0));
     rc_put(w0, 13, v2sx_stat(8));
     rc_put(w0, 14, v2sx_stat(9));
+    rc_put(w0, 15, v2rc_stat(9));
     put(10);
     flush();
     rc_shw(16, 1);
+    if bad == 0 && v2rc_stat(9) != 0 {
+        bad = 5;
+    }
     if bad == 0 && chk == 0 {
         bad = 4;
     }
     v2e_unpin(p);
-    return v2wd_exit(bad);
+    return bad;
 }
 
 fn main() -> u64 {
@@ -387,8 +393,7 @@ fn main() -> u64 {
     let ppid = v2wd_getpid();
     let pid = v2wd_fork();
     if pid == 0 {
-        rc_reader(slot, ppid, kind);
-        return 0;
+        return rc_reader(slot, ppid, kind);
     }
     let ad0 = v2m_stat(1);
     let i = 0;

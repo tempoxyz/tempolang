@@ -1124,7 +1124,7 @@ its own view only.
   "The shared index") copies that bank's matching chunks and checks the
   bank's state word after the copy (a full load, counted, when the bank was
   rewritten meanwhile). TL_V2_RDCH=2 also compares every kept chunk with
-  its page and halts (exit 122) on a difference. The meta chain is still
+  its page: a difference is counted (v2rc_stat 9) and fails the load. The meta chain is still
   read and parsed whole: the merger writes it whole each generation, every
   page new. The pending layer is
   not called from node/state_disk2.tl yet: build-path's sealer
@@ -1144,7 +1144,7 @@ is caught. tests/store/v2_rdch.sh does it at scale (many chunks, few
 rewritten per merge; store/drivers/v2_rdch.tl): a reader checking a
 digest of every slot after each advance, alike with the switch off and
 on, with shared banks and with every other generation's bank, and canary
-7 caught by the digest (and by TL_V2_RDCH=2's comparison, exit 122).
+7 caught by the digest (and by TL_V2_RDCH=2's comparison).
 Canary 23 (the node ignores pins) and
 canary 30 (an advance keeps the old generation's index) are caught at
 seed 1. tests/store/v2_dst.sh's modes, including the kept-root ones, give

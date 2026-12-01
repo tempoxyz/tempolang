@@ -161,7 +161,7 @@ echo "v2_kill file D runs=$runs advancing readers=$fresh pending checks=$pend"
 [ "$SEEDS" -lt 3 ] || [ "$pend" -gt 0 ] || { echo "v2_kill FAIL no pending layer was checked against its final layer"; fail=1; }
 # the same readers reloading only the index chunks a merge rewrote
 # (store/v2.tl TL_V2_RDCH=1, and 2: every kept chunk compared with its
-# page, halting on a mismatch): alike; canary 7 (v2_canary 7: each load
+# page, a reader that finds one unlike it fails): alike; canary 7 (v2_canary 7: each load
 # keeps one changed slot-index chunk as it was) must fail
 for e in 1 2; do
     s=1
