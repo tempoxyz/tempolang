@@ -459,6 +459,26 @@ check0 < tests/safety/ok_span_global_decl.tl => tests/safety/ok_span_global_decl
 !1 check0 < tests/safety/reject_span_global_align_wrap.tl => tests/safety/reject_span_global_align_wrap.report
 build0 < tests/safety/ok_span_global_align.tl
 check0 < tests/safety/ok_span_global_align.tl => tests/safety/ok_span_global_align.report
+build0 < tests/safety/ok_once_set.tl
+check0 < tests/safety/ok_once_set.tl => tests/safety/ok_once_set.report
+!1 build0 < tests/safety/reject_once_set_before.tl => tests/safety/reject_once_set_before.out
+!1 check0 < tests/safety/reject_once_set_before.tl => tests/safety/reject_once_set_before.report
+!1 build0 < tests/safety/reject_once_set_zero.tl => tests/safety/reject_once_set_zero.out
+!1 check0 < tests/safety/reject_once_set_zero.tl => tests/safety/reject_once_set_zero.report
+!1 build0 < tests/safety/reject_once_set_two.tl => tests/safety/reject_once_set_two.out
+!1 check0 < tests/safety/reject_once_set_two.tl => tests/safety/reject_once_set_two.report
+!1 build0 < tests/safety/reject_once_set_return.tl => tests/safety/reject_once_set_return.out
+!1 check0 < tests/safety/reject_once_set_return.tl => tests/safety/reject_once_set_return.report
+!1 build0 < tests/safety/reject_once_set_cycle.tl => tests/safety/reject_once_set_cycle.out
+!1 check0 < tests/safety/reject_once_set_cycle.tl => tests/safety/reject_once_set_cycle.report
+!1 build0 < tests/safety/reject_once_set_branch.tl => tests/safety/reject_once_set_branch.out
+!1 check0 < tests/safety/reject_once_set_branch.tl => tests/safety/reject_once_set_branch.report
+!1 build0 < tests/safety/reject_once_set_cond.tl => tests/safety/reject_once_set_cond.out
+!1 check0 < tests/safety/reject_once_set_cond.tl => tests/safety/reject_once_set_cond.report
+!1 build0 < tests/safety/reject_once_set_andand.tl => tests/safety/reject_once_set_andand.out
+!1 check0 < tests/safety/reject_once_set_andand.tl => tests/safety/reject_once_set_andand.report
+!1 build0 < tests/safety/reject_once_set_addr.tl => tests/safety/reject_once_set_addr.out
+!1 check0 < tests/safety/reject_once_set_addr.tl => tests/safety/reject_once_set_addr.report
 # Word spans checked: under @span(p, n * K) the word p + i * K' (K' <= K)
 # with i < n is inside, and a getter's @span(return, n * K) keeps K at the
 # call; a word past the scale, i <= n, or a 4n-byte getter result given to
