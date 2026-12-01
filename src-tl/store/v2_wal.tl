@@ -87,7 +87,15 @@ var v2w_hdr: [u8; 512];
 var v2w_path: [u8; 4096];
 
 // counters
-var v2w_fly: u64;                 // 1: the record's sync is with the syncer
+// The record's fdatasync: run in place (or not yet sent), or with the
+// WAL's syncer until v2b_land waits for it. v2b_send starts each record
+// from Inline whatever the last one left.
+machine V2wFly {
+    Inline, Syncer;
+    Inline -> Syncer;
+    * -> Inline;
+}
+var v2w_fly: V2wFly;              // the record's sync
 var v2w_async: u64;               // syncs the syncer ran
 var v2w_records: u64;
 var v2w_bytes: u64;
@@ -357,7 +365,7 @@ fn v2b_drop(r: Rooted) -> u64 {
 // Its record in the ring (not yet synced).
 // The record for block: from the bottom kept layer, or from staging.
 fn v2w_encode_any(block: u64) -> u64 {
-    if v2w_kept == 1 {
+    if v2w_kept == V2wLog.Kept {
         return v2w_encode_layer(block);
     }
     return v2w_encode(block);
@@ -425,10 +433,10 @@ fn v2b_sync(l: Logged) -> Durable {
 // layer and starts a merge, and the block is acknowledged only once it
 // landed (v2b_land).
 fn v2b_send(l: Logged) -> WalSync {
-    v2w_fly = 0;
+    v2w_fly = V2wFly.Inline;
     if v2w_canary != 1 {
         if v2wd_sync_send() == 1 {
-            v2w_fly = 1;
+            v2w_fly = V2wFly.Syncer;
             v2w_async = wadd(v2w_async, 1);
         } else if v2wd_sync() != 0 {
             return v2_halt(78);
@@ -440,8 +448,8 @@ fn v2b_send(l: Logged) -> WalSync {
 
 // The applied block's record durable: the block is acknowledged after this.
 fn v2b_land(s: WalApplied) -> Applied {
-    if v2w_fly == 1 {
-        v2w_fly = 0;
+    if v2w_fly == V2wFly.Syncer {
+        v2w_fly = V2wFly.Inline;
         if v2wd_sync_wait() != 0 {
             return v2_halt(78);
         }
@@ -1189,7 +1197,7 @@ fn v2w_read_rec(at: u64, seq: u64) -> u64 {
     if n == 0 {
         n = v2w_read_copy(wadd(at, v2w_size), seq);
     }
-    v2w_mfail = 0;
+    v2w_mfail = V2wMend.Matched;
     if n == 0 {
         n = v2w_read_mend(at, seq);
     }
@@ -1210,7 +1218,15 @@ var v2w_damaged: u64;
 // cannot tell from it) the last acknowledged record damaged in the same
 // sectors of both (docs/DISK_NODE.md 5)
 var v2w_tail: u64;
-var v2w_mfail: u64;                // 1: v2w_read_mend compared the copies and no choice matched
+// The last record read: no mend tried or one matched, or v2w_read_mend
+// compared the copies and no choice matched. v2w_read_rec clears it for
+// each record; the mend may run from either state.
+machine V2wMend {
+    Matched, Failed;
+    * -> Matched;
+    * -> Failed;
+}
+var v2w_mfail: V2wMend;
 
 @total fn v2w_tail_named() -> u64 {
     return v2w_tail;
@@ -1247,7 +1263,7 @@ fn v2w_followed(at: u64, seq: u64) -> u64 {
     if at != 0 && (v2w_read_copy(0, wadd(seq, 1)) != 0 || v2w_read_copy(v2w_size, wadd(seq, 1)) != 0) {
         return 1;
     }
-    if v2w_mfail == 1 {
+    if v2w_mfail == V2wMend.Failed {
         v2w_tail = 1;
     }
     return 0;
@@ -1419,7 +1435,7 @@ fn v2w_read_mend(at: u64, seq: u64) -> u64 {
         }
         k = k + 1;
     }
-    v2w_mfail = 1;
+    v2w_mfail = V2wMend.Failed;
     return 0;
 }
 
@@ -1737,7 +1753,16 @@ session Blk {
 
 const V2U_MAX = 64;
 var v2u_marks: [u64; 192];         // per kept layer: its segment's start (n, a, f)
-var v2w_kept: u64;                 // 1: v2b_log encodes the bottom kept layer
+// What v2b_log encodes: the staged batch, or the bottom kept layer
+// (v2b_kept, until its finalization logged it). v2b_kept is entered with
+// whatever the last keep left, so it may store Kept over Kept.
+machine V2wLog {
+    Staging, Kept;
+    Staging -> Kept;
+    Kept -> Kept;
+    * -> Staging;
+}
+var v2w_kept: V2wLog;
 // counters
 var v2u_keeps: u64;
 var v2u_finals: u64;
@@ -1771,7 +1796,7 @@ fn v2_unfin_block(i: u64) -> u64 {
 // 0, or 9 (no valid pending root, no room, or a wipe: such a batch is
 // finalized from staging), 12.
 fn v2_keep_root(block: u64) -> u64 {
-    if v2k_xk != 0 && v2_pending == 1 && v2_root_ver == v2_stage_ver && v2_isopen == 1 && v2w_on == 1 {
+    if v2k_xk != V2kXk.Off && v2_pending == 1 && v2_root_ver == v2_stage_ver && v2_isopen == 1 && v2w_on == 1 {
         return v2_keep_xk(block);
     }
     return v2_keep_root1(block);
@@ -1878,10 +1903,28 @@ var v2k_buf: u64;                 // 0, or the shared buffer (v2k_init, at open)
 var v2k_exports: u64;
 var v2k_imports: u64;
 var v2k_refused: u64;
-var v2k_xk: u64;                  // 1 (tests): every keep goes through an export and an import
-var v2k_canary: u64;              // 1 (tests, v2_dst canary 40): the import drops the accounts' rooted fields;
-                                  // 2 (canary 60): v2_root_waiting roots the waiting layer with it in view;
-                                  // 4 (canary 61): attach rewrites the waiting layer's entries in place
+// Tests: how a keep goes. Off as the node keeps; Export, every keep's
+// root changes exported, undone and imported again (v2_keep_xk); Defer,
+// every block kept before its root and given it after (v2k_xattach).
+// The test's setup (v2_dst's mode) stores one whatever it held.
+machine V2kXk {
+    Off = 0, Export = 1, Defer = 2;
+    * -> Export;
+    * -> Defer;
+}
+var v2k_xk: V2kXk;
+// Tests: a keep's canary. Unrooted (v2_dst canary 40): the import drops
+// the accounts' rooted fields; InView (canary 60): v2_root_waiting roots
+// the waiting layer with it in view; InPlace (canary 61): attach rewrites
+// the waiting layer's entries in place. v2_dst's canary setup stores
+// one whatever it held.
+machine V2kCanary {
+    None = 0, Unrooted = 1, InView = 2, InPlace = 4;
+    * -> Unrooted;
+    * -> InView;
+    * -> InPlace;
+}
+var v2k_canary: V2kCanary;
 var v2k_s: [u8; 80];              // a summary being imported
 var v2k_why: [u64; 6];            // imports refused by reason (v2k_stat 3..8, v2k_refuse)
 
@@ -2069,7 +2112,7 @@ fn v2_keep_import(block: u64, h: u64) -> u64 {
         if ai == V2_NONE {
             return v2_halt(V2_HALT + 30);
         }
-        if v2k_canary != 1 {
+        if v2k_canary != V2kCanary.Unrooted {
             rlp_copy_from(v2_sap(ai), V2_SAE, 72, w, V2K_AE, 32, 176);
         }
         o = o + V2K_AE;
@@ -2286,7 +2329,7 @@ fn v2_keep_attach(block: u64, h: u64) -> u64 {
     // refused (nothing changed: the caller halts rather than tear a read)
     let aold = pf_r64(v2l_tp(l), V2L_TE, 32);
     let anew = aold;
-    if v2k_canary != 4 {
+    if v2k_canary != V2kCanary.InPlace {
         let nb = v2l_bump(wmul(na, V2L_AE));
         if nb != V2_NONE {
             anew = nb;
@@ -2377,7 +2420,7 @@ fn v2_keep_attach(block: u64, h: u64) -> u64 {
     }
     let id = v2l_id(wadd(v2l_fcount(), k - 1));
     v2_abort();
-    if v2k_canary != 2 {
+    if v2k_canary != V2kCanary.InView {
         v2l_veil();
     }
     let rc = v2_stage_layer(id);
@@ -2389,7 +2432,7 @@ fn v2_keep_attach(block: u64, h: u64) -> u64 {
         n = v2_seg_export(block, h);
     }
     v2_abort();
-    if v2k_canary != 2 {
+    if v2k_canary != V2kCanary.InView {
         v2l_unveil();
     }
     v2k_selfroots = wadd(v2k_selfroots, 1);
@@ -2414,14 +2457,14 @@ fn v2_keep_xk(block: u64) -> u64 {
     if v2_seg_export(block, block & 1) == 0 {
         return v2_keep_root1(block);
     }
-    if v2k_xk == 2 {
+    if v2k_xk == V2kXk.Defer {
         // kept before its root, given it later (TL_V2_SEAL2=2's order: the
         // tests attach it before the next root or finalization, v2k_xattach)
         let rd = v2_keep_defer(block);
         if rd != 0 {
             return rd;
         }
-        v2k_xpend = 1;
+        v2k_xpend = V2kXpend.Waiting;
         v2k_xpb = block;
         return 0;
     }
@@ -2617,16 +2660,24 @@ fn v2_final_kept_mirror() -> u64 {
     return 0;
 }
 
-var v2k_xpend: u64;
+// Tests (v2k_xk Defer): a deferred keep waiting for v2k_xattach to give
+// it its root, or none. v2_keep_xk marks one waiting whatever the last
+// left (the tests attach each before the next keep).
+machine V2kXpend {
+    None, Waiting;
+    None -> Waiting;
+    Waiting -> None | Waiting;
+}
+var v2k_xpend: V2kXpend;
 var v2k_xpb: u64;
 
 // Tests (v2k_xk 2): the waiting layer given its root, unless a pop or a
 // reopen dropped it.
 fn v2k_xattach() -> u64 {
-    if v2k_xpend == 0 {
+    if v2k_xpend == V2kXpend.None {
         return 0;
     }
-    v2k_xpend = 0;
+    v2k_xpend = V2kXpend.None;
     if v2k_dfr == 0 {
         return 0;
     }
@@ -2775,7 +2826,7 @@ fn v2b_kept(b: Built) -> Rooted {
         return 0;
     }
     v2l_root(v2l_fcount(), bufaddr(v2w_root));
-    v2w_kept = 1;
+    v2w_kept = V2wLog.Kept;
     return 1;
 }
 
@@ -2838,7 +2889,7 @@ fn v2_finalize_kept(block: u64) -> u64 {
         return v2w_rc;
     }
     let l = v2b_log(r);
-    v2w_kept = 0;
+    v2w_kept = V2wLog.Staging;
     if l == 0 {
         return v2w_rc;
     }
