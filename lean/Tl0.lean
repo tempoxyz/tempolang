@@ -32,3 +32,10 @@ import Tl0.X86Gen.w_load_be32_s
 import Tl0.X86Gen.w_store_be32_s
 import Tl0.X86Proof.w_load_be32_s
 import Tl0.X86Proof.w_store_be32_s
+import Tl0.X86Sym
+import Tl0.X86Call
+import Tl0.X86Gen.w_add_c_s
+import Tl0.X86Add
+import Tl0.WordSubAst
+import Tl0.X86Gen.w_sub_s
+import Tl0.X86Sub
