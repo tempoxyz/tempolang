@@ -71,6 +71,31 @@
 // ratchet a box run must stay under) is the @budget attribute on its
 // function (pp_xbegin, pp_xbuild, pp_post, pp_attach, pp_seal, pp_done),
 // checked by scripts/engine/budget.py: docs/engine/budgets.md.
+//
+// The build provider (pp_prov, set once at start): 0, node/propose.tl's
+// pr_build (the default); 1, xe's (xe_pp_build, xe_pp_roots: src-tl/xe,
+// linked in place of node/pipe_xe_none.tl, whose stubs answer
+// unavailable; build var PIPE_XE). xe_pp_build(b, view) does what pr_build
+// does under imp_b_defer: the selection (pr_sel) executed in its order with
+// every write published to the store, the block closed in r3, receipts
+// staged in imp_rq, pr_gas set; Ok, else a PpErr (pp_xbuild rewinds). The
+// sequence above and the pp_st_* seam are the same for both.
+//
+// No roots before the provisional seal (PP_F_NOROOTS in pp_flags, set once
+// at start: TL_PIPE_NOROOTS=1, or by a provider whose sealer roots the
+// block in parallel). Without it b and c compute the transactions root
+// and the receipts root and bloom before pp_post, so the provisional seal
+// waits on them. With it the provisional header d' carries zero
+// transactions and receipts roots and a zero bloom (nothing between pp_post
+// and pp_seal reads them: pr_seal under imp_b_defer checks no body, the
+// receipts kept for the RPC (vt_rx_save) are the execution's, and only the
+// real block's bytes go to JOURNAL.cand and the network), each block's
+// staged receipts are copied into its slot's buffer after its build
+// (pp_rqb0, pp_rqb1: kept until its real seal, while the next block and
+// peers' verifications stage theirs in imp_rq_buf), and the real
+// roots are computed at d (pp_roots, from pp_seal, before the real header:
+// xe_pp_roots with pp_prov 1, else or when it has none pr_root and
+// imp_rq_roots), so the real block is byte for byte the one without it.
 
 @deterministic;
 
@@ -147,9 +172,17 @@ var pp_last_wait_us: u64;          // pp_st_attach's wait for the last block's r
 var pp_last_seal_us: u64;          // its real seal (us)
 var pp_last_nt: u64;               // the next block's transactions (0: none pending)
 var pp_last_full: u64;             // the next block stopped at a size or deadline cap (pp_fl; 0: not, or none pending)
+var pp_n_late: u64;                // blocks whose transactions and receipts roots were computed at the real seal (PP_F_NOROOTS: pp_roots)
 var pp_n_empty: u64;               // calls with nothing to select (an empty pool), left to vt_node_propose
 var pp_why: u64;                   // why the last call left its block to vt_node_propose (PP_W_*), 0 it did not
 var pp_xok: u64;                   // the caller's extra data (vt_extra) is not an outcome: the pipeline carries it (see above)
+var pp_prov: u64;                  // the build provider, set once at start: 0 pr_build, 1 xe's (xe_pp_build, xe_pp_roots; see above)
+var pp_flags: u64;                 // PP_F_*, set once at start (pp_init, a provider's glue)
+const PP_F_NOROOTS = 1;            // the provisional seal carries no transactions or receipts roots (see above)
+var pp_k_nr: [u8; 24] = "TL_PIPE_NOROOTS=";
+var pp_rqb0: u64;                  // PP_F_NOROOTS: slot 0's receipts staging buffer (IMP_RQ_CAP, mapped on first use)
+var pp_rqb1: u64;                  // slot 1's
+var pp_rqc: [u64; 2];              // each slot's receipts staged
 // The serial thread's time in the last pp_propose call, by stage (us; the
 // glue's PP line): the selections (pp_xbegin: the parent's state and
 // pr_select), the executions with their transactions and receipts roots
@@ -161,6 +194,7 @@ var pp_c_exe: u64;
 var pp_c_dfr: u64;
 var pp_c_psl: u64;
 var pp_c_call: u64;
+var pp_c_rts: u64;                 // the transactions and receipts roots and bloom computed (in pp_xbuild, or at the real seal with PP_F_NOROOTS)
 var pp_n_hx: u64;                  // sealed blocks whose transaction hashes were kept for their finalization (pp_hx)
 var pp_hxh: [u8; 2097152];         // two sealed blocks' transaction hashes (PR_MAXTX each; pp_hx)
 var pp_hxd: [u8; 64];              // their digests
@@ -172,14 +206,22 @@ var pp_hxn: [u64; 2];              // their transactions + 1 (0: none kept)
 session Build {
     -> Selected by pp_xbegin;
     Selected -> by pp_xbuild;
+    -> Selected by xe_pp_begin;
+    Selected -> by pp_xe_build;
+    Selected: xe_pp_build;
 }
 @budget(stage=select, us_tx=0.5, ratchet=16, field=PP.sel_us|P.s*1000, per=PP.nt)
 @budget(stage=select.merge, us_tx=0.3, ratchet=12.5, field=P.merge_us, per=PP.nt)
 @budget(stage=select.cls, us_tx=0.1, ratchet=4.0, field=P.cls_us, per=PP.nt)
 @budget(stage=select.pick, us_tx=0.1, ratchet=0.9, field=PP.sel_us-P.cls_us-P.merge_us|P.s*1000-P.cls_us-P.merge_us, per=PP.nt)
-@span(parent, 32) fn pp_xbegin(parent: u64, view: View, ts_ms: Millis) -> Selected { return pr_begin(parent, view, ts_ms); }
+@span(parent, 32) fn pp_xbegin(parent: u64, view: View, ts_ms: Millis) -> Selected {
+    if pp_prov == 1 {
+        return xe_pp_begin(parent, view, ts_ms);
+    }
+    return pr_begin(parent, view, ts_ms);
+}
 @budget(stage=execute, us_tx=5.0, ratchet=26, field=PP.exe_us|P.x*1000, per=PP.nt)
-@after(pr_fee_own) @grant(build) @trusted("node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound") fn pp_xbuild(b: Selected, view: View) -> PpErr {
+@after(pr_fee_own) @grant(build) @trusted("node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions and receipts roots and bloom or, with PP_F_NOROOTS, its staged receipts kept for the real seal (pp_roots_now over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound") fn pp_xbuild(b: Selected, view: View, r: u64) -> PpErr {
     if imp_rq_buf == 0 {
         imp_rq_buf = mmap(IMP_RQ_CAP);
     }
@@ -207,7 +249,7 @@ session Build {
         vt_rewind();
         return PpErr.Skip;
     }
-    if pr_root(ts, view) != 0 || imp_rq_roots(imp_rq_buf, imp_rq_cnt, bufaddr(pr_rr), bufaddr(pr_bl)) != 0 {
+    if pp_roots_now(r, ts, view) != 0 {
         vt_rewind();
         return PpErr.Exec;
     }
@@ -232,6 +274,93 @@ session Build {
     }
     return PpErr.Ok;
 }
+// pp_xbuild's step under xe's build (pp_prov 1, xe_pp_build: what
+// pr_build does under imp_b_defer); Ok with the block open, else a PpErr
+// with the state rewound.
+fn pp_xe_build(b: Selected, view: View, r: u64) -> PpErr {
+    if imp_rq_buf == 0 {
+        imp_rq_buf = mmap(IMP_RQ_CAP);
+    }
+    if pr_nsel == 0 {
+        vt_rewind();
+        return PpErr.None;
+    }
+    imp_b_defer = 1;
+    pr_skipped = 0;
+    let x = xe_pp_build(b, view);
+    imp_b_defer = 0;
+    if x != PpErr.Ok {
+        tp_bh_hit = 0;
+        vt_rewind();
+        return x;
+    }
+    if pr_skipped > 0 || pr_nsel == 0 {
+        vt_rewind();
+        return PpErr.Skip;
+    }
+    if pp_roots_now(r, pr_b_ts, view) != 0 {
+        vt_rewind();
+        return PpErr.Exec;
+    }
+    hd_zero(bufaddr(pr_sr), 32);
+    return PpErr.Ok;
+}
+
+// The executed block's transactions root (pr_txroot) and receipts root
+// and bloom (pr_rr, pr_bl) now, from its selection and the receipts it
+// staged in imp_rq_buf; with PP_F_NOROOTS none (zero, left to pp_roots at
+// the real seal; xe's left as its build set them), its staged receipts
+// copied into slot r's buffer instead. 0, else 1.
+fn pp_roots_now(r: u64, ts: Millis, view: View) -> u64 {
+    if (pp_flags & PP_F_NOROOTS) == 0 {
+        let t0 = imp_now_us();
+        if pr_root(ts, view) != 0 || imp_rq_roots(imp_rq_buf, imp_rq_cnt, bufaddr(pr_rr), bufaddr(pr_bl)) != 0 {
+            return 1;
+        }
+        pp_c_rts = wadd(pp_c_rts, wsub(imp_now_us(), t0));
+        return 0;
+    }
+    if pp_rqkeep(r) != 0 {
+        return 1;
+    }
+    if pp_prov == 0 {
+        hd_zero(bufaddr(pr_txroot), 32);
+        hd_zero(bufaddr(pr_rr), 32);
+        hd_zero(bufaddr(pr_bl), 256);
+    }
+    return 0;
+}
+
+// The receipts staged in imp_rq_buf (imp_rq_cnt of them, imp_rq_n bytes)
+// copied into slot r's buffer (pp_rqb0, pp_rqb1, mapped here), where they
+// stay until its real seal while the next block and peers' verifications
+// stage theirs; 0, else 1.
+fn pp_rqkeep(r: u64) -> u64 {
+    let q = pp_r(r);
+    let n = imp_rq_n;
+    if pp_rqb0 == 0 {
+        pp_rqb0 = mmap(IMP_RQ_CAP);
+    }
+    if pp_rqb1 == 0 {
+        pp_rqb1 = mmap(IMP_RQ_CAP);
+    }
+    if n > IMP_RQ_CAP || imp_rq_buf == 0 {
+        return 1;
+    }
+    if q == 0 {
+        if pp_rqb0 == 0 {
+            return 1;
+        }
+        mem_copy(pp_rqb0, imp_rq_buf, n);
+    } else {
+        if pp_rqb1 == 0 {
+            return 1;
+        }
+        mem_copy(pp_rqb1, imp_rq_buf, n);
+    }
+    pp_rqc[q] = imp_rq_cnt;
+    return 0;
+}
 @after(pr_fee_own) @grant(build) @trusted("node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0") fn pp_xseal(parent: u64, ts: Millis, view: View, out: u64) -> u64 {
     imp_b_defer = 1;
     pr_fx_kid = 1;
@@ -244,9 +373,30 @@ session Build {
     }
     return 1;
 }
+// The provisional seal: pp_xseal's, or xe's (xe_pp_seal, pp_prov 1) with
+// the same contract; 1 when sealed with its overlay, else 0.
+@after(pr_fee_own) fn pp_pseal(parent: u64, ts: Millis, view: View, out: u64) -> u64 {
+    if pp_prov == 0 {
+        return pp_xseal(parent, ts, view, out);
+    }
+    if xe_pp_seal(parent, ts, view, out) != 1 || ovl_has(out) != 1 {
+        return 0;
+    }
+    return 1;
+}
 // node/propose.tl's pr_block: the block of pr_sel on the parent record into pr_buf; its length.
-@after(pr_fee_own) fn pp_xblock(ts: Millis, view: View, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: Gas) -> u64 { return pr_block(ts, view, sr32, txr32, rr32, bloom, gas); }
-@span(parent, 32, out, 32) fn pp_xpropose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 { return vt_node_propose(parent, view, ts_ms, out); }
+@after(pr_fee_own) fn pp_xblock(ts: Millis, view: View, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: Gas) -> u64 {
+    if pp_prov == 1 {
+        return xe_pp_block(ts, view, sr32, txr32, rr32, bloom, gas);
+    }
+    return pr_block(ts, view, sr32, txr32, rr32, bloom, gas);
+}
+@span(parent, 32, out, 32) fn pp_xpropose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
+    if pp_prov == 1 {
+        return xe_pp_propose(parent, view, ts_ms, out);
+    }
+    return vt_node_propose(parent, view, ts_ms, out);
+}
 @trusted("store/state.tl's state_sload / state_sstore (@legacy, not checked yet) on pp_hbuf (96 bytes): the open block's EIP-2935 history slot (num - 1) % 8191 rewritten from old32 to new32 when it holds old32; 1 when rewritten") fn pp_xhist(num: u64, old32: u64, new32: u64) -> u64 {
     let a = bufaddr(pp_hbuf);
     let k = a + 32;
@@ -274,6 +424,9 @@ session Build {
 }
 // The first n bytes of node/propose.tl's pr_buf; halts on n > PR_CAP.
 @span(return, n) fn pp_xbytes(n: u64) -> u64 {
+    if pp_prov == 1 {
+        return xe_pp_bytes(n);
+    }
     return mem_sl(pr_bufm(), PR_CAP, 0, n);
 }
 fn pp_xbuf(p: u64, n: u64) -> u64 {
@@ -429,7 +582,7 @@ session BlockPipe {
     let q = pp_r(r);
     pp_bhre = 0;
     imp_b_preal = 0;
-    if mode == PP_PROV && mp_live == 0 {
+    if mode == PP_PROV && pp_live() == 0 {
         pr_fee_own(ts, 0);         // no block: no beneficiary to resolve (pp_xbegin resolves it on every other path)
         return 0;
     }
@@ -451,7 +604,12 @@ session BlockPipe {
         pp_why = PP_W_BEGIN;
         return 0;
     }
-    let e = pp_xbuild(b, view);
+    let e = PpErr.Ok;
+    if pp_prov == 1 {
+        e = pp_xe_build(b, view, q);
+    } else {
+        e = pp_xbuild(b, view, q);
+    }
     imp_b_preal = 0;
     pp_c_exe = wadd(pp_c_exe, wsub(imp_now_us(), t1));
     if e != PpErr.Ok {
@@ -467,6 +625,14 @@ session BlockPipe {
         pp_fl[q] = 1;
     }
     return wadd(q, 1);
+}
+
+// The pool's live entries (node/mempool.tl mp_live), xe's with pp_prov 1.
+fn pp_live() -> u64 {
+    if pp_prov == 1 {
+        return xe_pp_live();
+    }
+    return mp_live;
 }
 
 // The builds that stopped at a size or deadline cap so far: selections
@@ -526,7 +692,7 @@ fn pp_pend_full() -> u64 {
     // seal reads the header alone
     let dl = dec_lazy;
     dec_lazy = 1;
-    let sv = pp_xseal(parent, pp_tm[q], view, bufaddr(pp_dg) + 32 * q);
+    let sv = pp_pseal(parent, pp_tm[q], view, bufaddr(pp_dg) + 32 * q);
     dec_lazy = dl;
     if sv != 1 {
         pp_c_psl = wadd(pp_c_psl, wsub(imp_now_us(), t2));
@@ -596,9 +762,13 @@ fn pp_attach(p: Posted) -> Attached {
     if s < VT_N && vt_st[s] == VtSt.Valid {
         pp_psel(q, 1);
         pp_prec(q, 1);
+        let re = 0;
+        if (pp_flags & PP_F_NOROOTS) != 0 {
+            re = pp_roots(q, view);
+        }
         let len = pp_xblock(pp_tm[q], view, bufaddr(pp_rt) + 32 * q, bufaddr(pp_tx) + 32 * q, bufaddr(pp_rc) + 32 * q, bufaddr(pp_bm) + 256 * q, pp_gs[q]);
         let de = 1;
-        if len <= PR_CAP {
+        if len <= PR_CAP && re == 0 {
             // the header alone is read (node/codec.tl dec_lazy)
             let dl = dec_lazy;
             dec_lazy = 1;
@@ -618,7 +788,11 @@ fn pp_attach(p: Posted) -> Attached {
                 mem_copy(bufaddr(vt_dig) + s * 32, out, 32);
                 if_bh_put(pp_nm[q], out);
                 pp_rx_rename(dq, out);
-                pp_hx(q, out);
+                if pp_prov == 1 {
+                    xe_pp_sealed(dq, out);
+                } else {
+                    pp_hx(q, out);
+                }
                 ok = 1;
             }
         }
@@ -631,6 +805,40 @@ fn pp_attach(p: Posted) -> Attached {
         return 0;
     }
     return ro;
+}
+
+// PP_F_NOROOTS: slot r's real transactions and receipts roots and bloom
+// into its record, its selection and parent record restored (pp_seal):
+// xe's sealer's with pp_prov 1 (xe_pp_roots), else (or when it has none)
+// computed here from the selection (pr_root) and the receipts its build
+// staged in the slot's buffer (imp_rq_roots); 0, else 1.
+fn pp_roots(r: u64, view: View) -> u64 {
+    let q = pp_r(r);
+    let t0 = imp_now_us();
+    let tx = bufaddr(pp_tx) + 32 * q;
+    let rr = bufaddr(pp_rc) + 32 * q;
+    let bm = bufaddr(pp_bm) + 256 * q;
+    let e = 1;
+    if pp_prov == 1 {
+        e = xe_pp_roots(rr, bm, tx);
+    }
+    if e != 0 {
+        e = 0;
+        let rb = pp_rqb0;
+        if q == 1 {
+            rb = pp_rqb1;
+        }
+        if rb == 0 || pp_rqc[q] != pp_ns[q] || pr_root(pp_tm[q], view) != 0 || imp_rq_roots(rb, pp_rqc[q], rr, bm) != 0 {
+            e = 1;
+        } else {
+            mem_copy(tx, bufaddr(pr_txroot), 32);
+        }
+    }
+    pp_c_rts = wadd(pp_c_rts, wsub(imp_now_us(), t0));
+    if e == 0 {
+        pp_n_late = wadd(pp_n_late, 1);
+    }
+    return e;
 }
 
 // Done: the sealed block's figures become the last build's (pr_nsel,
@@ -684,6 +892,9 @@ fn pp_fix(x: Executed, prov: u64, d32: u64) -> u64 {
 }
 
 fn pp_drop_x(x: Executed) -> u64 {
+    if pp_prov == 1 {
+        xe_pp_unbuild();
+    }
     vt_rewind();
     return 0;
 }
@@ -778,6 +989,9 @@ fn pp_hx_arm() -> u64 {
 
 // The candidate slot holding provisional digest d32 freed.
 @span(d32, 32) fn pp_vt_forget(d32: u64) -> u64 {
+    if pp_prov == 1 {
+        xe_pp_forget(d32);
+    }
     let s = vt_find(d32);
     if s >= VT_N {
         return 0;
@@ -835,6 +1049,7 @@ fn pp_init() -> u64 {
     vt_init();
     pp_on = imp_env(bufaddr(pp_k_on), 8, 0);
     pp_tsstep = imp_env(bufaddr(pp_k_ts), 11, 0);
+    pp_flags = pp_flags | (imp_env(bufaddr(pp_k_nr), 16, 0) & PP_F_NOROOTS);
     return 0;
 }
 
@@ -855,6 +1070,7 @@ fn pp_flush() -> u64 {
     pp_c_exe = 0;
     pp_c_dfr = 0;
     pp_c_psl = 0;
+    pp_c_rts = 0;
     let t0 = imp_now_us();
     let r = pp_propose1(parent, view, ts_ms, out);
     // the next finalization's hashes, whichever path proposed

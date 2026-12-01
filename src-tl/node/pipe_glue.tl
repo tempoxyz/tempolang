@@ -26,7 +26,9 @@
 //     whole call; wait_us and seal_us are of it), rx= rxhit= (finalized
 //     blocks executed again for their receipts, and receipts found kept:
 //     node/voter.tl vt_n_rx, vt_n_rxhit), hx= hxhit= (blocks whose hashes
-//     the seal kept, finalizations that found them: pp_n_hx, mp_n_hxhit)
+//     the seal kept, finalizations that found them: pp_n_hx, mp_n_hxhit),
+//     rts_us= (this call's transactions and receipts roots and bloom:
+//     in exe_us, or with TL_PIPE_NOROOTS=1 in seal_us, at the real seal)
 // and the P line's pre= is 3 for a block executed in an earlier call (its
 // root_us the root wait, seal_us the real seal).
 // Every proposal it returns, pipelined or not, is first kept in
@@ -63,6 +65,7 @@ var ppg_k20: [u8; 8] = "rxhit";
 var ppg_k21: [u8; 8] = "hx";
 var ppg_k22: [u8; 8] = "hxhit";
 var ppg_k23: [u8; 8] = "full";
+var ppg_k24: [u8; 8] = "rts_us";
 
 // The cadence the next call waits for (vg_block_ms, read by
 // node/val_glue.tl vg_pace_wait before node_propose builds): a block
@@ -221,6 +224,7 @@ var ppg_k23: [u8; 8] = "full";
     vg_kv(bufaddr(ppg_k20), 8, vt_n_rxhit);
     vg_kv(bufaddr(ppg_k21), 8, pp_n_hx);
     vg_kv(bufaddr(ppg_k22), 8, mp_n_hxhit);
+    vg_kv(bufaddr(ppg_k24), 8, pp_c_rts);
     put(10);
     // durable before the voter journals its notarize vote for it; a
     // proposal not kept is declined (vt_propose_code PPC_E_UNKEPT)

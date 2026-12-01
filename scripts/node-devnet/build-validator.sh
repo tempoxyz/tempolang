@@ -17,7 +17,8 @@
 # interface PIPE_ST, default node/pipe_st_full.tl, the in-memory test fake,
 # for STATE_FILES=full only (a disk store links its own pp_st_*),
 # node/pipe_cand.tl (proposals kept in JOURNAL.cand before the vote) and
-# node/pipe_glue.tl; on at run time with TL_PIPE=1) where the default
+# node/pipe_glue.tl; on at run time with TL_PIPE=1; its build provider
+# PIPE_XE, default node/pipe_xe_none.tl, pr_build alone) where the default
 # build links node/val_glue_prop.tl, val_glue.tl's last function (the
 # glue's vgl_vt_node_propose), concatenated with val_glue.tl with no
 # separator, so the default build's source and ELF are those of a
@@ -77,7 +78,7 @@ VGP="$S/node/val_glue_prop.tl"
 PST=${PIPE_ST-}
 [ -n "$PST" ] || [ "${SF_DISK:-0}" != 0 ] || PST="$S/node/pipe_st_full.tl"
 [ "${SF_DISK:-0}" = 3 ] || PST="$PST $S/node/pipe_st_sf.tl"
-[ "${PIPE_PROPOSE:-0}" = 1 ] && VGP="$S/node/pipe.tl $PST $S/node/pipe_cand.tl $S/node/pipe_glue.tl"
+[ "${PIPE_PROPOSE:-0}" = 1 ] && VGP="$S/node/pipe.tl ${PIPE_XE:-$S/node/pipe_xe_none.tl} $PST $S/node/pipe_cand.tl $S/node/pipe_glue.tl"
 # STATE_FILES=xe: xe's glue (sources.sh XE_GLUE, src-tl/xe/xe_glue.tl), a
 # lone validator proposing through xe's pipeline, after node/pipe_cand.tl
 # (every proposal kept in JOURNAL.cand before the vote, as PIPE_PROPOSE=1's)

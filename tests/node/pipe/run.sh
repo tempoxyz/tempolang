@@ -34,6 +34,13 @@
 #    of those blocks idled the pipeline, as the two a restarted lone
 #    validator proposes with its log again did (tests/node/pipe_devnet
 #    step 4; bugrev/pipe_extra_idle).
+#  - noroots (TL_PIPE_NOROOTS=1, node/pipe.tl PP_F_NOROOTS): every
+#    provisional seal carries zero transactions and receipts roots and
+#    bloom, each block's real roots computed at its real seal from the
+#    receipts its build staged (pp_noroots = blocks sealed through the
+#    pipeline), with BLOCKHASH reads (BH=1) and decoys (NB_DECOY=3), so
+#    blocks executed again and dropped pending blocks take the same path:
+#    the same chain byte for byte, every root checked by the follower.
 # usage: tests/node/pipe/run.sh <tlc>   (a stdin build0 like seed/tlc)
 # env: PIPE_ONLY (run only the scenarios whose name contains it)
 set -eu
@@ -62,21 +69,27 @@ want() { # want <name> <pattern> (in the pipelined run's output)
   if echo "$o" | grep -q "$2"; then :; else echo "$1: FAIL"; fail=1; fi
 }
 run plain $B
-want "plain builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* pp=1 pp_piped=[1-9][0-9]* pp_fresh=1 pp_pre=[1-9][0-9]* pp_reexec=0 pp_drop=0 pp_idle=0 pp_local=0$'
+want "plain builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* pp=1 pp_piped=[1-9][0-9]* pp_fresh=1 pp_pre=[1-9][0-9]* pp_reexec=0 pp_drop=0 pp_idle=0 pp_local=0 pp_noroots=0$'
 want "plain check" '^RESULT check all_ok=1 blocks=1[0-9] builder_r3=[01] checker_r3=0$'
 run blockhash $B BH=1
 want "blockhash builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* pp=1 pp_piped=[1-9][0-9]* pp_fresh=1 pp_pre=[0-9]* pp_reexec=[1-9][0-9]* pp_drop=0 pp_idle=0 '
 want "blockhash check" '^RESULT check all_ok=1 blocks=1[0-9] builder_r3=[01] checker_r3=0$'
 run depths $B BH=2 TL_PIPE_REFUSE=3
-want "depths builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* pp=1 pp_piped=[1-9][0-9]* .* pp_idle=0 pp_local=[1-9][0-9]*$'
+want "depths builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* pp=1 pp_piped=[1-9][0-9]* .* pp_idle=0 pp_local=[1-9][0-9]* pp_noroots=0$'
 want "depths check" '^RESULT check all_ok=1 blocks=1[0-9] builder_r3=[01] checker_r3=0$'
 run decoy $B NB_DECOY=3
 want "decoy builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* dcy=[1-9] pp=1 pp_piped=[1-9][0-9]* pp_fresh=[2-9][0-9]* pp_pre=[1-9][0-9]* pp_reexec=0 pp_drop=[1-9][0-9]* pp_idle=0 '
 want "decoy check" '^RESULT check all_ok=1 blocks=1[0-9] builder_r3=[01] checker_r3=0$'
 run extra $B NB_EXTRA=3
-want "extra builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* pp=1 pp_piped=[1-9][0-9]* pp_fresh=1 pp_pre=[1-9][0-9]* pp_reexec=0 pp_drop=0 pp_idle=0 pp_local=0$'
+want "extra builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* pp=1 pp_piped=[1-9][0-9]* pp_fresh=1 pp_pre=[1-9][0-9]* pp_reexec=0 pp_drop=0 pp_idle=0 pp_local=0 pp_noroots=0$'
 want "extra check" '^RESULT check all_ok=1 blocks=1[0-9] builder_r3=[01] checker_r3=0$'
 # block 3's extra data in its header: rlp b9012c, then (i * 7 + 3) & 255
 [ "$skip" = 1 ] || grep -q '^R .*b9012c030a11181f262d343b' "$W/chain.pp" || { echo "extra chain: FAIL (no block carries NB_EXTRA's extra data)"; fail=1; }
+run noroots $B TL_PIPE_NOROOTS=1
+want "noroots builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* pp=1 pp_piped=[1-9][0-9]* pp_fresh=1 pp_pre=[1-9][0-9]* pp_reexec=0 pp_drop=0 pp_idle=0 pp_local=0 pp_noroots=[1-9][0-9]*$'
+want "noroots check" '^RESULT check all_ok=1 blocks=1[0-9] builder_r3=[01] checker_r3=0$'
+run noroots_bh_decoy $B TL_PIPE_NOROOTS=1 BH=1 NB_DECOY=3
+want "noroots_bh_decoy builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* pp=1 pp_piped=[1-9][0-9]* .* pp_drop=[1-9][0-9]* pp_idle=0 pp_local=0 pp_noroots=[1-9][0-9]*$'
+want "noroots_bh_decoy check" '^RESULT check all_ok=1 blocks=1[0-9] builder_r3=[01] checker_r3=0$'
 [ $fail = 0 ] && echo "pipe: ok"
 exit $fail

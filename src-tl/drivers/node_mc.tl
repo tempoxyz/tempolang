@@ -553,6 +553,7 @@ var pp_c_exe: u64;
 var pp_c_dfr: u64;
 var pp_c_psl: u64;
 var pp_c_call: u64;
+var pp_c_rts: u64;
 var pp_n_hx: u64;
 fn pp_init() -> u64 { return 0; }
 fn pp_flush() -> u64 { return 0; }
