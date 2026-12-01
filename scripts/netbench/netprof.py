@@ -32,7 +32,10 @@ consensus thread: excl seal and wr there stay 0) and this thread's enq
 "nsend", enq counted with the thread's exclusive buckets; their
 drops/stuck/dead/full/sleeps/lost/kicks, and senders/faults/wraps (the
 sender processes, their minor page faults since start-up, their outbound
-buffers' wraps). Minor page faults per block (netflt rd/seal: the consensus
+buffers' wraps). With TL_NRECV=1 (net/peers.tl's receiver processes;
+docs/engine/receiver.md) the line also has the receivers' rd and open (off
+the consensus thread: excl rd and open there stay 0), printed as "nrecv",
+and their msgs/pings/bad/full/sleeps/kicks/dead/faults. Minor page faults per block (netflt rd/seal: the consensus
 thread's np_read calls and the senders' batches of entries sealed;
 netflt_store: the block store's copy of each block received; per block
 of the run's tip, or of the window's blocks).
@@ -62,7 +65,9 @@ def parse(s):
              bo=grp(s, 'bytes_out ch0-7'), sealed=(grp(s, 'sealed_all') or [0])[0], at=(grp(s, 'at_ms') or [0])[0],
              nu=grp(s, 'nsend_us seal/wr/enq'), nn=grp(s, 'nsend_n seal/wr/enq'),
              nsealed=(grp(s, 'nsend_sealed') or [0])[0], nd=grp(s, 'nsend drops/stuck/dead/full/sleeps/lost/kicks'),
-             ns=grp(s, 'nsend_senders/faults/wraps'), nf=grp(s, 'netflt rd/seal'), nfs=grp(s, 'netflt_store'))
+             ns=grp(s, 'nsend_senders/faults/wraps'), nf=grp(s, 'netflt rd/seal'), nfs=grp(s, 'netflt_store'),
+             ru=grp(s, 'nrecv_us rd/open'), rn=grp(s, 'nrecv_n rd/open'),
+             rd=grp(s, 'nrecv msgs/pings/bad/full/sleeps/kicks/dead/faults'))
     if None in (d['xu'], d['xn'], d['iu'], d['inn'], d['il'], d['bi'], d['bo']):
         return None
     return d
@@ -107,6 +112,11 @@ def show(tag, d, txs, nb=0):
         print("        nsend  drops/stuck/dead/full/sleeps/lost/kicks " + "/".join(str(x) for x in d['nd']))
     if d.get('ns'):
         print("        nsend  senders/faults/wraps " + "/".join(str(x) for x in d['ns']))
+    if d.get('ru') and d.get('rn'):
+        print(f"        nrecv  rd     {d['ru'][0] / txs:7.3f} us/tx  {d['rn'][0] / txs:7.4f} calls/tx (the receiver processes)")
+        print(f"        nrecv  open   {d['ru'][1] / txs:7.3f} us/tx  {d['rn'][1] / txs:7.4f} calls/tx (the receiver processes)")
+    if d.get('rd'):
+        print("        nrecv  msgs/pings/bad/full/sleeps/kicks/dead/faults " + "/".join(str(x) for x in d['rd']))
     if d.get('nf') and nb > 0:
         st = d['nfs'][0] if d.get('nfs') else 0
         print(f"        faults/block over {nb} blocks: np_read {d['nf'][0] / nb:.1f} senders' seal {d['nf'][1] / nb:.1f} block store {st / nb:.1f}")

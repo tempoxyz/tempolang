@@ -1524,6 +1524,12 @@ var vg_m_np: [u8; 32] = "node: netprof on clock_ns=";
 // run.
 var vg_k_ns: [u8; 16] = "TL_NSEND=";
 var vg_k_nsn: [u8; 16] = "TL_NSEND_N=";
+// TL_NRECV=1: receiver processes read and open every peer's records
+// beside the senders (net/peers.tl np_nr_start; docs/engine/receiver.md),
+// TL_NRECV_N=<n> of them (default: as many as senders, at most NR_MAX)
+var vg_k_nr: [u8; 16] = "TL_NRECV=";
+var vg_k_nrn: [u8; 16] = "TL_NRECV_N=";
+var vg_m_nr: [u8; 16] = "node: nrecv ";
 var vg_m_ns: [u8; 16] = "node: nsend ";
 var vg_m_ns1: [u8; 8] = " cpus ";
 var vg_m_ns2: [u8; 16] = " members ";
@@ -1657,6 +1663,17 @@ fn vg_nsend() -> u64 {
         q = np_nq_start(s);
     }
     ly_use(LY_NSEND, q);
+    let rq = 0;
+    if q > 0 && imp_env(bufaddr(vg_k_nr), 9, 0) != 0 {
+        let rn = imp_env(bufaddr(vg_k_nrn), 11, 0);
+        if rn == 0 {
+            rn = q;
+        }
+        if rn > NR_MAX {
+            rn = NR_MAX;
+        }
+        rq = np_nr_start(rn);
+    }
     if q == 0 && m > 0 {
         // this process seals: the outbound buffers are its
         np_static_ob();
@@ -1669,6 +1686,9 @@ fn vg_nsend() -> u64 {
     put_num(m);
     vga_puts(bufaddr(vg_m_ns3), 8);
     put_num(np_ocap);
+    put(10);
+    vga_puts(bufaddr(vg_m_nr), 16);
+    put_num(rq);
     put(10);
     flush();
     return q;

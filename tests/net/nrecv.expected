@@ -1,0 +1,14 @@
+receiver 1
+order ok
+full ok
+cut ok
+drop ok
+redial ok
+gone ok
+receiver 2
+order ok
+full ok
+cut ok
+drop ok
+redial ok
+gone ok

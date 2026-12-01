@@ -226,6 +226,13 @@ var vd_m_np_w: [u8; 8] = " at_ms ";
 var vd_m_nq_u: [u8; 32] = " nsend_us seal/wr/enq ";
 var vd_m_nq_n: [u8; 32] = " nsend_n seal/wr/enq ";
 var vd_m_nq_s: [u8; 16] = " nsend_sealed ";
+// TL_NRECV (net/peers.tl np_nr_stat): the receivers' recvfrom(2) and open
+// time and calls (off this thread: its excl rd and open stay 0), then
+// messages, pings, bad records, records that waited for ring room, sleeps,
+// wake-ups sent here, connections given up, minor page faults since start
+var vd_m_nr_u: [u8; 24] = " nrecv_us rd/open ";
+var vd_m_nr_n: [u8; 24] = " nrecv_n rd/open ";
+var vd_m_nr_d: [u8; 64] = " nrecv msgs/pings/bad/full/sleeps/kicks/dead/faults ";
 var vd_m_np_f: [u8; 16] = " netflt rd/seal ";
 var vd_m_np_fs: [u8; 16] = " netflt_store ";
 var vd_pf_fst: u64;
@@ -332,6 +339,25 @@ fn vd_np_stats() -> u64 {
         na_enum(np_pf_n[NP_PF_ENQ]);
         na_eputs(bufaddr(vd_m_nq_s), 16);
         na_enum(np_nq_stat(7));
+    }
+    if np_nr == 1 {
+        na_eputs(bufaddr(vd_m_nr_u), 24);
+        na_enum(np_nr_stat(0));
+        na_eput(47);
+        na_enum(np_nr_stat(2));
+        na_eputs(bufaddr(vd_m_nr_n), 24);
+        na_enum(np_nr_stat(1));
+        na_eput(47);
+        na_enum(np_nr_stat(3));
+        na_eputs(bufaddr(vd_m_nr_d), 64);
+        let k = 4;
+        while k < 12 fuel 8 {
+            if k > 4 {
+                na_eput(47);
+            }
+            na_enum(np_nr_stat(k));
+            k = k + 1;
+        }
     }
     return 0;
 }
@@ -3497,9 +3523,10 @@ fn main() -> u64 {
                 lch = 7;
             }
             vd_lu_add(lch, wsub(u1, u0));
-            // the message as a span inside the receive buffer (halts if not)
+            // the message as a span (net/peers.tl np_msg_sl; halts if it is
+            // outside the receive scratch or the receivers' ring)
             let mn = np_len;
-            let m = mem_sl(np_g_buf(), NP_RCAP, wsub(np_msg, np_buf), mn);
+            let m = np_msg_sl(mn);
             if np_ch == 0 {
                 vd_on_vote(now, m, mn);
             } else if np_ch == 1 {

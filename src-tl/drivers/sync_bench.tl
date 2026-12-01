@@ -551,9 +551,9 @@ fn sb_body(k: u64) -> u64 {
     return vt_have_tip == 1 && mem_eq(bufaddr(vt_tip), d, 32) == 1;
 }
 
-// The message np_poll received, as a span inside its receive buffer.
+// The message np_poll received, as a span (net/peers.tl np_msg_sl).
 @span(return, n) fn sb_npmsg(n: u64) -> u64 {
-    return mem_sl(np_g_buf(), NP_RCAP, wsub(np_msg, np_buf), n);
+    return np_msg_sl(n);
 }
 
 // MODE 0: Block(N), then its missing parents one at a time.

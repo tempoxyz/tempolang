@@ -431,3 +431,5 @@ process's ring so gossip never reaches this thread. What remains then is
 the ring reads, enq and channel 3's receive handling (not network). If
 kicks show up on AWS, the producer can defer channel 6 kicks to the next
 np_poll (the senders' 1 ms backstop bounds the rest).
+
+The receivers are built (TL_NRECV, off by default): docs/engine/receiver.md.

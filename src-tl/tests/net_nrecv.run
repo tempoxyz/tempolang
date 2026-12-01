@@ -1,0 +1,2 @@
+# net/peers.tl's receivers (TL_NRECV, cloned processes read and open every member's records): every message once and in order from its member over wrapping rings, a full ring held by TCP, a member cut, a connection replaced while up (the receiver acks before the socket closes), redials and a killed receiver (the others stopped, every member read here again) (loopback, two runs; ~30 s).
+=> tests/net/nrecv.expected

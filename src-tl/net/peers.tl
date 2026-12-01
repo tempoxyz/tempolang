@@ -93,7 +93,9 @@ const NP_ROFF = 336601088;
 const NP_XOFF = 605040640;
 const NP_XSTEP = 16781312;
 const NP_XALL = 50343936;
-const NP_SHALL = 655384576;
+// then, at NR_OFF (the old end), the receivers' control slots and rings
+// (TL_NRECV, "the receiver" below): NR_BOFF - NR_OFF + NR_MAX * NR_STEP
+const NP_SHALL = 856875008;
 const NP_EAGAIN = 18446744073709551605;
 const NP_EINTR = 18446744073709551612;
 // MSG_DONTWAIT, MSG_DONTWAIT | MSG_NOSIGNAL
@@ -113,7 +115,7 @@ var np_owraps: u64;           // records sealed at a buffer's start, bytes still
 var np_oprog: [u64; NP_MAX];
 var np_keys: u64;
 // The world seam of the peer sockets (tl0c/det.tl).
-world peers { net: np_connect, np_nodelay, np_nonblock, np_peername, np_pollfds, np_recv, np_sendto, np_xdrain, nq_kick, nq_drain; spawn: np_qmap, np_qsys; }
+world peers { net: np_connect, np_nodelay, np_nonblock, np_peername, np_pollfds, np_recv, np_sendto, np_xdrain, nq_kick, nq_drain, nr_kick, nr_drain; spawn: np_qmap, np_qsys; }
 
 @range(16) var np_n: u64;
 var np_me: u64;
@@ -428,6 +430,16 @@ fn np_static_ob() -> u64 {
     return np_buf;
 }
 
+// The message np_poll returned (np_msg), its first n bytes as a span: in
+// the receive scratch (np_buf), or with TL_NRECV in its receiver's ring
+// entry (halts when it is in neither).
+@span(return, n) fn np_msg_sl(n: u64) -> u64 {
+    if np_rcur != 0 {
+        return mem_sl(np_qsh(), NP_SHALL, wsub(np_msg, np_qsh()), n);
+    }
+    return mem_sl(np_g_buf(), NP_RCAP, wsub(np_msg, np_buf), n);
+}
+
 @span(return, NP_RCAP) fn np_g_out() -> u64 {
     if npv_out == 0 {
         exit(70);
@@ -499,7 +511,7 @@ var np_one: [u8; 8];
 
 // Member i now speaks over connection state c on fd.
 @span(c, NS_BYTES) @pre(i < NP_MAX) fn np_take(i: u64, c: u64, fd: u64) -> u64 {
-    np_drop(i);
+    np_drop_rx(i);
     ns_copy(np_g_c(i), c, NS_BYTES);
     np_fd[i] = fd;
     np_oprog[i] = sk_now_ms();
@@ -507,6 +519,11 @@ var np_one: [u8; 8];
     // process seals nothing on it again)
     if np_nq == 1 {
         nq_take_ent(i);
+    }
+    // TL_NRECV: and its receive direction to the receiver
+    np_rn[i] = 0;
+    if np_nr == 1 {
+        nr_take(i);
     }
     return 0;
 }
@@ -573,6 +590,16 @@ fn np_listen(port: u64) -> u64 {
     np_ot[i] = 0;
     np_ow[i] = 0;
     return 0;
+}
+
+// np_drop where TL_NRECV may run (np_take, nq_reap): member i's receiver
+// stops reading the socket first (nr_drop waits for its ack; when it never
+// comes the receivers are stopped and every member dropped).
+@pre(i < NP_MAX) fn np_drop_rx(i: u64) -> u64 {
+    if np_nr == 1 && np_fd[i] != U64_ALL {
+        nr_drop(i);
+    }
+    return np_drop(i);
 }
 
 // recv / send without blocking: the bytes moved, 0 when the socket has
@@ -1203,6 +1230,9 @@ fn np_ping_all(now: u64) -> u64 {
         return 0;
     }
     np_lping = now;
+    if np_nr == 1 && nr_gone() == 1 {
+        nr_fallback();
+    }
     if np_nq == 1 {
         return nq_ping();
     }
@@ -1411,6 +1441,17 @@ fn np_poll(ms: Millis) -> u64 {
     if np_nq == 1 {
         nq_reap();
     }
+    // TL_NRECV: the last message's entry given back, and the next message
+    // straight from the receivers' rings
+    // (NR_BURST in a row at most, then the sockets are polled once)
+    if np_nr == 1 {
+        nr_release();
+        if np_nr == 1 && np_rburst < NR_BURST && nr_next() == 1 {
+            np_rburst = mem_inc(np_rburst);
+            return 1;
+        }
+        np_rburst = 0;
+    }
     np_ping_all(now);
     np_hexpire(now);
     let k = 0;
@@ -1428,14 +1469,23 @@ fn np_poll(ms: Millis) -> u64 {
                 rt_fatal(70);
                 return 0;
             }
-            // POLLIN, and POLLOUT while bytes wait to go out
-            if np_oq(i) == 1 {
-                np_put_pfd(k, np_fd[i], 5);
+            // POLLIN, and POLLOUT while bytes wait to go out (TL_NRECV:
+            // POLLOUT only, or nothing; its receiver reads)
+            if np_nr == 1 {
+                if np_oq(i) == 1 {
+                    np_put_pfd(k, np_fd[i], 4);
+                    np_pidx[k] = i;
+                    k = k + 1;
+                }
             } else {
-                np_put_pfd(k, np_fd[i], 1);
+                if np_oq(i) == 1 {
+                    np_put_pfd(k, np_fd[i], 5);
+                } else {
+                    np_put_pfd(k, np_fd[i], 1);
+                }
+                np_pidx[k] = i;
+                k = k + 1;
             }
-            np_pidx[k] = i;
-            k = k + 1;
         }
         j = j + 1;
     }
@@ -1471,6 +1521,23 @@ fn np_poll(ms: Millis) -> u64 {
         np_pidx[k] = U64_ALL - 1;
         k = k + 1;
     }
+    // TL_NRECV: the receivers' eventfd; no wait while an entry is there
+    // (the sleep word stored, a fence, then the rings looked at: a publish
+    // after that look kicks the eventfd)
+    let rs = 0;
+    if np_nr == 1 && k < 25 {
+        np_put_pfd(k, wsub(np_rxfd, 1), 1);
+        np_pidx[k] = U64_ALL - 2;
+        k = k + 1;
+        if wait > 0 {
+            rs = 1;
+            nr_csleep(1);
+            mfence();
+        }
+        if nr_any() == 1 {
+            wait = 0;
+        }
+    }
     if k == 0 {
         sk_sleep_ms(ms);
         return 0;
@@ -1483,8 +1550,11 @@ fn np_poll(ms: Millis) -> u64 {
     if np_pf_on == 1 {
         np_pf_add(NP_PF_POLL, tp);
     }
+    if rs == 1 {
+        nr_csleep(0);
+    }
     if sk_bad(r) || r == 0 {
-        return 0;
+        return nr_after();
     }
     now = sk_now_ms();
     if k > 25 {
@@ -1499,6 +1569,8 @@ fn np_poll(ms: Millis) -> u64 {
             let x = np_pidx[q];
             if x == U64_ALL - 1 {
                 np_xdrain();
+            } else if x == U64_ALL - 2 {
+                nr_drain(np_rxfd);
             } else if x == U64_ALL {
                 np_accept();
             } else if x >= NP_MAX {
@@ -1521,8 +1593,9 @@ fn np_poll(ms: Millis) -> u64 {
                         np_flush(x, now);
                     }
                 }
-                // POLLIN, POLLERR, POLLHUP: the read tells
-                if np_fd[x] != U64_ALL && (rev & 25) != 0 {
+                // POLLIN, POLLERR, POLLHUP: the read tells (TL_NRECV: its
+                // receiver's)
+                if np_nr != 1 && np_fd[x] != U64_ALL && (rev & 25) != 0 {
                     let rd = 0;
                     if np_pf_on == 1 {
                         // TL_NETPROF: the read's minor faults (np_pf_frd)
@@ -1539,6 +1612,26 @@ fn np_poll(ms: Millis) -> u64 {
             }
         }
         q = q + 1;
+    }
+    return nr_after();
+}
+
+// np_poll's end with TL_NRECV: a message from the receivers' rings, if one
+// came while it polled (1), else 0.
+fn nr_after() -> u64 {
+    if np_nr == 1 && nr_next() == 1 {
+        np_rburst = 1;
+        return 1;
+    }
+    return 0;
+}
+
+// np_poll's sleep word in every receiver's header.
+fn nr_csleep(v: u64) -> u64 {
+    let r = 0;
+    while r < np_rcn && r < NR_MAX fuel NR_MAX {
+        nr_w(nr_hw(r, NR_CSLEEP), v);
+        r = r + 1;
     }
     return 0;
 }
@@ -2261,7 +2354,7 @@ fn nq_reap() -> u64 {
     let i = 0;
     while i < NP_MAX fuel NP_MAX {
         if np_fd[i] != U64_ALL && np_gen[i] != 0 && nq_r(NQ_DEAD + 64 * i) == np_gen[i] {
-            np_drop(i);
+            np_drop_rx(i);
         }
         i = i + 1;
     }
@@ -2287,6 +2380,7 @@ fn nq_killall() -> u64 {
 // reconnect afresh and this process seals again).
 fn nq_fallback() -> u64 {
     nq_killall();
+    nr_stop();
     np_nq = 0;
     np_qgone = 1;
     let i = 0;
@@ -2742,6 +2836,918 @@ fn nq_export() -> u64 {
                 }
             }
         }
+    }
+    np_qsys(231, 0);
+    return 0;
+}
+
+
+// --- the receiver (TL_NRECV) -------------------------------------------------
+//
+// np_nr_start(n) clones n receiver processes (clone(2) CLONE_FILES |
+// SIGCHLD, as the senders) that read and open every member's records, so
+// this loop never runs a member's recvfrom(2) or open cipher: each
+// receiver writes the opened data messages into a single-producer ring of
+// its own in the shared map, which np_poll reads here in place
+// (docs/engine/receiver.md).
+//   Members: receiver r owns the members i with i mod n == r for the
+//   whole run (np_rown).
+//   Hand-over: np_take writes the connection (fd and NS_BYTES state, whose
+//   receive key and counter the owner opens with from then on) into member
+//   i's control slot under a new generation, and kicks the owner; np_drop
+//   writes a DROP of that generation and waits for the owner's ack before
+//   the socket closes (or its DROP goes to the sender), so no socket
+//   accepted or dialed later reuses the number while a receiver may still
+//   read it.
+//   Failure: a receiver that reads EOF, fails a read or an open gives the
+//   member up as a sender does (nq_cgone: the connection's generation, the
+//   one its TAKE to the senders carried, in its dead word) and stops
+//   reading it; np_poll drops it here (nq_reap). The receivers run only
+//   beside the senders, so this process never seals or writes on a
+//   connection they read, and np_drop's send paths stay as they were. A receiver found gone (np_ping_all's
+//   wait4), or one that never acks a DROP, turns TL_NRECV off: the others
+//   are killed and reaped and every member dropped (their receive state
+//   went with them; they reconnect and this process reads again).
+//   Entries: a 64-byte header (kind | member << 8, plaintext bytes,
+//   channel, epoch, the message's offset and length in the plaintext, when
+//   its record began arriving and when it was opened, us) and the
+//   plaintext, 64-byte aligned; a WRAP entry sends the reader to the
+//   ring's start. A record opens straight into its entry, so its bytes are
+//   copied once (the cipher's output). np_poll hands out one message at a
+//   time: np_msg points into its entry, which is given back to the
+//   receiver at the next np_poll (the lifetime np_buf's message had).
+//   Backpressure: a record that does not fit the ring waits whole in its
+//   member's receive buffer, and the member's socket is not read until it
+//   fits (TCP holds the rest); the receiver says so in its full word, and
+//   np_poll kicks it when it gives ring bytes back.
+//   Wake-ups: a receiver sleeps in poll(2) on its eventfd and its members'
+//   sockets (NQ_NAP ms at most, for the getppid check); np_poll waits on
+//   one eventfd the receivers write after a publish while its sleep word
+//   is set. Both sides store, mfence, then load (the publish and the sleep
+//   word, the give-back and the full word), so no wake-up is lost.
+//
+// Map (NR_OFF in the shared map): NP_MAX control slots of NR_CTL bytes
+// (request, fd, ack, state), then per receiver r at NR_BOFF +
+// NR_STEP r its NR_HB bytes of header words and its NR_RING-byte ring.
+
+const NR_MAX = 4;         // receivers at most
+const NR_OFF = 655384576;
+const NR_CTL = 8192;
+// NR_OFF + NP_MAX * NR_CTL
+const NR_BOFF = 655515648;
+const NR_HB = 8192;
+const NR_RING = 50331648;
+// NR_HB + NR_RING
+const NR_STEP = 50339840;
+const NR_EH = 64;
+const NR_DROPB = 9223372036854775808;
+// control slot words
+const NR_CREQ = 0;        // np_poll: the generation of a TAKE, | NR_DROPB for its DROP
+const NR_CFD = 8;         // np_poll: the TAKE's socket
+const NR_CRN = 16;        // np_poll: the bytes of a record it read already (in the member's shared receive buffer)
+const NR_CACK = 64;       // receiver: the last request it carried out
+const NR_CST = 256;       // np_poll: the TAKE's NS_BYTES state
+// receiver header words
+const NR_HEAD = 0;        // receiver: ring bytes published
+const NR_TAIL = 64;       // np_poll: ring bytes given back
+const NR_FULL = 128;      // receiver: 1 while a record waits for ring room
+const NR_READY = 192;     // receiver: 1 once its start-up is done
+const NR_CSLEEP = 256;    // np_poll: 1 while it may sleep in poll(2)
+const NR_ST = 512;        // its counters (np_nr_stat), k at + 8 k, k < NR_NK
+const NR_NK = 12;
+const NR_K_DATA = 1;
+const NR_K_WRAP = 2;
+const NR_BURST = 32;      // ring messages np_poll returns in a row before it polls the sockets
+
+var np_nr: u64;               // 0 off, 1 receivers run (this process reads their rings), 2 in a receiver
+var np_rcn: u64;              // receivers
+var np_refds: [u64; NR_MAX];  // receiver r's eventfd + 1
+var np_rpids: [u64; NR_MAX];  // np_poll's side: receiver r's pid
+var np_rrip: [u64; NR_MAX];   // 1 once receiver r was reaped (or found gone)
+var np_rown: [u64; NR_MAX];   // receiver r's members (bit i: member i)
+var np_rxfd: u64;             // the eventfd + 1 receivers write when np_poll sleeps
+var np_rreq: [u64; NP_MAX];   // np_poll's side: the last request written to member i's slot
+var np_rgone: u64;            // 1 once a receiver was found gone (TL_NRECV off for good)
+var np_rtl: [u64; NR_MAX];    // np_poll's side: ring bytes consumed per receiver
+var np_rcur: u64;             // np_poll's side: receiver + 1 whose entry np_msg is in (0: none)
+var np_rcsz: u64;             // that entry's bytes
+var np_rrr: u64;              // np_poll's side: the receiver looked at first
+var np_rburst: u64;           // np_poll's side: ring messages returned since the last poll(2)
+var np_rme: u64;              // in a receiver: its index
+var np_rmine: u64;            // in a receiver: its members
+var np_refd: u64;             // in a receiver: its eventfd + 1
+var np_rhd: u64;              // in a receiver: ring bytes written
+var np_rct: u64;              // in a receiver: np_poll's give-back as last read
+var np_rack: [u64; NP_MAX];   // in a receiver: the last request carried out per member
+var np_rblk: [u64; NP_MAX];   // in a receiver: 1 when member i's whole record waits for ring room
+var np_rfull: u64;            // in a receiver: records that waited for room
+var np_rwakes: u64;           // in a receiver: sleeps
+var np_rkicks: u64;           // in a receiver: wake-ups it sent np_poll
+var np_rflt0: u64;            // in a receiver: its minor faults when its start-up ended
+var np_rflt: u64;             // in a receiver: its minor faults since then, as last read
+var np_rfms: u64;             // in a receiver: when it last read them (ms)
+
+// Shared-map word at byte offset k of the receivers' area (a multiple of 8).
+fn nr_r(k: u64) -> u64 {
+    if k < NR_OFF || k >= NP_SHALL {
+        return 0;
+    }
+    return mem_ld64(np_qsh(), NP_SHALL / 8, k / 8);
+}
+
+fn nr_w(k: u64, v: u64) -> u64 {
+    if k < NR_OFF || k >= NP_SHALL {
+        return 0;
+    }
+    mem_st64(np_qsh(), NP_SHALL / 8, k / 8, v);
+    return 0;
+}
+
+// Member i's control slot word k.
+@pre(i < NP_MAX && k < NR_CTL) fn nr_cs(i: u64, k: u64) -> u64 {
+    return NR_OFF + NR_CTL * i + k;
+}
+
+// Receiver r's header word k.
+@pre(r < NR_MAX && k < NR_HB) fn nr_hw(r: u64, k: u64) -> u64 {
+    return NR_BOFF + NR_STEP * r + k;
+}
+
+// The ring bytes of an entry with n plaintext bytes: a multiple of 64
+// (more than the ring, which no entry fits, for n past a record).
+fn nr_size(n: u64) -> u64 {
+    if n > NP_RCAP {
+        return NR_STEP;
+    }
+    return NR_EH + (n + 63) / 64 * 64;
+}
+
+// Receiver r's ring: sz bytes at ring offset o (mem_sl halts past the
+// ring's end).
+@pre(r < NR_MAX) @span(return, sz) fn nr_ent(r: u64, o: u64, sz: u64) -> u64 {
+    let rb = mem_sl(np_qsh(), NP_SHALL, NR_BOFF + NR_STEP * r + NR_HB, NR_RING);
+    return mem_sl(rb, NR_RING, o, sz);
+}
+
+// An eventfd's count up by one (write(2) of np_qone's 8 bytes; efd + 1 as
+// kept): a net seam.
+fn nr_kick(efd: u64) -> u64 {
+    if efd == 0 {
+        return 0;
+    }
+    store64(bufaddr(np_qone), 1);
+    syscall6(1, wsub(efd, 1), bufaddr(np_qone), 8, 0, 0, 0);
+    return 0;
+}
+
+// An eventfd's count read away (efd + 1 as kept): a net seam.
+fn nr_drain(efd: u64) -> u64 {
+    if efd == 0 {
+        return 0;
+    }
+    syscall6(0, wsub(efd, 1), bufaddr(np_qrd), 8, 0, 0, 0);
+    return 0;
+}
+
+// Every receiver's counter k, summed (np_poll's side).
+fn nr_sum(k: u64) -> u64 {
+    if k >= NR_NK {
+        return 0;
+    }
+    let v = 0;
+    let r = 0;
+    while r < np_rcn && r < NR_MAX fuel NR_MAX {
+        v = wadd(v, nr_r(nr_hw(r, NR_ST + 8 * k)));
+        r = r + 1;
+    }
+    return v;
+}
+
+// Counter k (TL_NRECV, the receivers' summed): 0 rd_us, 1 rd_n, 2 open_us,
+// 3 open_n (TL_NETPROF), 4 messages, 5 pings, 6 bad records, 7 records
+// that waited for ring room, 8 sleeps, 9 wake-ups sent, 10 connections
+// given up, 11 minor page faults since their start-up; 12 the receivers.
+fn np_nr_stat(k: u64) -> u64 {
+    if np_nr != 1 {
+        return 0;
+    }
+    if k == 12 {
+        return np_rcn;
+    }
+    return nr_sum(k);
+}
+
+// --- np_poll's side ---
+
+// The entry np_msg points into given back to its receiver (kicked when it
+// waits for room).
+fn nr_release() -> u64 {
+    if np_rcur == 0 {
+        return 0;
+    }
+    let r = np_rcur - 1;
+    np_rcur = 0;
+    if r >= NR_MAX {
+        return 0;
+    }
+    np_rtl[r] = wadd(np_rtl[r], np_rcsz);
+    nr_w(nr_hw(r, NR_TAIL), np_rtl[r]);
+    mfence();
+    if nr_r(nr_hw(r, NR_FULL)) != 0 {
+        nr_kick(np_refds[r]);
+    }
+    return 0;
+}
+
+// 1 when a receiver's ring has an entry waiting.
+fn nr_any() -> u64 {
+    let r = 0;
+    while r < np_rcn && r < NR_MAX fuel NR_MAX {
+        if nr_r(nr_hw(r, NR_HEAD)) != np_rtl[r] {
+            return 1;
+        }
+        r = r + 1;
+    }
+    return 0;
+}
+
+// Receiver r's next entry: 2 a WRAP stepped over, 1 a data message set as
+// np_read sets one (np_from, np_ch, np_epoch, np_msg, np_len), 0 none.
+@pre(r < NR_MAX) fn nr_one(r: u64) -> u64 {
+    let t = np_rtl[r];
+    if nr_r(nr_hw(r, NR_HEAD)) == t {
+        return 0;
+    }
+    let o = t % NR_RING;
+    let e = nr_ent(r, o, NR_EH);
+    let w0 = mem_ld64(e, 8, 0);
+    if (w0 & 255) == NR_K_WRAP {
+        np_rtl[r] = wadd(t, NR_RING - o);
+        nr_w(nr_hw(r, NR_TAIL), np_rtl[r]);
+        return 2;
+    }
+    let n = mem_ld64(e, 8, 1);
+    let sz = nr_size(n);
+    let i = (w0 >> 8) & 255;
+    let mo = mem_ld64(e, 8, 4);
+    let ml = mem_ld64(e, 8, 5);
+    if (w0 & 255) != NR_K_DATA || i >= NP_MAX || mo > n || ml > n - mo || sz > NR_RING - o {
+        // never: a receiver writes only these; the receivers stopped
+        nr_fallback();
+        return 0;
+    }
+    let p = nr_ent(r, o, sz);
+    np_rcur = r + 1;
+    np_rcsz = sz;
+    np_from = i;
+    np_ch = mem_ld64(e, 8, 2);
+    np_epoch = mem_ld64(e, 8, 3);
+    np_msg = mem_add(mem_add(p, NR_EH), mo);
+    np_len = ml;
+    if np_ch == 3 {
+        np_rx3_first = mem_ld64(e, 8, 6);
+        np_rx3_done = mem_ld64(e, 8, 7);
+    }
+    np_msgs = mem_inc(np_msgs);
+    if np_pf_on == 1 {
+        let j = np_ch;
+        if j > 7 {
+            j = 7;
+        }
+        np_pf_bi[j] = wadd(np_pf_bi[j], ml);
+    }
+    return 1;
+}
+
+// The next data message from the receivers' rings, round robin: 1, or 0
+// when none waits.
+fn nr_next() -> u64 {
+    let nn = np_rcn;
+    if nn == 0 || nn > NR_MAX {
+        return 0;
+    }
+    let k = 0;
+    while k < nn fuel NR_MAX {
+        let r = (np_rrr + k) % nn;
+        if r < NR_MAX {
+            // at most one WRAP before an entry
+            let v = nr_one(r);
+            if v == 2 {
+                v = nr_one(r);
+            }
+            if v == 1 {
+                np_rrr = (r + 1) % nn;
+                return 1;
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Member i's connection (np_fd, np_c) to its receiver, under the
+// generation its TAKE to the senders just took (np_gen).
+@pre(i < NP_MAX) fn nr_take(i: u64) -> u64 {
+    if np_nr != 1 || np_gen[i] == 0 {
+        return 0;
+    }
+    let nn = np_rcn;
+    if nn == 0 {
+        return 0;
+    }
+    ns_copy(mem_sl(np_qsh(), NP_SHALL, nr_cs(i, NR_CST), NS_BYTES), np_g_c(i), NS_BYTES);
+    nr_w(nr_cs(i, NR_CFD), np_fd[i]);
+    // a record this process began reading goes on in the receiver: the
+    // receive buffer is shared
+    nr_w(nr_cs(i, NR_CRN), np_rn[i]);
+    np_rn[i] = 0;
+    np_rreq[i] = np_gen[i];
+    nr_w(nr_cs(i, NR_CREQ), np_gen[i]);
+    let r = i % nn;
+    if r < NR_MAX {
+        nr_kick(np_refds[r]);
+    }
+    return 1;
+}
+
+// Member i's connection ends: its receiver stops reading the socket before
+// the caller closes it (or queues its DROP); 1 when it acked, 0 when it
+// never did (TL_NRECV is off now, nr_fallback, and every member dropped).
+@pre(i < NP_MAX) fn nr_drop(i: u64) -> u64 {
+    let q0 = np_rreq[i];
+    let nn = np_rcn;
+    if np_nr != 1 || q0 == 0 || (q0 & NR_DROPB) != 0 || nn == 0 {
+        return 1;
+    }
+    let q = q0 | NR_DROPB;
+    np_rreq[i] = q;
+    nr_w(nr_cs(i, NR_CREQ), q);
+    let r = i % nn;
+    if r >= NR_MAX {
+        return 1;
+    }
+    nr_kick(np_refds[r]);
+    let k = 0;
+    while k < NQ_TRIES fuel NQ_TRIES {
+        if nr_r(nr_cs(i, NR_CACK)) == q {
+            return 1;
+        }
+        if k % 64 == 63 && nr_gone() == 1 {
+            break;
+        }
+        if k < NQ_YIELDS {
+            np_qsys(24, 0);
+        } else {
+            sk_sleep_ms(1);
+        }
+        k = k + 1;
+    }
+    nr_fallback();
+    return 0;
+}
+
+// 1 when a receiver is gone (wait4 WNOHANG); those found are marked reaped.
+fn nr_gone() -> u64 {
+    let g = 0;
+    let r = 0;
+    while r < np_rcn && r < NR_MAX fuel NR_MAX {
+        if np_rrip[r] == 0 && np_qsys(61, np_rpids[r]) != 0 {
+            np_rrip[r] = 1;
+            g = 1;
+        }
+        r = r + 1;
+    }
+    return g;
+}
+
+fn nr_killall() -> u64 {
+    let r = 0;
+    while r < np_rcn && r < NR_MAX fuel NR_MAX {
+        if np_rrip[r] == 0 {
+            np_qsys(62, np_rpids[r]);
+            np_rrip[r] = 1;
+        }
+        r = r + 1;
+    }
+    return 0;
+}
+
+// A receiver is gone or stuck: every other one is killed and reaped, before
+// any socket it may read closes; TL_NRECV off, and every member dropped
+// (its receive state went with its receiver; members reconnect afresh and
+// this process reads again).
+fn nr_fallback() -> u64 {
+    nr_stop();
+    let i = 0;
+    while i < NP_MAX fuel NP_MAX {
+        if np_fd[i] != U64_ALL {
+            np_drop(i);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The senders are gone (nq_fallback, which drops every member): the
+// receivers are killed and reaped first, before any socket they may read
+// closes; TL_NRECV off.
+fn nr_stop() -> u64 {
+    if np_nr != 1 {
+        return 0;
+    }
+    nr_killall();
+    np_nr = 0;
+    np_rgone = 1;
+    np_rcur = 0;
+    let i = 0;
+    while i < NP_MAX fuel NP_MAX {
+        np_rreq[i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The eventfds made for receivers r < k (and np_poll's) closed: a start
+// that failed.
+fn nr_efds_close(k: u64) -> u64 {
+    let r = 0;
+    while r < k && r < NR_MAX fuel NR_MAX {
+        if np_refds[r] != 0 {
+            sys_close(wsub(np_refds[r], 1));
+            np_refds[r] = 0;
+        }
+        r = r + 1;
+    }
+    if np_rxfd != 0 {
+        sys_close(wsub(np_rxfd, 1));
+        np_rxfd = 0;
+    }
+    return 0;
+}
+
+// TL_NRECV (node/val_glue.tl vg_nsend, after the senders): n receivers
+// (1..NR_MAX), each owning the members i with i mod n == r; the control
+// slots and headers faulted in here, an eventfd for each and one for
+// np_poll, and each cloned. Members already connected are handed over. n
+// when they run, 0 when none could start (this process keeps reading).
+fn np_nr_start(n: u64) -> u64 {
+    // beside the senders only (np_drop's send paths never run here then)
+    if np_nr != 0 || np_rgone != 0 || np_nq != 1 || np_c[0] == 0 || n == 0 || n > NR_MAX || np_sh == 0 {
+        return 0;
+    }
+    // the control slots and every receiver's header present in this
+    // process (it writes them), and the rings it reads
+    np_touch(NR_OFF, NR_BOFF - NR_OFF, 1);
+    let r = 0;
+    while r < n && r < NR_MAX fuel NR_MAX {
+        np_touch(NR_BOFF + NR_STEP * r, NR_STEP, 1);
+        np_rown[r] = 0;
+        np_rtl[r] = 0;
+        r = r + 1;
+    }
+    let i = 0;
+    while i < NP_MAX fuel NP_MAX {
+        np_rreq[i] = 0;
+        let o = i % n;
+        if o < NR_MAX {
+            np_rown[o] = np_rown[o] | (1 << i);
+        }
+        i = i + 1;
+    }
+    let x = np_qsys(290, 0);
+    if sk_bad(x) {
+        return 0;
+    }
+    np_rxfd = wadd(x, 1);
+    r = 0;
+    while r < n && r < NR_MAX fuel NR_MAX {
+        let e = np_qsys(290, 0);
+        if sk_bad(e) {
+            nr_efds_close(r);
+            return 0;
+        }
+        np_refds[r] = wadd(e, 1);
+        r = r + 1;
+    }
+    // nothing buffered twice: a receiver never writes stdout
+    flush();
+    let me = np_qsys(39, 0);
+    np_rcn = 0;
+    r = 0;
+    while r < n && r < NR_MAX fuel NR_MAX {
+        let pid = np_qsys(56, 0);
+        if pid == 0 {
+            ly_child();
+            nr_run(me, r, n);
+            // never reached: nr_run exits
+            exit(0);
+        }
+        if sk_bad(pid) {
+            nr_killall();
+            nr_efds_close(n);
+            np_rcn = 0;
+            return 0;
+        }
+        np_rpids[r] = pid;
+        np_rrip[r] = 0;
+        r = r + 1;
+        np_rcn = r;
+    }
+    let up = 0;
+    let k = 0;
+    while k < NQ_UP_MS && up < n fuel NQ_UP_MS {
+        k = k + 1;
+        up = 0;
+        r = 0;
+        while r < n && r < NR_MAX fuel NR_MAX {
+            up = wadd(up, nr_r(nr_hw(r, NR_READY)));
+            r = r + 1;
+        }
+        if up < n {
+            if nr_gone() == 1 {
+                break;
+            }
+            sk_sleep_ms(1);
+        }
+    }
+    if up < n {
+        nr_killall();
+        nr_efds_close(n);
+        np_rcn = 0;
+        return 0;
+    }
+    np_nr = 1;
+    i = 0;
+    while i < NP_MAX fuel NP_MAX {
+        if np_fd[i] != U64_ALL {
+            nr_take(i);
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+// --- in a receiver ---
+
+// A receiver: its members' control slots, each new request carried out
+// and acked.
+fn nr_ctl() -> u64 {
+    let i = 0;
+    while i < NP_MAX fuel NP_MAX {
+        if ((np_rmine >> i) & 1) == 1 {
+            let q = nr_r(nr_cs(i, NR_CREQ));
+            if q != np_rack[i] {
+                if (q & NR_DROPB) != 0 {
+                    // after the ack np_poll closes the socket: never read again
+                    np_fd[i] = U64_ALL;
+                    np_rn[i] = 0;
+                } else {
+                    ns_copy(np_g_c(i), mem_sl(np_qsh(), NP_SHALL, nr_cs(i, NR_CST), NS_BYTES), NS_BYTES);
+                    np_fd[i] = nr_r(nr_cs(i, NR_CFD));
+                    np_gen[i] = q;
+                    let crn = nr_r(nr_cs(i, NR_CRN));
+                    if crn > NP_RCAP {
+                        crn = 0;
+                    }
+                    np_rfirst[i] = 0;
+                    np_rn[i] = crn;
+                }
+                np_rblk[i] = 0;
+                np_rack[i] = q;
+                nr_w(nr_cs(i, NR_CACK), q);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A receiver: the ring offset where an entry of sz bytes goes (a WRAP
+// written first when it does not fit before the ring's end); U64_ALL when
+// the ring has no such room yet.
+fn nr_room(sz: u64) -> u64 {
+    let hd = np_rhd;
+    let used = wsub(hd, np_rct);
+    if used > NR_RING || sz > NR_RING {
+        return U64_ALL;
+    }
+    let o = hd % NR_RING;
+    let pad = 0;
+    if sz > NR_RING - o {
+        pad = NR_RING - o;
+    }
+    if pad + sz > NR_RING - used {
+        np_rct = nr_r(nr_hw(np_rme, NR_TAIL));
+        used = wsub(hd, np_rct);
+        if used > NR_RING || pad + sz > NR_RING - used {
+            return U64_ALL;
+        }
+    }
+    if pad > 0 {
+        let e = nr_ent(np_rme, o, NR_EH);
+        mem_st64(e, 8, 0, NR_K_WRAP);
+        np_rhd = wadd(hd, pad);
+        return 0;
+    }
+    return o;
+}
+
+// A receiver: bytes from member i (np_read's steps, the plaintext opened
+// into a ring entry): 1 when it made progress (bytes read or a record
+// done), 2 when its whole record waits for ring room, 0 otherwise.
+@pre(i < NP_MAX) fn nr_read(i: u64) -> u64 {
+    let b = np_g_rb(i);
+    let total = 5;
+    let fl = np_rlen(i);
+    if fl == 0 {
+        return 0;
+    }
+    if fl != NS_FAIL {
+        total = np_total(fl);
+    }
+    let rn = np_rn[i];
+    if rn > total || total > NP_RCAP || rn > NP_RCAP {
+        // never: np_rlen bounds the record
+        np_drop(i);
+        return 0;
+    }
+    if rn < total {
+        let tr = 0;
+        if np_pf_on == 1 {
+            tr = sk_now_us();
+        }
+        let r = np_rd(np_fd[i], mem_at(b, NP_RCAP, rn), total - rn);
+        if np_pf_on == 1 {
+            np_pf_add(NP_PF_RD, tr);
+        }
+        if r == U64_ALL {
+            np_drop(i);
+            return 0;
+        }
+        if r > total - rn {
+            // never: recv returns at most what it was asked for
+            np_drop(i);
+            return 0;
+        }
+        if r == 0 {
+            return 0;
+        }
+        if rn == 0 {
+            np_rfirst[i] = sk_now_us();
+        }
+        np_rn[i] = rn + r;
+        if fl == NS_FAIL {
+            fl = np_rlen(i);
+            if fl == 0 {
+                return 0;
+            }
+            if fl == NS_FAIL {
+                return 1;
+            }
+            total = np_total(fl);
+        }
+        if np_rn[i] < total {
+            return 1;
+        }
+    }
+    if fl > NP_CAP + 16 || fl < 16 {
+        // never: np_rlen dropped such a header
+        np_drop(i);
+        return 0;
+    }
+    let fz = fl;
+    let sz = nr_size(fz);
+    let o = nr_room(sz);
+    if o == U64_ALL {
+        if np_rblk[i] == 0 {
+            np_rfull = mem_inc(np_rfull);
+        }
+        np_rblk[i] = 1;
+        return 2;
+    }
+    np_rblk[i] = 0;
+    let p = nr_ent(np_rme, o, sz);
+    let pt = mem_sl(p, sz, NR_EH, fz);
+    let to = 0;
+    if np_pf_on == 1 {
+        to = sk_now_us();
+    }
+    let n = ns_open1(np_g_c(i), mem_at(b, NP_RCAP, ns_vlen), fz, pt);
+    if np_pf_on == 1 {
+        np_pf_add(NP_PF_OPEN, to);
+    }
+    np_rn[i] = 0;
+    if n == NS_FAIL {
+        np_bad = mem_inc(np_bad);
+        np_drop(i);
+        return 0;
+    }
+    if n > fz {
+        // never: a record's plaintext is its frame less the tag
+        np_drop(i);
+        return 0;
+    }
+    let ps = mem_sl(pt, fz, 0, n);
+    if pp_decode(ps, n, NP_CAP) == 0 {
+        np_bad = mem_inc(np_bad);
+        return 1;
+    }
+    if pp_kind == 1 {
+        np_pings = mem_inc(np_pings);
+        return 1;
+    }
+    let ch = pp_ch;
+    let mo = pp_off;
+    let ml = pp_len;
+    let ep = 0;
+    if ch <= 2 || ch == 5 {
+        if np_mux(ps, n, mo, ml) == 0 {
+            np_bad = mem_inc(np_bad);
+            return 1;
+        }
+        ep = pp_sub;
+        mo = mo + pp_off;
+        ml = pp_len;
+    }
+    let e = mem_sl(p, sz, 0, NR_EH);
+    mem_st64(e, 8, 0, NR_K_DATA | (i << 8));
+    mem_st64(e, 8, 1, n);
+    mem_st64(e, 8, 2, ch);
+    mem_st64(e, 8, 3, ep);
+    mem_st64(e, 8, 4, mo);
+    mem_st64(e, 8, 5, ml);
+    mem_st64(e, 8, 6, np_rfirst[i]);
+    mem_st64(e, 8, 7, sk_now_us());
+    np_rhd = wadd(np_rhd, nr_size(n));
+    nr_w(nr_hw(np_rme, NR_HEAD), np_rhd);
+    np_msgs = mem_inc(np_msgs);
+    mfence();
+    if nr_r(nr_hw(np_rme, NR_CSLEEP)) != 0 {
+        np_rkicks = mem_inc(np_rkicks);
+        nr_kick(np_rxfd);
+    }
+    return 1;
+}
+
+// A receiver: member i read until its socket has nothing more now (at most
+// NR_BURST records, so one member's flood leaves the others room); 1 when
+// a record waits for ring room.
+@pre(i < NP_MAX) fn nr_pump(i: u64) -> u64 {
+    let k = 0;
+    while k < 128 fuel 128 {
+        if np_fd[i] == U64_ALL {
+            return 0;
+        }
+        let v = nr_read(i);
+        if v == 2 {
+            return 1;
+        }
+        if v == 0 {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// A receiver: its counters into its header words (np_nr_stat); its minor
+// faults read again each NQ_FMS.
+fn nr_export() -> u64 {
+    let now = sk_now_ms();
+    if now >= mem_add(np_rfms, NQ_FMS) {
+        np_rfms = now;
+        np_rflt = wsub(np_minflt(), np_rflt0);
+    }
+    let b = nr_hw(np_rme, NR_ST);
+    nr_w(b, np_pf_us[NP_PF_RD]);
+    nr_w(b + 8, np_pf_n[NP_PF_RD]);
+    nr_w(b + 16, np_pf_us[NP_PF_OPEN]);
+    nr_w(b + 24, np_pf_n[NP_PF_OPEN]);
+    nr_w(b + 32, np_msgs);
+    nr_w(b + 40, np_pings);
+    nr_w(b + 48, np_bad);
+    nr_w(b + 56, np_rfull);
+    nr_w(b + 64, np_rwakes);
+    nr_w(b + 72, np_rkicks);
+    nr_w(b + 80, np_qdead);
+    nr_w(b + 88, np_rflt);
+    return 0;
+}
+
+// Receiver r of n (np_nr_start's clone; ppid the process that cloned it):
+// owns the members i with i mod n == r, none until their TAKE; faults in
+// its ring and its members' receive buffers, then sleeps in poll(2) on its
+// eventfd and its members' sockets (NQ_NAP ms at most), carries out its
+// control requests and reads every member whose socket has bytes. Exits
+// when its parent is gone; never returns.
+@run fn nr_run(ppid: u64, r: u64, n: u64) -> u64 {
+    np_nr = 2;
+    // np_drop here gives a member up as a sender does (nq_cgone)
+    np_nq = 2;
+    if r >= NR_MAX || n > NR_MAX {
+        np_qsys(231, 70);
+        return 0;
+    }
+    np_rme = r;
+    np_rcn = n;
+    np_rmine = np_rown[r];
+    np_refd = np_refds[r];
+    np_msgs = 0;
+    np_pings = 0;
+    np_bad = 0;
+    np_qdead = 0;
+    let i = 0;
+    while i < NP_MAX fuel NP_MAX {
+        np_fd[i] = U64_ALL;
+        np_rn[i] = 0;
+        np_rblk[i] = 0;
+        np_rack[i] = 0;
+        np_gen[i] = 0;
+        i = i + 1;
+    }
+    i = 0;
+    while i < NP_PF_NB && i < 12 fuel 12 {
+        np_pf_us[i] = 0;
+        np_pf_n[i] = 0;
+        i = i + 1;
+    }
+    i = 0;
+    while i < NP_MAX fuel NP_MAX {
+        if ((np_rmine >> i) & 1) == 1 {
+            np_touch(NP_ROFF + i * NP_RCAP, NP_RCAP, 1);
+        }
+        i = i + 1;
+    }
+    np_touch(NR_OFF, NR_BOFF - NR_OFF, 0);
+    np_touch(NR_BOFF + NR_STEP * r, NR_STEP, 1);
+    np_rhd = nr_r(nr_hw(r, NR_HEAD));
+    np_rct = nr_r(nr_hw(r, NR_TAIL));
+    np_rflt0 = np_minflt();
+    np_rfms = sk_now_ms();
+    nr_w(nr_hw(r, NR_READY), 1);
+    let blk = 0;
+    let nap = NQ_NAP;
+    let it = 0;
+    while it < NQ_FUEL fuel NQ_FUEL {
+        it = it + 1;
+        // poll(2): the eventfd, and every member of its with no record
+        // waiting for room
+        np_put_pfd(0, wsub(np_refd, 1), 1);
+        np_pidx[0] = U64_ALL;
+        let k = 1;
+        i = 0;
+        while i < NP_MAX && k < 25 fuel NP_MAX {
+            if np_fd[i] != U64_ALL && np_rblk[i] == 0 {
+                np_put_pfd(k, np_fd[i], 1);
+                np_pidx[k] = i;
+                k = k + 1;
+            }
+            i = i + 1;
+        }
+        np_rwakes = mem_inc(np_rwakes);
+        let pr = np_pollfds(k, nap);
+        nap = NQ_NAP;
+        if np_qsys(110, 0) != ppid {
+            np_qsys(231, 0);
+        }
+        nr_ctl();
+        if sk_bad(pr) == 0 && pr != 0 {
+            let q = 0;
+            while q < k && q < 25 fuel 25 {
+                if np_pfd[8 * q + 6] != 0 {
+                    let x = np_pidx[q];
+                    if x == U64_ALL {
+                        nr_drain(np_refd);
+                    } else if x < NP_MAX && np_fd[x] != U64_ALL {
+                        nr_pump(x);
+                    }
+                }
+                q = q + 1;
+            }
+        }
+        // records that waited for ring room
+        blk = 0;
+        i = 0;
+        while i < NP_MAX fuel NP_MAX {
+            if np_fd[i] != U64_ALL && np_rblk[i] == 1 {
+                if nr_pump(i) == 1 {
+                    blk = 1;
+                }
+            }
+            i = i + 1;
+        }
+        if blk == 1 {
+            nr_w(nr_hw(r, NR_FULL), 1);
+            mfence();
+            // np_poll gave bytes back meanwhile: try again at once
+            if nr_r(nr_hw(r, NR_TAIL)) != np_rct {
+                nr_w(nr_hw(r, NR_FULL), 0);
+                nap = 0;
+            }
+        } else {
+            nr_w(nr_hw(r, NR_FULL), 0);
+        }
+        nr_export();
     }
     np_qsys(231, 0);
     return 0;
