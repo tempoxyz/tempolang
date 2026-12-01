@@ -1280,7 +1280,9 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   rewrites at random touch about C(1 - e^(-P/C)) of C chunks, so the saving is large only when a merge's
   rewritten pages are few against the index's chunks (hot keys, frequent merges) and small otherwise
   (est.). Tests (sx_runs): rdch (with banks), rdch-own (TL_D3R_SXOWN=1), rdch-off (TL_V2_SHX=0) and
-  rdch-chk (TL_V2_RDCH=2: every kept chunk compared with its page) alike, rdch_ld >= 1 and rdch_fail = 0;
+  rdch-chk (TL_V2_RDCH=2: every kept chunk compared with its page) alike, rdch_ld >= 1 and rdch_fail = 0
+  (the node's delta adoption seals the chunk buffers it rewrote with RDCH on, so a bank's or a forked
+  reader's buffers equal their pages: docs/DISK_NODE.md 9.6);
   rdch-can (TL_V2_RDCH=7: each load keeps one changed slot-index chunk as it was, no banks) caught.
 - **Memory line**: every TL_D3_MEM idle passes between blocks (default 64; 0 none) "state_disk3 mem:
   r3 MiB s max m table MiB t budget MiB b ring MiB r freed MiB f pinned p skipped k": r3's workers'

@@ -338,5 +338,24 @@ for m in d c x D C X U V u G H I w p P; do
 done
 echo "v2_dst fadv runs=$fr given=$fg refused=$fb"
 [ $fg -ge $fr ] && [ $fb -eq 0 ] || { echo "v2_dst FAIL fadv: an open without its advice, or advices refused"; fail=1; }
+# A reader's changed chunks (TL_V2_RDCH=2, store/v2.tl v2rc_*: kept chunks
+# compared with their pages; store/v2_merge.tl v2m_dx_ix seals the chunks a
+# delta adoption rewrote): every mode's whole output alike with it off and
+# on (the simulated disk merges in line, so the switch must change nothing
+# here; the forked readers and the delta run in tests/store/v2_rdch.sh and
+# v2_kill.sh's file mode D). The whole script also runs with TL_V2_RDCH set
+# in the environment.
+rr=0
+for m in d c x D C X U V u G H I w p P; do
+    for s in 1 2; do
+        p=$((s % 2))
+        ref=$(run env -u TL_V2_RDCH "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1)
+        out=$(run env TL_V2_RDCH=2 "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1)
+        rr=$((rr + 1))
+        [ "$(echo "$out" | grep -v '^v2_rdch ')" = "$(echo "$ref" | grep -v '^v2_rdch ')" ] || { echo "v2_dst FAIL rdch $m seed $s pre $p: output differs from TL_V2_RDCH=0"; fail=1; }
+        case "$(echo "$out" | tail -n 1)" in *" fail=0") ;; *) echo "v2_dst FAIL rdch $m seed $s pre $p: $(echo "$out" | tail -n 1)"; fail=1 ;; esac
+    done
+done
+echo "v2_dst rdch runs=$rr"
 [ $fail -eq 0 ] && echo "v2_dst PASS"
 exit $fail
