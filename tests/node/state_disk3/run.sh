@@ -58,6 +58,13 @@
 # through their base while the validator verifies and goes on, and
 # persistent ones taking a hand per block; see par_runs. PAR_ONLY=1: only
 # these.
+# Worker selection's pool copy (W3, TL_D3_PWSEL, node/state_disk3_pwr.tl):
+# drivers/node_d3q_rep.tl over node/mempool.tl, a validator's pool changed
+# for 80 rounds (adds, drops, inclusions, expiry, classified entries with
+# their senders, RESETs, the ring's slots reused past MP_N positions) and
+# each round's difference applied by a forked worker: its pool the
+# validator's every round; canary (a byte of one added hash changed in the
+# diff) refused by the worker's checksum. PWSEL_ONLY=1: only these.
 # Wrap (tests/node/state_disk3/wrap.sh): counters and ring offsets driven
 # past their wrap with small sizes, at the end.
 # The shared index's banks (store/v2.tl v2sx_*): see sx_runs. SX_ONLY=1:
@@ -85,6 +92,28 @@ PASS=0
 FAIL=0
 ok() { echo "ok   $1"; PASS=$((PASS + 1)); }
 bad() { echo "FAIL $1"; FAIL=$((FAIL + 1)); }
+pwsel_runs() {
+  local S=src-tl CODEC
+  # shellcheck disable=SC1091
+  . "$S/node/sources.sh" > /dev/null
+  CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
+  # shellcheck disable=SC2086
+  tests/store/tlc build0 $S/rt.tl $S/sys.tl $S/node/hex.tl $CRYPTO $CODEC $S/node/mempool.tl $S/node/state_disk3_pwr.tl $S/drivers/node_d3q_rep.tl -o "$W/rep" > /dev/null
+  local rr=0
+  "$W/rep" > "$W/rep.out" 2>&1 || rr=$?
+  if [ "$rr" = 0 ] && grep -q '^d3q replica rounds=80 ok=80 bad=0 ' "$W/rep.out"; then ok "pwsel: the worker's pool the validator's: $(tail -n 1 "$W/rep.out")"
+  else bad "pwsel: exit $rr: $(tail -n 3 "$W/rep.out" | tr '\n' ' ')"; fi
+  rr=0
+  "$W/rep" can > "$W/repc.out" 2>&1 || rr=$?
+  if [ "$rr" = 0 ] && grep -q ' caught=1 ' "$W/repc.out"; then ok "pwsel canary (a hash in the diff changed): caught"
+  else bad "pwsel canary: exit $rr: $(tail -n 1 "$W/repc.out")"; fi
+}
+if [ -n "${PWSEL_ONLY:-}" ]; then
+  pwsel_runs
+  echo "state_disk3: $PASS passed, $FAIL failed"
+  [ "$FAIL" = 0 ]
+  exit
+fi
 
 nice sh tests/node/state_disk/build.sh full "$W/sf" > /dev/null
 nice sh tests/node/state_disk/build.sh disk3 "$W/s3" > /dev/null
@@ -1549,6 +1578,7 @@ if [ -z "${PART:-}" ]; then
   feed_runs
   chunk_runs
   par_runs
+  pwsel_runs
 fi
 echo "state_disk3: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
