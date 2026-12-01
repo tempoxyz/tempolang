@@ -7559,7 +7559,11 @@ blocks), T the count in rsi, the loop's counter, hence `@pre(ng >= 1)` and the l
 loop runs ng - 1 trips (a jz before it skips it at ng = 1, the last group follows it), so its form in ng
 holds with one trip (61) to spare. tests/jit_bound checks all four against those consts (each equal to
 its page's decoded bound) and measures them (equal to the bound at every count, the IFMA page 61 under
-it).
+it). sha256.tl's sha256_blocks carries `@jit(S2_JC + S2_JK * n)` (the plain page 11 + 3,299 per block,
+the SHA-NI page 16 + 155) and x86_jit.tl's xj_copy `@jit(XJ_CP_C + XJ_CP_K * n)` (5 straight-line
+instructions, its rep movsb's n steps counted as n): hash_use_jit checks the page sha256_use_jit
+mapped (hash_jit.tl hj_check_s2) and builds the copy through jit_bound.tl's jb_build_cp, and
+tests/jit_bound decodes the plain and SHA-NI pages and the copy against the same consts.
 
 The check adds nothing to the node's hot layout: the decoder and jit_bound.tl keep no globals (their
 state is a block from rt_mmap per check), the validator, builder and follower builds link them last

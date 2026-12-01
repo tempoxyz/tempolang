@@ -18,3 +18,5 @@ src-tl/crypto/keccak.tl	keccak_permute_jit	jb_build_plain,jb_build_avx	jit_kecca
 src-tl/crypto/keccak.tl	keccak256_jit	jb_build_plain,jb_build_avx	jit_keccak,jit_keccak_avx512	KJ_C	KJ_K
 src-tl/crypto/keccak.tl	keccak_jit_sponge	jb_build_avx	jit_keccak_avx512	KJ_C	KJ_K
 src-tl/crypto/keccak.tl	keccak8_group	jb_build8	jit_keccak_avx512_x8	KJ8_C	KJ8_K
+src-tl/crypto/sha256.tl	sha256_blocks	hj_check_s2	jit_sha256,jit_sha256_ni	S2_JC	S2_JK
+src-tl/crypto/x86_jit.tl	xj_copy	jb_build_cp	jit_copy	XJ_CP_C	XJ_CP_K

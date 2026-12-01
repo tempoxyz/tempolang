@@ -5,6 +5,9 @@ page jit_chacha20_avx512 c 11 k 329 declared 11 329 insns 340
 page jit_poly1305 c 25 k 41 declared 25 41 insns 66
 page jit_chacha20_x16 c 8 k 1093 declared 8 1093 insns 1101
 page jit_poly1305_ifma c 508 k 61 declared 508 61 insns 569
+page jit_sha256 c 11 k 3299 declared 16 3299 insns 3310
+page jit_sha256_ni c 16 k 155 declared 16 3299 insns 171
+page jit_copy c 5 k 0 declared 5 1 insns 5
 synthetic ret e 0 c 1 k 0
 synthetic loop e 0 c 2 k 2
 synthetic while e 0 c 0 k 4
