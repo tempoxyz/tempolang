@@ -1755,6 +1755,7 @@ without passing a seam may not contain:
 | 207 | in a fold's loop: an early exit (break, return), output (put, put_num, flush, a seam call), or an append (`X[n] =` with n stepped in the loop) unless the function also calls a @sorts function |
 | 208 | a read of a table key outside its @keyed functions; a malformed world; a file both deterministic and escaped |
 | 209 | call2 (an indirect call) outside a @trusted function and outside a jit seam |
+| 216 | a keyed table whose key reaches no home: a `@keyed(K)` function that names neither K, a table keyed by K nor another `@keyed(K)` function (a hash that dropped its key), or a `@keyed(K)` table whose K no `@keyed(K)` function reads; checked over every keyed item |
 
 Memory never written reads the same in every run without a rule: a let has
 an initializer, globals are bss, arena_alloc and mmap return fresh zeroed
@@ -1902,6 +1903,42 @@ to the same programs built from the sources before it by the seed before
 it. Node builds change only by the keyed hashing (node/hex.tl's new
 functions and the two tables' homes). seed/ is bootstrap --update's output
 and a fixed point.
+
+### The consensus path at 100%
+
+sched_yield (24) joins exit, exit_group and the madvise hints that keep
+memory: it returns 0 and changes no memory, so a spin that yields is
+checked like any other loop (what another process writes into memory a
+seam mapped reaches it only through that seam). That removed seven escapes
+whose only source was the yield: node/import.tl imp_px_lanes,
+imp_px_child_aff, imp_px_drop, imp_px_exec and imp_wm_idle, node/fpx.tl
+fpx_idle and fpx_worker (the TL_PAR workers' bodies, the committer's wait,
+the warm builder's idle wait), now checked for clocks, randomness,
+addresses, keyed walks and indirect calls.
+
+216 closes the unkeyed-hash class: a `@keyed(K)` function must name K, a
+table keyed by K or another `@keyed(K)` function, and every keyed table's K
+must be read by one of its functions. store/v3_rt.tl's old fixed-sum
+v3t_ahash (before f4f76c41) put back is 216 on its line
+(tests/bugrev/v3t_unkeyed_hash); tests/det/reject_key_unused_fn and
+reject_key_unread_table pin both halves, ok_det_yield the yield.
+
+The consensus path is the determinism scope (net/ joined it, with
+net/bparts.tl marked) less drivers/ and the files ARCHITECTURE.md's "Off the
+consensus path:" line names (the JSON-RPC server, the metrics and faucet
+harness, the statetest and blocktest commands, the follower's devp2p
+fetcher). scripts/meter.d/det.sh's det_consensus_gap counts its function
+lines that are neither deterministic nor a seam's, with a ratchet that only
+falls: 1,143 lines, 99.5% checked, every directory at 100% but node (99.5%)
+and store (98.5%). The gap is seven files' escapes, each a process or
+syscall step written inline: node/import.tl imp_px_start, imp_px_stop and
+imp_wm_hand (fork, wait4, kill), node/fpx.tl fpx_start and fpx_stop,
+node/propose.tl pr_fx_take (an inline nanosleep), node/state_full.tl
+sf_ml_commit and sf_m2on (an inline getpid) and the genesis loaders (an
+inline close), store/state.tl st_par_hash and st_compact_par (getpid, fork),
+store/trie_async.tl's five verifier steps, store/uring.tl ur_on. Each closes
+by calling a seam in place of the inline syscall, which changes generated
+code, so it waits on an A/B.
 
 ### Default on: node/, exec/, store/, xe/
 
