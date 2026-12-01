@@ -86,8 +86,8 @@ const SQ_TXN = 320;
 const SQ_CPMAX = 4294967296;
 
 @range(3) var sq_inst: u64;
-var sq_tmo: u64;
-var sq_retry: u64;
+var sq_tmo: Millis;
+var sq_retry: Millis;
 
 // Certificates held, per instance at sq_inst * SQ_N + view % SQ_N:
 // notarizations (z) and nullifications (x); the store's epoch, its highest
