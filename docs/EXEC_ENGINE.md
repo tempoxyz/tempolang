@@ -243,6 +243,22 @@ The disk tier costs L 4.7 us/tx: the ring and seen fill +1.61, staging for the s
 
 Two-box load (the bench, 7bd43d54; bfebaec0, two m4-metal-large in AMS on 10 GbE, gate 4,054-4,071 MHz, 150k offered, N=3 alternating, all_ok 6 of 6 by a full validator without r3): txgen on the node's box 104,135 [103,356, 104,135, 104,381], 62-63 us/tx of node CPU; txgen on a second box 102,704 [97,111, 102,704, 103,683], 56-60 us/tx. At 150k both arms are bound by the node: off-box txgen reaches 2% more of its offer and the node spends 7-10% less CPU a transaction, but landed tx/s moves less than its spread and block p50 rises from ~255 to ~308 ms. Off-box txgen is for the rows that need more offer than the node's box can generate: 200k and up.
 
+### xe over disk3 before phase 2 (the bench, aac906bf3)
+
+The baseline before TL_XE_D3P2 attaches the disk3 seam (docs/REAL_STATE.md, d735f0b17). Main aac906bf3, every arm built there; one m4-metal-large per size, gate 4,060-4,061 MHz, txgen on the node's box, 150k offered, CPUS=0-7, MEM_CAP=24G, 30 s cold, N=3 interleaved. Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees.
+
+| Arm | Landed tx/s (median [runs]) | Node CPU per tx | Verifier |
+|---|---|---|---|
+| 10 GiB, xe over disk3, D3_XE=1 (#978's seam, linked but inert) | **97,653** [97,669, 97,354, 97,653] | 63.5-64.7 us | stock Rust 1.19.0 replay, all_ok 3 of 3 |
+| 10 GiB, D3_XE=0 (the stub) | 98,161 [99,428, 97,172, 98,161] | 63.4-64.8 us | Rust 1.19.0, all_ok 3 of 3 |
+| 75 GiB, xe over disk3, D3_XE=1 | **95,422** [95,779, 94,703, 95,422] | 65.1-66.2 us | Rust 1.19.0 with rr_patch on a base whose stored root was checked; all_ok 3 of 3, without the finalized-hash cross-check and with no second tempolang check |
+| xe in memory, 10 and 75 GiB | OOM-killed 3 of 3 at each size (anon+shmem 99.3% / 92.3% of the cap) | | |
+
+- The linked seam is inert: D3_XE=1 against D3_XE=0 is -0.5%, inside the 2% noise. From 10 to 75 GiB xe over disk3 keeps 97.7% of its rate. Every over-disk3 arm is node-bound (1.05-1.26M sends refused a run); memory.events 0 in every over-disk3 run.
+- Not an A/B against 09dcae73's 88,347: TL_XE_FULL=2, txgen's CPUs, the view's lean parse and scans, D3_XE=1 and every commit between differ.
+- Main's restart canary TL_D3S_XCAN=1 was red at this commit (a fix in progress); it does not touch these rows.
+- The TL_PIPE check: 827af70c's bundles were packed without PIPE_PROPOSE, so the 168,590 row of record ran unpipelined as stated.
+
 ### SCHED: the leader at 110k landed, and TigerBeetle's one core measured (past 1812e072)
 
 **The leader at ~113k** (main 386fc444 + 4619a824, TL_XE_SRC=1 TL_XE_ADM_PROC=1 TL_RPCW=8 TL_XE=3 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_BS_W=1, 24G, bench box, N=3, every chain imported all_ok; docs/REAL_STATE.md "xe leader at ~105k: build vs finalize", 068a535e). Landed 109,266 / 110,522 / 110,064 by load.sh over the whole phase (113.1k / 114.3k / 113.7k by P lines, which the milestone table does not use); L 7.3-7.7 us/tx of CPU, 86-91% busy.
