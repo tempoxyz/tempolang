@@ -161,6 +161,21 @@ def read_dd(path):
     except (OSError, IndexError):
         return None, None
 
+def read_ra(path):
+    # mio_ab.sh's TAG.ra: the data devices' readahead (512-byte sectors) during the run, "DEV=S,..."
+    try:
+        w = open(path).read().split()
+    except OSError:
+        return None
+    if 'during' not in w:
+        return None
+    i = w.index('during') + 1
+    out = []
+    while i < len(w) and '=' in w[i]:
+        out.append(w[i])
+        i += 1
+    return ','.join(out) or None
+
 def med(xs):
     xs = [x for x in xs if x is not None]
     return statistics.median(xs) if xs else None
@@ -211,7 +226,7 @@ def phase_metrics(L, w, lo, phase, disk):
         agg = {}
         for d in MS:
             for k, v in d.items():
-                if k not in ('_b', 'w') and num(v) is not None:
+                if k not in ('_b', 'w', 'g', 'k') and num(v) is not None:
                     agg[k] = agg.get(k, 0) + v
         r['mstat_n'] = len(MS); r['mstat'] = agg
     if disk:
@@ -235,6 +250,7 @@ def run_metrics(rs, tag):
          'rust_wall_s': jm.get(('', 'rust_wall_s')), 'chain_ok': jm.get(('', 'import_chain_ok'))}
     r['dd0_alloc'], r['dd0_apparent'] = read_dd(os.path.join(rs, 'mio', tag + '.dd0'))
     r['dd1_alloc'], r['dd1_apparent'] = read_dd(os.path.join(rs, 'mio', tag + '.dd1'))
+    r['ra'] = read_ra(os.path.join(rs, 'mio', tag + '.ra'))
     inv = []
     if r['valid'] == 0:
         inv.append('clock')
@@ -281,7 +297,8 @@ def main(argv):
             for l in open(os.path.join(rs, rid + fn)):
                 p = l.split()
                 if len(p) >= 6:
-                    lst.append({'tag': p[0], 'label': p[1], 'kind': p[2], 'sha': p[3], 'round': p[4], 'ds': p[5]})
+                    ra = p[6][6:] if len(p) >= 7 and p[6].startswith('ra_kb=') else 'default'
+                    lst.append({'tag': p[0], 'label': p[1], 'kind': p[2], 'sha': p[3], 'round': p[4], 'ds': p[5], 'ra_kb': ra})
         except OSError:
             pass
     if not runs and not vruns:
@@ -300,9 +317,10 @@ def main(argv):
     if runs:
         print('per run (%s, %s): %s' % (rid, runs[0]['ds'], ' '.join(c[1] for c in COLS)))
         for m in out['runs']:
-            print('%s %s r%s %s gate=%s MHz%s peak=%s GiB dd=%s->%s GB' % (m['label'], m['kind'], m['round'], m['sha'], fmt(m['gate_mhz']),
+            print('%s %s r%s %s gate=%s MHz%s peak=%s GiB dd=%s->%s GB ra_kb=%s%s' % (m['label'], m['kind'], m['round'], m['sha'], fmt(m['gate_mhz']),
                   (' INVALID(%s)' % m['invalid']) if m['invalid'] else '', fmt(m['cg_peak_gib'], 2),
-                  fmt(m['dd0_alloc'] and m['dd0_alloc'] / 1e9, 2), fmt(m['dd1_alloc'] and m['dd1_alloc'] / 1e9, 2)))
+                  fmt(m['dd0_alloc'] and m['dd0_alloc'] / 1e9, 2), fmt(m['dd1_alloc'] and m['dd1_alloc'] / 1e9, 2),
+                  m.get('ra_kb', 'default'), (' (%s sectors)' % m['ra']) if m.get('ra') else ''))
             for ph, p in m['phases'].items():
                 print('  %-4s %s' % (ph, ' '.join('%s=%s' % (c[1], fmt(p.get(c[0]), c[2])) for c in COLS)))
                 if p.get('mstat'):
