@@ -29,6 +29,13 @@ t=$(sed -n 's/^mempool traced=//p' "$OUT/o")
 grep -q '^mempool compact accepted=1 moved=1 live=2$' "$OUT/o" || { echo "mempool: compaction FAIL"; exit 1; }
 st=0; TL_MP_COMPACT=0 "$OUT/mp" > "$OUT/c0" || st=$?
 if [ "$st" = 1 ] && grep -q '^mempool compact accepted=0 ' "$OUT/c0"; then echo "mempool: compaction canary (TL_MP_COMPACT=0 refuses): caught"; else echo "mempool: compaction canary exit $st: FAIL"; exit 1; fi
+# the larger buffers' byte budget (node/mempool.tl mp_rawb), lowered to 8
+# buffers of 128 KiB: a ninth large transaction is refused, a short one
+# admitted; a dropped entry's buffer is released for the next large one,
+# and the live entries keep their bytes
+"$OUT/mp" raw > "$OUT/r" || { cat "$OUT/r"; echo "mempool: raw budget FAIL"; exit 1; }
+cat "$OUT/r"
+grep -q '^mempool raw refused=1 small=1 released=1 bytes=1048576 kept=8 live=9$' "$OUT/r" || { echo "mempool: raw budget FAIL"; exit 1; }
 # a full mp_ix (put) and a full mp_incx (lookup) halt with 97
 for m in ix inc; do
     st=0; "$OUT/mp" $m > "$OUT/f" || st=$?

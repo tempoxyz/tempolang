@@ -84,6 +84,24 @@ var pl_hash: u64;                  // PL_N x 32
 var pl_from: u64;                  // PL_N x 32 (20 used)
 var pl_nk: u64;                    // PL_N x 32: the nonce key (zero for the account nonce)
 @capacity(PL_N, fatal, 134217728) var pl_count: u64;   // used slots; pl_put exits when all PL_N are
+// The longer transactions' buffers' budget (tl0c/tick.tl): PL_BIGBUD bytes
+// of pl_bigm's pages, which pl_bigb counts: slot i's first pl_bigt[i] bytes
+// (whole 4 KiB pages) from the first entry that wrote them until they are
+// released. A freed slot's pages stay mapped and touched, so a slot does
+// not fault them in again; only when a longer transaction would take
+// pl_bigb past the budget are some released (MADV_DONTNEED: a free slot's
+// pages, and a live slot's past its entry's length), and when that does
+// not make room either the newcomer is refused as the full pool refuses
+// (pl_n_bigfull). pl_nbig counts the live entries longer than PL_SMALL.
+const PL_BIGBUD = 4294967296;      // 4 GiB: 32,768 slots' whole PL_MAXIN
+const PL_BIGRC = 4096;             // slots one admission's release looks at
+@capacity(PL_N, reject, PL_BIGBUD) var pl_nbig: u64;
+@bytes(pl_nbig) var pl_bigb: u64;
+var pl_bigt: [u64; PL_N];          // slot i's pl_bigm bytes counted in pl_bigb
+var pl_bigcur: u64;                // the next slot pl_bigtake looks at
+var pl_biglim: u64;                // the budget in effect: PL_BIGBUD (0), or lower (tests)
+var pl_n_bigfull: u64;             // refused: the buffers' budget was full
+var pl_n_bigrel: u64;              // slots' pages released
 var pl_n: u64;                     // the store's slots (pl_init: lib/layout.tl ly_slots), at most PL_N
 var pl_hw: u64;                    // slots below it were ever used: what a scan of the store reads
 var pl_hm: u64;                    // the index tables' mask: 2 * pl_n cells of their PL_HN
@@ -1619,6 +1637,89 @@ fn pl_rawp(i: u64) -> u64 {
     }
     return wadd(pl_raw, wmul(i, PL_SMALL));
 }
+// pl_bigm as a span.
+@span(return, PL_BIGB) fn pl_bigs() -> u64 {
+    if pl_bigm == 0 {
+        exit(99);                  // never: pl_maps mapped it
+    }
+    return pl_bigm;
+}
+
+// madvise(2) MADV_DONTNEED of slot pages no entry needs: they read as
+// zero again.
+@span(a, n) fn pl_release(a: u64, n: u64) -> u64 {
+    return syscall6(28, a, n, 4, 0, 0, 0);
+}
+
+// The pool's world seam (tl0c/det.tl): the madvise above.
+world rpc_pool_os { spawn: pl_release; }
+
+// Room in pl_bigm for an entry of n bytes at slot i (n > PL_SMALL), the
+// slot the admission takes next: 1 when its pages are counted already or
+// fit the budget, after releasing pages no entry needs when they would not
+// (up to PL_BIGRC slots from pl_bigcur on: a free slot's pages, a live
+// one's past its entry), and counting the entry in pl_nbig; 0, nothing
+// changed, when they still do not fit (the caller refuses the newcomer).
+@must fn pl_bigtake(i: u64, n: u64) -> u64 {
+    if i >= PL_N || n <= PL_SMALL || n > PL_MAXIN {
+        exit(99);                  // never: a slot, a longer transaction, pl_validate's bound
+    }
+    let need = (n + 4095) & 18446744073709547520;
+    let have = pl_bigt[i];
+    let add = 0;
+    if need > have {
+        add = need - have;
+    }
+    let lim = pl_biglim;
+    if lim == 0 || lim > PL_BIGBUD {
+        lim = PL_BIGBUD;
+    }
+    let it = 0;
+    while it < PL_BIGRC && add > 0 && wadd(pl_bigb, add) > lim fuel PL_BIGRC {
+        let q = pl_bigcur;
+        if q >= pl_hw || q >= PL_N {
+            q = 0;                 // past the slots ever used: from the first again
+        }
+        pl_bigcur = q + 1;
+        let t = pl_bigt[q];
+        let keep = 0;
+        if pl_used[q] != 0 && pl_len[q] > PL_SMALL {
+            keep = (pl_len[q] + 4095) & 18446744073709547520;
+        }
+        if q != i && t > keep && t <= PL_MAXIN {
+            let rel = t - keep;
+            if pl_bigb < rel {
+                exit(99);          // never: slot q's t bytes are counted
+            }
+            pl_release(mem_sl(pl_bigs(), PL_BIGB, wadd(wmul(q, PL_MAXIN), keep), rel), rel);
+            pl_bigb = pl_bigb - rel;
+            pl_bigt[q] = keep;
+            pl_n_bigrel = wadd(pl_n_bigrel, 1);
+        }
+        it = it + 1;
+    }
+    if pl_nbig >= PL_N || wadd(pl_bigb, add) > lim {
+        return 0;
+    }
+    if pl_bigb + add > PL_BIGBUD {
+        return 0;
+    }
+    pl_bigb = pl_bigb + add;
+    if add > 0 {
+        pl_bigt[i] = need;
+    }
+    pl_nbig = pl_nbig + 1;
+    return 1;
+}
+
+// The slot pl_free_slot takes next, PL_NONE when the pool is full.
+fn pl_next_slot() -> u64 {
+    if pl_nfr == 0 || pl_nfr > PL_N {
+        return PL_NONE;
+    }
+    return pl_fr[pl_nfr - 1];
+}
+
 // The same n = pl_len[i] bytes as a span, for the block builder's copy.
 @trusted("entry i's raw bytes: its PL_MAXIN-byte slot of pl_bigm (PL_N * PL_MAXIN bytes; pl_put refuses a longer one) when longer than PL_SMALL, else its PL_SMALL-byte slot of pl_raw (PL_N * PL_SMALL bytes); both mapped together with pl_raw (pl_maps); n == pl_len[i] and i < PL_N are checked here") @span(return, n) fn pl_rawn(i: u64, n: u64) -> u64 {
     if i >= PL_N || n != pl_len[i] || pl_raw == 0 {
@@ -1749,6 +1850,12 @@ fn pl_rawp(i: u64) -> u64 {
     let cx = 2 * pl_sub[i] + pl_loc[i];
     pl_cn[cx] = wsub(pl_cn[cx], 1);
     pl_cb[cx] = wsub(pl_cb[cx], pl_len[i]);
+    if pl_len[i] > PL_SMALL {
+        if pl_nbig == 0 {
+            exit(99);                   // never: pl_bigtake counted the entry
+        }
+        pl_nbig = pl_nbig - 1;
+    }
     pl_used[i] = 0;
     pl_new[i] = 0;
     if pl_count == 0 {
@@ -2873,11 +2980,24 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
         if pl_underpriced(i) == 1 {
             return rs_refuse(32000, pm_repl, 40);
         }
+        // a longer one takes the replaced one's slot (pl_remove frees it
+        // last, pl_free_slot takes it first): its pages within the budget
+        if n > PL_SMALL && pl_bigtake(i, n) == 0 {
+            pl_n_bigfull = wadd(pl_n_bigfull, 1);
+            return rs_refuse(32003, pm_full, 16);
+        }
         // the replaced transaction leaves the block builder too
         pl_sink_del(pl_hashp(i));
         pl_remove(i);
     } else if pl_admit_room(n) != 0 {
         return rs_refuse(32003, pm_full, 16);
+    } else if n > PL_SMALL {
+        let ns = pl_next_slot();
+        if ns != PL_NONE && pl_bigtake(ns, n) == 0 {
+            pl_n_bigfull = wadd(pl_n_bigfull, 1);
+            pl_lost_newcomer();
+            return rs_refuse(32003, pm_full, 16);
+        }
     }
     i = pl_free_slot();
     if i == PL_NONE {

@@ -150,7 +150,12 @@ var vg_last_stat: u64;
 const VG_GMAX = 16;
 var vg_g_all: u64;           // "G *": gossip to every peer
 var vg_g_keys: u64;          // VG_GMAX x 32: the "G <key>" peers
-@capacity(VG_GMAX, drop) var vg_g_n: u64;
+// The gossip peers' budget (tl0c/tick.tl): their keys, 32 bytes each in
+// vg_g_keys' block (vg_g_kb counts them); a "G" line past VG_GMAX keys is
+// dropped.
+const VG_GKEYB = 512;        // VG_GMAX * 32
+@capacity(VG_GMAX, drop, VG_GKEYB) var vg_g_n: u64;
+@bytes(vg_g_n) var vg_g_kb: u64;
 var vg_n_gout: u64;          // transactions gossiped (messages queued)
 var vg_n_gin: u64;           // gossiped to us
 var vg_n_gnew: u64;          // of those, admitted to the pool
@@ -2121,7 +2126,11 @@ fn vg_gossip_line() -> u64 {
     }
     if get_hex(bufaddr(vga_tmp), 64) == 32 && vg_g_n < VG_GMAX {
         mem_copy(vg_gkey(vg_g_n), tmp, 32);
+        if vg_g_n >= VG_GMAX || vg_g_kb + 32 > VG_GKEYB {
+            return 0;                   // the table is full: the key is dropped
+        }
         vg_g_n = vg_g_n + 1;
+        vg_g_kb = vg_g_kb + 32;
     }
     return 0;
 }

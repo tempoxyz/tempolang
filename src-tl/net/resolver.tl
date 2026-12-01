@@ -129,6 +129,14 @@ const RV_HEAD = 2048;
 const RV_MMAX = 4294967296;
 
 var rv_st: [u64; RV_W];
+// The want table's budget (tl0c/tick.tl): its ten RV_W arrays (1,280
+// bytes) and each entry's digest in rv_dig (32 bytes, rv_wdb counts them);
+// rv_nw counts the entries that are not free. Full, a want evicts the
+// oldest waiting entry (rv_alloc); with every entry in flight it is shed.
+const RV_WDIG = 512;             // RV_W * 32
+const RV_WB = 2048;
+@capacity(RV_W, evict, RV_WB) var rv_nw: u64;
+@bytes(rv_nw) var rv_wdb: u64;
 // A want entry's state (rv_st: 0 free, 1 waiting for its turn, 2 asked of
 // a peer, in flight) moves only by these steps: a request goes out only
 // for a waiting entry (rv_go_send), only one in flight is asked again
@@ -200,6 +208,12 @@ fn rv_end(e: u64) -> u64 {
     let t = rv_live_of(e);
     if t != 0 {
         rv_go_done(t);
+        if rv_nw > 0 {
+            rv_nw = rv_nw - 1;
+        }
+        if rv_wdb >= 32 {
+            rv_wdb = rv_wdb - 32;
+        }
     }
     return 0;
 }
@@ -260,9 +274,14 @@ var rv_open_ms: Millis;
 // blocks rv_want found in the store (entry indexes), for rv_local
 const RV_NL = 16;
 const RV_LOCAL_TICK = 16;
+// The local queue's budget (tl0c/tick.tl): rv_lq; rv_lqn is its fill,
+// rv_lqh - rv_lqt. Full, a block found in the store is dropped from it
+// (rv_want asks the peers for it instead).
+const RV_LQB = 128;
 var rv_lq: [u64; RV_NL];
 var rv_lqh: u64;
 var rv_lqt: u64;
+@capacity(RV_NL, drop, RV_LQB) var rv_lqn: u64;
 @range(140737488355328) var rv_lbuf: u64;
 var rv_lblk: u64;
 var rv_llen: u64;
@@ -1314,6 +1333,9 @@ fn rv_local() -> u64 {
         }
         let e = rv_lq[t % RV_NL];
         rv_lqt = mem_inc(t);
+        if rv_lqn > 0 {
+            rv_lqn = rv_lqn - 1;
+        }
         if e < bs_n && bs_read(e, rv_lbufg(), RV_LBUFN) == 1 {
             rv_lblk = rv_rec_blk(rv_lbuf);
             rv_llen = bs_bl;
@@ -1560,13 +1582,30 @@ fn rv_alloc(at: u64) -> u64 {
         r = old;
     }
     if r < RV_W {
-        rv_end(r);              // the oldest waiting one makes room
+        // the oldest waiting one makes room (rv_end's steps, the eviction
+        // this function's own)
+        let lt = rv_live_of(r);
+        if lt != 0 {
+            rv_go_done(lt);
+            if rv_nw == 0 || rv_wdb < 32 {
+                rt_fatal(70);   // never: entry r was taken, so counted
+                return U64_ALL;
+            }
+            rv_nw = rv_nw - 1;
+            rv_wdb = rv_wdb - 32;
+        }
         let fr = rv_free_of(r);
         if fr == 0 {
             rt_fatal(70);
             return U64_ALL;
         }
         rv_go_want(fr);
+        if rv_nw >= RV_W || rv_wdb + 32 > RV_WDIG {
+            rt_fatal(70);       // never: entry r was free, so fewer than RV_W are taken
+            return U64_ALL;
+        }
+        rv_nw = rv_nw + 1;
+        rv_wdb = rv_wdb + 32;
         rv_at[r] = at;
         rv_born[r] = at;
         rv_tried[r] = 0;
@@ -1643,7 +1682,8 @@ fn rv_have_notar(ep: u64, v: u64) -> u64 {
             rt_fatal(70);
             return 0;
         }
-        if qh - t < RV_NL {
+        if qh - t < RV_NL && rv_lqn < RV_NL {
+            rv_lqn = rv_lqn + 1;
             rv_lq[qh % RV_NL] = se;
             rv_lqh = mem_inc(qh);
             rv_lhit = mem_inc(rv_lhit);

@@ -18,7 +18,11 @@
 #     sender starved and none left a gap;
 #  4. the startup line ("pool: slots= pending= queued= ..."): the store
 #     grows for caps past the default's 64,512 (TL_POOL_PENDING=120000 takes
-#     effect), and a cap past the most slots it takes is clamped and says so.
+#     effect), and a cap past the most slots it takes is clamped and says so;
+#  5. the longer transactions' page budget (pl_bigtake, drivers/
+#     rpc_pool_big_check.tl over the same follower): full, a newcomer is
+#     refused; a freed slot's pages, and a live entry's past its length, are
+#     released for the next.
 # usage: tests/node/rpc_shed/run.sh <tlc>   (from the repository root)
 set -eu
 TLC=$1
@@ -119,5 +123,11 @@ big 120000 50000
 check "a cap past 64,512 takes effect" "$(cat "$OUT/line")" "pool: slots=262144 pending=120000 queued=50000 pending_mib=64 queued_mib=64"
 big 900000 0
 check "a cap past the most slots is clamped, and says so" "$(cat "$OUT/line")" "pool: slots=524288 pending=261120(clamped TL_POOL_PENDING=900000) queued=1(clamped TL_POOL_QUEUED=0) pending_mib=64 queued_mib=64"
+# 5
+kill "$FP" "$FEEDER" 2> /dev/null || true
+wait "$FP" "$FEEDER" 2> /dev/null || true
+FP=; FEEDER=
+STATE_FILES=full DRIVER=$S/drivers/rpc_pool_big_check.tl sh scripts/node-follow/build.sh "$TLC" "$OUT/pbc" > /dev/null
+check "longer transactions' page budget" "$("$OUT/pbc" || echo "exit $?")" "pool big refused=1 taken=6 released=2 bytes=405504 zero=1"
 [ $fail = 0 ] || exit 1
 echo "rpc_shed: ok"

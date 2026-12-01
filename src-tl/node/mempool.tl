@@ -51,15 +51,20 @@ enum MpState {
 // The raw transactions' buffers, in size classes: class k holds MP_N
 // buffers of 512 << k bytes (512 .. MP_MAXTX), slot s's at mp_rb[k] + s
 // times that. Class 0 is mp_init's slab (MP_SLOT = 512, faulted in by
-// mp_touch before the clock); classes 1 .. MP_RCL are one reserved private
-// mapping each (MAP_NORESERVE, on 4 KiB pages: MADV_NOHUGEPAGE), so a
-// larger buffer costs only the pages its bytes touch. mp_add copies a
+// mp_touch before the clock); classes 1 .. MP_RCL share one reserved
+// private mapping (mp_rbig: MAP_NORESERVE, on 4 KiB pages: MADV_NOHUGEPAGE),
+// so a larger buffer costs only the pages its bytes touch. mp_add copies a
 // transaction into its slot's buffer of the smallest class that holds it,
 // unless the slot's buffer already does: nothing is allocated per
-// transaction, and no outgrown buffer is left behind as the arena's were.
+// transaction, and the touched bytes of the larger classes are counted
+// against a budget (mp_rawb, mp_rawtake).
 const MP_RC = 9;
 const MP_RCL = 8;                   // the last class: 512 << MP_RCL is MP_MAXTX
 var mp_rb: [u64; MP_RC];
+// Classes 1 .. MP_RCL lie one after the other in one mapping of
+// MP_RBIGN bytes (MP_N * (1 KiB + .. + 128 KiB)), mp_rbig.
+const MP_RBIGN = 34225520640;
+var mp_rbig: u64;
 
 var mp_ready: u64;
 var mp_fd: u64;                   // 0: no source
@@ -75,7 +80,26 @@ var mp_h64: [u64; MP_N];
 var mp_h: u64;                    // MP_N * 32
 var mp_head: u64;                 // ring positions (mod MP_N)
 var mp_tail: u64;
-var mp_live: u64;
+// The ring's budget (tl0c/tick.tl): its MP_N tables above and mp_cls
+// (8 MiB), and MP_RAWB bytes of the larger classes' buffers, which mp_rawb
+// counts: each slot's class-k buffer (k >= 1) from its first use until it
+// is released (mp_rawtake). The buffers no live entry holds (a free slot's,
+// and the ones a live slot outgrew) stay mapped and touched, so a slot does
+// not pay for its buffer again; only when a new one would take mp_rawb past
+// mp_rawlim are some of those released (MADV_DONTNEED: classes from 4 KiB
+// up, whole pages), and when that does not make room either the newcomer
+// is refused (mp_n_rawfull). Full in entries, the ring drops its oldest
+// (mp_add: one older than MP_HOLD_MS) or refuses the newcomer.
+const MP_RAWB = 4294967296;
+const MP_BUD = 4303355904;        // MP_RAWB and the static tables (8,388,608 bytes)
+const MP_RCMAX = 4096;            // slots one admission's release looks at
+@capacity(MP_N, evict, MP_BUD) var mp_live: u64;
+@bytes(mp_live) var mp_rawb: u64;
+var mp_cls: [u64; MP_N];          // bit k: slot s's class-k buffer is counted in mp_rawb
+var mp_rawlim: u64;               // the budget in effect: MP_RAWB (0), or lower (tests)
+var mp_rcur: u64;                 // the next slot mp_rawtake looks at
+var mp_n_rawfull: u64;            // refused: the buffers' budget was full
+var mp_n_release: u64;            // buffers released
 var mp_inc: [u64; MP_INC];        // first 8 hash bytes of included txs
 var mp_inc_n: u64;
 var mp_hk: u64;                   // the tables' key (nd_random64 at mp_init)
@@ -292,9 +316,12 @@ var mp_cmp_on: u64;               // 0 not read yet, 1 off, 2 on
         s = s + 1;
     }
     mp_rb[0] = slab;
+    mp_rbig = mp_rb_map(MP_RBIGN);
+    let off = 0;
     let k = 1;
-    while k < MP_RC fuel MP_RC {
-        mp_rb[k] = mp_rb_map(MP_N * (512 << k));
+    while mp_rbig != 0 && k < MP_RC fuel MP_RC {
+        mp_rb[k] = wadd(mp_rbig, off);
+        off = wadd(off, MP_N * (512 << k));
         k = k + 1;
     }
     mp_ready = 1;
@@ -355,7 +382,7 @@ fn mp_enable() -> u64 {
 }
 
 // Slot s's raw transaction (its first n bytes) and its 32-byte hash.
-@trusted("mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_init: slot s's MP_SLOT bytes of its slab; mp_add: slot s's buffer of mp_cap[s] = 512 << k bytes at mp_rb[k] + s * mp_cap[s], inside class k's MP_N such buffers (class 0 the slab, the others mp_init's mappings); rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s]") @span(return, n) fn mp_raw_of(s: u64, n: u64) -> u64 {
+@trusted("mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_init: slot s's MP_SLOT bytes of its slab; mp_add: slot s's buffer of mp_cap[s] = 512 << k bytes at mp_rb[k] + s * mp_cap[s], inside class k's MP_N such buffers (class 0 the slab, the others mp_init's mapping); mp_rawtake: a free slot's MP_SLOT bytes of the slab again; rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s]") @span(return, n) fn mp_raw_of(s: u64, n: u64) -> u64 {
     if s >= MP_N { rt_fatal(99); return 0; }
     if mp_raw[s] == 0 || n > mp_cap[s] { rt_fatal(99); return 0; }
     return mp_raw[s];
@@ -396,20 +423,32 @@ fn mp_enable() -> u64 {
     return q & (MP_N - 1);
 }
 
+// Slot s's entry, when live, freed (its hash index cell too): 1, else 0.
+// The caller counts it out of mp_live.
+fn mp_unlive(s: u64) -> u64 {
+    if s >= MP_N {
+        rt_fatal(99);
+        return 0;
+    }
+    if mp_st[s] == MpState.Free {
+        return 0;
+    }
+    mp_st[s] = MpState.Free;
+    mp_ix_del(s);
+    return 1;
+}
+
 fn mp_drop(s: u64) -> u64 {
     if s >= MP_N {
         rt_fatal(99);
         return 0;
     }
-    if mp_st[s] != MpState.Free {
-        mp_st[s] = MpState.Free;
-        let lv = mp_live;
-        if lv == 0 {
+    if mp_unlive(s) == 1 {
+        if mp_live == 0 {
             rt_fatal(99);                   // where the old decrement trapped
             return 0;
         }
-        mp_live = lv - 1;
-        mp_ix_del(s);
+        mp_live = mp_live - 1;
     }
     let h = mp_head;
     let t = mp_tail;
@@ -472,6 +511,77 @@ fn mp_compact() -> u64 {
         return 1;
     }
     return 0;
+}
+
+// madvise(2) MADV_DONTNEED of a class buffer no live entry holds: its
+// pages read as zero again.
+@span(a, n) fn mp_release(a: u64, n: u64) -> u64 {
+    return syscall6(28, a, n, 4, 0, 0, 0);
+}
+
+// The classes' mapping as a span.
+@span(return, MP_RBIGN) fn mp_rbigs() -> u64 {
+    if mp_rbig == 0 {
+        rt_fatal(99);
+        return 0;
+    }
+    return mp_rbig;
+}
+
+// Slot s's buffer of class k (rc = 512 << k bytes, 1 <= k <= MP_RCL),
+// counted in mp_rawb from its first use (mp_cls bit k): 1 when it is
+// counted already or fits the budget, after releasing buffers no live
+// entry holds when it would not (up to MP_RCMAX slots from mp_rcur on, of
+// the classes from 4 KiB up: a free slot's buffers, back to its slab one,
+// and a live slot's outgrown ones); 0 when it still does not fit.
+fn mp_rawtake(s: u64, k: u64, rc: u64) -> u64 {
+    if s >= MP_N || k == 0 || k > MP_RCL || rc > MP_MAXTX || rc != (512 << k) {
+        rt_fatal(99);
+        return 0;
+    }
+    if ((mp_cls[s] >> k) & 1) == 1 {
+        return 1;
+    }
+    let lim = mp_rawlim;
+    if lim == 0 || lim > MP_RAWB {
+        lim = MP_RAWB;
+    }
+    let it = 0;
+    while it < MP_RCMAX && wadd(mp_rawb, rc) > lim fuel MP_RCMAX {
+        let q = mp_rcur & (MP_N - 1);
+        mp_rcur = (q + 1) & (MP_N - 1);
+        let j = 3;
+        while q != s && j <= MP_RCL fuel MP_RCL {
+            let cj = 512 << j;
+            let b = wadd(mp_rb[j], wmul(q, cj));
+            let cb = (mp_cls[q] >> j) & 1;
+            if cb == 1 && (mp_st[q] == MpState.Free || mp_raw[q] != b) {
+                mp_release(mem_sl(mp_rbigs(), MP_RBIGN, wsub(b, mp_rbig), cj), cj);
+                mp_cls[q] = mp_cls[q] & (511 - (1 << j));
+                if mp_rawb < cj {
+                    rt_fatal(99);           // never: bit j was counted
+                    return 0;
+                }
+                mp_rawb = mp_rawb - cj;
+                mp_n_release = wadd(mp_n_release, 1);
+                if mp_raw[q] == b {
+                    mp_raw[q] = wadd(mp_rb[0], wmul(q, MP_SLOT));
+                    mp_cap[q] = MP_SLOT;
+                }
+            }
+            j = j + 1;
+        }
+        it = it + 1;
+    }
+    if wadd(mp_rawb, rc) > lim {
+        return 0;
+    }
+    if mp_rawb + rc > MP_RAWB {
+        return 0;
+    }
+    mp_rawb = mp_rawb + rc;
+    mp_cls[s] = mp_cls[s] | (1 << k);
+    return 1;
 }
 
 // The live entry with hash h32, or MP_NONE.
@@ -617,9 +727,25 @@ sealed MpIn = mp_add;
             }
         }
         if wsub(mp_tail, mp_head) == MP_N {
+            // the oldest entry makes room (mp_drop's steps, the eviction
+            // this function's own)
             mp_n_full = wadd(mp_n_full, 1);
+            if mp_unlive(h0) == 1 {
+                if mp_live == 0 {
+                    rt_fatal(99);
+                    return 0;
+                }
+                mp_live = mp_live - 1;
+            }
             mp_drop(h0);
         }
+    }
+    // the slot's buffer for n bytes: its own, or class rk's within the
+    // budget (mp_rawtake), else the transaction is refused
+    let s0 = mp_slot(mp_tail);
+    if rk > 0 && (mp_raw[s0] == 0 || mp_cap[s0] < n) && mp_rawtake(s0, rk, rc) == 0 {
+        mp_n_rawfull = wadd(mp_n_rawfull, 1);
+        return 0;
     }
     let t1 = mp_tail;
     if t1 >= MP_NONE {
@@ -640,12 +766,11 @@ sealed MpIn = mp_add;
     mp_h64[s] = load64(hh);
     mem_copy(mp_hash_of(s), hh, 32);
     mp_ix_put(s);
-    let lv = mp_live;
-    if lv >= MP_NONE {
-        rt_fatal(99);                       // where the old increment trapped
+    if mp_live >= MP_N {
+        rt_fatal(99);                       // never: the position it took was the ring's last free one or more
         return 0;
     }
-    mp_live = lv + 1;
+    mp_live = mp_live + 1;
     mp_n_in = wadd(mp_n_in, 1);
     if mp_tr != 0 {
         mp_tr_tx('A', hh);
@@ -655,7 +780,7 @@ sealed MpIn = mp_add;
 
 // The mempool's world seam (tl0c/det.tl): its feed, the trace clock and the
 // sender cache's environment switch.
-world mempool_os { disk: mp_sys_open, mp_read_lb; clock: mp_tr_us; env: sc_sys_open, sc_sys_read, sc_sys_close; }
+world mempool_os { disk: mp_sys_open, mp_read_lb; clock: mp_tr_us; env: sc_sys_open, sc_sys_read, sc_sys_close; spawn: mp_release; }
 
 // clock_gettime(2) CLOCK_REALTIME into the 16-byte global mp_trts, in
 // microseconds (checked: tl0c/safety.tl sf_sys_ok).

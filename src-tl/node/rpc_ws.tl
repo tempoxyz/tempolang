@@ -41,6 +41,19 @@ const RW_BUFN = 67108864;        // RW_N * RW_IN
 const RW_IDN = 4096;             // RW_SUBS * 16
 const RW_JSN = 4194304;          // RW_SUBS * RW_JCAP
 const RW_NB = RJ_CAP;            // notification buffer: rw_begin makes it rj, which rj_b bounds by RJ_CAP
+// The two tables' budgets (tl0c/tick.tl): their static arrays and the
+// bytes rw_init maps for their entries, which rw_cbytes and rw_sbytes count.
+// A connection holds its frames and its fragmented message (RW_IN each), a
+// subscription its id (16) and its logs filter (RW_JCAP). Both are reject:
+// when RW_N connections are kept an upgrade is refused (rws_try_upgrade
+// answers 0 and the request is served as plain HTTP), when RW_SUBS
+// subscriptions are parked eth_subscribe answers -32603.
+const RW_CONNB = 2097152;        // 2 * RW_IN
+const RW_CROOM = 134217728;      // RW_N * RW_CONNB
+const RW_CBUD = 134219776;       // RW_CROOM and rw_fd, rw_bn, rw_an, rw_aop (2,048 bytes)
+const RW_SUBB = 16400;           // 16 + RW_JCAP
+const RW_SROOM = 4198400;        // RW_SUBS * RW_SUBB
+const RW_SBUD = 4204544;         // RW_SROOM and rw_kind, rw_conn, rw_jlen (6,144 bytes)
 // A subscription slot's kind (rw_kind holds it; Free = an unused slot).
 enum SubKind {
     Free,
@@ -61,13 +74,15 @@ var rw_aop: [u64; RW_N];         // its opcode, 0 when none is open
 var rw_snew: [u64; 16];          // syncing subscriptions made by the request
 var rw_nsnew: u64;               // being answered, notified after its answer
 var rw_cur: u64;                 // the connection being answered + 1
-var rw_nconn: u64;
+@capacity(RW_N, reject, RW_CBUD) var rw_nconn: u64;
+@bytes(rw_nconn) var rw_cbytes: u64;   // the kept connections' mapped bytes
 var rw_kind: [u64; RW_SUBS];     // 0 free: the WsSub park table
 var rw_conn: [u64; RW_SUBS];
 var rw_jlen: [u64; RW_SUBS];
 var rw_id: u64;                  // RW_SUBS x 16
 var rw_json: u64;                // RW_SUBS x RW_JCAP: a logs filter
-var rw_nsub: u64;
+@capacity(RW_SUBS, reject, RW_SBUD) var rw_nsub: u64;
+@bytes(rw_nsub) var rw_sbytes: u64;    // the parked subscriptions' mapped bytes
 var rw_nb: u64;                  // notification buffer
 
 // A subscription as a session (docs/TYPESTATE.md, "Parking"): its token is
@@ -116,6 +131,9 @@ fn rw_sub_unpark(j: u64) -> WsSubOn {
 fn rw_sub_end(t: WsSubOn) -> u64 {
     if rw_nsub > 0 {
         rw_nsub = rw_nsub - 1;
+    }
+    if rw_sbytes >= RW_SUBB {
+        rw_sbytes = rw_sbytes - RW_SUBB;
     }
     return 0;
 }
@@ -281,8 +299,9 @@ var rw_vn: u64;
 
 // node/rpc_http.tl rh_serve: the request head at h (n bytes) on fd; when it
 // asks for a WebSocket, answers 101, keeps the connection (with the en extra
-// bytes at extra already read after the head) and returns 1; else 0.
-@span(h, n, extra, en) fn rws_try_upgrade(fd: u64, h: u64, n: u64, extra: u64, en: u64) -> u64 {
+// bytes at extra already read after the head) and returns 1; else 0 (also
+// when RW_N connections are kept: the full table rejects it).
+@must @span(h, n, extra, en) fn rws_try_upgrade(fd: u64, h: u64, n: u64, extra: u64, en: u64) -> u64 {
     rw_init();
     if rw_header(h, n, bufaddr(rw_k_upgrade), 16) == 0 || rw_vn != 9 {
         return 0;
@@ -299,7 +318,7 @@ var rw_vn: u64;
     while i < RW_N && rw_fd[i] != 0 fuel RW_N {
         i = i + 1;
     }
-    if i >= RW_N || en > RW_IN || fd >= 4294967295 {
+    if i >= RW_N || en > RW_IN || fd >= 4294967295 || rw_nconn >= RW_N || rw_cbytes + RW_CONNB > RW_CROOM {
         return 0;
     }
     let hd = rw_hdb();
@@ -320,15 +339,17 @@ var rw_vn: u64;
     if rh_write(fd, mem_sl(hd, 512, 0, tot), tot) != 0 {
         return 0;
     }
+    if rw_nconn >= RW_N || rw_cbytes + RW_CONNB > RW_CROOM {
+        rt_fatal(99);                   // never: checked before the 101, and rh_write keeps no connection
+        return 0;
+    }
+    rw_nconn = rw_nconn + 1;
+    rw_cbytes = rw_cbytes + RW_CONNB;
     rw_fd[i] = fd + 1;
     mem_copy(rw_inb(i), extra, en);
     rw_bn[i] = en;
     rw_an[i] = 0;
     rw_aop[i] = 0;
-    let nc = rw_nconn;
-    if nc < RW_N {
-        rw_nconn = nc + 1;
-    }
     rw_frames(i);
     return 1;
 }
@@ -348,6 +369,9 @@ var rw_vn: u64;
     rw_aop[i] = 0;
     if rw_nconn > 0 {
         rw_nconn = rw_nconn - 1;
+    }
+    if rw_cbytes >= RW_CONNB {
+        rw_cbytes = rw_cbytes - RW_CONNB;
     }
     let j = 0;
     while j < RW_SUBS fuel RW_SUBS {
@@ -743,7 +767,7 @@ fn rw_internal() -> u64 {
     return rpc_fail(1, 32603, rw_m_internal, 16);
 }
 
-fn m_subscribe() -> u64 {
+@must fn m_subscribe() -> u64 {
     rw_init();
     let cur = rw_cur;
     if cur == 0 {
@@ -826,8 +850,8 @@ fn m_subscribe() -> u64 {
     while j < RW_SUBS && SubKind(rw_kind[j]) != SubKind.Free fuel RW_SUBS {
         j = j + 1;
     }
-    if j >= RW_SUBS {
-        return rw_internal();
+    if j >= RW_SUBS || rw_nsub >= RW_SUBS || rw_sbytes + RW_SUBB > RW_SROOM {
+        return rw_internal();           // the table is full: rejected
     }
     let t = rw_sub_on(kind);
     if t == 0 {
@@ -848,10 +872,12 @@ fn m_subscribe() -> u64 {
         store8(p + 8 + k2, (lo >> (56 - 8 * k2)) & 255);
         k2 = k2 + 1;
     }
-    let ns = rw_nsub;
-    if ns < RW_SUBS {
-        rw_nsub = ns + 1;
+    if rw_nsub >= RW_SUBS || rw_sbytes + RW_SUBB > RW_SROOM {
+        rt_fatal(99);                   // never: checked before slot j was parked
+        return 0;
     }
+    rw_nsub = rw_nsub + 1;
+    rw_sbytes = rw_sbytes + RW_SUBB;
     if kind == SubKind.Sync && rw_nsnew < 16 {
         rw_snew[rw_nsnew] = j;
         rw_nsnew = rw_nsnew + 1;

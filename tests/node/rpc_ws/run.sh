@@ -13,6 +13,7 @@
 # gets must match expected.txt.gz, what the same client got from tempo
 # v1.18.3: responses by request id, notifications in order per
 # subscription, subscription ids mapped by the request that made them.
+# Before that client, a full subscription table refuses the 257th.
 # regen.sh rebuilds the fixture. Last, reorg/run.sh: a reorg in the
 # follower's input against reth's reorg rules over two Rust chains.
 # usage: tests/node/rpc_ws/run.sh <tlc>   (from the repository root)
@@ -57,6 +58,17 @@ sid() { sed 's/"0x[0-9a-f]\{1,32\}"/"<id>"/g' "$1"; }
 sid "$D/sync_expected.txt" > "$OUT/sr"; sid "$OUT/sync" > "$OUT/st"
 cmp -s "$OUT/sr" "$OUT/st" || { echo "rpc_ws: syncing differs"; cat "$OUT/sync"; }
 echo "rpc_ws: fragments $fok/$fn lines match, syncing $(paste -d '\t' "$OUT/sr" "$OUT/st" | awk -F '\t' '$1 == $2' | wc -l)/2"
+# a full subscription table (node/rpc_ws.tl rw_nsub, RW_SUBS = 256, policy
+# reject): of 257 eth_subscribe on one connection the first 256 are taken
+# and the last answers -32603; closing the connection frees them all (the
+# client below subscribes again)
+{ i=1; while [ $i -le 257 ]; do echo "S {\"jsonrpc\":\"2.0\",\"id\":$i,\"method\":\"eth_subscribe\",\"params\":[\"newHeads\"]}"; i=$((i + 1)); done
+  echo "W 257 20000"; echo Q; } | "$OUT/wsc" "$PORT" > "$OUT/full" || true
+nok=$(sed 's/^M //' "$OUT/full" | jq -r 'select(.id != null and .id <= 256 and (.result | type) == "string") | .id' | wc -l)
+e257=$(sed 's/^M //' "$OUT/full" | jq -r 'select(.id == 257) | .error.code')
+wsfull=0
+[ "$nok" = 256 ] && [ "$e257" = -32603 ] || wsfull=1
+echo "rpc_ws: full subscription table: $nok of 256 taken, the 257th answered $e257"
 "$OUT/wsc" "$PORT" < "$OUT/cin" > "$OUT/tl" & CPID=$!
 exec 3> "$OUT/cin"
 sed -n '1,/^W 7 /p' "$D/client.txt" >&3
@@ -89,6 +101,6 @@ paste -d '\t' "$OUT/rc" "$OUT/tc" | awk -F '\t' '$1 != $2 && n++ < 3 { print "mi
 kinds=$(sed -n 's/.*"params":{"subscription":"\(S[0-9]*\)".*/\1/p' "$OUT/rc" | sort | uniq -c | awk '{ printf "%s%s %s", sep, $2, $1; sep = ", " }')
 echo "rpc_ws: $ok/$nr frames match ($nt from the follower; notifications per subscription: $kinds)"
 main=0
-[ "$ok" = "$nr" ] && [ "$nt" = "$nr" ] && cmp -s "$D/frag_expected.txt" "$OUT/frag" && cmp -s "$OUT/sr" "$OUT/st" || main=1
+[ "$ok" = "$nr" ] && [ "$nt" = "$nr" ] && [ "$wsfull" = 0 ] && cmp -s "$D/frag_expected.txt" "$OUT/frag" && cmp -s "$OUT/sr" "$OUT/st" || main=1
 sh "$D/reorg/run.sh" "$TLC" || main=1
 [ "$main" = 0 ]

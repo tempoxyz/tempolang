@@ -16,6 +16,11 @@
 //     past that age its oldest entry makes room.
 //  6. A full ring of positions holding one young live entry and holes
 //     admits a newcomer by moving that entry to the tail (mp_compact).
+// With the argument raw, alone (tm_raw): the larger buffers' byte budget
+// (mp_rawb) lowered to 8 buffers of MP_MAXTX bytes: a ninth is refused, a
+// short one still admitted; one entry dropped, the next large one takes
+// the room its buffer leaves (released) and every live entry keeps its
+// bytes. Prints "mempool raw ..." and exits 1 on any disagreement.
 // Prints "mempool ..." with the counts and exits 1 on any disagreement.
 
 const B_TXS = 1;                  // node/import.tl's, for mp_seen (not linked here)
@@ -153,9 +158,119 @@ fn tm_full(m: u64) -> ! {
     return 0;
 }
 
+// Transaction i of n bytes (n <= MP_MAXTX) into tm_bb.
+fn tm_big(i: u64, n: u64) -> u64 {
+    if tm_bb == 0 || n > MP_MAXTX || n < 16 {
+        exit(1);
+    }
+    let k = 0;
+    while k < n fuel MP_MAXTX {
+        store8(tm_bb + k, wadd(wmul(i, 131), k) & 255);
+        k = k + 1;
+    }
+    store64(tm_bb, i);
+    store64(tm_bb + 8, n);
+    return 0;
+}
+
+// Whether entry i of n bytes is live with its bytes.
+fn tm_big_ok(i: u64, n: u64) -> u64 {
+    if n > MP_MAXTX {
+        exit(1);
+    }
+    tm_big(i, n);
+    keccak256(tm_bb, n, tm_h);
+    if tm_h == 0 {
+        exit(1);
+    }
+    let s = mp_find(tm_h);
+    if s >= MP_N || mp_len[s] != n || tm_bb == 0 {
+        return 0;
+    }
+    return mem_eq(mp_raw_of(s, n), tm_bb, n);
+}
+
+var tm_bb: u64;
+var tm_kraw: [u8; 32] = "mempool raw refused=";
+var tm_ksm: [u8; 16] = "small";
+var tm_krel: [u8; 16] = "released";
+var tm_kbytes: [u8; 16] = "bytes";
+var tm_kkept: [u8; 16] = "kept";
+const TM_RAWN = 8;
+const TM_RAWM = 10;               // TM_RAWN + 2
+fn tm_raw() -> ! {
+    tm_buf = nd_alloc(128);
+    tm_h = nd_alloc(32);
+    tm_bb = nd_alloc(MP_MAXTX);
+    mp_enable();
+    mp_rawlim = TM_RAWN * MP_MAXTX;
+    let i = 0;
+    while i < TM_RAWN fuel TM_RAWN {
+        mp_now = wadd(1000, i);
+        tm_big(i, MP_MAXTX);
+        tm_fail(mp_add(tm_bb, MP_MAXTX) == 1);
+        i = i + 1;
+    }
+    tm_fail(mp_rawb == TM_RAWN * MP_MAXTX);
+    // the budget is full: a ninth large one is refused, a short one is not
+    tm_big(TM_RAWN, MP_MAXTX);
+    tm_fail(mp_add(tm_bb, MP_MAXTX) == 0);
+    let refused = mp_n_rawfull;
+    tm_fail(refused == 1);
+    tm_tx(1, 7);
+    let small = mp_add(tm_buf, 100);
+    tm_fail(small == 1);
+    // entry 0 dropped: its buffer is released for the next large one
+    tm_big(0, MP_MAXTX);
+    keccak256(tm_bb, MP_MAXTX, tm_h);
+    if tm_h == 0 {
+        exit(1);
+    }
+    let s0 = mp_find(tm_h);
+    tm_fail(s0 < MP_N);
+    if s0 < MP_N {
+        mp_drop(s0);
+    }
+    tm_big(TM_RAWN + 1, MP_MAXTX);
+    tm_fail(mp_add(tm_bb, MP_MAXTX) == 1);
+    tm_fail(mp_n_rawfull == refused);
+    let rel = mp_n_release;
+    tm_fail(rel == 1);
+    tm_fail(mp_rawb == TM_RAWN * MP_MAXTX);
+    if s0 < MP_N {
+        tm_fail(mp_cap[s0] == MP_SLOT);
+    }
+    let kept = 0;
+    i = 1;
+    while i < TM_RAWM fuel TM_RAWM {
+        if i != TM_RAWN {
+            kept = wadd(kept, tm_big_ok(i, MP_MAXTX));
+        }
+        i = i + 1;
+    }
+    tm_fail(kept == TM_RAWN);
+    tm_puts(bufaddr(tm_kraw), 32);
+    put_num(refused);
+    tm_kv(bufaddr(tm_ksm), small);
+    tm_kv(bufaddr(tm_krel), rel);
+    tm_kv(bufaddr(tm_kbytes), mp_rawb);
+    tm_kv(bufaddr(tm_kkept), kept);
+    tm_kv(bufaddr(tm_kc), mp_live);
+    put('\n');
+    flush();
+    if tm_bad != 0 {
+        exit(1);
+    }
+    exit(0);
+    return 0;
+}
+
 fn main() -> u64 {
     if argc() > 1 {
         let a = sys_argv(1);       // src-tl/sys.tl
+        if load8(a) == 'r' {
+            tm_raw();
+        }
         tm_full(load8(a));
     }
     tm_buf = nd_alloc(128);
