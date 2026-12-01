@@ -281,6 +281,7 @@ const FC_HOLD = 8;
 const FC_PV = 9;             // the parsed request's position + 1 (fw_preq's cache; 0 none)
 const FC_PHE = 10;           // its head's end
 const FC_PCL = 11;           // its body length | 1 << 63 when it has an eth_send... call
+const FC_RFT = 12;           // when its request first found the xe ring full (us + 1; fw_xring_full), 0: not waiting
 const FL_ACT = 1;            // in fw_act
 const FL_RD = 2;             // the socket may have more bytes
 const FL_EOF = 4;            // the client sent its last bytes
@@ -385,6 +386,7 @@ var fw_n_snd: u64;
 var fw_n_req: u64;
 var fw_n_zw: u64;            // fw_zwait's enters
 var fw_n_early: u64;         // requests refused before any decode (fw_xearly)
+var fw_n_rfull: u64;         // requests refused after waiting FW_RFULL_US on a full ring (fw_xring_full)
 var fw_k_early: [u8; 16] = "TL_FW_EARLY=";
 // TL_FW_EARLY (default 1): fw_xearly on, read once at the worker's start;
 // fw_xfull's hysteresis: admitting, or refusing from fw_xhi on until below
@@ -406,7 +408,7 @@ var fw_k_xhi: [u8; 16] = "TL_FW_XHI=";
 const FW_UD_SND = 65536;     // a batched op's user data: a send's is FW_UD_SND + its connection (a receive's the connection)
 const FW_UD_EFD = 131072;    // and the eventfd write's
 var fw_ln: [u8; 512];        // the stats line
-var fw_lk: [u8; 128] = "fw_stats s= pid= loops= req= ep= zw= ent= clk= efd= rcv= snd= ut= st= cpu= zc= early= rec= xp= xi= xf=";
+var fw_lk: [u8; 128] = "fw_stats s= pid= loops= req= ep= zw= ent= clk= efd= rcv= snd= ut= st= cpu= zc= early= rec= xp= xi= xf= rfull=";
 
 @total fn fw_cg(c: u64, f: u64) -> u64 {
     if c >= FW_CN || f >= FW_CW {
@@ -1182,10 +1184,20 @@ fn fw_parse(c: u64) -> u64 {
             }
             if snd == 1 {
                 let xs = xin_fw_try(c, b, pos, he, clen);
+                let wr = 2;
                 if xs == 3 {
-                    fw_fset(c, FL_BLK);
-                    return 0;
+                    wr = fw_xring_full(c, b, pos, he, clen);
+                    if wr == 0 {
+                        fw_fset(c, FL_BLK);
+                        return 0;
+                    }
+                    if wr == 1 {
+                        fw_cs(c, FC_PV, 0);
+                        fw_n_req = wadd(fw_n_req, 1);
+                        continue;
+                    }
                 }
+                fw_cs(c, FC_RFT, 0);
                 if xs == 1 {
                     fw_cs(c, FC_PV, 0);
                     fw_n_req = wadd(fw_n_req, 1);
@@ -1935,6 +1947,24 @@ fn fw_xfull() -> u64 {
         if he < pos || he > FW_IB || clen > FW_IB - he || fw_keep(b, pos, he) == 0 {
             return 0;
         }
+        if fw_xrefuse(c, b, pos, he, clen) == 0 {
+            return 0;
+        }
+        fw_n_early = wadd(fw_n_early, 1);
+        return 1;
+    }
+    return 0;
+}
+
+// Connection c's request at b[pos..he + clen) answered "txpool is full"
+// (xe_in.tl xin_fw_try's full-pool answer, fw_immediate) when it reads as
+// xe's hot type (xe_fe_peek: the head, the JSON, a 0x76 raw transaction's
+// hex checked, nothing decoded): 1, else 0 (nothing answered).
+@span(b, FW_IB) fn fw_xrefuse(c: u64, b: u64, pos: u64, he: u64, clen: u64) -> u64 {
+    if FW_XE == 1 {
+        if he < pos || he > FW_IB || clen > FW_IB - he || fw_keep(b, pos, he) == 0 {
+            return 0;
+        }
         let n = he - pos + clen;
         if n > FW_IB {
             return 0;
@@ -1949,7 +1979,7 @@ fn fw_xfull() -> u64 {
             return 0;
         }
         xin_rj_err(mem_sl(q, n, ido, idl), idl, XadRej.Full);
-        fw_n_early = wadd(fw_n_early, 1);
+        fw_cs(c, FC_RFT, 0);
         if fw_immediate(c, 1) != 0 {
             return 1;
         }
@@ -1957,6 +1987,34 @@ fn fw_xfull() -> u64 {
         return 1;
     }
     return 0;
+}
+
+// A hot request's wait on a full ring (xe_in.tl xin_fw_try's 3: this
+// worker's records in flight fill its ring) is bounded: the connection
+// waits (FL_BLK, stepped again every loop, whose wait is 50 ms at most)
+// until FW_RFULL_US from when its request first found the ring full, then
+// the request is refused "txpool is full" (-32003, fw_xrefuse; counted in
+// the stats line's rfull=) rather than held for as long as admission is
+// stalled. 0: wait; 1: refused; 2: past the bound but not xe's hot shape,
+// so today's path takes it.
+const FW_RFULL_US = 100000;
+
+@span(b, FW_IB) fn fw_xring_full(c: u64, b: u64, pos: u64, he: u64, clen: u64) -> u64 {
+    let now = wadd(fw_clock(), 1);
+    let t0 = fw_cg(c, FC_RFT);
+    if t0 == 0 {
+        fw_cs(c, FC_RFT, now);
+        return 0;
+    }
+    if wsub(now, t0) < FW_RFULL_US {
+        return 0;
+    }
+    fw_cs(c, FC_RFT, 0);
+    if fw_xrefuse(c, b, pos, he, clen) == 1 {
+        fw_n_rfull = wadd(fw_n_rfull, 1);
+        return 1;
+    }
+    return 2;
 }
 
 // The stats line's text: n bytes at s, then (k = 1) the number v, at o; the end.
@@ -1991,9 +2049,12 @@ fn fw_xfull() -> u64 {
 
 // TL_FW_STATS=1: once a second, this worker's counters since its start on
 // stderr: "fw_stats s=<slot> pid= loops= req= ep= zw= ent= clk= efd= rcv=
-// snd= ut= st= cpu= zc=" (epoll_wait calls, fw_zwait enters, every
-// io_uring_enter, clock reads, eventfd writes, recvfrom and sendto
-// calls; user, system and thread CPU in us).
+// snd= ut= st= cpu= zc= early=", with xe "rec= xp= xi= xf= rfull="
+// (epoll_wait calls, fw_zwait enters, every io_uring_enter, clock reads,
+// eventfd writes, recvfrom and sendto calls; user, system and thread CPU
+// in us; requests refused early; sender recoveries, the pooled count, the
+// records in flight, fw_xfull refusing, requests refused after a full
+// ring's wait: fw_xring_full).
 fn fw_stats() -> u64 {
     let now = fw_now_us();
     if now < fw_st_t {
@@ -2031,6 +2092,7 @@ fn fw_stats() -> u64 {
         o = fw_lput(o, mem_sl(k, 128, 90, 4), 4, fw_xpool, 1);
         o = fw_lput(o, mem_sl(k, 128, 94, 4), 4, wsub(xin_next, xin_free), 1);
         o = fw_lput(o, mem_sl(k, 128, 98, 4), 4, fw_xrefusing(), 1);
+        o = fw_lput(o, mem_sl(k, 128, 102, 7), 7, fw_n_rfull, 1);
     }
     if o < 510 {
         store8(mem_sl(bufaddr(fw_ln), 512, o, 1), 10);
