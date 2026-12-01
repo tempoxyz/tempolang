@@ -214,6 +214,25 @@ var v2_ai_n: u64;
 // counters
 var v2_reads: u64;
 var v2_writes: u64;
+// Per-owner merge counters (the "X mstat" line under TL_D3X_LOG=1,
+// store/v2_merge.tl v2oc_say): the process that forks merges maps a shared
+// area (v2oc_sh, V2OC_B bytes) and names a watched owner (v2oc_own,
+// hashed; store/v2_merge.tl v2oc_init); its forked merge child (store/v2_merge.tl v2m_child) then counts, for
+// the watched owner (class 0) and for every owner (class 1), its FS
+// rewrite (v2_commit_data: staged slots, pages read from the device, page
+// cache hits, pages written and their bytes, ns) and its storage tries'
+// dirty buckets (given a record or rebuilt, v2_trie_update and
+// store/v2_root.tl v2r_plan_trie), and the whole merge's reads, hits,
+// writes and ns (class 2), and writes them there before it exits
+// (v2oc_end). In every other process (v2oc_on 0) a hook is a compare.
+const V2OC_N = 9;                 // a class: slots | reads | hits | writes | bytes | ns | given | rebuilt | owners
+const V2OC_W = 27;                // V2OC_N * 3
+const V2OC_B = 176;               // the shared area: 22 words in v2oc_end's order
+@span(V2OC_B) var v2oc_sh: u64;   // 0, or the shared area
+var v2oc_on: u64;                 // 1 in a forked merge child that counts
+var v2oc_own: [u8; 32];
+var v2oc_c: [u64; 27];
+var v2oc_t: [u64; 12];            // a class's marks: reads | hits | writes | ns
 // The WAL (store/v2_wal.tl) the superblock covers: the ring offset of the
 // first record after its block, and that record's sequence number
 var v2_wal_lw: u64;
@@ -3162,8 +3181,11 @@ fn v2_sk8(kind: u64, s: u64) -> u64 {
     }
     let sh = 64 - 4 * d;
     let x = V2Idx.Fs;
+    let wo = 0;
     if kind == 1 {
         x = V2Idx.Fa;
+    } else {
+        wo = v2oc_who(owner);
     }
     let nd = 0;
     let s = i;
@@ -3187,7 +3209,9 @@ fn v2_sk8(kind: u64, s: u64) -> u64 {
         }
         if fe != V2_NONE && v2f_chk == 0 && smp == 0 {
             v2f_install(t, d, b, fe);
+            v2oc_bk(wo, 6);
         } else {
+            v2oc_bk(wo, 7);
             if smp == 1 {
                 v2f_nsamp = wadd(v2f_nsamp, 1);
             }
@@ -4545,6 +4569,9 @@ fn v2_commit_data(tries: u64) -> u64 {
     // FS: owners in haddr order (every owner with staged slots has a staged
     // account: v2_put_slot makes one)
     v2x_ops_begin(V2Idx.Fs);
+    if v2oc_on == 1 {
+        v2oc_mark(1);
+    }
     let i = 0;
     let q = 0;
     while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
@@ -4559,8 +4586,18 @@ fn v2_commit_data(tries: u64) -> u64 {
             wiped = 1;
         }
         if j > i || wiped == 1 {
+            let w = v2oc_who(hk);
+            if w == 2 {
+                v2oc_mark(0);
+            }
             if v2_rewrite(V2Idx.Fs, hk, wiped, i, j) != 0 {
                 return 2;
+            }
+            if w == 2 {
+                v2oc_add(0, wsub(j, i));
+            }
+            if w != 0 {
+                v2oc_bk(w, 8);
             }
         }
         i = j;
@@ -4568,6 +4605,9 @@ fn v2_commit_data(tries: u64) -> u64 {
     }
     if i != v2_nso {
         return v2_halt(V2_HALT + 16);
+    }
+    if v2oc_on == 1 {
+        v2oc_add(1, i);
     }
     v2x_ops_apply();
     // FA: the accounts whose leaf changes
@@ -5512,6 +5552,126 @@ fn v2_close() -> u64 {
 
 // Counters for the drivers: pages read and written, branches hashed, pages
 // in the file and on the free list, tries, corruption.
+// Per-owner merge counters (see V2OC_N): class c's marks, the counters
+// now.
+fn v2oc_mark(c: u64) -> u64 {
+    if c < 3 {
+        v2oc_t[4 * c] = v2_reads;
+        v2oc_t[4 * c + 1] = v2_pc_hits;
+        v2oc_t[4 * c + 2] = v2_writes;
+        v2oc_t[4 * c + 3] = v2r_ns();
+    }
+    return 0;
+}
+
+// Class c's counters moved by what changed since its marks, n slots more.
+fn v2oc_add(c: u64, n: u64) -> u64 {
+    if c < 3 {
+        let b = V2OC_N * c;
+        let pw = wsub(v2_writes, v2oc_t[4 * c + 2]);
+        v2oc_c[b] = wadd(v2oc_c[b], n);
+        v2oc_c[b + 1] = wadd(v2oc_c[b + 1], wsub(v2_reads, v2oc_t[4 * c]));
+        v2oc_c[b + 2] = wadd(v2oc_c[b + 2], wsub(v2_pc_hits, v2oc_t[4 * c + 1]));
+        v2oc_c[b + 3] = wadd(v2oc_c[b + 3], pw);
+        v2oc_c[b + 4] = wadd(v2oc_c[b + 4], wmul(pw, 4096));
+        v2oc_c[b + 5] = wadd(v2oc_c[b + 5], wsub(v2r_ns(), v2oc_t[4 * c + 3]));
+    }
+    return 0;
+}
+
+// 2: owner (hashed) is the watched one, 1: another, 0: not counting.
+@span(owner, 32) fn v2oc_who(owner: u64) -> u64 {
+    if v2oc_on != 1 {
+        return 0;
+    }
+    if v2_eq32(owner, bufaddr(v2oc_own)) == 1 {
+        return 2;
+    }
+    return 1;
+}
+
+// Counter k (6 a bucket given, 7 rebuilt, 8 an owner rewritten) of every
+// owner, and of the watched one when w is 2 (v2oc_who's).
+fn v2oc_bk(w: u64, k: u64) -> u64 {
+    if w == 0 || k >= V2OC_N {
+        return 0;
+    }
+    v2oc_c[V2OC_N + k] = wadd(v2oc_c[V2OC_N + k], 1);
+    if w == 2 {
+        v2oc_c[k] = wadd(v2oc_c[k], 1);
+    }
+    return 0;
+}
+
+// Shared word k (of 22): what the last merge child wrote there.
+fn v2oc_get(k: u64) -> u64 {
+    if v2oc_sh == 0 {
+        return 0;
+    }
+    if k >= 22 {
+        return 0;
+    }
+    return pf_r64(v2oc_sh, V2OC_B, 8 * k);
+}
+
+// A forked merge child's start (store/v2_merge.tl v2m_child): counting
+// when the forking process named a shared area, from zero.
+fn v2oc_begin() -> u64 {
+    if v2oc_sh == 0 {
+        return 0;
+    }
+    v2oc_on = 1;
+    let i = 0;
+    while i < V2OC_W fuel 27 {
+        v2oc_c[i] = 0;
+        i = i + 1;
+    }
+    v2oc_mark(2);
+    return 0;
+}
+
+// Its end: the counters into the shared area, in the order of the X merge
+// line's fields (the watched owner's slots, reads, hits, writes, bytes,
+// ns, given, rebuilt; every owner's owners, then the same; the merge's
+// reads, hits, writes, bytes, ns).
+fn v2oc_end() -> u64 {
+    if v2oc_on != 1 || v2oc_sh == 0 {
+        return 0;
+    }
+    v2oc_add(2, 0);
+    // the watched owner's owners word (0 or 1) and class 2's slots,
+    // buckets and owners (none) are left out
+    let k = 0;
+    while k < 8 fuel 8 {
+        v2oc_put(k, v2oc_c[k]);
+        k = k + 1;
+    }
+    v2oc_put(8, v2oc_c[17]);
+    let j = 0;
+    while j < 8 fuel 8 {
+        v2oc_put(9 + j, v2oc_c[9 + j]);
+        j = j + 1;
+    }
+    let m = 0;
+    while m < 5 fuel 5 {
+        v2oc_put(17 + m, v2oc_c[19 + m]);
+        m = m + 1;
+    }
+    v2oc_on = 0;
+    return 0;
+}
+
+// Shared word k (of 22) of the counters.
+fn v2oc_put(k: u64, v: u64) -> u64 {
+    if v2oc_sh == 0 {
+        return 0;
+    }
+    if k >= 22 {
+        return 0;
+    }
+    return pf_w64(v2oc_sh, V2OC_B, 8 * k, v);
+}
+
 @total fn v2_stat(i: u64) -> u64 {
     if i == 0 {
         return v2_reads;

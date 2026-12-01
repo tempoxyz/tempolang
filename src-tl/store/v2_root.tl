@@ -178,6 +178,7 @@ var v2r_key: [u8; 16] = "TL_V2_ROOTW=";
 var v2r_key2: [u8; 16] = "TL_V2_AHEAD=";
 var v2r_key3: [u8; 16] = "TL_V2_RECHECK=";
 var v2r_key4: [u8; 16] = "TL_V2_SEAL2=";
+var v2r_key5: [u8; 16] = "TL_D3X_LOG=";
 
 @halts("halt primitive: stops the process") fn v2r_halt(code: u64) -> ! {
     exit(code);
@@ -307,8 +308,8 @@ fn v2r_hash(cnt: u64) -> u64 {
     return k;
 }
 
-// Key sel (0 TL_V2_ROOTW=, 1 TL_V2_AHEAD=, 2 TL_V2_RECHECK=, 3 TL_V2_SEAL2=) from the
-// environment, in [lo, hi], else def.
+// Key sel (0 TL_V2_ROOTW=, 1 TL_V2_AHEAD=, 2 TL_V2_RECHECK=, 3 TL_V2_SEAL2=,
+// 4 TL_D3X_LOG=) from the environment, in [lo, hi], else def.
 fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
     let n = v2r_env_read();
     if n > V2R_ENVB {
@@ -317,6 +318,8 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
     let kl = 12;
     if sel == 2 {
         kl = 14;
+    } else if sel == 4 {
+        kl = 11;
     }
     let i = 0;
     let prev = 0;
@@ -333,6 +336,8 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
                     kc = v2r_key3[k];
                 } else if sel == 3 {
                     kc = v2r_key4[k];
+                } else if sel == 4 {
+                    kc = v2r_key5[k];
                 }
                 if q >= n || q >= V2R_ENVB || v2r_envb[q] != kc {
                     ok = 0;
@@ -773,8 +778,11 @@ fn v2r_ov_merge(j: u64, nl: u64, wipe: u64) -> u64 {
     }
     let sh = 64 - 4 * d;
     let x = V2Idx.Fs;
+    let wo = 0;
     if kind == 1 {
         x = V2Idx.Fa;
+    } else {
+        wo = v2oc_who(owner);
     }
     let s = i;
     let it = 0;
@@ -793,7 +801,9 @@ fn v2r_ov_merge(j: u64, nl: u64, wipe: u64) -> u64 {
             let jf = v2r_job(2, x, d, b, owner, 0);
             v2r_st(v2r_jp(jf), V2R_JE, 64, V2R_SKIP);
             v2f_res(t, fe, v2r_op(jf));
+            v2oc_bk(wo, 6);
         } else {
+            v2oc_bk(wo, 7);
             let nc = 0;
             if kind == 0 {
                 nc = v2_slots_lr(s, e, 0);
