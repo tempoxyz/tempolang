@@ -1011,7 +1011,7 @@ keeps the TT page ids of the fork), each caught. tests/store/v2_dst.sh
 keeps the in-line merge under every crash class.
 
 Readahead advice (TL_V2_FADV=1, default 0; store/v2.tl v2_fadv_open,
-store/v2_file.tl v2d_fadv_fd): right after v2_create or v2_open opens the
+store/v2_file.tl v2d_open_fd, v2d_rand): right after v2_create or v2_open opens the
 datadir file, posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM) on it, so the
 kernel reads a page without its readahead window (every v2 read is a
 4 KiB page the index names). The advice belongs to the open file
