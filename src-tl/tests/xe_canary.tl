@@ -14,7 +14,8 @@
 //                    taken without its checks (x3_gexp, x3_gx_cov)
 //   TL_XE4_CANARY=1  the sealer Z's first hot receipt one gas higher
 //   TL_XE4_CANARY=2  L takes the ring as exact without loading it (x4_covered)
-//   TL_XESH_CANARY=1 Track B's shard deltas merged in reverse shard order
+//   TL_XESH_CANARY=1 Track B's merge drops the last shard's credits
+//                    (xe_shard.tl xsd_start, xe_shfb.tl xsh_mdrop)
 //   TL_XE_SHARD_CANARY=1  TL_XE_SHARD's shards defer every hot position to
 //                    the leader's serial kernel (xe_shard.tl, xe_shfb.tl)
 // Each process reads them once, at its first call (Z inherits its leader's).

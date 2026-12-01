@@ -40,6 +40,23 @@ enum XshDefer {
     All, // defer every position (the canary)
 }
 var xsh_k_all: XshDefer;
+enum XshMerge {
+    Every, // every shard's credits merged
+    DropLast, // the last shard's credits left out (the canary)
+}
+var xsh_k_mdrop: XshMerge;
+
+// The merge canary (TL_XESH_CANARY=1, set by the node from its CANARIES=1
+// seam before the pool's fork, never from the environment here): 1 when
+// phase M on a shard is to leave out the credits shard s of p sent it, for
+// the last shard, so its recipients' balances miss them and the chain
+// changes (tests/xe/run.sh's shard canary leg must see it).
+@total fn xsh_mdrop(s: u64, p: u64) -> u64 {
+    if xsh_k_mdrop == XshMerge.DropLast && p >= 2 && s + 1 == p {
+        return 1;
+    }
+    return 0;
+}
 
 @total fn xsh_fb_need(i: u64, sh: u64) -> u64 {
     if xsh_k_all == XshDefer.All {

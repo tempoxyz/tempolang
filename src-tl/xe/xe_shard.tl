@@ -182,6 +182,9 @@ fn xsd_on() -> u64 {
     if tcx_shd() == 1 {
         xsh_k_all = XshDefer.All;               // CANARIES=1 builds: every position deferred (xe_shfb.tl)
     }
+    if tcx_shmerge() == 1 {
+        xsh_k_mdrop = XshMerge.DropLast;             // CANARIES=1 builds: the merge drops the last shard's credits (xe_shfb.tl)
+    }
     xy_k_node = XyPlace.Node;
     xy_k_amask = 0;
     flush();                         // nothing buffered is printed twice

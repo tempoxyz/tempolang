@@ -1099,6 +1099,9 @@ fn xy_ph_m(o: XhOwn) -> u64 {
     while s < xy_p && s < XY_PMAX fuel XY_PMAX {
         let sa = xy_arena(s);
         let c = load64(sa + 8 * (8 * d + XY_K_CRED));
+        if xsh_mdrop(s, xy_p) == 1 {
+            c = 0;                   // the merge canary (xe_shfb.tl)
+        }
         let g = 0;
         while c != 0 && c <= XY_NCH && g < XY_NCH fuel XY_NCH {
             let ch = sa + XY_HDRB + XY_CHB * (c - 1);
