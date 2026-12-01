@@ -43,10 +43,16 @@
 # rev-parse takes (a commit, origin/<branch> in a clone of the shipped bundle); KIND d3 (the disk3
 # bundle, default) or xd (xe over disk3); the VAR=value words the arm's node environment (no spaces in
 # a value), after TL_D3X_LOG=1, so an arm may override it. Up to four refs; one ref with different env
-# arms A/Bs switches on one build. A step given ARM arguments keeps them ($SD/mio/arms); a later step
+# arms A/Bs switches on one build. One word is the driver's, not the node's: RA_KB=n (KiB, 0..65536)
+# sets the readahead of the data device under $SD (the md array) and of each of its members (the NVMe,
+# /sys/block/<md>/slaves) to n KiB (blockdev --setra, 2n sectors) before each of that arm's runs and
+# puts every device's own value back after it (on INT or TERM too); TAG.ra records the values before,
+# during and after, and the runs list the arm's ra_kb (default for arms without the word). A step given ARM arguments keeps them ($SD/mio/arms); a later step
 # without any uses those.
 #   sudo -E bash scripts/engine/mio_ab.sh all 'off:origin/main' 'mrb:origin/main TL_V2_MRB=1' \
 #       'join:origin/wip/x TL_V2_JOIN=1'
+#   sudo -E bash scripts/engine/mio_ab.sh all 'off:origin/main' 'fadv:origin/main TL_V2_FADV=1' \
+#       'ra128:origin/main RA_KB=128'
 #
 # Env (each a default every arm shares; xe_box.sh's arm_env reads the harness names): SIZE (75: DS
 # bloat75gf, SIZE_MIB 76800; 100: bloat100gf, 102400; 10: bloat10gf, 10240; 1: bloat1gf, 1024), DS and
@@ -64,7 +70,9 @@
 # script here).
 #
 # Every run is one xe_box.sh d3run row, TAG <RUNID>-<LABEL>-r<round>, VERIFY=0, with beside it in
-# $SD/results/mio (outside the TAG.* names xe_box.sh's tag_fresh refuses): TAG.disk (the data device's
+# $SD/results/mio (outside the TAG.* names xe_box.sh's tag_fresh refuses): TAG.ra (the data devices'
+# readahead in 512-byte sectors, "ra_kb N|default set S before DEV=S... during DEV=S... after
+# DEV=S..."), TAG.disk (the data device's
 # /proc/diskstats sectors read and written, every 0.5 s, with the unix ms), TAG.dd0 and TAG.dd1 (the
 # datadir's allocated and apparent bytes: the import it copied, and the run's copy after its phases,
 # load.sh's LOAD_AFTER), TAG.log (d3run's output) and TAG.verify (xe_box.sh verify's). <RUNID>.runs lists the runs in order, <RUNID>.vruns the verify runs; mio_sum.py reads them.
@@ -125,16 +133,27 @@ if [ $# -gt 0 ] && [ "$cmd" != sum ] && [ "$cmd" != collect ]; then
   done
 fi
 ARMS=(); [ ! -s "$M/arms" ] || mapfile -t ARMS < "$M/arms"
-# parse_arm ARM: A_LABEL A_REF A_KIND A_ENV
+# parse_arm ARM: A_LABEL A_REF A_KIND A_ENV (the node's words) A_RAKB (RA_KB's KiB, empty without it)
 parse_arm() {
-  local first rest w
+  local first rest w env2=()
   first=${1%% *}; rest=; [ "$first" = "$1" ] || rest=${1#* }
   A_LABEL=${first%%:*}; w=${first#*:}; A_REF=${w%%:*}; A_KIND=d3; [ "$w" = "$A_REF" ] || A_KIND=${w#*:}
   [ "$w" != "$first" ] && [ -n "$A_REF" ] || die "arm '$1': LABEL:REF[:KIND] [VAR=value ...]"
   case $A_LABEL in '' | *[!A-Za-z0-9_-]*) die "arm '$1': its label is letters, digits, _ and - only" ;; esac
   case $A_KIND in d3 | xd) ;; *) die "arm '$1': kind $A_KIND is d3 or xd" ;; esac
   read -ra A_ENV <<< "$rest"
-  for w in "${A_ENV[@]}"; do [[ $w =~ ^[A-Za-z_][A-Za-z0-9_]*=.*$ ]] || die "arm '$1': '$w' is not VAR=value"; done
+  A_RAKB=
+  for w in "${A_ENV[@]}"; do
+    [[ $w =~ ^[A-Za-z_][A-Za-z0-9_]*=.*$ ]] || die "arm '$1': '$w' is not VAR=value"
+    case $w in
+    RA_KB=*)
+      A_RAKB=${w#RA_KB=}
+      [[ $A_RAKB =~ ^[0-9]{1,5}$ ]] && [ "$A_RAKB" -le 65536 ] || die "arm '$1': RA_KB is a whole number of KiB, 0..65536"
+      ;;
+    *) env2+=("$w") ;;
+    esac
+  done
+  A_ENV=(${env2[@]+"${env2[@]}"})
   A_SHA=$(awk -v l="$A_LABEL" '$1 == l { print $2; exit }' "$M/arms.sha" 2> /dev/null)
   [ -n "$A_SHA" ] || A_SHA=$(sha_of "$A_REF") || die "arm '$1': no commit $A_REF in $R"
 }
@@ -164,6 +183,31 @@ dev_of() {
   local mm; mm=$(findmnt -no MAJ:MIN -T "$1" 2> /dev/null | head -n 1 | tr -d ' ')
   [ -n "$mm" ] && [ -r "/sys/dev/block/$mm/uevent" ] || return 0
   sed -n 's/^DEVNAME=//p' "/sys/dev/block/$mm/uevent"
+}
+# RA_KB arms: the data device under $SD and, for an md array, its members (names under /dev)
+ra_devs() {
+  local d; d=$(dev_of "$SD"); [ -n "$d" ] || return 0
+  echo "$d"
+  [ ! -d "/sys/block/$d/slaves" ] || ls "/sys/block/$d/slaves"
+}
+ra_get() { # "DEV=sectors ..." for every ra_devs device
+  local d v out=
+  for d in $(ra_devs); do v=$(blockdev --getra "/dev/$d" 2> /dev/null) || v=none; out="$out $d=$v"; done
+  echo "${out# }"
+}
+ra_set() { # sectors: on every ra_devs device
+  local d st=0
+  for d in $(ra_devs); do blockdev --setra "$1" "/dev/$d" || st=1; done
+  return $st
+}
+RA_SAVED=
+ra_restore() { # each device's sectors as ra_get printed them (RA_SAVED)
+  local w v
+  for w in $RA_SAVED; do
+    v=${w#*=}; case $v in '' | *[!0-9]*) continue ;; esac
+    blockdev --setra "$v" "/dev/${w%%=*}" || log "ra: cannot put /dev/${w%%=*} back to $v sectors"
+  done
+  RA_SAVED=
 }
 ddbytes() { # dir -> "alloc N apparent N"
   echo "alloc $(du -s -B1 "$1" 2> /dev/null | cut -f1) apparent $(du -s -B1 --apparent-size "$1" 2> /dev/null | cut -f1)"
@@ -295,19 +339,37 @@ run_one() {
   [ "${FORCE:-0}" != 1 ] || rm -f "$SX/$tag".*
   [ ! -e "$SX/$tag.log" ] || { log "$tag has results ($SX/$tag.*): another RUNID, or FORCE=1"; return 1; }
   cut -d' ' -f2- "$(imp_dir).mio" > "$SX/$tag.dd0"
+  # RA_KB: the data devices' readahead for this run, every device's own value put back after it
+  if [ -n "$A_RAKB" ]; then
+    command -v blockdev > /dev/null || { log "$tag: RA_KB needs blockdev"; return 1; }
+    RA_SAVED=$(ra_get)
+    [ -n "$RA_SAVED" ] || { log "$tag: RA_KB: no data device under $SD"; return 1; }
+    trap 'ra_restore; exit 130' INT TERM
+    if ! ra_set $((A_RAKB * 2)); then
+      ra_restore; trap - INT TERM
+      log "$tag: RA_KB=$A_RAKB: blockdev --setra failed"; return 1
+    fi
+    echo "ra_kb $A_RAKB set $((A_RAKB * 2)) before $RA_SAVED during $(ra_get)" > "$SX/$tag.ra"
+  else
+    echo "ra_kb default during $(command -v blockdev > /dev/null && ra_get)" > "$SX/$tag.ra"
+  fi
   dev=$(dev_of "$SD"); rm -f "$SX/$tag.disk.stop"
   ( [ -n "$dev" ] || exit 0
     echo "dev $dev"
     while [ ! -e "$SX/$tag.disk.stop" ]; do
       awk -v d="$dev" -v t="$(date +%s%3N)" '$3 == d { print t, $6, $10; exit }' /proc/diskstats; sleep 0.5
     done ) > "$SX/$tag.disk" & sp=$!
-  log "$tag: $A_LABEL ($A_KIND, $(s12 "$sha")) env: ${A_ENV[*]:-none}"
+  log "$tag: $A_LABEL ($A_KIND, $(s12 "$sha")) env: ${A_ENV[*]:-none} readahead: $(cut -d' ' -f2- "$SX/$tag.ra")"
   # the run's datadir copy (load.sh's $SD/dd/load-tempolang-$DS) after its phases, before the node stops
   dd=$SD/dd/load-tempolang-$DS
   LOAD_AFTER="echo alloc \$(du -s -B1 '$dd' | cut -f1) apparent \$(du -s -B1 --apparent-size '$dd' | cut -f1) > '$SX/$tag.dd1'" \
     VERIFY=0 bash scripts/engine/xe_box.sh d3run "$tag" "$b" "$@" TL_D3X_LOG=1 "${A_ENV[@]}" 2>&1 | tee "$SX/$tag.log"
   st=${PIPESTATUS[0]}
   touch "$SX/$tag.disk.stop"; wait "$sp" 2> /dev/null; rm -f "$SX/$tag.disk.stop"
+  if [ -n "$A_RAKB" ]; then
+    ra_restore; trap - INT TERM
+    echo "after $(ra_get)" >> "$SX/$tag.ra"
+  fi
   return "$st"
 }
 new_runid() {
@@ -329,7 +391,7 @@ do_ab() {
     for ((i = 0; i < n; i++)); do
       k=$(( (i + r) % n )); parse_arm "${ARMS[$k]}"; tag=$RUNID-$A_LABEL-r$((r + 1))
       run_one "$tag" "${ARMS[$k]}" || { st=1; log "$tag: d3run failed (its row may still hold what ran)"; }
-      echo "$tag $A_LABEL $A_KIND $(s12 "$A_SHA") $((r + 1)) $DS" >> "$RS/$RUNID.runs"
+      echo "$tag $A_LABEL $A_KIND $(s12 "$A_SHA") $((r + 1)) $DS ra_kb=${A_RAKB:-default}" >> "$RS/$RUNID.runs"
       [ $((r * n + i + 1)) -ge $((N * n)) ] || sleep "$REST"
     done
   done
@@ -347,7 +409,7 @@ do_verify() {
     case " ${VERIFY_ARMS:-$A_LABEL} " in *" $A_LABEL "*) ;; *) continue ;; esac
     tag=$RUNID-v-$A_LABEL
     run_one "$tag" "$a" DURATION="$VDURATION" PHASES=cold TPS="$VTPS" || st=1
-    echo "$tag $A_LABEL $A_KIND $(s12 "$A_SHA") v $DS" >> "$RS/$RUNID.vruns"
+    echo "$tag $A_LABEL $A_KIND $(s12 "$A_SHA") v $DS ra_kb=${A_RAKB:-default}" >> "$RS/$RUNID.vruns"
     vt=$(date +%s)
     VERIFY_TL=${VERIFY_TL:-0} bash scripts/engine/xe_box.sh verify "$tag" 2>&1 | tee "$SX/$tag.verify"
     [ "${PIPESTATUS[0]}" = 0 ] || st=1
