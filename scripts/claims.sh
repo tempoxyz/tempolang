@@ -12,7 +12,9 @@
 #                                     (functions of docs/claims/tl0tv.tsv validated
 #                                     whose definitions and callees are unchanged),
 #                                     claims_tcb_lines (lines of the files the
-#                                     proved, validated and checked rows trust)
+#                                     proved, validated and checked rows trust,
+#                                     lean/Tl0/X86.lean aside), claims_x86_model_lines
+#                                     (lines of that x86-64 model)
 #   scripts/claims.sh --cache halts|meter|lean-diff
 #                                     keep a slow tool's output in $CL (target/claims):
 #                                     meter.sh --halts, meter.sh, lean-diff.sh 200 1
@@ -38,6 +40,7 @@ export TL0C
 CL=${CL:-$root/target/claims}
 export CL
 list=${CLAIMS_LIST:-docs/claims.list}
+X86M=lean/Tl0/X86.lean
 tsv=${CLAIMS_TSV:-docs/claims/tl0tv.tsv}
 PROG="src-tl/rt.tl src-tl/exec/word.tl tests/tl0tv/word_main.tl"
 mode=${1:-}
@@ -162,12 +165,18 @@ case $mode in
     v=$(sh "$0" --tl0tv-fresh 2> /dev/null || echo 0)
     files=$(awk -F '\t' '$4 == "proved" || $4 == "validated" || $4 == "checked" { print $6 }' "$tmp" | tr ' ' '\n' | grep . | LC_ALL=C sort -u)
     rm -f "$tmp"
-    t=0
-    for f in $files; do if [ -f "$f" ]; then t=$((t + $(wc -l < "$f"))); fi; done
-    echo "claims: $p proved rows bound to their source, $v functions validated and unchanged, trusted base $t lines"
+    # the x86-64 model (lean/Tl0/X86.lean) is its own meter: it grows with the
+    # instruction forms the proofs need; every other trusted file only shrinks
+    t=0; x=0
+    for f in $files; do
+        [ -f "$f" ] || continue
+        if [ "$f" = "$X86M" ]; then x=$(wc -l < "$f"); else t=$((t + $(wc -l < "$f"))); fi
+    done
+    echo "claims: $p proved rows bound to their source, $v functions validated and unchanged, trusted base $t lines and the x86-64 model's $x"
     echo "meter claims_proved $p rows proved (kernel-checked Lean bound to its source by sha256; scripts/audit.sh checks the proofs)"
     echo "meter claims_validated $v functions translation-validated whose source and callees are unchanged (docs/claims/tl0tv.tsv)"
-    echo "meter claims_tcb_lines $t lines of the files the proved, validated and checked claims trust"
+    echo "meter claims_tcb_lines $t lines of the files the proved, validated and checked claims trust, the x86-64 model aside"
+    echo "meter claims_x86_model_lines $x lines of the x86-64 model the machine-code proofs trust ($X86M)"
     exit 0 ;;
 "") ;;
 *) echo "usage: see the header of $0" >&2; exit 2 ;;
@@ -220,7 +229,8 @@ echo
 sh "$0" --meter | sed -n 's/^meter \([a-z_]*\) \([0-9]*\) \(.*\)/- \1 = \2: \3/p'
 echo
 echo "docs/ARCHITECTURE.md's \"Claims ratchet\" lines hold them (scripts/meter.d/claims.sh, scripts/meter.sh --check):"
-echo "proved and validated only go up, the trusted base's lines only go down."
+echo "proved and validated only go up, the trusted base's lines only go down; the x86-64 model's lines rise only with"
+echo "claims_proved, once scripts/x86-diff.sh has run each form it adds on the processor against the model."
 echo
 echo "## What stays trusted"
 echo

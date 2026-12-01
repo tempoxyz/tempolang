@@ -1294,6 +1294,11 @@ if [ -f scripts/audit.sh ] && case ",${GROUP:-}," in *,claims,*) true ;; *) fals
   else
     bad claims "$(grep -h 'FAIL' "$T/claims.log" "$T/claims-planted.log" | head -n 4 | tr '\n' ' ')"
   fi
+  if sh scripts/x86-diff.sh 3000 1 "$T/x86diff" > "$T/x86diff.log" 2>&1; then
+    ok "x86 model ($(grep '^x86-diff: [0-9]' "$T/x86diff.log" | sed 's/^x86-diff: //'))"
+  else
+    bad x86_diff "$(grep -E 'DIVERGE|FAIL' "$T/x86diff.log" | head -n 4 | tr '\n' ' ')"
+  fi
   took claims
 fi
 
