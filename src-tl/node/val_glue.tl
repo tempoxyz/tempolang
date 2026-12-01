@@ -3494,6 +3494,7 @@ var vg_k_bpg: [u8; 16] = "TL_BP2_GRACE_MS=";
 var vg_k_bpt: [u8; 16] = "TL_BP2_FETCH_MS=";
 var vg_k_bpz: [u8; 16] = "TL_BP2_RSP0=";
 var vg_k_bphx: [u8; 16] = "TL_FIN_HX=";
+var vg_k_bpa: [u8; 16] = "TL_BP2_ADAPT=";
 var vg_bp_v: u64;                    // 2: version 2 parts
 var vg_bp_c3: u64;                   // 0: no channel 3 block to v2 peers
 var vg_bp2_fe: u64;                  // TL_BP2_FULL
@@ -3576,6 +3577,20 @@ var vg_n_bp2_fbad: u64;              // fetched entries not held or whose hash d
 var vg_n_bp2_ftmo: u64;              // streams whose fetch timed out
 var vg_n_bp2_hxr: u64;               // streams sent with the seal's hashes
 var vg_n_bp2_rqin: u64;              // REQs answered
+// The sender's adaptive full mode (TL_BP2_ADAPT, default 1): when the
+// peers asked for more than 1 in VG_BP2_HOT of the last stream's ids (they
+// did not hold its transactions, as when its own RPC's are not gossiped),
+// the next VG_BP2_FULLN streams send every transaction whole (one message
+// path, no round trip), then one goes as ids again to measure.
+const VG_BP2_HOT = 20;
+const VG_BP2_FULLN = 8;
+var vg_bp2_ad: u64;                  // TL_BP2_ADAPT
+var vg_bp2_rqp: u64;                 // positions asked since the last stream went out
+var vg_bp2_lc: u64;                  // the last stream's ids sent
+var vg_bp2_fz: u64;                  // streams still to send whole
+var vg_bp2_all: u64;                 // the stream going out sends every transaction whole
+var vg_n_bp2_whole: u64;             // streams sent whole
+var vg_m_bp2a: [u8; 24] = " bp2a whole ";
 var vg_m_bp2: [u8; 80] = " bp2 ids/full/miss/amb/built/ldbad/unused/c3skip/hello/stx ";
 var vg_m_bp2f: [u8; 64] = " bp2f late/req/rsp/got/fbad/ftmo/hxr/rqin ";
 
@@ -3589,6 +3604,7 @@ fn vg_bp2_init() -> u64 {
     vg_bp2_ft = imp_env(bufaddr(vg_k_bpt), 16, VG_BP2_FETCH_MS);
     vg_bp2_ze = imp_env(bufaddr(vg_k_bpz), 12, 0);
     vg_bp2_hxm = imp_env(bufaddr(vg_k_bphx), 10, 1);
+    vg_bp2_ad = imp_env(bufaddr(vg_k_bpa), 13, 1);
     if vg_bp_v == 2 {
         vg_bp = 2;
         vg_bp_pid = nd_getpid();
@@ -3636,6 +3652,8 @@ fn vg_bp2_stats() -> u64 {
     na_enum(vg_n_bp2_hxr);
     na_eput(47);
     na_enum(vg_n_bp2_rqin);
+    na_eputs(bufaddr(vg_m_bp2a), 12);
+    na_enum(vg_n_bp2_whole);
     return 0;
 }
 
@@ -3759,6 +3777,32 @@ fn vgb_bp2_kpart(w: u64, j: u64, i: u64) -> u64 {
     return 1;
 }
 
+// The stream of c transactions going out: whole (vg_bp2_all 1) while the
+// peers asked for more than 1 in VG_BP2_HOT of the last one's ids, for
+// VG_BP2_FULLN streams, then as ids again (TL_BP2_ADAPT=0: always ids).
+fn vgb_bp2_adapt(c: u64) -> u64 {
+    let rq = vg_bp2_rqp;
+    let lc = vg_bp2_lc;
+    vg_bp2_rqp = 0;
+    vg_bp2_all = 0;
+    if vg_bp2_ad == 0 {
+        vg_bp2_lc = c;
+        return 0;
+    }
+    if lc > 0 && rq > lc / VG_BP2_HOT {
+        vg_bp2_fz = VG_BP2_FULLN;
+    }
+    if vg_bp2_fz > 0 {
+        vg_bp2_fz = vg_bp2_fz - 1;
+        vg_bp2_all = c;
+        vg_bp2_lc = 0;
+        vg_n_bp2_whole = wadd(vg_n_bp2_whole, 1);
+        return 1;
+    }
+    vg_bp2_lc = c;
+    return 0;
+}
+
 // TL_BP_V=2: the finished block b (n bytes, digest d) sent as version 2
 // parts. 1 sent.
 @span(d, 32, b, n) fn vg_bp2_send_blk(d: u64, b: u64, n: u64) -> u64 {
@@ -3833,6 +3877,7 @@ fn vgb_bp2_kpart(w: u64, j: u64, i: u64) -> u64 {
     let w = vg_bp2_sw % BP_NS;
     vg_bp2_sw = wadd(vg_bp2_sw, 1);
     vgb_bp2_keep(w, d, n, c);
+    vgb_bp2_adapt(c);
     vgb_bp2_kpart(w, 0, 0);
     bp2_reset();
     let i = 0;
@@ -3863,12 +3908,12 @@ fn vgb_bp2_kpart(w: u64, j: u64, i: u64) -> u64 {
     }
     let hb = bufaddr(vga_bp2_h);
     if i < VG_BP2_MAXTX {
-        let full = 0;
+        let full = vg_bp2_all;
         if vg_bp2_fe > 0 && i % vg_bp2_fe == 0 {
             full = 1;
         }
         let ok = 0;
-        if full == 1 {
+        if full != 0 {
             let it = mem_ld64(bufaddr(vg_bp2_src), VG_BP2_MAXTX, i);
             let m = mem_ld64(bufaddr(vg_bp2_len), VG_BP2_MAXTX, i);
             if it <= n && m <= n - it {
@@ -3951,6 +3996,7 @@ fn vgb_bp2_hello(now: u64) -> u64 {
         return 0;
     }
     vg_n_bp2_rqin = wadd(vg_n_bp2_rqin, 1);
+    vg_bp2_rqp = wadd(vg_bp2_rqp, bpd_k);
     let w = BP_NS;
     let k = 0;
     while k < BP_NS fuel BP_NS {

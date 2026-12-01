@@ -306,6 +306,15 @@ of step 4 (bytes per transaction on both channels, included tx/s), and the leade
   RSP0=n (TL_BP2_RSP0: every n-th REQ answered with nothing held) checks the fallback. scripts/test.sh runs
   tlnet_bp2, tlnet_bp2_ch3 (CH3=0 MISS=97) and tlnet_bp2_rsp0 (CH3=0 MISS=97 RSP0=3).
 
+- **Adaptive whole streams (TL_BP2_ADAPT, default 1).** Ids only pay when the followers already hold the
+  transactions. In scripts/bench-box/ab.sh's landed devnet each validator holds only its own RPC's transactions
+  (gossip in about 24k of 1.4M per validator), so with TL_BP_V=2 TL_BP_CH3=0 at 44a8297e8 about 99% of ids were
+  fetched (fbad 0, ftmo 0) and every block paid a round trip to its leader: 28,332 against 36,818 landed tx/s
+  (one round, f4-metal-small, DEV). So the sender now counts the positions the peers asked for: when they asked for
+  more than 1 in 20 of the last stream's ids, the next 8 streams send every transaction whole (the same records as
+  version 1, one message path, no round trip), then one stream goes as ids again to measure. "bp2a whole" counts
+  the streams sent whole. With gossip that delivers (the AWS harness), streams stay as ids.
+
 Loopback smoke (hosted Hand, 5 validators, 10,000 transfers, CH3=0 MISS=97, DEV, not a benchmark): 84 of 84
 streams rebuilt, 0 unused; 490 ids unresolved at their part (412 of them forced), 65 resolved by a later lookup
 and 425 fetched in 33 REQs, none bad; 8 streams sent with the seal's hashes; 11.3 part bytes per transaction
