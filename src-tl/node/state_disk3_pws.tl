@@ -1563,4 +1563,5 @@ fn d3q_eidle() -> u64 {
     return d3q_epost();
 }
 
+unitless d3q_ejob.ms "a job's time in ms from two r3s_now readings (ns) divided by 1,000,000, a plain count it scales into d3q_elead";
 unitless d3q_wcls.ts "the header timestamp in ms as node/propose.tl pr_sel_run and pr_preclassify take it (a u64 they divide into imp_hf_at seconds)";
