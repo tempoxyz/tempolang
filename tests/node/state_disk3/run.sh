@@ -493,12 +493,18 @@ xrest_runs() {
 # same) caught by its miss check (exit) or a differing run.
 # TL_V3_RT_POP=2 populates the account and slot slabs to their budgets at
 # the open: alike, and the L line's pop_mib= past TL_V3_RT_POP=1's.
+# TL_V2_RDCH=1 (store/v2.tl: a view advance reads again only the index
+# chunks the merges rewrote, copies a bank's unchanged ones when it moves
+# off a bank): with banks, with TL_D3R_SXOWN=1, without banks and with 2
+# (every kept chunk compared with its page): alike, the L line's
+# rdch_ld= at least 1 and rdch_fail= 0; 7 (one changed chunk kept as it
+# was each load, without banks) caught by an exit or a differing run.
 ltv() { grep '^state_disk3 L: ' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
 sxv() { grep '^v2sx ' "$1" | tail -1 | tr ' ' '
 ' | sed -n "s/^$2=//p"; }
 sx_runs() {
 "$W/sf" "$STEPS" 1 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
-for c in 0 1 2 off idle idle-own own own3; do
+for c in 0 1 2 off idle idle-own own own3 rdch rdch-own rdch-off rdch-chk rdch-can; do
   cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
   e="TL_V2SX_CAN=$c"
   case $c in
@@ -508,6 +514,11 @@ for c in 0 1 2 off idle idle-own own own3; do
   idle-own) e="TL_V3_PF_SPLIT=0 TL_D3R_SXOWN=1" ;;
   own) e="TL_D3R_SXOWN=1" ;;
   own3) e="TL_D3R_SXOWN=1 TL_V2SX_CAN=3" ;;
+  rdch) e="TL_V2_RDCH=1 TL_D3_MEM=8" ;;
+  rdch-own) e="TL_D3R_SXOWN=1 TL_V2_RDCH=1 TL_D3_MEM=8" ;;
+  rdch-off) e="TL_V2_SHX=0 TL_V2_RDCH=1 TL_D3_MEM=8" ;;
+  rdch-chk) e="TL_V2_RDCH=2 TL_D3_MEM=8" ;;
+  rdch-can) e="TL_V2_SHX=0 TL_V2_RDCH=7" ;;
   esac
   rx=0
   # shellcheck disable=SC2086
@@ -526,6 +537,16 @@ for c in 0 1 2 off idle idle-own own own3; do
   idle) if [ "$rx" = 0 ] && [ "$same" = 1 ]; then ok "$t (alike)"; else bad "$t (alike $same)"; fi ;;
   idle-own|own) if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(sxv "$W/x.out" inst)" -ge 10 ] 2> /dev/null && [ "$(sxv "$W/x.out" pub)" -ge 20 ] 2> /dev/null && [ "$(( $(sxv "$W/x.out" skip) * 10 ))" -le "$(sxv "$W/x.out" pub)" ] 2> /dev/null && [ "$(sxv "$W/x.out" bad)" = 0 ]; then ok "$t (alike)"; else bad "$t (alike $same)"; fi ;;
   own3) if [ "$rx" != 0 ] || [ "$same" = 0 ]; then ok "shared index canary 3 caught: exit $rx alike $same"; else bad "shared index canary 3 not caught: $t"; fi ;;
+  rdch|rdch-own|rdch-off|rdch-chk)
+    # the view advances reload only the chunks the merges rewrote (store/v2.tl
+    # TL_V2_RDCH): alike, some loads kept chunks, none failed
+    t="$t $(grep '^state_disk3 L: ' "$W/x.out" | tail -1 | tr ' ' '\n' | grep '^rdch_' | tr '\n' ' ' || :)"
+    # Under TL_D3R_SXOWN=1 the validator installs a bank at every advance
+    # (the L line's counters are its own; the mempool process's private
+    # loads are not on it), so rdch-own needs only alike and no failed load.
+    ld=1; [ "$c" = rdch-own ] && ld=0
+    if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(ltv "$W/x.out" rdch_ld)" -ge "$ld" ] 2> /dev/null && [ "$(ltv "$W/x.out" rdch_fail)" = 0 ]; then ok "$t (alike)"; else bad "$t (alike $same)"; fi ;;
+  rdch-can) if [ "$rx" != 0 ] || [ "$same" = 0 ]; then ok "changed-chunk canary (TL_V2_RDCH=7) caught: exit $rx alike $same"; else bad "changed-chunk canary (TL_V2_RDCH=7) not caught: $t"; fi ;;
   esac
 done
 # TL_V3_RT_POP=2 at a 512 MiB budget: the account and slot slabs present
