@@ -220,7 +220,7 @@ function, after enum.tl has made each match an if chain.
 | 260 | a malformed machine: a line that is neither `A -> B \| C;` nor `* -> B;`, an unknown state in a line, a state or an edge declared twice, more than 64 states, no state of value 0 |
 | 261 | a store into a place of anything but one of its machine's states: a number, a computed value, another place's state, a cast `Phase(x)`, a call's result |
 | 262 | an illegal transition: `place = Phase.B` where some state the place may hold at that point has no edge to B (`A -> A` only when declared) |
-| 263 | a copy: a place read anywhere but as an operand of `==` or `!=` with one of its states inside an if's or a while's condition, or as a match scrutinee (no `let x = place`, no `let ok = place == Phase.A`, no passing, returning or arithmetic): a decision is made on the live state, never on a stale copy |
+| 263 | a copy: a place read anywhere but as an operand of `==` or `!=` with one of its states inside an if's or a while's condition, as a match scrutinee, or lent (below) (no `let x = place`, no `let ok = place == Phase.A`, no returning or arithmetic, no passing but lending): a decision is made on the live state, never on a stale copy |
 | 264 | a call of a function declared `@state(place, ...)` where the place may hold a state outside the declared set |
 
 The states a place may hold (its known states) are followed per function
@@ -237,12 +237,36 @@ parameter or global, or `sv_st[3]`):
 - after `place = Phase.B`: {B}; a store into `sv_st[j]` may reach
   `sv_st[i]` (B joins its states) unless both are different numbers;
 - an assignment to an index name forgets its slots' states;
-- after a call that may store the place (safety.tl's sf_mods for scalar
-  globals, with @modifies_assumed's call2 exemption, and a fixed point over
-  the same call graph for arrays): every state; a slot by a global's
-  name too when the call may store that global;
-- branches join by union; a loop starts with every state for the places
-  its condition, body or their calls store.
+- after a call: its states joined with the states the callee may store
+  there, itself or through its callees (its stored-state summary, mc_mods:
+  each function's own `place = Phase.B` stores, then a fixed point over
+  safety.tl's call graph). A callee that stores none (a hook, a counter)
+  leaves the place as it was; one that stores only Idle adds Idle. A
+  call2 runs either an address-taken function (a name the program uses
+  but does not call) or generated code, which cannot name a place (its
+  address is a read of it, 263), so its summary is the address-taken
+  functions' together; a `@modifies_assumed` function's call2 stores
+  nothing. A slot by a global's name may hold every state after a call
+  that may store that global. The callee's own stores are checked from
+  its own entry set (every state, or its `@state`), which holds every
+  state a caller can reach it in;
+- branches join by union; a loop's head holds what enters it joined with
+  what its body's end and its continues bring back, iterated to a fixed
+  point (sets are masks of at most 64 states: each round adds one or the
+  loop is done; after 64 rounds the head holds every state, which is a
+  fixed point too); after the loop, the place holds what the condition's
+  false branch and the body's breaks leave (exhausted fuel traps), so a
+  store followed by `break` never reaches the head.
+
+Lending relaxes 263 for one shape: a place passed whole (`f(pp_phase)`,
+`f(sv_st[i])`) to a parameter of its machine's type that the callee
+never stores (no `p = ...`, no `let p` over it). The callee's own walk
+holds the rest: it may only compare or match the parameter or lend it on
+the same way, never return or copy it, so its copy cannot outlive the
+call. Inside the callee the parameter may hold any state (a parameter
+that is never stored feeds only compares, so a known set there would
+check nothing); nothing it learns flows back to the caller. A parameter
+of another type (`p: u64`) is still 263 at the call.
 
 Zero cost: a machine is types only. Its places are the u64s they were, its
 states consts, a match the if chain a flag would be written as (its last
@@ -307,10 +331,18 @@ machine. tests/machine holds an ok_X per shape and a reject_X per rule
 scripts/test.sh).
 
 Not yet: an `@ensures` that keeps or pins the place (`@ensures(pp_phase ==
-Phase.Sealed when result == 0)`) leaves every state after the call rather
-than the pinned one; struct fields are not places; a stale read through a
-helper that only compares (lending the place) is 263 until mc_ctx_ok
-allows it. r3's per-worker control words live in shared memory (r3_shw /
+Phase.Sealed when result == 0)`) joins the summary's states after the
+call rather than the pinned one, so what a callee leaves on one of its
+return values is not known after it (rv_bf_next_req's Want on a nonzero
+request); a function's entry set is every state unless `@state`
+declares it (its callers' sets are not joined in); the summary says what
+a callee may store, not that it always stores (vt_settle leaves vt_ds
+None on every path, but a caller still knows only its own set joined
+with None); a call2 that only reaches generated code needs
+`@modifies_assumed` to store nothing, else it carries every address-taken
+function's summary (the node's hooks among them); relations between
+places or with a loop's counter (`i + 1 == n` on the last round) are not
+followed; struct fields are not places. r3's per-worker control words live in shared memory (r3_shw /
 r3_shr), not in places, so they stay outside the machine checker, covered
 by the r3 DST and mc_r3.
 

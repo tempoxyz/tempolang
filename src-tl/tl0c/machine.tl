@@ -28,10 +28,10 @@
 //     262  an illegal transition: place = Phase.B where a state the place
 //          may hold there has no edge to B (A -> A only when declared)
 //     263  a copy: a place read anywhere but as an operand of == or !=
-//          with a state in an if's or a while's condition, or as a match
-//          scrutinee; the decision is made on the live state, never on a
-//          stale copy (one rule, mc_ctx_ok: a later relaxation, such as
-//          lending a place to a helper that only compares it, goes there)
+//          with a state in an if's or a while's condition, as a match
+//          scrutinee, or lent: passed whole to a parameter of its
+//          machine's type that the callee never stores (mc_lend); the
+//          decision is made on the live state, never on a stale copy
 //     264  a call of a function declared @state(place, Phase.A | ...)
 //          where the place may hold a state outside that set
 //
@@ -42,12 +42,16 @@
 // top-level &&, the disjuncts of ||, a match's arms, which enum.tl makes
 // an if chain, its last arm a plain else); a block that leaves (return,
 // break, continue, a call that never returns) does not reach what follows;
-// "place = M.B" leaves {B}; a call of a function that may store the place
-// (safety.tl sf_mods for scalar globals, mc_mods for arrays, over the call
-// graph) leaves every state (a callee's @ensures that keeps or pins the
-// place is not read yet); branches join by union, and a loop starts with every state
-// for the places its body or condition stores. A global array's slot is
-// followed per index name (t[i], i a local, parameter or global; or t[3]),
+// "place = M.B" leaves {B}; a call joins the states the callee may store
+// in the place, itself or through its callees (mc_mods, a fixed point
+// over the call graph; a callee that stores none leaves the place alone;
+// a call2 the address-taken functions' together; a callee's @ensures that
+// keeps or pins the place is not read yet); branches join by union; a
+// loop's head is what enters it joined with what its body's end and
+// continues bring back, iterated to a fixed point, and after the loop the
+// place holds what the condition's failing and the breaks leave. A
+// global array's slot is followed per index name (t[i], i a local,
+// parameter or global; or t[3]),
 // which an assignment to the name forgets, and a store into one slot may
 // reach any other slot of the same array by another name.
 //
@@ -63,17 +67,20 @@
 
 // The checker's scalars live in three small arrays (safety.tl's walk
 // tracks every scalar global of the program, up to a fixed count, so
-// tl0c's own are kept few). mc_n: 0 a machine is declared, 1 array
+// tl0c's own are kept few). mc_n: 0 a machine is declared, 1 global
 // places numbered, 2 marks, 3 and 4 the mark queue's length and head, 5
 // @state entries, 6 the function's stamp, 7 the function, 8 its keys, 9
 // its open sets, 10 the walk's first error was printed (mc_err), 11 the
 // ; that ends a machine's states for enum.tl's en_scan_enum and en_decl
-// (0: an enum, which ends at its }), 12 the word machine's symbol + 1.
+// (0: an enum, which ends at its }), 12 the word machine's symbol + 1,
+// 13 the global places' count when mc_st holds every function's row (0:
+// it does not), 14 and 15 the innermost loop's break and continue sets +
+// 1 (0: none), 16 the places a call2 may store.
 // mc_pl, mc_place's answer: 0 key + 1 (0: none, a slot by an
 // expression), 1 machine, 2 base, 3 the place's end, 4 and 5 its index
 // tokens, 6 a bare array name. mc_cm, mc_cmp's answer: 0 key + 1, 1
 // state + 1, 2 the operator.
-var mc_n: [u64; 16];
+var mc_n: [u64; 24];
 var mc_pl: [u64; 8];
 var mc_cm: [u64; 4];
 
@@ -84,17 +91,27 @@ var mc_rst: [u64; EN_MAXE];
 var mc_adj: [u64; EN_MAXV];
 
 // Per symbol: a scalar global place's or a global array place's machine +
-// 1; an array place's bit in mc_fw + 1; a hidden match scrutinee (enum.tl
-// en_match's let __enN).
+// 1; a global place's number (its bit in mc_fw + 1, its column in mc_st
+// + 1; the 64th and later share the 64th); a hidden match scrutinee
+// (enum.tl en_match's let __enN).
 var mc_gp: [u64; SYM_CAP];
 var mc_ga: [u64; SYM_CAP];
 var mc_abit: [u64; SYM_CAP];
 var mc_hid: [u8; SYM_CAP];
 // Per symbol: mc_gmach's answer + 1 (0: not asked yet).
 var mc_gm: [u64; SYM_CAP];
-// Per function: the array places a call of it may store (bit 63: also any
-// past the 63rd).
+// Per function: the global places a call of it may store (bit 63: also
+// any past the 63rd); per function and place (row j, column the place's
+// number - 1, mc_n[13] columns), the states such a call may store there
+// (its stored-state summary, mc_mods).
 var mc_fw: [u64; SF_FN];
+var mc_st: [u64; 2097152];
+// Per function: its address is taken (a name not called); it calls through
+// a pointer (call2, not @modifies_assumed). Per place: the states a call2
+// may store (mc_n[16]: the places).
+var mc_adr: [u8; SF_FN];
+var mc_hc2: [u8; SF_FN];
+var mc_c2: [u64; 64];
 
 // Machine-typed locals and parameters: the rewritten name token and its
 // machine, in token order (enum.tl en_check, en_fn_head through mc_mark,
@@ -988,9 +1005,8 @@ fn mc_tok_out(i: u64) -> u64 {
 }
 
 // 263: the place [t0, t1) of machine id inside the condition term [s, e)
-// is read only as an operand of == or != with one of its states. (The one rule a later
-// relaxation, such as lending a place to a helper that only compares it,
-// would change.)
+// is read only as an operand of == or != with one of its states (a lent
+// argument is mc_lend's, at the call).
 @total fn mc_ctx_ok(t0: u64, t1: u64, s: u64, e: u64, id: u64) -> u64 {
     if t1 >= MAX_TOK || e > MAX_TOK || t0 >= t1 || s > t0 {
         return 0;
@@ -1101,28 +1117,193 @@ fn mc_tok_out(i: u64) -> u64 {
     return f;
 }
 
-// The array places each function may store: its own stores "t[..] =",
-// then its callees' to a fixed point over safety.tl's call graph.
+// The states the store whose = is at q0 (in a body ending at e) gives a
+// place of machine id: its state's bit, or every state (a value that is
+// not one of them, 261 at the walk).
+@total fn mc_sval(q0: u64, e: u64, id: u64) -> u64 {
+    if q0 < MAX_TOK && q0 + 2 < e && mc_isp(q0 + 2, P_SEMI) {
+        let m = mc_bit(mc_var(q0 + 1, id));
+        if m != 0 {
+            return m;
+        }
+    }
+    return T0_U64_MAX;
+}
+
+// mc_st's cell of function j and place number b (b - 1 its column), or
+// 2097152 when there is none.
+@total fn mc_cell(j: u64, b: u64) -> u64 {
+    let np = mc_n[13];
+    if np == 0 || np > 64 || b == 0 || b > np || j >= SF_FN {
+        return 2097152;
+    }
+    let x = j * np + (b - 1);
+    if x >= 2097152 {
+        return 2097152;
+    }
+    return x;
+}
+
+// Whether function i's @modifies_assumed exempts its call2s.
+@total fn mc_c2ok(i: u64) -> u64 {
+    if i >= MAX_FN {
+        return 0;
+    }
+    let fs = fl_sym[i];
+    if fs >= SYM_CAP {
+        return 0;
+    }
+    return sf_c2a[fs] != 0;
+}
+
+// Row i |= the states in cells of source row j (SF_FN: call2's, mc_c2)
+// for the places of mask fj; whether it grew.
+@total fn mc_orrow(i: u64, j: u64, fj: u64) -> u64 {
+    let np = mc_n[13];
+    let grew = 0;
+    let b = 1;
+    while b <= np && b <= 64 fuel 64 {
+        if ((fj >> (b - 1)) & 1) != 0 {
+            let xi = mc_cell(i, b);
+            let m = T0_U64_MAX;
+            if j >= SF_FN {
+                m = mc_c2[b - 1];
+            } else {
+                let xj = mc_cell(j, b);
+                if xj < 2097152 {
+                    m = mc_st[xj];
+                }
+            }
+            if xi < 2097152 {
+                let a = mc_st[xi];
+                let o = a | m;
+                if o != a {
+                    mc_st[xi] = o;
+                    grew = 1;
+                }
+            }
+        }
+        b = b + 1;
+    }
+    return grew;
+}
+
+// The global places each function may store, and the states it may store
+// in each (its stored-state summary): its own stores "g = M.X" and
+// "t[..] = M.X", then its callees' to a fixed point over safety.tl's call
+// graph. A call through a pointer (call2, unless the function is
+// @modifies_assumed) runs a function whose address the program takes or
+// code tl0c generated, which cannot name a place (a place's address is a
+// read of it, 263): its summary is the address-taken functions' together.
+// A function with no body may store every state of every place; so may
+// every function when the fixed point does not settle or the table is too
+// small (mc_n[13] stays 0 and safety.tl's sf_mods decides alone).
 @total fn mc_mods() -> u64 {
+    let np = mc_n[1];
+    if np > 64 {
+        np = 64;
+    }
+    mc_n[13] = 0;
+    if np != 0 && n_fl <= SF_FN && n_fl * np <= 2097152 {
+        mc_n[13] = np;
+    }
+    // the functions whose address is taken: a name a body or a global's
+    // initialiser does not call (tokens outside every body but those of
+    // a fn's header and the attributes before it)
+    let t = 0;
+    let d = 0;
+    let hd = 0;
+    let st = 1;
+    while t < t0_n_tok && t < MAX_TOK fuel MAX_TOK {
+        let v = tok_val[t];
+        let k = tok_kind[t];
+        if d == 0 && st != 0 {
+            // a top-level item: only a var's tokens count
+            hd = k != TK_IDENT || v != S_VAR;
+            st = 0;
+        }
+        if k == TK_P && v == P_LB {
+            if d < MAX_TOK {
+                d = d + 1;
+            }
+        } else if k == TK_P && v == P_RB {
+            if d > 0 {
+                d = d - 1;
+            }
+            if d == 0 {
+                st = 1;
+            }
+        } else if d == 0 && k == TK_P && v == P_SEMI {
+            st = 1;
+        }
+        if k == TK_IDENT && v < SYM_CAP && (d > 0 || hd == 0) && mc_name(t) && mc_isp(t + 1, P_LP) == 0 && mc_isp(t + 1, P_DOT) == 0 {
+            let f = sf_fi[v];
+            if f != 0 && f <= SF_FN {
+                mc_adr[f - 1] = 1;
+            }
+        }
+        t = t + 1;
+    }
+    let b = 0;
+    while b < 64 fuel 64 {
+        mc_c2[b] = 0;
+        b = b + 1;
+    }
+    mc_n[16] = 0;
     let i = 0;
     while i < n_fl && i < SF_FN fuel SF_FN {
         let w = 0;
-        if sf_mall[i] {
-            w = T0_U64_MAX;
-        }
-        let t = sf_bs[i];
+        let full = 0;
+        let s0 = sf_bs[i];
         let e = sf_be[i];
-        if t == 0 || e > MAX_TOK || t >= e {
-            t = 0;
+        if s0 == 0 || e > MAX_TOK || s0 >= e {
+            s0 = 0;
             e = 0;
+            w = T0_U64_MAX;
+            full = T0_U64_MAX;
         }
+        b = 1;
+        while b <= np fuel 64 {
+            let x = mc_cell(i, b);
+            if x < 2097152 {
+                mc_st[x] = full;
+            }
+            b = b + 1;
+        }
+        mc_hc2[i] = 0;
+        t = s0;
         while t < e fuel MAX_TOK {
             let v = tok_val[t];
-            if tok_kind[t] == TK_IDENT && v < SYM_CAP && mc_ga[v] != 0 && mc_name(t) && mc_isp(t + 1, P_LS) {
-                let c = mc_close(t + 1, e);
-                let b = mc_abit[v];
-                if c < MAX_TOK && mc_isp(c + 1, P_EQ) && b >= 1 && b <= 64 {
-                    w = w | (1 << (b - 1));
+            let ga = 0;
+            let gp = 0;
+            let pb = 0;
+            if tok_kind[t] == TK_IDENT && v < SYM_CAP {
+                ga = mc_ga[v];
+                gp = mc_gp[v];
+                pb = mc_abit[v];
+            }
+            if v == S_CALL2 && tok_kind[t] == TK_IDENT && mc_c2ok(i) == 0 {
+                mc_hc2[i] = 1;
+            }
+            if (ga != 0 || gp != 0) && mc_name(t) {
+                let q0 = MAX_TOK;
+                let id = 0;
+                if ga != 0 && mc_isp(t + 1, P_LS) {
+                    let c = mc_close(t + 1, e);
+                    if c < MAX_TOK && mc_isp(c + 1, P_EQ) {
+                        q0 = c + 1;
+                        id = ga - 1;
+                    }
+                } else if gp != 0 && mc_isp(t + 1, P_EQ) {
+                    q0 = t + 1;
+                    id = gp - 1;
+                }
+                if q0 < e && pb >= 1 && pb <= 64 {
+                    w = w | (1 << (pb - 1));
+                    let x = mc_cell(i, pb);
+                    if x < 2097152 {
+                        mc_st[x] = mc_st[x] | mc_sval(q0, e, id);
+                    }
                 }
             }
             t = t + 1;
@@ -1135,16 +1316,60 @@ fn mc_tok_out(i: u64) -> u64 {
     while changed && pass < SF_MPASS fuel SF_MPASS {
         changed = 0;
         pass = pass + 1;
+        // call2's summary: the address-taken functions'
         i = 0;
         while i < n_fl && i < SF_FN fuel SF_FN {
+            if mc_adr[i] != 0 {
+                let fi = mc_fw[i];
+                let o = mc_n[16] | fi;
+                if o != mc_n[16] {
+                    mc_n[16] = o;
+                    changed = 1;
+                }
+                b = 1;
+                while b <= np fuel 64 {
+                    let x = mc_cell(i, b);
+                    if ((fi >> (b - 1)) & 1) != 0 && x < 2097152 {
+                        let a = mc_c2[b - 1];
+                        let o2 = a | mc_st[x];
+                        if o2 != a {
+                            mc_c2[b - 1] = o2;
+                            changed = 1;
+                        }
+                    }
+                    b = b + 1;
+                }
+            }
+            i = i + 1;
+        }
+        i = 0;
+        while i < n_fl && i < SF_FN fuel SF_FN {
+            if mc_hc2[i] != 0 {
+                let c2 = mc_n[16];
+                let o = mc_fw[i] | c2;
+                if o != mc_fw[i] {
+                    mc_fw[i] = o;
+                    changed = 1;
+                }
+                if mc_orrow(i, SF_FN, c2) {
+                    changed = 1;
+                }
+            }
             let k = sf_ef[i];
             let ke = sf_eend(i);
             while k < ke && k < SF_MAXE fuel SF_MAXE {
                 let j = sf_edge[k];
+                let fj = 0;
                 if j < SF_FN {
-                    let o = mc_fw[i] | mc_fw[j];
+                    fj = mc_fw[j];
+                }
+                if fj != 0 {
+                    let o = mc_fw[i] | fj;
                     if o != mc_fw[i] {
                         mc_fw[i] = o;
+                        changed = 1;
+                    }
+                    if mc_orrow(i, j, fj) {
                         changed = 1;
                     }
                 }
@@ -1154,6 +1379,7 @@ fn mc_tok_out(i: u64) -> u64 {
         }
     }
     if changed {
+        mc_n[13] = 0;
         i = 0;
         while i < n_fl && i < SF_FN fuel SF_FN {
             mc_fw[i] = T0_U64_MAX;
@@ -1161,6 +1387,47 @@ fn mc_tok_out(i: u64) -> u64 {
         }
     }
     return 0;
+}
+
+// The states a call of function j (SF_FN: call2) may store in key k's
+// place: 0 (none: the call leaves it), its summary's states, or every
+// state (T0_U64_MAX) without a summary, or for a slot by a global's name
+// when the call may store that global.
+@total fn mc_stk(j: u64, k: u64) -> u64 {
+    if k >= 256 {
+        return T0_U64_MAX;
+    }
+    let x = mc_kx[k];
+    if x == 1 {
+        return 0;
+    }
+    let c2ok = mc_c2ok(mc_n[7]);
+    if j >= SF_FN && c2ok {
+        return 0;
+    }
+    let base = mc_kb[k];
+    let pb = 0;
+    if base < SYM_CAP {
+        pb = mc_abit[base];
+    }
+    if mc_n[13] == 0 || pb == 0 || pb > 64 {
+        if mc_may_k(j, k) {
+            return T0_U64_MAX;
+        }
+        return 0;
+    }
+    let g = mc_ki[k];
+    if x == 2 && g < SYM_CAP && gv_def[g] != 0 && (j >= SF_FN || mc_may_s(j, g)) {
+        return T0_U64_MAX;
+    }
+    if j >= SF_FN {
+        return mc_c2[pb - 1];
+    }
+    let c = mc_cell(j, pb);
+    if c >= 2097152 {
+        return T0_U64_MAX;
+    }
+    return mc_st[c];
 }
 
 // ---- @state(place, M.A | M.B) ----
@@ -1433,8 +1700,72 @@ fn mc_tok_out(i: u64) -> u64 {
 
 // ---- the walk ----
 
+// The name token of parameter pos (1-based) of function j, or MAX_TOK.
+@total fn mc_param_tok(j: u64, pos: u64) -> u64 {
+    if j >= MAX_FN || pos == 0 {
+        return MAX_TOK;
+    }
+    let t = fl_tok[j];
+    if t >= MAX_TOK {
+        return MAX_TOK;
+    }
+    let c = mc_close(t, MAX_TOK);
+    let n = 0;
+    let q = t + 1;
+    while q < c fuel MAX_TOK {
+        if mc_tk(q) == TK_IDENT && mc_isp(q + 1, P_COLON) && (q == t + 1 || mc_isp(q - 1, P_COMMA)) {
+            n = n + 1;
+            if n == pos {
+                return q;
+            }
+        }
+        q = q + 1;
+    }
+    return MAX_TOK;
+}
+
+// Lending: whether argument pos of the call whose name is at t, the
+// tokens [a, f), is a whole place of machine id that the callee only
+// compares or matches: its parameter there has the place's machine type
+// and its body never stores it (the callee's walk holds the rest: its
+// reads of the parameter are 263's, a pass on is lending again, no
+// return of it). The callee's known set for it is every state; nothing it
+// learns flows back.
+@total fn mc_lend(t: u64, pos: u64, a: u64, f: u64) -> u64 {
+    let f1 = mc_callee(t);
+    if f1 == 0 || f1 > SF_FN || f > MAX_TOK {
+        return 0;
+    }
+    let j = f1 - 1;
+    if mc_place(a, 0) == 0 || mc_pl[3] != f || mc_pl[6] != 0 {
+        return 0;
+    }
+    let id = mc_pl[1];
+    let q = mc_param_tok(j, pos);
+    if q >= MAX_TOK || mc_marked(q) != id + 1 {
+        return 0;
+    }
+    let x = tok_val[q];
+    let b = sf_bs[j];
+    let e = sf_be[j];
+    if b == 0 || e > MAX_TOK || b >= e {
+        return 0;
+    }
+    let u = b;
+    while u < e fuel MAX_TOK {
+        if tok_kind[u] == TK_IDENT && tok_val[u] == x && mc_name(u) && (mc_isp(u + 1, P_EQ) || (u > 0 && mc_iskw(u - 1, S_LET))) {
+            return 0;
+        }
+        u = u + 1;
+    }
+    return 1;
+}
+
 // The call at t (its ( at t + 1, its ) at c) with state set s: 264 for a
-// callee's @state, then the places it may store hold any state.
+// callee's @state, then each place it may store may also hold the states
+// its summary stores there (mc_stk; every state without one). The
+// callee's own stores were checked from its entry set (every state, or
+// its @state), which holds every state a caller can reach it in.
 @total fn mc_call(t: u64, c: u64, s: u64) -> u64 {
     let f = mc_callee(t);
     if f == 0 {
@@ -1466,8 +1797,10 @@ fn mc_tok_out(i: u64) -> u64 {
     }
     let k = 0;
     while k < mc_n[8] && k < 256 fuel 256 {
-        if mc_may_k(j, k) {
-            mc_forget(s, k);
+        let m = mc_stk(j, k);
+        let h = mc_get(s, k);
+        if m != 0 && h != 0 {
+            mc_put(s, k, (h | m) & mc_full(mc_km[k]));
         }
         k = k + 1;
     }
@@ -1492,7 +1825,26 @@ fn mc_tok_out(i: u64) -> u64 {
         let n = t + 1;
         if mc_callee(t) != 0 {
             let c = mc_close(t + 1, e);
-            mc_expr_d(dep - 1, t + 2, c, s, 0);
+            // the arguments: a lent place (mc_lend) only has its index read
+            let a1 = t + 2;
+            let pos = 1;
+            while a1 < c && pos < 256 fuel 256 {
+                let f = mc_find(a1, c, P_COMMA);
+                if mc_lend(t, pos, a1, f) {
+                    let i0 = mc_pl[4];
+                    let i1 = mc_pl[5];
+                    if i1 > i0 {
+                        mc_expr_d(dep - 1, i0, i1, s, 0);
+                    }
+                } else {
+                    mc_expr_d(dep - 1, a1, f, s, 0);
+                }
+                a1 = f + 1;
+                pos = pos + 1;
+            }
+            if a1 < c {
+                mc_expr_d(dep - 1, a1, c, s, 0);
+            }
             mc_call(t, c, s);
             n = c + 1;
         } else if mc_place(t, 0) {
@@ -1748,53 +2100,6 @@ fn mc_tok_out(i: u64) -> u64 {
     return 0;
 }
 
-// Whether [a, e) may store key k's place or reassign its index name.
-@total fn mc_touch(a: u64, e: u64, k: u64) -> u64 {
-    if k >= 256 || e > MAX_TOK {
-        return 1;
-    }
-    let base = mc_kb[k];
-    let x = mc_kx[k];
-    let t = a;
-    while t < e fuel MAX_TOK {
-        if mc_name(t) {
-            let v = tok_val[t];
-            if v == base {
-                if (x == 0 || x == 1) && mc_isp(t + 1, P_EQ) {
-                    return 1;
-                }
-                if x == 2 || x == 3 {
-                    let c = mc_close(t + 1, e);
-                    if mc_isp(t + 1, P_LS) && c < MAX_TOK && mc_isp(c + 1, P_EQ) {
-                        return 1;
-                    }
-                }
-            }
-            if x == 2 && v == mc_ki[k] && (mc_isp(t + 1, P_EQ) || (t > 0 && mc_iskw(t - 1, S_LET))) {
-                return 1;
-            }
-            let f = mc_callee(t);
-            if f != 0 && mc_may_k(f - 1, k) {
-                return 1;
-            }
-        }
-        t = t + 1;
-    }
-    return 0;
-}
-
-// A loop over [a, e): the places it may store hold any state at its head.
-@total fn mc_widen(a: u64, e: u64, s: u64) -> u64 {
-    let k = 0;
-    while k < mc_n[8] && k < 256 fuel 256 {
-        if mc_get(s, k) != 0 && mc_touch(a, e, k) {
-            mc_forget(s, k);
-        }
-        k = k + 1;
-    }
-    return 0;
-}
-
 // Whether the statement [t, q) is a call that never returns.
 @total fn mc_noret(t: u64, q: u64) -> u64 {
     if t >= MAX_TOK || q > MAX_TOK || mc_tk(t) != TK_IDENT || mc_isp(t + 1, P_LP) == 0 {
@@ -1855,7 +2160,24 @@ fn mc_tok_out(i: u64) -> u64 {
     return n;
 }
 
-// while c [fuel f] { .. } at t with set s: after it, s is the head's set.
+// Whether every key's states in set a are in set b.
+@total fn mc_within(a: u64, b: u64) -> u64 {
+    let k = 0;
+    while k < mc_n[8] && k < 256 fuel 256 {
+        if (mc_get(a, k) & (mc_get(b, k) ^ T0_U64_MAX)) != 0 {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+// while c [fuel f] { .. } at t with set s. The head's set is the entry's
+// joined with what the body's end and its continues bring back, iterated
+// to a fixed point (each round adds a state to some key, or it is done;
+// past 64 rounds every key at the head holds every state, a fixed point
+// too); after the loop, s is where the condition fails joined with the
+// body's breaks (exhausted fuel traps: it leaves no path).
 @rec(ASM_MAX_DEPTH) fn mc_while_d(dep: u64, t: u64, e: u64, s: u64) -> u64 {
     if dep == 0 {
         mc_lim(mc_line(t));
@@ -1871,15 +2193,46 @@ fn mc_tok_out(i: u64) -> u64 {
     }
     let rb = mc_close(lb, e);
     let fu = mc_findw(t + 1, lb, S_FUEL);
-    mc_widen(t + 1, rb, s);
+    let hd = mc_slot(line);
     let th = mc_slot(line);
     let el = mc_slot(line);
-    mc_cond_d(ASM_MAX_DEPTH, t + 1, fu, s, th, el);
-    if fu < lb {
-        mc_expr_d(ASM_MAX_DEPTH, fu + 1, lb, s, 0);
+    let bk = mc_slot(line);
+    let cn = mc_slot(line);
+    let ob = mc_n[14];
+    let oc = mc_n[15];
+    mc_n[14] = bk + 1;
+    mc_n[15] = cn + 1;
+    mc_copy(hd, s);
+    let done = 0;
+    let round = 0;
+    while done == 0 && round < 66 fuel 66 {
+        round = round + 1;
+        if round == 66 {
+            let k = 0;
+            while k < mc_n[8] && k < 256 fuel 256 {
+                mc_forget(hd, k);
+                k = k + 1;
+            }
+        }
+        mc_bot(bk);
+        mc_bot(cn);
+        mc_cond_d(ASM_MAX_DEPTH, t + 1, fu, hd, th, el);
+        if fu < lb {
+            mc_expr_d(ASM_MAX_DEPTH, fu + 1, lb, hd, 0);
+        }
+        mc_stmts_d(dep - 1, lb + 1, rb, th);
+        mc_join(th, cn);
+        if mc_within(th, hd) || round == 66 {
+            done = 1;
+        } else {
+            mc_join(hd, th);
+        }
     }
-    mc_stmts_d(dep - 1, lb + 1, rb, th);
-    mc_free(2);
+    mc_copy(s, el);
+    mc_join(s, bk);
+    mc_n[14] = ob;
+    mc_n[15] = oc;
+    mc_free(5);
     if rb < e {
         return rb + 1;
     }
@@ -1909,6 +2262,16 @@ fn mc_tok_out(i: u64) -> u64 {
     let q = mc_find(t, e, P_SEMI);
     if mc_iskw(t, S_RETURN) || mc_iskw(t, S_BREAK) || mc_iskw(t, S_CONTINUE) {
         mc_expr_d(ASM_MAX_DEPTH, t + 1, q, s, 0);
+        // a break's set joins the loop's exit, a continue's its head
+        let to = 0;
+        if mc_iskw(t, S_BREAK) {
+            to = mc_n[14];
+        } else if mc_iskw(t, S_CONTINUE) {
+            to = mc_n[15];
+        }
+        if to != 0 {
+            mc_join(to - 1, s);
+        }
         mc_bot(s);
         return q + 1;
     }
@@ -2115,13 +2478,18 @@ fn mc_check() -> u64 {
         if sc_file[y] != 0 && sc_new[y] < SYM_CAP {
             ys = sc_new[y];
         }
+        let pl = 0;
         if g != 0 && g <= EN_MAXE && mc_is[g - 1] != 0 {
             mc_gp[y] = g;
             mc_gp[ys] = g;
+            pl = 1;
         }
         if a != 0 && a <= EN_MAXE && mc_is[a - 1] != 0 {
             mc_ga[y] = a;
             mc_ga[ys] = a;
+            pl = 1;
+        }
+        if pl != 0 && mc_abit[y] == 0 {
             let na = mc_n[1];
             if na < 64 {
                 mc_n[1] = na + 1;
