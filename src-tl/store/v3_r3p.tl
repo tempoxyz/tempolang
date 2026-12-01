@@ -31,8 +31,9 @@
 // bucket for a reveal at D) and their references once made, until a
 // question names another prefix, so a reveal's 16 questions, and the next
 // level's, read and decode the pages once instead of once each. Its view is
-// its fork's and never moves, so the leaves it keeps are the ones it would
-// read again. A first write into a bucket of ~390 leaves (a 100 GiB state's
+// its fork's and moves only at an eviction (r3p_advance), which drops the
+// kept bucket, so the leaves it keeps are the ones it would read again. A
+// first write into a bucket of ~390 leaves (a 100 GiB state's
 // 420M leaves per token at D = 5) then costs one read and the bucket's
 // hashes in the worker, while the block executes, and leaves r3 a branch and
 // 15 lazy children, rather than every leaf inserted into r3 and hashed at
@@ -68,7 +69,7 @@ var v3p_qd: u64;
 var v3p_qown: [u8; 32];
 var v3p_qkey: [u8; 32];
 var v3p_sum: [u8; 80];            // a summary built from leaves (V2_SE)
-var v3p_canary: u64;              // tests: 1 a NODE answer's hash is off by a bit, 2 no reader epoch held, 3 the layers read under given roots, 4 (node/state_disk3_r3.tl) no layer streamed at a restart, 5 the read-ahead caches each page under the next page's tag (and src-tl/tests/d3_canary.tl's bucket record off by one), 6 a kept leaf's hashed reference off by a bit
+var v3p_canary: u64;              // tests: 1 a NODE answer's hash is off by a bit, 2 no reader epoch held, 3 the layers read under given roots, 4 (node/state_disk3_r3.tl) no layer streamed at a restart, 5 the read-ahead caches each page under the next page's tag (and src-tl/tests/d3_canary.tl's bucket record off by one), 6 a kept leaf's hashed reference off by a bit, 7 a view advance (r3p_advance) keeps the kept bucket of the old view
 // counters (this process): summaries, leaf reads, leaves listed, builds
 var v3p_n_sum: u64;
 var v3p_n_lv: u64;
@@ -1027,8 +1028,13 @@ fn r3p_advance(view: u64) -> u64 {
     if v2_gen < view {
         return 1;
     }
-    // the leaves of the last answer are of the old view
+    // the leaves of the last answer are of the old view, and so is the
+    // kept bucket (v3p_cread): an eviction's reload must read the new view,
+    // not the leaves the old one held. Canary 7 keeps the bucket.
     v3p_ok = V3pAns.Stale;
+    if v3p_canary != 7 {
+        v3p_cv = V3pCache.Stale;
+    }
     v3p_n_adv = wadd(v3p_n_adv, 1);
     return 0;
 }
