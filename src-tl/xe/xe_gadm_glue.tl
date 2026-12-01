@@ -7,8 +7,15 @@
 
 @deterministic;
 
-var spv_gp: u64;              // 1 the consensus process (spv_role 0), 2 general admission's process
-                              // (spv_role 2); 0 otherwise
+// This process's part in xe's general admission: Lead the consensus process
+// once the process runs (spv_role 0), Admit the process itself (spv_role
+// 2); Off otherwise. Set once, by spv_gstart's fork, on each side.
+machine SpvGp {
+    Off, Lead = 1, Admit = 2;
+    Off -> Lead;
+    Off -> Admit;
+}
+var spv_gp: SpvGp;
 
 // --- xe's general admission (TL_XE_GADM=1) -------------------------------------------
 // With xe's intake (STATE_FILES=xe, TL_XE_SRC=1) there is no mempool process:
@@ -34,7 +41,7 @@ var spv_gp: u64;              // 1 the consensus process (spv_role 0), 2 general
 // place, for pl_admit's head facts and its pool's pass over the block
 // (rpool_on_block); it files nothing there. It drains the front workers'
 // rings (vr_fr_drain), its pool's new entries going onto the ready ring
-// (node/val_rpc.tl spv_sink). The consensus process (spv_gp 1, spv_role 0)
+// (node/val_rpc.tl spv_sink). The consensus process (spv_gp Lead, spv_role 0)
 // keeps everything else as without it: its RPC store and reads, the
 // hand-over connections, peers' transactions, xe's admission; it stops
 // draining the rings (vr_fr_n 0), and node_intake and the drain before each
@@ -45,6 +52,9 @@ var spv_gp: u64;              // 1 the consensus process (spv_role 0), 2 general
 // (TL_RPC_RING_FILE=0) or a mapping or the fork failed.
 var spv_kgp: [u8; 16] = "TL_XE_GADM=";
 fn spv_gstart() -> u64 {
+    if spv_gp != SpvGp.Off {
+        return 0;
+    }
     if vr_fr_n == 0 || rs_fback != 1 || imp_env(bufaddr(spv_kgp), 11, 0) != 1 {
         return 0;
     }
@@ -74,7 +84,7 @@ fn spv_gstart() -> u64 {
     spv_pid = pid;
     let c = spv_ctlp();
     ovl_mirror2(spv_m2, SPV_M2, c + SPV_C_MW, c + SPV_C_MR);
-    spv_gp = 1;
+    spv_gp = SpvGp.Lead;
     vr_fr_n = 0;                         // the rings are the child's now
     return 1;
 }
@@ -84,9 +94,10 @@ fn spv_gstart() -> u64 {
 // stream and admits the workers' rings' calls, at most SPV_PUMP_US a pass;
 // a stats line a second (spv_child_line). It reads no other ring and
 // answers nothing else.
+@state(spv_gp, SpvGp.Off)
 fn spv_gchild(armed: PdArmed) -> u64 {
     spv_role = 2;
-    spv_gp = 2;
+    spv_gp = SpvGp.Admit;
     ly_child();
     nd_prefault(spv_m2, SPV_M2, 0);
     store64(spv_ctlp() + SPV_C_PID, nd_getpid());
@@ -248,14 +259,14 @@ var spv_n_gans: u64;          // questions answered (the process)
 // transaction with hash h32 written from the process's pool, 0 not pooled
 // there, 2 when this process's pool answers.
 @span(a20, 20) fn pl_sink_nonce(a20: u64, n: u64) -> Nonce {
-    if spv_gp == 1 {
+    if spv_gp == SpvGp.Lead {
         return spv_gnonce(a20, n);
     }
     return PL_NONE;
 }
 
 @span(h32, 32) fn pl_sink_tx(h32: u64) -> u64 {
-    if spv_gp == 1 {
+    if spv_gp == SpvGp.Lead {
         return spv_gtx(h32);
     }
     return 2;
@@ -264,7 +275,7 @@ var spv_n_gans: u64;          // questions answered (the process)
 // The consensus process: question k (its kind and fields written) asked,
 // then its answer waited for: 1 answered, 0 not within SPV_GQ_US (or the
 // process is gone).
-@nondeterministic("waits on general admission's process for its pool's answer to an RPC read: the clock bounds the wait; RPC serving only, outside block results") fn spv_gask(k: SpvGq) -> u64 {
+fn spv_gask(k: SpvGq) -> u64 {
     let c = spv_ctlp();
     store64(c + SPV_C_GQK, k);
     spv_gqn = wadd(spv_gqn, 1);

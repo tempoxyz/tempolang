@@ -2819,7 +2819,7 @@ fn vg_iq_admit(end: u64) -> u64 {
         // TL_XE_GADM=1: what general admission's process (src-tl/xe/
         // xe_gadm_glue.tl) admitted, into the builder's mempool before
         // xin_drain pools it as general records
-        if spv_gp == 1 {
+        if spv_gp == SpvGp.Lead {
             let ph = spv_pump(now);
             if ph > vg_in_hot {
                 vg_in_hot = ph;
@@ -6059,7 +6059,7 @@ var vg_n_ew: u64;            // proposals deferred so
     // process only), or xe's general admission's (src-tl/xe/xe_gadm_glue.tl)
     spv_drain();
     if FW_XE == 1 {
-        if spv_gp == 1 {
+        if spv_gp == SpvGp.Lead {
             spv_gdrain();
         }
     }

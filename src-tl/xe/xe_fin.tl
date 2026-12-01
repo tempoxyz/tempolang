@@ -674,7 +674,7 @@ fn xfw_take() -> u64 {
                     xfw_n_put = wadd(xfw_n_put, 1);
                     // general admission's process (xe/xe_gadm_glue.tl,
                     // TL_XE_GADM=1) follows each head filed
-                    if spv_gp == 1 {
+                    if spv_gp == SpvGp.Lead {
                         spv_ghead_post();
                     }
                 }

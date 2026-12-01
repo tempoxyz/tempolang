@@ -531,7 +531,7 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
     // xe's general admission (src-tl/xe/xe_gadm_glue.tl): the RPC's pending
     // reads it answered
     if FW_XE == 1 {
-        if spv_gp == 2 {
+        if spv_gp == SpvGp.Admit {
             spv_gline();
         }
     }

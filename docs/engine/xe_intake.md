@@ -788,7 +788,7 @@ flowchart LR
   into the builder's mempool in node_intake and before each proposal (spv_pump, spv_drain), from where
   xe's intake pools them as general records (xe_in.tl xin_mfeed), as it pools pl_admit's entries without
   the process.
-- The consensus process (spv_gp 1, spv_role 0) keeps all else: its RPC store and reads, the hand-over
+- The consensus process (spv_gp Lead, spv_role 0) keeps all else: its RPC store and reads, the hand-over
   connections, peers' transactions, xe's admission and leader step; it stops draining the rings
   (vr_fr_n 0). It stops the node (exit 79) when the process dies (spv_alive), as with the mempool
   process. The process pins itself to the front workers' CPUs (lib/layout.tl ly_child) and prints
