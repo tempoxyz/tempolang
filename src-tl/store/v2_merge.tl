@@ -310,7 +310,10 @@ var v2m_ready: u64;
 // page cache hits, pw pages written, wb their bytes, ns its time; bg / br
 // its storage tries' dirty buckets given a record or rebuilt (the root);
 // ow owners rewritten; m_ the whole child, root, TT, index and meta pages
-// included.
+// included. g is the generation the child flipped to: v2m_adopt prints the
+// line last, after it set v2_gen to it. In-line merges (v2m_merge in the
+// merge owner's own process, no v2m_child: a restart's d3x_r3_settle,
+// v2_given_settle, a close's) count nothing and print no X mstat line.
 var v2m_naddr: [u8; 32] = "NONCE";   // the Nonce precompile, 0x4e4f4e4345 00.. (node/state_disk3_hot.tl d3h_naddr)
 var v2m_m_xs: [u8; 16] = "X mstat g=";
 var v2m_m_oc: [u8; 256] = " nonce_sl= nonce_pr= nonce_ph= nonce_pw= nonce_wb= nonce_ns= nonce_bg= nonce_br= all_ow= all_sl= all_pr= all_ph= all_pw= all_wb= all_ns= all_bg= all_br= m_pr= m_ph= m_pw= m_wb= m_ns=";
