@@ -165,11 +165,11 @@ gmut() {
 gmut sub-assign gen0.tl 's/g0_chk3\(9, nv, cur, v\);/g0_chk3(8, nv, cur, v);/' examples/tip20.tl
 gmut add-expr gen0.tl 's/(\n {8})g0_chk3\(8, t, l, r\);/$1g0_chk3(9, t, l, r);/' tests/cover.tl
 gmut le-as-lt gen0.tl 's/rel = 49;/rel = 47;/' examples/tip20.tl
-gmut map-key gen0.tl 's/k0 = g0_key\(g0_at_e_b\(id\)\);/k0 = g0_key(g0_at_e_c(id));/' examples/tip20.tl
-gmut u128-bound gen0.tl 's/if g0_at_st_u128\(g0_at_s_b\(s\)\) \{/if g0_at_st_u128(g0_at_s_b(s)) == 2 {/' examples/precompiles/stablecoin_dex_node.tl
+gmut map-key gen0.tl 's/k0 = g0_key\(e_b\[g0_at\(id, MAX_EXPRS\)\]\);/k0 = g0_key(e_c[g0_at(id, MAX_EXPRS)]);/' examples/tip20.tl
+gmut u128-bound gen0.tl 's/if st_u128\[g0_at\(s_b\[g0_at\(s, MAX_STMTS\)\], MAX_STATES\)\] \{/if st_u128[g0_at(s_b[g0_at(s, MAX_STMTS)], MAX_STATES)] == 2 {/' examples/precompiles/stablecoin_dex_node.tl
 gmut addr-eq gen0.tl 's/rel = 45;/rel = 46;/' tests/cover.tl
 gmut error-index errs.tl 's/g_req_k\[st\] = k \+ 1;/g_req_k[st] = k;/' examples/tip20.tl
-gmut walk-next gen0.tl 's/n = g0_get\(g0_at_s_wn\(s\), 0, 0\);/n = g0_get(g0_at_s_wn(s), cur, 0);/' examples/precompiles/stablecoin_dex_node.tl
+gmut walk-next gen0.tl 's/n = g0_get\(s_wn\[g0_at\(s, MAX_STMTS\)\], 0, 0\);/n = g0_get(s_wn[g0_at(s, MAX_STMTS)], cur, 0);/' examples/precompiles/stablecoin_dex_node.tl
 # The DST's two mutants (scripts/test.sh's mutant()): a let declared in a
 # branch not zeroed at the op's entry, and a literal's top limb dropped.
 gmut stale-let gen0.tl 's/        g0_zlets\(o\);\n//' tests/dst/stale.tl
