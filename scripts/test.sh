@@ -28,7 +28,8 @@
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow, conc (the
 #              model checker's cases, tests/conc/run.sh); tlnet, bloat, rpconly,
-#              lean and tl0tv (tl0c's machine code against tl0's semantics,
+#              lean, ledger (lean/Invariants: axioms, spec ASTs, the
+#              ledger semantics against tlc run) and tl0tv (tl0c's machine code against tl0's semantics,
 #              scripts/tl0tv.sh) run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
@@ -1233,6 +1234,26 @@ if [ -f scripts/lean-diff.sh ] && case ",${GROUP:-}," in *,lean,*) true ;; *) fa
     bad lean "$(grep -E '^DIVERGE|^grammar|^mutants|lean-diff' "$T/lean.log" | head -n 4 | tr '\n' ' ')"
   fi
   took lean
+fi
+
+# HOOK: the Lean semantics of tl-ledger and the invariant proofs
+# (lean/Invariants/README.md): every theorem's axioms are propext, Quot.sound
+# and Classical.choice, the spec ASTs are the parser bridge's output for the
+# sources at their sha256 (scripts/ledger-axioms.sh), and on every spec 200
+# ops from each generator agree with tlc run (scripts/ledger-diff.sh). Only
+# when GROUP names ledger: it needs elan, which CI does not install.
+if [ -f scripts/ledger-axioms.sh ] && case ",${GROUP:-}," in *,ledger,*) true ;; *) false ;; esac && want ledger; then
+  if TLC="$TL0C" sh scripts/ledger-axioms.sh > "$T/ledger-ax.log" 2>&1; then
+    ok "ledger axioms ($(tail -n 1 "$T/ledger-ax.log" | sed 's/^ledger-axioms: //; s/,.*//'))"
+  else
+    bad ledger_axioms "$(tail -n 4 "$T/ledger-ax.log" | tr '\n' ' ')"
+  fi
+  if TLC="$TL0C" sh scripts/ledger-diff.sh 200 1 > "$T/ledger-diff.log" 2>&1; then
+    ok "ledger diff ($(grep -c 'agree' "$T/ledger-diff.log") runs)"
+  else
+    bad ledger_diff "$(grep -E '^DIVERGE|diverged' "$T/ledger-diff.log" | head -n 4 | tr '\n' ' ')"
+  fi
+  took ledger
 fi
 
 # A network of tempolang validators only (tests/node/tlnet/run.sh): 5 of 7

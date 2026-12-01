@@ -327,3 +327,20 @@ Known gaps between this spec and tl0c, which the validator must treat as
 open: D1 below (`calldepth()` under inlining); @pre conditions tl0c checks
 on entry when a caller did not prove them (dropped here); and everything
 outside the core.
+
+## tl-ledger and the protocol invariants
+
+The same project holds a semantics of tl-ledger (lean/Ledger/: the ops of
+examples/*.tl as interp.tl runs them, with a parser bridge from the specs'
+sources, differentially fuzzed against tlc run by scripts/ledger-diff.sh)
+and theorems over it (lean/Invariants/): tempo's runtime-checked protocol
+invariants (supply conservation, the supply cap, the fee manager's escrow,
+nonce monotonicity and more) proved for every op of their specs. See
+lean/Invariants/README.md and lean/Invariants/CATALOGUE.md.
+
+```
+lake build Ledger Invariants ledgerlean    # the semantics, the theorems, the fuzzer's binary
+sh scripts/ledger-axioms.sh                # axioms, no sorry, spec ASTs at their sha256
+sh scripts/ledger-diff.sh 300 1            # every spec, both generators, against tlc run
+GROUP=ledger sh scripts/test.sh            # both, as a test (opt-in: needs elan)
+```

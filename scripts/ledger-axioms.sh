@@ -1,0 +1,43 @@
+#!/bin/sh
+# Check the axioms of every theorem lean/LedgerAxioms.lean names (the ledger
+# semantics' lemmas, the invariant theorems of lean/Invariants/ and their
+# controls): each may use only propext, Quot.sound and Classical.choice (no
+# sorryAx; no Lean.ofReduceBool, which native_decide and bv_decide add; the
+# decided checks use decide +kernel, which the kernel itself evaluates), no
+# source under lean/Ledger or lean/Invariants may say sorry, native_decide or
+# bv_decide, and every spec AST must be the parser bridge's output for the
+# source at its recorded sha256 (scripts/ledger-specs.sh --check).
+#
+#   scripts/ledger-axioms.sh
+#
+# Needs elan. Exit 0 when clean.
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+PATH=$PATH:$HOME/.elan/bin
+command -v lake > /dev/null || { echo "ledger-axioms: no lake (install elan)" >&2; exit 2; }
+sh "$root/scripts/ledger-specs.sh" --check
+# MANIFEST.tsv: each theorem's spec still has the sha256 it was proved at,
+# the one its AST records.
+tail -n +2 "$root/lean/Invariants/MANIFEST.tsv" | while IFS="$(printf '\t')" read -r thm spec want rest; do
+  got=$(sha256sum "$root/$spec" | cut -c1-64)
+  name=$(basename "$spec" .tl)
+  rec=$(sed -n "s/^def $name.sha256 : String := \"\(.*\)\"$/\1/p" "$root/lean/Ledger/Specs/$name.lean")
+  [ "$got" = "$want" ] && [ "$rec" = "$want" ] || { echo "ledger-axioms: $thm: $spec sha256 $got, manifest $want, AST $rec" >&2; exit 1; }
+done
+cd "$root/lean"
+if grep -rnE --include='*.lean' '\b(sorry|native_decide|bv_decide)\b' Ledger Invariants Ledger.lean Invariants.lean LedgerMain.lean LedgerAxioms.lean; then
+  echo "ledger-axioms: sorry, native_decide or bv_decide in the sources" >&2
+  exit 1
+fi
+lake build Invariants > /dev/null
+out=$(lake env lean LedgerAxioms.lean 2>&1)
+n=$(grep -c '^#print axioms' LedgerAxioms.lean)
+seen=$(printf '%s\n' "$out" | grep -cE "^'[^']+' (depends on axioms|does not depend on any axioms)" || :)
+bad=$(printf '%s\n' "$out" | grep -E "depends on axioms" | sed 's/.*depends on axioms: \[//; s/\]$//' | tr ',' '\n' |
+  sed 's/^ *//' | grep -vxE 'propext|Quot.sound|Classical.choice' | sort -u || :)
+if [ "$seen" -ne "$n" ] || [ -n "$bad" ] || printf '%s\n' "$out" | grep -q 'error'; then
+  printf '%s\n' "$out" >&2
+  echo "ledger-axioms: $seen of $n theorems checked; other axioms: ${bad:-none}" >&2
+  exit 1
+fi
+echo "ledger-axioms: $n theorems, axioms only propext, Quot.sound, Classical.choice"

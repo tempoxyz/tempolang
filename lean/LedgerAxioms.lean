@@ -1,0 +1,81 @@
+/-
+  The axioms of every theorem of the ledger semantics and the invariant
+  proofs (scripts/ledger-axioms.sh checks the output: only propext,
+  Quot.sound and Classical.choice).
+-/
+import Invariants
+
+#print axioms Invariants.tip20_cap_bound
+#print axioms Invariants.tip20_supply_bound
+#print axioms Invariants.tip20_conserve
+#print axioms Invariants.tip20_nonce_mono
+#print axioms Invariants.tip20_reward_balance_anti
+#print axioms Invariants.tip20_core_cap_bound
+#print axioms Invariants.tip20_core_supply_bound
+#print axioms Invariants.tip20_core_conserve
+#print axioms Invariants.tip20_node_cap_bound
+#print axioms Invariants.tip20_node_supply_bound
+#print axioms Invariants.tip20_node_conserve
+#print axioms Invariants.tip20_node_supply_kept
+#print axioms Invariants.tip20_node_balance_kept
+#print axioms Invariants.fees_moves
+#print axioms Invariants.fees_solvent
+#print axioms Invariants.fees_lp
+#print axioms Invariants.fees_token_supply_cells
+#print axioms Invariants.fee_manager_node_lp
+#print axioms Invariants.nonce_ptr_bound
+#print axioms Invariants.nonce_nonce_mono
+#print axioms Invariants.receive_policy_guard_nonce_bound
+#print axioms Invariants.stablecoin_dex_base_internal
+#print axioms Invariants.stablecoin_dex_base_escrow
+#print axioms Invariants.stablecoin_dex_quote_internal
+#print axioms Invariants.stablecoin_dex_quote_escrow
+#print axioms Invariants.stablecoin_dex_seq_bound
+#print axioms Invariants.stablecoin_dex_seq_mono
+#print axioms Invariants.stablecoin_dex_books_mono
+#print axioms Invariants.stablecoin_dex_node_books_bound
+#print axioms Invariants.storage_credits_pending_mono
+#print axioms Invariants.tip20_channel_reserve_cap_bound
+#print axioms Invariants.tip20_channel_reserve_holders
+#print axioms Invariants.tip20_channel_reserve_node_settled_kept
+#print axioms Invariants.tip20_channel_reserve_node_deposit_kept
+#print axioms Invariants.tip20_channel_reserve_node_close_at_kept
+#print axioms Invariants.tip20_channel_reserve_node_credits_kept
+#print axioms Invariants.tip20_factory_tip20_once
+#print axioms Invariants.account_keychain_witness_burned
+#print axioms Invariants.configurable_account_configurable_once
+#print axioms Invariants.tip403_registry_binding_once
+#print axioms Invariants.validator_config_count_bound
+#print axioms Invariants.validator_config_count_mono
+#print axioms Invariants.validator_config_v2_active_slots
+#print axioms Invariants.validator_config_v2_active_bound
+#print axioms Invariants.validator_config_v2_count_bound
+#print axioms Invariants.validator_config_v2_count_mono
+#print axioms Invariants.validator_config_v2_init_once
+#print axioms Invariants.validator_config_v2_node_validator_count_u32
+#print axioms Invariants.tip20_supply_conservation
+#print axioms Invariants.tip20_supply_cap
+#print axioms Invariants.fees_escrow_conservation
+#print axioms Invariants.fees_token_conservation
+#print axioms Invariants.Controls.refuse_mint_without_supply
+#print axioms Invariants.Controls.refuse_mint_without_cap_check
+#print axioms Invariants.Controls.refuse_burn_without_debit
+#print axioms Invariants.Controls.refuse_nonce_decrement
+#print axioms Invariants.Controls.refuse_distribute_without_debit
+#print axioms Invariants.Controls.mint_runs
+#print axioms Invariants.Controls.mint_over_cap_reverts
+#print axioms Invariants.Controls.nonce_runs
+#print axioms Invariants.Controls.distribute_runs
+#print axioms Ledger.chk_sound
+#print axioms Ledger.conserve_step
+#print axioms Ledger.opKeeps_sound
+#print axioms Ledger.inv_kept
+#print axioms Ledger.invKept_sound
+#print axioms Ledger.kept_run
+#print axioms Ledger.rel_step
+#print axioms Ledger.frame_step
+#print axioms Ledger.mono_step
+#print axioms Ledger.anti_step
+#print axioms Ledger.once_step
+#print axioms Ledger.Store.sum_set
+#print axioms Ledger.Store.get_set

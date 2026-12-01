@@ -1,0 +1,134 @@
+# Invariants: tempo's protocol invariants as Lean theorems
+
+tempo checks protocol invariants at run time (crates/invariants: supply,
+balances, fees, nonces, policies, accounts). Here they are theorems: the
+tl-ledger specs tempolang's node is written in (examples/*.tl) get a Lean
+semantics (lean/Ledger/), and the invariants are proved over it, for every op,
+every argument and every state. CATALOGUE.md maps each of tempo's 47 checks
+(and the nonce invariants) to the spec code it concerns, a target level and
+the theorem that proves it, if any; MANIFEST.tsv binds each theorem to its
+spec file and that file's sha256.
+
+    lean/
+      Ledger/Syntax.lean     tl-ledger's op language as interp.tl runs it
+      Ledger/Store.lean      the state: finite maps (state, key0, key1) -> u256
+      Ledger/Semantics.lean  an op as a deterministic step: ok, or revert/fault
+                             with the state rolled back (interp.tl's rules)
+      Ledger/Parse.lean      the parser bridge: a spec's source to its AST
+      Ledger/Inv.lean        invariants as tlc run evaluates them; the digest
+      Ledger/Gen.lean        random commands for the differential fuzzer
+      Ledger/Frame.lean      what writes can do: frame, monotone, antitone, once
+      Ledger/Conserve.lean   the verified linear-invariant checker (chk_sound)
+      Ledger/LinInv.lean     invariants as linear forms (inv_kept)
+      Ledger/Kept.lean       the theorems' statements (Kept, kept_*)
+      Ledger/Specs/*.lean    each spec's AST, generated, with its sha256
+      Invariants/*.lean      the theorems, per spec; Headline.lean; Controls.lean
+      LedgerAxioms.lean      #print axioms of every theorem
+      LedgerMain.lean        ledgerlean: ast, lean, replay, gen, check
+
+    scripts/ledger-specs.sh [--check]   regenerate (check) the spec ASTs
+    scripts/ledger-axioms.sh            axioms allowlist, no sorry, ASTs current
+    scripts/ledger-diff.sh [N] [SEED]   Lean semantics vs tlc run on every spec
+
+## The semantics
+
+State is a finite map from cells (state variable, key 0, key 1) to u256
+values, absent cells 0 (interp.tl's table). An op runs its body statement by
+statement: require (a conjunction, short-circuiting; false reverts with the
+require's name), let, assignment (= += -=: right side, keys, current value,
+checked arithmetic, the u128 bound, then the write lands at once, so aliases
+see it), if/else, for over an array argument, walk over a linked list
+(65536 links and 16384 writes at most, then revert walk). Expressions are
+checked u256: + and * fault past 2^256 - 1, - below 0, / by 0. A revert or a
+fault rolls the op back. This is interp.tl's semantics, read from its source.
+
+## Checked against tlc run
+
+scripts/ledger-diff.sh runs each spec (all 26 under examples/) both ways:
+tlc run's own generator (g SEED N) replayed by ledgerlean, and ledgerlean's
+generator (writes to every state, arrays, edge amounts) run by tlc run. Every
+op's outcome (ok, revert NAME, fault KIND), nonzero-cell count, state hash
+and first failing invariant must agree, and the final state dump. At landing:
+seed 1 x 300 ops and seeds 2-4 x 2000 ops, both generators, every spec: about
+320,000 ops compared, no divergence. The parser bridge is checked by the
+same runs: an op parsed differently runs differently.
+
+## The proofs
+
+Kept sp P (Ledger/Kept.lean) says P holds after every op of sp, on every
+argument, from every state where it held; by kept_run it then holds after
+any sequence of ops. The theorems rest on three proved procedures, each run
+on a spec's AST by the kernel (decide +kernel), never trusted:
+
+- the write tests (Frame.lean): every write of a state is += (its cells never
+  fall), -= (never rise), absent (never change) or sets the constant k (a
+  cell holding k keeps it). rel_step proves each for whole ops.
+- the linear-invariant checker (Conserve.lean): symbolic execution of every
+  path, with fresh symbols for cell reads (cached until their state is
+  written, so a let of a cell and a later write of it agree), adding up what
+  each write does to the invariant's linear form (coefficient times new
+  minus old value), with the path's require facts and the invariant before
+  the op for <= forms. chk_sound proves a passing op keeps the form.
+- invLin / inv_kept (LinInv.lean): the spec's own declared invariant (sum(m)
+  == x, or one comparison of sums, scalar cells and constants) as a form,
+  exactly when tlc run's evaluation of it holds.
+
+Controls.lean holds the mutation controls (broken specs the checks refuse)
+and non-vacuity runs (states where the premises hold and the ops complete).
+
+## From these theorems to the node
+
+The theorems are about each spec's ops under the Lean semantics. The node
+does not run that semantics; what links them, and what is missing:
+
+    examples/X.tl --(1)--> Ledger.Specs.X --(2)--> Lean theorems
+         |                                                  
+         | gen0 --(3)--> src-tl/node/pc_lg_X.tl (tl0) --(4)--> x86-64 (tl0c)
+         |
+         +-- hand-written tl0 node code (pc_tip20.tl, pc_fee.tl, pc_dex.tl, pc_ca.tl) --(5)
+
+1. Source to AST: the parser bridge, a Lean reimplementation of parse.tl's
+   grammar for op bodies. Not proved equal to parse.tl; checked by the
+   differential fuzzer above (with interp.tl, which runs parse.tl's AST) and
+   bound by sha256 (ledger-specs.sh --check). Specs in the Rust-style sugar
+   (tip20_node, validator_config, validator_config_v2_node) are read through
+   tlc desugar, which is trusted here.
+2. Proved: over the Lean semantics, axioms propext, Quot.sound,
+   Classical.choice. The Lean semantics is not proved equal to interp.tl;
+   the fuzzer is the evidence that it is.
+3. Spec to tl0: gen0 translates a spec to the tl0 module the node links.
+   tv0 (scripts/tv0.sh) validates each linked module op by op against the
+   spec, outside Lean; a theorem here reaches pc_lg_X.tl only through tv0's
+   verdict on X. The specs with linked modules whose theorems this covers:
+   tip20_core, tip20_node, fee_manager_node, nonce, receive_policy_guard,
+   stablecoin_dex_node, storage_credits, tip20_channel_reserve_node,
+   account_keychain, tip403_registry, validator_config,
+   validator_config_v2_node. Closing it in Lean needs tv0's obligations (or
+   gen0's rules) stated over this semantics and lean/Tl0's.
+4. tl0 to x86-64: tl0c compiles the module. tl0tv validates tl0c's machine
+   code against tl0's semantics function by function (exec/word.tl and std/
+   today, not the pc_lg modules), and lean/Tl0 is tl0's semantics in Lean,
+   fuzzed against tl0c's output. The pc_lg modules need tl0tv runs (and the
+   refinement layer, lean/Tl0 WP, to state what they establish).
+5. Reference-only specs: tip20.tl, fees.tl, stablecoin_dex.tl,
+   tip20_channel_reserve.tl, tip20_factory.tl, configurable_account.tl and
+   validator_config_v2.tl have no gen0 module; the node's code for them is
+   hand-written tl0. Their theorems say the reference model keeps the
+   invariant; for the node, a refinement proof between that tl0 and the spec
+   op is needed (the WP layer's job), or a gen0 module.
+
+Level (c) invariants (CATALOGUE.md: events, signatures, receipts, markers,
+cross-transaction authority, block gas) are about node behaviour across
+transactions and blocks; no single-op ledger semantics states them.
+
+## What remains
+
+- Per-key forms: TEMPO-FEE5 per token, TEMPO-AMM14/AMM30 per pool, the keyed
+  u128/u64 bounds: the checker's linear forms are sums over whole maps and
+  scalar cells; a form keyed by a universally quantified key is next.
+- Loops in the linear checker (it fails an op with a for or walk that writes
+  the form's states; such ops are proved only when they leave the form alone).
+- The checker's incompleteness on receive_policy_guard solvent,
+  tip20_channel_reserve reserved, stablecoin_dex's caps: check.tl proves
+  them; the Lean checker needs two facts per certificate or alias splits.
+- Steps 1, 3, 4 above in Lean; ROLE-AUTHZ and the per-op ensures clauses.
