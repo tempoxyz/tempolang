@@ -3261,18 +3261,26 @@ fn main() -> u64 {
             imp_epoch_len = epoch_len;
             if_epoch_len = epoch_len;
         } else if tag == 'H' {
-            // H <port> [<bytes> [<code bytes> [<workers> [<no cache>]]]]: keep every
+            // H <port> [<bytes> [<code bytes> [<workers> [<no cache> [<bind> [<lb>]]]]]]: keep every
             // block for the JSON-RPC (node/rpc.tl; in a ring of that many
             // bytes, default RS_CAP; the trace capture's code table in that
             // many, node/rpc_trace_state.tl) and listen on 127.0.0.1:port
             // (0: no listener, J lines only), answering with that many read
             // workers (node/rpc_workers.tl; 0 or none: one at a time here);
-            // no cache 1: answer without node/rpc_cache.tl
+            // no cache 1: answer without node/rpc_cache.tl; bind 1: listen
+            // on 0.0.0.0 instead (a container's port); lb n > 0: answer
+            // HTTP 503 for calls this node cannot answer and while its head
+            // is more than n seconds old (node/rpc_http.tl rh_lb), for a
+            // load balancer that retries those on another node
             let port = get_dec();
             let ringb = get_dec();
             let codeb = get_dec();
             let nwk = get_dec();
             rjc_no = get_dec();
+            if get_dec() == 1 {
+                rh_addr = 1 << 32;
+            }
+            rh_lb = get_dec();
             rjm_on = 1;
             if_nohist = 0;
             if nwk <= 64 {

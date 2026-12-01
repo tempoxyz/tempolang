@@ -5647,6 +5647,34 @@ of capture. On the shared hosted Hand the follower trailed by 5 blocks
 (median; p95 8) and 2.8 s (p95 4.4 s), importing a block in 62 us (median;
 p95 1 ms).
 
+Load-balancer mode (the H line's sixth and seventh numbers, `H <port> <ring>
+<code> <workers> <no cache> <bind> <lb>`; scripts/node-image): bind 1
+listens on 0.0.0.0 instead of 127.0.0.1, and lb n > 0 answers HTTP 503
+Service Unavailable, with the same JSON-RPC body, for any request a Rust
+archive node would answer differently because of what this node keeps
+rather than how it executes (`node/rpc.tl` rpc_unav, `node/rpc_http.tl`
+rh_unav): an unknown method (-32601); a null block, transaction or receipt
+(evicted from the ring, not imported yet, or unknown to every node); a
+block not found (-32001) or beyond the head; "historical state
+unavailable", "state unavailable" or "unknown block"; eth_getProof past its
+window (4444); eth_getLogs whose range reaches a block the ring does not
+hold or past the head; eth_feeHistory over blocks it does not hold; a gas
+price oracle walk that ran out of held blocks before its 20 blocks with
+transactions; any call naming "pending" (tempo answers it from its own
+mempool, which a follower does not have); and every request while the head
+block is more than n seconds old by the wall clock, or before the first
+block. A batch with one such call is answered 503 whole. A balancer (such
+as one with this node as a primary and Rust nodes as its fallback) retries
+those on another node, so whatever this node answers 200 it answers from
+its own verified state, and real JSON-RPC errors a Rust node gives as well
+(a revert, invalid params) stay 200. Without the two numbers nothing
+changes. Checked by hand on the presto_40m fixture (40 mainnet blocks):
+blocks, logs and calls inside the ring 200; a block before it or past the
+head, an unknown receipt, a "pending" nonce, a state read at an older
+block, a log range reaching before or past the ring, an unknown method and
+a batch holding one 503; invalid params 200; with lb 5 on the old blocks
+every request 503.
+
 Read workers (`node/rpc_workers.tl`): `H <port> <ring> <code> <k>` runs k
 worker processes that answer HTTP requests in parallel, each from a
 copy-on-write image of the follower at its newest block, a read snapshot no
@@ -12414,6 +12442,26 @@ tempo/1 on by default. The hosted Hand cannot reach their p2p ports
 `scripts/node-replay/tempo-snap.sh` for a snapshot, then
 `START=<snapshot> scripts/node-follow/p2p.sh <presto genesis> <bootnodes>`.
 
+
+### Container image (scripts/node-image)
+
+`scripts/node-image/Dockerfile` builds the follower (STATE_FILES=full) and
+the snapshot converter from the committed seed, with no Rust, and adds
+tempo's release binary (sha256-pinned) only for `tempo download`;
+`.github/workflows/node-image.yml` publishes it as
+ghcr.io/tempoxyz/tempolang-node (:<commit>, :sha-<7 hex>, :main) with a build
+provenance attestation on every push to main. Its entrypoint
+(`scripts/node-image/entrypoint.sh`, as uid 10001, writing only /data and
+/tmp) runs `follow`: on an empty data directory scripts/node-replay/tempo-snap.sh
+converts tempo's newest snapshot of NET (presto or moderato) into
+/data/snap.bin, then scripts/node-replay/run.sh resumes from it, catches up
+from UPSTREAM_RPC, follows the finalized blocks with their certificates and
+serves the JSON-RPC on 0.0.0.0:8545 in load-balancer mode (above), writing
+snap.bin every SNAP_EVERY blocks. A block that is not all ok stops it (exit
+7), so a mismatch with the chain is a restarting pod, never a wrong answer.
+busybox httpd serves /cgi-bin/healthz, /cgi-bin/readyz (the JSON-RPC's own
+eth_blockNumber answering 200) and /cgi-bin/metrics on 9100.
+scripts/node-image/README.md lists its settings and resources.
 
 ## Specs by default on the node path
 

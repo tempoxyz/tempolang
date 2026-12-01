@@ -753,6 +753,7 @@ fn m_fee_history() -> u64 {
     }
     let tagged = load8(rq_param(1, 2) + 1) != '0';
     if tagged == 0 && (rs_have == 0 || rpc_sel_num > rs_head) {
+        rpc_unav = 1;
         return rpc_fail(1, 32602, rm_beyond, 32);
     }
     if s0 == RS_NONE {
@@ -778,6 +779,7 @@ fn m_fee_history() -> u64 {
     while i < cnt fuel RF_MAXB {
         let s = rs_slot(start + i);
         if s == RS_NONE {
+            rpc_unav = 1;
             return rpc_fail(1, 32602, rm_badrange, 32);
         }
         rs_pool_mark();

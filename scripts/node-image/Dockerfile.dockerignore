@@ -1,0 +1,10 @@
+# the build context is the repository root; the image needs only these
+*
+!seed/
+!src-tl/
+!scripts/
+!build-fetch-live.sh
+!build-mixnet-follow.sh
+!tests/crypto/tlc.sh
+!tests/node/vectors/presto_genesis.txt.gz
+!tests/node/vectors/moderato_genesis.txt.gz

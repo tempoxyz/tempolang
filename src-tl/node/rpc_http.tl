@@ -41,6 +41,16 @@ var rh_hd: [u8; 256];        // a response's head
 var rh_n_conn: u64;
 var rh_pre: u64;              // request bytes already in rh_buf (rh_serve)
 var rh_pf1: [u8; 8];         // rh_ready's pollfd
+// Load balancer mode (the H line's seventh number; 0 off): a request with
+// a call this node cannot answer as an archive node would (node/rpc.tl
+// rpc_unav), or any request while the head block is more than rh_lb
+// seconds old by the wall clock (or before the first block), is answered
+// "503 Service Unavailable" with its JSON-RPC body, so a balancer retries
+// it on another node; real JSON-RPC errors an archive node gives as well
+// (a revert, invalid params) stay 200.
+var rh_lb: u64;
+var rh_n_unav: u64;          // requests answered 503
+var rh_ts: [u8; 16];
 
 // rwp_req's head-only call passes p 0 with pn 0, which its span cannot
 // state: one audited forwarder.
@@ -54,7 +64,28 @@ var rh_pf1: [u8; 8];         // rh_ready's pollfd
 // short backlog showed up as requests stalling for seconds.
 const RH_BACKLOG = 65535;
 // the world seam: thin syscall wrappers a simulation world replaces
-world rpc_http_os { net: rh_sock, rh_ready, rh_write, rh_write_more; }
+world rpc_http_os { net: rh_sock, rh_ready, rh_write, rh_write_more; clock: rh_now_s; }
+
+// The wall clock in seconds (clock_gettime(CLOCK_REALTIME), syscall 228).
+@total fn rh_now_s() -> u64 {
+    syscall6(228, 0, bufaddr(rh_ts), 0, 0, 0, 0);
+    return load64(bufaddr(rh_ts));
+}
+
+// 1 when this request is to be answered 503 (rh_lb).
+fn rh_unav() -> u64 {
+    if rh_lb == 0 {
+        return 0;
+    }
+    if rpc_unav == 1 || rs_have == 0 {
+        return 1;
+    }
+    let ts: u64 = rpc_head_ts;
+    if rh_now_s() > wadd(ts, rh_lb) {
+        return 1;
+    }
+    return 0;
+}
 
 fn rh_sock(port: u64) -> u64 {
     let fd = syscall6(41, 2, 1, 0, 0, 0, 0);
@@ -400,6 +431,8 @@ var rh_cl: [u8; 24] = "content-length:";
 var rh_ok: [u8; 96] = "HTTP/1.1 200 OK|Content-Type: application/json|Connection: close|Content-Length: ";
 var rh_ok_ka: [u8; 80] = "HTTP/1.1 200 OK|Content-Type: application/json|Content-Length: ";
 var rh_bad_req: [u8; 96] = "HTTP/1.1 400 Bad Request|Content-Length: 0|Connection: close||";
+var rh_un: [u8; 112] = "HTTP/1.1 503 Service Unavailable|Content-Type: application/json|Connection: close|Content-Length: ";
+var rh_un_ka: [u8; 96] = "HTTP/1.1 503 Service Unavailable|Content-Type: application/json|Content-Length: ";
 
 // The literal s (NUL-terminated in its sn bytes) into dst's dn bytes with
 // each '|' as CRLF; returns the bytes written (it stops where dst is full).
@@ -425,6 +458,27 @@ var rh_bad_req: [u8; 96] = "HTTP/1.1 400 Bad Request|Content-Length: 0|Connectio
         i = i + 1;
     }
     return o;
+}
+
+// A response's status line and headers up to Content-Length into rh_hd
+// (ka 1: a kept connection): 503 when rh_unav says so, else 200; returns
+// their bytes.
+fn rh_head(ka: u64) -> u64 {
+    let hd = bufaddr(rh_hd);
+    let un = rh_unav();
+    if un == 1 {
+        rh_n_unav = wadd(rh_n_unav, 1);
+    }
+    if ka == 1 && un == 1 {
+        return rh_crlf(hd, 256, bufaddr(rh_un_ka), 96);
+    }
+    if un == 1 {
+        return rh_crlf(hd, 256, bufaddr(rh_un), 112);
+    }
+    if ka == 1 {
+        return rh_crlf(hd, 256, bufaddr(rh_ok_ka), 80);
+    }
+    return rh_crlf(hd, 256, bufaddr(rh_ok), 96);
 }
 
 fn rh_send_bad(fd: u64) -> u64 {
@@ -604,12 +658,7 @@ const RH_MORE = 32768;       // MSG_MORE
         return hm;
     }
     let hd = bufaddr(rh_hd);
-    let h = 0;
-    if ka == 1 {
-        h = rh_crlf(hd, 256, bufaddr(rh_ok_ka), 80);
-    } else {
-        h = rh_crlf(hd, 256, bufaddr(rh_ok), 96);
-    }
+    let h = rh_head(ka);
     // decimal length + CRLF CRLF (at most 20 digits)
     if h > 200 {
         return 1;
