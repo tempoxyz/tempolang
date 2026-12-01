@@ -800,7 +800,15 @@ var mm_fl_node: u64;             // 8 per node, collection order
 var mm_fl_ht: u64;               // 1 per node: its height
 var mm_fl_sorted: u64;           // 8 per node, by height
 var mm_fl_cnt: [u64; 257];
-var mm_fl_over: u64;             // collection overflowed MM_FL_CAP
+// A flush's collection: within MM_FL_CAP, or overflowed (the recursion
+// hashes the rest) until the next mm_flush_begin.
+machine MmFlCol {
+    Fits, Over;
+    Fits -> Over;
+    Over -> Over;
+    * -> Fits;
+}
+var mm_fl_over: MmFlCol;
 var mm_fl_maxh: u64;
 var mm_fl_scr: u64;
 var mm_fl_roots: u64;            // 8 per added root
@@ -881,7 +889,7 @@ var mm_fl_ready: u64;
     }
     mm_hash_batch();
     mm_fl_n = 0;
-    mm_fl_over = 0;
+    mm_fl_over = MmFlCol.Fits;
     mm_fl_maxh = 0;
     mm_fl_nr = 0;
     let i = 0;
@@ -956,7 +964,7 @@ fn mm_col(n: u64) -> u64 {
     }
     let k = mm_fl_n;
     if k >= MM_FL_CAP || h >= MM_FL_H {
-        mm_fl_over = 1;
+        mm_fl_over = MmFlCol.Over;
         return wadd(h, 1);
     }
     store64(mm_fl_nodes() + 8 * k, n);
@@ -970,7 +978,7 @@ fn mm_col(n: u64) -> u64 {
 }
 
 fn mm_flush_add(root: u64) -> u64 {
-    if root == 0 || mm_fl_over == 1 {
+    if root == 0 || mm_fl_over == MmFlCol.Over {
         return 0;
     }
     if mm_w(root, MM_DIRTY) == 0 {
@@ -978,7 +986,7 @@ fn mm_flush_add(root: u64) -> u64 {
     }
     let k = mm_fl_nr;
     if k >= MM_FL_ROOTS {
-        mm_fl_over = 1;
+        mm_fl_over = MmFlCol.Over;
         return 0;
     }
     store64(mm_fl_rts() + 8 * k, root);
@@ -1357,7 +1365,7 @@ fn mm_pf_kids(n: u64) -> u64 {
 fn mm_flush_run() -> u64 {
     // the leaves mm_col encoded
     mm_hash_batch();
-    if mm_fl_over == 1 {
+    if mm_fl_over == MmFlCol.Over {
         // too many: the recursion (every collected node but the leaves,
         // hashed above, is still dirty)
         let save = mpt_sp;
