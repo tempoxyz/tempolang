@@ -602,6 +602,16 @@ session Build {
     return 1;
 }
 
+// TEMP A/B: TL_D3_PWFR=1 walks a pipeline job's classification frontier (the old post).
+var d3q_kfr: [u8; 16] = "TL_D3_PWFR=";
+var d3q_fr: u64 = 2;
+fn d3q_fr_on() -> u64 {
+    if d3q_fr == 2 {
+        d3q_fr = imp_env(bufaddr(d3q_kfr), 11, 0);
+    }
+    return d3q_fr;
+}
+
 // L, d3b_post's place with TL_D3_PWSEL (ovl_pw_post after d3q_begin): the
 // diff and the job words, then d3b_post's header words with no block (W
 // selects it), then the generation (D3B_SEQ, last) and a futex wake. 1,
@@ -627,7 +637,7 @@ session Build {
         q = mp_head;
     }
     let c = 0;
-    while q < mp_tail && c < MP_N && d3q_on != D3qKnob.Shadow fuel MP_N {
+    while q < mp_tail && c < MP_N && d3q_on != D3qKnob.Shadow && (d3q_job != D3qJob.Pipe || d3q_fr_on() == 1) fuel MP_N {
         if rcw_pending(mp_slot(q), now) == 1 {
             break;
         }

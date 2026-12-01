@@ -673,6 +673,7 @@ var d3b_sel: [u64; 32768];        // the job's selection (pr_sel), kept for the 
 var d3b_real: [u8; 32];           // worker: P's digest (imp_b_preal)
 var d3b_key: [u8; 32];            // worker: its receipts' key
 var d3b_fr: [u8; 32];            // L: the take's beneficiary
+var d3b_tkw: u64;                 // L: the last take's refusal (node/pipe_d3q.tl's PQX line): 0 taken, else the check that refused it
 // d3b_c, the counters ovl_kid_stat 15.. reads: 0 posted, 1 refused busy,
 // 2 refused other, 3 taken, 4 takes failed, 5 jobs the worker failed, 6
 // of them cut, 7 skipped, 8 workers forked, 9 sum post us, 10 sum queue
@@ -1408,6 +1409,31 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
     return wadd(wadd(wadd(o, 1), ll), l);
 }
 
+// 1 when the bodies (the bytes past the header item) of the blocks at a
+// (na bytes) and b (nb bytes) are the same bytes, else 0.
+@span(a, na, b, nb) fn d3b_bsame(a: u64, na: u64, b: u64, nb: u64) -> u64 {
+    let ea = d3b_hend(a, na);
+    let eb = d3b_hend(b, nb);
+    if ea > na || eb > nb {
+        return 0;
+    }
+    let bn = na - ea;
+    if bn != nb - eb {
+        return 0;
+    }
+    return mem_eq(mem_sl(a, na, ea, bn), mem_sl(b, nb, eb, bn), bn);
+}
+
+// TEMP A/B: TL_D3_PWHX=1 compares a cut job's whole posted block (the old take).
+var d3b_khx: [u8; 16] = "TL_D3_PWHX=";
+var d3b_hx: u64 = 2;
+fn d3b_hx_on() -> u64 {
+    if d3b_hx == 2 {
+        d3b_hx = imp_env(bufaddr(d3b_khx), 11, 0);
+    }
+    return d3b_hx;
+}
+
 // The finished job's block on parent (ovl_kid_take, L): the header with
 // the worker's roots and gas over the selection kept at the post, the body
 // the worker executed, then the child's take (load, r3's root, seal). 1,
@@ -1422,6 +1448,7 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
 
 @grant(decode) @span(parent, 32) fn d3b_take1(parent: u64) -> u64 {
     let t0 = r3s_now();
+    d3b_tkw = 0;
     let f0 = vg_minflt();
     let h = pr_fxm();
     let te = load64(h + D3B_TE);
@@ -1429,6 +1456,7 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
         d3b_c[14] = wadd(d3b_c[14], wsub(t0, te) / 1000);
     }
     if d3q_tsel() == 0 {
+        d3b_tkw = 1;
         return 0;                              // TL_D3_PWSEL: an entry the worker selected changed since
     }
     let n = d3b_v[7];
@@ -1436,14 +1464,17 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
     let wn = load64(h + 24);
     let cap = PR_FX_SZ - PR_FX_HDR - PR_FX_RAW;
     if n == 0 || n > PR_MAXTX || len0 > PR_FX_RAW || wn > cap || d3w_hand_ok(d3b_v[4]) == 0 {
+        d3b_tkw = 2;
         return 0;
     }
     if d3b_cx_take(h, wn) == 0 {
+        d3b_tkw = 3;
         return 0;
     }
     pr_init();
     state_abort();
     if ovl_open(parent) != IfRes.Ok {
+        d3b_tkw = 4;
         return 0;
     }
     // P's record and the beneficiary as at the post
@@ -1464,6 +1495,7 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
     }
     if mem_eq(bufaddr(d3b_fr), h + D3B_FR, 20) == 0 {
         vt_rewind();
+        d3b_tkw = 5;
         return 0;
     }
     let k = 0;
@@ -1475,6 +1507,7 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
     let cut = load64(h + D3B_CUT);
     if cut >= n {
         vt_rewind();
+        d3b_tkw = 6;
         return 0;
     }
     let same = 0;
@@ -1485,24 +1518,23 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
         len = lb;
         let l0 = len0;
         if lb > 0 && lb <= PR_CAP && lb <= PR_FX_RAW && l0 <= PR_FX_RAW {
-            let pb = mem_sl(pr_bufm(), PR_CAP, 0, lb);
-            let raw = mem_sl(h, PR_FX_SZ, PR_FX_HDR, l0);
-            let e1 = d3b_hend(pb, lb);
-            let e0 = d3b_hend(raw, l0);
-            if e1 <= lb && e0 <= l0 {
-                let bn = lb - e1;
-                if bn == l0 - e0 {
-                    same = mem_eq(mem_sl(pb, lb, e1, bn), mem_sl(raw, l0, e0, bn), bn);
-                }
-            }
+            same = d3b_bsame(mem_sl(pr_bufm(), PR_CAP, 0, lb), lb, mem_sl(h, PR_FX_SZ, PR_FX_HDR, l0), l0);
         }
     } else {
         // the deadline cut its last transactions: the posted block made
-        // again (the same bytes when no pool entry changed since), then
-        // the executed prefix, its transactions root here
+        // again, its body the bytes the worker executed (the same when no
+        // pool entry changed since; the header's consensus context is the
+        // take's, which a job posted before its call (TL_D3_PWE) was not),
+        // then the executed prefix, its transactions root here
         let l0 = pr_block(ts, d3b_v[9], bufaddr(pr_zero), bufaddr(pr_eroot), bufaddr(pr_eroot), bufaddr(pr_zero), 0);
-        if l0 == len0 && l0 > 0 && l0 <= PR_CAP {
-            same = mem_eq(mem_sl(pr_bufm(), PR_CAP, 0, l0), mem_sl(h, PR_FX_SZ, PR_FX_HDR, len0), l0);
+        if l0 > 0 && l0 <= PR_CAP && len0 <= PR_FX_RAW {
+            if d3b_hx_on() == 1 {
+                if l0 == len0 {
+                    same = mem_eq(mem_sl(pr_bufm(), PR_CAP, 0, l0), mem_sl(h, PR_FX_SZ, PR_FX_HDR, len0), l0);
+                }
+            } else {
+                same = d3b_bsame(mem_sl(pr_bufm(), PR_CAP, 0, l0), l0, mem_sl(h, PR_FX_SZ, PR_FX_HDR, len0), len0);
+            }
         }
         if same == 1 {
             pr_nsel = n - cut;
@@ -1517,6 +1549,10 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
     }
     if same != 1 || len == 0 || len > PR_FX_RAW || len > PR_CAP {
         vt_rewind();
+        d3b_tkw = 7;
+        if cut > 0 {
+            d3b_tkw = 9;                           // (a deadline cut's posted block made again)
+        }
         return 0;
     }
     let pb = mem_sl(pr_bufm(), PR_CAP, 0, len);
@@ -1526,6 +1562,7 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
     dec_lazy = dl;
     if de != 0 {
         vt_rewind();
+        d3b_tkw = 8;
         return 0;
     }
     let hdr = fld(0, 0);
@@ -1542,6 +1579,9 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
     }
     let ok = d3q_ttail(h, parent);             // ovl_kid_take, or left open for node/pipe_d3q.tl
     d3k_sfg = 0;
+    if ok != 1 {
+        d3b_tkw = 10;
+    }
     d3q_took(ok);
     if ok == 1 {
         d3b_c[3] = wadd(d3b_c[3], 1);
