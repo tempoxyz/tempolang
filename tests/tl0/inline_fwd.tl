@@ -1,11 +1,13 @@
 // expect: exit 0
-// expect: stdout "39\n57\n4\n50\n5\n"
+// expect: stdout "39\n57\n4\n50\n5\n35\n0\n6\n"
 // A function whose body is one "return g(...);" and that has a ghost
 // parameter (the wrapper a type-only conversion adds, tl0c/modes.tl),
 // defined after its callers and kept out of line by il_can, compiles as
 // the call it forwards to (src-tl/tl0c/gen.tl il_tcan): its arguments
 // (the callers' locals, the ghost's erased), the constant it passes on,
-// the result, a call in a loop, and g's own side effects run as before.
+// the result, a call in a loop, and g's own side effects run as before;
+// a witness bound by a let and tested before it is passed (send) needs no
+// slot (t0_lxif): the test reads the call's value where it is.
 
 var obuf: [u8; 32];
 var gs: u64;
@@ -24,6 +26,9 @@ fn main() -> u64 {
     print(gs % 100000);
     let c = 1;
     print(fw2(b, c, a) % 100000);
+    print(gs % 100000);
+    print(send(a, b) % 100000);
+    print(send(200, b) % 100000);
     print(gs % 100000);
     return 0;
 }
@@ -84,4 +89,23 @@ fn big(x: u64, y: u64, k: u64) -> u64 {
 
 @ghost(z) fn fw2(x: u64, z: u64, y: u64) -> u64 {
     return big(x, y, 7);
+}
+
+fn chk(x: u64) -> u64 {
+    if x > 100 {
+        return 0;
+    }
+    return 1;
+}
+
+fn send(x: u64, y: u64) -> u64 {
+    let ok = chk(x);
+    if ok == 0 {
+        return 0;
+    }
+    return fw3(x, y, ok);
+}
+
+@ghost(w) fn fw3(x: u64, y: u64, w: u64) -> u64 {
+    return big(x, y, 1);
 }
