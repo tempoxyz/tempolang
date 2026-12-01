@@ -62,6 +62,18 @@ var xn_lrec: u64;
     return if_rec;
 }
 
+// x3's read hints (xe_x3.tl x3_hk_r1): the in-memory state hashes no slot
+// key at a read, so none are made.
+@total fn xn_hk_on() -> u64 {
+    return 0;
+}
+@total @span(k32, 32, t32, 32) fn xn_hk_hint(k32: u64, t32: u64) -> u64 {
+    return 0;
+}
+@total fn xn_hk_taken() -> u64 {
+    return 0;
+}
+
 // 1: xn_wr_h's trie key makes the new record's (bk_state_sstore_h), so x3
 // hashes the trie keys of the records its writes make ahead (x3_keys).
 @total fn xn_tkeys_on() -> u64 {
