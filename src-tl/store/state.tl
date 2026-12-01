@@ -970,7 +970,7 @@ var st_hs_n: u64;      // stats: offers taken
 // st_hslot (the trie key of slot32 into dst), from the offer when it is
 // slot32's.
 @total @span(slot32, 32, dst, 32) fn st_hslot_o(slot32: u64, dst: u64) -> u64 {
-    if st_hlazy == 1 {
+    if st_hlazy == StHashKey.Lazy {
         return 0;
     }
     let b = bufaddr(st_hs_b);

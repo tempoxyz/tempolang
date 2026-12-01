@@ -23,9 +23,15 @@
 // except in a TL_PARX worker (st_hlazy, set by exec/par_ahead.tl
 // pax_worker), whose state takes no root and ships nothing: there it stays
 // the zeroes st_snew wrote.
-var st_hlazy: u64;
+// Slot keys: hashed (keccak), or left lazy in a TL_PARX worker.
+machine StHashKey {
+    Keccak, Lazy;
+    Keccak -> Lazy;
+    Lazy -> Lazy;
+}
+var st_hlazy: StHashKey;
 @span(slot32, 32, dst, 32) fn st_hslot(slot32: u64, dst: u64) -> u64 {
-    if st_hlazy == 1 {
+    if st_hlazy == StHashKey.Lazy {
         return 0;
     }
     return st_keccak256(slot32, 32, dst);
@@ -40,7 +46,13 @@ var st_hlazy: u64;
 // gone: taken once, and dropped by a take of any other slot, so a pair
 // never survives into a later lookup (node/state_disk3_hot.tl d3h_answer1,
 // which TL_D3H_CHECK=1 recomputes it in).
-var st_hkv: u64;                   // 1: st_hks, st_hkk hold a hint
+// The hint: none, or held in st_hks, st_hkk (a new hint replaces one).
+machine StHint {
+    Empty, Held;
+    Empty -> Held;
+    Held -> Held | Empty;
+}
+var st_hkv: StHint;
 var st_hks: [u8; 32];
 var st_hkk: [u8; 32];
 @total @span(slot32, 32, hk32, 32) fn st_hk_hint(slot32: u64, hk32: u64) -> u64 {
@@ -54,14 +66,14 @@ var st_hkk: [u8; 32];
     store64(k + 8, load64(hk32 + 8));
     store64(k + 16, load64(hk32 + 16));
     store64(k + 24, load64(hk32 + 24));
-    st_hkv = 1;
+    st_hkv = StHint.Held;
     return 0;
 }
 @total @span(slot32, 32, out32, 32) fn st_hk_take(slot32: u64, out32: u64) -> u64 {
-    if st_hkv == 0 {
+    if st_hkv == StHint.Empty {
         return 0;
     }
-    st_hkv = 0;
+    st_hkv = StHint.Empty;
     let s = bufaddr(st_hks);
     let d = (load64(s) ^ load64(slot32)) | (load64(s + 8) ^ load64(slot32 + 8));
     if (d | (load64(s + 16) ^ load64(slot32 + 16)) | (load64(s + 24) ^ load64(slot32 + 24))) != 0 {
