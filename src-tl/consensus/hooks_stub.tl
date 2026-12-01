@@ -189,11 +189,8 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
 
 // node/import.tl's buffers, which sx_validator's main allocates first: none
 // in the stub build.
-var hs_bufs: u64;
-@once fn imp_bufs() -> u64 {
-    if hs_bufs != 0 {
-        return 0;
-    }
-    hs_bufs = 1;
+// Not @once: with nothing to guard it ends main's @once prefix here, which
+// allocates nothing in this build either.
+@total fn imp_bufs() -> u64 {
     return 0;
 }
