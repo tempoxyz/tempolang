@@ -617,11 +617,10 @@ var mc_nap: [u8; 16];
     return 0;
 }
 
-@trusted("mc: harness bookkeeping") fn mc_stop(me: u64) -> u64 {
-    if me == MC_NONE {
-        return 0;
-    }
-    if pw(me, PS_STATE) == MCP_DONE || pw(me, PS_STATE) == MCP_DEAD {
+// The run is over: a participant that ended itself (ends 1) returns to its
+// exit, any other parks.
+@trusted("mc: harness bookkeeping") fn mc_stop(me: u64, ends: u64) -> u64 {
+    if me == MC_NONE || ends == 1 {
         return 0;
     }
     return mc_park();
@@ -629,12 +628,20 @@ var mc_nap: [u8; 16];
 
 // Decide who moves next, as participant me (MC_NONE: the run root), until
 // the choice is me; flushes run here. Returns when me may go on.
+// me ends here when it set its own end before the call (mc_part DONE,
+// mc_die DEAD): read once, on entry. A participant another one kills (a
+// harness shim marking it DEAD) while it hands the baton on must not take
+// that for its own end and run on: it waits for a baton it never gets.
 @trusted("mc: harness bookkeeping") fn mc_sched(me: u64) -> u64 {
+    let ends = 0;
+    if me != MC_NONE && (pw(me, PS_STATE) == MCP_DONE || pw(me, PS_STATE) == MCP_DEAD) {
+        ends = 1;
+    }
     let it = 0;
     while it < MC_FUEL fuel MC_FUEL {
         it = it + 1;
         if mw(MCH_STATUS) != MS_RUN {
-            return mc_stop(me);
+            return mc_stop(me, ends);
         }
         let en = mc_enabled();
         if en == 0 {
@@ -657,12 +664,12 @@ var mc_nap: [u8; 16];
                     mc_violate(MS_DEADLOCK, bp, pw(bp, PS_LINE), pw(bp, PS_WADDR), 0, MC_NONE, 0);
                 }
             }
-            return mc_stop(me);
+            return mc_stop(me, ends);
         }
         let d = mw(MCH_STEP);
         if d >= MC_MAXD {
             mc_violate(MS_DEPTH, 0, 0, d, 0, MC_NONE, 0);
-            return mc_stop(me);
+            return mc_stop(me, ends);
         }
         // a timeout is never the default while anything else can move
         let base = en & (mc_blocked() ^ MC_NONE);
@@ -706,7 +713,7 @@ var mc_nap: [u8; 16];
             ch = mw(MC_PREF + d);
             if ch >= 16 || (en >> ch) & 1 == 0 {
                 mc_violate(MS_REPLAY, 0, 0, d, ch, MC_NONE, 0);
-                return mc_stop(me);
+                return mc_stop(me, ends);
             }
         }
         let pre = mw(MCH_PRE);
@@ -740,7 +747,7 @@ var mc_nap: [u8; 16];
             if me == MC_NONE {
                 return 0;
             }
-            if pw(me, PS_STATE) == MCP_DONE || pw(me, PS_STATE) == MCP_DEAD {
+            if ends == 1 {
                 return 0;
             }
             // wait for the baton
