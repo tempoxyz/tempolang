@@ -4,7 +4,7 @@
 # file per module: gen0's op functions (src-tl/node/pc_lg_<module>.tl) and
 # the word arithmetic they call (src-tl/node/pc_lg.tl).
 #   sh lean/Gen0/extract.sh [tip20_core] > lean/examples/gen0_tip20_core.tl
-#   sh lean/Gen0/extract.sh tip20_node > lean/examples/gen0_tip20_node.tl   (and nonce, fee_manager_node, account_keychain, stablecoin_dex_node)
+#   sh lean/Gen0/extract.sh tip20_node > lean/examples/gen0_tip20_node.tl   (and nonce, fee_manager_node, account_keychain, stablecoin_dex_node, tip403_registry)
 # Gen0/Src.lean (and each module's Gen0/<NS>/Src.lean) check at build time
 # that every function and constant of the committed copy is still in gen0's
 # output, verbatim; scripts/ledger-axioms.sh checks that the copy is what
@@ -18,9 +18,9 @@ fn() { awk -v n="$2" 'index($0, "fn " n "(") { p = 1 } p { print } p && /^}$/ { 
 # node_mod MODULE SPEC NS "HELPERS" "STUBS": a node module (the tip20_node shape: an @once
 # workspace, storage hosts get and put, the dispatcher), its word helpers verbatim, and one-line
 # stubs for the calls out of the extract (the storage hosts and node/pc_lg.tl's lr_mul, lr_div,
-# lr_divc and lr_mulc, which call exec/word.tl, and a module's pforget, which drops a pending packed
-# word from the node's write cache): the proofs read only their contracts. A module's rv global
-# (the value a revert leaves) comes with its workspace.
+# lr_divc and lr_mulc, which call exec/word.tl, exec/word.tl's w_from_be, a module's pforget and
+# pfresh, which drop pending packed words from the node's write cache, and its ael, the address of an
+# array argument's element): the proofs read only their contracts.
 node_mod() {
   M=src-tl/node/pc_lg_$1.tl
   echo "// gen0's module of examples/precompiles/$2.tl (src-tl/node/pc_lg_$1.tl)"
@@ -36,6 +36,9 @@ node_mod() {
     lr_mul | lr_div) echo "fn $s(d: u64, a: u64, b: u64) -> u64 { return 0; }" ;;
     lr_divc | lr_mulc) echo "fn $s(d: u64, a: u64, c: u64) -> u64 { return 0; }" ;;
     *_pforget) echo "fn $s(s: u64, k0: u64, k1: u64) -> u64 { return 0; }" ;;
+    *_pfresh) echo "fn $s() -> u64 { return 0; }" ;;
+    *_ael) grep "^var tlg_$1_aj:" "$M"; echo "fn $s(j: u64, k: u64) -> u64 { return 0; }" ;;
+    w_from_be) echo "fn $s(d: u64, w: u64, o: u64, n: u64) -> u64 { return 0; }" ;;
     esac
   done
   for f in $4; do fn "$L" $f; done
@@ -64,6 +67,7 @@ tip20_node) node_mod tip20_node tip20_node T20N "lr_set lr_copy lr_cmp lr_iszero
 nonce) node_mod nonce nonce Nonce "lr_set lr_cmp lr_add lr_sub" "" ;;
 account_keychain) node_mod account_keychain account_keychain AK "lr_set lr_copy lr_cmp lr_iszero lr_bool lr_add lr_sub" "tlg_account_keychain_pforget" ;;
 stablecoin_dex_node) node_mod stablecoin_dex_node stablecoin_dex_node DEX "lr_set lr_copy lr_cmp lr_iszero lr_hi128 lr_add lr_sub" "lr_mul lr_div lr_divc lr_mulc" ;;
+tip403_registry) node_mod tip403_registry tip403_registry T403 "lr_set lr_copy lr_cmp lr_iszero lr_bool lr_add" "w_from_be tlg_tip403_registry_ael tlg_tip403_registry_pfresh tlg_tip403_registry_pforget" ;;
 fee_manager_node) node_mod fee_manager_node fee_manager_node FMN "lr_set lr_copy lr_cmp lr_iszero lr_add lr_sub" "lr_mul lr_div lr_divc lr_mulc" ;;
 *) echo "extract: no extract for $m" >&2; exit 2 ;;
 esac

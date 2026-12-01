@@ -613,6 +613,24 @@ Carried over the journal (Gen0/DEX/Carry.lean): the book count fits a u32
 (call_books_bound), books are only added (call_books_mono), and the
 module's ops never raise a DEX balance (call_balance_down).
 
+### tip403_registry (lean/Gen0/T403/, in progress)
+
+15 of the 19 ops of gen0's tip403_registry module (src-tl/node/pc_lg_tip403_registry.tl)
+refine Ledger.Specs.tip403_registry (Views.lean, Views2.lean, Compound.lean):
+create_policy, create_compound_policy, set_policy_admin,
+modify_policy_whitelist, modify_policy_blacklist, set_receive_policy,
+receive_policy, migrate_transfer_policy_id, set_token_transfer_policy,
+token_policy_id, token_transfer_policy_id, get_policy_id_counter,
+policy_exists, policy_data and compound_policy_data. Its Host has
+account_keychain's bool-cell rules (BoolSt: policy_set, has_receive_policy,
+binding_is_set, auth_out) and contracts for the module's calls out of the
+extract: pforget and pfresh (the node's packed-word cache; the store and
+owned bytes unchanged), ael (an array argument element's address) and
+exec/word.tl's w_from_be (the word becomes the big-endian bytes it reads).
+Left: is_authorized_as, check_receive_policy, and the loop ops
+create_policy_with_accounts and migrate_transfer_policy_ids, then the
+dispatcher.
+
 ### Loops (Gen0/Loop.lean)
 
 wp_loop_inv and sx_while_inv prove a while loop with any fuel from an
