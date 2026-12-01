@@ -664,7 +664,7 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
     let len = BS_HDR + cl + bl;
     let sz = bs_size;
     if sz > BS_FMAX {
-        rt_fatal(70);
+        // the file is full: the block is refused, not stored
         return 0;
     }
     if bs_pwrite(r, len, sz) == 0 {
@@ -683,7 +683,7 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
 }
 
 // Entry e's record (BS_HDR + certlen + blocklen bytes) into dst, a span of
-// dn bytes; 1 ok. Halts when the record does not fit in dn.
+// dn bytes; 1 ok, 0 (nothing read) when the record does not fit in dn.
 @span(dst, dn) fn bs_read(e: u64, dst: u64, dn: u64) -> u64 {
     let w = bs_elw(e);
     let cl = w >> 32;
@@ -693,18 +693,15 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
         return 0;
     }
     if cl > BS_CMAX || bl > BS_BMAX {
-        // indexed records were checked against the limits
-        rt_fatal(70);
+        // indexed records were checked against the limits: not read
         return 0;
     }
     let body = cl + bl;
     if body + BS_HDR > dn {
-        rt_fatal(70);
         return 0;
     }
     let len = BS_HDR + body;
     if len > dn {
-        rt_fatal(70);
         return 0;
     }
     let off = bs_tld(1, e);
@@ -954,7 +951,7 @@ fn bs_wroom(hd: u64, n: u64) -> u64 {
     let len = BS_HDR + cl + bl;
     let sz = bs_size;
     if sz > BS_FMAX {
-        rt_fatal(70);
+        // the file is full: the block is refused, not stored
         return 0;
     }
     let need = bs_wneed(len);
