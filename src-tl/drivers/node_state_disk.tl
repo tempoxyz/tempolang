@@ -51,7 +51,12 @@
 //   [orphan] (argument 16): 1 draws the run's first mark's hash as 0x5a
 //     repeated (nonce_dump.py's orphan: a live seen entry no ring slot
 //     holds), so its seen read is the one the clean-ring token guards
-//     (node/state_disk3_hot.tl d3h_tokchk); 0 (the default): random.
+//     (node/state_disk3_hot.tl d3h_tokchk); 2 reads, in every nonce op, the
+//     2D nonce nonce_dump.py's argument 2 sets (S_nonces: keccak(1 .
+//     keccak(0x11 * 20 . 0))), a key the tables must leave to the store;
+//     3 the same, noted first as a seen slot (the canary: under the token
+//     the tables then answer it absent, which check mode must catch); 0
+//     (the default): random.
 // Same summary line and exit status as node_state_full.
 // The node/iface.tl seam's results (a state backend, the precompile
 // dispatch): node/iface.tl declares them, and a program that links a
@@ -541,6 +546,34 @@ fn d_nonce_op(step: u64) -> u64 {
         state_sload(n, b + 160, b + 192);
         d_fold(b + 192, 32);
     }
+    if d_norph == 2 || d_norph == 3 {
+        // a 2D nonce of 0x11 * 20 at key 1: keccak(1 . keccak(addr . 0))
+        let k = bufaddr(d_nb) + 384;
+        let z = 0;
+        while z < 8 fuel 8 {
+            store64(k + 8 * z, 0);
+            z = z + 1;
+        }
+        let a = 0;
+        while a < 20 fuel 20 {
+            store8(k + 12 + a, 17);
+            a = a + 1;
+        }
+        st_keccak256(k, 64, b + 320);
+        let z2 = 0;
+        while z2 < 4 fuel 4 {
+            store64(k + 8 * z2, 0);
+            z2 = z2 + 1;
+        }
+        store8(k + 31, 1);
+        st_cp32(k + 32, b + 320);
+        st_keccak256(k, 64, b + 352);
+        if d_norph == 3 {
+            d_seen_note(b + 352);
+        }
+        state_sload(n, b + 352, b + 320);
+        d_fold(b + 320, 32);
+    }
     let m = 1;
     if d_nwrap > 0 {
         m = wadd(wmul(d_nwrap, 5) / 8, 1);
@@ -559,7 +592,7 @@ fn d_nonce_op(step: u64) -> u64 {
         store64(h + 16, d_rand());
         store64(h + 24, d_rand());
         if d_norph == 1 {
-            d_norph = 2;
+            d_norph = 9;
             store64(h, 6510615555426900570);
             store64(h + 8, 6510615555426900570);
             store64(h + 16, 6510615555426900570);
@@ -660,15 +693,26 @@ fn d_block(step: u64) -> u64 {
             store64(w + 32, d_rand() % 64);
         }
         let a = d_op_addr(ai, gi);
+        // (never a random slot of the Nonce precompile while its ring runs:
+        // only check_and_mark writes its storage, and the clean-ring token,
+        // node/state_disk3_hot.tl d3h_tokchk, rests on that)
+        let pw = 1;
+        if d_nonce == 1 && load64(a) == 0x45434e4f4e && load64(a + 8) == 0 {
+            pw = 0;
+        }
         if k < 4 {
             d_word(w, 32);
             store64(w + 24, d_rand() % 3);
-            state_sstore(a, w + 32, w);
+            if pw == 1 {
+                state_sstore(a, w + 32, w);
+            }
         } else if k == 10 || k == 11 {
             if k == 11 {
                 d_word(w, 32);
                 store64(w + 24, d_rand() % 3);
-                state_sstore(a, w + 32, w);
+                if pw == 1 {
+                    state_sstore(a, w + 32, w);
+                }
             }
             state_sload(a, w + 32, w + 64);
             d_fold(w + 64, 32);

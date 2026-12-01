@@ -45,10 +45,16 @@
 // answers a noted seen slot from these tables under a generation word
 // this file's owner publishes (node/state_disk3_rds.tl).
 //
-// The clean-ring token (d3h_tok; docs/engine/disk3.md 9): the "absent"
-// answers for a seen slot the table does not name (d3h_answer1's noted
-// slots; the readers' d3rs_try) assume (P): every live seen entry belongs
-// to a hash some ring slot holds. A state that holds (P) passes it to every
+// The clean-ring token (d3h_tok, d3h_gtok; docs/engine/disk3.md 9): the
+// "absent" answers for a seen slot the table does not name (d3h_answer1's
+// noted slots; the readers' d3rs_try) assume (P): every live seen entry
+// belongs to a hash some ring slot holds. Those answers are only given for
+// keys derived as seen keys: a noted slot is keccak(h . 1) computed from a
+// replay hash h by its noter (node/handler.tl hd_seen_note, admission,
+// x3's candidates), never a slot read by its value alone, so a 2D nonce's
+// slot (S_nonces at slot 0: keccak(key . keccak(addr . 0)), a separate key
+// family under the same owner) is never noted and always goes to the
+// store (tests/node/state_disk3/run.sh's S_nonces case and its canary). A state that holds (P) passes it to every
 // descendant (xe/xe_x3.tl's argument at x3_gclean), but a genesis or a
 // datadir may not hold it (a seen entry no slot holds). The builder checks
 // it, off L, at the finalized view it reads (d3h_tokchk): every live slot
@@ -59,6 +65,22 @@
 // owner once adopted (its descendants hold (P) too). xe's x3 takes it as
 // its clean-genesis token over disk3 (xe/xe_nst_d3.tl xn_gnm).
 // TL_D3H_TOKCAN=1 (tests): the token minted without the check (the canary).
+//
+// The genesis token (d3h_gtok, d3h_gen_anchor): the precompile writes a
+// seen entry only in check_and_mark, which writes ring[ptr] := h and
+// seen[h] together and zeroes seen[old] only when it evicts old from the
+// slot it overwrites; 2D nonces (S_nonces) are a separate key family that
+// never writes seen or ring. So after genesis every seen entry is paired
+// with a ring entry, and (P) holds for every state descending from a
+// genesis that holds no storage under the precompile. The validator tells
+// the backend the block-0 hash it anchored to (node/val_glue.tl
+// vg_anchor0, the hash its chain's blocks commit to, not a file); the
+// token is minted when that hash is a genesis pinned here as holding no
+// such storage (D3H_GCLEAN: read from tests/store/vectors' genesis files,
+// whose state roots tests/store/vectors/state_roots.txt pins and the
+// chains' block 0 commits to; tests/node/state_disk3/gclean.py checks the
+// list against them). Any other genesis gets no genesis token (only the
+// builder's check can mint one there).
 //
 // Exits: 75 a table accessor outside the mapping.
 
@@ -83,6 +105,7 @@ const D3H_B = 417326592;            // all four
 const D3H_M = 417330688;            // and a 4096-byte header (the builder's words)
 const D3H_QMAX = 3565158;           // 85% of the cells: past this the set is not held
 const D3H_TQB = 402653184;          // the token check's table: 8,388,608 cells of V2Q_E (48), in the builder only
+const D3H_TRB = 192000000;          // its values: the ring's, then the keys it does not name (2 * D3H_RB)
 const D3H_TOKTRIES = 4;             // the check's tries when the view moved under it
 
 var d3h_mem: u64;                   // the mapping (shared with the builder), 0 before d3h_init
@@ -147,10 +170,21 @@ var d3h_v: [u8; 32];
 var d3h_hkv: u64;                   // 1: d3h_hk is keccak of d3h_raw2, the slot d3h_answer was last asked
 var d3h_raw2: [u8; 32];
 var d3h_tok: u64;                   // 1: the clean-ring token held (sticky in the owner; the builder's at hdr 48)
+var d3h_gtok: u64;                  // 1: the anchored genesis is one pinned clean (d3h_gen_anchor; not reset by d3h_init)
+// The genesis block hashes pinned as holding no storage under the
+// precompile: presto (mainnet) and moderato (testnet).
+var d3h_gc0: [u8; 64] = "49d7ec7085e77bf5a403d0fcb4cfc42a4084a89dfff60477579c5e09c9e03c54";
+var d3h_gc1: [u8; 64] = "ba49153e6f3996a340f3fe3d69e7c0826b717ae672cb115cf0527cada0b78e9e";
+var d3h_gcan: u64;                  // TL_D3H_GCAN (tests): 1 the genesis token for any genesis (the canary)
 var d3h_tokcan: u64;                // TL_D3H_TOKCAN: 1 (tests) the token without the check
 var d3h_tokun: u64;                 // the check's live slots outside the ring and its seen set (the builder's at hdr 56)
 var d3h_inbld: u64;
-var d3h_tqm: u64;                   // the check's table and ring values (mapped at d3h_init, before any fork and outside the run phase; touched only by the builder, which frees its pages after)
+// The check's table and its values: mapped at d3h_init (before any fork,
+// outside the run phase), touched only by the builder, which punches them
+// after its check; d3h_tokfree punches them again at a build's start, at
+// an adoption and at an off, so a builder that died mid-check leaves
+// nothing resident.
+var d3h_tqm: u64;
 var d3h_trv: u64;                 // 1 in the builder child (the check runs there only)
 var d3h_check: u64;                 // 1 (tests, TL_D3H_CHECK=1): every answer read from the store too; a difference halts (75); 2 in the test builds also a canary (tests/d3_canary.tl d3t_h_noted)
 var d3h_cmp: [u8; 32];
@@ -289,8 +323,12 @@ fn d3h_init() -> u64 {
     }
     if d3h_tqm == 0 {
         d3h_tqm = nd_shm(D3H_TQB);
-        d3h_trv = nd_shm(D3H_RB);
     }
+    if d3h_trv == 0 {
+        d3h_trv = nd_shm(D3H_TRB);
+    }
+    d3h_tok = 0;
+    d3h_tokun = 0;
     d3h_pid = d3_getpid();
     d3h_st = 0;
     if d3h_cap0 == 0 || d3h_cap0 > D3H_CAP0 {
@@ -300,7 +338,62 @@ fn d3h_init() -> u64 {
     return d3rs_init();
 }
 
+// 1 when the clean-ring token is held (the builder's check or the
+// anchored genesis).
+@total fn d3h_tokh() -> u64 {
+    if d3h_tok == 1 || d3h_gtok == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+@total fn d3h_nib(c: u64) -> u64 {
+    if c >= 48 && c <= 57 {
+        return c - 48;
+    }
+    if c >= 97 && c <= 102 {
+        return c - 87;
+    }
+    return 16;
+}
+
+// 1 when the 32 bytes at b are the 64 lowercase hex digits at hx.
+@total @span(b, 32, hx, 64) fn d3h_hexeq(b: u64, hx: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        let hi = d3h_nib(load8(hx + 2 * i));
+        let lo = d3h_nib(load8(hx + 2 * i + 1));
+        if hi > 15 || lo > 15 || load8(b + i) != hi * 16 + lo {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// The validator anchored to genesis hash gen32 (node/state_disk3.tl
+// state_gen_anchored): the genesis token when it is pinned clean.
+@span(gen32, 32) fn d3h_gen_anchor(gen32: u64) -> u64 {
+    if d3h_gcan == 1 || d3h_hexeq(gen32, bufaddr(d3h_gc0)) == 1 || d3h_hexeq(gen32, bufaddr(d3h_gc1)) == 1 {
+        d3h_gtok = 1;
+        d3rs_repub();
+    }
+    return d3h_gtok;
+}
+
+// The token check's pages given back (a builder that died mid-check).
+fn d3h_tokfree() -> u64 {
+    if d3h_tqm != 0 {
+        d3_punch(mpt_sl(d3h_tqm, D3H_TQB, 0, D3H_TQB), D3H_TQB);
+    }
+    if d3h_trv != 0 {
+        d3_punch(mpt_sl(d3h_trv, D3H_TRB, 0, D3H_TRB), D3H_TRB);
+    }
+    return 0;
+}
+
 fn d3h_off(why: u64) -> u64 {
+    d3h_tokfree();
     d3rs_unheld();
     d3h_st = 2;
     d3h_why = why;
@@ -334,11 +427,13 @@ unitless d3h_off "turns the hot lane off and returns 0; off is the verb, not an 
 }
 
 // The token's check (the builder, after its tables: they are not touched).
-// At one view (the reader's advances the same before and after, else again,
-// D3H_TOKTRIES times): every ring index's slot read, then every slot of the
-// precompile that is not a ring slot, the seen slot of a hash the ring holds
-// or the pointer and has a nonzero value counted (store/v2.tl v2q_nun). 1
-// when none, else 0. Its two buffers are freed after (d3_punch).
+// At one view (the reader's view held across both scans; a failed read moves
+// it, and the try runs again, D3H_TOKTRIES times): every ring index's slot
+// read, then every slot of the precompile that is not a ring slot, the seen
+// slot of a hash the ring holds or the pointer collected with its value in
+// that view (store/v2.tl v2q_un: a key a later layer zeroed reads zero) and
+// those with a nonzero value counted. 1 when none, else 0. Its two buffers
+// are freed after (d3_punch).
 fn d3h_tokchk(oh: u64) -> u64 {
     d3h_tokun = 0;
     if d3h_tokcan == 1 {
@@ -348,33 +443,44 @@ fn d3h_tokchk(oh: u64) -> u64 {
         return 0;
     }
     let t = mpt_sl(d3h_tqm, D3H_TQB, 0, D3H_TQB);
-    let rv = mpt_sl(d3h_trv, D3H_RB, 0, D3H_RB);
+    let rv = mpt_sl(d3h_trv, D3H_TRB, 0, D3H_TRB);
     let ok = 0;
     let stop = 0;
     let tr = 0;
     while tr < D3H_TOKTRIES fuel D3H_TOKTRIES {
         tr = tr + 1;
         if stop == 0 {
+            // one view across its two scans: begin keeps it; only a failed
+            // read (sd2r_retry) moves it, which the counts below see
+            sd2r_hold = 1;
             let a0 = wadd(sd2r_agains(), sd2r_n_radv);
             let r = d3h_tokchk1(oh, t, rv);
-            if r == 1 && wadd(sd2r_agains(), sd2r_n_radv) == a0 {
+            sd2r_hold = 0;
+            let moved = 0;
+            if wadd(sd2r_agains(), sd2r_n_radv) != a0 {
+                moved = 1;
+            }
+            if r == 1 && moved == 0 {
                 ok = 1;              // clean, and the view never moved
                 stop = 1;
-            } else if r == 2 {
-                stop = 1;            // refused at this view: no token
+            } else if r == 2 && moved == 0 {
+                stop = 1;            // refused at one view: no token
             } else {
-                pf_zero(t, D3H_TQB); // the view moved or a read failed: again
+                // the view moved or a read failed: again, from empty pages
+                d3_punch(t, D3H_TQB);
+                d3_punch(rv, D3H_TRB);
             }
         }
     }
     d3_punch(t, D3H_TQB);
-    d3_punch(rv, D3H_RB);
+    d3_punch(rv, D3H_TRB);
     return ok;
 }
 
-// One try: 1 clean, 2 not (d3h_tokun slots outside), 0 the view moved or
-// a read failed.
-@span(t, D3H_TQB, rv, D3H_RB) fn d3h_tokchk1(oh: u64, t: u64, rv: u64) -> u64 {
+// One try: 1 clean, 2 not (d3h_tokun live slots outside), 0 a read failed.
+// rv holds the ring's values at [0, D3H_CAP) and the unnamed keys' values
+// at [D3H_CAP, 2 D3H_CAP) (store/v2.tl v2q_un).
+@span(t, D3H_TQB, rv, D3H_TRB) fn d3h_tokchk1(oh: u64, t: u64, rv: u64) -> u64 {
     let raw = bufaddr(d3h_raw);
     let hk = bufaddr(d3h_hk);
     let i = 0;
@@ -386,17 +492,19 @@ fn d3h_tokchk(oh: u64) -> u64 {
         }
         i = i + 1;
     }
-    v2q_nun = 0;
+    v2q_xon = 0;
     if d3h_scant(oh, t, D3H_TQB, rv, D3H_RB) == V2_NONE {
         return 0;
     }
+    // the seen slots of the hashes the ring holds, and the pointer: named
+    // (an index past rv: no value kept)
     i = 0;
     while i < D3H_CAP fuel D3H_CAP {
-        let h = mpt_sl(rv, D3H_RB, 32 * i, 32);
+        let h = mpt_sl(rv, D3H_TRB, 32 * i, 32);
         if v3t_zero(h) == 0 {
             d3h_sslot(h, raw);
             st_keccak256(raw, 32, hk);
-            if v2q_put(t, D3H_TQB, hk, D3H_CAP) == 0 {
+            if v2q_put(t, D3H_TQB, hk, V2_NONE - 1) == 0 {
                 return 0;
             }
         }
@@ -405,15 +513,47 @@ fn d3h_tokchk(oh: u64) -> u64 {
     v3t_z32(raw, 32, 0);
     d3h_put64be(mpt_sl(raw, 32, 24, 8), 3);
     st_keccak256(raw, 32, hk);
-    if v2q_put(t, D3H_TQB, hk, D3H_CAP) == 0 {
+    if v2q_put(t, D3H_TQB, hk, V2_NONE - 1) == 0 {
         return 0;
     }
-    v2q_nun = 0;
-    if d3h_scant(oh, t, D3H_TQB, rv, D3H_RB) == V2_NONE {
+    // every other key, put when first met, its value in the view kept
+    pf_zero(mpt_sl(rv, D3H_TRB, D3H_RB, D3H_RB), D3H_RB);
+    v2q_xon = 1;
+    v2q_x0 = D3H_CAP;
+    v2q_xn = 0;
+    v2q_xmax = D3H_CAP;
+    let n = d3h_scant(oh, t, D3H_TQB, rv, D3H_TRB);
+    v2q_xon = 0;
+    if n == V2_NONE {
         return 0;
     }
-    d3h_tokun = v2q_nun;
-    if v2q_nun != 0 {
+    // the layers a held view reads may still grow (finalized blocks
+    // appended after scan 1): a key scan 2 met that is the seen slot of a
+    // hash the ring holds as scan 2 read it is the ring's, not outside it
+    // (a block writes ring[ptr] and seen[h] in one layer)
+    i = 0;
+    while i < D3H_CAP fuel D3H_CAP {
+        let h2 = mpt_sl(rv, D3H_TRB, 32 * i, 32);
+        if v3t_zero(h2) == 0 {
+            d3h_sslot(h2, raw);
+            st_keccak256(raw, 32, hk);
+            let j = v2q_get(t, D3H_TQB, hk);
+            if j != V2_NONE && j >= D3H_CAP && j < wadd(D3H_CAP, v2q_xn) && j < 2 * D3H_CAP {
+                v3t_z32(mpt_sl(rv, D3H_TRB, 32 * j, 32), 32, 0);
+            }
+        }
+        i = i + 1;
+    }
+    let un = v2q_nun;
+    let x = 0;
+    while x < v2q_xn && x < D3H_CAP fuel D3H_CAP {
+        if v3t_zero(mpt_sl(rv, D3H_TRB, 32 * (D3H_CAP + x), 32)) == 0 {
+            un = wadd(un, 1);
+        }
+        x = x + 1;
+    }
+    d3h_tokun = un;
+    if un != 0 {
         return 2;
     }
     return 1;
@@ -541,6 +681,7 @@ fn d3h_start() -> u64 {
     d3h_track0();
     d3rs_unheld();
     d3h_zero();
+    d3h_tokfree();
     d3rs_repub();
     flush();
     let me = d3_getpid();
@@ -564,6 +705,8 @@ fn d3h_adopt() -> u64 {
     let h = d3h_hdr();
     v2e_release(d3h_slot);
     d3h_slot = 0;
+    // the check's pages, whatever the builder left (it punches them itself)
+    d3h_tokfree();
     if pf_r64(h, 64, 0) != 1 {
         return d3h_off(10);
     }
@@ -840,7 +983,7 @@ var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
         d3h_ha = wadd(d3h_ha, 1);
         return 2;
     }
-    if d3h_tok == 1 && d3h_noted(slot32) == 1 {
+    if d3h_tokh() == 1 && d3h_noted(slot32) == 1 {
         v3t_z32(out32, 32, 0);
         d3h_ha = wadd(d3h_ha, 1);
         d3h_hn = wadd(d3h_hn, 1);
@@ -1917,9 +2060,11 @@ fn d3h_log(n: u64) -> u64 {
     d3h_puts(bufaddr(d3h_m13), 16);
     put_num(d3h_n_rhint);
     d3h_puts(bufaddr(d3h_m14), 16);
-    put_num(d3h_tok);
+    put_num(d3h_tokh());
     put(32);
     put_num(d3h_tokun);
+    put(32);
+    put_num(d3h_gtok);
     if d3h_st == 2 {
         d3h_puts(bufaddr(d3h_m6), 16);
         put_num(d3h_why);

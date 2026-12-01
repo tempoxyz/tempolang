@@ -973,8 +973,41 @@ else bad "nonce orphan seen entry: exit full=$rf disk3=$rh: $nl"; fi
 cp --sparse=always "$W/o.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
 rh=0
 TL_D3H_WAIT=1 TL_V3_RT_MIB=32 TL_D3H_CHECK=1 TL_D3H_TOKCAN=1 "$W/s3" "$NS" 5 0 16 "$W/i.v2" $OA < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
-if [ "$rh" = 75 ]; then ok "nonce token canary (minted without the check over an orphan seen entry) caught: exit 75"
+if [ "$rh" = 75 ] && grep -q '^state_disk3: nonce answer differs' "$W/h.out"; then ok "nonce token canary (minted without the check over an orphan seen entry) caught: $(grep -m1 '^state_disk3: nonce answer differs' "$W/h.out")"
 else bad "nonce token canary not caught: exit $rh"; fi
+# S_nonces (2D nonces: slot 0's mapping, a key family the tables never
+# answer): a dump with a 2D nonce (nonce_dump.py's argument 2), the token
+# held (TL_D3H_TOKCAN=1: the builder's check would refuse it over that
+# slot) and every nonce op reading that 2D nonce (the driver's argument 16
+# = 2): its read goes to the store, every answer the store's, alike with
+# full. Canary: the same slot noted as a seen slot first (argument 16 = 3),
+# so the tables answer it absent under the token: caught (75).
+cp "$W/d1.bin" "$W/d4.bin"
+python3 -I tests/node/state_disk3/nonce_dump.py "$W/d4.bin" 400 3 1 0 2
+rm -rf "$W/n.v2" "$W/n.v2.wal"
+TL_V2_BUCKET=16 "$W/dt2" import "$W/n.v2" "$W/d4.bin" < "$W/g.lines" > /dev/null
+rf=0; rh=0
+"$W/sf" "$NS" 5 0 16 "$W/d4.bin" 1 1 400 0 0 0 0 0 0 0 2 < "$W/g.lines" > "$W/f.out" || rf=$?
+cp --sparse=always "$W/n.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+TL_D3H_TOKCAN=1 TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" 5 0 16 "$W/i.v2" 1 1 400 0 0 0 0 0 0 0 2 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+if [ "$rf/$rh" = 0/0 ] && grep '^state_disk3: nonce ring ' "$W/h.out" | tail -n 1 | grep -q ' token 1 '; then cmp_runs "nonce S_nonces key under the token: from the store" "$W/f.out" "$W/h.out"
+else bad "nonce S_nonces key under the token: exit full=$rf disk3=$rh"; fi
+cp --sparse=always "$W/n.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rh=0
+TL_D3H_TOKCAN=1 TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" 5 0 16 "$W/i.v2" 1 1 400 0 0 0 0 0 0 0 3 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+if [ "$rh" = 75 ] && grep -q '^state_disk3: nonce answer differs' "$W/h.out"; then ok "nonce S_nonces canary (noted as a seen slot under the token) caught: $(grep -m1 '^state_disk3: nonce answer differs' "$W/h.out")"
+else bad "nonce S_nonces canary not caught: exit $rh"; fi
+# the genesis token's pins (node/state_disk3_hot.tl D3H_GCLEAN): each
+# pinned chain's genesis file holds no storage under the precompile
+if python3 -I tests/node/state_disk3/gclean.py; then ok "genesis token pins: no nonce-precompile storage in their genesis"; else bad "genesis token pins"; fi
+# the token minted while blocks run (seed 1, a 1 MiB budget, no
+# TL_D3H_WAIT: the builder checks while the workload commits; its view held
+# across the check's two scans)
+cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rh=0
+TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" 1 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+if [ "$rh" = 0 ] && grep '^state_disk3: nonce ring ' "$W/h.out" | tail -n 1 | grep -q ' token 1 0'; then ok "nonce clean-ring token minted while blocks run"
+else bad "nonce clean-ring token while blocks run: exit $rh: $(grep '^state_disk3: nonce ring ' "$W/h.out" | tail -n 1)"; fi
 # and with destroys of the precompile among the workload's (no chain makes
 # one): a committed one drops the tables (off 12), alike before and after
 destroy_runs 2 4
@@ -1013,16 +1046,17 @@ for s in 1 5; do
   m=1; ex=""; [ "$s" = 5 ] && { m=2; ex=TL_D3H_WAIT=1; }
   rds_run "$s" "$m" "$ex"
   l=$(grep '^state_disk3: rd seen answered ' "$W/h.out" | tail -n 1)
-  # "... answered A named N fell back gen/epoch/unheld G E U checked/unchecked C K"
-  v=$(echo "$l" | sed -n 's/.* answered \([0-9]*\) named \([0-9]*\) fell back gen\/epoch\/unheld \([0-9]*\) \([0-9]*\) \([0-9]*\) checked\/unchecked \([0-9]*\) \([0-9]*\)/\1 \2 \3 \4 \5 \6 \7/p')
-  set -- ${v:-x x x x x x x}
+  # "... answered A named N fell back gen/epoch/unheld/untok G E U T checked/unchecked C K"
+  # (T: not named and no clean-ring token, node/state_disk3_hot.tl d3h_tok)
+  v=$(echo "$l" | sed -n 's/.* answered \([0-9]*\) named \([0-9]*\) fell back gen\/epoch\/unheld\/untok \([0-9]*\) \([0-9]*\) \([0-9]*\) \([0-9]*\) checked\/unchecked \([0-9]*\) \([0-9]*\)/\1 \2 \3 \4 \5 \7 \8 \6/p')
+  set -- ${v:-x x x x x x x x}
   o=$(grep '^state_disk3: rd seen oracle checked' "$W/h.out" | tail -n 1)
   # the oracle reached: "... checked <c> repinned <r> older <naps>", c + r > 0
   orc=$(echo "$o" | sed -n 's/.* checked \([0-9]*\) repinned \([0-9]*\) .*/\1 + \2/p')
   orc=$((${orc:-0}))
   if [ "$rf/$rh" != 0/0 ] || [ "$1" = x ] || grep -q 'differs' "$W/h.out" || [ "$6" -lt 1 ] || [ -z "$o" ] || [ "$orc" -lt 1 ]; then
     bad "split seen answers seed $s: exit full=$rf disk3=$rh: [$l] [$o] $(grep -m1 differs "$W/h.out" || :)"
-  else cmp_runs "split seen answers seed $s ($1 answered, $2 named, $6 equal to the store, $7 not compared; fell back: $3 generation, $4 re-pinned, $5 not held; ${o#state_disk3: rd seen })" "$W/f.out" "$W/h.out"; fi
+  else cmp_runs "split seen answers seed $s ($1 answered, $2 named, $6 equal to the store, $7 not compared; fell back: $3 generation, $4 re-pinned, $5 not held, $8 no token; ${o#state_disk3: rd seen })" "$W/f.out" "$W/h.out"; fi
 done
 rds_run 1 1 TL_D3H_CHECK=2
 if grep -q '^state_disk3: rd seen answer differs' "$W/h.out"; then ok "split seen canary (TL_D3H_CHECK=2: generation and held ignored) caught: $(grep -m1 '^state_disk3: rd seen answer differs' "$W/h.out")"
@@ -1033,6 +1067,22 @@ for s in 1 3; do
   if grep -q '^state_disk3: rd seen oracle differs' "$W/h.out"; then caught="$caught $s: $(grep -m1 '^state_disk3: rd seen oracle differs' "$W/h.out")"; else missed="$missed $s"; fi
 done
 [ -z "$missed" ] && ok "split seen canary (epoch bound ignored) caught in seed$caught" || bad "split seen canary (epoch bound ignored) not caught in seed$missed"
+# the reader without the clean-ring token (node/state_disk3_rds.tl d3rs_try):
+# over the orphan dump (part b's token cases above) the split mempool
+# process reads every seen slot the table does not name from the store
+# (untok > 0), every answer the store's, the run alike
+if [ -f "$W/o.v2" ]; then
+  rf=0
+  "$W/sf" "$NS" 1 0 16 "$W/d3.bin" 1 1 400 < "$W/g.lines" > "$W/f.out" || rf=$?
+  cp --sparse=always "$W/o.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+  rh=0
+  TL_SPLITVAL=1 TL_D3RS_T=1 TL_D3R_SEEN=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 TL_D3H_WAIT=1 "$W/s3" "$NS" 1 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+  rds_wait
+  l=$(grep '^state_disk3: rd seen answered ' "$W/h.out" | tail -n 1)
+  ut=$(echo "$l" | sed -n 's/.* gen\/epoch\/unheld\/untok [0-9]* [0-9]* [0-9]* \([0-9]*\) .*/\1/p')
+  if [ "$rf/$rh" = 0/0 ] && [ "${ut:-0}" -ge 1 ] && ! grep -q 'differs' "$W/h.out"; then cmp_runs "split seen answers with no token ($ut read from the store)" "$W/f.out" "$W/h.out"
+  else bad "split seen answers with no token: exit full=$rf disk3=$rh: [$l]"; fi
+fi
 # the stager (TL_D3_STX=1 with r3's forked workers, node/state_disk3_stx.tl):
 # a forked process owns the store and stages and finalizes every committed
 # block the validator hands it; the validator reads the store at a view that

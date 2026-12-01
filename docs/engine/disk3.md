@@ -796,6 +796,43 @@ holds a ring that came round (nonce_dump.py), the workload's check_and_mark (the
 argument) and a 1 MiB budget: alike with the check mode on and ring and seen answers given, and alike
 with destroys of the precompile.
 
+**The clean-ring token** (`d3h_tok`, `d3h_tokchk`). The tables answer a seen slot they do not name as
+absent (`d3h_answer1`'s noted slots; the split mempool process's `d3rs_try`) only on (P): every live seen
+entry belongs to a hash some ring slot holds. A state that holds (P) passes it to every descendant (the
+precompile's insert writes ring[ptr] and seen[h] together, and seen[old] goes to zero only when its slot is
+evicted: xe/xe_x3.tl's argument at `x3_gclean`), but a genesis or datadir need not. The builder checks it
+after its tables, off L, at one view (`sd2r_hold` keeps the reader's view across the check's two scans; a
+failed read moves it and the try runs again, at most 4 times): it reads every ring index, then scans the
+precompile's slots with every ring slot, the seen slot of every hash the ring holds and the pointer named,
+collecting every other key with its value in that view (store/v2.tl `v2q_un`), and mints the token when no
+such key is live. Its words are the builder's header 48 (the token) and 56 (the live keys outside), adopted
+sticky (an owner's rebuild keeps it; its descendants hold (P) too), and the readers' word 32. Without the
+token those slots go to the store (counted: the nonce line's "token T N", the reader's "untok"). Over disk3
+xe takes it as x3's clean-genesis token (xe/xe_nst_d3.tl `xn_gnm`, minted late by xe/xe_x3r.tl when the
+first epoch tried before the builder finished). Its buffers (a 400 MB table and 192 MB of values, shared
+and unreserved) are mapped at `d3h_init` and punched after the check, at a build's start, at an adoption
+and at an off. TL_D3H_TOKCAN=1 (tests) mints the token without the check. A chain whose precompile holds
+2D nonces (slot 0's mapping, which shares the owner) gets no token from the check: their keys cannot be told from an
+orphan seen entry's by their hashes.
+
+**The genesis token** (`d3h_gtok`, `d3h_gen_anchor`). The invariant: the precompile writes a seen entry only in
+check_and_mark, which writes ring[ptr] := h and seen[h] together and zeroes seen[old] only when it evicts old
+from the slot it overwrites; 2D nonces (S_nonces, slot 0's mapping) are a separate key family that never writes a
+seen or ring slot. So after genesis every seen entry is paired with a ring entry, and (P) holds in every state
+that descends from a genesis holding no storage under the precompile, 2D nonces or not. The validator tells the
+backend the block-0 hash it anchored to (node/val_glue.tl `vg_anchor0` -> `state_gen_anchored`: the hash its
+chain commits to, not a file), and the token is minted when that hash is pinned clean: presto's (0x49d7ec70...)
+and moderato's (0xba49153e...), whose genesis files in tests/store/vectors hold no such storage
+(tests/node/state_disk3/gclean.py checks the pins against them). Any other genesis gets no genesis token.
+The absent answers stay limited to keys derived as seen keys: a noted slot is keccak(h . 1) computed by its noter
+from a replay hash (`hd_seen_note`, admission, x3's candidates), so an S_nonces key is never noted and always
+goes to the store. Measured: 2D nonces were 195 of 7,216 transactions in moderato's last 2,000 blocks and 140 of
+1,332 on mainnet's (2026-12-01), which is why the builder's check alone never mints on those chains. Tests: a
+dump with a 2D nonce read in every nonce op under the token goes to the store, alike with full; the canary that
+notes it as a seen slot is caught (75); TL_D3H_GCAN=1 (tests) mints the genesis token for any genesis. tests/node/state_disk3/run.sh part b: the token held on a clean ring
+and minted while blocks run; a dump with a live seen entry no ring slot holds (nonce_dump.py's orphan)
+gets none, every answer the store's and the run alike, with the split reader too; the canary caught.
+
 **The feeder: ring[ptr] and seen[ring[ptr]] resident before the block reads them** (`d3hf_*`). Answering
 them as misses cost the validator, per transaction, two misses of the table, four keccaks (each slot's
 hashed key to probe v2q, ring[ptr]'s raw slot to recognise it, seen[old]'s raw slot), three v2q probes

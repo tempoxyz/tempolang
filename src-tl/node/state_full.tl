@@ -235,6 +235,12 @@ fn prestate_reset() -> u64 {
     return 0;
 }
 
+// The genesis hash the validator anchored to (node/val_glue.tl vg_anchor0):
+// nothing here (this backend checks the genesis it seals itself, sf_gnm).
+@span(gen32, 32) fn state_gen_anchored(gen32: u64) -> u64 {
+    return 0;
+}
+
 // The NonceManager's storage in the genesis state as sealed above (the
 // alloc and its state files: the state block 1 runs on, which every later
 // state of this process descends from by blocks; after the seal no

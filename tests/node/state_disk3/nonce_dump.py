@@ -7,7 +7,8 @@ START > 0 puts h_i at ring[(START + i) mod 3,000,000] and the pointer at
 START: the ring's own wrap within reach (START near 3,000,000).
 ORPHAN 1 (argument 6) also sets seen[0x5a * 32], a live seen entry no ring
 slot holds (the clean-ring token's test: node/state_disk3_hot.tl
-d3h_tokchk must refuse the token).
+d3h_tokchk must refuse the token); 2 instead sets a 2D nonce,
+nonces[0x11 * 20][1] = 7 (S_nonces at slot 0: keccak(1 . keccak(addr . 0))).
 
   nonce_dump.py OUT K [SEED [JOBS [START]]]   (appends to OUT; JOBS processes hash)
 """
@@ -81,6 +82,9 @@ def main():
         pairs.append((ks[i][1], (100 + i).to_bytes(32, "big")))
     if start > 0:
         pairs.append(((3).to_bytes(32, "big"), start.to_bytes(32, "big")))
+    if len(sys.argv) > 6 and sys.argv[6] == "2":
+        inner = keccak256(bytes(12) + bytes([0x11]) * 20 + bytes(32))
+        pairs.append((keccak256((1).to_bytes(32, "big") + inner), (7).to_bytes(32, "big")))
     if len(sys.argv) > 6 and sys.argv[6] == "1":
         pairs.append((keccak256(bytes([0x5a]) * 32 + (1).to_bytes(32, "big")), (10 ** 9).to_bytes(32, "big")))
     with open(out, "ab") as f:

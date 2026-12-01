@@ -953,6 +953,9 @@ fn vg_anchor0(gen: u64, n: u64) -> u64 {
         nfin_learn(ep_hx(hn), hn);
     }
     mem_copy(gen, bufaddr(vt_tip), 32);
+    // the state backend learns the genesis it is anchored to (disk3's
+    // clean-ring token, node/state_disk3_hot.tl d3h_gen_anchor)
+    state_gen_anchored(bufaddr(vt_tip));
     // block 0 for the devp2p peers (node_dw_block)
     if n <= VG_GEN_MAX {
         vg_gen_raw = nd_alloc(n);

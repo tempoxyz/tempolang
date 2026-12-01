@@ -107,7 +107,7 @@ var d3rs_n_nck: u64;                // check mode: the view moved on, not compar
 var d3rs_key: [u8; 16] = "TL_D3R_SEEN=";
 var d3rs_m0: [u8; 32] = "state_disk3: rd seen answered ";
 var d3rs_m1: [u8; 16] = " named ";
-var d3rs_m2: [u8; 32] = " fell back gen/epoch/unheld ";
+var d3rs_m2: [u8; 48] = " fell back gen/epoch/unheld/untok ";
 var d3rs_m3: [u8; 32] = " checked/unchecked ";
 var d3rs_m4: [u8; 48] = "state_disk3: rd seen answer differs ";
 
@@ -131,7 +131,7 @@ fn d3rs_repub() -> u64 {
         return 0;
     }
     let p = d3rs_hd();
-    pf_w64(p, 64, 32, d3h_tok);
+    pf_w64(p, 64, 32, d3h_tokh());
     pf_w64(p, 64, 24, d3h_p0);
     pf_w64(p, 64, 16, v3t_epoch);
     pf_w64(p, 64, 8, d3rs_h);
@@ -172,7 +172,7 @@ fn d3rs_held() -> u64 {
     }
     d3rs_h = 1;
     let p = d3rs_hd();
-    pf_w64(p, 64, 32, d3h_tok);
+    pf_w64(p, 64, 32, d3h_tokh());
     pf_w64(p, 64, 24, d3h_p0);
     pf_w64(p, 64, 16, v3t_epoch);
     pf_w64(p, 64, 8, 1);
@@ -289,6 +289,8 @@ fn d3rs_g0(nt: u64) -> u64 {
     if j != V2_NONE && j < D3H_CAP {
         v3t_cp32(v, 32, 0, d3h_svv(j), 32, 0);
     } else if pf_r64(p, 64, 32) != 1 && cg == 0 {
+        // (the canary cg ignores every published word, the token's too: it
+        // reads the builder's half-built tables, which the check must catch)
         // not named, and no clean-ring token: absent is not known (the store)
         d3rs_n_untok = wadd(d3rs_n_untok, 1);
         return 0;
@@ -373,7 +375,7 @@ fn d3rs_log() -> u64 {
     put_num(d3rs_n_ans);
     d3h_puts(bufaddr(d3rs_m1), 16);
     put_num(d3rs_n_named);
-    d3h_puts(bufaddr(d3rs_m2), 32);
+    d3h_puts(bufaddr(d3rs_m2), 48);
     put_num(d3rs_n_gen);
     put(32);
     put_num(d3rs_n_ep);

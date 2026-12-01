@@ -174,6 +174,7 @@ var d3_shk: [u8; 16] = "TL_D3_SHINT=";
 var d3_sdk: [u8; 16] = "TL_V3_RT_SEED=";
 var d3_fdk: [u8; 16] = "TL_D3H_FEED=";
 var d3_tck: [u8; 16] = "TL_D3H_TOKCAN=";
+var d3_gck: [u8; 16] = "TL_D3H_GCAN=";
 var d3_fkk: [u8; 16] = "TL_D3HF_KEEP=";
 var d3_cfk: [u8; 16] = "TL_D3_CFUSE=";
 var d3_dwk: [u8; 16] = "TL_D3H_WAIT=";
@@ -2327,6 +2328,12 @@ fn prestate_bloat_begin() -> u64 {
 }
 
 // The state root block 0's header carries.
+// The genesis hash the validator anchored to (node/val_glue.tl vg_anchor0):
+// the nonce tables' genesis token (node/state_disk3_hot.tl d3h_gen_anchor).
+@span(gen32, 32) fn state_gen_anchored(gen32: u64) -> u64 {
+    return d3h_gen_anchor(gen32);
+}
+
 @span(out32, 32) fn state_genesis_root(out32: u64) -> u64 {
     d3_init();
     if d3_al_on == 1 {
@@ -2371,6 +2378,7 @@ fn sb_store_load(path: u64) -> u64 {
     d3h_check = d3_env_num(bufaddr(d3_hck), 13, 0, 0);
     // the clean-ring token's canary (node/state_disk3_hot.tl d3h_tokchk)
     d3h_tokcan = d3_env_num(bufaddr(d3_tck), 14, 0, 0);
+    d3h_gcan = d3_env_num(bufaddr(d3_gck), 12, 0, 0);
     // the test builds' canaries (tests/d3_canary.tl d3t_h_*)
     d3t_h_env();
     // the nonce feeder (node/state_disk3_hot.tl d3hf_*; TL_D3H_FEED=0: off)

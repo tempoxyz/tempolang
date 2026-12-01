@@ -122,7 +122,7 @@ fn xn_gnm() -> u64 {
     if d3h_st == 3 && d3h_me() == 1 {
         d3h_poll(0);
     }
-    if d3h_tok == 1 && d3h_me() == 1 {
+    if d3h_tokh() == 1 && d3h_me() == 1 {
         return 1;
     }
     return 0;
