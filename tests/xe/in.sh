@@ -39,7 +39,9 @@
 # usage: bash tests/xe/in.sh   env: VAL (an xe validator ELF), REF (a
 #        STATE_FILES=full one; both built when unset), N (40), NG (30), W (work dir),
 #        XE_ENV (more environment for the xe validator: TL_XE_ADM_PROC=0
-#        keeps admission in the consensus process), IN_SEEN_SB (1: the xe
+#        keeps admission in the consensus process), XE3_ENV (the same for
+#        the TL_XE=3 run: TL_XE_SHARD=2 runs its hot segments on the shards,
+#        reading admission's records in place), IN_SEEN_SB (1: the xe
 #        run's admission process keeps its seen cache in that many buckets
 #        of 3 cells, so the included transactions' cells are overwritten
 #        and the repeats after inclusion must reach today's path; the xe3
@@ -94,7 +96,7 @@ run xe "$VAL" "1 2" "TL_XE_SRC=1 TL_XE_SEEN_SB=${IN_SEEN_SB:-1}${XE_ENV:+ $XE_EN
 run full "$REF" 1
 # the same calls through TL_XE=3's kernel (the scoreboard mode: it trusts
 # the admitted records' gas and columns) with r3's roots (TL_FULL_R3=1)
-run xe3 "$VAL" "1 2" "TL_XE_SRC=1 TL_XE=3 TL_FULL_R3=1"
+run xe3 "$VAL" "1 2" "TL_XE_SRC=1 TL_XE=3 TL_FULL_R3=1${XE3_ENV:+ $XE3_ENV}"
 grep -q 'REF imported its rpc chain' "$W/xe.log" && echo "xe_in: xe: $(grep -o 'REF imported its rpc chain[^(]*' "$W/xe.log" | head -1): ok" || { echo "xe_in: FAIL xe: REF did not import its chain"; fail=1; }
 a1=$W/xe/lone.ans; a0=$W/full/lone.ans
 n1=$(wc -l < "$a1" 2> /dev/null || echo 0); n0=$(wc -l < "$a0" 2> /dev/null || echo 0)
@@ -226,6 +228,14 @@ fi
 # answers the full run's (by class where a block's timing decides them),
 # every admitted transaction landed
 grep -q 'REF imported its rpc chain.*all_ok' "$W/xe3.log" && echo "xe_in: xe3: $(grep -o 'REF imported its rpc chain[^(]*' "$W/xe3.log" | head -1): ok" || { echo "xe_in: FAIL xe3 (TL_XE=3): REF did not import its chain: $(grep '^FAIL' "$W/xe3.log" | head -2 | tr '\n' ' ')"; fail=1; }
+# XE3_ENV with TL_XE_SHARD: the hot segments ran on the shards (their XP
+# lines' xsh_tx), reading admission's records in place (xe_shard.tl xsd_dir)
+case "${XE3_ENV:-}" in
+  *TL_XE_SHARD=*)
+    sx=$(grep -h '^XP ' "$W/xe3/lone.out" 2> /dev/null | tr ' ' '\n' | sed -n 's/^xsh_tx=//p' | awk '{ n += $1 } END { print n + 0 }')
+    sl=$(grep -h '^xe_shard: ' "$W/xe3/lone.out" 2> /dev/null | head -1)
+    if [ "$sx" -gt 0 ]; then echo "xe_in: xe3: the shards ran $sx hot transactions ($sl): ok"; else echo "xe_in: FAIL xe3: XE3_ENV=$XE3_ENV, yet the shards ran nothing (xsh_tx=$sx)"; fail=1; fi ;;
+esac
 a3=$W/xe3/lone.ans
 : > "$W/amb3"
 for id in $(cat "$W/xe3/lone.dups" 2> /dev/null); do
