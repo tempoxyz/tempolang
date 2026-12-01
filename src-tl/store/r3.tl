@@ -7128,8 +7128,9 @@ var r3_pl_w: [u64; 16];      // the worker of each child
         r3_r = 1;
     }
     r3_flush_ops = flush_ops;
-    if r3_ahset == 0 {
-        r3_ahk = R3_AHK;
+    r3_ahk = R3_AHK;
+    if r3_ahcfg != 0 {
+        r3_ahk = r3_ahcfg - 1;
     }
     if r3_spin == 0 {
         r3_spin = 20000;
@@ -7208,8 +7209,9 @@ var r3_pl_w: [u64; 16];      // the worker of each child
     r3_r = r;
     r3_inline = 0;
     r3_flush_ops = flush_ops;
-    if r3_ahset == 0 {
-        r3_ahk = R3_AHK;
+    r3_ahk = R3_AHK;
+    if r3_ahcfg != 0 {
+        r3_ahk = r3_ahcfg - 1;
     }
     if r3_spin == 0 {
         r3_spin = 20000;
@@ -7312,13 +7314,12 @@ var r3_rf_st: u64;         // its wait status (exit code << 8, or the signal)
 // close (0: none wait; tests vary it).
 @total fn r3_config_ahead(k: u64) -> u64 {
     if k <= 64 {
-        r3_ahk = k;
-        r3_ahset = 1;
+        r3_ahcfg = k + 1;
     }
     return 0;
 }
 
-var r3_ahset: u64;
+var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
 
 // Hot-leaf deferral on (default) or off (off 1).
 @total fn r3_config_hot(off: u64) -> u64 {
