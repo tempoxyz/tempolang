@@ -25,10 +25,10 @@ Of tempo's 47 runtime checks, as their specs state them:
 
 | Status | Checks |
 |---|---|
-| proved for every op (spec-level) | TEMPO-TIP20-SUPPLY-CAP (tip20, tip20_core, tip20_node), TEMPO-TIP20-BALANCE-SUM (as ==, stronger than the check's <=), TEMPO-ACCOUNT-COMMITMENT-KEPT (configurable_once) |
-| proved in a weaker or summed form | TEMPO-FEE5 and TEMPO-FEE5-STEP (summed over tokens, as an equality and per op exactly), TEMPO-AMM14 (summed over pools, without the 1000 margin), TEMPO-DEX10 (internal and escrow totals, no holdings cell in the spec) |
+| proved for every op (spec-level) | TEMPO-TIP20-SUPPLY-CAP (tip20, tip20_core, tip20_node), TEMPO-TIP20-BALANCE-SUM (as ==, stronger than the check's <=), TEMPO-ACCOUNT-COMMITMENT-KEPT (configurable_once), TEMPO-FEE5 (fees.tl, per token as an equality; Invariants/Fees/Custody.lean), TEMPO-FEE5-STEP (fees.tl, per token, given the driver's exact is_fee_manager flag) |
+| proved in a weaker or summed form | TEMPO-AMM14 (per pool on fees.tl and fee_manager_node.tl, without the 1000 margin), TEMPO-AMM30 (only its u128 reserve range: fee_manager_node.tl both reserves, fees.tl the validator reserve), TEMPO-DEX10 (internal and escrow totals, no holdings cell in the spec) |
 | proved as per-op contracts (ledger part; the transient words are state, their seeding from the transaction is level c) | TEMPO-ACCOUNT-COMMITMENT-BY-SELF, UPDATE-QUORUM, UPDATE-VERSION (the version; the salt is not ledger state), UPGRADE-ROOT, UPGRADE-FRESH, UPGRADE-CONFIG (version 1; the hash is not ledger state) |
-| level (a) or (b), not proved in Lean | ROLE-AUTHZ, AMM2, AMM3, AMM4, AMM5, AMM30, AMM-EXIT, DEX10-STEP, GRANT-AUTHORITY (per-op ensures and keyed forms; check.tl proves the stated clauses) |
+| level (a) or (b), not proved in Lean | ROLE-AUTHZ, AMM2, AMM3, AMM4, AMM5, AMM30's pool shape, AMM-EXIT, DEX10-STEP, GRANT-AUTHORITY (per-op ensures and keyed forms; check.tl proves the stated clauses) |
 | proved per op and over whole runs of the spec (lean/Invariants/Keychain/) | KEYCHAIN-REVOKED-KEY-SPENDS (revoked_once, revoke_permanent), KEYCHAIN-EXPIRED-KEY-SPENDS (expired_never_spends), KEYCHAIN-SPEND-LIMIT per op (xfer_ok, approve_ok: non-periodic exact, periodic within remaining or max; the block sum is level c), and max_u128_row for every op and run (Limits.lean) |
 | level (c): node behaviour | TRANSFER-EVENTS, CLAIM-AUTHORITY, BLOCK-GAS-MONOTONIC and the remaining TEMPO-ACCOUNT-* checks |
 
@@ -54,7 +54,7 @@ Headline theorems (Invariants/Headline.lean), in plain terms:
 | `Invariants.nonce_nonce_mono` | no nonce.tl op lowers any nonces[a][k] | nonce.tl nonce_mono |
 | `Invariants.tip20_nonce_mono` | no tip20.tl op lowers any permit_nonces[a] | tip20.tl nonce_mono |
 
-All invariant theorems (60, plus the 4 headline ones; the three in Invariants/Typed.lean assume the arguments fit their parameters' types, as the node's decoding guarantees):
+All invariant theorems (113, plus the 4 headline ones; the three in Invariants/Typed.lean assume the arguments fit their parameters' types, as the node's decoding guarantees):
 
 | Theorem | Spec | Clause | What / catalogue |
 |---|---|---|---|
@@ -76,6 +76,24 @@ All invariant theorems (60, plus the 4 headline ones; the three in Invariants/Ty
 | `Invariants.fees_lp` | examples/fees.tl | invariant lp | TEMPO-AMM14 (summed over pools, without the MIN_LIQUIDITY margin) |
 | `Invariants.fees_token_supply_cells` | examples/fees.tl | cells of token_supply | no fee manager op mints or burns |
 | `Invariants.fee_manager_node_lp` | examples/precompiles/fee_manager_node.tl | invariant lp | TEMPO-AMM14 (summed over pools, without the MIN_LIQUIDITY margin) |
+| `Invariants.Fees.fees_escrow_conservation_per_token` | examples/fees.tl | invariant solvent, per token, per op exact | TEMPO-FEE5-STEP: every op changes fm_balance[t] by exactly the change of t's reserves, collected fees and escrow, for every token t, from any state |
+| `Invariants.Fees.fees_solvent_per_token` | examples/fees.tl | invariant solvent, per token | TEMPO-FEE5 per token, as an equality, kept by every op |
+| `Invariants.Fees.fees_custody` | examples/fees.tl | invariant solvent, per token | TEMPO-FEE5 as crates/invariants states it: balanceOf(fee manager) covers reserves and collected fees per token |
+| `Invariants.Fees.fees_moves_per_token` | examples/fees.tl | invariant moves, per token, per op exact | no op mints or burns any token |
+| `Invariants.Fees.fees_lp_per_pool` | examples/fees.tl | invariant lp, per pool, per op | TEMPO-AMM14 per pool, without the MIN_LIQUIDITY margin: no op raises Σ lp_balance[p] - lp_supply[p] |
+| `Invariants.Fees.fees_lp_per_pool_kept` | examples/fees.tl | invariant lp, per pool | TEMPO-AMM14 per pool, without the margin, kept by every op |
+| `Invariants.Fees.fees_surplus_mono` | examples/fees.tl | cells of balance[t][FEE_MANAGER] | nothing spends the fee manager's surplus (given is_fee_manager[FEE_MANAGER]) |
+| `Invariants.Fees.fees_custody_step` | examples/fees.tl | step, per token | TEMPO-FEE5-STEP per token, escrow counted as owed |
+| `Invariants.Fees.fees_custody_step_rust` | examples/fees.tl | step, per token | TEMPO-FEE5-STEP in crates/invariants' terms, for ops that leave the token's escrow as it was |
+| `Invariants.Fees.fees_reserve_validator_u128` | examples/fees.tl | reserve_validator <= max_u128 (unstated in fees.tl) | TEMPO-AMM30's reserve range, validator side; the user side is open (see Fees/Reserves.lean) |
+| `Invariants.Fees.fee_manager_node_pool_u128` | examples/precompiles/fee_manager_node.tl | invariants pool_user_u128[k], pool_validator_u128[k] | TEMPO-AMM30's reserve range |
+| `Invariants.Fees.fee_manager_node_lp_per_pool` | examples/precompiles/fee_manager_node.tl | invariant lp, per pool, per op | TEMPO-AMM14 per pool, without the margin |
+| `Invariants.Fees.fee_manager_node_lp_per_pool_kept` | examples/precompiles/fee_manager_node.tl | invariant lp, per pool | TEMPO-AMM14 per pool, without the margin, kept by every op |
+| `Invariants.Fees.fees_collected_mono` | examples/fees.tl | cells of collected_fees, every op but distribute_fees | collected fees only grow until distributed |
+| `Invariants.Fees.fees_distribute_collected_anti` | examples/fees.tl | cells of collected_fees, distribute_fees | distribute_fees never raises collected fees |
+| `Invariants.Fees.fees_collected_covered` | examples/fees.tl | invariant solvent, per token | each validator's collected fees in t are at most the fee manager's backing in t |
+| `Invariants.Fees.fees_covered_kept` | examples/fees.tl | invariant solvent per token, and fm_balance at key 0 | both kept by every op (and true of the empty store: covered_empty) |
+| `Invariants.Fees.fees_distribute_check` | examples/fees.tl | distribute_fees require collected <= fm_balance | the fee manager's balance check in distribute_fees never fails in a reachable state (the fees.tl header's claim) |
 | `Invariants.nonce_ptr_bound` | examples/precompiles/nonce.tl | invariant ptr_bound | expiring-nonce ring pointer bound |
 | `Invariants.nonce_nonce_mono` | examples/precompiles/nonce.tl | step invariant nonce_mono | 2D nonces never decrease (no replay) |
 | `Invariants.receive_policy_guard_nonce_bound` | examples/precompiles/receive_policy_guard.tl | invariant nonce_bound | receipt nonce fits u64 |
@@ -201,6 +219,16 @@ Levels:
 | TEMPO-AMM5 | Burn pays floor(liquidity·reserve/totalSupply) of each token | fee_amm/exit.rs:CHECKS[BURN_PRO_RATA]: on a probe in which every observed holder burns its whole position in turn, each burn's returned (amountUser, amountValidator) equals `liquidity * reserve / supply` over the pool the earlier burns left | fees.tl op burn (amounts are externs lp_burn_user/lp_burn_validator: "every invariant here is proved for any value"); fee_manager_node.tl op burn computes `au = liquidity * ru / ts`, `av = liquidity * rv / ts` | fee_manager_node.tl burn `ensures pool_user[pool_id] == old(pool_user[pool_id]) - out && pool_validator[pool_id] == old(pool_validator[pool_id]) - out_b` (no clause on out's value) | b | Provable on fee_manager_node.tl: out = ⌊liquidity·ru/ts⌋ is a direct read of the body. fees.tl leaves it out: "LP-share value ... not proved". |
 | TEMPO-AMM-EXIT | Burning one's whole LP position never halts or panics | fee_amm/exit.rs:CHECKS[EXIT]: in the same probe, no burn ends in Halt or a Panic revert. Other reverts are allowed | fees.tl op burn; fee_manager_node.tl op burn (its UnderOverflow is the reference's Panic(0x11)) | fees.tl burn `completes when user_token != validator_token && liquidity > 0 && ... && liquidity <= lp_balance[pool][sender] && !lp_calc_fails && ...` | b | Liveness: show the Panic branches of fee_manager_node burn (`liquidity <= max_u256 / ru`, `ts > 0`, `ts2 >= liquidity`) are unreachable when liquidity = the holder's balance. That needs AMM14/AMM30 and the u128 reserve bounds as lemmas, and a bound on ts that no clause states. A multi-holder sequence is a series of ops. |
 
+In Lean (lean/Invariants/Fees/): FEE5 and FEE5-STEP per token on fees.tl
+(Custody.lean, through the keyed checker KeyLin.lean); AMM14 per pool on
+fees.tl and fee_manager_node.tl without the 1000 margin (Custody.lean,
+Node.lean); AMM30's u128 reserve range on fee_manager_node.tl and fees.tl's
+validator reserve (Reserves.lean, through the bound checker Bounds.lean;
+fees.tl's user reserve is open: the two-hop path writes two reserve_user
+cells and the checker forgets the first write's bound); collected fees
+(Collected.lean): only distribute_fees lowers them, and its balance check
+cannot fail in a state reachable from the empty store.
+
 ## Stablecoin DEX
 
 | ID | Statement | Rust check | tempolang code | Existing clause | Level | Notes |
@@ -279,7 +307,7 @@ The Rust checks are configurable_account/checks.rs. Most read the tx's signature
 - examples/tip20.tl: cap_bound, supply_bound, conserve, policy_bound; guards unpaused, admin_only, signed, known_policy, role_admin; nonce_mono[a].
 - examples/tip20_core.tl: cap_bound, supply_bound, conserve. Its "Left out: roles, pause, TIP-403 policies, virtual addresses, memos, events, rewards."
 - examples/precompiles/tip20_node.tl: cap_bound, supply_bound, conserve, supply_kept, balance_kept[a].
-- examples/fees.tl: moves, solvent, lp, reserve_user_u128[u][v]. The header notes that the reserve_validator u128 step invariant "is left out" because stating it loses an overflow proof.
+- examples/fees.tl: moves, solvent, lp, reserve_user_u128[u][v]. The header notes that the reserve_validator u128 step invariant "is left out" because stating it loses an overflow proof; Invariants.Fees.fees_reserve_validator_u128 proves it in Lean.
 - examples/precompiles/fee_manager_node.tl: pool_user_u128[k], pool_validator_u128[k], lp. It says it has no moves or solvent.
 - examples/precompiles/stablecoin_dex.tl: base_cap, quote_cap, base_internal, base_escrow, quote_internal, quote_escrow, books_bound, seq_bound, seq_mono, books_mono, book_once[k].
 - examples/precompiles/stablecoin_dex_node.tl: balance_down[u][t], books_bound, books_mono.
@@ -291,7 +319,7 @@ The Rust checks are configurable_account/checks.rs. Most read the tx's signature
 
 ## Main gaps for the Lean effort
 
-1. Per-token custody (FEE5, FEE5-STEP, DEX10, DEX10-STEP). The specs state solvency summed over tokens (fees.tl) or have no holdings cell (stablecoin_dex.tl). A keyed per-token invariant is (b) work, and fees.tl's header already argues it holds.
-2. Per-pool LP shape (AMM30, AMM14). Only `sum(lp_balance) <= sum(lp_supply)` is stated, without the MIN_LIQUIDITY margin. fee_manager_node.tl keys everything by pool_id, so it's the natural target.
+1. Per-token custody (DEX10, DEX10-STEP). stablecoin_dex.tl has no holdings cell. FEE5 and FEE5-STEP are proved per token on fees.tl (Invariants/Fees/Custody.lean, with the keyed checker of Fees/KeyLin.lean), as fees.tl's header argues.
+2. Per-pool LP shape (AMM30, AMM14). AMM14 is proved per pool without the MIN_LIQUIDITY margin (Fees/Custody.lean, Fees/Node.lean); the margin and AMM30's shape are open. fee_manager_node.tl keys everything by pool_id, so it's the natural target.
 3. Burn pro-rata and exit liveness (AMM5, AMM-EXIT). The fee_manager_node.tl burn body computes the quotient, but no clause states its value or rules out the Panic branches.
 4. Everything about events, signatures, receipts, markers and tx-level authority (TRANSFER-EVENTS, most of TEMPO-ACCOUNT-*, CLAIM-AUTHORITY, BLOCK-GAS-MONOTONIC, the protocol nonce) is node behaviour (c), in handler.tl, pc_ca.tl, sig.tl, import.tl and pc_tip20.tl.

@@ -1,5 +1,8 @@
 import Invariants.Controls
 import Invariants.Dex.Orders
+import Invariants.Fees.Collected
+import Invariants.Fees.Node
+import Invariants.Fees.Reserves
 import Invariants.Headline
 import Invariants.Keychain.Limits
 import Invariants.Keychain.Revoke
