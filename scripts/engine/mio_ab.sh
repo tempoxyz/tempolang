@@ -113,8 +113,17 @@ if [ "$GIT" != git ]; then
 fi
 g() { "$GIT" -c safe.directory='*' -c advice.detachedHead=false "$@"; }
 
-# the arms: the arguments, else the ones a previous step kept
-if [ $# -gt 0 ] && [ "$cmd" != sum ]; then printf '%s\n' "$@" > "$M/arms"; fi
+sha_of() { g rev-parse --verify -q "$1^{commit}"; }
+# the arms: the arguments, else the ones a previous step kept; each arm's ref resolved to its commit
+# when given ($M/arms.sha), so a branch that moves later does not change what the steps build and run
+if [ $# -gt 0 ] && [ "$cmd" != sum ] && [ "$cmd" != collect ]; then
+  printf '%s\n' "$@" > "$M/arms"; : > "$M/arms.sha"
+  for a in "$@"; do
+    l=${a%% *}; r=${l#*:}; r=${r%%:*}
+    s=$(sha_of "$r") || die "arm '$a': no commit $r in $R"
+    echo "${l%%:*} $s" >> "$M/arms.sha"
+  done
+fi
 ARMS=(); [ ! -s "$M/arms" ] || mapfile -t ARMS < "$M/arms"
 # parse_arm ARM: A_LABEL A_REF A_KIND A_ENV
 parse_arm() {
@@ -126,14 +135,15 @@ parse_arm() {
   case $A_KIND in d3 | xd) ;; *) die "arm '$1': kind $A_KIND is d3 or xd" ;; esac
   read -ra A_ENV <<< "$rest"
   for w in "${A_ENV[@]}"; do [[ $w =~ ^[A-Za-z_][A-Za-z0-9_]*=.*$ ]] || die "arm '$1': '$w' is not VAR=value"; done
+  A_SHA=$(awk -v l="$A_LABEL" '$1 == l { print $2; exit }' "$M/arms.sha" 2> /dev/null)
+  [ -n "$A_SHA" ] || A_SHA=$(sha_of "$A_REF") || die "arm '$1': no commit $A_REF in $R"
 }
-sha_of() { g rev-parse --verify -q "$1^{commit}"; }
 need_arms() {
   [ ${#ARMS[@]} -gt 0 ] || die "$cmd: no arms (give LABEL:REF[:KIND] [VAR=value ...] arguments)"
   local a l refs=; local -A seen=()
   for a in "${ARMS[@]}"; do
     parse_arm "$a"; [ -z "${seen[$A_LABEL]:-}" ] || die "arm label $A_LABEL twice"; seen[$A_LABEL]=1
-    l=$(sha_of "$A_REF") || die "arm $A_LABEL: no commit $A_REF in $R"
+    l=$A_SHA
     case " $refs " in *" $l "*) ;; *) refs="$refs $l" ;; esac
   done
   [ "$(echo $refs | wc -w)" -le 4 ] || die "more than four refs"
@@ -211,9 +221,9 @@ do_build() {
   need_arms
   local a w want=';' st=0 n=0 jobs=()
   # every arm's bundle, and the disk3 bundle of each ref an import uses
-  for a in "${ARMS[@]}"; do parse_arm "$a"; w="$(sha_of "$A_REF") $A_KIND"; case $want in *";$w;"*) ;; *) want="$want$w;" ;; esac; done
+  for a in "${ARMS[@]}"; do parse_arm "$a"; w="$A_SHA $A_KIND"; case $want in *";$w;"*) ;; *) want="$want$w;" ;; esac; done
   for a in "${ARMS[@]}"; do
-    parse_arm "$a"; w="$(sha_of "$A_REF") d3"; case $want in *";$w;"*) ;; *) want="$want$w;" ;; esac
+    parse_arm "$a"; w="$A_SHA d3"; case $want in *";$w;"*) ;; *) want="$want$w;" ;; esac
     [ "$IMPORT" = per-ref ] || break
   done
   IFS=';' read -ra jobs <<< "$want"
@@ -244,7 +254,7 @@ do_import() {
   need_arms
   local a sha
   if [ "$IMPORT" = shared ]; then
-    parse_arm "${ARMS[0]}"; sha=$(sha_of "$A_REF")
+    parse_arm "${ARMS[0]}"; sha=$A_SHA
     if [ -n "$(ls -A "$(imp_dir)" 2> /dev/null)" ] && [ "$(cut -d' ' -f1 "$(imp_dir).mio" 2> /dev/null)" = "$sha" ]; then
       log "import $DS: kept ($(cat "$(imp_dir).mio"))"; return 0
     fi
@@ -253,7 +263,7 @@ do_import() {
   [ "$IMPORT" = per-ref ] || die "IMPORT is shared or per-ref"
   mkdir -p "$M/imp"
   for a in "${ARMS[@]}"; do
-    parse_arm "$a"; sha=$(sha_of "$A_REF")
+    parse_arm "$a"; sha=$A_SHA
     [ ! -d "$M/imp/$(s12 "$sha")-$DS" ] || continue
     [ "$(cat "$M/imp/placed-$DS" 2> /dev/null)" != "$sha" ] || continue
     place_import none || return 1
@@ -277,7 +287,7 @@ place_import() { # sha (or none): that ref's import at imp_dir (IMPORT=per-ref);
 # one d3run row: run_one TAG ARM [VAR=value ...] (harness settings for xe_box.sh, before the arm's env)
 run_one() {
   local tag=$1 arm=$2 sha b dev sp st dd; shift 2
-  parse_arm "$arm"; sha=$(sha_of "$A_REF"); b=$(bundle_of "$sha" "$A_KIND")
+  parse_arm "$arm"; sha=$A_SHA; b=$(bundle_of "$sha" "$A_KIND")
   [ -x "$b" ] || { log "$tag: no bundle $b (build first)"; return 1; }
   place_import "$sha" || return 1
   [ -n "$(ls -A "$(imp_dir)" 2> /dev/null)" ] || { log "$tag: no import at $(imp_dir) (mio_ab.sh import)"; return 1; }
@@ -310,12 +320,16 @@ do_ab() {
   local n=${#ARMS[@]} r i k tag st=0
   cp "$M/arms" "$RS/$RUNID.arms"
   [ ! -f "$M/host" ] || cp "$M/host" "$RS/$RUNID.host"
+  # the all-core clock on CPUS 0-7 once up front (xe_box.sh gate: turbostat's Bzy_MHz under a spin
+  # load); every run's row also carries its own gate_mhz, taken just before its load
+  bash scripts/engine/xe_box.sh gate > "$RS/$RUNID.gate" 2>&1 || :
+  sed 's/^/gate: /' "$RS/$RUNID.gate" >&2
   log "ab $RUNID: $n arms x N=$N on $DS, $TPS tx/s offered, phases '$PHASES' of $DURATION s"
   for ((r = 0; r < N; r++)); do
     for ((i = 0; i < n; i++)); do
       k=$(( (i + r) % n )); parse_arm "${ARMS[$k]}"; tag=$RUNID-$A_LABEL-r$((r + 1))
       run_one "$tag" "${ARMS[$k]}" || { st=1; log "$tag: d3run failed (its row may still hold what ran)"; }
-      echo "$tag $A_LABEL $A_KIND $(s12 "$(sha_of "$A_REF")") $((r + 1)) $DS" >> "$RS/$RUNID.runs"
+      echo "$tag $A_LABEL $A_KIND $(s12 "$A_SHA") $((r + 1)) $DS" >> "$RS/$RUNID.runs"
       [ $((r * n + i + 1)) -ge $((N * n)) ] || sleep "$REST"
     done
   done
@@ -333,7 +347,7 @@ do_verify() {
     case " ${VERIFY_ARMS:-$A_LABEL} " in *" $A_LABEL "*) ;; *) continue ;; esac
     tag=$RUNID-v-$A_LABEL
     run_one "$tag" "$a" DURATION="$VDURATION" PHASES=cold TPS="$VTPS" || st=1
-    echo "$tag $A_LABEL $A_KIND $(s12 "$(sha_of "$A_REF")") v $DS" >> "$RS/$RUNID.vruns"
+    echo "$tag $A_LABEL $A_KIND $(s12 "$A_SHA") v $DS" >> "$RS/$RUNID.vruns"
     vt=$(date +%s)
     VERIFY_TL=${VERIFY_TL:-0} bash scripts/engine/xe_box.sh verify "$tag" 2>&1 | tee "$SX/$tag.verify"
     [ "${PIPESTATUS[0]}" = 0 ] || st=1
