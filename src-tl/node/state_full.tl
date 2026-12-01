@@ -698,7 +698,7 @@ fn sf_tat() -> u64 {
 // record holds its trie leaf's value, so the marks go and the root stays.
 fn sf_tclean() -> u64 {
     sf_undirty();
-    st_root_ok = 1;
+    st_root_ok = RootCache.Fresh;
     sf_n_tclean = wadd(sf_n_tclean, 1);
     return 0;
 }
@@ -866,7 +866,7 @@ fn sf_seal_pf(j: u64, jn: u64) -> u64 {
     // the tries hold the block's post-state when its root was the last
     // thing computed (see sf_tpos)
     let tok = 0;
-    if st_root_ok == 1 && st_dan == 0 && st_dsn == 0 {
+    if st_root_ok == RootCache.Fresh && st_dan == 0 && st_dsn == 0 {
         tok = 1;
     }
     let jn = st_jn;
