@@ -380,8 +380,10 @@ fn sh_rs_empty(t: u64) -> u64 {
 // batched recovery under srq_arm), so a step that takes a SenderOk runs
 // only past "rc != IfRes.Ok { ...; return ...; }" (or "rc != 0") on
 // recover_sender's own result (116 without it; 115 for a code made anywhere
-// else). Erased: the steps take it as a ghost.
-sealed SenderOk = recover_sender == IfRes.Ok;
+// else). Erased: the steps take it as a ghost. K is written 0 (IfRes.Ok's
+// value) since not every program that links this file declares IfRes
+// (node/iface.tl), such as tests/node/run.sh's node_replay.
+sealed SenderOk = recover_sender == 0;
 
 // Sender of tx slot t into out20. For a keychain signature the sender is its
 // user_address (written even while verification is unavailable); the access

@@ -1313,7 +1313,7 @@ annotations is identical to the node built without them.
     unit AuthRole = np_auth_role; // a value only np_auth_role makes, never invalid
     unit PdArmed = imp_pdeath until fork; // minted, and stale past a fork
     sealed Tip20Addr = np_is_tip20(a20); // a value predicate p proved of a name
-    sealed SenderOk = recover_sender == IfRes.Ok; // valid when it is Ok (0), not non-zero
+    sealed SenderOk = recover_sender == 0; // valid when it is Ok (0), not non-zero
 
 Each expression gets a unit (plain u64 for unannotated code and literals,
 which mix with every unit, so annotations can be added a signature at a
@@ -1364,7 +1364,7 @@ byte, and a ghost parameter of it carries the verdict to the steps that
 need it with nothing passed at run time (tests/units ok_sealed_okv,
 reject_sealed_okv_zero: the plain form's check admits the failures;
 reject_sealed_okv_unchecked; reject_sealed_okv_forged). Applied: node/sighash.tl
-`sealed SenderOk = recover_sender == IfRes.Ok;`, taken as a ghost by the
+`sealed SenderOk = recover_sender == 0;`, taken as a ghost by the
 front worker's admission (node/adm_fast.tl af_wpre; bugrev/fw_sender_unchecked). Struct
 fields are not tracked (the tree has one struct); node records are words
 at offsets, typed by `field K: U;` ("Domain units by default" below), or
