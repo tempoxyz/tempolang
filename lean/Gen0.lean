@@ -26,6 +26,7 @@ import Gen0.TransferFrom
 import Gen0.Approve
 import Gen0.Call
 import Gen0.Carry
+import Gen0.Spec
 import Gen0.T20N.Src
 import Gen0.T20N.Views
 import Gen0.T20N.Views2

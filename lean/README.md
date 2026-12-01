@@ -439,6 +439,8 @@ the data segment and disjoint, the workspace's first word (the zero key) is
   Gen0/Approve.lean     approve_refines, set_supply_cap_refines (ModC: the whole module)
   Gen0/Call.lean        call_refines: the dispatcher (sx_ret_call, Host.mono)
   Gen0/Carry.lean       call_keeps, call_conserves: the spec's invariants in gen0's code
+  Gen0/Spec.lean        transfer_spec, transfer_from_spec, approve_spec, node_approve_spec: every ensures
+                        and modifies clause of the op in gen0.s code (Invariants/Tip20/Clauses.lean)
   Gen0/T20N/            the same for gen0's tip20_node module (below)
 ```
 
