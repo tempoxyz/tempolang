@@ -3800,13 +3800,16 @@ fn vg_bp2_skip(now: u64) -> u64 {
 // The block's hashes from its seal (mp_hx, kept for its finalization) into
 // vga_bp2_h when they are block d's c transactions'. 1 taken.
 @span(d, 32) fn vgb_bp2_hx(d: u64, c: u64) -> u64 {
-    if vg_bp2_hxm != 1 || mp_hx_ok != 1 || mp_hx_n != c || c == 0 || c > VG_BP2_MAXTX || c > MP_HXN {
+    if vg_bp2_hxm != 1 || c == 0 || c > VG_BP2_MAXTX || c > MP_HXN {
         return 0;
     }
-    if mem_eq(bufaddr(mp_hx_d), d, 32) == 0 {
+    // the ring's slot that holds block d's hashes (node/mempool.tl
+    // mp_hx_find; read only: the current slot stays)
+    let i = mp_hx_find(d);
+    if i >= MP_HXR || mp_hx_n[i] != c {
         return 0;
     }
-    mem_copy(mem_sl(bufaddr(vga_bp2_h), VG_BP2_HCAP, 0, 32 * c), mem_sl(bufaddr(mp_hx), MP_HXBYTES, 0, 32 * c), 32 * c);
+    mem_copy(mem_sl(bufaddr(vga_bp2_h), VG_BP2_HCAP, 0, 32 * c), mem_sl(bufaddr(mp_hx), MP_HXALL, i * MP_HXBYTES, 32 * c), 32 * c);
     vg_n_bp2_hxr = wadd(vg_n_bp2_hxr, 1);
     return 1;
 }

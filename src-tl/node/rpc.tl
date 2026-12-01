@@ -604,6 +604,7 @@ var rs_p_logs: u64;
 var rs_p_hash: [u8; 32];
 var rs_p_txs: u64;
 var rs_p_live: u64;
+var rs_p_ts: Timestamp;          // the block's timestamp (rs_link moves rpc_head_ts to it)
 
 // rs_prep's decode let go (rs_fill not to follow).
 fn rs_p_end() -> u64 {
@@ -690,6 +691,7 @@ fn rs_p_end() -> u64 {
         return RS_NONE;
     }
     rs_p_num = num;
+    rs_p_ts = imp_u(hdr, I_TIMESTAMP);
     rs_p_ntx = ntx;
     rs_p_rc = rc;
     rs_p_logs = logs_n;
@@ -895,7 +897,7 @@ fn rs_drop_from(num: u64) -> u64 {
     rs_ht_put(rec + 32, num);
     rs_head = num;
     rs_have = 1;
-    rpc_head_ts = imp_u(hdr, I_TIMESTAMP);
+    rpc_head_ts = rs_p_ts;           // rs_prep's (the follower's load balancer reads it, rh_stale)
     rpc_n_blocks = wadd(rpc_n_blocks, 1);
     rpool_on_block();
     rws_on_block(s);

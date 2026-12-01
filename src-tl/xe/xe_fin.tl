@@ -346,9 +346,6 @@ fn xfw_start() -> u64 {
     if lz_nw == 0 {
         return 0;
     }
-    // the fence's page (xe_sys.tl xo_jit_init: lz_publish) mapped before
-    // the fork, so neither process maps it later
-    xo_jit_init();
     let pp = xo_getpid();
     flush();
     na_eflush();
@@ -460,12 +457,12 @@ fn xfw_loop() -> u64 {
         imp_kept_n = kn;
         imp_kept_used = used;
         imp_kept_over = 0;
-        imp_exec_reached = load64(q + 32);
+        imp_reach_set(load64(q + 32));
     } else {
         imp_kept_n = 0;
         imp_kept_num = 0;
         imp_kept_over = 1;
-        imp_exec_reached = 0;
+        imp_exec_reached = ImpReach.None;
     }
     // the block's hashes (xfh_load's on the leader), after the logs
     xfh_n = XFH_NONE;
@@ -554,7 +551,7 @@ fn xfw_rnone() -> u64 {
     let kn0 = 0;
     let used0 = 0;
     let fl = 0;
-    if rx == 1 && imp_kept_over == 0 && imp_exec_reached >= 2 && imp_kept_n <= IMP_MAX_TX && imp_kept_used <= IMP_KEPT_CAP {
+    if rx == 1 && imp_kept_over == 0 && (imp_exec_reached == ImpReach.Executed || imp_exec_reached == ImpReach.Rooted) && imp_kept_n <= IMP_MAX_TX && imp_kept_used <= IMP_KEPT_CAP {
         kn0 = imp_kept_n;
         used0 = imp_kept_used;
         fl = 1;
@@ -596,7 +593,7 @@ fn xfw_rnone() -> u64 {
     store64(q + 8, kum);
     store64(q + 16, kn);
     store64(q + 24, used);
-    store64(q + 32, imp_exec_reached);
+    store64(q + 32, imp_reach_word());
     store64(q + 40, fl);
     store64(q + 48, hn);
     store64(q + 56, xfh_num);
