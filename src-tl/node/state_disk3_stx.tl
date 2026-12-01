@@ -139,6 +139,9 @@ const D3X_BELL_REQ = 1;
 const D3X_PUBH = 384;
 const D3X_PUB_OWNER = 0;
 const D3X_PUB_HANDED = 1;
+// the validator's wait word: bumped after every take and by a failure (with
+// ERR set first), so a failure changes the word d3x_wait1 sleeps on (stager)
+const D3X_TBELL = 392;
 
 var d3x_on: u64;                   // 1: the stager owns the store (validator, mempool process); 2 in the stager
 // The publisher (d3x_pub): one process builds, publishes and cuts entries
@@ -653,14 +656,17 @@ fn d3x_check() -> u64 {
     return 0;
 }
 
-// One wait for the stager to take an entry (1 ms at most).
+// One wait for the stager to take an entry (1 ms at most). The bell is
+// read before TAKEN and ERR: a take or a failure after those reads changes
+// it, so the futex does not sleep through either.
 fn d3x_wait1() -> u64 {
+    let b = d3x_cr(D3X_TBELL);
     let t = d3x_cr(D3X_TAKEN);
     if t >= d3x_nput() {
         return 0;
     }
     d3x_check();
-    r3s_wait(d3x_cwp(D3X_TAKEN), t, 1000000);
+    r3s_wait(d3x_cwp(D3X_TBELL), b, 1000000);
     d3x_n_waits = wadd(d3x_n_waits, 1);
     return 0;
 }
@@ -2077,7 +2083,8 @@ fn d3x_r3_fork(q: u64) -> u64 {
 
 fn d3x_fail(code: u64) -> ! {
     d3x_cw(D3X_ERR, code);
-    r3s_wake(d3x_cwp(D3X_TAKEN));
+    d3x_cw(D3X_TBELL, wadd(d3x_cr(D3X_TBELL), 1));
+    r3s_wake(d3x_cwp(D3X_TBELL));
     flush();
     r3s_exit(code);
     return 0;
@@ -2086,7 +2093,8 @@ fn d3x_fail(code: u64) -> ! {
 fn d3x_rc(rc: u64, tag: u64) -> u64 {
     if rc != 0 {
         d3x_cw(D3X_ERR, 90 + rc % 10);
-        r3s_wake(d3x_cwp(D3X_TAKEN));
+        d3x_cw(D3X_TBELL, wadd(d3x_cr(D3X_TBELL), 1));
+        r3s_wake(d3x_cwp(D3X_TBELL));
         d3_rc(rc, tag);
     }
     return 0;
@@ -2647,7 +2655,8 @@ fn d3x_child(ppid: u64) -> ! {
             d3x_apply(q);
             q = wadd(q, 1);
             d3x_cw(D3X_TAKEN, q);
-            r3s_wake(d3x_cwp(D3X_TAKEN));
+            d3x_cw(D3X_TBELL, wadd(d3x_cr(D3X_TBELL), 1));
+            r3s_wake(d3x_cwp(D3X_TBELL));
         } else {
             r3s_wait(d3x_cwp(D3X_BELL), b, 100000000);
         }
