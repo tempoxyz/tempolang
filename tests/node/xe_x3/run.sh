@@ -69,17 +69,30 @@
 #   gsn    txg on val_full's genesis plus one NonceManager seen entry, live
 #          (2^40), for the replay hash of the last hot transaction of block
 #          4 of txg's chain (drivers/node_build_xe.tl TL_NB_SEENK=4), a hash
-#          no ring slot holds: no token (x3_gclean=0), so that transaction,
-#          a replay from genesis, is refused (x3_why 56 > 0)
+#          no ring slot holds: no token (x3_gclean=0), and no expired-genesis
+#          token (x3_gexp=0: a genesis seen value above every block time),
+#          so that transaction, a replay from genesis, is refused (x3_why
+#          56 > 0)
 #   r3, r3mix  txg and mix on a builder whose state roots go through r3
 #          (FULL_R3=1, store/state_r3.tl, on with TL_FULL_R3=1; TL_XE3_R3E_N=7: the hot
 #          segment's writes stream to r3 every 7 writes, xe_x3.tl
 #          x3_r3_tick), every root checked by the validator's mpt_mem roots
 #          (VR3=0), and its chains compared as above
+# The expired-genesis token (GenesisExpired, xe_x3.tl x3_gexp): on the
+# rings TL_NB_RING puts in the genesis (evt, evm, rpl: every seen value 1,
+# the pointer 3,000,000 - n / 2, so the arc of slots written since genesis
+# wraps at 3,000,000), x3_gexp=1, its epochs hold every slot written since
+# genesis (x3_gxc > 0, x3_gxp slots) and their candidates' seen entries
+# are not read (x3_gxn > 0); rpl's replays after a drop are still refused
+# (their slots held, their cells put) and TL_XE3_CANARY=2 (which also
+# skips that hold) changes its chain; on gsn's genesis (a seen value of
+# 2^40) none, and TL_XE3_CANARY=4 (the token and its block-time bound
+# taken without the check) changes its chain.
 # On every input the ring and seen fills read at most what the blocks'
 # candidates can reach (x3_rfill_n <= 3 a transaction the kernel ran or
 # refused, or that was not hot: x3_hot plus x3_why's counts, plus 2 a ring
-# slot the general segment wrote): no fill of the whole ring.
+# slot the general segment wrote or an epoch held as written since
+# genesis, x3_gxp): no fill of the whole ring.
 # TL_XE=4 (src-tl/xe/xe_x4.tl, docs/engine/xe_shard_exec.md: the hot
 # segment's receipts, bloom and receipts root built by a forked sealer, not
 # the leader) on every input: its chain byte for byte TL_XE=3's, in both
@@ -99,7 +112,9 @@
 # the kernel writes one higher); rpl's, gcl's and gpf's in both orders:
 # TL_XE3_CANARY=2 (the candidates' seen entries not read: a replay runs
 # hot); and gsn's in both orders: TL_XE3_CANARY=3 (the clean-genesis token
-# minted without its check: the genesis entry's replay runs hot).
+# minted without its check: the genesis entry's replay runs hot) and
+# TL_XE3_CANARY=4 (the expired-genesis token minted and taken without its
+# checks: the same).
 # usage: tests/node/xe_x3/run.sh <tlc>   (from the repository root; tlc a
 #        stdin build0 like seed/tlc, used as TL0C when TL0C is unset)
 # env: W (a work dir to keep; default temporary), X3_ONLY (the inputs to run,
@@ -169,7 +184,7 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
   rf=$(kv x3_rfill_us "$r"); rn=$(kv x3_rfill_n "$r")
   if [ -z "$rf" ] || [ -z "$rn" ]; then f "$inp: no x3_rfill_us or x3_rfill_n: $r"; else
     nw=$(kv x3_why "$r" | tr ',' '\n' | awk -F: '{ n += $2 } END { print n + 0 }')
-    lim=$(( 3 * ($(kv x3_hot "$r") + nw) + 2 * $(kv x3_ring "$r") ))
+    lim=$(( 3 * ($(kv x3_hot "$r") + nw) + 2 * $(kv x3_ring "$r") + 2 * $(kv x3_gxp "$r") ))
     echo "xe_x3: $inp: x3_rfill_us=$rf x3_rfill_n=$rn (at most $lim) x3_once_us=$(kv x3_once_us "$r") xpp_xns=$(kv xpp_xns "$r") xpp_xs_max=$(kv xpp_xs_max "$r")"
     [ "$rn" -le "$lim" ] || f "$inp: the ring and seen fills read $rn values, more than the blocks reach ($lim)"
   fi
@@ -200,6 +215,19 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
     [ "$gc" = 0 ] || f "$inp: x3_gclean=$gc on a genesis holding NonceManager storage (want 0)"
   fi
   echo "xe_x3: $inp: x3_gclean=$gc x3_cov=$(kv x3_cov "$r") x3_esk=$(kv x3_esk "$r")"
+  # the expired-genesis token: on TL_NB_RING's expired rings (not evf's,
+  # whose live entry's expiry is a block time the run may pass), never on
+  # gsn's genesis or one the clean-genesis token covers
+  ge=$(kv x3_gexp "$r")
+  echo "xe_x3: $inp: x3_gexp=$ge x3_gxc=$(kv x3_gxc "$r") x3_gxp=$(kv x3_gxp "$r") x3_gxn=$(kv x3_gxn "$r")"
+  case $inp in
+    evt|evm|rpl)
+      [ "$ge" = 1 ] || f "$inp: x3_gexp=$ge on an expired genesis ring (want 1)"
+      v=$(kv x3_gxc "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_gxc=$v (want > 0: an epoch held every slot written since genesis)"
+      v=$(kv x3_gxn "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_gxn=$v (want > 0: candidates' seen entries not read)" ;;
+    evf) ;;
+    *) [ "$ge" = 0 ] || f "$inp: x3_gexp=$ge (want 0)" ;;
+  esac
   nb=$(ls -td "$W"/bin-*/ | head -1)nb-xe-xepipe$sfx
   in=$(echo "$out" | sed -n 's/^bench: input //p' | tail -1)
   [ -s "$in" ] || { f "$inp: no input"; continue; }
@@ -250,7 +278,7 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
     v=$(kv x3_ring "$ra"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: arrival order x3_ring=$v (want > 0)"
   fi
   cans=
-  case $inp in mix) cans="TL_XE3_CANARY=1 TL_XE_CANARY=1" ;; rpl|gcl|gpf) cans="TL_XE3_CANARY=2" ;; gsn) cans="TL_XE3_CANARY=3" ;; esac
+  case $inp in mix) cans="TL_XE3_CANARY=1 TL_XE_CANARY=1" ;; rpl|gcl|gpf) cans="TL_XE3_CANARY=2" ;; gsn) cans="TL_XE3_CANARY=3 TL_XE3_CANARY=4" ;; esac
   if [ -n "$cans" ]; then
     for c in $cans; do
       env TL_XE=3 TL_XE3_ARRIVAL=1 $c "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.c" || :
