@@ -556,6 +556,14 @@ fn vr_poll_until(end: u64) -> u64 {
         if xfw_post(raw, n, 0) == 1 {
             return 0;
         }
+        // xe's general admission process (src-tl/xe/xe_gadm_glue.tl)
+        // follows the head this process's RPC store filed (with the filer,
+        // xe_fin.tl xfw_take posts it once each record is filed)
+        if spv_gp == 1 {
+            let r = rpc_after_block(raw, n, raw, 0);
+            spv_ghead_post();
+            return r;
+        }
     }
     return rpc_after_block(raw, n, raw, 0);
 }
@@ -611,6 +619,14 @@ var rs_hx_slot: u64;                // mp_hx's slot rs_hx_has found
         xfh_load(mem_sl(bufaddr(vt_dig), VT_N * 32, s * 32, 32), vt_num[s]);
         if xfw_post(raw, n, 1) == 1 {
             return 0;
+        }
+        // xe's general admission process (src-tl/xe/xe_gadm_glue.tl)
+        // follows the head this process's RPC store filed (with the filer,
+        // xe_fin.tl xfw_take posts it once each record is filed)
+        if spv_gp == 1 {
+            let r = rpc_after_block(raw, n, raw, 0);
+            spv_ghead_post();
+            return r;
         }
     }
     return rpc_after_block(raw, n, raw, 0);

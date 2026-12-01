@@ -2816,6 +2816,15 @@ fn vg_iq_admit(end: u64) -> u64 {
     // xe's intake (STATE_FILES=xe): the front workers' records admitted
     // (src-tl/xe/xe_in.tl xin_drain)
     if FW_XE == 1 {
+        // TL_XE_GADM=1: what general admission's process (src-tl/xe/
+        // xe_gadm_glue.tl) admitted, into the builder's mempool before
+        // xin_drain pools it as general records
+        if spv_gp == 1 {
+            let ph = spv_pump(now);
+            if ph > vg_in_hot {
+                vg_in_hot = ph;
+            }
+        }
         // hot (the validator's 1 ms poll) for VR_HOT_MS after a drain that
         // found records, as vr_poll_until keeps the RPC's: a drain that
         // finds none between a client's answers and its next requests
@@ -6047,8 +6056,13 @@ var vg_n_ew: u64;            // proposals deferred so
     vt_sel_ms = vg_sel_ms;
     // the mempool process's ready transactions into the builder's mempool
     // before it selects (node/spv.tl spv_drain; TL_SPLITVAL's consensus
-    // process only)
+    // process only), or xe's general admission's (src-tl/xe/xe_gadm_glue.tl)
     spv_drain();
+    if FW_XE == 1 {
+        if spv_gp == 1 {
+            spv_gdrain();
+        }
+    }
     if what == 0 && vg_ew_ms > 0 && spv_l_drain == 0 && vrh_bwait(mp_live, vrh_inf, 0) == 0 {
         if vg_ew_v != wadd(view, 1) {
             vg_ew_v = wadd(view, 1);

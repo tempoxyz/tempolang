@@ -489,7 +489,7 @@ flowchart LR
 ```
 
 - No mempool process: xe's intake owns the mempool role whatever TL_SPLITVAL says, and the node's state is held
-  once. Today's mempool process (node/spv.tl) mirrors the whole state (ovl_mirror) to run pl_admit beside the
+  once (TL_XE_GADM=1 forks one for today's path only, section 9). Today's mempool process (node/spv.tl) mirrors the whole state (ovl_mirror) to run pl_admit beside the
   consensus process, a second copy that grows with every block; admission's reads (balances, seen slots, the
   account index) are the consensus process's own, so xe's intake does not fork it. The front workers fork from the
   consensus process without the state (node/val_harness.tl vh_fork_idle), after xe's rings exist.
@@ -739,3 +739,76 @@ the leader's thread; a balance lowered by someone other than its sender (a spons
 reaches admission's cell only at that sender's next finalized transaction or after 256 heads (the kernel still
 refuses what it cannot pay); a hot-shape transaction that reached a block only by gossip is not in the seen
 cache, so a repeat of it by RPC is admitted (and fails at execution).
+
+## 9. General admission in a process of its own (TL_XE_GADM=1, off by default)
+
+A request xe's front workers do not take (a general eth_sendRawTransaction: EIP-1559, a fee payer, a
+sponsor, a 2D or protocol nonce, AlphaUSD fees; or a hot one admission sent today's path) is admitted by
+pl_admit from the workers' rings (node/val_rpc.tl vr_fr_drain). With xe's intake that ran in the consensus
+process, between the leader's steps only (node_intake): while the leader built blocks back to back its
+answer waited for the build in progress, and since a front worker answers a connection's requests in order,
+so did every hot request pipelined behind it on that connection (head-of-line blocking): the load
+generator's window filled and it stopped sending.
+
+pl_admit cannot run inside the build: it opens a block on the state and aborts it (node/rpc_pool.tl
+pl_exec), and on the in-memory state (node/state_full.tl) a second bk_state_begin_block stacks on the
+build's open block, so it would read the build's uncommitted writes (TL_XE=3's hot segment among them),
+and bk_state_abort aborts every pending block, the build's too; exec_block_begin resets the executor's
+block state. The only points where no block is open are between the leader's steps, where node_intake
+already runs.
+
+TL_XE_GADM=1 forks general admission's process after xin_start (node/spv.tl spv_gstart): the mempool
+process's role (spv_role 2) for the front workers' rings only.
+
+```mermaid
+flowchart LR
+  W[front worker] -- today's path calls, rfr ring --> G[general admission: pl_admit over its copy of the state]
+  G -- answer, eventfd --> W
+  G -- admitted entries, ready ring --> L[consensus process: spv_pump into the builder's mempool, xin_mfeed pools them]
+  L -- finalized write sets op 5, RPC head op 7, state ring --> G
+  W -- hot records --> A[admission's process, section 8]
+```
+
+- It replays the consensus process's mirror stream (state_full.tl ovl_mirror2: each finalized block's
+  write set, op 5) over its own copy of the state (forked copy on write), so pl_admit reads the finalized
+  tip, as the consensus process's pl_admit did (its pl_exec settles to the committed head).
+- After the consensus process's RPC store files a finalized block (vt_committed, vr_anchor), it posts
+  that head (state op 7: number, slot, the record's offset and length, timestamp; spv_ghead_post). The
+  store's ring maps one file in both processes (node/rpc.tl rs_fback), so general admission reads the
+  head's record in place (spv_ghead) for pl_admit's head facts (pl_head_env) and its pool's pass over the
+  block (rpool_on_block); it files nothing in the store, which has one writer. Without the file
+  (TL_RPC_RING_FILE=0) the process is not started.
+- Its pool's new entries go onto the ready ring (val_rpc.tl spv_sink); the consensus process moves them
+  into the builder's mempool in node_intake and before each proposal (spv_pump, spv_drain), from where
+  xe's intake pools them as general records (xe_in.tl xin_mfeed), as it pools pl_admit's entries without
+  the process.
+- The consensus process (spv_gp 1, spv_role 0) keeps all else: its RPC store and reads, the hand-over
+  connections, peers' transactions, xe's admission and leader step; it stops draining the rings
+  (vr_fr_n 0). It stops the node (exit 79) when the process dies (spv_alive), as with the mempool
+  process. The process pins itself to the front workers' CPUs (lib/layout.tl ly_child) and prints
+  `node: mpool busy/rep/ops ...` once a second; the consensus process's stats line carries `spv ...`.
+- Off by default: the process holds a copy of every state page a finalized block changed (and maps the
+  spv rings: the 1 GiB state ring prefaulted), the second copy section 7 removed; tests/xe/in.sh checks
+  the default (no mempool process, one process holds the state).
+
+Not yet: the consensus process's RPC does not see general admission's pending pool
+(eth_getTransactionByHash of a pending general transaction, a pending nonce); a transaction both peers'
+gossip (the consensus process's pool) and the RPC (general admission's) bring is pooled in both (the
+builder's mempool takes it once).
+
+Test: `bash tests/xe/hol.sh` (scripts/test.sh GROUP=xe, xe_hol): a lone xe validator (TL_XE_SRC=1,
+TL_XE_GADM=1, VAL_K 3000 ms, a 4G gas limit) builds big blocks back to back from a flood of 40,000 hot
+transfers on 4 connections (256 unanswered each) while 8 other connections pipeline 3,000 hot transfers
+behind 2,000 general transactions (two in every five, 32 unanswered each, tests/xe/hol_post.py); the
+probe's hot requests sent while the flood lasts must be answered in p90 within half the busy blocks'
+median build. Measured on the dev Hand (indicative: 5 shared CPUs):
+
+| Binary | Busy blocks' median build | Probe hot p50 / p90 | Probe general landed per block during the flood |
+|---|---|---|---|
+| main (faa840d5), TL_XE_GADM ignored, 2 runs | 475 / 483 ms | 19 / 499, 22 / 523 ms | 16-32 (two to four a connection) in most blocks |
+| TL_XE_GADM=1, 3 runs | 526 / 531 / 707 ms | 34 / 74, 31 / 72, 9 / 18 ms | 96-1,922 |
+
+Five more TL_XE_GADM=1 runs gave p90 32, 125, 203, 78 and 85 ms. In one of nine runs one of the flood's
+hot-only connections stopped being answered after ~6,200 of its 10,000 requests (xe admission's `in`
+count stopped with it; the probe had finished): not reproduced since, not seen in the two main runs
+(whose flood runs longer and slower), cause not found yet.

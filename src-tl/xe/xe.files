@@ -54,3 +54,6 @@ xe/xe_x3r.tl
 # vt_apply's xe_vfy_begin, xe_vfy_end)
 xe/xe_x3v.tl
 xe/xe_glue.tl
+# TL_XE_GADM=1: general admission in a process of its own (the validator
+# only: node/spv.tl spv_start calls it under FW_XE)
+xe/xe_gadm_glue.tl

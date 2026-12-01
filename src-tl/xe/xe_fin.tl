@@ -672,6 +672,11 @@ fn xfw_take() -> u64 {
                 let s = xfw_slot(r, pos);
                 if rs_put(mem_sl(s, XFW_SPAN, XFW_EH, len), len) == 1 {
                     xfw_n_put = wadd(xfw_n_put, 1);
+                    // general admission's process (xe/xe_gadm_glue.tl,
+                    // TL_XE_GADM=1) follows each head filed
+                    if spv_gp == 1 {
+                        spv_ghead_post();
+                    }
                 }
                 let dt = wsub(imp_now_us(), t0);
                 xfw_put_us = wadd(xfw_put_us, dt);

@@ -113,7 +113,9 @@ fn spv_start() -> u64 {
     // xe's intake (STATE_FILES=xe, TL_XE_SRC=1) owns the
     // mempool role whatever TL_SPLITVAL says: no mempool process (nothing
     // mirrors the state), the front workers forked from this process,
-    // which admits (src-tl/xe/xe_in.tl xin_start)
+    // which admits (src-tl/xe/xe_in.tl xin_start); with TL_XE_GADM=1 a
+    // process of its own admits what they send today's path
+    // (src-tl/xe/xe_gadm_glue.tl spv_gstart)
     if FW_XE == 1 {
         if xin_want() == 1 {
             let r = xin_start();
@@ -122,6 +124,8 @@ fn spv_start() -> u64 {
             // (src-tl/xe/xe_in.tl xin_listen); here, after xin_start's forks,
             // so the pool's pages stay this process's own
             pl_init();
+            // TL_XE_GADM=1: today's path admitted in a process of its own
+            spv_gstart();
             return r;
         }
     }
@@ -402,6 +406,12 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
     if op == 6 {
         spv_take_block(spv_sbp());
         return 0;
+    }
+    if FW_XE == 1 {
+        if op == 7 {
+            spv_ghead(spv_sbp(), pn);
+            return 0;
+        }
     }
     if spv_stale == SpvCopy.Stale {
         return 0;
