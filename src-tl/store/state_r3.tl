@@ -748,9 +748,9 @@ fn sr3_wait() -> u64 {
     sr3_pst = 2;
     sr3_ns_wait = wadd(sr3_ns_wait, wsub(r3s_now(), t1));
     sr3_n_roots = wadd(sr3_n_roots, 1);
-    if st_root_ok == 2 {
+    if st_root_ok == RootCache.Posted {
         st_cp32(bufaddr(st_rootb), bufaddr(sr3_prt));
-        st_root_ok = 1;
+        st_root_ok = RootCache.Fresh;
         return 1;
     }
     return 0;
@@ -765,10 +765,13 @@ fn sr3_wait() -> u64 {
         sr3_cap();
     }
     sr3_seq = wadd(sr3_seq, 1);
-    if st_r3 == 1 && sr3_up == 1 && st_root_ok != 1 {
+    if st_r3 == 1 && sr3_up == 1 && st_root_ok != RootCache.Fresh {
         sr3_pbn = sr3_close1();
         sr3_pst = 1;
-        st_root_ok = 2;
+        // Posted from Stale or Fresh (the close's calls may have rooted)
+        if st_root_ok != RootCache.Posted {
+            st_root_ok = RootCache.Posted;
+        }
         sr3_n_post = wadd(sr3_n_post, 1);
         if sr3_capd() == 1 && sr3_wait() == 1 {
             // the restart needs this root: read now
@@ -802,7 +805,7 @@ fn sr3_root() -> u64 {
     if sr3_wait() == 1 {
         sr3_cap();
     }
-    if st_root_ok == 1 && st_dan == 0 && st_dsn == 0 {
+    if st_root_ok == RootCache.Fresh && st_dan == 0 && st_dsn == 0 {
         return 0;
     }
     if sr3_up == 0 {
@@ -826,7 +829,7 @@ fn sr3_root() -> u64 {
     }
     sr3_ns_wait = wadd(sr3_ns_wait, wsub(r3s_now(), t1));
     sr3_n_roots = wadd(sr3_n_roots, 1);
-    st_root_ok = 1;
+    st_root_ok = RootCache.Fresh;
     sr3_cap();
     return 0;
 }
@@ -956,7 +959,7 @@ fn sr3_catchup() -> u64 {
     mm_root_node = st_atrie;
     mm_root(bufaddr(st_rootb));
     mpt_node_max = saved;
-    st_root_ok = 1;
+    st_root_ok = RootCache.Fresh;
     return 0;
 }
 
@@ -967,7 +970,7 @@ fn sr3_mm_cur() -> u64 {
     if st_r3 == 0 || sr3_up == 0 || st_ready == 0 {
         return 0;
     }
-    if st_root_ok != 1 || st_dan != 0 || st_dsn != 0 {
+    if st_root_ok != RootCache.Fresh || st_dan != 0 || st_dsn != 0 {
         // not right after a root (or one is posted): root first (every
         // mark gone)
         sr3_root();
@@ -1079,7 +1082,7 @@ fn sr3_pf_mode() -> u64 {
 }
 
 fn sr3_pf_begin() -> u64 {
-    if st_root_ok != 1 || st_dan != 0 || st_dsn != 0 {
+    if st_root_ok != RootCache.Fresh || st_dan != 0 || st_dsn != 0 {
         sr3_root();
     }
     return r3_pf_reset();
