@@ -55,8 +55,12 @@
 //                                          the sender does not recover)
 //   D                                      the end
 //
-// A malformed request exits 4 (an unknown tag), 5 (a bad token, vectors.tl)
-// or 6 (past TH_MAXB blocks or TH_MAXZ senders).
+//   E <code>                               the request cannot run: 4 an
+//                                          unknown tag, 5 a token past its
+//                                          buffer, 6 past TH_MAXB blocks or
+//                                          TH_MAXZ senders, 7 receipts past
+//                                          the kept capacity, 41 a bad V line
+// (a malformed hex token still exits 5 in vectors.tl's get_hex).
 
 @deterministic;
 
@@ -77,17 +81,28 @@ var th_zk: [u64; TH_MAXZ];
 var th_za: [u8; 81920];            // 20 bytes each (TH_MAXZ)
 var th_nz: u64;
 
+// A request this driver cannot run (an unknown tag, a bad V line, past
+// TH_MAXB blocks or TH_MAXZ senders, a token past its buffer, receipts
+// past the kept capacity): "E <code>" and the end, so the caller refuses
+// the input. 0.
+fn th_err(code: u64) -> u64 {
+    put('E'); put(' '); put_num(code); put('\n');
+    put('D'); put('\n');
+    flush();
+    return 0;
+}
+
 // Decodes the block of R line b into the codec pool (slot 0): 0, or 1 when it
 // does not decode whole (trailing bytes, a capacity limit, a tx that does not
 // decode).
 fn th_decode(b: u64) -> u64 {
     if b >= TH_MAXB {
-        px_exit(6);
+        return 1;
     }
     ip = th_roff[b];
     let n = get_hex(bufaddr(th_raw), RAW_CAP);
     if n > RAW_CAP {
-        px_exit(5);
+        return 1;
     }
     pn = 1;
     codec_err = 0;
@@ -180,7 +195,7 @@ fn th_receipts(b: u64) -> u64 {
     let n = imp_kept_n;
     let used = imp_kept_used;
     if n > IMP_MAX_TX || used > IMP_KEPT_CAP || imp_kept_over != 0 {
-        px_exit(7);
+        return 1;
     }
     let rec = imp_kept_m();
     let logs = imp_kept_logs_m();
@@ -193,7 +208,7 @@ fn th_receipts(b: u64) -> u64 {
             end = mem_get_le64(mem_sl(rec, IMP_KEPT_REC, (k + 1) * 32, 32) + 24);
         }
         if off > end || end > used {
-            px_exit(7);
+            return 1;
         }
         put('X'); put(' '); put_num(b); put(' '); put_num(k); put(' ');
         put_num(mem_get_le64(r)); put(' ');
@@ -201,7 +216,7 @@ fn th_receipts(b: u64) -> u64 {
         put_num(mem_get_le64(r + 8)); put(' ');
         let ll = end - off;
         if ll > IMP_KEPT_CAP {
-            px_exit(7);
+            return 1;
         }
         let lp = mem_sl(logs, IMP_KEPT_CAP, off, ll);
         put_hex(lp, ll);
@@ -215,15 +230,15 @@ fn th_receipts(b: u64) -> u64 {
 // recovered (tempo's engine execute.rs transaction), its T line printed.
 fn th_tx() -> u64 {
     let n = get_hex(bufaddr(th_raw), RAW_CAP);
-    if n > RAW_CAP {
-        px_exit(5);
-    }
     pn = 1;
     codec_err = 0;
     cap_full = 0;
     let t = pool_alloc(1);
     put('T');
-    let e = dec_field(DEC_DEP, FieldKind.Tx, 0, t, bufaddr(th_raw), n);
+    let e = 1;
+    if n <= RAW_CAP {
+        e = dec_field(DEC_DEP, FieldKind.Tx, 0, t, bufaddr(th_raw), n);
+    }
     if e != 0 || cap_full != 0 || rd_end != wadd(bufaddr(th_raw), n) || dec_txl(t) != 0 {
         th_word(0);
         put('\n');
@@ -257,7 +272,10 @@ fn th_block(b: u64) -> u64 {
         return 1;
     }
     state_commit();
-    th_receipts(b);
+    if th_receipts(b) != 0 {
+        th_err(7);
+        return 1;
+    }
     mem_copy(imp_p_sroot_m(), imp_root_m(), 32);
     put('W'); put(' '); put_num(b); put(' '); put_hex(imp_root_m(), 32); put(' '); put_num(imp_b_gas); put('\n');
     return 0;
@@ -268,7 +286,7 @@ fn main() -> u64 {
     tempo_schemas();
     read_in();
     if in_trunc != 0 {
-        px_exit(5);
+        return th_err(5);
     }
     let chain = 4217;
     let it = 0;
@@ -282,7 +300,7 @@ fn main() -> u64 {
             chain = get_dec();
         } else if tag == 'V' {
             if imp_v_line() != 0 {
-                px_exit(41);
+                return th_err(41);
             }
         } else if tag == 'E' {
             if_epoch_len = get_dec();
@@ -292,7 +310,7 @@ fn main() -> u64 {
             let nonce = get_dec();
             let cl = get_hex(bufaddr(th_pc), TH_PC);
             if cl > TH_PC {
-                px_exit(5);
+                return th_err(5);
             }
             prestate_account(bufaddr(th_pa), bufaddr(th_pb), nonce, bufaddr(th_pc), cl);
         } else if tag == 'S' {
@@ -303,7 +321,7 @@ fn main() -> u64 {
         } else if tag == 'Z' {
             let z = th_nz;
             if z >= TH_MAXZ {
-                px_exit(6);
+                return th_err(6);
             }
             th_zb[z] = get_dec();
             th_zk[z] = get_dec();
@@ -322,14 +340,14 @@ fn main() -> u64 {
         } else if tag == 'R' {
             let b = th_nb;
             if b >= TH_MAXB {
-                px_exit(6);
+                return th_err(6);
             }
             skip_sp();
             th_roff[b] = ip;
             th_nb = b + 1;
             skip_line();
         } else {
-            px_exit(4);
+            return th_err(4);
         }
     }
     imp_init(imp_sched_spec(chain));
