@@ -51,13 +51,15 @@ read across a global boundary on purpose (it finds a table through the
   own free lists.
 - Harnesses are checked test code: every function passes the checker as
   other code under src-tl/tests does (spans on the input and buffers,
-  bounded loops, typed syscalls, guarded indices). Four functions stay
+  bounded loops, typed syscalls, guarded indices). Two functions stay
   `@trusted`, each with its reason: asan_selftest.tl's `as_bad` (the
-  out-of-bounds accesses TL_ASAN must report, wrong on purpose), zalloc.tl's
-  `za_shadow` (writes TL_ASAN's shadow, a fixed mapping no span names) and
-  json.tl's `jz_hexb` and `jz_rq_get` (calls of lib/json.tl's j_hex_bytes,
-  whose return has no `@span`, and node/rpc_json.tl's rq_get, whose `@cstr`
-  key the checker proves only for constant strings).
+  out-of-bounds accesses TL_ASAN must report, wrong on purpose) and
+  zalloc.tl's `za_shadow` (writes TL_ASAN's shadow, a fixed mapping no span
+  names). json.tl reads hex nodes through lib/json_span.tl's `j_hex_span`
+  (an m-byte span, m checked against `j_hex_len`) and looks keys up through
+  node/rpc_json_key.tl's `rq_getn` (rq_get's walk with a key span: a
+  `@cstr` key is proven only for constant strings); the node builds link
+  neither file.
   Harnesses (`NAME.tl` + `NAME.files`, seeds in `fuzz/corpus/NAME`,
   dictionaries in `fuzz/dict/NAME.dict`), each checking round trips
   (decode → encode → decode, byte-exact for canonical codecs), the

@@ -605,23 +605,20 @@ fn jz_e(id: u64, bl: u64) -> u64 {
     return 0;
 }
 
-// The two calls into code under test whose contracts no span can state
-// from here (they stay @trusted, the only ones in this harness):
-// j_hex_bytes (lib/json.tl) returns a raw pointer to j_hex_len(id) bytes,
-// with no @span on its return; rq_get (node/rpc_json.tl) takes its key as
-// @cstr, which the checker proves only for constant strings, and jz_key is
-// written at run time (jz_getck copies the key and its NUL). A span or a
-// key-length rq_get in those files would retire both, but they are linked
-// into the node.
-@trusted("j_hex_bytes(id) returns j_hex_len(id) bytes (its contract in lib/json.tl, which states no @span); halts with code c unless n is that length") @span(return, n) fn jz_hexb(id: u64, n: u64, c: u64) -> u64 {
+// Hex node id's n bytes through lib/json_span.tl's j_hex_span (a span of
+// j_hex_len(id) bytes); fails with code c unless n is that length.
+@span(return, n) fn jz_hexb(id: u64, n: u64, c: u64) -> u64 {
     if n != j_hex_len(id) {
         fz_fail(c);
     }
-    return j_hex_bytes(id);
+    return j_hex_span(id, n);
 }
 
-@trusted("jz_key is NUL-terminated within its 4104 bytes: jz_getck writes at most 4096 key bytes and the NUL after them before this call; rq_get's @cstr(k, 65536) reads only up to that NUL") @span(o, n) fn jz_rq_get(o: u64, n: u64) -> u64 {
-    return rq_get(o, n, bufaddr(jz_key));
+// rq_get of the key jz_key[0..kl] through node/rpc_json_key.tl's rq_getn
+// (rq_get's walk with a key span: jz_key is written at run time, and a
+// @cstr key is proven only for constant strings).
+@span(o, n) @pre(kl <= 4096) fn jz_rq_get(o: u64, n: u64, kl: u64) -> u64 {
+    return rq_getn(o, n, bufaddr(jz_key), kl);
 }
 
 // rq_get of pair p's key in object id finds the first pair with that key.
@@ -658,7 +655,7 @@ fn jz_e(id: u64, bl: u64) -> u64 {
     }
     let en = e - s;
     let ob = mem_sl(b, bl, s, en);
-    if jz_rq_get(ob, en) != 1 {
+    if jz_rq_get(ob, en, kl) != 1 {
         fz_fail(8);
     }
     let vs = jz_s(val, bl);

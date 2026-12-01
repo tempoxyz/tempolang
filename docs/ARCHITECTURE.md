@@ -2134,13 +2134,16 @@ harnesses (src-tl/tests/fuzz, fuzz/README.md) pass it: their input is a span
 or spans, their syscalls the typed ones and their loops bounded; the AFL
 coverage segment is attached by the TL_COV _start (tl0c/san.tl
 ts_start_attach, nothing without TL_COV), so the runtime makes no raw
-syscall, and test cases come on stdin. Four harness functions keep
+syscall, and test cases come on stdin. Two harness functions keep
 @trusted: the ASan self-test's deliberate out-of-bounds accesses
-(asan_selftest.tl as_bad), zalloc.tl's writes to TL_ASAN's fixed shadow
-(za_shadow), and json.tl's two calls whose contracts live in node files
-(jz_hexb: lib/json.tl's j_hex_bytes returns no @span; jz_rq_get:
-node/rpc_json.tl's rq_get takes a @cstr key, proven only for constant
-strings).
+(asan_selftest.tl as_bad) and zalloc.tl's writes to TL_ASAN's fixed shadow
+(za_shadow). json.tl reads hex nodes through lib/json_span.tl's j_hex_span
+(`@span(return, m)`, m checked against j_hex_len) and looks keys up through
+node/rpc_json_key.tl's rq_getn (`@span(o, n, k, kl)`: rq_get's walk over
+rpc_json.tl's scanners with a key span, since a @cstr key is proven only
+for constant strings); both are files of their own, which the node builds
+do not link, because tl0c emits every function it is given and the node
+ELFs stay byte-identical.
 
 Inference (`src-tl/tl0c/infer.tl`) supplies facts nobody wrote. tl0 has
 no function values, so every caller of a function is known: before the

@@ -3,6 +3,8 @@ lib/mem.tl
 node/hex.tl
 exec/span.tl
 lib/json.tl
+lib/json_span.tl
 node/rpc_json.tl
+node/rpc_json_key.tl
 tests/fuzz/fz_rt.tl
 tests/fuzz/json.tl
