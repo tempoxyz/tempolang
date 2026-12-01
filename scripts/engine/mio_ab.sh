@@ -65,7 +65,12 @@
 # later steps; a new one each ab unless set), VDS (bloat1gf), VSIZE_MIB (1024), VDURATION (30, cold
 # only), VTPS (TPS), VERIFY_ARMS (every arm's label), VERIFY_TL (0: Rust's replay alone; 1 adds
 # tempolang's own, which needs VERIFY_STATE=disk3 VERIFY_SELF=1 on disk3 chains), GATE_MIN (3900),
-# SERVER_ID (the box's id as boxctl names it, recorded in the host line), GIT (git; /usr/bin/git on a
+# WORKLOAD (hot; disk: scripts/storage/load.sh's device load, docs/engine/disk_budget.md "Reproduce",
+# which wants a dataset with SIGNABLE in the millions and TXGEN_PATCH), LOAD_DROP, LOAD_DROP_S and
+# DISK_CEIL (load.sh's cache drop and the device's fio ceilings): when set, passed to every run as
+# harness words (an arm's own VAR=value words come after, so WORKLOAD=disk or LOAD_DROP=0 in one arm
+# overrides them; they are recorded in the row's env), SERVER_ID (the box's id as boxctl names it,
+# recorded in the host line), GIT (git; /usr/bin/git on a
 # boxctl box, where plain git is intercepted: a git wrapper first on PATH then runs it for every
 # script here).
 #
@@ -363,7 +368,7 @@ run_one() {
   # the run's datadir copy (load.sh's $SD/dd/load-tempolang-$DS) after its phases, before the node stops
   dd=$SD/dd/load-tempolang-$DS
   LOAD_AFTER="echo alloc \$(du -s -B1 '$dd' | cut -f1) apparent \$(du -s -B1 --apparent-size '$dd' | cut -f1) > '$SX/$tag.dd1'" \
-    VERIFY=0 bash scripts/engine/xe_box.sh d3run "$tag" "$b" "$@" TL_D3X_LOG=1 "${A_ENV[@]}" 2>&1 | tee "$SX/$tag.log"
+    VERIFY=0 bash scripts/engine/xe_box.sh d3run "$tag" "$b" "$@" ${LOADW[@]+"${LOADW[@]}"} TL_D3X_LOG=1 "${A_ENV[@]}" 2>&1 | tee "$SX/$tag.log"
   st=${PIPESTATUS[0]}
   touch "$SX/$tag.disk.stop"; wait "$sp" 2> /dev/null; rm -f "$SX/$tag.disk.stop"
   if [ -n "$A_RAKB" ]; then
@@ -372,6 +377,9 @@ run_one() {
   fi
   return "$st"
 }
+# the load's own settings every run gets (header: WORKLOAD, LOAD_DROP, LOAD_DROP_S, DISK_CEIL)
+LOADW=()
+for v in WORKLOAD LOAD_DROP LOAD_DROP_S DISK_CEIL; do [ -z "${!v:-}" ] || LOADW+=("$v=${!v}"); done
 new_runid() {
   [ -n "${RUNID:-}" ] || RUNID=mio-$(date -u +%m%dT%H%M%S)
   echo "$RUNID" > "$M/runid"
