@@ -109,6 +109,13 @@ var mc_hid: [u8; SYM_CAP];
 // number - 1, mc_n[13] columns), the states such a call may store there
 // (its stored-state summary, mc_mods).
 var mc_fw: [u64; SF_FN];
+// A fork's child branch (mc_childend): per callee symbol, the stamp of
+// the function that calls it there and elsewhere; per call graph edge
+// (safety.tl sf_edge), whether it is called only there (its summary does
+// not reach the caller, which goes on as the parent).
+var mc_cin: [u64; SYM_CAP];
+var mc_cout: [u64; SYM_CAP];
+var mc_eskip: [u8; SF_MAXE];
 var mc_st: [u64; 2097152];
 // Per function: its address is taken (a name not called); it calls through
 // a pointer (call2, not @modifies_assumed). Per place: the states a call2
@@ -1176,6 +1183,98 @@ fn mc_tok_out(i: u64) -> u64 {
 
 // Row i |= the states in cells of source row j (SF_FN: call2's, mc_c2)
 // for the places of mask fj; whether it grew.
+// Whether the token at t starts "if X == 0 {" in a body [s0, e), X a
+// local or parameter an earlier "X = F(...)" or "let X = F(...)" gives a
+// fork's result (tl0c/units.tl un_fork_at: syscall6 of clone, fork, vfork
+// or clone3, or a fork wrapper), whose block is the child's alone: no
+// return, break or continue in it, and its last statement a call that
+// never returns (mc_noret). Its } then, else 0. A store there is the
+// child's copy of the place: the parent, which goes on past the block,
+// never holds it.
+@total fn mc_childend(t: u64, s0: u64, e: u64) -> u64 {
+    if t >= MAX_TOK || e > MAX_TOK || t + 4 >= e || mc_iskw(t, S_IF) == 0 || mc_tk(t + 1) != TK_IDENT {
+        return 0;
+    }
+    if mc_isp(t + 2, P_EQEQ) == 0 || mc_tk(t + 3) != TK_NUM || mc_tv(t + 3) != 0 || mc_isp(t + 4, P_LB) == 0 {
+        return 0;
+    }
+    let x = mc_tv(t + 1);
+    let forked = 0;
+    let u = s0;
+    while u < t fuel MAX_TOK {
+        if tok_kind[u] == TK_IDENT && tok_val[u] == x && mc_isp(u + 1, P_EQ) && un_fork_at(u + 2) {
+            forked = 1;
+        }
+        u = u + 1;
+    }
+    if forked == 0 {
+        return 0;
+    }
+    let rb = mc_close(t + 4, e);
+    if rb >= e || rb < t + 7 || mc_isp(rb - 1, P_SEMI) == 0 {
+        return 0;
+    }
+    let r1 = rb - 1;
+    let k = t + 5;
+    let st = t + 5;
+    while k < r1 && k < MAX_TOK fuel MAX_TOK {
+        if mc_iskw(k, S_RETURN) || mc_iskw(k, S_BREAK) || mc_iskw(k, S_CONTINUE) {
+            return 0;
+        }
+        if mc_isp(k, P_SEMI) || mc_isp(k, P_LB) || mc_isp(k, P_RB) {
+            st = k + 1;
+        }
+        k = k + 1;
+    }
+    if mc_noret(st, r1) == 0 {
+        return 0;
+    }
+    return rb;
+}
+
+// The call graph edges a fork's child branch alone takes (mc_eskip), for
+// function i whose body is [s0, e) and stamp st.
+@total fn mc_child_edges(i: u64, s0: u64, e: u64, st: u64) -> u64 {
+    if i >= SF_FN || e > MAX_TOK {
+        return 0;
+    }
+    let ce = 0;
+    let t = s0;
+    while t < e fuel MAX_TOK {
+        if t >= ce {
+            let c = mc_childend(t, s0, e);
+            if c != 0 {
+                ce = c;
+            }
+        }
+        if tok_kind[t] == TK_IDENT && mc_isp(t + 1, P_LP) {
+            let v = tok_val[t];
+            if v < SYM_CAP {
+                if t < ce {
+                    mc_cin[v] = st;
+                } else {
+                    mc_cout[v] = st;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    let k = sf_ef[i];
+    let ke = sf_eend(i);
+    while k < ke && k < SF_MAXE fuel SF_MAXE {
+        let j = sf_edge[k];
+        mc_eskip[k] = 0;
+        if j < SF_FN && j < MAX_FN {
+            let v = fl_sym[j];
+            if v < SYM_CAP && mc_cin[v] == st && mc_cout[v] != st {
+                mc_eskip[k] = 1;
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
 @total fn mc_orrow(i: u64, j: u64, fj: u64) -> u64 {
     let np = mc_n[13];
     let grew = 0;
@@ -1289,8 +1388,17 @@ fn mc_tok_out(i: u64) -> u64 {
             b = b + 1;
         }
         mc_hc2[i] = 0;
+        mc_child_edges(i, s0, e, i + 1);
+        // a fork's child branch (mc_childend) stores the child's copy
+        let ce = 0;
         t = s0;
         while t < e fuel MAX_TOK {
+            if t >= ce {
+                let c = mc_childend(t, s0, e);
+                if c != 0 {
+                    ce = c;
+                }
+            }
             let v = tok_val[t];
             let ga = 0;
             let gp = 0;
@@ -1303,7 +1411,7 @@ fn mc_tok_out(i: u64) -> u64 {
             if v == S_CALL2 && tok_kind[t] == TK_IDENT && mc_c2ok(i) == 0 {
                 mc_hc2[i] = 1;
             }
-            if (ga != 0 || gp != 0) && mc_name(t) {
+            if (ga != 0 || gp != 0) && mc_name(t) && t >= ce {
                 let q0 = MAX_TOK;
                 let id = 0;
                 if ga != 0 && mc_isp(t + 1, P_LS) {
@@ -1378,7 +1486,7 @@ fn mc_tok_out(i: u64) -> u64 {
             while k < ke && k < SF_MAXE fuel SF_MAXE {
                 let j = sf_edge[k];
                 let fj = 0;
-                if j < SF_FN {
+                if j < SF_FN && mc_eskip[k] == 0 {
                     fj = mc_fw[j];
                 }
                 if fj != 0 {
