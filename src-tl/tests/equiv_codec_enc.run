@@ -1,0 +1,4 @@
+# node/codec.tl's two-pass encoder (enc_field2, enc_tx_2718_2) == the one-pass
+# enc_field / enc_tx_2718 and enc_len == the length written, exhaustively over
+# the domain in src-tl/tests/equiv_codec_enc.tl.
+=> tests/golden-tl/equiv_codec_enc.out

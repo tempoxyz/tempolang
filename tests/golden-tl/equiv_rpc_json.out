@@ -1,0 +1,4 @@
+equiv rq_plain8: rq_plain8 == byte loop over 7^8 quote/backslash-neighbour words and every two-byte deviation (7599809 cases)
+equiv rq_hex8: rq_hex8 == hex_val per byte over every one- and two-byte deviation of 3 bases and 6^8 digit words (7184640 cases)
+equiv rq_hex: rq_hex == pair-at-a-time spec over digit counts 0..80 x any byte at any position x room (2736612 cases)
+equiv rq_str_end_i: rq_str_end_i == byte loop over contents of quote/backslash/a to 11 bytes, deviations to 40, 4 starts (2002016 cases)

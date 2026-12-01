@@ -1,0 +1,16 @@
+# r3's hot leaves (store/r3.tl r3_heat, r3_hot): 1812e072's old rule put
+# back. Whether a write is in the close that listed its leaf came from the
+# leaf header's 8-bit close number alone, so a leaf hot in close X and
+# written again in close X + 256 counted on as listed: its write marked no
+# path and the close hashed a stale branch (the incremental root differed
+# from a fresh engine's root of the same state). The equivalence proof of
+# the deferral (store/drivers/r3_eqv.tl, a model check whose transitions
+# are r3.tl's own functions) finds the trace X W C x256 W C and replays it
+# on a real engine: the roots differ.
+class=stale-read
+fix=1812e072
+file=store/r3.tl
+edit='s/let ep: R3Cl8 = /let ep = /; s/if ep == cur && \(cnt < 2 \|\| \(h & R3_H_HL\) != 0 \|\| r3_canary == 22\) \{/if ep == cur {/; s/ && \(\(h & R3_H_HL\) != 0 \|\| r3_canary == 22\) \{/ {/; s/\n        let hn = r3_nd\(l\);\n        store64\(hn, load64\(hn\) \| R3_H_HL\);//; s/\n                \/\/ no longer listed: the next close.s writes count afresh\n                store64\(cn, hd & not\(R3_H_HL\)\);//'
+build=files:r3_eqv
+run='prove'
+want='r3_eqv: FAIL: a close hashes with a change pending on an unlisted leaf'

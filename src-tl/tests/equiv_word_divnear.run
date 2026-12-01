@@ -1,0 +1,3 @@
+# w_div and w_mod against binary long division over near-power divisors
+# and u64 edges, with aliased destinations (equiv_word_divnear.tl).
+=> tests/golden-tl/equiv_word_divnear.out

@@ -1,0 +1,1 @@
+equiv r3_hp: fast == ref over every nibble range 0<=s<=e<=64 x leaf 0,1 x 320 keys (every adjacent nibble pair at every position) (1372800 cases)

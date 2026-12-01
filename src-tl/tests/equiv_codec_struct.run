@@ -1,0 +1,4 @@
+# node/codec.tl dec_struct's inline K_FIX fast path == every field through
+# dec_field_strict, exhaustively over two-field K_FIX schemas, payload
+# lengths, first bytes and second headers (src-tl/tests/equiv_codec_struct.tl).
+=> tests/golden-tl/equiv_codec_struct.out
