@@ -635,17 +635,17 @@ flowchart LR
   (GROUP=xe, xe_gen) sends a lone xe validator 96 general transactions with 32 such slots and checks that all
   land and the leader's pool is back to 0.
 - **The general slots' share.** xin_gen (xe_in.tl xin_gen_slots, chosen in xin_init and logged as the pool
-  line's `gen=`) is half the pool (XIN_GDIV), at most MP_N (131,072: a general record is a mempool entry
+  line's `gen=`) is a quarter of the pool (XIN_GDIV 4; a half cost 8% of hot-only tx/s against 16,384), at most MP_N (131,072: a general record is a mempool entry
   until its block finalized, so more never fill), or TL_XE_GEN=<slots>, always leaving admission's process two
   rings' worth (2 x XIN_N). Under overload both processes' slots fill, and the leader's one FIFO queue
   (xe_src_adm.tl) lands each tier at its share of the refs in flight: with the old 16,384 of 2^18 slots, general
-  transactions landed at a fraction of their offered share while hot ones held the rest of the queue; with half,
-  they land at their offered share up to half of what lands (a mix that offers more sets TL_XE_GEN). The
+  transactions landed at a fraction of their offered share while hot ones held the rest of the queue; with a quarter,
+  they land at their offered share up to a quarter of the pool in flight (a mix that offers more sets TL_XE_GEN). The
   two partitions stay disjoint stacks (xe_adm_part), so neither process ever hands out the other's slot.
   `bash tests/xe/mix.sh` (GROUP=xe, xe_mix), share run: a lone xe validator takes 24,000 general
   transactions (EIP-1559 TIP-20, 2D nonces, AlphaUSD fees, fee payers) and 4,000 hot ones at once; with the
   old split the block of the last hot one held 16,384 general and 4,000 hot (general 80.4% against 85.7%
-  offered; the other 7,616 general two blocks later), with half the pool all 28,000 (85.7%).
+  offered; the other 7,616 general two blocks later), with a quarter of the pool (65,536) all 28,000 (85.7%).
 - **Expired general transactions.** A mempool entry leaves the mempool only at finalization, a dropped ref or
   MP_TTL_MS (120 s), never at its valid_before, and with the leader's slots full xin_mfeed's cursor waits, so
   an entry could expire before it was pooled; pooled, it struck at execution and went round the queue

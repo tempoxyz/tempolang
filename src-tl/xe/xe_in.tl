@@ -58,7 +58,7 @@
 // and the fin ring's consumer end, and pool slots 0 .. xin_alo (the pool's
 // slots, xe_adm_cap(), less xin_gen)
 // (and footprint slots below XIN_FPA); the consensus process keeps the top
-// xin_gen slots (xin_gen_slots: half the pool by default) for the general
+// xin_gen slots (xin_gen_slots: a quarter of the pool by default) for the general
 // records it pools from its mempool (xe_adm.tl
 // xe_adm_part: two admissions over one slab, never the same slot) and frees
 // those itself. Admission's state reads come from what the leader publishes
@@ -91,7 +91,7 @@ const XIN_IDB = 262144;        // XIN_N * XFE_IDMAX
 const XIN_ANS = 4096;          // an answer's room
 const XIN_QN = XAD_PMAX;       // the ready and fin rings' u32 refs at most (xin_qn: the pool's slots, a power of two)
 const XIN_RAP = 3;             // admission's own process's role (TL_XE_ADM_PROC=1)
-const XIN_GDIV = 2;            // with it: the consensus process keeps the pool's 1/XIN_GDIV for general records (the top slots; xin_gen_slots)
+const XIN_GDIV = 4;            // with it: the consensus process keeps the pool's 1/XIN_GDIV for general records (the top slots; xin_gen_slots)
 const XIN_FPA = 8192;          // and the footprint slots admission's process takes (the rest are the consensus process's)
 const XIN_RQN = 16384;         // the request ring's entries (xe_seam_node.tl XSN_RQE bytes each)
 const XIN_C_HEAD = 512;        // control page: the leader's head facts: seq @512, timestamp @520, gas limit @528, number @536, per-tx gas cap @544, base fee @552
