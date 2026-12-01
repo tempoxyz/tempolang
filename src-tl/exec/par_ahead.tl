@@ -110,12 +110,34 @@ var pax_snd: u64;            // worker: sender scratch (32 bytes)
 var pax_gen: u64;            // window generation (headers of older ones are pending)
 var pax_fork_us: u64;        // committer: starting windows (forks, staging, waiting for workers)
 var pax_forks: u64;          // times the workers were forked
-var pax_wl: u64;             // committer: 1 while writes go to the log
+// Committer: writes go to the log (Logged) or straight to the state (Direct).
+machine PaxWl {
+    Direct, Logged;
+    Direct -> Logged;
+    Logged -> Logged;
+    * -> Direct;
+}
+var pax_wl: PaxWl;             // committer: 1 while writes go to the log
 @range(1) var pax_lp: u64;   // the log being written (parity)
 @range(1073741824) var pax_ln: u64;  // its bytes, the open block's too
 var pax_lb: u64;             // the open block's first byte (PAX_NONE: none)
-var pax_lbad: u64;           // 1: the log missed something (fork afresh)
-var pax_open: u64;           // worker: a window block is open over its state
+// The log missed something, so the workers fork afresh (Missed), or holds
+// everything (Whole).
+machine PaxLbad {
+    Whole, Missed;
+    Whole -> Missed;
+    Missed -> Missed;
+    * -> Whole;
+}
+var pax_lbad: PaxLbad;           // 1: the log missed something (fork afresh)
+// Worker: a window block is open over its state (Open) or none is (Closed).
+machine PaxOpen {
+    Closed, Open;
+    Closed -> Open;
+    Open -> Open;
+    * -> Closed;
+}
+var pax_open: PaxOpen;           // worker: a window block is open over its state
 var pax_lbl: [u8; 128] = " parx_windows= parx_fork_us= parx_rep= parx_run= parx_wait_us= parx_commit_us= parx_local_us= parx_forks= parx_workers=";
 var pax_lbl3: [u8; 32] = " parx_hint= parx_hoff= parx_xn=";
 var pax_lbl2: [u8; 128] = " parx_txs= parx_late= parx_self= parx_inv= parx_rec_max= parx_log_max= parx_win_txs= parx_wr_us= parx_wx_us=";
@@ -145,7 +167,13 @@ var pax_k3: [u8; 16] = "TL_PARX_WAIT=";
 var pax_k4: [u8; 16] = "TL_PARX_PIN=";
 var pax_k5: [u8; 16] = "TL_PARX_SMT=";
 const PAX_NCPU = 1024;       // CPUs a mask holds
-var pax_pin: u64;            // 1: the workers are pinned (pax_cpu)
+// The workers are pinned to CPUs (Pinned, pax_cpu) or float (Free).
+machine PaxPin {
+    Free, Pinned;
+    Free -> Pinned;
+    Pinned -> Pinned;
+}
+var pax_pin: PaxPin;            // 1: the workers are pinned (pax_cpu)
 var pax_cpu: [u64; 64];      // worker w's CPU
 var pax_cm: [u8; 128];       // the committer's CPUs (the allowed ones less the workers')
 var pax_am: [u8; 128];       // scratch masks
@@ -188,7 +216,14 @@ var pax_ncnt: u64;           // its blocks
 var pax_ntx: u64;            // its transactions
 var pax_ntry: u64;           // the window whose next one was staged or tried (1 + generation)
 var pax_npre: u64;           // windows published staged ahead
-var pax_cok: u64;            // worker: 1 when its part of the window ran whole (pax_child)
+// Worker: its part of the window ran whole (Whole) or not yet (Partial).
+machine PaxCok {
+    Partial, Whole;
+    Partial -> Whole;
+    Whole -> Whole;
+    * -> Partial;
+}
+var pax_cok: PaxCok;            // worker: 1 when its part of the window ran whole (pax_child)
 var pax_eg: u64;             // worker: the window phase 1 ran early for (0 none)
 var pax_ef: u64;             // its slices done
 var pax_efg: u64;            // window transactions (from pax_hb) before slice pax_ef
@@ -204,8 +239,21 @@ var pax_lbl6: [u8; 48] = " parx_wwait_us= parx_waits=";
 // 200 x 16000, N=3: 6,887 +-29 to 7,342 +-14 Mgas/s, every root checked).
 // On a host short of CPUs (the Hand's 4-CPU quota) the spin takes the
 // workers' quota, so it stays off there; TL_PARX_WAIT=0 or 1 overrides.
-var pax_wdef: u64;           // 1: TL_PARX_WAIT unset
-var pax_wauto: u64;          // 1: pax_place gave the committer and each worker a CPU, 8+ allowed
+// TL_PARX_WAIT is unset (Unset) or set (Set).
+machine PaxWdef {
+    Set, Unset;
+    * -> Set;
+    Set -> Unset;
+}
+var pax_wdef: PaxWdef;           // 1: TL_PARX_WAIT unset
+// pax_place gave the committer and each worker a CPU of its own (OwnCpu) or
+// not (Shared).
+machine PaxWauto {
+    Shared, OwnCpu;
+    Shared -> OwnCpu;
+    OwnCpu -> OwnCpu;
+}
+var pax_wauto: PaxWauto;          // 1: pax_place gave the committer and each worker a CPU, 8+ allowed
 var pax_ps: u64;             // TL_PX_PERSIST (default 0): the committer forks worker 0 alone, the rest fork in a tree (pax_tree); 2 the canary (no death signal in the tree)
 var pax_pp: u64;             // TL_PX_PERSIST: shared pid slots, worker w's in word w (0 not yet forked, PAX_NONE its fork failed)
 var pax_cpid: u64;           // the committer's pid (every worker and the roots helper die with it)
@@ -217,11 +265,30 @@ var pax_lbl4: [u8; 48] = " parx_oskip= parx_ochk= parx_ooff= parx_otaint=";
 var pax_shw: [u64; 2];       // TL_NOCOW: staging bytes populated, per buffer (pax_spop)
 var pax_nc: u64;             // TL_NOCOW (default 1): store/state.tl st_x_on, handler.tl exec_nocow_fresh
 var pax_d: u64;              // TL_PARX_D (default 1): roots on another core with the workers (k >= 2: on k)
-var pax_dauto: u64;          // set before pax_init: 1 lets an unset TL_PARX_D split each root over 3 when 16 to 23 CPUs are allowed, over 4 from 24 (drivers/node_follow.tl, no D line)
+// An unset TL_PARX_D may split each root over 3 or 4 (Auto) or keeps it
+// (Fixed).
+machine PaxDauto {
+    Fixed, Auto;
+    * -> Fixed;
+    Fixed -> Auto;
+}
+var pax_dauto: PaxDauto;          // set before pax_init: 1 lets an unset TL_PARX_D split each root over 3 when 16 to 23 CPUs are allowed, over 4 from 24 (drivers/node_follow.tl, no D line)
 var pax_dm: [u8; 128];       // pax_droots: the CPUs allowed; pax_dpin: the verifier's
 var pax_co: [u8; 128];       // pax_dpin: the committer's (its core)
-var pax_dp: u64;             // 1: the verifier is pinned beside the committer's core
-var pax_dwant: u64;          // set before pax_init: 1 when a verifier runs or will (drivers/node_follow.tl)
+// The verifier is pinned beside the committer's core (Pinned) or not (Free).
+machine PaxDp {
+    Free, Pinned;
+    Free -> Pinned;
+    Pinned -> Pinned;
+}
+var pax_dp: PaxDp;             // 1: the verifier is pinned beside the committer's core
+// A verifier runs or will (Wanted) or none does (None).
+machine PaxDwant {
+    None, Wanted;
+    * -> None;
+    None -> Wanted;
+}
+var pax_dwant: PaxDwant;          // set before pax_init: 1 when a verifier runs or will (drivers/node_follow.tl)
 var pax_dline: u64;          // set before pax_init: a D line's root processes (0: none)
 
 // Halts on a state the committer and workers never reach (each check stands
@@ -464,7 +531,7 @@ fn pax_zero(m: u64) -> u64 {
     // helpers and the receipts verifier three cores (synth 200x16000 at 16
     // cores, Nov 25: 13 workers no longer bound it, 14 or 15 gain nothing;
     // 2 root cores carried ~31 s of root work: 14,326 -> 14,571 Mgas/s).
-    if pax_dauto == 1 && na >= 16 {
+    if pax_dauto == PaxDauto.Auto && na >= 16 {
         pax_d = 4;
         if na < 24 {
             pax_d = 3;
@@ -504,7 +571,7 @@ fn pax_zero(m: u64) -> u64 {
         return pax_bad();        // n < w <= PAX_MAXW
     }
     if na >= 8 {
-        pax_wauto = 1;           // the committer and each worker on a CPU of their own
+        pax_wauto = PaxWauto.OwnCpu;           // the committer and each worker on a CPU of their own
     }
     pax_cmask(n);
     // the roots verifier (TL_PARX_D) needs a core of its own: when the
@@ -513,11 +580,11 @@ fn pax_zero(m: u64) -> u64 {
     // roots are a third of the committer's time). TL_PARX_D=k (k >= 2)
     // splits each root between k processes (store/trie_async.tl pv_): the
     // last workers' cores go to them until k are free or two workers are left
-    while pax_d != 0 && pax_dwant == 1 && n >= 3 && pax_nfree() < pax_d fuel PAX_MAXW {
+    while pax_d != 0 && pax_dwant == PaxDwant.Wanted && n >= 3 && pax_nfree() < pax_d fuel PAX_MAXW {
         n = n - 1;
         pax_cmask(n);
     }
-    pax_pin = 1;
+    pax_pin = PaxPin.Pinned;
     return n;
 }
 
@@ -579,7 +646,7 @@ fn pax_free() -> u64 {
 // committer has outside its own core, and the committer then onto its core
 // alone (pax_start), so neither takes the other's (placed only).
 fn pax_dpin(pid: u64) -> u64 {
-    if pax_pin == 0 || pid == 0 || pax_free() == 0 {
+    if pax_pin == PaxPin.Free || pid == 0 || pax_free() == 0 {
         return 0;
     }
     let j = 0;
@@ -589,12 +656,12 @@ fn pax_dpin(pid: u64) -> u64 {
         j = j + 1;
     }
     pax_affine_pid(pid, bufaddr(pax_dm));
-    pax_dp = 1;
+    pax_dp = PaxDp.Pinned;
     return 0;
 }
 
 @pre(w < PAX_MAXW) fn pax_pinw(w: u64) -> u64 {
-    if pax_pin == 0 {
+    if pax_pin == PaxPin.Free {
         return 0;
     }
     let ci = pax_cpu[w];
@@ -627,10 +694,10 @@ fn pax_napn(i: u64) -> u64 {
     let w = imp_env(bufaddr(pax_k1), 8, 0);
     let win = imp_env(bufaddr(pax_k2), 12, 1024);
     imp_pa_wait = imp_env(bufaddr(pax_k3), 13, 2);
-    pax_wdef = 0;
+    pax_wdef = PaxWdef.Set;
     if imp_pa_wait == 2 {
         imp_pa_wait = 0;         // unset: waiting when pax_place gives every worker its own core (pax_wauto)
-        pax_wdef = 1;
+        pax_wdef = PaxWdef.Unset;
     }
     let pin = imp_env(bufaddr(pax_k4), 12, 1);
     let smt = imp_env(bufaddr(pax_k5), 12, 0);
@@ -641,7 +708,7 @@ fn pax_napn(i: u64) -> u64 {
             pax_d = pax_dline;   // TL_RC (default on): a core for each of a D line's root processes
         }
     } else {
-        pax_dauto = 0;
+        pax_dauto = PaxDauto.Fixed;
     }
     pax_txw = imp_env(bufaddr(pax_k7), 12, 0);
     pax_rec = imp_env(bufaddr(pax_k8), 12, 1);
@@ -675,7 +742,7 @@ fn pax_napn(i: u64) -> u64 {
             return pax_bad();    // pax_place only lowers w
         }
     }
-    if pax_wdef == 1 && pax_wauto == 1 {
+    if pax_wdef == PaxWdef.Unset && pax_wauto == PaxWauto.OwnCpu {
         imp_pa_wait = 1;
     }
     if cut == 100 {
@@ -730,7 +797,7 @@ fn pax_droots() -> u64 {
     if pax_w == 0 || pax_d == 0 {
         return 0;
     }
-    if pax_pin == 1 {
+    if pax_pin == PaxPin.Pinned {
         return pax_free();
     }
     let m = bufaddr(pax_dm);
@@ -914,7 +981,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
     }
     let t0 = pax_us();
     exec_par_oclear(0);          // no window owners in forked workers; this window's start afresh
-    if pax_live != 0 && (pax_lbad == 1 || pax_lb != PAX_NONE || pax_anydead() == 1) {
+    if pax_live != 0 && (pax_lbad == PaxLbad.Missed || pax_lb != PAX_NONE || pax_anydead() == 1) {
         pax_stop();
     }
     if pax_gen == 18446744073709551615 {
@@ -978,7 +1045,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         }
         pax_live = w;
         imp_px_nk = w;
-        if pax_dp == 1 && w == pax_w && pax_hpid == 0 {
+        if pax_dp == PaxDp.Pinned && w == pax_w && pax_hpid == 0 {
             let hp = nd_fork();
             if hp == 0 {
                 pax_helper(ng, imp_pdeath_lfd(pax_cpid));
@@ -987,7 +1054,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
                 pax_hpid = hp;
             }
         }
-        if pax_dp == 1 && w == pax_w && pax_rpid == 0 && pax_rh != 0 {
+        if pax_dp == PaxDp.Pinned && w == pax_w && pax_rpid == 0 && pax_rh != 0 {
             let rp = nd_fork();
             if rp == 0 {
                 pax_rhelp(ng, imp_pdeath_lfd(pax_cpid));
@@ -1004,9 +1071,9 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
             return pax_bad();
         }
         pax_forks = nf + 1;
-        if pax_dp == 1 {
+        if pax_dp == PaxDp.Pinned {
             pax_affine(bufaddr(pax_co));
-        } else if pax_pin == 1 {
+        } else if pax_pin == PaxPin.Pinned {
             pax_affine(bufaddr(pax_cm));
         }
         if w < pax_w {
@@ -1018,11 +1085,11 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         pax_tst(PAX_FIN, ng - 1);
         pax_tst(PAX_GEN, ng);
     }
-    pax_wl = 1;
+    pax_wl = PaxWl.Logged;
     pax_lp = p;
     pax_ln = 0;
     pax_lb = PAX_NONE;
-    pax_lbad = 0;
+    pax_lbad = PaxLbad.Whole;
     pax_cnt = cnt;
     // window owners (node/handler.tl): from here every node write is noted
     // with this log, and the workers start window ng on the state as of now
@@ -1182,7 +1249,7 @@ fn pax_stop() -> u64 {
     imp_px_nk = 0;
     pax_cnt = 0;
     imp_pa_on = 0;
-    pax_wl = 0;
+    pax_wl = PaxWl.Direct;
     pax_lb = PAX_NONE;
     return 0;
 }
@@ -1406,8 +1473,8 @@ fn pax_after() -> u64 {
 @pre(len >= 40) fn pax_lg_put(kind: u64, len: Len) -> u64 {
     let ln = pax_ln;
     if len > PAX_LOGCAP - ln {
-        pax_lbad = 1;
-        pax_wl = 0;
+        pax_lbad = PaxLbad.Missed;
+        pax_wl = PaxWl.Direct;
         exec_par_ooff();
         return 0;
     }
@@ -1426,7 +1493,7 @@ fn pax_after() -> u64 {
 
 fn pax_lg_begin(r: u64) -> u64 {
     if pax_lb != PAX_NONE || r != IfRes.Ok {
-        pax_lbad = 1;            // a block left open, or stacked
+        pax_lbad = PaxLbad.Missed;            // a block left open, or stacked
         exec_par_ooff();
     }
     pax_lb = pax_ln;
@@ -1454,7 +1521,7 @@ fn pax_lg_abort() -> u64 {
 
 fn pax_lg_failed(r: u64) -> u64 {
     if r != IfRes.Ok {
-        pax_lbad = 1;
+        pax_lbad = PaxLbad.Missed;
         exec_par_ooff();
     }
     return 0;
@@ -1495,8 +1562,8 @@ fn pax_lg_slot(a20: u64, k32: u64, v32: u64) -> u64 {
 fn pax_lg_code(a20: u64, code: u64, n: u64) -> u64 {
     pax_onote(a20, 0, 0);
     if n > PAX_LOGCAP {
-        pax_lbad = 1;            // pax_lg_put's full log
-        pax_wl = 0;
+        pax_lbad = PaxLbad.Missed;            // pax_lg_put's full log
+        pax_wl = PaxWl.Direct;
         return 0;
     }
     let len = 48 + (n + 7) / 8 * 8;
@@ -1567,7 +1634,7 @@ fn pax_lg_destroy(a20: u64) -> u64 {
 @pre(w < PAX_MAXW) fn pax_worker(w: u64, g0: u64, armed: PdArmed) -> u64 {
     if_txquiet = 1;
     cr_self(CR_WSLOT + w);
-    pax_wl = 0;
+    pax_wl = PaxWl.Direct;
     exec_par_keep(1);            // a record's writes go to this worker's state as it runs
     st_hlazy = 1;                // no root here: new slot records keep unhashed trie keys (store/mpt.tl st_hslot)
     let g = g0;
@@ -1591,14 +1658,14 @@ fn pax_lg_destroy(a20: u64) -> u64 {
             pax_gen = g;
             pax_base = pax_stg + p * PAX_SSZ;
             pax_off = pax_base + PAX_STAGE;
-            pax_open = 0;
+            pax_open = PaxOpen.Closed;
             pax_child(w, pax_tld(PAX_CNT + 8 * p));
             if pax_pos > pax_tld(PAX_RMAX + 8 * w) {
                 pax_tst(PAX_RMAX + 8 * w, pax_pos);
             }
-            if pax_open == 1 {
+            if pax_open == PaxOpen.Open {
                 pax_abort();
-                pax_open = 0;
+                pax_open = PaxOpen.Closed;
             }
         }
         pax_wt(w, 1, t0);
@@ -2001,14 +2068,14 @@ fn pax_subof(cnt: u64, tn: u64) -> u64 {
 @pre(w < PAX_MAXW) fn pax_child(w: u64, cnt: u64) -> u64 {
     pax_pos = 0;
     pax_bad_blk = 0;
-    pax_cok = 0;
+    pax_cok = PaxCok.Partial;
     if cnt > 65536 {
         return pax_bad();        // a window holds at most 65536 blocks
     }
     let sub = pax_subof(cnt, pax_tld(PAX_TXN + 8 * (pax_gen % 2)));
     let ns = (cnt + sub - 1) / sub;
     pax_xn = 0;
-    pax_x0v = 0;
+    pax_x0v = PaxX0v.Unread;
     exec_par_smode(pax_spec, 1);
     pax_wid = w;
     pax_trn = w;
@@ -2076,7 +2143,7 @@ fn pax_subof(cnt: u64, tn: u64) -> u64 {
         }
     }
     if pb >= cnt && pax_bad_blk == 0 {
-        pax_cok = 1;
+        pax_cok = PaxCok.Whole;
     }
     return 0;
 }
@@ -2087,7 +2154,7 @@ fn pax_subof(cnt: u64, tn: u64) -> u64 {
 // worker 0 groups what every worker did of it. pax_child takes it up from
 // there. 1 when it did any.
 fn pax_early(ng: u64) -> u64 {
-    if pax_ex == 0 || pax_cok == 0 || ng == 0 || pax_tld(PAX_NXT) != ng {
+    if pax_ex == 0 || pax_cok == PaxCok.Partial || ng == 0 || pax_tld(PAX_NXT) != ng {
         return 0;
     }
     if pax_tld(PAX_GEN) != ng - 1 {
@@ -2307,12 +2374,18 @@ var pax_xc: [u64; 1048576];  // per window transaction: expiring-nonce transacti
 var pax_tsp: [u64; 1048576]; // per window transaction: its span in its block's list (codec.tl dec_txl_off), for phase 2
 @capacity(PAX_CAP, drop) var pax_xn: u64;   // phase 1 running count; full (never: one per window transaction) stops counting
 var pax_x0: u64;             // the pointer at the window's start
-var pax_x0v: u64;            // 1 once pax_x0 is read
+// pax_x0 was read (Read) or not yet (Unread).
+machine PaxX0v {
+    Unread, Read;
+    Unread -> Read;
+    * -> Unread;
+}
+var pax_x0v: PaxX0v;            // 1 once pax_x0 is read
 var pax_xa: [u8; 32];        // the Nonce precompile's address (20 bytes)
 var pax_xk: [u8; 32];        // slot 3
 var pax_xv: [u8; 32];
 @pre(gk < PAX_CAP) fn pax_xguess(gk: u64) -> u64 {
-    if pax_x0v == 0 {
+    if pax_x0v == PaxX0v.Unread {
         // no transaction of this window ran here yet: the state is the window start's
         let i = 0;
         while i < 32 fuel 32 {
@@ -2334,7 +2407,7 @@ var pax_xv: [u8; 32];
             j = j + 1;
         }
         pax_x0 = v;
-        pax_x0v = 1;
+        pax_x0v = PaxX0v.Read;
     }
     let p = wadd(pax_x0, pax_xc[gk]);
     let q = 0;
@@ -2355,7 +2428,14 @@ var pax_sq_p: [u64; 256];
 // word and a flag: 1, the word itself (a TIP-20 recipient); 0, the word
 // xor the sender (0 by sender, else its nonce key's word).
 var pax_sq_o: [u64; 256];
-var pax_sq_f: [u64; 256];
+// Each queued owner: the word itself (Word) or the word xor the sender
+// (Mixed).
+machine PaxSqOwn {
+    Mixed, Word;
+    * -> Mixed;
+    Mixed -> Word;
+}
+var pax_sq_f: [PaxSqOwn; 256];
 @capacity(256, drop) var pax_sqn: u64;
 
 fn pax_sq_resolve() -> u64 {
@@ -2379,7 +2459,7 @@ fn pax_sq_resolve() -> u64 {
         if pax_sq_rc(pax_sq_p[i]) != IfRes.Ok {
             pax_hst(gk, 3, 0);
             pax_hst(gk, 0, gen | 3);
-        } else if pax_sq_f[i] == 1 {
+        } else if pax_sq_f[i] == PaxSqOwn.Word {
             pax_hst(gk, 3, 1 + pax_sq_o[i] % nw);
         } else {
             pax_hst(gk, 3, 1 + (pax_sq_o[i] ^ pax_hld(gk, 4)) % nw);
@@ -2467,9 +2547,9 @@ fn pax_sq_resolve() -> u64 {
                         pax_sq_p[pax_sqn] = rq - 256;
                         let o0 = pax_owner(t, 0);
                         pax_sq_o[pax_sqn] = o0;
-                        pax_sq_f[pax_sqn] = 0;
+                        pax_sq_f[pax_sqn] = PaxSqOwn.Mixed;
                         if pax_owner(t, 18446744073709551615) == o0 {
-                            pax_sq_f[pax_sqn] = 1;
+                            pax_sq_f[pax_sqn] = PaxSqOwn.Word;
                         }
                         pax_sqn = pax_sqn + 1;
                         qd = 1;
@@ -2539,7 +2619,7 @@ fn pax_sq_resolve() -> u64 {
         pax_bad_blk = 1;
         return 0;
     }
-    pax_open = 1;
+    pax_open = PaxOpen.Open;
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         let gk = g + k;

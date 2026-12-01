@@ -2004,7 +2004,7 @@ var hd_aa_outn: u64;
     hd_copy(r + 44, topics, 32 * ntop);
     hd_copy(r + 44 + 32 * ntop, data, n);
     let p = r + 44 + 32 * ntop + n;
-    if tr_on == 1 {
+    if tr_on == TrOn.On {
         let rl = 44 + 32 * ntop + n;
         tr_log(lg_n, lg_rp(lg_hp, rl), rl);    // exec/trace.tl
     }
@@ -2999,7 +2999,7 @@ sealed IntrOk = hd_intr_ok;
     let zero = hd_xw(22);
     w_zero(zero);
     evm_unsupported = 0;
-    if tr_on == 1 && st == EvStatus.Ok {
+    if tr_on == TrOn.On && st == EvStatus.Ok {
         // tempo's handler runs the calls one level below the transaction,
         // so tracers nest them under one root (handler.rs execute_batch)
         tr_enter(TraceKind.Call, acct_addr(si), zero, 0, 0, 0, remaining);   // exec/trace.tl
@@ -3039,7 +3039,7 @@ sealed IntrOk = hd_intr_ok;
                 sx_warm_acct(codei);
             }
             let pre = tz_is_precompile_addr(tw) || tp_is_precompile(tw);
-            if tr_on == 1 {
+            if tr_on == TrOn.On {
                 tr_enter(TraceKind.Call, acct_addr(si), acct_addr(t), zero, d, dl, remaining);
                 if pre {
                     tr_mark_pre();
@@ -3071,7 +3071,7 @@ sealed IntrOk = hd_intr_ok;
                     st = ev_exec_frame(EV_REC, tp_sxcode(codei, ccl), ccl, t, si, zero, d, dl, 0, remaining, 0);
                 }
             }
-            if tr_on == 1 {
+            if tr_on == TrOn.On {
                 tr_exit(st, ev_r_gas, ev_r_out, ev_r_len);
             }
         }
@@ -3089,7 +3089,7 @@ sealed IntrOk = hd_intr_ok;
         }
         k = k + 1;
     }
-    if tr_on == 1 && tr_batch == 1 {
+    if tr_on == TrOn.On && tr_batch == 1 {
         tr_exit(EvStatus.Ok, remaining, 0, 0);
     }
     tz_status = st;

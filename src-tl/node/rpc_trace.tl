@@ -420,18 +420,18 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
         let on = want == RS_NONE || want == k;
         if on {
             tr_begin();
-            tr_on = 1;
-            tr_st_vm = 0;
+            tr_on = TrOn.On;
+            tr_st_vm = TrOpt.Off;
             if trq_t == Tracer.Struct {
                 tr_steps_init();
                 ev_trace = 3;            // the struct logger's steps (node/rpc_trace_struct.tl)
             }
             if trq_t == Tracer.Parity && rpt_vm == RptAsk.Yes {
                 tr_steps_init();         // vmTrace (node/rpc_trace_parity.tl)
-                tr_st_vm = 1;
-                tr_st_stack = 0;
-                tr_st_mem = 0;
-                tr_st_rd = 0;
+                tr_st_vm = TrOpt.On;
+                tr_st_stack = TrOpt.Off;
+                tr_st_mem = TrOpt.Off;
+                tr_st_rd = TrOpt.Off;
                 ev_trace = 3;
             }
         }
@@ -444,7 +444,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
         } else {
             r = IfRes(exec_tx(t, e, imp_env));
         }
-        tr_on = 0;
+        tr_on = TrOn.Off;
         ev_trace = 0;
         if r != IfRes.Ok || trs_miss == TrsMiss.Missed || if_bh_miss == 1 {
             err = 1;
@@ -497,7 +497,7 @@ fn trf_result() -> u64 {
     // trace (exec/trace.tl tr_enter drops the rest): every tracer answers
     // the size error, as reth does for a trace past --rpc.max-response-size,
     // never a partial trace.
-    if tr_fdrop == 1 {
+    if tr_fdrop == TrFdrop.Dropped {
         rj_full = 1;
         return 0;
     }

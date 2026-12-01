@@ -123,7 +123,15 @@ var s_notar: [u64; 48];
 var s_null: [u64; 48];
 var s_fin: [u64; 48];
 
-var kmode: u64;
+// Who knows what: the model checker's omniscient knower of every vote sent
+// (Omni), or node kself with only the votes it received, as in the DST
+// (Local).
+machine Kmode {
+    Omni, Local;
+    * -> Omni;
+    * -> Local;
+}
+var kmode: Kmode;
 var kself: u64;
 var r_notar: [u8; 16500];
 var r_null: [u8; 240];
@@ -226,7 +234,7 @@ fn proto_setup(views: u64, leader_offset: u64, m: u64) -> u64 {
     if w <= 63 {
         bw = w;
     }
-    kmode = 0;
+    kmode = Kmode.Omni;
     if 4 + nv * (2 * bw + 1) > 64 || (x_ne == 2 && 1 + bw + nv * (2 * bw + 1) > 64) {
         return 1;
     }
@@ -299,7 +307,7 @@ fn k_notar(i: u64, b: u64) -> u64 {
     if i >= NI || b >= MAXB {
         return 0;
     }
-    if kmode == 0 || i == kself {
+    if kmode == Kmode.Omni || i == kself {
         if i >= H {
             return 1;
         }
@@ -319,7 +327,7 @@ fn k_null(e: u64, i: u64, v: u64) -> u64 {
     if e >= NE || i >= NI || v >= VS {
         return 0;
     }
-    if kmode == 0 || i == kself {
+    if kmode == Kmode.Omni || i == kself {
         if i >= H {
             return 1;
         }
@@ -336,7 +344,7 @@ fn k_fin(i: u64, b: u64) -> u64 {
     if i >= NI || b >= MAXB {
         return 0;
     }
-    if kmode == 0 || i == kself {
+    if kmode == Kmode.Omni || i == kself {
         if i >= H {
             return 1;
         }

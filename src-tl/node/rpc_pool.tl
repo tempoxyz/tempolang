@@ -886,7 +886,7 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
     af_pre(pl_xmode);
     let r = exec_tx(t, a20, pl_xenvp());
     hd_vonly = 0;
-    tz_vonly = 0;
+    tz_vonly = TzVonly.Run;
     if_txquiet = q;
     pl_txerr = na_txerr;
     pl_inv = hd_inv_last;
