@@ -3734,7 +3734,7 @@ fn x3_inv() -> u64 {
 fn x3_senders() -> u64 {
     let h = x3_h;
     let n = xpp_n;
-    if imp_keep == 0 || x4_kforced == 1 || h == 0 || h > n || n > PR_MAXTX {
+    if imp_keep == 0 || x4_kforced == X4Keep.Forced || h == 0 || h > n || n > PR_MAXTX {
         return 0;
     }
     let m = imp_senders_m();

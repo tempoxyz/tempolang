@@ -113,7 +113,11 @@ var x4_used: u64;                  // L: the hot segment's kept log bytes (imp_k
 var x4_on: u64;                    // L: 1 while this proposal's hot segment is Z's (x4_hot to x4_fin)
 var x4_early: u64;                 // L: 1 when x4_leave posted this block's FIN (its import's last round)
 var x4_tk: u64;                    // L: 1 when this proposal took Z's answer (x4_take), for x4_sealed
-var x4_kforced: u64;               // L: 1 when x4_start turned imp_keep on (no RPC: x3_senders has nobody to keep senders for)
+enum X4Keep {
+    AsSet, // imp_keep as the node set it
+    Forced, // x4_start turned imp_keep on (no RPC: x3_senders has nobody to keep senders for)
+}
+var x4_kforced: X4Keep;            // L
 var x4_txr: u64;                   // TL_XE4_TXR
 var x4_ready: u64;
 var x4_w: [u8; 32];                // Z: a topic word's scratch (pad32 of an address)
@@ -235,7 +239,7 @@ fn x4_fork_skip(on: u64) -> u64 {
     imp_kept = xo_map(IMP_KEPT_REC, 0);
     imp_kept_logs = xo_map(IMP_KEPT_CAP, 0);
     if imp_keep == 0 {
-        x4_kforced = 1;
+        x4_kforced = X4Keep.Forced;
     }
     imp_keep = 1;
     if x4_sh == 0 {
