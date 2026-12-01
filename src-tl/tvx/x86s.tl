@@ -126,38 +126,49 @@ var tvx86_rr: u64;
         tvx86_bad = 1;
         return 0;
     }
-    let v = tvx86_byte(q) | (tvx86_byte(q + 1) << 8) | (tvx86_byte(q + 2) << 16) | (tvx86_byte(q + 3) << 24);
-    if v >= 0x80000000 {
-        v = v | 0xffffffff00000000;
-    }
-    return v;
+    return xd_sext(tvx86_byte(q) | (tvx86_byte(q + 1) << 8) | (tvx86_byte(q + 2) << 16) | (tvx86_byte(q + 3) << 24), 4);
 }
 
 // The 8-bit value at q, sign-extended.
 @total fn tvx86_s8(q: u64) -> u64 {
-    let v = tvx86_byte(q);
-    if v >= 0x80 {
-        v = v | 0xffffffffffffff00;
-    }
-    return v;
+    return xd_sext(tvx86_byte(q), 1);
 }
 
-// The ModRM byte at q (with its SIB and displacement); rx, xx, bx the REX
-// R, X and B bits. Sets tvx86_rg, tvx86_ext and the r/m operand. Returns
-// the bytes it used, or 0 for a form tl0c does not emit (rip-relative).
+// The ModRM byte at q (with its SIB and displacement), decoded by the
+// shared decoder (x86dec.tl xd_modrm, the one tl0tv decodes with) over the
+// code to tvx86_lim; rx, xx, bx the REX R, X and B bits. Sets tvx86_rg,
+// tvx86_ext and the r/m operand. Returns the bytes it used, or 0 for a
+// form tl0c does not emit (rip-relative).
+var tvx86_xd: [u8; XD_SZ];
 @total fn tvx86_modrm(q: u64, rx: u64, xx: u64, bx: u64) -> u64 {
     if q >= ASM_CAP3 {
         tvx86_bad = 1;
         return 0;
     }
-    let m = tvx86_byte(q);
-    let md = m >> 6;
-    let rm = m & 7;
-    tvx86_ext = (m >> 3) & 7;
-    tvx86_rg = tvx86_ext | ((rx & 1) << 3);
-    if md == 3 {
+    let s = bufaddr(tvx86_xd);
+    xd_set(s, XD_W_P0, q);
+    xd_set(s, XD_W_LIM, tvx86_lim);
+    xd_set(s, XD_W_XR, rx & 1);
+    xd_set(s, XD_W_XX, xx & 1);
+    xd_set(s, XD_W_XB, bx & 1);
+    xd_set(s, XD_W_IDX, XD_NONE);
+    xd_set(s, XD_W_DISP, 0);
+    let n = xd_modrm(s, 0);
+    let mem = xd_get(s, XD_W_MEM);
+    let rip = mem != 0 && xd_get(s, XD_W_BASE) == XD_RIP;
+    // its bytes past the code (a rip-relative form is refused at its first)
+    let used = n;
+    if rip {
+        used = 1;
+    }
+    if q + used > tvx86_lim || q + used > ASM_CAP {
+        tvx86_bad = 1;
+    }
+    tvx86_ext = xd_get(s, XD_W_REG);
+    tvx86_rg = xd_get(s, XD_W_REGX);
+    if mem == 0 {
         tvx86_rk = TVX86_K_REG;
-        tvx86_rr = rm | ((bx & 1) << 3);
+        tvx86_rr = xd_get(s, XD_W_RM3);
         return 1;
     }
     tvx86_rk = TVX86_K_MEM;
@@ -165,34 +176,16 @@ var tvx86_rr: u64;
     tvx86_mi = TVX86_NONE;
     tvx86_ms = 1;
     tvx86_md = 0;
-    let n = 1;
-    let d32 = 0;
-    if rm == 4 {
-        let s = tvx86_byte(q + 1);
-        n = 2;
-        let ix = (s >> 3) & 7;
-        if ix != 4 || (xx & 1) != 0 {
-            tvx86_mi = ix | ((xx & 1) << 3);
-            tvx86_ms = 1 << ((s >> 6) & 3);
-        }
-        let bs = s & 7;
-        if bs == 5 && md == 0 {
-            d32 = 1;
-        } else {
-            tvx86_mb = bs | ((bx & 1) << 3);
-        }
-    } else if rm == 5 && md == 0 {
+    if rip {
         return 0;
-    } else {
-        tvx86_mb = rm | ((bx & 1) << 3);
     }
-    if md == 1 {
-        tvx86_md = tvx86_s8(q + n);
-        n = n + 1;
-    } else if md == 2 || d32 == 1 {
-        tvx86_md = tvx86_s32(q + n);
-        n = n + 4;
+    // x86dec's XD_NONE is TVX86_NONE (255): no base, no index
+    tvx86_mb = xd_get(s, XD_W_BASE);
+    tvx86_mi = xd_get(s, XD_W_IDX);
+    if tvx86_mi != TVX86_NONE {
+        tvx86_ms = xd_get(s, XD_W_SCALE);
     }
+    tvx86_md = xd_get(s, XD_W_DISP);
     return n;
 }
 
