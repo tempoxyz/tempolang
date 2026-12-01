@@ -264,6 +264,19 @@ parameter or global, or `sv_st[3]`):
   false branch and the body's breaks leave (exhausted fuel traps), so a
   store followed by `break` never reaches the head.
 
+Test-only edges. A line that ends with the word `test` (`* -> Idle test;`,
+`Sealed -> Building test;`) declares edges only test code may take: a
+function in a file whose first line is `// @test_only`
+(scripts/testonly.sh's mark, which every node build refuses to link,
+bugrev/testonly_linked), or one that is `@trusted("test driver...")`, the
+reason the repository's test drivers give (tl0c/machine.tl mc_testok,
+reading tl0c/scope.tl's fs_test). Anywhere else the edge is not there
+and the store is 262, so a driver that plays several roles or resets a
+place between cases does not widen the machine the node is checked
+against (tests/machine ok_test_edge, ok_test_edge_driver,
+reject_test_edge). An edge may not be both a test-only and a plain edge
+(260, an edge twice).
+
 Lending relaxes 263 for one shape: a place passed whole (`f(pp_phase)`,
 `f(sv_st[i])`) to a parameter of its machine's type that the callee
 never stores (no `p = ...`, no `let p` over it). The callee's own walk
