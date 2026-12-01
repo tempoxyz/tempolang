@@ -76,7 +76,8 @@
 // 13 the global places' count when mc_st holds every function's row (0:
 // it does not), 14 and 15 the innermost loop's break and continue sets +
 // 1 (0: none), 16 the places a call2 may store, 17 the word test's
-// symbol + 1, 18 the function being checked is test code (mc_testok).
+// symbol + 1, 18 the function being checked is test code (mc_testok), 19
+// the word ordered's symbol + 1.
 // mc_pl, mc_place's answer: 0 key + 1 (0: none, a slot by an
 // expression), 1 machine, 2 base, 3 the place's end, 4 and 5 its index
 // tokens, 6 a bare array name. mc_cm, mc_cmp's answer: 0 key + 1, 1
@@ -95,6 +96,9 @@ var mc_adj: [u64; EN_MAXV];
 var mc_trst: [u64; EN_MAXE];
 var mc_tadj: [u64; EN_MAXV];
 var mc_tdrv: [u8; 16] = "test driver";
+// Per enum: an ordered machine ("machine NAME ordered {"): its states'
+// values ascend in their order, and a place may be compared with < <= > >=.
+var mc_ord: [u8; EN_MAXE];
 
 // Per symbol: a scalar global place's or a global array place's machine +
 // 1; a global place's number (its bit in mc_fw + 1, its column in mc_st
@@ -160,7 +164,7 @@ var mc_km: [u64; 256];
 var mc_env: [u64; 131072];
 
 // Messages, each ended by ~.
-var mc_msg: [u8; 1024] = "malformed machine: ~unknown state ~ -> ~a line is neither A -> B | C; nor * -> B;~ has no ; after its states~ has more than 64 states~ has no state of value 0 (a zero-initialised place's)~ is given a value that is not one of its states~illegal transition: ~ may hold ~, which has no edge to ~ is read as a value: only compared with a state in a condition, or matched~call of ~ needs ~ in ~, here it may be ~malformed @state(place, M.A | M.B)~an edge twice: ~more machine places or nested blocks in a function than tl0c holds~ place~a state twice: ~";
+var mc_msg: [u8; 1024] = "malformed machine: ~unknown state ~ -> ~a line is neither A -> B | C; nor * -> B;~ has no ; after its states~ has more than 64 states~ has no state of value 0 (a zero-initialised place's)~ is given a value that is not one of its states~illegal transition: ~ may hold ~, which has no edge to ~ is read as a value: only compared with a state in a condition, or matched~call of ~ needs ~ in ~, here it may be ~malformed @state(place, M.A | M.B)~an edge twice: ~more machine places or nested blocks in a function than tl0c holds~ place~a state twice: ~ is ordered, but its states' values do not ascend in their order~";
 
 // ---- errors ----
 
@@ -246,12 +250,16 @@ fn mc_fail(code: u64, line: u64, k: u64) -> ! {
 
 // ---- the item ----
 
-// Whether the tokens at i start "machine NAME {" (enum.tl, at the top level).
+// Whether the tokens at i start "machine NAME {" or "machine NAME
+// ordered {" (enum.tl, at the top level).
 @total fn mc_item_at(i: u64) -> u64 {
     if i >= EN_TOK2 {
         return 0;
     }
-    return en_isid(i, mc_n[12]) && tok_kind[i + 1] == TK_IDENT && en_p(i + 2, P_LB);
+    if en_isid(i, mc_n[12]) == 0 || tok_kind[i + 1] != TK_IDENT {
+        return 0;
+    }
+    return en_p(i + 2, P_LB) || (mc_n[19] != 0 && en_isid(i + 2, mc_n[19]) && en_p(i + 3, P_LB));
 }
 
 // The ; that ends the states of the machine at i (its { at i + 2, its }
@@ -260,7 +268,7 @@ fn mc_semi(i: u64, rb: u64) -> u64 {
     if i >= EN_TOK2 || rb >= MAX_TOK {
         fail_at(1, 0);
     }
-    let s = i + 3;
+    let s = en_enum_lb(i) + 1;
     while s < rb && en_p(s, P_SEMI) == 0 fuel MAX_TOK {
         s = s + 1;
     }
@@ -312,7 +320,7 @@ fn mc_scan(i: u64) -> u64 {
     if i >= EN_TOK2 {
         fail_at(1, 0);
     }
-    let rb = en_close(i + 2);
+    let rb = en_close(en_enum_lb(i));
     if rb >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -331,6 +339,9 @@ fn mc_scan(i: u64) -> u64 {
     let id = e1 - 1;
     mc_is[id] = 1;
     mc_n[0] = 1;
+    if en_enum_lb(i) == i + 3 {
+        mc_ord[id] = 1;
+    }
     let nv = en_nv[id];
     let vf = en_vfirst[id];
     if nv > 64 {
@@ -436,7 +447,7 @@ fn mc_decl(i: u64) -> u64 {
     if i >= EN_TOK2 {
         fail_at(1, 0);
     }
-    let rb = en_close(i + 2);
+    let rb = en_close(en_enum_lb(i));
     if rb >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -458,15 +469,31 @@ fn mc_post() -> u64 {
             }
             let aend = a + n;
             let z = 0;
+            let up = 1;
+            let first = 1;
+            let last = 0;
             while a < aend && a < EN_MAXV fuel EN_MAXV {
                 let c = en_post_sym(en_vm[a]);
                 if c >= SYM_CAP {
                     fail_at(1, 0);
                 }
-                if cn_val[c] == 0 {
+                let cv = cn_val[c];
+                if cv == 0 {
                     z = 1;
                 }
+                if first == 0 && cv <= last {
+                    up = 0;
+                }
+                first = 0;
+                last = cv;
                 a = a + 1;
+            }
+            if mc_ord[e] != 0 && up == 0 {
+                en_err(260, en_eline[e]);
+                mc_m(0);
+                en_sym(en_esym[e]);
+                mc_m(21);
+                en_end();
             }
             if z == 0 {
                 en_err(260, en_eline[e]);
@@ -1029,6 +1056,65 @@ fn mc_tok_out(i: u64) -> u64 {
     return mc_isp(t, P_EQEQ) || mc_isp(t, P_NE);
 }
 
+// Whether token t is a comparison a place of machine id may take: == or
+// !=, and for an ordered machine < <= > >= too.
+@total fn mc_relop(t: u64, id: u64) -> u64 {
+    if mc_eqop(t) {
+        return 1;
+    }
+    if id >= EN_MAXE || mc_ord[id] == 0 {
+        return 0;
+    }
+    return mc_isp(t, P_LT) || mc_isp(t, P_LE) || mc_isp(t, P_GT) || mc_isp(t, P_GE);
+}
+
+@total fn mc_isrel(t: u64) -> u64 {
+    return mc_eqop(t) || mc_isp(t, P_LT) || mc_isp(t, P_LE) || mc_isp(t, P_GT) || mc_isp(t, P_GE);
+}
+
+// "state op place" read as "place op' state".
+@total fn mc_flip(op: u64) -> u64 {
+    if op == P_LT {
+        return P_GT;
+    }
+    if op == P_LE {
+        return P_GE;
+    }
+    if op == P_GT {
+        return P_LT;
+    }
+    if op == P_GE {
+        return P_LE;
+    }
+    return op;
+}
+
+// The states of machine id for which "place op state b1 - 1" holds (op
+// == or an ordered machine's < <= > >=, whose states' values ascend in
+// their order); != is =='s complement, which the caller takes.
+@total fn mc_opmask(id: u64, op: u64, b1: u64) -> u64 {
+    let m = mc_bit(b1);
+    if m == 0 {
+        return 0;
+    }
+    let all = mc_full(id);
+    // below: the states before b1 - 1
+    let below = m - 1;
+    if op == P_LT {
+        return below & all;
+    }
+    if op == P_LE {
+        return (below | m) & all;
+    }
+    if op == P_GT {
+        return all & ((below | m) ^ T0_U64_MAX);
+    }
+    if op == P_GE {
+        return all & (below ^ T0_U64_MAX);
+    }
+    return m;
+}
+
 // 263: the place [t0, t1) of machine id inside the condition term [s, e)
 // is read only as an operand of == or != with one of its states (a lent
 // argument is mc_lend's, at the call).
@@ -1037,11 +1123,11 @@ fn mc_tok_out(i: u64) -> u64 {
         return 0;
     }
     let before = t0 == s || (t0 > 0 && mc_lowb(t0 - 1));
-    if before && t1 + 2 <= e && mc_eqop(t1) && mc_var(t1 + 1, id) != 0 && (t1 + 2 == e || mc_lowa(t1 + 2)) {
+    if before && t1 + 2 <= e && mc_relop(t1, id) && mc_var(t1 + 1, id) != 0 && (t1 + 2 == e || mc_lowa(t1 + 2)) {
         return 1;
     }
     let after = t1 == e || mc_lowa(t1);
-    if after && t0 >= 2 && t0 >= s + 2 && mc_eqop(t0 - 1) && mc_var(t0 - 2, id) != 0 && (t0 - 2 == s || (t0 >= 3 && mc_lowb(t0 - 3))) {
+    if after && t0 >= 2 && t0 >= s + 2 && mc_relop(t0 - 1, id) && mc_var(t0 - 2, id) != 0 && (t0 - 2 == s || (t0 >= 3 && mc_lowb(t0 - 3))) {
         return 1;
     }
     return 0;
@@ -2027,7 +2113,7 @@ fn mc_tok_out(i: u64) -> u64 {
         let pe = mc_pl[3];
         let pk = mc_pl[0];
         let pm = mc_pl[1];
-        if pk != 0 && pe < MAX_TOK && pe + 2 == e && mc_eqop(pe) {
+        if pk != 0 && pe < MAX_TOK && pe + 2 == e && mc_relop(pe, pm) {
             let b = mc_var(pe + 1, pm);
             if b != 0 {
                 mc_cm[0] = pk;
@@ -2038,15 +2124,15 @@ fn mc_tok_out(i: u64) -> u64 {
         }
         return 0;
     }
-    if a + 3 <= e && mc_eqop(a + 1) && mc_place(a + 2, 0) {
+    if a + 3 <= e && mc_isrel(a + 1) && mc_place(a + 2, 0) {
         let pk = mc_pl[0];
         let pm = mc_pl[1];
-        if pk != 0 && mc_pl[3] == e {
+        if pk != 0 && mc_pl[3] == e && mc_relop(a + 1, pm) {
             let b = mc_var(a, pm);
             if b != 0 {
                 mc_cm[0] = pk;
                 mc_cm[1] = b;
-                mc_cm[2] = mc_tv(a + 1);
+                mc_cm[2] = mc_flip(mc_tv(a + 1));
                 return 1;
             }
         }
@@ -2076,6 +2162,9 @@ fn mc_tok_out(i: u64) -> u64 {
     if mc_cmp(a, e) {
         let k1 = mc_cm[0];
         let m = mc_bit(mc_cm[1]);
+        if k1 != 0 && k1 <= 256 && m != 0 && mc_cm[2] != P_EQEQ && mc_cm[2] != P_NE {
+            m = mc_opmask(mc_km[k1 - 1], mc_cm[2], mc_cm[1]);
+        }
         if k1 != 0 && k1 <= 256 && m != 0 {
             let k = k1 - 1;
             let yes = th;
