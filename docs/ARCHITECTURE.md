@@ -10765,7 +10765,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | TL_XE=4's sealer Z: L's posts (HOT, early or late FIN, a refused proposal) and waits, Z's loop and its answer (xe/xe_x4.tl; the receipts' bytes and trie are stubs) | mc_x4 | no lost wake with timeouts off, payload and answer race-free, one writer per word, the root and bloom L takes those of its own inputs, a dead Z halts L (through its timeouts) | 5 planted: either wake removed, the answer before the serve, the sequence number before the op word (a wrong root), x4_hot's wait for the last answer removed (a race) |
 | r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up, stop and write-set ranges (WSR, MODE 4) (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer; a WSR's mark published once its entries are applied | bugrev/r3_fork_mc (r3fork); 8 planted orders (2 on the WSR: the head before the record, no mark); fixed, with timeouts off: a full ring's wait, which only the worker's 1 ms nap timeout ended (r3_ring_nap), r3_stop's C_GONE wait (r3_stop_gone), r3_wait_all's and r3_wait_p3's re-read (r3_bar_wake, r3_p3_wake), r3_warm_wait's missing waker (r3_warm_wake) |
 | disk3's record table: one writer, forked readers (store/v3_rt.tl) | mc_v3 | every value a reader takes is the committed state at its pinned epoch, across the cuckoo index's moves (a fill that moves the read key to its other bucket) and its overflow behind both buckets; one writer; a forked child stays off the write paths | bugrev/mc_v3_miss_store_ahead (d3rd), mc_v3_fork_fill (d3fill), mc_v3_own_write (d3write); 10 reader canaries (the move sequence ignored or probed while odd, a move that keeps its cell's bucket flag, probes that skip the overflow among them), 3 publication-order mutants |
-| disk3's stager and r3's restart under it (node/state_disk3_stx.tl, store/v2_merge.tl) | mc_d3x | never two flips from one base generation, at most one merge at a time, every finalized entry in the pages at the new workers' fork; with TL_D3X_SETTLE=stream, nothing taken or adopted before the validator holds the new workers' store | bugrev/d3x_r3_merge_inflight_mc (r3bound); the stager loop's, d3x_r3_request's and the stream settle's lost wakes (fixed: d3x_req_woken, d3x_ack_woken, d3x_stream) |
+| disk3's stager and r3's restart under it (node/state_disk3_stx.tl, store/v2_merge.tl) | mc_d3x | never two flips from one base generation, at most one merge at a time, every finalized entry in the pages at the new workers' fork; with TL_D3X_SETTLE=stream, nothing taken or adopted before the validator holds the new workers' store; a stager that fails (d3x_fail, d3x_rc) halts the validator with its code (FAIL) | bugrev/d3x_r3_merge_inflight_mc (r3bound); the stager loop's, d3x_r3_request's and the stream settle's lost wakes (fixed: d3x_req_woken, d3x_ack_woken, d3x_stream); a failing stager's wake of TAKEN, woken only by its timeout today (d3x_fail_lost) |
 | disk3's verifier workers (node/state_disk3_par.tl) | mc_d3w | a kept base holds exactly the hand's bytes; a kept block read no commit made after its hand | 7 planted check removals |
 | xe's forked fill reader and the block store's writer (node/state_disk3_xe.tl, net/bstore.tl) | mc_fv, mc_bs | requests and entries race-free; no lost wake with timeouts off (every post, put and stop changes the sleeper's futex word) | the head published before what it announces (fv_m_order, bs_m_order: races); before the fix both stops slept out their timeout (fv_stop, bs_stop) |
 | TL_PAR's publish/nap, imp_px_bar, the phase marks, TL_PARX's phase-1 words, the warm-build mailbox (node/import.tl, exec/par_ahead.tl) | mc_px | the committer gives up a dead worker's records and never naps after; a fallback for every transaction given up pending (#654); one writer per barrier word; at most one warm-build post at a time | bugrev/mc_parx_sibling_654, mc_parx_push_654 (#654), mc_px_given_up, mc_wm_stale_done; the warm-build post's check-then-act, now an exclusive claim (px_wm_two_posts, px_wm_post_window: two posters raced before it) |
@@ -10773,11 +10773,14 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | the voter's sender workers: the job ring, its eventcount (vs_wake, vs_worker) and the job handoff (vs_post, vs_take) (node/voter.tl) | mc_voter | no lost wake with timeouts off (a ring that wraps, a mid-block wake, a wake with no new job); a job a worker decodes is one whole posted transaction and a sender vs_take gives is its own (payload race-free); a dead worker costs only its jobs; the workers leave a dead poster through their parent check (timeouts on) | 5 planted: the wake removed, the count not bumped, the count read after the job (lost wakes); the position published before the job, the done word before the code (races); the done word's second writer, vs_post's reset, fixed (vs_done_writers: one writer per word) |
 | disk2's root workers and attach (retired; models from git history) | mc_model_v2r, mc_model_attach | own regions: results are f(own jobs); bump-and-flip: a reader's copy is whole | bugrev/sealer_shared_regions_mc, attach_inplace_mc |
 
-Findings: one must-fail case is left, benign: x4_zserve reads X4_C_OP
+Findings: two must-fail cases are left. x4_zserve reads X4_C_OP
 and X4_C_N before it knows which post they belong to (L's next post
 can land between Z's sequence number load and them): a race on payload
 words, benign under x86-TSO since L stores OP last and a FIN read before
-its HOT builds both (x4_op_ahead). Each finding under Fixed has a case
+its HOT builds both (x4_op_ahead). d3x_fail and d3x_rc wake TAKEN
+without changing it, so a validator between d3x_wait1's d3x_check and
+its futex wait sleeps through a stager's failure until its 1 ms timeout
+(d3x_fail_lost). Each finding under Fixed has a case
 that passes on the real code with futex timeouts off. By design: TL_PAR's
 publish/nap is an unfenced Dekker pair whose lost wake costs one
 PX_NAP_NS nap (a hardware litmus saw none in 1.7M naps). Redundant:
@@ -10835,7 +10838,7 @@ tests/conc/unmodeled.txt. `scripts/meter.sh` (its plugin scripts/meter.d/conc.sh
 futex functions, M model-checked, U unmodeled, N unlisted; H harnesses" and
 meter conc_checked, and `--check` fails on an unlisted one or when M drops below the ratchet.
 
-Concurrency ratchet: conc_checked >= 62 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
+Concurrency ratchet: conc_checked >= 64 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
 
 What it rests on: the bound (PB preemptions, the workloads' sizes; no case
 is unbounded), x86-TSO as the memory model (non-temporal stores' weaker

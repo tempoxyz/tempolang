@@ -45,6 +45,8 @@
 //  15  ST 1: the stager took an entry or adopted a merge before the
 //      validator held the new workers' store (HELD)
 //  16  ST 1: d3x_r3_layers found its view not the stager's store
+//  17  (FAIL) the validator saw the stager dead with another code, or
+//      before it failed
 //  6xx v2_halt, 7xx d3x_fail, 8xx d3x_rc
 //
 // The stager's timings and logs (d3x_mnote's counters on the control page
@@ -68,6 +70,11 @@
 // tests/conc/cases). The stager loop sleeps on its bell (D3X_BELL), which
 // every publish and restart request rings; d3x_r3_request on the ACK it
 // checked.
+// FAIL f HOW: the stager fails at entry f - 1 (HOW 0: d3x_fail(95), a
+// staging error; 1: d3x_rc(1, 3), a store write's error): it dies there
+// (r3s_exit, d3_rc; the merge child told to go), and the validator must see
+// it through d3x_check (its wait4, modelled by v2wd_wait as the stager's
+// participant state) and halt with the stager's code (d3x_dead: check 17).
 
 // the stager's publisher role (node/state_disk3_stx.tl, its lines blanked
 // here): the harness's L is the publisher
@@ -122,6 +129,8 @@ var md_nr3: u64;                    // restarts forked
 var md_rel: u64;                    // reader slots released (bits)
 var md_nslot: u64;
 var md_root: [u8; 32];
+var md_fail: u64;           // FAIL: the stager fails at entry FAIL - 1 (0: never)
+var md_how: u64;            // HOW 0: d3x_fail (a staging error), 1: d3x_rc (a store error)
 
 @trusted("mc harness: a merge's page write tag") fn md_tag(g: u64, i: u64) -> u64 {
     return wadd(wmul(g, 1000), i + 1);
@@ -199,6 +208,14 @@ var md_root: [u8; 32];
 // wait4: the stager's own pid runs; a merge's is its EXIT word.
 @trusted("mc harness: model of store/v2_wal_file.tl v2wd_wait") fn v2wd_wait(pid: u64, nohang: u64) -> u64 {
     if pid <= 1000 {
+        if md_fail != 0 && pid == d3x_pid && mc_alive(1) == 0 {
+            // FAIL: the stager exited (its reaped exit orders what it did
+            // before the reaper's next step, as wait4 does)
+            if mc_me != 0 {
+                mc_join(mc_me - 1, MC_PB0 + MC_PBW + PS_VC);
+            }
+            return 9;
+        }
         return V2WD_RUN;
     }
     let n = pid - 1000;
@@ -249,6 +266,13 @@ var md_root: [u8; 32];
     md_held();
     d3x_adopt_pre();
     let ep = d3x_er(q, 3);
+    if md_fail != 0 && q + 1 == md_fail {
+        // FAIL: the entry's staging (HOW 0) or a store write (HOW 1) fails
+        if md_how == 0 {
+            d3x_fail(95);
+        }
+        d3x_rc(1, 3);
+    }
     mc_hst(d3x_c + D3X_STARTED, ep);
     md_fc = md_fc + 1;
     let rc = v2m_after();
@@ -279,9 +303,41 @@ var md_root: [u8; 32];
 @trusted("mc harness: stub") fn v2wd_pdeath(p: u64) -> u64 { return 0; }
 @trusted("mc harness: stub") fn v2l_set_owner(p: u64) -> u64 { return 0; }
 @trusted("mc harness: stub") fn r3s_getpid() -> u64 { return 0; }
-@trusted("mc harness: stub") fn r3s_exit(code: u64) -> ! { mc_fail(700 + code % 100, code, 0); mc_exit_now(96); return 0; }
-@trusted("mc harness: stub") fn d3_rc(rc: u64, tag: u64) -> u64 { mc_fail(800 + tag % 100, rc, 0); return 0; }
-@trusted("mc harness: stub") fn d3x_dead(st: u64) -> ! { mc_fail(7, st, 0); mc_exit_now(96); return 0; }
+// FAIL: the stager's exit (d3x_fail's r3s_exit, d3x_rc's d3_rc): the
+// merge child told to go, then the participant dies there.
+@trusted("mc harness: the stager's exit on its injected failure") fn md_sexit() -> u64 {
+    mc_hst(md_st + MD_START, 18446744073709551615);
+    mc_wake(0, md_st + MD_START, 1);
+    mc_fence(0);
+    return mc_die();
+}
+@trusted("mc harness: stub") fn r3s_exit(code: u64) -> ! { if md_fail != 0 && md_how == 0 && code == 95 { md_sexit(); } mc_fail(700 + code % 100, code, 0); mc_exit_now(96); return 0; }
+@trusted("mc harness: stub") fn d3_rc(rc: u64, tag: u64) -> u64 { if md_fail != 0 && md_how == 1 && rc == 1 && tag == 3 { md_sexit(); } mc_fail(800 + tag % 100, rc, 0); return 0; }
+// The validator's halt on a dead stager: with FAIL the run's end (the
+// stager's code in D3X_ERR), else check 7.
+@trusted("mc harness: stub") fn d3x_dead(st: u64) -> ! {
+    if md_fail != 0 && mc_me != 0 {
+        let want = 95;
+        if md_how == 1 {
+            want = 91;
+        }
+        let e = mc_hld(d3x_c + D3X_ERR);
+        if e != want {
+            mc_fail(17, e, st);
+        }
+        mc_result(wadd(57005, e));
+        let p = mc_me - 1;
+        mc_ev(p, ME_EXIT, 0, 0, 0);
+        pws(p, PS_STATE, MCP_DONE);
+        mc_sched(p);
+        mc_me = 0;
+    }
+    if md_fail == 0 {
+        mc_fail(7, st, 0);
+    }
+    mc_exit_now(96);
+    return 0;
+}
 @trusted("mc harness: stub (the entry's bytes in the ring are not modelled)") fn d3x_put_at(pos: u64, src: u64, sn: u64, si: u64, n: u64) -> u64 { return 0; }
 @trusted("mc harness: stub") fn v3t_cp32(d: u64, dn: u64, di: u64, s: u64, sn: u64, si: u64) -> u64 { return 0; }
 @trusted("mc harness: store/pages.tl's pf_w64 on the validator's private header buffer (the store's page code does not link here)") fn pf_w64(p: u64, n: u64, i: u64, v: u64) -> u64 {
@@ -535,7 +591,7 @@ var md_clk: u64;
     return md_merger();
 }
 
-// mc_d3x NE RQ DR K CF PB RUNS TOUT ST
+// mc_d3x NE RQ DR K CF PB RUNS TOUT ST FAIL HOW
 @trusted("mc harness: the arguments, the exploration") fn md_main() -> u64 {
     md_ne = mv_argnum(1, 2);
     md_rq = mv_argnum(2, 2);
@@ -546,6 +602,8 @@ var md_clk: u64;
     let runs = mv_argnum(7, 1000000);
     let tout = mv_argnum(8, 0);
     d3x_stream = mv_argnum(9, 0);
+    md_fail = mv_argnum(10, 0);
+    md_how = mv_argnum(11, 0);
     // every restart before an entry: the stager's last wait is then for
     // an entry the validator publishes (a restart after the last entry
     // would leave it waiting for the next, which the harness never sends)
