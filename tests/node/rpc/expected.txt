@@ -326,3 +326,4 @@ workers devnet_dev: rpc parity 11969/11969
 workers r3 devnet_dev: rpc parity 11969/11969
 workers r3 devnet_dev: publishes outside r3's producer 0, answers not the trie's 0
 workers devnet_dev import: 4000 answered
+rpc_txtab: ok (42 0)

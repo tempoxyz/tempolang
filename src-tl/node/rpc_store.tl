@@ -80,6 +80,11 @@ var rs_found_idx: u64;
     return 0;
 }
 
+// The cell is the first of the probe run that is empty, holds the same key
+// or belongs to a block the store does not hold, other than this one:
+// rpc_after_block puts every transaction of a block before it publishes
+// the block's slot, so until then the block's own cells look like a
+// dropped block's, and taking one would lose that transaction by hash.
 // A transaction of a block numbered RS_TXN_LIM or above (2^48: ~8.9
 // million years of one-second blocks) or at an index past RS_TXI_MASK
 // (above IMP_MAX_TX - 1: no block holds one) is not indexed.
@@ -94,7 +99,8 @@ var rs_found_idx: u64;
     while j < RS_PROBE fuel RS_PROBE {
         let e = wadd(i, j) % rs_txht;
         let ek = rs_cget(rs_tx_tab, rs_txht, e, 0);
-        if ek == 0 || ek == k || rs_slot(rs_cget(rs_tx_tab, rs_txht, e, 1) >> 16) == RS_NONE {
+        let en = rs_cget(rs_tx_tab, rs_txht, e, 1) >> 16;
+        if ek == 0 || ek == k || (en != num && rs_slot(en) == RS_NONE) {
             pick = e;
             break;
         }

@@ -366,6 +366,9 @@ i=0; until [ -n "$(rpcw_head)" ] || [ $i -gt 600 ]; do sleep 0.1; i=$((i + 1)); 
 { cat "$OUT/bnq"; echo 'blk {"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["latest",true]}'; } > "$OUT/lq"
 "$OUT/rpc_bench" "$P" 8 4000 < "$OUT/lq" | awk '$1 == "T" { printf "workers devnet_dev import: %d answered\n", $2 }' >> "$OUT/actual" || :
 touch "$OUT/wdone"; wait
+# the store's tx hash table on one block whose hashes collide within the
+# probe run (tests/node/rpc_txtab: every transaction found by hash)
+sh tests/node/rpc_txtab/run.sh "${TL0C:-seed/tlc}" >> "$OUT/actual" 2>> "$OUT/mis" || echo "rpc_txtab: FAIL" >> "$OUT/actual"
 if [ "${UPDATE:-0}" = 1 ]; then cp "$OUT/actual" $D/expected.txt; fi
 if ! diff -u $D/expected.txt "$OUT/actual"; then cat "$OUT/mis" >&2; exit 1; fi
 grep 'rpc parity' "$OUT/actual" | tr '\n' ' ' | sed 's/ $//'; echo
