@@ -1869,6 +1869,30 @@ On the Hand the worker's speculative block is ready at the propose about as ofte
 TL_D3_PW A/B (docs/engine/netbench_stages.md: node_propose waited 257-286 ms with the worker) does not reproduce here, where
 blocks hold ~1,400 transactions against ~16,700 there.
 
+**Measured on a bench box, 2026-12-01, 1fa0597eb: TL_D3_PWE does not carry over.** An m4-metal-large bench box (EPYC 9254,
+performance governor, 48 busy loops 3,362-3,375 MHz), lone validator, bloat10gf, 150k offered, CPUS=0-7 COLD=1 (MEM_CAP not
+applied: the job was not root), TXGEN_CPUS=8-23 TXGEN_PIPES=4 LOAD_ACCOUNTS=1250 --max-pending 0, 90 s cold and warm phases.
+One STATE_FILES=disk3 PIPE_PROPOSE=1 bundle (0.1.0-tempolang+1fa0597eba6e); the arms are env wrappers, rotated, N=2 (a third
+round did not fit the box). Blocks of 1,000+ transactions; P wait is node_propose's wait_us; PQ means over the taken jobs:
+
+| Arm (env) | Included tx/s, cold | warm | interval | P wait | PP call | jobs taken (early) / blocks | PQ post, wait, take | W exec, W selection |
+|---|---|---|---|---|---|---|---|---|
+| d3 (TL_PIPE=0) | 56,214, 57,678 (56,946) | 61,069, 61,174 (61,121) | 397 ms | 318 ms | - | - | - | - (L x= 10.1 us/tx) |
+| pipe (TL_PIPE=1 TL_D3_R3=1) | 44,117, 44,698 (44,408) | 48,732, 48,501 (48,617) | 365 ms | 297 ms | 290 ms | - (16.9k txs a block) | - | - (L x= 12.4 us/tx) |
+| pwe (+ TL_D3_PW=1 TL_D3_PWE=1) | 37,630, 37,994 (37,812) | 42,782, 42,653 (42,718) | 539 ms | 523 ms | 472 ms | 57 (46), 48 (40) / ~311 | 30, 168 (p50 154-162), 35 ms | 19.4-19.5 us/tx, - |
+| pwsele (+ TL_D3_PWSEL=1) | 36,274, 35,578 (35,926) | 39,498, 39,808 (39,653) | 545 ms | 538 ms | 520 ms | 48 (37), 48 (36) / ~302 | 7.4, 201 (p50 199-200), 85 ms | 20.4-21.1 us/tx, 7.0-7.3 us/tx |
+
+Against pipe, pwe is -14.9% cold and -12.1% warm, pwsele -19.1% and -18.4% (pwsele below pwe by 5.0% and 7.2%, ranges apart);
+pipe itself is -22.0% and -20.5% against d3 at this load. The Hand's picture (call 5-8 ms, wait p50 1 us) does not hold:
+about 85% of the PWE blocks (262 of 310 in a pwe run, 253 of 301 in a pwsele run) end their pipelined call with PP why=7
+(3 + PpErr.Exec: the worker job's build rewound with another import code) after 516-552 ms of call (exe 198-227 ms), print no PQ
+line and are then built inline by node_propose (P b= 310-325 ms), so each such block pays the call and an inline build. pwe
+prints no PQF or PWF line, so the failure is at the take, not in the worker; pwsele also has 130 PWF w=9 (empty selection)
+a run. The jobs that are taken still wait 150-200 ms: W executes at 19-21 us/tx against L's 10 us/tx and a job takes 198-238
+ms, past the lead. W's selection costs 7.0-7.3 us/tx here (classify 3.4-3.6, merge 3.5-3.6), against 1.6-2.8 on the Hand
+(12.2, above). Rust tempo's replay (scripts/engine/xe_box.sh verify, VERIFY_TL=0) of one chain per arm ran 30 min at ~14 s a block and
+was stopped unfinished (the d3 chain at block 126 of 654), so these chains are not verified.
+
 ## 13. The xe seam: disk3 as xe's cold tier
 
 The in-memory execution engine xe keeps the tip of every key it touches in its own arenas, so disk3 makes no
