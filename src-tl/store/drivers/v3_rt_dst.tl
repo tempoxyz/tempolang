@@ -2556,7 +2556,7 @@ fn rd_dir(dc: u64) -> u64 {
 // The reader of READER 3: one read of K (case 4: K's slot 0) at the
 // table's epoch once it has the turn, armed for its case's park point.
 fn rr_child_dir() -> ! {
-    v3t_grole = 1;
+    v3t_grole = V3tRole.Reader;
     rr_lagd = rr_c(12);
     v3t_gate_turn();
     let ev = v3t_rd_epoch();
