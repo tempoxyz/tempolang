@@ -3,7 +3,7 @@
 # (src-tl/xe/xe_in.tl, docs/engine/xe_intake.md section 8): with admission
 # in its own process the consensus process pools the general tier (what
 # reaches its mempool: here EIP-1559 transfers, today's RPC path) into the
-# top slots of admission's pool, XIN_GEN of them, and frees each one itself
+# top slots of admission's pool, xin_gen of them, and frees each one itself
 # once the block that includes it finalized (xe_src_adm.tl xsa_flush ->
 # xin_lfree). TL_XE_GEN=G (default 32) leaves it G such slots, and NGEN (96)
 # general transactions from as many funded senders go to a lone

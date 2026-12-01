@@ -56,9 +56,10 @@
 // admission alone, not for the leader's next step between its proposals.
 // It owns the worker rings' consumer ends, the ready ring's producer end
 // and the fin ring's consumer end, and pool slots 0 .. xin_alo (the pool's
-// slots, xe_adm_cap(), less XIN_GEN)
+// slots, xe_adm_cap(), less xin_gen)
 // (and footprint slots below XIN_FPA); the consensus process keeps the top
-// XIN_GEN slots for the general records it pools from its mempool (xe_adm.tl
+// xin_gen slots (xin_gen_slots: half the pool by default) for the general
+// records it pools from its mempool (xe_adm.tl
 // xe_adm_part: two admissions over one slab, never the same slot) and frees
 // those itself. Admission's state reads come from what the leader publishes
 // (src-tl/xe/xe_seam_node.tl's caches: balances by account index, token
@@ -90,7 +91,7 @@ const XIN_IDB = 262144;        // XIN_N * XFE_IDMAX
 const XIN_ANS = 4096;          // an answer's room
 const XIN_QN = XAD_PMAX;       // the ready and fin rings' u32 refs at most (xin_qn: the pool's slots, a power of two)
 const XIN_RAP = 3;             // admission's own process's role (TL_XE_ADM_PROC=1)
-const XIN_GEN = 16384;         // with it: the pool slots the consensus process keeps for general records (the top ones; xin_gen)
+const XIN_GDIV = 2;            // with it: the consensus process keeps the pool's 1/XIN_GDIV for general records (the top slots; xin_gen_slots)
 const XIN_FPA = 8192;          // and the footprint slots admission's process takes (the rest are the consensus process's)
 const XIN_RQN = 16384;         // the request ring's entries (xe_seam_node.tl XSN_RQE bytes each)
 const XIN_C_HEAD = 512;        // control page: the leader's head facts: seq @512, timestamp @520, gas limit @528, number @536, per-tx gas cap @544, base fee @552
@@ -125,7 +126,7 @@ var xin_fq: u64;
 var xin_cap: u64;              // the pool's slots
 var xin_qn: u64;               // the ready and fin rings' entries: the power of two at least xin_cap
 var xin_alo: u64;              // xin_cap - xin_gen: refs below are admission's process's (with xin_aon)
-var xin_gen: u64;              // the general slots: XIN_GEN, or fewer with TL_XE_GEN=<slots> (a test's)
+var xin_gen: u64;              // the general slots (xin_gen_slots)
 var xin_full: u64;             // xin_cap - XIN_N: xin_full_at()
 var xin_ctl: u64;              // 4096 shared bytes: version, chain, gtx, gzero, gfloor, pooled
 var xin_role: u64;             // this process: 0 none, 1 admission and the leader (only the leader when xin_aon), 2 a worker, 3 admission's own process
@@ -135,7 +136,8 @@ var xin_rqq: u64;              // the request ring (admission -> the leader)
 var xin_k_ap: [u8; 16] = "TL_XE_ADM_PROC=";
 var xin_k_cpu: [u8; 16] = "TL_XE_ADM_CPU=";
 var xin_k_sb: [u8; 16] = "TL_XE_SEEN_SB=";   // a test's: the seen cache's buckets (xe_seam_node.tl xsn_ap_map)
-var xin_k_gen: [u8; 16] = "TL_XE_GEN=";      // a test's: fewer general slots than XIN_GEN (tests/xe/gen.sh)
+var xin_k_gen: [u8; 16] = "TL_XE_GEN=";      // the general slots, in place of xin_gen_slots's share (tests/xe/gen.sh: a few)
+var xin_m_gen: [u8; 8] = " gen=";
 var xin_ahd: [u64; 4];         // admission's process: the head facts it took (seq, timestamp, gas limit, number)
 var xin_aidle: u64;            // passes in a row that found nothing
 var xin_n_wait: u64;           // passes a ring waited for a balance (the parked table full), records sent today's path again (XadRej.Fwd), passes, sleeps
@@ -191,6 +193,11 @@ var xin_n_fin: u64;
 var xin_n_mp: u64;             // general records from the mempool, never proposable (empty or over XBG_MAX bytes: an alert), footprints kept
 var xin_n_big: u64;
 var xin_n_fp: u64;
+var xin_n_exp: u64;            // mempool entries xin_mfeed left unpooled, their valid_before passed (xin_mexp)
+var xin_xq: [u64; MP_N];       // their mempool ring positions, in arrival order (a ring: xin_xh .. xin_xt; xin_xlive)
+var xin_xh: u64;
+var xin_xt: u64;
+var xin_m_mexp: [u8; 8] = " mexp ";
 var xin_mq: u64;               // the mempool ring position fed up to (xin_mfeed)
 var xin_fb: [u8; 1024];        // a pass's pooled refs (u32 each), for xe_adm_fps
 var xin_wr: [u8; 1048576];     // admission's process: parked records (XR_SZ each), their raw bytes (XAD_RAWC each)
@@ -345,9 +352,40 @@ fn xin_pool_say() -> u64 {
     na_enum(xsn_pmem);
     na_eputs(bufaddr(xsn_m_mb), 9);
     na_enum(n * XAD_SLOTB / 1048576);
+    na_eputs(bufaddr(xin_m_gen), 5);
+    na_enum(xin_gen);
     na_eput(10);
     na_eflush();
     return 0;
+}
+
+// The consensus process's general slots (the top ones of the pool's pn):
+// the pool's 1/XIN_GDIV, at most MP_N (a general record stays a mempool
+// entry until its block finalized, so more never fill), or TL_XE_GEN=<slots>;
+// at most pn less two rings' worth (XIN_N twice: admission's process keeps
+// room past xin_full_at's threshold). Both processes' slots fill under
+// overload, and the leader's one FIFO queue (xe_src_adm.tl) then lands
+// each tier at its share of the slots in flight, so general transactions
+// land at their offered share while it is at most that of their slots
+// (with 16,384 of 2^18 slots they landed at a fraction of it). 0 when pn
+// leaves no room.
+fn xin_gen_slots(pn: u64) -> u64 {
+    if pn <= 4 * XIN_N {
+        return 0;
+    }
+    let g = pn / XIN_GDIV;
+    if g > MP_N {
+        g = MP_N;
+    }
+    let e = imp_env(bufaddr(xin_k_gen), 10, 0);
+    if e != 0 {
+        g = e;
+    }
+    let hi = pn - 2 * XIN_N;
+    if g > hi {
+        g = hi;
+    }
+    return g;
 }
 
 // The consensus process, before the front workers fork (xin_start),
@@ -373,7 +411,7 @@ fn xin_init(k: u64) -> u64 {
     if xin_aon == 1 {
         ar = XIN_RAP;
     }
-    xe_adm_size();
+    xin_gen = xin_gen_slots(xe_adm_size());
     xin_pool_say();
     if xai_plan(2 * acap) != 0 || xe_adm_plan() != 0 || xe_fe_plan(n) != 0 || xs_plan(XFP_KCAP, XFP_WCAP) != 0 || xm_open(XO_POP) != 0 || xai_init(acap, wadd(imp_now_us(), 7)) != 0 {
         return 0;
@@ -381,16 +419,11 @@ fn xin_init(k: u64) -> u64 {
     // the pool's size (xe_adm_plan chose it): the split, the rings, the
     // workers' threshold
     let pn = xe_adm_size();
-    if pn < XIN_GEN + XIN_N || pn > XAD_PMAX {
+    let g = xin_gen_slots(pn);
+    if g == 0 || g >= pn || pn <= 2 * XIN_N || pn > XAD_PMAX {
         return 0;
     }
     xin_cap = pn;
-    // the general slots: TL_XE_GEN lowers them (a test's, so a few dozen
-    // general transactions go past them), never raises them
-    let g = imp_env(bufaddr(xin_k_gen), 10, XIN_GEN);
-    if g == 0 || g > XIN_GEN {
-        g = XIN_GEN;
-    }
     xin_gen = g;
     xin_alo = pn - g;
     xin_full = pn - XIN_N;
@@ -627,7 +660,7 @@ fn xin_role_a() -> u64 {
     xe_adm_open();
     xin_role = 1;
     if xin_aon == 1 {
-        // the general records only: the top XIN_GEN slots (its role stays
+        // the general records only: the top xin_gen slots (its role stays
         // 1, the leader's; xin_aon says admission runs elsewhere)
         if xe_adm_part(xin_alo, xin_cap, XIN_FPA, XFP_NS) != 0 {
             rt_fatal(97);
@@ -667,11 +700,11 @@ fn xin_role_a() -> u64 {
 //     of the one admission (hot records and the general records of
 //     xin_mfeed) out of the pool's xin_cap slots;
 //   admission's own process (the default): its pooled hot refs plus the
-//     consensus process's XIN_GEN general slots, counted full whether used
+//     consensus process's xin_gen general slots, counted full whether used
 //     or not (xe_adm_part leaves them off its free stack), out of xin_cap.
 // So the threshold is xin_cap - XIN_N in both modes: a ring's worth of
 // slots (XIN_N, a worker's records in flight) short of full; in admission's
-// own process that is xin_cap - XIN_GEN - XIN_N of its own refs. 0 before
+// own process that is xin_cap - xin_gen - XIN_N of its own refs. 0 before
 // xin_init sized the pool.
 @insns(8)
 @total fn xin_full_at() -> u64 {
@@ -1308,6 +1341,7 @@ fn xin_drain() -> u64 {
         }
         m = m + 1;
     }
+    xin_xlive();
     let tb2 = xo_now();
     xin_ready();
     if nh != 0 {
@@ -1736,7 +1770,8 @@ fn xin_fps(k: u64) -> u64 {
 // pool, or no free cell for bytes over a slot, leaves the rest for a later
 // pass. Only an entry the big store cannot hold (empty or over XBG_MAX, the
 // mempool's own cap: none) is left to the mempool, counted (xin_n_big: the
-// stats line's big, an alert; never proposed). The
+// stats line's big, an alert; never proposed), as is one whose
+// valid_before passed (xin_mexp: the stats line's mexp). The
 // entry stays in the mempool, which the finalization of the block that
 // includes it empties by the hashes the seal kept (xe_pipe.tl
 // xe_seal_keep); a dropped one is taken out of it (xe_src_adm.tl
@@ -1760,7 +1795,7 @@ fn xin_mfeed() -> u64 {
             let n = mp_len[s & (MP_N - 1)];
             if n == 0 || n > XBG_MAX {
                 xin_n_big = wadd(xin_n_big, 1);
-            } else {
+            } else if xin_mexp(s, n, q) == 0 {
                 let raw = mp_raw_of(s, n);
                 let bc = XBG_NONE;
                 if n > XAD_RAWC {
@@ -1812,6 +1847,106 @@ fn xin_mfeed() -> u64 {
     xin_mq = q;
     xin_fps(k);
     return k;
+}
+
+// The valid_before of the n raw bytes at p when a 0x76 transaction (field
+// 8 of its list, seconds), else 0 (none set, another type, or bytes that
+// do not read), as xe_src.tl's xsv_v0_gas reads its gas limit.
+@span(p, n) fn xin_vb(p: u64, n: u64) -> u64 {
+    if n < 2 || load8(p) != 0x76 {
+        return 0;
+    }
+    if xsv_v0_item(p + 1, n - 1) == 0 || load8(p + 1) < 0xc0 {
+        return 0;
+    }
+    let o = 1 + xsv_v0_hl;
+    let i = 0;
+    while i < 8 fuel 8 {
+        if o >= n || xsv_v0_item(p + o, n - o) == 0 {
+            return 0;
+        }
+        o = o + xsv_v0_hl + xsv_v0_pl;
+        i = i + 1;
+    }
+    if o >= n || xsv_v0_item(p + o, n - o) == 0 {
+        return 0;
+    }
+    let h = xsv_v0_hl;
+    let l = xsv_v0_pl;
+    if l > 8 || load8(p + o) >= 0xc0 {
+        return 0;
+    }
+    if h == 0 {
+        return load8(p + o);
+    }
+    let m = n - o;
+    if h > m || l > m - h {
+        return 0;
+    }
+    let q = o + h;
+    let v = 0;
+    let j = 0;
+    while j < l && q < n fuel 8 {
+        v = (v << 8) | load8(p + q);
+        q = q + 1;
+        j = j + 1;
+    }
+    return v;
+}
+
+// xin_mfeed: 1 when mempool slot s's entry (n raw bytes, at ring position
+// q) is a 0x76 whose valid_before is at or before the head's timestamp
+// (xin_lts: admission's rule, its xad_now from the same head's facts), so
+// no block past the head can include it, else 0. Pooled, it struck at
+// execution and went round the leader's queue XSV_TRIES times. Not pooled:
+// counted (xin_n_exp) and its position kept for the hold's count
+// (xin_xlive); the entry stays in the mempool for its own eviction
+// (MP_TTL_MS).
+fn xin_mexp(s: u64, n: u64, q: u64) -> u64 {
+    let vb = xin_vb(mp_raw_of(s, n), n);
+    if vb == 0 || vb > xin_lts() {
+        return 0;
+    }
+    xin_n_exp = wadd(xin_n_exp, 1);
+    let t = xin_xt;
+    if wsub(t, xin_xh) < MP_N {
+        xin_xq[t & (MP_N - 1)] = q;
+        xin_xt = wadd(t, 1);
+    }
+    return 1;
+}
+
+// The entries xin_mexp left that the mempool still holds: their positions
+// in arrival order, the front ones it no longer holds dropped (they leave
+// it oldest first, by MP_TTL_MS; one mp_compact moves to the tail is no
+// longer at its position, and xin_mfeed meets it there again). One taken
+// out of order counts until those before it left. Published for the RPC
+// hold (node/vr_hold.tl vrh_xexp: not waiting), each leader step.
+fn xin_xlive() -> u64 {
+    let h = xin_xh;
+    let t = xin_xt;
+    let c = 0;
+    while h < t && c < MP_N fuel MP_N {
+        let q = xin_xq[h & (MP_N - 1)];
+        if q >= mp_head && q < mp_tail && mp_st[mp_slot(q)] != MpState.Free {
+            break;
+        }
+        h = h + 1;
+        c = c + 1;
+    }
+    xin_xh = h;
+    vrh_xexp = wsub(t, h);
+    return vrh_xexp;
+}
+
+// The stats line's " mexp <expired entries left unpooled>/<of which the
+// mempool still holds>".
+fn xin_mexpline() -> u64 {
+    na_eputs(bufaddr(xin_m_mexp), 6);
+    na_enum(xin_n_exp);
+    na_eput(47);
+    na_enum(wsub(xin_xt, xin_xh));
+    return 0;
 }
 
 // Transactions the general tier never proposes (empty, or over the big
@@ -1897,6 +2032,7 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
     na_enum(xin_n_big);
     na_eput(47);
     na_enum(xin_n_fp);
+    xin_mexpline();
     return 0;
 }
 
@@ -1974,6 +2110,7 @@ fn xin_stats_end() -> u64 {
     na_enum(xin_n_big);
     na_eput(47);
     na_enum(wadd(xin_n_fp, xin_sv(ap, 5, 0)));
+    xin_mexpline();
     xin_bigline();
     if ap == 1 {
         // admission's process: cpu + 1, passes a ring waited behind a record
@@ -2065,7 +2202,7 @@ var xin_m_ap: [u8; 72] = " ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/sx/pas
 // One pass: the leader's head facts (xe_adm_head when they changed), the
 // fin ring's refs freed, every worker's ring admitted (xin_drain1: its
 // waits and forwards), the admitted refs on the ready ring, the pooled
-// count for the workers (with the leader's XIN_GEN slots counted full, so
+// count for the workers (with the leader's xin_gen slots counted full, so
 // the workers' xin_full_at() keeps its meaning), the counters. What it did.
 fn xin_astep() -> u64 {
     if xin_role != 3 {
@@ -2101,7 +2238,7 @@ fn xin_astep() -> u64 {
     if total != 0 {
         xin_abusy = wadd(xin_abusy, wsub(xo_now(), tb0));
     }
-    store64(xin_ctlp() + 40, xe_adm_pooled());   // the leader's XIN_GEN slots count as pooled here
+    store64(xin_ctlp() + 40, xe_adm_pooled());   // the leader's xin_gen slots count as pooled here
     if total != 0 || (xin_n_pass & 1023) == 0 {
         xin_apub();
     }
@@ -2264,6 +2401,7 @@ fn xin_apub() -> u64 {
         }
         m = m + 1;
     }
+    xin_xlive();
     total = wadd(total, xin_lready());
     total = wadd(total, xsa_pump());
     xin_fx = wadd(xin_fx, wsub(xo_faults(), f0));
