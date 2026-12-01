@@ -1,7 +1,7 @@
 // r3_dst.tl: the r3 root engine (store/r3.tl) against store/mpt_mem.tl's
 // root of a model, from scratch, every block.
 //
-//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [WS [WRAP [RESTART [HOT [EVICT [IDLE]]]]]]]]]]
+//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [WS [WRAP [RESTART [HOT [EVICT [IDLE [SPLIT]]]]]]]]]]]
 //
 // A random base state (accounts, some with large storage; keys random or
 // clustered under long shared prefixes, down to the last nibble, so tries
@@ -71,6 +71,12 @@
 // worker). CANARY 91: the workers keep their view (r3p_advance copies
 // nothing), so tries come back at the base's content; CANARY 24
 // (store/r3.tl): eviction ignores e: each must make a root differ.
+// SPLIT 2 (store/r3.tl r3_config_split; forked workers, no WS): after
+// every close with 16 writes or more the engine splits or moves a unit
+// (an owner's slot or a region) picked from the block's sampled writes,
+// shipping its content between workers; SPLIT 1: only when a worker took
+// over 1.5 times the mean. Every root, storage root and bucket record must
+// still be the model's. Prints " splits= moves=".
 
 const DA = 1024;          // accounts
 const DS = 262144;        // slot entries
@@ -97,6 +103,7 @@ var d_sdead: [u64; 262144]; // 1: off its account's list (wiped)
 var d_akl: u64;           // account key shape
 var d_hotp: u64;          // HOT: percent of picks from the hot set
 var d_nrs: u64;           // RESTART: restarts made
+var d_spl: u64;           // SPLIT (r3_config_split)
 var d_evp: u64;           // EVICT: blocks between eviction points
 var d_evk: u64;           // IDLE closes
 var d_evi: u64;           // eviction points so far
@@ -811,6 +818,11 @@ var d_bkh: [u8; 32];
         let a = dt_a[t] % DA;
         let skip = 0;
         if st == 1 && d_dead[a] == 1 {
+            skip = 1;
+        }
+        // regions (SPLIT): a split slot's buckets have no records (a
+        // merge rebuilds them); the records made must still be right
+        if st == 1 && d_spl != 0 {
             skip = 1;
         }
         if skip == 0 {
@@ -1587,6 +1599,11 @@ fn main() -> u64 {
     d_evp = d_num(17, 0);
     d_evk = d_num(18, 1);
     d_dcan = canary;
+    d_spl = d_num(19, 0);
+    if d_spl > 2 {
+        d_spl = 2;
+    }
+    r3_config_split(d_spl, 16);
     if d_evp != 0 && (lag != 0 || d_ws != 0 || rsk != 0 || r == 0 || d_num(12, 0) != 0) {
         put_num(96);
         flush();
@@ -1843,6 +1860,10 @@ fn d_print(seed: u64, r: u64, blocks: u64, total: u64, ok: u64, bad: u64, first:
     if d_wrap != 0 {
         put(' '); put('w'); put('h'); put('o'); put('t'); put('='); put_num(d_wnh);
         put(' '); put('w'); put('g'); put('a'); put('p'); put('='); put_num(d_wnr);
+    }
+    if d_spl != 0 {
+        put(' '); put('s'); put('p'); put('l'); put('i'); put('t'); put('s'); put('='); put_num(r3_split_stat(2));
+        put(' '); put('m'); put('o'); put('v'); put('e'); put('s'); put('='); put_num(r3_split_stat(3));
     }
     put(10);
     flush();

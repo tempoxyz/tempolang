@@ -3,7 +3,7 @@
 // ring update (ring[ptr]) and a delete (seen[old], W transactions back),
 // plus BAL balance writes into T token tries, and 3 fee writes a block.
 //
-//   r3_bench R TXS BLOCKS RING WINDOW BLOAT HOLDERS FLUSH SEED [LAG [PACE [AHK [NOHOT [WS]]]]]
+//   r3_bench R TXS BLOCKS RING WINDOW BLOAT HOLDERS FLUSH SEED [LAG [PACE [AHK [NOHOT [WS [ADV [ADVP [ADVK [ADVW [ADVD [ADVO [SPLIT [SPMIN]]]]]]]]]]]]]
 //
 // R workers (0: inline). The nonce trie is filled first (RING ring slots
 // and WINDOW seen entries, in unmeasured blocks of 262,144 writes). The
@@ -36,6 +36,29 @@
 // are faulted in at the start, as xe_st.tl's xs_shm does. exec_ns_tx is
 // then the producer's cost of the write set and WSR posts, cpu_us_tx the
 // workers' cost of reading it in place; compare with WS 0.
+//
+// Skewed keys (ADV > 0): ADV percent of the measured transactions are a
+// sender's own contract's transactions: its nonce writes, then ADVW
+// updates of slots drawn from ADVK slots of that contract, whose hashed
+// keys all start with the same ADVP nibbles (a hashed key is keccak of a
+// slot its writer picks, so P nibbles cost about 16^P keccaks a key, once:
+// the slots are reused every block). ADVD 1 also writes, at the fill, one
+// slot sharing exactly i nibbles with that prefix for each i below ADVP,
+// so every level of the prefix is a branch (a deep path): each write then
+// dirties ADVP + log16(ADVK) branches. ADVD 2 (combs): the slots are
+// random, and each has a slot beside it sharing exactly i of its nibbles
+// for every i below ADVP (about 16^i keccaks each), so every slot's path
+// is a branch at each of its first ADVP levels that no other slot shares:
+// each write dirties ADVP branches of its own. The contract's trie is filled with
+// its ADVK slots before the measured blocks. ADVO 1: the slots are in
+// token 0's trie instead (balances of holders whose slots hash under the prefix, as
+// transfers between them write; BLOAT shapes that trie). The summary then adds the
+// workers' CPU skew (the busiest worker's CPU over the mean, x1000:
+// skew_k) and the busiest worker's CPU per transaction (cpu_w_max_us_tx).
+// SPLIT 1: load-based regions (store/r3.tl r3_config_split, a block of at
+// least SPMIN writes before a plan, default 4096); 2: a split or move
+// forced at every close (tests: the roots must not change). The summary
+// adds the split table's version, regions, splits and moves.
 
 const BT = 4;              // tokens
 var b_tok: [u8; 128];      // token owner keys
@@ -54,6 +77,78 @@ var b_seed: u64;
 var b_lat: [u64; 4096];
 var b_sv: [u64; 16];
 var b_svw: [u64; 256];     // each worker's stats at the first measured block
+var b_adv: [u8; 32];       // ADV: the skewed contract's hashed key
+var b_apre: [u8; 32];      // its slots' shared prefix (the first ADVP nibbles)
+var b_ap: u64;             // ADVP
+var b_ak: u64;             // ADVK
+var b_comb: u64;           // ADVD 2
+var b_cpl: u64;            // the workers' CPU at the last block's root
+
+// Skewed slot j of the contract at key: random, its first ADVP nibbles
+// b_apre's; with dec < 64 a decoy sharing exactly dec nibbles (nibble dec
+// differs).
+@span(key, 32) fn b_askey(key: u64, j: u64, dec: u64) -> u64 {
+    b_k32(key, 400, j);
+    let lim = b_ap;
+    if b_comb == 1 {
+        lim = 0;
+    }
+    if dec < 64 {
+        lim = dec + 1;
+    }
+    let i = 0;
+    while i < lim && i < 64 fuel 64 {
+        let nb = pf_nib(bufaddr(b_apre), i);
+        if i == dec {
+            nb = (nb + 1) & 15;
+        }
+        let ob = pf_r8(key, 32, i / 2);
+        if i % 2 == 0 {
+            pf_w8(key, 32, i / 2, (nb << 4) | (ob & 15));
+        } else {
+            pf_w8(key, 32, i / 2, (ob & 240) | nb);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The comb slot of skewed slot j at depth dd (ADVD 2): its key's first dd
+// nibbles, nibble dd different, the rest random.
+@total fn b_acomb(j: u64, dd: u64, x: u64) -> u64 {
+    b_k32(bufaddr(b_key), 400, j);
+    b_k32(bufaddr(b_val), 401, wadd(wmul(j, 64), dd));
+    let i = dd;
+    while i < 64 fuel 64 {
+        let nb = pf_nib(bufaddr(b_val), i);
+        if i == dd {
+            nb = (pf_nib(bufaddr(b_key), i) + 1) & 15;
+        }
+        let ob = pf_r8(bufaddr(b_key), 32, i / 2);
+        if i % 2 == 0 {
+            pf_w8(bufaddr(b_key), 32, i / 2, (nb << 4) | (ob & 15));
+        } else {
+            pf_w8(bufaddr(b_key), 32, i / 2, (ob & 240) | nb);
+        }
+        i = i + 1;
+    }
+    b_v32(bufaddr(b_val), x);
+    if b_wsm == 1 {
+        return b_ws_put(0, bufaddr(b_adv), bufaddr(b_key), bufaddr(b_val), 1);
+    }
+    r3_slot(r3_prod(0), bufaddr(b_adv), bufaddr(b_key), bufaddr(b_val));
+    return 0;
+}
+
+@total fn b_aslot(j: u64, dec: u64, x: u64) -> u64 {
+    b_askey(bufaddr(b_key), j, dec);
+    b_v32(bufaddr(b_val), x);
+    if b_wsm == 1 {
+        return b_ws_put(0, bufaddr(b_adv), bufaddr(b_key), bufaddr(b_val), 1);
+    }
+    r3_slot(r3_prod(0), bufaddr(b_adv), bufaddr(b_key), bufaddr(b_val));
+    return 0;
+}
 
 // ---- WS 1: the write set (r3_ws_attach, r3_wsr) ----
 const B_WSCAP = 1048576;   // ring entries
@@ -299,6 +394,19 @@ var b_lvk: [u8; 32];
 
 // ---- the run ----
 
+// Root bn into b_root: 0, or r3_root's error, printed.
+@total fn b_root_ok(bn: u64) -> u64 {
+    let e = r3_root(bn, bufaddr(b_root));
+    if e != 0 {
+        put('r'); put('3'); put('_'); put('b'); put('e'); put('n'); put('c'); put('h'); put(' ');
+        put('e'); put('r'); put('r'); put('='); put_num(e);
+        put(' '); put('b'); put('n'); put('='); put_num(bn);
+        put(10);
+        flush();
+    }
+    return e;
+}
+
 // clock_gettime(CLOCK_MONOTONIC) into its own 16-byte b_ts: nanoseconds.
 @total fn b_now() -> u64 {
     syscall6(228, 1, bufaddr(b_ts), 0, 0, 0, 0);
@@ -481,6 +589,11 @@ var b_nts: [u8; 16];
     return 0;
 }
 
+// Worker w's process CPU (ns) since the first measured block.
+@total fn b_wcpu(w: u64) -> u64 {
+    return wsub(r3_wstat(w, 10), b_svw[((w & 15) << 4) | 10]);
+}
+
 // The workers' stat k summed.
 @total fn b_ws(r: u64, k: u64) -> u64 {
     let s = 0;
@@ -532,6 +645,26 @@ fn main() -> u64 {
         return 2;
     }
     let wsmode = b_num(14, 0) & 1;
+    let adv = b_num(15, 0);
+    b_ap = b_num(16, 1);
+    b_ak = b_num(17, 10000);
+    let advw = b_num(18, 3);
+    let advd = b_num(19, 0);
+    if advd > 2 {
+        return 2;
+    }
+    let advo = b_num(20, 0) & 1;
+    if advd == 2 {
+        b_comb = 1;
+    }
+    let spl = b_num(21, 0);
+    if spl > 2 {
+        return 2;
+    }
+    r3_config_split(spl, b_num(22, 4096));
+    if adv > 100 || b_ap > 40 || b_ak == 0 || b_ak > 16777216 || advw > 64 {
+        return 2;
+    }
     if wsmode == 1 {
         // the write set before r3_start (its workers inherit it): a kid per
         // write of the measured blocks and per hot balance, with room for
@@ -540,7 +673,7 @@ fn main() -> u64 {
             return 2;
         }
         b_wm = wmul(txs, blocks);
-        let need = wadd(wmul(2, wadd(wadd(wmul(3, b_wm), wmul(BT, holders)), wmul(4, blocks))), 4096);
+        let need = wadd(wmul(2, wadd(wadd(wmul(wadd(3, advw), b_wm), wmul(BT, holders)), wmul(4, blocks))), 4096);
         let sh = 4;
         while sh < 28 && (1 << sh) < need fuel 32 {
             sh = sh + 1;
@@ -565,6 +698,11 @@ fn main() -> u64 {
     b_k32(bufaddr(b_fee), 201, 0);
     b_one[31] = 1;
     b_k32(bufaddr(b_code), 202, 0);
+    b_k32(bufaddr(b_adv), 203, 0);
+    if advo == 1 {
+        b_k32(bufaddr(b_adv), 100, 0);
+    }
+    b_k32(bufaddr(b_apre), 204, 0);
     let inl = 0;
     let rr = r;
     if r == 0 {
@@ -583,6 +721,9 @@ fn main() -> u64 {
     }
     r3_acct(r3_prod(0), bufaddr(b_non), 1, bufaddr(b_zero), bufaddr(b_code), bufaddr(b_zero));
     r3_acct(r3_prod(0), bufaddr(b_fee), 1, bufaddr(b_zero), bufaddr(b_code), bufaddr(b_zero));
+    if adv > 0 && advo == 0 {
+        r3_acct(r3_prod(0), bufaddr(b_adv), 1, bufaddr(b_zero), bufaddr(b_code), bufaddr(b_zero));
+    }
     // fill: the ring and the window (each transaction's nonce writes)
     let tf = b_now();
     let i = 0;
@@ -597,7 +738,7 @@ fn main() -> u64 {
         inb = wadd(inb, 1);
         if inb >= 87381 {
             r3_close(r3_prod(0), bn);
-            if r3_root(bn, bufaddr(b_root)) != 0 {
+            if b_root_ok(bn) != 0 {
                 return 3;
             }
             bn = wadd(bn, 1);
@@ -615,10 +756,62 @@ fn main() -> u64 {
         h = h + 1;
     }
     r3_close(r3_prod(0), bn);
-    if r3_root(bn, bufaddr(b_root)) != 0 {
+    if b_root_ok(bn) != 0 {
         return 3;
     }
     bn = wadd(bn, 1);
+    if adv > 0 {
+        // the skewed contract's slots (and decoys: a deep path)
+        let aj = 0;
+        let ain = 0;
+        while aj < b_ak && aj < 16777216 fuel 16777216 {
+            b_aslot(aj, 64, wadd(aj, 1));
+            aj = aj + 1;
+            ain = ain + 1;
+            if ain >= 262144 {
+                r3_close(r3_prod(0), bn);
+                if b_root_ok(bn) != 0 {
+                    return 3;
+                }
+                bn = wadd(bn, 1);
+                ain = 0;
+            }
+        }
+        if advd == 1 {
+            let dd = 0;
+            while dd < b_ap && dd < 40 fuel 40 {
+                b_aslot(wadd(16777216, dd), dd, 1);
+                dd = dd + 1;
+            }
+        }
+        if advd == 2 {
+            // each slot's comb
+            let cj = 0;
+            let cin = 0;
+            while cj < b_ak && cj < 16777216 fuel 16777216 {
+                let dd2 = 1;
+                while dd2 < b_ap && dd2 < 40 fuel 40 {
+                    b_acomb(cj, dd2, wadd(cj, 7));
+                    dd2 = dd2 + 1;
+                    cin = cin + 1;
+                }
+                cj = cj + 1;
+                if cin >= 262144 {
+                    r3_close(r3_prod(0), bn);
+                    if b_root_ok(bn) != 0 {
+                        return 3;
+                    }
+                    bn = wadd(bn, 1);
+                    cin = 0;
+                }
+            }
+        }
+        r3_close(r3_prod(0), bn);
+        if b_root_ok(bn) != 0 {
+            return 3;
+        }
+        bn = wadd(bn, 1);
+    }
     let fill_ns = wsub(b_now(), tf);
     if wsmode == 1 {
         b_ws_rows(holders);
@@ -636,6 +829,7 @@ fn main() -> u64 {
         }
         s0 = s0 + 1;
     }
+    b_cpl = b_ws(rr, 10);
     let exec = 0;
     let writes = 0;
     let n = 0;
@@ -648,8 +842,25 @@ fn main() -> u64 {
             b_nonce_tx(i, ring, window);
             i = wadd(i, 1);
             wb = wadd(wb, 3);
-            // 2.75 balance writes: sender, recipient, fee payer 3 of 4
             x = b_mix(x);
+            if adv > 0 && (x >> 52) % 100 < adv {
+                // the skewed contract's transaction: ADVW of its slots
+                let aw = 0;
+                let y = x;
+                while aw < advw && aw < 64 fuel 64 {
+                    // its own stream (not x's next values: those are the
+                    // next transactions' x)
+                    y = b_mix(y ^ 7640891576956012809);
+                    let ak = b_ak;
+                    if ak == 0 {
+                        ak = 1;
+                    }
+                    b_aslot((y >> 8) % ak, 64, y >> 3);
+                    aw = aw + 1;
+                }
+                wb = wadd(wb, advw);
+            } else {
+            // 2.75 balance writes: sender, recipient, fee payer 3 of 4
             let tok = x % BT;
             b_balance(tok, (x >> 8) % holders, x >> 3);
             b_balance(tok, (x >> 24) % holders, x >> 5);
@@ -657,6 +868,7 @@ fn main() -> u64 {
             if (x >> 40) % 4 != 0 {
                 b_balance(0, (x >> 44) % holders, x >> 7);
                 wb = wadd(wb, 1);
+            }
             }
             k = k + 1;
             if pace != 0 && k % 256 == 0 && txs > 0 {
@@ -687,7 +899,7 @@ fn main() -> u64 {
         exec = wadd(exec, wsub(tc, te));
         writes = wadd(writes, wb);
         r3_close(r3_prod(0), bn);
-        if r3_root(bn, bufaddr(b_root)) != 0 {
+        if b_root_ok(bn) != 0 {
             return 3;
         }
         let lat = wsub(b_now(), tc);
@@ -702,6 +914,11 @@ fn main() -> u64 {
         if txs > 0 {
             put_num(wsub(tc, te) / txs);
         }
+        // the workers' CPU this block (us)
+        let cb = b_ws(rr, 10);
+        put(' '); put('c'); put('p'); put('u'); put('_'); put('u'); put('s'); put('=');
+        put_num(wsub(cb, b_cpl) / 1000);
+        b_cpl = cb;
         put(10);
         bn = wadd(bn, 1);
         n = n + 1;
@@ -799,6 +1016,52 @@ fn main() -> u64 {
     put(' '); put('w'); put('s'); put('_'); put('w'); put('a'); put('i'); put('t'); put('s'); put('='); put_num(b_wbad);
     // the last root's first 8 bytes: WS 0 and 1 must agree
     put(' '); put('r'); put('o'); put('o'); put('t'); put('8'); put('='); put_num(pf_r64(bufaddr(b_root), 32, 0));
+    // the workers' CPU skew: the busiest one's CPU over the mean (x1000),
+    // and its CPU per transaction; the writes per transaction (x1000)
+    let cmax = 0;
+    let csum = 0;
+    let cw = 0;
+    while cw < rr && cw < 16 fuel 16 {
+        let c1 = b_wcpu(cw);
+        csum = wadd(csum, c1);
+        if c1 > cmax {
+            cmax = c1;
+        }
+        cw = cw + 1;
+    }
+    let skew = 1000;
+    if csum > 0 && rr > 0 && rr <= 16 {
+        skew = b_milli(wmul(cmax, rr), csum);
+    }
+    put(' '); put('a'); put('d'); put('v'); put('='); put_num(adv);
+    put(' '); put('a'); put('d'); put('v'); put('p'); put('='); put_num(b_ap);
+    put(' '); put('a'); put('d'); put('v'); put('d'); put('='); put_num(advd);
+    put(' '); put('a'); put('d'); put('v'); put('o'); put('='); put_num(advo);
+    put(' '); put('a'); put('d'); put('v'); put('k'); put('='); put_num(b_ak);
+    put(' '); put('s'); put('p'); put('l'); put('i'); put('t'); put('='); put_num(spl);
+    put(' '); put('s'); put('p'); put('_'); put('v'); put('='); put_num(r3_split_stat(0));
+    put(' '); put('s'); put('p'); put('_'); put('r'); put('e'); put('g'); put('='); put_num(r3_split_stat(1));
+    put(' '); put('s'); put('p'); put('_'); put('s'); put('p'); put('l'); put('i'); put('t'); put('s'); put('='); put_num(r3_split_stat(2));
+    put(' '); put('s'); put('p'); put('_'); put('m'); put('o'); put('v'); put('e'); put('s'); put('='); put_num(r3_split_stat(3));
+    // the workers' ms in MOVEs, region exports and slot builds
+    let sk = 0;
+    while sk < 3 fuel 3 {
+        let st = 0;
+        let sw = 0;
+        while sw < rr && sw < 16 fuel 16 {
+            st = wadd(st, r3_split_stat(20 + 3 * sw + sk));
+            sw = sw + 1;
+        }
+        put(' '); put('s'); put('p'); put('_'); put('m'); put('s'); put_num(sk); put('='); put_num(st / 1000000);
+        sk = sk + 1;
+    }
+    put(' '); put('s'); put('k'); put('e'); put('w'); put('_'); put('k'); put('='); put_num(skew);
+    put(' '); put('c'); put('p'); put('u'); put('_'); put('w'); put('_'); put('m'); put('a'); put('x'); put('_'); put('u'); put('s'); put('_'); put('t'); put('x'); put('=');
+    b_put_ms(b_milli(cmax, ntx));
+    put(' '); put('w'); put('r'); put('i'); put('t'); put('e'); put('s'); put('_'); put('t'); put('x'); put('_'); put('k'); put('=');
+    put_num(b_milli(writes, ntx));
+    put(' '); put('h'); put('a'); put('s'); put('h'); put('e'); put('s'); put('_'); put('w'); put('r'); put('i'); put('t'); put('e'); put('_'); put('k'); put('=');
+    put_num(b_milli(hs, wadd(writes, 1)));
     // memory: the largest worker's live units (MiB), and live nodes by
     // kind over every worker (store/r3.tl r3_wstat 17..21; 22 lazy children)
     let lmax = 0;
@@ -830,3 +1093,4 @@ unitless b_put_ms "prints nanoseconds as milliseconds and returns 0, not a time"
     return 1;
 }
 unitless r3p_advance.view "the provider's own view token (disk3: a store generation; the test driver: a slot index), not a quantity";
+unitless b_root_ok.bn "the bench's block number, printed with r3_root's error";

@@ -306,6 +306,39 @@ for c in 91 24; do
         if [ $rc -eq 0 ]; then echo "r3 FAIL canary $c (eviction) at R=$r was not caught"; fail=1; fi
     done
 done
+# regions (SPLIT 2; store/r3.tl r3_config_split, docs/engine/r3.md
+# "Regions"): after every close with 16 writes a unit (an owner's slot or
+# a region) is split into regions or moved whole to another worker, its
+# content shipped between them, so tries live in several workers' virtual
+# owners and every slot is built from their items; every root, storage
+# root and bucket record still the model's, at 2 .. 16 workers, hashing at
+# the close or every few writes, roots read at once or one block behind,
+# summaries or leaves, bucket records, churn, a hot set, restarts and
+# evictions; SPLIT 1 (only on skew) too. Canaries 25 (a move ships nothing
+# below a region's node, so its receiver reads the base) and 26 (a slot
+# built without each worker's last item) must fail
+nspl=0
+for s in 1 2 3 4; do
+    for r in 2 3 4 8 16; do
+        f=$(( (s + r) % 3 * 3 ))
+        lag=$(( (s + r) % 2 ))
+        bkd=$(( (s + r) % 4 ))
+        out=$(timeout 300 "$T/dst" $s 60 $r $f 0 1500 $(( (s + r) % 3 )) $lag 0 5 $bkd 0 0 0 0 0 0 1 2 2>&1); rc=$?
+        runs=$((runs + 1)); nspl=$((nspl + 1))
+        case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*" splits="*) [ $rc -eq 0 ] || { echo "r3 FAIL split rc=$rc seed=$s R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL split rc=$rc seed=$s R=$r flush=$f lag=$lag bkd=$bkd: $out"; fail=1 ;; esac
+    done
+done
+for a in "5 300 4 3 0 3000 1 0 19 5 0 0 0 0 0 0 0 1 2" "6 600 8 0 0 400 2 0 0 5 1 0 0 0 0 70 0 1 2" "7 400 4 64 0 40 1 0 0 5 0 0 0 0 97 60 0 1 2" "8 300 4 64 0 300 2 0 0 5 2 0 0 0 0 60 4 1 2" "9 200 16 0 0 1500 1 0 0 5 2 0 0 0 0 80 0 1 1"; do
+    out=$(timeout 600 "$T/dst" $a 2>&1); rc=$?
+    runs=$((runs + 1)); nspl=$((nspl + 1))
+    case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*" splits="*) [ $rc -eq 0 ] || { echo "r3 FAIL split long rc=$rc ($a): $out"; fail=1; } ;; *) echo "r3 FAIL split long rc=$rc ($a): $out"; fail=1 ;; esac
+done
+for c in 25 26; do
+    for r in 2 4; do
+        timeout 300 "$T/dst" 1 60 $r 0 $c 1500 1 0 0 5 0 0 0 0 0 0 0 1 2 >/dev/null 2>&1; rc=$?
+        if [ $rc -eq 0 ]; then echo "r3 FAIL canary $c (regions) at R=$r was not caught"; fail=1; fi
+    done
+done
 # workers forked by another process (mode 8), and its canary (mode 9: the
 # workers' r3 map read-only, so they die; the parent must fail, not hang)
 for r in 1 4 16; do
@@ -323,5 +356,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges, $nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set, $nev with evictions), 33 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges, $nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set, $nev with evictions, $nspl with regions split and moved), 35 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail
