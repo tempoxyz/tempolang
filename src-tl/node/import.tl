@@ -5461,7 +5461,7 @@ var imp_px_lastn: u64;      // txs of the last parallel block
     return 0;
 }
 
-@run(report) @halts("unreviewed") @drain(IMP_MAX_TX) fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
+@run(report) @halts("unreviewed") @drain(IMP_MAX_TX) @span(env, BE_SIZE) fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     // the death signal is armed already (imp_pdeath: imp_px_start, imp_px_spawn)
     if_txquiet = 1;
     imp_px_fresh(w, n);

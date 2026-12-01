@@ -21,7 +21,7 @@
 var mb_n: u64;
 var mb_bl: u64;
 var mb_mid: u64;
-var mb_path: [u8; 16] = "mc_bs.0.store";
+var mb_path: [u8; 4096] = "mc_bs.0.store";   // PATH_MAX: bs_open hands open(2) 4096 bytes
 var mb_blk: [u8; 64];
 var mb_dig: [u8; 32];
 var mb_rd: [u8; 256];
