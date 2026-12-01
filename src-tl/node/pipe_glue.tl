@@ -224,6 +224,7 @@ var ppg_k24: [u8; 8] = "rmiss";
     vg_kv(bufaddr(ppg_k21), 8, pp_n_hx);
     vg_kv(bufaddr(ppg_k22), 8, mp_n_hxhit);
     put(10);
+    d3q_pp_arm(view, out);           // TL_D3_PWE: the next block's worker job, posted before the next call (node/pipe_d3q.tl)
     // durable before the voter journals its notarize vote for it; a
     // proposal not kept is declined (vt_propose_code PPC_E_UNKEPT)
     let k = ppc_keep(out);

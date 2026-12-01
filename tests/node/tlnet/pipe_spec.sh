@@ -35,7 +35,7 @@
 #      from this tree), VAL_ENV (its environment, default "TL_PIPE=1"; ""
 #      for a plain build), FIN (30), NONCES (240), CHUNK (8), FEED_MS (300),
 #      WAIT (seconds, 240), PORT (RPC base port, 18980), SPEC_MIN (1),
-#      KEEP (copy the logs there on failure), VAL_STATE (full or disk3; disk2 is retired:
+#      KEEP (copy the logs there on failure; with KEEPALL=1 always), VAL_STATE (full or disk3; disk2 is retired:
 #      TLNET_BIN's backend), DT (the V2 datadir tool for disk3;
 #      default built, scripts/harness/build-datadir.sh V2=1), PAIRS (2000)
 #      (the consensus ports are the localnet's 8200..8600: one run per
@@ -178,6 +178,6 @@ case " $VE " in *" TL_D3_PWSEL=1 "*|*" TL_D3_PWSEL=2 "*)
     check "shadow: the validators' own selections were the worker's (mismatch $qm)" $r ;;
   esac ;;
 esac
-[ $fail = 0 ] || [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$KEEP"/ 2> /dev/null || :; }
+{ [ $fail = 0 ] && [ -z "${KEEPALL:-}" ]; } || [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$KEEP"/ 2> /dev/null || :; }
 [ $fail = 0 ] && echo "tlnet pipe_spec: ok" || echo "tlnet pipe_spec: FAIL"
 exit $fail
