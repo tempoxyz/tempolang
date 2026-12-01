@@ -223,6 +223,26 @@ scripts/engine/xe_box.sh d3run, one bundle (pack.sh STATE_FILES=xe XE_COLD=disk3
 | **TL_X3_COV=1 c1 / c2** | 52,767 / 52,528 | 3.20M / 3.20M | **0.75 s (0.235) / 0.71 s (0.222)** | **0.99M (0.31) / 0.95M (0.30)** | 2,995,904 / 2,998,289 | 0.25 s / 0.24 s | **293-300** / 423-427 ms |
 
 The remaining fill is the blocks before coverage holds (the feeder's 46 windows, one a block; coverage from about block 50 on, x3r_cov=1 in 239-240 XP lines) and the slots between the tables' pointer and the tip each window reads on L. A correctness run (w14chk, 30 s, TL_X3_STRICT=1 TL_X3R_CHECK=1 TL_D3H_CHECK=1) read every one of 2,289,664 installed slots back from the node at the tip: all equal (x3r_bad=0), Rust all_ok over 125 blocks. The full validator's replay of these disk3 chains stops at block 1, the known block-0 header gap above.
+## disk3 merge-I/O switches at 100 GiB: all three on, then each alone, bloat100gf at 150k (2026-12-01; UNVERIFIED, no default changes)
+
+**With JOIN, RDCH and FADV all on, warm included tx/s rose 46,058 -> 57,464 (+25%; every on run above every off run) and the stager's longest warm entry fell from 11.0 s to 0.55 s. Unverified: no Rust replay was run. These runs predate TL_V2_NRUN=1 (the packed Nonce run, now the default), so both arms rewrote the Nonce owner page by page.** Rows are valid under the memory rule of de9119278: no OOM, peak anon+shmem 74.8-77.6% of MEM_CAP. One m4-metal-large in AMS (EPYC 9254, server sv_dexA0qr88NlQV, performance governor), clock gate 4,060 MHz before every run. scripts/engine/mio_ab.sh, one build at 5d959ef6 (main ad30a07a + the switches), bloat100gf (64.09 GB imported), MEM_CAP=24G, CPUS=0-7, TXGEN_PIPES=4, TXGEN_CPUS=8-23, 90 s cold then 90 s warm, N=3 interleaved, TL_D3X_LOG=1. Medians, cold / warm.
+
+| metric | off | all on |
+|---|---|---|
+| tx/s | 55,162 / 46,058 (warm 39,286-48,931) | 55,677 / 57,464 (warm 56,620-58,049) |
+| seal us/tx | 1.39 / 5.98 | 1.24 / 3.87 |
+| stager warm: finalize s summed, longest entry ms, gaps over 1 s, ring waits | 62.5, 11,022, 11, 3,621 | 21.8, 548, 3, 0 |
+| merge median ms | 3,454 / 5,635 | 3,732 / 4,684 |
+| merge CPU us/tx | 7.42 / 3.69 | 7.75 / 8.37 |
+| device read B/tx | 468 / 1,406 | 143 / 282 |
+| device write B/tx | 3,418 / 3,616 | 3,245 / 3,038 |
+| refault_file (M) | 2.3-2.6 | 0.55-0.81 |
+| datadir after the phases | 84.1-84.6 GB | 83.6-83.8 GB |
+
+- Each switch alone, a second interleaved A/B on the same box and import right after the first (N=3, not interleaved with off): FADV 54,194 / 49,700 tx/s (device reads 180 / 732 B/tx, warm seal 10.09 us/tx); JOIN 56,003 / 52,114 (warm seal 7.86, ring waits 0). Neither alone reaches all three together. RDCH has no arm of its own.
+- Merge CPU: warm us/tx doubles with all on (3.69 -> 8.37), but over each whole run it is 121-145 ms a merged layer off against 165-168 on, with 20% more layers merged (564-583 against 433-554). A layer carries more transactions at the higher rate (25-29 MB written a layer off, 31 on). So most of the warm jump is merges keeping up inside the window, which off's merges did not (its ring waits). Cold, where neither arm lags, merge CPU is +4% (7.42 -> 7.75). Per layer it is JOIN 131-140 ms and FADV 112-132.
+- Before any default: the same arms on current main with TL_V2_NRUN=1 in both, and a Rust 1.19.0 replay of one chain per arm (the two-box method), or at 75 GiB if 100 GiB's import does not fit a box.
+
 ## disk3 merge-I/O switches, one at a time against off, bloat75gf at 150k (2026-12-01): no default changes
 
 **At 75 GiB and 150k offered no switch moves included tx/s past the run-to-run spread (off's warm runs span 53.7-64.5k), so all three stay off. FADV (POSIX_FADV_RANDOM on state.v2) cuts device reads 55-65% and major faults ~10x. JOIN (page join under half full) cuts warm seal 52%, FS pages written per slot written 9-25% and the datadir's growth 7%, for 9-14% more merge CPU.** Rows are valid under the memory rule of de9119278: no OOM, peak anon+shmem 74.9-76.6% of MEM_CAP; file cache met memory.max. tx/s is UNVERIFIED: no Rust replay was run. One m4-metal-large in AMS (EPYC 9254, server sv_dmkONWdyo5jL1, performance governor), clock gate 4,059-4,060 MHz before every run. scripts/engine/mio_ab.sh used one build of the landed switches at 4826b3bb (main ad30a07a + JOIN, RDCH, FADV), bloat75gf, MEM_CAP=24G, CPUS=0-7, TXGEN_PIPES=4, TXGEN_CPUS=8-23, 90 s cold then 90 s warm, N=3 interleaved, TL_D3X_LOG=1. Medians, cold / warm.
