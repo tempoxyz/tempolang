@@ -2089,6 +2089,7 @@ fn ys_fork(s: u64, w: u64, off: u64, cnt: u64) -> YsLive {
             ys_exec(s);
         }
         ys_child(w, off, cnt);
+        exit(0);    // never: ys_child exits (231)
     }
     if slt(pid, 0) == 1 { return 0; }
     return pid;
