@@ -78,6 +78,22 @@
 #                tempo-1.19.0-rrp) and OUT.rr_patch (needs cargo)
 #   RR_INCR=1 bash scripts/verify/rust_replay.sh check-base CHAIN GENESIS OUT
 #                the base's check above, on CHAIN's block 1 (OUT/stock, OUT/incr)
+#   RR_INCR=1 bash scripts/verify/rust_replay.sh check-base --root OUT
+#                the cheap check, for a base whose stock block-1 run does not
+#                fit a box (75 GiB and up): rr_trie_check (scripts/verify/
+#                rr_patch/rr_trie_check.rs, built by build-rrp as
+#                $RETH-trie-check) reads the base read-only and (1) computes
+#                the state root from its stored trie, no rebuild (every
+#                stored node's hash taken as stored), against the root the
+#                dump import computed whole (its log's "Binary state dump
+#                loaded ... state_root"), and (2) recomputes RR_ROOT_N (256)
+#                random storage leaves of the accounts with stored trie nodes
+#                from the hashed state (a multiproof along each leaf's path),
+#                each against the stored nodes. Both pass: the base is marked
+#                base_trie_ok "root" (a full check-base marks 1). At bloat25gfz
+#                both checks agreed on the same base; a leaf planted under
+#                stored nodes passed (1) and was caught by (2) when sampled;
+#                a changed account or a wrong root failed (1).
 # A replay's datadir is the base copied with cp --reflink=auto: extents shared
 # copy on write where the filesystem can (XFS with reflink, btrfs), a full copy
 # elsewhere.
@@ -145,6 +161,25 @@ make_base() {
 case $cmd in
 base) incr_check; make_base ;;
 check-base)
+  if [ "${1:-}" = --root ]; then
+    out=${2:?check-base --root OUT}
+    incr || die "check-base: RR_INCR=1 with the patched RETH"
+    incr_check
+    tc=${RR_TRIE_CHECK:-$RETH-trie-check}
+    [ -x "$tc" ] || die "check-base --root: no rr_trie_check at $tc (build-rrp)"
+    [ "${RR_INIT:-dump}" != genesis ] || die "check-base --root: a dump base only (RR_INIT=genesis bases check in full)"
+    b=$(make_base) || exit 1
+    want=$(sed 's/\x1b\[[0-9;]*m//g' "$b.dump.log" 2> /dev/null | sed -n 's/.*Binary state dump loaded.*state_root=\(0x[0-9a-f]*\).*/\1/p' | tail -n 1)
+    [ -n "$want" ] || die "check-base --root: no import root in $b.dump.log"
+    mkdir -p "$out"
+    seed=${RR_ROOT_SEED:-$(date +%s)}
+    "$tc" "$b" "$want" "${RR_ROOT_N:-256}" "$seed" > "$out/root.log" 2>&1; rc=$?
+    cat "$out/root.log" >&2
+    [ $rc = 0 ] || die "check-base --root: $b failed (the base is not marked)"
+    echo "root $want sample ${RR_ROOT_N:-256} seed $seed tc $(sha256sum < "$tc" | cut -c1-16) $(date -u +%FT%TZ)" > "$b/.rr_trie_root"
+    echo "rust_replay: check-base --root $b: base_trie_ok=root"
+    exit 0
+  fi
   chain=${1:?check-base CHAIN GENESIS OUT}; gen=${2:?check-base CHAIN GENESIS OUT}; out=${3:?check-base CHAIN GENESIS OUT}
   incr || die "check-base: RR_INCR=1 with the patched RETH"
   incr_check
@@ -172,6 +207,14 @@ build-rrp)
   log "building tempo/v1.19.0 with $(basename "$PATCH")"
   (cd "$src" && CARGO_TARGET_DIR=$SD/target-tempo-rrp cargo build --locked --offline -q --release --bin tempo) || die "build failed"
   cp "$SD/target-tempo-rrp/release/tempo" "$out"; sha256sum "$PATCH" | cut -d' ' -f1 > "$out.rr_patch"
+  # check-base --root's checker, an example of tempo's state-bloat crate (its read-only trie and
+  # hashed-state cursors, the dump import's own key adapter)
+  sb=$src/crates/state-bloat
+  mkdir -p "$sb/examples"; cp "$R/scripts/verify/rr_patch/rr_trie_check.rs" "$sb/examples/rr_trie_check.rs"
+  grep -q '^reth-db.workspace' "$sb/Cargo.toml" ||
+    sed -i 's/^reth-trie-db.workspace = true$/reth-trie-db.workspace = true\nreth-db.workspace = true\nalloy-rlp.workspace = true\nalloy-trie.workspace = true/' "$sb/Cargo.toml"
+  (cd "$src" && CARGO_TARGET_DIR=$SD/target-tempo-rrp cargo build --offline -q --release -p tempo-state-bloat --example rr_trie_check) || die "rr_trie_check build failed"
+  cp "$SD/target-tempo-rrp/release/examples/rr_trie_check" "$out-trie-check"
   log "$out: $("$out" --version | head -n 1), rr_patch $(rrp_id)"
   echo "$out" ;;
 build-main)
@@ -213,6 +256,7 @@ run)
   if incr; then
     rrp=$(rrp_id); ver="$ver + rr_patch $rrp"; ienv=TEMPO_RR_INCREMENTAL=1
     if [ -f "$(trie_mark "$b" "$gen")" ]; then tok=1
+    elif [ -f "$b/.rr_trie_root" ]; then tok='"root"'
     elif [ "${RR_CHECKING:-0}" != 1 ]; then die "RR_INCR=1: base $b is not checked for $gen (check-base)"; fi
   fi
   # Rust's block 0: regenesis onto GENESIS, as load.sh's Rust arm does. Its
@@ -226,7 +270,7 @@ run)
   # same account), only block 0's header state root differs. block0 in the
   # result says which one the chain links to (genesis, merged or none).
   regen() { # chain spec
-    rm -rf "$dd"; cpb "$b" "$dd"; rm -f "$dd/.rr_ok" "$dd"/.rr_trie_ok-*
+    rm -rf "$dd"; cpb "$b" "$dd"; rm -f "$dd/.rr_ok" "$dd"/.rr_trie_ok-* "$dd/.rr_trie_root"
     "$RETH" regenesis --chain "$1" --datadir "$dd" --sync-validator-config-v2 --color never > "$out/regenesis.log" 2>&1 ||
       { tail -5 "$out/regenesis.log" >&2; die "regenesis failed ($out/regenesis.log)"; }
     sed -n 's/.*new_genesis_hash=\(0x[0-9a-f]*\).*/\1/p' "$out/regenesis.log" | tail -n 1

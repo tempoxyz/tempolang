@@ -53,3 +53,31 @@ Rows verified with it say `Rust 1.19.0 ... + rr_patch <sha256 16>` in
 `result.json`'s rust_version, with `rr_patch` and `base_trie_ok`. Stock
 1.19.0 (`RR_INCR` unset) stays the default wherever a replay fits, which
 includes 10 GiB and under. Build the binary with `rust_replay.sh build-rrp`.
+
+## check-base --root (for bases where the stock block-1 run doesn't fit)
+
+`rust_replay.sh check-base --root` runs `rr_trie_check` (`rr_trie_check.rs`, built by `build-rrp` as an
+example of tempo's state-bloat crate) read-only over the base. It checks two things:
+
+1. The state root from the stored trie, with every stored node's hash taken as stored and nothing rebuilt,
+   against the root the dump import computed in full.
+2. 256 random storage leaves of the accounts that have stored trie nodes, each recomputed from hashed state
+   through a multiproof along its path, against the stored nodes.
+
+A pass marks the base `base_trie_ok "root"`; a full check-base marks it 1.
+
+Validated at bloat25gfz (m4-metal-large FRA, the 1cd1dc372c0e31db base: 26 accounts, 9 with storage, 5 with
+stored storage-trie nodes, 425M slots):
+
+| check | result | wall time |
+|---|---|---|
+| full check-base: stock block 1, then incremental | base_trie_ok=1 | 1,144 s for the stock run |
+| check-base --root on the same base | base_trie_ok=root (root equal, 256 of 256 leaves) | under 1 s |
+| one account's nonce changed in hashed state | caught by the root (root_ok=0) | |
+| expected root off by a nibble | caught by the root | |
+| one leaf's value changed under stored nodes, sampled (seed 7) | root passed (stored hashes); caught by the sample: recomputed storage root differs | |
+| the same leaf, other seeds (9, 11) | passed: the sample is probabilistic | |
+| a leaf changed in an account with no stored nodes | caught by the root (that trie is hashed in full) | |
+
+A replay on a base marked only by `--root` (245 blocks, 251,918 txs) was all_ok in 128 s, with
+`base_trie_ok "root"` in its result.json.
