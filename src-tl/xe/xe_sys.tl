@@ -16,6 +16,7 @@
 // the flag): put fence_sl() between the store and the load on both sides.
 
 use std::mem;
+use std::os;
 
 @deterministic;
 
@@ -68,7 +69,7 @@ var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 
 // ends a deterministic caller's reach; a simulation world defines the same.
 world xe_os {
     clock: xo_now, xo_cpu, xo_tsc;
-    spawn: xo_map, xo_wof, xo_fork, xo_getpid, xo_pdeath, xo_reap, xo_kill, xo_wait4, xo_wait, xo_wake, xo_pin, xo_allowed, xo_mlock, xo_mbind;
+    spawn: xo_map, xo_wof, xo_fork, xo_pdeath, xo_reap, xo_kill, xo_wait4, xo_wait, xo_wake, xo_pin, xo_allowed, xo_mlock, xo_mbind;
     disk: xo_unmap, xo_dontneed, xo_madv;
     env: xo_environ, xo_readf, xo_faults;
 }
@@ -205,7 +206,7 @@ const XO_STKF = 2048;
 }
 
 @total fn xo_getpid() -> u64 {
-    return syscall6(39, 0, 0, 0, 0, 0, 0);
+    return std_os_getpid();
 }
 
 @halts("a forked child: exits when its parent already died") fn xo_pdeath(ppid: u64) -> u64 {

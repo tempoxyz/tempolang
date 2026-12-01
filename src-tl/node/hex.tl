@@ -384,7 +384,7 @@ var nd_pp: [u8; 64];          // 1 once val_glue.tl printed the entry
 }
 
 // The process ids forked workers compare to find their parent gone.
-@total fn nd_getpid() -> u64 { return syscall6(39, 0, 0, 0, 0, 0, 0); }
+@total fn nd_getpid() -> u64 { return std_os_getpid(); }
 @total fn nd_getppid() -> u64 { return syscall6(110, 0, 0, 0, 0, 0, 0); }
 
 // Process control for the forked workers (node/vpx.tl, node/spv.tl,
@@ -514,12 +514,14 @@ var nd_rb: [u8; 8];
     return 0;
 }
 
+use std::os;
+
 // The node's world seam (tl0c/det.tl): stdout and stdin (as world/os.tl's,
 // repeated so every node build has them), its process model (forked
 // workers over shared memory) and its randomness.
 world node_os {
     out: flush;
     env: read_all;
-    spawn: nd_fork, nd_shm, nd_mmap_shared, nd_map, nd_getpid, nd_getppid, nd_yield, nd_getaff, nd_reap, nd_lfd_drop;
+    spawn: nd_fork, nd_shm, nd_mmap_shared, nd_map, nd_getppid, nd_yield, nd_getaff, nd_reap, nd_lfd_drop;
     rand: nd_random64;
 }

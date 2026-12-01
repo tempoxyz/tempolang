@@ -19,10 +19,12 @@ var v2wd_ts: [u8; 16];
 var v2wd_path: [u8; 4096];
 var v2wd_dir: [u8; 4096];         // v2wd_path's directory (v2wd_dirof)
 
+use std::os;
+
 // The WAL file's syscalls, its forked syncer and the forked mergers' and
 // readers' process calls (store/v2_wal_sim.tl defines the same functions
 // over the simulated disk).
-world v2_wal_file_os { disk: v2wd_open_fd, v2wd_dsync, v2wd_grow_fd, v2wd_pread1, v2wd_pwrite1, v2wd_sync, v2wd_syncer_loop, v2wd_close; spawn: v2wd_syncer_start, v2wd_sync_req, v2wd_sync_ans, v2wd_sync_close_fds, v2wd_fork, v2wd_wait, v2wd_kill, v2wd_getpid, v2wd_pdeath, v2wd_shm; rand: v2wd_nonce; clock: v2wd_nap; }
+world v2_wal_file_os { disk: v2wd_open_fd, v2wd_dsync, v2wd_grow_fd, v2wd_pread1, v2wd_pwrite1, v2wd_sync, v2wd_syncer_loop, v2wd_close; spawn: v2wd_syncer_start, v2wd_sync_req, v2wd_sync_ans, v2wd_sync_close_fds, v2wd_fork, v2wd_wait, v2wd_kill, v2wd_pdeath, v2wd_shm; rand: v2wd_nonce; }
 
 // open(O_RDWR | O_CLOEXEC, with O_CREAT when create is 1: a constant per
 // call) of v2wd_path, which v2wd_open NUL-terminates within its 4096 bytes;
@@ -465,7 +467,7 @@ const V2WD_RUN = 18446744073709551615;
 }
 
 @total fn v2wd_getpid() -> u64 {
-    return syscall6(39, 0, 0, 0, 0, 0, 0);
+    return std_os_getpid();
 }
 
 @halts("a forked child: exits when its parent already died") fn v2wd_pdeath(ppid: u64) -> u64 {
@@ -494,7 +496,7 @@ const V2WD_RUN = 18446744073709551615;
 @total fn v2wd_nap(us: u64) -> u64 {
     store64(bufaddr(v2wd_ts), 0);
     store64(bufaddr(v2wd_ts) + 8, (us % 1000000) * 1000);
-    syscall6(35, bufaddr(v2wd_ts), 0, 0, 0, 0, 0);
+    std_os_nanosleep(bufaddr(v2wd_ts));
     return 0;
 }
 

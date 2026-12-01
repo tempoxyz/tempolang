@@ -1049,7 +1049,7 @@ var vg_vx_pw: u64;
 var vga_bh: [u8; 64];        // the 64 bytes bh points at (node_start)
 var vga_tmp: [u8; 64];       // the 64 bytes tmp points at (node_start)
 @total @span(ts, 16) fn vga_nap(ts: u64) -> u64 {
-    return syscall6(35, ts, 0, 0, 0, 0, 0);
+    return std_os_nanosleep(ts);
 }
 var vg_m_vxp: [u8; 16] = " prewarm ";
 fn vg_vx_prewarm() -> u64 {
@@ -1588,6 +1588,8 @@ var vg_m_ns2: [u8; 16] = " members ";
 var vg_m_ns3: [u8; 8] = " buf ";
 var vg_m_nsx: [u8; 80] = "node: the memory limit leaves no room for the peers' buffers; MiB, needed: ";
 
+use std::os;
+
 // The voter's host world in the full node (tl0c/det.tl): consensus/ is
 // deterministic up to these hooks and consensus/vcfg.tl's state read (the
 // simulation runs it against its own hooks, drivers/vopr.tl); the node
@@ -1597,7 +1599,7 @@ world node_host {
     host: node_start, node_block, node_verify, node_certify, node_propose, node_finalized,
           node_peer_addr, node_active, node_sync, node_sync_later, node_sync_commit,
           vc_sload;
-    clock: vga_nap, vg_cpu_ms;
+    clock: vg_cpu_ms;
     env: vg_minflt;
 }
 

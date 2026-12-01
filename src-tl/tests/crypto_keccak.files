@@ -2,6 +2,7 @@ rt.tl
 sys.tl
 crypto/keccak.tl
 crypto/keccak_f.tl
+std/os.tl
 crypto/jit_map.tl
 crypto/x86_jit.tl
 crypto/keccak_jit.tl

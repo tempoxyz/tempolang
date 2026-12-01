@@ -20,3 +20,39 @@ world std_os { clock: std_os_clock_ns; }
     syscall6(228, clk, ts, 0, 0, 0, 0);
     return wadd(wmul(load64(ts), 1000000000), load64(ts + 8));
 }
+
+// The process's own id, a file descriptor's close, a sleep and plain reads
+// and writes: one copy of each syscall the node, store, xe and net files
+// wrapped under their own prefixes (nd_getpid, v2r_close, fpx_nap,
+// dd_sys_read, ...).
+//   - std_os_getpid()            getpid(2)
+//   - std_os_close(fd)           close(2): 0 or a negative errno
+//   - std_os_nanosleep(ts)       nanosleep(2) for the 16-byte timespec at
+//                                ts (no remainder): 0 or a negative errno
+//   - std_os_read(fd, p, n)      read(2) of at most n bytes into p[0..n)
+//   - std_os_write(fd, p, n)     write(2) of p[0..n)
+// Each is @total, its address arguments @span, and each syscall meets its
+// registry contract (tl0c/intrinsics.tl: 39 and 3 touch no memory, 35 reads
+// 16 bytes at req, 0 and 1 n bytes at b).
+
+world std_os_proc { spawn: std_os_getpid; clock: std_os_nanosleep; disk: std_os_close, std_os_read, std_os_write; }
+
+@total fn std_os_getpid() -> u64 {
+    return syscall6(39, 0, 0, 0, 0, 0, 0);
+}
+
+@total fn std_os_close(fd: u64) -> u64 {
+    return syscall6(3, fd, 0, 0, 0, 0, 0);
+}
+
+@total @span(ts, 16) fn std_os_nanosleep(ts: u64) -> u64 {
+    return syscall6(35, ts, 0, 0, 0, 0, 0);
+}
+
+@total @span(p, n) fn std_os_read(fd: u64, p: u64, n: u64) -> u64 {
+    return syscall6(0, fd, p, n, 0, 0, 0);
+}
+
+@total @span(p, n) fn std_os_write(fd: u64, p: u64, n: u64) -> u64 {
+    return syscall6(1, fd, p, n, 0, 0, 0);
+}

@@ -192,7 +192,7 @@ var v2r_key5: [u8; 16] = "TL_D3X_LOG=";
 
 // The root workers' OS seam: fork, shared memory, socketpairs and their
 // messages, the environment (TL_V2_* knobs) and the clock (timings only).
-world v2_root_os { spawn: v2r_shm, v2r_fork, v2r_pdeath, v2r_getpid, v2r_reap, v2r_pair, v2r_close, v2r_wmsg, v2r_rmsg; env: v2r_env_read; }
+world v2_root_os { spawn: v2r_shm, v2r_fork, v2r_pdeath, v2r_reap, v2r_pair, v2r_wmsg, v2r_rmsg; env: v2r_env_read; }
 
 @halts("start-up allocation: halts when the mmap fails") @span(return, n) fn v2r_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
@@ -221,7 +221,7 @@ world v2_root_os { spawn: v2r_shm, v2r_fork, v2r_pdeath, v2r_getpid, v2r_reap, v
 }
 
 @total fn v2r_getpid() -> u64 {
-    return syscall6(39, 0, 0, 0, 0, 0, 0);
+    return std_os_getpid();
 }
 
 @halts("halt primitive: stops the process") fn v2r_exit(code: u64) -> ! {
@@ -256,7 +256,7 @@ world v2_root_os { spawn: v2r_shm, v2r_fork, v2r_pdeath, v2r_getpid, v2r_reap, v
 }
 
 @total fn v2r_close(fd: u64) -> u64 {
-    return syscall6(3, fd, 0, 0, 0, 0, 0);
+    return std_os_close(fd);
 }
 
 @total fn v2r_wmsg(fd: u64) -> u64 {

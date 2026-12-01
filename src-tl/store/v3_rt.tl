@@ -69,6 +69,7 @@
 // accessors that halt outside it (exit V3T_HALT).
 
 use std::bytes;
+use std::os;
 
 @deterministic;
 
@@ -303,7 +304,7 @@ const V3T_E_OWN = 92;                    // v3t_own's exit
 // The v3 runtime's system calls, each the syscall(s) with argument and
 // result handling only: the wipe-on-fork handle page and the shared
 // mappings forked readers use (spawn), and a 20 us nanosleep (clock).
-world v3_rt_os { spawn: v3t_wof, v3t_shm; clock: v3t_rd_nap; }
+world v3_rt_os { spawn: v3t_wof, v3t_shm; }
 
 @halts("start-up allocation: halts when the mmap or MADV_WIPEONFORK fails") @span(return, 4096) fn v3t_wof() -> u64 {
     let p = syscall6(9, 0, 4096, 3, 34, 18446744073709551615, 0);
@@ -4177,7 +4178,7 @@ fn v3t_rd_evseq() -> u64 {
 @total fn v3t_rd_nap() -> u64 {
     store64(bufaddr(v3t_ts), 0);
     store64(bufaddr(v3t_ts) + 8, 20000);
-    syscall6(35, bufaddr(v3t_ts), 0, 0, 0, 0, 0);
+    std_os_nanosleep(bufaddr(v3t_ts));
     return 0;
 }
 

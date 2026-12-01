@@ -55,6 +55,8 @@
 
 @deterministic;
 
+use std::os;
+
 const FPX_LOG = 536870912;       // mirror ring bytes (shared, touched as used)
 const FPX_BUF = 268435456;       // an entry's payload scratch
 const FPX_WAIT_MS = 400;         // the block handed before must be done by then
@@ -81,12 +83,10 @@ var fpx_restarts: u64;
 var fpx_r_bad: u64;              // of those, the mirror missed an operation
 var fpx_lbl: [u8; 64] = " fpx_forks= fpx_hands= fpx_waits= fpx_restarts= fpx_r_bad=";
 
-// World seam (tl0c/det.tl): the persistent workers' sleep.
-world fpx_os { clock: fpx_nap; }
 @total fn fpx_nap(us: u64) -> u64 {
     store64(bufaddr(fpx_ts), 0);
     store64(bufaddr(fpx_ts) + 8, wmul(us, 1000));
-    syscall6(35, bufaddr(fpx_ts), 0, 0, 0, 0, 0);
+    std_os_nanosleep(bufaddr(fpx_ts));
     return 0;
 }
 

@@ -657,7 +657,7 @@ use std::os;
 
 // The mempool's world seam (tl0c/det.tl): its feed, the trace clock and the
 // sender cache's environment switch.
-world mempool_os { disk: mp_sys_open, mp_read_lb; env: sc_sys_open, sc_sys_read, sc_sys_close; }
+world mempool_os { disk: mp_sys_open, mp_read_lb; env: sc_sys_open, sc_sys_read; }
 
 // clock_gettime(2) CLOCK_REALTIME into the 16-byte global mp_trts, in
 // microseconds (checked: tl0c/safety.tl sf_sys_ok).
@@ -1193,7 +1193,7 @@ fn sc_sys_read(fd: u64, n: u64) -> u64 {
 }
 
 fn sc_sys_close(fd: u64) -> u64 {
-    return syscall6(3, fd, 0, 0, 0, 0, 0);
+    return std_os_close(fd);
 }
 
 // 0 when the environment sets TL_SIGCACHE=0, else 1.

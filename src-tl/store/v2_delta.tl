@@ -39,6 +39,7 @@
 // i's layer pin (id + 1) | its pid | 8192 + 8 l: layer l's id.
 
 use std::bytes;
+use std::os;
 
 @deterministic;
 
@@ -126,7 +127,7 @@ var v2l_rscan: u64;               // 1: a reader that keeps no union (v2l_rd_sca
 // --- the shared regions ----------------------------------------------------------
 
 // The layer index's shared regions, process ids and page release.
-world v2_delta_os { spawn: v2l_shm, v2l_getpid, v2l_alive; disk: v2l_punch_raw; }
+world v2_delta_os { spawn: v2l_shm, v2l_alive; disk: v2l_punch_raw; }
 
 // The index's regions ask for huge pages, as v3t_shm's do: fork(2) copies no
 // page tables of shared memory, so every forked reader (the mempool process,
@@ -144,7 +145,7 @@ world v2_delta_os { spawn: v2l_shm, v2l_getpid, v2l_alive; disk: v2l_punch_raw; 
 }
 
 @total fn v2l_getpid() -> u64 {
-    return syscall6(39, 0, 0, 0, 0, 0, 0);
+    return std_os_getpid();
 }
 
 @total fn v2l_alive(pid: u64) -> u64 {

@@ -2,6 +2,7 @@ rt.tl
 lib/layout.tl
 crypto/keccak.tl
 crypto/keccak_f.tl
+std/os.tl
 crypto/jit_map.tl
 crypto/x86_jit.tl
 crypto/keccak_jit.tl
@@ -11,7 +12,6 @@ rlp.tl
 store/mpt.tl
 store/pages.tl
 store/mpt_mem.tl
-std/os.tl
 store/r3_sys.tl
 std/bytes.tl
 store/r3.tl

@@ -143,7 +143,7 @@ var v2i_pgk: u64;                 // V2I_PGKB: k1 | k2 per page
 // The import's OS seam: its forked workers, their shared memory and pipes,
 // spool files, the CPU count (the default worker count) and the clock
 // (timings only).
-world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait, v2i_pipe, v2i_wmsg, v2i_rmsg, v2i_close; disk: v2i_spool_open, v2i_pread1, v2i_pwrite1; env: v2i_ncpu; }
+world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_wait, v2i_pipe; disk: v2i_spool_open, v2i_pread1, v2i_pwrite1; env: v2i_ncpu; }
 
 // mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS |
 // MAP_NORESERVE): n bytes shared with the processes forked after it.
@@ -172,7 +172,7 @@ world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait,
 }
 
 @total fn v2i_getpid() -> u64 {
-    return syscall6(39, 0, 0, 0, 0, 0, 0);
+    return std_os_getpid();
 }
 
 @total fn v2i_wait(pid: u64) -> u64 {
@@ -213,15 +213,15 @@ world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait,
 }
 
 @total fn v2i_wmsg(fd: u64) -> u64 {
-    return syscall6(1, fd, bufaddr(v2i_msg), 16, 0, 0, 0);
+    return std_os_write(fd, bufaddr(v2i_msg), 16);
 }
 
 @total fn v2i_rmsg(fd: u64) -> u64 {
-    return syscall6(0, fd, bufaddr(v2i_msg), 16, 0, 0, 0);
+    return std_os_read(fd, bufaddr(v2i_msg), 16);
 }
 
 @total fn v2i_close(fd: u64) -> u64 {
-    return syscall6(3, fd, 0, 0, 0, 0, 0);
+    return std_os_close(fd);
 }
 
 @halts("halts when the spool file cannot be opened") @span(path, 4096) fn v2i_spool_open(path: u64) -> u64 {
