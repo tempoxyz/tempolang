@@ -1215,6 +1215,19 @@ var rm_toobig_d: [u8; 40] = "Exceeded max limit of 167772160";
     return rpc_fail(1, 32602, rm_inv, 16);
 }
 
+// A guard that holds for every block the node keeps (a count, length or
+// offset read back from a held record) did not hold: the request gets
+// -32603 "Internal error" instead of an answer, and the process goes on.
+// The callers return at once; rpc_one sees rpc_ierr after the method and
+// answers the error whatever the method returned.
+var rpc_ierr: u64;
+var rm_internal: [u8; 16] = "Internal error";
+@total fn rpc_internal() -> u64 {
+    rpc_ierr = 1;
+    rpc_fail(1, 32603, rm_internal, 16);
+    return 0;
+}
+
 // ---- keys -------------------------------------------------------------------
 var rk_jsonrpc: [u8; 8] = "jsonrpc";
 var rk_v20: [u8; 4] = "2.0";
@@ -3206,7 +3219,16 @@ var rpc_null_id: [u8; 8] = "null";
                 r = 0;
             } else {
                 let p0 = rj_n;
+                rpc_ierr = 0;
                 r = rpc_dispatch(m, mn);
+                if rpc_ierr == 1 {
+                    // a guard failed under the method (rpc_internal): its
+                    // partial answer is dropped and never kept
+                    rpc_ierr = 0;
+                    r = 1;
+                    rpc_edata_on = 0;
+                    rpc_fail(1, 32603, rm_internal, 16);
+                }
                 if r == 0 {
                     rjm_put(p0);
                 }
