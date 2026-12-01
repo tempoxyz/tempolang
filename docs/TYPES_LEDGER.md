@@ -749,9 +749,18 @@ VERIFY_TL_ONLY=1, rows TL_ONLY).
 | CPUs 0-7, cpu.max 4 CPUs | 93,489 / 93,378 / 93,409 (leader=0 adm=1 front=2) | 93,409 | 109,190 / 108,744 / 109,198 (nothing held, front=4) | **109,190** | +16.9% |
 | CPUs 0-7, no quota | 134,362 / 133,472 / 134,729 | 134,362 | 134,354 / 134,714 / 134,855 | 134,714 | +0.3%, within noise (same layout) |
 
-A 4-CPU cpuset holds no core on main or with the change (same layout but
-the floors, which leave it unchanged at 4 CPUs), so it was not rerun;
-6- and 7-core machines (2 cores held before, 1 now) were not measured.
+Rerun with Rust's replay (the same server, 4,060-4,061 MHz; main a42e1c2f
+against the change on it; every chain replayed by Rust tempo 1.19.0, sha
+697ea978, and imported all_ok by main's full validator; loads with
+VERIFY=0, then every chain verified):
+
+| node | main tx/s (3 runs) | median | change tx/s (3 runs) | median | |
+|---|---|---|---|---|---|
+| CPUs 0-7, cpu.max 4 CPUs | 92,205 / 93,233 / 93,050 (leader=0 adm=1 front=2) | 93,050 | 109,333 / 108,879 / 108,675 (nothing held, front=4) | **108,879** | **+17.0%** |
+| CPUs 0-5 (6 cores) | 129,772 / 131,122 / 130,275 (leader=0 adm=1 front=4) | 130,275 | 134,198 / 132,762 / 135,085 (leader=0 front=5) | 134,198 | +3.0%, within noise at N=3 (the arms do not overlap) |
+
+A 4-CPU cpuset holds no core on main or with the change (the floors leave
+it unchanged at 4 CPUs), so it was not rerun; 7 cores were not measured.
 
 Didn't pay (kept out):
 - r3's workers on the pool's CPUs only, 8 CPUs: 102,567 / 105,706 /
