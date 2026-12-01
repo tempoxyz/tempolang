@@ -47,12 +47,32 @@
 
 @deterministic;
 
-var d3p_on: u64;                   // 1: TL_PIPE=1 at the store's open
+// TL_PIPE=1 at the store's open (d3p_open), or off.
+machine D3pPipe {
+    Off, On;
+    Off -> On;
+    * -> Off;
+}
+var d3p_on: D3pPipe;
 var d3p_blk: u64;                  // the deferred block + 1 (0: none)
 var d3p_x: u64;                    // its overlay slot
 var d3p_bn: R3Close;                   // its r3 close
-var d3p_have: u64;                 // 1: its root collected (d3p_root)
-var d3p_stale: u64;                // 1: the deferred block was written after its close
+// The deferred block's root: pending, or collected (d3p_take).
+machine D3pRoot {
+    Pending, Have;
+    Pending -> Have;
+    * -> Pending;
+}
+var d3p_have: D3pRoot;
+// The deferred block: untouched since its close, or written after it
+// (d3p_wrote marks it again on every such write).
+machine D3pWrite {
+    Fresh, Stale;
+    Fresh -> Stale;
+    Stale -> Stale;
+    * -> Fresh;
+}
+var d3p_stale: D3pWrite;
 var d3p_root: [u8; 32];
 var d3p_key: [u8; 16] = "TL_PIPE=";
 // counters
@@ -69,16 +89,16 @@ var d3p_commitns: u64;             // ns in the store's commits (state_disk3.tl 
 
 @total fn d3p_clear() -> u64 {
     d3p_blk = 0;
-    d3p_have = 0;
-    d3p_stale = 0;
+    d3p_have = D3pRoot.Pending;
+    d3p_stale = D3pWrite.Fresh;
     return 0;
 }
 
 // At the store's open (sb_store_load): the switch read, nothing deferred.
 fn d3p_open() -> u64 {
-    d3p_on = 0;
+    d3p_on = D3pPipe.Off;
     if d3_env_num(bufaddr(d3p_key), 8, 0, 0) == 1 {
-        d3p_on = 1;
+        d3p_on = D3pPipe.On;
     }
     // the test builds' canary knob (tests/d3_canary.tl; a no-op here)
     d3t_p_env();
@@ -89,7 +109,7 @@ fn d3p_open() -> u64 {
 // state_disk3.tl d3_wrote: a write in the deferred block after its close.
 @total fn d3p_wrote() -> u64 {
     if d3p_blk != 0 && d3p_x < D3_OV && d3p_x == v3t_open_slot() {
-        d3p_stale = 1;
+        d3p_stale = D3pWrite.Stale;
     }
     return 0;
 }
@@ -118,7 +138,7 @@ fn d3p_committed(x: u64) -> u64 {
 
 // 1 when a root of the current position needs the deferred block's.
 fn d3p_on_path() -> u64 {
-    if d3p_blk != 0 && d3p_have == 0 && v3t_onpath(d3p_x) == 1 {
+    if d3p_blk != 0 && d3p_have == D3pRoot.Pending && v3t_onpath(d3p_x) == 1 {
         return 1;
     }
     return 0;
@@ -172,7 +192,7 @@ fn d3p_keep1(x: u64) -> u64 {
 // slot kept when keep is 1.
 fn d3p_apply(keep: u64) -> u64 {
     let x = d3p_x;
-    if d3p_have == 0 || d3p_stale == 1 || x >= D3_OV || v3t_state(x) != 2 || d3_onum[x] != wsub(d3p_blk, 1) {
+    if d3p_have == D3pRoot.Pending || d3p_stale == D3pWrite.Stale || x >= D3_OV || v3t_state(x) != 2 || d3_onum[x] != wsub(d3p_blk, 1) {
         return 0;
     }
     if d3_oroot_ok[x] == 1 {
@@ -196,14 +216,14 @@ fn d3p_take(keep: u64) -> u64 {
     if d3p_blk == 0 {
         return 0;
     }
-    if d3p_have == 0 {
+    if d3p_have == D3pRoot.Pending {
         let t0 = r3s_now();
         if r3_ready(d3p_bn) == 0 {
             d3p_n_wait = wadd(d3p_n_wait, 1);
         }
         d3s_take(d3p_bn, bufaddr(d3p_root));
         d3p_waitns = wadd(d3p_waitns, wsub(r3s_now(), t0));
-        d3p_have = 1;
+        d3p_have = D3pRoot.Have;
         // the test builds' canary: a root off by a bit (tests/d3_canary.tl)
         d3t_p_root(d3p_n_defer, bufaddr(d3p_root));
     }
@@ -212,7 +232,7 @@ fn d3p_take(keep: u64) -> u64 {
 
 // Collected early (a root, a finalization or an r3 restart needs it).
 fn d3p_settle(keep: u64) -> u64 {
-    if d3p_blk == 0 || d3p_have == 1 {
+    if d3p_blk == 0 || d3p_have == D3pRoot.Have {
         return 0;
     }
     d3p_n_settle = wadd(d3p_n_settle, 1);
@@ -224,7 +244,7 @@ fn d3p_settle(keep: u64) -> u64 {
     d3sh_end();
     d3_init();
     let x = v3t_open_slot();
-    if d3_rd() == 1 || d3p_on == 0 || d3s_up == 0 || d3p_blk != 0 || d3_inblk == 0 || x >= D3_OV || d3_number != block || d3_root_ok == 1 {
+    if d3_rd() == 1 || d3p_on == D3pPipe.Off || d3s_up == 0 || d3p_blk != 0 || d3_inblk == 0 || x >= D3_OV || d3_number != block || d3_root_ok == 1 {
         d3p_n_refuse = wadd(d3p_n_refuse, 1);
         return 1;
     }
@@ -232,8 +252,8 @@ fn d3p_settle(keep: u64) -> u64 {
     d3p_bn = d3s_post();
     d3p_x = x;
     d3p_blk = wadd(block, 1);
-    d3p_have = 0;
-    d3p_stale = 0;
+    d3p_have = D3pRoot.Pending;
+    d3p_stale = D3pWrite.Fresh;
     d3p_n_defer = wadd(d3p_n_defer, 1);
     return 0;
 }
@@ -242,7 +262,7 @@ fn d3p_settle(keep: u64) -> u64 {
     if d3p_blk == 0 || d3p_blk != wadd(block, 1) {
         return 0;
     }
-    if d3p_have == 1 || r3_ready(d3p_bn) == 1 {
+    if d3p_have == D3pRoot.Have || r3_ready(d3p_bn) == 1 {
         return 1;
     }
     return 0;
@@ -254,7 +274,7 @@ fn d3p_settle(keep: u64) -> u64 {
     }
     d3_owner();
     d3p_take(1);
-    if d3p_stale == 1 {
+    if d3p_stale == D3pWrite.Stale {
         d3p_clear();
         return 9;
     }
