@@ -897,3 +897,53 @@ kept only when it wins a box A/B (N=3, or N ≥ 6 over K=4 layout pads when the 
   - Machine 17's d3x_advance after machine 5's last step: v3t_commit1's epoch publish and d3h_track.
   - When S is already done, the drain, the advance and the eviction limit fold into the commit's own epoch bump instead of the next block's d3x_pre.
   - Owner: the view-advance lane together with the finalize/commit lane.
+
+## 11. The implicit_state worklist over disk3 and the store
+
+scripts/meter.d/state.sh at 74aac59 lists 192 places in node's disk3 files (node/state_disk3*.tl, node/state_disk2_rd.tl) and store/. Each one falls into one of four groups, and the group sets its conversion. A place leaves the count when it becomes a machine, a session token or a quantity with a unit. Each conversion lowers the ratchet in docs/ARCHITECTURE.md ("Implicit state") in the same commit.
+
+| group | places | conversion | when |
+|---|---|---|---|
+| init-once guards: 0 until the first call sets 1, never cleared (*_ready, sr3_cfgd, sr3_once, ur_env_done, v2e_envdone, ur_qd_set, ur_mb_set, st_seed_done) | 40 | one shape: machine { Unset, Ready; Unset -> Ready; } with the same values, so the ELF stays byte-identical. One commit per directory | once lane 6's checker is on main |
+| machines in this inventory | 46 | the machine's own commit, as section 9 orders them | listed below |
+| process modes set at startup from TL_* or a canary (d3_al_on, d3e_on, d3x_norec, v3t_nopop, v3t_popall, v3t_cnofuse, v3t_grole, v3p_nopc, st_pcnt_on, st_qon, st_trk, sd_selon, r3_wsr_on, v2f_canary, v2g_canary, v2k_canary, v2r_alt, v2r_inw, v2sx_nobank, v2l_rscan, d3x_mz, ...) | ~25 | a machine with no transition after startup (Off, On; set once), or a @once config value. Not a protocol, so no session | with the init-once batch |
+| store machines outside this inventory | ~80 | to be inventoried here as machines 38 on, then typed with their owners | next |
+
+**Inventory places, by machine.** These leave the count with their machine's commit:
+
+| machine | places |
+|---|---|
+| 1 block phase | d3_inblk, d3_ovopen, d3_root_ok, d3_stg |
+| 2 overlay slot | v3t_ov_st |
+| 6 xe pending block | d3e_st, d3e_r3part, d3e_r3x |
+| 8 xe-owned mark | v3t_mark, v3t_rd_xo |
+| 9 pending-digest index | d3d_in |
+| 10 stager entry (role) | d3x_on (values 0, 1, 2: off, L, the stager) |
+| 11 ring bytes | d3x_res |
+| 14 reader mode | sd2r_on, sd2r_held |
+| 15 index generation | v2_rd_idx, v2sx_in |
+| 16 view seqlock | v2l_veiled |
+| 18 forked reader | d3r_on, d3r_vhold, d3r_inblk, d3r_bon, v2e_finonly |
+| 19 hot tables | d3h_st (0-3) |
+| 21 sync window | d3h_wrap0, d3h_small, d3rs_h, d3rs_nt |
+| 22 answer cursor | d3h_ev, d3h_sv, d3h_hkv |
+| 24 r3 engine | d3s_up, d3s_wpend |
+| 26 root deferral | d3p_on, d3p_have, d3p_stale |
+| 27 build child | d3c_armed, d3c_kid, d3c_sealed, d3c_taint, d3c_flive |
+| 29 shadow | d3sh_kid, d3sh_after |
+| 30 prefetch list | v3k_nres, d3pf_sd |
+| 35 merge job | v2m_busy |
+
+Machine 6's close (d3e_lok) and machine 21's window were typed before the meter landed, so they are not in its count. Machine 21's four remaining places are the window's position and the readers' flags, which the D3Sync session doesn't hold.
+
+**Store machines still to inventory.** The places name them:
+- the in-memory store's block and root state (store/state.tl: st_in_block, st_root_ok 0-2, st_fix, st_xon, and the shared dirty and pending words ST_A_DIRTY, ST_A_MPEND, ST_S_DIRTY, ST_S_MPEND);
+- datadir v2's WAL and given finalizations (store/v2_wal.tl: v2w_on, v2w_fly, v2w_kept, v2w_mfail, v2g_on, v2g_xk, v2k_xk, v2k_xpend);
+- the root-ahead rounds (store/v2_root.tl: v2r_ahforce, v2r_ahepok, v2r_ahm, v2r_ahuse, v2r_regroup, v2f_use, v2f_chk, v2f_sampoff);
+- the delta layers' iterators (store/v2_delta.tl: v2l_it_*, v2l_ai_*, v2lu_stale);
+- the file and WAL devices (v2d_isopen, v2wd_isopen, v2wd_sfly; store/uring.tl's ur_state 0-2 and ur_why);
+- r3's process roles and rounds (store/r3.tl: r3_isw, r3_started, r3_remote, r3_inahead, r3_hlfull, r3_bkfull; store/state_r3.tl: sr3_up, sr3_pst, sr3_pfull);
+- v2's open and pending state (v2_isopen, v2_pending, v2_it_on, v2_ai_on), the async trie (ta_*, PV_QUIT) and the simulated disk (sd_*, tests only).
+
+Lane 6's known gap: a shared phase word loaded into a let before it is tested isn't counted. Machines 10, 11, 13, 16, 20 and 28 hold such words (D3X_PUT, D3X_TAKEN, D3X_HMAX, the v2e_tab slot words, the v2l sequence word, the feeder's header, D3W_C_W), so they are converted from this inventory rather than from the meter.
+
