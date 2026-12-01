@@ -36,13 +36,17 @@ for ex in "$root"/lean/examples/gen0_*.tl; do
     exit 1
   }
 done
+sh "$root/lean/Glue/extract-validate.sh" | cmp -s - "$root/lean/examples/glue_validate.tl" || {
+  echo "ledger-axioms: lean/examples/glue_validate.tl is not what lean/Glue/extract-validate.sh takes from src-tl/node: regenerate the extract and its Ast and follow in the proofs" >&2
+  exit 1
+}
 cd "$root/lean"
-if grep -rnE --include='*.lean' '\b(sorry|native_decide|bv_decide)\b' Ledger Invariants Gen0 Ledger.lean Invariants.lean Gen0.lean LedgerMain.lean LedgerAxioms.lean; then
+if grep -rnE --include='*.lean' '\b(sorry|native_decide|bv_decide)\b' Ledger Invariants Gen0 Glue Glue.lean Ledger.lean Invariants.lean Gen0.lean LedgerMain.lean LedgerAxioms.lean; then
   echo "ledger-axioms: sorry, native_decide or bv_decide in the sources" >&2
   exit 1
 fi
 lake build Invariants > /dev/null
-for f in $(grep -rl --include='*.lean' 'include_str' Gen0); do
+for f in $(grep -rl --include='*.lean' 'include_str' Gen0 Glue); do
   out=$(lake env lean "$f" 2>&1) || { printf '%s\n' "$out" >&2; echo "ledger-axioms: lean/$f fails against the sources it reads" >&2; exit 1; }
 done
 # LedgerAxioms.lean names the hand-written theorems; Invariants/Clauses/Axioms.lean

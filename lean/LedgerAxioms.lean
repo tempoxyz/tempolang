@@ -5,6 +5,7 @@
 -/
 import Invariants
 import Gen0
+import Glue
 
 #print axioms Invariants.tip20_cap_bound
 #print axioms Invariants.tip20_supply_bound
@@ -1121,3 +1122,13 @@ import Gen0
 #print axioms Gen0.T403.call_created_fit
 #print axioms Gen0.T403.call_counter_mono
 #print axioms Gen0.T403.call_records_once
+#print axioms Glue.V.sx_ite_callb
+#print axioms Glue.V.sx_assign_call
+#print axioms Glue.V.sx_assign_glob
+#print axioms Glue.V.wp_lor
+#print axioms Glue.V.wp_land
+#print axioms Glue.V.sx_ite_any
+#print axioms Glue.V.wp_call_expr'
+#print axioms Glue.V.wp_eq_call
+#print axioms Glue.V.Abe_congr
+#print axioms Glue.V.A20_write64

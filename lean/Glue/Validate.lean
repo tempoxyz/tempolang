@@ -263,37 +263,4 @@ structure Hosts (E : Env) where
       m.read64 pendA = 1)
 
 
-/-! validate_inbound_or_block: tip20.tl's !reserved_recipient[to] check (T6+). -/
-
-/-- np_t20_inbound(tok, orig20, to20) from T6: AddressReserved exactly when the recipient is
-reserved_recipient (the guard's address); otherwise Ok, gd_pend set exactly when the receive
-policy blocks (the TIP-1028 escrow tip20.tl leaves out). Storage is unchanged either way. -/
-theorem inbound_spec {E : Env} (H : Hosts E) (S : Ledger.Store) (σ : State) (tok o t : Word)
-    (hR : H.Rel σ.mem S) (hdep : σ.depth + 2 ≤ maxDepth) (hT6 : 10 ≤ H.fork)
-    (hres : ∀ a, S.get (17, a, 0) = if a = H.guard then 1 else 0)
-    (ho : o.toNat + 20 ≤ H.pendA ∨ H.pendA + 8 ≤ o.toNat) (ht : t.toNat + 20 ≤ H.pendA ∨ H.pendA + 8 ≤ t.toNat) :
-    Wp E (.call "np_t20_inbound" [tok, o, t]) σ (fun r τ => ∃ v m c, r = .ok v ∧
-      τ = { σ with mem := m, carry := c } ∧ H.Rel m S ∧
-      (S.get (17, A20 σ.mem t.toNat, 0) = 0 →
-        v = 0 ∧ m.read64 H.pendA = (if H.blocked (A20 σ.mem o.toNat) (A20 σ.mem t.toNat) ≠ 0 then 1 else 0)) ∧
-      (S.get (17, A20 σ.mem t.toNat, 0) ≠ 0 → v = 1 ∧ H.sel m = 0x98387502)) := by
-  apply sx_call H.inbound rfl (by omega)
-  simp only [gv_np_t20_inbound]
-  apply sx_assign_glob (v := 0) (a := H.pendA) (by simp [pe]) (by simp [State.enter, setLocal]) H.pend
-  have hR1 := H.relPend σ.mem S 0 hR
-  have At := A20_write64 (m := σ.mem) (v := 0) ht
-  have Ao := A20_write64 (m := σ.mem) (v := 0) ho
-  apply sx_ite_callb; sx_red
-  refine (H.tempoBefore _ _ (by simp [State.enter]; omega)).mono ?_
-  rintro r τ ⟨rfl, rfl⟩
-  simp only [Post.bind_ok', BitVec.reduceToNat, show ¬ H.fork < 10 by omega, decide_false]
-  simp only [Tl0.bool, ne_eq, not_true_eq_false, ite_false, Bool.false_eq_true]
-  repeat sx_step
-  apply sx_ite_callb
-  simp only [pes, pe, lookupLocal, State.enter, H.guardG, String.reduceEq, ite_false, ite_true, beq_iff_eq,
-    List.zip_cons_cons, List.zip_nil_left, List.reverse_cons, List.reverse_nil, List.nil_append, List.cons_append,
-    Option.some.injEq, Scalar.u64, reduceCtorEq]
-  sorry
-
 end Glue.V
-
