@@ -551,6 +551,49 @@ transaction's top-level call (src-tl/exec/tx.tl) and the AA handler's calls
 (src-tl/node/handler.tl). The ghost cells (out, out_b, step) are per-call
 outputs in the module's node buffer, read only on success.
 
+### account_keychain (lean/Gen0/AK/)
+
+All 18 ops of gen0's account_keychain module (src-tl/node/pc_lg_account_keychain.tl)
+refine Ledger.Specs.account_keychain, and so does the dispatcher (Call.lean,
+call_refines; update_spending_limit and get_remaining_limit are rollback ops,
+with OpPostRB and the journal of Gen0/AK/Journal.lean). The module's Host
+(Gen0/AK/Host.lean) differs from tip20_node's in three ways:
+
+- pforget(s, k0, k1), the node's drop of a clean pending packed word before
+  a fresh read, is a contract: it keeps the store relation and every owned
+  byte.
+- The spec's own bool cells (BoolSt: out_bool, out_rev, key_enforce,
+  key_revoked, key_admin, is_scoped, scope_target, witnesses; the node keeps
+  them in one-bit fields or ghost words) hold 0 or 1 in every represented
+  store (Host.bools), and put of such a cell takes a 0 or 1 (its
+  precondition). The ledger reads a bool cell b as b == 1 while gen0
+  normalizes it with lr_bool (proved, lr_bool_spec) and tests it against 0;
+  Host.bools is what makes the two agree.
+- No word-library calls: the module's arithmetic is lr_add and lr_sub.
+
+Seven ops start with the same ensure_admin_caller check (the spec's guard
+admin_caller); Gen0/AK/Admin.lean proves its code once for both of gen0's
+layouts of it (adminA_spec, adminB_spec) against the ledger's two
+statements (AdminOK, runOp_admin_ok, runOp_admin_rev).
+
+The keychain invariants proved on the spec carry over to the dispatcher
+over the embedder's journal (Gen0/AK/Carry.lean): a burned witness stays
+burned (call_witness_burned), a revoked key stays revoked (call_revoked_once)
+and never gets an expiry back (call_revoked_dead), a limit row's max stays a
+u128 (call_max_u128), a changed grant cell was changed by a caller who
+passed ensure_admin_caller, at its own row (call_grant_authority), and a
+transfer or approval the dispatcher accepts (returns 0) under the
+transaction's access key was made with an unrevoked, unexpired key within
+its limit (call_xfer_ok, call_approve_ok), so a revoked or expired key's
+spend is refused (call_xfer_refused, call_approve_refused).
+
+### Loops (Gen0/Loop.lean)
+
+wp_loop_inv and sx_while_inv prove a while loop with any fuel from an
+invariant I k (k the fuel left) that each turn keeps, the condition being
+any expression (a call included); sx_while unrolls a loop one turn at a
+time, which fits only small fuel.
+
 Lake does not track the files include_str reads, so a warm build passes
 Gen0/Src.lean's and Gen0/Ast.lean's guards after a change to the node's
 sources alone. scripts/ledger-axioms.sh therefore checks the drift itself on

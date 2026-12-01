@@ -24,6 +24,11 @@ MODS = {"tip20_core": ("lean/Gen0/Ast.lean", "Gen0", "../examples/gen0_tip20_cor
                              "lean/Gen0/extract.sh fee_manager_node",
                              "gen0's fee_manager_node\n  op functions and node/pc_lg.tl's word arithmetic",
                              "import Gen0.T20N.Ast",
+                             {"lr_set", "lr_cmp", "lr_add", "lr_sub", "lr_copy", "lr_iszero"}),
+        "account_keychain": ("lean/Gen0/AK/Ast.lean", "Gen0.AK", "../../examples/gen0_account_keychain.tl",
+                             "lean/Gen0/extract.sh account_keychain",
+                             "gen0's account_keychain\n  op functions and node/pc_lg.tl's word arithmetic",
+                             "import Gen0.T20N.Ast",
                              {"lr_set", "lr_cmp", "lr_add", "lr_sub", "lr_copy", "lr_iszero"})}
 # where a shared function's def lives
 QUAL = {"lr_copy": "Gen0.T20N.g0_lr_copy", "lr_iszero": "Gen0.T20N.g0_lr_iszero"}
