@@ -118,7 +118,7 @@ theorem valid_to_spec (H : Hosts E) (σ : State) (S : Ledger.Store) (t : Word) (
     exact tail hb _ _ _ rfl rfl rfl (by simp only [State.enter]; omega)
   · simp only [hz, decide_false, Bool.not_false, b1]
     rw [if_neg k_eq1]
-    apply wp_call_expr' (vs := [t]) (σ1 := σ.enter gv_np_t20_valid_to [t]) rfl
+    apply wp_call_expr_pes (vs := [t]) (σ1 := σ.enter gv_np_t20_valid_to [t]) rfl
     refine (H.isTip20 _ t (by simp only [State.enter]; omega)).mono ?_
     rintro o τ ⟨rfl, rfl⟩
     simp only [Post.bind_ok', em]

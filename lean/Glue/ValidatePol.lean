@@ -266,7 +266,7 @@ theorem vpol_spec (H : PolHosts E) (σ : State) (S : Ledger.Store) (tok f t : Wo
   v_red [H.auth, hs5]
   apply sx_ite_any
   rw [wp_land]
-  apply wp_call_expr' rfl
+  apply wp_call_expr_pes rfl
   refine (H.tempoAt _ _ ?_).mono ?_
   · v_dep
   rintro r τ ⟨rfl, rfl⟩

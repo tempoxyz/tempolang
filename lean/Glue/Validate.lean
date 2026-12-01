@@ -181,7 +181,7 @@ theorem sx_ite_any {c : Expr} {t f : List Stmt}
   rw [wp_seq, wp_ite]; exact h
 
 /-- f(args) as an expression. -/
-theorem wp_call_expr' {f : String} {args : List Expr} {vs : List Word} {σ1 : State} {P : Post Word}
+theorem wp_call_expr_pes {f : String} {args : List Expr} {vs : List Word} {σ1 : State} {P : Post Word}
     (ha : pes E args σ = some (vs, σ1)) (h : Wp E (.call f vs) σ1 P) : Wp E (.expr (.call f args)) σ P := by
   rw [wp_callExpr, wp_args_pes ha]; exact h
 
