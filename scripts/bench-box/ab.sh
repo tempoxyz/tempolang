@@ -68,8 +68,11 @@
 #      environment cannot carry, e.g. PRE_B="echo advise | sudo tee
 #      /sys/kernel/mm/transparent_hugepage/shmem_enabled"; give the other
 #      arm the setting's old value so every run starts from its own),
-#      VAL_STATE (the validators' STATE_FILES for landed and lone, e.g. xe; unset:
-#      build-validator.sh's default; its binary is kept as val-VAL_STATE),
+#      VAL_STATE (the validators' STATE_FILES for landed and lone, e.g. xe or
+#      disk3; unset: build-validator.sh's default; its binary is kept as
+#      val-VAL_STATE; disk3 also builds the arm's datadir tool, and up.sh
+#      gives each validator a datadir v2 made with it from the localnet's
+#      genesis, and the v2 bundle's defaults: up.sh TL_STATE),
 #      RR (default 1: keep validator 0's block store from every landed and lone
 #      run and have Rust re-execute each chain block by block once all runs end,
 #      scripts/verify/rust_replay.sh with RR_INIT=genesis on the run's localnet
@@ -112,6 +115,12 @@ build() { # build <arm> <ref>: prints the arm's commit
       || { echo "ab.sh: arm $arm ($ref) validator build failed: $(tail -3 "$WORK/bin/$sha/$VB.log")" >&2; exit 1; }
     mv "$WORK/bin/$sha/$VB.tmp" "$WORK/bin/$sha/$VB"
   fi
+  # disk3's datadirs v2 are the arm's own store format: its datadir tool
+  if [ "${VAL_STATE:-}" = disk3 ] && [ ! -x "$WORK/bin/$sha/datadir_tool" ]; then
+    (cd "$t" && sh scripts/harness/build-datadir.sh "$WORK/bin/$sha/datadir_tool.tmp" > "$WORK/bin/$sha/datadir_tool.log" 2>&1) \
+      || { echo "ab.sh: arm $arm ($ref) datadir tool build failed: $(tail -3 "$WORK/bin/$sha/datadir_tool.log")" >&2; exit 1; }
+    mv "$WORK/bin/$sha/datadir_tool.tmp" "$WORK/bin/$sha/datadir_tool"
+  fi
   if [ ! -x "$WORK/bin/$sha/nf" ]; then
     (cd "$t" && STATE_FILES=full sh scripts/node-follow/build.sh tests/crypto/tlc.sh "$WORK/bin/$sha/nf.tmp" > "$WORK/bin/$sha/nf.log" 2>&1) \
       || { echo "ab.sh: arm $arm ($ref) follower build failed: $(tail -3 "$WORK/bin/$sha/nf.log")" >&2; exit 1; }
@@ -146,7 +155,8 @@ landed() { # landed <arm> <round>
   [ ! -d "$NET/run" ] || sh scripts/mixnet/down.sh > /dev/null 2>&1 || true
   rm -rf "$NET"; mkdir -p "$NET"
   # the validators inherit up.sh's CPU list
-  env ${LANDED_ENV:-} $(env_of "$arm") VALS="$(printf 'tl %.0s' $(seq 1 "$NV"))" FOLS="" TL_HTTP=1 TL_VAL_BIN="$WORK/bin/$sha/$VB" \
+  env ${LANDED_ENV:-} $(env_of "$arm") $([ "${VAL_STATE:-}" != disk3 ] || echo "TL_STATE=disk3 TL_DATADIR_TOOL=$WORK/bin/$sha/datadir_tool") \
+    VALS="$(printf 'tl %.0s' $(seq 1 "$NV"))" FOLS="" TL_HTTP=1 TL_VAL_BIN="$WORK/bin/$sha/$VB" \
     taskset -c "$VAL_CPUS" sh scripts/mixnet/up.sh "$L" > "$lg/up.log" 2>&1 || v=0
   rpcs=$(cat "$NET"/run/v*/http 2> /dev/null | paste -sd, -)
   t0=$(date +%s)

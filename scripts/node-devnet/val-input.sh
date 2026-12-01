@@ -13,12 +13,33 @@
 # tempo node) the input is block 0 from genesis.json alone (genesis.sh's E
 # line in place of B 0 and R; the validator builds block 0), which a later
 # run with an RPC extends.
+# With DATADIR (a datadir v2, Store Format 3: scripts/mixnet/up.sh makes
+# one per disk3 validator with scripts/harness/tl-datadir init from the
+# genesis), the input is that datadir's, whatever the RPC: tl-datadir
+# node-input's L line, genesis.sh's lines of its genesis and "F <state.v2>",
+# the line a disk3 node opens its state from (without it the node stops,
+# 89), as the benchmark harness's tempo front gives it (scripts/harness/tempo
+# run_node). The store holds the state, so no block is fetched: the
+# validator gets what was finalized over the resolver. With CACHE it is
+# made once into the cache and read from there after, so a running
+# validator's store is not read again.
 # usage: scripts/node-devnet/val-input.sh <genesis.json> <rpc url | -> > node.txt
 # env: LAST (last block to include; default the finalized head, 0: genesis only),
-#      CACHE (a file to keep the input in)
+#      CACHE (a file to keep the input in), DATADIR (a datadir v2, above;
+#      TL_DATADIR_TOOL reaches tl-datadir)
 set -eu
 G=$1; RPC=$2
 S=$(dirname "$0")/../../src-tl/node
+if [ -n "${DATADIR:-}" ]; then
+  if [ -n "${CACHE:-}" ] && [ -s "$CACHE" ]; then cat "$CACHE"; exit 0; fi
+  [ "$(cat "$DATADIR/tempolang/FORMAT" 2> /dev/null)" = 3 ] ||
+    { echo "val-input: DATADIR $DATADIR is no datadir v2 (scripts/harness/tl-datadir init --chain $G --datadir $DATADIR)" >&2; exit 1; }
+  TD=$(dirname "$0")/../harness/tl-datadir
+  if [ -z "${CACHE:-}" ]; then bash "$TD" node-input --datadir "$DATADIR"; exit 0; fi
+  bash "$TD" node-input --datadir "$DATADIR" > "$CACHE.part"; mv "$CACHE.part" "$CACHE"
+  echo "val-input: datadir v2 $DATADIR" >&2
+  cat "$CACHE"; exit 0
+fi
 if [ "$RPC" = - ]; then
   if [ -z "${CACHE:-}" ]; then sh "$S/genesis.sh" "$G" -; exit 0; fi
   sh "$S/genesis.sh" "$G" - > "$CACHE.part"; mv "$CACHE.part" "$CACHE"

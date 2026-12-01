@@ -53,6 +53,16 @@
 #                 in show and rescore, and xe_box.sh gate exits 1; a real
 #                 reading records its lowest CPU, and one below GATE_MIN is
 #                 INVALID(clock)
+#   d3devnet      the bench box's devnet (scripts/mixnet/up.sh, the
+#                 validator launcher, val-input.sh) on a disk3 validator: a
+#                 fake one (disk3's message, so up.sh takes it for disk3; it
+#                 stops, 89, as disk3 does, on a node input without an F
+#                 line) in 4 slots must each start on its own datadir v2
+#                 (Store Format 3, state.v2 there: the input's last line
+#                 "F <its state.v2>") made before any started, with the v2
+#                 defaults the packed disk3 front (scripts/harness/tempo)
+#                 exports with --trusted-peers; canary: TL_STATE=full gives
+#                 no datadir and the fake stops 89, as main's launcher did
 #
 # usage: sh tests/harness/guards.sh [CASE...]   prints PASS/FAIL harness/CASE
 set -u
@@ -308,6 +318,56 @@ EOF
   grep -q '^TL_GUARD=1$' "$S/bundle/val.env" 2> /dev/null || { ok=0; bad d3verify "VERIFY_ENV did not reach the validator"; }
   grep -qE '^(TL_V2_NRUN|COLD|VERIFY_[A-Z_]*)=' "$S/bundle/val.env" 2> /dev/null && { ok=0; bad d3verify "the run's env reached the validator: $(grep -E '^(TL_V2_NRUN|COLD|VERIFY_)' "$S/bundle/val.env" | tr '\n' ' ')"; }
   [ $ok = 0 ] || pass "d3verify (disk3's verifier, a full one refused, waits for the replay's holder, env -i)"
+fi
+if want d3devnet; then
+  ok=1; S=$T/dn; mkdir -p "$S/ln" "$S/res"
+  gzip -dc tests/node/tlnet/genesis.json.gz > "$S/ln/genesis.json"
+  for i in 0 1 2 3; do s=$S/ln/127.0.0.1:$((19400 + 10 * i)); mkdir -p "$s"
+    printf '%0128x' $((i + 1)) > "$s/enode.identity"; printf '0x%064x' $((i + 1)) > "$s/signing.key"; done
+  # the fake disk3 validator (its port, then the launcher's arguments; the
+  # node input on stdin): records the input's last line, its datadir, and how
+  # many of the devnet's datadirs v2 were there when it started
+  cat > "$S/val" << 'EOF'
+#!/bin/sh
+# state_disk3: no store (the F line) opened
+f=$(tail -n 1); p=${f#F }; d=${p%/state.v2}; n=$(cat "$MIXNET"/data/*.datadir/tempolang/FORMAT 2> /dev/null | grep -c '^3$')
+case $f in "F "*/state.v2) [ -s "$p" ] && [ "$(cat "$d/FORMAT" 2> /dev/null)" = 3 ] && { echo "v2 $p $n" > "$GUARD_DN/$1"; exit 0; } ;; esac
+echo "noF $f" > "$GUARD_DN/$1"; exit 89
+EOF
+  chmod +x "$S/val"
+  sh scripts/harness/build-datadir.sh "$S/dt" > "$S/dt.log" 2>&1 || { ok=0; bad d3devnet "datadir tool build: $(tail -n 2 "$S/dt.log")"; }
+  dn() { # dn <name> [env...]: up.sh's 4 tl validators on the fake, until each ran
+    m=$S/$1; shift; rm -rf "$S/res"; mkdir -p "$S/res"
+    env -i PATH="$PATH" HOME="$HOME" "$@" GUARD_DN="$S/res" MIXNET="$m" VALS="tl tl tl tl" FOLS="" TL_GOSSIP=0 TL_DEVP2P=0 \
+      TL_VAL_BIN="$S/val" TL_DATADIR_TOOL="$S/dt" TL_LAUNCHER_CACHE="$S/lc" sh scripts/mixnet/up.sh "$S/ln" > "$m.log" 2>&1 || return 1
+    n=0; while [ "$(ls "$S/res" | wc -l)" -lt 4 ] && [ $n -lt 300 ]; do sleep 0.2; n=$((n + 1)); done
+    MIXNET=$m sh scripts/mixnet/down.sh > /dev/null 2>&1 || :
+  }
+  if ! dn d3; then ok=0; bad d3devnet "up.sh failed: $(tail -n 3 "$S/d3.log")"; else
+    for i in 0 1 2 3; do
+      dd=$S/d3/data/v$i-tl.datadir; r=$(cat "$S/res/$((19400 + 10 * i))" 2> /dev/null || echo none)
+      # its own datadir v2, and all 4 there before it started
+      [ "$r" = "v2 $dd/tempolang/state.v2 4" ] || { ok=0; bad d3devnet "v$i-tl did not start on its datadir v2 $dd with all 4 made: $r"; }
+      grep -q "^exec env DATADIR=$dd " "$S/d3/run/v$i-tl/cmd" || { ok=0; bad d3devnet "v$i-tl's command has no DATADIR=$dd"; }
+    done
+  fi
+  # the v2 defaults: up.sh's against those the packed disk3 front exports
+  printf '#!/bin/sh
+# state_disk3: no store (the F line) opened
+env | grep "^TL_" | grep -v "^TL_BUNDLE_DIR=" | sort > "$GUARD_DN/front.env"
+' > "$S/envval"; chmod +x "$S/envval"
+  if STATE_FILES=disk3 sh scripts/harness/pack.sh "$S/b_d3" "$S/envval" > "$S/pack.log" 2>&1 &&
+    env -i PATH="$PATH" HOME="$HOME" TL_BUNDLE_DIR="$S/bu" "$S/b_d3" init --chain "$S/ln/genesis.json" --datadir "$S/fd" > "$S/finit.log" 2>&1 &&
+    env -i PATH="$PATH" HOME="$HOME" TL_BUNDLE_DIR="$S/bu" GUARD_DN="$S" "$S/b_d3" node --datadir "$S/fd" --consensus.signing-key "$S/ln/127.0.0.1:19400/signing.key" \
+      --consensus.listen-address 127.0.0.1:19400 --trusted-peers "enode://$(cat "$S/ln/127.0.0.1:19410/enode.identity")@127.0.0.1:19411" > "$S/front.log" 2>&1; then
+    tr ' ' '\n' < "$S/d3/run/v0-tl/cmd" | grep '^TL_' | grep -v '^TL_DATADIR_TOOL=' | sort > "$S/up.env"
+    cmp -s "$S/up.env" "$S/front.env" || { ok=0; bad d3devnet "up.sh's disk3 defaults are not the front's: up.sh $(tr '\n' ' ' < "$S/up.env"), front $(tr '\n' ' ' < "$S/front.env")"; }
+  else ok=0; bad d3devnet "the packed disk3 front did not run: $(tail -n 2 "$S/pack.log" "$S/finit.log" "$S/front.log" 2> /dev/null | tr '\n' ' ')"; fi
+  # canary: a full launch of the same validator, as before the fix
+  dn full TL_STATE=full || { ok=0; bad d3devnet "up.sh TL_STATE=full failed: $(tail -n 3 "$S/full.log")"; }
+  ls "$S/full/data/"*.datadir > /dev/null 2>&1 && { ok=0; bad d3devnet "TL_STATE=full made datadirs"; }
+  grep -q '^noF ' "$S/res/19400" 2> /dev/null || { ok=0; bad d3devnet "canary: a full launch's input had an F line: $(cat "$S/res/19400" 2> /dev/null)"; }
+  [ $ok = 0 ] || pass "d3devnet (4 disk3 validators each start on a datadir v2 made first, the front's v2 defaults; a full launch has no F line)"
 fi
 if want clockgate; then
   ok=1; C=$T/cg; mkdir -p "$C/results"

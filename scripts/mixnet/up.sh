@@ -69,7 +69,19 @@
 #      default without devp2p; 2 the mempool files without the feed, the
 #      default with devp2p, which delivers the same transactions),
 #      TL_MEMPOOL_PRE (a file of transactions every tl validator's mempool
-#      starts with: tl-validator-full.sh MEMPOOL_PRE)
+#      starts with: tl-validator-full.sh MEMPOOL_PRE),
+#      TL_STATE (the full-state tl validators' backend: disk3, or full;
+#      default disk3 when TL_VAL_BIN is a disk3 validator, by the message
+#      scripts/harness/pack.sh reads, or without TL_VAL_BIN when the
+#      launcher builds one with STATE_FILES=disk3, else full). disk3 (node/state_disk3.tl,
+#      which stops, 89, without a datadir v2 to open): each gets a datadir
+#      v2, DATA/<name>.datadir, made here from the localnet's genesis before
+#      any starts (scripts/harness/tl-datadir init, as the benchmark
+#      harness's tempo init on AWS; TL_DATADIR_TOOL is its datadir tool),
+#      whose node input (val-input.sh DATADIR) ends with the store's F line,
+#      and runs with the defaults the tempo front gives a v2 bundle
+#      (scripts/harness/tempo run_node; with more than one slot those of
+#      --trusted-peers) unless the environment sets them
 set -eu
 L=$(cd "$1" && pwd); G=$L/genesis.json
 D=$(cd "$(dirname "$0")" && pwd)
@@ -79,9 +91,39 @@ FBASE=${FBASE:-11000}; T=${TEMPO_BIN:-$HOME/devnet/bin/tempo}; R=$(cd "$D/../.."
 # full where this tree has the full-state validator, else the stub
 TL_BLOCK_MS=${TL_BLOCK_MS:-${TEMPO_BLOCK_MS:-}}
 TL_VAL=${TL_VAL:-$([ -f "$R/scripts/node-devnet/tl-validator-full.sh" ] && echo full || echo stub)}
+if [ -z "${TL_STATE:-}" ]; then
+  TL_STATE=full
+  if [ -n "${TL_VAL_BIN:-}" ]; then grep -aqs 'state_disk3: no store (the F line) opened' "$TL_VAL_BIN" && TL_STATE=disk3
+  elif [ "${STATE_FILES:-}" = disk3 ]; then TL_STATE=disk3; fi
+fi
+case $TL_STATE in full|disk3) ;; *) echo "up.sh: TL_STATE=$TL_STATE: full or disk3" >&2; exit 2;; esac
 N="$D/node.sh"; W=$MIXNET/data; mkdir -p "$W"
 printf 'tempo-localnet-signing-key-secret\n' > "$MIXNET/secret"; chmod 600 "$MIXNET/secret"
 SLOTS=$(ls -d "$L"/*:* | sort -t: -k2 -n)
+# TL_STATE=disk3: the v2 bundle's defaults (scripts/harness/tempo run_node;
+# tests/harness/guards.sh d3devnet checks they are the front's), each left
+# to the environment when it sets it
+D3ENV=
+if [ "$TL_STATE" = disk3 ]; then
+  if [ "$(echo $SLOTS | wc -w)" -gt 1 ]; then d3p="TL_RPC_HOLD=48000 TL_POOL_PENDING=56000 TL_RPC_HOLD_PEND=48000 TL_GOSSIP_DEEP=0"
+  else d3p="TL_RPC_HOLD=58000 TL_POOL_PENDING=120000"; fi
+  for kv in TL_SPLITVAL=1 TL_V2_PREWRITE=1 TL_V3_PF=0 TL_V3_PF_BLK=1 $d3p TL_D3_STX=1 TL_D3R_LAG=1; do
+    eval "[ -n \"\${${kv%%=*}:-}\" ]" || D3ENV="$D3ENV $kv"
+  done
+fi
+# d3dir <name>: TL_STATE=disk3's datadir v2 for validator <name>, made from
+# the genesis (an existing one with this genesis is kept: a restart), as
+# "DATADIR=<dir> [TL_DATADIR_TOOL=<tool>] <defaults>" for its environment
+# (val-input.sh reads the datadir with that tool at each start); nothing
+# for full
+d3dir() {
+  [ "$TL_STATE" = disk3 ] || return 0
+  dd=$W/$1.datadir
+  bash "$R/scripts/harness/tl-datadir" init --chain "$G" --datadir "$dd" > "$W/$1.datadir.log" 2>&1 &&
+    [ "$(cat "$dd/tempolang/FORMAT" 2> /dev/null)" = 3 ] ||
+    { echo "up.sh: $1: no datadir v2 at $dd: $(tail -n 3 "$W/$1.datadir.log")" >&2; exit 1; }
+  echo "DATADIR=$dd${TL_DATADIR_TOOL:+ TL_DATADIR_TOOL=$TL_DATADIR_TOOL}$D3ENV"
+}
 PEERS=""
 for d in $SLOTS; do p=${d##*:}; ip=${d##*/}; ip=${ip%:*}
   PEERS="$PEERS${PEERS:+,}enode://$(cat "$d/enode.identity")@$ip:$((p + 1))"; done
@@ -129,12 +171,12 @@ for d in $SLOTS; do
     [ -n "$RPC0" ] || { RPC0=http://127.0.0.1:$((p + 5)); WS0=ws://127.0.0.1:$((p + 6)); };;
   tl)
     if [ "$TL_VAL" = stub ]; then c="exec sh $D/tl-validator.sh $d $G $W/$nm.journal"
-    else gk=$(gkeys "$d"); dp=$(dpeers "$d"); c="exec env ${TL_PAR:+TL_PAR=$TL_PAR} ${TL_VPX:+TL_VPX=$TL_VPX} ${TL_HTTP:+HTTP=$((p + 5))} ${TL_RPC_RING:+RPC_RING=$TL_RPC_RING} ${gk:+GOSSIP=$gk} ${TL_BP:+BP=$TL_BP} ${TL_NSEND:+TL_NSEND=$TL_NSEND} ${TL_NSEND_N:+TL_NSEND_N=$TL_NSEND_N} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${TL_MEMPOOL:+MEMPOOL=$TL_MEMPOOL} ${TL_MEMPOOL_PRE:+MEMPOOL_PRE=$TL_MEMPOOL_PRE} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} ${TL_BLOCK_MS:+BLOCK_MS=$TL_BLOCK_MS} RPC=$TRPC BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
+    else gk=$(gkeys "$d"); dp=$(dpeers "$d"); dv=$(d3dir "$nm"); c="exec env $dv ${TL_PAR:+TL_PAR=$TL_PAR} ${TL_VPX:+TL_VPX=$TL_VPX} ${TL_HTTP:+HTTP=$((p + 5))} ${TL_RPC_RING:+RPC_RING=$TL_RPC_RING} ${gk:+GOSSIP=$gk} ${TL_BP:+BP=$TL_BP} ${TL_NSEND:+TL_NSEND=$TL_NSEND} ${TL_NSEND_N:+TL_NSEND_N=$TL_NSEND_N} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${TL_MEMPOOL:+MEMPOOL=$TL_MEMPOOL} ${TL_MEMPOOL_PRE:+MEMPOOL_PRE=$TL_MEMPOOL_PRE} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} ${TL_BLOCK_MS:+BLOCK_MS=$TL_BLOCK_MS} RPC=$TRPC BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
     "$N" add "$nm" tl-validator validator - "$p" - "$c" > /dev/null
     if [ -n "${TL_HTTP:-}" ] && [ "$TL_VAL" != stub ]; then echo "http://127.0.0.1:$((p + 5))" > "$MIXNET/run/$nm/http"; else rm -f "$MIXNET/run/$nm/http"; fi;;
   tlfull)
-    gk=$(gkeys "$d"); dp=$(dpeers "$d")
-    "$N" add "$nm" tl-validator validator - "$p" - "exec env ${TL_PAR:+TL_PAR=$TL_PAR} ${TL_VPX:+TL_VPX=$TL_VPX} ${gk:+GOSSIP=$gk} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} ${TL_BLOCK_MS:+BLOCK_MS=$TL_BLOCK_MS} RPC=$TRPC BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} VERBOSE=${TL_VERBOSE:-2} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal" > /dev/null;;
+    gk=$(gkeys "$d"); dp=$(dpeers "$d"); dv=$(d3dir "$nm")
+    "$N" add "$nm" tl-validator validator - "$p" - "exec env $dv ${TL_PAR:+TL_PAR=$TL_PAR} ${TL_VPX:+TL_VPX=$TL_VPX} ${gk:+GOSSIP=$gk} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} ${TL_BLOCK_MS:+BLOCK_MS=$TL_BLOCK_MS} RPC=$TRPC BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} VERBOSE=${TL_VERBOSE:-2} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal" > /dev/null;;
   zempo)
     "$N" add "$nm" zempo validator "http://127.0.0.1:$((p + 5))" "$p,$((p + 1)),$((p + 4))" - \
       "exec sh $D/zempo-node.sh validator $d $W/$nm $p $G auto" > /dev/null;;
