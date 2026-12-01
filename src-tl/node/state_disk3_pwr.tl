@@ -31,6 +31,12 @@ var d3q_sf: [D3qSh; MP_N];            // L: and what it holds there
 var d3q_lok: [D3qLok; MP_N];          // W: L had classified it
 var d3q_rs: D3qRs;
 var d3q_ck: u64;                      // L: its live set's checksum at the post
+// L: the fork + 1 of the classification W holds at each slot as L shipped
+// it (0: none: node/state_disk3_pws.tl d3q_cdiff ships the entry's next),
+// and the hash key it is of; cleared wherever the slot's entry is shipped
+// again (DEL, ADD, RESET)
+var d3q_chf: [u64; MP_N];
+var d3q_chk: [u64; MP_N];
 // d3q_c, the counters (the PQ line): 0 jobs posted with W's selection, 1
 // taken, 2 diffs that did not fit or were lost (resync), 3 entries
 // shipped (ADD), 4 takes refused: a selected entry changed since the post,
@@ -38,11 +44,12 @@ var d3q_ck: u64;                      // L: its live set's checksum at the post
 // listed, 9 W's empty selections, 10 sum post us, 11 sum W's job us
 // (pickup to done), 12 sum take us, 13 sum W's apply us, 14 sum W's
 // selection us, 15 sum L's wait us, 16 txs taken, 17 resets shipped, 18
-// diff bytes
+// diff bytes, 19 classification records shipped (node/state_disk3_pws.tl),
+// 20 W's misses taken, 21 filled
 var d3q_c: [u64; 24];
 
 // Region layout (bytes).
-const D3Q_SZ = 69206016;              // 1 MiB of words and lists, the diff's 64 MiB, then 1 MiB (D3Q_RJA)
+const D3Q_SZ = 178782208;             // 1 MiB of words and lists, the diff's 64 MiB, 1 MiB (D3Q_RJA), the classifications (D3Q_CA), then W's misses (D3Q_MA)
 const D3Q_XA = 4096;                  // the extra data (D3Q_XMAX)
 const D3Q_XMAX = 16384;
 const D3Q_SA = 32768;                 // W: the selection, 16 bytes each (slot | len << 20, hash key)
@@ -50,6 +57,10 @@ const D3Q_DA = 557056;                // W: the drops, 16 bytes each (slot, hash
 const D3Q_FA = 1048576;               // L: the diff
 const D3Q_FMAX = 67108864;
 const D3Q_RJA = 68157440;             // L: its recovery ring's job positions (node/propose.tl rcw_jp, MP_N words)
+const D3Q_CA = 69206016;              // L: its classification records (node/state_disk3_pws.tl d3q_cdiff)
+const D3Q_CMAX = 109051904;           // MP_N records of D3Q_CRMAX bytes
+const D3Q_CRMAX = 832;
+const D3Q_MA = 178257920;             // W: the committed reads its job found outside L's table (node/state_disk3_rd.tl d3r_tmb: D3R_TMB bytes)
 // L's job words
 const D3Q_SEL = 0;                    // 1: W selects
 const D3Q_PROV = 8;                   // 1: the parent's hash is not known (no BLOCKHASH of it)
@@ -76,6 +87,9 @@ const D3Q_CK = 192;                   // L's checksum
 const D3Q_STRICT = 200;               // pr_strict
 const D3Q_RN = 208;                   // rcw_n (0: no recovery workers, D3Q_RJA unwritten)
 const D3Q_RPOST = 216;                // rcw_post
+const D3Q_CON = 224;                  // 1: the classification records follow (TL_D3_PWCLS)
+const D3Q_CN = 232;                   // their bytes
+const D3Q_CCK = 240;                  // L's checksum of the classifications W holds
 // W's result words
 const D3Q_WN = 512;                   // selected
 const D3Q_WDN = 520;                  // drops listed
@@ -87,6 +101,24 @@ const D3Q_WSUS = 560;                 // classification + selection + block us
 const D3Q_WSEL = 568;                 // W's pr_selcap
 const D3Q_WBH = 576;                  // 1: the execution read the parent's hash (BLOCKHASH guard)
 const D3Q_WCAP = 584;                 // its selection's cap stops (vt_n_sel_cap, vt_n_sel_full, vt_n_sel_slow: 3 words)
+// W's split of the job (D3Q_WQN words from D3Q_WQ, the PQW line): 0 its
+// classification us (d3q_wcls), 1 pr_fee_own us, 2 pr_sel_run us, 3 of
+// it the lanes' nonce reads (PR_G_LRES, sampled), 4 pr_block and the
+// hints us, 5 entries W classified itself, 6 classifications installed
+// from L's records, 7 their install us, 8..11 the merge's state checks
+// by kind (node/propose.tl PR_RD_*: nonce, seen, fee, key), 12..15 their
+// us (sampled), 16 committed reads in the selection (node/
+// state_disk3_rd.tl d3r_stat 0: past W's base layer), 17 of them the
+// epoch cache's, 18 the store's, 19 W's live entries, 20 its lanes, and
+// the selection's counts (node/propose.tl vt_n_build_*): 21 stale, 22
+// parked behind a gap, 23 held for the fee, 24 for the base fee, 25 for
+// time or expired, 26 left out for gas; of W's classifications 27 the
+// sender a recovery worker's, 28 the whole classification a worker's
+// (node/admok.tl), 29 senders recovered in a batch
+const D3Q_WQ = 640;
+const D3Q_WQN = 30;
+const D3Q_WCCK = 1024;                // W's checksum of the classifications it holds
+const D3Q_WMN = 1032;                 // W: its misses at D3Q_MA
 // a diff record's kind (its first word's top byte; the slot below)
 enum D3qOp {
     End,
@@ -159,6 +191,7 @@ fn d3q_diff() -> u64 {
         let z = 0;
         while z < MP_N fuel MP_N {
             d3q_sf[z] = D3qSh.None;
+            d3q_chf[z] = 0;
             z = z + 1;
         }
         d3q_c[17] = wadd(d3q_c[17], 1);
@@ -176,6 +209,7 @@ fn d3q_diff() -> u64 {
             store64(r + 8, d3q_sh[s]);
             o = wadd(o, 16);
             d3q_sf[s] = D3qSh.None;
+            d3q_chf[s] = 0;
         }
         s = s + 1;
     }
@@ -217,6 +251,7 @@ fn d3q_diff() -> u64 {
                 if lok == 1 {
                     d3q_sf[s] = D3qSh.Ok;
                 }
+                d3q_chf[s] = 0;
                 na = wadd(na, 1);
             } else if lok == 1 && d3q_sf[s] == D3qSh.Have {
                 if wadd(o, 72) > D3Q_FMAX {
