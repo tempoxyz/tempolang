@@ -418,7 +418,7 @@ fn x4_put(h: u64) -> u64 {
 fn x4_leave() -> u64 {
     // (x3_jset: this execution wrote the segment, xe_hot_put; x3_arm is
     // spent by then)
-    if x4_on == 0 || x4_fin == 1 || x3_jset == 0 {
+    if x4_on == 0 || x4_fin == 1 || x3_jset == X3Jset.Off {
         return 0;
     }
     let h = x4_h;
@@ -467,7 +467,7 @@ fn x4_fin(ok: u64) -> X4Fin {
     if ok == 0 {
         return 0;
     }
-    if x3_jset == 0 {
+    if x3_jset == X3Jset.Off {
         exit(X4_HALT);                // (never: an import that ran wrote the segment, xe_hot_put)
     }
     let t0 = imp_now_us();

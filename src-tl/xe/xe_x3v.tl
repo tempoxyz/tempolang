@@ -295,10 +295,11 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
     } else if m > 0 && x3_node_ptr() != load64(xe_misc() + XM_PTR) {
         ok = x3v_drop();
     }
-    if ok == 0 {
+    // (x3v_begin runs with the cache unkept and x3v_load only drops it)
+    if ok == 0 || x3_live == X3Live.Live {
         return 0;
     }
-    x3_live = 1;
+    x3_live = X3Live.Live;
     if m == 0 {
         return 0;                    // an empty segment: the cache follows the block
     }
@@ -348,7 +349,7 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
             x3_u_rf = wadd(x3_u_rf, tr1 - tr0);
         }
         if nk == XE_U64 {
-            x3_live = 0;             // a value did not read: no segment, the cache unkept
+            x3_live = X3Live.Off;             // a value did not read: no segment, the cache unkept
             return 0;
         }
         nc = nk;
@@ -372,7 +373,7 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
     while j < nc && j < PR_MAXTX && h <= j && stop == 0 fuel PR_MAXTX {
         let pk = x3_cand[j];
         if pk >= PR_MAXTX {
-            x3_live = 0;             // (never: a candidate is a block position) no segment, the cache unkept
+            x3_live = X3Live.Off;             // (never: a candidate is a block position) no segment, the cache unkept
             return 0;
         }
         let r2 = x3_rec(pk);
@@ -389,7 +390,7 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
             }
             let p = load64(xe_misc() + XM_PTR);
             if p >= XE_RN {
-                x3_live = 0;         // (never: the ring pointer is below XE_RN) no segment, the cache unkept
+                x3_live = X3Live.Off;         // (never: the ring pointer is below XE_RN) no segment, the cache unkept
                 return 0;
             }
             let pq = p + 8;
@@ -411,7 +412,7 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
                 if st == XeStat.Revert {
                     x3_n_rev = wadd(x3_n_rev, 1);
                     if x3_undo(r2, cl, wsb, x) == 0 {
-                        x3_live = 0;     // the arenas are not the node's: no segment, the cache unkept
+                        x3_live = X3Live.Off;     // the arenas are not the node's: no segment, the cache unkept
                         return 0;
                     }
                 }
@@ -450,7 +451,7 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
 // it. The segment's length (0: the import runs every transaction).
 fn xe_vfy_begin(hdr: u64) -> u64 {
     x3_vm = 0;
-    x3_arm = 0;
+    x3_arm = X3Arm.Off;
     xe_init();
     if xe_mode != 3 || xpp_busy == 1 {
         return 0;
@@ -464,7 +465,7 @@ fn xe_vfy_begin(hdr: u64) -> u64 {
         return 0;
     }
     x3_init();
-    if x3_live == 1 {
+    if x3_live == X3Live.Live {
         return 0;                    // (never: a proposal's cache between its x3_hot and x3_sealed)
     }
     let t0 = imp_now_us();
@@ -485,7 +486,7 @@ fn xe_vfy_begin(hdr: u64) -> u64 {
 // import's plain verify branch only, the cache's own fork (x3_fk) and
 // ring pointer the node's; otherwise nothing (the cache keeps its tag).
 fn x3v_keep(hdr: u64) -> u64 {
-    if x3_valid == 0 || x3_live == 1 {
+    if x3_valid == 0 || x3_live == X3Live.Live {
         return 0;
     }
     if imp_px_w != 0 || imp_pa_on != 0 || imp_rq == 1 || imp_wb_tx == 1 || imp_build != 0 {
@@ -516,25 +517,26 @@ fn x3v_keep(hdr: u64) -> u64 {
     x3_m = 0;
     x3_cut = 0;
     x3_gas = 0;
-    x3_jset = 0;
+    x3_jset = X3Jset.Off;
     x3_l_rfn = 0;
     x3_l_fill = 0;
     x3_l_inv = 0;
     x3_l_ring = 0;
     x3v_nb = 0;
     x3_vm = 1;
-    x3_live = 1;
-    x3_arm = 1;                      // the import's xe_hot_put sets the journal's mark (h 0)
+    x3_live = X3Live.Live;
+    x3_arm = X3Arm.Armed;                      // the import's xe_hot_put sets the journal's mark (h 0)
     x3v_kp = X3vImp.Keep;
     return 0;
 }
 
+@state(x3_live, X3Live.Off)
 fn x3v_begin(hdr: u64) -> u64 {
     x3_h = 0;
     x3_m = 0;
     x3_cut = 0;
     x3_gas = 0;
-    x3_jset = 0;
+    x3_jset = X3Jset.Off;
     x3_l_rfn = 0;
     x3_l_fill = 0;
     let txs = fld(0, B_TXS);
@@ -599,8 +601,8 @@ fn x3v_begin(hdr: u64) -> u64 {
     let h = x3v_hot(nv, hf, ok);
     x3_arr = arr0;
     x3v_note(5);
-    if x3_live == 1 {
-        x3_arm = 1;                  // the import's xe_hot_put writes the segment (h may be 0)
+    if x3_live == X3Live.Live {
+        x3_arm = X3Arm.Armed;                  // the import's xe_hot_put writes the segment (h may be 0)
         if h > 0 {
             x3v_hints(n, h);
         }
@@ -618,16 +620,16 @@ fn x3v_begin(hdr: u64) -> u64 {
         return 0;
     }
     let t0 = imp_now_us();
-    x3_arm = 0;
+    x3_arm = X3Arm.Off;
     let h = x3_vskip;                // the segment the import wrote (0: none)
     if h > 0 {
         x3v_n_blk = wadd(x3v_n_blk, 1);
         x3v_n_hot = wadd(x3v_n_hot, h);
         x3v_n_gen = wadd(x3v_n_gen, wsub(x3v_nb, h));
     }
-    if e == 0 && x3_live == 1 && x3_jset == 1 {
+    if e == 0 && x3_live == X3Live.Live && x3_jset == X3Jset.Set {
         x3_after1(1);
-        if x3_live == 1 {
+        if x3_live == X3Live.Live {
             mem_copy(bufaddr(x3_tag), bufaddr(imp_hash), 32);
             x3_valid = 1;
             x3v_n_keep = wadd(x3v_n_keep, 1);
@@ -648,7 +650,7 @@ fn x3v_begin(hdr: u64) -> u64 {
         x3v_kvs(bufaddr(x3v_r3), 16, x3v_nb);
         put(10);
     }
-    x3_live = 0;
+    x3_live = X3Live.Off;
     x3_vm = 0;
     x3_vskip = 0;
     x3v_kp = X3vImp.Run;

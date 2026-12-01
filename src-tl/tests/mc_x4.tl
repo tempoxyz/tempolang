@@ -67,7 +67,12 @@ const MX_LOGB = 65536;      // the kept log lists mapped (imp_kept_logs; the rea
 const MX_MAXN = 16;
 
 var xe_x4: u64;
-var x3_jset: u64;
+machine X3Jset {
+    Off, Set = 1;
+    Off -> Set;
+    * -> Off;
+}
+var x3_jset: X3Jset;
 var imp_b_cut: u64;
 var xpp_n: u64;
 var imp_kept_used: u64;
@@ -451,13 +456,13 @@ var mx_cum: [u64; 64];      // L: cumulative gas at position k
         k = k + 1;
     }
     xpp_n = n;
-    x3_jset = 0;
+    x3_jset = X3Jset.Off;
     if x4_hot(h, n) != h {
         mc_fail(9, b, 3);
     }
     // xe_hot_put (x4_put): the kept counts; then the import's general
     // receipts, rows h .. n - 1, their log lists after the hot ones
-    x3_jset = 1;
+    x3_jset = X3Jset.Set;
     imp_kept_used = x4_used;
     let j = h;
     while j < n && j < MX_MAXN fuel MX_MAXN {

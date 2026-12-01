@@ -240,7 +240,14 @@ var x3_tmpm_p: u64;                // XR_SZ: a record decoded
 var x3_ep: u64;                    // the fill epoch (1 after the first fill)
 var x3_valid: u64;                 // 1: the arenas reflect the post-state of block x3_tag
 var x3_tag: [u8; 32];
-var x3_live: u64;                  // 1: this proposal keeps the cache (x3_hot to x3_sealed)
+// Live: this proposal or verify keeps the cache (x3_hot or x3v_hot to the
+// seal); any step that cannot keep it drops it (* -> Off).
+machine X3Live {
+    Off, Live = 1;
+    Off -> Live;
+    * -> Off;
+}
+var x3_live: X3Live;
 var x3_ser: u64;                   // block serial (dirty marks)
 var x3_fk: Fork;                   // the Tempo fork the cache's facts were read under (a change drops it)
 
@@ -256,10 +263,25 @@ var x3_ptr0: u64;
 var x3_ptr1: u64;
 var x3_dn: u64;
 var x3_fu: [u64; 4];               // per fee token: 1 the segment paid in it
-var x3_arm: u64;                   // 1: the next import's xe_hot_put writes the segment
+// Armed: the next import's xe_hot_put writes the segment (one-shot: it
+// disarms; x3_arm_off and the seal disarm too). Armed -> Armed: an arm
+// whose import never reached xe_hot_put (xpp_exec_once's retry) arms again.
+machine X3Arm {
+    Off, Armed = 1;
+    Off -> Armed;
+    Armed -> Armed;
+    * -> Off;
+}
+var x3_arm: X3Arm;
 var x3_hb: u64;                    // xe_hot_base: the receipts xe_hot_put put
 var x3_jm: u64;                    // the journal's length after the segment's writes
-var x3_jset: u64;                  // 1: xe_hot_put ran in the last execution
+// Set: xe_hot_put ran in the last execution (the journal's mark x3_jm).
+machine X3Jset {
+    Off, Set = 1;
+    Off -> Set;
+    * -> Off;
+}
+var x3_jset: X3Jset;
 var x3_r3e: u64;                   // 1: the segment's records go to r3 at once (xe_hot_put; TL_XE3_NOR3E=1: at the root, as before)
 var x3_r3n: u64;                   // with x3_r3e: they go every that many writes while the segment is written (x3_r3_tick; TL_XE3_R3E_N, default X3_R3E_N)
 var x3_r3c: u64;                   // writes since the last of them
@@ -2542,6 +2564,7 @@ fn x3_keys(h: u64) -> u64 {
 // with the block: the next hot segment on it starts warm, and under TL_XE=4
 // the ring and seen table stay exact (x4_covered). Every position runs in
 // selection order (x3_base 0). x3_n_keep counts these blocks.
+@state(x3_live, X3Live.Off)
 fn x3_keep0(n: u64, t0: u64) -> u64 {
     let i = 0;
     while i < n && i < PR_MAXTX fuel PR_MAXTX {
@@ -2550,7 +2573,7 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
     }
     x3_h = 0;
     x3_m = 0;
-    x3_live = 1;
+    x3_live = X3Live.Live;
     x3_ptr0 = load64(xe_misc() + XM_PTR);
     x3_ptr1 = x3_ptr0;
     x3_n_keep = wadd(x3_n_keep, 1);
@@ -2570,9 +2593,9 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
     x3_m = 0;
     x3_cut = 0;
     x3_gas = 0;
-    x3_arm = 0;
-    x3_live = 0;
-    x3_jset = 0;
+    x3_arm = X3Arm.Off;
+    x3_live = X3Live.Off;
+    x3_jset = X3Jset.Off;
     x3_l_hot = 0;
     x3_l_gen = 0;
     x3_l_fill = 0;
@@ -2698,7 +2721,7 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
         x3_l_once = 0;
         return 0;
     }
-    x3_live = 1;
+    x3_live = X3Live.Live;
     // the cold keys of the block queued and issued together (a backend
     // that batches: xn_pf_on), then the fills below read them in place
     if xn_pf_on() == 1 {
@@ -2762,7 +2785,7 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
         if nk == XE_U64 {
             // a value did not read: no hot segment (the cache, consistent
             // but unusual, dropped next time)
-            x3_live = 0;
+            x3_live = X3Live.Off;
             let jz = 0;
             while jz < nc && jz < PR_MAXTX fuel PR_MAXTX {
                 if x3_cand[jz] < PR_MAXTX {
@@ -2861,7 +2884,7 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
                 if st == XeStat.Revert {
                     x3_n_rev = wadd(x3_n_rev, 1);
                     if x3_undo(r2, cl, wsb, x) == 0 {
-                        x3_live = 0;     // the arenas are not the node's: dropped next time
+                        x3_live = X3Live.Off;     // the arenas are not the node's: dropped next time
                         let i9 = 0;
                         while i9 < n && i9 < PR_MAXTX fuel PR_MAXTX {
                             x3_why(X3_W_CACHE);
@@ -3048,7 +3071,7 @@ fn x3_why(w: u64) -> u64 {
 // The hot transactions ahead of the general segment (xe_pipe.tl assembles
 // and executes the block from this position on).
 @total fn x3_base() -> u64 {
-    if x3_live == 1 {
+    if x3_live == X3Live.Live {
         return x3_h;
     }
     return 0;
@@ -3062,15 +3085,19 @@ fn x3_arm_on() -> u64 {
         x3_l_aus = wsub(imp_now_us(), x3_l_t2);
         x3_l_t2 = 0;
     }
-    x3_arm = x3_live;
+    if x3_live == X3Live.Live {
+        x3_arm = X3Arm.Armed;
+    } else {
+        x3_arm = X3Arm.Off;
+    }
     x3_hb = 0;
-    x3_jset = 0;
+    x3_jset = X3Jset.Off;
     return 0;
 }
 
 fn x3_arm_off(us: u64) -> u64 {
     x3_l_ius = wadd(x3_l_ius, us);
-    x3_arm = 0;
+    x3_arm = X3Arm.Off;
     x3_hb = 0;
     return 0;
 }
@@ -3333,10 +3360,10 @@ fn x3_r3_tick(n: u64) -> u64 {
 @unspecced("calls x3_put_bal and x3_put_nonce, whose cells are store records no term names") @span(env, BE_SIZE) fn xe_hot_put(ok: u64, env: u64) -> u64 {
     x3_hb = 0;
     x3_vskip = 0;
-    if x3_arm == 0 {
+    if x3_arm == X3Arm.Off {
         return 0;
     }
-    x3_arm = 0;
+    x3_arm = X3Arm.Off;
     let h = x3_h;
     if h > PR_MAXTX {
         rt_fatal(98);
@@ -3351,7 +3378,7 @@ fn x3_r3_tick(n: u64) -> u64 {
         // (ok 2) on the header the segment ran on, else nothing written:
         // the import runs every transaction and the cache is dropped
         if ok != 2 || facts == 0 {
-            x3_live = 0;
+            x3_live = X3Live.Off;
             return 0;
         }
     } else if h > 0 && (ok != 1 || facts == 0) {
@@ -3380,7 +3407,10 @@ fn x3_r3_tick(n: u64) -> u64 {
     // is journaled again when the general segment or exec's batched
     // write-back writes it (state.tl journals a record once an epoch)
     x3_jm = xn_jmark();
-    x3_jset = 1;
+    // (once an arm: every arm clears it)
+    if x3_jset == X3Jset.Off {
+        x3_jset = X3Jset.Set;
+    }
     let t1 = imp_now_us();
     if xe_x4 == 1 && x4_on == 1 && x3_vm == 0 {
         // TL_XE=4: no receipt on L: the sealer builds them (xe_x4.tl)
@@ -3548,7 +3578,7 @@ fn x3_inv() -> u64 {
 // the block is sealed (x3_sealed).
 @refines(rx3_ref, rx3_abs) fn x3_after(ok: u64) -> u64 {
     let t0 = imp_now_us();
-    if ok == 1 && x3_live == 1 && x3_jset == 1 {
+    if ok == 1 && x3_live == X3Live.Live && x3_jset == X3Jset.Set {
         x3_senders();
     }
     let t4 = x4_fin(ok);             // TL_XE=4: the general receipts to the sealer
@@ -3594,17 +3624,17 @@ fn x3_senders() -> u64 {
 }
 
 fn x3_after1(ok: u64) -> u64 {
-    if x3_live == 0 {
+    if x3_live == X3Live.Off {
         return 0;
     }
-    if ok == 0 || x3_jset == 0 {
-        x3_live = 0;
+    if ok == 0 || x3_jset == X3Jset.Off {
+        x3_live = X3Live.Off;
         return 0;
     }
     let np = x3_node_ptr();
     let p = load64(xe_misc() + XM_PTR);
     if np >= XE_RN || p >= XE_RN {
-        x3_live = 0;
+        x3_live = X3Live.Off;
         return 0;
     }
     if np != p {
@@ -3616,7 +3646,7 @@ fn x3_after1(ok: u64) -> u64 {
         let sy = x3_ring_sync(p, cnt);
         x3_n_rfn = wadd(x3_n_rfn, wsub(x3_l_rfn, rn0));
         if sy == 0 {
-            x3_live = 0;
+            x3_live = X3Live.Off;
             return 0;
         }
         store64(xe_misc() + XM_PTR, np);
@@ -3655,7 +3685,7 @@ fn x3_done(exe: u64) -> u64 {
 // The proposal sealed (ok 1, digest out) or not.
 @after(x3_after) @span(out, 32) fn x3_sealed(ok: u64, out: u64) -> u64 {
     x4_sealed(ok, bufaddr(xpp_txr));  // TL_XE4_TXR=1: the sealer's transactions root is the seal's
-    if x3_live == 1 && ok == 1 {
+    if x3_live == X3Live.Live && ok == 1 {
         mem_copy(bufaddr(x3_tag), out, 32);
         x3_valid = 1;
     }
@@ -3668,7 +3698,7 @@ fn x3_done(exe: u64) -> u64 {
             c = c + 1;
         }
     }
-    x3_live = 0;
+    x3_live = X3Live.Off;
     return 0;
 }
 
