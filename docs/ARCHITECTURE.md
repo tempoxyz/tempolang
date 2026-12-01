@@ -3717,7 +3717,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/logs.tl` | `lg_rp` | hp + len <= LG_HEAP, checked: the record lies inside lg_h()'s LG_HEAP bytes; halts otherwise |
 | `src-tl/exec/node_adapter.tl` | `na_extra` | if_extra..+if_extra_len is the extra-data field of the header import.tl decoded (both set together, before exec_block_end); halts unless l is that length and a non-empty field has a pointer |
 | `src-tl/exec/node_adapter.tl` | `na_np_committee` | node/pc.tl's np_init and the generated committee entry: the np 32-byte keys at a + off of the header's extra data, a zeroed np_tw word as the sender |
-| `src-tl/exec/par_ahead.tl` | `sx_bytes_copy` | passes its n-byte destination and source |
 | `src-tl/exec/par_ahead.tl` | `pax_g_tab` | pax_tab is 0 or the nd_shm map pax_init makes (its only assignment) of PAX_REG0 + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_off` | pax_off is 0, pax_init's rt_alloc(16 * 65536) or a worker's pax_stg + p * PAX_SSZ + PAX_STAGE (the 16 * 65536 slot bytes ending its PAX_SSZ staging buffer); halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_pp` | pax_pp is 0 or the nd_shm map pax_init makes (its only assignment) of 8 * PAX_MAXW bytes; halts on 0 |
@@ -3766,8 +3765,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/statetest.tl` | `st_hexb` | j_hex_bytes decodes into an arena buffer of j_hex_len(n) bytes; halts unless l == j_hex_len(n) |
 | `src-tl/exec/statetest.tl` | `st_codeb` | acct_set_code's @span(buf, n) proves the stored buffer maps n == acct_code_len(i) bytes; halts unless i < SX_MAXA and l == acct_code_len(i) |
 | `src-tl/exec/tempo.tl` | `tp_ifcode` | if_code holds if_code_len bytes once tp_if_code returned IfRes.Ok (the interface sets them together); halts unless n == if_code_len and if_code != 0 |
-| `src-tl/exec/tempo.tl` | `tp_if_precompile_call` | node seam: the embedder's tempo_precompile_call |
-| `src-tl/exec/tempo.tl` | `tp_if_account_call` | node seam: the embedder's tempo_account_call |
 | `src-tl/exec/tempo.tl` | `tp_sxcode` | sx_code[s] maps sx_clen[s] bytes (account s's code); halts unless n == sx_clen[s] |
 | `src-tl/exec/tempo.tl` | `tp_envx` | tp_env_ext is 0 or the env exec_block_begin was given (its only assignment, under that function's @span(env, TPE_SIZE)); halts on 0 |
 | `src-tl/exec/tempo.tl` | `tp_pcw_is` | passes state.tl's 32-byte address cell i (i < SX_MAXA) |
@@ -3905,7 +3902,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
 | `src-tl/node/rpc.tl` | `rs_fdmap` | mmap(2) MAP_SHARED   MAP_FIXED of fd, a file of at least n bytes, over [at, at + n), a range this process mapped read-write (rs_mem's first rs_cap bytes): 1 when the range maps the file; else MAP_PRIVATE   MAP_ANONYMOUS   MAP_FIXED   MAP_NORESERVE over it again and 0, so the range stays mapped |
-| `src-tl/node/rpc_http.tl` | `rhl_req` | node/rpc_workers.tl's rwp_req, @span(p, pn): p is 0 with pn 0 when only the head was read, else the request body's clen bytes inside rh_buf |
 | `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
 | `src-tl/node/rpc_pool.tl` | `pl_rawn` | entry i's raw bytes: its PL_MAXIN-byte slot of pl_bigm (PL_N * PL_MAXIN bytes; pl_put refuses a longer one) when longer than PL_SMALL, else its PL_SMALL-byte slot of pl_raw (PL_N * PL_SMALL bytes); both mapped together with pl_raw (pl_maps); n == pl_len[i] and i < PL_N are checked here |
 | `src-tl/node/rpc_trace.tl` | `trf_code` | words w, w + 1 of an account record (14/15 pre, 16/17 post) are the code address and length exec/trace.tl's tr_state_pre/tr_state_post took from state.tl's code (if_code, if_code_len), mapped while the trace is written; halts unless n is that length |
