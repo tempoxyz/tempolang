@@ -19,6 +19,12 @@
     register, no RIP-relative address);
   * add, or, and, sub, xor and cmp set CF, ZF, SF and OF; inc and dec leave
     CF alone; setcc writes a register's low byte;
+  * shl, shr and sar (C1 /4, /5, /7 by imm8, D1 by 1, D3 by cl) mask the
+    count to 6 bits; a count of 0 changes nothing, else CF is the last bit
+    shifted out, ZF and SF follow the result, OF is defined for a count of
+    1 only (shl: the result's sign xor CF, shr: the operand's sign, sar: 0)
+    and is shiftOF, an opaque function, for larger counts (the SDM leaves
+    it undefined: no proof can depend on its value);
   * jcc, jmp and call take a rel8 or rel32 from the next instruction;
     push, pop, call and ret move rsp by 8; ud2 has no successor.
 
@@ -73,6 +79,10 @@ inductive AluOp where
   | add | or | and | sub | xor | cmp
   deriving DecidableEq, Repr
 
+inductive ShiftOp where
+  | shl | shr | sar
+  deriving DecidableEq, Repr
+
 inductive Cond where
   | o | no | b | ae | e | ne | be | a | s | ns | l | ge | le | g
   deriving DecidableEq, Repr
@@ -103,6 +113,10 @@ inductive Insn where
   | call (rel : Int)
   | ret
   | ud2
+  /-- shl/shr/sar r/m64 by an immediate count (C1 ib, D1: 1) -/
+  | shiftI (op : ShiftOp) (rm : Operand) (cnt : Nat)
+  /-- shl/shr/sar r/m64 by cl (D3) -/
+  | shiftCL (op : ShiftOp) (rm : Operand)
   deriving DecidableEq, Repr
 
 /-! ## Decoding -/
@@ -148,6 +162,10 @@ def modrm (bs : List Nat) (i : Nat) (rexR rexB : Nat) : Option (Nat × Operand �
 
 def aluOf : Nat → Option AluOp
   | 0 => some .add | 1 => some .or | 4 => some .and | 5 => some .sub | 6 => some .xor | 7 => some .cmp
+  | _ => none
+
+def shiftOf : Nat → Option ShiftOp
+  | 4 => some .shl | 5 => some .shr | 7 => some .sar
   | _ => none
 
 def condOf : Nat → Option Cond
@@ -203,6 +221,14 @@ def decodeOp (bs : List Nat) (rex j : Nat) : Option (Insn × Nat) := do
     if w = 1 ∧ reg % 8 = 0 then return (.inc rm, 1 + n)
     if w = 1 ∧ reg % 8 = 1 then return (.dec rm, 1 + n)
     none
+  if w = 1 ∧ (op = 0xc1 ∨ op = 0xd1 ∨ op = 0xd3) then do
+    let (reg, rm, n) ← modrm bs (j + 1) rR rB
+    let sop ← shiftOf (reg % 8)
+    if op = 0xc1 then do
+      let v ← leN bs (j + 1 + n) 1
+      return (.shiftI sop rm v, 1 + n + 1)
+    if op = 0xd1 then return (.shiftI sop rm 1, 1 + n)
+    return (.shiftCL sop rm, 1 + n)
   if rex = 0 ∧ op = 0xc3 then return (.ret, 1)
   if rex = 0 ∧ op = 0xe9 then do
     let v ← leN bs (j + 1) 4
@@ -320,6 +346,31 @@ def cond (s : MState) : Cond → Bool
   | .be => s.cf || s.zf | .a => !s.cf && !s.zf | .s => s.sf | .ns => !s.sf
   | .l => s.sf != s.of | .ge => s.sf == s.of | .le => s.zf || s.sf != s.of | .g => !s.zf && s.sf == s.of
 
+/-- A shift's result for a count c in 1 .. 63. -/
+def shiftR (op : ShiftOp) (a : Word) (c : Nat) : Word :=
+  match op with
+  | .shl => a <<< c
+  | .shr => a >>> c
+  | .sar => a.sshiftRight c
+
+/-- OF after a shift by more than 1, which the SDM leaves undefined: opaque,
+so a proof holds whatever the processor leaves there. -/
+opaque shiftOF : ShiftOp → Word → Nat → Bool
+
+/-- shl/shr/sar of the operand rm by cnt (masked to 6 bits). -/
+def shiftStep (op : ShiftOp) (rm : Operand) (cnt : Nat) (s : MState) : MState :=
+  let c := cnt % 64
+  if c = 0 then s
+  else
+    let a := readOp s rm
+    let r := shiftR op a c
+    let cf := match op with
+      | .shl => a.getLsbD (64 - c)
+      | .shr | .sar => a.getLsbD (c - 1)
+    let of := if c = 1 then (match op with | .shl => msb r != cf | .shr => msb a | .sar => false)
+      else shiftOF op a c
+    writeOp { s with cf := cf, zf := decide (r = 0), sf := msb r, of := of } rm r
+
 def push64 (s : MState) (v : Word) : MState :=
   let sp := s.regs rsp - 8
   { (s.set rsp sp) with mem := s.mem.write64 sp.toNat v }
@@ -366,6 +417,8 @@ def step (i : Insn) (next : Nat) (s0 : MState) : Option MState :=
     let v := s.mem.read64 (s.regs rsp).toNat
     some { (s.set rsp (s.regs rsp + 8)) with rip := v.toNat }
   | .ud2 => none
+  | .shiftI op rm cnt => some (shiftStep op rm cnt s)
+  | .shiftCL op rm => some (shiftStep op rm (s.regs rcx).toNat s)
 
 /-- Run n steps, stopping early where rip leaves the code (the state
 there); none when an instruction has no meaning here. A state whose rip is

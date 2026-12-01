@@ -15,3 +15,5 @@ import Tl0.Commute
 import Tl0.X86
 import Tl0.X86Gen.w_store4_s
 import Tl0.X86Word
+import Tl0.X86Gen.w_pick
+import Tl0.X86Bit
