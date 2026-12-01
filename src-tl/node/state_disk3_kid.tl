@@ -506,8 +506,10 @@ fn d3c_arm(d32: u64) -> D3cArmed {
     d3c_nc = 0;
     d3c_taint = 0;
     d3c_armed = 1;
-    // the fill log empty for this child (written before the fork)
+    // the fill log empty for this child (written before the fork), the
+    // last child's view words counted first
     d3c_flive = 0;
+    d3c_kview_take();
     if d3c_lg != 0 {
         pf_w64(mpt_sl(d3c_lg, D3C_LGB, 0, D3C_LGB), D3C_LGB, 0, D3C_LG0);
         d3c_fpos = D3C_LG0;
@@ -657,6 +659,7 @@ fn d3c_claim(a: D3cArmed) -> u64 {
     d3c_wp0 = d3r_base_end();
     d3c_pre_ns = wsub(r3s_now(), t0);
     d3c_clm_t = r3s_now();
+    d3c_kview_put();
     return 0;
 }
 
@@ -999,8 +1002,71 @@ fn ovl_load(p: u64, n: u64) -> u64 {
 fn d3c_lgpub(v: u64) -> u64 {
     if d3c_lg != 0 {
         pf_w64(mpt_sl(d3c_lg, D3C_LGB, 0, D3C_LGB), D3C_LGB, 0, v);
+        d3c_kview_put();
     }
     return 0;
+}
+
+// The child's store view for the validator's counters, in the log's header:
+// word 8 its claim (1 claimed, | 2 it kept the validator's view,
+// node/state_disk2_rd.tl sd2r_keep, | 4 it loaded another index), word 16
+// the reads that moved it on from a kept view (sd2r_unhold), as of its last
+// logged record. The child writes both after the fork; the validator reads
+// and clears them at the next arm, before that fork (d3c_kview_take).
+fn d3c_kview_put() -> u64 {
+    if d3c_kid != 1 || d3c_lg == 0 {
+        return 0;
+    }
+    let lg = mpt_sl(d3c_lg, D3C_LGB, 0, D3C_LGB);
+    let w = 1;
+    if sd2r_kstat(0) != 0 {
+        w = w | 2;
+    }
+    w = w | ((d3c_clm_rl & 1) << 2);
+    pf_w64(lg, D3C_LGB, 8, w);
+    pf_w64(lg, D3C_LGB, 16, sd2r_kstat(1));
+    return 0;
+}
+
+var d3c_n_kcl: u64;                // children that claimed
+var d3c_n_kkp: u64;                // of them, kept the validator's view
+var d3c_n_krl: u64;                // loaded another index
+var d3c_n_kuh: u64;                // reads that moved a kept view on
+
+fn d3c_kview_take() -> u64 {
+    if d3c_lg == 0 {
+        return 0;
+    }
+    let lg = mpt_sl(d3c_lg, D3C_LGB, 0, D3C_LGB);
+    let w = pf_r64(lg, D3C_LGB, 8);
+    if (w & 1) != 0 {
+        d3c_n_kcl = wadd(d3c_n_kcl, 1);
+        if (w & 2) != 0 {
+            d3c_n_kkp = wadd(d3c_n_kkp, 1);
+        }
+        if (w & 4) != 0 {
+            d3c_n_krl = wadd(d3c_n_krl, 1);
+        }
+        d3c_n_kuh = wadd(d3c_n_kuh, pf_r64(lg, D3C_LGB, 16));
+    }
+    pf_w64(lg, D3C_LGB, 8, 0);
+    pf_w64(lg, D3C_LGB, 16, 0);
+    return 0;
+}
+
+// The validator's counts of its children's views: 0 claims, 1 kept, 2
+// reloaded, 3 moved on.
+@total fn d3c_kview(i: u64) -> u64 {
+    if i == 0 {
+        return d3c_n_kcl;
+    }
+    if i == 1 {
+        return d3c_n_kkp;
+    }
+    if i == 2 {
+        return d3c_n_krl;
+    }
+    return d3c_n_kuh;
 }
 
 // 1 in a claimed child whose reads are logged.
