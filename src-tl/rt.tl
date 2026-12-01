@@ -221,6 +221,7 @@ unit Nanos;                  // nanoseconds
 unit ChainId;                // an EIP-155 chain id
 unit Len;                    // a length: bytes or items
 unit Off + Len;              // an offset into a buffer: Off + Len and Off - Len are Off, Off - Off is Len
+unit Unpaid;                 // a length untrusted input gives, before the gas for it is charged (exec/evm.tl: unit Paid = ev_mem_u of Unpaid)
 // The addresses of 32- and 20-byte values, named for what the bytes are:
 // a state root where a block hash goes is 112.
 unit BlockHash;

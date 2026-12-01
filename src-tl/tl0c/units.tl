@@ -89,6 +89,20 @@
 // assignment to X since, and else 116; a NAME value (a parameter of that
 // type) passes on unchecked, as its caller proved it.
 //
+// "unit P = f of U;" is a paid form of a quantity U: a minted unit (115
+// rules as for "unit NAME = f;" do not apply: see 219) that only f, the
+// function that charges for a U, makes, for a length that untrusted input
+// gives (exec/evm.tl: unit Paid = ev_mem_u of Unpaid; every copy, hash and
+// load of call input or memory past its size takes a Paid). A P is a U
+// (it goes where a U does, and adds and compares with one as plain), but
+// outside f:
+//
+//     218  a U (or another paid form of U) where a P goes: the length is
+//          used (copied, hashed, loaded) before its charge
+//     219  a plain value where a P goes: a length nobody charged
+//
+// (tests/units ok_paid, reject_paid_before_charge, reject_paid_forged).
+//
 // Plain into a unit and a unit into plain are allowed (gradual adoption);
 // arithmetic on a sealed value is plain (a handle plus an offset is an
 // address). A unit times or divided by plain keeps the unit, shifts keep
@@ -116,7 +130,7 @@ var un_predfn: [u64; SYM_CAP];
 // K;"): K's token + 1 (0: its invalid value is 0, as for every other).
 var un_okv: [u64; SYM_CAP];
 var un_any: u64;
-var un_text: [u8; 40] = "unitsealeduntilforkfieldunitless";
+var un_text: [u8; 40] = "unitsealeduntilforkfieldunitlessof";
 // Symbols of the words "unit", "sealed", "until" and "fork", + 1 (0: never
 // spelled).
 var un_wunit: u64;
@@ -126,6 +140,12 @@ var un_wfork: u64;
 // Symbols of the words "field" and "unitless", + 1 (0: never spelled).
 var un_wfield: u64;
 var un_wless: u64;
+// Symbol of the word "of" + 1 ("unit P = f of U;": P is U paid), 0: never
+// spelled.
+var un_wof: u64;
+// Per unit symbol: a paid form's base unit symbol + 1 ("unit P = f of
+// U;": f, the charge, alone turns a U into a P; a P is a U already).
+var un_pays: [u64; SYM_CAP];
 // Per const symbol: the unit symbol + 1 of the record field it is the
 // offset of ("field K: U;"): load64(E + K) is a U, and store64(E + K, v)
 // takes one (110).
@@ -307,6 +327,10 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
     if un_isword(t + 4, un_wuntil) && un_tk(t + 5) == TK_IDENT && un_tp(t + 6, P_SEMI) {
         return 7;
     }
+    // "unit P = f of U;": U paid, made only by f (its charge)
+    if un_isword(t + 4, un_wof) && un_tk(t + 5) == TK_IDENT && un_tp(t + 6, P_SEMI) {
+        return 7;
+    }
     // "unit W = U & K;": U narrowed by the mask K (a number or const)
     if un_tp(t + 4, P_AMP) && (un_tk(t + 5) == TK_NUM || un_tk(t + 5) == TK_IDENT) && un_tp(t + 6, P_SEMI) {
         return 7;
@@ -362,6 +386,8 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
             un_wfield = y + 1;
         } else if un_word(y, 24, 8) {
             un_wless = y + 1;
+        } else if un_word(y, 32, 2) {
+            un_wof = y + 1;
         }
         y = y + 1;
     }
@@ -448,6 +474,15 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
                     gn_ug[n] = gs + 1;
                     tn_until_gen(n);
                 }
+                // "of U": minted by f, U paid (un_pays)
+                let po = len == 7 && un_isword(t + 4, un_wof);
+                if po {
+                    let bs = un_tv(t + 5);
+                    if bs >= SYM_CAP {
+                        fail_at(1, 0);
+                    }
+                    un_pays[n] = bs + 1;
+                }
                 let wa = len == 7 && un_tp(t + 4, P_AMP);
                 // "sealed NAME = f == K;": valid when it is K (un_okv)
                 let vk = len == 7 && un_tp(t + 4, P_EQEQ);
@@ -466,7 +501,7 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
                         un_aff[n] = b + 1;
                     }
                 }
-                if (len == 5 && af == 0) || len == 8 || uf || vk {
+                if (len == 5 && af == 0) || len == 8 || uf || vk || po {
                     let m = un_tv(t + 3);
                     if m >= SYM_CAP {
                         fail_at(1, 0);
@@ -493,7 +528,7 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
                 if un_kind[n] == 2 {
                     un_nseal = ns + 1;
                 }
-                if len == 7 && uf == 0 && wa == 0 && vk == 0 {
+                if len == 7 && uf == 0 && wa == 0 && vk == 0 && po == 0 {
                     let k = un_npr;
                     if k >= UN_PR {
                         t0_lim(19);
@@ -679,6 +714,28 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
     if d == s || d == 0 {
         return 0;
     }
+    // A paid form ("unit P = f of U;"): outside f, its charge, a U (or
+    // another paid form of U) is 218 (the length used before its charge)
+    // and a plain value 219 (a length nobody charged); a P is a U.
+    let pb = un_paysof(d);
+    if pb != 0 && (s == 0 || s == pb || un_paysof(s) == pb) {
+        let pf = un_cfn;
+        if pf >= SYM_CAP || d > SYM_CAP {
+            fail_at(1, 0);
+        }
+        if un_mint[d - 1] == pf + 1 {
+            return 0;
+        }
+        if s == 0 {
+            un_fail(219, line);
+        } else {
+            un_fail(218, line);
+        }
+        return 0;
+    }
+    if s != 0 && un_paysof(s) == d {
+        return 0;
+    }
     if s == 0 {
         // plain into a narrowed unit
         if d > SYM_CAP {
@@ -722,6 +779,22 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
     }
     un_fail(code, line);
     return 0;
+}
+
+// The base unit + 1 of a paid form ("unit P = f of U;"), else 0.
+@total fn un_paysof(u: u64) -> u64 {
+    if u == 0 || u > SYM_CAP {
+        return 0;
+    }
+    return un_pays[u - 1];
+}
+
+// Whether units a and b are U and a paid form of U, or two paid forms of
+// one U: they add, subtract and compare as plain values.
+@total fn un_paykin(a: u64, b: u64) -> u64 {
+    let pa = un_paysof(a);
+    let pb = un_paysof(b);
+    return (pa != 0 && pa == b) || (pb != 0 && pb == a) || (pa != 0 && pa == pb);
 }
 
 // Whether token t is the function or global an escape item names
@@ -923,6 +996,9 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
         // is the same quantity
         if op == P_MINUS && un_isw(b) && b == un_wrap(a) {
             return a;
+        }
+        if a != 0 && b != 0 && a != b && un_paykin(a, b) {
+            return 0;
         }
         if a != 0 && b != 0 && a != b && un_tagged(a) == 0 && un_tagged(b) == 0 {
             un_fail(111, line);
