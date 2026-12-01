@@ -48,6 +48,13 @@ theorem leave_mc {s σ : State} (m : Mem) (c : Bool) (h1 : s.arenaCur = σ.arena
     ({ s with mem := m, carry := c } : State).leave σ = { σ with mem := m, carry := c } := by
   cases s; cases σ; simp only at h1 h2; subst h1 h2; rfl
 
+theorem leave_eq {s σ : State} (h1 : s.arenaCur = σ.arenaCur) (h2 : s.events = σ.events) :
+    s.leave σ = { σ with mem := s.mem, carry := s.carry } := by
+  cases s; cases σ; simp only at h1 h2; subst h1 h2; rfl
+
+theorem trim_self (s : State) : s.trim s.locals.length = s := by
+  cases s; simp [State.trim]
+
 theorem leave_trim (s σ : State) (n : Nat) : (s.trim n).leave σ = s.leave σ := rfl
 
 /-- A check's result: storage kept (Rel to the same S) and only memory and the carry changed; on bad
@@ -72,6 +79,11 @@ theorem one_ne : (1 : Word) ≠ 0 := by decide
 theorem k_eq0 : Tl0.bool ((0 : Word) == 0#64) ≠ 0 := by decide
 theorem k_eq1 : ¬ Tl0.bool ((1 : Word) == 0#64) ≠ 0 := by decide
 theorem k_ne1 : Tl0.bool ((1 : Word) != 0) ≠ 0 := by decide
+theorem k_nn0 : ¬ ¬ Tl0.bool ((0 : Word) != 0#64) = 0 := by decide
+theorem k_nn1 : ¬ (1 : Word) = 0 := by decide
+theorem bne_one {v : Word} (h : ¬ v = 0) : Tl0.bool (v != 0#64) = 1 := by
+  have e : (v != 0#64) = true := by simpa [bne_iff_ne] using h
+  rw [e]; rfl
 theorem k_ne0 : ¬ Tl0.bool ((0 : Word) != 0) ≠ 0 := by decide
 
 /-- Recipient::validate: np_t20_valid_to(to) reverts with InvalidRecipient exactly when the spec's
@@ -126,4 +138,93 @@ theorem valid_to_spec (H : Hosts E) (σ : State) (S : Ledger.Store) (t : Word) (
       refine ⟨σ.mem, σ.carry, ?_, hR, by rw [if_neg hb]; exact ⟨rfl, rfl⟩⟩
       cases σ; rfl
 
+
+/-- validate_inbound_or_block from T6 on: np_t20_inbound(tok, o, to) clears gd_pend, then reverts
+with AddressReserved exactly when the spec's reserved_recipient cell (17) is set for the 20 bytes at
+to, given that cell is the reference's predicate (to is the ReceivePolicyGuard's address); otherwise
+it returns Ok with gd_pend set exactly when the receive policy blocks (o, to). The storage relation
+is kept and only memory and the carry change. -/
+theorem inbound_spec (H : Hosts E) (σ : State) (S : Ledger.Store) (tok o t : Word) (hR : H.Rel σ.mem S)
+    (hfork : 10 ≤ H.fork) (hres : ∀ a, S.get (17, a, 0) = if a = H.guard then 1 else 0)
+    (ho : o.toNat + 20 ≤ H.pendA ∨ H.pendA + 8 ≤ o.toNat) (ht : t.toNat + 20 ≤ H.pendA ∨ H.pendA + 8 ≤ t.toNat)
+    (hdep : σ.depth + 2 ≤ maxDepth) :
+    Wp E (.call "np_t20_inbound" [tok, o, t]) σ (fun r τ => ∃ m c, τ = { σ with mem := m, carry := c } ∧
+      H.Rel m S ∧
+      if S.get (17, A20 σ.mem t.toNat, 0) ≠ 0 then r = .ok 1 ∧ H.sel m = 0x98387502
+      else r = .ok 0 ∧ m.read64 H.pendA = if H.blocked (A20 σ.mem o.toNat) (A20 σ.mem t.toNat) ≠ 0 then 1 else 0) := by
+  apply sx_call H.inbound rfl (by omega)
+  simp only [gv_np_t20_inbound]
+  apply sx_assign_glob (v := 0) (σ1 := σ.enter gv_np_t20_inbound [tok, o, t]) rfl rfl H.pend
+  apply sx_ite_callb
+  simp only [pes, pe, intr_variant']
+  refine (H.tempoBefore _ 10#64 (by simp only [State.enter]; omega)).mono ?_
+  rintro r τ ⟨rfl, rfl⟩
+  simp only [Post.bind_ok', BitVec.reduceToNat]
+  rw [decide_eq_false (by omega : ¬ H.fork < 10), b0, if_neg (by decide : ¬ (0 : Word) ≠ 0)]
+  apply sx_nil
+  simp only [Post.scope_ok, Post.seq_normal, trim_self]
+  apply sx_ite_callb
+  simp only [pes, pe, lookupLocal, State.enter, gv_np_t20_inbound, List.zip, List.reverse_cons, List.reverse_nil,
+    List.nil_append, List.cons_append, List.zipWith, beq_iff_eq, String.reduceEq, ite_true, ite_false, H.guardG]
+  have hR1 : H.Rel (σ.mem.write64 H.pendA 0) S := H.relPend _ _ _ hR
+  refine (H.hdEq ⟨σ.mem.write64 H.pendA 0, [("to20", t), ("orig20", o), ("tok", tok)], σ.carry, σ.arenaCur,
+    σ.depth + 1, σ.events⟩ t (by dsimp only; omega)).mono ?_
+  rintro r τ ⟨rfl, rfl⟩
+  simp only [Post.bind_ok']
+  rw [A20_write64 ht]
+  by_cases hg : A20 σ.mem t.toNat = H.guard
+  · have hb : S.get (17, A20 σ.mem t.toNat, 0) ≠ 0 := by rw [hres]; simp [hg]
+    rw [decide_eq_true hg, b1, if_pos one_ne]
+    refine ret_rev H hR1 (by omega) fun m c hR' hs => ?_
+    simp only [Post.scope_ok, Post.seq_ret, Post.leave_ok, Flow.value, leave_trim]
+    exact ⟨m, c, leave_eq rfl rfl, hR', by rw [if_pos hb]; exact ⟨by trivial, hs⟩⟩
+  have hb : ¬ S.get (17, A20 σ.mem t.toNat, 0) ≠ 0 := by rw [hres]; simp [hg]
+  rw [decide_eq_false hg, b0, if_neg (by decide : ¬ (0 : Word) ≠ 0)]
+  apply sx_nil
+  simp only [Post.scope_ok, Post.seq_normal, State.trim, List.length_cons, List.length_nil, Nat.reduceAdd, Nat.sub_self,
+    List.drop_zero]
+  apply sx_decl_call'
+  simp only [pes, pe, lookupLocal, beq_iff_eq, String.reduceEq, ite_true, ite_false]
+  refine (H.receive _ S tok o t hR1 (by omega)).mono ?_
+  rintro r τ ⟨m, c, rfl, rfl, hR2, hv, hp⟩
+  simp only [Post.bind_ok']
+  rw [A20_write64 ho, A20_write64 ht] at hv
+  apply sx_ite'
+  sx_red
+  simp only [intr_variant', binop_ne', BitVec.reduceOfNat]
+  rw [if_neg k_nn0]
+  have hb' : ¬ ¬ S.get (17, A20 σ.mem t.toNat, 0) = 0 := hb
+  apply sx_nil
+  simp only [Post.scope_ok, Post.seq_normal, State.trim, List.length_cons, List.length_nil, Nat.reduceAdd, Nat.sub_self,
+    List.drop_zero]
+  apply sx_ite'
+  simp only [pe, lookupLocal, beq_iff_eq, String.reduceEq, ite_true, ite_false, H.view, binop_ne']
+  sx_red
+  rw [hv]
+  simp only [Mem.read64_write64_same] at hp
+  by_cases hk : H.blocked (A20 σ.mem o.toNat) (A20 σ.mem t.toNat) = 0
+  · rw [hk, if_neg k_nn0]
+    apply sx_nil
+    simp only [Post.scope_ok, Post.seq_normal, State.trim, List.length_cons, List.length_nil, Nat.reduceAdd,
+      Nat.sub_self, List.drop_zero]
+    apply sx_ret'
+    sx_red
+    simp only [intr_variant', leave_trim]
+    exact ⟨m, c, rfl, hR2, by rw [if_neg hb']; exact ⟨by trivial, by simp [hp, hk]⟩⟩
+  · rw [bne_one hk, if_pos k_nn1]
+    apply sx_ret_call'
+    simp only [pes, pe, lookupLocal, beq_iff_eq, String.reduceEq, ite_true, ite_false]
+    refine (H.block _ S o t hR2 (by dsimp only; omega)).mono ?_
+    rintro r τ ⟨m', c', rfl, rfl, hR3, hp'⟩
+    simp only [Post.bind_ok', Post.scope_ok, Post.seq_ret, Post.leave_ok, Flow.value, leave_trim]
+    exact ⟨m', c', leave_eq rfl rfl, hR3, by rw [if_neg hb']; exact ⟨by trivial, by rw [hp', if_pos hk]⟩⟩
+
 end Glue.V
+
+
+
+
+
+
+
+

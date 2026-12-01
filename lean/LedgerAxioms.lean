@@ -1134,3 +1134,4 @@ import Glue
 #print axioms Glue.V.A20_write64
 #print axioms Glue.V.nz20_spec
 #print axioms Glue.V.valid_to_spec
+#print axioms Glue.V.inbound_spec
