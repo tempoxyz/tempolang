@@ -141,6 +141,28 @@
 # minted without its check: the genesis entry's replay runs hot) and
 # TL_XE3_CANARY=4 (the expired-genesis token minted and taken without its
 # checks: the same).
+# Named adversarial inputs for TL_XE_SHARD's deferral (tests/node/xe_x3/
+# adv.sh: one block among eight accounts; s, account 0, holds 13,000 units,
+# one fee's precharge and 1,000 more; tx_i sends 12,500 from s and succeeds
+# only after tx_j's 20,000 to s, from account 1, which no P puts on s's
+# shard): every arm prints each transaction's receipt (TL_NB_RCPT=1) and
+# tests/node/xe_x3/rcpt.py names tx_i's and tx_j's (block, position,
+# status, gas used, cumulative gas):
+#   jgti   tx_j after tx_i: on the generic path (TL_XE unset, the reference)
+#          tx_i fails (status 0, before tx_j); TL_XE=3 in arrival order and
+#          TL_XE_SHARD=2 and 4 in arrival order give that chain and that
+#          receipt; TL_XE=3 (hot first) runs tx_i on the kernel, which
+#          reverts it, so it leaves the hot segment for the general one
+#          (after tx_j), and TL_XE_SHARD=2 and 4 give that chain and those
+#          receipts too; the shards deferred it (xsh_why 4: the transfer
+#          above the bound) and the serial kernel failed it (xsh_def_ok 0):
+#          a shard never counts a credit of a later position
+#   jlti   tx_j before tx_i: tx_i succeeds on every path, hot (before the
+#          general segment), and with P = 2 and 4 the shards defer it and
+#          the serial kernel runs it to success (xsh_def_ok 1): the credit
+#          of an earlier position, from another shard, counts
+# each with TL_XE=4 at P=4 as well, and the chain the builder made with
+# TL_XE_SHARD=4 imported by the full validator with every root checked.
 # usage: tests/node/xe_x3/run.sh <tlc>   (from the repository root; tlc a
 #        stdin build0 like seed/tlc, used as TL0C when TL0C is unset)
 # env: W (a work dir to keep; default temporary), X3_ONLY (the inputs to run,
@@ -166,7 +188,64 @@ gsn_gen() {
   [ -n "$sk" ] || return 1
   gzip -dc tests/node/val_full/genesis.json.gz | jq --arg k "$sk" '.alloc["0x4e4f4e4345000000000000000000000000000000"].storage = {($k): "0x10000000000"}' > "$W/genesis-seen.json"
 }
-for inp in ${X3_ONLY:-txg mix memo decoy empty empmix cut t15 t15mix cap noacct evt evf evm rpl gcl gpf gsn low shtxg r3 r3mix}; do
+# a named input (jgti, jlti): its arms and their receipts
+adv_rc() { # adv_rc <inp> <tag> <env...>: the chain to W/<inp>.<tag>, the named receipts to W/<inp>.<tag>.r
+  ai=$1; at=$2; shift 2
+  env NB_MAXTX=150 TL_NB_LOWBAL=1000 TL_NB_RCPT=1 "$@" "$anb" 500 0 0 0 1 0 0 1 0 < "$W/$ai.in" > "$W/$ai.$at.o" 2> /dev/null || f "$ai: $at: the chain run failed"
+  grep '^[ASBR] ' "$W/$ai.$at.o" > "$W/$ai.$at" || :
+  python3 tests/node/xe_x3/rcpt.py "$W/$ai.in.names" "$W/$ai.$at.o" > "$W/$ai.$at.r" || f "$ai: $at: rcpt.py failed"
+  ash=$(grep '^RESULT blocks=' "$W/$ai.$at.o" | head -1)
+}
+adv_kv() { sed -n "s/^$1 .* $2=\([^ ]*\).*/\1/p" "$3" | head -1; }
+adv_run() {
+  ai=$1
+  # the binaries (a small txg build signs little) and the genesis lines
+  o=$(W=$W ACCOUNTS=16 PER=1 TXG=1 MIX=1 BMS=500 FEED=0 RCW=0 SIGNERS=2 VALID=25 GENESIS=tests/node/val_full/genesis.json.gz XE_PIPE=1 XE=3 CHECK=0 CANARIES=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$ai: bench failed: $(echo "$o" | tail -3)"; return 0; }
+  ab=$(ls -td "$W"/bin-*/ | head -1)
+  anb=${ab}nb-xe-xepipe
+  sh src-tl/node/genesis.sh "$W/genesis.json" - | awk '$1 == "E" { $4 = 4000000000 } $1 == "G" { $4 = 4000000000 } { print }' > "$W/$ai.gen" || { f "$ai: genesis.sh failed"; return 0; }
+  sh tests/node/xe_x3/adv.sh "$ai" "$ab" "$W/$ai.gen" "$W/$ai.in" || { f "$ai: adv.sh failed"; return 0; }
+  adv_rc "$ai" a TL_XE=0
+  adv_rc "$ai" b TL_XE=3 TL_XE3_ARRIVAL=1
+  adv_rc "$ai" p TL_XE=3
+  echo "xe_x3: $ai: reference (TL_XE unset): $(tr '\n' ' ' < "$W/$ai.a.r")"
+  echo "xe_x3: $ai: TL_XE=3 (hot first): $(tr '\n' ' ' < "$W/$ai.p.r")"
+  cmp -s "$W/$ai.a" "$W/$ai.b" && cmp -s "$W/$ai.a.r" "$W/$ai.b.r" || f "$ai: TL_XE=3 in arrival order: the chain or the named receipts differ from the reference's"
+  ia=$(adv_kv tx_i pos "$W/$ai.a.r"); ja=$(adv_kv tx_j pos "$W/$ai.a.r"); sa=$(adv_kv tx_i status "$W/$ai.a.r")
+  ip=$(adv_kv tx_i pos "$W/$ai.p.r"); jp=$(adv_kv tx_j pos "$W/$ai.p.r"); sp=$(adv_kv tx_i status "$W/$ai.p.r")
+  [ -n "$ia" ] && [ -n "$ja" ] && [ -n "$ip" ] && [ -n "$jp" ] || { f "$ai: a named transaction is not in the chain"; return 0; }
+  case $ai in
+    jgti) [ "$sa" = 0 ] && [ "$ia" -lt "$ja" ] || f "$ai: the reference's tx_i should fail before tx_j (status=$sa pos=$ia, tx_j $ja)"
+          [ "$ip" -gt "$jp" ] || f "$ai: TL_XE=3: tx_i should have left the hot segment for the general one (pos=$ip, tx_j $jp)" ;;
+    jlti) [ "$sa" = 1 ] && [ "$sp" = 1 ] && [ "$ia" -gt "$ja" ] && [ "$ip" -gt "$jp" ] || f "$ai: tx_i should succeed after tx_j (reference status=$sa pos=$ia, TL_XE=3 status=$sp pos=$ip)" ;;
+  esac
+  for P in 2 4; do
+    for ord in p b; do
+      if [ $ord = p ]; then adv_rc "$ai" s$P$ord TL_XE=3 TL_XE_SHARD=$P; else adv_rc "$ai" s$P$ord TL_XE=3 TL_XE3_ARRIVAL=1 TL_XE_SHARD=$P; fi
+      shk="xsh_p=$(kv xsh_p "$ash") xsh_tx=$(kv xsh_tx "$ash") xsh_def=$(kv xsh_def "$ash") xsh_def_ok=$(kv xsh_def_ok "$ash") xsh_why=$(kv xsh_why "$ash")"
+      on="hot first"; [ $ord = b ] && on="arrival order"
+      if cmp -s "$W/$ai.$ord" "$W/$ai.s$P$ord" && cmp -s "$W/$ai.$ord.r" "$W/$ai.s$P$ord.r"; then
+        echo "xe_x3: $ai: TL_XE_SHARD=$P ($on): chain and named receipts identical: $(tr '\n' ' ' < "$W/$ai.s$P$ord.r")($shk)"
+      else
+        f "$ai: TL_XE_SHARD=$P ($on): the chain or the named receipts differ: $(tr '\n' ' ' < "$W/$ai.s$P$ord.r")($shk)"
+      fi
+      [ "$(kv xsh_p "$ash")" = "$P" ] || f "$ai: TL_XE_SHARD=$P: the shards did not run ($shk)"
+      d=$(kv xsh_def "$ash"); dk=$(kv xsh_def_ok "$ash")
+      kv xsh_why "$ash" | tr ',' '\n' | grep -q '^4:' || f "$ai: TL_XE_SHARD=$P: tx_i was not deferred for its transfer above the bound ($shk)"
+      case $ai in
+        jgti) [ "$d" = 1 ] && [ "$dk" = 0 ] || f "$ai: TL_XE_SHARD=$P: want tx_i alone deferred, failing on the serial kernel ($shk)" ;;
+        jlti) [ "$d" = 1 ] && [ "$dk" = 1 ] || f "$ai: TL_XE_SHARD=$P: want tx_i alone deferred, succeeding on the serial kernel ($shk)" ;;
+      esac
+    done
+  done
+  adv_rc "$ai" q4 TL_XE=4 TL_XE4_TXR=1 TL_XE_SHARD=4
+  cmp -s "$W/$ai.p" "$W/$ai.q4" && cmp -s "$W/$ai.p.r" "$W/$ai.q4.r" && echo "xe_x3: $ai: TL_XE=4 TL_XE_SHARD=4: chain and named receipts identical" || f "$ai: TL_XE=4 TL_XE_SHARD=4: the chain or the named receipts differ"
+  # the reference imports the chain the shards built (every root checked)
+  o=$(env TL_XE_SHARD=4 NB_MAXTX=150 TL_NB_LOWBAL=1000 INPUT=$W/$ai.in W=$W BMS=500 FEED=0 RCW=0 SIGNERS=2 GENESIS=tests/node/val_full/genesis.json.gz XE_PIPE=1 XE=3 CHECK=1 CANARIES=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$ai: the TL_XE_SHARD=4 build with CHECK failed: $(echo "$o" | tail -3)"; return 0; }
+  echo "$o" | grep -q '^RESULT check all_ok=1 .* checker_r3=0$' && echo "xe_x3: $ai: TL_XE_SHARD=4's chain: $(echo "$o" | grep '^RESULT check')" || f "$ai: the validator did not import TL_XE_SHARD=4's chain: $(echo "$o" | grep '^RESULT check')"
+}
+for inp in ${X3_ONLY:-jgti jlti txg mix memo decoy empty empmix cut t15 t15mix cap noacct evt evf evm rpl gcl gpf gsn low shtxg r3 r3mix}; do
+  case $inp in jgti|jlti) adv_run "$inp"; continue ;; esac
   acc=800; per=2; txg=1; mix=1; zmix=; decoy=0; empty=0; gl=4000000000; ring=0; live=0; noacct=0; accts=; bms=500; feed=0; rpl=; r3=0; cold=0; low=0; shb=
   gen=tests/node/val_full/genesis.json.gz; check=1
   case $inp in

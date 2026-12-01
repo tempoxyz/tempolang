@@ -70,6 +70,8 @@
 #      never sees TL_XE)
 #      BENCH_BIN (a directory of prebuilt keys, load, nb and val binaries,
 #      default W/bin-<the sources' hash>)
+#      INPUT (a builder input to run instead of signing one: genesis
+#      lines, F and X lines; tests/node/xe_x3/adv.sh)
 #      REPLAY ("k d": every k-th transaction line that is a 0x76 again d
 #      lines later, its signature's v byte 27 or 28 written as 0 or 1:
 #      another transaction hash, the same sender and replay hash, so the
@@ -145,6 +147,9 @@ fi
 # the input: genesis lines (the E line's gas limit replaced), F, X
 KEY=$(echo "n1 $ACCOUNTS $PER $GAS $GAS_LIMIT $VALID $MIX6 txg$TXG${ZMIX:+ z$ZMIX} $(sha256sum < "$W/genesis.json") $(sha256sum < "$B/load") $(sha256sum < "$B/keys")" | sha256sum | cut -c1-12)
 IN=$W/in-$KEY
+# INPUT: a builder input made elsewhere (tests/node/xe_x3's named inputs,
+# tests/node/xe_x3/adv.sh) instead of the signed one
+[ -z "${INPUT:-}" ] || IN=$INPUT
 if [ ! -s "$IN" ]; then
   t0=$(date +%s)
   D=$W/sig-$KEY; rm -rf "$D"; mkdir -p "$D"
