@@ -26,10 +26,13 @@
 //            outbound buffer cannot take (counted), the others get all, it
 //            stays connected, and what it gets later is still in order;
 //   wrap     a member that stops reading while 100 KB messages to it
-//            alone fill its outbound buffer: records go to the buffer's
-//            start below the bytes still queued (the senders count wraps),
-//            and once it reads again the writes cross the wrap: every
-//            message arrives in order or was counted as a drop;
+//            alone fill its outbound buffer (until one is dropped), then
+//            reads TQ_WSTEP bytes at a time, so its socket takes bytes
+//            from the queue's start while the queue's end is at the
+//            buffer's end: records go to the buffer's start below the
+//            bytes still queued (the senders count wraps), and once it
+//            reads again the writes cross the wrap: every message arrives
+//            in order or was counted as a drop;
 //   cut      a member closes its socket mid-stream (with two senders, a
 //            member of each): dropped, the others get every message, in
 //            order;
@@ -57,6 +60,12 @@ var tq_last: [u64; TQ_K];     // the last sequence number + 1 (0: none yet)
 var tq_got: [u64; TQ_K];      // messages that checked out
 var tq_bad: [u64; TQ_K];      // records or messages that did not
 var tq_pt: u64;               // plaintext buffer
+var tq_rlim: u64;             // bytes tq_drain may still read (U64_ALL: any)
+// The wrap check's reads while the queue is full: less than the outbound
+// buffer, more than a record.
+const TQ_WSTEP = 262144;
+// Sequence numbers stay below this (the checks send about 29,400 at most).
+const TQ_SEQ = 40000;
 
 @trusted("test driver: loopback members and raw buffers")
 fn tq_key(dst: u64, seed: u64) -> u64 {
@@ -192,12 +201,22 @@ fn tq_drain(k: u64) -> u64 {
             want = ns_vlen + fl;
         }
         if rn < want {
-            let r = np_rd(tq_fd[k], b + rn, want - rn);
+            let ask = want - rn;
+            if ask > tq_rlim {
+                ask = tq_rlim;
+            }
+            if ask == 0 {
+                return 0;
+            }
+            let r = np_rd(tq_fd[k], b + rn, ask);
             if r == U64_ALL {
                 return 1;
             }
             if r == 0 {
                 return 0;
+            }
+            if tq_rlim != U64_ALL {
+                tq_rlim = tq_rlim - r;
             }
             tq_rn[k] = rn + r;
             continue;
@@ -472,6 +491,7 @@ fn tq_settlew(mask: u64, ms: u64) -> u64 {
 
 @trusted("test driver: loopback members and raw buffers")
 fn tq_main(ns: u64) -> u64 {
+    tq_rlim = U64_ALL;
     tq_word(bufaddr(tq_m_snd));
     put(32);
     put(48 + ns);
@@ -660,21 +680,34 @@ fn tq_main(ns: u64) -> u64 {
     tq_sent[3] = tq_got[3];
 
     // wrap: member 1 stops reading while 100 KB messages to it alone fill
-    // its outbound buffer, then reads them all
+    // its outbound buffer, then reads a little at a time until a record
+    // goes to the buffer's start, then reads them all. A socket nobody
+    // reads takes no more bytes once the kernel's buffers are full, and
+    // those can hold more than the outbound buffer (tcp_rmem's ceiling is
+    // 32 MiB on a host with much memory, and a receive buffer grows toward
+    // it while its member reads, as member 1 did in the checks before):
+    // the queue's start moves, and a record can go below it, only as the
+    // member reads.
     let wr0 = np_nq_stat(15);
     let qd0 = np_nq_stat(4);
     let g1w = tq_got[1];
     let sw = 0;
     let n1 = 0;
-    while n1 < 400 && np_nq_stat(15) == wr0 fuel 400 {
+    while n1 < 2000 && np_nq_stat(15) == wr0 fuel 2000 {
         tq_fill(m, s, 6, 100000);
         if np_send(1, 6, 0, m, 100000) == 1 {
             sw = sw + 1;
         }
         s = s + 1;
         n1 = n1 + 1;
-        // the others keep reading (pings), member 1 not
+        // the others keep reading (pings); member 1 only once its queue
+        // is full (a drop), TQ_WSTEP bytes a message
         tq_drains(12);
+        if np_nq_stat(4) != qd0 {
+            tq_rlim = TQ_WSTEP;
+            tq_drain(1);
+            tq_rlim = U64_ALL;
+        }
         sk_sleep_ms(2);
     }
     // a few more past the wrap: they go below the queued bytes
@@ -722,8 +755,11 @@ fn tq_main(ns: u64) -> u64 {
         tq_want[k2] = tq_got[k2];
         k2 = k2 + 1;
     }
-    while s < 25400 fuel 2000 {
-        if s == 24000 {
+    // (from where the wrap check ended: it sends until a record wraps,
+    // however many messages that takes)
+    let sc = s;
+    while s < sc + 2000 && s < TQ_SEQ fuel 2000 {
+        if s == sc + 600 {
             k2 = 1;
             while k2 < TQ_K fuel TQ_K {
                 if ((cm >> k2) & 1) == 1 {
@@ -778,7 +814,8 @@ fn tq_main(ns: u64) -> u64 {
         k2 = k2 + 1;
     }
     let wc = 0;
-    while s < 27400 fuel 2000 {
+    let sr = s;
+    while s < sr + 2000 && s < TQ_SEQ fuel 2000 {
         let mk = tq_one(m, s, tq_size(s), 0);
         k2 = 1;
         while k2 < TQ_K fuel TQ_K {
