@@ -168,6 +168,7 @@ All invariant theorems (113, plus the 4 headline ones; the three in Invariants/T
 | `Invariants.validator_config_v2_node_validator_count_u32` | examples/precompiles/validator_config_v2_node.tl | invariant validator_count_u32 | validator count fits u32 |
 | `Invariants.receive_policy_guard_solvent` | examples/precompiles/receive_policy_guard.tl | invariant solvent | sum(balances) == escrowed: receipts' balances equal the escrowed total |
 | `Invariants.stablecoin_dex_base_cap` | examples/precompiles/stablecoin_dex.tl | invariant base_cap | base balances plus ask escrow fit u128 |
+| `Invariants.stablecoin_dex_quote_cap` | examples/precompiles/stablecoin_dex.tl | invariant quote_cap | quote balances plus bid escrow fit u128 |
 | `Invariants.tip20_channel_reserve_reserved` | examples/precompiles/tip20_channel_reserve.tl | invariant reserved | channel escrows equal the reserve balance |
 | `Invariants.zone_factory_zone_id_bound` | examples/precompiles/zone_factory.tl | invariant zone_id_bound | zone ids fit u32 |
 | `Invariants.zone_factory_zone_id_mono` | examples/precompiles/zone_factory.tl | step invariant zone_id_mono | zone ids only go up |
@@ -216,8 +217,7 @@ four concrete runs (an in-cap mint, an over-cap mint reverting, an
 increment_nonce, a distribute_fees) show the premises hold in states where
 the ops complete and move the cells.
 
-Declared invariants the checker does not prove (check.tl does): stablecoin_dex quote_cap
-(swap_exact_out_ask), every keyed (per-key) bound, and the step invariants
+Declared invariants the checker does not prove (check.tl does): every keyed (per-key) bound, and the step invariants
 whose writes are not all += / -= / a constant (version_mono,
 receipt_no_grow, pubkey_once, reserve_user_u128: keyed cells whose writes
 are not all += / -= / a constant). Invariants.Chk (Policy/Chk.lean), which

@@ -42,8 +42,8 @@ op place_bid facts {
     algebra bid_rem[order_seq] exact;
     algebra bid_escrow[order_seq] delta;
     cost sload 20, sstore 9, keccak 6;
-    width quote_bal u256;
-    width quote_bal_total u256;
+    width quote_bal u128;
+    width quote_bal_total u128;
     width bid_rem u256;
     width bid_escrow u128;
     width bid_total u128;
@@ -84,8 +84,8 @@ op place_flip_bid facts {
     algebra bid_rem[order_seq] exact;
     algebra bid_escrow[order_seq] delta;
     cost sload 21, sstore 10, keccak 7;
-    width quote_bal u256;
-    width quote_bal_total u256;
+    width quote_bal u128;
+    width quote_bal_total u128;
     width bid_rem u256;
     width bid_escrow u128;
     width bid_total u128;
@@ -108,9 +108,9 @@ op cancel facts {
     algebra order_flip[id] exact;
     cost sload 9, sstore 7, keccak 6;
     width base_bal u128;
-    width quote_bal u256;
+    width quote_bal u128;
     width base_bal_total u128;
-    width quote_bal_total u256;
+    width quote_bal_total u128;
     width ask_rem u128;
     width bid_rem u256;
     width bid_escrow u128;
@@ -132,9 +132,9 @@ op cancel_stale_order facts {
     algebra order_flip[id] exact;
     cost sload 9, sstore 7, keccak 6;
     width base_bal u128;
-    width quote_bal u256;
+    width quote_bal u128;
     width base_bal_total u128;
-    width quote_bal_total u256;
+    width quote_bal_total u128;
     width ask_rem u128;
     width bid_rem u256;
     width bid_escrow u128;
@@ -154,8 +154,8 @@ op withdraw_quote facts {
     algebra quote_bal[sender] delta window amount;
     algebra quote_bal_total delta;
     cost sload 3, sstore 2, keccak 1;
-    width quote_bal u256;
-    width quote_bal_total u256;
+    width quote_bal u128;
+    width quote_bal_total u128;
 }
 op swap_exact_in_bid facts {
     footprint depth 0: paused[BASE], book_pos[BOOK], base_ok[sender][DEX], base_bal[sender], base_wallet_short[sender], base_bal_total, ask_total, bid_rem[id], order_maker[id][maker], price_ok[id], bid_escrow[id], order_flip[id], paused[QUOTE], quote_ok[DEX][sender], base_bal[maker], bid_total;
@@ -177,22 +177,22 @@ op swap_exact_in_bid facts {
     width bid_total u128;
 }
 op swap_exact_out_ask facts {
-    footprint depth 0: paused[QUOTE], book_pos[BOOK], ask_rem[id], order_maker[id][maker], price_ok[id], order_flip[id], quote_ok[sender][DEX], quote_bal[sender], quote_wallet_short[sender], quote_bal_total, bid_total, paused[BASE], base_ok[DEX][sender], quote_bal[maker], ask_total;
+    footprint depth 0: paused[QUOTE], book_pos[BOOK], ask_rem[id], order_maker[id][maker], price_ok[id], order_flip[id], quote_bal[maker], quote_ok[sender][DEX], quote_bal[sender], quote_wallet_short[sender], quote_bal_total, bid_total, paused[BASE], base_ok[DEX][sender], ask_total;
     algebra book_pos[BOOK] read window 1;
     algebra ask_rem[id] exact;
     algebra order_maker[id][maker] exact;
     algebra order_flip[id] read;
+    algebra quote_bal[maker] delta cap max_u128 - amount_in;
     algebra quote_bal[sender] exact;
     algebra quote_bal_total exact;
     algebra bid_total read cap max_u128 - quote_bal_total - (amount_in - quote_bal[sender]);
-    algebra quote_bal[maker] exact;
     algebra ask_total delta;
-    cost sload 18, sstore 7, keccak 7;
-    width quote_bal u256;
-    width quote_bal_total u256;
+    cost sload 19, sstore 7, keccak 7;
+    width quote_bal u128;
+    width quote_bal_total u128;
     width ask_rem u128;
     width ask_total u128;
 }
-examples/precompiles/stablecoin_dex.tl: widths: base_bal u128, quote_bal u256, base_bal_total u128, quote_bal_total u256, ask_rem u128, bid_rem u256, bid_escrow u128, ask_total u128, bid_total u128, order_seq u64, book_keys_len u64, book_pos u64
+examples/precompiles/stablecoin_dex.tl: widths: base_bal u128, quote_bal u128, base_bal_total u128, quote_bal_total u128, ask_rem u128, bid_rem u256, bid_escrow u128, ask_total u128, bid_total u128, order_seq u64, book_keys_len u64, book_pos u64
 examples/precompiles/stablecoin_dex.tl: facts: 12 ops, 8 with every key a function of calldata (depth 0)
 examples/precompiles/stablecoin_dex.tl: (op, state) pairs: read 7, delta 26, order 9, exact 40

@@ -144,8 +144,8 @@ transactions and blocks; no single-op ledger semantics states them.
 - Loops in the linear checker (it fails an op with a for or walk that writes
   the form's states; such ops are proved only when they leave the form alone).
 - Declared invariants the checker does not prove (CATALOGUE.md lists
-  them): stablecoin_dex quote_cap and books_bound, the loop ops of
-  tip403_registry. check.tl proves them. (Bounds that follow from a
+  them): every keyed bound and the step invariants whose writes are
+  not all += / -= / a constant. check.tl proves them. (Bounds that follow from a
   parameter's type are proved in Invariants/Typed.lean, on arguments that
   fit their types; every other theorem assumes nothing about arguments.)
 - Steps 1, 3, 4 above in Lean; ROLE-AUTHZ and the per-op ensures clauses.

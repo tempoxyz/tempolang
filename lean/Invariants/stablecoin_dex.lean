@@ -48,4 +48,12 @@ theorem stablecoin_dex_books_mono : stablecoin_dex.stateIdx "book_keys_len" = 12
 theorem stablecoin_dex_base_cap : Kept stablecoin_dex (fun s => (stablecoin_dex.inv "base_cap").holds s = true) :=
   kept_inv stablecoin_dex "base_cap" (by decide +kernel)
 
+/-- stablecoin_dex.tl invariant quote_cap, as tlc run checks it: quote
+balances plus bid escrow fit u128. swap_exact_out_ask debits a taker other
+than the maker before it credits the maker, and a maker filling its own ask
+moves no quote balance (the credit pays the debit), so every quote read the
+checker meets precedes the quote writes. -/
+theorem stablecoin_dex_quote_cap : Kept stablecoin_dex (fun s => (stablecoin_dex.inv "quote_cap").holds s = true) :=
+  kept_inv stablecoin_dex "quote_cap" (by decide +kernel)
+
 end Invariants

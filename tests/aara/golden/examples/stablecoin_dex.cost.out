@@ -20,5 +20,5 @@ examples/precompiles/stablecoin_dex.tl: op `withdraw_quote`: 5 storage operation
 examples/precompiles/stablecoin_dex.tl: op `withdraw_quote`: sload 3, sstore 2, keccak 3, log 0 (worst path)
 examples/precompiles/stablecoin_dex.tl: op `swap_exact_in_bid`: 32 storage operations on the worst path (22 reads, 10 writes)
 examples/precompiles/stablecoin_dex.tl: op `swap_exact_in_bid`: sload 22, sstore 10, keccak 24, log 0 (worst path)
-examples/precompiles/stablecoin_dex.tl: op `swap_exact_out_ask`: 25 storage operations on the worst path (18 reads, 7 writes)
-examples/precompiles/stablecoin_dex.tl: op `swap_exact_out_ask`: sload 18, sstore 7, keccak 19, log 0 (worst path)
+examples/precompiles/stablecoin_dex.tl: op `swap_exact_out_ask`: 26 storage operations on the worst path (19 reads, 7 writes)
+examples/precompiles/stablecoin_dex.tl: op `swap_exact_out_ask`: sload 19, sstore 7, keccak 20, log 0 (worst path)

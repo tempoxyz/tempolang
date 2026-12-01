@@ -7,7 +7,7 @@ import Ledger.Syntax
 namespace Ledger.Specs
 
 def stablecoin_dex.source : String := "examples/precompiles/stablecoin_dex.tl"
-def stablecoin_dex.sha256 : String := "540997312c13f4d1258e66ca6cbaabd87c37da8e2d70df50732fe71e66553758"
+def stablecoin_dex.sha256 : String := "946249fdb7ce2ff3b681ede4b1e4c8c7c25f6393a3f635b79bd4c4e64f5c13da"
 
 def stablecoin_dex : Spec :=
   { name := "stablecoin_dex",
@@ -1305,6 +1305,13 @@ def stablecoin_dex : Spec :=
                             "FlipNotModelled"]
                          [],
                        Ledger.Stmt.require
+                         [{ op := Ledger.Cmp.le,
+                            l := Ledger.Expr.add
+                                   (Ledger.Expr.cell 1 (Ledger.Expr.arg 1) (Ledger.Expr.lit 0))
+                                   (Ledger.Expr.arg 5),
+                            r := Ledger.Expr.lit 340282366920938463463374607431768211455 }]
+                         "UnderOverflow",
+                       Ledger.Stmt.require
                          [{ op := Ledger.Cmp.le, l := Ledger.Expr.arg 5, r := Ledger.Expr.arg 4 }]
                          "MaxInputExceeded",
                        Ledger.Stmt.require
@@ -1317,81 +1324,108 @@ def stablecoin_dex : Spec :=
                             r := Ledger.Expr.lit 1 }]
                          "PolicyForbids",
                        Ledger.Stmt.ite
-                         [{ op := Ledger.Cmp.ne, l := Ledger.Expr.arg 0, r := Ledger.Expr.arg 1 },
-                          { op := Ledger.Cmp.lt,
-                            l := Ledger.Expr.cell 1 (Ledger.Expr.arg 0) (Ledger.Expr.lit 0),
-                            r := Ledger.Expr.arg 5 }]
-                         [Ledger.Stmt.require
+                         [{ op := Ledger.Cmp.ne, l := Ledger.Expr.arg 0, r := Ledger.Expr.arg 1 }]
+                         [Ledger.Stmt.ite
+                            [{ op := Ledger.Cmp.lt,
+                               l := Ledger.Expr.cell 1 (Ledger.Expr.arg 0) (Ledger.Expr.lit 0),
+                               r := Ledger.Expr.arg 5 }]
+                            [Ledger.Stmt.require
+                               [{ op := Ledger.Cmp.eq,
+                                  l := Ledger.Expr.cell 22 (Ledger.Expr.arg 0) (Ledger.Expr.lit 0),
+                                  r := Ledger.Expr.lit 0 },
+                                { op := Ledger.Cmp.le,
+                                  l := Ledger.Expr.sub
+                                         (Ledger.Expr.arg 5)
+                                         (Ledger.Expr.cell 1 (Ledger.Expr.arg 0) (Ledger.Expr.lit 0)),
+                                  r := Ledger.Expr.sub
+                                         (Ledger.Expr.sub
+                                           (Ledger.Expr.lit 340282366920938463463374607431768211455)
+                                           (Ledger.Expr.cell
+                                             3
+                                             (Ledger.Expr.lit 0)
+                                             (Ledger.Expr.lit 0)))
+                                         (Ledger.Expr.cell
+                                           8
+                                           (Ledger.Expr.lit 0)
+                                           (Ledger.Expr.lit 0)) }]
+                               "InsufficientBalance"]
+                            [],
+                          Ledger.Stmt.require
                             [{ op := Ledger.Cmp.eq,
-                               l := Ledger.Expr.cell 22 (Ledger.Expr.arg 0) (Ledger.Expr.lit 0),
-                               r := Ledger.Expr.lit 0 },
-                             { op := Ledger.Cmp.le,
-                               l := Ledger.Expr.sub
-                                      (Ledger.Expr.arg 5)
-                                      (Ledger.Expr.cell 1 (Ledger.Expr.arg 0) (Ledger.Expr.lit 0)),
-                               r := Ledger.Expr.sub
-                                      (Ledger.Expr.sub
-                                        (Ledger.Expr.lit 340282366920938463463374607431768211455)
-                                        (Ledger.Expr.cell 3 (Ledger.Expr.lit 0) (Ledger.Expr.lit 0)))
-                                      (Ledger.Expr.cell 8 (Ledger.Expr.lit 0) (Ledger.Expr.lit 0)) }]
-                            "InsufficientBalance"]
-                         [],
-                       Ledger.Stmt.require
-                         [{ op := Ledger.Cmp.eq,
-                            l := Ledger.Expr.cell
-                                   14
-                                   (Ledger.Expr.lit 186969447744480744418635461997883862866139807745)
-                                   (Ledger.Expr.lit 0),
-                            r := Ledger.Expr.lit 0 }]
-                         "ContractPaused",
-                       Ledger.Stmt.require
-                         [{ op := Ledger.Cmp.eq,
-                            l := Ledger.Expr.cell
-                                   15
-                                   (Ledger.Expr.lit 1271677694201010254022932798779500166517027241984)
-                                   (Ledger.Expr.arg 0),
-                            r := Ledger.Expr.lit 1 }]
-                         "PolicyForbids",
-                       Ledger.Stmt.assign
-                         1
-                         (Ledger.Expr.arg 1)
-                         (Ledger.Expr.lit 0)
-                         (Ledger.AOp.add)
-                         (Ledger.Expr.arg 5),
-                       Ledger.Stmt.assign
-                         3
-                         (Ledger.Expr.lit 0)
-                         (Ledger.Expr.lit 0)
-                         (Ledger.AOp.add)
-                         (Ledger.Expr.arg 5),
-                       Ledger.Stmt.ite
-                         [{ op := Ledger.Cmp.lt,
-                            l := Ledger.Expr.cell 1 (Ledger.Expr.arg 0) (Ledger.Expr.lit 0),
-                            r := Ledger.Expr.arg 5 }]
-                         [Ledger.Stmt.assign
-                            3
-                            (Ledger.Expr.lit 0)
-                            (Ledger.Expr.lit 0)
-                            (Ledger.AOp.sub)
-                            (Ledger.Expr.cell 1 (Ledger.Expr.arg 0) (Ledger.Expr.lit 0)),
+                               l := Ledger.Expr.cell
+                                      14
+                                      (Ledger.Expr.lit
+                                        186969447744480744418635461997883862866139807745)
+                                      (Ledger.Expr.lit 0),
+                               r := Ledger.Expr.lit 0 }]
+                            "ContractPaused",
+                          Ledger.Stmt.require
+                            [{ op := Ledger.Cmp.eq,
+                               l := Ledger.Expr.cell
+                                      15
+                                      (Ledger.Expr.lit
+                                        1271677694201010254022932798779500166517027241984)
+                                      (Ledger.Expr.arg 0),
+                               r := Ledger.Expr.lit 1 }]
+                            "PolicyForbids",
+                          Ledger.Stmt.ite
+                            [{ op := Ledger.Cmp.lt,
+                               l := Ledger.Expr.cell 1 (Ledger.Expr.arg 0) (Ledger.Expr.lit 0),
+                               r := Ledger.Expr.arg 5 }]
+                            [Ledger.Stmt.assign
+                               3
+                               (Ledger.Expr.lit 0)
+                               (Ledger.Expr.lit 0)
+                               (Ledger.AOp.sub)
+                               (Ledger.Expr.cell 1 (Ledger.Expr.arg 0) (Ledger.Expr.lit 0)),
+                             Ledger.Stmt.assign
+                               1
+                               (Ledger.Expr.arg 0)
+                               (Ledger.Expr.lit 0)
+                               (Ledger.AOp.set)
+                               (Ledger.Expr.lit 0)]
+                            [Ledger.Stmt.assign
+                               3
+                               (Ledger.Expr.lit 0)
+                               (Ledger.Expr.lit 0)
+                               (Ledger.AOp.sub)
+                               (Ledger.Expr.arg 5),
+                             Ledger.Stmt.assign
+                               1
+                               (Ledger.Expr.arg 0)
+                               (Ledger.Expr.lit 0)
+                               (Ledger.AOp.sub)
+                               (Ledger.Expr.arg 5)],
                           Ledger.Stmt.assign
                             1
-                            (Ledger.Expr.arg 0)
+                            (Ledger.Expr.arg 1)
                             (Ledger.Expr.lit 0)
-                            (Ledger.AOp.set)
-                            (Ledger.Expr.lit 0)]
-                         [Ledger.Stmt.assign
-                            3
-                            (Ledger.Expr.lit 0)
-                            (Ledger.Expr.lit 0)
-                            (Ledger.AOp.sub)
+                            (Ledger.AOp.add)
                             (Ledger.Expr.arg 5),
                           Ledger.Stmt.assign
-                            1
-                            (Ledger.Expr.arg 0)
+                            3
                             (Ledger.Expr.lit 0)
-                            (Ledger.AOp.sub)
-                            (Ledger.Expr.arg 5)],
+                            (Ledger.Expr.lit 0)
+                            (Ledger.AOp.add)
+                            (Ledger.Expr.arg 5)]
+                         [Ledger.Stmt.require
+                            [{ op := Ledger.Cmp.eq,
+                               l := Ledger.Expr.cell
+                                      14
+                                      (Ledger.Expr.lit
+                                        186969447744480744418635461997883862866139807745)
+                                      (Ledger.Expr.lit 0),
+                               r := Ledger.Expr.lit 0 }]
+                            "ContractPaused",
+                          Ledger.Stmt.require
+                            [{ op := Ledger.Cmp.eq,
+                               l := Ledger.Expr.cell
+                                      15
+                                      (Ledger.Expr.lit
+                                        1271677694201010254022932798779500166517027241984)
+                                      (Ledger.Expr.arg 0),
+                               r := Ledger.Expr.lit 1 }]
+                            "PolicyForbids"],
                        Ledger.Stmt.ite
                          [{ op := Ledger.Cmp.eq,
                             l := Ledger.Expr.arg 3,

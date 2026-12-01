@@ -59,7 +59,7 @@ source|dex-no-seq-inc|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|
 source|dex-no-max-in|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|    require amount_in <= max_in else MaxInputExceeded;|
 source|dex-min-order-gt|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|    require amount >= MIN_ORDER_AMOUNT else BelowMinimumOrderSize;|    require amount > MIN_ORDER_AMOUNT else BelowMinimumOrderSize;
 source|dex-bid-fill-pays-taker|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|    base_bal[maker] += amount_in;|    base_bal[sender] += amount_in;
-source|dex-ask-fill-pays-taker|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|    quote_bal[maker] += amount_in;|    quote_bal[sender] += amount_in;
+source|dex-ask-fill-pays-taker|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|        quote_bal[maker] += amount_in;|        quote_bal[sender] += amount_in;
 source|dex-no-bid-quote-cap|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15-1|    require quote_amount <= max_u128 else InsufficientBalance;|
 source|dex-cancel-rem-gt1|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15-1|    if bid_rem[id] > 0 {|    if bid_rem[id] > 1 {
 source|dex-swap-in-short-err|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15-1|        require !base_wallet_short[sender] && amount_in - base_bal[sender] <= max_u128 - base_bal_total - ask_total else InsufficientBalance;|        require !base_wallet_short[sender] && amount_in - base_bal[sender] <= max_u128 - base_bal_total - ask_total else InvalidFlipTick;
@@ -80,7 +80,7 @@ source|kc-period-end-gt|examples/precompiles/account_keychain.tl|account_keychai
 source|kc-refund-zero-cap|examples/precompiles/account_keychain.tl|account_keychain-T15-1|                if limit_max[limit_key][token] == 0 {|                if limit_max[limit_key][token] != 0 {
 source|kc-expiry-boundary|examples/precompiles/account_keychain.tl|account_keychain-T15-1|    require block_timestamp < key_expiry[sender][key_id] else KeyExpired;|    require block_timestamp <= key_expiry[sender][key_id] else KeyExpired;
 source|kc-approve-rollover-cap|examples/precompiles/account_keychain.tl|account_keychain-T15-1|                    require increase <= limit_max[limit_key][token] else SpendingLimitExceeded;|                    require increase < limit_max[limit_key][token] else SpendingLimitExceeded;
-live|dex-ask-fill-pays-taker|examples/precompiles/stablecoin_dex.tl|-|    quote_bal[maker] += amount_in;|    quote_bal[sender] += amount_in;
+live|dex-ask-fill-pays-taker|examples/precompiles/stablecoin_dex.tl|-|        quote_bal[maker] += amount_in;|        quote_bal[sender] += amount_in;
 live|kc-no-burn-check|examples/precompiles/account_keychain.tl|-|    require !witnesses[sender][witness] else KeyAuthorizationWitnessAlreadyBurned;|
 source|tf-usd-no-check|examples/precompiles/tip20_factory.tl|tip20_factory-T15|        require usd_token[quote_id] else InvalidQuoteToken;|
 source|tf-reserved-le|examples/precompiles/tip20_factory.tl|tip20_factory-T15|    require token_id < RESERVED_SIZE else AddressNotReserved;|    require token_id <= RESERVED_SIZE else AddressNotReserved;

@@ -590,25 +590,37 @@ op swap_exact_out_ask(sender: address, maker: address, id: u64, amount_out: u256
     if amount_out == ask_rem[id] {
         require !order_flip[id] else FlipNotModelled;
     }
+    // The fill credits the maker (partial_fill_order / fill_order:
+    // increment_balance, a u128 checked_add) before anything else is checked.
+    require quote_bal[maker] + amount_in <= max_u128 else UnderOverflow;
     require amount_in <= max_in else MaxInputExceeded;
     // The fill pays the maker before the taker pays (swap_exact_amount_out
     // fills, then decrement_balance_or_transfer_from(sender, quote,
-    // amount_in, false)): a maker taking its own ask pays from that credit.
+    // amount_in, false)): a maker taking its own ask pays from that credit,
+    // so its balance and the total end where they were. Another taker pays
+    // from its balance, its wallet covering a shortfall, and the maker is
+    // credited after the debit (distinct cells, the same end state).
     require quote_ok[sender][DEX] else PolicyForbids;
-    if sender != maker && quote_bal[sender] < amount_in {
-        require !quote_wallet_short[sender] && amount_in - quote_bal[sender] <= max_u128 - quote_bal_total - bid_total else InsufficientBalance;
-    }
-    // transfer(base, sender, amount_out).
-    require !paused[BASE] else ContractPaused;
-    require base_ok[DEX][sender] else PolicyForbids;
-    quote_bal[maker] += amount_in;
-    quote_bal_total += amount_in;
-    if quote_bal[sender] < amount_in {
-        quote_bal_total -= quote_bal[sender];
-        quote_bal[sender] = 0;
+    if sender != maker {
+        if quote_bal[sender] < amount_in {
+            require !quote_wallet_short[sender] && amount_in - quote_bal[sender] <= max_u128 - quote_bal_total - bid_total else InsufficientBalance;
+        }
+        // transfer(base, sender, amount_out).
+        require !paused[BASE] else ContractPaused;
+        require base_ok[DEX][sender] else PolicyForbids;
+        if quote_bal[sender] < amount_in {
+            quote_bal_total -= quote_bal[sender];
+            quote_bal[sender] = 0;
+        } else {
+            quote_bal_total -= amount_in;
+            quote_bal[sender] -= amount_in;
+        }
+        quote_bal[maker] += amount_in;
+        quote_bal_total += amount_in;
     } else {
-        quote_bal_total -= amount_in;
-        quote_bal[sender] -= amount_in;
+        // transfer(base, sender, amount_out).
+        require !paused[BASE] else ContractPaused;
+        require base_ok[DEX][sender] else PolicyForbids;
     }
     if amount_out == ask_rem[id] {
         order_maker[id][maker] = false;
