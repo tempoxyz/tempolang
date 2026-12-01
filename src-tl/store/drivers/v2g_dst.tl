@@ -773,11 +773,85 @@ fn g_kept_pop() -> u64 {
 
 // Dropped without a close and opened again: the last finalized block and
 // its root, the model back there.
+// TL_V2_NRUN (store/v2.tl v2nr_): the run owner, before each create and
+// open, is the owner with the most slots in the model (owner 0 when none
+// has any).
+var g_nrck: [u8; 24] = "TL_V2NR_CAN=";
+fn g_nrun_pick() -> u64 {
+    let mode = v2nr_env_mode();
+    if mode == 0 {
+        return 0;
+    }
+    let best = 0;
+    let bn = 0;
+    let a = 0;
+    while a < GA fuel GA {
+        let n = 0;
+        let s = 0;
+        while s < GS fuel GS {
+            if g_isz(m_slot(a, s)) == 0 {
+                n = n + 1;
+            }
+            s = s + 1;
+        }
+        if n > bn {
+            bn = n;
+            best = a;
+        }
+        a = a + 1;
+    }
+    v2nr_config(g_ah(best), mode);
+    return v2nr_canary(v2r_envk(bufaddr(g_nrck), 12, 0, 0, 4));
+}
+
+// The run's totals with TL_V2_NRUN (store/v2_merge.tl v2nr_stat): runs,
+// pages from A, fallbacks, pages written, B pages, swaps, carries,
+// invalidations, in-line merges on the file, merges.
+var g_nw: [u8; 160] = "v2g_dst nrun runs=| srca=| fb=| pr=| pw=| bpw=| bovf=| swaps=| carries=| inval=| inline=| merges=|";
+fn g_nstats() -> u64 {
+    if v2nr_mode == 0 {
+        return 0;
+    }
+    let i = 0;
+    let k = 0;
+    while k < 12 fuel 12 {
+        while i < 160 && g_nw[i] != '|' fuel 160 {
+            put(g_nw[i]);
+            i = i + 1;
+        }
+        if i < 160 {
+            i = i + 1;
+        }
+        let x = 0;
+        if k == 1 {
+            x = 4;
+        } else if k == 2 {
+            x = 5;
+        } else if k == 3 {
+            x = 2;
+        } else if k == 4 {
+            x = 6;
+        } else if k == 5 {
+            x = 9;
+        } else if k == 6 {
+            x = 10;
+        } else if k > 6 {
+            x = k + 17;
+        }
+        put_num(v2nr_stat(x));
+        k = k + 1;
+    }
+    put(10);
+    flush();
+    return 0;
+}
+
 fn g_reopen() -> u64 {
     if g_src == 1 {
         g_r3_stop();
     }
     v2w_drop();
+    g_nrun_pick();
     g_ok(v2w_open(bufaddr(g_path)) == 0, 90);
     g_ok(v2_block() == g_fin, 91);
     v2_root(bufaddr(g_root3));
@@ -866,6 +940,7 @@ fn main() -> u64 {
     if file == 0 {
         g_sim(seed);
     }
+    g_nrun_pick();
     g_ok(v2w_create(bufaddr(g_path), seed % 2) == 0, 30);
     rlp_copy_from(bufaddr(g_eroot), 32, 0, bufaddr(v2_eroot), 32, 0, 32);
     rlp_copy_from(bufaddr(g_kempty), 32, 0, bufaddr(v2_kempty), 32, 0, 32);
@@ -993,6 +1068,7 @@ fn main() -> u64 {
     if file == 1 {
         // opened again: the root against the superblock's, then one block
         // rooted by v2 itself over the summaries the merges left
+        g_nrun_pick();
         g_ok(v2w_open(bufaddr(g_path)) == 0, 96);
         v2_root(bufaddr(g_root3));
         g_ok(v2_eq32(bufaddr(g_root3), bufaddr(g_froot)), 97);
@@ -1003,6 +1079,7 @@ fn main() -> u64 {
         g_ok(v2_finalize(wadd(g_fin, 1)) == 0, 100);
         g_ok(v2w_close() == 0, 101);
     }
+    g_nstats();
     g_word(0);
     put_num(seed);
     g_word(1);

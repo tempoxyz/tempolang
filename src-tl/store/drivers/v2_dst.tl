@@ -943,7 +943,70 @@ fn vd_fresh(seed: u64, pre: u64) -> u64 {
     return 0;
 }
 
+// TL_V2_NRUN (store/v2.tl v2nr_): the run owner, before each create and
+// open, is the owner with the most slots in the committed model (owner 0
+// when none has any).
+var vd_nrck: [u8; 24] = "TL_V2NR_CAN=";
+fn vd_nrun_pick() -> u64 {
+    let mode = v2nr_env_mode();
+    if mode == 0 {
+        return 0;
+    }
+    let best = 0;
+    let bn = 0;
+    let a = 0;
+    while a < VD_NA fuel VD_NA {
+        let n = 0;
+        let s = 0;
+        while s < VD_NS fuel VD_NS {
+            if vd_z(vd_cslot(a, s), 32) == 0 {
+                n = n + 1;
+            }
+            s = s + 1;
+        }
+        if n > bn {
+            bn = n;
+            best = a;
+        }
+        a = a + 1;
+    }
+    v2nr_config(vd_ha(best), mode);
+    return v2nr_canary(v2r_envk(bufaddr(vd_nrck), 12, 0, 0, 4));
+}
+
+// The run's totals (store/v2_merge.tl v2nr_stat) with TL_V2_NRUN.
+var vd_nwords: [u8; 240] = "v2_dst nrun runs=| oldp=| pr=| ph=| srca=| fb=| pw=| recs=| used=| bpw=| bovf=| ver=| old=| swaps=| carries=| inval=| inline=| merges=|";
+fn vd_nstats() -> u64 {
+    if v2nr_mode == 0 {
+        return 0;
+    }
+    let i = 0;
+    let k = 0;
+    while k < 18 fuel 18 {
+        while i < 240 && vd_nwords[i] != '|' fuel 240 {
+            put(vd_nwords[i]);
+            i = i + 1;
+        }
+        if i < 240 {
+            i = i + 1;
+        }
+        // the counters 0-11 and 13 (store/v2.tl V2NR_S_*), then 24-28
+        let x = k;
+        if k == 12 {
+            x = 13;
+        } else if k > 12 {
+            x = k + 11;
+        }
+        put_num(v2nr_stat(x));
+        k = k + 1;
+    }
+    put(10);
+    flush();
+    return 0;
+}
+
 fn vd_create(pre: u64) -> u64 {
+    vd_nrun_pick();
     if vd_wal == 1 {
         return v2w_create(bufaddr(vd_path), pre);
     }
@@ -951,6 +1014,7 @@ fn vd_create(pre: u64) -> u64 {
 }
 
 fn vd_open() -> u64 {
+    vd_nrun_pick();
     if vd_wal == 1 {
         let rc = v2w_open(bufaddr(vd_path));
         if rc == 0 && vd_given != 0 && vd_below(2) == 0 {
@@ -1677,7 +1741,7 @@ fn vd_mstats() -> u64 {
     put_num(v2m_stat(11));
     put(10);
     flush();
-    return 0;
+    return vd_nstats();
 }
 
 // --- mode U / V: kept roots ----------------------------------------------------

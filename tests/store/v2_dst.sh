@@ -221,6 +221,77 @@ while [ $o -le 64 ]; do
     o=$((o + 1))
 done
 echo "v2_dst every-op runs=$swept"
+# The owner run (store/v2.tl v2nr_, TL_V2_NRUN): the driver's run owner is
+# the owner with the most slots in the committed model at each create and
+# open. Every mode again with the run packed (TL_V2_NRUN=1), seeds
+# 1..SEEDS at buckets 0 and 2, every page written decoded back
+# (TL_V2_NRUN_CHECK=1). Then the given modes merging every block and every
+# 32, and the power loss at every disk op of a finalize, with the run
+# packed.
+nr=0
+for n in 1; do
+    for m in d c x D C X U V u G H I w p P; do
+        s=1
+        while [ $s -le $SEEDS ]; do
+            for b in 0 2; do
+                out=$(run env TL_V2_NRUN=$n TL_V2_NRUN_CHECK=1 "$T/v2_dst" $m $s $BLOCKS $b $((s % 2)) 2>&1); rc=$?
+                last=$(echo "$out" | tail -n 1)
+                nr=$((nr + 1))
+                case "$last" in
+                    *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL nrun $n $m seed $s bucket $b rc=$rc: $last"; fail=1; } ;;
+                    *) echo "v2_dst FAIL nrun $n $m seed $s bucket $b rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+                esac
+            done
+            s=$((s + 1))
+        done
+    done
+done
+for m in G H I; do
+    for k in 1 32; do
+        s=1
+        while [ $s -le $SEEDS ]; do
+            out=$(run env TL_V2_NRUN=1 TL_V2_NRUN_CHECK=1 "$T/v2_dst" $m $s $BLOCKS 2 $((s % 2)) 0 1 0 0 0 0 0 $k 2>&1); rc=$?
+            last=$(echo "$out" | tail -n 1)
+            nr=$((nr + 1))
+            case "$last" in
+                *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL nrun 1 $m seed $s merge every $k rc=$rc: $last"; fail=1; } ;;
+                *) echo "v2_dst FAIL nrun 1 $m seed $s merge every $k rc=$rc: $last"; fail=1 ;;
+            esac
+            s=$((s + 1))
+        done
+    done
+done
+o=1
+while [ $o -le 64 ]; do
+    out=$(run env TL_V2_NRUN=1 TL_V2_NRUN_CHECK=1 "$T/v2_dst" C 1 40 2 $((o % 2)) 0 1 0 0 0 0 0 $((1 + (o + 1) % 3)) $o 2>&1); rc=$?
+    last=$(echo "$out" | tail -n 1)
+    nr=$((nr + 1))
+    case "$last" in
+        *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL nrun 1 op $o rc=$rc: $last"; fail=1; } ;;
+        *) echo "v2_dst FAIL nrun 1 op $o rc=$rc: $last"; fail=1 ;;
+    esac
+    o=$((o + 1))
+done
+echo "v2_dst nrun runs=$nr"
+# the owner run's canary (TL_V2NR_CAN=4, mode G): one old position's
+# Replace dropped (the index's checks or the state comparison)
+for c in 4; do
+    s=1; caught=0; code=0
+    while [ $s -le 40 ] && [ $caught = 0 ]; do
+        out=$(run env TL_V2_NRUN=1 TL_V2NR_CAN=$c "$T/v2_dst" G $s 120 2 0 2>&1); rc=$?
+        last=$(echo "$out" | tail -n 1)
+        if [ $c = 1 ]; then
+            na=$(echo "$out" | sed -n 's/^v2_dst nrun .* srca=\([0-9]*\) fb=\([0-9]*\).*/\1 \2/p')
+            case "$last" in *" fail=0") [ "$(echo "$na" | cut -d' ' -f1)" = 0 ] && [ "$(echo "$na" | cut -d' ' -f2)" -gt 0 ] && caught=$s ;; esac
+        else
+            case "$last" in *" fail=0") [ $rc -eq 0 ] || { caught=$s; code=$rc; } ;; *) caught=$s; code=$rc ;; esac
+        fi
+        s=$((s + 1))
+    done
+    if [ $caught = 0 ]; then echo "v2_dst nrun canary $c NOT caught in 40 seeds"; fail=1
+    elif [ $c = 2 ] && [ $code != 94 ]; then echo "v2_dst nrun canary 2 caught (seed $caught) with exit $code, not 94"; fail=1
+    else echo "v2_dst nrun canary $c caught (seed $caught, exit $code)"; fi
+done
 # 45: given-roots merges make and deepen no trie (simdisk: in-line merges;
 # 46 and 47, the adoption's loads, run in tests/store/v2_kill.sh)
 for c in 1 2 3 4 11 12 13 14 17 18 20 22 40 41 42 44 45 60 61; do

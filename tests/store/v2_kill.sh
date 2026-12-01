@@ -244,5 +244,59 @@ for c in 41 45 46 47; do
     done
     if [ $caught = 0 ]; then echo "v2_kill canary $c NOT caught in 12 seeds"; fail=1; else echo "v2_kill canary $c caught (seed $caught)"; fi
 done
+# The owner run on a file (store/v2.tl v2nr_, TL_V2_NRUN=1: forked merges
+# rewrite the run owner's pages whole and packed): mode K killed (SIGKILL)
+# KILLS / 2 times during those merges and reopened at the last ack or the
+# one after; then D, G and H with every page written decoded back
+# (TL_V2_NRUN_CHECK=1).
+rm -rf "$T/n"; mkdir -p "$T/n"
+acked=0
+TL_V2_NRUN=1 "$T/v2k" K $SEED $BLOCKS 2 1 "$T/n/state.v2" 1 1 > /dev/null 2>&1
+k=1
+while [ $k -le $((KILLS / 2)) ]; do
+    TL_V2_NRUN=1 TL_V2_NRUN_CHECK=1 "$T/v2k" K $SEED $BLOCKS 2 1 "$T/n/state.v2" > "$T/out.n$k" 2>&1 &
+    pid=$!
+    ms=$(( (k * 7919 + SEED * 104729) % 600 + 50 ))
+    sleep "0.$(printf '%03d' $ms)"
+    kill -9 $pid 2>/dev/null
+    wait $pid 2>/dev/null
+    first=$(head -n 1 "$T/out.n$k")
+    case "$first" in
+        "open "*" ok")
+            got=$(echo "$first" | cut -d' ' -f2)
+            if [ "$got" -lt "$acked" ] || [ "$got" -gt $((acked + 1)) ]; then
+                echo "v2_kill FAIL nrun kill $k: opened at $got, last ack $acked"; fail=1
+            fi
+            acked=$got ;;
+        "") ;;
+        *) echo "v2_kill FAIL nrun kill $k: $first"; fail=1 ;;
+    esac
+    last=$(grep '^ack ' "$T/out.n$k" | tail -n 1 | cut -d' ' -f2)
+    [ -n "$last" ] && acked=$last
+    k=$((k + 1))
+done
+out=$(TL_V2_NRUN=1 TL_V2_NRUN_CHECK=1 "$T/v2k" K $SEED $BLOCKS 2 1 "$T/n/state.v2" 2>&1); rc=$?
+first=$(echo "$out" | head -n 1)
+case "$first" in "open "*" ok") ;; *) echo "v2_kill FAIL nrun last open: $first"; fail=1 ;; esac
+if [ "$rc" -ne 0 ] || [ "$(echo "$out" | tail -n 1)" != done ]; then echo "v2_kill FAIL nrun last run rc=$rc: $(echo "$out" | tail -n 1)"; fail=1; fi
+echo "v2_kill nrun kills=$((KILLS / 2)) last_ack=$acked $(echo "$out" | grep '^v2_dst nrun' | cut -d' ' -f3-)"
+nr=0
+for n in 1; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        for m in D G H; do
+            rm -f "$T/f.v2" "$T/f.v2.wal"
+            out=$(env TL_V2_NRUN=$n TL_V2_NRUN_CHECK=1 "$T/v2k" $m $s 150 2 $((s % 2)) 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
+            last=$(echo "$out" | tail -n 1)
+            nr=$((nr + 1))
+            case "$last" in
+                *" fail=0") [ $rc -eq 0 ] || { echo "v2_kill FAIL nrun $n $m seed $s rc=$rc: $last"; fail=1; } ;;
+                *) echo "v2_kill FAIL nrun $n $m seed $s rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+            esac
+        done
+        s=$((s + 1))
+    done
+done
+echo "v2_kill file nrun runs=$nr"
 [ $fail -eq 0 ] && echo "v2_kill PASS"
 exit $fail

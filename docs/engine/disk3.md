@@ -1250,6 +1250,38 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   process idle (no split prefetch) the banks were published for 3 of ~62 adoptions (skip=59); with the
   knob 62 were published, none skipped, 56 installed by the validator, runs alike; busy alike too; canary
   TL_V2SX_CAN=3 (the mempool process installs banks all the same) caught by the miss check.
+- **The Nonce owner's run** (TL_V2_NRUN, default 0; store/v2.tl `v2nr_`, store/v2_merge.tl
+  `v2nr_open`, `v2nr_adopt`). The Nonce precompile's storage is one FS run that every merge dirties whole
+  (ring replaces, seen inserts and deletes over hashed keys), so today's per-page rewrite reads and writes
+  each of its pages every merge and never coalesces neighbours. With TL_V2_NRUN=1 the store's open names
+  the precompile's hashed owner (state_disk3.tl, beside `v2w_config`), and a commit or merge that has
+  staged slots for it and does not wipe it rewrites the run in one pass (`v2_rewrite_run`): its
+  pages streamed in index order (`v2_pget`), each decoded and merged with the sorted staged slots,
+  the records cut into full pages at strict fences, every old position replaced in order with the new
+  pages under the position being consumed (the wiped path's op pattern spread across positions), so no
+  more than a page of records is held (V2_MRCAP never binds). When the batch holds fewer staged slots than the
+  run has pages, a page no staged slot reaches is kept as it is, so a merge that touches a few pages of
+  a big run rewrites only those; with a slot a page or more (a busy owner) every page is cut again, which
+  also packs the split pages an import or the old path left. Pages, the index, the WAL, the superblock,
+  the roots and every reader stay as they were; only how the same sorted records are cut into pages
+  changes. With TL_D3X_LOG=1 each adopted merge's X mstat line (below) ends with nr_ fields, and an
+  in-line merge, which has no adoption, prints that line with k=0, the counters' words 0 and its nr_
+  fields: the run's rewrites, old positions, source pages read from the device and from the page cache, pages and records
+  written, fill (permille of 4,048 bytes), the rewrite's, the FS rewrite's and the whole merge's ms
+  (the resident buffers' fields read 0 until TL_V2_NRUN=2).
+
+  | Switch | Default | What |
+  |---|---|---|
+  | TL_V2_NRUN | 0 | 1: the Nonce owner's run rewritten whole and packed |
+  | TL_V2_NRUN_CHECK | 0 | 1: every page the run rewrite writes decoded back and compared with its records (a difference is corruption, exit 94) |
+  | TL_V2NR_CAN | 0 | tests: 4 one old position's Replace dropped |
+
+  Tests: tests/store/v2_dst.sh, v2g.sh and v2_kill.sh run their drivers at TL_V2_NRUN=1 (the run owner:
+  the driver's owner with the most slots), canary 4 caught by the index checks or the state comparison;
+  tests/node/state_disk3/run.sh `nrun_runs` (NRUN_ONLY=1) runs the nonce workload in-line and under the
+  stager, destroys too, at 0 and 1 with merges every block and every 32, TL_V2_RECHECK=1 and
+  TL_D3H_CHECK=1: every G/E/R/C line as full mode's and the precompile's db state alike across the arms,
+  and arm 1 killed and reopened. Not yet measured on a bench box: off until an A/B.
 - **Memory line**: every TL_D3_MEM idle passes between blocks (default 64; 0 none) "state_disk3 mem:
   r3 MiB s max m table MiB t budget MiB b ring MiB r freed MiB f pinned p skipped k": r3's workers'
   trie nodes in use (r3_wstat 7, 128 bytes a unit) summed and the largest worker's, the record table's
@@ -1284,7 +1316,8 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   all_ns= all_bg= all_br= m_pr= m_ph= m_pw= m_wb= m_ns=": nonce_ the Nonce precompile's storage, all_ every owner,
   over the merge's FS rewrite (staged slots, FS pages read from the device and hit in the page cache, pages
   written and their bytes, ns; ow owners rewritten) and its storage tries' dirty buckets (bg given a bucket record,
-  br rebuilt), m_ the whole child (root, FA, TT, index and meta pages too).
+  br rebuilt), m_ the whole child (root, FA, TT, index and meta pages too); with TL_V2_NRUN the Nonce owner's
+  run's nr_ fields follow on the same line (above).
 - **TL_D3X_SETTLE=stream** (A1; default merge). A restart under the stager forks the new workers over the pages as
   they are, at generation G, instead of merging every layer first (`d3x_r3_settle`, 5.3-8.4 s in box runs): the
   stager publishes G (D3X_R3G), forks, answers P = q, and takes no entry and adopts nothing until the validator
