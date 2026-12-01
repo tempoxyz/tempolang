@@ -15,8 +15,10 @@
   * 64-bit operand size (REX.W) for ALU, mov, inc and dec; push and pop are
     64-bit; the two 32-bit forms tl0c uses, mov r32, imm32 (B8+r) and
     movzx r32, r8 (0F B6, register source), zero the upper half;
-  * ModRM: a register, [base], [base + disp8] or [base + disp32] (no index
-    register, no RIP-relative address);
+  * ModRM: a register, [base], [base + disp8] or [base + disp32], with a
+    SIB index register scaled by 1, 2, 4 or 8 (rax .. rdi but rsp: no
+    REX.X), no RIP-relative address;
+  * bswap r64 reverses the register's eight bytes;
   * add, or, and, sub, xor and cmp set CF, ZF, SF and OF; inc and dec leave
     CF alone; setcc writes a register's low byte;
   * shl, shr and sar (C1 /4, /5, /7 by imm8, D1 by 1, D3 by cl) mask the
@@ -73,6 +75,8 @@ def MState.set (s : MState) (r : Reg) (v : Word) : MState :=
 inductive Operand where
   | reg (r : Reg)
   | mem (base : Reg) (disp : Word)
+  /-- [base + idx * 2^sh + disp] (a SIB byte with an index register) -/
+  | memx (base idx : Reg) (sh : Nat) (disp : Word)
   deriving DecidableEq, Repr
 
 inductive AluOp where
@@ -108,6 +112,8 @@ inductive Insn where
   | setcc (c : Cond) (r : Reg)
   /-- movzx r32, r8: the low byte of src, zero-extended -/
   | movzx8 (r : Reg) (src : Reg)
+  /-- bswap r64: the eight bytes of r reversed -/
+  | bswap (r : Reg)
   | jcc (c : Cond) (rel : Int)
   | jmp (rel : Int)
   | call (rel : Int)
@@ -151,12 +157,17 @@ def modrm (bs : List Nat) (i : Nat) (rexR rexB : Nat) : Option (Nat × Operand �
     if 256 ≤ m then none
     else if md = 3 then some (reg, .reg (toReg (rm + 8 * rexB)), 1)
     else if rm = 4 then
-      -- SIB: only no index (index 100, no REX.X), and no disp32-only form
+      -- SIB: an index register of 0 .. 7 but rsp (no REX.X), or none (100);
+      -- no disp32-only form
       match bs[i + 1]? with
       | none => none
       | some sib =>
-        if 256 ≤ sib ∨ (sib / 8) % 8 ≠ 4 ∨ (md = 0 ∧ sib % 8 = 5) then none
-        else (dispOp bs md (sib % 8 + 8 * rexB) (i + 2) i).map fun (o, n) => (reg, o, n)
+        if 256 ≤ sib ∨ (md = 0 ∧ sib % 8 = 5) then none
+        else (dispOp bs md (sib % 8 + 8 * rexB) (i + 2) i).map fun (o, n) =>
+          if (sib / 8) % 8 = 4 then (reg, o, n)
+          else match o with
+            | .mem b d => (reg, .memx b (toReg ((sib / 8) % 8)) (sib / 64) d, n)
+            | o => (reg, o, n)
     else if md = 0 ∧ rm = 5 then none
     else (dispOp bs md (rm + 8 * rexB) (i + 1) i).map fun (o, n) => (reg, o, n)
 
@@ -246,6 +257,7 @@ def decodeOp (bs : List Nat) (rex j : Nat) : Option (Insn × Nat) := do
   if op = 0x0f then do
     let op2 ← bs[j + 1]?
     if rex = 0 ∧ op2 = 0x0b then return (.ud2, 2)
+    if w = 1 ∧ 0xc8 ≤ op2 ∧ op2 < 0xd0 then return (.bswap (toReg (op2 - 0xc8 + 8 * rB)), 2)
     if rex = 0 ∧ 0x80 ≤ op2 ∧ op2 < 0x90 then do
       let c ← condOf (op2 - 0x80)
       let v ← leN bs (j + 2) 4
@@ -256,12 +268,12 @@ def decodeOp (bs : List Nat) (rex j : Nat) : Option (Insn × Nat) := do
       match rm with
       -- without REX, registers 4 .. 7 of a byte operand are ah .. bh: refused
       | .reg r => if rex = 0 ∧ 4 ≤ r.val then none else return (.setcc c r, 2 + n)
-      | .mem _ _ => none
+      | _ => none
     if w = 0 ∧ op2 = 0xb6 then do
       let (reg, rm, n) ← modrm bs (j + 2) rR rB
       match rm with
       | .reg r => if rex = 0 ∧ 4 ≤ r.val then none else return (.movzx8 (toReg reg) r, 2 + n)
-      | .mem _ _ => none
+      | _ => none
     none
   none
 
@@ -311,14 +323,20 @@ def fetch (c : Code) (pc : Nat) : Option (Insn × Nat) := c.lookup pc
 
 def ea (s : MState) (base : Reg) (disp : Word) : Nat := (s.regs base + disp).toNat
 
+/-- The address [base + idx * 2^sh + disp], mod 2^64. -/
+def eax (s : MState) (base idx : Reg) (sh : Nat) (disp : Word) : Nat :=
+  (s.regs base + s.regs idx * BitVec.ofNat 64 (2 ^ sh) + disp).toNat
+
 def readOp (s : MState) : Operand → Word
   | .reg r => s.regs r
   | .mem b d => s.mem.read64 (ea s b d)
+  | .memx b x sh d => s.mem.read64 (eax s b x sh d)
 
 def writeOp (s : MState) (o : Operand) (v : Word) : MState :=
   match o with
   | .reg r => s.set r v
   | .mem b d => { s with mem := s.mem.write64 (ea s b d) v }
+  | .memx b x sh d => { s with mem := s.mem.write64 (eax s b x sh d) v }
 
 def msb (v : Word) : Bool := decide (2 ^ 63 ≤ v.toNat)
 
@@ -371,6 +389,15 @@ def shiftStep (op : ShiftOp) (rm : Operand) (cnt : Nat) (s : MState) : MState :=
       else shiftOF op a c
     writeOp { s with cf := cf, zf := decide (r = 0), sf := msb r, of := of } rm r
 
+/-- BSWAP's result (SDM: DEST[7:0] ← TEMP[63:56], DEST[15:8] ← TEMP[55:48],
+..., DEST[63:56] ← TEMP[7:0]; ++ puts its left operand in the high bits). -/
+def bswapR (v : Word) : Word :=
+  v.extractLsb' 0 8 ++ v.extractLsb' 8 8 ++ v.extractLsb' 16 8 ++ v.extractLsb' 24 8 ++
+  v.extractLsb' 32 8 ++ v.extractLsb' 40 8 ++ v.extractLsb' 48 8 ++ v.extractLsb' 56 8
+
+/-- The processor's byte swap is tl0's bswap. -/
+theorem bswapR_eq (v : Word) : bswapR v = bswap64 v := rfl
+
 def push64 (s : MState) (v : Word) : MState :=
   let sp := s.regs rsp - 8
   { (s.set rsp sp) with mem := s.mem.write64 sp.toNat v }
@@ -410,6 +437,7 @@ def step (i : Insn) (next : Nat) (s0 : MState) : Option MState :=
     some (writeOp { s with zf := decide (r = 0), sf := msb r, of := decide (a.toNat = 2 ^ 63) } rm r)
   | .setcc c r => some (s.set r ((s.regs r &&& ~~~(0xff : Word)) ||| bool (cond s c)))
   | .movzx8 r src => some (s.set r (s.regs src &&& 0xff))
+  | .bswap r => some (s.set r (bswapR (s.regs r)))
   | .jcc c rel => some (if cond s c then { s with rip := jumpTo next rel } else s)
   | .jmp rel => some { s with rip := jumpTo next rel }
   | .call rel => some { push64 s (BitVec.ofNat 64 next) with rip := jumpTo next rel }

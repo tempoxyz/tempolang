@@ -119,3 +119,15 @@ import Tl0
 #print axioms Tl0.X86.Cmp.run
 #print axioms Tl0.X86.Cmp.refines
 #print axioms Tl0.X86.Cmp.decode_eq
+#print axioms Tl0.X86.Proof.w_ld.src
+#print axioms Tl0.X86.Proof.w_ld.run
+#print axioms Tl0.X86.Proof.w_ld.decode_eq
+#print axioms Tl0.X86.Proof.w_ld.refines
+#print axioms Tl0.X86.Proof.w_st.src
+#print axioms Tl0.X86.Proof.w_st.run
+#print axioms Tl0.X86.Proof.w_st.decode_eq
+#print axioms Tl0.X86.Proof.w_st.refines
+#print axioms Tl0.X86.Proof.w_bswap.src
+#print axioms Tl0.X86.Proof.w_bswap.run
+#print axioms Tl0.X86.Proof.w_bswap.decode_eq
+#print axioms Tl0.X86.Proof.w_bswap.refines

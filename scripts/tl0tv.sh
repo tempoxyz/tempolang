@@ -29,7 +29,8 @@
 # source slice (NAME's definition), of the code bytes and of $TL0C. One
 # segment: a call leaves it (the callee's code is not in the statement), so
 # only a leaf's statement can be proved. Exit 1 when NAME is not validated
-# or its contract is other than constant @span lengths.
+# or its contract is other than constant @span lengths and a @pre of
+# PARAM OP NUMBER conjuncts.
 #
 # Prints tl0tv's line per function ("tl0tv: NAME ok (...)", "tl0tv: NAME
 # FAIL counterexample ...", "tl0tv: NAME unknown (...)", "tl0tv: NAME out of
@@ -98,7 +99,21 @@ if [ "${1:-}" = --lean ]; then
     hdr=$(printf '%s\n' "$src" | grep -m 1 "fn $ln(")
     params=$(printf '%s\n' "$hdr" | sed "s/.*fn $ln(\([^)]*\)).*/\1/" | tr ',' '\n' | sed 's/:.*//; s/ //g' | grep .)
     np=$(printf '%s\n' "$params" | grep -c .)
-    case $hdr in *@pre*) echo "tl0tv --lean: $ln has a @pre (not stated yet)"; exit 1 ;; esac
+    # a @pre of conjuncts PARAM OP NUMBER (OP <, <=, >, >=, ==) is stated next to
+    # the spans as a condition on the argument's value; any other @pre is refused
+    pl=""
+    case $hdr in *@pre*)
+        pre=$(printf '%s\n' "$hdr" | sed -n 's/.*@pre(\([^()]*\)) .*fn .*/\1/p')
+        [ -n "$pre" ] || { echo "tl0tv --lean: $ln: a @pre other than PARAM OP NUMBER conjuncts"; exit 1; }
+        for c in $(printf '%s\n' "$pre" | sed 's/&&/\n/g' | tr -d ' '); do
+            set -- $(printf '%s\n' "$c" | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)\(<=\|>=\|==\|<\|>\)\([0-9][0-9]*\)$/\1 \2 \3/p')
+            [ $# = 3 ] || { echo "tl0tv --lean: $ln: @pre conjunct $c is not PARAM OP NUMBER"; exit 1; }
+            k=$(printf '%s\n' "$params" | grep -nx "$1" | cut -d: -f1)
+            [ -n "$k" ] || { echo "tl0tv --lean: $ln: @pre on $1, not a parameter"; exit 1; }
+            case $2 in "<=") o="≤" ;; ">=") o="≥" ;; "==") o="=" ;; *) o=$2 ;; esac
+            pl="$pl ∧ (vs.getD $((k - 1)) 0).toNat $o $3"
+        done ;;
+    esac
     spans=$(printf '%s\n' "$hdr" | sed -n 's/.*@span(\([^)]*\)).*/\1/p' | tr -d ' ' | tr ',' ' ')
     sl=""
     set -- $spans
@@ -146,10 +161,21 @@ if [ "${1:-}" = --lean ]; then
         echo "/-- Where tl0c's traps jump (rt.tl's ud2). -/"
         echo "def trap : Nat := $trap"
         echo ""
-        echo "/-- The obligation: in a program environment E holding $ln, its code"
-        echo "refines its semantics under @span, with a frame of $K bytes. -/"
-        echo "def obligation (E : Env) : Prop :="
-        echo "  Refines E \"$ln\" [seg] (spanPre E $np [$sl]) $K maxDepth"
+        if [ -n "$pl" ]; then
+            echo "/-- $ln's contract: its @span and its @pre. -/"
+            echo "def pre (E : Env) (s : State) (vs : List Word) : Prop :="
+            echo "  spanPre E $np [$sl] s vs$pl"
+            echo ""
+            echo "/-- The obligation: in a program environment E holding $ln, its code"
+            echo "refines its semantics under @span and @pre, with a frame of $K bytes. -/"
+            echo "def obligation (E : Env) : Prop :="
+            echo "  Refines E \"$ln\" [seg] (pre E) $K maxDepth"
+        else
+            echo "/-- The obligation: in a program environment E holding $ln, its code"
+            echo "refines its semantics under @span, with a frame of $K bytes. -/"
+            echo "def obligation (E : Env) : Prop :="
+            echo "  Refines E \"$ln\" [seg] (spanPre E $np [$sl]) $K maxDepth"
+        fi
         echo ""
         echo "end Tl0.X86.Gen.$ns"
     } > "$outf"
