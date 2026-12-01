@@ -1,0 +1,13 @@
+# xe_topo.tl xn_stop posted the shard pool's stop command whatever the pool
+# was doing: over a block L had posted and not joined, a shard that had not
+# begun that block read the stop's generation in its place and halted
+# (xn_epoch_begin, XN_HALT). The fix refuses the stop (1, nothing stopped)
+# while a posted block is not joined (xn_jgen); the edit drops the refusal,
+# and tests/conc's xn_pool_stop_nojoin (L stops right after posting its
+# last block) fails check 7.
+class=out-of-order-state
+fix="fix(xe): xn_stop refuses while a posted pool block is not joined"
+file=xe/xe_topo.tl
+edit='s/    if xn_kn\[XnRole.Shard\] > 0 && xn_jgen != xn_pgen \{\n        return 1;\n    \}\n//'
+test='sh tests/conc/run.sh xn_pool_stop_nojoin'
+want='mc: error assert harness:0 p0 chek 7 '

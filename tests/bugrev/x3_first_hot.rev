@@ -1,0 +1,18 @@
+# xe_x3.tl x3_hot checked xe_mode before calling xe_init, and nothing else
+# reads TL_XE before a validator's first import (xe_block_begin), so a
+# validator process's first proposal saw xe_mode 0 and ran every
+# transaction on the general path: a restarted TL_XE=3 validator's first
+# block of 2,400 transactions had x3_hot=0 and x3_why=- (no candidate looked
+# at). The fix calls xe_init first; the edit puts the check back ahead of
+# it, and tests/node/pipe_devnet's step 4 (SIGKILL and restart, xe over
+# disk3 with TL_XE=3) fails "skipped the hot segment" on the restarted
+# process's first proposal with transactions. Its own ports (it runs
+# alongside other cases), its work dir and validator cache inside the copy,
+# and the copy made a git tree first (pipe_devnet keys its builds by git's
+# view of src-tl, seed and the build scripts).
+class=out-of-order-state
+fix="fix(xe): the first proposal runs its hot segment"
+file=xe/xe_x3.tl
+edit='s/    xe_init\(\);[^\n]*\n    if xe_mode != 3 \{\n        return 0;\n    \}\n    x3_init\(\);/    if xe_mode != 3 {\n        return 0;\n    }\n    xe_init();\n    x3_init();/'
+test='git init -q && git add src-tl seed scripts/node-devnet scripts/harness && git -c user.name=bugrev -c user.email=bugrev@localhost commit -qm tree && W=$PWD/pd CACHE=$PWD/pdcache VPORT=8260 FPORT=8360 VRPC=18260 FRPC=18360 XPORT=18960 XRPC=18961 VAL_STATE=xe_d3 VAL_ENV="TL_XE=3 TL_XE_SRC=0 TL_V3_PF=4 TL_D3H_CHECK=1 TL_V3_RT_MIB=32 TL_D3H_WAIT=1" STEPS=4 bash tests/node/pipe_devnet/run.sh'
+want='skipped the hot segment'
