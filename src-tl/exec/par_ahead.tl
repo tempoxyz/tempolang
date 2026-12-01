@@ -1569,7 +1569,7 @@ fn pax_lg_destroy(a20: u64) -> u64 {
     cr_self(CR_WSLOT + w);
     pax_wl = 0;
     exec_par_keep(1);            // a record's writes go to this worker's state as it runs
-    st_hlazy = 1;                // no root here: new slot records keep unhashed trie keys (store/mpt.tl st_hslot)
+    st_hlazy = StHashKey.Lazy;                // no root here: new slot records keep unhashed trie keys (store/mpt.tl st_hslot)
     let g = g0;
     while 1 == 1 fuel 18446744073709551615 {
         n_out = 0;
