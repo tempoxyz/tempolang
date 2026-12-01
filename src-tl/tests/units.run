@@ -138,6 +138,8 @@ build0 < tests/session/ok_ghost_token.tl
 !1 build0 < tests/machine/reject_loop_fixpoint.tl => tests/machine/reject_loop_fixpoint.out
 !1 build0 < tests/machine/reject_loop_store.tl => tests/machine/reject_loop_store.out
 !1 build0 < tests/machine/reject_no_zero.tl => tests/machine/reject_no_zero.out
+!1 build0 < tests/machine/reject_ordered_narrow.tl => tests/machine/reject_ordered_narrow.out
+!1 build0 < tests/machine/reject_ordered_values.tl => tests/machine/reject_ordered_values.out
 !1 build0 < tests/machine/reject_pass.tl => tests/machine/reject_pass.out
 !1 build0 < tests/machine/reject_slot_alias.tl => tests/machine/reject_slot_alias.out
 !1 build0 < tests/machine/reject_stale.tl => tests/machine/reject_stale.out
@@ -149,6 +151,7 @@ build0 < tests/session/ok_ghost_token.tl
 !1 build0 < tests/machine/reject_store_param.tl => tests/machine/reject_store_param.out
 !1 build0 < tests/machine/reject_store_param_other.tl => tests/machine/reject_store_param_other.out
 !1 build0 < tests/machine/reject_test_edge.tl => tests/machine/reject_test_edge.out
+!1 build0 < tests/machine/reject_unordered_compare.tl => tests/machine/reject_unordered_compare.out
 !1 build0 < tests/machine/reject_unknown_state.tl => tests/machine/reject_unknown_state.out
 build0 < tests/machine/ok_bytes_flag.tl
 build0 < tests/machine/ok_bytes_machine.tl
@@ -159,6 +162,7 @@ build0 < tests/machine/ok_hook_nostore.tl
 build0 < tests/machine/ok_lend_pure.tl
 build0 < tests/machine/ok_local.tl
 build0 < tests/machine/ok_loop_break.tl
+build0 < tests/machine/ok_ordered.tl
 build0 < tests/machine/ok_set_once.tl
 build0 < tests/machine/ok_set_once_flag.tl
 build0 < tests/machine/ok_slots.tl
