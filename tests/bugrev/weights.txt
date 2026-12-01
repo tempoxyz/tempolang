@@ -216,3 +216,4 @@ xe_mode_unknown 55
 xsg_dead_stage 5
 xsg_drop_marks 5
 xn_stop_unjoined 5
+xe_sel_expired 60

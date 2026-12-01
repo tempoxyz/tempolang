@@ -14,7 +14,10 @@
 //                  order, up to the block's cap (the build deadline over
 //                  the measured cost a transaction, as pr_select's cap;
 //                  gas limits up to PR_GAS_OVER blocks' worth; the block's
-//                  byte budget); it reads only the records' gas and length
+//                  byte budget); it reads only the records' gas and length,
+//                  and their valid_before: a ref whose valid_before passed
+//                  at the block's timestamp (the import's rule) is dropped
+//                  there (xpp_vb), never struck in execution
 //   xe_exec_run    execution: the seam where SCHED's kernel plugs in. v0:
 //                  today's build-mode execution (node/import.tl
 //                  imp_execute) of the block assembled from the kept raw
@@ -126,6 +129,7 @@ var xpp_l_sn: u64;                   // its transactions, raw bytes (each + 4), 
 var xpp_l_sb: u64;
 var xpp_l_budget: u64;
 var xpp_l_scap: u64;
+var xpp_l_exp: u64;                  // refs the selection dropped: valid_before passed (xpp_vb)
 // totals
 var xpp_n_prop: u64;
 var xpp_n_struck: u64;
@@ -133,6 +137,7 @@ var xpp_n_cut: u64;
 var xpp_n_slow: u64;
 var xpp_n_xfail: u64;
 var xpp_n_dead: u64;                 // refs back to the queue from blocks never finalized
+var xpp_n_exp: u64;                  // refs the selection dropped, expired
 
 // sealed blocks waiting for finalization
 var xfn_on: [u64; XFN_N];
@@ -582,8 +587,56 @@ fn xpp_multi_on() -> u64 {
     return 0;
 }
 
+// The valid_before of ref r's record x (0 none): the record's own (the
+// front end's hot records, xe_fe.tl xfe_t76), else a 0x76's field 8 from
+// its raw bytes (the general records the v0 feed and xin_mfeed write
+// hold only its gas, xsv_v0_gas), 0 when they do not read.
+fn xpp_vb(r: u64, x: u64) -> u64 {
+    let vb = load64(x + XR_VB);
+    if vb != 0 || (xr_flags(x) & XR_F_HOT) != 0 {
+        return vb;
+    }
+    let n = xr_raw_len(x);
+    if n < 2 {
+        return 0;
+    }
+    let p = xe_src_raw(r, n);
+    if load8(p) != 0x76 || xsv_v0_item(p + 1, n - 1) == 0 || load8(p + 1) < 0xc0 {
+        return 0;
+    }
+    let o = wadd(1, xsv_v0_hl);
+    let i = 0;
+    while i < 8 fuel 8 {
+        if o >= n || xsv_v0_item(p + o, n - o) == 0 {
+            return 0;
+        }
+        o = wadd(o, wadd(xsv_v0_hl, xsv_v0_pl));
+        i = i + 1;
+    }
+    if o >= n || xsv_v0_item(p + o, n - o) == 0 || load8(p + o) >= 0xc0 || xsv_v0_pl > 8 {
+        return 0;
+    }
+    if xsv_v0_hl == 0 {
+        return load8(p + o);
+    }
+    let q = wadd(o, xsv_v0_hl);
+    let l = xsv_v0_pl;
+    let v = 0;
+    let j = 0;
+    while j < l && q < n fuel 8 {
+        v = (v << 8) | load8(p + q);
+        q = q + 1;
+        j = j + 1;
+    }
+    return v;
+}
+
 // Selection: refs popped from the ready queue into xpp_refs (xpp_n), up to
-// the cap. Never fails (an empty block is a block).
+// the cap. Never fails (an empty block is a block). A ref whose
+// valid_before passed at the block's timestamp (vb <= ts_ms / 1000, the
+// import's rule: handler.tl hd_aa, xe_kern.tl's InvTime) is dropped as
+// one past XSV_TRIES is (xe_src_drop: its mempool entry too) and counted
+// in xpp_l_exp, so no block strikes it and executes again.
 @budget(stage=xe_select, us_tx=0.3, ratchet=5.0, field=P.merge_us, per=P.t)
 fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     let t0 = imp_now_us();
@@ -623,7 +676,9 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     let multi = xpp_multi_on();
     let nh = 0;
     let c = 0;
+    let ts: u64 = ts_ms / 1000;
     xpp_l_gone = 0;
+    xpp_l_exp = 0;
     if multi == 1 {
         pr_bid = wadd(pr_bid, 1);    // mh_held walks the parent's unfinalized chain once for this selection
     }
@@ -660,6 +715,12 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
             }
         }
         let x = xe_src_rec(r);
+        let vb = xpp_vb(r, x);
+        if vb != 0 && vb <= ts {
+            xe_src_drop(r);
+            xpp_l_exp = wadd(xpp_l_exp, 1);
+            continue;
+        }
         sum = wadd(sum, load64(x + XR_GAS));
         bytes = wadd(bytes, wadd(xr_raw_len(x), 4));
         n = n + 1;
@@ -689,6 +750,7 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
         xpp_l_scap = PR_MAXTX;
     }
     xpp_n_gone = wadd(xpp_n_gone, xpp_l_gone);
+    xpp_n_exp = wadd(xpp_n_exp, xpp_l_exp);
     xpp_n_held = wadd(xpp_n_held, nh);
     xpp_n = n;
     xpp_l_sel = wsub(imp_now_us(), t0);

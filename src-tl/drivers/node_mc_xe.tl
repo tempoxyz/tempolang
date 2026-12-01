@@ -56,6 +56,7 @@ var xpp_l_sb: u64;
 var xpp_l_budget: u64;
 var xpp_l_scap: u64;
 var xpp_l_gone: u64;
+var xpp_l_exp: u64;
 var xpp_l_held: u64;
 var xpp_n_slow: u64;
 var xpp_n_fnote: u64;

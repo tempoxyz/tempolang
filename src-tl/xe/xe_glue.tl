@@ -62,6 +62,7 @@ var xgg_k16: [u8; 8] = "slow";
 var xgg_k17: [u8; 8] = "old";
 var xgg_k25: [u8; 8] = "bigraw";
 var xgg_k26: [u8; 8] = "unprop";
+var xgg_k27: [u8; 8] = "exp";
 var xg_n_old: u64;
 
 
@@ -249,6 +250,7 @@ var xgg_k22: [u8; 8] = "fhx";
         vg_kv(bufaddr(xgg_k18), 8, xgg_n_full);
     }
     vg_kv(bufaddr(xgg_k23), 8, xpp_l_stop);
+    vg_kv(bufaddr(xgg_k27), 8, xpp_l_exp);   // dropped at selection: valid_before passed
     // transactions over their source's cell (xe_src.tl's big store): the
     // raws stored so far, and any never proposable (an alert: 0 unless
     // something is wrong), only once there are some

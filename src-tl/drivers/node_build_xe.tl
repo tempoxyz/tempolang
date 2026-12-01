@@ -10,8 +10,9 @@
 //   verified as a peer's) xpipe_dead= (refs of blocks never finalized, queued
 //   again) xpipe_big= (left to the mempool: over a raw cell) xpipe_snd=
 //   (senders fed) xpipe_rx= (blocks executed more than once: a struck
-//   transaction, xe_pipe.tl xe_exec_run's rounds)
-var nbx_w: [u8; 128] = "xpipe xpipe_in xpipe_fin xpipe_drop xpipe_struck xpipe_cut xpipe_slow xpipe_dead xpipe_big xpipe_snd xpipe_rx ";
+//   transaction, xe_pipe.tl xe_exec_run's rounds) xpipe_exp= (dropped at
+//   selection: valid_before passed, xe_sel_take)
+var nbx_w: [u8; 128] = "xpipe xpipe_in xpipe_fin xpipe_drop xpipe_struck xpipe_cut xpipe_slow xpipe_dead xpipe_big xpipe_snd xpipe_rx xpipe_exp ";
 var nbx_rx: u64;                   // proposals executed more than once (xpp_l_rounds > 1)
 
 // TL_NB_SEENK=<k> (a test knob: tests/node/xe_x3's gsn input): after the
@@ -72,6 +73,7 @@ fn nb_prop_summary() -> u64 {
     nbx_kw(8, xsv_n_big);
     nbx_kw(9, xsv_n_snd);
     nbx_kw(10, nbx_rx);
+    nbx_kw(11, xpp_n_exp);
     x3_result();                     // TL_XE=3 (src-tl/xe/xe_x3.tl): x3_hot= x3_gen= ...
     xfp_result();                    // footprints (src-tl/xe/xe_fp.tl): xfp_n= xfp_keys= ...
     return 0;
