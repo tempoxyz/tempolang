@@ -164,7 +164,7 @@ fn d3t_c_env() -> u64 {
 // 3: a cut to position 0 published with nothing cut, so the child copying
 // entries meets a moved ring
 fn d3t_c_park() -> u64 {
-    if d3t_ccan == 3 && d3x_on == 1 && d3x_c != 0 {
+    if d3t_ccan == 3 && d3x_on == D3xRole.Leader && d3x_c != 0 {
         d3x_cw(D3X_CUTLO, 0);
     }
     return 0;

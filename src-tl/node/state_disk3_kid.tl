@@ -490,7 +490,7 @@ fn d3c_arm(d32: u64) -> D3cArmed {
     // the slot pinned at the store's newest view: the generation and the
     // delta layers the child inherits stay until it takes its own view
     v2e_release(d3c_slot);
-    let s = v2e_reserve();
+    let s = d3c_reserve();
     d3c_slot = s;
     if s == 0 {
         d3c_refuse();
@@ -521,6 +521,13 @@ fn d3c_arm(d32: u64) -> D3cArmed {
     d3c_n_xops = wadd(d3c_n_xops, d3c_xo);
     d3c_n_xbytes = wadd(d3c_n_xbytes, d3c_xn);
     return s;
+}
+
+// The child's reader slot, reserved only after d3x_pre moved this process's
+// view on (docs/engine/disk3_states.md machine 17): the child inherits the
+// parsed index of the generation the slot pins, so its claim loads none.
+@after(d3x_pre) fn d3c_reserve() -> u64 {
+    return v2e_reserve();
 }
 
 // After the fork, in the validator: the child (pid) parked until it reads

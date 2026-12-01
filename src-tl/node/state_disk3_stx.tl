@@ -143,7 +143,19 @@ const D3X_PUB_HANDED = 1;
 // ERR set first), so a failure changes the word d3x_wait1 sleeps on (stager)
 const D3X_TBELL = 392;
 
-var d3x_on: u64;                   // 1: the stager owns the store (validator, mempool process); 2 in the stager
+// The stager role of this process (docs/engine/disk3_states.md machine 17's
+// stored part): Off (no stager: the store is this process's own), Leader
+// (the stager owns the store: the validator and the mempool process it
+// forks) or Stager (the stager itself). Set once at the open, never back
+// but by the open's reset. Whether L's view is Current or Behind stays a
+// comparison of shared counters (d3x_vadopt with v2e_adoptions(), d3x_v
+// with D3X_DONE / v3t_epoch), never a stored copy.
+machine D3xRole {
+    Off, Leader = 1, Stager = 2;
+    Off -> Leader | Stager;
+    * -> Off;
+}
+var d3x_on: D3xRole;
 // The publisher (d3x_pub): one process builds, publishes and cuts entries
 // and gives the ring's taken pages back; its ring state (d3x_alloc,
 // d3x_head, d3x_put, d3x_lim, ...) is its own. The validator holds it from
@@ -512,7 +524,7 @@ fn d3x_reclaim() -> u64 {
 }
 
 fn d3x_reclaim0() -> u64 {
-    if d3x_on != 1 || d3x_ar == 0 || d3x_res == 1 || d3x_ispub() == 0 {
+    if d3x_on != D3xRole.Leader || d3x_ar == 0 || d3x_res == 1 || d3x_ispub() == 0 {
         return 0;
     }
     // the window: D3X_POPW, or two of the last entry's size when that is
@@ -587,7 +599,7 @@ var d3x_m_gone: [u8; 8] = " gone ";
 var d3x_m_al: [u8; 8] = " alive ";
 
 fn d3x_diag() -> u64 {
-    if d3x_on != 1 || d3x_pid == 0 {
+    if d3x_on != D3xRole.Leader || d3x_pid == 0 {
         return 0;
     }
     d3_say(bufaddr(d3x_m_st), 16);
@@ -680,7 +692,7 @@ fn d3x_wait1() -> u64 {
 
 // Every published entry finalized.
 fn d3x_drain() -> u64 {
-    if d3x_on != 1 {
+    if d3x_on != D3xRole.Leader {
         return 0;
     }
     d3x_n_drain = wadd(d3x_n_drain, 1);
@@ -772,7 +784,7 @@ fn d3x_sx_ready() -> u64 {
 }
 
 fn d3x_advance() -> u64 {
-    if d3x_on != 1 {
+    if d3x_on != D3xRole.Leader {
         return 0;
     }
     let d = d3x_cr(D3X_DONE);
@@ -786,7 +798,7 @@ fn d3x_advance() -> u64 {
 
 // The view at the committed head (every entry finalized first).
 fn d3x_sync() -> u64 {
-    if d3x_on != 1 {
+    if d3x_on != D3xRole.Leader {
         return 0;
     }
     d3x_drain();
@@ -797,7 +809,7 @@ fn d3x_sync() -> u64 {
 // adoption (its pages and index changed: a merge folded the layers it
 // holds) or every 64 commits.
 fn d3x_tick() -> u64 {
-    if d3x_on != 1 {
+    if d3x_on != D3xRole.Leader {
         return 0;
     }
     d3x_check();
@@ -823,7 +835,7 @@ fn d3x_pre() -> u64 {
 }
 
 fn d3x_pre0() -> u64 {
-    if d3x_on != 1 || sd2r_behind() == 0 || d3x_sx_ready() == 0 {
+    if d3x_on != D3xRole.Leader || sd2r_behind() == 0 || d3x_sx_ready() == 0 {
         return 0;
     }
     d3x_check();
@@ -835,7 +847,7 @@ fn d3x_pre0() -> u64 {
 // A trie's depth moved since r3 started (state_disk3_r3.tl d3s_post): 1
 // when it did (r3 is not restarted: no records from now on).
 fn d3x_depth_moved() -> u64 {
-    if d3x_on != 1 {
+    if d3x_on != D3xRole.Leader {
         return 0;
     }
     if d3x_cr(D3X_LOADS) != d3x_loads0 {
@@ -887,7 +899,7 @@ fn d3x_head_block() -> u64 {
 
 // 1 in the process that publishes entries (see D3XPub), else 0.
 fn d3x_ispub() -> u64 {
-    if d3x_on != 1 || d3x_c == 0 {
+    if d3x_on != D3xRole.Leader || d3x_c == 0 {
         return 0;
     }
     let h = d3x_cr(D3X_PUBH);
@@ -927,7 +939,7 @@ fn d3x_pub_hand() -> u64 {
 // In the child forked after d3x_pub_hand: the role claimed, once. 0, or 1
 // when it was not handed off or this is the record table's owner.
 fn d3x_pub_claim() -> u64 {
-    if d3x_on != 1 || d3x_c == 0 || d3x_cr(D3X_PUBH) != D3X_PUB_HANDED || d3x_v3own() == 1 {
+    if d3x_on != D3xRole.Leader || d3x_c == 0 || d3x_cr(D3X_PUBH) != D3X_PUB_HANDED || d3x_v3own() == 1 {
         return 1;
     }
     v3t_here_set(D3X_HERE);
@@ -1418,7 +1430,7 @@ fn d3x_cut(p: D3XPub, q: u64) -> u64 {
 // out: its ops' first byte (absolute), their bytes and their count. 0, or 1
 // when x has none (no stager, or x was not built: the caller exports it).
 @span(out, 24) fn d3x_kentry(x: u64, out: u64) -> u64 {
-    if d3x_on != 1 || x >= D3_OV {
+    if d3x_on != D3xRole.Leader || x >= D3_OV {
         return 1;
     }
     let q = d3x_kq[x];
@@ -1436,7 +1448,7 @@ fn d3x_cut(p: D3XPub, q: u64) -> u64 {
 
 // At a build child's arm, before its entries are read: no cut since.
 fn d3x_kid_arm() -> u64 {
-    if d3x_on != 1 || d3x_c == 0 {
+    if d3x_on != D3xRole.Leader || d3x_c == 0 {
         return 0;
     }
     return d3x_cw(D3X_CUTLO, 18446744073709551615);
@@ -1445,7 +1457,7 @@ fn d3x_kid_arm() -> u64 {
 // The lowest position a cut moved the head back to since the last arm
 // (18446744073709551615: none; 0 with no stager).
 fn d3x_cutlo() -> u64 {
-    if d3x_on != 1 || d3x_c == 0 {
+    if d3x_on != D3xRole.Leader || d3x_c == 0 {
         return 0;
     }
     return d3x_cr(D3X_CUTLO);
@@ -1580,7 +1592,7 @@ fn d3x_pfld(pid: u64, f: u64) -> u64 {
 // zombie (or gone) the time it was seen ended; a zombie's counts are
 // final (exact=1 on its line).
 fn d3x_mwatch() -> u64 {
-    if d3x_on != 2 || d3x_mpid == 0 || d3x_mz == 1 {
+    if d3x_on != D3xRole.Stager || d3x_mpid == 0 || d3x_mz == 1 {
         return 0;
     }
     let n = d3x_pread(d3x_mpid, 0);
@@ -1668,7 +1680,7 @@ fn d3x_wall() -> u64 {
 // (v2m_stat 0 and 1 moved): an adoption reaped the watched child (its line,
 // counted), a fork starts watching the new one.
 fn d3x_mnote() -> u64 {
-    if d3x_on != 2 {
+    if d3x_on != D3xRole.Stager {
         return 0;
     }
     let now = r3s_now();
@@ -2314,7 +2326,7 @@ var d3xw_m2: [u8; 8] = " ms ";
 
 // After a finalize in the stager: a warmer for the merge it forked.
 fn d3xw_after() -> u64 {
-    if d3xw_on == 0 || d3x_on != 2 {
+    if d3xw_on == 0 || d3x_on != D3xRole.Stager {
         return 0;
     }
     let f = v2m_stat(0);
@@ -2634,7 +2646,10 @@ fn d3xw_run(ppid: u64) -> u64 {
 // The stager's loop (it never returns: it dies with the node).
 fn d3x_child(ppid: u64) -> ! {
     v2wd_pdeath(ppid);
-    d3x_on = 2;
+    // the forked child takes the stager role afresh (the harness forks it
+    // from any role; the node from Off, d3x_open)
+    d3x_on = D3xRole.Off;
+    d3x_on = D3xRole.Stager;
     v2l_set_owner(r3s_getpid());
     // the pids in r3_pid are the validator's workers, not this process's
     // children: once they exit their pids can be a child of the stager's
@@ -2688,7 +2703,7 @@ fn d3x_child(ppid: u64) -> ! {
 // and r3 roots with forked workers. The validator then reads v2 as a
 // forked reader.
 @after(d3c_open) fn d3x_open() -> u64 {
-    d3x_on = 0;
+    d3x_on = D3xRole.Off;
     if d3_env_num(bufaddr(d3x_key), 10, 0, 0) != 1 || d3s_up != 1 || d3s_inl != 0 || d3_store != 1 {
         return 0;
     }
@@ -2789,7 +2804,7 @@ fn d3x_child(ppid: u64) -> ! {
     d3x_cw(D3X_SPID, pid);
     // the store's shared regions are the stager's to write from here on
     v2l_set_owner(pid);
-    d3x_on = 1;
+    d3x_on = D3xRole.Leader;
     let vsd = 0;
     if d3_env_num(bufaddr(d3x_kxsrc), 10, 0, 0) == 1 {
         vsd = 1;
@@ -2816,7 +2831,7 @@ fn d3x_child(ppid: u64) -> ! {
 // The mempool process (node/state_disk3_rd.tl d3r_pin): epoch ev's block
 // finalized by the stager before a view of the store is taken.
 fn d3x_pin_wait(ev: u64) -> u64 {
-    if d3x_on != 1 {
+    if d3x_on != D3xRole.Leader {
         return 0;
     }
     if d3x_cr(D3X_DONE) >= ev {
@@ -2882,7 +2897,13 @@ fn d3x_miss_ok(ev: u64) -> u64 {
 // 35 xe's restarts deferred (d3s_n_xdefer).
 fn d3x_stat(i: u64) -> u64 {
     if i == 0 {
-        return d3x_on;
+        if d3x_on == D3xRole.Leader {
+            return 1;
+        }
+        if d3x_on == D3xRole.Stager {
+            return 2;
+        }
+        return 0;
     }
     if d3x_c == 0 {
         return 0;
@@ -2993,7 +3014,7 @@ fn d3x_stat(i: u64) -> u64 {
 var d3x_words: [u8; 304] = "stx built=| kpub=| fpub=| cut=| drains=| advances=| waits=| bytes=| stms=| rec=| taken=| xrest=| xcat=| unreaped=| punched=| padv=| views=| viewus=| radv=| radvus=| adopts=| adms=| admax=| adin=| merges=| mergems=| mergemax=| mergemb=| mergecpu=| settles=| settlems=| settlemax=| gapmax=| xdefer=|";
 
 fn d3x_report() -> u64 {
-    if d3x_on != 1 {
+    if d3x_on != D3xRole.Leader {
         return 0;
     }
     let k = 0;

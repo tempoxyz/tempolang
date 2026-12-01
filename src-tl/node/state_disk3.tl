@@ -688,21 +688,21 @@ fn d3_cptr(c: u64) -> u64 {
 // sd2r_*: a read that met a page freed under it runs again after an
 // advance) while the stager owns the store (node/state_disk3_stx.tl).
 @span(addr, 20, dst, 136) fn d3_v2_account(addr: u64, dst: u64) -> u64 {
-    if d3x_on == 1 {
+    if d3x_on == D3xRole.Leader {
         return sd2r_account(addr, dst);
     }
     return v2_account(addr, dst);
 }
 
 @span(addr, 20, slot, 32, out, 32) fn d3_v2_slot(addr: u64, slot: u64, out: u64) -> u64 {
-    if d3x_on == 1 {
+    if d3x_on == D3xRole.Leader {
         return sd2r_slot(addr, slot, out);
     }
     return v2_slot(addr, slot, out);
 }
 
 @span(hash, 32, dst, cap) fn d3_v2_code(hash: CodeHash, dst: u64, cap: u64) -> u64 {
-    if d3x_on == 1 {
+    if d3x_on == D3xRole.Leader {
         return sd2r_code(hash, dst, cap);
     }
     return v2_code(hash, dst, cap);
@@ -711,7 +711,7 @@ fn d3_cptr(c: u64) -> u64 {
 // The committed head's root: the store's, or with the stager the root of
 // the last block handed to it.
 @span(out32, 32) fn d3_head_root(out32: u64) -> u64 {
-    if d3x_on == 1 {
+    if d3x_on == D3xRole.Leader {
         return d3x_head_root(out32);
     }
     return v2_root(out32);
@@ -720,7 +720,7 @@ fn d3_cptr(c: u64) -> u64 {
 // The store's own root (tests' eng_root: with the stager, once it took
 // every block handed to it).
 @span(out32, 32) fn d3_store_root(out32: u64) -> u64 {
-    if d3x_on == 1 {
+    if d3x_on == D3xRole.Leader {
         return d3x_store_root(out32);
     }
     return v2_root(out32);
@@ -729,7 +729,7 @@ fn d3_cptr(c: u64) -> u64 {
 // Blocks finalized from their kept roots (tests' eng_kept_fast): v2's, or
 // the entries handed to the stager from a keep.
 fn d3_kept_fins() -> u64 {
-    if d3x_on == 1 {
+    if d3x_on == D3xRole.Leader {
         return d3x_n_kpub;
     }
     return v2u_stat(1);
@@ -910,7 +910,7 @@ fn d3_top() -> u64 {
 
 // Kept layers popped until j are left.
 fn d3_kpop_to(j: u64) -> u64 {
-    if d3x_on == 1 {
+    if d3x_on == D3xRole.Leader {
         // the stager's built entries of the popped slots cut (no v2 layer
         // holds them: node/state_disk3_stx.tl)
         if d3_nk > j && j < 64 {
@@ -1501,7 +1501,7 @@ fn d3_path_writes(x: u64) -> u64 {
     }
     let x = d3_top();
     if x == V3T_NONE || d3_path_writes(x) == 0 {
-        if d3x_on != 1 {
+        if d3x_on != D3xRole.Leader {
             v2_abort();
         }
         return d3_head_root(out32);
@@ -1722,7 +1722,7 @@ fn d3_root_at_tip() -> u64 {
     if d3_inblk == 1 {
         d3s_abort();
         d3_inblk = 0;
-        if d3x_on != 1 {
+        if d3x_on != D3xRole.Leader {
             v2_abort();
         }
         d3_root_at_tip();
@@ -1830,7 +1830,7 @@ fn d3_fin_stage(p: FinPos, x: u64, wipes: u64) -> FinStaged {
     if d3_nk > 0 && d3_kept[0] == x {
         // its rooted batch is the bottom kept layer: final without a root
         v3t_store_ahead(v3t_own(D3Site.Store));
-        if d3x_on == 1 {
+        if d3x_on == D3xRole.Leader {
             // its entry, built at the keep, to the stager
             // (node/state_disk3_stx.tl)
             d3x_publish(d3x_pub(2), d3x_kq[x], wadd(v3t_epoch, 1), d3_orootp(x));
@@ -2005,7 +2005,7 @@ fn d3_evict_idle0() -> u64 {
     let s = d3h_sync();
     let o = v3t_own(D3Site.Evict);
     let n = d3_evict_sy(s, o, v3t_budget(1), v3t_budget(2));
-    if d3x_on == 1 && (v3t_stat(0) > v3t_budget(1) || v3t_stat(1) > v3t_budget(2)) && d3x_v < v3t_epoch {
+    if d3x_on == D3xRole.Leader && (v3t_stat(0) > v3t_budget(1) || v3t_stat(1) > v3t_budget(2)) && d3x_v < v3t_epoch {
         // what the stager's view held back: the view moved on, again
         d3x_advance();
         n = wadd(n, d3_evict_sy(s, o, v3t_budget(1), v3t_budget(2)));
@@ -2522,7 +2522,7 @@ fn sf_store_block() -> u64 {
     if d3_store == 0 {
         return 0;
     }
-    if d3x_on == 1 {
+    if d3x_on == D3xRole.Leader {
         return d3x_head_block();
     }
     return v2_block();
