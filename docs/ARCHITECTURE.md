@@ -2855,9 +2855,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 666 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 659 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 5934 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 5660 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -2867,9 +2867,9 @@ Raised from 36 to 43 for the shared-memory intrinsics: mfence(), pause(), rdtsc(
 
 Raised from 43 to 44 for fence_sl(): lock or qword [rsp], 0, the store-before-load order on write-back memory; its test is tests/tl0 fence_sl (the store-buffering litmus over two processes).
 
-Crypto lane ratchet: crypto_trusted <= 93 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 86 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
-Crypto lines ratchet: crypto_trusted_lines <= 1847 function lines of @trusted functions in src-tl/crypto.
+Crypto lines ratchet: crypto_trusted_lines <= 1573 function lines of @trusted functions in src-tl/crypto.
 
 Ratchet: constant time >= 1956 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs (the BLS threshold share and the DKG's secrets declared, the secp256k1 key followed into the nonce derivation; 1571 before), each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
@@ -3418,13 +3418,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/verify.tl` | `cwv_h2cb` | h2c_buf is 0 or the 1024-byte arena_alloc of h2c's init (its only assignment); halts on 0 |
 | `src-tl/consensus/verify.tl` | `cwv_bptr_of` | cwv_bptr[k] and cwv_blen[k] are set together from cw_cbuf and cw_clen (cwv_batch_add), a span cw_decode_cert got; halts unless n is cwv_blen[k] |
 | `src-tl/consensus/verify.tl` | `cwv_getrandom` | getrandom(2) into cwv_dg; a halting check keeps it inside |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_g1_flush` | q is a Straus table entry or its negation at EM_NEG, chosen per digit |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_g2_flush` | q is a Straus table entry or its negation at EM_NEG, chosen per digit |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_take` | point and bucket slots decoded from op, halted unless the bucket b < 704 with its 3g slots inside EM_BK's 2112 and xs, ys < BFP_NS2; em_bop holds only ops that passed |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_den` | point slot decoded from an em_bop op, which em_take bounds (bucket < 704 inside EM_BK, xs, ys < BFP_NS2) before storing it |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_apply` | point slots decoded from em_bop ops, which em_take bounds (bucket < 704 inside EM_BK, xs, ys < BFP_NS2) before storing them |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_batch` | products base em_abase is EM_A1 or EM_A2, set by em_pip at run time |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_reduce` | q is a bucket or its projective copy at EM_TP + 10, chosen per bucket state |
 | `src-tl/crypto/bls12381_jit.tl` | `bj_b` | stores one byte at bj_pos in the JIT page bj_code (the BJ_PAGE-byte page bj_init maps); bj_pos is that page's fill counter, @capacity(BJ_PAGE, trusted) |
 | `src-tl/crypto/bls12381_jit.tl` | `bj_prot` | mprotect(2) of bj_code, the BJ_PAGE-byte page bj_init mapped with rt_mmap |
 | `src-tl/crypto/bls12381_jit.tl` | `ct_fp_mul` | dispatches to JIT-generated code through call2 on fe slots |
