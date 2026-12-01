@@ -86,6 +86,15 @@
 // place for what the pipeline leaves). node/pipe_xe_none.tl's stubs link
 // in every PIPE_PROPOSE=1 build but xe's (the build var PIPE_XE names the
 // file), so with pp_prov 0 the program runs as without the provider.
+// Provider 2 (D3w, node/pipe_d3q.tl; node/pipe_d3q_none.tl's stubs in
+// every PIPE_PROPOSE=1 build but disk3's): disk3's persistent build worker
+// (node/state_disk3_fx.tl d3b_*), which pp_init picks when TL_PIPE=1 and
+// TL_D3_PW=1 (d3q_pp_want). d3q_pp_begin (pp_xbegin's place) posts the
+// block as a worker job (its selection the validator's, or with
+// TL_D3_PWSEL=1 the worker's: node/state_disk3_pws.tl), d3q_pp_build
+// (pp_xbuild's place, when d3q_pp_job says the job was posted) takes it
+// with the block left open on the parent, its roots the worker's; every
+// other step is provider 0's. A job not posted builds as provider 0.
 // pp_flags' PP_F_NOROOTS (pp_prov 1; pp_init clears it with any other
 // provider): the provisional header carries no state, receipts or
 // transactions root and a zero bloom (xe_pp_seal; pp_post leaves pr_*'s
@@ -119,6 +128,7 @@ var pp_ready: u64;
 enum PpProv {
     Pr,                 // node/propose.tl's pr_build and pr_seal
     Xe,                 // xe's (src-tl/xe/xe_pp.tl)
+    D3w,                // disk3's persistent build worker (node/pipe_d3q.tl; TL_D3_PW=1)
 }
 var pp_prov: PpProv;               // the build provider, set by the glue at its start
 var pp_flags: u64;                 // PP_F_* (pp_set_flags; pp_init keeps PP_F_NOROOTS only with xe's provider)
@@ -202,6 +212,7 @@ var pp_hxn: [u64; 2];              // their transactions + 1 (0: none kept)
 session Build {
     -> Selected by pp_xbegin;
     -> Selected by xe_pp_begin;
+    -> Selected by d3q_pp_begin;
     Selected -> by pp_xbuild;
     Selected -> by pp_xe_build;
     Selected: xe_pp_build;
@@ -213,6 +224,9 @@ session Build {
 @span(parent, 32) fn pp_xbegin(parent: u64, view: View, ts_ms: Millis) -> Selected {
     if pp_prov == PpProv.Xe {
         return xe_pp_begin(parent, view, ts_ms);
+    }
+    if pp_prov == PpProv.D3w {
+        return d3q_pp_begin(parent, view, ts_ms);
     }
     return pr_begin(parent, view, ts_ms);
 }
@@ -572,6 +586,8 @@ session BlockPipe {
     let e = PpErr.Exec;
     if pp_prov == PpProv.Xe {
         e = pp_xe_build(b, view);
+    } else if pp_prov == PpProv.D3w && d3q_pp_job() == 1 {
+        e = d3q_pp_build(b, view);
     } else {
         e = pp_xbuild(b, view);
     }
@@ -974,6 +990,9 @@ fn pp_init() -> u64 {
     vt_init();
     pp_on = imp_env(bufaddr(pp_k_on), 8, 0);
     pp_tsstep = imp_env(bufaddr(pp_k_ts), 11, 0);
+    if pp_on == 1 && pp_prov == PpProv.Pr && d3q_pp_want() == 1 {
+        pp_prov = PpProv.D3w;                          // disk3's build worker (node/pipe_d3q.tl)
+    }
     if pp_prov != PpProv.Xe && (pp_flags & PP_F_NOROOTS) != 0 {
         pp_set_flags(wsub(pp_flags, PP_F_NOROOTS));   // (only a provider gives the real seal its roots)
     }
