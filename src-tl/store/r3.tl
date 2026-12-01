@@ -360,6 +360,7 @@ const R3_C_PFNS = 872;    // ns in it (r3_wstat 33)
 // stores anything else there (a sleep announcement) lets the producer read
 // answer areas the worker has not written yet.
 const R3_C_PFD = 920;
+const R3_C_CST = 928;     // close sub-phases, 8 words (r3_cst; r3_wstat 34..41)
 // The producer's workers: its own children (r3_respawn) or another
 // process's (disk3's stager, after r3_rings_reset). r3_stop keeps it, so a
 // stopped engine still knows whose children it last ran.
@@ -4246,7 +4247,12 @@ var r3_xs: [u8; 2048];
 
 // Phase 1 of a close: flush the touched slots, export their summaries.
 @halts("unreviewed") fn r3_phase1(q: u64) -> u64 {
+    let tc0 = r3s_now();
+    let hc0 = r3_nhash;
+    let jc0 = r3_njobs;
+    r3_cst[3] = wadd(r3_cst[3], r3_ops);
     r3_hot_mark_all();
+    let tc1 = r3s_now();
     let i = 0;
     while i < r3_ntl && i < R3_TCAP fuel 1048576 {
         r3_collect_rb(r3_tl[i]);
@@ -4254,6 +4260,11 @@ var r3_xs: [u8; 2048];
     }
     r3_run_jobs();
     r3_ops = 0;
+    let tc2 = r3s_now();
+    r3_cst[0] = wadd(r3_cst[0], wsub(tc1, tc0));
+    r3_cst[1] = wadd(r3_cst[1], wsub(tc2, tc1));
+    r3_cst[6] = wadd(r3_cst[6], wsub(r3_nhash, hc0));
+    r3_cst[7] = wadd(r3_cst[7], wsub(r3_njobs, jc0));
     let xo = r3_xoff(r3_w, q);
     let cnt = 0;
     i = 0;
@@ -4296,6 +4307,7 @@ var r3_xs: [u8; 2048];
     // the storage tries' dirty buckets, as v2 records (after the hashing:
     // every reference fresh)
     r3_bk_export(q, 0);
+    r3_cst[2] = wadd(r3_cst[2], wsub(r3s_now(), tc2));
     return 0;
 }
 
@@ -5026,6 +5038,11 @@ fn r3_close_end(c: R3Combined, q: u64, bn: R3Close) -> u64 {
         r3_shw(1024 * (r3_w & 15) + 448 + (s << 3), r3_stat[s]);
         s = s + 1;
     }
+    let cs = 0;
+    while cs < 8 fuel 8 {
+        r3_shw(1024 * (r3_w & 15) + R3_C_CST + (cs << 3), r3_cst[cs]);
+        cs = cs + 1;
+    }
     r3_shw(1024 * (r3_w & 15) + R3_C_FOOT, r3_foot());
     r3_shw(1024 * (r3_w & 15) + R3_C_RVNS, r3_rvns);
     r3_pub_nk();
@@ -5224,6 +5241,58 @@ var r3_wkk: [u64; 64];
 
 // Apply the records in this worker's ring: returns 1 after a CLOSE (its
 // block done), 2 on STOP, 0 when the ring is empty.
+// A hash-ahead pass over every touched trie (hot 1: the hot leaves listed
+// so far are marked and hashed in it too, as the close would): its ns.
+@halts("unreviewed") fn r3_ahead_pass(hot: u64) -> u64 {
+    let tf = r3s_now();
+    if hot == 1 {
+        r3_hot_mark_all();
+    }
+    r3_inahead = R3Pass.Ahead;
+    let i = 0;
+    while i < r3_ntl && i < R3_TCAP fuel 1048576 {
+        r3_collect_rb(r3_tl[i]);
+        i = i + 1;
+    }
+    r3_run_jobs();
+    r3_inahead = R3Pass.Apply;
+    r3_ops = 0;
+    let df = wsub(r3s_now(), tf);
+    r3_stat[9] = wadd(r3_stat[9], df);
+    return df;
+}
+
+// The late pass (r3_config_tail): one hash-ahead pass a block once its
+// records reach the previous block's less r3_tailw, so the close finds only
+// the writes since (about r3_tailw) instead of up to flush_ops of them.
+// Blocks are about alike in a node (and in r3_bench), so the previous
+// block's count predicts this one's end; a longer block falls back to the
+// flush_ops passes, a shorter one closes with its writes since its last.
+var r3_tailw: u64;        // records before the predicted end (0: off)
+var r3_tailhot: u64;      // 1: the late pass hashes the hot leaves listed so far too
+var r3_brec0: u64;        // r3_nrec at the last close
+var r3_bprev: u64;        // the last block's records
+var r3_late: u64;         // 1: this block's late pass ran
+var r3_cst: [u64; 8];     // close sub-phases (r3_wstat 34..): 0 hot marks ns, 1 phase-1 hashing ns, 2 exports ns, 3 writes left to the close, 4 late passes, 5 ring records waiting at the close record, 6 hashes and 7 jobs in the close's phase 1
+
+@total fn r3_late_due() -> u64 {
+    if r3_tailw == 0 || r3_late == 1 || r3_bprev <= r3_tailw || r3_ops == 0 {
+        return 0;
+    }
+    if wsub(r3_nrec, r3_brec0) >= r3_bprev - r3_tailw {
+        return 1;
+    }
+    return 0;
+}
+
+// Late pass on (tail > 0: records before the block's predicted end; hot 1:
+// the hot leaves too), before r3_start (the workers inherit it).
+@total fn r3_config_tail(tail: u64, hot: u64) -> u64 {
+    r3_tailw = tail;
+    r3_tailhot = hot & 1;
+    return 0;
+}
+
 @run @halts("unreviewed") fn r3_drain() -> u64 {
     let ro = 1024 * (r3_w & 15);
     let head = r3_shr(ro);
@@ -5297,6 +5366,10 @@ var r3_wkk: [u64; 64];
             tail = tail + 1;
         } else if kind == R3Rec.Close {
             let bn = pf_r64(bufaddr(r3_rec), 256, 8);
+            r3_cst[5] = wadd(r3_cst[5], wsub(head, tail));
+            r3_bprev = wsub(r3_nrec, r3_brec0);
+            r3_brec0 = r3_nrec;
+            r3_late = 0;
             tail = tail + 1;
             r3_tail_set(ro, tail);
             r3_stat[4] = wadd(r3_stat[4], wsub(wsub(r3s_now(), ta), tfl));
@@ -5315,19 +5388,12 @@ var r3_wkk: [u64; 64];
             return 2;
         }
         if r3_flush_ops != 0 && r3_ops >= r3_flush_ops {
-            let tf = r3s_now();
-            r3_inahead = R3Pass.Ahead;
-            let i = 0;
-            while i < r3_ntl && i < R3_TCAP fuel 1048576 {
-                r3_collect_rb(r3_tl[i]);
-                i = i + 1;
-            }
-            r3_run_jobs();
-            r3_inahead = R3Pass.Apply;
-            r3_ops = 0;
-            let df = wsub(r3s_now(), tf);
-            tfl = wadd(tfl, df);
-            r3_stat[9] = wadd(r3_stat[9], df);
+            tfl = wadd(tfl, r3_ahead_pass(0));
+        } else if r3_late_due() == 1 {
+            // the late pass: the block's predicted end is near
+            r3_late = 1;
+            r3_cst[4] = wadd(r3_cst[4], 1);
+            tfl = wadd(tfl, r3_ahead_pass(r3_tailhot));
         }
         if (it & 63) == 0 {
             r3_tail_set(ro, tail);
@@ -8994,8 +9060,11 @@ var r3p_last2: [u64; 128];
 // k 17..21: its live nodes by kind at the last close (leaves, branches, stubs, long
 // leaves, root blocks), k 22 its lazy children.
 @total fn r3_wstat(w: u64, k: u64) -> u64 {
-    if w >= R3_WMAX || k > 33 {
+    if w >= R3_WMAX || k > 41 {
         return 0;
+    }
+    if k >= 34 {
+        return r3_shr(1024 * w + R3_C_CST + ((k - 34) << 3));
     }
     if k >= 28 {
         return r3_shr(1024 * w + R3_C_RVNS + ((k - 28) << 3));

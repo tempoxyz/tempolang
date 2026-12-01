@@ -50,6 +50,9 @@
 #  - eviction (EVICT): storage tries untouched since a lagging view's close
 #    freed and loaded again, at 1, 4 and 16 workers, up to 2000 closes;
 #    canaries 91 (the view kept) and 24 (the close ignored) must fail;
+#  - the late pass (TAIL, TAILHOT; store/r3.tl r3_config_tail): a
+#    hash-ahead pass before each block's predicted end, with and without the
+#    hot leaves hashed in it, at R = 0 .. 16 and over the close number's wrap;
 #  - the pinned genesis roots (tests/store/vectors/state_roots.txt:
 #    mainnet, sepolia, holesky, tempo presto, moderato, dev) through
 #    store/drivers/r3_lines.tl, inline and with 4 workers.
@@ -386,6 +389,30 @@ thp=0
 out=$(timeout 120 "$T/fork" 0 14 $thp 2>&1); rc=$?
 nfork=$((nfork + 1))
 case "$out" in *" ok=1"*) [ $rc -eq 0 ] || { echo "r3 FAIL madv rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL madv rc=$rc: $out"; fail=1 ;; esac
+# the late pass (store/r3.tl r3_config_tail): a hash-ahead pass TAIL
+# records before each block's predicted end (blocks here vary in size, so it
+# lands anywhere, or not at all), alone and with the hot leaves listed so far
+# marked and hashed in it (TAILHOT 1, with a hot set so leaves are hot),
+# inline and at 1..16 workers, flush passes on and off, lagged roots
+ntail=0
+for s in 1 2 3 4; do
+    for r in 0 1 4 8 16; do
+        f=$(( (s + r) % 3 * 5 ))
+        lag=$(( (s + r) % 2 ))
+        for th in "16 0" "200 1" "600 1"; do
+            set -- $th
+            out=$(timeout 300 "$T/dst" $s "$BLOCKS" $r $f 0 1500 $(( (s + r) % 3 )) $lag 0 $(( (s + r) % 3 * 2 + 1 )) $(( (s + r) % 4 )) 0 0 0 0 70 0 1 0 0 $1 $2 2>&1); rc=$?
+            runs=$((runs + 1)); ntail=$((ntail + 1))
+            case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*) [ $rc -eq 0 ] || { echo "r3 FAIL tail rc=$rc seed=$s R=$r tail=$th: $out"; fail=1; } ;; *) echo "r3 FAIL tail rc=$rc seed=$s R=$r flush=$f tail=$th: $out"; fail=1 ;; esac
+        done
+    done
+done
+# and over the wrap's hot leaves (written again 255..512 closes later)
+for r in 0 4; do
+    out=$(timeout 300 "$T/dst" 2 640 $r 5 0 30 1 0 0 3 0 0 0 1 0 0 0 1 0 0 8 1 2>&1); rc=$?
+    runs=$((runs + 1)); ntail=$((ntail + 1))
+    case "$out" in *" bad=0 "*) [ $rc -eq 0 ] || { echo "r3 FAIL tail wrap rc=$rc R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL tail wrap rc=$rc R=$r: $out"; fail=1 ;; esac
+done
 while read -r name root; do
     [ -f tests/store/vectors/$name.json ] || continue
     "$T/gv" - < tests/store/vectors/$name.json > "$T/$name.lines" || { echo "r3 FAIL genesis $name: convert"; fail=1; continue; }
@@ -394,5 +421,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set, $nev with evictions, $nspl with regions split and moved, $npf with every proof against mpt_mem), 33 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag; 27 and 28: a lost wake; 29: a cut proof path), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set, $nev with evictions, $nspl with regions split and moved, $npf with every proof against mpt_mem, $ntail with the late pass), 33 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag; 27 and 28: a lost wake; 29: a cut proof path), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail

@@ -3,7 +3,7 @@
 // ring update (ring[ptr]) and a delete (seen[old], W transactions back),
 // plus BAL balance writes into T token tries, and 3 fee writes a block.
 //
-//   r3_bench R TXS BLOCKS RING WINDOW BLOAT HOLDERS FLUSH SEED [LAG [PACE [AHK [NOHOT [0 [ADV [ADVP [ADVK [ADVW [ADVD [ADVO [SPLIT [SPMIN]]]]]]]]]]]]]
+//   r3_bench R TXS BLOCKS RING WINDOW BLOAT HOLDERS FLUSH SEED [LAG [PACE [AHK [NOHOT [0 [ADV [ADVP [ADVK [ADVW [ADVD [ADVO [SPLIT [SPMIN [TAIL [TAILHOT]]]]]]]]]]]]]]]
 //
 // R workers (0: inline). The nonce trie is filled first (RING ring slots
 // and WINDOW seen entries, in unmeasured blocks of 262,144 writes). The
@@ -458,8 +458,31 @@ var b_nts: [u8; 16];
         rec = wmul(wsub(r3_wstat(w, 15), b_svw[((w & 15) << 4) | 15]), 1000) / ntx;
     }
     b_kv('r', 'e', 'c', rec);
+    // the close per block (store/r3.tl r3_wstat 34..41): us marking hot
+    // leaves, hashing, exporting; writes left to it, late passes, ring
+    // records still waiting at the close record (all per block)
+    let nb = b_nblk;
+    if nb == 0 {
+        nb = 1;
+    }
+    b_kv('h', 'm', 0, b_wc(w, 0) / nb / 1000);
+    b_kv('c', 'h', 0, b_wc(w, 1) / nb / 1000);
+    b_kv('e', 'x', 0, b_wc(w, 2) / nb / 1000);
+    b_kv('c', 'w', 0, b_wc(w, 3) / nb);
+    b_kv('l', 'p', 0, b_wc(w, 4));
+    b_kv('b', 'k', 0, b_wc(w, 5) / nb);
+    b_kv('c', 'h', 'n', b_wc(w, 6) / nb);
+    b_kv('c', 'j', 0, b_wc(w, 7) / nb);
     put(10);
     return 0;
+}
+
+var b_svc: [u64; 128];     // each worker's close counters (r3_wstat 34..41) at the first measured block
+var b_nblk: u64;           // measured blocks
+
+// Worker w's close counter j (r3_wstat 34 + j) since the first measured block.
+@total fn b_wc(w: u64, j: u64) -> u64 {
+    return wsub(r3_wstat(w, 34 + (j & 7)), b_svc[((w & 15) << 3) | (j & 7)]);
 }
 
 // Worker w's process CPU (ns) since the first measured block.
@@ -538,6 +561,10 @@ fn main() -> u64 {
         return 2;
     }
     r3_config_split(spl, b_num(22, 4096));
+    // TAIL (23): the late pass this many records before a block's predicted
+    // end (store/r3.tl r3_config_tail; 0 off); TAILHOT (24) 1: it hashes the
+    // hot leaves too
+    r3_config_tail(b_num(23, 0), b_num(24, 0));
     if adv > 100 || b_ap > 40 || b_ak == 0 || b_ak > 16777216 || advw > 64 {
         return 2;
     }
@@ -676,6 +703,15 @@ fn main() -> u64 {
         }
         s0 = s0 + 1;
     }
+    let wc0 = 0;
+    while wc0 < rr && wc0 < 16 fuel 16 {
+        let jc = 0;
+        while jc < 8 fuel 8 {
+            b_svc[(wc0 << 3) | jc] = r3_wstat(wc0, 34 + jc);
+            jc = jc + 1;
+        }
+        wc0 = wc0 + 1;
+    }
     b_cpl = b_ws(rr, 10);
     let exec = 0;
     let writes = 0;
@@ -770,6 +806,7 @@ fn main() -> u64 {
     if ntx == 0 {
         ntx = 1;
     }
+    b_nblk = n;
     r3_stop(r3_prod(0));
     let live = b_ws(rr, 7);
     let cpu = wsub(b_ws(rr, 10), b_sv[10]);
@@ -894,6 +931,27 @@ fn main() -> u64 {
         sk = sk + 1;
     }
     put(' '); put('s'); put('k'); put('e'); put('w'); put('_'); put('k'); put('='); put_num(skew);
+    // the close per worker and block, averaged over the workers (store/r3.tl
+    // r3_wstat 34..41): hashes in its phase 1 (close_h), writes left to it
+    // (close_w), and the late passes over the run (late)
+    let ch = 0;
+    let cwr = 0;
+    let lps = 0;
+    let cv = 0;
+    while cv < rr && cv < 16 fuel 16 {
+        ch = wadd(ch, b_wc(cv, 6));
+        cwr = wadd(cwr, b_wc(cv, 3));
+        lps = wadd(lps, b_wc(cv, 4));
+        cv = cv + 1;
+    }
+    let nbw = wmul(rr, b_nblk);
+    if nbw == 0 {
+        nbw = 1;
+    }
+    put(' '); put('c'); put('l'); put('o'); put('s'); put('e'); put('_'); put('h'); put('='); put_num(ch / nbw);
+    put(' '); put('c'); put('l'); put('o'); put('s'); put('e'); put('_'); put('w'); put('='); put_num(cwr / nbw);
+    put(' '); put('l'); put('a'); put('t'); put('e'); put('='); put_num(lps);
+    put(' '); put('t'); put('a'); put('i'); put('l'); put('='); put_num(r3_tailw); put(','); put_num(r3_tailhot);
     put(' '); put('c'); put('p'); put('u'); put('_'); put('w'); put('_'); put('m'); put('a'); put('x'); put('_'); put('u'); put('s'); put('_'); put('t'); put('x'); put('=');
     b_put_ms(b_milli(cmax, ntx));
     put(' '); put('w'); put('r'); put('i'); put('t'); put('e'); put('s'); put('_'); put('t'); put('x'); put('_'); put('k'); put('=');
