@@ -35,10 +35,14 @@
 
 @deterministic;
 
-var xsh_k_all: u64;               // 1: defer every position (the canary)
+enum XshDefer {
+    ByRule, // xsh_fb_need's rules
+    All, // defer every position (the canary)
+}
+var xsh_k_all: XshDefer;
 
 @total fn xsh_fb_need(i: u64, sh: u64) -> u64 {
-    if xsh_k_all == 1 {
+    if xsh_k_all == XshDefer.All {
         return 1;
     }
     return 0;
