@@ -6890,7 +6890,7 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
 }
 
 // One alloc account (balance 32 bytes big-endian, code bytes).
-@halts("unreviewed") fn imp_genesis_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: Len) -> u64 {
+@halts("unreviewed") @span(addr20, 20, bal32, 32) fn imp_genesis_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: Len) -> u64 {
     imp_g_alloc();
     if imp_g_na == IMP_G_ACCTS {
         exit(77);
@@ -6911,7 +6911,7 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
 }
 
 // One storage slot of the last account read (its A line came first).
-@halts("unreviewed") @span(addr20, 20) fn imp_genesis_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
+@halts("unreviewed") @span(addr20, 20, key32, 32, val32, 32) fn imp_genesis_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
     if imp_g_na == 0 || imp_g_ns == IMP_G_SLOTS {
         exit(78);
     }

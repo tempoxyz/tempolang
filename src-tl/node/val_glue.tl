@@ -5782,7 +5782,7 @@ var vg_sy_later: u64;        // a later epoch's finalization was seen
 var vg_sy_lat_t: u64;
 var vg_sy_lat_h: u64;
 
-fn node_sync(tip: u64, now: u64) -> u64 {
+@span(tip, 32) fn node_sync(tip: u64, now: u64) -> u64 {
     vt_settle(VtSite.Sync);           // voter.tl vt_ds
     vg_sy_run = 0;
     if vg_inrun == 0 || vt_have_tip == 0 || (vg_pfin_on == 0 && vg_sy_later == 0) {
