@@ -133,9 +133,12 @@ open rows (docs/TYPES_LEDGER.md) are the bugs no case puts back yet.
 Of the five, the three constant-time cases (ct_dk_scalar_ok,
 ct_dk_share_eq, ct_sm_lookup_index) pass from `2987a0bd`: before it ctx86
 skipped a function with no code of its own inside its callers and found no
-violation (#1001). bugrev/xe_adm_cd_bit and bugrev/x3_first_hot pass on a
-5-core host but not on the 4-vCPU runner, so they stay listed as failing
-until they pass there.
+violation (#1001). bugrev/xe_adm_cd_bit and bugrev/x3_first_hot passed on a
+5-core host but not on the runner: the light gate's SHARD leaked into
+xe_adm_cd_bit's own scripts/test.sh run, which then left out the driver
+that catches the bug, and x3_first_hot's reference validator, linked with
+r3, had a 22 GB image the 16 GB runner could not map. #1003 fixes both;
+on its own light-gate run every case passed.
 
 Regenerate this section from tests/bugrev's .rev files (class=, the rule:
 expect=, spec=, gen0= or ct=) and a light-gate run's PASS lines; a case
