@@ -5160,6 +5160,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if state_begin_block(imp_u(hdr, I_NUMBER), proot) != IF_OK {
         return U_STATE;
     }
+    // disk3 reads the block's keys ahead (node/state_disk3_pfx.tl); every
+    // other backend's is nothing
+    state_prefetch_txs(pv[txs], n, imp_senders);
     // apply_pre_execution_changes: from T15 a boundary block's DKG outcome
     // must match ValidatorConfigV2 in the parent state (node/dkg.tl), read
     // before any of the block's writes.

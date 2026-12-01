@@ -50,6 +50,12 @@ fn state_has_storage(addr20: u64) -> u64 {
     return 0;
 }
 
+// The keys of a block's transactions are read ahead only by STATE_FILES=disk3
+// (node/state_disk3_pfx.tl, docs/ENGINE.md 3 item 2): nothing here.
+fn state_prefetch_txs(t0: u64, n: u64, senders: u64) -> u64 {
+    return 0;
+}
+
 fn state_checkpoint() -> u64 {
     return IF_UNAVAILABLE;
 }

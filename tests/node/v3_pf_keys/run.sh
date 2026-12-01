@@ -21,7 +21,7 @@ cd "$(dirname "$0")/../../.."
 T=${TMPDIR:-/tmp}/tl-v3pfkeys.$$
 mkdir -p "$T"
 [ -n "${KEEP:-}" ] || trap 'rm -rf "$T"' EXIT
-export STATE_API="src-tl/store/pages.tl src-tl/node/state_disk3_pf.tl src-tl/tests/v3pf_trace_state.tl"
+export STATE_API="src-tl/store/pages.tl src-tl/node/state_disk3_pf.tl src-tl/node/state_disk3_tx.tl src-tl/tests/v3pf_trace_state.tl"
 W="$T/w" ACCOUNTS=${ACCOUNTS:-1500} PER=2 FEED=1000 BLOCKS=${BLOCKS:-4} MIX="0 0 0 0 1" VALID=25 SIGNERS=${SIGNERS:-4} \
   sh scripts/node-build/bench.sh > "$T/bench" 2>&1 || { echo "v3_pf_keys: bench failed: $(tail -n 3 "$T/bench")"; exit 1; }
 out="$T/w/out"

@@ -434,8 +434,20 @@ fn d3_cptr(c: u64) -> u64 {
     }
     d3_n_fills_a = wadd(d3_n_fills_a, 1);
     let b = bufaddr(d3_v2a);
+    let present = 0;
     if d3_store == 1 && v2_account(addr20, mpt_sl(b, 256, 0, 136)) == 1 {
-        // nonce @0, balance @8, code hash @40, storage root @72, cc @104
+        present = 1;
+    }
+    return d3_acct_from(addr20, present);
+}
+
+// addr20's entry filled with the committed account v2_account gave: present
+// 1 with its record in d3_v2a (nonce @0, balance @8, code hash @40, storage
+// root @72, cc @104), or 0 for an absent one (the miss path and
+// d3_prefetch). A resident key keeps its entry (v3t_afill).
+@span(addr20, 20) fn d3_acct_from(addr20: u64, present: u64) -> u64 {
+    let b = bufaddr(d3_v2a);
+    if present == 1 {
         let ch = mpt_sl(b, 256, 40, 32);
         if v3t_zero(ch) == 1 {
             v3t_cp32(b, 256, 40, bufaddr(d3_kempty), 32, 0);
@@ -461,10 +473,146 @@ fn d3_cptr(c: u64) -> u64 {
     d3_n_fills_s = wadd(d3_n_fills_s, 1);
     let v = bufaddr(d3_sv);
     v3t_z32(v, 32, 0);
-    if d3_store == 1 && v3t_r(v3t_a(a), V3T_AE, 80) == 1 && v3t_asrne(a) != 1 {
+    if d3_slot_stored(a) == 1 {
         v2_slot(addr20, slot32, v);
     }
-    return v3t_sfill(a, addr20, slot32, v);
+    return d3_slot_from(a, addr20, slot32);
+}
+
+// 1 when a slot of account entry a may be in the store (a committed
+// account whose stored storage root is not the empty trie's): else every
+// slot reads zero without a store read.
+fn d3_slot_stored(a: u64) -> u64 {
+    if d3_store == 1 && v3t_r(v3t_a(a), V3T_AE, 80) == 1 && v3t_asrne(a) != 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// (addr20, slot32)'s entry filled with the committed value in d3_sv (zero:
+// absent), under its account's entry a (the miss path and d3_prefetch).
+@span(addr20, 20, slot32, 32) fn d3_slot_from(a: u64, addr20: u64, slot32: u64) -> u64 {
+    return v3t_sfill(a, addr20, slot32, bufaddr(d3_sv));
+}
+
+// --- cold-read prefetch (docs/ENGINE.md 3 item 2) ---------------------------------
+//
+// d3_prefetch: every key in node/state_disk3_pf.tl's list (v3k_*) the record
+// table does not hold is read in one batch by store/v3_pf.tl (one keccak
+// pass, the layers, then one io_uring batch of the distinct pages) and
+// filled through d3_acct_from / d3_slot_from with the committed value, as
+// a miss would fill it, so a prefetch changes timing, never results (a
+// resident key is skipped, a filled one never overwritten; kept layers,
+// which v2 reads see, only hold keys the table already has). Accounts
+// first, then slots under them. node/state_disk3_pfx.tl's
+// state_prefetch_txs derives the keys of a block's transactions and calls
+// it before they execute. TL_V3_PF=1 turns it on (default off until a
+// bench box measures it); the misses left at execution are d3_stat 3 and
+// 4, the prefetch's fills 9 and 10.
+
+var d3_pf_mode: u64;               // 0 not read yet, 1 off, 2 on (TL_V3_PF)
+var d3_pfkey: [u8; 16] = "TL_V3_PF=";
+var d3_pf_keys: u64;               // keys derived
+var d3_pf_fa: u64;                 // accounts filled by a prefetch
+var d3_pf_fs: u64;                 // slots filled by a prefetch
+var d3_pf_runs: u64;
+var d3_pf_skip: u64;               // keys already resident
+
+// 1 when TL_V3_PF=1 is in the environment (read once).
+fn d3_pf_on() -> u64 {
+    if d3_pf_mode == 0 {
+        d3_pf_mode = 1;
+        let n = d3_env_read();
+        let i = 0;
+        let prev = 0;
+        while i < n && i < D3_ENVB fuel 131073 {
+            if prev == 0 {
+                let k = 0;
+                let ok = 1;
+                while k < 9 && ok == 1 fuel 10 {
+                    let q = i + k;
+                    if q >= n || q >= D3_ENVB || d3_envb[q] != d3_pfkey[k] {
+                        ok = 0;
+                    }
+                    k = k + 1;
+                }
+                if ok == 1 && i + 9 < n && i + 9 < D3_ENVB && d3_envb[i + 9] == '1' {
+                    d3_pf_mode = 2;
+                }
+            }
+            prev = d3_envb[i];
+            i = i + 1;
+        }
+    }
+    if d3_pf_mode == 2 && d3_store == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// Prefetches v3k's list (see above): the pages read from the device.
+fn d3_prefetch() -> u64 {
+    if d3_store == 0 {
+        return 0;
+    }
+    v3p_reset();
+    let n = v3k_n;
+    d3_pf_keys = wadd(d3_pf_keys, n);
+    let i = 0;
+    while i < n && i < V3K_CAP fuel V3K_CAP {
+        let e = v3k_ep(i);
+        let addr = mpt_sl(e, V3K_E, 8, 20);
+        if v3t_afind(addr) == 0 {
+            v3p_acct(addr);
+        }
+        if v3t_r(e, V3K_E, 0) == 2 {
+            let slot = mpt_sl(e, V3K_E, 32, 32);
+            if v3t_sfind(addr, slot) == 0 {
+                v3p_slot(addr, slot);
+            } else {
+                d3_pf_skip = wadd(d3_pf_skip, 1);
+            }
+        }
+        i = i + 1;
+    }
+    let m = v3p_count();
+    if m == 0 {
+        return 0;
+    }
+    d3_pf_runs = wadd(d3_pf_runs, 1);
+    let ios = v3p_run();
+    let b = bufaddr(d3_v2a);
+    let j = 0;
+    while j < m && j < V3P_CAP fuel V3P_CAP {
+        if v3p_kind(j) == V3P_ACCT && v3t_afind(v3p_addrp(j)) == 0 {
+            v3t_z32(b, 256, 128);
+            let present = v3p_out_acct(j, mpt_sl(b, 256, 0, 136));
+            d3_acct_from(v3p_addrp(j), present);
+            d3_pf_fa = wadd(d3_pf_fa, 1);
+        }
+        j = j + 1;
+    }
+    j = 0;
+    while j < m && j < V3P_CAP fuel V3P_CAP {
+        if v3p_kind(j) == V3P_SLOT && v3t_sfind(v3p_addrp(j), v3p_slotp(j)) == 0 {
+            let a = d3_acct(v3p_addrp(j));
+            let v = bufaddr(d3_sv);
+            v3t_z32(v, 32, 0);
+            if d3_slot_stored(a) == 1 {
+                v3p_out_slot(j, v);
+            }
+            d3_slot_from(a, v3p_addrp(j), v3p_slotp(j));
+            d3_pf_fs = wadd(d3_pf_fs, 1);
+        }
+        j = j + 1;
+    }
+    return ios;
+}
+
+// The committed-or-pending value of (addr20, slot32) into out32 (a ring
+// slot the prefetch reads to name the evicted hash's seen entry).
+@span(addr20, 20, slot32, 32, out32, 32) fn d3_pf_read(addr20: u64, slot32: u64, out32: u64) -> u64 {
+    return v3t_sget(d3_slot(addr20, slot32), out32);
 }
 
 // The newest pending block of the current position: the open block, else
@@ -1573,8 +1721,9 @@ fn sf_store_block() -> u64 {
 }
 
 // Counters: 0 roots staged, 1 roots kept, 2 commits, 3 account fills,
-// 4 slot fills, 5 evictions, 6 batches kept, 7 finalized from them, 8
-// kept layers popped.
+// 4 slot fills (both misses at execution), 5 evictions, 6 batches kept, 7
+// finalized from them, 8 kept layers popped, 9 accounts and 10 slots a
+// prefetch filled, 11 keys derived, 12 of them already resident.
 @total fn d3_stat(i: u64) -> u64 {
     if i == 0 {
         return d3_n_roots;
@@ -1596,6 +1745,18 @@ fn sf_store_block() -> u64 {
     }
     if i == 7 {
         return d3_n_kfin;
+    }
+    if i == 9 {
+        return d3_pf_fa;
+    }
+    if i == 10 {
+        return d3_pf_fs;
+    }
+    if i == 11 {
+        return d3_pf_keys;
+    }
+    if i == 12 {
+        return d3_pf_skip;
     }
     if i == 8 {
         return d3_n_kpops;

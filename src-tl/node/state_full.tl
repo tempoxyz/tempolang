@@ -909,6 +909,13 @@ fn sf_store_block() -> u64 {
     return st_back(ST_BK_BLOCK, 0, 0, 0);
 }
 
+// The keys of a block's transactions are read ahead only by STATE_FILES=disk3
+// (node/state_disk3_pfx.tl, docs/ENGINE.md 3 item 2): nothing here.
+fn state_prefetch_txs(t0: u64, n: u64, senders: u64) -> u64 {
+    return 0;
+}
+
+
 fn bk_state_commit() -> u64 {
     sf_init();
     if st_in_block == 1 && sf_gen == 0 && if_nohist == 0 {

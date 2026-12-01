@@ -48,7 +48,9 @@ fn st_eq(a: u64, b: u64, n: u64) -> u64 { return mem_eq(a, b, n); }
 fn st_zero32(p: u64) -> u64 { store64(p, 0); store64(p + 8, 0); store64(p + 16, 0); store64(p + 24, 0); return 0; }
 @legacy;
 EOF
-  SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
+  # (node/state_disk3_tx.tl and pfx.tl read the node's decoded transactions: not
+  # in a backend-only build, which runs no block)
+  SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| $S/node/state_disk3_tx.tl | |; s| $S/node/state_disk3_pfx.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
   # shellcheck disable=SC2086
   "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
     $S/node/state_api.tl "$TMPD/d3_shim.tl" $S/drivers/node_state_disk.tl -o "$OUT"

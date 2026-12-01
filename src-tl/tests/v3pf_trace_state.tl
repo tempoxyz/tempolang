@@ -81,47 +81,10 @@ fn pft_s(addr20: u64, slot32: u64) -> u64 {
 var pft_zero: [u8; 32];
 var pft_w: [u8; 64];
 
-// The fields admission holds, from the decoded transaction (as
-// node/handler.tl reads them): fee token, calls, the expiring nonce hash.
+// The keys of tx (node/state_disk3_tx.tl's d3x_tx, the code disk3 runs).
 fn v3k_from_tx(tx: u64, snd: u64) -> u64 {
     v3k_reset();
-    let ty = TxType(pool_o(tx));
-    let s = pool_v(tx);
-    let aa = ty == TxType.Tempo;
-    let has = 0;
-    let ftp = bufaddr(pft_zero);
-    if aa {
-        let ft = fld(s, T_FEE_TOKEN);
-        if pool_p(ft) != 0 && pool_l(ft) == 20 {
-            has = 1;
-            ftp = pool_span(ft, 20);
-        }
-    }
-    v3k_tx(snd, snd, ftp, has);
-    hd_calls_of(tx);
-    let k = 0;
-    while k < hd_ncalls fuel 1024 {
-        if hd_cto[k] != 0 {
-            let l = hd_clen[k];
-            v3k_call(snd, hd_cto_at(k), hd_cdata_at(k, l), l);
-        }
-        k = k + 1;
-    }
-    if aa {
-        let nk = fld(s, 6);
-        if pool_l(nk) == 32 {
-            let p = pool_span(nk, 32);
-            let ff = 1;
-            let i = 0;
-            while i < 32 fuel 32 {
-                if load8(p + i) != 255 { ff = 0; }
-                i = i + 1;
-            }
-            if ff == 1 {
-                v3k_expiring(hd_chctx_get());
-            }
-        }
-    }
+    d3x_tx(tx, snd);
     return 0;
 }
 

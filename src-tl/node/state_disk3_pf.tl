@@ -19,9 +19,11 @@
 // executor makes building blocks of TIP-20 transfers (txgen's tip20 preset:
 // expiring nonces, pathUSD fees).
 
-const V3K_CAP = 4096;             // keys per list
+const V3K_CAP = 16384;            // keys per list
 const V3K_E = 64;                 // 0 kind (1 account, 2 slot) | 8 addr (20) | 32 slot (32)
-const V3K_B = 262144;             // V3K_CAP * V3K_E
+const V3K_B = 1048576;            // V3K_CAP * V3K_E
+const V3K_HN = 32768;             // dedupe cells: key index + 1 (0 empty)
+const V3K_HB = 262144;            // V3K_HN * 8
 const V3K_HALT = 85;
 const V3K_TIP20_BAL = 9;
 const V3K_FM_USER = 1;            // FeeManager user_tokens[payer]
@@ -33,7 +35,8 @@ const V3K_NONCE_RING = 2;
 const V3K_NONCE_PTR = 3;
 
 var v3k_l: u64;                   // V3K_B
-@capacity(4096, drop) var v3k_n: u64;
+@capacity(16384, drop) var v3k_n: u64;
+var v3k_h: u64;                   // V3K_HB
 var v3k_misses: u64;              // keys dropped: the list was full
 var v3k_nres: u64;                // 1: the nonce ring and seen set are resident
                                   // (disk2's v2q_*, node/state_disk2_hot.tl):
@@ -53,6 +56,7 @@ var v3k_ready: u64;
         return 0;
     }
     v3k_l = mpt_block(V3K_B, 1);
+    v3k_h = mpt_block(V3K_HB, 1);
     v3k_ready = 1;
     return 0;
 }
@@ -66,20 +70,52 @@ var v3k_ready: u64;
 
 fn v3k_reset() -> u64 {
     v3k_init();
+    if v3k_h != 0 {
+        pf_zero(v3k_h, V3K_HB);
+    }
     v3k_n = 0;
     return 0;
+}
+
+// Key (kind, addr, slot)'s dedupe cell start.
+@total @span(addr, 20, slot, 32) fn v3k_hash(kind: u64, addr: u64, slot: u64) -> u64 {
+    let h = kind;
+    let i = 0;
+    while i < 20 fuel 20 {
+        h = wmul(h ^ pf_r8(addr, 20, i), 0x100000001B3);
+        i = i + 1;
+    }
+    if kind == 2 {
+        i = 0;
+        while i < 32 fuel 32 {
+            h = wmul(h ^ pf_r8(slot, 32, i), 0x100000001B3);
+            i = i + 1;
+        }
+    }
+    return (h ^ (h >> 29)) & (V3K_HN - 1);
 }
 
 // Key (kind, addr, slot) into the list unless it is there.
 @span(addr, 20, slot, 32) fn v3k_add(kind: u64, addr: u64, slot: u64) -> u64 {
     v3k_init();
-    let i = 0;
-    while i < v3k_n && i < V3K_CAP fuel V3K_CAP {
-        let e = v3k_ep(i);
-        if pf_r64(e, V3K_E, 0) == kind && pf_cmp20(mpt_sl(e, V3K_E, 8, 20), addr) == 1 && (kind == 1 || v2k_eq32(mpt_sl(e, V3K_E, 32, 32), slot) == 1) {
-            return 0;
+    if v3k_h == 0 {
+        exit(V3K_HALT);
+    }
+    let c = v3k_hash(kind, addr, slot);
+    let t = 0;
+    while t < V3K_HN fuel V3K_HN {
+        let x = pf_r64(v3k_h, V3K_HB, c * 8);
+        if x == 0 {
+            break;
         }
-        i = i + 1;
+        if x <= V3K_CAP {
+            let e = v3k_ep(x - 1);
+            if pf_r64(e, V3K_E, 0) == kind && pf_cmp20(mpt_sl(e, V3K_E, 8, 20), addr) == 1 && (kind == 1 || v2k_eq32(mpt_sl(e, V3K_E, 32, 32), slot) == 1) {
+                return 0;
+            }
+        }
+        c = (c + 1) & (V3K_HN - 1);
+        t = t + 1;
     }
     if v3k_n >= V3K_CAP {
         v3k_misses = wadd(v3k_misses, 1);
@@ -87,11 +123,20 @@ fn v3k_reset() -> u64 {
     }
     let e2 = v3k_ep(v3k_n);
     v3k_n = v3k_n + 1;
+    pf_w64(v3k_h, V3K_HB, c * 8, v3k_n);
     pf_zero(e2, V3K_E);
     pf_w64(e2, V3K_E, 0, kind);
     rlp_copy_from(e2, V3K_E, 8, addr, 20, 0, 20);
     if kind == 2 {
         rlp_copy_from(e2, V3K_E, 32, slot, 32, 0, 32);
+    }
+    return 0;
+}
+
+// 1 when the list is near full: the caller prefetches and resets it.
+@total fn v3k_full() -> u64 {
+    if v3k_n + 64 >= V3K_CAP {
+        return 1;
     }
     return 0;
 }
@@ -134,6 +179,17 @@ fn v3k_reset() -> u64 {
     }
     keccak256(p, 64, bufaddr(v3k_sl));
     return v3k_add(2, addr, bufaddr(v3k_sl));
+}
+
+// The nonce precompile's ring slot of index word idx into out:
+// expiring_nonce_ring[idx], keccak256(idx || pad32(2)).
+@span(idx, 32, out, 32) fn v3k_ring_slot(idx: u64, out: u64) -> u64 {
+    let p = bufaddr(v3k_pre);
+    pf_zero(p, 64);
+    rlp_copy_from(p, 64, 0, idx, 32, 0, 32);
+    pf_w8(p, 64, 63, V3K_NONCE_RING);
+    keccak256(p, 64, out);
+    return 0;
 }
 
 // Slot number s of account addr.
