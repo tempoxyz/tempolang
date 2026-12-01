@@ -9,3 +9,6 @@ store/r3.tl:r3_wsr_w r3's write-set wake: mc_r3 links it, but no case publishes 
 xe/drivers/xe_sysbench.tl:xb_brounds a benchmark driver of the barrier's futex round trip, no protocol of its own (xe_ring's barrier is model-checked)
 xe/drivers/xe_sysbench.tl:xb_bwait a benchmark driver of the barrier's futex round trip, no protocol of its own (xe_ring's barrier is model-checked)
 xe/xe_in.tl:xin_aloop admission's nap on a word nobody writes (XIN_C_NAP): a timed sleep, not a handshake; xe_in links only in the node
+node/rpc_logz.tl:lzw_loop the receipt-log encoder process's request loop (FUTEX_WAIT on REQ, FUTEX_WAKE of DONE): one request out at a time, settled by DONE or by CAN/ACK with a fence on each side; no harness yet
+node/rpc_logz.tl:lzw_post the RPC store's FUTEX_WAKE of the encoder process after it posts a block's request (lzw_loop's protocol); no harness yet
+node/rpc_logz.tl:lzw_take the RPC store's wait for the encoder process's answer (FUTEX_WAIT on DONE, bounded by LZW_WAIT_US) after CAN/ACK found it started; no harness yet
