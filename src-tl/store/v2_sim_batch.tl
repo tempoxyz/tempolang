@@ -17,7 +17,7 @@ var v2db_pages: u64;
     if n > V2DB_MAX || n > cap / 4096 {
         exit(74);
     }
-    if v2d_isopen == 0 {
+    if v2d_isopen == V2dFile.Closed {
         return n;
     }
     v2db_batches = wadd(v2db_batches, 1);

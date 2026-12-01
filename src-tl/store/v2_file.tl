@@ -12,7 +12,17 @@
 const V2D_EINTR = 18446744073709551612;   // -4
 
 var v2d_fd: u64;
-var v2d_isopen: u64;
+// The datadir file: closed, or open from v2d_open_fd until v2d_close or
+// v2d_drop_fd. v2d_open runs v2d_open_fd only while it is closed, but from
+// inside its path loop, whose calls store the place, so the open's store
+// may see Open too (Open -> Open).
+machine V2dFile {
+    Closed, Open;
+    Closed -> Open;
+    Open -> Open;
+    Open -> Closed;
+}
+var v2d_isopen: V2dFile;
 var v2d_bytes: u64;
 var v2d_st: [u8; 256];
 var v2d_ts: [u8; 16];
@@ -64,7 +74,7 @@ world v2_file_os { disk: v2d_open_fd, v2d_dsync, v2d_grow_fd, v2d_pread1, v2d_pw
         return 7;
     }
     v2d_fd = fd;
-    v2d_isopen = 1;
+    v2d_isopen = V2dFile.Open;
     v2d_bytes = load64(bufaddr(v2d_st) + 48) / 4096 * 4096;
     if v2d_bytes == 0 {
         return 1;
@@ -122,7 +132,7 @@ fn v2d_dsync(n: u64) -> u64 {
 // create 1: make the file when it is missing (v2_create); else 7 (also
 // when an empty file's directory cannot be fsynced).
 @span(path, 4096) fn v2d_open(path: u64, create: u64) -> u64 {
-    if v2d_isopen == 1 {
+    if v2d_isopen == V2dFile.Open {
         return 6;
     }
     let i = 0;
@@ -158,7 +168,7 @@ fn v2d_dsync(n: u64) -> u64 {
 // The file at least size bytes, grown in whole 64 MiB steps (one
 // fallocate per step, not per page): 0, or 1 when it cannot grow.
 fn v2d_grow(size: u64) -> u64 {
-    if v2d_isopen == 0 {
+    if v2d_isopen == V2dFile.Closed {
         return 1;
     }
     if size <= v2d_bytes {
@@ -233,18 +243,18 @@ fn v2d_grow(size: u64) -> u64 {
 }
 
 @total fn v2d_drop_fd() -> u64 {
-    if v2d_isopen == 1 {
+    if v2d_isopen == V2dFile.Open {
         syscall6(3, v2d_fd, 0, 0, 0, 0, 0);
-        v2d_isopen = 0;
+        v2d_isopen = V2dFile.Closed;
     }
     return 0;
 }
 
 // close(2) of the open datadir file (its flock goes with it).
 @total fn v2d_close() -> u64 {
-    if v2d_isopen == 1 {
+    if v2d_isopen == V2dFile.Open {
         syscall6(3, v2d_fd, 0, 0, 0, 0, 0);
-        v2d_isopen = 0;
+        v2d_isopen = V2dFile.Closed;
         v2d_bytes = 0;
     }
     return 0;
