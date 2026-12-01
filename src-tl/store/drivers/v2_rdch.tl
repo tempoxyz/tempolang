@@ -26,7 +26,10 @@
 // loads..us: store/v2.tl v2rc_stat 0-7, zero with TL_V2_RDCH=0; inst: banks
 // installed; ldm_us, ldi_us: v2_rd_load's us in the meta chain and the
 // indexes, store/v2.tl v2sx_stat 8 and 9, either way), the node
-// "v2_rdch adopts=A reader=S fail=F" (S the reader's exit status: 0 every
+// "v2_rdch adopts=A dx=D dxbad=B rpl=R reader=S fail=F" (D adoptions from
+// the merger's delta, B those that fell back to the whole read, R index
+// chunks applied from the child's ops: store/v2_merge.tl v2m_stat 5, 21,
+// 11; S the reader's exit status: 0 every
 // check matched, 1 a digest differed, 3 an advance failed, 4 no check,
 // 5 TL_V2_RDCH=2 found a kept chunk unlike its page: mis=, v2rc_stat 9).
 
@@ -51,7 +54,7 @@ var rc_sh: u64;                   // RC_SHB shared with the reader
 var rc_advrd: u64;
 
 var rc_words: [u8; 160] = "v2_rdch reader adv=| checked=| skipped=| advreads=| loads=| kept=| copied=| read=| full=| fail=| chunks=| us=| inst=| ldm_us=| ldi_us=| mis=|";
-var rc_words2: [u8; 160] = "v2_rdch adopts=| reader=| fail=|";
+var rc_words2: [u8; 160] = "v2_rdch adopts=| dx=| dxbad=| rpl=| reader=| fail=|";
 
 @span(w, 160) fn rc_word(w: u64, k: u64) -> u64 {
     let i = 0;
@@ -439,8 +442,14 @@ fn main() -> u64 {
     rc_word(w2, 0);
     put_num(ad);
     rc_word(w2, 1);
-    put_num(st);
+    put_num(v2m_stat(5));
     rc_word(w2, 2);
+    put_num(v2m_stat(21));
+    rc_word(w2, 3);
+    put_num(v2m_stat(11));
+    rc_word(w2, 4);
+    put_num(st);
+    rc_word(w2, 5);
     put_num(dx_fail);
     put(10);
     flush();

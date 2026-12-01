@@ -1151,7 +1151,16 @@ its own view only.
   "The shared index") copies that bank's matching chunks and checks the
   bank's state word after the copy (a full load, counted, when the bank was
   rewritten meanwhile). TL_V2_RDCH=2 also compares every kept chunk with
-  its page: a difference is counted (v2rc_stat 9) and fails the load. The meta chain is still
+  its page: a difference is counted (v2rc_stat 9) and fails the load.
+  A reader forked from the node, or copying a bank the node published,
+  keeps the node's own chunk buffers, so they must equal their pages byte
+  for byte: a delta adoption (store/v2_merge.tl `v2m_dx_ix`) patches or
+  rebuilds the chunks the child rewrote in the node's buffers, and with
+  TL_V2_RDCH on also seals each as the child sealed its page (generation
+  word and checksum, store/v2.tl `v2_pnew`), the checksum checked against
+  the child's record (else the whole read, v2m_stat 21). Off, the node's
+  buffers keep the header words they had: no reader compares them then.
+  The meta chain is still
   read and parsed whole: the merger writes it whole each generation, every
   page new. The pending layer is
   not called from node/state_disk2.tl yet: build-path's sealer
