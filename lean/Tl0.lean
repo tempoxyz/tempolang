@@ -19,3 +19,5 @@ import Tl0.X86Gen.w_pick
 import Tl0.X86Bit
 import Tl0.X86Gen.w_nlz32
 import Tl0.X86Clz
+import Tl0.X86Gen.w_lt_s
+import Tl0.X86Cmp

@@ -133,6 +133,19 @@ sha: 351a1d0a2f9d9fae21c512a7718130790ed3132266586e50d6599bccc8079da3
 measure: sh scripts/claims.sh --slice src-tl/exec/word.tl w_nlz32 | cut -c1-16 | sed 's/^/source sha256 /'
 reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
 
+id: w_lt_s_x86
+claim: tl0c's x86-64 code for exec/word.tl's w_lt_s refines its tl0 semantics under its @span contract: it returns 1 when the first 256-bit number is below the second (the top differing limb decides), else 0, with rsp and the callee-saved registers back and nothing written outside its frame
+scope: the bytes seed/tlc emits for w_lt_s in its program (rt.tl, word.tl, tests/tl0tv/word_main.tl), against src-tl/exec/word.tl w_lt_s
+status: proved
+trusts: the Lean kernel and its three axioms; tl0's Lean semantics; the x86-64 model and decoder (lean/Tl0/X86.lean: the instruction forms, flags, the shifts and tl0c's calling convention as Refines states it); that the bytes are the ELF's (scripts/audit.sh rebuilds the program with seed/tlc and compares); the processor
+tcb: lean/Tl0/Semantics.lean lean/Tl0/Syntax.lean lean/Tl0/Parse.lean lean/Tl0/X86.lean
+theorem: Tl0.X86.Cmp.refines
+about: src-tl/exec/word.tl:w_lt_s
+gen: lean/Tl0/X86Gen/w_lt_s.lean
+sha: ef1df980f539bb9b977c8be9ad45673c6058f152f62afb8ac758e806d9006b83
+measure: sh scripts/claims.sh --slice src-tl/exec/word.tl w_lt_s | cut -c1-16 | sed 's/^/source sha256 /'
+reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
+
 id: lean_det
 claim: tl0's Lean semantics is deterministic: a program has at most one outcome
 scope: lean/Tl0/Semantics.lean (the theorem is in lean/Tl0/Determinism.lean)

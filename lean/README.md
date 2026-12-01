@@ -376,6 +376,12 @@ against 2^31) a lemma over any code holding it at any address (`blk_shl`,
 prologue and the epilogue; the source side runs the evaluator once, with
 its branches kept as if-then-else (`bind_ite`, `leave_ite`). The whole file
 checks in about 10 s.
+Tl0/X86Cmp.lean proves it for w_lt_s (`Tl0.X86.Cmp.refines`), the 256-bit
+compare, the same way: `iter` is one iteration at any limb k (the two loads,
+their address carries, which the @span contract rules out, and the
+compare's three ends: return 1, return 0, the next limb or the loop's end),
+so the four iterations are four applications of it, and the value is `lt4`,
+the top differing limb pair's verdict. It checks in under a minute.
 
 What the proof trusts: the Lean kernel; Tl0.Semantics; this model (the
 decoder, each instruction form's meaning, the calling convention as
