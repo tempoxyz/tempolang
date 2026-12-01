@@ -650,6 +650,12 @@ fn x3v_begin(hdr: u64) -> u64 {
         x3v_kvs(bufaddr(x3v_r3), 16, x3v_nb);
         put(10);
     }
+    // the verified block's close (xe_nst*.tl): e 0 when every check matched
+    let vok = 0;
+    if e == 0 {
+        vok = 1;
+    }
+    xn_block_close(wadd(imp_p_number, 1), vok);
     x3_live = X3Live.Off;
     x3_vm = 0;
     x3_vskip = 0;
