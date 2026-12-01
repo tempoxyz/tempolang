@@ -41,6 +41,7 @@ var st_hlazy: u64;
 // never survives into a later lookup (node/state_disk3_hot.tl d3h_answer1,
 // which TL_D3H_CHECK=1 recomputes it in).
 var st_hkv: u64;                   // 1: st_hks, st_hkk hold a hint
+var st_hk_nt: u64;                 // hints taken (xe's x3 counts them: xe_nst_d3.tl xn_hk_taken)
 var st_hks: [u8; 32];
 var st_hkk: [u8; 32];
 @total @span(slot32, 32, hk32, 32) fn st_hk_hint(slot32: u64, hk32: u64) -> u64 {
@@ -68,6 +69,7 @@ var st_hkk: [u8; 32];
         return 0;
     }
     let k = bufaddr(st_hkk);
+    st_hk_nt = wadd(st_hk_nt, 1);
     store64(out32, load64(k));
     store64(out32 + 8, load64(k + 8));
     store64(out32 + 16, load64(k + 16));

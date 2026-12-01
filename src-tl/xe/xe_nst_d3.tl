@@ -37,6 +37,39 @@
 // A successful write on a backend that keeps no record handles.
 const XN_NOREC = 18446744073709551615;
 
+// TL_X3_HKR=1: x3 hashes the trie keys of the slots its ring fill reads
+// (xe_x3.tl x3_hk_r1, in its keccak256_many batches) and hints each at its
+// read (xn_hk_hint: store/mpt.tl st_hk_hint), so disk3's answer of a
+// record-table miss (state_disk3_hot.tl d3h_answer1) takes it instead of
+// hashing the key again; TL_D3H_CHECK=1 recomputes every one it takes.
+// Default 0 until its box A/B wins.
+var xn_hk_k: [u8; 16] = "TL_X3_HKR=";
+enum XnHk {
+    Unread,
+    Off,
+    On,
+}
+var xn_hkv: XnHk;
+fn xn_hk_on() -> u64 {
+    if xn_hkv == XnHk.Unread {
+        xn_hkv = XnHk.Off;
+        if imp_env(bufaddr(xn_hk_k), 10, 0) == 1 {
+            xn_hkv = XnHk.On;
+        }
+    }
+    if xn_hkv == XnHk.On {
+        return 1;
+    }
+    return 0;
+}
+@total @span(k32, 32, t32, 32) fn xn_hk_hint(k32: u64, t32: u64) -> u64 {
+    return st_hk_hint(k32, t32);
+}
+// the hints the state took (a record-table miss it answered without a keccak)
+@total fn xn_hk_taken() -> u64 {
+    return st_hk_nt;
+}
+
 // xn_wr of a slot whose trie key t32 is given (xe_nst.tl's): offered,
 // then written.
 // 0: disk3 takes no trie key at a write (state_disk3.tl bk_state_hslot_offer
