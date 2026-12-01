@@ -15,7 +15,18 @@ MODS = {"tip20_core": ("lean/Gen0/Ast.lean", "Gen0", "../examples/gen0_tip20_cor
         "tip20_node": ("lean/Gen0/T20N/Ast.lean", "Gen0.T20N", "../../examples/gen0_tip20_node.tl",
                        "lean/Gen0/extract.sh tip20_node",
                        "gen0's tip20_node\n  op functions and node/pc_lg.tl's word arithmetic", "import Gen0.Ast",
-                       {"lr_set", "lr_cmp", "lr_add", "lr_sub"})}
+                       {"lr_set", "lr_cmp", "lr_add", "lr_sub"}),
+        "nonce": ("lean/Gen0/Nonce/Ast.lean", "Gen0.Nonce", "../../examples/gen0_nonce.tl",
+                  "lean/Gen0/extract.sh nonce",
+                  "gen0's nonce\n  op functions and node/pc_lg.tl's word arithmetic", "import Gen0.Ast",
+                  {"lr_set", "lr_cmp", "lr_add", "lr_sub"}),
+        "fee_manager_node": ("lean/Gen0/FMN/Ast.lean", "Gen0.FMN", "../../examples/gen0_fee_manager_node.tl",
+                             "lean/Gen0/extract.sh fee_manager_node",
+                             "gen0's fee_manager_node\n  op functions and node/pc_lg.tl's word arithmetic",
+                             "import Gen0.T20N.Ast",
+                             {"lr_set", "lr_cmp", "lr_add", "lr_sub", "lr_copy", "lr_iszero"})}
+# where a shared function's def lives
+QUAL = {"lr_copy": "Gen0.T20N.g0_lr_copy", "lr_iszero": "Gen0.T20N.g0_lr_iszero"}
 if mod not in MODS: raise SystemExit("gen0-lean-ast: no module " + mod)
 outp, ns, rel, how, what, imp, shared = MODS[mod]
 src = "examples/gen0_%s.tl" % mod
@@ -61,7 +72,7 @@ for fn in fns:
     n = fn.split('name := "', 1)[1].split('"', 1)[0]
     names.append(n)
     if n in shared:
-        refs.append("Gen0.g0_" + n)
+        refs.append(QUAL.get(n, "Gen0.g0_" + n))
         continue
     refs.append("g0_" + n)
     lines += ["def g0_%s : Fn :=" % n, fn, ""]

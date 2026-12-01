@@ -485,6 +485,23 @@ differences:
                          set_supply_cap, set_next_quote
 ```
 
+### Other node modules (lean/Gen0/Nonce/, lean/Gen0/FMN/)
+
+The tip20_node framework is instantiated for gen0's other node modules
+(Host.lean and Base.lean generated from Gen0/T20N's, with the module's
+names, workspace size, constants, error numbers and outside calls; the
+extract, Ast and SpecOps as for tip20_node: Gen0/extract.sh MODULE,
+Gen0/ast.py MODULE, Gen0/opsast.py MODULE NS). Each op theorem has the
+tip20_node shape (MODULE's ops over Ledger.Specs.MODULE).
+
+- nonce (Gen0/Nonce/): all 3 ops, the dispatcher (call_refines), and the
+  spec's invariants carried (Carry.lean: call_steps, call_keeps;
+  call_nonce_mono, no replay: no op the dispatcher runs lowers a 2D nonce;
+  call_ptr_bound).
+- fee_manager_node (Gen0/FMN/): 15 of its 18 ops (the views, set_user_token,
+  set_validator_token, distribute_fees); its Host adds lr_mulc to the
+  multiply and divide contracts.
+
 Lake does not track the files include_str reads, so a warm build passes
 Gen0/Src.lean's and Gen0/Ast.lean's guards after a change to the node's
 sources alone. scripts/ledger-axioms.sh therefore checks the drift itself on
