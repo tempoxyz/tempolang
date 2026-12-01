@@ -165,16 +165,19 @@ var if_bh_miss: u64;
     if if_bh == 0 {
         return 0;                       // never: if_bh_init allocates it
     }
+    if n == 18446744073709551615 {
+        return 0;                       // the last height: no later block asks for its hash
+    }
     let s = n % 256;
     rlp_copy(mem_sl(if_bh, IF_BH_N, 32 * s, 32), h32, 32);
-    if_bh_num[s] = wadd(n, 1);
+    if_bh_num[s] = n + 1;
     return 0;
 }
 
 // The hash of block n into out32: 1 when the ring holds it, else 0.
 @span(out32, 32) fn if_bh_get(n: u64, out32: u64) -> u64 {
     let s = n % 256;
-    if if_bh == 0 || if_bh_num[s] != wadd(n, 1) {
+    if if_bh == 0 || n == 18446744073709551615 || if_bh_num[s] != n + 1 {
         return 0;
     }
     rlp_copy(out32, mem_sl(if_bh, IF_BH_N, 32 * s, 32), 32);

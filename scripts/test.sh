@@ -930,7 +930,7 @@ fi
 # by the times CI reports (par alone takes about four).
 nshard() {
   case $1 in
-    node|ca|chan|check0|devnet|difffuzz|dkg|fin|ip_fmt_hex|utf8_step|keychain|kc_scope|aa_decode|mempool) echo 1 ;;
+    node|ca|chan|check0|devnet|difffuzz|dkg|fin|ip_fmt_hex|utf8_step|keychain|kc_scope|aa_decode|max_height|mempool) echo 1 ;;
     adm_fast|adm_fast_diff|fee_floor|par|mixnet|mixnet_follow|paths|replaybox|rpc|rpc_call) echo 2 ;;
     *) echo 3 ;;
   esac
@@ -981,8 +981,9 @@ fi
 # invalid, and its block with it, at T4, T11 and T13 (kc_scope); the 0x76
 # decoder refuses what tempo's TempoTransaction::validate refuses: empty
 # calls, a CREATE after the first call or beside an authorization list, and
-# valid_before <= valid_after (aa_decode).
-for g in aa_decode abi_boundary adm_fast benef body_roots ca chan check0 devnet difffuzz dkg fee fee_floor fetch_blocks fetch_live fetch_witness fin fork_schedule ip_fmt_hex utf8_step keychain kc_scope launcher load_offer loadgen_accounting mempool keyed mixnet mixnet_follow par parx_recovery paths regenesis replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
+# valid_before <= valid_after (aa_decode); a block at height u64::MAX runs
+# instead of halting (max_height).
+for g in aa_decode abi_boundary adm_fast benef body_roots ca chan check0 devnet difffuzz dkg fee fee_floor fetch_blocks fetch_live fetch_witness fin fork_schedule ip_fmt_hex utf8_step keychain kc_scope launcher max_height load_offer loadgen_accounting mempool keyed mixnet mixnet_follow par parx_recovery paths regenesis replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
   case $g in
     fetch_blocks) set -- sh tests/node/fetch_blocks/run.sh --compiler "$TL0C" --out "$T/fetch-blocks" --phase all ;;
     fetch_live) set -- sh tests/node/fetch_live/run.sh "$TL0C" ;;

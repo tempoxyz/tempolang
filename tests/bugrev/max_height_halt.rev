@@ -1,0 +1,14 @@
+# A block numbered u64::MAX halted the node: node/iface.tl if_bh_put kept
+# number + 1 with wadd, which halts on overflow, and exec/node_adapter.tl
+# na_committee refused the block (n + 1 overflows), where tempo computes the
+# T8+ committee boundary from block_number.saturating_add(1) and runs the
+# block. A peer's block that high fails the parent link before it runs, so
+# only a parentless first block reached it. if_bh_put now skips the last
+# height (no later block can ask for its hash); halting there again makes
+# tests/node/max_height's block exit.
+class=overflow-width
+fix="last height (2026-12-01)"
+file=node/iface.tl
+edit='s/return 0;                       \/\/ the last height/exit(97);                       \/\/ the last height/'
+test='sh tests/node/max_height/run.sh tests/crypto/tlc.sh'
+want='FAIL max: exit 97'

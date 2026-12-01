@@ -49,7 +49,20 @@ CASES = [
     ('window_equal', [CALL], [], 5, 5, 0),
     ('window_reversed', [CALL], [], 4, 5, 0),
 ]
+def empty_block(num, ts, template):
+    # python3 gen.py --block <number> <timestamp> <template>: an empty block
+    # at that height and time on stdout (tests/node/max_height)
+    tmpl = gzip.open(template, 'rt').read().split('\n')
+    raw = bytes.fromhex([l for l in tmpl if l.startswith('R ')][0][2:].strip()[2:])
+    blk, _ = dec(raw)
+    h = blk[0]; del h[4:]
+    inner = h[3]
+    inner[2] = bytes(20); inner[8] = be(num); inner[11] = be(ts)
+    blk[1] = []
+    print('C 42431\nB 1 0x%s 0\nR 0x%s' % ('00' * 32, enc(blk).hex()))
 def main():
+    if sys.argv[1] == '--block':
+        return empty_block(int(sys.argv[2]), int(sys.argv[3]), sys.argv[4])
     tmpl = gzip.open(sys.argv[1], 'rt').read().split('\n')
     raw = bytes.fromhex([l for l in tmpl if l.startswith('R ')][0][2:].strip()[2:])
     out = sys.argv[2]

@@ -367,10 +367,11 @@ var na_cerr: u64;
         el = 21600;
     }
     let n = load64(env + TPE_NUMBER);
-    if n == 18446744073709551615 {
-        return na_bad();           // n + 1 overflows
+    let n1 = n;                    // block_number.saturating_add(1)
+    if n != 18446744073709551615 {
+        n1 = n + 1;
     }
-    if (n + 1) % el != 0 {
+    if n1 % el != 0 {
         return IfRes.Ok;
     }
     // OnchainDkgOutcome: UInt epoch, Output (32-byte summary, sharing: mode
