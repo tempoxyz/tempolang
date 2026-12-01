@@ -134,7 +134,13 @@ V2 datadir tool imports for disk3 too.
   `v3t_cp20` 42, `v3t_shome_h` / `v3t_ahome_h` 31, `v3t_swent` 42, `v3t_bwarm` 4,213,
   `v3t_avis` / `v3t_svis` 87,434, `v3t_aexists` 87,563, `v3t_aget` 88,709, `v3t_awipe` 123,839,
   `v3t_sget` 211,907. Targets: 60-80 instructions a probe once tl0c's codegen gaps above close, ~30 a
-  hash, ~40 a one- or two-version walk.
+  hash, ~40 a one- or two-version walk. The xe seam's calls carry theirs too: `v3t_own` 50 (outside the
+  owner it calls `v3t_own_die`, `@cost(1)`: it prints and exits 92, so no caller runs past it), the
+  seqlock `v3t_sq_on` 180, `v3t_sq_off` 212, `v3t_sq_put` 154, `v3t_xo_set` 396, `v3t_xo_mark_a` 450,
+  `v3t_xo_mark_s` 1,147 (with `v3t_aset_srne` 582), `v3t_xo_end` 187, `v3t_xo_rel_a` 940, `v3t_xo_rel_s`
+  529. `v3t_spin`, the tests' delay and park point inside the seqlock, is `@cost(16)`: only the v3_rt
+  test drivers set `v3t_slow` / `v3t_garm`, so in a node it is one load, a branch and the return (16
+  statically).
 - **A fill probes once** (d3probe, 2026-11-28). A probe that misses records the key, its hash, the empty cell
   that ended its walk and the index's generation (`v3t_ixg`, one more at every index cell written: fills and
   eviction's deletes); `v3t_sfill`, `v3t_sfill_h`, `v3t_sfill1` and `v3t_afill` take that cell when the

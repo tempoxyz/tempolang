@@ -273,25 +273,34 @@ const V3T_E_OWN = 92;                    // v3t_own's exit
 
 // The owner's token, for a write by the caller at site (a number its
 // file lists; 0 the drivers); outside the owner: a message and exit 92.
+@insns(50)
 @total fn v3t_own(site: u64) -> V3Own {
     if v3t_wof0 == 0 || pf_r64(v3t_wp(), 4096, 0) != 1 {
-        flush();
-        let i = 0;
-        while i < 64 fuel 64 {
-            let c = v3t_m_own[i];
-            if c == 0 {
-                break;
-            }
-            put(c);
-            i = i + 1;
-        }
-        put_num(site);
-        put(10);
-        flush();
-        exit(V3T_E_OWN);
+        v3t_own_die(site);
         return 0;
     }
     return 1;
+}
+
+// v3t_own outside the owner: the message, then exit 92. Priced at one
+// instruction for its callers' budgets: no caller runs past it.
+@cost(1, "prints the site and exits the process (92): no caller continues")
+@total fn v3t_own_die(site: u64) -> u64 {
+    flush();
+    let i = 0;
+    while i < 64 fuel 64 {
+        let c = v3t_m_own[i];
+        if c == 0 {
+            break;
+        }
+        put(c);
+        i = i + 1;
+    }
+    put_num(site);
+    put(10);
+    flush();
+    exit(V3T_E_OWN);
+    return 0;
 }
 
 // 1 in the process that holds the v2 reader slot reserved for a forked
@@ -633,7 +642,11 @@ fn v3t_ahead() -> u64 {
 
 // Tests only: v3t_slow spins, so a change lasts long enough for a reader,
 // and a process armed with v3t_garm parks there (v3t_park). The node keeps
-// v3t_slow 0: one load and a branch, as before.
+// v3t_slow 0: one load and a branch, as before. Priced at that path for
+// callers' budgets (the seqlock's v3t_sq_on / v3t_sq_off): only the test
+// drivers (store/drivers/v3_rt_dst.tl, v3_rt_fork.tl) set v3t_slow or
+// v3t_garm, so a node process never takes the loop or the park.
+@cost(16, "test-only delay: v3t_slow and v3t_garm are 0 in every node process (only the v3_rt test drivers set them), so a call is one load, a branch and the return")
 @total fn v3t_spin() -> u64 {
     if v3t_slow == 0 {
         return 0;
@@ -733,6 +746,7 @@ fn v3t_gate_map() -> u64 {
 
 // A change of entry p's committed value (or of the entry itself) begins:
 // busy set; its word before.
+@insns(180)
 @total @span(p, n) fn v3t_sq_on(p: u64, n: u64) -> u64 {
     let w = v3t_r(p, n, 0);
     v3t_w(p, n, 0, w | V3T_BUSY);
@@ -742,12 +756,14 @@ fn v3t_gate_map() -> u64 {
 
 // It ends (w0: the word before, from v3t_sq_on or a fresh entry's): the
 // count one more, stamp st, the flags as they are now.
+@insns(212)
 @total @span(p, n) fn v3t_sq_off(p: u64, n: u64, w0: u64, st: u64) -> u64 {
     v3t_spin();
     let f = v3t_r(p, n, 0) & V3T_FLM;
     return v3t_sq_put(p, n, w0, f, st);
 }
 
+@insns(154)
 @total @span(p, n) fn v3t_sq_put(p: u64, n: u64, w0: u64, f: u64, st: u64) -> u64 {
     let c = wadd(w0 & V3T_CNTM, V3T_CNT1) & V3T_CNTM;
     return v3t_w(p, n, 0, (f & V3T_FLM) | c | ((st & V3T_STMAX) << V3T_STS));
@@ -1013,6 +1029,7 @@ fn v3t_asrne(e: u64) -> u64 {
 
 // The stored storage's emptiness learned (the committed value is the same:
 // the stamp stays).
+@insns(582)
 fn v3t_aset_srne(o: V3Own, e: u64, v: u64) -> u64 {
     let p = v3t_a(e);
     let w0 = v3t_sq_on(p, V3T_AE);
@@ -2421,6 +2438,7 @@ fn v3t_store_set(o: V3Own, ep: u64) -> u64 {
 
 // Entry p (n bytes) marked xe-owned, its committed value and stamp kept: 1,
 // or 0 when it already was.
+@insns(396)
 @span(p, n) fn v3t_xo_set(o: V3Own, p: u64, n: u64) -> u64 {
     if (v3t_r(p, n, 0) & V3T_XO) != 0 {
         return 0;
@@ -2431,10 +2449,12 @@ fn v3t_store_set(o: V3Own, ep: u64) -> u64 {
     return 1;
 }
 
+@insns(450)
 fn v3t_xo_mark_a(o: V3Own, e: u64) -> u64 {
     return v3t_xo_set(o, v3t_a(e), V3T_AE);
 }
 
+@insns(1147)
 fn v3t_xo_mark_s(o: V3Own, e: u64) -> u64 {
     let a = v3t_r(v3t_s(e), V3T_SE, 24);
     if v3t_asrne(a) == 1 {
@@ -2444,6 +2464,7 @@ fn v3t_xo_mark_s(o: V3Own, e: u64) -> u64 {
 }
 
 // The mark cleared (it ends the change v3t_sq_on began: w0).
+@insns(187)
 @span(p, n) fn v3t_xo_end(p: u64, n: u64, w0: u64) -> u64 {
     v3t_sq_put(p, n, w0, w0 & V3T_FLM & 7, v3t_epoch);
     if v3t_n_xo > 0 {
@@ -2455,6 +2476,7 @@ fn v3t_xo_mark_s(o: V3Own, e: u64) -> u64 {
 // Account entry e handed back by xe with its final committed state (exists
 // 0: absent, the rest ignored): 0, or 1 when it was not xe-owned (nothing
 // changed).
+@insns(940)
 @span(bal, 32, ch, 32, cc, 32) fn v3t_xo_rel_a(o: V3Own, e: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
     let p = v3t_a(e);
     if (v3t_r(p, V3T_AE, 0) & V3T_XO) == 0 {
@@ -2478,6 +2500,7 @@ fn v3t_xo_mark_s(o: V3Own, e: u64) -> u64 {
 }
 
 // Slot entry e handed back with its final committed value: as v3t_xo_rel_a.
+@insns(529)
 @span(val, 32) fn v3t_xo_rel_s(o: V3Own, e: u64, val: u64) -> u64 {
     let p = v3t_s(e);
     if (v3t_r(p, V3T_SE, 0) & V3T_XO) == 0 {
