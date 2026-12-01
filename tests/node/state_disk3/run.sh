@@ -465,15 +465,23 @@ xrest_runs() {
   for c in 1 2 4; do
     for mode in merge stream; do
       [ "$c" = 4 ] && [ "$mode" = merge ] && continue
-      caught=0
-      for s in 1 2 3; do
+      # merge mode: 3 seeds; stream mode: a restart there streams the
+      # finalized layers first, and canary 2 (one published entry late)
+      # bites only at a restart with entries still published, which a run
+      # has in about one seed in four, so up to 12 seeds, stopping at the
+      # first catch
+      caught=0; tried=0; ns=3
+      [ "$mode" = stream ] && ns=12
+      for s in $(seq 1 "$ns"); do
+        tried=$s
         "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
         cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
         rx=0
         TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3_R3_XU=64 TL_D3X_SLOW=2 TL_D3S_XCAN=$c TL_D3X_SETTLE=$mode "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
         if [ "$rx" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then caught=$((caught + 1)); fi
+        [ "$mode" = stream ] && [ "$caught" -ge 1 ] && break
       done
-      [ "$caught" -ge 1 ] && ok "stager restart canary $c ($mode) caught in $caught of 3 seeds" || bad "stager restart canary $c ($mode) not caught"
+      [ "$caught" -ge 1 ] && ok "stager restart canary $c ($mode) caught in $caught of $tried seeds" || bad "stager restart canary $c ($mode) not caught in $tried seeds"
     done
   done
 }

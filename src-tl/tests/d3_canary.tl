@@ -96,7 +96,8 @@ fn d3t_stx_bk(at: u64, got: u64) -> u64 {
 //                    cut to position 0 published in a hand's word
 //   TL_D3X_PCAN=1    node/state_disk3_stx.tl: the ring's pages given back up
 //                    to the head
-//   TL_D3S_XCAN=K    r3's catch-up under the stager: 1 it streams no record,
+//   TL_D3S_XCAN=K    r3's catch-up under the stager: 1 it streams no record
+//                    (with TL_D3X_SETTLE=stream, no finalized layer either),
 //                    2 it starts one entry late, 3 r3's own region read-only
 //                    in the workers the stager forks, 4 with
 //                    TL_D3X_SETTLE=stream one finalized layer too few
@@ -323,6 +324,12 @@ fn d3t_v2sx_can() -> u64 {
 fn d3t_s_layers(n: u64) -> u64 {
     if d3t_xcan == 4 && n > 0 {
         return n - 1;
+    }
+    // canary 1 (the catch-up streams no record) covers TL_D3X_SETTLE=stream's
+    // finalized layers too: a restart there streams them before the
+    // published entries, which are often none
+    if d3t_xcan == 1 {
+        return 0;
     }
     return n;
 }
