@@ -1232,6 +1232,20 @@ if [ -f tests/node/xe_x3/run.sh ] && { grp xe || grp val_full; } && want xe_x3; 
   took xe_x3
 fi
 
+# TL_PIPE=1 on xe's leader (tests/node/xe_pp/run.sh, src-tl/xe/xe_pp.tl:
+# node/pipe.tl's xe build provider, docs/engine/xe_pipe_roots.md step 3): on
+# tests/node/xe_x3's inputs the offline builder with node/pipe.tl and r3's
+# roots builds TL_XE=4's chain byte for byte with the roots deferred and a
+# provisional digest that carries no root (with TL_XE_RSEAL=1 too, in both
+# orders, with a late sealer), the full validator imports each pipelined
+# chain with every root checked, and the canaries (a wrong receipts root or
+# state root joined at the real seal, a provisional header with a root) are
+# caught. In the xe group and val_full.
+if [ -f tests/node/xe_pp/run.sh ] && { grp xe || grp val_full; } && want xe_pp; then
+  if sh tests/node/xe_pp/run.sh "$TL0C" > "$T/xe_pp.log" 2>&1; then ok "xe_pp ($(tail -n 1 "$T/xe_pp.log"))"; else cat "$T/xe_pp.log"; bad xe_pp "complete scenario log above"; fi
+  took xe_pp
+fi
+
 # The pipelined node's per-block stage budgets (tests/node/pipe_budget/run.sh,
 # scripts/engine/budget.py, docs/engine/budgets.md): every @budget on
 # node/pipe.tl's stage functions parses and sits on its function, the

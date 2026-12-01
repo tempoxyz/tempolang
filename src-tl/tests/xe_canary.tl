@@ -16,6 +16,10 @@
 //   TL_XE4_CANARY=2  L takes the ring as exact without loading it (x4_covered)
 //   TL_XESH_CANARY=1 Track B's merge drops the last shard's credits; 2 it
 //                    applies the first credit twice
+//   TL_XE_PP_CANARY  TL_PIPE's xe provider (xe/xe_pp.tl, node/pipe_st_r3.tl):
+//                    1 the real seal's receipts root flipped, 2 the
+//                    provisional header carries a receipts root, 3 the third
+//                    state root taken is the one before
 // Each process reads them once, at its first call (Z inherits its leader's).
 @trusted("test-only canaries: xe's kernel knobs the tests set");
 
@@ -23,6 +27,8 @@ var tcx_k1: [u8; 16] = "TL_XE_CANARY=";
 var tcx_k2: [u8; 16] = "TL_XE3_CANARY=";
 var tcx_k3: [u8; 16] = "TL_XE4_CANARY=";
 var tcx_k4: [u8; 16] = "TL_XESH_CANARY=";
+var tcx_k5: [u8; 16] = "TL_XE_PP_CANARY=";
+var tcx_ppv: u64;
 var tcx_rd: u64;
 var tcx_bv: u64;      // 1 armed, 2 spent
 var tcx_zv: u64;
@@ -48,6 +54,7 @@ fn tcx_load() -> u64 {
     }
     tcx_4v = xe_getenv(bufaddr(tcx_k3), 14);
     tcx_shv = xe_getenv(bufaddr(tcx_k4), 15);
+    tcx_ppv = xe_getenv(bufaddr(tcx_k5), 16);
     return 0;
 }
 
@@ -80,4 +87,9 @@ fn tcx_x4() -> u64 {
 fn tcx_shcredit() -> u64 {
     tcx_load();
     return tcx_shv;
+}
+
+fn tcx_pp() -> u64 {
+    tcx_load();
+    return tcx_ppv;
 }

@@ -24,7 +24,13 @@ var nbx_np: u64;                   // proposals made
     if nbx_np == 0 {
         nbx_sk = imp_env(bufaddr(nbx_k1), 12, 0);
     }
-    let r = xg_propose(parent, view, ts_ms, out);
+    // NB_EXTRA's extra data (a dealer log's stand-in) carried by TL_PIPE's
+    // pipeline (node/pipe.tl pp_xok)
+    let xok = 0;
+    if vt_extra_n != 0 {
+        xok = 1;
+    }
+    let r = xe_pp_glue(parent, view, ts_ms, out, xok);
     nbx_np = wadd(nbx_np, 1);
     if nbx_sk != 0 && nbx_np == nbx_sk && xe_mode == 3 && x3_h > 0 && x3_h <= PR_MAXTX {
         put('n'); put('b'); put('x'); put(' '); put('s'); put('e'); put('e'); put('n'); put('k'); put(' ');
@@ -33,6 +39,11 @@ var nbx_np: u64;                   // proposals made
     }
     nb_blk = x4_bkp();
     nb_blk_n = xpp_len;
+    if xe_pp_inbuf() == 1 {
+        // TL_PIPE=1: the pipeline's block, in pr_buf (node/pipe.tl pp_redone)
+        nb_blk = pr_buf;
+        nb_blk_n = pr_p;
+    }
     return r;
 }
 
@@ -67,6 +78,7 @@ fn nb_prop_summary() -> u64 {
     nbx_kw(8, xsv_n_big);
     nbx_kw(9, xsv_n_snd);
     x3_result();                     // TL_XE=3 (src-tl/xe/xe_x3.tl): x3_hot= x3_gen= ...
+    xe_pp_result();                  // TL_PIPE=1 (src-tl/xe/xe_pp.tl): xpb=1 pp_piped= ...
     xfp_result();                    // footprints (src-tl/xe/xe_fp.tl): xfp_n= xfp_keys= ...
     return 0;
 }

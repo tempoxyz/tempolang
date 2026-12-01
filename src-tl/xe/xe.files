@@ -52,4 +52,8 @@ xe/xe_x3r.tl
 # TL_XE_VERIFY=1: a peer's block's leading hot run on the kernel and the
 # cache kept across it (node/voter.tl vt_apply's xe_vfy_begin, xe_vfy_end)
 xe/xe_x3v.tl
+# TL_PIPE=1's hooks (xe/xe_pp.tl, PIPE_XE, with node/pipe.tl under
+# PIPE_PROPOSE=1, which node/sources.sh links in this file's place): without
+# them every proposal goes through xe_pipe.tl's xg_propose
+xe/xe_pp_none.tl
 xe/xe_glue.tl

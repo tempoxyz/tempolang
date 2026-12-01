@@ -1,8 +1,10 @@
 # xe: the leader's roots and seal as pipelined stages (Track A)
 
-Status: 2026-11-30, TPC. Step 1 built behind `TL_XE_RSEAL=1` (default off, needs `TL_XE=4`): the
-transactions root and the block's transactions list leave L for the sealer Z. Steps 2-4 are the design;
-nothing in them is built yet. Numbers marked (est.) are estimates; Hand numbers are direction only.
+Status: 2026-12-01, TPC. Step 1 built behind `TL_XE_RSEAL=1` (default off, needs `TL_XE=4`): the
+transactions root and the block's transactions list leave L for the sealer Z. Steps 2 and 3 built behind
+`TL_PIPE=1` on a `STATE_FILES=xe PIPE_PROPOSE=1` build (src-tl/xe/xe_pp.tl, node/pipe.tl's xe build
+provider): r3's roots and Z's answer leave L's critical path, and the provisional digest carries no root.
+Step 4 is the design. Numbers marked (est.) are estimates; Hand numbers are direction only.
 
 Terms are docs/engine/xe_shard_exec.md's: L the leader (the consensus process's thread that proposes), Z
 the sealer process (src-tl/xe/xe_x4.tl), r3 the state-root workers (docs/engine/r3.md), the stage region
@@ -80,10 +82,44 @@ flowchart LR
    rounds); the two items the change removes are the measurement, the rest is noise. What is left of the seal
    on L is the candidate keep (a copy of the block), ovl_seal, vt_rx_save and the parent record. Bench
    box numbers are the lane lead's (scripts/engine/xe_rseal_ab.sh).
-2. **Next: depth-2 buffers.** The block buffer and Z's answer words double-buffered by block parity
-   (ADMIT asked for Z's results per sequence), so Z can build N + 1's list while N's bytes are still being
-   kept. Required before step 3.
-3. **Roots deferred, through pipe.tl.** xe plugs into pipe.tl's build-provider hook (xe_pp_build, W3's) as
+2. **Built: depth-2 buffers.** Z writes block serial b's list at (b & 1) * X4_BB + X4_BODY of a doubled
+   block buffer (X4_BB2), so Z builds N + 1's list while N's bytes wait for N's real seal. With the
+   pipeline (node/import.tl imp_b_xdr: xe_pp_build's builds) x4_take leaves Z's answer to the block's FIN for later; L copies
+   it (receipts root, transactions root, hot bloom, the list's words) into one of two entries by block
+   serial parity (x4_keep_ans) once Z answered: at the next block's HOT post, which already waits for it,
+   or at the real seal when no block followed (x4_ans, which waits for it then). Z's control page and
+   request protocol are unchanged (one post at a time); the answer entries are L's.
+3. **Built: roots deferred, through pipe.tl.** src-tl/xe/xe_pp.tl is node/pipe.tl's build provider
+   (pp_prov 1, PP_F_NOROOTS; PIPE_XE in node/pipe_xe_none.tl's place, linked by node/sources.sh in every
+   STATE_FILES=xe PIPE_PROPOSE=1 build). pp_propose's steps run xe's: xe_pp_begin (the call's start, the
+   finalization poll, the v0 feed, the state at the parent), xe_pp_build (xe_sel_take and xe_exec_run with
+   node/import.tl's imp_b_xdr: no state root, and on the pending block's provisional digest a read of its
+   hash fails the build; Z's answer deferred), xe_pp_seal (the provisional seal: a header with zero state,
+   receipts and transactions roots and bloom and no transactions list, kept with its overlay, cache and
+   finalization keep under d'), and at the real seal xe_pp_roots (r3's root came from pp_st_attach:
+   node/pipe_st_r3.tl over store/state_r3.tl's sr3_post and sr3_take; Z's receipts root, its hot bloom ORed
+   into the general segment's, Z's transactions root with TL_XE_RSEAL=1, else L's), xe_pp_block (the header
+   in front of Z's list, else the block from its refs), xe_pp_sealed (the finalization keep and the pool's
+   kept hashes under d, the parent record with the real root). What the pipeline leaves (a failure left in
+   a block, extra data it does not carry, vt_self_check) goes to xg_propose (xe_pp_propose). A block
+   executed ahead and dropped (the next call on another parent, a failed attach or seal) leaves xe's queue
+   as it found it: its build's queue ops (cuts back to the head, failed transactions to the tail with a try
+   counted) are logged (xe_pipe.tl xpp_lg) and made only once a block is built on it or it is sealed for
+   real (xpb_commit), else its selection goes back whole (xpb_oback).
+   Measured on the Hand (5 vCPU, shared, direction only), scripts/engine/xe_pp_hand.sh: the offline builder
+   (XE_PIPE=1 PIPE_PROPOSE=1 FULL_R3=1, TL_FULL_R3=1, two r3 workers), 48,000 txgen transfers (45% transfer,
+   55% transferWithMemo) of 4,000 senders holding only storage, blocks of 4,000, three interleaved rounds on
+   one binary, TL_XE=4 / TL_XE=4 TL_XE_RSEAL=1 / both with TL_PIPE=1: L's wait for r3's root (the builder's
+   root stage) 3.39 / 4.74 / 6.92, 4.13 / 4.31 / 7.18 and 0.001 / 0.001 / 0.001 us per transaction
+   (pp_st_attach finds the root ready); L's main thread sampled every 10 ms (psamp's serial-thread method)
+   in r3's wait 2.3 / 4.0 / 3.8%, 2.8 / 2.1 / 3.2% and 0.0 / 0.0 / 0.0%, on CPU 95.7-97.5%, 96.6-97.7% and
+   100%, in Z's waits 0-0.2% in every arm; the real seal's wait for Z's kept answer 2 us in all (x4_dwus);
+   the chains byte for byte. The builder runs its blocks back to back, so r3's share of L there is small
+   next to the bench box's 24-26%; the box's rows are scripts/engine/xe_pp_ab.sh's (TL_XE=4 /
+   TL_XE_RSEAL=1 / TL_XE_RSEAL=1 TL_PIPE=1, N=3 interleaved, the clock gate, every row verified).
+   The design's text as written before it was built follows.
+
+   The design: xe plugs into pipe.tl's build-provider hook (xe_pp_build, W3's) as
    the build of pp_propose's steps b and c: xe_sel_take and xe_exec_run on the parent (b) or on d'_N (c),
    with imp_b_defer set so imp_execute posts r3's close (pp_st_defer) instead of waiting. The store half
    is the in-memory node's r3 deferral behind pp_st_* (disk3's is state_disk3_pipe.tl). pipe.tl keeps what
@@ -149,10 +185,22 @@ flowchart LR
 | TL_XE_RSEAL=1 | off | with TL_XE=4: Z's transactions root and list are the seal's; Z on L's L3 |
 | TL_XE4_TXR=1 | off | tests: Z's transactions root must equal the seal's (halts otherwise); TL_XE_RSEAL computes it |
 | TL_XE4_CANARY=3 | - | test builds: Z flips a bit of the list's first byte, so the chain must differ |
-| TL_PIPE=1 | off | the deferred-root path (step 3 plugs xe into it) |
+| TL_PIPE=1 | off | with TL_XE >= 3 on a STATE_FILES=xe PIPE_PROPOSE=1 build: xe's leader through node/pipe.tl (step 3), the provisional digest with no root |
+| TL_XE_PP_CHECK=1 | off | tests: every provisional header checked rootless (the provisional seal refused otherwise, counted in xpb_bad) |
+| TL_XE_PP_CANARY=1, 2, 3 | - | test builds: the real seal's receipts root flipped; the provisional header carries a receipts root; the third state root taken is the one before |
 | TL_XE_DEFER | off | stays off; not the path |
 
 ## 7. Tests
+
+tests/node/xe_pp/run.sh (step 3; groups xe and val_full), tests/node/xe_x3's inputs but gsn (txg, mix,
+memo, decoy, cut, t15, t15mix, cap, noacct, evt, evf, evm, rpl, gcl, gpf, r3, r3mix) on the builder with
+node/pipe.tl and r3's roots (FULL_R3=1, TL_FULL_R3=1): the pipelined TL_XE=4 chain, built with the input's
+arrivals, imported by the full validator with every root checked; with the whole pool in before the first
+block, the chain with TL_PIPE=1 TL_XE_PP_CHECK=1 byte for byte TL_XE=4's without it, in both orders, and
+with TL_XE_RSEAL=1 (Z's list used at the real seal, xpb_zrs > 0); on mix with Z 3 ms late; decoys drop
+pending blocks (pp_drop > 0) with the chains still identical; on txg and mix the canaries TL_XE_PP_CANARY=1
+and 3 change the chain and 2 is refused by TL_XE_PP_CHECK=1 (xpb_bad > 0). With arrivals block by block the chains differ
+by design (a block executed ahead takes what arrived by the call before), each still imported.
 
 tests/node/xe_x3/run.sh, every input (txg, mix, memo, decoy, cut, t15, t15mix, cap, noacct, evt, evf, evm,
 rpl, r3, r3mix): the chain with TL_XE=4 TL_XE_RSEAL=1 byte for byte TL_XE=4's, so TL_XE=3's, which the
