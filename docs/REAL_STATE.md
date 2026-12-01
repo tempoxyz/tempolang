@@ -20,6 +20,19 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe over disk3: TL_X3_COV after the clean-ring token, a diagnostic A/B (2026-12-01): no default change
+
+*Scope: one m4-metal-small (12 cores: CPUS=0-5, TXGEN_CPUS=6-11), shared with the gate runs for most of the A/B, lone validator, bloat1gf, 150k offered, 60 s cold. A diagnostic, not a row of record.*
+
+**TL_X3_COV stays off by default: within 60 s coverage never completed, so the fill's node reads halved but its time and the included tx/s did not improve.** wip/x3-ring-cov 07f1bad (the token gate on coverage; the nonce tables minted the token by their builder's check on the bench dump: "token 1 0 0"), arms interleaved b1 c1 b2 c2 b3 c3, every chain replayed block by block by Rust 1.19.0 all_ok (270-291 blocks each).
+
+| arm | included tx/s | fill reads / hot tx | fill us / hot tx | slots installed (of 3M) | x3r_cov |
+|---|---|---|---|---|---|
+| TL_X3_COV=0 b1 / b2 / b3 | 49,722 / 45,103 / 45,876 | 3.01 / 3.01 / 3.01 | 2.274 / 3.079 / 2.532 | - | - |
+| TL_X3_COV=1 c1 / c2 / c3 | 45,738 / 43,542 / 42,857 | 1.48 / 1.56 / 1.61 | 2.128 / 1.795 / 1.850 | 2.09M / 1.89M / 1.79M | 0 |
+
+The feeder answered a dump window only every 5-6 blocks (about 35 of 46 windows in ~185 blocks), so the run ended before every slot was held; the earlier row below reached coverage by block ~50 on a box running nothing else. Next: serve the windows faster (more indices a request, or several a block) and A/B again on an m4-metal-large with nothing else on it.
+
 ## xe over disk3: x3's ring loaded whole off L's reads (TL_X3_COV=1), a diagnostic A/B (2026-11-30)
 
 *Scope: one f4-metal-small (not the scoreboard's m4-metal-large: none in stock), lone validator, bloat1gf, 150k offered, 60 s cold. A diagnostic, not a row of record; the default stays off until an m4-metal-large N=3 A/B.*
