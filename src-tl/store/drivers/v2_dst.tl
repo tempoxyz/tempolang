@@ -873,14 +873,19 @@ fn vd_commit_given(b: u64) -> u64 {
     return v2_finalize_given(b, g, bufaddr(vd_srs), 72 * n);
 }
 
-// Canary 55: the read check's slot iteration misused, the store must halt
-// (tests/store/v2_dst.sh): a second v2_slots_iter while it is open (exit
-// 110), not a silent restart of its position.
+// Canaries 55 and 56: the read check's slot iteration misused, the store
+// must halt (tests/store/v2_dst.sh): a second v2_slots_iter while it is
+// open (55, exit 110), not a silent restart of its position; the layers in
+// view set again while it is open (56, store/v2_delta.tl v2l_it_drop, exit
+// 111), not a silent fall back to the pages alone.
 var vd_itcan: u64;
 fn vd_it_misuse() -> u64 {
     if vd_itcan == 55 {
         let t2 = v2_slots_iter(vd_ad(0));
         v2_slots_end(t2);
+    }
+    if vd_itcan == 56 {
+        v2l_view_set(v2l_n, v2l_fin);
     }
     return 0;
 }
@@ -4066,8 +4071,8 @@ fn main() -> u64 {
         v2f_canary = 1;          // store/v2_root.tl: records count before their block is final, whatever the merge's newest block (exit 116, with argument 16)
     } else if can == 51 {
         v2f_canary = 2;          // store/v2_root.tl: a record of another depth kept and installed (exit 116, with argument 16)
-    } else if can == 55 {
-        vd_itcan = can;          // the read check nests a slot iteration: store/v2.tl must halt (exit 110)
+    } else if can == 55 || can == 56 {
+        vd_itcan = can;          // the read check nests a slot iteration (55: store/v2.tl must halt, exit 110) or sets the view in one (56: store/v2_delta.tl must halt, exit 111)
     } else if can == 52 {
         v2g_canary = 8;          // store/v2_wal.tl: v2_finalize_given turns given mode on before v2b_given and v2b_log (mode G)
     } else if can == 44 {
