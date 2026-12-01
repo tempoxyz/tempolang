@@ -332,7 +332,7 @@ fn mp_touch() -> u64 {
 }
 
 // Opens the source (a 0-terminated path) for non-blocking reads. 1 ok.
-fn mp_open(path: u64) -> u64 {
+@span(path, 4096) fn mp_open(path: u64) -> u64 {
     mp_init();
     let fd = mp_sys_open(path);
     if fd > 0xffffffff {
@@ -343,7 +343,7 @@ fn mp_open(path: u64) -> u64 {
     return 1;
 }
 
-@trusted("open(2) of the caller's 0-terminated path, O_RDONLY | O_NONBLOCK (a raw syscall; the kernel reads the path and fails on a bad pointer)") fn mp_sys_open(path: u64) -> u64 {
+@span(path, 4096) fn mp_sys_open(path: u64) -> u64 {
     return syscall6(2, path, 2048, 0, 0, 0, 0);
 }
 
@@ -382,7 +382,7 @@ fn mp_enable() -> u64 {
 }
 
 // A hash's first 8 bytes (the tables' key).
-@trusted("load64 of the caller's hash: every caller passes a 32-byte hash (mp_hh, a slot's mp_h entry, a driver's or RPC request's hash buffer), as callers pass mem_eq its buffers") fn mp_key(h32: u64) -> u64 {
+@span(h32, 8) fn mp_key(h32: u64) -> u64 {
     return load64(h32);
 }
 
@@ -533,7 +533,7 @@ fn mp_compact() -> u64 {
 
 // Forgets that the transaction with hash h32 was included (drivers: one
 // included longer ago than the last MP_INC).
-fn mp_unseen(h32: u64) -> u64 {
+@span(h32, 32) fn mp_unseen(h32: u64) -> u64 {
     let k = mp_key(h32);
     if k == 0 || mp_incx_has(k) == 0 {
         return 0;
@@ -1282,14 +1282,14 @@ fn sc_enabled() -> u64 {
     return 1;
 }
 
-@span(return, SC_SZ) fn sc_slot(h32: u64) -> u64 {
+@span(h32, 8, return, SC_SZ) fn sc_slot(h32: u64) -> u64 {
     if sc_tab == 0 { rt_fatal(99); return 0; }
     return sc_tab + (mp_key(h32) & (SC_N - 1)) * SC_SZ;
 }
 
 // Keeps hash h32's sender (and, kc 1, its keychain access key id kid20 and
 // inner signature type ot).
-fn sc_put(h32: u64, sender20: u64, kc: u64, ot: u64, kid20: u64) -> u64 {
+@span(h32, 32) fn sc_put(h32: u64, sender20: u64, kc: u64, ot: u64, kid20: u64) -> u64 {
     if sc_enabled() == 0 {
         return 0;
     }

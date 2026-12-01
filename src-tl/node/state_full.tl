@@ -2626,9 +2626,9 @@ fn prestate_bloat_begin() -> u64 {
 }
 
 // open(2) O_RDONLY, stat(2) and munmap(2) for the genesis state files.
-@trusted("open(2) O_RDONLY of the caller's NUL-terminated path (a raw syscall: the kernel reads the path and fails on a bad pointer)") fn sf_sys_open(path: u64) -> u64 { return syscall6(2, path, 0, 0, 0, 0, 0); }
+@span(path, 4096) fn sf_sys_open(path: u64) -> u64 { return syscall6(2, path, 0, 0, 0, 0, 0); }
 var sf_stb: [u8; 256];
-@trusted("stat(2) of the caller's NUL-terminated path into the 256-byte sf_stb (struct stat is 144 bytes; the kernel reads the path and fails on a bad pointer)") fn sf_sys_stat(path: u64) -> u64 { return syscall6(4, path, bufaddr(sf_stb), 0, 0, 0, 0); }
+@span(path, 4096) fn sf_sys_stat(path: u64) -> u64 { return syscall6(4, path, bufaddr(sf_stb), 0, 0, 0, 0); }
 @trusted("munmap(2) of the n bytes at p that the caller mapped and drops after (prestate_bloat_file's mmap(n), node/snap.tl's sn_map_ro(fd, n))") fn sf_unmap(p: u64, n: u64) -> u64 { return syscall6(11, p, n, 0, 0, 0, 0); }
 
 @span(p, 8) fn sf_be64(p: u64) -> u64 {
@@ -2655,7 +2655,7 @@ var sf_bl_magic: [u8; 8] = "TEMPOSB";
 // magic, version or flags, a block of 0 pairs, an empty file; then an
 // account that is no genesis account. 0, or an SbErr; on an error the
 // caller stops the node (the state is partly loaded).
-@nondeterministic("loads the genesis state-bloat dump from its file and closes the fd inline: the loaded state depends only on the file's bytes") fn prestate_bloat_file(path: u64) -> u64 {
+@nondeterministic("loads the genesis state-bloat dump from its file and closes the fd inline: the loaded state depends only on the file's bytes") @span(path, 4096) fn prestate_bloat_file(path: u64) -> u64 {
     if prestate_bloat_begin() != 0 {
         return SbErr.Sealed;
     }
@@ -2793,7 +2793,7 @@ var sf_cfg_set: u64;
 }
 
 // The size of the file at path (NUL-terminated), 0 when there is none.
-fn sf_file_size(path: u64) -> u64 {
+@span(path, 4096) fn sf_file_size(path: u64) -> u64 {
     if slt(sf_sys_stat(path), 0) == 1 {
         return 0;
     }
@@ -2805,7 +2805,7 @@ fn sf_file_size(path: u64) -> u64 {
 // format (sb_store_load: 0 ok, else its own error code, SbErr.Format from
 // the stub when the build has no store_load.tl). Either way block 0 keeps
 // the alloc-only root (the alias above). 0, or the error.
-@nondeterministic("opens the genesis state file to read its magic, closes the fd inline, and loads it by its format: depends only on the file's bytes") fn prestate_load_file(path: u64) -> u64 {
+@nondeterministic("opens the genesis state file to read its magic, closes the fd inline, and loads it by its format: depends only on the file's bytes") @span(path, 4096) fn prestate_load_file(path: u64) -> u64 {
     let fd = sf_sys_open(path);
     if slt(fd, 0) == 1 {
         return SbErr.Open;

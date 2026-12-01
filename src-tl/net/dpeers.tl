@@ -226,7 +226,7 @@ var dw_n_apool: u64;       // pool hashes announced to peers that turned live
 var dw_rip: [u64; DW_RIP]; // the limit's addresses (IPv4 + 1, 0: unused)
 var dw_rt0: [u64; DW_RIP]; // their window's start
 var dw_rcnt: [u64; DW_RIP];
-var dw_aaddr: [u8; 16];    // accept4's peer address
+var dw_aaddr: [u8; 128];   // accept4's peer address (the contract's 128 bytes)
 var dw_alen: [u8; 8];
 
 // The build area: messages are put together here.
@@ -292,7 +292,7 @@ world dpeers_net { net: dw_sys_recv, dw_sys_send, dw_sys_opt, dw_sys_socket, dw_
     return syscall6(55, fd, 1, 4, bufaddr(dw_sol), bufaddr(dw_sol) + 8, 0);
 }
 
-@trusted("accept4(2) SOCK_NONBLOCK, the peer's address into dw_aaddr/dw_alen") fn dw_sys_accept() -> u64 {
+fn dw_sys_accept() -> u64 {
     return syscall6(288, dw_lfd, bufaddr(dw_aaddr), bufaddr(dw_alen), 2048, 0, 0);
 }
 

@@ -34,7 +34,7 @@ var st_kempty: u64;                // keccak("")'s address (store/state.tl's; no
 
 // The node input's F line: a datadir v2 store (a state-bloat dump has to be
 // imported into one first: tl-datadir).
-fn prestate_load_file(path: u64) -> u64 {
+@span(path, 4096) fn prestate_load_file(path: u64) -> u64 {
     if prestate_bloat_begin() != 0 {
         return 11;
     }
@@ -44,7 +44,7 @@ fn prestate_load_file(path: u64) -> u64 {
 @total fn prestate_config(accounts: u64, slots: u64, codes: u64, code_bytes: u64, pool: u64) -> u64 { return 0; }
 @total fn prestate_bloat_presize(bytes: u64) -> u64 { return 0; }
 @init @total fn sf_hist_warm() -> u64 { return 0; }   // node/state_full.tl's history ring: none here
-@total fn sf_file_size(path: u64) -> u64 { return 0; }
+@total @span(path, 4096) fn sf_file_size(path: u64) -> u64 { return 0; }
 
 // The persistence hook of store/state.tl: no ST_BK_WARM here.
 @total fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 { return 0; }

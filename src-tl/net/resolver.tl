@@ -965,7 +965,7 @@ fn rv_take(ok: BodyOk, e: u64) -> u64 {
     }
     let ln = n;
     let qn = ln + 8;
-    let p = rt_alloc(qn);
+    let p = rt_alloc(4104);       // open(2) is given PATH_MAX (4096) bytes at p
     rv_cpy(mem_sl(p, qn, 0, ln), mem_sl(path, pn, 0, ln), ln);
     rv_cpy(mem_sl(p, qn, ln, 8), rv_m_ext, 8);
     let t0 = sk_now_ms();

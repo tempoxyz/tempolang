@@ -635,6 +635,8 @@ check0 < tests/safety/ok_sys_sock.tl => tests/safety/ok_sys_sock.report
 !1 check0 < tests/safety/reject_sys_sockopt.tl => tests/safety/reject_sys_sockopt.report
 !1 build0 < tests/safety/reject_sys_accept_addr.tl => tests/safety/reject_sys_accept_addr.out
 !1 check0 < tests/safety/reject_sys_accept_addr.tl => tests/safety/reject_sys_accept_addr.report
+!1 build0 < tests/safety/reject_sys_peername_short.tl => tests/safety/reject_sys_peername_short.out
+!1 check0 < tests/safety/reject_sys_peername_short.tl => tests/safety/reject_sys_peername_short.report
 build0 < tests/safety/ok_sys_time.tl
 check0 < tests/safety/ok_sys_time.tl => tests/safety/ok_sys_time.report
 !1 build0 < tests/safety/reject_sys_clock.tl => tests/safety/reject_sys_clock.out

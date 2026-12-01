@@ -189,7 +189,7 @@ fn sb_kv(k: u64, v: u64) -> u64 {
 }
 
 // dir || ext, NUL-terminated (the file unlinked).
-@span(dir, 4097, ext, 32) @pre(dl <= 4096) fn sb_path(dir: u64, dl: u64, ext: u64) -> u64 {
+@span(dir, 4097, ext, 32, return, 4096) @pre(dl <= 4096) fn sb_path(dir: u64, dl: u64, ext: u64) -> u64 {
     let n = 0;
     while n < 32 && load8(ext + n) != 0 fuel 32 {
         n = n + 1;
@@ -200,7 +200,7 @@ fn sb_kv(k: u64, v: u64) -> u64 {
     }
     let en = n;
     let pn = dl + en + 1;
-    let p = rt_alloc(pn);
+    let p = rt_alloc(4129);      // open(2) is given PATH_MAX (4096) bytes at p; pn <= 4128
     rv_cpy(mem_sl(p, pn, 0, dl), mem_sl(dir, 4097, 0, dl), dl);
     rv_cpy(mem_sl(p, pn, dl, en), mem_sl(ext, 32, 0, en), en);
     store8(mem_sl(p, pn, dl + en, 1), 0);
