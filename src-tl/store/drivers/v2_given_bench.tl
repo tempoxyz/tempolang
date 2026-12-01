@@ -9,7 +9,17 @@
 // merges included: their cost is the point), so whether a merge's cost
 // stays flat as the owner grows shows directly.
 //
-//   v2_given_bench BLOCKS W K G [SIMMB [W0 B0 [RECS]]]
+//   v2_given_bench BLOCKS W K G [SIMMB [W0 B0 [RECS [CHURN]]]]
+//
+// CHURN N > 0: a fixed-size live set (the expiring-nonce seen set's
+// pattern): slot i's key is i, each block puts its W (W0) new keys and
+// zeroes the oldest live ones past N, so after the fill the set stays at
+// N keys and every block deletes as many as it adds. The last line then
+// gives the owner's FS pages, their fill (sum of pf_used over pages * 4096),
+// the datadir's pages (the file's, and those in use: not free), pages read
+// and written per merge (in-line merges, their roots' reads included), and
+// pages joined (store/v2.tl's page join, TL_V2_JOIN=1). Every group's line
+// also gives its reads and writes.
 //
 // The first B0 blocks put W0 slots each (a fast fill), the rest W. RECS 1
 // (default) hands r3's bucket records to v2 (store/r3.tl r3_bk_get, store/
@@ -42,6 +52,10 @@ var gb_recs: [u8; 38797312];    // a block's bucket records (131072 of R3_BKE)
 var gb_lastd: u64;
 var gb_nrec: u64;
 var gb_rt0: u64;
+var gb_lo: u64;                 // churn: the oldest live key
+var gb_hi: u64;                 // churn: the next new key
+var gb_rd0: u64;
+var gb_wr0: u64;
 
 @trusted("the argv intrinsic: at most 60 bytes of argument i into the 64-byte gb_arg; its length") fn gb_argv(i: u64) -> u64 {
     return argv(i, gb_arg, 0, 60);
@@ -127,16 +141,21 @@ fn gb_num(i: u64, def: u64) -> u64 {
 }
 
 // The block's keys into the counts (after its close: r3 asks for a
-// bucket's count as of the last close).
+// bucket's count as of the last close); a key with bit 63 set was deleted.
 @total fn gb_count() -> u64 {
     let i = 0;
     while i < gb_nblk && i < 1048576 fuel 1048576 {
-        let k = gb_blk[i];
+        let k = gb_blk[i] & 16777215;
+        let del = gb_blk[i] >> 63;
         let d = 1;
         while d <= 6 fuel 6 {
             let j = gb_off(d) + (k >> (24 - 4 * d));
             if j < 17895696 {
-                gb_cnt[j] = wadd(gb_cnt[j], 1);
+                if del == 1 {
+                    gb_cnt[j] = wsub(gb_cnt[j], 1);
+                } else {
+                    gb_cnt[j] = wadd(gb_cnt[j], 1);
+                }
             }
             d = d + 1;
         }
@@ -175,21 +194,107 @@ fn gb_num(i: u64, def: u64) -> u64 {
     return 0;
 }
 
-var gb_words: [u8; 200] = "v2_given_bench block=| leaves=| depth=| fin_ms_mean=| fin_ms_max=| merges=| total_s=| merge_root_ms=| merge_root_share_pct=| records=|";
+var gb_words: [u8; 224] = "v2_given_bench block=| leaves=| depth=| fin_ms_mean=| fin_ms_max=| merges=| total_s=| merge_root_ms=| merge_root_share_pct=| records=| reads=| writes=|";
 
 fn gb_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 200 && w < k fuel 200 {
+    while i < 224 && w < k fuel 224 {
         if gb_words[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 200 && gb_words[i] != '|' fuel 200 {
+    while i < 224 && gb_words[i] != '|' fuel 224 {
         put(gb_words[i]);
         i = i + 1;
     }
+    return 0;
+}
+
+// Churn: key i (a 32-byte big-endian counter) into gb_slot, hashed into gb_hs.
+@total fn gb_key(i: u64) -> u64 {
+    pf_zero(bufaddr(gb_slot), 32);
+    pf_w64(bufaddr(gb_slot), 32, 0, 0x6e6f6e6365736565);
+    pf_w64(bufaddr(gb_slot), 32, 24, bswap(i));
+    st_keccak256(bufaddr(gb_slot), 32, bufaddr(gb_hs));
+    return 0;
+}
+
+var gb_pg: [u8; 4096];
+var gb_cwords: [u8; 240] = "v2_given_bench churn live=| fs_pages=| fill_pct_x100=| file_pages=| used_pages=| datadir_bytes=| merges=| reads_per_merge=| writes_per_merge=| joins=| join=|";
+
+fn gb_cword(k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 240 && w < k fuel 240 {
+        if gb_cwords[i] == '|' {
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    while i < 240 && gb_cwords[i] != '|' fuel 240 {
+        put(gb_cwords[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The churn's last line (reads and writes taken before the walk, which
+// reads every page of the owner).
+fn gb_churn_stats(live: u64) -> u64 {
+    let rd = v2_reads;
+    let wr = v2_writes;
+    let k1 = v2_k8(bufaddr(gb_hk));
+    let pos = v2_first(V2Idx.Fs, k1);
+    let n = 0;
+    let used = 0;
+    let it = 0;
+    while pos != V2X_NONE && it < 67108864 fuel 67108864 {
+        it = it + 1;
+        let e = v2x_at(V2Idx.Fs, pos);
+        if v2x_k1(e) != k1 {
+            break;
+        }
+        if v2_pget(v2x_pid(e), v2x_cs(e), PageKind.Fs, bufaddr(gb_pg)) == 0 {
+            return 9;
+        }
+        used = wadd(used, pf_used(bufaddr(gb_pg), 4096));
+        n = n + 1;
+        pos = v2x_next(V2Idx.Fs, pos);
+    }
+    let m = v2m_merges;
+    gb_cword(0);
+    put_num(live);
+    gb_cword(1);
+    put_num(n);
+    gb_cword(2);
+    let nb = wmul(n, 4096);
+    if nb > 0 {
+        put_num(wmul(used, 10000) / nb);
+    }
+    gb_cword(3);
+    put_num(v2_np);
+    gb_cword(4);
+    put_num(wsub(v2_np, wadd(v2_nfl, v2_npf)));
+    gb_cword(5);
+    put_num(wmul(v2_np, 4096));
+    gb_cword(6);
+    put_num(m);
+    gb_cword(7);
+    if m > 0 {
+        put_num(rd / m);
+    }
+    gb_cword(8);
+    if m > 0 {
+        put_num(wr / m);
+    }
+    gb_cword(9);
+    put_num(v2_joins);
+    gb_cword(10);
+    put_num(v2_join_on());
+    put(10);
+    flush();
     return 0;
 }
 
@@ -211,12 +316,18 @@ fn main() -> u64 {
     let w0 = gb_num(6, w);
     let b0 = gb_num(7, 0);
     let recs = gb_num(8, 1);
+    let churn = gb_num(9, 0);
     if g == 0 || w == 0 || w > 1048576 || w0 == 0 || w0 > 1048576 || simmb > 65536 {
         return 2;
     }
     gb_rng = 88172645463325252;
     gb_sim(simmb * 1048576);
-    v2wd_reserve(8388608);
+    if churn > 0 {
+        // a churn block stages its deletes too: room for K of them
+        v2wd_reserve(268435456);
+    } else {
+        v2wd_reserve(8388608);
+    }
     v2w_config(k, 4294967296, 0);
     v2_config(0);
     gb_path[0] = 0;
@@ -254,8 +365,13 @@ fn main() -> u64 {
         }
         let i = 0;
         while i < wb && i < 1048576 fuel 1048576 {
-            gb_rand(bufaddr(gb_slot));
-            st_keccak256(bufaddr(gb_slot), 32, bufaddr(gb_hs));
+            if churn > 0 {
+                gb_key(gb_hi);
+                gb_hi = wadd(gb_hi, 1);
+            } else {
+                gb_rand(bufaddr(gb_slot));
+                st_keccak256(bufaddr(gb_slot), 32, bufaddr(gb_hs));
+            }
             if gb_nblk < 1048576 {
                 gb_blk[gb_nblk] = bswap(pf_r64(bufaddr(gb_hs), 32, 0)) >> 40;
                 gb_nblk = gb_nblk + 1;
@@ -269,6 +385,23 @@ fn main() -> u64 {
             i = i + 1;
         }
         leaves = wadd(leaves, wb);
+        // churn: the oldest live keys zeroed, back to the set's size
+        let it7 = 0;
+        while churn > 0 && wsub(gb_hi, gb_lo) > churn && it7 < 1048576 fuel 1048576 {
+            it7 = it7 + 1;
+            gb_key(gb_lo);
+            gb_lo = wadd(gb_lo, 1);
+            if gb_nblk < 1048576 {
+                gb_blk[gb_nblk] = (bswap(pf_r64(bufaddr(gb_hs), 32, 0)) >> 40) | 9223372036854775808;
+                gb_nblk = gb_nblk + 1;
+            }
+            pf_zero(bufaddr(gb_val), 32);
+            if v2_put_slot(bufaddr(gb_addr), bufaddr(gb_slot), bufaddr(gb_val)) != 0 {
+                return 5;
+            }
+            r3_slot(r3_prod(0), bufaddr(gb_hk), bufaddr(gb_hs), bufaddr(gb_val));
+            leaves = wsub(leaves, 1);
+        }
         r3_close(r3_prod(0), b);
         if r3_root(b, bufaddr(gb_root)) != 0 {
             return 6;
@@ -339,12 +472,21 @@ fn main() -> u64 {
             gb_rt0 = v2r_trt;
             gb_word(9);
             put_num(gb_nrec);
+            gb_word(10);
+            put_num(wsub(v2_reads, gb_rd0));
+            gb_word(11);
+            put_num(wsub(v2_writes, gb_wr0));
+            gb_rd0 = v2_reads;
+            gb_wr0 = v2_writes;
             put(10);
             flush();
             tg = 0;
             tmax = 0;
         }
         b = b + 1;
+    }
+    if churn > 0 {
+        return gb_churn_stats(wsub(gb_hi, gb_lo));
     }
     return 0;
 }

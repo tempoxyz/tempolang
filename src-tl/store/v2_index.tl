@@ -67,6 +67,7 @@ var v2x_nch: [u64; 2];            // chunks per index
 @range(V2X_OCAP) var v2x_nops: u64;
 @range(16777217) var v2x_nope: u64;
 var v2x_opx: V2Idx;               // the index the open op list is for
+@range(169) var v2x_tcap: u64;     // tests: a chunk a commit rebuilds splits past this many entries (0: V2X_ICAP), so small indexes have chunk edges
 var v2x_ready: u64;
 // chunk pages a commit replaced or removed (store/v2.tl frees them once
 // its superblock is durable): their page ids
@@ -560,14 +561,20 @@ fn v2x_emit(nd: u64, ng: u64) -> u64 {
         }
         i = i + 1;
     }
+    let cap = V2X_ICAP;
+    let fill = V2X_IFILL;
+    if v2x_tcap >= 4 && v2x_tcap < V2X_ICAP {
+        cap = v2x_tcap;
+        fill = v2x_tcap * 3 / 4;
+    }
     let s = 0;
     let out = nd;
     let it = 0;
     while s < ng && it < V2X_GCAP fuel V2X_GCAP {
         it = it + 1;
         let m = wsub(ng, s);
-        if m > V2X_ICAP {
-            m = V2X_IFILL;
+        if m > cap {
+            m = fill;
         }
         if out >= V2X_DCAP {
             return v2x_halt(V2X_HALT + 4);
