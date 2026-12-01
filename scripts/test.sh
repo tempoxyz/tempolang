@@ -23,7 +23,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow, conc (the
@@ -1510,6 +1510,14 @@ fi
 if [ -f tests/xe/gen.sh ] && grp xe && want xe_gen; then
   if bash tests/xe/gen.sh > "$T/xe_gen.log" 2>&1; then ok "xe_gen ($(grep 'freed them all' "$T/xe_gen.log" | cut -c1-200))"; else bad xe_gen "$(grep FAIL "$T/xe_gen.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_gen
+fi
+# the RPC hold under xe's intake (tests/xe/hold.sh: a lone xe validator with
+# TL_XE_SRC=1 and TL_RPC_HOLD=1): a general send while the hold is on is
+# refused "txpool is full" at once, never held, a hot one is admitted, and
+# the hold releases once the waiting transaction's block landed
+if [ -f tests/xe/hold.sh ] && grp xe && want xe_hold; then
+  if bash tests/xe/hold.sh > "$T/xe_hold.log" 2>&1; then ok "xe_hold ($(tail -n 1 "$T/xe_hold.log" | cut -c1-200))"; else bad xe_hold "$(grep FAIL "$T/xe_hold.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_hold
 fi
 
 # Blocks of 30,000+ transactions through xe's intake (tests/xe/big.sh: a

@@ -902,8 +902,9 @@ var fw_hv: u64;
 }
 
 // The hold (rfr_hold_set) for c's request body p..p+n: 1 to leave it for
-// now, else 0 (rfr_shed 1: its calls are refused).
-@span(p, n) fn fw_hold(c: u64, p: u64, n: u64) -> u64 {
+// now, else 0 (rfr_shed 1: its calls are refused). more 1: c's buffer holds
+// bytes read behind this request (pipelined), which waited behind it.
+@span(p, n) fn fw_hold(c: u64, p: u64, n: u64, more: u64) -> u64 {
     let h = rfr_hdr(rwp_ms);
     let t0 = fw_cg(c, FC_HOLD);
     let w = load64(rfr_hdr(63));
@@ -931,6 +932,14 @@ var fw_hv: u64;
     if t0 != 0 {
         store64(h + 24, wadd(load64(h + 24), wsub(now, t0) / 1000));
         fw_cs(c, FC_HOLD, 0);
+        // refused at the bound with requests read behind it: they have
+        // waited since t0 too, so the next one's hold goes on from t0 (and
+        // is refused at once while the hold lasts), never a whole
+        // rfr_hold_ms again (k pipelined requests waited k times it)
+        if rfr_shed == 1 && more == 1 {
+            fw_cs(c, FC_HOLD, t0);
+            store64(h + 8, wadd(load64(h + 8), 1));
+        }
     }
     return 0;
 }
@@ -1086,7 +1095,11 @@ fn fw_parse(c: u64) -> u64 {
         if room > RFR_N {
             room = 0;
         }
-        if snd == 1 && fw_hold(c, body, clen) == 1 {
+        let more = 0;
+        if wadd(he, clen) < rd {
+            more = 1;
+        }
+        if snd == 1 && fw_hold(c, body, clen, more) == 1 {
             fw_fset(c, FL_BLK);
             return 0;
         }
