@@ -56,11 +56,20 @@ functions over words; `let`, assignment, `g[i] = e`, `if`/`else if`/`else`,
 `while c fuel N`, `break`, `continue`, `return`; every binary operator;
 `!`; the intrinsics load8, load64, store8, store64, wadd, wsub, wmul, mulhi,
 sar, slt, neg, not, rotl, rotr, bswap, adc, sbb, carry, arena_alloc, exit,
-calldepth, prefetch, write and bufaddr; consts (folded by the parser).
-Attributes (`@total`, `@span`, `@pre`, ...), `@legacy;` and `priv` are read
-and dropped. Out of the core: structs, initialized globals, enums and match,
-read/mmap/argc/argv/mprotect/call2/syscall6/arena_reserve, and the
-Rust-style sugar (tl0c desugars it first; desugar before handing code here).
+calldepth, prefetch, write and bufaddr; the wide memory forms vcopy, vzero,
+viszero and veq (n a number in 16..256); load32, store32 and store64_nt; the
+fences mfence, sfence, fence_sl and pause; consts (folded by the parser).
+Structs, arrays of arrays and arrays of structs are globals reached through
+places (`g[i].f[j]`): Tl0/Surface.lean gives each step's address (a
+bounds-checked element, a field offset with parse.tl's decl_struct layout)
+and reads or writes the scalar at it with load8/load64/store8/store64.
+Initialized globals (`var g: T = "...";`) start with their bytes. Enums are
+numbers (`E.V`, `E.count`, the cast `E(x)`) and a `match` is enum.tl's
+rewrite, an if/else chain over a hidden let. Attributes (`@total`,
+`@span`, `@pre`, ...), `@legacy;` and `priv` are read and dropped. Out
+of the core: read/mmap/argc/argv/mprotect/call2/syscall6/arena_reserve/rdtsc
+and the Rust-style sugar (tl0c desugars it first; desugar before handing code
+here).
 
 ## The semantics
 
@@ -88,13 +97,17 @@ What it says, each read from tl0c (gen.tl, x86.tl) and checked by the fuzzer:
 - `adc(a, b, c)`/`sbb` trap on `c > 1` and set the carry `carry()` reads.
 - `arena_alloc(n)` rounds n up to 8 (trapping on overflow), hands out the
   next bytes of a 16 GiB arena (trapping when full) and they read 0.
+- `store32(a, v)` traps when v >= 2^32 (before the store); `load32` zero-extends.
+  `vcopy(d, a, n)`, `vzero(d, n)`, `viszero(a, n)` and `veq(a, b, n)` act
+  on n bytes, each range in the data segment or the arena's handed-out
+  bytes (else ub); the fences return 0.
 - `write(fd, buf, off, len)` traps when `off + len` overflows or passes
   buf's length, else is an event and returns len (fd 1 or 2).
 - main's value is the exit status (the kernel keeps its low 8 bits); `exit`
   ends the run. Natively every trap is one SIGILL (ud2); here it has a kind.
 - Globals are laid out as parse.tl's layout_vars does: 8-byte aligned at
-  0x10000000, the ones up to 1 MiB in declaration order, then each larger
-  size class. The arena's base is a parameter (`Env.arenaBase`): natively it
+  0x10000000: the initialized ones in declaration order, then the
+  uninitialized ones up to 1 MiB, then each larger size class. The arena's base is a parameter (`Env.arenaBase`): natively it
   is an mmap address, which the fuzzer pins by running with ASLR off.
 - `ub` is what native code does without a defined meaning: memory outside
   every object (a global, or arena bytes already handed out), a write to an
@@ -103,16 +116,23 @@ What it says, each read from tl0c (gen.tl, x86.tl) and checked by the fuzzer:
 
 ## Differential fuzzing
 
-A generated program (Tl0/Gen.lean: globals, up to three functions calling
-earlier ones, arena words, counted and free loops with fuel that is
-sometimes too small, every operator and intrinsic, values biased to small
-numbers and edge cases, an occasional 10,000-deep recursion) is printed as
+A generated program (Tl0/Gen.lean: globals, some initialized, structs,
+arrays of structs and of arrays written and read through their places, enums
+and matches with and without `_`, up to three functions calling earlier
+ones, arena words and blocks the wide forms reach, counted and free loops
+with fuel that is sometimes too small, every operator and intrinsic, values
+biased to small numbers and edge cases, an occasional 10,000-deep recursion)
+is printed as
 tl0 source; tl0c builds it and the ELF runs with ASLR off; the same text is
 parsed back by Tl0/Parse.lean and evaluated. Programs write their effects:
 `put(v)` writes v's 8 bytes and main writes every global at the end, so the
 comparison covers how the run ended (exit status, or SIGILL for a trap) and
-every byte written. Mutants (Tl0/Mutate.lean) take a real function from
-exec/word.tl, u256.tl or lib/mem.tl, change operators, constants, operand
+every byte written. Mutants (Tl0/Mutate.lean) take a real function from a
+corpus file (scripts/lean-diff.sh passes exec/word.tl, u256.tl and
+lib/mem.tl; the reader also takes std/ bitset, bytes, fixed_vec, hex, ring,
+sort, span, table and u256, exec/ alist, gas, logs, span, forks, tx, state
+and trace, and lib/ cap, json and layout, and `a.tl+b.tl` reads files as
+one program), change operators, constants, operand
 order, wrapping against checked arithmetic, statements or loop fuel, and call
 it on arena words with random limbs. A divergence is shrunk greedily
 (statements dropped, branches spliced, expressions replaced by operands or
@@ -148,17 +168,17 @@ on 0 with the first generator and 1 once u8 stores draw values at the bound.
 
 ### Divergences
 
-- **D1, a codegen bug (inliner): calldepth() in an inlined body reads the
-  caller's depth.** examples/d1_calldepth_inline.tl: `small()`, whose body
+- **D1, a codegen bug (inliner), fixed by caaedbe2: calldepth() in an
+  inlined body read the caller's depth.** examples/d1_calldepth_inline.tl: `small()`, whose body
   is `return calldepth();`, returns 1 when inlined into main, where the
   same body too large to inline returns 2. The semantics (and every real call)
   says 2. gen.tl keeps the depth guard of an inlined call in step with a real
   call (depth + inline level), but `calldepth()` emits `mov rax, r10`
   without adding the level (gen_call's S_CALLDEPTH case). The compiler's own
   t0_deep guard reads calldepth() through the small t0_depth_now, so it sees
-  a depth up to the inline level low, inside its 256-call margin. Fix: add
-  il_lvl to rax there when il_lvl != 0. The fuzzer leaves calldepth() out
-  unless given --calldepth.
+  a depth up to the inline level low, inside its 256-call margin. Fixed
+  (caaedbe2) by adding the inline level there: the example now exits 34 both
+  ways. The fuzzer still leaves calldepth() out unless given --calldepth.
 - **Unspecified, should trap or stay a checker obligation: raw memory outside
   every object** (the 172 ub mutants). Natively a load or store past the
   bytes arena_alloc handed out, but within its 16 GiB mapping, reads 0 or

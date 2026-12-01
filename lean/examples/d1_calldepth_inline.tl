@@ -1,8 +1,8 @@
 // Divergence D1 (lean/README.md): calldepth() inside an inlined body reads
 // the caller's depth. small() is inlined into main; big() is too large to
 // inline. The Lean semantics, like every real call, gives small() = 2 and
-// big() = 2, so main returns 2 * 16 + 2 = 34; tl0c's ELF exits with 18
-// (small() = 1).
+// big() = 2, so main returns 2 * 16 + 2 = 34; tl0c's ELF exited with 18
+// (small() = 1) until caaedbe2, and exits with 34 since.
 //
 //   cd lean && .lake/build/bin/tl0lean run examples/d1_calldepth_inline.tl
 //   (cat examples/d1_calldepth_inline.tl; printf '\n\034') | ../seed/tlc build0 > /tmp/d1 && chmod +x /tmp/d1 && /tmp/d1; echo $?
