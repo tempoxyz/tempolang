@@ -30,13 +30,11 @@ theorem call_steps {E : Env} (M : Mod E) (F : Fns E) {op a : Word} (H : Host E (
     (J : Journal H) (σ : State) (S : Ledger.Store) (arrs : Nat → List Nat) (hA : Args M a.toNat)
     (hz : W σ.mem M.wb = 0) (hI : Init M σ.mem) (hR : H.Rel σ.mem S) (hJ : H.Rel (J.undo σ.mem) S)
     (hdep : σ.depth + 7 ≤ maxDepth)
-    (hwalk : op.toNat = 19 → (Ledger.runOp Ledger.Specs.stablecoin_dex_node op_get_tick_level (argv σ.mem a.toNat) arrs S).1 ≠
-      .stop (.revert "walk"))
     {R : Ledger.Store → Ledger.Store → Prop} (hrefl : R S S)
     (hstep : ∀ o ∈ Ledger.Specs.stablecoin_dex_node.ops,
       R S (Ledger.step Ledger.Specs.stablecoin_dex_node o (argv σ.mem a.toNat) arrs S)) :
     Wp E (.call "tlg_stablecoin_dex_node_call" [op, a]) σ (StepPostJ H J σ S R) := by
-  refine (call_refines M F (H.withJournal J S) σ S arrs hA hz hI ⟨hR, hJ⟩ hdep hwalk).mono ?_
+  refine (call_refines M F (H.withJournal J S) σ S arrs hA hz hI ⟨hR, hJ⟩ hdep).mono ?_
   intro o τ h
   cases hod : Ledger.Specs.stablecoin_dex_node.ops[op.toNat]? with
   | some od =>
@@ -76,11 +74,9 @@ theorem call_keeps {E : Env} (M : Mod E) (F : Fns E) {op a : Word} (H : Host E (
     (J : Journal H) (σ : State) (S : Ledger.Store) (arrs : Nat → List Nat) (hA : Args M a.toNat)
     (hz : W σ.mem M.wb = 0) (hI : Init M σ.mem) (hR : H.Rel σ.mem S) (hJ : H.Rel (J.undo σ.mem) S)
     (hdep : σ.depth + 7 ≤ maxDepth)
-    (hwalk : op.toNat = 19 → (Ledger.runOp Ledger.Specs.stablecoin_dex_node op_get_tick_level (argv σ.mem a.toNat) arrs S).1 ≠
-      .stop (.revert "walk"))
     {P : Ledger.Store → Prop} (hK : Ledger.Kept Ledger.Specs.stablecoin_dex_node P) (hP : P S) :
     Wp E (.call "tlg_stablecoin_dex_node_call" [op, a]) σ (StepPostJ H J σ S fun _ S' => P S') :=
-  call_steps M F H J σ S arrs hA hz hI hR hJ hdep hwalk hP fun o ho => hK o ho _ arrs S hP
+  call_steps M F H J σ S arrs hA hz hI hR hJ hdep hP fun o ho => hK o ho _ arrs S hP
 
 
 /-- The book count fits a u32 (Invariants.stablecoin_dex_node_books_bound). -/
@@ -88,34 +84,29 @@ theorem call_books_bound {E : Env} (M : Mod E) (F : Fns E) {op a : Word} (H : Ho
     (J : Journal H) (σ : State) (S : Ledger.Store) (arrs : Nat → List Nat) (hA : Args M a.toNat)
     (hz : W σ.mem M.wb = 0) (hI : Init M σ.mem) (hR : H.Rel σ.mem S) (hJ : H.Rel (J.undo σ.mem) S)
     (hdep : σ.depth + 7 ≤ maxDepth)
-    (hwalk : op.toNat = 19 → (Ledger.runOp Ledger.Specs.stablecoin_dex_node op_get_tick_level (argv σ.mem a.toNat) arrs S).1 ≠
-      .stop (.revert "walk")) (hS : (Ledger.Specs.stablecoin_dex_node.inv "books_bound").holds S = true) :
+    (hS : (Ledger.Specs.stablecoin_dex_node.inv "books_bound").holds S = true) :
     Wp E (.call "tlg_stablecoin_dex_node_call" [op, a]) σ
       (StepPostJ H J σ S fun _ S' => (Ledger.Specs.stablecoin_dex_node.inv "books_bound").holds S' = true) :=
-  call_keeps M F H J σ S arrs hA hz hI hR hJ hdep hwalk Invariants.stablecoin_dex_node_books_bound hS
+  call_keeps M F H J σ S arrs hA hz hI hR hJ hdep Invariants.stablecoin_dex_node_books_bound hS
 
 /-- Books are only added: book_keys_len never goes down (Invariants.stablecoin_dex_node_books_mono). -/
 theorem call_books_mono {E : Env} (M : Mod E) (F : Fns E) {op a : Word} (H : Host E (Own M.wb M.fl a.toNat))
     (J : Journal H) (σ : State) (S : Ledger.Store) (arrs : Nat → List Nat) (hA : Args M a.toNat)
     (hz : W σ.mem M.wb = 0) (hI : Init M σ.mem) (hR : H.Rel σ.mem S) (hJ : H.Rel (J.undo σ.mem) S)
-    (hdep : σ.depth + 7 ≤ maxDepth)
-    (hwalk : op.toNat = 19 → (Ledger.runOp Ledger.Specs.stablecoin_dex_node op_get_tick_level (argv σ.mem a.toNat) arrs S).1 ≠
-      .stop (.revert "walk")) :
+    (hdep : σ.depth + 7 ≤ maxDepth) :
     Wp E (.call "tlg_stablecoin_dex_node_call" [op, a]) σ
       (StepPostJ H J σ S fun S S' => S.get (5, 0, 0) ≤ S'.get (5, 0, 0)) :=
-  call_steps M F H J σ S arrs hA hz hI hR hJ hdep hwalk (Nat.le_refl _)
+  call_steps M F H J σ S arrs hA hz hI hR hJ hdep (Nat.le_refl _)
     fun o ho => Invariants.stablecoin_dex_node_books_mono.2 o ho _ arrs S
 
 /-- The node module's ops never raise a DEX balance (Invariants.Dex.stablecoin_dex_node_balance_down). -/
 theorem call_balance_down {E : Env} (M : Mod E) (F : Fns E) {op a : Word} (H : Host E (Own M.wb M.fl a.toNat))
     (J : Journal H) (σ : State) (S : Ledger.Store) (arrs : Nat → List Nat) (hA : Args M a.toNat)
     (hz : W σ.mem M.wb = 0) (hI : Init M σ.mem) (hR : H.Rel σ.mem S) (hJ : H.Rel (J.undo σ.mem) S)
-    (hdep : σ.depth + 7 ≤ maxDepth)
-    (hwalk : op.toNat = 19 → (Ledger.runOp Ledger.Specs.stablecoin_dex_node op_get_tick_level (argv σ.mem a.toNat) arrs S).1 ≠
-      .stop (.revert "walk")) :
+    (hdep : σ.depth + 7 ≤ maxDepth) :
     Wp E (.call "tlg_stablecoin_dex_node_call" [op, a]) σ
       (StepPostJ H J σ S fun S S' => ∀ u t, S'.get (3, u, t) ≤ S.get (3, u, t)) :=
-  call_steps M F H J σ S arrs hA hz hI hR hJ hdep hwalk (fun _ _ => Nat.le_refl _)
+  call_steps M F H J σ S arrs hA hz hI hR hJ hdep (fun _ _ => Nat.le_refl _)
     fun o ho u t => Invariants.Dex.stablecoin_dex_node_balance_down o ho _ arrs S u t
 
 end Gen0.DEX

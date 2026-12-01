@@ -2,8 +2,7 @@
   gen0's dispatcher tlg_stablecoin_dex_node_call(op, a) refines the ledger's run of
   stablecoin_dex_node's op number op (the spec's order, which gen0's O_ constants
   follow): for op < 21 it is that op's refinement theorem, for any other op
-  it returns LR_FAULT and changes nothing. get_tick_level (op 19) is covered
-  where the spec's walk does not stop at its limits (hwalk; Gen0/DEX/TickLevel.lean).
+  it returns LR_FAULT and changes nothing.
 -/
 import Gen0.DEX.Views
 import Gen0.DEX.Withdraw
@@ -29,9 +28,7 @@ def CallPost {E : Env} {O : Nat → Prop} (H : Host E O) (σ : State) (S : Ledge
 
 theorem call_refines {E : Env} (M : Mod E) (F : Fns E) {op a : Word} (H : Host E (Own M.wb M.fl a.toNat))
     (σ : State) (S : Ledger.Store) (arrs : Nat → List Nat) (hA : Args M a.toNat)
-    (hz : W σ.mem M.wb = 0) (hI : Init M σ.mem) (hR : H.Rel σ.mem S) (hdep : σ.depth + 7 ≤ maxDepth)
-    (hwalk : op.toNat = 19 → (Ledger.runOp Ledger.Specs.stablecoin_dex_node op_get_tick_level (argv σ.mem a.toNat) arrs S).1 ≠
-      .stop (.revert "walk")) :
+    (hz : W σ.mem M.wb = 0) (hI : Init M σ.mem) (hR : H.Rel σ.mem S) (hdep : σ.depth + 7 ≤ maxDepth) :
     Wp E (.call "tlg_stablecoin_dex_node_call" [op, a]) σ (CallPost H σ S op.toNat (argv σ.mem a.toNat) arrs) := by
   apply sx_call F.call rfl (by omega)
   simp only [g0_tlg_stablecoin_dex_node_call]
@@ -217,7 +214,7 @@ theorem call_refines {E : Env} (M : Mod E) (F : Fns E) {op a : Word} (H : Host E
     iterate 39 sx_step
     apply sx_ret_call'; sx_red
     refine (get_tick_level_refines M F H { σ with locals := [("a", a), ("op", 19#64)], depth := σ.depth + 1 } S arrs hA hz hI hR
-      (by omega) (hwalk rfl)).mono ?_
+      (by omega)).mono ?_
     rintro o τ ⟨ret, m, c, rfl, rfl, hM⟩
     exact ⟨ret, m, c, rfl, rfl, hM⟩
   · obtain rfl : op = 20#64 := BitVec.eq_of_toNat_eq h

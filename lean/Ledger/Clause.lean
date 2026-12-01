@@ -229,19 +229,15 @@ theorem mf_walkLoop {ms : List ModCell} {E : List Nat} (ep next : Nat) (ns : Boo
     (f : Ctx → Except Stop Ctx) (hf : ∀ c c', f c = .ok c' → MF ms E c c') :
     ∀ (fuel v : Nat) (c c' : Ctx), walkLoop f ep next ns fuel v c = .ok c' → MF ms E c c'
   | 0, v, c, c', h => by
-    simp only [walkLoop] at h
-    split at h
-    · simp only [Except.ok.injEq] at h; subst h; exact MF.refl ms E c
-    · cases h
+    simp only [walkLoop, Except.ok.injEq] at h
+    subst h; exact MF.refl ms E c
   | fuel + 1, v, c, c', h => by
     simp only [walkLoop] at h
     split at h
     · simp only [Except.ok.injEq] at h; subst h; exact MF.refl ms E c
-    · split at h
-      · cases h
-      · simp only [bind_ok] at h
-        obtain ⟨c1, h1, h2⟩ := h
-        exact (MF.bind c ep v hep).trans ((hf _ _ h1).trans (mf_walkLoop ep next ns hep f hf fuel _ c1 c' h2))
+    · simp only [bind_ok] at h
+      obtain ⟨c1, h1, h2⟩ := h
+      exact (MF.bind c ep v hep).trans ((hf _ _ h1).trans (mf_walkLoop ep next ns hep f hf fuel _ c1 c' h2))
 
 mutual
 theorem mf_execS (u : Nat → Bool) (ms : List ModCell) (E : List Nat) : ∀ (s : Stmt) (c c' : Ctx),

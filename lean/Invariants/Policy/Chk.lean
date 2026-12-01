@@ -94,19 +94,15 @@ theorem walkLoop_LA {Ls Es : List Nat} (f : Ctx → Except Stop Ctx) (ep next : 
     (hf : ∀ c c', f c = .ok c' → LA Ls Es c c') :
     ∀ (fuel v : Nat) (c c' : Ctx), walkLoop f ep next ns fuel v c = .ok c' → LA Ls Es c c'
   | 0, v, c, c', h => by
-    simp only [walkLoop] at h
-    split at h
-    · simp only [Except.ok.injEq] at h; subst h; exact LA.refl _ _ _
-    · cases h
+    simp only [walkLoop, Except.ok.injEq] at h
+    subst h; exact LA.refl _ _ _
   | fuel + 1, v, c, c', h => by
     simp only [walkLoop] at h
     split at h
     · simp only [Except.ok.injEq] at h; subst h; exact LA.refl _ _ _
-    · split at h
-      · cases h
-      · simp only [bind_ok] at h
-        obtain ⟨c1, h1, h2⟩ := h
-        exact ((LA.arg c ep v hep).trans (hf _ _ h1)).trans (walkLoop_LA f ep next ns hep hf fuel _ c1 c' h2)
+    · simp only [bind_ok] at h
+      obtain ⟨c1, h1, h2⟩ := h
+      exact ((LA.arg c ep v hep).trans (hf _ _ h1)).trans (walkLoop_LA f ep next ns hep hf fuel _ c1 c' h2)
 
 section
 variable (u : Nat → Bool) (Ls Es : List Nat)

@@ -70,19 +70,15 @@ theorem walkLoop_rel (S : StepRel) (f : Ctx → Except Stop Ctx) (ep next : Nat)
     (hf : ∀ c c', f c = .ok c' → S.R c c') :
     ∀ (fuel v : Nat) (c c' : Ctx), walkLoop f ep next ns fuel v c = .ok c' → S.R c c'
   | 0, v, c, c', h => by
-    simp only [walkLoop] at h
-    split at h
-    · simp only [Except.ok.injEq] at h; subst h; exact S.refl c
-    · cases h
+    simp only [walkLoop, Except.ok.injEq] at h
+    subst h; exact S.refl c
   | fuel + 1, v, c, c', h => by
     simp only [walkLoop] at h
     split at h
     · simp only [Except.ok.injEq] at h; subst h; exact S.refl c
-    · split at h
-      · cases h
-      · simp only [bind_ok] at h
-        obtain ⟨c1, h1, h2⟩ := h
-        exact S.trans (S.trans (S.args c ep v) (hf _ _ h1)) (walkLoop_rel S f ep next ns hf fuel _ c1 c' h2)
+    · simp only [bind_ok] at h
+      obtain ⟨c1, h1, h2⟩ := h
+      exact S.trans (S.trans (S.args c ep v) (hf _ _ h1)) (walkLoop_rel S f ep next ns hf fuel _ c1 c' h2)
 
 section
 variable (S : StepRel) (u : Nat → Bool) (p : WriteTest)
