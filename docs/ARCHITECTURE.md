@@ -2978,9 +2978,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 635 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 634 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 5527 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 5515 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -2990,9 +2990,9 @@ Raised from 36 to 43 for the shared-memory intrinsics: mfence(), pause(), rdtsc(
 
 Raised from 43 to 44 for fence_sl(): lock or qword [rsp], 0, the store-before-load order on write-back memory; its test is tests/tl0 fence_sl (the store-buffering litmus over two processes).
 
-Crypto lane ratchet: crypto_trusted <= 86 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 85 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
-Crypto lines ratchet: crypto_trusted_lines <= 1536 function lines of @trusted functions in src-tl/crypto.
+Crypto lines ratchet: crypto_trusted_lines <= 1524 function lines of @trusted functions in src-tl/crypto.
 
 Ratchet: constant time >= 1956 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs (the BLS threshold share and the DKG's secrets declared, the secp256k1 key followed into the nonce derivation; 1571 before), each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
@@ -3609,7 +3609,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/secp256k1.tl` | `ecv_sqrt` | 8-byte loads and stores at k6j_kv + KV_QX..KV_QD rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8, entries below EB_MAX from ec_recover_batch; runs the engine's square root through call2 |
 | `src-tl/crypto/secp256k1_jit.tl` | `kj_word` | raw load of word i of the global u64 array tl0c lays out right after the 8-byte anchor buffer at at (k6v_at, k6n_at or ec_naf_at), i below that array's length; kj_find and kj_find_naf trust the address only when the patterns they wrote through the array read back |
 | `src-tl/crypto/secp256k1_jit.tl` | `kj_cpuid` | CPUID probe: f is x86_jit.tl's probe page (xjn_probe_build), which call2 runs to write cpuid(leaf)'s eax..edx to the 16 bytes at buf |
-| `src-tl/crypto/sha256.tl` | `sha256_copy` | copies n bytes between caller buffers src and dst |
 | `src-tl/crypto/sha256.tl` | `sha256_blocks` | compresses the n 64-byte blocks of caller memory at p, on the SHA-NI code through s2_jit_st (mapped by sha256_use_shani) or the tl0 rounds |
 | `src-tl/crypto/sha256.tl` | `sha256_update` | streams len caller bytes at addr through s2blk; s2_fill < 64 between calls (sha256_init zeroes it, each call leaves it below 64) |
 | `src-tl/crypto/sha256.tl` | `sha256_final` | pads s2blk from s2_fill < 64 (kept by sha256_init and sha256_update) and writes s2out |

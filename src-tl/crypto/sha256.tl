@@ -585,13 +585,13 @@ fn ct_sha256_block() -> u64 {
 // n bytes from arena address src to dst, 8 at a time (n public).
 // ct-entry
 // ct-public: dst src n
-@trusted("copies n bytes between caller buffers src and dst") fn sha256_copy(dst: u64, src: u64, n: u64) -> u64 {
+@span(dst, n, src, n) @pre(n <= 64) fn sha256_copy(dst: u64, src: u64, n: u64) -> u64 {
     let i = 0;
     while n - i >= 8 fuel 8 {
         store64(dst + i, load64(src + i));
         i = i + 8;
     }
-    while i < n fuel 8 {
+    while i < n fuel 64 {
         store8(dst + i, load8(src + i));
         i = i + 1;
     }
