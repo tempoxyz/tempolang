@@ -174,7 +174,14 @@ fn eng_accounts_iter() -> u64 {
     return v2_next_account(aout, dst);
 }
 
-@span(addr, 20) fn eng_slots_iter(addr: u64) -> u64 {
+// The eng_* face of store/v2.tl's SlotIter.
+session SlotIter {
+    -> SlotsOpen by eng_slots_iter;
+    SlotsOpen: eng_next;
+    SlotsOpen -> by eng_slots_end;
+}
+
+@span(addr, 20) fn eng_slots_iter(addr: u64) -> SlotsOpen {
     if (v2_flags & 1) == 0 {
         let i = 0;
         while i < 80 && v2e_m_raw[i] != 0 fuel 80 {
@@ -187,8 +194,12 @@ fn eng_accounts_iter() -> u64 {
     return v2_slots_iter(addr);
 }
 
-@span(kout, 32, vout, 32) fn eng_next(kout: u64, vout: u64) -> u64 {
-    return v2_next(kout, vout);
+@span(kout, 32, vout, 32) fn eng_next(t: SlotsOpen, kout: u64, vout: u64) -> u64 {
+    return v2_next(t, kout, vout);
+}
+
+fn eng_slots_end(t: SlotsOpen) -> u64 {
+    return v2_slots_end(t);
 }
 
 var v2e_cc: [u8; 32];

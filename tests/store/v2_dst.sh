@@ -356,5 +356,14 @@ for c in 48 49 50 51; do
     elif [ $code != $want ]; then echo "v2_dst canary $c caught (seed $caught) with exit $code, not $want"; fail=1
     else echo "v2_dst canary $c caught (seed $caught, exit $code)"; fi
 done
+# 55: a slot iteration misused by the driver's read check: a second
+# v2_slots_iter while one is open (store/v2.tl SlotIter) must halt with
+# exit 110, not restart the open one's position
+for c in 55; do
+    want=110; m=d
+    out=$(run "$T/v2_dst" $m 1 60 2 1 $c 2>&1); rc=$?
+    if [ $rc != $want ]; then echo "v2_dst canary $c NOT caught: exit $rc, not $want: $(echo "$out" | tail -n 1)"; fail=1
+    else echo "v2_dst canary $c caught (exit $rc)"; fi
+done
 [ $fail -eq 0 ] && echo "v2_dst PASS"
 exit $fail

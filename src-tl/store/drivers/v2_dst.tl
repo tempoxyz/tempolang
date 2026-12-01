@@ -587,11 +587,12 @@ fn vd_check_reads() -> u64 {
             s = s + 1;
         }
         if (v2_flags & 1) == 1 && load64(m) == 1 {
-            v2_slots_iter(vd_ad(a));
+            let t = v2_slots_iter(vd_ad(a));
             let n = 0;
             let kk = bufaddr(vd_tmp) + 2500;
             let vv = bufaddr(vd_tmp) + 2532;
-            while n < 100000 && v2_next(kk, vv) == 1 fuel 100000 {
+            while n < 100000 && v2_next(t, kk, vv) == 1 fuel 100000 {
+                vd_it_misuse();
                 let idx = load8(kk + 30) * 256 + load8(kk + 31);
                 vd_ok(vd_z(kk, 30) == 1 && idx < VD_NS, 19);
                 if idx < VD_NS {
@@ -599,6 +600,7 @@ fn vd_check_reads() -> u64 {
                 }
                 n = n + 1;
             }
+            v2_slots_end(t);
             vd_ok(n == live, 21);
         }
         a = a + 1;
@@ -869,6 +871,18 @@ fn vd_commit_given(b: u64) -> u64 {
     }
     vd_flat(b);
     return v2_finalize_given(b, g, bufaddr(vd_srs), 72 * n);
+}
+
+// Canary 55: the read check's slot iteration misused, the store must halt
+// (tests/store/v2_dst.sh): a second v2_slots_iter while it is open (exit
+// 110), not a silent restart of its position.
+var vd_itcan: u64;
+fn vd_it_misuse() -> u64 {
+    if vd_itcan == 55 {
+        let t2 = v2_slots_iter(vd_ad(0));
+        v2_slots_end(t2);
+    }
+    return 0;
 }
 
 // Modes G and I, at the first given finalization after each open (given
@@ -2680,11 +2694,11 @@ fn vd_cm_reads() -> u64 {
             s = s + 1;
         }
         if (v2_flags & 1) == 1 && load64(m) == 1 {
-            v2_slots_iter(vd_ad(a));
+            let t = v2_slots_iter(vd_ad(a));
             let n = 0;
             let kk = bufaddr(vd_tmp) + 2500;
             let vv = bufaddr(vd_tmp) + 2532;
-            while n < 100000 && v2_next(kk, vv) == 1 fuel 100000 {
+            while n < 100000 && v2_next(t, kk, vv) == 1 fuel 100000 {
                 let idx = load8(kk + 30) * 256 + load8(kk + 31);
                 vd_ok(vd_z(kk, 30) == 1 && idx < vd_cm_ns, 19);
                 if idx < VD_NS {
@@ -2692,6 +2706,7 @@ fn vd_cm_reads() -> u64 {
                 }
                 n = n + 1;
             }
+            v2_slots_end(t);
             vd_ok(n == live, 21);
         }
         a = a + 1;
@@ -4051,6 +4066,8 @@ fn main() -> u64 {
         v2f_canary = 1;          // store/v2_root.tl: records count before their block is final, whatever the merge's newest block (exit 116, with argument 16)
     } else if can == 51 {
         v2f_canary = 2;          // store/v2_root.tl: a record of another depth kept and installed (exit 116, with argument 16)
+    } else if can == 55 {
+        vd_itcan = can;          // the read check nests a slot iteration: store/v2.tl must halt (exit 110)
     } else if can == 52 {
         v2g_canary = 8;          // store/v2_wal.tl: v2_finalize_given turns given mode on before v2b_given and v2b_log (mode G)
     } else if can == 44 {

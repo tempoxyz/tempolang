@@ -965,16 +965,17 @@ fn d3e_tipof(x: u64) -> u64 {
     if lb == 0 {
         // the stager's store at the committed head (node/state_disk3_stx.tl)
         d3x_sync();
-        v2_slots_iter(xk_addr(kid));
+        let t = v2_slots_iter(xk_addr(kid));
         let kb = bufaddr(d3e_k);
         let v = bufaddr(d3e_v);
         let hs = bufaddr(d3e_hs);
         let it = 0;
-        while it < 4294967296 && v2_next(kb, v) == 1 fuel 4294967296 {
+        while it < 4294967296 && v2_next(t, kb, v) == 1 fuel 4294967296 {
             v2_next_hs(hs);
             r3_slot(p, hk, hs, v);
             it = it + 1;
         }
+        v2_slots_end(t);
     }
     j = np;
     while j > 0 fuel D3E_OV {
