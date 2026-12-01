@@ -131,6 +131,7 @@ build0 < tests/session/ok_ghost_token.tl
 !1 build0 < tests/machine/reject_callee_entry.tl => tests/machine/reject_callee_entry.out
 !1 build0 < tests/machine/reject_copy.tl => tests/machine/reject_copy.out
 !1 build0 < tests/machine/reject_edge_twice.tl => tests/machine/reject_edge_twice.out
+!1 build0 < tests/machine/reject_fork_child_return.tl => tests/machine/reject_fork_child_return.out
 !1 build0 < tests/machine/reject_illegal.tl => tests/machine/reject_illegal.out
 !1 build0 < tests/machine/reject_index_moved.tl => tests/machine/reject_index_moved.out
 !1 build0 < tests/machine/reject_lend_store.tl => tests/machine/reject_lend_store.out
@@ -153,6 +154,7 @@ build0 < tests/machine/ok_bytes_flag.tl
 build0 < tests/machine/ok_bytes_machine.tl
 build0 < tests/machine/ok_call_summary.tl
 build0 < tests/machine/ok_flag.tl
+build0 < tests/machine/ok_fork_child.tl
 build0 < tests/machine/ok_hook_nostore.tl
 build0 < tests/machine/ok_lend_pure.tl
 build0 < tests/machine/ok_local.tl
