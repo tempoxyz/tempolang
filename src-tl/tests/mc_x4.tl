@@ -94,7 +94,6 @@ var mx_rroot: [u8; 32];     // L: imp_b_rroot
 var mx_bloom: [u8; 256];    // L: imp_bloom
 var mx_ebl: [u8; 256];      // L: the bloom expected
 var mx_fld: [u8; 32];       // L: a facts field as x4_put20 puts it
-var mx_fw: [u8; 32];        // L: the fee manager's topic word as x4_zfacts makes it
 var mx_koff: [u64; 64];     // L: hot k's log list offset
 var mx_lo: [u64; 64];       // L: general position j's log list offset
 var mx_cum: [u64; 64];      // L: cumulative gas at position k
@@ -230,7 +229,7 @@ var mx_cum: [u64; 64];      // L: cumulative gas at position k
     return 0;
 }
 
-@trusted("mc harness") @span(ftok, 20) fn xsl_init(ftok: u64) -> u64 {
+@trusted("mc harness") fn xsl_init() -> u64 {
     return 0;
 }
 
@@ -242,10 +241,11 @@ var mx_cum: [u64; 64];      // L: cumulative gas at position k
     return 0;
 }
 
-// Z's facts as its receipts would use them: the token columns' and the fee
-// manager's bits (x4_zfacts's cache).
+// Z's facts as its receipts would use them: the token columns' bits
+// (x4_zfacts's cache; the fee manager's bits are xe_seal.tl's since the
+// one hot receipt encoder, outside the protocol).
 @trusted("mc harness") fn mx_zf() -> u64 {
-    let h = x4_fmbits;
+    let h = 0;
     let t = 0;
     while t < XE_NTOK fuel XE_NTOK {
         h = mx_f(h, x4_tbits[t]);
@@ -396,14 +396,7 @@ var mx_cum: [u64; 64];      // L: cumulative gas at position k
 }
 
 @trusted("mc harness: the facts Z's receipts must use, from L's own inputs") fn mx_lfacts() -> u64 {
-    mx_fbits(mem_sl(bufaddr(mx_fmrec), 256, 12, 20));
-    let w = bufaddr(mx_fw);
-    store64(w, 0);
-    store64(w + 8, 0);
-    store64(w + 16, 0);
-    store64(w + 24, 0);
-    xe_cp20(w + 12, bufaddr(mx_fld));
-    let h = xsl_bits1(w, 32);
+    let h = 0;
     let t = 0;
     while t < XE_NTOK fuel XE_NTOK {
         h = mx_f(h, mx_fbits(bufaddr(mx_trec) + 256 * t + 12));
