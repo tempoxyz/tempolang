@@ -74,6 +74,26 @@ newer) when the chain leaves the arena. The arena keeps the versions of the last
   checkpointed at the superblock's block before the first block runs. From then on v2's run for the owner is
   never read or merged again.
 
+## v2's side (store/v2.tl, the external storage-root owner)
+
+- `v2_xown_arm(hk32)` before `v2_open` names the owner. A superblock with the NDB flag (word 104 bit 2, the owner
+  at 208) opens with it external from recovery on; one without keeps it ordinary until `v2_xown_now()` (the first
+  NDB open: after recovery and `v2_given_settle`, before any block is staged), which makes it external and every
+  later superblock carry the flag. A flagged datadir opened without that owner armed is refused (21).
+  `v2_xown_on()` says which; `v2_config_xown(hk32)` is arm and now in one (the tests).
+- External, staging a slot of the owner or handing a bucket record of its trie halts (V2_HALT + 36). Its storage root
+  is only ever given: `v2_xown_stage(addr20, hk32, root32)` stages its account as it is but for that root (a block
+  that changed only its storage still re-commits its leaf); `v2_root_pending` and `v2g_fill` (after the srs
+  records) put it in, a merge (`v2m_plan`) takes the newest merged layer's, each WAL record carries it in its header
+  (144 flag, 152 owner, 184 root; both encoders) and recovery gives it back from there. Records without the flag
+  replay as before. Disk2's pipelined and sealer restaging (`v2_stage_layer`) refuses a layer holding the owner.
+- The superblock's checkpoint fields (144 generation, 152 block, 160 root, 192 NDB WAL seq, 200 its offset) are set
+  with `v2_sb_ndb_set`, written by every later superblock, read with `v2_sb_ndb(k)` / `v2_sb_ndb_root`, taken over
+  at a merge's adoption, and made durable at once (first open) by `v2_sb_write_now()`. The merge calls
+  `ndb_ck_merge(block)` before its flip (store/ndb_ck_none.tl: 0); nonzero fails the merge, fields unchanged.
+- tests/store/v2_dst.sh and v2_kill.sh run the driver with `TL_V2_DST_XOWN=1` (external from the start) and `=2`
+  (the first NDB open half way); canary `TL_V2X_CAN=1` (a merge roots the owner from its pages' record) is caught.
+
 ## Status
 
 Baseline counters (TL_D3_R3_STATS > 0 and TL_D3X_LOG=1): the r3: line's nx=records/apply ms/nodes hashed/hash ms
