@@ -287,10 +287,11 @@ def main(argv):
     if not runs and not vruns:
         print('mio_sum: no runs in %s/%s.runs or .vruns' % (rs, rid), file=sys.stderr)
         return 1
-    try:
-        print(open(os.path.join(rs, rid + '.host')).read().rstrip())
-    except OSError:
-        pass
+    for ext in ('.host', '.gate'):
+        try:
+            print(open(os.path.join(rs, rid + ext)).read().rstrip())
+        except OSError:
+            pass
     out = {'runid': rid, 'runs': [], 'vruns': [], 'arms': {}}
     for x in runs:
         m = run_metrics(rs, x['tag']); m.update(x); out['runs'].append(m)
