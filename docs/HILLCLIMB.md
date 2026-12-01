@@ -2660,6 +2660,7 @@ exec/word.tl, seed/tlc, TIME=30, JOBS=2:
 | 04a058ab | 81 | 46 | 0 | 0 | 35 | 46 / 46 |
 | e20a023b (cold blocks out of line) | 81 | 46 | 0 | 0 | 35 | 47 / 47 |
 | 12ebbdcf (+ pruning's answers kept, negated branches clash) | 81 | 51 | 0 | 0 | 30 | 47 / 47 |
+| e79350db + PR 992 (seed f88953ae, @span entry checks modeled; JOBS=16) | 81 | 52 | 0 | 0 | 29 | 106 / 106 (word and std) |
 
 The same 46 functions validate on each base, including after main moved
 cold blocks out of line (782045e1), and the solver's own test passes.
