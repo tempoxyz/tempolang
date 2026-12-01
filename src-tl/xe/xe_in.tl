@@ -166,7 +166,11 @@ var xin_hh: u64;
 var xin_bc: [u64; 4096];       // decided requests held behind a parked record (their own, or their connection's first): connection, position
 var xin_bp: [u64; 4096];
 @capacity(XIN_N, drop) var xin_nheld: u64;
-var xin_bk: [u8; 4096];        // per position: 1 while it is held there
+enum XinHeld {
+    No, // not on the held list
+    Held, // decided, held behind a parked record (on the held list)
+}
+var xin_bk: [XinHeld; 4096];   // per position
 var xin_cv: u64;               // the facts' version this worker took
 var xin_raw0: u64;             // XIN_RAWB: staged raw bytes (nd_mmap)
 var xin_id0: u64;              // XIN_IDB: ids per position
@@ -1120,7 +1124,7 @@ fn xin_fw_answers(d: u64) -> u64 {
             }
             xin_bc[xin_nheld & XIN_NM] = c;
             xin_bp[xin_nheld & XIN_NM] = p;
-            xin_bk[p & XIN_NM] = 1;
+            xin_bk[p & XIN_NM] = XinHeld.Held;
             xin_nheld = xin_nheld + 1;
         }
         xin_hh = wadd(xin_hh, 1);
@@ -1133,7 +1137,7 @@ fn xin_fw_answers(d: u64) -> u64 {
     k = 0;
     while xin_free != xin_next && k < XIN_N fuel XIN_N {
         let i = xin_free & XIN_NM;
-        if xin_ab[i] == 0 || xin_bk[i] == 1 || xin_decided(xin_free) == 0 || xin_parked(xin_free) == 1 {
+        if xin_ab[i] == 0 || xin_bk[i] == XinHeld.Held || xin_decided(xin_free) == 0 || xin_parked(xin_free) == 1 {
             break;
         }
         xin_ab[i] = 0;
@@ -1164,7 +1168,7 @@ fn xin_fw_held(d: u64) -> u64 {
             xin_bp[w] = p;
             w = w + 1;
         } else {
-            xin_bk[p & XIN_NM] = 0;
+            xin_bk[p & XIN_NM] = XinHeld.No;
         }
         i = i + 1;
     }
