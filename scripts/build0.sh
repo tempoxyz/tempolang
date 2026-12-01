@@ -18,10 +18,21 @@
 # (scripts/bench-box/layout-ab.sh sets them per arm).
 # A file's "use std::NAME;" lines link the std modules it names
 # (scripts/std.sh: each once, before the first file that uses it).
+# Target: TL_TARGET=wasm writes a WebAssembly module instead (tlc build0
+# wasm, tl0c/wasm.tl; run it with node tests/wasm/run.mjs), TL_TARGET=wasm-tf
+# one for an embedder's host ABI (@import/@export); TL_WASM_MEM and
+# TL_WASM_ARENA (MiB) size its static memory.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 tl0c=${TL0C:-$root/seed/tlc}
 out=
+sub=
+case ${TL_TARGET:-} in
+    ''|x86) ;;
+    wasm) sub=wasm ;;
+    wasm-tf) sub=wasm-tf ;;
+    *) echo "build0: TL_TARGET is x86, wasm or wasm-tf" >&2; exit 2 ;;
+esac
 if [ "${1:-}" = "-o" ] && [ $# -ge 3 ]; then
     out=$2
     shift 2
@@ -38,7 +49,7 @@ if grep -q '^[[:space:]]*use[[:space:]][[:space:]]*std::' "$@"; then
     set -- $files
 fi
 tmp="$out.tmp.$$"
-if ! for f in "$@"; do cat "$f"; printf '\n\034'; done | "$tl0c" build0 > "$tmp"; then
+if ! for f in "$@"; do cat "$f"; printf '\n\034'; done | "$tl0c" build0 $sub > "$tmp"; then
     rm -f "$tmp"
     echo "build0: $tl0c rejected $*" >&2
     exit 1

@@ -736,6 +736,10 @@ fn xj_probe(k: u64, leaf: u64, off: u64) -> u64 {
     if xjn_nosha != 0 {
         return xjn_ok;
     }
+    // wasm has no cpuid (and no JIT): no features, the portable paths
+    if TL_WASM != 0 {
+        return xjn_ok;
+    }
     if xj_probe(0, 0, 0) < 7 {
         return xjn_ok;
     }
@@ -1325,6 +1329,10 @@ fn xjk_have() -> u64 {
     }
     xjn_probe_build();
     xjk_ok = 2;
+    // wasm has no cpuid (and no JIT): no features, the portable paths
+    if TL_WASM != 0 {
+        return xjk_ok;
+    }
     if xj_probe(0, 0, 0) < 7 {
         return xjk_ok;
     }

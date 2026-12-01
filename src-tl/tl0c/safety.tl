@@ -166,7 +166,7 @@ var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
 const SF_WBUF = 512;     // sf_words's bytes
-var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget halts mem_fill mem_once mem_grow cell unspecced span0 cstr state ";
+var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget halts mem_fill mem_once mem_grow cell unspecced span0 cstr state export import ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -631,7 +631,7 @@ var sf_usl: [u64; SF_US];
 // The attribute word symbol s spells: 1 init .. 6 consensus .. 10 trusted,
 // 11 legacy .. 30 jit, 31 modifies_assumed, 32 deterministic .. 36 sorts,
 // 37 mode .. 40 ghost, 41 refines, 42 unrefined, 43 untrusted .. 51
-// unspecced, 52 span0, 53 cstr, 54 state, or 0.
+// unspecced, 52 span0, 53 cstr, 54 state, 55 export, 56 import, or 0.
 @total fn sf_word_of(s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
@@ -691,6 +691,7 @@ fn sf_attrs() -> u64 {
     gn_reset_p();
     dt_reset_p();
     sp_reset_p();
+    wx_reset_p();
     tn_p = 0;
     let any = 0;
     let seen = 0;
@@ -987,6 +988,9 @@ fn sf_attrs() -> u64 {
             sp_attr(0);
         } else if w == 51 {
             sp_attr(1);
+        } else if w == 55 || w == 56 {
+            // @export("name"), @import("module", "name"): tl0c/wasm.tl
+            wx_attr(w);
         } else if w == 53 {
             // @cstr(p, K): tl0c/region.tl.
             if tk_is_p(P_LP) == 0 {
