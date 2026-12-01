@@ -934,7 +934,7 @@ scripts/meter.d/state.sh at 74aac59 lists 192 places in node's disk3 files (node
 
 | group | places | conversion | when |
 |---|---|---|---|
-| init-once guards: 0 until the first call sets 1, never cleared (*_ready, sr3_cfgd, sr3_once, ur_env_done, v2e_envdone, ur_qd_set, ur_mb_set, st_seed_done) | 40 | one shape: machine { Unset, Ready; Unset -> Ready; } with the same values, so the ELF stays byte-identical. One commit per directory | once lane 6's checker is on main |
+| init-once guards: 0 until the first call sets 1, never cleared (*_ready, sr3_cfgd, sr3_prepd, ur_env_done, v2e_envdone, ur_qd_set, ur_mb_set, st_seed_done) | 40 | one shape: machine { Unset, Ready; Unset -> Ready; } with the same values, so the ELF stays byte-identical. One commit per directory | once lane 6's checker is on main |
 | machines in this inventory | 46 | the machine's own commit, as section 9 orders them | listed below |
 | process modes set at startup from TL_* or a canary (d3_al_on, d3e_on, d3x_norec, v3t_nopop, v3t_popall, v3t_cnofuse, v3t_grole, v3p_nopc, st_pcnt_on, st_qon, st_trk, sd_selon, r3_wsr_on, v2f_canary, v2g_canary, v2k_canary, v2r_alt, v2r_inw, v2sx_nobank, v2l_rscan, d3x_mz, ...) | ~25 | a machine with no transition after startup (Off, On; set once), or a @once config value. Not a protocol, so no session | with the init-once batch |
 | store machines outside this inventory | ~80 | to be inventoried here as machines 38 on, then typed with their owners | next |
@@ -987,7 +987,7 @@ Inventory at main c7f6ba1 of the store places in section 11 that disk3 doesn't o
 | 39 | in-memory store block phase | st_in_block, st_ready (store/state.tl) | Uninit, Idle, InBlock | machine place: Idle -> InBlock in st_begin_*, back in commit or abort, plus the forced resets (st_tab_reset refuses InBlock since 56b06c9) |
 | 40 | root cache | st_root_ok 0-2 (state.tl, state_r3.tl) | none, tables' root, r3's posted root | machine place: 0 -> 1 (root), 0/1 -> 2 (post), 2 -> 1 (wait), any -> 0 (a write mark, a load). Equality with the true root stays sfrun's check |
 | 41 | posted root ticket | sr3_pst 0-2, sr3_seq (state_r3.tl) | None, Posted, Read | session: sr3_post mints a ticket that sr3_take consumes, replacing the sequence compare |
-| 42 | r3 under the in-memory store | sr3_up (state_r3.tl); st_r3, sr3_cfgd, sr3_once are config | Down, Up | machine place; only sr3_pid starts it (runtime, exit 100/74) |
+| 42 | r3 under the in-memory store | sr3_up (state_r3.tl); st_r3, sr3_cfgd, sr3_prepd are config | Down, Up | machine place; only sr3_pid starts it (runtime, exit 100/74) |
 | 43 | dirty and catch-up marks | ST_A_DIRTY, ST_S_DIRTY, ST_A_MPEND, ST_S_MPEND (**shared**, per record); sr3_pfull | Clean, Dirty; Listed, Full | per-record slab words: runtime and DST. sr3_pfull: machine place, cleared only by sr3_pclear |
 | 44 | slot-table overlay | st_xon (state.tl); st_qon is config | Off, On | machine place: On only before long-lived forks, Off only in st_x_flush |
 | 45 | account listing | sr_open, sr_ext (store/state_root.tl) | Closed, Open(ext) | session AcctOpen (sr_account -> sr_slot uses -> sr_close), or a machine place on sr_open |
