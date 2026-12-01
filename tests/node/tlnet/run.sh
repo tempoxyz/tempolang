@@ -153,7 +153,7 @@ start 7
 if x=$(reach $((d + 10)) 180); then echo "slot 7 back from genesis, caught up from its peers: ok"; echo "  took ${x}s from block $d ($(grep -o 'sync gap [0-9]*' "$OUT/e7" | tail -n 1 || :))" >&2; else echo "slot 7 back from genesis, caught up from its peers: FAIL (lowest $(low), from $d)"; fail=1; fi
 bad=$(disagree); [ "$bad" = 0 ] && echo "digests agree: ok" || { echo "digests agree: FAIL ($bad heights)"; fail=1; }
 # every F line whole: nothing printed while a block commits lands in it
-nf=$(cat "$OUT"/o* | grep '^F' | grep -cvE '^F [0-9]+ [0-9a-f]{64}( \*)?( n=[0-9]+( fin_us=[0-9]+)?| pend| fail=[0-9]+) w=[0-9]{13}$' || :)
+nf=$(cat "$OUT"/o* | grep '^F' | grep -cvE '^F [0-9]+ [0-9a-f]{64}( \*)?( n=[0-9]+( fin_us=[0-9]+( rx=[0-9]+ rxhit=[0-9]+)?)?| pend| fail=[0-9]+) w=[0-9]{13}$' || :)
 [ "$nf" = 0 ] && echo "F lines whole: ok" || { echo "F lines whole: FAIL ($nf)"; fail=1; }
 # TL_TRACE: slot 2 logged every stage (build, proposal, verify, votes,
 # finalization, commit) and its committed transactions; slot 3 nothing

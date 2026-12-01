@@ -160,7 +160,8 @@ if [ "${STATE_FILES:-}" = xe ]; then
   FWD=$(mktemp -d)
   sed 's/^const FW_XE = 0;/const FW_XE = 1;/' "$S/node/rpc_fw.tl" > "$FWD/rpc_fw.tl"
   sed 's/^const XSV_ADM = 0;/const XSV_ADM = 1;/' "$S/xe/xe_src.tl" > "$FWD/xe_src.tl"
-  FW_XE_SRC="$FWD/rpc_fw.tl $S/xe/xe_in.tl"
+  # and the RPC store's side of xe's finalization (src-tl/xe/xe_fin.tl)
+  FW_XE_SRC="$FWD/rpc_fw.tl $S/xe/xe_in.tl $S/xe/xe_fin.tl"
   XSV_ADM_SRC="$S/xe/xe_src_adm.tl $FWD/xe_src.tl"
 fi
 SF_DISK=0

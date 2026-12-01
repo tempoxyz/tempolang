@@ -13,6 +13,7 @@ import Invariants.Nonce.Replay
 import Invariants.Policy.Registry
 import Invariants.Steps
 import Invariants.Tip20.Authz
+import Invariants.Tip20.Clauses
 import Invariants.Tip20.Guard
 import Invariants.Tip20.Ops
 import Invariants.Tip20.Supply

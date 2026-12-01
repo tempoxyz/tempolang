@@ -1245,12 +1245,28 @@ var imp_kept_n: u64;
 var imp_kept_used: u64;
 var imp_kept_over: u64;
 var imp_kept_num: BlockNum;
+// Each kept tx's fee payer (32 bytes at imp_kept_fp + 32 k: its 20 bytes,
+// then at + 24 imp_kept_num when they are this block's, 0 when none was
+// kept): the handler's (node/handler.tl hd_fpay: the sender, or the
+// sponsor its signature recovered to, kept only when the handler validated
+// this very transaction, hd_fp_live), so the RPC store copies a sponsored
+// transaction's fee payer instead of recovering it a second time
+// (node/rpc.tl rs_fill). 1 when they are kept: node/rpc.tl rpc_init
+// sets it and pre-faults imp_kept_fpb (below); 0: none kept.
+// Whether the kept receipts carry each transaction's fee payer
+// (imp_kept_fpb).
+enum ImpFp {
+    Off, // none kept (Z, which keeps the hot receipts itself)
+    On, // kept: node/rpc.tl rpc_init
+}
+var imp_kept_fp: ImpFp;
 
 // The kept receipts' mappings (span globals: nd_mmap of these sizes, 0
 // before): made on first use, at startup by node/val_glue.tl nd_warm (and
 // node/rpc.tl rpc_init where that runs first), untouched until a receipt
 // is kept. Whether receipts are kept is imp_keep, not these pointers.
 const IMP_KEPT_REC = 2097152;   // IMP_MAX_TX * 32
+var imp_kept_fpb: [u8; IMP_KEPT_REC];   // the fee payers (imp_kept_fp)
 @total fn imp_kept_map() -> u64 {
     if imp_kept == 0 {
         imp_kept = nd_mmap(IMP_KEPT_REC);
@@ -1284,6 +1300,19 @@ fn imp_keep_tx(k: u64) -> u64 {
     store64(r, if_success);
     store64(r + 8, imp_gas_sum);
     store64(r + 16, if_gas_used);
+    if imp_kept_fp != ImpFp.Off {
+        // the handler's fee payer when it validated this transaction (a
+        // hot one xe's kernel ran never passed it: none kept)
+        let f = mem_sl(bufaddr(imp_kept_fpb), IMP_KEPT_REC, k * 32, 32);
+        let kn: u64 = imp_kept_num;
+        if hd_fp_live == HdFp.Live {
+            mem_copy(f, hd_fpay(), 20);
+            store64(f + 24, kn);
+        } else {
+            store64(f + 24, 0);
+        }
+    }
+    hd_fp_live = HdFp.Stale;
     let u = imp_kept_used;
     store64(r + 24, u);
     let ll = if_logs_len;
@@ -6494,6 +6523,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     imp_kept_used = 0;
     imp_kept_over = 0;
     imp_kept_num = wadd(imp_u(hdr, I_NUMBER), 1);
+    hd_fp_live = HdFp.Stale;     // no transaction of this block validated yet (imp_keep_tx)
     if n > IMP_MAX_TX {
         return ImpErr.TxInvalid;
     }

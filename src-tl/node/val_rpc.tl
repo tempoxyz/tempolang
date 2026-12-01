@@ -466,6 +466,10 @@ fn vr_poll() -> u64 {
     }
     vr_hold_tick();
     let t0 = imp_now_us();
+    if FW_XE == 1 {
+        // the blocks xe's filer process returned, into the store first
+        xfw_drain();
+    }
     let k = wadd(vr_fr_drain(0), rh_serve_ready(16));
     vr_rpc_us = wadd(vr_rpc_us, wsub(imp_now_us(), t0));
     vr_n_req = wadd(vr_n_req, k);
@@ -490,6 +494,9 @@ fn vr_poll_until(end: u64) -> u64 {
         return 0;
     }
     vr_hold_tick();
+    if FW_XE == 1 {
+        xfw_drain();
+    }
     let t0 = imp_now_us();
     let k = 0;
     let more = 0;
@@ -534,6 +541,13 @@ fn vr_poll_until(end: u64) -> u64 {
     if spv_role == 1 {
         return spv_post_block(raw, n, 0);
     }
+    if FW_XE == 1 {
+        // xe's filer process files it (src-tl/xe/xe_fin.tl, TL_XE_FIN_W=1)
+        xfh_clear();
+        if xfw_post(raw, n, 0) == 1 {
+            return 0;
+        }
+    }
     return rpc_after_block(raw, n, raw, 0);
 }
 
@@ -542,21 +556,27 @@ fn vr_poll_until(end: u64) -> u64 {
 // xe/xe_pipe.tl xe_seal_keep, node/pipe.tl pp_hx_arm; or its verification's
 // or finalization's, node/mempool.tl mp_txh), so the RPC store copies them
 // (rs_hx_at) instead of hashing every transaction again.
+var rs_hx_slot: u64;                // mp_hx's slot rs_hx_has found
 @span(d32, 32) fn rs_hx_has(d32: u64, n: u64) -> u64 {
-    if mp_hx_ok == 1 && mp_hx_n == n && n <= MP_HXN && mem_eq(bufaddr(mp_hx_d), d32, 32) == 1 {
+    if n > MP_HXN {
+        return 0;
+    }
+    let f = mp_hx_find(d32);
+    if f < MP_HXR && mp_hx_n[f] == n {
+        rs_hx_slot = f;
         return 1;
     }
     return 0;
 }
 
 // Transaction k's kept hash (rs_hx_has said 1 for its block) into out32.
+// 1 copied, 0 not (never: rs_hx_has checked the count; rs_fill hashes it).
 @span(out32, 32) fn rs_hx_at(k: u64, out32: u64) -> u64 {
-    if k >= mp_hx_n || k >= MP_HXN {
-        rt_fatal(99);                   // rs_hx_has checked the count
+    if k >= mp_hx_n[rs_hx_slot & 7] || k >= MP_HXN {
         return 0;
     }
-    mem_copy(out32, mp_hxp(k), 32);
-    return 0;
+    mem_copy(out32, mp_hxsp(rs_hx_slot, k), 32);
+    return 1;
 }
 
 // 1 when each committed block's receipts must come from its own
@@ -575,6 +595,15 @@ fn vr_poll_until(end: u64) -> u64 {
         return spv_post_block(raw, n, 1);
     }
     vr_n_blk = wadd(vr_n_blk, 1);
+    if FW_XE == 1 {
+        // xe's own block's transaction hashes from its records, for the
+        // store; its filer process files it (src-tl/xe/xe_fin.tl,
+        // TL_XE_FIN_W=1)
+        xfh_load(mem_sl(bufaddr(vt_dig), VT_N * 32, s * 32, 32), vt_num[s]);
+        if xfw_post(raw, n, 1) == 1 {
+            return 0;
+        }
+    }
     return rpc_after_block(raw, n, raw, 0);
 }
 

@@ -179,7 +179,7 @@ var vg_m_fail: [u8; 8] = " fail";
 var vg_m_ring: [u8; 16] = " rpc_ring ";
 var vg_m_rfile: [u8; 8] = " file ";
 var vg_m_ranon: [u8; 16] = " anonymous";
-var vg_m_mp: [u8; 56] = " mempool live/in/seen/strike/bad/old/full/refused ";
+var vg_m_mp: [u8; 56] = " mempool live/in/seen/strike/bad/old/vb/full/refused ";
 // Build deadline (node/propose.tl vt_build_ms): what executed by then is
 // sealed, so a proposal leaves well inside its view.
 const VG_BUILD_MS = 300;
@@ -422,6 +422,8 @@ var vg_m_npool: [u8; 16] = "node: pool ";
         na_enum(mp_n_bad);
         na_eput(47);
         na_enum(mp_n_old);
+        na_eput(47);
+        na_enum(mp_n_vb);
         na_eput(47);
         na_enum(mp_n_full);
         na_eput(47);
@@ -2072,6 +2074,10 @@ fn node_start(gen: u64) -> u64 {
     }
     vh_go();
     spv_start();
+    if FW_XE == 1 {
+        // the RPC store's filer process (src-tl/xe/xe_fin.tl, TL_XE_FIN_W=1)
+        xfw_start();
+    }
     if vg_fed() == 1 {
         // sender recovery workers for the mempool (propose.tl rcw_start)
         flush();
@@ -3796,13 +3802,16 @@ fn vg_bp2_skip(now: u64) -> u64 {
 // The block's hashes from its seal (mp_hx, kept for its finalization) into
 // vga_bp2_h when they are block d's c transactions'. 1 taken.
 @span(d, 32) fn vgb_bp2_hx(d: u64, c: u64) -> u64 {
-    if vg_bp2_hxm != 1 || mp_hx_ok != 1 || mp_hx_n != c || c == 0 || c > VG_BP2_MAXTX || c > MP_HXN {
+    if vg_bp2_hxm != 1 || c == 0 || c > VG_BP2_MAXTX || c > MP_HXN {
         return 0;
     }
-    if mem_eq(bufaddr(mp_hx_d), d, 32) == 0 {
+    // the ring's slot that holds block d's hashes (node/mempool.tl
+    // mp_hx_find; read only: the current slot stays)
+    let i = mp_hx_find(d);
+    if i >= MP_HXR || mp_hx_n[i] != c {
         return 0;
     }
-    mem_copy(mem_sl(bufaddr(vga_bp2_h), VG_BP2_HCAP, 0, 32 * c), mem_sl(bufaddr(mp_hx), MP_HXBYTES, 0, 32 * c), 32 * c);
+    mem_copy(mem_sl(bufaddr(vga_bp2_h), VG_BP2_HCAP, 0, 32 * c), mem_sl(bufaddr(mp_hx), MP_HXALL, i * MP_HXBYTES, 32 * c), 32 * c);
     vg_n_bp2_hxr = wadd(vg_n_bp2_hxr, 1);
     return 1;
 }

@@ -903,13 +903,12 @@ fn pp_hx_arm() -> u64 {
     if n > PR_MAXTX || n > MP_HXN {
         return 0;
     }
-    if mp_hx_ok == 1 && mem_eq(bufaddr(mp_hx_d), bufaddr(pp_hxd) + 32 * b, 32) == 1 {
+    if mp_hx_find(bufaddr(pp_hxd) + 32 * b) < MP_HXR {
         return 0;
     }
-    mem_copy(bufaddr(mp_hx), bufaddr(pp_hxh) + 32 * b * PR_MAXTX, 32 * n);
-    mp_hx_n = n;
-    mem_copy(bufaddr(mp_hx_d), bufaddr(pp_hxd) + 32 * b, 32);
-    mp_hx_ok = 1;
+    mp_hx_open();
+    mem_copy(mp_hxw(32 * n), bufaddr(pp_hxh) + 32 * b * PR_MAXTX, 32 * n);
+    mp_hx_close(bufaddr(pp_hxd) + 32 * b, n);
     return 0;
 }
 

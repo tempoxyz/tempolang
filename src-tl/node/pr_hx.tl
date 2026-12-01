@@ -1,7 +1,7 @@
 // Our own block's transaction hashes kept for its finalization (W4, after
 // docs/engine/disk3_profile.md): when pr_seal (node/propose.tl) seals the
 // block it built, the pool's mp_hx (node/mempool.tl) is given the hashes
-// of its transactions, keyed to its digest, as a peer block's verification
+// of its transactions in a slot of its own, keyed to its digest, as a peer block's verification
 // keeps them (voter.tl vt_mempool_hints) and the pipelined propose does
 // for its blocks (node/pipe.tl pp_hx_arm). Its finalization (voter.tl
 // vt_node_finalized: mp_hx_for, mp_seen_kept) then takes them out of the
@@ -39,7 +39,7 @@ var vt_n_hxkeep: u64;                   // seals whose hashes were kept
     if n > PR_MAXTX || n > MP_HXN {
         return 0;
     }
-    mp_hx_ok = 0;
+    mp_hx_open();
     let k = 0;
     while k < n && k < PR_MAXTX && k < MP_HXN fuel PR_MAXTX {
         let s = pr_sel[k];
@@ -52,9 +52,7 @@ var vt_n_hxkeep: u64;                   // seals whose hashes were kept
     if mode == 2 && n > 1 {
         mem_copy(mp_hxp(1), mp_hxp(0), 32);
     }
-    mp_hx_n = n;
-    mem_copy(bufaddr(mp_hx_d), d32, 32);
-    mp_hx_ok = 1;
+    mp_hx_close(d32, n);
     vt_n_hxkeep = wadd(vt_n_hxkeep, 1);
     return 0;
 }

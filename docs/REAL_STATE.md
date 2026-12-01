@@ -140,28 +140,29 @@ Main a42e1c2f against 92c47eb0 on it (hot cores counted from the cgroup's CPU qu
 - At 8 CPUs without a quota the layout is the same before and after (leader=0 adm=1 front=6), so no row is claimed there; a 4-CPU cpuset holds no core on either arm. 7 cores were not measured.
 - docs/TYPES_LEDGER.md "Perf: auto-saturate worker pools" has the rule and the earlier TL_ONLY rows.
 
-## disk3 all-cold at 75 GiB (gas cost model's S1), two-box, Rust replay not finished (2026-12-01)
+## disk3 all-cold at 75 GiB (gas cost model's S1), two-box, Rust-replayed (2026-12-01)
 
 *Scope: lone validator, WORKLOAD=cold (recipients uniform over the dump's holders) at 50k offered, one pipe, 120 s; docs/engine/gascost.md's S1 arm. Not a node-vs-node comparison.*
 
-Box T (m4-metal-large FRA, EPYC 9254, clock gate 4,060-4,061 MHz on cores 0-7, nothing else on it) ran
-scripts/engine/gascost/run.sh arms 3 S1 on bloat75gf with the disk3 bundle of main 7c68681 (CPUS=0-7 MEM_CAP=24G
-COLD=1, TXGEN_CPUS=8-15,32-39, LOAD_ACCOUNTS=2000). Box R (a second m4-metal-large) imported the dump into Rust
-1.19.0 at the same time; each run's chain moved T -> R with copy_files.
+Box T (m4-metal-large FRA, EPYC 9254, clock gate 4,060 MHz on cores 0-7, nothing else on it) ran
+scripts/engine/gascost/run.sh arms 3 S1 on bloat75gf with the disk3 bundle of main 2bb708b (after #934, at
+TL_D3_R3_PROV=0, the default then, so not the PROV=3 configuration; CPUS=0-7 MEM_CAP=24G COLD=1, TXGEN_CPUS=8-15,32-39,
+LOAD_ACCOUNTS=2000). Its disk3 import took 10 m 15 s. Each chain moved to the hosted Hand, then box T was deleted.
+Box R (a second m4-metal-large) imported the dump into stock Rust 1.19.0 (80.9 min), passed
+rust_replay.sh check-base --root (stored trie root equal to the import's root, 256 sampled leaves, 0 bad), and
+replayed every chain with RR_INCR=1: Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6, base_trie_ok root.
 
-| run | included tx/s | block p50 / p99, ms | node CPU us/tx | device read B/tx | OOM / oom_kill | peak anon+shmem | memory.max events (file cache) | Rust 1.19.0 replay |
-|---|---|---|---|---|---|---|---|---|
-| r1 | 2,941 | 347 / 4,282 | 883 | 32,810 | 0 / 0 | 16.6 GB (64% of the cap) | 3,556 | not finished |
-| r2 | 3,020 | 350 / 4,016 | 874 | 33,330 | 0 / 0 | 16.3 GB (63%) | 3,549 | not finished |
-| r3 | 2,933 | 344 / 4,376 | 890 | 32,715 | 0 / 0 | 16.5 GB (64%) | 3,461 | not finished |
+| run | included tx/s | block p50 / p99, ms | node CPU us/tx | device read B/tx | INVALID(mem) rescore | peak anon+shmem | Rust 1.19.0 + rr_patch replay |
+|---|---|---|---|---|---|---|---|
+| r1 | 4,507 | 373 / 623 | 495 | 42,818 | VALID (0 oom / oom_kill) | 13.03 GiB (54.3% of the cap) | all_ok, 426 of 426 blocks (566,220 txs) |
+| r2 | 4,521 | 373 / 727 | 493 | 42,558 | VALID | 13.05 GiB (54.4%) | all_ok, 426 of 426 (571,077) |
+| r3 | 4,518 | 374 / 709 | 493 | 42,546 | VALID | 12.98 GiB (54.1%) | all_ok, 426 of 426 (565,474) |
 
-- **Median 2,941 tx/s [2,933-3,020], UNVERIFIED**: valid under the INVALID(mem) rule (no OOM, anon+shmem 63-64% of
-  memory.max), but no chain is replayed yet, so the row does not count.
-- The replay didn't fit R's 2 h: the base import (init-from-binary-dump) took 80.5 min (09:31-10:52 UTC, 317 GB
-  datadir), and each replay's block 1 then ran MerkleExecute over the whole state from checkpoint 0 (reth's ETA 26 min,
-  then IndexStorageHistory) with the box due to expire; the replays were stopped at 10:58 UTC and both boxes deleted.
-  The chains (r1-r3 .store, 96-99 MB each, finalized heights 363 / 359 / 362) and genesis were not kept off the boxes.
-- Rerun once rust_replay.sh's base leaves reth's pipeline past block 0 (W2's fix), the same two-box method.
+- **Median 4,518 tx/s [4,507-4,521], verified.** That is 236 Mgas/s, 26% of the 909 Mgas/s gas limit: one full
+  all-cold block takes about 2.12 s against its 550 ms slot. r3 restarted 0 times (8 a run at 7c68681, which measured
+  2,941 [2,933-3,020] unverified on the same harness); serial build 202 us/tx and root wait 115 us/tx.
+- memory.max events (file cache only) 8,088-8,326 a run; refault_file 0.77-0.86M; pgmajfault 129.
+- Each replay took 833-838 s, all three in parallel on box R.
 
 ## r3: proofs from the workers' tries and where r3's workers run (2026-11-30)
 
@@ -828,6 +829,38 @@ m4-metal-large AMS (EPYC 9254, sv_zZOo0lK6OaKQY), gate 4,059-4,060 MHz before ev
 m4-metal-large AMS (EPYC 9254, sv_gXQvNeYJENzpb), gate 4,060 MHz before every run; a2d472ce (before #873, #878, #895) against 44364cf0, each at text pads 0/1024/2048, order rotated; every chain replayed all_ok by a STATE_FILES=full validator. L CPU 5.18-5.24 -> 4.56-4.65 us/tx (-11 to -12%), landed 135.8-138.0k -> 137.1-138.2k: at 150k offered L is 72-74% busy and no longer the bound.
 
 **Where L's 4.65 us/tx goes (perf, 13.6k samples; JIT samples given to their caller):** execution 2.17 (x3_hot 1.03: x3_prep 0.36, x3_put_nonce 0.32, x3_ring_need 0.31; the receipts root, now xsl_mpt_root, 0.46), finalize 1.06 (rpc_after_block 0.60: receipt-log encoding 0.18, kernel 0.08, the fee-payer field walk rs_txl_fp 0.06, rs_tx_put 0.03, rpool_on_block 0.03; ovl_commit and the rest), seal 0.61 (xpp_txroot 0.26, ovl_seal 0.18), the next block's open 0.18, admission's drain 0.27 (xin_lref 0.22: its balance read puts the lazy head back, bk_state_home_s -> sf_position, 518 of the gate's 538 samples), keccak256_many under all of it 0.76. Syscalls on L in 8 s: 15,089 clock_gettime, 1,984 futex, 1,434 nanosleep, 859 getrusage, 852 poll, 634 madvise.
+
+## xe leader: kept hashes and receipts survive the next seal (2026-11-30)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 150k offered, 60 s cold. Not a node-vs-node comparison.*
+
+**Run.** m4-metal-large FRA (EPYC 9254), 4,051-4,060 MHz all-core on CPUs 0-7 by
+xe_box.sh gate (gate_mhz=4060 on every row). Bundles `FULL_R3=1 STATE_FILES=xe`: main bfae3922 (TL_XE_FULL=2 the
+default, the refill from sealed records in) against the same commit plus the change (576af97f; landed rebased as
+271e0fac). xe_box.sh run with TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 TL_FULL_R3=1 TL_XE=3 TL_XE_SRC=1 TL_PAR=0
+TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8, arms interleaved (base new x3). Every chain replayed by a
+STATE_FILES=full validator, every root checked: all_ok in all 6 runs (381-385 blocks each), memory events 0/0/0.
+Rust's replay ran on new1 alone (all_ok, 382 blocks, 1,855 s); the other runs skipped it (VERIFY_TL_ONLY=1), so the rows read TL_ONLY.
+L's finalize is the F line's fin_us per transaction over full blocks (XP n >= 1000, block > 20).
+
+**What changed.** mempool.tl's mp_hx kept one block's transaction hashes: sealing block N+1 before N finalized
+overwrote N's, so N's finalization refilled them from its sealed records (xe_fin_hx) or decoded and hashed again,
+and the RPC store's rs_hx_has missed. mp_hx is now 8 slots keyed by digest, freed after the block's finalization
+and RPC store took them; over admission the seal marks which transactions came from the mempool, so finalization
+skips an included-set insert and a pool probe for the hot ones. voter.tl's receipts ring grows from 4 to 32 entries
+keyed by digest.
+
+| arm | landed tx/s (TL_ONLY) | L finalize us/tx | refills (fhx) | rx / rxhit / hxhit |
+|---|---|---|---|---|
+| main bfae3922 | 136,866 / 135,851 / 136,737 | 1.039 / 0.970 / 1.004 | 243 / 229 / 226 | (not counted) |
+| + kept slots | 136,426 / 135,924 / 136,276 | 0.825 / 0.842 / 0.841 | 0 / 0 / 0 | 0 / 381 / 381 each |
+
+- Finalize on L drops 0.13-0.21 us/tx (-17%) in every pair; landed tx/s within noise (medians 136,737 and 136,276).
+  With blocks proposed at once (TL_XE_FULL=2) the next seal lands before most blocks finalize: main's refill ran
+  for ~60% of blocks, the ring for none.
+- No finalized block was executed again for its receipts (rx=0) and every block's kept hashes were found.
+- Earlier A/Bs at main 6abe7071 (before TL_XE_FULL=2) and 24f49b62 (before the refill) read 0.740-0.757 against
+  0.598-0.600 and 0.817-0.830 against 0.616-0.629.
 
 ## xe leader: finalize takes a sealed block's hashes from its refs (2026-11-30)
 
