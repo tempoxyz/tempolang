@@ -322,7 +322,7 @@ fn rp_stop() -> u64 {
 fn main() -> u64 {
     // every given-roots merge checks the bucket records it would take
     // (store/v2_root.tl's self-check)
-    v2g_selfcheck = 1;
+    v2g_selfcheck = V2gCheck.Every;
     let seed = rp_arg(1, 1);
     let base = rp_arg(2, 20);
     let blocks = rp_arg(3, 40);

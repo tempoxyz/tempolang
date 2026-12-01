@@ -884,7 +884,7 @@ fn main() -> u64 {
         // (store/v2_root.tl's self-check); BENCH, or NODEF 1 (the 14th
         // argument), keeps the node's default (every TL_V2_RECHECK-th merge,
         // 16, and a sample of the buckets in the merges between)
-        v2g_selfcheck = 1;
+        v2g_selfcheck = V2gCheck.Every;
     }
     g_bops = g_arg(11, 400);
     let file = 0;

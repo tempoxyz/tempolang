@@ -3938,7 +3938,7 @@ fn vd_cm_main(seed: u64, blocks: u64, bucket: u64, pre: u64) -> u64 {
     // the empty roots and the store's maps (what any open sets up first)
     v2_setup();
     vd_tch_on = 1;
-    v2g_selfcheck = 1;
+    v2g_selfcheck = V2gCheck.Every;
     vd_wal = 1;
     v2wd_reserve(VD_CMRESV);
     v2w_config(2, 1073741824, 0);
@@ -4276,9 +4276,9 @@ fn main() -> u64 {
     // the record (store/v2_root.tl's self-check), unless argument 16 is 1
     // (none checked: the install path alone, v2g_selfcheck 2)
     vd_fast = vd_arg(16, 0);
-    v2g_selfcheck = 1;
+    v2g_selfcheck = V2gCheck.Every;
     if (vd_fast & 1) == 1 {
-        v2g_selfcheck = 2;
+        v2g_selfcheck = V2gCheck.Install;
     }
     let mevery = vd_arg(13, 0);
     vd_dbg = vd_arg(17, 0);

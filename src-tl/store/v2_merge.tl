@@ -2454,7 +2454,15 @@ fn v2g_depth_ok() -> u64 {
 // at every merge; 0 every TL_V2_RECHECK-th (default 16, at most 64) and a
 // sample of the buckets in the merges between (v2f_samp); 2 (tests of the
 // install path) none.
-var v2g_selfcheck: u64;
+// The merges' self-check of the bucket records: a sample (the node's
+// default, 0), every merge (1, every test driver) or none (2, tests of the
+// install path). Drivers set it at their start.
+machine V2gCheck {
+    Sample, Every = 1, Install = 2;
+    * -> Every;
+    Every -> Install;
+}
+var v2g_selfcheck: V2gCheck;
 
 // Block's records (n bytes of V2F_RE-byte records at buf), for its next
 // finalization (v2_finalize_given, or v2_finalize_kept of that block),
@@ -2563,10 +2571,10 @@ fn v2g_flat_begin() -> u64 {
     v2f_merge_start();
     let every = v2f_recheck();
     v2f_sampoff = 0;
-    if v2g_selfcheck == 2 {
+    if v2g_selfcheck == V2gCheck.Install {
         v2f_sampoff = 1;
     }
-    if v2g_selfcheck != 2 && (v2g_selfcheck == 1 || every <= 1 || wadd(v2_gen, 1) % every == 0) {
+    if v2g_selfcheck != V2gCheck.Install && (v2g_selfcheck == V2gCheck.Every || every <= 1 || wadd(v2_gen, 1) % every == 0) {
         v2f_chk = 1;
     }
     return 0;
