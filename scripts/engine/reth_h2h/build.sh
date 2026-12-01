@@ -10,7 +10,7 @@ W=${W:-${TMPDIR:-/tmp}/reth-h2h}
 REV=${RETH_REV:-b7cc5f53f592b9dada31b52f44242095cdcfbd22}
 [ -d "$W/.git" ] || git clone -q --filter=blob:none https://github.com/paradigmxyz/reth "$W"
 cd "$W"
-git checkout -q -- Cargo.toml 2>/dev/null || true
+git checkout -q -- Cargo.toml crates/trie/sparse/src/state.rs 2>/dev/null || true
 git checkout -q "$REV"
 rm -rf examples/sr-h2h h2h-patches
 cargo fetch -q
@@ -20,6 +20,7 @@ mkdir -p h2h-patches
 cp -r "$src" h2h-patches/alloy-primitives
 cp "$here/keccak_count.rs" h2h-patches/alloy-primitives/src/keccak_count.rs
 (cd h2h-patches/alloy-primitives && python3 "$here/patch_alloy.py")
+python3 "$here/patch_reth.py"
 cp -r "$here/sr-h2h" examples/sr-h2h
 sed -i 's|^\[patch.crates-io\]$|[patch.crates-io]\nalloy-primitives = { path = "h2h-patches/alloy-primitives" }|' Cargo.toml
 sed -i 's|^members = \[$|members = [\n    "examples/sr-h2h/",|' Cargo.toml

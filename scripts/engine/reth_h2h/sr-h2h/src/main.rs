@@ -32,7 +32,7 @@ use reth_primitives_traits::{Account, SealedHeader, StorageEntry};
 use reth_provider::{
     providers::{RocksDBBuilder, StaticFileProvider},
     test_utils::MockNodeTypes,
-    BlockHashReader, DBProvider, DatabaseProviderFactory, HashedPostStateProvider, ProviderFactory,
+    BlockHashReader, DBProvider, DatabaseProviderFactory, ProviderFactory,
     StateWriter, TrieWriter,
 };
 use reth_storage_api::StorageSettingsCache;
@@ -299,6 +299,14 @@ fn med(v: &mut [f64]) -> (f64, f64, f64) {
 
 fn run(dir: PathBuf, txs: u64, blocks: u64, warm: u64, pace_ms: u64, chunk: u64, p: &Params) {
     let rss_anon0 = status_kib("RssAnon:");
+    if std::env::var("H2H_PRUNE_LOG").is_ok() {
+        // reth's prune summary (nodes pruned, tries evicted) on stderr
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new("trie::sparse=debug,engine::tree::payload_processor=off"))
+            .with_writer(std::io::stderr)
+            .with_ansi(false)
+            .init();
+    }
     let recorder = metrics_util::debugging::DebuggingRecorder::new();
     let snap = recorder.snapshotter();
     recorder.install().expect("recorder");
@@ -313,6 +321,17 @@ fn run(dir: PathBuf, txs: u64, blocks: u64, warm: u64, pace_ms: u64, chunk: u64,
     let v2 = factory.cached_storage_settings().is_v2();
     let config = TreeConfig::default().with_has_enough_parallelism(true);
     let prune = std::env::var("H2H_PRUNE").is_ok_and(|v| v == "1");
+    // H2H_PERSIST=T: reth's persistence cycle. Once more than T blocks are in memory, persist all
+    // but the newest H2H_BUFFER (reth's persistence_threshold 50 and memory_block_buffer_target
+    // 5), then prune the next block's trie at the oldest in-memory block, as the engine does.
+    let persist_t: u64 = std::env::var("H2H_PERSIST").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let buffer: u64 = std::env::var("H2H_BUFFER").ok().and_then(|v| v.parse().ok()).unwrap_or(5);
+    let mut mem_blocks: std::collections::VecDeque<(u64, Arc<HashedPostState>, Arc<reth_trie::updates::TrieUpdates>)> =
+        Default::default();
+    let mut persisted: u64 = 0;
+    let mut prune_next: Option<std::ops::Range<u64>> = None;
+    let mut prunes = 0u64;
+    let mut rss_samples: Vec<f64> = Vec::new();
     let mut persist_ms = 0f64;
     let strategy = DefaultStateRootStrategy::default();
     let g = p.g;
@@ -348,7 +367,19 @@ fn run(dir: PathBuf, txs: u64, blocks: u64, warm: u64, pace_ms: u64, chunk: u64,
                 config: &config,
                 // H2H_PRUNE=1: prune after every block, keeping only the nodes it changed (what
                 // reth does right after a persistence); default: never (between persistences)
-                pending_sparse_trie_prune_blocks: prune.then(Vec::new),
+                pending_sparse_trie_prune_blocks: if prune {
+                    Some(Vec::new())
+                } else {
+                    prune_next.take().map(|r| {
+                        prunes += 1;
+                        // the in-memory chain, newest first (only numbers and hashes are read)
+                        let mut b: Vec<_> = reth_chain_state::test_utils::TestBlockBuilder::eth()
+                            .get_executed_blocks(r)
+                            .collect();
+                        b.reverse();
+                        b
+                    })
+                },
             },
         );
         let stream = handle.take_hashed_update_stream();
@@ -408,7 +439,29 @@ fn run(dir: PathBuf, txs: u64, blocks: u64, warm: u64, pace_ms: u64, chunk: u64,
             provider.commit().unwrap();
             persist_ms += tp.elapsed().as_secs_f64() * 1e3;
         }
+        if persist_t > 0 {
+            // block n + 1 (its nodes' epoch); persisted blocks leave memory, the rest stay
+            let num = n + 1;
+            mem_blocks.push_back((num, out.hashed_state.clone(), out.trie_updates.clone()));
+            if num - persisted > persist_t {
+                let tp = Instant::now();
+                let upto = num - buffer;
+                let provider = factory.database_provider_rw().unwrap();
+                while mem_blocks.front().is_some_and(|b| b.0 <= upto) {
+                    let (_, hs, tu) = mem_blocks.pop_front().unwrap();
+                    provider.write_hashed_state(&HashedPostState::clone(&hs).into_sorted()).unwrap();
+                    provider.write_trie_updates(reth_trie::updates::TrieUpdates::clone(&tu)).unwrap();
+                }
+                provider.commit().unwrap();
+                persist_ms += tp.elapsed().as_secs_f64() * 1e3;
+                persisted = upto;
+                prune_next = Some(upto + 1..num + 1);
+            }
+        }
         publish_sparse_trie(&pending_rx, &om, genesis, prev_root);
+        if n >= warm {
+            rss_samples.push(status_kib("RssAnon:") as f64 / 1024.0);
+        }
         drop(handle);
         if n >= warm {
             exec_ns += (tc - te).as_nanos() as u64;
@@ -483,8 +536,12 @@ fn run(dir: PathBuf, txs: u64, blocks: u64, warm: u64, pace_ms: u64, chunk: u64,
     for (k, v) in &kb {
         line += &format!(" keccak_{k}={:.2} kbytes_{k}={:.0}", v.0 as f64 / ntx as f64, v.1 as f64 / ntx as f64);
     }
-    if prune {
-        line += &format!(" persist_ms_block={:.1}", persist_ms / (warm + blocks) as f64);
+    if prune || persist_t > 0 {
+        line += &format!(" persist={persist_t} buffer={buffer} prunes={prunes} persist_ms_block={:.1}", persist_ms / (warm + blocks) as f64);
+    }
+    if !rss_samples.is_empty() {
+        let (m, _, x) = med(&mut rss_samples);
+        line += &format!(" rss_anon_run_min_mib={:.0} rss_anon_run_med_mib={m:.0} rss_anon_run_max_mib={x:.0}", rss_samples[0]);
     }
     line += &format!(
         " rss_anon_mib={} rss_anon_delta_mib={} rss_file_mib={} hwm_mib={} root8={} root={prev_root}",
