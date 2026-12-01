@@ -1,0 +1,20 @@
+# @jit forms whose bound is checked, not assumed (scripts/assumed.sh, class
+# jit_checked; docs/ARCHITECTURE.md, "Assumed annotations"). A row holds only
+# when both checks stand on the tree, which assumed.sh verifies each run:
+#   setup  each function calls jb_check or jb_cp_check (crypto/jit_bound.tl,
+#          jit_bound_cp.tl: the node halts, exit 22, when the page it built
+#          is over c + k * T) on the form's own consts, and is called from
+#          the sources besides its definition
+#   pages  tests/jit_bound decodes each page and passes against the same
+#          consts: its line in tests/crypto/jit_bound/expected.txt is
+#          "page NAME c C k K declared c k insns N" with c and k their values
+# and the @jit form names both consts. A row that fails stays class jit.
+# file	fn	setup	pages	c	k
+src-tl/crypto/chacha20poly1305.tl	ct_cc_jcall	jb_build_cc	jit_chacha20_avx512	CP_CC_C	CP_CC_K
+src-tl/crypto/chacha20poly1305.tl	ct_py_jcall	jb_build_py	jit_poly1305	CP_PY_C	CP_PY_K
+src-tl/crypto/chacha20poly1305.tl	ct_cc16_jcall	jb_build_cc16	jit_chacha20_x16	CP_CC16_C	CP_CC16_K
+src-tl/crypto/chacha20poly1305.tl	ct_pz_jcall	jb_build_pz	jit_poly1305_ifma	CP_PZ_C	CP_PZ_K
+src-tl/crypto/keccak.tl	keccak_permute_jit	jb_build_plain,jb_build_avx	jit_keccak,jit_keccak_avx512	KJ_C	KJ_K
+src-tl/crypto/keccak.tl	keccak256_jit	jb_build_plain,jb_build_avx	jit_keccak,jit_keccak_avx512	KJ_C	KJ_K
+src-tl/crypto/keccak.tl	keccak_jit_sponge	jb_build_avx	jit_keccak_avx512	KJ_C	KJ_K
+src-tl/crypto/keccak.tl	keccak8_group	jb_build8	jit_keccak_avx512_x8	KJ8_C	KJ8_K
