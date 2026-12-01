@@ -258,6 +258,7 @@ var vg_m_skip: [u8; 32] = " spec other leader ";
 var vg_m_kd: [u8; 88] = " disk3 kids refused/taken/failed/early, sums pre_ms/build_ms/fork_ms/take_ms ";   // node/state_disk3_fx.tl ovl_kid_stat
 var vg_m_kd2: [u8; 48] = " kids txs/reads/store/cache/minflt/claim_ms ";
 var vg_m_pw: [u8; 24] = " disk3 build worker ";   // node/state_disk3_fx.tl ovl_pw_stat 0..31 (TL_D3_PW)
+var vg_m_pwch: [u8; 40] = " disk3 chunks w_ns/records ";  // its 50..51 with TL_D3_PWCH (49: on): W's ns in chunks while it executed, records published
 var vg_m_pwsf: [u8; 16] = " disk3 feed ";             // its 32..47 (node/state_disk3_r3.tl d3sf_stat 0..15), with TL_D3_PWCH and TL_D3SF
 var vg_m_mh: [u8; 40] = " held blocks/marked/skipped/read ";  // node/pr_held.tl: kept blocks marked, entries marked, selection skips without a state read, replay/expiry drops that read state
 var vg_m_cmp: [u8; 24] = " mempool compacted ";   // node/mempool.tl mp_compact: entries moved to the tail so a ring with holes admits
@@ -509,6 +510,12 @@ var vg_m_npool: [u8; 16] = "node: pool ";
                     }
                     na_enum(ovl_pw_stat(pi));
                     pi = pi + 1;
+                }
+                if ovl_pw_stat(49) == 1 {
+                    na_eputs(vg_m_pwch, 27);
+                    na_enum(ovl_pw_stat(50));
+                    na_eput('/');
+                    na_enum(ovl_pw_stat(51));
                 }
                 if ovl_pw_stat(48) == 1 {
                     na_eputs(vg_m_pwsf, 12);

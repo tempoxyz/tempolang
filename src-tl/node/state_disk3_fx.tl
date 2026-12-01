@@ -652,6 +652,7 @@ const D3B_WN = 3792;       // W: their records
 const D3B_WH = 3800;       // W: their running hash (d3b_mix from D3SF_H0)
 const D3B_WGEN = 3808;     // L: the generation of the job they belong to
 const D3B_WCN = 3816;      // W: chunks published
+const D3B_TCH = 3824;      // W: ns in ovl_pw_tick's chunks while it executed (inside D3B_TX)
 const D3B_RXRES = 16777216;
 const D3B_WVOID = 18446744073709551615;
 const D3B_RESPAWN = 8;
@@ -680,8 +681,13 @@ var d3b_fr: [u8; 32];            // L: the take's beneficiary
 var d3b_c: [u64; 32];
 // d3b_x (TL_D3_PWCH): 0 the knob (0 unread, 1 on, 2 off), 1 records a
 // chunk waits for, 2 hk, 4 the job's chunks (0 none, 1 on, 2
-// void), 5 bytes published, 6 records, 7 the running hash, 8 chunks
+// void), 5 bytes published, 6 records, 7 the running hash, 8 chunks, 9
+// ns in ovl_pw_tick's chunks (D3B_TCH)
 var d3b_x: [u64; 16];
+// d3b_cy, the chunks' counters ovl_pw_stat 49.. reads (TL_D3_PWCH): 0 sum
+// of W's ns in chunks while it executed (D3B_TCH), 1 records published
+// (D3B_WN), of the takes whose write set came in chunks
+var d3b_cy: [u64; 4];
 var d3b_kcx: [u8; 16] = "TL_D3_PWCH=";
 var d3b_kcn: [u8; 16] = "TL_D3_PWCH_N=";
 var d3b_kch: [u8; 16] = "TL_D3_PWCH_HK=";
@@ -1165,6 +1171,7 @@ fn d3b_job(gen: u64) -> u64 {
     imp_b_root_us = 0;
     imp_b_defer = 1;
     d3b_x[4] = 0;
+    d3b_x[9] = 0;
     if d3b_cx_on() == 1 && ovl_cx_begin(d3b_x[2]) == 1 {
         d3b_x[4] = 1;
         d3b_x[5] = 0;
@@ -1180,6 +1187,7 @@ fn d3b_job(gen: u64) -> u64 {
     imp_b_maxtx = 0;
     let t2 = imp_now_us();
     store64(h + D3B_TX, wsub(t2, t1));
+    store64(h + D3B_TCH, d3b_x[9]);
     store64(h + 80, wsub(t2, t1) / 1000);
     if e != 0 {
         return 3;
@@ -1314,6 +1322,14 @@ fn ovl_pw_tick() -> u64 {
     if wadd(ovl_cx_dirty(), wadd(tp_ban, tp_ben)) < d3b_x[1] {
         return 0;
     }
+    let t0 = r3s_now();
+    let r = d3b_tick1();
+    d3b_x[9] = wadd(d3b_x[9], wsub(r3s_now(), t0));
+    return r;
+}
+
+// ovl_pw_tick's chunk once it is due (its time in d3b_x[9]).
+fn d3b_tick1() -> u64 {
     if tp_bat_flush() != IfRes.Ok {
         return d3b_cx_void(pr_fxm());
     }
@@ -1345,6 +1361,8 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
     }
     d3b_c[28] = wadd(d3b_c[28], load64(h + D3B_WCN));
     d3b_c[29] = wadd(d3b_c[29], 1);
+    d3b_cy[0] = wadd(d3b_cy[0], load64(h + D3B_TCH));
+    d3b_cy[1] = wadd(d3b_cy[1], load64(h + D3B_WN));
     return 1;
 }
 
@@ -1584,6 +1602,15 @@ fn ovl_pw_failed() -> u64 {
 @total fn ovl_pw_stat(i: u64) -> u64 {
     if i < 32 {
         return d3b_c[i];
+    }
+    if i == 49 {
+        if d3b_x[0] == 1 {
+            return 1;
+        }
+        return 0;
+    }
+    if i == 50 || i == 51 {
+        return d3b_cy[i - 50];
     }
     if i < 48 {
         return d3sf_stat(i - 32);
