@@ -238,6 +238,7 @@ fn d3q_pp_build(b: Selected, view: View) -> PpErr {
             ovl_pw_failed();                   // (d3q_failed: a refused replica resyncs)
             why = d3q_lastwhy();
         }
+        d3q_px_line(st, why, 0, wt);
         if why == 9 {
             e = PpErr.None;
         }
@@ -252,6 +253,7 @@ fn d3q_pp_build(b: Selected, view: View) -> PpErr {
     let ok = ovl_pw_take(bufaddr(d3q_ppar));
     d3q_pipe(0, 0);
     if ok != 1 {
+        d3q_px_line(st, 0, d3b_tkw, wt);
         state_abort();
         vt_rewind();
         return PpErr.Exec;
@@ -324,6 +326,35 @@ var d3q_k17: [u8; 8] = "etaken";
     }
     put('=');
     put_num(v);
+    return 0;
+}
+
+var d3q_k18: [u8; 8] = "st";
+var d3q_k19: [u8; 8] = "why";
+var d3q_k20: [u8; 8] = "tk";
+var d3q_k21: [u8; 8] = "cut";
+
+// The PQX line of a job not taken (st: the take's wait's state, 2 built,
+// 3 failed, 1 not done by the deadline; why: the worker's D3B_WHY or a
+// selecting job's code when it failed; tk: the take's refusal,
+// node/state_disk3_fx.tl d3b_tkw; wt: L's wait us).
+fn d3q_px_line(st: u64, why: u64, tk: u64, wt: u64) -> u64 {
+    let h = pr_fxm();
+    put('P');
+    put('Q');
+    put('X');
+    put(' ');
+    put_num(wadd(imp_p_number, 1));
+    d3q_pp_kv(bufaddr(d3q_k18), st);
+    d3q_pp_kv(bufaddr(d3q_k19), why);
+    d3q_pp_kv(bufaddr(d3q_k20), tk);
+    d3q_pp_kv(bufaddr(d3q_k0), d3b_v[7]);
+    d3q_pp_kv(bufaddr(d3q_k21), load64(h + D3B_CUT));
+    d3q_pp_kv(bufaddr(d3q_k3), wsub(load64(h + D3B_TE), load64(h + D3B_TG)) / 1000);
+    d3q_pp_kv(bufaddr(d3q_k4), wt);
+    d3q_pp_kv(bufaddr(d3q_k14), d3q_eu);
+    d3q_pp_kv(bufaddr(d3q_k15), d3q_age);
+    put(10);
     return 0;
 }
 
