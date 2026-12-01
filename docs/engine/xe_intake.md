@@ -611,7 +611,12 @@ flowchart LR
   (16,384) slots and the other footprint slots for the general records it pools from its mempool (xin_mfeed,
   xe_adm_put), queues them on the leader's queue itself and frees them itself (xe_adm.tl xe_adm_part: each
   process's xe_adm hands out only its slots). The workers' "txpool is full" bound reads admission's pooled count
-  with the leader's slots counted full, so xin_full_at() keeps its meaning.
+  with the leader's slots counted full, so xin_full_at() keeps its meaning. A general ref is a top slot, past the
+  v0 feed's XSV_N (131,072) at the default 2^18 slots, so the pipeline's sealed-block entries own refs up to
+  XAD_PMAX (xe_pipe.tl xpp_own): with XSV_N cells there, every finalized general ref stayed out and the leader's
+  slots filled once. TL_XE_GEN=<slots> (a test's) leaves the leader fewer than XIN_GEN; `bash tests/xe/gen.sh`
+  (GROUP=xe, xe_gen) sends a lone xe validator 96 general transactions with 32 such slots and checks that all
+  land and the leader's pool is back to 0.
 - **The pool's size, at startup.** xe_seam_node.tl xe_adm_size picks the slots once, before xm_open and any fork,
   and logs them ("node: xe pool slots=N by=floor|rate|memory|TL_XE_POOL rate= memory_max= slab_mb="):
   TL_XE_POOL=<slots> when set (at least 65,536); else, when TL_XE_POOL_RATE=<tx/s> is set, 2 s of that rate,
