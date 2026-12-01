@@ -3418,13 +3418,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/verify.tl` | `cwv_h2cb` | h2c_buf is 0 or the 1024-byte arena_alloc of h2c's init (its only assignment); halts on 0 |
 | `src-tl/consensus/verify.tl` | `cwv_bptr_of` | cwv_bptr[k] and cwv_blen[k] are set together from cw_cbuf and cw_clen (cwv_batch_add), a span cw_decode_cert got; halts unless n is cwv_blen[k] |
 | `src-tl/consensus/verify.tl` | `cwv_getrandom` | getrandom(2) into cwv_dg; a halting check keeps it inside |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_g1_flush` | q is a Straus table entry or its negation at EM_NEG, chosen per digit |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_g2_flush` | q is a Straus table entry or its negation at EM_NEG, chosen per digit |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_take` | point and bucket slots decoded from op, halted unless the bucket b < 704 with its 3g slots inside EM_BK's 2112 and xs, ys < BFP_NS2; em_bop holds only ops that passed |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_den` | point slot decoded from an em_bop op, which em_take bounds (bucket < 704 inside EM_BK, xs, ys < BFP_NS2) before storing it |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_apply` | point slots decoded from em_bop ops, which em_take bounds (bucket < 704 inside EM_BK, xs, ys < BFP_NS2) before storing them |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_batch` | products base em_abase is EM_A1 or EM_A2, set by em_pip at run time |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_reduce` | q is a bucket or its projective copy at EM_TP + 10, chosen per bucket state |
 | `src-tl/crypto/bls12381_jit.tl` | `bj_b` | stores one byte at bj_pos in the JIT page bj_code (the BJ_PAGE-byte page bj_init maps); bj_pos is that page's fill counter, @capacity(BJ_PAGE, trusted) |
 | `src-tl/crypto/bls12381_jit.tl` | `bj_prot` | mprotect(2) of bj_code, the BJ_PAGE-byte page bj_init mapped with rt_mmap |
 | `src-tl/crypto/bls12381_jit.tl` | `ct_fp_mul` | dispatches to JIT-generated code through call2 on fe slots |
