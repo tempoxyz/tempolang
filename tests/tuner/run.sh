@@ -9,14 +9,14 @@
 # tempo changed too. Then canaries that must bite: a block with one byte
 # more (P decode), a pre-state balance changed (the G and W roots move), a
 # transaction with its signature cut (T decode).
-# usage: tests/tuner/run.sh <tlc>   (from the repository root; BIN=<built
+# usage: tests/tuner/run.sh <tlc>   (from the repository root; TH_BIN=<built
 # driver> skips the build)
 set -eu
 TLC=$1
 D=tests/tuner/vectors
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
-B=${BIN:-}
+B=${TH_BIN:-}
 if [ -z "$B" ]; then
   B=$OUT/th
   sh scripts/tuner/build.sh "$TLC" "$B" > /dev/null
