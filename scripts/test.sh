@@ -767,6 +767,18 @@ if [ -f tests/bugrev/run.sh ]; then
   fi
 fi
 took bugrev
+# docs/ENFORCES.md (scripts/enforces.sh): what the compiler enforces per bug
+# class is what the tree generates, every bugrev case it names is one run.sh
+# runs, and every reject program it names still stops build0 with its error.
+if [ -f scripts/enforces.sh ] && grp core && want enforces; then
+  if TL0C="$TL0C" sh scripts/enforces.sh > "$T/enforces" 2>&1; then
+    ok "enforces ($(tail -n 1 "$T/enforces" | sed 's/^enforces: ok: //'))"
+  else
+    bad enforces "$(grep FAIL "$T/enforces" | head -n 3 | tr '
+' ' ' | cut -c1-300)"
+  fi
+fi
+took enforces
 # Its shards (the light CI gate, .github/workflows/light-gate.yml, runs
 # several, split by tests/bugrev/weights.txt) are disjoint and together
 # every case, for 2, 3, 4, 6 and the gate's own count of shards; every
