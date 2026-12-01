@@ -39,6 +39,29 @@ var sc_file: [u64; SYM_CAP];
 var sc_new: [u64; SYM_CAP];
 var priv_text: [u8; 8] = "priv";
 
+// Per file: its first line is "// @test_only", scripts/testonly.sh's mark
+// of a file only test builds link (the node builds refuse it), which
+// tl0c/machine.tl's test-only edges read.
+var fs_test: [u8; MAX_FILES1];
+var fs_test_text: [u8; 16] = "// @test_only";
+
+// The lexer is at byte i, the start of the file n_fs: mark it when its
+// first line is "// @test_only".
+@total fn scope_test_only(i: u64) -> u64 {
+    let k = 0;
+    while k < 13 fuel 13 {
+        if lx_get(i + k) != fs_test_text[k] {
+            return 0;
+        }
+        k = k + 1;
+    }
+    let c = lx_get(i + 13);
+    if (c == '\n' || c == '\r') && n_fs < MAX_FILES1 {
+        fs_test[n_fs] = 1;
+    }
+    return 0;
+}
+
 // The lexer saw a file separator: the next token starts a file.
 @total fn scope_file_break() -> u64 {
     if n_fs == MAX_FILES {
