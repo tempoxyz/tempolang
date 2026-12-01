@@ -14,43 +14,48 @@
 
 @deterministic;
 
-@range(140737488355328) var fk_a: u64;        // addr20 (32 bytes)
-@range(140737488355328) var fk_bal: u64;      // 32
-@range(140737488355328) var fk_ch: u64;       // code hash, 32
-@range(140737488355328) var fk_h: u64;        // 32
-@range(140737488355328) var fk_k: u64;        // slot key, 32
-@range(140737488355328) var fk_v: u64;        // slot value, 32
-@range(140737488355328) var fk_code: u64;     // ZR_MAX bytes
+@span(32) @range(140737488355328) var fk_a: u64;        // addr20 (32 bytes)
+@span(32) @range(140737488355328) var fk_bal: u64;      // 32
+@span(32) @range(140737488355328) var fk_ch: u64;       // code hash, 32
+@span(32) @range(140737488355328) var fk_h: u64;        // 32
+@span(32) @range(140737488355328) var fk_k: u64;        // slot key, 32
+@span(32) @range(140737488355328) var fk_v: u64;        // slot value, 32
+@span(ZR_MAX) @range(140737488355328) var fk_code: u64;     // ZR_MAX bytes
 
-fn fk_init() -> u64 {
-    fk_a = rt_alloc(32);
-    fk_bal = rt_alloc(32);
-    fk_ch = rt_alloc(32);
-    fk_h = rt_alloc(32);
-    fk_k = rt_alloc(32);
-    fk_v = rt_alloc(32);
-    fk_code = rt_alloc(ZR_MAX);
+// The scratch cells and the runtime decode buffer, allocated once (their
+// only assignments): by exec_init, and at node start (node/handler.tl
+// hd_static_init, before the run phase). Their users allocate them first.
+@once fn fk_init() -> u64 {
+    if fk_a == 0 {
+        fk_a = rt_alloc(32);
+        fk_bal = rt_alloc(32);
+        fk_ch = rt_alloc(32);
+        fk_h = rt_alloc(32);
+        fk_k = rt_alloc(32);
+        fk_v = rt_alloc(32);
+        fk_code = rt_alloc(ZR_MAX);
+    }
     return 0;
 }
 
 @span(return, 32) fn fk_ap() -> u64 {
-    if fk_a == 0 { rt_fatal(99); return 0; }
+    fk_init();
     return fk_a;
 }
 
 @span(return, 32) fn fk_vp() -> u64 {
-    if fk_v == 0 { rt_fatal(99); return 0; }
+    fk_init();
     return fk_v;
 }
 
 @span(return, ZR_MAX) fn fk_codep() -> u64 {
-    if fk_code == 0 { rt_fatal(99); return 0; }
+    fk_init();
     return fk_code;
 }
 
 // The node/iface.tl state calls: each embedder (tempo_iface_stub.tl,
 // node_adapter.tl, the SPF) brings its own, not checked yet.
-@trusted("node state interface: the embedder's state_account") fn fk_if_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
+fn fk_if_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     return state_account(addr20, bal32, codehash32);
 }
 
@@ -58,11 +63,11 @@ fn fk_init() -> u64 {
     return state_set_code(addr20, code, code_len);
 }
 
-@trusted("node state interface: the embedder's state_set_account") fn fk_if_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
+fn fk_if_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     return state_set_account(addr20, nonce, bal32, codehash32);
 }
 
-@trusted("node state interface: the embedder's state_sstore") fn fk_if_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
+fn fk_if_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     return state_sstore(addr20, slot32, val32);
 }
 
@@ -125,6 +130,7 @@ fn fk_init() -> u64 {
 // code 0xef, nonce and balance kept; with slot = 1 also slot fk_k := fk_v.
 // Returns 1 when it deployed.
 fn fk_deploy(slot: u64) -> u64 {
+    fk_init();
     if fk_if_account(fk_a, fk_bal, fk_ch) != IfRes.Ok {
         return 0;
     }
@@ -246,10 +252,11 @@ fn fk_rt_byte(id: u64, i: u64) -> u64 {
 // install_zone_runtimes for one account: fk_a gets runtime id unless its
 // code hash already matches (storage, nonce and balance kept).
 @pre(id < FK_NRT) fn fk_install(pre: u64, id: u64) -> u64 {
+    fk_init();
     fk_addr(pre, 2, 0);
     let n = zr_len(id);
     let code = fk_runtime(id);
-    let h = fk_rt_hash[id];
+    let h = fk_rt_hbp(id);
     if fk_if_account(fk_a, fk_bal, fk_ch) != IfRes.Ok {
         return 0;
     }

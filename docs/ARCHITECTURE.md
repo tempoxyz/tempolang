@@ -1758,7 +1758,7 @@ Millis`). A session's park table (`parks T;`, docs/TYPESTATE.md,
 "Parking") is typed already, since only the session's transitions store
 into it (122), so it is not counted. tests/units/meter_state.tl pins meter0's rows.
 
-State ratchet: implicit_state <= 725 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines).
+State ratchet: implicit_state <= 724 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines).
 
 #### Memory bounds
 
@@ -2974,7 +2974,7 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4804 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
+Halt ratchet: halts_input <= 4785 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
 
 Raised from 4822 to 4829 when the fresh-mmap leaves left @trusted (their failure test became the plain comparison with the -errno range the registry reads): the 7 halts they always had count now (v2l_shm, v2i_shm, v2wd_shm, ur_map_ring and ur_map_sqes halt when the mmap fails, xo_wof when the mmap or its MADV_WIPEONFORK fails); no halt was added, and each says @halts("reason").
 
@@ -2994,9 +2994,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 629 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 610 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 5471 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 5398 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3705,10 +3705,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/evm.tl` | `ev_pac_hit` | raw loads of ev_pac_ent's bit for word (code - ev_pac) / 8 (< EV_PAC_BYTES / 8, so inside its EV_PAC_ENTB bytes, mapped with ev_pac) and of the length word 16 bytes before code, only for an 8-aligned code inside ev_pac |
 | `src-tl/exec/evm.tl` | `ev_run` | dispatch entry: cf_code - 8 and cf_jd have 8 + (cf_clen + 47) / 8 * 8 bytes each (ev_an_size), cf_stk - EV_SLO has EV_STKB (ev_frame_enter) |
 | `src-tl/exec/evm.tl` | `ev_slot` | stack slot address at cf_sp: ev_run checked the stack height against ev_tab, so cf_sp < 1024 |
-| `src-tl/exec/forks.tl` | `fk_if_account` | node state interface: the embedder's state_account |
 | `src-tl/exec/forks.tl` | `fk_if_set_code` | node state interface: the embedder's state_set_code |
-| `src-tl/exec/forks.tl` | `fk_if_set_account` | node state interface: the embedder's state_set_account |
-| `src-tl/exec/forks.tl` | `fk_if_sstore` | node state interface: the embedder's state_sstore |
 | `src-tl/exec/forks.tl` | `fk_alloc8` | arena_alloc halts when the arena is full; the n + 8 bytes hold the first n |
 | `src-tl/exec/forks.tl` | `fk_rt_bufp` | fk_rt_buf[id] is 0 or fk_alloc8(zr_len(id)) from fk_rt_alloc (its only assignment); halts unless n == zr_len(id) and the buffer is there |
 | `src-tl/exec/forks.tl` | `fk_rt_hbp` | fk_rt_hb[id] is 0 or rt_alloc(32) from fk_rt_alloc (its only assignment); halts on 0 |
@@ -3739,8 +3736,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/pc_modexp.tl` | `pcm_cost` | modexp gas: the caller checked iter <= PCM_HUGE / mc, so mc * iter fits |
 | `src-tl/exec/precompile.tl` | `pc_x_bls_gas` | precompile: pc_bls_gas for any input length, as before (its @pre bounds its cost walk, not its arithmetic) |
 | `src-tl/exec/precompile.tl` | `pc_wld` | w < len / 8, checked: bytes 8w .. 8w + 8 lie inside the len bytes at p; halts otherwise |
-| `src-tl/exec/root.tl` | `er_sr_account` | store/state_root.tl's sr_account: 20- and 32-byte arguments in er_b |
-| `src-tl/exec/root.tl` | `er_sr_slot` | store/state_root.tl's sr_slot: 32-byte key and value in er_b |
 | `src-tl/exec/root.tl` | `er_sr_root` | store/state_root.tl's sr_root: the root into the caller's 32 bytes |
 | `src-tl/exec/state.tl` | `sx_lw` | raw load: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
 | `src-tl/exec/state.tl` | `sx_lw_set` | raw store: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
@@ -3777,27 +3772,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tempo.tl` | `px_u` | parallel-execution record: px_buf maps px_cap bytes (px_begin's @span); halts unless px_pos + 8 <= px_cap |
 | `src-tl/exec/tempo.tl` | `px_ent` | parallel-execution record: px_buf maps px_cap bytes (px_begin's @span) and px_u/px_b keep px_pos <= px_cap; halts unless off + sz <= px_pos <= px_cap |
 | `src-tl/exec/tempo.tl` | `px_b` | parallel-execution record: px_buf maps px_cap bytes (px_begin's @span); halts unless px_pos + m <= px_cap; p maps n bytes (its @span) |
-| `src-tl/exec/tempo.tl` | `tp_empty_hash_at` | raw limb access: its argument is a 32-byte cell |
 | `src-tl/exec/tempo_iface_stub.tl` | `tns_alloc_pad` | arena_alloc(n + 8) maps n + 8 >= n bytes and halts when the arena is full |
 | `src-tl/exec/tempo_iface_stub.tl` | `tns_ag` | tns_a is 0 or the TNS_AB-byte block tns_reset allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo_iface_stub.tl` | `tns_sg` | tns_s is 0 or the TNS_SB-byte block tns_reset allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo_iface_stub.tl` | `tns_ehg` | tns_eh is 0 or the 32-byte block tns_reset allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo_iface_stub.tl` | `tns_dlg` | tns_dl is 0 or the 32-byte block tns_reset allocated (its only assignment); halts on 0 |
-| `src-tl/exec/trace.tl` | `tr_fm` | tr_f is 0 or the TR_FS * TR_MAXF-byte mapping tr_init made (its only assignment); halts on 0 |
-| `src-tl/exec/trace.tl` | `tr_lm` | tr_l is 0 or the TR_LS * TR_MAXL-byte mapping tr_init made (its only assignment); halts on 0 |
-| `src-tl/exec/trace.tl` | `tr_am` | tr_a is 0 or the TR_AS * TR_MAXA-byte mapping tr_init made (its only assignment); halts on 0 |
-| `src-tl/exec/trace.tl` | `tr_sm` | tr_s is 0 or the TR_SS * TR_MAXS-byte mapping tr_init made (its only assignment); halts on 0 |
 | `src-tl/exec/trace.tl` | `tr_ent` | tr_ep(e, 0) is sx_ent(e), the SX_SE-byte entry e < SX_MAXS of the SX_SE * SX_MAXS-byte sx_sto; it halts while sx_sto is 0 and otherwise |
-| `src-tl/exec/trace.tl` | `tr_stm` | tr_st is 0 or the TR_STS * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0 |
-| `src-tl/exec/trace.tl` | `tr_st2m` | tr_st2 is 0 or the TR_STS2 * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0 |
-| `src-tl/exec/trace.tl` | `tr_hm` | tr_heap is 0 or the TR_HEAP-byte mapping tr_init made (its only assignment); halts on 0 |
-| `src-tl/exec/tx.tl` | `tz_authj` | tz_auth is 0 or tz_init's rt_alloc(32 * 6 * TZ_MAXAUTH) (its only assignment), so for j < TZ_MAXAUTH the 192 bytes at tz_auth + 192 * j lie inside; halts on 0 |
-| `src-tl/exec/tx.tl` | `tz_tw` | tz_t is 0 or the 32 * 16-byte block tz_init made (its only assignment); k < 16 checked; halts otherwise |
 | `src-tl/exec/tx.tl` | `tz_tw2` | tz_t is 0 or the 32 * 16-byte block tz_init made (its only assignment); k < 15 checked; halts otherwise |
-| `src-tl/exec/tx.tl` | `tz_abp` | tz_ab is 0 or the 128-byte block tz_init made (its only assignment); halts on 0 |
-| `src-tl/exec/tx.tl` | `tz_datawin` | tz_data is 0 or the TZ_DATACAP-byte block tz_init made (its only assignment); n <= TZ_DATACAP checked; halts otherwise |
-| `src-tl/exec/tx.tl` | `tz_datap` | tz_data is 0 or the TZ_DATACAP-byte block tz_init made (its only assignment); halts on 0 |
-| `src-tl/exec/tx.tl` | `tz_f` | tz_w is 0 or the 32 * TX_N-byte block tz_init made (its only assignment); k < TX_N checked; halts otherwise |
 | `src-tl/exec/word.tl` | `w_sg` | raw load: w_init allocates w_scr with 128 cells |
 | `src-tl/exec/word.tl` | `w_ss` | raw store: w_init allocates w_scr with 128 cells |
 | `src-tl/exec/word.tl` | `w_store4` | passes its 32-byte word cell |
@@ -10939,7 +10920,7 @@ What would discharge each class (the feature, not per-function proofs):
 | ignore | handling each error result instead of the escape |
 | mem, cost_assumed, cost_event, uncontended | mem.tl proving fill counters against their capacity; cost.tl trip counts for the remaining loops; a per-event budget; modes.tl proving the owned slices disjoint |
 
-Assumed annotations ratchet: assumed_annotations <= 1397 annotations taken on faith (scripts/meter.d/assumed.sh through scripts/assumed.sh; it only falls: a change that drops one lowers it, and raising it needs a reason here).
+Assumed annotations ratchet: assumed_annotations <= 1376 annotations taken on faith (scripts/meter.d/assumed.sh through scripts/assumed.sh; it only falls: a change that drops one lowers it, and raising it needs a reason here).
 
 ### Storage scorecard
 

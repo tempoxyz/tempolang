@@ -121,20 +121,20 @@ const TR_SE32 = 160;         // SX_SE - 32
 
 var tr_on: u64;
 var tr_ready: u64;
-@range(140737488355328) var tr_f: u64;
+@span(TR_FB) @range(140737488355328) var tr_f: u64;
 @capacity(TR_MAXF, drop) var tr_nf: u64;
 @range(262144) var tr_cur: u64;             // open frame + 1
-@range(140737488355328) var tr_heap: u64;
+@span(TR_HEAP) @range(140737488355328) var tr_heap: u64;
 var tr_hp: u64;
-@range(140737488355328) var tr_l: u64;
+@span(TR_LB) @range(140737488355328) var tr_l: u64;
 @capacity(TR_MAXL, drop) var tr_nl: u64;
 var tr_over: u64;            // a table filled up: the trace is incomplete
 var tr_fdrop: u64;           // a frame was dropped: the frame table was full (trf_result answers an error)
 @capacity(TR_MAXF, drop) var tr_skip: u64;   // frames opened past the full table, still open: hooks record nothing
 var tr_tw: u64;              // scratch
-@range(140737488355328) var tr_a: u64;               // account records
+@span(TR_AB) @range(140737488355328) var tr_a: u64;               // account records
 @range(65536) var tr_na: u64;
-@range(140737488355328) var tr_s: u64;               // slot records
+@span(TR_SB) @range(140737488355328) var tr_s: u64;               // slot records
 @range(524288) var tr_ns: u64;
 var tr_post: u64;            // tr_state_post ran
 var tr_logk: u64;            // logs seen this transaction
@@ -149,45 +149,45 @@ fn tr_init() -> u64 {
         return 0;
     }
     tr_ready = 1;
-    let f = tr_mmap(TR_FS * TR_MAXF);
-    let h = tr_mmap(TR_HEAP);
-    let l = tr_mmap(TR_LS * TR_MAXL);
-    let a = tr_mmap(TR_AS * TR_MAXA);
-    let s = tr_mmap(TR_SS * TR_MAXS);
+    tr_map();
     tr_tw = tr_mmap(4096);
-    if f >= TR_TOP { rt_fatal(99); return 0; }
-    if h >= TR_TOP { rt_fatal(99); return 0; }
-    if l >= TR_TOP { rt_fatal(99); return 0; }
-    if a >= TR_TOP { rt_fatal(99); return 0; }
-    if s >= TR_TOP { rt_fatal(99); return 0; }
-    tr_f = f;
-    tr_heap = h;
-    tr_l = l;
-    tr_a = a;
-    tr_s = s;
     return 0;
 }
 
-@trusted("tr_f is 0 or the TR_FS * TR_MAXF-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_FB) fn tr_fm() -> u64 {
-    if tr_f == 0 { rt_fatal(99); return 0; }
+// The frame, heap, log, account and slot tables, mapped once (their only
+// assignments): at node start (node/handler.tl hd_static_init, before the
+// run phase) or by the first tr_init. Every accessor below maps them first.
+@once fn tr_map() -> u64 {
+    if tr_f == 0 {
+        tr_f = rt_mmap(TR_FS * TR_MAXF);
+        tr_heap = rt_mmap(TR_HEAP);
+        tr_l = rt_mmap(TR_LS * TR_MAXL);
+        tr_a = rt_mmap(TR_AS * TR_MAXA);
+        tr_s = rt_mmap(TR_SS * TR_MAXS);
+    }
+    return 0;
+}
+
+@span(return, TR_FB) fn tr_fm() -> u64 {
+    tr_map();
     return tr_f;
 }
 
-@trusted("tr_l is 0 or the TR_LS * TR_MAXL-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_LB) fn tr_lm() -> u64 {
-    if tr_l == 0 { rt_fatal(99); return 0; }
+@span(return, TR_LB) fn tr_lm() -> u64 {
+    tr_map();
     return tr_l;
 }
 
-@trusted("tr_a is 0 or the TR_AS * TR_MAXA-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_AB) fn tr_am() -> u64 {
-    if tr_a == 0 { rt_fatal(99); return 0; }
+@span(return, TR_AB) fn tr_am() -> u64 {
+    tr_map();
     return tr_a;
 }
 
 const TR_SEW = 24;   // SX_SE / 8: a storage entry in words
 const TR_SEB = 192;        // TR_SEW * 8: bytes
 
-@trusted("tr_s is 0 or the TR_SS * TR_MAXS-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_SB) fn tr_sm() -> u64 {
-    if tr_s == 0 { rt_fatal(99); return 0; }
+@span(return, TR_SB) fn tr_sm() -> u64 {
+    tr_map();
     return tr_s;
 }
 
@@ -663,9 +663,8 @@ const TRSF_SLOAD = 2;        // a storage change: SLOAD (cold)
 const TRSF_SSTORE = 4;
 const TRSF_PEND = 8;         // a cold SLOAD's value still to read
 
-@range(140737488355328) var tr_st: u64;              // step records
-@range(140737488355328) var tr_st2: u64;
-var tr_st_ready: u64;
+@span(TR_STB) @range(140737488355328) var tr_st: u64;              // step records
+@span(TR_ST2B) @range(140737488355328) var tr_st2: u64;
 @capacity(TR_MAXST, drop) var tr_nst: u64;
 var tr_st_stack: u64;        // options: record the stack, memory, return data
 var tr_st_mem: u64;
@@ -673,16 +672,18 @@ var tr_st_rd: u64;
 var tr_st_vm: u64;           // record vmTrace effects (pushes, memory written, gas after)
 var tr_pend: [u64; 1026];    // per frame depth: its open step + 1
 
-@once fn tr_steps_init() -> u64 {
-    if tr_st_ready == 0 {
-        tr_st_ready = 1;
-        let a = tr_mmap(TR_STS * TR_MAXST);
-        let b = tr_mmap(TR_STS2 * TR_MAXST);
-        if a >= TR_TOP { rt_fatal(99); return 0; }
-        if b >= TR_TOP { rt_fatal(99); return 0; }
-        tr_st = a;
-        tr_st2 = b;
+// The step tables, mapped once (their only assignments): at node start
+// (node/handler.tl hd_static_init) or by the first tr_steps_init.
+@once fn tr_steps_map() -> u64 {
+    if tr_st == 0 {
+        tr_st = rt_mmap(TR_STS * TR_MAXST);
+        tr_st2 = rt_mmap(TR_STS2 * TR_MAXST);
     }
+    return 0;
+}
+
+fn tr_steps_init() -> u64 {
+    tr_steps_map();
     tr_nst = 0;
     let i = 0;
     while i < 1026 fuel 1026 {
@@ -692,17 +693,20 @@ var tr_pend: [u64; 1026];    // per frame depth: its open step + 1
     return 0;
 }
 
-@trusted("tr_st is 0 or the TR_STS * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0") @span(return, TR_STB) fn tr_stm() -> u64 {
-    if tr_st == 0 { rt_fatal(99); return 0; }
+@span(return, TR_STB) fn tr_stm() -> u64 {
+    tr_steps_map();
     return tr_st;
 }
 
-@trusted("tr_st2 is 0 or the TR_STS2 * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0") @span(return, TR_ST2B) fn tr_st2m() -> u64 {
-    if tr_st2 == 0 { rt_fatal(99); return 0; }
+@span(return, TR_ST2B) fn tr_st2m() -> u64 {
+    tr_steps_map();
     return tr_st2;
 }
 
-@trusted("tr_heap is 0 or the TR_HEAP-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_HEAP) fn tr_hm() -> u64 { if tr_heap == 0 { rt_fatal(99); return 0; } return tr_heap; }
+@span(return, TR_HEAP) fn tr_hm() -> u64 {
+    tr_map();
+    return tr_heap;
+}
 
 // Step i's records (node/rpc_trace*.tl read them).
 @halts("unreviewed") fn tr_sr(i: u64) -> u64 {

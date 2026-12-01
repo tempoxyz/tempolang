@@ -1950,10 +1950,11 @@ fn pax_apply1(lb: u64, off: Off) -> u64 {
         let ea = pax_lg_ent(lb + off, 120);
         let nonce = span_ld64(ea, 15, 5);
         state_hint_set(span_ld64(ea, 15, 14));
-        fk_if_set_account(e + 16, nonce, e + 48, e + 80);
+        fk_if_set_account(ea + 16, nonce, ea + 48, ea + 80);
     } else if k == 2 {
-        state_hint_set(span_ld64(pax_lg_ent(lb + off, 112), 14, 13));
-        fk_if_sstore(e + 16, e + 40, e + 72);
+        let es = pax_lg_ent(lb + off, 112);
+        state_hint_set(span_ld64(es, 14, 13));
+        fk_if_sstore(es + 16, es + 40, es + 72);
     } else if k == 3 {
         let ec = pax_lg_ent(lb + off, 48);
         let cn = span_ld64(ec, 6, 5);

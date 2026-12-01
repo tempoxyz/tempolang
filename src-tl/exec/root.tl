@@ -37,14 +37,14 @@ fn er_init() -> u64 {
             w_to_be(b, 0, acct_addr(i));
             w_to_be(b, 32, acct_balance(i));
             keccak256(acct_code(i), acct_code_len(i), wadd(b, 64));
-            er_sr_account(wadd(b, 12), acct_nonce(i), wadd(b, 32), wadd(b, 64));
+            er_sr_account(b + 12, acct_nonce(i), b + 32, b + 64);
             let e = 0;
             while e < en fuel SX_MAXS {
                 let a = sx_ent(e);
                 if sx_ef(e, 0) == i && w_is_zero(a + 40) == 0 {
                     w_to_be(b, 96, a + 8);
                     w_to_be(b, 128, a + 40);
-                    er_sr_slot(wadd(b, 96), wadd(b, 128));
+                    er_sr_slot(b + 96, b + 128);
                 }
                 e = e + 1;
             }
@@ -65,11 +65,11 @@ fn er_init() -> u64 {
     return sr_begin();
 }
 
-@trusted("store/state_root.tl's sr_account: 20- and 32-byte arguments in er_b") fn er_sr_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn er_sr_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     return sr_account(addr20, nonce, bal32, codehash32);
 }
 
-@trusted("store/state_root.tl's sr_slot: 32-byte key and value in er_b") fn er_sr_slot(slot32: u64, val32: u64) -> u64 {
+@span(slot32, 32, val32, 32) fn er_sr_slot(slot32: u64, val32: u64) -> u64 {
     return sr_slot(slot32, val32);
 }
 

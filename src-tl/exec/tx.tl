@@ -12,21 +12,25 @@ const TZ_MAXKEYS = 65536;
 const TZ_M32 = 4294967295;
 const TZ_MAXAUTH = 16384;  // Tempo's 30M tx cap / 25000 per tuple = 1200; Ethereum forks without a cap up to 409M gas
 
+const TZ_AUTHB = 3145728;   // 32 * 6 * TZ_MAXAUTH: tz_auth bytes
+const TZ_ALB = 2097152;     // 32 * TZ_MAXAL (= 32 * TZ_MAXKEYS): tz_al, tz_keys bytes
+const TZ_WB = 416;          // 32 * TX_N: tz_w bytes
+
 var tz_inited: u64;
-@range(140737488355328) var tz_w: u64;          // TX_N words
-@range(140737488355328) var tz_data: u64;
+@span(TZ_WB) @range(140737488355328) var tz_w: u64;          // TX_N words
+@span(TZ_DATACAP) @range(140737488355328) var tz_data: u64;
 @range(16777216) var tz_dlen: u64;       // at most TZ_DATACAP
-@range(140737488355328) var tz_al: u64;         // access list address words
+@span(TZ_ALB) @range(140737488355328) var tz_al: u64;         // access list address words
 @range(65536) var tz_nal: u64;          // at most TZ_MAXAL
-@range(140737488355328) var tz_keys: u64;       // key words
+@span(TZ_ALB) @range(140737488355328) var tz_keys: u64;       // key words
 @range(65536) var tz_keyj: [u64; TZ_MAXKEYS];   // access list indexes, below TZ_MAXAL
 @range(65536) var tz_nkeys: u64;        // at most TZ_MAXKEYS
 var tz_fork: u64;
-@range(140737488355328) var tz_t: u64;          // scratch words
+@span(512) @range(140737488355328) var tz_t: u64;          // scratch words
 var tz_tempo: Fork;     // Fork.None for Ethereum
-@range(140737488355328) var tz_auth: u64;       // EIP-7702 authorizations: 6 words each (chain, address, nonce, y, r, s)
+@span(TZ_AUTHB) @range(140737488355328) var tz_auth: u64;       // EIP-7702 authorizations: 6 words each (chain, address, nonce, y, r, s)
 @range(16384) var tz_nauth: u64;        // at most TZ_MAXAUTH
-@range(140737488355328) var tz_ab: u64;         // 128 bytes: authorization signing message
+@span(128) @range(140737488355328) var tz_ab: u64;         // 128 bytes: authorization signing message
 var tz_gas_used: Gas;   // of the last applied transaction
 var tz_status: u64;     // frame status of the last applied transaction
 var tz_refund: Gas;     // gas refund applied to the last transaction (after the cap)
@@ -38,12 +42,28 @@ var tz_rpc: u64;
 // every check before the apply passed, without running the transaction.
 var tz_vonly: u64;
 
-const TZ_TOP = 140737488355328;   // 2^47: every arena block lies below it
 
 // Authorization j's six words (chain, address, nonce, y, r, s).
-@trusted("tz_auth is 0 or tz_init's rt_alloc(32 * 6 * TZ_MAXAUTH) (its only assignment), so for j < TZ_MAXAUTH the 192 bytes at tz_auth + 192 * j lie inside; halts on 0") @pre(j < TZ_MAXAUTH) @span(return, 192) fn tz_authj(j: u64) -> u64 {
-    if tz_auth == 0 { rt_fatal(99); return 0; }
+@pre(j < TZ_MAXAUTH) @span(return, 192) fn tz_authj(j: u64) -> u64 {
+    tz_map();
     return tz_auth + 192 * j;
+}
+
+// The transaction's buffers, allocated once in this order (their only
+// assignments): by tz_init, and at node start (node/handler.tl
+// hd_static_init, before the run phase). tz_abp and tz_datap allocate them
+// first.
+@once fn tz_map() -> u64 {
+    if tz_w == 0 {
+        tz_w = rt_alloc(32 * TX_N);
+        tz_data = rt_alloc(TZ_DATACAP);
+        tz_al = rt_alloc(32 * TZ_MAXAL);
+        tz_keys = rt_alloc(32 * TZ_MAXKEYS);
+        tz_t = rt_alloc(32 * 16);
+        tz_auth = rt_alloc(32 * 6 * TZ_MAXAUTH);
+        tz_ab = rt_alloc(128);
+    }
+    return 0;
 }
 
 fn tz_init() -> u64 {
@@ -53,33 +73,13 @@ fn tz_init() -> u64 {
     tz_inited = 1;
     sx_init();
     ev_init();
-    let w = rt_alloc(32 * TX_N);
-    let d = rt_alloc(TZ_DATACAP);
-    let al = rt_alloc(32 * TZ_MAXAL);
-    let ks = rt_alloc(32 * TZ_MAXKEYS);
-    let t = rt_alloc(32 * 16);
-    let au = rt_alloc(32 * 6 * TZ_MAXAUTH);
-    let ab = rt_alloc(128);
-    if w >= TZ_TOP { rt_fatal(99); return 0; }
-    if d >= TZ_TOP { rt_fatal(99); return 0; }
-    if al >= TZ_TOP { rt_fatal(99); return 0; }
-    if ks >= TZ_TOP { rt_fatal(99); return 0; }
-    if t >= TZ_TOP { rt_fatal(99); return 0; }
-    if au >= TZ_TOP { rt_fatal(99); return 0; }
-    if ab >= TZ_TOP { rt_fatal(99); return 0; }
-    tz_w = w;
-    tz_data = d;
-    tz_al = al;
-    tz_keys = ks;
-    tz_t = t;
-    tz_auth = au;
-    tz_ab = ab;
+    tz_map();
     w_set64(ev_env + 32 * ENV_CHAINID, 1);
     return 0;
 }
 
-@trusted("tz_t is 0 or the 32 * 16-byte block tz_init made (its only assignment); k < 16 checked; halts otherwise") @span(return, 32) @pre(k < 16) fn tz_tw(k: u64) -> u64 {
-    if tz_t == 0 || k >= 16 { rt_fatal(99); return 0; }
+@span(return, 32) @pre(k < 16) fn tz_tw(k: u64) -> u64 {
+    tz_map();
     return tz_t + 32 * k;
 }
 
@@ -89,18 +89,19 @@ fn tz_init() -> u64 {
     return tz_t + 32 * k;
 }
 
-@trusted("tz_ab is 0 or the 128-byte block tz_init made (its only assignment); halts on 0") @span(return, 128) fn tz_abp() -> u64 {
-    if tz_ab == 0 { rt_fatal(99); return 0; }
+@span(return, 128) fn tz_abp() -> u64 {
+    tz_map();
     return tz_ab;
 }
 
-@trusted("tz_data is 0 or the TZ_DATACAP-byte block tz_init made (its only assignment); n <= TZ_DATACAP checked; halts otherwise") @span(return, n) fn tz_datawin(n: u64) -> u64 {
-    if n > TZ_DATACAP || tz_data == 0 { rt_fatal(99); return 0; }
+@span(return, n) fn tz_datawin(n: u64) -> u64 {
+    if n > TZ_DATACAP { rt_fatal(99); return 0; }
+    tz_map();
     return tz_data;
 }
 
-@trusted("tz_data is 0 or the TZ_DATACAP-byte block tz_init made (its only assignment); halts on 0") @span(return, TZ_DATACAP) fn tz_datap() -> u64 {
-    if tz_data == 0 { rt_fatal(99); return 0; }
+@span(return, TZ_DATACAP) fn tz_datap() -> u64 {
+    tz_map();
     return tz_data;
 }
 
@@ -379,8 +380,8 @@ fn tz_next_excess_blob_gas(fork: u64, excess: u64, used: u64, basefee: u64) -> G
     return s - target;
 }
 
-@trusted("tz_w is 0 or the 32 * TX_N-byte block tz_init made (its only assignment); k < TX_N checked; halts otherwise") @span(return, 32) @pre(k < TX_N) fn tz_f(k: u64) -> u64 {
-    if tz_w == 0 || k >= TX_N { rt_fatal(99); return 0; }
+@span(return, 32) @pre(k < TX_N) fn tz_f(k: u64) -> u64 {
+    tz_map();
     return tz_w + 32 * k;
 }
 
