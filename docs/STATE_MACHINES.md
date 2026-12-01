@@ -1557,7 +1557,7 @@ All line numbers are at main 3c2d60a0. Two layers pick xe's state machines: the 
 | 1 | 1 / 0 | the kernel runs runs of admitted payments inside imp_execute1's plain build branch (xe_block_begin sets xe_blk=1 past the fork, zone and number checks at xe_nb.tl:446-470, then xe_run_tx at :1669 and xe_owns at :1751, the only mode == 1 test). Offline builder M1 mode (scripts/engine/xe_m1_bench.sh:35) |
 | 2 | 2 / 0 | shadow: every admitted tx runs alone on the kernel, then exec_tx runs it and the two are compared. The first difference exits 70 (xe_shadow.tl:1-12, xe_sh_pre :60, xe_after xe_nb.tl:1761). A check, never a measurement |
 | 3 | 3 / 0 | x3: the pipeline's leading hot segment runs on the kernel in x3_hot (xe_x3.tl:2143, called xe_pipe.tl:830) before the block's import, and xe_hot_put (xe_x3.tl:2913) puts it into the state first (xe_nb.tl:439-443). The general segment runs generic, then x3_after. TL_XE_VERIFY and TL_XE3_* apply |
-| 4 | 3 / 1 | x3 plus the forked sealer Z: x4_start (xe_x4.tl:221, from :327 at the first hot segment) forks Z, which builds the hot and general receipts, receipts root and bloom (and the tx root with TL_XE4_TXR=1). L posts HOT/FIN (x4_leave xe_nb.tl:1659, x3 hooks xe_x3.tl:2500, :2965, :3131-3133). The ring and seen table are exact in the arenas (x4_ring_load xe_x3.tl:2313-2314) |
+| 4 | 3 / 1 | x3 plus the forked sealer Z: x4_start (xe_x4.tl:222; at startup from x4_warm, drivers/sx_validator.tl main after node_start, else at the first hot segment from x4_hot) forks Z, which builds the hot and general receipts, receipts root and bloom (and the tx root with TL_XE4_TXR=1). L posts HOT/FIN (x4_leave xe_nb.tl:1659, x3 hooks xe_x3.tl:2500, :2965, :3131-3133). The ring and seen table are exact in the arenas (x4_ring_load xe_x3.tl:2313-2314) |
 | >= 5 | 5+ / 0 | **not rejected**. xe_init treats it as "on": it drops TL_PAR's default and indexes accounts. xe_block_begin takes mode 1's path (only xe_owns tests == 1), while readers 3 and 4 treat it as x3-class (TL_PAR default 0, TL_XE_FULL default 2), and xe_summary prints xe=5. By reading, not run |
 
 - Owner: each process resolves its own copy. L (consensus process) resolves it at its first imp_execute or verify. Z (TL_XE=4) is forked by L after xe_init and x3_init ran, so it inherits xe_mode=3, xe_x4=1 and the x3/x4 knobs. Front workers and admission's own process are forked in xin_start (xe_in.tl:458), before L's first block, so they hold xe_ready=0. They never call xe_init (no TL_XE read appears in xe_in.tl, xe_adm.tl or rpc_fw.tl), so the mode does not reach them. The v0 feed's sharing (reader 2) is decided before every fork.
@@ -1576,7 +1576,7 @@ All line numbers are at main 3c2d60a0. Two layers pick xe's state machines: the 
                       |-- 1 ---> [Kernel]
                       |-- 2 ---> [Shadow]
                       |-- 3 ---> [X3]
-                      |-- 4 ---> [X3, xe_x4=1] --first hot segment--> x4_start: fork Z
+                      |-- 4 ---> [X3, xe_x4=1] --startup (x4_warm)--> x4_start: fork Z
                       '-- >=5 -> [undeclared: mode-1 path, x3-class defaults]
    (terminal: never left; xe_ready=1)
 ```

@@ -3444,6 +3444,10 @@ fn main() -> u64 {
         }
     }
     vd_node_start(gen);
+    // TL_XE=4's sealer Z forked now, after the node's other workers and
+    // before the run phase, not at the first hot segment (src-tl/xe/xe_x4.tl
+    // x4_warm; a no-op otherwise)
+    x4_warm();
     let now = sk_now_ms();
     if vd_epath != 0 && ep_load(vd_epath) == 1 && ep_s_epoch > 0 && ep_s_outn <= VD_OCAP {
         let son = ep_s_outn;
