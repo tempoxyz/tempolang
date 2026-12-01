@@ -17,7 +17,11 @@
 # without banks. Then the canary
 # (v2_canary 7: each load keeps one changed slot-index chunk as it was)
 # must be caught: a digest differs (reader exit 1) with TL_V2_RDCH=1, the
-# page comparison counts it (exit 5) with 2.
+# page comparison counts it (exit 5) with 2. Every passing arm's node also
+# adopts from the merger's delta (dx=) and never falls back (dxbad=0): a
+# reader forked from the node, or copying a bank it published, keeps the
+# node's chunk buffers, which the delta adoption must leave equal to their
+# pages byte for byte (store/v2_merge.tl v2m_dx_ix).
 # Prints "v2_rdch <arm>: <the reader's line>" per run.
 # Usage: sh tests/store/v2_rdch.sh [SEEDS] [SLOTS]
 set -u
@@ -41,8 +45,11 @@ arm() {
     NODE=$(echo "$out" | grep '^v2_rdch adopts=' | tail -n 1)
     echo "v2_rdch $1 seed $3: ${OUT:-$(echo "$out" | tail -n 2 | tr '\n' ' ')} [$NODE]"
 }
-ok() { # the run passed: the node's line says reader=0 fail=0
-    case "$NODE" in *" reader=0 fail=0") [ $RC -eq 0 ] && return 0 ;; esac
+ok() { # the run passed: the node's line says reader=0 fail=0, and its
+    # adoptions took the merger's delta (dx above 0) with none falling back
+    # to the whole read (dxbad=0: with TL_V2_RDCH on the node seals the
+    # chunks the delta rewrote and checks each checksum against the child's)
+    case "$NODE" in *" reader=0 fail=0") [ $RC -eq 0 ] && [ "$(val "$NODE" dx)" -gt 0 ] && [ "$(val "$NODE" dxbad)" = 0 ] && return 0 ;; esac
     echo "v2_rdch FAIL $1 (rc=$RC): $NODE"; fail=1; return 1
 }
 s=1

@@ -1557,6 +1557,21 @@ fn v2m_dx_ix(nfa: u64, nfs: u64) -> u64 {
                 pf_w8(pg, 4096, 1, x2);
                 pf_w16(pg, 4096, 2, n);
                 pf_w16(pg, 4096, 4, PF_HDR + n * V2X_IE);
+                if v2rc_on() == 1 {
+                    // TL_V2_RDCH: a reader keeps this buffer (forked from
+                    // the node, or copied from a bank it publishes) for
+                    // the page the record names, so it must be that page
+                    // byte for byte: sealed as the child sealed it
+                    // (store/v2.tl v2_pnew: the generation the adopted
+                    // superblock names), its checksum the record's, else
+                    // the whole read (counted in v2m_stat 21)
+                    pf_w32(pg, 4096, 8, wadd(v2m_gfork, 1) & 0xFFFFFFFF);
+                    let cs2 = pf_csum(pg, 4096);
+                    pf_w32(pg, 4096, 12, cs2);
+                    if cs2 != (w2 >> 32) {
+                        return 2;
+                    }
+                }
                 v2x_set_written(x2, ci, w2 & 0xFFFFFFFF, w2 >> 32);
                 k = k + 1;
                 v2m_rpl = wadd(v2m_rpl, 1);
