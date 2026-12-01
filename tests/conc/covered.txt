@@ -52,3 +52,6 @@ xe/xe_topo.tl:xn_post
 xe/xe_topo.tl:xn_stop
 xe/xe_topo.tl:xn_supervise
 xe/xe_topo.tl:xn_wait1
+xe/xe_x4.tl:x4_post
+xe/xe_x4.tl:x4_wait
+xe/xe_x4.tl:x4_zmain
