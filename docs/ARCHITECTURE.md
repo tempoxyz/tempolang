@@ -11209,7 +11209,7 @@ validated function; lean/Tl0/X86Word.lean proves it for word.tl's
 w_store4_s. Still trusted there: the Lean kernel, tl0's Lean semantics, the
 x86 model and decoder, and the processor; not tl0tv, tl0c or the seed.
 
-Claims proved ratchet: claims_proved >= 7 rows (scripts/meter.d/claims.sh through scripts/claims.sh --meter: proved rows whose source still has the row's sha256; it only rises)
+Claims proved ratchet: claims_proved >= 9 rows (scripts/meter.d/claims.sh through scripts/claims.sh --meter: proved rows whose source still has the row's sha256; it only rises)
 
 Claims validated ratchet: claims_validated >= 43 functions (word.tl's functions tl0tv validated whose definition and callees are unchanged since, docs/claims/tl0tv.tsv; 43 of 81 at the first count, on a loaded Hand with a 60 s limit; it only rises)
 
