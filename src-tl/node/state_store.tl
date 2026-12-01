@@ -23,16 +23,16 @@
 
 @deterministic;
 
-const SV_MAXA = 1048576;
-const SV_MAXS = 4194304;
-const SV_MAXJ = 4194304;
+const SV_MAXA = 1048576 - TL_WASM_TF * (1048576 - 16384);
+const SV_MAXS = 4194304 - TL_WASM_TF * (4194304 - 16384);
+const SV_MAXJ = 4194304 - TL_WASM_TF * (4194304 - 16384);
 const SV_NONE = 18446744073709551615;
 const SV_HALT = 93;           // an index past its table, or a leaf field longer than its word
-const SV_ADDRB = 20971520;    // SV_MAXA x 20
-const SV_W32B = 33554432;     // SV_MAXA x 32
-const SS_W32B = 134217728;    // SV_MAXS x 32
-const SJ_W32B = 134217728;    // SV_MAXJ x 32
-const WS_POSTB = 8388608;     // SV_MAXA x 8
+const SV_ADDRB = 20971520 - TL_WASM_TF * (20971520 - 327680);    // SV_MAXA x 20
+const SV_W32B = 33554432 - TL_WASM_TF * (33554432 - 524288);     // SV_MAXA x 32
+const SS_W32B = 134217728 - TL_WASM_TF * (134217728 - 524288);    // SV_MAXS x 32
+const SJ_W32B = 134217728 - TL_WASM_TF * (134217728 - 524288);    // SV_MAXJ x 32
+const WS_POSTB = 8388608 - TL_WASM_TF * (8388608 - 131072);     // SV_MAXA x 8
 enum SvJournal {
     Acct = 1, // account fields changed: old values saved
     NewAcct,  // account appended
@@ -66,7 +66,8 @@ var ss_val: u64;       // 32 per slot
 // in the slots it touches. Chains run newest first (each link to an older
 // slot), so dropping the newest slots (state_revert, prestate_reset) pops
 // them off their bucket heads.
-const SS_HN = 1048576;        // buckets (a power of two: ss_bucket keeps 20 bits)
+const SS_HN = 1048576 - TL_WASM_TF * (1048576 - 16384);        // buckets (a power of two: ss_bucket keeps 64 - SS_SH bits)
+const SS_SH = 44 + TL_WASM_TF * 6;  // 20 bits (14 in a wasm-tf core)
 var ss_head: [u64; SS_HN];    // bucket: its newest slot + 1 (0: empty)
 var ss_next: [u64; SV_MAXS];  // slot: the next older slot of its bucket + 1 (0: end)
 @capacity(SV_MAXJ, drop) var sj_n: u64;
@@ -291,7 +292,7 @@ fn sv_live(i: u64) -> u64 {
 
 @total @span(key32, 32) fn ss_bucket(acct: u64, key32: u64) -> u64 {
     let x = load64(key32) ^ load64(key32 + 8) ^ load64(key32 + 16) ^ load64(key32 + 24);
-    return wmul(wadd(x, wmul(acct, 0x9E3779B97F4A7C15)), 0x9E3779B97F4A7C15) >> 44;
+    return wmul(wadd(x, wmul(acct, 0x9E3779B97F4A7C15)), 0x9E3779B97F4A7C15) >> SS_SH;
 }
 
 // The bucket of (acct, key32), below SS_HN.

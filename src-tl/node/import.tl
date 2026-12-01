@@ -154,7 +154,8 @@ var imp_sys: u64;        // 1 byte per tx: 1 for a Tempo system tx
 var imp_zero20: u64;     // 32 zero bytes
 var imp_ehash: CodeHash;      // 32: keccak("")
 var imp_bal: u64;        // 32 scratch
-const IMP_MAX_TX = 65536;
+// 16,384 in a wasm-tf core: its blocks are at most RAW_CAP (1 MiB) raw
+const IMP_MAX_TX = 65536 - TL_WASM_TF * (65536 - 16384);
 // Steps a constant-time stage of the block pipeline may take (a header
 // field, a lane's gas bookkeeping, a clock read): the @bound of what
 // imp_execute1 calls once per block or per transaction outside execution,
@@ -813,8 +814,8 @@ fn imp_check(blk: u64) -> u64 {
 // its length, so the bits are always its hash's. Token addresses, event
 // signatures and the accounts a block pays repeat, so most items skip
 // keccak.
-const IMP_BM_N = 262144;
-const IMP_BM_BYTES = 10485760;  // 40 * IMP_BM_N
+const IMP_BM_N = 262144 - TL_WASM_TF * (262144 - 16384);
+const IMP_BM_BYTES = 10485760 - TL_WASM_TF * (10485760 - 655360);  // 40 * IMP_BM_N
 var imp_bm: u64;
 var imp_bh: [u8; 32];           // imp_bloom_add's keccak
 // 1: imp_bloom_add hashes without the imp_bm cache. Set by a forked
@@ -1184,7 +1185,7 @@ fn imp_rq_put(typ: u64, cum: u64) -> u64 {
 // the receipt's RLP log list appended to imp_kept_logs. imp_kept_num is
 // the executing block's number + 1, imp_kept_n its txs kept so far;
 // imp_kept_over: the log lists outgrew IMP_KEPT_CAP (none kept).
-const IMP_KEPT_CAP = 67108864;
+const IMP_KEPT_CAP = 67108864 - TL_WASM_TF * (67108864 - 1048576);
 var imp_keep: u64;
 var imp_kept: u64;
 var imp_kept_logs: u64;
@@ -1197,7 +1198,7 @@ var imp_kept_num: BlockNum;
 // before): made on first use, at startup by node/val_glue.tl nd_warm (and
 // node/rpc.tl rpc_init where that runs first), untouched until a receipt
 // is kept. Whether receipts are kept is imp_keep, not these pointers.
-const IMP_KEPT_REC = 2097152;   // IMP_MAX_TX * 32
+const IMP_KEPT_REC = IMP_MAX_TX * 32;
 @total fn imp_kept_map() -> u64 {
     if imp_kept == 0 {
         imp_kept = nd_mmap(IMP_KEPT_REC);
@@ -2126,7 +2127,8 @@ const PX_LATE_NAPS = 64;          // persistent workers: naps on one record with
 const PX_LATE_CAP = 2048;         // ... or that many naps on it whatever the beats (~1 s)
 const PX_BEAT_OFF = 1024;         // worker w's progress count at imp_px_slots() + PX_BEAT_OFF + 8 w (imp_px_beat)
 const PX_DONE_OFF = 512;          // node/vpx.tl done words at imp_px_slots() + PX_DONE_OFF + 8 w (past imp_px_nap's wake word at 16 * PX_MAXW)
-const PX_HTN = 131072;      // sender table slots (twice IMP_MAX_TX)
+const PX_HTN = 2 * IMP_MAX_TX;      // sender table slots
+const PX_HTSH = 47 + TL_WASM_TF * 2;  // 64 - log2(PX_HTN)
 var imp_px_w: u64;          // workers (0: off)
 var imp_px_min: u64;
 var imp_px_mem: u64;        // shared mapping: headers, then a region per worker
@@ -2255,9 +2257,9 @@ session FxChild {
 // slots and done words (imp_px_slots, 4096 bytes). Mapped at its largest
 // whatever TL_PAR's count, so its size is a constant (a span global) and
 // the getters below prove every access.
-const PX_HREG = 4718592;          // PX_HDR * IMP_MAX_TX
-const PX_SLOT0 = 4299685888;      // PX_HREG + PX_MAXW * PX_WREG
-const PX_MEMSZ = 4299689984;      // PX_SLOT0 + 4096
+const PX_HREG = PX_HDR * IMP_MAX_TX;
+const PX_SLOT0 = PX_HREG + PX_MAXW * PX_WREG;
+const PX_MEMSZ = PX_SLOT0 + 4096;
 @halts("unreviewed") @span(return, PX_MEMSZ) fn ipx_mem() -> u64 {
     if imp_px_mem == 0 { exit(95); }
     return imp_px_mem;
@@ -2292,11 +2294,11 @@ const PX_MEMSZ = 4299689984;      // PX_SLOT0 + 4096
 // copy): imp_px_ht PX_HTN words; imp_px_hc PX_HTN words of lane counts,
 // then per tx its lane tag (a word), the lane slots used (a word each)
 // and its committer mark (a byte).
-const PX_HTSZ = 1048576;          // 8 * PX_HTN
-const PX_HCSZ = 2162688;          // 8 * PX_HTN + 17 * IMP_MAX_TX
-const PX_TG0 = 1048576;           // 8 * PX_HTN
-const PX_HU0 = 1572864;           // PX_TG0 + 8 * IMP_MAX_TX
-const PX_HK0 = 2097152;           // PX_HU0 + 8 * IMP_MAX_TX
+const PX_HTSZ = 8 * PX_HTN;
+const PX_HCSZ = 8 * PX_HTN + 17 * IMP_MAX_TX;
+const PX_TG0 = 8 * PX_HTN;
+const PX_HU0 = PX_TG0 + 8 * IMP_MAX_TX;
+const PX_HK0 = PX_HU0 + 8 * IMP_MAX_TX;
 @halts("unreviewed") @span(return, PX_HTSZ) fn ipx_htm() -> u64 {
     if imp_px_ht == 0 { exit(95); }
     return imp_px_ht;
@@ -2388,7 +2390,7 @@ const PX_HK0 = 2097152;           // PX_HU0 + 8 * IMP_MAX_TX
     store8(m + k, v & 255);
     return 0;
 }
-const PX_W8SZ = 524288;           // 8 * IMP_MAX_TX
+const PX_W8SZ = 8 * IMP_MAX_TX;
 @halts("unreviewed") @span(return, PX_W8SZ) fn ipx_gidm() -> u64 {
     if imp_px_gid == 0 { exit(95); }
     return imp_px_gid;
@@ -4467,7 +4469,7 @@ var pxs_wb: u64;
 
 // The decimal value of environment variable key (klen bytes with its
 // '='), or def; the environment is read once per process.
-const IMP_ENVCAP = 1048576;   // /proc/self/environ bytes read
+const IMP_ENVCAP = 1048576 - TL_WASM_TF * (1048576 - 65536);   // /proc/self/environ bytes read
 var imp_envb: u64;
 var imp_envn: u64;
 @halts("unreviewed") @span(return, IMP_ENVCAP) fn imp_envm() -> u64 {
@@ -4816,7 +4818,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
         let s = ipx_snd(k);
         x = x ^ load64(s) ^ load64(s + 8) ^ load64(s + 12);
     }
-    return wmul(x, 11400714819323198485) >> 47;
+    return wmul(x, 11400714819323198485) >> PX_HTSH;
 }
 
 // Worker w, once every sender of the block is in: each tx's lane, the
@@ -6330,8 +6332,8 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
 
 // imp_execute1's per-transaction buffers (span globals made by imp_init and
 // imp_px_init; these halt before those ran).
-const IMP_HINT_BYTES = 1376256;  // IMP_MAX_TX * 21
-const IMP_HX_BYTES = 2752512;    // IMP_MAX_TX * HD_HX
+const IMP_HINT_BYTES = IMP_MAX_TX * 21;
+const IMP_HX_BYTES = IMP_MAX_TX * 42;    // IMP_MAX_TX * HD_HX
 @halts("unreviewed") @span(return, IMP_MAX_TX) fn imp_skip_m() -> u64 { if imp_skip == 0 { exit(95); } return imp_skip; }
 @halts("unreviewed") @span(return, IMP_MAX_TX) fn imp_px_need_m() -> u64 { if imp_px_need == 0 { exit(95); } return imp_px_need; }
 @halts("unreviewed") @span(return, IMP_HINT_BYTES) fn imp_hint_m() -> u64 { if imp_hint == 0 { exit(95); } return imp_hint; }
@@ -6893,8 +6895,8 @@ var imp_g_extra: u64;     // arena
 var imp_g_extra_len: Len;
 var imp_g_mix: u64;       // 32
 var imp_g_cb: u64;        // 20 (32)
-const IMP_G_ACCTS = 1048576;      // synthetic genesis allocs too (scripts/node-replay/synth.sh)
-const IMP_G_SLOTS = 1048576;
+const IMP_G_ACCTS = 1048576 - TL_WASM_TF * (1048576 - 1024);      // synthetic genesis allocs too (scripts/node-replay/synth.sh)
+const IMP_G_SLOTS = 1048576 - TL_WASM_TF * (1048576 - 1024);
 var imp_g_acct: u64;      // per account: addr 32 | bal 32 | codehash 32 | nonce 8 | first slot 8 | slots 8
 var imp_g_slot: u64;      // per slot: key 32 | value 32
 @capacity(IMP_G_ACCTS, fatal) var imp_g_na: u64;
@@ -6904,8 +6906,8 @@ var imp_genesis_root: StateRoot; // 32: computed alloc root
 var imp_genesis_root_ok: u64; // 1 when the alloc root matched the header
 unitless imp_genesis_root_ok "a 0/1 flag: the alloc root matched the header, not a root";
 
-const IMP_G_ACCT_BYTES = 125829120;   // IMP_G_ACCTS * IMP_GA
-const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
+const IMP_G_ACCT_BYTES = 125829120 - TL_WASM_TF * (125829120 - 122880);   // IMP_G_ACCTS * IMP_GA
+const IMP_G_SLOT_BYTES = 67108864 - TL_WASM_TF * (67108864 - 65536);    // IMP_G_SLOTS * 64
 
 @total @once fn imp_g_alloc() -> u64 {
     if imp_g_acct == 0 {

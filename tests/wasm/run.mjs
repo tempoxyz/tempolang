@@ -105,10 +105,10 @@ function sys6(n, a, b, c, d, e, f) {
     case 1000: // the module's heap is exhausted (tl0c/wasm.tl w_nomem): a, the bytes asked; b, the bytes left
       if (trace) process.stderr.write('wasm: mmap of ' + a + ' bytes, ' + b + ' left in the static heap\n');
       return 0n;
-    case 1002: case 1003: // an mmap / the arena carved (tl0c/wasm.tl w_note): a its bytes, b what is left
+    case 1002: case 1003: case 1004: // an mmap / the arena carved / an arena allocation of 1 MiB or more (tl0c/wasm.tl w_note): a its bytes, b what is left
       if (trace2 && a >= 1048576n) {
         const fr = (new Error().stack || '').split('\n').filter((l) => l.includes('wasm://') && !/wasm-function\[\d+\]/.test(l.split(' (')[0])).slice(0, 3).map((l) => l.trim().split(' ')[1]);
-        process.stderr.write('wasm: ' + (n === 1003n ? 'arena' : 'mmap') + ' ' + a + ' left ' + b + ' ' + fr.join(' < ') + '\n');
+        process.stderr.write('wasm: ' + (n === 1003n ? 'arena' : n === 1004n ? 'alloc' : 'mmap') + ' ' + a + ' left ' + b + ' ' + fr.join(' < ') + '\n');
       }
       return 0n;
     case 7: return 1n; // poll: ready

@@ -94,9 +94,9 @@
 // ring (rpc_blocks, rpc_bytes).
 
 const SUMMARY_EVERY = 100;
-const PEND_MAX = 1048576 - TL_WASM * (1048576 - 4096);      // (4096 in wasm) blocks held for a descendant's proof (a catch-up over the
+const PEND_MAX = 1048576 - TL_WASM * (1048576 - 4096) - TL_WASM_TF * (4096 - 512);      // (4096 in wasm) blocks held for a descendant's proof (a catch-up over the
                                // devp2p network, which certifies only the tip: about 6 mainnet days)
-const PEND_BYTES = 536870912 - TL_WASM * (536870912 - 4194304);  // their blk lines (pages touched as used; 4 MiB in wasm)
+const PEND_BYTES = 536870912 - TL_WASM * (536870912 - 4194304) - TL_WASM_TF * (4194304 - 262144);  // their blk lines (pages touched as used; 4 MiB in wasm)
 
 var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender system_tx subblock_tx genesis genesis_state incentive_gas dkg_outcome beneficiary tx_gas_limit ";
 var ulbl: [u8; 128] = "x u_sender u_state u_exec u_trie u_state_root u_cap ";
@@ -1079,7 +1079,7 @@ fn pipe_end() -> u64 {
 }
 
 // ---- Y: blocks from an RLP chain file ----
-const YF_CAP = 134217728 - TL_WASM * (134217728 - 16777216);   // file bytes buffered at a time (a block fits: RAW_CAP; 16 MiB in wasm)
+const YF_CAP = 134217728 - TL_WASM * (134217728 - 16777216) - TL_WASM_TF * (16777216 - 65536);   // file bytes buffered at a time (a block fits: RAW_CAP; 16 MiB in wasm)
 const YF_LPOP = 134217728;  // bytes of each TL_PARX write log populated at the start
 var yf_buf: [u8; YF_CAP];
 var yf_path: [u8; 4096];    // NUL-terminated path
@@ -1701,7 +1701,8 @@ var ys_exe: [u8; 16] = "/proc/self/exe";
 var ys_envp: [u8; 4096] = "/proc/self/environ";   // paths in PATH_MAX buffers (open(2))
 var ys_mapsp: [u8; 4096] = "/proc/self/maps";
 var ys_envb: [u8; 65536];   // a re-executed worker's environment
-var ys_maps: [u8; 4194304]; // /proc/self/maps (ys_dontfork)
+const YS_MAPS = 4194304 - TL_WASM_TF * (4194304 - 4096);
+var ys_maps: [u8; YS_MAPS]; // /proc/self/maps (ys_dontfork; never in wasm)
 var ys_key: [u8; 8] = "TL_YSW=";
 var ys_kfork: [u8; 16] = "TL_YSFORK=";
 var ys_arg: [u64; 10];
@@ -1798,7 +1799,7 @@ var ys_dfn: u64;
 fn ys_hex(i: u64, n: u64) -> u64 {
     let v = 0;
     let d = 0;
-    while d < 20 && i < n && i < 4194304 fuel 20 {
+    while d < 20 && i < n && i < YS_MAPS fuel 20 {
         d = d + 1;
         let c = ys_maps[i];
         if c >= '0' && c <= '9' {
@@ -1827,7 +1828,7 @@ fn ys_dontfork(keep: u64, on: u64) -> u64 {
         return 0;
     }
     ys_dfn = 0;
-    let cap = 4194304;
+    let cap = YS_MAPS;
     let b = bufaddr(ys_maps);
     let n = 0;
     let fd = syscall6(2, bufaddr(ys_mapsp), 0, 0, 0, 0, 0);
@@ -2981,7 +2982,17 @@ fn par_wait() -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
+// main's state across lines (fol_tag): the chain id, whether the import
+// is set up, the current block's number and its T lines so far.
+var fol_chain: u64;
+var fol_inited: u64;
+var fol_num: u64;
+@capacity(MAX_TX, fatal) var fol_nt: u64;
+
+// main before its first line. An embedder that feeds the lines itself
+// (tempoflare's step machine) calls this once, then fol_tag for each line
+// and fol_end at the end.
+fn fol_start() -> u64 {
     hash_use_jit();                  // crypto/hash_jit.tl: generated keccak and sha256
     tempo_schemas();
     sum_every = SUMMARY_EVERY;
@@ -2992,321 +3003,319 @@ fn main() -> u64 {
     if_epoch_len = epoch_len;
     fol_init();
     ys_worker();
-    let chain = 4217;
-    let inited = 0;
-    let num = 0;
-    let nt = 0;
-    let lines = 0;
-    while lines < 1000000000 fuel 1000000000 {
-        lines = lines + 1;
-        // the head's read workers (node/rpc_workers.tl), then the RPC
-        // served until the next input line
-        if rh_lfd != 0 && rh_line_ready() == 0 {
-            rwp_fresh();
-        }
-        rh_wait();
-        if fol_line() == 0 {
-            break;
-        }
-        let tag = get_tag();
-        if tag != 'J' {
-            rjm_tick = wadd(rjm_tick, 1);    // node/rpc_memo.tl: every input but J moves the head tag
-        }
-        if tag == 'V' {
-            // V <fork ordinal> <activation timestamp | n>: the chain spec
-            if imp_v_line() != 0 {
-                px_exit(41);
-            }
-        } else if tag == 'C' {
-            chain = get_dec();
-            nfin_chain = chain;
-        } else if tag == 'B' {
-            if inited == 0 {
-                imp_init(imp_sched_spec(chain));
-                inited = 1;
-            }
-            num = get_dec();
-            get_hex(bufaddr(fl_bh), 64);
-            get_dec();
-            nt = 0;
-            have_fin = 0;
-            have_b = 1;
-            prestate_reset();
-            if num == 0 {
-                imp_genesis_reset();
-            }
-        } else if tag == 'T' {
-            if nt >= MAX_TX {
-                px_exit(6);
-            }
-            get_hex(bufaddr(fl_tx), 32);
-            nt = nt + 1;
-        } else if tag == 'A' {
-            get_hex(bufaddr(pa), 64);
-            get_hex(bufaddr(pb), 64);
-            let pnonce = get_dec();
-            let cl = get_hex(bufaddr(pc), 1048576);
-            let ca = mem_sl(bufaddr(pc), 1048576, 0, cl);
-            prestate_account(bufaddr(pa), bufaddr(pb), pnonce, ca, cl);
-            if num == 0 {
-                imp_genesis_account(bufaddr(pa), bufaddr(pb), pnonce, bufaddr(pc), cl);
-            }
-        } else if tag == 'S' {
-            get_hex(bufaddr(pa), 64);
-            get_hex(bufaddr(pb), 64);
-            get_hex(bufaddr(pc), 1048576);
-            prestate_slot(bufaddr(pa), bufaddr(pb), bufaddr(pc));
-            if num == 0 {
-                imp_genesis_slot(bufaddr(pa), bufaddr(pb), bufaddr(pc));
-            }
-        } else if tag == 'W' {
-            let wl = get_hex(bufaddr(pc), 1048576);
-            witness_node(bufaddr(pc), wl);
-        } else if tag == 'M' {
-            // M <rlp trie node hex>: a node of the head block's post-state
-            // from upstream's eth_getProof (node/state_store.tl
-            // witness_more), for a proof whose path the witness left
-            let ml = get_hex(bufaddr(pc), 1048576);
-            witness_more(bufaddr(pc), ml);
-        } else if tag == 'F' {
-            get_hex(bufaddr(fl_tmp), 64);
-        } else if tag == 'G' {
-            // G <nonce> <timestamp> <gas limit> <base fee> <extra> <mix> <coinbase>
-            if inited == 0 {
-                imp_init(imp_sched_spec(chain));
-                inited = 1;
-            }
-            get_hex(bufaddr(pa), 64);
-            let gts = get_dec();
-            let ggl = get_dec();
-            let gbf = get_dec();
-            let gxl = get_hex(bufaddr(g_extra), 65536);
-            get_hex(bufaddr(pb), 64);
-            get_hex(bufaddr(fl_tmp), 64);
-            imp_genesis_header(bufaddr(pa), gts, ggl, gbf, bufaddr(g_extra), gxl, bufaddr(pb), bufaddr(fl_tmp));
-        } else if tag == 'O' {
-            pipe_line();
-        } else if tag == 'D' {
-            // D [canary]: state roots on a second core (store/trie_async.tl):
-            // a verifier forked here from the state so far checks every
-            // later block's root while this process executes the next ones
-            // with its roots deferred; at EOF "async_root checked=<n>
-            // bad=<m> first_bad=<block>" before the summary, which then
-            // counts the checked blocks as state_ok; exit 44 on a bad root.
-            // The verifier checks the receipts root and bloom too (node/
-            // import.tl imp_rq, unless TL_DRCPT=0), counted as rcpt_ok and
-            // bloom_ok the same way; canary 3 and 4 flip a bit of the 5th
-            // block's receipts root and bloom.
-            ta_canary = get_dec();
-            // D <canary> <workers> [<members>]: the verifier splits each
-            // root between that many processes (store/trie_async.tl pv_),
-            // with the storage tries whose root has that many members (16)
-            ta_nw = get_dec();
-            ta_minc = get_dec();
-            imp_rc_dl = ta_nw;   // TL_RC's default: these root processes get cores of their own
-            // seal a genesis load and sync the tries, so both copies
-            // start from clean tries
-            prestate_reset();
-            state_root(bufaddr(fl_tmp));
-            flush();
-            st_x_on();           // long-lived forks: new slot entries in the overlay
-            if ta_start() == 0 {
-                imp_root_every = 4611686018427387904;
-                imp_rq_start();
-            }
-        } else if tag == 'Q' {
-            // Q <summary every> <stop at the first bad block: 0|1> [<root
-            // every>]: replay mode, a blk line only for a block that is not
-            // all ok, no TXG lines.
-            quiet = 1;
-            if_txquiet = 1;
-            if_nohist = 1 - rjm_on;      // with no RPC, no older blocks' proofs to file
-            sum_every = get_dec();
-            if sum_every == 0 {
-                sum_every = SUMMARY_EVERY;
-            }
-            stop_bad = get_dec();
-            // optional third number: check the state root only every that
-            // many blocks (import.tl imp_root_every; 0 or 1: every block)
-            imp_root_every = get_dec();
-        } else if tag == 'L' {
-            // L: live (after a replay): one blk line per block again,
-            // a summary every SUMMARY_EVERY blocks.
-            quiet = 0;
-            if_nohist = 0;
-            sum_every = SUMMARY_EVERY;
-        } else if tag == 'R' || tag == 'N' {
-            // N <hints> <raw block>: the block with its senders recovered by
-            // drivers/node_senders.tl (scripts/node-replay/run.sh SENDERS=n);
-            // 21 bytes per tx, used for this block only (import.tl imp_hint).
-            if inited == 0 {
-                imp_init(imp_sched_spec(chain));
-                inited = 1;
-            }
-            if tag == 'N' {
-                let hn = get_hex(bufaddr(fl_raw), RAW_CAP);
-                imp_hint_n = IMP_MAX_TX + 1;
-                if hn % 21 == 0 && hn <= IMP_MAX_TX * 21 {
-                    mem_copy(imp_hint, bufaddr(fl_raw), hn);
-                    imp_hint_n = hn / 21;
-                }
-            }
-            let n = get_hex(bufaddr(fl_raw), RAW_CAP);
-            if have_b == 0 {
-                // no B line: what B does for the prestate and certificate
-                prestate_reset();
-            }
-            do_block(num, n);
-            imp_hint_n = 0;
-            let ra = mem_sl(bufaddr(fl_raw), RAW_CAP, 0, n);
-            if have_fin == 1 {
-                let fl = fin_len;
-                let ca = mem_sl(bufaddr(fin), 4096, 0, fl);
-                rpc_after_block(ra, n, ca, fl);
-            } else {
-                rpc_after_block(ra, n, bufaddr(fin), 0);
-            }
-            flush();
-        } else if tag == 'Y' {
-            // Y <path>: every block of a file of concatenated block RLPs
-            // (the file tempo import reads), each as an R line alone
-            if inited == 0 {
-                imp_init(imp_sched_spec(chain));
-                inited = 1;
-            }
-            if yf_import() != 0 {
-                px_exit(42);
-            }
-        } else if tag == 'P' {
-            // P <every> <path> [keep]: write snapshots (node/snap.tl) to path
-            // after every block number divisible by every (0: none) and at
-            // EOF, while every block so far was all ok; keep 1: each to
-            // <path>.<number> instead of replacing one file.
-            snap_every = get_dec();
-            snap_get_path(0);
-            sn_keep = get_dec();
-            snap_on = 1;
-            if sn_keep == 2 {
-                // deltas of what changes past the state loaded so far
-                snap_base = imp_p_number;
-                snap_track_begin();
-            }
-        } else if tag == 'U' {
-            // U <path> [workers [split]]: resume from a snapshot instead of the
-            // genesis (no G / block 0 lines); its state root must match its
-            // header (snapshot_root=ok) or the run stops (exit 9). The next
-            // R line is the snapshot block's child. workers > 1 builds the
-            // storage tries in that many forked processes (store/state.tl
-            // st_compact_par; an account with split slots or more, 65536 by
-            // default, as 16 subtries); the state is the same. A memory
-            // image (an I line's, node/snap.tl) loads instead of a snapshot
-            // in a few hundred milliseconds (split 1: every region read
-            // into memory instead of the slot slab and node pool mapped).
-            if inited == 0 {
-                imp_init(imp_sched_spec(chain));
-                inited = 1;
-            }
-            snap_get_path(1);
-            sn_par = get_dec();
-            sn_split = get_dec();
-            if snap_load() != 0 {
-                px_exit(9);
-            }
-            if sn_epoch_len != 0 {
-                epoch_len = sn_epoch_len;
-                if_epoch_len = epoch_len;
-            }
-            snap_last = imp_p_number;
-            fol_ring_save();
-        } else if tag == 'I' {
-            // I <path>: the state as a memory image (node/snap.tl) that a
-            // later U line maps instead of loading (a build of the same
-            // state layout); right after a U line, or between blocks.
-            // Prints image_fail and goes on when it cannot be written.
-            if inited == 0 {
-                imp_init(imp_sched_spec(chain));
-                inited = 1;
-            }
-            snap_get_path(1);
-            snap_image_write(epoch_len);
-        } else if tag == 'X' {
-            // X <log> <delta|-> <file> [<offset> <count>]: a chunk in a
-            // child forked from this process (sharing its loaded state,
-            // copy on write) with stdout and stderr on <log>: the delta
-            // (snap_load_delta, "-" none) over the state so far, then the
-            // Y line's blocks, the EOF summary and exit. The parent goes
-            // on with the next line and waits for every chunk at EOF.
-            if inited == 0 {
-                imp_init(imp_sched_spec(chain));
-                inited = 1;
-            }
-            par_fork();
-        } else if tag == 'Z' {
-            fin_len = get_hex(bufaddr(fin), 4096);
-            have_fin = 1;
-            fin_mode = 1;
-        } else if tag == 'K' {
-            fin_mode = 1;
-            let kn = get_hex(bufaddr(kx), 65536);
-            let ka = mem_sl(bufaddr(kx), 65536, 0, kn);
-            fin_learn(0, ka, kn);
-        } else if tag == 'E' {
-            epoch_len = get_dec();
-            // a chain whose epoch length is given (scripts/mixnet's
-            // devnets) gets tempo's CurrentCommittee boundary system call
-            // (exec's na_committee, from if_epoch_len)
-            imp_epoch_len = epoch_len;
-            if_epoch_len = epoch_len;
-        } else if tag == 'H' {
-            // H <port> [<bytes> [<code bytes> [<workers> [<no cache> [<bind> [<lb>]]]]]]: keep every
-            // block for the JSON-RPC (node/rpc.tl; in a ring of that many
-            // bytes, default RS_CAP; the trace capture's code table in that
-            // many, node/rpc_trace_state.tl) and listen on 127.0.0.1:port
-            // (0: no listener, J lines only), answering with that many read
-            // workers (node/rpc_workers.tl; 0 or none: one at a time here);
-            // no cache 1: answer without node/rpc_cache.tl; bind 1: listen
-            // on 0.0.0.0 instead (a container's port); lb n > 0: answer
-            // HTTP 503 for calls this node cannot answer and while its head
-            // is more than n seconds old (node/rpc_http.tl rh_lb), for a
-            // load balancer that retries those on another node
-            let port = get_dec();
-            let ringb = get_dec();
-            let codeb = get_dec();
-            let nwk = get_dec();
-            rjc_no = get_dec();
-            if get_dec() == 1 {
-                rh_addr = 1 << 32;
-            }
-            rh_lb = get_dec();
-            rjm_on = 1;
-            if_nohist = 0;
-            if nwk <= 64 {
-                rwp_n = nwk;
-            }
-            if ringb != 0 && rpc_on == 0 {
-                rs_cap = ringb;
-            }
-            if codeb != 0 && trs_ready == 0 {
-                tc_code_cap = codeb;
-            }
-            if rh_listen(port) != 0 {
-                px_exit(42);
-            }
-            if rh_lfd != 0 {
-                // closed in TL_PARX's and TL_PAR's forked workers (node/hex.tl)
-                nd_lfd_add(wsub(rh_lfd, 1), ND_LFD_RPC);
-            }
-        } else if tag == 'J' {
-            // J <one-line JSON-RPC request or batch>: answered on stdout
-            // as "rpc <response>" between the blk lines
-            if_nohist = 0;
-            rpc_line();
-        } else if tag == '#' {
-            skip_line();
-        } else {
-            px_exit(4);
-        }
+    fol_chain = 4217;
+    fol_inited = 0;
+    fol_num = 0;
+    fol_nt = 0;
+    return 0;
+}
+
+// One input line whose tag get_tag() just read (its operands follow at ip
+// in inb): what main does with it.
+fn fol_tag(tag: u64) -> u64 {
+    if tag != 'J' {
+        rjm_tick = wadd(rjm_tick, 1);    // node/rpc_memo.tl: every input but J moves the head tag
     }
+    if tag == 'V' {
+        // V <fork ordinal> <activation timestamp | n>: the chain spec
+        if imp_v_line() != 0 {
+            px_exit(41);
+        }
+    } else if tag == 'C' {
+        fol_chain = get_dec();
+        nfin_chain = fol_chain;
+    } else if tag == 'B' {
+        if fol_inited == 0 {
+            imp_init(imp_sched_spec(fol_chain));
+            fol_inited = 1;
+        }
+        fol_num = get_dec();
+        get_hex(bufaddr(fl_bh), 64);
+        get_dec();
+        fol_nt = 0;
+        have_fin = 0;
+        have_b = 1;
+        prestate_reset();
+        if fol_num == 0 {
+            imp_genesis_reset();
+        }
+    } else if tag == 'T' {
+        if fol_nt >= MAX_TX {
+            px_exit(6);
+        }
+        get_hex(bufaddr(fl_tx), 32);
+        fol_nt = fol_nt + 1;
+    } else if tag == 'A' {
+        get_hex(bufaddr(pa), 64);
+        get_hex(bufaddr(pb), 64);
+        let pnonce = get_dec();
+        let cl = get_hex(bufaddr(pc), 1048576);
+        let ca = mem_sl(bufaddr(pc), 1048576, 0, cl);
+        prestate_account(bufaddr(pa), bufaddr(pb), pnonce, ca, cl);
+        if fol_num == 0 {
+            imp_genesis_account(bufaddr(pa), bufaddr(pb), pnonce, bufaddr(pc), cl);
+        }
+    } else if tag == 'S' {
+        get_hex(bufaddr(pa), 64);
+        get_hex(bufaddr(pb), 64);
+        get_hex(bufaddr(pc), 1048576);
+        prestate_slot(bufaddr(pa), bufaddr(pb), bufaddr(pc));
+        if fol_num == 0 {
+            imp_genesis_slot(bufaddr(pa), bufaddr(pb), bufaddr(pc));
+        }
+    } else if tag == 'W' {
+        let wl = get_hex(bufaddr(pc), 1048576);
+        witness_node(bufaddr(pc), wl);
+    } else if tag == 'M' {
+        // M <rlp trie node hex>: a node of the head block's post-state
+        // from upstream's eth_getProof (node/state_store.tl
+        // witness_more), for a proof whose path the witness left
+        let ml = get_hex(bufaddr(pc), 1048576);
+        witness_more(bufaddr(pc), ml);
+    } else if tag == 'F' {
+        get_hex(bufaddr(fl_tmp), 64);
+    } else if tag == 'G' {
+        // G <nonce> <timestamp> <gas limit> <base fee> <extra> <mix> <coinbase>
+        if fol_inited == 0 {
+            imp_init(imp_sched_spec(fol_chain));
+            fol_inited = 1;
+        }
+        get_hex(bufaddr(pa), 64);
+        let gts = get_dec();
+        let ggl = get_dec();
+        let gbf = get_dec();
+        let gxl = get_hex(bufaddr(g_extra), 65536);
+        get_hex(bufaddr(pb), 64);
+        get_hex(bufaddr(fl_tmp), 64);
+        imp_genesis_header(bufaddr(pa), gts, ggl, gbf, bufaddr(g_extra), gxl, bufaddr(pb), bufaddr(fl_tmp));
+    } else if tag == 'O' {
+        pipe_line();
+    } else if tag == 'D' {
+        // D [canary]: state roots on a second core (store/trie_async.tl):
+        // a verifier forked here from the state so far checks every
+        // later block's root while this process executes the next ones
+        // with its roots deferred; at EOF "async_root checked=<n>
+        // bad=<m> first_bad=<block>" before the summary, which then
+        // counts the checked blocks as state_ok; exit 44 on a bad root.
+        // The verifier checks the receipts root and bloom too (node/
+        // import.tl imp_rq, unless TL_DRCPT=0), counted as rcpt_ok and
+        // bloom_ok the same way; canary 3 and 4 flip a bit of the 5th
+        // block's receipts root and bloom.
+        ta_canary = get_dec();
+        // D <canary> <workers> [<members>]: the verifier splits each
+        // root between that many processes (store/trie_async.tl pv_),
+        // with the storage tries whose root has that many members (16)
+        ta_nw = get_dec();
+        ta_minc = get_dec();
+        imp_rc_dl = ta_nw;   // TL_RC's default: these root processes get cores of their own
+        // seal a genesis load and sync the tries, so both copies
+        // start from clean tries
+        prestate_reset();
+        state_root(bufaddr(fl_tmp));
+        flush();
+        st_x_on();           // long-lived forks: new slot entries in the overlay
+        if ta_start() == 0 {
+            imp_root_every = 4611686018427387904;
+            imp_rq_start();
+        }
+    } else if tag == 'Q' {
+        // Q <summary every> <stop at the first bad block: 0|1> [<root
+        // every>]: replay mode, a blk line only for a block that is not
+        // all ok, no TXG lines.
+        quiet = 1;
+        if_txquiet = 1;
+        if_nohist = 1 - rjm_on;      // with no RPC, no older blocks' proofs to file
+        sum_every = get_dec();
+        if sum_every == 0 {
+            sum_every = SUMMARY_EVERY;
+        }
+        stop_bad = get_dec();
+        // optional third number: check the state root only every that
+        // many blocks (import.tl imp_root_every; 0 or 1: every block)
+        imp_root_every = get_dec();
+    } else if tag == 'L' {
+        // L: live (after a replay): one blk line per block again,
+        // a summary every SUMMARY_EVERY blocks.
+        quiet = 0;
+        if_nohist = 0;
+        sum_every = SUMMARY_EVERY;
+    } else if tag == 'R' || tag == 'N' {
+        // N <hints> <raw block>: the block with its senders recovered by
+        // drivers/node_senders.tl (scripts/node-replay/run.sh SENDERS=n);
+        // 21 bytes per tx, used for this block only (import.tl imp_hint).
+        if fol_inited == 0 {
+            imp_init(imp_sched_spec(fol_chain));
+            fol_inited = 1;
+        }
+        if tag == 'N' {
+            let hn = get_hex(bufaddr(fl_raw), RAW_CAP);
+            imp_hint_n = IMP_MAX_TX + 1;
+            if hn % 21 == 0 && hn <= IMP_MAX_TX * 21 {
+                mem_copy(imp_hint, bufaddr(fl_raw), hn);
+                imp_hint_n = hn / 21;
+            }
+        }
+        let n = get_hex(bufaddr(fl_raw), RAW_CAP);
+        if have_b == 0 {
+            // no B line: what B does for the prestate and certificate
+            prestate_reset();
+        }
+        do_block(fol_num, n);
+        imp_hint_n = 0;
+        let ra = mem_sl(bufaddr(fl_raw), RAW_CAP, 0, n);
+        if have_fin == 1 {
+            let fl = fin_len;
+            let ca = mem_sl(bufaddr(fin), 4096, 0, fl);
+            rpc_after_block(ra, n, ca, fl);
+        } else {
+            rpc_after_block(ra, n, bufaddr(fin), 0);
+        }
+        flush();
+    } else if tag == 'Y' {
+        // Y <path>: every block of a file of concatenated block RLPs
+        // (the file tempo import reads), each as an R line alone
+        if fol_inited == 0 {
+            imp_init(imp_sched_spec(fol_chain));
+            fol_inited = 1;
+        }
+        if yf_import() != 0 {
+            px_exit(42);
+        }
+    } else if tag == 'P' {
+        // P <every> <path> [keep]: write snapshots (node/snap.tl) to path
+        // after every block number divisible by every (0: none) and at
+        // EOF, while every block so far was all ok; keep 1: each to
+        // <path>.<number> instead of replacing one file.
+        snap_every = get_dec();
+        snap_get_path(0);
+        sn_keep = get_dec();
+        snap_on = 1;
+        if sn_keep == 2 {
+            // deltas of what changes past the state loaded so far
+            snap_base = imp_p_number;
+            snap_track_begin();
+        }
+    } else if tag == 'U' {
+        // U <path> [workers [split]]: resume from a snapshot instead of the
+        // genesis (no G / block 0 lines); its state root must match its
+        // header (snapshot_root=ok) or the run stops (exit 9). The next
+        // R line is the snapshot block's child. workers > 1 builds the
+        // storage tries in that many forked processes (store/state.tl
+        // st_compact_par; an account with split slots or more, 65536 by
+        // default, as 16 subtries); the state is the same. A memory
+        // image (an I line's, node/snap.tl) loads instead of a snapshot
+        // in a few hundred milliseconds (split 1: every region read
+        // into memory instead of the slot slab and node pool mapped).
+        if fol_inited == 0 {
+            imp_init(imp_sched_spec(fol_chain));
+            fol_inited = 1;
+        }
+        snap_get_path(1);
+        sn_par = get_dec();
+        sn_split = get_dec();
+        if snap_load() != 0 {
+            px_exit(9);
+        }
+        if sn_epoch_len != 0 {
+            epoch_len = sn_epoch_len;
+            if_epoch_len = epoch_len;
+        }
+        snap_last = imp_p_number;
+        fol_ring_save();
+    } else if tag == 'I' {
+        // I <path>: the state as a memory image (node/snap.tl) that a
+        // later U line maps instead of loading (a build of the same
+        // state layout); right after a U line, or between blocks.
+        // Prints image_fail and goes on when it cannot be written.
+        if fol_inited == 0 {
+            imp_init(imp_sched_spec(fol_chain));
+            fol_inited = 1;
+        }
+        snap_get_path(1);
+        snap_image_write(epoch_len);
+    } else if tag == 'X' {
+        // X <log> <delta|-> <file> [<offset> <count>]: a chunk in a
+        // child forked from this process (sharing its loaded state,
+        // copy on write) with stdout and stderr on <log>: the delta
+        // (snap_load_delta, "-" none) over the state so far, then the
+        // Y line's blocks, the EOF summary and exit. The parent goes
+        // on with the next line and waits for every chunk at EOF.
+        if fol_inited == 0 {
+            imp_init(imp_sched_spec(fol_chain));
+            fol_inited = 1;
+        }
+        par_fork();
+    } else if tag == 'Z' {
+        fin_len = get_hex(bufaddr(fin), 4096);
+        have_fin = 1;
+        fin_mode = 1;
+    } else if tag == 'K' {
+        fin_mode = 1;
+        let kn = get_hex(bufaddr(kx), 65536);
+        let ka = mem_sl(bufaddr(kx), 65536, 0, kn);
+        fin_learn(0, ka, kn);
+    } else if tag == 'E' {
+        epoch_len = get_dec();
+        // a chain whose epoch length is given (scripts/mixnet's
+        // devnets) gets tempo's CurrentCommittee boundary system call
+        // (exec's na_committee, from if_epoch_len)
+        imp_epoch_len = epoch_len;
+        if_epoch_len = epoch_len;
+    } else if tag == 'H' {
+        // H <port> [<bytes> [<code bytes> [<workers> [<no cache> [<bind> [<lb>]]]]]]: keep every
+        // block for the JSON-RPC (node/rpc.tl; in a ring of that many
+        // bytes, default RS_CAP; the trace capture's code table in that
+        // many, node/rpc_trace_state.tl) and listen on 127.0.0.1:port
+        // (0: no listener, J lines only), answering with that many read
+        // workers (node/rpc_workers.tl; 0 or none: one at a time here);
+        // no cache 1: answer without node/rpc_cache.tl; bind 1: listen
+        // on 0.0.0.0 instead (a container's port); lb n > 0: answer
+        // HTTP 503 for calls this node cannot answer and while its head
+        // is more than n seconds old (node/rpc_http.tl rh_lb), for a
+        // load balancer that retries those on another node
+        let port = get_dec();
+        let ringb = get_dec();
+        let codeb = get_dec();
+        let nwk = get_dec();
+        rjc_no = get_dec();
+        if get_dec() == 1 {
+            rh_addr = 1 << 32;
+        }
+        rh_lb = get_dec();
+        rjm_on = 1;
+        if_nohist = 0;
+        if nwk <= 64 {
+            rwp_n = nwk;
+        }
+        if ringb != 0 && rpc_on == 0 {
+            rs_cap = ringb;
+        }
+        if codeb != 0 && trs_ready == 0 {
+            tc_code_cap = codeb;
+        }
+        if rh_listen(port) != 0 {
+            px_exit(42);
+        }
+        if rh_lfd != 0 {
+            // closed in TL_PARX's and TL_PAR's forked workers (node/hex.tl)
+            nd_lfd_add(wsub(rh_lfd, 1), ND_LFD_RPC);
+        }
+    } else if tag == 'J' {
+        // J <one-line JSON-RPC request or batch>: answered on stdout
+        // as "rpc <response>" between the blk lines
+        if_nohist = 0;
+        rpc_line();
+    } else if tag == '#' {
+        skip_line();
+    } else {
+        px_exit(4);
+    }
+    return 0;
+}
+
+// main at the end of the input: the held blocks given up, the last
+// snapshot and the summary; main's exit status.
+fn fol_end() -> u64 {
     if par_n > 0 {
         return par_wait();
     }
@@ -3336,5 +3345,24 @@ fn main() -> u64 {
         flush();
     }
     return 0;
+}
+
+fn main() -> u64 {
+    fol_start();
+    let lines = 0;
+    while lines < 1000000000 fuel 1000000000 {
+        lines = lines + 1;
+        // the head's read workers (node/rpc_workers.tl), then the RPC
+        // served until the next input line
+        if rh_lfd != 0 && rh_line_ready() == 0 {
+            rwp_fresh();
+        }
+        rh_wait();
+        if fol_line() == 0 {
+            break;
+        }
+        fol_tag(get_tag());
+    }
+    return fol_end();
 }
 @halts("a test or tool: bad input or a failed check stops it");

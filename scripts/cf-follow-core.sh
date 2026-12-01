@@ -1,0 +1,1 @@
+/home/hand/tf-core/scripts/cf-follow-core.sh

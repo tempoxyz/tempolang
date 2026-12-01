@@ -1008,10 +1008,20 @@ fn decls() -> u64 {
 // "if TL_WASM != 0 { ... }", which gen.tl folds away (t0_kfold): the x86
 // ELF is the one without it. A size the wasm build's static memory cannot
 // hold is chosen the same way, in its const: X - TL_WASM * (X - Y).
+// TL_WASM_TF: 1 in a wasm-tf build only (an embedder's core, such as
+// tempoflare's Durable Object node, whose whole memory is a few dozen MiB),
+// 0 in x86 and plain wasm builds, so a size only an embedder's core cuts
+// leaves the wasm test builds (tests/wasm) as they are: X - TL_WASM_TF * (X - Y).
 var w_target: u64;
 
 fn w_target_const() -> u64 {
-    let s = sym_intern(3, 0, 7);
+    w_def_const(sym_intern(3, 0, 7), w_target);
+    w_def_const(sym_intern(3, 7, 17), w_tf);
+    return 0;
+}
+
+// Defines the compiler's const s as v.
+fn w_def_const(s: u64, v: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -1019,9 +1029,9 @@ fn w_target_const() -> u64 {
         t0_fail(20);
     }
     cn_def[s] = 1;
-    cn_val[s] = w_target;
+    cn_val[s] = v;
     pc_def[s] = 1;
-    pc_val[s] = w_target;
+    pc_val[s] = v;
     pc_tok[s] = 0;
     return 0;
 }

@@ -19,7 +19,7 @@ enum EvStatus {
 
 // frame heap bytes (own MAP_NORESERVE mapping: 1024 frames of 1 MB memory
 // fit); 512 MiB of wasm's static 4 GiB (tl0c/parse.tl TL_WASM)
-const EV_FH = 8589934592 - TL_WASM * (8589934592 - 536870912);
+const EV_FH = 8589934592 - TL_WASM * (8589934592 - 536870912) - TL_WASM_TF * (536870912 - 2097152);
 const EV_MEMCAP = 67108864;    // EVM memory above this is treated as out of gas
 // A length whose gas was charged: only ev_mem_u, the memory expansion's
 // charge (with the copy, hash, log data or init code gas of the same
@@ -878,10 +878,10 @@ var ev_lim: [u64; 256];
 // byte). Code that lives in the state heap is immutable for the life of a
 // state (sx_gen), so its analysis is cached by address; other code (init
 // code from memory or a transaction) is analysed on the frame heap.
-const EV_CHB = 67108864;       // cache region bytes
-const EV_CHN = 16384;          // cache table entries (power of two)
+const EV_CHB = 67108864 - TL_WASM_TF * (67108864 - 1048576);       // cache region bytes
+const EV_CHN = 16384 - TL_WASM_TF * (16384 - 2048);          // cache table entries (power of two)
 @range(140737488355328) var ev_ch: u64;
-@range(67108864) var ev_chtop: u64;   // <= EV_CHB
+@range(EV_CHB) var ev_chtop: u64;   // <= EV_CHB
 var ev_chgen: u64;
 var ev_ch_key: [u64; EV_CHN];
 var ev_ch_len: [Len; EV_CHN];
@@ -896,15 +896,15 @@ var ev_an_jd: u64;
 // ev_an_build lays them out], keyed by the 32-byte hash, and the account's
 // code pointer is the padded copy itself, so ev_analyze needs no lookup. A
 // full region or table falls back to the per-transaction copy.
-const EV_PAC_BYTES = 134217728;
-const EV_PAC_KEYB = 1048576;   // 32 bytes per EV_PAC_N entry
-const EV_PAC_N = 32768;          // table entries (power of two)
+const EV_PAC_BYTES = 134217728 - TL_WASM_TF * (134217728 - 1048576);
+const EV_PAC_KEYB = 1048576 - TL_WASM_TF * (1048576 - 32768);   // 32 bytes per EV_PAC_N entry
+const EV_PAC_N = 32768 - TL_WASM_TF * (32768 - 1024);          // table entries (power of two)
 @range(140737488355328) var ev_pac: u64;
 var ev_pac_top: u64;
 @range(140737488355328) var ev_pac_keys: u64;            // 32 bytes per entry
 // One bit per 8-byte word of ev_pac: set at each entry's padded code copy
 // (ev_pac_get_s), so ev_pac_hit accepts only real entry starts.
-const EV_PAC_ENTB = 2097152;     // EV_PAC_BYTES / 64
+const EV_PAC_ENTB = 2097152 - TL_WASM_TF * (2097152 - 16384);     // EV_PAC_BYTES / 64
 @range(140737488355328) var ev_pac_ent: u64;
 var ev_pac_val: [u64; EV_PAC_N];
 var ev_pac_used: u64;

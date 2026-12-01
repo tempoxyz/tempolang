@@ -9,17 +9,17 @@
 
 @deterministic;
 
-const SX_MAXA = 65536;
-const SX_AMASK = 131071;
-const SX_MAXS = 524288;
-const SX_SMASK = 1048575;
+const SX_MAXA = 65536 - TL_WASM_TF * (65536 - 16384);
+const SX_AMASK = 131071 - TL_WASM_TF * (131071 - 32767);
+const SX_MAXS = 524288 - TL_WASM_TF * (524288 - 16384);
+const SX_SMASK = 1048575 - TL_WASM_TF * (1048575 - 32767);
 const SX_SE = 192;          // storage entry: acct, key, cur, orig, warm, hslot, masked, hidden cur, hidden orig
-const SX_MAXT = 2097152;    // 120M gas of warm TSTOREs (100 each) fits
-const SX_TMASK = 4194303;
+const SX_MAXT = 2097152 - TL_WASM_TF * (2097152 - 8192);    // 120M gas of warm TSTOREs (100 each) fits
+const SX_TMASK = 4194303 - TL_WASM_TF * (4194303 - 16383);
 const SX_TE = 80;           // transient entry: acct, key, val, hslot
-const SX_JMAX = 4194304;
+const SX_JMAX = 4194304 - TL_WASM_TF * (4194304 - 65536);
 // 256 MiB in wasm's static memory (tl0c/parse.tl TL_WASM)
-const SX_HEAP = 1073741824 - TL_WASM * (1073741824 - 268435456); // state heap: code bytes (touched on use); a 30M-gas tx loads at most
+const SX_HEAP = 1073741824 - TL_WASM * (1073741824 - 268435456) - TL_WASM_TF * (268435456 - 2097152); // state heap: code bytes (touched on use); a 30M-gas tx loads at most
                             // 30M / 2400 accounts of 24576 bytes (307 MB) on top of tp_cache_bound's half
 const SX_K1 = 0x9E3779B97F4A7C15;
 const SX_K2 = 0xC2B2AE3D27D4EB4F;
@@ -57,13 +57,13 @@ var sx_dead: [u8; SX_MAXA];
 var sx_touch: [u8; SX_MAXA];
 var sx_cmask: [u8; SX_MAXA];  // created over pre-existing storage this tx (sx_mask_created)
 var sx_gone: [u8; SX_MAXA];   // deleted by sx_tx_end and not yet written back (node_adapter)
-@range(65536) priv var sx_n: u64;      // the cache's sizes: acct_count, sto_count (cachescan)
+@range(SX_MAXA) priv var sx_n: u64;      // the cache's sizes: acct_count, sto_count (cachescan)
 @range(140737488355328) var sx_sto: u64;
 @range(140737488355328) var sx_shash: u64;
-@range(524288) priv var sx_sn: u64;
+@range(SX_MAXS) priv var sx_sn: u64;
 @range(140737488355328) var sx_ts: u64;
 @range(140737488355328) var sx_thash: u64;
-@range(2097152) var sx_tn: u64;
+@range(SX_MAXT) var sx_tn: u64;
 @range(140737488355328) var sx_heap: u64;
 @range(SX_HEAP) var sx_htop: u64;
 @range(140737488355328) var sx_zero: u64;
@@ -71,7 +71,7 @@ var jr_k: [u8; SX_JMAX];
 var jr_a: [u64; SX_JMAX];
 var jr_b: [u64; SX_JMAX];
 @range(140737488355328) var jr_w: u64;
-@range(4194304) var jr_n: u64;
+@range(SX_JMAX) var jr_n: u64;
 var sx_refund: u64;
 var sx_gen: u64;           // bumped by sx_reset: code addresses are stable within one
 // Per-transaction dirty lists (node builds: node_adapter na_init calls
@@ -91,13 +91,13 @@ var sx_dfull: u64;
 var sx_dser: u64;
 var sx_dla: u64;
 var sx_dlam: u64;
-@range(65536) var sx_dln: u64;
+@range(SX_MAXA) var sx_dln: u64;
 var sx_dle: u64;
 var sx_dlem: u64;
-@range(524288) var sx_dlen: u64;
+@range(SX_MAXS) var sx_dlen: u64;
 var sx_nl: u64;
 var sx_nlm: u64;
-@range(65536) var sx_nln: u64;
+@range(SX_MAXA) var sx_nln: u64;
 var sx_nser: u64;
 // The per-account storage index: account i's cached storage entries are a
 // chain from sx_shead[i] through sx_snext (index + 1, 0 ends it). Entries
@@ -120,7 +120,7 @@ priv var sx_sidx_at: u64;     // sx_sn at which sx_sidx_due next checks the whol
 // (which zeroes every head below it): sx_shead[i] is 0 for i >= sx_shmax,
 // since the push and the reset are the heads' only writes, so
 // sx_sidx_check walks the heads below it only.
-@range(65536) priv var sx_shmax: u64;
+@range(SX_MAXA) priv var sx_shmax: u64;
 // The tables' generation (tl0c/gens.tl, docs/HILLCLIMB.md "Implemented:
 // gens"): an account's slot and a storage entry's index, once made, stay
 // what lookups find until sx_reset drops them all. Only sx_reset (the
@@ -283,21 +283,22 @@ const SX_ISORT = 24;
 // write-back lists) two 10-bit counting passes through a scratch copy
 // replace the heap.
 const SX_RSORT = 128;
-var sx_rs_tmp: u64;      // 1048576 words
+const SX_RSN = 1048576 - TL_WASM_TF * (1048576 - 65536);
+var sx_rs_tmp: u64;      // SX_RSN words
 var sx_rs_cnt: u64;      // 1024 words
 
 // The scratch and counts, on first use or at startup (node/handler.tl
 // hd_static_init): arena blocks, untouched until a sort runs.
 fn sx_rs_init() -> u64 {
     if sx_rs_tmp == 0 {
-        sx_rs_tmp = rt_alloc(8 * 1048576);
+        sx_rs_tmp = rt_alloc(8 * SX_RSN);
         sx_rs_cnt = rt_alloc(8 * 1024);
     }
     return 0;
 }
 
-@trusted("sx_rs_init allocates the 8388608-byte scratch and 8192-byte counts once (their only assignments), then passes them with the 8n-byte span p as nb = 8n <= 8388608") @span(p, n * 8) fn sx_rsort(p: u64, n: u64) -> u64 {
-    if n > 1048576 {
+@trusted("sx_rs_init allocates the 8 * SX_RSN-byte scratch and 8192-byte counts once (their only assignments), then passes them with the 8n-byte span p as nb = 8n <= 8 * SX_RSN") @span(p, n * 8) fn sx_rsort(p: u64, n: u64) -> u64 {
+    if n > SX_RSN {
         rt_fatal(95); return 0;
     }
     let nb = n * 8;

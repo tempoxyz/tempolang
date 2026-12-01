@@ -1,0 +1,1 @@
+/home/hand/tf-core/tests/cf_store/tiny_cfg.tl

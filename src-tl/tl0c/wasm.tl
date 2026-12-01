@@ -36,7 +36,15 @@
 // are no sys imports: only the functions the program declares with
 // @import("tf", "name") reach the host, and @export("name") exports a
 // function. A wasm-tf module imports its memory as tf.memory (min = max,
-// TL_WASM_MEM) and exports it again as memory.
+// TL_WASM_MEM) and exports it again as memory. A wasm-tf program that
+// defines fn tf_syscall6(n, a, b, c, d, e, f) answers its own syscalls:
+// the heap's (mmap, munmap, mprotect, madvise) stay inside, and every other
+// syscall6, read, write and exit (60, then a trap) calls it, and so do the
+// heap's notes run.mjs reads (1000 exhausted, 1002 a mapping, 1003 the
+// arena carved, 1004 an arena allocation of 1 MiB or more:
+// tests/wasm/run.mjs), so an embedder
+// gives its program a clock, randomness and output over its own imports
+// (without one they trap, as before).
 
 const W_DATA_BASE = 65536;
 const W_MEM_DEF = 4294967296;
@@ -88,7 +96,9 @@ const W_NG = 7;
 
 const W_NAMES_CAP = 64;
 // memory _start sys syscall6 argc argv rdtsc tf
-var w_names: [u8; W_NAMES_CAP] = "memory_startsyssyscall6argcargvrdtsctf";
+// ... tf_syscall6 (a wasm-tf program's own syscalls)
+var w_names: [u8; W_NAMES_CAP] = "memory_startsyssyscall6argcargvrdtsctftf_syscall6";
+var w_sysfn: u64;       // wasm-tf: tf_syscall6's function index + 1 (0: none)
 
 var w_tf: u64;          // 1: wasm-tf (no sys imports)
 var w_mem_mb: u64;      // TL_WASM_MEM, MiB (0: the default)
@@ -201,6 +211,38 @@ fn w_i32c(v: u64) -> u64 {
         fail_at(1, 0);
     }
     return w_callf(w_hbase + h);
+}
+
+// The syscall the seven i64s on the stack ask: the host's sys.syscall6, or
+// in wasm-tf the program's tf_syscall6 (w_sysfn).
+@total fn w_callsys() -> u64 {
+    if w_tf {
+        if w_sysfn == 0 {
+            fail_at(1, 0);
+        }
+        return w_callf(w_sysfn - 1);
+    }
+    return w_callf(WI_SYS6);
+}
+
+// Whether symbol s is named tf_syscall6 (w_names at 38).
+@total fn w_is_sysfn(s: u64) -> u64 {
+    if s >= SYM_CAP || sym_len[s] != 11 {
+        return 0;
+    }
+    let st = sym_start[s];
+    let k = 0;
+    while k < 11 fuel 11 {
+        let q = st + k;
+        if q >= POOL_CAP {
+            return 0;
+        }
+        if sym_pool[q] != w_names[38 + k] {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
 }
 
 // A block, loop or if opened (n 1) or n closed (w_close).
@@ -864,7 +906,7 @@ fn w_rw_check(n: u64) -> u64 {
         w_lset(w_sx(0));
         w_rw_check(w_buf_len());
         let a = w_ga(gv_addr[w_bsym()]);
-        if w_tf {
+        if w_tf && w_sysfn == 0 {
             wf_b(0x00);
             return 0;
         }
@@ -881,7 +923,7 @@ fn w_rw_check(n: u64) -> u64 {
         w_i64c(0);
         w_i64c(0);
         w_i64c(0);
-        w_callf(WI_SYS6);
+        w_callsys();
         return 0;
     }
     if n == S_ARGV {
@@ -1700,7 +1742,7 @@ fn w_mapfill() -> u64 {
 // with local l's bytes and what is left of the heap: tests/wasm/run.mjs
 // lists them under TL_WASM_TRACE=2 (a static memory budget's ledger).
 fn w_note(k: u64, l: u64) -> u64 {
-    if w_tf {
+    if w_tf && w_sysfn == 0 {
         return 0;
     }
     w_i64c(k);
@@ -1712,7 +1754,7 @@ fn w_note(k: u64, l: u64) -> u64 {
     w_i64c(0);
     w_i64c(0);
     w_i64c(0);
-    w_callf(WI_SYS6);
+    w_callsys();
     wf_b(0x1a);
     return 0;
 }
@@ -1722,7 +1764,7 @@ fn w_note(k: u64, l: u64) -> u64 {
 // tests/wasm/run.mjs reports under TL_WASM_TRACE=1.
 fn w_nomem(l: u64) -> u64 {
     wf_b2(0x04, 0x40);
-    if w_tf == 0 {
+    if w_tf == 0 || w_sysfn != 0 {
         w_i64c(1000);
         w_lget(l);
         w_gget(WG_HTOP);
@@ -1732,7 +1774,7 @@ fn w_nomem(l: u64) -> u64 {
         w_i64c(0);
         w_i64c(0);
         w_i64c(0);
-        w_callf(WI_SYS6);
+        w_callsys();
         wf_b(0x1a);
     }
     wf_b(0x00);
@@ -1974,6 +2016,14 @@ fn w_helpers() -> u64 {
     w_trap_if();
     w_lget(4);
     w_gset(WG_AP);
+    // an allocation of 1 MiB or more: the test host's pseudo-syscall 1004
+    // (its bytes), which tests/wasm/run.mjs lists under TL_WASM_TRACE=2
+    w_lget(1);
+    w_i64c(1048576);
+    wf_b(0x5a);
+    wf_b2(0x04, 0x40);
+    w_note(1004, 1);
+    wf_b(0x0b);
     w_lget(3);
     w_hend(4);
     // arena_reserve(n): 0 or an arena already carved traps
@@ -2070,7 +2120,7 @@ fn w_helpers() -> u64 {
     wf_b2(0x04, 0x7e);
     w_i64c(0);
     wf_b(0x05);
-    if w_tf {
+    if w_tf && w_sysfn == 0 {
         wf_b(0x00);
     } else {
         let a = 0;
@@ -2078,7 +2128,7 @@ fn w_helpers() -> u64 {
             w_lget(a);
             a = a + 1;
         }
-        w_callf(WI_SYS6);
+        w_callsys();
     }
     wf_b(0x0b);
     wf_b(0x0b);
@@ -2090,7 +2140,18 @@ fn w_helpers() -> u64 {
     w_vloop(1);
     w_hend(1);
     // exit(v)
-    if w_tf {
+    if w_tf && w_sysfn == 0 {
+        wf_b(0x00);
+    } else if w_tf {
+        w_i64c(60);
+        w_lget(0);
+        w_i64c(0);
+        w_i64c(0);
+        w_i64c(0);
+        w_i64c(0);
+        w_i64c(0);
+        w_callsys();
+        wf_b(0x1a);
         wf_b(0x00);
     } else {
         w_i64c(60);
@@ -2267,6 +2328,9 @@ fn w_program() -> u64 {
         if wx_import_of(s) == 0 {
             wf_idx[s] = w_hbase + W_NH + w_ndef;
             w_ndef = w_ndef + 1;
+            if w_tf && md_np(s) == 7 && w_is_sysfn(s) {
+                w_sysfn = wf_idx[s] + 1;
+            }
         }
         i = i + 1;
     }
@@ -2533,6 +2597,7 @@ fn w_imp_sys(n: u64, np: u64) -> u64 {
 // wasm module on stdout.
 fn tl0c_wasm(tf: u64) -> u64 {
     w_tf = tf;
+    w_sysfn = 0;
     w_target = 1;
     read_all();
     asm_reset();
