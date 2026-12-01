@@ -8059,7 +8059,8 @@ node prints "PD <block> <deferred> <refused> <attached> <kept at the
 attach> <settled early> <dropped> <collections that waited> <us waited>
 <finalized from a kept layer> <r3 restarts>".
 scripts/harness/pack.sh with PIPE_PROPOSE=1 builds it and marks the bundle
-(bin/PIPE): the front then runs it with TL_PIPE=1 unless TL_PIPE is set.
+(bin/PIPE): the front runs its pipeline only with TL_PIPE=1 set by the
+caller (unset is off) and prints the TL_PIPE it ran with.
 tests/node/pipe_devnet runs it (VAL_ENV="TL_PIPE=1"): a lone validator and
 a validator + full follower, every root checked by the full-state node.
 
