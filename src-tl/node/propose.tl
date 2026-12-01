@@ -3939,6 +3939,7 @@ fn pr_fx_reap(st: u64) -> u64 {
         }
     }
     store64(h + 8, st);
+    imp_px_kclear();                               // TL_PX_KRING=1: its region's pages freed (node/import.tl)
     syscall6(60, 0, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -3947,12 +3948,17 @@ fn pr_fx_reap(st: u64) -> u64 {
 // the fork failed.
 @span(parent, 32) fn pr_fx_spawn(parent: u64, view: View, ts_ms: Millis) -> FxLive {
     pr_ppid = nd_getpid();
+    // TL_PX_KRING=1: the region its workers write (node/import.tl imp_px_kpick); none free, no fork
+    let kr = PX_KR;
+    if if_par_veto == 0 { kr = imp_px_kpick(); if imp_px_r0 != 0 && kr >= PX_KR { return 0; } }
+    imp_px_kk = kr;
     let kd = 0;
     if if_par_veto != 0 { kd = ovl_kid_pre(parent); if kd == 0 { return 0; } }   // disk3: armed on parent before the fork (node/state_disk3_fx.tl)
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 { if kd != 0 { ovl_kid_claim(); } ly_child(); pr_fx_child(parent, view, ts_ms, imp_pdeath_lfd(pr_ppid)); }
     if kd != 0 { ovl_kid_post(pid); }
     if pid > 18446744073709547520 { return 0; }
+    imp_px_ktake(kr, pid);
     return pid;
 }
 
