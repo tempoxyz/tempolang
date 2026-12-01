@@ -58,7 +58,8 @@
 // of root timings every N roots), TL_D3_R3_WARM (the warm-up's wait at open in
 // ms, default 30000; 0: no warm-up; d3s_warm), TL_D3_WARM_BG (1: the open
 // posts the warm-up and goes on; default 0), TL_D3_R3_PROV (the provider's
-// v3p_pmode: 0 kept buckets and branch answers, 3 as before them).
+// v3p_pmode: 3, the default, the provider before kept buckets; 0 kept
+// buckets and branch answers, off by default: docs/engine/r3.md).
 // Exits: 74 an r3 call failed (a worker died or halted), 73 a root r3 gave
 // differs from v2's for the same finalized block, 95 the capture is full.
 
@@ -145,10 +146,13 @@ var d3s_wm: u64;                   // the warm-up: 0 off, else ms the store's op
 var d3s_wo: [u8; 32];              // the Nonce precompile's hashed address
 var d3s_wok: u64;                  // stats: 1 the open's warm-up finished in time
 var d3s_k_wbg: [u8; 16] = "TL_D3_WARM_BG=";
-// The provider under r3 (store/v3_r3p.tl v3p_pmode): 0 (default) each worker
-// keeps the bucket it read and answers below a bucket with the branch of its
-// leaves; bit 0 keeps none, bit 1 answers with the leaves (r3 inserts and
-// hashes every one, as before).
+// The provider under r3 (store/v3_r3p.tl v3p_pmode): 3 (default) keeps no
+// bucket and answers below a bucket with the leaves (r3 inserts and hashes
+// every one); 0 each worker keeps the bucket it read and answers below a
+// bucket with the branch of its leaves (bit 0 keeps none, bit 1 answers with
+// the leaves). 0 was the default from #934 to here, and cost xe over disk3
+// 42% at 10 GiB on the bench box (docs/engine/r3.md "Cold buckets"), so it
+// is off until an N=3 bench-box A/B on the row config wins.
 var d3s_k_prov: [u8; 16] = "TL_D3_R3_PROV=";
 var d3s_wbg: u64;                  // 1: the open posts the warm-up and does not wait (TL_D3_WARM_BG)
 var d3s_wpend: u64;                // 1: a background warm-up not seen done yet (d3s_warm_poll)
@@ -405,7 +409,7 @@ fn d3s_start() -> u64 {
     }
     ly_use(LY_R3D3, d3s_nw);
     d3s_flush = d3s_env(bufaddr(d3s_k_fl), 15, n, 4096);
-    v3p_pmode = d3s_env(bufaddr(d3s_k_prov), 14, n, 0) & 3;
+    v3p_pmode = d3s_env(bufaddr(d3s_k_prov), 14, n, 3) & 3;
     d3s_epoch = d3s_env(bufaddr(d3s_k_ep), 15, n, 256);
     d3s_mib = d3s_env(bufaddr(d3s_k_mib), 13, n, d3s_mib_def(ly_mib(), d3s_nw));
     d3s_xu = d3s_env(bufaddr(d3s_k_xu), 12, n, 0);
