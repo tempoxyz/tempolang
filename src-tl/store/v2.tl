@@ -4013,6 +4013,428 @@ fn v2_patch_checks(on: u64) -> u64 {
     return 0;
 }
 
+// --- the owner run (TL_V2_NRUN; docs/engine/disk3.md 11) ------------------------
+// One configured owner (hashed: the node's Nonce precompile) whose FS run a
+// commit rewrites whole and packed (TL_V2_NRUN >= 1, v2nr_config before the
+// open): when the owner has staged slots and is not wiped, its pages are
+// streamed in index order, each decoded and merged with the owner's sorted
+// staged slots, and the records cut into full pages at strict fences. Every
+// old position is replaced in order and each new page goes under the
+// position being consumed when it fills, so the ops keep v2x_op_begin's
+// order and the entries their key order (the wiped path's pattern, spread
+// across positions), and no more than a page of records is held (V2_MRCAP
+// never binds). TL_V2_NRUN_CHECK=1 decodes every page written back and
+// compares it with its records (a difference is corruption, 94).
+//
+const V2NR_WCAP = 8192;           // records the encoder window holds
+const V2NR_SN = 24;               // per-merge counters (v2nr_st)
+const V2NR_SB = 4096;
+// per-merge counters: run rewrites, old positions, source pages read from
+// the device, page cache hits, pages taken from A, fallbacks, pages
+// written, records written, bytes used, B pages, B overflows, A pages
+// verified, ns of the run rewrites, the owner on the old path (wiped, a new
+// run), the generation the merge flips to, ns of the FS rewrite (every
+// owner), (16: the merge's ns, store/v2_merge.tl), pages kept
+const V2NR_S_RUNS = 0;
+const V2NR_S_OLDP = 1;
+const V2NR_S_PR = 2;
+const V2NR_S_PH = 3;
+const V2NR_S_SRCA = 4;
+const V2NR_S_FB = 5;
+const V2NR_S_PW = 6;
+const V2NR_S_RECS = 7;
+const V2NR_S_USED = 8;
+const V2NR_S_BPW = 9;
+const V2NR_S_BOVF = 10;
+const V2NR_S_VER = 11;
+const V2NR_S_NS = 12;
+const V2NR_S_OLD = 13;
+const V2NR_S_GEN = 14;
+const V2NR_S_FSNS = 15;
+const V2NR_S_KEEP = 17;           // pages no staged slot reached, kept as they were
+const V2NR_S_WHOLE = 18;          // runs rewritten whole (a staged slot a page or more)
+var v2nr_mode: u64;               // TL_V2_NRUN: 0 off, 1 packed rewrite
+var v2nr_own: [u8; 32];           // the run's owner (hashed)
+var v2nr_chk: u64;                // TL_V2_NRUN_CHECK
+var v2nr_can: u64;                // a canary (tests, v2nr_canary: 4)
+var v2nr_log: u64;                // TL_D3X_LOG: an "X mstat" line per merge (store/v2_merge.tl)
+@span(256) var v2nr_st: u64;      // 256 bytes shared with the merge child (0: v2nr_sl)
+var v2nr_sl: [u64; 32];
+var v2nr_seen: u64;               // this commit's rewrites of the run owner (whole or on the old path; 0: left alone)
+var v2nr_m: u64;                  // records in the encoder window (v2_mr[0, m))
+var v2nr_pre: u64;                // the encoder's page mode
+var v2nr_k1: u64;
+var v2nr_t0: u64;
+var v2nr_kc: [u8; 24] = "TL_V2_NRUN_CHECK=";
+var v2nr_kl: [u8; 24] = "TL_D3X_LOG=";
+var v2nr_kn: [u8; 24] = "TL_V2_NRUN=";
+
+// The run's owner (hashed) and mode (0 or 1), before the open; the
+// switches from the environment.
+@span(own, 32) fn v2nr_config(own: u64, mode: u64) -> u64 {
+    if mode != 1 {
+        v2nr_mode = 0;
+        return 0;
+    }
+    v2_cp32(bufaddr(v2nr_own), own);
+    v2nr_mode = mode;
+    v2nr_chk = v2r_envk(bufaddr(v2nr_kc), 17, 0, 0, 1);
+    v2nr_log = v2r_envk(bufaddr(v2nr_kl), 11, 0, 0, 1);
+    return 0;
+}
+
+// Tests (the drivers' TL_V2NR_CAN): canary c (1-4, see v2nr_adopt,
+// v2nr_src_ok, v2nr_bput and v2_rewrite_run), 0 none.
+fn v2nr_canary(c: u64) -> u64 {
+    v2nr_can = 0;
+    if c <= 4 {
+        v2nr_can = c;
+    }
+    return 0;
+}
+
+// TL_V2_NRUN from the environment (0 or 1; the drivers' switch).
+fn v2nr_env_mode() -> u64 {
+    return v2r_envk(bufaddr(v2nr_kn), 11, 0, 0, 1);
+}
+
+// 1 when haddr hk is the configured run owner (TL_V2_NRUN >= 1).
+@span(hk, 32) fn v2_nrun_owner(hk: u64) -> u64 {
+    if v2nr_mode == 0 {
+        return 0;
+    }
+    return v2_eq32(hk, bufaddr(v2nr_own));
+}
+
+// The per-merge counters (in v2nr_st, shared with the merge owner, when
+// mapped; else v2nr_sl).
+fn v2nr_sget(k: u64) -> u64 {
+    if k >= V2NR_SN {
+        return 0;
+    }
+    if v2nr_st != 0 {
+        return pf_r64(v2nr_st, 256, wmul(k, 8));
+    }
+    return v2nr_sl[k];
+}
+
+fn v2nr_sset(k: u64, v: u64) -> u64 {
+    if k >= V2NR_SN {
+        return 0;
+    }
+    if v2nr_st != 0 {
+        return pf_w64(v2nr_st, 256, wmul(k, 8), v);
+    }
+    v2nr_sl[k] = v;
+    return 0;
+}
+
+fn v2nr_sadd(k: u64, n: u64) -> u64 {
+    return v2nr_sset(k, wadd(v2nr_sget(k), n));
+}
+
+// The forking process's shared counters (V2NR_SB bytes at p).
+@span(p, 4096) fn v2nr_set_st(p: u64) -> u64 {
+    v2nr_st = p;
+    return 0;
+}
+
+// A commit's start (v2_commit_data): counters from zero.
+fn v2nr_begin() -> u64 {
+    if v2nr_mode == 0 {
+        return 0;
+    }
+    let k = 0;
+    while k < V2NR_SN fuel V2NR_SN {
+        v2nr_sset(k, 0);
+        k = k + 1;
+    }
+    v2nr_seen = 0;
+    v2nr_t0 = v2r_ns();
+    return 0;
+}
+
+// After the FS rewrite: the counters' generation and time.
+fn v2nr_end() -> u64 {
+    if v2nr_mode == 0 {
+        return 0;
+    }
+    let g = wadd(v2_gen, 1);
+    v2nr_sadd(V2NR_S_GEN, g);
+    v2nr_sadd(V2NR_S_FSNS, wsub(v2r_ns(), v2nr_t0));
+    return 0;
+}
+
+// The open page (v2_pgb(1)) of the window's first n records written: an
+// entry of the open op, checked back (TL_V2_NRUN_CHECK).
+fn v2nr_flush(n: u64) -> u64 {
+    let pg = v2_pgb(1);
+    let k2 = v2_k8(v2_mrs(0));
+    let used = pf_used(pg, 4096);
+    let pid = v2_pnew(pg);
+    let cs = pf_r32(pg, 4096, 12);
+    v2x_op_ent(v2nr_k1, k2, pid, cs);
+    v2nr_sadd(V2NR_S_PW, 1);
+    v2nr_sadd(V2NR_S_RECS, n);
+    v2nr_sadd(V2NR_S_USED, used);
+    if v2nr_chk == 1 {
+        v2nr_check(pg, n);
+    }
+    return 0;
+}
+
+// TL_V2_NRUN_CHECK: the sealed page pg decoded back is the window's first n
+// records, else corruption (v2_corrupt: 94).
+@span(pg, 4096) fn v2nr_check(pg: u64, n: u64) -> u64 {
+    if v2_mr == 0 {
+        v2_corrupt(2);
+        return 0;
+    }
+    let out = mpt_sl(v2_mr, V2_MRB, 1048576, 1048576);
+    if pf_page_ok(pg, 4096, PageKind.Fs) == 0 || pf_cmp(mpt_sl(pg, 4096, 16, 32), bufaddr(v2nr_own)) != 1 {
+        v2_corrupt(2);
+        return 0;
+    }
+    let d = pf_fs_decode_v(pg, 4096, out, 1048576, 96);
+    if d == PF_BAD || d != n {
+        v2_corrupt(2);
+        return 0;
+    }
+    let i = 0;
+    while i < n && i < V2NR_WCAP fuel V2NR_WCAP {
+        let a = mpt_sl(out, 1048576, wmul(i, 96), 96);
+        let b = v2_mrs(i);
+        let k = 0;
+        while k < 96 fuel 12 {
+            if pf_r64(a, 96, k) != pf_r64(b, 96, k) {
+                v2_corrupt(2);
+                return 0;
+            }
+            k = k + 8;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Record r (hslot, value, preimage: 96 bytes) onto the run's open page;
+// a full page is cut at its last fence and written, the records after
+// the cut carried to the next.
+@span(r, 96) fn v2nr_add(r: u64) -> u64 {
+    let m = v2nr_m;
+    if m >= V2NR_WCAP {
+        v2_corrupt(2);
+        return 0;
+    }
+    let w = v2_mrs(m);
+    rlp_copy_from(w, 96, 0, r, 96, 0, 96);
+    if (v2_flags & 1) == 0 {
+        v2_zero32(mpt_sl(w, 96, 64, 32));
+    }
+    let pg = v2_pgb(1);
+    if v2_padd(V2Idx.Fs, pg, m) == 1 {
+        v2nr_m = m + 1;
+        return 0;
+    }
+    if m == 0 {
+        v2_corrupt(2);
+        return 0;
+    }
+    // the last fence at or before m
+    let cut = m;
+    let it = 0;
+    while cut > 0 && v2_samek8(V2Idx.Fs, cut - 1, cut) == 1 && it < V2NR_WCAP fuel V2NR_WCAP {
+        cut = cut - 1;
+        it = it + 1;
+    }
+    if cut == 0 {
+        v2_corrupt(2);
+        return 0;
+    }
+    if cut < m {
+        v2_pinit(V2Idx.Fs, pg, bufaddr(v2nr_own), v2nr_pre);
+        let q = 0;
+        while q < cut && q < V2NR_WCAP fuel V2NR_WCAP {
+            if v2_padd(V2Idx.Fs, pg, q) == 0 {
+                v2_corrupt(2);
+                return 0;
+            }
+            q = q + 1;
+        }
+    }
+    v2nr_flush(cut);
+    // records [cut, m] to the front, onto a fresh page
+    let t = wadd(wsub(m, cut), 1);
+    let q2 = 0;
+    while q2 < t && q2 < V2NR_WCAP fuel V2NR_WCAP {
+        rlp_copy_from(v2_mrs(q2), 96, 0, v2_mrs(wadd(cut, q2)), 96, 0, 96);
+        q2 = q2 + 1;
+    }
+    v2_pinit(V2Idx.Fs, pg, bufaddr(v2nr_own), v2nr_pre);
+    let q3 = 0;
+    while q3 < t && q3 < V2NR_WCAP fuel V2NR_WCAP {
+        if v2_padd(V2Idx.Fs, pg, q3) == 0 {
+            v2_corrupt(2);
+            return 0;
+        }
+        q3 = q3 + 1;
+    }
+    v2nr_m = t;
+    return 0;
+}
+
+// Staged slot s onto the run (a zero value deletes: nothing).
+fn v2nr_staged(s: u64) -> u64 {
+    let r = v2_ssp(v2_u32(0, s));
+    if v2_z32(mpt_sl(r, V2_SSE, 64, 32)) == 1 {
+        return 0;
+    }
+    return v2nr_add(mpt_sl(r, V2_SSE, 32, 96));
+}
+
+// The run owner's whole run rewritten with its sorted staged slots [i, j)
+// (not wiped): ops on FS, every old position replaced in order (see
+// above). 0, or 2 on a corrupt page.
+@span(owner, 32) fn v2_rewrite_run(owner: u64, i: u64, j: u64) -> u64 {
+    let k1 = v2_k8(owner);
+    let first = v2_first(V2Idx.Fs, k1);
+    if first == V2X_NONE {
+        // a new run: the old path
+        v2nr_seen = wadd(v2nr_seen, 1);
+        v2nr_sadd(V2NR_S_OLD, 1);
+        return v2_rewrite(V2Idx.Fs, owner, 0, i, j);
+    }
+    let t0 = v2r_ns();
+    let r0 = v2_reads;
+    let h0 = v2_pc_hits;
+    v2nr_seen = wadd(v2nr_seen, 1);
+    v2nr_pre = PF_FS_BIS;
+    if (v2_flags & 1) != 0 {
+        v2nr_pre = v2nr_pre | PF_FS_PRE;
+    }
+    v2nr_m = 0;
+    v2nr_k1 = k1;
+    v2_pinit(V2Idx.Fs, v2_pgb(1), owner, v2nr_pre);
+    let src = v2_pgb(8);
+    // the whole run, every page cut again (packed), when the batch holds a
+    // staged slot a page or more (a busy owner: most pages are dirty, and
+    // the split pages an import or the old path left are packed); else
+    // the pages no staged slot reaches stay as they are
+    let npos = 0;
+    let q = first;
+    let itq = 0;
+    while q != V2X_NONE && itq < 4294967296 fuel 4294967296 {
+        itq = itq + 1;
+        if v2x_k1(v2x_at(V2Idx.Fs, q)) != k1 {
+            break;
+        }
+        npos = wadd(npos, 1);
+        q = v2x_next(V2Idx.Fs, q);
+    }
+    let whole = 0;
+    if wsub(j, i) >= npos {
+        whole = 1;
+        v2nr_sadd(V2NR_S_WHOLE, 1);
+    }
+    let s = i;
+    let pos = first;
+    let np = 0;
+    let nrw = 0;
+    let it = 0;
+    while pos != V2X_NONE && it < 4294967296 fuel 4294967296 {
+        it = it + 1;
+        let e = v2x_at(V2Idx.Fs, pos);
+        if v2x_k1(e) != k1 {
+            break;
+        }
+        let pid = v2x_pid(e);
+        let cs = v2x_cs(e);
+        let nx = v2x_next(V2Idx.Fs, pos);
+        // unless whole: a page no staged slot left reaches (none is left, or
+        // the next is at or past the next page's first key) stays as it is,
+        // so a merge that touches a few pages of a big run rewrites those
+        // alone; the records before it are written first, under the op
+        // before it
+        let keep = 0;
+        if whole == 1 {
+            keep = 0;
+        } else if s >= j {
+            keep = 1;
+        } else if nx != V2X_NONE {
+            let en = v2x_at(V2Idx.Fs, nx);
+            if v2x_k1(en) == k1 && v2_sk8(0, s) >= v2x_k2(en) {
+                keep = 1;
+            }
+        }
+        if keep == 1 {
+            if v2nr_m > 0 {
+                v2nr_flush(v2nr_m);
+                v2nr_m = 0;
+                v2_pinit(V2Idx.Fs, v2_pgb(1), owner, v2nr_pre);
+            }
+            v2nr_sadd(V2NR_S_KEEP, 1);
+            np = wadd(np, 1);
+            pos = nx;
+        } else {
+            if v2nr_can != 4 || nrw != 1 {
+                // (canary 4: the second rewritten position's Replace dropped)
+                v2x_op_begin(pos, V2xOp.Replace);
+                v2_pfree_later(pid);
+            }
+            nrw = wadd(nrw, 1);
+            if v2_pget(pid, cs, PageKind.Fs, src) == 0 {
+                return 2;
+            }
+            let d = v2_decode(V2Idx.Fs, src, owner);
+            if v2_bad != 0 {
+                return 2;
+            }
+            let r = 0;
+            while r < d && r < 10922 fuel 10922 {
+                let rec = v2_decr(r);
+                // the staged slots up to this record's key
+                let same = 0;
+                let it2 = 0;
+                while s < j && it2 < V2_SSCAP fuel V2_SSCAP {
+                    it2 = it2 + 1;
+                    let c = pf_cmp(v2_skey(0, s), mpt_sl(rec, 96, 0, 32));
+                    if c == 2 {
+                        break;
+                    }
+                    v2nr_staged(s);
+                    s = wadd(s, 1);
+                    if c == 1 {
+                        same = 1;
+                        break;
+                    }
+                }
+                if same == 0 {
+                    v2nr_add(rec);
+                }
+                r = r + 1;
+            }
+            np = wadd(np, 1);
+            pos = nx;
+        }
+    }
+    let it3 = 0;
+    while s < j && it3 < V2_SSCAP fuel V2_SSCAP {
+        it3 = it3 + 1;
+        v2nr_staged(s);
+        s = wadd(s, 1);
+    }
+    if v2nr_m > 0 {
+        v2nr_flush(v2nr_m);
+        v2nr_m = 0;
+    }
+    v2nr_sadd(V2NR_S_RUNS, 1);
+    v2nr_sadd(V2NR_S_OLDP, np);
+    v2nr_sadd(V2NR_S_PR, wsub(v2_reads, r0));
+    v2nr_sadd(V2NR_S_PH, wsub(v2_pc_hits, h0));
+    v2nr_sadd(V2NR_S_NS, wsub(v2r_ns(), t0));
+    return 0;
+}
+
 // --- commit: codes, tries, TT and index pages, meta, superblock -----------------
 
 fn v2_commit_codes() -> u64 {
@@ -4614,6 +5036,7 @@ fn v2_commit_data(tries: u64) -> u64 {
     if v2oc_on != 0 {
         v2oc_mark(1);
     }
+    v2nr_begin();
     let i = 0;
     let q = 0;
     while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
@@ -4632,8 +5055,19 @@ fn v2_commit_data(tries: u64) -> u64 {
             if w == 2 {
                 v2oc_mark(0);
             }
-            if v2_rewrite(V2Idx.Fs, hk, wiped, i, j) != 0 {
-                return 2;
+            if wiped == 0 && v2_nrun_owner(hk) == 1 {
+                // the run owner (TL_V2_NRUN): its whole run, packed
+                if v2_rewrite_run(hk, i, j) != 0 {
+                    return 2;
+                }
+            } else {
+                if wiped == 1 && v2_nrun_owner(hk) == 1 {
+                    v2nr_seen = wadd(v2nr_seen, 1);
+                    v2nr_sadd(V2NR_S_OLD, 1);
+                }
+                if v2_rewrite(V2Idx.Fs, hk, wiped, i, j) != 0 {
+                    return 2;
+                }
             }
             if w == 2 {
                 v2oc_add(0, wsub(j, i));
@@ -4651,6 +5085,7 @@ fn v2_commit_data(tries: u64) -> u64 {
     if v2oc_on != 0 {
         v2oc_add(1, i);
     }
+    v2nr_end();
     v2x_xrec_ops();
     v2x_ops_apply();
     // FA: the accounts whose leaf changes

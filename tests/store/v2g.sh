@@ -65,6 +65,26 @@ while [ "$s" -le "$SEEDS" ]; do
     s=$((s + 1))
 done
 echo "$LAST"
+# the owner run (store/v2.tl v2nr_, TL_V2_NRUN; the driver's run owner is
+# the owner with the most slots in the model at each create and open):
+# the model and r3 runs again with the run packed (TL_V2_NRUN=1), every
+# page written decoded back
+nr=0
+for n in 1; do
+    s=1
+    while [ "$s" -le "$SEEDS" ]; do
+        for b in 2 4; do
+            one "nrun $n sim model seed $s bucket $b" env TL_V2_NRUN=$n TL_V2_NRUN_CHECK=1 "$T/sim" $s 8 "$BLOCKS" $b 0 0 0 0 0
+            one "nrun $n file model seed $s bucket $b" env TL_V2_NRUN=$n TL_V2_NRUN_CHECK=1 "$T/file" $s 8 "$BLOCKS" $b "$T/state.v2" 0 0 0 0
+            nr=$((nr + 2))
+        done
+        one "nrun $n file r3 R=2 seed $s restarts" env TL_V2_NRUN=$n TL_V2_NRUN_CHECK=1 "$T/file" $s 8 "$BLOCKS" 4 "$T/state.v2" 1 2 $(( s % 5 + 3 )) 0
+        one "nrun $n file r3 R=2 seed $s pinned" env TL_V2_NRUN=$n "$T/file" $s 8 "$BLOCKS" 2 "$T/state.v2" 1 2 0 0 0 400 0 1
+        nr=$((nr + 2))
+        s=$((s + 1))
+    done
+done
+echo "v2g nrun runs=$nr"
 # the canary: the 20th finalization's given root off by a bit, model roots over a file
 caught=0
 s=1
