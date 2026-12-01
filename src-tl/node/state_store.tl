@@ -33,6 +33,11 @@ const SV_W32B = 33554432 - TL_WASM_TF * (33554432 - 524288);     // SV_MAXA x 32
 const SS_W32B = 134217728 - TL_WASM_TF * (134217728 - 524288);    // SV_MAXS x 32
 const SJ_W32B = 134217728 - TL_WASM_TF * (134217728 - 524288);    // SV_MAXJ x 32
 const WS_POSTB = 8388608 - TL_WASM_TF * (8388608 - 131072);     // SV_MAXA x 8
+// a block's code bytes (prestate and set_code), reused from the start by
+// every block (prestate_reset): rt_alloc per code grew the arena by the
+// block's code every block, which a follower that never exits runs out of
+// (a wasm-tf core after about 100 mainnet blocks). Past it, rt_alloc.
+const SV_CODEB = 67108864 - TL_WASM_TF * (67108864 - 2097152);
 enum SvJournal {
     Acct = 1, // account fields changed: old values saved
     NewAcct,  // account appended
@@ -80,6 +85,8 @@ var sj_codelen: [u64; SV_MAXJ];
 var sj_w1: u64;        // 32 per entry: old balance or old slot value
 var sj_w2: u64;        // 32 per entry: old code hash
 var sv_empty_ch: u64;  // keccak("")
+var sv_cbuf: u64;      // SV_CODEB bytes: this block's code
+var sv_cbo: u64;       // its bytes in use
 var sv_loading: u64;
 
 fn sv_init() -> u64 {
@@ -95,6 +102,8 @@ fn sv_init() -> u64 {
     sj_w1 = rt_alloc(SJ_W32B);
     sj_w2 = rt_alloc(SJ_W32B);
     sv_empty_ch = rt_alloc(32);
+    sv_cbuf = rt_alloc(SV_CODEB);
+    sv_cbo = 0;
     keccak256(sv_ecp(), 0, sv_ecp());
     sv_ready = 1;
     return 0;
@@ -362,8 +371,24 @@ fn ss_trunc(n: u64) -> u64 {
 
 // ---- loading the prestate (the import driver calls these) ----
 
+// n bytes for a code of this block: in sv_cbuf, or past it the arena's.
+@span(return, n) fn sv_code_alloc(n: u64) -> u64 {
+    let o = sv_cbo;
+    if sv_cbuf != 0 && o <= SV_CODEB && n <= SV_CODEB - o {
+        let r = ((n + 7) / 8) * 8;
+        if r <= SV_CODEB - o {
+            sv_cbo = o + r;
+        } else {
+            sv_cbo = SV_CODEB;
+        }
+        return mem_sl(sv_cbuf, SV_CODEB, o, n);
+    }
+    return rt_alloc(n);
+}
+
 fn prestate_reset() -> u64 {
     sv_init();
+    sv_cbo = 0;
     ws_gen = wadd(ws_gen, 1);
     sv_n = 0;
     ss_trunc(0);
@@ -390,7 +415,7 @@ fn prestate_reset() -> u64 {
     mem_copy(sv_bp(i), bal32, 32);
     sv_nonce[i] = nonce;
     if code_len > 0 {
-        let c = rt_alloc(code_len);
+        let c = sv_code_alloc(code_len);
         mem_copy(c, code, code_len);
         sv_code[i] = c;
         sv_codelen[i] = code_len;
@@ -690,7 +715,7 @@ fn bk_state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
     sv_set[i] = 1;
     let c = 0;
     if code_len > 0 {
-        c = rt_alloc(code_len);
+        c = sv_code_alloc(code_len);
         mem_copy(c, code, code_len);
         keccak256(c, code_len, sv_hp(i));
     } else {
