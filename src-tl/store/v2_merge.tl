@@ -293,7 +293,76 @@ var v2m_ready: u64;
     v2m_b = mpt_block(V2M_BMB, 1);
     v2m_tm = mpt_block(V2_TCAP, 1);
     v2m_rst = V2WD_RUN;
+    v2oc_init();
     v2m_ready = 1;
+    return 0;
+}
+
+// TL_D3X_LOG=1 (default 0; disk3's stager log, node/state_disk3_stx.tl):
+// every forked merge counts per owner (store/v2.tl V2OC_N), the Nonce
+// precompile's storage watched, and its adoption prints one line (v2oc_say)
+//   X mstat g=<generation adopted> k=<layers merged> nonce_sl= nonce_pr=
+//     nonce_ph= nonce_pw= nonce_wb= nonce_ns= nonce_bg= nonce_br= all_ow=
+//     all_sl= all_pr= all_ph= all_pw= all_wb= all_ns= all_bg= all_br= m_pr=
+//     m_ph= m_pw= m_wb= m_ns=
+// nonce_ the watched owner, all_ every owner, over the FS rewrite
+// (v2_commit_data): sl staged slots, pr pages read from the device, ph
+// page cache hits, pw pages written, wb their bytes, ns its time; bg / br
+// its storage tries' dirty buckets given a record or rebuilt (the root);
+// ow owners rewritten; m_ the whole child, root, TT, index and meta pages
+// included.
+var v2m_naddr: [u8; 32] = "NONCE";   // the Nonce precompile, 0x4e4f4e4345 00.. (node/state_disk3_hot.tl d3h_naddr)
+var v2m_m_xs: [u8; 16] = "X mstat g=";
+var v2m_m_oc: [u8; 256] = " nonce_sl= nonce_pr= nonce_ph= nonce_pw= nonce_wb= nonce_ns= nonce_bg= nonce_br= all_ow= all_sl= all_pr= all_ph= all_pw= all_wb= all_ns= all_bg= all_br= m_pr= m_ph= m_pw= m_wb= m_ns=";
+
+fn v2oc_init() -> u64 {
+    if v2oc_sh != 0 || v2r_envv(4, 0, 0, 1) != 1 {
+        return 0;
+    }
+    st_keccak256(bufaddr(v2m_naddr), 20, bufaddr(v2oc_own));
+    v2oc_sh = v2wd_shm(V2OC_B);
+    return 0;
+}
+
+// The adoption's X mstat line (one write).
+fn v2oc_say() -> u64 {
+    if v2oc_sh == 0 {
+        return 0;
+    }
+    flush();
+    let i = 0;
+    while i < 16 fuel 16 {
+        let c = v2m_m_xs[i];
+        if c == 0 {
+            break;
+        }
+        put(c);
+        i = i + 1;
+    }
+    put_num(v2_gen);
+    put(' ');
+    put('k');
+    put('=');
+    put_num(v2m_kfork);
+    // each label up to its '=', then its word
+    let p = 0;
+    let k = 0;
+    while k < 22 && p < 256 fuel 22 {
+        let n = 0;
+        while p < 256 && n < 16 fuel 16 {
+            let c2 = v2m_m_oc[p];
+            p = p + 1;
+            n = n + 1;
+            put(c2);
+            if c2 == '=' {
+                break;
+            }
+        }
+        put_num(v2oc_get(k));
+        k = k + 1;
+    }
+    put(10);
+    flush();
     return 0;
 }
 
@@ -533,6 +602,8 @@ fn v2m_child(ppid: u64) -> ! {
     // the kept (unfinalized) segments are this copy's to undo: the merge
     // roots the finalized state
     v2_seg_clear();
+    // per-owner counters for the forking process (store/v2.tl V2OC_N)
+    v2oc_begin();
     let rc = 0;
     if v2g_jx == 1 {
         // given finalizations: the node takes this merge's summaries
@@ -540,6 +611,7 @@ fn v2m_child(ppid: u64) -> ! {
     } else {
         rc = v2m_merge();
     }
+    v2oc_end();
     return v2wd_exit(rc);
 }
 
@@ -1068,6 +1140,7 @@ fn v2m_parse() -> u64 {
     if v2_bad != 0 {
         return 2;
     }
+    v2oc_say();
     return 0;
 }
 

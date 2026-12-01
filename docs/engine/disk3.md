@@ -1194,7 +1194,14 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   q=<entry> wait_ms=<a merge in flight waited for; stream: the fork to the validator's hold> merge_ms=<the in-line
   merge> k=<layers> mode=<0 merge, 1 stream> w=", and the mempool process one per pin that waited 10 ms or more,
   "X pinwait ev=<epoch> ms= w=" (every wait's ms summed on its "rd" line as pinwait_ms=). Each line is one write;
-  the P lines' root_us gives each restart block's root.
+  the P lines' root_us gives each restart block's root. The same switch makes every forked merge count per owner
+  (store/v2.tl `v2oc_*`, into a shared page the store maps before the merge's first fork) and its adoption print
+  one more line from store/v2_merge.tl (`v2oc_say`), "X mstat g=<generation> k=<layers> nonce_sl= nonce_pr=
+  nonce_ph= nonce_pw= nonce_wb= nonce_ns= nonce_bg= nonce_br= all_ow= all_sl= all_pr= all_ph= all_pw= all_wb=
+  all_ns= all_bg= all_br= m_pr= m_ph= m_pw= m_wb= m_ns=": nonce_ the Nonce precompile's storage, all_ every owner,
+  over the merge's FS rewrite (staged slots, FS pages read from the device and hit in the page cache, pages
+  written and their bytes, ns; ow owners rewritten) and its storage tries' dirty buckets (bg given a bucket record,
+  br rebuilt), m_ the whole child (root, FA, TT, index and meta pages too).
 - **TL_D3X_SETTLE=stream** (A1; default merge). A restart under the stager forks the new workers over the pages as
   they are, at generation G, instead of merging every layer first (`d3x_r3_settle`, 5.3-8.4 s in box runs): the
   stager publishes G (D3X_R3G), forks, answers P = q, and takes no entry and adopts nothing until the validator
