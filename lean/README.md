@@ -520,9 +520,14 @@ tip20_node shape (MODULE's ops over Ledger.Specs.MODULE).
   spec's invariants carried (Carry.lean: call_steps, call_keeps;
   call_nonce_mono, no replay: no op the dispatcher runs lowers a 2D nonce;
   call_ptr_bound).
-- fee_manager_node (Gen0/FMN/): 16 of its 18 ops (the views,
-  set_user_token, set_validator_token, distribute_fees, rebalance_swap); its
-  Host adds lr_mulc to the multiply and divide contracts.
+- fee_manager_node (Gen0/FMN/): all 18 ops (Views, Setters, Amm:
+  rebalance_swap, Rollback: burn and mint), the dispatcher (call_refines;
+  burn and mint with OpPostRB), and the spec's invariants carried over the
+  embedder's journal (Carry.lean: call_steps, call_keeps, call_lp): every op
+  the dispatcher runs that does not fault leaves a store related to the
+  start, in memory, or after a rollback op's revert in the embedder's
+  rollback of it. Its Host adds lr_mulc to the multiply and divide
+  contracts.
 
 Rollback ops (fee_manager_node's mint and burn) may revert after a put: the
 cells written before the revert are the embedder's to roll back
