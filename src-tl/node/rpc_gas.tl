@@ -130,6 +130,8 @@ fn rg_block(s: u64) -> u64 {
 
 // The suggested tip at the head; rg_err = 1 when there is no head.
 var rg_err: u64;
+var rg_short: u64;      // the walk reached a block the ring does not hold before RG_BLOCKS (rpc_unav)
+var rg_lshort: u64;     // rg_short of the cached rg_lp
 fn rg_tip() -> u64 {
     rg_err = 0;
     if rs_have == 0 {
@@ -143,6 +145,9 @@ fn rg_tip() -> u64 {
     }
     let hk = rs_key(rs_rec(hs) + 32);
     if rg_lk != 0 && rg_lk == hk {
+        if rg_lshort == 1 {
+            rpc_unav = 1;
+        }
         return rg_lp;
     }
     let maxb = rs_head;
@@ -151,11 +156,12 @@ fn rg_tip() -> u64 {
     rg_nv = 0;
     let zeros = 0;
     let filled = 0;
+    rg_short = 0;
     let i = 0;
     while i < maxb && i < RG_WALK fuel RG_WALK {
         if i > rs_head { break; }       // never: maxb <= rs_head
         let s = rs_slot(rs_head - i);
-        if s >= RS_SLOTS { break; }     // RS_NONE
+        if s >= RS_SLOTS { rg_short = 1; break; }     // RS_NONE
         rg_block(s);
         let e = s * RG_EW;              // rg_block's entry
         if rg_cache == 0 { break; }     // never: rg_block maps it
@@ -204,6 +210,10 @@ fn rg_tip() -> u64 {
     if price > RG_MAX { price = RG_MAX; }
     rg_lp = price;
     rg_lk = hk;
+    rg_lshort = rg_short;
+    if rg_short == 1 {
+        rpc_unav = 1;
+    }
     return price;
 }
 

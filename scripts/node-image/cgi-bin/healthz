@@ -1,0 +1,11 @@
+#!/bin/sh
+# 200 unless the follower stopped, or is live and imported nothing for
+# STUCK_SECS (scripts/node-image/entrypoint.sh): a liveness probe.
+. /tmp/tlnode/env 2> /dev/null || :
+p=$(cat /tmp/tlnode/phase 2> /dev/null || echo starting)
+now=$(date +%s); last=$(cat /tmp/tlnode/last_blk 2> /dev/null || echo "$now")
+if [ "$p" = stopped ] || { [ "$p" = live ] && [ $((now - last)) -gt "${STUCK_SECS:-300}" ]; }; then
+  printf 'Status: 503 Service Unavailable\r\nContent-Type: text/plain\r\n\r\n%s\n' "$p"
+else
+  printf 'Content-Type: text/plain\r\n\r\nok %s\n' "$p"
+fi

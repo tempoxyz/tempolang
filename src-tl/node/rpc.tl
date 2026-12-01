@@ -63,6 +63,14 @@ var rs_txht: u64;            // tx hash table cells: rs_cap / 512, at least RS_T
 var rs_tx_tab: u64;          // rs_txht 16-byte cells: key, then block number << 16 | index in block
 var rs_have: u64;            // a block is stored
 var rs_head: u64;            // head (latest) block number
+var rpc_head_ts: Timestamp;  // the head block's timestamp (rh_stale)
+// For a load balancer in front (the H line's seventh number, rh_lb): 1 when
+// the request being answered holds a call this node cannot answer the way
+// a Rust archive node would (an unknown method, a block, transaction or log
+// range outside the blocks it keeps or past its head, state outside its
+// history, a pending tag), so rh_serve answers it HTTP 503 and the balancer
+// asks another node; rpc_handle clears it per request body.
+var rpc_unav: u64;
 var rs_tmp: u64;             // 256 scratch
 var rs_bloom: u64;           // 256 scratch
 var rpc_on: u64;
@@ -672,6 +680,7 @@ fn rs_txl_fp(t: u64) -> u64 {
     rs_ht_put(rec + 32, num);
     rs_head = num;
     rs_have = 1;
+    rpc_head_ts = imp_u(hdr, I_TIMESTAMP);
     rpc_n_blocks = wadd(rpc_n_blocks, 1);
     rpool_on_block();
     rws_on_block(s);
@@ -1743,6 +1752,7 @@ fn m_logs() -> u64 {
         return 0;
     }
     if rs_have == 0 {
+        rpc_unav = 1;
         rj_arr();
         rj_end_arr();
         return 0;
@@ -1778,8 +1788,10 @@ fn m_logs() -> u64 {
     }
     if to > rs_head {
         to = rs_head;
+        rpc_unav = 1;
     }
     if from > rs_head {
+        rpc_unav = 1;
         rj_arr();
         rj_end_arr();
         return 0;
@@ -1796,6 +1808,8 @@ fn m_logs() -> u64 {
             if rjc_logs(s) == 0 {
                 rpc_logs_block(s);
             }
+        } else {
+            rpc_unav = 1;    // a block the ring no longer (or never) held
         }
         b = wadd(b, 1);
         c = c + 1;
@@ -2546,7 +2560,7 @@ var rpc_extra_ret: u64;
     if rfr_ph != 0 { return rfr_dispatch(m, mn); }
     if rq_eq(m, mn, rn_chainId) == 1 { return rj_qty(imp_chain); }
     if rq_eq(m, mn, rn_blockNumber) == 1 {
-        if rs_have == 0 { return rj_qty(0); }
+        if rs_have == 0 { rpc_unav = 1; return rj_qty(0); }
         return rj_qty(rs_head);
     }
     if rq_eq(m, mn, rn_getBlockByNumber) == 1 { return m_block_by(0); }
@@ -2582,6 +2596,71 @@ var rpc_extra_ret: u64;
     if rpc_extra(m, mn) == 1 { return rpc_extra_ret; }
     if rpc_trace_dispatch(m, mn) == 1 { return rpc_extra_ret; }   // node/rpc_trace.tl
     return rpc_fail(1, 32601, rm_nometh, 24);
+}
+
+// rpc_unav's checks (rpc_one): the result written from rj offset p is JSON
+// null (a block, transaction or receipt this node does not hold: evicted,
+// not imported yet, or unknown to every node; the balancer's other node
+// tells which).
+@total fn rpc_null_at(p: u64) -> u64 {
+    let e = rj_n;
+    if p > RJ_CAP || e > RJ_CAP || e != wadd(p, 4) || p + 4 > RJ_CAP {
+        return 0;
+    }
+    let m = rj_mem();
+    if mem_ld8(m, RJ_CAP, p) == 'n' && mem_ld8(m, RJ_CAP, p + 1) == 'u' && mem_ld8(m, RJ_CAP, p + 2) == 'l' && mem_ld8(m, RJ_CAP, p + 3) == 'l' {
+        return 1;
+    }
+    return 0;
+}
+
+// The params name the "pending" tag: tempo answers it from its own
+// mempool, which a follower does not have.
+@total @span(a, n) fn rpc_pending_at(a: u64, n: u64) -> u64 {
+    if n < 9 {
+        return 0;
+    }
+    let last = n - 9;
+    let i = 0;
+    while i <= last && i < 268435456 fuel 268435456 {
+        if i > n || 9 > n - i {
+            return 0;    // never: i <= n - 9
+        }
+        let w = mem_sl(a, n, i, 9);
+        if mem_ld8(w, 9, 0) == 34 && mem_ld8(w, 9, 1) == 'p' && mem_ld8(w, 9, 2) == 'e' && mem_ld8(w, 9, 3) == 'n' && mem_ld8(w, 9, 4) == 'd' && mem_ld8(w, 9, 5) == 'i' && mem_ld8(w, 9, 6) == 'n' && mem_ld8(w, 9, 7) == 'g' && mem_ld8(w, 9, 8) == 34 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The error set is one an archive node would not give: an unknown method,
+// a block not found (past this node's head), the proof window, or state,
+// a block or a log range this node does not keep.
+// rm_hist, rm_nostate and rm_unknown_block as C-string keys (rq_eq), as
+// rm_inv_k is rm_inv's.
+var rm_hist_k: [u8; 32] = "historical state unavailable";
+var rm_nostate_k: [u8; 32] = "state unavailable";
+var rm_unknown_block_k: [u8; 24] = "unknown block";
+@total fn rpc_err_unav() -> u64 {
+    if rpc_eneg == 1 && (rpc_ecode == 32601 || rpc_ecode == 32001) {
+        return 1;
+    }
+    if rpc_eneg == 0 && rpc_ecode == 4444 {
+        return 1;
+    }
+    if rpc_eneg == 1 && rpc_ecode == 32000 {
+        let en = rpc_emsg_n;
+        if rpc_emsg == 0 || en > 4096 {
+            return 0;
+        }
+        let e = mem_sl(rpc_emsg, 4096, 0, en);
+        if rq_eq(e, en, rm_hist_k) == 1 || rq_eq(e, en, rm_nostate_k) == 1 || rq_eq(e, en, rm_unknown_block_k) == 1 {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 // One request object at a..ae, appended to the response.
@@ -2653,6 +2732,10 @@ var rpc_null_id: [u8; 8] = "null";
         } else {
             rj_key(rk_result);
             ro_reset();
+            if rpc_pending_at(pp, pn) == 1 {
+                rpc_unav = 1;
+            }
+            let pr = rj_n;
             // node/rpc_memo.tl: a kept answer, else dispatch and keep it
             if rjm_try(m, mn, pp, pn) == 1 {
                 r = 0;
@@ -2665,6 +2748,9 @@ var rpc_null_id: [u8; 8] = "null";
             }
             rjm_kc = 0;
             rh_home();
+            if r == 0 && rpc_null_at(pr) == 1 {
+                rpc_unav = 1;
+            }
         }
     }
     if rj_full == 1 {
@@ -2675,6 +2761,9 @@ var rpc_null_id: [u8; 8] = "null";
         rpc_edata_str = 1;
     }
     if r != 0 {
+        if rpc_err_unav() == 1 {
+            rpc_unav = 1;
+        }
         rpc_n_err = wadd(rpc_n_err, 1);
         rj_n = mark;
         rj_need = 1;
@@ -2719,6 +2808,7 @@ var rpc_null_id: [u8; 8] = "null";
 // A request body a..a+n (one object or a batch) into rj/rj_n.
 @span(a, n) fn rpc_handle(a: u64, n: u64) -> u64 {
     rj_init();
+    rpc_unav = 0;
     rpc_req_base = 0;
     if n > 268435456 {
         // never: a request body is far smaller (rh_serve's RH_BUF)

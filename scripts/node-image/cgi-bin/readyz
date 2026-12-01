@@ -1,0 +1,10 @@
+#!/bin/sh
+# 200 when the node's JSON-RPC answers eth_blockNumber with HTTP 200: it is
+# listening and its head is fresh (node/rpc_http.tl rh_lb): a readiness probe.
+. /tmp/tlnode/env 2> /dev/null || :
+if b=$(curl -sf -m 2 -X POST -H 'content-type: application/json' \
+    --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' "http://127.0.0.1:${RPC_PORT:-8545}"); then
+  printf 'Content-Type: application/json\r\n\r\n%s\n' "$b"
+else
+  printf 'Status: 503 Service Unavailable\r\nContent-Type: text/plain\r\n\r\nnot ready: %s\n' "$(cat /tmp/tlnode/phase 2> /dev/null || echo starting)"
+fi
