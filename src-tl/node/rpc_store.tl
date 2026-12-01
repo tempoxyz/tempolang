@@ -110,7 +110,7 @@ var rs_found_idx: u64;
 // On a wrap the records left between the last write and the ring's end
 // (the oldest) go first, so the eviction below meets the records at the
 // ring's start in write order.
-@total fn rs_alloc(n: u64) -> u64 {
+@total @drain(RS_SLOTS) fn rs_alloc(n: u64) -> u64 {
     if n > rs_cap / 4 || rs_head_off > rs_cap {
         return RS_NONE;
     }

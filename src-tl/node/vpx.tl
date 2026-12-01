@@ -275,7 +275,7 @@ fn vpx_stop() -> u64 {
 
 // Forks the workers over the verifier's state now (between hooks: the
 // committed head, every kept overlay); 1 started.
-@grant(wmbox) fn vpx_start() -> u64 {
+@grant(wmbox) @drain(64) fn vpx_start() -> u64 {
     // nor for warm builds (vpx_wm_tick: disk3's speculative build forked
     // and reaped them at every view it led next)
     if imp_px_w == 0 || imp_px_mem == 0 || imp_px_vpx == 0 || vpx_ctl == 0 || if_par_veto == 1 {

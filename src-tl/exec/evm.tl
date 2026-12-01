@@ -1179,7 +1179,7 @@ fn ev_pac_init() -> u64 {
 // height is at most 1024. A mask (EV_PCM, EV_SPM) bounds pc and the height
 // where a compare would otherwise: it costs one instruction and changes no
 // value a frame reaches.
-@span(cb, cl, jd, cl, stk, EV_STKB) @rec(EV_REC) @pre(r >= 2 && cl >= 48) fn ev_loop(r: u64, cb: u64, cl: u64, jd: u64, stk: u64) -> EvStatus {
+@span(cb, cl, jd, cl, stk, EV_STKB) @rec(EV_REC) @pre(r >= 2 && cl >= 48) @drain(EV_FUEL) fn ev_loop(r: u64, cb: u64, cl: u64, jd: u64, stk: u64) -> EvStatus {
     let code = cb + 8;
     let sbase = stk + EV_SLO;
     let nst = 0;

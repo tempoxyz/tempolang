@@ -1329,7 +1329,7 @@ var pq_buf: [u8; 768];
 var pq_head: u64;
 var pq_tail: u64;
 
-fn vd_seed_drain(now: u64) -> u64 {
+@drain(PQ_N) fn vd_seed_drain(now: u64) -> u64 {
     let it = 0;
     while pq_tail < pq_head && it < PQ_N fuel PQ_N {
         it = it + 1;

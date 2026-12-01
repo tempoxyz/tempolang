@@ -2301,7 +2301,7 @@ sealed IntrOk = hd_intr_ok;
     return enc_tx_2718(tx);
 }
 
-@unspecced("bumps sx_nonce of the sender through sx_set_nonce: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @grant(txstate) fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
+@unspecced("bumps sx_nonce of the sender through sx_set_nonce: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @grant(txstate) @drain(HD_MAXC) fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     hd_aa_init();
     if HD_FT == 1 {
         hd_ft_count(0);              // node/handler_ft.tl: the lanes' hit counts

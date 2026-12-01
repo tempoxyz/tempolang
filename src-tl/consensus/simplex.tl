@@ -1386,7 +1386,7 @@ fn sx_vote_finalize(t: SvOpenF, k: u64) -> u64 {
 }
 
 // Leader-proposed, verified, parent-ok proposal to notarize in slot s.
-@pre(s < SX_NS) fn sx_try_notarize(s: u64) -> u64 {
+@pre(s < SX_NS) @drain(SX_P) fn sx_try_notarize(s: u64) -> u64 {
     if sv_mynotar[s] != 0 || sv_mynull[s] != 0 {
         return 0;
     }
@@ -1461,7 +1461,7 @@ fn sx_vote_finalize(t: SvOpenF, k: u64) -> u64 {
 // node. Walks parent views back from view v's finalized proposal while they
 // are in the window and above the last reported view; sx_fin_view/sx_fin_dig
 // get (view, digest) per finalized proposal, oldest first.
-fn sx_report(v: u64) -> u64 {
+@drain(SX_OBMAX) fn sx_report(v: u64) -> u64 {
     let s = sxv_slot(v);
     if s >= SX_NS {
         return 0;
@@ -1528,7 +1528,7 @@ fn sx_report(v: u64) -> u64 {
 }
 
 // Run every enabled own action until none is (bounded by the window).
-fn sx_step() -> u64 {
+@drain(SX_ROUNDS) fn sx_step() -> u64 {
     let rounds = 0;
     while rounds < SX_ROUNDS fuel 1024 {
         rounds = rounds + 1;
@@ -1541,7 +1541,7 @@ fn sx_step() -> u64 {
 
 // One round of sx_step: 1 when the voter entered a later view (run again),
 // 0 when no action is enabled.
-fn sx_step_round() -> u64 {
+@drain(SX_W2) fn sx_step_round() -> u64 {
     let v = sx_view[sx_inst];
     let s = sx_claim(v);
     if s >= SX_NS {

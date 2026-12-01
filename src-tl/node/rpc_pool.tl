@@ -1868,7 +1868,7 @@ fn pl_place(i: u64, sn: u64) -> u64 {
 // Sender a20's entries against the head state, once per block pass: those
 // whose nonce the state used are dropped, and the chains are found again
 // from each lane's state nonce.
-@grant(lanegap) fn pl_sender_pass(a20: u64) -> u64 {
+@grant(lanegap) @drain(PL_N) fn pl_sender_pass(a20: u64) -> u64 {
     let f = pl_afirst(a20);
     if f >= PL_N || pl_gen[f] == pl_blk {
         return 0;                       // PL_NONE (a slot is below PL_N)
@@ -1953,7 +1953,7 @@ fn pl_place(i: u64, sn: u64) -> u64 {
 // Announces the entries that turned pending: by nonce, then arrival (a
 // filled gap's transaction first, then the ones it promoted); a long list
 // (a base fee change) in the order it was found.
-fn pl_announce_new() -> u64 {
+@drain(PL_N) fn pl_announce_new() -> u64 {
     let n = pl_nln;
     if n <= 512 {
         let a = 1;
@@ -2285,7 +2285,7 @@ fn pl_evict(i: u64, sub: u64) -> u64 {
 // cannot free that much (none evicted). A failure is remembered until the
 // next block or 256 more entries, so a full subpool refuses the newcomers
 // no better than the one that failed without a scan each.
-fn pl_trim(sub: u64, need_n: u64, need_b: u64, gonly: u64, lim: u64, prot: u64) -> u64 {
+@drain(PL_N) fn pl_trim(sub: u64, need_n: u64, need_b: u64, gonly: u64, lim: u64, prot: u64) -> u64 {
     if sub < PL_PENDING || sub > PL_QUEUED {
         exit(99);                    // never: a subpool
     }
@@ -2568,7 +2568,7 @@ fn pl_fit(i: u64) -> u64 {
 // the head): drop the entries it included, then classify its senders'
 // entries against the new head, every entry's subpool when the base fee
 // moved, and drop expiring nonces past their valid_before.
-@grant(lanegap) fn rpool_on_block() -> u64 {
+@grant(lanegap) @drain(PL_N) fn rpool_on_block() -> u64 {
     if pl_count == 0 {
         return 0;
     }

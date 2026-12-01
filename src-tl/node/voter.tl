@@ -2247,7 +2247,7 @@ fn vt_settle(site: VtSite) -> u64 {
 // (vt_node_verify); ctx 1: the last one's consensus context is checked.
 // 0, else the import code of the block that failed (index vt_at_i) with
 // the state rewound to the tip.
-fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
+@drain(VT_DEPTH) fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
     if n > VT_DEPTH {
         px_exit(70);
         return 0;
@@ -2355,7 +2355,7 @@ fn vt_vx_note(e: u64, us: u64) -> u64 {
 // Drops the overlays whose block left the slots (evicted, or a fork below
 // the tip) or never verified.
 var vt_pd: [u8; 32];             // vt_prune: an overlay digest
-fn vt_prune() -> u64 {
+@drain(65536) fn vt_prune() -> u64 {
     let m = ovl_max();
     let i = 0;
     while i < m fuel 65536 {
@@ -2525,7 +2525,7 @@ fn vt_prune() -> u64 {
 }
 
 // Frees every slot at or below the new tip.
-@total fn vt_free_below() -> u64 {
+@total @drain(VT_N) fn vt_free_below() -> u64 {
     let k = 0;
     while k < VT_N fuel VT_N {
         if vt_st[k] != VtSt.Empty && vt_num[k] <= vt_tip_num {
@@ -2710,7 +2710,7 @@ var vt_rxh: [u8; 24];
 // from their overlays (executing those that have none), each executed once
 // more on the committed state when the RPC wants its receipts and its own
 // execution's were not kept (vt_rx_load).
-@grant(decode) @effect(final) fn vt_fin_ovl(n: u64) -> u64 {
+@grant(decode) @effect(final) @drain(VT_DEPTH) fn vt_fin_ovl(n: u64) -> u64 {
     if n > VT_DEPTH {
         px_exit(70);
         return 0;
@@ -2785,7 +2785,7 @@ var vt_rxh: [u8; 24];
     return 0;
 }
 
-@grant(final) @span(digest, 32) fn vt_node_finalized(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> u64 {
+@grant(final) @span(digest, 32) @drain(VT_DEPTH) fn vt_node_finalized(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> u64 {
     vt_init();
     vt_settle(VtSite.Fin);
     if cert != 0 && vt_cert_ok(digest, epoch, view, cert, certlen) == 0 {

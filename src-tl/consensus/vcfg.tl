@@ -221,7 +221,7 @@ fn vc_rotation() -> u64 {
     return U64_ALL;
 }
 
-@span(out, VC_PLEN) fn vc_players(out: u64) -> u64 {
+@span(out, VC_PLEN) @drain(EP_MAXSET) fn vc_players(out: u64) -> u64 {
     vcv_init();
     vc_small(6, vc_at(64));
     vc_sload_h(vc_at(64), vc_at(96));

@@ -5005,7 +5005,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // then, once every tx's sender is known (byte 52 of its header), its own
 // txs in order, keeping their writes. Header word 64: w + 1, and 256 when
 // the tx wrote to this worker's node state.
-@nondeterministic("a forked TL_PAR worker's body: recovers senders and executes its share of the block into shared memory, spinning with sched_yield on the other workers' headers; the committer checks and merges the records in transaction order") @run(report) @halts("unreviewed") fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
+@nondeterministic("a forked TL_PAR worker's body: recovers senders and executes its share of the block into shared memory, spinning with sched_yield on the other workers' headers; the committer checks and merges the records in transaction order") @run(report) @halts("unreviewed") @drain(IMP_MAX_TX) fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     let nw = imp_px_w;
     if n > IMP_MAX_TX || w >= PX_MAXW || nw == 0 || nw > PX_MAXW {
         exit(95);
@@ -5420,7 +5420,7 @@ var imp_px_lastn: u64;      // txs of the last parallel block
     return 0;
 }
 
-@run(report) @halts("unreviewed") fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
+@run(report) @halts("unreviewed") @drain(IMP_MAX_TX) fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     // the death signal is armed already (imp_pdeath: imp_px_start, imp_px_spawn)
     if_txquiet = 1;
     imp_px_fresh(w, n);
@@ -6334,7 +6334,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     return 0;
 }
 
-@run(report) @roots(report) fn imp_execute1(blk: u64) -> u64 {
+@run(report) @roots(report) @drain(IMP_MAX_TX) fn imp_execute1(blk: u64) -> u64 {
     // A block that failed after trie_begin left its receipts trie open:
     // close it so trie nesting stays balanced.
     if imp_trie_open == 1 {

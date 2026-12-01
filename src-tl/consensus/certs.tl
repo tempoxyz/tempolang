@@ -432,7 +432,7 @@ fn cct_drop(s: u64) -> u64 {
     return 0;
 }
 
-fn cct_drain(now: u64) -> u64 {
+@drain(CT_Q) fn cct_drain(now: u64) -> u64 {
     let n = cct_qn;
     cct_qn = 0;
     let q = 0;

@@ -2897,7 +2897,7 @@ var pr_rt_n: u64;
 // imports, leaving out each transaction that does not, each time executing
 // again. 0 with the roots in pr_*, else the import code (the state rewound).
 @ensures(pr_gas == imp_b_gas when result == 0)
-@after(pr_fee_own) @effect(build) @grant(decode) fn pr_build_retry(ts: Millis, view: View, n: u64) -> u64 {
+@after(pr_fee_own) @effect(build) @grant(decode) @drain(PR_FUEL) fn pr_build_retry(ts: Millis, view: View, n: u64) -> u64 {
     let tries = 0;
     while tries < PR_FUEL fuel PR_FUEL {
         let e = pr_root(ts, view);
@@ -3435,7 +3435,7 @@ fn pr_dk_fix() -> u64 {
 }
 
 // The second half: execute the selection, seal it (digest at out). 1, else 0.
-@after(pr_fee_own) @grant(build) @span(parent, 32, out, 32) fn pr_end(b: Selected, parent: u64, view: View, out: u64) -> u64 {
+@after(pr_fee_own) @grant(build) @span(parent, 32, out, 32) @drain(PR_ROUNDS) fn pr_end(b: Selected, parent: u64, view: View, out: u64) -> u64 {
     let ts = pr_b_ts;
     pb_open(view, ts); let e = pr_build(ts, view);   // TL_BP=1: its parts go out as it executes (node/pr_bp.tl)
     // A struck tx may have held back another at its nonce (a replacement):
