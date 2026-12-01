@@ -3201,13 +3201,40 @@ trial @tick on more roots (not landed) gives:
 | vd_sr_tick | 135,193,395,526 |
 | bs_wdrain | 8,400,000,120 |
 
-and 25 loops that pop a queue with no quota (226), among them
-node/rpc_store.tl rs_alloc (evicts the block ring's FIFO until the new
-entry fits: up to RS_SLOTS = 65,536 evictions in one call, amortized),
-consensus/certs.tl cct_drain (the whole certificate queue), vd_seed_drain,
-exec state_revert (while st_jn > cp), voter vt_free_below, vt_prune and
-rpc_pool's pl_trim and rpool_on_block. Each needs a @drain quota or a
-proof that it is amortized before its root can carry @tick.
+and, before the drains below, 34 loops in 29 functions that pop a queue
+with no quota (226). Now 28 of those functions carry @drain(Q) (check0's
+summary on the trial: drains 28) and check0 proves every such loop's trip
+bound at most Q (no 227), so the trial's only 226 left is vpx_worker's:
+
+- Full sweeps of a fixed @capacity table, Q its capacity: voter
+  vt_free_below (VT_N) and vt_prune (its 65,536 overlay slots),
+  node/rpc_store.tl rs_alloc (RS_SLOTS: evicting the block ring's FIFO
+  until the new entry fits is at most the whole ring), consensus/certs.tl
+  cct_drain (CT_Q, the whole certificate queue), vd_seed_drain (PQ_N),
+  rpc_pool's pl_trim, pl_sender_pass, pl_announce_new and rpool_on_block
+  (PL_N), and store/state.tl state_revert (ST_J_CAP: st_jn is
+  @capacity(ST_J_CAP), its fuel was 2^40).
+- Batches bounded per event by a constant, Q that constant: vt_at,
+  vt_fin_ovl and vt_node_finalized (VT_DEPTH), sx_try_notarize (SX_P),
+  sx_report (SX_OBMAX), sx_step (SX_ROUNDS), sx_step_round (SX_W2),
+  vc_players (EP_MAXSET), vpx_start (64 workers), pr_build_retry
+  (PR_FUEL), pr_end (PR_ROUNDS), ev_loop (EV_FUEL), hd_aa (HD_MAXC),
+  exec_par_run (2), imp_execute1, imp_px_child and imp_px_child_aff
+  (IMP_MAX_TX).
+- One quota that carries the rest to the next turn: node/spv.tl
+  spv_pump_for drained the ready ring until it was empty or its time slice
+  ended (while 1); it now also stops after SPV_TAKE_Q = 65,536 records and
+  reports busy, the rest left on the ring for the next pump as when the
+  slice ends (a drain's 40 ms slice takes ~30k records, so the quota only
+  bounds the loop).
+
+Those two (spv_pump_for's quota, state_revert's fuel) are the only code
+changes; the attributes alone leave the validator byte-identical.
+vpx_worker's loop runs in the worker process vpx_start forks (its call
+is in the pid == 0 branch and never returns to the turn), so it is no
+drain of the parent's tick: 226 follows the call because the checker does
+not know a fork's child branch. That, and the 230s above (no instruction
+bound), are what keep @tick off these roots.
 
 ## Implemented: deadlines
 
