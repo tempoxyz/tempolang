@@ -135,6 +135,15 @@ var d3s_k_evk: [u8; 16] = "TL_D3_R3_EVICT=";
 // r3_evict_sub); default 5, 0: whole tries only
 var d3s_evd: u64;
 var d3s_k_evd: [u8; 16] = "TL_D3_R3_EVD=";
+// TL_D3_R3_EVT=P: the eviction inside tries stops once a worker's live
+// units are P percent of TL_D3_R3_MIB or fewer, freeing the oldest cold
+// subtrees first (store/r3.tl r3_evict_sub's target); 0, the default:
+// every cold subtree
+var d3s_evt: u64;
+var d3s_k_evt: [u8; 16] = "TL_D3_R3_EVT=";
+// TL_D3_R3_EVTU=U (tests): the target in live units instead
+var d3s_evtu: u64;
+var d3s_k_evtu: [u8; 16] = "TL_D3_R3_EVTU=";
 var d3s_k_eva: [u8; 16] = "TL_D3_R3_EVALL=";
 var d3s_m_ev0: [u8; 32] = "state_disk3: r3 evictions ";
 // TL_D3_R3_PROF=N (measurement): every N closes the workers print a
@@ -432,6 +441,8 @@ fn d3s_start() -> u64 {
     d3sf_on = d3s_env(bufaddr(d3sf_k), 8, n, 0);
     d3s_evall = d3s_env(bufaddr(d3s_k_eva), 15, n, 0);
     d3s_evd = d3s_env(bufaddr(d3s_k_evd), 13, n, 5);
+    d3s_evt = d3s_env(bufaddr(d3s_k_evt), 13, n, 0);
+    d3s_evtu = d3s_env(bufaddr(d3s_k_evtu), 14, n, 0);
     d3s_prof = d3s_env(bufaddr(d3s_k_prof), 14, n, 0);
     // the test builds' canary (tests/d3_canary.tl d3t_r3_evcan)
     d3s_evcan = d3t_r3_evcan();
@@ -1725,7 +1736,14 @@ fn d3s_evict() -> u64 {
     if e >= d3s_bn {
         return 0;
     }
-    r3_evict(r3_prod(D3sProd.Evict), e, d3s_bn, d3s_evk, wsub(d3x_ggen, 1), d3s_evd);
+    let tu = 0;
+    if d3s_evt != 0 && d3s_evt < 100 {
+        tu = wmul(d3s_mib, 8192) / 100 * d3s_evt;
+    }
+    if d3s_evtu != 0 {
+        tu = d3s_evtu;
+    }
+    r3_evict(r3_prod(D3sProd.Evict), e, d3s_bn, d3s_evk, wsub(d3x_ggen, 1), d3s_evd, tu);
     d3s_evgen = d3x_ggen;
     d3s_n_evict = wadd(d3s_n_evict, 1);
     // one line an eviction (at most one a generation): its number, the

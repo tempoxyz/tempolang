@@ -196,7 +196,7 @@ enum R3Rec {
     Close,
     Stop,
     Warm,                // owner @16: reveal its storage trie ahead (r3_warm)
-    Evict,               // close e @8 | next close nb @16 | idle closes k @24 | view @32 | depth d @40 (r3_evict)
+    Evict,               // close e @8 | next close nb @16 | idle closes k @24 | view @32 | depth d @40 | target t @48 (r3_evict)
     Move,                // version @8: the split table's next version (r3_plan, r3_apply_move)
     Proof,               // a key's path asked for (r3_pf_rec): st, sum, last, request @8 | owner @16 | key @48 | batch @80
     Prof,                // close nb @8 (r3_prof)
@@ -4286,6 +4286,7 @@ var r3_nevf: u64;             // evictions the provider refused
     let k = pf_r64(bufaddr(r3_rec), 256, 24);
     let view = pf_r64(bufaddr(r3_rec), 256, 32);
     let dd = pf_r64(bufaddr(r3_rec), 256, 40);
+    let tt = pf_r64(bufaddr(r3_rec), 256, 48);
     // the walkers started on records ahead hold nodes this may free
     let s = 0;
     while s < R3_LA fuel 16 {
@@ -4330,7 +4331,7 @@ var r3_nevf: u64;             // evictions the provider refused
         j = j + 1;
     }
     if n == 0 {
-        return r3_evict_sub(lim, dd);
+        return r3_evict_sub(lim, dd, tt);
     }
     // marked, so one pass over the bucket map finds their cells
     let m = 0;
@@ -4362,7 +4363,7 @@ var r3_nevf: u64;             // evictions the provider refused
     }
     r3_nev = wadd(r3_nev, n);
     r3_shw(1024 * (r3_w & 15) + R3_C_EVN, r3_nev);
-    return r3_evict_sub(lim, dd);
+    return r3_evict_sub(lim, dd, tt);
 }
 
 // ---- eviction inside a trie: cold subtrees made stubs ----
@@ -4379,14 +4380,29 @@ var r3_nevf: u64;             // evictions the provider refused
 // block up to the close of lim). Not below a candidate: candidates are
 // disjoint. Canary 30: the last-write close is ignored, so a subtree
 // written after the view's close is made a stub and comes back stale.
+// Target t (live units; 0: none): candidates are freed oldest first, in
+// bands of their last-write close (never written since revealed; then at
+// least 1024, 256 and 64 closes before lim; then the rest), and the
+// eviction stops once the worker's live units are t or fewer, so the
+// warmer cold part stays resident and is not revealed again. Any subset of
+// the candidates is as sound as all of them.
 const R3_ESCAP = 1048576;
 var r3_esn: [u64; 1048576];   // candidates: the branch
 var r3_esl: [u64; 1048576];   // and the pool word that holds it
+var r3_esw: [u64; 1048576];   // and its last-write close (0: never written)
 var r3_nevs: u64;             // subtrees made stubs
 var r3_nevu: u64;             // units they freed
 
-@halts("unreviewed") fn r3_evict_sub(lim: u64, d: u64) -> u64 {
+@halts("unreviewed") fn r3_evict_sub(lim: u64, d: u64, t: u64) -> u64 {
     if d == 0 || d > 63 {
+        return 0;
+    }
+    // not with regions (r3_config_split): a move ships a subtree to
+    // another worker without its last-write closes, so it would look cold
+    if r3_spl_on != 0 {
+        return 0;
+    }
+    if t != 0 && r3_live <= t {
         return 0;
     }
     let nc = 0;
@@ -4430,6 +4446,11 @@ var r3_nevu: u64;             // units they freed
                     if take == 1 {
                         r3_esn[nc] = n;
                         r3_esl[nc] = loc;
+                        r3_esw[nc] = 0;
+                        let wi2 = r3_blw_at(n);
+                        if wi2 != 0 {
+                            r3_esw[nc] = r3_g(n, wi2);
+                        }
                         nc = nc + 1;
                     } else {
                         let c = 0;
@@ -4450,27 +4471,78 @@ var r3_nevu: u64;             // units they freed
     }
     let m = 0;
     let fu = 0;
-    while m < nc && m < R3_ESCAP fuel 1048576 {
-        let n = r3_esn[m];
-        let loc = r3_esl[m];
-        if r3_wget(loc) == n {
-            let u0 = r3_live;
-            let s = r3_new(R3Kind.Stub);
-            let w = 1;
-            while w < 10 fuel 9 {
-                r3_s(s, w, r3_g(n, w));
-                w = w + 1;
-            }
-            r3_hset(s, 16, 255, r3_rdepth(n));
-            r3_hset(s, 24, 255, r3_b(n));
-            r3_hset(s, 32, 255, r3_rlen(n));
-            r3_wset(loc, s);
-            r3_free_tree(n);
-            fu = wadd(fu, wsub(u0, r3_live));
-        }
-        m = m + 1;
+    let ns = 0;
+    let band = 0;
+    if t == 0 {
+        band = 4;
     }
-    r3_nevs = wadd(r3_nevs, nc);
+    let more = 1;
+    while band < 5 && more == 1 fuel 5 {
+        // band 0: never written; 1..3: at least 1024, 256, 64 closes before
+        // lim; 4: every candidate (without a target, the one band)
+        let th = lim;
+        let only0 = 0;
+        if t != 0 {
+            if band == 0 {
+                only0 = 1;
+            }
+            if band == 1 {
+                th = 0;
+                if lim > 1024 {
+                    th = wsub(lim, 1024);
+                }
+            }
+            if band == 2 {
+                th = 0;
+                if lim > 256 {
+                    th = wsub(lim, 256);
+                }
+            }
+            if band == 3 {
+                th = 0;
+                if lim > 64 {
+                    th = wsub(lim, 64);
+                }
+            }
+        }
+        // canary 30 frees every candidate, written since lim or not
+        if band == 4 && r3_canary == 30 {
+            th = 18446744073709551615;
+        }
+        m = 0;
+        while m < nc && m < R3_ESCAP && more == 1 fuel 1048576 {
+            let n = r3_esn[m];
+            let lw = r3_esw[m];
+            let ok = 0;
+            if n != 0 && ((only0 == 1 && lw == 0) || (only0 == 0 && lw <= th)) {
+                ok = 1;
+            }
+            let loc = r3_esl[m];
+            if ok == 1 && r3_wget(loc) == n {
+                r3_esn[m] = 0;
+                let u0 = r3_live;
+                let s = r3_new(R3Kind.Stub);
+                let w = 1;
+                while w < 10 fuel 9 {
+                    r3_s(s, w, r3_g(n, w));
+                    w = w + 1;
+                }
+                r3_hset(s, 16, 255, r3_rdepth(n));
+                r3_hset(s, 24, 255, r3_b(n));
+                r3_hset(s, 32, 255, r3_rlen(n));
+                r3_wset(loc, s);
+                r3_free_tree(n);
+                fu = wadd(fu, wsub(u0, r3_live));
+                ns = wadd(ns, 1);
+                if t != 0 && r3_live <= t {
+                    more = 0;
+                }
+            }
+            m = m + 1;
+        }
+        band = band + 1;
+    }
+    r3_nevs = wadd(r3_nevs, ns);
     r3_nevu = wadd(r3_nevu, fu);
     r3_shw(1024 * (r3_w & 15) + R3_C_EVS, r3_nevs);
     r3_shw(1024 * (r3_w & 15) + R3_C_EVU, r3_nevu);
@@ -8582,7 +8654,7 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
 // of the next close (e < nb). The caller's contract: the view holds every
 // block up to close e on the path r3 stands on, so an owner untouched since
 // then reads back as r3 holds it.
-@total fn r3_evict(p: R3Prod, e: R3Close, nb: R3Close, k: u64, view: u64, d: u64) -> u64 {
+@total fn r3_evict(p: R3Prod, e: R3Close, nb: R3Close, k: u64, view: u64, d: u64, t: u64) -> u64 {
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let at = r3_slot_at(w);
@@ -8593,6 +8665,7 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
         pf_w64(sh, R3_SHB, at + 24, k);
         pf_w64(sh, R3_SHB, at + 32, view);
         pf_w64(sh, R3_SHB, at + 40, d);
+        pf_w64(sh, R3_SHB, at + 48, t);
         r3_publish(w, 1);
         w = w + 1;
     }

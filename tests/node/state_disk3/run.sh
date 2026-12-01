@@ -595,6 +595,11 @@ evict_runs() {
       evict_one "stager eviction R=$R" TL_D3_R3_W=$R TL_D3_R3_EVD=2
       if [ "$rx" = 0 ] && [ "${en:-0}" -ge 1 ] && [ "${et:-0}" -ge 1 ] && [ "${es:-0}" -ge 1 ] && [ "${ef:-1}" = 0 ]; then cmp_runs "stager eviction R=$R seed $s ($en evictions, $et tries and $es subtrees freed)" "$W/f.out" "$W/x.out"
       else bad "stager eviction R=$R seed $s: exit $rx evictions ${en:-none} tries ${et:-none} refused ${ef:-none} $(grep -m1 'state_disk3: r3 failed' "$W/x.out" || :)"; fi
+      # with a target (TL_D3_R3_EVTU live units): the oldest cold subtrees
+      # first, stopping part way
+      evict_one "stager eviction target R=$R" TL_D3_R3_W=$R TL_D3_R3_EVD=2 TL_D3_R3_EVTU=${EVTU:-2048}
+      if [ "$rx" = 0 ] && [ "${en:-0}" -ge 1 ] && [ "${ef:-1}" = 0 ]; then cmp_runs "stager eviction target R=$R seed $s ($en evictions, $et tries and ${es:-0} subtrees freed)" "$W/f.out" "$W/x.out"
+      else bad "stager eviction target R=$R seed $s: exit $rx evictions ${en:-none} refused ${ef:-none} $(grep -m1 'state_disk3: r3 failed' "$W/x.out" || :)"; fi
     done
   done
   caught=0

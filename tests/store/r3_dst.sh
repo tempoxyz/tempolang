@@ -50,7 +50,8 @@
 #  - eviction (EVICT): storage tries untouched since a lagging view's close
 #    freed and loaded again, at 1, 4 and 16 workers, up to 2000 closes;
 #    canaries 91 (the view kept) and 24 (the close ignored) must fail;
-#    inside tries too (EVDEPTH: cold clean subtrees made stubs), canary 30
+#    inside tries too (EVDEPTH: cold clean subtrees made stubs), also with
+#    a target (EVTARGET: the oldest first, stopping part way), canary 30
 #    (a subtree's last write ignored) must fail;
 #  - the late pass (TAIL, TAILHOT; store/r3.tl r3_config_tail): a
 #    hash-ahead pass before each block's predicted end, by records (TAIL > 1)
@@ -370,6 +371,18 @@ done
 for r in 1 4; do
     timeout 300 "$T/dst" 1 300 $r 0 30 300 1 0 0 5 0 0 0 0 0 0 5 1 0 0 0 0 2 >/dev/null 2>&1; rc=$?
     if [ $rc -eq 0 ]; then echo "r3 FAIL canary 30 (in-trie eviction) at R=$r was not caught"; fail=1; fi
+done
+# the same with a target (EVTARGET: each worker stops at that many live
+# units, the oldest cold subtrees first), low enough that some evictions
+# stop part way: every root and bucket record still the model's
+for a in "1 300 1 0 0 300 1 0 0 5 0 0 0 0 0 0 5 1 0 0 0 0 2 30000" "2 300 4 64 0 300 2 0 0 5 2 0 0 0 0 60 4 1 0 0 0 0 3 1000" "3 300 16 0 0 300 0 0 0 2 1 0 0 0 0 0 5 2 0 0 0 0 2 1000" "7 1500 1 64 0 100 2 0 19 5 0 0 0 0 0 70 4 1 0 0 0 0 2 30000"; do
+    out=$(timeout 600 "$T/dst" $a 2>&1); rc=$?
+    runs=$((runs + 1)); nev=$((nev + 1))
+    case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*" subs="[1-9]*) [ $rc -eq 0 ] || { echo "r3 FAIL in-trie evict target DST rc=$rc ($a): $out"; fail=1; } ;; *) echo "r3 FAIL in-trie evict target DST rc=$rc ($a): $out"; fail=1 ;; esac
+done
+for r in 1 4; do
+    timeout 300 "$T/dst" 1 300 $r 0 30 300 1 0 0 5 0 0 0 0 0 0 5 1 0 0 0 0 2 1000 >/dev/null 2>&1; rc=$?
+    if [ $rc -eq 0 ]; then echo "r3 FAIL canary 30 (in-trie eviction, target) at R=$r was not caught"; fail=1; fi
 done
 # workers forked by another process (mode 8), and its canary (mode 9: the
 # workers' r3 map read-only, so they die; the parent must fail, not hang)
