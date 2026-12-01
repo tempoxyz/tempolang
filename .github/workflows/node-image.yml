@@ -38,7 +38,7 @@ jobs:
       attestations: write # the build provenance attestation
     steps:
       - name: Secure runner
-        uses: tempoxyz/gh-actions/actions/secure-runner@8efd99019fb561c683944543d254b30f9da07ca6 # 2026-11-30T06-59-06Z-8efd9901
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -48,17 +48,17 @@ jobs:
           SHA: ${{ github.sha }}
         run: echo "tags=$IMAGE:$SHA,$IMAGE:sha-${SHA:0:7},$IMAGE:main" >> "$GITHUB_OUTPUT"
       - name: Set up Docker Buildx
-        uses: tempoxyz/gh-actions/vendor/docker/setup-buildx-action@8efd99019fb561c683944543d254b30f9da07ca6 # 2026-11-30T06-59-06Z-8efd9901
+        uses: tempoxyz/gh-actions/vendor/docker/setup-buildx-action@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
       - name: Log in to ghcr.io
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        uses: tempoxyz/gh-actions/vendor/docker/login-action@8efd99019fb561c683944543d254b30f9da07ca6 # 2026-11-30T06-59-06Z-8efd9901
+        uses: tempoxyz/gh-actions/vendor/docker/login-action@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push
         id: push
-        uses: tempoxyz/gh-actions/vendor/docker/build-push-action@8efd99019fb561c683944543d254b30f9da07ca6 # 2026-11-30T06-59-06Z-8efd9901
+        uses: tempoxyz/gh-actions/vendor/docker/build-push-action@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
         with:
           context: .
           file: scripts/node-image/Dockerfile
