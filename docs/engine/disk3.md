@@ -1728,6 +1728,56 @@ The glue's calls are W's chunker's (node/state_disk3_fx.tl, TL_D3_PWCH=1 with TL
 voter's hooks (val_glue vg_dl_run) and at ovl_pw_wait's 1 ms slices, d3sf_load in the take, d3sf_void when a job
 is refused, its worker dies or the next job is posted.
 
+### 12.2 The worker selects (TL_D3_PWSEL, W3; node/state_disk3_pwr.tl, node/state_disk3_pws.tl) and the pipeline's worker provider (node/pipe_d3q.tl)
+
+Off by default; both need TL_D3_PW=1.
+
+- **The pool copy** (node/state_disk3_pwr.tl). W is forked from L, so its mempool (mp_*) and selection tables (pr_*) start as L's.
+  At each post L compares every pool slot with what it last shipped and writes the difference into its own shared region:
+  DEL records (a slot and hash key W holds that L dropped or replaced), ADD records (slot, ring position, arrival, length, hash,
+  the sender L's cache holds, the raw bytes), OK records (an entry L classified since it was shipped, with its sender), then
+  L's ring head, tail, live count and a checksum of its live set. A RESET record first makes W drop everything (resync after
+  a diff that did not fit, a post refused after its diff, or W's checksum not L's).
+  W applies the records with mp_drop and mp_add at the entry's own position, puts the senders into its own sender cache, and
+  fails the job (D3Q_WWHY 8) when its checksum differs from L's.
+- **The selection in W** (node/state_disk3_pws.tl d3q_wsel_run, on the base d3w_begin opened at P). P's record, the consensus
+  context, the extra data, the caps and deadlines (vt_build_ms, vt_sel_ms, pr_xns, pr_zns, pr_mns, pr_t0, pr_nanc) and L's
+  recovery-worker positions come in as job words. W classifies the entries an inline selection would: every entry L had
+  classified, and the others up to D3Q_CQ, the first arrival whose recovery worker is still busy at the post. It then runs
+  pr_fee_own and pr_sel_run with pr_dlon List (node/propose.tl pr_sdrop and pr_sreject: drops and refusals listed, nothing
+  dropped in place), and writes pr_block and pr_hints where d3b_build reads them.
+  The result holds the selected slots with their hash keys and lengths and the drop list.
+- **The take** (d3q_tsel, d3q_took). Every selected slot must still hold the same hash key and length in L's pool, else the
+  take is refused and L builds inline. Then the header is remade and the body compared, as before. W's drops are applied only
+  where the hash key still matches.
+- **Shadow** (TL_D3_PWSEL=2). L also selects at the post (its own pr_select) and the take compares the two lists:
+  PQS mismatch=, with PQM lines for the first difference.
+- **The provider** (node/pipe.tl pp_prov D3w, node/pipe_d3q.tl; node/pipe_d3q_none.tl's stubs elsewhere). pp_init picks it
+  with TL_PIPE=1 TL_D3_PW=1. d3q_pp_begin, in pp_xbegin's place, posts each pipelined block as a job (L's selection, or W's
+  with TL_D3_PWSEL). When the parent is the pending block's provisional digest, the parent's hash is withheld (D3Q_PROV:
+  imp_b_preal 0), so a transaction that reads it fails the job as PpErr.Bh and pp_step executes it again on the real parent.
+  d3q_pp_build, in pp_xbuild's place, waits for the job and takes it with the block left open on the parent, W's write set
+  loaded (d3q_ttail), its roots, gas and receipts W's. pp_post then defers its state root as for an inline block.
+  The worker is forked from node_idle (d3q_idle), never on the block path. A job that was not posted builds as provider 0
+  does, in the same call. Each taken job prints a PQ line: post_us, job_us, wait_us, take_us, apply_us, wsel_us.
+
+**Measured on the Hand (shared 5 vCPUs, not a bench box), 2026-12-01.** tests/node/pipe_devnet with PER=60 CHUNK=3000,
+STEPS="1 2", one binary run three times. All three chains were verified by REF, every root checked. txs and PP call_us are
+means over the pipelined calls whose next block held over 1,000 transactions; post, wait and take are means over every
+job's PQ line:
+
+| VAL_ENV (with TL_PIPE=1 TL_D3_R3=1) | txs | L: post or selection | L: waits for W | L: take | PP call_us |
+|---|---|---|---|---|---|
+| inline (no TL_D3_PW) | 3,219 | sel 6.0 ms | - | - (exe 51.7 ms inline) | 61.6 ms |
+| TL_D3_PW=1 (L selects) | 3,388 | 7.75 ms | 49.8 ms | 3.05 ms | 69.0 ms |
+| TL_D3_PW=1 TL_D3_PWSEL=1 | 2,996 | 1.88 ms | 69.8 ms (W: apply 2.7, selection 20.0) | 3.3 ms | 90.1 ms |
+
+The selection leaves L: L's post falls from 7.75 to 1.88 ms. W's selection, though, costs ~7 us/tx against L's ~2 us/tx, so
+the serial post + job + take grows from 54.6 to 75.0 ms a job. W classifies every arrival itself (decode, sender from its cache
+or recovered), and its merge's nonce, balance and seen reads go through its base, colder than L's table. Next steps: ship L's
+classification records instead of the raw entries' state, keep W's reads warm across jobs, and take the job after the pending
+block's attach and real seal (pp_step d) rather than inside pp_exec.
+
 ## 13. The xe seam: disk3 as xe's cold tier
 
 The in-memory execution engine xe keeps the tip of every key it touches in its own arenas, so disk3 makes no
