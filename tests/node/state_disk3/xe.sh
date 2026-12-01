@@ -148,14 +148,26 @@ for s in $(seq 1 "$SEEDS"); do
   done
 done
 if [ "$T_XRS" -gt 0 ] && [ "$T_XRC" -gt 0 ]; then ok "r3 restarts: $T_XRS, $T_XRC with entries caught up"; else bad "r3 restarts: $T_XRS, $T_XRC with entries caught up (each must be > 0)"; fi
+# A canary bites only at a restart that catches entries up, so each one
+# runs over up to 2 x SEEDS seeds (it stops at the first that catches it)
+# and must have reached that precondition: at least XCAN_MIN restarts with
+# entries caught up over the runs it made (a passing run makes ~20 a seed,
+# ~170 over 4 seeds at R 1 and 4). Below that the test fails as the
+# precondition not met, not as the canary missed, since a loaded host can
+# starve the restarts.
+XCAN_MIN=${XCAN_MIN:-8}
 for ce in TL_D3S_XCAN=1 TL_D3E_CAN=7; do
-  caught=0
-  for s in $(seq 1 "$SEEDS"); do
+  caught=0; cu=0; rs=0
+  for s in $(seq 1 $((2 * SEEDS))); do
     "$W/xf" "$STEPS" "$s" "$W/d1.bin" < "$W/g.lines" > "$W/f.out"
     rc=0; XARGS="0 0 8" x3run "$W/d.out" "$s" TL_D3_R3_XU=64 TL_D3X_SLOW=2 $ce || rc=$?
+    rs=$((rs + $(grep -c '^state_disk3: r3 restart ' "$W/d.out")))
+    cu=$((cu + $(awk '$1 == "state_disk3:" && $3 == "restart" && $6 > 0' "$W/d.out" | wc -l)))
     if [ "$rc" != 0 ] || [ "$(last "$W/d.out" fail)" != 0 ] || ! diff <(grep '^[GERCJ] ' "$W/f.out") <(grep '^[GERCJ] ' "$W/d.out") > /dev/null; then caught=1; break; fi
   done
-  if [ "$caught" = 1 ]; then ok "restart canary $ce caught (seed $s)"; else bad "restart canary $ce not caught"; fi
+  if [ "$caught" = 1 ]; then ok "restart canary $ce caught (seed $s; $cu of $rs restarts caught entries up)"
+  elif [ "$cu" -lt "$XCAN_MIN" ]; then bad "restart canary $ce: precondition not met: $cu restarts caught entries up over $s seeds ($rs restarts), want >= $XCAN_MIN"
+  else bad "restart canary $ce not caught over $s seeds ($cu of $rs restarts caught entries up)"; fi
 done
 
 # canaries: each must change a root, fail a driver check or stop the run
