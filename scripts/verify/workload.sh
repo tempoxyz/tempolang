@@ -122,7 +122,7 @@ for l in open(out):
     fs[int(json.loads(l)["sender"], 16) % p].write(l)
 ' "$out" "$PIPES"
   { echo "seed=$seed"; echo "chain_id=$cid"; echo "accounts=$A0..$A1"; echo "count=$n"
-    echo "mode=$([ "${EXP:-0}" = 1 ] && echo expiring-deferred-signing || echo protocol-nonce-presigned)"; echo "txgen_ref=${TXGEN_REF:-f31f04b68fbebf8e9d09bc9ec2df828f7cfdf6ae}"; echo "txgen_sha256=$(sha256sum "$tx" | cut -c1-64)"
+    echo "mode=$([ "${EXP:-0}" = 1 ] && echo expiring-deferred-signing || echo protocol-nonce-presigned)"; echo "txgen_ref=${TXGEN_REF:-54fdbc0d717701c71dd901b4b8ec0e4f82241b5e}"; echo "txgen_sha256=$(sha256sum "$tx" | cut -c1-64)"
     echo "file_sha256=$(sha256sum "$out" | cut -c1-64)"; } > "$out.info"
   cat "$out.info" ;;
 run)
@@ -174,7 +174,7 @@ record)
   { echo "preset=public-mix"; echo "seed=99"; echo "tps=$tps"; echo "duration=$dur"; echo "count=$n"
     echo "chain_id=$(jq -r .config.chainId "$SD/$DS/genesis.json")"; echo "dataset=$DS"; echo "mode=expiring-deferred-signing"
     echo "recorded_on=$impl"; echo "tempo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$SD/src/tempo/Cargo.toml" | head -n 1)"
-    echo "txgen_ref=${TXGEN_REF:-f31f04b68fbebf8e9d09bc9ec2df828f7cfdf6ae}"; echo "txgen_sha256=$(sha256sum "$tx" | cut -c1-64)"
+    echo "txgen_ref=${TXGEN_REF:-54fdbc0d717701c71dd901b4b8ec0e4f82241b5e}"; echo "txgen_sha256=$(sha256sum "$tx" | cut -c1-64)"
     echo "bench_sha256=$(sha256sum "${TXGEN_BENCH_BIN:-$SD/bin/bench}" | cut -c1-64)"
     echo "file_sha256=$(sha256sum "$out" | cut -c1-64)"; echo "setup_sha256=$(sha256sum "$out.setup" | cut -c1-64)"
     echo "setup_txs=$(wc -l < "$out.setup")"; echo "spec_sha256=$(sha256sum "$out.txgen/presets/public-mix.prepared.yml" | cut -c1-64)"; } > "$out.info"

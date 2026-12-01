@@ -7,16 +7,23 @@
 # (TXGEN_TIP20_TOKENS: pathUSD, AlphaUSD, BetaUSD, ThetaUSD).
 #
 #   template              share  nonce               fee token          calls
-#   transfer                 30  expiring, 10 s      pathUSD            1
-#   transfer_memo            30  expiring, 10 s      pathUSD            1 (transferWithMemo)
-#   transfer_feetoken        12  expiring, 10 s      Alpha/Beta/Theta   1
-#   memo_feetoken             8  expiring, 10 s      Alpha/Beta/Theta   1 (transferWithMemo)
-#   sponsored                 6  expiring, 10 s      pathUSD, fee payer 1
-#   sponsored_memo            2  expiring, 10 s      pathUSD, fee payer 1 (transferWithMemo)
+#   transfer                 30  expiring, 15 s      pathUSD            1
+#   transfer_memo            30  expiring, 15 s      pathUSD            1 (transferWithMemo)
+#   transfer_feetoken        12  expiring, 15 s      Alpha/Beta/Theta   1
+#   memo_feetoken             8  expiring, 15 s      Alpha/Beta/Theta   1 (transferWithMemo)
+#   sponsored                 6  expiring, 15 s      pathUSD, fee payer 1
+#   sponsored_memo            2  expiring, 15 s      pathUSD, fee payer 1 (transferWithMemo)
 #   transfer_2d               4  2D (keys 1-4), 300 s valid_before   pathUSD  1
 #   transfer_protocol         2  protocol, 300 s valid_before        pathUSD  1
-#   batch2                    4  expiring, 10 s      pathUSD            2 transfers
-#   batch3                    2  expiring, 10 s      pathUSD            3 transfers
+#   batch2                    4  expiring, 15 s      pathUSD            2 transfers
+#   batch3                    2  expiring, 15 s      pathUSD            3 transfers
+#
+# The expiring windows are 15 s: txgen signs each transaction before bench send
+# submits it (with several pipelines, held until every pipeline is ready), and
+# 10 s left some arriving already expired. The
+# expiring-nonce ring (3,000,000 entries) sustains 3,000,000 / 15 = 200,000
+# expiring tx/s, above the 150,000 offered; TXGEN_VALID_SECS (load.sh)
+# overrides the window, at most 3,000,000 / TPS.
 #
 # Sizes run ~250-450 bytes a transaction: xe's intake proposes a general
 # transaction only up to XAD_RAWC (512) raw bytes (src-tl/xe/xe_adm.tl) and
@@ -68,7 +75,7 @@ templates:
     fee_token: "0x20c0000000000000000000000000000000000000"
     expiring_nonce: true
     nonce: { uniform: [0, 18446744073709551615] }
-    valid_for_secs: 10
+    valid_for_secs: 15
     call:
       to:
         choice: ${TXGEN_TIP20_TOKENS}
@@ -84,7 +91,7 @@ templates:
     fee_token: "0x20c0000000000000000000000000000000000000"
     expiring_nonce: true
     nonce: { uniform: [0, 18446744073709551615] }
-    valid_for_secs: 10
+    valid_for_secs: 15
     call:
       to:
         choice: ${TXGEN_TIP20_TOKENS}
@@ -105,7 +112,7 @@ templates:
         - "0x20c0000000000000000000000000000000000003"
     expiring_nonce: true
     nonce: { uniform: [0, 18446744073709551615] }
-    valid_for_secs: 10
+    valid_for_secs: 15
     call:
       to:
         choice: ${TXGEN_TIP20_TOKENS}
@@ -125,7 +132,7 @@ templates:
         - "0x20c0000000000000000000000000000000000003"
     expiring_nonce: true
     nonce: { uniform: [0, 18446744073709551615] }
-    valid_for_secs: 10
+    valid_for_secs: 15
     call:
       to:
         choice: ${TXGEN_TIP20_TOKENS}
@@ -143,7 +150,7 @@ templates:
     fee_token: "0x20c0000000000000000000000000000000000000"
     expiring_nonce: true
     nonce: { uniform: [0, 18446744073709551615] }
-    valid_for_secs: 10
+    valid_for_secs: 15
     call:
       to:
         choice: ${TXGEN_TIP20_TOKENS}
@@ -160,7 +167,7 @@ templates:
     fee_token: "0x20c0000000000000000000000000000000000000"
     expiring_nonce: true
     nonce: { uniform: [0, 18446744073709551615] }
-    valid_for_secs: 10
+    valid_for_secs: 15
     call:
       to:
         choice: ${TXGEN_TIP20_TOKENS}
@@ -206,7 +213,7 @@ templates:
     fee_token: "0x20c0000000000000000000000000000000000000"
     expiring_nonce: true
     nonce: { uniform: [0, 18446744073709551615] }
-    valid_for_secs: 10
+    valid_for_secs: 15
     calls:
       - to:
           choice: ${TXGEN_TIP20_TOKENS}
@@ -229,7 +236,7 @@ templates:
     fee_token: "0x20c0000000000000000000000000000000000000"
     expiring_nonce: true
     nonce: { uniform: [0, 18446744073709551615] }
-    valid_for_secs: 10
+    valid_for_secs: 15
     calls:
       - to:
           choice: ${TXGEN_TIP20_TOKENS}
