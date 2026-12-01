@@ -864,8 +864,43 @@ fn vd_commit_given(b: u64) -> u64 {
         }
         n = VD_NA;
     }
+    if vd_given == 1 && v2g_on == 0 {
+        vd_given_fail(b, g);
+    }
     vd_flat(b);
     return v2_finalize_given(b, g, bufaddr(vd_srs), 72 * n);
+}
+
+// Modes G and I, at the first given finalization after each open (given
+// mode still off): the same finalization tried first with one touched
+// account's exists flipped in its storage-root record, so v2b_given fails
+// (19: the caller's state and the batch disagree) before anything is
+// logged. It must fail and leave given mode off (canary 52: v2g_on set
+// before v2b_given and v2b_log); the real finalization follows. A block
+// that touched no account (codes alone) has nothing to flip: skipped.
+@span(g, 32) fn vd_given_fail(b: u64, g: u64) -> u64 {
+    if vd_tch_on == 0 {
+        return 0;
+    }
+    let t = VD_NA;
+    let a = 0;
+    while a < VD_NA && t == VD_NA fuel VD_NA {
+        if load8(bufaddr(vd_tch) + a * (VD_NS + 1)) != 0 {
+            t = a;
+        }
+        a = a + 1;
+    }
+    if t >= VD_NA {
+        return 0;
+    }
+    let e = bufaddr(vd_srs) + 72 * t;
+    let x = load64(e + 64);
+    store64(e + 64, 1 - (x & 1));
+    let rc = v2_finalize_given(b, g, bufaddr(vd_srs), 72 * VD_NA);
+    store64(e + 64, x);
+    vd_ok(rc != 0, 52);
+    vd_ok(v2g_on == 0, 53);
+    return 0;
 }
 
 // --- bucket records (store/v2_root.tl v2f_, store/v2_merge.tl v2g_buckets) ---
@@ -4016,6 +4051,8 @@ fn main() -> u64 {
         v2f_canary = 1;          // store/v2_root.tl: records count before their block is final, whatever the merge's newest block (exit 116, with argument 16)
     } else if can == 51 {
         v2f_canary = 2;          // store/v2_root.tl: a record of another depth kept and installed (exit 116, with argument 16)
+    } else if can == 52 {
+        v2g_canary = 8;          // store/v2_wal.tl: v2_finalize_given turns given mode on before v2b_given and v2b_log (mode G)
     } else if can == 44 {
         vd_gsrbad = 1;           // a quarter of the storage roots passed wrong: the layer's account reads must catch them
     } else if can == 40 {

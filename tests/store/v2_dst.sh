@@ -40,9 +40,11 @@
 # also runs merging every block and every 32. Canaries 41 (the import
 # skipped), 42 (a sixth of the given roots wrong: the merge or recovery
 # must catch them, the driver's own root check off), 44 (a quarter of the
-# storage roots passed wrong) and 45 (the merges make and deepen no trie:
+# storage roots passed wrong), 45 (the merges make and deepen no trie:
 # after every finalization each live trie must be at its count's depth)
-# run in mode G. Every given mode also hands v2, before each finalization,
+# and 52 (given mode turned on before the steps of v2_finalize_given that
+# can fail: G and I try each open's first given finalization with a wrong
+# exists first, which must fail and leave given mode off) run in mode G. Every given mode also hands v2, before each finalization,
 # the model's record of every bucket the block touched (r3's per-bucket
 # summaries: store/v2_merge.tl v2g_buckets, store/v2_root.tl's v2f_
 # section), an aborted block's records too and a decoy at another depth
@@ -317,8 +319,10 @@ for c in 4; do
     else echo "v2_dst nrun canary $c caught (seed $caught, exit $code)"; fi
 done
 # 45: given-roots merges make and deepen no trie (simdisk: in-line merges;
-# 46 and 47, the adoption's loads, run in tests/store/v2_kill.sh)
-for c in 1 2 3 4 11 12 13 14 17 18 20 22 40 41 42 44 45 60 61; do
+# 46 and 47, the adoption's loads, run in tests/store/v2_kill.sh); 52: a
+# given finalization that fails before its record is logged turns given
+# mode on (v2_dst's vd_given_fail)
+for c in 1 2 3 4 11 12 13 14 17 18 20 22 40 41 42 44 45 52 60 61; do
     m=c
     [ $c -gt 10 ] && m=C
     [ $c -gt 16 ] && m=U
