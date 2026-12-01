@@ -2403,6 +2403,29 @@ unbounded p + i, a copy taken before the guard, a guard on another value,
 a copy moved past the bytes, a `@trusted` forwarder's callers) and
 reject_span0_moved.tl (60) pin it.
 
+Block cursors. A loop `while N - P >= K fuel F` (N and P locals, K >= 1
+a number or const) whose body assigns P once, as a top-level
+`P = P + S;` ahead of every continue with 1 <= S <= K, and never
+assigns or declares N, entered where P <= N is known (a relation or the
+intervals), keeps P <= N at its head (`safety.tl` sf_bc_shape, in
+sf_while_d and its invariant passes sf_lw_fix_d): the guard, computed
+without a borrow, gives P + K <= N in the body, neither moves before the
+step, and after it P + S <= N. So the guard's `-` is proven, the fuel is
+at most (hi(N) - K - lo(P)) / S + 1 trips, and when the loop ends without
+a break, P <= N and N - P < K hold after it (a `-` of the two then has
+K - 1 as its high bound; a break leaves the head's facts dropped). And
+`let R = N - P;` (the `-` traps on a borrow, so it is exact) records
+R == N - P until N or P is assigned: a span base plus P, N the span's
+length and R stable, is a span of R bytes (`region.tl` rg_add), so a
+tail loop `i < R` reads `p + P + i`. This is the shape of a block
+absorb with its tail (keccak.tl's sponges). tests/safety
+ok_block_cursor.tl (16-byte blocks of a 42-byte span, then its 10-byte
+tail, exit 42) proves; reject_block_cursor_entry (P a parameter),
+_step (S = 2K), _moved (the body lowers N), _twice (a second step
+behind an if), _break (a break before the step: the tail is unbounded),
+_rest_moved (P moved after R) and _rest_other (R from a length that is
+not the span's) keep their 65.
+
 Scaled span lengths. A length may be scaled by a number or const K from
 1 to 2^16: `@span(p, n * 8)` says p has 8n bytes, the contract of a word
 accessor whose `@pre(i < n)` indexes 8-byte words (a single-token length

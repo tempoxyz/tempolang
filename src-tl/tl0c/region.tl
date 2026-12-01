@@ -813,6 +813,18 @@ var rg_mk: u64;
                 }
             }
         }
+        // The span's base plus b, with a stable local v == n - b known
+        // (safety.tl sf_bc_let): a span of length v.
+        if bs != SF_NONE && bk == 1 && ks == 1 && lv == 0 {
+            let v = sf_bc_get(bs, n, SF_BC_EQ);
+            if v != SF_NONE && rg_stable(v) {
+                rg_xk = RG_SPAN;
+                rg_xv = 0;
+                rg_xl = 0;
+                rg_xr = rg_senc(v, 1);
+                return 1;
+            }
+        }
         // The span's base is below 2^47, so a bounded offset cannot
         // overflow.
         if lv <= SF_ADDR_TOP && bhi <= SF_ADDR_TOP {
