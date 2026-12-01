@@ -201,7 +201,11 @@ var xin_wo: [u64; 4096];       // the parked slots in arrival order
 @capacity(XIN_WN, full) var xin_wn: u64;
 var xin_wfs: [u64; 4096];      // the free slots (a stack, filled at the first park)
 @capacity(XIN_WN, drop) var xin_wfn: u64;
-var xin_wini: u64;
+enum XinWini {
+    No, // the parked table's free stack not filled yet
+    Yes, // filled (the first park)
+}
+var xin_wini: XinWini;
 var xin_wb: [u64; 16384];      // parked records per sender bucket
 var xin_wbs: [u64; 16384];     // per bucket: the walk that found a record of it still waiting
 var xin_ww: u64;               // walks, the last one's time (ns)
@@ -1533,8 +1537,8 @@ fn xin_ready() -> u64 {
     if xin_role != 3 || s >= 16 || xin_rawok(r) == 0 {
         return 0;
     }
-    if xin_wini == 0 {
-        xin_wini = 1;
+    if xin_wini == XinWini.No {
+        xin_wini = XinWini.Yes;
         let i = 0;
         while i < XIN_WN fuel XIN_WN {
             xin_wfs[i & XIN_WNM] = XIN_WNM - (i & XIN_WNM);
