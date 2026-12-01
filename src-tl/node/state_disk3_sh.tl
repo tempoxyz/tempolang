@@ -31,7 +31,13 @@
 const D3SH_MINTX = 64;             // smaller blocks are not shadowed
 const D3SH_B = 4096;               // the shared result page
 
-var d3sh_ready: u64;
+// set once and never cleared (docs/TYPESTATE.md "Machines")
+machine D3shOnce {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var d3sh_ready: D3shOnce;
 var d3sh_k: u64;                   // TL_D3_SHADOW: every k-th block (0 off)
 var d3sh_kk: [u8; 16] = "TL_D3_SHADOW=";
 var d3sh_pg: u64;                  // D3SH_B bytes, shared (mapped at the store's open)
@@ -74,10 +80,10 @@ var d3sh_m: [u8; 16] = "state_disk3: sh ";
 // At the store's open (node/state_disk3.tl sb_store_load), before anything
 // forks: the knob, and the shared page when it is on.
 fn d3sh_open() -> u64 {
-    if d3sh_ready == 1 {
+    if d3sh_ready == D3shOnce.Ready {
         return 0;
     }
-    d3sh_ready = 1;
+    d3sh_ready = D3shOnce.Ready;
     d3sh_k = d3_env_num(bufaddr(d3sh_kk), 13, 0, 0);
     if d3sh_k != 0 && d3sh_pg == 0 {
         d3sh_pg = v2wd_shm(D3SH_B);

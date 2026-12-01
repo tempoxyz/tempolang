@@ -17,7 +17,13 @@
 
 @deterministic;
 
-var sr_ready: u64;
+// set once and never cleared (docs/TYPESTATE.md "Machines")
+machine SrOnce {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var sr_ready: SrOnce;
 var sr_buf: [u8; 4096];
 var sr_mark: u64;
 var sr_smark: u64;
@@ -27,12 +33,12 @@ var sr_ext: u64;     // 1: the open account has a commitment (sr_buf + 128)
 // Startup only (a second call is a no-op).
 fn sr_init() -> u64 {
     mpt_init();
-    sr_ready = 1;
+    sr_ready = SrOnce.Ready;
     return 0;
 }
 
 fn sr_begin() -> u64 {
-    if sr_ready == 0 {
+    if sr_ready == SrOnce.Unset {
         exit(78);
     }
     sr_open = 0;

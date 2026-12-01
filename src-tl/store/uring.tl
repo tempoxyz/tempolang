@@ -71,7 +71,13 @@ var ur_fd: u64;
 var ur_why: u64;
 var ur_errno: u64;
 var ur_flags: u64;
-var ur_env_done: u64;
+// set once and never cleared (docs/TYPESTATE.md "Machines")
+machine UrOnce {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var ur_env_done: UrOnce;
 var ur_env_n: u64;
 // The SQ and CQ rings (one mmap, ur_rlen bytes) and the SQE array.
 var ur_ring: u64;
@@ -89,9 +95,9 @@ var ur_cqh: u64;
 var ur_tosub: u64;
 var ur_gen: u64;
 @range(256) var ur_qd: u64;
-var ur_qd_set: u64;
+var ur_qd_set: UrOnce;
 var ur_min_batch: u64;
-var ur_mb_set: u64;
+var ur_mb_set: UrOnce;
 var ur_p: [u8; 128];           // struct io_uring_params (120 bytes)
 var ur_envb: [u8; 131072];     // /proc/self/environ
 var ur_envpath: [u8; 24] = "/proc/self/environ";
@@ -268,8 +274,8 @@ world uring_os { disk: ur_sys_setup, ur_sys_enter, ur_map_ring, ur_map_sqes, ur_
 // 1 when the klen-byte key (NAME=, its = included) followed by 0 is an
 // entry of this process's environment (read once per process).
 @span(key, klen) fn ur_env_zero(key: u64, klen: u64) -> u64 {
-    if ur_env_done == 0 {
-        ur_env_done = 1;
+    if ur_env_done == UrOnce.Unset {
+        ur_env_done = UrOnce.Ready;
         ur_env_n = ur_env_read();
     }
     let n = ur_env_n;
@@ -320,14 +326,14 @@ fn ur_set_qd(q: u64) -> u64 {
     } else {
         ur_qd = q;
     }
-    ur_qd_set = 1;
+    ur_qd_set = UrOnce.Ready;
     return ur_qd;
 }
 
 // Batches of fewer than m items use pread (default 2).
 fn ur_set_min_batch(m: u64) -> u64 {
     ur_min_batch = m;
-    ur_mb_set = 1;
+    ur_mb_set = UrOnce.Ready;
     return 0;
 }
 
@@ -384,10 +390,10 @@ fn ur_on() -> u64 {
         ur_sqes = 0;
     }
     ur_pid = pid;
-    if ur_qd_set == 0 {
+    if ur_qd_set == UrOnce.Unset {
         ur_qd = 64;
     }
-    if ur_mb_set == 0 {
+    if ur_mb_set == UrOnce.Unset {
         ur_min_batch = 2;
     }
     if ur_why == 2 {
