@@ -27,8 +27,9 @@ fn tcx_z() -> u64 {
 }
 
 // TL_XE3_CANARY: 1 the general segment's refresh skipped (x3_after), 2 the
-// candidates' seen entries not read, 3 the clean-genesis token minted
-// without its check (x3_gclean)
+// candidates' seen entries not read (and x3_gx_hold's hold skipped), 3 the
+// clean-genesis token minted without its check (x3_gclean), 4 the
+// expired-genesis token minted and taken without its checks (x3_gexp)
 fn tcx_x3() -> u64 {
     return 0;
 }

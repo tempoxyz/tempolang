@@ -365,6 +365,78 @@ skipped for the slots from np on (until the ring wraps, the first
 3,000,000 transactions) and (b) and (c) are read as before. TL_XE3_CANARY=3
 mints the token without its check.
 
+**The expired-genesis token.** A state-bloat genesis (tempo
+generate-state-bloat without --no-nonce-ring) fills the ring: every slot
+holds a hash and its seen entry is 1, so (P) fails and GenesisClean is never
+made, and x3_ring_need reads (a), (b) and (c) for every candidate. Those
+seen values are all far below any block time, which gives a second
+property:
+
+- (E) every seen value the genesis holds is at most T, and T is at or below
+  the block's time.
+
+What the precompile does with a seen value (node/handler_ft.tl
+hd_ftn_mark, examples/precompiles/nonce.tl): (c) refuses the transaction
+only when the stored value is above now (a replay), and otherwise the
+insert writes the candidate's entry (valid_before) and ring slot; (b)
+refuses only when the evicted hash's value is above now (a full ring), and
+otherwise writes that entry zero. A value at or below now therefore acts
+exactly as 0 (absent) in every path, and the zero is written whatever was
+read: x3_put_nonce writes it for every evicted hash (X3_TOLD nonzero),
+read or not, through the slot's record handle or a lookup when the handle
+is stale, so the state and its root do not depend on the read. A replay
+is still refused: its own entry is above now and has a cell (below).
+
+Under (E), a seen value above T is an insert's (valid_before > now >= T)
+by a transaction since genesis, and stays nonzero only while a slot that
+insert wrote holds the hash (an eviction zeroes it). So once every slot
+written since genesis is held this epoch, every hash with a value above T
+has a cell (held slots put one, as for GenesisClean's coverage), and a
+hash with no cell has a value at most T <= now: (b) and (c) read as 0
+without a read, and (a) stays (it names the hash the eviction zeroes).
+
+- The check (node/state_full.tl sf_gx_scan, with sf_gnm when the genesis
+  holds NonceManager storage): one pass over the NonceManager's slots. The
+  pointer (slot 3) gives the genesis pointer gp; every other word that fits
+  a u64 counts toward T (seen entries, any small ring word, anything else
+  in the account: T is their largest); a word above 2^64 - 1 must be a ring
+  slot, checked by counting them (B) and then the ring slots
+  keccak256(u(i) . u(2)), i from 0 up, holding such a word, until they
+  reach B (at most 3,000,000 keys, hashed 256 at a time). It also keeps
+  the genesis words of slots gp - 1 (mod XE_RN), 299,999 and XE_RN - 1.
+  sf_gx 1 when it passes. Over disk3 it is never made (xe_nst_d3.tl xn_gx
+  0), as GenesisClean's sf_gnm.
+- The token, `sealed GenesisExpired = x3_gexp;`, minted once a process at
+  the cache's first ring fill when sf_gx is 1 and T is at or below that
+  block's time; x3_gx_cov checks T against every block's time again (a
+  rewind's block may be older). Never with GenesisClean.
+- The hold (x3_gx_hold, at each epoch's first ring fill): every slot
+  written since genesis is on the arc of n slots from gp to the pointer
+  (mod XE_RN) unless the pointer came round. A pointer that comes round
+  writes one of gp - 1, 299,999 (a wrap at the pre-T11 capacity) or
+  XE_RN - 1 (one at XE_RN) before it writes any slot twice or any slot off
+  the arc: with gp = 0 a wrap writes the capacity's last slot first; with
+  gp > 0, back at 0 the pointer must pass gp - 1 to reach the arc's end at
+  or past gp, and a wrap at 300,000 from 0 again writes 299,999. So each
+  of those three slots that is off the arc must still hold its genesis
+  word (a written slot holds a transaction's replay hash; this assumes no
+  transaction's replay hash equals one of those genesis words), at most
+  three reads; then the arc's slots are read and held with their hashes'
+  seen values (x3_ring_sync, two reads a slot, in x3_rfill_n). At most
+  X3_GXP (65,536) slots; and after a drop only when n is at most the
+  epoch's first block's candidates or the average an epoch has had (two
+  reads a slot held against two saved a candidate). An epoch that does not hold reads as without the
+  token. During the epoch every slot written is held (the kernel's,
+  x3_ring_sync's), so the hold lasts until the next drop.
+- TL_XE3_CANARY=4 mints the token and takes its time bound without their
+  checks (tests/node/xe_x3 gsn: its genesis seen value 2^40 for a later
+  transaction's hash, so that replay runs hot and the chain differs);
+  TL_XE3_CANARY=2 also skips the hold (rpl: a replay after a drop runs
+  hot).
+
+On a lone validator with no drop the first epoch holds the few slots the
+warm-up wrote and every candidate then costs one read, its ring slot.
+
 ## Counters
 
 The XP line (xe_glue.tl, x3_summary: the last proposal) and the builder's
@@ -404,7 +476,11 @@ seen records x3_ring_need guessed, and the guesses that were the record).
 RESULT ends with x3_cov= (x3_ring_need calls that read nothing: the ring
 covered), x3_esk= (ring slots held as empty without a read) and
 x3_gclean= (1: the clean-genesis token was minted; "When the reads are
-skipped").
+skipped"), then x3_gexp= (1: the expired-genesis token was minted; the XP
+line gives it too), x3_gxc= (epochs that held every slot written since
+genesis), x3_gxp= (the slots they held, two reads each in x3_rfill_n) and
+x3_gxn= (candidates whose seen reads were skipped; "The expired-genesis
+token").
 
 x3_why's reasons (xe_x3.tl's list): 1 TL_XE=3 off for the block (the fork,
 a zone, TL_PAR workers), 2 no hot segment (no cache, or no candidate); the
@@ -685,6 +761,21 @@ epoch left no journal entry, the stale cell went into a later block, and
 the validator refused it (E_STATE_ROOT).
 
 ## Measurements
+
+The expired-genesis skip ("The expired-genesis token"; the Hand, a lone
+xe validator, TL_XE=3 TL_XE_SRC=1 TL_XE_FULL=1, on tests/node/pipe_devnet's
+genesis and dump plus a 20,000-slot expired ring from
+tests/node/state_disk3/nonce_dump.py, tests/xe/big_send.sh with
+N_BIG=12000: 500 warm-up transfers, then a block of 12,000; main aa6f9e12
+against this change, three runs each, the first under load from other
+tests): the 12,000-transaction block's x3_rfill_n 36,000 -> 13,003 in
+every run (12,000 ring slots, 1,000 for the 500 warm-up slots held, three
+wrap checks), with or without a drop before it; x3_rfill_us 29,340 /
+9,857 / 8,887 -> 11,377 / 3,170 / 3,880; x3_emit_ns 5,716 / 1,525 / 1,556
+-> 4,518 / 1,595 / 1,695 (the evicted entries' zero writes look their
+records up when no read left a handle). The offline builder's evt input
+(tests/node/xe_x3): 26,855 -> 1,953 reads, rpl's (36 drops, most epochs
+not held by the cost rule) 37,711 -> 36,300.
 
 The clean-genesis skip ("When the reads are skipped"; the Hand, the offline
 builder XE_PIPE=1 on TL_XE=3, TXG=1 on val_full's genesis, 80,000

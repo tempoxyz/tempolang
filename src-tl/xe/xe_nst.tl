@@ -124,6 +124,27 @@ fn xn_lreads() -> u64 {
     return sf_gnm;
 }
 
+// The genesis ring's expiry, checked at the same seal (node/state_full.tl
+// sf_gx: 0 not checked, 1 every genesis seen value at most xn_gxt, 2 not
+// known), the genesis ring pointer (xn_gxp) and the genesis words of ring
+// slots xn_gxp - 1 (mod XE_RN), X3_RN0 - 1 and XE_RN - 1 (xn_gxv, 32 bytes
+// each). xe's expired-genesis token reads them (xe_x3.tl x3_gexp).
+@total fn xn_gx() -> u64 {
+    return sf_gx;
+}
+
+@total fn xn_gxt() -> u64 {
+    return sf_gxt;
+}
+
+@total fn xn_gxp() -> u64 {
+    return sf_gxp;
+}
+
+@span(return, 96) fn xn_gxv() -> u64 {
+    return bufaddr(sf_gxv);
+}
+
 @total fn xn_hpf(h: u64) -> u64 {
     if h != 0 {
         prefetch(h);
