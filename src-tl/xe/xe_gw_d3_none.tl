@@ -19,3 +19,11 @@
     std_bytes_zero32(out32);
     return IfRes.Unavailable;
 }
+
+session XwBlock {
+    XwOpen: xg_emit;
+}
+
+@total fn xg_emit(o: XsOwn, b: XwOpen) -> u64 {
+    return 0;
+}
