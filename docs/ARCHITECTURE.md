@@ -3311,8 +3311,11 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
+Trusted ratchet: trusted <= 546 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 Trusted ratchet: trusted <= 548 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
+Trusted lines ratchet: trusted_lines <= 4901 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 4903 function lines of @trusted functions under src-tl (the same).
 Trusted lines ratchet: trusted_lines <= 4858 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
@@ -3980,7 +3983,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/drivers/authscratch.tl` | `as_guard` | tz_auth is the 32 * 6 * TZ_MAXAUTH-byte block tz_init made (its only assignment), at least 32 bytes; halts unless it starts where tz_t's 512-byte scratch block ends |
 | `src-tl/exec/drivers/canary.tl` | `cz_st8` | cz_buf has cz_cap bytes: cz_begin and sb_code assign the two together; n < cz_cap checked |
 | `src-tl/exec/drivers/canary.tl` | `cz_code` | cz_bs[k] maps cz_bc[k] bytes: only cz_note writes them, called by cz_begin and sb_code with the buffer they just rt_alloc'd and its size; code checked equal to a nonzero cz_bs[k] with n <= cz_bc[k]; halts otherwise |
-| `src-tl/exec/drivers/canary.tl` | `cz_zw` | cz_zero is 0 or w_new() (its only assignment), a 32-byte word; halts on 0 |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_tx` | dp_txw is the 32 * TX_N-byte block dp_init allocates (its only assignment); halts on 0 |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_data` | tz_data is the TZ_DATACAP-byte buffer tz_init allocates (its only assignment); halts on 0 |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_tx` | handler.tl's tx globals, not checked yet: block env e (BE_SIZE bytes), no fee log, keychain off, no unsupported route, sender = fee payer = address word w |
@@ -3990,12 +3992,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_set_token` | handler.tl's hd_fee_token, not checked yet: copies the 20-byte token at a20 when t is 0, else fee contract t (1 pathUSD, else OUSD) |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fee_fields` | handler.tl is not checked yet: hd_init allocates the 20/32/20/20/32-byte fee buffers; hd_logs_build reads these same fields when hd_fee_log == 1; destination is 124 bytes |
 | `src-tl/exec/drivers/diffgen.tl` | `dg_sign_hash` | secp256k1_sign.tl's sign_hash, not checked yet: signs the 32-byte hash h with the 32-byte key k into the 65-byte sig |
-| `src-tl/exec/drivers/evm_fuse.tl` | `fz_wp` | fz_w is 0 or w_new() (main, its only assignment), a 32-byte word; halts on 0 |
 | `src-tl/exec/drivers/evm_fuse.tl` | `fz_pacp` | ev_pac_hit(p, n) means p is an EV_PAC entry start (ev_pac_ent bit) analysed for n bytes whose ev_an_size(n)-byte block from p - 8 lies inside the arena, so p maps n code bytes; halts unless it holds |
 | `src-tl/exec/drivers/evm_pac.tl` | `pc_pacp` | ev_pac_hit(p, n): p - 16 is an EV_PAC entry's length word n, so p - 8 starts its ev_an_size(n)-byte analysis block; off + len within that block and the arena are checked, halting otherwise |
 | `src-tl/exec/drivers/tempotest.tl` | `tt_rt` | fk_runtime(id) is runtime id's decoded code, rt_alloc(zr_len(id) + 8); halts unless n == zr_len(id) |
 | `src-tl/exec/drivers/tempotest.tl` | `tt_aa_access_gas` | tempo.tl's tp_aa_access_gas, not checked yet: the per-call access gas of the n targets and create flags |
-| `src-tl/exec/dump.tl` | `dp_hb` | dp_hash is 0 or rt_alloc(32) (dp_init, its only assignment); halts on 0 |
 | `src-tl/exec/dump.tl` | `dp_hexb` | json.tl's j_hex_bytes(n) returns an arena buffer of j_hex_len(n) bytes (its trusted contract, length checked on cached returns); halts unless j_hex_len(n) == m and m > 0 |
 | `src-tl/exec/dump.tl` | `dp_lgdata` | logs.tl's lg_data: lg_head reserved the complete record and lg_dlen(k) data bytes after its topics; live k and matching positive length checked |
 | `src-tl/exec/dump.tl` | `dp_slot_kv` | dp_dump_slots' table sl holds only its rt_alloc(64) results (its dp_st64 stores), which dp_sort permutes; halts on 0 or an address past user space |
@@ -4026,9 +4026,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/logs.tl` | `lg_rp` | hp + len <= LG_HEAP, checked: the record lies inside lg_h()'s LG_HEAP bytes; halts otherwise |
 | `src-tl/exec/node_adapter.tl` | `na_extra` | if_extra..+if_extra_len is the extra-data field of the header import.tl decoded (both set together, before exec_block_end); halts unless l is that length and a non-empty field has a pointer |
 | `src-tl/exec/node_adapter.tl` | `na_np_committee` | node/pc.tl's np_init and the generated committee entry: the np 32-byte keys at a + off of the header's extra data, a zeroed np_tw word as the sender |
-| `src-tl/exec/par_ahead.tl` | `pax_g_tab` | pax_tab is 0 or the nd_shm map pax_init makes (its only assignment) of PAX_REG0 + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_off` | pax_off is 0, pax_init's rt_alloc(16 * 65536) or a worker's pax_stg + p * PAX_SSZ + PAX_STAGE (the 16 * 65536 slot bytes ending its PAX_SSZ staging buffer); halts on 0 |
-| `src-tl/exec/par_ahead.tl` | `pax_g_pp` | pax_pp is 0 or the nd_shm map pax_init makes (its only assignment) of 8 * PAX_MAXW bytes; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_lg_at` | pax_lgm is 0 or the 2 * PAX_LOGCAP-byte nd_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off |
 | `src-tl/exec/par_ahead.tl` | `pax_onote` | handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32), px_onote_a when the slot is 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_affine` | sched_setaffinity(2) of this process to the 128-byte mask m |
@@ -4049,7 +4047,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/root.tl` | `er_sr_root` | store/state_root.tl's sr_root: the root into the caller's 32 bytes |
 | `src-tl/exec/state.tl` | `sx_lw` | raw load: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
 | `src-tl/exec/state.tl` | `sx_lw_set` | raw store: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
-| `src-tl/exec/state.tl` | `sx_rsort` | sx_rs_init allocates the 8388608-byte scratch and 8192-byte counts once (their only assignments), then passes them with the 8n-byte span p as nb = 8n <= 8388608 |
+| `src-tl/exec/state.tl` | `sx_rsort` | sx_rs_init allocates the 8 * SX_RSN-byte scratch and 8192-byte counts once (their only assignments), then passes them with the 8n-byte span p as nb = 8n <= 8 * SX_RSN |
 | `src-tl/exec/state.tl` | `sx_wset64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_bytes_copy` | passes its n-byte destination and source |
 | `src-tl/exec/state.tl` | `sx_ahash_of` | raw limb access: its word arguments are 32-byte cells |
@@ -4065,7 +4063,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_tf_set` | raw store: sx_ts holds SX_MAXT entries of SX_TE bytes |
 | `src-tl/exec/state.tl` | `sx_shash_of` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_dla_at` | raw load of dirty-list entry q of the SX_MAXA cells sx_dl_on allocates |
-| `src-tl/exec/statetest.tl` | `st_t0p` | every assignment of st_t0 (here and in blocktest.tl) is a w_new() (32 bytes) or st_argv's rt_alloc(72); halts on 0 |
 | `src-tl/exec/statetest.tl` | `st_st64` | p maps n bytes (its @span); i < n / 8 is checked (halts otherwise), so p + 8 * i maps 8 bytes |
 | `src-tl/exec/statetest.tl` | `st_argv_raw` | argv builtin: argv[i] into the 64-byte st_arg, at most 64 bytes |
 | `src-tl/exec/statetest.tl` | `st_argb` | st_ab and st_fbuf are 0 or st_argv's 72-byte rt_alloc buffers (their only assignments); halts on 0 or l > 64 |
@@ -4209,9 +4206,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vt_bytes` | p is vt_raw[s] / vt_tip_raw with n = vt_len[s] / vt_tip_len (vt_keep_slot sized them), vt_raw[s] with n at most vt_cap[s] (vt_node_block, after vt_keep_slot sized it to n) or a caller's received message of n bytes; halts if [p, p + n) wraps |
 | `src-tl/node/voter.tl` | `vtx_sc_from` | e is a nonzero sc_get result (node/mempool.tl): an SC_SZ-byte entry of the sender cache sc_tab, whose bytes 32..52 hold the sender; halts on 0 |
 | `src-tl/node/voter.tl` | `vtx_rxm` | vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e] |
-| `src-tl/node/vpx.tl` | `vpx_payp` | vpx_pay is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_bufp` | vpx_buf is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_ehp` | vpx_eh is 0 or the VPX_HDR-byte arena block vpx_init allocates (its only assignment; the arena never frees); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/oracle/native_g0.tl` | `g0n_const` | g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it) |
 | `src-tl/proto/mc.tl` | `mc_slot` | mc_states_mem maps mc_alloc * KW words (mc_init sets both together); k < mc_alloc is checked, so the slot's KW words lie inside it |
@@ -4361,7 +4355,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_st.tl` | `xs_fse` | xs_fs is 0 or the 8 * xs_kcap-byte private mapping xs_open made (xs_kcap a power of two); i is masked by xs_kcap - 1; halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xw_ent` | xs_ws is 0 or the XS_WE * xs_wcap-byte shared region xs_open took from xe_mem's plan (xm_at) (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xw_oldp` | xs_wo is 0 or the 32 * xs_wcap-byte shared region xs_open took from xe_mem's plan (xm_at) (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0 |
-| `src-tl/xe/xe_st.tl` | `xs_ctlp` | xs_ctl is 0 or the xs_ctlb-byte shared region xs_open took from xe_mem's plan (xm_at), xs_ctlb >= XS_CTLB; halts on 0 |
 | `src-tl/xe/xe_sys.tl` | `xo_map` | raw syscalls: mmap(NULL, len, PROT_READ   PROT_WRITE, MAP_SHARED or MAP_PRIVATE   MAP_ANONYMOUS, with MAP_HUGETLB   MAP_HUGE_2MB and len = n rounded up to 2 MiB first when asked, else MAP_NORESERVE and len = n), then madvise(MADV_HUGEPAGE or MADV_NOHUGEPAGE) on that mapping, then xo_populate when asked; with XO_HUGE1G and XO_HUGETLB first the same with MAP_HUGE_1GB and len = n rounded up to 1 GiB; halts when the plain mmap fails, so the result maps at least n bytes |
 | `src-tl/xe/xe_sys.tl` | `xo_unmap` | raw syscall: munmap(a, len) of a mapping xo_map made with this n, len rounded to 2 MiB or 1 GiB as xo_map rounded it when got says hugetlb; the caller drops its span |
 | `src-tl/xe/xe_sys.tl` | `xo_reap` | raw syscall: wait4(pid, NULL, 0, NULL): no buffers; the pid reaped or a negative errno |

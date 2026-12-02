@@ -19,14 +19,14 @@
 
 @deterministic;
 
-const WT_MAXN = 4194304;      // nodes per block
-const WT_DATA = 268435456;    // per-block bytes (paths, values, child arrays)
-const WT_TCAP = 4194304;      // witness table slots (power of two)
-const WT_TMASK = 4194303;
-const WT_THALF = 2097152;     // the table stays at most half full
-const WT_TDATA = 1073741824;  // witness node bytes, kept across blocks
-const WT_TDMAX = 1073741784;  // WT_TDATA - 40: a node's hash, bytes and padding fit below it
-const WT_SCR = 16777216;      // encoding scratch
+const WT_MAXN = 4194304 - TL_WASM_TF * (4194304 - 16384);      // nodes per block
+const WT_DATA = 268435456 - TL_WASM_TF * (268435456 - 2097152);    // per-block bytes (paths, values, child arrays)
+const WT_TCAP = 4194304 - TL_WASM_TF * (4194304 - 16384);      // witness table slots (power of two)
+const WT_TMASK = 4194303 - TL_WASM_TF * (4194303 - 16383);
+const WT_THALF = 2097152 - TL_WASM_TF * (2097152 - 8192);     // the table stays at most half full
+const WT_TDATA = 1073741824 - TL_WASM_TF * (1073741824 - 4194304);  // witness node bytes, kept across blocks
+const WT_TDMAX = 1073741784 - TL_WASM_TF * (1073741784 - 4194264);  // WT_TDATA - 40: a node's hash, bytes and padding fit below it
+const WT_SCR = 16777216 - TL_WASM_TF * (16777216 - 1048576);      // encoding scratch
 const WT_REC = 512;           // depth budget of the recursive walks
 const WT_ENCN = 1300;         // a node's RLP (wt_enc's output)
 const WT_PAYN = 1200;         // its payload

@@ -6,30 +6,30 @@
 
 @deterministic;
 
-const TZ_DATACAP = 16777216;
-const TZ_MAXAL = 65536;    // Tempo's 30M tx cap (T7+) / 2400 per address = 12500; Ethereum forks without a cap up to 157M gas
-const TZ_MAXKEYS = 65536;
+const TZ_DATACAP = 16777216 - TL_WASM_TF * (16777216 - 1048576);
+const TZ_MAXAL = 65536 - TL_WASM_TF * (65536 - 16384);    // Tempo's 30M tx cap (T7+) / 2400 per address = 12500; Ethereum forks without a cap up to 157M gas
+const TZ_MAXKEYS = 65536 - TL_WASM_TF * (65536 - 16384);
 const TZ_M32 = 4294967295;
-const TZ_MAXAUTH = 16384;  // Tempo's 30M tx cap / 25000 per tuple = 1200; Ethereum forks without a cap up to 409M gas
+const TZ_MAXAUTH = 16384 - TL_WASM_TF * (16384 - 2048);  // Tempo's 30M tx cap / 25000 per tuple = 1200; Ethereum forks without a cap up to 409M gas
 
-const TZ_AUTHB = 3145728;   // 32 * 6 * TZ_MAXAUTH: tz_auth bytes
-const TZ_ALB = 2097152;     // 32 * TZ_MAXAL (= 32 * TZ_MAXKEYS): tz_al, tz_keys bytes
+const TZ_AUTHB = 32 * 6 * TZ_MAXAUTH;   // tz_auth bytes
+const TZ_ALB = 32 * TZ_MAXAL;     // (= 32 * TZ_MAXKEYS): tz_al, tz_keys bytes
 const TZ_WB = 416;          // 32 * TX_N: tz_w bytes
 
 var tz_inited: u64;
 @span(TZ_WB) @range(140737488355328) var tz_w: u64;          // TX_N words
 @span(TZ_DATACAP) @range(140737488355328) var tz_data: u64;
-@range(16777216) var tz_dlen: u64;       // at most TZ_DATACAP
+@range(TZ_DATACAP) var tz_dlen: u64;       // at most TZ_DATACAP
 @span(TZ_ALB) @range(140737488355328) var tz_al: u64;         // access list address words
-@range(65536) var tz_nal: u64;          // at most TZ_MAXAL
+@range(TZ_MAXAL) var tz_nal: u64;          // at most TZ_MAXAL
 @span(TZ_ALB) @range(140737488355328) var tz_keys: u64;       // key words
-@range(65536) var tz_keyj: [u64; TZ_MAXKEYS];   // access list indexes, below TZ_MAXAL
-@range(65536) var tz_nkeys: u64;        // at most TZ_MAXKEYS
+@range(TZ_MAXAL) var tz_keyj: [u64; TZ_MAXKEYS];   // access list indexes, below TZ_MAXAL
+@range(TZ_MAXKEYS) var tz_nkeys: u64;        // at most TZ_MAXKEYS
 var tz_fork: u64;
 @span(512) @range(140737488355328) var tz_t: u64;          // scratch words
 var tz_tempo: Fork;     // Fork.None for Ethereum
 @span(TZ_AUTHB) @range(140737488355328) var tz_auth: u64;       // EIP-7702 authorizations: 6 words each (chain, address, nonce, y, r, s)
-@range(16384) var tz_nauth: u64;        // at most TZ_MAXAUTH
+@range(TZ_MAXAUTH) var tz_nauth: u64;        // at most TZ_MAXAUTH
 @span(128) @range(140737488355328) var tz_ab: u64;         // 128 bytes: authorization signing message
 var tz_gas_used: Gas;   // of the last applied transaction
 var tz_status: u64;     // frame status of the last applied transaction
