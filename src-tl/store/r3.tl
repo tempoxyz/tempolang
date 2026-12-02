@@ -321,7 +321,7 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
 //
 // Only the process that started r3 writes its rings (records, heads) or
 // stops and kills its workers. Its handle is word 0 of a private page
-// r3s_wof maps with MADV_WIPEONFORK: 1 in that process from r3_respawn to
+// lib/os.tl os_wof maps with MADV_WIPEONFORK: 1 in that process from r3_respawn to
 // r3_stop. fork(2) and clone(2) without CLONE_VM give every child the page
 // zero-filled, so a forked copy of the producer (a build child, a parallel
 // or recovery worker, the mempool process, a front worker, r3's own
@@ -333,7 +333,7 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
 // a publish halts in r3_prod (exit 100) naming the caller's site.
 unit R3Prod = r3_prod until fork;
 
-var r3_wp0: u64;          // the handle's page (r3s_wof)
+var r3_wp0: u64;          // the handle's page (os_wof)
 var r3_ppid: u64;         // the producer's pid (r3_prod's message)
 // Workers forked by another process (the stager; docs/engine/r3_bound.md):
 // per worker in the control page, its pid @R3_C_PID, the v2 reader slot the
@@ -396,7 +396,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
 @total fn r3_prod_set(v: u64) -> u64 {
     if r3_wp0 == 0 {
-        r3_wp0 = r3s_wof();
+        r3_wp0 = os_wof(R3S_HALT);
     }
     return pf_w64(r3_wp(), 4096, 0, v);
 }
@@ -7505,8 +7505,8 @@ var r3_sprem: u64;           // 1: plan over workers another process forks (test
     // regions' mapping (r3_config_split), at the first start only: a
     // restart (r3_respawn, run phase) reuses it
     if r3_spl_on != 0 && r3_sp0 == 0 {
-        r3_sp0 = r3s_shm(R3_SPMB);
-        r3_ov0 = r3s_shm(R3_OVB);
+        r3_sp0 = os_shm(R3_SPMB, 0, R3S_HALT);
+        r3_ov0 = os_shm(R3_OVB, 0, R3S_HALT);
     }
     return r3_respawn(r, inline, flush_ops);
 }
@@ -7575,7 +7575,7 @@ var r3_sprem: u64;           // 1: plan over workers another process forks (test
         r3_bs = R3_BS0;
     }
     if r3_sh0 == 0 {
-        r3_sh0 = r3s_shm(R3_SHB);
+        r3_sh0 = os_shm(R3_SHB, 0, R3S_HALT);
     } else {
         r3_reset_sh();
     }

@@ -116,8 +116,8 @@ one() { # one <out> <files under src-tl>: build0 with the seed compiler
   for x in "$@"; do cat "src-tl/$x"; printf '\n\034'; done | seed/tlc build0 > "$o" && chmod +x "$o"
 }
 KEYS=$W/keys; LOAD=$W/load
-one "$KEYS" rt.tl sys.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl crypto/ecrecover.tl drivers/node_keys.tl
-one "$LOAD" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl drivers/node_load.tl
+one "$KEYS" rt.tl lib/os.tl sys.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl crypto/ecrecover.tl drivers/node_keys.tl
+one "$LOAD" rt.tl lib/os.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl drivers/node_load.tl
 echo "xe_multi: VAL=$VAL ($VAL_ENV $XE_ADD) REF=$REF W=$W"
 
 # ---------------------------------------------------------------- inputs

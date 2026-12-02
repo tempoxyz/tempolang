@@ -17,7 +17,7 @@ cd "$R"
 N=${N:-1000000}; BS=${BS:-64 256}; K=${K:-1000}; POOL=${POOL:-40000}; RUNS=${RUNS:-5}; CPU=${CPU:-}
 T=$(mktemp -d "${TMPDIR:-/tmp}/xeadm.XXXXXX")
 trap 'rm -rf "$T"' EXIT INT TERM
-sh tests/crypto/tlc.sh build0 src-tl/rt.tl src-tl/sys.tl src-tl/xe/xe_rec.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_mem.tl src-tl/xe/xe_aix.tl src-tl/xe/xe_adm.tl src-tl/drivers/xe_adm_bench.tl -o "$T/bench"
+sh tests/crypto/tlc.sh build0 src-tl/rt.tl src-tl/lib/os.tl src-tl/sys.tl src-tl/xe/xe_rec.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_mem.tl src-tl/xe/xe_aix.tl src-tl/xe/xe_adm.tl src-tl/drivers/xe_adm_bench.tl -o "$T/bench"
 TS=; [ -n "$CPU" ] && TS="taskset -c $CPU"
 for b in $BS; do
   $TS "$T/bench" "$N" "$b" "$K" "$POOL" "$RUNS" | tee "$T/out.$b"

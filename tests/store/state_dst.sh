@@ -17,7 +17,7 @@ trap 'rm -rf "$T"' EXIT
 S=src-tl/store
 V=tests/store/vectors
 "$TLC" build0 src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl $S/drivers/genesis_vec.tl -o "$T/genesis_vec" >/dev/null || { echo "state build genesis_vec FAILED"; exit 1; }
-"$TLC" build0 src-tl/units.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/state_root.tl $S/lines.tl $S/kv_rng.tl \
+"$TLC" build0 src-tl/units.tl src-tl/lib/os.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/state_root.tl $S/lines.tl $S/kv_rng.tl \
     $S/state.tl $S/state_r3_none.tl $S/drivers/state_dst.tl -o "$T/state_dst" >/dev/null || { echo "state build state_dst FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 fail=0

@@ -437,7 +437,7 @@ var tlg_address_registry_in_virt_tag: u64;
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 0), 0, 32);
         r = tlg_address_registry_host_register_virtual_master(a);
         if r != PcStatus.Ok {
             return r;
@@ -475,7 +475,7 @@ var tlg_address_registry_in_virt_tag: u64;
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 0, 4);
+        w_from_be(a, np_arg(inp, n, 0), 0, 4);
         tlg_address_registry_m = 1;
         tlg_address_registry_err = PcStatus.Ok;
         let e = tlg_address_registry_get_master(a);
@@ -502,7 +502,7 @@ var tlg_address_registry_in_virt_tag: u64;
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         r = np_reg_decode(a);
         if r != PcStatus.Ok {
             return r;
@@ -523,7 +523,7 @@ var tlg_address_registry_in_virt_tag: u64;
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         r = np_reg_decode(a);
         if r != PcStatus.Ok {
             return r;
@@ -544,7 +544,7 @@ var tlg_address_registry_in_virt_tag: u64;
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         r = np_reg_decode(a);
         if r != PcStatus.Ok {
             return r;
@@ -563,7 +563,7 @@ var tlg_address_registry_in_virt_tag: u64;
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         r = np_reg_decode(a);
         if r != PcStatus.Ok {
             return r;
@@ -593,7 +593,7 @@ var tlg_address_registry_in_virt_tag: u64;
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         tlg_address_registry_m = 1;
         tlg_address_registry_err = PcStatus.Ok;
         let e = tlg_address_registry_is_implicitly_approved(a);

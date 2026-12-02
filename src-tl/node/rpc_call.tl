@@ -47,7 +47,12 @@ enum RcOutcome {
     Na,      // the node cannot execute it (unavailable seam)
 }
 
-var rc_inited: u64;
+machine RcInit {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var rc_inited: RcInit;
 var rc_w: u64;                  // scratch words rc_w + 32k, k < 16
 var rc_from: [u8; 32];          // 20 used
 var rc_to: u64;
@@ -152,10 +157,10 @@ var rc_fhave: u64;              // 32: and balance
 
 // (rc_et_init's error table is parsed on first use, by rc_fail_revert.)
 @total @once fn rc_init() -> u64 {
-    if rc_inited == 1 {
+    if rc_inited == RcInit.Ready {
         return 0;
     }
-    rc_inited = 1;
+    rc_inited = RcInit.Ready;
     rc_w = nd_alloc(512);
     rc_to = nd_alloc(32);
     rc_data = nd_mmap(RC_DCAP);
@@ -1865,7 +1870,7 @@ machine RcRevT {
 }
 var rc_rev_tempo: RcRevT;
 fn rc_fail_revert() -> u64 {
-    if rc_et_n == 0 && rc_inited == 1 {
+    if rc_et_n == 0 && rc_inited == RcInit.Ready {
         rc_et_init(); // the Tempo error table, once (rc_init leaves it to its first use)
     }
     let d = rc_outp();

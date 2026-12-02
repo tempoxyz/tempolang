@@ -94,7 +94,12 @@ machine RpcUnav {
 var rpc_unav: RpcUnav;
 var rs_tmp: u64;             // 256 scratch
 var rs_bloom: u64;           // 256 scratch
-var rpc_on: u64;
+machine RpcOn {
+    Off, On;
+    Off -> On;
+    On -> On;
+}
+var rpc_on: RpcOn;
 var rpc_n_req: u64;
 var rpc_n_err: u64;
 var rpc_n_blocks: u64;
@@ -124,7 +129,7 @@ var rs_k_tps: [u8; 16] = "TL_RPC_TPS=";
 // The ring's file: the path at base (0-terminated within its n bytes, at
 // most RS_FPN) and ".rpcring"; before rpc_init only.
 @total @span(base, n) fn rs_fset(base: u64, n: u64) -> u64 {
-    if n > RS_FPN || rpc_on == 1 {
+    if n > RS_FPN || rpc_on == RpcOn.On {
         return 0;
     }
     let i = 0;
@@ -226,10 +231,10 @@ const RS_CG_DIV = 16;
 }
 
 @total @once fn rpc_init() -> u64 {
-    if rpc_on == 1 {
+    if rpc_on == RpcOn.On {
         return 0;
     }
-    rpc_on = 1;
+    rpc_on = RpcOn.On;
     if rs_cap == 0 {
         let cg = 0;
         // the cgroup's memory.max, when below the RAM (lib/layout.tl ly_cgroup)
@@ -630,7 +635,7 @@ fn rs_txl_fp(t: u64) -> u64 {
 // rs_fill into its ring's bytes and encodes the lists there (lz_rec_enc,
 // lz_rec_put); rs_put files such a record here, never pending.
 @span(p, n, cert, certlen) fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
-    if rpc_on == 0 {
+    if rpc_on == RpcOn.Off {
         return 0;
     }
     lz_pend_finish();
@@ -991,7 +996,7 @@ fn rs_drop_from(num: u64) -> u64 {
 // filer process, src-tl/xe/xe_fin.tl), stored as rpc_after_block stores
 // one: 1 filed.
 @span(q, total) fn rs_put(q: u64, total: u64) -> u64 {
-    if rpc_on == 0 || total < RS_HDR || rs_mem == 0 {
+    if rpc_on == RpcOn.Off || total < RS_HDR || rs_mem == 0 {
         return 0;
     }
     lz_pend_finish();

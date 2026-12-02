@@ -20,6 +20,31 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe at 400k asked: the rows of record at main 1d10fa441, node CPUS 0-7 and 0-15, two-box, Rust-replayed (2026-12-02)
+
+**At its own config (node CPUS=0-7), xe includes 172,096 tx/s at 400k asked, 2.1% over 168,590 at 4d98b0600. That is under the 4% a small gain needs, so this row is at least equal to the old one, not a gain. With CPUS=0-15, xe includes 220,395 tx/s. That is a new row with twice the node's CPUs, not like-for-like with the 0-7 row. Every busy block in every run holds exactly 31,889 txs, the selection's byte budget, so the next limit is block size.**
+Main 1d10fa441. Two-box, the 4d98b0600 row's method (above):
+- the node on one m4-metal-large in AMS (pyramid-prd-xe-rwnd-ce3f), txgen on a second (pyramid-prd-xe-rwtg-afba)
+- bloat1gf, tip20 hot, 400k asked, MEM_CAP=24G, cold phase 30 s, N=3 interleaved
+- TL_XE=3, TL_PIPE=0, sharding off
+- gate_mhz 4,060 and valid in every run
+
+Both boxes were deleted after the runs.
+
+- **Verifier**: Rust tempo 1.19.0 replayed every chain block by block, and the r3-free mpt_mem validator replayed each one again: 6 of 6 pass both.
+- **Memory**: memory.events 0 in every run.
+- **Load**: every run ran to the end of its counted window with no empty-block tail. In each run, the last 10 counted blocks were full except the final one.
+- **Leader**: XP plus the F line's finalize, per transaction, as in the 4d98b0600 row.
+
+| 400k asked, 1d10fa441 | Included tx/s (3 runs) | Median | vs 168,590 | Leader XP + F | CPU / tx (cores) | Block p50 / p99 |
+|---|---|---|---|---|---|---|
+| **xe, node CPUS=0-7** | 171,695 / 172,096 / 172,120 | **172,096** | +2.1% | 4.35 us | 35.5 us (6.1) | 163 / 412 ms |
+| **xe, node CPUS=0-15** | 218,162 / 220,395 / 221,220 | **220,395** | +30.7% (2x the CPUs) | 3.21 us | 37.7 us (8.3) | 129 / 419 ms |
+
+- At CPUS=0-7, all three runs beat every run of the 4d98b0600 row. The leader's XP + F is 4.35 us/tx against 4.55-4.68 there, and most of the drop is finalize (0.74 -> 0.59 us/tx).
+- Both arms are node-bound. The node refused 30% of sends at 0-7 and 14% at 0-15, and the generator offered 264-276k of the 400k asked.
+- 31,889 txs in every busy block: throughput is that cap over the block interval. More txs a block or shorter blocks would raise it more than further work on the leader.
+
 ## xe over disk3 at 75 GiB: x3 hints the trie keys of its ring-fill reads (TL_X3_HKR=1) against off (main 93d657fd5, 2026-12-02)
 
 **With TL_X3_HKR=1, xe over disk3 includes 100,026 tx/s at 75 GiB (150k offered, median of 3) against 94,572 with it off (+5.8%, no overlap), and every chain was replayed by Rust tempo 1.19.0 + rr_patch. CPU per tx is 62.73 against 65.73 µs (-4.6%), and L's serial time is 7.5 against 8.1 µs/tx.**

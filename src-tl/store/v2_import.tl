@@ -142,17 +142,7 @@ var v2i_pgk: u64;                 // V2I_PGKB: k1 | k2 per page
 // The import's OS seam: its forked workers, their shared memory and pipes,
 // spool files, the CPU count (the default worker count) and the clock
 // (timings only).
-world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait, v2i_pipe, v2i_wmsg, v2i_rmsg, v2i_close; disk: v2i_spool_open, v2i_pread1, v2i_pwrite1; env: v2i_ncpu; clock: v2i_now; }
-
-// mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS |
-// MAP_NORESERVE): n bytes shared with the processes forked after it.
-@halts("start-up: halts when the shared mmap fails") @span(return, n) fn v2i_shm(n: u64) -> u64 {
-    let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if p > 18446744073709547520 || p == 0 {
-        exit(V2I_HALT);
-    }
-    return p;
-}
+world v2_import_os { spawn: v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait, v2i_pipe, v2i_wmsg, v2i_rmsg, v2i_close; disk: v2i_spool_open, v2i_pread1, v2i_pwrite1; env: v2i_ncpu; clock: v2i_now; }
 
 @halts("halts when fork fails") fn v2i_fork() -> u64 {
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
@@ -552,14 +542,14 @@ fn v2i_pgks(i: u64, w: u64, v: u64) -> u64 {
     if v2i_ready == 1 {
         return 0;
     }
-    v2i_own = v2i_shm(V2I_OB);
-    v2i_root = v2i_shm(V2I_RTB);
-    v2i_part = v2i_shm(V2I_PB);
-    v2i_pcnt = v2i_shm(V2I_PC);
-    v2i_offs = v2i_shm(V2I_OFFB);
-    v2i_wst = v2i_shm(4096);
-    v2i_ix = v2i_shm(V2I_IXB);
-    v2i_sum = v2i_shm(V2I_SUMB);
+    v2i_own = os_shm(V2I_OB, 0, V2I_HALT);
+    v2i_root = os_shm(V2I_RTB, 0, V2I_HALT);
+    v2i_part = os_shm(V2I_PB, 0, V2I_HALT);
+    v2i_pcnt = os_shm(V2I_PC, 0, V2I_HALT);
+    v2i_offs = os_shm(V2I_OFFB, 0, V2I_HALT);
+    v2i_wst = os_shm(4096, 0, V2I_HALT);
+    v2i_ix = os_shm(V2I_IXB, 0, V2I_HALT);
+    v2i_sum = os_shm(V2I_SUMB, 0, V2I_HALT);
     v2i_omap = mpt_block(V2I_OMB, 1);
     v2i_ord = mpt_block(V2I_ORDB, 1);
     v2i_ready = 1;

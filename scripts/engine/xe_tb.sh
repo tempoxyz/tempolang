@@ -55,7 +55,7 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 K=src-tl/xe/xe_kern.tl
 files() { # files KERN: the kernel bench's build list with KERN as the kernel
-    echo "src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_rec.tl $1 src-tl/xe/drivers/xe_kernbench.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl"
+    echo "src-tl/rt.tl src-tl/lib/os.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_rec.tl $1 src-tl/xe/drivers/xe_kernbench.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl"
 }
 # shellcheck disable=SC2046
 sh scripts/build0.sh -o "$T/xkb21" $(files $K) || { echo "xe_tb build FAILED"; exit 1; }
@@ -101,7 +101,7 @@ par() {
     WARM=${WARM:-3}
     CPUS=${CPUS:-0-11}
     cpus=$(echo "$CPUS" | tr ',' '\n' | awk -F- '{ if (NF == 2) { for (i = $1; i <= $2; i++) printf "%d ", i } else printf "%d ", $1 }')
-    PF="src-tl/rt.tl src-tl/sys.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_mem.tl src-tl/xe/xe_rec.tl"
+    PF="src-tl/rt.tl src-tl/lib/os.tl src-tl/sys.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_mem.tl src-tl/xe/xe_rec.tl"
     PT="src-tl/xe/xe_pool.tl"
     # shellcheck disable=SC2086
     sh scripts/build0.sh -o "$T/xpb21" $PF $K $PT src-tl/xe/xe_par.tl src-tl/xe/drivers/xe_parbench.tl || { echo "xe_tb par build FAILED"; exit 1; }

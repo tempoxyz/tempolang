@@ -231,7 +231,7 @@ fn main() -> u64 {
     }
     keccak_use_jit();
     f_key(bufaddr(f_ch), 1000);
-    let sh = r3s_shm(4096);
+    let sh = os_shm(4096, 0, R3S_HALT);
     let ok = 1;
     if f_start(r, 1) != 0 {
         return pf_halt(81);
@@ -266,7 +266,7 @@ fn main() -> u64 {
             return pf_halt(83);
         }
         if mode == 8 {
-            spid = f_stager(r, r3s_shm(4096), 4096);
+            spid = f_stager(r, os_shm(4096, 0, R3S_HALT), 4096);
         } else {
             spid = f_stager(r, r3_sh(), R3_SHB);
         }
@@ -597,7 +597,7 @@ fn x_main(r: u64, can: u64) -> u64 {
     if f_start(r, 1) != 0 {
         return 3;
     }
-    let sh = r3s_shm(4096);
+    let sh = os_shm(4096, 0, R3S_HALT);
     let reads = 0;
     let halts = 0;
     let bad = 0;

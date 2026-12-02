@@ -360,7 +360,7 @@ done
 # answers as the J lines; then 8 connections of head reads kept busy while
 # the chain imports again in a fresh follower, a generation per block, every
 # request answered.
-"$TLC" build0 src-tl/rt.tl src-tl/lib/mem.tl src-tl/lib/layout.tl src-tl/node/hex.tl src-tl/sys.tl src-tl/drivers/rpc_bench.tl -o "$OUT/rpc_bench"
+"$TLC" build0 src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/mem.tl src-tl/lib/layout.tl src-tl/node/hex.tl src-tl/sys.tl src-tl/drivers/rpc_bench.tl -o "$OUT/rpc_bench"
 P=$(( 20000 + $$ % 20000 ))
 fx=devnet_dev
 : > "$OUT/q"; : > "$OUT/ref"

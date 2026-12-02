@@ -32,7 +32,7 @@ for rev in "$@"; do
   mv "$W/rw.tl" "$S/src-tl/node/rpc_workers.tl"
   (cd "$S" && STATE_FILES=full sh scripts/node-follow/build.sh "$ROOT/tests/crypto/tlc.sh" "$W/follow$i" > /dev/null)
 done
-sh tests/crypto/tlc.sh build0 src-tl/rt.tl src-tl/lib/mem.tl src-tl/lib/layout.tl src-tl/node/hex.tl src-tl/sys.tl src-tl/drivers/rpc_bench.tl -o "$W/rpc_bench"
+sh tests/crypto/tlc.sh build0 src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/mem.tl src-tl/lib/layout.tl src-tl/node/hex.tl src-tl/sys.tl src-tl/drivers/rpc_bench.tl -o "$W/rpc_bench"
 D=$ROOT/tests/node/rpc/devnet_dev
 cat > "$W/q" <<'EOF'
 bn {"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}

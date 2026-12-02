@@ -2,6 +2,7 @@
 # whose broadcast wake (r3_wake_all: r3_close, r3_stop, r3_warm) reads the
 # workers' sleep flags without its fence after the head stores.
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/layout.tl
 crypto/keccak.tl

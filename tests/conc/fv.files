@@ -3,6 +3,7 @@
 # file blanked (its const and var lines kept), pf_r64 / pf_w64 as the loads
 # and stores they are
 rt.tl
+lib/os.tl
 store/lines.tl
 !node/state_disk3_xe.tl
 tests/mc.tl

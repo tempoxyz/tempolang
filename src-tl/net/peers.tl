@@ -45,7 +45,7 @@
 //   it is sealed (the stream stays whole), and a member whose buffer made no
 //   progress for NP_STUCK_MS is dropped.
 // Memory is fixed: npv_init maps every member's receive and outbound
-// buffer once, NP_MAX of each, in one shared mapping (np_qmap, with the
+// buffer once, NP_MAX of each, in one shared mapping (os_shm, with the
 // senders' ring and this process's scratch slot: np_buf, npv_out, np_tx),
 // and np_static (and node/val_glue.tl vg_nsend, the slot) faults them in at
 // start, so nothing is allocated or first faulted per connection, message
@@ -79,7 +79,7 @@ const NP_RECX = 36;
 // the least outbound capacity a member may have (np_ocap_for): a largest
 // record (NP_CAP + NP_RECX), a page up
 const NP_OFLOOR = 16781312;
-// the shared map (np_qmap): the senders' header and ring (NQ_SHB bytes),
+// the shared map (os_shm): the senders' header and ring (NQ_SHB bytes),
 // then NP_MAX outbound buffers of NP_OCAP (NP_OALL) at NP_OOFF, then NP_MAX
 // receive buffers of NP_RCAP (NP_RALL) at NP_ROFF, then, at the next page
 // (NP_XOFF), the consensus process's scratch slot (NP_XALL): np_buf,
@@ -115,7 +115,7 @@ var np_owraps: u64;           // records sealed at a buffer's start, bytes still
 var np_oprog: [u64; NP_MAX];
 var np_keys: u64;
 // The world seam of the peer sockets (tl0c/det.tl).
-world peers { net: np_connect, np_nodelay, np_nonblock, np_peername, np_pollfds, np_recv, np_sendto, np_xdrain, nq_kick, nq_drain, nr_kick, nr_drain; spawn: np_qmap, np_qsys; }
+world peers { net: np_connect, np_nodelay, np_nonblock, np_peername, np_pollfds, np_recv, np_sendto, np_xdrain, nq_kick, nq_drain, nr_kick, nr_drain; spawn: np_qsys; }
 
 @range(16) var np_n: u64;
 var np_me: u64;
@@ -265,7 +265,7 @@ var np_pf_fsl: u64;            // a sender's minor faults over its batches (nq_o
     // slot: mapped once, faulted in by np_static (and each sender,
     // np_nq_start; the slot, node/val_glue.tl vg_nsend)
     if np_sh == 0 {
-        np_sh = np_qmap();
+        np_sh = os_shm(NP_SHALL, 0, 70);
     }
     if np_tx == 0 {
         np_buf = np_xsl(0);
@@ -325,7 +325,7 @@ const NP_HBB = 1280;
 }
 
 // Member i's receive and outbound buffers: slices of the shared map
-// (npv_init's np_qmap).
+// (npv_init's os_shm).
 @span(return, NP_RCAP) @pre(i < NP_MAX) fn np_g_rb(i: u64) -> u64 {
     return mem_sl(np_qsh(), NP_SHALL, NP_ROFF + i * NP_RCAP, NP_RCAP);
 }
@@ -1783,7 +1783,7 @@ fn np_connected() -> u64 {
 // memory copy-on-write but for the shared map) that seal and write every
 // member's records, so this loop never runs a member's send cipher or
 // write(2): it frames each message once, into a single-producer byte ring
-// in shared memory (np_qmap) that every sender reads with a cursor of its
+// in shared memory (os_shm) that every sender reads with a cursor of its
 // own, with the mask of the members it goes to, and goes on
 // (docs/engine/sender.md; node/val_glue.tl sizes n from the machine).
 //   Members: sender s owns the members i with i mod n == s (np_qown) for
@@ -1899,14 +1899,6 @@ var np_qev: [u8; 16];
 var np_statp: [u8; 16] = "/proc/self/stat";
 var np_stb: [u8; 1024];
 
-@halts("halts (70) when the mmap fails") @span(return, NP_SHALL) fn np_qmap() -> u64 {
-    let p = syscall6(9, 0, NP_SHALL, 3, 16417, U64_ALL, 0);
-    if p > 18446744073709547520 {
-        rt_fatal(70);
-    }
-    return p;
-}
-
 // Scalar syscalls tl0c proves (docs/ARCHITECTURE.md, "Typed syscalls"):
 // eventfd2 290 (EFD_NONBLOCK), clone 56 (CLONE_FILES | SIGCHLD), getpid
 // 39, getppid 110, wait4 61 (WNOHANG, status into np_qst), kill 62
@@ -1942,7 +1934,7 @@ var np_stb: [u8; 1024];
     return 0;
 }
 
-// The shared map: a span global (its only assignment np_qmap's, of a
+// The shared map: a span global (its only assignment os_shm's, of a
 // constant length), so past the guard the checker knows its span.
 @span(return, NP_SHALL) fn np_qsh() -> u64 {
     if np_sh == 0 {

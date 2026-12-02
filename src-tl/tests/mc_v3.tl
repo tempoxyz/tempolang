@@ -698,7 +698,7 @@ var mv3_arg: [u8; 16];
         // the stager's view 0: eviction keeps what changed at 1 or later
         v3t_evict_lim(o, 1);
     }
-    mv3_st = v3t_shm(4096);
+    mv3_st = os_shm(4096, 1, V3T_HALT);
     let k = 0;
     while k < 4 fuel 4 {
         store64(mv3_sw(0, k), mv3_t(0, k));

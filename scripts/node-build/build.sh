@@ -16,7 +16,7 @@ export STATE_FILES
 # JITCK_LAST: the page check (crypto/jit_bound.tl) links last
 JITCK_LAST=1
 . "$S/node/sources.sh" > /dev/null
-HEAD="$S/rt.tl $S/sys.tl $S/node/hex.tl"
+HEAD="$S/rt.tl $S/lib/os.tl $S/sys.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 # disk3's speculative build child (node/state_disk3_fx.tl, which calls into
 # node/propose.tl; with it the worker's selection, node/state_disk3_pws.tl)

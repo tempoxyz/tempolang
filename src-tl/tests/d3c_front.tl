@@ -360,8 +360,8 @@ fn dkc_init() -> u64 {
     dkc_ready = 1;
     dkc_on = d3_env_num(bufaddr(dkc_k), 9, 0, 0);
     if dkc_on != 0 {
-        dkc_cp = v2l_shm(DKC_CB);
-        dkc_wb = v2l_shm(DKC_WB);
+        dkc_cp = os_shm(DKC_CB, 2097152, 78);
+        dkc_wb = os_shm(DKC_WB, 2097152, 78);
         dkc_vh = mpt_block(DKC_VB, 1);
     }
     dkc_wev = d3_env_num(bufaddr(dkc_kwev), 11, 0, 0);
@@ -373,7 +373,7 @@ fn dkc_init() -> u64 {
     dkc_bn = d3_env_num(bufaddr(dkc_bk), 13, 0, 0);
     dkc_cx_init();
     if dkc_bn != 0 && dkc_cp == 0 {
-        dkc_cp = v2l_shm(DKC_CB);
+        dkc_cp = os_shm(DKC_CB, 2097152, 78);
     }
     return 0;
 }

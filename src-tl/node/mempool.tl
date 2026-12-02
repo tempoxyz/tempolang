@@ -62,7 +62,12 @@ const MP_RC = 9;
 const MP_RCL = 8;                   // the last class: 512 << MP_RCL is MP_MAXTX
 var mp_rb: [u64; MP_RC];
 
-var mp_ready: u64;
+machine MpReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var mp_ready: MpReady;
 var mp_fd: u64;                   // 0: no source
 // Off: applied blocks are not watched; On: mp_open or mp_enable watches them (node_build's selector turns it Off).
 machine MpWatch {
@@ -296,7 +301,7 @@ var mp_cmp_on: MpCmp;
 }
 
 @once fn mp_init() -> u64 {
-    if mp_ready == 1 {
+    if mp_ready == MpReady.Ready {
         return 0;
     }
     mp_hk = nd_random64();
@@ -320,7 +325,7 @@ var mp_cmp_on: MpCmp;
         mp_rb[k] = mp_rb_map(MP_N * (512 << k));
         k = k + 1;
     }
-    mp_ready = 1;
+    mp_ready = MpReady.Ready;
     return 0;
 }
 

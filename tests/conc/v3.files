@@ -2,6 +2,7 @@
 # (src-tl/tests/mc_v3.tl): the table and pages.tl's word accessors
 # (pf_r64, pf_w64, pf_zero, pf_r32) run instrumented.
 rt.tl
+lib/os.tl
 sys.tl
 crypto/keccak.tl
 crypto/keccak_f.tl

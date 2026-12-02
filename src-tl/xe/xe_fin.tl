@@ -333,7 +333,7 @@ fn xfh_note(kept: u64) -> u64 {
 // with TL_XE_FIN_W=1 and the RPC on, the shared page and rings, then the
 // filer forked. 1 when it runs.
 fn xfw_start() -> u64 {
-    if xfw_on != XfwRole.Off || vr_on == 0 || spv_role != SpvRole.Off || rpc_on == 0 {
+    if xfw_on != XfwRole.Off || vr_on == 0 || spv_role != SpvRole.Off || rpc_on == RpcOn.Off {
         return 0;
     }
     if imp_env(bufaddr(xfw_k), 12, 0) != 1 || lz_n > LZ_DCAP {

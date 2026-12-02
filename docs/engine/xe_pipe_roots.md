@@ -23,7 +23,8 @@ Terms are docs/engine/xe_shard_exec.md's:
 - the Hand: the shared development VM the lane's agents build and profile on; its numbers are
   direction only, and results count only from the m4-metal-large bench boxes.
 
-None of Track A is on main. The code stays on two branches, default off:
+Step 1 (`TL_XE_RSEAL=1`, default off) is on main; its Hand numbers are the last section. The rest
+of Track A stays on two branches, default off:
 
 - wip/tpc-pipe4 (5b788e8eb). Step 1, `TL_XE_RSEAL=1`: the sealer process Z takes the transactions root
   and the block's transactions list. Step 3, `TL_PIPE=1` on a `STATE_FILES=xe PIPE_PROPOSE=1` build
@@ -155,3 +156,16 @@ no path to under ~0.3 us/tx of extra work on L against A, and TL_PIPE=1 stays of
 - **A finalization that lags a proposal in A too.** If consensus finalizes N after N + 1 was built, A
   repositions the same way. ab847cebf's in-place commit would then help A as well. That needs a box
   measurement of A with and without it, independent of TL_PIPE.
+
+## Step 1 on the Hand (TL_XE_RSEAL=1)
+
+Measured on the Hand (shared 5 vCPU under other load, direction only): the offline builder
+(XE_PIPE=1, FULL_R3=1 with TL_FULL_R3=1), 48,000 txgen transfers (45% transfer, 55%
+transferWithMemo) of 4,000 senders holding only storage, blocks of 4,000, TL_XE=4 against TL_XE=4
+TL_XE_RSEAL=1 on one binary built on a8b25016 (cold blocks out of line), three interleaved rounds, us
+per transaction on L: the seal 4.70 / 5.97 / 3.91 -> 3.09 / 3.83 / 1.10 (of it the transactions root
+1.36 / 2.42 / 1.84 -> 0 and the block's bytes 0.72 / 1.30 / 0.13 -> 0.002 to 0.015); L's wait for Z
+0.001 / 0.25 / 0 -> 0.001 / 0 / 0. The Hand was under other load (the whole seal swings 2x between
+rounds); the two items the change removes are the measurement, the rest is noise. What is left of the seal
+on L is the candidate keep (a copy of the block), ovl_seal, vt_rx_save and the parent record. Bench
+box numbers are the lane lead's (scripts/engine/xe_rseal_ab.sh).
