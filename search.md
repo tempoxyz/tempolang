@@ -46,3 +46,6 @@ Rules tried: single view >256 (fired on tip20 startup burst), 8 in a row >256 (f
 - For the rerun once the VSCAN=2 and ACCTS PRs land (from SCHED): per capped block, log xpp_xns against x3_pf_block's prefetch time. If the learned cost carries the prefetch, the fix is in xpp_xns's sampling (xe_pipe.tl).
 
 | Dec 2 | remaining ~9% (SRC=1 vs 0) | 2 own hypotheses flat | cause found: general txs admitted on L via rfr/pl_admit, txgen's 500-concurrency stall, plus vr_fr_drain's 16-request deadline check | traces in ~/w/*-box | gemini-4-neon (antigravity), trace analysis, fresh context: this kind found it, try it first next time |
+
+| Dec 2 03:29 PST | public-mix SRC=1 1M cold tx/s | 15,524 (GDRAIN=0, median of 3) | 18,033 (GDRAIN=1, median of 3, +16.2%) | 06633db0b / xegd-5926 | cause from gemini-4-neon trace analysis (fresh context); fix from me with ALLOC's review |
+- p99 block interval rises (~600 to ~935 ms): look before the default goes on. The GADM (#1067) arm crashed over disk3 (a forked reader without a reader slot). The 4,000-concurrency arm failed (bench send flag).
