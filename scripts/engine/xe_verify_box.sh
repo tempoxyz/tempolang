@@ -12,8 +12,8 @@
 #   xe_vfy_r3  the same with TL_FULL_R3=1: the state root through r3's
 #           workers, as a validator's import roots with an r3 bundle (not
 #           in the default ARMS)
-#   xe_gen  the same bundle, TL_XE=3: the generic import (what a follower
-#           verifies with today)
+#   xe_gen  the same bundle, TL_XE=3 TL_XE_VERIFY=0: the generic import (what a follower
+#           verified with before xe's verify became TL_XE=3's default)
 # No other arm runs r3 (TL_FULL_R3 is left unset: each computes its roots
 # with its own trie, independently of the leader's r3); TL_FULL_R3=1 is
 # otherwise only an argument of the leader's xe_box.sh run below.
@@ -73,7 +73,7 @@ replay() { # replay <arm> <rep>
   case $arm in
     xe_vfy) b=$xe; e="TL_XE=3 TL_XE_VERIFY=2" ;;
     xe_vfy_r3) b=$xe; e="TL_XE=3 TL_XE_VERIFY=2 TL_FULL_R3=1" ;;
-    xe_gen) b=$xe; e="TL_XE=3" ;;
+    xe_gen) b=$xe; e="TL_XE=3 TL_XE_VERIFY=0" ;;
     full) b=$full; e= ;;
     *) echo "xe_verify_box: unknown arm $arm" >&2; return 1 ;;
   esac

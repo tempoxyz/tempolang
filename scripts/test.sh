@@ -1605,16 +1605,17 @@ if [ -f tests/xe/raw.sh ] && grp xe && want xe_raw; then
   took xe_raw
 fi
 
-# xe on every validator of a four-validator network (tests/xe/multi.sh:
-# TL_XE=3 with TL_XE_MULTI on (its default) on each, load fed to two validators' mempools at
+# xe on every validator of a four-validator network (tests/xe/multi.sh VERIFY=0:
+# TL_XE=3 TL_XE_VERIFY=0 with TL_XE_MULTI on (its default) on each, the peers' blocks
+# through the generic import and the cache following them, load fed to two validators' mempools at
 # once; the same digests, the same chain over all four RPCs, every validator
 # proposing through xe, the full node importing the chain with every root
 # checked).
 if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi; then
-  if bash tests/xe/multi.sh > "$T/xe_multi.log" 2>&1; then ok "xe_multi ($(grep 'xe proposals with' "$T/xe_multi.log" | head -n 1 | cut -c10-200))"; else bad xe_multi "$(grep FAIL "$T/xe_multi.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  if VERIFY=0 bash tests/xe/multi.sh > "$T/xe_multi.log" 2>&1; then ok "xe_multi ($(grep 'xe proposals with' "$T/xe_multi.log" | head -n 1 | cut -c10-200))"; else bad xe_multi "$(grep FAIL "$T/xe_multi.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_multi
 fi
-# The same network with TL_XE_VERIFY=1 (tests/xe/multi.sh VERIFY=1: each
+# The same network with xe's verify, TL_XE=3's default (tests/xe/multi.sh VERIFY=1: each
 # validator verifies the others' blocks through xe's kernel and keeps its
 # cache across them; the receipts of the biggest block the same over all
 # four RPCs), and NEG=1: one validator's canary block (a balance one

@@ -994,7 +994,7 @@ should reach the deferred root by sending its seal through node/pipe.tl's steps 
 by landing its own copy.
 
 Since dc2b0850 a STATE_FILES=xe validator of several proposes through xe's pipeline (TL_XE_MULTI, on by
-default) and verifies peer blocks through the x3 kernel (TL_XE_VERIFY=1). That path seals every block with
+default) and verifies peer blocks through the x3 kernel (TL_XE_VERIFY, on by default with TL_XE=3). That path seals every block with
 its real root inline (no sr3_post on main), and wip/xe-defer, written before it, hands any vd_n > 1 view
 to vt_node_propose, so it needs a rebase that keeps the deferral off there. With peers xe meets the same
 limit as TL_PIPE_NET below: the leader sends only blocks sealed with their real root, so the overlap left

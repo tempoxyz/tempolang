@@ -274,7 +274,7 @@ var xgg_khx: [u8; 8] = "hxhit";
     vg_kv(bufaddr(xgg_khx), 8, mp_n_hxhit);
     xe_summary();                   // the kernel's counters (src-tl/xe/xe_nb.tl; nothing with TL_XE off)
     x3_summary();                   // TL_XE=3's (src-tl/xe/xe_x3.tl)
-    x3v_summary();                  // TL_XE_VERIFY=1's (src-tl/xe/xe_x3v.tl)
+    x3v_summary();                  // xe's verify's (src-tl/xe/xe_x3v.tl)
     xfp_summary();                  // the general segment's footprints (src-tl/xe/xe_fp.tl)
     xn_lreads();                    // store reads on L over disk3 (src-tl/xe/xe_nst_d3.tl)
     put(10);

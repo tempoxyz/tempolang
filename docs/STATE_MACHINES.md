@@ -1632,7 +1632,7 @@ var xe_mode: XeModeOk;                  // a store elsewhere (refck_x3's) is 115
 ### TL_XE_VERIFY (0 / 1 / 2): a peer block's leading hot run on the kernel
 - Where: xe_x3v.tl:85 x3v_enabled (key :68). Hooks xe_vfy_begin :426 and xe_vfy_end :531, called at node/voter.tl:1078-1080 around a peer block's imp_execute.
 - Globals: x3v_on (:69: 0 unread, 1 off, 2 on), x3v_log (:70: TL_XE_VERIFY=2 also prints an XVB line per block).
-- Default: off. 1 and 2 are on. Other values are off.
+- Default: on with TL_XE=3 (x3v_enabled reads TL_XE for it), off under any other TL_XE. 0 is off, 1 and 2 are on, other values are off.
 - Effective only if xe_mode == 3, xpp_busy == 0 and x3v_enabled (:430). With xe_x4 == 1 it counts xv_fall and returns (:433-436: Z builds only the leader's receipts). The import's xok must also be 2 (import.tl:6526).
 - Owner: the consensus process when it verifies a peer's block. That is any validator while it is not running its own proposal, not a "follower" role check: nothing tests a role, only xpp_busy.
 - Rejected combinations: none at startup. TL_XE_VERIFY with TL_XE != 3, or with TL_XE=4, is silently a no-op.

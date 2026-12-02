@@ -179,10 +179,11 @@ var xpp_kw: [u8; 32];
 //     the finalized tip is a peer's block above it (its walk from the tip
 //     reaches only our consecutive blocks), counted in fnote=.
 // A follower verifies a peer's block through node/voter.tl vt_node_verify
-// (the generic import, every root checked; with TL_XE_VERIFY=1 its leading
-// hot run on the kernel, xe_x3v.tl, after which the cache reflects that
-// block), and TL_XE=3's cache is checked against each proposal's parent
-// (xe_x3.tl x3_hot: dropped when it is not the block the cache reflects).
+// (the generic import, every root checked; under TL_XE=3, unless
+// TL_XE_VERIFY=0, its leading hot run on the kernel, xe_x3v.tl, after
+// which the cache reflects that block), and TL_XE=3's cache is checked
+// against each proposal's parent (xe_x3.tl x3_hot: dropped when it is not
+// the block the cache reflects).
 var xpp_kmulti: [u8; 16] = "TL_XE_MULTI=";
 var xpp_multi: u64;                  // 0 unread, 1 off, 2 on
 var xpp_n_fhx: u64;                  // finalizations whose hashes xe_fin_hx took from the records

@@ -148,7 +148,7 @@ const X3_HLD = 750000;             // a drop deletes the cells of at most this m
 const X3_HDB = 48000000;           // XE_RN * 16: per ring slot, its record in the node state and the seen record of the hash it holds (x3_hdl)
 const X3_R3E_N = 4096;             // the segment's writes between its streams to r3 (x3_r3_tick)
 const X3_FILL_SS = 200;            // us a candidate: cold fills up to this are a block's own work, past it a cache filled from nothing (x3_once_us)
-// TL_XE_VERIFY=1 (src-tl/xe/xe_x3v.tl): a peer's block's leading hot run on
+// xe's verify (src-tl/xe/xe_x3v.tl): a peer's block's leading hot run on
 // the kernel. Its records and raw bytes are arenas of their own, a ref being
 // the block position (x3_srec, x3_sraw), never the pipeline's slab
 const X3_VRB = 8388608;            // PR_MAXTX * XR_SZ: the block's records
