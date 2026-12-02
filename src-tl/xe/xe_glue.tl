@@ -323,7 +323,7 @@ fn xpv_init() -> u64 {
         return 0;
     }
     xpp_nv = nv;
-    if xpp_multi_on() == 0 || vg_inrun == VgInRun.Off || pr_ready == 0 {
+    if xpp_multi_on() == 0 || vg_inrun == VgInRun.Off || pr_ready == PrReady.Unset {
         return 0;
     }
     let s = vt_find(digest);
