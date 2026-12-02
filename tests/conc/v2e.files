@@ -1,0 +1,17 @@
+# datadir v2's reader pins (store/v2_merge.tl v2e_*) under the model
+# checker (src-tl/tests/mc_v2e.tl): the copy keeps only the pin functions
+# at their own lines (every other line blanked, its const and var lines
+# kept), its epoch-table accesses (pf_r64 / pf_w64) as the loads and stores
+# they are; the store is the harness's model
+rt.tl
+lib/mem.tl
+lib/os.tl
+store/lines.tl
+xe/xe_sys.tl
+!store/v2_merge.tl
+edit store/v2_merge.tl my %k=map{$_,1}qw(v2e_init v2e_sp v2e_reserve v2e_take v2e_hold v2e_unpin v2e_release v2e_advance v2e_advance_lim v2e_advance_gen v2e_min v2e_adoptions v2e_reserve_gen); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } elsif(!$in && /^session (\w+)/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^(?:\@\S+\s+)*(?:const|var) /)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+edit store/v2_merge.tl my $a = qr/(?:[^(),]++|\((?:[^()]++|\([^()]*\))*\))*/; s/\bpf_r64\(($a), ($a), ($a)\)/load64(wadd($1, $3))/g; s/\bpf_w64\(($a), ($a), ($a), ($a)\)/store64(wadd($1, $3), $4)/g
+tests/mc.tl
+tests/mc_v2e.tl
+# three slots (the table's 64, shrunk: every scan is a scheduling point per slot)
+edit store/v2_merge.tl s/^const V2E_SLOTS = 64;/const V2E_SLOTS = 3;/m

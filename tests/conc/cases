@@ -601,3 +601,20 @@ pin_can_back pin 1 12 2 0 0 0 1 1 0 15 400
 # (v2l_canary 3)
 !race pin_can_free pin 1 1212 314 1 0 1 2 1 0 5
 !race pin_can_minpin pin 1 121 314 1 0 1 2 1 0 3
+# datadir v2's reader pins (store/v2_merge.tl v2e_*, src-tl/tests/mc_v2e.tl):
+# pin HOLE KEEP K PB RUNS TOUT; gen TO K PB RUNS TOUT
+# a forked reader's slot above L's: every schedule safe
+v2e_pin_nohole v2e 5 pin 0 1 3 2
+v2e_pin_nohole_adv v2e 5 pin 0 0 3 2
+# the slot below L's free (r3's restart released it): v2e_min's scan in
+# slot order passes the reader's slot before v2e_reserve fills it and L's
+# after L moves on, so the adoption frees the pages the reader's generation
+# names (a finding: flips once v2e_min collects twice, v2e_m_fix)
+!assert v2e_pin_hole v2e 5 pin 1 1 3 2
+v2e_fix_hole v2e_m_fix 5 pin 1 1 3 2
+v2e_fix_hole_adv v2e_m_fix 5 pin 1 0 3 2
+v2e_fix_nohole v2e_m_fix 5 pin 0 1 3 2
+# an r3 worker's slot released while it reads (d3x_r3_fork after its reap
+# timed out): unsafe by construction; after the reap: safe
+!assert v2e_gen_timeout v2e 1 gen 1 2 2
+v2e_gen_reaped v2e 5 gen 0 2 2

@@ -1,0 +1,19 @@
+# the proposed fix: v2e_min collects the epoch table until two collects agree
+# datadir v2's reader pins (store/v2_merge.tl v2e_*) under the model
+# checker (src-tl/tests/mc_v2e.tl): the copy keeps only the pin functions
+# at their own lines (every other line blanked, its const and var lines
+# kept), its epoch-table accesses (pf_r64 / pf_w64) as the loads and stores
+# they are; the store is the harness's model
+rt.tl
+lib/mem.tl
+lib/os.tl
+store/lines.tl
+xe/xe_sys.tl
+!store/v2_merge.tl
+edit store/v2_merge.tl my %k=map{$_,1}qw(v2e_init v2e_sp v2e_reserve v2e_take v2e_hold v2e_unpin v2e_release v2e_advance v2e_advance_lim v2e_advance_gen v2e_min v2e_adoptions v2e_reserve_gen); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } elsif(!$in && /^session (\w+)/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^(?:\@\S+\s+)*(?:const|var) /)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+edit store/v2_merge.tl s/^fn v2e_min\(g: u64\) -> u64 \{\n.*?\n\}\n/\/\/ The oldest generation a pinned reader holds, or g when none is older.\n\/\/ A pin can move between slots while a scan runs (v2e_reserve copies the\n\/\/ node's generation into a free slot, then the node moves its own slot\n\/\/ on): a scan in slot order may pass the new slot before the copy and the\n\/\/ node's after the move, and see neither. So the table is collected\n\/\/ twice, until two collects agree; when none do in V2E_TRIES, 0 (nothing\n\/\/ older is freed this time).\nvar v2e_snap: [u64; 128];\nfn v2e_min(g: u64) -> u64 {\n    if v2e_tab == 0 {\n        return g;\n    }\n    let t = 0;\n    while t < V2E_TRIES fuel V2E_TRIES {\n        let i = 0;\n        while i < V2E_SLOTS && i < 64 fuel V2E_SLOTS {\n            let s = v2e_sp(i);\n            v2e_snap[2 * i] = pf_r64(s, 16, 0);\n            v2e_snap[2 * i + 1] = pf_r64(s, 16, 8);\n            i = i + 1;\n        }\n        let m = g;\n        let same = 1;\n        i = 0;\n        while i < V2E_SLOTS && i < 64 fuel V2E_SLOTS {\n            let s = v2e_sp(i);\n            let e = pf_r64(s, 16, 0);\n            let st = pf_r64(s, 16, 8);\n            if e != v2e_snap[2 * i] || st != v2e_snap[2 * i + 1] {\n                same = 0;\n            }\n            if st == 1 && e != 0 && e - 1 < m {\n                m = e - 1;\n            }\n            i = i + 1;\n        }\n        if same == 1 {\n            return m;\n        }\n        t = t + 1;\n    }\n    return 0;\n}\n/ms or die
+edit store/v2_merge.tl my $a = qr/(?:[^(),]++|\((?:[^()]++|\([^()]*\))*\))*/; s/\bpf_r64\(($a), ($a), ($a)\)/load64(wadd($1, $3))/g; s/\bpf_w64\(($a), ($a), ($a), ($a)\)/store64(wadd($1, $3), $4)/g
+tests/mc.tl
+tests/mc_v2e.tl
+# three slots (the table's 64, shrunk: every scan is a scheduling point per slot)
+edit store/v2_merge.tl s/^const V2E_SLOTS = 64;/const V2E_SLOTS = 3;/m
