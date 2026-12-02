@@ -48,12 +48,52 @@ fn tv_op() -> u64 {
     js_next();
     if js_tok != JsTok.Comma && js_tok != JsTok.Colon {
         js_pos = js_t0;
-        js_fail();
+        return tv_err(js_pos);
     }
     js_next();
     tv_op_value();
     put(10);
     return 0;
+}
+
+fn tv_err(p: u64) -> u64 {
+    flush();
+    js_msg[0] = 'j';
+    js_msg[1] = 's';
+    js_msg[2] = 'o';
+    js_msg[3] = 'n';
+    js_msg[4] = ':';
+    js_msg[5] = ' ';
+    js_msg[6] = 'e';
+    js_msg[7] = 'r';
+    js_msg[8] = 'r';
+    js_msg[9] = 'o';
+    js_msg[10] = 'r';
+    js_msg[11] = ' ';
+    js_msg[12] = 'a';
+    js_msg[13] = 't';
+    js_msg[14] = ' ';
+    js_msg[15] = 'b';
+    js_msg[16] = 'y';
+    js_msg[17] = 't';
+    js_msg[18] = 'e';
+    js_msg[19] = ' ';
+    let n = 1;
+    let t = p / 10;
+    while n < 20 && t > 0 fuel 20 {
+        t = t / 10;
+        n = n + 1;
+    }
+    let v = p;
+    let j = 0;
+    while j < n fuel 20 {
+        js_msg[19 + (n - j)] = '0' + v % 10;
+        v = v / 10;
+        j = j + 1;
+    }
+    js_msg[20 + n] = 10;
+    js_ewrite(21 + n);
+    return 1;
 }
 
 // The test's "in" value at the current token.
@@ -66,7 +106,7 @@ fn tv_ops() -> u64 {
         let lp = 0;
         while lp < JS_STEPS fuel JS_STEPS {
             lp = lp + 1;
-            tv_op();
+            if tv_op() != 0 { return 1; }
             if js_tok == JsTok.Comma {
                 js_next();
                 continue;
@@ -83,7 +123,7 @@ fn tv_ops() -> u64 {
     while lp < JS_STEPS fuel JS_STEPS {
         lp = lp + 1;
         js_want(JsTok.LBrack);
-        tv_op();
+        if tv_op() != 0 { return 1; }
         js_want(JsTok.RBrack);
         if js_tok == JsTok.Comma {
             js_next();
@@ -118,7 +158,7 @@ fn tv_test() -> u64 {
             if k_root {
                 if js_tok != JsTok.Str {
                     js_pos = js_t0;
-                    js_fail();
+                    return tv_err(js_pos);
                 }
                 root_at = js_t0;
             }
@@ -144,7 +184,7 @@ fn tv_test() -> u64 {
             put(10);
         }
         js_seek(in_at);
-        tv_ops();
+        if tv_ops() != 0 { return 1; }
         js_seek(root_at);
         put('R');
         put(' ');
@@ -166,7 +206,7 @@ fn main() -> u64 {
         let lp = 0;
         while lp < JS_STEPS fuel JS_STEPS {
             lp = lp + 1;
-            tv_test();
+            if tv_test() != 0 { return 1; }
             if js_tok == JsTok.Comma {
                 js_next();
                 continue;
