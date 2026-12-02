@@ -49,3 +49,6 @@ Rules tried: single view >256 (fired on tip20 startup burst), 8 in a row >256 (f
 
 | Dec 2 03:29 PST | public-mix SRC=1 1M cold tx/s | 15,524 (GDRAIN=0, median of 3) | 18,033 (GDRAIN=1, median of 3, +16.2%) | 06633db0b / xegd-5926 | cause from gemini-4-neon trace analysis (fresh context); fix from me with ALLOC's review |
 - p99 block interval rises (~600 to ~935 ms): look before the default goes on. The GADM (#1067) arm crashed over disk3 (a forked reader without a reader slot). The 4,000-concurrency arm failed (bench send flag).
+
+| Dec 2 04:18 PST | public-mix SRC=1 1M cold tx/s (xe_box d3run) | 15,569 (GDRAIN=0, median of 3) | 18,615 (GDRAIN=1, median of 3, +19.6%; g1 Rust-replayed all_ok, 376 blocks) | 07937d423 / gdflip-0379 | same as above |
+- GDMAX=128: 16,465 (cap kills most of the gain). ahead=0 everywhere (the chain-clock theory is out). The p99 tail is periodic, every ~43 blocks, and mostly not pace: store-side?
