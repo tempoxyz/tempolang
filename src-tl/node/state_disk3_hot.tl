@@ -944,25 +944,32 @@ var d3h_mrh: [u8; 48] = "state_disk3: ring hint differs ";
 @span(addr20, 20, slot32, 32, out32, 32) fn d3h_answer(addr20: u64, slot32: u64, out32: u64) -> u64 {
     let r = d3h_answer1(addr20, slot32, out32);
     if r != 0 && d3h_check != 0 {
-        let v = bufaddr(d3h_cmp);
-        v3t_z32(v, 32, 0);
-        v2_slot(addr20, slot32, v);
-        if v3t_eq32(v, 32, 0, out32, 32, 0) == 0 {
-            d3h_puts(bufaddr(d3h_m7), 48);
-            put_num(r);
-            put(32);
-            put_num(d3h_be64(out32));
-            put(32);
-            put_num(d3h_be64(v));
-            put(10);
-            flush();
-            exit(75);
-        }
+        d3h_vchk(r, addr20, slot32, out32);
     }
     if r == 0 {
         return 0;
     }
     return 1;
+}
+
+// Check mode: answer out32 (path r) of (addr20, slot32) is the store's,
+// else the paths and both values printed and a halt (75).
+@span(addr20, 20, slot32, 32, out32, 32) fn d3h_vchk(r: u64, addr20: u64, slot32: u64, out32: u64) -> u64 {
+    let v = bufaddr(d3h_cmp);
+    v3t_z32(v, 32, 0);
+    v2_slot(addr20, slot32, v);
+    if v3t_eq32(v, 32, 0, out32, 32, 0) == 0 {
+        d3h_puts(bufaddr(d3h_m7), 48);
+        put_num(r);
+        put(32);
+        put_num(d3h_be64(out32));
+        put(32);
+        put_num(d3h_be64(v));
+        put(10);
+        flush();
+        exit(75);
+    }
+    return 0;
 }
 
 // 1 when slot32 is the seen slot the handler noted at its entry
@@ -2356,20 +2363,7 @@ unitless d3hf_check.off "a byte offset in a tuple, kept u64: callers pass 32 and
         }
     }
     if d3h_check != 0 {
-        let v = bufaddr(d3h_cmp);
-        v3t_z32(v, 32, 0);
-        v2_slot(bufaddr(d3h_naddr), slot32, v);
-        if v3t_eq32(v, 32, 0, out32, 32, 0) == 0 {
-            d3h_puts(bufaddr(d3h_m7), 48);
-            put_num(r);
-            put(32);
-            put_num(d3h_be64(out32));
-            put(32);
-            put_num(d3h_be64(v));
-            put(10);
-            flush();
-            exit(75);
-        }
+        d3h_vchk(r, mpt_sl(bufaddr(d3h_naddr), 32, 0, 20), slot32, out32);
     }
     return 1;
 }

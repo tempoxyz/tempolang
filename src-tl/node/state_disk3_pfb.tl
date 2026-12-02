@@ -59,8 +59,8 @@ var d3pf_os: u64;                  // D3PF_OB
 // 0 for a key it left to the miss path; d3pf_ji maps a v3p key back to its
 // list index + 1 meanwhile. Handles only: a reader checks an entry is still
 // its key's (store/v3_rt.tl v3t_hs_key) before it takes it.
-var d3pf_le: u64;                  // D3PF_OB
-var d3pf_ji: u64;                  // D3PF_OB
+var d3pf_le: [u64; 16384];         // V3K_CAP
+var d3pf_ji: [u64; 16384];         // V3P_CAP
 var d3pf_lon: u64;
 var d3pf_ln: u64;
 var d3pf_on: u64;
@@ -168,8 +168,6 @@ var d3pf_kread: u64;               // keys read (v3p batches)
     d3pf_ks = mpt_block(D3PF_KSB, 1);
     d3pf_oa = mpt_block(D3PF_OB, 1);
     d3pf_os = mpt_block(D3PF_OB, 1);
-    d3pf_le = mpt_block(D3PF_OB, 1);
-    d3pf_ji = mpt_block(D3PF_OB, 1);
     d3pf_bready = 1;
     return 0;
 }
@@ -202,27 +200,13 @@ var d3pf_kread: u64;               // keys read (v3p batches)
     return mpt_sl(d3pf_os, D3PF_OB, 0, D3PF_OB);
 }
 
-@span(return, D3PF_OB) fn d3pf_lep() -> u64 {
-    if d3pf_le == 0 {
-        exit(V3K_HALT);
-    }
-    return mpt_sl(d3pf_le, D3PF_OB, 0, D3PF_OB);
-}
-
-@span(return, D3PF_OB) fn d3pf_jip() -> u64 {
-    if d3pf_ji == 0 {
-        exit(V3K_HALT);
-    }
-    return mpt_sl(d3pf_ji, D3PF_OB, 0, D3PF_OB);
-}
-
 // The entry the last d3_prefetch asked with d3pf_lon 1 left for list index
 // i (d3pf_le), else 0.
 fn d3pf_lent(i: u64) -> u64 {
-    if i >= d3pf_ln || i >= V3K_CAP || d3pf_le == 0 {
+    if i >= d3pf_ln || i >= V3K_CAP {
         return 0;
     }
-    return pf_r64(d3pf_lep(), D3PF_OB, i * 8);
+    return d3pf_le[i];
 }
 
 // The list's first n keys probed in two batches (accounts, slots): their
@@ -351,11 +335,11 @@ fn d3_prefetch() -> u64 {
                 v3k_add(1, addr, z);
                 got = v3p_slotk(addr, slot);
                 if lo == 1 && got < V3P_CAP {
-                    pf_w64(d3pf_jip(), D3PF_OB, got * 8, wadd(i, 1));
+                    d3pf_ji[got] = wadd(i, 1);
                 }
             }
-            if lo == 1 && i < n0 {
-                pf_w64(d3pf_lep(), D3PF_OB, i * 8, hs);
+            if lo == 1 && i < n0 && i < V3K_CAP {
+                d3pf_le[i] = hs;
             }
         }
         if got == V3P_NONE {
@@ -404,10 +388,10 @@ fn d3_prefetch() -> u64 {
                     d3pf_fs = wadd(d3pf_fs, 1);
                 }
             }
-            if lo == 1 {
-                let li = pf_r64(d3pf_jip(), D3PF_OB, j * 8);
-                if li != 0 && li <= n0 {
-                    pf_w64(d3pf_lep(), D3PF_OB, (li - 1) * 8, se);
+            if lo == 1 && j < V3P_CAP {
+                let li = d3pf_ji[j];
+                if li != 0 && li <= n0 && li <= V3K_CAP {
+                    d3pf_le[li - 1] = se;
                 }
             }
         }

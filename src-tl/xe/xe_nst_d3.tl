@@ -549,13 +549,28 @@ fn xn_pf_h(t: u64) -> u64 {
         xn_n_pfhm = wadd(xn_n_pfhm, 1);
         return 0;
     }
-    if d3h_check == 1 && v3t_sfind(a20, k32) != e {
-        exit(75);
+    if d3h_check == 1 {
+        xn_pfh_chk(e, v3t_sfind(a20, k32));
     }
     v3t_sget(e, out32);
     if_shint = v3t_hs(e);
     xn_n_pfh = wadd(xn_n_pfh, 1);
     return 1;
+}
+
+// Check mode: the entry a handle named (e) is the one the lookup finds
+// (f), else a halt (75, node/state_disk3_hot.tl d3h_same).
+var xn_mpfh: [u8; 48] = "xe: a batch's entry differs from the lookup";
+var xn_pfhe: [u8; 32];
+var xn_pfhf: [u8; 32];
+fn xn_pfh_chk(e: u64, f: u64) -> u64 {
+    let x = bufaddr(xn_pfhe);
+    let y = bufaddr(xn_pfhf);
+    hd_zero(x, 32);
+    hd_zero(y, 32);
+    store64(x, e);
+    store64(y, f);
+    return d3h_same(x, y, bufaddr(xn_mpfh), 0);
 }
 
 @span(a20, 20, k32, 32) fn xn_pf(a20: u64, k32: u64) -> u64 {
