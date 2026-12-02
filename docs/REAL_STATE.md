@@ -56,6 +56,50 @@ every load before every check.
 - The `state_disk3: nonce ring` line prints only at startup in these runs (ms 12.1-12.3k, syncs 0), so d3h_sync's totals over
   a run are not in the logs.
 
+## xe over disk3 at 75 GiB: the D1 row at main 9c819d720 (TL_X3_HKR=1 by default), its HKR and NRUN controls, plain against -rich, and the 5-minute gate (2026-12-02)
+
+**Main 9c819d720 includes 99,503 tx/s at 75 GiB (150k offered, median of 3), and Rust tempo 1.19.0 + rr_patch replayed every chain block by block. D1 (a verified median >= 100,000) misses by 0.5%. TL_X3_HKR=1 beats HKR=0 in 3 of 3 pairs (+5.5%). TL_V2_NRUN=1 against 0 is within noise. The 5-minute gate fails at main d08cd2c0c: finalize reaches 6.4 s at block 526 on bloat75gf-rich.**
+Box T: one m4-metal-large in AMS (EPYC 9254, msr loaded), nothing else on it. Clock gate 4,059-4,061 MHz on cores 0-7 in every run.
+Method: the 3c5e8e53a section's. xe_box.sh d3run, bloat75gf (sha256 188029a5...), pack.sh STATE_FILES=xe XE_COLD=disk3 FULL_R3=1 at 9c819d720, TL_XE_SRC=1, 150k offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, TXGEN_CPUS=8-23,32-47, 4 pipes, VERIFY=0. The arms ran interleaved row, HKR=0, NRUN=0 for three rounds, and every load ran before every check.
+
+| 150k offered, 75 GiB | round 1 | round 2 | round 3 | median | CPU / tx | L: XP build / F fin, us/tx |
+|---|---|---|---|---|---|---|
+| **row (defaults: TL_X3_HKR=1, TL_V2_NRUN=1)** | 102,892 | 99,169 | 99,503 | **99,503** | 61.6-64.2 us | 7.33-7.70 / 0.30-0.35 |
+| TL_X3_HKR=0 | 93,577 | 96,204 | 94,274 | 94,274 | 65.3-66.1 us | 7.99-8.28 / 0.27-0.28 |
+| TL_V2_NRUN=0 | 100,333 | 97,710 | 99,290 | 99,290 | 63.0-63.5 us | 7.65-7.82 / 0.30-0.31 |
+
+- **Verify** (the two-box method):
+  - Box R, a second m4-metal-large in AMS, regenerated bloat75gf (same sha256) and imported it into stock Rust 1.19.0 (80.6 min, XFS with reflink).
+  - check-base --root passed: base_trie_ok=root.
+  - rr_patch was built on R itself with rustup's cargo. Its binary holds the patch's TEMPO_RR_INCREMENTAL switch (6 matches; stock tempo-reth has 0), and block 1's MerkleExecute ran from the base's tables in milliseconds.
+  - Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6 (RR_INCR=1) replayed all 9 chains in parallel through xe_box.sh verify (VERIFY_TL=0): 9 of 9 all_ok, rust_import_ok=1, rust_blocks equal to the run's finalized height (row 220/215/214, HKR=0 209/212/210, NRUN=0 215/214/214), 999-1,064 s each.
+  - xe_chain_check.py: chain_ok on all 9.
+- **Memory**: every run valid: 0 oom/oom_kill, anon+shmem 55.5-57.8% of the cap, refault_file 0. Three runs counted memory.max events from file cache alone (85-365).
+- Row: block p50 260-267 ms, p99 447-712 ms, offered 139.0-140.6k. Against the 3c5e8e53a row (92,624, another AMS box): +7.4%.
+- HKR=1 against 0: +9,316, +2,965 and +5,228 tx/s by round; L's XP build is about 0.4 us/tx lower.
+- NRUN=1 against 0: +2,560, +1,459 and +212 by round (+0.2% on medians), inside the node-level noise. NRUN stays as it is (1, the default).
+
+**Plain against -rich, same box, main d08cd2c0c, 30 s, interleaved x3, unverified.** bloat75gf-rich is bloat75gf with BLOAT_BALANCE=1099511627775 (sha256 fb380990...), so senders keep their fee token past 3 minutes.
+- plain 99,535 / 99,736 / 99,711 (median 99,711), L XP 7.65-7.66 us/tx
+- -rich 101,704 / 98,746 / 100,809 (median 100,809), L XP 7.50-7.74 us/tx
+
+There is no gap at 30 s, so the 5-minute gate on -rich reads against the same rate.
+
+**The 5-minute gate** (one run: 300 s at 150k, bloat75gf-rich, the defaults; it passes with no F over 1 s after warm-up and the rate held past ~180 s). Read from the node log's P (t=, w=) and F (fin_us) lines:
+
+| commit | first F over 1 s | F lines over 1 s | last full-rate window | txs | tx/s by 30 s window |
+|---|---|---|---|---|---|
+| 3c5e8e53a | block 548, 6.11 s, 163.7 s in | blocks empty from ~553 | 120-150 s | 15.32M | stopped |
+| 216381931 (HKR=1 by default) | block 556, 6.58 s, 164.1 s in | blocks empty after | 120-150 s | 15.18M by the cliff | stopped |
+| d08cd2c0c (#1019) | block 526, 6.41 s | 70 | 120-150 s | 15.97M | 109k, 95k, 103k, 74k, 101k, 32k, then 2-5k |
+
+- At d08cd2c0c no block is fully empty. #1019 counts sx3 0, sinv 0 and expd_n 1,136,403 txs dropped as expired, all after the stall.
+- On plain bloat75gf (3c5e8e53a) no F passes 1 s (max 77 ms), but the rate falls to ~130 tx/s after 150 s: the senders' stock fee balance runs out. That is why the gate runs on -rich.
+- The cliff is the kept layer's nonce-table rebuild: each sync after the first lap drops and rebuilds the tables in 5.6-6.0 s.
+  - On the kept-layer branch at a181c9a4 (TL_D3_KREARM=0 TL_D3H_SYNCW=0 TL_D3H_PROF=1), NSLOT=1 cliffs at block 527 with a rebuild every block.
+  - NSLOT=0 drops once (block 526, at the lap: adv 15.3M), then holds the chain to 302 s (21.09M txs, 2 F lines over 1 s), but at 44.6-47.4k tx/s, because every block's eviction sync costs ~205 ms with PROF's own clock_gettime syscalls included.
+  - None of these 5-minute chains is Rust-replayed: -rich needs its own Rust base.
+
 ## xe over disk3 at 75 GiB: the D1 row of record at 3c5e8e53a, and an interleaved A/B against aac906bf3 (2026-12-01)
 
 **xe over disk3 includes 92,624 tx/s at 75 GiB (150k offered, median of 3), and Rust tempo 1.19.0 + rr_patch replayed every chain block by block. D1 (a verified median >= 100,000) does not pass. On the same box, 3c5e8e53a beats aac906bf3 in 6 of 6 interleaved pairs (medians 95,541 against 92,599, +3.2%). The row's median sits below aac906bf3's recorded 95,422 because of box-to-box spread, not a regression.**
