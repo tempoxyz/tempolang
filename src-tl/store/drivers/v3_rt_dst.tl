@@ -248,14 +248,16 @@ fn rd_below(n: u64) -> u64 {
 // Model word k (halts outside rd_m).
 fn rd_mg(k: u64) -> u64 {
     if k >= RD_MN {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return 0;
     }
     return rd_m[k];
 }
 
 fn rd_ms(k: u64, v: u64) -> u64 {
     if k >= RD_MN {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return 0;
     }
     rd_m[k] = v;
     return 0;
@@ -282,7 +284,8 @@ fn rd_cur() -> u64 {
 
 fn rd_copy(d: u64, s: u64) -> u64 {
     if d >= RD_NST || s >= RD_NST {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return 0;
     }
     let dw = d * RD_W;
     let sw = s * RD_W;
@@ -307,7 +310,8 @@ fn rd_fs(s: u64, i: u64, j: u64) -> u64 {
 
 fn rd_clrfl(s: u64) -> u64 {
     if s >= RD_NST {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return 0;
     }
     let sw = s * RD_W;
     let k = RD_FL;
@@ -870,7 +874,8 @@ fn rd_chk_batch() -> u64 {
         n = n + 1;
     }
     if n > 16 {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return 0;
     }
     let got = v3t_afind_many(kb, 20 * n, bufaddr(rd_bo), 2560);
     let want = 0;
@@ -915,7 +920,8 @@ fn rd_chk_batch() -> u64 {
         k = k + 1;
     }
     if n > 300 {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return 0;
     }
     got = v3t_sfind_many(kb, 52 * n, bufaddr(rd_bo), 2560);
     want = 0;
@@ -1109,7 +1115,8 @@ fn rd_revert() -> u64 {
 fn rd_seal() -> u64 {
     let o = rd_open;
     if o >= RD_MB {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return 0;
     }
     if rd_below(4) == 0 {
         rd_chk_lists(o);
@@ -1129,7 +1136,8 @@ fn rd_abort() -> u64 {
     v3t_abort(v3t_own(0));
     let o = rd_open;
     if o >= RD_MB {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return 0;
     }
     rd_tst[o] = 0;
     rd_tpar[o] = RD_NONE;
@@ -1239,7 +1247,8 @@ fn rd_commit() -> u64 {
         }
     }
     if r >= RD_MB {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return 0;
     }
     // xe's writes of the block's marked keys (XE)
     rd_xe_writes();
@@ -1326,14 +1335,16 @@ fn rd_xsm(i: u64, j: u64) -> u64 {
 // Slot q's mark (q = i * 24 + j).
 fn rd_xsq(q: u64) -> u64 {
     if q >= 288 {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return 0;
     }
     return rd_xs[q];
 }
 
 fn rd_xsq_set(q: u64, v: u64) -> u64 {
     if q >= 288 {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return 0;
     }
     rd_xs[q] = v;
     return 0;
@@ -1819,7 +1830,8 @@ fn rr_snap(ev: u64, st: u64) -> u64 {
         return 0;
     }
     if st >= RD_NST {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return 0;
     }
     let ring = rr_ringp();
     let base = (ev % RR) * RR_W;
@@ -1862,7 +1874,8 @@ fn rr_gone(ev: u64) -> u64 {
 
 fn rr_chk_a(i: u64, ev: u64) -> u64 {
     if i >= RD_NA {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return 0;
     }
     let o = bufaddr(rr_out);
     let ep = rr_ep(ev);
@@ -1908,7 +1921,8 @@ fn rr_chk_a(i: u64, ev: u64) -> u64 {
 // storage mark).
 fn rr_put_a(i: u64, d: u64) -> u64 {
     if i >= RD_NA {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return 0;
     }
     let o = bufaddr(rr_out);
     let ep = rr_ep(d);
@@ -1929,7 +1943,8 @@ fn rr_put_a(i: u64, d: u64) -> u64 {
 // The ring's slot (i, j) at epoch d into rr_v.
 fn rr_put_s(i: u64, j: u64, d: u64) -> u64 {
     if i >= RD_NA || j >= RD_NS {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return 0;
     }
     let ep = rr_ep(d);
     let m = 8 * (RD_SW0 + (i * RD_NS + j) * 4);
@@ -1949,7 +1964,8 @@ fn rr_store_a(i: u64) -> u64 {
 
 fn rr_chk_s(i: u64, j: u64, ev: u64) -> u64 {
     if i >= RD_NA || j >= RD_NS {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return 0;
     }
     let m = rr_sm(i, j);
     let mb = 8 * (RD_SW0 + (i * RD_NS + j) * 4);
@@ -2172,11 +2188,16 @@ fn rr_one_lag(i: u64, sl: u64, ev0: u64) -> u64 {
 fn rr_child() -> u64 {
     rd_rng = wadd(rd_rng, 0x5851F42D4C957F2D);
     if rr_mode == 2 {
-        return rr_child_lag();
+        rr_child_lag();
+    } else if rr_mode == 3 {
+        rr_child_dir();
+    } else {
+        rr_child_plain();
     }
-    if rr_mode == 3 {
-        return rr_child_dir();
-    }
+    return 0;
+}
+
+fn rr_child_plain() -> u64 {
     let ev = v3t_rd_epoch();
     let left = 0;
     let n = 0;
@@ -2194,11 +2215,10 @@ fn rr_child() -> u64 {
         ev = rr_one(i, sl, ev);
         n = n + 1;
     }
-    syscall6(231, 0, 0, 0, 0, 0, 0);
     return 0;
 }
 
-fn rr_child_lag() -> ! {
+fn rr_child_lag() -> u64 {
     let ev = v3t_rd_epoch();
     rr_lagd = rr_c(12);
     let left = 0;
@@ -2221,7 +2241,6 @@ fn rr_child_lag() -> ! {
         ev = rr_one_lag(i, sl, ev);
         n = n + 1;
     }
-    syscall6(231, 0, 0, 0, 0, 0, 0);
     return 0;
 }
 
@@ -2260,6 +2279,7 @@ fn rr_fork() -> u64 {
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
         rr_child();
+        syscall6(231, 0, 0, 0, 0, 0, 0);
     }
     rr_pid = pid;
     return 0;
@@ -2354,7 +2374,8 @@ fn rd_dkick() -> u64 {
     }
     // both draws checked here: N fits K, F's home is N's other bucket
     if rd_dkfit(bk, hk) == 0 || (v3t_ahash(rd_ap(2)) & 3) != bf {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return RD_E_IDX;
     }
     return 0;
 }
@@ -2380,7 +2401,8 @@ fn rd_dredraw(i: u64) -> u64 {
 fn rd_dblock(i: u64, kill: u64) -> u64 {
     let x = v3t_begin();
     if x >= RD_MB {
-        return pf_halt(RD_E_IDX);
+        rd_fail = wadd(rd_fail, 1);
+        return RD_E_IDX;
     }
     rd_copy(x + 1, 0);
     let e = rd_aentry(i);
@@ -2555,7 +2577,7 @@ fn rd_dir(dc: u64) -> u64 {
 
 // The reader of READER 3: one read of K (case 4: K's slot 0) at the
 // table's epoch once it has the turn, armed for its case's park point.
-fn rr_child_dir() -> ! {
+fn rr_child_dir() -> u64 {
     v3t_grole = 1;
     rr_lagd = rr_c(12);
     v3t_gate_turn();
@@ -2582,7 +2604,6 @@ fn rr_child_dir() -> ! {
     }
     v3t_garm = 0;
     v3t_gate_done();
-    syscall6(231, 0, 0, 0, 0, 0, 0);
     return 0;
 }
 
@@ -2727,7 +2748,7 @@ fn main() -> u64 {
         rr_start();
     }
     if steps > 100000000 {
-        return pf_halt(RD_E_IDX);
+        return RD_E_IDX;
     }
     rd_step = 0;
     let t = 0;

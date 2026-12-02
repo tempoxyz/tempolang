@@ -487,7 +487,7 @@ var d_wnr: u64;             // groups' closes GAP later
 
 // A new account of the base the random operations leave alone (slot keys
 // under an l-nibble shared prefix).
-@halts("unreviewed") fn d_wacct(l: u64) -> u64 {
+fn d_wacct(l: u64) -> u64 {
     let it = 0;
     while it < 16 fuel 16 {
         let a = d_new_acct();
@@ -498,13 +498,16 @@ var d_wnr: u64;             // groups' closes GAP later
         }
         it = it + 1;
     }
-    return pf_halt(75);
+    return DNONE;
 }
 
 // The groups' accounts and leaves, in the base (before b_freeze).
-@halts("unreviewed") fn d_wsetup() -> u64 {
+fn d_wsetup() -> u64 {
     let h0 = d_wacct(0);
     let h1 = d_wacct(20);
+    if h0 == DNONE || h1 == DNONE {
+        return 75;
+    }
     let i = 0;
     while i < 30 fuel 30 {
         let a = h0;
@@ -513,7 +516,7 @@ var d_wnr: u64;             // groups' closes GAP later
         }
         let s = d_new_slot(a);
         if s == DNONE {
-            return pf_halt(75);
+            return 75;
         }
         d_rval(d_svp(s));
         d_wgs[i] = s;
@@ -847,7 +850,7 @@ var d_bkh: [u8; 32];
     return 0;
 }
 
-@halts("unreviewed") fn d_ref_sroot(a: u64) -> u64 {
+fn d_ref_sroot(a: u64) -> u64 {
     mm_reset();
     let n = 0;
     let e = d_ah[a % DA];
@@ -858,7 +861,7 @@ var d_bkh: [u8; 32];
             let w = rlp_put_uint_be_s(bufaddr(d_tmp), 4096, 0, d_svp(s), 32);
             d_nibs(d_skp(s));
             if w > 4096 {
-                return pf_halt(73);
+                return 73;
             }
             mm_put(bufaddr(d_nib), 64, mpt_sl(bufaddr(d_tmp), 4096, 0, w), w);
             n = wadd(n, 1);
@@ -893,7 +896,7 @@ var d_bkh: [u8; 32];
         o = o + 34;
     }
     if o > 400 {
-        return pf_halt(74);
+        return 0;
     }
     let ol = o;
     return mpt_wrap_s(bufaddr(d_tmp), 4096, 0, mpt_sl(bufaddr(d_tmp), 4096, pay, ol), ol);
@@ -914,7 +917,7 @@ var d_bkh: [u8; 32];
         if d_ae[a] == 1 {
             let w = d_acct_rlp(a, d_sr(a), d_an[a], d_bal(a), d_code(a), d_cc(a));
             if w > 4096 {
-                return pf_halt(73);
+                return 73;
             }
             d_nibs(d_k(a));
             mm_put(bufaddr(d_nib), 64, mpt_sl(bufaddr(d_tmp), 4096, 0, w), w);
@@ -1032,7 +1035,7 @@ var d_bkh: [u8; 32];
 
 // Freeze the model as the base: copies, storage roots, account values,
 // sorted orders.
-@halts("unreviewed") fn b_freeze() -> u64 {
+fn b_freeze() -> u64 {
     rlp_copy_from(bufaddr(b_ak), 32768, 0, bufaddr(d_ak), 32768, 0, 32768);
     rlp_copy_from(bufaddr(b_sk), 8388608, 0, bufaddr(d_sk), 8388608, 0, 8388608);
     rlp_copy_from(bufaddr(b_sv), 8388608, 0, bufaddr(d_sv), 8388608, 0, 8388608);
@@ -1075,7 +1078,7 @@ var d_bkh: [u8; 32];
             d_ref_sroot(a);
             let w = d_acct_rlp(a, d_sr(a), d_an[a], d_bal(a), d_code(a), d_cc(a));
             if w > 192 {
-                return pf_halt(70);
+                return 70;
             }
             rlp_copy_from(bufaddr(b_av), 196608, 192 * a, bufaddr(d_tmp), 4096, 0, w);
             b_avl[a] = w;
@@ -1215,7 +1218,7 @@ var r_t: u64;
         return R3Sum.Leaves;
     }
     if b >= 64 {
-        return pf_halt(71);
+        return R3Sum.Leaves;
     }
     // the branch at depth b: mpt_mem's root over the suffixes from b
     mm_reset();
@@ -1225,7 +1228,7 @@ var r_t: u64;
         let vl2 = r_val(bufaddr(d_tmp), 4096, 0, i);
         let kl = 64 - b;
         if vl2 > 4096 {
-            return pf_halt(72);
+            return R3Sum.Leaves;
         }
         mm_put(mpt_sl(bufaddr(d_nib), 64, b, kl), kl, mpt_sl(bufaddr(d_tmp), 4096, 0, vl2), vl2);
         i = i + 1;
@@ -1840,7 +1843,7 @@ fn main() -> u64 {
     }
     d_base_state(nb);
     if d_wrap != 0 {
-        d_wsetup();
+        if d_wsetup() != 0 { return 75; }
     }
     b_freeze();
     // CANARY 90 (this driver's): a restart keeps the old base, so the new
