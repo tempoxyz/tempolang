@@ -870,7 +870,20 @@ fn xfh_line() -> u64 {
 // never inside an RPC call). So a record in the leader's view is never
 // overwritten, and the filer waits (XFW_C_AWAIT) only when the leader
 // lags XFS_G / 2 of records behind. The store keeps about XFS_G fewer
-// bytes than rs_cap before a record is evicted (a summary likewise).
+// bytes than rs_cap before a record is evicted (a summary likewise), so
+// node/rpc.tl rpc_init sizes the ring for 8/7 of TL_RPC_TPS under
+// TL_XE_FIN_W=1 and the retention promise holds.
+//
+// The hash tables' cells are not under the floor: between the filer's
+// floor notice and the leader's take, the filer's next records may take
+// cells of blocks below the floor (rs_ht_put and rs_tx_put reuse a cell
+// whose block the filer's view no longer holds) while the leader's view
+// still holds those blocks. A lookup there misses the reused cell, or
+// finds a cell naming a block whose record does not hold the hash
+// (rs_tx_by_hash and node/rpc_leaf.tl rs_by_hash check the full hash in
+// the record),
+// so a block about to be evicted may answer as unknown by hash a poll
+// early; no answer is ever wrong or torn. The record bytes stay floored.
 // XFW_C_EVR and XFW_C_EVL hold the absolute position below which each
 // ring's bytes may hold another record's (rs_evicted, monotonic, written
 // with a fence before the bytes).

@@ -241,7 +241,22 @@ const RS_CG_DIV = 16;
     if ly_mib() != 0 && ly_cg == 1 {
             cg = ly_mem;
         }
-        rs_cap = rs_cap_for(imp_env(bufaddr(rs_k_keep), 14, 0), imp_env(bufaddr(rs_k_tps), 11, 0), cg);
+        if FW_XE == 1 && imp_env(bufaddr(rpc_k_finw), 12, 0) == 1 {
+            // xe's finalize stage evicts a floor ahead of its writes (src-tl/
+            // xe/xe_fin.tl XFS_GDIV: a ring keeps 7/8 of its bytes), so the
+            // promise is sized for 8/7 of the rate, before the memory.max
+            // cap (a capped box's ring is unchanged)
+            let tps = imp_env(bufaddr(rs_k_tps), 11, 0);
+            if tps == 0 {
+                tps = RS_TPS;
+            }
+            if tps < RS_MAX / RS_BPT {
+                tps = (tps * 8 + 6) / 7;
+            }
+            rs_cap = rs_cap_for(imp_env(bufaddr(rs_k_keep), 14, 0), tps, cg);
+        } else {
+            rs_cap = rs_cap_for(imp_env(bufaddr(rs_k_keep), 14, 0), imp_env(bufaddr(rs_k_tps), 11, 0), cg);
+        }
     }
     if rs_cap > RS_MAX {
         rs_cap = RS_MAX;
