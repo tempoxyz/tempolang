@@ -5886,7 +5886,10 @@ fn vg_pace_net(n: u64) -> u64 {
 // ms until a block on parent is due to be built (the cadence above), 0
 // when now: its timestamp plus vg_block_ms, less the last build's time
 // (at most half the cadence).
+var vg_l_ahead: u64;             // wip (IFACE): the parent's timestamp less now at the last pace check (ms; 0 when not ahead)
+var vg_k_ahead: [u8; 8] = "ahead";
 fn vg_pace_wait(parent: u64, now: u64) -> u64 {
+    vg_l_ahead = 0;
     if vg_block_ms == 0 {
         return 0;
     }
@@ -5906,6 +5909,9 @@ fn vg_pace_wait(parent: u64, now: u64) -> u64 {
         pn = vt_tip_num;
     } else {
         return 0;
+    }
+    if pms > now {
+        vg_l_ahead = pms - now;
     }
     if ep_len != 0 && pn == ep_last(ep_of(pn)) {
         return 0;
@@ -6204,6 +6210,7 @@ var vg_m_gdx: [u8; 16] = " xin_us=";
     vg_kv(bufaddr(vg_k_far), 8, wadd(sx_far_take(), bk_state_far_take()));
     if vg_pace_ms > 0 {
         vg_kv(bufaddr(vg_k_pace), 8, vg_pace_ms);
+        vg_kv(bufaddr(vg_k_ahead), 8, vg_l_ahead);
     }
     if pr_pre == 1 {
         vg_kv(bufaddr(vg_k_hs), 8, pr_fx_hs);
