@@ -44,7 +44,8 @@
 #   none; a txgen-tempo already in $SD/bin is kept), TXGEN_REF
 #   (f31f04b6: valid_for_secs up to 300 s, and on 2D and protocol nonces;
 #   tempoxyz/txgen#369's head, fetched by its full hash), PROFILE (1: during tempolang's cold phase, PROFILE_AT s (20)
-#   after its RPC answers, sample the validator thread's state and wait
+#   after its RPC answers, sample the validator process that reads the most
+#   (PROFILE_PICK s of /proc/PID/io, 2, picks it): its state and wait
 #   channel every 10 ms for PROFILE_S s (30), plus a perf cpu-clock and
 #   sched_switch record of it: $SD/results/$GROUP.prof.*; PROFILE_PERF=0
 #   skips perf, which halved disk2's rate; PROFILE_IV the state sampling
@@ -186,6 +187,20 @@ axis() { # axes impl [env...]
   log "$tag $im: done"
 }
 
+# the sx_validator_full process with the most read_bytes over $1 s, and
+# the top three readers' MB/s in $out.pick
+pick_reader() {
+  _ps=$(pgrep -f sx_validator_full || :); [ -n "$_ps" ] || return 0
+  for _p in $_ps; do echo "$_p $(sed -n 's/^read_bytes: //p' /proc/$_p/io 2> /dev/null || echo 0)"; done > "$out.io0"
+  sleep "$1"
+  while read -r _p _b0; do
+    _b1=$(sed -n 's/^read_bytes: //p' /proc/$_p/io 2> /dev/null) || continue; [ -n "$_b1" ] || continue
+    echo "$_p $(( (_b1 - _b0) / 1000000 / $1 ))"
+  done < "$out.io0" | sort -k2 -nr > "$out.pick.all"
+  head -n 3 "$out.pick.all" | awk '{ printf "%s%s %s MB/s", (NR > 1 ? ", " : "top readers: "), $1, $2 }' > "$out.pick"
+  head -n 1 "$out.pick.all" | cut -d' ' -f1
+}
+
 # where the validator thread spends the cold phase (tempolang only)
 profile() { # impl
   [ "${PROFILE:-1}" = 1 ] && [ "${1%%@*}" = tempolang ] || return 0
@@ -196,8 +211,11 @@ profile() { # impl
       [ "$(date +%s)" -lt $end ] || exit 0; sleep 1
     done
     sleep "$at"
-    pid=$(pgrep -o -f sx_validator_full || :); [ -n "$pid" ] || exit 0
-    log "profile: validator thread $pid for $s s"
+    # the validator process that reads the most (disk-<phase>.procs' r_mbs,
+    # from /proc/PID/io over PROFILE_PICK s, 2 by default): the node forks
+    # single-threaded workers, and the oldest is not the main reader
+    pid=$(pick_reader "${PROFILE_PICK:-2}"); [ -n "$pid" ] || exit 0
+    log "profile: validator thread $pid for $s s ($(cat "$out.pick" 2> /dev/null))"
     # PROFILE_PERF=0: no perf (attaching perf -g halved disk2's rate on
     # bloat10gf, so the thread then mostly waits for work); the /proc
     # samples below cost nothing measurable

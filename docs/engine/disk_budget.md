@@ -250,6 +250,110 @@ also writes 29.8 of the 30.8 MB/s written. No process uses more than 2.2% of
 the box's read or write bandwidth ceiling (write_bytes counts pages as they
 are dirtied, so write rows can also exceed the device).
 
+## 5. E2: disk3 at 100 GiB, all-cold vs DRAM allowed, cold and warm phases (bench box, FRA)
+
+disk3 at b9b65d3 (bundle 0.1.0-tempolang+b9b65d3cae5b: origin/main 640fff4 plus
+LOAD_BIOHIST and the txgen patch for 54fdbc0d), m4-metal-large (EPYC 9254, 2x
+Samsung MZQL23T8 in md RAID0, kernel 7.0.0-44), gate 4,060 MHz on CPUS 0-7,
+MEM_CAP=24G, COLD=1, TL_D3_R3_PROV=3, txgen 4 pipelines on CPUs 8-23,32-47,
+50,000 tx/s offered, 60 s cold then 60 s warm phase, arms interleaved A1 B1 A2
+B2 A3 B3, N=3, medians [min-max]. Dataset bloat100gf (stage100's default:
+`SIZE_MIB=102400 BLOAT_BALANCE=16777215`, SIGNABLE unset; 1,683,721,732 slots,
+107,758,438,184 B dump, sha256 5bae52e2c441...cdf3), not section 4's
+bloat100gfs. Import: 779 s. This box's DISK_CEIL: riops=2,221,180,
+wiops=1,298,383, rmbs=12,419, wmbs=8,079. **Row UNVERIFIED** (VERIFY=0).
+
+| Arm, phase | tx/s | dev reads/tx | read B/tx | B/read | writes/tx | write B/tx | node CPU us/tx | cores | block p99 ms |
+|---|---|---|---|---|---|---|---|---|---|
+| A (LOAD_DROP=1), cold | 1,550 [1,544-1,564] | 12.63 | 154,405 | 12,226 | 1.23 | 23,042 | 1,416 | 2.19 | 8,280 |
+| A (LOAD_DROP=1), warm | 1,134 [1,131-1,148] | 19.97 | 141,453 | 7,085 | 5.71 | 30,579 | 1,589 | 1.80 | 11,344 |
+| B (LOAD_DROP=0), cold | 2,210 [2,210-2,226] | 4.39 | 49,672 | 11,328 | 2.15 | 24,079 | 1,337 | 2.95 | 4,131 |
+| B (LOAD_DROP=0), warm | 2,274 [2,251-2,397] | 4.12 | 46,057 | 11,187 | 4.49 | 24,647 | 1,354 | 3.09 | 4,773 |
+
+Use of the measured limits (percent of DISK_CEIL, medians; busiest second's IOPS):
+
+| Arm, phase | read IOPS | read MB/s | write IOPS | write MB/s | dev_util | peak IOPS |
+|---|---|---|---|---|---|---|
+| A, cold | 0.88% | **1.94%** | 0.15% | 0.44% | 2.38% | 58,670 |
+| A, warm | 1.03% | 1.29% | 0.50% | 0.43% | 1.73% | 92,585 |
+| B, cold | 0.44% | 0.88% | 0.37% | 0.66% | 1.54% | 98,204 |
+| B, warm | 0.42% | 0.83% | 0.79% | 0.70% | 1.52% | 122,500 |
+
+**No resource saturates.** The most-used disk limit is read bandwidth in A's
+cold phase, at 1.94%; the node used 1.8-3.1 of its 8 gated cores. Throughput is
+set by the node's serial path (block p99 of 8-11 s in A), not by the device or
+by CPU capacity. Dropping the page cache every second (A) costs 30% of tx/s
+in the cold phase and 50% in the warm phase, against 2.9x (cold) to 4.8x
+(warm) the device reads per transaction. In A's warm phase the reads get
+smaller (7.1 KB, against 12.2 KB cold) and more numerous (20.0/tx).
+
+**Read-size histogram and page-cache hit rate: not recorded.** LOAD_BIOHIST=1
+ran in every phase, but every bio-<phase>.txt is empty, and the driver did not
+keep bio-<phase>.err, so the cause (bpftrace 0.20.2 on kernel 7.0) is not
+known. The next run keeps the .err files.
+
+### E2 profile: queue depth, the validator's read stalls and where they come from
+
+A second FRA m4-metal-large box, the same code (b9b65d3) and
+dataset as above; this box's DISK_CEIL: riops=2,195,419, wiops=1,331,687,
+rmbs=11,515, wmbs=8,069. Two runs, N=1 each, **UNVERIFIED**: e2A1
+(LOAD_DROP=1, cold and warm, no perf) and e2P1 (LOAD_DROP=1, cold, with
+stage100's PROFILE=1: perf cpu-clock and sched_switch -g on one validator
+process for 30 s from 15 s in). LOAD_BIOHIST ran on bpftrace 0.27.1:
+bpftrace 0.20.2 on kernel 7.0 refuses biohist.sh, first for str() on rwbs (a
+char array, now used as is) and then at the verifier. tx/s: e2A1 cold 1,519
+and warm 1,143; e2P1 cold 1,520, so perf cost nothing visible.
+
+**Read sizes (device requests, bio_r_*).** e2A1 cold: 15.7 reads/tx,
+184,495 B/tx, mean 11,725 B, p50 4,096, p90 20,480. Of the reads, 76.4% are
+<= 4 KiB, 2.6% <= 8K, 10.9% <= 16K, 2.8% <= 32K, 4.4% <= 64K, 2.8% <= 128K,
+none larger. Warm: 20.6 reads/tx, mean 6,986 B, 86.4% <= 4 KiB. 99.97% of
+read requests carry the readahead flag. Page-cache hit rate (system-wide,
+cachestat's estimate): 51.9% cold, 51.0% warm in e2A1; 75.1% in e2P1 cold.
+
+**Queue depth (iostat -x 1, seconds with >= 2,000 reads/s in the load
+phases).**
+
+| Run | device | r/s med (p90) | r_await ms med (p90) | rareq-sz kB med | aqu-sz med (p90) | aqu-sz med, seconds with < 1,000 w/s |
+|---|---|---|---|---|---|---|
+| e2A1 | md127 | 21,473 (28,476) | 0.07 (0.25) | 9.0 | 1.84 (6.72) | 1.72 |
+| e2A1 | each NVMe | ~10,750 (~14,200) | 0.07 (0.28) | 9.0 | 0.95 | 0.89 |
+| e2P1 | md127 | 20,192 (27,311) | 0.07 (0.26) | 11.2 | 1.78 (9.82) | 1.61 |
+| e2P1 | each NVMe | ~10,270 (~13,700) | 0.08 (0.30) | 11.3 | 0.95 | 0.86 |
+
+The p90 of aqu-sz comes from write bursts (commits). Apart from those, the
+node keeps **about 1.7 reads in flight on the array, ~0.9 per drive**, each
+answered in ~70 us: the reads are issued nearly one at a time.
+
+**The profiled process.** stage100's profile() takes the oldest
+sx_validator_full (pgrep -o), here pid 95917. It reads 46.5 MB/s, ~23% of the
+node's read bytes. Its child 96199 reads 153 MB/s and was **not** profiled.
+Over the 30 s window, 95917 was on CPU 2.38 s (7.9%; R in 8.4% of 10 ms
+samples), in D 9.9% of samples (folio_wait_bit_common 6.7%: waiting on a
+device read) and in S 81.7% (futex_do_wait 76.2%: waiting on other
+processes). Its 103,534 switches out were 59,543 futex waits, 42,909 blocking
+reads, 413 fsync and 669 other. That is ~0.94 blocking reads per transaction
+at 1,520 tx/s, and ~65 us of read stall per transaction (9.9% of 30 s over
+~45,600 transactions).
+
+**Where its blocking reads come from** (user frames symbolized with the syms of
+a validator rebuilt from b9b65d3, byte-identical to the profiled ELF):
+
+| Share | stack (innermost first) |
+|---|---|
+| 95.5% | v2d_read < v2_pget < v2_slot_k < sd2r_slot < d3_slot < bk_state_sload < tp_miss_slot < sx_sfind_s < hd_ent |
+| 3.8% | v2d_read < v2_pget < v2_load_chain < v2_rd_load < v2e_advance_lim < sd2r_advance < d3x_advance < d3x_tick < d3_idle |
+| 0.7% | v2d_read < v2_pget < v2_slot_k < sd2r_slot < d3_slot < bk_state_sload < pr_covers < _cold < pr_try |
+| <0.1% | v2d_read < v2_pget < v2_acct_page < sd2r_account < d3_v2_account < d3_acct < bk_state_config_commitment < tp_cc_load < tp_miss_acct |
+| <0.1% | v2d_read < v2_rd_load < v2e_advance_lim < sd2r_advance < d3x_advance < d3x_tick < d3_idle < d3_commit_to0 < d3_commit_to |
+
+So in this process cold slot misses (tp_miss_slot) are read one buffered
+pread64 at a time, and this agrees with the device's queue depth of ~1. Yet
+this process spends 8x more time waiting on futexes than on reads. Whether the
+process that does most of the reading (96199) is read-bound the same way
+needs a profile of that pid: profile() should pick the top reader from
+disk-<phase>.procs instead of pgrep -o.
+
 ## Reproduce
 
 ```

@@ -104,6 +104,11 @@
 # cgroup's own IO (io.stat), and <log>.d/disk-<phase>.procs each of its
 # processes' read and write MB/s and share of the ceiling bandwidth
 # (/proc/PID/io), busiest first (proc_top_bw_pct: the busiest one's).
+# LOAD_BIOHIST=1 (root, bpftrace): each phase also traces the block layer and
+# the page cache (scripts/storage/biohist.sh) and reports bio_r_*: device
+# reads, per transaction, bytes per read (mean, p50, p90), the read-size
+# histogram (bio_r_le4k_pct .. bio_r_gt128k_pct) and readahead's share;
+# bio_w_* for writes; pc_hit_pct, the page cache's hit rate (system-wide).
 # TXGEN_SSH=<user@host>: txgen on another box (two-box mode, for offered
 # rates one box's spare cores cannot generate): the node's RPC and metrics
 # bind NODE_HTTP_ADDR (default 0.0.0.0 in this mode, else 127.0.0.1), and
@@ -508,6 +513,8 @@ for phase in ${PHASES:-cold warm}; do
   # the device each second, and LOAD_DROP's cache drops (diskio.py)
   _ds=0; [ "$LOAD_DROP" != 1 ] || _ds=$LOAD_DROP_S
   python3 -I "$SB_ROOT/scripts/storage/diskio.py" sample "$out/disk-$phase" "$dev" "${SB_CG:-}" "$dd" "$_ds" 2> "$out/disk-$phase.err" & dsp=$!
+  # LOAD_BIOHIST=1: the device IO sizes and the page cache's hits (biohist.sh)
+  bhp=; [ "${LOAD_BIOHIST:-0}" != 1 ] || { sh "$SB_ROOT/scripts/storage/biohist.sh" "$out/bio-$phase.txt" 2> "$out/bio-$phase.err" & bhp=$!; }
   k=0; [ $phase = cold ] || k=1
   i=0; pids=
   if [ -n "$TXGEN_SSH" ]; then
@@ -545,6 +552,8 @@ for phase in ${PHASES:-cold warm}; do
   done
   # shellcheck disable=SC2086 # cpp: empty without a cgroup
   { kill "$smp" $cpp "$dsp"; wait "$smp" $cpp "$dsp"; } 2> /dev/null || :
+  # shellcheck disable=SC2086 # bhp: empty unless LOAD_BIOHIST=1
+  [ -z "$bhp" ] || { kill -INT $bhp; wait $bhp; } 2> /dev/null || :
   if node_gone "$phase"; then sb_emit "${ax}_$phase" "$impl" "$ds" node_exited 1 bool; break; fi
   r1=$(rsect "$dev")
   LOAD_CPU=$cpf python3 -I "$SB_ROOT/scripts/storage/load_sum.py" "$url" "$h0" $(( (r1 - r0) * 512 )) "$out/blocks-$phase" > "$out/sum-$phase" && sok=1 || sok=0
@@ -553,6 +562,11 @@ for phase in ${PHASES:-cold warm}; do
     python3 -I "$SB_ROOT/scripts/storage/diskio.py" sum "$out/disk-$phase.jsonl" "$out/blocks-$phase.win" \
       "$(awk '$1 == "txs" { print $2 }' "$out/sum-$phase")" "$DISK_CEIL" "$out/disk-$phase.procs" >> "$out/sum-$phase" ||
       echo "storage: load $impl $ds $phase: no disk summary ($out/disk-$phase.jsonl)" >&2
+  fi
+  if [ -s "$out/bio-$phase.txt" ]; then
+    python3 -I "$SB_ROOT/scripts/storage/biohist.py" "$out/bio-$phase.txt" "$dev" \
+      "$(awk '$1 == "txs" { print $2 }' "$out/sum-$phase")" >> "$out/sum-$phase" ||
+      echo "storage: load $impl $ds $phase: no IO-size summary ($out/bio-$phase.txt)" >&2
   fi
   # submissions rejected for want of fee token (0 unless the phase outran its accounts' funding)
   sb_emit "${ax}_$phase" "$impl" "$ds" funding_failures "$(cat "$out/txgen-$phase.log" "$out"/txgen-$phase-p*.log 2> /dev/null | grep -c 'insufficient funds' || :)" 1
@@ -573,7 +587,7 @@ for phase in ${PHASES:-cold warm}; do
   done < "$out/offer-$phase"
   while read -r m v; do
     case $m in blocks | txs | cpu_cores | *_ops_tx | proc_n | drop_passes) u=1 ;; span_s) u=s ;; tps) u=tx/s ;; mgas_s) u=Mgas/s ;; *_ms | drop_ms_mean) u=ms ;; cpu_us_tx) u=us ;;
-      *_iops) u=IO/s ;; *_mbs) u=MB/s ;; *_pct) u=% ;; *) u=B ;; esac
+      *_iops) u=IO/s ;; *_mbs) u=MB/s ;; *_pct) u=% ;; *_ios) u=1 ;; *) u=B ;; esac
     sb_emit "${ax}_$phase" "$impl" "$ds" "$m" "$v" "$u"
   done < "$out/sum-$phase"
 done
