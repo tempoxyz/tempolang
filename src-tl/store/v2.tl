@@ -45,10 +45,16 @@
 //                              other superblock and fsync (M2 replaces this
 //                              with a WAL record and a merger)
 //   v2_abort()                 drop the staged writes
+//   the external storage-root owner (TL_D3_NDB, its section below):
+//     v2_xown_arm(hk), v2_xown_now(), v2_xown_on(), v2_config_xown(hk),
+//     v2_xown_stage(addr, hk, root); the superblock's NDB fields:
+//     v2_sb_ndb_set(gen, block, root, seq, off), v2_sb_ndb(k),
+//     v2_sb_ndb_root(out32), v2_sb_write_now()
 // Errors: 2 corrupt, 4 the newest commit damaged, 5 an import that did
 // not finish, 6 locked/open, 7 no datadir, 8 slots for an account that does not exist after the batch,
 // 9 a staging cap is full, 12 not open, 14 finalized blocks wait in delta
-// layers (store/v2_wal.tl finalizes and merges them).
+// layers (store/v2_wal.tl finalizes and merges them), 21 a datadir with
+// the NDB flag opened without its external owner armed (v2_xown_arm).
 //
 // Checked: every buffer is a span global of constant size (v2_setup, mapped
 // NORESERVE: only touched pages cost memory), read through accessors that
@@ -2680,6 +2686,9 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
 // ai set to val (the WAL's replay and the merger stage hashed keys).
 @span(hs, 32, slot, 32, val, 32) fn v2_put_slot_h(ai: u64, hs: u64, slot: u64, val: u64) -> u64 {
     let hk = mpt_sl(v2_sap(ai), V2_SAE, 32, 32);
+    if v2xo_refuse(hk) == 1 {
+        return 36;
+    }
     let m = v2_ssmask();
     let h = v2_mix(v2_k8(hk), v2_k8(hs)) & m;
     let it = 0;
@@ -2720,6 +2729,198 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
     }
     v2_stage_ver = wadd(v2_stage_ver, 1);
     return 0;
+}
+
+// --- the external storage-root owner (TL_D3_NDB, docs/engine/ndb.md) ----------
+// One hashed owner whose slots live in a store of their own: v2 keeps its
+// account, whose storage root is given from outside (v2_xown_stage) and
+// never computed here from slots, pages, layers or tries. Staging a slot
+// of it is refused (36), as is a bucket record of its storage trie
+// (store/v2_merge.tl v2g_buckets). A root (v2_root_pending,
+// store/v2_wal.tl v2g_fill) puts the batch's given storage root into the
+// owner's account, a merge (store/v2_merge.tl v2m_plan) the newest merged
+// layer's, a WAL record carries it in its header and its replay gives it
+// again (store/v2_wal.tl v2w_xhdr); a batch that gives none keeps the
+// stored record's. Pages and a trie the owner had before stay as they
+// were and are never read for its root.
+//
+// The two opens: v2_xown_arm(hk) before v2_open names the owner. A datadir
+// whose superblock has the NDB flag (word 104 bit 2, the owner at 208:
+// see the superblock below) opens with it external from recovery on (its
+// WAL records with the flag carry its root); one whose superblock has it
+// not keeps it an ordinary owner until v2_xown_now (a datadir's first NDB
+// open: after recovery and every layer merged and adopted, before any new
+// block is staged), which makes it external and every later superblock
+// carry the flag (v2_sb_ndb_set, v2_sb_write_now make it durable at
+// once). A flagged datadir opened without that owner armed is refused (21).
+machine V2Xo {
+    Off, Armed, Ext;
+    * -> Off;
+    * -> Armed;
+    * -> Ext;
+}
+var v2xo_mode: V2Xo;
+var v2xo_auto: V2On;              // On (v2_config_xown before an open): external from the next create or open
+var v2xo_hk: [u8; 32];            // the owner (keccak of its address)
+var v2xo_root: [u8; 32];          // the batch's given storage root of it
+var v2xo_st: V2On;                // On: the batch gives it (v2_xown_stage, a replayed record, a merge's newest layer)
+var v2xo_can: u64;                // TL_V2X_CAN (tests): 1 a merge roots the owner from its pages' record
+var v2xo_n: u64;                  // given storage roots put into the owner's account
+var v2xo_kc: [u8; 16] = "TL_V2X_CAN=";
+
+@span(hk32, 32) fn v2xo_arm1(hk32: u64) -> u64 {
+    v2xo_mode = V2Xo.Off;
+    v2xo_auto = V2On.Off;
+    v2xo_st = V2On.Off;
+    std_bytes_cp32(bufaddr(v2xo_hk), hk32);
+    if v2_z32(hk32) == 0 {
+        v2xo_mode = V2Xo.Armed;
+    }
+    v2xo_can = v2nr_envk(bufaddr(v2xo_kc), 11, 0, 0, 9);
+    return 0;
+}
+
+// The external owner named (hashed: keccak of its address), before
+// v2_open; 32 zero bytes: none. 0, or 6 (open).
+@span(hk32, 32) fn v2_xown_arm(hk32: u64) -> u64 {
+    if v2_isopen == 1 {
+        return 6;
+    }
+    return v2xo_arm1(hk32);
+}
+
+// The armed owner external from now on (a datadir's first NDB open; see
+// above), the NDB flag in every superblock written after. 0, or 6 (layers
+// or staged writes: nothing changed), 12 (not open), 13 (none armed).
+fn v2_xown_now() -> u64 {
+    if v2_isopen == 0 {
+        return 12;
+    }
+    if v2xo_mode == V2Xo.Off {
+        return 13;
+    }
+    if v2l_count() != 0 || v2_nsa != 0 || v2_nss != 0 || v2_ncs != 0 {
+        return 6;
+    }
+    v2xo_mode = V2Xo.Ext;
+    return 0;
+}
+
+// 1 when the owner is external (the open datadir's flag, or v2_xown_now).
+@total fn v2_xown_on() -> u64 {
+    if v2xo_mode == V2Xo.Ext {
+        return 1;
+    }
+    return 0;
+}
+
+// v2_xown_arm and v2_xown_now in one (the tests): before an open, the
+// owner external from the next create or open whatever its superblock
+// says; on an open datadir, at once. 32 zero bytes: none. 0, or 6 (open
+// with layers or staged writes).
+@span(hk32, 32) fn v2_config_xown(hk32: u64) -> u64 {
+    if v2_isopen == 1 {
+        if v2l_count() != 0 || v2_nsa != 0 || v2_nss != 0 || v2_ncs != 0 {
+            return 6;
+        }
+        v2xo_arm1(hk32);
+        if v2xo_mode == V2Xo.Armed {
+            v2xo_mode = V2Xo.Ext;
+        }
+        return 0;
+    }
+    v2xo_arm1(hk32);
+    if v2xo_mode == V2Xo.Armed {
+        v2xo_auto = V2On.On;
+    }
+    return 0;
+}
+
+// 1 when haddr hk is the external owner.
+@span(hk, 32) fn v2_xown_is(hk: u64) -> u64 {
+    if v2xo_mode != V2Xo.Ext {
+        return 0;
+    }
+    return v2_eq32(hk, bufaddr(v2xo_hk));
+}
+
+// Storage of haddr hk about to enter v2 (a staged slot, a bucket record):
+// 1 for the external owner (the caller refuses it: 36), else 0.
+@span(hk, 32) fn v2xo_refuse(hk: u64) -> u64 {
+    return v2_xown_is(hk);
+}
+
+// The external owner's account (addr20, hk32 = keccak(addr20)) staged as
+// it is but for its storage root, root32: the owner's storage root after
+// the batch. The batch's root then commits the account's leaf to root32
+// even when nothing else of it changed (a given finalization's storage-
+// root record for it must agree: the given root checks hold it). 0, or 9
+// (the staging is full), 12 (not open), 13 (hk32 is not the external
+// owner).
+@span(addr20, 20, hk32, 32, root32, 32) fn v2_xown_stage(addr20: u64, hk32: u64, root32: StorageRoot) -> u64 {
+    if v2_isopen == 0 {
+        return 12;
+    }
+    if v2_xown_is(hk32) == 0 {
+        return 13;
+    }
+    if v2_sa_get_h(addr20, hk32) == V2_NONE {
+        return 9;
+    }
+    v2xo_give(root32);
+    return 0;
+}
+
+// The batch gives the external owner storage root root.
+@span(root, 32) fn v2xo_give(root: StorageRoot) -> u64 {
+    std_bytes_cp32(bufaddr(v2xo_root), root);
+    v2xo_st = V2On.On;
+    v2_stage_ver = wadd(v2_stage_ver, 1);
+    return 0;
+}
+
+// The batch gives none (a merged layer deleted the account).
+fn v2xo_take_back() -> u64 {
+    v2xo_st = V2On.Off;
+    v2_stage_ver = wadd(v2_stage_ver, 1);
+    return 0;
+}
+
+// The batch's given storage root into the external owner's staged
+// account, after the accounts' fields and stored roots are set (by a root
+// or a given fill): it changes the account's leaf. 0, or 8 (a root other
+// than the empty one for an account that does not exist after the batch).
+fn v2xo_apply() -> u64 {
+    if v2xo_mode != V2Xo.Ext || v2xo_st != V2On.On {
+        return 0;
+    }
+    let ai = v2_sa_find(bufaddr(v2xo_hk));
+    if ai == V2_NONE {
+        return 0;
+    }
+    let a = v2_sap(ai);
+    if pf_r64(a, V2_SAE, 216) != 1 {
+        if v2_eq32(bufaddr(v2xo_root), bufaddr(v2_eroot)) == 0 {
+            return 8;
+        }
+        return 0;
+    }
+    std_bytes_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2xo_root));
+    pf_w64(a, V2_SAE, 208, 1);
+    v2xo_n = wadd(v2xo_n, 1);
+    return 0;
+}
+
+// Counters: 0 given storage roots put into the owner's account, 1 the mode
+// (1: an external owner).
+@total fn v2xo_stat(i: u64) -> u64 {
+    if i == 1 {
+        if v2xo_mode == V2Xo.Ext {
+            return 1;
+        }
+        return 0;
+    }
+    return v2xo_n;
 }
 
 @span(hash, 32, p, len) fn v2_put_code(hash: CodeHash, p: u64, len: Len) -> u64 {
@@ -2810,6 +3011,7 @@ fn v2_abort() -> u64 {
     v2_nss = 0;
     v2_ncs = 0;
     v2_cbn = 0;
+    v2xo_st = V2On.Off;
     v2_stage_ver = wadd(v2_stage_ver, 1);
     return 0;
 }
@@ -3501,6 +3703,11 @@ var v2_bkt_p: u64;
             pf_w64(a, V2_SAE, 240, 1);
         }
         q = q + 1;
+    }
+    // the external owner's storage root: the batch's given one
+    let xrc = v2xo_apply();
+    if xrc != 0 {
+        return xrc;
     }
     // store/v2_root.tl: every storage root, then the account trie, in
     // batches over the root workers; below, the serial reference
@@ -4662,7 +4869,7 @@ fn v2_commit_tries() -> u64 {
             v2_trie_drop(t);
             t = V2_NONE;
         }
-        if pf_r64(a, V2_SAE, 208) == 1 {
+        if pf_r64(a, V2_SAE, 208) == 1 && v2_xown_is(hk) == 0 {
             if t == V2_NONE && whole == 1 && n > 2 * v2_bk() {
                 let t2 = v2_trie_new(hk, 0, v2_depth_for(n));
                 v2_trie_fill(t2);
@@ -5026,7 +5233,155 @@ fn v2_meta_write() -> u64 {
 // Superblock (page gen % 2): 0 magic | 8 format | 16 gen | 24 block |
 // 32 root | 64 meta page | 72 meta pages | 80 meta checksum | 88 meta bytes
 // | 96 file pages | 104 flags | 112 import in progress | 120 WAL low water |
-// 128 its seq | 136 WAL id (store/v2_wal.tl) | 504 checksum of bytes 0..504.
+// 128 its seq | 136 WAL id (store/v2_wal.tl) | 144..240 NDB (below) |
+// 504 checksum of bytes 0..504.
+//
+// NDB (TL_D3_NDB, docs/engine/ndb.md "Durability"): with an external owner
+// (v2_xown_on) bit 2 of the flags word 104 is set (bit 1: slot
+// preimages), 208 holds the owner, and 144..208 its checkpoint: 144 its
+// generation | 152 its block | 160 the owner's storage root at that block
+// | 192 the NDB WAL seq of the first record after that block | 200 that
+// record's byte offset in the NDB WAL (zeros until v2_sb_ndb_set). Kept in
+// RAM from v2_sb_ndb_set (the merge's ndb_ck_merge sets it before the
+// flip) and written by every superblock after until set again; read back
+// at open, by a reader and at a merge's adoption (v2sb_load).
+var v2sb_w: [u64; 4];             // generation, block, seq, offset
+var v2sb_root: [u8; 32];
+
+// NDB's checkpoint for the next superblocks. 0, or 13 (no external owner).
+@span(root32, 32) fn v2_sb_ndb_set(gen: u64, block: u64, root32: StorageRoot, seq: u64, off: Off) -> u64 {
+    if v2xo_mode != V2Xo.Ext {
+        return 13;
+    }
+    v2sb_w[0] = gen;
+    v2sb_w[1] = block;
+    v2sb_w[2] = seq;
+    v2sb_w[3] = off;
+    std_bytes_cp32(bufaddr(v2sb_root), root32);
+    return 0;
+}
+
+// The superblock's NDB checkpoint (the one opened or adopted, or set
+// since): k 0 its generation, 1 its block, 2 1 when the datadir has the
+// NDB flag (an external owner; else every field reads 0), 3 the NDB WAL
+// seq after it, 4 that record's offset.
+@total fn v2_sb_ndb(k: u64) -> u64 {
+    if v2xo_mode != V2Xo.Ext {
+        return 0;
+    }
+    if k == 0 {
+        return v2sb_w[0];
+    }
+    if k == 1 {
+        return v2sb_w[1];
+    }
+    if k == 2 {
+        return 1;
+    }
+    if k == 3 {
+        return v2sb_w[2];
+    }
+    if k == 4 {
+        return v2sb_w[3];
+    }
+    return 0;
+}
+
+// Its storage root into out32: 1, or 0 (zeros) when there is none.
+@total @span(out32, 32) fn v2_sb_ndb_root(out32: u64) -> u64 {
+    if v2xo_mode != V2Xo.Ext {
+        std_bytes_zero32(out32);
+        return 0;
+    }
+    std_bytes_cp32(out32, bufaddr(v2sb_root));
+    return 1;
+}
+
+// The superblock written again now at the next generation, durable: the
+// last one's state with NDB's fields as set (v2_sb_ndb_set), for NDB's
+// first checkpoint of a datadir at v2_block(). Only with every layer merged
+// and adopted (so no merge runs and the pages are the state at v2_block())
+// and nothing staged. 0, or 6 (layers or staged writes), 12 (not open),
+// 78 (the sync failed: the caller stops, as a commit's would).
+fn v2_sb_write_now() -> u64 {
+    if v2_isopen == 0 {
+        return 12;
+    }
+    if v2l_count() != 0 || v2_nsa != 0 || v2_nss != 0 || v2_ncs != 0 {
+        return 6;
+    }
+    let g = wadd(v2_gen, 1);
+    v2_sb_write(g);
+    if v2d_sync() != 0 {
+        return 78;
+    }
+    v2_gen = g;
+    // forked readers' views name this generation from here (its pages
+    // and index are the last one's)
+    v2l_publish();
+    return 0;
+}
+
+// NDB's fields of superblock sb: with the flag, the owner it names must
+// be the armed one, which is external then; without it an armed owner is
+// ordinary (external with v2_config_xown's v2xo_auto). 0, or 21 (the flag
+// without that owner armed).
+@span(sb, 4096) fn v2sb_load(sb: u64) -> u64 {
+    v2sb_clear();
+    if (pf_r64(sb, 4096, 104) & 2) == 0 {
+        if v2xo_mode == V2Xo.Ext {
+            v2xo_mode = V2Xo.Armed;
+        }
+        if v2xo_mode == V2Xo.Armed && v2xo_auto == V2On.On {
+            v2xo_mode = V2Xo.Ext;
+        }
+        return 0;
+    }
+    if v2xo_mode == V2Xo.Off || v2_eq32(mpt_sl(sb, 4096, 208, 32), bufaddr(v2xo_hk)) == 0 {
+        return 21;
+    }
+    v2xo_mode = V2Xo.Ext;
+    v2sb_w[0] = pf_r64(sb, 4096, 144);
+    v2sb_w[1] = pf_r64(sb, 4096, 152);
+    rlp_copy_from(bufaddr(v2sb_root), 32, 0, sb, 4096, 160, 32);
+    v2sb_w[2] = pf_r64(sb, 4096, 192);
+    v2sb_w[3] = pf_r64(sb, 4096, 200);
+    return 0;
+}
+
+// The checkpoint in RAM kept aside (v2sb_save) and put back (v2sb_back):
+// an in-line merge whose NDB checkpoint failed leaves it as it was.
+var v2sb_kw: [u64; 4];
+var v2sb_kr: [u8; 32];
+
+fn v2sb_save() -> u64 {
+    v2sb_kw[0] = v2sb_w[0];
+    v2sb_kw[1] = v2sb_w[1];
+    v2sb_kw[2] = v2sb_w[2];
+    v2sb_kw[3] = v2sb_w[3];
+    std_bytes_cp32(bufaddr(v2sb_kr), bufaddr(v2sb_root));
+    return 0;
+}
+
+fn v2sb_back() -> u64 {
+    v2sb_w[0] = v2sb_kw[0];
+    v2sb_w[1] = v2sb_kw[1];
+    v2sb_w[2] = v2sb_kw[2];
+    v2sb_w[3] = v2sb_kw[3];
+    std_bytes_cp32(bufaddr(v2sb_root), bufaddr(v2sb_kr));
+    return 0;
+}
+
+// No NDB checkpoint in RAM (the superblock a reset is followed by says
+// which, v2sb_load).
+fn v2sb_clear() -> u64 {
+    v2sb_w[0] = 0;
+    v2sb_w[1] = 0;
+    v2sb_w[2] = 0;
+    v2sb_w[3] = 0;
+    std_bytes_zero32(bufaddr(v2sb_root));
+    return 0;
+}
 
 // The bulk import is over: the next commit's superblock opens.
 @total fn v2_import_done() -> u64 {
@@ -5057,7 +5412,17 @@ fn v2_sb_write(gen: u64) -> u64 {
     pf_w64(pg, 4096, 80, v2_meta_cs);
     pf_w64(pg, 4096, 88, v2_mbn);
     pf_w64(pg, 4096, 96, v2_np);
-    pf_w64(pg, 4096, 104, v2_flags);
+    let fl = v2_flags;
+    if v2xo_mode == V2Xo.Ext {
+        fl = fl | 2;
+        rlp_copy_from(pg, 4096, 208, bufaddr(v2xo_hk), 32, 0, 32);
+        pf_w64(pg, 4096, 144, v2sb_w[0]);
+        pf_w64(pg, 4096, 152, v2sb_w[1]);
+        rlp_copy_from(pg, 4096, 160, bufaddr(v2sb_root), 32, 0, 32);
+        pf_w64(pg, 4096, 192, v2sb_w[2]);
+        pf_w64(pg, 4096, 200, v2sb_w[3]);
+    }
+    pf_w64(pg, 4096, 104, fl);
     pf_w64(pg, 4096, 112, v2_importing);
     pf_w64(pg, 4096, 120, v2_wal_lw);
     pf_w64(pg, 4096, 128, v2_wal_seq);
@@ -5239,6 +5604,10 @@ fn v2_commit_data(tries: u64) -> u64 {
 
 fn v2_reset() -> u64 {
     v2_lvskip = 0;
+    v2sb_clear();
+    if v2xo_mode == V2Xo.Ext {
+        v2xo_mode = V2Xo.Armed;
+    }
     v2_pc_clear();
     v2_abort();
     v2l_reset();
@@ -5285,6 +5654,10 @@ fn v2_reset() -> u64 {
         return rc;
     }
     v2_reset();
+    if v2xo_mode == V2Xo.Armed && v2xo_auto == V2On.On {
+        // v2_config_xown before the create: external from the start
+        v2xo_mode = V2Xo.Ext;
+    }
     v2_flags = flags & 1;
     // flags 2: a bulk import follows; the datadir does not open (5) until
     // the commit that ends it (v2_import_done)
@@ -5681,6 +6054,12 @@ fn v2_free_map() -> u64 {
     v2_wal_lw = pf_r64(sb, 4096, 120);
     v2_wal_seq = pf_r64(sb, 4096, 128);
     v2_wal_id = pf_r64(sb, 4096, 136);
+    if v2sb_load(sb) != 0 {
+        // an NDB datadir opened without its external owner armed
+        v2_reset();
+        v2d_close();
+        return 21;
+    }
     rlp_copy_from(bufaddr(v2_root_c), 32, 0, sb, 4096, 32, 32);
     let rc2 = v2_load(sb);
     if rc2 == 0 {
@@ -6120,6 +6499,10 @@ fn v2_rd_load(g: u64) -> u64 {
     v2_wal_id = wid;
     v2_gen = g;
     v2_blk = pf_r64(sb, 4096, 24);
+    if v2sb_load(sb) != 0 {
+        v2_soft = ss;
+        return 4;
+    }
     rlp_copy_from(bufaddr(v2_root_c), 32, 0, sb, 4096, 32, 32);
     let t1 = v2r_ns();
     let rc = v2_load(sb);

@@ -353,7 +353,7 @@ fn sr3_scan() -> u64 {
 // the worker then holds for as long as it lives: on a large state the
 // node's written memory twice over). on 1 before the fork (the scan), 0
 // after (the same ranges forked again): store/fork_skip.tl fks_fork,
-// madvise(2) MADV_DONTFORK / MADV_DOFORK (store/mpt_mem.tl mm_fork_idle,
+// madvise(2) MADV_DONTFORK / MADV_DOFORK (store/mpt_mem_fork.tl mm_fork_idle,
 // os_madv).
 fn sr3_fork_skip(on: u64) -> u64 {
     sr3_n_skip = fks_fork(on);

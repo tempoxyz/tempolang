@@ -71,6 +71,12 @@ fn v2m_plan() -> Planned {
             if v2f_use == 1 {
                 v2f_note(mpt_sl(e, V2L_AE, 0, PF_AR));
             }
+            if v2xo_can != 1 && v2_xown_is(mpt_sl(e, V2L_AE, 0, 32)) == 1 {
+                // the external owner's storage root: the newest layer's
+                // (never rooted from its slots or pages; TL_V2X_CAN=1 the
+                // canary takes its pages' record instead)
+                v2m_xown(e);
+            }
             a = a + 1;
         }
         let ns = v2l_ns(l);
@@ -113,6 +119,19 @@ fn v2m_plan() -> Planned {
     return 1;
 }
 
+// A merged layer's entry e of the external owner (store/v2.tl
+// v2_config_xown): its storage root given to the batch, or none when the
+// layer leaves no account (a later layer's entry replaces either).
+@span(e, V2L_AE) fn v2m_xown(e: u64) -> u64 {
+    if pf_r64(e, V2L_AE, 216) != 1 {
+        return v2xo_take_back();
+    }
+    if (pf_r8(e, V2L_AE, 72) & 2) == 0 {
+        return v2xo_give(bufaddr(v2_eroot));
+    }
+    return v2xo_give(mpt_sl(e, V2L_AE, 112, 32));
+}
+
 fn v2m_cancel(p: Planned) -> u64 {
     v2_abort();
     v2l_off = 0;
@@ -142,8 +161,21 @@ fn v2m_sync(w: Written) -> Synced {
 }
 
 // The other superblock, naming the new index and the WAL after the merged
-// blocks, durable.
+// blocks, durable. First NDB's checkpoint at the newest merged block
+// (TL_D3_NDB: the seam ndb_ck_merge, store/ndb_ck_none.tl without NDB's
+// store; in the forked child, or in-line), which sets the superblock's
+// NDB fields (store/v2.tl v2_sb_ndb_set): when it fails the flip does
+// not happen, the fields are as before it, and the merge fails (v2m_rc
+// 20). A forked child's fields reach the node only at the adoption of the
+// superblock it flipped (v2m_adopt), so a failed or abandoned child
+// changes none.
 fn v2m_flip(s: Synced) -> Flipped {
+    v2sb_save();
+    if ndb_ck_merge(v2_blk) != 0 {
+        v2sb_back();
+        v2m_rc = 20;
+        return 0;
+    }
     if v2w_canary != 3 {
         v2_wal_lw = v2w_pos;
         v2_wal_seq = v2w_seq;
@@ -677,6 +709,10 @@ fn v2e_adoptions() -> u64 {
 // In the child: the merge, then exit with its code (never returns).
 fn v2m_child(ppid: u64) -> ! {
     v2wd_pdeath(ppid);
+    // the NDB checkpoint of this merge's block, written while its table is
+    // still near it (store/ndb_ck_none.tl's seam; named at the flip,
+    // ndb_ck_merge)
+    ndb_ck_start(v2_blk);
     // the kept (unfinalized) segments are this copy's to undo: the merge
     // roots the finalized state
     v2_seg_clear();
@@ -1898,6 +1934,11 @@ fn v2m_dx_verify() -> u64 {
     v2_gen = g;
     v2_wal_lw = pf_r64(sb, 4096, 120);
     v2_wal_seq = pf_r64(sb, 4096, 128);
+    // NDB's checkpoint the child's superblock names (store/v2.tl)
+    if v2sb_load(sb) != 0 {
+        v2_corrupt(2);
+        return 4;
+    }
     v2_npf = 0;
     // the owner run's counters (store/v2_nrun.tl)
     v2nr_adopt(g, 0);
@@ -2473,7 +2514,15 @@ var v2g_selfcheck: u64;
     }
     let i = 0;
     while i < k && i < V2F_PCAP fuel V2F_PCAP {
-        let rc = v2f_take(block, mpt_sl(buf, n, i * V2F_RE, V2F_RE));
+        let br = mpt_sl(buf, n, i * V2F_RE, V2F_RE);
+        if pf_r64(br, V2F_RE, 0) == 1 {
+            // none exist for the external owner's storage trie
+            if v2xo_refuse(mpt_sl(br, V2F_RE, 24, 32)) == 1 {
+                v2f_np = 0;
+                return 36;
+            }
+        }
+        let rc = v2f_take(block, br);
         if rc == 2 {
             v2f_np = 0;
             return 9;

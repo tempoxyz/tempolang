@@ -58,7 +58,7 @@ T=${TMPDIR:-/tmp}/tl-store-v2k.$$
 mkdir -p "$T/d"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-"$TLC" build0 src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl $S/v2_file.tl $S/v2_wal_file.tl $S/drivers/v2_dst.tl -o "$T/v2k" >/dev/null || { echo "v2_kill build FAILED"; exit 1; }
+"$TLC" build0 src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/ndb_ck_none.tl $S/v2_nrun.tl $S/v2_file.tl $S/v2_wal_file.tl $S/drivers/v2_dst.tl -o "$T/v2k" >/dev/null || { echo "v2_kill build FAILED"; exit 1; }
 fail=0
 acked=0
 made=$("$T/v2k" K $SEED $BLOCKS 2 1 "$T/d/state.v2" 1 1 2>&1)
@@ -298,5 +298,70 @@ for n in 1; do
     done
 done
 echo "v2_kill file nrun runs=$nr"
+# The external storage-root owner on a file (store/v2.tl v2_config_xown;
+# the driver's TL_V2_DST_XOWN=1: account 5's storage root given, its slots
+# never in v2): mode K killed KILLS / 2 times and reopened at the last ack
+# or the one after (recovery restages each record's given root from its
+# header), every root and read the model's; then D, G and H with forked
+# merges and adoptions; the canary (TL_V2X_CAN=1: a forked merge roots the
+# owner from its pages' record) must fail.
+rm -rf "$T/x"; mkdir -p "$T/x"
+acked=0
+TL_V2_DST_XOWN=1 "$T/v2k" K $SEED $BLOCKS 2 1 "$T/x/state.v2" 1 1 > /dev/null 2>&1
+k=1
+while [ $k -le $((KILLS / 2)) ]; do
+    TL_V2_DST_XOWN=1 "$T/v2k" K $SEED $BLOCKS 2 1 "$T/x/state.v2" > "$T/out.x$k" 2>&1 &
+    pid=$!
+    ms=$(( (k * 7919 + SEED * 104729) % 600 + 50 ))
+    sleep "0.$(printf '%03d' $ms)"
+    kill -9 $pid 2>/dev/null
+    wait $pid 2>/dev/null
+    first=$(head -n 1 "$T/out.x$k")
+    case "$first" in
+        "open "*" ok")
+            got=$(echo "$first" | cut -d' ' -f2)
+            if [ "$got" -lt "$acked" ] || [ "$got" -gt $((acked + 1)) ]; then
+                echo "v2_kill FAIL xown kill $k: opened at $got, last ack $acked"; fail=1
+            fi
+            acked=$got ;;
+        "") ;;
+        *) echo "v2_kill FAIL xown kill $k: $first"; fail=1 ;;
+    esac
+    last=$(grep '^ack ' "$T/out.x$k" | tail -n 1 | cut -d' ' -f2)
+    [ -n "$last" ] && acked=$last
+    k=$((k + 1))
+done
+out=$(TL_V2_DST_XOWN=1 "$T/v2k" K $SEED $BLOCKS 2 1 "$T/x/state.v2" 2>&1); rc=$?
+first=$(echo "$out" | head -n 1)
+got=$(echo "$first" | cut -d' ' -f2)
+case "$first" in "open "*" ok") ;; *) echo "v2_kill FAIL xown last open: $first"; fail=1 ;; esac
+if [ "$rc" -ne 0 ] || [ "$(echo "$out" | tail -n 1)" != done ]; then echo "v2_kill FAIL xown last run rc=$rc: $(echo "$out" | tail -n 1)"; fail=1; fi
+if [ "$got" -lt "$acked" ] 2>/dev/null || [ "$got" -gt $((acked + 1)) ] 2>/dev/null; then echo "v2_kill FAIL xown last open at $got, last ack $acked"; fail=1; fi
+echo "v2_kill xown kills=$((KILLS / 2)) last_ack=$acked reopened=$got $(echo "$out" | grep '^v2_dst xown' | cut -d' ' -f3-)"
+xr=0
+s=1
+while [ $s -le $SEEDS ]; do
+    for m in D G H; do
+        rm -f "$T/f.v2" "$T/f.v2.wal"
+        out=$(env TL_V2_DST_XOWN=1 "$T/v2k" $m $s 150 2 $((s % 2)) 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
+        last=$(echo "$out" | tail -n 1)
+        xr=$((xr + 1))
+        case "$last" in
+            *" fail=0") [ $rc -eq 0 ] || { echo "v2_kill FAIL xown $m seed $s rc=$rc: $last"; fail=1; } ;;
+            *) echo "v2_kill FAIL xown $m seed $s rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+        esac
+    done
+    s=$((s + 1))
+done
+echo "v2_kill file xown runs=$xr"
+s=1; caught=0; code=0
+while [ $s -le 12 ] && [ $caught = 0 ]; do
+    rm -f "$T/f.v2" "$T/f.v2.wal"
+    out=$(env TL_V2_DST_XOWN=1 TL_V2X_CAN=1 "$T/v2k" G $s 150 2 1 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
+    last=$(echo "$out" | tail -n 1)
+    case "$last" in *" fail=0") [ $rc -eq 0 ] || { caught=$s; code=$rc; } ;; *) caught=$s; code=$rc ;; esac
+    s=$((s + 1))
+done
+if [ $caught = 0 ]; then echo "v2_kill xown canary NOT caught in 12 seeds"; fail=1; else echo "v2_kill xown canary caught (seed $caught, exit $code)"; fi
 [ $fail -eq 0 ] && echo "v2_kill PASS"
 exit $fail

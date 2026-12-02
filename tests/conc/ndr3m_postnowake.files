@@ -1,0 +1,45 @@
+# Planted bug: ndr_posted wakes nobody on NDR_C_SEQ (reader deadlock).
+# The NDB root relay's ring, spill, seqlock results and dump handoff under the
+# model checker (src-tl/tests/mc_ndr3.tl over real src-tl/store/ndb_r3.tl).
+rt.tl
+lib/os.tl
+world/os.tl
+sys.tl
+store/lines.tl
+lib/layout.tl
+crypto/keccak.tl
+crypto/keccak_f.tl
+crypto/jit_map.tl
+crypto/x86_jit.tl
+crypto/keccak_jit.tl
+x86dec.tl
+crypto/jit_bound.tl
+rlp.tl
+store/mpt.tl
+!store/pages.tl
+store/mpt_mem.tl
+store/mpt_mem_fork.tl
+xe/xe_sys.tl
+!store/r3_sys.tl
+store/fork_skip.tl
+!store/r3.tl
+store/r3x_none.tl
+store/r3_nostore.tl
+store/ndb_dump_none.tl
+!store/ndb_r3.tl
+tests/mc.tl
+tests/mc_ndr3.tl
+# Harness shims (each keeps the file's lines where they were):
+edit store/r3_sys.tl s/(\@halts\("halt primitive: stops the process"\) fn r3s_exit\(code: u64\) -> ! \{\n    )exit\(code\);/$1mch_exit(code); exit(code);/
+edit store/pages.tl s/\bload8\(((?:[^()]++|\((?1)\))*)\)/(load8($1) & 255)/g
+# Ring of 4 records, spin 1, tail update every 2 puts, tiny private spill, inline r3 inside the relay
+edit store/ndb_r3.tl s/const NDR_RN = 65536;/const NDR_RN = 4;/
+edit store/ndb_r3.tl s/const NDR_SPIN = 4096;/const NDR_SPIN = 1;/
+edit store/ndb_r3.tl s/const NDR_TAILN = 1024;/const NDR_TAILN = 2;/
+edit store/ndb_r3.tl s/const NDR_SPN = 16777216;/const NDR_SPN = 64;/
+edit store/ndb_r3.tl s/const NDR_SPB = 1073741824;/const NDR_SPB = 4096;/
+edit store/ndb_r3.tl s/r3_start\(ndr_nw, 0, ndr_flush\)/r3_start(1, 1, ndr_flush)/
+edit store/ndb_r3.tl s/    r3s_reap\(pid, 0\);\n    ndr_w\(NDR_C_GONE, 1\);/    \/\/ mc joins participant 1\n    \/\/ relay sets GONE/
+# Put each ring slot's kind byte in its own 8-byte word so mc_data tracks slots independently (mc tracks 8-byte words)
+edit store/ndb_r3.tl s/NDR_KND \+ \(([ht]) & \(NDR_RN - 1\)\)/NDR_KND + 8 * ($1 & (NDR_RN - 1))/g
+edit store/ndb_r3.tl s/    ndr_wake\(NDR_C_SEQ\);/    \/\/ no wake/

@@ -22,6 +22,7 @@ store/v2_root.tl
 store/v2_delta.tl
 store/v2_wal.tl
 store/v2_merge.tl
+store/ndb_ck_none.tl
 store/v2_nrun.tl
 store/v2_file.tl
 store/v2_wal_file.tl
@@ -33,6 +34,7 @@ store/v3_rt.tl
 xe/xe_sys.tl
 store/r3_sys.tl
 store/r3.tl
+store/r3x_none.tl
 store/v3_r3p.tl
 tests/d3_canary.tl
 node/state_disk3.tl

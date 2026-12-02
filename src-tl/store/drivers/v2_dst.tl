@@ -113,6 +113,21 @@
 //     of another depth kept, exit 116).
 // TL_V2_DST_K8=G (2 to 64; not with root-ahead): slot hashes in groups of
 // G that share their first 8 bytes (vd_hkeys), every mode.
+// TL_V2_DST_XOWN=1 (every mode but p, P, A, Y and E): account VD_XO is
+// v2's external storage-root owner (store/v2.tl v2_config_xown, TL_D3_NDB):
+// its slots are never staged into v2, the model keeps them, roots them
+// with store/mpt_mem.tl (vd_sroot) and gives that root (v2_xown_stage) at
+// the end of every block that changed them; every root, merge, recovery
+// and read must still be the model's (v2 holding no slot of it: each read
+// of one answers zero), and the line "v2_dst xown staged= given=" counts
+// the roots staged and put into its account. TL_V2X_CAN=1 (store/v2.tl's
+// canary: a merge roots the owner from its pages' record) must be caught.
+// TL_V2_DST_XOWN=2 (WAL modes on simdisk): a datadir's first NDB open, the
+// owner armed (v2_xown_arm) but ordinary until block BLOCKS / 2, then a
+// clean close and open, v2_xown_now, a checkpoint (v2_sb_ndb_set,
+// v2_sb_write_now) and from there on external (its slots in v2 frozen,
+// unchecked); at the end an open without it armed must be refused (21)
+// and the reopen must name the checkpoint.
 // The last line: "v2_dst mode=M seed= blocks= roots= reads= crashes=
 // detected= fail=", exit status 0 when fail=0.
 
@@ -175,6 +190,15 @@ var vd_given: u64;              // modes G, I (1: given roots with the model's s
 var vd_gwrong: u64;             // canary 42: a sixth of the given roots wrong
 var vd_gsrbad: u64;             // canary 44: given storage roots wrong
 var vd_srs: [u8; 1728];         // VD_NA records: haddr 32 | storage root 32 | exists u64
+const VD_XO = 5;                // the external owner's account (TL_V2_DST_XOWN=1)
+var vd_xo: u64;                 // TL_V2_DST_XOWN
+var vd_xsw: V2On;               // On: TL_V2_DST_XOWN=2's owner made external (vd_xswitch)
+var vd_xsr: [u8; 32];           // the storage root its checkpoint names
+var vd_xdirty: V2On;            // On: the block changed the external owner's storage
+var vd_xn: u64;                 // its roots staged
+var vd_xz: [u8; 32];            // zeros: v2's answer for each of its slots
+var vd_xokey: [u8; 24] = "TL_V2_DST_XOWN=";
+var vd_xwords: [u8; 40] = "v2_dst xown staged=| given=|";
 var vd_words: [u8; 240] = "v2_dst mode=| seed=| blocks=| roots=| reads=| crashes=| detected=| tries=| pages=| hashed=| fail=|v2_root rounds=| jobs=| lost=| forks=|";
 
 fn vd_word(k: u64) -> u64 {
@@ -320,6 +344,127 @@ fn vd_ok(c: u64, tag: u64) -> u64 {
 }
 
 // The committed copy of slot s of owner a.
+// Slot s of account a as v2 holds it: the model's, or zero for the
+// external owner (TL_V2_DST_XOWN: its slots are never in v2).
+// 1 while the external owner's slots are staged nowhere (TL_V2_DST_XOWN).
+fn vd_xact() -> u64 {
+    if vd_xo == 1 || (vd_xo == 2 && vd_xsw == V2On.On) {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when account a's slots in v2 are not checked: TL_V2_DST_XOWN=2's
+// owner once external (v2 keeps its slots as they were at the switch).
+fn vd_xskip(a: u64) -> u64 {
+    if vd_xo == 2 && vd_xsw == V2On.On && a == VD_XO {
+        return 1;
+    }
+    return 0;
+}
+
+@span(return, 32) @pre(a < VD_NA && s < VD_NS) fn vd_vslot(a: u64, s: u64) -> u64 {
+    if vd_xo == 1 && a == VD_XO {
+        return bufaddr(vd_xz);
+    }
+    return vd_slot(a, s);
+}
+
+// TL_V2_DST_XOWN from the environment; on, VD_XO is v2's external owner
+// (before the datadir opens: the addresses are set).
+fn vd_xo_config() -> u64 {
+    vd_xo = v2nr_envk(bufaddr(vd_xokey), 15, 0, 0, 2);
+    let h = bufaddr(vd_tmp) + 7200;
+    st_keccak256(vd_ad(VD_XO), 20, h);
+    if vd_xo == 1 {
+        v2_config_xown(h);
+    } else if vd_xo == 2 {
+        v2_xown_arm(h);
+    }
+    return 0;
+}
+
+// TL_V2_DST_XOWN=2 at block BLOCKS / 2: the first NDB open of the datadir
+// (every layer merged by a clean close; the owner ordinary at the open),
+// then the owner external and a checkpoint durable at once.
+fn vd_xswitch() -> u64 {
+    vd_reader_reap(1, 1);
+    vd_ok(v2w_close() == 0, 131);
+    vd_ok(v2w_open(bufaddr(vd_path)) == 0, 132);
+    vd_ok(v2_xown_on() == 0 && v2l_count() == 0, 133);
+    vd_ok(v2_xown_now() == 0, 134);
+    vd_sroot(VD_XO, bufaddr(vd_xsr));
+    vd_ok(v2_sb_ndb_set(1, v2_block(), bufaddr(vd_xsr), 7, 4096) == 0, 135);
+    vd_ok(v2_sb_write_now() == 0, 136);
+    vd_xsw = V2On.On;
+    return 0;
+}
+
+// TL_V2_DST_XOWN=2 at the end, closed: an open without the owner armed
+// refused (21), then armed again.
+fn vd_xrefuse() -> u64 {
+    if vd_xo != 2 || vd_xsw != V2On.On {
+        return 0;
+    }
+    v2_xown_arm(bufaddr(vd_xz));
+    vd_ok(v2w_open(bufaddr(vd_path)) == 21, 137);
+    let h = bufaddr(vd_tmp) + 7200;
+    st_keccak256(vd_ad(VD_XO), 20, h);
+    vd_ok(v2_xown_arm(h) == 0, 138);
+    return 0;
+}
+
+// After the last open: the checkpoint the switch made, carried by every
+// superblock since.
+fn vd_xcheck() -> u64 {
+    if vd_xo != 2 || vd_xsw != V2On.On {
+        return 0;
+    }
+    let r = bufaddr(vd_tmp) + 7240;
+    vd_ok(v2_xown_on() == 1 && v2_sb_ndb(2) == 1 && v2_sb_ndb(0) == 1 && v2_sb_ndb(3) == 7 && v2_sb_ndb(4) == 4096, 139);
+    vd_ok(v2_sb_ndb_root(r) == 1 && vd_eq(r, bufaddr(vd_xsr), 32) == 1, 140);
+    return 0;
+}
+
+// The block's end: the external owner's storage root (the model's, from
+// scratch) given to v2 when the block changed its storage and it exists.
+fn vd_xstage() -> u64 {
+    if vd_xact() == 0 || vd_xdirty != V2On.On || vd_exists(VD_XO) == 0 {
+        return 0;
+    }
+    let r = bufaddr(vd_tmp) + 7200;
+    vd_sroot(VD_XO, r);
+    vd_ok(v2_xown_stage(vd_ad(VD_XO), vd_ha(VD_XO), r) == 0, 130);
+    vd_xn = wadd(vd_xn, 1);
+    return 0;
+}
+
+fn vd_xstats() -> u64 {
+    if vd_xo == 0 {
+        return 0;
+    }
+    let w = 0;
+    let i = 0;
+    while i < 2 fuel 2 {
+        while w < 40 && vd_xwords[w] != '|' fuel 40 {
+            put(vd_xwords[w]);
+            w = w + 1;
+        }
+        if w < 40 {
+            w = w + 1;
+        }
+        if i == 0 {
+            put_num(vd_xn);
+        } else {
+            put_num(v2xo_stat(0));
+        }
+        i = i + 1;
+    }
+    put(10);
+    flush();
+    return 0;
+}
+
 @span(return, 32) @pre(a < VD_NA && s < VD_NS) fn vd_cslot(a: u64, s: u64) -> u64 {
     return bufaddr(vd_cs) + (a * VD_NS + s) * 32;
 }
@@ -435,6 +580,11 @@ fn vd_ok(c: u64, tag: u64) -> u64 {
             store8(v + 31, 1);
         }
     }
+    if vd_xact() == 1 && a == VD_XO {
+        // the external owner's: the model's alone (vd_xstage gives the root)
+        vd_xdirty = V2On.On;
+        return 0;
+    }
     vd_ok(v2_put_slot_hh(vd_ad(a), vd_ha(a), vd_rw(s), vd_hr(s), v) == 0, 2);
     return 0;
 }
@@ -449,15 +599,21 @@ fn vd_ok(c: u64, tag: u64) -> u64 {
         s = s + 1;
     }
     vd_ok(v2_del_account(vd_ad(a)) == 0, 3);
+    if a == VD_XO {
+        vd_xdirty = V2On.On;
+    }
     return 0;
 }
 
 fn vd_block() -> u64 {
-    return vd_block1();
+    let rc0 = vd_block1();
+    vd_xstage();
+    return rc0;
 }
 
 fn vd_block1() -> u64 {
     vd_untouch();
+    vd_xdirty = V2On.Off;
     let ops = 1 + vd_below(40) % 40;
     let k = 0;
     while k < ops fuel 1000 {
@@ -571,11 +727,11 @@ fn vd_check_reads() -> u64 {
         }
         let s = 0;
         let live = 0;
-        while s < VD_NS fuel VD_NS {
+        while s < VD_NS && vd_xskip(a) == 0 fuel VD_NS {
             let v = bufaddr(vd_tmp) + 2400;
             let g = v2_slot_hh(vd_ha(a), vd_hr(s), v);
             vd_reads = wadd(vd_reads, 1);
-            let mv = vd_slot(a, s);
+            let mv = vd_vslot(a, s);
             if load64(m) == 0 {
                 vd_ok(g == 0, 17);
             } else {
@@ -586,7 +742,7 @@ fn vd_check_reads() -> u64 {
             }
             s = s + 1;
         }
-        if (v2_flags & 1) == 1 && load64(m) == 1 {
+        if (v2_flags & 1) == 1 && load64(m) == 1 && vd_xskip(a) == 0 {
             let t = v2_slots_iter(vd_ad(a));
             let n = 0;
             let kk = bufaddr(vd_tmp) + 2500;
@@ -596,7 +752,7 @@ fn vd_check_reads() -> u64 {
                 let idx = load8(kk + 30) * 256 + load8(kk + 31);
                 vd_ok(vd_z(kk, 30) == 1 && idx < VD_NS, 19);
                 if idx < VD_NS {
-                    vd_ok(vd_eq(vv, vd_slot(a, idx), 32), 20);
+                    vd_ok(vd_eq(vv, vd_vslot(a, idx), 32), 20);
                 }
                 n = n + 1;
             }
@@ -1144,7 +1300,8 @@ fn vd_flat(blk: u64) -> u64 {
     while a2 < VD_NA fuel VD_NA {
         let t = v2_trie_find(vd_ha(a2));
         let d = 0;
-        if t != V2_NONE {
+        if t != V2_NONE && (vd_xact() == 0 || a2 != VD_XO) {
+            // (none for the external owner's trie: r3 never holds it)
             d = v2_tr_d(v2_trp(t));
         }
         if d >= 1 && d <= 15 {
@@ -1235,8 +1392,8 @@ fn vd_digest_model() -> u64 {
             h = vd_mix32(h, m + 48);
             h = vd_mix32(h, m + 80);
             let s = 0;
-            while s < VD_NS fuel VD_NS {
-                h = vd_mix32(h, vd_slot(a, s));
+            while s < VD_NS && vd_xskip(a) == 0 fuel VD_NS {
+                h = vd_mix32(h, vd_vslot(a, s));
                 s = s + 1;
             }
         }
@@ -1260,7 +1417,7 @@ fn vd_digest_store() -> u64 {
             h = vd_mix32(h, dst + 40);
             h = vd_mix32(h, dst + 104);
             let s = 0;
-            while s < VD_NS fuel VD_NS {
+            while s < VD_NS && vd_xskip(a) == 0 fuel VD_NS {
                 v2_slot_hh(vd_ha(a), vd_hr(s), v);
                 h = vd_mix32(h, v);
                 vd_reads = wadd(vd_reads, 1);
@@ -1642,7 +1799,7 @@ fn vd_kstage_all() -> u64 {
         if load64(m) == 1 {
             vd_ok(v2_put_account(addr, load64(m + 8), m + 16, m + 48, m + 80) == 0, 61);
             let s = 0;
-            while s < VD_NS fuel VD_NS {
+            while s < VD_NS && (vd_xact() == 0 || a != VD_XO) fuel VD_NS {
                 let v = vd_slot(a, s);
                 if vd_z(v, 32) == 0 {
                     vd_ok(v2_put_slot_hh(addr, vd_ha(a), vd_rw(s), vd_hr(s), v) == 0, 62);
@@ -1652,6 +1809,9 @@ fn vd_kstage_all() -> u64 {
         }
         a = a + 1;
     }
+    // the external owner, wiped and put again above: its root given
+    vd_xdirty = V2On.On;
+    vd_xstage();
     let c = 0;
     while c < vd_ncode fuel 64 {
         let e = vd_code(c);
@@ -2154,12 +2314,12 @@ fn vd_check_reads_top() -> u64 {
             vd_ok(vd_eq(dst + 8, m + 16, 32), 78);
         }
         let s = 0;
-        while s < VD_NS fuel VD_NS {
+        while s < VD_NS && vd_xskip(a) == 0 fuel VD_NS {
             let v = bufaddr(vd_tmp) + 2400;
             v2_slot_hh(vd_ha(a), vd_hr(s), v);
             vd_reads = wadd(vd_reads, 1);
             if load64(m) == 1 {
-                vd_ok(vd_eq(v, vd_slot(a, s), 32), 79);
+                vd_ok(vd_eq(v, vd_vslot(a, s), 32), 79);
             }
             s = s + 1;
         }
@@ -2276,6 +2436,7 @@ fn vd_kill(seed: u64, blocks: u64, pre: u64) -> u64 {
     // v2m_dx_verify; a mismatch was read whole instead)
     vd_ok(v2m_stat(22) == 0, 122);
     vd_mstats();
+    vd_xstats();
     put('d');
     put('o');
     put('n');
@@ -4152,6 +4313,7 @@ fn main() -> u64 {
         }
         vd_hkeys(1);
         v2r_config(1, 0);
+        vd_xo_config();
         return vd_kill(seed, blocks, pre);
     }
     let kmode = 0;
@@ -4235,6 +4397,7 @@ fn main() -> u64 {
     if mode == 'c' || mode == 'x' {
         v2_config_failstop(0);
     }
+    vd_xo_config();
     vd_ok(vd_create(pre) == 0, 30);
     i = 0;
     while i < VD_NA fuel VD_NA {
@@ -4364,6 +4527,9 @@ fn main() -> u64 {
                 vd_oracle();
             }
             vd_save();
+            if vd_xo == 2 && vd_xsw == V2On.Off && vd_wal == 1 && b == blocks / 2 {
+                vd_xswitch();
+            }
             if vd_wal == 1 && vd_file == 1 {
                 vd_dig_put(b);
                 vd_reader_reap(0, 0);
@@ -4418,12 +4584,14 @@ fn main() -> u64 {
     } else {
         v2_close();
     }
+    vd_xrefuse();
     let orc3 = vd_open();
     if mode == 'x' && (orc3 != 0 || v2_bad != 0) {
         vd_detected = wadd(vd_detected, 1);
     } else {
         vd_ok(orc3 == 0, 40);
         vd_check_reads();
+        vd_xcheck();
     }
     if rw > 1 {
         vd_word(11);
@@ -4439,6 +4607,7 @@ fn main() -> u64 {
     // every delta adoption matched its superblock whole (store/v2_merge.tl
     // v2m_dx_verify; a mismatch was read whole instead)
     vd_ok(v2m_stat(22) == 0, 122);
+    vd_xstats();
     vd_word(0);
     put(vd_mode);
     vd_word(1);

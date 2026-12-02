@@ -20,6 +20,8 @@ node/state_disk3_xe.tl:d3_fv_post
 node/state_disk3_xe.tl:d3_fv_stop
 node/voter.tl:vs_wake
 node/voter.tl:vs_worker
+store/ndb_r3.tl:ndr_waitw
+store/ndb_r3.tl:ndr_wake
 store/r3.tl:r3_apply_move
 store/r3.tl:r3_close_end
 store/r3.tl:r3_close_p1

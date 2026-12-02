@@ -853,6 +853,92 @@ nrun_runs() {
     else bad "nrun 1: killed at $ms ms, reopen exit $rk root $g: $(head -c 200 "$W/k.out" | tr '\n' ' ')"; fi
   done
 }
+# The Nonce precompile's storage in its own database (TL_D3_NDB=1,
+# node/state_disk3_ndb.tl; docs/engine/ndb.md): over the store whose
+# precompile holds the ring (hp.v2, as nrun_runs makes it), the nonce
+# workload under r3 and the stager (seeds 1 and 3, seed 2 with destroys of
+# the precompile), merging every block and every 32 blocks, every merge
+# re-rooted from its leaves (TL_V2_RECHECK=1) and checkpointing NDB
+# (TL_NDB_CK=1): every G/E/R/C line as full mode's, the first open copying
+# the owner out of v2 and every later one loading NDB's checkpoint and WAL;
+# then killed at 300 and 900 ms and reopened at a commit; the canary
+# TL_NDB_CAN=1 (a checkpoint that names its block plus one) refused at the
+# reopen ("ndb refused at open"); and an NDB datadir opened with
+# TL_D3_NDB=0 refused.
+# NDB_ONLY=1: only these.
+ndb_runs() {
+  cp "$W/d1.bin" "$W/d3.bin"
+  python3 -I tests/node/state_disk3/nonce_dump.py "$W/d3.bin" 400 3
+  TL_V2_PREIMAGES=1 TL_V2_BUCKET=16 "$W/dt2" import "$W/hp.v2" "$W/d3.bin" < "$W/g.lines" > /dev/null
+  X="TL_D3_NDB=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_V2_RECHECK=1 TL_NDB_CK=1 TL_V3_RT_MIB=1"
+  for sm in "1 1" "3 1" "2 2"; do
+    read -r s m <<< "$sm"
+    "$W/sf" "$NS" "$s" 0 16 "$W/d3.bin" 1 "$m" 400 < "$W/g.lines" > "$W/f.out" || bad "ndb seed $s: full run exit $?"
+    for K in 1 32; do
+      cp --sparse=always "$W/hp.v2" "$W/n.v2"; rm -f "$W/n.v2.wal" "$W/n.v2.ndbw" "$W/n.v2.ndbc0" "$W/n.v2.ndbc1"
+      rh=0
+      # shellcheck disable=SC2086
+      env $X TL_D3_MERGE_K=$K "$W/s3" "$NS" "$s" 0 16 "$W/n.v2" 1 "$m" 400 < "$W/g.lines" > "$W/n.out" 2>&1 || rh=$?
+      t="ndb seed $s mode $m merge every $K"
+      if [ "$rh" = 0 ]; then cmp_runs "$t" "$W/f.out" "$W/n.out"; else bad "$t: exit $rh: $(grep -m1 'state_disk3' "$W/n.out")"; fi
+      if grep -q '^state_disk3: ndb on' "$W/n.out"; then ok "$t: NDB on"; else bad "$t: no ndb line"; fi
+      # the same datadir again: the open loads the checkpoint and the WAL
+      rh=0
+      # shellcheck disable=SC2086
+      env $X TL_D3_MERGE_K=$K "$W/s3" "$STEPS" 99 0 16 "$W/n.v2" 1 < "$W/g.lines" > "$W/n2.out" 2>&1 || rh=$?
+      if [ "$rh" = 0 ]; then ok "$t: reopened from NDB's checkpoint and WAL"; else bad "$t: reopen exit $rh: $(grep -m1 'state_disk3' "$W/n2.out")"; fi
+    done
+  done
+  "$W/sf" "$STEPS" 2 0 16 "$W/d3.bin" 1 < "$W/g.lines" > "$W/f.out" || :
+  for ms in 300 900; do
+    cp --sparse=always "$W/hp.v2" "$W/n.v2"; rm -f "$W/n.v2.wal" "$W/n.v2.ndbw" "$W/n.v2.ndbc0" "$W/n.v2.ndbc1"
+    # shellcheck disable=SC2086
+    env $X TL_D3_MERGE_K=1 "$W/s3" "$STEPS" 2 0 16 "$W/n.v2" 1 < "$W/g.lines" > /dev/null 2>&1 & kp=$!
+    sleep "0.$(printf '%03d' "$ms")"; kill -9 "$kp" 2>/dev/null || :; wait "$kp" 2>/dev/null || :
+    rk=0
+    # shellcheck disable=SC2086
+    env $X TL_D3_MERGE_K=1 "$W/s3" "$STEPS" 99 0 16 "$W/n.v2" 1 < "$W/g.lines" > "$W/k.out" 2>&1 || rk=$?
+    g=$(sed -n 's/^G //p' "$W/k.out")
+    if [ "$rk" = 0 ] && [ -n "$g" ] && { [ "$g" = "$(sed -n 's/^G //p' "$W/f.out")" ] || grep -q "^C [0-9]* $g\$" "$W/f.out" || grep -q "^R [Zz] [0-9]* $g " "$W/f.out"; }; then
+      ok "ndb: killed at $ms ms, reopened at a commit and passes"
+    else bad "ndb: killed at $ms ms, reopen exit $rk root $g: $(head -c 200 "$W/k.out" | tr '\n' ' ')"; fi
+  done
+  # the default cadence (TL_NDB_CK=8): merges every block, then a reopen
+  # whose load names a checkpoint generation of at least 8
+  cp --sparse=always "$W/hp.v2" "$W/n.v2"; rm -f "$W/n.v2.wal" "$W/n.v2.ndbw" "$W/n.v2.ndbc0" "$W/n.v2.ndbc1"
+  Y="TL_D3_NDB=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_V3_RT_MIB=1"
+  # shellcheck disable=SC2086
+  env $Y TL_D3_MERGE_K=1 "$W/s3" "$NS" 1 0 16 "$W/n.v2" 1 1 400 < "$W/g.lines" > "$W/n.out" 2>&1 || bad "ndb cadence run: exit $?"
+  # shellcheck disable=SC2086
+  env $Y TL_D3_MERGE_K=1 "$W/s3" "$STEPS" 99 0 16 "$W/n.v2" 1 < "$W/g.lines" > "$W/n2.out" 2>&1 || bad "ndb cadence reopen: exit $?"
+  cg=$(sed -n 's/^state_disk3: ndb loaded checkpoint \([0-9]*\) .*/\1/p' "$W/n2.out" | head -1)
+  if [ "${cg:-0}" -ge 8 ]; then ok "ndb: checkpoints at the default cadence (generation $cg at the reopen)"
+  else bad "ndb: no checkpoint at the default cadence (generation ${cg:-none} at the reopen)"; fi
+  # the canary: a checkpoint one block off must be refused at the reopen
+  cp --sparse=always "$W/hp.v2" "$W/n.v2"; rm -f "$W/n.v2.wal" "$W/n.v2.ndbw" "$W/n.v2.ndbc0" "$W/n.v2.ndbc1"
+  # shellcheck disable=SC2086
+  env $X TL_D3_MERGE_K=1 TL_NDB_CAN=1 "$W/s3" "$STEPS" 2 0 16 "$W/n.v2" 1 < "$W/g.lines" > /dev/null 2>&1 || :
+  rk=0
+  # shellcheck disable=SC2086
+  env $X TL_D3_MERGE_K=1 "$W/s3" "$STEPS" 99 0 16 "$W/n.v2" 1 < "$W/g.lines" > "$W/k.out" 2>&1 || rk=$?
+  if [ "$rk" != 0 ] && grep -q 'ndb refused at open' "$W/k.out"; then ok "ndb canary 1 (a checkpoint one block off) refused at the reopen (exit $rk)"
+  else bad "ndb canary 1 not caught: exit $rk: $(grep -m1 'state_disk3' "$W/k.out")"; fi
+  # an NDB datadir opened without NDB: refused
+  cp --sparse=always "$W/hp.v2" "$W/n.v2"; rm -f "$W/n.v2.wal" "$W/n.v2.ndbw" "$W/n.v2.ndbc0" "$W/n.v2.ndbc1"
+  # shellcheck disable=SC2086
+  env $X TL_D3_MERGE_K=1 "$W/s3" "$STEPS" 2 0 16 "$W/n.v2" 1 < "$W/g.lines" > /dev/null 2>&1 || :
+  rk=0
+  TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 "$W/s3" "$STEPS" 99 0 16 "$W/n.v2" 1 < "$W/g.lines" > "$W/k.out" 2>&1 || rk=$?
+  if [ "$rk" != 0 ]; then ok "ndb: an NDB datadir opened with TL_D3_NDB=0 is refused (exit $rk)"
+  else bad "ndb: an NDB datadir opened with TL_D3_NDB=0"; fi
+}
+if [ -n "${NDB_ONLY:-}" ]; then
+  NS=$((STEPS * 10))
+  ndb_runs
+  echo "state_disk3: $PASS passed, $FAIL failed"
+  [ "$FAIL" = 0 ]
+  exit
+fi
 if [ -n "${NRUN_ONLY:-}" ]; then
   NS=$((STEPS * 10))
   nrun_runs
@@ -1611,6 +1697,8 @@ for sm in "3 1" "2 2"; do
 done
 # the owner run (TL_V2_NRUN): see nrun_runs
 nrun_runs
+# the Nonce precompile's own database (TL_D3_NDB): see ndb_runs
+ndb_runs
 # counters and ring offsets driven past their wrap with small sizes
 # (tests/node/state_disk3/wrap.sh: the nonce tables over a pre-T11 ring,
 # r3's kept records ring, the forked reader's code area, the stager's

@@ -20,5 +20,6 @@ store/state_r3_none.tl
 xe/xe_sys.tl
 store/r3_sys.tl
 store/r3.tl
+store/r3x_none.tl
 xe/xe_r3p_mem.tl
 tests/xe_r3p.tl
