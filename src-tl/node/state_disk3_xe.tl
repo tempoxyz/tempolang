@@ -2488,12 +2488,27 @@ var d3e_n_p2rel: u64;              // ranges released
 var d3e_m_p2no: [u8; 64] = "state_disk3: TL_XE_D3P2=1 refused, phase 1 kept: ";
 var d3e_m_p2wf: [u8; 48] = "xe's write front is not linked";
 var d3e_m_p2xs: [u8; 48] = "xe's state regions are not open";
+var d3e_m_p2sx: [u8; 48] = "the stager is off (TL_D3_STX=1, TL_D3_R3=1)";
+var d3e_k_p2sx: [u8; 16] = "TL_D3_STX=";
+var d3e_k_p2r3: [u8; 16] = "TL_D3_R3=";
 
 @total fn d3_xe_p2_on() -> u64 {
     if d3e_p2 == D3P2.On {
         return 1;
     }
     return 0;
+}
+
+// ovl_has under phase 2: 1 when d32 is a block the seam holds (registered
+// by d3_xe_p2_seal, pending) or its committed head. disk3's own sealed
+// slots (d3_find) hold none of phase 2's blocks, so without this every
+// sealed block read as absent and the voter re-executed it from the tip
+// (ImpErr.StateRoot, propose code 27).
+@span(d32, 32) fn d3_xe_p2_has(d32: u64) -> u64 {
+    if d3e_find(d32) == D3E_NONE {
+        return 0;
+    }
+    return 1;
 }
 
 // L, before the store opens (node/state_disk3.tl sb_store_load): phase 2
@@ -2503,6 +2518,11 @@ fn d3_xe_p2_start() -> u64 {
         return 0;
     }
     xn_p2_set(1);
+    // a phase-2 block commits through the stager (d3_commit: the leader's
+    // role), whose ring r3 roots: without both its first commit would halt
+    if d3s_env(bufaddr(d3e_k_p2sx), 10, d3_env_read(), 0) != 1 || d3s_env(bufaddr(d3e_k_p2r3), 9, d3_env_read(), 1) != 1 {
+        return d3e_p2_refuse(bufaddr(d3e_m_p2sx));
+    }
     if xn_wfront_on() != 1 {
         return d3e_p2_refuse(bufaddr(d3e_m_p2wf));
     }
