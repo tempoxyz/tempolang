@@ -136,7 +136,7 @@ fn w_init() -> u64 {
     return w_lt(b, a);
 }
 
-@trusted("passes its two 32-byte word cells") fn w_slt(a: u64, b: u64) -> u64 {
+@span(a, 32, b, 32) fn w_slt(a: u64, b: u64) -> u64 {
     return w_slt_s(a, b);
 }
 
@@ -149,7 +149,7 @@ fn w_init() -> u64 {
     return w_lt_s(a, b);
 }
 
-@total fn w_sgt(a: u64, b: u64) -> u64 {
+@total @span(a, 32, b, 32) fn w_sgt(a: u64, b: u64) -> u64 {
     return w_slt(b, a);
 }
 
@@ -238,22 +238,22 @@ fn w_neg(d: u64, a: u64) -> u64 {
     return w_store4(d, r0, r1, r2, r3);
 }
 
-@trusted("raw limb access: its word arguments are 32-byte cells") fn w_and(d: u64, a: u64, b: u64) -> u64 {
+@span(d, 32, a, 32, b, 32) fn w_and(d: u64, a: u64, b: u64) -> u64 {
     return w_store4(d, load64(a) & load64(b), load64(a + 8) & load64(b + 8),
         load64(a + 16) & load64(b + 16), load64(a + 24) & load64(b + 24));
 }
 
-@trusted("raw limb access: its word arguments are 32-byte cells") fn w_or(d: u64, a: u64, b: u64) -> u64 {
+@span(d, 32, a, 32, b, 32) fn w_or(d: u64, a: u64, b: u64) -> u64 {
     return w_store4(d, load64(a) | load64(b), load64(a + 8) | load64(b + 8),
         load64(a + 16) | load64(b + 16), load64(a + 24) | load64(b + 24));
 }
 
-@trusted("raw limb access: its word arguments are 32-byte cells") fn w_xor(d: u64, a: u64, b: u64) -> u64 {
+@span(d, 32, a, 32, b, 32) fn w_xor(d: u64, a: u64, b: u64) -> u64 {
     return w_store4(d, load64(a) ^ load64(b), load64(a + 8) ^ load64(b + 8),
         load64(a + 16) ^ load64(b + 16), load64(a + 24) ^ load64(b + 24));
 }
 
-@trusted("raw limb access: its word arguments are 32-byte cells") fn w_not(d: u64, a: u64) -> u64 {
+@span(d, 32, a, 32) fn w_not(d: u64, a: u64) -> u64 {
     return w_store4(d, load64(a) ^ W_ONES, load64(a + 8) ^ W_ONES,
         load64(a + 16) ^ W_ONES, load64(a + 24) ^ W_ONES);
 }
@@ -275,8 +275,8 @@ fn w_neg(d: u64, a: u64) -> u64 {
 
 // The product a * b into the scratch P: all 8 limbs when full is 1, else
 // only the low 4 (mod 2^256). Returns P's address.
-@trusted("passes w_scr (128 cells) and the caller's two WORDs (32 bytes each)") fn w_mulp(a: u64, b: u64, full: u64) -> u64 {
-    w_mulp_s(w_scr, a, b, full);
+@span(a, 32, b, 32) fn w_mulp(a: u64, b: u64, full: u64) -> u64 {
+    w_mulp_s(w_s(), a, b, full);
     return w_scr + W_P;
 }
 
