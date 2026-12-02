@@ -1170,6 +1170,17 @@ fn sf_mul64(a: u64, b: u64) -> u64 {
     return tok_val[t];
 }
 
+// The number or const at token t, else 0 (a local never shadows a const).
+@total fn sf_kv(t: u64) -> u64 {
+    if sf_tk(t) == TK_NUM {
+        return sf_tv(t);
+    }
+    if sf_tk(t) == TK_IDENT && cn_def[sf_ts(t)] {
+        return cn_val[sf_ts(t)];
+    }
+    return 0;
+}
+
 // b + k for an if-join span, checked against SF_IJ.
 @total fn sf_ijend(b: u64, k: u64) -> u64 {
     if b > SF_IJ || k > SF_IJ - b {
@@ -5846,14 +5857,7 @@ fn sf_bc_shape(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
     if sf_tk(cs) != TK_IDENT || !sf_isp(cs + 1, P_MINUS) || sf_tk(cs + 2) != TK_IDENT || !sf_isp(cs + 3, P_GE) {
         return 0;
     }
-    let k = 0;
-    if sf_tk(cs + 4) == TK_NUM {
-        k = sf_tv(cs + 4);
-    } else if sf_tk(cs + 4) == TK_IDENT && cn_def[sf_ts(cs + 4)] {
-        k = cn_val[sf_ts(cs + 4)];
-    } else {
-        return 0;
-    }
+    let k = sf_kv(cs + 4);
     let n = sf_ts(cs);
     let p = sf_ts(cs + 2);
     if k == 0 || n == p || sf_loc[n] != 1 || sf_loc[p] != 1 {
@@ -5904,8 +5908,9 @@ fn sf_bc_shape(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
     return best;
 }
 
-// After "let v = n - p;" (tokens s..e, e the ";"): v == n - p while
-// neither n nor p is assigned (the "-" traps on a borrow, so it is exact).
+// After "let v = n - p;" (tokens s..e, e the ";"): v == n - p and p == n - v
+// while neither n nor p (v) is assigned (the "-" traps on a borrow, so it is
+// exact).
 @total fn sf_bc_let(v: u64, s: u64, e: u64) -> u64 {
     if s >= MAX_TOK - 4 || e != s + 3 {
         return 0;
@@ -5918,6 +5923,7 @@ fn sf_bc_shape(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
     if v >= SYM_CAP || n == p || v == n || v == p || sf_loc[n] != 1 || sf_loc[p] != 1 || sf_loc[v] != 1 {
         return 0;
     }
+    sf_bc_add(v, n, SF_BC_EQ, p);
     return sf_bc_add(p, n, SF_BC_EQ, v);
 }
 
@@ -5939,16 +5945,9 @@ var sf_dvq: u64;
     if sf_tk(s) != TK_IDENT || !sf_isp(s + 1, P_SLASH) {
         return 0;
     }
-    let k = 0;
-    if sf_tk(s + 2) == TK_NUM {
-        k = sf_tv(s + 2);
-    } else if sf_tk(s + 2) == TK_IDENT && sf_loc[sf_ts(s + 2)] == 0 && cn_def[sf_ts(s + 2)] {
-        k = cn_val[sf_ts(s + 2)];
-    } else {
-        return 0;
-    }
+    let k = rg_cval(s + 2);
     let x = sf_ts(s);
-    if k == 0 || k > RG_SMAX || q >= SYM_CAP || q == x || sf_loc[x] != 1 || sf_loc[q] != 1 {
+    if k == 0 || q >= SYM_CAP || q == x || sf_loc[x] != 1 || sf_loc[q] != 1 {
         return 0;
     }
     return sf_bc_add(q, x, SF_DV, k);
@@ -6020,6 +6019,28 @@ var sf_dvq: u64;
     return best;
 }
 
+// Whether k * q <= s * m is known: q == x / K (sf_dv_let) with x == m or
+// x <= m known and k <= s * K. Unsigned division rounds down, so
+// k * q <= s * K * (x / K) <= s * x <= s * m (region.tl rg_quot_span).
+@total fn sf_dv_le(q: u64, k: u64, s: u64, m: u64) -> u64 {
+    if q >= SYM_CAP || k > RG_SMAX * RG_SMAX || s > RG_SMAX {
+        return 0;
+    }
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        let y = sf_rlb[i];
+        if sf_rla[i] == q && y >= SF_DV && y < SF_DV + SYM_CAP && sf_rlva[i] == sf_ver[q] {
+            let x = y - SF_DV;
+            let kq = sf_rls[i];
+            if sf_rlvb[i] == sf_ver[x] && kq <= RG_SMAX && k <= s * kq && (x == m || sf_rel(x, m)) {
+                return 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // After "let x = y;" (tokens s..e, e the ";"; y a local): x == y, as
 // x <= y and y <= x, while neither is assigned.
 @total fn sf_cp_let(x: u64, s: u64, e: u64) -> u64 {
@@ -6067,13 +6088,7 @@ var sf_dvq: u64;
     if sf_tk(t) != TK_IDENT || sf_tv(t) != x || !sf_isp(t + 1, P_EQ) || sf_tk(t + 2) != TK_IDENT || sf_tv(t + 2) != x || !sf_isp(t + 3, P_MINUS) || !sf_isp(t + 5, P_SEMI) {
         return 0;
     }
-    if sf_tk(t + 4) == TK_NUM {
-        return sf_tv(t + 4);
-    }
-    if sf_tk(t + 4) == TK_IDENT && sf_loc[sf_ts(t + 4)] == 0 && cn_def[sf_ts(t + 4)] {
-        return cn_val[sf_ts(t + 4)];
-    }
-    return 0;
+    return sf_kv(t + 4);
 }
 
 // ---- down cursors ----
@@ -9149,12 +9164,7 @@ fn sf_gain_ok(x: u64, bs: u64, be: u64) -> u64 {
             if !(sf_isp(t - 1, P_SEMI) || sf_isp(t - 1, P_LB) || sf_isp(t - 1, P_RB)) || !sf_isp(t + 1, P_EQ) || sf_tk(t + 2) != TK_IDENT || sf_tv(t + 2) != x || !sf_isp(t + 3, P_PLUS) || !sf_isp(t + 5, P_SEMI) {
                 return 0;
             }
-            let kv = 0;
-            if sf_tk(t + 4) == TK_NUM {
-                kv = sf_tv(t + 4);
-            } else if sf_tk(t + 4) == TK_IDENT && cn_def[sf_ts(t + 4)] {
-                kv = cn_val[sf_ts(t + 4)];
-            }
+            let kv = sf_kv(t + 4);
             if kv == 0 || kv > T0_U64_MAX - sum {
                 return 0;
             }
@@ -9252,12 +9262,7 @@ fn sf_inc_ok(x: u64, bs: u64, be: u64, dn: u64) -> u64 {
                 }
                 cnt = cnt + 1;
                 if d == 1 && (sf_isp(t - 1, P_SEMI) || sf_isp(t - 1, P_LB) || sf_isp(t - 1, P_RB)) && sf_tk(t + 2) == TK_IDENT && sf_tv(t + 2) == x && sf_isp(t + 3, step) && sf_isp(t + 5, P_SEMI) {
-                    let kv = 0;
-                    if sf_tk(t + 4) == TK_NUM {
-                        kv = sf_tv(t + 4);
-                    } else if sf_tk(t + 4) == TK_IDENT && cn_def[sf_ts(t + 4)] {
-                        kv = cn_val[sf_ts(t + 4)];
-                    }
+                    let kv = sf_kv(t + 4);
                     // A continue before the step could skip it.
                     if kv >= 1 && sf_has_kw(bs, t, S_CONTINUE) == 0 {
                         ok = kv;
@@ -9373,18 +9378,8 @@ fn sf_wrap_ok(x: u64, bs: u64, be: u64) -> u64 {
     if sf_tk(t + 11) != TK_IDENT || sf_tv(t + 11) != x || !sf_isp(t + 12, P_EQ) || sf_tk(t + 13) != TK_NUM || sf_tv(t + 13) != 0 || !sf_isp(t + 14, P_SEMI) || !sf_isp(t + 15, P_RB) || sf_iskw(t + 16, S_ELSE) {
         return 0;
     }
-    let kv = 0;
-    if sf_tk(t + 4) == TK_NUM {
-        kv = sf_tv(t + 4);
-    } else if sf_tk(t + 4) == TK_IDENT && cn_def[sf_ts(t + 4)] {
-        kv = cn_val[sf_ts(t + 4)];
-    }
-    let cv = 0;
-    if sf_tk(t + 9) == TK_NUM {
-        cv = sf_tv(t + 9);
-    } else if sf_tk(t + 9) == TK_IDENT && cn_def[sf_ts(t + 9)] {
-        cv = cn_val[sf_ts(t + 9)];
-    }
+    let kv = sf_kv(t + 4);
+    let cv = sf_kv(t + 9);
     if kv == 0 || cv < kv || cv % kv != 0 {
         return 0;
     }
