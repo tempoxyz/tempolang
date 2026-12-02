@@ -23,7 +23,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/cdprop.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/cdprop.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, tests/xe/pipe_verify.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow, conc (the
@@ -1696,6 +1696,27 @@ fi
 if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi_neg; then
   if NEG=1 bash tests/xe/multi.sh > "$T/xe_multi_neg.log" 2>&1; then ok "xe_multi_neg ($(grep 'canary block' "$T/xe_multi_neg.log" | head -n 1 | cut -c20-220))"; else bad xe_multi_neg "$(grep FAIL "$T/xe_multi_neg.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_multi_neg
+fi
+# The same network with TL_PIPE_VERIFY (tests/xe/pipe_verify.sh,
+# docs/engine/pipe_verify.md): the next leader builds the next view's block
+# on a peer's block while r3 roots it, compares the root before that
+# build's seal, then votes and proposes the held block; multi.sh's chain
+# checks hold, blocks were built under a verify and proposed. _all: under
+# every peer block's verify on every validator (TL_PIPE_VERIFY=2), through
+# the generic import (VERIFY=0). _neg: the faulty leader (NEG=1, a wrong
+# state root) refused by each of the other three after a build on its
+# block, which each drops.
+if [ -f tests/xe/pipe_verify.sh ] && grp xe && want xe_pipe_verify; then
+  if MODE=1 bash tests/xe/pipe_verify.sh > "$T/xe_pipe_verify.log" 2>&1; then ok "xe_pipe_verify ($(grep 'PV lines' "$T/xe_pipe_verify.log" | head -n 1 | cut -c8-220))"; else bad xe_pipe_verify "$(grep FAIL "$T/xe_pipe_verify.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_pipe_verify
+fi
+if [ -f tests/xe/pipe_verify.sh ] && grp xe && want xe_pipe_verify_all; then
+  if MODE=2 VERIFY=0 bash tests/xe/pipe_verify.sh > "$T/xe_pipe_verify_all.log" 2>&1; then ok "xe_pipe_verify_all ($(grep 'PV lines' "$T/xe_pipe_verify_all.log" | head -n 1 | cut -c8-220))"; else bad xe_pipe_verify_all "$(grep FAIL "$T/xe_pipe_verify_all.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_pipe_verify_all
+fi
+if [ -f tests/xe/pipe_verify.sh ] && grp xe && want xe_pipe_verify_neg; then
+  if MODE=2 NEG=1 bash tests/xe/pipe_verify.sh > "$T/xe_pipe_verify_neg.log" 2>&1; then ok "xe_pipe_verify_neg ($(grep 'faulty block' "$T/xe_pipe_verify_neg.log" | head -n 1 | cut -c13-220))"; else bad xe_pipe_verify_neg "$(grep FAIL "$T/xe_pipe_verify_neg.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_pipe_verify_neg
 fi
 # Hot transactions gossiped (tests/xe/multi.sh GOSSIP=1 VERIFY=1: xe's
 # intake with TL_XE_GOSSIP=1 on every validator, the hot transfers sent to

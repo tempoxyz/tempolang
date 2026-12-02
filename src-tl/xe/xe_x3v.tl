@@ -657,6 +657,9 @@ fn x3v_begin(hdr: u64) -> u64 {
     let t0 = imp_now_us();
     x3_arm = X3Arm.Off;
     let h = x3_vskip;                // the segment the import wrote (0: none)
+    x3v_l_hot = h;
+    x3v_l_nb = x3v_nb;
+    x3v_l_num = wsub(imp_kept_num, 1);
     if h > 0 {
         x3v_n_blk = wadd(x3v_n_blk, 1);
         x3v_n_hot = wadd(x3v_n_hot, h);
@@ -749,6 +752,34 @@ fn x3v_xvb(h: u64, eus: u64) -> u64 {
     }
     put('=');
     put_num(v);
+    return 0;
+}
+
+// The last import's segment, transactions and number (xe_vfy_end), for
+// x3v_late_refuse.
+var x3v_l_hot: u64;
+var x3v_l_nb: u64;
+var x3v_l_num: u64;
+
+// A block whose import passed with its state root left to the glue
+// (TL_PIPE_VERIFY, docs/engine/pipe_verify.md; xe/xe_glue.tl
+// vgl_verify_root) refused once that root compared unequal (code e): the
+// cache unkept, and counted and printed as xe_vfy_end refuses a block
+// whose segment ran (xv_bad=, the XV line).
+fn x3v_late_refuse(e: u64) -> u64 {
+    x3_valid = 0;
+    if x3v_l_hot == 0 {
+        return 0;
+    }
+    x3v_n_bad = wadd(x3v_n_bad, 1);
+    put('X');
+    put('V');
+    put(' ');
+    put_num(x3v_l_num);
+    x3v_kvs(bufaddr(x3v_r1), 16, e);
+    x3v_kvs(bufaddr(x3v_r2), 16, x3v_l_hot);
+    x3v_kvs(bufaddr(x3v_r3), 16, x3v_l_nb);
+    put(10);
     return 0;
 }
 

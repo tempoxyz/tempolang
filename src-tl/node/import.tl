@@ -200,6 +200,21 @@ var imp_root_every: u64;
 unitless imp_root_every "a 0/1 switch: check every block's state root, not a root";
 var imp_root_deferred: u64;
 unitless imp_root_deferred "a 0/1 switch: this block's state root check is deferred, not a root";
+// A verified block's state root left to its caller (TL_PIPE_VERIFY=1,
+// docs/engine/pipe_verify.md): node/voter.tl vt_at sets imp_v_post for the
+// last block of a verification only, and imp_execute1 then returns with the
+// block open after every other check (transactions root, senders, gas used,
+// receipts root, bloom), its state root neither taken nor compared:
+// imp_v_posted On and the header's state root in imp_v_hroot, which the
+// glue compares with r3's once it has it (xe/xe_glue.tl xpv_verify_root).
+machine ImpVp {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var imp_v_post: ImpVp;
+var imp_v_posted: ImpVp;
+var imp_v_hroot: [u8; 32];
 var imp_p_number: BlockNum;
 var imp_p_ms: Millis;
 var imp_p_gas_limit: Gas;
@@ -7208,6 +7223,14 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     }
     if imp_root_every > 1 && imp_u(hdr, I_NUMBER) % imp_root_every != 0 {
         imp_root_deferred = 1;
+        if imp_exec_reached == ImpReach.Executed {
+            imp_exec_reached = ImpReach.Rooted;
+        }
+        return 0;
+    }
+    if imp_v_post == ImpVp.On {
+        imp_v_posted = ImpVp.On;
+        mem_copy(bufaddr(imp_v_hroot), pool_span(fld(inner, I_STATE_ROOT), 32), 32);
         if imp_exec_reached == ImpReach.Executed {
             imp_exec_reached = ImpReach.Rooted;
         }

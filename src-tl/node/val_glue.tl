@@ -5740,8 +5740,18 @@ fn vg_wait_noted() -> u64 {
         vg_vx_snap();
     }
     vt_ds_want = 1;                  // its seal after the vote (voter.tl vt_ds)
+    imp_v_posted = ImpVp.Off;
+    vt_vr_want = vgl_verify_want(parent, digest);
     let r = vt_node_verify(parent, digest);
     vt_ds_want = 0;
+    vt_vr_want = 0;
+    if imp_v_posted == ImpVp.On {
+        // its state root left posted, not compared: the next view's block
+        // built on it while r3 roots it, then the compare and the verdict
+        // (TL_PIPE_VERIFY, docs/engine/pipe_verify.md; the glue's)
+        imp_v_posted = ImpVp.Off;
+        r = vgl_verify_root(parent, digest, r);
+    }
     if vg_vx != 0 && vt_vx_n > vx0 {
         vg_vx_vline(digest, r);
     }

@@ -3246,7 +3246,9 @@ var pr_rt_n: u64;
         let s = vt_find(parent);
         if s >= VT_N {
             c = PrNoBlock.NoParent;
-        } else if vt_st[s] != VtSt.Valid {
+        } else if vt_st[s] != VtSt.Valid && vt_pv_is(parent) == 0 {
+            // (a parent whose verdict is pending is the glue's own build's:
+            // xe/xe_glue.tl xpv_verify_root, TL_PIPE_VERIFY)
             // a parent that arrived after its view (fetched, or a block
             // the voter never asked about): verify it and its ancestors
             let save = vt_ctx_on;

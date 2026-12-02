@@ -73,6 +73,28 @@ fn xe_src_live() -> u64 { return 0; }
 fn xe_src_big(k: u64) -> u64 { return 0; }
 fn x3_summary() -> u64 { return 0; }
 fn x3v_summary() -> u64 { return 0; }
+// TL_PIPE_VERIFY (docs/engine/pipe_verify.md): xe_pipe.tl's seal hook,
+// xe/xe_pv_mem.tl's store side and xe_x3v.tl's late refusal, none of them
+// linked here; the glue's switch is off (vgl_verify_want answers 0)
+machine XpvArm {
+    Off, Armed = 1;
+    * -> Off;
+    * -> Armed;
+}
+var xpv_armed: XpvArm;
+var xpv_num: u64;
+var xpv_ok: u64;
+var xpv_rt: [u8; 32];
+var xpv_wait: u64;
+fn xpv_take() -> u64 {
+    xpv_armed = XpvArm.Off;
+    xpv_ok = 0;
+    return 0;
+}
+fn xpv_st_defer(num: u64) -> u64 { return 1; }
+@span(out32, 32) fn xpv_st_attach(num: u64, out32: u64) -> u64 { return 1; }
+fn xpv_st_drop(num: u64) -> u64 { return 0; }
+fn x3v_late_refuse(e: u64) -> u64 { return 0; }
 fn xfp_summary() -> u64 { return 0; }
 fn xn_lreads() -> u64 { return 0; }
 
