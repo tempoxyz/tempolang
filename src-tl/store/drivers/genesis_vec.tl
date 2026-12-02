@@ -177,7 +177,7 @@ fn main() -> u64 {
             let h = js_hexval(gv_arg[i]);
             if h == 16 {
                 flush();
-                exit(1);
+                return 1;
             }
             if h < 10 {
                 put('0' + h);

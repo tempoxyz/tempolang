@@ -75,7 +75,15 @@
 #   bash scripts/verify/rust_replay.sh build-rrp [OUT]   that binary, from
 #                tempo/v1.19.0 with the patch applied to its reth checkout in
 #                its own CARGO_HOME ($SD/cargo-rrp), into OUT ($SD/bin/
-#                tempo-1.19.0-rrp) and OUT.rr_patch (needs cargo)
+#                tempo-1.19.0-rrp), OUT.rr_patch and OUT.sha256, with Rust
+#                RRP_TOOLCHAIN (1.100.1, installed with rustup, itself installed
+#                into ~/.cargo when there is no cargo; RRP_TOOLCHAIN= takes the
+#                cargo on PATH). It keeps a binary already built from this
+#                patch, builds one at a time per SD ($SD/.build-rrp.lock), tries
+#                each fetch 3 times, logs to $SD/logs/build-rrp.log, and stops
+#                first with the fix named for: a directory this user can't write
+#                (a root-run stage100.sh prep owns $SD/src: sudo chown -R),
+#                no cc, git or libclang, under RRP_MIN_FREE_G (40) GB free
 #   RR_INCR=1 bash scripts/verify/rust_replay.sh check-base CHAIN GENESIS OUT
 #                the base's check above, on CHAIN's block 1 (OUT/stock, OUT/incr)
 #   RR_INCR=1 bash scripts/verify/rust_replay.sh check-base --root OUT
@@ -194,28 +202,82 @@ check-base)
   echo "stock $(sha256sum < "$stock" | cut -c1-16) rrp $(sha256sum < "$RETH" | cut -c1-16) chain $chain $(date -u +%FT%TZ)" > "$(trie_mark "$b" "$gen")"
   echo "rust_replay: check-base $b for $(basename "$gen"): base_trie_ok=1" ;;
 build-rrp)
-  out=${1:-$SD/bin/tempo-1.19.0-rrp}; src=$SD/src/tempo-rrp
-  export CARGO_HOME=$SD/cargo-rrp
+  # Every step that failed on a bench box names its cause: a directory this
+  # user can't write (a root-run stage100.sh prep owns $SD/src), a missing
+  # compiler or libclang, too little disk, or a fetch that failed three times
+  # (git's and cargo's own output kept in the build log, not swallowed by -q).
+  out=${1:-$SD/bin/tempo-1.19.0-rrp}; src=$SD/src/tempo-rrp; tgt=$SD/target-tempo-rrp
+  export CARGO_HOME=$SD/cargo-rrp CARGO_NET_RETRY=${CARGO_NET_RETRY:-10}
+  # the toolchain every bench box built it with; RRP_TOOLCHAIN= takes the cargo on PATH
+  tc=${RRP_TOOLCHAIN-1.100.1}
+  rlog=$SD/logs/build-rrp.log
+  # a binary already built from this tree's patch is kept
+  if [ -x "$out" ] && [ -x "$out-trie-check" ] && [ "$(cat "$out.rr_patch" 2> /dev/null)" = "$(sha256sum "$PATCH" | cut -d' ' -f1)" ]; then
+    log "$out: already built with rr_patch $(rrp_id), kept"; echo "$out"; exit 0
+  fi
+  for d in "$SD/src" "$SD/logs" "$CARGO_HOME" "$tgt" "$(dirname "$out")" "$src"; do
+    [ "$d" != "$src" ] || [ -e "$src" ] || continue
+    mkdir -p "$d" 2> /dev/null && [ -w "$d" ] ||
+      die "build-rrp: $d is not writable by $(id -un) (owner $(stat -c %U "$d" 2> /dev/null || echo none)); a root-run stage100.sh prep leaves $SD's directories root's: sudo chown -R $(id -un): $d"
+  done
+  # one build at a time per SD: a second waits for the first, then keeps its binary
+  exec 9> "$SD/.build-rrp.lock" && flock -w 7200 9 || die "build-rrp: another build-rrp holds $SD/.build-rrp.lock"
+  if [ -x "$out" ] && [ -x "$out-trie-check" ] && [ "$(cat "$out.rr_patch" 2> /dev/null)" = "$(sha256sum "$PATCH" | cut -d' ' -f1)" ]; then
+    log "$out: built with rr_patch $(rrp_id) while this one waited, kept"; echo "$out"; exit 0
+  fi
+  : > "$rlog" || die "build-rrp: cannot write $rlog"
+  command -v cc > /dev/null || die "build-rrp: no C compiler (cc): apt-get install build-essential (stage100.sh prep installs it)"
+  git --version > /dev/null 2>&1 || die "build-rrp: no working git: apt-get install git"
+  lc=; for f in "${LIBCLANG_PATH:-/nonexistent}"/libclang*.so* /usr/lib/llvm-*/lib/libclang*.so* /usr/lib/x86_64-linux-gnu/libclang*.so*; do [ -e "$f" ] && { lc=$f; break; }; done
+  [ -n "$lc" ] ||
+    die "build-rrp: no libclang (reth's mdbx bindings are generated with it): apt-get install clang libclang-dev, or set LIBCLANG_PATH"
+  free_g=$(df -P -BG "$SD" | awk 'NR == 2 { sub("G", "", $4); print $4 + 0 }')
+  [ "${free_g:-0}" -ge "${RRP_MIN_FREE_G:-40}" ] || die "build-rrp: $SD has $free_g GB free; the build needs ${RRP_MIN_FREE_G:-40} (RRP_MIN_FREE_G)"
+  # up to 3 tries, 10 s then 40 s apart, every try's output appended to $rlog
+  retry() { local i; for i in 1 2 3; do echo "+ $* (try $i)" >> "$rlog"; "$@" >> "$rlog" 2>&1 && return 0; [ $i = 3 ] || sleep $((i * i * 10)); done; tail -n 20 "$rlog" >&2; return 1; }
+  # rustup and its proxies live in ~/.cargo (CARGO_HOME above is only the build's registry and git cache)
   [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
-  command -v cargo > /dev/null || die "no cargo"
-  [ -d "$src/.git" ] || git clone -q --filter=blob:none https://github.com/tempoxyz/tempo "$src" || die "clone failed"
-  (cd "$src" && git fetch -q --tags origin && git checkout -q -f tempo/v1.19.0) || die "no tempo/v1.19.0"
-  (cd "$src" && cargo fetch --locked -q) || die "cargo fetch failed"
-  rd=$(ls -d "$CARGO_HOME"/git/checkouts/reth-*/31d05e1 2> /dev/null | head -n 1)
-  [ -d "$rd" ] || die "no reth 31d05e14 checkout under $CARGO_HOME"
-  patch -s -p1 -R --dry-run -d "$rd" < "$PATCH" > /dev/null 2>&1 || patch -s -p1 -d "$rd" < "$PATCH" || die "patch failed in $rd"
+  if ! command -v rustup > /dev/null && ! command -v cargo > /dev/null; then
+    log "build-rrp: installing rustup (minimal) into $HOME/.cargo"
+    retry env CARGO_HOME="$HOME/.cargo" sh -c 'curl -sSf --retry 5 https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none' || die "build-rrp: the rustup install failed ($rlog)"
+    [ -f "$HOME/.cargo/env" ] || die "build-rrp: rustup installed no $HOME/.cargo/env ($rlog)"
+    . "$HOME/.cargo/env"
+  fi
+  cg=(cargo)
+  if [ -n "$tc" ]; then
+    # rustup refuses to run under another CARGO_HOME: it runs on its own, and the build calls the
+    # pinned toolchain's cargo and rustc by path
+    command -v rustup > /dev/null || die "build-rrp: RRP_TOOLCHAIN=$tc needs rustup (RRP_TOOLCHAIN= takes the cargo on PATH)"
+    retry env CARGO_HOME="$HOME/.cargo" rustup toolchain install --profile minimal "$tc" || die "build-rrp: rustup toolchain install $tc failed ($rlog)"
+    tcb=$(CARGO_HOME="$HOME/.cargo" rustup which --toolchain "$tc" cargo 2>> "$rlog") && [ -x "$tcb" ] || die "build-rrp: no cargo in toolchain $tc ($rlog)"
+    export RUSTC="${tcb%/cargo}/rustc" PATH="${tcb%/cargo}:$PATH"
+    cg=("$tcb")
+  fi
+  "${cg[@]}" --version > /dev/null 2>&1 || die "build-rrp: ${cg[*]} does not run"
+  log "build-rrp: $("${cg[@]}" --version), CARGO_HOME $CARGO_HOME, log $rlog"
+  if [ ! -d "$src/.git" ]; then
+    rm -rf "$src"
+    retry git clone --filter=blob:none https://github.com/tempoxyz/tempo "$src" || { rm -rf "$src"; die "build-rrp: git clone of tempoxyz/tempo into $src failed 3 times ($rlog)"; }
+  fi
+  retry git -C "$src" fetch --tags origin || die "build-rrp: git fetch in $src failed 3 times ($rlog)"
+  git -C "$src" checkout -q -f tempo/v1.19.0 >> "$rlog" 2>&1 || die "build-rrp: no tag tempo/v1.19.0 in $src ($rlog)"
+  (cd "$src" && retry "${cg[@]}" fetch --locked) || die "build-rrp: cargo fetch --locked failed 3 times ($rlog)"
+  rd=$(ls -d "$CARGO_HOME"/git/checkouts/reth-*/31d05e1* 2> /dev/null | head -n 1)
+  [ -d "$rd" ] || die "build-rrp: no reth 31d05e14 checkout under $CARGO_HOME/git/checkouts (there: $(ls -d "$CARGO_HOME"/git/checkouts/reth-*/* 2> /dev/null | tr '\n' ' '))"
+  patch -s -p1 -R --dry-run -d "$rd" < "$PATCH" > /dev/null 2>&1 || patch -s -p1 -d "$rd" < "$PATCH" >> "$rlog" 2>&1 || die "build-rrp: the patch does not apply in $rd ($rlog)"
   log "building tempo/v1.19.0 with $(basename "$PATCH")"
-  (cd "$src" && CARGO_TARGET_DIR=$SD/target-tempo-rrp cargo build --locked --offline -q --release --bin tempo) || die "build failed"
-  cp "$SD/target-tempo-rrp/release/tempo" "$out"; sha256sum "$PATCH" | cut -d' ' -f1 > "$out.rr_patch"
+  (cd "$src" && CARGO_TARGET_DIR=$tgt "${cg[@]}" build --locked --offline --release --bin tempo >> "$rlog" 2>&1) || { tail -n 30 "$rlog" >&2; die "build-rrp: the cargo build of tempo failed ($rlog)"; }
+  cp "$tgt/release/tempo" "$out"; sha256sum "$PATCH" | cut -d' ' -f1 > "$out.rr_patch"
   # check-base --root's checker, an example of tempo's state-bloat crate (its read-only trie and
   # hashed-state cursors, the dump import's own key adapter)
   sb=$src/crates/state-bloat
   mkdir -p "$sb/examples"; cp "$R/scripts/verify/rr_patch/rr_trie_check.rs" "$sb/examples/rr_trie_check.rs"
   grep -q '^reth-db.workspace' "$sb/Cargo.toml" ||
     sed -i 's/^reth-trie-db.workspace = true$/reth-trie-db.workspace = true\nreth-db.workspace = true\nalloy-rlp.workspace = true\nalloy-trie.workspace = true/' "$sb/Cargo.toml"
-  (cd "$src" && CARGO_TARGET_DIR=$SD/target-tempo-rrp cargo build --offline -q --release -p tempo-state-bloat --example rr_trie_check) || die "rr_trie_check build failed"
-  cp "$SD/target-tempo-rrp/release/examples/rr_trie_check" "$out-trie-check"
-  log "$out: $("$out" --version | head -n 1), rr_patch $(rrp_id)"
+  (cd "$src" && CARGO_TARGET_DIR=$tgt "${cg[@]}" build --offline --release -p tempo-state-bloat --example rr_trie_check >> "$rlog" 2>&1) || { tail -n 30 "$rlog" >&2; die "build-rrp: the rr_trie_check build failed ($rlog)"; }
+  cp "$tgt/release/examples/rr_trie_check" "$out-trie-check"
+  (cd "$(dirname "$out")" && sha256sum "$(basename "$out")" "$(basename "$out")-trie-check") > "$out.sha256"
+  log "$out: $("$out" --version | head -n 1), rr_patch $(rrp_id), sha256 $(head -n 1 "$out.sha256" | cut -c1-16)"
   echo "$out" ;;
 build-main)
   ref=${1:-main}; src=$SD/src/tempo-main
