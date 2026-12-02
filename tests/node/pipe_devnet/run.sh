@@ -689,9 +689,12 @@ if has 4; then
   if wait_rpc $n "$VRPC"; then
     # the protocol transfers alone before the kill; the expiring ones after
     # the restart (above: their 25 s would otherwise run out across it)
-    feed $n 0 "$NCH" 0 &
+    # one step's expiring transfers too, all included before the kill, so
+    # the restart rebuilds the expiring-nonce ring and seen set over them
+    # (TL_D3H_CHECK) and refuses them when it rereads the mempool file
+    { feed $n 0 1; feed $n 1 "$NCH" 0; } &
     fp=$!
-    want=$((NPROTO * KILL_AT / 100)); end=$(( $(now_ms) + TIMEOUT * 1000 ))
+    want=$((NPROTO * KILL_AT / 100 + EPC)); end=$(( $(now_ms) + TIMEOUT * 1000 ))
     while [ "$(included "$W/$n.out")" -lt "$want" ] && alive $n && [ "$(now_ms)" -lt $end ]; do sleep 0.05; done
     hardkill $n
     k_inc=$(included "$W/$n.out"); k_h=$(fin_h "$W/$n.out"); fins "$W/$n.out" > "$W/kill.fins"
@@ -704,11 +707,11 @@ if has 4; then
       if [ -n "$r_h" ] && [ "$r_h" -ge "$k_h" ]; then ok "restart: resumed at height $r_h ($k_h finalized before the kill; $(grep -h '^node: from the block store\|^node: caught up' "$W/$n.out" | tr '\n' ' '))"
       else bad "restart: resumed at ${r_h:-?}, below the $k_h finalized before the kill"; fi
       # what the first run did not include is still in the mempool file,
-      # and the expiring transfers come now (steps NCH to 2 NCH - 1: their
+      # and the expiring transfers come now (steps NCH + 1 to 2 NCH - 1: their
       # own nonce keys, no protocol transfers left), counted over the chain
       # above the kill's last F line: a block the restart restored from
       # JOURNAL.cand has its P line in the first log
-      feed $n "$NCH" $((2 * NCH)) &
+      feed $n $((NCH + 1)) $((2 * NCH)) &
       fp=$!
       if drained $n "$((TOTAL - k_inc))" "$VRPC" "$((k_h + 1))" "$W/kill.out1"; then ok "restart: every transfer included by height $(fin_h "$W/$n.out")"; else bad "restart: not drained"; fi
       wait "$fp" || :
