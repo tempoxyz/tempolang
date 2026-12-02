@@ -1002,7 +1002,9 @@ kept: 262), bugrev/machine_x3_jset_twice (xe_hot_put marking the journal
 twice: 262), bugrev/machine_x3_arm_copy (x3_arm_on arming from a copy of
 x3_live: 261, since every X3Arm edge is legal as tl0c sees the code) ,
 bugrev/machine_xsa_gos_reread (xsa_gos_on storing On straight from
-Unread: 262) and bugrev/machine_xin_role_retake (xin_role_a taking the
-leader's role without its no-role-yet check: 262).
+Unread: 262), bugrev/machine_xin_role_retake (xin_role_a taking the
+leader's role without its no-role-yet check: 262), and
+bugrev/machine_x3v_on_reread and bugrev/machine_x3v_lz_reread
+(x3v_enabled and xe_vfy_lazy storing On straight from Unread: 262).
 
 <!-- end: docs/BUGS.md; add new rows and sections above this line -->
