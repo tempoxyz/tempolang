@@ -97,7 +97,7 @@ else echo "xe_fin: FAIL in: no filer process (node: xfw filer process)"; fail=1;
 # node/rpc_logz.tl lzw_want), no encoder process starts (lzw 0)
 if grep -qs '^node: rpc_ring [0-9]* file ' "$o.out" "$o.err"; then
   if grep -qs '^node: xfw filer process [0-9]* lzw 0$' "$o.out" "$o.err"; then echo "xe_fin: in: one dictionary writer, no encoder process beside the filer: ok"
-  else echo "xe_fin: FAIL in: an encoder process beside the filer ($(cat "$o.out" "$o.err" | grep -m1 '^node: xfw filer process'))"; fail=1; fi
+  else echo "xe_fin: FAIL in: an encoder process beside the filer ($(grep -hs -m1 '^node: xfw filer process' "$o.out" "$o.err" || :))"; fail=1; fi
 else echo "xe_fin: FAIL in: the RPC ring is not file-backed, so the one-writer check proves nothing"; fail=1; fi
 # the ring's retention: TL_RPC_KEEP_S x TL_RPC_TPS x 512 bytes, at most
 # 1/16 of the cgroup's memory.max when that is below the RAM, at least 1.5 GiB
@@ -114,7 +114,7 @@ ring_want() {
   [ "$c" -ge 1610612736 ] || c=1610612736
   echo "$c"
 }
-rl=$(cat "$o.out" "$o.err" 2> /dev/null | grep -m1 '^node: rpc_ring ' | awk '{ print $3 }')
+rl=$(grep -hs '^node: rpc_ring ' "$o.out" "$o.err" | awk 'NR == 1 { print $3 }')
 rw=$(ring_want 2048000000)
 [ "$rl" = "$rw" ] && echo "xe_fin: in: the ring keeps 40 s at 100,000 tx/s ($rl bytes): ok" || { echo "xe_fin: FAIL in: ring ${rl:-none} bytes, not $rw (40 s x 100,000 tx/s x 512, the cgroup's cap)"; fail=1; }
 # the admitted, less in_send.sh's U underpriced ones (their lines in
@@ -143,7 +143,7 @@ grep -q '^big_send: ok   the validator alive' "$W/big.log" || { echo "xe_fin: FA
 [ "$(grep -c '^big_ref: ok' "$W/big.log" || :)" = 2 ] || { echo "xe_fin: FAIL big: big_ref.sh: REF's answers not compared"; fail=1; }
 grep -q 'REF imported its rpc chain.*all_ok\|REF replayed its block store.*every root checked' "$W/big.log" || { echo "xe_fin: FAIL big: REF did not check its chain's roots"; fail=1; }
 grep -qs '^node: xfw filer process [0-9]' "$W/big/lone.out" "$W/big/lone.err" || { echo "xe_fin: FAIL big: no filer process"; fail=1; }
-rl=$(cat "$W/big/lone.out" "$W/big/lone.err" 2> /dev/null | grep -m1 '^node: rpc_ring ' | awk '{ print $3 }')
+rl=$(grep -hs '^node: rpc_ring ' "$W/big/lone.out" "$W/big/lone.err" | awk 'NR == 1 { print $3 }')
 rw=$(ring_want 5898240000)
 [ "$rl" = "$rw" ] && echo "xe_fin: big: the default ring keeps 180 s at 64,000 tx/s ($rl bytes): ok" || { echo "xe_fin: FAIL big: default ring ${rl:-none} bytes, not $rw"; fail=1; }
 n=$(sed -n 's/^big_send: ok   the biggest block, [0-9]*, holds \([0-9]*\) .*/\1/p' "$W/big.log" | head -1)
