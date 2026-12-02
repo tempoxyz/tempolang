@@ -72,7 +72,7 @@ var d_defer: u64;         // 1: the deferred root's checks
 var d_posts: u64;         // roots posted and taken (d_defer)
 var d_early: u64;         // mid-block r3 streams (d_defer)
 var d_drops: u64;         // posted blocks dropped (d_defer)
-var d_dw: [u8; 160] = "state_full defer posts=| early=| drops=| tries=| r3_posted=| r3_roots=| r3_caps=| r3_starts=|";
+var d_dw: [u8; 160] = "state_full defer posts=| early=| drops=| tries=| r3_posted=| r3_roots=| r3_caps=| r3_starts=| r3_drops=|";
 
 @total fn d_rand() -> u64 {
     let x = d_rng;
@@ -628,6 +628,8 @@ fn main() -> u64 {
         put_num(sr3_stat(11));
         d_pw(7);
         put_num(sr3_stat(8));
+        d_pw(8);
+        put_num(sr3_stat(16));
         put('\n');
     }
     if d_pfe != 0 {
