@@ -28,3 +28,10 @@ fn xnj_pools() -> u64 {
 @span(k32, 32) fn hd_seen_note(k32: u64) -> u64 {
     return 0;
 }
+
+// xe/xe_in.tl's xin_premap, which xe_nst_d3.tl's xn_p2_regions calls for
+// TL_XE_D3P2's early region map: this build links no intake and never turns
+// phase 2 on, so no regions.
+fn xin_premap() -> u64 {
+    return 0;
+}

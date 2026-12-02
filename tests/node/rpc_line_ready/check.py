@@ -34,7 +34,11 @@ for name, data, status in [
     (out / (name + ".stdout")).write_bytes(result.stdout)
     (out / (name + ".stderr")).write_bytes(result.stderr)
     assert result.returncode == status, (name, result.returncode, status)
-    assert not result.stderr, (name, result.stderr)
+    if status == 0:
+        assert not result.stderr, (name, result.stderr)
+    else:
+        # a node exit names its code and site (TL_FATAL, src-tl/node/sources.sh)
+        assert re.fullmatch(rb"fatal: code %d at 0x[0-9a-f]{16} from 0x[0-9a-f]{16}\n" % status, result.stderr), (name, result.stderr)
     if name == "exhaustive":
         assert re.fullmatch(rb"rpc_line_ready 71678 [0-9]+ 0\n", result.stdout), result.stdout
         print(result.stdout.decode(), end="")

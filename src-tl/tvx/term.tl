@@ -894,26 +894,6 @@ fn tvt_putkind(k: u64) -> u64 {
     return 0;
 }
 
-fn tvt_puthex(v: u64) -> u64 {
-    put('0');
-    put('x');
-    let i = 0;
-    let started = 0;
-    while i < 16 fuel 16 {
-        let d = (v >> (60 - 4 * i)) & 15;
-        if d != 0 || started || i == 15 {
-            started = 1;
-            if d < 10 {
-                put('0' + d);
-            } else {
-                put('a' + d - 10);
-            }
-        }
-        i = i + 1;
-    }
-    return 0;
-}
-
 @rec(10) fn tvt_put(dep: u64, t: u64) -> u64 {
     let k = tvt_kind(t);
     if k == TVK_PF || k == TVK_PT || k == 0 {
@@ -921,7 +901,7 @@ fn tvt_puthex(v: u64) -> u64 {
         return 0;
     }
     if k == TVK_CONST {
-        tvt_puthex(tvt_ta(t));
+        tvh_put_hex(tvt_ta(t));
         return 0;
     }
     if k == TVK_VAR {
@@ -946,7 +926,7 @@ fn tvt_puthex(v: u64) -> u64 {
     }
     if k == TVK_LIN {
         put('(');
-        tvt_puthex(tvt_ta(t));
+        tvh_put_hex(tvt_ta(t));
         put('*');
         tvt_put(dep - 1, tvt_tb(t));
         put(' ');

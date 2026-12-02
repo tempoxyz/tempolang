@@ -205,7 +205,7 @@ fn tve_run(i: u64, n: u64) -> u64 {
     if tvs_st != 0 {
         return 0;
     }
-    tvs_tp = b;
+    tvh_tp = b;
     tvs_block(TVS_DEP);
     if tvs_st != 0 {
         return 0;
@@ -874,9 +874,9 @@ fn tve_runslice(f: u64) -> u64 {
     let ts = 0;
     let t = b + 1;
     while t < e && t < MAX_TOK - 2 && ts == 0 fuel MAX_TOK {
-        if tvs_iskw(t, S_LET) && tvs_kind(t + 1) == TK_IDENT && tvs_val(t + 1) == sf {
+        if tvh_iskw(t, S_LET) && tvh_kind(t + 1) == TK_IDENT && tvh_val(t + 1) == sf {
             let u = t;
-            while u < e && u < MAX_TOK && tvs_isp(u, P_SEMI) == 0 fuel MAX_TOK {
+            while u < e && u < MAX_TOK && tvh_isp(u, P_SEMI) == 0 fuel MAX_TOK {
                 u = u + 1;
             }
             ts = u + 1;
@@ -886,7 +886,7 @@ fn tve_runslice(f: u64) -> u64 {
     let te = 0;
     t = ts;
     while ts != 0 && t < e && t < MAX_TOK - 2 && te == 0 fuel MAX_TOK {
-        if tvs_iskw(t, S_IF) && tvs_kind(t + 1) == TK_IDENT && tvs_val(t + 1) == st {
+        if tvh_iskw(t, S_IF) && tvh_kind(t + 1) == TK_IDENT && tvh_val(t + 1) == st {
             te = t;
         }
         t = t + 1;
@@ -900,16 +900,16 @@ fn tve_runslice(f: u64) -> u64 {
         tvs_bind(tve_sym(tve_bl[k]), tve_sv[tve_ba[k]]);
         k = k + 1;
     }
-    tvs_tp = ts;
+    tvh_tp = ts;
     let q = 0;
-    while tvs_tp < te && tvs_st == 0 && tvs_rflag == 0 && q < 4096 fuel 4096 {
+    while tvh_tp < te && tvs_st == 0 && tvs_rflag == 0 && q < 4096 fuel 4096 {
         tvs_stmt(TVS_DEP);
         q = q + 1;
     }
     if tvs_st != 0 {
         return 0;
     }
-    if tvs_rflag != 0 || tvs_tp != te {
+    if tvs_rflag != 0 || tvh_tp != te {
         tvs_stop(TSR_SYNTAX);
         return 0;
     }
@@ -1149,8 +1149,8 @@ fn tve_path(fa: u64, fb: u64) -> u64 {
     let ra = tvc_ov[TVC_SRC];
     tve_oka = oka;
     tve_okb = okb;
-    if tvs_tp < MAX_TOK {
-        tve_tline = tok_line[tvs_tp];
+    if tvh_tp < MAX_TOK {
+        tve_tline = tok_line[tvh_tp];
     }
     tve_nassume = wadd(tve_nassume, tvs_nassume);
     if tve_spk {

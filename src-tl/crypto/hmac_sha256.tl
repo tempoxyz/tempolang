@@ -112,6 +112,7 @@ fn hm_outer() -> u64 {
 
 // ct-entry
 // ct-public: addr n
+@span(addr, n)
 fn hm_update(addr: u64, n: u64) -> u64 {
     return sha256_update(addr, n);
 }

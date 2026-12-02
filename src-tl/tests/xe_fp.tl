@@ -1047,3 +1047,9 @@ fn main() -> u64 {
     return 0;
 }
 @halts("a test or tool: bad input or a failed check stops it");
+
+// xe_nst.tl / xe_nst_d3.tl xn_wfront_on, which xe_fp.tl xfp_on asks: this
+// test links no node-state accessors, so phase 2 is never on here.
+@total fn xn_wfront_on() -> u64 {
+    return 0;
+}

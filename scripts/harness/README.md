@@ -69,7 +69,11 @@ so the default is 512 x 64,000 x 180 = 5,898,240,000 bytes. Under a
 cgroup memory.max below the RAM, the sized ring is at most 1/16 of it
 (1.5 GiB at 24 GiB), because its page cache counts against the cap beside
 the store's datadir pages; the window there is shorter, and a bench that
-needs more names it. The ring is never less than 1.5 GiB. Transactions with more logs or bigger raw forms
+needs more names it. The ring is never less than 1.5 GiB. With xe's
+finalize stage (`TL_XE_FIN_W=1`) the store evicts an eighth of the ring
+ahead of its writes, so the ring is sized for 8/7 of `--tl.rpc-tps`
+(6,740,858,880 bytes by default) and the promise still holds; the
+memory.max cap applies after that. Transactions with more logs or bigger raw forms
 shorten the window in proportion. Past the window, a block keeps its
 summary (header and transaction hashes: `eth_getBlockByNumber(_, false)` and
 the counts), and its receipts answer as for an unknown block. The node's

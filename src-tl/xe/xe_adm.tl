@@ -207,7 +207,12 @@ const XAD_NOIX = 4294967294;   // xe_adm_idx answers at or above it carry no ind
 const XAD_DKX = 4294967296;    // debit keys of senders with no index: XAD_DKX + a fold of the address
 const XAD_DKG = 4611686018427387904;   // xe_adm_put's records: live, with no debit cell (2^62)
 
-var xad_ready: u64;
+machine XadReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var xad_ready: XadReady;
 var xad_mem0: u64;             // the pool's memory (xad_memn bytes, the caller's)
 var xad_memn: u64;             // its bytes: xad_pn * XAD_SLOTB
 @range(524288) var xad_pn: u64;    // pool slots (xe_adm_init's cap, at most XAD_PMAX)
@@ -614,13 +619,13 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 // after the node's last fork; xe_adm_touch in a driver).
 @insns(5244062)
 @span(mem, memn) fn xe_adm_init(mem: u64, memn: u64, cap: u64) -> u64 {
-    if xad_ready == 1 {
+    if xad_ready == XadReady.Ready {
         return 0;
     }
     if cap < XAD_PMIN0 || cap > XAD_PMAX || memn < cap * XAD_SLOTB {
         return 1;
     }
-    xad_ready = 1;
+    xad_ready = XadReady.Ready;
     xad_mem0 = mem;
     xad_memn = cap * XAD_SLOTB;
     xad_pn = cap;
@@ -1586,7 +1591,7 @@ fn xe_adm_audit() -> u64 {
 // rest, so the two never hand out the same slot. Once, after xe_adm_init
 // and xe_adm_fp_init, before any record. 0, or 1.
 fn xe_adm_part(lo: u64, hi: u64, flo: u64, fhi: u64) -> u64 {
-    if xad_ready != 1 || xad_nf != xad_ncap || lo >= hi || hi > xad_pn || flo > fhi || fhi > XFP_NS {
+    if xad_ready != XadReady.Ready || xad_nf != xad_ncap || lo >= hi || hi > xad_pn || flo > fhi || fhi > XFP_NS {
         return 1;
     }
     let n = 0;
