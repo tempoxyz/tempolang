@@ -3080,12 +3080,11 @@ var ec_w64: [u64; 5];
 // The positions each stream's last wNAF wrote (ec_naf_np[which] of them
 // at ec_naf_pos[264 * which ..]): only those go back to zero, not all
 // nb + 1 (the stream was all zero before its first wNAF).
-var ec_naf_pos: [u64; 1056];
-var ec_naf_np: [u64; 4];
+@range(EC_NBITS) var ec_naf_pos: [u64; 1056];
+@range(EC_NBITS + 1) var ec_naf_np: [u64; 4];
 
 @slots(skf, a)
-@pre(a < SK_NSLOT)
-@trusted("wNAF digit loop: bit skips and window steps keep bit <= nb <= 263 and words below 2^w, which the fuel and interval proofs do not see")
+@pre(a < SK_NSLOT && which < 4 && w >= 1 && w <= K6_GWB && nb <= EC_NBITS)
 fn ec_wnaf(which: u64, a: u64, w: u64, nb: u64) -> u64 {
     let base = 264 * which;
     let i = 0;
@@ -3103,7 +3102,12 @@ fn ec_wnaf(which: u64, a: u64, w: u64, nb: u64) -> u64 {
     ec_w64[4] = 0;
     let carry = 0;
     let bit = 0;
-    while bit < nb fuel 512 {
+    // every pass raises bit by at least 1 (a skip, or a window of
+    // min(w, nb - bit) >= 1 bits), so pass < EC_NBITS never ends it
+    let pass = 0;
+    while bit < nb && pass < EC_NBITS fuel EC_NBITS {
+        pass = pass + 1;
+        let left = nb - bit;
         let sh = bit & 63;
         let x = ec_w64[bit >> 6] >> sh;
         if sh != 0 {
@@ -3123,22 +3127,27 @@ fn ec_wnaf(which: u64, a: u64, w: u64, nb: u64) -> u64 {
             } else {
                 bit = bit + 1;
             }
-            continue;
+        } else {
+            let now = w;
+            if now > left {
+                now = left;
+            }
+            // x & 1 != carry, so word is odd and below 2^w; carry is its
+            // bit w - 1. The digit is word (below 2^(w-1)) or word - 2^w,
+            // of size 2^w - word = (word ^ (2^w - 1)) + 1, below 2^(w-1):
+            // the masks by h keep exactly those bits, so code < 2^w.
+            let word = (x & ((1 << now) - 1)) + carry;
+            let h = (1 << (w - 1)) - 1;
+            carry = (word >> (w - 1)) & 1;
+            let code = (word & h) * 2;
+            if carry == 1 {
+                code = (((word ^ ((1 << w) - 1)) & h) + 1) * 2 + 1;
+            }
+            ec_naf[base + bit] = code;
+            ec_naf_pos[base + np] = bit;
+            np = np + 1;
+            bit = bit + now;
         }
-        let now = w;
-        if now > nb - bit {
-            now = nb - bit;
-        }
-        let word = (x & ((1 << now) - 1)) + carry;
-        carry = (word >> (w - 1)) & 1;
-        let code = word * 2;
-        if carry == 1 {
-            code = ((1 << w) - word) * 2 + 1;
-        }
-        ec_naf[base + bit] = code;
-        ec_naf_pos[base + np] = bit;
-        np = np + 1;
-        bit = bit + now;
     }
     if carry == 1 {
         ec_naf[base + nb] = 2;
@@ -5910,18 +5919,21 @@ var k6_nbail: u64;
 var k6_flip: [u64; 4];
 
 // The additions of k6_shamir's loop at digit position k, streams j0..3.
-@trusted("table offsets from ec_naf digits, which ec_wnaf keeps below 2^(w+1) but no @range states")
+@pre(k <= EC_NBITS)
 fn k6_adds(k: u64, j0: u64) -> u64 {
     let j = j0;
     while j < 4 fuel 4 {
         let c = ec_naf[264 * j + k];
         if c != 0 {
             let y = 2 + ((c & 1) ^ k6_flip[j]);
+            // ec_wnaf's codes are below 2^K6_GWB, so the mask keeps every
+            // table index (at most 1023) as it is
+            let d = (c >> 2) & 1023;
             if j < 2 {
-                let e = K6_GTAB + 4 * (c >> 2);
+                let e = K6_GTAB + 4 * d;
                 k6_pmadd(e + j, e + y);
             } else {
-                let f = K6_RTAB + 5 * (c >> 2);
+                let f = K6_RTAB + 5 * d;
                 k6_pjadd(f + j - 2, f + y, f + 4);
             }
         }

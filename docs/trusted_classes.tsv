@@ -109,7 +109,6 @@ src-tl/crypto/keccak.tl	keccak256_many	region_param	crypto
 src-tl/crypto/keccak.tl	keccak8_group	region_global	crypto
 src-tl/crypto/keccak.tl	keccak_sponge_buf	region_global	crypto
 src-tl/crypto/keccak.tl	keccak256	region_param	crypto
-src-tl/crypto/secp256k1.tl	ec_wnaf	crypto_core	crypto
 src-tl/crypto/secp256k1.tl	k6_pdbl	jit_cpu	crypto
 src-tl/crypto/secp256k1.tl	k6_pmadd	jit_cpu	crypto
 src-tl/crypto/secp256k1.tl	k6_pjadd	jit_cpu	crypto
@@ -118,7 +117,6 @@ src-tl/crypto/secp256k1.tl	k6_vsqn	jit_cpu	crypto
 src-tl/crypto/secp256k1.tl	k6_vinv	jit_cpu	crypto
 src-tl/crypto/secp256k1.tl	k6_scinv	jit_cpu	crypto
 src-tl/crypto/secp256k1.tl	k6_rtab	jit_cpu	crypto
-src-tl/crypto/secp256k1.tl	k6_adds	crypto_core	crypto
 src-tl/crypto/secp256k1.tl	k6_shamir	jit_cpu	crypto
 src-tl/crypto/secp256k1.tl	ecb_ninv	jit_cpu	crypto
 src-tl/crypto/secp256k1.tl	ecv_run	jit_cpu	crypto
