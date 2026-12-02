@@ -1186,6 +1186,16 @@ for s in 1 3 5; do
   if [ "$rf/$rh" = 0/0 ] && [ $want ]; then cmp_runs "nonce seed $s (feeder $fd, budget $mib MiB: ring $ar, seen $as answers, $fr, $fs fed, new-hash $an answers)" "$W/f.out" "$W/h.out"
   else bad "nonce seed $s: exit full=$rf disk3=$rh: $nl"; fi
 done
+# seed 5 evicts nothing: with TL_D3H_SYNCW=50 the tables still sync every
+# 50 marks of the ring (node/state_disk3_hot.tl d3h_due), with no eviction
+# in the window, so a first eviction long after does not find a ring that
+# may have come round: alike, every answer the store's, the sync seen
+cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rf=0; rh=0
+"$W/sf" "$NS" 5 0 16 "$W/d2.bin" 1 1 400 < "$W/g.lines" > "$W/f.out" || rf=$?
+TL_D3H_SYNCW=50 TL_D3H_WAIT=1 TL_V3_RT_MIB=32 TL_D3H_CHECK=1 "$W/s3" "$NS" 5 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+if [ "$rf/$rh" = 0/0 ] && grep -q '^state_disk3: nonce tables synced on distance' "$W/h.out"; then cmp_runs "nonce seed 5, synced on distance (TL_D3H_SYNCW=50): $(grep -m1 'synced on distance' "$W/h.out" | sed 's/.* at /at /')" "$W/f.out" "$W/h.out"
+else bad "nonce seed 5 synced on distance: exit full=$rf disk3=$rh: $(grep '^state_disk3: nonce ring ' "$W/h.out" | tail -n 1)"; fi
 # the feeder's canary (TL_D3H_FEED=9: every 7th ring index's hashed key off
 # by a bit): the check mode stops at it (75)
 cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
@@ -1393,7 +1403,7 @@ for kr in 1 0; do
   cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
   rx=0
   TL_D3T_KPOP=10 TL_D3_KREARM=$kr TL_D3_R3=1 TL_D3_R3_W=1 TL_D3_STX=1 "$W/s3" "$STEPS" 1 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
-  kp=$(stx "$W/x.out" kpub); ra=$(grep -c '^state_disk3: kept chain re-armed' "$W/x.out")
+  kp=$(stx "$W/x.out" kpub); ra=$(grep -c '^state_disk3: kept chain re-armed' "$W/x.out" || :)
   kpr="$kpr $kp"
   if [ "$rx" = 0 ] && { [ "$kr" = 0 ] || [ "$ra" -ge 1 ]; } && { [ "$kr" = 1 ] || [ "$ra" = 0 ]; }; then
     cmp_runs "stager: a lost kept chain, TL_D3_KREARM=$kr ($kp from a keep, $ra re-arms)" "$W/f.out" "$W/x.out"

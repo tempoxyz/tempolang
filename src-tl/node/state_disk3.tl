@@ -1992,6 +1992,14 @@ fn d3_evict_idle() -> IdEvicted {
 
 fn d3_evict_idle0() -> u64 {
     if v3t_stat(0) <= v3t_budget(1) && v3t_stat(1) <= v3t_budget(2) {
+        if d3h_due() == 1 {
+            // no eviction, but the ring moved far since the last sync: a sync
+            // window with nothing in it, so the first eviction does not find
+            // a ring that may have come round, drop the tables and pop every
+            // kept slot (node/state_disk3_hot.tl d3h_due)
+            let s0 = d3h_sync();
+            d3h_after_evict(s0);
+        }
         return 0;
     }
     if d3_evk > 1 {

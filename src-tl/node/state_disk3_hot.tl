@@ -1125,6 +1125,35 @@ session D3Sync {
     SyOpen -> by d3h_after_evict;
 }
 
+// TL_D3H_SYNCW (default 1,000,000; 0: off): 1 when the tables are held
+// and the committed pointer advanced that far since the last build or sync.
+// Syncs otherwise run only before an eviction, so with the record table
+// under its budget for 3,000,000 marks or more (D3H_CAP) the first
+// eviction's sync finds a ring that may have come round, drops the tables
+// and pops every kept slot (d3h_after_evict, with its rebuild).
+var d3h_k_syncw: [u8; 16] = "TL_D3H_SYNCW=";
+var d3h_syncw: u64;                // 1 + TL_D3H_SYNCW (0: not read)
+var d3h_n_wsync: u64;              // syncs on the distance bound (no eviction)
+fn d3h_due() -> u64 {
+    if d3h_syncw == 0 {
+        d3h_syncw = wadd(d3s_env(bufaddr(d3h_k_syncw), 13, d3_env_read(), 1000000), 1);
+    }
+    if d3h_syncw == 1 || d3h_st != 1 || d3h_adv < wsub(d3h_syncw, 1) || d3h_me() == 0 {
+        return 0;
+    }
+    d3h_n_wsync = wadd(d3h_n_wsync, 1);
+    if d3h_n_wsync == 1 {
+        // once: "state_disk3: nonce tables synced on distance (no eviction) at <advance>"
+        d3h_puts(bufaddr(d3h_m_ws), 64);
+        put_num(d3h_adv);
+        put(10);
+        flush();
+    }
+    return 1;
+}
+
+var d3h_m_ws: [u8; 64] = "state_disk3: nonce tables synced on distance (no eviction) at ";
+
 fn d3h_sync() -> SyOpen {
     d3h_sync0();
     return 1;
