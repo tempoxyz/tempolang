@@ -8,4 +8,4 @@ xe/xe_sys.tl
 tests/mc.tl
 tests/mc_xstage.tl
 edit xe/xe_stage.tl s/const XSG_NB = 8; /const XSG_NB = 2; /
-edit xe/xe_stage.tl s/pid != 0 \&\& xo_wait4\(pid, 1\) == pid/mch_reaped(XSG_NP * k + p) == 1/
+edit xe/xe_stage.tl s/pid != 0 \&\& xo_wait4\(pid, 1, RT_CH_STAGER\) == pid/mch_reaped(XSG_NP * k + p) == 1/

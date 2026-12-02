@@ -22,6 +22,6 @@ tests/mc.tl
 tests/mc_xseal.tl
 edit xe/xe_seal.tl s/let pid = xo_fork\(\);/let pid = mch_fork();/
 edit xe/xe_seal.tl s/(        \} else if r == XSL_STOP \{\n            )xo_exit\(0\);/$1return 0;/
-edit xe/xe_seal.tl s/xo_wait4\(xsl_hpid, 1\) == xsl_hpid/mch_reaped(xsl_hpid) == xsl_hpid/
+edit xe/xe_seal.tl s/xo_wait4\(xsl_hpid, 1, RT_CH_XE_SEAL\) == xsl_hpid/mch_reaped(xsl_hpid) == xsl_hpid/
 edit xe/xe_seal.tl s/(\n            )(store64\(sh \+ XSL_S_DONE, r\);)/$1mch_hdie(r); $2/
 edit xe/xe_seal.tl s/(\n            )std_bytes_cp32\(sh \+ XSL_S_ROOT, bufaddr\(xsl_hroot\)\);(\n            store64\(sh \+ XSL_S_ERR, e\);\n            )mch_hdie\(r\); store64\(sh \+ XSL_S_DONE, r\);/$1mch_hdie(r); store64(sh + XSL_S_DONE, r);$2std_bytes_cp32(sh + XSL_S_ROOT, bufaddr(xsl_hroot));/
