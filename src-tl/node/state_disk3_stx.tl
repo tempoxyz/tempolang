@@ -294,8 +294,9 @@ var d3x_kring: [u8; 16] = "TL_D3X_RING=";
 // adoption waits, up to D3X_SXW ns, for the stager to have handled the
 // generation (d3x_sx_ready)
 var d3x_ksx: [u8; 16] = "TL_V2_SHX=";
-// TL_D3X_VSCAN (default 1 with xe's intake, TL_XE_SRC=1, else 0; 0 off, 1
-// on): the validator's own view keeps no union
+// TL_D3X_VSCAN (default 2 with xe's intake, TL_XE_SRC=1, else 0; 0 off, 1
+// on, 2 on until L's reads miss often: TL_D3X_VSMAX):
+// the validator's own view keeps no union
 // of the delta layers (store/v2_delta.tl v2l_rd_scan), as the forked
 // readers' (TL_D3R_SCAN) already do: a view advance takes the layers' ids
 // only, instead of merging every live layer back into a union at each new
@@ -309,6 +310,11 @@ var d3x_ksx: [u8; 16] = "TL_V2_SHX=";
 // child on main 44da217aa: +5.0% tx/s (docs/REAL_STATE.md). Without xe's
 // intake the validator reads the store itself, so the union stays there.
 var d3x_kvscan: [u8; 16] = "TL_D3X_VSCAN=";
+// TL_D3X_VSMAX (with TL_D3X_VSCAN=2, default 2048): L's layer searches a
+// view, averaged, past which L keeps a union again (store/v2_delta.tl
+// v2l_rd_scan_auto)
+var d3x_kvsmax: [u8; 16] = "TL_D3X_VSMAX=";
+const D3X_VSMAX = 2048;
 var d3x_kxsrc: [u8; 16] = "TL_XE_SRC=";
 var d3x_vscan: u64;
 // TL_V2_RDLEAN (default 1 with xe's intake, TL_XE_SRC=1, else 0; 0 off,
@@ -2804,8 +2810,12 @@ fn d3x_child(ppid: u64) -> ! {
     if d3_env_num(bufaddr(d3x_kxsrc), 10, 0, 0) == 1 {
         vsd = 1;
     }
-    if d3_env_num(bufaddr(d3x_kvscan), 13, vsd, 0) == 1 {
+    // 2 with xe's intake: the scan until L's reads miss often
+    let vs = d3_env_num(bufaddr(d3x_kvscan), 13, 2 * vsd, 0);
+    if vs == 1 {
         d3x_vscan = v2l_rd_scan();
+    } else if vs == 2 {
+        d3x_vscan = v2l_rd_scan_auto(d3_env_num(bufaddr(d3x_kvsmax), 13, D3X_VSMAX, 1));
     }
     sd2r_start(slot);
     if d3_env_num(bufaddr(d3x_klean), 13, vsd, 0) == 1 {
