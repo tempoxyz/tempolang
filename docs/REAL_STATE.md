@@ -20,6 +20,47 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe over disk3 at 75 GiB: the D1 row of record at 3c5e8e53a, and an interleaved A/B against aac906bf3 (2026-12-01)
+
+**xe over disk3 includes 92,624 tx/s at 75 GiB (150k offered, median of 3), and Rust tempo 1.19.0 + rr_patch replayed every chain block by block. D1 (a verified median >= 100,000) does not pass. On the same box, 3c5e8e53a beats aac906bf3 in 6 of 6 interleaved pairs (medians 95,541 against 92,599, +3.2%). The row's median sits below aac906bf3's recorded 95,422 because of box-to-box spread, not a regression.**
+Main 3c5e8e53a (after ae0524e70, where TL_D3_R3_PROV defaults to 3). The commit was fixed before the first run and used for every D1 run.
+Box T: one m4-metal-large in AMS (EPYC 9254, msr loaded), nothing else on it. xe_box.sh's clock gate read 4,060-4,061 MHz on cores 0-7 in every run (all valid).
+Settings, the aac906bf3 section's method: xe_box.sh d3run, bloat75gf (the dump's sha256 188029a5..., equal to that section's), pack.sh STATE_FILES=xe XE_COLD=disk3 FULL_R3=1 (D3_XE=1, the default) with TL_XE_SRC=1, 150k offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, txgen on the node's box (TXGEN_CPUS=8-23,32-47, 4 pipes), N=3, VERIFY=0. Every load ran before every check.
+
+- **Verify** (the two-box method): box R, a second m4-metal-large in AMS, regenerated bloat75gf (same sha256) and imported it into stock Rust 1.19.0 (80.4 min, /data on XFS with reflink).
+  check-base --root passed: the stored trie's root equals the import's (0x7c6b173d...), 256 sampled leaves, 0 bad, so the base is marked base_trie_ok=root.
+  The chains moved from T to R through the hosted Hand with copy_files (sha256 equal on all three).
+  Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6 (RR_INCR=1) replayed all three in parallel through xe_box.sh verify (VERIFY_TL=0): 3 of 3 all_ok, rust_import_ok=1, rust_blocks equal to each run's finalized height, 860-881 s each.
+  The node logs were kept this time, so xe_chain_check.py also tied every stored block to the node's chain over RPC and to load_sum's counted blocks, finalized hash included: chain_ok in all three. There is no tempolang second check at 75 GiB.
+- **Memory** (de9119278's rule): every run valid, memory.events high/max/oom/oom_kill 0/0/0/0, workingset_refault_file 0, pgmajfault 26. anon+shmem peaked at 13.61-13.68 GiB (56.7-57.0% of the cap), file cache at 14.82-14.92 GiB.
+
+| 150k offered, 75 GiB | Included tx/s | Offered | Block p50 / p99 | CPU / tx | Cores | L: XP build / F fin, us/tx | Rust 1.19.0 + rr_patch replay |
+|---|---|---|---|---|---|---|---|
+| r1 | 91,230 | 138.3k | 283 / 704 ms | 67.2 us | 6.13 | 8.49 / 0.25 | all_ok, 208 of 208 blocks (3,011,220 txs) |
+| r2 | 95,614 | 140.9k | 278 / 693 ms | 65.7 us | 6.28 | 8.09 / 0.25 | all_ok, 210 of 210 (3,118,345) |
+| r3 | 92,624 | 138.4k | 281 / 712 ms | 66.9 us | 6.20 | 8.36 / 0.25 | all_ok, 208 of 208 (3,062,533) |
+| **median** | **92,624** | | | 66.9 us | | | 3 of 3 |
+
+- L comes from scripts/engine/kv_sum.py: the XP lines' build time per included tx over the full blocks, including x3's root wait (1.8-1.9 us/tx), and F's fin_us per tx.
+- Against aac906bf3's row (95,422): -2.9%. The A/B below shows the gap is the box, not the code. Block p99 is 693-712 ms against 441-471 ms there; aac906bf3 shows the same p99 on this box (690-731 ms).
+
+**A/B, same box T, after the D1 runs.** aac906bf3 was packed the same way (pack.sh STATE_FILES=xe XE_COLD=disk3 FULL_R3=1 at that commit). Both arms ran under 3c5e8e53a's harness with the arguments above, each arm at its own commit's defaults. Order: aac906bf3, then 3c5e8e53a, for 6 rounds. Unverified (VERIFY=0): the chains are kept, not replayed.
+
+| pair | aac906bf3 tx/s | 3c5e8e53a tx/s | CPU / tx, aac / new | L XP build, aac / new | F fin, aac / new |
+|---|---|---|---|---|---|
+| 1 | 93,144 | 94,979 | 66.8 / 65.7 us | 8.15 / 8.08 | 0.29 / 0.25 |
+| 2 | 93,200 | 93,670 | 66.5 / 66.9 | 8.18 / 8.27 | 0.30 / 0.24 |
+| 3 | 92,288 | 94,680 | 66.7 / 66.0 | 8.29 / 8.08 | 0.28 / 0.25 |
+| 4 | 92,427 | 97,114 | 67.4 / 64.8 | 8.31 / 7.92 | 0.29 / 0.26 |
+| 5 | 92,770 | 97,751 | 67.0 / 64.2 | 8.23 / 7.86 | 0.29 / 0.26 |
+| 6 | 91,766 | 96,104 | 67.6 / 65.0 | 8.32 / 8.03 | 0.30 / 0.26 |
+| **median** | **92,599** | **95,541** | 66.9 / 65.3 | 8.26 / 8.06 | 0.29 / 0.255 |
+
+- 3c5e8e53a wins every pair, by +470 to +4,981 tx/s. Its leader's build is about 0.2 us/tx lower, and finalize about 0.04 us/tx lower.
+- Since it never lost, the filer-off arm (TL_XE_FIN_W=0) was not run.
+- aac906bf3 measured 92,599 here against its recorded 95,422 on another AMS box: about 3% of box-to-box spread at 75 GiB. A single-box median near the 100k gate needs an interleaved control to be read.
+- Every A/B run is valid: memory.events 0/0/0/0, and the clock gate read 4,060-4,061 MHz.
+
 ## xe over disk3 at 10 and 75 GiB, D3_XE=1 against D3_XE=0, the baseline before TL_XE_D3P2 (main aac906bf3, 2026-12-01)
 
 **xe over disk3 includes 97,653 tx/s at 10 GiB and 95,422 at 75 GiB (150k offered, medians of 3), every chain replayed by Rust tempo 1.19.0; the seam's link (D3_XE=1, #978's default) costs nothing measurable against the stub (D3_XE=0: 98,161). xe in memory cannot run either size at 24G.**
