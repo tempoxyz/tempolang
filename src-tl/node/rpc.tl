@@ -8,12 +8,14 @@
 // RS_CAP bytes: a header, one RS_TX entry per tx (sender, hash, fee payer,
 // receipt fields), the raw block (debug_getRawBlock bytes) and the
 // receipts' log lists, most in node/rpc_logz.tl's compact form (a TIP-20
-// transfer's two logs take about 45 of their 320 RLP bytes; "H <port>
-// <bytes>" sets another size, before the
-// RPC starts). RS_CAP is 6 GiB, about 720 devnet blocks of 16k transfers
-// (8.5 MiB each: 11 minutes at 1 block/s), so a load run's blocks can be
-// read back after it; the mapping is lazy, so a quiet chain touches only
-// the bytes its blocks take. A validator maps it from a file (rs_fset,
+// transfer's two logs take about 45 of their 320 RLP bytes). The ring's
+// size is its retention promise (rs_cap_for below): with no size named,
+// every block's full record (receipts, logs, transactions) stays readable
+// for at least TL_RPC_KEEP_S seconds of blocks (180 by default) while the
+// chain runs at up to TL_RPC_TPS transactions a second (64,000 by
+// default), so a load run's receipts can be read back after it; "H <port>
+// <bytes>" names the size instead, before the RPC starts. The mapping is
+// lazy, so a quiet chain touches only the bytes its blocks take. A validator maps it from a file (rs_fset,
 // rs_fmap below), so its pages are reclaimable page cache. Blocks are
 // found by number (slot number %
 // RS_SLOTS) and by hash, txs by hash (open-addressed tables whose hits are
@@ -32,7 +34,13 @@
 
 @deterministic;
 
-const RS_CAP = 1610612736;  // 1.5 GiB: a few seconds of a load's blocks in full; their summaries (rsl_) last longer
+const RS_CAP = 1610612736;  // 1.5 GiB: the smallest ring rs_cap_for gives; past the ring, summaries (rsl_) last longer
+// The retention promise rs_cap_for sizes the ring by: RS_BPT ring bytes a
+// transaction (the store keeps 0.46 KB a transaction of a TIP-20 load,
+// docs/EXEC_ENGINE.md, rounded up), x the rate, x the seconds kept.
+const RS_BPT = 512;
+const RS_KEEP_S = 180;       // TL_RPC_KEEP_S's default: a 90 s run and its read-back
+const RS_TPS = 64000;        // TL_RPC_TPS's default: the n=4 AWS bench's ~62k tx/s
 const RS_MAX = 68719476736;  // rs_mem maps this many bytes (MAP_NORESERVE); rs_cap is at most it
 const RS_SLOTS = 65536;
 const RS_HDR = 80;           // number, ntx, rawlen, flags, hash @32, certificate offset (rel) @64 and length @72
@@ -48,7 +56,7 @@ const RS_F_RCPT = 1;         // receipts recorded (executed)
 const RS_F_ROOTS = 2;        // receipts, bloom and state roots matched
 
 @mem_fill(rs_cap, 1, 0, "rs_alloc hands out ring offsets below rs_cap (a record that would pass it wraps to 0) and every read of rs_mem is at an offset it recorded: rs_mem is touched below rs_cap of its RS_MAX bytes") var rs_mem: u64;
-@mem_input("rpc_ring") var rs_cap: u64;             // ring bytes (RS_CAP unless the H line names a size; at most RS_MAX)
+@mem_input("rpc_ring") var rs_cap: u64;             // ring bytes (rs_cap_for unless the H line names a size; at most RS_MAX)
 var rs_head_off: Off;        // next write offset
 var rs_num: [u64; RS_SLOTS]; // number + 1 of the record in the slot, 0 empty
 var rs_off: [Off; RS_SLOTS];
@@ -110,6 +118,8 @@ var rs_fpath: [u8; 4112];     // the file's path, 0-terminated; empty: anonymous
 var rs_fback: u64;            // 1: rs_mem's first rs_cap bytes map rs_fpath's file
 var rs_fsuf: [u8; 16] = ".rpcring";
 var rs_k_file: [u8; 24] = "TL_RPC_RING_FILE=";
+var rs_k_keep: [u8; 16] = "TL_RPC_KEEP_S=";
+var rs_k_tps: [u8; 16] = "TL_RPC_TPS=";
 
 // The ring's file: the path at base (0-terminated within its n bytes, at
 // most RS_FPN) and ".rpcring"; before rpc_init only.
@@ -177,13 +187,56 @@ world rpc_ring_os { disk: rs_fmap, rs_fdmap; }
     return c;
 }
 
+// The ring's bytes for keeping keep seconds of blocks at tps transactions
+// a second (0: the default of either): RS_BPT x tps x keep, at most
+// 1/RS_CG_DIV of cg_mib MiB (the cgroup's memory.max, lib/layout.tl; 0
+// when none: the ring's page cache counts against it, beside a store's
+// datadir pages, so a capped box keeps 1.5 GiB at 24 GiB), at least
+// RS_CAP and at most RS_MAX. A heavier transaction (more logs, a bigger
+// raw form) than RS_BPT bytes shortens the window in proportion; the
+// "node: rpc_ring <bytes>" line says what the ring holds.
+const RS_CG_DIV = 16;
+@total fn rs_cap_for(keep: u64, tps: u64, cg_mib: u64) -> u64 {
+    let k = keep;
+    if k == 0 {
+        k = RS_KEEP_S;
+    }
+    let t = tps;
+    if t == 0 {
+        t = RS_TPS;
+    }
+    if t > RS_MAX / RS_BPT {
+        return RS_MAX;
+    }
+    let per = RS_BPT * t;
+    if k > RS_MAX / per {
+        return RS_MAX;
+    }
+    let c = per * k;
+    if cg_mib != 0 && cg_mib < RS_MAX / 1048576 {
+        let m = cg_mib * 1048576 / RS_CG_DIV;
+        if c > m {
+            c = m;
+        }
+    }
+    if c < RS_CAP {
+        return RS_CAP;
+    }
+    return c;
+}
+
 @total @once fn rpc_init() -> u64 {
     if rpc_on == 1 {
         return 0;
     }
     rpc_on = 1;
     if rs_cap == 0 {
-        rs_cap = RS_CAP;
+        let cg = 0;
+        // the cgroup's memory.max, when below the RAM (lib/layout.tl ly_cgroup)
+    if ly_mib() != 0 && ly_cg == 1 {
+            cg = ly_mem;
+        }
+        rs_cap = rs_cap_for(imp_env(bufaddr(rs_k_keep), 14, 0), imp_env(bufaddr(rs_k_tps), 11, 0), cg);
     }
     if rs_cap > RS_MAX {
         rs_cap = RS_MAX;
