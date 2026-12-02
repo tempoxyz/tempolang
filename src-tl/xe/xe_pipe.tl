@@ -117,6 +117,9 @@ var xpp_l_fed: u64;
 var xpp_l_hint: u64;
 var xpp_l_rounds: u64;
 var xpp_l_struck: u64;
+var xpp_l_expd: u64;                 // refs dropped as expired (valid_before <= the block's time): at the selection, or struck
+var xpp_l_sx3: u64;                  // of the struck, those expired (valid_before <= the block's time: hd_inv 4, the nonce window's code 3): dropped, not retried
+var xpp_l_sinv: u64;                 // the handler's code (hd_inv_last) when a round struck a transaction that had not expired
 var xpp_l_cut: u64;
 var xpp_l_freed: u64;
 var xpp_l_back: u64;
@@ -129,6 +132,7 @@ var xpp_l_scap: u64;
 // totals
 var xpp_n_prop: u64;
 var xpp_n_struck: u64;
+var xpp_n_expd: u64;
 var xpp_n_cut: u64;
 var xpp_n_slow: u64;
 var xpp_n_xfail: u64;
@@ -582,8 +586,24 @@ fn xpp_multi_on() -> u64 {
     return 0;
 }
 
+// 1 when ref r's transaction is an expiring-nonce one whose valid_before is
+// at or before the block's time ts_ms (s): the handler refuses it
+// (valid_before <= now: hd_inv 4, and check_and_mark_expiring_nonce's
+// window, code 3) in this block and every later one, so it is dropped,
+// never retried (a retried one kept the queue at its cap with
+// transactions no block could include).
+fn xpp_expired(r: u64, ts_ms: Millis) -> u64 {
+    let vb = load64(xe_src_rec(r) + XR_VB);
+    let now: u64 = ts_ms / 1000;
+    if vb != 0 && vb <= now {
+        return 1;
+    }
+    return 0;
+}
+
 // Selection: refs popped from the ready queue into xpp_refs (xpp_n), up to
-// the cap. Never fails (an empty block is a block).
+// the cap. Never fails (an empty block is a block). An expired ref
+// (xpp_expired) is dropped as it is popped.
 @budget(stage=xe_select, us_tx=0.3, ratchet=5.0, field=P.merge_us, per=P.t)
 fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     let t0 = imp_now_us();
@@ -624,6 +644,7 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     let nh = 0;
     let c = 0;
     xpp_l_gone = 0;
+    xpp_l_expd = 0;
     if multi == 1 {
         pr_bid = wadd(pr_bid, 1);    // mh_held walks the parent's unfinalized chain once for this selection
     }
@@ -658,6 +679,11 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
                 nh = nh + 1;
                 continue;
             }
+        }
+        if xpp_expired(r, ts_ms) == 1 {
+            xe_src_drop(r);
+            xpp_l_expd = wadd(xpp_l_expd, 1);
+            continue;
         }
         let x = xe_src_rec(r);
         sum = wadd(sum, load64(x + XR_GAS));
@@ -820,7 +846,14 @@ fn xpp_hints(b: u64) -> u64 {
     while k < cut && j <= wadd(b, k) && wadd(b, k) < PR_MAXTX fuel PR_MAXTX {
         let r = xpp_ref(wadd(b, k));
         if load8(sk + k) == 1 {
-            xe_src_retry(r);
+            if xpp_expired(r, ts_ms) == 1 {
+                xe_src_drop(r);
+                xpp_l_sx3 = wadd(xpp_l_sx3, 1);
+                xpp_l_expd = wadd(xpp_l_expd, 1);
+            } else {
+                xe_src_retry(r);
+                xpp_l_sinv = hd_inv_last;
+            }
             xpp_l_struck = wadd(xpp_l_struck, 1);
         } else {
             if j < PR_MAXTX {
@@ -881,6 +914,8 @@ fn xpp_fp(b: u64) -> u64 {
     let t0 = imp_now_us();
     xpp_dirty = 0;
     xpp_l_struck = 0;
+    xpp_l_sx3 = 0;
+    xpp_l_sinv = 0;
     xpp_l_cut = 0;
     x3_hot(bufaddr(xpp_par), ts_ms);   // TL_XE=3: the hot segment on the kernel (xe_x3.tl)
     xpp_fp(x3_base());                 // the general segment's footprints (xe_fp.tl)
@@ -1482,6 +1517,7 @@ var xpp_busy: u64;
     xpp_l_n = n;
     xpp_n_prop = wadd(xpp_n_prop, 1);
     xpp_n_struck = wadd(xpp_n_struck, xpp_l_struck);
+    xpp_n_expd = wadd(xpp_n_expd, xpp_l_expd);
     xpp_n_cut = wadd(xpp_n_cut, xpp_l_cut);
     return 1;
 }

@@ -23,7 +23,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow, conc (the
@@ -1574,6 +1574,13 @@ fi
 if [ -f tests/xe/hold.sh ] && grp xe && want xe_hold; then
   if bash tests/xe/hold.sh > "$T/xe_hold.log" 2>&1; then ok "xe_hold ($(tail -n 1 "$T/xe_hold.log" | cut -c1-200))"; else bad xe_hold "$(grep FAIL "$T/xe_hold.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_hold
+fi
+# an admitted transaction past its valid_before before its block (tests/xe/exp.sh:
+# a lone xe validator with TL_XE_SRC=1 and a long cadence): dropped at the
+# selection, never struck or retried, and the valid one beside it included
+if [ -f tests/xe/exp.sh ] && grp xe && want xe_exp; then
+  if bash tests/xe/exp.sh > "$T/xe_exp.log" 2>&1; then ok "xe_exp ($(tail -n 1 "$T/xe_exp.log" | cut -c1-200))"; else bad xe_exp "$(grep FAIL "$T/xe_exp.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_exp
 fi
 
 # Blocks of 30,000+ transactions through xe's intake (tests/xe/big.sh: a
