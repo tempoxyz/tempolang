@@ -230,7 +230,15 @@ var pax_efg: u64;            // window transactions (from pax_hb) before slice p
 var pax_esn: u64;            // worker 0: its slices grouped
 var pax_esg: u64;            // worker 0: window transactions before slice pax_esn
 var pax_exn: u64;            // the expiring-nonce count so far (pax_xn)
-var pax_ebad: u64;           // 1: a block of it did not decode
+// Worker: a block of the early window did not decode (Bad) or none failed
+// (Good).
+machine PaxEbad {
+    Good, Bad;
+    Good -> Bad;
+    Bad -> Bad;
+    * -> Good;
+}
+var pax_ebad: PaxEbad;           // a block of it did not decode
 var pax_lbl6: [u8; 48] = " parx_wwait_us= parx_waits=";
 // An unset TL_PARX_WAIT waits for each record once pax_place has put the
 // committer and every worker on a CPU of its own with at least 8 CPUs
@@ -2097,7 +2105,11 @@ fn pax_subof(cnt: u64, tn: u64) -> u64 {
         pax_sn = pax_esn;
         pax_sg = pax_esg;
         pax_xn = pax_exn;
-        pax_bad_blk = pax_ebad;
+        if pax_ebad == PaxEbad.Bad {
+            pax_bad_blk = 1;
+        } else {
+            pax_bad_blk = 0;
+        }
     }
     pax_eg = 0;
     pax_cf = f;
@@ -2174,14 +2186,14 @@ fn pax_early(ng: u64) -> u64 {
         pax_esn = 0;
         pax_esg = pax_efg;
         pax_exn = 0;
-        pax_ebad = 0;
+        pax_ebad = PaxEbad.Good;
     }
     let lim = pax_es;
     if lim > ns {
         lim = ns;
     }
     let run = 0;
-    if pax_ef < lim && pax_ebad == 0 {
+    if pax_ef < lim && pax_ebad == PaxEbad.Good {
         run = 1;
     }
     if run == 0 && (pax_wid != 0 || pax_esn >= pax_ef) {
@@ -2220,7 +2232,7 @@ fn pax_early(ng: u64) -> u64 {
         }
         let fg = pax_p1(w, f * sub, e, pax_efg);
         if pax_bad_blk != 0 {
-            pax_ebad = 1;
+            pax_ebad = PaxEbad.Bad;
         } else {
             pax_efg = fg;
             pax_ef = f + 1;
