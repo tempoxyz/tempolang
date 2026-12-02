@@ -2090,6 +2090,7 @@ fn x3_ring_need(nc: u64) -> u64 {
     if nc > PR_MAXTX {
         return XE_U64;
     }
+    x3_rf_mark(0);
     if x4_covered() == 1 {
         return x4_ring_skip(nc);     // TL_XE=4: the ring and seen table exact in the arenas (xe_x4.tl)
     }
@@ -2277,6 +2278,7 @@ fn x3_ring_need(nc: u64) -> u64 {
                 x3_gj = j1;
             }
             rd = wadd(rd, 1);
+            x3_rf_rd[0] = wadd(x3_rf_rd[0], 1);
             hd_copy(rs1, x1 + X3_TOLD, 32);   // (no cell names a slot not held)
             x3_hold(ps);
             store64(x1 + X3_TFL, 4);
@@ -2294,6 +2296,7 @@ fn x3_ring_need(nc: u64) -> u64 {
                 return XE_U64;
             }
             rd = wadd(rd, 1);
+            x3_rf_rd[1] = wadd(x3_rf_rd[1], 1);
             let e1 = bswap(load64(x3_s(X3_SV) + 24));
             if e1 != 0 {
                 xe_seen_put(mm, rs1, ps, e1);
@@ -2302,6 +2305,7 @@ fn x3_ring_need(nc: u64) -> u64 {
         }
         j1 = j1 + 1;
     }
+    x3_rf_mark(1);
     let j4 = 0;
     while j4 < nc && j4 < PR_MAXTX fuel PR_MAXTX {
         let j5 = wadd(j4, X3_PFD);
@@ -2406,6 +2410,7 @@ fn x3_ring_need(nc: u64) -> u64 {
                         return XE_U64;
                     }
                     rd = wadd(rd, 1);
+                    x3_rf_rd[1] = wadd(x3_rf_rd[1], 1);
                     let e2 = bswap(load64(x3_s(X3_SV) + 24));
                     if e2 != 0 {
                         xe_seen_put(mm, rs2, p2, e2);
@@ -2416,6 +2421,7 @@ fn x3_ring_need(nc: u64) -> u64 {
             j2 = j2 + 1;
         }
     }
+    x3_rf_mark(2);
     // the candidates' entries: a live one refuses its candidate
     let k = 0;
     let stop = 0;
@@ -2441,6 +2447,7 @@ fn x3_ring_need(nc: u64) -> u64 {
                 return XE_U64;
             }
             rd = wadd(rd, 1);
+            x3_rf_rd[2] = wadd(x3_rf_rd[2], 1);
             if hd_iszero(v, 24) == 0 || bswap(load64(v + 24)) > x3_now {
                 live = 1;
             }
@@ -2459,7 +2466,60 @@ fn x3_ring_need(nc: u64) -> u64 {
         jc = jc + 1;
     }
     x3_l_rfn = wadd(x3_l_rfn, rd);
+    x3_rf_mark(3);
     return k;
+}
+
+// x3_ring_need's rounds measured (the XP line's x3_rfa_*, x3_rfb_*,
+// x3_rfc_*): round 1 (a: the ring slots, with their keys and hints, and the
+// held slots' seen entries, counted in b's reads), round 2 (b: the slots'
+// hashes' seen entries) and the candidates' own seen entries (c). Per
+// round: reads (x3_rf_rd), us between the marks (x3_rf_us), and of the
+// node reads the nonce tables answered (nt) and the ones that fell to the
+// record table or the store (fall), from xe_nst_d3.tl xn_nt_ans (0 in
+// memory). Mark 0 at the start, i after round i; a round an early return
+// skipped gets nothing.
+var x3_rf_rd: [u64; 3];
+var x3_rf_us: [u64; 3];
+var x3_rf_nt: [u64; 3];
+var x3_rf_fl: [u64; 3];
+var x3_rf_t: u64;
+var x3_rf_a: u64;
+var x3_rf_f: u64;
+var x3_rf_m: u64;
+fn x3_rf_mark(i: u64) -> u64 {
+    let t = imp_now_us();
+    let a = xn_nt_ans(0);
+    let f = xn_nt_ans(1);
+    if i > 0 && i <= 3 && x3_rf_m == i - 1 {
+        x3_rf_us[i - 1] = wadd(x3_rf_us[i - 1], wsub(t, x3_rf_t));
+        x3_rf_nt[i - 1] = wadd(x3_rf_nt[i - 1], wsub(a, x3_rf_a));
+        x3_rf_fl[i - 1] = wadd(x3_rf_fl[i - 1], wsub(f, x3_rf_f));
+    }
+    x3_rf_t = t;
+    x3_rf_a = a;
+    x3_rf_f = f;
+    x3_rf_m = i;
+    return 0;
+}
+
+// " x3_rfa_n=.. x3_rfa_us=.. x3_rfa_nt=.. x3_rfa_fall=.." and b, c: totals
+// since the start (the XP line's are cumulative; a block's is the
+// difference of two lines).
+fn x3_rf_print() -> u64 {
+    let i = 0;
+    while i < 3 fuel 3 {
+        put(' '); put('x'); put('3'); put('_'); put('r'); put('f'); put('a' + i); put('_'); put('n'); put('=');
+        put_num(x3_rf_rd[i]);
+        put(' '); put('x'); put('3'); put('_'); put('r'); put('f'); put('a' + i); put('_'); put('u'); put('s'); put('=');
+        put_num(x3_rf_us[i]);
+        put(' '); put('x'); put('3'); put('_'); put('r'); put('f'); put('a' + i); put('_'); put('n'); put('t'); put('=');
+        put_num(x3_rf_nt[i]);
+        put(' '); put('x'); put('3'); put('_'); put('r'); put('f'); put('a' + i); put('_'); put('f'); put('a'); put('l'); put('l'); put('=');
+        put_num(x3_rf_fl[i]);
+        i = i + 1;
+    }
+    return 0;
 }
 
 // The us of this proposal's execution that the selection does not learn
@@ -3927,6 +3987,7 @@ fn x3_summary() -> u64 {
     x3_wprint(0);
     x4_print(0);
     x3r_print(0);
+    x3_rf_print();
     return 0;
 }
 
@@ -4021,6 +4082,7 @@ fn x3_result() -> u64 {
     x3_wprint(1);
     x4_print(1);
     x3r_print(1);
+    x3_rf_print();
     return 0;
 }
 unitless x3_arm_off "disarms the next import (arm off): us is the microseconds the import waited and its result a status (0), not an offset";
