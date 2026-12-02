@@ -208,7 +208,7 @@ world fpx_os { clock: fpx_nap; }
     while w < fpx_n && w < PX_MAXW fuel 64 {
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
         if pid == 0 {
-            fpx_worker(w, imp_pdeath_lfd(fpx_ppid));
+            px_exit(fpx_worker(w, imp_pdeath_lfd(fpx_ppid)));    // its exit code (px_exit forgets the parent's workers)
         }
         if slt(pid, 0) == 1 {
             break;
@@ -490,7 +490,7 @@ fn fpx_w_exec(w: u64) -> u64 {
                 syscall6(24, 0, 0, 0, 0, 0, 0);
             } else {
                 if nd_getppid() != fpx_ppid {
-                    syscall6(60, 0, 0, 0, 0, 0, 0);
+                    return 0;              // fpx_start's child block exits
                 }
                 // FUTEX_WAIT (shared) while the ring's length is still wl:
                 // fpx_wake at the next hand, or a second at most
@@ -504,7 +504,7 @@ fn fpx_w_exec(w: u64) -> u64 {
         let len = load64(eh);
         let op = load64(eh + 8);
         if len < FPX_HDR || len - FPX_HDR > FPX_BUF {
-            syscall6(60, 9, 0, 0, 0, 0, 0);
+            return 9;
         }
         let n = wsub(len, FPX_HDR);
         if n > 0 {

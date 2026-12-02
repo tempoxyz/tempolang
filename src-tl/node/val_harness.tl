@@ -522,7 +522,7 @@ fn vh_drain() -> u64 {
             if ((e >> 48) & 65535) != 0 {
                 if (e & 4294967295) == wsub(vh_rfd, 1) {
                     if vh_drain() == 1 {
-                        exit(0);
+                        return 0;    // vh_go's child block exits
                     }
                 } else {
                     let c = syscall6(43, e & 4294967295, 0, 0, 0, 0, 0);
@@ -586,6 +586,7 @@ fn vh_fork_idle(on: u64) -> u64 {
     if pid == 0 {
         ly_child();
         vh_serve();
+        exit(0);    // vh_serve returns once the counters pipe is drained and closed
     }
     vh_fork_idle(0);
     // the validator keeps no copy of the listeners or the read end
