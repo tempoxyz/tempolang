@@ -162,4 +162,4 @@ jobs:
           bash -x tests/xe/early.sh > /tmp/early.out 2>&1
           echo "early.sh exit $?"
           tail -n 80 /tmp/early.out
-          ls -la /tmp/early.* 2>/dev/null; command -v python3 xxd jq curl nc ss
+          for f in /tmp/xe_early.*/run.log /tmp/xe_early.*/run/*.log; do [ -f "$f" ] && { echo "== $f"; tail -n 40 "$f"; }; done
