@@ -49,7 +49,13 @@ const KC_E_BAD_KEY_ID = 0xb0aeb53e;      // InvalidKeyId()
 const KC_E_BURNED = 0xc96f8deb;          // KeyAuthorizationWitnessAlreadyBurned()
 const KC_E_LEGACY_SEL = 0x5806c0fd;      // LegacyAuthorizeKeySelectorChanged(bytes4)
 
-var kc_inited: u64;
+// kc_init's one-time setup: Cold until kc_init ran, Ready after.
+machine KcInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var kc_inited: KcInit;
 var kc_b: u64;           // 24 scratch words
 var kc_b_buf: [u8; 768];
 var kc_t_revoked: u64;   // KeyRevoked(address,address)
@@ -75,10 +81,10 @@ var kc_ka_coff: u64;     //   allowedCalls (length word), an offset of it
 var kc_ka_loff: u64;     //   limits (length word): its offset in the input, or KC_NOF
 
 @total @once fn kc_init() -> u64 {
-    if kc_inited == 1 {
+    if kc_inited == KcInit.Ready {
         return 0;
     }
-    kc_inited = 1;
+    kc_inited = KcInit.Ready;
     kc_b = bufaddr(kc_b_buf);
     np_put32(bufaddr(kc_tb), 0x14ce4f0c8c129364, 0x36b733974fb13d10, 0xfc13e8c41c06dc8e, 0x19d82001c93d7989);
     np_put32(bufaddr(kc_tb) + 32, 0x7c46af0758d3eca5, 0xe8195833bff1e515, 0x3f6249fc0f2968a8, 0x78fd28544315a03c);
@@ -473,7 +479,13 @@ const KC_MAXN = 4294967296;
 }
 
 var kc_efh: u64;         // kc_efh_at() once kc_efh_once ran
-var kc_efh_ok: u64;      // 1 once kc_efh_once ran
+// kc_efh: Unset until kc_efh_once hashed it, Ready after.
+machine KcEfh {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var kc_efh_ok: KcEfh;
 var kc_efhb: [u8; 33];   // keccak256([0xef]) (32), then the preimage byte
 
 @total @span(return, 33) fn kc_efh_at() -> u64 {
@@ -482,8 +494,8 @@ var kc_efhb: [u8; 33];   // keccak256([0xef]) (32), then the preimage byte
 
 // kc_efh, hashed on first use.
 @total @once fn kc_efh_once() -> u64 {
-    if kc_efh_ok == 0 {
-        kc_efh_ok = 1;
+    if kc_efh_ok == KcEfh.Unset {
+        kc_efh_ok = KcEfh.Ready;
         let h = kc_efh_at();
         store8(h + 32, 0xef);
         keccak256(h + 32, 1, h);

@@ -133,13 +133,19 @@ var np_rvmb: [u8; 32];
 var np_rvvb: [u8; 32];
 
 // np_rv_m and the buffers made with it, on first use.
-var np_rv_inited: u64;
+// np_rv_m_once's one-time setup: Cold until np_rv_m_once ran, Ready after.
+machine NpRvInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var np_rv_inited: NpRvInit;
 
 @total @once fn np_rv_m_once() -> u64 {
-    if np_rv_inited == 1 {
+    if np_rv_inited == NpRvInit.Ready {
         return 0;
     }
-    np_rv_inited = 1;
+    np_rv_inited = NpRvInit.Ready;
     np_rv_m = bufaddr(np_rvmb);
     np_rv_v = bufaddr(np_rvvb);
     return 0;

@@ -39,7 +39,13 @@ const VC_NCH = 262145;               // VC_STRCAP / 32 + 1
 const VC_MSG_LEN = 97;
 
 var vc_msgs: [u8; VC_MSG_LEN] = "inboundAddressoutboundAddressinput was not of the form `<ip>:<port>`Parse(AddrParseError(Socket))";
-var vc_inited: u64;
+// vc_init's one-time setup: Cold until vc_init ran, Ready after.
+machine VcInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var vc_inited: VcInit;
 var vc_a: u64;           // 0xcccccccc00..: bufaddr(vc_ab)
 var vc_ab: [u8; 32];
 var vc_b: u64;           // scratch words vc_b + 32k, k < 32
@@ -64,10 +70,10 @@ const VC_LZ2 = 50331776;             // 2 VC_LZN
 var vc_lzm: [u8; VC_LZ2]; // string arguments 0 and 1, copied (from_utf8_lossy: 3 VC_STRCAP each)
 
 @once @total fn vc_init() -> u64 {
-    if vc_inited == 1 {
+    if vc_inited == VcInit.Ready {
         return 0;
     }
-    vc_inited = 1;
+    vc_inited = VcInit.Ready;
     np_put20(bufaddr(vc_ab), 0xcccccccc);
     vc_a = bufaddr(vc_ab);
     vc_b = bufaddr(vc_b_buf);

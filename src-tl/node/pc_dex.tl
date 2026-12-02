@@ -62,7 +62,13 @@ const DXE_INDEX_SET = 0x1918c05d;
 const DXE_INVALID_CURRENCY = 0xf5993428;   // TIP20Error::InvalidCurrency
 const DXE_TIP20_INVALID_TOKEN = 0xc1ab6dc1;
 
-var dx_inited: u64;
+// dx_init's one-time setup: Cold until dx_init ran, Ready after.
+machine DxInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var dx_inited: DxInit;
 var dx_a: u64;            // bufaddr(dx_ab): checked code names dx_ab itself
 var dx_ab: [u8; 32];      // DEX address 0xdec0.. (20 bytes, 12 zero)
 var dx_pusd: u64;         // pathUSD 0x20c0...0 (20 bytes)
@@ -82,10 +88,10 @@ var dx_has: u64;          // bool result
 var dx_nt: u64;           // next_initialized_tick result (biased)
 
 @once @total fn dx_init() -> u64 {
-    if dx_inited == 1 {
+    if dx_inited == DxInit.Ready {
         return 0;
     }
-    dx_inited = 1;
+    dx_inited = DxInit.Ready;
     np_put20(bufaddr(dx_ab), 0xdec00000);
     dx_a = bufaddr(dx_ab);
     np_put20(dx_cw(0), 0x20c00000);

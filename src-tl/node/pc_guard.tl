@@ -31,7 +31,13 @@ const GD_E_INVALID_RECEIPT = 0xc0098aac;
 const GD_E_INVALID_CLAIM_ADDR = 0x1f842a90;
 const GD_E_UNAUTHORIZED = 0x5c4aa7dc;
 
-var gd_inited: u64;
+// gd_init's one-time setup: Cold until gd_init ran, Ready after.
+machine GdInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var gd_inited: GdInit;
 var gd_b: [u8; 512];     // scratch bytes (words 0..15: gd_bw)
 var gd_rc: u64;          // receipt, 320 bytes
 var gd_t_blocked: u64;
@@ -66,10 +72,10 @@ var gd_rlb: [u8; 256];
 var gd_rbbb: [u8; 32];
 
 @once @total fn gd_init() -> u64 {
-    if gd_inited == 1 {
+    if gd_inited == GdInit.Ready {
         return 0;
     }
-    gd_inited = 1;
+    gd_inited = GdInit.Ready;
     gd_rc = bufaddr(gd_rcb);
     gd_orig = bufaddr(gd_origb);
     gd_to = bufaddr(gd_tob);

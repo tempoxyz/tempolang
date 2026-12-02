@@ -78,7 +78,13 @@ const P384J_CC_Z = 4;
 const P384J_CC_NZ = 5;
 const P384J_NOB = 0xffffffff;   // no b operand
 
-var p384j_tried: u64;
+// The P-384 code writer: Untried until p384_jit_init ran once, Tried after (p384j_mul says whether it is on).
+machine P384jTry {
+    Untried, Tried;
+    Untried -> Tried;
+    Tried -> Tried;
+}
+var p384j_tried: P384jTry;
 var p384j_code: u64;
 var p384j_base: u64;
 var p384j_cpu: [u8; 16];
@@ -1091,10 +1097,10 @@ fn p384j_cpuid7_ebx() -> u64 {
 
 // Writes the code once (see the header); returns 1 when it is on.
 @once fn p384_jit_init() -> u64 {
-    if p384j_tried != 0 {
+    if p384j_tried != P384jTry.Untried {
         return p384j_mul != 0;
     }
-    p384j_tried = 1;
+    p384j_tried = P384jTry.Tried;
     if p384_nojit != P384Jit.Allowed {
         return 0;
     }

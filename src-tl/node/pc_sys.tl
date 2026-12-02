@@ -893,7 +893,13 @@ var np_sv_dg: NpSvDg;
 
 
 var np_zf_addr: u64;      // np_zfa_at() once np_zf_a ran
-var np_zf_ok: u64;        // 1 once np_zf_a ran
+// np_zf_a's one-time setup: Unset until np_zf_a ran, Ready after.
+machine NpZf {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var np_zf_ok: NpZf;
 var np_zfab: [u8; 32];    // the account 0x5af2 00.. (20), then zeros
 var np_zfb: [u8; 32];     // a copy of np_zf_addr's 32 bytes (np_zf_a), for checked readers
 
@@ -902,8 +908,8 @@ var np_zfb: [u8; 32];     // a copy of np_zf_addr's 32 bytes (np_zf_a), for chec
 }
 
 @once @total fn np_zf_a() -> u64 {
-    if np_zf_ok == 0 {
-        np_zf_ok = 1;
+    if np_zf_ok == NpZf.Unset {
+        np_zf_ok = NpZf.Ready;
         np_put20(np_zfa_at(), 0x5af20000);
         np_zf_addr = np_zfa_at();
         np_put20(bufaddr(np_zfb), 0x5af20000);  // the same 20 bytes: 5a f2, then zeros
@@ -987,7 +993,13 @@ const TF_E_EXISTS = 0x15ef3a57;      // TokenAlreadyExists(address)
 const TF_MAXL = 16777216;            // longest string argument (NP_OUTCAP)
 const TF_MAXW = 524288;              // its data words
 
-var tf_inited: u64;
+// tf_init's one-time setup: Cold until tf_init ran, Ready after.
+machine TfInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var tf_inited: TfInit;
 var tf_b: u64;           // scratch words tf_b + 32k, k < 32
 var tf_b_buf: [u8; 1024];
 var tf_spa: [u64; 8];    // decoded string argument i: data address, length
@@ -1007,10 +1019,10 @@ var tf_fab: [u8; 32];    // 0x20fc 00.. (20), then zeros
 }
 
 @once @total fn tf_init() -> u64 {
-    if tf_inited == 1 {
+    if tf_inited == TfInit.Ready {
         return 0;
     }
-    tf_inited = 1;
+    tf_inited = TfInit.Ready;
     tf_b = bufaddr(tf_b_buf);
     np_put32(bufaddr(tf_tc), 0x44f7b8011db3e364, 0x7a530b4ff635726d, 0xe5fafc8fa8ad10f0, 0xf31c0eb9dd52fc65);
     np_put32(bufaddr(tf_tr), 0x4811f35680ba814b, 0xed6b0b926a2949c8, 0xa1000f4f2443cfe9, 0x978745d46a251aec);
