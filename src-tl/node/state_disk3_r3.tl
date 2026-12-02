@@ -440,7 +440,7 @@ fn d3s_start() -> u64 {
     // TL_D3_NDB=1: the Nonce precompile's database and its root worker, and
     // r3 told its storage is external (node/state_disk3_ndb.tl), before r3
     // forks
-    d3n_open(bufaddr(d3_path));
+    d3_rc(d3n_open(bufaddr(d3_path)), 40);
     d3s_go();
     d3_say(bufaddr(d3s_m_on), 40);
     put_num(d3s_nw);

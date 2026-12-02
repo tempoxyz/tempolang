@@ -235,7 +235,9 @@ fn main() -> u64 {
             let v = nd_w(k, e);
             if v != 18446744073709551615 {
                 nd_enc(bufaddr(nd_v32), v);
-                ndb_put(nd_key(k), bufaddr(nd_v32), e);
+                if ndb_put(nd_key(k), bufaddr(nd_v32), e) != 0 {
+                    exit(4);
+                }
                 if ndbw_op(nd_key(k), bufaddr(nd_v32)) != 0 {
                     exit(4);
                 }

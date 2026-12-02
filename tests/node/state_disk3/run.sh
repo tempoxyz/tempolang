@@ -814,7 +814,8 @@ nrun_runs() {
 # the owner out of v2 and every later one loading NDB's checkpoint and WAL;
 # then killed at 300 and 900 ms and reopened at a commit; the canary
 # TL_NDB_CAN=1 (a checkpoint that names its block plus one) refused at the
-# reopen (exit 4); and an NDB datadir opened with TL_D3_NDB=0 refused.
+# reopen ("ndb refused at open"); and an NDB datadir opened with
+# TL_D3_NDB=0 refused.
 # NDB_ONLY=1: only these.
 ndb_runs() {
   cp "$W/d1.bin" "$W/d3.bin"
@@ -860,7 +861,7 @@ ndb_runs() {
   rk=0
   # shellcheck disable=SC2086
   env $X TL_D3_MERGE_K=1 "$W/s3" "$STEPS" 99 0 16 "$W/n.v2" 1 < "$W/g.lines" > "$W/k.out" 2>&1 || rk=$?
-  if [ "$rk" = 4 ] && grep -q 'ndb refused at open' "$W/k.out"; then ok "ndb canary 1 (a checkpoint one block off) refused at the reopen"
+  if [ "$rk" != 0 ] && grep -q 'ndb refused at open' "$W/k.out"; then ok "ndb canary 1 (a checkpoint one block off) refused at the reopen (exit $rk)"
   else bad "ndb canary 1 not caught: exit $rk: $(grep -m1 'state_disk3' "$W/k.out")"; fi
   # an NDB datadir opened without NDB: refused
   cp --sparse=always "$W/hp.v2" "$W/n.v2"; rm -f "$W/n.v2.wal" "$W/n.v2.ndbw" "$W/n.v2.ndbc0" "$W/n.v2.ndbc1"

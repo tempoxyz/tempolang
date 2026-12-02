@@ -28,9 +28,10 @@
 //   slot the generation names, then the superblock's NDB fields
 //   (v2_sb_ndb_set) before the flip; the stager moves the WAL's live start
 //   to it after the adoption.
-// Exits: 4 a restart's checkpoint, WAL or root disagrees with v2; 76
-// store/ndb.tl's; 77 TL_D3_NDB=1 without r3 or the stager, or a WAL write
-// that failed or found no room.
+// Stops (through d3_rc and the stager's d3x_rc, with a line saying why): a
+// restart whose checkpoint, WAL or root disagrees with v2 ("ndb refused at
+// open"), TL_D3_NDB=1 without r3 or the stager, a table past its keys or a
+// WAL write that failed or found no room ("ndb WAL failed").
 
 @deterministic;
 
@@ -116,8 +117,7 @@ fn d3n_env() -> u64 {
     d3n_can = d3_env_num(bufaddr(d3n_kcan), 11, 0, 0);
     st_keccak256(bufaddr(d3h_naddr), 20, bufaddr(d3n_hk));
     v2_xown_arm(bufaddr(d3n_hk));
-    ndb_init();
-    return 0;
+    return ndb_init();
 }
 
 // The precompile's storage root in v2's account record (its finalized
@@ -135,14 +135,15 @@ var d3n_acct: [u8; 136];
 // keccak(rlp("")): the empty trie
 var d3n_eroot: [u8; 32] = [0x56, 0xe8, 0x1f, 0x17, 0x1b, 0xcc, 0x55, 0xa6, 0xff, 0x83, 0x45, 0xe6, 0x92, 0xc0, 0xf8, 0x6e, 0x5b, 0x48, 0xe0, 0x1b, 0x99, 0x6c, 0xad, 0xc0, 0x01, 0x62, 0x2f, 0xb5, 0xe3, 0x63, 0xb4, 0x21];
 
-fn d3n_refuse(why: u64) -> ! {
+// A refused open: its message, then why (the caller stops the store).
+fn d3n_refuse(why: u64) -> u64 {
     d3n_say(bufaddr(d3n_m_open), 48, why);
-    exit(4);
-    return 0;
+    return why;
 }
 
 // The store's open (d3s_start, after v2_given_settle, before r3 starts):
 // the table, its WAL position and the root worker. path: the state file's.
+// 0, or why it refused (d3n_refuse; the caller stops the store).
 @span(path, 4096) fn d3n_open(path: u64) -> u64 {
     if d3n_mode != D3Ndb.On {
         return 0;
@@ -152,10 +153,10 @@ fn d3n_refuse(why: u64) -> ! {
         d3_say(bufaddr(d3n_m_req), 80);
         put(10);
         flush();
-        exit(77);
+        return 77;
     }
-    if ndbw_open(path) != 0 || ndbf_open(path, 1) != 0 || ndbf_open(path, 2) != 0 {
-        d3n_refuse(1);
+    if ndb_mapped() == 0 || ndbw_open(path) != 0 || ndbf_open(path, 1) != 0 || ndbf_open(path, 2) != 0 {
+        return d3n_refuse(1);
     }
     let blk = v2_block();
     d3n_v2root(bufaddr(d3n_root));
@@ -166,20 +167,22 @@ fn d3n_refuse(why: u64) -> ! {
         v2_sb_ndb_root(bufaddr(d3n_r2));
         let rc = ndbc_load(1 + (gen & 1), gen, cb, bufaddr(d3n_r2), 0);
         if rc != 0 {
-            d3n_refuse(10 + rc);
+            return d3n_refuse(10 + rc);
         }
         ndbw_replay(v2_sb_ndb(3), v2_sb_ndb(4), blk);
         if ndb_block() != blk {
-            d3n_refuse(20);
+            return d3n_refuse(20);
         }
         ndb_root_of(bufaddr(d3n_r2));
         if pf_cmp(bufaddr(d3n_r2), bufaddr(d3n_root)) != 1 {
-            d3n_refuse(21);
+            return d3n_refuse(21);
         }
     } else {
         // the first open with NDB: the owner's slots copied out of v2's
         // pages (every layer is merged), checkpointed at once
-        ndb_clear();
+        if ndb_clear() != 0 {
+            return d3n_refuse(32);
+        }
         let it = 0;
         v2_slots_iter(bufaddr(d3h_naddr));
         while it < 4294967296 fuel 4294967296 {
@@ -187,27 +190,27 @@ fn d3n_refuse(why: u64) -> ! {
                 break;
             }
             v2_next_hs(bufaddr(d3n_hs));
-            if v3t_zero(bufaddr(d3n_v)) == 0 {
-                ndb_put(bufaddr(d3n_hs), bufaddr(d3n_v), 0);
+            if v3t_zero(bufaddr(d3n_v)) == 0 && ndb_put(bufaddr(d3n_hs), bufaddr(d3n_v), 0) != 0 {
+                return d3n_refuse(33);
             }
             it = it + 1;
         }
         ndb_publish(0, blk, bufaddr(d3n_root));
         ndbw_at(0, 0, 0, 0);
         if ndbc_write(2, 1, blk, 0, bufaddr(d3n_root), 0, 0) != 0 {
-            d3n_refuse(30);
+            return d3n_refuse(30);
         }
         v2_xown_now();
         v2_sb_ndb_set(1, blk, bufaddr(d3n_root), 0, 0);
         if v2_sb_write_now() != 0 {
-            d3n_refuse(31);
+            return d3n_refuse(31);
         }
     }
     // the root worker over the table as it is now (ndb_base_at)
     ndr_init();
     ndr_start(NDB_NC);
     if ndr_base_root(bufaddr(d3n_r2)) != 0 || pf_cmp(bufaddr(d3n_r2), bufaddr(d3n_root)) != 1 {
-        d3n_refuse(40);
+        return d3n_refuse(40);
     }
     r3_config_xown(2, bufaddr(d3n_hk));
     d3n_say(bufaddr(d3n_m_on), 48, ndb_live());
@@ -271,14 +274,15 @@ fn d3n_rebase() -> u64 {
     return 0;
 }
 
-// After the stager's open: NDB needs it (its writes are the stager's).
+// After the stager's open: NDB needs it (its writes are the stager's). 0,
+// or 77 (the caller stops the store).
 fn d3n_check() -> u64 {
     if d3n_mode == D3Ndb.On && d3x_on != D3xRole.Leader {
         flush();
         d3_say(bufaddr(d3n_m_req), 80);
         put(10);
         flush();
-        exit(77);
+        return 77;
     }
     return 0;
 }
@@ -305,10 +309,14 @@ fn d3n_begin(ep: u64) -> u64 {
     if d3n_ishk(hk) == 0 {
         return v2_put_slot_hh(addr, hk, slot, hs, val);
     }
-    ndb_put(hs, val, d3n_ep);
+    let rc = ndb_put(hs, val, d3n_ep);
+    if rc != 0 {
+        d3n_say(bufaddr(d3n_m_wal), 48, rc);
+        return 70 + rc;
+    }
     if ndbw_op(hs, val) != 0 {
         d3n_say(bufaddr(d3n_m_wal), 48, 3);
-        exit(77);
+        return 73;
     }
     d3n_dirty = wadd(d3n_dirty, 1);
     return 0;
@@ -317,7 +325,10 @@ fn d3n_begin(ep: u64) -> u64 {
 // A staged destroy: the owner's storage wiped in the table too.
 @span(addr, 20, hk, 32) fn d3n_del(addr: u64, hk: u64) -> u64 {
     if d3n_ishk(hk) == 1 {
-        ndb_wipe(d3n_ep);
+        let rc = ndb_wipe(d3n_ep);
+        if rc != 0 {
+            return 70 + rc;
+        }
         d3n_wiped = 1;
         d3n_dirty = wadd(d3n_dirty, 1);
     }
@@ -345,7 +356,7 @@ fn d3n_begin(ep: u64) -> u64 {
     let rc = ndbw_log(block, d3n_ep, d3n_wiped, bufaddr(d3n_root));
     if rc != 0 {
         d3n_say(bufaddr(d3n_m_wal), 48, rc);
-        exit(77);
+        return 74 + rc;
     }
     ndb_publish(d3n_ep, block, bufaddr(d3n_root));
     let i = block & (D3N_BR - 1);

@@ -2442,7 +2442,7 @@ fn sb_store_load(path: u64) -> u64 {
     }
     // TL_D3_NDB=1 (node/state_disk3_ndb.tl): the Nonce precompile's storage
     // in its own database; v2 told before its open
-    d3n_env();
+    d3_rc(d3n_env(), 42);
     if d3_open(path) != 0 {
         return D3_SB_E_STORE;
     }
@@ -2516,7 +2516,7 @@ fn sb_store_load(path: u64) -> u64 {
     // TL_D3_STX=1: the stager owns the store from here on
     // (node/state_disk3_stx.tl)
     d3x_open();
-    d3n_check();
+    d3_rc(d3n_check(), 41);
     // TL_D3E_FVH=1: the history slot's reader (node/state_disk3_xe.tl
     // d3_xe_open; a no-op without the seam)
     d3_xe_open();

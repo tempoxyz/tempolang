@@ -247,13 +247,6 @@ world ndb_log_os { disk: ndbf_open1, ndbf_pread1, ndbf_pwrite1, ndbf_sync1, ndbf
 
 // --- the WAL -------------------------------------------------------------------------
 
-@span(return, NDB_BUFB) fn ndbw_buf() -> u64 {
-    if ndbw_b == 0 {
-        exit(NDB_HALT);
-    }
-    return ndbw_b;
-}
-
 // The buffers, once (ndbw_open and ndbc_open call it).
 fn ndbw_bufs() -> u64 {
     if ndbw_b == 0 {
@@ -307,13 +300,12 @@ fn ndbw_begin() -> u64 {
 }
 
 @must @span(hs, 32, v32, 32) fn ndbw_op(hs: u64, v32: u64) -> u64 {
-    if ndbw_nops == NDB_OPS {
+    if ndbw_nops == NDB_OPS || ndbw_b == 0 {
         return 1;
     }
-    let b = ndbw_buf();
     let o = NDB_RH + ndbw_nops * NDB_OE;
-    std_bytes_cp32(mpt_sl(b, NDB_BUFB, o, 32), hs);
-    std_bytes_cp32(mpt_sl(b, NDB_BUFB, o + 32, 32), v32);
+    std_bytes_cp32(mpt_sl(ndbw_b, NDB_BUFB, o, 32), hs);
+    std_bytes_cp32(mpt_sl(ndbw_b, NDB_BUFB, o + 32, 32), v32);
     ndbw_nops = ndbw_nops + 1;
     return 0;
 }
@@ -346,7 +338,9 @@ fn ndbw_begin() -> u64 {
 // fdatasynced: 0, or 1 (a write or the sync failed), or 2 (the ring has no
 // room before the checkpoint's position: a checkpoint is overdue).
 @span(root32, 32) fn ndbw_log(block: u64, e: u64, flags: u64, root32: u64) -> u64 {
-    let b = ndbw_buf();
+    if ndbw_b == 0 {
+        return 1;
+    }
     let body = ndbw_nops * NDB_OE;
     let tot = wadd(NDB_RH + body, 4095) / 4096 * 4096;
     if tot > NDB_BUFB || tot > NDB_WRING {
@@ -359,7 +353,7 @@ fn ndbw_begin() -> u64 {
     if ndbw_hits(at, tot) == 1 {
         return 2;
     }
-    let h = mpt_sl(b, NDB_BUFB, 0, NDB_RH);
+    let h = mpt_sl(ndbw_b, NDB_BUFB, 0, NDB_RH);
     pf_zero(h, NDB_RH);
     pf_w64(h, NDB_RH, 0, NDBW_MAGIC);
     pf_w64(h, NDB_RH, 8, ndbw_seq);
@@ -370,11 +364,11 @@ fn ndbw_begin() -> u64 {
     pf_w64(h, NDB_RH, 48, flags);
     std_bytes_cp32(mpt_sl(h, NDB_RH, 56, 32), root32);
     let pad = wsub(tot, NDB_RH + body);
-    pf_zero(mpt_sl(b, NDB_BUFB, NDB_RH + body, pad), pad);
+    pf_zero(mpt_sl(ndbw_b, NDB_BUFB, NDB_RH + body, pad), pad);
     let s = ndb_sum(0x6A09E667F3BCC909, h, 120);
-    s = ndb_sum(s, mpt_sl(b, NDB_BUFB, NDB_RH, body), body);
+    s = ndb_sum(s, mpt_sl(ndbw_b, NDB_BUFB, NDB_RH, body), body);
     pf_w64(h, NDB_RH, 120, s);
-    if ndbf_write(0, at, mpt_sl(b, NDB_BUFB, 0, tot), tot) != 0 {
+    if ndbf_write(0, at, mpt_sl(ndbw_b, NDB_BUFB, 0, tot), tot) != 0 {
         return 1;
     }
     if ndbf_sync(0) != 0 {
@@ -389,11 +383,13 @@ fn ndbw_begin() -> u64 {
 // The record at off with seq into the buffer, checked: its padded bytes,
 // or 0 when none is whole there.
 fn ndbw_read(off: u64, seq: u64) -> u64 {
-    let b = ndbw_buf();
+    if ndbw_b == 0 {
+        return 0;
+    }
     if off > NDB_WRING - NDB_RH {
         return 0;
     }
-    let h = mpt_sl(b, NDB_BUFB, 0, NDB_RH);
+    let h = mpt_sl(ndbw_b, NDB_BUFB, 0, NDB_RH);
     if ndbf_read(0, off, h, NDB_RH) != 0 {
         return 0;
     }
@@ -406,11 +402,11 @@ fn ndbw_read(off: u64, seq: u64) -> u64 {
     if NDB_RH + body > tot {
         return 0;
     }
-    if ndbf_read(0, off + NDB_RH, mpt_sl(b, NDB_BUFB, NDB_RH, body), body) != 0 {
+    if ndbf_read(0, off + NDB_RH, mpt_sl(ndbw_b, NDB_BUFB, NDB_RH, body), body) != 0 {
         return 0;
     }
     let s = ndb_sum(0x6A09E667F3BCC909, h, 120);
-    s = ndb_sum(s, mpt_sl(b, NDB_BUFB, NDB_RH, body), body);
+    s = ndb_sum(s, mpt_sl(ndbw_b, NDB_BUFB, NDB_RH, body), body);
     if s != pf_r64(h, NDB_RH, 120) {
         return 0;
     }
@@ -423,13 +419,14 @@ fn ndbw_read(off: u64, seq: u64) -> u64 {
 // that is not whole, ends it. The writer's position is set after the last
 // applied record. Returns the number applied; ndbw_lastb the last block.
 var ndbw_lastb: u64;
+var ndbw_rerr: u64;                 // 1: the replay could not apply a record (the table full)
 fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
     let seq = seq0;
     let off = off0;
     let n = 0;
     ndbw_lastb = 0;
-    let b = ndbw_buf();
-    while n < 4294967296 fuel 4294967296 {
+    ndbw_rerr = 0;
+    while n < 4294967296 && ndbw_b != 0 fuel 4294967296 {
         let tot = ndbw_read(off, seq);
         if tot == 0 && off != 0 {
             // a record that did not fit before the end went to 0
@@ -441,7 +438,7 @@ fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
         if tot == 0 {
             break;
         }
-        let h = mpt_sl(b, NDB_BUFB, 0, NDB_RH);
+        let h = mpt_sl(ndbw_b, NDB_BUFB, 0, NDB_RH);
         let blk = pf_r64(h, NDB_RH, 16);
         if blk > upto {
             break;
@@ -449,13 +446,22 @@ fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
         let e = pf_r64(h, NDB_RH, 24);
         let k = pf_r64(h, NDB_RH, 32);
         if (pf_r64(h, NDB_RH, 48) & 1) != 0 {
-            ndb_wipe(e);
+            if ndb_wipe(e) != 0 {
+                ndbw_rerr = 1;
+                break;
+            }
         }
         let i = 0;
         while i < k && i < NDB_OPS fuel 4194240 {
             let o = NDB_RH + i * NDB_OE;
-            ndb_put(mpt_sl(b, NDB_BUFB, o, 32), mpt_sl(b, NDB_BUFB, o + 32, 32), e);
+            if ndb_put(mpt_sl(ndbw_b, NDB_BUFB, o, 32), mpt_sl(ndbw_b, NDB_BUFB, o + 32, 32), e) != 0 {
+                ndbw_rerr = 1;
+                break;
+            }
             i = i + 1;
+        }
+        if ndbw_rerr != 0 {
+            break;
         }
         ndb_publish(e, blk, mpt_sl(h, NDB_RH, 56, 32));
         ndbw_lastb = blk;
@@ -472,30 +478,22 @@ fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
 
 // --- the checkpoint ------------------------------------------------------------------
 
-@span(return, NDB_CKB) fn ndbc_buf() -> u64 {
-    if ndbc_cb == 0 {
-        exit(NDB_HALT);
-    }
-    return ndbc_cb;
-}
-
 // The table as of epoch e (block, its root, the WAL's position after it)
 // into checkpoint slot k (1 or 2) as generation gen: entries first, the
 // header last, then fdatasync. 0, 1 (a write or the sync failed), or 2 (a
 // version it needed was gone: the writer ran too far ahead; nothing is
 // named by it).
 @span(root32, 32) fn ndbc_write(k: u64, gen: u64, block: u64, e: u64, root32: u64, wseq: u64, woff: u64) -> u64 {
-    if k < 1 || k > 2 {
+    if k < 1 || k > 2 || ndbc_cb == 0 {
         return 1;
     }
-    let cb = ndbc_buf();
     let s = 0x6A09E667F3BCC909;
     let off = NDB_CH;
     let fill = 0;
     let cnt = 0;
     let i = 0;
     while i < NDB_NC fuel 8388608 {
-        let r = ndb_cell_at(i, e, mpt_sl(cb, NDB_CKB, fill, 32), mpt_sl(cb, NDB_CKB, wadd(fill, 32), 32));
+        let r = ndb_cell_at(i, e, mpt_sl(ndbc_cb, NDB_CKB, fill, 32), mpt_sl(ndbc_cb, NDB_CKB, wadd(fill, 32), 32));
         if r == 2 {
             return 2;
         }
@@ -503,8 +501,8 @@ fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
             fill = wadd(fill, NDB_OE);
             cnt = wadd(cnt, 1);
             if fill == NDB_CKB {
-                s = ndb_sum(s, cb, NDB_CKB);
-                if ndbf_write(k, off, cb, NDB_CKB) != 0 {
+                s = ndb_sum(s, ndbc_cb, NDB_CKB);
+                if ndbf_write(k, off, ndbc_cb, NDB_CKB) != 0 {
                     return 1;
                 }
                 off = wadd(off, NDB_CKB);
@@ -518,7 +516,7 @@ fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
     }
     if fill > 0 {
         let fl = fill;
-        let tl = mpt_sl(cb, NDB_CKB, 0, fl);
+        let tl = mpt_sl(ndbc_cb, NDB_CKB, 0, fl);
         s = ndb_sum(s, tl, fl);
         if ndbf_write(k, off, tl, fl) != 0 {
             return 1;
@@ -571,8 +569,9 @@ var ndbc_woff: u64;
     if cnt > NDB_MAX {
         return 4;
     }
-    ndb_clear();
-    let cb = ndbc_buf();
+    if ndb_clear() != 0 || ndbc_cb == 0 {
+        return 1;
+    }
     let s = 0x6A09E667F3BCC909;
     let left = cnt * NDB_OE;
     let off = NDB_CH;
@@ -585,7 +584,7 @@ var ndbc_woff: u64;
             n0 = NDB_CKB;
         }
         let n = n0;
-        let cs = mpt_sl(cb, NDB_CKB, 0, n);
+        let cs = mpt_sl(ndbc_cb, NDB_CKB, 0, n);
         if ndbf_read(k, off, cs, n) != 0 {
             return 1;
         }
@@ -593,7 +592,9 @@ var ndbc_woff: u64;
         let m = n / NDB_OE;
         let q = 0;
         while q < m && q < 65536 fuel 65536 {
-            ndb_put(mpt_sl(cb, NDB_CKB, q * NDB_OE, 32), mpt_sl(cb, NDB_CKB, q * NDB_OE + 32, 32), e);
+            if ndb_put(mpt_sl(ndbc_cb, NDB_CKB, q * NDB_OE, 32), mpt_sl(ndbc_cb, NDB_CKB, q * NDB_OE + 32, 32), e) != 0 {
+                return 1;
+            }
             q = q + 1;
         }
         off = wadd(off, n);

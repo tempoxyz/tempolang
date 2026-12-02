@@ -1,0 +1,10 @@
+# The Nonce precompile's database (store/ndb.tl, store/ndb_log.tl) against
+# its model (tests/ndb_dst.tl): SEED EPOCHS DIR [CANARY]. A forked reader at
+# older epochs, a checkpoint at EPOCHS / 2, a restart from it and the WAL.
+# Canaries: 1 a checkpoint one block off is refused (6), 2 readers that
+# ignore versions and 3 a replay one record short are caught (1).
+1 200 $B/ndb1
+2 120 $B/ndb2
+!6 3 120 $B/ndbc1 1
+!1 3 120 $B/ndbc2 2
+!1 3 120 $B/ndbc3 3
