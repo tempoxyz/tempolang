@@ -234,3 +234,6 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
 @total fn vg_bd_dig_once() -> u64 {
     return 0;
 }
+@total fn pr_init() -> u64 {
+    return 0;
+}
