@@ -20,6 +20,30 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe in memory, uncapped: the in-memory reference at 10 GiB, 133,936 tx/s Rust-replayed; 75 GiB does not fit (main 216448636, 2026-12-02)
+
+**xe in memory includes 133,936 tx/s at 10 GiB with a memory cap that never binds (MEM_CAP=340G, 150k offered, median of 3), and stock Rust tempo 1.19.0 replayed every chain block by block. At 75 GiB xe in memory does not fit on an m4-metal-large: the run was OOM-killed while loading, at 339 GiB of anon+shmem (99.7% of 340G). A 75 GiB in-memory row needs a box with more than ~400 GiB of RAM.**
+
+Method: one m4-metal-large in AMS (EPYC 9254, 377 GiB RAM, msr loaded, xe_box.sh's clock gate 4,060 MHz on cores 0-7 in every run).
+xe_box.sh pack STATE_FILES=xe at 216448636 (root=r3), xe_box.sh run with 42657e2d2's arguments (TL_XE=3 TL_XE_SRC=1
+TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000), MEM_CAP=340G,
+CPUS=0-7, COLD=1, cold phase 30 s, txgen on the node's box (TXGEN_CPUS=8-23,32-47, 4 pipes), VERIFY=0, then xe_box.sh verify
+(VERIFY_TL=0) on each chain. The three runs ran back to back: one arm, nothing to interleave with.
+
+- **Verify**: stock Rust 1.19.0 (697ea978) replayed all 3 chains block by block: rust_import_ok=1, rust_blocks equal to each
+  run's finalized height (245, 243, 244), and xe_chain_check.py tied every stored block to the node's chain over RPC: chain_ok
+  3 of 3. No tempolang second check (VERIFY_TL=0).
+- **Memory**: every 10 GiB run valid, memory.events high/max/oom/oom_kill 0/0/0/0, workingset_refault_file 0, pgmajfault
+  129-131. anon+shmem peaked at 82.9-83.0 GiB (24.4% of the cap), file cache at 61.1 GiB: about 8x the state in anon.
+- **75 GiB** (bloat75gf, an 80.9 GB dump): run 1 exited 137 before its first block, anon+shmem 339.05 GiB (99.7% of the cap),
+  memory.events 0/84,309/3/1: INVALID(mem). Runs 2 and 3 were not run. 75 GiB in memory needs a box with more than ~400 GiB of RAM.
+- Against xe over disk3 at 10 GiB: 1.37x aac906bf3's d3x1 (97,653), a different commit and box, not an A/B.
+
+| 150k offered | Included tx/s (3 runs) | Median | Offered | Block p50 / p99 | CPU / tx | Cores | anon+shmem / file peak | Chain import |
+|---|---|---|---|---|---|---|---|---|
+| **10 GiB xem, MEM_CAP=340G** | 135,358 / 133,936 / 133,884 | **133,936** | 145.9-148.0k | 201-212 / 412-440 ms | 42.7-43.3 us | 5.8 | 82.9-83.0 / 61.1 GiB | Rust all_ok 3/3 |
+| 75 GiB xem, MEM_CAP=340G | OOM-killed (1 run) | - | | | | | 339.05 GiB (99.7%) | |
+
 ## xe over disk3 at 75 GiB: the transactions root on xe_seal's helper while L executes (TL_XE_TXRH=1) against off (fb29bda39, 2026-12-02)
 
 **With TL_XE_TXRH=1, xe over disk3 includes 101,983 tx/s at 75 GiB (150k offered, median of 3) against 101,024 with it off (+0.9%), and every chain was replayed by Rust tempo 1.19.0 + rr_patch. The ranges overlap (off's best 101,958 is above on's worst 101,689), but on wins each of the three adjacent pairs (+1,439, +2,903, +665). L's seal drops from 0.54 to 0.35 µs/tx and L's serial time from 7.54 to 7.38 µs/tx; CPU per tx is 61.91 against 62.18 µs (-0.4%).**
