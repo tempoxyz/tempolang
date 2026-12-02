@@ -262,6 +262,16 @@ fn dz_fv_end() -> u64 {
     if x >= DX_MB {
         return pf_halt(DX_E);
     }
+    if dz_p2() == 1 {
+        // phase 2's node calls: the parent named, the block opened, written,
+        // rooted, then sealed (registered)
+        d3_xe_p2_parent(pd);
+        dz_range2(num, w, wb, n, out32);
+        dz_off[x] = dz_roff;
+        dz_n[x] = dz_rn;
+        dz_num[x] = num;
+        return d3_xe_p2_seal(d32);
+    }
     dz_range(num, w, wb, n, out32);
     dz_off[x] = dz_roff;
     dz_n[x] = dz_rn;
@@ -272,6 +282,14 @@ fn dz_fv_end() -> u64 {
 // A rejected block: its range streamed, closed and rooted as dz_block's,
 // then undone (xc_undo) without d3_block_ws.
 @span(pd, 32, pr, 32, w, wb, out32, 32) fn dz_reject(num: u64, ph: u64, pd: u64, pr: u64, w: u64, wb: u64, n: u64, out32: u64) -> u64 {
+    if dz_p2() == 1 {
+        d3_xe_p2_parent(pd);
+        dz_range2(num, w, wb, n, out32);
+        if d3_xe_p2_reject() != 1 {
+            dx_bad(85, num);
+        }
+        return 0;
+    }
     dz_range(num, w, wb, n, out32);
     if xc_undo(xs_own(7), dz_roff, dz_rn) != IfRes.Ok {
         dx_bad(85, num);
@@ -326,6 +344,55 @@ var dz_rn: u64;
     return 0;
 }
 
+// TL_DZ_P2=1: blocks go through phase 2's node calls (node/state_disk3_xe.tl
+// d3_xe_p2_*): the range opened and parked at the block's begin, each write
+// unparked, put and parked again, then rooted (d3_xe_p2_root), sealed,
+// undone, committed and dropped as the node's state_root, ovl_seal,
+// bk_state_abort, ovl_commit and ovl_drop do under TL_XE_D3P2=1.
+var dz_k_p2: [u8; 16] = "TL_DZ_P2=";
+var dz_zd: [u8; 32];
+var dz_nz: u64;
+var dz_p2v: u64;                   // 1 + TL_DZ_P2 (0: not read yet)
+fn dz_p2() -> u64 {
+    if dz_p2v == 0 {
+        dz_p2v = wadd(d3s_env(bufaddr(dz_k_p2), 9, d3_env_read(), 0), 1);
+    }
+    if dz_p2v == 2 {
+        return 1;
+    }
+    return 0;
+}
+
+@span(w, wb, out32, 32) fn dz_range2(num: u64, w: u64, wb: u64, n: u64, out32: u64) -> u64 {
+    if d3_xe_p2_open(num) != IfRes.Ok {
+        return pf_halt(DX_E);
+    }
+    let o = xs_own(2);
+    let k = 0;
+    while k < n && k < DX_WMAX fuel DX_WMAX {
+        let at = wmul(k, DX_WE);
+        if at > wb || wb - at < DX_WE {
+            return pf_halt(DX_E);
+        }
+        let e = mpt_sl(w, wb, at, DX_WE);
+        let b = xw_unpark(o);
+        if b == 0 {
+            return pf_halt(DX_E);
+        }
+        let r = xw_put(b, dz_xk(pf_r32(e, DX_WE, 0)), XsKind(pf_r32(e, DX_WE, 4)), mpt_sl(e, DX_WE, 8, 32), mpt_sl(e, DX_WE, 40, 32));
+        if xw_park(b) != 0 || r != 0 {
+            return pf_halt(DX_E);
+        }
+        k = k + 1;
+    }
+    if d3_xe_p2_root(out32) != IfRes.Ok {
+        return pf_halt(DX_E);
+    }
+    dz_roff = d3_xe_p2_range(0);
+    dz_rn = d3_xe_p2_range(1);
+    return 0;
+}
+
 fn dz_undo(x: u64) -> u64 {
     if x >= DX_MB {
         return pf_halt(DX_E);
@@ -346,6 +413,20 @@ fn dz_redo(x: u64) -> u64 {
 @span(d32, 32) fn dz_commit(d32: u64) -> u64 {
     if d3t_ecan == 6 {
         dz_can6(d32);
+    }
+    if dz_p2() == 1 {
+        // a digest never registered is refused, then the block commits
+        let z = bufaddr(dz_zd);
+        pf_zero(z, 32);
+        pf_w64(z, 32, 0, wadd(dz_nz, 0x5a5a5a5a));
+        dz_nz = wadd(dz_nz, 1);
+        if d3_xe_p2_commit(z) == IfRes.Ok {
+            return dx_bad(92, 0);
+        }
+        if d3_xe_p2_commit(d32) != IfRes.Ok {
+            dx_bad(90, 0);
+        }
+        return 0;
     }
     return d3_commit(d32);
 }
@@ -371,7 +452,12 @@ fn dz_redo(x: u64) -> u64 {
 }
 
 @span(d32, 32) fn dz_drop(d32: u64) -> u64 {
-    return d3_xe_drop(d32);
+    d3_xe_drop(d32);
+    // phase 2: a dropped block never commits (its digest is refused)
+    if dz_p2() == 1 && d3_xe_p2_commit(d32) == IfRes.Ok {
+        return dx_bad(91, 0);
+    }
+    return 0;
 }
 
 // A load through xe's cold-tier fill, field by field (v3t_rd_a's layout).

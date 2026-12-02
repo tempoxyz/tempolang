@@ -573,6 +573,10 @@ fn xn_block_close(num: BlockNum, ok: u64) -> u64 {
         xn_bc_rej = wadd(xn_bc_rej, 1);
     }
     xn_bc_num = num;
+    // phase 2: a refused or failed block is undone, never registered
+    if ok != 1 {
+        d3_xe_p2_reject();
+    }
     // the EIP-2935 history key two blocks on read ahead off L (TL_D3E_FVH=1)
     d3_xe_hist(num);
     return 0;
