@@ -171,7 +171,7 @@ var d3h_sv: u64;                    // 1: d3h_sraw is seen[the ring slot just an
 // (d3h_sp_hint: x3_ring_need's round 2 hashed seen keys in its
 // keccak256_many batch), else hashes it then. TL_D3H_CHECK=1 hashes every
 // hinted one and halts (75) on a difference.
-var d3h_spre: u64;                  // TL_D3H_SPRE: 1 on (state_disk3.tl sb_store_load reads it)
+var d3h_spre: u64;                  // TL_D3H_SPRE: 1 on, the default; 0 off (state_disk3.tl sb_store_load reads it)
 var d3h_sh: [u8; 32];
 // x3's seen-slot hint (d3h_sp_hint): Held when d3h_sps is keccak(d3h_sph . 1)
 // for the next read.

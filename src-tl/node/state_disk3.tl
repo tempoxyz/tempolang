@@ -2459,7 +2459,7 @@ fn sb_store_load(path: u64) -> u64 {
     d3_init();
     d3h_init();
     d3h_check = d3_env_num(bufaddr(d3_hck), 13, 0, 0);
-    d3h_spre = d3_env_num(bufaddr(d3_sprek), 12, 0, 0) & 1;
+    d3h_spre = d3_env_num(bufaddr(d3_sprek), 12, 1, 0) & 1;
     // the test builds' canaries (tests/d3_canary.tl d3t_h_*)
     d3t_h_env();
     // the nonce feeder (node/state_disk3_hot.tl d3hf_*; TL_D3H_FEED=0: off)

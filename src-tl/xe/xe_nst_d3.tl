@@ -69,7 +69,8 @@ fn xn_hk_on() -> u64 {
 // TL_D3H_SPRE=1: x3 tells disk3's nonce tables that the seen read it is
 // about to make is seen[h]'s (its round 2 hashed the slot in a batch), so
 // the answer after a ring answer needs no keccak (state_disk3_hot.tl
-// d3h_sp_hint, d3h_sp_take). Default 0 until its box A/B wins.
+// d3h_sp_hint, d3h_sp_take). On by default since its 75 GiB box A/B (Rust-replayed 6/6);
+// TL_D3H_SPRE=0 turns it off.
 @total fn xn_sp_on() -> u64 {
     if d3h_spre == 1 {
         return 1;
