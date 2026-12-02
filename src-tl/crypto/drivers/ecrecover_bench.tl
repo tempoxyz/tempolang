@@ -17,6 +17,8 @@ var eb_r: [u64; 7];
 var eb_pos: u64;
 
 // Process CPU time in ns; exit 90 when the clock fails.
+var eb_err: u64;
+
 fn eb_now() -> u64 {
     if syscall6(228, 2, bufaddr(eb_ts), 0, 0, 0, 0) == 0 {
         let s = load64(bufaddr(eb_ts));
@@ -25,7 +27,7 @@ fn eb_now() -> u64 {
             return s * 1000000000 + ns;
         }
     }
-    exit(90);
+    eb_err = 90;
     return 0;
 }
 
@@ -167,7 +169,7 @@ fn eb_line(e: u64) -> u64 {
 fn eb_one(e: u64) -> u64 {
     eb_load(e);
     if ecrecover_address(load8(e + 96)) != 1 {
-        exit(5);
+        return 5;
     }
     return 0;
 }
@@ -214,15 +216,20 @@ fn main() -> u64 {
         t = t + 1;
     }
     if cnt == 0 {
-        exit(4);
+        return 4;
     }
     let run = 0;
     while run < 7 fuel 7 {
         let t0 = eb_now();
+        if eb_err != 0 {
+            return eb_err;
+        }
         let i = 0;
         let j = 0;
         while i < n fuel 1000000000 {
-            eb_one(base + 104 * j);
+            if eb_one(base + 104 * j) != 0 {
+                return 5;
+            }
             j = j + 1;
             if j >= cnt || j >= 4096 {
                 j = 0;
@@ -230,6 +237,9 @@ fn main() -> u64 {
             i = i + 1;
         }
         eb_r[run] = wsub(eb_now(), t0);
+        if eb_err != 0 {
+            return eb_err;
+        }
         run = run + 1;
     }
     put('b'); put('e'); put('n'); put('c'); put('h'); put(' ');

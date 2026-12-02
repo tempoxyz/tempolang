@@ -21,6 +21,7 @@ const VF_IMAX = 67108864;      // 4 * MAX_SRC: byte indexes vf_byte takes
 var vf_line: u64;
 var vf_ok: u64;
 var vf_total: u64;
+var vf_err: u64;
 
 var vf_m_bad: [u8; 16] = "MISMATCH line ";
 var vf_m_got: [u8; 8] = " got ";
@@ -36,7 +37,9 @@ fn vf_hx(c: u64) -> u64 {
     if c >= 'A' && c <= 'F' {
         return c - 'A' + 10;
     }
-    exit(4);
+    if vf_err == 0 {
+        vf_err = 4;
+    }
     return 0;
 }
 
@@ -174,7 +177,9 @@ fn vf_num_from(k: u64, j0: u64) -> u64 {
         j = j + 1;
         let c = at(p);
         if c < '0' || c > '9' {
-            exit(4);
+            if vf_err == 0 {
+                vf_err = 4;
+            }
             return 0;
         }
         v = v * 10 + (c - '0');
@@ -232,6 +237,9 @@ fn vf_puthex(a: u64, n: u64) -> u64 {
 // mismatch.
 @span(a, n)
 fn vf_check(good: u64, a: u64, n: u64) -> u64 {
+    if vf_err != 0 {
+        return vf_err;
+    }
     vf_total = wadd(vf_total, 1);
     if good == 1 {
         vf_ok = wadd(vf_ok, 1);
@@ -249,6 +257,9 @@ fn vf_check(good: u64, a: u64, n: u64) -> u64 {
 // unless every vector passed.
 @span(name, n)
 fn vf_done(name: u64, n: u64) -> u64 {
+    if vf_err != 0 {
+        return vf_err;
+    }
     vf_puts(name, n);
     put(':');
     put(' ');
