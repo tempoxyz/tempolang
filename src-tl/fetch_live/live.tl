@@ -145,6 +145,7 @@ fn fl_fins(first: u64, count: u64) -> u64 {
     let i = height % 1101;
     let p = bufaddr(fl_seen_hash) + i * 132;
     flb_copy(p, 132, hash, n);
+    fl_reg_perm(p, n);
     fl_seen_height[i] = height; fl_seen_valid[i] = 1;
     // Match rm "$((b - 1100))" precisely, including reorg replay.
     if height >= 1100 {
@@ -328,7 +329,7 @@ fn fl_poll_loop() -> u64 {
         polls = polls + 1;
         // Permanent config/paths/env are below floor. Reset every poll so
         // following forever does not retain argv/JSON strings indefinitely.
-        fl_used = fl_floor; fl_proof_new();
+        fl_used = fl_floor; fl_dreset(); fl_proof_new();
         let count = fl_batch;
         if fl_end != 0 && fl_next < fl_end && count > fl_end - fl_next { count = fl_end - fl_next; }
         let parent = bufaddr(fl_empty);

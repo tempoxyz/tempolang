@@ -6,6 +6,14 @@ var fl_floor: u64;
 var fl_data: u64;
 var fl_n: u64;
 var fl_env: [u64; 8193];
+var fl_env_len: [u64; 8193];
+var fl_sp_p: [u64; 16384];
+var fl_sp_n: [u64; 16384];
+var fl_dp_p: [u64; 65536];
+var fl_dp_n: [u64; 65536];
+var fl_dp_g: [u64; 65536];
+var fl_dgen: u64;
+var fl_perm: u64;
 var fl_ec: u64;
 var fl_av: [u64; 128];
 var fl_ac: u64;
@@ -31,12 +39,241 @@ var fl_clean: [u64; 16];
 var fl_nc: u64;
 
 @total fn fl_bad(v: u64) -> u64 { return slt(v, 0); }
-@trusted("NUL scan of a string this program built or was given: a static literal, an fl_alloc copy, an argv or /proc/self/environ record, each NUL-terminated within FL_STR bytes; halts (70) past FL_STR")
+@total fn fl_hash(p: u64) -> u64 {
+    let x = p ^ (p >> 17);
+    x = wmul(x, 0xbf58476d1ce4e5b9);
+    return x ^ (x >> 31);
+}
+@total fn fl_reg_perm(p: u64, n: u64) -> u64 {
+    if p == 0 || n >= FL_STR { return 0; }
+    let h = fl_hash(p) & 16383;
+    let i = 0;
+    while i < 256 fuel 256 {
+        let idx = (h + i) & 16383;
+        let cur = fl_sp_p[idx];
+        if cur == 0 || cur == p {
+            fl_sp_p[idx] = p;
+            fl_sp_n[idx] = n;
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+@total fn fl_reg_dyn(p: u64, n: u64) -> u64 {
+    if p == 0 || n >= FL_STR { return 0; }
+    let g = wadd(fl_dgen, 1);
+    let h = fl_hash(p) & 65535;
+    let i = 0;
+    while i < 256 fuel 256 {
+        let idx = (h + i) & 65535;
+        if fl_dp_g[idx] != g || fl_dp_p[idx] == p {
+            fl_dp_g[idx] = g;
+            fl_dp_p[idx] = p;
+            fl_dp_n[idx] = n;
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+fn fl_reg(p: u64, n: u64) -> u64 {
+    if p == 0 { return 0; }
+    if n >= FL_STR { return fl_die(70); }
+    let r = 0;
+    if fl_perm != 0 { r = fl_reg_perm(p, n); } else { r = fl_reg_dyn(p, n); }
+    if r != 0 { return fl_die(70); }
+    return p;
+}
+@span(p, cap) fn fl_reg_s(p: u64, cap: u64) -> u64 {
+    let i = 0;
+    while i < cap && i < FL_STR fuel FL_STR {
+        if load8(p + i) == 0 {
+            return fl_reg(p, i);
+        }
+        i = i + 1;
+    }
+    return fl_die(70);
+}
+fn fl_dreset() -> u64 {
+    fl_dgen = wadd(fl_dgen, 1);
+    if fl_dgen == 0 || fl_dgen == U64_ALL {
+        fl_dgen = 0;
+        let i = 0;
+        while i < 65536 fuel 65536 {
+            fl_dp_g[i] = 0;
+            i = i + 1;
+        }
+    }
+    return 0;
+}
 fn fl_len(p: u64) -> u64 {
     if p == 0 { return 0; }
-    let n = 0;
-    while n < FL_STR fuel FL_STR { if load8(p + n) == 0 { return n; } n = n + 1; }
+    let g = wadd(fl_dgen, 1);
+    let h = fl_hash(p) & 65535;
+    let i = 0;
+    while i < 256 fuel 256 {
+        let idx = (h + i) & 65535;
+        if fl_dp_g[idx] != g { break; }
+        if fl_dp_p[idx] == p { return fl_dp_n[idx]; }
+        i = i + 1;
+    }
+    let hs = fl_hash(p) & 16383;
+    i = 0;
+    while i < 256 fuel 256 {
+        let idx = (hs + i) & 16383;
+        let cur = fl_sp_p[idx];
+        if cur == 0 { break; }
+        if cur == p { return fl_sp_n[idx]; }
+        i = i + 1;
+    }
     return fl_die(70);
+}
+fn fl_reg_static() -> u64 {
+    fl_reg_s(bufaddr(fls_nl), 2);
+    fl_reg_s(bufaddr(fls_space), 2);
+    fl_reg_s(bufaddr(fls_none), 5);
+    fl_reg_s(bufaddr(fls_null), 5);
+    fl_reg_s(bufaddr(fls_dash), 2);
+    fl_reg_s(bufaddr(fls_zero), 2);
+    fl_reg_s(bufaddr(fls_one), 2);
+    fl_reg_s(bufaddr(fls_head), 5);
+    fl_reg_s(bufaddr(fls_hexpre), 3);
+    fl_reg_s(bufaddr(fls_rpc_prefix), 35);
+    fl_reg_s(bufaddr(fls_rpc_mid), 12);
+    fl_reg_s(bufaddr(fls_rpc_end), 2);
+    fl_reg_s(bufaddr(fls_params_empty), 3);
+    fl_reg_s(bufaddr(fls_block_method), 21);
+    fl_reg_s(bufaddr(fls_head_method), 16);
+    fl_reg_s(bufaddr(fls_final_method), 26);
+    fl_reg_s(bufaddr(fls_block_pre), 3);
+    fl_reg_s(bufaddr(fls_block_end), 9);
+    fl_reg_s(bufaddr(fls_final_params), 20);
+    fl_reg_s(bufaddr(fls_fin_pre), 23);
+    fl_reg_s(bufaddr(fls_fin_mid), 59);
+    fl_reg_s(bufaddr(fls_fin_end), 4);
+    fl_reg_s(bufaddr(fls_open), 2);
+    fl_reg_s(bufaddr(fls_close), 2);
+    fl_reg_s(bufaddr(fls_comma), 2);
+    fl_reg_s(bufaddr(fls_jq), 3);
+    fl_reg_s(bufaddr(fls_jq_r), 3);
+    fl_reg_s(bufaddr(fls_jq_c), 3);
+    fl_reg_s(bufaddr(fls_jq_s), 3);
+    fl_reg_s(bufaddr(fls_jq_R), 3);
+    fl_reg_s(bufaddr(fls_jq_arg), 6);
+    fl_reg_s(bufaddr(fls_jq_argjson), 10);
+    fl_reg_s(bufaddr(fls_q_result), 8);
+    fl_reg_s(bufaddr(fls_q_number), 17);
+    fl_reg_s(bufaddr(fls_q_parent), 12);
+    fl_reg_s(bufaddr(fls_q_hash), 6);
+    fl_reg_s(bufaddr(fls_q_extra), 11);
+    fl_reg_s(bufaddr(fls_q_fins), 338);
+    fl_reg_s(bufaddr(fls_fh), 3);
+    fl_reg_s(bufaddr(fls_Karg), 2);
+    fl_reg_s(bufaddr(fls_barg), 2);
+    fl_reg_s(bufaddr(fls_q_miss), 13);
+    fl_reg_s(bufaddr(fls_q_keep), 127);
+    fl_reg_s(bufaddr(fls_q_again), 61);
+    fl_reg_s(bufaddr(fls_missprefix), 12);
+    fl_reg_s(bufaddr(fls_proof_match_pre), 3);
+    fl_reg_s(bufaddr(fls_proof_match_end), 4);
+    fl_reg_s(bufaddr(fls_curl), 5);
+    fl_reg_s(bufaddr(fls_curl_flags), 4);
+    fl_reg_s(bufaddr(fls_curl_m), 3);
+    fl_reg_s(bufaddr(fls_curl_X), 3);
+    fl_reg_s(bufaddr(fls_POST), 5);
+    fl_reg_s(bufaddr(fls_curl_H), 3);
+    fl_reg_s(bufaddr(fls_ctype), 31);
+    fl_reg_s(bufaddr(fls_curl_data), 7);
+    fl_reg_s(bufaddr(fls_at), 2);
+    fl_reg_s(bufaddr(fls_30), 3);
+    fl_reg_s(bufaddr(fls_60), 3);
+    fl_reg_s(bufaddr(fls_sh), 8);
+    fl_reg_s(bufaddr(fls_env), 13);
+    fl_reg_s(bufaddr(fls_build0), 7);
+    fl_reg_s(bufaddr(fls_TL0C), 5);
+    fl_reg_s(bufaddr(fls_TL0C_eq), 6);
+    fl_reg_s(bufaddr(fls_buildpath), 19);
+    fl_reg_s(bufaddr(fls_o), 3);
+    fl_reg_s(bufaddr(fls_nullpath), 10);
+    fl_reg_s(bufaddr(fls_rootkey), 16);
+    fl_reg_s(bufaddr(fls_dot), 2);
+    fl_reg_s(bufaddr(fls_POLL), 5);
+    fl_reg_s(bufaddr(fls_poll_default), 4);
+    fl_reg_s(bufaddr(fls_BATCH), 6);
+    fl_reg_s(bufaddr(fls_batch_default), 3);
+    fl_reg_s(bufaddr(fls_PRE), 4);
+    fl_reg_s(bufaddr(fls_FIN), 4);
+    fl_reg_s(bufaddr(fls_EPOCH), 6);
+    fl_reg_s(bufaddr(fls_epoch_default), 6);
+    fl_reg_s(bufaddr(fls_WITNESS), 8);
+    fl_reg_s(bufaddr(fls_PROOFS), 7);
+    fl_reg_s(bufaddr(fls_PROOFS_KEEP), 12);
+    fl_reg_s(bufaddr(fls_keep_default), 3);
+    fl_reg_s(bufaddr(fls_TLC), 4);
+    fl_reg_s(bufaddr(fls_CRYPTO_DIR), 11);
+    fl_reg_s(bufaddr(fls_TMPDIR), 7);
+    fl_reg_s(bufaddr(fls_tmpdefault), 5);
+    fl_reg_s(bufaddr(fls_tmpstem), 16);
+    fl_reg_s(bufaddr(fls_nodepath), 13);
+    fl_reg_s(bufaddr(fls_srcpath), 8);
+    fl_reg_s(bufaddr(fls_cryptopath), 15);
+    fl_reg_s(bufaddr(fls_proofpath), 38);
+    fl_reg_s(bufaddr(fls_fetch), 10);
+    fl_reg_s(bufaddr(fls_witness), 18);
+    fl_reg_s(bufaddr(fls_state), 16);
+    fl_reg_s(bufaddr(fls_fix), 22);
+    fl_reg_s(bufaddr(fls_rt), 7);
+    fl_reg_s(bufaddr(fls_hex), 13);
+    fl_reg_s(bufaddr(fls_keccak), 11);
+    fl_reg_s(bufaddr(fls_keccakf), 13);
+    fl_reg_s(bufaddr(fls_mem), 12);
+    fl_reg_s(bufaddr(fls_shared_rlp), 8);
+    fl_reg_s(bufaddr(fls_nonce_unit), 27);
+    fl_reg_s(bufaddr(fls_rlp), 13);
+    fl_reg_s(bufaddr(fls_vectors), 17);
+    fl_reg_s(bufaddr(fls_iface), 15);
+    fl_reg_s(bufaddr(fls_witness_tl), 17);
+    fl_reg_s(bufaddr(fls_store), 21);
+    fl_reg_s(bufaddr(fls_state_api), 19);
+    fl_reg_s(bufaddr(fls_state_driver), 23);
+    fl_reg_s(bufaddr(fls_grind_driver), 29);
+    fl_reg_s(bufaddr(fls_file_request), 8);
+    fl_reg_s(bufaddr(fls_file_response), 9);
+    fl_reg_s(bufaddr(fls_file_result), 7);
+    fl_reg_s(bufaddr(fls_file_q), 2);
+    fl_reg_s(bufaddr(fls_file_raw), 4);
+    fl_reg_s(bufaddr(fls_file_s), 2);
+    fl_reg_s(bufaddr(fls_file_w), 2);
+    fl_reg_s(bufaddr(fls_file_fixlog), 8);
+    fl_reg_s(bufaddr(fls_file_want), 5);
+    fl_reg_s(bufaddr(fls_file_new), 4);
+    fl_reg_s(bufaddr(fls_file_norm), 5);
+    fl_reg_s(bufaddr(fls_file_want2), 6);
+    fl_reg_s(bufaddr(fls_file_node_state), 11);
+    fl_reg_s(bufaddr(fls_file_grind), 6);
+    fl_reg_s(bufaddr(fls_Kline), 3);
+    fl_reg_s(bufaddr(fls_Zline), 3);
+    fl_reg_s(bufaddr(fls_rpc_error_pre), 5);
+    fl_reg_s(bufaddr(fls_rpc_error_end), 9);
+    fl_reg_s(bufaddr(fls_fins_error), 17);
+    fl_reg_s(bufaddr(fls_proof_error), 31);
+    fl_reg_s(bufaddr(fls_parent_pre), 18);
+    fl_reg_s(bufaddr(fls_parent_mid), 5);
+    fl_reg_s(bufaddr(fls_parent_not), 25);
+    fl_reg_s(bufaddr(fls_parent_end), 23);
+    fl_reg_s(bufaddr(fls_reorg_pre), 17);
+    fl_reg_s(bufaddr(fls_reorg_mid), 19);
+    fl_reg_s(bufaddr(fls_sleep), 6);
+    fl_reg_s(bufaddr(fls_noexe_pre), 8);
+    fl_reg_s(bufaddr(fls_noexe_end), 21);
+    fl_reg_s(bufaddr(fl_envfile), 20);
+    fl_reg_s(bufaddr(fl_slash), 2);
+    fl_reg_s(bufaddr(fl_eqsign), 2);
+    fl_reg_s(bufaddr(fl_pathkey), 8);
+    fl_reg_s(bufaddr(fl_pathdefault), 32);
+    fl_reg_s(bufaddr(fl_empty), 1);
+    return 0;
 }
 // The string at p as the span of its n = fl_len(p) bytes before the NUL.
 @trusted("p is NUL-terminated with n = fl_len(p) bytes before its NUL (fl_len's contract), so [p, p + n] is mapped; halts (70) unless n < FL_STR")
@@ -58,14 +295,14 @@ fn fl_sys(nr: u64, a: u64, b: u64, c: u64, d: u64) -> u64 {
     if n >= FL_STR { return fl_die(70); }
     let m = n + 1; if n >= m { return fl_die(70); }
     let q = fl_alloc(m);
-    flb_copy(q, m, p, n); return q;
+    flb_copy(q, m, p, n); return fl_reg(q, n);
 }
 fn fl_cat(a: u64, b: u64) -> u64 {
     let n = fl_len(a); let m = fl_len(b);
     if n >= FL_STR || m >= FL_STR - n { return fl_die(70); }
     let cap = n + m + 1; let p = fl_alloc(cap);
     if flb_cat(p, cap, fl_sp(a, n), n, fl_sp(b, m), m) != 0 { return fl_die(70); }
-    return p;
+    return fl_reg(p, n + m);
 }
 fn fl_eq(a: u64, b: u64) -> u64 {
     let n = fl_len(a); if n != fl_len(b) { return 0; }
@@ -81,17 +318,20 @@ fn fl_num(p: u64) -> u64 {
 fn fl_fmt(v: u64, base: u64) -> u64 {
     let q = fl_alloc(32);
     if flb_fmt(q, 32, v, base) != 0 { return fl_die(70); }
-    return q;
+    return fl_reg_s(q, 32);
 }
 fn fl_get(key: u64) -> u64 {
     let n = fl_len(key); let i = 0;
     if n >= FL_STR { return fl_die(70); }
     let k = fl_sp(key, n);
     while i < fl_ec && i < 8192 fuel 8192 {
-        let p = fl_env[i]; let pn = fl_len(p);
+        let p = fl_env[i]; let pn = fl_env_len[i];
         if pn >= FL_STR { return fl_die(70); }
         // n < pn < FL_STR: the value after "=" of a record below 2^47.
-        if flb_env_match(fl_sp(p, pn), pn, k, n) != 0 { return wadd(p, n + 1); }
+        if flb_env_match(fl_sp(p, pn), pn, k, n) != 0 {
+            let val = wadd(p, n + 1);
+            return fl_reg(val, wsub(pn, n + 1));
+        }
         i = i + 1;
     }
     return 0;
@@ -104,14 +344,15 @@ fn fl_export(key: u64, value: u64) -> u64 {
     let entry = fl_cat(fl_cat(key, bufaddr(fl_eqsign)), value);
     if n >= FL_STR { return fl_die(70); }
     let k = fl_sp(key, n);
+    let en = fl_len(entry);
     while i < fl_ec && i < 8192 fuel 8192 {
-        let p = fl_env[i]; let pn = fl_len(p);
+        let p = fl_env[i]; let pn = fl_env_len[i];
         if pn >= FL_STR { return fl_die(70); }
-        if flb_env_match(fl_sp(p, pn), pn, k, n) != 0 { fl_env[i] = entry; return 0; }
+        if flb_env_match(fl_sp(p, pn), pn, k, n) != 0 { fl_env[i] = entry; fl_env_len[i] = en; return 0; }
         i = i + 1;
     }
     if fl_ec >= 8192 { return fl_die(70); }
-    fl_env[fl_ec] = entry; fl_ec = fl_ec + 1; fl_env[fl_ec] = 0; return 0;
+    fl_env[fl_ec] = entry; fl_env_len[fl_ec] = en; fl_ec = fl_ec + 1; fl_env[fl_ec] = 0; return 0;
 }
 // Parse a complete /proc/self/environ buffer into the fixed owned table.
 // Status preserves fl_init's capacity70 / unterminated-record71 policy.
@@ -122,15 +363,18 @@ fn fl_export(key: u64, value: u64) -> u64 {
     while i < n && rows < 8192 fuel 8192 {
         rows = rows + 1;
         if fl_ec >= 8192 { return 70; }
-        fl_env[fl_ec] = p + i; fl_ec = fl_ec + 1;
+        let start = i;
+        let idx = fl_ec;
+        fl_env[idx] = p + start; fl_ec = fl_ec + 1;
         while i < n fuel FL_STR {
             let c = load8(p + i); i = i + 1;
             if c == 0 { break; }
         }
         if i == 0 { return 71; }
         let last = i - 1;
-        if last >= n { return 71; }
+        if last >= n || last < start { return 71; }
         if load8(p + last) != 0 { return 71; }
+        fl_env_len[idx] = last - start;
     }
     if i < n || fl_ec > 8192 { return 70; }
     fl_env[fl_ec] = 0;

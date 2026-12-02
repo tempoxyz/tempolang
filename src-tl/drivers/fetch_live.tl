@@ -7,6 +7,7 @@
 // except PRE, whose shell-compatible default is explicitly exported.
 fn fl_init() -> u64 {
     fl_last = U64_ALL; fl_held = U64_ALL;
+    fl_perm = 1; fl_reg_static();
     fl_maps();
     let ep = rt_mmap(FL_STR); let en = fl_read(bufaddr(fl_envfile), ep, FL_STR);
     if en >= FL_STR { return fl_die(71); }
@@ -36,10 +37,10 @@ fn fl_init() -> u64 {
     // Keep sleep's actual POLL syntax; pass one argv element unchanged.
     fl_poll = fl_default(bufaddr(fls_POLL), bufaddr(fls_poll_default));
     if argc() < 2 || argc() > 4 { return fl_die(64); }
-    fl_rpc = sys_argv(1);
+    fl_rpc = fl_reg_s(sys_argv(1), 4097);
     let first = bufaddr(fls_head); let count = 0;
-    if argc() >= 3 { first = sys_argv(2); if fl_len(first) == 0 { first = bufaddr(fls_head); } }
-    if argc() >= 4 { let p = sys_argv(3); if fl_len(p) != 0 { count = fl_num(p); } }
+    if argc() >= 3 { first = fl_reg_s(sys_argv(2), 4097); if fl_len(first) == 0 { first = bufaddr(fls_head); } }
+    if argc() >= 4 { let p = fl_reg_s(sys_argv(3), 4097); if fl_len(p) != 0 { count = fl_num(p); } }
     let tempbase = fl_default(bufaddr(fls_TMPDIR), bufaddr(fls_tmpdefault));
     i = 0;
     while i < 16 fuel 16 {
@@ -64,10 +65,10 @@ fn fl_init() -> u64 {
         let epnum = fl_next / fl_epoch; let boundary = 0; if epnum != 0 { boundary = wsub(wmul(epnum, fl_epoch), 1); }
         let extra = fl_field(boundary, bufaddr(fls_q_extra));
         let xn = fl_len(extra);
-        if xn >= 2 { let xs = fl_sp(extra, xn); if load8(xs) == '0' && load8(xs + 1) == 'x' { extra = wadd(extra, 2); } }
+        if xn >= 2 { let xs = fl_sp(extra, xn); if load8(xs) == '0' && load8(xs + 1) == 'x' { extra = fl_reg(wadd(extra, 2), xn - 2); } }
         if fl_text(1, bufaddr(fls_Kline)) != 0 || fl_text(1, extra) != 0 || fl_text(1, bufaddr(fls_nl)) != 0 { return fl_die(2); }
     }
-    fl_floor = fl_used; return 0;
+    fl_floor = fl_used; fl_perm = 0; return 0;
 }
 fn main() -> u64 {
     fl_init(); fl_poll_loop(); if fl_cleanup() != 0 { return 125; } return 0;
