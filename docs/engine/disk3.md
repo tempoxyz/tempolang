@@ -1307,6 +1307,10 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   the run resident in shared buffers as well (an NRUN=2 prototype, no preads) took warm merge reads to
   0.40 KB/tx but cost more merge CPU and was no faster than NRUN=1, so it is not here.
 
+  These deltas are 90a9cfd's. At 0e55682b4 (2026-12-02, N=3, UNVERIFIED: not Rust-replayed; docs/REAL_STATE.md) the
+  NRUN=0 control measured 61,841 warm on disk3 and 78,178 on xe over disk3, and NRUN=1 measured 61,882 (flat) and
+  86,004 (+10%), with merge writer bytes -33% on disk3.
+
   Tests: tests/store/v2_dst.sh, v2g.sh and v2_kill.sh run their drivers at TL_V2_NRUN=1 (the run owner:
   the driver's owner with the most slots), canary 4 caught by the index checks or the state comparison;
   v2_dst.sh's TL_V2_DST_K8 runs (slot hashes in groups that share their first 8 bytes, at NRUN 0 and 1)
