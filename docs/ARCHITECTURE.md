@@ -11374,7 +11374,11 @@ Claims proved ratchet: claims_proved >= 15 rows (scripts/meter.d/claims.sh throu
 
 Claims validated ratchet: claims_validated >= 52 functions (word.tl's functions tl0tv validated whose definition and callees are unchanged since, docs/claims/tl0tv.tsv; 52 of 81 at seed f88953ae with a 60 s limit, with tl0c c7a61f1a's @span entry checks modeled (17 without); it only rises)
 
-Claims trusted base ratchet: claims_tcb_lines <= 62615 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
+Claims trusted base ratchet: claims_tcb_lines <= 62587 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
+
+Lowered from 62615 to 62587: five functions nothing called left the trusted files (g0_at_limb in gen0.tl, tvc_skip and tvc_epoch in tvx/check.tl, dt_any_p in tl0c/det.tl, tvt_csub in tvx/term.tl).
+
+The trusted base's rise rule: claims_tcb_lines may rise from one commit to the next only in a commit that also raises claims_validated or claims_proved, so trusted lines arrive with the claim they buy. scripts/claims.sh --tcb-rise measures the three meters at HEAD^ (CLAIMS_BASE overrides it; only the files --meter reads come out of git archive) and on this tree, and fails a rise in claims_tcb_lines alone; scripts/meter.d/claims.sh runs it, so meter.sh --check does, and GROUP=core runs it with its cases (tests/claims/tcb-rise.sh). A clone without HEAD^ (depth 1) skips it with a note; the light gate fetches depth 2.
 
 Raised from 61541 to 62189 on main 54fb8789d: 61541 was measured at #997's own base, and docs/claims.list's rows (unchanged) trust main's current copies of their files, which measure 62189 (scripts/claims.sh --meter), so the meter failed this line on main once #992 landed. Raised from 62189 to 62617 with the input-growth pass ("Input growth" under "Memory bounds"): the 428 lines it adds to tl0c/safety.tl and tl0c/tick.tl, which the checked rows trust.
 

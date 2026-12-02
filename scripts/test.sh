@@ -197,6 +197,17 @@ if grp core && want intrin; then
   took intrin
 fi
 
+# The trusted base's rise rule (scripts/claims.sh --tcb-rise, against HEAD^)
+# and its cases (tests/claims/tcb-rise.sh).
+if grp core && want claims/tcb-rise; then
+  if sh scripts/claims.sh --tcb-rise > "$T/tcbrise" 2>&1 && sh tests/claims/tcb-rise.sh >> "$T/tcbrise" 2>&1; then
+    ok "claims/tcb-rise ($(head -n 1 "$T/tcbrise" | sed 's/^claims: tcb-rise: //'); $(tail -n 1 "$T/tcbrise" | sed 's/^claims tcb-rise: //'))"
+  else
+    bad claims/tcb-rise "$(grep -h 'FAIL' "$T/tcbrise" | head -n 3 | tr '\n' ' ')"
+  fi
+  took claims_tcb_rise
+fi
+
 if grp core && want quotient_bounds; then
   if python3 -B tests/quotient_bounds/check_cases.py "$T/tlc" --out "$T/quotient_bounds"; then
     ok quotient_bounds

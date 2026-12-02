@@ -10222,13 +10222,6 @@ fn g0_at_la_s(i: u64) -> u64 {
 }
 
 // limb[i], i checked against its U_LIMBS elements.
-fn g0_at_limb(i: u64) -> u64 {
-    if i >= U_LIMBS {
-        fail(K_LIMIT, 0);
-    }
-    return limb[i];
-}
-
 // nd_end[i], i checked against its MAX_NODE elements.
 fn g0_at_nd_end(i: u64) -> u64 {
     if i >= MAX_NODE {

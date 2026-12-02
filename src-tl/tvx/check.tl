@@ -91,10 +91,6 @@ fn tvc_out(s: u64, kind: u64, val: u64) -> u64 {
     return 0;
 }
 
-fn tvc_skip(s: u64, code: u64) -> u64 {
-    return tvc_out(s, TVO_SKIP, code);
-}
-
 // A fresh unknown for side s (a clobbered register, ...).
 fn tvc_havoc(s: u64) -> u64 {
     if s > 1 {
@@ -103,13 +99,6 @@ fn tvc_havoc(s: u64) -> u64 {
     let n = tvc_nhv[s];
     tvc_nhv[s] = wadd(n, 1);
     return tvt_havoc(s, n);
-}
-
-@total fn tvc_epoch(s: u64) -> u64 {
-    if s > 1 {
-        return 0;
-    }
-    return tvc_ne[s];
 }
 
 // Effect slot of side s number i.
