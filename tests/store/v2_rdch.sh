@@ -33,7 +33,7 @@ T=${TMPDIR:-/tmp}/tl-store-v2rdch.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-"$TLC" build0 src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl $S/v2_file.tl $S/v2_wal_file.tl $S/drivers/v2_rdch.tl -o "$T/rc" >/dev/null || { echo "v2_rdch build FAILED"; exit 1; }
+"$TLC" build0 src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl $S/v2_file.tl $S/v2_wal_file.tl $S/drivers/v2_rdch.tl -o "$T/rc" >/dev/null || { echo "v2_rdch build FAILED"; exit 1; }
 fail=0
 val() { echo "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | tail -n 1; }
 # arm: name, TL_V2_RDCH, seed, kind, canary, sx; sets OUT (the reader's

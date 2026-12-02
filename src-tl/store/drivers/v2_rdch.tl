@@ -221,9 +221,9 @@ fn rc_dig_store() -> u64 {
     let kk = bufaddr(dx_kk);
     let vv = bufaddr(dx_vv);
     while o < dx_no && o < 1024 fuel 1024 {
-        v2_slots_iter(dx_mkaddr(o));
+        let t = v2_slots_iter(dx_mkaddr(o));
         let n = 0;
-        while n < DX_NV && v2_next(kk, vv) == 1 fuel DX_NV {
+        while n < DX_NV && v2_next(t, kk, vv) == 1 fuel DX_NV {
             let ver = load64(vv + 16);
             if load64(vv) != 0 || ver != 0 {
                 if load64(vv) != o + 1 || ver == 0 || ver > 255 {
@@ -235,6 +235,7 @@ fn rc_dig_store() -> u64 {
             }
             n = n + 1;
         }
+        v2_slots_end(t);
         o = o + 1;
     }
     return d;
