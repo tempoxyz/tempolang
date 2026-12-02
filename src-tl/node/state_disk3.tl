@@ -1561,7 +1561,7 @@ var d3_n_pre: u64;                 // early closes taken
 var d3_n_prex: u64;                // early closes not taken
 
 // Room left in the block's journal (store/state.tl state_room): store/v3_rt.tl
-// keeps its own (V3T_JMAX), and so does the build child's or a verifier
+// keeps its own (V3T_JMAX, v3t_jcap), and so does the build child's or a verifier
 // worker's table (node/state_disk3_rd.tl D3R_JN): 2 once a write found
 // v3_rt's full (v3t_jfull: v3t_seal refuses the block), 1 past three
 // quarters of either (a builder ends the block before its next
@@ -1570,7 +1570,7 @@ var d3_n_prex: u64;                // early closes not taken
     if v3t_jfull == V3J.Full {
         return 2;
     }
-    if v3t_jn > V3T_JMAX - V3T_JMAX / 4 || d3r_jn > D3R_JN - D3R_JN / 4 {
+    if v3t_jn > wsub(v3t_jcap, v3t_jcap / 4) || d3r_jn > D3R_JN - D3R_JN / 4 {
         return 1;
     }
     return 0;
@@ -2427,7 +2427,8 @@ fn sb_store_load(path: u64) -> u64 {
     // the nonce feeder (node/state_disk3_hot.tl d3hf_*; TL_D3H_FEED=0: off)
     d3hf_on = d3_env_num(bufaddr(d3_fdk), 12, 1, 0);
     // the pre-T11 ring's capacity (node/state_disk3_hot.tl D3H_CAP0); the
-    // test builds make it, r3's kept records ring and the eviction cadence
+    // test builds make it, r3's kept records ring, the eviction cadence
+    // and v3_rt's journal limit (v3t_jcap)
     // small (tests/d3_canary.tl d3t_sizes; a no-op in a node)
     d3h_cap0 = D3H_CAP0;
     d3t_sizes();

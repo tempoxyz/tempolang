@@ -73,6 +73,25 @@
 // the reference's (rs_canary 1, 2: a wrong reference that only reads, not
 // roots, see). Each must be rejected.
 //
+// Journal cap mode (j, disk3 only: the run sets the test builds' limit,
+// env=TL_V3T_JCAP=N, tests/d3_canary.tl d3t_sizes):
+//
+//   refck_state_<mode> env=TL_V3T_JCAP=N j N
+//
+// genesis, then block 0 sealed on the head (overlay o0, checked), then a
+// block on o0 that writes past the journal's limit (fresh slots of the
+// anchor, one at a time) and must fail as the importer fails it: (a)
+// state_room answers 2 from the write that found the journal full (never
+// before; node/import.tl's ImpErr.UnavCap test) and ovl_seal answers
+// IfRes.Invalid; (b) store/v3_rt.tl's v3t_seal refuses it (V3T_NONE, the
+// block still open) before that; (c) d3_seal_open dropped it: nothing open,
+// the relation on the whole state holds (the head and o0 as the reference
+// has them, o0's root the parent's), and a new block on o0 seals and is
+// checked; (d) the live versions (v3t_avn + v3t_svn), which the block
+// raised, are the count before it again. Any miss is a "journal cap"
+// difference (a1..a10 the check); success prints "refck_state <mode> j:
+// cap= full_at= versions=<before>/<at the refusal>".
+//
 // Output: one summary line "refck_state <mode> x: jobs= steps= checks=
 // ..."; on a difference "refck_state: <mode> differs: ..." and the trail,
 // exit 1.
@@ -170,7 +189,7 @@ var rk_m_differs: [u8; 16] = " differs: ";
 var rk_m_engine: [u8; 16] = ": engine ";
 var rk_m_ref: [u8; 16] = " reference ";
 var rk_m_trail: [u8; 32] = "refck_state: trail:";
-var rk_m_names: [u8; 256] = "root|nonce|balance|code hash|exists|has_storage|commitment|code|slot|begin_block|ovl_seal|ovl_open|ovl_commit|ovl_drop|state_commit|write|revert|ovl_has|worker|head_sload|";
+var rk_m_names: [u8; 256] = "root|nonce|balance|code hash|exists|has_storage|commitment|code|slot|begin_block|ovl_seal|ovl_open|ovl_commit|ovl_drop|state_commit|write|revert|ovl_has|worker|head_sload|journal cap|";
 var rk_m_steps: [u8; 64] = "seal|abort|commit|drop|kcommit|";
 var rk_m_ops: [u8; 64] = "sstore|set_account|set_code|set_cc|destroy|checkpoint|revert|";
 
@@ -1056,6 +1075,111 @@ var rk_nblk: u64;
     return 0;
 }
 
+// ---- the journal cap (mode j) ----
+
+var rk_jk: [u8; 32];             // a fresh slot key of the overflowing block
+var rk_m_jcap: [u8; 32] = "refck_state ";
+var rk_m_jcap2: [u8; 32] = " j: cap=";
+var rk_m_jcap3: [u8; 16] = " full_at=";
+var rk_m_jcap4: [u8; 16] = " versions=";
+
+@trusted("refinement checker: test-only driver code") fn rk_jfail(c: u64, e: u64, r: u64) -> ! {
+    rk_fail(20, c, 999, e, r, 0);
+    return 0;
+}
+
+@trusted("refinement checker: test-only driver code") fn rk_jcap(cap: u64) -> u64 {
+    rk_w = 0;
+    rk_engine_open(0);
+    rk_genesis();
+    if cap == 0 || rk_engine_jcap(3) != cap {
+        rk_jfail(1, rk_engine_jcap(3), cap);
+    }
+    // overlay o0: a block of one sstore on the head, so o0 holds versions
+    let b1 = 0;
+    while b1 < rk_nb && rk_bw(b1, 0) == 0 fuel 262144 {
+        b1 = b1 + 1;
+    }
+    let p = rk_step(rk_sw(RK_SEAL, 0, b1));
+    let v0 = rk_engine_jcap(0);
+    if v0 == 0 {
+        rk_jfail(9, v0, 1);
+    }
+    rk_where = p;
+    rk_ok(ovl_open(rk_pdig(p)), 11);
+    let pr = bufaddr(rk_r2);
+    rs_ovl_open(rk_pdig(p));
+    rs_root(pr);
+    rk_where = 999;
+    rk_ok(state_begin_block(rk_pnum(p) + 1, pr), 9);
+    // fresh slots of the anchor (which exists) until the journal is full,
+    // and a few more: each write still applies
+    let at = 0;
+    let i = 0;
+    let k = bufaddr(rk_jk);
+    while i < wadd(wmul(cap, 2), 16) && (at == 0 || i < at + 4) fuel 100000000 {
+        rs_z(k, 32);
+        store8(k, 74);
+        store64(k + 8, i + 1);
+        rk_ok(state_sstore(rk_ad(9), k, rk_vl(1)), 15);
+        i = i + 1;
+        if at == 0 && state_room() == 2 {
+            at = i;
+        }
+    }
+    // (a) the importer's test: full from some write past the limit, never
+    // before half of it (a write keeps one or two records)
+    if at == 0 || at <= cap / 2 || at > cap + 1 {
+        rk_jfail(2, at, cap);
+    }
+    if state_room() != 2 {
+        rk_jfail(3, state_room(), 2);
+    }
+    let vm = rk_engine_jcap(0);
+    if vm <= v0 {
+        rk_jfail(10, vm, v0);
+    }
+    // (b) v3t_seal refuses the block, which stays open
+    if rk_engine_jcap(1) != 1 {
+        rk_jfail(4, 0, 1);
+    }
+    // (a) the seal refused
+    let d = rk_newdig(rk_free_slot());
+    let sr = ovl_seal(d);
+    if sr != IfRes.Invalid {
+        rk_jfail(5, sr, IfRes.Invalid);
+    }
+    // (c) dropped back to o0: nothing open, the whole state the reference's
+    if rk_engine_jcap(2) != 1 {
+        rk_jfail(6, 0, 1);
+    }
+    rk_check_all();
+    // (d) the versions the block made are gone
+    let v1 = rk_engine_jcap(0);
+    if v1 != v0 {
+        rk_jfail(7, v1, v0);
+    }
+    // (c) a new block on o0 seals (checked) and fits
+    let q = rk_step(rk_sw(RK_SEAL, p, b1));
+    if q == 0 || state_room() == 2 {
+        rk_jfail(8, q, 0);
+    }
+    rk_puts(bufaddr(rk_m_jcap));
+    rk_engine_name();
+    rk_puts(bufaddr(rk_m_jcap2));
+    put_num(cap);
+    rk_puts(bufaddr(rk_m_jcap3));
+    put_num(at);
+    rk_puts(bufaddr(rk_m_jcap4));
+    put_num(v0);
+    put('/');
+    put_num(vm);
+    put(10);
+    flush();
+    rk_engine_close();
+    return 0;
+}
+
 // ---- the worker: one job ----
 
 @trusted("test driver: reads job i of the shared queue") fn rk_job_word(i: u64, k: u64) -> u64 {
@@ -1490,6 +1614,18 @@ var rk_envp: [u8; 24] = "/proc/self/environ";
     rs_init();
     let m = rk_arg_c(1);
     let rc = 0;
+    if m == 106 {
+        // j N: the journal cap (rk_jcap)
+        rk_na = 2;
+        rk_ns = 2;
+        rk_nv = 3;
+        rk_kinds = 1;
+        rk_universe();
+        rk_blocks(1);
+        rc = rk_jcap(rk_num(2, 0));
+        flush();
+        return rc;
+    }
     if m == 114 {
         // r seed steps L NA NS NV kinds flags maxov canary
         rk_mode = 1;

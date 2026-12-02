@@ -112,6 +112,32 @@ var rkd_m_open: [u8; 64] = "refck_state: disk3 store did not open: ";
     return 0;
 }
 
+// The journal cap mode (refck_state.tl rk_jcap): 0 the live versions
+// (v3t_avn + v3t_svn), 1 when store/v3_rt.tl's v3t_seal refuses the open
+// block and leaves it open, 2 when no block is open and the journal is not
+// marked full, 3 the journal's limit in use (v3t_jcap).
+@trusted("refinement checker: test-only driver code") fn rk_engine_jcap(i: u64) -> u64 {
+    if i == 0 {
+        return wadd(v3t_stat(2), v3t_stat(3));
+    }
+    if i == 1 {
+        if v3t_open >= V3T_OV {
+            return 0;
+        }
+        if v3t_seal() == V3T_NONE && v3t_open < V3T_OV {
+            return 1;
+        }
+        return 0;
+    }
+    if i == 2 {
+        if v3t_open == V3T_NONE && v3t_jfull == V3J.Room {
+            return 1;
+        }
+        return 0;
+    }
+    return v3t_jcap;
+}
+
 @trusted("raw syscalls: unlink(2) of the datadir's files and rmdir(2) of its directory") fn rk_engine_close() -> u64 {
     if load8(bufaddr(rkd_dir)) == 0 {
         return 0;

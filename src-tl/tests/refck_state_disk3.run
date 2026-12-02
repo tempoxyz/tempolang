@@ -9,6 +9,11 @@ env=TL_D3_R3=0 x 2 1 2 2 3 63 13 0 3
 env=TL_D3_R3_W=1 x 2 1 1 2 2 63 13 0 3
 env=TL_D3_R3_W=0 x 1 3 1 1 2 33 29 0 3
 env=TL_D3_R3_W=1,TL_V3_RT_MIB=1 x 2 1 1 1 2 63 31 0 3
+# a block past the journal's limit (refck_state.tl rk_jcap, mode j; the
+# test builds' TL_V3T_JCAP): refused as the importer refuses it, v3t_seal's
+# refusal, the drop back to the parent, the live versions as before
+env=TL_V3T_JCAP=64 j 64
+env=TL_D3_R3_W=1,TL_V3T_JCAP=200 j 200
 # random walks (tested)
 env=TL_D3_R3_W=1 r 1 2000 2 2 2 3 63 0 4
 env=TL_D3_R3_W=1 r 2 800 1 2 2 3 1 128 0

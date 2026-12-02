@@ -6,7 +6,12 @@
 # block): drivers/xe_nst_j.tl's blocks of writes, checkpoints and reverts on
 # the same store, every key a block still changes listed from the mark on
 # in both modes, every block root alike, and the canary (the last journal
-# entry ignored) caught in both.
+# entry ignored) caught in both. The overflow block (the driver's 5th
+# argument): before block 3, a block whose xe write-back (xn_wr) goes past
+# the journal's limit, a test build's TL_V3T_JCAP=256 in disk3; there it
+# must fail after the write-back, not before (node/import.tl's second
+# state_room test), its seal be refused and the state be back at the
+# parent ("X capped=1"); full mode drops the same block; every root alike.
 # Usage: bash tests/node/state_disk3/xe_nst.sh [seeds (default 3)] [blocks (default 300)]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -55,5 +60,15 @@ rf=0; "$W/jf" "$BLOCKS" 1 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
 rd=0; d3run "$W/d.out" 1 1 || rd=$?
 [ "$rf" = 1 ] && ok "canary caught (full)" || bad "canary not caught (full): exit $rf"
 [ "$rd" = 1 ] && ok "canary caught (disk3)" || bad "canary not caught (disk3): exit $rd"
+# the overflow block (drivers/xe_nst_j.tl xnj_over)
+rf=0; "$W/jf" "$BLOCKS" 1 "$W/d1.bin" 0 3 < "$W/g.lines" > "$W/f.out" || rf=$?
+cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
+rd=0; TL_D3_R3=1 TL_V3T_JCAP=256 "$W/j3" "$BLOCKS" 1 "$W/p.v2" 0 3 < "$W/g.lines" > "$W/d.out" 2> "$W/d.out.err" || rd=$?
+if [ "$rf" = 0 ] && [ "$rd" = 0 ] && [ "$(tail -1 "$W/f.out")" = "X capped=0" ] && [ "$(tail -1 "$W/d.out")" = "X capped=1" ]; then
+  ok "overflow block: refused after xe's write-back in disk3, dropped in full"
+else bad "overflow block: full exit $rf $(tail -1 "$W/f.out"), disk3 exit $rd $(tail -1 "$W/d.out") $(tail -1 "$W/d.out.err")"; fi
+if [ "$rf" = 0 ] && [ "$rd" = 0 ] && [ "$(grep -c '^R ' "$W/f.out")" = "$BLOCKS" ] && diff <(grep '^R ' "$W/f.out") <(grep '^R ' "$W/d.out") > /dev/null; then
+  ok "overflow block: $BLOCKS roots alike after it"
+else bad "overflow block: roots differ"; fi
 echo "xe_nst journal: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

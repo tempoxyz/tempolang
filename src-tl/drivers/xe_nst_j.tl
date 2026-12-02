@@ -21,6 +21,21 @@
 // listed= missed=" and exit 1 when missed > 0. canary 1 ignores the last
 // journal entry, which must make a miss.
 //
+//   xe_nst_j <blocks> <seed> <store> <canary> <K> [<W>]
+//
+// The overflow block (K > 0; xnj_over): before block K, a block on the
+// head whose transactions (xnj_ops) stay within the journal and whose xe
+// write-back (xn_wr of W fresh slots, default 512, as xe/xe_nb.tl xe_wb
+// writes a run back) goes past a test build's limit (disk3's
+// TL_V3T_JCAP, tests/d3_canary.tl): state_room is not 2 after the
+// transactions (node/import.tl's first ImpErr.UnavCap test passes) and is 2
+// after the write-back (its second, after xe_leave, fails the block); the
+// seal is then refused (ovl_seal IfRes.Invalid: disk3's d3_seal_open drops
+// the block) and the head's root is the parent's again. With no limit
+// reached (full mode) the block is dropped (ovl_drop(0)) instead, so the
+// later roots stay alike in both modes. The last line, "X capped=", counts
+// the refused blocks (exit 6, 7 or 8 when a step above fails).
+//
 // Checked.
 
 // The node/iface.tl seam's results (a state backend, the precompile
@@ -68,6 +83,11 @@ var xnj_written: u64;
 var xnj_listed: u64;
 var xnj_missed: u64;
 var xnj_txt: [u8; 48] = "J blocks=| written=| listed=| missed=|";
+var xnj_k2: [u8; 32];              // the write-back's fresh slot key
+var xnj_r2: [u8; 32];
+var xnj_d2: [u8; 32];
+var xnj_capped: u64;
+var xnj_m_cap: [u8; 16] = "X capped=";
 
 @total fn xnj_rand() -> u64 {
     let x = xnj_rng;
@@ -382,10 +402,67 @@ fn xnj_genesis() -> u64 {
     return 0;
 }
 
+// The overflow block (the header's K): on the head, whose root is root.
+@span(root, 32) fn xnj_over(b: u64, root: u64, w: u64) -> u64 {
+    let d = bufaddr(xnj_d2);
+    ovl_head(d);
+    if ovl_open(d) != IfRes.Ok || state_begin_block(b, root) != IfRes.Ok {
+        return pf_halt(4);
+    }
+    xnj_wn = 0;
+    xnj_ops(b);
+    xnj_wn = 0;
+    // the transactions alone: node/import.tl's first test passes
+    if state_room() == 2 {
+        return pf_halt(6);
+    }
+    // xe's write-back: fresh slots of a genesis account
+    let a = bufaddr(xnj_a);
+    hd_copy(a, xnj_ap(0), 20);
+    let k = bufaddr(xnj_k2);
+    let v = bufaddr(xnj_v);
+    let i = 0;
+    while i < w && i < 1048576 fuel 1048576 {
+        pf_zero(k, 32);
+        pf_w8(k, 32, 0, 'X');
+        pf_w64(k, 32, 8, wadd(i, 1));
+        pf_zero(v, 32);
+        pf_w64(v, 32, 24, wadd(i, 7));
+        xn_wr(a, k, 0, v);              // a refused write leaves the journal full, which the test below reads
+        i = i + 1;
+    }
+    let r2 = bufaddr(xnj_r2);
+    if state_room() == 2 {
+        // its second test fails the block; the seal is refused and the
+        // block dropped
+        pf_zero(d, 32);
+        pf_w64(d, 32, 0, b);
+        pf_w64(d, 32, 8, 0x4F56);
+        if ovl_seal(d) != IfRes.Invalid {
+            return pf_halt(7);
+        }
+        xnj_capped = wadd(xnj_capped, 1);
+    } else if ovl_drop(0) != IfRes.Ok {
+        return pf_halt(7);
+    }
+    // back at the parent: the head's root
+    ovl_head(d);
+    if ovl_open(d) != IfRes.Ok {
+        return pf_halt(8);
+    }
+    state_root(r2);
+    if xnj_eq32(r2, root) != 1 {
+        return pf_halt(8);
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     let blocks = xnj_argn(1, 100);
     xnj_rng = wadd(wmul(xnj_argn(2, 1), 2654435761), 0x9E3779B97F4A7C15);
     let can = xnj_argn(4, 0);
+    let ovk = xnj_argn(5, 0);
+    let ovw = xnj_argn(6, 512);
     st_keccak256(bufaddr(xnj_v2), 0, bufaddr(xnj_kempty));
     prestate_reset();
     xnj_genesis();
@@ -415,6 +492,9 @@ fn main() -> u64 {
     state_root(root);
     let b = 1;
     while b <= blocks && b < 1000000 fuel 1000000 {
+        if ovk != 0 && b == ovk {
+            xnj_over(b, root, ovw);
+        }
         ovl_head(d);
         if ovl_open(d) != IfRes.Ok || state_begin_block(b, root) != IfRes.Ok {
             return pf_halt(4);
@@ -438,6 +518,16 @@ fn main() -> u64 {
     xnj_say(2, xnj_listed);
     xnj_say(3, xnj_missed);
     put(10);
+    if ovk != 0 {
+        let mc = bufaddr(xnj_m_cap);
+        let q = 0;
+        while q < 9 fuel 9 {
+            put(pf_r8(mc, 16, q));
+            q = q + 1;
+        }
+        put_num(xnj_capped);
+        put(10);
+    }
     flush();
     if xnj_missed > 0 {
         exit(1);

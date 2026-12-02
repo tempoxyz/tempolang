@@ -62,3 +62,8 @@ var rkf_b: [u8; 64];
 @trusted("refinement checker: test-only driver code") fn rk_engine_close() -> u64 {
     return 0;
 }
+
+// The journal cap mode (refck_state.tl rk_jcap) is disk3's: nothing here.
+@trusted("refinement checker: test-only driver code") fn rk_engine_jcap(i: u64) -> u64 {
+    return 0;
+}

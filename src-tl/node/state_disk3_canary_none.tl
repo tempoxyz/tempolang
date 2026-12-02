@@ -36,7 +36,8 @@ fn d3t_bk(off: Off, n: Len) -> u64 {
 }
 
 // the state sizes the tests make small (node/state_disk3.tl sb_store_load):
-// a node keeps D3H_CAP0, D3S_BKA and an eviction at every idle over budget
+// a node keeps D3H_CAP0, D3S_BKA, the journal limit V3T_JMAX
+// (store/v3_rt.tl v3t_jcap) and an eviction at every idle over budget
 fn d3t_sizes() -> u64 {
     return 0;
 }

@@ -212,6 +212,10 @@ var v3t_svfree: u64;
 var v3t_avn: u64;                        // live versions
 var v3t_svn: u64;
 @capacity(8388608, drop) var v3t_jn: u64;
+// The open block's journal limit v3t_jpush checks: V3T_JMAX (v3t_init), or
+// a smaller one a test build sets (tests/d3_canary.tl d3t_sizes,
+// TL_V3T_JCAP=n through v3t_set_jcap); a node never changes it.
+@range(8388608) var v3t_jcap: u64;
 // 1 once a write of the open block found the journal full (v3t_jpush):
 // its record went to v3t_jsink, so a revert to a checkpoint is no longer
 // exact; the block fails as a whole (node/state_disk3.tl state_room 2),
@@ -526,6 +530,7 @@ fn v3t_seed_get() -> u64 {
     if v3t_ready == 1 {
         return 0;
     }
+    v3t_jcap = V3T_JMAX;
     v3t_aslab = v3t_shm(V3T_ASLAB);
     v3t_sslab = v3t_shm(V3T_SSLAB);
     v3t_avslab = v3t_shm(V3T_AVSLAB);
@@ -2110,9 +2115,19 @@ fn v3t_sunlink(o: V3Own, e: u64, v: u64) -> u64 {
 // 24 old wipe | 32 old exists | 40 old nonce | 48 old balance (32) |
 // 80 old code hash | 112 old cc; a slot's old value at 48.
 
+// Tests only (tests/d3_canary.tl d3t_sizes): the journal limit n when
+// 0 < n < V3T_JMAX, else unchanged. The limit in use.
+fn v3t_set_jcap(n: u64) -> u64 {
+    if n != 0 && n < V3T_JMAX {
+        v3t_jcap = n;
+    }
+    return v3t_jcap;
+}
+
 @span(return, V3T_JE) fn v3t_jpush(o: V3Own) -> u64 {
-    if v3t_jn == V3T_JMAX {
-        // a block of more than 8,388,608 writes: refused (v3t_jfull)
+    if v3t_jn >= v3t_jcap {
+        // a block of more than v3t_jcap writes (8,388,608 in a node):
+        // refused (v3t_jfull)
         v3t_jfull = V3J.Full;
         return bufaddr(v3t_jsink);
     }
