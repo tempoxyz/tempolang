@@ -9,6 +9,6 @@
 class=checker-unsound
 fix=00520437
 file=tl0c/gen.tl
-edit='s/    if sf_pv_sck\(i\) && sf_pv_cs\(cs\) == 0 \{\n        t0_span_entry\(i\);\n    \}\n//'
+edit='s/    if \(sf_pv_sck\(i\) \|\| \(fo && t0_span_live\(i\)\)\) && \(sf_pv_cs\(cs\) == 0 \|\| fo\) \{\n        t0_span_entry\(i\);\n    \}\n//'
 test='TL0C=$TL0C sh scripts/tvx.sh --prog tests/tl0/pv_trusted_spanlen_trap.tl'
 want='tvx: (big|main) FAIL'

@@ -9,6 +9,6 @@
 class=checker-unsound
 fix=179f9a92
 file=tl0c/gen.tl
-edit='s/(    if sf_pv_ck\(i\) == 0) \{\n        return 0;/$1 || i < MAX_FN {\n        return 0;/'
+edit='s/(    if sf_pv_ck\(i\) == 0 && \(fo == 0 \|\| \(sf_attr\[s\] & SF_A_PRE\) == 0\)) \{\n        return 0;/$1 || i < MAX_FN {\n        return 0;/'
 test='TL0C=$TL0C sh scripts/tvx.sh --prog tests/tl0/pv_index_trap.tl'
 want='tvx: (get|main) FAIL'
