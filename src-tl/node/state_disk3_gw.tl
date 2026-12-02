@@ -14,7 +14,7 @@ const D3G_SITE = 37;              // xs_own's site
 // owner check a depth counter (docs/ARCHITECTURE.md, r10)
 var d3g_own: XsOwn;
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn d3g_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn d3g_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     return xg_account(d3g_own, addr20, bal32, codehash32, bufaddr(d3_kempty));
 }
 
@@ -34,7 +34,7 @@ var d3g_own: XsOwn;
     return xg_has_storage(d3g_own, addr20);
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn d3g_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn d3g_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     return xg_set_account(d3g_own, addr20, nonce, bal32, codehash32);
 }
 
