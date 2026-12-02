@@ -290,13 +290,13 @@ fn tp_bh_acct(a20: u64) -> u64 {
 @span(addr20, 20, k32, 32, v32, 32) fn tp_if_sstore(addr20: u64, k32: u64, v32: u64) -> u64 {
     return state_sstore(addr20, k32, v32);
 }
-@span(a20, 20, c20, 20, v32, 32, inp, n, env, 64) fn tp_if_precompile_call(a20: u64, c20: u64, v32: u64, inp: u64, n: u64, gas: Gas, env: u64) -> u64 {
+@span(a20, 20, c20, 20, v32, 32, inp, n, env, TPE_SIZE) fn tp_if_precompile_call(a20: u64, c20: u64, v32: u64, inp: u64, n: u64, gas: Gas, env: u64) -> u64 {
     return tempo_precompile_call(a20, c20, v32, inp, n, gas, env);
 }
 @total fn tp_if_precompile_set(a: u64) -> u64 {
     return tempo_precompile_set(a);
 }
-@span(a20, 20, inp, n, env, 64) fn tp_if_account_call(a20: u64, inp: u64, n: u64, gas: Gas, env: u64) -> u64 {
+@span(a20, 20, inp, n, env, TPE_SIZE) fn tp_if_account_call(a20: u64, inp: u64, n: u64, gas: Gas, env: u64) -> u64 {
     return tempo_account_call(a20, inp, n, gas, env);
 }
 

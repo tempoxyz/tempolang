@@ -273,7 +273,7 @@ fn ch_crt(tok: Tip20Addr, from20: u64, to20: u64, amount: u64, rps20: u64) -> Pc
     if r != PcStatus.Ok {
         return r;
     }
-    if hd_eq(to20, np_a_guard, 20) {
+    if hd_eq(to20, np_agd_at(), 20) {
         return np_rev(E_ADDRESS_RESERVED);
     }
     r = ch_recv_auth(tok, rps20, to20);

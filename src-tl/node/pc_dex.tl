@@ -2606,7 +2606,7 @@ var dx_pbuf: [u8; DX_PBUFN];  // 4 * DX_PCAP entries of 32 bytes: path_in, path_
     let n = 1;
     while n < DX_PCAP fuel DX_PCAP {
         let cur = mem_sl(p, 32 * DX_PCAP, 32 * (n - 1), 32);
-        if hd_eq(cur, dx_pusd, 20) {
+        if hd_eq(cur, dx_cw(0), 20) {
             dx_u = n;
             return PcStatus.Ok;
         }
@@ -2621,7 +2621,7 @@ var dx_pbuf: [u8; DX_PBUFN];  // 4 * DX_PCAP entries of 32 bytes: path_in, path_
         }
         n = n + 1;
     }
-    if hd_eq(mem_sl(p, 32 * DX_PCAP, 32 * (DX_PCAP - 1), 32), dx_pusd, 20) {
+    if hd_eq(mem_sl(p, 32 * DX_PCAP, 32 * (DX_PCAP - 1), 32), dx_cw(0), 20) {
         dx_u = DX_PCAP;
         return PcStatus.Ok;
     }

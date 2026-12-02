@@ -231,7 +231,7 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
 // ConfigurableAccountConfigError maps to (error.rs). acct20 = 0 for
 // validate(), else validate_for_account (the self-ownership check applies
 // to version 0 only).
-@total @span(el, CA_OWB) fn ca_check(el: u64, n: u64, threshold: u64, version: u64, acct20: u64) -> u64 {
+@total @span(el, CA_OWB, acct20, 20) fn ca_check(el: u64, n: u64, threshold: u64, version: u64, has_acct: u64, acct20: u64) -> u64 {
     if n == 0 {
         return CA_E_OWNER;                   // EmptyOwners
     }
@@ -247,7 +247,7 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
         if hd_iszero(o, 20) {
             return CA_E_OWNER;               // ZeroOwner
         }
-        if version == 0 && acct20 != 0 && hd_eq(o, acct20, 20) {
+        if version == 0 && has_acct != 0 && hd_eq(o, acct20, 20) {
             return CA_E_OWNER;               // AccountIsOwner
         }
         i = i + 1;
@@ -473,7 +473,7 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
     let cnt = ca_n;
     let thr = load8(np_arg(inp, n, 1) + 31);
     let salt = np_arg(inp, n, 0);
-    let e = ca_check(el, cnt, thr, 0, 0);
+    let e = ca_check(el, cnt, thr, 0, 0, ca_w(0));
     if e != 0 {
         return np_rev(e);
     }
@@ -582,7 +582,7 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
         return np_rev(CA_E_INVALID_CONFIG);
     }
     let nthr = load8(np_arg(inp, n, 1) + 31);
-    let e = ca_check(nel, ncnt, nthr, version + 1, caller20);
+    let e = ca_check(nel, ncnt, nthr, version + 1, 1, caller20);
     if e != 0 {
         return np_rev(e);
     }
@@ -682,7 +682,7 @@ const CA_OWB = 3072;                         // 64 * CA_MAX_OWNERS
     }
     let salt = ca_w(5);
     keccak256(b, 54, salt);
-    if ca_check(el, cnt, thr, 1, caller20) != 0 {
+    if ca_check(el, cnt, thr, 1, 1, caller20) != 0 {
         return np_rev(CA_E_INVALID_CONFIG);
     }
     if cnt > CA_MAX_OWNERS {

@@ -61,7 +61,7 @@ session TxJournal {
     TxOpen: hd_ftf_post;
 }
 
-fn hd_ft_admit(sender20: u64, keychain: u64, has_ka: u64, expiring: u64) -> FtTx {
+@span(sender20, 20) fn hd_ft_admit(sender20: u64, keychain: u64, has_ka: u64, expiring: u64) -> FtTx {
     if HD_FT != 1 || px_rec != 0 || hd_rpc != 0 || tempo_before(Fork.T12) || expiring != 1 || keychain != 0 || has_ka != 0 {
         return 0;
     }

@@ -116,7 +116,8 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
     fe_init();
     let p = fe_bw(19);
     w_to_be(p, 0, k0);
-    return hd_eq(p + 12, wadd(np_env, BE_COINBASE), 20);
+    if np_env == 0 { return 0; }
+    return hd_eq(p + 12, np_env + BE_COINBASE, 20);
 }
 
 

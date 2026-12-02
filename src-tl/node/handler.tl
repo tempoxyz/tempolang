@@ -214,12 +214,18 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
 // A word at a time, then the tail (under 8 bytes) a byte at a time: two
 // loops with one step each, so the instruction bound sees their trips (n
 // up to 1 MiB).
-@trusted("raw byte compare: callers pass two n-byte buffers; halts past 1 MiB") fn hd_eq(a: u64, b: u64, n: u64) -> u64 {
+@span(a, n, b, n) fn hd_eq(a: u64, b: u64, n: u64) -> u64 {
     if n > 1048576 { exit(99); }
     let i = 0;
-    while i < n && n - i >= 8 fuel 131072 { if load64(a + i) != load64(b + i) { return 0; } i = i + 8; }
-    let k = 0;
-    while k < 8 && i + k < n fuel 8 { if load8(a + i + k) != load8(b + i + k) { return 0; } k = k + 1; }
+    while i < n fuel 131072 {
+        if n - i < 8 { break; }
+        if load64(a + i) != load64(b + i) { return 0; }
+        i = i + 8;
+    }
+    while i < n fuel 1048576 {
+        if load8(a + i) != load8(b + i) { return 0; }
+        i = i + 1;
+    }
     return 1;
 }
 
@@ -970,7 +976,7 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
         let j = 0;
         while can == 1 && j < hd_ncalls && j < 1024 fuel 1024 {
             let s = hd_sel(j);
-            if hd_cto[j] == 0 || hd_eq(hd_cto[j], to, 20) == 0 {
+            if hd_cto[j] == 0 || hd_eq(hd_cto_at(j), to, 20) == 0 {
                 can = 0;
             } else if s != 0xa9059cbb && s != 0x95777d59 {
                 if tempo_at(Fork.T7) || s != 0x940a4e45 {
@@ -2092,7 +2098,7 @@ var hd_au_b: u64;        // 3 words + 64 bytes: authority, delegated address, ch
 // address, cleared for the zero address) and bump its nonce. Returns the
 // regular refund: TxEip7702AuthRefund per applied entry whose authority
 // existed or was touched (the sender). The sg_* globals are kept.
-@unspecced("bumps sx_nonce of each authority through sx_set_nonce: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @ghost(j) fn hd_auth_apply(auths: u64, sender: u64, j: TxOpen) -> u64 {
+@unspecced("bumps sx_nonce of each authority through sx_set_nonce: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @span(sender, 20) @ghost(j) fn hd_auth_apply(auths: u64, sender: u64, j: TxOpen) -> u64 {
     hd_au_init();
     if hd_au_b == 0 { exit(99); }    // just allocated
     let b = hd_au_b;
@@ -2516,6 +2522,7 @@ sealed IntrOk = hd_intr_ok;
         hd_ka_deleg = 0;
         // validate_key_authorization (handler.rs), the access-key parts
         if keychain {
+            if hd_ka_kid == 0 || hd_ka_signer == 0 { return hd_inv(55); }
             if hd_eq(hd_ka_kid, kid, 20) {
                 if tempo_at(Fork.T3) && pool_v(fld(fld(ka, 0), 1)) != otype {
                     return hd_inv(55);   // key_type does not match the keychain signature type
@@ -3543,10 +3550,10 @@ var hd_rw: u64;          // 16 scratch words
 var hd_kab: u64;         // 40 scratch 32-byte buffers
 var hd_kaw: u64;         // 4 scratch words
 var hd_ka_gas: Gas;      // intrinsic gas of the last checked authorization
-var hd_ka_kid: u64;      // its key id (20 bytes)
+@span(32) var hd_ka_kid: u64;      // its key id (20 bytes)
 var hd_ka_root: u64;     // 1: signed by the sender (root), 0: by an admin key (T6)
 unitless hd_ka_root "a 0/1 flag: the authorization was signed by the sender's root key, not a trie root";
-var hd_ka_signer: u64;   // 20: the account that signed it
+@span(32) var hd_ka_signer: u64;   // 20: the account that signed it
 var hd_ka_sigty: u64;    // its signature type (0 secp256k1, 1 P256, 2 WebAuthn)
 var hd_ka_deleg: u64;    // 1: admin-signed authorization used by its signer's tx (T6)
 var hd_ka_topic: u64;    // KeyAuthorized(address,address,uint8,uint64)
@@ -3699,7 +3706,7 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
         if tempo_before(Fork.T6) {
             return hd_inv(52);       // T6 key authorization fields before T6
         }
-        if hd_eq(pool_o(pool_v(acct)), sender, 20) == 0 {
+        if hd_eq(pool_span(pool_v(acct), 20), sender, 20) == 0 {
             return hd_inv(53);       // key authorization account mismatch
         }
     }
@@ -4209,7 +4216,7 @@ var hd_sn: u64;          // length of the last hd_set_len
         while j0 < nl fuel 65536 {
             let j1 = j0 + 1;
             while j1 < nl fuel 65536 {
-                if hd_eq(pool_o(fld(fld(lim, j0), 0)), pool_o(fld(fld(lim, j1), 0)), 20) {
+                if hd_eq(pool_span(fld(fld(lim, j0), 0), 20), pool_span(fld(fld(lim, j1), 0), 20), 20) {
                     return 2;
                 }
                 j1 = j1 + 1;

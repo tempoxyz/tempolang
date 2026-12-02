@@ -106,7 +106,7 @@ var np_t20_ops: [u64; 64];   // executed op counts by np_t20_opi
     if tempo_before(Fork.T6) {
         return PcStatus.Ok;
     }
-    if hd_eq(to20, np_a_guard, 20) {
+    if hd_eq(to20, np_agd_at(), 20) {
         return np_rev(E_ADDRESS_RESERVED);
     }
     let r = tlg_tip403_registry_do_check_receive_policy(tok, orig20, to20);
@@ -1442,7 +1442,7 @@ const E_PROTECTED = 0xe1320079;          // ProtectedAddress()
     let prot = 0;
     if low0 && (hi == 0xfeec0000 || hi == 0xdec00000) { prot = 1; }
     if tempo_at(Fork.T5) && low0 && hi == 0x4d505000 { prot = 1; }
-    if tempo_at(Fork.T6) && hd_eq(from20, np_a_guard, 20) { prot = 1; }
+    if tempo_at(Fork.T6) && hd_eq(from20, np_agd_at(), 20) { prot = 1; }
     if tempo_at(Fork.T5) && hd_eq(from20, tok, 20) { prot = 1; }
     if tempo_at(Fork.T12) && hi == 0x5ad00000 && hd_iszero(from20 + 4, 8) { prot = 1; }
     if prot {
