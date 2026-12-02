@@ -53,9 +53,40 @@ fn vgc_failed(d: u64) -> u64 {
     return 0;
 }
 
+// A streamed block open (TL_SVER, node/voter.tl vt_sv_*): the finalization
+// waits until it ends (vt_sv_defer), then commits from node_idle
+// (node_fin_late) or ahead of the next one, in order.
 @budget(stage=finalize, us_tx=1.0, ratchet=4.8, field=F.fin_us, per=F.txs)
 @budget(stage=finalize.commit, us_tx=0.5, ratchet=3.0, field=PD.commit_us, per=P.t)
 @span(digest, 32, cert, certlen) fn node_finalized(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> u64 {
+    if vt_sv_defer(digest, epoch, view, cert, certlen) == 1 {
+        return 0;
+    }
+    node_fin_late();
+    return node_fin1(digest, epoch, view, cert, certlen);
+}
+
+// The finalization that waited for a streamed block (vt_sv_defer), once
+// none is open: committed now. 1 when one was.
+fn node_fin_late() -> u64 {
+    if vt_svf_on == VtSvfOn.Off || vt_sv_live == VtSvLive.On {
+        return 0;
+    }
+    vt_svf_on = VtSvfOn.Off;
+    let n = vt_svf_cn;
+    if n > VT_SVC {
+        return 0;                    // (never: vt_sv_defer keeps at most VT_SVC)
+    }
+    if vt_svf_cp == VtSvfCp.None {
+        // none (node_fin1 and vg_commit read a certificate only past 1 byte)
+        node_fin1(bufaddr(vt_svf_d), vt_svf_ep, vt_svf_v, bufaddr(vt_svf_c), 0);
+    } else {
+        node_fin1(bufaddr(vt_svf_d), vt_svf_ep, vt_svf_v, mem_sl(bufaddr(vt_svf_c), VT_SVC, 0, n), n);
+    }
+    return 1;
+}
+
+@span(digest, 32, cert, certlen) fn node_fin1(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> u64 {
     vt_settle(VtSite.Final);          // voter.tl vt_ds
     vg_dl_run();
     vd_fin = wadd(vd_fin, 1);

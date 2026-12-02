@@ -2248,6 +2248,7 @@ fn vt_ad_save() -> u64 {
 // sealed (an overlay no slot names would never be pruned); that and a seal
 // that fails count in vt_n_dsfail. 1 when a block was open.
 fn vt_settle(site: VtSite) -> u64 {
+    vt_sv_guard(site);               // a streamed block open (TL_SVER): ended first unless site leaves it
     if vt_ds == VtDs.None {
         return 0;
     }
@@ -2270,6 +2271,255 @@ fn vt_settle(site: VtSite) -> u64 {
     }
     vt_rewind_lazy();               // the overlay stays applied for its finalization
     vt_ds_us = wsub(imp_now_us(), t0);
+    return 1;
+}
+
+// ---- streamed verify (TL_SVER: node/val_glue.tl vg_sv_*) ----
+// A peer's block executes as its parts arrive (net/bparts.tl), open in the
+// state from vt_sv_at until node_verify finishes it (vt_sv_finish) or it
+// ends. The hooks that only take bytes, transactions or the state's reads
+// (VtSite Dl, Intake, Txin, Gossip, Dwtx, Idle, Sload, Block, Bound,
+// Sync: node_boundary and node_sync only read what the glue keeps) and the
+// verdicts (Nverify, Verify: the glue finishes the stream there, and a
+// verification of another block that must execute reaches vt_at) leave it
+// open; any other site (At: an execution, Fin: a finalization's commit, a
+// proposal, a boundary, a sync or the stop) ends it first (vt_sv_guard: xe's
+// run unkept, the block dropped, the state rewound to the tip) and the block
+// is then verified whole. A finalization that comes while it is open waits
+// (vt_sv_defer, node/val_fin.tl node_finalized) until it ends.
+machine VtSvLive {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var vt_sv_live: VtSvLive;          // a streamed block is open in the state
+machine VtSvGone {
+    No, Gone = 1;
+    * -> No;
+    * -> Gone;
+}
+var vt_sv_gone: VtSvGone;          // a hook ended the last one (the glue clears it)
+var vt_n_sv_gone: u64;             // streamed blocks a hook ended
+var vt_n_sv_site: [u64; 32];       // and by the hook's VtSite
+const VT_SVC = 8192;               // a waiting finalization's certificate bytes at most
+machine VtSvfOn {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var vt_svf_on: VtSvfOn;            // a finalization waits (vt_sv_defer)
+var vt_svf_d: [u8; 32];
+var vt_svf_ep: Epoch;
+var vt_svf_v: View;
+machine VtSvfCp {
+    None, Cert = 1;
+    * -> None;
+    * -> Cert;
+}
+var vt_svf_cp: VtSvfCp;            // it came with a certificate (vt_svf_c, vt_svf_cn bytes)
+var vt_svf_cn: u64;
+var vt_svf_c: [u8; 8192];
+var vt_n_svf: u64;                 // finalizations that waited
+
+fn vt_sv_guard(site: VtSite) -> u64 {
+    if vt_sv_live == VtSvLive.Off {
+        return 0;
+    }
+    if site == VtSite.Dl || site == VtSite.Intake || site == VtSite.Txin || site == VtSite.Gossip || site == VtSite.Dwtx || site == VtSite.Idle || site == VtSite.Sload || site == VtSite.Block || site == VtSite.Nverify || site == VtSite.Verify || site == VtSite.Bound || site == VtSite.Sync {
+        return 0;
+    }
+    vt_sv_drop();
+    vt_sv_gone = VtSvGone.Gone;
+    vt_n_sv_gone = wadd(vt_n_sv_gone, 1);
+    let si: u64 = site;
+    if si < 32 {
+        vt_n_sv_site[si] = wadd(vt_n_sv_site[si], 1);
+    }
+    return 1;
+}
+
+// The open streamed block dropped: xe's run unkept, the state rewound to
+// the tip.
+fn vt_sv_drop() -> u64 {
+    if vt_sv_live == VtSvLive.Off {
+        return 0;
+    }
+    vt_sv_live = VtSvLive.Off;
+    xe_sv_abort();
+    vt_rewind();
+    return 0;
+}
+
+// The state at the post-state of the streamed block's parent par (the tip,
+// or a verified block whose chain to the tip is kept as overlays), nothing
+// open yet, the parent record (imp_p_*) loaded: 1 (vt_sv_live), else 0.
+@span(par, 32) fn vt_sv_at(par: u64) -> u64 {
+    vt_init();
+    vt_settle(VtSite.Idle);          // a verified block's seal first (vt_ds): usually par
+    if vt_sv_live == VtSvLive.On || ovl_on() == 0 || vt_have_tip == 0 {
+        return 0;
+    }
+    let k = 0;
+    if mem_eq(par, bufaddr(vt_tip), 32) == 0 {
+        let s = vt_find(par);
+        if s >= VT_N || vt_st[s] != VtSt.Valid {
+            return 0;
+        }
+        let n = vt_path(s);
+        if n == VT_NONE || n == 0 || n > VT_DEPTH {
+            return 0;
+        }
+        if ovl_has(vt_dg(vt_link(n - 1))) == 0 {
+            return 0;
+        }
+        k = n;
+    }
+    state_abort();
+    let op = 0;
+    if k > 0 {
+        op = ovl_open(vt_dg(vt_link(k - 1)));
+    } else {
+        op = ovl_open(bufaddr(vt_tip));
+    }
+    if op != IfRes.Ok || vt_parent_at(k) != 0 {
+        vt_rewind_rec();
+        return 0;
+    }
+    vt_sv_live = VtSvLive.On;
+    return 1;
+}
+
+// node_verify's streamed block, slot s holding its bytes, its n
+// transactions run into the open block (node/val_glue.tl vg_sv_take):
+// vt_apply's checks on the bytes, then the open block's epilogue (xe_sv_end,
+// node/import.tl imp_sv_end against its header, xe_vfy_end). Verified: the
+// slot Valid, the block left open for its seal after the vote (vt_ds) as
+// vt_at leaves one, 0. Else the code, the block dropped (the glue verifies
+// it whole).
+@grant(decode) fn vt_sv_finish(s: u64, n: u64) -> u64 {
+    if vt_sv_live == VtSvLive.Off || s >= VT_N {
+        return ImpErr.UnavExec;
+    }
+    let t0 = imp_now_us();
+    let dg = mem_sl(bufaddr(vt_dig), VT_N * 32, s * 32, 32);
+    let e = vt_decode_kept(vt_raw[s], vt_len[s], dg);
+    if e != 0 {
+        e = ImpErr.TxInvalid;
+    } else if mem_eq(bufaddr(imp_hash), dg, 32) == 0 {
+        e = ImpErr.ParentHash;
+    }
+    let hdr = fld(0, 0);
+    if e == 0 {
+        vt_ap_ntx = vtx_pl(fld(0, B_TXS));
+        e = imp_header_alone(hdr);
+    }
+    if e == 0 && imp_have_parent == 1 {
+        e = imp_header_parent(hdr);
+    }
+    if e == 0 {
+        e = imp_body(0);
+    }
+    if e == 0 && imp_tx_root_checked != 1 {
+        e = ImpErr.TxRoot;
+    }
+    let h = xe_sv_end();
+    if e == 0 && h != n {
+        e = ImpErr.UnavExec;
+    }
+    if e == 0 {
+        e = imp_sv_end(n);
+    }
+    if e != 0 {
+        // not this block's verdict: the whole-block verify gives it (its
+        // XV and X lines), so nothing here counts or prints a refusal
+        vt_sv_drop();
+        return e;
+    }
+    xe_sv_close(0);
+    imp_advance(0);
+    vt_ad_save();
+    vt_sv_live = VtSvLive.Off;
+    vt_code[s] = 0;
+    vt_mark_ok(s);
+    if vt_ds_want == 1 && vt_ds == VtDs.None {
+        vt_ds = VtDs.Open;           // sealed after the vote (vt_settle)
+        mem_copy(bufaddr(vt_ds_d), dg, 32);
+        vt_ds_reached = imp_reach_word();
+        vt_ds_t = imp_now_us();
+        vt_n_ds = wadd(vt_n_ds, 1);
+    } else {
+        vt_rx_save(dg, imp_reach_word());
+        if ovl_seal(dg) == IfRes.Ok {
+            ovl_open(dg);
+        } else {
+            vt_n_dsfail = wadd(vt_n_dsfail, 1);
+        }
+    }
+    let t1 = imp_now_us();
+    vt_vx_note(0, wsub(t1, t0));
+    vt_n_exec = wadd(vt_n_exec, 1);
+    return 0;
+}
+
+// vt_node_verify's answer for a block vt_sv_finish just verified (no
+// vt_settle: its block stays open for the seal after the vote): the parent,
+// then the consensus context. 1, 0, or 2 (no slot).
+@grant(decode) @span(parent, 32, digest, 32) fn vt_sv_verdict(parent: u64, digest: u64) -> u64 {
+    vt_n_verify = wadd(vt_n_verify, 1);
+    let s = vt_find(digest);
+    if s >= VT_N {
+        vt_n_pending = wadd(vt_n_pending, 1);
+        return 2;
+    }
+    if mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 0 || vt_st[s] != VtSt.Valid {
+        vt_n_invalid = wadd(vt_n_invalid, 1);
+        return 0;
+    }
+    let ok = 1;
+    if vt_ctx_on == 1 {
+        ok = 0;
+        vt_n_ctxdec = wadd(vt_n_ctxdec, 1);
+        if vt_decode_hdr(vt_raw[s], vt_len[s]) == 0 && vt_ctx_ok_at(0) == 1 {
+            ok = 1;
+        }
+    }
+    if ok == 1 {
+        vt_last_code = 0;
+        vt_n_valid = wadd(vt_n_valid, 1);
+        return 1;
+    }
+    vt_last_code = ImpErr.Extra;
+    vt_n_invalid = wadd(vt_n_invalid, 1);
+    return 0;
+}
+
+// node/val_fin.tl node_finalized while a streamed block is open: the
+// finalization kept (its digest, epoch, view and certificate) for
+// node_fin_late once the block ends, 1. A second one, or a certificate past
+// VT_SVC bytes, ends the stream instead (both commit then, in order), 0;
+// none open, 0.
+@span(d, 32, cert, cn) fn vt_sv_defer(d: u64, ep: Epoch, v: View, cert: u64, cn: u64) -> u64 {
+    if vt_sv_live == VtSvLive.Off {
+        return 0;
+    }
+    if vt_svf_on == VtSvfOn.On || cn > VT_SVC {
+        vt_sv_guard(VtSite.Final);
+        return 0;
+    }
+    mem_copy(bufaddr(vt_svf_d), d, 32);
+    vt_svf_ep = ep;
+    vt_svf_v = v;
+    vt_svf_cp = VtSvfCp.None;
+    vt_svf_cn = 0;
+    if cert != 0 {
+        vt_svf_cp = VtSvfCp.Cert;
+        if cn > 0 {
+            mem_copy(mem_sl(bufaddr(vt_svf_c), VT_SVC, 0, cn), cert, cn);
+        }
+        vt_svf_cn = cn;
+    }
+    vt_svf_on = VtSvfOn.On;
+    vt_n_svf = wadd(vt_n_svf, 1);
     return 1;
 }
 

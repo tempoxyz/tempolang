@@ -326,6 +326,9 @@ XE_HOOK=$S/xe/xe_none.tl
 # (scripts/node-devnet/build-validator.sh sets BP_HOOK empty); every other
 # build their no-ops, src-tl/node/pr_bp_none.tl.
 BP_HOOK=${BP_HOOK-$S/node/pr_bp_none.tl}
+# and with xe's files, xe's build's no-op hooks beside them (xe/xe_bp_none.tl:
+# xe_bp_glue.tl's xbp_*, which the validator links instead)
+[ -z "$BP_HOOK" ] || [ -z "$XE_FILES" ] || BP_HOOK="$BP_HOOK $S/xe/xe_bp_none.tl"
 # The parallel import's test-only seam (node/canary_none.tl's no-ops),
 # first so it links ahead of every caller (the handler, node/import.tl,
 # vpx.tl, fpx.tl), with exec's (exec/tempo_canary_none.tl, in EXEC) and

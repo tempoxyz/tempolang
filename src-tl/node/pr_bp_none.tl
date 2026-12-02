@@ -3,7 +3,9 @@
 // offline builder, the voter and RPC drivers, the follower, the importer
 // and the tests): no stream ever opens, so node/import.tl's loop never
 // calls pb_tick (imp_bp_on stays 0), and no speculative build streams
-// (pb_sp_*, pb_fx_*).
+// (pb_sp_*, pb_fx_*). xe's build's hooks (src-tl/xe/xe_bp_glue.tl xbp_*) have
+// their no-ops in src-tl/xe/xe_bp_none.tl, which sources.sh links beside
+// this one in a STATE_FILES=xe build.
 
 @deterministic;
 @total fn pb_open(view: View, ts_ms: Millis) -> u64 { return 0; }

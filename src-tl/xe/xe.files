@@ -56,6 +56,9 @@ xe/xe_x3r.tl
 # leading hot run on the kernel and the cache kept across it (node/voter.tl
 # vt_apply's xe_vfy_begin, xe_vfy_end)
 xe/xe_x3v.tl
+# TL_SVER=1: xe's build streams its block's parts (glue: the validator only;
+# the offline builder links xe/xe_bp_none.tl, node/sources.sh)
+xe/xe_bp_glue.tl
 xe/xe_glue.tl
 # TL_XE_GADM=1: general admission in a process of its own (the validator
 # only: node/spv.tl spv_start calls it under FW_XE)

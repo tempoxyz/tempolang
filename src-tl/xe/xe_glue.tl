@@ -35,7 +35,9 @@
 //     xfp_none= xfp_skip= xfp_full= xfp_freed= xfp_recl=) and, over disk3,
 //     the store reads L waited for (xe_nst_d3.tl xn_lreads: sealw_us=
 //     bpcap= l_sa= l_ss= l_sus=: the seal's waits for disk3's stager ring
-//     and the selection's cap from it, TL_D3X_SEALNB)
+//     and the selection's cap from it, TL_D3X_SEALNB); with TL_SVER=1 also
+//     sv_us= and sv_send_us= after fhx= (the block parts' time on this
+//     thread, and the part of it sending them: xe/xe_bp_glue.tl xbp_*)
 // so scripts/engine/loadprof/breakdown.py-style tools read xe's own
 // stages; the P line's t=, b=, s=, x=, cls_us (the feed), merge_us (the
 // selection), lres_us (the finalization poll), root_us and seal_us are
@@ -79,6 +81,8 @@ var xgg_k31: [u8; 8] = "txrh";
 var xgg_k32: [u8; 8] = "txrh_l";
 var xgg_k33: [u8; 8] = "txrh_w";
 var xg_n_old: u64;
+var xgg_k41: [u8; 8] = "sv_us";
+var xgg_k42: [u8; 16] = "sv_send_us";
 
 
 // The speculative child off for good (vg_spec is sticky): only a lone
@@ -602,6 +606,10 @@ fn xpv_init() -> u64 {
         vg_kv(bufaddr(xgg_k21), 8, xpp_n_fnote);
     }
     vg_kv(bufaddr(xgg_k22), 8, xpp_n_fhx);
+    if pb_sver != 0 {
+        vg_kv(bufaddr(xgg_k41), 8, xbp_us);   // TL_SVER=1: the parts' time on this thread (xe_bp_glue.tl)
+        vg_kv(bufaddr(xgg_k42), 16, xbp_fus);
+    }
     // finalization's receipts and mempool hashes: blocks executed again,
     // receipts kept, hashes kept (node/voter.tl vt_fin_ovl, mempool.tl mp_hx)
     vg_kv(bufaddr(vg_k_rx), 8, vt_n_rx);
@@ -613,12 +621,19 @@ fn xpv_init() -> u64 {
     xe_summary();                   // the kernel's counters (src-tl/xe/xe_nb.tl; nothing with TL_XE off)
     x3_summary();                   // TL_XE=3's (src-tl/xe/xe_x3.tl)
     x3v_summary();                  // xe's verify's (src-tl/xe/xe_x3v.tl)
+    x3s_summary();                  // the streamed verify's (TL_SVER, xe_x3v.tl)
     xfp_summary();                  // the general segment's footprints (src-tl/xe/xe_fp.tl)
     xn_lreads();                    // store reads on L over disk3 (src-tl/xe/xe_nst_d3.tl)
     put(10);
     // durable before the voter journals its notarize vote for it
-    return xgg_keep(1, out);
+    let k = xgg_keep(1, out);
+    if k == 0 {
+        xbp_unsend();               // TL_SVER: its ended stream dropped
+    }
+    xbp_end = XbpEnd.No;
+    return k;
 }
+
 
 // Startup (node/val_glue.tl node_start calls it first, before any fork):
 // xe's first-use buffers made now instead of at the block path's first call

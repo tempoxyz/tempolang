@@ -64,11 +64,36 @@
 # GOSSIP_ADM says): with admission's own process the consensus process
 # cannot index an address its admission never saw (xe_idx.tl xi_get_ax), so
 # a peer includes the gossiped transfers but on the generic path.
+# SVER=1 adds TL_SVER=1 TL_RX3=1 to VAL_ENV (node/pr_bp.tl, src-tl/xe/
+# xe_bp_glue.tl xbp_*): each xe proposal streams its block as version 1 block
+# parts as it builds (the hot segment once ordered, the general segment
+# after the rounds, the final part right after the seal) and every
+# receiver checks each ended stream against its channel 3 block. Also
+# checked, on each validator's last stats line: it sent parts (bp sent >
+# 0) and ended xe streams (bp xe close > 0), received streams that matched
+# their blocks (bp match > 0, hits > 0) and none that did not (bp mismatch
+# 0); the receivers' "node: bp rx3" lines give each stream's lead (p0_us,
+# fin_us: from its part 0 and its final part to its channel 3 block).
+# The receiver (TL_SVER=1, node/val_glue.tl vg_sv_*): every validator also
+# executes the others' streams as their parts arrive and verifies a block
+# from its stream (its stats line's "sv open/ok/fall/gone/late" and
+# "sv_why" by reason: 1 open, 2 record, 3 not hot, 4 aborted stream, 5
+# reused slot, 6 a hook, 7 short, 8 block differs, 9 finish differs, 10 no
+# slot): checked, ok > 0 on every validator and no fall for reason 2, 8 or 9
+# (9 allowed with NEG=1: the canary's wrong root is refused by the whole
+# verify after its stream falls back). SVER_FAULT=<f> (implies SVER=1)
+# sets TL_SVER_FAULT=<f> and TL_SVER_PTX=16 (parts of 16 transactions, so
+# blocks stream as several): each stream reaches each receiver faulty (part
+# 1 dropped, reordered, duplicated, its first transaction changed, or a
+# wrong final digest for f 1 to 5); checked instead that every validator
+# fell back for the fault's reason (4 for f 1 to 3, 3 or 8 for 4, 8 for 5),
+# the chain checks holding (bp mismatch allowed for f 4 and 5).
 # usage: bash tests/xe/multi.sh   env: VAL (an xe validator ELF), REF (a
 #        STATE_FILES=full one; both built when unset), VAL_ENV (default
 #        "TL_XE=3 TL_XE_MULTI=1"; VERIFY=0 adds TL_XE_VERIFY=0; OFF=1:
 #        "TL_XE=3 TL_XE_MULTI=0 TL_XE_VERIFY=0"), PER (2), HOT (200),
-#        FEEDS (8), FEED_MS (1500), VAL_K (3 ms), VAL_U (a "U <v>" node input line:
+#        FEEDS (8), FEED_MS (1500), VAL_K (3 ms), VAL_I (an "I <mode>" node input
+#        line: block parts, TL_BP modes), VAL_U (a "U <v>" node input line:
 #        1 prints the vx line a block), WAIT (240 s), PORT (RPC base port,
 #        19480: slot i's RPC at PORT + i), W (work dir, kept with KEEP=1 or
 #        on failure), LOCK (tests/node/tlnet/lock.sh's lock: the consensus
@@ -82,6 +107,8 @@ VAL_K=${VAL_K:-3}; [ "${OFF:-0}" != 1 ] || VAL_K=${VAL_K_OFF:-300}; PER=${PER:-2
 GOS=${GOSSIP:-}
 if [ -n "$GOS" ]; then XE_ADD="TL_XE_SRC=1 TL_XE_ADM_PROC=${GOSSIP_ADM:-0}"; [ "$GOS" = 1 ] && XE_ADD="$XE_ADD TL_XE_GOSSIP=1"; else XE_ADD=; fi
 if [ "${OFF:-0}" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=0 TL_XE_VERIFY=0}; elif [ "$VERIFY" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=1}; else VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=1 TL_XE_VERIFY=0}; fi
+SVF=${SVER_FAULT:-0}; [ "$SVF" = 0 ] || { SVER=1; VAL_ENV="$VAL_ENV TL_SVER_FAULT=$SVF TL_SVER_PTX=16"; }
+[ "${SVER:-0}" != 1 ] || VAL_ENV="$VAL_ENV TL_SVER=1 TL_RX3=1"
 if [ -n "${W:-}" ]; then mkdir -p "$W"; W=$(cd "$W" && pwd -P); else W=$(mktemp -d "${TMPDIR:-/tmp}/xe_multi.XXXXXX"); fi
 SLOTS="2 3 4 5"
 NK=1111111111111111111111111111111111111111111111111111111111111111
@@ -142,7 +169,7 @@ TOTAL=$(( 4 * (NP + HOT * FEEDS) ))
 tlnet_lock
 for i in $SLOTS; do
   : > "$W/m$i"
-  { echo "M $W/m$i"; echo "H $((B + i))"; echo "G *"; echo "K $VAL_K"; [ -z "${VAL_U:-}" ] || echo "U $VAL_U"; cat "$W/g.lines"; } > "$W/in$i"
+  { echo "M $W/m$i"; echo "H $((B + i))"; echo "G *"; echo "K $VAL_K"; [ -z "${VAL_U:-}" ] || echo "U $VAL_U"; [ -z "${VAL_I:-}" ] || echo "I $VAL_I"; cat "$W/g.lines"; } > "$W/in$i"
   XENV=; BIN=$VAL; [ "${NEG:-0}" != 1 ] || [ "$i" != "$NEG_SLOT" ] || { XENV=TL_XE_CANARY=1; BIN=$VALC; }
   # shellcheck disable=SC2086
   setsid env $VAL_ENV $XE_ADD $XENV "$BIN" "8${i}00" "$(cat "$W/key$i")" "$W/share$i" "$G" 100000 "$W/j$i" 2000 0 < "$W/in$i" >> "$W/o$i" 2>> "$W/e$i" &
@@ -326,6 +353,57 @@ if [ "$VERIFY" = 1 ]; then
   echo "xe_multi: xe verify (peer blocks through the kernel, the cache kept across them; x3_drop: the proposals' cache drops):$vline"
   [ $nv = 4 ] && ok "every validator verified peer blocks through xe's kernel and kept its cache across them ($drops proposal drops in all)" ||
     bad "xe verify on $nv of 4 validators ($vline)"
+fi
+if [ "${SVER:-0}" = 1 ]; then
+  # TL_SVER=1: xe's builds streamed their blocks, each receiver matched them
+  # to the channel 3 blocks (node/val_glue.tl vgb_bp_same), none differed
+  nsv=0; sline=""
+  for i in $SLOTS; do
+    bl=$(grep -ao 'bp sent/bytes/in/end/hit/miss/match/mismatch/drop [0-9/]*' "$W/e$i" | tail -n 1 | awk '{ print $3 }')
+    xl=$(grep -ao 'bp xe open/close/abort/again/unsend [0-9/]*' "$W/e$i" | tail -n 1 | awk '{ print $4 }')
+    bl=${bl:-0/0/0/0/0/0/0/0/0}; xl=${xl:-0/0/0/0/0}
+    sent=$(echo "$bl" | cut -d/ -f1); hit=$(echo "$bl" | cut -d/ -f5); miss=$(echo "$bl" | cut -d/ -f6)
+    mt=$(echo "$bl" | cut -d/ -f7); mm=$(echo "$bl" | cut -d/ -f8)
+    xc=$(echo "$xl" | cut -d/ -f2)
+    sline="$sline slot $i: sent $sent, xe streams open/close/abort/again/unsend $xl, hits $hit, misses $miss, match $mt, mismatch $mm;"
+    { [ "$mm" = 0 ] || [ "$SVF" = 4 ] || [ "$SVF" = 5 ]; } && { [ "$SVF" = 5 ] || { [ "$hit" -gt 0 ] && [ "$mt" -gt 0 ]; }; } && [ "$sent" -gt 0 ] && [ "$xc" -gt 0 ] && nsv=$((nsv + 1))
+  done
+  echo "xe_multi: TL_SVER=1 block parts (each validator's last stats line):$sline"
+  [ $nsv = 4 ] && ok "every validator streamed its xe blocks as parts and matched the others' to their channel 3 blocks, no mismatch" ||
+    bad "TL_SVER=1 block parts on $nsv of 4 validators:$sline"
+  # the receiver: streams executed and verified (sv ok), falls by reason
+  # (xe's verify on only: with VERIFY=0 no stream runs)
+  if [ "$VERIFY" = 1 ]; then
+  nrv=0; rline=""
+  for i in $SLOTS; do
+    sl=$(grep -ao ' sv open/ok/fall/gone/late [0-9/]* sv_why [0-9/]*' "$W/e$i" | tail -n 1)
+    so=$(echo "$sl" | awk '{ print $3 }'); sw=$(echo "$sl" | awk '{ print $5 }')
+    so=${so:-0/0/0/0/0}; sw=${sw:-0/0/0/0/0/0/0/0/0/0}
+    sok=$(echo "$so" | cut -d/ -f2)
+    w2=$(echo "$sw" | cut -d/ -f2); w3=$(echo "$sw" | cut -d/ -f3); w4=$(echo "$sw" | cut -d/ -f4); w8=$(echo "$sw" | cut -d/ -f8); w9=$(echo "$sw" | cut -d/ -f9)
+    rline="$rline slot $i: open/ok/fall/gone/late $so, why $sw;"
+    case "$SVF" in
+      0) [ "$sok" -gt 0 ] && [ "$w2" = 0 ] && [ "$w8" = 0 ] && { [ "$w9" = 0 ] || [ "${NEG:-0}" = 1 ]; } && nrv=$((nrv + 1)) ;;
+      1|2|3) [ "$w4" -gt 0 ] && nrv=$((nrv + 1)) ;;
+      4) [ $((w3 + w8)) -gt 0 ] && nrv=$((nrv + 1)) ;;
+      5) [ "$w8" -gt 0 ] && nrv=$((nrv + 1)) ;;
+    esac
+  done
+  echo "xe_multi: TL_SVER=1 streamed verify (each validator's last stats line):$rline"
+  if [ "$SVF" = 0 ]; then
+    [ $nrv = 4 ] && ok "every validator verified the others' blocks from their streams as their parts arrived, none falling back on a record, block or finish that differed" ||
+      bad "streamed verify on $nrv of 4 validators:$rline"
+  else
+    [ $nrv = 4 ] && ok "every validator fell back to the whole-block verify for the streams TL_SVER_FAULT=$SVF spoiled, the chain checks holding" ||
+      bad "TL_SVER_FAULT=$SVF fallbacks on $nrv of 4 validators:$rline"
+  fi
+  fi
+  # the lead (direction only): from each hit's part 0 and final part to its block
+  cat "$W"/e? | awk '/node: bp rx3 view=/ { h = 0; t = 0; p0 = 0; f = 0; k = 0
+      for (i = 1; i <= NF; i++) { split($i, a, "="); if (a[1] == "hit") h = a[2]; if (a[1] == "txs") t = a[2]; if (a[1] == "p0_us") p0 = a[2]; if (a[1] == "fin_us") f = a[2]; if (a[1] == "parts") k = a[2] }
+      if (h == 1 && t > 0) { n++; s0 += p0; sf += f; st += t; sk += k } }
+    END { if (n > 0) printf "xe_multi: TL_SVER=1 lead over %d hits with transactions: mean p0_us %d, fin_us %d (part 0, final part to the block), %d txs, %.1f parts\n", n, s0 / n, sf / n, st / n, sk / n
+      else print "xe_multi: TL_SVER=1 lead: no rx3 line with transactions" }'
 fi
 # REF imports slot 2's chain from genesis, every root checked
 n=$(tail -1 "$W/chain2" | awk '{ print $1 }'); h=$(tail -1 "$W/chain2" | awk '{ print substr($2, 3) }')

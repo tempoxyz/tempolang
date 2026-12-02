@@ -31,6 +31,11 @@
 @total @span(out, 32) fn xe_rroot(out: u64) -> u64 { return 0; }
 @total @span(d32, 32) fn xe_fin_note(d32: u64) -> u64 { return 0; }
 @total @span(d32, 32) fn xe_fin_hx(d32: u64) -> u64 { return 0; }
+@total @span(par, 32, cb, 20) fn xe_sv_begin(par: u64, ts_ms: Millis, bf: u64, gl: u64, cb: u64) -> u64 { return 0; }
+@total @span(recs, n) fn xe_sv_chunk(recs: u64, n: u64, k: u64) -> u64 { return 0; }
+@total fn xe_sv_end() -> u64 { return 18446744073709551615; }
+@total fn xe_sv_abort() -> u64 { return 0; }
+@total fn xe_sv_close(e: u64) -> u64 { return 0; }
 
 // xe_pipe.tl's proposal: the plain build
 var xpp_xfail: u64;
@@ -84,6 +89,19 @@ fn xe_src_live() -> u64 { return 0; }
 fn xe_src_big(k: u64) -> u64 { return 0; }
 fn x3_summary() -> u64 { return 0; }
 fn x3v_summary() -> u64 { return 0; }
+fn x3s_summary() -> u64 { return 0; }
+// xe/xe_bp_glue.tl's and node/pr_bp.tl's TL_SVER state, read by xe_glue.tl's
+// XP line and proposal (no stream ever opens here)
+var pb_sver: u64;
+machine XbpEnd {
+    No, Ended = 1;
+    * -> No;
+    * -> Ended;
+}
+var xbp_end: XbpEnd;
+var xbp_us: u64;
+var xbp_fus: u64;
+fn xbp_unsend() -> u64 { return 0; }
 const SX_NMAX = 16;
 const SX_NOLEADER = 18446744073709551615;
 // TL_PIPE_VERIFY (docs/engine/pipe_verify.md): xe_pipe.tl's seal hook,
