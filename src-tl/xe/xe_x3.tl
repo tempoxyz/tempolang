@@ -300,6 +300,11 @@ var x3_l_kus: u64;
 var x3_l_eus: u64;
 var x3_l_rus: u64;                 // us: emit's receipts (in x3_l_eus)
 var x3_rtw: u64;                   // bit 0: xe_rt holds a tail x3_tail encoded, bit 1: xe_rt2 (xsl_htail's warm path)
+// ns of this proposal's x3_put_bal and x3_put_nonce (the hot segment's
+// write-back into the node state, inside emit: x3_emit_ns), per hot tx on
+// the XP line (x3_pb_ns, x3_pn_ns)
+var x3_l_pbns: u64;
+var x3_l_pnns: u64;
 var x3_l_xus: u64;                 // us: the execution's rest (x3_done): exe less fill, kernel, emit and roots
 var x3_l_rfus: u64;                // us: the ring and seen fills (x3_ring_need) and drops (x3_drop) of this proposal
 var x3_l_rfn: u64;                 // the node reads they made (ring slots, seen entries)
@@ -2776,6 +2781,8 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
     x3_l_pus = 0;
     x3_l_fus = 0;
     x3_l_kus = 0;
+    x3_l_pbns = 0;
+    x3_l_pnns = 0;
     x3_l_eus = 0;
     x3_l_rus = 0;
     x3_l_xus = 0;
@@ -3580,8 +3587,13 @@ fn x3_r3_tick(n: u64) -> u64 {
     let t0 = imp_now_us();
     x3_r3c = 0;
     if h > 0 {
+        let tb0 = imp_now_us();
         x3_put_bal();
+        let tb1 = imp_now_us();
         x3_put_nonce(h);
+        let tb2 = imp_now_us();
+        x3_l_pbns = wadd(x3_l_pbns, wmul(wsub(tb1, tb0), 1000));
+        x3_l_pnns = wadd(x3_l_pnns, wmul(wsub(tb2, tb1), 1000));
         // exec's per-block cache reads the node state again (tempo.tl
         // tp_cache_bound's reset; it is empty here)
         let tm = tp_miss;
@@ -3975,6 +3987,10 @@ fn x3_summary() -> u64 {
     x3_wprint(0);
     x4_print(0);
     x3r_print(0);
+    put(' '); put('x'); put('3'); put('_'); put('p'); put('b'); put('_'); put('n'); put('s'); put('=');
+    put_num(xe_per(x3_l_pbns, 1, h));
+    put(' '); put('x'); put('3'); put('_'); put('p'); put('n'); put('_'); put('n'); put('s'); put('=');
+    put_num(xe_per(x3_l_pnns, 1, h));
     x3_rf_print();
     return 0;
 }
