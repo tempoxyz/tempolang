@@ -33,7 +33,13 @@ const AL_XBYTES = 2560;   // 20 * AL_XMAX
 const AL_KBYTES = 2097152;   // 32 * AL_KMAX
 const AL_ABYTES = 327680;   // 20 * AL_AMAX
 
-var al_ready: u64;
+// The access list's buffers are mapped (Ready) or not yet (Unset).
+machine AlReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var al_ready: AlReady;
 @range(140737488355328) var al_a: u64;          // AL_AMAX x 20
 @capacity(AL_AMAX, drop) var al_an: u64;
 @range(140737488355328) var al_aht: u64;        // AL_AHT u64: index + 1
@@ -62,7 +68,7 @@ var al_pre: AlPre;        // 1: the fork's built-in precompiles are excluded
 @range(140737488355328) var al_t: u64;          // 64 scratch
 
 @once @total fn al_init() -> u64 {
-    if al_ready == 1 {
+    if al_ready == AlReady.Ready {
         return 0;
     }
     al_a = rt_alloc(20 * AL_AMAX);
@@ -72,7 +78,7 @@ var al_pre: AlPre;        // 1: the fork's built-in precompiles are excluded
     al_kht = rt_alloc(8 * AL_KHT);
     al_x = rt_alloc(20 * AL_XMAX);
     al_t = rt_alloc(64);
-    al_ready = 1;
+    al_ready = AlReady.Ready;
     return 0;
 }
 
