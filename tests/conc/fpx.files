@@ -234,6 +234,9 @@ edit node/fpx.tl s/if wsub\(imp_now_ms\(\), t0\) > FPX_WAIT_MS \{/if mch_late(t0
 # the control page (the follower then runs its blocks without workers)
 edit node/fpx.tl s/(fn fpx_start\(\) -> u64 \{\n    if fpx_ctl == 0) \{/$1 || mch_restart() == 1 {/
 edit node/fpx.tl s/let pid = nd_fork\(\);/let pid = mch_fork(w);/
+# a worker's bad entry ends its participant (the harness runs fpx_worker
+# itself, so fpx_start's child block, where it exits, is not reached)
+edit node/fpx.tl s/            return 9;\n/            syscall6(60, 9, 0, 0, 0, 0, 0);\n/
 # the publish order the harness's checks rest on: sf_ml_put1 stores the
 # ring's length after the entry; a worker stores its done word, then its
 # replayed length

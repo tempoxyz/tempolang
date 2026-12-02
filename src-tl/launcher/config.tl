@@ -117,6 +117,8 @@ var v_error: [u8; 96] = "tl-launcher: operation failed (unactivated implementati
 var v_warning: [u8; 80] = "tl-validator-full: cache top-up failed, starting from the cache\n";
 var v_json_large: [u8; 96] = "tl-launcher: JSON input exceeds supported parser capacity (268435455 bytes)\n";
 var v_cleanup_error: [u8; 80] = "tl-launcher: cleanup failed; prior status ";
+var v_exited: [u8; 48] = "tl-validator-full: validator exited ";
+var v_stopping: [u8; 80] = "; stopping, not following (only exit 106, removal, follows)\n";
 
 fn vl_numenv(key: u64, def: u64) -> u64 { return lp_decimal(lp_default(key, lp_dec(def))); }
 fn vl_line(tag: u64, value: u64) -> u64 { return lp_cat(lp_cat(tag, value), bufaddr(v_nl)); }

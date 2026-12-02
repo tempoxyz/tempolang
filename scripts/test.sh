@@ -540,7 +540,10 @@ fi
 fi
 
 # tlc build0 syms (scripts/prof.sh's function map): the seed's map of tlc
-# itself starts with _start at the ELF's entry point, has one line per fn
+# itself starts with _start at the code's first byte (0x4000b0), which is
+# the ELF's entry point, or, when the ELF maps its large zero arrays from a
+# stub (src-tl/elf.tl, "Large zero arrays"), the stub's 173 bytes at the
+# code's end are the entry; it has one line per fn
 # in increasing address order inside the code segment, and its names are
 # the source's fn names; a last _cold line starts the cold blocks
 # (tl0c/gen.tl t0_cold_move), past every fn.
@@ -551,7 +554,8 @@ if want syms; then
   entry=$(le64 "$T/syms_elf" 24); codeend=$(( 4194304 + $(le64 "$T/syms_elf" 96) ))
   sed -En 's/^(@[^{]* )?fn ([A-Za-z0-9_]+)\(.*/\2/p' "$T/syms_in" | sort > "$T/syms_fns"
   nfn=$(wc -l < "$T/syms_fns"); nsym=$(( $(grep -vc ' _cold$' "$T/syms") - 1 ))
-  if [ "$(head -1 "$T/syms" | cut -d' ' -f2)" = _start ] && [ $((0x$(head -1 "$T/syms" | cut -d' ' -f1))) = "$entry" ] && [ "$nsym" = "$nfn" ] \
+  start=$((0x$(head -1 "$T/syms" | cut -d' ' -f1)))
+  if [ "$(head -1 "$T/syms" | cut -d' ' -f2)" = _start ] && [ "$start" = 4194480 ] && { [ "$entry" = "$start" ] || [ "$entry" = $((codeend - 173)) ]; } && [ "$nsym" = "$nfn" ] \
     && awk -v end="$codeend" 'BEGIN { p = -1 } { a = 0; h = $1; for (i = 1; i <= 16; i++) a = a * 16 + index("0123456789abcdef", substr(h, i, 1)) - 1; if (a <= p || a >= end) exit 1; p = a }' "$T/syms" \
     && [ "$(tail -n +2 "$T/syms" | cut -d' ' -f2 | grep -vx _cold | sort)" = "$(cat "$T/syms_fns")" ]; then
     ok "syms ($nsym functions)"
