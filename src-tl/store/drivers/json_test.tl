@@ -7,8 +7,7 @@
 fn jt_str() -> u64 {
     let n = js_str();
     if n > JS_CAP {
-        js_fail();
-        return 0;
+        return js_err();
     }
     put(34);
     let k = 0;
@@ -54,8 +53,7 @@ const JT_REC = 513;
 @rec(JT_REC) fn jt_value(dep: u64) -> u64 {
     if dep == 0 {
         js_pos = js_t0;
-        js_fail();
-        return 0;
+        return js_err();
     }
     let t = js_tok;
     if t == JsTok.Str {
@@ -103,7 +101,7 @@ const JT_REC = 513;
             lp = lp + 1;
             if js_tok != JsTok.Str {
                 js_pos = js_t0;
-                js_fail();
+                return js_err();
             }
             jt_str();
             js_next();
@@ -121,14 +119,17 @@ const JT_REC = 513;
         }
     }
     js_pos = js_t0;
-    js_fail();
-    return 0;
+    return js_err();
 }
 
 fn main() -> u64 {
     js_init();
     jt_value(JT_REC);
     js_end();
+    if js_bad != 0 {
+        flush();
+        return js_bad;
+    }
     put(10);
     flush();
     return 0;

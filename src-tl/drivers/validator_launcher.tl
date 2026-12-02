@@ -91,6 +91,7 @@ fn vl_json(mode: u64, path: u64) -> u64 {
         if read_status != 0 { exit(read_status); }
         j_init();
         let root = j_parse();
+        if js_bad != 0 { exit(1); }
         let output = rt_alloc(LP_CAP);
         let n = vl_json_project(mode, root, output, LP_CAP);
         if n == U64_ALL || n > LP_CAP { exit(1); }

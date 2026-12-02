@@ -2078,8 +2078,8 @@ fn bt_run_test(test: u64) -> u64 {
         }
         st_t0 = w_new();
     }
-    j_read_stdin();
-    let root = j_parse();
+    let root = j_load();
+    if js_bad != 0 { flush(); return js_bad; }
     let nt = j_len(root);
     let t = 0;
     let cases = 0;

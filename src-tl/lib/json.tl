@@ -11,8 +11,9 @@
 // raw token, the opening quote for a string) and js_s..js_e (the raw bytes;
 // for a string, inside the quotes). Value helpers (js_skip_value, js_want)
 // take js_tok at a value's first token and leave it at the token after.
-// Malformed input is rejected as soon as it is seen: js_fail prints
-// "json: error at byte N" on stderr and exits 1. Strict means: no comments,
+// Malformed input is rejected as soon as it is seen: js_err_at prints
+// "json: error at byte N" on stderr and sets js_bad to 1, and the lexer
+// answers JsTok.Eof from then on; a command returns js_bad from main. Strict means: no comments,
 // no trailing commas, no NaN/Infinity, no leading zeros or '+', control
 // bytes below 0x20 must be escaped, strings must be valid UTF-8 (no
 // overlongs, no surrogates) and \u escapes may not leave lone surrogates.
@@ -60,6 +61,14 @@ var js_esc: u64;
 @range(140737488355328) var js_scratch: u64;
 var js_msg: [u8; 64];
 
+// The first error the input or its reading had, as the exit code of a
+// command that reads it: 1 for malformed JSON, 2 for a node or table the
+// reader cannot hold, 3 for an input of JS_CAP bytes or more; 0 while none.
+// js_err_at, j_err and js_read_chunk record it, the lexer then answers
+// JsTok.Eof, and the command checks it after its reads and parse and returns
+// it from main.
+var js_bad: u64;
+
 @total @pre(n <= 64) fn js_ewrite(n: u64) -> u64 {
     if n > 64 {
         return 0;
@@ -68,8 +77,14 @@ var js_msg: [u8; 64];
     return 0;
 }
 
-// "json: error at byte p" on stderr, then exit 1.
-fn js_fail_at(p: u64) -> ! {
+// "json: error at byte p" on stderr for the first error, which js_bad
+// records (1); the lexer answers JsTok.Eof from then on.
+fn js_err_at(p: u64) -> u64 {
+    js_tok = JsTok.Eof;
+    if js_bad != 0 {
+        return 0;
+    }
+    js_bad = 1;
     flush();
     js_msg[0] = 'j';
     js_msg[1] = 's';
@@ -107,11 +122,11 @@ fn js_fail_at(p: u64) -> ! {
     }
     js_msg[20 + n] = 10;
     js_ewrite(21 + n);
-    return rt_fatal(1);
+    return 0;
 }
 
-fn js_fail() -> ! {
-    return js_fail_at(js_pos);
+fn js_err() -> u64 {
+    return js_err_at(js_pos);
 }
 
 // One read(2) of stdin into rt.tl's src, appended to js_in; returns its
@@ -121,14 +136,10 @@ fn js_fail() -> ! {
     if r == 0 {
         return 0;
     }
-    if r > MAX_SRC {
-        exit(2);
-    }
+    if r > MAX_SRC { js_bad = 2; return 0; }
     // r >= JS_CAP - js_len: full, the input may be longer than the buffer.
     let nl = js_len + r;
-    if nl >= JS_CAP {
-        exit(3);
-    }
+    if nl >= JS_CAP { js_bad = 3; return 0; }
     let p = js_in + js_len;
     let i = 0;
     while i < r fuel MAX_SRC {
@@ -247,7 +258,7 @@ fn js_cont(i: u64, lo: u64, hi: u64) -> u64 {
 fn js_lex_str() -> u64 {
     // js_pos is at the opening quote, inside the input.
     if js_pos >= js_len {
-        js_fail();
+        return js_err();
     }
     let s = js_pos + 1;
     let i = s;
@@ -257,11 +268,11 @@ fn js_lex_str() -> u64 {
     while st < JS_STEPS fuel JS_STEPS {
         st = st + 1;
         if i >= js_len {
-            js_fail_at(i);
+            return js_err_at(i);
         }
         let c = js_at(i);
         if c < 32 {
-            js_fail_at(i);
+            return js_err_at(i);
         }
         if c == 34 {
             break;
@@ -274,32 +285,32 @@ fn js_lex_str() -> u64 {
             } else if e == 'u' {
                 let u = js_hex4(i + 2);
                 if u == 65536 || (u >= 56320 && u <= 57343) {
-                    js_fail_at(i);
+                    return js_err_at(i);
                 }
                 if u >= 55296 && u <= 56319 {
                     let w = js_hex4(i + 8);
                     if js_at(i + 6) != 92 || js_at(i + 7) != 'u' || w < 56320 || w > 57343 {
-                        js_fail_at(i);
+                        return js_err_at(i);
                     }
                     i = i + 12;
                 } else {
                     i = i + 6;
                 }
             } else {
-                js_fail_at(i);
+                return js_err_at(i);
             }
         } else if c < 128 {
             i = i + 1;
         } else {
             let n = js_utf8_len(i);
             if n == 0 {
-                js_fail_at(i);
+                return js_err_at(i);
             }
             i = i + n;
         }
     }
     if i >= js_len {
-        js_fail_at(i);
+        return js_err_at(i);
     }
     js_s = s;
     js_e = i;
@@ -322,12 +333,12 @@ fn js_lex_num() -> u64 {
             i = i + 1;
         }
     } else {
-        js_fail_at(i);
+        return js_err_at(i);
     }
     if i < js_len && js_at(i) == '.' {
         i = i + 1;
         if !js_digit(js_at(i)) {
-            js_fail_at(i);
+            return js_err_at(i);
         }
         while i < js_len && js_digit(js_at(i)) fuel JS_STEPS {
             i = i + 1;
@@ -339,7 +350,7 @@ fn js_lex_num() -> u64 {
             i = i + 1;
         }
         if !js_digit(js_at(i)) {
-            js_fail_at(i);
+            return js_err_at(i);
         }
         while i < js_len && js_digit(js_at(i)) fuel JS_STEPS {
             i = i + 1;
@@ -347,7 +358,7 @@ fn js_lex_num() -> u64 {
     }
     // Every byte i moved past matched, so i <= js_len.
     if i > js_len {
-        js_fail_at(i);
+        return js_err_at(i);
     }
     js_s = js_pos;
     js_e = i;
@@ -360,15 +371,15 @@ fn js_lex_num() -> u64 {
 @pre(n <= 5) fn js_lex_lit(t: u64, n: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> u64 {
     let p = js_pos;
     if js_at(p) != a || js_at(p + 1) != b || js_at(p + 2) != c || js_at(p + 3) != d {
-        js_fail();
+        return js_err();
     }
     if n == 5 && js_at(p + 4) != e {
-        js_fail();
+        return js_err();
     }
     // The n bytes matched, so they lie inside the input.
     let q = p + n;
     if q > js_len {
-        js_fail();
+        return js_err();
     }
     js_s = p;
     js_e = q;
@@ -380,7 +391,7 @@ fn js_lex_num() -> u64 {
 fn js_punct(t: u64) -> u64 {
     let p = js_pos;
     if p >= js_len {
-        js_fail();
+        return js_err();
     }
     js_s = p;
     js_e = p + 1;
@@ -390,6 +401,10 @@ fn js_punct(t: u64) -> u64 {
 }
 
 fn js_next() -> u64 {
+    if js_bad != 0 {
+        js_tok = JsTok.Eof;
+        return 0;
+    }
     let p = js_pos;
     while p < js_len fuel JS_STEPS {
         let w = span_ld8(js_ib(), JS_CAP, p);
@@ -441,8 +456,7 @@ fn js_next() -> u64 {
         return js_lex_lit(JsTok.Null, 4, 'n', 'u', 'l', 'l', 0);
     }
     js_tok = JsTok.Err;
-    js_fail();
-    return 0;
+    return js_err();
 }
 
 // Reads stdin and loads the first token.
@@ -471,7 +485,7 @@ fn js_init() -> u64 {
 // Requires token t and moves past it.
 fn js_want(t: u64) -> u64 {
     if js_tok != t {
-        js_fail_at(js_t0);
+        return js_err_at(js_t0);
     }
     js_next();
     return 0;
@@ -511,7 +525,7 @@ fn js_str_decode() -> u64 {
     while st < JS_STEPS && i < js_e fuel JS_STEPS {
         st = st + 1;
         if n > JS_SMAX {
-            js_fail_at(i);
+            return js_err_at(i);
         }
         let c = js_at(i) & 255;
         if c != 92 {
@@ -527,7 +541,7 @@ fn js_str_decode() -> u64 {
                     let lo = js_hex4(i + 2);
                     i = i + 6;
                     if lo < 56320 {
-                        js_fail_at(i);
+                        return js_err_at(i);
                     }
                     cp = 65536 + ((cp - 55296) << 10) + (lo - 56320);
                 }
@@ -558,7 +572,7 @@ fn js_str_decode() -> u64 {
 fn js_str() -> u64 {
     let n = js_str_decode();
     if n > JS_SMAX {
-        js_fail();
+        return js_err();
     }
     return n;
 }
@@ -604,7 +618,7 @@ fn js_skip_value() -> u64 {
     while st < JS_STEPS fuel JS_STEPS {
         st = st + 1;
         if d > JS_DEPTH {
-            js_fail_at(js_t0);
+            return js_err_at(js_t0);
         }
         let t = js_tok;
         let done = 0;
@@ -632,7 +646,7 @@ fn js_skip_value() -> u64 {
                 js_want(JsTok.Colon);
             }
         } else {
-            js_fail_at(js_t0);
+            return js_err_at(js_t0);
         }
         // A value ended: a comma starts the next one in its container, else
         // the container closes and has ended too.
@@ -643,7 +657,7 @@ fn js_skip_value() -> u64 {
                 return 0;
             }
             if d > 513 {
-                js_fail_at(js_t0);
+                return js_err_at(js_t0);
             }
             let pk = js_fk[d - 1];
             if js_tok == JsTok.Comma {
@@ -714,13 +728,13 @@ var js_num: [u8; JS_NUMB];
         i = i + 1;
     }
     if n == 0 {
-        js_fail_at(js_t0);
+        return js_err_at(js_t0);
     }
     let k = 0;
     while k < n fuel JS_STEPS {
         let c = span_ld8(js_sb(), JS_CAP, o + k);
         if c < '0' || c > '9' {
-            js_fail_at(js_t0);
+            return js_err_at(js_t0);
         }
         // js_num = js_num * 10 + c, from the last byte up; a carry is at most 10.
         let carry = (c - '0') & 15;
@@ -733,7 +747,7 @@ var js_num: [u8; JS_NUMB];
             q = q + 1;
         }
         if carry != 0 {
-            js_fail_at(js_t0);
+            return js_err_at(js_t0);
         }
         k = k + 1;
     }
@@ -787,7 +801,7 @@ var js_num: [u8; JS_NUMB];
     let k = 0;
     while k < n fuel JS_STEPS {
         if js_hexval(span_ld8(js_sb(), JS_CAP, o + k)) == 16 {
-            js_fail_at(js_t0);
+            return js_err_at(js_t0);
         }
         k = k + 1;
     }
@@ -811,7 +825,7 @@ var js_num: [u8; JS_NUMB];
     }
     if pad > 0 {
         if m > pad {
-            js_fail_at(js_t0);
+            return js_err_at(js_t0);
         }
         let z = pad - m;
         let q = 0;
@@ -847,7 +861,7 @@ fn js_has_0x(n: u64) -> u64 {
 // (odd length left-padded), any other string is its own bytes.
 fn js_put_data() -> u64 {
     if js_tok != JsTok.Str {
-        js_fail_at(js_t0);
+        return js_err_at(js_t0);
     }
     let n = js_str();
     if n >= 2 && js_has_0x(n) {
@@ -860,7 +874,7 @@ fn js_put_data() -> u64 {
 // digits (pad > 0) or minimal (pad = 0).
 @pre(pad <= JS_CAP) fn js_put_hexfield(pad: u64) -> u64 {
     if js_tok != JsTok.Str {
-        js_fail_at(js_t0);
+        return js_err_at(js_t0);
     }
     let n = js_str();
     if n >= 2 && js_has_0x(n) {
@@ -874,7 +888,7 @@ fn js_raw_to_scratch() -> u64 {
     let s = js_s;
     let e = js_e;
     if s > e {
-        js_fail();
+        return js_err();
     }
     let n = e - s;
     let k = 0;
@@ -892,17 +906,17 @@ fn js_raw_to_scratch() -> u64 {
     if js_tok == JsTok.Num {
         let n = js_raw_to_scratch();
         if n > JS_SMAX {
-            js_fail();
+            return js_err();
         }
         js_dec(0, n);
         return js_put_num();
     }
     if js_tok != JsTok.Str {
-        js_fail_at(js_t0);
+        return js_err_at(js_t0);
     }
     let n = js_str();
     if n < off {
-        js_fail_at(js_t0);
+        return js_err_at(js_t0);
     }
     if n >= 2 && js_has_0x(n) {
         return js_put_hexdigits(2, n - 2, 0, 1);
@@ -915,7 +929,7 @@ fn js_raw_to_scratch() -> u64 {
 // leading bytes dropped, an odd count left-padded, '-' when empty.
 fn js_put_hexstr() -> u64 {
     if js_tok != JsTok.Str {
-        js_fail_at(js_t0);
+        return js_err_at(js_t0);
     }
     let n = js_str();
     if n >= 2 && js_has_0x(n) {
@@ -939,8 +953,8 @@ const JS_NONE = 18446744073709551615;
 
 // ---- tree (j_*) ----
 // j_read_stdin() reads all of stdin (js_read_all), j_parse() lexes it with
-// js_next (strict: malformed input is a js_fail, "json: error at byte N",
-// exit 1) into a node table and returns the root node. Node 0 is "none", so a
+// js_next (strict: malformed input is a js_err_at, "json: error at byte N", js_bad 1)
+// into a node table and returns the root node. Node 0 is "none", so a
 // lookup that finds nothing returns 0. Every node is 4 words in the arena:
 //   kind (J_x), a, b, c
 //   JNode.Obj: a = pair count, b = children (2 words per pair: key node, value node)
@@ -976,12 +990,12 @@ const J_NAMES = 256;
 @range(140737488355328) var j_in: u64;      // input bytes (js_in once read)
 @range(JS_CAP) var j_n: u64;       // input length
 @range(140737488355328) var j_nodes: u64;   // node table (address)
-@capacity(J_NODE_CAP, fatal) var j_count: u64;
+@capacity(J_NODE_CAP, drop) var j_count: u64;
 @range(140737488355328) var j_stk: u64;     // pending child ids (address)
 @range(140737488355328) var j_kids: u64;    // containers' child id arrays (address)
 @range(140737488355328) var j_hexc: u64;    // j_hex_bytes cache: (buffer, length) per node id
 var j_kpos: u64;                            // bytes of j_kids used (j_pop_to keeps it at most J_STK_BYTES)
-@capacity(J_STACK_CAP, fatal) var j_sp: u64;
+@capacity(J_STACK_CAP, drop) var j_sp: u64;
 var j_kaddr: [u64; J_NAMES];
 var j_klen: [u64; J_NAMES];
 @capacity(J_NAMES, fatal, 8192) var j_nk: u64;
@@ -1020,6 +1034,29 @@ fn j_put_msg(k: u64) -> u64 {
         }
         i = i + 1;
     }
+    return 0;
+}
+
+// j_fail for the parse: the first error is printed and recorded in js_bad (2),
+// the lexer answers JsTok.Eof from then on.
+fn j_err(what: u64, at: u64) -> u64 {
+    js_tok = JsTok.Eof;
+    if js_bad != 0 {
+        return 0;
+    }
+    js_bad = 2;
+    put('e'); put('r'); put('r'); put('o'); put('r'); put(' ');
+    if what == JE_HEX || what == JE_LONG {
+        put('h'); put('e'); put('x');
+    } else {
+        put('j'); put('s'); put('o'); put('n');
+    }
+    put(' ');
+    j_put_msg(what);
+    put(' '); put('a'); put('t'); put(' ');
+    put_num(at);
+    put('\n');
+    flush();
     return 0;
 }
 
@@ -1097,8 +1134,7 @@ fn j_hexc_clr(id: u64) -> u64 {
 
 fn j_new(kind: u64, a: u64, b: u64) -> u64 {
     if j_count == J_NODE_CAP {
-        j_fail(JE_NODES, js_pos);
-        return 0;
+        return j_err(JE_NODES, js_pos);
     }
     let id = j_count;
     j_count = j_count + 1;
@@ -1113,7 +1149,7 @@ fn j_new(kind: u64, a: u64, b: u64) -> u64 {
 
 fn j_push(id: u64) -> u64 {
     if j_sp == J_STACK_CAP {
-        j_fail(JE_NODES, js_pos);
+        return j_err(JE_NODES, js_pos);
     }
     span_st64(j_sk(), J_STACK_CAP, j_sp, id);
     j_sp = j_sp + 1;
@@ -1123,23 +1159,21 @@ fn j_push(id: u64) -> u64 {
 // Pops the ids pushed since base into a fresh arena array.
 fn j_pop_to(base: u64) -> u64 {
     if base > j_sp {
-        j_fail(JE_NODES, js_pos);
-        return 0;
+        return j_err(JE_NODES, js_pos);
     }
     let n = j_sp - base;
     let at = j_kpos;
     if n > J_STACK_CAP || at > J_STK_BYTES || 8 * n > J_STK_BYTES - at {
-        j_fail(JE_NODES, js_pos);
-        return rt_fatal(2);
+        return j_err(JE_NODES, js_pos);
     }
-    if at % 8 != 0 { return rt_fatal(2); }
+    if at % 8 != 0 { return j_err(JE_NODES, js_pos); }
     let w0 = at / 8;
     let i = 0;
     while i < n fuel J_STACK_CAP {
         let q = base + i;
-        if q >= J_STACK_CAP { return rt_fatal(2); }
+        if q >= J_STACK_CAP { return j_err(JE_NODES, js_pos); }
         let w = w0 + i;
-        if w >= J_STK_BYTES / 8 { return rt_fatal(2); }
+        if w >= J_STK_BYTES / 8 { return j_err(JE_NODES, js_pos); }
         span_st64(j_kd(), J_STK_BYTES / 8, w, span_ld64(j_sk(), J_STACK_CAP, q));
         i = i + 1;
     }
@@ -1158,7 +1192,7 @@ var j_fb: [u64; J_FRAMES];
 // its node.
 fn j_close(kind: u64, base: u64) -> u64 {
     if base > j_sp {
-        j_fail(JE_NODES, js_pos);
+        return j_err(JE_NODES, js_pos);
     }
     let n = j_sp - base;
     let arr = j_pop_to(base);
@@ -1171,7 +1205,7 @@ fn j_close(kind: u64, base: u64) -> u64 {
 // An object member's key and colon, pushed as a JNode.Str node.
 fn j_key_start() -> u64 {
     if js_tok != JsTok.Str {
-        js_fail_at(js_t0);
+        return js_err_at(js_t0);
     }
     j_push(j_new(JNode.Str, js_s, js_e));
     js_next();
@@ -1191,7 +1225,7 @@ fn j_value() -> u64 {
     while st < J_STEPS fuel J_STEPS {
         st = st + 1;
         if d > J_DEPTH {
-            j_fail(JE_DEEP, js_t0);
+            return j_err(JE_DEEP, js_t0);
         }
         let t = js_tok;
         let id = 0;
@@ -1210,7 +1244,7 @@ fn j_value() -> u64 {
             js_next();
         } else {
             if t != JsTok.LBrace && t != JsTok.LBrack {
-                js_fail_at(js_t0);
+                return js_err_at(js_t0);
             }
             let kind = JNode.Obj;
             let close = JsTok.RBrace;
@@ -1242,7 +1276,7 @@ fn j_value() -> u64 {
                 return id;
             }
             if d > J_FRAMES {
-                j_fail(JE_DEEP, js_t0);
+                return j_err(JE_DEEP, js_t0);
             }
             j_push(id);
             let pk = j_fk[d - 1];
@@ -1267,6 +1301,15 @@ fn j_value() -> u64 {
 }
 
 // Parses all of the input (j_read_stdin first); returns the root node.
+// All of stdin, read and parsed; 0, with js_bad set, when either fails.
+fn j_load() -> u64 {
+    j_read_stdin();
+    if js_bad != 0 {
+        return 0;
+    }
+    return j_parse();
+}
+
 fn j_parse() -> u64 {
     if js_scratch == 0 {
         js_scratch = rt_mmap(JS_CAP);

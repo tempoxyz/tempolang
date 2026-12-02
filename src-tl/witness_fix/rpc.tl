@@ -125,6 +125,7 @@ fn wf_schema(lo: u64, hi: u64) -> u64 {
     j_in = data;
     js_len = size;
     let root = j_parse(); wf_root = root;
+    if js_bad != 0 { exit(1); }
     if wf_method == 1 {
         wf_unique(root);
         if !j_str_eq(j_get_buf(root, bufaddr(wf_s0_rpc), 7), bufaddr(wf_s1_rpc), 3) || j_num(j_get_buf(root, bufaddr(wf_s2_rpc), 2)) != 1 { wf_die(1); }

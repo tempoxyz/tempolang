@@ -15,8 +15,7 @@ const RV_REC = 513;
 @rec(RV_REC) fn rv_tree(dep: u64) -> u64 {
     if dep == 0 {
         js_pos = js_t0;
-        js_fail();
-        return 0;
+        return js_err();
     }
     if js_tok == JsTok.Num {
         js_put_quantity(0);
@@ -26,8 +25,7 @@ const RV_REC = 513;
     if js_tok == JsTok.Str {
         let n = js_str();
         if n > JS_CAP {
-            js_fail();
-            return 0;
+            return js_err();
         }
         if n >= 1 && span_ld8(js_sb(), JS_CAP, 0) == '#' {
             js_put_quantity(1);
@@ -92,8 +90,7 @@ fn rv_test() -> u64 {
     // in_at and out_at are JS_NONE or a js_t0 (<= JS_CAP).
     if in_at > JS_CAP || out_at > JS_CAP {
         js_pos = resume;
-        js_fail();
-        return 0;
+        return js_err();
     }
     js_seek(name);
     put('T');
@@ -139,6 +136,10 @@ fn main() -> u64 {
     }
     js_want(JsTok.RBrace);
     js_end();
+    if js_bad != 0 {
+        flush();
+        return js_bad;
+    }
     flush();
     return 0;
 }

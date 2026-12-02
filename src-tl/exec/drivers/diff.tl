@@ -283,6 +283,9 @@ fn main() -> u64 {
         ai = ai + 1;
     }
     j_read_stdin();
+    if js_bad != 0 {
+        return js_bad;
+    }
     // split at the "====" line
     // offsets into j_in
     let p = 0;

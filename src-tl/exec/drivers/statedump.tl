@@ -16,6 +16,9 @@ fn main() -> u64 {
     st_t0 = w_new();
     if argc() >= 2 && sd_arg_is(1, 'r', 'u', 'n') {
         j_read_stdin();
+        if js_bad != 0 {
+            return js_bad;
+        }
         let jn = j_n;
         dp_exec(mem_sl(j_ib(), JS_CAP, 0, jn), jn);
         flush();
@@ -38,8 +41,8 @@ fn main() -> u64 {
         dp_fee_mode = 1;
     }
     st_t0 = w_new();
-    j_read_stdin();
-    let root = j_parse();
+    let root = j_load();
+    if js_bad != 0 { flush(); return js_bad; }
     let nt = j_len(root);
     let t = 0;
     while t < nt && t < ST_CASES fuel ST_CASES {

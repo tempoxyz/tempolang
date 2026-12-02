@@ -132,6 +132,7 @@ fn fw_schema(data: u64, size: u64, b: u64, emit: u64) -> u64 {
     if data == 0 || data >= 140737488355328 || size >= WF_CAP { wf_die(1); }
     // Each capture really is JS_CAP bytes; no invented span for JSON lexer.
     js_in = data; j_in = data; js_len = size; let root = j_parse();
+    if js_bad != 0 { exit(1); }
     if j_kind(root) != JNode.Arr || j_len(root) > WF_ITEMS { wf_die(1); }
     // Match the shell oracle: it does not enforce response cardinality,
     // request membership, unique IDs, jsonrpc or absent error. Duplicate

@@ -160,6 +160,10 @@ fn main() -> u64 {
     }
     js_want(JsTok.RBrace);
     js_end();
+    if js_bad != 0 {
+        flush();
+        return js_bad;
+    }
     if argc() > 1 {
         let n = gv_argv1();
         let i = 0;

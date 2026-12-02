@@ -26,6 +26,7 @@ fn fb_parse(batch: u64) -> u64 {
     let data = wf_capture; let size = wf_captured;
     if data == 0 || data >= 140737488355328 || size >= WF_CAP { return wf_die(1); }
     js_in = data; j_in = data; js_len = size; fb_parse_root = j_parse();
+    if js_bad != 0 { exit(1); }
     if batch != 0 {
         if j_kind(fb_parse_root) != JNode.Arr { return wf_die(1); }
         i = 0; let m = j_len(fb_parse_root);

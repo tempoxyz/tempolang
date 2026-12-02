@@ -814,7 +814,7 @@ fn tq_jsrc(b: u64, n: u64) -> u64 {
         j_kpos = 0;
         tq_jsrc(bufaddr(tq_rjb), jn);
         let root = j_parse();
-        if j_kind(root) != 1 {
+        if js_bad != 0 || j_kind(root) != 1 {
             fz_fail(20);
         }
         exit(0);

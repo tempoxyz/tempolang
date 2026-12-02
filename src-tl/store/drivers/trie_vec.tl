@@ -48,7 +48,7 @@ fn tv_op() -> u64 {
     js_next();
     if js_tok != JsTok.Comma && js_tok != JsTok.Colon {
         js_pos = js_t0;
-        js_fail();
+        return js_err();
     }
     js_next();
     tv_op_value();
@@ -118,7 +118,7 @@ fn tv_test() -> u64 {
             if k_root {
                 if js_tok != JsTok.Str {
                     js_pos = js_t0;
-                    js_fail();
+                    return js_err();
                 }
                 root_at = js_t0;
             }
@@ -176,6 +176,10 @@ fn main() -> u64 {
     }
     js_want(JsTok.RBrace);
     js_end();
+    if js_bad != 0 {
+        flush();
+        return js_bad;
+    }
     flush();
     return 0;
 }

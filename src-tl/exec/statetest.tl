@@ -834,8 +834,8 @@ fn st_check_hex(root: u64) -> u64 {
         count = cl == j_klen[K_JCOUNT] && st_bytes_eq(st_argb(cl), j_kbuf(K_JCOUNT, cl), cl);
     }
     st_t0 = w_new();
-    j_read_stdin();
-    let root = j_parse();
+    let root = j_load();
+    if js_bad != 0 { flush(); return js_bad; }
     let nt = j_len(root);
     if nt > ST_CASES { st_bad(99); return st_xcode; }
     let t = 0;

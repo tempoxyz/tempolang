@@ -2,7 +2,7 @@
 // tree j_*) against node/rpc_json.tl (the node's response writer rj_* and
 // tolerant request reader rq_*).
 //
-// lib/json rejects by exiting (js_fail: exit 1, j_fail: exit 2), so the
+// lib/json rejects with js_bad (1 for the lexer, 2 for a table), which jz_parse exits with, so the
 // harness parses the input first (a rejection ends the run with exit 1,
 // not a finding) and runs every later step, including the re-parses that
 // must accept, in a forked child: the parent turns the child's exit into
@@ -204,9 +204,15 @@ fn jz_jin(b: u64) -> u64 {
     return 0;
 }
 
+// lib/json records a rejection in js_bad (1: syntax, 2: table) and goes on
+// with end of input; the harness stops there with that exit code.
 fn jz_parse(b: u64, n: u64) -> u64 {
     jz_src(b, n);
-    return j_parse();
+    let r = j_parse();
+    if js_bad != 0 {
+        exit(js_bad);
+    }
+    return r;
 }
 
 // ---- node records -----------------------------------------------------------
