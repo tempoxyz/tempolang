@@ -516,6 +516,174 @@ fn d_measure(n: u64, blocks: u64, ops: u64) -> u64 {
     return 0;
 }
 
+
+// MODE 4: spill (> NDR_RN = 65536 writes in one block), wipe-in-spill, and
+// restart-after-spill-kill (a relay killed while records are spilled must not
+// leak those spilled records into a restarted empty relay).
+fn d_spill(ops: u64) -> u64 {
+    let nops = ops;
+    if nops < 65600 {
+        nops = 70000;
+    }
+    if nops > 200000 {
+        nops = 200000;
+    }
+    mpt_init();
+    d_nid = 0;
+    d_nbase = 0;
+    d_np = 0;
+    let bad = 0;
+    let part_a = 1;
+    let spill_clean = 0;
+
+    // Part A: >65536 writes in block 1000, then >65536 writes with a wipe at
+    // write 67000 in block 1001, each checked against store/mpt.tl from scratch.
+    if ndr_start(0, 0) != NdrErr.Ok {
+        exit(3);
+    }
+    let m0 = mpt_mark();
+    mpt_root(m0, bufaddr(d_ref));
+    mpt_truncate(m0);
+    if ndr_base_root(bufaddr(d_got)) != NdrErr.Ok {
+        part_a = 0;
+        bad = bad + 1;
+    } else if d_same(bufaddr(d_got), bufaddr(d_ref)) != 1 {
+        part_a = 0;
+        bad = bad + 1;
+    }
+    d_nid = 2048;
+    let k = 0;
+    while k < nops fuel 200000 {
+        let id = k & 2047;
+        let v = d_r();
+        if v == 0 {
+            v = 1;
+        }
+        if (k & 7) == 0 {
+            v = 0;
+        }
+        if d_put(id, v) != 0 {
+            exit(5);
+        }
+        k = k + 1;
+    }
+    if ndr_close(1000) != NdrErr.Ok {
+        exit(6);
+    }
+    d_refroot();
+    d_setexp(1000);
+    if d_check(1000) != 0 {
+        part_a = 0;
+        bad = bad + 1;
+    }
+    k = 0;
+    while k < nops fuel 200000 {
+        if k == 67000 {
+            if ndr_wipe() != NdrErr.Ok {
+                exit(5);
+            }
+            let z = 0;
+            while z < d_nid && z < D_MAXID fuel D_MAXID {
+                d_v[z] = 0;
+                z = z + 1;
+            }
+        }
+        let id = k & 2047;
+        let v = d_r();
+        if v == 0 {
+            v = 1;
+        }
+        if d_put(id, v) != 0 {
+            exit(5);
+        }
+        k = k + 1;
+    }
+    if ndr_close(1001) != NdrErr.Ok {
+        exit(6);
+    }
+    d_refroot();
+    d_setexp(1001);
+    if d_check(1001) != 0 {
+        part_a = 0;
+        bad = bad + 1;
+    }
+    if ndr_stop() != NdrErr.Ok {
+        exit(8);
+    }
+
+    // Part B: kill relay, fill ring (65536) + spill 164 writes while dead,
+    // stop, restart on empty base, close block 6000 with zero writes: root
+    // must be the empty trie root (no stale spilled writes leaked).
+    let z2 = 0;
+    while z2 < d_nid && z2 < D_MAXID fuel D_MAXID {
+        d_v[z2] = 0;
+        z2 = z2 + 1;
+    }
+    d_nid = 0;
+    if ndr_start(0, 0) != NdrErr.Ok {
+        exit(3);
+    }
+    let m1 = mpt_mark();
+    mpt_root(m1, bufaddr(d_ref));
+    mpt_truncate(m1);
+    if ndr_base_root(bufaddr(d_got)) != NdrErr.Ok {
+        exit(4);
+    }
+    let pid = ndr_wpid(0);
+    r3s_kill(pid, 9);
+    let wt = 0;
+    while wt < 200000 fuel 200000 {
+        xo_pause();
+        wt = wt + 1;
+    }
+    let sp = 0;
+    while sp < 65700 fuel 70000 {
+        d_mkkey(sp & 1023);
+        d_mkval(wadd(sp, 1));
+        if ndr_put(bufaddr(d_key), bufaddr(d_val)) != NdrErr.Ok {
+            break;
+        }
+        sp = sp + 1;
+    }
+    if ndr_stop() != NdrErr.Ok {
+        exit(8);
+    }
+    if ndr_start(0, 0) != NdrErr.Ok {
+        exit(9);
+    }
+    let base2 = 0;
+    if ndr_base_root(bufaddr(d_got)) != NdrErr.Ok {
+        base2 = 0;
+    } else if d_same(bufaddr(d_got), bufaddr(d_ref)) == 1 {
+        base2 = 1;
+    }
+    if ndr_close(6000) != NdrErr.Ok {
+        exit(10);
+    }
+    if ndr_root(6000, bufaddr(d_got)) != NdrErr.Ok {
+        exit(11);
+    }
+    if base2 == 1 && d_same(bufaddr(d_got), bufaddr(d_ref)) == 1 {
+        spill_clean = 1;
+    } else {
+        bad = bad + 1;
+    }
+    if ndr_stop() != NdrErr.Ok {
+        exit(12);
+    }
+    put(115); put(112); put(105); put(108); put(108); put(32);
+    put(112); put(97); put(114); put(116); put(95); put(97); put(61); put_num(part_a);
+    put(32); put(112); put(117); put(115); put(104); put(101); put(100); put(61); put_num(sp);
+    put(32); put(115); put(112); put(105); put(108); put(108); put(95); put(99); put(108); put(101); put(97); put(110); put(61); put_num(spill_clean);
+    put(32); put(98); put(97); put(100); put(61); put_num(bad);
+    put(10);
+    flush();
+    if bad != 0 {
+        exit(1);
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     d_seed = d_num(1, 1);
     let n = d_num(2, 2000);
@@ -541,6 +709,9 @@ fn main() -> u64 {
     // else the arguments
     if argc() > 4 {
         ndr_config(fl, can | ndr_can);
+    }
+    if d_mode == 4 {
+        return d_spill(ops);
     }
     if d_mode != 0 {
         return d_measure(n, blocks, ops);

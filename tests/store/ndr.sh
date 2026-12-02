@@ -31,7 +31,7 @@ trap 'rm -rf "$T"' EXIT
 # shellcheck disable=SC2046
 # LIST=ndr3_dst: the same driver over the root engine on r3
 # (store/ndb_r3.tl: one relay, TL_NDB_W r3 workers, so the driver's w= is 1)
-LIST=${LIST:-ndr_dst}
+LIST=${LIST:-ndr3_dst}
 "$TLC" build0 $(bash scripts/list.sh src-tl/tests/$LIST.files | sed 's|^|src-tl/|') -o "$T/dst" >/dev/null || { echo "ndr build FAILED"; exit 1; }
 fail=0
 runs=0
@@ -76,5 +76,10 @@ for w in 1 2 4 16; do
     cans=$((cans + 1))
     case "$out" in *" can=1 "*" bad=0 "*|*" can=0 "*) echo "ndr FAIL canary (w $w, TL_NDR_CAN=1) was not caught: $out"; fail=1 ;; *) [ $rc -eq 1 ] || { echo "ndr FAIL canary (w $w, TL_NDR_CAN=1) rc=$rc: $out"; fail=1; } ;; esac
 done
+if [ "$LIST" = ndr3_dst ]; then
+    out=$(TL_NDB_W=2 timeout 600 "$T/dst" 1 0 2 8192 0 70000 4 2>&1); rc=$?
+    runs=$((runs + 1))
+    case "$out" in *" part_a=1 "*" spill_clean=1 "*" bad=0 "*) [ $rc -eq 0 ] || { echo "ndr FAIL spill rc=$rc: $out"; fail=1; } ;; *) echo "ndr FAIL spill rc=$rc: $out"; fail=1 ;; esac
+fi
 [ $fail -eq 0 ] && echo "ndr ($LIST): ok ($runs runs at 1, 2, 4 and 16 workers against store/mpt.tl's root from scratch: $((runs - tiny)) of $N slots and $BLOCKS blocks of $OPS writes at flush 0, 1, 8192 and between, $tiny of tiny tries; $cans canary runs caught)" || echo "ndr: FAILED"
 exit $fail
