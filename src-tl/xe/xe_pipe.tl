@@ -1029,41 +1029,43 @@ fn xpp_txroot() -> u64 {
         mem_copy(bufaddr(xpp_txr), bufaddr(xpp_eroot), 32);
         return 0;
     }
-    if n > PR_MAXTX {
-        rt_fatal(70);
-        return 0;
-    }
-    let h = 0;
-    if q != 0 {
-        h = xpp_th_take(q, n);
-    }
-    if h == 0 && (xpp_th == XppTh.On || xpp_th == XppTh.Check) {
-        xpp_n_thl = wadd(xpp_n_thl, 1);
-    }
-    if h == 1 && xpp_th != XppTh.Check {
-        mem_copy(bufaddr(xpp_txr), bufaddr(xpp_thr), 32);
-        return 0;
-    }
-    if xsl_ready == 0 {
-        xsl_init();
-    }
-    let k = 0;
-    while k < n fuel PR_MAXTX {
-        let r = xe_ld32(bufaddr(xpp_refs) + k * 4);
-        let len = xr_raw_len(xe_src_rec(r));
-        xsl_val(k, xe_src_raw(r, len), len);
-        k = k + 1;
-    }
-    if xsl_root(n, bufaddr(xpp_txr)) != 0 {
-        return ImpErr.UnavTrie;
-    }
-    if h == 1 && mem_eq(bufaddr(xpp_txr), bufaddr(xpp_thr), 32) == 0 {
+    // the halt's code: 70, n past PR_MAXTX; 75, TL_XE_TXRH=2's difference
+    let die = 70;
+    if n <= PR_MAXTX {
+        let h = 0;
+        if q != 0 {
+            h = xpp_th_take(q, n);
+        }
+        if h == 0 && (xpp_th == XppTh.On || xpp_th == XppTh.Check) {
+            xpp_n_thl = wadd(xpp_n_thl, 1);
+        }
+        if h == 1 && xpp_th != XppTh.Check {
+            mem_copy(bufaddr(xpp_txr), bufaddr(xpp_thr), 32);
+            return 0;
+        }
+        if xsl_ready == 0 {
+            xsl_init();
+        }
+        let k = 0;
+        while k < n fuel PR_MAXTX {
+            let r = xe_ld32(bufaddr(xpp_refs) + k * 4);
+            let len = xr_raw_len(xe_src_rec(r));
+            xsl_val(k, xe_src_raw(r, len), len);
+            k = k + 1;
+        }
+        if xsl_root(n, bufaddr(xpp_txr)) != 0 {
+            return ImpErr.UnavTrie;
+        }
+        if h == 0 || mem_eq(bufaddr(xpp_txr), bufaddr(xpp_thr), 32) == 1 {
+            return 0;
+        }
         xpp_th_say(bufaddr(xpp_th_m1), 80);
         put_num(wadd(imp_p_number, 1));
         put(10);
         flush();
-        exit(75);
+        die = 75;
     }
+    rt_fatal(die);
     return 0;
 }
 
