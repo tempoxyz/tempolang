@@ -15,16 +15,35 @@
 //            plaintext is the same), on every channel and epoch size;
 //   order    20,000 messages interleaved over channels 0, 1, 2, 3, 5 and 6,
 //            broadcast, to one member and to all but one, 2-300,000 bytes
-//            (the ring wraps): every member gets every message meant for
-//            it, in order;
+//            (the ring wraps; the producer waits while over half of it is
+//            unconsumed, tq_pace): every member gets every message meant
+//            for it, in order;
 //   ring     sender 0 stopped (SIGSTOP) while 300 frames of 256 KiB go
 //            out: the full ring refuses some (counted, a drop per member)
 //            while the members of the other sender get every frame it
 //            took, and those of the stopped one get them all, in order,
-//            once it runs again;
+//            once it runs again, with no queue drop (what a member's
+//            buffer cannot take of the backlog is held in the ring);
+//   slow     member 3 reads 64 KiB a frame while 176 frames of 256 KiB
+//            (44 MiB: more than its outbound buffer) go to every member,
+//            then 64 KiB a millisecond: its sender holds what its buffer
+//            cannot take in the ring (counted; none when the sender itself
+//            lags, on a loaded machine, and the burst waits in the ring
+//            unread) until its socket drains, so every member gets every
+//            frame, in order, and nothing is dropped;
 //   reader   a member that stops reading: its sender drops what its
-//            outbound buffer cannot take (counted), the others get all, it
-//            stays connected, and what it gets later is still in order;
+//            outbound buffer cannot take (counted, once its hold is let
+//            go), the others get all, it stays connected, and what it gets
+//            later is still in order;
+//   pin      member 3 stops reading while 64 KiB frames go out every few
+//            ms until its hold is let go (NQ_HOLD_MS, with less than half
+//            the ring held), then reads 64 KiB a frame while frames of
+//            ~1 MiB (at least 120, more than the ring) go out as fast as
+//            members 1 and 2 take them, until its hold trails the head by
+//            over half the ring and is let go: members 1 and 2 get every frame within
+//            TQ_PIN_LAT, the ring refuses none (reclaim moves past the
+//            held frames), and member 3 gets each frame in order or as a
+//            counted drop;
 //   wrap     a member that stops reading while 100 KB messages to it
 //            alone fill its outbound buffer (until one is dropped), then
 //            reads TQ_WSTEP bytes at a time, so its socket takes bytes
@@ -64,7 +83,33 @@ var tq_rlim: u64;             // bytes tq_drain may still read (U64_ALL: any)
 // The wrap check's reads while the queue is full: less than the outbound
 // buffer, more than a record.
 const TQ_WSTEP = 262144;
-// Sequence numbers stay below this (the checks send about 29,400 at most).
+// The slow check: frames of 256 KiB in its burst (44 MiB: more than an
+// outbound buffer, less than one and half the ring together), and the
+// slow member's reads: TQ_SLOWB bytes a frame during the burst (a quarter
+// of a frame; much less, and with small socket buffers its reads reopen
+// the TCP window so rarely, on a loaded machine, that its sender's socket
+// takes nothing for longer than NQ_HOLD_MS), then TQ_SLOWR bytes a
+// millisecond.
+const TQ_SLOWN = 176;
+const TQ_SLOWB = 65536;
+const TQ_SLOWR = 65536;
+// The pin check: its first phase's length at most (ms; it ends at the
+// first hold let go, NQ_HOLD_MS after the buffer filled), its second
+// phase's frames of ~1 MiB (at least TQ_PINN, more than the ring, and on
+// until a hold is let go, TQ_PINMAX at most: its first frames may go
+// before the member's socket takes bytes again, and only then are its
+// frames held again), and how long members 1 and 2 may take to get each
+// frame (ms).
+const TQ_PIN_MS = 20000;
+// 64 KiB frames in half the ring: fewer held when the first phase's hold
+// is let go means its time limit let it go
+const TQ_PIN_HALF = 512;
+const TQ_PINN = 120;
+const TQ_PINMAX = 600;
+const TQ_PIN_LAT = 2000;
+// The bytes one tq_drain call reads at most (two of the largest records).
+const TQ_DBUD = 2097152;
+// Sequence numbers stay below this (the checks send about 30,900 at most).
 const TQ_SEQ = 40000;
 
 @trusted("test driver: loopback members and raw buffers")
@@ -178,14 +223,18 @@ fn tq_check(k: u64, m: u64, n: u64, ch: u64, ep: u64) -> u64 {
     return 1;
 }
 
-// Member k reads what its socket has: each whole record opened with its
-// state and its message checked. 1 when its socket closed or failed.
+// Member k reads what its socket has, TQ_DBUD bytes at most (so members
+// read in turn, as peers each read on their own: one whose sender keeps
+// its socket full does not keep the others from reading): each whole
+// record opened with its state and its message checked. 1 when its socket
+// closed or failed.
 @trusted("test driver: loopback members and raw buffers")
 fn tq_drain(k: u64) -> u64 {
     if k >= TQ_K || tq_fd[k] == U64_ALL {
         return 0;
     }
     let b = tq_rb[k];
+    let bud = TQ_DBUD;
     let it = 0;
     while it < 100000 fuel 100000 {
         it = it + 1;
@@ -205,6 +254,9 @@ fn tq_drain(k: u64) -> u64 {
             if ask > tq_rlim {
                 ask = tq_rlim;
             }
+            if ask > bud {
+                ask = bud;
+            }
             if ask == 0 {
                 return 0;
             }
@@ -218,6 +270,7 @@ fn tq_drain(k: u64) -> u64 {
             if tq_rlim != U64_ALL {
                 tq_rlim = tq_rlim - r;
             }
+            bud = bud - r;
             tq_rn[k] = rn + r;
             continue;
         }
@@ -348,6 +401,8 @@ var tq_m_ring: [u8; 8] = "ring";
 var tq_m_reader: [u8; 8] = "reader";
 var tq_m_cut: [u8; 8] = "cut";
 var tq_m_redial: [u8; 8] = "redial";
+var tq_m_slow: [u8; 8] = "slow";
+var tq_m_pin: [u8; 8] = "pin";
 
 var tq_lport: u64;
 fn tq_listen() -> u64 {
@@ -456,6 +511,22 @@ fn tq_one(m: u64, s: u64, n: u64, only: u64) -> u64 {
         k = k + 1;
     }
     return mask;
+}
+
+// The order check's producer waits (its members reading meanwhile, 10 s
+// at most) while more than half the ring is unconsumed: on a loaded
+// machine the senders can be off the CPU long enough for a producer that
+// never waits to fill the ring (main's own test failed so under eight busy
+// loops), and the check is of order and delivery, not of the scheduler.
+@trusted("test driver: loopback members and raw buffers")
+fn tq_pace() -> u64 {
+    let t0 = sk_now_ms();
+    let it = 0;
+    while wsub(np_qhead, nq_mintl()) > NQ_RING / 2 && sk_now_ms() < t0 + 10000 && it < 10000000 fuel 10000000 {
+        it = it + 1;
+        tq_drains(14);
+    }
+    return 0;
 }
 
 // Members k (1..3) whose sender, of ns, is not sender 0.
@@ -591,6 +662,7 @@ fn tq_main(ns: u64) -> u64 {
     while s < 23000 fuel 20000 {
         let n = tq_size(s);
         tq_fill(m, s, tq_ch(s), n);
+        tq_pace();
         let t0 = sk_now_us();
         tq_one(m, s, n, 0);
         if s < 6000 {
@@ -617,6 +689,8 @@ fn tq_main(ns: u64) -> u64 {
     tq_dnum(np_nq_stat(4));
     tq_dnum(np_nq_stat(10));
     tq_dnum(np_nq_stat(15));
+    tq_dnum(np_nq_stat(17));
+    tq_dnum(np_nq_stat(18));
     tq_dend();
 
     // ring: sender 0 stopped, the ring fills; the other sender's members
@@ -624,6 +698,9 @@ fn tq_main(ns: u64) -> u64 {
     let om = tq_other(ns);
     syscall6(62, np_qpids[0], 19, 0, 0, 0, 0);
     let f0 = np_nq_stat(10);
+    let rd0 = np_nq_stat(4);
+    let rh0 = np_nq_stat(17);
+    let rr0 = np_nq_stat(18);
     let took = 0;
     while s < 23300 fuel 300 {
         tq_fill(m, s, 6, 262144);
@@ -649,20 +726,71 @@ fn tq_main(ns: u64) -> u64 {
     }
     syscall6(62, np_qpids[0], 18, 0, 0, 0, 0);
     ok = tq_settle(14, tq_sent[1], tq_sent[2], tq_sent[3], 60000);
-    tq_report(bufaddr(tq_m_ring), ok == 1 && oth == 1 && took > 100 && refused > 0 && refused + took == 300 && tq_bad[1] == 0 && tq_bad[2] == 0 && tq_bad[3] == 0 && np_nq_stat(11) >= 3 * refused);
+    tq_report(bufaddr(tq_m_ring), ok == 1 && oth == 1 && took > 100 && refused > 0 && refused + took == 300 && tq_bad[1] == 0 && tq_bad[2] == 0 && tq_bad[3] == 0 && np_nq_stat(11) >= 3 * refused && np_nq_stat(4) == rd0 && np_nq_stat(18) == rr0);
     tq_dnum(took);
     tq_dnum(refused);
     tq_dnum(oth);
     tq_dnum(ok);
     tq_dnum(tq_bad[1] + tq_bad[2] + tq_bad[3]);
     tq_dnum(np_nq_stat(11));
+    tq_dnum(np_nq_stat(4) - rd0);
+    tq_dnum(np_nq_stat(17) - rh0);
+    tq_dnum(np_nq_stat(18) - rr0);
+    tq_dend();
+
+    // slow: member 3 reads a little at a time while a burst of TQ_SLOWN
+    // frames of 256 KiB goes to every member
+    let sd0 = np_nq_stat(4);
+    let sh0 = np_nq_stat(17);
+    let sr0 = np_nq_stat(18);
+    let sf0 = np_nq_stat(10);
+    let sg1 = tq_got[1];
+    let sg2 = tq_got[2];
+    let sg3 = tq_got[3];
+    let st = 0;
+    let ss = s;
+    while s < ss + TQ_SLOWN fuel TQ_SLOWN {
+        tq_fill(m, s, 6, 262144);
+        if np_bcast(6, 0, m, 262144) == 3 {
+            st = st + 1;
+            tq_sent[1] = tq_sent[1] + 1;
+            tq_sent[2] = tq_sent[2] + 1;
+            tq_sent[3] = tq_sent[3] + 1;
+        }
+        tq_drains(6);
+        tq_rlim = TQ_SLOWB;
+        tq_drain(3);
+        tq_rlim = U64_ALL;
+        s = s + 1;
+    }
+    // then on at TQ_SLOWR bytes a millisecond at most until it has them all
+    let t0s = sk_now_ms();
+    while tq_got[3] - sg3 < st && sk_now_ms() < t0s + 60000 fuel 100000000 {
+        tq_drains(6);
+        tq_rlim = TQ_SLOWR;
+        tq_drain(3);
+        tq_rlim = U64_ALL;
+        sk_sleep_ms(1);
+    }
+    ok = tq_settle(14, sg1 + st, sg2 + st, sg3 + st, 10000);
+    tq_report(bufaddr(tq_m_slow), ok == 1 && st == TQ_SLOWN && np_nq_stat(10) == sf0 && np_nq_stat(4) == sd0 && np_nq_stat(18) == sr0 && tq_got[1] - sg1 == TQ_SLOWN && tq_got[2] - sg2 == TQ_SLOWN && tq_got[3] - sg3 == TQ_SLOWN && tq_bad[1] == 0 && tq_bad[2] == 0 && tq_bad[3] == 0);
+    tq_dnum(st);
+    tq_dnum(np_nq_stat(4) - sd0);
+    tq_dnum(np_nq_stat(17) - sh0);
+    tq_dnum(np_nq_stat(18) - sr0);
+    tq_dnum(np_nq_stat(10) - sf0);
+    tq_dnum(tq_got[1] - sg1);
+    tq_dnum(tq_got[2] - sg2);
+    tq_dnum(tq_got[3] - sg3);
+    tq_dnum(sk_now_ms() - t0s);
     tq_dend();
 
     // reader: member 3 stops reading
     let d0 = np_nq_stat(4);
     let s3 = tq_got[3];
     ok = 1;
-    while s < 23400 fuel 100 {
+    let sr1 = s;
+    while s < sr1 + 100 fuel 100 {
         tq_one(m, s, 1048000, 0);
         if tq_settle(6, tq_sent[1], tq_sent[2], 0, 10000) == 0 {
             ok = 0;
@@ -676,6 +804,98 @@ fn tq_main(ns: u64) -> u64 {
     tq_report(bufaddr(tq_m_reader), ok == 1 && qd > 0 && conn3 && tq_bad[3] == 0 && tq_got[3] > s3 && tq_got[1] == tq_sent[1] && tq_got[2] == tq_sent[2]);
     tq_dnum(qd);
     tq_dnum(tq_got[3] - s3);
+    tq_dend();
+    tq_sent[3] = tq_got[3];
+
+    // pin: member 3 stops reading, then reads a trickle
+    // member 3 first reads what the reader check left it, until quiet
+    let tq0 = sk_now_ms();
+    let lg = tq_got[3];
+    let lt = tq0;
+    while sk_now_ms() < lt + 500 && sk_now_ms() < tq0 + 20000 fuel 100000000 {
+        tq_drains(14);
+        if tq_got[3] != lg {
+            lg = tq_got[3];
+            lt = sk_now_ms();
+        }
+    }
+    tq_sent[3] = tq_got[3];
+    let pd0 = np_nq_stat(4);
+    let ph0 = np_nq_stat(17);
+    let pr0 = np_nq_stat(18);
+    let pf0 = np_nq_stat(10);
+    let pg3 = tq_got[3];
+    let ps3 = tq_sent[3];
+    let pst = 0;
+    // phase 1: it stops reading while 64 KiB frames go out at ~13 MB/s
+    let ta = sk_now_ms();
+    let na = 0;
+    while np_nq_stat(18) == pr0 && sk_now_ms() < ta + TQ_PIN_MS fuel 1000000 {
+        tq_fill(m, s, 6, 65536);
+        if np_bcast(6, 0, m, 65536) == 3 {
+            tq_sent[1] = tq_sent[1] + 1;
+            tq_sent[2] = tq_sent[2] + 1;
+            tq_sent[3] = tq_sent[3] + 1;
+            na = na + 1;
+        }
+        if tq_settle(6, tq_sent[1], tq_sent[2], 0, TQ_PIN_LAT) == 0 {
+            pst = pst + 1;
+        }
+        s = s + 1;
+        sk_sleep_ms(5);
+    }
+    let pra = np_nq_stat(18) - pr0;
+    let pha = np_nq_stat(17) - ph0;
+    let tpa = sk_now_ms() - ta;
+    let conn3p = np_fd[3] != U64_ALL;
+    // phase 2: it reads TQ_SLOWR bytes a frame while frames of ~1 MiB go
+    // out as fast as members 1 and 2 take them: TQ_PINN, and on until a
+    // hold is let go
+    let pr1 = np_nq_stat(18);
+    let nb = 0;
+    while nb < TQ_PINMAX && (nb < TQ_PINN || np_nq_stat(18) == pr1) fuel TQ_PINMAX {
+        tq_fill(m, s, 6, 1048000);
+        if np_bcast(6, 0, m, 1048000) == 3 {
+            tq_sent[1] = tq_sent[1] + 1;
+            tq_sent[2] = tq_sent[2] + 1;
+            tq_sent[3] = tq_sent[3] + 1;
+            nb = nb + 1;
+        }
+        if tq_settle(6, tq_sent[1], tq_sent[2], 0, TQ_PIN_LAT) == 0 {
+            pst = pst + 1;
+        }
+        tq_rlim = TQ_SLOWR;
+        tq_drain(3);
+        tq_rlim = U64_ALL;
+        s = s + 1;
+    }
+    let prb = np_nq_stat(18) - pr1;
+    // member 3 reads the rest, until quiet
+    let tq1 = sk_now_ms();
+    lg = tq_got[3];
+    lt = tq1;
+    while sk_now_ms() < lt + 1000 && sk_now_ms() < tq1 + 30000 fuel 100000000 {
+        tq_drains(14);
+        if tq_got[3] != lg {
+            lg = tq_got[3];
+            lt = sk_now_ms();
+        }
+    }
+    let pg = tq_got[3] - pg3;
+    let pq = np_nq_stat(4) - pd0;
+    let pn3 = tq_sent[3] - ps3;
+    tq_report(bufaddr(tq_m_pin), pst == 0 && na > 100 && np_nq_stat(10) == pf0 && pha > 0 && pha < TQ_PIN_HALF && pra > 0 && prb > 0 && nb >= TQ_PINN && conn3p && tq_got[1] == tq_sent[1] && tq_got[2] == tq_sent[2] && tq_bad[1] == 0 && tq_bad[2] == 0 && tq_bad[3] == 0 && pg > 0 && pg <= pn3 && pg + pq >= pn3);
+    tq_dnum(na);
+    tq_dnum(tpa);
+    tq_dnum(nb);
+    tq_dnum(pst);
+    tq_dnum(pha);
+    tq_dnum(pra);
+    tq_dnum(prb);
+    tq_dnum(np_nq_stat(10) - pf0);
+    tq_dnum(pn3);
+    tq_dnum(pg);
+    tq_dnum(pq);
     tq_dend();
     tq_sent[3] = tq_got[3];
 

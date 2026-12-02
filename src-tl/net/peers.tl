@@ -1178,6 +1178,32 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
     return np_seal_at_x(i, m, mn, at, now);
 }
 
+// 1 when np_send_framed would take a record of mn plaintext bytes for
+// member i now (after its queued bytes, or below them once wrapped) rather
+// than drop it: the same test, changing nothing. A sender asks first
+// (nq_hold), so a record with no room waits in the ring instead.
+@pre(i < NP_MAX) fn np_ofits(i: u64, mn: u64) -> u64 {
+    let need = mem_add(mn, NP_RECX);
+    let cap = np_ocap;
+    let t = np_ot[i];
+    let h = np_oh[i];
+    let w = np_ow[i];
+    if mn > NP_OCAP || cap > NP_OCAP {
+        return 0;
+    }
+    if w == 0 && h == t {
+        h = 0;
+        t = 0;
+    }
+    if w == 0 {
+        if t <= cap && need <= cap - t {
+            return 1;
+        }
+        return need <= h;
+    }
+    return t <= h && need <= h - t;
+}
+
 // np_seal_at, or with TL_NETPROF its timed copy.
 @pre(i < NP_MAX && t <= NP_OCAP && mn <= NP_OCAP) fn np_seal_at_x(i: u64, m: u64, mn: u64, t: u64, now: u64) -> u64 {
     if np_pf_on == 1 {
@@ -1804,8 +1830,11 @@ fn np_connected() -> u64 {
 //   the sender may still write to it). The receive direction stays here.
 //   Backpressure: each member's sealed records wait in its outbound buffer
 //   (np_ob's slice of the shared map; only its sender writes it), written
-//   as its socket takes them (poll(2) POLLOUT), dropped when they do not
-//   fit and the member given up after NP_STUCK_MS without progress, as
+//   as its socket takes them (poll(2) POLLOUT); a frame that does not fit
+//   waits in the ring, held with the member's later ones until its socket
+//   drains (nq_hold, nq_replay, below), and is dropped only when the hold
+//   passes a bound (NQ_HOLD_MS without progress, half the ring); the
+//   member is given up after NP_STUCK_MS without progress, as
 //   np_send_framed does here without senders. A member its sender gives up
 //   (stuck or a failed write) is named in its dead word; np_poll drops it
 //   here (nq_reap). Ring bytes are reused once every sender's cursor is
@@ -1855,6 +1884,9 @@ const NQ_FUEL = 4611686018427387904;
 const NQ_SMAX = 16;       // senders at most
 const NQ_FMS = 1000;      // a sender reads its minor faults this often (ms)
 const NQ_UP_MS = 30000;   // np_nq_start waits this many ms (1 ms naps) at most for the senders' start-up
+const NQ_HOLD_MS = 1000;  // a member's frames held in the ring are let go this long after its socket last took bytes
+const NQ_PMAX = 49283040; // NQ_RING - NQ_RESV - nq_size(NP_CAP): a hold always leaves the producer a largest entry and the reserve
+const NQ_RBATCH = 4096;   // ring entries one replay looks at, at most
 // header words
 const NQ_HEAD = 0;      // producer: ring bytes published
 const NQ_DEAD = 1024;   // a sender: + 64 i, the generation of member i's connection it gave up
@@ -1863,7 +1895,7 @@ const NQ_STAIL = 0;     //   ring bytes it consumed
 const NQ_SSLEEP = 64;   //   1 while it may sleep
 const NQ_SREADY = 96;   //   1 once its start-up is done (np_nq_start waits for it)
 const NQ_SST = 128;     //   its counters (np_nq_stat), k at + 8 k, k < NQ_SNK
-const NQ_SNK = 13;
+const NQ_SNK = 15;
 // entry kinds
 const NQ_K_FRAME = 1;
 const NQ_K_TAKE = 2;
@@ -1896,6 +1928,14 @@ var np_qflt0: u64;            // sender: its minor faults when its start-up ende
 var np_qflt: u64;             // sender: its minor faults since then, as last read
 var np_qfms: u64;             // sender: when it last read them (ms)
 var np_qhit: u64;             // sender: 1 when its last batch had an entry of its members
+var np_qpm: u64;              // sender: its members with frames held in the ring (bit j)
+var np_qpend: [u64; NP_MAX];  // sender: member j's first held entry (a ring position, as its cursor)
+var np_qplim: [u64; NP_MAX];  // sender: how far behind the head that entry may be
+var np_qpt: [u64; NP_MAX];    // sender: when member j's hold began (ms)
+var np_qhn: [u64; NP_MAX];    // sender: member j's frames held
+var np_qrelt: [u64; NP_MAX];  // sender: when member j's hold was last let go (ms; 0: not since its TAKE)
+var np_qheld: u64;            // sender: frames held (once per member)
+var np_qrel: u64;             // sender: held frames let go (dropped: counted in np_qdrops too)
 var np_qone: [u8; 8];
 var np_qrd: [u8; 8];
 var np_qst: [u8; 8];
@@ -1988,10 +2028,18 @@ fn nq_sum(k: u64) -> u64 {
 // sleeps, 9 lost wake-ups; 10, 11 and 12 this process's ring-full frames,
 // drops and wake-ups sent; 13 the senders' minor page faults since their
 // start-up, 14 the senders, 15 their outbound buffers' wraps, 16 (TL_NETPROF)
-// their minor page faults over their batches (the entries read and sealed).
+// their minor page faults over their batches (the entries read and sealed),
+// 17 frames held in the ring for a member whose outbound buffer was full
+// (once per member), 18 held frames let go (dropped; also in 4).
 fn np_nq_stat(k: u64) -> u64 {
-    if np_nq == 0 || k >= 17 {
+    if np_nq == 0 || k >= 19 {
         return 0;
+    }
+    if k == 17 {
+        return nq_sum(13);
+    }
+    if k == 18 {
+        return nq_sum(14);
     }
     if k == 16 {
         return nq_sum(12);
@@ -2587,6 +2635,7 @@ fn np_minflt() -> u64 {
     np_ot[i] = 0;
     np_ow[i] = 0;
     np_oprog[i] = sk_now_ms();
+    np_qrelt[i] = 0;
     return 0;
 }
 
@@ -2616,6 +2665,16 @@ fn np_minflt() -> u64 {
     return 0;
 }
 
+// 1 when an entry's first header word w0 is a WRAP's (nq_one, nq_replay).
+fn nq_is_wrap(w0: u64) -> u64 {
+    return (w0 & 255) == NQ_K_WRAP;
+}
+
+// 1 when an entry's first header word w0 is a FRAME's (nq_one, nq_replay).
+fn nq_is_frame(w0: u64) -> u64 {
+    return (w0 & 255) == NQ_K_FRAME;
+}
+
 // A sender: the entry at tail (its members' part of it); the tail past it.
 fn nq_one(tail: u64) -> u64 {
     let o = tail % NQ_RING;
@@ -2630,7 +2689,7 @@ fn nq_one(tail: u64) -> u64 {
     let w2 = mem_ld64(e, 4, 2);
     let w3 = mem_ld64(e, 4, 3);
     let kind = w0 & 255;
-    if kind == NQ_K_WRAP {
+    if nq_is_wrap(w0) == 1 {
         return wadd(tail, NQ_RING - o);
     }
     let sz = nq_size(len);
@@ -2640,14 +2699,14 @@ fn nq_one(tail: u64) -> u64 {
     }
     let i = (w0 >> 8) & 255;
     let b = mem_sl(np_qsh(), NP_SHALL, NQ_HDR + NQ_EH + o, len);
-    if kind == NQ_K_FRAME {
+    if nq_is_frame(w0) == 1 {
         let mk = w2 & np_qmine;
         if mk != 0 {
             np_qhit = 1;
         }
         let j = 0;
         while j < NP_MAX && mk != 0 fuel NP_MAX {
-            if ((mk >> j) & 1) == 1 && np_fd[j] != U64_ALL && np_send_framed(j, b, len) == 1 && len >= NQ_BIG {
+            if ((mk >> j) & 1) == 1 && np_fd[j] != U64_ALL && nq_hold(j, tail, len) == 0 && np_send_framed(j, b, len) == 1 && len >= NQ_BIG {
                 nq_wr(j);
             }
             j = j + 1;
@@ -2657,11 +2716,16 @@ fn nq_one(tail: u64) -> u64 {
         np_grow((w0 >> 16) & 255);
         if ((np_qmine >> i) & 1) == 1 {
             np_qhit = 1;
+            // the old connection's held frames end with it
+            nq_rel(i);
             nq_ctake(i, w2, w3, mem_sl(b, len, 0, NS_BYTES));
         }
     } else if kind == NQ_K_DROP && i < NP_MAX {
         if ((np_qmine >> i) & 1) == 1 {
             np_qhit = 1;
+            if np_gen[i] == w2 {
+                nq_rel(i);
+            }
             nq_cdrop(i, w2, w3);
         }
     } else {
@@ -2669,6 +2733,202 @@ fn nq_one(tail: u64) -> u64 {
         return 0;
     }
     return wadd(tail, sz);
+}
+
+// A sender: the hold (docs/engine/sender.md, "Backpressure"). A frame
+// for member j whose outbound buffer has no room for it is not dropped: it
+// stays in the ring, j's first held entry (np_qpend, a ring position like
+// the sender's cursor), and every later frame for j is held behind it, in
+// order, while the sender reads on for its other members; nq_replay seals
+// them from there as j's socket drains. The sender's published cursor is
+// the least of its own and its holds' (nq_cur), so the producer never
+// writes over a held entry. A hold is let go, its frames counted as drops
+// (np_qrel, and np_qdrops as before), when j's socket has taken nothing
+// for NQ_HOLD_MS, when its first held entry trails the head by more than
+// half the ring (or, for a hold that began further behind, a sender
+// catching up on a backlog, more than it did then, NQ_PMAX at most), when
+// j is given up, and at its connection's TAKE or DROP. After a hold that
+// was let go, j's frames are held again only once its socket takes bytes:
+// until then they drop as without holds, and NP_STUCK_MS still drops j.
+
+// A sender: 1 when member j's frame of len bytes at ring position at
+// waits in the ring: j's frames are held already, or its outbound buffer
+// has no room for this one and j may hold (its hold starts here); 0 when
+// it goes to np_send_framed now.
+@pre(j < NP_MAX) fn nq_hold(j: u64, at: u64, len: Len) -> u64 {
+    if ((np_qpm >> j) & 1) == 1 {
+        np_qhn[j] = mem_inc(np_qhn[j]);
+        np_qheld = mem_inc(np_qheld);
+        return 1;
+    }
+    if np_ofits(j, len) == 1 {
+        return 0;
+    }
+    // its last hold was let go and its socket took nothing since
+    if np_qrelt[j] != 0 && np_oprog[j] <= np_qrelt[j] {
+        return 0;
+    }
+    let lim = wsub(nq_r(NQ_HEAD), at);
+    if lim < NQ_RING / 2 {
+        lim = NQ_RING / 2;
+    }
+    if lim > NQ_PMAX {
+        return 0;
+    }
+    np_qpm = np_qpm | (1 << j);
+    np_qpend[j] = at;
+    np_qplim[j] = lim;
+    np_qpt[j] = sk_now_ms();
+    np_qhn[j] = 1;
+    np_qheld = mem_inc(np_qheld);
+    return 1;
+}
+
+// A sender: member j's hold let go: its held frames are dropped (counted).
+@pre(j < NP_MAX) fn nq_rel(j: u64) -> u64 {
+    if ((np_qpm >> j) & 1) == 0 {
+        return 0;
+    }
+    np_qpm = np_qpm ^ (1 << j);
+    np_qdrops = wadd(np_qdrops, np_qhn[j]);
+    np_qrel = wadd(np_qrel, np_qhn[j]);
+    np_qhn[j] = 0;
+    np_qrelt[j] = sk_now_ms();
+    return 0;
+}
+
+// A sender: member j's held frames sealed in order from its first held
+// entry toward tail (the sender's cursor), WRAP entries followed, until one
+// has no room (it stays the first) or tail is reached (the hold ends);
+// NQ_RBATCH entries at most. 1 when it sealed any or stopped at the batch.
+@pre(j < NP_MAX) fn nq_replay(j: u64, tail: u64) -> u64 {
+    let pos = np_qpend[j];
+    let did = 0;
+    let n = 0;
+    while pos != tail && n < NQ_RBATCH fuel NQ_RBATCH {
+        n = n + 1;
+        let o = pos % NQ_RING;
+        if o > NQ_RING - NQ_EH {
+            // never: entries are multiples of 32 bytes
+            nq_rel(j);
+            return 1;
+        }
+        let e = mem_sl(np_qsh(), NP_SHALL, NQ_HDR + o, NQ_EH);
+        let w0 = mem_ld64(e, 4, 0);
+        let len = mem_ld64(e, 4, 1);
+        let w2 = mem_ld64(e, 4, 2);
+        if nq_is_wrap(w0) == 1 {
+            pos = wadd(pos, NQ_RING - o);
+            continue;
+        }
+        if len > NP_RCAP {
+            // never: nq_one read this entry already
+            nq_rel(j);
+            return 1;
+        }
+        let sz = nq_size(len);
+        if sz > NQ_RING - o {
+            nq_rel(j);
+            return 1;
+        }
+        if nq_is_frame(w0) == 1 && ((w2 >> j) & 1) == 1 {
+            if np_ofits(j, len) == 0 {
+                break;
+            }
+            let b = mem_sl(np_qsh(), NP_SHALL, NQ_HDR + NQ_EH + o, len);
+            let hn = np_qhn[j];
+            if hn > 0 {
+                np_qhn[j] = hn - 1;
+            }
+            if np_send_framed(j, b, len) == 1 && len >= NQ_BIG {
+                nq_wr(j);
+            }
+            did = 1;
+        }
+        pos = wadd(pos, sz);
+    }
+    np_qpend[j] = pos;
+    if pos == tail {
+        np_qpm = np_qpm ^ (1 << j);
+        np_qhn[j] = 0;
+        return 1;
+    }
+    if n == NQ_RBATCH {
+        return 1;
+    }
+    return did;
+}
+
+// A sender: each held member's frames replayed (nq_replay), and its hold
+// let go when it is past a bound: given up, nothing taken for NQ_HOLD_MS
+// (after one more write, so neither a POLLOUT not yet reported nor this
+// sender's own time off the CPU counts against the member), or its first
+// held entry further behind head than np_qplim. 1 when any
+// hold moved (the caller publishes its cursor and does not sleep).
+fn nq_replays(tail: u64, head: u64) -> u64 {
+    if np_qpm == 0 {
+        return 0;
+    }
+    let did = 0;
+    let j = 0;
+    while j < NP_MAX fuel NP_MAX {
+        if ((np_qpm >> j) & 1) == 1 {
+            if np_fd[j] == U64_ALL {
+                nq_rel(j);
+                did = 1;
+            } else if nq_replay(j, tail) == 1 {
+                did = 1;
+            }
+            if ((np_qpm >> j) & 1) == 1 {
+                if sk_now_ms() > mem_add(nq_since(j), NQ_HOLD_MS) {
+                    // a write first: the socket may take bytes POLLOUT has
+                    // not reported yet, or this sender may not have run
+                    nq_wr(j);
+                }
+                if np_fd[j] == U64_ALL || sk_now_ms() > mem_add(nq_since(j), NQ_HOLD_MS) || wsub(head, np_qpend[j]) > np_qplim[j] {
+                    nq_rel(j);
+                    did = 1;
+                }
+            }
+        }
+        j = j + 1;
+    }
+    if did == 1 {
+        nq_wall();
+    }
+    return did;
+}
+
+// A sender: since when member j's hold has waited without its socket
+// taking bytes (the later of its last write progress and the hold's start).
+@pre(j < NP_MAX) fn nq_since(j: u64) -> u64 {
+    let p = np_oprog[j];
+    if np_qpt[j] > p {
+        p = np_qpt[j];
+    }
+    return p;
+}
+
+// A sender: the cursor it publishes (NQ_STAIL): tail, or its furthest-
+// behind hold's first entry.
+fn nq_cur(tail: u64) -> u64 {
+    if np_qpm == 0 {
+        return tail;
+    }
+    let c = tail;
+    let mu = 0;
+    let j = 0;
+    while j < NP_MAX fuel NP_MAX {
+        if ((np_qpm >> j) & 1) == 1 {
+            let u = wsub(tail, np_qpend[j]);
+            if u > mu {
+                mu = u;
+                c = np_qpend[j];
+            }
+        }
+        j = j + 1;
+    }
+    return c;
 }
 
 // A sender: every member with queued bytes written as far as its socket
@@ -2740,6 +3000,8 @@ fn nq_export() -> u64 {
     nq_w(b + 80, np_qflt);
     nq_w(b + 88, np_owraps);
     nq_w(b + 96, np_pf_fsl);
+    nq_w(b + 104, np_qheld);
+    nq_w(b + 112, np_qrel);
     return 0;
 }
 
@@ -2763,12 +3025,17 @@ fn nq_export() -> u64 {
     np_qstuck = 0;
     np_sent = 0;
     np_owraps = 0;
+    np_qpm = 0;
+    np_qheld = 0;
+    np_qrel = 0;
     let i = 0;
     while i < NP_MAX fuel NP_MAX {
         np_fd[i] = U64_ALL;
         np_oh[i] = 0;
         np_ot[i] = 0;
         np_ow[i] = 0;
+        np_qhn[i] = 0;
+        np_qrelt[i] = 0;
         i = i + 1;
     }
     let c = np_ocap;
@@ -2806,7 +3073,7 @@ fn nq_export() -> u64 {
             }
             while head != tail && b < NQ_BATCH fuel NQ_BATCH {
                 tail = nq_one(tail);
-                nq_w(tw, tail);
+                nq_w(tw, nq_cur(tail));
                 b = b + 1;
             }
             if np_pf_on == 1 {
@@ -2817,6 +3084,14 @@ fn nq_export() -> u64 {
             }
             pend = 0;
             nq_wall();
+            nq_replays(tail, head);
+            nq_w(tw, nq_cur(tail));
+            nq_export();
+            idle = 0;
+            last = sk_now_us();
+        } else if nq_replays(tail, head) == 1 {
+            // a held member's socket took bytes: replayed, no sleep
+            nq_w(tw, nq_cur(tail));
             nq_export();
             idle = 0;
             last = sk_now_us();

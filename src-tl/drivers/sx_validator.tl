@@ -253,6 +253,10 @@ var vd_m_nq: [u8; 48] = " nsend drops/stuck/dead/full/sleeps/lost/kicks ";
 // minor page faults since their start-up (0 in a steady state: nothing is
 // allocated or first touched after it) and their outbound buffers' wraps
 var vd_m_nq2: [u8; 32] = " nsend_senders/faults/wraps ";
+// and " nsend_hold held/released H/R": frames a sender held in the ring
+// for a member whose outbound buffer was full (each member's once), and
+// held frames it let go (dropped: in drops too)
+var vd_m_nq3: [u8; 32] = " nsend_hold held/released ";
 @pre(a < 11 && b <= 11) fn vd_np_us(a: u64, b: u64) -> u64 {
     let i = a;
     while i < b fuel 11 {
@@ -3209,6 +3213,10 @@ fn vd_stats() -> u64 {
         na_enum(np_nq_stat(13));
         na_eput(47);
         na_enum(np_nq_stat(15));
+        na_eputs(bufaddr(vd_m_nq3), 26);
+        na_enum(np_nq_stat(17));
+        na_eput(47);
+        na_enum(np_nq_stat(18));
     }
     if np_pf_on == 1 {
         vd_np_stats();

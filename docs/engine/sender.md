@@ -69,7 +69,9 @@ and a getppid check (below).
       (np_drop)  DROP i gen fd       --->      members stepped over
     np_poll: read, open (as before)          FRAME: np_send_framed per member of its
       nq_reap: drop members a        <---      (seal into its outbound buffer; full:
-      sender gave up (dead words)              drop; NP_STUCK_MS: give up)
+      sender gave up (dead words)              hold in the ring, nq_replay as it
+                                               drains; NQ_HOLD_MS or half the
+                                               ring: drop; NP_STUCK_MS: give up)
                                              TAKE: copy state, np_fd[i] = fd
                                              DROP: close(fd)
                                              nq_wall / nq_wait: write(2) as
@@ -121,9 +123,50 @@ and a getppid check (below).
   buffer and go out as its socket takes them; the buffer is circular (a
   record that does not fit after the queued bytes goes to the buffer's
   start when it fits below them, np_ow marking the wrap, and the writes
-  cross the wrap in two sendto(2)s), so queued bytes never move; a frame
-  that fits neither place is a drop (np_qdrops), and a member without
-  progress for NP_STUCK_MS is given up. A member its sender gives up
+  cross the wrap in two sendto(2)s), so queued bytes never move.
+- **Holds**: a frame that fits neither place stays in the ring rather
+  than being dropped. The sender asks first (np_ofits: np_send_framed's
+  room test, counting nothing); with no room the entry becomes the
+  member's first held one (np_qpend[j], a ring position like the sender's
+  cursor) and every later frame for that member is held behind it, in
+  order, while the sender reads on for its other members, so one slow
+  member blocks nobody else. After each batch, and on every idle turn of
+  nq_run (so right after poll's POLLOUT on the member's socket, which it
+  waits on while bytes are queued, and never sleeping while a replay
+  moved), nq_replay seals the held frames from the first held entry
+  toward the sender's own cursor, following WRAP and stepping over
+  entries for others, until one has no room (it stays the first) or the
+  cursor is reached (the hold ends and the member's frames go straight
+  to np_send_framed again). The cursor a sender publishes is the least of
+  its own and its holds' first entries (nq_cur), so the producer
+  (nq_mintl) never writes over a held frame. The per-member state is
+  fixed arrays of NP_MAX words (np_qpend, np_qplim, np_qpt, np_qhn,
+  np_qrelt) and a mask (np_qpm); nothing is allocated.
+- **Hold bounds**: so a member that stops reading, or reads far slower
+  than it is sent to, cannot pin the ring, its hold is let go and its
+  held frames counted as drops (np_qdrops as before, and np_qrel) when
+  its socket has taken nothing for NQ_HOLD_MS (1 s) since the later of
+  its last write progress and the hold's start (judged after one more
+  write, so neither a POLLOUT not yet reported nor the sender's own time
+  off the CPU counts against the member); when its first held
+  entry trails the head by more than half the ring (NQ_RING / 2), so the
+  producer always keeps room for a largest frame and NQ_RESV; when it is
+  given up; and at its connection's TAKE or DROP (the old connection's
+  held frames end with it, as they would with the connection). A hold
+  that begins further behind than half the ring (a sender catching up on
+  a backlog after a stall, when the ring was full before the hold) may
+  keep the trail it began with but not grow it, and never past NQ_PMAX
+  (the ring less NQ_RESV and a largest entry); a hold that would start
+  past NQ_PMAX is not taken (the frame drops). Once a hold was let go,
+  the member's frames are held again only after its socket takes bytes;
+  until then they drop as without holds, and a member without progress
+  for NP_STUCK_MS (30 s) is still given up. NQ_HOLD_MS is 1 s: a reader
+  that reads at all lets its socket take bytes every few ms (tens on a
+  loaded machine), so a second without any means it stopped; a second
+  bounds how stale a held frame gets and what a stopped reader keeps (at
+  most half the ring), well inside NP_STUCK_MS, and matches the second
+  nq_ctl_room gives the senders for TAKE and DROP room.
+- **Failure**: a member its sender gives up
   (stuck, or a failed write) is named in its dead word and stops being
   written; np_poll drops it on the consensus thread (nq_reap), which
   queues the DROP. A frame the full ring refuses is a drop for each member
@@ -288,9 +331,12 @@ On every stat line with senders: " nsend
 drops/stuck/dead/full/sleeps/lost/kicks" (frames dropped by a full member
 queue or the full ring, members dropped as stuck, members a sender gave
 up, frames the full ring refused, the senders' sleeps, lost wake-ups, and
-the wake-ups the consensus thread sent) and " nsend_senders/faults/wraps"
+the wake-ups the consensus thread sent), " nsend_senders/faults/wraps"
 (the senders, their minor page faults since start-up, their outbound
-buffers' wraps). With TL_NETPROF the netprof part adds " netflt rd/seal
+buffers' wraps) and " nsend_hold held/released" (frames held in the ring
+for a member whose outbound buffer was full, once per member, and held
+frames let go when a hold bound was passed: dropped, so counted in drops
+too; np_nq_stat 17 and 18). With TL_NETPROF the netprof part adds " netflt rd/seal
 <r>/<s>" (minor faults, /proc/self/stat's minflt: <r> over np_poll's
 np_read calls in the consensus process, <s> over the senders' batches of
 ring entries, the seals, summed; <s> is 0 without senders, whose seal runs
@@ -338,24 +384,48 @@ exclusive buckets.
   vg_gossip_send and vgb_bp_flush keep theirs), @trusted unchanged, no new halt site, static_alloc unchanged (npv_init
   is start-up), no @legacy.
 
+- The hold (after the above): no @insns budget changes. np_send_framed
+  and np_seal_at are untouched (the room test is np_ofits, its own
+  function, so np_send_framed's bound stays 7,065,147,782), and nq_hold,
+  nq_rel, nq_replay, nq_replays and nq_cur run only in a sender (nq_run,
+  no budget); vg_gossip_send and vgb_bp_flush keep theirs. No new halt
+  site (an entry that cannot be right lets the hold go rather than
+  stopping), no @trusted, no @legacy, static_alloc unchanged (fixed
+  NP_MAX arrays), no @cost.
+
 ## Tests
 
 - src-tl/tests/net_nsend (drivers), twice, each in a process of its own:
-  one sender with the full outbound buffer, then two senders (member 2 on
-  sender 0, members 1 and 3 on sender 1) with the floor buffer
+  one sender with the full outbound buffer, then two senders (member 2
+  on sender 0, members 1 and 3 on sender 1) with the floor buffer
   (NP_OFLOOR). Three members dial over loopback and decrypt their own
   records: 3,000 messages sent inline, then np_nq_start hands their
   connections over mid-stream (TAKE with each state's current counter);
   nq_build frames as np_build does on every channel and epoch size;
   20,000 messages interleaved over channels 0, 1, 2, 3, 5 and 6
-  (broadcast, to one, to all but one; 9 B to 300 KB; the ring wraps) all
+  (broadcast, to one, to all but one; 9 B to 300 KB; the ring wraps; the
+  producer waits while over half of it is unconsumed, so a loaded
+  machine's scheduler cannot fill it) all
   arrive, in order, at every member they were for; with sender 0 stopped
   (SIGSTOP) the full ring refuses frames, counted, the other sender's
   members get every frame it took meanwhile, and every frame arrives in
-  order after; a member that stops reading gets drops (counted) while the
-  others get everything, and stays connected; a member that stops reading
-  while 100 KB messages fill its buffer gets records placed below its
-  queued bytes (wraps counted) and, reading again, every message in order
+  order after with no queue drop (the resumed sender's backlog is held
+  in the ring, not dropped, when a member's buffer fills); slow: a
+  member that reads 64 KiB a frame, then 64 KiB a millisecond, while a
+  burst of 176 frames of 256 KiB (44 MiB: more than its outbound buffer)
+  goes to every member gets every frame, in order, with no drop (frames
+  held, counted, once its buffer fills), as do the others; a member that
+  stops reading gets drops (counted) while the others get everything,
+  and stays connected; pin: a member that stops reading while 64 KiB
+  frames go out at ~10 MB/s has its hold let go by NQ_HOLD_MS with less
+  than half the ring held, then, reading 64 KiB a frame while frames of
+  1 MiB (at least 120, more than the ring) go out as fast as the others
+  take them, has its hold let go by the half-ring bound; meanwhile the
+  others get every frame within 2 s and the ring refuses none (its
+  reclaim keeps moving past the held frames), and the member gets each
+  frame in order or as a counted drop; a member that stops reading while
+  100 KB messages fill its buffer gets records placed below its queued
+  bytes (wraps counted) and, reading again, every message in order
   across the wrap or counted as a drop; a member cut mid-stream (two
   senders: one member of each) is dropped and the others get everything;
   it redials with a fresh handshake and gets everything after, decrypted

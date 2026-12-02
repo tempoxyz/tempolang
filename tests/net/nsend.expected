@@ -3,7 +3,9 @@ frame ok
 handover ok
 order ok
 ring ok
+slow ok
 reader ok
+pin ok
 wrap ok
 cut ok
 redial ok
@@ -12,7 +14,9 @@ frame ok
 handover ok
 order ok
 ring ok
+slow ok
 reader ok
+pin ok
 wrap ok
 cut ok
 redial ok
