@@ -3915,6 +3915,7 @@ fn x3_summary() -> u64 {
     x3_wprint(0);
     x4_print(0);
     x3r_print(0);
+    xn_p2_print();
     return 0;
 }
 
