@@ -245,7 +245,7 @@ fn xsg_alive() -> u64 {
         let p = 0;
         while p < np && p < XSG_NP fuel XSG_NP {
             let pid = xsg_pid[XSG_NP * k + p];
-            if pid != 0 && xo_wait4(pid, 1) == pid {
+            if pid != 0 && xo_wait4(pid, 1, RT_CH_STAGER) == pid {
                 exit(XSG_HALT);
             }
             p = p + 1;

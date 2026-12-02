@@ -8,7 +8,7 @@ xe/xe_sys.tl
 !xe/xe_x4.tl
 edit xe/xe_x4.tl my %k=map{$_,1}qw(x4_regm x4_shm x4_vbm x4_rd x4_wr x4_ref x4_c32 x4_wait x4_post x4_put20 x4_hot x4_leave x4_fin x4_take x4_zfacts x4_zserve x4_zmain); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^(?:const|var|field) /)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
 edit xe/xe_x4.tl s/(\n        )if it > 256 \{/$1if it > 2 {/
-edit xe/xe_x4.tl s/if it % 64 == 0 && xo_wait4\(x4_pid, 1\) == x4_pid \{(\n\s+)exit\(X4_HALT\);/if it % 2 == 0 && mch_reaped(x4_pid) == x4_pid {$1return mch_zdead();/
+edit xe/xe_x4.tl s/if it % 64 == 0 && xo_wait4\(x4_pid, 1, RT_CH_XE_X4\) == x4_pid \{(\n\s+)exit\(X4_HALT\);/if it % 2 == 0 && mch_reaped(x4_pid) == x4_pid {$1return mch_zdead();/
 edit xe/xe_x4.tl s/(\n            )(store64\(mem_sl\(sh, X4_SHB, X4_C_DONE, 8\), q2\);)/$1mch_zdie(); $2/
 edit xe/xe_x4.tl s/xo_exit\(0\);/return 0;/g
 edit xe/xe_x4.tl s/(\n            )x4_zserve\(\);(\n            )mch_zdie\(\); (store64\(mem_sl\(sh, X4_SHB, X4_C_DONE, 8\), q2\);)/$1mch_zdie(); $3$2x4_zserve();/
