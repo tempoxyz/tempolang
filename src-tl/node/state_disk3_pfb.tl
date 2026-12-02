@@ -262,6 +262,9 @@ fn d3_prefetch() -> u64 {
     }
     v3p_reset();
     let z = bufaddr(d3pf_v);
+    // TL_D3_R3_RVA: every key's path to r3 as a hint (node/state_disk3_r3.tl
+    // d3s_rva_*), the held ones here, the read ones after the batch's run
+    let hv = d3s_rva_begin();
     // the list's keys probed in batches; owners appended below one by one
     let n0 = v3k_n;
     d3pf_probe(n0);
@@ -284,6 +287,9 @@ fn d3_prefetch() -> u64 {
             if ha != 0 {
                 d3pf_held = wadd(d3pf_held, 1);
                 got = 0;
+                if hv == 1 {
+                    d3s_rva_acct(ha);
+                }
             } else {
                 got = v3p_acct(addr);
             }
@@ -299,6 +305,9 @@ fn d3_prefetch() -> u64 {
             if hs != 0 {
                 d3pf_held = wadd(d3pf_held, 1);
                 got = 0;
+                if hv == 1 {
+                    d3s_rva_slot(hs);
+                }
             } else {
                 // the owner first, as d3_slot fills it (later in the list)
                 v3t_z32(z, 32, 0);
@@ -314,6 +323,9 @@ fn d3_prefetch() -> u64 {
     let m = v3p_count();
     if m == 0 || d3pf_run() == 0 {
         return 0;
+    }
+    if hv == 1 {
+        d3s_rva_batch(m);
     }
     let j = 0;
     while j < m && j < V3P_CAP fuel V3P_CAP {

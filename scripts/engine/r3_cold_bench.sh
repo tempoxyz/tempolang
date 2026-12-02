@@ -18,7 +18,9 @@
 # load of a 2.6k-transaction block over 16 workers and of ten times that).
 # Env: R (3), BLOCKS (12), HOT (hot writes per cold one, 2), PACE (ms a
 # block, 330), FLUSH (4096), CHECK (1: r3's root against v2_root_pending
-# every block), CPUS (taskset). Hand numbers are ratios only. Needs about
+# every block), CPUS (taskset), BURST (1: a block's writes all after PACE ms
+# of none, as xe's write set arrives), RVA (1: the block's keys hinted to r3
+# at its start, store/r3.tl r3_hint). Hand numbers are ratios only. Needs about
 # 2 * PAIRS * OWNERS * 100 bytes of disk per bucket size, and the dump.
 set -u
 cd "$(dirname "$0")/../.."
@@ -28,9 +30,9 @@ mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 TLC=${TLC:-tests/store/tlc}
 S=src-tl/store
-L="src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl"
+L="src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl"
 # shellcheck disable=SC2086
-"$TLC" build0 $L $S/v2_file.tl $S/v2_wal_file.tl $S/r3_sys.tl $S/r3.tl $S/v3_r3p.tl $S/drivers/r3_cold_bench.tl -o "$T/cb" > /dev/null || { echo "r3_cold_bench build FAILED"; exit 1; }
+"$TLC" build0 $L $S/v2_file.tl $S/v2_wal_file.tl $S/uring.tl $S/v2_file_batch.tl src-tl/xe/xe_sys.tl $S/r3_sys.tl $S/r3.tl $S/v3_r3p.tl $S/drivers/r3_cold_bench.tl -o "$T/cb" > /dev/null || { echo "r3_cold_bench build FAILED"; exit 1; }
 D=${DATA:-$T}
 mkdir -p "$D"
 BUCKETS=${BUCKETS:-512 32}
@@ -57,7 +59,7 @@ while [ $i -le "$N" ]; do
     for b in $BUCKETS; do
         for off in ${OFFS:-3 0}; do
             for c in ${COLDS:-490 4900}; do
-                out=$(cd "$D" && $pin "$T/cb" "b$b.v2" ${R:-3} ${BLOCKS:-12} "$c" $((c * ${HOT:-2})) ${PACE:-330} $((i + 30)) ${FLUSH:-4096} ${CHECK:-0} "$off" "$OWNERS" | tail -1)
+                out=$(cd "$D" && $pin "$T/cb" "b$b.v2" ${R:-3} ${BLOCKS:-12} "$c" $((c * ${HOT:-2})) ${PACE:-330} $((i + 30)) ${FLUSH:-4096} ${CHECK:-0} "$off" "$OWNERS" ${BURST:-0} ${RVA:-0} | tail -1)
                 echo "round=$i bucket=$b off=$off cold=$c $out"
             done
         done

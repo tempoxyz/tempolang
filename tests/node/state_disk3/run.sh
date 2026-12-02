@@ -71,6 +71,8 @@
 # only these.
 # The Nonce precompile's storage as one packed run (TL_V2_NRUN 0, 1):
 # see nrun_runs. NRUN_ONLY=1: only these.
+# Reveal ahead (TL_D3_R3_RVA=1, node/state_disk3_r3.tl d3s_rva_*): see
+# rva_runs. RVA_ONLY=1: only these.
 # DESTROYS_ONLY="2 4": only the nonce runs with destroys of the
 # precompile, for those seeds (see destroy_runs).
 # PART=a, b or c: only that third of the rest (no section above; the wrap
@@ -783,6 +785,50 @@ if [ -n "${PIPE_ONLY:-}" ]; then
   [ "$FAIL" = 0 ]
   exit
 fi
+# reveal ahead (TL_D3_R3_RVA=1): the block-begin prefetch's keys
+# (src-tl/tests/d3pf_front.tl before every block, TL_V3_PF) go to r3 as
+# reveal-only hints (store/r3.tl r3_hint). Every G, E, R and C line as the
+# same run's with TL_D3_R3_RVA=0 and as full mode's, with the hot nonce
+# tables' check (TL_D3H_CHECK=1), at 1, 2 and 4 workers, with r3's
+# read-ahead (TL_D3_R3_PF=1), the 1 MiB budget and merges every block, and
+# under the stager (TL_V3_PF=4) with restarts past a budget; the r3: line
+# (TL_D3_R3_STATS=1) counts hints sent and walked (hn=) with it, none
+# without; inline r3 (TL_D3_R3_W=0) sends none.
+rva_runs() {
+  local e s rva rx r0 hn h0 want
+  for e in "TL_D3_R3_W=1 TL_V3_PF=2" "TL_D3_R3_W=4 TL_V3_PF=2 TL_D3_R3_PF=1" "TL_D3_R3_W=4 TL_V3_PF=2 TL_V3_RT_MIB=1 TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_R3_W=2 TL_D3_STX=1 TL_V3_PF=4 TL_D3_R3_PF=1" "TL_D3_R3_W=4 TL_D3_STX=1 TL_V3_PF=4 TL_D3_R3_XU=1500 TL_D3_MERGE_K=1" "TL_D3_R3_W=0 TL_V3_PF=2"; do
+    for s in 1 2; do
+      "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
+      r0=""
+      for rva in 0 1; do
+        cp --sparse=always "$W/a.v2" "$W/v.v2"; rm -f "$W/v.v2.wal"
+        rx=0
+        # shellcheck disable=SC2086
+        env TL_D3_R3=1 TL_D3_R3_STATS=1 TL_D3H_CHECK=1 TL_D3_R3_RVA=$rva $e "$W/s3" "$STEPS" "$s" 0 16 "$W/v.v2" 1 < "$W/g.lines" > "$W/v$rva.out" 2>&1 || rx=$?
+        r0="$r0/$rx"
+      done
+      # hints sent / walked / their reveals over every r3: line (each
+      # counts since the last)
+      hn=$(sed -n 's/^r3: .* hn=\([0-9]*\)\/[0-9]*\/\([0-9]*\)\/\([0-9]*\).*/\1 \2 \3/p' "$W/v1.out" | awk '{ a += $1; b += $2; c += $3 } END { print a + 0, b + 0, c + 0 }')
+      h0=$(grep -c '^r3: .* hn=' "$W/v0.out" || :)
+      # shellcheck disable=SC2086
+      set -- $hn
+      case "$e" in
+        *R3_W=0*) want=$([ "$1" = 0 ] && [ "$h0" = 0 ] && echo y || :) ;;
+        *) want=$([ "$1" -gt 0 ] && [ "$2" -gt 0 ] && [ "$h0" = 0 ] && echo y || :) ;;
+      esac
+      if [ "$r0" = /0/0 ] && [ -n "$want" ] && diff <(grep '^[GERC] ' "$W/v0.out") <(grep '^[GERC] ' "$W/v1.out") > "$W/diff"; then
+        cmp_runs "rva $e seed $s (as with RVA=0; hints sent $1, walked $2, their reveals $3)" "$W/f.out" "$W/v1.out"
+      else bad "rva $e seed $s: exit $r0, hints sent/walked/reveals $hn (RVA=0 lines with hn= $h0), $(head -3 "$W/diff" | tr '\n' ' ') $(grep -m1 'state_disk3: r3 failed\|r3: a publish' "$W/v1.out" || :)"; fi
+    done
+  done
+}
+if [ -n "${RVA_ONLY:-}" ]; then
+  rva_runs
+  echo "state_disk3: $PASS passed, $FAIL failed"
+  [ "$FAIL" = 0 ]
+  exit
+fi
 # the nonce runs with destroys (part b, below): the store with the ring
 # (h.v2, d2.bin) made first; DESTROYS_ONLY=SEEDS runs only these, for those
 # seeds (bugrev/d3h_owner_wipe), and NS is STEPS * 10 as there
@@ -1455,6 +1501,7 @@ fi
 if part c; then
 sx_runs
 xrest_runs
+rva_runs
 evict_runs
 # workers that live long after a restart (a budget of 1,500 units: a restart
 # every ~40 closes) over 4x the steps at 4 workers: alike, at least two
