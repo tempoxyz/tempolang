@@ -23,5 +23,6 @@ store/fork_skip.tl
 store/r3.tl
 store/r3x_none.tl
 store/r3_nostore.tl
+store/ndb_dump_none.tl
 store/ndb_r3.tl
 tests/ndr_dst.tl

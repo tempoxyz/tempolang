@@ -223,6 +223,8 @@ fn d3n_refuse(why: u64) -> u64 {
     if ndr_init() != NdrErr.Ok || ndr_start(ndb_t, NDB_NC) != NdrErr.Ok {
         return d3n_refuse(41);
     }
+    // x3's clean-ring token, checked here while the relay builds its trie
+    d3n_tokchk();
     if ndr_base_root(bufaddr(d3n_r2)) != NdrErr.Ok || pf_cmp(bufaddr(d3n_r2), bufaddr(d3n_root)) != 1 {
         return d3n_refuse(40);
     }
@@ -329,6 +331,118 @@ fn d3n_check() -> u64 {
             r3_slot(p, hk, hs, v);
         }
         i = i + 1;
+    }
+    return 0;
+}
+
+
+// --- the dump for xe's arenas, and x3's clean-ring token -------------------------
+
+// store/ndb_r3.tl's dump seams, in the relay: the table's applied epoch;
+// the ring pointer (slot 3's value) at epoch e (all ones: its version
+// gone); ring index i's tuple at e into t (0 i + 1 | 32 h = ring[i] | 64
+// seen[h]): 0, or 2 when a version it needs is gone.
+@total fn ndb_dump_epoch() -> u64 {
+    return ndb_epoch();
+}
+
+var d3n_draw: [u8; 32];
+var d3n_dhk: [u8; 32];
+var d3n_dv: [u8; 32];
+fn ndb_dump_ptr(e: u64) -> u64 {
+    let raw = bufaddr(d3n_draw);
+    v3t_z32(raw, 32, 0);
+    d3h_put64be(mpt_sl(raw, 32, 24, 8), 3);
+    st_keccak256(raw, 32, bufaddr(d3n_dhk));
+    if ndb_get_at(bufaddr(d3n_dhk), e, bufaddr(d3n_dv)) >= 2 {
+        return 18446744073709551615;
+    }
+    let p = d3h_be64(bufaddr(d3n_dv));
+    if p >= D3H_CAP {
+        return 0;
+    }
+    return p;
+}
+
+@span(t, 96) fn ndb_dump_one(i0: u64, e: u64, t: u64) -> u64 {
+    let i = i0 % D3H_CAP;
+    pf_zero(t, 96);
+    pf_w64(t, 96, 0, wadd(i, 1));
+    let raw = bufaddr(d3n_draw);
+    let hk = bufaddr(d3n_dhk);
+    let h = mpt_sl(t, 96, 32, 32);
+    d3h_rslot(i, raw);
+    st_keccak256(raw, 32, hk);
+    if ndb_get_at(hk, e, h) >= 2 {
+        return 2;
+    }
+    if v3t_zero(h) == 1 {
+        return 0;
+    }
+    d3h_sslot(h, raw);
+    st_keccak256(raw, 32, hk);
+    if ndb_get_at(hk, e, mpt_sl(t, 96, 64, 32)) >= 2 {
+        return 2;
+    }
+    return 0;
+}
+
+// x3's clean-ring token under NDB (xe/xe_nst_d3.tl xn_gnm; the d3h
+// builder's check, node/state_disk3_hot.tl d3h_tokchk, over the table): at
+// the open, every nonzero slot of the precompile is a ring slot, the seen
+// slot of a hash the ring holds, or the pointer (counted: the ring's
+// nonzero slots, their hashes' nonzero seen slots and the pointer equal
+// the table's nonzero keys). 2D nonces, or a seen entry no ring slot
+// holds, leave it unminted (their slots then go to the table one by one).
+machine D3nTok {
+    No, Held;
+    * -> No;
+    * -> Held;
+}
+var d3n_tok: D3nTok;
+var d3n_m_tok: [u8; 48] = "state_disk3: ndb clean-ring token ";
+
+fn d3n_tokchk() -> u64 {
+    d3n_tok = D3nTok.No;
+    let raw = bufaddr(d3n_draw);
+    let hk = bufaddr(d3n_dhk);
+    let v = bufaddr(d3n_dv);
+    let h = bufaddr(d3n_v);
+    let c = 0;
+    let i = 0;
+    while i < D3H_CAP fuel D3H_CAP {
+        d3h_rslot(i, raw);
+        st_keccak256(raw, 32, hk);
+        ndb_get(hk, h);
+        if v3t_zero(h) == 0 {
+            c = wadd(c, 1);
+            d3h_sslot(h, raw);
+            st_keccak256(raw, 32, hk);
+            ndb_get(hk, v);
+            if v3t_zero(v) == 0 {
+                c = wadd(c, 1);
+            }
+        }
+        i = i + 1;
+    }
+    v3t_z32(raw, 32, 0);
+    d3h_put64be(mpt_sl(raw, 32, 24, 8), 3);
+    st_keccak256(raw, 32, hk);
+    ndb_get(hk, v);
+    if v3t_zero(v) == 0 {
+        c = wadd(c, 1);
+    }
+    if c == ndb_nonzero() {
+        d3n_tok = D3nTok.Held;
+    }
+    d3n_say(bufaddr(d3n_m_tok), 48, c);
+    return 0;
+}
+
+// 1 once the open minted the clean-ring token.
+@total fn d3n_tokh() -> u64 {
+    if d3n_mode == D3Ndb.On && d3n_tok == D3nTok.Held {
+        return 1;
     }
     return 0;
 }

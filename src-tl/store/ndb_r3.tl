@@ -64,8 +64,8 @@ const NDR_RB = 4194304;            // NDR_RN * 64
 const NDR_RES = 4096;              // results: 64 entries of 64 bytes
 const NDR_KND = 8192;              // a kind byte per ring record
 const NDR_RING = 73728;            // NDR_KND + NDR_RN
-const NDR_SHB = 4268032;           // NDR_RING + NDR_RB
-const NDR_SHB_W = 4268024;         // NDR_SHB - 8: the last word's offset
+const NDR_SHB = 10563584;          // NDR_RING + NDR_RB, then the dump's 4096 + NDR_DN * NDR_DTE
+const NDR_SHB_W = 10563576;        // NDR_SHB - 8: the last word's offset
 // control words (each on its own line where two processes write)
 const NDR_C_HEAD = 0;              // records published (producer)
 const NDR_C_TAIL = 64;             // records applied (worker)
@@ -689,7 +689,126 @@ fn ndr_stop() -> NdrErr {
     return NdrErr.Ok;
 }
 
+
+// ---- the dump: ring tuples for xe's arenas, read off the producer ----
+//
+// xe's x3 loads its ring and seen arenas from a dump of the precompile's
+// ring (xe/xe_x3r.tl, over disk3 xe/xe_nst_d3.tl xn_ring_dump_*): per ring
+// index i the tuple (i + 1, h = ring[i], seen[h]) and P, the ring pointer
+// they hold, all of one finalized state. Under NDB the relay serves it from
+// the table (node/state_disk3_ndb.tl's seams ndb_dump_one and
+// ndb_dump_ptr) at the epoch applied when it took the request, NDR_DCH
+// tuples a turn of its loop between its records. One request at a time:
+// the producer writes the request words, the relay the tuples, the answer
+// words and the done word last. Header (NDR_DMP): 0 request number | 8 its
+// first index | 16 its count | 64 the last request done | 72 its answer (1
+// still, 2 not: a version it needed was gone) | 80 S (the epoch) | 88 P |
+// 96 tuples written; the tuples from NDR_DMP + 4096, NDR_DTE bytes each.
+const NDR_DMP = 4268032;           // after the ring
+const NDR_DN = 65536;              // tuples a request
+const NDR_DTE = 96;
+const NDR_DCH = 4096;              // tuples the relay fills a turn
+var ndr_dseq: u64;                 // producer: its last request (0: none)
+
+// The producer: n tuples from ring index i0 on. 1 asked, 0 not (no relay,
+// a request still out, n out of range).
+fn ndr_dump_req(i0: u64, n: u64) -> u64 {
+    if ndr_isprod() == 0 || n == 0 || n > NDR_DN {
+        return 0;
+    }
+    if ndr_dseq != 0 && ndr_r(NDR_DMP + 64) != ndr_dseq {
+        return 0;
+    }
+    ndr_w(NDR_DMP + 8, i0);
+    ndr_w(NDR_DMP + 16, n);
+    ndr_dseq = wadd(ndr_dseq, 1);
+    xo_fence();
+    ndr_w(NDR_DMP, ndr_dseq);
+    return 1;
+}
+
+// The last request's answer: 0 not done (or none out), 1 still, 2 not.
+fn ndr_dump_get() -> u64 {
+    if ndr_dseq == 0 || ndr_r(NDR_DMP + 64) != ndr_dseq {
+        return 0;
+    }
+    if ndr_r(NDR_DMP + 72) != 1 {
+        return 2;
+    }
+    return 1;
+}
+
+@total fn ndr_dump_cnt() -> u64 {
+    return ndr_r(NDR_DMP + 96);
+}
+
+@total fn ndr_dump_ptr() -> u64 {
+    return ndr_r(NDR_DMP + 88);
+}
+
+// Tuple j of the buffer.
+@span(return, NDR_DTE) fn ndr_dump_t(j: u64) -> u64 {
+    if ndr_sh0 == 0 {
+        return bufaddr(ndr_dz);
+    }
+    return mpt_sl(ndr_sh0, NDR_SHB, NDR_DMP + 4096 + (j % NDR_DN) * NDR_DTE, NDR_DTE);
+}
+var ndr_dz: [u8; 96];
+
 // ---- the relay ----
+
+// The relay: a dump request served a chunk at a time (NDR_DCH tuples a
+// call). The request taken at its first chunk: its epoch fixed (the
+// table's applied one), P read at it; the answer and the done word
+// published after its last tuple.
+var ndr_dq: u64;                   // the request being served (0: none)
+var ndr_dj: u64;                   // its tuples written
+var ndr_de: u64;                   // its epoch
+var ndr_dok: u64;                  // 1 while every value read at its epoch
+fn ndr_dserve() -> u64 {
+    let s = ndr_r(NDR_DMP);
+    if s == 0 || s == ndr_r(NDR_DMP + 64) {
+        return 0;
+    }
+    let i0 = ndr_r(NDR_DMP + 8);
+    let n = ndr_r(NDR_DMP + 16);
+    if n > NDR_DN {
+        n = NDR_DN;
+    }
+    if ndr_dq != s {
+        ndr_dq = s;
+        ndr_dj = 0;
+        ndr_de = ndb_dump_epoch();
+        ndr_dok = 1;
+        let p = ndb_dump_ptr(ndr_de);
+        if p == 18446744073709551615 {
+            ndr_dok = 0;
+        }
+        ndr_w(NDR_DMP + 88, p);
+        ndr_w(NDR_DMP + 80, ndr_de);
+    }
+    let k = 0;
+    while ndr_dj < n && ndr_dok == 1 && k < NDR_DCH fuel NDR_DCH {
+        if ndb_dump_one(wadd(i0, ndr_dj), ndr_de, ndr_dump_t(ndr_dj)) != 0 {
+            ndr_dok = 0;
+        }
+        ndr_dj = ndr_dj + 1;
+        k = k + 1;
+    }
+    if ndr_dj < n && ndr_dok == 1 {
+        return 1;
+    }
+    ndr_w(NDR_DMP + 96, ndr_dj);
+    if ndr_dok == 1 {
+        ndr_w(NDR_DMP + 72, 1);
+    } else {
+        ndr_w(NDR_DMP + 72, 2);
+    }
+    xo_fence();
+    ndr_w(NDR_DMP + 64, s);
+    ndr_dq = 0;
+    return 0;
+}
 
 var ndr_hk: [u8; 32];              // the account's hashed key in the relay's engine (any: only its storage root is read)
 var ndr_cz: [u8; 32];              // zero: the account's balance, code hash and cc
@@ -999,6 +1118,7 @@ fn ndr_drain(h: u64) -> u64 {
     while code == 0 && it < 18446744073709551615 fuel 18446744073709551615 {
         it = it + 1;
         let h = ndr_r(NDR_C_HEAD);
+        let dm = ndr_dserve();
         if h != ndr_wt {
             idle = 0;
             let d = ndr_drain(h);
@@ -1016,7 +1136,7 @@ fn ndr_drain(h: u64) -> u64 {
                 code = NdrErr.Engine;
             }
             idle = 0;
-        } else {
+        } else if dm == 0 {
             idle = wadd(idle, 1);
             xo_pause();
             if idle > NDR_SPIN {
