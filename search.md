@@ -40,3 +40,7 @@ Rules tried: single view >256 (fired on tip20 startup burst), 8 in a row >256 (f
 ## fix 1, TL_XE_BT0 (Dec 2 02:01 PST, box xebt0-c32a), main 81effe384 + fix 1, VSCAN=1 base
 - public-mix 1M: off 11,418/11,388, on 11,460/11,488 (+0.6%, noise). tip20 proxy CPUS 0-15: off 76.0k/76.5k, on 75.8k/76.0k.
 - Not shipped. Ready at selection ~4k, 3.7 ms after xin_lstep: drain timing isn't the limit.
+
+## Optimizer switch on the remaining ~9% (Dec 2 02:05 PST)
+- Two of my own hypotheses came back flat (time cap after the finalize poll, drain timing): plateau. Switched kind: a fresh agent, gemini-4-neon (antigravity harness), fresh context, asked to find the cause from the traces.
+- For the rerun once the VSCAN=2 and ACCTS PRs land (from SCHED): per capped block, log xpp_xns against x3_pf_block's prefetch time. If the learned cost carries the prefetch, the fix is in xpp_xns's sampling (xe_pipe.tl).
