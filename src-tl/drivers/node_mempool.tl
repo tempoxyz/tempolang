@@ -19,6 +19,8 @@
 //  7. Expiring transactions (0x76) leave at their valid_before (mp_poll's
 //     clock, no feed open), and the RPC hold's waiting count (vr_hold.tl
 //     vrh_bwait over mp_live) drops with them.
+//  Argument occ <feed> (tm_occ): the ring's occupancy hold
+//     (TL_MP_OCC_HOLD=1, node/mempool.tl MP_OCC_LIM) over a feed file.
 // Prints "mempool ..." with the counts and exits 1 on any disagreement.
 
 const B_TXS = 1;                  // node/import.tl's, for mp_seen (not linked here)
@@ -208,6 +210,52 @@ var tm_kw0: [u8; 16] = "waiting_before";
 var tm_kw1: [u8; 16] = "waiting_after";
 var tm_kttl: [u8; 24] = "mempool ttl left=";
 
+// The ring's occupancy hold over a feed file (argument occ <feed>, more
+// lines than MP_OCC_LIM): the feed read to its end; then the ring's 1000
+// oldest entries dropped and the feed read again. With TL_MP_OCC_HOLD=1
+// the first reads stop at MP_OCC_LIM live entries (the other lines wait in
+// the feed, mp_n_occ counts the stops) and the second adds exactly the
+// 1000 that left; without it every line is added at once. Prints
+// "mempool occ live=<first> stops=<n> added=<second> live=<after>".
+var tm_kocc: [u8; 24] = "mempool occ live=";
+var tm_kstops: [u8; 16] = "stops";
+var tm_kadded: [u8; 16] = "added";
+var tm_klive: [u8; 16] = "live";
+@span(path, 4096) fn tm_occ(path: u64) -> ! {
+    if mp_open(path) != 1 {
+        exit(1);
+    }
+    let k = 0;
+    while k < 64 && mp_poll(1000) > 0 fuel 64 {
+        k = k + 1;
+    }
+    let l1 = mp_live;
+    let i = 0;
+    while i < 1000 && mp_live > 0 fuel 1000 {
+        mp_drop(mp_slot(mp_head));
+        i = i + 1;
+    }
+    let a2 = 0;
+    k = 0;
+    while k < 64 fuel 64 {
+        let r = mp_poll(1001);
+        if r == 0 {
+            break;
+        }
+        a2 = wadd(a2, r);
+        k = k + 1;
+    }
+    tm_puts(bufaddr(tm_kocc), 24);
+    put_num(l1);
+    tm_kv(bufaddr(tm_kstops), mp_n_occ);
+    tm_kv(bufaddr(tm_kadded), a2);
+    tm_kv(bufaddr(tm_klive), mp_live);
+    put('\n');
+    flush();
+    exit(0);
+    return 0;
+}
+
 // A full index table (argument ix: mp_ix, inc: mp_incx): a put or a
 // lookup must halt with 97, never drop the insert or answer absent.
 fn tm_full(m: u64) -> ! {
@@ -235,6 +283,9 @@ fn tm_full(m: u64) -> ! {
 fn main() -> u64 {
     if argc() > 1 {
         let a = sys_argv(1);       // src-tl/sys.tl
+        if load8(a) == 'o' && argc() > 2 {
+            tm_occ(sys_argv(2));
+        }
         tm_full(load8(a));
     }
     tm_buf = nd_alloc(128);
