@@ -67,6 +67,40 @@ var vr_n_req: u64;           // connections and frames served
 var vr_gin: u64;             // 1 while a gossiped transaction is admitted
 
 var vr_k_rpcw: [u8; 16] = "TL_RPCW=";
+// TL_XE_GDRAIN=1 (off by default until a box A/B wins): the front
+// workers' calls L answers (vr_fr_drain: the general records xe's intake
+// leaves to the mempool, admitted here by pl_admit) get their own time,
+// so a request a client is waiting on is not left behind a block build:
+// (a) vr_poll_until gives vr_fr_drain VR_GD_US of its own instead of what
+// is left of node_intake's budget after rh_serve_ready (it otherwise
+// stops at its first 16-request check past that clock), and (b) under
+// xe's intake node_propose drains them for up to VR_GD_PRE_US, and takes
+// what admission queued (xin_drain), before the proposal's selection. On
+// bloat1gf public-mix at 40k offered (TL_XE_SRC=1), without it txgen's 500
+// requests in flight all waited on general records within ~5k hot ones
+// of a build, and 41-52 blocks a run held exactly 16 general records.
+var vr_k_gd: [u8; 16] = "TL_XE_GDRAIN=";
+enum VrGd {
+    Unread,
+    Off,
+    On,
+}
+var vr_gd: VrGd;
+const VR_GD_US = 2000;
+const VR_GD_PRE_US = 15000;
+var vr_n_gdpre: u64;        // general records answered right before a proposal (TL_XE_GDRAIN=1)
+fn vr_gd_on() -> u64 {
+    if vr_gd == VrGd.Unread {
+        vr_gd = VrGd.Off;
+        if imp_env(bufaddr(vr_k_gd), 13, 0) != 0 {
+            vr_gd = VrGd.On;
+        }
+    }
+    if vr_gd == VrGd.On {
+        return 1;
+    }
+    return 0;
+}
 // Gossip under a backlog: with TL_GOSSIP_DEEP=<n> pending entries or more
 // in the pool (default VR_GDEEP; 0: always gossip) a transaction that
 // turns pending is not sent to the tempolang peers (channel 6): this
@@ -441,9 +475,67 @@ fn vr_fr_one(s: u64, d: u64) -> u64 {
     return 0;
 }
 
+// TL_XE_GDRAIN=1's drain (vr_fr_drain with a clock): the clock read after
+// every record, not every 16 (a drain with a budget of its own must not
+// overrun it by up to 16 pl_admit calls); the workers taken from a cursor
+// that moves on (vr_fr_cur), so a budget that ends early does not always
+// end on the same high-numbered workers; and with snap 1 each worker's
+// records only up to the head it had when the drain reached it, so the
+// clients waiting before a proposal get their answers and the proposal
+// starts then, instead of chasing new arrivals to the deadline.
+var vr_fr_cur: u64;
+@run fn vr_fr_drain_gd(end: u64, snap: u64) -> u64 {
+    if vr_fr_n == 0 {
+        return 0;
+    }
+    let k = 0;
+    let j = 0;
+    while j < RWP_MAX fuel RWP_MAX {
+        let s = (vr_fr_cur + j) % RWP_MAX;
+        j = j + 1;
+        if rwp_pid[s] != 0 {
+            let h = rfr_hdr(s);
+            let d = load64(h + 64);
+            let d0 = d;
+            let lim = load64(h);
+            let stop = 0;
+            let it = 0;
+            while stop == 0 && it < RFR_N fuel RFR_N {
+                let top = lim;
+                if snap == 0 {
+                    top = load64(h);
+                }
+                if d >= top {
+                    break;
+                }
+                vr_fr_one(s, d);
+                d = wadd(d, 1);
+                store64(h + 64, d);
+                k = wadd(k, 1);
+                it = it + 1;
+                if imp_fast_us() >= end {
+                    stop = 1;
+                }
+            }
+            if d != d0 {
+                rfr_wake(s);
+            }
+            if stop == 1 {
+                vr_fr_cur = (s + 1) % RWP_MAX;
+                return k;
+            }
+        }
+    }
+    vr_fr_cur = (vr_fr_cur + 1) % RWP_MAX;
+    return k;
+}
+
 @run fn vr_fr_drain(end: u64) -> u64 {
     if vr_fr_n == 0 {
         return 0;
+    }
+    if end != 0 && vr_gd_on() == 1 {
+        return vr_fr_drain_gd(end, 0);
     }
     let k = 0;
     let s = 0;
@@ -540,7 +632,14 @@ fn vr_poll_until(end: u64) -> u64 {
             break;
         }
     }
-    let fr = vr_fr_drain(end);
+    let fe = end;
+    if vr_gd_on() == 1 {
+        let own = wadd(imp_fast_us(), VR_GD_US);
+        if own > fe {
+            fe = own;
+        }
+    }
+    let fr = vr_fr_drain(fe);
     let t1 = imp_fast_us();
     if fr != 0 && t1 >= end {
         more = 1;
