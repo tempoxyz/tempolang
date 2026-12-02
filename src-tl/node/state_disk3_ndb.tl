@@ -51,6 +51,7 @@ var d3n_hs: [u8; 32];
 var d3n_v: [u8; 32];
 var d3n_ck: u64;                    // checkpoint every d3n_ck generations
 var d3n_can: u64;                   // tests: 1 a checkpoint names its block plus one
+var d3n_eoff: u64;                  // the table's epoch of the record table's epoch 0 (d3n_open)
 var d3n_ep: u64;                    // the stager's entry: its epoch
 var d3n_dirty: u64;                 // its owner ops, plus 1 per wipe (counted)
 var d3n_wiped: u64;                 // flags of its record (1: wiped first)
@@ -69,6 +70,7 @@ var d3n_bb: [u64; 1024];
 var d3n_be: [u64; 1024];
 var d3n_bs: [u64; 1024];
 var d3n_bo: [u64; 1024];
+var d3n_bsm: [u64; 1024];          // the WAL record's checksum (its successor's chain)
 var d3n_br: [u8; 32768];            // D3N_BR roots
 
 @total fn d3n_on() -> u64 {
@@ -169,7 +171,7 @@ fn d3n_refuse(why: u64) -> u64 {
         if rc != 0 {
             return d3n_refuse(10 + rc);
         }
-        let nr = ndbw_replay(v2_sb_ndb(3), v2_sb_ndb(4), blk);
+        let nr = ndbw_replay(ndbc_wseq, ndbc_woff, ndbc_wsum, blk);
         flush();
         d3_say(bufaddr(d3n_m_ld), 48);
         put_num(gen);
@@ -212,7 +214,8 @@ fn d3n_refuse(why: u64) -> u64 {
         }
         ndb_publish(0, blk, bufaddr(d3n_root));
         ndbw_at(0, 0, 0, 0);
-        if ndbc_write(2, 1, blk, 0, bufaddr(d3n_root), 0, 0) != 0 {
+        ndbw_chain(0);
+        if ndbc_write(2, 1, blk, 0, bufaddr(d3n_root), 0, 0, 0) != 0 {
             return d3n_refuse(30);
         }
         v2_xown_now();
@@ -221,6 +224,10 @@ fn d3n_refuse(why: u64) -> u64 {
             return d3n_refuse(31);
         }
     }
+    // the table's epochs from here: the record table's (which restart at 0)
+    // plus one past every epoch the checkpoint and the replayed WAL stamped,
+    // so this run's versions are newer than every one before it
+    d3n_eoff = wadd(ndb_epoch(), 1);
     // the root worker over the table as it is now (ndb_base_at)
     if ndr_init() != NdrErr.Ok || ndr_start(ndb_t, NDB_NC) != NdrErr.Ok {
         return d3n_refuse(41);
@@ -456,7 +463,7 @@ fn d3n_begin(ep: u64) -> u64 {
     if d3n_mode != D3Ndb.On {
         return 0;
     }
-    d3n_ep = ep;
+    d3n_ep = wadd(ep, d3n_eoff);
     d3n_dirty = 0;
     d3n_wiped = 0;
     ndbw_begin();
@@ -540,6 +547,7 @@ fn d3n_begin(ep: u64) -> u64 {
     d3n_be[i] = d3n_ep;
     d3n_bs[i] = ndbw_stat(0);
     d3n_bo[i] = ndbw_stat(1);
+    d3n_bsm[i] = ndbw_stat(3);
     rlp_copy_from(bufaddr(d3n_br), 32768, 32 * i, bufaddr(d3n_root), 32, 0, 32);
     if ex == 1 {
         return v2_xown_stage(bufaddr(d3h_naddr), bufaddr(d3n_hk), bufaddr(d3n_root));
@@ -549,16 +557,30 @@ fn d3n_begin(ep: u64) -> u64 {
 
 // --- the merge child ---------------------------------------------------------------
 
-// store/v2_merge.tl's seams in a merge child of block m: at its start
-// (ndb_ck_start) the checkpoint of block m on every d3n_ck-th generation
-// (or when the WAL's live records pass half the ring), written while the
-// table is within NDB_R epochs of m; at its flip (ndb_ck_merge) the
-// superblock told of it. 0 (none due, or none made: the superblock keeps
-// the last one), or 1 when its write failed (the merge fails).
-var d3n_ckb: u64;                   // the child's checkpoint: its block + 1 (0: none)
+// store/v2_merge.tl's seams in a merge of block m. A forked merge child
+// calls ndb_ck_start at its start: the checkpoint of block m when one is
+// due (v2's generation the merge flips to a multiple of d3n_ck, or the
+// WAL's live records past half the ring), written while the table is
+// within NDB_R epochs of m. Every flip calls ndb_ck_merge: an in-line
+// merge (the stager's own, the table still: nothing writes it meanwhile)
+// writes the due checkpoint there; then the superblock is told of the one
+// written. 0 (none due, or none made because the table moved under the
+// scan: the superblock keeps the last one), or 1 when its write failed
+// (the merge fails, the superblock is not flipped).
+machine D3nCk {
+    No, Tried;
+    * -> No;
+    * -> Tried;
+}
+var d3n_cktry: D3nCk;               // this merge's checkpoint decided (ndb_ck_start ran)
+var d3n_ckfail: D3nCk;              // Tried: its write failed
+var d3n_ckb: u64;                   // its checkpoint: its block + 1 (0: none)
 var d3n_ckg: u64;
+var d3n_n_ck: u64;                  // checkpoints written (stats)
 fn ndb_ck_start(m: u64) -> u64 {
     d3n_ckb = 0;
+    d3n_cktry = D3nCk.Tried;
+    d3n_ckfail = D3nCk.No;
     if d3n_mode != D3Ndb.On {
         return 0;
     }
@@ -569,13 +591,13 @@ fn ndb_ck_start(m: u64) -> u64 {
     let gen = wadd(v2_sb_ndb(0), 1);
     let used = wsub(ndbw_stat(1), v2_sb_ndb(4));
     if ndbw_stat(1) < v2_sb_ndb(4) {
-        used = NDB_WRING;
+        used = ndbw_ringb();
     }
     let ck = d3n_ck;
     if ck == 0 {
         ck = 1;
     }
-    if (gen % ck) != 0 && used < NDB_WRING / 2 {
+    if (wadd(v2_gen, 1) % ck) != 0 && used < ndbw_ringb() / 2 {
         return 0;
     }
     let r = mpt_sl(bufaddr(d3n_br), 32768, 32 * i, 32);
@@ -586,17 +608,32 @@ fn ndb_ck_start(m: u64) -> u64 {
     // reaps wait while the scan runs (store/ndb.tl ndb_scan_set); one that
     // moved cells anyway fails it (2: no checkpoint this generation)
     ndb_scan_set(r3s_now());
-    let rc = ndbc_write(1 + (gen & 1), gen, named, d3n_be[i], r, d3n_bs[i], d3n_bo[i]);
+    let rc = ndbc_write(1 + (gen & 1), gen, named, d3n_be[i], r, d3n_bs[i], d3n_bo[i], d3n_bsm[i]);
     ndb_scan_set(0);
     if rc == 0 {
         d3n_ckb = wadd(m, 1);
         d3n_ckg = gen;
+        d3n_n_ck = wadd(d3n_n_ck, 1);
+    } else if rc == 1 {
+        d3n_ckfail = D3nCk.Tried;
     }
     return 0;
 }
 
 fn ndb_ck_merge(m: u64) -> u64 {
-    if d3n_mode != D3Ndb.On || d3n_ckb != wadd(m, 1) {
+    if d3n_mode != D3Ndb.On {
+        return 0;
+    }
+    if d3n_cktry != D3nCk.Tried {
+        // an in-line merge: its checkpoint here
+        ndb_ck_start(m);
+    }
+    d3n_cktry = D3nCk.No;
+    if d3n_ckfail == D3nCk.Tried {
+        d3n_ckfail = D3nCk.No;
+        return 1;
+    }
+    if d3n_ckb != wadd(m, 1) {
         return 0;
     }
     let i = m & (D3N_BR - 1);
@@ -651,7 +688,7 @@ var d3n_n_miss: u64;
 @span(slot32, 32, out32, 32) fn d3n_rd(slot32: u64, out32: u64, ev: u64) -> u64 {
     let hk = bufaddr(d3n_hkb);
     st_keccak256(slot32, 32, hk);
-    let r = ndb_get_at(hk, ev, out32);
+    let r = ndb_get_at(hk, wadd(ev, d3n_eoff), out32);
     if r == 2 {
         return 2;
     }

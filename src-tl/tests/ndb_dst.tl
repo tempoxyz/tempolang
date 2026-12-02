@@ -224,7 +224,7 @@ fn nd_ck_child(k: u64, gen: u64, cb: u64, e: u64, seq: u64, off: u64, paused: u6
     }
     xo_fence();
     store64(nd_sig, 1);
-    let rc = ndbc_write(k, gen, cb, e, bufaddr(nd_r32), seq, off);
+    let rc = ndbc_write(k, gen, cb, e, bufaddr(nd_r32), seq, off, ndbw_stat(3));
     if paused == 1 {
         ndb_scan_set(0);
     }
@@ -483,7 +483,7 @@ fn main() -> u64 {
     if can == 3 {
         upto = wsub(rr, 1);
     }
-    ndbw_replay(ndbc_wseq, ndbc_woff, upto);
+    ndbw_replay(ndbc_wseq, ndbc_woff, ndbc_wsum, upto);
     if ndb_block() != upto || ndbw_rerr != NdbwRerr.No {
         nd_fail(5, ndb_block(), upto, 0, 0);
     }

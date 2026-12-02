@@ -29,7 +29,8 @@
 const NDB_RH = 128;                 // a WAL record's header
 const NDB_OE = 64;                  // an op: hashed slot, value
 const NDB_CH = 128;                 // a checkpoint's header
-const NDB_WRING = 2147483648;       // the WAL ring's bytes
+const NDB_WRING = 2147483648;       // the WAL ring's bytes (ndbw_ring: tests make it smaller)
+@range(2147483649) var ndbw_ring: u64;   // the ring's bytes (0: NDB_WRING)
 const NDB_BUFB = 268435456;         // one record (NORESERVE)
 const NDB_OPS = 4194240;            // ops in one record: (NDB_BUFB - NDB_RH - 4096) / NDB_OE
 const NDB_CKB = 4194304;            // a checkpoint's write chunk
@@ -48,6 +49,7 @@ var ndbw_lwo: u64;                  // the live records' first offset (the check
 var ndbw_lws: u64;                  // and its seq
 @capacity(NDB_OPS, full) var ndbw_nops: u64;   // ops in the record being built
 var ndbw_bytes: u64;                // bytes appended (stats)
+var ndbw_lsum: u64;                 // the last record's checksum (the next one's chain)
 var ndbc_cb: u64;                   // the checkpoint's chunk buffer
 var ndbc_g0: u64;                   // the last scan's generation at its start
 var ndbc_g1: u64;                   // and at its end (NDB_GONE: not reached)
@@ -260,13 +262,32 @@ fn ndbw_bufs() -> u64 {
     return 0;
 }
 
+// Tests: the ring's bytes (a multiple of 4096, at most NDB_WRING), before
+// ndbw_open.
+@total fn ndbw_config_ring(n: u64) -> u64 {
+    if n >= 4096 && n <= NDB_WRING {
+        ndbw_ring = n / 4096 * 4096;
+    }
+    return 0;
+}
+
+@total fn ndbw_ringb() -> u64 {
+    if ndbw_ring == 0 {
+        return NDB_WRING;
+    }
+    return ndbw_ring;
+}
+
 // The WAL of the store at path opened, its ring grown: 0, or 7.
 @span(path, 4096) fn ndbw_open(path: u64) -> u64 {
     ndbw_bufs();
     if ndbf_open(path, 0) != 0 {
         return 7;
     }
-    if ndbf_grow1(ndbf_fdk(0), NDB_WRING) != 0 {
+    if ndbw_ring == 0 || ndbw_ring > NDB_WRING {
+        ndbw_ring = NDB_WRING;
+    }
+    if ndbf_grow1(ndbf_fdk(0), ndbw_ring) != 0 {
         return 7;
     }
     return 0;
@@ -285,6 +306,9 @@ fn ndbw_at(seq: u64, off: u64, lws: u64, lwo: u64) -> u64 {
 @total fn ndbw_stat(k: u64) -> u64 {
     if k == 0 {
         return ndbw_seq;
+    }
+    if k == 3 {
+        return ndbw_lsum;
     }
     if k == 1 {
         return ndbw_pos;
@@ -320,8 +344,13 @@ fn ndbw_begin() -> u64 {
     if ndbw_lws == ndbw_seq {
         return 0;
     }
+    if lo == hi {
+        // live records and the write position at their start: the ring is
+        // full
+        return 1;
+    }
     let end = wadd(at, n);
-    if lo <= hi {
+    if lo < hi {
         // live [lo, hi): a write at or past hi, or wrapped below lo, is free
         if at >= hi || end <= lo {
             return 0;
@@ -345,11 +374,11 @@ fn ndbw_begin() -> u64 {
     }
     let body = ndbw_nops * NDB_OE;
     let tot = wadd(NDB_RH + body, 4095) / 4096 * 4096;
-    if tot > NDB_BUFB || tot > NDB_WRING {
+    if tot > NDB_BUFB || tot > ndbw_ring {
         return 2;
     }
     let at = ndbw_pos;
-    if wadd(at, tot) > NDB_WRING {
+    if wadd(at, tot) > ndbw_ring {
         at = 0;
     }
     if ndbw_hits(at, tot) == 1 {
@@ -365,6 +394,9 @@ fn ndbw_begin() -> u64 {
     pf_w64(h, NDB_RH, 40, tot);
     pf_w64(h, NDB_RH, 48, flags);
     std_bytes_cp32(mpt_sl(h, NDB_RH, 56, 32), root32);
+    // the chain: the record before this one's checksum (0 after a fresh
+    // WAL), so a replay never takes a record a lost block left on the ring
+    pf_w64(h, NDB_RH, 96, ndbw_lsum);
     let pad = wsub(tot, NDB_RH + body);
     pf_zero(mpt_sl(ndbw_b, NDB_BUFB, NDB_RH + body, pad), pad);
     let s = ndb_sum(0x6A09E667F3BCC909, h, 120);
@@ -379,16 +411,19 @@ fn ndbw_begin() -> u64 {
     ndbw_pos = wadd(at, tot);
     ndbw_seq = wadd(ndbw_seq, 1);
     ndbw_bytes = wadd(ndbw_bytes, tot);
+    ndbw_lsum = s;
     return 0;
 }
 
-// The record at off with seq into the buffer, checked: its padded bytes,
-// or 0 when none is whole there.
-fn ndbw_read(off: u64, seq: u64) -> u64 {
+// The record at off with seq, chained to the record whose checksum is
+// prev, into the buffer, checked: its padded bytes (ndbw_rsum its
+// checksum), or 0 when none is whole there.
+var ndbw_rsum: u64;
+fn ndbw_read(off: u64, seq: u64, prev: u64) -> u64 {
     if ndbw_b == 0 {
         return 0;
     }
-    if off > NDB_WRING - NDB_RH {
+    if ndbw_ring < NDB_RH || off > ndbw_ring - NDB_RH {
         return 0;
     }
     let h = mpt_sl(ndbw_b, NDB_BUFB, 0, NDB_RH);
@@ -397,7 +432,7 @@ fn ndbw_read(off: u64, seq: u64) -> u64 {
     }
     let n = pf_r64(h, NDB_RH, 32);
     let tot = pf_r64(h, NDB_RH, 40);
-    if pf_r64(h, NDB_RH, 0) != NDBW_MAGIC || pf_r64(h, NDB_RH, 8) != seq || n > NDB_OPS || tot > NDB_BUFB || tot < NDB_RH || wadd(off, tot) > NDB_WRING {
+    if pf_r64(h, NDB_RH, 0) != NDBW_MAGIC || pf_r64(h, NDB_RH, 8) != seq || pf_r64(h, NDB_RH, 96) != prev || n > NDB_OPS || tot > NDB_BUFB || tot < NDB_RH || wadd(off, tot) > ndbw_ring {
         return 0;
     }
     let body = n * NDB_OE;
@@ -412,6 +447,7 @@ fn ndbw_read(off: u64, seq: u64) -> u64 {
     if s != pf_r64(h, NDB_RH, 120) {
         return 0;
     }
+    ndbw_rsum = s;
     return tot;
 }
 
@@ -434,18 +470,19 @@ machine NdbwRerr {
     * -> Yes;
 }
 var ndbw_rerr: NdbwRerr;
-fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
+fn ndbw_replay(seq0: u64, off0: u64, prev0: u64, upto: u64) -> u64 {
     ndbw_lastb = 0;
     ndbw_rerr = NdbwRerr.No;
     // pass 1: the whole records, and the last that names upto
     let seq = seq0;
     let off = off0;
+    let prev = prev0;
     let n = 0;
     let want = 0;
     while n < 4294967296 && ndbw_b != 0 fuel 4294967296 {
-        let tot = ndbw_read(off, seq);
+        let tot = ndbw_read(off, seq, prev);
         if tot == 0 && off != 0 {
-            tot = ndbw_read(0, seq);
+            tot = ndbw_read(0, seq, prev);
             if tot != 0 {
                 off = 0;
             }
@@ -457,17 +494,19 @@ fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
         if pf_r64(ndbw_b, NDB_BUFB, 16) == upto {
             want = n;
         }
+        prev = ndbw_rsum;
         off = wadd(off, tot);
         seq = wadd(seq, 1);
     }
     // pass 2: the first want of them applied
     seq = seq0;
     off = off0;
+    prev = prev0;
     let k = 0;
     while k < want && ndbw_b != 0 fuel 4294967296 {
-        let tot = ndbw_read(off, seq);
+        let tot = ndbw_read(off, seq, prev);
         if tot == 0 && off != 0 {
-            tot = ndbw_read(0, seq);
+            tot = ndbw_read(0, seq, prev);
             if tot != 0 {
                 off = 0;
             }
@@ -504,6 +543,7 @@ fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
             break;
         }
         ndbw_lastb = blk;
+        prev = ndbw_rsum;
         off = wadd(off, tot);
         seq = wadd(seq, 1);
         k = k + 1;
@@ -512,7 +552,32 @@ fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
     ndbw_pos = off;
     ndbw_lws = seq0;
     ndbw_lwo = off0;
+    ndbw_lsum = prev;
+    // the first record not applied (a block v2 does not hold) made unreadable
+    // on the ring, so no later replay takes it after a wrap
+    if ndbw_kill(off) != 0 {
+        ndbw_rerr = NdbwRerr.Yes;
+    }
     return k;
+}
+
+// The chain's start: s the checksum the next record names (0 for a
+// fresh WAL).
+@total fn ndbw_chain(s: u64) -> u64 {
+    ndbw_lsum = s;
+    return 0;
+}
+
+// The record header at off zeroed and synced: 0, or 1 when the write failed.
+var ndbw_z: [u8; 128];
+fn ndbw_kill(off: u64) -> u64 {
+    if ndbw_ring < NDB_RH || off > ndbw_ring - NDB_RH {
+        return 0;
+    }
+    if ndbf_write(0, off, bufaddr(ndbw_z), NDB_RH) != 0 {
+        return 1;
+    }
+    return ndbf_sync(0);
 }
 
 // --- the checkpoint ------------------------------------------------------------------
@@ -524,7 +589,7 @@ fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
 // generation moved during the scan: a reap moved cells, so one may have
 // been missed; nothing is named by it). Its caller marks the scan
 // (store/ndb.tl ndb_scan_set) so reaps wait while it runs.
-@span(root32, 32) fn ndbc_write(k: u64, gen: u64, block: u64, e: u64, root32: u64, wseq: u64, woff: u64) -> u64 {
+@span(root32, 32) fn ndbc_write(k: u64, gen: u64, block: u64, e: u64, root32: u64, wseq: u64, woff: u64, wsum: u64) -> u64 {
     if k < 1 || k > 2 || ndbc_cb == 0 {
         return 1;
     }
@@ -583,6 +648,7 @@ fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
     pf_w64(h, NDB_CH, 24, cnt);
     pf_w64(h, NDB_CH, 32, wseq);
     pf_w64(h, NDB_CH, 40, woff);
+    pf_w64(h, NDB_CH, 80, wsum);
     std_bytes_cp32(mpt_sl(h, NDB_CH, 48, 32), root32);
     // the header's sum covers its first 120 bytes after the entries'
     let hs = ndb_sum(s, h, 120);
@@ -607,6 +673,7 @@ var ndbc_h: [u8; 128];
 // position it names.
 var ndbc_wseq: u64;
 var ndbc_woff: u64;
+var ndbc_wsum: u64;                 // the checksum of the WAL record before ndbc_woff (its chain)
 @span(root32, 32) fn ndbc_load(k: u64, gen: u64, block: u64, root32: u64, e: u64) -> u64 {
     if k < 1 || k > 2 {
         return 1;
@@ -659,5 +726,6 @@ var ndbc_woff: u64;
     ndb_publish(e, block, root32);
     ndbc_wseq = pf_r64(h, NDB_CH, 32);
     ndbc_woff = pf_r64(h, NDB_CH, 40);
+    ndbc_wsum = pf_r64(h, NDB_CH, 80);
     return 0;
 }

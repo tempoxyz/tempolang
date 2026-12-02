@@ -907,7 +907,11 @@ var d3_n_shint_miss: u64;          // hints given that no longer held
     d3_n_fills_s = wadd(d3_n_fills_s, 1);
     let v = bufaddr(d3_sv);
     v3t_z32(v, 32, 0);
-    if z == 0 && d3_scold(a) == 1 {
+    if z == 0 && d3_scold(a) == 1 && d3n_is(addr20) == 1 {
+        // the Nonce precompile's own database (TL_D3_NDB): its finalized
+        // value (hk32 its hashed key)
+        ndb_get(hk32, v);
+    } else if z == 0 && d3_scold(a) == 1 {
         if d3h_answer(addr20, slot32, v) == 0 {
             if d3pf_side_slot(addr20, slot32, v) == 0 {
                 d3_n_store_s = wadd(d3_n_store_s, 1);

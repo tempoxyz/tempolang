@@ -903,6 +903,17 @@ ndb_runs() {
       ok "ndb: killed at $ms ms, reopened at a commit and passes"
     else bad "ndb: killed at $ms ms, reopen exit $rk root $g: $(head -c 200 "$W/k.out" | tr '\n' ' ')"; fi
   done
+  # the default cadence (TL_NDB_CK=8): merges every block, then a reopen
+  # whose load names a checkpoint generation of at least 8
+  cp --sparse=always "$W/hp.v2" "$W/n.v2"; rm -f "$W/n.v2.wal" "$W/n.v2.ndbw" "$W/n.v2.ndbc0" "$W/n.v2.ndbc1"
+  Y="TL_D3_NDB=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_V3_RT_MIB=1"
+  # shellcheck disable=SC2086
+  env $Y TL_D3_MERGE_K=1 "$W/s3" "$NS" 1 0 16 "$W/n.v2" 1 1 400 < "$W/g.lines" > "$W/n.out" 2>&1 || bad "ndb cadence run: exit $?"
+  # shellcheck disable=SC2086
+  env $Y TL_D3_MERGE_K=1 "$W/s3" "$STEPS" 99 0 16 "$W/n.v2" 1 < "$W/g.lines" > "$W/n2.out" 2>&1 || bad "ndb cadence reopen: exit $?"
+  cg=$(sed -n 's/^state_disk3: ndb loaded checkpoint \([0-9]*\) .*/\1/p' "$W/n2.out" | head -1)
+  if [ "${cg:-0}" -ge 8 ]; then ok "ndb: checkpoints at the default cadence (generation $cg at the reopen)"
+  else bad "ndb: no checkpoint at the default cadence (generation ${cg:-none} at the reopen)"; fi
   # the canary: a checkpoint one block off must be refused at the reopen
   cp --sparse=always "$W/hp.v2" "$W/n.v2"; rm -f "$W/n.v2.wal" "$W/n.v2.ndbw" "$W/n.v2.ndbc0" "$W/n.v2.ndbc1"
   # shellcheck disable=SC2086
