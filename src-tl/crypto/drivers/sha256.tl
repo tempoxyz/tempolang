@@ -22,6 +22,14 @@ fn nib(v: u64) -> u64 {
     return 'a' + v - 10;
 }
 
+// The k bytes at the last rest of the n at mem (k <= rest <= n).
+@span(mem, n) fn sd_piece(mem: u64, n: u64, rest: u64, k: u64) -> u64 {
+    if rest > n || k > rest {
+        return 0;
+    }
+    return sha256_update(mem + (n - rest), k);
+}
+
 @span(mem, n) @pre(n <= MAX_SRC && piece <= 65)
 fn streamed(mem: u64, n: u64, piece: u64) -> u64 {
     sha256_init();
@@ -34,7 +42,7 @@ fn streamed(mem: u64, n: u64, piece: u64) -> u64 {
         if rest < piece {
             k = rest;
         }
-        sha256_update(mem + p, k);
+        sd_piece(mem, n, rest, k);
         p = p + k;
     }
     sha256_final();

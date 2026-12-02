@@ -609,7 +609,7 @@ fn ct_sha256_block() -> u64 {
 // the tl0 rounds.
 // ct-entry
 // ct-public: p n
-@jit(S2_JC + S2_JK * n, "the sha256 pages (plain and SHA-NI) run n trips of their block loop (the count at st + 288, n >= 1 here: dec; jnz at its bottom), checked at setup (hash_jit.tl hj_check_s2)") @modifies_assumed("x86_jit.tl's sha256 pages (SHA-NI and plain) store only through their arguments and their own stack (tests/jit_stores)") @trusted("compresses the n 64-byte blocks of caller memory at p, on the SHA-NI code through s2_jit_st (mapped by sha256_use_shani) or the tl0 rounds") fn sha256_blocks(p: u64, n: u64) -> u64 {
+@jit(S2_JC + S2_JK * n, "the sha256 pages (plain and SHA-NI) run n trips of their block loop (the count at st + 288, n >= 1 here: dec; jnz at its bottom), checked at setup (hash_jit.tl hj_check_s2)") @modifies_assumed("x86_jit.tl's sha256 pages (SHA-NI and plain) store only through their arguments and their own stack (tests/jit_stores)") @trusted("compresses the n 64-byte blocks of caller memory at p, on the SHA-NI code through s2_jit_st (mapped by sha256_use_shani) or the tl0 rounds") @span(p, n * 64) fn sha256_blocks(p: u64, n: u64) -> u64 {
     if n == 0 {
         return 0;
     }
@@ -661,35 +661,58 @@ fn ct_sha256_block() -> u64 {
     return 0;
 }
 
+// The k bytes at src into the last room bytes of dst (a span of m bytes),
+// k <= room <= m.
+// ct-entry
+// ct-public: dst m room src k
+@span(dst, m, src, k) @pre(k <= 64) fn sha256_tail(dst: u64, m: u64, room: u64, src: u64, k: u64) -> u64 {
+    // always passes for sha256_update's arguments; the test gives the
+    // checker the bounds
+    if room > m || k > room {
+        return 0;
+    }
+    return sha256_copy(dst + (m - room), src, k);
+}
+
+// s2blk is empty: the r bytes at q, whole 64-byte blocks straight from
+// memory (r / 64 of them), the rest (r & 63 bytes) into s2blk.
+// ct-entry
+// ct-public: q r
+@span(q, r) fn sha256_rest(q: u64, r: u64) -> u64 {
+    let nb = r / 64;
+    sha256_blocks(q, nb);
+    let t = r & 63;
+    // always passes (t <= r); the test gives the checker the bound
+    if t > r {
+        return 0;
+    }
+    let o = r - t;
+    sha256_copy(bufaddr(s2blk), q + o, t);
+    s2_fill = t;
+    return 0;
+}
+
 // ct-entry
 // ct-public: addr len
-@trusted("streams len caller bytes at addr through s2blk; no @span on addr yet: the top-up copy needs s2_fill + i <= 64 and i <= len for i = min(64 - s2_fill, len), and the tail len - i < 64, relations the span proofs do not keep; stores s2_fill only below 64 (its @range)") fn sha256_update(addr: u64, len: u64) -> u64 {
+@span(addr, len) fn sha256_update(addr: u64, len: u64) -> u64 {
     // ct-declassify: the total length is public (mod 2^64, as the spec's length)
     s2_total = wadd(s2_total, len);
-    let blk = bufaddr(s2blk);
-    let i = 0;
-    if s2_fill != 0 {
-        // top up the partial block; if it stays partial, i = len below
-        i = 64 - s2_fill;
-        if len < i {
-            i = len;
-        }
-        sha256_copy(blk + s2_fill, addr, i);
-        let f = s2_fill + i;
-        if f < 64 {
-            s2_fill = f;
-            return 0;
-        }
-        sha256_blocks(blk, 1);
-        s2_fill = 0;
+    let f = s2_fill;
+    if f == 0 {
+        return sha256_rest(addr, len);
     }
-    // the buffer is empty: whole blocks straight from memory
-    let nb = (len - i) / 64;
-    sha256_blocks(addr + i, nb);
-    i = i + 64 * nb;
-    sha256_copy(blk, addr + i, len - i);
-    s2_fill = (len - i) & 63;             // len - i < 64 here
-    return 0;
+    // top up the partial block: room bytes complete it
+    let blk = bufaddr(s2blk);
+    let room = 64 - f;
+    if len < room {
+        sha256_tail(blk, 64, room, addr, len);
+        s2_fill = (f + len) & 63;          // f + len < 64 here
+        return 0;
+    }
+    sha256_tail(blk, 64, room, addr, room);
+    sha256_blocks(blk, 1);
+    let r = len - room;
+    return sha256_rest(addr + room, r);
 }
 
 // The two 32-bit halves of v, each byte-reversed.
@@ -734,7 +757,7 @@ fn ct_sha256_block() -> u64 {
 
 // ct-entry
 // ct-public: addr len
-@total fn sha256_mem(addr: u64, len: u64) -> u64 {
+@total @span(addr, len) fn sha256_mem(addr: u64, len: u64) -> u64 {
     sha256_init();
     sha256_update(addr, len);
     return sha256_final();
