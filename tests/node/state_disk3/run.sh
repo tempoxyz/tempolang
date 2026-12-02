@@ -1186,6 +1186,52 @@ for s in 1 3 5; do
   if [ "$rf/$rh" = 0/0 ] && [ $want ]; then cmp_runs "nonce seed $s (feeder $fd, budget $mib MiB: ring $ar, seen $as answers, $fr, $fs fed, new-hash $an answers)" "$W/f.out" "$W/h.out"
   else bad "nonce seed $s: exit full=$rf disk3=$rh: $nl"; fi
 done
+# The tables' rebuild (node/state_disk3_hot.tl d3h_after_evict) pops v2's
+# unfinalized (kept) layers only while v2 holds any (d3h_kpop: v2_unfin);
+# under the stager it holds none, and the test builds halt (75) if it held
+# one at a rebuild, or if one is left once popped (tests/d3_canary.tl
+# d3t_h_kpop, d3t_h_kfin). Under the stager (TL_D3_STX=1, r3 roots): seeds 1
+# and 3 (the feeder off and on) with a 1 MiB budget, so committed ring and
+# seen entries leave the table at every idle while the random phase moves
+# the position among pending blocks and drops sealed ones; seed 1 again
+# with r3 restarted every few blocks (TL_D3_R3_XU=64, TL_D3X_SLOW=2: at
+# least one restart); seed 3 with a lap counted at the 5th pointer move
+# (TL_D3T_HLAP=5) and seed 1 over a ring of 64 with one at the 100th (the
+# last phase, where pending blocks sit kept), so the tables are dropped and
+# rebuilt under the stager: each alike with full mode, every answer the
+# store's (TL_D3H_CHECK=1). Without the stager (v2's kept layers) the ring
+# of 64's lap at the 100th move is rebuilt with a kept layer popped, alike;
+# canary TL_D3T_KPOPCAN=1, that pop skipped: caught (75).
+WA="1 1 400 0 0 0 64"
+"$W/sf" 600 1 0 16 "$W/d2.bin" $WA < "$W/g.lines" > "$W/fw.out" || bad "nonce ring of 64: full run exit $?"
+kp_one() { # tag seed "driver arguments" full.out env...
+  local t=$1 s=$2 a=$3 fo=$4; shift 4
+  cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+  local ns=$NS; [ "$a" = "$WA" ] && ns=600
+  rh=0
+  # shellcheck disable=SC2086
+  env TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$@" "$W/s3" "$ns" "$s" 0 16 "$W/i.v2" $a < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+  ne=$(grep -c '^state_disk3: evicted ' "$W/h.out" || :)
+  if [ "$rh" = 0 ] && [ "$ne" -ge 1 ]; then cmp_runs "nonce $t seed $s ($ne evictions)" "$fo" "$W/h.out"
+  else bad "nonce $t seed $s: exit $rh, $ne evictions: $(grep -m1 'differs\|unfinalized' "$W/h.out" || :)"; fi
+}
+for s in 1 3; do
+  "$W/sf" "$NS" "$s" 0 16 "$W/d2.bin" 1 1 400 < "$W/g.lines" > "$W/f$s.out" || bad "nonce seed $s: full run exit $?"
+  fd=0; [ "$s" = 3 ] && fd=1
+  kp_one "stager" "$s" "1 1 400" "$W/f$s.out" TL_D3_STX=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3H_FEED=$fd
+done
+kp_one "stager, r3 restarts" 1 "1 1 400" "$W/f1.out" TL_D3_STX=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_R3_XU=64 TL_D3X_SLOW=2
+xr=$(stx "$W/h.out" xrest || :)
+[ "${xr:-0}" -ge 1 ] && ok "nonce stager seed 1: $xr r3 restarts" || bad "nonce stager seed 1: no r3 restart (${xr:-none})"
+kp_one "stager, a lap at the 5th move" 3 "1 1 400" "$W/f3.out" TL_D3_STX=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3T_HLAP=5
+kp_one "stager, ring of 64, a lap at the 100th move" 1 "$WA" "$W/fw.out" TL_D3_STX=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3H_CAP0=64 TL_D3T_HLAP=100
+kp_one "ring of 64, a lap at the 100th move, kept layers popped" 1 "$WA" "$W/fw.out" TL_D3H_CAP0=64 TL_D3T_HLAP=100
+cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rh=0
+# shellcheck disable=SC2086
+TL_D3T_KPOPCAN=1 TL_D3H_CAP0=64 TL_D3T_HLAP=100 TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" 600 1 0 16 "$W/i.v2" $WA < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+if [ "$rh" = 75 ] && grep -q '^state_disk3: a nonce rebuild over unfinalized v2 layers' "$W/h.out"; then ok "nonce rebuild canary (a needed pop of v2's kept layers skipped) caught: $(grep -m1 'unfinalized' "$W/h.out")"
+else bad "nonce rebuild canary (a needed pop skipped) not caught: exit $rh"; fi
 # the feeder's canary (TL_D3H_FEED=9: every 7th ring index's hashed key off
 # by a bit): the check mode stops at it (75)
 cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"

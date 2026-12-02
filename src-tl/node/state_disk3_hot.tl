@@ -1314,14 +1314,42 @@ fn d3h_track() -> u64 {
         return 0;
     }
     d3h_adv = wadd(d3h_adv, d3h_fwd(a, b));
+    d3h_ntrack = wadd(d3h_ntrack, 1);
+    if d3t_hlap(d3h_ntrack) == 1 {
+        // tests (TL_D3T_HLAP): a lap of the T11 ring counted here, so the
+        // next sync drops the tables and the eviction after it rebuilds them
+        d3h_adv = wadd(d3h_adv, D3H_CAP);
+    }
     return 0;
 }
 
+var d3h_ntrack: u64;               // commits that moved the pointer (d3h_track)
+
+// Before a rebuild over the finalized store (d3h_after_evict): v2's
+// unfinalized (kept) layers popped, which d3h_build's scan (v2q_scan) and
+// the pointer's read (d3h_ptr_store) would read, only when v2 holds any
+// (v2_unfin). Under the stager it holds none: d3s_keep1's leader branch
+// builds the stager's entry and returns before v2_keep_given, so the kept
+// chain lives in the stager's ring as unpublished entries
+// (node/state_disk3_stx.tl), and d3_kpop_to's leader branch only cuts those
+// entries (d3x_cut): nothing the rebuild reads, and every block after it
+// finalized from staging instead of its kept entry. The test builds check
+// both sides (tests/d3_canary.tl): none under the stager before the pop
+// (d3t_h_kpop, exit 75), none left after it (d3t_h_kfin, exit 75), and hold
+// the canary that skips a pop that is needed (TL_D3T_KPOPCAN=1).
+fn d3h_kpop() -> u64 {
+    let u = v2_unfin();
+    if d3t_h_kpop(u) == 0 && u > 0 {
+        d3_kpop_to(0);
+    }
+    return d3t_h_kfin(v2_unfin());
+}
+
 // After an eviction: a ring that may have come round is read again, here,
-// over the finalized store (the kept layers popped first).
+// over the finalized store (v2's kept layers popped first, d3h_kpop).
 fn d3h_after_evict(s: SyOpen) -> u64 {
     if d3h_st == 0 && d3h_mem != 0 && d3h_pid == d3_getpid() {
-        d3_kpop_to(0);
+        d3h_kpop();
         let p = d3h_ptr_store();
         if p >= D3H_CAP {
             return d3h_off(1);
