@@ -58,7 +58,8 @@ fn read_line() -> u64 {
             p = p + 1;
             let k = nbt;
             if k >= 16 {
-                exit(5);
+                bt_err = 5;
+                return 0;
             }
             let nb = 0;
             while p < lm && nb < D_TOK && hexval(src[p]) < 16 fuel D_TOK {
@@ -80,7 +81,8 @@ fn read_line() -> u64 {
         } else {
             let t = ntok;
             if t >= 1024 {
-                exit(5);
+                bt_err = 5;
+                return 0;
             }
             let sl = D_RAW + t;
             fp_zero_raw(sl);
@@ -152,6 +154,8 @@ fn run_op(op: u64) -> u64 {
     return run_op2(op);
 }
 
+var bt_err: u64;
+
 fn bls_test_drv_main() -> u64 {
     bls_init();
     curve_init();
@@ -162,6 +166,9 @@ fn bls_test_drv_main() -> u64 {
     let line = 0;
     while line < 1048576 fuel 1048576 {
         let op = read_line();
+        if bt_err != 0 {
+            return bt_err;
+        }
         if op == 0 {
             break;
         }
