@@ -313,7 +313,6 @@ src-tl/net/dpeers.tl	dw_in_at	region_global	regions
 src-tl/net/dpeers.tl	dw_out_at	region_global	regions
 src-tl/net/ecies.tl	ei_ctr	call_unchecked	regions
 src-tl/net/ecies.tl	ei_mul	call_unchecked	regions
-src-tl/net/ecies.tl	ei_mac	call_unchecked	regions
 src-tl/net/p2p_fetch.tl	pf_arg_fk	argv	sys
 src-tl/net/p2p_fetch.tl	pf_arg_pa	argv	sys
 src-tl/net/peers.tl	np_g_c	region_global	regions

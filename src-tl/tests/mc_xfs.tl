@@ -414,6 +414,19 @@ var mxf_lack: u64;
     return mxf_filer();
 }
 
+
+// xe's general admission (xe/xe_gadm_glue.tl, TL_XE_GADM=1): the filer's
+// hook after each head it files. The model runs without it (spv_gp Off),
+// so the post never runs.
+machine SpvGp {
+    Off, Lead = 1, Admit = 2;
+    Off -> Lead;
+    Off -> Admit;
+}
+var spv_gp: SpvGp;
+@total fn spv_ghead_post() -> u64 {
+    return 0;
+}
 fn main() -> u64 {
     mxf_b = mv_argnum(1, 8);
     rs_cap = mv_argnum(2, 512);
