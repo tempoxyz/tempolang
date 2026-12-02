@@ -56,10 +56,24 @@ var rc_inited: RcInit;
 var rc_w: u64;                  // scratch words rc_w + 32k, k < 16
 var rc_from: [u8; 32];          // 20 used
 var rc_to: u64;
-var rc_has_to: u64;
+// Yes: the request (or a call of its AA batch, rc_c_hto) named a to.
+machine RcHasTo {
+    No, Yes;
+    No -> Yes;
+    Yes -> Yes;
+    * -> No;
+}
+var rc_has_to: RcHasTo;
 var rc_data: u64;               // mmap RC_DCAP
 var rc_dlen: u64;
-var rc_has_gas: u64;
+// Yes: the request named a gas limit.
+machine RcHasGas {
+    No, Yes;
+    No -> Yes;
+    Yes -> Yes;
+    * -> No;
+}
+var rc_has_gas: RcHasGas;
 var rc_gas: Gas;
 var rc_has_gp: u64;
 var rc_gp: u64;                 // 32-byte BE words
@@ -145,7 +159,7 @@ var rc_vb: u64;
 var rc_va: u64;
 var rc_nc: u64;                 // calls (the to call not counted)
 var rc_c_to: u64;               // 32 per call (20 used)
-var rc_c_hto: [u64; RC_CMAX];
+var rc_c_hto: [RcHasTo; RC_CMAX];
 var rc_c_val: u64;              // 32 per call
 var rc_c_d: [u64; RC_CMAX];     // data offset in rc_data
 var rc_c_n: [u64; RC_CMAX];
@@ -434,9 +448,9 @@ var rc_m_dboth: [u8; 64] = "both \"data\" and \"input\" are set and not equal";
     rc_init();
     hd_zero(bufaddr(rc_from), 32);
     hd_zero(rc_p_to(), 32);
-    rc_has_to = 0;
+    rc_has_to = RcHasTo.No;
     rc_dlen = 0;
-    rc_has_gas = 0;
+    rc_has_gas = RcHasGas.No;
     rc_gas = 0;
     rc_al_n = 0;
     rc_ak_n = 0;
@@ -457,14 +471,14 @@ var rc_m_dboth: [u8; 64] = "both \"data\" and \"input\" are set and not equal";
         if rc_vhex(o, n, rc_p_to(), 20) != 20 {
             return rpc_fail(1, 32602, rc_m_badp, 32);
         }
-        rc_has_to = 1;
+        rc_has_to = RcHasTo.Yes;
     }
     if rc_get(o, n, rc_k_gas) == 1 {
         rc_gas = rc_vqty(o, n);
         if rq_bad == 1 {
             return rpc_fail(1, 32602, rc_m_badp, 32);
         }
-        rc_has_gas = 1;
+        rc_has_gas = RcHasGas.Yes;
     }
     rc_has_gp = rc_word_opt(o, n, rc_k_gp, rc_p_gp());
     rc_has_mf = rc_word_opt(o, n, rc_k_mf, rc_p_mf());
@@ -621,13 +635,13 @@ var rc_m_nocall: [u8; 56] = "Missing 'calls' or 'to' field for Tempo transaction
         while i < nc fuel RC_CMAX {
             let cn = rc_cen[i];
             let co = rc_sub(o, n, rc_ceo[i], cn);
-            rc_c_hto[i] = 0;
+            rc_c_hto[i] = RcHasTo.No;
             hd_zero(rc_c_to_at(i), 32);
             if rc_get(co, cn, rc_k_to) == 1 {
                 if rc_vhex(co, cn, rc_c_to_at(i), 20) != 20 {
                     return rpc_fail(1, 32602, rc_m_badp, 32);
                 }
-                rc_c_hto[i] = 1;
+                rc_c_hto[i] = RcHasTo.Yes;
             }
             let hvv = rc_word_opt(co, cn, rc_k_value, rc_c_val_at(i));
             if hvv == 2 {
@@ -671,7 +685,7 @@ var rc_m_nocall: [u8; 56] = "Missing 'calls' or 'to' field for Tempo transaction
             rc_aa = RcAa.Aa;
         }
     }
-    if rc_aa == RcAa.Aa && rc_nc == 0 && rc_has_to == 0 {
+    if rc_aa == RcAa.Aa && rc_nc == 0 && rc_has_to == RcHasTo.No {
         return rpc_fail(1, 32602, rc_m_nocall, 56);
     }
     return 0;
@@ -816,7 +830,7 @@ fn rc_build_tx(nonce: Nonce, gl: u64) -> u64 {
         rc_enc_w(rc_p_gp());
     }
     enc_u64(gl);
-    if rc_has_to == 1 {
+    if rc_has_to == RcHasTo.Yes {
         enc_str(rc_p_to(), 20);
     } else {
         enc_byte(0x80);
@@ -910,7 +924,7 @@ fn rc_build_aa(nonce: Nonce, gl: u64) -> u64 {
     let i = 0;
     while i < rc_nc && i < RC_CMAX fuel RC_CMAX {
         let c = enc_list_begin();
-        if rc_c_hto[i] == 1 {
+        if rc_c_hto[i] == RcHasTo.Yes {
             enc_str(rc_c_to_at(i), 20);
         } else {
             enc_byte(0x80);
@@ -921,7 +935,7 @@ fn rc_build_aa(nonce: Nonce, gl: u64) -> u64 {
         enc_list_end(c);
         i = i + 1;
     }
-    if rc_has_to == 1 {
+    if rc_has_to == RcHasTo.Yes {
         let c = enc_list_begin();
         enc_str(rc_p_to(), 20);
         rc_enc_w(rc_p_value());
@@ -1168,9 +1182,9 @@ fn rc_close() -> u64 {
 // without one.
 @total fn rc_is_create() -> u64 {
     if rc_aa == RcAa.Plain {
-        return rc_has_to == 0;
+        return rc_has_to == RcHasTo.No;
     }
-    return rc_has_to == 0 && rc_nc == 1 && rc_c_hto[0] == 0;
+    return rc_has_to == RcHasTo.No && rc_nc == 1 && rc_c_hto[0] == RcHasTo.No;
 }
 
 @total fn rc_take_out(p: u64, n: u64) -> u64 {
@@ -2051,7 +2065,7 @@ var rc_gl: u64;
     // EIP-7825 cap), and with a gas price the caller's allowance, under the
     // block gas limit
     let gl = RC_GASCAP;
-    if rc_has_gas == 1 {
+    if rc_has_gas == RcHasGas.Yes {
         gl = rc_min(rc_gas, RC_GASCAP);
     } else if rc_zero_bf == 0 {
         let ra = rc_allowance(gl);
@@ -2161,12 +2175,12 @@ var rc_runs: u64;               // executions of the last estimate (stats)
         maxgl = RC_GASCAP;      // never: rc_min
     }
     let hi = maxgl;
-    if rc_has_gas == 1 {
+    if rc_has_gas == RcHasGas.Yes {
         hi = rc_min(rc_gas, maxgl);
     }
     // a plain transfer: no data, to an account without code
     let basic = 0;
-    if rc_dlen == 0 && rc_has_to == 1 {
+    if rc_dlen == 0 && rc_has_to == RcHasTo.Yes {
         // through the overrides, as reth reads it from the overridden db
         if ro_n != 0 && rc_open() == 0 {
             tp_if_account(rc_p_to(), rc_p_bal(), rc_p_ch());
@@ -2209,7 +2223,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
             return 0;
         }
     }
-    let retry = rc_has_gas == 1 || rc_has_gp == 1;
+    let retry = rc_has_gas == RcHasGas.Yes || rc_has_gp == 1;
     let k = rc_exec(hi);
     rc_runs = wadd(rc_runs, 1);
     if rc_gas_low(k) {
@@ -2573,5 +2587,4 @@ fn rc_enc_data() -> u64 {
     return mem_sl(bufaddr(rc_errtab), 4096, off, m);
 }
 
-unitless rc_has_gas "a 0/1 flag: the request named a gas limit";
 unitless rc_data_at.off "a byte offset, kept u64: this small accessor is inlined, and tl0c binds a literal or lone-local argument only to a parameter spelled u64 (a unit here changes the ELF)";

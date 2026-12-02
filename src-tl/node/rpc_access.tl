@@ -375,7 +375,7 @@ fn ra_err_msg(k: RcOutcome, gl: u64) -> u64 {
 
 // The call's top-level destination: the to, else the created address.
 @total @span(return, 32) fn ra_dest() -> u64 {
-    if rc_has_to == 1 {
+    if rc_has_to == RcHasTo.Yes {
         return rc_p_to();
     }
     return rc_p_ka();

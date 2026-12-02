@@ -1794,7 +1794,7 @@ each `parks T;` line inside a `session NAME { ... }` item, and state.sh
 leaves out every T those rows name. tests/units/meter_state.tl pins
 meter0's rows.
 
-State ratchet: implicit_state <= 553 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines; one fewer when disk3's stager role d3x_on became the machine D3xRole, and one fewer each when xe's gossip switch xsa_gos and intake role xin_role became XsaGos and XinRole; 72 fewer when the build, pipeline, glue and state flags of node/propose.tl, pr_bp.tl, val_glue.tl, pipe*.tl, state_full.tl, state_store.tl and their neighbours became machines).
+State ratchet: implicit_state <= 547 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines; one fewer when disk3's stager role d3x_on became the machine D3xRole, and one fewer each when xe's gossip switch xsa_gos and intake role xin_role became XsaGos and XinRole; 72 fewer when the build, pipeline, glue and state flags of node/propose.tl, pr_bp.tl, val_glue.tl, pipe*.tl, state_full.tl, state_store.tl and their neighbours became machines; six fewer when the places read as values, which tl0c now types (docs/TYPESTATE.md, "Places as values"), became machines: rpc_gas.tl's rg_short (stored into rg_lshort), rpc_call.tl's rc_has_to, rc_c_hto and rc_has_gas (compared in a return and a let), mempool.tl's mp_hx_kon and pc_modexp.tl's pcm_big (copied into a let).
 
 #### Memory bounds
 
