@@ -98,7 +98,7 @@ fn spv_gstart() -> u64 {
 // answers nothing else.
 @state(spv_gp, SpvGp.Off)
 fn spv_gchild(armed: PdArmed) -> u64 {
-    spv_role = 2;
+    spv_role = SpvRole.Mempool;
     spv_gp = SpvGp.Admit;
     ly_child();
     nd_prefault(spv_m2, SPV_M2, 0);
@@ -107,7 +107,7 @@ fn spv_gchild(armed: PdArmed) -> u64 {
     imp_px_vpx = 0;
     imp_px_pool = 0;
     if_txquiet = 1;
-    vg_inrun = 1;
+    vg_inrun = VgInRun.On;
     let busy = 0;
     let rep = 0;
     let idle = 0;
@@ -154,7 +154,7 @@ fn spv_gchild(armed: PdArmed) -> u64 {
 var spv_gh: [u8; 40];
 var spv_gnb: u64;             // rpc_n_blocks at the last post
 fn spv_ghead_post() -> u64 {
-    if rs_have == 0 || rpc_n_blocks == spv_gnb {
+    if rs_have == RsHave.Empty || rpc_n_blocks == spv_gnb {
         return 0;
     }
     let s = rs_slot(rs_head);
@@ -200,7 +200,7 @@ fn spv_ghead_post() -> u64 {
     rs_off[s] = off;
     rs_len[s] = len;
     rs_head = num;
-    rs_have = 1;
+    rs_have = RsHave.Stored;
     rpc_head_ts = load64(q + 32);
     rpc_n_blocks = wadd(rpc_n_blocks, 1);
     vr_n_blk = wadd(vr_n_blk, 1);
