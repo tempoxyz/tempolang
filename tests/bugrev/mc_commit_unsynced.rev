@@ -5,6 +5,6 @@
 class=out-of-order-state
 fix="planted: node/val_glue.tl vg_commit"
 file=node/val_fin.tl
-edit='s/    let dr = bs_durable\(\);\n    if sk_bad\(dr\) \{\n        vd_die\(66\);\n    \}\n    vg_fin_state\(digest, epoch, view, cert, certlen\);/    vt_node_finalized(digest, epoch, view, cert, certlen);/'
+edit='s/    let dr = bs_durable\(\);\n    if sk_bad\(dr\) \{\n        vd_die\(66\);\n    \}\n(    vg_fus_bs = [^\n]*\n    vt_fus_rpc = 0;\n    t = imp_now_us\(\);\n)    vg_fin_state\(digest, epoch, view, cert, certlen\);/$1    vt_node_finalized(digest, epoch, view, cert, certlen);/'
 test='sh tests/node_mc/run.sh "$TL0C" 8'
 want='nodemc: P4 violated: case [0-9]+ \(held [12x v]+, finalized [12x ]+\): the F line printed before height [0-9]+ was durable \(bs_durable\)'

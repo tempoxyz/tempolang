@@ -67,16 +67,22 @@ const ZF_FUEL = 16777216;
 // The most entries the three lists hold together: each is a 32-byte word of
 // the input (they may share words), and an input of 8 MiB, past the 30M
 // transaction gas cap, holds 262,144 words, so 3 x 262,144 < ZC_MAXM.
-const ZC_MAXM = 1048576;
-const ZC_FLG = 33554432;                // 32 ZC_MAXM: the flags after the records
-const ZC_SCRN = 34603008;               // 33 ZC_MAXM: records and flags
+const ZC_MAXM = 1048576 - TL_WASM_TF * (1048576 - 32768);
+const ZC_FLG = 33554432 - TL_WASM_TF * (33554432 - 1048576);                // 32 ZC_MAXM: the flags after the records
+const ZC_SCRN = 34603008 - TL_WASM_TF * (34603008 - 1081344);               // 33 ZC_MAXM: records and flags
 // rpcUrl: at most the input's length (under 8 MiB, as above); its
 // from_utf8_lossy copy takes up to 3 bytes for each.
-const ZC_RPCAP = 8388608;
-const ZC_LZN = 25165888;                // 3 ZC_RPCAP + 64
+const ZC_RPCAP = 8388608 - TL_WASM_TF * (8388608 - 262144);
+const ZC_LZN = 25165888 - TL_WASM_TF * (25165888 - 786496);                // 3 ZC_RPCAP + 64
 const ZC_EVN = 8192;                    // event data / hashing buffer
 
-var zc_inited: u64;
+// zc_init's one-time setup: Cold until zc_init ran, Ready after.
+machine ZcInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var zc_inited: ZcInit;
 var zc_w_buf: [u8; 768];                // scratch words zc_wd(k), k < 24
 var zc_portalb: [u8; 32];               // the portal's address (20)
 var zc_verb: [u8; 32];                  // 0x5a56.. (20)
@@ -95,7 +101,13 @@ var zc_gw: u64;
 var zc_sq: u64;
 var zc_rp: u64;                         // rpcUrl: input offset (zc_rlz 0) or zc_lzb's copy (1)
 var zc_rn: u64;
-var zc_rlz: u64;
+// Where rpcUrl lives: in the Input, or Copied to zc_lzb.
+machine ZcRpc {
+    Input, Copied;
+    * -> Input;
+    * -> Copied;
+}
+var zc_rlz: ZcRpc;
 var zc_lp: u64;                         // zc_list result
 var zc_ln: u64;
 
@@ -109,10 +121,10 @@ const ZC_T_TOKEN = 4;
 const ZC_T_CREATED = 5;
 
 @once fn zc_init() -> u64 {
-    if zc_inited == 1 {
+    if zc_inited == ZcInit.Ready {
         return 0;
     }
-    zc_inited = 1;
+    zc_inited = ZcInit.Ready;
     let v = bufaddr(zc_verb);
     store8(v, 0x5a);
     store8(v + 1, 0x56);
@@ -336,7 +348,7 @@ var zc_r: PcStatus;
 // s32 of a20 (store_bytes_like).
 @span(a20, 20, s32, 32, inp, n) fn zc_store_rpc(a20: u64, s32: u64, inp: u64, n: u64) -> PcStatus {
     let l = zc_rn;
-    if zc_rlz != 0 {
+    if zc_rlz != ZcRpc.Input {
         let q = mem_sl(zc_lzb(), ZC_LZN, 0, l);
         return np_store_str(a20, s32, q, l, 1);
     }
@@ -733,12 +745,12 @@ var zc_r: PcStatus;
     let rp = mem_sl(inp, n, rpo, rn);
     zc_rp = rpo;
     zc_rn = rn;
-    zc_rlz = 0;
+    zc_rlz = ZcRpc.Input;
     // sol_data::String before T11: detokenize keeps String::from_utf8_lossy
     // of the bytes (from T11 np_abi_ok has already refused invalid UTF-8).
     if ip_utf8(rp, rn) == 0 {
         zc_rn = ip_lossy(rp, rn, zc_lzb(), ZC_LZN);
-        zc_rlz = 1;
+        zc_rlz = ZcRpc.Copied;
     }
     let r = np_mut();
     if r != PcStatus.Ok {

@@ -72,7 +72,12 @@ const XFN_RB = 2097152;              // XFN_RN * 4
 const XPP_EST_N = 32;
 const XPP_XNS_MAX = 200000;
 
-var xpp_ready_once: u64;
+machine XppReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var xpp_ready_once: XppReady;
 var xpp_buf: u64;                    // XPP_CAP bytes: the block
 var xpp_p: u64;
 var xpp_stk: [u64; 16];
@@ -161,7 +166,7 @@ var xpp_l_cut: u64;
 var xpp_l_freed: u64;
 var xpp_l_back: u64;
 var xpp_l_full: u64;                 // 1: the selection stopped at a cap (count, gas or bytes), not an empty source
-var xpp_l_stop: u64;                 // why it stopped: 0 an empty source, 1 the count cap, 2 gas, 3 bytes
+var xpp_l_stop: u64;                 // why it stopped: 0 an empty source, 1 the count cap, 2 gas, 3 bytes, 4 the cold tier's cap (TL_D3X_SEALNB)
 var xpp_l_sn: u64;                   // its transactions, raw bytes (each + 4), byte budget and count cap
 var xpp_l_sb: u64;
 var xpp_l_budget: u64;
@@ -241,10 +246,10 @@ var xpp_n_fnote: u64;
 
 
 @once fn xpp_init() -> u64 {
-    if xpp_ready_once == 1 {
+    if xpp_ready_once == XppReady.Ready {
         return 0;
     }
-    xpp_ready_once = 1;
+    xpp_ready_once = XppReady.Ready;
     xpp_buf = nd_mmap(XPP_CAP);
     let z = bufaddr(xpp_zero);
     store8(z, 0x80);
@@ -683,6 +688,14 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     if vt_build_maxtx > 0 && vt_build_maxtx < cap {
         cap = vt_build_maxtx;
     }
+    // the cold tier's (xe_nst_d3.tl xn_selcap: over disk3 with
+    // TL_D3X_SEALNB=1, from its stager ring's fill; none otherwise)
+    let cc = xn_selcap(xpp_l_n);
+    let ring = 0;
+    if cc < cap {
+        cap = cc;
+        ring = 1;
+    }
     if vt_build_empty == VtBuild.Empty {
         cap = 0;                     // (drivers: NB_EMPTY's empty block)
     }
@@ -703,6 +716,9 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     }
     xpp_l_full = 1;
     xpp_l_stop = 1;
+    if ring == 1 && vt_build_empty != VtBuild.Empty {
+        xpp_l_stop = 4;              // the cold tier's cap (xn_selcap) binds
+    }
     while n < cap && n < PR_MAXTX && c < XSV_N fuel XSV_N {
         c = c + 1;
         if wadd(sum, 21000) > glim {
@@ -1043,7 +1059,7 @@ fn xpp_txroot() -> u64 {
             mem_copy(bufaddr(xpp_txr), bufaddr(xpp_thr), 32);
             return 0;
         }
-        if xsl_ready == 0 {
+        if xsl_ready == XslReady.Unset {
             xsl_init();
         }
         let k = 0;
@@ -1107,7 +1123,7 @@ fn xpp_th_start() -> u64 {
         flush();
         return 0;
     }
-    if xsl_ready == 0 {
+    if xsl_ready == XslReady.Unset {
         xsl_init();
     }
     flush();
@@ -1215,7 +1231,7 @@ fn xpp_th_take(q: u64, n: u64) -> u64 {
     if sti_depth == 0 {
         return 0;
     }
-    if xsl_ready == 0 {
+    if xsl_ready == XslReady.Unset {
         xsl_init();
     }
     let m = sti_marks[sti_depth - 1];

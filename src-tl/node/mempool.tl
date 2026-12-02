@@ -143,6 +143,58 @@ machine MpCmp {
     Off -> On;
 }
 var mp_cmp_on: MpCmp;
+// The ring's occupancy hold (on by default; TL_MP_OCC_HOLD=0 turns it off): at
+// MP_OCC_LIM live entries the feed's next lines wait in the file
+// (mp_poll), and the RPC holds (node/val_rpc.tl vr_hold_tick, from the
+// consensus process's mp_live on spv's shared words, VRH_C_OCC), so a
+// burst stops at the ring's real limit instead of filling it: a full ring
+// refuses newcomers (mp_add), and each refused transaction strands its
+// sender's later nonces until MP_TTL_MS (pipe_devnet at PER=300
+// CHUNK=24000, a 96k tx/s feed: 16-34k refused, 35-90k aged out). MP_N
+// less two RPC holds' worth (node/val_rpc.tl VR_HOLD): the blocks in
+// flight and the build's selection stay in the ring until finalized.
+// MP_N less one RPC hold's worth (node/val_rpc.tl VR_HOLD): at 65,536 the
+// hold engaged under steady load and cost 5-9% tx/s on a bench box (blocks
+// of 13.7k transactions against 17.2k); at 98,304 a steady 150k load never
+// reaches it, and a burst still never fills the ring. TL_MP_OCC_LIM sets
+// another limit (at most MP_N).
+const MP_OCC_LIM = 98304;
+machine MpOcc {
+    Unread, Off, On;
+    Unread -> Off;
+    Off -> On;
+}
+var mp_occ_on: MpOcc;
+var mp_occ_k: [u8; 16] = "TL_MP_OCC_HOLD=";
+var mp_occ_k2: [u8; 16] = "TL_MP_OCC_LIM=";
+var mp_occ_lim: u64;              // TL_MP_OCC_LIM (MP_OCC_LIM when unset; at most MP_N), read with the switch
+var mp_n_occ: u64;                // mp_poll calls that left lines in the feed (the ring at MP_OCC_LIM)
+
+// 1 unless TL_MP_OCC_HOLD=0 (read once).
+fn mp_occ() -> u64 {
+    if mp_occ_on == MpOcc.Unread {
+        mp_occ_on = MpOcc.Off;
+        if mp_env_flag_d(bufaddr(mp_occ_k), 15, 1) != 0 {
+            mp_occ_on = MpOcc.On;
+        }
+        mp_occ_lim = mp_env_num(bufaddr(mp_occ_k2), 14, MP_OCC_LIM);
+        if mp_occ_lim == 0 || mp_occ_lim > MP_N {
+            mp_occ_lim = MP_OCC_LIM;
+        }
+    }
+    if mp_occ_on == MpOcc.On {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when the occupancy hold holds: on, and mp_live at MP_OCC_LIM.
+fn mp_occ_full() -> u64 {
+    if mp_occ() == 1 && mp_live >= mp_occ_lim {
+        return 1;
+    }
+    return 0;
+}
 
 // The table index a key starts its probe at: keyed, so it is not a fixed
 // function of the key's bytes.
@@ -1108,6 +1160,10 @@ const MP_PQ = 65536;
             i = i + 1;
         }
         if i < ll {
+            if mp_skip == MpSkip.Keep && mp_occ_full() == 1 {
+                mp_n_occ = wadd(mp_n_occ, 1);
+                break;                      // the ring at MP_OCC_LIM: this line and the rest wait
+            }
             if mp_skip == MpSkip.Keep {
                 added = wadd(added, mp_line(st, i));
             }
@@ -1175,7 +1231,14 @@ machine MpHx {
 var mp_hx_ok: [MpHx; 8];           // 1: slot i holds block mp_hx_d[i]'s
 var mp_hx_d: [u8; 256];           // MP_HXR * 32
 var mp_hx_key: [u8; 32];          // the block the next mp_txh is for, when mp_hx_kon
-var mp_hx_kon: u64;
+// On: mp_hx_key names the block the next mp_txh is for (mp_hx_for).
+machine MpHxKon {
+    Off, On;
+    Off -> On;
+    On -> On;
+    * -> Off;
+}
+var mp_hx_kon: MpHxKon;
 var mp_hx_src: [u8; 2048];       // MP_HXB words each: keccak256_many's arrays
 var mp_hx_len: [u8; 2048];
 var mp_hx_dst: [u8; 2048];
@@ -1196,7 +1259,7 @@ var mp_n_hxskip: u64;             // kept hashes finalization left alone (not po
 // The next mp_txh is for the block with hash d32 (its hashes are kept for it).
 @span(d32, 32) fn mp_hx_for(d32: u64) -> u64 {
     mem_copy(bufaddr(mp_hx_key), d32, 32);
-    mp_hx_kon = 1;
+    mp_hx_kon = MpHxKon.On;
     return 0;
 }
 
@@ -1319,7 +1382,7 @@ fn mp_hx_pclear(n: u64) -> u64 {
 // its arrival hashed them into).
 @span(d32, 32) @pre(n <= MP_HXN) fn mp_hx_set(d32: u64, n: u64) -> u64 {
     mp_hx_close(d32, n);
-    mp_hx_kon = 0;
+    mp_hx_kon = MpHxKon.Off;
     return 0;
 }
 
@@ -1351,8 +1414,8 @@ fn mp_hx_pclear(n: u64) -> u64 {
         return 0;
     }
     let key = mp_hx_kon;
-    mp_hx_kon = 0;
-    if key == 1 {
+    mp_hx_kon = MpHxKon.Off;
+    if key == MpHxKon.On {
         let f = mp_hx_find(bufaddr(mp_hx_key));
         if f < MP_HXR && mp_hx_n[f] == n {
             mp_hx_c = f;
@@ -1412,7 +1475,7 @@ fn mp_hx_pclear(n: u64) -> u64 {
         bi = bi + 1;
     }
     mp_hx_n[mp_hx_c & 7] = n;
-    if key == 1 {
+    if key == MpHxKon.On {
         mp_hx_close(bufaddr(mp_hx_key), n);
     }
     return n;
@@ -1433,13 +1496,13 @@ fn mp_hx_pclear(n: u64) -> u64 {
 // its hashes to that block as mp_hx_for asked).
 @effect(final) fn mp_seen_kept() -> u64 {
     if mp_on == MpWatch.Off {
-        mp_hx_kon = 0;
+        mp_hx_kon = MpHxKon.Off;
         return 1;
     }
-    if mp_hx_kon == 0 || mp_hx_use(bufaddr(mp_hx_key)) == 0 {
+    if mp_hx_kon == MpHxKon.Off || mp_hx_use(bufaddr(mp_hx_key)) == 0 {
         return 0;
     }
-    mp_hx_kon = 0;
+    mp_hx_kon = MpHxKon.Off;
     mp_n_hxhit = wadd(mp_n_hxhit, 1);
     return mp_seen_n(mp_hx_n[mp_hx_c & 7]);
 }
@@ -1574,9 +1637,49 @@ fn sc_env() -> u64 {
 // 0 when the environment sets the kn-byte key at k (its "NAME=") to a
 // value starting with 0, else 1 (node/pr_held.tl's TL_PURGE too).
 @span(k, kn) fn mp_env_flag(k: u64, kn: u64) -> u64 {
+    return mp_env_flag_d(k, kn, 1);
+}
+
+// mp_env_flag with d when the key is unset: 0 when its value starts with
+// 0, else 1.
+@span(k, kn) fn mp_env_flag_d(k: u64, kn: u64, d: u64) -> u64 {
+    let a = mp_env_at(k, kn);
+    if a == 0 || a > 65536 {
+        return d;
+    }
+    if sc_envb[a - 1] == '0' {
+        return 0;
+    }
+    return 1;
+}
+
+// The number the environment sets the kn-byte key at k (its "NAME=") to,
+// else d (unset, or no digits).
+@span(k, kn) fn mp_env_num(k: u64, kn: u64, d: u64) -> u64 {
+    let a = mp_env_at(k, kn);
+    if a == 0 || a > 65536 {
+        return d;
+    }
+    let v = 0;
+    let q = a - 1;
+    let nd = 0;
+    while q < 65536 && sc_envb[q] >= '0' && sc_envb[q] <= '9' && nd < 19 fuel 19 {
+        v = wadd(wmul(v, 10), wsub(sc_envb[q], '0'));
+        q = q + 1;
+        nd = nd + 1;
+    }
+    if nd == 0 {
+        return d;
+    }
+    return v;
+}
+
+// The position + 1 in sc_envb of the value of the kn-byte key at k (its
+// "NAME="), else 0 (unset or no environment).
+@span(k, kn) fn mp_env_at(k: u64, kn: u64) -> u64 {
     let fd = sc_sys_open();
     if slt(fd, 0) == 1 {
-        return 1;
+        return 0;
     }
     let n = 0;
     let c = 0;
@@ -1609,7 +1712,7 @@ fn sc_env() -> u64 {
         return 0;
     }
     if n <= kn {
-        return 1;
+        return 0;
     }
     let lim = n - kn;
     let i = 0;
@@ -1620,14 +1723,11 @@ fn sc_env() -> u64 {
         }
         let j = i + kn;
         if prev == 0 && j < 65536 && mem_eq(mem_sl(bufaddr(sc_envb), 65536, i, kn), k, kn) == 1 {
-            if sc_envb[j] == '0' {
-                return 0;
-            }
-            return 1;
+            return j + 1;
         }
         i = i + 1;
     }
-    return 1;
+    return 0;
 }
 
 // The sender cache's table on first use (reserved at startup by

@@ -218,7 +218,7 @@ fn main() -> u64 {
     sf_rep = 1;
     sf_check();
     sf_pv_final();
-    tvs_init();
+    tvh_index_fns();
     let sp = tve_spot();
     eqx_lit(23);
     put_num(sp);
@@ -245,7 +245,7 @@ fn main() -> u64 {
             eqx_lit(6 + w);
         }
         if w == 5 {
-            tvs_rname(tve_skipr);
+            tvh_putsel(bufaddr(tvs_msgs), 256, tve_skipr);
         }
         eqx_lit(6);
         tvp_put_path();
@@ -306,7 +306,7 @@ fn main() -> u64 {
                 eqx_lit(6 + w);
             }
             if w == 5 {
-                tvs_rname(tve_skipr);
+                tvh_putsel(bufaddr(tvs_msgs), 256, tve_skipr);
             }
             eqx_lit(6);
             tvp_put_path();

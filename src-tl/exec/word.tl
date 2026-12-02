@@ -68,7 +68,7 @@ fn w_init() -> u64 {
     return w_scr;
 }
 
-fn w_new() -> u64 {
+@span(return, 32) fn w_new() -> u64 {
     return arena_alloc(32);
 }
 

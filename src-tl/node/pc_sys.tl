@@ -360,7 +360,9 @@ const NP_ROLE_MINT = 3;
             if ll > 0xffffffff {
                 return vc_panic(0x11);          // calc_string_length UnderOverflow (vc_long_len's all-ones)
             }
-            if ll > 32 * 65536 {
+            // (16,000 chunks in a wasm-tf core, whose NP_OUTCAP is 2.5 MiB:
+            // 30.4M gas at 1900 a slot, still past the cap)
+            if ll > 32 * (65536 - TL_WASM_TF * (65536 - 16000)) {
                 return PcStatus.Oog;                  // over 65536 chunks, as for the sequencers above
             }
             let nch = (ll + 31) / 32;
@@ -651,7 +653,13 @@ var np_svh: [u8; 32];       // keccak of np_svp
 var np_svk: [u8; 20];       // the recovered key id (np_sv_delegate: the delegate)
 var np_svs: [u8; 32];       // the key's AccountKeychain slot
 var np_svv: [u8; 32];       // the key row
-var np_sv_dg: u64;
+// The current call: Direct, or Delegate (the caller runs np_sv_delegate).
+machine NpSvDg {
+    Direct, Delegate;
+    * -> Direct;
+    * -> Delegate;
+}
+var np_sv_dg: NpSvDg;
 
 // np_sv_keychain over the len-byte signature at the start of the m bytes
 // at q.
@@ -666,7 +674,7 @@ var np_sv_dg: u64;
 @total @span(acct20, 20, hash32, 32, sig, len) fn np_sv_keychain(acct20: u64, hash32: NpSigHash, sig: u64, len: Len, admin: u64) -> PcStatus {
     kc_init();
     np_flag = 0;
-    np_sv_dg = 0;
+    np_sv_dg = NpSvDg.Direct;
     if len == 65 || len < 21 {
         return np_rev(0x257aa23b);               // not a V2 keychain signature
     }
@@ -675,7 +683,7 @@ var np_sv_dg: u64;
     }
     if len != 21 + 65 && len >= 21 + 2 && load8(sig + 21) == 5 {
         if admin == 0 && tempo_at(Fork.T14) {
-            np_sv_dg = 1;                       // the caller runs np_sv_delegate
+            np_sv_dg = NpSvDg.Delegate;                       // the caller runs np_sv_delegate
             return PcStatus.Ok;
         }
         return np_rev(0x257aa23b);
@@ -858,7 +866,7 @@ var np_sv_dg: u64;
             return np_rev_empty();
         }
         r = np_sv_kc_at(np_arg_addr(inp, n, 0), np_arg(inp, n, 1), inp + o3, n - o3, l3, sel == 0x5f6fc5b7);
-        if r == PcStatus.Ok && np_sv_dg != 0 {
+        if r == PcStatus.Ok && np_sv_dg != NpSvDg.Direct {
             r = np_sv_dg_at(np_arg_addr(inp, n, 0), np_arg(inp, n, 1), inp + o3, n - o3, l3);
         }
         if r != PcStatus.Ok {
@@ -887,7 +895,13 @@ var np_sv_dg: u64;
 
 
 var np_zf_addr: u64;      // np_zfa_at() once np_zf_a ran
-var np_zf_ok: u64;        // 1 once np_zf_a ran
+// np_zf_a's one-time setup: Unset until np_zf_a ran, Ready after.
+machine NpZf {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var np_zf_ok: NpZf;
 var np_zfab: [u8; 32];    // the account 0x5af2 00.. (20), then zeros
 var np_zfb: [u8; 32];     // a copy of np_zf_addr's 32 bytes (np_zf_a), for checked readers
 
@@ -896,8 +910,8 @@ var np_zfb: [u8; 32];     // a copy of np_zf_addr's 32 bytes (np_zf_a), for chec
 }
 
 @once @total fn np_zf_a() -> u64 {
-    if np_zf_ok == 0 {
-        np_zf_ok = 1;
+    if np_zf_ok == NpZf.Unset {
+        np_zf_ok = NpZf.Ready;
         np_put20(np_zfa_at(), 0x5af20000);
         np_zf_addr = np_zfa_at();
         np_put20(bufaddr(np_zfb), 0x5af20000);  // the same 20 bytes: 5a f2, then zeros
@@ -978,10 +992,16 @@ var np_zfb: [u8; 32];     // a copy of np_zf_addr's 32 bytes (np_zf_a), for chec
 const TF_E_RESERVED = 0x98387502;    // AddressReserved()
 const TF_E_QUOTE = 0xd15b4fe2;       // InvalidQuoteToken()
 const TF_E_EXISTS = 0x15ef3a57;      // TokenAlreadyExists(address)
-const TF_MAXL = 16777216;            // longest string argument (NP_OUTCAP)
-const TF_MAXW = 524288;              // its data words
+const TF_MAXL = 16777216 - TL_WASM_TF * (16777216 - 262144);            // longest string argument (NP_OUTCAP)
+const TF_MAXW = 524288 - TL_WASM_TF * (524288 - 8192);              // its data words
 
-var tf_inited: u64;
+// tf_init's one-time setup: Cold until tf_init ran, Ready after.
+machine TfInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var tf_inited: TfInit;
 var tf_b: u64;           // scratch words tf_b + 32k, k < 32
 var tf_b_buf: [u8; 1024];
 var tf_spa: [u64; 8];    // decoded string argument i: data address, length
@@ -1001,10 +1021,10 @@ var tf_fab: [u8; 32];    // 0x20fc 00.. (20), then zeros
 }
 
 @once @total fn tf_init() -> u64 {
-    if tf_inited == 1 {
+    if tf_inited == TfInit.Ready {
         return 0;
     }
-    tf_inited = 1;
+    tf_inited = TfInit.Ready;
     tf_b = bufaddr(tf_b_buf);
     np_put32(bufaddr(tf_tc), 0x44f7b8011db3e364, 0x7a530b4ff635726d, 0xe5fafc8fa8ad10f0, 0xf31c0eb9dd52fc65);
     np_put32(bufaddr(tf_tr), 0x4811f35680ba814b, 0xed6b0b926a2949c8, 0xa1000f4f2443cfe9, 0x978745d46a251aec);
@@ -1026,7 +1046,7 @@ var tf_dbb: [u8; TF_MAXL];
 // The lossy string slots: TF_MAXL bytes for each string argument i < 8,
 // static (bss: only the pages a decode writes are backed; tf_init notes the
 // pool).
-const TF_LBC = 134217728;
+const TF_LBC = 134217728 - TL_WASM_TF * (134217728 - 2097152);
 var tf_lbb: [u8; TF_LBC];
 @total @span(return, TF_LBC) fn tf_lb() -> u64 {
     return bufaddr(tf_lbb);

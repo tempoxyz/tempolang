@@ -200,6 +200,7 @@ enum R3Rec {
     Move,                // version @8: the split table's next version (r3_plan, r3_apply_move)
     Proof,               // a key's path asked for (r3_pf_rec): st, sum, last, request @8 | owner @16 | key @48 | batch @80
     Prof,                // close nb @8 (r3_prof)
+    Hint,                // a key's path revealed ahead, nothing written (r3_hint): st @8 | owner @16 | key @48
 }
 
 // account flags (root block w7)
@@ -225,7 +226,7 @@ enum R3Err {
     Split = 15,          // (kept at 15, R3Err.Ws's successor: tests/store/r3_dst.sh's canary 92 reads it) regions (r3_config_split): a write routed to another worker, a region's trie missing, an area or the overlay full
 }
 
-var r3_sh0: u64;          // the shared mapping
+var r3_sh0: u64;          // the shared mapping (r3_prep)
 var r3_r: u64;            // workers
 var r3_inline: u64;       // 1: no fork, the parent is worker 0
 var r3_w: u64;            // this process's worker index
@@ -249,7 +250,7 @@ machine R3Run {
 }
 var r3_started: R3Run;
 var r3_err: u64;
-var r3_canary: u64;       // tests: 30 in-trie eviction ignores a subtree's last write, 25 a move ships no region's content below its node, 26 each worker's last region item left out of the slots it builds; 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 12 no bucket records, 13 bucket counts never change, 14 each area's first record dropped, 8 skips the close's walk of the hot leaves, 20 a lazy child's stub keeps the walk's nibble (not its own) at depth d - 1, 21 a repack drops the references it should move, 22 a hot leaf's count goes on from the 8-bit close number alone, 23 a close's export areas rewritten under the old block's tag, 27 a publish never wakes a sleeping worker, 28 a worker never wakes the producer sleeping on its full ring, 29 a proof path cut after a branch
+var r3_canary: u64;       // tests: 30 in-trie eviction ignores a subtree's last write, 31 a HINT writes its key as its own value (r3_apply_hint_at), 25 a move ships no region's content below its node, 26 each worker's last region item left out of the slots it builds; 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 12 no bucket records, 13 bucket counts never change, 14 each area's first record dropped, 8 skips the close's walk of the hot leaves, 20 a lazy child's stub keeps the walk's nibble (not its own) at depth d - 1, 21 a repack drops the references it should move, 22 a hot leaf's count goes on from the 8-bit close number alone, 23 a close's export areas rewritten under the old block's tag, 27 a publish never wakes a sleeping worker, 28 a worker never wakes the producer sleeping on its full ring, 29 a proof path cut after a branch
 var r3_flush_ops: u64;    // writes between flushes of the dirty slots (0: only at close)
 var r3_onl: u64;          // 1: workers may run on the leader's core too (TL_FULL_R3_ONL, store/state_r3.tl; on by default)
 var r3_spin: u64;         // the most idle polls before a futex sleep (r3_config; R3_SPIN0 at a start)
@@ -367,6 +368,8 @@ const R3_C_CT0 = 992;     // this worker's phase 1 start of its last close (ns),
 const R3_C_CT1 = 1000;    // its phase 1 end
 const R3_C_EVS = 1008;     // subtrees inside tries this worker made stubs (r3_wstat 26)
 const R3_C_EVU = 1016;     // the units they freed (r3_wstat 27)
+const R3_C_HAP = 392;      // HINT records this worker walked (r3_wstat 50)
+const R3_C_HRV = 400;      // the reveals their walks made (r3_wstat 51)
 // The producer's workers: its own children (r3_respawn) or another
 // process's (disk3's stager, after r3_rings_reset). r3_stop keeps it, so a
 // stopped engine still knows whose children it last ran.
@@ -397,9 +400,11 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
     return 1;
 }
 
+// The handle set to v (r3_prep maps its page; before that no process is
+// the producer, so there is nothing to set).
 @total fn r3_prod_set(v: u64) -> u64 {
     if r3_wp0 == 0 {
-        r3_wp0 = os_wof(R3S_HALT);
+        return 0;
     }
     return pf_w64(r3_wp(), 4096, 0, v);
 }
@@ -1928,6 +1933,14 @@ const R3_PFC = 128;       // hints a r3p_prefetch (128 * V3P_PFP <= V3P_PFN)
                 n = r3_pf_probe(1, mpt_sl(rp, 128, 16, 32), mpt_sl(rp, 128, 48, 32), n);
             } else if kind == R3Rec.Acct {
                 n = r3_pf_probe(0, mpt_sl(rp, 128, 16, 32), mpt_sl(rp, 128, 16, 32), n);
+            } else if kind == R3Rec.Hint {
+                // a hint's walk reveals as a write's would (r3_apply_hint_at)
+                let hst = pf_r64(rp, 128, 8);
+                if hst == 0 {
+                    n = r3_pf_probe(0, mpt_sl(rp, 128, 48, 32), mpt_sl(rp, 128, 48, 32), n);
+                } else if hst == 1 && r3_spn == 0 {
+                    n = r3_pf_probe(1, mpt_sl(rp, 128, 16, 32), mpt_sl(rp, 128, 48, 32), n);
+                }
             }
         }
         i = i + 1;
@@ -5701,6 +5714,8 @@ fn r3_close_end(c: R3Combined, q: u64, bn: R3Close) -> u64 {
     }
     r3_shw(1024 * (r3_w & 15) + R3_C_FOOT, r3_foot());
     r3_shw(1024 * (r3_w & 15) + R3_C_RVNS, r3_rvns);
+    r3_shw(1024 * (r3_w & 15) + R3_C_HAP, r3_n_hap);
+    r3_shw(1024 * (r3_w & 15) + R3_C_HRV, r3_n_hrv);
     r3_pub_nk();
     r3_cur = wadd(r3_cur, 1);
     return 0;
@@ -6039,6 +6054,10 @@ var r3_cst: [u64; 8];     // close sub-phases (r3_wstat 34..): 0 hot marks ns, 1
             // applied from the ring: the producer does not reuse a record
             // before the tail passes it
             r3_apply_slot_at(rp);
+            tail = tail + 1;
+        } else if kind == R3Rec.Hint {
+            // as a slot: from the ring's own bytes
+            r3_apply_hint_at(rp);
             tail = tail + 1;
         } else if r3_rec_copy(rp) != R3_RE {
             return r3_halt(R3_HALT);
@@ -8098,15 +8117,7 @@ var r3_sprem: u64;           // 1: plan over workers another process forks (test
     // the JIT keccak in this process before the workers fork (they inherit
     // its code), so nothing a restart runs allocates (r3_respawn)
     keccak_use_jit();
-    if r3_bmj == 0 {
-        r3_bmj = r3_bmj_build();
-    }
-    if r3_lmj == 0 {
-        r3_lmj = r3_lmj_build();
-    }
-    if r3_bbj == 0 {
-        r3_bbj = r3_bbj_build();
-    }
+    r3_prep();
     // regions' mapping (r3_config_split), at the first start only: a
     // restart (r3_respawn, run phase) reuses it
     if r3_spl_on != 0 && r3_sp0 == 0 {
@@ -8114,6 +8125,30 @@ var r3_sprem: u64;           // 1: plan over workers another process forks (test
         r3_ov0 = os_shm(R3_OVB, 0, R3S_HALT);
     }
     return r3_respawn(r, inline, flush_ops);
+}
+
+// What every start of r3 in this process runs on, made once and before any
+// fork (node/state_full.tl st_warm through store/state_r3.tl sr3_prep, or
+// the first r3_start): r3's generated code, the producer's handle page
+// (lib/os.tl os_wof) and the shared mapping (R3_SHB bytes, untouched until a start
+// uses them), so a start or restart (r3_respawn) maps nothing.
+fn r3_prep() -> u64 {
+    if r3_sh0 == 0 {
+        if r3_bmj == 0 {
+            r3_bmj = r3_bmj_build();
+        }
+        if r3_lmj == 0 {
+            r3_lmj = r3_lmj_build();
+        }
+        if r3_bbj == 0 {
+            r3_bbj = r3_bbj_build();
+        }
+        if r3_wp0 == 0 {
+            r3_wp0 = os_wof(R3S_HALT);
+        }
+        r3_sh0 = os_shm(R3_SHB, 0, R3S_HALT);
+    }
+    return 0;
 }
 
 // A restart (W1's disk3 rebases r3 on the store now and then): the mapping
@@ -8132,6 +8167,28 @@ var r3_sprem: u64;           // 1: plan over workers another process forks (test
     pf_zero(mpt_sl(r3_sh(), R3_SHB, R3_AOFF, R3_SOFF - R3_AOFF), R3_SOFF - R3_AOFF);
     r3_sroot_clear();
     r3_bk_clear();
+    r3p_base_clear();
+    return 0;
+}
+
+// The stats lines' baselines (r3p_line, r3p_dsum, r3p_rline) zeroed with
+// the workers' counters (r3_reset_sh): the next line's changes count from
+// the new workers' zero, not from the old workers' totals (which wrapped).
+@total fn r3p_base_clear() -> u64 {
+    let i = 0;
+    while i < 512 fuel 512 {
+        r3p_rlast[i] = 0;
+        if i < 256 {
+            r3p_last[i] = 0;
+        }
+        if i < 128 {
+            r3p_last2[i] = 0;
+        }
+        if i < 64 {
+            r3p_wlast[i] = 0;
+        }
+        i = i + 1;
+    }
     return 0;
 }
 
@@ -8152,10 +8209,11 @@ var r3_sprem: u64;           // 1: plan over workers another process forks (test
     return 0;
 }
 
-// r3_start again after an r3_stop, without allocating (a run-phase restart:
-// W1's disk3 rebases r3 on its store between blocks): the shared mapping of
-// the first start (a first-use allocation) and the JIT keccak r3_start set
-// up are reused. Returns as r3_start.
+// A start, or r3_start again after an r3_stop, without allocating (a
+// run-phase start or restart: W1's disk3 rebases r3 on its store between
+// blocks): the code, handle page and shared mapping r3_prep made and the
+// JIT keccak are reused, the mapping's words reset when a start used them.
+// Returns as r3_start (1 also when r3_prep never ran).
 @halts("unreviewed") fn r3_respawn(r: u64, inline: u64, flush_ops: u64) -> u64 {
     if r3_started == R3Run.Started {
         return 0;
@@ -8179,9 +8237,12 @@ var r3_sprem: u64;           // 1: plan over workers another process forks (test
     if r3_bs == 0 {
         r3_bs = R3_BS0;
     }
-    if r3_sh0 == 0 {
-        r3_sh0 = os_shm(R3_SHB, 0, R3S_HALT);
-    } else {
+    if r3_sh0 == 0 || r3_wp0 == 0 {
+        return 1;
+    }
+    // a start ran over the mapping (r3_reset_prod set r3_ppid): its words
+    // reset; a first start finds them zero, as mapped
+    if r3_ppid != 0 {
         r3_reset_sh();
     }
     r3_remote = R3Kids.Own;
@@ -8305,6 +8366,7 @@ var r3_sprem: u64;           // 1: plan over workers another process forks (test
             if g == pid {
                 let st = r3s_wstatus();
                 if st != 0 {
+                    rt_child(RT_CH_R3, pid, g, st);
                     r3_rf_n = wadd(r3_rf_n, 1);
                     r3_rf_pid = pid;
                     r3_rf_st = st;
@@ -8342,7 +8404,9 @@ var r3_rf_st: u64;         // its wait status (exit code << 8, or the signal)
         return 1;
     }
     if r3_remote == R3Kids.Own {
-        if r3s_reap(r3_pid[w], 1) != 0 {
+        let g = r3s_reap(r3_pid[w], 1);
+        if g != 0 {
+            rt_child(RT_CH_R3, r3_pid[w], g, r3s_wstatus());
             return 1;
         }
         return 0;
@@ -8651,6 +8715,75 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
         w = w + 1;
     }
     return r3_wake_all();
+}
+
+// ---- reveal ahead: hints (r3_hint; disk3's TL_D3_R3_RVA) ----
+// A HINT names a key a block will likely write or read: in the account
+// trie (st 0, key the hashed address) or in owner's storage trie (st 1,
+// key the hashed slot). The worker that owns the key walks its path and
+// reveals what the walk meets (r3_get: stubs, lazy children, slots not
+// loaded), as a write's first touch would, while the producer still
+// executes; the block's records then find their paths resident. It writes
+// nothing: no leaf, no touch (r3_touch: the close and eviction skip the
+// trie for it), no bucket note, nothing pended. A reveal only expands a
+// stub into what the provider says is under it, which is the base's
+// content for any prefix r3 never wrote (the provider's consistency rule,
+// docs/engine/r3.md), so a hint never changes a root, a storage root or a
+// bucket record whatever key it names: one the block never writes, one of
+// an account the block destroys (before the DEL: freed with the rest;
+// after it: the wiped trie's slots are loaded and empty, so nothing is
+// asked), a key one nibble off a live one, an owner with no account (its
+// root block made empty and never touched). It only makes later walks
+// hits. Storage hints route by the fixed partition only, so under regions
+// (r3_config_split) they are dropped; a ring past R3_HROOM records is
+// left to the block's records (the hint dropped, never a wait), so a hint
+// never stalls the producer.
+const R3_HROOM = 32768;   // R3_RCAP / 2
+var r3_n_hsent: u64;      // hints published (the producer's)
+var r3_n_hdrop: u64;      // hints dropped (regions, a ring past R3_HROOM)
+
+@span(owner, 32, key, 32) fn r3_hint(p: R3Prod, st: u64, owner: u64, key: u64) -> u64 {
+    let w = r3_wof(pf_r8(key, 32, 0) >> 4) & 15;
+    if st > 1 || (st == 1 && r3_spl_on != 0) || w >= r3_r || wsub(r3_head[w], r3_shr(1024 * w + 128)) >= R3_HROOM {
+        r3_n_hdrop = wadd(r3_n_hdrop, 1);
+        return 0;
+    }
+    let at = r3_slot_at(w);
+    let sh = r3_sh();
+    pf_w64(sh, R3_SHB, at, R3Rec.Hint);
+    pf_w64(sh, R3_SHB, at + 8, st);
+    std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), owner);
+    std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 48, 32), key);
+    r3_n_hsent = wadd(r3_n_hsent, 1);
+    return r3_publish(w, 1);
+}
+
+var r3_n_hap: u64;        // HINT records walked (R3_C_HAP)
+var r3_n_hrv: u64;        // the reveals their walks made (R3_C_HRV)
+
+// A HINT record at rp (r3_hint): its key's path walked and revealed,
+// nothing written. Canary 31 writes the key as its own value instead (a
+// hint that changes a value), which tests/store/r3_dst.sh must catch.
+@span(rp, 128) fn r3_apply_hint_at(rp: u64) -> u64 {
+    let st = pf_r64(rp, 128, 8);
+    let key = mpt_sl(rp, 128, 48, 32);
+    r3_kload(key, 0);
+    if st > 1 || r3_wof(r3_kw[0] >> 60) != r3_w || (st == 1 && r3_spn != 0) {
+        return 0;
+    }
+    if st == 1 && r3_canary == 31 {
+        return r3_apply_slot_kv(mpt_sl(rp, 128, 16, 32), key, key);
+    }
+    let rb = 1;
+    if st == 1 {
+        r3_kload(mpt_sl(rp, 128, 16, 32), 1);
+        rb = r3_owner();
+    }
+    let rv0 = r3_reveals;
+    r3_get(rb);
+    r3_n_hap = wadd(r3_n_hap, 1);
+    r3_n_hrv = wadd(r3_n_hrv, wsub(r3_reveals, rv0));
+    return 0;
 }
 
 // Eviction (docs/engine/r3_bound.md "Eviction"): every worker, at this
@@ -9684,6 +9817,19 @@ var r3_stat_every: u64;
     let pfr = r3p_dsum(32, 5);
     let pfn = r3p_dsum(33, 6);
     put(' '); put('p'); put('f'); put('='); put_num(pfr); put('/'); put_num(pfn / 1000000);
+    // reveal ahead (r3_hint): hints sent / dropped (the producer's), walked
+    // / the reveals they made (the workers'): rv= less the last is what the
+    // records' applies revealed
+    if r3_n_hsent != 0 || r3_n_hdrop != 0 {
+        let hw = r3p_dsum(50, 7);
+        let hr = r3p_dsum(51, 8);
+        put(' '); put('h'); put('n'); put('=');
+        put_num(wsub(r3_n_hsent, r3p_hlast[0])); put('/');
+        put_num(wsub(r3_n_hdrop, r3p_hlast[1])); put('/');
+        put_num(hw); put('/'); put_num(hr);
+        r3p_hlast[0] = r3_n_hsent;
+        r3p_hlast[1] = r3_n_hdrop;
+    }
     // the wait counters' change, summed over the workers (r3_wait_stat 0,
     // 3, 4, 1 and 6): sleeps on an empty ring, the producer's wakes, its
     // sleeps on a full ring, and sleeps the backstop ended with work waiting
@@ -9840,16 +9986,23 @@ var r3p_rw: [u8; 64] = " run=| ahead=| phase1=| hm=| ch=| ex=| cw=| chn=| lp=| c
     return 0;
 }
 
-// Every worker's stat k's change since the last line (slot j of r3p_last2).
-var r3p_last2: [u64; 128];
+// Every worker's stat k's change since the last line (slot j of r3p_last2);
+// a worker's count below the last is a restart's (its workers count from 0
+// again): all of it counts.
+var r3p_last2: [u64; 256];
+var r3p_hlast: [u64; 2];   // r3_n_hsent and r3_n_hdrop at the last line
 
 @total fn r3p_dsum(k: u64, j: u64) -> u64 {
     let s = 0;
     let w = 0;
     while w < r3_r && w < 16 fuel 16 {
         let v = r3_wstat(w, k);
-        let ix = ((w << 3) + (j & 7)) & 127;
-        s = wadd(s, wsub(v, r3p_last2[ix]));
+        let ix = ((w << 4) + (j & 15)) & 255;
+        if v >= r3p_last2[ix] {
+            s = wadd(s, wsub(v, r3p_last2[ix]));
+        } else {
+            s = wadd(s, v);
+        }
         r3p_last2[ix] = v;
         w = w + 1;
     }
@@ -9917,10 +10070,18 @@ var r3p_last2: [u64; 128];
 // reveals, live units, closes, mid-block flush ns, process CPU ns at the
 // last close, branches deferred by hash-ahead passes); k 16: 0 (unused);
 // k 17..21: its live nodes by kind at the last close (leaves, branches, stubs, long
-// leaves, root blocks), k 22 its lazy children.
+// leaves, root blocks), k 22 its lazy children; k 50, 51 the HINT records
+// it walked and the reveals they made (r3_apply_hint_at), as of its last
+// close.
 @total fn r3_wstat(w: u64, k: u64) -> u64 {
-    if w >= R3_WMAX || k > 49 {
+    if w >= R3_WMAX || k > 51 {
         return 0;
+    }
+    if k == 50 {
+        return r3_shr(1024 * w + R3_C_HAP);
+    }
+    if k == 51 {
+        return r3_shr(1024 * w + R3_C_HRV);
     }
     if k >= 42 {
         return r3_shr(1024 * w + R3_C_CTL + ((k - 42) << 3));

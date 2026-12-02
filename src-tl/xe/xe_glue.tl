@@ -33,8 +33,9 @@
 //     with TL_XE=1), TL_XE=3's (xe_x3.tl x3_summary) and the general
 //     segment's footprints (xe_fp.tl xfp_summary: xfp_n= xfp_keys=
 //     xfp_none= xfp_skip= xfp_full= xfp_freed= xfp_recl=) and, over disk3,
-//     the store reads L waited for (xe_nst_d3.tl xn_lreads: l_sa= l_ss=
-//     l_sus=)
+//     the store reads L waited for (xe_nst_d3.tl xn_lreads: sealw_us=
+//     bpcap= l_sa= l_ss= l_sus=: the seal's waits for disk3's stager ring
+//     and the selection's cap from it, TL_D3X_SEALNB)
 // so scripts/engine/loadprof/breakdown.py-style tools read xe's own
 // stages; the P line's t=, b=, s=, x=, cls_us (the feed), merge_us (the
 // selection), lres_us (the finalization poll), root_us and seal_us are

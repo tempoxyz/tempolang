@@ -50,12 +50,20 @@ const NP_DEBUG = 0;       // 1: print "PCG <addr> <selector> <gas used> <status>
 // Return or revert data: a static array whose pages fill in as written, so the
 // cap only bounds outputs no block gas limit could pay for (getAllowedCalls
 // reads one storage slot per word it returns).
-const NP_OUTCAP = 16777216;
+// 2.5 MiB in a wasm-tf core: 65,536 words (node/pc_lg_current_committee.tl,
+// node/pc_sys.tl's sequencers) and a 16,000-chunk rpc_url
+const NP_OUTCAP = 16777216 - TL_WASM_TF * (16777216 - 2621440);
 
 const E_STATIC_CALL = 0xbeaba5b7;     // StaticCallNotAllowed()
 const E_DELEGATE_CALL = 0x0d89438e;   // DelegateCallNotAllowed()
 
-var np_inited: u64;
+// np_init's one-time setup: Cold until np_init ran, Ready after.
+machine NpInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var np_inited: NpInit;
 var np_w_buf: [u8; 2048];
 var np_b: u64;            // 4096 scratch bytes (np_pb: 0..2047, np_tb: 2048..)
 var np_b_buf: [u8; 4096];
@@ -81,7 +89,14 @@ var np_bn: BlockNum;           // the block number of the call (np_env's BE_NUMB
 var np_flag: u64;         // boolean results of the np_* checks
 var np_pid: u64;          // transfer policy id result
 var np_nuns: u64;         // calls answered IfRes.Unavailable
-var np_nomint: u64;       // 1: TIP-1060 x->0 clears mint no credit (set_tip1060_storage_credit_minting(false))
+// TIP-1060 x->0 clears in the current call: mint Credit, or NoCredit
+// (set_tip1060_storage_credit_minting(false)).
+machine NpMint {
+    Credit, NoCredit;
+    * -> Credit;
+    * -> NoCredit;
+}
+var np_nomint: NpMint;
 var np_uns_why: u64;      // reason code of the last PcStatus.Uns
 var np_ncalls: u64;
 var np_a_403: u64;        // 20-byte constants
@@ -140,10 +155,10 @@ var np_cb: [u8; 448];     // NP_C_N words of 32 bytes
 }
 
 @once @total fn np_init() -> u64 {
-    if np_inited == 1 {
+    if np_inited == NpInit.Ready {
         return 0;
     }
-    np_inited = 1;
+    np_inited = NpInit.Ready;
     hd_init();
     np_b = bufaddr(np_b_buf);
     np_out = np_outb_at();
@@ -416,7 +431,7 @@ sealed Tip20Addr = np_is_tip20(a20);
     if tempo_at(Fork.T7) {
         let aw = np_tw(62);
         w_from_be(aw, a20, 0, 20);
-        if w_is_zero(cur) == 0 && w_is_zero(val) && (np_nomint == 1 || np_noncred(a20, k32) == 1) {
+        if w_is_zero(cur) == 0 && w_is_zero(val) && (np_nomint == NpMint.NoCredit || np_noncred(a20, k32) == 1) {
             if np_credit_read(aw) == 0 {
                 return PcStatus.Oog;
             }
@@ -437,19 +452,31 @@ sealed Tip20Addr = np_is_tip20(a20);
 // fee payer's balance slot in the fee token and, for a fee-paying access
 // key that enforces limits, its remaining-limit slot in the keychain. An
 // x -> 0 clear of either mints no credit.
-var np_nc_on: u64;
+// The no-credit token: Off, or On once np_noncred_set allocated it.
+machine NpNc {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var np_nc_on: NpNc;
 var np_nc_haskey: u64;
 var np_nc_tok: u64;      // 20 bytes (of np_cw's 32)
 var np_nc_kc: u64;       // 20 bytes: the keychain address
 var np_nc_s1: u64;       // 32 bytes
 var np_nc_s2: u64;       // 32 bytes
-var np_nc_inited: u64;
+// np_noncred_init's one-time setup: Cold until np_noncred_init ran, Ready after.
+machine NpNcInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var np_nc_inited: NpNcInit;
 
 @once @total fn np_noncred_init() -> u64 {
-    if np_nc_inited == 1 {
+    if np_nc_inited == NpNcInit.Ready {
         return 0;
     }
-    np_nc_inited = 1;
+    np_nc_inited = NpNcInit.Ready;
     np_nc_tok = np_cw(NP_C_NCTOK);
     np_nc_kc = np_cw(NP_C_NCKC);
     np_nc_s1 = np_cw(NP_C_NCS1);
@@ -458,7 +485,7 @@ var np_nc_inited: u64;
 }
 
 @total fn np_noncred_clear() -> u64 {
-    np_nc_on = 0;
+    np_nc_on = NpNc.Off;
     np_nc_haskey = 0;
     return 0;
 }
@@ -468,7 +495,7 @@ var np_nc_inited: u64;
 @halts("unreviewed") @span(tok20, 20, kc20, 20, s1, 32, s2, 32) fn np_noncred_set(tok20: u64, kc20: u64, s1: u64, haskey: u64, s2: u64) -> u64 {
     np_noncred_init();
     if np_nc_tok == 0 || np_nc_kc == 0 || np_nc_s1 == 0 || np_nc_s2 == 0 { exit(99); }   // np_noncred_init sets all four
-    np_nc_on = 1;
+    np_nc_on = NpNc.On;
     hd_copy(np_nc_tok, tok20, 20);
     hd_copy(np_nc_kc, kc20, 20);
     hd_copy(np_nc_s1, s1, 32);
@@ -480,7 +507,7 @@ var np_nc_inited: u64;
 }
 
 @total fn np_noncred(a20: u64, k32: u64) -> u64 {
-    if np_nc_on == 0 || np_nc_tok == 0 || hd_iszero(np_nc_tok, 20) {   // np_nc_on: np_noncred_set allocated it
+    if np_nc_on == NpNc.Off || np_nc_tok == 0 || hd_iszero(np_nc_tok, 20) {   // np_nc_on: np_noncred_set allocated it
         return 0;
     }
     if hd_eq(a20, np_nc_tok, 20) && hd_eq(k32, np_nc_s1, 32) {
@@ -625,7 +652,7 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
 @total @span(aw, 32) fn np_acct_warm(aw: u64) -> u64 {
     let f = sx_lookup(aw);
     if f == 0 {
-        if tp_pcw_on == 1 && tp_pcw_is_s(aw) == 1 {
+        if tp_pcw_on == TpPcw.On && tp_pcw_is_s(aw) == 1 {
             return 1;
         }
         return 0;
@@ -904,7 +931,7 @@ var np_arg_z: [u8; 32];
     np_bn = load64(env + BE_NUMBER);
     np_chain = load64(env + BE_CHAIN_ID);
     np_ncalls = wadd(np_ncalls, 1);
-    np_nomint = 0;
+    np_nomint = NpMint.Credit;
     np_abi_bad = 0;
     let saved = cf_gas;
     cf_gas = gas;
