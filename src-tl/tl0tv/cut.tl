@@ -1588,6 +1588,25 @@ var tvc_ufrel: [u64; 320];
     return nd;
 }
 
+// tl0tv/main.tl tl0tv_which for a model already in the terms' values.
+@total fn tvc_whichv(nm: u64) -> u64 {
+    let first = TVP_PATHS;
+    let m = 0;
+    while m < nm && m < TVP_PATHS fuel TVP_PATHS {
+        let q = tl0tv_qm[m];
+        if q != 0 {
+            if first == TVP_PATHS {
+                first = m;
+            }
+            if tvt_get(q) != 0 {
+                return TVP_PATHS + m;
+            }
+        }
+        m = m + 1;
+    }
+    return TVP_PATHS + first;
+}
+
 // tl0tv/main.tl tl0tv_pairs for a segment, with cut arrivals compared by
 // the candidates, which a counterexample may drop: 0 every pair agrees,
 // 1 a mismatch no candidate explains, 2 unknown.
@@ -1638,12 +1657,26 @@ var tvc_ufrel: [u64; 320];
             }
             if !(tvt_isk(q) && tvt_v(q) == 0) {
                 tvc_tq = wadd(tvc_tq, 1);
-                let r = tvb_sat(q, TL0TV_QBUDGET);
+                // a kept model (tl0tv/path.tl) that makes q true is a model
+                // of q, used as the solver's would be
+                let wit = tvp_mwit_upto(q, wsub(tvt_n, 1));
+                let r = 1;
+                if wit == 0 {
+                    r = tvp_sat(q, TL0TV_QBUDGET);
+                    if r == 1 {
+                        tvp_mcap();
+                    }
+                }
                 if r == 2 {
                     return 2;
                 }
                 if r == 1 {
-                    let j = tl0tv_which(nm);
+                    let j = 0;
+                    if wit != 0 {
+                        j = tvc_whichv(nm);
+                    } else {
+                        j = tl0tv_which(nm);
+                    }
                     // the model must make that pair's disjunct true
                     let ok = 0;
                     if j >= TVP_PATHS && j < 16384 {

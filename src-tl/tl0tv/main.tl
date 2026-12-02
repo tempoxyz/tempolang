@@ -473,7 +473,7 @@ var tl0tv_qm: [u64; TVP_PATHS];
         if !(tvt_isk(q) && tvt_v(q) == 0) {
             tl0tv_nq = wadd(tl0tv_nq, 1);
             let c0 = tvb_conflicts;
-            let r = tvb_sat(q, TL0TV_QBUDGET);
+            let r = tvp_sat(q, TL0TV_QBUDGET);
             if tl0tv_trace != 0 {
                 tl0tv_tr(s, r, wsub(tvb_conflicts, c0), i, nm);
             }

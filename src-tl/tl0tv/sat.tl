@@ -11,16 +11,16 @@
 //
 // tvs_solve(root, conflicts) encodes the cone of influence of root by Tseitin
 // (three clauses per AND gate and root as a unit clause) and runs a CDCL solver
-// over it: two watched literals with blockers (binary clauses propagate from
-// the watch entry alone), first-UIP learning with recursive minimization,
-// non-chronological backjumping, VSIDS activities in a binary heap, phase
-// saving, Luby restarts (100 conflicts a unit) and deletion of half the learned
-// clauses by LBD every 2,000 + 300k conflicts. It answers 1 SAT, 0 UNSAT, 2
-// unknown (out of conflicts or a table full) or 3 (a check failed: a solver
-// bug, treat as unknown). The solver is not trusted: a SAT answer is checked by
-// evaluating the AIG under the model (tvs_model), an UNSAT answer by tvs_check,
-// a separate RUP checker that rebuilds the clauses from the AIG and replays the
-// solver's proof (each learned clause and each deletion, in order).
+// over it: two watched literals with blockers (binary clauses propagate from the
+// watch entry alone), first-UIP learning with recursive minimization,
+// non-chronological backjumping, VSIDS (decay 29/30) on a heap, phase saving
+// (first tvs_pinit, 0 true), Luby restarts (100 conflicts a unit) and deletion of
+// half the learned clauses by LBD every 2,000 + 300k conflicts. It answers 1 SAT,
+// 0 UNSAT, 2 unknown (out of conflicts or a table full) or 3 (a check failed: a
+// solver bug, treat as unknown). The solver is not trusted: a SAT answer is
+// checked by evaluating the AIG under the model (tvs_model), an UNSAT answer by
+// tvs_check, a separate RUP checker that rebuilds the clauses from the AIG and
+// replays the solver's proof (each learned clause and each deletion, in order).
 //
 // Each solve starts from scratch; the AIG stays until tvs_reset. Tables are
 // fixed global arrays (4M nodes, 128M clause words, 64M proof words, 64M
@@ -913,7 +913,7 @@ priv fn tvs_encode(root: u64) -> u64 {
         tvs_lev[v] = 0;
         tvs_rsn[v] = 0;
         tvs_act[v] = 0;
-        tvs_phase[v] = 1;
+        tvs_phase[v] = tvs_pinit & 1;
         tvs_seen[v] = 0;
         tvs_hpos[v] = v;
         if v > 0 {
@@ -1003,7 +1003,7 @@ priv fn tvs_search(budget: u64) -> u64 {
                 tvs_enq(tvs_lrn[0], c);
             }
             let i = tvs_inc & TVS_A61;
-            i = i + i / 19;
+            i = i + i / 29;
             tvs_inc = i;
             if i > TVS_AMAX {
                 tvs_rescale();
