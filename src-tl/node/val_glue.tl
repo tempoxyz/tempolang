@@ -1915,7 +1915,7 @@ fn node_start(gen: u64) -> u64 {
             // (node/rpc.tl, default RS_CAP)
             let port = get_dec();
             let ringb = get_dec();
-            if ringb != 0 && rpc_on == 0 {
+            if ringb != 0 && rpc_on == RpcOn.Off {
                 rs_cap = ringb;
             }
             // [<a.b.c.d>]: the address it binds (node/val_harness.tl)

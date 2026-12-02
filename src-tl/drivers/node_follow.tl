@@ -437,7 +437,7 @@ fn summary() -> u64 {
         // gas per wall microsecond is Mgas/s
         kv(62, wmul(n_gas, 100) / dt);
     }
-    if rpc_on == 1 {
+    if rpc_on == RpcOn.On {
         // the JSON-RPC's window: the oldest block it keeps and the oldest
         // it can trace (node/rpc_trace_state.tl's capture ring)
         let ro = rs_oldest();
@@ -3284,10 +3284,10 @@ fn main() -> u64 {
             if nwk <= 64 {
                 rwp_n = nwk;
             }
-            if ringb != 0 && rpc_on == 0 {
+            if ringb != 0 && rpc_on == RpcOn.Off {
                 rs_cap = ringb;
             }
-            if codeb != 0 && trs_ready == 0 {
+            if codeb != 0 && trs_ready == TrsReady.Unset {
                 tc_code_cap = codeb;
             }
             if rh_listen(port) != 0 {
