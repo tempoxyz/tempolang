@@ -35,6 +35,13 @@
 #     Canary 7 (a mutant of store/state_r3.tl: the tries' catch-up writes
 #     the shared pool without stopping r3's workers) must stop the run with
 #     the provider's error (the pool's generation word moved).
+#     The pool dropped (TL_FULL_R3_DROP=1, docs/engine/r3.md "The pool
+#     dropped"): the defer run at 2 and 4 workers and with
+#     TL_FULL_R3_MAXMB=1 (presto), the workers answering from the
+#     provider's copy and the tries rebuilt from the tables at every
+#     catch-up (sr3_mm_cur, which keeps them) and cap restart (which drops
+#     them again: more than one drop), every root against state_root_full;
+#     inline it never drops. The proofs below run with it too.
 #     Proofs from r3's workers (the driver's argument 7: every 5 steps;
 #     store/state_r3.tl sr3_pf_*, docs/engine/r3.md "Proofs"): at an
 #     overlay's parent, mid-block in the pipeline with a root posted,
@@ -99,7 +106,7 @@ for v in presto_genesis moderato_genesis; do
   done
   # the deferred root (moderato's 17,091 genesis slots make each
   # state_root_full ~15 ms: 100 steps and one setting there)
-  cfgs='TL_FULL_R3=1|TL_FULL_R3=1 TL_FULL_R3_W=4|TL_FULL_R3=1 TL_FULL_R3_W=0|TL_FULL_R3=1 TL_FULL_R3_MAXMB=1|TL_FULL_R3=0'
+  cfgs='TL_FULL_R3=1|TL_FULL_R3=1 TL_FULL_R3_W=4|TL_FULL_R3=1 TL_FULL_R3_W=0|TL_FULL_R3=1 TL_FULL_R3_MAXMB=1|TL_FULL_R3=0|TL_FULL_R3=1 TL_FULL_R3_DROP=1|TL_FULL_R3=1 TL_FULL_R3_DROP=1 TL_FULL_R3_W=4|TL_FULL_R3=1 TL_FULL_R3_DROP=1 TL_FULL_R3_MAXMB=1|TL_FULL_R3=1 TL_FULL_R3_DROP=1 TL_FULL_R3_W=0'
   n=500
   if [ $v = moderato_genesis ]; then cfgs='TL_FULL_R3=1'; n=100; fi
   oifs=$IFS; IFS='|'
@@ -109,6 +116,11 @@ for v in presto_genesis moderato_genesis; do
     grep '^state_full defer' "$OUT/dlog" | sed "s|^|$v $cfg: |"
     grep -q 'mismatches=0 ' "$OUT/dlog" || { echo "$v defer $cfg: mismatches"; fail=1; }
     case $cfg in TL_FULL_R3=1*) grep -q 'r3_posted=[1-9]' "$OUT/dlog" || { echo "$v defer $cfg: no root posted"; fail=1; } ;; esac
+    # TL_FULL_R3_DROP=1 with workers: the pool dropped at the first start
+    case $cfg in *DROP=1*W=0*) ! grep -q 'r3 pool dropped' "$OUT/dlog" || { echo "$v defer $cfg: an inline engine dropped the pool"; fail=1; } ;;
+      *DROP=1*) grep -q '^state_full: r3 pool dropped KiB [1-9][0-9]* copy KiB [1-9]' "$OUT/dlog" || { echo "$v defer $cfg: the pool was not dropped"; fail=1; } ;; esac
+    # the memory cap's restarts drop it again (a reader's catch-up keeps the tries)
+    case $cfg in *DROP=1*MAXMB=1*) grep -q ' r3_drops=[2-9]' "$OUT/dlog" || grep -q ' r3_drops=[1-9][0-9]' "$OUT/dlog" || { echo "$v defer $cfg: no drop after a cap restart"; fail=1; } ;; esac
   done
 done
 # The inline engine across the tries' catch-ups (sr3_mm_cur: a split or
@@ -126,7 +138,7 @@ for seed in 4 5 6; do
 done
 # proofs from r3's workers against the tries' walks (argument 7)
 for v in presto_genesis moderato_genesis; do
-  cfgs='TL_FULL_R3=1|TL_FULL_R3=1 TL_FULL_R3_W=4|TL_FULL_R3=1 TL_FULL_R3_MAXMB=1|TL_FULL_R3=1 TL_FULL_R3_W=1 TL_FULL_R3_FLUSH=3'
+  cfgs='TL_FULL_R3=1|TL_FULL_R3=1 TL_FULL_R3_W=4|TL_FULL_R3=1 TL_FULL_R3_MAXMB=1|TL_FULL_R3=1 TL_FULL_R3_W=1 TL_FULL_R3_FLUSH=3|TL_FULL_R3=1 TL_FULL_R3_DROP=1|TL_FULL_R3=1 TL_FULL_R3_DROP=1 TL_FULL_R3_MAXMB=1'
   n=300
   if [ $v = moderato_genesis ]; then cfgs='TL_FULL_R3=1'; n=100; fi
   oifs=$IFS; IFS='|'
