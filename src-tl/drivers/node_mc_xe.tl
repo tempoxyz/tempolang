@@ -73,6 +73,8 @@ fn xe_src_live() -> u64 { return 0; }
 fn xe_src_big(k: u64) -> u64 { return 0; }
 fn x3_summary() -> u64 { return 0; }
 fn x3v_summary() -> u64 { return 0; }
+const SX_NMAX = 16;
+const SX_NOLEADER = 18446744073709551615;
 // TL_PIPE_VERIFY (docs/engine/pipe_verify.md): xe_pipe.tl's seal hook,
 // xe/xe_pv_mem.tl's store side and xe_x3v.tl's late refusal, none of them
 // linked here; the glue's switch is off (vgl_verify_want answers 0)
@@ -95,6 +97,24 @@ fn xpv_st_defer(num: u64) -> u64 { return 1; }
 @span(out32, 32) fn xpv_st_attach(num: u64, out32: u64) -> u64 { return 1; }
 fn xpv_st_drop(num: u64) -> u64 { return 0; }
 fn x3v_late_refuse(e: u64) -> u64 { return 0; }
+fn tcx_bal() -> u64 { return 0; }
+machine VgInRun {
+    Off, On = 1;
+    * -> On;
+}
+var vg_inrun: VgInRun;
+var ep_len: Len;
+var sx_hook_epoch: Epoch;
+var sx_hook_view: u64;
+fn ep_last(e: u64) -> u64 { return 0; }
+fn vg_can_log(e: u64, h: u64) -> u64 { return 0; }
+fn vg_pace_wait(parent: u64, now: u64) -> u64 { return 0; }
+fn spv_drain() -> u64 { return 0; }
+var vd_me: u64;
+var vg_build_ms: Millis;
+var vg_sel_ms: Millis;
+@span(d, 32) fn vg_height(d: u64) -> BlockNum { return 0; }
+@span(out, 32) fn sx_participant_pk(i: u64, out: u64) -> u64 { return 0; }
 fn xfp_summary() -> u64 { return 0; }
 fn xn_lreads() -> u64 { return 0; }
 
