@@ -470,7 +470,7 @@ fn dw_live(i: u64) -> u64 {
         let j1 = j + 1;
         if j >= sl || j1 >= sl || i >= dl {
             // the callers' spans hold the 2n digits and the n bytes
-            rt_fatal(70);
+            // (refused as not hex otherwise)
             return 0;
         }
         let h = na_hexd(mem_ld8(s, sl, j));
@@ -485,7 +485,7 @@ fn dw_live(i: u64) -> u64 {
 // dw_unhex of the 2n digits at byte so of (s, sl) into byte dof of (d, dl).
 @span(s, sl, d, dl) @pre(n <= 64) fn dw_unhex_at(s: u64, sl: u64, so: u64, n: u64, d: u64, dl: u64, dof: u64) -> u64 {
     if so > sl || dof > dl {
-        rt_fatal(70);
+        // outside the spans: refused as not hex
         return 0;
     }
     return dw_unhex(s + so, sl - so, n, d + dof, dl - dof);
@@ -662,8 +662,8 @@ fn dw_cur(s: u64, e: u64) -> u64 {
     dw_sp(s, n);
     if dw_cp > n {
         // dw_cur's check: the cursor stays inside
-        rt_fatal(70);
-        return 0;
+        // (the line is refused otherwise)
+        return 1;
     }
     if dw_word_at(s, n, dw_cp, dw_w_key) == 1 {
         dw_cp = mem_add(dw_cp, 3);
@@ -728,7 +728,8 @@ fn dw_cur(s: u64, e: u64) -> u64 {
         }
         if c == 256 && dw_cp < n {
             // the old loop's fuel ran out
-            rt_fatal(70);
+            // (the line is refused)
+            return 1;
         }
         return 0;
     }
@@ -746,7 +747,7 @@ fn dw_key() -> u64 {
             p = 2;
         }
         if p > 2 {
-            rt_fatal(70);
+            // p is 0 or 2: the key is refused otherwise
             return 2;
         }
         if n < p + 64 {
@@ -1097,7 +1098,8 @@ fn dw_end_live(t: DwLive) -> u64 {
         let ot = dw_ot[i];
         if ot > DW_OUT {
             // the buffer holds at most DW_OUT bytes (dw_room)
-            rt_fatal(70);
+            // (the peer is closed otherwise)
+            dw_close(i);
             return 1;
         }
         if oh >= ot {
@@ -1119,7 +1121,7 @@ fn dw_end_live(t: DwLive) -> u64 {
     }
     if c == DW_LOOP && dw_oh[i] < dw_ot[i] {
         // the old loop's fuel ran out
-        rt_fatal(70);
+        dw_close(i);
         return 1;
     }
     if dw_oh[i] == dw_ot[i] {
@@ -1149,7 +1151,7 @@ fn dw_end_live(t: DwLive) -> u64 {
     }
     let oh = dw_oh[i];
     if oh > ot {
-        rt_fatal(70);
+        // the head never passes the tail: no room otherwise
         return 0;
     }
     let used = ot - oh;
@@ -1192,7 +1194,7 @@ fn dw_end_live(t: DwLive) -> u64 {
     }
     if k > DW_TMPN {
         // the frame lies in dp_tmp
-        rt_fatal(70);
+        // (the message is dropped otherwise)
         return 0;
     }
     let need = mem_add(32, rx_body_len(k));
@@ -1239,26 +1241,30 @@ fn dw_end_live(t: DwLive) -> u64 {
 }
 
 var dw_ping0: [u8; 8];
-// Our Hello, queued by the step that keyed the frames.
+// Our Hello, queued by the step that keyed the frames; 1 when it was not
+// built (the caller closes the slot).
 @effect(dwframe) @pre(i < DW_MAX) fn dw_hello(i: u64) -> u64 {
     dp_bufs();
     let n = dp_hello_tempo(dw_bld, dw_pub);
     if n > DW_BLDN {
-        rt_fatal(70);
-        return 0;
+        // our Hello fits the build area: the slot is closed otherwise
+        return 1;
     }
     dw_send(i, 0, dw_bld, n);
     return 0;
 }
 
-// The peer's Hello taken: our Status queued, then the peer's awaited.
+// The peer's Hello taken: our Status queued, then the peer's awaited; 1
+// when the slot was closed (Status not built).
 @grant(dwframe) fn dw_go_status(t: DwHelloW) -> u64 {
     let i = dw_ix(t + 0);
     let fh = fi_compute(dw_gen, dw_gtime, dw_headn, dw_now / 1000);
     let n = dp_status(dw_bld, dw_net, dw_head, dw_gen, fh, fi_next);
     if n > DW_BLDN {
-        rt_fatal(70);
-        return 0;
+        // our Status fits the build area: the slot is closed otherwise
+        dw_n_bad = mem_inc(dw_n_bad);
+        dw_end_hellow(t);
+        return 1;
     }
     dw_send(i, 0x10, dw_bld, n);
     dw_st[i] = DwState.Status;
@@ -1289,7 +1295,11 @@ fn dw_go_live(t: DwStatusW) -> u64 {
         dw_end_ackw(t);
         return 1;
     }
-    dw_hello(i);
+    if dw_hello(i) != 0 {
+        dw_n_bad = mem_inc(dw_n_bad);
+        dw_end_ackw(t);
+        return 1;
+    }
     dw_st[i] = DwState.Hello;
     dw_t0[i] = dw_now;
     return 0;
@@ -1357,8 +1367,9 @@ fn dw_go_auth(t: DwDial) -> u64 {
     let n = rx_auth(c, dw_rnd, 200);
     if n > RX_PKT {
         // rx_wrap_s keeps a packet inside its slot
-        rt_fatal(70);
-        return 0;
+        // (the dial is closed otherwise)
+        dw_n_bad = mem_inc(dw_n_bad);
+        return dw_end_dial(t);
     }
     if n == 0 || dw_queue(i, c + RX_AUTH, n) == 0 {
         dw_n_bad = mem_inc(dw_n_bad);
@@ -1377,7 +1388,7 @@ fn dw_rate_ok(ip: u64) -> u64 {
     let old = 0;
     while j < DW_RIP fuel DW_RIP {
         if old >= DW_RIP {
-            rt_fatal(70);
+            // (the connection is refused otherwise)
             return 0;
         }
         if dw_rip[j] == ip1 {
@@ -1394,7 +1405,7 @@ fn dw_rate_ok(ip: u64) -> u64 {
         j = j + 1;
     }
     if old >= DW_RIP {
-        rt_fatal(70);
+        // (the connection is refused otherwise)
         return 0;
     }
     dw_rip[old] = ip1;
@@ -1559,7 +1570,7 @@ fn dw_msg_end() -> u64 {
     let k = rlp_put_u64_s(dw_bld, DW_BLDN, 16, rid);
     if k > 9 {
         // an RLP u64 is at most 9 bytes
-        rt_fatal(70);
+        // (the request is dropped otherwise)
         return 1;
     }
     dw_bld[16 + k] = 0xc0;
@@ -1609,7 +1620,6 @@ fn dw_msg_end() -> u64 {
         if dw_wn < DW_WANT && dw_have(hp) == 0 && dw_fresh(hp) == 1 {
             let wn = dw_wn;
             if wn >= DW_WANT {
-                rt_fatal(70);
                 return 1;
             }
             dw_cp2(dw_wantb(), DW_WANTB, 32 * wn, hp, 32, 0, 32);
@@ -1619,7 +1629,7 @@ fn dw_msg_end() -> u64 {
     }
     if c == DW_LOOP && hq < he {
         // the old loop's fuel ran out
-        rt_fatal(70);
+        // (the announcement is dropped)
         return 1;
     }
     // GetPooledTransactions [rid, [hashes]], DW_REQ hashes each
@@ -1631,7 +1641,6 @@ fn dw_msg_end() -> u64 {
             break;
         }
         if s > DW_WANT {
-            rt_fatal(70);
             return 1;
         }
         let m = wn - s;
@@ -1639,7 +1648,6 @@ fn dw_msg_end() -> u64 {
             m = DW_REQ;
         }
         if m > DW_REQ {
-            rt_fatal(70);
             return 1;
         }
         dw_rid = mem_inc(dw_rid);
@@ -1649,12 +1657,10 @@ fn dw_msg_end() -> u64 {
         while j < m fuel DW_REQ {
             let x = s + j;
             if x >= DW_WANT {
-                rt_fatal(70);
                 return 1;
             }
             let ok = mem_add(16, k);
             if ok >= DW_BLDN {
-                rt_fatal(70);
                 return 1;
             }
             mem_st8(dw_bld, DW_BLDN, ok, 0xa0);
@@ -1673,7 +1679,7 @@ fn dw_msg_end() -> u64 {
     }
     if r == DW_WANT && s < dw_wn {
         // the old loop's fuel ran out
-        rt_fatal(70);
+        return 1;
     }
     return 0;
 }
@@ -1732,7 +1738,7 @@ fn dw_msg_end() -> u64 {
     }
     if c == DW_LOOP && hq < he {
         // the old loop's fuel ran out
-        rt_fatal(70);
+        // (the request is dropped)
         return 1;
     }
     return dw_reply_list(i, 0x1a, rid, k);
@@ -1788,7 +1794,7 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
         amount = DW_HDRS;
     }
     if amount > DW_HDRS {
-        rt_fatal(70);
+        // (the request is dropped otherwise)
         return 1;
     }
     let num = 0;
@@ -1958,7 +1964,7 @@ var dw_fcn: u64;
     let fcn = dw_fcn;
     if fcn > 1024 {
         // dw_fin keeps it inside dw_fc
-        rt_fatal(70);
+        // (nothing is sent otherwise)
         return 0;
     }
     if fcn != 0 && dw_tp[i] == 1 {
@@ -2109,7 +2115,8 @@ fn dw_read_status() -> u64 {
     let an = rx_ack(c, dw_rnd, 100);
     if an > RX_PKT {
         // rx_wrap_s keeps a packet inside its slot
-        rt_fatal(70);
+        dw_n_bad = mem_inc(dw_n_bad);
+        dw_end_authw(t);
         return 1;
     }
     if an == 0 || dw_queue(i, c + RX_ACK, an) == 0 {
@@ -2117,7 +2124,11 @@ fn dw_read_status() -> u64 {
         dw_end_authw(t);
         return 1;
     }
-    dw_hello(i);
+    if dw_hello(i) != 0 {
+        dw_n_bad = mem_inc(dw_n_bad);
+        dw_end_authw(t);
+        return 1;
+    }
     dw_st[i] = DwState.Hello;
     dw_t0[i] = dw_now;
     return 0;
@@ -2180,7 +2191,8 @@ fn dw_read_status() -> u64 {
                 let w = dw_authw_of(i);
                 if w == 0 {
                     // st is one of the two
-                    rt_fatal(70);
+                    // (the slot is closed otherwise)
+                    dw_close(i);
                     return 1;
                 }
                 if dw_go_authed(w, dw_in_at(i, pos, pn), pn) == 1 {
@@ -2204,7 +2216,8 @@ fn dw_read_status() -> u64 {
             let fs = dw_fsz[i];
             if fs > DP_CAP {
                 // a frame's size is checked when its header opens
-                rt_fatal(70);
+                dw_n_bad = mem_inc(dw_n_bad);
+                dw_close(i);
                 return 1;
             }
             let bl = rx_body_len(fs);
@@ -2229,7 +2242,7 @@ fn dw_read_status() -> u64 {
     }
     if it == DW_LOOP && dw_st[i] != DwState.Free {
         // the old loop's fuel ran out
-        rt_fatal(70);
+        dw_close(i);
         return 1;
     }
     if dw_st[i] == DwState.Free {
@@ -2238,7 +2251,8 @@ fn dw_read_status() -> u64 {
     if pos > 0 {
         let inn = dw_fill(i);
         if pos > inn {
-            rt_fatal(70);
+            // the fill holds every byte read: the slot is closed otherwise
+            dw_close(i);
             return 1;
         }
         let mv = inn - pos;
@@ -2269,7 +2283,7 @@ fn dw_read_status() -> u64 {
     }
     if n == 0 {
         // the callers queue only n > 0
-        rt_fatal(70);
+        // (nothing is queued otherwise)
         return 0;
     }
     dw_cp2(dw_ahb(), DW_AHB, 32 * an, h32, 32, 0, 32);
@@ -2292,8 +2306,7 @@ var dw_apeer: u64;
         return 0;
     }
     if i >= DW_MAX {
-        // the old index trapped
-        rt_fatal(70);
+        // the old index trapped; nothing is queued now
         return 0;
     }
     if dw_st[i] != DwState.Live {
@@ -2325,7 +2338,7 @@ fn dw_flush_ann() -> u64 {
     let m = dw_an;
     dw_an = 0;
     if m > DW_ANN {
-        rt_fatal(70);
+        // (the queue is dropped otherwise)
         return 0;
     }
     let k = rlp_put_bytes_s(dw_bld, DW_BLDN, 16, dw_aty, m);
@@ -2345,7 +2358,6 @@ fn dw_flush_ann() -> u64 {
     while j < m fuel DW_ANN {
         let ok = mem_add(16, k);
         if ok >= DW_BLDN {
-            rt_fatal(70);
             return 0;
         }
         mem_st8(dw_bld, DW_BLDN, ok, 0xa0);

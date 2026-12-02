@@ -1,0 +1,35 @@
+# store/v2_reclaim with the pins of 5803e290 undone (tests/conc/cases pin_m_stale):
+# an empty view in a process that is not the layers' owner pins its private
+# v2l_next, and v2l_reclaim takes a bound below the id it already freed for
+# the ring's wrap
+# v2's reader pins under the model checker (src-tl/tests/mc_pin.tl): the
+# epoch table (store/v2_merge.tl v2e_*), the adoption's free list
+# (v2m_free), the delta layers' pins, view and ring reclaim
+# (store/v2_delta.tl v2l_*) and the forked reader's start and reads
+# (node/state_disk2_rd.tl sd2r_*). The real files do not link standalone
+# (the store), so each copy keeps only the functions the protocol runs, at
+# their own lines (every other line blanked), and the shared words' page
+# helpers inline (pf_r64 / pf_w64 on a reader slot, the epoch table or the
+# delta control page become the loads and stores they are), so the hooks
+# name the caller's line. The harness defines the rest: the pages, the
+# superblock's generations, the layers' bytes in the ring (one word a
+# layer) and the free list as a model. Three reader slots (V2E_SLOTS and
+# V2L_NPIN 3, not 64: every slot is a load at each scan, so each is a
+# scheduling point): L's own, its forked reader's, and one spare.
+rt.tl
+lib/os.tl
+store/lines.tl
+xe/xe_sys.tl
+!store/v2_merge.tl
+edit store/v2_merge.tl my %k=map{$_,1}qw(V2Pin v2e_init v2e_sp v2e_reserve v2e_take v2e_hold v2e_unpin v2e_release v2e_advance v2e_advance_lim v2e_advance_gen v2e_min v2e_adoptions v2e_reserve_gen v2m_bget v2m_bset v2m_named v2m_rt_get v2m_rt_put v2m_fl_push v2m_free); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } elsif(!$in && /^session (\w+)/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^(?:const|var) /)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+edit store/v2_merge.tl my $a = qr/(?:[^(),]++|\((?:[^()]++|\([^()]*\))*\))*/; s/\bpf_r64\(($a), (?:16|V2E_TB), ($a)\)/load64(wadd($1, $2))/g; s/\bpf_w64\(($a), (?:16|V2E_TB), ($a),/store64(wadd($1, $2),/g
+edit store/v2_merge.tl s/const V2E_SLOTS = 64;/const V2E_SLOTS = 3; /
+!store/v2_delta.tl
+edit store/v2_delta.tl my %k=map{$_,1}qw(v2l_halt v2l_cr v2l_cw v2l_mine v2l_id v2l_set_id v2l_tpid v2l_start v2l_pin v2l_pin_pid v2l_pin_set v2l_oldest v2l_minpin v2l_publish v2l_punch v2l_reclaim v2l_reset v2l_drop v2l_view_set v2l_view_below v2l_view_seq v2l_view_word v2l_rd_scan); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } elsif(!$in && /^session (\w+)/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^(?:const|var) /)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+edit store/v2_delta.tl s/\bpf_r64\(v2l_ctl, V2L_CB, off\)/load64(wadd(v2l_ctl, off))/g; s/\bpf_w64\(v2l_ctl, V2L_CB, off, v\)/store64(wadd(v2l_ctl, off), v)/g; s/\bos_punch\(/md_punch(/g
+edit store/v2_delta.tl s/const V2L_NPIN = 64; /const V2L_NPIN = 3;  /
+edit store/v2_delta.tl s/v2l_mine\(\) == 0 && v2l_ctl != 0 && v2l_canary != 4/0 == 1/ or die; s/use < v2l_pzid && v2l_canary != 5/0 == 1/ or die
+!node/state_disk2_rd.tl
+edit node/state_disk2_rd.tl my %k=map{$_,1}qw(sd2r_advance sd2r_behind sd2r_start sd2r_keep sd2r_unhold sd2r_begin sd2r_ready sd2r_retry); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } elsif(!$in && /^session (\w+)/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^(?:const|var) /)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+tests/mc.tl
+tests/mc_pin.tl

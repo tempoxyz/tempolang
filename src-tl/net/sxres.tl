@@ -287,8 +287,8 @@ fn sq_reset(ep: u64) -> u64 {
         sq_cpy(out + k, c, cl);
         return k + cl;
     }
-    rt_fatal(70);
-    return 0;
+    // past those bounds: answered Error
+    return sq_err(out, id);
 }
 
 @span(out, 9) fn sq_err(out: u64, id: u64) -> u64 {
@@ -583,7 +583,7 @@ fn sq_want(ep: u64, v: u64, target: u64, at: u64) -> u64 {
         sq_tried[e] = 0;
         return 1;
     }
-    rt_fatal(70);
+    // e < SQ_WN above: not wanted
     return 0;
 }
 
@@ -592,8 +592,7 @@ fn sq_want(ep: u64, v: u64, target: u64, at: u64) -> u64 {
 // a bitmask of the members.
 @pre(e < 256) fn sq_pick(e: u64, up: u64, me: u64, n: u64) -> u64 {
     if n > 64 {
-        // the old shifts by a member past 63 trapped
-        rt_fatal(70);
+        // the old shifts by a member past 63 trapped: none
         return SQ_NONE;
     }
     let t = sq_tgt[e];
@@ -672,8 +671,8 @@ fn sq_want(ep: u64, v: u64, target: u64, at: u64) -> u64 {
         sq_reqs = mem_inc(sq_reqs);
         return sq_req(sq_txb(), sq_nid, sq_wv[b]);
     }
-    // sq_pick returns a member below n <= 64
-    rt_fatal(70);
+    // sq_pick returns a member below n <= 64: none now
+    sq_at[b] = mem_add(now, sq_retry);
     return 0;
 }
 
