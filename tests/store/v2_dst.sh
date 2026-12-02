@@ -78,7 +78,7 @@ T=${TMPDIR:-/tmp}/tl-store-v2.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-"$TLC" build0 src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl $S/v2_sim.tl $S/v2_wal_sim.tl $S/drivers/v2_dst.tl -o "$T/v2_dst" >/dev/null || { echo "v2_dst build FAILED"; exit 1; }
+"$TLC" build0 src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/ndb_ck_none.tl $S/v2_nrun.tl $S/v2_sim.tl $S/v2_wal_sim.tl $S/drivers/v2_dst.tl -o "$T/v2_dst" >/dev/null || { echo "v2_dst build FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 # ONE="MODE SEED BLOCKS BUCKET PRE": that run alone (tests/bugrev's cases)
 if [ -n "${ONE:-}" ]; then
@@ -317,6 +317,94 @@ for c in 4; do
     done
     if [ $caught = 0 ]; then echo "v2_dst nrun canary $c NOT caught in 40 seeds"; fail=1
     else echo "v2_dst nrun canary $c caught (seed $caught, exit $code)"; fi
+done
+# The external storage-root owner (store/v2.tl v2_config_xown, TL_D3_NDB;
+# the driver's TL_V2_DST_XOWN=1: account 5's slots never reach v2, the
+# model roots them and gives v2 that storage root, v2_xown_stage, in every
+# block that changed them): every mode but the pipelined and sealer ones
+# (u, p, P restage layers, store/v2_wal.tl v2_stage_layer, refused for it)
+# at seeds 1..SEEDS, buckets 0 and 2; the given modes and D merging every
+# block and every 32, also with every merge re-rooted whole
+# (TL_V2_RECHECK=1); the given modes with the bucket records installed
+# unchecked; the power loss at every disk op of a finalize. Roots must be
+# given (given= > 0). Then the canary (TL_V2X_CAN=1: a merge roots the
+# owner from its pages' record) must be caught in modes D and G.
+xo=0
+xg=0
+xone() { # the run's name, then the driver's environment and arguments
+    name=$1; shift
+    out=$(run env TL_V2_DST_XOWN=1 "$@" 2>&1); rc=$?
+    last=$(echo "$out" | tail -n 1)
+    xo=$((xo + 1))
+    g=$(echo "$out" | sed -n 's/^v2_dst xown staged=[0-9]* given=\([0-9]*\).*/\1/p' | tail -n 1)
+    xg=$((xg + ${g:-0}))
+    case "$last" in
+        *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL xown $name rc=$rc: $last"; fail=1; } ;;
+        *) echo "v2_dst FAIL xown $name rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+    esac
+}
+for m in d c x D C X U V w G H I; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        for b in 0 2; do
+            xone "$m seed $s bucket $b" "$T/v2_dst" $m $s $BLOCKS $b $((s % 2))
+        done
+        s=$((s + 1))
+    done
+done
+for m in G H I D; do
+    for k in 1 32; do
+        s=1
+        while [ $s -le $SEEDS ]; do
+            xone "$m seed $s merge every $k" "$T/v2_dst" $m $s $BLOCKS 2 $((s % 2)) 0 1 0 0 0 0 0 $k
+            xone "$m seed $s merge every $k recheck" TL_V2_RECHECK=1 "$T/v2_dst" $m $s $BLOCKS 2 $((s % 2)) 0 1 0 0 0 0 0 $k
+            s=$((s + 1))
+        done
+    done
+done
+for m in G H I; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        xone "records $m seed $s" TL_V2_RECHECK=9999 "$T/v2_dst" $m $s $BLOCKS 4 $((s % 2)) 0 1 0 0 0 0 0 0 0 0 1
+        s=$((s + 1))
+    done
+done
+o=1
+while [ $o -le 64 ]; do
+    xone "op $o" "$T/v2_dst" C 1 40 2 $((o % 2)) 0 1 0 0 0 0 0 $((1 + (o + 1) % 3)) $o
+    o=$((o + 1))
+done
+# a datadir's first NDB open (TL_V2_DST_XOWN=2: the owner armed but
+# ordinary until block BLOCKS / 2, then made external after a clean close
+# and open with a checkpoint written at once; at the end an open without
+# it armed refused, 21, and the checkpoint read back)
+for m in D G H I C; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        for b in 0 2; do
+            out=$(run env TL_V2_DST_XOWN=2 "$T/v2_dst" $m $s $BLOCKS $b $((s % 2)) 2>&1); rc=$?
+            last=$(echo "$out" | tail -n 1)
+            xo=$((xo + 1))
+            case "$last" in
+                *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL xown first open $m seed $s bucket $b rc=$rc: $last"; fail=1; } ;;
+                *) echo "v2_dst FAIL xown first open $m seed $s bucket $b rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+            esac
+        done
+        s=$((s + 1))
+    done
+done
+echo "v2_dst xown runs=$xo given=$xg"
+[ "$xg" -gt 0 ] || { echo "v2_dst FAIL xown: no storage root given"; fail=1; }
+for m in D G; do
+    s=1; caught=0; code=0
+    while [ $s -le 40 ] && [ $caught = 0 ]; do
+        out=$(run env TL_V2_DST_XOWN=1 TL_V2X_CAN=1 "$T/v2_dst" $m $s 120 2 0 2>&1); rc=$?
+        last=$(echo "$out" | tail -n 1)
+        case "$last" in *" fail=0") [ $rc -eq 0 ] || { caught=$s; code=$rc; } ;; *) caught=$s; code=$rc ;; esac
+        s=$((s + 1))
+    done
+    if [ $caught = 0 ]; then echo "v2_dst xown canary ($m) NOT caught in 40 seeds"; fail=1
+    else echo "v2_dst xown canary ($m) caught (seed $caught, exit $code)"; fi
 done
 # 45: given-roots merges make and deepen no trie (simdisk: in-line merges;
 # 46 and 47, the adoption's loads, run in tests/store/v2_kill.sh); 52: a

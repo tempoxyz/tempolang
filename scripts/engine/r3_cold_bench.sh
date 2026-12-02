@@ -28,9 +28,9 @@ mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 TLC=${TLC:-tests/store/tlc}
 S=src-tl/store
-L="src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl"
+L="src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/ndb_ck_none.tl"
 # shellcheck disable=SC2086
-"$TLC" build0 $L $S/v2_file.tl $S/v2_wal_file.tl $S/r3_sys.tl $S/r3.tl $S/v3_r3p.tl $S/drivers/r3_cold_bench.tl -o "$T/cb" > /dev/null || { echo "r3_cold_bench build FAILED"; exit 1; }
+"$TLC" build0 $L $S/v2_file.tl $S/v2_wal_file.tl $S/r3_sys.tl $S/r3.tl $S/r3x_none.tl $S/v3_r3p.tl $S/drivers/r3_cold_bench.tl -o "$T/cb" > /dev/null || { echo "r3_cold_bench build FAILED"; exit 1; }
 D=${DATA:-$T}
 mkdir -p "$D"
 BUCKETS=${BUCKETS:-512 32}

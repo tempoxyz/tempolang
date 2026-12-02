@@ -68,6 +68,7 @@ node/pc_vc.tl
 node/pc_vc2.tl
 node/pc_zone.tl
 store/mpt_mem.tl
+store/mpt_mem_fork.tl
 store/state.tl
 store/fork_skip.tl
 store/state_r3_none.tl

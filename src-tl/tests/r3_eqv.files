@@ -15,5 +15,6 @@ xe/xe_sys.tl
 store/r3_sys.tl
 std/bytes.tl
 store/r3.tl
+store/r3x_none.tl
 store/r3_nostore.tl
 store/drivers/r3_eqv.tl

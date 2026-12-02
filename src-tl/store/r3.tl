@@ -199,12 +199,15 @@ enum R3Rec {
     Evict,               // close e @8 | next close nb @16 | idle closes k @24 | view @32 (r3_evict)
     Move,                // version @8: the split table's next version (r3_plan, r3_apply_move)
     Proof,               // a key's path asked for (r3_pf_rec): st, sum, last, request @8 | owner @16 | key @48 | batch @80
+    XRoot,               // owner @16: the external owner's storage root of this close is the seam's (r3_config_xown mode Ext, r3_xclose)
 }
 
 // account flags (root block w7)
 const R3_A_PUT = 1;
 const R3_A_WIPED = 2;
 const R3_A_STOR = 4;
+// 8: the combine cache is allocated (r3_cache)
+const R3_A_XR = 16;       // the external owner: its storage root of this close from the seam (r3x_root)
 
 // errors (a worker's err word, r3_root's result)
 enum R3Err {
@@ -222,6 +225,7 @@ enum R3Err {
     Leaves,
     Prod,                // a publish outside r3's producer (r3_prod): exit 100
     Split = 15,          // (kept at 15, R3Err.Ws's successor: tests/store/r3_dst.sh's canary 92 reads it) regions (r3_config_split): a write routed to another worker, a region's trie missing, an area or the overlay full
+    Ext,                 // the external owner (r3_config_xown mode Ext): a seam call failed, or a write of its storage reached a worker
 }
 
 var r3_sh0: u64;          // the shared mapping
@@ -3758,6 +3762,10 @@ var r3_cur: R3Close;      // epoch of the block being applied (its close count +
 // record's bytes): the dirty marks, the hash-ahead count r3_ops, the bucket
 // notes and, at the close, the storage roots and R3Err.NoAcct.
 @span(own, 32, slot, 32, val, 32) fn r3_apply_slot_kv(own: u64, slot: u64, val: u64) -> u64 {
+    // the external owner's storage is never r3's (r3_config_xown)
+    if r3_xmode == R3Xo.Ext && r3_isx(own) == 1 {
+        return r3_xfail(1);
+    }
     r3_kload(own, 1);
     r3_kload(slot, 0);
     let rb = 0;
@@ -3795,9 +3803,19 @@ var r3_cur: R3Close;      // epoch of the block being applied (its close count +
     return rb;
 }
 
-// A DEL record: owner @16 (every worker gets it).
+// A DEL record: owner @16 (every worker gets it). The external owner's
+// (r3_config_xown mode Ext) is its account's alone: no worker holds its
+// storage trie.
 @total fn r3_apply_del() -> u64 {
     r3_kload(mpt_sl(bufaddr(r3_rec), 256, 16, 32), 1);
+    if r3_isext(mpt_sl(bufaddr(r3_rec), 256, 16, 32)) == 1 {
+        if r3_wof(r3_ow[0] >> 60) == r3_w {
+            let xb = r3_owner();
+            r3_pend(xb);
+            r3_s(xb, 7, (r3_g(xb, 7) | R3_A_WIPED) & not(R3_A_PUT));
+        }
+        return 0;
+    }
     let rb = r3_owner();
     r3_touch(rb);
     let mine = r3_mine();
@@ -4249,6 +4267,141 @@ var r3_xs: [u8; 2048];
 }
 
 // Phase 1 of a close: flush the touched slots, export their summaries.
+// The external owner (docs/engine/ndb.md (b), r3_config_xown mode Ext): one owner's storage trie is never held by
+// r3. The producer diverts every write of it to the linked seam
+// r3x_put(hashed slot32, value32 BE; zero deletes), an r3_delacct of it to
+// r3x_wipe() (then the DEL broadcast as for any account: its leaf goes),
+// and each r3_close(bn) first to r3x_close(bn) (the seam closes block bn
+// at the same position); after a close in which the owner was written it
+// publishes an XROOT record (owner @16) to the owner's account worker,
+// before the CLOSE records. That worker's phase 2 takes the owner's
+// storage root of bn from r3x_root(bn, out32) (which waits until the seam
+// has it; nonzero fails the close) for the leaf, as a STOR would from the
+// slots, and exports it. No worker ever loads, reveals, hashes or makes
+// bucket records of that trie; a write of it reaching a worker, or any
+// seam error, fails the close or r3_root with R3Err.Ext (r3_xfail). An account write without an XROOT keeps the leaf's storage
+// root, a DEL removes the leaf, and a re-creation starts at the empty
+// root until the next XROOT. Seams: store/r3x_none.tl (every call fails:
+// builds that never configure Ext), store/r3x_model.tl (tests).
+machine R3Xo {
+    Off, Ext;
+    * -> Off;
+    * -> Ext;
+}
+var r3_xmode: R3Xo;
+var r3_xh: [u64; 4];      // its hashed owner, BE words (as r3_ow)
+// The producer, under Ext: the owner written (r3x_put or r3x_wipe) since
+// the last close, so the next close publishes an XROOT.
+machine R3Xd {
+    Clean, Dirty;
+    * -> Clean;
+    * -> Dirty;
+}
+var r3_xdirty: R3Xd;
+
+// mode 2 Ext (any other: Off), before r3_start (the workers
+// inherit it).
+@span(owner32, 32) fn r3_config_xown(mode: u64, owner32: u64) -> u64 {
+    r3_xmode = R3Xo.Off;
+    r3_xdirty = R3Xd.Clean;
+    if mode == 2 {
+        r3_xmode = R3Xo.Ext;
+    }
+    r3_xh[0] = bswap(load64(owner32));
+    r3_xh[1] = bswap(load64(owner32 + 8));
+    r3_xh[2] = bswap(load64(owner32 + 16));
+    r3_xh[3] = bswap(load64(owner32 + 24));
+    return 0;
+}
+
+// 1: the 32 bytes at p are the configured owner.
+@span(p, 32) fn r3_isx(p: u64) -> u64 {
+    if bswap(load64(p)) == r3_xh[0] && bswap(load64(p + 8)) == r3_xh[1] && bswap(load64(p + 16)) == r3_xh[2] && bswap(load64(p + 24)) == r3_xh[3] {
+        return 1;
+    }
+    return 0;
+}
+
+// 1: the 32 bytes at p are the external owner (mode Ext).
+@span(p, 32) fn r3_isext(p: u64) -> u64 {
+    if r3_xmode != R3Xo.Ext {
+        return 0;
+    }
+    return r3_isx(p);
+}
+
+// A seam call's nonzero answer, or a write of the external owner's storage
+// in a worker (site, the first one kept): no root is made from it. A
+// worker's close fails with R3Err.Ext (its err word, so r3_root answers
+// it); the producer's next r3_root answers R3Err.Ext.
+var r3_xerr: u64;         // the first failure's site + 1 (0: none)
+
+@total fn r3_xfail(site: u64) -> u64 {
+    if r3_xerr == 0 {
+        r3_xerr = wadd(site, 1);
+    }
+    r3_err = R3Err.Ext;
+    return 1;
+}
+
+// The producer: a write of the external owner's storage (hashed slot,
+// 32-byte BE value) into the seam.
+@span(slot, 32, val, 32) fn r3_xput(slot: u64, val: u64) -> u64 {
+    r3_xdirty = R3Xd.Dirty;
+    if r3x_put(slot, val) != 0 {
+        return r3_xfail(2);
+    }
+    return 0;
+}
+
+// The producer, at r3_close(bn) before its CLOSE records: the seam closes
+// bn; after writes of the owner, an XROOT to its account worker.
+fn r3_xclose(bn: R3Close) -> u64 {
+    if r3x_close(bn) != 0 {
+        return r3_xfail(3);
+    }
+    if r3_xdirty == R3Xd.Clean {
+        return 0;
+    }
+    r3_xdirty = R3Xd.Clean;
+    let w = r3_wof(r3_xh[0] >> 60);
+    let at = r3_slot_at(w);
+    let sh = r3_sh();
+    pf_w64(sh, R3_SHB, at, R3Rec.XRoot);
+    let j = 0;
+    while j < 4 fuel 4 {
+        pf_w64(sh, R3_SHB, at + 16 + (j << 3), bswap(r3_xh[j]));
+        j = j + 1;
+    }
+    return r3_publish(w, 1);
+}
+
+// An XROOT record at r3_rec (its owner's account worker): the owner's
+// account pended, its storage root of this close the seam's (R3_A_XR).
+fn r3_apply_xroot() -> u64 {
+    let op = mpt_sl(bufaddr(r3_rec), 256, 16, 32);
+    if r3_isext(op) == 0 {
+        return r3_xfail(5);
+    }
+    r3_kload(op, 1);
+    if r3_wof(r3_ow[0] >> 60) != r3_w {
+        return r3_xfail(6);
+    }
+    let rb = r3_owner();
+    r3_pend(rb);
+    r3_s(rb, 7, r3_g(rb, 7) | R3_A_XR);
+    return 0;
+}
+
+// Phase 2: the external owner's storage root of the close that runs
+// (r3_blk_q) into r3_dg.
+fn r3_xroot_dg() -> u64 {
+    if r3x_root(r3_blk_q, bufaddr(r3_dg)) != 0 {
+        return r3_xfail(7);
+    }
+    return 0;
+}
+
 @halts("unreviewed") fn r3_phase1(q: u64) -> u64 {
     let tc0 = r3s_now();
     let hc0 = r3_nhash;
@@ -4846,7 +4999,9 @@ var r3_acs: [u8; 2048];   // this worker's account slots' summaries (16 records)
             j = j + 1;
         }
         if (f & R3_A_PUT) != 0 {
-            if (f & (R3_A_STOR | R3_A_WIPED)) != 0 {
+            if (f & R3_A_XR) != 0 {
+                r3_xroot_dg();
+            } else if (f & (R3_A_STOR | R3_A_WIPED)) != 0 {
                 if (f & R3_A_STOR) == 0 {
                     rlp_copy_from(bufaddr(r3_dg), 32, 0, bufaddr(r3_eroot), 32, 0, 32);
                 } else {
@@ -4874,14 +5029,18 @@ var r3_acs: [u8; 2048];   // this worker's account slots' summaries (16 records)
             r3_sroot_out(so0, rb2, bufaddr(r3_eroot), 0);
             r3_del(1);
             r3_bk_note(1);
-        } else if (f & R3_A_STOR) != 0 {
+        } else if (f & (R3_A_STOR | R3_A_XR)) != 0 {
             let lf2 = r3_get(1);
             if lf2 == 0 {
                 r3_err = R3Err.NoAcct;
                 return r3_halt(R3_HALT + R3Err.NoAcct);
             }
             let so2 = r3_sroot_off(lf2);
-            r3_cache_root(rb2);
+            if (f & R3_A_XR) != 0 {
+                r3_xroot_dg();
+            } else {
+                r3_cache_root(rb2);
+            }
             let vl2 = r3_vlen(lf2);
             rlp_copy_from(bufaddr(r3_vb), 256, 0, r3_pool(), R3_PB, r3_bo(lf2, R3_B_VAL), vl2);
             rlp_copy_from(bufaddr(r3_vb), 256, so2, bufaddr(r3_dg), 32, 0, 32);
@@ -4995,8 +5154,9 @@ fn r3_close_p1(q: u64, bn: R3Close) -> R3Flushed {
     r3_shw(1024 * (r3_w & 15) + R3_C_CT0, r3_ct[0]);
     r3_blk_q = bn;
     r3_phase1(q);
-    // a region error (r3_spfail) fails the close before its exports count
-    if r3_sperr != 0 {
+    // a region error (r3_spfail) or an external owner's (r3_xfail) fails
+    // the close before its exports count
+    if r3_sperr != 0 || r3_xerr != 0 {
         return 0;
     }
     r3_ct[1] = r3s_now();
@@ -5041,7 +5201,7 @@ fn r3_close_bar(f: R3Flushed, bn: R3Close) -> R3Synced {
 
 fn r3_close_p2(s: R3Synced, q: u64, bn: R3Close) -> R3Combined {
     r3_phase2(q);
-    if r3_sperr != 0 {
+    if r3_sperr != 0 || r3_xerr != 0 {
         return 0;
     }
     r3_ct[3] = r3s_now();
@@ -5127,6 +5287,9 @@ fn r3_close_end(c: R3Combined, q: u64, bn: R3Close) -> u64 {
     let q = bn & 1;
     let f = r3_close_p1(q, bn);
     if f == 0 {
+        if r3_xerr != 0 {
+            return R3Err.Ext;
+        }
         if r3_sperr != 0 {
             return R3Err.Split;
         }
@@ -5138,6 +5301,9 @@ fn r3_close_end(c: R3Combined, q: u64, bn: R3Close) -> u64 {
     }
     let c = r3_close_p2(s, q, bn);
     if c == 0 {
+        if r3_xerr != 0 {
+            return R3Err.Ext;
+        }
         if r3_sperr != 0 {
             return R3Err.Split;
         }
@@ -5476,6 +5642,9 @@ var r3_cst: [u64; 8];     // close sub-phases (r3_wstat 34..): 0 hot marks ns, 1
             tail = tail + 1;
         } else if kind == R3Rec.Proof {
             r3_pf_rec();
+            tail = tail + 1;
+        } else if kind == R3Rec.XRoot {
+            r3_apply_xroot();
             tail = tail + 1;
         } else if kind == R3Rec.Close {
             let bn = pf_r64(bufaddr(r3_rec), 256, 8);
@@ -7968,7 +8137,11 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
 // come only from r3_slot_sp's samples, so a producer that uses r3_slot
 // alone never makes regions; a write here into a region another worker
 // holds fails that worker's close with R3Err.Split rather than misroute.
+// The external owner's (r3_config_xown mode Ext) goes to the seam instead.
 @refines(r3k_ref_step, r3k_abs) @span(owner, 32, slot, 32, val, 32) fn r3_slot(p: R3Prod, owner: u64, slot: u64, val: u64) -> u64 {
+    if r3_xmode == R3Xo.Ext && r3_isx(owner) == 1 {
+        return r3_xput(slot, val);
+    }
     let w = r3_wof(pf_r8(slot, 32, 0) >> 4);
     return r3_slot_w(w, owner, slot, val);
 }
@@ -7976,6 +8149,9 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
 // A storage write under regions (r3_config_split): routed by the split
 // table and sampled for the plan (r3_proute), then as r3_slot.
 @span(owner, 32, slot, 32, val, 32) fn r3_slot_sp(p: R3Prod, owner: u64, slot: u64, val: u64) -> u64 {
+    if r3_xmode == R3Xo.Ext && r3_isx(owner) == 1 {
+        return r3_xput(slot, val);
+    }
     let w = r3_wof(pf_r8(slot, 32, 0) >> 4);
     if r3_spl_on != 0 {
         w = r3_proute(owner, slot, w);
@@ -8034,8 +8210,15 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
 }
 
 // The account is gone: its leaf and its storage (a later r3_acct makes it
-// again, with empty storage).
+// again, with empty storage). The external owner's storage is the seam's
+// to empty (r3x_wipe).
 @refines(r3k_ref_step, r3k_abs) @span(addr, 32) fn r3_delacct(p: R3Prod, addr: u64) -> u64 {
+    if r3_xmode == R3Xo.Ext && r3_isx(addr) == 1 {
+        r3_xdirty = R3Xd.Dirty;
+        if r3x_wipe() != 0 {
+            r3_xfail(4);
+        }
+    }
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let at = r3_slot_at(w);
@@ -8195,9 +8378,10 @@ var r3_wq_steps: u64;      // stats: steps taken
 }
 
 // Every worker reveals and hashes owner's storage trie (32 bytes, hashed)
-// in its idle time (none inline: the inline engine has no idle time).
+// in its idle time (none inline: the inline engine has no idle time; none
+// of the external owner's, which no worker holds).
 @span(owner, 32) fn r3_warm(p: R3Prod, owner: u64) -> u64 {
-    if r3_inline == 1 {
+    if r3_inline == 1 || r3_isext(owner) == 1 {
         return 0;
     }
     let w = 0;
@@ -8953,11 +9137,15 @@ var r3_pf_why: u64;                // the last r3_pf_get that answered 1: where 
     return 0;
 }
 
-// Block bn's writes end (blocks close in order, from any first number).
+// Block bn's writes end (blocks close in order, from any first number);
+// under Ext the seam's close of bn and its XROOT first (r3_xclose).
 @run @refines(r3k_ref_step, r3k_abs) @total fn r3_close(p: R3Prod, bn: R3Close) -> u64 {
     r3p_tc[bn & 63] = r3s_now();
     // the close's time, for the workers' timeline (r3_ctl)
     r3_shw(R3_OOFF + 64 * (bn % 64) + 48, r3p_tc[bn & 63]);
+    if r3_xmode == R3Xo.Ext {
+        r3_xclose(bn);
+    }
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let at = r3_slot_at(w);
@@ -9120,6 +9308,10 @@ var r3p_last2: [u64; 128];
 
 // Root of block bn into out (32 bytes): 0, or an error (a worker's).
 @run @refines(r3k_ref_step, r3k_abs) @span(out, 32) fn r3_root(bn: R3Close, out: u64) -> u64 {
+    // the producer's external-owner seam failed (r3_xfail): no root
+    if r3_xerr != 0 {
+        return R3Err.Ext;
+    }
     let t0 = r3s_now();
     let e = r3_wait_p3(wadd(bn, 1));
     if e != 0 {

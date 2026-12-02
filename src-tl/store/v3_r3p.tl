@@ -614,7 +614,23 @@ fn v3p_crefs(lo: u64, hi: u64) -> u64 {
 // agree. r3 is told every write of the layers above them (at its start:
 // node/state_disk3_r3.tl d3s_catchup), so it never asks about a prefix the
 // layers changed.
+// The NDB root engine's process (store/ndb_r3.tl): every answer empty, the
+// store never read (its engine's trie is built from first writes).
+machine V3pEmpty {
+    Off, On;
+    * -> On;
+}
+var v3p_empty: V3pEmpty;
+
+@total fn r3p_empty_on() -> u64 {
+    v3p_empty = V3pEmpty.On;
+    return 0;
+}
+
 @span(owner, 32, key, 32, out, R3_SB) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
+    if v3p_empty == V3pEmpty.On {
+        return 0;
+    }
     let t0 = r3s_now();
     let m0 = v2_pc_miss;
     let off0 = v2l_off;
@@ -801,6 +817,9 @@ fn v3p_pv_add(t0: u64, m0: u64) -> u64 {
 }
 
 @span(owner, 32, key, 32, buf, V3P_LVB) fn r3p_leaves(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
+    if v3p_empty == V3pEmpty.On {
+        return 0;
+    }
     let off0 = v2l_off;
     if v2g_on == 1 && v3p_canary != 3 {
         v2l_off = 1;
@@ -819,7 +838,7 @@ fn v3p_pv_add(t0: u64, m0: u64) -> u64 {
 // view (an inline engine reads the node's live view, whose summaries can be
 // later than r3's base: no records there).
 @span(owner, 32) fn r3p_depth(st: u64, owner: u64) -> u64 {
-    if v2g_on == 0 || r3_inline == 1 {
+    if v2g_on == 0 || r3_inline == 1 || v3p_empty == V3pEmpty.On {
         return 0;
     }
     v3p_hold();
@@ -839,6 +858,9 @@ fn v3p_pv_add(t0: u64, m0: u64) -> u64 {
 
 // The leaf count of the level-d bucket of key in that trie at the base.
 @span(owner, 32, key, 32) fn r3p_cnt(st: u64, owner: u64, key: u64, d: u64) -> u64 {
+    if v3p_empty == V3pEmpty.On {
+        return 0;
+    }
     if r3p_depth(st, owner) != d || d == 0 {
         return 0;
     }
@@ -1014,7 +1036,7 @@ fn v3p_catchup(n: u64) -> u64 {
 var v3p_n_adv: u64;
 
 fn r3p_advance(view: u64) -> u64 {
-    if r3_inline == 1 || r3_isw == R3Side.Producer {
+    if r3_inline == 1 || r3_isw == R3Side.Producer || v3p_empty == V3pEmpty.On {
         return 1;
     }
     v3p_hold();

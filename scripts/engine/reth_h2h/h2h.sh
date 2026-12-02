@@ -21,7 +21,7 @@ T=${TMPDIR:-/tmp}/h2h.$$
 mkdir -p "$T" "$DB"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-sh scripts/build0.sh -o "$T/r3b" src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/r3_sys.tl $S/r3.tl $S/drivers/r3_bench.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl || { echo "r3_bench build FAILED"; exit 1; }
+sh scripts/build0.sh -o "$T/r3b" src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/r3_sys.tl $S/r3.tl $S/r3x_none.tl $S/drivers/r3_bench.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl || { echo "r3_bench build FAILED"; exit 1; }
 RING=${RING:-3000000} WINDOW=${WINDOW:-1000000} HOLDERS=${HOLDERS:-2000}
 echo "h2h head=$(git rev-parse --short HEAD 2>/dev/null) cpu=\"$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ //')\" cpus=$CPUS governor=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null) thp=$(sed 's/.*\[\(.*\)\].*/\1/' /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null)"
 for b in ${BLOATS:-0 41000000}; do
