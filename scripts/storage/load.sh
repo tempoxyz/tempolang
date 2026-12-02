@@ -211,6 +211,16 @@ else
 fi
 [ -z "$(sb_head "$url")" ] || sb_die "load: something already answers on $url"
 nd=$(impl_lone_devnet "$ds" "$log")
+# A genesis gas limit under the selection's byte budget's worth of tip20
+# transfers caps every full block by gas before bytes: 32,259 transfers of
+# 257 B fill the budget (src-tl/xe/xe_pipe.tl xe_sel_take) and need
+# 1,689,307,053 gas at 52,367 each; 1.5e9 (scripts/bench-box/setup.sh's
+# default) holds 28,643. A warning only, for the row to say so.
+gl=$(jq -r '.gasLimit // empty' "$nd/genesis.json" 2> /dev/null || :)
+case $gl in 0x[0-9a-fA-F]* | [0-9]*) gl=$((gl)) ;; *) gl= ;; esac
+if [ -n "$gl" ] && [ "$gl" -lt 1689307053 ]; then
+  echo "load: warning: genesis gas limit $gl holds $((gl / 52367)) tip20 transfers a block (52,367 gas each), under the 32,259 of the selection's byte budget: full blocks are capped by gas, not bytes" >&2
+fi
 dd=$SD/dd/load-$impl-$ds
 rm -rf "$dd"; cp -a "$src" "$dd"
 "$bin" regenesis --chain "$nd/genesis.json" --datadir "$dd" --sync-validator-config-v2 > "$log.regenesis" 2>&1 ||
