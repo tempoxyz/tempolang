@@ -31,7 +31,15 @@ var pcm_ready: PcmInit;
 @range(140737488355328) var pcm_p: u64;     // product (2n + 1 limbs)
 @range(140737488355328) var pcm_vn: u64;    // normalized divisor
 var pcm_n: u64;
-var pcm_big: u64;
+// pcm_word read an input word that does not fit in 40 bits (Big) or not
+// since the last reset (Fits).
+machine PcmBig {
+    Fits, Big;
+    Fits -> Big;
+    Big -> Big;
+    * -> Fits;
+}
+var pcm_big: PcmBig;
 
 fn pcm_init() -> u64 {
     if pcm_ready == PcmInit.On {
@@ -114,7 +122,7 @@ fn pcm_pst(i: u64, v: u64) -> u64 {
         let c = pc_in(buf, off, len, s + i);
         if i < 27 {
             if c != 0 {
-                pcm_big = 1;
+                pcm_big = PcmBig.Big;
             }
         } else {
             v = (v << 8) | c;
@@ -646,18 +654,24 @@ var pcf_n0: u64;
 // gas rule reads the three lengths and the exponent's head (pc_in) before
 // the charge; the operands are loaded from the paid input after it.
 @span(buf, len) fn pc_modexp(buf: u64, off: Off, len: Unpaid, gas: Gas) -> u64 {
-    pcm_big = 0;
+    pcm_big = PcmBig.Fits;
     let bs = pcm_word(buf, off, len, 0) & PCM_M40;
-    let bbig = pcm_big;
-    pcm_big = 0;
+    let bbig = 0;
+    if pcm_big == PcmBig.Big {
+        bbig = 1;
+    }
+    pcm_big = PcmBig.Fits;
     let es = pcm_word(buf, off, len, 32) & PCM_M40;
-    pcm_big = 0;
+    pcm_big = PcmBig.Fits;
     let ms = pcm_word(buf, off, len, 64) & PCM_M40;
-    let mbig = pcm_big;
-    pcm_big = 0;
+    let mbig = 0;
+    if pcm_big == PcmBig.Big {
+        mbig = 1;
+    }
+    pcm_big = PcmBig.Fits;
     pcm_word(buf, off, len, 32);
     let osaka = pc_fork >= FORK_OSAKA;
-    if osaka && (pcm_big == 1 || bbig == 1 || mbig == 1 || bs > 1024 || es > 1024 || ms > 1024) {
+    if osaka && (pcm_big == PcmBig.Big || bbig == 1 || mbig == 1 || bs > 1024 || es > 1024 || ms > 1024) {
         pc_gas = gas;
         return 1;
     }
@@ -666,7 +680,7 @@ var pcf_n0: u64;
         mx = ms;
     }
     let cost = PCM_HUGE;
-    if pcm_big == 0 && bbig == 0 && mbig == 0 {
+    if pcm_big == PcmBig.Fits && bbig == 0 && mbig == 0 {
         // exponent head: its first min(32, es) bytes
         let hl = es;
         if hl > 32 {
