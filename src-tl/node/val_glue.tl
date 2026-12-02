@@ -2758,7 +2758,7 @@ fn vg_iq_admit(end: u64) -> u64 {
 // (drivers/sx_validator.tl): the intake queue and the RPC's requests, for
 // about VG_IN_US (the queue half of it first, the RPC at least one
 // request). Returns the RPC's busy level (node/val_rpc.tl vr_poll_until).
-@run(report) fn node_intake(now: u64) -> u64 {
+@input @run(report) fn node_intake(now: u64) -> u64 {
     vt_settle(VtSite.Intake);         // voter.tl vt_ds
     vg_inf_pub();
     if spv_role == SpvRole.Consensus {

@@ -519,7 +519,7 @@ fn rw_frames(i: u64) -> u64 {
 }
 
 // Connection i is readable (node/rpc_http.tl rh_wait).
-@nondeterministic("reads WebSocket bytes from a client socket and parses its frames: input from clients") fn rws_readable(i: u64) -> u64 {
+@run(report) @input @nondeterministic("reads WebSocket bytes from a client socket and parses its frames: input from clients") fn rws_readable(i: u64) -> u64 {
     if i >= RW_N {
         return 0;
     }
@@ -913,7 +913,7 @@ fn m_unsubscribe() -> u64 {
 
 // Called from rpc_dispatch (node/rpc.tl); no method name is longer than
 // 65536 bytes.
-@roots(report) @span(m, mn) fn rpc_ws_methods(m: u64, mn: u64) -> u64 {
+@run(report) @input @roots(report) @span(m, mn) fn rpc_ws_methods(m: u64, mn: u64) -> u64 {
     if mn > 65536 {
         return 0;
     }

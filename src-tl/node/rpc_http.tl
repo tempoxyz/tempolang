@@ -550,7 +550,7 @@ const RH_MORE = 32768;       // MSG_MORE
 }
 
 // One request on fd: headers, then Content-Length bytes of body.
-@nondeterministic("reads one HTTP request from a client socket (with 5 s socket timeouts) and writes its answer: the JSON-RPC server's per-connection I/O, answers depend on clients") fn rh_serve(fd: u64) -> u64 {
+@run(report) @input @nondeterministic("reads one HTTP request from a client socket (with 5 s socket timeouts) and writes its answer: the JSON-RPC server's per-connection I/O, answers depend on clients") fn rh_serve(fd: u64) -> u64 {
     rh_n_conn = wadd(rh_n_conn, 1);
     rh_rest = 0;
     // 5 s receive and send timeouts (SO_RCVTIMEO 20, SO_SNDTIMEO 21) so a

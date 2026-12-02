@@ -754,7 +754,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
     return 1;
 }
 
-@run @span(from, 32, m, n) fn dk_on_msg(from: u64, m: u64, n: u64) -> u64 {
+@input @run @span(from, 32, m, n) fn dk_on_msg(from: u64, m: u64, n: u64) -> u64 {
     dk_new = 0;
     if dk_on == 0 || n < 1 {
         return 0;
@@ -1350,7 +1350,7 @@ fn dk_deal_msg(j: u64) -> u64 {
     return 1 + cn + 32;
 }
 
-@run @span(from, 32, m, n) fn dk_on_ack(from: u64, m: u64, n: u64) -> u64 {
+@input @run @span(from, 32, m, n) fn dk_on_ack(from: u64, m: u64, n: u64) -> u64 {
     if dk_d_on == 0 || n != 65 {
         return 0;
     }
