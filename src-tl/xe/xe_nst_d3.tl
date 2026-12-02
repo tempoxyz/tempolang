@@ -473,10 +473,53 @@ fn xn_pf_more() -> u64 {
     return 0;
 }
 
+// ---- x3's journal under phase 2 -------------------------------------------------
+// Under phase 2 the general segment's writes go to the general tier's tip
+// (xe_gw_d3.tl), never to disk3's record table, so the record table's
+// journal holds none of them and x3_inv / x3_after1 would keep stale cells.
+// xn_jn / xn_jmark / xn_jent then read the tier's own journal (one entry
+// per write, in write order, truncated by xg_revert): each entry's kid
+// through the key table (xe_st.tl xk_kind, xk_addr, xk_slot). xn_jval and
+// xn_jacct read through bk_state, which phase 2 routes to the tier, so they
+// answer the tip. With phase 2 off nothing here runs.
+// TL_XN_JCAN=1 (canary): the tier's journal reads as empty, the gap this
+// closes, so x3 keeps stale cells; a check that catches it must fail.
+var xn_k_jcan: [u8; 16] = "TL_XN_JCAN=";
+var xn_jcan: u64;
+fn xn_p2_jn() -> u64 {
+    if xn_jcan == 0 {
+        xn_jcan = 1;
+        if d3s_env(bufaddr(xn_k_jcan), 11, d3_env_read(), 0) == 1 {
+            xn_jcan = 2;
+        }
+    }
+    if xn_jcan == 2 {
+        return 0;
+    }
+    return xg_jlen();
+}
+// Entry i: 1 an account key (its address into a20), 2 a slot (its
+// owner's address into a20, the raw slot key into k32), 0 past it.
+@span(a20, 20, k32, 32) fn xn_p2_jent(i: u64, a20: u64, k32: u64) -> u64 {
+    let kid = xg_jkid(i);
+    if kid == 0 {
+        return 0;
+    }
+    hd_copy(a20, xk_addr(kid), 20);
+    if xk_kind(kid) == XsKind.Slot {
+        hd_copy(k32, xk_slot(kid), 32);
+        return 2;
+    }
+    return 1;
+}
+
 // The open block's journal (store/v3_rt.tl: one record per write, in
 // write order, truncated by a revert): its length.
 fn xn_jn() -> u64 {
     xn_d3_own();
+    if xn_wfront_on() == 1 {
+        return xn_p2_jn();
+    }
     // state.tl's journal holds at most ST_J_CAP (4,194,304) records and its
     // consumers' walks are sized to it; disk3's open block may journal up
     // to V3T_JMAX (8,388,608): halt rather than hand them a longer one
@@ -500,6 +543,11 @@ fn xn_d3_own() -> u64 {
 // (disk3 journals every write, so no new epoch is needed).
 fn xn_jmark() -> u64 {
     xn_d3_own();
+    if xn_wfront_on() == 1 {
+        // every general-tier write is journaled (xe_gw_d3.tl xg_prewrite):
+        // the length is the mark, with no checkpoint on the tier's stack
+        return xg_jlen();
+    }
     return v3t_checkpoint();
 }
 
@@ -508,6 +556,9 @@ fn xn_jmark() -> u64 {
 // into k32), 0 past the journal.
 @span(a20, 20, k32, 32) fn xn_jent(i: u64, a20: u64, k32: u64) -> u64 {
     xn_d3_own();
+    if xn_wfront_on() == 1 {
+        return xn_p2_jent(i, a20, k32);
+    }
     if i >= v3t_jn {
         return 0;
     }
