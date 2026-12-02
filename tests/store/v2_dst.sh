@@ -195,6 +195,18 @@ for m in U V u w p P D C X G H I; do
     done
 done
 echo "v2_dst rotating runs=$rot"
+# Seeds a rotating block once failed on, kept: X 803791 (a misdirected
+# write over the only superblock naming the WAL; the other, from before
+# the WAL, opened a fresh one over acknowledged records)
+for one in "X 803791 60 0 1"; do
+    # shellcheck disable=SC2086
+    out=$(run "$T/v2_dst" $one 2>&1); rc=$?
+    last=$(echo "$out" | tail -n 1)
+    case "$last" in
+        *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL kept $one rc=$rc: $last"; fail=1; } ;;
+        *) echo "v2_dst FAIL kept $one rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+    esac
+done
 # page join on (TL_V2_JOIN=1), chunks of 8 index entries (argument 18)
 jr=0
 jn=0

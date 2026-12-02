@@ -1300,6 +1300,18 @@ fn v2w_hdr_check(id: u64) -> u64 {
     return 2;
 }
 
+// The id the WAL's header names when it is whole, else 0.
+fn v2w_hdr_id() -> u64 {
+    let h = bufaddr(v2w_hdr);
+    if v2wd_read(v2w_hdr_off(), h, 512) != 0 {
+        return 0;
+    }
+    if pf_r64(h, 512, 0) != V2W_HMAGIC || pf_r64(h, 512, 16) != wmul(pf_r64(h, 512, 8), 0x9E3779B97F4A7C15) {
+        return 0;
+    }
+    return pf_r64(h, 512, 8);
+}
+
 // The header names id, durable.
 fn v2w_hdr_write(id: u64) -> u64 {
     let h = bufaddr(v2w_hdr);
@@ -1684,6 +1696,11 @@ fn v2w_read_copy(at: u64, seq: u64) -> u64 {
 // record after the superblock replayed: 0, or v2_open's codes, 4, 7, 16
 // (the WAL file holds another datadir's records).
 @span(path, 4096) fn v2w_open(path: u64) -> u64 {
+    return v2w_open_at(path, 0);
+}
+
+// v2w_open; fresh 1 from v2w_create (a WAL already there is stale).
+@span(path, 4096) fn v2w_open_at(path: u64, fresh: u64) -> u64 {
     v2w_init();
     let rc = v2_open(path);
     if rc != 0 {
@@ -1753,6 +1770,28 @@ fn v2w_read_copy(at: u64, seq: u64) -> u64 {
     v2f_clear();
     v2k_dfr = 0;
     if v2_wal_id == 0 {
+        // A superblock naming no WAL beside a WAL whose header names an id
+        // with its first record whole: a superblock naming that id was
+        // durable (records follow it), so the one read is the older copy and
+        // the newer is damaged (a misdirected write over it), when that
+        // record follows this superblock's root. Reported, never a fresh WAL
+        // over acknowledged records. A crash between the header and the
+        // superblock leaves no record and opens as below, as do a create
+        // (fresh) and another datadir's stale WAL (a record from another root).
+        let hid = 0;
+        if fresh == 0 {
+            hid = v2w_hdr_id();
+        }
+        if hid != 0 {
+            v2_wal_id = hid;
+            let n1 = v2w_read_rec(0, 1);
+            v2_wal_id = 0;
+            if n1 != 0 && v2_eq32(mpt_sl(v2w_at(0, V2W_HDR), V2W_HDR, 64, 32), bufaddr(v2_root_c)) == 1 {
+                v2_corrupt(2);
+                v2w_drop();
+                return 4;
+            }
+        }
         // a datadir without a WAL yet: with v2w_prewrite, both halves of
         // the ring written with zeros first (zeros are no record: recovery
         // stops at a header without V2W_MAGIC, as at unwritten blocks), so
@@ -1794,7 +1833,7 @@ fn v2w_read_copy(at: u64, seq: u64) -> u64 {
         return rc;
     }
     v2_close();
-    return v2w_open(path);
+    return v2w_open_at(path, 1);
 }
 
 // Closed without writing (after a crash, or to reopen from the WAL).
