@@ -53,10 +53,13 @@ One MAP_SHARED | MAP_NORESERVE mapping made at open before any fork: a header pa
 (hashed slot, value, stamp, previous version) in open addressing with no entry moves, and a version arena. The
 writer is the stager (L before the stager forks, at open). A write at epoch E (L's commit count of that block,
 carried in the d3x entry) appends the cell's old (value, stamp, prev) to the arena, then sets the value, stamp
-E and prev, under the cell's seqlock word. A key is never removed: a zero value is a version like any other.
-L reads the newest value (every key it misses was last changed at or before the stager's DONE, the record
-table's eviction limit); a forked reader at E walks prev to the newest version at or before E and refuses (pin
-newer) when the chain leaves the arena. The arena keeps the versions of the last K epochs (bytes-bounded).
+E and prev, under the cell's seqlock word. A zero value is a version like any other, and a cell whose value
+went to zero at epoch z is taken over by a new key from z + NDB_R (16) on (one seen key is born and one dies per
+expiring-nonce transaction: without that the table filled after about 1.1M transactions at 75 GiB). L reads the
+newest value (every key it misses was last changed at or before the stager's DONE, the record table's eviction
+limit); a forked reader at E walks prev to the newest version at or before E, and refuses (pin newer) when the
+chain leaves the 2^21-version ring or E is more than NDB_R epochs behind the epoch applied. The table never
+halts: a full table or a failed write is an error the stager turns into its stop.
 
 ## The root workers (store/ndb_root.tl)
 
@@ -87,16 +90,17 @@ tries too), and its canary.
 - **WAL**: per finalized block, the stager appends (block, epoch, the owner's slot ops as (hashed slot, value),
   the storage root after the block, checksum) to ndb.wal and fdatasyncs it before v2's record for that block, so
   NDB's durable head is v2's or one block ahead, never behind.
-- **Checkpoint**: every NDB_CK-th merge (and when ndb.wal passes its budget) the merge child writes every live
-  (hashed slot, value) at block M to ndb.ckpt.<slot> with its block, root and checksum, fsyncs it between
-  v2m_sync and v2m_flip, and the superblock it flips records it at 144..199 (generation, block, root, WAL seq)
-  with flag bit NDB at 104. Between checkpoints the superblock carries the last one forward.
+- **Checkpoint**: on every TL_NDB_CK-th generation (default 8; and when the WAL's live records pass half its ring)
+  the merge child writes every nonzero (hashed slot, value) at its block M to <state>.ndbc0 or .ndbc1 (by the
+  generation's parity) with its block, root and checksum, at the child's start (ndb_ck_start: the table is then
+  within NDB_R epochs of M), fsyncs it, and its flip names it in the superblock (ndb_ck_merge: generation, block,
+  root, WAL seq and offset after M). Between checkpoints the superblock carries the last one forward.
 - **Restart**: v2 opens and replays its WAL to B (the owner's storage root of each record from the record header's
-  given root, never from slots). NDB loads the checkpoint the superblock names (refused, exit 4, when its header
-  block or root differs from the superblock's: TL_NDB_CAN=1 writes one a block off, which must be caught),
-  replays ndb.wal's records in (M, B], drops those past B, and forks the root worker over it; its root at B must
-  equal v2's NonceManager storage root at B (exit 4 otherwise).
-- **First open of a datadir**: the table is built from v2's pages of the owner (the d3h builder's `v2q_scan`), and
+  given root, never from slots). NDB loads the checkpoint the superblock names (refused, "ndb refused at open",
+  when its header block or root differs from the superblock's: TL_NDB_CAN=1 writes one a block off, which must be
+  caught), replays the WAL's whole records in order up to the last that names B and drops those after it, and
+  forks the root workers over it; their root must equal v2's NonceManager storage root at B (refused otherwise).
+- **First open of a datadir**: the table is built from v2's pages of the owner (`v2_slots_iter`), and
   checkpointed at the superblock's block before the first block runs. From then on v2's run for the owner is
   never read or merged again.
 
@@ -125,3 +129,20 @@ tries too), and its canary.
 Baseline counters (TL_D3_R3_STATS > 0 and TL_D3X_LOG=1): the r3: line's nx=records/apply ms/nodes hashed/hash ms
 (the owner's share of r3's workers), the stager's X n= line's wal= (the block's WAL record bytes), wsl= (its
 slots) and wns= (of them the owner's), beside X mstat's nonce_ fields (its merge pages).
+
+Baseline (main 2987a0bd2 with these counters; xe over disk3, bloat75gf, 150k offered, CPUS=0-7, MEM_CAP=24G,
+TL_D3_R3_PROV=3; m4-metal-large, gate 4,060 MHz; N=1, 15.38M transactions): 98,540 tx/s cold. Per transaction the
+owner writes 3.00 slots: 312 of the WAL's 358 B, 873 of the merges' 1,388 B of pages written and 873 of their
+1,259 B read; its run (about 76k pages) is rewritten whole every merge (38% of merge time); in r3 it is 87% of the
+records applied and 53% of the workers' apply and hash time.
+
+Not yet a win. A first smoke at 75 GiB (the same load, N=3 interleaved with TL_D3_NDB=0) found:
+- With NDB the merges write no owner page (nonce_wb 0) and the WAL holds no owner slot, as designed.
+- Every TL_D3_NDB=1 run stopped after about 1.5M transactions with the table full: zeroed seen keys keep their
+  cells, and a dead cell is taken over only when a new key's probe meets it. Removing a key's cell for good
+  (a backward shift under a table generation the readers check, NDB_R epochs after it died) is the next fix.
+- The root workers (store/mpt_mem.tl, four by first nibble) took about 36.6 us of CPU per transaction against
+  r3's 11 us for the whole state, and the leader's XP went from 6.7 to 15.8 us/tx, waiting on their ring
+  (53,357 / 53,150 / 54,414 tx/s while they ran, against 97,653 / 98,048 / 99,635 with NDB off). The root
+  worker has to be as cheap per write as r3's workers (hash-ahead without re-hashing the top levels, no
+  extra walk per write) or be built on r3's engine before an A/B can show a gain.
