@@ -620,8 +620,7 @@ fn mark_gst_view() -> u64 {
 fn dst_run(seed: u64, views: u64, m: u64, max_steps: u64) -> u64 {
     rng = seed;
     if views > VMAX || max_steps > 1073741824 {
-        // a configuration the tables or the step fuel cannot hold: halt
-        rt_fatal(70);
+        // a configuration the tables or the step fuel cannot hold: refuse
         return 1;
     }
     proto_setup(views, seed % N, m);

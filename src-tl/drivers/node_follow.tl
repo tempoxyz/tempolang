@@ -2979,6 +2979,13 @@ fn par_wait() -> u64 {
 fn main() -> u64 {
     imp_bufs();                      // node/import.tl's buffers, first (start-up once-set globals)
     enc_init();                      // node/rlp.tl's encoder buffer wb, also first
+    pl_maps();
+    pl_envsave_buf();
+    pla_ring_once();
+    rpc_err_init();
+    rjc_init();
+    sh_init();
+    if_bh_init();
     hash_use_jit();                  // crypto/hash_jit.tl: generated keccak and sha256
     tempo_schemas();
     sum_every = SUMMARY_EVERY;

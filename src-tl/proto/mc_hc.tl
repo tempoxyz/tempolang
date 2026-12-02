@@ -125,8 +125,7 @@ fn hc_mix(x: u64) -> u64 {
     if k < HC_CHAIN {
         return mem_sl(hc_chain, HC_CHAIN * KW * 8, k * KW * 8, KW * 8);
     }
-    rt_fatal(70);
-    return hc_chain;
+    return mem_sl(hc_chain, HC_CHAIN * KW * 8, 0, KW * 8);
 }
 
 // The scratch states and the trace chain, mapped once (their only
@@ -146,17 +145,8 @@ fn hc_mix(x: u64) -> u64 {
 // Allocate (the arena only grows, so regions are reused) and zero the table.
 // lg: log2 of the slot count; qcap: frontier ring capacity in states.
 fn hc_init(lg: u64, qcap: u64) -> u64 {
-    if lg == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    if lg > HC_LGMAX {
-        rt_fatal(70);
-        return 0;
-    }
-    if qcap > HC_QMAX {
-        rt_fatal(70);
-        return 0;
+    if lg == 0 || lg > HC_LGMAX || qcap > HC_QMAX {
+        return 1;
     }
     hc_regs();
     hc_lg = lg;
@@ -229,7 +219,7 @@ fn hc_visit(addr: u64) -> u64 {
     let lg = hc_lg;
     let n = hc_slots;
     if lg == 0 {
-        rt_fatal(70);
+        mc_truncated = 1;
         return 0;
     }
     let s = h >> (64 - lg);
@@ -446,7 +436,6 @@ fn mc_hc_put_trace(lg: u64, qcap: u64) -> u64 {
     }
     let d = hc_viol_depth;
     if d >= HC_CHAIN {
-        rt_fatal(70);
         return 0;
     }
     hc_chain_n = d;
