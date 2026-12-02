@@ -2206,7 +2206,7 @@ var px_hm_h1: u64;
 // Code longer than the initcode limit (evm.tl EV_PAC_CODEMAX: only a
 // genesis allocation holds it) copied to the state heap for this
 // transaction, outside the lazy load's budget.
-@event("code past the initcode limit: genesis allocations only") @span(d, n, s, n) fn tp_code_far(d: u64, s: u64, n: u64) -> u64 {
+@event("code past the initcode limit: genesis allocations only") @span(d, n, s, n) @pre(n <= 8589934592) fn tp_code_far(d: u64, s: u64, n: u64) -> u64 {
     return sx_bytes_copy(d, s, n);
 }
 

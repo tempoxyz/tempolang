@@ -1492,7 +1492,7 @@ fn pax_lg_slot(a20: u64, k32: u64, v32: u64) -> u64 {
     return 0;
 }
 
-fn pax_lg_code(a20: u64, code: u64, n: u64) -> u64 {
+@span(a20, 20, code, n) fn pax_lg_code(a20: u64, code: u64, n: u64) -> u64 {
     pax_onote(a20, 0, 0);
     if n > PAX_LOGCAP {
         pax_lbad = 1;            // pax_lg_put's full log
@@ -1505,7 +1505,12 @@ fn pax_lg_code(a20: u64, code: u64, n: u64) -> u64 {
         let e = pax_lg_ent(p, len);
         sx_bytes_copy(e + 16, a20, 20);
         span_st64(e, 6, 5, n);
-        sx_bytes_copy(e + 48, code, n);
+        // never taken (len rounds 48 + n up to 8): the fit fact for the copy
+        let o = 48;
+        if n > len - o {
+            return 0;
+        }
+        sx_bytes_copy(e + o, code, n);
     }
     return 0;
 }

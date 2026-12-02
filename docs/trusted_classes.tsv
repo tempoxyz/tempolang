@@ -236,7 +236,6 @@ src-tl/exec/state.tl	sx_lw	region_param	regions
 src-tl/exec/state.tl	sx_lw_set	region_param	regions
 src-tl/exec/state.tl	sx_rsort	arena_alloc	regions
 src-tl/exec/state.tl	sx_wset64	region_param	regions
-src-tl/exec/state.tl	sx_bytes_copy	byte_loop	crypto
 src-tl/exec/state.tl	sx_ahash_of	region_param	regions
 src-tl/exec/state.tl	sx_ah	region_global	regions
 src-tl/exec/state.tl	sx_ah_set	region_global	regions

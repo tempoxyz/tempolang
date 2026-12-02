@@ -462,7 +462,7 @@ fn sx_rs_init() -> u64 {
     return a;
 }
 
-@trusted("passes its n-byte destination and source") fn sx_bytes_copy(d: u64, s: u64, n: u64) -> u64 {
+@span(d, n, s, n) @pre(n <= 8589934592) fn sx_bytes_copy(d: u64, s: u64, n: u64) -> u64 {
     return ex_copy_s(d, s, n);
 }
 
