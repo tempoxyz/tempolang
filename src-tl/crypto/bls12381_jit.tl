@@ -2017,7 +2017,7 @@ fn bj_entry(n: u64, r: u64) -> u64 {
 world bls_jit { env: bj_cpuid7_ebx; jit: g1_mul_x2_jac, ml_dbl, ml_add, g2_mul_absx_jac, h2c_mul_jac; }
 
 // bj_code's BJ_PAGE bytes become read+exec (prot 5) or read+write (3).
-@trusted("mprotect(2) of bj_code, the BJ_PAGE-byte page bj_init mapped with rt_mmap, to read+exec (5) or read+write (3), never unmapped")
+@trusted("mprotect(2) of bj_code, the BJ_PAGE-byte page bj_init mapped with rt_mmap")
 fn bj_prot(prot: u64) -> u64 {
     let f = bj_code;
     mprotect(f, BJ_PAGE, prot);
