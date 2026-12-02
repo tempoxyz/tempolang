@@ -36,3 +36,7 @@ Rules tried: single view >256 (fired on tip20 startup burst), 8 in a row >256 (f
 ## Intake knobs (Dec 2 00:38 PST, box x9pct-975e), all arms ACCTS=1M
 - p SRC=1: 15,655/15,446 (sent 21.8k). q plus RPCW=8 HOLD=110000 PENDING=120000: 15,870/15,691 (noise). r SRC=0: 16,366/16,564 (sent 27.3k).
 - SRC=1 is intake-bound (admission in the consensus process). ACCTS=1M also caps xi, which hurts SRC=0 (67 ~215k).
+
+## fix 1, TL_XE_BT0 (Dec 2 02:01 PST, box xebt0-c32a), main 81effe384 + fix 1, VSCAN=1 base
+- public-mix 1M: off 11,418/11,388, on 11,460/11,488 (+0.6%, noise). tip20 proxy CPUS 0-15: off 76.0k/76.5k, on 75.8k/76.0k.
+- Not shipped. Ready at selection ~4k, 3.7 ms after xin_lstep: drain timing isn't the limit.
