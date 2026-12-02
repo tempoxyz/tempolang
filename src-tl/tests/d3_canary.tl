@@ -35,6 +35,9 @@ var d3t_k_hbs: [u8; 16] = "TL_D3T_HBSKIP=";
 var d3t_hbs: u64;
 var d3t_k_hba: [u8; 16] = "TL_D3T_HBAHEAD=";
 var d3t_hba: u64;
+var d3t_k_kp: [u8; 16] = "TL_D3T_KPOPCAN=";
+var d3t_kpc: u64;
+var d3t_m_kp: [u8; 64] = "state_disk3: unfinalized v2 layers under the stager ";
 var d3t_cn: u64;
 var d3t_sv: [u8; 32];
 
@@ -66,6 +69,7 @@ fn d3t_sizes() -> u64 {
     d3t_hln = d3_env_num(bufaddr(d3t_k_hl), 12, 0, 0);
     d3t_hbs = d3_env_num(bufaddr(d3t_k_hbs), 14, 0, 0);
     d3t_hba = d3_env_num(bufaddr(d3t_k_hba), 15, 0, 0);
+    d3t_kpc = d3_env_num(bufaddr(d3t_k_kp), 15, 0, 0);
     return 0;
 }
 
@@ -93,6 +97,25 @@ fn d3t_hlap(n: u64) -> u64 {
 // must catch
 fn d3t_hb_skip(i: u64) -> u64 {
     if d3t_hbs != 0 && wadd(i, 1) == d3t_hbs {
+        return 1;
+    }
+    return 0;
+}
+
+// Before a rebuild of the nonce tables (node/state_disk3_hot.tl d3h_kpop),
+// v2's unfinalized layers u: under the stager there must be none (its
+// kept chain is the stager's entries; exit 75 otherwise). TL_D3T_KPOPCAN=1:
+// the pop skipped while there are some (the rebuild then reads the kept
+// layers' pending values), which the check mode must catch.
+fn d3t_h_kpop(u: u64) -> u64 {
+    if d3x_on == D3xRole.Leader && u != 0 {
+        d3_say(bufaddr(d3t_m_kp), 64);
+        put_num(u);
+        put(10);
+        flush();
+        exit(75);
+    }
+    if d3t_kpc == 1 && u != 0 {
         return 1;
     }
     return 0;

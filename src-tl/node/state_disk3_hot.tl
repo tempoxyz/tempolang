@@ -1566,15 +1566,35 @@ fn d3h_rb_line(ns: u64) -> u64 {
     return 0;
 }
 
+// Before a rebuild over the finalized store: v2's unfinalized (kept)
+// layers popped, which d3h_build's scan (v2q_scan) would read, only when v2
+// holds any (v2_unfin). Under the stager it holds none: d3s_keep1's leader
+// branch builds the stager's entry and returns before v2_keep_given, so the
+// kept chain lives in the stager's ring as unpublished entries
+// (node/state_disk3_stx.tl), and d3_kpop_to's leader branch would only cut
+// those entries (d3x_cut) for the pipeline to build again: nothing the
+// rebuild reads. The test builds check that invariant there and hold the
+// canary that skips a pop that is needed (tests/d3_canary.tl d3t_h_kpop).
+fn d3h_kpop() -> u64 {
+    let u = v2_unfin();
+    if d3t_h_kpop(u) == 1 {
+        return 0;
+    }
+    if u > 0 {
+        return d3_kpop_to(0);
+    }
+    return 0;
+}
+
 // After an eviction: a ring that may have come round is read again, here,
-// over the finalized store (the kept layers popped first).
+// over the finalized store (the kept layers popped first, d3h_kpop).
 fn d3h_after_evict(s: SyOpen) -> u64 {
     if d3hb_on == 1 {
         // the builder's sync: what the limit held (the headroom line)
         d3h_bpeak();
     }
     if d3hb_on != 1 && d3h_st == 0 && d3h_mem != 0 && d3h_pid == d3_getpid() {
-        d3_kpop_to(0);
+        d3h_kpop();
         let p = d3h_ptr_store();
         if p >= D3H_CAP {
             return d3h_off(1);
@@ -2645,7 +2665,7 @@ fn d3h_brebuild(cap: u64, p1: u64) -> u64 {
     }
     d3h_st = 0;
     d3rs_unheld();
-    d3_kpop_to(0);
+    d3h_kpop();
     let p = d3h_ptr_store();
     if p >= D3H_CAP {
         return d3h_off(1);

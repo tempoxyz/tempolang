@@ -32,6 +32,12 @@ fn d3t_hb_skip(i: u64) -> u64 {
     return 0;
 }
 
+// before a rebuild of the nonce tables, v2's unfinalized layers u
+// (node/state_disk3_hot.tl d3h_kpop): 1 skips their pop
+fn d3t_h_kpop(u: u64) -> u64 {
+    return 0;
+}
+
 // what the builder adds to the epoch it publishes as synced (d3hb_chunk)
 fn d3t_hb_ahead() -> u64 {
     return 0;
