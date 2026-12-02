@@ -16,3 +16,9 @@ Rule (Georgios, Dec 1 18:45 PST): on a <~1% plateau, switch optimizer kind (mode
 - TL_D3X_VSCAN=0: 9,807 cold tx/s (+20.8%); union on (218 merges); v2l_slo gone, v2lu_slo 3.0%; d3_slot still 19.7% incl.
 - Not d3_any_stored: ifp_unk=0 in every run.
 - Cause: TL_D3X_VSCAN defaults on with TL_XE_SRC=1 (44da217aa, Nov 30), which assumes L's misses are rare; public-mix is 79% general.
+
+## VSCAN auto (Dec 1, box x3imp-0dcc)
+| date | metric | before | after | commit/box | optimizer |
+|---|---|---|---|---|---|
+| Dec 1 | public-mix cold tx/s, xd3 SRC=1 | 8,338 (VSCAN=1, N=3) | 9,953 (auto EMA 1/8 @2048, N=2) | 9aa46b1d9 / x3imp-0dcc | claude opus, reflective edits from the callchain + per-block counters (data-driven threshold), same context |
+Rules tried: single view >256 (fired on tip20 startup burst), 8 in a row >256 (fired late on public-mix: 1.37M scans), EMA 1/8 >2048 (clean split).
