@@ -59,6 +59,13 @@ fn d3t_sf_can() -> u64 {
     return d3t_sfcan;
 }
 
+// TL_NDB_CAN=1 (node/state_disk3_ndb.tl d3n_can): a checkpoint names its
+// block plus one, which the next open must refuse
+var d3t_k_ndb: [u8; 16] = "TL_NDB_CAN=";
+fn d3t_ndb_can() -> u64 {
+    return d3_env_num(bufaddr(d3t_k_ndb), 11, 0, 0);
+}
+
 fn d3t_sizes() -> u64 {
     d3h_cap0 = d3_env_num(bufaddr(d3t_k_c0), 12, D3H_CAP0, 1);
     d3_evk = d3_env_num(bufaddr(d3t_k_ev), 10, 0, 0);

@@ -15,6 +15,7 @@ store/v2_root.tl
 store/v2_delta.tl
 store/v2_wal.tl
 store/v2_merge.tl
+store/ndb_ck_none.tl
 store/v2_nrun.tl
 store/v2_file.tl
 store/v2_wal_file.tl
