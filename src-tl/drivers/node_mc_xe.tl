@@ -64,6 +64,17 @@ var xpp_l_held: u64;
 var xpp_n_slow: u64;
 var xpp_n_fnote: u64;
 var xpp_n_fhx: u64;
+// xe_pipe.tl's TL_XE_TXRH state, read by xe_glue.tl's XP line
+enum XppTh {
+    Unread,
+    Off,
+    On,
+    Check,
+}
+var xpp_th: XppTh;
+var xpp_n_th: u64;
+var xpp_n_thl: u64;
+var xpp_l_thw: u64;
 fn xpp_multi_on() -> u64 { return 1; }
 @span(parent, 32, out, 32) fn xg_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     return vt_node_propose(parent, view, ts_ms, out);
