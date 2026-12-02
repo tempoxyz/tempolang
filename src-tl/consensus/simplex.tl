@@ -143,7 +143,13 @@ var sx_mutant: u64;            // an SxMutant, set from a DST's counter or argum
 
 @range(3) var sx_inst: u64;
 @range(192) var sx_ib: u64;
-var sx_ready: u64;
+// Ready once sx_mem_init has allocated the voter's tables (set once).
+machine SxReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var sx_ready: SxReady;
 var sx_mem: u64;
 
 // Per instance configuration.
@@ -249,7 +255,7 @@ var sx_fin_dig: u64;
 var sx_fin_total: [u64; SX_NI];
 
 @once fn sx_mem_init() -> u64 {
-    if sx_ready == 1 {
+    if sx_ready == SxReady.Ready {
         return 0;
     }
     sx_dig = mem_alloc8(SX_NI * SX_W * SX_P * 32);
@@ -263,7 +269,7 @@ var sx_fin_total: [u64; SX_NI];
     sa_dig = mem_alloc8(SX_NI * SX_ALT * 32);
     sx_cert = mem_alloc8(SX_NI * SX_W * SX_CMAX);
     sx_pks = mem_alloc8(SX_NI * SX_NMAX * 32);
-    sx_ready = 1;
+    sx_ready = SxReady.Ready;
     return 0;
 }
 

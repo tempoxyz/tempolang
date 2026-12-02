@@ -66,10 +66,23 @@ const OC_NK1 = 4097;
 @slots(fe, 6) const OC_T = 8668;
 @slots(fe, 1) const OC_S = 8674;
 
-var oc_ready: u64;
+// Ready once oc_init has allocated the round's buffers (set once).
+machine OcReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var oc_ready: OcReady;
 var oc_dl: u64;                  // DK_MAXD logs of the round
 var oc_dln: [u64; DK_MAXD];
-var oc_dok: [u64; DK_MAXD];      // 0 unchecked, 1 usable, 2 unusable
+// Per dealer: whether its log was checked, and usable or not.
+machine OcDok {
+    Unchecked, Usable, Unusable;
+    * -> Unchecked;
+    * -> Usable;
+    * -> Unusable;
+}
+var oc_dok: [OcDok; DK_MAXD];
 // the lowest epoch whose kept logs are not dropped (the voter's: a node
 // ahead of it keeps the logs of the epochs the voter has yet to enter)
 var oc_floor: u64;
@@ -102,7 +115,7 @@ var oc_n_bad: u64;
 var oc_n_dup: u64;
 
 @once fn oc_init() -> u64 {
-    if oc_ready == 1 {
+    if oc_ready == OcReady.Ready {
         return 0;
     }
     oc_dl = mem_alloc8(DK_MAXD * OC_LCAP);
@@ -110,7 +123,7 @@ var oc_n_dup: u64;
     oc_tmp = mem_alloc8(64);
     oc_e1 = mem_alloc8(96);
     oc_e2 = mem_alloc8(96);
-    oc_ready = 1;
+    oc_ready = OcReady.Ready;
     return 0;
 }
 
@@ -153,7 +166,7 @@ fn oc_begin() -> u64 {
     let i = 0;
     while i < DK_MAXD fuel DK_MAXD {
         oc_dln[i] = 0;
-        oc_dok[i] = 0;
+        oc_dok[i] = OcDok.Unchecked;
         i = i + 1;
     }
     oc_nsel = 0;
@@ -290,7 +303,7 @@ fn oc_begin() -> u64 {
     }
     ep_cpy(oc_dl_m() + OC_LCAP * d, x, n);
     oc_dln[d] = n;
-    oc_dok[d] = 0;
+    oc_dok[d] = OcDok.Unchecked;
     oc_n_logs = mem_inc(oc_n_logs);
     return 1;
 }
@@ -369,13 +382,13 @@ fn oc_add_kept(e: u64, below: u64) -> u64 {
 // Dealer d's log: 1 usable (Available), 0 not.
 @pre(d < DK_MAXD)
 fn oc_check(d: u64) -> u64 {
-    if oc_dok[d] != 0 {
-        if oc_dok[d] == 1 {
+    if oc_dok[d] != OcDok.Unchecked {
+        if oc_dok[d] == OcDok.Usable {
             return 1;
         }
         return 0;
     }
-    oc_dok[d] = 2;
+    oc_dok[d] = OcDok.Unusable;
     let dl = oc_dl_m();
     let keys = oc_p_keys;
     let tmp = oc_tmp_m();
@@ -486,7 +499,7 @@ fn oc_check(d: u64) -> u64 {
         }
         j = j + 1;
     }
-    oc_dok[d] = 1;
+    oc_dok[d] = OcDok.Usable;
     return 1;
 }
 

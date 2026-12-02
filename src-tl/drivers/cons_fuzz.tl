@@ -1713,7 +1713,7 @@ fn cf_dk_load() -> u64 {
     cf_dkg_msgs = wadd(cf_dkg_msgs, 1);
     let r = dk_on_msg(from, m, n);
     let d = dk_dfind(from);
-    if dk_new == 1 {
+    if dk_new == DkNew.New {
         cf_dkg_acc = wadd(cf_dkg_acc, 1);
         let kc = cf_kc;
         if kc > CF_DKM {

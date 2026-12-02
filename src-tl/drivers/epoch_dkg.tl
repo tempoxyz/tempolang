@@ -234,7 +234,7 @@ fn xd_round(e: u64, quiet: u64) -> u64 {
                 put('b');
                 put('a');
                 put('d');
-            } else if dk_new == 1 {
+            } else if dk_new == DkNew.New {
                 put('n');
                 put('e');
                 put('w');
@@ -301,9 +301,9 @@ fn xd_round(e: u64, quiet: u64) -> u64 {
                 put('c');
                 put('k');
                 put(' ');
-                if d < DK_MAXD && dk_logack[d] == 2 {
+                if d < DK_MAXD && dk_logack[d] == DkLogAck.Exact {
                     put('=');
-                } else if d < DK_MAXD && dk_logack[d] == 1 {
+                } else if d < DK_MAXD && dk_logack[d] == DkLogAck.Ack {
                     put('!');
                 } else {
                     put('-');
@@ -463,7 +463,7 @@ fn main() -> u64 {
     let nd = dk_nd;
     let d = 0;
     while d < nd fuel 64 {
-        if dk_logseen[d] == 1 && dk_logack[d] != 2 {
+        if dk_logseen[d] == DkLogSeen.Yes && dk_logack[d] != DkLogAck.Exact {
             all = 0;
         }
         d = d + 1;
@@ -491,11 +491,11 @@ fn main() -> u64 {
     }
     let m0 = mem_sl(bufaddr(xd_km), 16384, 0, kn0);
     let d0 = xd_d(dk_dfind(bufaddr(xd_kd)));
-    dk_got[d0] = 0;
+    dk_got[d0] = DkGot.No;
     xd_flip(m0, kn0, kn0 - 1, 1);
     xd_expect(1 - min1(dk_on_msg(bufaddr(xd_kd), m0, kn0)), bufaddr(xd_m_c1), 64);
     xd_flip(m0, kn0, kn0 - 1, 1);
-    dk_got[d0] = 0;
+    dk_got[d0] = DkGot.No;
     xd_flip(m0, kn0, 100, 4);
     xd_expect(1 - min1(dk_on_msg(bufaddr(xd_kd), m0, kn0)), bufaddr(xd_m_c2), 64);
     xd_flip(m0, kn0, 100, 4);
@@ -516,13 +516,13 @@ fn main() -> u64 {
     ep_outcome(bufaddr(xd_nb), xd_n(xd_nbn));
     let sdn = ep_o_dealersn;
     let s0 = xd_d(dk_dfind(ep_set_key(ep_odealersw(sdn), sdn, 0)));
-    dk_got[s0] = 0;
+    dk_got[s0] = DkGot.No;
     xd_expect(1 - xd_finish(), bufaddr(xd_m_c5), 64);
     let why5 = dk_why;
     // a wrong scalar kept for it (as if storage were corrupted)
-    dk_got[s0] = 1;
+    dk_got[s0] = DkGot.Yes;
     xd_flip(dk_priv_m(), DK_32N, 32 * s0 + 31, 1);
-    dk_logseen[s0] = 0;
+    dk_logseen[s0] = DkLogSeen.No;
     xd_expect(1 - xd_finish(), bufaddr(xd_m_c6), 64);
     put_num(why5);
     put(' ');
@@ -562,7 +562,7 @@ var xd_m_d5: [u8; 64] = "dealer: the same polynomial after a restart";
     let ok = dk_deal_start(1, share);
     let d = xd_d(dk_d_me);
     let c1 = 0;
-    if ok == 1 && dk_got[d] == 1 {
+    if ok == 1 && dk_got[d] == DkGot.Yes {
         c1 = 1;
     }
     xd_expect(c1, bufaddr(xd_m_d1), 64);

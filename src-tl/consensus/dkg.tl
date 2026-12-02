@@ -42,7 +42,7 @@
 //                               as consensus/epoch.tl keeps them)
 //   dk_on_msg(from, m, n)       a channel-5 message from the member with key
 //                               from: the Ack reply's length (0 none), the
-//                               reply at dk_reply; dk_new = 1 for a new
+//                               reply at dk_reply; dk_new = DkNew.New for a new
 //                               dealing; a dealer's dealing again gets the
 //                               same ack, a different one from it none
 //   dk_jfd                      where dealings are appended (fdatasync)
@@ -89,7 +89,13 @@ var dk_lack: [u8; 4] = "ack";
 var dk_llog: [u8; 4] = "log";
 var dk_rhex: [u8; 72] = "73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001";
 
-var dk_ready: u64;
+// Ready once dk_init has decoded r (set once).
+machine DkReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var dk_ready: DkReady;
 @span(32) var dk_sk: u64;
 @span(32) var dk_pk: u64;
 var dk_tr: u64;
@@ -118,14 +124,45 @@ var dk_playersn: u64;
 @range(DK_MAXD) var dk_np: u64;
 var dk_me: u64;
 var dk_q: u64;
-var dk_new: u64;
+// New when the last dealing dk_on_dealing took was a new one.
+machine DkNew {
+    Old, New;
+    * -> Old;
+    * -> New;
+}
+var dk_new: DkNew;
 var dk_why: DkWhy;
 
-var dk_got: [u64; DK_MAXD];
+// Per dealer: Yes once its dealing to us was taken this round.
+machine DkGot {
+    No, Yes;
+    * -> No;
+    * -> Yes;
+}
+var dk_got: [DkGot; DK_MAXD];
 @range(DK_PUBCAP) var dk_publen: [u64; DK_MAXD];
-var dk_logseen: [u64; DK_MAXD];
-var dk_hasrev: [u64; DK_MAXD];
-var dk_logack: [u64; DK_MAXD];   // 1 its log carries an ack of ours, 2 our ack byte for byte
+// Per dealer: Yes once its log was taken this round.
+machine DkLogSeen {
+    No, Yes;
+    * -> No;
+    * -> Yes;
+}
+var dk_logseen: [DkLogSeen; DK_MAXD];
+// Per dealer: Yes when its log reveals our share.
+machine DkHasRev {
+    No, Yes;
+    * -> No;
+    * -> Yes;
+}
+var dk_hasrev: [DkHasRev; DK_MAXD];
+// Per dealer: Ack when its log carries an ack of ours, Exact when it is our ack byte for byte.
+machine DkLogAck {
+    None, Ack, Exact;
+    * -> None;
+    * -> Ack;
+    * -> Exact;
+}
+var dk_logack: [DkLogAck; DK_MAXD];
 var dk_pub: u64;
 var dk_priv: u64;
 var dk_ack: u64;
@@ -332,7 +369,7 @@ fn dk_hexval(c: u64) -> u64 {
 
 @span(sk, 32, pk, 32) fn dk_init(sk: u64, pk: u64) -> u64 {
     dk_bufs();
-    if dk_ready == 1 {
+    if dk_ready == DkReady.Ready {
         return 0;
     }
     dk_sk = sk;
@@ -345,7 +382,7 @@ fn dk_hexval(c: u64) -> u64 {
         mem_st8(dk_r_m(), 32, i, hi * 16 + lo);
         i = i + 1;
     }
-    dk_ready = 1;
+    dk_ready = DkReady.Ready;
     return 0;
 }
 
@@ -572,10 +609,10 @@ fn dk_g2_in(d: u64, a: u64) -> u64 {
     dk_q = dk_quorum(np);
     let i = 0;
     while i < DK_MAXD fuel DK_MAXD {
-        dk_got[i] = 0;
-        dk_logseen[i] = 0;
-        dk_hasrev[i] = 0;
-        dk_logack[i] = 0;
+        dk_got[i] = DkGot.No;
+        dk_logseen[i] = DkLogSeen.No;
+        dk_hasrev[i] = DkHasRev.No;
+        dk_logack[i] = DkLogAck.None;
         i = i + 1;
     }
     let t0 = dk_tr_m();
@@ -750,12 +787,12 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
     dk_publen[d] = n;
     ep_cpy(dk_priv_m() + 32 * d, s, 32);
     dk_sign_ack(d, c, n);
-    dk_got[d] = 1;
+    dk_got[d] = DkGot.Yes;
     return 1;
 }
 
 @input @run @span(from, 32, m, n) fn dk_on_msg(from: u64, m: u64, n: u64) -> u64 {
-    dk_new = 0;
+    dk_new = DkNew.Old;
     if dk_on == 0 || n < 1 {
         return 0;
     }
@@ -775,7 +812,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
         return 0;
     }
     dk_n_deal = dk_inc(dk_n_deal);
-    if dk_got[d] == 1 {
+    if dk_got[d] == DkGot.Yes {
         return dk_reack(d, m, n);
     }
     return dk_fresh(d, m, n);
@@ -844,7 +881,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
         return 0;
     }
     dk_persist(d);
-    dk_new = 1;
+    dk_new = DkNew.New;
     dk_n_ack = dk_inc(dk_n_ack);
     return dk_put_ack(d);
 }
@@ -877,7 +914,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
         }
         let nd = dk_nd;
         if dk_on == 1 && e == dk_epoch && d < nd && d < DK_MAXD {
-            if dk_got[d] == 0 {
+            if dk_got[d] == DkGot.No {
                 if dk_take(d, mem_sl(rec, room, 24, pl), pl, mem_sl(rec, room, sp, 32)) == 1 {
                     got = dk_inc(got);
                 }
@@ -909,7 +946,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    if dk_logseen[d] == 1 {
+    if dk_logseen[d] == DkLogSeen.Yes {
         return 0;
     }
     let t = dk_uint(x, 32, n);
@@ -984,7 +1021,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
         return 0;
     }
     dk_n_logs = dk_inc(dk_n_logs);
-    dk_logseen[d] = 1;
+    dk_logseen[d] = DkLogSeen.Yes;
     ep_sha256(mem_sl(x, n, 32, cn), cn, dk_lph_m() + 32 * d);
     if tag == 0 {
         // the checks above hold here: nk <= DK_MAXD, kp <= n
@@ -1015,14 +1052,14 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
                 if vt == 1 {
                     if dk_scalar_ok(mem_sl(x, n, q1, 32)) == 1 {
                         ep_cpy(dk_rev_m() + 32 * d, mem_sl(x, n, q1, 32), 32);
-                        dk_hasrev[d] = 1;
+                        dk_hasrev[d] = DkHasRev.Yes;
                         dk_n_rev = dk_inc(dk_n_rev);
                     }
                 } else {
-                    dk_logack[d] = 1;
+                    dk_logack[d] = DkLogAck.Ack;
                     dk_n_logack = dk_inc(dk_n_logack);
-                    if dk_got[d] == 1 && ep_eq(mem_sl(x, n, q1, 64), dk_ack_m() + 64 * d, 64) == 1 {
-                        dk_logack[d] = 2;
+                    if dk_got[d] == DkGot.Yes && ep_eq(mem_sl(x, n, q1, 64), dk_ack_m() + 64 * d, 64) == 1 {
+                        dk_logack[d] = DkLogAck.Exact;
                     }
                 }
             }
@@ -1088,16 +1125,16 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
         }
         let d = xv - 1;
         let s = 0;
-        if dk_got[d] == 1 {
+        if dk_got[d] == DkGot.Yes {
             s = dk_priv_m() + 32 * d;
-            if dk_logseen[d] == 1 {
+            if dk_logseen[d] == DkLogSeen.Yes {
                 ep_sha256(dk_pub_m() + DK_PUBCAP * d, dk_publen[d], dk_tmp_m());
                 if ep_eq(dk_tmp_m(), dk_lph_m() + 32 * d, 32) == 0 {
                     s = 0;
                 }
             }
         }
-        if s == 0 && dk_hasrev[d] == 1 {
+        if s == 0 && dk_hasrev[d] == DkHasRev.Yes {
             s = dk_rev_m() + 32 * d;
             dk_n_used_rev = dk_inc(dk_n_used_rev);
         }
@@ -1168,7 +1205,13 @@ var dk_dcom: u64;
 @range(DK_PUBCAP) var dk_dcomn: u64;
 var dk_dpriv: u64;
 var dk_dack: u64;
-var dk_dacked: [u64; DK_MAXD];
+// Per player: Yes once its ack of our dealing was taken.
+machine DkDacked {
+    No, Yes;
+    * -> No;
+    * -> Yes;
+}
+var dk_dacked: [DkDacked; DK_MAXD];
 var dk_dsum: u64;
 var dk_dmsg: u64;
 var dk_n_dacks: u64;
@@ -1301,7 +1344,7 @@ var dk_n_dackbad: u64;
     i = 0;
     while i < np fuel DK_MAXD {
         dk_deval(i + 1, dk_dpriv_m() + 32 * i);
-        dk_dacked[i] = 0;
+        dk_dacked[i] = DkDacked.No;
         i = i + 1;
     }
     dk_n_dacks = 0;
@@ -1321,15 +1364,15 @@ var dk_n_dackbad: u64;
             rt_fatal(70);
             return 0;
         }
-        if dk_got[dme] == 0 {
+        if dk_got[dme] == DkGot.No {
             let dcn = dk_dcomn;
             if dk_take(dme, dk_dcom_m(), dcn, dk_dpriv_m() + 32 * me) == 1 {
                 dk_persist(dme);
             }
         }
-        if dk_got[dme] == 1 {
+        if dk_got[dme] == DkGot.Yes {
             ep_cpy(dk_dack_m() + 64 * me, dk_ack_m() + 64 * dme, 64);
-            dk_dacked[me] = 1;
+            dk_dacked[me] = DkDacked.Yes;
             dk_n_dacks = dk_inc(dk_n_dacks);
         }
     }
@@ -1367,7 +1410,7 @@ fn dk_deal_msg(j: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    if dk_dacked[j] == 1 {
+    if dk_dacked[j] == DkDacked.Yes {
         return 1;
     }
     if dkx_verify_ns(from, dk_tmp_m(), 0, dk_dsum_m(), 32, mem_sl(m, n, 1, 64)) != 0 {
@@ -1375,7 +1418,7 @@ fn dk_deal_msg(j: u64) -> u64 {
         return 0;
     }
     ep_cpy(dk_dack_m() + 64 * j, mem_sl(m, n, 1, 64), 64);
-    dk_dacked[j] = 1;
+    dk_dacked[j] = DkDacked.Yes;
     dk_n_dacks = dk_inc(dk_n_dacks);
     return 1;
 }
@@ -1415,7 +1458,7 @@ fn dk_deal_msg(j: u64) -> u64 {
                 rt_fatal(70);
                 return 0;
             }
-            if dk_dacked[j] == 1 {
+            if dk_dacked[j] == DkDacked.Yes {
                 ep_put8(out, DK_LOGCAP, p, 0);
                 ep_cpy(mem_sl(out, DK_LOGCAP, p + 1, 64), dk_dack_m() + 64 * j, 64);
                 p = p + 65;

@@ -2568,7 +2568,7 @@ fn vd_not_next() -> u64 {
         vd_die(30);
     }
     cws_poly(vd_poly_of(vcn), vcn, vd_t);
-    cws_have_sk = 0;
+    cws_have_sk = CwsSk.None;
     vd_hasshare = 0;
     // members' share keys are computed when a vote of theirs is first
     // checked (vq_check): n G2 evaluations here stalled the loop as the
@@ -2588,7 +2588,7 @@ fn vd_not_next() -> u64 {
         if ns_eq(mk, vd_spk_get(vd_me), 96) == 1 {
             vd_hasshare = 1;
         } else {
-            cws_have_sk = 0;
+            cws_have_sk = CwsSk.None;
         }
     }
     cct_init(cw_win(vd_poly_of(vcn), vcn, 0, 96), vd_t, epoch);
@@ -2826,7 +2826,7 @@ fn vd_live_unacked() -> u64 {
     let i = 0;
     while i < vd_npeer fuel 16 {
         let j = dk_pfind(vd_key(i));
-        if j < DK_MAXD && dk_dacked[j] == 0 && (i == np_me || np_fd[i] != U64_ALL) {
+        if j < DK_MAXD && dk_dacked[j] == DkDacked.No && (i == np_me || np_fd[i] != U64_ALL) {
             n = wadd(n, 1);
         }
         i = i + 1;
@@ -2890,7 +2890,7 @@ fn vd_deal_tick(now: u64) -> u64 {
     let i = 0;
     while i < vd_npeer fuel 16 {
         let j = dk_pfind(vd_key(i));
-        if j < DK_MAXD && dk_dacked[j] == 0 {
+        if j < DK_MAXD && dk_dacked[j] == DkDacked.No {
             let k = dk_deal_msg(j);
             if k > 0 {
                 np_send(i, 5, dk_epoch, mem_sl(dk_dmsg_m(), DK_MSGN, 0, k), k);

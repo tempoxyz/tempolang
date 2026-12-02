@@ -38,7 +38,13 @@ var cws_coef: u64;
 var cws_cn: u64;
 var cws_t: u64;
 var cws_msg: u64;
-var cws_have_sk: u64;
+// Have once a signing key is loaded.
+machine CwsSk {
+    None, Have;
+    * -> None;
+    * -> Have;
+}
+var cws_have_sk: CwsSk;
 
 // cws_share_pk's Horner loop runs t - 1 <= 64 steps.
 const CWS_MAXT = 65;
@@ -151,7 +157,7 @@ fn cws_coef_load(j: u64) -> u64 {
 // ct-secret: sk
 @span(sk, 32) fn cws_set_share(sk: u64) -> u64 {
     cwv_load(CWS_SK, sk, 32);
-    cws_have_sk = 1;
+    cws_have_sk = CwsSk.Have;
     return 0;
 }
 
@@ -166,7 +172,7 @@ fn cws_coef_load(j: u64) -> u64 {
 
 // ct-public-out: out
 @span(msg, mlen, out, 48) fn cws_sign(k: u64, msg: u64, mlen: u64, out: u64) -> u64 {
-    if cws_have_sk == 0 {
+    if cws_have_sk == CwsSk.None {
         return 0;
     }
     // can't happen: k is a vote kind (0..2) or 3

@@ -782,7 +782,13 @@ var cwv_bp: [u64; 9216];
 var cwv_dg: [u8; 8192];
 @range(32) var cwv_bw: [u64; 32];
 @range(32) var cwv_bj: u64;
-var cwv_bke: [u64; 72];
+// Per bucket of a batch: Filled once a point is added to it.
+machine CwvBke {
+    Empty, Filled;
+    * -> Empty;
+    * -> Filled;
+}
+var cwv_bke: [CwvBke; 72];
 
 fn cwv_batch_reset() -> u64 {
     cwv_bn = 0;
@@ -996,12 +1002,12 @@ const CWV_DGN = 8192;
 // Add point e (negated when neg) into bucket g.
 @pre(g >= 1 && g <= 64 && e < 512) fn cwv_bucket(g: u64, e: u64, neg: u64) -> u64 {
     let bk = CWV_BKT + 3 * (g - 1);
-    if cwv_bke[g] == 0 {
+    if cwv_bke[g] == CwvBke.Empty {
         cwv_get(bk, e);
         if neg == 1 {
             cwx_ct_fp_neg(bk + 1, bk + 1);
         }
-        cwv_bke[g] = 1;
+        cwv_bke[g] = CwvBke.Filled;
     } else {
         cwv_get(CWV_BT, e);
         if neg == 1 {
@@ -1041,7 +1047,7 @@ const CWV_DGN = 8192;
                 let mask = (1 << w) - 1;
                 let b = 0;
                 while b < nb fuel 64 {
-                    cwv_bke[b + 1] = 0;
+                    cwv_bke[b + 1] = CwvBke.Empty;
                     b = b + 1;
                 }
                 let p = 0;
@@ -1075,7 +1081,7 @@ const CWV_DGN = 8192;
                 while r < nb fuel 64 {
                     let bb = nb - r;
                     if bb >= 1 {
-                        if cwv_bke[bb] == 1 {
+                        if cwv_bke[bb] == CwvBke.Filled {
                             if hr == 1 {
                                 cwx_ct_g1_add(CWV_RUN, CWV_RUN, CWV_BKT + 3 * (bb - 1));
                             } else {
