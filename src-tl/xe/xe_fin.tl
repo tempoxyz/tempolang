@@ -869,7 +869,10 @@ fn xfh_line() -> u64 {
 // between requests: from xfw_drain in the poll and xfw_room in a post,
 // never inside an RPC call). So a record in the leader's view is never
 // overwritten, and the filer waits (XFW_C_AWAIT) only when the leader
-// lags XFS_G / 2 of records behind. The store keeps about XFS_G fewer
+// lags XFS_G / 2 of records behind (its futex word the acknowledgments'
+// count, XFW_C_ASEQ, which the leader bumps after storing both floors and
+// the filer reads before its check: no acknowledgment is slept through;
+// the 1 ms timeout is a backstop). The store keeps about XFS_G fewer
 // bytes than rs_cap before a record is evicted (a summary likewise), so
 // node/rpc.tl rpc_init sizes the ring for 8/7 of TL_RPC_TPS under
 // TL_XE_FIN_W=1 and the retention promise holds.
@@ -895,6 +898,7 @@ const XFW_C_EVL = 520;           // filer: the summary ring's
 const XFW_C_AWAIT = 528;         // filer: naps for the leader's floor
 const XFW_C_FUS = 536;           // filer: us filing records into the store
 const XFW_C_FLOORS = 544;        // filer: floors published
+const XFW_C_ASEQ = 576;          // leader: acknowledgments stored (after ACK and LACK; the filer's futex word), a line of its own as ACK and LACK
 const XFS_GDIV = 8;              // a floor's lead XFS_G: each ring's bytes / XFS_GDIV
 const XFS_NR = 72;               // a record notice's bytes
 const XFS_NF = 16;               // a floor notice's bytes
@@ -1151,10 +1155,20 @@ fn xfs_floor(total: u64, ntx: u64, n: u64) -> u64 {
     }
     let nr = xfs_need(er, cap);
     let nl = xfs_need(el, lcap);
+    // the acknowledgments' count read before them: one stored after that
+    // read changes the count, so the wait returns at once or is woken
+    // (a wait on a second read of XFW_C_ACK slept through an
+    // acknowledgment stored between the check and that read, and one that
+    // raised only XFW_C_LACK left XFW_C_ACK as it was: tests/conc/cases
+    // xfs_m_reread)
     let k = 0;
-    while (xfw_cr(XFW_C_ACK) < nr || xfw_cr(XFW_C_LACK) < nl) && k < 1099511627776 fuel 1099511627776 {
+    while k < 1099511627776 fuel 1099511627776 {
+        let q = xfw_cr(XFW_C_ASEQ);
+        if xfw_cr(XFW_C_ACK) >= nr && xfw_cr(XFW_C_LACK) >= nl {
+            break;
+        }
         xfw_cadd(XFW_C_AWAIT, 1);
-        xo_wait(xfw_cword(XFW_C_ACK), xfw_cr(XFW_C_ACK), 1000000);
+        xo_wait(xfw_cword(XFW_C_ASEQ), q, 1000000);
         k = k + 1;
     }
     if nr > xfw_cr(XFW_C_EVR) {
@@ -1283,7 +1297,9 @@ fn xfs_drop(num: u64) -> u64 {
         // its view holds nothing below them now, and no request runs here
         xfw_cw(XFW_C_ACK, xfs_pr);
         xfw_cw(XFW_C_LACK, xfs_pl);
-        xo_wake(xfw_cword(XFW_C_ACK), 1);
+        // the count after them (x86 keeps stores in order): the filer's word
+        xfw_cadd(XFW_C_ASEQ, 1);
+        xo_wake(xfw_cword(XFW_C_ASEQ), 1);
         return 0;
     }
     if nb != XFS_NR {
