@@ -468,5 +468,36 @@ for m in d c x D C X U V u G H I w p P; do
     done
 done
 echo "v2_dst rdch runs=$rr"
+# Key prefixes beside the layers' union (TL_V2LU_PFX, store/v2_delta.tl
+# v2lu_p*): every mode's whole output alike with it off and at 1, 2 (each
+# decision the prefixes make compared with the full one, exit 75 on a
+# difference) and 3 (prefixes cut to their top 4 bits: collisions, so the
+# slots fall back to full compares); the prefixes decide some compares, 3
+# sees a collision. Canary 27 (v2l_canary 7: an owner prefix taken as its
+# owner past a collision) must fail under 3.
+pr=0; pd=0; pc=0
+for m in d c x D C X U V u G H I w p P; do
+    for s in 1 2; do
+        p=$((s % 2))
+        ref=$(run env -u TL_V2LU_PFX "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1)
+        for e in 1 2 3; do
+            out=$(run env TL_V2LU_PFX=$e "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1); rc=$?
+            pr=$((pr + 1))
+            v=$(echo "$out" | sed -n 's/^v2_dst v2lu pfx dec=\([0-9]*\) fall=[0-9]* coll=\([0-9]*\)$/\1 \2/p' | tail -n 1)
+            set -- ${v:-0 0}
+            pd=$((pd + $1)); [ $e = 3 ] && pc=$((pc + $2))
+            [ $rc -eq 0 ] && [ "$(echo "$out" | grep -v '^v2_dst v2lu pfx ')" = "$ref" ] || { echo "v2_dst FAIL pfx=$e $m seed $s pre $p rc=$rc: $(echo "$out" | tail -n 1)"; fail=1; }
+        done
+    done
+done
+echo "v2_dst pfx runs=$pr decided=$pd collided=$pc"
+[ $pd -gt 0 ] && [ $pc -gt 0 ] || { echo "v2_dst FAIL pfx: no compare decided by a prefix, or no collision under TL_V2LU_PFX=3"; fail=1; }
+s=1; caught=0
+while [ $s -le 40 ] && [ $caught = 0 ]; do
+    out=$(run env TL_V2LU_PFX=3 "$T/v2_dst" D $s $BLOCKS 2 1 27 2>&1); rc=$?
+    case "$(echo "$out" | tail -n 1)" in *" fail=0") [ $rc -eq 0 ] || caught=$s ;; *) caught=$s ;; esac
+    s=$((s + 1))
+done
+if [ $caught = 0 ]; then echo "v2_dst canary 27 (TL_V2LU_PFX=3) NOT caught in 40 seeds"; fail=1; else echo "v2_dst canary 27 (TL_V2LU_PFX=3) caught (seed $caught)"; fi
 [ $fail -eq 0 ] && echo "v2_dst PASS"
 exit $fail

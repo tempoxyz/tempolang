@@ -1214,6 +1214,33 @@ node and the advancing readers keep unions, and every one compared under
 2 matches), and canary 26 (v2l_canary 6: the kept union keeps the dropped
 layers' wipes) halts with exit 75.
 
+**Key prefixes beside the union (TL_V2LU_PFX, default 0; store/v2_delta.tl
+v2lu_p*).** Keeping the union across an adoption left most of a reader's
+post-adoption advance: a view that appends ~40 layers merges each in turn,
+and a profile of the validator over public-mix put ~80% of that time in
+the merge's compares (v2lu_before, v2l_scmp), each reaching its 32-byte
+key through the reference (the layer table, then the ring), a cache miss a
+probe. With TL_V2LU_PFX=1 every reference carries two words in arrays
+beside the union's: an account's haddr's first 8 bytes, or a slot's owner's
+and hslot's, as big-endian numbers. The gallops, the lookups (v2lu_afind,
+v2lu_slo) and the equality checks of a merge compare those first and read
+the entry only on a tie. A slot's owner prefix is taken as its owner, so
+that the hslot prefix decides, only while no two distinct accounts merged
+into the union share a prefix (v2lu_pcoll). It is checked against both
+neighbours as each account merges, which suffices: in a sorted set two
+keys share a prefix only if every key between them does. Every slot's
+owner is an account of its own layer, and a drop removes no account whose
+slots stay. After a collision (one can be ground for, about 2^32 work) the
+slots compare in full for the rest of the process. TL_V2LU_PFX=2 also
+compares every decision the prefixes make with the full compare and
+halts (exit 75) on a difference, and TL_V2LU_KEEP=2 checks every prefix
+against its entry. TL_V2LU_PFX=3 keeps only each prefix's top 4 bits, so
+collisions and their fallback are exercised. Tests: tests/store/v2_dst.sh
+runs every mode at 1, 2 and 3, alike with it off. Canary 27 (v2l_canary 7:
+an owner prefix taken as its owner past a collision) fails under 3.
+tests/store/v2_kill.sh's mode D on a file runs with TL_V2LU_KEEP=2 and
+TL_V2LU_PFX=2.
+
 ### 9.7 The pipelined store (W3, TL_PIPE=1)
 
 Retired with STATE_FILES=disk2: node/state_disk2_pipe.tl and

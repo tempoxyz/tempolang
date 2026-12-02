@@ -199,13 +199,19 @@ while [ $s -le 12 ] && [ $caught = 0 ]; do
 done
 if [ $caught = 0 ]; then echo "v2_kill canary 7 (TL_V2_RDCH=1) NOT caught in 12 seeds"; fail=1; else echo "v2_kill canary 7 (TL_V2_RDCH=1) caught (seed $caught)"; fi
 # the union kept across adoptions (TL_V2LU_KEEP=1, and 2: each kept union
-# compared with a rebuilt one, exit 75 on a difference)
-for e in 1 2; do
+# compared with a rebuilt one, exit 75 on a difference); 3 is 2 with the
+# key prefixes beside the union and every one of their decisions checked
+# (TL_V2LU_PFX=2)
+for e in 1 2 3; do
     s=1; nd=0; rd=0; nc=0
     while [ $s -le $SEEDS ]; do
         for b in 2 4; do
             rm -f "$T/f.v2" "$T/f.v2.wal"
-            out=$(env TL_V2LU_KEEP=$e "$T/v2k" D $s 150 $b 1 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
+            if [ $e = 3 ]; then
+                out=$(env TL_V2LU_KEEP=2 TL_V2LU_PFX=2 "$T/v2k" D $s 150 $b 1 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
+            else
+                out=$(env TL_V2LU_KEEP=$e "$T/v2k" D $s 150 $b 1 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
+            fi
             last=$(echo "$out" | tail -n 1)
             case "$last" in
                 *" fail=0") [ $rc -eq 0 ] || { echo "v2_kill FAIL D TL_V2LU_KEEP=$e seed $s bucket $b rc=$rc: $last"; fail=1; } ;;
@@ -214,7 +220,7 @@ for e in 1 2; do
             v=$(echo "$out" | sed -n 's/^v2_dst v2lu drops=\([0-9]*\) .* checks=\([0-9]*\)$/\1 \2/p' | tail -n 1)
             set -- ${v:-0 0}
             nd=$((nd + $1)); nc=$((nc + $2))
-            [ $e = 2 ] && [ "$1" != "$2" ] && { echo "v2_kill FAIL D TL_V2LU_KEEP=2 seed $s bucket $b: the node compared $2 of $1 kept unions"; fail=1; }
+            [ $e != 1 ] && [ "$1" != "$2" ] && { echo "v2_kill FAIL D TL_V2LU_KEEP=2 seed $s bucket $b: the node compared $2 of $1 kept unions"; fail=1; }
             for x in $(echo "$out" | sed -n 's/^v2_dst v2lu reader drops=\([0-9]*\) .*/\1/p'); do rd=$((rd + x)); done
         done
         s=$((s + 1))
