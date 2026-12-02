@@ -57,7 +57,7 @@ var d3n_wiped: u64;                 // flags of its record (1: wiped first)
 var d3n_m_on: [u8; 48] = "state_disk3: ndb on, keys ";
 var d3n_m_open: [u8; 48] = "state_disk3: ndb refused at open: ";
 var d3n_m_wal: [u8; 48] = "state_disk3: ndb WAL failed: ";
-var d3n_m_req: [u8; 80] = "state_disk3: TL_D3_NDB=1 needs r3 (TL_D3_R3=1, workers) and the stager (TL_D3_STX=1)";
+var d3n_m_req: [u8; 96] = "state_disk3: TL_D3_NDB=1 needs r3 (TL_D3_R3=1, workers) and the stager (TL_D3_STX=1)";
 
 // The block -> (epoch, WAL seq and offset after it, root) of the last
 // D3N_BR records the stager logged: the merge child's checkpoint reads its
@@ -125,15 +125,13 @@ fn d3n_env() -> u64 {
 @span(out32, 32) fn d3n_v2root(out32: u64) -> u64 {
     let a = mpt_sl(bufaddr(d3n_acct), 136, 0, 136);
     if v2_account(bufaddr(d3h_naddr), a) != 1 {
-        rlp_copy_from(out32, 32, 0, bufaddr(d3n_eroot), 32, 0, 32);
+        rlp_copy_from(out32, 32, 0, bufaddr(v2_eroot), 32, 0, 32);
         return 1;
     }
     rlp_copy_from(out32, 32, 0, a, 136, 72, 32);
     return 0;
 }
 var d3n_acct: [u8; 136];
-// keccak(rlp("")): the empty trie
-var d3n_eroot: [u8; 32] = [0x56, 0xe8, 0x1f, 0x17, 0x1b, 0xcc, 0x55, 0xa6, 0xff, 0x83, 0x45, 0xe6, 0x92, 0xc0, 0xf8, 0x6e, 0x5b, 0x48, 0xe0, 0x1b, 0x99, 0x6c, 0xad, 0xc0, 0x01, 0x62, 0x2f, 0xb5, 0xe3, 0x63, 0xb4, 0x21];
 
 // A refused open: its message, then why (the caller stops the store).
 fn d3n_refuse(why: u64) -> u64 {
@@ -150,7 +148,7 @@ fn d3n_refuse(why: u64) -> u64 {
     }
     if d3s_on != 1 || d3s_nw == 0 || d3_env_num(bufaddr(d3x_key), 10, 0, 0) != 1 {
         flush();
-        d3_say(bufaddr(d3n_m_req), 80);
+        d3_say(bufaddr(d3n_m_req), 96);
         put(10);
         flush();
         return 77;
@@ -207,9 +205,10 @@ fn d3n_refuse(why: u64) -> u64 {
         }
     }
     // the root worker over the table as it is now (ndb_base_at)
-    ndr_init();
-    ndr_start(NDB_NC);
-    if ndr_base_root(bufaddr(d3n_r2)) != 0 || pf_cmp(bufaddr(d3n_r2), bufaddr(d3n_root)) != 1 {
+    if ndr_init() != NdrErr.Ok || ndr_start(ndb_t, NDB_NC) != NdrErr.Ok {
+        return d3n_refuse(41);
+    }
+    if ndr_base_root(bufaddr(d3n_r2)) != NdrErr.Ok || pf_cmp(bufaddr(d3n_r2), bufaddr(d3n_root)) != 1 {
         return d3n_refuse(40);
     }
     r3_config_xown(2, bufaddr(d3n_hk));
@@ -229,19 +228,31 @@ fn d3n_refuse(why: u64) -> u64 {
 // r3's external owner (store/r3.tl's seam): its writes, closes, wipes and
 // roots are the root worker's.
 @span(slot32, 32, val32, 32) fn r3x_put(slot32: u64, val32: u64) -> u64 {
-    return ndr_put(slot32, val32);
+    if ndr_put(slot32, val32) != NdrErr.Ok {
+        return 1;
+    }
+    return 0;
 }
 
 fn r3x_close(bn: u64) -> u64 {
-    return ndr_close(bn);
+    if ndr_close(bn) != NdrErr.Ok {
+        return 1;
+    }
+    return 0;
 }
 
 fn r3x_wipe() -> u64 {
-    return ndr_wipe();
+    if ndr_wipe() != NdrErr.Ok {
+        return 1;
+    }
+    return 0;
 }
 
 @span(out32, 32) fn r3x_root(bn: u64, out32: u64) -> u64 {
-    return ndr_root(bn, out32);
+    if ndr_root(bn, out32) != NdrErr.Ok {
+        return 1;
+    }
+    return 0;
 }
 
 
@@ -264,7 +275,9 @@ fn d3n_rebase() -> u64 {
             let a = v3t_sacct(s);
             if pf_cmp(v3t_ahk(a), bufaddr(d3n_hk)) == 1 {
                 v3t_scommitted(s, v);
-                ndr_put(v3t_shs(s), v);
+                if ndr_put(v3t_shs(s), v) != NdrErr.Ok {
+                    return 1;
+                }
             }
             u = v3t_sv_next(u);
             j = j + 1;
@@ -279,7 +292,7 @@ fn d3n_rebase() -> u64 {
 fn d3n_check() -> u64 {
     if d3n_mode == D3Ndb.On && d3x_on != D3xRole.Leader {
         flush();
-        d3_say(bufaddr(d3n_m_req), 80);
+        d3_say(bufaddr(d3n_m_req), 96);
         put(10);
         flush();
         return 77;
@@ -391,7 +404,11 @@ fn ndb_ck_merge(m: u64) -> u64 {
     if ndbw_stat(1) < v2_sb_ndb(4) {
         used = NDB_WRING;
     }
-    if (gen % d3n_ck) != 0 && used < NDB_WRING / 2 {
+    let ck = d3n_ck;
+    if ck == 0 {
+        ck = 1;
+    }
+    if (gen % ck) != 0 && used < NDB_WRING / 2 {
         return 0;
     }
     let r = mpt_sl(bufaddr(d3n_br), 32768, 32 * i, 32);

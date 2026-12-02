@@ -148,31 +148,35 @@ var ndr_rt: [u8; 32];
 var ndr_bk: [u8; 32];
 var ndr_bv: [u8; 32];
 
-@span(return, NDR_SHB) fn ndr_sh() -> u64 {
-    if ndr_sh0 == 0 {
-        exit(91);
-    }
-    return ndr_sh0;
-}
-
-@span(return, 4096) fn ndr_tp() -> u64 {
-    if ndr_tok == 0 {
-        exit(91);
-    }
-    return ndr_tok;
-}
 
 @total @pre(off <= NDR_SHB_W) fn ndr_r(off: u64) -> u64 {
-    return pf_r64(ndr_sh(), NDR_SHB, off);
+    if ndr_sh0 == 0 {
+        return 0;
+    }
+    return pf_r64(ndr_sh0, NDR_SHB, off);
 }
 
 @total @pre(off <= NDR_SHB_W) fn ndr_w(off: u64, v: u64) -> u64 {
-    return pf_w64(ndr_sh(), NDR_SHB, off, v);
+    if ndr_sh0 == 0 {
+        return 0;
+    }
+    return pf_w64(ndr_sh0, NDR_SHB, off, v);
 }
 
 // The shared word at off as a futex address.
-@span(return, 8) fn ndr_wa(off: u64) -> u64 {
-    return mpt_sl(ndr_sh(), NDR_SHB, off, 8);
+// The futex word at off: woken, or slept on while it holds v (ns at most).
+@pre(off <= NDR_SHB_W) fn ndr_wake(off: u64) -> u64 {
+    if ndr_sh0 == 0 {
+        return 0;
+    }
+    return r3s_wake(mpt_sl(ndr_sh0, NDR_SHB, off, 8));
+}
+
+@pre(off <= NDR_SHB_W) fn ndr_waitw(off: u64, v: u64, ns: u64) -> u64 {
+    if ndr_sh0 == 0 {
+        return 0;
+    }
+    return r3s_wait(mpt_sl(ndr_sh0, NDR_SHB, off, 8), v, ns);
 }
 
 // The number after key (kn bytes, its '=' included) in ndr_env's n bytes
@@ -237,10 +241,13 @@ var ndr_bv: [u8; 32];
 // 1 in the process that started the worker (the token page is zero in
 // every process forked from it).
 @total fn ndr_isprod() -> u64 {
+    if ndr_tok == 0 {
+        return 0;
+    }
     if ndr_tok == 0 || ndr_run != NdrRun.Started {
         return 0;
     }
-    return pf_r64(ndr_tp(), 4096, 0) & 1;
+    return pf_r64(ndr_tok, 4096, 0) & 1;
 }
 
 @total fn ndr_pid() -> u64 {
@@ -336,6 +343,9 @@ fn ndr_skip(on: u64) -> u64 {
     if ndr_sh0 == 0 || ndr_tok == 0 {
         return NdrErr.Init;
     }
+    if ndr_sh0 == 0 || ndr_tok == 0 {
+        return NdrErr.Init;
+    }
     if ndr_run == NdrRun.Started || mm_pool != 0 {
         return NdrErr.State;
     }
@@ -343,7 +353,7 @@ fn ndr_skip(on: u64) -> u64 {
         // a forked copy of a producer: it may read the roots, never start
         return NdrErr.Prod;
     }
-    pf_zero(mpt_sl(ndr_sh(), NDR_SHB, 0, NDR_RING), NDR_RING);
+    pf_zero(mpt_sl(ndr_sh0, NDR_SHB, 0, NDR_RING), NDR_RING);
     ndr_h = 0;
     ndr_tc = 0;
     ndr_woke = 0;
@@ -360,13 +370,17 @@ fn ndr_skip(on: u64) -> u64 {
     let pid = r3s_fork();
     if pid == 0 {
         ndr_wmain(me, n);
+        return NdrErr.Fork;
     }
     ndr_skip(0);
     if pid > 18446744073709547520 {
         return NdrErr.Fork;
     }
     ndr_w(NDR_C_PID, pid);
-    pf_w64(ndr_tp(), 4096, 0, 1);
+    if ndr_tok == 0 {
+        return NdrErr.Init;
+    }
+    pf_w64(ndr_tok, 4096, 0, 1);
     ndr_run = NdrRun.Started;
     return NdrErr.Ok;
 }
@@ -398,7 +412,7 @@ fn ndr_skip(on: u64) -> u64 {
             let t = ndr_r(NDR_C_TAIL);
             if wsub(ndr_h, t) >= NDR_RN {
                 ndr_pfull = wadd(ndr_pfull, 1);
-                r3s_wait(ndr_wa(NDR_C_TAIL), t, NDR_BS);
+                ndr_waitw(NDR_C_TAIL, t, NDR_BS);
             }
             ndr_w(NDR_C_PWAIT, 0);
         }
@@ -417,8 +431,11 @@ fn ndr_skip(on: u64) -> u64 {
 // after a fence, whatever it last woke, for a close (none waits on the
 // backstop).
 @total fn ndr_pub(k: NdrRec, fence: u64) -> u64 {
+    if ndr_sh0 == 0 {
+        return 0;
+    }
     let h = ndr_h;
-    let kb = mpt_sl(ndr_sh(), NDR_SHB, NDR_KND + (h & (NDR_RN - 1)), 1);
+    let kb = mpt_sl(ndr_sh0, NDR_SHB, NDR_KND + (h & (NDR_RN - 1)), 1);
     store8(kb, k & 255);
     ndr_h = wadd(h, 1);
     ndr_w(NDR_C_HEAD, ndr_h);
@@ -428,7 +445,7 @@ fn ndr_skip(on: u64) -> u64 {
     let a = ndr_r(NDR_C_SLEEP);
     if a != 0 && (a != ndr_woke || fence == 1) {
         ndr_woke = a;
-        r3s_wake(ndr_wa(NDR_C_HEAD));
+        ndr_wake(NDR_C_HEAD);
     }
     return 0;
 }
@@ -449,11 +466,14 @@ fn ndr_skip(on: u64) -> u64 {
 }
 
 @span(hs32, 32, val32, 32) fn ndr_put(hs32: u64, val32: u64) -> NdrErr {
+    if ndr_sh0 == 0 {
+        return NdrErr.Init;
+    }
     let e = ndr_pre();
     if e != NdrErr.Ok {
         return e;
     }
-    let d = mpt_sl(ndr_sh(), NDR_SHB, ndr_slot(ndr_h), 64);
+    let d = mpt_sl(ndr_sh0, NDR_SHB, ndr_slot(ndr_h), 64);
     store64(d, load64(hs32));
     store64(d + 8, load64(hs32 + 8));
     store64(d + 16, load64(hs32 + 16));
@@ -515,7 +535,10 @@ fn ndr_close(bn: u64) -> NdrErr {
 
 // 32 bytes at shared offset off into out.
 @span(out, 32) fn ndr_cp_out(off: u64, out: u64) -> u64 {
-    let s = mpt_sl(ndr_sh(), NDR_SHB, off, 32);
+    if ndr_sh0 == 0 {
+        return 0;
+    }
+    let s = mpt_sl(ndr_sh0, NDR_SHB, off, 32);
     store64(out, load64(s));
     store64(out + 8, load64(s + 8));
     store64(out + 16, load64(s + 16));
@@ -530,7 +553,7 @@ fn ndr_close(bn: u64) -> NdrErr {
         xo_pause();
         return wadd(spins, 1);
     }
-    r3s_wait(ndr_wa(NDR_C_SEQ), s, NDR_BS);
+    ndr_waitw(NDR_C_SEQ, s, NDR_BS);
     return spins;
 }
 
@@ -597,6 +620,9 @@ fn ndr_close(bn: u64) -> NdrErr {
 // The producer: the worker told to exit (killed when it cannot take the
 // record), and reaped. 0, or NdrErr.Prod.
 fn ndr_stop() -> NdrErr {
+    if ndr_tok == 0 {
+        return NdrErr.Init;
+    }
     if ndr_run != NdrRun.Started {
         return NdrErr.Ok;
     }
@@ -611,7 +637,7 @@ fn ndr_stop() -> NdrErr {
     }
     r3s_reap(pid, 0);
     ndr_w(NDR_C_GONE, 1);
-    pf_w64(ndr_tp(), 4096, 0, 0);
+    pf_w64(ndr_tok, 4096, 0, 0);
     ndr_run = NdrRun.Off;
     return NdrErr.Ok;
 }
@@ -708,7 +734,7 @@ fn ndr_has() -> u64 {
     ndr_w(NDR_C_TAIL, ndr_wt);
     xo_fence();
     if ndr_r(NDR_C_PWAIT) != 0 {
-        r3s_wake(ndr_wa(NDR_C_TAIL));
+        ndr_wake(NDR_C_TAIL);
     }
     return 0;
 }
@@ -716,20 +742,21 @@ fn ndr_has() -> u64 {
 // A root posted: the sequence word moved and every reader woken.
 @total fn ndr_posted() -> u64 {
     ndr_w(NDR_C_SEQ, wadd(ndr_r(NDR_C_SEQ), 1));
-    r3s_wake(ndr_wa(NDR_C_SEQ));
+    ndr_wake(NDR_C_SEQ);
     return 0;
 }
 
-// The worker's end: its error posted, readers and the producer woken.
-@halts("the worker's exit") fn ndr_wexit(code: u64) -> ! {
+// The worker's end: its error posted, readers and the producer woken
+// (ndr_wmain exits after it).
+fn ndr_wend(code: u64) -> u64 {
     if code != 0 && ndr_r(NDR_C_ERR) == 0 {
         ndr_w(NDR_C_ERR, code);
     }
     ndr_wstat();
     ndr_w(NDR_C_GONE, 1);
     ndr_posted();
-    r3s_wake(ndr_wa(NDR_C_TAIL));
-    return r3s_exit(code);
+    ndr_wake(NDR_C_TAIL);
+    return 0;
 }
 
 // A hash-ahead pass: the dirty paths hashed, the root discarded.
@@ -743,6 +770,9 @@ fn ndr_ahead() -> u64 {
 
 // Close bn: the root hashed and posted at entry bn % 64.
 fn ndr_wclose(bn: u64) -> u64 {
+    if ndr_sh0 == 0 {
+        return 0;
+    }
     let t0 = r3s_now();
     mm_root(bufaddr(ndr_rt));
     ndr_st[NdrStat.HClose] = wadd(ndr_st[NdrStat.HClose], wsub(r3s_now(), t0));
@@ -753,7 +783,10 @@ fn ndr_wclose(bn: u64) -> u64 {
     }
     let eo = NDR_RES + 64 * (bn & 63);
     ndr_w(eo, 0);
-    let d = mpt_sl(ndr_sh(), NDR_SHB, eo + 8, 32);
+    if ndr_sh0 == 0 {
+        return 0;
+    }
+    let d = mpt_sl(ndr_sh0, NDR_SHB, eo + 8, 32);
     let s = bufaddr(ndr_rt);
     store64(d, load64(s));
     store64(d + 8, load64(s + 8));
@@ -767,6 +800,9 @@ fn ndr_wclose(bn: u64) -> u64 {
 
 // The base: the seam's n pairs inserted, its root posted.
 fn ndr_base(n: u64) -> u64 {
+    if ndr_sh0 == 0 {
+        return 0;
+    }
     let t0 = r3s_now();
     let i = 0;
     while i < n fuel 18446744073709551615 {
@@ -778,7 +814,10 @@ fn ndr_base(n: u64) -> u64 {
     }
     let hs = bufaddr(ndr_rt);
     mm_root(hs);
-    let d = mpt_sl(ndr_sh(), NDR_SHB, NDR_C_BROOT, 32);
+    if ndr_sh0 == 0 {
+        return 0;
+    }
+    let d = mpt_sl(ndr_sh0, NDR_SHB, NDR_C_BROOT, 32);
     store64(d, load64(hs));
     store64(d + 8, load64(hs + 8));
     store64(d + 16, load64(hs + 16));
@@ -802,28 +841,36 @@ fn ndr_base(n: u64) -> u64 {
     xo_fence();
     let h = ndr_r(NDR_C_HEAD);
     if h == ndr_wt {
-        r3s_wait(ndr_wa(NDR_C_HEAD), h, NDR_BS);
+        ndr_waitw(NDR_C_HEAD, h, NDR_BS);
     }
     ndr_w(NDR_C_SLEEP, 0);
     return 0;
 }
 
-// The records [ndr_wt, h) applied (at most NDR_RN). 1 at a STOP.
-@halts("a record out of order or of no kind ends the worker") fn ndr_drain(h: u64) -> u64 {
+// The records [ndr_wt, h) applied (at most NDR_RN): 0, 1 at a STOP, 2 a
+// record out of order or of no kind (ndr_derr says which), 3 unmapped.
+var ndr_derr: NdrErr;
+fn ndr_drain(h: u64) -> u64 {
+    if ndr_sh0 == 0 {
+        return 3;
+    }
     let t0 = r3s_now();
     let ah0 = ndr_st[NdrStat.Ahead];
     let hc0 = ndr_st[NdrStat.HClose];
     let k = 0;
     let stop = 0;
     while ndr_wt != h && stop == 0 && k < NDR_RN fuel NDR_RN {
+        if ndr_sh0 == 0 {
+            return 3;
+        }
         let t = ndr_wt;
-        let ki = NdrRec(load8(mpt_sl(ndr_sh(), NDR_SHB, NDR_KND + (t & (NDR_RN - 1)), 1)));
+        let ki = NdrRec(load8(mpt_sl(ndr_sh0, NDR_SHB, NDR_KND + (t & (NDR_RN - 1)), 1)));
         let o = ndr_slot(t);
         ndr_wt = wadd(t, 1);
         ndr_st[NdrStat.Recs] = wadd(ndr_st[NdrStat.Recs], 1);
         if ki == NdrRec.Put {
-            ndr_nibs(mpt_sl(ndr_sh(), NDR_SHB, o, 32));
-            ndr_apply(mpt_sl(ndr_sh(), NDR_SHB, o + 32, 32));
+            ndr_nibs(mpt_sl(ndr_sh0, NDR_SHB, o, 32));
+            ndr_apply(mpt_sl(ndr_sh0, NDR_SHB, o + 32, 32));
             ndr_since = wadd(ndr_since, 1);
             if ndr_flush != 0 && ndr_since >= ndr_flush {
                 ndr_ahead();
@@ -834,7 +881,8 @@ fn ndr_base(n: u64) -> u64 {
         } else if ki == NdrRec.Close {
             let bn = ndr_r(o);
             if ndr_wexp != 0 && wadd(bn, 1) != ndr_wexp {
-                ndr_wexit(NdrErr.Order);
+                ndr_derr = NdrErr.Order;
+                return 2;
             }
             ndr_wexp = wadd(bn, 2);
             ndr_tail();
@@ -846,7 +894,8 @@ fn ndr_base(n: u64) -> u64 {
         } else if ki == NdrRec.Stop {
             stop = 1;
         } else {
-            ndr_wexit(NdrErr.Rec);
+            ndr_derr = NdrErr.Rec;
+            return 2;
         }
         k = k + 1;
     }
@@ -860,8 +909,13 @@ fn ndr_base(n: u64) -> u64 {
     return stop;
 }
 
-// A forked worker's life.
-@halts("the forked worker: dies with its parent, exits at STOP or an error") fn ndr_wmain(ppid: u64, n: u64) -> ! {
+// A forked worker's life: it exits (once, at its end) at a STOP or an
+// error, and dies with its parent; it returns only for ppid 0, which no
+// fork passes.
+@halts("the forked worker: dies with its parent, exits at STOP or an error") fn ndr_wmain(ppid: u64, n: u64) -> u64 {
+    if ppid == 0 {
+        return 1;
+    }
     r3s_pdeath(ppid);
     mm_init();
     ndr_wt = 0;
@@ -876,13 +930,23 @@ fn ndr_base(n: u64) -> u64 {
     ndr_base(n);
     let idle = 0;
     let it = 0;
+    let code = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
         it = it + 1;
         let h = ndr_r(NDR_C_HEAD);
         if h != ndr_wt {
             idle = 0;
-            if ndr_drain(h) == 1 {
-                ndr_wexit(0);
+            let d = ndr_drain(h);
+            if d == 1 {
+                break;
+            }
+            if d == 2 {
+                code = ndr_derr;
+                break;
+            }
+            if d != 0 {
+                code = NdrErr.Init;
+                break;
             }
         } else {
             idle = wadd(idle, 1);
@@ -893,5 +957,6 @@ fn ndr_base(n: u64) -> u64 {
             }
         }
     }
-    return r3s_exit(0);
+    ndr_wend(code);
+    return r3s_exit(code);
 }
