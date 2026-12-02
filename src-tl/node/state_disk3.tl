@@ -1755,7 +1755,15 @@ fn d3_pre_ok(x: u64) -> u64 {
         // the precompiles' 0xef markers, which a devnet needs on block 1)
         sf_exec_full();
         d3g_begin(number);
-        return d3_xe_p2_open(number);
+        let rp = d3_xe_p2_open(number);
+        // the block's transactions' keys read ahead into the record table
+        // (node/state_disk3_pftx.tl d3pf_block), as phase 1 does, so the
+        // general tier's first touches find them resident (xe_gw_d3.tl
+        // d3_fill_res) instead of reading the store one key at a time
+        if rp == IfRes.Ok {
+            d3pf_block();
+        }
+        return rp;
     }
     let r = d3_begin(number, parent_root32_in);
     if r == IfRes.Ok {
