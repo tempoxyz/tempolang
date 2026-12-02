@@ -1,4 +1,4 @@
-// A match temporary must not hide the callerx27s local. Both sides return 42.
+// A match temporary must not hide a local in arm scope. Both sides return 42.
 enum E { A }
 fn main() -> u64 {
     let __m18 = 42;
