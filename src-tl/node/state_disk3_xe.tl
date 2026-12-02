@@ -2392,3 +2392,22 @@ fn d3e_stx_acct(i: u64, end: u64, kid: u64) -> u64 {
 }
 unitless d3e_cq_r.off "an offset in the commit records' header, kept u64: callers pass constants, as d3x_cr's";
 unitless d3e_cq_w.off "an offset in the commit records' header, kept u64: callers pass constants, as d3x_cw's";
+
+// --- phase 2's start (TL_XE_D3P2, docs/engine/state_iface.md 7.1) -------------------------
+// Phase 2 attaches the seam before the store opens, and the store's stager
+// and r3's workers fork over xe's regions: so with TL_XE_D3P2=1 they are
+// mapped and owned here, before the open (xe/xe_nst_d3.tl xn_p2_regions,
+// xe/xe_in.tl xin_premap), instead of at xe intake's start. Without the
+// knob nothing changes. 1 when mapped.
+var d3e_k_p2: [u8; 16] = "TL_XE_D3P2=";
+var d3e_m_p2rg: [u8; 48] = "state_disk3: TL_XE_D3P2 regions before the open ";
+fn d3_xe_p2_regions() -> u64 {
+    if d3s_env(bufaddr(d3e_k_p2), 11, d3_env_read(), 0) != 1 {
+        return 0;
+    }
+    let r = xn_p2_regions();
+    d3_say(bufaddr(d3e_m_p2rg), 48);
+    put_num(r);
+    put(10);
+    return r;
+}
