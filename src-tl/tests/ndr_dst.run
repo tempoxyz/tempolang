@@ -1,0 +1,9 @@
+# The NDB root worker (store/ndb_root.tl) against store/mpt.tl's root from
+# scratch every block: SEED N BLOCKS FLUSH CAN OPS (tests/store/ndr.sh runs
+# the larger ones). Hash-ahead at closes only, every write, every 8192;
+# more than 64 closes (the first root refused as too old); the canary
+# (every 7th root a bit off) must fail.
+1 2000 20 0 0 300
+2 2000 20 1 0 300
+3 3000 70 8192 0 200
+!1 1 2000 20 8192 1 300

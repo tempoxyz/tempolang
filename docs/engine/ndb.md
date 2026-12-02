@@ -58,6 +58,21 @@ L reads the newest value (every key it misses was last changed at or before the 
 table's eviction limit); a forked reader at E walks prev to the newest version at or before E and refuses (pin
 newer) when the chain leaves the arena. The arena keeps the versions of the last K epochs (bytes-bounded).
 
+## The root worker (store/ndb_root.tl)
+
+`ndr_init()` maps one MAP_SHARED area before any fork (a control page: head, tail, sleep and wait words, the
+error word, the worker's pid; a results page of 64 entries {bn + 1, root} at bn % 64; a ring of 65,536 fixed
+64-byte records with a kind byte each: PUT hashed slot + value, CLOSE bn, WIPE, STOP) and reads TL_NDR_FLUSH
+(hash-ahead interval, default 8192; 0: at closes only) and TL_NDR_CAN (1: every 7th root posted a bit off).
+`ndr_start(src, n)` forks the worker (the producer's large private mappings left out of it, but the one at
+src), which builds its mpt_mem trie from the seam `ndb_base_at(i, hs_out32, val_out32)` for i < n
+(store/ndb_base_none.tl: none) and posts the base root (`ndr_base_root`). The producer appends with
+`ndr_put(hs32, val32)` (zero deletes), `ndr_wipe()` and `ndr_close(bn)` (in order), waiting on the worker's
+tail when the ring is full; any process forked after `ndr_init` reads a root with `ndr_root(bn, out32)`
+(polls, then a futex sleep; NdrErr.Old once the entry holds a later close's root, NdrErr.Dead when the worker
+died). `ndr_stop()` ends it; `ndr_stat` gives its counters. tests/store/ndr.sh checks every root against
+store/mpt.tl's root of the same slots from scratch, and its canary.
+
 ## Durability
 
 - **WAL**: per finalized block, the stager appends (block, epoch, the owner's slot ops as (hashed slot, value),

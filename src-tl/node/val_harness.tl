@@ -553,7 +553,7 @@ fn vh_drain() -> u64 {
 // recovery workers, the RPC's front workers, this file's metrics
 // process): on 1 leaves store/state.tl's fixed range (st_init's pool, tables
 // and slabs, from ST_FIX up to st_fixp; the pool alone when it is not at
-// ST_FIX) out of the next forks (store/mpt_mem.tl mm_fork_idle), on 0
+// ST_FIX) out of the next forks (store/mpt_mem_fork.tl mm_fork_idle), on 0
 // gives it back. Forked over a loaded state-bloat dump, such children held
 // the state's pages as they were at the fork, so every page the validator
 // and its mempool process (node/spv.tl, replaying the same writes) then
