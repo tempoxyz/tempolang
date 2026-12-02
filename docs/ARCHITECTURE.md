@@ -9157,10 +9157,17 @@ block, for ALONE_MS (default 20 s) it prints "removed, no peers or
 progress for 20000 ms; following from the RPC", writes its committed
 state (the finalized tip's, with the network identities of genesis and
 every committed boundary, node/fin.tl) as a node/snap.tl snapshot to
-JOURNAL.snap and exits 3, and `tl-validator-full.sh` then runs the tl
+JOURNAL.snap and exits 106 (VD_REMOVED, a code nothing else the validator
+links exits with), and `tl-validator-full.sh` then runs the tl
 follower (`scripts/mixnet/tl-follow.sh`, snapshot JOURNAL.snap) on its RPC
 list, which resumes after that tip instead of re-executing from genesis
-(JOURNAL.removed sends a restart of the slot straight back to following);
+(JOURNAL.removed sends a restart of the slot straight back to following).
+The launcher follows on 106 alone: any other nonzero exit stops it with
+the code on stderr. Removal was exit 3 until a genesis over the
+validator's 16 MiB read buffer halted it with sys.tl's code 3 and the
+launcher turned that validator into a follower; the validator now maps
+GENESIS at its own size (tests/node/val_full's 17 MiB genesis, and
+tests/launcher/differential.py's no-follow cases for exits 3 and 1);
 check.sh reads its log as a follower's from that line on. The validator
 writes the same snapshot when SECONDS runs out (tests/node/val_full step
 6: a snapshot at block 150 loads in the follower and 151..200 import all
