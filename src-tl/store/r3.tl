@@ -5034,6 +5034,19 @@ fn r3_xroot_dg() -> u64 {
     return 0;
 }
 
+// 1: rb's flags f mark only the external owner (a restart's catch-up,
+// r3_xmark) while it has no account leaf (r3_kw its key) and the seam's
+// root of this close is the empty one: nothing holds a root, the close
+// takes nothing for it. An absent owner with storage answers 0, so the
+// close halts with R3Err.NoAcct as for any absent account.
+fn r3_xabsent(f: u64) -> u64 {
+    if (f & (R3_A_STOR | R3_A_XR)) != R3_A_XR || r3_get(1) != 0 {
+        return 0;
+    }
+    r3_xroot_dg();
+    return std_bytes_eq32(bufaddr(r3_dg), bufaddr(r3_eroot));
+}
+
 @halts("unreviewed") fn r3_phase1(q: u64) -> u64 {
     let tc0 = r3s_now();
     let hc0 = r3_nhash;
@@ -5661,7 +5674,7 @@ var r3_acs: [u8; 2048];   // this worker's account slots' summaries (16 records)
             r3_sroot_out(so0, rb2, bufaddr(r3_eroot), 0);
             r3_del(1);
             r3_bk_note(1);
-        } else if (f & (R3_A_STOR | R3_A_XR)) != 0 {
+        } else if (f & (R3_A_STOR | R3_A_XR)) != 0 && r3_xabsent(f) == 0 {
             let lf2 = r3_get(1);
             if lf2 == 0 {
                 r3_err = R3Err.NoAcct;
