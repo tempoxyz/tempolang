@@ -322,12 +322,13 @@ proved equal to it.
 validate_transfer (pc_tip20.tl np_t20_vpol, np_t20_valid_to,
 np_t20_inbound): proved from source under host contracts, Glue.V.vpol_spec,
 valid_to_spec and inbound_spec (Invariants/README.md, "From these theorems
-to the node").
+to the node"). np_t20_consume (transferFrom's allowance spend): proved
+from source under host contracts, Glue.consume_spec and Glue.consume_ens
+(tip20.tl transfer_from ens 0 and 1 at the node's code).
 
 Not covered: the rest of the node's glue around these calls (the
 composition np_t20_transfer of validate_transfer, the spend and the move;
-np_t20_consume, the
-hand-written allowance spend transferFrom runs; np_t20_move and gen0's
+np_t20_move and gen0's
 wrapper tlg_tip20_core_do_transfer, which decodes the 20/20/32-byte
 big-endian inputs, sets the host mode and encodes the InsufficientBalance
 revert); the keychain spending-limit hooks; the Transfer and Approval

@@ -178,9 +178,8 @@ Assumed: the refines theorems' hypotheses (the extract is gen0's output,
 checked at build time; the storage hosts meet their get/put contracts;
 the arguments lie in the data segment apart from the workspace; a depth
 bound) and tl0's Lean semantics, (4) as above. Not covered: the node's
-hand-written glue around the calls in full (pc_tip20.tl np_t20_xfer_em;
-np_t20_consume, the allowance spend, of which Glue/ proves the word
-helpers it runs, w_from_be's 32-byte path, w_lt and w_gt, so far; np_t20_move and
+hand-written glue around the calls in full (pc_tip20.tl np_t20_xfer_em
+and np_t20_transfer as compositions; np_t20_move and
 gen0's wrapper tlg_tip20_core_do_transfer, which decodes the 20/20/32-byte
 big-endian inputs and encodes the revert), the keychain hooks, the
 Transfer and Approval events, and tl0c's x86-64 for these functions.
@@ -202,8 +201,19 @@ host sets the escrow flag. Differences from tip20.tl the proofs make
 explicit: before T6 the node makes no reserved-recipient check (tip20.tl
 models T12+); a T3+ virtual recipient is resolved before the paused check;
 a TIP-1028 receive-policy block escrows the transfer (Ok, gd_pend = 1)
-instead of reverting. Composing these with np_t20_consume and np_t20_move
-into one theorem about np_t20_transfer is open.
+instead of reverting.
+
+np_t20_consume, transferFrom's allowance spend, is proved from its source
+with every word helper it runs executed (w_from_be's 32-byte path, w_gt
+and w_lt as the 256-bit comparison, w_sub as the difference mod 2^256,
+w_to_be, hd_is_max32): Glue.consume_spec (Ok only when amount <= the
+allowance, and the slot then holds allowance - amount, or is unchanged at
+2^256 - 1; amount above the allowance is never Ok) and Glue.consume_ens
+(tip20.tl transfer_from's allowance clauses ens 0 and 1 hold for the
+node's code). Assumed, as host contracts (Glue.Hosts): np_allow_slot,
+np_sload and np_sstore relate the slot to the store's allowance cell, and
+np_rev returns a non-Ok status. Composing validate_transfer, the spend and
+np_t20_move into one theorem about np_t20_transfer is open.
 
 Level (c) invariants (CATALOGUE.md: events, signatures, receipts, markers,
 cross-transaction authority, block gas) are about node behaviour across
