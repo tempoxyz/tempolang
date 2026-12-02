@@ -1793,7 +1793,7 @@ each `parks T;` line inside a `session NAME { ... }` item, and state.sh
 leaves out every T those rows name. tests/units/meter_state.tl pins
 meter0's rows.
 
-State ratchet: implicit_state <= 553 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines; one fewer when disk3's stager role d3x_on became the machine D3xRole, and one fewer each when xe's gossip switch xsa_gos and intake role xin_role became XsaGos and XinRole; 72 fewer when the build, pipeline, glue and state flags of node/propose.tl, pr_bp.tl, val_glue.tl, pipe*.tl, state_full.tl, state_store.tl and their neighbours became machines).
+State ratchet: implicit_state <= 551 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines; one fewer when disk3's stager role d3x_on became the machine D3xRole, and one fewer each when xe's gossip switch xsa_gos, intake role xin_role and verify switches x3v_on and x3v_lz became XsaGos, XinRole, X3vOn and X3vLz; 72 fewer when the build, pipeline, glue and state flags of node/propose.tl, pr_bp.tl, val_glue.tl, pipe*.tl, state_full.tl, state_store.tl and their neighbours became machines).
 
 #### Memory bounds
 
@@ -3236,7 +3236,7 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4349 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !`, in checked and @trusted function bodies alike, in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down. 4756 -> 5001 when @trusted bodies began to count (tlc meter0's x rows): trusted bodies now counted; no site added, and freeing a @trusted function no longer looks like adding halts. Lowered to 4981 when it landed on main: main had removed 20 halt sites since its base. Lowered to 4971 by the lib/os.tl fold.
+Halt ratchet: halts_input <= 4062 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !`, in checked and @trusted function bodies alike, in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down. 4756 -> 5001 when @trusted bodies began to count (tlc meter0's x rows): trusted bodies now counted; no site added, and freeing a @trusted function no longer looks like adding halts. Lowered to 4981 when it landed on main: main had removed 20 halt sites since its base. Lowered to 4971 by the lib/os.tl fold.
 
 Raised from 4822 to 4829 when the fresh-mmap leaves left @trusted (their failure test became the plain comparison with the -errno range the registry reads): the 7 halts they always had count now (v2l_shm, v2i_shm, v2wd_shm, ur_map_ring and ur_map_sqes halt when the mmap fails, xo_wof when the mmap or its MADV_WIPEONFORK fails); no halt was added, and each says @halts("reason").
 

@@ -69,6 +69,16 @@ var dp_vw: [u8; 32];
 var dp_inited: u64;
 var dp_fee_mode: u64;     // 1: keep Tempo-fork fees, seed the pathUSD balance
 @range(140737488355328) var dp_txw: u64;          // TX_N words: the protocol's tx fields (fee hook reads them)
+var dp_xcode: u64;          // the first internal bound that did not hold, as the command's exit code (0: none)
+
+// An internal bound that does not hold: the command goes on with a default value
+// and exits with c when it ends, where it used to stop at the bound.
+fn dp_bad(c: u64) -> u64 {
+    if dp_xcode == 0 {
+        dp_xcode = c;
+    }
+    return 0;
+}
 
 fn dp_init() -> u64 {
     if dp_inited {
@@ -76,14 +86,14 @@ fn dp_init() -> u64 {
     }
     dp_inited = 1;
     let e = rt_alloc(32 * ENV_N);
-    if e >= 140737488355328 { rt_fatal(99); return 0; }
+    if e >= 140737488355328 { dp_bad(99); return 0; }
     dp_env = e;
     dp_kw = w_new();
     let h = rt_alloc(32);
-    if h >= 140737488355328 { rt_fatal(99); return 0; }
+    if h >= 140737488355328 { dp_bad(99); return 0; }
     dp_hash = h;
     let t = rt_alloc(32 * TX_N);
-    if t >= 140737488355328 { rt_fatal(99); return 0; }
+    if t >= 140737488355328 { dp_bad(99); return 0; }
     dp_txw = t;
     return 0;
 }
@@ -139,7 +149,7 @@ fn dp_put_addr(w: u64) -> u64 {
 }
 
 @span(buf, n) fn dp_put_bytes(buf: u64, n: u64) -> u64 {
-    if n > J_STEPS { rt_fatal(99); return 0; }
+    if n > J_STEPS { dp_bad(99); return 0; }
     put('0');
     put('x');
     let i = 0;
@@ -175,7 +185,7 @@ fn dp_put_addr(w: u64) -> u64 {
 
 // Protocol hex has no 0x prefix (unlike input byte strings).
 @span(buf, n) fn dp_log_hex(buf: u64, n: u64) -> u64 {
-    if n > LG_HEAP { rt_fatal(99); return 0; }
+    if n > LG_HEAP { dp_bad(99); return 0; }
     let i = 0;
     while i < n fuel LG_HEAP {
         dp_put_byte(span_ld8(buf, n, i));
@@ -195,13 +205,13 @@ fn dp_put_addr(w: u64) -> u64 {
 
 fn dp_dump_logs() -> u64 {
     let n = lg_count();
-    if n > LG_MAX { rt_fatal(99); return 0; }
+    if n > LG_MAX { dp_bad(99); return 0; }
     let k = 0;
     while k < n fuel LG_MAX {
         put_s('l', 'o', 'g', ' ');
         dp_log_hex(lg_addr(k), 20);
         let nt = lg_ntop(k);
-        if nt > 4 { rt_fatal(99); return 0; }
+        if nt > 4 { dp_bad(99); return 0; }
         let t = 0;
         while t < nt fuel 4 {
             put(' ');
@@ -263,7 +273,7 @@ fn dp_emit_fee_bal(sender_node: u64, pre: u64) -> u64 {
     j_hex_word(sender_node, sw);
     let bal = w_new();
     let n = j_len(pre);
-    if n > ST_ACCTS { rt_fatal(99); return 0; }
+    if n > ST_ACCTS { dp_bad(99); return 0; }
     let k = 0;
     while k < n fuel ST_ACCTS {
         j_hex_word(j_key(pre, k), dp_vw);
@@ -316,7 +326,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
 // Writes the protocol for one case (st_name, st_d, st_g, st_v set); returns 1
 // when the harness cannot express it (EIP-7702 authorizations), 0 otherwise.
 @span(fork_buf, fork_len) fn dp_emit_case(test: u64, fork_buf: u64, fork_len: Len) -> u64 {
-    if fork_len > 64 { rt_fatal(99); return 0; }
+    if fork_len > 64 { dp_bad(99); return 0; }
     let tx = j_get(test, K_TX);
     let tempo = fork_len > 0 && (st_b(fork_buf, fork_len, 0) == 'T' || st_b(fork_buf, fork_len, 0) == 'G');
     let free = tempo && dp_fee_mode == 0;
@@ -346,7 +356,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
     put('\n');
     let pre = j_get(test, K_PRE);
     let n = j_len(pre);
-    if n > ST_ACCTS { rt_fatal(99); return 0; }
+    if n > ST_ACCTS { dp_bad(99); return 0; }
     let k = 0;
     while k < n fuel ST_ACCTS {
         let acct = j_val(pre, k);
@@ -374,7 +384,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
     while k < n fuel ST_ACCTS {
         let sto = j_get(j_val(pre, k), K_STORAGE);
         let m = j_len(sto);
-        if m > J_STEPS { rt_fatal(99); return 0; }
+        if m > J_STEPS { dp_bad(99); return 0; }
         let s = 0;
         while s < m fuel J_STEPS {
             dp_puts(DP_SLOT);
@@ -467,7 +477,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
     put('\n');
     if ty >= 1 && j_kind(al) == JNode.Arr {
         let na = j_len(al);
-        if na > J_STEPS { rt_fatal(99); return 0; }
+        if na > J_STEPS { dp_bad(99); return 0; }
         let a = 0;
         while a < na fuel J_STEPS {
             let e = j_at(al, a);
@@ -476,7 +486,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
             put('\n');
             let keys = j_get(e, K_KEYS);
             let m = j_len(keys);
-            if m > J_STEPS { rt_fatal(99); return 0; }
+            if m > J_STEPS { dp_bad(99); return 0; }
             let q = 0;
             while q < m fuel J_STEPS {
                 dp_emit_word(DP_TX, DP_KEY, j_at(keys, q));
@@ -487,7 +497,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
     }
     if au != 0 {
         let na = j_len(au);
-        if na > J_STEPS { rt_fatal(99); return 0; }
+        if na > J_STEPS { dp_bad(99); return 0; }
         let a = 0;
         while a < na fuel J_STEPS {
             let e = j_at(au, a);
@@ -516,7 +526,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
     }
     if bh != 0 {
         let nb = j_len(bh);
-        if nb > J_STEPS { rt_fatal(99); return 0; }
+        if nb > J_STEPS { dp_bad(99); return 0; }
         let b = 0;
         while b < nb fuel J_STEPS {
             dp_emit_word(DP_TX, DP_BLOB, j_at(bh, b));
@@ -540,14 +550,14 @@ fn dp_word_id(p: u64, n: u64) -> u64 {
             break;
         }
         if c == '|' {
-            if s > i { rt_fatal(99); return 0; }
+            if s > i { dp_bad(99); return 0; }
             let wl = i - s;
             if wl == n {
                 let j = 0;
                 let ok = 1;
                 while j < wl fuel 512 {
                     let q = s + j;
-                    if q >= 512 { rt_fatal(99); return 0; }
+                    if q >= 512 { dp_bad(99); return 0; }
                     if dp_pool[q] != dp_at(p, j) {
                         ok = 0;
                         break;
@@ -569,9 +579,9 @@ fn dp_word_id(p: u64, n: u64) -> u64 {
 // Splits [ls, le) at spaces into dp_ts / dp_tl (at most DP_MAXTOK tokens).
 fn dp_split(ls: u64, le: u64) -> u64 {
     dp_nt = 0;
-    if le < ls { rt_fatal(99); return 0; }
+    if le < ls { dp_bad(99); return 0; }
     let len = le - ls;
-    if len > J_STEPS { rt_fatal(99); return 0; }
+    if len > J_STEPS { dp_bad(99); return 0; }
     let o = 0;          // the offset of i = ls + o
     let it = 0;         // each pass moves o on by one or more
     while it < len fuel J_STEPS {
@@ -588,9 +598,9 @@ fn dp_split(ls: u64, le: u64) -> u64 {
                 }
                 o = o + 1;
             }
-            if o < s { rt_fatal(99); return 0; }
+            if o < s { dp_bad(99); return 0; }
             let nt = dp_nt;
-            if nt >= DP_MAXTOK { rt_fatal(99); return 0; }
+            if nt >= DP_MAXTOK { dp_bad(99); return 0; }
             dp_ts[nt] = wadd(ls, s);
             dp_tl[nt] = o - s;
             dp_nt = nt + 1;
@@ -628,7 +638,7 @@ fn dp_word(t: u64) -> u64 {
     }
     let p = dp_ts[t];
     let n = dp_tl[t];
-    if n > J_STEPS { rt_fatal(99); return 0; }
+    if n > J_STEPS { dp_bad(99); return 0; }
     let i = 0;
     if n >= 2 && dp_at(p, 0) == '0' && dp_at(p, 1) == 'x' {
         i = 2;
@@ -665,7 +675,7 @@ fn dp_tok_blen(t: u64) -> u64 {
     }
     let p = dp_ts[t];
     let n = dp_tl[t];
-    if n > J_STEPS { rt_fatal(99); return 0; }
+    if n > J_STEPS { dp_bad(99); return 0; }
     let i = 0;
     if n >= 2 && dp_at(p, 0) == '0' && dp_at(p, 1) == 'x' {
         i = 2;
@@ -673,7 +683,7 @@ fn dp_tok_blen(t: u64) -> u64 {
     if n == 1 && dp_at(p, 0) == '-' {
         return 0;
     }
-    if i > n { rt_fatal(99); return 0; }
+    if i > n { dp_bad(99); return 0; }
     return (n - i) / 2;
 }
 
@@ -768,31 +778,31 @@ fn dp_tempo_id(p: u64, n: u64) -> Fork {
         i = wadd(i, 1);
         it = it + 1;
     }
-    if it >= 8 { rt_fatal(99); return Fork.T0; }
+    if it >= 8 { dp_bad(99); return Fork.T0; }
     if v == 0 {
         return Fork.T0;
     }
     if v == 1 {
         if i < n {
             let c = dp_at(p, i);
-            if c < 'A' { rt_fatal(99); return Fork.T0; }
+            if c < 'A' { dp_bad(99); return Fork.T0; }
             return Fork(Fork.T1 + (c - 'A') + 1);
         }
         return Fork.T1;
     }
-    if v < 2 { rt_fatal(99); return Fork.T0; }
+    if v < 2 { dp_bad(99); return Fork.T0; }
     return Fork(wadd(Fork.T2, v - 2));
 }
 
 fn dp_txset(f: u64, w: u64) -> u64 {
-    if f >= TX_N { rt_fatal(99); return 0; }
+    if f >= TX_N { dp_bad(99); return 0; }
     w_copy(dp_txw + 32 * f, w);
     return tx_set(f, w);
 }
 
 fn dp_tx_field() -> u64 {
     let id = dp_id(1);
-    if id == 0 { rt_fatal(99); return 0; }
+    if id == 0 { dp_bad(99); return 0; }
     let f = id - 1;
     if f == DP_AUTH {
         tx_add_auth(dp_word(2), dp_word(3), dp_word(4), dp_word(5), dp_word(6), dp_word(7));
@@ -846,7 +856,7 @@ fn dp_tx_field() -> u64 {
 // mode 0: account indices by address; mode 1: slot words (key at +0, value at +32).
 fn dp_lt(mode: u64, a: u64, b: u64) -> u64 {
     if mode == 0 {
-        if a >= SX_MAXA || b >= SX_MAXA { rt_fatal(99); return 0; }
+        if a >= SX_MAXA || b >= SX_MAXA { dp_bad(99); return 0; }
         return w_lt(acct_addr(a), acct_addr(b));
     }
     return w_lt(a, b);
@@ -854,7 +864,7 @@ fn dp_lt(mode: u64, a: u64, b: u64) -> u64 {
 
 // Sorts the first n words of the nb-byte buffer arr (insertion sort, stable).
 @span(arr, nb) fn dp_sort(arr: u64, nb: u64, n: u64, mode: u64) -> u64 {
-    if n > DP_SORT { rt_fatal(99); return 0; }
+    if n > DP_SORT { dp_bad(99); return 0; }
     let i = 1;
     while i < n fuel DP_SORT {
         let x = dp_ld64(arr, nb, i);
@@ -880,7 +890,7 @@ fn dp_lt(mode: u64, a: u64, b: u64) -> u64 {
 // Prints the canonical state dump (accounts and storage) then "end".
 @grant(cachescan) fn dp_dump_state() -> u64 {
     let c = acct_count();
-    if c > SX_MAXA { rt_fatal(99); return 0; }
+    if c > SX_MAXA { dp_bad(99); return 0; }
     let nb = 8 * c + 8;
     dp_dump_accts(rt_alloc(nb), nb, c);
     put('e');
@@ -892,7 +902,7 @@ fn dp_lt(mode: u64, a: u64, b: u64) -> u64 {
 
 // The account lines, sorted by address, through the nb = 8 * c + 8 byte index idx.
 @span(idx, nb) fn dp_dump_accts(idx: u64, nb: u64, c: u64) -> u64 {
-    if c > SX_MAXA || nb != 8 * c + 8 { rt_fatal(99); return 0; }
+    if c > SX_MAXA || nb != 8 * c + 8 { dp_bad(99); return 0; }
     let n = 0;
     let i = 0;
     while i < c fuel ST_ACCTS {
@@ -902,12 +912,12 @@ fn dp_lt(mode: u64, a: u64, b: u64) -> u64 {
         }
         i = i + 1;
     }
-    if n > c { rt_fatal(99); return 0; }
+    if n > c { dp_bad(99); return 0; }
     dp_sort(idx, nb, n, 0);
     let k = 0;
     while k < n fuel ST_ACCTS {
         let a = dp_ld64(idx, nb, k);
-        if a >= SX_MAXA { rt_fatal(99); return 0; }
+        if a >= SX_MAXA { dp_bad(99); return 0; }
         dp_puts(DP_ACCT);
         put(' ');
         dp_put_addr(acct_addr(a));
@@ -924,7 +934,7 @@ fn dp_lt(mode: u64, a: u64, b: u64) -> u64 {
         }
         put('\n');
         let m = sto_count_nonzero(a);
-        if m > J_STEPS { rt_fatal(99); return 0; }
+        if m > J_STEPS { dp_bad(99); return 0; }
         if m > 0 {
             let snb = 8 * m + 8;
             dp_dump_slots(a, rt_alloc(snb), snb, m);
@@ -951,18 +961,18 @@ fn dp_lt(mode: u64, a: u64, b: u64) -> u64 {
 
 // Account a's m nonzero slot lines, sorted by key, through the snb = 8 * m + 8 byte table sl.
 @span(sl, snb) fn dp_dump_slots(a: u64, sl: u64, snb: u64, m: u64) -> u64 {
-    if a >= SX_MAXA || m > J_STEPS || snb != 8 * m + 8 { rt_fatal(99); return 0; }
+    if a >= SX_MAXA || m > J_STEPS || snb != 8 * m + 8 { dp_bad(99); return 0; }
     let q = 0;
     while q < m fuel J_STEPS {
         let kw = rt_alloc(64);
-        if kw >= 140737488355328 { rt_fatal(99); return 0; }
+        if kw >= 140737488355328 { dp_bad(99); return 0; }
         if sto_slot(a, q, kw, kw + 32) == 0 {
             break;
         }
         dp_st64(sl, snb, q, kw);
         q = q + 1;
     }
-    if q > m { rt_fatal(99); return 0; }
+    if q > m { dp_bad(99); return 0; }
     dp_sort(sl, snb, q, 1);
     let r = 0;
     while r < q fuel J_STEPS {
@@ -999,7 +1009,7 @@ fn dp_run() -> u64 {
     dp_puts(DP_CASE);
     put(' ');
     let ll = dp_ll;
-    if ll > J_STEPS { rt_fatal(99); return 0; }
+    if ll > J_STEPS { dp_bad(99); return 0; }
     i = 0;
     while i < ll fuel J_STEPS {
         put(dp_at(dp_ls, i));
@@ -1037,7 +1047,7 @@ fn dp_run() -> u64 {
 
 // Runs every protocol line in [p, p + n); returns the number of cases run.
 @unspecced("test driver: loads a dumped prestate nonce through acct_set_nonce") @grant(rawstate) @span(p, n) fn dp_exec(p: u64, n: u64) -> u64 {
-    if p >= 140737488355328 || n >= 140737488355328 { rt_fatal(99); return 0; }
+    if p >= 140737488355328 || n >= 140737488355328 { dp_bad(99); return 0; }
     dp_ib = p;
     dp_in = n;
     let cases = 0;
@@ -1061,7 +1071,7 @@ fn dp_run() -> u64 {
             le = wadd(le, 1);
             it = it + 1;
         }
-        if it >= J_STEPS { rt_fatal(99); return 0; }
+        if it >= J_STEPS { dp_bad(99); return 0; }
         dp_split(ls, le);
         let id = dp_id(0);
         if id == DP_CASE + 1 {
@@ -1070,7 +1080,7 @@ fn dp_run() -> u64 {
             dp_set_fork();
         } else if id == DP_ACCT + 1 {
             let i = acct_get(dp_word(1));
-            if i >= SX_MAXA { rt_fatal(99); return 0; }
+            if i >= SX_MAXA { dp_bad(99); return 0; }
             acct_set_nonce(i, w_low64(dp_word(2)));
             w_copy(acct_balance(i), dp_word(3));
             let m = dp_tok_blen(4);
@@ -1097,7 +1107,7 @@ fn dp_run() -> u64 {
         }
         ls = wadd(le, 1);
     }
-    rt_fatal(99);
+    dp_bad(99);
     return 0;
 }
 
@@ -1116,27 +1126,27 @@ var dp_in: u64;
 fn dp_at(q: u64, j: u64) -> u64 {
     let b = dp_ib;
     let n = dp_in;
-    if q < b { rt_fatal(99); return 0; }
+    if q < b { dp_bad(99); return 0; }
     let o0 = q - b;
     let o = wadd(o0, j);
-    if o < o0 || o >= n { rt_fatal(99); return 0; }
+    if o < o0 || o >= n { dp_bad(99); return 0; }
     return span_ld8(dp_ibn(n), n, o);
 }
 
 // Word i of the nb-byte buffer at a (bytes 8i .. 8i + 7), halting outside it.
 @span(a, nb) fn dp_ld64(a: u64, nb: u64, i: u64) -> u64 {
-    if i >= 2147483648 { rt_fatal(99); return 0; }
+    if i >= 2147483648 { dp_bad(99); return 0; }
     let o = 8 * i;
-    if o > nb { rt_fatal(99); return 0; }
-    if nb - o < 8 { rt_fatal(99); return 0; }
+    if o > nb { dp_bad(99); return 0; }
+    if nb - o < 8 { dp_bad(99); return 0; }
     return load64(a + o);
 }
 
 @span(a, nb) fn dp_st64(a: u64, nb: u64, i: u64, v: u64) -> u64 {
-    if i >= 2147483648 { rt_fatal(99); return 0; }
+    if i >= 2147483648 { dp_bad(99); return 0; }
     let o = 8 * i;
-    if o > nb { rt_fatal(99); return 0; }
-    if nb - o < 8 { rt_fatal(99); return 0; }
+    if o > nb { dp_bad(99); return 0; }
+    if nb - o < 8 { dp_bad(99); return 0; }
     store64(a + o, v);
     return 0;
 }
