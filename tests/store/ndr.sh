@@ -79,7 +79,7 @@ done
 if [ "$LIST" = ndr3_dst ]; then
     out=$(TL_NDB_W=2 timeout 600 "$T/dst" 1 0 2 8192 0 70000 4 2>&1); rc=$?
     runs=$((runs + 1))
-    case "$out" in *" part_a=1 "*" spill_clean=1 "*" bad=0 "*) [ $rc -eq 0 ] || { echo "ndr FAIL spill rc=$rc: $out"; fail=1; } ;; *) echo "ndr FAIL spill rc=$rc: $out"; fail=1 ;; esac
+    case "$out" in *" part_a=1 "*" spill_clean=1 "*" bad=0"*) [ $rc -eq 0 ] || { echo "ndr FAIL spill rc=$rc: $out"; fail=1; } ;; *) echo "ndr FAIL spill rc=$rc: $out"; fail=1 ;; esac
 fi
 [ $fail -eq 0 ] && echo "ndr ($LIST): ok ($runs runs at 1, 2, 4 and 16 workers against store/mpt.tl's root from scratch: $((runs - tiny)) of $N slots and $BLOCKS blocks of $OPS writes at flush 0, 1, 8192 and between, $tiny of tiny tries; $cans canary runs caught)" || echo "ndr: FAILED"
 exit $fail
