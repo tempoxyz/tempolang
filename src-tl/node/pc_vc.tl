@@ -442,7 +442,7 @@ var vc_lzm: [u8; VC_LZ2]; // string arguments 0 and 1, copied (from_utf8_lossy: 
     if k2 == 0 && vc_ssame(bufaddr(vc_outb), vc_out_len, w + 96) == 0 {
         return np_uns(129);                     // unreachable: as above
     }
-    if (k | k2) != 0 && vc_big != 0 {
+    if (k | k2) != 0 && vc_big != VcStr.Fits {
         return np_uns(127);                     // unreachable: see vc_arg_str (vc_ip_bad passes it)
     }
     let il = vc_slen(k, 0);
@@ -500,18 +500,24 @@ var vc_lzm: [u8; VC_LZ2]; // string arguments 0 and 1, copied (from_utf8_lossy: 
 // bytes). The op's word for it is its marker (31 bytes 0xff, then 2 k + 1).
 var vc_ap: [u64; 2];
 var vc_an: [u64; 2];
-var vc_big: u64;         // a string past VC_STRCAP (unreachable: see vc_arg_str)
+// The last string argument: Fits, or Big (past VC_STRCAP).
+machine VcStr {
+    Fits, Big;
+    * -> Fits;
+    * -> Big;
+}
+var vc_big: VcStr;         // a string past VC_STRCAP (unreachable: see vc_arg_str)
 
 @total @span(inp, n, o, 16) fn vc_str_arg(inp: u64, n: u64, jj: u64, k: u64, o: u64) -> u64 {
     vc_init();
     if k == 0 {
-        vc_big = 0;
+        vc_big = VcStr.Fits;
     }
     let d = vc_lzb(k);
     let l = 0;
     let r = vc_arg_str(inp, n, jj);
     if r == 2 {
-        vc_big = 1;
+        vc_big = VcStr.Big;
     } else if r == 0 {
         return 0;
     } else {
@@ -567,7 +573,7 @@ var vc_big: u64;         // a string past VC_STRCAP (unreachable: see vc_arg_str
     if k == 0 {
         return 1;                               // unreachable: the op keys it by its string arguments alone (gen0 checks)
     }
-    if vc_big != 0 {
+    if vc_big != VcStr.Fits {
         return 0;
     }
     let l = vc_an[(k - 1) & 1];

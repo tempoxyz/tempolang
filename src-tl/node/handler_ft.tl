@@ -62,7 +62,7 @@ session TxJournal {
 }
 
 fn hd_ft_admit(sender20: u64, keychain: u64, has_ka: u64, expiring: u64) -> FtTx {
-    if HD_FT != 1 || px_rec != 0 || hd_rpc != 0 || tempo_before(Fork.T12) || expiring != 1 || keychain != 0 || has_ka != 0 {
+    if HD_FT != 1 || px_rec != 0 || hd_rpc != HdMode.Block || tempo_before(Fork.T12) || expiring != 1 || keychain != 0 || has_ka != 0 {
         return 0;
     }
     if hd_ncalls != 1 || hd_cto[0] == 0 || hd_ctol[0] != 20 || hd_clen[0] != 68 || hd_is_tip20(hd_cto_at(0)) == 0 || hd_get32be(hd_cdata_at(0, 4)) != 0xa9059cbb {
@@ -110,8 +110,22 @@ const HD_FTC_COLL = 5;     // the fee manager's collected_fees[coinbase][token]
 // 198), so hd_ftc_e[c] needs no bounds check.
 type FtcIx = u64 where self < HD_FTC_N;
 @cache(Sx) var hd_ftc_e: [SxEnt; 6];   // entry + 1, 0 none
-@cache(Sx) var hd_ftc_tv: u64;   // 1: the token group is for the token at hd_ftcb()
-@cache(Sx) var hd_ftc_cv: u64;   // 1: collected_fees is for the coinbase at hd_ftcb() + 32
+// hd_ftcb()'s token group: Unset, or Set for the token it names (only
+// the token changes after).
+machine HdFtcTok {
+    Unset, Set;
+    Unset -> Set;
+    Set -> Set;
+}
+@cache(Sx) var hd_ftc_tv: HdFtcTok;
+// collected_fees at hd_ftcb() + 32: Unset, or Set for the coinbase it
+// names (only the coinbase changes after).
+machine HdFtcCb {
+    Unset, Set;
+    Unset -> Set;
+    Set -> Set;
+}
+@cache(Sx) var hd_ftc_cv: HdFtcCb;
 @cache(Sx) var hd_fts_e: SxEnt;  // balances[holder] in token: entry + 1
 
 // 128 bytes: the token (0..20), the coinbase (32..52), hd_fts's token
@@ -135,7 +149,7 @@ fn hd_ftc_drop(c: FtcIx) -> u64 {
 // The token group (and collected_fees) for token tok20.
 @span(tok20, 20) fn hd_ftc_tok(tok20: u64) -> u64 {
     let b = hd_ftcb();
-    if hd_ftc_tv == 0 || hd_eqs(b, tok20, 20) == 0 {
+    if hd_ftc_tv == HdFtcTok.Unset || hd_eqs(b, tok20, 20) == 0 {
         hd_ftc_drop(HD_FTC_CUR);
         hd_ftc_drop(HD_FTC_PAUSED);
         hd_ftc_drop(HD_FTC_S7);
@@ -143,7 +157,7 @@ fn hd_ftc_drop(c: FtcIx) -> u64 {
         hd_ftc_drop(HD_FTC_BFM);
         hd_ftc_drop(HD_FTC_COLL);
         hd_copy(b, tok20, 20);
-        hd_ftc_tv = 1;
+        hd_ftc_tv = HdFtcTok.Set;
     }
     return 0;
 }
@@ -151,10 +165,10 @@ fn hd_ftc_drop(c: FtcIx) -> u64 {
 // collected_fees for coinbase cb20.
 @span(cb20, 20) fn hd_ftc_cb(cb20: u64) -> u64 {
     let b = hd_ftcb();
-    if hd_ftc_cv == 0 || hd_eqs(b + 32, cb20, 20) == 0 {
+    if hd_ftc_cv == HdFtcCb.Unset || hd_eqs(b + 32, cb20, 20) == 0 {
         hd_ftc_drop(HD_FTC_COLL);
         hd_copy(b + 32, cb20, 20);
-        hd_ftc_cv = 1;
+        hd_ftc_cv = HdFtcCb.Set;
     }
     return 0;
 }
@@ -774,7 +788,15 @@ type FtLane = u64 where self < 4;
 // the generic step runs from the start (its reads only re-warm warm slots).
 // hd_fr (resolve_fee_context's read log) is left empty: only hd_exec_tx's
 // non-0x76 path and simulations replay it, and they resolve generically.
-var hd_ftf_on: u64;   // 1: hd_ftf_resolve took this tx; 2: hd_ftf_pre collected its fee
+// The fast fee lane's hold on the current transaction: Off, Resolved
+// (hd_ftf_resolve took it), Collected (hd_ftf_pre collected its fee).
+machine HdFtf {
+    Off, Resolved, Collected;
+    * -> Off;
+    * -> Resolved;
+    * -> Collected;
+}
+var hd_ftf_on: HdFtf;
 @cache(Sx) var hd_ftf_eb: SxEnt;   // entry: balances[payer] in the fee token
 @cache(Sx) var hd_ftf_ec: SxEnt;   // entry: the fee token's currency (slot 4)
 @cache(Sx) var hd_ftf_ev: SxEnt;   // entry: the fee manager's validator_tokens[coinbase]
@@ -838,7 +860,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
 // payer's balance is below max_fee (hd_fee_check's IfRes.Invalid, hd_fc_last
 // 3).
 @grant(rawstate) @effect(txstate) fn hd_ftf_resolve(ft: FtTx, tx: u64, maxw: AmountW) -> u64 {
-    hd_ftf_on = 0;
+    hd_ftf_on = HdFtf.Off;
     if HD_FCDEBUG != 0 {
         return 0;
     }
@@ -898,7 +920,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
     hd_ftf_word(bw, eb);
     hd_ftf_eb = eb;
     hd_ftf_ec = ec;
-    hd_ftf_on = 1;
+    hd_ftf_on = HdFtf.Resolved;
     if w_lt(bw, maxw) {
         hd_fc_last = 3;
         return 2;
@@ -910,10 +932,10 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
 // transaction is invalid (FeeTokenPaused, or the balance below coll), as
 // hd_fee_pre returns; 2 not taken (run hd_fee_pre).
 @grant(rawstate) @effect(txstate) fn hd_ftf_pre(ft: FtTx, cok: AaChainOk, coll: AmountW) -> u64 {
-    if hd_ftf_on != 1 {
+    if hd_ftf_on != HdFtf.Resolved {
         return 2;
     }
-    hd_ftf_on = 0;
+    hd_ftf_on = HdFtf.Off;
     if w_is_zero(coll) || px_fee != 0 {   // hd_kc_on and px_rec are 0 (ft)
         return 2;
     }
@@ -1029,7 +1051,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
     np_noncred_set(hd_ftok(), hd_akc(), s1, 0, s2);
     hd_ftf_ef = ef;
     hd_ftf_ev = ev;
-    hd_ftf_on = 2;
+    hd_ftf_on = HdFtf.Collected;
     hd_ft_count(2);
     return 0;
 }
@@ -1039,10 +1061,10 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
 // each is read again from its entry, and the validator token must still be
 // the fee token.
 @grant(rawstate) @effect(txstate) @span(env, BE_SIZE) @ghost(j) fn hd_ftf_post(ft: FtTx, actual: AmountW, coll: AmountW, env: u64, j: TxOpen) -> u64 {
-    if hd_ftf_on != 2 {
+    if hd_ftf_on != HdFtf.Collected {
         return 1;
     }
-    hd_ftf_on = 0;
+    hd_ftf_on = HdFtf.Off;
     if px_fee != 0 || w_is_zero(coll) {   // hd_kc_on and px_rec are 0 (ft)
         return 1;
     }
@@ -1059,7 +1081,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
         return 1;
     }
     hd_fp_init();
-    hd_fee_log = 1;
+    hd_fee_log = HdFeeLog.Transfer;
     w_to_be(hd_fee_amt, 0, actual);
     let w = b + 128;
     let rf = b + 160;
@@ -1144,7 +1166,13 @@ const HD_FTT_NO = 99;
 // (384..416) and a slot word's copy (416..448).
 const HD_FTT_BYTES = 512;
 var hd_ftt_b: u64;
-var hd_ftt_k: u64;       // 1: the constants are written
+// The fast TIP-20 lane's constants: Unwritten, then Written.
+machine HdFttK {
+    Unwritten, Written;
+    Unwritten -> Written;
+    Written -> Written;
+}
+var hd_ftt_k: HdFttK;
 var hd_ftt_rf: u64;      // hd_ftt_sg's refund
 var hd_ftt_n: u64;       // calls the lane ran (stats)
 
@@ -1164,7 +1192,7 @@ var hd_ftt_n: u64;       // calls the lane ran (stats)
     hd_put64be(b + 264, 0x69c2b068fc378daa);
     hd_put64be(b + 272, 0x952ba7f163c4a116);
     hd_put64be(b + 280, 0x28f55a4df523b3ef);
-    hd_ftt_k = 1;
+    hd_ftt_k = HdFttK.Written;
     return 0;
 }
 
@@ -1296,7 +1324,7 @@ fn hd_ftt_sld(e: u64) -> u64 {
         return HD_FTT_NO;                    // a failed soft load the generic lookups retry
     }
     let b = hd_fttb();
-    if hd_ftt_k == 0 {
+    if hd_ftt_k == HdFttK.Unwritten {
         hd_ftt_init(b);
     }
     let rw = b + 384;
@@ -1477,7 +1505,7 @@ fn hd_ftt_sld(e: u64) -> u64 {
     np_env = pe;
     np_now = pnow;
     np_ncalls = wadd(np_ncalls, 1);
-    np_nomint = 0;
+    np_nomint = NpMint.Credit;
     np_abi_bad = 0;
     np_t20_a = np_t20_acct(a20);
     np_t20_c = np_t20_acct(c20);
@@ -1713,7 +1741,7 @@ var hd_ftw_l: [u64; 65];
 fn hd_ftw_warm() -> u64 {
     hd_ftw_n = 0;
     let f = tp_pc_fork(FORK_OSAKA);
-    if px_rec != 0 || px_div != 0 || tr_on != 0 || hd_rpc != 0 || sx_lists != 1 || sx_dfull != 0 || tp_pwc_gen != sx_gen || tp_pwc_f != wadd(f, 1) {
+    if px_rec != 0 || px_div != 0 || tr_on != 0 || hd_rpc != HdMode.Block || sx_lists != 1 || sx_dfull != 0 || tp_pwc_gen != sx_gen || tp_pwc_f != wadd(f, 1) {
         return tp_warm_precompiles(FORK_OSAKA);
     }
     let n = tp_pwc_n;

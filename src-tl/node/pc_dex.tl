@@ -699,12 +699,18 @@ const DX_CDIXN = 1048576;       // 16 DX_CD_CAP
 // dx_bigk: a big-endian order id word above 2^64 (cancel, getOrder,
 // cancelStaleOrder of an id no order can have) used instead of id: 1 while
 // dx_bigkb holds it.
-var dx_bigk: u64;
+// The order id word: Small, or Big (above 2^64).
+machine DxKey {
+    Small, Big;
+    * -> Small;
+    * -> Big;
+}
+var dx_bigk: DxKey;
 var dx_bigkb: [u8; 32];
 
 @total @span(return, 32) fn dx_oslot(id: u64) -> u64 {
     let k = dx_alloc(32);
-    if dx_bigk != 0 {
+    if dx_bigk != DxKey.Small {
         hd_map(k, bufaddr(dx_bigkb), 32, DX_ORDERS);
         return k;
     }
@@ -717,14 +723,14 @@ var dx_bigkb: [u8; 32];
 // not modelled.
 fn dx_big_id_op(sel: u64, caller20: u64, a0: u64) -> PcStatus {
     w_to_be(bufaddr(dx_bigkb), 0, a0);
-    dx_bigk = 1;
+    dx_bigk = DxKey.Big;
     let r = PcStatus.Ok;
     if sel == 0x81649d06 {
         r = dx_cancel(caller20, 0);
     } else {
         r = dx_cancel_stale(0);
     }
-    dx_bigk = 0;
+    dx_bigk = DxKey.Small;
     if r == PcStatus.Ok {
         return np_uns(40);   // unreachable: order ids stay below 2^64
     }
@@ -3248,22 +3254,28 @@ fn dx_cancel(sender20: u64, id: u64) -> PcStatus {
 // selectors it declares; any other (its else, np_dex_else) runs here after
 // it, in this file's unchecked part (np_dex_rest), the input already
 // charged by the module.
-var dx_rest: u64;
+// dx_rest's window: Off, or On.
+machine DxRest {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var dx_rest: DxRest;
 var dx_rest_sel: u64;
 
 @span(caller20, 20, inp, n) fn np_dex_call(caller20: u64, inp: u64, n: u64) -> PcStatus {
     let r = tlg_stablecoin_dex_node_abi(caller20, inp, n);
-    if dx_rest == 0 {
+    if dx_rest == DxRest.Off {
         return r;
     }
-    dx_rest = 0;
+    dx_rest = DxRest.Off;
     return np_dex_rest(caller20, inp, n, dx_rest_sel);
 }
 
 // The module's else (node abi_group PA_DEX else np_dex_else): selector sel
 // is np_dex_rest's, which np_dex_call runs once the module returns.
 @total @span(c20, 20, inp, n) fn np_dex_else(c20: u64, inp: u64, n: u64, sel: u64) -> PcStatus {
-    dx_rest = 1;
+    dx_rest = DxRest.On;
     dx_rest_sel = sel;
     return PcStatus.Ok;
 }

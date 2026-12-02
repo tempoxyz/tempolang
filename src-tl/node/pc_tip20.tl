@@ -373,7 +373,13 @@ sealed T20Dest = np_nz20(a20);
 var np_lg_ta: u64;       // the module's account (node account): np_lg_tokat()
 var np_lg_tokb: [u8; 32];    // the token's address, copied by np_lg_init
 var np_lg_bb: [u8; 288];     // words: a failed check's slot, amount, seed, scratch, the cap read, the kept slot and word, the amount, zero
-var np_lg_kn: u64;       // 1: a word is kept
+// The glue's kept word: None, or Kept.
+machine NpLgKept {
+    None, Kept;
+    * -> None;
+    * -> Kept;
+}
+var np_lg_kn: NpLgKept;
 var np_lg_rw: u64;       // before T8: the rewards step owed, mint's (1) or a transfer's (2)
 var np_lg_rwab: [u8; 32];    // its accounts, copied by np_lg_init
 var np_lg_rwbb: [u8; 32];
@@ -392,14 +398,14 @@ var np_lg_rwbb: [u8; 32];
 // first store host runs it (np_lg_rwstep). The token and the accounts are
 // copied (np_lg_tokat, np_lg_rwab, np_lg_rwbb). It stores only the glue
 // state below and its scratch words, never np_lg_mw, mint's window flag.
-@ensures(np_lg_kn == 0 && np_lg_rw <= 2)
+@ensures(np_lg_kn == NpLgKept.None && np_lg_rw <= 2)
 @pre(rw <= 2)
 @modifies(np_lg_tokb, np_lg_ta, np_lg_kn, np_lg_rw, np_lg_rwab, np_lg_rwbb, np_lg_bb)
 @total @span(tok, 20, a20, 20, b20, 20) fn np_lg_init(tok: Tip20Addr, amount: u64, rw: u64, a20: u64, b20: u64) -> u64 {
     let b = np_lg_bw();
     hd_copy(np_lg_tokat(), tok, 20);
     np_lg_ta = np_lg_tokat();
-    np_lg_kn = 0;
+    np_lg_kn = NpLgKept.None;
     np_lg_rw = 0;
     if tempo_before(Fork.T8) {
         np_lg_rw = rw;
@@ -444,7 +450,7 @@ var np_lg_rwbb: [u8; 32];
 @total @span(a20, 20, k32, 32, v32, 32) fn np_lg_bld(a20: u64, k32: u64, v32: u64) -> PcStatus {
     let b = np_lg_bw();
     let kb = b + 160;
-    if np_lg_kn != 0 && hd_eq(kb, k32, 32) == 1 {
+    if np_lg_kn != NpLgKept.None && hd_eq(kb, k32, 32) == 1 {
         hd_copy(v32, b + 192, 32);
         return PcStatus.Ok;
     }
@@ -456,7 +462,7 @@ var np_lg_rwbb: [u8; 32];
         np_lg_dv(a20, k32, v32);
         hd_copy(kb, k32, 32);
         hd_copy(b + 192, v32, 32);
-        np_lg_kn = 1;
+        np_lg_kn = NpLgKept.Kept;
     }
     return r;
 }
@@ -466,7 +472,7 @@ var np_lg_rwbb: [u8; 32];
     if r != PcStatus.Ok {
         return r;
     }
-    np_lg_kn = 0;
+    np_lg_kn = NpLgKept.None;
     np_lg_dv(a20, k32, v32);
     let pf = px_fee;
     px_fee = 2;
@@ -478,14 +484,14 @@ var np_lg_rwbb: [u8; 32];
 // total_supply's store: burn's in its delta window, mint's (np_lg_mw) in a
 // capped window, checked after the module (px_ucheck).
 @unspecced("total_supply (and the balance a burn debits) are storage slots written through np_sstore: no term names a storage slot") @cell(supply) @total @span(a20, 20, k32, 32, v32, 32) fn np_lg_tsst(a20: u64, k32: u64, v32: u64) -> PcStatus {
-    if np_lg_mw == 0 {
+    if np_lg_mw == NpLgMint.Out {
         return np_lg_bst(a20, k32, v32);
     }
     let r = np_lg_rwstep();
     if r != PcStatus.Ok {
         return r;
     }
-    np_lg_kn = 0;
+    np_lg_kn = NpLgKept.None;
     let pf = px_fee;
     px_fee = 2;
     r = np_sstore(a20, k32, v32);
@@ -522,17 +528,23 @@ var np_lg_rwbb: [u8; 32];
 // supply_cap, writes total_supply and credits to. total_supply is a capped
 // delta window (exec/tempo.tl px_ucheck): only added to here, its checks
 // against the supply cap the module read.
-var np_lg_mw: u64;       // 1: in np_lg_mint (total_supply written in its window)
+// np_lg_mint's window: Out, or In (total_supply written in it).
+machine NpLgMint {
+    Out, In;
+    Out -> In;
+    In -> Out | In;
+}
+var np_lg_mw: NpLgMint;
 
-@ensures(np_lg_mw == 0 && np_lg_rw == 0 && tlg_tip20_core_m == 0 && tlg_tip20_core_sd == 0)
+@ensures(np_lg_mw == NpLgMint.Out && np_lg_rw == 0 && tlg_tip20_core_m == 0 && tlg_tip20_core_sd == 0)
 @total @span(tok, 20, to20, 20, amount, 32) fn np_lg_mint(tok: Tip20Addr, to20: u64, amount: u64, ts: AmountW) -> PcStatus {
     px_fee_amt(amount);
     let am = np_lg_init(tok, amount, 1, to20, np_t20_z32());
     let b = np_lg_bw();
     w_to_be(b + 64, 0, ts);
-    np_lg_mw = 1;
+    np_lg_mw = NpLgMint.In;
     let r = tlg_tip20_core_do_mint(to20, am, b + 64);
-    np_lg_mw = 0;
+    np_lg_mw = NpLgMint.Out;
     np_lg_rw = 0;
     np_slot(b, T20_TOTAL);
     if r == PcStatus.Ok {

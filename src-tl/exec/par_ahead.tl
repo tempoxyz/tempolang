@@ -1026,7 +1026,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
     pax_cnt = cnt;
     // window owners (node/handler.tl): from here every node write is noted
     // with this log, and the workers start window ng on the state as of now
-    px_oqon = 1;                 // the committer's owner notes wait for their cells (handler_par_tail.tl px_oq)
+    px_oqon = PxOq.On;                 // the committer's owner notes wait for their cells (handler_par_tail.tl px_oq)
     exec_par_oclear(1);
     imp_po_clear();
     let d = pax_since(t0);

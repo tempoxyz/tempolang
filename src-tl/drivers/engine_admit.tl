@@ -737,7 +737,7 @@ fn ea_exec(t: u64) -> u64 {
     ea_tick(8);
     let r = eal_exec_tx(t, a20);
     ea_tick(9);
-    hd_vonly = 0;
+    hd_vonly = HdRun.Execute;
     tz_vonly = 0;
     if_txquiet = q;
     pl_txerr = na_txerr;
