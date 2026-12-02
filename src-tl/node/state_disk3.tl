@@ -1750,6 +1750,10 @@ fn d3_pre_ok(x: u64) -> u64 {
     if_shint = 0;
     // phase 2: the block's write-set range, xe's arenas the state
     if d3_xe_p2_on() == 1 {
+        // the node holds the whole state here too (d3_begin's), so the
+        // fork-boundary writes run (exec/node_adapter.tl na_fork_markers:
+        // the precompiles' 0xef markers, which a devnet needs on block 1)
+        sf_exec_full();
         d3g_begin(number);
         return d3_xe_p2_open(number);
     }
