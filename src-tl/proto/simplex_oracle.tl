@@ -62,16 +62,17 @@ var or_only_c: u64;
 // Counters halt past 2^62 instead of overflowing (never reached).
 const OR_CAP = 4611686018427387904;
 
-@halts("halt primitive: stops the process") fn or_exit(code: u64) -> ! {
-    exit(code);
-    return 0;
+machine OrErr {
+    Ok, Eof = 1, Long = 2;
+    * -> Eof;
+    * -> Long;
 }
+var or_err: OrErr;
 
 fn or_add(a: u64, b: u64) -> u64 {
     if a < OR_CAP && b < OR_CAP {
         return a + b;
     }
-    rt_fatal(70);
     return OR_CAP;
 }
 
@@ -219,8 +220,7 @@ fn read_line() -> u64 {
         }
         it = it + 1;
     }
-    // a line longer than the read budget: halt, as the old fuel trap did
-    rt_fatal(70);
+    or_err = OrErr.Long;
     return 0;
 }
 
@@ -369,7 +369,7 @@ fn put_event() -> u64 {
 
 // Read the shim's reply to the current event and compare.
 fn or_end() -> u64 {
-    if or_on == 0 {
+    if or_on == 0 || or_err != OrErr.Ok {
         return 0;
     }
     ob_flush();
@@ -379,10 +379,13 @@ fn or_end() -> u64 {
     while it < 1048576 fuel 1048576 {
         it = it + 1;
         if read_line() == 0 {
-            e_word(0x2065706970206f6e);
-            e_put('\n');
-            e_flush();
-            or_exit(4);
+            if or_err != OrErr.Long {
+                e_word(0x2065706970206f6e);
+                e_put('\n');
+                e_flush();
+                or_err = OrErr.Eof;
+            }
+            return 0;
         }
         if lb_n >= 1 && lb[0] == '.' {
             got_end = 1;
@@ -433,8 +436,8 @@ fn or_end() -> u64 {
         }
     }
     if got_end == 0 {
-        // no end marker within the read budget: halt, as the old fuel trap did
-        rt_fatal(70);
+        or_err = OrErr.Long;
+        return 0;
     }
     or_ev = or_add(or_ev, 1);
     let tn = t_nn;
@@ -487,6 +490,9 @@ fn or_end() -> u64 {
 }
 
 fn or_run_begin(seed: u64) -> u64 {
+    if or_err != OrErr.Ok {
+        return 0;
+    }
     or_seed = seed;
     or_ev = 0;
     or_div = 0;
@@ -539,6 +545,9 @@ fn ob_word(w: u64) -> u64 {
 }
 
 fn or_run_end() -> u64 {
+    if or_err != OrErr.Ok {
+        return 0;
+    }
     ob_put('q');
     ob_put('\n');
     ob_flush();
@@ -602,12 +611,17 @@ fn or_main(seeds: u64, views: u64, base: u64, cfg: u64) -> u64 {
     }
     or_on = 1;
     if seeds > 1048576 {
-        // more seeds than the loop's fuel: halt, as the old fuel trap did
-        rt_fatal(70);
+        return 70;
     }
     let s = 0;
     while s < 1048576 && s < seeds fuel 1048576 {
         dst_run(or_add(base, s), views, 0, 20000);
+        if or_err == OrErr.Eof {
+            return 4;
+        }
+        if or_err == OrErr.Long {
+            return 70;
+        }
         s = s + 1;
     }
     e_word(0x20656c6361726f);
