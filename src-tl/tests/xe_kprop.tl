@@ -607,6 +607,6 @@ fn main() -> u64 {
         flush();
         return 2;
     }
-    return 0;
+    return xr_xcode;
 }
 @kinds("a test or tool driver: compares its XK_ kinds as numbers");

@@ -2221,5 +2221,5 @@ var rx_pmold: [u64; 16];
         flush();
         return 2;
     }
-    return 0;
+    return xr_xcode;
 }
