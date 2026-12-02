@@ -2435,6 +2435,9 @@ fn sb_store_load(path: u64) -> u64 {
         st_keccak256(bufaddr(d3h_naddr), 20, bufaddr(d3_nrh));
         v2nr_config(bufaddr(d3_nrh), nr);
     }
+    // TL_XE_D3P2=1: xe's regions mapped before the store forks
+    // (node/state_disk3_xe.tl d3_xe_p2_regions)
+    d3_xe_p2_regions();
     if d3_open(path) != 0 {
         return D3_SB_E_STORE;
     }
