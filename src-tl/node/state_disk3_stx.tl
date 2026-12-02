@@ -3191,7 +3191,9 @@ fn d3x_child(ppid: u64) -> ! {
             rkb = 65536;
         }
         d3x_rb = wmul(rkb / 4, 4096);
-        d3x_res = 1;
+        if d3x_res == D3xRing.Mapped {
+            d3x_res = D3xRing.Resident;
+        }
     }
     // the ring's first window present before anything forks (d3x_reclaim
     // keeps it ahead of the head from then on), or all of it when resident
