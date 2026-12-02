@@ -34,7 +34,7 @@ var cap_full: u64;
 // ---- encoder ----
 
 const ENC_CAP = 33554432 - TL_WASM_TF * (33554432 - 2097152);
-var wb: u64;    // arena address of the output buffer
+@span(ENC_CAP) var wb: u64;    // arena address of the output buffer
 // trusted: a byte cursor moved by variable lengths (each room check is
 // wp + n > ENC_CAP, which the interval prover does not relate)
 @capacity(ENC_CAP, trusted) var wp: u64;    // bytes written
@@ -54,7 +54,7 @@ var enc_nh: u64;
     return 0;
 }
 
-@total @once fn enc_init() -> u64 {
+@total @once @ensures(wb != 0) fn enc_init() -> u64 {
     if wb == 0 {
         wb = nd_alloc(ENC_CAP);
     }

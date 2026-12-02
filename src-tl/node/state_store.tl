@@ -1428,7 +1428,7 @@ fn ws_ext(q: u64, qe: u64) -> u64 {
     return wadd(h, p);
 }
 
-fn ws_root(out32: u64) -> u64 {
+@span(out32, 32) fn ws_root(out32: u64) -> u64 {
     ws_init();
     // Reads during execution may miss witness nodes (precompile accounts
     // warmed at tx start, slots native precompiles read: neither is in the

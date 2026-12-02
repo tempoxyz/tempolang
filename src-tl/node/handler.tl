@@ -2352,7 +2352,7 @@ sealed IntrOk = hd_intr_ok;
 // txstate's): k 0 its signing payload (tx_sigenc), 1 that payload hashed
 // into hh (tx_sighash), 2 its EIP-2718 bytes (enc_tx_2718), each in the
 // encoder's buffer.
-@grant(decode) fn hd_aa_enc(tx: u64, k: u64, hh: u64) -> u64 {
+@grant(decode) @span(hh, 32) @ensures(wb != 0 when k == 2) fn hd_aa_enc(tx: u64, k: u64, hh: u64) -> u64 {
     if k == 0 {
         return tx_sigenc(tx);
     }

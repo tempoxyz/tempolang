@@ -91,7 +91,7 @@ fn enc_tempo_tail(s: u64) -> u64 {
 // The hash the sender signs for tx slot t into out (32 bytes). Returns 0, or
 // 2 for a legacy v the reference rejects. Sets sh_recid, sh_chain, sh_r, sh_s
 // (secp256k1 types; for 0x76 r/s come from sig_parse).
-@effect(decode) fn tx_sighash(t: u64, out: u64) -> u64 {
+@effect(decode) @span(out, 32) @ensures(wb != 0 when result == 0) fn tx_sighash(t: u64, out: u64) -> u64 {
     let r = tx_sigenc(t);
     if r != 0 {
         return r;
@@ -102,7 +102,7 @@ fn enc_tempo_tail(s: u64) -> u64 {
 
 // tx_sighash's payload: the bytes it hashes, encoded from wb (wp bytes),
 // with its return value and the same sh_* fields set.
-@effect(decode) fn tx_sigenc(t: u64) -> u64 {
+@effect(decode) @ensures(wb != 0 when result == 0) fn tx_sigenc(t: u64) -> u64 {
     sh_init();
     if sh_r == 0 || sh_s == 0 {
         return 2;
@@ -160,7 +160,7 @@ fn enc_tempo_tail(s: u64) -> u64 {
 // fee_payer_signature_hash(sender): 0x78 || rlp(fields with fee_token and the
 // sender in the fee payer slot). Returns 1 when the tx has no fee payer
 // signature. Sets sh_recid, sh_r, sh_s to the fee payer signature.
-@span(sender, 20) fn tx_fee_payer_hash(t: u64, sender: u64, out: u64) -> u64 {
+@span(sender, 20, out, 32) fn tx_fee_payer_hash(t: u64, sender: u64, out: u64) -> u64 {
     sh_init();
     if sh_r == 0 || sh_s == 0 {
         return 1;

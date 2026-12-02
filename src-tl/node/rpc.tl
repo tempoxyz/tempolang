@@ -92,7 +92,7 @@ machine RpcUnav {
     * -> Avail;
 }
 var rpc_unav: RpcUnav;
-var rs_tmp: u64;             // 256 scratch
+@span(256) var rs_tmp: u64;             // 256 scratch
 var rs_bloom: u64;           // 256 scratch
 machine RpcOn {
     Off, On;

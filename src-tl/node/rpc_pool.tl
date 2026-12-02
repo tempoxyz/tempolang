@@ -100,7 +100,7 @@ var pl_n: u64;                     // the store's slots (pl_init: lib/layout.tl 
 var pl_hw: u64;                    // slots below it were ever used: what a scan of the store reads
 var pl_hm: u64;                    // the index tables' mask: 2 * pl_n cells of their PL_HN
 var pl_seqn: u64;
-var pl_buf: u64;                   // PL_BUFCAP: the request's bytes
+@span(PL_BUFCAP) var pl_buf: u64;                   // PL_BUFCAP: the request's bytes
 var pl_txb: u64;                   // PL_BUFCAP + 32: the decode form
 var pl_w: u64;                     // scratch 32-byte words
 var pl_env: u64;                   // BE_SIZE: the head block's env

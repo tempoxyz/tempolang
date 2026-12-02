@@ -53,15 +53,15 @@ var vc_b_buf: [u8; 1024];
 var vc_pk: u64;          // loaded record: public key (32): bufaddr(vc_pkb)
 var vc_s1: u64;          // loaded record: packed slot 1 (32): bufaddr(vc_s1b)
 var vc_in: u64;          // loaded record: inbound address bytes: bufaddr(vc_inb)
-var vc_in_len: Len;
+@range(VC_STRCAP) var vc_in_len: Len;
 var vc_out: u64;         // loaded record: outbound address bytes: bufaddr(vc_outb)
-var vc_out_len: Len;
+@range(VC_STRCAP) var vc_out_len: Len;
 const VC_STRBUF = 8388672 - TL_WASM_TF * (8388672 - 262208);           // VC_STRCAP + 64
 var vc_pkb: [u8; 32];
 var vc_s1b: [u8; 32];
 var vc_inb: [u8; VC_STRBUF];
 var vc_outb: [u8; VC_STRBUF];
-var vc_sl: u64;          // vc_load_str: length
+@range(VC_STRCAP) var vc_sl: u64;          // vc_load_str: length
 var vc_sp: u64;          // vc_arg_str: data pointer / length
 var vc_sn: u64;
 var vc_so: u64;          // vc_arg_str: the data's offset in the call input
@@ -426,7 +426,7 @@ var vc_lzm: [u8; VC_LZ2]; // string arguments 0 and 1, copied (from_utf8_lossy: 
     vc_sid(bufaddr(vc_outb), vc_out_len, w + 96);
     return PcStatus.Ok;
 }
-@total @span(out, 32) fn vc_sid(p: u64, n: u64, out: u64) -> u64 {
+@total @span(p, n, out, 32) fn vc_sid(p: u64, n: u64, out: u64) -> u64 {
     if n == 0 {
         hd_zero(out, 32);
         return 0;
@@ -481,7 +481,7 @@ var vc_lzm: [u8; VC_LZ2]; // string arguments 0 and 1, copied (from_utf8_lossy: 
 }
 
 // Whether the string id at id32 is that of the n bytes at p (vc_sid).
-@total fn vc_ssame(p: u64, n: u64, id32: u64) -> u64 {
+@total @span(p, n) fn vc_ssame(p: u64, n: u64, id32: u64) -> u64 {
     let t = vc_w(19);
     vc_sid(p, n, t);
     return hd_eq(t, id32, 32);

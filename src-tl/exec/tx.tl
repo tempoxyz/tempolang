@@ -102,7 +102,7 @@ fn tz_init() -> u64 {
     return tz_t + 32 * k;
 }
 
-@span(return, 128) fn tz_abp() -> u64 {
+@span(return, 128) @ensures(tz_ab != 0) fn tz_abp() -> u64 {
     tz_map();
     return tz_ab;
 }

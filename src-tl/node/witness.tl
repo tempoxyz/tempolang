@@ -935,7 +935,7 @@ fn wt_root(id: u64, out32: u64) -> u64 {
 }
 
 // The 64 nibbles of keccak(n bytes at src) into out64.
-@span(out64, 64) fn wt_hkey(src: u64, n: u64, out64: u64) -> u64 {
+@span(src, n, out64, 64) fn wt_hkey(src: u64, n: u64, out64: u64) -> u64 {
     let save = wt_sp;
     let h = wt_salloc(32);
     keccak256(src, n, h);

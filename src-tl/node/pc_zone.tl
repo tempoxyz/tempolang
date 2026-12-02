@@ -456,7 +456,7 @@ var zc_r: PcStatus;
 
 // Token string i as ABI bytes at byte at of the event data; returns the
 // bytes written.
-@halts("unreviewed") @pre(i < 3) fn zc_d_str(at: u64, i: u64) -> u64 {
+@halts("unreviewed") @pre(i < 3) @ensures(result <= 64) fn zc_d_str(at: u64, i: u64) -> u64 {
     let l = zc_sl[i];
     if at > 4096 {
         rt_fatal(97);                   // unreachable: at most 160 + 3 x 64
