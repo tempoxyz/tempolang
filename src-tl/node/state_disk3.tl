@@ -1955,6 +1955,9 @@ fn d3_commit_to0(x: u64) -> u64 {
     // may evict
     d3x_tick();
     v3t_ahead();
+    // the nonce tables' builder sync (TL_D3H_BSYNC=1): the block's pointer
+    // move published before the eviction (node/state_disk3_hot.tl d3h_bpub)
+    d3h_bpub();
     let e = d3_evict_idle();
     d3hf_step(e);
     d3s_warm_poll();

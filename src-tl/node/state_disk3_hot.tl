@@ -341,6 +341,12 @@ fn d3h_init() -> u64 {
     if d3h_trv == 0 {
         d3h_trv = nd_shm(D3H_TRB);
     }
+    // the builder's sync (TL_D3H_BSYNC=1, default 0: the owner's walk)
+    if d3hb_mem == 0 {
+        d3hb_mem = nd_shm(D3HB_M);
+    }
+    d3hb_on = d3_env_num(bufaddr(d3hb_k_on), 13, 0, 0);
+    d3hb_lag = d3_env_num(bufaddr(d3hb_k_lag), 11, 16, 0);
     d3h_tok = D3hTok.No;
     d3h_tokun = 0;
     d3h_pid = d3_getpid();
@@ -410,6 +416,10 @@ fn d3h_tokfree() -> u64 {
 }
 
 fn d3h_off(why: u64) -> u64 {
+    // the builder's sync stopped first: the tables are the owner's to
+    // drop from here (never handed back: d3hb_acq), its reader slot given
+    // back, and no slot kept resident for them
+    d3h_boff0();
     d3h_tokfree();
     d3rs_unheld();
     d3h_st = 2;
@@ -675,9 +685,13 @@ fn d3h_child(slot: u64, ppid: u64) -> ! {
         pf_w64(h, 64, 8, d3h_nq);
         pf_w64(h, 64, 16, d3h_nj);
         pf_w64(h, 64, 24, d3h_nf);
+        // TL_D3H_BSYNC=1: the tables' counts for the sync that follows
+        // (d3hb_serve; its holder's words)
+        d3hb_child0();
         pf_w64(h, 64, 0, 1);
         // its reader slot is the node's again from here (d3h_adopt
-        // releases it): the feeder reads no store
+        // releases it): the feeder reads no store; with TL_D3H_BSYNC=1 it
+        // keeps it, and syncs the tables from the store (d3hb_serve)
         d3hf_feed();
     } else {
         pf_w64(h, 64, 0, 2);
@@ -701,6 +715,9 @@ fn d3h_start() -> u64 {
     d3h_zero();
     d3h_tokfree();
     d3rs_repub();
+    // the sync's ring empty, nothing synced (d3hb_*): the builder takes
+    // the gap to the committed pointer (d3h_track0) as its first request
+    d3hb_start0();
     flush();
     let me = d3_getpid();
     let pid = nd_fork();
@@ -721,8 +738,10 @@ fn d3h_start() -> u64 {
 
 fn d3h_adopt() -> u64 {
     let h = d3h_hdr();
-    v2e_release(d3h_slot);
-    d3h_slot = 0;
+    if d3hb_on != 1 {
+        v2e_release(d3h_slot);
+        d3h_slot = 0;
+    }
     // the check's pages, whatever the builder left (it punches them itself)
     d3h_tokfree();
     if pf_r64(h, 64, 0) != 1 {
@@ -739,6 +758,14 @@ fn d3h_adopt() -> u64 {
     d3h_exp = d3h_p0;
     d3h_ev = 0;
     d3h_sv = 0;
+    if d3hb_on == 1 {
+        // built: the builder syncs from here, and the tables answer once
+        // it synced past every eviction made without the limit (d3hb_r)
+        d3h_st = 4;
+        d3hb_r = v3t_epoch;
+        d3h_log(pf_r64(h, 64, 32));
+        return 1;
+    }
     d3h_st = 1;
     d3rs_held();
     d3h_log(pf_r64(h, 64, 32));
@@ -770,7 +797,17 @@ fn d3h_poll(wait: u64) -> u64 {
         s = pf_r64(d3h_hdr(), 64, 0);
         n = n + 1;
     }
-    return d3h_adopt();
+    let r = d3h_adopt();
+    // TL_D3H_BSYNC=1: and synced (each wait a few ms at most)
+    let k = 0;
+    while d3h_st == 4 && k < 60000 fuel 60000 {
+        d3h_bpub1();
+        if d3h_st == 4 {
+            v2wd_nap(1000);
+        }
+        k = k + 1;
+    }
+    return r;
 }
 
 // At open: the builder forked when the store holds the owner's slots.
@@ -980,6 +1017,27 @@ var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
     if d3h_st != 1 || d3h_is_owner(addr20) == 0 || st_fork_rd == 3 || d3h_me() == 0 {
         return 0;
     }
+    // TL_D3H_BSYNC=1: the builder writes the tables meanwhile, its
+    // generation odd while it does (d3hb_serve): an answer read while it was
+    // odd or moved is the store's (a racing probe is memory safe, as the
+    // forked readers' are: bounded, span checked)
+    let gb = d3hb_gen();
+    if (gb & 1) == 1 {
+        d3hb_nbr = wadd(d3hb_nbr, 1);
+        return 0;
+    }
+    let r = d3h_answer2(slot32, out32, gb);
+    if r != 0 && d3hb_gen() != gb {
+        d3h_sv = 0;
+        d3h_ev = 0;
+        d3hb_nbr = wadd(d3hb_nbr, 1);
+        return 0;
+    }
+    return r;
+}
+
+// d3h_answer1's lookups, the builder's generation gb when they began.
+@span(slot32, 32, out32, 32) fn d3h_answer2(slot32: u64, out32: u64, gb: u64) -> u64 {
     let hk = bufaddr(d3h_hk);
     // the hashed key selection's hint carries (store/mpt.tl st_hk_take)
     if st_hk_take(slot32, hk) == 0 {
@@ -996,7 +1054,7 @@ var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
         d3h_hs = wadd(d3h_hs, 1);
         return 1;
     }
-    if d3h_sv == 1 && v3t_eq32(slot32, 32, 0, bufaddr(d3h_sraw), 32, 0) == 1 {
+    if d3h_sv == 1 && d3hb_svg == gb && v3t_eq32(slot32, 32, 0, bufaddr(d3h_sraw), 32, 0) == 1 {
         v3t_z32(out32, 32, 0);
         d3h_ha = wadd(d3h_ha, 1);
         return 2;
@@ -1018,6 +1076,7 @@ var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
     if v3t_zero(h) == 0 {
         d3h_sslot(h, bufaddr(d3h_sraw));
         d3h_sv = 1;
+        d3hb_svg = gb;
     }
     d3h_exp = i + 1;
     if d3h_exp >= D3H_CAP || (d3h_small == 1 && d3h_exp >= d3h_cap0) {
@@ -1296,15 +1355,16 @@ fn d3h_wait_line(ns: u64) -> u64 {
     return 0;
 }
 
-var d3h_k_nslot: [u8; 16] = "TL_D3H_NSLOT=";
-var d3h_nslot: u64;                // 1 + TL_D3H_NSLOT (0: not read)
-
 fn d3h_sync() -> SyOpen {
     d3h_sync0();
     return 1;
 }
 
 fn d3h_sync0() -> u64 {
+    if d3hb_on == 1 {
+        // the builder syncs the tables (d3hb_*): no walk here
+        return d3h_bsync0();
+    }
     if d3h_st == 3 && d3h_pid == d3_getpid() {
         // the builder's tables are needed now: wait for it
         let tw = r3s_now();
@@ -1343,19 +1403,10 @@ fn d3h_sync0() -> u64 {
     if d3h_wrap0 == 1 {
         cap = d3h_cap0;
     }
-    // TL_D3H_NSLOT (default 0: off; 1: the old check): the owner's
-    // slot-entry count as a sign the ring came round. The advance (d3h_adv, from the pointer's
-    // committed moves) already bounds it; the count also passes the ring's
-    // capacity with no lap (a ring slot and a seen slot an index), and then
-    // every sync drops the tables and rebuilds them on L (seconds each)
-    if d3h_nslot == 0 {
-        d3h_nslot = wadd(d3s_env(bufaddr(d3h_k_nslot), 13, d3_env_read(), 0), 1);
-    }
-    let ns = 0;
-    if d3h_nslot == 2 && v3t_anslots(a) >= D3H_CAP {
-        ns = 1;
-    }
-    if ns == 1 || d3h_adv >= D3H_CAP || d3h_p0 >= cap || d3h_ahead(cap) != p1 {
+    // the advance (d3h_adv, from the pointer's committed moves) bounds a
+    // lap; the owner's slot-entry count is no sign of one (a ring slot and a
+    // seen slot an index pass the capacity at half a lap)
+    if d3h_adv >= D3H_CAP || d3h_p0 >= cap || d3h_ahead(cap) != p1 {
         // the ring may have come round since (or a walk would not end at
         // the pointer): read it all again after the eviction
         if d3h_adv < D3H_CAP && d3h_p0 < cap && d3h_ahead(cap) != p1 {
@@ -1519,7 +1570,11 @@ fn d3h_rb_line(ns: u64) -> u64 {
 // After an eviction: a ring that may have come round is read again, here,
 // over the finalized store (the kept layers popped first).
 fn d3h_after_evict(s: SyOpen) -> u64 {
-    if d3h_st == 0 && d3h_mem != 0 && d3h_pid == d3_getpid() {
+    if d3hb_on == 1 {
+        // the builder's sync: what the limit held (the headroom line)
+        d3h_bpeak();
+    }
+    if d3hb_on != 1 && d3h_st == 0 && d3h_mem != 0 && d3h_pid == d3_getpid() {
         d3_kpop_to(0);
         let p = d3h_ptr_store();
         if p >= D3H_CAP {
@@ -1735,11 +1790,13 @@ fn d3hf_feed() -> u64 {
         }
         let s = pf_r64(h, 128, 0);
         let d2 = d3hd_serve(dd);
+        // TL_D3H_BSYNC=1: a chunk of the sync between requests
+        let sy = d3hb_serve();
         if s != 0 && s != done {
             d3hf_fill(s & 1, pf_r64(h, 128, 8), pf_r64(h, 128, 16));
             done = s;
             pf_w64(h, 128, 64, s);
-        } else if d2 == dd {
+        } else if d2 == dd && sy == 0 {
             v2wd_nap(1000);
         }
         dd = d2;
@@ -1806,6 +1863,13 @@ fn d3hd_fill(i0: u64, n: u64) -> u64 {
     let held = pf_r64(w, 64, 8);
     let s0 = pf_r64(w, 64, 16);
     let p0 = pf_r64(w, 64, 24);
+    if d3hb_on == 1 {
+        // the builder's sync: the epoch and pointer it synced through
+        // (this process writes the tables, so they are still while it
+        // fills; the owner's writes move g0)
+        s0 = d3hb_rd(144);
+        p0 = d3hb_rd(152);
+    }
     if g0 == 0 || (g0 & 1) == 1 || held != 1 || i0 >= D3H_CAP {
         pf_w64(hd, 128, 96, 0);
         pf_w64(hd, 128, 72, 2);
@@ -2098,37 +2162,55 @@ fn d3hf_adopt(b: u64, p: u64) -> u64 {
             d3hf_nx = wadd(d3hf_nx, 1);
             ok = 0;
         } else {
-            let rr = mpt_sl(t, D3HF_TE, 32, 32);
-            let fr = v3t_sfind(own, rr);
-            if fr == 0 {
-                d3hf_check(t, 32, d3h_rv(i));
-                v3t_sfill_h(v3t_own(D3Site.Feed), a, own, rr, d3h_rv(i), mpt_sl(t, D3HF_TE, 64, 32));
-                d3hf_nr = wadd(d3hf_nr, 1);
-            } else if d3hf_keep == 1 {
-                v3t_sref(fr);
+            // the tables' values copied first, then the builder's
+            // generation read again (TL_D3H_BSYNC=1: it writes them
+            // meanwhile, odd while it does; 0 and still without it): a
+            // tuple whose values may be torn is inserted from neither
+            let gb = d3hb_gen();
+            let rv = bufaddr(d3hb_t1);
+            v3t_cp32(rv, 32, 0, d3h_rv(i), 32, 0);
+            let sv = bufaddr(d3hb_t2);
+            let named = 0;
+            if v3t_zero(rv) == 0 && v3t_eq32(rv, 32, 0, t, D3HF_TE, 96) == 1 {
+                let q = v2q_get(d3h_q(), D3H_QB, mpt_sl(t, D3HF_TE, 160, 32));
+                if q != V2_NONE && q < D3H_CAP {
+                    v3t_cp32(sv, 32, 0, d3h_svv(q), 32, 0);
+                    named = 1;
+                }
             }
-            let h = d3h_rv(i);
-            if v3t_zero(h) == 0 {
-                if v3t_eq32(h, 32, 0, t, D3HF_TE, 96) == 0 {
-                    d3hf_nx = wadd(d3hf_nx, 1);
-                } else {
-                    let sr = mpt_sl(t, D3HF_TE, 128, 32);
-                    let fs = v3t_sfind(own, sr);
-                    if fs != 0 && d3hf_keep == 1 {
-                        v3t_sref(fs);
-                    }
-                    if fs == 0 {
-                        let q = v2q_get(d3h_q(), D3H_QB, mpt_sl(t, D3HF_TE, 160, 32));
-                        if q != V2_NONE && q < D3H_CAP {
-                            d3hf_check(t, 128, d3h_svv(q));
-                            v3t_sfill_h(v3t_own(D3Site.Feed), a, own, sr, d3h_svv(q), mpt_sl(t, D3HF_TE, 160, 32));
+            if (gb & 1) == 1 || d3hb_gen() != gb {
+                d3hf_nx = wadd(d3hf_nx, 1);
+                d3hb_nbr = wadd(d3hb_nbr, 1);
+                ok = 0;
+            } else {
+                let rr = mpt_sl(t, D3HF_TE, 32, 32);
+                let fr = v3t_sfind(own, rr);
+                if fr == 0 {
+                    d3hf_check(t, 32, rv);
+                    v3t_sfill_h(v3t_own(D3Site.Feed), a, own, rr, rv, mpt_sl(t, D3HF_TE, 64, 32));
+                    d3hf_nr = wadd(d3hf_nr, 1);
+                } else if d3hf_keep == 1 {
+                    v3t_sref(fr);
+                }
+                if v3t_zero(rv) == 0 {
+                    if v3t_eq32(rv, 32, 0, t, D3HF_TE, 96) == 0 {
+                        d3hf_nx = wadd(d3hf_nx, 1);
+                    } else {
+                        let sr = mpt_sl(t, D3HF_TE, 128, 32);
+                        let fs = v3t_sfind(own, sr);
+                        if fs != 0 && d3hf_keep == 1 {
+                            v3t_sref(fs);
+                        }
+                        if fs == 0 && named == 1 {
+                            d3hf_check(t, 128, sv);
+                            v3t_sfill_h(v3t_own(D3Site.Feed), a, own, sr, sv, mpt_sl(t, D3HF_TE, 160, 32));
                             d3hf_ns = wadd(d3hf_ns, 1);
                         }
                     }
                 }
-            }
-            if ok == 1 {
-                d3hf_cn = wadd(d3hf_cn, 1);
+                if ok == 1 {
+                    d3hf_cn = wadd(d3hf_cn, 1);
+                }
             }
         }
         i = i + 1;
@@ -2193,6 +2275,913 @@ fn d3hf_step0() -> u64 {
     pf_w64(h, 128, 8, p);
     pf_w64(h, 128, 16, n);
     pf_w64(h, 128, 0, d3hf_seq);
+    return 0;
+}
+
+// --- the builder's sync (TL_D3H_BSYNC=1) -------------------------------------
+//
+// Before each eviction the owner's sync (d3h_sync0) walks every ring index
+// the committed pointer moved since the last one: per index a keccak, the
+// ring slot's entry, then the seen slots of the hash it held and holds
+// (each a keccak, a find, a committed read and the seen table's write), on
+// the validator's thread. At 150k tx/s that is ~32k ring and ~64k seen
+// indices a block, ~6 us each: 100-200 ms of every block. With
+// TL_D3H_BSYNC=1 (default 0) the builder does it instead, as it stays on
+// after its build (the feeder's process, d3hf_feed), from the store:
+//
+//   - the owner publishes every block's pointer move as a request (d3h_bpub,
+//     between blocks, before the eviction): its first index a, its count n
+//     (n at least the capacity: every index once, a pre-T11 ring that came
+//     round), where it wraps and its epoch (v3t_epoch, at least every
+//     commit's in it) into a ring of D3HB_RN requests; Q, the epoch through
+//     which every commit's move is published; F, the epoch through which
+//     the store finalized (v3t_epoch, or with the stager d3x_done);
+//   - the builder takes the oldest request once F reaches its epoch e, its
+//     v2 reader slot's view moved on after reading F (so the view holds
+//     every block through e: finalized layers only, v2e_finonly), and for
+//     each of its indices i reads ring[i] from the store into the ring
+//     table and the seen slots of the hash the table held and the one it
+//     holds (d3hb_one); after the request, S := e (with none left, S := Q);
+//   - the owner keeps every slot entry of the Nonce precompile whose
+//     committed value changed after S resident (store/v3_rt.tl
+//     v3t_evict_olim: limit S + 1), so a miss is of a key that last changed
+//     at an epoch c <= S, and the tables hold its value at c.
+// Why the tables hold it: the requests are taken in order, each index's
+// read at a view at least as new as every request's before it, and every
+// commit that changed a ring or seen slot moved the pointer over that ring
+// index (check_and_mark writes ring[ptr], seen[new] and seen[old] together;
+// a destroy drops the tables, d3h_commit). For x = ring[i] whose last
+// change c <= S, the request of c was taken at a view >= c, and no later
+// one before S names i: the table holds its value at c. A seen slot changes
+// only as the hash a ring index held (zeroed) or holds (set): the request
+// of that index's write reads it at a view >= c, the "old" hash being the
+// table's (the value an earlier, older or equal view read: when a view
+// already held the overwrite, its read already cleared the older hash and
+// set the newer one). A view newer than S only gives keys that changed
+// after S their newer values, and those are resident. Reading the store
+// needs no entry resident: the build, a rebuild and every request hold the
+// same rule whatever was evicted.
+//
+// One writer at a time: the tables, and the holder's words below (tail,
+// done, S, P and the seen table's counts), belong to the builder except
+// while the owner holds them: the owner sets its word LW odd, fences, and
+// waits until the builder's BB is even (d3hb_acq); the builder sets BB odd,
+// fences, and takes a chunk (at most D3HB_C indices) only while LW is
+// even (d3hb_serve): Dekker's handshake (x86 TSO: fence_sl orders the store
+// before the load), so they never write at once. The owner takes them for
+// its fallback walk (below), a rebuild after a lap, and an off.
+// Readers of the tables while the builder writes: the owner's own answers
+// and feeder insertions (d3h_answer1, d3hf_adopt) and the forked readers
+// (node/state_disk3_rds.tl d3rs_try) read GB, the builder's generation
+// (odd while it writes, the builder its one writer), before and after:
+// odd or moved, the store answers. The owner's own writes move the
+// readers' generation as before (d3rs_lock), and the eviction still runs
+// inside its odd window.
+//
+// The lag bound: before an eviction, when v3t_epoch - S exceeds TL_D3H_LAG
+// (blocks, default 16), the owner walks the oldest requests itself until it
+// does not (d3h_bfall: today's walk, d3h_sync_one, from the record table's
+// committed values: the limit kept every change since S resident),
+// "state_disk3: nonce sync fallback: lag L blocks, walking K indices on L"
+// once an episode. A T11 lap (an advance of the capacity) or a walk that
+// would not end at the pointer: the owner holds the tables, rebuilds them
+// inline from the store (d3h_brebuild, as without the builder: seconds at
+// 75 GiB), drops the requests published so far (the build read them) and
+// publishes the gap from the store's pointer to the committed one as the
+// next request. At open the builder builds, then syncs from the gap at the
+// fork on; the owner applies the limit from its adoption (state 4) and
+// answers once S reaches the adoption's epoch (every eviction made without
+// the limit came before it: d3hb_r).
+//
+// The mapping (d3hb_mem, mapped at d3h_init before anything forks; never
+// punched): a 4096-byte header, then the ring.
+//   the owner: 0 head (requests published) | 8 Q | 16 F | 24 LW
+//   the builder: 64 BB | 72 GB | 80 failed (1 the seen set no longer fits,
+//     2 a request it cannot read) | 88 chunks | 96 indices synced | 104
+//     unused | 112 its view's moves
+//   the holder: 128 tail (requests taken) | 136 done (indices of the tail
+//     request synced) | 144 S | 152 P (the pointer the tables hold) | 160
+//     the seen table's count | 168 its next entry | 176 its free entries
+//   a request (at 4096 + 32 k): 0 a | 8 n | 16 where it wraps | 24 its epoch
+// Check mode (TL_D3H_CHECK=1): every answer the store's as before, and every
+// request the builder says it synced checked by the owner (d3h_bchk).
+// Canaries (test builds, tests/d3_canary.tl): TL_D3T_HBSKIP=N the builder
+// skips ring index N - 1, TL_D3T_HBAHEAD=1 it publishes S one ahead of what
+// it synced; tests/node/state_disk3/run.sh catches both (TL_D3H_CHECK=1).
+const D3HB_RN = 1024;               // requests the ring holds
+const D3HB_RE = 32;                 // a request's bytes
+const D3HB_M = 36864;               // the header and D3HB_RN requests
+const D3HB_C = 256;                 // ring indices a chunk syncs at most
+
+var d3hb_mem: u64;
+var d3hb_on: u64;                   // TL_D3H_BSYNC (default 0; 1 the builder syncs)
+var d3hb_lag: u64;                  // TL_D3H_LAG (default 16 blocks)
+var d3hb_k_on: [u8; 16] = "TL_D3H_BSYNC=";
+var d3hb_k_lag: [u8; 16] = "TL_D3H_LAG=";
+var d3hb_head: u64;                 // the owner: requests published
+var d3hb_lw: u64;                   // the owner: its LW
+var d3hb_bb: u64;                   // the builder: its BB
+var d3hb_gbc: u64;                  // the builder: its GB
+var d3hb_vf: u64;                   // the builder: its view holds every block through this epoch
+var d3hb_r: u64;                    // the owner: its adoption's epoch (state 4 answers once S reaches it)
+var d3hb_svg: u64;                  // the owner: GB when d3h_sv was set
+var d3hb_ni: u64;                   // the builder: indices taken (the canary's count)
+var d3hb_nbr: u64;                  // the owner: reads refused (GB odd or moved)
+var d3hb_nacq: u64;                 // the owner: holds taken
+var d3hb_nfb: u64;                  // fallback episodes
+var d3hb_nfw: u64;                  // indices the fallbacks walked
+var d3hb_fbl: u64;                  // the sync count at the last fallback
+var d3hb_pko: u64;                  // the most slot entries one eviction pass kept for the limit
+var d3hb_pks: u64;                  // the most Nonce slot entries resident at a sync
+var d3hb_t1: [u8; 32];
+var d3hb_t2: [u8; 32];
+var d3hb_nv: [u8; 32];
+var d3hb_hs: [u8; 32];
+var d3hb_hs2: [u8; 32];
+var d3hb_vo: [u8; 32];
+var d3hb_vn: [u8; 32];
+
+@span(return, D3HB_M) fn d3hb_tab() -> u64 {
+    if d3hb_mem == 0 {
+        exit(75);
+    }
+    return d3hb_mem;
+}
+
+@span(return, 4096) fn d3hb_hdr() -> u64 {
+    return mpt_sl(d3hb_tab(), D3HB_M, 0, 4096);
+}
+
+// Request k (modulo the ring).
+@span(return, D3HB_RE) fn d3hb_req(k: u64) -> u64 {
+    return mpt_sl(d3hb_tab(), D3HB_M, 4096 + (k % D3HB_RN) * D3HB_RE, D3HB_RE);
+}
+
+fn d3hb_rd(o: u64) -> u64 {
+    return pf_r64(d3hb_hdr(), 4096, o);
+}
+
+fn d3hb_wr(o: u64, v: u64) -> u64 {
+    return pf_w64(d3hb_hdr(), 4096, o, v);
+}
+
+// GB (0 without the mapping: never moves).
+fn d3hb_gen() -> u64 {
+    if d3hb_mem == 0 {
+        return 0;
+    }
+    return pf_r64(d3hb_hdr(), 4096, 72);
+}
+
+// The owner at d3h_start (before the fork): nothing published or synced.
+fn d3hb_start0() -> u64 {
+    if d3hb_on != 1 || d3hb_mem == 0 {
+        return 0;
+    }
+    d3hb_head = 0;
+    d3hb_wr(0, 0);
+    d3hb_wr(8, 0);
+    d3hb_wr(80, 0);
+    d3hb_wr(128, 0);
+    d3hb_wr(136, 0);
+    d3hb_wr(144, 0);
+    d3hb_wr(152, d3h_p0);
+    return 0;
+}
+
+// The builder, its tables built (d3h_child): their counts for the sync.
+fn d3hb_child0() -> u64 {
+    if d3hb_on != 1 || d3hb_mem == 0 {
+        return 0;
+    }
+    d3hb_wr(160, d3h_nq);
+    d3hb_wr(168, d3h_nj);
+    d3hb_wr(176, d3h_nf);
+    d3hb_bb = d3hb_rd(64);
+    d3hb_gbc = d3hb_rd(72);
+    d3h_prof_read();
+    return 0;
+}
+
+// The owner holds the tables: 1, or 0 when the builder died inside a chunk
+// (they may be torn). Held until d3hb_rel; held already: 1.
+fn d3hb_acq() -> u64 {
+    if d3hb_on != 1 || d3hb_mem == 0 || d3rs_own() == 0 {
+        return 1;
+    }
+    if (d3hb_lw & 1) == 1 {
+        return 1;
+    }
+    d3hb_lw = wadd(d3hb_lw, 1);
+    d3hb_wr(24, d3hb_lw);
+    fence_sl();
+    let it = 0;
+    let dead = 0;
+    while (d3hb_rd(64) & 1) == 1 && dead == 0 && it < 50000000 fuel 50000000 {
+        if (it & 4095) == 4095 && d3h_cpid != 0 && d3h_wait(d3h_cpid, 1) == d3h_cpid {
+            dead = 1;
+        }
+        pause();
+        it = it + 1;
+    }
+    d3hb_nacq = wadd(d3hb_nacq, 1);
+    if (d3hb_rd(64) & 1) == 1 {
+        return 0;
+    }
+    // the seen table's counts as the builder left them
+    d3h_nq = d3hb_rd(160);
+    d3h_nj = d3hb_rd(168);
+    d3h_nf = d3hb_rd(176);
+    return 1;
+}
+
+// The tables the builder's again (the counts first).
+fn d3hb_rel() -> u64 {
+    if d3hb_mem == 0 || (d3hb_lw & 1) == 0 {
+        return 0;
+    }
+    d3hb_wr(160, d3h_nq);
+    d3hb_wr(168, d3h_nj);
+    d3hb_wr(176, d3h_nf);
+    d3hb_lw = wadd(d3hb_lw, 1);
+    d3hb_wr(24, d3hb_lw);
+    return 0;
+}
+
+// At d3h_off, in the owner: the tables held for good, no limit, and the
+// builder's reader slot given back (unless it is still building on it).
+fn d3h_boff0() -> u64 {
+    if d3hb_on != 1 || d3hb_mem == 0 || d3rs_own() == 0 {
+        return 0;
+    }
+    d3hb_acq();
+    v3t_evict_olim(v3t_own(D3Site.Evict), 0, 0);
+    if d3h_slot != 0 && d3h_st != 3 {
+        v2e_release(d3h_slot);
+        d3h_slot = 0;
+    }
+    return 0;
+}
+
+// Between blocks (node/state_disk3.tl d3_idle, before the eviction), in the
+// owner: the block's pointer move published (d3h_bpub1).
+fn d3h_bpub() -> u64 {
+    if d3hb_on != 1 || d3h_mem == 0 || d3hb_mem == 0 || st_fork_rd == 3 || d3h_me() == 0 {
+        return 0;
+    }
+    if d3h_st == 3 {
+        d3h_poll(0);
+    }
+    return d3h_bpub1();
+}
+
+// The moves since the last request published as one (unless the ring is
+// full: then they wait, one request later), then Q and F; a lap or a walk
+// that would not end at the pointer rebuilds the tables (d3h_brebuild); a
+// builder whose seen set no longer fits turns them off; state 4 answers
+// from here once S reached its adoption's epoch.
+fn d3h_bpub1() -> u64 {
+    if d3hb_on != 1 || d3hb_mem == 0 {
+        return 0;
+    }
+    if d3h_st != 1 && d3h_st != 3 && d3h_st != 4 {
+        return 0;
+    }
+    if d3hb_rd(80) != 0 {
+        return d3h_off(7);
+    }
+    let cap = D3H_CAP;
+    if d3h_wrap0 == 1 {
+        cap = d3h_cap0;
+    }
+    // the committed pointer, when its entry is resident (none: no move
+    // since the limit let it go, or one during the build, which applies
+    // none: the advance alone)
+    let ep = d3h_ptr_ent();
+    let p1 = D3H_CAP;
+    if ep != 0 {
+        let v = bufaddr(d3h_v);
+        v3t_scommitted(ep, v);
+        p1 = d3h_be64(v);
+    }
+    let bad = 0;
+    if d3h_adv >= D3H_CAP || d3h_p0 >= cap {
+        bad = 1;
+    }
+    if ep != 0 && (p1 >= D3H_CAP || d3h_ahead(cap) != p1) {
+        bad = 1;
+    }
+    if bad == 1 {
+        if d3h_st != 1 {
+            return d3h_off(1);
+        }
+        return d3h_brebuild(cap, p1);
+    }
+    d3hb_push(cap);
+    let f = v3t_epoch;
+    if d3x_on == D3xRole.Leader {
+        f = d3x_done();
+    }
+    d3hb_wr(16, f);
+    if d3h_st == 4 && d3hb_rd(144) >= d3hb_r {
+        d3h_bheld();
+    }
+    return 0;
+}
+
+// The advance since the last request published as the next one (the ring
+// has room), then Q: 1, or 0 when the ring is full.
+fn d3hb_push(cap: u64) -> u64 {
+    if d3h_adv > 0 {
+        if wsub(d3hb_head, d3hb_rd(128)) >= D3HB_RN {
+            return 0;
+        }
+        let q = d3hb_req(d3hb_head);
+        pf_w64(q, D3HB_RE, 0, d3h_p0);
+        pf_w64(q, D3HB_RE, 8, d3h_adv);
+        pf_w64(q, D3HB_RE, 16, cap);
+        pf_w64(q, D3HB_RE, 24, v3t_epoch);
+        d3hb_head = wadd(d3hb_head, 1);
+        d3hb_wr(0, d3hb_head);
+        d3h_p0 = d3h_ahead(cap);
+        d3h_adv = 0;
+        d3h_wrap0 = 0;
+    }
+    d3hb_wr(8, v3t_epoch);
+    return 1;
+}
+
+// State 4 to 1: the tables answer (S reached the adoption's epoch).
+fn d3h_bheld() -> u64 {
+    d3h_st = 1;
+    d3h_ev = 0;
+    d3h_sv = 0;
+    d3h_exp = d3h_p0;
+    d3rs_held();
+    d3h_log(0);
+    return 0;
+}
+
+// A lap or a walk that would not end at the pointer (d3h_bpub1, state 1):
+// the tables held, rebuilt here over the finalized store as without the
+// builder (d3h_after_evict), the requests so far dropped (the build read
+// them) and the gap from the store's pointer published as the next one.
+fn d3h_brebuild(cap: u64, p1: u64) -> u64 {
+    let a = v3t_afind(bufaddr(d3h_naddr));
+    if d3h_adv < D3H_CAP && d3h_p0 < cap && d3h_ahead(cap) != p1 {
+        d3h_ndrift = wadd(d3h_ndrift, 1);
+    }
+    d3h_dr[0] = 0;
+    if a != 0 {
+        d3h_dr[0] = v3t_anslots(a);
+    }
+    d3h_dr[1] = d3h_adv;
+    d3h_dr[2] = d3h_p0;
+    d3h_dr[3] = cap;
+    d3h_dr[4] = d3h_ahead(cap);
+    d3h_dr[5] = p1;
+    d3h_dr[6] = 1;
+    if d3hb_acq() == 0 {
+        return d3h_off(14);
+    }
+    d3h_st = 0;
+    d3rs_unheld();
+    d3_kpop_to(0);
+    let p = d3h_ptr_store();
+    if p >= D3H_CAP {
+        return d3h_off(1);
+    }
+    d3h_p0 = p;
+    d3h_track0();
+    d3h_zero();
+    d3rs_repub();
+    let tb = r3s_now();
+    d3h_build();
+    d3h_rb_line(wsub(r3s_now(), tb));
+    d3h_log(0);
+    if d3h_st == 1 {
+        d3hb_wr(136, 0);
+        d3hb_wr(128, d3hb_head);
+        d3hb_ck = d3hb_head;
+        let c2 = D3H_CAP;
+        if d3h_wrap0 == 1 {
+            c2 = d3h_cap0;
+        }
+        d3hb_push(c2);
+        d3hb_rel();
+    }
+    d3h_drop_line();
+    return 0;
+}
+
+// Before an eviction (d3h_sync0), in the owner: the limit at S + 1 (state 1
+// and 4), the eviction inside the readers' odd window (state 1), and the
+// owner's own walk first when the builder lags past TL_D3H_LAG.
+fn d3h_bsync0() -> u64 {
+    if d3h_mem == 0 || d3hb_mem == 0 || d3h_pid != d3_getpid() {
+        return 0;
+    }
+    if d3h_st == 3 {
+        // as without the builder's sync, the first eviction waits for the
+        // build: while it builds, its reader slot pins the layers of the
+        // view it took, and a node that runs on fills the delta ring
+        // (store/v2_wal.tl v2l_append, V2_HALT + 21)
+        let tw = r3s_now();
+        d3h_poll(1);
+        d3h_wait_line(wsub(r3s_now(), tw));
+    }
+    let a = v3t_afind(bufaddr(d3h_naddr));
+    if d3h_st != 1 && d3h_st != 4 {
+        v3t_evict_olim(v3t_own(D3Site.Evict), 0, 0);
+        return 0;
+    }
+    if a != 0 && v3t_anslots(a) > d3hb_pks {
+        d3hb_pks = v3t_anslots(a);
+    }
+    if d3h_st == 1 {
+        // the readers' generation odd from here until after the eviction
+        // (d3h_after_evict; node/state_disk3_rds.tl)
+        d3rs_lock();
+        d3h_ev = 0;
+        d3h_sv = 0;
+        let s = d3hb_rd(144);
+        if v3t_epoch > s && wsub(v3t_epoch, s) > d3hb_lag {
+            if d3h_bfall() == 0 {
+                return 0;
+            }
+        }
+        // check mode: what the builder says it synced, checked
+        if d3h_bchk() == 0 {
+            return 0;
+        }
+        d3h_syncs = wadd(d3h_syncs, 1);
+    }
+    v3t_evict_olim(v3t_own(D3Site.Evict), a, wadd(d3hb_rd(144), 1));
+    if d3h_st == 1 && d3_mib < 64 {
+        // tests' tiny budgets: a line at every sync
+        d3h_log(0);
+    }
+    return 0;
+}
+
+// The lag past TL_D3H_LAG: the owner holds the tables and walks the oldest
+// requests (d3h_sync_one, the record table's committed values) until it is
+// not. 1, or 0 when the tables went off.
+var d3hb_m_fb: [u8; 48] = "state_disk3: nonce sync fallback: lag ";
+var d3hb_m_fb1: [u8; 32] = " blocks, walking ";
+var d3hb_m_fb2: [u8; 16] = " indices on L";
+fn d3h_bfall() -> u64 {
+    if d3hb_acq() == 0 {
+        return d3h_off(14);
+    }
+    d3h_prof_read();
+    let tail = d3hb_rd(128);
+    let dn = d3hb_rd(136);
+    let s = d3hb_rd(144);
+    let pp = d3hb_rd(152);
+    let lag0 = wsub(v3t_epoch, s);
+    let k = 0;
+    let it = 0;
+    while tail != d3hb_head && v3t_epoch > s && wsub(v3t_epoch, s) > d3hb_lag && it < D3HB_RN fuel D3HB_RN {
+        let q = d3hb_req(tail);
+        let a = pf_r64(q, D3HB_RE, 0);
+        let n = pf_r64(q, D3HB_RE, 8);
+        let cap = pf_r64(q, D3HB_RE, 16);
+        let e = pf_r64(q, D3HB_RE, 24);
+        if cap == 0 || cap > D3H_CAP || a >= cap {
+            return d3h_off(15);
+        }
+        let m = n;
+        let all = 0;
+        if m >= cap {
+            m = cap;
+            all = 1;
+        }
+        let j = dn;
+        while j < m fuel D3H_CAP {
+            let i = j;
+            if all == 0 {
+                i = wadd(a, j) % cap;
+            }
+            if d3h_sync_one(i) == 0 {
+                return d3h_off(7);
+            }
+            j = j + 1;
+            k = wadd(k, 1);
+        }
+        pp = wadd(a, n) % cap;
+        tail = wadd(tail, 1);
+        dn = 0;
+        s = e;
+        it = it + 1;
+    }
+    if tail == d3hb_head && d3h_adv == 0 && d3hb_rd(8) > s {
+        s = d3hb_rd(8);
+    }
+    d3hb_wr(152, pp);
+    d3hb_wr(136, dn);
+    d3hb_wr(128, tail);
+    d3hb_wr(144, s);
+    d3h_prof_line();
+    d3hb_nfw = wadd(d3hb_nfw, k);
+    if d3hb_nfb == 0 || wadd(d3hb_fbl, 1) != d3h_syncs {
+        // a new episode (the last sync walked nothing): one line
+        d3hb_nfb = wadd(d3hb_nfb, 1);
+        d3h_puts(bufaddr(d3hb_m_fb), 48);
+        put_num(lag0);
+        d3h_puts(bufaddr(d3hb_m_fb1), 32);
+        put_num(k);
+        d3h_puts(bufaddr(d3hb_m_fb2), 16);
+        put(10);
+        flush();
+    }
+    d3hb_fbl = d3h_syncs;
+    d3hb_rel();
+    return 1;
+}
+
+// Check mode (TL_D3H_CHECK=1) with the builder's sync, before an eviction
+// (d3h_bsync0, the owner holding the tables): every request published
+// whose epoch is at most S, once, each index's ring value as the tables
+// hold it against the committed one (the record table's entry, else the
+// store's), and the seen value of the hash it holds likewise, unless that
+// key changed after S (its entry's stamp above S: the limit holds it and a
+// later request has it). The limit lets go of exactly those claims, so a
+// builder that skipped an index or published S ahead of what it synced is
+// caught here, not only when an evicted key's miss comes back (exit 75,
+// "state_disk3: nonce bsync differs at index I path P"). 1, or 0 when the
+// tables went off.
+var d3hb_ck: u64;                   // the owner: requests checked
+
+var d3hb_nck: u64;                  // and indices
+var d3hb_m_ck: [u8; 48] = "state_disk3: nonce bsync differs at index ";
+var d3hb_m_ck1: [u8; 8] = " path ";
+fn d3h_bchk() -> u64 {
+    if d3h_check == 0 {
+        return 1;
+    }
+    let s = d3hb_rd(144);
+    if d3hb_ck == d3hb_head || pf_r64(d3hb_req(d3hb_ck), D3HB_RE, 24) > s {
+        return 1;
+    }
+    if d3hb_acq() == 0 {
+        return d3h_off(14);
+    }
+    s = d3hb_rd(144);
+    let it = 0;
+    while d3hb_ck != d3hb_head && it < D3HB_RN fuel D3HB_RN {
+        let q = d3hb_req(d3hb_ck);
+        let a = pf_r64(q, D3HB_RE, 0);
+        let n = pf_r64(q, D3HB_RE, 8);
+        let cap = pf_r64(q, D3HB_RE, 16);
+        if pf_r64(q, D3HB_RE, 24) > s {
+            break;
+        }
+        if cap == 0 || cap > D3H_CAP || a >= cap {
+            return d3h_off(15);
+        }
+        let m = n;
+        let all = 0;
+        if m >= cap {
+            m = cap;
+            all = 1;
+        }
+        let j = 0;
+        while j < m fuel D3H_CAP {
+            let i = j;
+            if all == 0 {
+                i = wadd(a, j) % cap;
+            }
+            d3h_bchk1(i, s);
+            j = j + 1;
+        }
+        d3hb_nck = wadd(d3hb_nck, m);
+        d3hb_ck = wadd(d3hb_ck, 1);
+        it = it + 1;
+    }
+    d3hb_rel();
+    return 1;
+}
+
+// Ring index i (and the seen slot of the hash the tables hold there) as the
+// tables hold it, against the committed value at S's view.
+fn d3h_bchk1(i: u64, s: u64) -> u64 {
+    let raw = bufaddr(d3hb_t1);
+    d3h_rslot(i, raw);
+    let v = bufaddr(d3hb_t2);
+    if d3h_bchkv(raw, v, s) == 1 {
+        d3h_bchk_eq(v, d3h_rv(i), i, 1);
+    }
+    let h = d3h_rv(i);
+    if v3t_zero(h) == 1 {
+        return 0;
+    }
+    d3h_sslot(h, raw);
+    if d3h_bchkv(raw, v, s) == 0 {
+        return 0;
+    }
+    let hk = bufaddr(d3hb_hs);
+    st_keccak256(raw, 32, hk);
+    let w = bufaddr(d3hb_nv);
+    v3t_z32(w, 32, 0);
+    let j = v2q_get(d3h_q(), D3H_QB, hk);
+    if j != V2_NONE && j < D3H_CAP {
+        v3t_cp32(w, 32, 0, d3h_svv(j), 32, 0);
+    }
+    return d3h_bchk_eq(v, w, i, 2);
+}
+
+// The committed value of the precompile's raw slot raw into v: 1, or 0 when
+// it changed after s (not to compare).
+@span(raw, 32, v, 32) fn d3h_bchkv(raw: u64, v: u64, s: u64) -> u64 {
+    v3t_z32(v, 32, 0);
+    let e = v3t_sfind(bufaddr(d3h_naddr), raw);
+    if e != 0 {
+        if v3t_sstamp(e) > s {
+            return 0;
+        }
+        v3t_scommitted(e, v);
+        return 1;
+    }
+    v2_slot(bufaddr(d3h_naddr), raw, v);
+    return 1;
+}
+
+// x and y the same 32 bytes, else the message for index i and path, and a
+// halt (75).
+@span(x, 32, y, 32) fn d3h_bchk_eq(x: u64, y: u64, i: u64, path: u64) -> u64 {
+    if v3t_eq32(x, 32, 0, y, 32, 0) == 1 {
+        return 0;
+    }
+    d3h_puts(bufaddr(d3hb_m_ck), 48);
+    put_num(i);
+    d3h_puts(bufaddr(d3hb_m_ck1), 8);
+    put_num(path);
+    // the committed value's low word, the tables', S
+    put(32);
+    put_num(d3h_be64(x));
+    put(32);
+    put_num(d3h_be64(y));
+    put(32);
+    put_num(d3hb_rd(144));
+    put(10);
+    flush();
+    exit(75);
+    return 0;
+}
+
+// After an eviction: the most slot entries one pass kept for the limit.
+fn d3h_bpeak() -> u64 {
+    if v3t_stat(21) > d3hb_pko {
+        d3hb_pko = v3t_stat(21);
+    }
+    return 0;
+}
+
+// In the builder (its loop, d3hf_feed): one chunk of the sync while the
+// owner does not hold the tables. 1 when it synced or moved S, else 0.
+fn d3hb_serve() -> u64 {
+    if d3hb_on != 1 || d3hb_mem == 0 || d3h_inbld != D3hRole.Builder {
+        return 0;
+    }
+    if d3hb_rd(80) != 0 {
+        return 0;
+    }
+    d3hb_bb = wadd(d3hb_bb, 1);
+    d3hb_wr(64, d3hb_bb);
+    fence_sl();
+    let r = 0;
+    if (d3hb_rd(24) & 1) == 0 {
+        r = d3hb_chunk();
+    }
+    d3hb_bb = wadd(d3hb_bb, 1);
+    d3hb_wr(64, d3hb_bb);
+    return r;
+}
+
+// The chunk: up to D3HB_C indices of the oldest request, once F reached its
+// epoch (the view moved on after reading F); a request done moves the
+// tail, P and S (last); none left: S := Q (read before the head).
+fn d3hb_chunk() -> u64 {
+    let q0 = d3hb_rd(8);
+    let hd = d3hb_rd(0);
+    let tail = d3hb_rd(128);
+    let s = d3hb_rd(144);
+    if tail == hd {
+        let qs = wadd(q0, d3t_hb_ahead());
+        if qs > s {
+            d3hb_wr(144, qs);
+            return 1;
+        }
+        return 0;
+    }
+    if wsub(hd, tail) > D3HB_RN {
+        d3hb_wr(80, 2);
+        return 0;
+    }
+    let q = d3hb_req(tail);
+    let a = pf_r64(q, D3HB_RE, 0);
+    let n = pf_r64(q, D3HB_RE, 8);
+    let cap = pf_r64(q, D3HB_RE, 16);
+    let e = pf_r64(q, D3HB_RE, 24);
+    if cap == 0 || cap > D3H_CAP || a >= cap {
+        d3hb_wr(80, 2);
+        return 0;
+    }
+    if e > d3hb_vf {
+        let f = d3hb_rd(16);
+        if f < e {
+            return 0;
+        }
+        sd2r_advance();
+        d3hb_vf = f;
+        d3hb_wr(112, wadd(d3hb_rd(112), 1));
+    }
+    let m = n;
+    let all = 0;
+    if m >= cap {
+        m = cap;
+        all = 1;
+    }
+    let j = d3hb_rd(136);
+    d3h_nq = d3hb_rd(160);
+    d3h_nj = d3hb_rd(168);
+    d3h_nf = d3hb_rd(176);
+    let c = 0;
+    let ok = 1;
+    while j < m && c < D3HB_C fuel D3HB_C {
+        let i = j;
+        if all == 0 {
+            i = wadd(a, j) % cap;
+        }
+        d3hb_ni = wadd(d3hb_ni, 1);
+        if d3t_hb_skip(i) == 0 {
+            if d3hb_one(i) == 0 {
+                ok = 0;
+                break;
+            }
+        }
+        j = j + 1;
+        c = c + 1;
+    }
+    d3hb_wr(160, d3h_nq);
+    d3hb_wr(168, d3h_nj);
+    d3hb_wr(176, d3h_nf);
+    if ok == 0 {
+        d3hb_wr(80, 1);
+        return 0;
+    }
+    d3hb_wr(88, wadd(d3hb_rd(88), 1));
+    d3hb_wr(96, wadd(d3hb_rd(96), c));
+    if j >= m {
+        d3hb_wr(152, wadd(a, n) % cap);
+        d3hb_wr(136, 0);
+        d3hb_wr(128, wadd(tail, 1));
+        d3hb_wr(144, wadd(e, d3t_hb_ahead()));
+    } else {
+        d3hb_wr(136, j);
+    }
+    // TL_D3H_PROF=1: this process's clock reads, not the owner's (the
+    // line's rf and sf are its store reads)
+    d3h_prof_line();
+    return 1;
+}
+
+// TL_D3H_PROF=1's clock in the builder (0 without it: no syscall).
+fn d3hb_clk() -> u64 {
+    if d3h_prof != 1 {
+        return 0;
+    }
+    return r3s_now();
+}
+
+// In the builder: ring[i] from the store into the ring table, and the seen
+// slots of the hash the table held and the one it holds. Every store read
+// first, then the writes inside one odd GB (the owner's and the readers'
+// reads of the tables meet a write only in those few stores). 1, or 0 when
+// the set no longer fits.
+fn d3hb_one(i: u64) -> u64 {
+    let raw = bufaddr(d3h_raw);
+    let t0 = d3hb_clk();
+    d3h_rslot(i, raw);
+    let t1 = d3hb_clk();
+    let nv = bufaddr(d3hb_nv);
+    v3t_z32(nv, 32, 0);
+    sd2r_slot(bufaddr(d3h_naddr), raw, nv);
+    let t2 = d3hb_clk();
+    d3h_pn[0] = wadd(d3h_pn[0], 1);
+    d3h_pt[0] = wadd(d3h_pt[0], wsub(t1, t0));
+    d3h_pt[1] = wadd(d3h_pt[1], wsub(t2, t1));
+    // this process is the tables' one writer: the hash they hold is still
+    let old = bufaddr(d3h_old);
+    v3t_cp32(old, 32, 0, d3h_rv(i), 32, 0);
+    let so = d3hb_seen_rd(old, bufaddr(d3hb_hs), bufaddr(d3hb_vo));
+    let sn = 0;
+    if v3t_eq32(old, 32, 0, nv, 32, 0) == 0 {
+        sn = d3hb_seen_rd(nv, bufaddr(d3hb_hs2), bufaddr(d3hb_vn));
+    }
+    let t3 = d3hb_clk();
+    d3hb_gbc = wadd(d3hb_gbc, 1);
+    d3hb_wr(72, d3hb_gbc);
+    v3t_cp32(d3h_rv(i), 32, 0, nv, 32, 0);
+    let ok = 1;
+    if so == 1 && d3h_seen_set1(bufaddr(d3hb_hs), bufaddr(d3hb_vo)) == 0 {
+        ok = 0;
+    }
+    if ok == 1 && sn == 1 && d3h_seen_set1(bufaddr(d3hb_hs2), bufaddr(d3hb_vn)) == 0 {
+        ok = 0;
+    }
+    d3hb_gbc = wadd(d3hb_gbc, 1);
+    d3hb_wr(72, d3hb_gbc);
+    d3h_pt[6] = wadd(d3h_pt[6], wsub(d3hb_clk(), t3));
+    return ok;
+}
+
+// seen[h]'s hashed slot into hs and its value from the store into v: 1, or
+// 0 when h is zero (no seen slot).
+@span(h, 32, hs, 32, v, 32) fn d3hb_seen_rd(h: u64, hs: u64, v: u64) -> u64 {
+    if v3t_zero(h) == 1 {
+        return 0;
+    }
+    d3h_pn[2] = wadd(d3h_pn[2], 1);
+    let raw = bufaddr(d3h_raw);
+    let t0 = d3hb_clk();
+    d3h_sslot(h, raw);
+    st_keccak256(raw, 32, hs);
+    let t1 = d3hb_clk();
+    v3t_z32(v, 32, 0);
+    sd2r_slot(bufaddr(d3h_naddr), raw, v);
+    let t2 = d3hb_clk();
+    d3h_pt[3] = wadd(d3h_pt[3], wsub(t1, t0));
+    d3h_pt[4] = wadd(d3h_pt[4], wsub(t2, t1));
+    return 1;
+}
+
+// With d3h_log, TL_D3H_BSYNC=1's headroom line: "state_disk3: nonce bsync
+// synced <S> lag <blocks> reqs <published> <taken> fallbacks <episodes>
+// walked <indices> refused <reads> held peak <one pass's kept for the
+// limit> slots peak <Nonce slot entries at a sync> table slots <n>/<budget>
+// accounts <n>/<budget> mib <MiB>/<MiB> builder <indices> <chunks> <view
+// moves>"
+var d3hb_m0: [u8; 48] = "state_disk3: nonce bsync synced ";
+var d3hb_m1: [u8; 8] = " lag ";
+var d3hb_m2: [u8; 8] = " reqs ";
+var d3hb_m3: [u8; 16] = " fallbacks ";
+var d3hb_m4: [u8; 16] = " walked ";
+var d3hb_m5: [u8; 16] = " refused ";
+var d3hb_m6: [u8; 16] = " held peak ";
+var d3hb_m7: [u8; 16] = " slots peak ";
+var d3hb_m8: [u8; 16] = " table slots ";
+var d3hb_m9: [u8; 16] = " accounts ";
+var d3hb_m10: [u8; 8] = " mib ";
+var d3hb_m11: [u8; 16] = " builder ";
+fn d3h_blog() -> u64 {
+    if d3hb_on != 1 || d3hb_mem == 0 || d3h_me() == 0 {
+        return 0;
+    }
+    let s = d3hb_rd(144);
+    d3h_puts(bufaddr(d3hb_m0), 48);
+    put_num(s);
+    d3h_puts(bufaddr(d3hb_m1), 8);
+    if v3t_epoch > s {
+        put_num(wsub(v3t_epoch, s));
+    } else {
+        put_num(0);
+    }
+    d3h_puts(bufaddr(d3hb_m2), 8);
+    put_num(d3hb_head);
+    put(32);
+    put_num(d3hb_rd(128));
+    d3h_puts(bufaddr(d3hb_m3), 16);
+    put_num(d3hb_nfb);
+    d3h_puts(bufaddr(d3hb_m4), 16);
+    put_num(d3hb_nfw);
+    d3h_puts(bufaddr(d3hb_m5), 16);
+    put_num(d3hb_nbr);
+    d3h_puts(bufaddr(d3hb_m6), 16);
+    put_num(d3hb_pko);
+    d3h_puts(bufaddr(d3hb_m7), 16);
+    put_num(d3hb_pks);
+    d3h_puts(bufaddr(d3hb_m8), 16);
+    put_num(v3t_stat(1));
+    put(47);
+    put_num(v3t_budget(2));
+    d3h_puts(bufaddr(d3hb_m9), 16);
+    put_num(v3t_stat(0));
+    put(47);
+    put_num(v3t_budget(1));
+    d3h_puts(bufaddr(d3hb_m10), 8);
+    put_num(wadd(wmul(v3t_stat(1), V3T_SE), wmul(v3t_stat(0), V3T_AE)) >> 20);
+    put(47);
+    put_num(wadd(wmul(v3t_budget(2), V3T_SE), wmul(v3t_budget(1), V3T_AE)) >> 20);
+    d3h_puts(bufaddr(d3hb_m11), 16);
+    put_num(d3hb_rd(96));
+    put(32);
+    put_num(d3hb_rd(88));
+    put(32);
+    put_num(d3hb_rd(112));
+    put(10);
+    flush();
     return 0;
 }
 
@@ -2313,7 +3302,7 @@ fn d3h_log(n: u64) -> u64 {
     }
     put(10);
     flush();
-    return 0;
+    return d3h_blog();
 }
 
 unitless d3hf_check.off "a byte offset in a tuple, kept u64: callers pass 32 and 128 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

@@ -31,6 +31,10 @@ var d3t_k_ev: [u8; 16] = "TL_D3_EVK=";
 var d3t_k_br: [u8; 16] = "TL_D3S_BKR=";
 var d3t_k_hl: [u8; 16] = "TL_D3T_HLAP=";
 var d3t_hln: u64;
+var d3t_k_hbs: [u8; 16] = "TL_D3T_HBSKIP=";
+var d3t_hbs: u64;
+var d3t_k_hba: [u8; 16] = "TL_D3T_HBAHEAD=";
+var d3t_hba: u64;
 var d3t_cn: u64;
 var d3t_sv: [u8; 32];
 
@@ -60,6 +64,8 @@ fn d3t_sizes() -> u64 {
     d3_evk = d3_env_num(bufaddr(d3t_k_ev), 10, 0, 0);
     d3s_bkcap = wmul(d3_env_num(bufaddr(d3t_k_br), 11, 0, 0), D3S_BKE);
     d3t_hln = d3_env_num(bufaddr(d3t_k_hl), 12, 0, 0);
+    d3t_hbs = d3_env_num(bufaddr(d3t_k_hbs), 14, 0, 0);
+    d3t_hba = d3_env_num(bufaddr(d3t_k_hba), 15, 0, 0);
     return 0;
 }
 
@@ -73,9 +79,29 @@ fn d3t_pf_side(on: u64) -> u64 {
 
 // TL_D3T_HLAP=N: a lap of the T11 nonce ring counted at the N-th pointer
 // move (node/state_disk3_hot.tl d3h_track): the next sync must drop the
-// tables on the advance alone, with or without TL_D3H_NSLOT's count
+// tables on the advance alone
 fn d3t_hlap(n: u64) -> u64 {
     if d3t_hln != 0 && n == d3t_hln {
+        return 1;
+    }
+    return 0;
+}
+
+// TL_D3T_HBSKIP=N: the nonce tables' builder (TL_D3H_BSYNC=1,
+// node/state_disk3_hot.tl d3hb_chunk) skips ring index N - 1 whenever it
+// syncs it: its ring value and seen slots stay stale, which the check mode
+// must catch
+fn d3t_hb_skip(i: u64) -> u64 {
+    if d3t_hbs != 0 && wadd(i, 1) == d3t_hbs {
+        return 1;
+    }
+    return 0;
+}
+
+// TL_D3T_HBAHEAD=1: the builder publishes the epoch it synced through one
+// ahead, so the owner's limit lets go of a change it does not hold yet
+fn d3t_hb_ahead() -> u64 {
+    if d3t_hba == 1 {
         return 1;
     }
     return 0;

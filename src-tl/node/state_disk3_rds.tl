@@ -74,6 +74,16 @@
 // entry index is checked below D3H_CAP, torn values die at the second
 // generation read.
 //
+// With TL_D3H_BSYNC=1 the builder writes the tables between the owner's
+// still points (node/state_disk3_hot.tl d3hb_*): the reader also reads its
+// generation GB at t0 and t3 (even and unchanged, else the store), and takes
+// S as the larger of the owner's and the builder's synced epoch. The
+// argument holds with C the tables as of the builder's last write before t0:
+// a key not resident at t1 last changed at c <= the synced epoch when it was
+// evicted (the owner's limit, store/v3_rt.tl v3t_evict_olim, held every
+// change after it), which the builder published before, so c <= S <= E,
+// and the builder had written its value at c into C before publishing it.
+//
 // TL_D3R_SEEN: 1 (default) on, 0 off, 2 also every answer read from the
 // store at the same view (when it still holds E: d3r_miss_ok) and a
 // difference halts (exit 75, "state_disk3: rd seen answer differs"), as
@@ -92,6 +102,7 @@ var d3rs_g: u64;                    // the owner: its generation
 var d3rs_h: u64;                    // the owner: 1 while held
 var d3rs_d: u64;                    // the owner: lock depth
 var d3rs_nt: u64;                   // the reader: 1 when this read is of a noted seen slot
+var d3rs_gb: u64;                   // the reader: the nonce tables' builder generation at d3rs_g0 (TL_D3H_BSYNC=1)
 var d3rs_hk: [u8; 32];
 var d3rs_v: [u8; 32];
 var d3rs_sv: [u8; 32];
@@ -241,11 +252,14 @@ fn d3rs_unlock() -> u64 {
     return d3rs_nt;
 }
 
-// The generation, read before the record table's probe (0: none to use).
+// The generation, read before the record table's probe (0: none to use),
+// and the builder's (node/state_disk3_hot.tl d3hb_*: with TL_D3H_BSYNC=1 it
+// writes the tables, its generation odd while it does).
 fn d3rs_g0(nt: u64) -> u64 {
     if nt != 1 || d3h_mem == 0 {
         return 0;
     }
+    d3rs_gb = d3hb_gen();
     return pf_r64(d3rs_hd(), 64, 0);
 }
 
@@ -265,7 +279,7 @@ fn d3rs_g0(nt: u64) -> u64 {
     if d3rs_mode == 3 || d3t_h_noted() == 1 {
         cg = 1;
     }
-    if cg == 0 && (g == 0 || (g & 1) == 1 || pf_r64(p, 64, 8) != 1) {
+    if cg == 0 && (g == 0 || (g & 1) == 1 || pf_r64(p, 64, 8) != 1 || (d3rs_gb & 1) == 1) {
         if pf_r64(p, 64, 8) != 1 {
             d3rs_n_unh = wadd(d3rs_n_unh, 1);
         } else {
@@ -274,6 +288,12 @@ fn d3rs_g0(nt: u64) -> u64 {
         return 0;
     }
     let s = pf_r64(p, 64, 16);
+    if d3hb_on == 1 && d3hb_mem != 0 && d3hb_rd(144) > s {
+        // the builder's sync: the tables hold the committed values through
+        // the epoch it synced (a key that changed after it is resident:
+        // the owner's limit), so S is at least that
+        s = d3hb_rd(144);
+    }
     if s > ev && d3rs_mode != 4 {
         d3rs_n_ep = wadd(d3rs_n_ep, 1);
         if s <= v3t_rd_epoch() {
@@ -295,7 +315,7 @@ fn d3rs_g0(nt: u64) -> u64 {
         d3rs_n_untok = wadd(d3rs_n_untok, 1);
         return 0;
     }
-    if pf_r64(p, 64, 0) != g && cg == 0 {
+    if (pf_r64(p, 64, 0) != g || d3hb_gen() != d3rs_gb) && cg == 0 {
         d3rs_n_gen = wadd(d3rs_n_gen, 1);
         return 0;
     }

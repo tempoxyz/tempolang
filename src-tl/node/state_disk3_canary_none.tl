@@ -26,6 +26,17 @@ fn d3t_hlap(n: u64) -> u64 {
     return 0;
 }
 
+// 1: the nonce tables' builder skips ring index i (node/state_disk3_hot.tl
+// d3hb_chunk, TL_D3H_BSYNC=1)
+fn d3t_hb_skip(i: u64) -> u64 {
+    return 0;
+}
+
+// what the builder adds to the epoch it publishes as synced (d3hb_chunk)
+fn d3t_hb_ahead() -> u64 {
+    return 0;
+}
+
 
 // the n-th finalization from staging, its root at fr (d3s_fin)
 fn d3t_fin(n: u64, fr: u64) -> u64 {

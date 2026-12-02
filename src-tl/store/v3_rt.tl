@@ -271,6 +271,11 @@ var v3t_am_k: [u8; 20];
 // forked readers
 var v3t_hdr: u64;                        // V3T_HDB, shared
 var v3t_evlim: u64;                      // eviction's stamp limit (v3t_evict_lim; 0 none; published at 32)
+// One account's slot entries' own stamp limit (v3t_evict_olim): node/state_disk3_hot.tl's nonce
+// tables synced by their builder (TL_D3H_BSYNC=1) hold its slots' changes from this epoch on
+var v3t_olim: u64;                       // 0 none
+var v3t_olima: u64;                      // the account entry it holds the slots of
+var v3t_n_olp: u64;                      // slot entries the latest pass kept for it (v3t_stat 21)
 var v3t_evseq: u64;                      // the index's move sequence (published at 16; odd while cells move)
 var v3t_hpseq: u64;                      // eviction passes * 2 (published at 64; odd during one): the handles' stamp
 var v3t_wep: u64;                        // the last epoch whose commit carried a wipe (published at 24)
@@ -1838,6 +1843,12 @@ fn v3t_sacct(e: u64) -> u64 {
     return v3t_r(v3t_s(e), V3T_SE, 24);
 }
 
+// Slot entry e's stamp: the epoch its committed value last changed (a
+// fill's: the store's epoch then).
+fn v3t_sstamp(e: u64) -> u64 {
+    return v3t_r(v3t_s(e), V3T_SE, 0) >> V3T_STS;
+}
+
 // 1 when entry e (account: kind 1, slot: 2) was not stamped with this
 // epoch yet (it is now): staging's dedup.
 fn v3t_stamp(o: V3Own, kind: u64, e: u64, epoch: V3Epoch) -> u64 {
@@ -3380,6 +3391,24 @@ fn v3t_evict_lim(o: V3Own, lim: u64) -> u64 {
     return v3t_w(v3t_hd(), V3T_HDB, 32, lim);
 }
 
+// Beside it, one account's own: the slot entries of account entry a whose
+// committed value changed at epoch lim or later are not evicted either (0:
+// none). node/state_disk3_hot.tl's nonce tables, synced in their builder
+// (TL_D3H_BSYNC=1), answer the Nonce precompile's misses with the values
+// committed through the epoch the builder synced: a change after it stays
+// resident until the builder has it. Only more entries stay than under
+// eviction's limit alone, so the forked readers' rule (v3t_rd_lag_need,
+// "a key not resident last changed below eviction's limit") still holds.
+// a names the account while any of its slot entries is held (they pin it).
+fn v3t_evict_olim(o: V3Own, a: u64, lim: u64) -> u64 {
+    v3t_olima = a;
+    v3t_olim = lim;
+    if a == 0 {
+        v3t_olim = 0;
+    }
+    return 0;
+}
+
 // The index's move sequence (header word 16) one more: odd while a fill
 // moves cells (v3t_ix_move: a reader's probe may meanwhile miss a resident
 // key, read in a bucket before it arrives and in the other after it left),
@@ -3407,6 +3436,7 @@ fn v3t_evict(o: V3Own, abud: u64, sbud: u64) -> u64 {
     v3t_hpass(o);
     v3t_ev_pin_s = 0;
     v3t_ev_pin_a = 0;
+    v3t_n_olp = 0;
     let gs = v3t_evict_ss(o, sbud);
     let got = wadd(gs, v3t_evict_aa(o, abud));
     v3t_hpass(o);
@@ -3447,6 +3477,8 @@ fn v3t_evict_idle(o: V3Own, abud: u64, sbud: u64) -> u64 {
     h = wmul(h ^ wadd(v3t_sn, 6), 0xBF58476D1CE4E5B9);
     h = wmul(h ^ wadd(abud, 7), 0x94D049BB133111EB);
     h = wmul(h ^ wadd(sbud, 8), 0xBF58476D1CE4E5B9);
+    h = wmul(h ^ wadd(v3t_olim, 9), 0x94D049BB133111EB);
+    h = wmul(h ^ wadd(v3t_olima, 10), 0xBF58476D1CE4E5B9);
     return h | 1;
 }
 
@@ -3464,8 +3496,11 @@ fn v3t_evict_ss(o: V3Own, sbud: u64) -> u64 {
         if r == 1 {
             got = wadd(got, 1);
         }
-        if r == 2 && steps < v3t_shw {
+        if r >= 2 && steps < v3t_shw {
             v3t_ev_pin_s = wadd(v3t_ev_pin_s, 1);
+            if r == 3 {
+                v3t_n_olp = wadd(v3t_n_olp, 1);
+            }
         }
         steps = steps + 1;
     }
@@ -3497,8 +3532,8 @@ fn v3t_evict_aa(o: V3Own, abud: u64) -> u64 {
 
 // Slot entry e evicted when clean and not referenced since the last round
 // (a referenced one loses its mark): 1 when it was, 2 when it is pinned
-// (a version, the xe mark, a stamp at eviction's limit), 0 when free or
-// referenced.
+// (a version, the xe mark, a stamp at eviction's limit), 3 pinned by its
+// account's own limit (v3t_evict_olim), 0 when free or referenced.
 fn v3t_evict_s1(o: V3Own, e: u64) -> u64 {
     let p = v3t_s(e);
     let fl = v3t_r(p, V3T_SE, 0);
@@ -3513,6 +3548,9 @@ fn v3t_evict_s1(o: V3Own, e: u64) -> u64 {
     }
     if v3t_evlim != 0 && (fl >> 28) >= v3t_evlim {
         return 2;
+    }
+    if v3t_olim != 0 && (fl >> 28) >= v3t_olim && v3t_r(p, V3T_SE, 24) == v3t_olima {
+        return 3;
     }
     if (fl & 2) == 2 {
         v3t_w(p, V3T_SE, 0, fl & 0xFFFFFFFFFFFFFFFD);
@@ -4247,8 +4285,12 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
 // skipped (nothing that could unpin an entry changed since one that ended
 // over budget), 15 bytes populated (v3t_populate), 16 fills that moved
 // index cells, 17 cells moved, 18 keys placed in their other bucket, 19
-// the slot hand's steps so far and 20 its high-water mark (v3t_shw).
+// the slot hand's steps so far and 20 its high-water mark (v3t_shw), 21
+// slot entries the latest pass kept for v3t_evict_olim's account.
 @total fn v3t_stat(i: u64) -> u64 {
+    if i == 21 {
+        return v3t_n_olp;
+    }
     if i == 12 {
         return v3t_ev_pin_s;
     }
