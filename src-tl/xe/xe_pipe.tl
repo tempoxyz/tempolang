@@ -101,6 +101,21 @@ var xpp_xns: u64;                    // execution ns a tx (moving average)
 var xpp_zns: u64;                    // seal ns a tx
 var xpp_xs_max: u64;                 // the largest execution sample learned (ns a tx, before XPP_XNS_MAX)
 var xpp_selcap: u64;
+// The build budget's start (ms): vt_build_ms is counted from here by the
+// selection's time-fitted cap (xe_sel_take) and the execution's deadline
+// (xpp_exec_once). TL_XE_BT0=1: after xe_fin_poll, so the
+// previous block's finalize work on L (node_finalized, ~20 ms a block on
+// bloat1gf public-mix at 1M accounts) no longer shrinks the block it
+// precedes; 0 (the default until a box A/B wins): the proposal's start
+// (pr_t0), as before. pr_t0 stays the proposal's start for pr_ms.
+var xpp_bt0: u64;
+var xpp_kbt0: [u8; 16] = "TL_XE_BT0=";
+enum XppBt0 {
+    Unread,
+    Off,
+    On,
+}
+var xpp_bt0m: XppBt0;
 var xpp_bo: u64;                     // the first ref xpp_block assembles (TL_XE=3: the general segment's)
 var xpp_par: [u8; 32];               // the proposal's parent (x3_hot)
 var xpp_hgl: u64;                    // the header's gas limit and base fee (xpp_header)
@@ -624,7 +639,7 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     let cap = PR_MAXTX;
     xpp_selcap = 0;
     if vt_build_ms > 0 && xpp_xns > 0 {
-        let el = wsub(imp_now_ms(), pr_t0);
+        let el = wsub(imp_now_ms(), xpp_bt0);
         let left = 0;
         if vt_build_ms > el {
             left = vt_build_ms - el;
@@ -816,7 +831,7 @@ fn xpp_hints(b: u64) -> u64 {
             z = vt_build_ms / 3;
         }
         // (and TL_XE=3's one-time costs already spent: x3_once_us)
-        imp_b_deadline = wsub(wadd(wadd(pr_t0, vt_build_ms), x3_once_us() / 1000), z);
+        imp_b_deadline = wsub(wadd(wadd(xpp_bt0, vt_build_ms), x3_once_us() / 1000), z);
     }
     imp_b_maxtx = vt_build_maxtx;
     imp_b_root_us = 0;
@@ -1479,7 +1494,17 @@ var xpp_busy: u64;
         g = g + 1;
     }
     xpp_xfail = 0;
+    xpp_bt0 = pr_t0;
     xe_fin_poll(parent);
+    if xpp_bt0m == XppBt0.Unread {
+        xpp_bt0m = XppBt0.Off;
+        if imp_env(bufaddr(xpp_kbt0), 10, 0) != 0 {
+            xpp_bt0m = XppBt0.On;
+        }
+    }
+    if xpp_bt0m == XppBt0.On {
+        xpp_bt0 = imp_now_ms();
+    }
     let tf = imp_now_us();
     xpp_l_fed = xe_src_v0_feed(0);
     xpp_l_feed = wsub(imp_now_us(), tf);
