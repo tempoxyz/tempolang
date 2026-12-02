@@ -1793,7 +1793,7 @@ each `parks T;` line inside a `session NAME { ... }` item, and state.sh
 leaves out every T those rows name. tests/units/meter_state.tl pins
 meter0's rows.
 
-State ratchet: implicit_state <= 553 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines; one fewer when disk3's stager role d3x_on became the machine D3xRole, and one fewer each when xe's gossip switch xsa_gos and intake role xin_role became XsaGos and XinRole; 72 fewer when the build, pipeline, glue and state flags of node/propose.tl, pr_bp.tl, val_glue.tl, pipe*.tl, state_full.tl, state_store.tl and their neighbours became machines).
+State ratchet: implicit_state <= 551 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines; one fewer when disk3's stager role d3x_on became the machine D3xRole, and one fewer each when xe's gossip switch xsa_gos, intake role xin_role and verify switches x3v_on and x3v_lz became XsaGos, XinRole, X3vOn and X3vLz; 72 fewer when the build, pipeline, glue and state flags of node/propose.tl, pr_bp.tl, val_glue.tl, pipe*.tl, state_full.tl, state_store.tl and their neighbours became machines).
 
 #### Memory bounds
 
@@ -2733,6 +2733,31 @@ raises j), _bound_moved (R shrinks in the body), _fuel (7 trips, fuel 6),
 _fuel_k (w = n / 16: 15 trips, fuel 8), _fuel_entry (j not at most n) and
 _wrap (a step of 2 may pass 0) keep their 65.
 
+Quotient spans (the JIT call wrappers' arguments). Unsigned division
+rounds down, so d * (x / d) <= x for any x and d >= 1, and a product
+c * (x / d) with c <= d is at most x (so it cannot overflow). A call's
+span argument checks against it (`region.tl` rg_quot_span) when the callee's
+plain span would not prove: the pointer is a span of s * m bytes at its
+base, or the tail `x + (m - y)` of one (rg_tail: x a local at the base of a
+span of at least m bytes, m and y locals; the `-` traps unless y <= m, so
+y bytes are left); and the length argument, times the callee's scale k,
+is `x`, `x * c` or `c * x` with x == m or x <= m known and k * c <= s, or
+x a known quotient z / K (`let x = z / K;`, `safety.tl` sf_dv_le) with z == m
+or z <= m known and k * c <= s * K; or it is `(x / d) * c` or `c * (x / d)`
+with x == m or x <= m known and k * c <= s * d (c and d numbers or consts
+from 1 to 2^16). With `let b = n - y;` (n, y and b stable) `p + b` on a span
+of n bytes is a span of y bytes (sf_bc_let keeps y == n - b beside
+b == n - y). So with `let h = n / 1024;` a callee's `@span(q, h * 1024)` (or a
+length argument `h * 1024`) fits the caller's n bytes at p, and
+`(r / 256) * 256` bytes (or `r / 256` groups of 256) fit at `p + (n - r)` and
+at `p + b` with `let b = n - r;`. tests/safety ok_div_span.tl (both shapes,
+exit 205) proves; reject_div_span_plus1 (one byte more), _scale (groups
+of 1025 for a quotient by 1024), _wide (`h * 1025`), _lead (`2 * (n / 1)`),
+_vardiv (a divisor that is a parameter), _rest (r unrelated to the rest's
+length), _tail (`src + (m - r)` with m unrelated to n), _off (the tail of a
+pointer 8 bytes past the base) and _moved (h raised after the division)
+keep their 65.
+
 Scaled span lengths. A length may be scaled by a number or const K from
 1 to 2^16: `@span(p, n * 8)` says p has 8n bytes, the contract of a word
 accessor whose `@pre(i < n)` indexes 8-byte words (a single-token length
@@ -3171,7 +3196,7 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4699 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !`, in checked and @trusted function bodies alike, in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down. 4756 -> 5001 when @trusted bodies began to count (tlc meter0's x rows): trusted bodies now counted; no site added, and freeing a @trusted function no longer looks like adding halts. Lowered to 4981 when it landed on main: main had removed 20 halt sites since its base. Lowered to 4971 by the lib/os.tl fold.
+Halt ratchet: halts_input <= 4062 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !`, in checked and @trusted function bodies alike, in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down. 4756 -> 5001 when @trusted bodies began to count (tlc meter0's x rows): trusted bodies now counted; no site added, and freeing a @trusted function no longer looks like adding halts. Lowered to 4981 when it landed on main: main had removed 20 halt sites since its base. Lowered to 4971 by the lib/os.tl fold.
 
 Raised from 4822 to 4829 when the fresh-mmap leaves left @trusted (their failure test became the plain comparison with the -errno range the registry reads): the 7 halts they always had count now (v2l_shm, v2i_shm, v2wd_shm, ur_map_ring and ur_map_sqes halt when the mmap fails, xo_wof when the mmap or its MADV_WIPEONFORK fails); no halt was added, and each says @halts("reason").
 
@@ -11430,9 +11455,9 @@ Claims proved ratchet: claims_proved >= 15 rows (scripts/meter.d/claims.sh throu
 
 Claims validated ratchet: claims_validated >= 52 functions (word.tl's functions tl0tv validated whose definition and callees are unchanged since, docs/claims/tl0tv.tsv; 52 of 81 at seed f88953ae with a 60 s limit, with tl0c c7a61f1a's @span entry checks modeled (17 without); it only rises)
 
-Claims trusted base ratchet: claims_tcb_lines <= 62174 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
+Claims trusted base ratchet: claims_tcb_lines <= 62168 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
 
-Raised from 61541 to 62189 on main 54fb8789d: 61541 was measured at #997's own base, and docs/claims.list's rows (unchanged) trust main's current copies of their files, which measure 62189 (scripts/claims.sh --meter), so the meter failed this line on main once #992 landed. Raised from 62189 to 62617 with the input-growth pass ("Input growth" under "Memory bounds"): the 428 lines it adds to tl0c/safety.tl and tl0c/tick.tl, which the checked rows trust. Lowered from 62615 to 62174 when that pass moved to tl0c/insize.tl, which no row trusts: it only prints check0's input reach, the size column and the runalloc lines it ends (sf_alloc_report, with it) and decides no verdict; safety.tl keeps the @input word, its place check (error 60) and one call at each place the report prints.
+Raised from 61541 to 62189 on main 54fb8789d: 61541 was measured at #997's own base, and docs/claims.list's rows (unchanged) trust main's current copies of their files, which measure 62189 (scripts/claims.sh --meter), so the meter failed this line on main once #992 landed. Raised from 62189 to 62617 with the input-growth pass ("Input growth" under "Memory bounds"): the 428 lines it adds to tl0c/safety.tl and tl0c/tick.tl, which the checked rows trust. Lowered from 62615 to 62174 when that pass moved to tl0c/insize.tl, which no row trusts: it only prints check0's input reach, the size column and the runalloc lines it ends (sf_alloc_report, with it) and decides no verdict; safety.tl keeps the @input word, its place check (error 60) and one call at each place the report prints. Lowered from 62174 to 62168 with the quotient spans ("Quotient spans" under the span checks): the lines they add to tl0c/region.tl and tl0c/safety.tl are paid for by one shared reader of a number or const token (safety.tl sf_kv, region.tl rg_cval) in place of ten copies, and region.tl's counters through safety.tl's sf_inc.
 
 Claims machine model ratchet: claims_x86_model_lines <= 536 lines (lean/Tl0/X86.lean, the x86-64 model the machine-code rows trust: it may rise only in a commit that also raises claims_proved, and only once every instruction form it adds has run on the processor against the model, scripts/x86-diff.sh in GROUP=claims; 536 with the SIB addresses, bswap and shl/shr/sar by imm8, 1 and cl that the w_ld, w_st, w_bswap, w_load_be32_s, w_store_be32_s, w_pick, w_nlz32 and w_lt_s proofs need, each checked that way)
 

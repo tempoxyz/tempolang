@@ -1123,7 +1123,7 @@ var rpc_edata_str: u64;      // 1: the data is a string, 2: raw JSON, else bytes
 var rpc_req_base: u64;       // the request body's first byte (rpc_call.tl's serde error columns)
 const RPC_EDATA_CAP = 16777216;
 
-@total fn rpc_err_init() -> u64 {
+@total @once fn rpc_err_init() -> u64 {
     if rpc_emsg == 0 {
         rpc_emsg = nd_alloc(4096);
         rpc_edata = nd_mmap(RPC_EDATA_CAP);

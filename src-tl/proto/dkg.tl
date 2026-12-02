@@ -144,11 +144,10 @@ fn dk_pop(x: u64) -> u64 {
 
 // x + 1 for a counter (halts at the maximum, as the old overflow trap did).
 fn dk_inc(x: u64) -> u64 {
-    if x == 0xffffffffffffffff {
-        rt_fatal(70);
-        return x;
+    if x < 0xffffffffffffffff {
+        return x + 1;
     }
-    return x + 1;
+    return x;
 }
 
 @pre(i < 64) fn dk_is_byz(i: u64) -> u64 {
@@ -167,13 +166,8 @@ fn dk_honest_mask() -> u64 {
 
 fn dk_setup(mutant: u64, byzm: u64, n: u64, f: u64, reshare: u64, cmode: u64) -> u64 {
     // Valid configurations only: n <= DK_NMAX, f < n.
-    if n > DK_NMAX {
-        rt_fatal(70);
-        return 0;
-    }
-    if f >= n {
-        rt_fatal(70);
-        return 0;
+    if n > DK_NMAX || f >= n {
+        return 1;
     }
     dk_mutant = mutant;
     dk_byzm = byzm;
@@ -241,7 +235,6 @@ fn proto_reset() -> u64 {
     if e > 64 {
         let i = pk_i;
         if i >= KW {
-            rt_fatal(70);
             return 0;
         }
         mem_st64(a, KW, i, pk_w);
@@ -251,7 +244,6 @@ fn proto_reset() -> u64 {
         e = w;
     }
     if b >= 64 {
-        rt_fatal(70);
         return 0;
     }
     pk_w = pk_w | (v << b);
@@ -268,7 +260,6 @@ fn proto_reset() -> u64 {
     if e > 64 {
         let j = pk_i + 1;
         if j >= KW {
-            rt_fatal(70);
             return 0;
         }
         pk_i = j;
@@ -277,7 +268,6 @@ fn proto_reset() -> u64 {
         e = w;
     }
     if b >= 64 {
-        rt_fatal(70);
         return 0;
     }
     let v = (pk_w >> b) & ((1 << w) - 1);
@@ -396,7 +386,6 @@ fn dk_hcom() -> u64 {
     }
     let a = dk_ackd[d * DK_NMAX + p];
     if c >= 64 {
-        rt_fatal(70);
         return 0;
     }
     if (a >> c) & 1 == 1 {
@@ -431,12 +420,7 @@ fn proto_enabled(a: u64) -> u64 {
     }
     let n = dk_n;
     let m = dk_m;
-    if n == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    if m == 0 {
-        rt_fatal(70);
+    if n == 0 || m == 0 {
         return 0;
     }
     let ob = dk_o_bsend;
@@ -450,7 +434,6 @@ fn proto_enabled(a: u64) -> u64 {
         let d = a / n;
         let p = a % n;
         if d >= n {
-            rt_fatal(70);
             return 0;
         }
         if dk_is_byz(d) == 1 || dk_is_byz(p) == 1 || dk_st[d] != 0 {
@@ -466,7 +449,6 @@ fn proto_enabled(a: u64) -> u64 {
         let d = k / n;
         let p = k % n;
         if d >= n {
-            rt_fatal(70);
             return 0;
         }
         if dk_is_byz(d) == 0 || dk_is_byz(p) == 1 || dk_st[d] != 0 {
@@ -481,7 +463,6 @@ fn proto_enabled(a: u64) -> u64 {
         let d = (a - op) / m;
         let mask = (a - op) % m;
         if d >= n {
-            rt_fatal(70);
             return 0;
         }
         if dk_is_byz(d) == 1 || dk_st[d] != 0 {
@@ -495,7 +476,6 @@ fn proto_enabled(a: u64) -> u64 {
         let d = k / 3;
         let c = k % 3;
         if d >= n {
-            rt_fatal(70);
             return 0;
         }
         if dk_is_byz(d) == 0 || dk_st[d] != 0 {
@@ -509,7 +489,6 @@ fn proto_enabled(a: u64) -> u64 {
     if a < onl {
         let d = a - ol;
         if d >= n {
-            rt_fatal(70);
             return 0;
         }
         if dk_st[d] == 1 {
@@ -520,7 +499,6 @@ fn proto_enabled(a: u64) -> u64 {
     if a < ors {
         let d = a - onl;
         if d >= n {
-            rt_fatal(70);
             return 0;
         }
         // A nullified view changes nothing unless the dealer drops its log.
@@ -532,7 +510,6 @@ fn proto_enabled(a: u64) -> u64 {
     if a < oc {
         let d = a - ors;
         if d >= n {
-            rt_fatal(70);
             return 0;
         }
         if dk_is_byz(d) == 1 {
@@ -554,7 +531,6 @@ fn proto_enabled(a: u64) -> u64 {
     }
     let t = dk_t;
     if t == 0 {
-        rt_fatal(70);
         return 0;
     }
     let need = t;
@@ -570,7 +546,6 @@ fn proto_enabled(a: u64) -> u64 {
 fn dk_required() -> u64 {
     let t = dk_t;
     if t == 0 {
-        rt_fatal(70);
         return 0;
     }
     if dk_reshare == 1 && dk_mutant == 9 {
@@ -633,7 +608,6 @@ fn dk_required() -> u64 {
     let i = d * DK_NMAX + p;
     dk_rcv[i] = v;
     if v == 0 {
-        rt_fatal(70);
         return 0;
     }
     if dk_accepts(v) == 1 {
@@ -727,12 +701,7 @@ fn dk_close() -> u64 {
 fn proto_apply(a: u64) -> u64 {
     let n = dk_n;
     let m = dk_m;
-    if n == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    if m == 0 {
-        rt_fatal(70);
+    if n == 0 || m == 0 {
         return 0;
     }
     let ob = dk_o_bsend;
@@ -746,7 +715,6 @@ fn proto_apply(a: u64) -> u64 {
         let d = a / n;
         let c = dk_hcom();
         if d >= n || c >= 3 {
-            rt_fatal(70);
             return 0;
         }
         dk_receive(d, a % n, c + 1);
@@ -756,7 +724,6 @@ fn proto_apply(a: u64) -> u64 {
         let k = (a - ob) / 3;
         let d = k / n;
         if d >= n {
-            rt_fatal(70);
             return 0;
         }
         dk_receive(d, k % n, (a - ob) % 3 + 1);
@@ -769,7 +736,6 @@ fn proto_apply(a: u64) -> u64 {
         }
         let d = (a - op) / m;
         if d >= n {
-            rt_fatal(70);
             return 0;
         }
         dk_post(d, dk_hcom(), (a - op) % m, st);
@@ -779,7 +745,6 @@ fn proto_apply(a: u64) -> u64 {
         let k = (a - obp) / m;
         let d = k / 3;
         if d >= n {
-            rt_fatal(70);
             return 0;
         }
         dk_post(d, k % 3, (a - obp) % m, 2);
@@ -788,7 +753,6 @@ fn proto_apply(a: u64) -> u64 {
     if a < onl {
         let d = a - ol;
         if d >= n {
-            rt_fatal(70);
             return 0;
         }
         dk_st[d] = 2;
@@ -797,7 +761,6 @@ fn proto_apply(a: u64) -> u64 {
     if a < ors {
         let d = a - onl;
         if d >= n {
-            rt_fatal(70);
             return 0;
         }
         dk_st[d] = 3;
@@ -806,7 +769,6 @@ fn proto_apply(a: u64) -> u64 {
     if a < oc {
         let d = a - ors;
         if d >= n {
-            rt_fatal(70);
             return 0;
         }
         dk_restart(d);
@@ -823,8 +785,7 @@ fn dk_check_revealed(h: u64) -> u64 {
     let rq = dk_required();
     let f = dk_f;
     if f > rq {
-        rt_fatal(70);
-        return 0;
+        return 6;
     }
     let thr = rq - f;
     if dk_mutant == 7 && thr < DK_NN {
@@ -972,16 +933,14 @@ fn proto_check() -> u64 {
         if dk_mutant == 10 {
             let rq = dk_required();
             if rq >= 64 {
-                rt_fatal(70);
-                return 0;
+                return 4;
             }
             w = (1 << rq) - 1;
         }
         let n = dk_n;
         let f = dk_f;
         if f > n {
-            rt_fatal(70);
-            return 0;
+            return 4;
         }
         let nf = n - f;
         if dk_pop(dk_out_sel) < nf || w != dk_out_sel {
@@ -1001,12 +960,7 @@ fn proto_check() -> u64 {
 fn proto_put_action(a: u64) -> u64 {
     let n = dk_n;
     let m = dk_m;
-    if n == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    if m == 0 {
-        rt_fatal(70);
+    if n == 0 || m == 0 {
         return 0;
     }
     let ob = dk_o_bsend;

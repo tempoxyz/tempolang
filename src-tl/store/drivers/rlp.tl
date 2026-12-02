@@ -11,6 +11,7 @@ const RV_BUF = 4194304;
 const RV_TMP = 67108864;
 const RV_DEP = 1025;
 const RV_LIST = 1048576;
+const RV_ERR = 4294967296;
 var rv_kb: [u8; RV_BUF];
 var rv_vb: [u8; RV_BUF];
 var rv_ienc: [u8; RV_BUF];
@@ -26,23 +27,20 @@ var rv_have_i: u64;
 // [lo, hi] with the payload's rd_len bytes before the end.
 var rv_ro: u64;
 var rv_re: u64;
-@halts("unreviewed") fn rv_item(lo: u64, hi: u64) -> u64 {
+fn rv_item(lo: u64, hi: u64) -> u64 {
     let kb = bufaddr(rv_kb);
     let a = rd_off;
     let b = rd_end;
     if a < kb || b < kb {
-        exit(25);
-        return 0;
+        return 25;
     }
     let ro = a - kb;
     let re = b - kb;
     if re < ro {
-        exit(25);
-        return 0;
+        return 25;
     }
     if ro < lo || re > hi || hi > RV_BUF || rd_len > re - ro {
-        exit(25);
-        return 0;
+        return 25;
     }
     rv_ro = ro;
     rv_re = re;
@@ -51,17 +49,18 @@ var rv_re: u64;
 
 // Re-encode the item rv_kb[off..end) at out from its decoded parts; dep
 // bounds the nesting.
-@halts("unreviewed") @rec(RV_DEP) @span(out, cap) fn rv_reenc(dep: u64, off: Off, end: u64, out: u64, cap: u64) -> u64 {
+@rec(RV_DEP) @span(out, cap) fn rv_reenc(dep: u64, off: Off, end: u64, out: u64, cap: u64) -> u64 {
     if dep == 0 || off > end || end > RV_BUF {
-        exit(20);
-        return 0;
+        return RV_ERR + 20;
     }
     let kb = bufaddr(rv_kb);
     if rlp_hdr(wadd(kb, off), wadd(kb, end)) != 0 {
-        exit(20);
-        return 0;
+        return RV_ERR + 20;
     }
-    rv_item(off, end);
+    let ie = rv_item(off, end);
+    if ie != 0 {
+        return RV_ERR + ie;
+    }
     let p = rv_ro;
     let pe = rv_re;
     let n = rd_len;
@@ -75,18 +74,15 @@ var rv_re: u64;
     let save = rv_tp;
     let pay = save;
     if p > pe || pe > RV_BUF || pay > RV_TMP {
-        exit(24);
-        return 0;
+        return RV_ERR + 24;
     }
     let pcap = (pe - p) + 16;
     if pcap > RV_TMP - pay {
-        exit(24);
-        return 0;
+        return RV_ERR + 24;
     }
     let np = pcap + pay;
     if np > RV_TMP {
-        exit(24);
-        return 0;
+        return RV_ERR + 24;
     }
     rv_tp = np;
     let w = 0;
@@ -94,33 +90,41 @@ var rv_re: u64;
     while p < pe && it < RV_BUF fuel RV_BUF {
         it = it + 1;
         if rlp_hdr(wadd(kb, p), wadd(kb, pe)) != 0 {
-            exit(21);
-            return 0;
+            rv_tp = save;
+            return RV_ERR + 21;
         }
-        rv_item(p, pe);
+        let ie2 = rv_item(p, pe);
+        if ie2 != 0 {
+            rv_tp = save;
+            return RV_ERR + ie2;
+        }
         let nx = rv_re;
         if w > pcap || nx <= p {
-            exit(24);
-            return 0;
+            rv_tp = save;
+            return RV_ERR + 24;
         }
         let room = pcap - w;
         let dst = mpt_sl(bufaddr(rv_tmp), RV_TMP, wadd(pay, w), room);
         let ww = rv_reenc(dep - 1, p, nx, dst, room);
+        if ww >= RV_ERR {
+            rv_tp = save;
+            return ww;
+        }
         if ww > pcap - w {
-            exit(24);
-            return 0;
+            rv_tp = save;
+            return RV_ERR + 24;
         }
         w = w + ww;
         p = nx;
     }
     if w > RV_BUF {
-        exit(24);
-        return 0;
+        rv_tp = save;
+        return RV_ERR + 24;
     }
     let h = rlp_put_hdr_s(out, cap, 0, 0xc0, w);
     if h > cap {
-        exit(24);
-        return 0;
+        rv_tp = save;
+        return RV_ERR + 24;
     }
     let wn = w;
     let d = mpt_sl(out, cap, h, wn);
@@ -132,18 +136,16 @@ var rv_re: u64;
 
 // Encode the tree whose first token is current (mv_tok_s..mv_tok_e) at out;
 // dep bounds the nesting (exit 22 past 1024 levels).
-@halts("unreviewed") @rec(RV_DEP) @span(out, cap) fn rv_enc_tree(dep: u64, out: u64, cap: u64) -> u64 {
+@rec(RV_DEP) @span(out, cap) fn rv_enc_tree(dep: u64, out: u64, cap: u64) -> u64 {
     if dep == 0 {
-        exit(22);
-        return 0;
+        return RV_ERR + 22;
     }
     let s = mv_tok_s;
     if mv_tok_e == s + 1 && s < MV_IN && mv_in[s] == '[' {
         let save = rv_tp;
         let pay = save;
         if pay > RV_TMP - RV_LIST {
-            exit(24);
-            return 0;
+            return RV_ERR + 24;
         }
         rv_tp = pay + RV_LIST;
         let w = 0;
@@ -152,35 +154,39 @@ var rv_re: u64;
         while more == 1 && it < MV_IN fuel MV_IN {
             it = it + 1;
             if mv_tok() == 0 {
-                exit(23);
-                return 0;
+                rv_tp = save;
+                return RV_ERR + 23;
             }
             let t = mv_tok_s;
             if mv_tok_e == t + 1 && t < MV_IN && mv_in[t] == ']' {
                 more = 0;
             } else {
                 if w > RV_LIST {
-                    exit(24);
-                    return 0;
+                    rv_tp = save;
+                    return RV_ERR + 24;
                 }
                 let lroom = RV_LIST - w;
                 let ldst = mpt_sl(bufaddr(rv_tmp), RV_TMP, wadd(pay, w), lroom);
                 let ww = rv_enc_tree(dep - 1, ldst, lroom);
+                if ww >= RV_ERR {
+                    rv_tp = save;
+                    return ww;
+                }
                 if ww > RV_LIST - w {
-                    exit(24);
-                    return 0;
+                    rv_tp = save;
+                    return RV_ERR + 24;
                 }
                 w = w + ww;
             }
         }
         if w > RV_BUF {
-            exit(24);
-            return 0;
+            rv_tp = save;
+            return RV_ERR + 24;
         }
         let h = rlp_put_hdr_s(out, cap, 0, 0xc0, w);
         if h > cap {
-            exit(24);
-            return 0;
+            rv_tp = save;
+            return RV_ERR + 24;
         }
         let wn = w;
         let d = mpt_sl(out, cap, h, wn);
@@ -191,18 +197,15 @@ var rv_re: u64;
     }
     let b = rv_tp;
     if b > RV_TMP {
-        exit(24);
-        return 0;
+        return RV_ERR + 24;
     }
     if b > RV_TMP - RV_BUF {
-        exit(24);
-        return 0;
+        return RV_ERR + 24;
     }
     let ub = mpt_sl(bufaddr(rv_tmp), RV_TMP, b, RV_BUF);
     let n = mv_unhex(ub, RV_BUF);
     if n > RV_BUF {
-        exit(24);
-        return 0;
+        return RV_ERR + 24;
     }
     let src = mpt_sl(bufaddr(rv_tmp), RV_TMP, b, n);
     return rlp_put_bytes_s(out, cap, 0, src, n);
@@ -226,12 +229,11 @@ var rv_re: u64;
 
 // A V or X line (tag c): 1 when it passes; e is rlp_check's code.
 var rv_e: u64;
-@halts("unreviewed") fn rv_vector(c: u64) -> u64 {
+fn rv_vector(c: u64) -> u64 {
     let kb = bufaddr(rv_kb);
     let l = mv_unhex(kb, RV_BUF);
     if l > RV_BUF {
-        exit(9);
-        return 0;
+        return RV_ERR + 9;
     }
     let e = rlp_check(kb, 0, l);
     rv_e = e;
@@ -240,6 +242,9 @@ var rv_e: u64;
         if e == 0 {
             rv_tp = 0;
             let w = rv_reenc(RV_DEP, 0, l, bufaddr(rv_vb), RV_BUF);
+            if w >= RV_ERR {
+                return w;
+            }
             if rv_have_i == 1 {
                 if rv_il != l {
                     w = l + 1;
@@ -269,8 +274,7 @@ var rv_e: u64;
             ok = 1;
         }
     } else {
-        exit(10);
-        return 0;
+        return RV_ERR + 10;
     }
     return ok;
 }
@@ -296,11 +300,18 @@ fn main() -> u64 {
             mv_tok();
             if c == 'I' {
                 rv_tp = 0;
-                rv_il = rv_enc_tree(RV_DEP, bufaddr(rv_ienc), RV_BUF);
+                let il = rv_enc_tree(RV_DEP, bufaddr(rv_ienc), RV_BUF);
+                if il >= RV_ERR {
+                    return il - RV_ERR;
+                }
+                rv_il = il;
                 rv_have_i = 1;
                 mv_eol();
             } else {
                 let ok = rv_vector(c);
+                if ok >= RV_ERR {
+                    return ok - RV_ERR;
+                }
                 rv_have_i = 0;
                 total = wadd(total, 1);
                 if ok == 1 {

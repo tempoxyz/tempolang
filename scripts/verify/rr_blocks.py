@@ -136,11 +136,23 @@ BS_HDR = 64
 BS_MAGIC = 1396855892
 
 
+class _Blk:
+    """A block's bytes in the mapped store, read when used (a whole store is not held in memory)."""
+    __slots__ = ('m', 'a', 'b')
+
+    def __init__(self, m, a, b):
+        self.m, self.a, self.b = m, a, b
+
+    def get(self):
+        return self.m[self.a:self.b]
+
+
 def read_store(path, checksum):
     """{height: (digest hex, raw block)} of a TLBS block store (net/bstore.tl); later records supersede."""
     by_h = {}
-    with open(path, 'rb') as fh:
-        data = fh.read()
+    import mmap
+    fh = open(path, 'rb')
+    data = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
     off = 0
     while off + BS_HDR <= len(data):
         magic, cl, bl, _z, h = struct.unpack_from('<IIIIQ', data, off)
@@ -158,7 +170,7 @@ def read_store(path, checksum):
                 fnv = ((fnv ^ c) * 1099511628211) & _M
             if fnv != struct.unpack_from('<Q', data, off + 56)[0]:
                 raise ValueError('store: bad checksum at offset %d (height %d)' % (off, h))
-        by_h[h] = (data[off + 24:off + 56].hex(), data[off + BS_HDR + cl:end])
+        by_h[h] = (data[off + 24:off + 56].hex(), _Blk(data, off + BS_HDR + cl, end))
         off = end
     return by_h
 
@@ -192,6 +204,8 @@ def split(kind, src, outdir, checksum):
         ix.write('n\thash\tparent\tstate_root\treceipts_root\ttx_root\tgas_used\tgas_limit\ttimestamp\ttxs\tbytes\tclaimed_hash\n')
         while n in by_h:
             claimed, raw = by_h[n]
+            if isinstance(raw, _Blk):
+                raw = raw.get()
             header, fl, txs = block_parts(raw)
             h = keccak256(header).hex()
             if fl['number'] != n:

@@ -310,12 +310,17 @@ fn xin_pop_leader() -> u64 {
 }
 
 // Admission's account cap: TL_XE_ACCTS rounded up to a power of two, at
-// least 1,024 and at most half of XAI_CAPMAX; unset: 131,072. The account
-// index (xe_aix.tl) gets twice as many cells.
+// least 1,024 and at most half of XAI_CAPMAX; unset: 1,048,576. The account
+// index (xe_aix.tl) gets twice as many cells. An account past the cap has
+// no index, so its transactions run in the general segment (x3_why 67):
+// at 131,072 bloat1gf public-mix at 40k offered left 597k of 826k
+// transactions general, at 1,048,576 about 1,000 (xe over disk3: cold tx/s
+// 9,802 -> 15,886 / 15,702), for ~150 MB more peak RSS than 262,144
+// (docs/EXEC_ENGINE.md, the regions a cap sizes).
 fn xin_acap() -> u64 {
     let want = imp_env(bufaddr(xin_k_acc), 12, 0);
     if want == 0 {
-        return 131072;
+        return 1048576;
     }
     let a = 1024;
     let k = 0;

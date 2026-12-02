@@ -33,7 +33,7 @@
 
 @deterministic;
 
-const XR_BAD = 71;                   // rt_fatal: a model invariant broke
+const XR_BAD = 71;                   // the exit code xr_bad records: a model invariant broke
 const XR_VMAX = 1152921504606846976; // 2^60: no balance, fee or gas reaches it
 
 // Capacities. A run uses accounts below xr_na, tokens below xr_nt, hash
@@ -157,11 +157,21 @@ var xr_s_oog: u64;
 var xr_s_rev: u64;
 var xr_s_live: u64;                  // ring slot full (old entry not expired)
 var xr_merr: u64;                    // debits past a balance (mutants only)
+var xr_xcode: u64;          // the first internal bound that did not hold, as the model's exit code (0: none)
+
+// An internal bound that does not hold: the model goes on with a default value
+// and exits with c when it ends, where it used to stop at the bound.
+fn xr_bad(c: u64) -> u64 {
+    if xr_xcode == 0 {
+        xr_xcode = c;
+    }
+    return 0;
+}
 
 // ---- small arithmetic -------------------------------------------------------
 fn xr_add(a: u64, b: u64) -> u64 {
     if b > XR_VMAX || a > XR_VMAX - b {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return a + b;
@@ -169,7 +179,7 @@ fn xr_add(a: u64, b: u64) -> u64 {
 
 fn xr_sub(a: u64, b: u64) -> u64 {
     if b > a {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return a - b;
@@ -185,7 +195,7 @@ fn xr_min(a: u64, b: u64) -> u64 {
 // gas * price / XR_SCALE rounded up (node/handler.tl hd_spend).
 fn xr_spend(g: u64, p: u64) -> u64 {
     if g >= XR_PMAX || p >= XR_PMAX {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return (g * p + XR_SCALE - 1) / XR_SCALE;
@@ -215,7 +225,7 @@ var xr_xon: u64;                     // 1: xr_copy and xr_clear carry xr_x (test
 
 fn xr_bal_get(s: u64, t: u64, a: u64) -> u64 {
     if s >= XR_NS || t >= XR_MT || a >= XR_MA {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return xr_bal[(s * XR_MT + t) * XR_MA + a];
@@ -223,7 +233,7 @@ fn xr_bal_get(s: u64, t: u64, a: u64) -> u64 {
 
 fn xr_bal_set(s: u64, t: u64, a: u64, v: u64) -> u64 {
     if s >= XR_NS || t >= XR_MT || a >= XR_MA {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xr_bal[(s * XR_MT + t) * XR_MA + a] = v;
@@ -232,7 +242,7 @@ fn xr_bal_set(s: u64, t: u64, a: u64, v: u64) -> u64 {
 
 fn xr_fm_get(s: u64, t: u64) -> u64 {
     if s >= XR_NS || t >= XR_MT {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return xr_fm[s * XR_MT + t];
@@ -240,7 +250,7 @@ fn xr_fm_get(s: u64, t: u64) -> u64 {
 
 fn xr_fm_set(s: u64, t: u64, v: u64) -> u64 {
     if s >= XR_NS || t >= XR_MT {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xr_fm[s * XR_MT + t] = v;
@@ -249,7 +259,7 @@ fn xr_fm_set(s: u64, t: u64, v: u64) -> u64 {
 
 fn xr_col_add(s: u64, c: u64, t: u64, v: u64) -> u64 {
     if s >= XR_NS || c >= XR_MC || t >= XR_MT {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let i = (s * XR_MC + c) * XR_MT + t;
@@ -259,7 +269,7 @@ fn xr_col_add(s: u64, c: u64, t: u64, v: u64) -> u64 {
 
 fn xr_cred_get(s: u64, t: u64) -> u64 {
     if s >= XR_NS || t >= XR_MT {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return xr_cred[s * XR_MT + t];
@@ -267,7 +277,7 @@ fn xr_cred_get(s: u64, t: u64) -> u64 {
 
 fn xr_cred_set(s: u64, t: u64, v: u64) -> u64 {
     if s >= XR_NS || t >= XR_MT {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xr_cred[s * XR_MT + t] = v;
@@ -276,7 +286,7 @@ fn xr_cred_set(s: u64, t: u64, v: u64) -> u64 {
 
 fn xr_seen_get(s: u64, h: u64) -> u64 {
     if s >= XR_NS || h >= XR_MH {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return xr_seen[s * XR_MH + h];
@@ -284,7 +294,7 @@ fn xr_seen_get(s: u64, h: u64) -> u64 {
 
 fn xr_seen_set(s: u64, h: u64, v: u64) -> u64 {
     if s >= XR_NS || h >= XR_MH {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xr_seen[s * XR_MH + h] = v;
@@ -293,7 +303,7 @@ fn xr_seen_set(s: u64, h: u64, v: u64) -> u64 {
 
 fn xr_ring_get(s: u64, p: u64) -> u64 {
     if s >= XR_NS || p >= XR_MR {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return xr_ring[s * XR_MR + p];
@@ -301,7 +311,7 @@ fn xr_ring_get(s: u64, p: u64) -> u64 {
 
 fn xr_ring_set(s: u64, p: u64, h: u64) -> u64 {
     if s >= XR_NS || p >= XR_MR {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xr_ring[s * XR_MR + p] = h;
@@ -310,7 +320,7 @@ fn xr_ring_set(s: u64, p: u64, h: u64) -> u64 {
 
 fn xr_ptr_get(s: u64) -> u64 {
     if s >= XR_NS {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return xr_ptr[s];
@@ -318,7 +328,7 @@ fn xr_ptr_get(s: u64) -> u64 {
 
 fn xr_ptr_set(s: u64, p: u64) -> u64 {
     if s >= XR_NS {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xr_ptr[s] = p;
@@ -327,7 +337,7 @@ fn xr_ptr_set(s: u64, p: u64) -> u64 {
 
 fn xr_n2d_get(s: u64, a: u64) -> u64 {
     if s >= XR_NS || a >= XR_MA {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return xr_n2d[s * XR_MA + a];
@@ -335,7 +345,7 @@ fn xr_n2d_get(s: u64, a: u64) -> u64 {
 
 fn xr_n2d_set(s: u64, a: u64, v: u64) -> u64 {
     if s >= XR_NS || a >= XR_MA {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xr_n2d[s * XR_MA + a] = v;
@@ -345,7 +355,7 @@ fn xr_n2d_set(s: u64, a: u64, v: u64) -> u64 {
 // State slot d becomes a copy of slot s.
 fn xr_copy(d: u64, s: u64) -> u64 {
     if d >= XR_NS || s >= XR_NS {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let i = 0;
@@ -393,7 +403,7 @@ fn xr_copy(d: u64, s: u64) -> u64 {
 // State slot d with every cell 0.
 fn xr_clear(d: u64) -> u64 {
     if d >= XR_NS {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let i = 0;
@@ -444,7 +454,7 @@ var xr_bn: [Len; 4];                 // [block]: transactions
 
 fn xr_f(b: u64, j: u64, f: u64) -> u64 {
     if b >= XR_NB || j >= XR_MN || f >= XR_NF {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return xr_tx[(b * XR_MN + j) * XR_NF + f];
@@ -452,7 +462,7 @@ fn xr_f(b: u64, j: u64, f: u64) -> u64 {
 
 fn xr_fset(b: u64, j: u64, f: u64, v: u64) -> u64 {
     if b >= XR_NB || j >= XR_MN || f >= XR_NF {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xr_tx[(b * XR_MN + j) * XR_NF + f] = v;
@@ -461,12 +471,12 @@ fn xr_fset(b: u64, j: u64, f: u64, v: u64) -> u64 {
 
 fn xr_len(b: u64) -> Len {
     if b >= XR_NB {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let n = xr_bn[b];
     if n > XR_MN {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return n;
@@ -474,7 +484,7 @@ fn xr_len(b: u64) -> Len {
 
 fn xr_setlen(b: u64, n: u64) -> u64 {
     if b >= XR_NB || n > XR_MN {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xr_bn[b] = n;
@@ -517,7 +527,7 @@ var xr_rn: [u64; 3];                 // transactions in the result
 
 fn xr_res_set(r: u64, j: u64, v: u64, st: u64, g: u64, cum: u64, inv: u64) -> u64 {
     if r >= XR_NR || j >= XR_MN {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let i = r * XR_MN + j;
@@ -533,7 +543,7 @@ fn xr_res_set(r: u64, j: u64, v: u64, st: u64, g: u64, cum: u64, inv: u64) -> u6
 // 4 the invalid reason.
 fn xr_res(r: u64, j: u64, q: u64) -> u64 {
     if r >= XR_NR || j >= XR_MN {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let i = r * XR_MN + j;
@@ -558,7 +568,7 @@ fn xr_res_v(r: u64, j: u64) -> u64 {
 
 fn xr_res_begin(r: u64, n: u64) -> u64 {
     if r >= XR_NR || n > XR_MN {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let j = 0;
@@ -574,7 +584,7 @@ fn xr_res_begin(r: u64, n: u64) -> u64 {
 
 fn xr_res_bloom(r: u64, bits: u64) -> u64 {
     if r >= XR_NR {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xr_rbloom[r] = xr_rbloom[r] | bits;
@@ -584,7 +594,7 @@ fn xr_res_bloom(r: u64, bits: u64) -> u64 {
 // Adds g to slot r's block gas: the new cumulative gas.
 fn xr_res_gas(r: u64, g: Gas) -> Gas {
     if r >= XR_NR {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let c = xr_add(xr_rgas[r], g);
@@ -594,12 +604,12 @@ fn xr_res_gas(r: u64, g: Gas) -> Gas {
 
 fn xr_res_n(r: u64) -> u64 {
     if r >= XR_NR {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let n = xr_rn[r];
     if n > XR_MN {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return n;
@@ -693,7 +703,7 @@ fn xr_mark_check(s: u64, h: u64, p: u64) -> u64 {
 fn xr_mark_apply(s: u64, h: u64, vb: u64) -> u64 {
     let p = xr_ptr_get(s);
     if xr_rs == 0 || xr_rs > XR_MR || p >= xr_rs {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let old = xr_ring_get(s, p);
@@ -795,7 +805,7 @@ fn xr_call(wt: u64, fw: u64, tw: u64, self: u64, of: u64, cf: u64, ot: u64, ct: 
     xr_c_st = 0;
     xr_c_used = 0;
     if of > XR_VMAX || cf > XR_VMAX || ot > XR_VMAX || ct > XR_VMAX || amt > XR_VMAX || cr > XR_VMAX {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     // input (3 words), the token account (warm: hd_aa warmed the call's
@@ -853,7 +863,7 @@ fn xr_call(wt: u64, fw: u64, tw: u64, self: u64, of: u64, cf: u64, ot: u64, ct: 
     let have = xr_add(cr, xr_c_mint);
     let c = xr_min(xr_c_pend, have);
     if c > 1024 {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xr_c_burn = c;
@@ -881,7 +891,7 @@ fn xr_tx_used(gl: u64, oog: u64) -> u64 {
         used = XR_FLOOR;
     }
     if used > gl {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return used;
@@ -913,7 +923,7 @@ fn xr_seq_tx(s: u64, b: u64, j: u64, r: u64) -> u64 {
     let h = xr_f(b, j, XF_HASH);
     let vb = xr_f(b, j, XF_VB);
     if snd >= XR_MA || rcp >= XR_MA || pay >= XR_MA || ftk >= XR_MT || ttk >= XR_MT || h >= XR_MH || h == 0 || amt > XR_VMAX {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xr_last_mark = 0;
@@ -1057,7 +1067,7 @@ var xr_cin: [u64; 256];
 
 fn xr_dk_get(k: u64, t: u64, a: u64) -> u64 {
     if k >= XR_MK || t >= XR_MT || a >= XR_MA {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return xr_dk[(k * XR_MT + t) * XR_MA + a];
@@ -1065,7 +1075,7 @@ fn xr_dk_get(k: u64, t: u64, a: u64) -> u64 {
 
 fn xr_dk_add(k: u64, t: u64, a: u64, v: u64) -> u64 {
     if k >= XR_MK || t >= XR_MT || a >= XR_MA {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let i = (k * XR_MT + t) * XR_MA + a;
@@ -1075,7 +1085,7 @@ fn xr_dk_add(k: u64, t: u64, a: u64, v: u64) -> u64 {
 
 fn xr_cin_get(t: u64, a: u64) -> u64 {
     if t >= XR_MT || a >= XR_MA {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return xr_cin[t * XR_MA + a];
@@ -1084,7 +1094,7 @@ fn xr_cin_get(t: u64, a: u64) -> u64 {
 // Position j's flag (0: none).
 fn xr_pget(j: u64) -> u64 {
     if j >= XR_MN {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return xr_pf[j];
@@ -1093,7 +1103,7 @@ fn xr_pget(j: u64) -> u64 {
 // Flags position j with reason f unless it is flagged already.
 fn xr_pflag(j: u64, f: u64) -> u64 {
     if j >= XR_MN {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     if xr_pf[j] == 0 {
@@ -1108,12 +1118,12 @@ fn xr_pflag(j: u64, f: u64) -> u64 {
 // (still live: valid_before > now), so it is flagged.
 fn xr_par_plan(c: u64, b: u64, n: u64, mutant: XrMut) -> u64 {
     if xr_rs == 0 || xr_rs > XR_MR || n > XR_MN {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let p = xr_ptr_get(c);
     if p >= xr_rs {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let j = 0;
@@ -1184,7 +1194,7 @@ fn xr_par_cin(b: u64, n: u64) -> u64 {
         let t = xr_f(b, j, XF_TTK);
         let a = xr_f(b, j, XF_RCP);
         if t >= XR_MT || a >= XR_MA {
-            rt_fatal(XR_BAD);
+            xr_bad(XR_BAD);
             return 0;
         }
         xr_cin[t * XR_MA + a] = xr_add(xr_cin[t * XR_MA + a], xr_f(b, j, XF_AMT));
@@ -1213,7 +1223,7 @@ fn xr_par_tx(c: u64, b: u64, j: u64, k: u64, mutant: XrMut) -> u64 {
     let gl = xr_f(b, j, XF_GL);
     let h = xr_f(b, j, XF_HASH);
     if snd >= XR_MA || rcp >= XR_MA || ftk >= XR_MT || ttk >= XR_MT || h >= XR_MH || h == 0 || amt > XR_VMAX || j >= XR_MN {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     if xr_static(b, j) != 0 {
@@ -1298,7 +1308,7 @@ fn xr_par_tx(c: u64, b: u64, j: u64, k: u64, mutant: XrMut) -> u64 {
 // and its own transactions' phase A outputs.
 fn xr_par_shard(c: u64, b: u64, n: u64, k: u64, nk: u64, mutant: XrMut) -> u64 {
     if nk == 0 || nk > XR_MK || k >= nk {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let i = 0;
@@ -1320,7 +1330,7 @@ fn xr_par_shard(c: u64, b: u64, n: u64, k: u64, nk: u64, mutant: XrMut) -> u64 {
 // Account a's debits in token t over the whole segment (its shard's row).
 fn xr_dtot(nk: u64, t: u64, a: u64) -> u64 {
     if nk == 0 || nk > XR_MK {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return xr_dk_get(a % nk, t, a);
@@ -1331,7 +1341,7 @@ fn xr_dtot(nk: u64, t: u64, a: u64) -> u64 {
 // receipts' cumulative gas as a prefix sum and the bloom as an OR.
 fn xr_par_merge(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64, mutant: XrMut) -> u64 {
     if nk == 0 || nk > XR_MK || n > XR_MN || xr_rs == 0 || xr_rs > XR_MR {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xr_copy(d, c);
@@ -1603,7 +1613,7 @@ fn xr_build(c: u64, d: u64, bm: u64, bo: u64, bd: u64, nk: u64, r: u64, mutant: 
 // FNV-1a over every cell of state s and the results of slot r.
 fn xr_digest(s: u64, r: u64) -> u64 {
     if s >= XR_NS || r >= XR_NR {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let h = 14695981039346656037;
@@ -1727,7 +1737,7 @@ var xr_fdecl: u64;                   // 1: zone portal ops carry a declared foot
 
 fn xr_x_get(s: u64, o: u64) -> u64 {
     if s >= XR_NS || o >= XR_NX {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return xr_x[s * XR_NX + o];
@@ -1735,7 +1745,7 @@ fn xr_x_get(s: u64, o: u64) -> u64 {
 
 fn xr_x_set(s: u64, o: u64, v: u64) -> u64 {
     if s >= XR_NS || o >= XR_NX {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xr_x[s * XR_NX + o] = v;
@@ -1744,7 +1754,7 @@ fn xr_x_set(s: u64, o: u64, v: u64) -> u64 {
 
 fn xr_o_ta(base: u64, t: u64, a: u64) -> u64 {
     if base >= XR_NX || t >= XR_MT || a >= XR_MA {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return base + t * XR_MA + a;
@@ -1752,7 +1762,7 @@ fn xr_o_ta(base: u64, t: u64, a: u64) -> u64 {
 
 fn xr_o_zt(base: u64, z: u64, t: u64) -> u64 {
     if base >= XR_NX || z >= XR_MZ || t >= XR_MT {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return base + z * XR_MT + t;
@@ -1817,7 +1827,7 @@ fn xr_gen_eval(s: u64, b: u64, j: u64) -> u64 {
     xr_g_v = 0;
     xr_g_ovf = 0;
     if snd >= XR_MA || rcp >= XR_MA || t >= XR_MT || amt > XR_CAPMAX || aux >= XR_MCH || xr_nt == 0 {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let bs = xr_bal_get(s, t, snd);
@@ -1903,7 +1913,7 @@ fn xr_gen_eval(s: u64, b: u64, j: u64) -> u64 {
         xr_g_gas = xr_add(xr_add(XG_VWD, xr_gsst(vh, xr_sub(vh, amt))), xr_gsst(bs, xr_add(bs, out)));
         return 1;
     }
-    rt_fatal(XR_BAD);
+    xr_bad(XR_BAD);
     return 0;
 }
 
@@ -1919,7 +1929,7 @@ fn xr_gen_fx(s: u64, b: u64, j: u64, deb: u64) -> u64 {
     let amt = xr_f(b, j, XF_AMT);
     let aux = xr_f(b, j, XF_HASH);
     if snd >= XR_MA || rcp >= XR_MA || t >= XR_MT || aux >= XR_MCH {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let z = aux % XR_MZ;
@@ -1980,7 +1990,7 @@ fn xr_gen_fx(s: u64, b: u64, j: u64, deb: u64) -> u64 {
 // the gas used.
 fn xr_gen_used(ok: u64, g: u64, gl: u64) -> u64 {
     if gl < XR_INTR {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let rem = gl - XR_INTR;
@@ -2009,7 +2019,7 @@ fn xr_seq_gen(s: u64, b: u64, j: u64, r: u64) -> u64 {
     let gl = xr_f(b, j, XF_GL);
     let kind = xr_f(b, j, XF_KIND);
     if snd >= XR_MA || ftk >= XR_MT || kind >= XK_N {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xr_last_mark = 0;
@@ -2128,12 +2138,12 @@ var xf_hot: u64;                     // hot positions in the last segment
 
 fn xf_add(p: u64, id: u64, m: u64) -> u64 {
     if p >= XR_MN {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let n = xf_cn[p];
     if n >= XF_MC {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xf_cid[p * XF_MC + n] = id;
@@ -2144,7 +2154,7 @@ fn xf_add(p: u64, id: u64, m: u64) -> u64 {
 
 fn xf_bal(t: u64, a: u64) -> u64 {
     if t >= XR_MT || a >= XR_MA {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     return XC_BAL + t * XR_MA + a;
@@ -2161,7 +2171,7 @@ fn xf_cells(b: u64, p: u64) -> u64 {
     let t = xr_f(b, p, XF_TTK);
     let aux = xr_f(b, p, XF_HASH);
     if p >= XR_MN || snd >= XR_MA || rcp >= XR_MA || ftk >= XR_MT || t >= XR_MT || xr_cb >= XR_MC {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xf_cn[p] = 0;
@@ -2319,7 +2329,7 @@ fn xf_conflicts(b: u64, n: u64, mutant: XrFMut) -> u64 {
 // Position j's outcome: ok 1 with gas g, or a revert.
 fn xf_fin(b: u64, j: u64, ok: u64, g: u64) -> u64 {
     if j >= XR_MN {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let used = xr_gen_used(ok, g, xr_f(b, j, XF_GL));
@@ -2345,7 +2355,7 @@ fn xf_par_gen(c: u64, b: u64, j: u64, k: u64, mutant: XrFMut) -> u64 {
     let gl = xr_f(b, j, XF_GL);
     let aux = xr_f(b, j, XF_HASH);
     if j >= XR_MN || snd >= XR_MA || ftk >= XR_MT || t >= XR_MT || aux >= XR_MCH || xr_nt == 0 || amt > XR_CAPMAX {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xf_pend[j] = 0;
@@ -2447,7 +2457,7 @@ fn xf_leader(c: u64, b: u64, n: u64, nk: u64, mutant: XrFMut) -> u64 {
         let amt = xr_f(b, j, XF_AMT);
         let aux = xr_f(b, j, XF_HASH);
         if t >= XR_MT || amt > XR_CAPMAX {
-            rt_fatal(XR_BAD);
+            xr_bad(XR_BAD);
             return 0;
         }
         if kind == XrKind.Mint {
@@ -2470,7 +2480,7 @@ fn xf_leader(c: u64, b: u64, n: u64, nk: u64, mutant: XrFMut) -> u64 {
             let amt = xr_f(b, j, XF_AMT);
             let aux = xr_f(b, j, XF_HASH);
             if snd >= XR_MA || rcp >= XR_MA || t >= XR_MT || amt > XR_CAPMAX {
-                rt_fatal(XR_BAD);
+                xr_bad(XR_BAD);
                 return 0;
             }
             let sup = xr_x_get(c, XO_SUP + t);
@@ -2556,12 +2566,12 @@ fn xf_leader(c: u64, b: u64, n: u64, nk: u64, mutant: XrFMut) -> u64 {
 // (ptr + k) mod the ring's size, and xr_par_plan's in-segment conflicts.
 fn xf_plan(c: u64, b: u64, n: u64) -> u64 {
     if xr_rs == 0 || xr_rs > XR_MR || n > XR_MN {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let p = xr_ptr_get(c);
     if p >= xr_rs {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     let j = 0;
@@ -2623,7 +2633,7 @@ fn xf_plan(c: u64, b: u64, n: u64) -> u64 {
 // writer each); fees; the hot positions' nonce writes; receipts.
 fn xf_merge(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64) -> u64 {
     if nk == 0 || nk > XR_MK || n > XR_MN || xr_rs == 0 || xr_rs > XR_MR {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xr_copy(d, c);
@@ -2748,7 +2758,7 @@ fn xf_merge(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64) -> u64 {
 // the number of flagged positions (xr_pf holds each one's reason).
 fn xr_fp_block(c: u64, d: u64, b: u64, n: u64, nk: u64, r: u64, mutant: XrFMut) -> u64 {
     if n > xr_len(b) || nk == 0 || nk > XR_MK {
-        rt_fatal(XR_BAD);
+        xr_bad(XR_BAD);
         return 0;
     }
     xr_pn = n;
