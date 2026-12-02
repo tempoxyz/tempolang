@@ -39,7 +39,12 @@
 
 @deterministic;
 
-var xsn_ready: u64;            // 1 once xsn_init ran (xe_adm_plan, before the fork)
+machine XsnReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var xsn_ready: XsnReady;            // 1 once xsn_init ran (xe_adm_plan, before the fork)
 var xsn_path: [u8; 32];       // pathUSD 0x20c0.., the nonce precompile 0x4e4f4e4345..
 var xsn_non: [u8; 32];
 var xsn_ke: [u8; 32];         // keccak("")
@@ -56,10 +61,10 @@ var xsn_miss: u64;
 
 @insns(441)
 @total fn xsn_init() -> u64 {
-    if xsn_ready == 1 {
+    if xsn_ready == XsnReady.Ready {
         return 0;
     }
-    xsn_ready = 1;
+    xsn_ready = XsnReady.Ready;
     let p = bufaddr(xsn_path);
     let q = bufaddr(xsn_non);
     let i = 0;
@@ -126,7 +131,7 @@ var xsn_miss: u64;
         }
         return v;
     }
-    if xsn_ready == 0 {
+    if xsn_ready == XsnReady.Unset {
         return 18446744073709551615;
     }
     let v = bufaddr(xsn_v);
@@ -151,7 +156,7 @@ var xsn_miss: u64;
 @span(a, 20, out, 16) fn xsn_bal_read_k(a: u64, bk: u64, out: u64) -> u64 {
     store64(out, 0);
     store64(out + 8, 0);
-    if xsn_ready == 0 {
+    if xsn_ready == XsnReady.Unset {
         return XadRej.Acct;
     }
     let ch = bufaddr(xsn_ch);
@@ -485,7 +490,7 @@ fn xe_adm_open() -> u64 {
 
 // xe_adm_hot's read of the node's state (the consensus process).
 @span(t, 20) fn xsn_hot_read(t: u64) -> u64 {
-    if xsn_ready == 0 {
+    if xsn_ready == XsnReady.Unset {
         return 0;
     }
     let mb = bufaddr(xsn_mb);
@@ -582,7 +587,7 @@ var xsn_ps: [u8; 32];          // the slot queued
 // Record r's keys queued (above); a record xe_adm_one refuses by its shape
 // queues none.
 @span(r, XR_SZ) fn xe_adm_pf(r: u64) -> u64 {
-    if xsn_ready == 0 || (xr_flags(r) & (XR_F_HOT | XR_F_SENDER)) != (XR_F_HOT | XR_F_SENDER) {
+    if xsn_ready == XsnReady.Unset || (xr_flags(r) & (XR_F_HOT | XR_F_SENDER)) != (XR_F_HOT | XR_F_SENDER) {
         return 0;
     }
     let ps = bufaddr(xsn_ps);

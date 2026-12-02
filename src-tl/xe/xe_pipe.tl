@@ -72,7 +72,12 @@ const XFN_RB = 2097152;              // XFN_RN * 4
 const XPP_EST_N = 32;
 const XPP_XNS_MAX = 200000;
 
-var xpp_ready_once: u64;
+machine XppReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var xpp_ready_once: XppReady;
 var xpp_buf: u64;                    // XPP_CAP bytes: the block
 var xpp_p: u64;
 var xpp_stk: [u64; 16];
@@ -204,10 +209,10 @@ var xpp_n_fnote: u64;
 
 
 @once fn xpp_init() -> u64 {
-    if xpp_ready_once == 1 {
+    if xpp_ready_once == XppReady.Ready {
         return 0;
     }
-    xpp_ready_once = 1;
+    xpp_ready_once = XppReady.Ready;
     xpp_buf = nd_mmap(XPP_CAP);
     let z = bufaddr(xpp_zero);
     store8(z, 0x80);
@@ -989,7 +994,7 @@ fn xpp_txroot() -> u64 {
         rt_fatal(70);
         return 0;
     }
-    if xsl_ready == 0 {
+    if xsl_ready == XslReady.Unset {
         xsl_init();
     }
     let k = 0;
@@ -1016,7 +1021,7 @@ fn xpp_txroot() -> u64 {
     if sti_depth == 0 {
         return 0;
     }
-    if xsl_ready == 0 {
+    if xsl_ready == XslReady.Unset {
         xsl_init();
     }
     let m = sti_marks[sti_depth - 1];

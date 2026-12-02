@@ -101,7 +101,12 @@ var xi_tmask: u64;                         // 2 * xi_amax - 1 (0 before xi_init:
 var xi_nfull: u64;                         // new accounts refused at the cap
 var xi_k_acc: [u8; 16] = "TL_XE_ACCTS=";
 var xi_fm: u64;        // the fee manager's index
-var xi_ready: u64;
+machine XiReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var xi_ready: XiReady;
 var xi_ax: u64;        // 1: the indexes are xe_aix.tl's and the token ids xe_adm_tcol's (set by xi_init)
 var xi_okm: u64;       // with xi_ax: XI_MAX bytes, 1 once account i's record is filled
 var xi_wpid: u64;      // with xi_ax: the process that may insert into the account index
@@ -456,7 +461,7 @@ fn xi_bkey(i: u64) -> u64 {
 
 // The fixed addresses and the fee manager's index, once.
 fn xi_init() -> u64 {
-    if xi_ready == 1 {
+    if xi_ready == XiReady.Ready {
         return 0;
     }
     if xi_n == 0 {
@@ -498,6 +503,6 @@ fn xi_init() -> u64 {
     hd_put64be(f + XFA_KC + 12, 0xaaaaaaaa00000000);
     hd_put64be(f + XFA_PATH + 12, 0x20c0000000000000);
     xi_fm = xi_get(f + XFA_FM + 12);
-    xi_ready = 1;
+    xi_ready = XiReady.Ready;
     return 0;
 }

@@ -194,7 +194,12 @@ var xsl_je: [u64; XSL_JN];        // job j's xsl_bc entry
 @range(1024) var xsl_jn: u64;
 var xsl_pad: [u8; 32];
 var xsl_dg: [u8; 64];
-var xsl_ready: u64;
+machine XslReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var xsl_ready: XslReady;
 
 // ---- the helper (xsl_start) ----
 // The shared region: the control words, each on its own line, then the
@@ -1639,7 +1644,7 @@ fn xsl_serve(ppid: u64) -> u64 {
 // transactions will lie in): 0, or 1 when a helper runs already or the
 // fork fails (xsl_block then computes both tries itself).
 fn xsl_start() -> u64 {
-    if xsl_sh != 0 || xsl_ready == 0 {
+    if xsl_sh != 0 || xsl_ready == XslReady.Unset {
         return 1;
     }
     xsl_sh = xo_map(XSL_SH, 0);
@@ -1878,7 +1883,7 @@ fn xsl_init() -> u64 {
     xsl_m_fm = xsl_bits1(w, 32);
     xsl_e80[0] = 0x80;
     keccak256(bufaddr(xsl_e80), 1, bufaddr(xsl_eroot));
-    xsl_ready = 1;
+    xsl_ready = XslReady.Ready;
     return 0;
 }
 
@@ -1988,7 +1993,7 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
 // The ordered trie root of values 0..n-1 (xsl_val) into out: 0, or an
 // XSL_E_* code.
 @span(out, 32) fn xsl_root(n: u64, out: u64) -> u64 {
-    if xsl_ready == 0 {
+    if xsl_ready == XslReady.Unset {
         return XSL_E_INIT;
     }
     if xsl_bad != 0 {
@@ -2069,7 +2074,7 @@ fn xsl_mkey(e: u64, k: u64) -> u64 {
 // and both encode the same nodes; xsl_root only skips the sort and the
 // top-down walk, and hashes each level in keccak256_many batches.
 @span(out, 32) fn xsl_mpt_root(m: u64, out: u64) -> u64 {
-    if xsl_ready == 0 || m >= mpt_n {
+    if xsl_ready == XslReady.Unset || m >= mpt_n {
         return 0;
     }
     let n = mpt_n - m;
@@ -2100,7 +2105,7 @@ fn xsl_mkey(e: u64, k: u64) -> u64 {
 // bloom (256 @64). 0, or an XSL_E_* code. Its receipts stay readable
 // (xsl_receipt) until the next block's puts.
 @span(out, 320) fn xsl_block(n: u64, out: u64) -> u64 {
-    if xsl_ready == 0 {
+    if xsl_ready == XslReady.Unset {
         return XSL_E_INIT;
     }
     let e = 0;
