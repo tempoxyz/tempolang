@@ -15,9 +15,12 @@ var eb_ts: [u8; 16];
 var eb_r: [u64; 7];
 @range(MAX_SRC) var eb_pos: u64;
 
+var eb_err: u64;
+
 fn eb_now() -> u64 {
     if syscall6(228, 2, bufaddr(eb_ts), 0, 0, 0, 0) != 0 {
-        exit(90);
+        eb_err = 90;
+        return 0;
     }
     let p = bufaddr(eb_ts);
     return wadd(wmul(load64(p), 1000000000), load64(p + 8));
@@ -119,7 +122,8 @@ fn eb_report(n: u64) -> u64 {
     let b0 = eb_r[0];
     let b3 = eb_r[3];
     if b0 == 0 || b3 == 0 {
-        exit(91);
+        eb_err = 91;
+        return 91;
     }
     put_num(wmul(n, 1000000000) / b0);
     put(' ');
@@ -134,15 +138,18 @@ fn pb_runs(base: u64, n: u64, cnt: u64) -> u64 {
     let run = 0;
     while run < 7 fuel 7 {
         let t0 = eb_now();
+        if eb_err != 0 {
+            return eb_err;
+        }
         let i = 0;
         let j = 0;
         while i < n && i < 1000000000 fuel 1000000000 {
             if j >= 4096 {
-                exit(5);
+                return 5;
             }
             let e = base + 160 * j;
             if p256_verify(e, e + 32, e + 64, e + 96, e + 128) != 0 {
-                exit(5);
+                return 5;
             }
             j = j + 1;
             if j == cnt {
@@ -151,6 +158,9 @@ fn pb_runs(base: u64, n: u64, cnt: u64) -> u64 {
             i = i + 1;
         }
         eb_r[run] = wsub(eb_now(), t0);
+        if eb_err != 0 {
+            return eb_err;
+        }
         run = run + 1;
     }
     return 0;
@@ -209,18 +219,33 @@ fn main() -> u64 {
         eb_eol();
     }
     if cnt == 0 {
-        exit(4);
+        return 4;
     }
     // distinct keys first (the key cache off: every call takes the full
     // ~256-doubling path), then the same signatures with the cache on (each
     // key's tables are built on its second call, before the timed runs).
     p6_cache_off = 1;
-    pb_runs(base, n, cnt);
+    let rc = pb_runs(base, n, cnt);
+    if rc != 0 {
+        return rc;
+    }
     pb_line(n, cnt, 0);
+    if eb_err != 0 {
+        return eb_err;
+    }
     p6_cache_off = 0;
-    pb_runs(base, n, cnt);
-    pb_runs(base, n, cnt);
+    rc = pb_runs(base, n, cnt);
+    if rc != 0 {
+        return rc;
+    }
+    rc = pb_runs(base, n, cnt);
+    if rc != 0 {
+        return rc;
+    }
     pb_line(n, cnt, 1);
+    if eb_err != 0 {
+        return eb_err;
+    }
     flush();
     return 0;
 }
