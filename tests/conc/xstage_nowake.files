@@ -1,6 +1,7 @@
 # a planted bug in xe_stage
 # for tests/conc/cases (src-tl/tests/mc_xstage.tl): xsg_done marks the epoch without waking its waiters
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/mem.tl
 xe/xe_sys.tl

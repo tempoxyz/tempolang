@@ -80,6 +80,7 @@ var d3pf_m12: [u8; 32] = " refused miss/torn/stale/epoch ";
 var d3pf_m13: [u8; 16] = " batch reads ";
 var d3pf_m14: [u8; 16] = " store a/s ";
 var d3pf_m15: [u8; 16] = " again/drop ";
+var d3pf_m16: [u8; 16] = " reread ";      // pages answered in place read again (store/v3_pf.tl v3p_still)
 // admission's prefetch (the split mempool process; d3pf_admit)
 var d3pf_sd: u64;                  // 1 (the validator): the side table is up, misses and batches ask it first
 var d3pf_blk: u64;                 // TL_V3_PF_BLK (default 1): 0 derives no keys at block begin
@@ -347,7 +348,7 @@ fn d3_prefetch() -> u64 {
                             v3p_out_slot(j, z);
                         }
                     }
-                    v3t_sfill(v3t_own(D3Site.Pfs), a, s20, s32, z);
+                    v3t_sfill_h(v3t_own(D3Site.Pfs), a, s20, s32, z, v3p_hsp(j));
                     d3pf_fs = wadd(d3pf_fs, 1);
                 }
             }
@@ -439,6 +440,8 @@ fn d3pf_line() -> u64 {
     put_num(v3p_pfstat(3));
     d3_say(bufaddr(d3pf_m6), 8);
     put_num(v3p_pfstat(6));
+    d3_say(bufaddr(d3pf_m16), 16);
+    put_num(v3p_pfstat(10));
     d3_say(bufaddr(d3pf_m9), 8);
     put_num(wadd(d3pf_over, v3k_misses));
     // of the misses, those the store answered (not the side table, not
@@ -491,13 +494,17 @@ fn d3pf_tick() -> u64 {
 // need (0, or a byte per tx, 1 while a worker still recovers its sender:
 // no sender to derive from yet) and the block's beneficiary.
 @span(coinbase, 20) fn d3pf_txs(t0: u64, n: u64, senders: u64, need: u64, coinbase: u64) -> u64 {
+    return d3pf_txs_from(t0, 0, n, senders, need, coinbase);
+}
+
+@span(coinbase, 20) fn d3pf_txs_from(t0: u64, k0: u64, n: u64, senders: u64, need: u64, coinbase: u64) -> u64 {
     d3_init();
     d3pf_init();
-    if senders == 0 || n > 65536 {
+    if senders == 0 || n > 65536 || k0 >= n {
         return 0;
     }
     if d3pf_may() == 0 && d3pf_kpf != 0 && d3r_on == 1 && d3c_kid == 1 {
-        return d3pf_rd_txs(t0, 0, n, senders, need, coinbase);
+        return d3pf_rd_txs(t0, k0, n, senders, need, coinbase);
     }
     if d3pf_on == 0 || d3pf_may() == 0 {
         return 0;
@@ -516,7 +523,7 @@ fn d3pf_tick() -> u64 {
     v3k_reset();
     v3k_block_fees(coinbase, v3k_c20(0x20c00000, 0));
     let ne = 0;
-    let k = 0;
+    let k = k0;
     while k < n && k < 65536 fuel 65536 {
         if need == 0 || pf_r8(d3pf_need(need, k), 1, 0) == 0 {
             let tx = wadd(t0, k);

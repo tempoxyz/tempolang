@@ -13,9 +13,9 @@ site 66 kind 15
 site 67 kind 15
 site 72 kind 15
 warm tab_m line 21
-lazy cold_m line 28 kind first
+lazy cold_m line 28 kind first size fixed
 warm log_m line 37
-lazy big_m line 43 kind grow
+lazy big_m line 43 kind grow size input
 prefix on_msg line 78
 prefix on_late line 78
 prefix on_grow line 78

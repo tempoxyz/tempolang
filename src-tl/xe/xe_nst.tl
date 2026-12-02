@@ -89,6 +89,10 @@ var xn_lrec: u64;
     return if_rec;
 }
 
+@span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_hz(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
+    return xn_wr_h(a20, k32, t32, v32);
+}
+
 // A cache prefetch ahead of a read or write of slot k32 of a20 (stage 0
 // the slots table's cell, 1 the record it names: store/state.tl
 // bk_state_sprefetch), and of a record handle h's record (xn_hpf), for

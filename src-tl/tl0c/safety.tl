@@ -169,7 +169,7 @@ var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
 const SF_WBUF = 512;     // sf_words's bytes
-var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget halts mem_fill mem_once mem_grow cell unspecced span0 cstr state export import ";
+var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget halts mem_fill mem_once mem_grow cell unspecced span0 cstr state export import input ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -210,9 +210,9 @@ var sf_en: [u64; SF_FN];
 var sf_edge: [u64; SF_MAXE];
 // @once: per function symbol; per edge, whether its call sits in its
 // caller's guarded region (sf_reach does not follow it); per function, the
-// region's tokens [sf_ors, sf_ore), its guard's test (1 for "== 1"), its
+// region's tokens [sf_ors, sf_ore), its guard's test (1 for "== S"), its
 // guard var + 1, and per var symbol 1 if it guards some @once function,
-// | 2 if some guard tests "== 1"; the fn and token of a local of its name.
+// | 2 if some guard tests "== S"; the fn and token of a local of its name.
 var sf_once: [u8; SYM_CAP];
 var sf_pon: u64;
 var sf_eon: [u8; SF_MAXE];
@@ -326,6 +326,21 @@ var sf_pbad: [u8; SF_FN];
 var sf_rpe: [u64; SF_FN];
 var sf_wpl: u64;
 var sf_gres: [u8; SYM_CAP];
+// Input-facing entries and allocation sizes (sf_ireach, sf_zprep): @input
+// per function symbol and the pending one; what @input entries reach
+// (sf_ir); per function, the parameters that size an allocation with no
+// fixed bound in it or its callees (sf_zsp, bits as gens.tl gn_pbit),
+// whether it or a callee allocates such a size of its own (sf_zown), and
+// the parameters some caller passes such a value for (sf_zhit); sf_zarg's
+// argument end (sf_zae).
+var sf_inp: [u8; SYM_CAP];
+var sf_pin: u64;
+var sf_ir: [u8; SF_FN];
+var sf_zsp: [u64; SF_FN];
+var sf_zown: [u8; SF_FN];
+var sf_zhit: [u64; SF_FN];
+var sf_zae: u64;
+var sf_ztx2: [u8; 32] = " size \0fixed\0input\0 input\0";
 var sf_ztxt: [u8; 184] = "runalloc \0lazy \0 kind \0once\0grow\0map\0static run_report \0 alloc_in_run_report \0 run_lazy \0 run_alloc_fns \0 @run(report)\0first\0warm \0 warm \0 prefix_end \0prefix \0";
 var sf_cost: [u64; SF_FN];
 var sf_ntr: [u64; SF_FN];
@@ -641,7 +656,8 @@ var sf_usl: [u64; SF_US];
 // The attribute word symbol s spells: 1 init .. 6 consensus .. 10 trusted,
 // 11 legacy .. 30 jit, 31 modifies_assumed, 32 deterministic .. 36 sorts,
 // 37 mode .. 40 ghost, 41 refines, 42 unrefined, 43 untrusted .. 51
-// unspecced, 52 span0, 53 cstr, 54 state, 55 export, 56 import, or 0.
+// unspecced, 52 span0, 53 cstr, 54 state, 55 export, 56 import, 57 input,
+// or 0.
 @total fn sf_word_of(s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
@@ -693,6 +709,7 @@ fn sf_attrs() -> u64 {
     sf_psl = 0;
     sf_proot = 0;
     sf_prun = 0;
+    sf_pin = 0;
     sf_pc2 = 0;
     sf_prf = 0;
     rg_psp0 = 0;
@@ -716,11 +733,7 @@ fn sf_attrs() -> u64 {
     let it = 0;
     while it < MAX_TOK && tk_is_p(P_AT) fuel MAX_TOK {
         it = it + 1;
-        let tq = tp;
-        if tq >= MAX_TOK {
-            fail_at(1, 0);
-        }
-        tp = tq + 1;
+        p_adv();
         any = 1;
         if sf_tk(tp) != TK_IDENT {
             t0_fail(60);
@@ -738,11 +751,7 @@ fn sf_attrs() -> u64 {
             t0_fail(60);
         }
         seen = seen | (1 << w);
-        let tq = tp;
-        if tq >= MAX_TOK {
-            fail_at(1, 0);
-        }
-        tp = tq + 1;
+        p_adv();
         if w == 1 {
             sf_pa = sf_pa | SF_A_INIT;
         } else if w == 2 {
@@ -751,11 +760,7 @@ fn sf_attrs() -> u64 {
                 if sf_tk(tp) != TK_IDENT || sf_word_of(sf_tv(tp)) != 16 {
                     t0_fail(60);
                 }
-                let tq = tp;
-                if tq >= MAX_TOK {
-                    fail_at(1, 0);
-                }
-                tp = tq + 1;
+                p_adv();
                 want_p(P_RP);
                 sf_prun = 1;
             }
@@ -795,42 +800,25 @@ fn sf_attrs() -> u64 {
                 if sf_tk(tp) != TK_IDENT || sf_word_of(sf_tv(tp)) != 16 {
                     t0_fail(60);
                 }
-                let tq = tp;
-                if tq >= MAX_TOK {
-                    fail_at(1, 0);
-                }
-                tp = tq + 1;
+                p_adv();
                 want_p(P_RP);
                 sf_proot = 2;
             }
         } else if w == 16 {
-            tp = tp - 1;
+            tp = sf_csub(tp, 1);
             t0_fail(60);
         } else if w == 9 {
             if tk_is_p(P_LP) == 0 {
                 t0_fail(60);
             }
             sf_pa = sf_pa | SF_A_PRE;
-            let tq = tp;
-            if tq >= MAX_TOK {
-                fail_at(1, 0);
-            }
-            sf_ppre = tq + 1;
-            tp = sf_match(tp) + 1;
+            sf_ppre = p_group();
         } else if w == 10 {
             // @trusted("reason"): the reason is required.
             if eat_p(P_LP) == 0 {
                 t0_fail(60);
             }
-            if sf_tk(tp) != TK_STR {
-                t0_fail(60);
-            }
-            let tq = tp;
-            if tq >= MAX_TOK {
-                fail_at(1, 0);
-            }
-            sf_ptr = tq + 1;
-            tp = tq + 1;
+            sf_ptr = p_tok(TK_STR);
             want_p(P_RP);
             sf_pa = sf_pa | SF_A_TRUSTED;
         } else if w == 11 {
@@ -840,23 +828,13 @@ fn sf_attrs() -> u64 {
             if tk_is_p(P_LP) == 0 {
                 t0_fail(60);
             }
-            let tq = tp;
-            if tq >= MAX_TOK {
-                fail_at(1, 0);
-            }
-            rg_pspan = tq + 1;
-            tp = sf_match(tp) + 1;
+            rg_pspan = p_group();
         } else if w == 52 {
             // @span0(p, K, ...): tl0c/region.tl rg_spans0.
             if tk_is_p(P_LP) == 0 {
                 t0_fail(60);
             }
-            let tq = tp;
-            if tq >= MAX_TOK {
-                fail_at(1, 0);
-            }
-            rg_psp0 = tq + 1;
-            tp = sf_match(tp) + 1;
+            rg_psp0 = p_group();
         } else if w == 18 {
             sf_pon = 1;
         } else if w == 19 {
@@ -864,12 +842,7 @@ fn sf_attrs() -> u64 {
             if tk_is_p(P_LP) == 0 {
                 t0_fail(60);
             }
-            let tq = tp;
-            if tq >= MAX_TOK {
-                fail_at(1, 0);
-            }
-            sf_psl = tq + 1;
-            tp = sf_match(tp) + 1;
+            sf_psl = p_group();
         } else if w == 12 || w == 13 {
             ef_attr(w - 12);
         } else if w == 20 {
@@ -897,14 +870,7 @@ fn sf_attrs() -> u64 {
             if eat_p(P_LP) == 0 {
                 t0_fail(60);
             }
-            if sf_tk(tp) != TK_STR {
-                t0_fail(60);
-            }
-            let tq = tp;
-            if tq >= MAX_TOK {
-                fail_at(1, 0);
-            }
-            tp = tq + 1;
+            p_tok(TK_STR);
             want_p(P_RP);
             sf_pc2 = 1;
         } else if w >= 32 && w <= 36 {
@@ -928,33 +894,12 @@ fn sf_attrs() -> u64 {
                 t0_fail(60);
             }
             if w == 41 {
-                if sf_tk(tp) != TK_IDENT {
-                    t0_fail(60);
-                }
-                let tq = tp;
-                if tq >= MAX_TOK {
-                    fail_at(1, 0);
-                }
-                tp = tq + 1;
+                p_tok(TK_IDENT);
                 if eat_p(P_COMMA) {
-                    if sf_tk(tp) != TK_IDENT {
-                        t0_fail(60);
-                    }
-                    let tq = tp;
-                    if tq >= MAX_TOK {
-                        fail_at(1, 0);
-                    }
-                    tp = tq + 1;
+                    p_tok(TK_IDENT);
                 }
             } else {
-                if sf_tk(tp) != TK_STR {
-                    t0_fail(60);
-                }
-                let tq = tp;
-                if tq >= MAX_TOK {
-                    fail_at(1, 0);
-                }
-                tp = tq + 1;
+                p_tok(TK_STR);
             }
             want_p(P_RP);
             // one of the two, not both
@@ -975,14 +920,7 @@ fn sf_attrs() -> u64 {
             if eat_p(P_LP) == 0 {
                 t0_fail(60);
             }
-            if sf_tk(tp) != TK_STR {
-                t0_fail(60);
-            }
-            let tq = tp;
-            if tq >= MAX_TOK {
-                fail_at(1, 0);
-            }
-            tp = tq + 1;
+            p_tok(TK_STR);
             want_p(P_RP);
             sf_phalt = 1;
         } else if w == 47 {
@@ -1006,12 +944,10 @@ fn sf_attrs() -> u64 {
             if tk_is_p(P_LP) == 0 {
                 t0_fail(60);
             }
-            let tq = tp;
-            if tq >= MAX_TOK {
-                fail_at(1, 0);
-            }
-            rg_pcstr = tq + 1;
-            tp = sf_match(tp) + 1;
+            rg_pcstr = p_group();
+        } else if w == 57 {
+            // @input: an input-facing run-phase entry (sf_ireach)
+            sf_pin = 1;
         } else if w > QK_W0 {
             qk_attr(w - QK_W0);
         } else if w == 54 {
@@ -1022,6 +958,10 @@ fn sf_attrs() -> u64 {
             }
             tp = sf_match(tp) + 1;
         }
+    }
+    // @input only beside @run or @run(report), before a fn
+    if sf_pin != 0 && (sf_pa & SF_A_RUN) == 0 {
+        t0_fail(60);
     }
     if any && tk_is_p(P_SEMI) {
         if es_pe != 0 || es_pm != 0 || sf_prf != 0 || tn_p != 0 || sp_pending() || qk_fpending() || ((seen >> 54) & 1) != 0 {
@@ -1157,6 +1097,8 @@ fn sf_attrs() -> u64 {
         sf_runrep[name] = 0;
     }
     sf_prun = 0;
+    sf_inp[name] = sf_pin;
+    sf_pin = 0;
     sf_c2a[name] = sf_pc2;
     sf_pc2 = 0;
     sf_pa = 0;
@@ -2382,13 +2324,73 @@ fn sf_graph() -> u64 {
     return 0;
 }
 
+// The value an @once guard var G holds once its region has run, the one
+// place 73 reads it from: 1 for a u64 guard; for a guard of machine type M
+// (tl0c/machine.tl), M's terminal state: the state the zero state's only
+// edge leads to, whose only edge out, if any, goes to itself, so no store
+// the machine allows takes G back or on (262). Found by M's structure,
+// never by a state's name. SF_NONE when M has no such state (73).
+@total fn sf_once_setval(g: u64) -> u64 {
+    let m1 = mc_gmach(g);
+    if m1 == 0 {
+        return 1;
+    }
+    let id = m1 - 1;
+    if id >= EN_MAXE {
+        return SF_NONE;
+    }
+    let vf = en_vfirst[id];
+    let nv = en_nv[id];
+    if nv > 64 || vf >= EN_MAXV || nv > EN_MAXV - vf {
+        return SF_NONE;
+    }
+    let z = SF_NONE;
+    let a = 0;
+    while a < nv fuel 64 {
+        if mc_sval(id, a) == 0 {
+            z = a;
+        }
+        a = a + 1;
+    }
+    if z >= nv {
+        return SF_NONE;
+    }
+    let rst = mc_rst[id];
+    let xz = vf + z;
+    if xz >= EN_MAXV {
+        return SF_NONE;
+    }
+    let out = mc_adj[xz] | rst;
+    if out == 0 || (out & (out - 1)) != 0 || ((out >> z) & 1) != 0 {
+        return SF_NONE;
+    }
+    let b = 0;
+    while b < 63 && ((out >> b) & 1) == 0 fuel 64 {
+        b = b + 1;
+    }
+    if b >= nv {
+        return SF_NONE;
+    }
+    let xb = vf + b;
+    if xb >= EN_MAXV {
+        return SF_NONE;
+    }
+    if ((mc_adj[xb] | rst) & ((1 << b) ^ T0_U64_MAX)) != 0 {
+        return SF_NONE;
+    }
+    return mc_sval(id, b);
+}
+
 // @once fn i (body tokens [b, e]): its body opens with a guard on a
-// global scalar var G, either "if G == 1 { return ...; }" or
+// global scalar var G, either "if G == S { return ...; }" or
 // "if G != 0 { return ...; }" (the region is the rest of the body), or
-// "if G == 0 { ... }" (the region is that block); no else. Allocation and
-// calls in the region are not run-phase reach (@run, 61): G's every
-// assignment in the program is in the region and sets it nonzero (1 for
-// "== 1"; a nonzero literal or an allocation result otherwise), and the
+// "if G == 0 { ... }" (the region is that block); no else. S is G's set
+// value (sf_once_setval: 1, or a machine guard's terminal state; 0 is a
+// machine guard's zero state, each given as the state's name, mc_gval).
+// Allocation and calls in the region are not run-phase reach (@run, 61):
+// G's every assignment in the program is in the region and sets it
+// nonzero (S for "== S" and for a machine guard; a nonzero literal or an
+// allocation result otherwise), and the
 // region sets G on every path to its exit before anything can enter it
 // again: a top-level statement "G = ...;" of the region, with no return
 // before it and no call before it that can reach the function
@@ -2403,21 +2405,22 @@ fn sf_once_region(i: u64, b: u64, e: u64) -> u64 {
         fail_at(1, 0);
     }
     let line = sf_tl(fl_tok[i]);
-    if !sf_iskw(t, S_IF) || sf_tk(t + 1) != TK_IDENT || sf_tk(t + 3) != TK_NUM || !sf_isp(t + 4, P_LB) {
+    if !sf_iskw(t, S_IF) || sf_tk(t + 1) != TK_IDENT || !sf_isp(t + 4, P_LB) {
         return sf_viol(73, line);
     }
     if t >= MAX_TOK - 1 {
         fail_at(1, 0);
     }
     let g = tok_val[t + 1];
-    if t >= MAX_TOK - 3 {
-        fail_at(1, 0);
-    }
-    let v = tok_val[t + 3];
     if g >= SYM_CAP {
         fail_at(1, 0);
     }
     if gv_def[g] == 0 || sf_user(g) {
+        return sf_viol(73, line);
+    }
+    let sv = sf_once_setval(g);
+    let v = mc_gval(g, t + 3);
+    if sv == SF_NONE || v == SF_NONE {
         return sf_viol(73, line);
     }
     let m = sf_match(t + 4);
@@ -2428,7 +2431,7 @@ fn sf_once_region(i: u64, b: u64, e: u64) -> u64 {
         sf_ors[i] = t + 5;
         sf_ore[i] = m;
         sf_ogv[i] = SF_NONE;
-    } else if (sf_isp(t + 2, P_EQEQ) && v == 1) || (sf_isp(t + 2, P_NE) && v == 0) {
+    } else if (sf_isp(t + 2, P_EQEQ) && v == sv) || (sf_isp(t + 2, P_NE) && v == 0) {
         // The guard block is one return statement.
         if !sf_iskw(t + 5, S_RETURN) || sf_find_p(t + 5, P_SEMI) != sf_csub(m, 1) {
             return sf_viol(73, line);
@@ -2643,8 +2646,9 @@ fn sf_fresh(f: u64) -> u64 {
 
 // Every assignment to an @once guard var G (a local or parameter of the
 // same name, to its block's end, aside): inside the region of an @once function guarded on G,
-// and setting it nonzero, to 1 when some guard tests "G == 1" (73). Every
-// @once function's region assigns its G.
+// and setting it nonzero, to its set value (sf_once_setval) when some
+// guard tests "G == S" or G is a machine place (73). Every @once
+// function's region assigns its G.
 fn sf_once_assigns() -> u64 {
     let i = 0;
     while i < n_fl fuel SF_FN {
@@ -2669,8 +2673,10 @@ fn sf_once_assigns() -> u64 {
                     if g >= SYM_CAP {
                         fail_at(1, 0);
                     }
-                    if (sf_og[g] & 2) != 0 {
-                        ok = ok && sf_tk(r) == TK_NUM && sf_tv(r) == 1 && sf_isp(r + 1, P_SEMI);
+                    let sv = sf_once_setval(g);
+                    let set = sv != SF_NONE && mc_gval(g, r) == sv && sf_isp(r + 1, P_SEMI);
+                    if (sf_og[g] & 2) != 0 || mc_gmach(g) != 0 {
+                        ok = ok && set;
                     } else {
                         if r >= MAX_TOK {
                             fail_at(1, 0);
@@ -2962,6 +2968,24 @@ fn sf_once_post(n: u64) -> u64 {
     return 0;
 }
 
+// A once-set global's lower bound (h's known upper bound hi != 0): for an
+// @once guard var its set value (sf_once_setval: every assignment stores
+// it, or for a u64 guard of the "!= 0" shape some nonzero value, and 1 is
+// the least), else 1, the least nonzero value (a span global the region
+// stores an allocation into).
+@total fn sf_once_lo(h: u64, hi: u64) -> u64 {
+    if h >= SYM_CAP {
+        return 1;
+    }
+    if sf_og[h] != 0 {
+        let sv = sf_once_setval(h);
+        if sv != 0 && sv != SF_NONE && sv <= hi {
+            return sv;
+        }
+    }
+    return 1;
+}
+
 // Global h is known nonzero from here (sf_once_post).
 fn sf_once_nz(h: u64) -> u64 {
     if h >= SYM_CAP {
@@ -2972,7 +2996,7 @@ fn sf_once_nz(h: u64) -> u64 {
     }
     let hi = sf_ghi(h);
     if sf_loc[h] == 3 && hi != 0 {
-        sf_set(h, 3, 1, hi);
+        sf_set(h, 3, sf_once_lo(h, hi), hi);
         let v = sf_ver[h];
         if v >= T0_U64_MAX {
             fail_at(1, 0);
@@ -4126,6 +4150,12 @@ fn sf_lazy_fn(i: u64, pr: u64) -> u64 {
                     } else {
                         sf_zputw(k + 2);
                     }
+                    sf_zput(0);
+                    if sf_zsite(i, t) {
+                        sf_zput(2);
+                    } else {
+                        sf_zput(1);
+                    }
                     sf_putw(24);
                 }
             }
@@ -4153,6 +4183,7 @@ fn sf_lazy_fn(i: u64, pr: u64) -> u64 {
 
 // tlc check0's runalloc and lazy lines.
 fn sf_alloc_report() -> u64 {
+    sf_zprep();
     let i = 0;
     while i < n_fl && i < SF_FN fuel SF_FN {
         let dal = sf_dal[i];
@@ -4160,6 +4191,12 @@ fn sf_alloc_report() -> u64 {
             sf_zputw(0);
             sf_put_name(fl_sym[i]);
             sf_putn(1, dal - 1);
+            sf_zput(0);
+            if sf_zdirect(i) {
+                sf_zput(2);
+            } else {
+                sf_zput(1);
+            }
             sf_putw(24);
         }
         if sf_rr[i] != 0 {
@@ -4174,6 +4211,391 @@ fn sf_alloc_report() -> u64 {
         }
         i = i + 1;
     }
+    return 0;
+}
+
+// ---- input-facing entries and allocation sizes ----
+//
+// @input marks a run-phase entry (beside @run or @run(report)) where bytes
+// from outside the process enter: an RPC request, a peer's message, a block
+// or transaction to import. sf_ir is what such entries reach, " input" on
+// the fn line. Every runalloc and lazy line ends with "size fixed" or "size
+// input": what the site allocates per call is fixed when its size is a
+// constant expression or a real walk proved it at most SF_ZCAP (an @range
+// or @capacity var, a parameter under @pre(n <= K), a guard before it), and
+// input otherwise. A size that derives from its function's parameters is
+// input only where some caller passes a value with no such bound for them
+// (sf_zhit; an entry's parameters are input); a call of a function that may
+// allocate is input when the callee allocates such a size of its own
+// (sf_zown) or the call passes such a value for a parameter that sizes the
+// callee's allocations (sf_zsp). Masks are taint.tl's (tn_emask: through
+// lets, assignments, arithmetic and the calls whose result a parameter
+// reaches).
+const SF_ZCAP = 4294967296;     // taint.tl's TN_CAP: a fixed size is proven at most 2^32
+
+@total fn sf_zput(w: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < w && i < 32 fuel 32 {
+        if sf_ztx2[i] == 0 {
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    while i < 32 && sf_ztx2[i] != 0 fuel 32 {
+        put(sf_ztx2[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Mark what the @input entries reach (sf_ir), over the edges sf_reach_m
+// follows (sf_stk as the queue).
+fn sf_ireach() -> u64 {
+    let nq = 0;
+    let i = 0;
+    while i < n_fl && i < SF_FN fuel SF_FN {
+        sf_ir[i] = 0;
+        if sf_inp[sf_fs(i)] != 0 && sf_rr[i] != 0 {
+            sf_ir[i] = 1;
+            if nq >= SF_FN {
+                fail_at(1, 0);
+            }
+            sf_stk[nq] = i;
+            nq = nq + 1;
+        }
+        i = i + 1;
+    }
+    let h = 0;
+    while h < nq && h < SF_FN fuel SF_FN {
+        let x = sf_stk[h];
+        h = h + 1;
+        if x >= SF_FN {
+            fail_at(1, 0);
+        }
+        let e = sf_ef[x];
+        let e_end = sf_eend(x);
+        while e < e_end fuel SF_MAXE {
+            let y = sf_edge[e];
+            if y >= SF_FN {
+                fail_at(1, 0);
+            }
+            if sf_ir[y] == 0 && sf_eon[e] == 0 {
+                sf_ir[y] = 1;
+                if nq >= SF_FN {
+                    fail_at(1, 0);
+                }
+                sf_stk[nq] = y;
+                nq = nq + 1;
+            }
+            e = e + 1;
+        }
+    }
+    return 0;
+}
+
+// The first token of argument k of the call whose "(" is at lp, SF_NONE
+// when it has fewer; the argument's end token in sf_zae.
+fn sf_zarg(lp: u64, k: u64) -> u64 {
+    let rp = sf_match(lp);
+    if rp >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let j = lp + 1;
+    let q = 0;
+    while j < rp && q < 4096 fuel 4096 {
+        let e = gn_arg_end(j, rp);
+        if e >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        if q == k {
+            sf_zae = e;
+            return j;
+        }
+        j = e + 1;
+        q = q + 1;
+    }
+    return SF_NONE;
+}
+
+// Which argument of the intrinsic call at t is its size: arena_alloc's,
+// arena_reserve's and mmap's first, a syscall6's third (mmap's length, also
+// for a number that is no literal), SF_NONE for another.
+fn sf_zsz_arg(t: u64) -> u64 {
+    let n = sf_tv(t);
+    if n == S_ARENA || n == S_MMAP || n == S_ARENA_RESERVE {
+        return 0;
+    }
+    if n == S_SYSCALL6 {
+        return 2;
+    }
+    return SF_NONE;
+}
+
+// Whether the size [a, e) has no fixed bound: no real walk proved it at
+// most SF_ZCAP (cost.tl ic_ahi: the walks' largest bound + 1) and it is no
+// constant expression (numbers, consts and operators).
+fn sf_zunb(i: u64, a: u64, e: u64) -> u64 {
+    if a >= e || e > MAX_TOK {
+        return 1;
+    }
+    let h = ic_ahi[a];
+    if h != 0 && h <= SF_ZCAP + 1 {
+        return 0;
+    }
+    sf_gi = i;
+    let t = a;
+    while t < e fuel MAX_TOK {
+        let k = sf_tk(t);
+        if k == TK_IDENT {
+            if sf_isp(t + 1, P_LP) || sf_const_at(sf_tv(t), t) == 0 {
+                return 1;
+            }
+        } else if k != TK_NUM && k != TK_P {
+            return 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// The parameters of function i the expression [a, e) derives from.
+fn sf_zpm(i: u64, a: u64, e: u64) -> u64 {
+    if tn_cur != i + 1 {
+        tn_fn_begin(i);
+    }
+    return tn_emask(a, e) & GN_PMASK;
+}
+
+// The call at t in function i (its callee j) passes a value with no fixed
+// bound for a parameter that sizes j's allocations: with all, whether any
+// such value is input in i (no parameter of i, or one sf_zhit has), else
+// the parameters of i it derives from, or SF_NONE for one that derives
+// from none.
+fn sf_zargs(i: u64, t: u64, j: u64, all: u64) -> u64 {
+    if j >= SF_FN {
+        fail_at(1, 0);
+    }
+    let m = sf_zsp[j];
+    let r = 0;
+    let k = 0;
+    while m != 0 && k < 48 fuel 48 {
+        if (m & gn_pbit(k)) != 0 {
+            let a = sf_zarg(t + 1, k);
+            if a != SF_NONE {
+                let ae = sf_zae;
+                if sf_zunb(i, a, ae) {
+                    let pm = sf_zpm(i, a, ae);
+                    if all {
+                        if pm == 0 || (pm & sf_zhit[i]) != 0 {
+                            return 1;
+                        }
+                    } else if pm == 0 {
+                        return SF_NONE;
+                    } else {
+                        r = r | pm;
+                    }
+                }
+            }
+        }
+        k = k + 1;
+    }
+    return r;
+}
+
+// The size class of the allocation or call at token t in function i: 1
+// input, 0 fixed (above).
+fn sf_zsite(i: u64, t: u64) -> u64 {
+    let s = sf_tv(t);
+    if sf_user(s) {
+        let j = sf_fn_of(s);
+        if sf_zown[j] != 0 {
+            return 1;
+        }
+        return sf_zargs(i, t, j, 1);
+    }
+    let k = sf_zsz_arg(t);
+    if k == SF_NONE {
+        return 1;
+    }
+    let a = sf_zarg(t + 1, k);
+    if a == SF_NONE {
+        return 1;
+    }
+    let ae = sf_zae;
+    if sf_zunb(i, a, ae) == 0 {
+        return 0;
+    }
+    let pm = sf_zpm(i, a, ae);
+    return pm == 0 || (pm & sf_zhit[i]) != 0;
+}
+
+// Function i's direct allocations (runalloc): 1 when any is input.
+fn sf_zdirect(i: u64) -> u64 {
+    if i >= SF_FN {
+        fail_at(1, 0);
+    }
+    let t = sf_bs[i];
+    let e = sf_be[i];
+    if t == 0 || e >= MAX_TOK - 1 {
+        return 1;
+    }
+    while t < e fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) && sf_user(tok_val[t]) == 0 && sf_alloc_at_in(i, t) && sf_zsite(i, t) {
+            return 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Function i's sizes from its own allocations and calls (sf_zsp,
+// sf_zown); whether either changed.
+fn sf_zsum(i: u64) -> u64 {
+    if i >= SF_FN {
+        fail_at(1, 0);
+    }
+    let t = sf_bs[i];
+    let e = sf_be[i];
+    if t == 0 || e >= MAX_TOK - 1 {
+        return 0;
+    }
+    let sp = sf_zsp[i];
+    let own = sf_zown[i];
+    while t < e fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
+            let s = tok_val[t];
+            if sf_user(s) {
+                let j = sf_fn_of(s);
+                if sf_zown[j] != 0 {
+                    own = 1;
+                }
+                let r = sf_zargs(i, t, j, 0);
+                if r == SF_NONE {
+                    own = 1;
+                } else {
+                    sp = sp | r;
+                }
+            } else if sf_alloc_any(i, t) {
+                let k = sf_zsz_arg(t);
+                let a = SF_NONE;
+                if k != SF_NONE {
+                    a = sf_zarg(t + 1, k);
+                }
+                if a == SF_NONE {
+                    own = 1;
+                } else {
+                    let ae = sf_zae;
+                    if sf_zunb(i, a, ae) {
+                        let pm = sf_zpm(i, a, ae);
+                        if pm == 0 {
+                            own = 1;
+                        } else {
+                            sp = sp | pm;
+                        }
+                    }
+                }
+            }
+        }
+        t = t + 1;
+    }
+    let ch = sp != sf_zsp[i] || own != sf_zown[i];
+    sf_zsp[i] = sp;
+    sf_zown[i] = own;
+    return ch;
+}
+
+// Function i's calls mark the parameters their callees take a value with
+// no fixed bound for, where that value is input in i (sf_zhit); whether
+// any changed.
+fn sf_zdown(i: u64) -> u64 {
+    if i >= SF_FN {
+        fail_at(1, 0);
+    }
+    let t = sf_bs[i];
+    let e = sf_be[i];
+    if t == 0 || e >= MAX_TOK - 1 {
+        return 0;
+    }
+    let ch = 0;
+    while t < e fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) && sf_user(tok_val[t]) {
+            let j = sf_fn_of(tok_val[t]);
+            let m = sf_zsp[j];
+            let k = 0;
+            while m != 0 && k < 48 fuel 48 {
+                let b = gn_pbit(k);
+                if (m & b) != 0 && (sf_zhit[j] & b) == 0 {
+                    let a = sf_zarg(t + 1, k);
+                    if a != SF_NONE {
+                        let ae = sf_zae;
+                        if sf_zunb(i, a, ae) {
+                            let pm = sf_zpm(i, a, ae);
+                            if pm == 0 || (pm & sf_zhit[i]) != 0 {
+                                sf_zhit[j] = sf_zhit[j] | b;
+                                ch = 1;
+                            }
+                        }
+                    }
+                }
+                k = k + 1;
+            }
+        }
+        t = t + 1;
+    }
+    return ch;
+}
+
+// The sizes, before the report: sf_zsp and sf_zown over the functions that
+// may allocate, callees first, to a fixed point; then sf_zhit from the
+// run-phase entries (every parameter input) down the run-phase reach.
+fn sf_zprep() -> u64 {
+    let i = 0;
+    while i < n_fl && i < SF_FN fuel SF_FN {
+        sf_zsp[i] = 0;
+        sf_zown[i] = 0;
+        sf_zhit[i] = 0;
+        if (sf_attr[sf_fs(i)] & SF_A_RUN) != 0 {
+            sf_zhit[i] = GN_PMASK;
+        }
+        i = i + 1;
+    }
+    let ch = 1;
+    let round = 0;
+    while ch && round < 64 fuel 64 {
+        ch = 0;
+        let k = 0;
+        while k < sf_nord && k < SF_FN fuel SF_FN {
+            let x = sf_ord[k];
+            if x >= SF_FN {
+                fail_at(1, 0);
+            }
+            if sf_mal[x] != 0 && sf_zsum(x) {
+                ch = 1;
+            }
+            k = k + 1;
+        }
+        round = round + 1;
+    }
+    ch = 1;
+    round = 0;
+    while ch && round < 64 fuel 64 {
+        ch = 0;
+        let k = sf_nord;
+        while k > 0 && k <= SF_FN fuel SF_FN {
+            k = k - 1;
+            let x = sf_ord[k];
+            if x >= SF_FN {
+                fail_at(1, 0);
+            }
+            if sf_rr[x] != 0 && sf_mal[x] != 0 && sf_zdown(x) {
+                ch = 1;
+            }
+        }
+        round = round + 1;
+    }
+    tn_locals_clear();
+    tn_cur = 0;
     return 0;
 }
 
@@ -5400,7 +5822,7 @@ fn sf_set(s: u64, l: u64, lo: u64, hi: u64) -> u64 {
     let hi = sf_ghi(g);
     let lo = 0;
     if sf_gst[g] != 0 && hi != 0 && sf_cur < SF_FN && sf_stx[sf_cur] == 0 {
-        lo = 1;
+        lo = sf_once_lo(g, hi);
     }
     sf_set(g, 3, lo, hi);
     let ic1 = sf_ver[g];
@@ -10471,6 +10893,7 @@ fn sf_check() -> u64 {
         i = i + 1;
     }
     sf_reach();
+    sf_ireach();
     sf_guard_assigns();
     i = 0;
     while i < n_fl fuel SF_FN {
@@ -10974,6 +11397,9 @@ fn sf_report() -> u64 {
         }
         if sf_rr[i] {
             sf_putw(8);
+            if sf_ir[i] != 0 {
+                sf_zput(3);
+            }
             if nrr >= T0_U64_MAX {
                 fail_at(1, 0);
             }

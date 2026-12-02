@@ -409,7 +409,7 @@ fn tlg_tip20_channel_reserve_node_pflush() -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 0, 32);
+        w_from_be(a, np_arg(inp, n, 0), 0, 32);
         tlg_tip20_channel_reserve_node_m = 1;
         tlg_tip20_channel_reserve_node_err = PcStatus.Ok;
         let e = tlg_tip20_channel_reserve_node_get_channel_state(a);
@@ -436,7 +436,7 @@ fn tlg_tip20_channel_reserve_node_pflush() -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         tlg_tip20_channel_reserve_node_m = 1;
         tlg_tip20_channel_reserve_node_err = PcStatus.Ok;
         let e = tlg_tip20_channel_reserve_node_storage_credits_of(a);

@@ -24,13 +24,9 @@ var mf_kb: [u8; 8];
 
 // ---- stubs for what the kept functions call ----
 
-@trusted("mc harness: v3t_shm's stand-in: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE), shared with the participants forked after it; halts when it fails") @span(return, n) fn v3t_shm(n: u64) -> u64 {
-    let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if p > 18446744073709547520 {
-        exit(96);
-    }
-    return p;
-}
+// node/state_disk3_xe.tl's kept d3_fv_open maps with lib/os.tl os_shm and
+// halts with store/v3_rt.tl's code, which this harness does not link.
+const V3T_HALT = 96;
 
 @trusted("mc harness: store/mpt.tl's mpt_sl: base + off, off and k checked against n") @span(base, n, return, k) fn mpt_sl(base: u64, n: u64, off: u64, k: u64) -> u64 {
     if off > n || k > n - off {

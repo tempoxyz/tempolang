@@ -26,7 +26,7 @@ done
 cp examples/tip20.tl $TD/tip20.tl
 (cd $TD/i && "$TLC" build0 rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl drivers/interp_main.tl -o $TD/itp > /dev/null)
 . "$S/node/sources.sh" > /dev/null
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/drivers/node_pc_diff.tl -o $TD/diff > /dev/null
+"$TLC" build0 $S/rt.tl $S/lib/os.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/drivers/node_pc_diff.tl -o $TD/diff > /dev/null
 diffs=0; s=1
 while [ $s -le $SEEDS ]; do
   echo "$s $OPS $FORK" | $TD/diff > $TD/o || true
@@ -52,11 +52,11 @@ while [ $s -le $SEEDS ]; do
 done
 echo "fork=$FORK seeds=$SEEDS ops_per_seed=$OPS diffs=$diffs"
 # Call context (STATICCALL / DELEGATECALL into a precompile): drivers/node_pc_ctx.tl.
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/drivers/node_pc_ctx.tl -o $TD/ctx > /dev/null
+"$TLC" build0 $S/rt.tl $S/lib/os.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/drivers/node_pc_ctx.tl -o $TD/ctx > /dev/null
 $TD/ctx || diffs=$((diffs + 1))
 # The mapping-slot digest cache (handler.tl hd_map, hd_map2) against keccak256
 # of each preimage, entries replaced and preimages one word apart: drivers/node_hd_map.tl.
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/drivers/node_hd_map.tl -o $TD/hdm > /dev/null
+"$TLC" build0 $S/rt.tl $S/lib/os.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/drivers/node_hd_map.tl -o $TD/hdm > /dev/null
 $TD/hdm || diffs=$((diffs + 1))
 # Differential regression vectors through the fee-mode statedump (handler.tl
 # and the precompiles here): tests/evm/diffvec_fee.txt (TIP-20 and system

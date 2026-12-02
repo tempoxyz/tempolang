@@ -23,7 +23,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/cdprop.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow, conc (the
@@ -767,6 +767,18 @@ if [ -f tests/bugrev/run.sh ]; then
   fi
 fi
 took bugrev
+# docs/ENFORCES.md (scripts/enforces.sh): what the compiler enforces per bug
+# class is what the tree generates, every bugrev case it names is one run.sh
+# runs, and every reject program it names still stops build0 with its error.
+if [ -f scripts/enforces.sh ] && grp core && want enforces; then
+  if TL0C="$TL0C" sh scripts/enforces.sh > "$T/enforces" 2>&1; then
+    ok "enforces ($(tail -n 1 "$T/enforces" | sed 's/^enforces: ok: //'))"
+  else
+    bad enforces "$(grep FAIL "$T/enforces" | head -n 3 | tr '
+' ' ' | cut -c1-300)"
+  fi
+fi
+took enforces
 # Its shards (the light CI gate, .github/workflows/light-gate.yml, runs
 # several, split by tests/bugrev/weights.txt) are disjoint and together
 # every case, for 2, 3, 4, 6 and the gate's own count of shards; every
@@ -1166,7 +1178,10 @@ if [ -f tests/node/pipe_devnet/run.sh ] && grp xe && want xe_d3 && command -v py
   KEEP=1 W="$T/xe_d3c" VAL_STATE=xe_d3 VAL_ENV="TL_XE=3 TL_XE_SRC=0 TL_V3_PF=4 TL_D3H_CHECK=1 TL_V3_RT_MIB=32 TL_D3H_WAIT=1 TL_X3_COV=1 TL_X3_STRICT=1 TL_X3R_WAIT=1" STEPS="1 2 4" bash tests/node/pipe_devnet/run.sh > "$T/xe_d3c.log" 2>&1 || xd=1
   xc=$(grep -h '^XP' "$T/xe_d3c/kill.out" 2> /dev/null | tail -n 1)
   xt=$(grep -h 'nonce ring' "$T/xe_d3c/kill.out" 2> /dev/null | tail -n 1 | sed -n 's/.* token \([0-9]*\) .*/\1/p')
-  case " $xc " in *" x3r_cov=1 "*" x3r_gc=1 "*" x3r_bad=0 "*) [ "$xt" = 1 ] || { xd=1; echo "FAIL xe_d3 coverage: token $xt" >> "$T/xe_d3c.log"; } ;; *) xd=1; echo "FAIL xe_d3 coverage: no x3r_cov=1 x3r_gc=1 x3r_bad=0 after the restart" >> "$T/xe_d3c.log" ;; esac
+  # each field alone: adjacent fields share one space, so a single pattern
+  # " a "*" b " would need two between them
+  xf=0; for kv in x3r_cov=1 x3r_gc=1 x3r_bad=0; do case " $xc " in *" $kv "*) ;; *) xf=1 ;; esac; done
+  if [ $xf = 0 ]; then [ "$xt" = 1 ] || { xd=1; echo "FAIL xe_d3 coverage: token $xt" >> "$T/xe_d3c.log"; }; else xd=1; echo "FAIL xe_d3 coverage: no x3r_cov=1 x3r_gc=1 x3r_bad=0 after the restart" >> "$T/xe_d3c.log"; fi
   xi=$(echo "$xc" | tr ' ' '\n' | sed -n 's/^x3r_ins=//p'); [ "${xi:-0}" -gt 0 ] || { xd=1; echo "FAIL xe_d3 coverage: nothing installed" >> "$T/xe_d3c.log"; }
   # the restarted validator's last counters: its ring, seen and absent answers
   ha=$(grep -h 'answers ring/seen/absent' "$T/xe_d3h/kill.out" 2> /dev/null | tail -n 1 | sed -n 's|.*answers ring/seen/absent \([0-9]*\) \([0-9]*\) \([0-9]*\).*|\1 \2 \3|p')
@@ -1241,6 +1256,16 @@ fi
 if [ -f tests/node/xe_pipe/run.sh ] && { grp xe || grp val_full; } && want xe_pipe; then
   if sh tests/node/xe_pipe/run.sh "$TL0C" > "$T/xe_pipe.log" 2>&1; then ok "xe_pipe"; else cat "$T/xe_pipe.log"; bad xe_pipe "complete scenario log above"; fi
   took xe_pipe
+fi
+
+# The node's clock (tests/node/clk/run.sh, src-tl/node/import.tl
+# imp_clk_init): the vDSO's clock_gettime against clock_gettime(2) over a
+# million reads, each between two syscall reads and never back, the syscall
+# fallback the same, and a vDSO read's instructions:u within its @jit
+# bound. In the xe group and val_full.
+if [ -f tests/node/clk/run.sh ] && { grp xe || grp val_full; } && want clk; then
+  if sh tests/node/clk/run.sh "$TL0C" > "$T/clk.log" 2>&1; then ok "clk ($(tail -n 1 "$T/clk.log"))"; else cat "$T/clk.log"; bad clk "complete log above"; fi
+  took clk
 fi
 
 # TL_XE=3 on xe's pipeline (tests/node/xe_x3/run.sh, src-tl/xe/xe_x3.tl):
@@ -1551,6 +1576,18 @@ if [ -f tests/xe/refck_x3.sh ] && { grp xe || grp drivers; } && want refck_x3; t
   took refck_x3
 fi
 
+# The hot record's calldata offset (tests/xe/cdprop.sh: src-tl/tests/
+# xe_cdprop.tl over the STATE_FILES=xe validator's own source): random 0x76
+# transfer and transferWithMemo transactions over every RLP length class;
+# the offset the front worker packs, kept through admission's verdicts, is
+# the input's by a walk of its own and by the node's codec, and the memo,
+# recipient and amount read through it are the decoded input's; two
+# canaries.
+if [ -f tests/xe/cdprop.sh ] && { grp xe || grp drivers; } && want xe_cdprop; then
+  if TL0C="$TL0C" sh tests/xe/cdprop.sh > "$T/xe_cdprop.log" 2>&1; then ok "xe_cdprop ($(grep -c '^ok ' "$T/xe_cdprop.log") checks)"; else bad xe_cdprop "$(grep 'FAIL' "$T/xe_cdprop.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_cdprop
+fi
+
 # General-tier footprints (tests/xe/fp.sh: admission's footprint slots
 # against imp_fp_call, the leader's interning into the key table, the slot
 # accounting, and canaries).
@@ -1603,6 +1640,17 @@ fi
 if [ -f tests/xe/big.sh ] && grp xe && want xe_big; then
   if bash tests/xe/big.sh > "$T/xe_big.log" 2>&1; then ok "xe_big ($(tail -n 1 "$T/xe_big.log" | cut -c1-200))"; else bad xe_big "$(grep FAIL "$T/xe_big.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_big
+fi
+
+# A block filled to the selection's byte budget (tests/xe/cap.sh): each
+# transaction counted as the bytes the block holds it in against 8,388,608
+# less the header's reserve, in the offline builder (xe and the default
+# node: block 1 holds what the budget takes, the same chain) and over HTTP
+# (the biggest block within the cap by less than the reserve), replayed by
+# Rust tempo block by block (all_ok; RETH, or RUST=0 without one).
+if [ -f tests/xe/cap.sh ] && grp xe && want xe_cap; then
+  if bash tests/xe/cap.sh > "$T/xe_cap.log" 2>&1; then ok "xe_cap ($(grep -E '^xe_cap: ok   (the biggest|Rust)' "$T/xe_cap.log" | cut -c14-130 | tr '\n' ' '))"; else bad xe_cap "$(grep FAIL "$T/xe_cap.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_cap
 fi
 
 # The verifier's regression test (tests/xe/vfy.sh): an xe chain's block store
@@ -1674,6 +1722,16 @@ if [ -f tests/xe/lat.sh ] && grp xe && want xe_lat; then
   if bash tests/xe/lat.sh > "$T/xe_lat.log" 2>&1; then ok "xe_lat ($(grep 'requests, one at a time' "$T/xe_lat.log" | head -n 1 | cut -c1-200))"; else bad xe_lat "$(grep FAIL "$T/xe_lat.log" | head -n 3 | tr '
 ' ' ' | cut -c1-300)"; fi
   took xe_lat
+fi
+
+# Early refusal under a full pool (tests/xe/early.sh: a lone xe validator
+# whose front workers count the pool full from 64 records, 2,000 requests at
+# once over 16 pipelined connections, with one io_uring_enter per loop
+# (TL_FW_ZC=1): every refusal is the late one's bytes, refused before any
+# decode, and never recovered).
+if [ -f tests/xe/early.sh ] && grp xe && want xe_early; then
+  if EARLY_ENV=TL_FW_ZC=1 bash tests/xe/early.sh > "$T/xe_early.log" 2>&1; then ok "xe_early ($(grep 'before any decode' "$T/xe_early.log" | head -n 1 | cut -c1-200))"; else bad xe_early "$(grep FAIL "$T/xe_early.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_early
 fi
 
 echo "times:$times"

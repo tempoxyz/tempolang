@@ -218,9 +218,9 @@ function, after enum.tl has made each match an if chain.
 | error | what it rejects |
 |---|---|
 | 260 | a malformed machine: a line that is neither `A -> B \| C;` nor `* -> B;`, an unknown state in a line, a state or an edge declared twice, more than 64 states, no state of value 0 |
-| 261 | a store into a place of anything but one of its machine's states: a number, a computed value, another place's state, a cast `Phase(x)`, a call's result |
+| 261 | a store into a place of anything but one of its machine's states, or a parameter or local of the same machine: a number, a computed value, a global place's state, a cast `Phase(x)`, a call's result, another machine's parameter |
 | 262 | an illegal transition: `place = Phase.B` where some state the place may hold at that point has no edge to B (`A -> A` only when declared) |
-| 263 | a copy: a place read anywhere but as an operand of `==` or `!=` with one of its states inside an if's or a while's condition, or as a match scrutinee (no `let x = place`, no `let ok = place == Phase.A`, no passing, returning or arithmetic): a decision is made on the live state, never on a stale copy |
+| 263 | a copy: a place read anywhere but as an operand of `==` or `!=` with one of its states inside an if's or a while's condition, as a match scrutinee, or lent (below) (no `let x = place`, no `let ok = place == Phase.A`, no returning or arithmetic, no passing but lending): a decision is made on the live state, never on a stale copy |
 | 264 | a call of a function declared `@state(place, ...)` where the place may hold a state outside the declared set |
 
 The states a place may hold (its known states) are followed per function
@@ -236,13 +236,80 @@ parameter or global, or `sv_st[3]`):
   continue, a call that never returns) only the else's states go on;
 - after `place = Phase.B`: {B}; a store into `sv_st[j]` may reach
   `sv_st[i]` (B joins its states) unless both are different numbers;
+- `place = x` (or `let y: Phase = x;`), x a parameter or local of type
+  Phase: x's known states, each checked as a transition from each state
+  the place may hold (262 names the first pair with no edge), so
+  `if x == Phase.Idle { return 1; } pp_phase = x;` stores the rest; the
+  place then holds x's states (tests/machine ok_store_param,
+  reject_store_param, reject_store_param_other);
 - an assignment to an index name forgets its slots' states;
-- after a call that may store the place (safety.tl's sf_mods for scalar
-  globals, with @modifies_assumed's call2 exemption, and a fixed point over
-  the same call graph for arrays): every state; a slot by a global's
-  name too when the call may store that global;
-- branches join by union; a loop starts with every state for the places
-  its condition, body or their calls store.
+- after a call: its states joined with the states the callee may store
+  there, itself or through its callees (its stored-state summary, mc_mods:
+  each function's own `place = Phase.B` stores, then a fixed point over
+  safety.tl's call graph, passes taking turns in and against the
+  functions' order). The summary keeps every global place of the program
+  apart, however many (a bit per place, a cell of states per place a
+  function may store; tests/machine ok_many_places, reject_many_places).
+  A callee that stores none (a hook, a counter)
+  leaves the place as it was; one that stores only Idle adds Idle. A
+  call2 runs either an address-taken function (a name the program uses
+  but does not call) or generated code, which cannot name a place (its
+  address is a read of it, 263), so its summary is the address-taken
+  functions' together; a `@modifies_assumed` function's call2 stores
+  nothing. A slot by a global's name may hold every state after a call
+  that may store that global. The callee's own stores are checked from
+  its own entry set (every state, or its `@state`), which holds every
+  state a caller can reach it in. A fork's child branch stores the
+  child's copy: in `if pid == 0 { ... }`, pid a fork's result (an earlier
+  `pid = F(...)` or `let pid = F(...)`, F a fork as units.tl's
+  un_fork_at reads it) and the block the child's alone (no return,
+  break or continue in it, its last statement a call that never
+  returns), the block's stores and the calls only it makes are left out
+  of the function's summary, so a function that forks a worker which
+  sets its role leaves the parent's known set as it was
+  (tests/machine ok_fork_child; a child branch that can return is the
+  caller's too, reject_fork_child_return);
+- branches join by union; a loop's head holds what enters it joined with
+  what its body's end and its continues bring back, iterated to a fixed
+  point (sets are masks of at most 64 states: each round adds one or the
+  loop is done; after 64 rounds the head holds every state, which is a
+  fixed point too); after the loop, the place holds what the condition's
+  false branch and the body's breaks leave (exhausted fuel traps), so a
+  store followed by `break` never reaches the head.
+
+Ordered machines. `machine Stage ordered { Idle, Read = 1, Exec = 2,
+Seal = 3; ... }` declares states whose values ascend in their order (260
+otherwise), and a place of it may be compared with `<`, `<=`, `>` and
+`>=` against a state as well as `==` and `!=` (263 for a machine that is
+not ordered): `if st >= Stage.Exec` narrows the then block to {Exec,
+Seal} and the else to the rest, by value, and compiles to the single
+compare the u64 flag had (tests/machine ok_ordered,
+reject_ordered_narrow, reject_unordered_compare, reject_ordered_values).
+Not yet: returning a place's state from a function of the machine's
+return type (still 263).
+
+Test-only edges. A line that ends with the word `test` (`* -> Idle test;`,
+`Sealed -> Building test;`) declares edges only test code may take: a
+function in a file whose first line is `// @test_only`
+(scripts/testonly.sh's mark, which every node build refuses to link,
+bugrev/testonly_linked), or one that is `@trusted("test driver...")`, the
+reason the repository's test drivers give (tl0c/machine.tl mc_testok,
+reading tl0c/scope.tl's fs_test). Anywhere else the edge is not there
+and the store is 262, so a driver that plays several roles or resets a
+place between cases does not widen the machine the node is checked
+against (tests/machine ok_test_edge, ok_test_edge_driver,
+reject_test_edge). An edge may not be both a test-only and a plain edge
+(260, an edge twice).
+
+Lending relaxes 263 for one shape: a place passed whole (`f(pp_phase)`,
+`f(sv_st[i])`) to a parameter of its machine's type that the callee
+never stores (no `p = ...`, no `let p` over it). The callee's own walk
+holds the rest: it may only compare or match the parameter or lend it on
+the same way, never return or copy it, so its copy cannot outlive the
+call. Inside the callee the parameter may hold any state (a parameter
+that is never stored feeds only compares, so a known set there would
+check nothing); nothing it learns flows back to the caller. A parameter
+of another type (`p: u64`) is still 263 at the call.
 
 Zero cost: a machine is types only. Its places are the u64s they were, its
 states consts, a match the if chain a flag would be written as (its last
@@ -274,6 +341,29 @@ on the kind-family check (160) the way an enum does, so one shared
 set-once machine can live in rt.tl (tests/machine/shared_once.tl and
 family_user.tl, built as two files).
 
+An `@once` guard may be a machine place (docs/ARCHITECTURE.md, `@once`):
+its set value is the machine's terminal state, the one the zero state's
+only edge leads to, with no edge out but to itself, found by the
+machine's structure (tl0c/safety.tl sf_once_setval), so
+
+    machine Once {
+        Unset, Ready;
+        Unset -> Ready;
+        Ready -> Ready;
+    }
+    var ready: Once;
+    @once fn init() -> u64 {
+        if ready == Once.Ready {
+            return 0;
+        }
+        ready = Once.Ready;
+        ...
+    }
+
+is rule 73's guard with 262 checking the same set; storing another state,
+another machine's state, or a machine whose zero state has two edges out
+is 73 (tests/safety ok_once_machine, reject_once_machine_*).
+
 Relation to the other types: sessions (120-127) follow tokens and their
 linearity; a machine's place is its own owner, and 263 is its linearity
 (no copy of the state outlives the next store). Units and sealed types
@@ -284,10 +374,18 @@ machine. tests/machine holds an ok_X per shape and a reject_X per rule
 scripts/test.sh).
 
 Not yet: an `@ensures` that keeps or pins the place (`@ensures(pp_phase ==
-Phase.Sealed when result == 0)`) leaves every state after the call rather
-than the pinned one; struct fields are not places; a stale read through a
-helper that only compares (lending the place) is 263 until mc_ctx_ok
-allows it. r3's per-worker control words live in shared memory (r3_shw /
+Phase.Sealed when result == 0)`) joins the summary's states after the
+call rather than the pinned one, so what a callee leaves on one of its
+return values is not known after it (rv_bf_next_req's Want on a nonzero
+request); a function's entry set is every state unless `@state`
+declares it (its callers' sets are not joined in); the summary says what
+a callee may store, not that it always stores (vt_settle leaves vt_ds
+None on every path, but a caller still knows only its own set joined
+with None); a call2 that only reaches generated code needs
+`@modifies_assumed` to store nothing, else it carries every address-taken
+function's summary (the node's hooks among them); relations between
+places or with a loop's counter (`i + 1 == n` on the last round) are not
+followed; struct fields are not places. r3's per-worker control words live in shared memory (r3_shw /
 r3_shr), not in places, so they stay outside the machine checker, covered
 by the r3 DST and mc_r3.
 

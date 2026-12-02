@@ -117,6 +117,21 @@ var vt_n_propose_fail: u64;
 var vt_propose_code: u64;
 const PR_CAP = 8388608;            // block bytes: reth's MAX_RLP_BLOCK_SIZE, tempo's cap
 const PR_MAXTX = 32768;              // selected txs a block (PR_CAP and the build deadline end it sooner)
+// A block's bytes besides its transactions' items and its extra data: the
+// block's and the transactions' list headers (up to 4 bytes each under
+// 16 MiB), the empty ommers and withdrawals lists (1 each) and the header
+// item, ~685 bytes on a real chain. With every u64 field at its widest
+// (9 bytes), the consensus context and 4-byte list headers the header
+// item is 747 bytes besides its extra data's (up to a 4-byte header and
+// the data), so a block is at most 761 + vt_extra_n bytes past its
+// transactions' items. A selection
+// takes PR_CAP less this and vt_extra_n for those items (pr_sel_add,
+// xe/xe_pipe.tl xe_sel_take), each counted as its raw bytes and their RLP
+// string header (a typed transaction's item; a legacy one's is its raw
+// list, smaller), so the block it builds is at most PR_CAP bytes: Rust
+// tempo's consensus refuses one past it (MAX_RLP_BLOCK_SIZE,
+// Block::try_from_execution_block).
+const PR_HDR_RES = 1024;
 const PR_TRIES = 24;
 const PR_CC = 4096;                 // selection balance cache entries (power of 2)
 const PR_CC_W = 48;                 // entry: token 20, holder 20, generation 8
@@ -2113,7 +2128,9 @@ fn pr_rd_end(k: u64, t: u64) -> u64 {
     if pr_strict == 1 {
         over = 1;
     }
-    let b = wadd(wadd(pr_bytes, mp_len[s]), 8);
+    // its item in the block: the raw bytes and their RLP string header
+    // (PR_HDR_RES)
+    let b = wadd(pr_bytes, wadd(mp_len[s], pr_rlp_hlen(mp_len[s])));
     if g > pr_glim || wadd(pr_sum, g) > wmul(pr_glim, over) || (pr_pay[s] == 0 && wadd(pr_npsum, g) > wmul(pr_gen, over)) || b > pr_budget {
         vt_n_build_gas = wadd(vt_n_build_gas, 1);
         return 0;
@@ -2683,7 +2700,7 @@ fn pr_sel_run(ts_ms: u64, view: View) -> u64 {
     pr_glim = gl;
     pr_gen = general;
     if vt_extra_n > PR_CAP - 65536 { rt_fatal(97); return 0; }
-    pr_budget = wsub(PR_CAP - 65536, vt_extra_n);
+    pr_budget = wsub(PR_CAP - PR_HDR_RES, vt_extra_n);
     pr_sum = 0;
     pr_npsum = 0;
     pr_bytes = 0;

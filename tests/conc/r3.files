@@ -3,6 +3,7 @@
 # r3 makes through pf_r64 / pf_w64 / rlp_copy_from, so they are
 # instrumented too (outside the registered regions their hooks are raw).
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/layout.tl
 crypto/keccak.tl

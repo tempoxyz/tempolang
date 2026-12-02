@@ -1915,7 +1915,7 @@ fn node_start(gen: u64) -> u64 {
             // (node/rpc.tl, default RS_CAP)
             let port = get_dec();
             let ringb = get_dec();
-            if ringb != 0 && rpc_on == 0 {
+            if ringb != 0 && rpc_on == RpcOn.Off {
                 rs_cap = ringb;
             }
             // [<a.b.c.d>]: the address it binds (node/val_harness.tl)
@@ -2622,6 +2622,8 @@ fn vg_iq_post() -> u64 {
     if rcw_n == 0 || rcw_ro == RcwRo.On {
         return 0;
     }
+    // one clock read for the call's posts (ms: the worker's wait in vg_iq_admit)
+    let pms = 0;
     while vg_iq_p < vg_iq_t && vg_iq_np < VG_IQ_AHEAD fuel VG_IQ_AHEAD {
         vg_iq_cur[0] = vg_iq_p;
         let off = vg_iq_at();
@@ -2654,7 +2656,10 @@ fn vg_iq_post() -> u64 {
             jp = wadd(pos, 1);
         }
         store64(r + 8, jp);
-        store64(r + 48, imp_now_ms());
+        if pms == 0 {
+            pms = imp_fast_us() / 1000;
+        }
+        store64(r + 48, pms);
         vg_iq_p = wadd(q, VG_IQ_HDR + ((n + 7) & 18446744073709551608));
         vg_iq_np = vg_iq_np + 1;
     }
@@ -2665,6 +2670,9 @@ fn vg_iq_post() -> u64 {
 // passes end (us) or the next one's worker is not done: the count.
 fn vg_iq_admit(end: u64) -> u64 {
     let k = 0;
+    // the clock's last read: each admission's end is the next one's start
+    let now = imp_fast_us();
+    let fresh = 1;
     while vg_iq_h < vg_iq_t && k < 1048576 fuel 1048576 {
         vg_iq_cur[0] = vg_iq_h;
         let off = vg_iq_at();
@@ -2698,7 +2706,7 @@ fn vg_iq_admit(end: u64) -> u64 {
                 if load64(j) == jp {
                     if load64(j + 8) == jp {
                         use = jp;
-                    } else if imp_now_ms() < wadd(load64(r + 48), VG_IQ_WAIT_MS) {
+                    } else if now / 1000 < wadd(load64(r + 48), VG_IQ_WAIT_MS) {
                         return k;       // its worker is on it
                     } else {
                         vg_n_iq_late = wadd(vg_n_iq_late, 1);
@@ -2720,9 +2728,11 @@ fn vg_iq_admit(end: u64) -> u64 {
             } else if use == 0 {
                 vg_n_iq_self = wadd(vg_n_iq_self, 1);
             }
-            let ta = imp_now_us();
+            let ta = now;
             let took = vr_gossip_in_job(mem_sl(iq, VG_IQ_CAP, wadd(off, VG_IQ_HDR), n), n, use);
-            let tb = imp_now_us();
+            let tb = imp_fast_us();
+            now = tb;
+            fresh = 1;
             if took == 1 {
                 vg_n_gnew = wadd(vg_n_gnew, 1);
                 vg_us_new = wadd(vg_us_new, wsub(tb, ta));
@@ -2750,8 +2760,14 @@ fn vg_iq_admit(end: u64) -> u64 {
             vg_iq_np = vg_iq_np - 1;
         }
         k = k + 1;
-        if (k & 3) == 0 && imp_now_us() >= end {
-            return k;
+        if (k & 3) == 0 {
+            if fresh == 0 {
+                now = imp_fast_us();
+            }
+            if now >= end {
+                return k;
+            }
+            fresh = 0;
         }
     }
     return k;
@@ -2761,28 +2777,32 @@ fn vg_iq_admit(end: u64) -> u64 {
 // (drivers/sx_validator.tl): the intake queue and the RPC's requests, for
 // about VG_IN_US (the queue half of it first, the RPC at least one
 // request). Returns the RPC's busy level (node/val_rpc.tl vr_poll_until).
-@run(report) fn node_intake(now: u64) -> u64 {
+@input @run(report) fn node_intake(now: u64) -> u64 {
     vt_settle(VtSite.Intake);         // voter.tl vt_ds
     vg_inf_pub();
     if spv_role == SpvRole.Consensus {
         return spv_pump(now);
     }
-    let t0 = imp_now_us();
+    // one clock read after each stage, which the next one starts from
+    let t0 = imp_fast_us();
     let end = wadd(t0, VG_IN_US);
+    let t1 = t0;
     if vg_iq_n > 0 {
         vg_iq_post();
         vg_iq_admit(wadd(t0, VG_IN_US / 2));
+        t1 = imp_fast_us();
     }
-    let t1 = imp_now_us();
     vg_in_hot = vr_poll_until(end);
-    if wsub(imp_now_us(), t1) > vg_in_rpc_max {
-        vg_in_rpc_max = wsub(imp_now_us(), t1);
+    let t2 = imp_fast_us();
+    if wsub(t2, t1) > vg_in_rpc_max {
+        vg_in_rpc_max = wsub(t2, t1);
     }
-    if vg_iq_n > 0 && imp_now_us() < end {
+    if vg_iq_n > 0 && t2 < end {
         vg_iq_post();
         vg_iq_admit(end);
     }
     vg_iq_post();
+    let t3 = 0;
     // xe's intake (STATE_FILES=xe): the front workers' records admitted
     // (src-tl/xe/xe_in.tl xin_drain)
     if FW_XE == 1 {
@@ -2790,14 +2810,19 @@ fn vg_iq_admit(end: u64) -> u64 {
         // found records, as vr_poll_until keeps the RPC's: a drain that
         // finds none between a client's answers and its next requests
         // would otherwise leave them for the idle 20 ms poll
-        if xin_drain() > 0 {
-            vg_xe_hot = wadd(imp_now_ms(), VR_HOT_MS);
+        let got = xin_drain();
+        t3 = imp_fast_us();
+        if got > 0 {
+            vg_xe_hot = wadd(t3 / 1000, VR_HOT_MS);
         }
-        if vg_in_hot == 0 && imp_now_ms() < vg_xe_hot {
+        if vg_in_hot == 0 && t3 / 1000 < vg_xe_hot {
             vg_in_hot = 1;
         }
     }
-    let d = wsub(imp_now_us(), t0);
+    if t3 == 0 {
+        t3 = imp_fast_us();
+    }
+    let d = wsub(t3, t0);
     if d > vg_in_max {
         vg_in_max = d;
     }

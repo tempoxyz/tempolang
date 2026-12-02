@@ -84,7 +84,12 @@ machine TrsMiss {
     * -> Ok;
 }
 var trs_miss: TrsMiss;
-var trs_ready: u64;
+machine TrsReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var trs_ready: TrsReady;
 var tc_ring: u64;
 var tc_max: u64;                // capture ring bytes at most (TC_RATIO x rs_cap): set once
 var tc_cap: u64;                // wrap point (grows up to tc_max)
@@ -139,10 +144,10 @@ var trs_wiped: u64;             // replay: accounts destroyed (their unrecorded 
 var trs_halt: [u8; 128];
 
 @once fn trs_init() -> u64 {
-    if trs_ready == 1 {
+    if trs_ready == TrsReady.Ready {
         return 0;
     }
-    trs_ready = 1;
+    trs_ready = TrsReady.Ready;
     let mx = TC_MAX;
     if rs_cap <= TC_MAX / TC_RATIO {
         mx = wmul(TC_RATIO, rs_cap);
@@ -792,7 +797,7 @@ fn tc_commit() -> u64 {
 // them.
 var tc_found_len: Len;
 fn tc_block(number: BlockNum) -> u64 {
-    if trs_ready == 0 {
+    if trs_ready == TrsReady.Unset {
         return 0;
     }
     let s = number % TC_SLOTS;
@@ -1021,7 +1026,7 @@ var trs_bnum: u64;              // the replayed block (trs_load)
 // ---- the iface.tl state calls ----------------------------------------------------
 
 fn state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
-    if rpc_on == 1 && trs_mode == TrsMode.Pass {
+    if rpc_on == RpcOn.On && trs_mode == TrsMode.Pass {
         tc_begin(number);
     }
     if_par_veto = IfParVeto.Off;

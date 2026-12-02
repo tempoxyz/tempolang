@@ -1,5 +1,6 @@
 # xe_ring with a planted bug: xq_barrive's fence between its generation store and the waiters' flags removed
 rt.tl
+lib/os.tl
 store/lines.tl
 xe/xe_sys.tl
 !xe/xe_ring.tl

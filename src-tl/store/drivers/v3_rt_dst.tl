@@ -2246,8 +2246,8 @@ fn rr_start() -> u64 {
 // The ring and control page mapped (shared with the reader rr_fork makes),
 // the start state as epoch 0.
 fn rr_map() -> u64 {
-    rr_ring = v3t_shm(RR_B);
-    rr_ctl = v3t_shm(4096);
+    rr_ring = os_shm(RR_B, 1, V3T_HALT);
+    rr_ctl = os_shm(4096, 1, V3T_HALT);
     rr_on = 1;
     v3t_slow = 64;
     rr_snap(0, 0);

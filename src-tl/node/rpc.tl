@@ -86,7 +86,12 @@ machine RpcUnav {
 var rpc_unav: RpcUnav;
 var rs_tmp: u64;             // 256 scratch
 var rs_bloom: u64;           // 256 scratch
-var rpc_on: u64;
+machine RpcOn {
+    Off, On;
+    Off -> On;
+    On -> On;
+}
+var rpc_on: RpcOn;
 var rpc_n_req: u64;
 var rpc_n_err: u64;
 var rpc_n_blocks: u64;
@@ -114,7 +119,7 @@ var rs_k_file: [u8; 24] = "TL_RPC_RING_FILE=";
 // The ring's file: the path at base (0-terminated within its n bytes, at
 // most RS_FPN) and ".rpcring"; before rpc_init only.
 @total @span(base, n) fn rs_fset(base: u64, n: u64) -> u64 {
-    if n > RS_FPN || rpc_on == 1 {
+    if n > RS_FPN || rpc_on == RpcOn.On {
         return 0;
     }
     let i = 0;
@@ -178,10 +183,10 @@ world rpc_ring_os { disk: rs_fmap, rs_fdmap; }
 }
 
 @total @once fn rpc_init() -> u64 {
-    if rpc_on == 1 {
+    if rpc_on == RpcOn.On {
         return 0;
     }
-    rpc_on = 1;
+    rpc_on = RpcOn.On;
     if rs_cap == 0 {
         rs_cap = RS_CAP;
     }
@@ -577,7 +582,7 @@ fn rs_txl_fp(t: u64) -> u64 {
 // rs_fill into its ring's bytes and encodes the lists there (lz_rec_enc,
 // lz_rec_put); rs_put files such a record here, never pending.
 @span(p, n, cert, certlen) fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
-    if rpc_on == 0 {
+    if rpc_on == RpcOn.Off {
         return 0;
     }
     lz_pend_finish();
@@ -938,7 +943,7 @@ fn rs_drop_from(num: u64) -> u64 {
 // filer process, src-tl/xe/xe_fin.tl), stored as rpc_after_block stores
 // one: 1 filed.
 @span(q, total) fn rs_put(q: u64, total: u64) -> u64 {
-    if rpc_on == 0 || total < RS_HDR || rs_mem == 0 {
+    if rpc_on == RpcOn.Off || total < RS_HDR || rs_mem == 0 {
         return 0;
     }
     lz_pend_finish();
@@ -2937,7 +2942,7 @@ var rf_p: u64;
 // Tempo's own methods (rpc_extra: 1 when it handled m, rpc_extra_ret its
 // status).
 var rpc_extra_ret: u64;
-@roots(report) @span(m, mn) @pre(mn <= 65536) fn rpc_extra(m: u64, mn: u64) -> u64 {
+@run(report) @input @roots(report) @span(m, mn) @pre(mn <= 65536) fn rpc_extra(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_forkSchedule) == 1 {
         rpc_extra_ret = m_fork_schedule();
         return 1;
@@ -2959,7 +2964,7 @@ var rpc_extra_ret: u64;
 }
 
 // ---- dispatch -----------------------------------------------------------------
-@roots(report) @span(m, mn) fn rpc_dispatch(m: u64, mn: u64) -> u64 {
+@run(report) @input @roots(report) @span(m, mn) fn rpc_dispatch(m: u64, mn: u64) -> u64 {
     if mn > 65536 {
         return rpc_fail(1, 32601, rm_nometh, 24); // no method name is this long
     }

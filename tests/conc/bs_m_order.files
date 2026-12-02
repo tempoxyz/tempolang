@@ -1,6 +1,7 @@
 # net/bstore.tl with a planted bug: bs_wput publishes HEAD before it
 # stores the entry's head (file offset, length)
 rt.tl
+lib/os.tl
 world/os.tl
 lib/mem.tl
 lib/layout.tl

@@ -5,6 +5,7 @@
 # (scripts/node-follow/build.sh, STATE_FILES=full) as tests/conc/px.files
 # links them, with the harness in place of its driver
 rt.tl
+lib/os.tl
 lib/layout.tl
 node/hex.tl
 crypto/keccak.tl

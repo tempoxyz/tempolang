@@ -354,6 +354,43 @@ process that does most of the reading (96199) is read-bound the same way
 needs a profile of that pid: profile() should pick the top reader from
 disk-<phase>.procs instead of pgrep -o.
 
+### E2 prefetch A/B: TL_V3_PF and TL_D3_R3_PF at 100 GiB all-cold (diagnostic)
+
+**UNVERIFIED, diagnostic only** (VERIFY=0, no Rust replay yet). Main 7ab6dd2,
+one FRA m4-metal-large box with 2x Micron 7450 (not the Samsung drives of the
+rows above, so compare these arms only with each other), DISK_CEIL
+riops=2,029,813, wiops=1,236,435, rmbs=12,217, wmbs=9,302. bloat100gf,
+WORKLOAD=disk LOAD_DROP=1, TL_D3_R3_PROV=3, 50,000 tx/s offered, 60 s cold
+then 60 s warm, arms interleaved A1 B1 C1 A2 B2 C2 A3 B3 C3, N=3, medians
+[min-max]. A: TL_V3_PF=0 TL_V3_PF_BLK=1 (a plain v2 bundle's default). B:
+TL_V3_PF=4 TL_V3_PF_BLK=1. C: B plus TL_D3_R3_PF=1.
+
+| Arm | cold tx/s | warm tx/s | cold reads/tx | read B/read, cold | <= 4 KiB, cold | <= 128 KiB, cold | pc hit, cold | aqu-sz md (drive) | r_await ms |
+|---|---|---|---|---|---|---|---|---|---|
+| A | 1,463 [1,425-1,472] | 1,182 [1,182-1,319] | 16.3 | 11,590 | 77.2% | 2.9% | 75.2% | 2.08 (1.07) | 0.09 |
+| B | 1,556 [1,555-1,576] | 1,397 [1,390-1,405] | 15.1 | 11,688 | 75.7% | 2.6% | 76.1% | 2.38 (1.38) | 0.10 |
+| C | **1,860 [1,810-1,869]** | **1,521 [1,503-1,521]** | 12.9 | 14,636 | 67.1% | 6.1% | 56.4% | **6.65 (2.86)** | 0.18 |
+
+Reads/tx, sizes and the hit rate are the device requests from LOAD_BIOHIST
+(bio_r_*, medians); aqu-sz and r_await are iostat -x medians over the seconds
+with >= 2,000 reads/s and < 1,000 writes/s in the load phases. No read was
+larger than 128 KiB in any arm.
+
+Against A, B is +6% cold and +18% warm, and C is +27% cold and +29% warm.
+C triples the array's queue depth (2.1 to 6.7), cuts device reads per
+transaction by a fifth, and makes them larger (14.6 KB on average, 6% at
+64-128 KiB). The device stays under 3% busy in every arm.
+
+**The profiles do not show the steady-state reader.** profile() now takes the
+process that read the most in a 2 s window 15 s after the RPC answers. At that
+point the top reader is still startup work. In A it was d3x_child, waiting in
+d3x_r3_settle. In B it was the state-root process, 84% in futex waits on r3's
+root (r3_root < d3s_take < state_root). In C it was a merge child
+(v2m_merge_g < v2m_child < _cold < v2m_start) that exited after about 3 s. Its
+blocking reads were 95% v2_rewrite < v2_commit_data. The steady-state reader
+needs the pick later in the phase (PROFILE_AT past the first blocks) or
+repeated.
+
 ## Reproduce
 
 ```

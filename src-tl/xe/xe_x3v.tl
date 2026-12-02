@@ -87,6 +87,17 @@ var x3v_n_fall: u64;
 var x3v_u: u64;
 var x3v_w: [u8; 64] = "xv_blk xv_hot xv_gen xv_keep xv_drop xv_bad xv_fall xv_us ";
 
+// node/state_disk3_pftx.tl d3pf_block: the leading hot transactions
+// xe_vfy_begin already executed for the open verify import (0 elsewhere),
+// so block-begin prefetch skips them instead of reading keys they already
+// handled.
+@total fn xe_vfy_pf_skip() -> u64 {
+    if x3_vm == 1 && x3_arm == X3Arm.Armed {
+        return x3_h;
+    }
+    return 0;
+}
+
 // node/voter.tl vt_node_block: 1 when a peer block's transactions are kept
 // as their bytes at its arrival (codec.tl dec_lazy 1): with xe's verify on,
 // unless TL_XE_VEAGER=1 (the whole decode at arrival, as before; read
@@ -350,6 +361,7 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
     }
     x3v_note(3);
     if nc > 0 {
+        x3r_step();
         let tr0 = imp_now_us();
         let nk = x3_ring_need(nc);
         let tr1 = imp_now_us();
@@ -374,6 +386,13 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
     }
     let left = wsub(gl, shared);
     x3_ptr0 = load64(xe_misc() + XM_PTR);
+    let cov = x4_covered();
+    let gc = x3_gc;
+    if gc != 0 {
+        if x3_ring_cov(gc) == 1 {
+            cov = 1;
+        }
+    }
     let gas = 0;
     let h = 0;
     let j = 0;
@@ -412,6 +431,14 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
             hd_copy(x + X3_TOLD, xe_ring(p), 32);
             store64(x + X3_TEXP, load64(mem_sl(mm, XE_BYTES, XE_EXP + 8 * p, 8)));
             store64(x + X3_TPOS, p);
+            let sz = 0;
+            if cov == 1 {
+                let kf = xe_seen_kfind(mm, r2 + XR_REPLAY);
+                if kf > XE_SCAP && kf != XE_SRUN {
+                    sz = 1;
+                }
+            }
+            store64(x + X3_TCF, sz);
             let cl = x3_cell(h);
             xe_tx1(mm, r2, cl, wsb, 0);
             let cw = load64(cl);

@@ -515,7 +515,12 @@ fn xpp_item_big(r: u64, n: u64) -> u64 {
     }
     let pay = wadd(wadd(hl, xpp_hlen_of(t)), wadd(t, 2));
     let bh = xpp_hlen_of(pay);
-    if xpp_buf == 0 || hl > XPP_CAP - 9 || pay > XPP_CAP - 9 {
+    // the block's encoded length, bh + pay, is at most PR_CAP: Rust tempo's
+    // consensus refuses a longer one (MAX_RLP_BLOCK_SIZE,
+    // Block::try_from_execution_block). xe_sel_take's budget keeps it
+    // there (node/propose.tl PR_HDR_RES), so a longer one is a selection
+    // that miscounted: halt before writing it
+    if xpp_buf == 0 || hl > XPP_CAP - 9 || pay > XPP_CAP - 9 || wadd(bh, pay) > PR_CAP {
         rt_fatal(70);
         return 0;
     }
@@ -602,6 +607,14 @@ fn xpp_expired(r: u64, ts_ms: Millis) -> u64 {
     return 0;
 }
 
+// The bytes the selection counts for a raw transaction of n bytes: its
+// item in the block, the raw bytes and their RLP string header (a typed
+// transaction's; a legacy one's item is its raw list, smaller), from the
+// record's length alone (xpp_item_len reads the raw).
+@total fn xpp_sel_len(n: u64) -> Len {
+    return wadd(n, xpp_hlen_of(n));
+}
+
 // Selection: refs popped from the ready queue into xpp_refs (xpp_n), up to
 // the cap. Never fails (an empty block is a block). An expired ref
 // (xpp_expired) is dropped as it is popped.
@@ -637,7 +650,9 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
         cap = 0;                     // (drivers: NB_EMPTY's empty block)
     }
     let glim = wmul(imp_p_gas_limit, PR_GAS_OVER);
-    let budget = wsub(PR_CAP - 65536, vt_extra_n);
+    // the transactions' items' bytes (node/propose.tl PR_HDR_RES: the
+    // block is then at most PR_CAP bytes, which xpp_block checks)
+    let budget = wsub(PR_CAP - PR_HDR_RES, vt_extra_n);
     let sum = 0;
     let bytes = 0;
     let n = 0;
@@ -688,17 +703,19 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
         }
         let x = xe_src_rec(r);
         sum = wadd(sum, load64(x + XR_GAS));
-        bytes = wadd(bytes, wadd(xr_raw_len(x), 4));
+        bytes = wadd(bytes, xpp_sel_len(xr_raw_len(x)));
         n = n + 1;
     }
-    // a transaction over its source's cell (up to XBG_MAX bytes, xe_src.tl's
-    // big store) may take the block's bytes past the budget the check
-    // before each pop leaves room for: the last one back to the queue's
-    // head (before the held ones, popped earlier), the next block's first
+    // the check before each pop stops once no transaction of 128 bytes or
+    // more fits, so the last one popped may take the block's bytes past
+    // the budget (a full block of 257-byte transfers, or one over its
+    // source's cell, up to XBG_MAX bytes, xe_src.tl's big store): it goes
+    // back to the queue's head (before the held ones, popped earlier), the
+    // next block's first
     if bytes > budget && n > 1 {
         n = n - 1;
         let x0 = xe_src_rec(xe_ld32(bufaddr(xpp_refs) + n * 4));
-        bytes = wsub(bytes, wadd(xr_raw_len(x0), 4));
+        bytes = wsub(bytes, xpp_sel_len(xr_raw_len(x0)));
         xe_src_requeue(xe_ld32(bufaddr(xpp_refs) + n * 4));
     }
     // the held ones back to the queue's head, in their order
@@ -1122,22 +1139,40 @@ fn xpp_pooled(r: u64) -> u64 {
     xpp_gas = imp_b_gas;
     let reached = imp_reach_word();
     let num = wadd(imp_p_number, 1);
-    let te = xpp_txroot();
+    // TL_XE_RSEAL=1: the sealer's transactions root and list, when its
+    // answer for this block holds them (xe_x4.tl x4_rs_ok)
+    let zs = x4_rs_ok(xpp_n);
+    let te = 0;
+    if zs == 1 {
+        x4_rs_txr(bufaddr(xpp_txr));
+    } else {
+        te = xpp_txroot();
+    }
+    let t1 = imp_now_us();
     if te != 0 {
         vt_rewind();
         vt_propose_code = te;
         xpp_l_seal = wsub(imp_now_us(), t0);
         return 0;
     }
-    let len = xpp_block(ts_ms, view, bufaddr(xpp_sr), bufaddr(xpp_txr), bufaddr(xpp_rr), bufaddr(xpp_bl), xpp_gas);
+    let len = 0;
+    if zs == 1 {
+        len = x4_rs_block(ts_ms, view, bufaddr(xpp_sr), bufaddr(xpp_txr), bufaddr(xpp_rr), bufaddr(xpp_bl), xpp_gas);
+    }
+    if len == 0 {
+        x4_bz = 0;
+        len = xpp_block(ts_ms, view, bufaddr(xpp_sr), bufaddr(xpp_txr), bufaddr(xpp_rr), bufaddr(xpp_bl), xpp_gas);
+    }
+    let bk = x4_bkp();               // the block's first byte: xpp_buf, or in the sealer's buffer
     if xpp_buf == 0 || xpp_hoff > XPP_CAP || xpp_hlen > XPP_CAP - xpp_hoff {
         rt_fatal(70);
         return 0;
     }
-    keccak256(xpp_buf + xpp_hoff, xpp_hlen, out);
+    x4_seal_note(wsub(t1, t0), wsub(imp_now_us(), t1));
+    keccak256(bk + xpp_hoff, xpp_hlen, out);
     if xpp_dirty == 0 && vt_self_check == 0 {
         xe_seal_keep(out);
-        vt_node_keep(out, xpp_buf, len, num, ts_ms, parent);
+        vt_node_keep(out, bk, len, num, ts_ms, parent);
         let s = vt_find(out);
         if s < VT_N && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 {
             if vt_st[s] != VtSt.Valid && ovl_on() == 1 {
@@ -1171,7 +1206,7 @@ fn xpp_pooled(r: u64) -> u64 {
     // verified as a peer's (pr_seal's slow path)
     xpp_n_slow = wadd(xpp_n_slow, 1);
     vt_rewind();
-    let de = vt_decode(xpp_buf, len);
+    let de = vt_decode(bk, len);
     if de != 0 {
         vt_propose_code = de;
         xpp_l_seal = wsub(imp_now_us(), t0);
@@ -1182,7 +1217,7 @@ fn xpp_pooled(r: u64) -> u64 {
         xpp_l_seal = wsub(imp_now_us(), t0);
         return 0;
     }
-    vt_node_block(out, xpp_buf, len);
+    vt_node_block(out, bk, len);
     let save = vt_ctx_on;
     vt_ctx_on = 0;
     let v = vt_node_verify(parent, out);

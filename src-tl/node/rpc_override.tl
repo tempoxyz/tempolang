@@ -36,7 +36,12 @@ const RO_CODE = 4;
 const RO_STATE = 8;
 const RO_DIFF = 16;
 
-var ro_inited: u64;
+machine RoInit {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var ro_inited: RoInit;
 @capacity(RO_AMAX, full, 16384) var ro_n: u64;
 var ro_addr: [u8; 8192];        // 32 per account (20 used)
 var ro_fl: [u64; RO_AMAX];
@@ -90,10 +95,10 @@ var ro_blob_save: u64;
 var ro_blobw_save: [u8; 32];    // ev_blobfee
 
 @total @once fn ro_init() -> u64 {
-    if ro_inited == 1 {
+    if ro_inited == RoInit.Ready {
         return 0;
     }
-    ro_inited = 1;
+    ro_inited = RoInit.Ready;
     ro_sk = nd_mmap(RO_SKB);
     ro_sv = nd_mmap(RO_SKB);
     ro_heap = nd_mmap(RO_HEAP);

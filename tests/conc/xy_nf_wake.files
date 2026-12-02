@@ -1,6 +1,7 @@
 # mc_xy with xe_pool's xh_wake_sh fence removed (a planted bug: a lost wake
 # under the real executor)
 rt.tl
+lib/os.tl
 sys.tl
 store/lines.tl
 xe/xe_sys.tl

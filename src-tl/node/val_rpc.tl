@@ -211,8 +211,9 @@ var vr_hold_msv: Millis;             // the stats line's copies: time held (ms),
 var vr_hreq: u64;                  // requests the front workers held,
 var vr_hreq_ms: Millis;               // their time held (ms),
 var vr_hshed: u64;                 // calls refused after the longest hold
-fn vr_hold_tick() -> u64 {
-    vr_hold_msv = vr_hold_ms();
+// now: the clock (us) the caller read last.
+fn vr_hold_tick(now: u64) -> u64 {
+    vr_hold_msv = vr_hold_ms(now);
     vr_hreq = rfr_hold_sum(8);
     vr_hreq_ms = rfr_hold_sum(24);
     vr_hshed = rfr_hold_sum(16);
@@ -229,9 +230,9 @@ fn vr_hold_tick() -> u64 {
     if hb != vrh_hb {
         if hb == 1 {
             vrh_n_back = wadd(vrh_n_back, 1);
-            vrh_bt = imp_now_us();
+            vrh_bt = now;
         } else {
-            vrh_back_us = wadd(vrh_back_us, wsub(imp_now_us(), vrh_bt));
+            vrh_back_us = wadd(vrh_back_us, wsub(now, vrh_bt));
         }
     }
     let ch = 0;
@@ -244,11 +245,11 @@ fn vr_hold_tick() -> u64 {
     if vr_hold == 0 && h == 1 {
         vr_hold = 1;
         vr_n_hold = wadd(vr_n_hold, 1);
-        vr_hold_t = imp_now_us();
+        vr_hold_t = now;
         rfr_hold_set(1);
     } else if vr_hold == 1 && h == 0 {
         vr_hold = 0;
-        vr_hold_us = wadd(vr_hold_us, wsub(imp_now_us(), vr_hold_t));
+        vr_hold_us = wadd(vr_hold_us, wsub(now, vr_hold_t));
         rfr_hold_set(0);
     }
     if ch == 1 && vrh_log == 1 {
@@ -361,9 +362,9 @@ fn vr_hold_line(p: u64) -> u64 {
     return 0;
 }
 
-// The time held so far (ms), the current hold included.
-fn vr_hold_ms() -> Millis {
-    if vr_hold == 1 { return wadd(vr_hold_us, wsub(imp_now_us(), vr_hold_t)) / 1000; }
+// The time held so far (ms) at now (us), the current hold included.
+fn vr_hold_ms(now: u64) -> Millis {
+    if vr_hold == 1 { return wadd(vr_hold_us, wsub(now, vr_hold_t)) / 1000; }
     return vr_hold_us / 1000;
 }
 
@@ -442,7 +443,7 @@ fn vr_fr_one(s: u64, d: u64) -> u64 {
                 if end == 0 && k >= VR_FR_MAX {
                     stop = 1;
                 }
-                if end != 0 && (k & 15) == 0 && imp_now_us() >= end {
+                if end != 0 && (k & 15) == 0 && imp_fast_us() >= end {
                     stop = 1;
                 }
             }
@@ -470,22 +471,23 @@ fn vr_poll() -> u64 {
     if vr_on == 0 {
         return 0;
     }
-    vr_hold_tick();
-    let t0 = imp_now_us();
+    let t0 = imp_fast_us();
+    vr_hold_tick(t0);
     if FW_XE == 1 {
         // the blocks xe's filer process returned, into the store first
         xfw_drain();
     }
     let k = wadd(vr_fr_drain(0), rh_serve_ready(16));
-    vr_rpc_us = wadd(vr_rpc_us, wsub(imp_now_us(), t0));
+    let t1 = imp_fast_us();
+    vr_rpc_us = wadd(vr_rpc_us, wsub(t1, t0));
     vr_n_req = wadd(vr_n_req, k);
     if k == 0 {
-        if vr_hot != 0 && imp_now_ms() < vr_hot {
+        if vr_hot != 0 && t1 / 1000 < vr_hot {
             return 1;
         }
         return 0;
     }
-    vr_hot = wadd(imp_now_ms(), VR_HOT_MS);
+    vr_hot = wadd(t1 / 1000, VR_HOT_MS);
     if k >= 16 {
         return 2;
     }
@@ -499,11 +501,11 @@ fn vr_poll_until(end: u64) -> u64 {
     if vr_on == 0 {
         return 0;
     }
-    vr_hold_tick();
+    let t0 = imp_fast_us();
+    vr_hold_tick(t0);
     if FW_XE == 1 {
         xfw_drain();
     }
-    let t0 = imp_now_us();
     let k = 0;
     let more = 0;
     // what reached the validator first (up to 16: a hand-over never waits
@@ -513,27 +515,28 @@ fn vr_poll_until(end: u64) -> u64 {
             break;
         }
         k = k + 1;
-        if imp_now_us() >= end {
+        if imp_fast_us() >= end {
             more = 1;
             break;
         }
     }
     let fr = vr_fr_drain(end);
-    if fr != 0 && imp_now_us() >= end {
+    let t1 = imp_fast_us();
+    if fr != 0 && t1 >= end {
         more = 1;
     }
-    vr_rpc_us = wadd(vr_rpc_us, wsub(imp_now_us(), t0));
+    vr_rpc_us = wadd(vr_rpc_us, wsub(t1, t0));
     if fr != 0 && k == 0 {
         k = 1;
     }
     vr_n_req = wadd(vr_n_req, k);
     if k == 0 {
-        if vr_hot != 0 && imp_now_ms() < vr_hot {
+        if vr_hot != 0 && t1 / 1000 < vr_hot {
             return 1;
         }
         return 0;
     }
-    vr_hot = wadd(imp_now_ms(), VR_HOT_MS);
+    vr_hot = wadd(t1 / 1000, VR_HOT_MS);
     if k >= 16 || more == 1 {
         return 2;
     }

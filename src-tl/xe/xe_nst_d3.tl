@@ -71,17 +71,34 @@ fn xn_hk_on() -> u64 {
     return st_hk_nt;
 }
 
-// xn_wr of a slot whose trie key t32 is given (xe_nst.tl's): offered,
-// then written.
-// 0: disk3 takes no trie key at a write (state_disk3.tl bk_state_hslot_offer
-// keeps none), so x3 does not hash them ahead (x3_keys).
+// 1: x3 hashes the trie keys of the new seen and empty ring slots ahead
+// in its keccak256_many batches (x3_keys) and passes them directly to
+// disk3's bk_state_sstore_zh so v3t_sfill_h caches hs in the record table
+// and r3 streaming hashes nothing on L.
 @total fn xn_tkeys_on() -> u64 {
-    return 0;
+    return 1;
 }
 
 @span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_h(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
-    xn_offer(k32, t32);
-    return xn_wr(a20, k32, 0, v32);
+    if bk_state_sstore_zh(a20, k32, v32, t32, 0) != IfRes.Ok {
+        return 0;
+    }
+    if if_rec == 0 {
+        return XN_NOREC;
+    }
+    return if_rec;
+}
+
+// xn_wr_h when the caller already proved the slot's parent-state value is
+// zero (x3_put_nonce on a fresh seen entry or an empty ring slot).
+@span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_hz(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
+    if bk_state_sstore_zh(a20, k32, v32, t32, 1) != IfRes.Ok {
+        return 0;
+    }
+    if if_rec == 0 {
+        return XN_NOREC;
+    }
+    return if_rec;
 }
 
 // Cache prefetches (xe_nst.tl's): none over disk3, whose reads go

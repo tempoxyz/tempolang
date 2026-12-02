@@ -32,8 +32,8 @@ build genesis_vec src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl $S/drivers
 build rlp_vec src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl $S/drivers/rlp_vec.tl
 build trie src-tl/units.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/state_root.tl $S/lines.tl $S/drivers/trie.tl
 build rlp src-tl/units.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/drivers/rlp.tl
-build trie_dst src-tl/units.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/lines.tl $S/drivers/trie_dst.tl
-build mm_pool src-tl/units.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/lines.tl $S/drivers/mm_pool.tl
+build trie_dst src-tl/units.tl src-tl/lib/os.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/lines.tl $S/drivers/trie_dst.tl
+build mm_pool src-tl/units.tl src-tl/lib/os.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/lines.tl $S/drivers/mm_pool.tl
 build trie_gen src-tl/units.tl $S/lines.tl $S/drivers/trie_gen.tl
 build keccak_test src-tl/units.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/drivers/keccak_test.tl
 # run BIN [args] < input, retrying a freshly written binary that is busy
@@ -154,6 +154,9 @@ part 1 && [ -f tests/store/r3_eqv.sh ] && { TLC=${TL0C:-seed/tlc} sh tests/store
 part 2 && [ -f tests/store/v3_r3p.sh ] && { sh tests/store/v3_r3p.sh ${V3_R3P:-2 30} || fail=1; }
 # given roots against a model, kept with them, and r3 over the pages-only provider
 part 2 && [ -f tests/store/v2g.sh ] && { sh tests/store/v2g.sh ${V2G:-2 60} || fail=1; }
+# datadir v2's delta-layer reclaim with the layers' owner in another process: a
+# non-owner's empty view pinning, and a stale pin, never free a live layer
+part 1 && [ -f tests/store/v2l_repro.sh ] && { sh tests/store/v2l_repro.sh || fail=1; }
 # datadir v2's WAL ring guard: a record that would reach the live records is
 # refused, and what was acknowledged survives a power loss and recovery
 part 1 && [ -f tests/store/v2_ring.sh ] && { sh tests/store/v2_ring.sh || fail=1; }

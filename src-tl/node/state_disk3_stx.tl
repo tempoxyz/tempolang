@@ -500,7 +500,7 @@ fn d3x_span(a: u64, b: u64, punch: u64) -> u64 {
 
 @span(p, n) fn d3x_madv(p: u64, n: u64, punch: u64) -> u64 {
     if punch == 1 {
-        d3_punch(p, n);
+        os_punch(p, n);
         d3x_n_punched = wadd(d3x_n_punched, n);
         return 0;
     }
@@ -2710,10 +2710,10 @@ fn d3x_child(ppid: u64) -> ! {
         d3x_slow = 1000;
     }
     if d3x_c == 0 {
-        d3x_c = r3s_shm(D3X_CRB);
+        d3x_c = os_shm(D3X_CRB, 0, R3S_HALT);
     }
     if d3x_ar == 0 {
-        d3x_ar = r3s_shm(D3X_AB);
+        d3x_ar = os_shm(D3X_AB, 0, R3S_HALT);
     }
     let slot = v2e_reserve();
     if slot == 0 {

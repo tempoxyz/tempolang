@@ -75,7 +75,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-sh scripts/build0.sh -o "$T/xe_tl" src-tl/rt.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_ring.tl src-tl/xe/drivers/xe_ringbench.tl src-tl/xe/drivers/xe_sysbench.tl || { echo "xe_sys tl build FAILED"; exit 1; }
+sh scripts/build0.sh -o "$T/xe_tl" src-tl/rt.tl src-tl/lib/os.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_ring.tl src-tl/xe/drivers/xe_ringbench.tl src-tl/xe/drivers/xe_sysbench.tl || { echo "xe_sys tl build FAILED"; exit 1; }
 LANGS=${LANGS:-tl c}
 case " $LANGS " in
 *" c "*)

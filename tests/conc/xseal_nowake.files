@@ -1,6 +1,7 @@
 # a planted bug in xe_seal's helper for tests/conc/cases (src-tl/tests/mc_xseal.tl):
 # the helper answers without waking the caller
 rt.tl
+lib/os.tl
 store/lines.tl
 crypto/keccak.tl
 crypto/keccak_f.tl

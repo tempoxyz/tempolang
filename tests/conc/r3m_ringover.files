@@ -3,6 +3,7 @@
 # (r3_slot_at waits at RCAP + 1 records ahead, not RCAP - 2), so it
 # rewrites a record the worker has not read.
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/layout.tl
 crypto/keccak.tl

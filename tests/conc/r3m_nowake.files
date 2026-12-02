@@ -1,6 +1,7 @@
 # A planted bug (tests/conc/cases: must be caught): r3 (tests/conc/r3.files) whose r3_close
 # does not wake the workers.
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/layout.tl
 crypto/keccak.tl

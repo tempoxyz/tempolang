@@ -1,7 +1,7 @@
 // r3_dst.tl: the r3 root engine (store/r3.tl) against store/mpt_mem.tl's
 // root of a model, from scratch, every block.
 //
-//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [0 [WRAP [RESTART [HOT [EVICT [IDLE [SPLIT [PF]]]]]]]]]]]]
+//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [0 [WRAP [RESTART [HOT [EVICT [IDLE [SPLIT [PF [TAIL [TAILHOT]]]]]]]]]]]]]]
 //
 // A random base state (accounts, some with large storage; keys random or
 // clustered under long shared prefixes, down to the last nibble, so tries
@@ -64,6 +64,13 @@
 // still be the model's. Prints " splits= moves=". CANARY 92 (with EVICT
 // and SPLIT): worker 0 refuses every view advance; r3 must stop with
 // R3Err.Split (exit 3, w0_hashes=15) rather than give a wrong root.
+// TAIL T (store/r3.tl r3_config_tail): a late hash-ahead pass T records
+// before each block's predicted end (the previous block's records; this
+// driver's blocks vary in size, so it lands anywhere in a block or not at
+// all); TAIL 1: the adaptive late passes (up to 4 a block, timed from the
+// last block's pace and the passes' ns a write); TAILHOT 1: those passes
+// mark and hash the hot leaves listed so far (the close's walk of them,
+// mid-block). Every root must still be the model's.
 
 const DA = 1024;          // accounts
 const DS = 262144;        // slot entries
@@ -1807,7 +1814,7 @@ fn main() -> u64 {
     }
     if d_evp != 0 {
         // shared before r3_start: the workers inherit the mapping
-        d_snap = r3s_shm(D_SNB2);
+        d_snap = os_shm(D_SNB2, 0, R3S_HALT);
     }
     if rsk != 0 && lag != 0 {
         put_num(97);
@@ -1829,6 +1836,7 @@ fn main() -> u64 {
     if canary != 90 && canary != 91 && canary != 92 {
         r3_config(canary, 0);
     }
+    r3_config_tail(d_num(21, 0), d_num(22, 0));
     let inl = 0;
     if r == 0 {
         inl = 1;

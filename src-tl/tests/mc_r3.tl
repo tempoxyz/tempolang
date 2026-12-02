@@ -166,7 +166,7 @@ var mr_pf: [u8; 4096];              // MODE 4: the proof r3_pf_get returns
 // The oracle: block b's root, as the inline engine makes it (no workers),
 // in a forked child that writes every root to the shared page at mr_exp.
 @trusted("mc harness: an inline r3 in a forked child; its roots into the shared page mr_exp (32 bytes a block, at most 64 blocks)") fn mr_oracle() -> u64 {
-    mr_exp = r3s_shm(4096);
+    mr_exp = os_shm(4096, 0, R3S_HALT);
     let pid = r3s_fork();
     if pid == 0 {
         mr_inl = 1;

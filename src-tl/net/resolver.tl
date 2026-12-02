@@ -679,7 +679,7 @@ fn rv_key(k: u64) -> u64 {
         rv_bk[2] = k & 255;
         return 3;
     }
-    rt_fatal(70);
+    // past RV_MAXTX (rv_list_root stops before): refused
     return 0;
 }
 
@@ -728,6 +728,10 @@ fn rv_key(k: u64) -> u64 {
             vl = rl;
         }
         let kl = rv_key(k);
+        if kl == 0 {
+            mpt_truncate(m);
+            return 0;
+        }
         // the key in rv_bk, the value inside b (rv_at halts otherwise)
         let kn = kl;
         let kb = mem_sl(bufaddr(rv_bk), 16, 0, kn);
@@ -866,7 +870,7 @@ var rv_fs_ok: BodyOk;
 // A wanted block (entry e) arrived and passed its checks.
 fn rv_take(ok: BodyOk, e: u64) -> u64 {
     if e >= RV_W {
-        rt_fatal(70);
+        // no such entry: not taken
         return 0;
     }
     rv_got = mem_inc(rv_got);
@@ -879,8 +883,7 @@ fn rv_take(ok: BodyOk, e: u64) -> u64 {
         return 0;
     }
     if n > 4294967296 {
-        // the old loop's fuel ran out
-        rt_fatal(70);
+        // past the loop's fuel: not printed
         return 0;
     }
     put('Q');
@@ -903,8 +906,7 @@ fn rv_take(ok: BodyOk, e: u64) -> u64 {
 
 @span(m, RV_TXN) fn rv_send(peer: u64, m: u64, n: u64) -> u64 {
     if n > RV_TXN {
-        // every message sent is built in rv_tx
-        rt_fatal(70);
+        // every message sent is built in rv_tx: not sent
         return 0;
     }
     rv_print('>', peer, m, n);
@@ -1063,7 +1065,7 @@ fn rv_bf_fail(now: u64) -> u64 {
     let all = 1;
     let nn = np_n;
     if nn > NP_MAX {
-        rt_fatal(70);
+        // no member table: the height stays wanted
         return 0;
     }
     let i = 0;
@@ -1147,7 +1149,7 @@ fn rv_bf_tick(now: u64) -> u64 {
     }
     let nn = np_n;
     if nn > NP_MAX {
-        rt_fatal(70);
+        // no member table: nothing sent
         return 0;
     }
     let p = U64_ALL;
@@ -1342,10 +1344,7 @@ fn rv_local() -> u64 {
         }
         it = it + 1;
     }
-    if rv_lqt < rv_lqh {
-        // the old loop's fuel ran out
-        rt_fatal(70);
-    }
+    // entries left (rv_lqt < rv_lqh) are read on the next call
     return 0;
 }
 
@@ -1524,7 +1523,7 @@ fn rv_local() -> u64 {
         rv_flen[f] = cl;
         return 1;
     }
-    rt_fatal(70);
+    // f < RV_NF above: not kept
     return 0;
 }
 
@@ -1581,7 +1580,7 @@ fn rv_alloc(at: u64) -> u64 {
         rv_end(r);              // the oldest waiting one makes room
         let fr = rv_free_of(r);
         if fr == 0 {
-            rt_fatal(70);
+            // not free after rv_end: no entry
             return U64_ALL;
         }
         rv_go_want(fr);
@@ -1591,7 +1590,7 @@ fn rv_alloc(at: u64) -> u64 {
         rv_wkind[r] = 0;
         return r;
     }
-    rt_fatal(70);
+    // r < RV_W above: no entry
     return U64_ALL;
 }
 
@@ -1652,13 +1651,12 @@ fn rv_have_notar(ep: u64, v: u64) -> u64 {
             it = it + 1;
         }
         if q < qh {
-            // the old loop's fuel ran out
-            rt_fatal(70);
+            // past the loop's fuel: not queued
             return 0;
         }
         let t = rv_lqt;
         if t > qh {
-            rt_fatal(70);
+            // not a queue: not queued
             return 0;
         }
         if qh - t < RV_NL {
@@ -1694,13 +1692,12 @@ fn rv_have_notar(ep: u64, v: u64) -> u64 {
 
 // The next connected member not yet asked for entry e (all asked: start over).
 fn rv_pick(e: u64) -> u64 {
+    // no entry or no member table: none
     if e >= RV_W {
-        rt_fatal(70);
         return U64_ALL;
     }
     let nn = np_n;
     if nn > NP_MAX {
-        rt_fatal(70);
         return U64_ALL;
     }
     let pass = 0;
@@ -1723,7 +1720,7 @@ fn rv_pick(e: u64) -> u64 {
 // A request that failed (timeout, error, bad block): ask another peer.
 fn rv_retry(e: u64, now: u64) -> u64 {
     if e >= RV_W {
-        rt_fatal(70);
+        // no such entry
         return 0;
     }
     let t = rv_sent_of(e);
@@ -1824,8 +1821,8 @@ fn rv_resp_hdr(len: Len) -> u64 {
 // Response with pre (pl bytes, may be 0) then block digest d from the ring
 // or the store; its length, 0 when the block is not held.
 @span(d, 32, pre, pl) fn rv_resp_block(d: u64, pre: u64, pl: u64) -> u64 {
+    // a length past these bounds is not served (the request gets Error)
     if pl > RV_CMAX {
-        rt_fatal(70);
         return 0;
     }
     let s = rv_sfind(d);
@@ -1834,7 +1831,6 @@ fn rv_resp_hdr(len: Len) -> u64 {
         let k = rv_resp_hdr(pl + sl);
         // k <= 12 (9 and a varint below 2^21), the copies end in rv_tx
         if k > 64 {
-            rt_fatal(70);
             return 0;
         }
         rv_cpy(rv_txg() + k, pre, pl);
@@ -1849,13 +1845,10 @@ fn rv_resp_hdr(len: Len) -> u64 {
     let cl = bs_ecl(e);
     if bl > BS_BMAX || cl > BS_CMAX {
         // an entry's lengths were checked when it was indexed
-        rt_fatal(70);
         return 0;
     }
     let vl = rv_vlen(pl + bl);
     if vl > 10 {
-        // an entry's lengths were checked when it was indexed
-        rt_fatal(70);
         return 0;
     }
     let at = 9 + vl + pl;
@@ -1868,7 +1861,6 @@ fn rv_resp_hdr(len: Len) -> u64 {
     }
     let k = rv_resp_hdr(pl + bl);
     if k > 74 {
-        rt_fatal(70);
         return 0;
     }
     rv_cpy(rv_txg() + k, pre, pl);
@@ -1883,8 +1875,8 @@ fn rv_answer(m: u64) -> u64 {
         sub = ks;
     }
     if sub > 2 {
-        rt_fatal(70);
-        return 0;
+        // answered Error
+        return rv_err(rv_txg(), rv_id);
     }
     rv_kin[sub] = mem_inc(rv_kin[sub]);
     let k = 0;
@@ -1900,15 +1892,16 @@ fn rv_answer(m: u64) -> u64 {
             let cl = bs_ecl(e);
             let bl = bs_ebl(e);
             if cl > BS_CMAX || bl > BS_BMAX {
-                // an entry's lengths were checked when it was indexed
-                rt_fatal(70);
-                return 0;
+                // an entry's lengths were checked when it was indexed:
+                // answered Error
+                rv_serr = mem_inc(rv_serr);
+                return rv_err(rv_txg(), rv_id);
             }
             let len = cl + bl;
             let vl = rv_vlen(len);
             if vl > 10 {
-                rt_fatal(70);
-                return 0;
+                rv_serr = mem_inc(rv_serr);
+                return rv_err(rv_txg(), rv_id);
             }
             let at = 9 + vl;
             let ro = RV_HEAD + at - BS_HDR;
@@ -1916,8 +1909,8 @@ fn rv_answer(m: u64) -> u64 {
             if bs_read(e, mem_sl(rv_txbg(), RV_TXBN, ro, rn), rn) == 1 {
                 let h = rv_resp_hdr(len);
                 if h > 74 {
-                    rt_fatal(70);
-                    return 0;
+                    rv_serr = mem_inc(rv_serr);
+                    return rv_err(rv_txg(), rv_id);
                 }
                 k = h + len;
             }
@@ -2017,7 +2010,7 @@ fn rv_stats() -> u64 {
 // the notarization's length; rv_got_dig the block's digest).
 fn rv_split_notar(m: u64, e: u64) -> u64 {
     if e >= RV_W {
-        rt_fatal(70);
+        // no such entry: refused
         return 0;
     }
     let off = rv_off;
@@ -2086,7 +2079,7 @@ fn rv_match(from: u64) -> u64 {
     return RV_W;
 }
 
-@run @span(m, n) fn rv_on_msg(from: u64, m: u64, n: u64, now: u64) -> u64 {
+@input @run @span(m, n) fn rv_on_msg(from: u64, m: u64, n: u64, now: u64) -> u64 {
     rv_print('<', from, m, n);
     if rv_decode(m, n) == 0 {
         return 0;
@@ -2339,7 +2332,7 @@ const RV_SY_DIGN = 2048;
 // it); one that dropped a request (rv_sy_drop) stays at RV_SY_RATE.
 fn rv_sy_room(i: u64, now: u64) -> u64 {
     if i >= NP_MAX {
-        rt_fatal(70);
+        // not a member: no room
         return 0;
     }
     if rv_sy_pin[i] >= RV_SY_PINF {
@@ -2368,8 +2361,9 @@ fn rv_sy_room(i: u64, now: u64) -> u64 {
     }
     let dt = mem_sub(now, rv_sy_tt[i]);
     if dt > 41175768021673106 {
-        // U64_ALL / RV_SY_FREE: dt * rate could trap (a gap of a million years)
-        rt_fatal(70);
+        // U64_ALL / RV_SY_FREE: dt * rate could trap (a gap of a million
+        // years); refill from now on
+        rv_sy_tt[i] = now;
         return 0;
     }
     let t = mem_add(rv_sy_tok[i], dt * r);
@@ -2386,14 +2380,15 @@ fn rv_sy_room(i: u64, now: u64) -> u64 {
 // at RV_SY_RATE from now on; another member is asked.
 fn rv_sy_drop(s: u64, now: u64) -> u64 {
     if s >= RV_SY_W {
-        rt_fatal(70);
+        // no such slot
         return 0;
     }
     rv_sy_tmo = mem_inc(rv_sy_tmo);
     let p = rv_sy_peer[s];
     if p >= NP_MAX {
-        // rv_sy_pin[p] trapped
-        rt_fatal(70);
+        // not a member (rv_sy_pin[p] trapped): asked again
+        rv_sy_st[s] = 1;
+        rv_sy_at[s] = now;
         return 0;
     }
     let pin = rv_sy_pin[p];
@@ -2429,13 +2424,12 @@ fn rv_sy_spend(i: u64, now: u64) -> u64 {
 // the fewest in flight. U64_ALL none now; every connected member asked:
 // the height waits RV_SY_BACK ms.
 fn rv_sy_pick(s: u64, now: u64) -> u64 {
+    // no such slot or no member table: none now
     if s >= RV_SY_W {
-        rt_fatal(70);
         return U64_ALL;
     }
     let nn = np_n;
     if nn > NP_MAX {
-        rt_fatal(70);
         return U64_ALL;
     }
     let best = U64_ALL;
@@ -2465,20 +2459,17 @@ fn rv_sy_pick(s: u64, now: u64) -> u64 {
 // The member that answered slot s sent a bad finalization or block: not
 // asked again while another connected member is not shunned.
 fn rv_sy_shun_peer(s: u64) -> u64 {
+    // no such slot or member (rv_sy_shun[p] trapped): nobody shunned
     if s >= RV_SY_W {
-        rt_fatal(70);
         return 0;
     }
     let p = rv_sy_peer[s];
     if p >= NP_MAX {
-        // rv_sy_shun[p] trapped
-        rt_fatal(70);
         return 0;
     }
     rv_sy_shun[p] = 1;
     let nn = np_n;
     if nn > NP_MAX {
-        rt_fatal(70);
         return 0;
     }
     let i = 0;
@@ -2498,16 +2489,14 @@ fn rv_sy_shun_peer(s: u64) -> u64 {
 
 fn rv_sy_fail(s: u64, now: u64) -> u64 {
     if s >= RV_SY_W {
-        rt_fatal(70);
+        // no such slot
         return 0;
     }
     let p = rv_sy_peer[s];
-    if p > 63 {
-        // the shift trapped
-        rt_fatal(70);
-        return 0;
+    // a member past 63 (the shift trapped) is not marked tried
+    if p <= 63 {
+        rv_sy_tried[s] = rv_sy_tried[s] | (1 << p);
     }
-    rv_sy_tried[s] = rv_sy_tried[s] | (1 << p);
     rv_sy_st[s] = 1;
     rv_sy_at[s] = now;
     return 0;
@@ -2523,7 +2512,7 @@ fn rv_sy_unpin(p: u64) -> u64 {
             return 0;
         }
     }
-    rt_fatal(70);
+    // nothing in flight to that member: unchanged
     return 0;
 }
 
@@ -2533,7 +2522,7 @@ fn rv_sy_unpin(p: u64) -> u64 {
     }
     let base = rv_sy_base;
     if base > RV_SY_HMAX {
-        rt_fatal(70);
+        // no window that high: nothing asked
         return 0;
     }
     let k = 0;
@@ -2546,11 +2535,7 @@ fn rv_sy_unpin(p: u64) -> u64 {
         if rv_sy_h[s] != h || rv_sy_st[s] == 0 {
             if rv_sy_st[s] == 2 {
                 let p = rv_sy_peer[s];
-                if p >= NP_MAX {
-                    rt_fatal(70);
-                    return 0;
-                }
-                if rv_sy_pin[p] > 0 {
+                if p < NP_MAX && rv_sy_pin[p] > 0 {
                     rv_sy_unpin(p);
                 }
             }
@@ -2667,7 +2652,13 @@ fn rv_sy_match(from: u64) -> u64 {
             rv_sy_fail(s, now);
             return 1;
         }
-        return rv_sy_keep(ok, s, b, len, now);
+        if rv_sy_keep(ok, s, b, len, now) == 1 {
+            return 1;
+        }
+        rv_sy_bad = mem_inc(rv_sy_bad);
+        rv_sy_shun_peer(s);
+        rv_sy_fail(s, now);
+        return 1;
     }
     let ncl = rv_fin_split(m, rv_sy_h[s], d);
     if ncl == 0 || ncl > RV_CMAX || ncl > len || off > mn || off + len > mn {
@@ -2680,7 +2671,9 @@ fn rv_sy_match(from: u64) -> u64 {
     let bok = rv_fs_ok;
     if bok != 0 {
         if bl <= RV_BMAX {
-            return rv_sy_keep_fin(bok, s, mem_sl(rv_msgs(m, mn), mn, off, len), ncl, len, now);
+            if rv_sy_keep_fin(bok, s, mem_sl(rv_msgs(m, mn), mn, off, len), ncl, len, now) == 1 {
+                return 1;
+            }
         }
     }
     rv_sy_bad = mem_inc(rv_sy_bad);
@@ -2692,13 +2685,12 @@ fn rv_sy_match(from: u64) -> u64 {
 // A finalization and its block (ncl and n - ncl bytes at m) for slot s,
 // the block checked against its header (rv_fin_split).
 @span(m, n) fn rv_sy_keep_fin(ok: BodyOk, s: u64, m: u64, ncl: u64, n: u64, now: u64) -> u64 {
+    // past the slot's bounds: not kept (rv_sy_resp refuses it)
     if s >= RV_SY_W || ncl > n || ncl > RV_CMAX || n > RV_SY_SLOT {
-        rt_fatal(70);
         return 0;
     }
     let bl = n - ncl;
     if bl > RV_BMAX {
-        rt_fatal(70);
         return 0;
     }
     rv_cpy(rv_sy_bufg() + RV_SY_SLOT * s, m, n);
@@ -2718,7 +2710,7 @@ var rv_sy_bok: [BodyOk; RV_SY_W];
 
 @span(b, n) fn rv_sy_keep(ok: BodyOk, s: u64, b: u64, n: u64, now: u64) -> u64 {
     if s >= RV_SY_W || n > RV_BMAX {
-        rt_fatal(70);
+        // past the slot's bounds: not kept (rv_sy_resp refuses it)
         return 0;
     }
     rv_cpy(rv_sy_bufg() + RV_SY_SLOT * s, b, n);
@@ -2766,7 +2758,7 @@ fn rv_sy_ready(now: u64) -> u64 {
     }
     let base = rv_sy_base;
     if base > RV_SY_HMAX {
-        rt_fatal(70);
+        // no window that high: no run
         return 0;
     }
     let k = 1;
@@ -2778,8 +2770,8 @@ fn rv_sy_ready(now: u64) -> u64 {
         }
         let p = rv_sy_bufg() + RV_SY_SLOT * s;
         if h == 0 {
-            rt_fatal(70);
-            return 0;
+            // base + k wrapped (base <= RV_SY_HMAX): the run ends
+            break;
         }
         if rv_binfo(p + rv_sy_scl[s], rv_sy_sbl[s]) == 0 || mem_eq(rv_bparg(), rv_sy_digg() + 32 * ((h - 1) % RV_SY_W), 32) == 0 {
             break;
@@ -2819,8 +2811,7 @@ var rv_sy_rgap: u64;
 @run @bound(1000) fn rv_sy_trim(k: u64) -> u64 {
     let base = rv_sy_base;
     if k > RV_SY_W || base > RV_SY_HMAX {
-        // the loop's fuel ran out, or base + j trapped
-        rt_fatal(70);
+        // past the loop's fuel, or base + j trapped: no run
         return 0;
     }
     let last = 0;
@@ -2834,7 +2825,7 @@ var rv_sy_rgap: u64;
     rv_sy_rgap = 0;
     let lk = last;
     if lk > RV_SY_W {
-        rt_fatal(70);
+        // last <= k <= RV_SY_W: no run
         return 0;
     }
     j = 0;
@@ -2853,8 +2844,7 @@ var rv_sy_rgap: u64;
     let base = rv_sy_base;
     let hk = wadd(base, k);
     if hk < base {
-        // base + k trapped
-        rt_fatal(70);
+        // base + k trapped: not held
         return 0;
     }
     let s = hk % RV_SY_W;
@@ -2872,7 +2862,7 @@ var rv_sy_rgap: u64;
 // check (a BodyOk) is stored on the catch-up path.
 @run fn rv_sy_store(ok: BodyOk, s: u64, cl: u64) -> u64 {
     if s >= RV_SY_W {
-        rt_fatal(70);
+        // no such slot: not stored
         return 0;
     }
     let p = rv_sy_bufg() + RV_SY_SLOT * s;
@@ -3048,7 +3038,7 @@ fn rv_sy_fin(i: u64) -> SyFin {
 // The run's first ok heights checked: the caller applies them from base.
 fn rv_sy_accept(r: SyRun, ok: u64) -> SyOk {
     if ok == 0 || ok > rv_sy_rk {
-        rt_fatal(70);
+        // more heights than the run holds: none accepted (callers stop)
         return 0;
     }
     rv_sy_rk = 0;
@@ -3098,8 +3088,7 @@ fn rv_dv_store(i: u64) -> u64 {
     let bl = bs_bl;
     let dv = rv_dv_bufg();
     if rv_dv_c < dv {
-        // rv_dv_at set it inside rv_dv_buf
-        rt_fatal(70);
+        // rv_dv_at set it inside rv_dv_buf: not stored
         return 0;
     }
     let c = mem_sl(dv, RV_DV_BUFN, rv_dv_c - dv, cl);

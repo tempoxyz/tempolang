@@ -25,6 +25,7 @@
 // node/voter.tl vt_node_block: 1 when a peer block's transactions are kept
 // as their bytes at its arrival (xe_x3v.tl); never here
 @total fn xe_vfy_lazy() -> u64 { return 0; }
+@total fn xe_vfy_pf_skip() -> u64 { return 0; }
 // node/import.tl's build: the receipts root by xe's ordered trie (xe_pipe.tl); 0 here: trie_root
 @total @span(out, 32) fn xe_rroot(out: u64) -> u64 { return 0; }
 // node/voter.tl: a block finalized (its digest); xe_pipe.tl's frees the refs of

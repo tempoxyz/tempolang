@@ -285,7 +285,7 @@ fn d3_env_read() -> u64 {
 }
 
 // the world seam: thin syscall wrappers a simulation world replaces
-world state_disk3_os { env: d3_slurp; disk: d3_punch; }
+world state_disk3_os { env: d3_slurp; }
 
 @total @span(dst, cap) fn d3_slurp(dst: u64, cap: u64) -> u64 {
     let fd = syscall6(2, bufaddr(d3_cgp), 0, 0, 0, 0, 0);
@@ -304,11 +304,6 @@ world state_disk3_os { env: d3_slurp; disk: d3_punch; }
     }
     syscall6(3, fd, 0, 0, 0, 0, 0);
     return k;
-}
-
-@total @span(p, n) fn d3_punch(p: u64, n: u64) -> u64 {
-    syscall6(28, p, n, 9, 0, 0, 0);
-    return 0;
 }
 
 // TL_V3_RT_MIB from the environment, in [1, D3_MAX_MIB], else the budget
@@ -540,11 +535,11 @@ fn d3_getpid() -> u64 {
     st_kempty = bufaddr(d3_kempty);
     d3_eroot[0] = 128;
     st_keccak256(bufaddr(d3_eroot), 1, bufaddr(d3_eroot));
-    d3_cix = v3t_shm(D3_CIXB);
-    d3_cent = v3t_shm(D3_CEB);
+    d3_cix = os_shm(D3_CIXB, 1, V3T_HALT);
+    d3_cent = os_shm(D3_CEB, 1, V3T_HALT);
     // shared, as the index and the entries: the split mempool process
     // reads codes the node cached (node/state_disk3_rd.tl)
-    d3_cb = v3t_shm(D3_CBYTES);
+    d3_cb = os_shm(D3_CBYTES, 1, V3T_HALT);
     d3_ga = mpt_block(D3_GAB, 1);
     d3_gs = mpt_block(D3_GSB, 1);
     d3_gen = 1;
@@ -883,6 +878,35 @@ var d3_n_shint_miss: u64;          // hints given that no longer held
         }
     }
     return v3t_sfill(o, a, addr20, slot32, v);
+}
+
+// d3_slot with pre-hashed trie key hk32 = keccak256(slot32), and z 1 when
+// the caller already proved the slot's parent-state value is zero (xe's
+// x3_put_nonce on a fresh seen entry or an empty ring slot): on a
+// record-table miss the slot has no uncommitted version (eviction drops
+// clean entries only), so its committed value is zero and the store read
+// is skipped; v3t_sfill_h caches hk32 so r3 streaming hashes nothing on L.
+@span(addr20, 20, slot32, 32, hk32, 32) fn d3_slot_zh(addr20: u64, slot32: u64, hk32: u64, z: u64) -> u64 {
+    let s = v3t_sfind(addr20, slot32);
+    if s != 0 {
+        return s;
+    }
+    let o = v3t_own(D3Site.Slot);
+    let a = d3_acct(addr20);
+    d3_n_fills_s = wadd(d3_n_fills_s, 1);
+    let v = bufaddr(d3_sv);
+    v3t_z32(v, 32, 0);
+    if z == 0 && d3_scold(a) == 1 {
+        if d3h_answer(addr20, slot32, v) == 0 {
+            if d3pf_side_slot(addr20, slot32, v) == 0 {
+                d3_n_store_s = wadd(d3_n_store_s, 1);
+                let t0 = r3s_now();
+                d3_v2_slot(addr20, slot32, v);
+                d3_ns_store = wadd(d3_ns_store, wsub(r3s_now(), t0));
+            }
+        }
+    }
+    return v3t_sfill_h(o, a, addr20, slot32, v, hk32);
 }
 
 // The newest pending block of the current position: the open block, else
@@ -1274,6 +1298,29 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
         return IfRes.Unavailable;
     }
     let s = d3_slot_hinted(addr20, slot32);
+    let a = v3t_sacct(s);
+    let cur = bufaddr(d3_sv);
+    v3t_sget(s, cur);
+    if v3t_aexists(a) == 1 && v3t_eq32(cur, 32, 0, val32, 32, 0) == 1 {
+        return IfRes.Ok;
+    }
+    d3_wrote();
+    d3_touch(a);
+    return d3s_sput(s, val32);
+}
+
+// bk_state_sstore with pre-hashed trie key hk32 = keccak256(slot32), and
+// z 1 when the caller already proved the slot's parent-state value is zero
+// (xe_nst_d3.tl xn_wr_h / xn_wr_hz).
+@span(addr20, 20, slot32, 32, val32, 32, hk32, 32) fn bk_state_sstore_zh(addr20: u64, slot32: u64, val32: u64, hk32: u64, z: u64) -> u64 {
+    d3_init();
+    if d3_rd() == 1 {
+        return d3r_sstore(addr20, slot32, val32);
+    }
+    if d3_need_block() == 1 {
+        return IfRes.Unavailable;
+    }
+    let s = d3_slot_zh(addr20, slot32, hk32, z);
     let a = v3t_sacct(s);
     let cur = bufaddr(d3_sv);
     v3t_sget(s, cur);

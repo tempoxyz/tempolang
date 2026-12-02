@@ -128,7 +128,7 @@ const XQ_BS0 = 200000;
 var xq_ntpend: u64;               // 1 after a non-temporal copy not yet fenced (xq_pub fences)
 var xq_canary: u64;               // tests: 1 peek releases at once, 2 arena never pads, 3 flat barrier skips the last word
 
-var xq_rp0: u64;                  // the role page (xo_wof)
+var xq_rp0: u64;                  // the role page (os_wof)
 var xq_m_role: [u8; 40] = "\nxe_ring: endpoint outside its role: ";
 var xq_m_set: [u8; 40] = "\nxe_ring: role set twice: ";
 
@@ -293,7 +293,7 @@ fn xq_attach() -> u64 {
 // zero-filled rather than mapping its own.
 @total fn xq_roleinit() -> u64 {
     if xq_rp0 == 0 {
-        xq_rp0 = xo_wof();
+        xq_rp0 = os_wof(XO_HALT);
     }
     return 0;
 }

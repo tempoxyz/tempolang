@@ -1,4 +1,5 @@
 rt.tl
+lib/os.tl
 xe/xe_sys.tl
 xe/xe_rec.tl
 xe/xe_kern.tl

@@ -938,6 +938,35 @@ fn ly_l3(cpu: u64) -> u64 {
     return ly_aff(2, 0);
 }
 
+// ly_child for a stage process of the leader's block pipeline (xe/xe_x4.tl's
+// sealer with TL_XE_RSEAL=1): the pool's CPUs on the leader's L3, so a
+// block's handoff between them stays in one CCD; the pool's when that L3
+// has none left. Does nothing when no core is reserved, as ly_child.
+@total fn ly_child_l3() -> u64 {
+    if ly_nr == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < 128 fuel 128 {
+        ly_rm[i] = 0;
+        i = i + 1;
+    }
+    let n = 0;
+    let k = 0;
+    while k < ly_n && k < LY_CMAX fuel 1024 {
+        let c = ly_cpu[k];
+        if c < LY_CMAX && ly_l3v[k] == ly_l3l && ((ly_pm[c / 8] >> (c % 8)) & 1) == 1 {
+            ly_rm[c / 8] = ly_rm[c / 8] | (1 << (c % 8));
+            n = wadd(n, 1);
+        }
+        k = k + 1;
+    }
+    if n == 0 {
+        return ly_aff(2, 0);
+    }
+    return ly_aff(1, 0);
+}
+
 // ly_child for a worker that runs while the leader waits for it (r3's at a
 // block's close; TL_FULL_R3_ONL=0 keeps them on the pool's): the pool's CPUs
 // and the leader's.

@@ -1,5 +1,6 @@
 # xe_seal's root helper under the model checker (src-tl/tests/mc_xseal.tl)
 rt.tl
+lib/os.tl
 store/lines.tl
 crypto/keccak.tl
 crypto/keccak_f.tl

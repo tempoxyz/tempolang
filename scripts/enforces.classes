@@ -1,0 +1,23 @@
+# tests/bugrev class= slug, then its docs/BUGS.md class row (tab-separated)
+out-of-order-state	out-of-order / wrong state
+wrong-state-write	out-of-order / wrong state
+checker-unsound	checker unsound (tl0c accepted or trapped)
+wrong-fork-gate	wrong fork gate (incl. fork-gated ABI decoding)
+capacity	capacity (full table dropped, halted or overran)
+parity-semantics	reference parity (wrong value or error)
+unchecked-index-bounds	unchecked index / bounds
+resource-lifecycle	resource lifecycle (workers, children, waits)
+unbounded-cost	unbounded cost
+run-phase-allocation	run-phase allocation (map, allocate or grow on the block path)
+stale-read	stale read (cached value reused after a change)
+uncleared-padding	uncleared padding (stale bytes in record words)
+missing-validation	missing validation
+missing-gas-charge	missing gas charge
+missed-gas-read	missing gas charge
+overflow-width	overflow / width
+validate-before-access	validate before access
+unit-mixup	unit mix-up (one quantity used as another, or a narrowed number as the full one)
+gas-order	gas order
+harness	harness and config (bench, verify, build lists, docs)
+constant-time	constant time (secret-dependent timing)
+test-only-in-node	test-only code in node builds

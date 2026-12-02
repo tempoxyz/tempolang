@@ -14,7 +14,7 @@ W=${KEEP_W:-$(mktemp -d)}; [ -n "${KEEP_W:-}" ] || trap 'rm -rf "$W"' EXIT; mkdi
 STATE_FILES=full
 export STATE_FILES
 . "$S/node/sources.sh" > /dev/null
-HEAD="$S/rt.tl $S/node/hex.tl"
+HEAD="$S/rt.tl $S/lib/os.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 "$TLC" build0 $HEAD $CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $S/node/voter.tl $S/node/propose.tl $S/node/admok.tl $S/node/pr_lane.tl $S/node/enc_bnd.tl $S/node/pr_hx.tl $S/node/pr_held.tl $S/node/vpx.tl $S/node/vt_cert_none.tl $S/node/val_rpc_none.tl $S/drivers/node_enc_bnd.tl -o "$W/neb" > /dev/null
 python3 tests/node/enc_bnd/gen.py ${SEED:-1} ${N:-3000} > "$W/in"

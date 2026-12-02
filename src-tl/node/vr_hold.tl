@@ -47,7 +47,7 @@ const VRH_C_W = 136;       // spv's shared words (node/val_rpc.tl SPV_C_*): bw,
 const VRH_C_TK = 144;      // the ready records taken (type 1),
 const VRH_C_FIN = 152;     // the finalized tip's number (the stats line)
 
-// The hold's state (node/val_rpc.tl vr_hold_tick, vr_hold_ms).
+// The hold's state (node/val_rpc.tl vr_hold_tick).
 var vr_k_hold: [u8; 16] = "TL_RPC_HOLD=";
 var vr_k_holdms: [u8; 16] = "TL_RPC_HOLD_MS=";
 var vr_k_rqus: [u8; 16] = "TL_FW_RQ_US=";

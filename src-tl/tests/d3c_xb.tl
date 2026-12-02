@@ -135,8 +135,8 @@ fn dxb_init() -> u64 {
         dxb_t = 200000;
     }
     if dxb_t != 0 {
-        dxb_cp = v2l_shm(DXB_CB);
-        dxb_wb = v2l_shm(DXB_WB);
+        dxb_cp = os_shm(DXB_CB, 2097152, 78);
+        dxb_wb = os_shm(DXB_WB, 2097152, 78);
     }
     if dxb_t != 0 && dxb_wbk == 1 {
         dxb_lp = mpt_block(DXB_LB, 1);

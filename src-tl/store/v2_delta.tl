@@ -72,6 +72,8 @@ var v2l_ids: [u64; 4096];         // layer l's id (private)
 var v2l_next: u64;                // the next layer's id
 var v2l_r0p: u64;                 // the oldest retained id at the reclaim before
 var v2l_pz: u64;                  // the ring is freed up to here
+var v2l_pzid: u64;                // the id whose start v2l_pz is (ids below it are freed)
+var v2l_nback: u64;               // reclaims whose bound was below v2l_pzid: nothing freed
 var v2l_zero: [u8; 32];
 var v2l_pend: u64;                // the pending layer's id + 1 (0: none)
 var v2l_pendb: u64;
@@ -98,7 +100,10 @@ var v2l_ai_hk: [u8; 32];
 // counters
 var v2l_appends: u64;
 var v2l_canary: u64;              // 1: v2l_leaves merges the layers one by one;
-                                  // 2: the union forgets wipes (must be caught)
+                                  // 2: the union forgets wipes (must be caught);
+                                  // 4: a non-owner's empty view pins its own stale
+                                  // next id; 5: a reclaim bound below the freed
+                                  // id is taken (4 and 5 must be caught)
 var v2l_hits: u64;
 var v2l_veiled: u64;              // 1: the top layer is hidden (v2l_veil)
 var v2l_rscan: u64;               // 1: a reader that keeps no union (v2l_rd_scan)
@@ -112,9 +117,9 @@ var v2l_rscan: u64;               // 1: a reader that keeps no union (v2l_rd_sca
     if v2l_ready == 1 {
         return 0;
     }
-    v2l_ar = v2l_shm(V2L_ARB);
-    v2l_tab = v2l_shm(V2L_TB);
-    v2l_ctl = v2l_shm(V2L_CB);
+    v2l_ar = os_shm(V2L_ARB, 2097152, 78);
+    v2l_tab = os_shm(V2L_TB, 2097152, 78);
+    v2l_ctl = os_shm(V2L_CB, 2097152, 78);
     v2l_pid = v2l_getpid();
     v2l_ov = mpt_block(V2L_OVB, 1);
     v2l_ov2 = mpt_block(V2L_OVB, 1);
@@ -125,23 +130,9 @@ var v2l_rscan: u64;               // 1: a reader that keeps no union (v2l_rd_sca
 
 // --- the shared regions ----------------------------------------------------------
 
-// The layer index's shared regions, process ids and page release.
-world v2_delta_os { spawn: v2l_shm, v2l_getpid, v2l_alive; disk: v2l_punch_raw; }
-
-// The index's regions ask for huge pages, as v3t_shm's do: fork(2) copies no
-// page tables of shared memory, so every forked reader (the mempool process,
-// the build and verify children) faults at its first touch of each page;
-// where the host's shmem honours MADV_HUGEPAGE (shmem_enabled advise, the
-// harness's TL_SHMEM_THP) a fault maps 2 MiB. Maps under 2 MiB stay as they are.
-// mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS |
-// MAP_NORESERVE): n bytes shared with the processes forked after it; then,
-// for n of 2 MiB or more, madvise(p, n, MADV_HUGEPAGE), its result ignored.
-@halts("start-up: halts (78) when the shared mmap fails") @span(return, n) fn v2l_shm(n: u64) -> u64 {
-    let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if p > 18446744073709547520 || p == 0 { exit(78); }
-    if n >= 2097152 { syscall6(28, p, n, 14, 0, 0, 0); }
-    return p;
-}
+// The layer index's process ids (its shared regions and page release are
+// lib/os.tl os_shm and os_punch).
+world v2_delta_os { spawn: v2l_getpid, v2l_alive; }
 
 @total fn v2l_getpid() -> u64 {
     return syscall6(39, 0, 0, 0, 0, 0, 0);
@@ -155,10 +146,6 @@ world v2_delta_os { spawn: v2l_shm, v2l_getpid, v2l_alive; disk: v2l_punch_raw; 
         return 1;
     }
     return 0;
-}
-
-@total @span(p, n) fn v2l_punch_raw(p: u64, n: u64) -> u64 {
-    return syscall6(28, p, n, 9, 0, 0, 0);
 }
 
 // The process that writes the shared regions from now on (disk3's stager,
@@ -245,9 +232,17 @@ fn v2l_pin_set(i: u64, idp1: u64, pid: u64) -> u64 {
     return 0;
 }
 
-// The node's oldest live id (the next id when no layer lives).
+// The node's oldest live id (the next id when no layer lives). v2l_next
+// moves only in the process that writes the layers (v2l_write), so in any
+// other (a reader, or the validator once the stager owns the layers) an
+// empty view takes the published next id: its own v2l_next is the one it
+// had when it last wrote, and a pin at it (v2e_reserve) would name bytes
+// the owner freed long ago. Canary 4 (tests): the private one.
 fn v2l_oldest() -> u64 {
     if v2l_n == 0 {
+        if v2l_mine() == 0 && v2l_ctl != 0 && v2l_canary != 4 {
+            return v2l_cr(56);
+        }
         return v2l_next;
     }
     return v2l_id(0);
@@ -306,7 +301,7 @@ fn v2l_punch(a: u64, b: u64) -> u64 {
     if y > x && y <= V2L_ARB {
         let len = y - x;
         let q = v2l_at(x, len);
-        v2l_punch_raw(q, len);
+        os_punch(q, len);
         v2l_punched = wadd(v2l_punched, len);
     }
     return 0;
@@ -319,6 +314,10 @@ fn v2l_reclaim() -> u64 {
         return 0;
     }
     let r0 = v2l_oldest();
+    // the view this process published visible before it reads the pins: a
+    // reader stores its pin, fences, then rechecks the view (store/v2_merge.tl
+    // v2e_advance_lim), so either this sees its pin or it sees the publish
+    mfence();
     let mp = v2l_minpin();
     if mp < r0 {
         r0 = mp;
@@ -328,6 +327,14 @@ fn v2l_reclaim() -> u64 {
         use = v2l_r0p;
     }
     v2l_r0p = r0;
+    // ids only rise, so a bound below the id already freed up to frees
+    // nothing and leaves v2l_pz where it is: such a bound's bytes are gone,
+    // and taking its start (below v2l_pz) for the ring's wrap would free
+    // every live layer above v2l_pz. Canary 5 (tests): taken as before.
+    if use < v2l_pzid && v2l_canary != 5 {
+        v2l_nback = wadd(v2l_nback, 1);
+        return 0;
+    }
     let lo = v2l_hw;
     if use < v2l_next {
         lo = v2l_start(use);
@@ -343,6 +350,7 @@ fn v2l_reclaim() -> u64 {
         v2l_punch(0, lo);
     }
     v2l_pz = lo;
+    v2l_pzid = use;
     v2l_lo = lo;
     return 0;
 }

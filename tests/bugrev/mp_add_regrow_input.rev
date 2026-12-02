@@ -1,0 +1,15 @@
+# ecc24ec4d (#946): node/mempool.tl mp_add, on the RPC intake path, gave a
+# transaction larger than its slot's buffer a fresh n + 64 byte arena block
+# (at least 512), under @mem_grow, the escape from the regrow rule (215),
+# and the arena never frees: every outgrown buffer stayed behind, at a rate
+# the senders chose. Since #946 mp_init maps a buffer class per size and
+# mp_add only points the slot into one. The edit puts the regrowth and its
+# @mem_grow back: check0 and mem0 accept it, and the input-growth meter
+# (scripts/meter.d/input_growth.sh) names mp_add, which node_intake, an
+# @input entry, reaches.
+class=run-phase-allocation
+fix="ecc24ec4d perf(node): mempool, voter, kept-receipt and history buffers at startup, not on the block path (#946)"
+file=node/mempool.tl
+edit='s/\n\@run\(report\) fn mp_add\(/\n\@mem_grow("mp_raw[s] regrows to n + 64 bytes in the arena, which keeps every outgrown buffer: less than doubling (215)") \@run(report) fn mp_add(/; s/        mp_raw\[s\] = wadd\(mp_rb\[rk\], wmul\(s, rc\)\);[^\n]*\n        mp_cap\[s\] = rc;\n/        let c = n + 64;\n        if c < 512 {\n            c = 512;\n        }\n        mp_raw[s] = nd_alloc(c);\n        mp_cap[s] = c;\n/'
+test='sh tests/bugrev/input_growth.sh full mp_add'
+want='input_growth node/mempool.tl mp_add \(full; mem_grow@[0-9]+'

@@ -140,10 +140,10 @@ var mm_cow_pd: u64;    // path copying: pool pages below this one are populated
 }
 
 // The node pool's system calls: mm_os_init maps the pool (anonymous mmap,
-// MADV_HUGEPAGE, mprotect of the stub page) and mm_madv is madvise with
-// advice that keeps contents (hints, populate, DONTFORK/DOFORK around
-// forks); both are the syscalls with argument checks only.
-world mpt_mem_os { spawn: mm_os_init, mm_madv; }
+// MADV_HUGEPAGE, mprotect of the stub page), the syscalls with argument
+// checks only; its madvise calls (hints, populate, DONTFORK/DOFORK around
+// forks) are lib/os.tl os_madv.
+world mpt_mem_os { spawn: mm_os_init; }
 
 // The pool's mapping and the prefetch stubs' page (startup, once): maps
 // n bytes (MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, at mm_fix_at when
@@ -1049,14 +1049,6 @@ var mm_pf_code: u64;
     return 0;
 }
 
-// madvise(2) of [at, at + len) with advice adv.
-@trusted("madvise(2): 14 (MADV_HUGEPAGE), 22 (MADV_POPULATE_READ) and 23 (MADV_POPULATE_WRITE) of pool pages, and of store/state.tl's tables, slabs and overlay, keep them mapped with their contents (a hint, or the pages faulted in); 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), and of the pool, tables and slabs store/state.tl mapped at its fixed range around forks of processes that read no state (mm_fork_idle), and of the whole private mappings store/state_r3.tl sr3_scan found in /proc/self/maps (start and length as listed) around forks of r3's workers, which never read them (sr3_fork_skip), so they stay mapped in every process that reads them") fn mm_madv(at: u64, len: Len, adv: u64) -> u64 {
-    if adv != 10 && adv != 11 && adv != 14 && adv != 22 && adv != 23 {
-        exit(81);
-    }
-    return syscall6(28, at, len, adv, 0, 0, 0);
-}
-
 // Around the forks of workers that never touch the trie (node/import.tl
 // imp_px_start): on 1 makes the pool MADV_DONTFORK, so the fork copies no
 // page table of it and leaves its pages writable in the parent (a fork
@@ -1084,13 +1076,13 @@ fn mm_fork_skip(on: u64) -> u64 {
     }
     let i = 0;
     while i < mm_fk_n && i < 4 fuel 4 {
-        mm_madv(mm_fk_at[i], mm_fk_len[i], adv);
+        os_madv(mm_fk_at[i], mm_fk_len[i], adv);
         i = i + 1;
     }
     if mm_pool == 0 {
         return 0;
     }
-    mm_madv(mm_pool, mm_map(), adv);
+    os_madv(mm_pool, mm_map(), adv);
     return 0;
 }
 
@@ -1108,7 +1100,7 @@ fn mm_fork_idle(on: u64, at: u64, len: Len) -> u64 {
     if on == 1 {
         adv = 10;
     }
-    mm_madv(at, len, adv);
+    os_madv(at, len, adv);
     return 0;
 }
 
@@ -1192,7 +1184,7 @@ fn mm_cow_pop() -> u64 {
         hi = mm_lim;
     }
     if hi > lo {
-        mm_madv(lo, hi - lo, 23);
+        os_madv(lo, hi - lo, 23);
         lo = hi;
     }
     mm_cow_pd = lo;
@@ -1219,7 +1211,7 @@ fn mm_prefault(n: u64) -> u64 {
     if hi <= lo {
         return 0;
     }
-    mm_madv(lo, hi - lo, 23);
+    os_madv(lo, hi - lo, 23);
     mm_popd = hi;
     return 0;
 }

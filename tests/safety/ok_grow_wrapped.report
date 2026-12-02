@@ -5,7 +5,7 @@ fn on_msg line 36 cost 216 traps 2 unproven 0 raw 2 run @run
 fn main line 45 cost 655 traps 1 unproven 0 raw 0
 site 41 kind 15
 site 42 kind 15
-lazy on_msg line 38 kind grow
+lazy on_msg line 38 kind grow size input
 summary fns 5 bounded 5 recursive 0 unbounded 0 bound_attr 0 total_attr 1 traps 14 unproven 0 raw 2 alloc_fns 1 run_reach 1 alloc_in_run 0 violations 0 inferred 0 dropped 0
 static run_report 0 alloc_in_run_report 0 run_lazy 1 run_alloc_fns 1 warm 0
 halt 17

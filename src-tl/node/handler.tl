@@ -1717,10 +1717,13 @@ fn hd_fk_set() -> u64 {
 
 // World seam (tl0c/det.tl): madvise of exec's index and cache pages around forks (DONTNEED, WIPEONFORK, KEEPONFORK, POPULATE_WRITE).
 world handler_os { spawn: hd_fk_madv; }
-// madvise(2) of entry i of hd_fk_a / hd_fk_l with advice adv, unless empty.
-@trusted("hd_fk_a[i], hd_fk_l[i] are 0 or a page-aligned interior of an exec index (hd_fk_set) or hd_mc's HD_MC_BYTES (exec_nocow_fresh), their only stores; adv is one of its callers' literals 4, 18, 19, 23, which keep the range mapped") @pre(i < 4) fn hd_fk_madv(i: u64, adv: u64) -> u64 {
+// madvise(2) (lib/os.tl os_madv) of entry i of hd_fk_a / hd_fk_l with advice
+// adv, unless empty: hd_fk_a[i], hd_fk_l[i] are 0 or a page-aligned interior
+// of an exec index (hd_fk_set) or hd_mc's HD_MC_BYTES (exec_nocow_fresh),
+// their only stores; adv is one of its callers' literals 4, 18, 19, 23.
+@total @pre(i < 4) fn hd_fk_madv(i: u64, adv: u64) -> u64 {
     if hd_fk_l[i] != 0 {
-        syscall6(28, hd_fk_a[i], hd_fk_l[i], adv, 0, 0, 0);
+        os_madv(hd_fk_a[i], hd_fk_l[i], adv);
     }
     return 0;
 }
