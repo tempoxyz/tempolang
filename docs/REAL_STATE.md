@@ -20,6 +20,29 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## disk3 all-cold (gascost S1) at 75 and 100 GiB, TL_D3_R3_PROV 3, and 0 against 3 at 100 GiB (2026-12-02), UNVERIFIED
+
+**At 100 GiB, all-cold S1 includes a median of 4,392 tx/s with TL_D3_R3_PROV=0, against 2,469 with PROV=3 (+78%, 3 of 3 interleaved pairs on one box). PROV=3 restarts r3 10 times a run, and its p99 block is 4.9 s. PROV=0 doesn't restart r3, and its p99 is 604-855 ms. At 75 GiB, PROV=3 includes 3,048 tx/s with 8 restarts a run. No row here is Rust-replayed.**
+
+Method: scripts/engine/gascost/run.sh setup, then arms 3 (S1: WORKLOAD=cold LOAD_AMOUNT=1, 50k offered, one txgen pipe, 2,000 senders, 120 s), COLD=1, MEM_CAP=24G, CPUS=0-7, VERIFY=0, on m4-metal-large in AMS. The disk3 bundle was packed at the run's head (TL_SYMS=1). 75 GiB: main 2440f074d, gate 4,059-4,060 MHz, TL_D3_R3_PROV=3. 100 GiB: main 613b538c8, gate 4,060-4,061 MHz, with two arms added to run.sh on the box only (S1 with TL_D3_R3_PROV=3, and with 0), alternated and rotated each round. Every run is valid, with oom 0.
+
+| all-cold S1 | Included tx/s (3 runs) | Median | Block p50 / p99 | Node CPU / tx | Device read / tx | r3 restarts | Finalized |
+|---|---|---|---|---|---|---|---|
+| 75 GiB PROV=3 | 3,047.8 / 3,039.7 / 3,050.1 | **3,048** | 338-340 / 4,780-4,847 ms | 851-856 us | 33.3-33.5 KB (3.35 reads) | 8 | 364 / 363 / 364 |
+| 100 GiB PROV=3 | 2,477.8 / 2,466.2 / 2,469.1 | **2,469** | 320-323 / 4,900-4,953 ms | 1,058-1,068 us | 48.0 KB (4.05 reads) | 10 | 351 / 354 / 354 |
+| 100 GiB PROV=0 | 4,392.2 / 4,354.3 / 4,398.3 | **4,392** | 372-373 / 604-855 ms | 538-540 us | 56.2-56.4 KB (3.92 reads) | 0 | 421 / 422 / 422 |
+
+- **Serial thread at 100 GiB**: block build is 377 us/tx at PROV=3 against 209 at PROV=0, and the wait for r3's root is 292 against 121 us/tx.
+- **r3 line** (one extra diagnostic run per arm at 100 GiB with TL_D3_R3_STATS=1, 2,472 and 4,408 tx/s; medians over the active blocks after the first 85):
+  - PROV=3: rv=5,750/770 (reveals / ms a block), pv=160,433/9,300/556 (answers / page reads / ms).
+  - PROV=0: rv=8,067/750, pv=129,072/9,995/674.
+  - A PROV=0 block holds about twice the transactions, so it spends about half the reveal time per transaction.
+  - The 75 GiB runs printed no r3 line.
+- **Against the 75 GiB PROV=0 row of 4,518 tx/s (98bf7a5)**: that row has a different commit and box, so this isn't an A/B.
+- **Why unverified**:
+  - 100 GiB: Rust 1.19.0's import of bloat100gf (dump sha256 5bae52e2...) was still computing its state root after 104 min on a 2 h box, so no 100 GiB base exists. The chains, the genesis, the finalized heights and the node logs are kept with a SHA256SUMS manifest for a later replay.
+  - 75 GiB: a second box regenerated bloat75gf on XFS (dump sha256 188029a5..., equal) and imported it into stock Rust 1.19.0 in 79.3 min, and check-base --root passed (base_trie_ok=root). But each replay's block 1 (no transactions) ran a whole MerkleExecute: 35% after 13 min, with reth's ETA another 23 min. So the box's 2 h ran out before any chain was replayed. The cause: the replay binary, labelled rr_patch 1a29b37a9babbef6, holds no TEMPO_RR_INCREMENTAL. Its reth was compiled without the patch by a build cache that ignored the patched checkout, so it ran as stock 1.19.0. rust_replay.sh now refuses such a binary. The chains are kept, and their replay with a rebuilt binary is pending.
+
 ## disk3 against Rust tempo at 10 GiB public-mix: the four PF knobs with r3 at W=8 and PROV=0, the row of record at main 99ef35108, Rust-replayed (2026-12-02)
 
 **With TL_V3_PF=4 TL_V3_PF_BLK=1 TL_V3_PF_MEMO=1 TL_D3_R3_PF=1 TL_D3_R3_W=8 TL_D3_R3_PROV=0, disk3 includes a median of 12,557 tx/s on bloat10gf public-mix, against 11,299 for tuned Rust tempo (1.11x) and 11,242 for Rust 1.19.0 (1.12x), on the same box, interleaved, N=3. At disk3's defaults the same cell gives 5,399 tx/s (0.48x tuned Rust). So the 1x result holds only with that configuration, until W=8 and a per-workload PROV rule become defaults.** Rust tempo 1.19.0 (sha 697ea978) replayed all six tempolang chains (d3 and d3k, three runs each) block by block: 6 of 6 pass.
