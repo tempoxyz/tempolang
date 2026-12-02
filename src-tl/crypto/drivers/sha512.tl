@@ -13,8 +13,7 @@ fn s5d_hx(c: u64) -> u64 {
     if c >= 'a' && c <= 'f' {
         return c - 'a' + 10;
     }
-    exit(4);
-    return 0;
+    return 16;
 }
 
 fn s5d_nib(v: u64) -> u64 {
@@ -90,7 +89,12 @@ fn sha512_drv_main() -> u64 {
             if a + 1 >= len {
                 break;
             }
-            store8(mem + i, s5d_hx(src[a]) * 16 + s5d_hx(src[a + 1]));
+            let hi = s5d_hx(src[a]);
+            let lo = s5d_hx(src[a + 1]);
+            if hi >= 16 || lo >= 16 {
+                return 4;
+            }
+            store8(mem + i, hi * 16 + lo);
             i = i + 1;
         }
         sha512_mem(mem, n);
