@@ -129,6 +129,17 @@ incr_check() {
   incr || return 0
   [ -f "$RETH.rr_patch" ] && [ "$(cat "$RETH.rr_patch")" = "$(sha256sum "$PATCH" | cut -d' ' -f1)" ] ||
     die "RR_INCR=1: $RETH is not built with $PATCH (build-rrp writes $RETH.rr_patch)"
+  # the sidecar says what build-rrp was asked to build; the binary must hold the patch's switch,
+  # or every replay's block 1 rebuilds the whole trie while its result says rr_patch
+  grep -q TEMPO_RR_INCREMENTAL "$RETH" ||
+    die "RR_INCR=1: $RETH has no TEMPO_RR_INCREMENTAL: built without the patch (a cached or remote build of reth's git checkout?); rebuild with build-rrp"
+}
+# a stock replay of a base over 10 GiB: block 1 rebuilds the whole trie and history (rr_patch/README.md)
+big_stock_warn() {
+  incr && return 0; [ "${RR_INIT:-dump}" = genesis ] && return 0
+  sz=$(stat -c %s "$SD/$DS/state_bloat.bin" 2> /dev/null || echo 0)
+  [ "$sz" -gt 10737418240 ] || return 0
+  log "WARNING: RR_INCR is unset on $DS ($((sz >> 30)) GiB dump): block 1 rebuilds the whole trie (13+ min at 25 GiB, more than a box at 75 GiB and up); set RR_INCR=1 RETH=<build-rrp's binary>"
 }
 cpb() { cp --reflink=auto -a "$1" "$2"; }
 trie_mark() { echo "$1/.rr_trie_ok-$(sha256sum < "$2" | cut -c1-16)"; }
@@ -267,6 +278,8 @@ build-rrp)
   patch -s -p1 -R --dry-run -d "$rd" < "$PATCH" > /dev/null 2>&1 || patch -s -p1 -d "$rd" < "$PATCH" >> "$rlog" 2>&1 || die "build-rrp: the patch does not apply in $rd ($rlog)"
   log "building tempo/v1.19.0 with $(basename "$PATCH")"
   (cd "$src" && CARGO_TARGET_DIR=$tgt "${cg[@]}" build --locked --offline --release --bin tempo >> "$rlog" 2>&1) || { tail -n 30 "$rlog" >&2; die "build-rrp: the cargo build of tempo failed ($rlog)"; }
+  grep -q TEMPO_RR_INCREMENTAL "$tgt/release/tempo" ||
+    die "build-rrp: the built tempo has no TEMPO_RR_INCREMENTAL: reth was compiled without the patch (a build cache or remote build that ignores $rd?)"
   cp "$tgt/release/tempo" "$out"; sha256sum "$PATCH" | cut -d' ' -f1 > "$out.rr_patch"
   # check-base --root's checker, an example of tempo's state-bloat crate (its read-only trie and
   # hashed-state cursors, the dump import's own key adapter)
@@ -314,7 +327,7 @@ run)
   p1=$(awk 'NR == 2 { print $3 }' "$out/chain/index.tsv")
   tip=$(awk -v n="$n" '$1 == n { print $2 }' "$out/chain/index.tsv")
   if [ "${RR_INIT:-dump}" = genesis ]; then b=$(make_gen_base "$gen") || exit 1; else b=$(make_base) || exit 1; fi
-  incr_check; rrp=; tok=0; ienv=
+  incr_check; big_stock_warn; rrp=; tok=0; ienv=
   if incr; then
     rrp=$(rrp_id); ver="$ver + rr_patch $rrp"; ienv=TEMPO_RR_INCREMENTAL=1
     if [ -f "$(trie_mark "$b" "$gen")" ]; then tok=1
