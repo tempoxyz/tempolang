@@ -894,8 +894,8 @@ machine TpPcwHi {
 }
 var tp_pcw_hi: TpPcwHi;                  // and 0x100
 
-@trusted("passes state.tl's 32-byte address cell i (i < SX_MAXA)") @pre(i < SX_MAXA) fn tp_pcw_is(i: u64) -> u64 {
-    return tp_pcw_is_s(sx_addr + 32 * i);
+@pre(i < SX_MAXA) fn tp_pcw_is(i: u64) -> u64 {
+    return tp_pcw_is_s(acct_addr(i));
 }
 
 @span(w, 32) fn tp_pcw_is_s(w: u64) -> u64 {

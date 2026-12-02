@@ -431,7 +431,7 @@ fn sx_rs_init() -> u64 {
 }
 
 // 4-limb helpers on raw arena words (copies and zeroes are word.tl's w_copy and w_zero, compares its w_eq).
-@trusted("raw limb access: its word arguments are 32-byte cells") fn sx_wset64(d: u64, v: u64) -> u64 {
+@span(d, 32) fn sx_wset64(d: u64, v: u64) -> u64 {
     store64(d, v);
     return 0;
 }
@@ -1209,9 +1209,9 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 // ---- journal ----
 
 @ensures(jr_n == old(jr_n) + 1 when result != 0)
-@ensures(jr_n >= 1 when result != 0) @modifies(jr_k, jr_a, jr_b, jr_n, sx_dln, sx_dlen) @halts("unreviewed") @pre(k <= 255) fn jr_push(k: JrKind, a: u64, b: u64) -> u64 {
+@ensures(jr_n >= 1 when result != 0) @modifies(jr_k, jr_a, jr_b, jr_n, sx_dln, sx_dlen) @halts("unreviewed") @pre(k <= 255) @span(return, 32) fn jr_push(k: JrKind, a: u64, b: u64) -> u64 {
     let j = jr_n;
-    if j >= SX_JMAX {
+    if j >= SX_JMAX || jr_w == 0 {
         rt_fatal(94); return 0;
     }
     jr_k[j] = k;
