@@ -21,6 +21,7 @@ var vg_k_fkeep: [u8; 8] = "keep_us";
 var vg_fus_bs: u64;
 var vg_fus_st: u64;
 var vg_fus_keep: u64;
+var vg_fus_end: u64;               // when the last vg_commit returned (us)
 
 // 1 when digest d's slot failed its verification (an import code below 100).
 fn vgc_failed(d: u64) -> u64 {
@@ -72,9 +73,10 @@ fn vgc_failed(d: u64) -> u64 {
     // lands inside it
     let fu = imp_now_us();
     vg_commit(digest, epoch, view, cert, certlen);
-    let cu = imp_now_us();
     vgc_cert(digest, cert, certlen);
-    vg_fus_keep = wadd(vg_fus_keep, wsub(imp_now_us(), cu));
+    // vgc_cert's time: from vg_commit's end (vg_fus_end), so the two calls
+    // stay adjacent (bugrev/fline_commit_159 moves them as a pair)
+    vg_fus_keep = wadd(vg_fus_keep, wsub(imp_now_us(), vg_fus_end));
     fu = wsub(imp_now_us(), fu);
     // the metrics page (node/val_harness.tl): the height, and whether this
     // validator led the view
@@ -227,7 +229,8 @@ fn vg_commit(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> 
         }
         i = i + 1;
     }
-    vg_fus_keep = wsub(imp_now_us(), t);
+    vg_fus_end = imp_now_us();
+    vg_fus_keep = wsub(vg_fus_end, t);
     return 0;
 }
 
