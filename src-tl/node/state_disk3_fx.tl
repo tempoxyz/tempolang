@@ -853,9 +853,10 @@ var d3b_kpin: [u8; 16] = "TL_D3_PWPIN=";
 // parent's answer).
 fn d3b_pin_on() -> u64 {
     if d3b_pin == D3bPin.Unread {
-        d3b_pin = D3bPin.Off;
         if imp_env(bufaddr(d3b_kpin), 12, 0) == 1 {
             d3b_pin = D3bPin.On;
+        } else {
+            d3b_pin = D3bPin.Off;
         }
     }
     if d3b_pin == D3bPin.On {
