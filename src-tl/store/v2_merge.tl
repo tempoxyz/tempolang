@@ -567,6 +567,11 @@ fn v2e_advance_lim(slot: u64, lim: u64) -> u64 {
             let o = v2l_view_word(6);
             v2l_pin_set(i, wadd(o, 1), me);
             pf_w64(v2e_sp(i), 16, 0, wadd(g, 1));
+            // the pins visible before the view's recheck below: the owner's
+            // reclaim fences before it reads the pins (store/v2_delta.tl
+            // v2l_reclaim), so either it sees these pins or this recheck sees
+            // its publish (x86-TSO lets a store wait behind a later load)
+            mfence();
             let ok = 1;
             if g != v2e_rgen && v2e_canary != 1 {
                 if v2_rd_load(g) != 0 {
@@ -611,6 +616,8 @@ fn v2e_advance_gen(slot: u64) -> u64 {
         } else {
             let g = v2l_view_word(1);
             pf_w64(v2e_sp(i), 16, 0, wadd(g, 1));
+            // the pin visible before the recheck (v2e_advance_lim's fence)
+            mfence();
             if v2l_view_seq() == s1 {
                 if g == v2e_rgen {
                     return 0;

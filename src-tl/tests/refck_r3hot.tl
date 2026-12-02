@@ -75,8 +75,12 @@
 //   A2 [checked, mode 3] only r3_written and r3_hot_mark_all write the list
 //      (r3_nhl, r3_hlfull, r3_hlk, r3_hlrb); R3_H_HL appears only in r3_heat,
 //      r3_written, r3_walk_mark and r3_hot; the one call of r3_hot is under
-//      r3_nohot == 0 && r3_hlfull == R3HotList.Room; the close calls r3_hot_mark_all once,
-//      in r3_phase1, before it hashes (r3_collect_rb).
+//      r3_nohot == 0 && r3_hlfull == R3HotList.Room; r3_hot_mark_all is called
+//      twice: by the close, in r3_phase1, before it hashes (r3_collect_rb),
+//      and by the late hash-ahead pass (r3_config_tail's hot 1), in
+//      r3_ahead_pass under its hot == 1 guard, before it hashes: a K inside
+//      the block, which the theorem's any-order interleaving covers (the
+//      leaves it unlists count from 1 again at their next write, r3_heat).
 //   A3 [tested, modes 1 and 2 on real blocks] the frame: no other code
 //      changes a leaf header's bits 24..40 (the hashing, moves under a
 //      split or a collapse keep them; a reused node starts from r3_new's
@@ -135,7 +139,9 @@
 //     still), so the 8-bit close number comes round at g = 256, 512.
 //   refck_r3hot 3 [CANARY] < src-tl/store/r3.tl
 //     the static premises A1, A2 over r3's source (CANARY 1: the source
-//     copy's r3_heat reads r3_cur & 511; 2: r3_phase1 writes r3_nhl).
+//     copy's r3_heat reads r3_cur & 511; 2: r3_phase1 writes r3_nhl; 3: a
+//     third call of r3_hot_mark_all, in r3_phase1; 4: r3_ahead_pass hashes
+//     before its hot leaves' marks).
 
 const RH_NONE = 18446744073709551615;
 const RH_CAP = 262144;          // R3_HLCAP
@@ -902,7 +908,7 @@ var rh_s: [u64; 8];
 
 // ---- the static premises (mode 3): store/r3.tl on stdin ----
 
-var rh_pat: [u8; 2048] = "fn r3_heat(|fn r3_hot(|fn r3_written(|fn r3_walk_mark(|fn r3_hot_mark_all(|fn r3_phase1(|r3_cur|r3_cur & 255|R3_H_HL|r3_hot(|r3_nohot == 0 && r3_hlfull == R3HotList.Room|r3_nhl = |r3_hlfull = |r3_hlk[|r3_hlrb[|r3_hot_mark_all()|r3_collect_rb(|const R3_H_HL|r3_cur & 511|r3_ops = 0;|r3_nhl = 0;|r3_mark(|r3_mark(r3_np)|";
+var rh_pat: [u8; 2048] = "fn r3_heat(|fn r3_hot(|fn r3_written(|fn r3_walk_mark(|fn r3_hot_mark_all(|fn r3_phase1(|r3_cur|r3_cur & 255|R3_H_HL|r3_hot(|r3_nohot == 0 && r3_hlfull == R3HotList.Room|r3_nhl = |r3_hlfull = |r3_hlk[|r3_hlrb[|r3_hot_mark_all()|r3_collect_rb(|const R3_H_HL|r3_cur & 511|r3_ops = 0;|r3_nhl = 0;|r3_mark(|r3_mark(r3_np)|fn r3_ahead_pass(|if hot == 1 {|r3_cops = r3_ops;|let ops0 = r3_ops;|r3_collect_rb(0); |";
 var rh_pb: [u8; 64];
 var rh_pl: u64;
 
@@ -1116,6 +1122,16 @@ var rh_fb: [u64; 8];
             return rh_sfail(0, RH_NONE);
         }
     }
+    if canary == 3 {
+        if rh_body(5) != 0 || rh_patch(25, 15, rh_ba) != 0 {
+            return rh_sfail(0, RH_NONE);
+        }
+    }
+    if canary == 4 {
+        if rh_body(23) != 0 || rh_patch(26, 27, rh_ba) != 0 {
+            return rh_sfail(0, RH_NONE);
+        }
+    }
     // bodies: 0 r3_heat, 1 r3_hot, 2 r3_written, 3 r3_walk_mark,
     // 4 r3_hot_mark_all, 5 r3_phase1
     let k = 0;
@@ -1191,14 +1207,26 @@ var rh_fb: [u64; 8];
     if c == RH_NONE || rh_find(10, rh_lstart(c), rh_lend(c)) == RH_NONE {
         return rh_sfail(27, c);
     }
-    // the close: r3_hot_mark_all called once, in r3_phase1, before it hashes
-    if rh_count(15, 0, len) != 2 {
+    // r3_hot_mark_all called twice: once by the close, in r3_phase1, before
+    // it hashes, and once by the late hash-ahead pass, in r3_ahead_pass
+    // under its hot == 1 guard, before it hashes (a K inside the block,
+    // which the induction covers: K in any order)
+    if rh_count(15, 0, len) != 3 {
         return rh_sfail(28, RH_NONE);
     }
     let m = rh_find(15, s5a, s5b);
     let h = rh_find(16, s5a, s5b);
     if m == RH_NONE || h == RH_NONE || m > h {
         return rh_sfail(29, m);
+    }
+    if rh_body(23) != 0 || rh_count(15, rh_ba, rh_bb) != 1 {
+        return rh_sfail(30, RH_NONE);
+    }
+    let g = rh_find(24, rh_ba, rh_bb);
+    let m2 = rh_find(15, rh_ba, rh_bb);
+    let h2 = rh_find(16, rh_ba, rh_bb);
+    if g == RH_NONE || m2 == RH_NONE || h2 == RH_NONE || g > m2 || m2 > h2 || rh_incomment(m2) == 1 {
+        return rh_sfail(31, m2);
     }
     rh_say(21);
     put('3');
