@@ -1707,6 +1707,18 @@ fn xsl_hpost(n: u64) -> u64 {
     return xsl_seq;
 }
 
+// 1 when the helper has answered sequence number q (xsl_hwait would not
+// wait), else 0; 0 without a helper.
+fn xsl_hdone(q: u64) -> u64 {
+    if xsl_sh == 0 {
+        return 0;
+    }
+    if load64(xsl_shp() + XSL_S_DONE) == q {
+        return 1;
+    }
+    return 0;
+}
+
 // The helper's answer to sequence number q into out: xsl_root's result;
 // XSL_E_HELPER when the helper died (the caller computes the root then).
 @span(out, 32) fn xsl_hwait(q: u64, out: u64) -> u64 {
