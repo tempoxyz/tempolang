@@ -2224,12 +2224,12 @@ fn x3_ring_need(nc: u64) -> u64 {
         if fq == 1 {
             q = wadd(q, 1);
             if pf == 1 {
-                x3_pt1[jq] = xn_pf(nm, xq + X3_TRK);
+                x3_pt1[jq] = xn_pfr(load64(xq + X3_TPOS), nm, xq + X3_TRK);
             }
         } else if fq == 2 {
             q = wadd(q, 1);
             if pf == 1 {
-                x3_pt1[jq] = xn_pf(nm, xq + X3_TOK);
+                x3_pt1[jq] = xn_pfs(nm, xq + X3_TOK);
             }
         }
         store64(xq + X3_TCF, 0);
@@ -2248,7 +2248,7 @@ fn x3_ring_need(nc: u64) -> u64 {
                 store64(xq + X3_TCF, 1);
                 q = wadd(q, 1);
                 if pf == 1 {
-                    x3_ptc[jq] = xn_pf(nm, rc + XR_SEEN);
+                    x3_ptc[jq] = xn_pfs(nm, rc + XR_SEEN);
                 }
             }
         }
@@ -2402,7 +2402,7 @@ fn x3_ring_need(nc: u64) -> u64 {
                 let xr = x3_tsp(jr);
                 x3_pt1[jr] = 0;
                 if load64(xr + X3_TFL) == 3 {
-                    x3_pt1[jr] = xn_pf(nm, xr + X3_TOK);
+                    x3_pt1[jr] = xn_pfs(nm, xr + X3_TOK);
                 }
                 jr = jr + 1;
             }

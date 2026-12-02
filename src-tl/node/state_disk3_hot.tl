@@ -2301,3 +2301,90 @@ fn d3h_log(n: u64) -> u64 {
 }
 
 unitless d3hf_check.off "a byte offset in a tuple, kept u64: callers pass 32 and 128 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+
+// ---- xe's batched answers (xe/xe_nst_d3.tl xn_nt_flush) ----------------
+//
+// x3's ring fill (xe/xe_x3.tl x3_ring_need) derives every key it reads of
+// the precompile itself: a ring slot from its index (keccak(i . 2), the
+// index offered as xn_ring_rd offers it, hd_ringh) or a seen slot from a
+// hash it holds (keccak(h . 1): the hash a ring slot read held, or a
+// candidate's replay hash, the keys d3h_noted's noters derive). So a
+// record-table miss of one of them is answered here by its derivation,
+// with no prediction state (d3h_answer1's d3h_exp, d3h_sv, the noted
+// table): ring slot i its value d3h_rv(i); a seen slot the value the seen
+// table names, else (with the clean-ring token, (P)) absent. These are
+// d3h_answer1's own answers for an offered index, a named seen slot and a
+// noted one; hk is keccak256(slot32), computed by the caller in one
+// keccak256_many batch. 1 with the finalized value in out32, else 0 (the
+// read takes the miss path as before). Check mode reads the store too and
+// halts (75) on a difference, as d3h_answer does.
+@span(slot32, 32, hk, 32, out32, 32) fn d3h_answer_x(i1: u64, slot32: u64, hk: u64, out32: u64) -> u64 {
+    if d3h_st == 3 && d3h_me() == 1 {
+        d3h_poll(0);
+    }
+    if d3h_st != 1 || st_fork_rd == 3 || d3h_me() == 0 {
+        return 0;
+    }
+    let r = 0;
+    if i1 != 0 {
+        let i = i1 - 1;
+        if i >= D3H_CAP || (d3h_small == 1 && i >= d3h_cap0) {
+            return 0;
+        }
+        if d3h_check != 0 {
+            d3h_hint_chk(slot32, i);
+        }
+        v3t_cp32(out32, 32, 0, d3h_rv(i), 32, 0);
+        d3h_hr = wadd(d3h_hr, 1);
+        d3h_n_rhint = wadd(d3h_n_rhint, 1);
+        r = 3;
+    } else {
+        if d3h_check != 0 {
+            d3h_hk_chk(slot32, hk);
+        }
+        let j = v2q_get(d3h_q(), D3H_QB, hk);
+        if j != V2_NONE && j < D3H_CAP {
+            v3t_cp32(out32, 32, 0, d3h_svv(j), 32, 0);
+            d3h_hs = wadd(d3h_hs, 1);
+            r = 1;
+        } else if d3h_tokh() == 1 {
+            v3t_z32(out32, 32, 0);
+            d3h_ha = wadd(d3h_ha, 1);
+            r = 2;
+        } else {
+            return 0;
+        }
+    }
+    if d3h_check != 0 {
+        let v = bufaddr(d3h_cmp);
+        v3t_z32(v, 32, 0);
+        v2_slot(bufaddr(d3h_naddr), slot32, v);
+        if v3t_eq32(v, 32, 0, out32, 32, 0) == 0 {
+            d3h_puts(bufaddr(d3h_m7), 48);
+            put_num(r);
+            put(32);
+            put_num(d3h_be64(out32));
+            put(32);
+            put_num(d3h_be64(v));
+            put(10);
+            flush();
+            exit(75);
+        }
+    }
+    return 1;
+}
+
+// A cache prefetch of the seen table's home cell of hashed key hk (the
+// first d3h_answer_x reads), ahead of its answer; nothing unless held.
+@total @span(hk, 32) fn d3h_qpf(hk: u64) -> u64 {
+    if d3h_st != 1 || d3h_mem == 0 {
+        return 0;
+    }
+    let cap = D3H_QB / V2Q_E;
+    let i = load64(hk) & (cap - 1);
+    let c = d3h_mem + i * V2Q_E;
+    prefetch(c);
+    prefetch(c + 40);
+    return 0;
+}
+
