@@ -804,6 +804,7 @@ fn xsv_v0_take(q: u64, s: u64) -> u64 {
     let h = mp_hash_of(s);
     mem_copy(x + XR_HASH, h, 32);
     store64(x + XR_GAS, xsv_v0_gas(raw, n));
+    store64(x + XR_VB, mp_vb_of(raw, n));        // its valid_before (0: none), for xe_pipe.tl xpp_expired
     store64(x + XR_POS, q);
     let f = 0;
     if xsv_v0_sender(h, x, s & (MP_N - 1)) == 1 {

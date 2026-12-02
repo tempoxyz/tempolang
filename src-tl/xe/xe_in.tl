@@ -1795,6 +1795,7 @@ fn xin_mfeed() -> u64 {
                 mem_copy(x + XR_HASH, h, 32);
                 xr_set_len(x, n, 0);
                 store64(x + XR_GAS, xsv_v0_gas(raw, n));
+                store64(x + XR_VB, mp_vb_of(raw, n));    // its valid_before (0: none), for xe_pipe.tl xpp_expired
                 store64(x + XR_POS, q);
                 let fl = 0;
                 if xsv_v0_sender(h, x, s & (MP_N - 1)) == 1 {
