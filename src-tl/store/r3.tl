@@ -8132,6 +8132,28 @@ var r3_sprem: u64;           // 1: plan over workers another process forks (test
     pf_zero(mpt_sl(r3_sh(), R3_SHB, R3_AOFF, R3_SOFF - R3_AOFF), R3_SOFF - R3_AOFF);
     r3_sroot_clear();
     r3_bk_clear();
+    r3p_base_clear();
+    return 0;
+}
+
+// The stats lines' baselines (r3p_line, r3p_dsum, r3p_rline) zeroed with
+// the workers' counters (r3_reset_sh): the next line's changes count from
+// the new workers' zero, not from the old workers' totals (which wrapped).
+@total fn r3p_base_clear() -> u64 {
+    let i = 0;
+    while i < 512 fuel 512 {
+        r3p_rlast[i] = 0;
+        if i < 256 {
+            r3p_last[i] = 0;
+        }
+        if i < 128 {
+            r3p_last2[i] = 0;
+        }
+        if i < 64 {
+            r3p_wlast[i] = 0;
+        }
+        i = i + 1;
+    }
     return 0;
 }
 
