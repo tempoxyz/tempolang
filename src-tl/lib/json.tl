@@ -1531,7 +1531,7 @@ fn j_hex_digits(n: u64) -> u64 {
     while k < d fuel 64 {
         // digit k from the right: limb k / 16, nibble k % 16.
         let idx = wsub(wsub(d, 1), k);
-        if idx >= d { rt_fatal(2); return 0; }
+        if idx >= d { break; }
         let v = js_hexval(span_ld8(p, d, idx));
         let a = w + (k / 16) * 8;
         store64(a, load64(a) | (v << ((k % 16) * 4)));
@@ -1567,7 +1567,7 @@ fn j_hex_u64(n: u64) -> u64 {
 // clears it), its length checked on every cached return.
 fn j_hex_bytes(n: u64) -> u64 {
     let d = j_hex_digits(n);
-    if d > JS_CAP { rt_fatal(2); return 0; }
+    if d > JS_CAP { return 0; }
     let m = (d + 1) / 2;
     if j_hexc == 0 || n >= J_NODE_CAP { rt_fatal(2); return 0; }
     let e = j_hexc + n * 16;
@@ -1588,7 +1588,7 @@ fn j_hex_bytes(n: u64) -> u64 {
     }
     while i < d fuel J_STEPS {
         let i1 = i + 1;
-        if i1 >= d || o >= cap { rt_fatal(2); return 0; }
+        if i1 >= d || o >= cap { break; }
         span_st8(buf, cap, o, (js_hexval(span_ld8(s, d, i)) & 15) * 16 + (js_hexval(span_ld8(s, d, i1)) & 15));
         i = i + 2;
         o = o + 1;
