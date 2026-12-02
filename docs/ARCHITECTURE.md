@@ -10936,6 +10936,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | TL_PAR's publish/nap, imp_px_bar, the phase marks, TL_PARX's phase-1 words, the warm-build mailbox (node/import.tl, exec/par_ahead.tl) | mc_px | the committer gives up a dead worker's records and never naps after; a fallback for every transaction given up pending (#654); one writer per barrier word; at most one warm-build post at a time | bugrev/mc_parx_sibling_654, mc_parx_push_654 (#654), mc_px_given_up, mc_wm_stale_done; the warm-build post's check-then-act, now an exclusive claim (px_wm_two_posts, px_wm_post_window: two posters raced before it) |
 | the follower's persistent TL_PAR workers: the mirror ring's publish, wake and replay, their done words, a dead worker and a full ring (node/fpx.tl over state_full.tl's sf_ml_put1) | mc_fpx | no lost wake on the ring with timeouts off (fpx_idle's 400 ms give-up passes only when no worker can move), ring entries read only after they are published and never written over unread, commits replayed in order before each hand, one writer per ring length, replayed length and done word, a dead worker noticed at the next hand or the last wait | 4 planted: the hand's fpx_wake gone, the ring's length published before its entry, sf_ml_put1's room check gone, imp_px_pdone's wait4 gone |
 | the voter's sender workers: the job ring, its eventcount (vs_wake, vs_worker) and the job handoff (vs_post, vs_take) (node/voter.tl) | mc_voter | no lost wake with timeouts off (a ring that wraps, a mid-block wake, a wake with no new job); a job a worker decodes is one whole posted transaction and a sender vs_take gives is its own (payload race-free); a dead worker costs only its jobs; the workers leave a dead poster through their parent check (timeouts on) | 5 planted: the wake removed, the count not bumped, the count read after the job (lost wakes); the position published before the job, the done word before the code (races); the done word's second writer, vs_post's reset, fixed (vs_done_writers: one writer per word) |
+| the finalize stage's floor and acknowledgment: the filer files the RPC store alone, publishing floors and waiting for the leader's acknowledgment before it overwrites the store's bytes (xfs_floor, xfs_file); the leader replays its notices on its own view and acknowledges each floor (xfw_take, xfs_take) (xe/xe_fin.tl over node/rpc_store.tl's rs_alloc and rsl_alloc) | mc_xfs | no byte a record or summary in the leader's view holds is overwritten (the store's rings race-free, the leader's reads between takes see each block's bytes); floors, acknowledgments and rs_evicted monotonic; after a take nothing in the leader's view starts below its acknowledged floor; what the filer writes is covered by rs_evicted and the acknowledgment it waited for; the leader's replay places every block where the filer did, the same final view in every schedule; no lost wake with timeouts off (B up to 16, two laps of each ring, PB 1-2) | 6 planted: the wait as it was (on a second read of XFW_C_ACK: a lost wake, fixed), the take's wake removed (lost wakes); the wait removed (a race on the leader's reads), the take acknowledging without evicting, the record's bound one word short, xfs_end ignoring a wrap (asserts); xfs_floor's and xfs_file's fences removed pass (redundant under x86-TSO) |
 | datadir v2's reader pins: the epoch table (v2e_reserve, v2e_hold, v2e_advance, v2e_release, v2e_reserve_gen, v2e_min; store/v2_merge.tl) against adoptions that free the pages no pin names | mc_v2e | over a model store (one root page per generation, the adoption in v2m_adopt's order, v2m_free's rule): no reader reads a page freed and written again while its pin names that page's generation, for a reader forked over L's view (kept or moved on) with its slot above or below L's, and an r3 worker's generation slot | bugrev/v2e_min_scan (one scan in slot order: a pin that moves to a lower slot mid-scan is missed and the adoption frees the reader's pages); a worker's slot released while it reads (v2e_gen_timeout, d3x_r3_fork after its reap timed out) |
 | disk2's root workers and attach (retired; models from git history) | mc_model_v2r, mc_model_attach | own regions: results are f(own jobs); bump-and-flip: a reader's copy is whole | bugrev/sealer_shared_regions_mc, attach_inplace_mc |
 
@@ -11016,7 +11017,14 @@ job's done word before the worker stored it done (two writers of one
 synchronization word, ordered and redundant: vs_take and vs_post's reuse
 check compare the word with a position no earlier job of the slot
 stored); only the worker stores it now, and vs_done_writers passes with
-one writer per word.
+one writer per word. xfs_floor (the finalize stage's filer, xe/xe_fin.tl)
+checked the leader's acknowledgments (XFW_C_ACK, XFW_C_LACK), then slept
+on a second read of XFW_C_ACK, so an acknowledgment stored between the
+check and that read was slept through until its 1 ms timeout, and one
+that raised only the summary ring's floor left XFW_C_ACK as it was; it
+sleeps on the acknowledgments' count XFW_C_ASEQ, read before its check,
+which xfs_take bumps after storing both (xfs_b8 and the rest pass with
+timeouts off; xfs_m_reread, the old wait, deadlocks at one preemption).
 
 The rule, on by default: every function under src-tl (but src-tl/tests)
 that makes a futex call (tests/conc/futex_fns.sh: xo_wait, xo_wake, a raw
@@ -11027,7 +11035,7 @@ tests/conc/unmodeled.txt. `scripts/meter.sh` (its plugin scripts/meter.d/conc.sh
 futex functions, M model-checked, U unmodeled, N unlisted; H harnesses" and
 meter conc_checked, and `--check` fails on an unlisted one or when M drops below the ratchet.
 
-Concurrency ratchet: conc_checked >= 68 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
+Concurrency ratchet: conc_checked >= 71 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
 
 What it rests on: the bound (PB preemptions, the workloads' sizes; no case
 is unbounded), x86-TSO as the memory model (non-temporal stores' weaker

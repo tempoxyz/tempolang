@@ -19,10 +19,7 @@ xe/drivers/xe_sysbench.tl:xb_brounds a benchmark driver of the barrier's futex r
 xe/drivers/xe_sysbench.tl:xb_bwait a benchmark driver of the barrier's futex round trip, no protocol of its own (xe_ring's barrier is model-checked)
 xe/xe_fin.tl:xfw_loop the RPC store's filer process: its wait on the job ring's head (a timed futex, 1 ms) and its wake of the job ring's tail; xe_fin links only in the STATE_FILES=xe node (TL_XE_FIN_W=1); no harness yet
 xe/xe_fin.tl:xfw_post the leader's job post to the filer (the entry's bytes, then the head, then FUTEX_WAKE): no harness yet
-xe/xe_fin.tl:xfw_room the leader's wait for room in a filer ring (a timed futex on its tail, draining records meanwhile): no harness yet
-xe/xe_fin.tl:xfw_take the leader's take of a filed record and its wake of the record ring's tail: no harness yet
-xe/xe_fin.tl:xfs_floor the finalize stage's floor (TL_XE_FIN_W=1): the filer's floor notice published in the record ring (its bytes, then the head), then its wait for the leader's acknowledgment (a timed futex, 1 ms, on XFW_C_ACK) before it overwrites the store's bytes below it; no harness yet
-xe/xe_fin.tl:xfs_take the leader's replay of a filer notice: a floor applied to its view of the store, then XFW_C_ACK and XFW_C_LACK stored and FUTEX_WAKE; no harness yet
+xe/xe_fin.tl:xfw_room the writers' wait for room in a filer ring (a timed futex on its tail, the leader draining records meanwhile; a full ring naps 20 us at a time by design): tests/conc/xfs.files links it, but no passing case fills the record ring
 xe/xe_in.tl:xin_aloop admission's nap on a word nobody writes (XIN_C_NAP): a timed sleep, not a handshake; xe_in links only in the node
 node/rpc_logz.tl:lzw_loop the receipt-log encoder process's request loop (FUTEX_WAIT on REQ, FUTEX_WAKE of DONE): one request out at a time, settled by DONE or by CAN/ACK with a fence on each side; no harness yet
 node/rpc_logz.tl:lzw_post the RPC store's FUTEX_WAKE of the encoder process after it posts a block's request (lzw_loop's protocol); no harness yet

@@ -1,0 +1,29 @@
+# the finalize stage with xfs_floor's wait as it was: on a second read of
+# XFW_C_ACK after its check, the leader waking that word (an acknowledgment
+# stored between the check and the read is slept through)
+rt.tl
+lib/os.tl
+store/lines.tl
+!xe/xe_fin.tl
+!node/rpc.tl
+!node/rpc_store.tl
+!node/rpc_leaf.tl
+!lib/mem.tl
+tests/mc.tl
+tests/mc_xfs.tl
+edit xe/xe_fin.tl my %k=map{$_,1}qw(xfw_mem xfw_cp xfw_rrg xfw_cr xfw_cw xfw_cadd xfw_cword xfw_slot xfw_need xfw_room xfw_at xfw_rpub xfw_take xfs_fpush xfs_lpush xfs_evict xfs_levict xfs_end xfs_need xfs_floor xfs_drop xfs_file xfs_take); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^(?:const|var) (?:XFW_|XFS_|xfw_|xfs_)/)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+edit node/rpc.tl my %k=map{$_,1}qw(rs_fifo_push rs_drop_from); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^(?:const RS_|(?:\@capacity\([^)]*\) )?var (?:rs_fifo_n|rs_head_off|rs_num|rs_off|rs_len|rs_fifo_s|rs_fifo_o|rs_fifo_t|rs_have|rs_head|rpc_head_ts|rpc_n_blocks|rs_p_ts):)/)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+edit node/rpc_store.tl my %k=map{$_,1}qw(rs_alloc rsl_alloc rsl_fifo_push); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^\$^/)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+edit node/rpc_leaf.tl my %k=map{$_,1}qw(); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^(?:const (?:RSL_CAP|RSL_MAX) |(?:\@capacity\([^)]*\) )?var (?:rsl_fn|rsl_mem|rsl_cap|rsl_head_off|rsl_num|rsl_off|rsl_len|rsl_fs|rsl_fo|rsl_ft):)/)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+edit lib/mem.tl my %k=map{$_,1}qw(mem_bad mem_sl mem_ld64 mem_st64); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^const MEM_BAD /)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+# shims: rings of 8 KiB (an entry 512 bytes at most), and the filer's
+# publish of a record ring entry wakes the harness's leader (mxf_rhw: the
+# node's leader polls between requests; the harness's sleeps on the head
+# instead, so a filer that waits forever is a deadlock, not a livelock)
+edit xe/xe_fin.tl s/const XFW_RN = 134217728; /const XFW_RN = 8192; /
+edit xe/xe_fin.tl s/const XFW_MB = 268439552; /const XFW_MB = 20480; /
+edit xe/xe_fin.tl s/const XFW_EMAX = 67108864; /const XFW_EMAX = 512; /
+edit xe/xe_fin.tl s/const XFW_SPAN = 67108880; /const XFW_SPAN = 528; /
+edit xe/xe_fin.tl s/(    xfw_cw\(XFW_C_RH, xfw_rhd\);)/$1 mxf_rhw();/
+edit xe/xe_fin.tl s/xo_wait\(xfw_cword\(XFW_C_ASEQ\), q, 1000000\);/xo_wait(xfw_cword(XFW_C_ACK), xfw_cr(XFW_C_ACK), 1000000);/
+edit xe/xe_fin.tl s/xo_wake\(xfw_cword\(XFW_C_ASEQ\), 1\);/xo_wake(xfw_cword(XFW_C_ACK), 1);/

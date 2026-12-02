@@ -37,6 +37,9 @@ store/r3.tl:r3_wake_w
 store/r3.tl:r3_warm_did
 store/r3.tl:r3_warm_wait
 store/r3.tl:r3_wmain
+xe/xe_fin.tl:xfs_floor
+xe/xe_fin.tl:xfs_take
+xe/xe_fin.tl:xfw_take
 xe/xe_pool.tl:xh_mark
 xe/xe_pool.tl:xh_until
 xe/xe_pool.tl:xh_wake_sh
