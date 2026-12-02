@@ -27,20 +27,22 @@ var sbd_rng: u64;
     return argv(i, sbd_arg, 0, 32);
 }
 
+const SBD_BAD = 0xffffffffffffffff;
+
 fn sbd_num(i: u64, dflt: u64) -> u64 {
     if i >= argc() {
         return dflt;
     }
     let n = sbd_argv(i);
     if n > 32 {
-        exit(64);
+        return SBD_BAD;
     }
     let v = 0;
     let j = 0;
     while j < n && j < 32 fuel 33 {
         let c = sbd_arg[j];
         if c < '0' || c > '9' || v > 100000000000000000 {
-            exit(64);
+            return SBD_BAD;
         }
         v = v * 10 + (c - '0');
         j = j + 1;
@@ -87,7 +89,7 @@ fn sbd_rand(m: u64) -> u64 {
     while i < n fuel 65 {
         let off = load64(bufaddr(sbd_offs) + i * 8);
         if off > SBD_SIZE - 4096 {
-            exit(70);
+            return 70;
         }
         sd_read(off, bufaddr(sbd_b) + i * 4096, 4096);
         let k = 0;
@@ -105,6 +107,9 @@ fn sbd_rand(m: u64) -> u64 {
 fn main() -> u64 {
     let seed = sbd_num(1, 1);
     let ops = sbd_num(2, 2000);
+    if seed == SBD_BAD || ops == SBD_BAD {
+        return 64;
+    }
     sbd_rng = wadd(wmul(seed, 2654435761), 1);
     sd_init(SBD_SIZE, seed);
     let batches = 0;
@@ -136,7 +141,11 @@ fn main() -> u64 {
             crashes = wadd(crashes, 1);
         } else {
             let n = 1 + (sbd_rand(SBD_MAXB) & 63);
-            mism = wadd(mism, sbd_check(n));
+            let r = sbd_check(n);
+            if r == 70 {
+                return 70;
+            }
+            mism = wadd(mism, r);
             batches = wadd(batches, 1);
             items = wadd(items, n);
         }

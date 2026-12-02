@@ -7,7 +7,7 @@
 
   source-sha256: f36cfe7ee767920134328c6486ad1c5949c2d01d07ae99a55bd31019f8644e48
   code-sha256: a88528d79e2ab27eaf4f6746b01d557ee0b6b25ae68cd14dd28a0acdc4cd30ad
-  tl0c-sha256: f88953ae00671787c0808b3132f542ed13f6a1552f04acb07f6a5c7d3dd129fa
+  tl0c-sha256: c7a20ee11b0e949b4bb04ded1f2886db3e424c633c7a02d53746d652206673c7
   program: src-tl/rt.tl src-tl/exec/word.tl tests/tl0tv/word_main.tl
   calls: w_store4_s (DEPTH=2)
 -/

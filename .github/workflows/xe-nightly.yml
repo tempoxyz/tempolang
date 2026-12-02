@@ -1,0 +1,60 @@
+name: xe nightly
+# The whole of scripts/test.sh's xe group on main, once a night, one part a
+# job (it takes about 4 hours in one process, past a pull request's budget;
+# the light gate runs a fast subset). A failing part opens an issue.
+"on":
+  schedule:
+    - cron: "17 11 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  xe:
+    name: xe ${{ matrix.only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each entry is an ONLY substring of test.sh's xe checks; "tests/xe_"
+        # is every src-tl/tests/xe_* driver.
+        only: [tests/xe_, xe_d3, xe_rpc, xe_x4, xe_pipe, xe_x3, xe_nst, xe_node, xe_fe, refck_xein, refck_x3, xe_fp, xe_in, xe_gen, xe_hold, xe_big, xe_vfy, xe_raw, xe_multi, xe_lat, xe_adm, xe_early]
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: xe
+        env:
+          GROUP: xe
+          ONLY: ${{ matrix.only }}
+        run: bash scripts/test.sh
+
+  report:
+    name: open an issue on failure
+    needs: xe
+    if: ${{ failure() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      id-token: write
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+      - name: issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create --repo "${{ github.repository }}" \
+            --title "xe nightly failed at ${GITHUB_SHA::9}" \
+            --body "The nightly xe group failed on main at ${GITHUB_SHA}: ${RUN}"

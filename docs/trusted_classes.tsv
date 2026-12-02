@@ -68,7 +68,6 @@ src-tl/consensus/verify.tl	cwx_g1_mul_x2_jac	call_unchecked	regions
 src-tl/consensus/verify.tl	cwx_h2c_q	call_unchecked	regions
 src-tl/consensus/verify.tl	cwv_bptr_of	region_global	regions
 src-tl/consensus/verify.tl	cwv_getrandom	syscall	sys
-src-tl/crypto/bls12381_jit.tl	bj_b	jit_cpu	crypto
 src-tl/crypto/bls12381_jit.tl	bj_prot	jit_cpu	crypto
 src-tl/crypto/bls12381_jit.tl	ct_fp_mul	jit_cpu	crypto
 src-tl/crypto/bls12381_jit.tl	ct_fp_sqr	jit_cpu	crypto
@@ -107,7 +106,6 @@ src-tl/crypto/keccak.tl	keccak256_jit	jit_cpu	crypto
 src-tl/crypto/keccak.tl	keccak_jit_sponge	jit_cpu	crypto
 src-tl/crypto/keccak.tl	keccak256_many	region_param	crypto
 src-tl/crypto/keccak.tl	keccak8_group	region_global	crypto
-src-tl/crypto/keccak.tl	keccak_sponge_buf	region_global	crypto
 src-tl/crypto/keccak.tl	keccak256	region_param	crypto
 src-tl/crypto/secp256k1.tl	ec_wnaf	crypto_core	crypto
 src-tl/crypto/secp256k1.tl	k6_pdbl	jit_cpu	crypto
@@ -127,12 +125,9 @@ src-tl/crypto/secp256k1.tl	ecv_sqrt	jit_cpu	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_word	region_global	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_cpuid	jit_cpu	crypto
 src-tl/crypto/sha256.tl	sha256_blocks	jit_cpu	crypto
-src-tl/crypto/sha256.tl	sha256_update	byte_loop	crypto
-src-tl/crypto/x86_jit.tl	xj_b	jit_cpu	crypto
 src-tl/crypto/x86_jit.tl	xj_end	syscall	crypto
 src-tl/crypto/x86_jit.tl	xj_copy	jit_cpu	crypto
 src-tl/crypto/x86_jit.tl	xj_probe	jit_cpu	crypto
-src-tl/crypto/x86_jit.tl	xj_patch32	jit_cpu	crypto
 src-tl/drivers/engine_admit.tl	eal_vr_anchor	call_unchecked	regions
 src-tl/drivers/engine_admit.tl	eal_spv_sink	call_unchecked	regions
 src-tl/drivers/engine_admit.tl	eal_state_account	hook	regions
@@ -325,6 +320,7 @@ src-tl/net/dpeers.tl	dw_in_at	region_global	regions
 src-tl/net/dpeers.tl	dw_out_at	region_global	regions
 src-tl/net/ecies.tl	ei_ctr	call_unchecked	regions
 src-tl/net/ecies.tl	ei_mul	call_unchecked	regions
+src-tl/net/ecies.tl	ei_mac	call_unchecked	regions
 src-tl/net/p2p_fetch.tl	pf_arg_fk	argv	sys
 src-tl/net/p2p_fetch.tl	pf_arg_pa	argv	sys
 src-tl/net/peers.tl	np_g_c	region_global	regions

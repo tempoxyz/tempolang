@@ -56,7 +56,7 @@ fn cpj_rand() -> u64 {
     return x;
 }
 
-fn cpj_fail(n: u64, an: u64, what: u64) -> ! {
+fn cpj_fail(n: u64, an: u64, what: u64) -> u64 {
     vf_puts(bufaddr(cpj_m_bad), 48);
     put_num(n);
     vf_puts(bufaddr(cpj_m_aad), 8);
@@ -67,8 +67,7 @@ fn cpj_fail(n: u64, an: u64, what: u64) -> ! {
     put_num(cpj_v);
     put(10);
     flush();
-    exit(1);
-    return 0;
+    return 1;
 }
 
 fn cpj_jit() -> u64 {
@@ -124,14 +123,14 @@ fn cpj_case(key: u64, nonce: u64, aad: u64, an: u64, pt: u64, n: u64, a: u64, b:
     cp_use_generic();
     cp_seal(key, nonce, aad, an, pt, n, b, tb);
     if cpj_same(a, b, n) == 0 || cpj_same(ta, tb, 16) == 0 {
-        cpj_fail(n, an, 1);
+        return cpj_fail(n, an, 1);
     }
     cpj_jit();
     if cp_open(key, nonce, aad, an, a, n, ta, o) != n {
-        cpj_fail(n, an, 2);
+        return cpj_fail(n, an, 2);
     }
     if cpj_same(o, pt, n) == 0 {
-        cpj_fail(n, an, 3);
+        return cpj_fail(n, an, 3);
     }
     // in place, and a flipped tag bit must fail
     let i = 0;
@@ -141,15 +140,15 @@ fn cpj_case(key: u64, nonce: u64, aad: u64, an: u64, pt: u64, n: u64, a: u64, b:
     }
     cp_seal(key, nonce, aad, an, a, n, a, ta);
     if cpj_same(a, b, n) == 0 || cpj_same(ta, tb, 16) == 0 {
-        cpj_fail(n, an, 6);
+        return cpj_fail(n, an, 6);
     }
     cp_open(key, nonce, aad, an, a, n, ta, a);
     if cpj_same(a, pt, n) == 0 {
-        cpj_fail(n, an, 4);
+        return cpj_fail(n, an, 4);
     }
     store8(tb, load8(tb) ^ 1);
     if cp_open(key, nonce, aad, an, b, n, tb, o) != CP_FAIL {
-        cpj_fail(n, an, 5);
+        return cpj_fail(n, an, 5);
     }
     return 0;
 }
@@ -171,7 +170,7 @@ fn cpj_wrap() -> u64 {
     cp_use_generic();
     cp_chacha20(key, nonce, 4294967289, pt, n, b);
     if cpj_same(a, b, n) == 0 {
-        cpj_fail(n, 0, 7);
+        return cpj_fail(n, 0, 7);
     }
     return 0;
 }
@@ -208,7 +207,7 @@ fn cpj_maxcase(key: u64, nonce: u64, aad: u64, an: u64, pt: u64, n: u64, a: u64,
     cpj_jit();
     cp_seal(key, nonce, aad, an, pt, n, a, ta);
     if cpj_same(a, b, n) == 0 || cpj_same(ta, tb, 16) == 0 || load8(a) != 255 {
-        cpj_fail(n, an, 8);
+        return cpj_fail(n, an, 8);
     }
     return 0;
 }
@@ -240,7 +239,9 @@ fn cpj_cross() -> u64 {
             if j == 3 {
                 an = 33;
             }
-            cpj_case(key, nonce, aad, an, pt, n, a, b, o, ta, tb);
+            if cpj_case(key, nonce, aad, an, pt, n, a, b, o, ta, tb) != 0 {
+                return 1;
+            }
             cases = wadd(cases, 1);
             j = j + 1;
         }
@@ -272,15 +273,25 @@ fn cpj_cross() -> u64 {
         }
         // m <= CPJ_BIG already: the modulus states it
         m = m % (CPJ_BIG + 1);
-        cpj_case(key, nonce, aad, an, pt, m, a, b, o, ta, tb);
+        if cpj_case(key, nonce, aad, an, pt, m, a, b, o, ta, tb) != 0 {
+            return 1;
+        }
         cases = wadd(cases, 1);
         s = s + 1;
     }
-    cpj_maxcase(key, nonce, aad, 1029, pt, CPJ_BIG, a, b, ta, tb);
-    cpj_maxcase(key, nonce, aad, 0, pt, 4096, a, b, ta, tb);
-    cpj_maxcase(key, nonce, aad, 600, pt, 513, a, b, ta, tb);
+    if cpj_maxcase(key, nonce, aad, 1029, pt, CPJ_BIG, a, b, ta, tb) != 0 {
+        return 1;
+    }
+    if cpj_maxcase(key, nonce, aad, 0, pt, 4096, a, b, ta, tb) != 0 {
+        return 1;
+    }
+    if cpj_maxcase(key, nonce, aad, 600, pt, 513, a, b, ta, tb) != 0 {
+        return 1;
+    }
     cases = wadd(cases, 3);
-    cpj_wrap();
+    if cpj_wrap() != 0 {
+        return 1;
+    }
     vf_puts(bufaddr(cpj_m_mode), 32);
     put_num(mode);
     put(',');
@@ -308,7 +319,9 @@ fn main() -> u64 {
         let v = 0;
         while v < 4 fuel 4 {
             cpj_v = v;
-            cpj_cross();
+            if cpj_cross() != 0 {
+                return 1;
+            }
             v = v + 1;
         }
         return 0;

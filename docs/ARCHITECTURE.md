@@ -1793,7 +1793,7 @@ each `parks T;` line inside a `session NAME { ... }` item, and state.sh
 leaves out every T those rows name. tests/units/meter_state.tl pins
 meter0's rows.
 
-State ratchet: implicit_state <= 553 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines; one fewer when disk3's stager role d3x_on became the machine D3xRole, and one fewer each when xe's gossip switch xsa_gos and intake role xin_role became XsaGos and XinRole; 72 fewer when the build, pipeline, glue and state flags of node/propose.tl, pr_bp.tl, val_glue.tl, pipe*.tl, state_full.tl, state_store.tl and their neighbours became machines).
+State ratchet: implicit_state <= 540 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines; one fewer when disk3's stager role d3x_on became the machine D3xRole, and one fewer each when xe's gossip switch xsa_gos, intake role xin_role and verify switches x3v_on and x3v_lz became XsaGos, XinRole, X3vOn and X3vLz; 72 fewer when the build, pipeline, glue and state flags of node/propose.tl, pr_bp.tl, val_glue.tl, pipe*.tl, state_full.tl, state_store.tl and their neighbours became machines; 11 fewer when eleven xe initialization flags became machines).
 
 #### Memory bounds
 
@@ -2083,7 +2083,22 @@ pages it writes are within the claim's resident form, a private term per
 child ("mem tree cow form maps"; r3_pw: 128 bytes a unit of r3_units, not
 16 GiB). tests/safety ok_mem_tree (four workers in a loop of
 4, one through nd_fork, wait4 through a multiplexing wrapper: finite) and
-ok_mem_tree_why (each cause) pin the rules.
+ok_mem_tree_why (each cause) pin the rules. A worker loop that exits
+through a raw syscall (exit_group in nq_run, bs_wloop, ys_child; exit in
+rcw_worker; spv_exit_group in spv_child) is no call that never returns
+to the rule, so its child block "leaves"; drivers/node_follow.tl
+ys_fork, node/propose.tl rcw_fork, net/peers.tl np_nq_start,
+net/bstore.tl bs_wstart and node/spv.tl spv_fork end the block in an
+`exit(0)` (px_exit in spv_fork: a function that reaches the import
+workers' table exits through its drain) that the worker never reaches,
+14 of the 59 causes; node/val_harness.tl vh_go (the metrics process,
+vh_serve: its fork was the validators' node_start "fork" cause) and
+node/fpx.tl fpx_start (px_exit of fpx_worker's code) since, 3 more
+(fpx_start's two "leaves" are "count" now: the persistent workers
+restart with no bound on how often). Each such exit is a halt site
+(halts_input): vh_serve, propose.tl rcw_worker and fpx_worker return to
+it instead of exiting themselves (the same raw exit, the same code), so
+the child blocks' exits add none.
 
 Two more default-on pieces, and the claims they allow:
 
@@ -2127,6 +2142,41 @@ pl_put, node/val_glue.tl vg_bd_keep and consensus/outcome.tl oc_keep, the
 same leak as 5143bacc, found by 215 and left for the block-path allocation
 work.
 
+Input paths (peer, RPC and block input) take nothing per input from the
+arena in the node builds: every function an input handler reaches has a
+per-call form (`mem f`) of 0 but the startup reservations, first-use
+blocks and once regions it calls. Three did not: consensus/epoch.tl ep_save
+took its PATH.tmp and directory names (4,104 bytes a call) from the arena
+on every epoch transition, and node/handler_par_tail.tl exec_par_oclear's
+window tables (6 MiB) counted once per TL_PARX window in the followers
+(yf_import's arena "mem why" line), its first-use guard `on == 1 &&
+px_ot == 0` being no first-use block; and net/conn.tl nc_room regrew the
+record buffer (by doubling) to each new largest record a peer sent, the
+smaller ones left in the arena. ep_save names them in fixed buffers (a
+path over 4,096 bytes is refused, as before), exec_par_oclear's guard is
+a block of its own, and nc_room takes a whole record's bytes (NS_RMAX +
+64) on first use, nc_send and nc_recv refusing longer records before it
+as they did; tests/safety ok_mem_input_bufs and reject_mem_input_bufs
+(212 and 213 for the old shapes) pin the three. node/rpc_workers.tl
+rwp_fresh mapped the live generation's page (RWP_LIVE) under `rwp_ep ==
+0`, a guard set only after an epoll set that can fail, so every call
+counted it (the follower calls rwp_fresh per input line, the validator
+per front-worker start through rfr_start and val_rpc.tl vr_fr_go); the
+mapping is a first-use block of its own (`if rwp_live == 0`), and the
+followers' `mem total` fell by 1.23e13 bytes, the validators' by
+1.23e12. The follower
+with the stub state (node/state_store.tl) copied every code it was given
+into the arena (bk_state_set_code, prestate_account), though its tables
+start empty at every block (prestate_reset): each block's codes stayed
+behind until the 16 GiB arena was full, and its "mem why" lines (tp_wb_run,
+pax_apply1: arena per code) left every input path of that build without a
+per-call bound. The codes now go to one region of SV_CODEB bytes, mapped
+once in sv_init (MAP_NORESERVE, 4 KiB pages) and emptied by prestate_reset
+(sv_ctake): a block whose codes pass SV_CODEB, the arena's size, is
+refused as one past SV_MAXA accounts is (cap_hit, CapKind.Codes: the
+block is ImpErr.UnavCap), so no block the arena held is refused, and the
+build's input roots allocate nothing per call.
+
 `tlc mem0 v` prints every site's bytes per call (`mem s FN line L k K d
 DEST n BYTES CALLEE`) and every walked function's forms (`mem f`), to find
 where a bound comes from.
@@ -2137,13 +2187,13 @@ Memory ratchet: mem_node_causes <= 0 sites (the sites that leave a node build's 
 
 Memory ratchet: mem_node_bounded >= 5 builds (of the node builds, follower lite and full, validator full, xe and disk3, those whose whole bound `mem total` is finite as a form in their inputs: 0 at phase 1, 3 since phase 2, the validator builds; 5 since phase 3; it only rises).
 
-Memory ratchet: mem_escapes <= 6 annotations (@mem_once and @mem_grow in src-tl outside the tests: fpx_init and pax_init, and the four arena regrowths 215 found; it only falls).
+Memory ratchet: mem_escapes <= 2 annotations (@mem_once and @mem_grow in src-tl outside the tests: fpx_init and pax_init, and the four arena regrowths 215 found at the first count; 2 since those four buffers moved to startup reservations (mp_add, pl_put, vg_bd_keep, oc_keep: #930, #946) and lost their @mem_grow; it only falls).
 
 Memory ratchet: mem_resident >= 11 mappings (the node builds' fixed mappings counted at their fill counter's capacity: @mem_fill claims that hold, "mem fill ... form" lines; disk3's v3t_aslab, v3t_sslab, v3t_aix and v3t_six at the first count; 11 with phase 3's r3_pw (a global array, in the validator and disk3) and rs_mem (in all five); it only rises).
 
 Memory ratchet: mem_tree_bounded >= 107 programs (of the test driver programs, those whose process-tree bound, "mem tree form": the parent and every forked child's count times its private pages, is finite; 108 of 135 at the first count, phase 3; 107 of 134 without tests/xe_jit, deleted with the xe JIT page; it only rises).
 
-Memory ratchet: mem_tree_causes <= 59 causes (the "mem tree why" lines of the five node builds: forks whose count has no bound, child blocks that can leave, forks with no child block; 59 at the first count, 10 to 14 a build; it only falls).
+Memory ratchet: mem_tree_causes <= 42 causes (the "mem tree why" lines of the five node builds: forks whose count has no bound, child blocks that can leave, forks with no child block; 59 at the first count, 10 to 14 a build; 45 once the child blocks of ys_fork, rcw_fork, np_nq_start, bs_wstart and spv_start (now spv_fork) end in an exit their worker never reaches, 6 to 12 a build; 42 once node/val_harness.tl vh_go's (the metrics process: its fork was node_start's "fork" cause in the three validator builds) and node/fpx.tl fpx_start's do too, 5 to 12 a build, fpx_start's two then counted as a fork count with no bound; it only falls).
 
 Input growth. What arrives from outside (a request, a peer's message, a
 block to import) must not size an allocation with no declared bound.
@@ -2193,7 +2243,7 @@ per-contract allocations), store/state.tl `st_compact_par` and
 reach is 4,611 functions in the follower lite, 4,763 full, 6,234 in the full
 validator, 7,054 in xe and 7,432 in disk3.
 
-Input growth ratchet: input_growth <= 8 functions an @input entry reaches that allocate a size with no constant bound or regrow under @mem_grow (scripts/meter.d/input_growth.sh; it only falls: lower it in the push that bounds one).
+Input growth ratchet: input_growth <= 3 functions an @input entry reaches that allocate a size with no constant bound or regrow under @mem_grow (scripts/meter.d/input_growth.sh; it only falls: lower it in the push that bounds one).
 
 #### Checks on by default
 
@@ -2483,6 +2533,71 @@ and the walk does not prune a branch its own facts rule out, so a halt
 behind a guard a `@pre` already decides still counts; such a guard is
 dropped instead (src-tl/prover.tl's row helpers).
 
+#### Fatal exits name themselves
+
+A node build's exit with a code other than 0 says so on stderr before the
+process goes, so a node that stops is never silent:
+
+    fatal: code 99 at 0x00000000004e1f2a from 0x0000000000aa9c41
+
+- `tlc build0` with `TL_FATAL=1` in its environment (tlc.tl
+  `tlc_fatal_entry`) compiles every `exit(code)` as a call of one runtime
+  routine, gen.tl `t0_fatal_rt`, instead of the bare syscall. The routine
+  exits at once on 0; on any other code it writes the line above from a
+  136-byte buffer on its own stack with one `write(2)` to fd 2, then exits
+  with the code: no allocation, no data, no new halt site (the halt sites
+  are the same `exit` calls). `S` (after "at") is the exit site, `C`
+  (after "from") the return address of the function that holds it
+  (`[rbp + 8]`: every function's prologue is `push rbp; mov rbp, rsp`), so
+  for `rt_fatal` and the halt helpers (`pf_halt`, `v2_halt`, `r3_halt`,
+  `d3_die`, `xq_die`, `xsl_halt`, ...) `C` is the caller's call site, and
+  for a direct `exit` in node, store or xe code `S` is the site itself.
+  Unset (or `TL_FATAL=0`) the ELF is byte for byte the one before;
+  scripts/bootstrap.sh unsets it, so the compiler is unchanged by it.
+- src-tl/node/sources.sh sets `TL_FATAL=1` (unless the environment says
+  `TL_FATAL=0`), so every node build that reads it (the validator, full,
+  xe and disk3, the follower, the node test builds) names its exits.
+  scripts/test.sh's driver builds do not, so the driver goldens are as
+  before. A raw exit whose number is a literal, `syscall6(60, code, ..)` or
+  `syscall6(231, code, ..)` (`vpx_exit`, `spv_exit_group`, the forked
+  children's exits in store/v2_root.tl, v2_wal_file.tl, state_disk3_hot.tl,
+  net/bstore.tl and net/peers.tl), calls the same routine (`l_fatal_g` ends
+  in exit_group); one whose number is computed (`SYS_EXIT`) is left as it is.
+- `S` and `C` are the ELF's own addresses (the text is at a fixed address,
+  no PIE), the ones `tlc build0 syms` lists: with `TL_SYMS=1`
+  (scripts/node-devnet/build-validator.sh's `O.syms`, the bundle's
+  `OUT.syms` from scripts/harness/pack.sh) `scripts/fatal-sym.sh BIN.syms
+  LOG` prints each fatal line with `(fn+0xoff, from fn+0xoff)` after it.
+  An `if` whose block always exits is cold code moved past the program's
+  end (TL_COLD), where "_cold" alone would name nothing: under
+  `TL_FATAL=1` the syms add one `fn.cold` line per moved block (compile.tl
+  `t0_sym_cold`), so a site there names its function.
+- A parent names a child that failed: src-tl/rt.tl `rt_child(role, pid, r,
+  st)` takes wait4's result and status and, when the result is that pid
+  and the status is not 0, writes `child <role> pid P exited code N` or
+  `child <role> pid P killed by signal S` to fd 2 (one `write(2)` from the
+  fixed 128-byte `rt_ch_b`; a seam of rt.tl's determinism world). The
+  reaps that call it: r3's workers (store/r3.tl `r3_reap_forked`,
+  `r3_wdead`: role r3), disk3's build child (node/state_disk3_fx.tl:
+  d3-build) and builder (node/state_disk3_hot.tl `d3h_wait`: d3-hot), the
+  propose build children and the sealer (node/propose.tl: build, sealer),
+  the parallel import's workers (node/import.tl: import), xe's
+  processes through `xo_wait4(pid, nohang, role)` (xe/xe_sys.tl: stager,
+  xe-fin, xe-intake, xe-pool, xe-seal, xe-x4), datadir v2's import
+  workers (store/v2_import.tl `v2i_wait`: v2-import) and its merge child
+  (store/v2_wal_file.tl `v2wd_wait`: v2-merge). Left out: reaps in
+  `@trusted` bodies (store/trie_async.tl `ta_finish`, `pv_wait`), where a
+  line more is a trusted line more; node/rpc_workers.tl `rwp_reap`, an
+  escaped `@nondeterministic` function (its lines are det_escaped's);
+  store/state.tl `st_wait`, which store_canaries links without rt.tl; and
+  reaps with no status read (`xo_reap`, net/bstore.tl, net/peers.tl). A reap after a kill the
+  parent sent (`px_kill`, `pr_fx_end`, `xn_kill`, r3's stop) passes
+  `RT_CH_NONE` or does not call it: a SIGKILL it sent is not news.
+- tests/node/fatal/run.sh (GROUP=node): `rt_fatal(77)` says its line and
+  exits 77, scripts/fatal-sym.sh names both addresses, the `TL_FATAL=0`
+  build is the default ELF and silent, a child that exits 7 and one
+  SIGKILLed are named by the parent, and `exit(0)` says nothing.
+
 #### Region facts and inference
 
 Raw memory sites (load64, store64, load8, store8) were never provable, so
@@ -2682,6 +2797,31 @@ an unrelated m), _width (an 8-byte read at j + 1 <= n), _up (the body also
 raises j), _bound_moved (R shrinks in the body), _fuel (7 trips, fuel 6),
 _fuel_k (w = n / 16: 15 trips, fuel 8), _fuel_entry (j not at most n) and
 _wrap (a step of 2 may pass 0) keep their 65.
+
+Quotient spans (the JIT call wrappers' arguments). Unsigned division
+rounds down, so d * (x / d) <= x for any x and d >= 1, and a product
+c * (x / d) with c <= d is at most x (so it cannot overflow). A call's
+span argument checks against it (`region.tl` rg_quot_span) when the callee's
+plain span would not prove: the pointer is a span of s * m bytes at its
+base, or the tail `x + (m - y)` of one (rg_tail: x a local at the base of a
+span of at least m bytes, m and y locals; the `-` traps unless y <= m, so
+y bytes are left); and the length argument, times the callee's scale k,
+is `x`, `x * c` or `c * x` with x == m or x <= m known and k * c <= s, or
+x a known quotient z / K (`let x = z / K;`, `safety.tl` sf_dv_le) with z == m
+or z <= m known and k * c <= s * K; or it is `(x / d) * c` or `c * (x / d)`
+with x == m or x <= m known and k * c <= s * d (c and d numbers or consts
+from 1 to 2^16). With `let b = n - y;` (n, y and b stable) `p + b` on a span
+of n bytes is a span of y bytes (sf_bc_let keeps y == n - b beside
+b == n - y). So with `let h = n / 1024;` a callee's `@span(q, h * 1024)` (or a
+length argument `h * 1024`) fits the caller's n bytes at p, and
+`(r / 256) * 256` bytes (or `r / 256` groups of 256) fit at `p + (n - r)` and
+at `p + b` with `let b = n - r;`. tests/safety ok_div_span.tl (both shapes,
+exit 205) proves; reject_div_span_plus1 (one byte more), _scale (groups
+of 1025 for a quotient by 1024), _wide (`h * 1025`), _lead (`2 * (n / 1)`),
+_vardiv (a divisor that is a parameter), _rest (r unrelated to the rest's
+length), _tail (`src + (m - r)` with m unrelated to n), _off (the tail of a
+pointer 8 bytes past the base) and _moved (h raised after the division)
+keep their 65.
 
 Scaled span lengths. A length may be scaled by a number or const K from
 1 to 2^16: `@span(p, n * 8)` says p has 8n bytes, the contract of a word
@@ -2935,6 +3075,35 @@ and reject_span_fit_scaled (an `n * 8` callee span) pin it (65). Next: global
 invariants (`@range` on node counters) and spans in place of the
 32-byte-cell `@trusted` word primitives.
 
+Exact-difference fit spans (region.tl rg_fitspan_ok, safety.tl sf_bc_let).
+`let k = m - y;` (k, m and y locals) computed m - y without a borrow, so
+y == m - k exactly while neither y nor m is assigned (and k == m - y); with
+k holding one value (rg_stable) and n == k or n <= k known, y + n <= m. A
+call `f(x + y, n)` to an unscaled `@span(p, n)` then passes n bytes at x + y
+when x has m bytes (its span's length, a local known at most it, or a bound
+its region covers), as for the fit guard: sha256.tl sha256_update's top-up
+of min(64 - f, len) bytes into s2blk at f, `let k = m - f;` with
+`let m = 64;` and either `len < k` (len bytes) or k itself.
+`tests/safety/ok_span_eq_fit.tl` (exit 42) and reject_span_eq_fit_wide
+(n only below k + 1), _wmoved (k assigned after its let), _ymoved (y
+assigned after it), _mmoved (m grown after it), _other (m not x's span)
+and _sum (`let k = m + y`, no difference) pin it (65).
+
+Division-tail spans (region.tl rg_dvtail_ok, safety.tl sf_dv_let). With
+q == m / K known and x the base of a span of m bytes (its length m, or a
+local known at most it), the call arguments `x + K * q` and `m - K * q`
+(or `q * K`, the same K in both) pass the m - K * q bytes left after q
+whole K-byte blocks to an unscaled `@span(p, n)`: K * (m / K) <= m, and
+the length is the `x - K * q` the division facts prove below K. sf_dv_room's
+offsets `K' * i` with i + d <= q leave K * d bytes, none at i = q; this
+names the tail itself (sha256.tl sha256_update's partial block after
+sha256_blocks). `tests/safety/ok_span_dv_tail.tl` (exit 42: K * q, q * K
+and a span `a + k` of r == len - k bytes) and reject_span_dv_tail_scale (an
+offset of 64 * q with a length from 32 * q), _wide (64 * q with
+q == m / 32), _other (q from another length), _len (m not x's span),
+_qmoved (q raised), _mmoved (m grown after the division) and _mixq (two
+quotients) pin it (65).
+
 C-string parameters (region.tl rg_cs_*, safety.tl sf_while). `@cstr(p, K)`
 on a function says p points at bytes p[0..z] that are mapped, with p[z] ==
 0, z < K and nothing writing them while it runs. Every call proves it: the
@@ -3121,7 +3290,7 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4699 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !`, in checked and @trusted function bodies alike, in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down. 4756 -> 5001 when @trusted bodies began to count (tlc meter0's x rows): trusted bodies now counted; no site added, and freeing a @trusted function no longer looks like adding halts. Lowered to 4981 when it landed on main: main had removed 20 halt sites since its base. Lowered to 4971 by the lib/os.tl fold.
+Halt ratchet: halts_input <= 4062 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !`, in checked and @trusted function bodies alike, in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down. 4756 -> 5001 when @trusted bodies began to count (tlc meter0's x rows): trusted bodies now counted; no site added, and freeing a @trusted function no longer looks like adding halts. Lowered to 4981 when it landed on main: main had removed 20 halt sites since its base. Lowered to 4971 by the lib/os.tl fold.
 
 Raised from 4822 to 4829 when the fresh-mmap leaves left @trusted (their failure test became the plain comparison with the -errno range the registry reads): the 7 halts they always had count now (v2l_shm, v2i_shm, v2wd_shm, ur_map_ring and ur_map_sqes halt when the mmap fails, xo_wof when the mmap or its MADV_WIPEONFORK fails); no halt was added, and each says @halts("reason").
 
@@ -3144,6 +3313,7 @@ Lowered to 60.5% when halts became counted sites and "checked" came to mean no t
 Trusted ratchet: trusted <= 548 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
 Trusted lines ratchet: trusted_lines <= 4903 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 4858 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3153,9 +3323,9 @@ Raised from 36 to 43 for the shared-memory intrinsics: mfence(), pause(), rdtsc(
 
 Raised from 43 to 44 for fence_sl(): lock or qword [rsp], 0, the store-before-load order on write-back memory; its test is tests/tl0 fence_sl (the store-buffering litmus over two processes).
 
-Crypto lane ratchet: crypto_trusted <= 72 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 67 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
-Crypto lines ratchet: crypto_trusted_lines <= 1334 function lines of @trusted functions in src-tl/crypto.
+Crypto lines ratchet: crypto_trusted_lines <= 1258 function lines of @trusted functions in src-tl/crypto.
 
 Ratchet: constant time >= 1956 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs (the BLS threshold share and the DKG's secrets declared, the secp256k1 key followed into the nonce derivation; 1571 before), each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
@@ -3716,7 +3886,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/verify.tl` | `cwx_h2c_q` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwv_bptr_of` | cwv_bptr[k] and cwv_blen[k] are set together from cw_cbuf and cw_clen (cwv_batch_add), a span cw_decode_cert got; halts unless n is cwv_blen[k] |
 | `src-tl/consensus/verify.tl` | `cwv_getrandom` | getrandom(2) into cwv_dg; a halting check keeps it inside |
-| `src-tl/crypto/bls12381_jit.tl` | `bj_b` | stores one byte at bj_pos in the JIT page bj_code (the BJ_PAGE-byte page bj_init maps); bj_pos is that page's fill counter, @capacity(BJ_PAGE, trusted) |
 | `src-tl/crypto/bls12381_jit.tl` | `bj_prot` | mprotect(2) of bj_code, the BJ_PAGE-byte page bj_init mapped with rt_mmap |
 | `src-tl/crypto/bls12381_jit.tl` | `ct_fp_mul` | dispatches to JIT-generated code through call2 on fe slots |
 | `src-tl/crypto/bls12381_jit.tl` | `ct_fp_sqr` | dispatches to JIT-generated code through call2 on fe slots |
@@ -3755,7 +3924,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/keccak.tl` | `keccak_jit_sponge` | runs the AVX-512 sponge on n bytes at caller memory src into 32 bytes at dst through the k_jit_ctl block |
 | `src-tl/crypto/keccak.tl` | `keccak256_many` | reads the caller arrays srcs, lens and dsts of cnt words and the messages they name; k8_ord/k8_cnt indexed by block counts below K8_STEPS + 2 |
 | `src-tl/crypto/keccak.tl` | `keccak8_group` | fills the 8-way control block k8_ctl (K8_SIZE bytes, mapped at setup) from the caller arrays for k8_ord[g .. g + k], k <= 8 |
-| `src-tl/crypto/keccak.tl` | `keccak_sponge_buf` | absorbs kmsg[off .. off + len], callers keep off + len within KMSG_CAP (each kmsg index is bounds-checked); @pre cannot state the sum |
 | `src-tl/crypto/keccak.tl` | `keccak256` | hashes n bytes at src into the 32 bytes at dst; raw sponge state in its own buffers |
 | `src-tl/crypto/secp256k1.tl` | `ec_wnaf` | wNAF digit loop: bit skips and window steps keep bit <= nb <= 263 and words below 2^w, which the fuel and interval proofs do not see |
 | `src-tl/crypto/secp256k1.tl` | `k6_pdbl` | dispatches to JIT-generated code through call2 on k6v addresses |
@@ -3775,12 +3943,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/secp256k1_jit.tl` | `kj_word` | raw load of word i of the global u64 array tl0c lays out right after the 8-byte anchor buffer at at (k6v_at, k6n_at or ec_naf_at), i below that array's length; kj_find and kj_find_naf trust the address only when the patterns they wrote through the array read back |
 | `src-tl/crypto/secp256k1_jit.tl` | `kj_cpuid` | CPUID probe: f is x86_jit.tl's probe page (xjn_probe_build), which call2 runs to write cpuid(leaf)'s eax..edx to the 16 bytes at buf |
 | `src-tl/crypto/sha256.tl` | `sha256_blocks` | compresses the n 64-byte blocks of caller memory at p, on the SHA-NI code through s2_jit_st (mapped by sha256_use_shani) or the tl0 rounds |
-| `src-tl/crypto/sha256.tl` | `sha256_update` | streams len caller bytes at addr through s2blk; no @span on addr yet: the top-up copy needs s2_fill + i <= 64 and i <= len for i = min(64 - s2_fill, len), and the tail len - i < 64, relations the span proofs do not keep; stores s2_fill only below 64 (its @range) |
-| `src-tl/crypto/x86_jit.tl` | `xj_b` | stores one byte at xj_pos in the JIT buffer xj_code (the 64 KiB page xj_begin maps); xj_pos is that page's fill counter, @capacity(XJ_PAGE, trusted) |
 | `src-tl/crypto/x86_jit.tl` | `xj_end` | mprotect(2) of the XJ_PAGE-byte page xj_begin mapped to read+exec |
 | `src-tl/crypto/x86_jit.tl` | `xj_copy` | runs xj_copy_build's rep movsb page through call2 on the 16-byte block xj_cpc (dst, src): it writes only the n bytes at dst (the caller's span) from the n at src; halts when it is not built |
 | `src-tl/crypto/x86_jit.tl` | `xj_probe` | CPUID and XGETBV probes: runs xjn_probe_build's page (k 0) or xjk_xgetbv_build's (k 1) through call2, which writes to the 16-byte arena block xjn_cpu, and reads the u32 at off (at most 12) back |
-| `src-tl/crypto/x86_jit.tl` | `xj_patch32` | patches the 4 bytes at offset at (at + 4 <= xj_pos: the rel32 of a forward jcc xjk_fwd or jmp/call xjk_fwd5 emitted) in the JIT page xj_code |
 | `src-tl/drivers/engine_admit.tl` | `eal_vr_anchor` | node/val_rpc.tl's vr_anchor of the n block bytes at b (ea_gen_synth's block, a buffer without a span) |
 | `src-tl/drivers/engine_admit.tl` | `eal_spv_sink` | node/val_rpc.tl's spv_sink of a pool entry's n raw bytes at p and its 32-byte hash at h32 (node/rpc_pool.tl's entry slots, which carry no span) |
 | `src-tl/drivers/engine_admit.tl` | `eal_state_account` | the state front's state_account of the 20 bytes at a20 into the 32-byte bal32 and codehash32 (@legacy or trusted) |
@@ -3881,7 +4046,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/root.tl` | `er_sr_root` | store/state_root.tl's sr_root: the root into the caller's 32 bytes |
 | `src-tl/exec/state.tl` | `sx_lw` | raw load: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
 | `src-tl/exec/state.tl` | `sx_lw_set` | raw store: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
-| `src-tl/exec/state.tl` | `sx_rsort` | sx_rs_init allocates the 8388608-byte scratch and 8192-byte counts once (their only assignments), then passes them with the 8n-byte span p as nb = 8n <= 8388608 |
+| `src-tl/exec/state.tl` | `sx_rsort` | sx_rs_init allocates the 8 * SX_RSN-byte scratch and 8192-byte counts once (their only assignments), then passes them with the 8n-byte span p as nb = 8n <= 8 * SX_RSN |
 | `src-tl/exec/state.tl` | `sx_wset64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_bytes_copy` | passes its n-byte destination and source |
 | `src-tl/exec/state.tl` | `sx_ahash_of` | raw limb access: its word arguments are 32-byte cells |
@@ -3977,6 +4142,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/dpeers.tl` | `dw_out_at` | dw_ob[i] is 0 or slice i (DW_OUT bytes) of the DW_MAX * DW_OUT-byte mapping dw_bufs made (its only assignment); i < DW_MAX and off + n <= DW_OUT are checked here; halts otherwise |
 | `src-tl/net/ecies.tl` | `ei_ctr` | call into crypto/aes_ctr.tl: CTR keystream over n caller bytes |
 | `src-tl/net/ecies.tl` | `ei_mul` | call into crypto/secp256k1_ecdh.tl: the constant-time ladder |
+| `src-tl/net/ecies.tl` | `ei_mac` | call into crypto/hmac_sha256.tl: HMAC over the n caller bytes at ivc and the s2n at s2 (hm_update's @span); its callers do not carry spans for them yet |
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_fk` | argv: copies argument i into pf_fk[0..4095), its length |
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_pa` | argv: copies argument i into pf_pa[0..4095), its length |
 | `src-tl/net/peers.tl` | `np_g_c` | np_c[i] is 0 or the NS_BYTES-byte mem_alloc8 block npv_init made (its only assignment); halts on 0 |
@@ -4280,7 +4446,7 @@ left out; the run-phase reach is 6,067 functions in the full build and
 6,728 in the xe build (5,050 and 5,519 from the consensus handlers alone at
 47b1a659). docs/TYPES_LEDGER.md lists them by file and lane.
 
-Static allocation ratchet: static_alloc <= 13 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
+Static allocation ratchet: static_alloc <= 1 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
 
@@ -10860,6 +11026,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | TL_PAR's publish/nap, imp_px_bar, the phase marks, TL_PARX's phase-1 words, the warm-build mailbox (node/import.tl, exec/par_ahead.tl) | mc_px | the committer gives up a dead worker's records and never naps after; a fallback for every transaction given up pending (#654); one writer per barrier word; at most one warm-build post at a time | bugrev/mc_parx_sibling_654, mc_parx_push_654 (#654), mc_px_given_up, mc_wm_stale_done; the warm-build post's check-then-act, now an exclusive claim (px_wm_two_posts, px_wm_post_window: two posters raced before it) |
 | the follower's persistent TL_PAR workers: the mirror ring's publish, wake and replay, their done words, a dead worker and a full ring (node/fpx.tl over state_full.tl's sf_ml_put1) | mc_fpx | no lost wake on the ring with timeouts off (fpx_idle's 400 ms give-up passes only when no worker can move), ring entries read only after they are published and never written over unread, commits replayed in order before each hand, one writer per ring length, replayed length and done word, a dead worker noticed at the next hand or the last wait | 4 planted: the hand's fpx_wake gone, the ring's length published before its entry, sf_ml_put1's room check gone, imp_px_pdone's wait4 gone |
 | the voter's sender workers: the job ring, its eventcount (vs_wake, vs_worker) and the job handoff (vs_post, vs_take) (node/voter.tl) | mc_voter | no lost wake with timeouts off (a ring that wraps, a mid-block wake, a wake with no new job); a job a worker decodes is one whole posted transaction and a sender vs_take gives is its own (payload race-free); a dead worker costs only its jobs; the workers leave a dead poster through their parent check (timeouts on) | 5 planted: the wake removed, the count not bumped, the count read after the job (lost wakes); the position published before the job, the done word before the code (races); the done word's second writer, vs_post's reset, fixed (vs_done_writers: one writer per word) |
+| the finalize stage's floor and acknowledgment: the filer files the RPC store alone, publishing floors and waiting for the leader's acknowledgment before it overwrites the store's bytes (xfs_floor, xfs_file); the leader replays its notices on its own view and acknowledges each floor (xfw_take, xfs_take) (xe/xe_fin.tl over node/rpc_store.tl's rs_alloc and rsl_alloc) | mc_xfs | no byte a record or summary in the leader's view holds is overwritten (the store's rings race-free, the leader's reads between takes see each block's bytes); floors, acknowledgments and rs_evicted monotonic; after a take nothing in the leader's view starts below its acknowledged floor; what the filer writes is covered by rs_evicted and the acknowledgment it waited for; the leader's replay places every block where the filer did, the same final view in every schedule; no lost wake with timeouts off (B up to 16, two laps of each ring, PB 1-2) | 6 planted: the wait as it was (on a second read of XFW_C_ACK: a lost wake, fixed), the take's wake removed (lost wakes); the wait removed (a race on the leader's reads), the take acknowledging without evicting, the record's bound one word short, xfs_end ignoring a wrap (asserts); xfs_floor's and xfs_file's fences removed pass (redundant under x86-TSO) |
 | datadir v2's reader pins: the epoch table (v2e_reserve, v2e_hold, v2e_advance, v2e_release, v2e_reserve_gen, v2e_min; store/v2_merge.tl) against adoptions that free the pages no pin names | mc_v2e | over a model store (one root page per generation, the adoption in v2m_adopt's order, v2m_free's rule): no reader reads a page freed and written again while its pin names that page's generation, for a reader forked over L's view (kept or moved on) with its slot above or below L's, and an r3 worker's generation slot | bugrev/v2e_min_scan (one scan in slot order: a pin that moves to a lower slot mid-scan is missed and the adoption frees the reader's pages); a worker's slot released while it reads (v2e_gen_timeout, d3x_r3_fork after its reap timed out) |
 | disk2's root workers and attach (retired; models from git history) | mc_model_v2r, mc_model_attach | own regions: results are f(own jobs); bump-and-flip: a reader's copy is whole | bugrev/sealer_shared_regions_mc, attach_inplace_mc |
 
@@ -10940,7 +11107,14 @@ job's done word before the worker stored it done (two writers of one
 synchronization word, ordered and redundant: vs_take and vs_post's reuse
 check compare the word with a position no earlier job of the slot
 stored); only the worker stores it now, and vs_done_writers passes with
-one writer per word.
+one writer per word. xfs_floor (the finalize stage's filer, xe/xe_fin.tl)
+checked the leader's acknowledgments (XFW_C_ACK, XFW_C_LACK), then slept
+on a second read of XFW_C_ACK, so an acknowledgment stored between the
+check and that read was slept through until its 1 ms timeout, and one
+that raised only the summary ring's floor left XFW_C_ACK as it was; it
+sleeps on the acknowledgments' count XFW_C_ASEQ, read before its check,
+which xfs_take bumps after storing both (xfs_b8 and the rest pass with
+timeouts off; xfs_m_reread, the old wait, deadlocks at one preemption).
 
 The rule, on by default: every function under src-tl (but src-tl/tests)
 that makes a futex call (tests/conc/futex_fns.sh: xo_wait, xo_wake, a raw
@@ -10951,7 +11125,7 @@ tests/conc/unmodeled.txt. `scripts/meter.sh` (its plugin scripts/meter.d/conc.sh
 futex functions, M model-checked, U unmodeled, N unlisted; H harnesses" and
 meter conc_checked, and `--check` fails on an unlisted one or when M drops below the ratchet.
 
-Concurrency ratchet: conc_checked >= 68 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
+Concurrency ratchet: conc_checked >= 71 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
 
 What it rests on: the bound (PB preemptions, the workloads' sizes; no case
 is unbounded), x86-TSO as the memory model (non-temporal stores' weaker
@@ -11379,9 +11553,9 @@ Claims proved ratchet: claims_proved >= 15 rows (scripts/meter.d/claims.sh throu
 
 Claims validated ratchet: claims_validated >= 52 functions (word.tl's functions tl0tv validated whose definition and callees are unchanged since, docs/claims/tl0tv.tsv; 52 of 81 at seed f88953ae with a 60 s limit, with tl0c c7a61f1a's @span entry checks modeled (17 without); it only rises)
 
-Claims trusted base ratchet: claims_tcb_lines <= 62174 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
+Claims trusted base ratchet: claims_tcb_lines <= 62168 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
 
-Raised from 61541 to 62189 on main 54fb8789d: 61541 was measured at #997's own base, and docs/claims.list's rows (unchanged) trust main's current copies of their files, which measure 62189 (scripts/claims.sh --meter), so the meter failed this line on main once #992 landed. Raised from 62189 to 62617 with the input-growth pass ("Input growth" under "Memory bounds"): the 428 lines it adds to tl0c/safety.tl and tl0c/tick.tl, which the checked rows trust. Lowered from 62615 to 62174 when that pass moved to tl0c/insize.tl, which no row trusts: it only prints check0's input reach, the size column and the runalloc lines it ends (sf_alloc_report, with it) and decides no verdict; safety.tl keeps the @input word, its place check (error 60) and one call at each place the report prints.
+Raised from 61541 to 62189 on main 54fb8789d: 61541 was measured at #997's own base, and docs/claims.list's rows (unchanged) trust main's current copies of their files, which measure 62189 (scripts/claims.sh --meter), so the meter failed this line on main once #992 landed. Raised from 62189 to 62617 with the input-growth pass ("Input growth" under "Memory bounds"): the 428 lines it adds to tl0c/safety.tl and tl0c/tick.tl, which the checked rows trust. Lowered from 62615 to 62174 when that pass moved to tl0c/insize.tl, which no row trusts: it only prints check0's input reach, the size column and the runalloc lines it ends (sf_alloc_report, with it) and decides no verdict; safety.tl keeps the @input word, its place check (error 60) and one call at each place the report prints. Lowered from 62174 to 62168 with the quotient spans ("Quotient spans" under the span checks): the lines they add to tl0c/region.tl and tl0c/safety.tl are paid for by one shared reader of a number or const token (safety.tl sf_kv, region.tl rg_cval) in place of ten copies, and region.tl's counters through safety.tl's sf_inc.
 
 Claims machine model ratchet: claims_x86_model_lines <= 536 lines (lean/Tl0/X86.lean, the x86-64 model the machine-code rows trust: it may rise only in a commit that also raises claims_proved, and only once every instruction form it adds has run on the processor against the model, scripts/x86-diff.sh in GROUP=claims; 536 with the SIB addresses, bswap and shl/shr/sar by imm8, 1 and cl that the w_ld, w_st, w_bswap, w_load_be32_s, w_store_be32_s, w_pick, w_nlz32 and w_lt_s proofs need, each checked that way)
 

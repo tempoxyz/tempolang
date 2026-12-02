@@ -1548,10 +1548,10 @@ var px_obm: [u64; 16384];
 // key, and 2 MB of them stay in the committer's L2 where px_ot's 4 MB did
 // not. A slot made since the fork has no such record in either, so it
 // stays in px_ot like the accounts' keys.
-const PX_DSN = 2097152;       // px_dso's bytes: records of the first 256 MB of the slab
-var px_dso: [u8; 2097152];    // writer + 1, or PX_OFOR (0: nobody this window)
-const PX_DSL = 131072;
-var px_dsl: [u64; 131072];    // indices set this window, the first PX_DSL of them
+const PX_DSN = 2097152 - TL_WASM_TF * (2097152 - 4096); // px_dso's bytes: records of the first 256 MB of the slab (wasm-tf: no TL_PAR workers)
+var px_dso: [u8; PX_DSN];    // writer + 1, or PX_OFOR (0: nobody this window)
+const PX_DSL = 131072 - TL_WASM_TF * (131072 - 512);
+var px_dsl: [u64; PX_DSL];    // indices set this window, the first PX_DSL of them
 var px_dsn: u64;
 var px_dsb: u64;              // the slab's base at the fork (0: no record owners)
 var px_dse: u64;              // the end of its records then
@@ -1754,10 +1754,14 @@ fn px_oempty() -> u64 {
 }
 
 fn exec_par_oclear(on: u64) -> u64 {
-    if on == 1 && px_ot == 0 {
-        px_ot = nd_alloc(PX_OTB);
-        px_olg = nd_alloc(PX_OLB);
-        px_onn = 0;
+    // first use (px_ot is set nowhere else): once in the process, not
+    // per window
+    if on == 1 {
+        if px_ot == 0 {
+            px_ot = nd_alloc(PX_OTB);
+            px_olg = nd_alloc(PX_OLB);
+            px_onn = 0;
+        }
     }
     px_oqn = 0;                  // the last window's notes, gone with its table
     if px_onn != 0 {

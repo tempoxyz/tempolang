@@ -33,6 +33,9 @@
 @total @span(d32, 32) fn xe_fin_note(d32: u64) -> u64 { return 0; }
 // node/voter.tl: a finalized block's kept hashes from xe's records (xe_pipe.tl); none here
 @total @span(d32, 32) fn xe_fin_hx(d32: u64) -> u64 { return 0; }
-// node/val_glue.tl node_start's startup call: xe's buffers mapped before the
+// drivers/sx_validator.tl main's startup call: xe's buffers mapped before the
 // forks (src-tl/xe/xe_glue.tl xe_warm); nothing without xe.
 @init @total fn xe_warm() -> u64 { return 0; }
+// drivers/sx_validator.tl main's startup call: TL_XE=4's sealer started
+// (src-tl/xe/xe_x4.tl x4_warm); nothing without xe.
+@init @total fn x4_warm() -> u64 { return 0; }

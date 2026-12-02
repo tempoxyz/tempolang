@@ -180,6 +180,7 @@ var xin_hh: u64;
 var xin_bc: [u64; 4096];       // decided requests held behind a parked record (their own, or their connection's first): connection, position
 var xin_bp: [u64; 4096];
 @capacity(XIN_N, drop) var xin_nheld: u64;
+var xin_n_stale: u64;          // listed positions found freed (never; xin_fw_answers)
 enum XinHeld {
     No, // not on the held list
     Held, // decided, held behind a parked record (on the held list)
@@ -231,7 +232,7 @@ var xin_f0: u64;               // this process's page faults when its role start
 var xin_fs: u64;               // admission's faults at the last stats line
 var xin_fx: u64;               // faults inside xe's own calls (a worker's flushes; admission's drains)
 var xin_fxs: u64;              // admission's xin_fx at the last stats line
-const XIN_C_FLT = 1024;        // control page: worker s's page faults since its role started @1024 + 64 s, inside its flushes @+8
+const XIN_C_FLT = 1024;        // control page: worker s's page faults since its role started @1024 + 64 s, inside its flushes @+8, listed positions found freed @+16
 
 // Admission's and the leader's tables (xe_adm.tl, xe_src_adm.tl: ~37 MiB
 // of private globals; the pending and debit tables are touched at random,
@@ -310,12 +311,17 @@ fn xin_pop_leader() -> u64 {
 }
 
 // Admission's account cap: TL_XE_ACCTS rounded up to a power of two, at
-// least 1,024 and at most half of XAI_CAPMAX; unset: 131,072. The account
-// index (xe_aix.tl) gets twice as many cells.
+// least 1,024 and at most half of XAI_CAPMAX; unset: 1,048,576. The account
+// index (xe_aix.tl) gets twice as many cells. An account past the cap has
+// no index, so its transactions run in the general segment (x3_why 67):
+// at 131,072 bloat1gf public-mix at 40k offered left 597k of 826k
+// transactions general, at 1,048,576 about 1,000 (xe over disk3: cold tx/s
+// 9,802 -> 15,886 / 15,702), for ~150 MB more peak RSS than 262,144
+// (docs/EXEC_ENGINE.md, the regions a cap sizes).
 fn xin_acap() -> u64 {
     let want = imp_env(bufaddr(xin_k_acc), 12, 0);
     if want == 0 {
-        return 131072;
+        return 1048576;
     }
     let a = 1024;
     let k = 0;
@@ -362,6 +368,55 @@ fn xin_pool_say() -> u64 {
     return 0;
 }
 
+// xe's regions planned and mapped (xe_mem.tl: one mapping, before any fork):
+// the account index (acap accounts), admission's pool, n front workers'
+// staging, xe's key table and write-set ring. 0, or 1.
+fn xin_map(n: u64, acap: u64, kcap: u64, wcap: u64) -> u64 {
+    xe_adm_size();
+    xin_pool_say();
+    if acap > XAI_CAPMAX / 2 {
+        return 1;
+    }
+    if xai_plan(2 * acap) != 0 || xe_adm_plan() != 0 || xe_fe_plan(n) != 0 || xs_plan(kcap, wcap) != 0 || xm_open(XO_POP) != 0 || xai_init(acap, wadd(imp_now_us(), 7)) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// xe over disk3's phase 2 (TL_XE_D3P2=1, node/state_disk3_xe.tl
+// d3_xe_p2_start, from xe/xe_nst_d3.tl xn_p2_regions): xe's regions mapped
+// before the store opens, so its stager and r3's workers fork over them,
+// sized for the most front workers xin_init takes (16), and xe's key table
+// and ring this process's (xs_open). xin_init then uses them as mapped. 1
+// when they are (now or before), 0 when they cannot be.
+// whether xin_premap mapped them
+machine XinPre {
+    No, Yes;
+    No -> Yes;
+}
+var xin_pre: XinPre;
+// Phase 2's key table and write-set ring: every pending block's whole write
+// set goes through them (a block's entries and kids live until the stager
+// and r3 are past it, node/state_disk3_xe.tl d3e_p2_release), where phase 1's
+// hold only the front's footprints (xe_fp.tl XFP_KCAP, XFP_WCAP: 16,384
+// entries were a few hundred transactions). The key table as large as the
+// general tier's tip (xe_gw_d3.tl XG_KMAX).
+const XIN_P2_KCAP = 1048576;
+const XIN_P2_WCAP = 1048576;
+fn xin_premap() -> u64 {
+    if xin_pre == XinPre.Yes {
+        return 1;
+    }
+    if xin_on != 0 || xin_map(16, xin_acap(), XIN_P2_KCAP, XIN_P2_WCAP) != 0 {
+        return 0;
+    }
+    if xs_open(XIN_P2_KCAP, XIN_P2_WCAP) != 0 {
+        return 0;
+    }
+    xin_pre = XinPre.Yes;
+    return 1;
+}
+
 // The consensus process, before the front workers fork (xin_start),
 // with k front workers to come: xe's allocator (the account index, admission's pool, the workers' xe_fe
 // staging) and one ring and arena per worker. 1 when on.
@@ -385,9 +440,7 @@ fn xin_init(k: u64) -> u64 {
     if xin_aon == 1 {
         ar = XIN_RAP;
     }
-    xe_adm_size();
-    xin_pool_say();
-    if xai_plan(2 * acap) != 0 || xe_adm_plan() != 0 || xe_fe_plan(n) != 0 || xs_plan(XFP_KCAP, XFP_WCAP) != 0 || xm_open(XO_POP) != 0 || xai_init(acap, wadd(imp_now_us(), 7)) != 0 {
+    if xin_pre == XinPre.No && xin_map(n, acap, XFP_KCAP, XFP_WCAP) != 0 {
         return 0;
     }
     // the pool's size (xe_adm_plan chose it): the split, the rings, the
@@ -1149,18 +1202,28 @@ fn xin_fw_answers(d: u64) -> u64 {
         let hi = xin_hh & XIN_NM;
         let p = xin_hp[hi];
         let c = xin_hc[hi];
-        if xin_decided(p) == 0 {
-            break;
-        }
-        fw_answer_conn(c, d);
-        if xin_ab[p & XIN_NM] == 0 && fw_cg(c, FC_FD) != 0 {
-            if xin_nheld >= XIN_N || xin_held(c, p) == 0 {
+        if wsub(p, xin_free) >= XIN_N {
+            // never: a listed position is not freed (the loop below stops at
+            // the list's oldest); one that was would read another
+            // position's answered flag and stop the list for good. Dropped
+            // and counted (the stats line's fwq stale, which the tests
+            // require 0)
+            xin_n_stale = wadd(xin_n_stale, 1);
+            store64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * (xin_s & 15) + 16, 8), xin_n_stale);
+        } else {
+            if xin_decided(p) == 0 {
                 break;
             }
-            xin_bc[xin_nheld & XIN_NM] = c;
-            xin_bp[xin_nheld & XIN_NM] = p;
-            xin_bk[p & XIN_NM] = XinHeld.Held;
-            xin_nheld = xin_nheld + 1;
+            fw_answer_conn(c, d);
+            if xin_ab[p & XIN_NM] == 0 && fw_cg(c, FC_FD) != 0 {
+                if xin_nheld >= XIN_N || xin_held(c, p) == 0 {
+                    break;
+                }
+                xin_bc[xin_nheld & XIN_NM] = c;
+                xin_bp[xin_nheld & XIN_NM] = p;
+                xin_bk[p & XIN_NM] = XinHeld.Held;
+                xin_nheld = xin_nheld + 1;
+            }
         }
         xin_hh = wadd(xin_hh, 1);
         if xin_hn > 0 {
@@ -1173,6 +1236,16 @@ fn xin_fw_answers(d: u64) -> u64 {
     while xin_free != xin_next && k < XIN_N fuel XIN_N {
         let i = xin_free & XIN_NM;
         if xin_ab[i] == 0 || xin_bk[i] == XinHeld.Held || xin_decided(xin_free) == 0 || xin_parked(xin_free) == 1 {
+            break;
+        }
+        // a position still on the list stays until the loop above takes it
+        // off: xin_fw_held (or a verdict, or the ring's tail, admission's
+        // process moving either meanwhile) can answer the list's oldest after
+        // that loop stopped at it, and freeing it then reset its answered
+        // flag for the position that reuses it, so the list never moved
+        // again: the worker stopped answering the connection, then staging
+        // anything once the list filled
+        if xin_hn > 0 && xin_free == xin_hp[xin_hh & XIN_NM] {
             break;
         }
         xin_ab[i] = 0;
@@ -2031,6 +2104,15 @@ fn xin_stats_end() -> u64 {
         na_eput(47);
         na_enum(xin_sv(1, 15, 0));
     }
+    // the workers' listed positions found freed (xin_fw_answers: 0)
+    let st = 0;
+    w = 0;
+    while w < xin_k && w < 16 fuel 16 {
+        st = wadd(st, load64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * w + 16, 8)));
+        w = w + 1;
+    }
+    na_eputs(bufaddr(xin_m_fwq), 11);
+    na_enum(st);
     // admission's time in passes that had work (us)
     na_eputs(bufaddr(xin_m_ab), 10);
     na_enum(xin_sv(ap, 14, xin_abusy) / 1000);
@@ -2048,6 +2130,7 @@ fn xin_stats_end() -> u64 {
 }
 
 var xin_m_ab: [u8; 16] = " abusy_us ";
+var xin_m_fwq: [u8; 16] = " fwq stale ";
 var xin_m_dg: [u8; 8] = " dgive ";
 var xin_m_ap: [u8; 72] = " ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/sx/pass/nap/flt/park ";
 
@@ -2451,7 +2534,7 @@ fn xin_lalive() -> u64 {
     if xin_apid == 0 {
         return 0;
     }
-    if xo_wait4(xin_apid, 1) == xin_apid {
+    if xo_wait4(xin_apid, 1, RT_CH_XE_INTAKE) == xin_apid {
         na_eputs(bufaddr(xin_m_dead), 41);
         na_enum(xo_wstat);
         na_eput(10);

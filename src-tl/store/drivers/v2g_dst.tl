@@ -218,42 +218,48 @@ fn g_ok(c: u64, tag: u64) -> u64 {
 
 @span(return, 20) fn g_ap(a: u64) -> u64 {
     if a >= GA {
-        exit(70);
+        g_fail = wadd(g_fail, 1);
+        return mpt_sl(bufaddr(g_addr), 5120, 12, 20);
     }
     return mpt_sl(bufaddr(g_addr), 5120, a * 32 + 12, 20);
 }
 
 @span(return, 32) fn g_ah(a: u64) -> u64 {
     if a >= GA {
-        exit(70);
+        g_fail = wadd(g_fail, 1);
+        return mpt_sl(bufaddr(g_ahk), 5120, 0, 32);
     }
     return mpt_sl(bufaddr(g_ahk), 5120, a * 32, 32);
 }
 
 @span(return, 32) fn g_sp(s: u64) -> u64 {
     if s >= GS {
-        exit(70);
+        g_fail = wadd(g_fail, 1);
+        return mpt_sl(bufaddr(g_raw), 19200, 0, 32);
     }
     return mpt_sl(bufaddr(g_raw), 19200, s * 32, 32);
 }
 
 @span(return, 32) fn g_sh(s: u64) -> u64 {
     if s >= GS {
-        exit(70);
+        g_fail = wadd(g_fail, 1);
+        return mpt_sl(bufaddr(g_shk), 19200, 0, 32);
     }
     return mpt_sl(bufaddr(g_shk), 19200, s * 32, 32);
 }
 
 @span(return, 32) fn m_32(p: u64, a: u64) -> u64 {
     if a >= GA {
-        exit(70);
+        g_fail = wadd(g_fail, 1);
+        return mpt_sl(p, 5120, 0, 32);
     }
     return mpt_sl(p, 5120, a * 32, 32);
 }
 
 @span(return, 32) fn m_slot(a: u64, s: u64) -> u64 {
     if a >= GA || s >= GS {
-        exit(70);
+        g_fail = wadd(g_fail, 1);
+        return mpt_sl(bufaddr(m_sv), G_SVB, 0, 32);
     }
     return mpt_sl(bufaddr(m_sv), G_SVB, (a * GS + s) * 32, 32);
 }
@@ -333,7 +339,8 @@ fn m_sroot(a: u64) -> u64 {
         if g_isz(v) == 0 {
             let w = rlp_put_uint_be_s(bufaddr(g_tmp), 4096, 0, v, 32);
             if w > 4096 {
-                return pf_halt(73);
+                g_fail = wadd(g_fail, 1);
+                return 0;
             }
             g_nibs(g_sh(s));
             mm_put(bufaddr(g_nib), 64, mpt_sl(bufaddr(g_tmp), 4096, 0, w), w);
@@ -367,7 +374,8 @@ fn m_acct_rlp(a: u64) -> u64 {
         o = o + 34;
     }
     if o > 400 {
-        return pf_halt(74);
+        g_fail = wadd(g_fail, 1);
+        return 0;
     }
     let ol = o;
     return mpt_wrap_s(bufaddr(g_tmp), 4096, 0, mpt_sl(bufaddr(g_tmp), 4096, pay, ol), ol);
@@ -389,7 +397,8 @@ fn m_acct_rlp(a: u64) -> u64 {
         if m_ae[a] == 1 {
             let w = m_acct_rlp(a);
             if w > 4096 {
-                return pf_halt(73);
+                g_fail = wadd(g_fail, 1);
+                return 0;
             }
             g_nibs(g_ah(a));
             mm_put(bufaddr(g_nib), 64, mpt_sl(bufaddr(g_tmp), 4096, 0, w), w);
@@ -575,7 +584,8 @@ var g_left: u64;
 @span(hk, 32, root, 32) fn g_rec(k: u64, hk: u64, root: StorageRoot, ex: u64) -> u64 {
     let o = wmul(k, 72);
     if o > 75497472 - 72 {
-        return pf_halt(70);
+        g_fail = wadd(g_fail, 1);
+        return 0;
     }
     rlp_copy_from(bufaddr(g_srs), 75497472, o, hk, 32, 0, 32);
     rlp_copy_from(bufaddr(g_srs), 75497472, wadd(o, 32), root, 32, 0, 32);
@@ -640,7 +650,7 @@ fn g_roots() -> u64 {
             put(10);
             g_ok(0, 64);
             flush();
-            exit(1);
+            return 1;
         }
         g_k3 = wadd(g_k3, 1);
         g_ok(v2_eq32(bufaddr(g_root), bufaddr(g_root3)), 65);
@@ -954,7 +964,7 @@ fn main() -> u64 {
                 z = z + 1;
             }
             flush();
-            exit(1);
+            return 1;
         }
         b = b + 1;
     }
@@ -998,7 +1008,9 @@ fn main() -> u64 {
         }
         rlp_copy_from(bufaddr(p_sr), 5120, 0, bufaddr(m_sr), 5120, 0, 5120);
         g_stage(1 - keep, g_below(4) == 0);
-        g_roots();
+        if g_roots() != 0 {
+            return 1;
+        }
         g_bk_copy(b);
         let drop = 0;
         if g_src == 0 && keep == 1 && g_below(8) == 0 {
@@ -1006,7 +1018,7 @@ fn main() -> u64 {
         }
         let srn = g_give(drop);
         if srn > 75497472 {
-            return pf_halt(70);
+            return 70;
         }
         let rt = bufaddr(g_root);
         if keep == 1 {
@@ -1016,7 +1028,7 @@ fn main() -> u64 {
                 g_refused = wadd(g_refused, 1);
                 let srn2 = g_give(0);
                 if srn2 > 75497472 {
-                    return pf_halt(70);
+                    return 70;
                 }
                 rc = v2_keep_given(b, rt, mpt_sl(bufaddr(g_srs), 75497472, 0, srn2), srn2);
             }
@@ -1125,13 +1137,15 @@ fn g_bench_run(b0: u64, blocks: u64) -> u64 {
         let t0 = r3s_now();
         g_stage(0, 0);
         g_ns_stage = wadd(g_ns_stage, wsub(r3s_now(), t0));
-        g_roots();
+        if g_roots() != 0 {
+            return 1;
+        }
         let t1 = r3s_now();
         g_bk_copy(b);
         if g_src == 1 {
             let sn = g_give(0);
             if sn > 75497472 {
-                return pf_halt(70);
+                return 70;
             }
             let tp = r3s_now();
             g_ns_prep = wadd(g_ns_prep, wsub(tp, t1));

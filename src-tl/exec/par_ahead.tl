@@ -72,7 +72,7 @@
 @deterministic;
 
 const PAX_MAXW = 64;
-const PAX_CAP = 1048576;
+const PAX_CAP = 1048576 - TL_WASM_TF * (1048576 - 65536);
 const PAX_HDR0 = 20480;      // the control page, then the transactions-root words (import.tl IMP_PA_TROOT, 2 x IMP_PA_TRB)
 const PAX_ACK = 512;         // per worker: the last window whose log it replayed
 const PAX_GEN = 1024;        // the window the committer runs
@@ -2303,8 +2303,8 @@ fn pax_bar(s: u64) -> u64 {
 // the window's state_abort drops. The committer checks every read of such a
 // record (import.tl imp_px_exec: full), so a wrong guess (a ring wrap, an
 // expiring transaction that failed) only sends it back.
-var pax_xc: [u64; 1048576];  // per window transaction: expiring-nonce transactions before it
-var pax_tsp: [u64; 1048576]; // per window transaction: its span in its block's list (codec.tl dec_txl_off), for phase 2
+var pax_xc: [u64; PAX_CAP];  // per window transaction: expiring-nonce transactions before it
+var pax_tsp: [u64; PAX_CAP]; // per window transaction: its span in its block's list (codec.tl dec_txl_off), for phase 2
 @capacity(PAX_CAP, drop) var pax_xn: u64;   // phase 1 running count; full (never: one per window transaction) stops counting
 var pax_x0: u64;             // the pointer at the window's start
 var pax_x0v: u64;            // 1 once pax_x0 is read

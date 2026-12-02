@@ -13,13 +13,21 @@ const WT_LINES = 1048576;  // cases per run
 var wt_by: u64;
 var wt_by2: u64;           // 64 bytes
 
+@once fn wt_alloc() -> u64 {
+    if wt_by == 0 {
+        wt_by = rt_alloc(WT_BY);
+        wt_by2 = rt_alloc(64);
+    }
+    return 0;
+}
+
 // The byte buffers as spans for the checker.
 @span(return, WT_BY) fn wt_byp() -> u64 {
-    if wt_by == 0 { rt_fatal(SPAN_BAD); return 0; }
+    wt_alloc();
     return wt_by;
 }
 @span(return, 64) fn wt_by2p() -> u64 {
-    if wt_by2 == 0 { rt_fatal(SPAN_BAD); return 0; }
+    wt_alloc();
     return wt_by2;
 }
 var wt_nb: u64;
@@ -300,8 +308,7 @@ fn main() -> u64 {
     if js_len >= MAX_SRC {
         return 3;                    // rt.tl's read_all limit
     }
-    wt_by = rt_alloc(WT_BY);
-    wt_by2 = rt_alloc(64);
+    wt_alloc();
     let len = js_len;
     let pos = 0;
     let line = 0;

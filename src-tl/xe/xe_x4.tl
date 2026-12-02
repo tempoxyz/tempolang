@@ -130,7 +130,12 @@ var x4_rseal: u64;                 // TL_XE_RSEAL's value: 1, the transactions r
 var x4_bb: u64;                    // the block buffer (X4_BB bytes, shared) with TL_XE_RSEAL
 var x4_bz: u64;                    // the block serial whose sealed block is in x4_bb, from x4_bs (x4_rs_block); 0: in xpp_buf
 var x4_bs: u64;
-var x4_ready: u64;
+machine X4Ready {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var x4_ready: X4Ready;
 var x4_w: [u8; 32];                // Z: a topic word's scratch (pad32 of an address)
 var x4_k1: [u8; 16] = "TL_XE4_TXR=";
 var x4_k3: [u8; 16] = "TL_XE4_LAG=";
@@ -223,10 +228,10 @@ var x4_n_rs: u64;
 }
 
 fn x4_init() -> u64 {
-    if x4_ready == 1 {
+    if x4_ready == X4Ready.Ready {
         return 0;
     }
-    x4_ready = 1;
+    x4_ready = X4Ready.Ready;
     x4_txr = 0;
     if xe_getenv(bufaddr(x4_k1), 11) == 1 {
         x4_txr = 1;
@@ -263,14 +268,18 @@ fn x4_fork_skip(on: u64) -> u64 {
     return fks_fork(on);
 }
 
-// Z started once, at TL_XE=4's first hot segment: the kept receipts' buffers
-// shared (imp_keep on), the control region mapped, then the fork. 1 when Z
-// runs.
+// Z started once, at startup (x4_warm) under TL_XE=4: the kept receipts'
+// buffers shared (imp_keep on), the control region mapped, then the fork.
+// Without TL_XE=4 only its guard is set (x4_hot never needs Z then). 1 when
+// Z runs.
 @once fn x4_start() -> u64 {
     if x4_started == 1 {
         return 1;
     }
     x4_started = 1;
+    if xe_mode_env() != 4 {
+        return 0;
+    }
     x4_init();
     // the kept receipts in shared memory (node/rpc.tl maps private ones when
     // the RPC is on: their pages released first)
@@ -323,6 +332,14 @@ fn x4_fork_skip(on: u64) -> u64 {
     return 1;
 }
 
+// Startup (drivers/sx_validator.tl main, once node_start forked the node's
+// other workers, before the run phase): x4_start's mappings and Z's fork
+// made now, not at TL_XE=4's first hot segment (x4_hot then finds Z running).
+@init fn x4_warm() -> u64 {
+    x4_start();
+    return 0;
+}
+
 // ---- L: the posts -------------------------------------------------------------------
 
 // Wait for Z's answer to sequence number q: its error word. Z's death halts
@@ -338,7 +355,7 @@ fn x4_wait(q: u64) -> u64 {
         // a short spin of loads, then futex sleeps of at most 2 ms
         if it > 256 {
             xo_wait(mem_sl(sh, X4_SHB, X4_C_DONE, 8), d, 2000000);
-            if it % 64 == 0 && xo_wait4(x4_pid, 1) == x4_pid {
+            if it % 64 == 0 && xo_wait4(x4_pid, 1, RT_CH_XE_X4) == x4_pid {
                 exit(X4_HALT);
             }
         }

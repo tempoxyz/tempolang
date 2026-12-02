@@ -819,9 +819,11 @@ fn ovl_pw_on() -> u64 {
 // lives (the last one died: reaped), and fewer than D3B_RESPAWN were forked.
 fn ovl_pw_need() -> u64 {
     if d3b_v[1] != 0 {
-        if r3s_reap(d3b_v[1], 1) == 0 {
+        let g = r3s_reap(d3b_v[1], 1);
+        if g == 0 {
             return 0;
         }
+        rt_child(RT_CH_D3_BUILD, d3b_v[1], g, r3s_wstatus());
         d3w_reaped(0);
         d3b_v[1] = 0;
         d3b_v[3] = 0;
@@ -1069,7 +1071,12 @@ fn ovl_pw_wait(dl: u64) -> u64 {
         if d != gen {
             imp_px_futex(mem_sl(h, PR_FX_SZ, D3B_DONE, 8), 0, d, 1000000);
         }
-        if d3b_v[1] != 0 && (k & 63) == 63 && r3s_reap(d3b_v[1], 1) != 0 {
+        let g = 0;
+        if d3b_v[1] != 0 && (k & 63) == 63 {
+            g = r3s_reap(d3b_v[1], 1);
+        }
+        if g != 0 {
+            rt_child(RT_CH_D3_BUILD, d3b_v[1], g, r3s_wstatus());
             d3w_reaped(0);
             d3b_v[1] = 0;
             if d3b_sf_on() == 1 {

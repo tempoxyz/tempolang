@@ -207,6 +207,16 @@ var bt_in: u64;             // the block rlp bt_decode was given, and its length
 var bt_inl: u64;
 var bt_gb: u64;             // the genesis header rlp bt_genesis parsed, and its length
 var bt_gbl: u64;
+var bt_xcode: u64;          // the first internal bound that did not hold, as the command's exit code (0: none)
+
+// An internal bound that does not hold: the command goes on with a default value
+// and exits with c when it ends, where it used to stop at the bound.
+fn bt_bad(c: u64) -> u64 {
+    if bt_xcode == 0 {
+        bt_xcode = c;
+    }
+    return 0;
+}
 
 // Spans of the buffers bt_main allocates or maps once (each global's only
 // assignment, before any test runs); each getter halts while it is 0.
@@ -420,7 +430,7 @@ fn bt_inside(s: u64, l: u64, b: u64, bl: u64) -> u64 {
 
 fn bt_names_init() -> u64 {
     if j_nk != BK_NETWORK {
-        rt_fatal(90);
+        bt_bad(90);
         return 0;
     }
     let i = 0;
@@ -431,14 +441,14 @@ fn bt_names_init() -> u64 {
             break;
         }
         if c == '|' {
-            if s > i { rt_fatal(99); return 0; }
+            if s > i { bt_bad(99); return 0; }
             let n = i - s;
-            if n > 64 { rt_fatal(99); return 0; }
+            if n > 64 { bt_bad(99); return 0; }
             let b = bt_name_alloc(n);
             let k = 0;
             while k < n fuel 64 {
                 let j = s + k;
-                if j >= 256 { rt_fatal(99); return 0; }
+                if j >= 256 { bt_bad(99); return 0; }
                 span_st8(b, n, k, bt_pool[j]);
                 k = k + 1;
             }
@@ -486,9 +496,9 @@ fn bt_names_init() -> u64 {
 }
 
 // Flips bits x of header byte o.
-@halts("unreviewed") @pre(o < H_SIZE && x <= 255) fn bt_hflip(h: u64, o: u64, x: u64) -> u64 {
+@pre(o < H_SIZE && x <= 255) fn bt_hflip(h: u64, o: u64, x: u64) -> u64 {
     let v = bt_hld8(h, o) ^ x;
-    if v > 255 { rt_fatal(99); return 0; }
+    if v > 255 { bt_bad(99); return 0; }
     return bt_hst8(h, o, v);
 }
 
@@ -496,8 +506,8 @@ fn bt_names_init() -> u64 {
     return bt_wp() + 32 * k;
 }
 
-@halts("unreviewed") @span(d, n) fn bt_zero(d: u64, n: u64) -> u64 {
-    if n > 1099511627776 { rt_fatal(99); return 0; }
+@span(d, n) fn bt_zero(d: u64, n: u64) -> u64 {
+    if n > 1099511627776 { bt_bad(99); return 0; }
     let nw = n / 8;
     let k = 0;
     while k < nw fuel 137438953472 {
@@ -512,8 +522,8 @@ fn bt_names_init() -> u64 {
     return 0;
 }
 
-@halts("unreviewed") @span(a, n, b, n) fn bt_eq(a: u64, b: u64, n: u64) -> u64 {
-    if n > 1099511627776 { rt_fatal(99); return 0; }
+@span(a, n, b, n) fn bt_eq(a: u64, b: u64, n: u64) -> u64 {
+    if n > 1099511627776 { bt_bad(99); return 0; }
     let i = 0;
     while i < n fuel 1099511627776 {
         if st_ld8(a, n, i) != st_ld8(b, n, i) {
@@ -524,8 +534,8 @@ fn bt_names_init() -> u64 {
     return 1;
 }
 
-@halts("unreviewed") @span(a, n) fn bt_is_zero(a: u64, n: u64) -> u64 {
-    if n > 1099511627776 { rt_fatal(99); return 0; }
+@span(a, n) fn bt_is_zero(a: u64, n: u64) -> u64 {
+    if n > 1099511627776 { bt_bad(99); return 0; }
     let i = 0;
     while i < n fuel 1099511627776 {
         if st_ld8(a, n, i) != 0 {
@@ -545,9 +555,9 @@ fn bt_names_init() -> u64 {
 // ---- network and fork ids ----
 
 // Fork id of the name p[off..off + n] (p a span of l bytes), or BF_NONE.
-@halts("unreviewed") @span(p, l) fn bt_fork_named(p: u64, l: u64, off: Off, n: u64) -> u64 {
+@span(p, l) fn bt_fork_named(p: u64, l: u64, off: Off, n: u64) -> u64 {
     if n >= 64 { return BF_NONE; }
-    if off >= BT_LEN { rt_fatal(99); return 0; }
+    if off >= BT_LEN { bt_bad(99); return 0; }
     let i = 0;
     let s = 0;
     let id = 0;
@@ -561,11 +571,11 @@ fn bt_names_init() -> u64 {
                 let k = 0;
                 let ok = 1;
                 while k < n fuel 64 {
-                    if s >= 64 { rt_fatal(99); return 0; }
+                    if s >= 64 { bt_bad(99); return 0; }
                     let j = s + k;
-                    if j >= 64 { rt_fatal(99); return 0; }
+                    if j >= 64 { bt_bad(99); return 0; }
                     let q = off + k;
-                    if q >= l { rt_fatal(99); return 0; }
+                    if q >= l { bt_bad(99); return 0; }
                     if bt_fnames[j] != st_ld8(p, l, q) {
                         ok = 0;
                         break;
@@ -576,7 +586,7 @@ fn bt_names_init() -> u64 {
                     return id;
                 }
             }
-            if id >= 64 { rt_fatal(99); return 0; }
+            if id >= 64 { bt_bad(99); return 0; }
             id = id + 1;
             s = i + 1;
         }
@@ -586,8 +596,8 @@ fn bt_names_init() -> u64 {
 }
 
 // Byte i of the l-byte span p (i < l; halts otherwise).
-@halts("unreviewed") @span(p, l) fn bt_at(p: u64, l: u64, i: u64) -> u64 {
-    if i >= l { rt_fatal(99); return 0; }
+@span(p, l) fn bt_at(p: u64, l: u64, i: u64) -> u64 {
+    if i >= l { bt_bad(99); return 0; }
     return st_ld8(p, l, i);
 }
 
@@ -596,9 +606,9 @@ fn bt_network(n: u64) -> u64 {
     let js = j_start(n);
     let l = j_len(n);
     let ji = j_in;
-    if ji >= BT_TOP { rt_fatal(99); return 0; }
-    if js >= BT_TOP { rt_fatal(99); return 0; }
-    if l >= BT_TOP { rt_fatal(99); return 0; }
+    if ji >= BT_TOP { bt_bad(99); return 0; }
+    if js >= BT_TOP { bt_bad(99); return 0; }
+    if l >= BT_TOP { bt_bad(99); return 0; }
     if l == 0 {
         return 0;       // no fork name is empty, and l < 13
     }
@@ -620,9 +630,9 @@ fn bt_network(n: u64) -> u64 {
     let m = l - 11;     // i + 2 < l - 9
     let i = 1;
     while i < m && i < 65 fuel 65 {
-        if i >= l { rt_fatal(99); return 0; }
+        if i >= l { bt_bad(99); return 0; }
         let j = i + 1;
-        if j >= l { rt_fatal(99); return 0; }
+        if j >= l { bt_bad(99); return 0; }
         if st_ld8(p, l, i) == 'T' && st_ld8(p, l, j) == 'o' {
             let a = bt_fork_named(p, l, 0, i);
             let b = bt_fork_named(p, l, i + 2, m - i);
@@ -634,7 +644,7 @@ fn bt_network(n: u64) -> u64 {
         }
         i = i + 1;
     }
-    if i < m { rt_fatal(99); return 0; }      // out of fuel
+    if i < m { bt_bad(99); return 0; }      // out of fuel
     return 0;
 }
 
@@ -791,7 +801,7 @@ fn bt_config(test: u64) -> u64 {
     let q = rd_off;
     let end = rd_end;
     bt_hst(h, H_RAW, p);
-    if end < p { rt_fatal(99); return 0; }
+    if end < p { bt_bad(99); return 0; }
     bt_hst(h, H_RAWLEN, end - p);
     let i = 0;
     while q < end && i < 64 fuel 64 {
@@ -890,10 +900,10 @@ fn bt_config(test: u64) -> u64 {
             tx_add_access_key(j, key);
             kq = rd_end;
         }
-        if kq < ke { rt_fatal(99); return 1; }      // out of fuel
+        if kq < ke { bt_bad(99); return 1; }      // out of fuel
         q = ie;
     }
-    if q < end { rt_fatal(99); return 1; }
+    if q < end { bt_bad(99); return 1; }
     return 0;
 }
 
@@ -916,7 +926,7 @@ fn bt_config(test: u64) -> u64 {
         bt_nblobs = nb;
         q = rd_end;
     }
-    if q < end { rt_fatal(99); return 1; }
+    if q < end { bt_bad(99); return 1; }
     return 0;
 }
 
@@ -959,7 +969,7 @@ fn bt_config(test: u64) -> u64 {
         tx_add_auth(bt_tw(22), bt_tw(23), bt_tw(24), bt_tw(25), bt_tw(26), bt_tw(27));
         q = ie;
     }
-    if q < end { rt_fatal(99); return 1; }
+    if q < end { bt_bad(99); return 1; }
     return 0;
 }
 
@@ -1003,7 +1013,7 @@ fn bt_recover(n: u64, y: u64) -> u64 {
     let i = 0;
     while i < 96 fuel 96 {
         let v = span_ld8(d, 96, i);
-        if v > 255 { rt_fatal(99); return 0; }
+        if v > 255 { bt_bad(99); return 0; }
         ec_in[i] = v;
         i = i + 1;
     }
@@ -1025,19 +1035,19 @@ fn bt_recover(n: u64, y: u64) -> u64 {
 // it is built in bt_hb and copied, as rlp_copy copies payloads); its length.
 @span(buf, cap) fn bt_put_lhdr(buf: u64, cap: u64, o: u64, len: Len) -> u64 {
     let h = rlp_put_hdr_s(bt_hb, BT_HB, 0, 0xc0, len);
-    if h > 9 { rt_fatal(99); return 0; }
+    if h > 9 { bt_bad(99); return 0; }
     rlp_copy_from(buf, cap, o, bt_hb, BT_HB, 0, h);
     return h;
 }
 
 // Signing payload of a typed tx: ty || rlp_list(payload[p0, p1)).
 @pre(ty <= 255) fn bt_sign_typed(ty: u64, p0: u64, p1: u64) -> u64 {
-    if p1 < p0 { rt_fatal(99); return 0; }
+    if p1 < p0 { bt_bad(99); return 0; }
     let len = p1 - p0;
-    if len >= BT_SBUF { rt_fatal(99); return 0; }
+    if len >= BT_SBUF { bt_bad(99); return 0; }
     span_st8(bt_sbufp(), BT_SBUF, 0, ty);
     let h = bt_put_lhdr(bt_sbufp(), BT_SBUF, 1, len);
-    if h > 9 { rt_fatal(99); return 0; }
+    if h > 9 { bt_bad(99); return 0; }
     bt_cpin(bt_sbufp(), BT_SBUF, 1 + h, p0, len);
     return 1 + h + len;
 }
@@ -1074,13 +1084,13 @@ fn bt_tx_legacy(p: u64, lim: u64) -> u64 {
     let y = 0;
     let n = 0;
     let f5 = bt_fe[5];
-    if f5 < p { rt_fatal(99); return 0; }
+    if f5 < p { bt_bad(99); return 0; }
     let body = f5 - p;
-    if body >= BT_SBUF { rt_fatal(99); return 0; }
+    if body >= BT_SBUF { bt_bad(99); return 0; }
     if v == 27 || v == 28 {
         if v == 28 { y = 1; }
         let h = bt_put_lhdr(bt_sbufp(), BT_SBUF, 0, body);
-        if h > 9 { rt_fatal(99); return 0; }
+        if h > 9 { bt_bad(99); return 0; }
         bt_cpin(bt_sbufp(), BT_SBUF, h, p, body);
         n = h + body;
     } else {
@@ -1092,13 +1102,13 @@ fn bt_tx_legacy(p: u64, lim: u64) -> u64 {
         }
         y = (v - 35) % 2;
         let cl = rlp_put_u64_s(bt_cb, BT_HB, 0, bt_chainid);
-        if cl > 9 { rt_fatal(99); return 0; }
+        if cl > 9 { bt_bad(99); return 0; }
         span_st8(bt_cb, 16, cl, 0x80);
         let c1 = cl + 1;
         span_st8(bt_cb, 16, c1, 0x80);
         cl = cl + 2;
         let h = bt_put_lhdr(bt_sbufp(), BT_SBUF, 0, body + cl);
-        if h > 9 { rt_fatal(99); return 0; }
+        if h > 9 { bt_bad(99); return 0; }
         bt_cpin(bt_sbufp(), BT_SBUF, h, p, body);
         rlp_copy_from(bt_sbufp(), BT_SBUF, h + body, bt_cb, 16, 0, cl);
         n = h + body + cl;
@@ -1116,7 +1126,7 @@ fn bt_tx_typed(ty: u64, p: u64, lim: u64) -> u64 {
     if nf == 0 || ty > 4 {
         return BE_TXTYPE;
     }
-    if nf > 14 { rt_fatal(99); return 0; }
+    if nf > 14 { bt_bad(99); return 0; }
     if bt_split(p, lim, nf) != 0 || bt_nf != nf {
         return BE_TXDEC;
     }
@@ -1141,7 +1151,7 @@ fn bt_tx_typed(ty: u64, p: u64, lim: u64) -> u64 {
         tx_set(TX_MAX_FEE, t);
         k = 4;
     }
-    if k > 4 { rt_fatal(99); return 0; }
+    if k > 4 { bt_bad(99); return 0; }
     if rlp_u64(bt_fo[k], bt_fe[k]) != 0 { return BE_TXDEC; }
     w_set64(t, rd_val);
     tx_set(TX_GASLIMIT, t);
@@ -1161,12 +1171,12 @@ fn bt_tx_typed(ty: u64, p: u64, lim: u64) -> u64 {
         if bt_blob_hashes(s + 1) != 0 { return BE_TXDEC; }
         s = s + 2;
     }
-    if s > 12 { rt_fatal(99); return 0; }
+    if s > 12 { bt_bad(99); return 0; }
     if ty == 4 {
         if bt_auths(s) != 0 { return BE_TXDEC; }
         s = s + 1;
     }
-    if s > 12 { rt_fatal(99); return 0; }
+    if s > 12 { bt_bad(99); return 0; }
     if rlp_bool(bt_fo[s], bt_fe[s]) != 0 { return BE_TXDEC; }
     let y = rd_val;
     if bt_fword(s + 1, bt_tw(28)) != 0 { return BE_TXDEC; }
@@ -1189,18 +1199,18 @@ fn bt_tx_typed(ty: u64, p: u64, lim: u64) -> u64 {
     if rd_list == 1 {
         span_st64(bt_toffp(), BT_MAXTX, i, q);
         let re = rd_end;
-        if re < q { rt_fatal(99); return 0; }
+        if re < q { bt_bad(99); return 0; }
         span_st64(bt_tlenp(), BT_MAXTX, i, re - q);
         return bt_tx_legacy(rd_off, rd_end);
     }
     let s = rd_off;
     let e = rd_end;
-    if e < s { rt_fatal(99); return 0; }
+    if e < s { bt_bad(99); return 0; }
     let len = e - s;
     if len < 2 {
         return BE_TXDEC;
     }
-    if s >= BT_TOP { rt_fatal(99); return 0; }
+    if s >= BT_TOP { bt_bad(99); return 0; }
     span_st64(bt_toffp(), BT_MAXTX, i, s);
     span_st64(bt_tlenp(), BT_MAXTX, i, len);
     let ty = st_ld8(bt_rw(s, len), len, 0);
@@ -1224,7 +1234,7 @@ fn bt_bloom_add(bl: u64, src: u64, n: u64) -> u64 {
         let bit = ((span_ld8(d, 32, i) << 8) | span_ld8(d, 32, j)) & 2047;
         let at = 255 - bit / 8;
         let v = span_ld8(bl, 256, at) | (1 << (bit % 8));
-        if v > 255 { rt_fatal(99); return 0; }
+        if v > 255 { bt_bad(99); return 0; }
         span_st8(bl, 256, at, v);
         i = i + 2;
     }
@@ -1236,12 +1246,12 @@ fn bt_bloom_add(bl: u64, src: u64, n: u64) -> u64 {
 @pre(i < BT_MAXTX) fn bt_receipt(i: u64, ok: u64, cum: u64, fork: u64) -> u64 {
     bt_zero(bt_tbloomp(), 256);
     let nl = lg_count();
-    if nl > LG_MAX { rt_fatal(99); return 0; }
+    if nl > LG_MAX { bt_bad(99); return 0; }
     let k = 0;
     while k < nl fuel LG_MAX {
         bt_bloom_add(bt_tbloomp(), lg_addr(k), 20);
         let nt = lg_ntop(k);
-        if nt > 4 { rt_fatal(99); return 0; }
+        if nt > 4 { bt_bad(99); return 0; }
         let t = 0;
         while t < nt fuel 4 {
             bt_bloom_add(bt_tbloomp(), lg_topic(k, t), 32);
@@ -1261,32 +1271,32 @@ fn bt_bloom_add(bl: u64, src: u64, n: u64) -> u64 {
     k = 0;
     while k < 256 fuel 256 {
         let v = span_ld8(bt_bloomp(), 256, k) | span_ld8(bt_tbloomp(), 256, k);
-        if v > 255 { rt_fatal(99); return 0; }
+        if v > 255 { bt_bad(99); return 0; }
         span_st8(bt_bloomp(), 256, k, v);
         k = k + 1;
     }
     let ll = lg_rlp();
-    if ll >= BT_LEN { rt_fatal(99); return 0; }
+    if ll >= BT_LEN { bt_bad(99); return 0; }
     let bl = rlp_blen(cum);
-    if bl > 8 { rt_fatal(99); return 0; }
+    if bl > 8 { bt_bad(99); return 0; }
     let pay = 1 + bl + 1 + 3 + 256 + ll;
     if cum < 0x80 && cum != 0 {
         pay = pay - 1;
     }
     // The receipt at o = bt_rbuf + bt_rtop; p is the offset written so far.
     let rt = bt_rtop;
-    if rt > BT_RTOP_MAX { rt_fatal(99); return 0; }
+    if rt > BT_RTOP_MAX { bt_bad(99); return 0; }
     // Its prefix (type, header, status, gas, bloom) is built in bt_rcb.
     let room = BT_RBUF - rt;
     let ty = bt_txty;
-    if ty > 255 { rt_fatal(99); return 0; }
+    if ty > 255 { bt_bad(99); return 0; }
     let p = 0;
     if ty != 0 {
         span_st8(bt_rcb, BT_RCB, 0, ty);
         p = 1;
     }
     let hh = rlp_put_hdr_s(bt_rcb, BT_RCB, p, 0xc0, pay);
-    if hh > 9 { rt_fatal(99); return 0; }
+    if hh > 9 { bt_bad(99); return 0; }
     p = p + hh;
     if ok {
         span_st8(bt_rcb, BT_RCB, p, 1);
@@ -1295,15 +1305,15 @@ fn bt_bloom_add(bl: u64, src: u64, n: u64) -> u64 {
     }
     p = p + 1;
     let cl = rlp_put_u64_s(bt_rcb, BT_RCB, p, cum);
-    if cl > 9 { rt_fatal(99); return 0; }
+    if cl > 9 { bt_bad(99); return 0; }
     p = p + cl;
     let bb = rlp_put_bytes_s(bt_rcb, BT_RCB, p, bt_tbloomp(), 256);
-    if bb > 259 { rt_fatal(99); return 0; }
+    if bb > 259 { bt_bad(99); return 0; }
     p = p + bb;
-    if p > room { rt_fatal(70); return 0; }
+    if p > room { bt_bad(70); return 0; }
     rlp_copy_from(bt_rbufp(), BT_RBUF, rt, bt_rcb, BT_RCB, 0, p);
     let lc = rlp_copy_from(bt_rbufp(), BT_RBUF, rt + p, lg_o(), LG_HEAP, 0, ll);
-    if lc > ll { rt_fatal(99); return 0; }
+    if lc > ll { bt_bad(99); return 0; }
     p = p + lc;
     span_st64(bt_roffp(), BT_MAXTX, i, bt_rbuf + rt);
     span_st64(bt_rlenp(), BT_MAXTX, i, p);
@@ -1338,7 +1348,7 @@ fn bt_bloom_add(bl: u64, src: u64, n: u64) -> u64 {
         return 1;
     }
     let dl = bt_deplen;
-    if dl > BT_DEP_MAX { rt_fatal(99); return 0; }
+    if dl > BT_DEP_MAX { bt_bad(99); return 0; }
     rlp_copy_from(bt_depp(), BT_QBUF, dl, d, 576, 192, 48);
     rlp_copy_from(bt_depp(), BT_QBUF, dl + 48, d, 576, 288, 32);
     rlp_copy_from(bt_depp(), BT_QBUF, dl + 80, d, 576, 352, 8);
@@ -1361,12 +1371,12 @@ fn bt_syscall(aw: u64, d: u64, n: u64, fork: u64, checked: u64) -> u64 {
         return checked;
     }
     let t = f - 1;
-    if t >= SX_MAXA { rt_fatal(99); return 0; }
+    if t >= SX_MAXA { bt_bad(99); return 0; }
     if acct_code_len(t) == 0 {
         return checked;
     }
     let ef = bt_exec_fork(fork);
-    if ef >= 4294967296 { rt_fatal(99); return 0; }
+    if ef >= 4294967296 { bt_bad(99); return 0; }
     gas_set_fork(ef, Fork.None);
     ev_fork = ef;
     ev_logs = 0;
@@ -1374,7 +1384,7 @@ fn bt_syscall(aw: u64, d: u64, n: u64, fork: u64, checked: u64) -> u64 {
     sx_tx_begin();
     ev_ftop = 0;
     let sys = sx_slot(bt_addr_set(bt_tw(18), 0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFE));
-    if sys >= SX_MAXA { rt_fatal(99); return 0; }
+    if sys >= SX_MAXA { bt_bad(99); return 0; }
     ev_origin = sys;
     w_zero(ev_price);
     sx_warm_acct(sys);
@@ -1425,7 +1435,7 @@ fn bt_syscall(aw: u64, d: u64, n: u64, fork: u64, checked: u64) -> u64 {
         let g = rd_val;
         sx_tx_begin();
         let s = sx_slot(a);
-        if s >= SX_MAXA { rt_fatal(99); return 0; }
+        if s >= SX_MAXA { bt_bad(99); return 0; }
         if g != 0 {
             w_set64(amt, g);
             w_set64(gwei, 1000000000);
@@ -1437,12 +1447,12 @@ fn bt_syscall(aw: u64, d: u64, n: u64, fork: u64, checked: u64) -> u64 {
         sx_touch_j(s);
         sx_tx_end();
         let kl = rlp_put_u64_s(bt_kb, BT_HB, 0, i);
-        if ie < q { rt_fatal(99); return 0; }
+        if ie < q { bt_bad(99); return 0; }
         bz_mpt_put(bt_kb, kl, q, ie - q);
         q = ie;
         i = i + 1;
     }
-    if q < bt_wde { rt_fatal(99); return 0; }      // out of fuel
+    if q < bt_wde { bt_bad(99); return 0; }      // out of fuel
     return 0;
 }
 
@@ -1500,9 +1510,9 @@ fn bt_next_basefee(p: u64, d: u64) -> u64 {
     let excess = bt_hld(p, H_EXCESS);
     let used = bt_hld(p, H_BLOBUSED);
     let tg = bt_target[f];
-    if excess > BT_EXMAX { rt_fatal(99); return 0; }
-    if used >= BT_LEN { rt_fatal(99); return 0; }
-    if tg >= BT_LEN { rt_fatal(99); return 0; }
+    if excess > BT_EXMAX { bt_bad(99); return 0; }
+    if used >= BT_LEN { bt_bad(99); return 0; }
+    if tg >= BT_LEN { bt_bad(99); return 0; }
     let target = tg * BT_GAS_PER_BLOB;
     let eu = excess + used;
     if eu < target {
@@ -1518,9 +1528,9 @@ fn bt_next_basefee(p: u64, d: u64) -> u64 {
         tz_mul64(l, l, w_low64(p + H_BASEFEE));
         if w_fits64(p + H_BASEFEE) == 0 || w_gt(l, rhs) {
             let mx = bt_bmax[f];
-            if mx < 1 { rt_fatal(99); return 0; }
-            if mx < tg { rt_fatal(99); return 0; }
-            if mx >= 1048576 { rt_fatal(99); return 0; }
+            if mx < 1 { bt_bad(99); return 0; }
+            if mx < tg { bt_bad(99); return 0; }
+            if mx >= 1048576 { bt_bad(99); return 0; }
             return excess + used * (mx - tg) / mx;
         }
     }
@@ -1542,7 +1552,7 @@ fn bt_next_basefee(p: u64, d: u64) -> u64 {
         return bt_fail_blk(BE_PARENT);
     }
     let pn = bt_hld(p, H_NUMBER);
-    if pn > 18446744073709551614 { rt_fatal(99); return 1; }
+    if pn > 18446744073709551614 { bt_bad(99); return 1; }
     if bt_hld(h, H_NUMBER) != pn + 1 {
         return bt_fail_blk(BE_NUMBER);
     }
@@ -1551,9 +1561,9 @@ fn bt_next_basefee(p: u64, d: u64) -> u64 {
     }
     let gl = bt_hld(h, H_GASLIMIT);
     let pgl = bt_hld(p, H_GASLIMIT);
-    if pgl > BT_GLMAX { rt_fatal(99); return 1; }      // pgl + adj would overflow
+    if pgl > BT_GLMAX { bt_bad(99); return 1; }      // pgl + adj would overflow
     let adj = pgl / 1024;
-    if adj > pgl { rt_fatal(99); return 1; }
+    if adj > pgl { bt_bad(99); return 1; }
     if gl >= pgl + adj {
         return bt_fail_blk(BE_GASLIMIT);
     }
@@ -1591,8 +1601,8 @@ fn bt_next_basefee(p: u64, d: u64) -> u64 {
 
 // Decodes block rlp [p, p + n) into bt_cur and the body spans.
 @span(p, n) fn bt_decode(p: u64, n: u64) -> u64 {
-    if p >= BT_TOP { rt_fatal(99); return 1; }
-    if n >= BT_LEN { rt_fatal(99); return 1; }
+    if p >= BT_TOP { bt_bad(99); return 1; }
+    if n >= BT_LEN { bt_bad(99); return 1; }
     if rlp_list(p, p + n) != 0 || rd_end != p + n {
         return bt_fail_blk(BE_RLP);
     }
@@ -1605,8 +1615,8 @@ fn bt_next_basefee(p: u64, d: u64) -> u64 {
         return bt_fail_blk(e);
     }
     let rl = bt_hld(bt_curp(), H_RAWLEN);
-    if bs >= BT_TOP { rt_fatal(99); return 1; }
-    if rl >= BT_LEN { rt_fatal(99); return 1; }
+    if bs >= BT_TOP { bt_bad(99); return 1; }
+    if rl >= BT_LEN { bt_bad(99); return 1; }
     let q = bs + rl;
     if rlp_list(q, be) != 0 {
         return bt_fail_blk(BE_RLP);
@@ -1673,7 +1683,7 @@ fn bt_root(m: u64, out: u64) -> u64 {
     }
     let h = bt_curp();
     let f = bt_fork_at(bt_hld(h, H_TIME));
-    if f >= BF_N { rt_fatal(99); return 1; }
+    if f >= BF_N { bt_bad(99); return 1; }
     if f >= BF_OSAKA && n > BT_MAX_RLP_BLOCK {
         return bt_fail_blk(BE_SIZE);
     }
@@ -1695,7 +1705,7 @@ fn bt_root(m: u64, out: u64) -> u64 {
     bt_deplen = 0;
     let gl = bt_hld(h, H_GASLIMIT);
     let mb = bt_bmax[f];
-    if mb >= BT_LEN { rt_fatal(99); return 1; }
+    if mb >= BT_LEN { bt_bad(99); return 1; }
     let maxblob = mb * BT_GAS_PER_BLOB;
     let cum = 0;
     let cumblob = 0;
@@ -1711,14 +1721,14 @@ fn bt_root(m: u64, out: u64) -> u64 {
             return bt_fail_blk(e);
         }
         let tgl = w_low64(tz_f(TX_GASLIMIT));
-        if cum > gl { rt_fatal(99); return 1; }       // each tx used at most its limit
+        if cum > gl { bt_bad(99); return 1; }       // each tx used at most its limit
         if tgl > gl - cum {
             return bt_fail_blk(BE_TXGAS);
         }
         let nbl = bt_nblobs;
-        if nbl >= BT_LEN { rt_fatal(99); return 1; }
+        if nbl >= BT_LEN { bt_bad(99); return 1; }
         let bg = nbl * BT_GAS_PER_BLOB;
-        if cumblob > maxblob { rt_fatal(99); return 1; }
+        if cumblob > maxblob { bt_bad(99); return 1; }
         if cumblob + bg > maxblob {
             return bt_fail_blk(BE_BLOBMAX);
         }
@@ -1779,13 +1789,13 @@ fn bt_root(m: u64, out: u64) -> u64 {
         let acc = bt_b + 3072;
         let na = 0;
         let r0 = bt_req_hash(acc, 0, bt_depp(), bt_deplen);
-        if r0 > 32 { rt_fatal(99); return 1; }
+        if r0 > 32 { bt_bad(99); return 1; }
         na = na + r0;
         let r1 = bt_req_hash(acc + na, 1, bt_q1p(), bt_q1len);
-        if r1 > 32 { rt_fatal(99); return 1; }
+        if r1 > 32 { bt_bad(99); return 1; }
         na = na + r1;
         let r2 = bt_req_hash(acc + na, 2, bt_q2p(), bt_q2len);
-        if r2 > 32 { rt_fatal(99); return 1; }
+        if r2 > 32 { bt_bad(99); return 1; }
         na = na + r2;
         bz_sha256_to(acc, na, out);
         if bt_eq(out, h + H_REQ, 32) == 0 {
@@ -1795,7 +1805,7 @@ fn bt_root(m: u64, out: u64) -> u64 {
     // roots
     m = mpt_mark();
     let ntx = bt_ntx;
-    if ntx > BT_MAXTX { rt_fatal(99); return 1; }
+    if ntx > BT_MAXTX { bt_bad(99); return 1; }
     let k = 0;
     while k < ntx fuel BT_MAXTX {
         let kl = rlp_put_u64_s(bt_kb, BT_HB, 0, k);
@@ -1847,7 +1857,7 @@ fn bt_root(m: u64, out: u64) -> u64 {
     if n == 0 {
         return 0;
     }
-    if n >= BT_SBUF { rt_fatal(99); return 0; }
+    if n >= BT_SBUF { bt_bad(99); return 0; }
     span_st8(bt_sbufp(), BT_SBUF, 0, ty);
     rlp_copy_from(bt_sbufp(), BT_SBUF, 1, d, BT_QBUF, 0, n);
     bz_sha256_to(bt_sbuf, n + 1, out);
@@ -1867,8 +1877,8 @@ fn bt_genesis() -> u64 {
     }
     let n = j_hex_len(g);
     let p = st_hexb(g, n);
-    if p >= BT_TOP { rt_fatal(99); return BE_GENESIS; }
-    if n >= BT_LEN { rt_fatal(99); return BE_GENESIS; }
+    if p >= BT_TOP { bt_bad(99); return BE_GENESIS; }
+    if n >= BT_LEN { bt_bad(99); return BE_GENESIS; }
     if rlp_list(p, p + n) != 0 {
         return BE_GENESIS;
     }
@@ -1985,7 +1995,7 @@ fn bt_run_test(test: u64) -> u64 {
         }
         b = b + 1;
     }
-    if b < nb { rt_fatal(99); return 1; }      // out of fuel
+    if b < nb { bt_bad(99); return 1; }      // out of fuel
     if bt_dirty {
         bt_genesis();
         let a = 0;
@@ -2042,7 +2052,7 @@ fn bt_run_test(test: u64) -> u64 {
     bt_names_init();
     st_t0 = w_new();
     let a_hbuf = rt_alloc(64);
-    if a_hbuf >= BT_TOP { rt_fatal(99); return 0; }
+    if a_hbuf >= BT_TOP { bt_bad(99); return bt_xcode; }
     st_hbuf = a_hbuf;
     bt_map();
     // 0x00000000219ab540356cBB839Cbe05303d7705Fa (mainnet deposit contract)
@@ -2094,14 +2104,14 @@ fn bt_run_test(test: u64) -> u64 {
         }
         t = t + 1;
     }
-    if t < nt { rt_fatal(99); return 0; }      // out of fuel
+    if t < nt { bt_bad(99); return bt_xcode; }      // out of fuel
     if count {
         put_s('C', 'O', 'U', 'N');
         put_s('T', ' ', 0, 0);
         put_num(cases);
         put('\n');
         flush();
-        return 0;
+        return bt_xcode;
     }
     if bt_mode_mut {
         put_s('M', 'U', 'T', 'A');
@@ -2120,7 +2130,7 @@ fn bt_run_test(test: u64) -> u64 {
     put_num(bt_skip);
     put('\n');
     flush();
-    return 0;
+    return bt_xcode;
 }
 
 // ---- mutants (argv[1] = mutants) ----
@@ -2182,9 +2192,9 @@ var bt_mtot: u64;
         }
         i = i + 1;
     }
-    if p < 16 { rt_fatal(99); return 0; }
+    if p < 16 { bt_bad(99); return 0; }
     let n = p - 16;
-    if n >= BT_LEN { rt_fatal(99); return 0; }
+    if n >= BT_LEN { bt_bad(99); return 0; }
     let hl = rlp_hlen(n);
     let s0 = 16 - hl;
     rlp_put_hdr_s(bt_henc, BT_HENC, s0, 0xc0, n);
@@ -2202,7 +2212,7 @@ var bt_mtot: u64;
         return rlp_put_bytes_s(bt_henc, BT_HENC, p, bt_mzerop(), 0);
     }
     if e == bt_mzero {
-        if l > 64 { rt_fatal(99); return 0; }
+        if l > 64 { bt_bad(99); return 0; }
         return rlp_put_bytes_s(bt_henc, BT_HENC, p, bt_mzerop(), l);
     }
     return rlp_put_bytes_s(bt_henc, BT_HENC, p, bt_rw(e, l), l);
@@ -2223,14 +2233,14 @@ fn bt_to_block(k: u64) -> u64 {
 // Builds mutant m of the last valid block [p, p + n) at bt_mbuf; returns
 // its length, or 0 when m does not apply to this block.
 @span(p, n) fn bt_mutant(m: u64, p: u64, n: u64, f: u64) -> u64 {
-    if p >= BT_TOP { rt_fatal(99); return 0; }
-    if n >= BT_LEN { rt_fatal(99); return 0; }
+    if p >= BT_TOP { bt_bad(99); return 0; }
+    if n >= BT_LEN { bt_bad(99); return 0; }
     let h = bt_curp();
     rlp_copy(h, bt_mbasep(), H_SIZE);
     let nf = bt_hld(h, H_NF);
-    if nf > 21 { rt_fatal(99); return 0; }      // bt_header stops at 21 fields
+    if nf > 21 { bt_bad(99); return 0; }      // bt_header stops at 21 fields
     let pgl = bt_hld(bt_headp(), H_GASLIMIT);
-    if pgl > BT_GLMAX { rt_fatal(99); return 0; }  // bt_check_header passed it
+    if pgl > BT_GLMAX { bt_bad(99); return 0; }  // bt_check_header passed it
     let adj = pgl / 1024;
     if m == 0 { bt_hflip(h, H_PARENT + 31, 1); }
     if m == 1 { bt_hflip(h, H_OMMERS + 31, 1); }
@@ -2241,17 +2251,17 @@ fn bt_to_block(k: u64) -> u64 {
     if m == 6 { w_set64(h + H_DIFF, 1); }
     if m == 7 {
         let v = bt_hld(h, H_NUMBER);
-        if v > 18446744073709551614 { rt_fatal(99); return 0; }
+        if v > 18446744073709551614 { bt_bad(99); return 0; }
         bt_hst(h, H_NUMBER, v + 1);
     }
     if m == 8 { bt_hst(h, H_GASLIMIT, pgl + adj); }
     if m == 9 {
-        if adj > pgl { rt_fatal(99); return 0; }
+        if adj > pgl { bt_bad(99); return 0; }
         bt_hst(h, H_GASLIMIT, pgl - adj);
     }
     if m == 10 {
         let v = bt_hld(h, H_GASUSED);
-        if v > 18446744073709551614 { rt_fatal(99); return 0; }
+        if v > 18446744073709551614 { bt_bad(99); return 0; }
         bt_hst(h, H_GASUSED, v + 1);
     }
     if m == 11 { bt_hst(h, H_TIME, bt_hld(bt_headp(), H_TIME)); }
@@ -2268,12 +2278,12 @@ fn bt_to_block(k: u64) -> u64 {
     if m == 15 { bt_hflip(h, H_WROOT + 31, 1); }
     if m == 16 {
         let v = bt_hld(h, H_BLOBUSED);
-        if v > 18446744073709420543 { rt_fatal(99); return 0; }   // 2^64 - 1 - BT_GAS_PER_BLOB
+        if v > 18446744073709420543 { bt_bad(99); return 0; }   // 2^64 - 1 - BT_GAS_PER_BLOB
         bt_hst(h, H_BLOBUSED, v + BT_GAS_PER_BLOB);
     }
     if m == 17 {
         let v = bt_hld(h, H_EXCESS);
-        if v > 18446744073709551614 { rt_fatal(99); return 0; }
+        if v > 18446744073709551614 { bt_bad(99); return 0; }
         bt_hst(h, H_EXCESS, v + 1);
     }
     if m == 18 {
@@ -2283,12 +2293,12 @@ fn bt_to_block(k: u64) -> u64 {
         bt_hflip(h, H_REQ + 31, 1);
     }
     if m == 19 {
-        if nf < 1 { rt_fatal(99); return 0; }
+        if nf < 1 { bt_bad(99); return 0; }
         nf = nf - 1;
     }
-    if nf > 21 { rt_fatal(99); return 0; }
+    if nf > 21 { bt_bad(99); return 0; }
     if m == 20 { nf = nf + 1; }
-    if nf > 22 { rt_fatal(99); return 0; }
+    if nf > 22 { bt_bad(99); return 0; }
     if m == 23 {
         if f >= BF_OSAKA && n + 33 > BT_MAX_RLP_BLOCK {
             return 0;                // at the EIP-7934 limit 32 more bytes make it invalid
@@ -2301,7 +2311,7 @@ fn bt_to_block(k: u64) -> u64 {
             return 0;
         }
         let up = pgl + adj;
-        if up < 1 { rt_fatal(99); return 0; }
+        if up < 1 { bt_bad(99); return 0; }
         bt_hst(h, H_GASLIMIT, up - 1);
     }
     // the body after the header: [txs, ommers, withdrawals] as they were
@@ -2309,71 +2319,71 @@ fn bt_to_block(k: u64) -> u64 {
     rlp_list(p, pe);
     let bs = rd_off;
     let hr = bt_hld(bt_mbasep(), H_RAWLEN);
-    if bs >= BT_TOP { rt_fatal(99); return 0; }
-    if hr >= BT_LEN { rt_fatal(99); return 0; }
+    if bs >= BT_TOP { bt_bad(99); return 0; }
+    if hr >= BT_LEN { bt_bad(99); return 0; }
     let rest = bs + hr;
-    if pe < rest { rt_fatal(99); return 0; }
+    if pe < rest { bt_bad(99); return 0; }
     let rl = pe - rest;
     let out = 16;
     let q = out;
     let hn = bt_hencode(h, nf, bt_mbufp(), BT_MBUFB, q);
-    if hn >= BT_LEN { rt_fatal(99); return 0; }
+    if hn >= BT_LEN { bt_bad(99); return 0; }
     q = q + hn;
     if m == 21 {
         // one ommer: the parent's header
         let txs = bt_txs;
         let txe = bt_txe;
-        if txe < txs { rt_fatal(99); return 0; }
+        if txe < txs { bt_bad(99); return 0; }
         let tl = txe - txs;
-        if tl >= BT_LEN { rt_fatal(99); return 0; }
+        if tl >= BT_LEN { bt_bad(99); return 0; }
         let th = rlp_hlen(tl);
-        if th > 9 { rt_fatal(99); return 0; }
-        if txs < th { rt_fatal(99); return 0; }
+        if th > 9 { bt_bad(99); return 0; }
+        if txs < th { bt_bad(99); return 0; }
         bt_cpin(bt_mbufp(), BT_MBUFB, q, txs - th, th + tl);
         q = q + th + tl;
         let ol = bt_hld(bt_headp(), H_RAWLEN);
-        if ol >= BT_LEN { rt_fatal(99); return 0; }
+        if ol >= BT_LEN { bt_bad(99); return 0; }
         let oh = bt_put_lhdr(bt_mbufp(), BT_MBUFB, q, ol);
-        if oh > 9 { rt_fatal(99); return 0; }
+        if oh > 9 { bt_bad(99); return 0; }
         q = q + oh;
         let oc = bt_cpin(bt_mbufp(), BT_MBUFB, q, bt_hld(bt_headp(), H_RAW), ol);
-        if oc >= BT_LEN { rt_fatal(99); return 0; }
+        if oc >= BT_LEN { bt_bad(99); return 0; }
         q = q + oc;
         let wds = bt_wds;
         let wde = bt_wde;
-        if wde < wds { rt_fatal(99); return 0; }
+        if wde < wds { bt_bad(99); return 0; }
         let wl = wde - wds;
-        if wl >= BT_LEN { rt_fatal(99); return 0; }
+        if wl >= BT_LEN { bt_bad(99); return 0; }
         let wh = rlp_hlen(wl);
-        if wh > 9 { rt_fatal(99); return 0; }
-        if wds < wh { rt_fatal(99); return 0; }
+        if wh > 9 { bt_bad(99); return 0; }
+        if wds < wh { bt_bad(99); return 0; }
         let wc = bt_cpin(bt_mbufp(), BT_MBUFB, q, wds - wh, wh + wl);
-        if wc >= 2199023255552 { rt_fatal(99); return 0; }
+        if wc >= 2199023255552 { bt_bad(99); return 0; }
         q = q + wc;
     } else if m == 22 {
         // no withdrawals list
         let wds = bt_wds;
         let wde = bt_wde;
-        if wde < wds { rt_fatal(99); return 0; }
+        if wde < wds { bt_bad(99); return 0; }
         let wh = rlp_hlen(wde - wds);
-        if wh > 9 { rt_fatal(99); return 0; }
-        if wds < wh { rt_fatal(99); return 0; }
+        if wh > 9 { bt_bad(99); return 0; }
+        if wds < wh { bt_bad(99); return 0; }
         let ws = wds - wh;
-        if ws < rest { rt_fatal(99); return 0; }
+        if ws < rest { bt_bad(99); return 0; }
         rl = ws - rest;
         let c = bt_cpin(bt_mbufp(), BT_MBUFB, q, rest, rl);
-        if c >= BT_LEN { rt_fatal(99); return 0; }
+        if c >= BT_LEN { bt_bad(99); return 0; }
         q = q + c;
     } else {
         let c = bt_cpin(bt_mbufp(), BT_MBUFB, q, rest, rl);
-        if c >= BT_LEN { rt_fatal(99); return 0; }
+        if c >= BT_LEN { bt_bad(99); return 0; }
         q = q + c;
     }
-    if q < out { rt_fatal(99); return 0; }
+    if q < out { bt_bad(99); return 0; }
     let bl = q - out;
-    if bl >= BT_LEN { rt_fatal(99); return 0; }
+    if bl >= BT_LEN { bt_bad(99); return 0; }
     let hl = rlp_hlen(bl);
-    if hl > 9 { rt_fatal(99); return 0; }
+    if hl > 9 { bt_bad(99); return 0; }
     let start = out - hl;
     bt_put_lhdr(bt_mbufp(), BT_MBUFB, start, bl);
     // callers read the block at bt_mbuf + 16 - hl: keep it in bt_t

@@ -29,6 +29,12 @@ var d3t_k_pc: [u8; 16] = "TL_D3_R3_PCAN=";
 var d3t_k_c0: [u8; 16] = "TL_D3H_CAP0=";
 var d3t_k_ev: [u8; 16] = "TL_D3_EVK=";
 var d3t_k_br: [u8; 16] = "TL_D3S_BKR=";
+var d3t_k_hl: [u8; 16] = "TL_D3T_HLAP=";
+var d3t_hln: u64;
+var d3t_k_kp: [u8; 16] = "TL_D3T_KPOPCAN=";
+var d3t_kpc: u64;
+var d3t_m_kp: [u8; 64] = "state_disk3: unfinalized v2 layers under the stager ";
+var d3t_m_kf: [u8; 64] = "state_disk3: a nonce rebuild over unfinalized v2 layers ";
 var d3t_cn: u64;
 var d3t_sv: [u8; 32];
 
@@ -57,6 +63,50 @@ fn d3t_sizes() -> u64 {
     d3h_cap0 = d3_env_num(bufaddr(d3t_k_c0), 12, D3H_CAP0, 1);
     d3_evk = d3_env_num(bufaddr(d3t_k_ev), 10, 0, 0);
     d3s_bkcap = wmul(d3_env_num(bufaddr(d3t_k_br), 11, 0, 0), D3S_BKE);
+    d3t_hln = d3_env_num(bufaddr(d3t_k_hl), 12, 0, 0);
+    d3t_kpc = d3_env_num(bufaddr(d3t_k_kp), 15, 0, 0);
+    return 0;
+}
+
+// TL_D3T_HLAP=N: a lap of the T11 nonce ring counted at the N-th pointer
+// move (node/state_disk3_hot.tl d3h_track): the next sync drops the tables
+// and the eviction after it rebuilds them (d3h_after_evict)
+fn d3t_hlap(n: u64) -> u64 {
+    if d3t_hln != 0 && n == d3t_hln {
+        return 1;
+    }
+    return 0;
+}
+
+// Before a rebuild of the nonce tables (node/state_disk3_hot.tl d3h_kpop),
+// v2's unfinalized layers u: under the stager there must be none (its kept
+// chain is the stager's entries), else a halt (75). TL_D3T_KPOPCAN=1: the
+// pop skipped while v2 holds some (the rebuild would read the kept layers'
+// pending values), which d3t_h_kfin must catch.
+fn d3t_h_kpop(u: u64) -> u64 {
+    if d3x_on == D3xRole.Leader && u != 0 {
+        d3_say(bufaddr(d3t_m_kp), 64);
+        put_num(u);
+        put(10);
+        flush();
+        exit(75);
+    }
+    if d3t_kpc == 1 && u != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// After the pop: the rebuild (d3h_build's scan, d3h_ptr_store) reads the
+// finalized layers only, so v2 holds no unfinalized one, else a halt (75).
+fn d3t_h_kfin(u: u64) -> u64 {
+    if u != 0 {
+        d3_say(bufaddr(d3t_m_kf), 64);
+        put_num(u);
+        put(10);
+        flush();
+        exit(75);
+    }
     return 0;
 }
 

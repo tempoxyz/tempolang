@@ -152,30 +152,16 @@ fn rs_pop(x: u64) -> u64 {
 
 // x + 1 for a counter (halts at the maximum, as the old overflow trap did).
 fn rs_inc(x: u64) -> u64 {
-    if x == 0xffffffffffffffff {
-        rt_fatal(70);
-        return x;
+    if x < 0xffffffffffffffff {
+        return x + 1;
     }
-    return x + 1;
+    return x;
 }
 
 fn rs_setup(mutant: u64, no: u64, fo: u64, nn: u64, fnn: u64, byzd: u64, byzp: u64, prevrev: u64, flags: u64) -> u64 {
     // Valid configurations only: no, nn <= RS_NMAX, fo < no, fnn < nn.
-    if no > RS_NMAX {
-        rt_fatal(70);
-        return 0;
-    }
-    if nn > RS_NMAX {
-        rt_fatal(70);
-        return 0;
-    }
-    if fo >= no {
-        rt_fatal(70);
-        return 0;
-    }
-    if fnn >= nn {
-        rt_fatal(70);
-        return 0;
+    if no > RS_NMAX || nn > RS_NMAX || fo >= no || fnn >= nn {
+        return 1;
     }
     rs_mutant = mutant;
     rs_no = no;
@@ -198,8 +184,7 @@ fn rs_setup(mutant: u64, no: u64, fo: u64, nn: u64, fnn: u64, byzd: u64, byzp: u
     }
     rs_req = req;
     if fo > req {
-        rt_fatal(70);
-        return 0;
+        return 1;
     }
     let thr = req - fo;
     if mutant == 4 && thr < RS_NN {
@@ -284,7 +269,6 @@ fn proto_reset() -> u64 {
     if e > 64 {
         let i = pk_i;
         if i >= KW {
-            rt_fatal(70);
             return 0;
         }
         mem_st64(a, KW, i, pk_w);
@@ -294,7 +278,6 @@ fn proto_reset() -> u64 {
         e = w;
     }
     if b >= 64 {
-        rt_fatal(70);
         return 0;
     }
     pk_w = pk_w | (v << b);
@@ -311,7 +294,6 @@ fn proto_reset() -> u64 {
     if e > 64 {
         let j = pk_i + 1;
         if j >= KW {
-            rt_fatal(70);
             return 0;
         }
         pk_i = j;
@@ -320,7 +302,6 @@ fn proto_reset() -> u64 {
         e = w;
     }
     if b >= 64 {
-        rt_fatal(70);
         return 0;
     }
     let v = (pk_w >> b) & ((1 << w) - 1);
@@ -464,12 +445,7 @@ fn proto_enabled(a: u64) -> u64 {
     let no = rs_no;
     let nn = rs_nn;
     let mn = rs_mn;
-    if nn == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    if mn == 0 {
-        rt_fatal(70);
+    if nn == 0 || mn == 0 {
         return 0;
     }
     let ob = rs_o_bsend;
@@ -480,7 +456,6 @@ fn proto_enabled(a: u64) -> u64 {
         let d = a / nn;
         let p = a % nn;
         if d >= no {
-            rt_fatal(70);
             return 0;
         }
         if rs_bd(d) == 1 || rs_bp(p) == 1 || rs_posted[d] == 1 {
@@ -496,7 +471,6 @@ fn proto_enabled(a: u64) -> u64 {
         let d = k / nn;
         let p = k % nn;
         if d >= no {
-            rt_fatal(70);
             return 0;
         }
         if rs_bd(d) == 0 || rs_bp(p) == 1 || rs_posted[d] == 1 {
@@ -511,7 +485,6 @@ fn proto_enabled(a: u64) -> u64 {
         let d = (a - op) / mn;
         let mask = (a - op) % mn;
         if d >= no {
-            rt_fatal(70);
             return 0;
         }
         if rs_bd(d) == 1 || rs_posted[d] == 1 {
@@ -526,7 +499,6 @@ fn proto_enabled(a: u64) -> u64 {
         let k = (a - obp) / mn;
         let d = k / 3;
         if d >= no {
-            rt_fatal(70);
             return 0;
         }
         if rs_bd(d) == 0 || rs_posted[d] == 1 {
@@ -585,7 +557,6 @@ fn proto_enabled(a: u64) -> u64 {
     rs_amask[d] = mask;
     let mn = rs_mn;
     if mn == 0 {
-        rt_fatal(70);
         return 0;
     }
     rs_rmask[d] = (mn - 1) & ((mn - 1) ^ mask);
@@ -658,12 +629,7 @@ fn proto_apply(a: u64) -> u64 {
     let no = rs_no;
     let nn = rs_nn;
     let mn = rs_mn;
-    if nn == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    if mn == 0 {
-        rt_fatal(70);
+    if nn == 0 || mn == 0 {
         return 0;
     }
     let ob = rs_o_bsend;
@@ -673,7 +639,6 @@ fn proto_apply(a: u64) -> u64 {
     if a < ob {
         let d = a / nn;
         if d >= no {
-            rt_fatal(70);
             return 0;
         }
         rs_rcv[d * RS_NMAX + a % nn] = 1;
@@ -683,7 +648,6 @@ fn proto_apply(a: u64) -> u64 {
         let k = (a - ob) / 3;
         let d = k / nn;
         if d >= no {
-            rt_fatal(70);
             return 0;
         }
         rs_rcv[d * RS_NMAX + k % nn] = (a - ob) % 3 + 1;
@@ -692,7 +656,6 @@ fn proto_apply(a: u64) -> u64 {
     if a < obp {
         let d = (a - op) / mn;
         if d >= no {
-            rt_fatal(70);
             return 0;
         }
         rs_post(d, 0, (a - op) % mn);
@@ -702,7 +665,6 @@ fn proto_apply(a: u64) -> u64 {
         let k = (a - obp) / mn;
         let d = k / 3;
         if d >= no {
-            rt_fatal(70);
             return 0;
         }
         rs_post(d, k % 3, (a - obp) % mn);
@@ -845,8 +807,7 @@ fn proto_check() -> u64 {
     if rs_mutant == 8 {
         let req = rs_req;
         if req >= 64 {
-            rt_fatal(70);
-            return 0;
+            return 4;
         }
         if rs_out_sel != (1 << req) - 1 {
             return 4;
@@ -915,12 +876,7 @@ fn proto_check() -> u64 {
 fn proto_put_action(a: u64) -> u64 {
     let nn = rs_nn;
     let mn = rs_mn;
-    if nn == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    if mn == 0 {
-        rt_fatal(70);
+    if nn == 0 || mn == 0 {
         return 0;
     }
     let ob = rs_o_bsend;

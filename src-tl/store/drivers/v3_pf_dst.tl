@@ -140,14 +140,16 @@ fn pd_ok(c: u64, tag: u64) -> u64 {
 
 @span(return, 32) fn pd_ap(a: u64) -> u64 {
     if a >= PD_NA {
-        exit(70);
+        pd_fail = wadd(pd_fail, 1);
+        return mpt_sl(bufaddr(pd_addr), 1536, 0, 32);
     }
     return mpt_sl(bufaddr(pd_addr), 1536, a * 32, 32);
 }
 
 @span(return, 32) fn pd_sp(s: u64) -> u64 {
     if s >= PD_NS {
-        exit(70);
+        pd_fail = wadd(pd_fail, 1);
+        return mpt_sl(bufaddr(pd_raw), 9600, 0, 32);
     }
     return mpt_sl(bufaddr(pd_raw), 9600, s * 32, 32);
 }

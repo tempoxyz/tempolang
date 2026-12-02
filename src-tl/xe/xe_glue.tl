@@ -33,8 +33,9 @@
 //     with TL_XE=1), TL_XE=3's (xe_x3.tl x3_summary) and the general
 //     segment's footprints (xe_fp.tl xfp_summary: xfp_n= xfp_keys=
 //     xfp_none= xfp_skip= xfp_full= xfp_freed= xfp_recl=) and, over disk3,
-//     the store reads L waited for (xe_nst_d3.tl xn_lreads: l_sa= l_ss=
-//     l_sus=)
+//     the store reads L waited for (xe_nst_d3.tl xn_lreads: sealw_us=
+//     bpcap= l_sa= l_ss= l_sus=: the seal's waits for disk3's stager ring
+//     and the selection's cap from it, TL_D3X_SEALNB)
 // so scripts/engine/loadprof/breakdown.py-style tools read xe's own
 // stages; the P line's t=, b=, s=, x=, cls_us (the feed), merge_us (the
 // selection), lres_us (the finalization poll), root_us and seal_us are
@@ -74,6 +75,9 @@ var xgg_k27: [u8; 8] = "sx3";
 var xgg_k28: [u8; 8] = "sinv";
 var xgg_k29: [u8; 8] = "expd";
 var xgg_k30: [u8; 8] = "expd_n";
+var xgg_k31: [u8; 8] = "txrh";
+var xgg_k32: [u8; 8] = "txrh_l";
+var xgg_k33: [u8; 8] = "txrh_w";
 var xg_n_old: u64;
 
 
@@ -102,7 +106,10 @@ var xg_n_old: u64;
 // so a full block is followed by a full one, not by the small block
 // TL_XE_FULL=1 proposes from what arrived while it was built. Every
 // TL_XE_FULL value adds stop=<why the selection stopped: 0 an empty
-// source, 1 the count cap, 2 gas, 3 bytes> to the XP line.
+// source, 1 the count cap, 2 gas, 3 bytes> to the XP line, and after it,
+// while TL_XE_TXRH's helper runs (xe_pipe.tl xpp_th_start), txrh=<blocks
+// whose transactions root it answered> txrh_l=<blocks L rooted itself>
+// txrh_w=<us the last seal waited for its answer>.
 var xgg_kfull: [u8; 16] = "TL_XE_FULL=";
 var xgg_kxe: [u8; 8] = "TL_XE=";
 var xgg_full: u64;                  // 0 unread, 1 off, 2 on, 3 on when the queue holds a block
@@ -266,6 +273,13 @@ var xgg_khx: [u8; 8] = "hxhit";
         vg_kv(bufaddr(xgg_k18), 8, xgg_n_full);
     }
     vg_kv(bufaddr(xgg_k23), 8, xpp_l_stop);
+    // TL_XE_TXRH's helper (xe_pipe.tl): blocks it rooted, blocks L rooted
+    // with it on, the last seal's wait for it (us); only while it runs
+    if xpp_th == XppTh.On || xpp_th == XppTh.Check {
+        vg_kv(bufaddr(xgg_k31), 8, xpp_n_th);
+        vg_kv(bufaddr(xgg_k32), 8, xpp_n_thl);
+        vg_kv(bufaddr(xgg_k33), 8, xpp_l_thw);
+    }
     // transactions over their source's cell (xe_src.tl's big store): the
     // raws stored so far, and any never proposable (an alert: 0 unless
     // something is wrong), only once there are some
@@ -308,7 +322,7 @@ var xgg_khx: [u8; 8] = "hxhit";
 // workers forked after this inherit them untouched and never use them (the
 // leader's feed and proposal are their only users), and its free list is
 // no longer written out (xsv_lo). Not here: x4_start (it forks the sealer
-// process at the first hot segment).
+// process: src-tl/xe/xe_x4.tl x4_warm, after node_start).
 @init fn xe_warm() -> u64 {
     xe_mm();
     xe_recm();
