@@ -5344,7 +5344,16 @@ var r3_tailw: u64;        // records before the predicted end (0: off)
 var r3_tailhot: u64;      // 1: the late pass hashes the hot leaves listed so far too
 var r3_brec0: u64;        // r3_nrec at the last close
 var r3_bprev: u64;        // the last block's records
-var r3_late: u64;         // 1: this block's late pass ran
+// Whether this block's late pass ran: Pending at each close record, Ran
+// once it has. The adaptive passes (r3_tailw 1) run more than one a block,
+// and both stores sit in the drain's loop where it may hold either state,
+// so each state's edge to itself is declared.
+machine R3Late {
+    Pending, Ran;
+    Pending -> Ran | Pending;
+    Ran -> Pending | Ran;
+}
+var r3_late: R3Late;
 var r3_nlate: u64;        // adaptive late passes this block
 var r3_hns: u64;          // a hash-ahead pass's ns per write, x16 (average of the last ones)
 var r3_bns: u64;          // the last block's ns from this worker's close before it to its close record
@@ -5356,7 +5365,7 @@ var r3_cst: [u64; 8];     // close sub-phases (r3_wstat 34..): 0 hot marks ns, 1
     if r3_tailw == 1 {
         return r3_late_adapt();
     }
-    if r3_tailw == 0 || r3_late == 1 || r3_bprev <= r3_tailw || r3_ops == 0 {
+    if r3_tailw == 0 || r3_late == R3Late.Ran || r3_bprev <= r3_tailw || r3_ops == 0 {
         return 0;
     }
     if wsub(r3_nrec, r3_brec0) >= r3_bprev - r3_tailw {
@@ -5473,7 +5482,7 @@ var r3_cst: [u64; 8];     // close sub-phases (r3_wstat 34..): 0 hot marks ns, 1
             r3_cst[5] = wadd(r3_cst[5], wsub(head, tail));
             r3_bprev = wsub(r3_nrec, r3_brec0);
             r3_brec0 = r3_nrec;
-            r3_late = 0;
+            r3_late = R3Late.Pending;
             r3_nlate = 0;
             if r3_tce != 0 {
                 r3_bns = wsub(r3s_now(), r3_tce);
@@ -5500,7 +5509,7 @@ var r3_cst: [u64; 8];     // close sub-phases (r3_wstat 34..): 0 hot marks ns, 1
             tfl = wadd(tfl, r3_ahead_pass(0));
         } else if r3_late_due() == 1 {
             // the late pass: the block's predicted end is near
-            r3_late = 1;
+            r3_late = R3Late.Ran;
             r3_nlate = wadd(r3_nlate, 1);
             r3_cst[4] = wadd(r3_cst[4], 1);
             tfl = wadd(tfl, r3_ahead_pass(r3_tailhot));

@@ -79,8 +79,16 @@ var vb_fail: u64;
 var vb_check: u64;
 var vb_staged: u64;             // CHECK: writes staged into v2
 
-@trusted("the argv intrinsic: at most 60 bytes of argument i into the 64-byte b_arg; its length") fn b_argv(i: u64) -> u64 {
-    return argv(i, b_arg, 0, 60);
+// Argument i (at most 60 bytes, through store/lines.tl's mv_argv) into
+// b_arg; its length.
+fn b_argv(i: u64) -> u64 {
+    let n = mv_argv(i);
+    let j = 0;
+    while j < n && j < 60 fuel 60 {
+        b_arg[j] = mv_arg[j];
+        j = j + 1;
+    }
+    return n;
 }
 
 @trusted("the argv intrinsic: at most 4000 bytes of argument i into the 4096-byte vb_path; its length") fn vb_argp(i: u64) -> u64 {
@@ -319,10 +327,12 @@ fn vb_commit() -> u64 {
     return rc;
 }
 
-// Entry i of array a (0: vb_a, 1: vb_b).
+// Entry i of array a (0: vb_a, 1: vb_b); 0, a failure counted, when the
+// arrays are not mapped or i is past VB_CAP.
 fn vb_ar(a: u64, i: u64) -> u64 {
     if vb_a == 0 || vb_b == 0 || i >= VB_CAP {
-        exit(3);
+        vb_fail = wadd(vb_fail, 1);
+        return 0;
     }
     if a == 0 {
         return pf_r64(vb_a, VB_CAPB, i * 8);
@@ -332,7 +342,8 @@ fn vb_ar(a: u64, i: u64) -> u64 {
 
 fn vb_aw(a: u64, i: u64, v: u64) -> u64 {
     if vb_a == 0 || vb_b == 0 || i >= VB_CAP {
-        exit(3);
+        vb_fail = wadd(vb_fail, 1);
+        return 1;
     }
     if a == 0 {
         return pf_w64(vb_a, VB_CAPB, i * 8, v);
@@ -340,7 +351,8 @@ fn vb_aw(a: u64, i: u64, v: u64) -> u64 {
     return pf_w64(vb_b, VB_CAPB, i * 8, v);
 }
 
-// Stream g staged and committed in batches of contiguous keys.
+// Stream g staged and committed in batches of contiguous keys: 0, or 3 (a
+// failure counted) when a range holds more than VB_CAP keys.
 fn vb_stream(g: u64) -> u64 {
     let n = vb_n(g);
     let bmax = VB_BATCH;
@@ -372,7 +384,8 @@ fn vb_stream(g: u64) -> u64 {
                 if m >= VB_CAP {
                     put('o'); put('v'); put('e'); put('r'); put(10);
                     flush();
-                    exit(3);
+                    vb_fail = wadd(vb_fail, 1);
+                    return 3;
                 }
                 let sub = vb_shr(top, wsub(48, sb)) & 65535;
                 vb_aw(0, m, (sub << 40) | j);
@@ -518,6 +531,9 @@ fn vb_build() -> u64 {
     }
     vb_a = mpt_block(VB_CAPB, 1);
     vb_b = mpt_block(VB_CAPB, 1);
+    if vb_a == 0 || vb_b == 0 {
+        return 3;
+    }
     vb_owners_init();
     // the six owners first (every later slot batch names an existing one)
     let t = 0;
@@ -530,20 +546,28 @@ fn vb_build() -> u64 {
     vb_commit();
     // the bloat accounts, the bloat leaves, then the nonce trie and the hot
     // slots (a hot slot wins over a colliding bloat leaf, as in sr-h2h)
+    let rs = 0;
     if vb_bloat >= 4 {
-        vb_stream(10);
+        rs = vb_stream(10);
     }
     let g = 6;
-    while g < 10 && vb_bloat > 0 fuel 4 {
-        vb_stream(g);
+    while g < 10 && vb_bloat > 0 && rs == 0 fuel 4 {
+        rs = vb_stream(g);
         g = g + 1;
     }
-    vb_stream(0);
-    vb_stream(1);
+    if rs == 0 {
+        rs = vb_stream(0);
+    }
+    if rs == 0 {
+        rs = vb_stream(1);
+    }
     g = 2;
-    while g < 6 fuel 4 {
-        vb_stream(g);
+    while g < 6 && rs == 0 fuel 4 {
+        rs = vb_stream(g);
         g = g + 1;
+    }
+    if rs != 0 {
+        return rs;
     }
     // every big trie at an import's bucket depth, then committed
     let fx = vb_fix_acct();
