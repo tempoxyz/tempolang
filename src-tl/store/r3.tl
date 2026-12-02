@@ -9102,11 +9102,122 @@ var r3_stat_every: u64;
         put('='); put_num(sum);
         j = j + 1;
     }
+    r3p_rline();
     put(10);
     flush();
     r3p_n = 0;
     r3p_wait = 0;
     r3p_lat = 0;
+    return 0;
+}
+
+// The close per root over the run, every line since the first (store/r3.tl
+// r3_wstat 34..49 and docs/engine/r3.md "The close's timeline and the late
+// passes"), in r3_bench's names: run= the roots, ahead= and phase1= the us
+// a worker hashed ahead (r3_wstat 9) and in its close's phase 1 (0), hm=
+// ch= ex= the us it marked hot leaves, hashed and exported in the close,
+// cw= chn= the writes left to its close and the close's hashes (each a
+// worker's mean), lp= every worker's late passes, and ctl_us= the latest
+// worker's timeline t0/t1/t2/t3/t4/m0/m1/bl, us from r3_close.
+var r3p_rlast: [u64; 512];  // worker w's r3_wstat 34 + j at 32 w + j (j < 16), 9 at + 16, 0 at + 17
+var r3p_run: [u64; 512];    // their change summed over the lines
+var r3p_rn: u64;            // the roots over the lines
+var r3p_rw: [u8; 64] = " run=| ahead=| phase1=| hm=| ch=| ex=| cw=| chn=| lp=| ctl_us=|";
+
+@total fn r3p_rword(k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 64 && w < k fuel 64 {
+        if r3p_rw[i] == '|' {
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    while i < 64 && r3p_rw[i] != '|' fuel 64 {
+        put(r3p_rw[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Worker counter j of the run (r3p_run), summed over the workers, or (mx 1)
+// the largest worker's.
+@total fn r3p_rsum(j: u64, mx: u64) -> u64 {
+    let s = 0;
+    let w = 0;
+    while w < r3_r && w < 16 fuel 16 {
+        let v = r3p_run[((w << 5) + (j & 31)) & 511];
+        if mx == 0 {
+            s = wadd(s, v);
+        } else if v > s {
+            s = v;
+        }
+        w = w + 1;
+    }
+    return s;
+}
+
+@total fn r3p_rline() -> u64 {
+    let w = 0;
+    while w < r3_r && w < 16 fuel 16 {
+        let j = 0;
+        while j < 18 fuel 18 {
+            let k = 34 + j;
+            if j == 16 {
+                k = 9;
+            } else if j == 17 {
+                k = 0;
+            }
+            let v = r3_wstat(w, k);
+            let ix = ((w << 5) + j) & 511;
+            // a counter that went back started again (a restart)
+            let l = r3p_rlast[ix];
+            let d = v;
+            if v >= l {
+                d = v - l;
+            }
+            r3p_rlast[ix] = v;
+            r3p_run[ix] = wadd(r3p_run[ix], d);
+            j = j + 1;
+        }
+        w = w + 1;
+    }
+    r3p_rn = wadd(r3p_rn, r3p_n);
+    let nb = r3p_rn;
+    if nb == 0 {
+        nb = 1;
+    }
+    let nbw = wmul(nb, r3_r);
+    if nbw == 0 {
+        nbw = 1;
+    }
+    r3p_rword(0);
+    put_num(r3p_rn);
+    r3p_rword(1);
+    put_num(r3p_rsum(16, 0) / nbw / 1000);
+    r3p_rword(2);
+    put_num(r3p_rsum(17, 0) / nbw / 1000);
+    r3p_rword(3);
+    put_num(r3p_rsum(0, 0) / nbw / 1000);
+    r3p_rword(4);
+    put_num(r3p_rsum(1, 0) / nbw / 1000);
+    r3p_rword(5);
+    put_num(r3p_rsum(2, 0) / nbw / 1000);
+    r3p_rword(6);
+    put_num(r3p_rsum(3, 0) / nbw);
+    r3p_rword(7);
+    put_num(r3p_rsum(6, 0) / nbw);
+    r3p_rword(8);
+    put_num(r3p_rsum(4, 0));
+    r3p_rword(9);
+    let t = 0;
+    while t < 8 fuel 8 {
+        if t > 0 {
+            put('/');
+        }
+        put_num(r3p_rsum(8 + t, 1) / nb / 1000);
+        t = t + 1;
+    }
     return 0;
 }
 
