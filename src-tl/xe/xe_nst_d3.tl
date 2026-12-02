@@ -493,19 +493,24 @@ const XN_PFT = 98304;              // 3 * PR_MAXTX: a ring fill's keys (two a ca
 var xn_pft: [u64; 98304];          // ticket t - 1: the key's list index + 1 until its flush, then its handle (0 none)
 var xn_pft_n: u64;                 // tickets given since xn_pf_tbegin
 var xn_pft_lo: u64;                // of them, those a flush turned into handles
-var xn_pfh_st: u64;                // TL_XN_PFH: 0 unread, 1 on, 2 off
+enum XnPfh {
+    Unread,
+    On,
+    Off,
+}
+var xn_pfh_st: XnPfh;              // TL_XN_PFH, read once
 var xn_pfh_k: [u8; 16] = "TL_XN_PFH=";
 var xn_n_pfh: u64;                 // reads that took their batch's entry
 var xn_n_pfhm: u64;                // handles offered that no longer held
 
 fn xn_pfh_on() -> u64 {
-    if xn_pfh_st == 0 {
-        xn_pfh_st = 1;
+    if xn_pfh_st == XnPfh.Unread {
+        xn_pfh_st = XnPfh.On;
         if imp_env(bufaddr(xn_pfh_k), 10, 1) == 0 {
-            xn_pfh_st = 2;
+            xn_pfh_st = XnPfh.Off;
         }
     }
-    if xn_pfh_st == 1 {
+    if xn_pfh_st == XnPfh.On {
         return 1;
     }
     return 0;
@@ -658,7 +663,7 @@ var xn_ntk: [u8; 3145728];         // ticket t - 1's slot key at 32 * (t - 1)
 var xn_ntm: [u64; 98304];          // ticket t - 1: 1 + its ring index (a ring slot), 1 << 32 (a seen slot), 0 not queued here
 var xn_ntn: u64;                   // keys queued here since the last flush
 var xn_nth: [u8; 3145728];         // ticket t - 1's hashed key at 32 * (t - 1), when given (xn_pf_hk)
-var xn_nthv: [u64; 98304];         // 1: given
+var xn_nthv: [u64; 98304];         // t when ticket t's was given (xn_pf_hk), else not
 var xn_ntkb: [u8; 13312];          // a step's keys, packed (addr | slot, 52 bytes)
 var xn_ntob: [u8; 2048];           // their entries (a word each)
 var xn_nthb: [u8; 8192];           // their hashed keys
@@ -723,7 +728,7 @@ const XN_NT_SEEN = 4294967296;
         return 0;
     }
     hd_copy(mpt_sl(bufaddr(xn_nth), XN_NTB, i * 32, 32), hk32, 32);
-    xn_nthv[i] = 1;
+    xn_nthv[i] = t;
     return 0;
 }
 
@@ -784,7 +789,7 @@ fn xn_nt_step(m: u64, a: u64, cold: u64) -> u64 {
     while k < m && k < XN_NTC fuel XN_NTC {
         let t = xn_ntt[k];
         if pf_r64(ob, 2048, k * 8) == 0 && t < XN_PFT {
-            if xn_nthv[t] == 1 {
+            if xn_nthv[t] == t + 1 {
                 hd_copy(mpt_sl(hb, 8192, k * 32, 32), mpt_sl(bufaddr(xn_nth), XN_NTB, t * 32, 32), 32);
                 if d3h_check != 0 {
                     d3h_hk_chk(mpt_sl(kb, 13312, k * 52 + 20, 32), mpt_sl(hb, 8192, k * 32, 32));
