@@ -206,6 +206,8 @@ var rx3_pre: [u8; 64];
 var rx3_ob: u64;                 // RX3_OB bytes: the reference's
 var rx3_obn: u64;
 var rx3_dob: u64;
+var rx3_pob: u64;                // RX3_OB bytes: the block's RPC view, read before its finalization frees it
+var rx3_pobn: u64;
 var rx3_stk: [u64; 4];
 
 var rx3_names: [u8; 512] = "root|nonce|exists|balance|user-token|ring-ptr|ring|seen|rpc-n|rpc-sender|rpc-receipt|rpc-logs|cache-balance|cache-utok|cache-ring|cache-ptr|cache-seen|cache-cell|propose|ref-verify|ref-decoy|engine-exit|tip|decoy-propose|decoy-rpc|";
@@ -979,7 +981,7 @@ var rx3_t0: u64;
 @trusted("test driver: abs") fn rx3_abs(ob: u64, d32: u64, reps: u64, nrep: u64) -> u64 {
     rx3_obn = 0;
     rx3_obs_state(ob, reps, nrep);
-    rx3_obs_rpc(ob, d32);
+    rx3_put(ob, rx3_pob, rx3_pobn);  // rx3_obs_rpc(d32) before vt_node_finalized
     return rx3_obn;
 }
 
@@ -1247,6 +1249,9 @@ var rx3_t0: u64;
     hd_copy(s + RS_DIG, out, 32);
     store64(s + RS_NUM, num);
     store64(s + RS_TS, ts);
+    rx3_obn = 0;
+    rx3_obs_rpc(rx3_pob, out);
+    rx3_pobn = rx3_obn;
     vt_node_finalized(out, 0, num, 0, 0);
     if mem_eq(bufaddr(vt_tip), out, 32) == 0 {
         rx3_fail(22, d, 0, 0, 0, 0);
@@ -1312,6 +1317,9 @@ var rx3_t0: u64;
         rx3_fail(19, d, 0, v2, vt_last_code, 0);
         return 1;
     }
+    rx3_obn = 0;
+    rx3_obs_rpc(rx3_pob, dd);
+    rx3_pobn = rx3_obn;
     vt_node_finalized(dd, 0, load64(s + RS_NUM), 0, 0);
     if mem_eq(bufaddr(vt_tip), dd, 32) == 0 {
         rx3_fail(22, d, 1, 0, 0, 0);
@@ -1732,6 +1740,7 @@ var rx3_t0: u64;
     rx3_isz_init();
     rx3_shmp = rx3_mshm(RX3_SHM);
     rx3_ob = nd_alloc(RX3_OB);
+    rx3_pob = nd_alloc(RX3_OB);
     rx3_dob = nd_alloc(RX3_OB);
     rx3_mode = rx3_arg0(1);
     // a canary: "c K" after the arguments
