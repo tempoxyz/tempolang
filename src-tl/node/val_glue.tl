@@ -892,18 +892,14 @@ fn vg_gen_line() -> u64 {
 }
 
 // node/import.tl's empty-trie and empty-ommers hashes (arena blocks of 32
-// bytes imp_init allocates), as spans.
-@halts("unreviewed") @span(return, 32) fn vg_empty_root() -> u64 {
-    if imp_empty_root == 0 {
-        exit(72);
-    }
+// bytes the @once imp_bufs allocates, run here first), as spans.
+@span(return, 32) fn vg_empty_root() -> u64 {
+    imp_bufs();
     return imp_empty_root;
 }
 
-@halts("unreviewed") @span(return, 32) fn vg_empty_ommers() -> u64 {
-    if imp_empty_ommers == 0 {
-        exit(72);
-    }
+@span(return, 32) fn vg_empty_ommers() -> u64 {
+    imp_bufs();
     return imp_empty_ommers;
 }
 

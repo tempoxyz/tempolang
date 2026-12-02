@@ -257,19 +257,21 @@ fn imp_reach_set(w: u64) -> u64 {
 }
 var imp_gas_sum: Gas;
 
-// The buffers imp_init maps, as spans (span globals: each is 0 until
-// imp_init's nd_alloc, and these halt on 0).
-@halts("unreviewed") @span(return, 64) fn imp_tmp_m() -> u64 { if imp_tmp == 0 { exit(95); } return imp_tmp; }
-@halts("unreviewed") @span(return, 32) fn imp_eo_m() -> u64 { if imp_empty_ommers == 0 { exit(95); } return imp_empty_ommers; }
-@halts("unreviewed") @span(return, 32) fn imp_er_m() -> u64 { if imp_empty_root == 0 { exit(95); } return imp_empty_root; }
+// The buffers imp_bufs allocates, as spans (span globals: each is 0 until
+// imp_bufs' nd_alloc). The scratch, empty-hash and balance getters run the
+// @once imp_bufs themselves (a no-op once it ran), so they never see one
+// missing; the others halt on 0.
+@span(return, 64) fn imp_tmp_m() -> u64 { imp_bufs(); return imp_tmp; }
+@span(return, 32) fn imp_eo_m() -> u64 { imp_bufs(); return imp_empty_ommers; }
+@span(return, 32) fn imp_er_m() -> u64 { imp_bufs(); return imp_empty_root; }
 @halts("unreviewed") @span(return, BE_SIZE) fn imp_env_m() -> u64 { if imp_env == 0 { exit(95); } return imp_env; }
 @halts("unreviewed") @span(return, 256) fn imp_bloom_m() -> u64 { if imp_bloom == 0 { exit(95); } return imp_bloom; }
 @halts("unreviewed") @span(return, 256) fn imp_rbloom_m() -> u64 { if imp_rbloom == 0 { exit(95); } return imp_rbloom; }
 @halts("unreviewed") @span(return, 32) fn imp_root_m() -> u64 { if imp_root == 0 { exit(95); } return imp_root; }
 @halts("unreviewed") @span(return, 32) fn imp_p_hash_m() -> u64 { if imp_p_hash == 0 { exit(95); } return imp_p_hash; }
 @halts("unreviewed") @span(return, IMP_MAX_TX) fn imp_sys_m() -> u64 { if imp_sys == 0 { exit(95); } return imp_sys; }
-@halts("unreviewed") @span(return, 32) fn imp_bal_m() -> u64 { if imp_bal == 0 { exit(95); } return imp_bal; }
-@halts("unreviewed") @span(return, 32) fn imp_ehash_m() -> u64 { if imp_ehash == 0 { exit(95); } return imp_ehash; }
+@span(return, 32) fn imp_bal_m() -> u64 { imp_bufs(); return imp_bal; }
+@span(return, 32) fn imp_ehash_m() -> u64 { imp_bufs(); return imp_ehash; }
 
 // A chain id as imp_init takes it, with where its fork schedule comes from.
 // imp_init installs the schedule of the input's V lines when it had any (the
@@ -7045,14 +7047,15 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
     return 0;
 }
 
-// imp_g_alloc's buffers (span globals; these halt before it ran).
-@halts("unreviewed") @span(return, 8) fn imp_g_nonce_m() -> u64 { if imp_g_nonce == 0 { exit(95); } return imp_g_nonce; }
-@halts("unreviewed") @span(return, 65536) fn imp_g_extra_m() -> u64 { if imp_g_extra == 0 { exit(95); } return imp_g_extra; }
-@halts("unreviewed") @span(return, 32) fn imp_g_mix_m() -> u64 { if imp_g_mix == 0 { exit(95); } return imp_g_mix; }
-@halts("unreviewed") @span(return, 32) fn imp_g_cb_m() -> u64 { if imp_g_cb == 0 { exit(95); } return imp_g_cb; }
-@halts("unreviewed") @span(return, IMP_G_ACCT_BYTES) fn imp_g_acct_m() -> u64 { if imp_g_acct == 0 { exit(95); } return imp_g_acct; }
-@halts("unreviewed") @span(return, IMP_G_SLOT_BYTES) fn imp_g_slot_m() -> u64 { if imp_g_slot == 0 { exit(95); } return imp_g_slot; }
-@halts("unreviewed") @span(return, 32) fn imp_g_root_m() -> u64 { if imp_genesis_root == 0 { exit(95); } return imp_genesis_root; }
+// imp_g_alloc's buffers (span globals), allocated on first use: each
+// getter runs the @once imp_g_alloc, after which tlc check0 knows them nonzero.
+@span(return, 8) fn imp_g_nonce_m() -> u64 { imp_g_alloc(); return imp_g_nonce; }
+@span(return, 65536) fn imp_g_extra_m() -> u64 { imp_g_alloc(); return imp_g_extra; }
+@span(return, 32) fn imp_g_mix_m() -> u64 { imp_g_alloc(); return imp_g_mix; }
+@span(return, 32) fn imp_g_cb_m() -> u64 { imp_g_alloc(); return imp_g_cb; }
+@span(return, IMP_G_ACCT_BYTES) fn imp_g_acct_m() -> u64 { imp_g_alloc(); return imp_g_acct; }
+@span(return, IMP_G_SLOT_BYTES) fn imp_g_slot_m() -> u64 { imp_g_alloc(); return imp_g_slot; }
+@span(return, 32) fn imp_g_root_m() -> u64 { imp_g_alloc(); return imp_genesis_root; }
 @halts("unreviewed") @span(return, 32) fn imp_p_sroot_m() -> u64 { if imp_p_state_root == 0 { exit(95); } return imp_p_state_root; }
 
 @total fn imp_genesis_header(nonce8: u64, ts: Timestamp, gl: Gas, bf: u64, extra: u64, extra_len: Len, mix32: u64, cb20: u64) -> u64 {
