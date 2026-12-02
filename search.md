@@ -27,3 +27,8 @@ Rules tried: single view >256 (fired on tip20 startup burst), 8 in a row >256 (f
 - SRC=1: hot 151k, gen 675k; x3_why 67 (account index or token ids full) 597k. SRC=0: hot 1.28M, gen 365k (67: 219k).
 - TL_V3_PF defaults to 0: no block-begin prefetch in either.
 - Suspect: xin_acap's default of 131,072 without TL_XE_ACCTS (the REAL_STATE rows set 262144). Next: an A/B of TL_XE_ACCTS=262144 and 1048576 with SRC=1.
+
+## xin-acap A/B (Dec 2 00:13 PST, box xinacap-920d)
+- ACCTS=262144: 10,684/11,031, 67 ~520k. ACCTS=1048576: 15,886/15,702, 67 ~0. SRC=0: 17,409/17,431.
+- The E1 gap is config: xin_acap's default of 131,072 plus VSCAN=1. Left: ~9% SRC=1 vs SRC=0 (hot 1.20M vs 1.50M).
+- VSCAN=2 switched late in b1 (753k searches).
