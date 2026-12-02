@@ -1095,7 +1095,7 @@ fn p384j_cpuid7_ebx() -> u64 {
         return p384j_mul != 0;
     }
     p384j_tried = 1;
-    if p384_nojit != 0 {
+    if p384_nojit != P384Jit.Allowed {
         return 0;
     }
     // p384v's address: p384v_at + 8 when the compiler laid them out in

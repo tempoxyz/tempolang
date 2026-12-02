@@ -651,7 +651,13 @@ var np_svh: [u8; 32];       // keccak of np_svp
 var np_svk: [u8; 20];       // the recovered key id (np_sv_delegate: the delegate)
 var np_svs: [u8; 32];       // the key's AccountKeychain slot
 var np_svv: [u8; 32];       // the key row
-var np_sv_dg: u64;
+// The current call: Direct, or Delegate (the caller runs np_sv_delegate).
+machine NpSvDg {
+    Direct, Delegate;
+    * -> Direct;
+    * -> Delegate;
+}
+var np_sv_dg: NpSvDg;
 
 // np_sv_keychain over the len-byte signature at the start of the m bytes
 // at q.
@@ -666,7 +672,7 @@ var np_sv_dg: u64;
 @total @span(acct20, 20, hash32, 32, sig, len) fn np_sv_keychain(acct20: u64, hash32: NpSigHash, sig: u64, len: Len, admin: u64) -> PcStatus {
     kc_init();
     np_flag = 0;
-    np_sv_dg = 0;
+    np_sv_dg = NpSvDg.Direct;
     if len == 65 || len < 21 {
         return np_rev(0x257aa23b);               // not a V2 keychain signature
     }
@@ -675,7 +681,7 @@ var np_sv_dg: u64;
     }
     if len != 21 + 65 && len >= 21 + 2 && load8(sig + 21) == 5 {
         if admin == 0 && tempo_at(Fork.T14) {
-            np_sv_dg = 1;                       // the caller runs np_sv_delegate
+            np_sv_dg = NpSvDg.Delegate;                       // the caller runs np_sv_delegate
             return PcStatus.Ok;
         }
         return np_rev(0x257aa23b);
@@ -858,7 +864,7 @@ var np_sv_dg: u64;
             return np_rev_empty();
         }
         r = np_sv_kc_at(np_arg_addr(inp, n, 0), np_arg(inp, n, 1), inp + o3, n - o3, l3, sel == 0x5f6fc5b7);
-        if r == PcStatus.Ok && np_sv_dg != 0 {
+        if r == PcStatus.Ok && np_sv_dg != NpSvDg.Direct {
             r = np_sv_dg_at(np_arg_addr(inp, n, 0), np_arg(inp, n, 1), inp + o3, n - o3, l3);
         }
         if r != PcStatus.Ok {

@@ -314,7 +314,14 @@ fn px_fdclr() -> u64 {
     return 0;
 }
 
-var px_dirty: u64;    // a replay wrote the node behind exec's caches
+// exec's caches against the node: Clean, or Dirty once a replay wrote
+// the node behind them.
+machine PxCache {
+    Clean, Dirty;
+    * -> Dirty;
+    * -> Clean;
+}
+var px_dirty: PxCache;    // a replay wrote the node behind exec's caches
 
 // ---- trusted commit (exec_par_trust) ----------------------------------------
 // From the block's first record on, while every record so far was taken
@@ -352,8 +359,13 @@ const PX_TFN = 131072;        // PX_TFB / 8
     }
     return px_tf;
 }
-var px_tr_off: u64;           // 1: not for the rest of the block
-unitless px_tr_off "a 0/1 switch: taking records is off for the rest of the block, not an offset";
+// Taking records: On, or Off for the rest of the block.
+machine PxTake {
+    On, Off;
+    * -> Off;
+    * -> On;
+}
+var px_tr_off: PxTake;
 var px_ntr: u64;              // records taken here
 // TL_PAR_TRUST=2 and 3 (the test builds' canaries, tests/canary.tl
 // tcy_trust): other workers' writes ignored, the ring pointer's read
@@ -374,7 +386,7 @@ fn px_tf_has(h: u64) -> u64 {
 
 
 @total fn px_tr_no() -> u64 {
-    px_tr_off = 1;
+    px_tr_off = PxTake.Off;
     return IfRes.Invalid;
 }
 

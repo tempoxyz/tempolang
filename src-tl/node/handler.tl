@@ -53,7 +53,15 @@ enum HdFp {
 }
 var hd_fp_live: HdFp;       // 1: hd_fee_payer is the executing transaction's (node/import.tl imp_keep_tx)
 var hd_fee_amt: u64;    // 32 bytes big-endian: actual spending
-var hd_fee_log: u64;    // 1: append the fee Transfer log
+// The current transaction's fee Transfer log: None, or Transfer once its
+// fee was collected (hd_logs_build appends it).
+machine HdFeeLog {
+    None, Transfer;
+    None -> Transfer;
+    Transfer -> Transfer;
+    * -> None;
+}
+var hd_fee_log: HdFeeLog;
 var hd_val_tok: Addr20;    // 20 bytes: validator token of the beneficiary
 var hd_k: u64;          // 32-byte key scratch
 var hd_v: u64;          // 32-byte value scratch
@@ -61,7 +69,14 @@ var hd_v2: u64;
 var hd_nunsup: u64;     // fee routes not modelled in state (cross-token swap)
 var hd_chctx: u64;      // 32: channel open context hash of the current tx
 var hd_ctx_tx: u64;     // its tx slot and sender, hashed on first use
-var hd_ctx_ok: u64;
+// The fee context of the current transaction: Stale until hd_ctx_fill
+// writes it (once per transaction), Fresh after.
+machine HdCtx {
+    Stale, Fresh;
+    Stale -> Fresh;
+    * -> Stale;
+}
+var hd_ctx_ok: HdCtx;
 @capacity(HD_FR_MAX, drop) var hd_fr_n: u64;       // resolve_fee_context reads of the current tx (hd_fsload)
 var hd_fr_a: u64;       // their accounts, 20 bytes each (HD_FR_MAX)
 var hd_fr_k: u64;       // their slots, 32 bytes each
@@ -1098,7 +1113,7 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
         w_to_be(hd_tw(18), 0, maxw);
         hd_phex(hd_tw(18), 32); put(10);
     }
-    if w_lt(bw, maxw) && hd_rpc == 0 {
+    if w_lt(bw, maxw) && hd_rpc == HdMode.Block {
         hd_fc_last = 3;
         return IfRes.Invalid;
     }
@@ -1186,7 +1201,7 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
     if hd_is_tip20(hd_ftok()) && hd_paused_peek(hd_ftok()) {
         return 1;                    // FeeTokenPaused
     }
-    if hd_kc_on == 1 && hd_eq(hd_fpay(), hd_snd(), 20) {
+    if hd_kc_on == HdSigner.Keychain && hd_eq(hd_fpay(), hd_snd(), 20) {
         if hd_kc_spend(hd_snd(), hd_ftok(), coll) != 0 {
             return 1;
         }
@@ -1224,7 +1239,7 @@ fn hd_noncred_set() -> u64 {
     let s2 = np_nc_s2;
     hd_map(s1, hd_fpay(), 20, T20_BAL);
     let hk = 0;
-    if hd_kc_on == 1 && hd_eq(hd_fpay(), hd_snd(), 20) {
+    if hd_kc_on == HdSigner.Keychain && hd_eq(hd_fpay(), hd_snd(), 20) {
         hk = hd_kc_row(hd_snd(), hd_ftok(), s2);
     }
     return np_noncred_set(hd_ftok(), hd_akc(), s1, hk, s2);
@@ -1246,12 +1261,12 @@ fn hd_noncred_set() -> u64 {
     if w_is_zero(actual) && w_eq(coll, actual) {
         return 0;
     }
-    hd_fee_log = 1;
+    hd_fee_log = HdFeeLog.Transfer;
     w_to_be(hd_fee_amt, 0, actual);
     let refund: AmountW = hd_fpw(1);
     w_sub(refund, coll, actual);
     if w_is_zero(refund) == 0 {
-        if hd_kc_on == 1 && hd_eq(hd_fpay(), hd_snd(), 20) {
+        if hd_kc_on == HdSigner.Keychain && hd_eq(hd_fpay(), hd_snd(), 20) {
             hd_kc_refund(hd_snd(), hd_ftok(), refund);
         }
         hd_rw_fee(hd_ftok(), hd_fpay(), refund, 1);
@@ -1506,7 +1521,7 @@ fn hd_logs_build() -> u64 {
         total = total + lg_hlen(pl_) + pl_;
         k = k + 1;
     }
-    if hd_fee_log == 1 {
+    if hd_fee_log == HdFeeLog.Transfer {
         total = total + 2 + HD_FEE_PLEN;        // lg_hlen(HD_FEE_PLEN) == 2
     }
     if hd_out == 0 || hd_topic == 0 || hd_fee_amt == 0 { exit(99); }   // hd_init's allocations halt rather than return 0
@@ -1523,7 +1538,7 @@ fn hd_logs_build() -> u64 {
         k = k + 1;
     }
     if hd_out == 0 || hd_topic == 0 || hd_fee_amt == 0 { exit(99); }   // again past hd_bl_log's calls
-    if hd_fee_log == 1 {
+    if hd_fee_log == HdFeeLog.Transfer {
         // [0xf8 155, 0x94 token, [0xf8 99, 0xa0 topic, 0xa0 payer word, 0xa0 manager word], 0xa0 amount]
         if off > HD_OUTCAP - 2 - HD_FEE_PLEN { exit(99); }   // no room: mem_sl would halt too
         let p = mem_sl(hd_out, HD_OUTCAP, off, 2 + HD_FEE_PLEN);
@@ -1615,11 +1630,25 @@ var hd_env: u64;        // block env of the current tx (BE_* record)
 // removes FEE_CHARGE, so nothing is collected or settled and the fee
 // payer's balance is not checked (handler/config.rs before_execution,
 // settle_transaction, resolve_fee_context); the fee token is still resolved.
-var hd_rpc: u64;
+// How transactions run: in a Block, or as an RPC simulation (Sim: reth's
+// call env, no chain id or gas limit checks).
+machine HdMode {
+    Block, Sim;
+    * -> Block;
+    * -> Sim;
+}
+var hd_rpc: HdMode;
 // 1: validation only (node/rpc_pool.tl's admission, with exec/tx.tl's
 // tz_vonly): every check up to the fee collection, the key authorization
 // and the nonce, then IfRes.Ok without the calls or the write-back.
-var hd_vonly: u64;
+// What hd_aa does with a transaction: Execute it, or Validate it only
+// (the pool's admission: its checks, not its calls).
+machine HdRun {
+    Execute, Validate;
+    * -> Execute;
+    * -> Validate;
+}
+var hd_vonly: HdRun;
 var hd_rpc_ferr: u64;   // simulation: resolve_fee_context's error, raised at before_execution (0, hd_fc_last's 1 / 2, 4 no fee token covers max_fee)
 var hd_rpc_mw: u64;     // simulation: max_fee (word) of the current tx
 var hd_sender: Addr20;     // sender (20 bytes) of the current tx, copied in by hd_exec_tx
@@ -1791,12 +1820,12 @@ fn exec_fork_fresh() -> u64 {
 
 fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     lg_reset();
-    hd_fee_log = 0;
+    hd_fee_log = HdFeeLog.None;
     hd_env = env;
     hd_copy(hd_snd(), sender, 20);
-    hd_kc_on = 0;
+    hd_kc_on = HdSigner.Root;
     hd_ctx_tx = tx;
-    hd_ctx_ok = 0;
+    hd_ctx_ok = HdCtx.Stale;
     tx_set_tempo(na_tempo(hf_load(env + BE_HARDFORK)));
     gas_set_fork(FORK_OSAKA, na_tempo(hf_load(env + BE_HARDFORK)));
     if TxType(pool_o(tx)) == TxType.Tempo {
@@ -1811,7 +1840,7 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     hd_spend(maxw, gl, maxp);
     hd_copy(hd_fpay(), sender, 20);
     hd_rpc_ferr = 0;
-    if hd_rpc == 1 {
+    if hd_rpc == HdMode.Sim {
         // a simulation resolves the fee context at before_execution
         // (tempo_tx_pre), after the intrinsic gas check, inside the journal
         hd_rpc_mw_once();
@@ -1831,7 +1860,7 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
         }
     }
     let r = na_exec_tx(tx, sender, env);
-    if r != IfRes.Ok || hd_vonly == 1 {
+    if r != IfRes.Ok || hd_vonly == HdRun.Validate {
         return r;
     }
     hd_logs_build();
@@ -1846,8 +1875,8 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
 @grant(decode) @span(return, 32) fn hd_chctx_get() -> u64 {
     if hd_chctx == 0 { exit(99); }
     let c = hd_chctx;
-    if hd_ctx_ok == 0 {
-        hd_ctx_ok = 1;
+    if hd_ctx_ok == HdCtx.Stale {
+        hd_ctx_ok = HdCtx.Fresh;
         if tx_sighash(hd_ctx_tx, c) != 0 || wp + 20 > ENC_CAP {
             hd_zero(c, 32);
             return c;
@@ -1876,7 +1905,7 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     ca_seed(hd_snd(), 0, el);
     let coll: AmountW = hd_tw(4);
     hd_spend(coll, gl, ev_pricep());
-    if hd_rpc == 1 && TxType(pool_o(hd_ctx_tx)) != TxType.Tempo {
+    if hd_rpc == HdMode.Sim && TxType(pool_o(hd_ctx_tx)) != TxType.Tempo {
         // FEE_CHARGE off: resolve_fee_context's reads, in the journal (the
         // slots they read stay warm), and its error; nothing is collected
         if hd_rpc_ferr != 0 {
@@ -1891,14 +1920,14 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     // resolve_fee_context runs inside the transaction's journal and its
     // reads stay warm; non-0x76 txs resolve before sx_tx_begin, so they are
     // read again here (hd_fsload's log)
-    if hd_rpc == 0 && TxType(pool_o(hd_ctx_tx)) != TxType.Tempo {
+    if hd_rpc == HdMode.Block && TxType(pool_o(hd_ctx_tx)) != TxType.Tempo {
         hd_fr_replay();
     }
     return hd_fee_pre(coll);
 }
 
 fn tempo_tx_post(sender: u64, used: Gas, gl: Gas) -> u64 {
-    if hd_rpc == 1 {
+    if hd_rpc == HdMode.Sim {
         return 0;
     }
     let actual: AmountW = hd_tw(3);
@@ -2185,7 +2214,7 @@ var hd_au_b: u64;        // 3 words + 64 bytes: authority, delegated address, ch
 sealed AaChainOk = hd_chain_ok;
 
 fn hd_chain_ok(s: u64, env: u64) -> AaChainOk {
-    if hd_rpc == 0 && pool_v(fld(s, 0)) != load64(hd_envp() + BE_CHAIN_ID) {   // env is hd_env (hd_aa's only caller sets it)
+    if hd_rpc == HdMode.Block && pool_v(fld(s, 0)) != load64(hd_envp() + BE_CHAIN_ID) {   // env is hd_env (hd_aa's only caller sets it)
         return 0;
     }
     return 1;
@@ -2369,7 +2398,7 @@ sealed IntrOk = hd_intr_ok;
     na_span(maxf, fld(s, 2));
     let bf = hd_xw(3);
     w_set64(bf, load64(env + BE_BASE_FEE));
-    if w_gt(prio, maxf) || (w_lt(maxf, bf) && hd_rpc == 0) {
+    if w_gt(prio, maxf) || (w_lt(maxf, bf) && hd_rpc == HdMode.Block) {
         return hd_inv(1);
     }
     w_add(price, bf, prio);
@@ -2377,11 +2406,11 @@ sealed IntrOk = hd_intr_ok;
         w_copy(price, maxf);
     }
     hd_gprice = price;
-    if gl > load64(env + BE_GAS_LIMIT) && hd_rpc == 0 {
+    if gl > load64(env + BE_GAS_LIMIT) && hd_rpc == HdMode.Block {
         return hd_inv(2);
     }
     // validate_tx_gas_limit_cap (handler.rs:1465): the fork's per-tx cap
-    if hd_rpc == 0 && gp(GP_TX_GAS_CAP) != 0 && gl > gp(GP_TX_GAS_CAP) {
+    if hd_rpc == HdMode.Block && gp(GP_TX_GAS_CAP) != 0 && gl > gp(GP_TX_GAS_CAP) {
         return hd_inv(21);
     }
     let nk = fld(s, 6);
@@ -2502,7 +2531,7 @@ sealed IntrOk = hd_intr_ok;
             if sh_buf == 0 { exit(99); }   // recover_sender ran sh_init, which allocated it
             hd_copy(kid, sh_buf + 64, 20);
         }
-        hd_kc_on = 1;
+        hd_kc_on = HdSigner.Keychain;
     }
     // key authorization: validated statelessly, its gas is intrinsic
     let ka_gas: Gas = 0;
@@ -2524,7 +2553,7 @@ sealed IntrOk = hd_intr_ok;
                     return hd_inv(56);   // admin-signed: the tx key must be the signer
                 }
                 same_tx = 1;             // the key exists only after authorization
-                hd_kc_on = 0;
+                hd_kc_on = HdSigner.Root;
             } else {
                 if tempo_before(Fork.T6) {
                     return hd_inv(57);   // AccessKeyCannotAuthorizeOtherKeys
@@ -2777,7 +2806,7 @@ sealed IntrOk = hd_intr_ok;
     // fee token
     let maxw: AmountW = hd_xw(16);
     hd_spend(maxw, gl, maxf);
-    if hd_rpc == 1 {
+    if hd_rpc == HdMode.Sim {
         hd_rpc_mw_once();
         w_copy(hd_rpc_mw, maxw);
     }
@@ -2795,7 +2824,7 @@ sealed IntrOk = hd_intr_ok;
     if ftr == 2 || (ftr == 0 && hd_fee_check(maxw) != IfRes.Ok) {
         return hd_tx_drop(txj, hd_inv(31));
     }
-    if hd_rpc == 1 {
+    if hd_rpc == HdMode.Sim {
         // simulation (FEE_CHARGE off): resolve_fee_context's own reads of
         // the fee token, which collect_fee would otherwise make
         hd_rpc_mw_once();
@@ -2805,7 +2834,7 @@ sealed IntrOk = hd_intr_ok;
     // apply_nonce: from T14 a registered configurable sender carries the
     // [0xef] marker and may still send owner- or keychain-signed txs
     let ca_sender = tempo_at(Fork.T14) && (hd_ca_outer != 0 || keychain) && tp_reg[si] && sx_clen[si] == 1 && load8(tp_sxcode(si, 1)) == 0xef;
-    if sx_clen[si] != 0 && ev_delegate(si) == 0 && ca_sender == 0 && hd_rpc == 0 {
+    if sx_clen[si] != 0 && ev_delegate(si) == 0 && ca_sender == 0 && hd_rpc == HdMode.Block {
         return hd_tx_drop(txj, hd_inv(14));           // RejectCallerWithCode (EIP-3607)
     }
     sx_touch_j(si);
@@ -2910,7 +2939,7 @@ sealed IntrOk = hd_intr_ok;
     // collect_fee
     let coll: AmountW = hd_xw(21);
     hd_spend(coll, gl, price);
-    if hd_rpc == 1 {
+    if hd_rpc == HdMode.Sim {
         w_zero(coll);
     }
     let ftc = 2;
@@ -2936,7 +2965,7 @@ sealed IntrOk = hd_intr_ok;
         }
         if same_tx {
             // set_transaction_key, then authorize_transfer of the fee
-            hd_kc_on = 1;
+            hd_kc_on = HdSigner.Keychain;
             let kaw = hd_xw(13);
             w_from_be(kaw, hd_akc(), 0, 20);
             let kai = sx_slot(kaw);
@@ -2952,7 +2981,7 @@ sealed IntrOk = hd_intr_ok;
             }
         }
     }
-    if hd_vonly == 1 {
+    if hd_vonly == HdRun.Validate {
         return hd_tx_drop(txj, IfRes.Ok);
     }
     // apply_authorization_list: after the key authorization, before the
@@ -2988,7 +3017,7 @@ sealed IntrOk = hd_intr_ok;
             remaining = 0;
         } else {
             remaining = remaining - hd_sc_gas;
-            if hd_sc_fail != 0 {
+            if hd_sc_fail != HdScope.Allowed {
                 st = EvStatus.Revert;
             }
         }
@@ -3217,7 +3246,7 @@ fn hd_ca_role(c: u64, si: u64, paid: u64) -> u64 {
     hd_cr_s[m] = ri;
     hd_cr_n = m + 1;
     if seen {
-        if ca_reg == 1 {
+        if ca_reg == CaReg.Registers {
             let sn = ca_sn;
             if sn > POOL { exit(99); }   // an owner list's length: it fits the decode pool
             return ca_kgas(34 + 32 + 2 + 21 * sn);
@@ -3358,7 +3387,15 @@ const HD_KC_SCOPES = 2;
 var hd_a_kc: u64;        // 0xaaaaaaaa00.. (20 bytes)
 var hd_kid: u64;         // access key id (20 bytes)
 var hd_sc_gas: Gas;      // gas the walk used
-var hd_sc_fail: u64;     // 0 allowed, 1 CallNotAllowed (revert)
+// A keychain key's call scope verdict for the current call: Allowed, or
+// Denied (CallNotAllowed, the call reverts).
+machine HdScope {
+    Allowed, Denied;
+    Allowed -> Denied;
+    Denied -> Denied;
+    * -> Allowed;
+}
+var hd_sc_fail: HdScope;
 
 // d32 = a32 + k (big-endian, k small).
 @total fn hd_add32(d32: u64, a32: u64, k: u64) -> u64 {
@@ -3385,7 +3422,14 @@ const HD_KC_LIMITS = 1;
 const HD_KC_TKEY = 4;
 const HD_KC_ORIGIN = 5;
 
-var hd_kc_on: u64;       // 1: the current tx is keychain-signed (hd_kid set)
+// Who signed the current transaction: its sender's root key, or a
+// keychain key (hd_kid set).
+machine HdSigner {
+    Root, Keychain;
+    * -> Root;
+    * -> Keychain;
+}
+var hd_kc_on: HdSigner;
 var hd_kc_topic: u64;    // AccessKeySpend topic
 
 @total @span(p, 32) fn hd_is_max32(p: u64) -> u64 {

@@ -865,13 +865,19 @@ var ca_sactb: [u8; 20];
 // and account creation when the sender is empty and no other charge pays
 // for it: creation_paid), or TP_MAX when the tx is invalid. Sets ca_reg
 // when register_commitments will register it.
-var ca_reg: u64;
+// Whether the current create registers its address: No, or Registers.
+machine CaReg {
+    No, Registers;
+    * -> No;
+    * -> Registers;
+}
+var ca_reg: CaReg;
 var ca_rh: u64;          // 32: the witness's commitment (bufaddr(ca_rhb))
 var ca_rhb: [u8; 32];
 var ca_hb: [u8; 32];     // ca_commit_ok's account hash
 
 @halts("unreviewed") fn ca_role_gas(c: u64, si: u64, creation_paid: u64) -> Gas {
-    ca_reg = 0;
+    ca_reg = CaReg.No;
     if si >= SX_MAXA {
         rt_fatal(99);                           // unreachable: account slots are below SX_MAXA
         return TP_MAX;
@@ -891,7 +897,7 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
     if reg == 1 {
         return 0;
     }
-    ca_reg = 1;
+    ca_reg = CaReg.Registers;
     let sn = ca_sn;
     if sn > CA_MAX_OWNERS {
         rt_fatal(99);                           // unreachable: ca_validate allows 48

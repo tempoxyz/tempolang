@@ -996,7 +996,7 @@ fn v2_deact_step(v: u64) -> PcStatus {
 // recipient), active_ingress_ips[key] set and append_validator, whose index
 // the op reads (node input add_index).
 @total fn v2_add_step(v: u64) -> PcStatus {
-    if vc_big != 0 {
+    if vc_big != VcStr.Fits {
         return np_uns(149);                     // unreachable: see vc_arg_str
     }
     let va = v2_w(30);
@@ -1139,7 +1139,7 @@ var v2_sgc: u64;
 // require_unique_ingress, verify_validator_signature and
 // update_ingress_ip_tracking(the record's ingress, the new one).
 fn v2_rot_check(v: u64) -> PcStatus {
-    if vc_big != 0 {
+    if vc_big != VcStr.Fits {
         return np_uns(149);                     // unreachable: see vc_arg_str
     }
     if tlg_validator_config_v2_node_vsok() == 0 {
@@ -1284,7 +1284,7 @@ var v2_hfee: [u8; 20];
 // its authorization: validate_endpoints(ingress, egress), then
 // update_ingress_ip_tracking(the record's ingress, the new one).
 fn v2_ip_step(v: u64) -> PcStatus {
-    if vc_big != 0 {
+    if vc_big != VcStr.Fits {
         return np_uns(149);                     // unreachable: see vc_arg_str
     }
     if tlg_validator_config_v2_node_vsok() == 0 {

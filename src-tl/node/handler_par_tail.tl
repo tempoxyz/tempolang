@@ -52,7 +52,7 @@ const PX_EMAX = 141836999983104;   // PX_RMAX + PX_NMAX: an entry of a record li
         px_begin(mem_sl(rec, cap, 32, bc), bc);
         r = px_exec_tx(tx, sender, env);
         n = px_end();
-        if att == 1 && r == IfRes.Invalid && px_spec_on == 1 && na_txerr == TxErr.Nonce && TxType(po[tx]) != TxType.Tempo && px_nonce_set(sender) == 1 {
+        if att == 1 && r == IfRes.Invalid && px_spec_on == PxSpec.On && na_txerr == TxErr.Nonce && TxType(po[tx]) != TxType.Tempo && px_nonce_set(sender) == 1 {
             sp = 1;
         } else {
             break;
@@ -148,7 +148,7 @@ fn exec_par_begin(on: u64) -> u64 {
         store64(tf + 8 * z, 0);
         z = z + 1;
     }
-    px_tr_off = 0;
+    px_tr_off = PxTake.On;
     return px_wbegin(on);
 }
 
@@ -350,7 +350,7 @@ fn px_bw_unslot() -> u64 {
     if px_bwn >= PX_BWMAX {
         px_bw_flush();
         px_bwn = 0;
-        px_tr_off = 1;           // the writers are gone with the entries
+        px_tr_off = PxTake.Off;           // the writers are gone with the entries
     }
     let h = px_bw_hash(kind, a20, k32);
     let i = px_bw_sloth(h, kind, a20, k32) & (PX_BWTAB - 1);
@@ -404,7 +404,7 @@ fn px_bw_flush() -> u64 {
         j = j + 1;
     }
     px_bw_clear();
-    px_dirty = 1;
+    px_dirty = PxCache.Dirty;
     px_ocur = oc;
     return 0;
 }
@@ -420,7 +420,7 @@ fn px_fd_flush() -> u64 {
         j = j + 1;
     }
     px_fdclr();
-    px_dirty = 1;
+    px_dirty = PxCache.Dirty;
     px_ocur = oc;
     return 0;
 }
@@ -533,7 +533,7 @@ fn px_fd_flush() -> u64 {
 // instead (TL_PAR_TRUST=3, tests: not checked), and its plain slot writes
 // are taken: every other read is checked as any record's.
 @span(rec, n, env, 8, fx, fxn) fn exec_par_trust(rec: u64, n: u64, env: u64, wr: u64, fx: u64, fxn: u64) -> u64 {
-    if px_tr_off == 1 || px_fdn != 0 || fxn == 0 || tcy_par() != 0 || px_full == 1 {
+    if px_tr_off == PxTake.Off || px_fdn != 0 || fxn == 0 || tcy_par() != 0 || px_full == 1 {
         return px_tr_no();
     }
     if rec >= PX_RMAX || n >= PX_NMAX || n < 32 {
@@ -702,7 +702,7 @@ fn px_fd_flush() -> u64 {
     // noted when a later record's reads are checked (px_pn_flush)
     px_pn_keep(rec, n);
     px_ntr = wadd(px_ntr, 1);
-    px_dirty = 1;
+    px_dirty = PxCache.Dirty;
     return px_rdone(rec, n, env);
 }
 
@@ -744,7 +744,7 @@ fn px_fd_flush() -> u64 {
         return exec_par_commit1(rec, n, env);
     }
     px_nspec = wadd(px_nspec, 1);
-    if px_spec_nochk == 1 {
+    if px_spec_nochk == PxSpecChk.NoCheck {
         return exec_par_commit1(rec, n, env);
     }
     let full0 = px_full;
@@ -1084,7 +1084,7 @@ fn px_fd_flush() -> u64 {
         }
     }
     px_ocur = 0;
-    px_dirty = 1;
+    px_dirty = PxCache.Dirty;
     px_c2 = wadd(px_c2, wsub(px_now(), pt1));
     return px_rdone(rec, n, env);
 }
@@ -1122,11 +1122,11 @@ fn exec_par_sync() -> u64 {
     if px_fdn != 0 {
         px_fd_flush();
     }
-    if px_dirty == 1 {
+    if px_dirty == PxCache.Dirty {
         tp_miss = 0;
         sx_reset();
         tp_miss = 1;
-        px_dirty = 0;
+        px_dirty = PxCache.Clean;
     }
     return 0;
 }
@@ -1564,7 +1564,13 @@ var px_omo: u64;
 var px_omv: u64;
 const PX_OLB = 2097152;       // px_olg's bytes, 8 * PX_OLOG: likewise
 @capacity(PX_OMAX, drop) var px_onn: u64;
-var px_odn: u64;              // 1: a destruction was noted this window (a slot read looks at it)
+// This window's destructions: None, or Noted (a slot read looks at it).
+machine PxOdn {
+    None, Noted;
+    * -> None;
+    * -> Noted;
+}
+var px_odn: PxOdn;
 var px_oon: u64;              // 1: this window's notes hold
 var px_ocur: u64;             // writer of the node writes now (0: the committer)
 var px_ow: u64;               // the record being taken: its worker + 1 (0: check every read)
@@ -1621,23 +1627,35 @@ var px_rok: u64;              // worker: the last exec_par_run ran with writes a
 // the reads that refuse them are refused that way too, so mode 1's full
 // check is what keeps a wrong guess out in the case no skip covers (a
 // sender's account no transaction of the window wrote).
-var px_spec_on: u64;
-var px_spec_nochk: u64;
+// Speculative nonce retries: Off, or On for this block.
+machine PxSpec {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var px_spec_on: PxSpec;
+// Speculation's checks: Check, or NoCheck for this block.
+machine PxSpecChk {
+    Check, NoCheck;
+    * -> Check;
+    * -> NoCheck;
+}
+var px_spec_nochk: PxSpecChk;
 var px_nspec: u64;            // committer: speculated-nonce records offered, refused
 var px_nspecbad: u64;
 var px_nsb: [u8; 64];         // px_nonce_set's scratch: balance 32, code hash 32
 
 @total fn exec_par_smode(m: u64, wk: u64) -> u64 {
     if wk == 1 {
-        px_spec_on = 0;
+        px_spec_on = PxSpec.Off;
         if m != 0 {
-            px_spec_on = 1;
+            px_spec_on = PxSpec.On;
         }
         return 0;
     }
-    px_spec_nochk = 0;
+    px_spec_nochk = PxSpecChk.Check;
     if m == 2 {
-        px_spec_nochk = 1;
+        px_spec_nochk = PxSpecChk.NoCheck;
     }
     return 0;
 }
@@ -1771,7 +1789,7 @@ fn exec_par_oclear(on: u64) -> u64 {
         px_dempty();
     }
     px_onn = 0;
-    px_odn = 0;
+    px_odn = PxOdn.None;
     px_omv = 0;
     px_oon = 0;
     if on == 1 && px_omode != 0 {
@@ -1800,12 +1818,19 @@ fn exec_par_oclear(on: u64) -> u64 {
 // having asked for its px_ot cell when the note came (the prefetch
 // intrinsic): a note's cell is mostly cold, and each put waited on it.
 const PX_OQN = 32;
-var px_oqon: u64;
+// The owner notes' queue: Off, or On in the TL_PARX committer (its
+// notes wait for their cells).
+machine PxOq {
+    Off, On;
+    Off -> On;
+    On -> On;
+}
+var px_oqon: PxOq;
 var px_oqh: [u64; 32];
 var px_oqo: [u64; 32];
 var px_oqn: u64;
 fn px_oq(h: u64, o: u64) -> u64 {
-    if px_oqon == 0 || px_ot == 0 {
+    if px_oqon == PxOq.Off || px_ot == 0 {
         return px_oput(h, o);
     }
     if px_oqn >= PX_OQN {
@@ -1970,7 +1995,7 @@ fn px_oother(h: u64, w1: u64) -> u64 {
     }
     px_oq(h1, o);
     if what == 1 {
-        px_odn = 1;
+        px_odn = PxOdn.Noted;
         px_omv = 0;
         px_oq(px_wha(a20, 2), o);
         px_oq(px_wha(a20, 4), o);
@@ -2004,7 +2029,7 @@ fn px_oother(h: u64, w1: u64) -> u64 {
         } else if px_oother(px_whk(a20, k32, 3), w1) == 1 {
             return 1;
         }
-        if px_odn == 0 {
+        if px_odn == PxOdn.None {
             return 0;            // no account destroyed this window
         }
         return px_oother(px_wha(a20, 2), w1);

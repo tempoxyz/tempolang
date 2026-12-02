@@ -141,7 +141,7 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
 
 @total fn fe_dist_begin(k0: u64) -> PcStatus {
     fe_init();
-    np_nomint = 1;
+    np_nomint = NpMint.NoCredit;
     w_zero(fe_bw(18));
     np_flag = 1;
     return PcStatus.Ok;
@@ -247,7 +247,7 @@ var fe_pb: [u8; 64];     // fe_pool_id's preimage
     if r != PcStatus.Ok {
         return r;
     }
-    np_nomint = 1;
+    np_nomint = NpMint.NoCredit;
     if np_is_tip20(ut) == 0 {
         return np_rev(FE_E_INVALID_TOKEN);
     }

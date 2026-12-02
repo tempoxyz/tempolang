@@ -1150,7 +1150,7 @@ fn rc_open() -> u64 {
 }
 
 fn rc_close() -> u64 {
-    hd_rpc = 0;
+    hd_rpc = HdMode.Block;
     tz_rpc = TzRpc.Block;
     ro_end();
     if rc_many == RcMany.Many {
@@ -1205,7 +1205,7 @@ var rc_tr: u64;
         rc_close();
         return RcOutcome.Na;
     }
-    hd_rpc = 1;
+    hd_rpc = HdMode.Sim;
     hd_inv_last = 0;
     tz_rpc = TzRpc.Sim;
     rc_save_q = if_txquiet;
@@ -1974,7 +1974,7 @@ var rc_allow: u64;
         rc_close();
         return 1;
     }
-    hd_rpc = 1;
+    hd_rpc = HdMode.Sim;
     let mf = rc_tw(4);
     rc_max_fee(mf);
     let maxw = rc_tw(6);

@@ -968,7 +968,7 @@ fn main() -> u64 {
             diff = 1;
             // "diff0": the tl0 field bodies (kernels off)
             if mem_ld8(a1, 4097, 4) == '0' {
-                p384_nojit = 1;
+                p384_nojit = P384Jit.Off;
             }
             pd_init();
         }

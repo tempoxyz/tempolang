@@ -318,8 +318,14 @@ fn cd_recover() -> u64 {
     } else {
         put_num(g);
     }
-    put(32); put_num(ca_reg); put(10);
-    if g != TP_MAX && ca_reg == 1 {
+    put(32);
+    if ca_reg == CaReg.Registers {
+        put_num(1);
+    } else {
+        put_num(0);
+    }
+    put(10);
+    if g != TP_MAX && ca_reg == CaReg.Registers {
         let l0 = lg_count();
         ca_register(c, si);
         lg_sync();

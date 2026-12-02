@@ -60,7 +60,14 @@ var kc_t_wit: u64;       // KeyAuthorizationWitness(address,bytes32)
 var kc_t_burn: u64;      // KeyAuthorizationWitnessBurned(address,bytes32)
 var kc_tb: [u8; 192];    // the six topics above, 32 bytes each
 var kc_len: Len;         // array length of the last kc_arr
-var kc_ka_lw: u64;       // decoded authorizeKey: words per limit (2 legacy, 3 TokenLimit)
+// The decoded authorizeKey's limit words: None yet, Legacy (2 words per
+// limit) or Token (3, TokenLimit).
+machine KcLimit {
+    None, Legacy = 2, Token = 3;
+    * -> Legacy;
+    * -> Token;
+}
+var kc_ka_lw: KcLimit;       // decoded authorizeKey: words per limit (2 legacy, 3 TokenLimit)
 var kc_ka_calls: u64;    //   number of allowedCalls
 var kc_ka_any: u64;      //   allowAnyCalls
 var kc_ka_woff: u64;     //   witness (32 bytes): its offset in the input, or KC_NOF
@@ -451,7 +458,7 @@ const KC_MAXN = 4294967296;
         return 0;
     }
     kc_ka_loff = lim;
-    kc_ka_lw = 3;
+    kc_ka_lw = KcLimit.Token;
     let calls = kc_arr(p, n, c, 128, 0);
     if calls > n {
         return 0;
@@ -602,7 +609,7 @@ var kc_efhb: [u8; 33];   // keccak256([0xef]) (32), then the preimage byte
         }
     }
     let lw = 64;
-    if kc_ka_lw == 3 {
+    if kc_ka_lw == KcLimit.Token {
         lw = 96;
     }
     if tempo_at(Fork.T3) {
@@ -827,7 +834,7 @@ var kc_evd: [u8; 64];    //   and data
     }
     if isauth {
         kc_ka_loff = KC_NOF;
-        kc_ka_lw = 2;
+        kc_ka_lw = KcLimit.Legacy;
         kc_ka_calls = 0;
         kc_ka_any = 1;
         kc_ka_woff = KC_NOF;

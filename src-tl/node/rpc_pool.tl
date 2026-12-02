@@ -885,7 +885,7 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
     // collection and the nonce, not the calls (the block builder runs them)
     af_pre(pl_xmode);
     let r = exec_tx(t, a20, pl_xenvp());
-    hd_vonly = 0;
+    hd_vonly = HdRun.Execute;
     tz_vonly = TzVonly.Run;
     if_txquiet = q;
     pl_txerr = na_txerr;
