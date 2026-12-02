@@ -428,7 +428,7 @@ fn main() -> u64 {
                 if m > base && m <= b {
                     let ec = wsub(wsub(m, base), 1);
                     if ec <= k {
-                        r3_evict(r3_prod(0), ec, wadd(k, 1), 1, v2_gen);
+                        r3_evict(r3_prod(0), ec, wadd(k, 1), 1, v2_gen, 0, 0);
                         rp_ev = wadd(rp_ev, 1);
                     }
                 }

@@ -19,6 +19,9 @@ var vl_keybuf: [u8; 4096];
 var vl_skbuf: [u8; 65];
 var vl_copytemp: u64; var vl_portstr: u64;
 var vl_rpc_interval: [u8; 16];
+// sx_validator's removal exit (drivers/sx_validator.tl VD_REMOVED): removed
+// by a reshare, then alone; the one code the launcher follows the chain on.
+const VL_REMOVED = 106;
 
 fn vl_command(script: u64) -> u64 {
     lp_args(); lp_arg(bufaddr(v_sh)); lp_arg(lp_cat(vl_root, script)); return 0;
@@ -490,10 +493,18 @@ fn vl_start() -> u64 {
     }
     let status = vl_execute(port);
     if vl_cleanup(status) != 0 { return 125; }
-    if status == 3 && following {
+    // Only the validator's removal exit (VL_REMOVED) follows the chain.
+    // Any other nonzero exit (a halt, a bad genesis, a crash) stops here,
+    // with its code on stderr, rather than turning a validator into a
+    // follower; exit 3 was the removal code and is also a common halt
+    // code (sys.tl's on a file over its buffer).
+    if status == VL_REMOVED && following {
         let fd = vl_openout(lp_cat(vl_journal, bufaddr(v_removed)));
         if lp_bad(fd) { return 1; }
         sys_close(fd); return vl_follow();
+    }
+    if status != 0 {
+        lp_text(2, lp_cat(lp_cat(bufaddr(v_exited), lp_dec(status)), bufaddr(v_stopping)));
     }
     return status;
 }

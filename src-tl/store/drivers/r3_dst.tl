@@ -1,7 +1,7 @@
 // r3_dst.tl: the r3 root engine (store/r3.tl) against store/mpt_mem.tl's
 // root of a model, from scratch, every block.
 //
-//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [0 [WRAP [RESTART [HOT [EVICT [IDLE [SPLIT [PF [TAIL [TAILHOT]]]]]]]]]]]]]]
+//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [0 [WRAP [RESTART [HOT [EVICT [IDLE [SPLIT [PF [TAIL [TAILHOT [EVDEPTH [EVTARGET]]]]]]]]]]]]]]]]]
 //
 // A random base state (accounts, some with large storage; keys random or
 // clustered under long shared prefixes, down to the last nibble, so tries
@@ -71,6 +71,13 @@
 // last block's pace and the passes' ns a write); TAILHOT 1: those passes
 // mark and hash the hot leaves listed so far (the close's walk of them,
 // mid-block). Every root must still be the model's.
+// EVDEPTH D (with EVICT): the eviction also makes stubs of cold clean
+// subtrees at nibble depth D or more inside the tries it keeps
+// (store/r3.tl r3_evict_sub); prints " subs=". CANARY 30 (store/r3.tl):
+// a subtree's last write is ignored, so one written after the view's close
+// is made a stub and read back stale: a root must differ. EVTARGET T
+// (with EVDEPTH): each worker stops making stubs once its live units are T
+// or fewer, the oldest cold subtrees first.
 
 const DA = 1024;          // accounts
 const DS = 262144;        // slot entries
@@ -114,6 +121,9 @@ var d_spl: u64;           // SPLIT (r3_config_split)
 }
 var d_evp: u64;           // EVICT: blocks between eviction points
 var d_evk: u64;           // IDLE closes
+var d_evd: u64;           // EVDEPTH: subtrees at this nibble depth or more made stubs too (0: whole tries only)
+var d_evt: u64;           // EVTARGET: a worker's live units the in-trie eviction stops at (0: none)
+var d_evs: u64;           // subtrees the workers made stubs (r3_wstat 26, summed)
 var d_evi: u64;           // eviction points so far
 var d_evc: u64;           // the last point's close
 var d_snap: u64;          // the two shared base slots (D_SNB bytes each)
@@ -1801,6 +1811,8 @@ fn main() -> u64 {
     d_hotp = d_num(16, 0);
     d_evp = d_num(17, 0);
     d_evk = d_num(18, 1);
+    d_evd = d_num(23, 0);
+    d_evt = d_num(24, 0);
     d_dcan = canary;
     d_spl = d_num(19, 0);
     if d_spl > 2 {
@@ -1968,6 +1980,7 @@ fn main() -> u64 {
     let fw = 0;
     while fw < r && fw < 16 fuel 16 {
         d_evn = wadd(d_evn, r3_wstat(fw, 24));
+        d_evs = wadd(d_evs, r3_wstat(fw, 26));
         if r3_wstat(fw, 23) > d_foot {
             d_foot = r3_wstat(fw, 23);
         }
@@ -2039,6 +2052,7 @@ fn d_print(seed: u64, r: u64, blocks: u64, total: u64, ok: u64, bad: u64, first:
     put_num(d_bkmiss);
     if d_evp != 0 {
         put(' '); put('e'); put('v'); put('i'); put('c'); put('t'); put('e'); put('d'); put('='); put_num(d_evn);
+        put(' '); put('s'); put('u'); put('b'); put('s'); put('='); put_num(d_evs);
     }
     if d_nrs != 0 {
         put(' '); put('r'); put('e'); put('s'); put('t'); put('a'); put('r'); put('t'); put('s'); put('='); put_num(d_nrs);
@@ -2156,7 +2170,7 @@ fn d_evict_point(c: u64) -> u64 {
     b_freeze();
     d_snap_io(d_evi & 1, 1);
     if d_evi >= 1 {
-        r3_evict(r3_prod(0), d_evc, wadd(c, 1), d_evk, (d_evi - 1) & 1);
+        r3_evict(r3_prod(0), d_evc, wadd(c, 1), d_evk, (d_evi - 1) & 1, d_evd, d_evt);
     }
     d_evc = c;
     d_evi = wadd(d_evi, 1);

@@ -45,6 +45,7 @@ var st_kempty: u64;                // keccak("")'s address (store/state.tl's; no
 @total fn prestate_bloat_presize(bytes: u64) -> u64 { return 0; }
 @init @total fn sf_hist_warm() -> u64 { return 0; }   // node/state_full.tl's history ring: none here
 @init @total fn st_warm() -> u64 { return 0; }        // node/state_full.tl's store mappings: none here
+@init @total fn sf_warm() -> u64 { return 0; }        // node/state_full.tl's tables and pools: none here
 @total @span(path, 4096) fn sf_file_size(path: u64) -> u64 { return 0; }
 
 // The persistence hook of store/state.tl: no ST_BK_WARM here.

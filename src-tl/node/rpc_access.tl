@@ -152,30 +152,26 @@ fn ra_lt(x: u64, y: u64, kind: u64) -> u64 {
     return ra_ki;
 }
 
-// The k-th sorted key's index (halts past the table, never).
-@halts("unreviewed") fn ra_kidx(k: u64) -> u64 {
+// The k-th sorted key's index (past the table, never: the request fails).
+fn ra_kidx(k: u64) -> u64 {
     if k >= AL_KMAX {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     let x = span_ld64(ra_kip(), AL_KMAX, k);
     if x >= AL_KMAX {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     return x;
 }
 
-// The i-th sorted address's index (halts past the table, never).
-@halts("unreviewed") fn ra_aidx(i: u64) -> u64 {
+// The i-th sorted address's index (past the table, never: the request fails).
+fn ra_aidx(i: u64) -> u64 {
     if i >= AL_AMAX {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     let x = span_ld64(ra_aip(), AL_AMAX, i);
     if x >= AL_AMAX {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     return x;
 }
@@ -423,12 +419,14 @@ fn ra_err_msg(k: RcOutcome, gl: u64) -> u64 {
             let k0 = rc_al_k0[i];
             let kn = rc_al_kn[i];
             if k0 > RC_AKMAX {
-                rt_fatal(99);   // never: rc_parse keeps k0 + kn <= RC_AKMAX
-            }
-            let j = 0;
-            while j < kn && j < RC_AKMAX fuel RC_AKMAX {
-                al_add_key(a, rc_ak_at(k0 + j));
-                j = j + 1;
+                // never: rc_parse keeps k0 + kn <= RC_AKMAX
+                rpc_internal();
+            } else {
+                let j = 0;
+                while j < kn && j < RC_AKMAX fuel RC_AKMAX {
+                    al_add_key(a, rc_ak_at(k0 + j));
+                    j = j + 1;
+                }
             }
         }
         i = i + 1;

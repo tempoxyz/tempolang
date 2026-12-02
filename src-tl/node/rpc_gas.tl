@@ -62,14 +62,14 @@ var rg_nv: u64;
 fn rg_block(s: u64) -> u64 {
     rg_cache_buf();
     if s >= RS_SLOTS {
-        exit(99);
+        return rpc_internal();
     }
     let e = s * RG_EW;
     let rec = rs_rec(s);
     let num = mem_ld64(rec, 10, 0);
     let k = rs_key(rec + 32);
     if rg_cache == 0 {
-        exit(99);                       // never: nd_mmap halts on failure
+        return rpc_internal();          // never: nd_mmap halts on failure
     }
     if mem_ld64(rg_cache, RG_CW, e) == wadd(num, 1) && mem_ld64(rg_cache, RG_CW, e + 1) == k {
         return e;
@@ -117,7 +117,7 @@ fn rg_block(s: u64) -> u64 {
     }
     rs_pool_release();
     if rg_cache == 0 {
-        exit(99);                       // never: set above
+        return rpc_internal();          // never: set above
     }
     if c >= 1 { mem_st64(rg_cache, RG_CW, e + 3, t0); }
     if c >= 2 { mem_st64(rg_cache, RG_CW, e + 4, t1); }
