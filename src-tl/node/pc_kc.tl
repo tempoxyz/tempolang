@@ -49,7 +49,13 @@ const KC_E_BAD_KEY_ID = 0xb0aeb53e;      // InvalidKeyId()
 const KC_E_BURNED = 0xc96f8deb;          // KeyAuthorizationWitnessAlreadyBurned()
 const KC_E_LEGACY_SEL = 0x5806c0fd;      // LegacyAuthorizeKeySelectorChanged(bytes4)
 
-var kc_inited: u64;
+// kc_init's one-time setup: Cold until kc_init ran, Ready after.
+machine KcInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var kc_inited: KcInit;
 var kc_b: u64;           // 24 scratch words
 var kc_b_buf: [u8; 768];
 var kc_t_revoked: u64;   // KeyRevoked(address,address)
@@ -60,7 +66,14 @@ var kc_t_wit: u64;       // KeyAuthorizationWitness(address,bytes32)
 var kc_t_burn: u64;      // KeyAuthorizationWitnessBurned(address,bytes32)
 var kc_tb: [u8; 192];    // the six topics above, 32 bytes each
 var kc_len: Len;         // array length of the last kc_arr
-var kc_ka_lw: u64;       // decoded authorizeKey: words per limit (2 legacy, 3 TokenLimit)
+// The decoded authorizeKey's limit words: None yet, Legacy (2 words per
+// limit) or Token (3, TokenLimit).
+machine KcLimit {
+    None, Legacy = 2, Token = 3;
+    * -> Legacy;
+    * -> Token;
+}
+var kc_ka_lw: KcLimit;       // decoded authorizeKey: words per limit (2 legacy, 3 TokenLimit)
 var kc_ka_calls: u64;    //   number of allowedCalls
 var kc_ka_any: u64;      //   allowAnyCalls
 var kc_ka_woff: u64;     //   witness (32 bytes): its offset in the input, or KC_NOF
@@ -68,10 +81,10 @@ var kc_ka_coff: u64;     //   allowedCalls (length word), an offset of it
 var kc_ka_loff: u64;     //   limits (length word): its offset in the input, or KC_NOF
 
 @total @once fn kc_init() -> u64 {
-    if kc_inited == 1 {
+    if kc_inited == KcInit.Ready {
         return 0;
     }
-    kc_inited = 1;
+    kc_inited = KcInit.Ready;
     kc_b = bufaddr(kc_b_buf);
     np_put32(bufaddr(kc_tb), 0x14ce4f0c8c129364, 0x36b733974fb13d10, 0xfc13e8c41c06dc8e, 0x19d82001c93d7989);
     np_put32(bufaddr(kc_tb) + 32, 0x7c46af0758d3eca5, 0xe8195833bff1e515, 0x3f6249fc0f2968a8, 0x78fd28544315a03c);
@@ -451,7 +464,7 @@ const KC_MAXN = 4294967296;
         return 0;
     }
     kc_ka_loff = lim;
-    kc_ka_lw = 3;
+    kc_ka_lw = KcLimit.Token;
     let calls = kc_arr(p, n, c, 128, 0);
     if calls > n {
         return 0;
@@ -466,7 +479,13 @@ const KC_MAXN = 4294967296;
 }
 
 var kc_efh: u64;         // kc_efh_at() once kc_efh_once ran
-var kc_efh_ok: u64;      // 1 once kc_efh_once ran
+// kc_efh: Unset until kc_efh_once hashed it, Ready after.
+machine KcEfh {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var kc_efh_ok: KcEfh;
 var kc_efhb: [u8; 33];   // keccak256([0xef]) (32), then the preimage byte
 
 @total @span(return, 33) fn kc_efh_at() -> u64 {
@@ -475,8 +494,8 @@ var kc_efhb: [u8; 33];   // keccak256([0xef]) (32), then the preimage byte
 
 // kc_efh, hashed on first use.
 @total @once fn kc_efh_once() -> u64 {
-    if kc_efh_ok == 0 {
-        kc_efh_ok = 1;
+    if kc_efh_ok == KcEfh.Unset {
+        kc_efh_ok = KcEfh.Ready;
         let h = kc_efh_at();
         store8(h + 32, 0xef);
         keccak256(h + 32, 1, h);
@@ -602,7 +621,7 @@ var kc_efhb: [u8; 33];   // keccak256([0xef]) (32), then the preimage byte
         }
     }
     let lw = 64;
-    if kc_ka_lw == 3 {
+    if kc_ka_lw == KcLimit.Token {
         lw = 96;
     }
     if tempo_at(Fork.T3) {
@@ -827,7 +846,7 @@ var kc_evd: [u8; 64];    //   and data
     }
     if isauth {
         kc_ka_loff = KC_NOF;
-        kc_ka_lw = 2;
+        kc_ka_lw = KcLimit.Legacy;
         kc_ka_calls = 0;
         kc_ka_any = 1;
         kc_ka_woff = KC_NOF;

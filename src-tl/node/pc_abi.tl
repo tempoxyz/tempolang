@@ -123,7 +123,13 @@ var pa_s_zf: [u8; 192] = "owner();transferOwnership(address);createZone((address
 var pa_s_zv: [u8; 160] = "verify(uint32,uint64,uint64,bytes32,uint64,uint256,(bytes32,bytes32),(bytes32,bytes32,uint64,uint64),(uint64,uint64),bytes32,bytes,bytes)";
 var pa_s_shim: [u8; 96] = "isValidSignature(bytes32,bytes);onERC721Received(address,address,uint256,bytes)";
 
-var pa_inited: u64;
+// pa_init's one-time setup: Cold until pa_init ran, Ready after.
+machine PaInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var pa_inited: PaInit;
 var pa_err: u64;          // descriptor table errors (bad text, duplicate selector)
 var pa_nsel: u64;         // selectors filed
 var pa_ndesc: u64;        // type nodes
@@ -158,10 +164,10 @@ var pa_start: [u64; 20];  // its start in its parent's buffer
 var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
 
 @once @total fn pa_init() -> u64 {
-    if pa_inited == 1 {
+    if pa_inited == PaInit.Ready {
         return 0;
     }
-    pa_inited = 1;
+    pa_inited = PaInit.Ready;
     pa_nc = 1;
     pa_load(PA_TIP20, bufaddr(pa_s_tip20), 1600);
     pa_load(PA_FACTORY, bufaddr(pa_s_factory), 256);

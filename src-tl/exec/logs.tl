@@ -41,7 +41,13 @@ const LG_RTOP = LG_HEAP - 24;  // past it no record header fits
 const LG_KEEP = 0xffffffffffffffff;   // jpos of an lg_append log
 const LG_TABB = 8388616 - TL_WASM_TF * (8388616 - 524296);      // 8 * (LG_MAX + 1): lg_tab's bytes
 
-var lg_ready: u64;
+// The log tables are mapped (Ready) or not yet (Unset).
+machine LgReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var lg_ready: LgReady;
 @capacity(LG_MAX, fatal) var lg_n: u64;
 @span(LG_TABB) @range(140737488355328) var lg_tab: u64;    // record offsets, LG_MAX + 1 words
 @span(LG_HEAP) @range(140737488355328) var lg_heap: u64;
@@ -50,8 +56,8 @@ var lg_hp: u64;     // bytes used
 
 
 @once fn lg_init() -> u64 {
-    if lg_ready == 0 {
-        lg_ready = 1;
+    if lg_ready == LgReady.Unset {
+        lg_ready = LgReady.Ready;
         lg_tab = tr_mmap(LG_TABB);
         lg_heap = tr_mmap(LG_HEAP);
         lg_out = tr_mmap(LG_HEAP);
@@ -200,7 +206,7 @@ var lg_hp: u64;     // bytes used
         lg_sb(d + i, span_ld8(data, n, i));
         i = i + 1;
     }
-    if tr_on == 1 && keep == 0 {
+    if tr_on == TrOn.On && keep == 0 {
         let rl = 44 + 32 * ntop + n;
         tr_log(ln, lg_rp(hp, rl), rl);    // trace.tl
     }

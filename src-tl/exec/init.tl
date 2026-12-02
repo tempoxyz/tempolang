@@ -60,7 +60,7 @@ fn ei_evm_init() -> u64 {
 fn ei_jit_init() -> u64 {
     // wasm: no generated code (the precompiles' tl0 paths, pc_jit_mode 2)
     if TL_WASM != 0 {
-        pc_jit_mode = 2;
+        pc_jit_mode = PcJit.Tl0;
     }
     return pc_jit_init();
 }

@@ -52,7 +52,13 @@ var zv_ts: Millis;
 @range(ZV_MAX_DOC) var zv_ud_n: u64;
 @range(ZV_MAX_DOC) var zv_pcr: [u64; 3];     // offset of PCR0..2's value
 @range(ZV_MAX_DOC) var zv_pcrn: [u64; 3];
-var zv_pcrh: [u64; 3];                       // 1: present
+// A PCR of the attestation: Absent, or Present.
+machine ZvPcr {
+    Absent, Present;
+    * -> Absent;
+    * -> Present;
+}
+var zv_pcrh: [ZvPcr; 3];
 // checked certificates (path: cabundle then the leaf)
 @range(ZV_MAX_DOC) var zv_pk: [u64; 33];     // 97-byte SEC1 key offset
 @range(ZV_MAX_DOC) var zv_tbs: [u64; 33];
@@ -298,7 +304,7 @@ fn zv_parse_payload() -> u64 {
     zv_ud = 0;
     zv_ud_n = 0;
     zv_ncab = 0;
-    zv_pcrh[0] = 0; zv_pcrh[1] = 0; zv_pcrh[2] = 0;
+    zv_pcrh[0] = ZvPcr.Absent; zv_pcrh[1] = ZvPcr.Absent; zv_pcrh[2] = ZvPcr.Absent;
     let mid_n = 0;
     let npcr = 0;
     let it = 0;
@@ -379,7 +385,7 @@ fn zv_parse_payload() -> u64 {
                 if idx < 3 {
                     zv_pcr[idx] = cb_sp;
                     zv_pcrn[idx] = cb_sn;
-                    zv_pcrh[idx] = 1;
+                    zv_pcrh[idx] = ZvPcr.Present;
                 }
                 if npcr < 1000 {
                     npcr = npcr + 1;
@@ -1163,7 +1169,7 @@ fn zv_verify_parsed(now: u64) -> u64 {
 
 // APPROVED_PCRS at T13 (pcrs.json): PCR0, PCR1, PCR2, 48 bytes each.
 @total fn zv_pcr_is(k: u64, w0: u64, w1: u64, w2: u64, w3: u64, w4: u64, w5: u64) -> u64 {
-    if k >= 3 || zv_pcrh[k] == 0 || zv_pcrn[k] != 48 {
+    if k >= 3 || zv_pcrh[k] == ZvPcr.Absent || zv_pcrn[k] != 48 {
         return 0;
     }
     let o = zv_pcr[k];

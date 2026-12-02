@@ -89,10 +89,28 @@ var v2_txt: [u8; V2_TXT_LEN] = "TEMPO_VALIDATOR_CONFIG_V2_ADD_VALIDATORTEMPO_VAL
 // the most data bytes a log takes (np_emit's 16 MiB; a wasm-tf core's V2_EVN holds less)
 const V2_EMAX = 16777216 - TL_WASM_TF * (16777216 - 524288);
 const V2_EVN = 16778240 - TL_WASM_TF * (16778240 - 525312);                 // 2 VC_STRCAP + 1024
-var v2_inited: u64;
-var v2_a_ok: u64;        // 1 once v2_acct wrote v2_ab
+// v2_init's one-time setup: Cold until v2_init ran, Ready after.
+machine V2Init {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var v2_inited: V2Init;
+// v2_ab: Unset until v2_acct wrote it, Ready after.
+machine V2Acct {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v2_a_ok: V2Acct;
 var v2_ab: [u8; 32];     // 0xcccccccc00..01
-var v2_top_ok: u64;      // 1 once v2_topb decoded v2_topm
+// v2_topm: Unset until v2_topb decoded it, Ready after.
+machine V2Top {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v2_top_ok: V2Top;
 var v2_topm: [u8; 352];  // V2_NT topics, 32 bytes each
 var v2_b: u64;           // scratch words v2_b + 32k, k < 40
 var v2_b_buf: [u8; 1280];
@@ -114,10 +132,10 @@ var v2_sl: u64;          // v2_load_str: length
 var v2_ipm: [u8; 32];    // ingress_key preimage (at most 22)
 
 @once @total fn v2_init() -> u64 {
-    if v2_inited == 1 {
+    if v2_inited == V2Init.Ready {
         return 0;
     }
-    v2_inited = 1;
+    v2_inited = V2Init.Ready;
     v2_acct();
     v2_topb();
     v2_b = bufaddr(v2_b_buf);
@@ -130,8 +148,8 @@ var v2_ipm: [u8; 32];    // ingress_key preimage (at most 22)
 
 // The event topics (v2_th decoded on first use), data and topics buffers.
 @once @span(return, 352) fn v2_topb() -> u64 {
-    if v2_top_ok == 0 {
-        v2_top_ok = 1;
+    if v2_top_ok == V2Top.Unset {
+        v2_top_ok = V2Top.Ready;
         let t = bufaddr(v2_topm);
         let i = 0;
         while i < 352 fuel 352 {
@@ -153,8 +171,8 @@ var v2_ipm: [u8; 32];    // ingress_key preimage (at most 22)
 // The precompile's account (0xcccccccc00..01, written on first use) and the
 // loaded record's buffers (v2_rec_load).
 @once @span(return, 32) fn v2_acct() -> u64 {
-    if v2_a_ok == 0 {
-        v2_a_ok = 1;
+    if v2_a_ok == V2Acct.Unset {
+        v2_a_ok = V2Acct.Ready;
         let a = bufaddr(v2_ab);
         np_put20(a, 0xcccccccc);
         store8(a + 19, 1);
@@ -998,7 +1016,7 @@ fn v2_deact_step(v: u64) -> PcStatus {
 // recipient), active_ingress_ips[key] set and append_validator, whose index
 // the op reads (node input add_index).
 @total fn v2_add_step(v: u64) -> PcStatus {
-    if vc_big != 0 {
+    if vc_big != VcStr.Fits {
         return np_uns(149);                     // unreachable: see vc_arg_str
     }
     let va = v2_w(30);
@@ -1141,7 +1159,7 @@ var v2_sgc: u64;
 // require_unique_ingress, verify_validator_signature and
 // update_ingress_ip_tracking(the record's ingress, the new one).
 fn v2_rot_check(v: u64) -> PcStatus {
-    if vc_big != 0 {
+    if vc_big != VcStr.Fits {
         return np_uns(149);                     // unreachable: see vc_arg_str
     }
     if tlg_validator_config_v2_node_vsok() == 0 {
@@ -1286,7 +1304,7 @@ var v2_hfee: [u8; 20];
 // its authorization: validate_endpoints(ingress, egress), then
 // update_ingress_ip_tracking(the record's ingress, the new one).
 fn v2_ip_step(v: u64) -> PcStatus {
-    if vc_big != 0 {
+    if vc_big != VcStr.Fits {
         return np_uns(149);                     // unreachable: see vc_arg_str
     }
     if tlg_validator_config_v2_node_vsok() == 0 {

@@ -215,7 +215,7 @@ fn pc_put_len(k: u64, len: Len, nblocks: u64) -> u64 {
 
 // sha256 of the len bytes at p into out.
 @span(p, len, out, 32) fn pc_sha256_at(p: u64, len: u64, out: u64) -> u64 {
-    if pc_jit_mode == 2 {
+    if pc_jit_mode == PcJit.Tl0 {
         return pc_x_sha256_to(p, len, out);
     }
     if len > 2305843009213693951 {
