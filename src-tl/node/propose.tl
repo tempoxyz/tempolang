@@ -107,7 +107,12 @@ var pr_buf: u64;
 var pr_p: u64;
 var pr_stk: [u64; 16];
 var pr_sp: u64;
-var pr_ready: u64;
+// pr_init has run (Ready, set once).
+machine PrReady {
+    Unset, Ready = 1;
+    Unset -> Ready;
+}
+var pr_ready: PrReady;
 var pr_zero: [u8; 256];     // 256 zero bytes
 var pr_rh: [u8; 32];        // 32: sha256("")
 var pr_eroot: [u8; 32];     // 32: keccak(0x80)
@@ -447,7 +452,7 @@ fn pr_x_sigbatch() -> u64 { let n = imp_sigbatch(); if n > 256 { return 256; } r
 var pr_rhx: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 @once fn pr_init() -> u64 {
-    if pr_ready == 1 {
+    if pr_ready == PrReady.Ready {
         return 0;
     }
     pr_buf = nd_alloc(PR_CAP);
@@ -483,7 +488,7 @@ var pr_rhx: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b
     store8(bufaddr(pr_zero), 0xc0);
     keccak256(bufaddr(pr_zero), 1, bufaddr(pr_eomm));
     store8(bufaddr(pr_zero), 0);
-    pr_ready = 1;
+    pr_ready = PrReady.Ready;
     return 0;
 }
 

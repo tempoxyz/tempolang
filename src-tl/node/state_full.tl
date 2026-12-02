@@ -89,7 +89,12 @@ const SF_SET2_B = 8 * SF_SET2;  // its bytes
 const SF_RECS = SF_POOL / SF_REC;  // the records the pool holds
 const SF_ITER = 1099511627776; // 2^40: the bound of loops over a file or a write set
 
-var sf_ready: u64;
+// sf_init has run (Ready, set once).
+machine SfReady {
+    Unset, Ready = 1;
+    Unset -> Ready;
+}
+var sf_ready: SfReady;
 // Genesis until the genesis alloc is Sealed.
 machine SfGen {
     Sealed, Genesis = 1;
@@ -192,7 +197,7 @@ var sf_n_lzhead: u64;         // reads of the head's value answered from the laz
 }
 
 @once fn sf_init() -> u64 {
-    if sf_ready == 1 {
+    if sf_ready == SfReady.Ready {
         return 0;
     }
     st_init();
@@ -226,7 +231,7 @@ var sf_n_lzhead: u64;         // reads of the head's value answered from the laz
     mm_fork_add(sf_set_ep, SF_SET2_B);
     mm_fork_add(sf_set_ri, SF_SET2_B);
     sf_gen = SfGen.Genesis;
-    sf_ready = 1;
+    sf_ready = SfReady.Ready;
     return 0;
 }
 

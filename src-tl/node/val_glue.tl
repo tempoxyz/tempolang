@@ -5386,7 +5386,7 @@ fn vg_dl_run() -> u64 {
         vg_idle_t = now;
         mp_poll(now);
         rcw_dispatch();
-        if pr_ready == 1 {
+        if pr_ready == PrReady.Ready {
             pr_preclassify(now, VG_IDLE_PRE_MS);
         }
     }
@@ -5546,7 +5546,7 @@ var vg_n_sp_again: u64;            // speculative builds tried again (vg_spec_ag
 // outcome, re-proposal and dealer logs go through node_propose).
 @run(report) fn vg_spec_run() -> u64 {
     vg_sp_pend = VgSpPend.Off;
-    if pr_ready == 0 {
+    if pr_ready == PrReady.Unset {
         return 0;
     }
     if vg_sp_rt != 0 {
@@ -6285,7 +6285,12 @@ var vg_oc: [u8; EP_SCAP];    // the outcome of a boundary on vg_oc_par
 var vg_oc_n: u64;
 var vg_oc_ep: u64;
 var vg_oc_par: [u8; 32];
-var vgc_ep_on: u64;          // 1 once vg_ep_init ran
+// vg_ep_init has run (On, set once).
+machine VgcEpOn {
+    Off, On = 1;
+    Off -> On;
+}
+var vgc_ep_on: VgcEpOn;
 var vg_mylog_fin: u64;       // epoch + 1 whose committed blocks carry our log
 var vg_n_repro: u64;
 var vg_n_repro_prop: u64;
@@ -6299,10 +6304,10 @@ var vg_m_pnoout: [u8; 48] = "P fail no-outcome view ";
 var vg_m_oeq: [u8; 8] = "O ";
 
 @once fn vg_ep_init() -> u64 {
-    if vgc_ep_on != 0 {
+    if vgc_ep_on != VgcEpOn.Off {
         return 0;
     }
-    vgc_ep_on = 1;
+    vgc_ep_on = VgcEpOn.On;
     let i = 0;
     while i < 20 fuel 20 {
         vg_va[i] = 0;

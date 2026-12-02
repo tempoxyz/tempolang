@@ -101,7 +101,12 @@ var dkg_exp_full: u64;
 var dkg_next_full: u64;  // next_network_identity_rotation_epoch
 var dkg_active: u64;     // getActiveValidators length
 
-var dkg_inited: u64;
+// dkg_init has run (Ready, set once).
+machine DkgInited {
+    Unset, Ready = 1;
+    Unset -> Ready;
+}
+var dkg_inited: DkgInited;
 var dkg_a: [u8; 32];             // 0xcccccccc00..01
 var dkg_b: [u8; 224];            // scratch words dkg_w(k), k <= 6
 var dkg_vbase: [u8; 32];         // keccak(pad(1))
@@ -133,10 +138,10 @@ var dkg_cerr: DkgCerr;       // decoder: 1 after an error
 var dkg_set_at: u64;     // dkg_set: offset of the first key
 
 @once fn dkg_init() -> u64 {
-    if dkg_inited == 1 {
+    if dkg_inited == DkgInited.Ready {
         return 0;
     }
-    dkg_inited = 1;
+    dkg_inited = DkgInited.Ready;
     dkg_a[0] = 204;
     dkg_a[1] = 204;
     dkg_a[2] = 204;
@@ -978,14 +983,19 @@ fn dkg_rawload(d: u64, a: u64) -> u64 {
 // is past DKG_STRCAP. Reads only state_sload (no BLS or ed25519 setup).
 
 const DKG_NONE = 3;
-var dkg_v2_inited: u64;
+// dkg_v2_init has run (Ready, set once).
+machine DkgV2Inited {
+    Unset, Ready = 1;
+    Unset -> Ready;
+}
+var dkg_v2_inited: DkgV2Inited;
 var dkg_mk: [u8; 64];            // pk32 || pad(3): pubkey_to_index's key preimage
 
 @once fn dkg_v2_init() -> u64 {
-    if dkg_v2_inited == 1 {
+    if dkg_v2_inited == DkgV2Inited.Ready {
         return 0;
     }
-    dkg_v2_inited = 1;
+    dkg_v2_inited = DkgV2Inited.Ready;
     dkg_a[0] = 204;
     dkg_a[1] = 204;
     dkg_a[2] = 204;
