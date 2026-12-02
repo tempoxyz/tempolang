@@ -2091,7 +2091,14 @@ ys_fork, node/propose.tl rcw_fork, net/peers.tl np_nq_start,
 net/bstore.tl bs_wstart and node/spv.tl spv_fork end the block in an
 `exit(0)` (px_exit in spv_fork: a function that reaches the import
 workers' table exits through its drain) that the worker never reaches,
-14 of the 59 causes.
+14 of the 59 causes; node/val_harness.tl vh_go (the metrics process,
+vh_serve: its fork was the validators' node_start "fork" cause) and
+node/fpx.tl fpx_start (px_exit of fpx_worker's code) since, 3 more
+(fpx_start's two "leaves" are "count" now: the persistent workers
+restart with no bound on how often). Each such exit is a halt site
+(halts_input): vh_serve, propose.tl rcw_worker and fpx_worker return to
+it instead of exiting themselves (the same raw exit, the same code), so
+the child blocks' exits add none.
 
 Two more default-on pieces, and the claims they allow:
 
@@ -2178,7 +2185,7 @@ Memory ratchet: mem_resident >= 11 mappings (the node builds' fixed mappings cou
 
 Memory ratchet: mem_tree_bounded >= 107 programs (of the test driver programs, those whose process-tree bound, "mem tree form": the parent and every forked child's count times its private pages, is finite; 108 of 135 at the first count, phase 3; 107 of 134 without tests/xe_jit, deleted with the xe JIT page; it only rises).
 
-Memory ratchet: mem_tree_causes <= 45 causes (the "mem tree why" lines of the five node builds: forks whose count has no bound, child blocks that can leave, forks with no child block; 59 at the first count, 10 to 14 a build; 45 once the child blocks of ys_fork, rcw_fork, np_nq_start, bs_wstart and spv_start (now spv_fork) end in an exit their worker never reaches, 6 to 12 a build; it only falls).
+Memory ratchet: mem_tree_causes <= 42 causes (the "mem tree why" lines of the five node builds: forks whose count has no bound, child blocks that can leave, forks with no child block; 59 at the first count, 10 to 14 a build; 45 once the child blocks of ys_fork, rcw_fork, np_nq_start, bs_wstart and spv_start (now spv_fork) end in an exit their worker never reaches, 6 to 12 a build; 42 once node/val_harness.tl vh_go's (the metrics process: its fork was node_start's "fork" cause in the three validator builds) and node/fpx.tl fpx_start's do too, 5 to 12 a build, fpx_start's two then counted as a fork count with no bound; it only falls).
 
 Input growth. What arrives from outside (a request, a peer's message, a
 block to import) must not size an allocation with no declared bound.

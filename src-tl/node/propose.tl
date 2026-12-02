@@ -2306,7 +2306,7 @@ var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 rec
             cur = 1;
             idle = wadd(idle, 1);
             if idle % 4096 == 0 && nd_getppid() != pr_ppid {
-                syscall6(60, 0, 0, 0, 0, 0, 0);
+                return 0;                      // rcw_fork's child block exits
             }
             rcw_nap(200000);                   // 0.2 ms
             continue;
@@ -2353,7 +2353,6 @@ var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 rec
             }
         }
     }
-    syscall6(60, 0, 0, 0, 0, 0, 0);
     return 0;
 }
 
@@ -2490,7 +2489,7 @@ fn rcw_start(n: u64) -> u64 {
 // dies): its pid, 0 when the fork failed.
 fn rcw_fork(i: u64) -> RcLive {
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
-    if pid == 0 { ly_child(); rcw_worker(i, imp_pdeath_lfd(pr_ppid)); exit(0); }    // never: rcw_worker exits (60)
+    if pid == 0 { ly_child(); rcw_worker(i, imp_pdeath_lfd(pr_ppid)); exit(0); }    // rcw_worker returns only to exit
     if pid > 18446744073709547520 { return 0; }
     return pid;
 }
