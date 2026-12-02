@@ -341,3 +341,8 @@ fn xn_root_early() -> u64 {
 @total fn xn_block_close(num: BlockNum, ok: u64) -> u64 {
     return 0;
 }
+
+// wip (IFACE x3_imp profile): disk3's counters' line; none in memory.
+fn xn_ifp() -> u64 {
+    return 0;
+}
