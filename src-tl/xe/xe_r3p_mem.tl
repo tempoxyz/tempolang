@@ -114,7 +114,8 @@ var xpm_rroot: XpmNode;
 var xpm_rown: [u64; 4];
 var xpm_genp: u64;                // the pool's generation: a shared page, its word 0 (xpm_gen_map; 0: none)
 var xpm_g0: u64;                  // its value at this base (xpm_ix_build)
-var xpm_canary: u64;              // tests: 1 a NODE answer's reference off by a bit, 2 a small branch answered as NODE (keccak of its inline encoding)
+var xpm_canary: u64;              // tests: 1 a NODE answer's reference off by a bit, 2 a small branch answered as NODE (keccak of its inline encoding), 3 a NODE answer from the copy off by a bit (xpm_cx_sum)
+var xpm_de: u64;                  // the index's entries (xpm_ix_build): storage tries at the base
 // counters of this process: 0 sums, 1 NODE answers, 2 LEAF, 3 EMPTY,
 // 4 LEAVES answers, 5 leaves listed, 6 index entries, 7 index build ns
 var xpm_n: [u64; 8];
@@ -265,6 +266,7 @@ fn xpm_ix_build() -> u64 {
         i = i + 1;
     }
     xpm_ixm = m;
+    xpm_de = e;
     xpm_ixon = 1;
     xpm_ixw = 1 - (r3_inline & 1);
     xpm_count(6, c);
@@ -598,9 +600,23 @@ fn xpm_kept(root: XpmNode) -> u64 {
 @insns(28454481574) @span(owner, 32, key, 32, out, 288) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> R3Sum {
     xpm_count(0, 1);
     xpm_gen_ok();
-    if d == 0 || d > 64 {
+    let ca = R3Sum.Empty;
+    if d >= 1 && d <= 64 {
+        if xpm_cxon == 1 && r3_inline == 0 {
+            // from the copy: an inconsistency it met (xpm_cxbad) halts below
+            ca = xpm_cx_sum(st, owner, key, d, out);
+        } else {
+            ca = xpm_tr_sum(st, owner, key, d, out);
+        }
+    }
+    if d == 0 || d > 64 || xpm_cxbad != 0 {
         return R3Sum(xpm_bad());
     }
+    return ca;
+}
+
+// r3p_sum from the tries (1 <= d <= 64): the walk from the trie's root.
+@span(owner, 32, key, 32, out, 288) fn xpm_tr_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> R3Sum {
     let root = xpm_root(st, owner);
     xpm_unpack(key);
     let n = xpm_find(root, d);
@@ -716,8 +732,17 @@ fn xpm_kept(root: XpmNode) -> u64 {
 
 @span(owner, 32, key, 32, buf, 917504) fn r3p_leaves(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
     xpm_gen_ok();
-    if d == 0 || d > 64 {
+    let cx = 0;
+    let cn = 0;
+    if d >= 1 && d <= 64 && xpm_cxon == 1 && r3_inline == 0 {
+        cn = xpm_cx_leaves(st, owner, key, d, buf, cap);
+        cx = 1;
+    }
+    if d == 0 || d > 64 || xpm_cxbad != 0 {
         return xpm_bad();
+    }
+    if cx == 1 {
+        return cn;
     }
     let root = xpm_root(st, owner);
     xpm_unpack(key);
@@ -756,4 +781,668 @@ unitless r3p_advance.view "the provider's own view token (disk3: a store generat
 
 @total @span(h, 81920) fn r3p_prefetch(h: u64, n: u64) -> u64 {
     return 0;
+}
+
+// ---- the copy (TL_FULL_R3_DROP=1: store/state_r3.tl sr3_pool_drop) ----
+// What the provider answers from, copied out of the tries right before r3's
+// workers fork (xpm_cx_build), so the node pool's pages can be freed while
+// they run: every trie's leaves in key order (keys, and value bytes behind
+// an offset per leaf), its branches in pre-order (the trie's first leaf
+// under the branch, the branch's depth, a bit for an inline encoding, and
+// the 40 bytes at its cached reference, 33 of them the reference) and, for
+// a trie of XPM_CXDIR leaves or more, a directory by its keys' first k
+// nibbles (16^k + 1 entries: the first leaf and the first branch at or after
+// each prefix). One region, mapped shared once at startup (xpm_cx_map), so
+// the workers read the caller's pages; the caller writes it only before a
+// fork. Tries: 0 the account trie, e + 1 the index's entry e.
+// A question about the first d nibbles of key takes the trie's leaves under
+// that prefix (the directory, then a binary search): none EMPTY, one LEAF,
+// more the branch where their keys part (depth b, the common prefix of the
+// first and the last), found by its first leaf and b: NODE with its
+// reference, or LEAVES when its encoding is inline: as the walk answers
+// (the sample key is the question's with nibbles d..b the branch's path).
+// Header, 8 words a trie: 0 first leaf (global), 1 leaves, 2 first branch
+// (global), 3 branches, 4 its directory's offset, 5 k (0: none). Every
+// access is a checked slice of the region (mpt_sl). An inconsistency
+// counts in xpm_cxbad instead of halting where it is found: the build then
+// keeps no copy (the provider answers from the tries), and r3p_sum and
+// r3p_leaves halt with the provider's error after an answer that met one.
+const XPM_CXDIR = 64;             // leaves from which a trie has a directory
+const XPM_CXB = 34359738368;      // the region's bytes (32 GiB of address space, untouched pages free)
+const XPM_LMAX = 1099511627776;   // leaves, branches or directory entries at most (a loop's fuel)
+var xpm_cxp: u64;                 // the region (0: none; xpm_cx_map)
+var xpm_cxon: u64;                // 1: this process answers from the copy (forked workers only)
+var xpm_cxnt: u64;                // tries copied
+var xpm_cxk: u64;                 // offsets: keys, 32 bytes a leaf
+var xpm_cxv: u64;                 // value offsets, a word a leaf and the end
+var xpm_cxb: u64;                 // value bytes
+var xpm_cxr: u64;                 // branches, 48 bytes each
+var xpm_cxsz: u64;                // bytes the last build used
+var xpm_cxns: u64;                // its ns
+var xpm_cxn: u64;                 // builds
+var xpm_cxbad: u64;               // inconsistencies the copy met (a build's: no copy; an answer's: r3p_sum and r3p_leaves halt)
+// the build's cursors: leaves, branches and value bytes so far (global),
+// and the trie's first leaf
+var xpm_cl: u64;
+var xpm_cb: u64;
+var xpm_cv: u64;
+var xpm_cl0: u64;
+var xpm_clo: u64;                 // xpm_cx_range: the leaves [xpm_clo, xpm_chi) of the trie
+var xpm_chi: u64;
+
+// The region, once at startup (store/state_r3.tl sr3_cfg; tests): shared,
+// untouched pages free.
+@once fn xpm_cx_map() -> u64 {
+    if xpm_cxp == 0 {
+        xpm_cxp = r3s_shm(XPM_CXB);
+    }
+    return 0;
+}
+
+// k bytes of the region from byte i (halts past its end). Without the
+// region (never: the build and the answers run only once it is mapped) an
+// inconsistency, and k bytes of a scratch block.
+var xpm_cxz: [u8; 256];
+@span(return, k) fn xpm_cx_at(i: u64, k: u64) -> u64 {
+    if xpm_cxp == 0 {
+        xpm_cx_err();
+        return mpt_sl(bufaddr(xpm_cxz), 256, 0, k);
+    }
+    return mpt_sl(xpm_cxp, XPM_CXB, i, k);
+}
+
+// Answers from the tries again (the caller keeps them: state_r3.tl's
+// Sr3Tries.Kept).
+@total fn xpm_cx_none() -> u64 {
+    xpm_cxon = 0;
+    return 0;
+}
+
+// 1 when the processes forked from now on answer from the copy.
+@total fn xpm_cx_on() -> u64 {
+    return xpm_cxon;
+}
+
+// One inconsistency met (xpm_cxbad).
+@total fn xpm_cx_err() -> u64 {
+    xpm_cxbad = wadd(xpm_cxbad, 1);
+    return 0;
+}
+
+// Tests: 1 to answer from the copy in this process (after xpm_cx_build).
+@total fn xpm_cx_use(on: u64) -> u64 {
+    xpm_cxon = on & 1;
+    return 0;
+}
+
+// The copy's counters: 0 bytes used, 1 build ns, 2 builds, 3 tries.
+@total fn xpm_cx_stat(i: u64) -> u64 {
+    if i == 0 { return xpm_cxsz; }
+    if i == 1 { return xpm_cxns; }
+    if i == 2 { return xpm_cxn; }
+    if i == 3 { return xpm_cxnt; }
+    return 0;
+}
+
+// Trie t's root node at the base (0: empty).
+fn xpm_cx_root(t: u64) -> u64 {
+    if t == 0 {
+        return st_atrie;
+    }
+    if t > XPM_DCAP {
+        return xpm_cx_err();
+    }
+    return xpm_dn[t - 1];
+}
+
+// A directory's k for a trie of n leaves (0: none): about four leaves a
+// prefix, at most 6 nibbles.
+@total fn xpm_cx_kof(n: u64) -> u64 {
+    if n < XPM_CXDIR {
+        return 0;
+    }
+    let k = 1;
+    let w = 64;
+    while k < 6 && wmul(w, 16) <= n fuel 6 {
+        w = wmul(w, 16);
+        k = k + 1;
+    }
+    return k;
+}
+
+// The first k <= 6 nibbles of the 32-byte key at p.
+@span(p, 32) fn xpm_cx_pre(p: u64, k: u64) -> u64 {
+    if k > 6 {
+        return 0;
+    }
+    let v = (load8(p) << 16) | (load8(p + 1) << 8) | load8(p + 2);
+    return v >> (24 - 4 * k);
+}
+
+// Leaf i's key (global numbering).
+@span(return, 32) fn xpm_cx_key(i: u64) -> u64 {
+    return xpm_cx_at(wadd(xpm_cxk, wmul(i, 32)), 32);
+}
+
+// Header word w of trie t (the account trie 0).
+fn xpm_cx_h(t: u64, w: u64) -> u64 {
+    return load64(xpm_cx_at(wadd(wmul(t, 64), wmul(w & 7, 8)), 8));
+}
+
+@total fn xpm_cx_hset(t: u64, w: u64, v: u64) -> u64 {
+    if xpm_cxp == 0 {
+        return 0;
+    }
+    store64(xpm_cx_at(wadd(wmul(t, 64), wmul(w & 7, 8)), 8), v);
+    return 0;
+}
+
+// Node n's subtrie (its path from depth pos) counted (w 0: leaves, branches
+// and value bytes into the cursors) or copied (w 1).
+@rec(XPM_REC) fn xpm_cx_r(r: u64, n: u64, pos: u64, w: u64) -> u64 {
+    if r == 0 || n == 0 {
+        return xpm_cx_err();
+    }
+    let s = xpm_node(n);
+    let t = MmKind(load64(s));
+    if t == MmKind.Branch {
+        if pos >= 64 {
+            return xpm_cx_err();
+        }
+        if w == 1 {
+            let q = xpm_cx_at(wadd(xpm_cxr, wmul(xpm_cb, 48)), 48);
+            let inl = 0;
+            if load64(s + 8 * MM_RL) != 33 {
+                inl = 64;
+            }
+            store64(q, (wsub(xpm_cl, xpm_cl0) << 8) | inl | pos);
+            let rs = mpt_sl(s, MM_NB, 8 * MM_REF, 40);
+            store64(q + 8, load64(rs));
+            store64(q + 16, load64(rs + 8));
+            store64(q + 24, load64(rs + 16));
+            store64(q + 32, load64(rs + 24));
+            store64(q + 40, load64(rs + 32));
+        }
+        xpm_cb = wadd(xpm_cb, 1);
+        let i = 0;
+        while i < 16 fuel 16 {
+            let c = load64(s + 8 * (MM_CH + i));
+            if c != 0 {
+                xpm_nb[pos] = i;
+                xpm_cx_r(r - 1, c, pos + 1, w);
+            }
+            i = i + 1;
+        }
+        return 0;
+    }
+    let pl = load64(s + 8 * MM_PL);
+    if pl > 64 || pos > 64 - pl {
+        return xpm_cx_err();
+    }
+    if t == MmKind.Ext {
+        if w == 1 {
+            xpm_set(mm_at(load64(s + 8 * MM_PA), pl), pl, pos);
+        }
+        return xpm_cx_r(r - 1, load64(s + 8 * MM_XC), wadd(pos, pl), w);
+    }
+    if t != MmKind.Leaf || wadd(pos, pl) != 64 {
+        return xpm_cx_err();
+    }
+    let vl = load64(s + 8 * MM_VL);
+    if vl == 0 || vl > R3_VMAX {
+        return xpm_cx_err();
+    }
+    if w == 1 {
+        xpm_set(mm_at(load64(s + 8 * MM_PA), pl), pl, pos);
+        let kp = xpm_cx_key(xpm_cl);
+        let j = 0;
+        while j < 32 fuel 32 {
+            store8(kp + j, (xpm_nb[2 * j] << 4) | (xpm_nb[2 * j + 1] & 15));
+            j = j + 1;
+        }
+        store64(xpm_cx_at(wadd(xpm_cxv, wmul(xpm_cl, 8)), 8), xpm_cv);
+        let va = mm_at(load64(s + 8 * MM_VA), vl);
+        let vd = xpm_cx_at(wadd(xpm_cxb, xpm_cv), vl);
+        let k = 0;
+        while k < vl && k < R3_VMAX fuel 176 {
+            store8(vd + k, load8(va + k));
+            k = k + 1;
+        }
+    }
+    xpm_cl = wadd(xpm_cl, 1);
+    xpm_cv = wadd(xpm_cv, vl);
+    return 0;
+}
+
+// Directory entry p of the directory at offset dir: its first leaf (w 0)
+// or first branch (w 1).
+fn xpm_cx_d(dir: u64, p: u64, w: u64) -> u64 {
+    return load64(xpm_cx_at(wadd(dir, wadd(wmul(p, 16), wmul(w & 1, 8))), 8));
+}
+
+// Trie t's directory from its copied leaves and branches.
+fn xpm_cx_dir(t: u64) -> u64 {
+    let k = xpm_cx_h(t, 5);
+    if k == 0 || k > 6 {
+        return 0;
+    }
+    let nb = 1 << (4 * k);
+    let l0 = xpm_cx_h(t, 0);
+    let n = xpm_cx_h(t, 1);
+    let nbr = xpm_cx_h(t, 3);
+    let rb = wadd(xpm_cxr, wmul(xpm_cx_h(t, 2), 48));
+    let dir = xpm_cx_h(t, 4);
+    let li = 0;
+    let bi = 0;
+    let p = 0;
+    while p <= nb && p <= 16777216 fuel 16777217 {
+        while li < n && li < XPM_LMAX fuel XPM_LMAX {
+            if p < nb {
+                let kl = xpm_cx_key(wadd(l0, li));
+                if xpm_cx_pre(kl, k) >= p {
+                    break;
+                }
+            }
+            li = li + 1;
+        }
+        while bi < nbr && bi < XPM_LMAX fuel XPM_LMAX {
+            let qb = xpm_cx_at(wadd(rb, wmul(bi, 48)), 8);
+            if (load64(qb) >> 8) >= li {
+                break;
+            }
+            bi = bi + 1;
+        }
+        let e = xpm_cx_at(wadd(dir, wmul(p, 16)), 16);
+        store64(e, li);
+        store64(e + 8, bi);
+        p = p + 1;
+    }
+    return 0;
+}
+
+// The copy of the tries at this base (the index just built: xpm_ix_build),
+// into the region: 0, or 1 when there is none or it does not fit (the
+// provider then answers from the tries). Answers from it in every process
+// forked after (xpm_cxon), not in this one's inline engine.
+fn xpm_cx_build() -> u64 {
+    xpm_cxon = 0;
+    xpm_cxbad = 0;
+    if xpm_cxp == 0 {
+        return 1;
+    }
+    let t0 = r3s_now();
+    let nt = wadd(xpm_de, 1);
+    let hsz = wmul(nt, 64);
+    if nt > XPM_DCAP || hsz > XPM_CXB {
+        return 1;
+    }
+    // the counts, a trie at a time
+    let nl = 0;
+    let nbr = 0;
+    let nv = 0;
+    let nd = 0;
+    let t = 0;
+    while t < nt && t <= XPM_DCAP fuel 16777217 {
+        xpm_cl = 0;
+        xpm_cb = 0;
+        xpm_cv = 0;
+        let n = xpm_cx_root(t);
+        if n != 0 {
+            xpm_cx_r(XPM_REC, n, 0, 0);
+        }
+        let k = xpm_cx_kof(xpm_cl);
+        xpm_cx_hset(t, 0, nl);
+        xpm_cx_hset(t, 1, xpm_cl);
+        xpm_cx_hset(t, 2, nbr);
+        xpm_cx_hset(t, 3, xpm_cb);
+        xpm_cx_hset(t, 4, nd);
+        xpm_cx_hset(t, 5, k);
+        if k > 0 && k <= 6 {
+            nd = wadd(nd, wmul(wadd(1 << (4 * k), 1), 16));
+        }
+        nl = wadd(nl, xpm_cl);
+        nbr = wadd(nbr, xpm_cb);
+        nv = wadd(nv, xpm_cv);
+        t = t + 1;
+    }
+    let ko = hsz;
+    let vo = wadd(ko, wmul(nl, 32));
+    let bo = wadd(vo, wmul(wadd(nl, 1), 8));
+    let ro = wadd(bo, wadd(nv & 18446744073709551608, 16));
+    let dob = wadd(ro, wmul(nbr, 48));
+    let end = wadd(dob, nd);
+    if nl > XPM_LMAX || nbr > XPM_LMAX || nv > XPM_LMAX || nd > XPM_LMAX || end > XPM_CXB {
+        return 1;
+    }
+    xpm_cxk = ko;
+    xpm_cxv = vo;
+    xpm_cxb = bo;
+    xpm_cxr = ro;
+    // the copy, a trie at a time, then its directory
+    xpm_cl = 0;
+    xpm_cb = 0;
+    xpm_cv = 0;
+    t = 0;
+    while t < nt && t <= XPM_DCAP fuel 16777217 {
+        xpm_cl0 = xpm_cl;
+        let n = xpm_cx_root(t);
+        if n != 0 {
+            xpm_cx_r(XPM_REC, n, 0, 1);
+        }
+        if xpm_cxbad != 0 || xpm_cl != wadd(xpm_cx_h(t, 0), xpm_cx_h(t, 1)) {
+            xpm_cxbad = 0;
+            return 1;
+        }
+        xpm_cx_hset(t, 4, wadd(dob, xpm_cx_h(t, 4)));
+        xpm_cx_dir(t);
+        t = t + 1;
+    }
+    store64(xpm_cx_at(wadd(vo, wmul(nl, 8)), 8), xpm_cv);
+    if xpm_cxbad != 0 {
+        xpm_cxbad = 0;
+        return 1;
+    }
+    xpm_cxnt = nt;
+    xpm_cxsz = end;
+    xpm_cxns = wsub(r3s_now(), t0);
+    xpm_cxn = wadd(xpm_cxn, 1);
+    xpm_cxon = 1;
+    return 0;
+}
+
+// The first d nibbles of the 32-byte key at p against xpm_nb's: 0 below, 1
+// equal, 2 above.
+@span(p, 32) fn xpm_cx_cmp(p: u64, d: u64) -> u64 {
+    let j = 0;
+    while j < d && j < 64 fuel 64 {
+        let b = load8(p + j / 2);
+        let x = b >> 4;
+        if j % 2 == 1 {
+            x = b & 15;
+        }
+        let y = xpm_nb[j];
+        if x < y {
+            return 0;
+        }
+        if x > y {
+            return 2;
+        }
+        j = j + 1;
+    }
+    return 1;
+}
+
+// Trie t's leaves under the first d nibbles of xpm_nb: [xpm_clo, xpm_chi)
+// (the trie's own numbering); their count.
+fn xpm_cx_range(t: u64, d: u64) -> u64 {
+    let l0 = xpm_cx_h(t, 0);
+    let n = xpm_cx_h(t, 1);
+    let k = xpm_cx_h(t, 5);
+    let a = 0;
+    let b = n;
+    if k > 0 && k <= 6 {
+        let dir = xpm_cx_h(t, 4);
+        let m = d;
+        if m > k {
+            m = k;
+        }
+        let p = 0;
+        let j = 0;
+        while j < m && j < 6 fuel 6 {
+            p = (p << 4) | (xpm_nb[j] & 15);
+            j = j + 1;
+        }
+        let pa = p;
+        let pb = wadd(p, 1);
+        let i = m;
+        while i < k && i < 6 fuel 6 {
+            pa = wmul(pa, 16);
+            pb = wmul(pb, 16);
+            i = i + 1;
+        }
+        a = xpm_cx_d(dir, pa, 0);
+        b = xpm_cx_d(dir, pb, 0);
+        if d <= k {
+            xpm_clo = a;
+            xpm_chi = b;
+            return wsub(b, a);
+        }
+    }
+    // the first leaf not below the prefix, then the first above it
+    let s = xpm_cx_lb(l0, a, b, d, 0);
+    let z = xpm_cx_lb(l0, s, b, d, 1);
+    xpm_clo = s;
+    xpm_chi = z;
+    return wsub(z, s);
+}
+
+// The first leaf in [a, b) of the trie whose leaves start at l0 (global)
+// whose first d nibbles compare above want (xpm_cx_cmp: 0 below, 1 equal),
+// or b.
+fn xpm_cx_lb(l0: u64, a: u64, b: u64, d: u64, want: u64) -> u64 {
+    let lo = a;
+    let hi = b;
+    let it = 0;
+    while lo < hi && it < 64 fuel 64 {
+        let mid = wadd(lo, wsub(hi, lo) / 2);
+        let km = xpm_cx_key(wadd(l0, mid));
+        if xpm_cx_cmp(km, d) <= want {
+            lo = wadd(mid, 1);
+        } else {
+            hi = mid;
+        }
+        it = it + 1;
+    }
+    return lo;
+}
+
+// The nibble depth where the 32-byte keys at p and q part (64: equal).
+@span(p, 32, q, 32) fn xpm_cx_lcp(p: u64, q: u64) -> u64 {
+    let j = 0;
+    while j < 32 fuel 32 {
+        let x = load8(p + j);
+        let y = load8(q + j);
+        if x != y {
+            if (x >> 4) != (y >> 4) {
+                return 2 * j;
+            }
+            return 2 * j + 1;
+        }
+        j = j + 1;
+    }
+    return 64;
+}
+
+// Trie t's branch over its leaves from lo at depth b: its 48-byte record
+// (halts when there is none).
+@span(return, 48) fn xpm_cx_br(t: u64, lo: u64, b: u64) -> u64 {
+    let nbr = xpm_cx_h(t, 3);
+    let rb = wadd(xpm_cxr, wmul(xpm_cx_h(t, 2), 48));
+    let k = xpm_cx_h(t, 5);
+    let a = 0;
+    let z = nbr;
+    if k > 0 && k <= 6 {
+        let kl = xpm_cx_key(wadd(xpm_cx_h(t, 0), lo));
+        let p = xpm_cx_pre(kl, k);
+        let dir = xpm_cx_h(t, 4);
+        a = xpm_cx_d(dir, p, 1);
+        z = xpm_cx_d(dir, wadd(p, 1), 1);
+    }
+    let hi = z;
+    let it = 0;
+    while a < hi && it < 64 fuel 64 {
+        let mid = wadd(a, wsub(hi, a) / 2);
+        let qm = xpm_cx_at(wadd(rb, wmul(mid, 48)), 8);
+        if (load64(qm) >> 8) < lo {
+            a = wadd(mid, 1);
+        } else {
+            hi = mid;
+        }
+        it = it + 1;
+    }
+    it = 0;
+    while a < z && it < 64 fuel 64 {
+        let q = xpm_cx_at(wadd(rb, wmul(a, 48)), 48);
+        let w = load64(q);
+        if (w >> 8) != lo {
+            break;
+        }
+        if (w & 63) == b {
+            return q;
+        }
+        a = wadd(a, 1);
+        it = it + 1;
+    }
+    xpm_cx_err();
+    return xpm_cx_at(0, 48);
+}
+
+// The trie asked about, as its number + 1 (0: an owner without storage at
+// the base).
+@span(owner, 32) fn xpm_cx_tr(st: u64, owner: u64) -> u64 {
+    if st == 0 {
+        return 1;
+    }
+    let e = xpm_owner(owner);
+    if e == 0 {
+        return 0;
+    }
+    if e >= xpm_cxnt {
+        xpm_cx_err();
+        return 0;
+    }
+    return wadd(e, 1);
+}
+
+// Leaf g's value (global numbering): its offset into xpm_cxb's bytes, its
+// length in xpm_cvl.
+var xpm_cvl: u64;
+fn xpm_cx_val(g: u64) -> u64 {
+    let v = xpm_cx_at(wadd(xpm_cxv, wmul(g, 8)), 16);
+    let v0 = load64(v);
+    let vl = wsub(load64(v + 8), v0);
+    xpm_cvl = vl;
+    if vl == 0 || vl > R3_VMAX {
+        xpm_cvl = 1;
+        xpm_cx_err();
+    }
+    return wadd(xpm_cxb, v0);
+}
+
+// r3p_sum from the copy (xpm_cxon): the same answer as the walk's.
+@span(owner, 32, key, 32, out, 288) fn xpm_cx_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> R3Sum {
+    let t1 = xpm_cx_tr(st, owner);
+    xpm_unpack(key);
+    if t1 == 0 {
+        xpm_count(3, 1);
+        return R3Sum.Empty;
+    }
+    let t = t1 - 1;
+    let c = xpm_cx_range(t, d);
+    if c == 0 {
+        xpm_count(3, 1);
+        return R3Sum.Empty;
+    }
+    let g = wadd(xpm_cx_h(t, 0), xpm_clo);
+    let kp = xpm_cx_key(g);
+    if c == 1 {
+        let vo = xpm_cx_val(g);
+        let vl = xpm_cvl;
+        if vl == 0 || vl > R3_VMAX {
+            xpm_cx_err();
+            return R3Sum.Empty;
+        }
+        pf_w64(out, R3_SB, 0, load64(kp));
+        pf_w64(out, R3_SB, 8, load64(kp + 8));
+        pf_w64(out, R3_SB, 16, load64(kp + 16));
+        pf_w64(out, R3_SB, 24, load64(kp + 24));
+        pf_w64(out, R3_SB, 88, vl);
+        let vs = xpm_cx_at(vo, vl);
+        let j = 0;
+        while j < vl && j < R3_VMAX fuel 176 {
+            pf_w8(out, R3_SB, 96 + j, load8(vs + j));
+            j = j + 1;
+        }
+        xpm_count(2, 1);
+        return R3Sum.Leaf;
+    }
+    let kz = xpm_cx_key(wadd(g, wsub(c, 1)));
+    let b = xpm_cx_lcp(kp, kz);
+    if b < d || b >= 64 {
+        xpm_cx_err();
+        return R3Sum.Empty;
+    }
+    let q = xpm_cx_br(t, xpm_clo, b);
+    if ((load64(q) >> 6) & 1) == 1 && xpm_canary != 2 {
+        xpm_count(4, 1);
+        return R3Sum.Leaves;
+    }
+    // the sample: the question's key with nibbles d..b the branch's path
+    let j = d;
+    while j < b && j < 64 fuel 64 {
+        let x = load8(kp + j / 2);
+        if j % 2 == 0 {
+            xpm_nb[j] = x >> 4;
+        } else {
+            xpm_nb[j] = x & 15;
+        }
+        j = j + 1;
+    }
+    xpm_pack(out, R3_SB, 0);
+    pf_w64(out, R3_SB, 32, b);
+    pf_w64(out, R3_SB, 40, 33);
+    pf_w64(out, R3_SB, 48, load64(q + 8));
+    pf_w64(out, R3_SB, 56, load64(q + 16));
+    pf_w64(out, R3_SB, 64, load64(q + 24));
+    pf_w64(out, R3_SB, 72, load64(q + 32));
+    pf_w64(out, R3_SB, 80, load64(q + 40));
+    if xpm_canary == 1 || xpm_canary == 3 {
+        pf_w8(out, R3_SB, 49, pf_r8(out, R3_SB, 49) ^ 1);
+    }
+    xpm_count(1, 1);
+    return R3Sum.Node;
+}
+
+// r3p_leaves from the copy: the leaves under the prefix in key order.
+@span(owner, 32, key, 32, buf, 917504) fn xpm_cx_leaves(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
+    let t1 = xpm_cx_tr(st, owner);
+    xpm_unpack(key);
+    xpm_lvn = 0;
+    if t1 != 0 {
+        let t = t1 - 1;
+        xpm_cx_range(t, d);
+        let l0 = xpm_cx_h(t, 0);
+        let i = xpm_clo;
+        let it = 0;
+        while i < xpm_chi && it <= R3_LVCAP fuel 4097 {
+            it = it + 1;
+            let k = xpm_lvn;
+            if k >= cap || k >= R3_LVCAP {
+                return xpm_cx_err();
+            }
+            let g = wadd(l0, i);
+            let kp = xpm_cx_key(g);
+            let vo = xpm_cx_val(g);
+            let vl = xpm_cvl;
+            if vl == 0 || vl > R3_VMAX {
+                return xpm_cx_err();
+            }
+            let e = k * R3_LE;
+            pf_w64(buf, XPM_LVB, e, load64(kp));
+            pf_w64(buf, XPM_LVB, e + 8, load64(kp + 8));
+            pf_w64(buf, XPM_LVB, e + 16, load64(kp + 16));
+            pf_w64(buf, XPM_LVB, e + 24, load64(kp + 24));
+            pf_w64(buf, XPM_LVB, e + 32, vl);
+            let vs = xpm_cx_at(vo, vl);
+            let j = 0;
+            while j < vl && j < R3_VMAX fuel 176 {
+                pf_w8(buf, XPM_LVB, e + 40 + j, load8(vs + j));
+                j = j + 1;
+            }
+            xpm_lvn = k + 1;
+            i = wadd(i, 1);
+        }
+    }
+    xpm_count(5, xpm_lvn);
+    return xpm_lvn;
 }

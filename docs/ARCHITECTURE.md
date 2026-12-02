@@ -4090,9 +4090,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/state.tl` | `st_shm_back` | mmap(2) MAP_PRIVATE   MAP_FIXED   MAP_NORESERVE of memfd fd over [at, at + len), the range st_shm_over mapped from it: the same pages, copy on write, so it stays mapped; close(2) of fd, madvise(2) MADV_HUGEPAGE (a hint) |
 | `src-tl/store/state.tl` | `st_shmap` | mmap(2) MAP_SHARED   MAP_ANONYMOUS of n bytes, shared with forked workers: n bytes mapped, or 0 when the mapping fails (callers test it before use) |
 | `src-tl/store/state.tl` | `st_unmap` | munmap(2) of the n bytes at p that st_shmap mapped (callers drop p) |
-| `src-tl/store/state_r3.tl` | `sr3_memfd` | memfd_create(2) of the NUL-terminated 16-byte sr3_mfn, then ftruncate(2) to n bytes (sparse); the fd, or 0 when either fails (the fd closed) |
+| `src-tl/store/state_r3.tl` | `sr3_memfd` | memfd_create(2) of the NUL-terminated 16-byte sr3_mfn when old is 0, else the memfd old; ftruncate(2) to 0 bytes (its pages freed), then to n bytes (sparse); the fd, or 0 when any fails (a new fd closed) |
 | `src-tl/store/state_r3.tl` | `sr3_pwrite` | pwrite(2) of the n bytes at p, a range of the node pool this process maps (sr3_share), to fd at offset off, until all are written: 0, or 1 when a write fails |
-| `src-tl/store/state_r3.tl` | `sr3_mapsh` | mmap(2) of [at, at + n), a page-aligned range of the node pool this process maps, MAP_SHARED   MAP_FIXED from fd at offset off, where sr3_pwrite just put the same bytes: the range stays mapped with its contents; 0, or 1 when mmap fails |
+| `src-tl/store/state_r3.tl` | `sr3_mapsh` | mmap(2) of [at, at + n), a page-aligned range of the node pool this process maps, MAP_SHARED   MAP_FIXED from fd at offset off, where sr3_pwrite just put the same bytes (the range stays mapped with its contents) or sr3_pool_drop just emptied the file (the range reads zeros); 0, or 1 when mmap fails |
 | `src-tl/store/trie_async.tl` | `ta_sigaction` | rt_sigaction(2) of signal sig from the 32-byte action at act (sigset size 8), no old action written |
 | `src-tl/store/trie_async.tl` | `ta_pipe_sz` | fcntl(2) F_SETPIPE_SZ (1031) of pipe fd to n bytes: no memory argument |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
