@@ -32,9 +32,9 @@ trap 'rm -rf "$T"' EXIT
 S=src-tl/store
 L="src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl"
 # shellcheck disable=SC2086
-"$TLC" build0 $L $S/v2_sim.tl $S/v2_wal_sim.tl $S/drivers/v2_dst.tl -o "$T/sim" >/dev/null || { echo "v2_root build (simdisk) FAILED"; exit 1; }
+"$TLC" build0 $L $S/v2_sim.tl $S/v2_wal_sim.tl $S/v2_sim_batch.tl $S/drivers/v2_dst.tl -o "$T/sim" >/dev/null || { echo "v2_root build (simdisk) FAILED"; exit 1; }
 # shellcheck disable=SC2086
-"$TLC" build0 $L $S/v2_file.tl $S/v2_wal_file.tl $S/drivers/v2_dst.tl -o "$T/file" >/dev/null || { echo "v2_root build (file) FAILED"; exit 1; }
+"$TLC" build0 $L $S/v2_file.tl $S/v2_wal_file.tl $S/uring.tl $S/v2_file_batch.tl $S/drivers/v2_dst.tl -o "$T/file" >/dev/null || { echo "v2_root build (file) FAILED"; exit 1; }
 ORACLE=${TL_TRIE:-${ORACLE:-oracle/target/release/tl-trie}}
 if [ "$ORACLE" != off ] && [ ! -x "$ORACLE" ] && command -v cargo >/dev/null 2>&1; then
     cargo build -q --release --offline --manifest-path oracle/Cargo.toml --bin tl-trie >/dev/null 2>&1 || :

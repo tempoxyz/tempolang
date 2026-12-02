@@ -4078,6 +4078,288 @@ fn v2_join_free(pid: u64) -> u64 {
 
 // The page rewrite of one owner's (or, x = V2Idx.Fa, the accounts') sorted
 // staged items [i, j) of kind: ops on index x.
+//
+// Batched commit-data reads (TL_V2M_RDB=1, default 0, read once per process):
+// collect up to V2_RDB_N (64) cache-miss page reads ahead of v2_rewrite_run,
+// v2_rewrite (both FS owners and FA), and consecutive small FS owners in
+// v2_commit_data, issue them together through v2d_read_batch (io_uring in
+// v2m_child; nothing opened in the stager), then verify each page's kind and
+// checksum and fill v2_pc in exact sequential order on consumption. Static
+// 256 KiB BSS buffer (untouched pages cost zero physical RAM in processes
+// that never run with RDB=1). Canary 8 (v2_canary == 8): flips 1 bit in a
+// batched page's checksum before pf_page_ok, which must fail with v2_corrupt.
+const V2_RDB_N = 64;
+const V2_RDB_PB = 262144;         // V2_RDB_N * 4096
+var v2_rdb: u64;                  // 0 unread, else 1 + on (TL_V2M_RDB or v2_rdb_set)
+var v2_rdb_cur: u64;
+var v2_rdb_cnt: u64;
+var v2_rdb_qskip: u64;
+var v2_rdb_batches: u64;
+var v2_rdb_pages: u64;
+var v2_rdb_off: [u8; 512];        // V2_RDB_N * 8 byte offsets for v2d_read_batch
+var v2_rdb_pid: [u64; 64];
+var v2_rdb_cs: [u64; 64];
+var v2_rdb_pg: [u8; 262144];
+
+machine V2RdbOpen {
+    Off = 0,
+    Open = 1;
+    Off -> Open;
+}
+var v2_rdb_st: V2RdbOpen;
+
+// Open this merger child's io_uring ring once (called only in v2m_child,
+// which never returns; @once keeps the child-only ring setup out of the
+// parent's @run reach).
+@once fn v2_rdb_open() -> u64 {
+    if v2_rdb_st == V2RdbOpen.Open {
+        return 0;
+    }
+    v2d_batch_open();
+    v2_rdb_st = V2RdbOpen.Open;
+    return 0;
+}
+
+fn v2_rdb_on() -> u64 {
+    if v2_rdb == 0 {
+        v2_rdb = 1 + v2r_envv(8, 0, 0, 1);
+    }
+    if v2_rdb == 2 {
+        return 1;
+    }
+    return 0;
+}
+
+// Tests and drivers: batched merge reads on (1) or off (0).
+fn v2_rdb_set(on: u64) -> u64 {
+    v2_rdb = 1 + (on & 1);
+    return 0;
+}
+
+// Counters: 0 batches issued, 1 pages read in batches.
+@total fn v2_rdb_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2_rdb_batches;
+    }
+    return v2_rdb_pages;
+}
+
+fn v2_rdb_reset() -> u64 {
+    v2_rdb_cur = 0;
+    v2_rdb_cnt = 0;
+    v2_rdb_qskip = 0;
+    return 0;
+}
+
+// Queue page (pid, cs) of kind into the pending batch when it misses v2_pc.
+// Returns 0 when full, 1 when queued or already cached, 2 on an invalid pid
+// (caller stops refilling so the sequential path reports v2_corrupt in order).
+fn v2_rdb_add(pid: u64, cs: u64, kind: PageKind) -> u64 {
+    if v2_rdb_cnt >= V2_RDB_N {
+        return 0;
+    }
+    if pid < 2 || pid >= v2_np || pid > 4294967295 || cs > 4294967295 {
+        return 2;
+    }
+    if v2_pc_tbits == 0 && v2_pc_hit(pid, cs, kind) != V2_NONE {
+        return 1;
+    }
+    let m = v2_rdb_cnt;
+    pf_w64(bufaddr(v2_rdb_off), 512, m * 8, pid * 4096);
+    v2_rdb_pid[m] = pid;
+    v2_rdb_cs[m] = cs;
+    v2_rdb_cnt = m + 1;
+    return 1;
+}
+
+fn v2_rdb_issue() -> u64 {
+    if v2_rdb_cnt == 0 {
+        return 0;
+    }
+    v2_rdb_batches = wadd(v2_rdb_batches, 1);
+    v2_rdb_pages = wadd(v2_rdb_pages, v2_rdb_cnt);
+    v2d_read_batch(bufaddr(v2_rdb_off), bufaddr(v2_rdb_pg), V2_RDB_PB, v2_rdb_cnt);
+    return 0;
+}
+
+// Consume a page from the current batch if present, else fall back to v2_pget.
+// Reproduces v2_pget's exact v2_pc_hits, v2_pc_miss, v2_reads, pf_page_ok,
+// checksum check, v2_corrupt(2), and v2_pc_fill order.
+@span(dst, 4096) fn v2_rdb_get(pid: u64, cs: u64, kind: PageKind, dst: u64) -> u64 {
+    if v2_rdb_on() == 0 {
+        return v2_pget(pid, cs, kind, dst);
+    }
+    if pid < 2 || pid >= v2_np || pid > 4294967295 || cs > 4294967295 {
+        v2_corrupt(2);
+        return 0;
+    }
+    let s = v2_pc_hit(pid, cs, kind);
+    if s != V2_NONE {
+        rlp_copy_from(dst, 4096, 0, v2_pcp(s), 4096, 0, 4096);
+        v2_pc_hits = wadd(v2_pc_hits, 1);
+        return 1;
+    }
+    let f = v2_rdb_cur;
+    while f < v2_rdb_cnt && f < V2_RDB_N fuel V2_RDB_N {
+        if v2_rdb_pid[f] == pid && v2_rdb_cs[f] == cs {
+            v2_rdb_pid[f] = 0;
+            let c = v2_rdb_cur;
+            while c < v2_rdb_cnt && c < V2_RDB_N && v2_rdb_pid[c] == 0 fuel V2_RDB_N {
+                c = c + 1;
+            }
+            v2_rdb_cur = c;
+            v2_pc_miss = wadd(v2_pc_miss, 1);
+            v2_reads = wadd(v2_reads, 1);
+            rlp_copy_from(dst, 4096, 0, bufaddr(v2_rdb_pg), V2_RDB_PB, f * 4096, 4096);
+            if v2_canary == 8 {
+                pf_w32(dst, 4096, 12, pf_r32(dst, 4096, 12) ^ 1);
+            }
+            if pf_page_ok(dst, 4096, kind) == 0 || pf_r32(dst, 4096, 12) != cs {
+                v2_corrupt(2);
+                return 0;
+            }
+            v2_pc_fill(pid, cs, dst);
+            return 1;
+        }
+        f = f + 1;
+    }
+    return v2_pget(pid, cs, kind, dst);
+}
+
+// Refill up to V2_RDB_N miss pages ahead in v2_rewrite for sorted staged items
+// [s0, j) of index x.
+fn v2_rdb_fill_rw(x: V2Idx, k1: u64, kind: u64, pkind: PageKind, first: u64, s0: u64, j: u64) -> u64 {
+    v2_rdb_cur = 0;
+    v2_rdb_cnt = 0;
+    let ss = s0;
+    let it = 0;
+    while ss < j && v2_rdb_cnt < V2_RDB_N && it < 256 fuel 256 {
+        it = it + 1;
+        let pos2 = v2_route(x, k1, v2_sk8(kind, ss), first);
+        let e2 = wadd(ss, 1);
+        let it2 = 0;
+        while e2 < j && v2_route(x, k1, v2_sk8(kind, e2), first) == pos2 && it2 < V2_SSCAP fuel V2_SSCAP {
+            e2 = e2 + 1;
+            it2 = it2 + 1;
+        }
+        let ent = v2x_at(x, pos2);
+        if v2_rdb_add(v2x_pid(ent), v2x_cs(ent), pkind) == 2 {
+            break;
+        }
+        ss = e2;
+    }
+    return v2_rdb_issue();
+}
+
+// Refill up to V2_RDB_N miss pages ahead in v2_rewrite_run starting at index
+// position pos0 and staged-slot cursor s0.
+fn v2_rdb_fill_run(k1: u64, whole: u64, pos0: u64, s0: u64, j: u64) -> u64 {
+    v2_rdb_cur = 0;
+    v2_rdb_cnt = 0;
+    let p = pos0;
+    let ss = s0;
+    let it = 0;
+    while p != V2X_NONE && v2_rdb_cnt < V2_RDB_N && it < 256 fuel 256 {
+        it = it + 1;
+        let e = v2x_at(V2Idx.Fs, p);
+        if v2x_k1(e) != k1 {
+            break;
+        }
+        let nx = v2x_next(V2Idx.Fs, p);
+        let has_nx = 0;
+        let nx_k2 = 0;
+        if nx != V2X_NONE {
+            let en = v2x_at(V2Idx.Fs, nx);
+            if v2x_k1(en) == k1 {
+                has_nx = 1;
+                nx_k2 = v2x_k2(en);
+            }
+        }
+        let keep = 0;
+        if whole == 1 {
+            keep = 0;
+        } else if ss >= j {
+            keep = 1;
+        } else if has_nx == 1 && v2_sk8(0, ss) >= nx_k2 {
+            keep = 1;
+        }
+        if keep == 0 {
+            if v2_rdb_add(v2x_pid(e), v2x_cs(e), PageKind.Fs) == 2 {
+                break;
+            }
+            if whole == 0 {
+                if has_nx == 1 {
+                    let it2 = 0;
+                    while ss < j && v2_sk8(0, ss) < nx_k2 && it2 < V2_SSCAP fuel V2_SSCAP {
+                        ss = wadd(ss, 1);
+                        it2 = it2 + 1;
+                    }
+                } else {
+                    ss = j;
+                }
+            }
+        }
+        p = nx;
+    }
+    return v2_rdb_issue();
+}
+
+// Pre-batch across consecutive small non-wiped, non-nrun FS owners starting
+// at account index q0 and slot cursor i0 (v2x is read-only across the whole
+// FS rewrite loop until v2x_ops_apply).
+fn v2_rdb_fill_fs(q0: u64, i0: u64) -> u64 {
+    v2_rdb_cur = 0;
+    v2_rdb_cnt = 0;
+    let q = q0;
+    let i = i0;
+    let it = 0;
+    while q < v2_nsa && v2_rdb_cnt < V2_RDB_N && it < 256 fuel 256 {
+        it = it + 1;
+        let sa = v2_sap(v2_u32(0, V2_SSCAP + q));
+        let hk = mpt_sl(sa, V2_SAE, 32, 32);
+        let j = i;
+        while j < v2_nso && v2_eq32(v2_ssp(v2_u32(0, j)), hk) == 1 && j < V2_SSCAP fuel V2_SSCAP {
+            j = j + 1;
+        }
+        let wiped = 0;
+        if (pf_r64(sa, V2_SAE, 64) & V2_OP_WIPE) != 0 {
+            wiped = 1;
+        }
+        if j > i {
+            if wiped == 1 || v2_nrun_owner(hk) == 1 {
+                break;
+            }
+            let k1 = v2_k8(hk);
+            let first = v2_first(V2Idx.Fs, k1);
+            if first != V2X_NONE {
+                let ss = i;
+                let it2 = 0;
+                while ss < j && v2_rdb_cnt < V2_RDB_N && it2 < 256 fuel 256 {
+                    it2 = it2 + 1;
+                    let pos2 = v2_route(V2Idx.Fs, k1, v2_sk8(0, ss), first);
+                    let e2 = wadd(ss, 1);
+                    let it3 = 0;
+                    while e2 < j && v2_route(V2Idx.Fs, k1, v2_sk8(0, e2), first) == pos2 && it3 < V2_SSCAP fuel V2_SSCAP {
+                        e2 = e2 + 1;
+                        it3 = it3 + 1;
+                    }
+                    let ent = v2x_at(V2Idx.Fs, pos2);
+                    if v2_rdb_add(v2x_pid(ent), v2x_cs(ent), PageKind.Fs) == 2 {
+                        return v2_rdb_issue();
+                    }
+                    ss = e2;
+                }
+            }
+        }
+        i = j;
+        q = q + 1;
+    }
+    if v2_rdb_cnt == 0 {
+        v2_rdb_qskip = q;
+    }
+    return v2_rdb_issue();
+}
+
 @span(owner, 32) fn v2_rewrite(x: V2Idx, owner: u64, wiped: u64, i: u64, j: u64) -> u64 {
     let kind = 0;
     let k1 = 0;
@@ -4132,8 +4414,11 @@ fn v2_join_free(pid: u64) -> u64 {
             it4 = it4 + 1;
         }
         let ent = v2x_at(x, pos2);
+        if v2_rdb_on() == 1 && v2_rdb_cur >= v2_rdb_cnt && (v2_pc_tbits != 0 || v2_pc_hit(v2x_pid(ent), v2x_cs(ent), pkind) == V2_NONE) {
+            v2_rdb_fill_rw(x, k1, kind, pkind, first, s, j);
+        }
         let pg = v2_pgb(0);
-        if v2_pget(v2x_pid(ent), v2x_cs(ent), pkind, pg) == 0 {
+        if v2_rdb_get(v2x_pid(ent), v2x_cs(ent), pkind, pg) == 0 {
             return 2;
         }
         let d = v2_decode(x, pg, owner);
@@ -4171,7 +4456,7 @@ fn v2_join_free(pid: u64) -> u64 {
                         it6 = it6 + 1;
                     }
                     let pg2 = v2_pgb(9);
-                    if v2_pget(v2x_pid(pe), v2x_cs(pe), pkind, pg2) == 0 {
+                    if v2_rdb_get(v2x_pid(pe), v2x_cs(pe), pkind, pg2) == 0 {
                         return 2;
                     }
                     let d2 = v2_decode(x, pg2, owner);
@@ -4639,7 +4924,10 @@ fn v2nr_staged(s: u64) -> u64 {
                 v2_pfree_later(pid);
             }
             nrw = wadd(nrw, 1);
-            if v2_pget(pid, cs, PageKind.Fs, src) == 0 {
+            if v2_rdb_on() == 1 && v2_rdb_cur >= v2_rdb_cnt && (v2_pc_tbits != 0 || v2_pc_hit(pid, cs, PageKind.Fs) == V2_NONE) {
+                v2_rdb_fill_run(k1, whole, pos, s, j);
+            }
+            if v2_rdb_get(pid, cs, PageKind.Fs, src) == 0 {
                 return 2;
             }
             let d = v2_decode(V2Idx.Fs, src, owner);
@@ -5294,6 +5582,7 @@ fn v2_commit_data(tries: u64) -> u64 {
     }
     // FS: owners in haddr order (every owner with staged slots has a staged
     // account: v2_put_slot makes one)
+    v2_rdb_reset();
     v2x_ops_begin(V2Idx.Fs);
     if v2oc_on != 0 {
         v2oc_mark(1);
@@ -5319,14 +5608,21 @@ fn v2_commit_data(tries: u64) -> u64 {
             }
             if wiped == 0 && v2_nrun_owner(hk) == 1 {
                 // the run owner (TL_V2_NRUN): its whole run, packed
+                v2_rdb_reset();
                 if v2_rewrite_run(hk, i, j) != 0 {
+                    v2_rdb_reset();
                     return 2;
                 }
+                v2_rdb_reset();
             } else {
                 if wiped == 1 && v2_nrun_owner(hk) == 1 {
                     v2nr_sadd(V2NR_S_OLD, 1);
                 }
+                if v2_rdb_on() == 1 && wiped == 0 && j > i && q >= v2_rdb_qskip && v2_rdb_cur >= v2_rdb_cnt && wsub(j, i) < V2_RDB_N {
+                    v2_rdb_fill_fs(q, i);
+                }
                 if v2_rewrite(V2Idx.Fs, hk, wiped, i, j) != 0 {
+                    v2_rdb_reset();
                     return 2;
                 }
             }
@@ -5350,12 +5646,15 @@ fn v2_commit_data(tries: u64) -> u64 {
     v2x_xrec_ops();
     v2x_ops_apply();
     // FA: the accounts whose leaf changes
+    v2_rdb_reset();
     v2x_ops_begin(V2Idx.Fa);
     let zero = bufaddr(v2_val);
     std_bytes_zero32(zero);
     if v2_fa_rewrite(zero) != 0 {
+        v2_rdb_reset();
         return 2;
     }
+    v2_rdb_reset();
     v2x_xrec_ops();
     v2x_ops_apply();
     v2_undo_keep();

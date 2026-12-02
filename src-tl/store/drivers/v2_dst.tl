@@ -946,6 +946,27 @@ var vd_fcan: u64;               // canary 48: NODE hashes wrong, 49: counts wron
 var vd_fwords: [u8; 80] = "v2_dst flat installs=| checks=| taken=| dropped=| full=|";
 var vd_jwords: [u8; 48] = "v2_dst join joins=| edge=| fs_chunks=|";
 var vd_fawords: [u8; 32] = "v2_dst fadv given=| refused=|";
+var vd_rdbwords: [u8; 40] = "v2_dst rdb batches=| pages=|";
+
+// "v2_dst rdb batches= pages=" (TL_V2M_RDB=1, store/v2.tl v2_rdb_stat):
+// this process's batched commit-data reads.
+fn vd_rdb_line() -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < 2 fuel 2 {
+        while i < 40 && vd_rdbwords[i] != '|' && vd_rdbwords[i] != 0 fuel 40 {
+            put(vd_rdbwords[i]);
+            i = i + 1;
+        }
+        if i < 40 {
+            i = i + 1;
+        }
+        put_num(v2_rdb_stat(k));
+        k = k + 1;
+    }
+    put(10);
+    return 0;
+}
 
 // "v2_dst fadv given= refused=" (TL_V2_FADV=1, store/v2.tl v2_fadv_stat):
 // this process's readahead advices on the datadir file, and those the
@@ -4540,6 +4561,9 @@ fn main() -> u64 {
     }
     if v2_fadv_on() == 1 {
         vd_fadv_line();
+    }
+    if v2_rdb_on() == 1 {
+        vd_rdb_line();
     }
     vd_word(0);
     put(vd_mode);

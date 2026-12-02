@@ -19,4 +19,5 @@ store/v2_merge.tl
 store/v2_nrun.tl
 store/v2_sim.tl
 store/v2_wal_sim.tl
+store/v2_sim_batch.tl
 store/drivers/v2_dst.tl
