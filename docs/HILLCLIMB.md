@@ -1772,7 +1772,8 @@ longer `@trusted`: the trusted table is one row shorter (1,217 -> 1,216).
 
 scripts/meter.sh prints `deterministic D P (escapes E files)` and per
 directory `detdir` lines; `--check` holds docs/ARCHITECTURE.md's
-"Determinism ratchet: deterministic >= N function lines". Now 24,021 of
+"Determinism ratchet: deterministic >= N function lines" (since replaced by
+the gap ratchets, docs/ARCHITECTURE.md "Determinism lines"). Then 24,021 of
 387,018 function lines (6.2%), one escape (net/p2p_fetch.tl, the follower
 fetch program's main):
 
