@@ -332,6 +332,7 @@ code column), so the ELFs changed and the change was measured with an A/B.
 | X3Arm | xe/xe_x3.tl x3_arm | Off -> Armed, Armed -> Armed (a retried execution), * -> Off | x3_arm_on branches on x3_live (it was a copy: 263) | machine_x3_arm_copy (261: every edge is legal) |
 | X3Jset | xe/xe_x3.tl x3_jset | Off -> Set, * -> Off | xe_hot_put marks once | machine_x3_jset_twice |
 | XsaGos | xe/xe_src_adm.tl xsa_gos (TL_XE_GOSSIP, read once) | Unread -> Off -> On | none: byte-identical | machine_xsa_gos_reread |
+| XinRole | xe/xe_in.tl xin_role (this process's intake role) | None -> Lead \| Worker, * -> Adm (admission's own process, whatever its parent held), * -> None (refck_xein's reset, which plays every role in one process) | none: byte-identical; refck_xein's rfxi_role stores through an if chain | machine_xin_role_retake |
 
 Not converted: the verdict words (hdr_v .. state_v in do_block) are values,
 computed with arithmetic and passed to verdict(), not a place's state.

@@ -128,7 +128,19 @@ var xin_alo: u64;              // xin_cap - xin_gen: refs below are admission's 
 var xin_gen: u64;              // the general slots: XIN_GEN, or fewer with TL_XE_GEN=<slots> (a test's)
 var xin_full: u64;             // xin_cap - XIN_N: xin_full_at()
 var xin_ctl: u64;              // 4096 shared bytes: version, chain, gtx, gzero, gfloor, pooled
-var xin_role: u64;             // this process: 0 none, 1 admission and the leader (only the leader when xin_aon), 2 a worker, 3 admission's own process
+// This process's role: None until it takes one, then Lead (admission and
+// the leader; only the leader when xin_aon), Worker (a front worker) or Adm
+// (admission's own process, from whatever the forking process held). Set
+// once at a role's start; * -> None is the intake reference check's reset
+// (src-tl/tests/refck_xein.tl rfxi_role), which plays every role in one
+// process.
+machine XinRole {
+    None, Lead = 1, Worker = 2, Adm = 3;
+    None -> Lead | Worker;
+    * -> Adm;
+    * -> None;
+}
+var xin_role: XinRole;
 var xin_aon: u64;              // 1: admission in a process of its own (the default; TL_XE_ADM_PROC=0 clears it)
 var xin_apid: u64;             // its pid (the consensus process's)
 var xin_rqq: u64;              // the request ring (admission -> the leader)
@@ -575,7 +587,7 @@ fn xin_achild(pp: u64) -> ! {
     if xe_adm_part(0, xin_alo, 0, XIN_FPA) != 0 || xsn_ap_on() != 0 {
         rt_fatal(97);
     }
-    xin_role = 3;
+    xin_role = XinRole.Adm;
     xin_f0 = xo_faults();
     xin_fs = xin_f0;
     xin_aloop();
@@ -620,12 +632,12 @@ fn xin_achild(pp: u64) -> ! {
 // The consensus process, once its front workers forked: its role,
 // admission's pool.
 fn xin_role_a() -> u64 {
-    if xin_on != 1 || xin_role != 0 {
+    if xin_on != 1 || xin_role != XinRole.None {
         return 0;
     }
     xq_set_role(XIN_RA);
     xe_adm_open();
-    xin_role = 1;
+    xin_role = XinRole.Lead;
     if xin_aon == 1 {
         // the general records only: the top XIN_GEN slots (its role stays
         // 1, the leader's; xin_aon says admission runs elsewhere)
@@ -641,7 +653,7 @@ fn xin_role_a() -> u64 {
 // The leader's: 1 when admission feeds xe's pipeline (xe_src_adm.tl).
 @insns(13)
 @total fn xin_src_on() -> u64 {
-    if xin_role == 1 {
+    if xin_role == XinRole.Lead {
         return 1;
     }
     return 0;
@@ -697,7 +709,7 @@ fn xin_pooled() -> u64 {
 // Front worker s after its clone (node/rpc_fw.tl fw_child): its role, its
 // xe_fe staging and buffers.
 fn xin_role_f(s: u64) -> u64 {
-    if xin_on != 1 || xin_role != 0 || s >= xin_k || s >= 16 {
+    if xin_on != 1 || xin_role != XinRole.None || s >= xin_k || s >= 16 {
         return 0;
     }
     xq_set_role(XIN_RF + s);
@@ -712,7 +724,7 @@ fn xin_role_f(s: u64) -> u64 {
     xin_id0 = xo_map(XIN_IDB, XO_PRIV | XO_POP);
     xin_ans0 = xo_map(XIN_ANS, XO_PRIV | XO_POP);
     xin_s = s;
-    xin_role = 2;
+    xin_role = XinRole.Worker;
     xin_f0 = xo_faults();
     return 0;
 }
@@ -822,7 +834,7 @@ unitless xin_facts_gas "a store into the facts slot: its result is a status (0),
 // one record of the hot shape (queued on c as an xe request: 1), else 0
 // (today's path takes it); 3 when the ring has no room (wait).
 @must fn xin_fw_try(c: u64, b: u64, pos: u64, he: u64, clen: u64) -> u64 {
-    if xin_role != 2 || xin_s >= 16 {
+    if xin_role != XinRole.Worker || xin_s >= 16 {
         return 0;
     }
     xin_take_facts();
@@ -896,7 +908,7 @@ unitless xin_facts_gas "a store into the facts slot: its result is a status (0),
 // arena offset, pos the bytes' end, for the release).
 @refines(rfxi_refview, rfxi_abs_intake) fn xin_fw_flush() -> u64 {
     let n = xe_fe_count();
-    if xin_role != 2 || n == 0 || xin_s >= 16 {
+    if xin_role != XinRole.Worker || n == 0 || xin_s >= 16 {
         return 0;
     }
     let f0 = xo_faults();
@@ -1129,7 +1141,7 @@ fn xin_held(c: u64, p: u64) -> u64 {
 // answered meanwhile and the oldest unanswered one (xin_fw_due) is never
 // a parked one.
 fn xin_fw_answers(d: u64) -> u64 {
-    if xin_role != 2 {
+    if xin_role != XinRole.Worker {
         return 0;
     }
     let k = 0;
@@ -1203,7 +1215,7 @@ fn xin_fw_held(d: u64) -> u64 {
 // answered; their entries are free once decided.
 @insns(2210)
 fn xin_fw_closed(c: u64) -> u64 {
-    if xin_role != 2 {
+    if xin_role != XinRole.Worker {
         return 0;
     }
     let qn = fw_cg(c, FC_QN);
@@ -1221,7 +1233,7 @@ fn xin_fw_closed(c: u64) -> u64 {
 // then does not sleep).
 @insns(55)
 fn xin_fw_due() -> u64 {
-    if xin_role == 2 && xin_hn > 0 && xin_decided(xin_hp[xin_hh & XIN_NM]) == 1 {
+    if xin_role == XinRole.Worker && xin_hn > 0 && xin_decided(xin_hp[xin_hh & XIN_NM]) == 1 {
         return 1;
     }
     return 0;
@@ -1230,7 +1242,7 @@ fn xin_fw_due() -> u64 {
 // 1 while this worker has records not answered (fw_loop's short wait).
 @insns(19)
 @total fn xin_busy() -> u64 {
-    if xin_role == 2 && (xin_next != xin_free || xe_fe_count() != 0) {
+    if xin_role == XinRole.Worker && (xin_next != xin_free || xe_fe_count() != 0) {
         return 1;
     }
     return 0;
@@ -1243,10 +1255,10 @@ fn xin_fw_due() -> u64 {
 // place) and released, the admitted refs published to the leader and
 // moved onto its queue (xe_src_adm.tl xsa_pump): how many records.
 fn xin_drain() -> u64 {
-    if xin_role == 1 && xin_aon == 1 {
+    if xin_role == XinRole.Lead && xin_aon == 1 {
         return xin_lstep();
     }
-    if xin_role != 1 {
+    if xin_role != XinRole.Lead {
         return 0;
     }
     if xin_popd == 0 {
@@ -1319,7 +1331,7 @@ fn xin_drain() -> u64 {
     let now = imp_now_ms();
     if now >= xin_said {
         xin_said = wadd(now, 1000);
-        if xin_role == 1 {
+        if xin_role == XinRole.Lead {
             xin_stats();
             xin_stats_end();           // the big store's fields, then dgive last
             na_eput(10);
@@ -1352,7 +1364,7 @@ fn xin_fins() -> u64 {
         xin_n_fin = wadd(xin_n_fin, k);
         // (a freed slot's record stays as it was until this process pools
         // another transaction in it)
-        if k == 1 && (w & XIN_FINC) != 0 && xin_role == 3 {
+        if k == 1 && (w & XIN_FINC) != 0 && xin_role == XinRole.Adm {
             let x = xe_adm_rec(r);
             if (xr_flags(x) & XR_F_SENDER) != 0 {
                 xsn_kv_put(XSN_T_SEEN, x + XR_SEEN, load64(x + XR_VB), xad_now);
@@ -1405,7 +1417,7 @@ fn xin_ready() -> u64 {
     // xe_adm_pf; a no-op on the in-memory state)
     // (not in admission's own process: it holds no state, and its seams
     // read the leader's caches)
-    if xin_role != 3 && xn_pf_on() != 0 {
+    if xin_role != XinRole.Adm && xn_pf_on() != 0 {
         let p = 0;
         while p < n && p < 255 fuel 255 {
             xe_adm_pf(xq_at(c, f, p, XR_SZ));
@@ -1422,12 +1434,12 @@ fn xin_ready() -> u64 {
         let r = xq_at(c, f, j, XR_SZ);
         let ref = XAD_NONE;
         let pk = 0;
-        if xin_role == 3 && (xin_fwd_has(r) == 1 || xsn_kv_get(XSN_T_MP, r + XR_HASH) > xad_now) {
+        if xin_role == XinRole.Adm && (xin_fwd_has(r) == 1 || xsn_kv_get(XSN_T_MP, r + XR_HASH) > xad_now) {
             // today's path decided it before (it forwarded it, or the
             // leader's mempool holds it): there again
             xad_refuse(r, XadRej.Fwd);
             xin_n_fwd = wadd(xin_n_fwd, 1);
-        } else if xin_role != 3 && mp_find(r + XR_HASH) != MP_NONE {
+        } else if xin_role != XinRole.Adm && mp_find(r + XR_HASH) != MP_NONE {
             // already pending as a general record (today's path took it,
             // xin_mfeed pools it: no pending cell of admission's), as
             // pl_admit's "already known" (admission's own process cannot
@@ -1544,7 +1556,7 @@ fn xin_ready() -> u64 {
 // XadRej.Wait, which its worker takes as not decided yet. 1, or 0 when the
 // parked table is full (nothing done).
 @must @span(r, XR_SZ, raw, XIN_AB) fn xin_park(s: u64, pos: u64, r: u64, raw: u64) -> u64 {
-    if xin_role != 3 || s >= 16 || xin_rawok(r) == 0 {
+    if xin_role != XinRole.Adm || s >= 16 || xin_rawok(r) == 0 {
         return 0;
     }
     if xin_wini == XinWini.No {
@@ -1844,7 +1856,7 @@ var xin_m_mp: [u8; 16] = " mp/big/fp ";
 var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
 @insns(79390)
 @total fn xin_stats() -> u64 {
-    if xin_role != 1 {
+    if xin_role != XinRole.Lead {
         return 0;
     }
     na_eputs(bufaddr(xin_m_st), 32);
@@ -1913,7 +1925,7 @@ fn xin_stats_end() -> u64 {
 // The stats line with admission in its own process (xin_lstep): the same
 // fields, admission's counters from its control page lines, then its own.
 @total fn xin_lstats() -> u64 {
-    if xin_role != 1 {
+    if xin_role != XinRole.Lead {
         return 0;
     }
     let ap = 0;
@@ -2068,7 +2080,7 @@ var xin_m_ap: [u8; 72] = " ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/sx/pas
 // count for the workers (with the leader's XIN_GEN slots counted full, so
 // the workers' xin_full_at() keeps its meaning), the counters. What it did.
 fn xin_astep() -> u64 {
-    if xin_role != 3 {
+    if xin_role != XinRole.Adm {
         return 0;
     }
     if xin_popd == 0 {
@@ -2215,7 +2227,7 @@ fn xin_apub() -> u64 {
 // the leader pools): its transaction remembered, so a repeat goes there
 // again instead of being admitted beside it here.
 @span(r, XR_SZ) fn xin_fwd_note(r: u64) -> u64 {
-    if xin_role != 3 {
+    if xin_role != XinRole.Adm {
         return 0;
     }
     let fl = xr_flags(r);
@@ -2371,7 +2383,7 @@ fn xin_lready() -> u64 {
 // The leader: 1 when ref r is one of its own general records (pooled and
 // freed here), not admission's process's.
 @total fn xin_lown(r: u64) -> u64 {
-    if xin_role == 1 && xin_aon == 1 && r >= xin_alo {
+    if xin_role == XinRole.Lead && xin_aon == 1 && r >= xin_alo {
         return 1;
     }
     return 0;
@@ -2390,7 +2402,7 @@ fn xin_lfree(r: u64) -> u64 {
 // never frees the pending debit of a transaction whose block the cell
 // does not show yet.
 fn xin_lref(r: u64) -> u64 {
-    if xin_role != 1 || xin_aon != 1 || r >= xin_alo {
+    if xin_role != XinRole.Lead || xin_aon != 1 || r >= xin_alo {
         return 0;
     }
     // the sender's index in admission's account index (shared, its one

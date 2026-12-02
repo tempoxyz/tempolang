@@ -1,0 +1,12 @@
+# xin_role_a taking the leader's role without its "no role yet" check: a
+# front worker (Worker) or admission's own process (Adm) would become the
+# leader too. xin_role is a machine (XinRole: None -> Lead | Worker,
+# * -> Adm, * -> None), so Lead from any state but None is 262
+# (docs/STATE_MACHINES_PIPELINE.md, "Machines landed").
+class=out-of-order-state
+fix="machine XinRole, 2026-12-01"
+file=xe/xe_in.tl
+edit='s/    if xin_on != 1 \|\| xin_role != XinRole\.None \{\n        return 0;\n    \}\n    xq_set_role\(XIN_RA\);/    if xin_on != 1 {\n        return 0;\n    }\n    xq_set_role(XIN_RA);/'
+build=validator_xe
+expect=262
+at='xin_role = XinRole\.Lead;'

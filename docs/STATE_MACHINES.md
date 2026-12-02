@@ -1652,7 +1652,7 @@ var xe_mode: XeModeOk;                  // a store elsewhere (refck_x3's) is 115
 
 ### TL_XE_SRC and TL_XE_ADM_PROC: who admits, and in which process
 - Where: TL_XE_SRC is read in xin_want (xe_in.tl:428, key :205), called from spv_start (node/spv.tl:87) and xin_listen (xe_in.tl:439). TL_XE_ADM_PROC is read three times: xin_init :358 (sets xin_aon), xin_listen :444 (reserves the core) and nowhere it is cached between them.
-- Globals: xin_on (:116), xin_aon (:130), xin_role (:129: 0 none, 1 admission+leader or leader only when xin_aon, 2 worker, 3 admission's own process), xin_apid, xi_wpid.
+- Globals: xin_on (:116), xin_aon (:130), xin_role (XinRole: None, Lead = 1 admission+leader or leader only when xin_aon, Worker = 2, Adm = 3 admission's own process), xin_apid, xi_wpid.
 - Defaults: SRC=0 (today's mempool intake and the v0 feed), ADM_PROC=1 (default on since 29a20b3).
 - Transitions (startup, consensus process):
 
@@ -1666,7 +1666,7 @@ var xe_mode: XeModeOk;                  // a store elsewhere (refck_x3's) is 115
 
 - Invariants: the pool size (xe_adm_size) and xin_aon are chosen before any fork, so every role holds the same values (xe_in.tl:121-123). After xin_afork the account index's single writer is admission's process (xi_wpid = pid, :500). The leader only finds (xi_get_ax). Pool slots below xin_alo belong to admission's process (xe_in.tl:2277, :2296). ADM_PROC without SRC=1 does nothing. SRC=1 needs the RPC on (vr_on) and no split mempool process (spv_role == 0); otherwise it is silently off.
 - Children: admission's own process inherits xin_aon and the sizes, and reads TL_XE_ADM_CPU itself (xe_in.tl:517). Front workers read no TL_XE*.
-- Typed today: XqBatch / XqP / XqC (`until fork`) for the rings, GasReady for the head facts, FrontReq for a worker's request. The *role* (xin_role) and xin_aon are plain globals.
+- Typed today: XqBatch / XqP / XqC (`until fork`) for the rings, GasReady for the head facts, FrontReq for a worker's request. The role is the machine XinRole (docs/STATE_MACHINES_PIPELINE.md, "Machines landed"); xin_aon is a plain global.
 - Proposed explicit form: `unit XinRole = xin_role_of until fork`, minted per process after its fork in the way XqP/XqC are. xin_aon would be resolved once and stored, so xin_listen's re-read at :444 reads xin_aon (xin_listen runs before xin_init today, so the resolution has to move ahead of both). The unit is erased. The ordering change is a small code change that is not byte-identical.
 
 ### Sizing and test knobs (no state machine of their own)
