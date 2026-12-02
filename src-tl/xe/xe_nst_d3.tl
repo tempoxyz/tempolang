@@ -318,6 +318,9 @@ fn xn_ring_dump_wait(k: u64) -> u64 {
 // handle, 0 or XN_NOREC. 1 when the state answered.
 @span(a20, 20, k32, 32, out32, 32) fn xn_rd(a20: u64, k32: u64, h: u64, out32: u64) -> u64 {
     if h != 0 && h != XN_NOREC {
+        if xn_pfh_take(h, a20, k32, out32) == 1 {
+            return 1;
+        }
         state_hint_set(h);
     }
     if state_sload(a20, k32, out32) != IfRes.Ok {
@@ -478,13 +481,92 @@ fn xn_pf_on() -> u64 {
     return 1;
 }
 
+// xn_pf answers a ticket (1 + its index here, 0 for none) under
+// TL_XN_PFH=1 (the default; 0 off, for an A/B): a flush turns the tickets
+// of its batch into the record handles (store/v3_rt.tl v3t_hs) of the
+// entries d3_prefetch left for their keys (node/state_disk3_pfb.tl
+// d3pf_lent), which xn_pf_h answers, so x3's ring fill (xe_x3.tl
+// x3_ring_need) offers each read the entry its batch resolved and xn_rd
+// takes it (xn_pfh_take) instead of looking the key up again. A ring fill
+// starts its tickets afresh (xn_pf_tbegin); one past XN_PFT gets none.
+const XN_PFT = 98304;              // 3 * PR_MAXTX: a ring fill's keys (two a candidate in round 1, one in round 2)
+var xn_pft: [u64; 98304];          // ticket t - 1: the key's list index + 1 until its flush, then its handle (0 none)
+var xn_pft_n: u64;                 // tickets given since xn_pf_tbegin
+var xn_pft_lo: u64;                // of them, those a flush turned into handles
+var xn_pfh_st: u64;                // TL_XN_PFH: 0 unread, 1 on, 2 off
+var xn_pfh_k: [u8; 16] = "TL_XN_PFH=";
+var xn_n_pfh: u64;                 // reads that took their batch's entry
+var xn_n_pfhm: u64;                // handles offered that no longer held
+
+fn xn_pfh_on() -> u64 {
+    if xn_pfh_st == 0 {
+        xn_pfh_st = 1;
+        if imp_env(bufaddr(xn_pfh_k), 10, 1) == 0 {
+            xn_pfh_st = 2;
+        }
+    }
+    if xn_pfh_st == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+fn xn_pf_tbegin() -> u64 {
+    xn_pft_n = 0;
+    xn_pft_lo = 0;
+    return 0;
+}
+
+// Ticket t's handle once its batch was issued, else 0.
+fn xn_pf_h(t: u64) -> u64 {
+    if t == 0 || t > xn_pft_lo || t > XN_PFT {
+        return 0;
+    }
+    let i = t - 1;
+    return xn_pft[i];
+}
+
+// xn_rd's read of a20's slot k32 from handle h: when h still names the
+// entry of that key in the record table (v3t_hs_key: no eviction pass
+// since it was made, a live entry of the same key), its value into out32
+// and 1, as bk_state_sload answers from the entry d3_slot finds (it is the
+// key's only entry); else 0 (the read goes to the state). Only in the
+// table's owner with handles on (TL_D3_SHINT, d3_shint_on) and no home
+// bookkeeping due. TL_D3H_CHECK=1 looks the key up too and halts (75) when
+// the entries differ.
+@span(a20, 20, k32, 32, out32, 32) fn xn_pfh_take(h: u64, a20: u64, k32: u64, out32: u64) -> u64 {
+    if xn_pfh_on() == 0 || d3_shint_on != 1 || bk_home_due != 0 || v3t_isown() != 1 {
+        return 0;
+    }
+    let e = v3t_hs_key(h, a20, k32);
+    if e == 0 {
+        xn_n_pfhm = wadd(xn_n_pfhm, 1);
+        return 0;
+    }
+    if d3h_check == 1 && v3t_sfind(a20, k32) != e {
+        exit(75);
+    }
+    v3t_sget(e, out32);
+    if_shint = v3t_hs(e);
+    xn_n_pfh = wadd(xn_n_pfh, 1);
+    return 1;
+}
+
 @span(a20, 20, k32, 32) fn xn_pf(a20: u64, k32: u64) -> u64 {
     if xn_pf_on() == 0 || xn_d3h_holds(a20) == 1 {
         return 0;
     }
     xn_pf_start();
-    v3k_add(2, a20, k32);
-    return xn_pf_more();
+    let li = v3k_addi(2, a20, k32);
+    let t = 0;
+    let n = xn_pft_n;
+    if li != 0 && n < XN_PFT && xn_pfh_on() == 1 {
+        xn_pft[n] = li;
+        t = n + 1;
+        xn_pft_n = t;
+    }
+    xn_pf_more();
+    return t;
 }
 
 @span(a20, 20) fn xn_pf_acct(a20: u64) -> u64 {
@@ -501,7 +583,29 @@ fn xn_pf_flush() -> u64 {
         xn_pfq = 0;
         return 0;
     }
+    let lo = xn_pft_lo;
+    let n = xn_pft_n;
+    if n > lo {
+        d3pf_lon = 1;
+    }
     d3_prefetch();
+    d3pf_lon = 0;
+    // this batch's tickets: their keys' entries as handles
+    let t = lo;
+    while t < n && t < XN_PFT fuel XN_PFT {
+        let li = xn_pft[t];
+        let e = 0;
+        if li != 0 {
+            e = d3pf_lent(li - 1);
+        }
+        let h = 0;
+        if e != 0 {
+            h = v3t_hs(e);
+        }
+        xn_pft[t] = h;
+        t = t + 1;
+    }
+    xn_pft_lo = n;
     v3k_reset();
     xn_pfq = 0;
     return 0;

@@ -204,6 +204,13 @@ var x3_rsn: [u64; 32768];           // per selection position (PR_MAXTX)
 var x3_cand: [u64; 32768];         // the candidates' positions, then the hot segment's
 var x3_rkp: [u64; 32768];          // x3_ring_need: 1 + the ring position whose slot key x3_tsp(j) + X3_TRK holds (0: none); x3_keys skips hashing it again
 var x3_okp: [u64; 32768];          // x3_ring_need: 1 + the ring position whose hash's seen key x3_tsp(j) + X3_TOK holds (0: none); x3_keys skips hashing it again
+// x3_ring_need's tickets (xe_nst_d3.tl xn_pf, 0 none): x3_pt1[j] the key
+// candidate j's round queued (its slot X3_TRK or a held slot's seen entry
+// X3_TOK in round 1, the hash's seen entry X3_TOK in round 2), x3_ptc[j]
+// its own seen entry's (XR_SEEN). After a flush xn_pf_h answers each the
+// record handle of the entry its batch resolved (x3_pf_hdl).
+var x3_pt1: [u64; 32768];
+var x3_ptc: [u64; 32768];
 var x3_hdm_p: u64;
 // x3_ring_need's record guesses for slots with no handle yet (the first
 // pass over the ring after a start: no read or write has left one): the
@@ -2091,6 +2098,35 @@ fn x3_spf_new(i: u64, h: u64, nm: u64) -> u64 {
     return 0;
 }
 
+// After x3_ring_need's flush of a round (f 1: round 1's keys, 3: round
+// 2's), the record handle each read will offer: the entry its batch
+// resolved (xn_pf_h of its ticket, x3_pt1), put in the slot's cells
+// (x3_hdl: 0 the slot's, 8 its hash's seen entry's), which the reads offer
+// (xn_ring_rd, x3_nm_u64h) and the prefetches ahead of them name
+// (x3_spf_ring, x3_spf_tok). A handle is a hint: the read checks it still
+// names that key's entry (xe_nst_d3.tl xn_pfh_take). Nothing in memory
+// (xn_pf_h 0).
+fn x3_pf_hdl(nc: u64, f: u64) -> u64 {
+    let j = 0;
+    while j < nc && j < PR_MAXTX fuel PR_MAXTX {
+        let h = xn_pf_h(x3_pt1[j]);
+        if h != 0 {
+            let x = x3_tsp(j);
+            let ps = load64(x + X3_TPOS);
+            let fl = load64(x + X3_TFL);
+            if ps < XE_RN {
+                if f == 1 && fl == 1 {
+                    store64(x3_hdl(ps), h);
+                } else if (f == 1 && fl == 2) || (f == 3 && fl == 3) {
+                    store64(x3_hdl(ps) + 8, h);
+                }
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
 fn x3_ring_need(nc: u64) -> u64 {
     if nc > PR_MAXTX {
         return XE_U64;
@@ -2178,19 +2214,22 @@ fn x3_ring_need(nc: u64) -> u64 {
     if kb <= XE_KB {
         xe_kmany(kb);
     }
+    xn_pf_tbegin();
     let jq = 0;
     while jq < nc && jq < PR_MAXTX fuel PR_MAXTX {
         let xq = x3_tsp(jq);
         let fq = load64(xq + X3_TFL);
+        x3_pt1[jq] = 0;
+        x3_ptc[jq] = 0;
         if fq == 1 {
             q = wadd(q, 1);
             if pf == 1 {
-                xn_pf(nm, xq + X3_TRK);
+                x3_pt1[jq] = xn_pf(nm, xq + X3_TRK);
             }
         } else if fq == 2 {
             q = wadd(q, 1);
             if pf == 1 {
-                xn_pf(nm, xq + X3_TOK);
+                x3_pt1[jq] = xn_pf(nm, xq + X3_TOK);
             }
         }
         store64(xq + X3_TCF, 0);
@@ -2209,7 +2248,7 @@ fn x3_ring_need(nc: u64) -> u64 {
                 store64(xq + X3_TCF, 1);
                 q = wadd(q, 1);
                 if pf == 1 {
-                    xn_pf(nm, rc + XR_SEEN);
+                    x3_ptc[jq] = xn_pf(nm, rc + XR_SEEN);
                 }
             }
         }
@@ -2225,6 +2264,7 @@ fn x3_ring_need(nc: u64) -> u64 {
     let sp = xn_sp_on();
     if pf == 1 {
         xn_pf_flush();
+        x3_pf_hdl(nc, 1);
     }
     // round 1's reads: the slots (X3_TFL 4: read, its hash's cell not yet
     // looked for; the kernel table's cell prefetched), the held slots'
@@ -2360,12 +2400,14 @@ fn x3_ring_need(nc: u64) -> u64 {
             let jr = 0;
             while jr < nc && jr < PR_MAXTX fuel PR_MAXTX {
                 let xr = x3_tsp(jr);
+                x3_pt1[jr] = 0;
                 if load64(xr + X3_TFL) == 3 {
-                    xn_pf(nm, xr + X3_TOK);
+                    x3_pt1[jr] = xn_pf(nm, xr + X3_TOK);
                 }
                 jr = jr + 1;
             }
             xn_pf_flush();
+            x3_pf_hdl(nc, 3);
         }
         let j2 = 0;
         while j2 < nc && j2 < PR_MAXTX fuel PR_MAXTX {
@@ -2451,7 +2493,7 @@ fn x3_ring_need(nc: u64) -> u64 {
             if xn_sp_on() == 1 {
                 xn_sp_hint(x3_rec(pc) + XR_SEEN, x3_rec(pc) + XR_REPLAY);   // XR_SEEN is keccak(XR_REPLAY . HD_SEEN)
             }
-            if xn_rd(nm, x3_rec(pc) + XR_SEEN, 0, v) == 0 {
+            if xn_rd(nm, x3_rec(pc) + XR_SEEN, xn_pf_h(x3_ptc[jc]), v) == 0 {
                 return XE_U64;
             }
             rd = wadd(rd, 1);
