@@ -2134,6 +2134,56 @@ Memory ratchet: mem_tree_bounded >= 107 programs (of the test driver programs, t
 
 Memory ratchet: mem_tree_causes <= 59 causes (the "mem tree why" lines of the five node builds: forks whose count has no bound, child blocks that can leave, forks with no child block; 59 at the first count, 10 to 14 a build; it only falls).
 
+Input growth. What arrives from outside (a request, a peer's message, a
+block to import) must not size an allocation with no declared bound.
+`@input` (beside `@run` or `@run(report)`, else error 60) marks a run-phase
+entry where those bytes enter: the RPC dispatchers (`rpc_dispatch`,
+`rpc_extra`, `rpc_pool`, `rpc_filters`, `rpc_more`, `rpc_gas_dispatch`,
+`rpc_trace_dispatch`, `rpc_ws_methods`) and the HTTP and WebSocket readers
+(`rh_serve`, `rws_readable`); the peer handlers (`rv_on_msg`, `sx_on_vote`,
+`sx_on_cert`, `sx_on_seed`, `sx_on_block`, `dk_on_msg`, `dk_on_ack`,
+net/peers.tl's `np_read` and `nr_read`, devp2p's `dw_input` and `dw_msg`);
+transaction intake (`node_intake`, `fw_loop`, xe's `xin_aloop`); block
+import (`imp_execute1`, the follower's `do_block`). Those not yet a
+run-phase entry took `@run(report)` with it; check0 stays clean and the node
+ELFs are byte-identical. check0 says `input` after `run` on every function
+these entries reach (over the run reach's edges), and ends every `runalloc`
+and `lazy` line with the size class of what the site allocates per call
+(safety.tl `sf_zsite`):
+
+- `size fixed`: a constant expression (numbers, consts, operators), or a
+  size the safety walk proved at most 2^32 (cost.tl `ic_ahi`; rule 210's
+  bound): an `@range` or `@capacity` var, a parameter under `@pre(n <= K)`,
+  a guard before the site;
+- `size input`: any other. A size derived from the function's parameters
+  (taint.tl's masks: through lets, assignments, arithmetic and calls) is
+  input only where some run-phase caller passes such a value with no bound
+  (an entry's own parameters are input); a call of a function that may
+  allocate is input when the callee allocates such a size of its own, or the
+  call passes one for a parameter that sizes the callee's allocations.
+
+`scripts/meter.d/input_growth.sh` runs check0 over the node builds (the
+follower lite and with STATE_FILES=full, through
+scripts/node-follow/build.sh with a compiler that keeps the program; the
+validator FULL_R3=1 with STATE_FILES=full and xe; disk3, skipped with a note
+when it does not build) and prints "meter input_growth N": the functions in
+any build's `@input` reach with a `size input` runalloc or lazy line (warm
+sites are not lazy lines) or carrying `@mem_grow`, counted once by name,
+each on an "input_growth FILE FN (BUILDS; KIND@LINE ...)" line. tests/safety
+`ok_input_size.tl` pins each class and `reject_input_alone.tl` the
+attribute's place; bugrev/mp_add_regrow_input puts mp_add's n + 64 regrowth
+(#946) back under its `@mem_grow`, which 215 lets through and the meter
+names (tests/bugrev/input_growth.sh). At introduction: 8 functions:
+node/hex.tl `nd_mmap` (follower full), node/rpc_trace_state.tl `trs_init`
+(the followers' trace capture rings, `tc_max` and the code heap),
+node/state_full.tl `sf_init`, rt.tl `rt_alloc` (follower lite: the
+per-contract allocations), store/state.tl `st_compact_par` and
+`st_shm_back`, store/state_r3.tl `sr3_first` and `sr3_mapsh`; the input
+reach is 4,611 functions in the follower lite, 4,763 full, 6,234 in the full
+validator, 7,054 in xe and 7,432 in disk3.
+
+Input growth ratchet: input_growth <= 8 functions an @input entry reaches that allocate a size with no constant bound or regrow under @mem_grow (scripts/meter.d/input_growth.sh; it only falls: lower it in the push that bounds one).
+
 #### Checks on by default
 
 tl0 is becoming one language, tl, whose checker proves what tl-ledger
@@ -4172,15 +4222,17 @@ and r3s_proc_nr put three fixed run-phase allocations back (61).
 tl0c (`sf_alloc_meter`, safety.tl) then lists, for every function that
 reach holds, what still allocates (`tlc check0`):
 
-- `runalloc F line L`: a direct allocation a `@run(report)` entry reaches
-  (under `@run` it is error 61);
-- `lazy F line L kind K`: an allocation `@run` lets through: an `@once`
+- `runalloc F line L size S`: a direct allocation a `@run(report)` entry
+  reaches (under `@run` it is error 61);
+- `lazy F line L kind K size S`: an allocation `@run` lets through: an `@once`
   region's (kind `once`), a first-use block that is its function's first
   statement with only `P == 0` terms (kind `first`), a high-water or other
   guarded block (kind `grow`), each by a direct site or a call of a function
   that may allocate (a site anywhere in its body, guarded or not, or in any
   callee), and a mapping 61 does not count (MAP_FIXED, or unmapped in the
-  same function: kind `map`);
+  same function: kind `map`); S, on both, is the size class of what the
+  site allocates per call, `fixed` or `input` ("Input growth" under
+  "Memory bounds");
 - `warm F line L`: an `@once` region or first-use block that surely ran
   at startup, so the run phase only tests its guard, by either rule, for
   every run-phase entry that reaches it: main's startup prefix for that
@@ -11300,9 +11352,9 @@ Claims proved ratchet: claims_proved >= 15 rows (scripts/meter.d/claims.sh throu
 
 Claims validated ratchet: claims_validated >= 52 functions (word.tl's functions tl0tv validated whose definition and callees are unchanged since, docs/claims/tl0tv.tsv; 52 of 81 at seed f88953ae with a 60 s limit, with tl0c c7a61f1a's @span entry checks modeled (17 without); it only rises)
 
-Claims trusted base ratchet: claims_tcb_lines <= 62189 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
+Claims trusted base ratchet: claims_tcb_lines <= 62617 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
 
-Raised from 61541 to 62189 on main 54fb8789d: 61541 was measured at #997's own base, and docs/claims.list's rows (unchanged) trust main's current copies of their files, which measure 62189 (scripts/claims.sh --meter), so the meter failed this line on main once #992 landed.
+Raised from 61541 to 62189 on main 54fb8789d: 61541 was measured at #997's own base, and docs/claims.list's rows (unchanged) trust main's current copies of their files, which measure 62189 (scripts/claims.sh --meter), so the meter failed this line on main once #992 landed. Raised from 62189 to 62617 with the input-growth pass ("Input growth" under "Memory bounds"): the 428 lines it adds to tl0c/safety.tl and tl0c/tick.tl, which the checked rows trust.
 
 Claims machine model ratchet: claims_x86_model_lines <= 536 lines (lean/Tl0/X86.lean, the x86-64 model the machine-code rows trust: it may rise only in a commit that also raises claims_proved, and only once every instruction form it adds has run on the processor against the model, scripts/x86-diff.sh in GROUP=claims; 536 with the SIB addresses, bswap and shl/shr/sar by imm8, 1 and cl that the w_ld, w_st, w_bswap, w_load_be32_s, w_store_be32_s, w_pick, w_nlz32 and w_lt_s proofs need, each checked that way)
 

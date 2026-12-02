@@ -1982,7 +1982,7 @@ fn dw_read_status() -> u64 {
 }
 
 // One message (dp_id, dp_msg, dp_n) from slot i.
-@pre(i < DW_MAX) fn dw_msg(i: u64) -> u64 {
+@run(report) @input @pre(i < DW_MAX) fn dw_msg(i: u64) -> u64 {
     let id = dp_id;
     if id == 1 {
         dw_disc_last = dp_reason(dp_msg, dp_n);
@@ -2125,7 +2125,7 @@ fn dw_read_status() -> u64 {
 
 // Read what slot i's socket holds and handle every complete handshake
 // packet and frame.
-@pre(i < DW_MAX) fn dw_input(i: u64) -> u64 {
+@run(report) @input @pre(i < DW_MAX) fn dw_input(i: u64) -> u64 {
     let ib = dw_ib[i];
     let k = 0;
     while k < 64 fuel 64 {

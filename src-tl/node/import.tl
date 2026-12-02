@@ -6494,7 +6494,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     return 0;
 }
 
-@run(report) @roots(report) @drain(IMP_MAX_TX) fn imp_execute1(blk: u64) -> u64 {
+@input @run(report) @roots(report) @drain(IMP_MAX_TX) fn imp_execute1(blk: u64) -> u64 {
     // A block that failed after trie_begin left its receipts trie open:
     // close it so trie nesting stays balanced.
     if imp_trie_open == 1 {

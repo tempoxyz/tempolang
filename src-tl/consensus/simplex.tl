@@ -1666,7 +1666,7 @@ fn sx_begin(now: u64) -> u64 {
 // A vote that already passed signature verification. kind is VoteKind.Notarize,
 // VoteKind.Nullify or VoteKind.Finalize; parent and dig are ignored for nullify.
 // Returns the number of outbound votes (in sx_ob_*).
-@span(dig, 32) @run fn sx_on_vote(now: u64, kind: VoteKind, signer: u64, epoch: Epoch, v: View, parent: View, dig: u64) -> u64 {
+@input @span(dig, 32) @run fn sx_on_vote(now: u64, kind: VoteKind, signer: u64, epoch: Epoch, v: View, parent: View, dig: u64) -> u64 {
     sx_begin(now);
     if epoch != sx_epoch[sx_inst] {
         sx_fault(SX_F_EPOCH);
@@ -1760,7 +1760,7 @@ fn sx_begin(now: u64) -> u64 {
 // with its commonware-encoded bytes (cert, certlen; cert = 0 when the caller
 // has none). The bytes end with the seed signature, which sets the leader
 // of view v + 1; a finalization's bytes are kept for node_finalized.
-@span(dig, 32, cert, certlen) @run fn sx_on_cert(now: u64, kind: VoteKind, epoch: Epoch, v: View, parent: View, dig: u64, cert: u64, certlen: u64) -> u64 {
+@input @span(dig, 32, cert, certlen) @run fn sx_on_cert(now: u64, kind: VoteKind, epoch: Epoch, v: View, parent: View, dig: u64, cert: u64, certlen: u64) -> u64 {
     sx_begin(now);
     if epoch != sx_epoch[sx_inst] {
         sx_fault(SX_F_EPOCH);
@@ -1824,7 +1824,7 @@ fn sx_begin(now: u64) -> u64 {
 // A seed signature of view v (48 bytes) the node recovered from 2f+1 votes'
 // partial seed signatures (commonware's batcher does this when it builds a
 // certificate): sets the leader of view v + 1.
-@span(seed, SX_SEEDLEN) @run fn sx_on_seed(now: u64, v: u64, seed: u64) -> u64 {
+@input @span(seed, SX_SEEDLEN) @run fn sx_on_seed(now: u64, v: u64, seed: u64) -> u64 {
     sx_begin(now);
     sx_seed(v, seed);
     sx_step();
@@ -1833,7 +1833,7 @@ fn sx_begin(now: u64) -> u64 {
 
 // Block bytes for digest arrived (from the network or the node's store):
 // handed to node_block, then pending verifications are asked again.
-@run fn sx_on_block(now: u64, digest: u64, bytes: u64, len: Len) -> u64 {
+@input @run fn sx_on_block(now: u64, digest: u64, bytes: u64, len: Len) -> u64 {
     sx_begin(now);
     sx_node_block(digest, bytes, len);
     sx_step();

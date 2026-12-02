@@ -1595,7 +1595,7 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
 }
 
 // One loop: wait, take what is ready, stage, post, answer, send.
-@nondeterministic("the RPC front worker's event loop: epoll wait, the monotonic clock for its hold and flush timers, the parent check and the eventfd wake; serves clients, outside block results") @run(report) @span(h, 128) fn fw_loop(h: u64) -> u64 {
+@input @nondeterministic("the RPC front worker's event loop: epoll wait, the monotonic clock for its hold and flush timers, the parent check and the eventfd wake; serves clients, outside block results") @run(report) @span(h, 128) fn fw_loop(h: u64) -> u64 {
     let tmo = 50;
     if fw_cur != fw_cons || fw_held == FwHeld.Held || fw_hn > 0 || fw_actn > 0 {
         tmo = 2;

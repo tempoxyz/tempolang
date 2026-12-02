@@ -2086,7 +2086,7 @@ fn rv_match(from: u64) -> u64 {
     return RV_W;
 }
 
-@run @span(m, n) fn rv_on_msg(from: u64, m: u64, n: u64, now: u64) -> u64 {
+@input @run @span(m, n) fn rv_on_msg(from: u64, m: u64, n: u64, now: u64) -> u64 {
     rv_print('<', from, m, n);
     if rv_decode(m, n) == 0 {
         return 0;

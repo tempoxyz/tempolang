@@ -69,7 +69,7 @@
 // root and one summary line when the program uses any of these
 // attributes.
 
-const QK_W0 = 56;                // attribute words (safety.tl sf_attrs): QK_W0 + 1 ..
+const QK_W0 = 57;                // attribute words (safety.tl sf_attrs): QK_W0 + 1 ..
 const QK_WN = 6;
 const QK_DMAX = 2147483648;      // a deadline is below 2^31 ms
 const QK_QMAX = 4096;            // byte counters in a program

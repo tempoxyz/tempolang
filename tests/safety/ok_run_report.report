@@ -5,8 +5,8 @@ fn main line 33 cost 154 traps 4 unproven 0 raw 0
 site 27 kind 3
 site 28 kind 15
 site 29 kind 1
-runalloc fresh line 12
-lazy keep line 18 kind grow
+runalloc fresh line 12 size fixed
+lazy keep line 18 kind grow size input
 prefix on_block line 35
 summary fns 4 bounded 4 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 11 unproven 2 raw 1 alloc_fns 1 run_reach 3 alloc_in_run 0 violations 0 inferred 0 dropped 0
 static run_report 3 alloc_in_run_report 1 run_lazy 1 run_alloc_fns 2 warm 0 prefix_end 35

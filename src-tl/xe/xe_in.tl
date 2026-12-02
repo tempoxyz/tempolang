@@ -597,7 +597,7 @@ fn xin_achild(pp: u64) -> ! {
 // Admission's process: passes until the consensus process is gone
 // (PR_SET_PDEATHSIG); after XIN_ASPIN passes that found nothing, each
 // further one waits XIN_ANAP first.
-@run(report) fn xin_aloop() -> ! {
+@input @run(report) fn xin_aloop() -> ! {
     let k = 0;
     while k < XQ_FUEL fuel XQ_FUEL {
         let n = xin_astep();

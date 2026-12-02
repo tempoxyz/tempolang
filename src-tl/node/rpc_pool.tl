@@ -3576,7 +3576,7 @@ fn m_txpool_from() -> u64 {
 
 // Called from rpc_dispatch (node/rpc.tl): 1 when m is a pool method, its
 // answer's return in rpc_extra_ret.
-@roots(report) @span(m, mn) fn rpc_pool(m: u64, mn: u64) -> u64 {
+@run(report) @input @roots(report) @span(m, mn) fn rpc_pool(m: u64, mn: u64) -> u64 {
     if mn > 65536 {
         return 0;                   // no pool method's name
     }

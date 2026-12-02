@@ -2937,7 +2937,7 @@ var rf_p: u64;
 // Tempo's own methods (rpc_extra: 1 when it handled m, rpc_extra_ret its
 // status).
 var rpc_extra_ret: u64;
-@roots(report) @span(m, mn) @pre(mn <= 65536) fn rpc_extra(m: u64, mn: u64) -> u64 {
+@run(report) @input @roots(report) @span(m, mn) @pre(mn <= 65536) fn rpc_extra(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_forkSchedule) == 1 {
         rpc_extra_ret = m_fork_schedule();
         return 1;
@@ -2959,7 +2959,7 @@ var rpc_extra_ret: u64;
 }
 
 // ---- dispatch -----------------------------------------------------------------
-@roots(report) @span(m, mn) fn rpc_dispatch(m: u64, mn: u64) -> u64 {
+@run(report) @input @roots(report) @span(m, mn) fn rpc_dispatch(m: u64, mn: u64) -> u64 {
     if mn > 65536 {
         return rpc_fail(1, 32601, rm_nometh, 24); // no method name is this long
     }
