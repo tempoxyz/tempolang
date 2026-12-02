@@ -1730,8 +1730,10 @@ fi
 
 # The RPC store's filer process (tests/xe/fin.sh: a lone xe validator with
 # TL_XE_FIN_W=1, its committed blocks filed by the filer: every reported
-# block readable with its receipts, REF's import of the RPC chain, and a
-# 30,000+ transaction block's JSON against the full node's).
+# block readable with its receipts, REF's import of the RPC chain, a
+# 30,000+ transaction block's JSON against the full node's, and the
+# finalize stage on a store small enough to evict all along, its oldest
+# blocks read as they go with no answer torn).
 if [ -f tests/xe/fin.sh ] && grp xe && want xe_fin; then
   if bash tests/xe/fin.sh > "$T/xe_fin.log" 2>&1; then ok "xe_fin ($(tail -n 1 "$T/xe_fin.log" | cut -c1-200))"; else bad xe_fin "$(grep FAIL "$T/xe_fin.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_fin
