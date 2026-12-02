@@ -43,6 +43,9 @@ fn d3_xe_p2_regions() -> u64 {
 @total fn d3_xe_p2_on() -> u64 {
     return 0;
 }
+@span(d32, 32) fn d3_xe_p2_has(d32: u64) -> u64 {
+    return 0;
+}
 fn d3_xe_p2_start() -> u64 {
     return 0;
 }
