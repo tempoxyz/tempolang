@@ -101,7 +101,6 @@ var d3p_commitns: u64;             // ns in the store's commits (state_disk3.tl 
 // At the store's open (sb_store_load): the switch read, nothing deferred.
 fn d3p_open() -> u64 {
     d3p_on = D3pPipe.Off;
-    // TL_PIPE=1, or TL_PIPE_VERIFY (which needs the pipe)
     if d3_env_num(bufaddr(d3p_key), 8, 0, 0) == 1 || d3_env_num(bufaddr(d3p_kpv), 15, 0, 0) >= 1 {
         d3p_on = D3pPipe.On;
     }

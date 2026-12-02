@@ -3171,6 +3171,7 @@ fn d3x_child(ppid: u64) -> ! {
     if rdef > D3X_AB / 1048576 {
         rdef = D3X_AB / 1048576;
     }
+    let res = 0;
     let rmib = d3_env_num(bufaddr(d3x_kring), 12, rdef, 0);
     if rmib != 0 {
         if rmib < 64 {
@@ -3180,7 +3181,7 @@ fn d3x_child(ppid: u64) -> ! {
             rmib = D3X_AB / 1048576;
         }
         d3x_rb = wmul(rmib, 1048576);
-        d3x_res = D3xRing.Resident;
+        res = 1;
     }
     let rkb = d3_env_num(bufaddr(d3x_kringkb), 14, 0, 0);
     if rkb != 0 {
@@ -3191,9 +3192,10 @@ fn d3x_child(ppid: u64) -> ! {
             rkb = 65536;
         }
         d3x_rb = wmul(rkb / 4, 4096);
-        if d3x_res == D3xRing.Mapped {
-            d3x_res = D3xRing.Resident;
-        }
+        res = 1;
+    }
+    if res == 1 {
+        d3x_res = D3xRing.Resident;
     }
     // the ring's first window present before anything forks (d3x_reclaim
     // keeps it ahead of the head from then on), or all of it when resident
