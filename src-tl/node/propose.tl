@@ -3955,6 +3955,7 @@ fn pr_fx_reap(st: u64) -> u64 {
     imp_wm_slot = 1;                               // TL_WARM_BUILD: its own claim word (node/import.tl imp_wm_hand)
     if imp_wm_box != 0 && imp_px_pool == 1 {
         imp_px_pub = 0;                            // TL_WARM_BUILD: the verifier's workers (node/vpx.tl), not its hands
+        imp_px_kk = PX_KR;                         // TL_PX_KRING=1: no ring region taken, so imp_px_kclear leaves the verifier's mapping alone
     } else {
         imp_px_own();                              // TL_PAR: its own workers' mapping
     }
