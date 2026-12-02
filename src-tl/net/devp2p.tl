@@ -102,12 +102,11 @@ var dp_hs: [u8; 1024];
     return DpErr.None;
 }
 
-// k + w for w more bytes written at dp_tmp + k (past dp_tmp the old code
-// overran the buffer).
+// k + w for w more bytes written at dp_tmp + k; U64_ALL past dp_tmp (the
+// old code overran the buffer), which dp_send refuses.
 fn dp_tmp_adv(k: u64, w: u64) -> u64 {
     if k > DP_TMP || w > DP_TMP - k {
-        rt_fatal(70);
-        return 0;
+        return U64_ALL;
     }
     return k + w;
 }
@@ -120,8 +119,8 @@ var dp_ib: [u8; 16];
     let t = dp_tmpb();
     let k = rlp_put_u64_s(dp_ib, 16, 0, id);
     if k > DP_TMP {
-        rt_fatal(70);
-        return DpErr.None;
+        // an id's RLP is at most 9 bytes: nothing is sent
+        return DpErr.Io;
     }
     rx_cps(t, DP_TMP, dp_ib, 16, k);
     if rx_ld(c, RX_SNAPPY) == 1 {
@@ -131,9 +130,8 @@ var dp_ib: [u8; 16];
         k = dp_tmp_adv(k, n);
     }
     if k > DP_TMP {
-        // dp_tmp_adv keeps it inside
-        rt_fatal(70);
-        return DpErr.None;
+        // the message does not fit dp_tmp (dp_tmp_adv): nothing is sent
+        return DpErr.Io;
     }
     let ob = dp_outb();
     let f = rx_seal(c, t, k, ob, DP_OUT);
@@ -152,16 +150,16 @@ var dp_ib: [u8; 16];
 // sn_decode of the m bytes at byte off of (base, size) into dp_tmp.
 @span(base, size) fn dp_unsnap(base: u64, size: u64, off: Off, m: u64) -> u64 {
     if off > size {
-        rt_fatal(70);
-        return 0;
+        // past the frame: refused as sn_decode refuses
+        return U64_ALL;
     }
     return dp_unsnap_s(base + off, size - off, m);
 }
 
 @span(p, pn) fn dp_unsnap_s(p: u64, pn: u64, m: u64) -> u64 {
     if m > pn {
-        rt_fatal(70);
-        return 0;
+        // past the frame: refused as sn_decode refuses
+        return U64_ALL;
     }
     return sn_decode(p, m, dp_tmpb(), DP_CAP);
 }
@@ -174,16 +172,14 @@ var dp_ib: [u8; 16];
     dp_id = rd_val;
     let p = rd_end;
     if p > e {
-        // the old length underflowed (trapped)
-        rt_fatal(70);
-        return DpErr.None;
+        // the id ends past the frame (the old length underflowed): refused
+        return DpErr.Rlp;
     }
     let m = e - p;
     if rx_ld(c, RX_SNAPPY) == 1 {
         if p < base {
-            // rlp_u64 parsed inside [base, e)
-            rt_fatal(70);
-            return DpErr.None;
+            // rlp_u64 parses inside [base, e): refused if not
+            return DpErr.Rlp;
         }
         let u = dp_unsnap(base, size, p - base, m);
         if u == U64_ALL {
@@ -360,20 +356,18 @@ var dp_has_tempo: u64;
 var dp_rkey: u64;
 
 // The byte at address a + k inside the n-byte message at msg (the RLP
-// readers keep every item inside it); halts outside.
+// readers keep every item inside it); 0 outside, which matches no
+// capability name, so such a capability is skipped.
 @span(msg, n) @pre(k < 8) fn dp_mb8(msg: u64, n: u64, a: u64, k: u64) -> u64 {
     if a < msg {
-        rt_fatal(70);
         return 0;
     }
     let o = a - msg;
     if o >= n {
-        rt_fatal(70);
         return 0;
     }
     let j = o + k;
     if j >= n {
-        rt_fatal(70);
         return 0;
     }
     return mem_ld8(msg, n, j);

@@ -46,6 +46,31 @@ builder's.
   uncovered nonce-ring and seen slots are 1.69 us/tx, measured with TL_XE_VERIFY=2 in run 46833340001), exec
   ~2.7 us/tx, receipts root ~0.5 us/tx.
 
+## xe over disk3 at 75 GiB: D1's 30 s row at main e9e5ddc7c, 100,893 tx/s Rust-replayed, against 9c819d720 on the same box (2026-12-02)
+
+**Main e9e5ddc7c includes 100,893 tx/s at 75 GiB (150k offered, the median of rounds 1-3), and Rust tempo 1.19.0 + rr_patch replayed every chain block by block. That meets the 30 s half of D1 (a verified median >= 100,000). It is not a code gain over 9c819d720. On the same box, interleaved over six rounds, 9c819d720 has medians of 99,501 (rounds 1-3) and 100,812 (all six), and e9e5ddc7c wins 2 of 6 pairs. xe over disk3 at 75 GiB runs at about 100k ± 1.5% on both commits.**
+Box T: one m4-metal-large in AMS (EPYC 9254), nothing else on it. Clock gate 4,059-4,061 MHz on cores 0-7 in every run.
+Method: the 9c819d720 section's. xe_box.sh d3run, bloat75gf (sha256 188029a5...), pack.sh STATE_FILES=xe XE_COLD=disk3 FULL_R3=1 at each commit, TL_XE_SRC=1, defaults otherwise (TL_X3_HKR=1), 150k offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, TXGEN_CPUS=8-23,32-47, 4 pipes, VERIFY=0. The two arms alternated, e9e5ddc7c first, for six rounds, and every load ran before every check.
+
+| pair | e9e5ddc7c tx/s | 9c819d720 tx/s | L XP build, us/tx | CPU / tx, us |
+|---|---|---|---|---|
+| 1 | 99,160 | 101,692 | 7.68 / 7.54 | 64.3 / 63.1 |
+| 2 | 100,893 | 98,251 | 7.57 / 7.81 | 63.4 / 64.1 |
+| 3 | 102,364 | 99,501 | 7.46 / 7.62 | 62.2 / 63.8 |
+| 4 | 98,991 | 100,423 | 7.70 / 7.59 | 63.6 / 63.3 |
+| 5 | 99,979 | 101,291 | 7.64 / 7.55 | 63.5 / 63.1 |
+| 6 | 100,609 | 101,201 | 7.58 / 7.53 | 63.2 / 63.1 |
+| **median, rounds 1-3** | **100,893** | 99,501 | | |
+| median, all six | 100,294 | 100,812 | | |
+
+- **Verify** (the two-box method):
+  - Box R, a second m4-metal-large in AMS, regenerated bloat75gf (same sha256) and imported it into stock Rust 1.19.0. check-base --root passed: base_trie_ok=root.
+  - rr_patch was built on R itself. Its binary holds TEMPO_RR_INCREMENTAL 6 times (stock: 0).
+  - Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6 (RR_INCR=1) replayed all 12 chains through xe_box.sh verify (VERIFY_TL=0): 12 of 12 all_ok, rust_import_ok=1, rust_blocks equal to the finalized height (213-217 blocks, 3.19-3.33M txs, 1,182-1,241 s each). chain_ok on all 12.
+- **Memory**: every run valid, 0 oom/oom_kill, anon+shmem 56.2-58.1% of the cap.
+- F finalize is 0.29-0.33 us/tx in both arms, and block p50 is 262-270 ms.
+- 9c819d720's rounds 1-3 (99,501) reproduce its own row (99,503) on another box. Its rounds 4-6 run higher, which is the spread these medians sit in. A row within ~1.5% of 100k needs an interleaved control to be read.
+- D1's other half, the 5-minute gate at 150k on bloat75gf-rich, still fails on main at the kept-layer cliff (the 9c819d720 section). TL_D3_NDB=1 passed it unverified on 77ad43eb. NDB's rebased head a876b0ac was held for three P0 fixes before any row ran on it.
 
 ## xe at 400k asked: the rows of record at main 1d10fa441, node CPUS 0-7 and 0-15, two-box, Rust-replayed (2026-12-02)
 
