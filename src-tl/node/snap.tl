@@ -56,7 +56,13 @@ const SN_ACC1 = 112;   // TLSNAP01: no commitment
 const SN_PATH = 4096;  // a path buffer: NUL-terminated, at most 4005 bytes used
 const SN_MAXF = 140737488355328;   // 2^47: a larger snapshot or image region is refused
 
-var sn_ready: u64;
+// sn_init's one-time setup: Cold until sn_init ran, Ready after.
+machine SnInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var sn_ready: SnInit;
 const SN_KB = 4096;    // slot keys hashed per keccak256_many call on load
 const SN_KW = 32768;   // 8 * SN_KB: the key word arrays
 const SN_KO = 131072;  // 32 * SN_KB: the hashed keys
@@ -88,7 +94,7 @@ var sn_cns: u64;
 var sn_cnc: u64;
 
 @total fn sn_init() -> u64 {
-    if sn_ready == 1 {
+    if sn_ready == SnInit.Ready {
         return 0;
     }
     sn_ksrc = nd_mmap(SN_KW);
@@ -101,7 +107,7 @@ var sn_cnc: u64;
     sn_tmp = nd_alloc(SN_PATH);
     sn_lpath = nd_alloc(SN_PATH);
     sn_scr = nd_alloc(256);
-    sn_ready = 1;
+    sn_ready = SnInit.Ready;
     return 0;
 }
 
@@ -848,12 +854,18 @@ fn sn_lopen() -> u64 {
     return o;
 }
 
-var sn_lonce: u64;
+// snap_load runs once: Cold until it ran, Ready after.
+machine SnLonce {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var sn_lonce: SnLonce;
 fn snap_load() -> u64 {
-    if sn_lonce == 1 {
+    if sn_lonce == SnLonce.Ready {
         return 1;
     }
-    sn_lonce = 1;
+    sn_lonce = SnLonce.Ready;
     sn_init();
     sf_init();
     let t0 = fol_now_us();

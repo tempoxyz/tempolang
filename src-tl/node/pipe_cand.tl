@@ -88,7 +88,13 @@ const PPC_FMAX = 33554432;               // the file's bytes at most
 const PPC_E_RESTORED = 97;               // vt_propose_code: candidates restored in this call, ask again
 const PPC_E_UNKEPT = 96;                 // vt_propose_code: the proposal could not be kept, declined
 
-var ppc_ready: u64;
+// ppc_init's one-time setup: Cold until ppc_init ran, Ready after.
+machine PpcInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var ppc_ready: PpcInit;
 var ppc_fd: u64;                         // JOURNAL.cand (O_WRONLY | O_CREAT | O_APPEND); 0 none
 var ppc_size: u64;                       // its bytes
 var ppc_top: u64;                        // the highest block number it holds, 0 none
@@ -207,10 +213,10 @@ fn ppc_sync_dir(n: u64) -> u64 {
 // Opens JOURNAL.cand and restores what it holds, once per process: 1 when
 // this call restored a block (the caller declines this proposal), else 0.
 fn ppc_init() -> u64 {
-    if ppc_ready == 1 {
+    if ppc_ready == PpcInit.Ready {
         return 0;
     }
-    ppc_ready = 1;
+    ppc_ready = PpcInit.Ready;
     let jb = bufaddr(vd_jbuf);
     let n = ep_strlen(jb, VD_JCAP);
     if n == 0 || n > 4096 {
