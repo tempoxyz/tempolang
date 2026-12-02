@@ -1048,7 +1048,7 @@ fn xpp_txroot() -> u64 {
             mem_copy(bufaddr(xpp_txr), bufaddr(xpp_thr), 32);
             return 0;
         }
-        if xsl_ready == 0 {
+        if xsl_ready == XslReady.Unset {
             xsl_init();
         }
         let k = 0;
