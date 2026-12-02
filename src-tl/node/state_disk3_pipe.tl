@@ -55,6 +55,10 @@ var d3p_have: u64;                 // 1: its root collected (d3p_root)
 var d3p_stale: u64;                // 1: the deferred block was written after its close
 var d3p_root: [u8; 32];
 var d3p_key: [u8; 16] = "TL_PIPE=";
+// TL_PIPE_VERIFY=1 (docs/engine/pipe_verify.md) defers too: the next
+// leader's verify posts a peer block's root and builds the next block on
+// its slot (xe/xe_pv_d3.tl)
+var d3p_kpv: [u8; 16] = "TL_PIPE_VERIFY=";
 // counters
 var d3p_n_defer: u64;
 var d3p_n_refuse: u64;
@@ -78,6 +82,9 @@ var d3p_commitns: u64;             // ns in the store's commits (state_disk3.tl 
 fn d3p_open() -> u64 {
     d3p_on = 0;
     if d3_env_num(bufaddr(d3p_key), 8, 0, 0) == 1 {
+        d3p_on = 1;
+    }
+    if d3_env_num(bufaddr(d3p_kpv), 15, 0, 0) >= 1 {
         d3p_on = 1;
     }
     // the test builds' canary knob (tests/d3_canary.tl; a no-op here)
