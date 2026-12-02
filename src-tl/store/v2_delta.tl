@@ -105,7 +105,10 @@ var v2l_canary: u64;              // 1: v2l_leaves merges the layers one by one;
                                   // next id; 5: a reclaim bound below the freed
                                   // id is taken (4 and 5 must be caught); 6: a
                                   // kept union (TL_V2LU_KEEP) keeps the dropped
-                                  // layers' wipes (must be caught)
+                                  // layers' wipes (must be caught); 7: the key
+                                  // prefixes (TL_V2LU_PFX) take an owner prefix
+                                  // as its owner past a collision (must be caught
+                                  // with TL_V2LU_PFX=3)
 var v2l_hits: u64;
 var v2l_veiled: u64;              // 1: the top layer is hidden (v2l_veil)
 var v2l_rscan: u64;               // 1: a reader that keeps no union (v2l_rd_scan)
@@ -1657,8 +1660,159 @@ fn v2lu_fresh() -> u64 {
     v2lu_a2 = mpt_block(V2LU_B, 1);
     v2lu_s = mpt_block(V2LU_B, 1);
     v2lu_s2 = mpt_block(V2LU_B, 1);
+    if v2lu_pmode() != 0 {
+        v2lu_pa = mpt_block(V2LU_PB, 1);
+        v2lu_pa2 = mpt_block(V2LU_PB, 1);
+        v2lu_ps = mpt_block(V2LU_PB, 1);
+        v2lu_ps2 = mpt_block(V2LU_PB, 1);
+    }
     v2lu_ready = 1;
     return 0;
+}
+
+// --- key prefixes beside the union (TL_V2LU_PFX, default 0) --------------------
+// A union lookup or merge compares 32-byte keys reached through each
+// reference (v2lu_ae, v2lu_se: the layer table, then the ring), a cache
+// miss a probe: a reader's view that appends ~40 layers after an adoption
+// spent ~80% of its 600-1,000 ms there (v2lu_before, v2l_scmp). With
+// TL_V2LU_PFX=1 each reference carries two words beside it, in arrays
+// parallel to the union's: an account's haddr's first 8 bytes, a slot's
+// owner's and hslot's, as big-endian numbers (pf_cmp's order). A compare
+// reads them first and goes to the entry only when they tie. A slot's owner
+// prefix stands for its owner (so the hslot prefix decides) only while no
+// two distinct accounts merged into the union share a prefix (v2lu_pcoll,
+// set as they merge and kept: in a sorted set two keys share a prefix only
+// if every key between them does, so a collision is always between
+// neighbours and a drop never makes one); every slot's owner is an account
+// of its layer (a staged slot hangs off its staged account), and a
+// haddr prefix can be ground for (2^32 work), so after one the slots compare
+// in full. TL_V2LU_PFX=2 also compares each decision the prefixes made with
+// the full one and halts (exit 75) on a difference; 3 keeps only each
+// prefix's top byte (collisions everywhere, the fallback's test).
+const V2LU_PB = 134217728;        // V2LU_CAP * 16: two words a reference
+var v2lu_pm: u64;                 // TL_V2LU_PFX + 1 once read (0: not read)
+var v2lu_pa: u64;                 // V2LU_PB: the prefixes of v2lu_a's references
+var v2lu_pa2: u64;
+var v2lu_ps: u64;
+var v2lu_ps2: u64;
+var v2lu_pcoll: u64;              // 1: two distinct accounts in the union share a prefix
+var v2lu_pdec: u64;               // compares the prefixes decided
+var v2lu_pfall: u64;              // compares that went to the entries
+
+// TL_V2LU_PFX (0, 1, 2 or 3; read once, inherited by forks).
+fn v2lu_pmode() -> u64 {
+    if v2lu_pm == 0 {
+        v2lu_pm = wadd(v2r_envv(10, 0, 0, 3), 1);
+    }
+    return wsub(v2lu_pm, 1);
+}
+
+// 1 when the prefix arrays are kept (TL_V2LU_PFX on and mapped).
+@total fn v2lu_pon() -> u64 {
+    if v2lu_pa != 0 && v2lu_pa2 != 0 && v2lu_ps != 0 && v2lu_ps2 != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// The prefix of the 32-byte key at k (TL_V2LU_PFX=3: its top byte only).
+@span(k, 32) fn v2lu_p8(k: u64) -> u64 {
+    let v = bswap(load64(k));
+    if v2lu_pm == 4 {
+        return v & 0xF000000000000000;
+    }
+    return v;
+}
+
+@span(return, V2LU_PB) fn v2lu_pbase(b: u64) -> u64 {
+    if b == 0 && v2lu_pa != 0 {
+        return mpt_sl(v2lu_pa, V2LU_PB, 0, V2LU_PB);
+    }
+    if b == 1 && v2lu_pa2 != 0 {
+        return mpt_sl(v2lu_pa2, V2LU_PB, 0, V2LU_PB);
+    }
+    if b == 2 && v2lu_ps != 0 {
+        return mpt_sl(v2lu_ps, V2LU_PB, 0, V2LU_PB);
+    }
+    if b != 3 || v2lu_ps2 == 0 {
+        exit(V2L_HALT);
+    }
+    return mpt_sl(v2lu_ps2, V2LU_PB, 0, V2LU_PB);
+}
+
+// Word w (0 the haddr's or owner's, 1 the hslot's) of reference i's prefix.
+fn v2lu_prd(b: u64, i: u64, w: u64) -> u64 {
+    if i >= V2LU_CAP || w > 1 {
+        exit(V2L_HALT);
+    }
+    return pf_r64(v2lu_pbase(b), V2LU_PB, 16 * i + 8 * w);
+}
+
+fn v2lu_pwr(b: u64, i: u64, p1: u64, p2: u64) -> u64 {
+    if i >= V2LU_CAP {
+        exit(V2L_HALT);
+    }
+    let q = v2lu_pbase(b);
+    pf_w64(q, V2LU_PB, 16 * i, p1);
+    pf_w64(q, V2LU_PB, 16 * i + 8, p2);
+    return 0;
+}
+
+// Reference v at i of array b with its prefixes (when they are kept).
+fn v2lu_wrp(b: u64, i: u64, v: u64, p1: u64, p2: u64) -> u64 {
+    v2lu_wr(b, i, v);
+    if v2lu_pon() == 1 {
+        v2lu_pwr(b, i, p1, p2);
+    }
+    return 0;
+}
+
+// Reference x's prefixes moved to y (a filter in place, y <= x).
+fn v2lu_pmv(b: u64, x: u64, y: u64) -> u64 {
+    if v2lu_pon() == 1 && x != y {
+        v2lu_pwr(b, y, v2lu_prd(b, x, 0), v2lu_prd(b, x, 1));
+    }
+    return 0;
+}
+
+// 1 when a slot's owner prefix stands for its owner (no collision seen).
+@total fn v2lu_powner() -> u64 {
+    if v2lu_pcoll == 0 || v2l_canary == 7 {
+        return 1;
+    }
+    return 0;
+}
+
+// v2lu_before from the prefixes: 0 or 1 when they decide, 2 when the
+// entry must (a tie).
+@span(k, 32, hs, 32) fn v2lu_pbefore(kind: u64, b: u64, x: u64, k: u64, hs: u64) -> u64 {
+    let o = v2lu_prd(b, x, 0);
+    let kp = v2lu_p8(k);
+    if o < kp {
+        return 1;
+    }
+    if o > kp {
+        return 0;
+    }
+    if kind == 0 || v2lu_powner() == 0 {
+        return 2;
+    }
+    // the same owner
+    if kind == 2 {
+        return 0;
+    }
+    if kind == 3 {
+        return 1;
+    }
+    let h = v2lu_prd(b, x, 1);
+    let hp = v2lu_p8(hs);
+    if h < hp {
+        return 1;
+    }
+    if h > hp {
+        return 0;
+    }
+    return 2;
 }
 
 // Reference i of array b (0 v2lu_a, 1 v2lu_a2, 2 v2lu_s, 3 v2lu_s2).
@@ -1754,6 +1908,9 @@ fn v2lu_cp(sb: u64, si: u64, db: u64, di: u64, n: u64) -> u64 {
     let d = v2lu_base(db);
     let s = v2lu_base(sb);
     rlp_copy_from(d, V2LU_B, wmul(di, 8), s, V2LU_B, wmul(si, 8), wmul(n, 8));
+    if v2lu_pon() == 1 {
+        rlp_copy_from(v2lu_pbase(db), V2LU_PB, wmul(di, 16), v2lu_pbase(sb), V2LU_PB, wmul(si, 16), wmul(n, 16));
+    }
     return 0;
 }
 
@@ -1762,6 +1919,22 @@ fn v2lu_cp(sb: u64, si: u64, db: u64, di: u64, n: u64) -> u64 {
 // k (before the owner's first slot); kind 3, the owner's slots too (before
 // the next owner's).
 @span(k, 32, hs, 32) fn v2lu_before(kind: u64, b: u64, x: u64, k: u64, hs: u64) -> u64 {
+    if v2lu_pon() == 1 {
+        let q = v2lu_pbefore(kind, b, x, k, hs);
+        if q != 2 {
+            v2lu_pdec = wadd(v2lu_pdec, 1);
+            if v2lu_pm == 3 && v2lu_fbefore(kind, b, x, k, hs) != q {
+                return v2l_halt(75);
+            }
+            return q;
+        }
+        v2lu_pfall = wadd(v2lu_pfall, 1);
+    }
+    return v2lu_fbefore(kind, b, x, k, hs);
+}
+
+// v2lu_before from the entry itself.
+@span(k, 32, hs, 32) fn v2lu_fbefore(kind: u64, b: u64, x: u64, k: u64, hs: u64) -> u64 {
     let r = v2lu_rd(b, x);
     if kind == 0 {
         if pf_cmp(v2lu_ae(r), k) == 0 {
@@ -1825,6 +1998,29 @@ fn v2lu_cp(sb: u64, si: u64, db: u64, di: u64, n: u64) -> u64 {
     return a;
 }
 
+// 1 when union account reference i of array b is haddr key (pk its prefix,
+// when kept): unequal prefixes answer without the entry.
+@span(key, 32) fn v2lu_aeq(b: u64, i: u64, key: u64, pk: u64) -> u64 {
+    if v2lu_pon() == 1 && v2lu_prd(b, i, 0) != pk {
+        return 0;
+    }
+    if pf_cmp(v2lu_ae(v2lu_rd(b, i)), key) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when union slot reference i of array b is (o, h) (po, ph their prefixes).
+@span(o, 32, h, 32) fn v2lu_seq(b: u64, i: u64, o: u64, h: u64, po: u64, ph: u64) -> u64 {
+    if v2lu_pon() == 1 && (v2lu_prd(b, i, 0) != po || v2lu_prd(b, i, 1) != ph) {
+        return 0;
+    }
+    if v2l_scmp(v2lu_se(v2lu_rd(b, i)), o, h) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
 // Layer l merged into the union: each of its entries found in the union by
 // galloping from the last one, the union's references between them copied
 // in bulk (an append costs the layer's entries times a few comparisons,
@@ -1859,11 +2055,23 @@ fn v2lu_add(l: u64) -> u64 {
         if (pf_r64(e, V2L_AE, 208) & V2_OP_WIPE) != 0 && v2l_canary != 2 {
             w = V2LU_W;
         }
-        if i < n && pf_cmp(v2lu_ae(v2lu_rd(sb, i)), key) == 1 {
+        let pk = 0;
+        if v2lu_pon() == 1 {
+            pk = v2lu_p8(key);
+            // a collision is between neighbours: the one before
+            if k > 0 && v2lu_prd(db, k - 1, 0) == pk {
+                v2lu_pcoll = 1;
+            }
+        }
+        if i < n && v2lu_aeq(sb, i, key, pk) == 1 {
             w = w | (v2lu_rd(sb, i) & V2LU_W);
             i = wadd(i, 1);
         }
-        v2lu_wr(db, k, (l << 32) | j | w);
+        // and the one after (the union's next, past any it replaced)
+        if v2lu_pon() == 1 && i < n && v2lu_prd(sb, i, 0) == pk {
+            v2lu_pcoll = 1;
+        }
+        v2lu_wrp(db, k, (l << 32) | j | w, pk, 0);
         k = wadd(k, 1);
         j = j + 1;
     }
@@ -1915,10 +2123,16 @@ fn v2lu_add(l: u64) -> u64 {
             v2lu_cp(ssb, i, sdb, k, wsub(p1, i));
             k = wadd(k, wsub(p1, i));
             i = p1;
-            if i < n && v2l_scmp(v2lu_se(v2lu_rd(ssb, i)), o, h) == 1 {
+            let po = 0;
+            let ph = 0;
+            if v2lu_pon() == 1 {
+                po = v2lu_p8(o);
+                ph = v2lu_p8(h);
+            }
+            if i < n && v2lu_seq(ssb, i, o, h, po, ph) == 1 {
                 i = wadd(i, 1);
             }
-            v2lu_wr(sdb, k, (l << 32) | js);
+            v2lu_wrp(sdb, k, (l << 32) | js, po, ph);
             k = wadd(k, 1);
             js = wadd(js, 1);
         } else {
@@ -1939,6 +2153,7 @@ fn v2lu_add(l: u64) -> u64 {
 // The union rebuilt from the live layers.
 fn v2lu_rebuild() -> u64 {
     v2lu_stale = 0;
+    v2lu_pcoll = 0;
     v2lu_na = 0;
     v2lu_ns = 0;
     let l = 0;
@@ -2105,6 +2320,7 @@ fn v2lu_drop(k: u64) -> u64 {
                 w = v2lu_wbit(nl, j);
             }
             v2lu_wr(a, y, (nl << 32) | j | w);
+            v2lu_pmv(a, x, y);
             y = wadd(y, 1);
         }
         x = x + 1;
@@ -2121,6 +2337,7 @@ fn v2lu_drop(k: u64) -> u64 {
         let l = (r >> 32) & 0xFFFF;
         if l >= k {
             v2lu_wr(sb, y, ((l - k) << 32) | (r & 0xFFFFFFFF));
+            v2lu_pmv(sb, x, y);
             y = wadd(y, 1);
         }
         x = x + 1;
@@ -2161,6 +2378,31 @@ fn v2lu_wbit(l: u64, j: u64) -> u64 {
     return 0;
 }
 
+// Every kept prefix against its entry (TL_V2LU_KEEP=2 and TL_V2LU_PFX=2):
+// a difference halts (75).
+fn v2lu_pcheck() -> u64 {
+    if v2lu_pon() == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < v2lu_na && i < V2LU_CAP fuel V2LU_CAP {
+        let e = v2lu_ae(v2lu_rd(v2lu_ac, i));
+        if v2lu_prd(v2lu_ac, i, 0) != v2lu_p8(mpt_sl(e, V2L_AE, 0, 32)) {
+            return v2l_halt(75);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < v2lu_ns && i < V2LU_CAP fuel V2LU_CAP {
+        let r = v2lu_se(v2lu_rd(2 + v2lu_sc, i));
+        if v2lu_prd(2 + v2lu_sc, i, 0) != v2lu_p8(mpt_sl(r, V2_SSE, 0, 32)) || v2lu_prd(2 + v2lu_sc, i, 1) != v2lu_p8(mpt_sl(r, V2_SSE, 32, 32)) {
+            return v2l_halt(75);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // TL_V2LU_KEEP=2's copy of the kept union (two V2LU_B arrays), mapped once.
 var v2lu_kready: u64;
 @once fn v2lu_kinit() -> u64 {
@@ -2179,6 +2421,7 @@ var v2lu_kready: u64;
 fn v2lu_kcheck() -> u64 {
     v2lu_init();
     v2lu_kinit();
+    v2lu_pcheck();
     let na = v2lu_na;
     let ns = v2lu_ns;
     if na > V2LU_CAP || ns > V2LU_CAP || v2lu_cka == 0 || v2lu_cks == 0 {
@@ -2217,7 +2460,19 @@ fn v2lu_kcheck() -> u64 {
     while lo < hi && it < 64 fuel 64 {
         it = it + 1;
         let mid = wadd(lo, wsub(hi, lo) / 2);
-        let c = pf_cmp(v2lu_ae(v2lu_rd(v2lu_ac, mid)), hk);
+        let c = 1;
+        if v2lu_pon() == 1 {
+            let o = v2lu_prd(v2lu_ac, mid, 0);
+            let kp = v2lu_p8(hk);
+            if o < kp {
+                c = 0;
+            } else if o > kp {
+                c = 2;
+            }
+        }
+        if c == 1 {
+            c = pf_cmp(v2lu_ae(v2lu_rd(v2lu_ac, mid)), hk);
+        }
         if c == 1 {
             return mid;
         }
@@ -2230,6 +2485,29 @@ fn v2lu_kcheck() -> u64 {
     return V2_NONE;
 }
 
+// v2lu_slo's compare from the prefixes: 0 the reference sorts below
+// (hk, lo8), 2 at or above, 3 when the entry must tell.
+@span(hk, 32) fn v2lu_pslo(b: u64, x: u64, hk: u64, lo8: u64) -> u64 {
+    if v2lu_pon() == 0 {
+        return 3;
+    }
+    let o = v2lu_prd(b, x, 0);
+    let kp = v2lu_p8(hk);
+    if o < kp {
+        return 0;
+    }
+    if o > kp {
+        return 2;
+    }
+    if v2lu_powner() == 0 || v2lu_pm == 4 {
+        return 3;
+    }
+    if v2lu_prd(b, x, 1) < lo8 {
+        return 0;
+    }
+    return 2;
+}
+
 // The first union slot position at or above (hk, hslot first 8 bytes lo8).
 @span(hk, 32) fn v2lu_slo(hk: u64, lo8: u64) -> u64 {
     v2lu_fresh();
@@ -2239,13 +2517,16 @@ fn v2lu_kcheck() -> u64 {
     while lo < hi && it < 64 fuel 64 {
         it = it + 1;
         let mid = wadd(lo, wsub(hi, lo) / 2);
-        let r = v2lu_se(v2lu_rd(2 + v2lu_sc, mid));
-        let c = pf_cmp(r, hk);
-        if c == 1 {
-            if v2_k8(mpt_sl(r, V2_SSE, 32, 32)) < lo8 {
-                c = 0;
-            } else {
-                c = 2;
+        let c = v2lu_pslo(2 + v2lu_sc, mid, hk, lo8);
+        if c == 3 {
+            let r = v2lu_se(v2lu_rd(2 + v2lu_sc, mid));
+            c = pf_cmp(r, hk);
+            if c == 1 {
+                if v2_k8(mpt_sl(r, V2_SSE, 32, 32)) < lo8 {
+                    c = 0;
+                } else {
+                    c = 2;
+                }
             }
         }
         if c == 0 {
@@ -2280,7 +2561,9 @@ fn v2lu_kcheck() -> u64 {
 // Counters: 0 merges into the union, 1 rebuilds, 2 accounts, 3 slots;
 // TL_V2LU_KEEP's 4 drops it took in place, 5 carries a view did not match,
 // 6 their time (us), 7 wipe bits searched for in the layers, 8 compares
-// with a rebuild (TL_V2LU_KEEP=2), 9 1 when on.
+// with a rebuild (TL_V2LU_KEEP=2), 9 1 when on; TL_V2LU_PFX's 10 compares
+// the prefixes decided, 11 those that went to the entries, 12 1 after a
+// prefix collision.
 @total fn v2lu_stat(i: u64) -> u64 {
     if i == 0 {
         return v2lu_adds;
@@ -2308,6 +2591,15 @@ fn v2lu_kcheck() -> u64 {
     }
     if i == 8 {
         return v2lu_kchecks;
+    }
+    if i == 10 {
+        return v2lu_pdec;
+    }
+    if i == 11 {
+        return v2lu_pfall;
+    }
+    if i == 12 {
+        return v2lu_pcoll;
     }
     if v2lu_kmode >= 2 {
         return 1;

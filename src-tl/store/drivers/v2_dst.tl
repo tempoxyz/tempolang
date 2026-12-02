@@ -948,6 +948,28 @@ var vd_jwords: [u8; 48] = "v2_dst join joins=| edge=| fs_chunks=|";
 var vd_fawords: [u8; 32] = "v2_dst fadv given=| refused=|";
 var vd_luwords: [u8; 64] = "v2_dst v2lu| drops=| miss=| us=| wsearch=| checks=|";
 var vd_lurd: [u8; 8] = " reader";
+var vd_lupwords: [u8; 48] = "v2_dst v2lu pfx dec=| fall=| coll=|";
+
+// "v2_dst v2lu pfx dec= fall= coll=" (TL_V2LU_PFX, store/v2_delta.tl
+// v2lu_stat 10-12): compares the key prefixes decided, those that went to
+// the entries, and 1 after a prefix collision.
+fn vd_lup_line() -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < 3 fuel 3 {
+        while i < 48 && vd_lupwords[i] != '|' && vd_lupwords[i] != 0 fuel 48 {
+            put(vd_lupwords[i]);
+            i = i + 1;
+        }
+        if i < 48 {
+            i = i + 1;
+        }
+        put_num(v2lu_stat(k + 10));
+        k = k + 1;
+    }
+    put(10);
+    return 0;
+}
 
 // "v2_dst v2lu drops= miss= us= wsearch= checks=" (TL_V2LU_KEEP, store/
 // v2_delta.tl v2lu_stat 4-8): the drops this process's union took in
@@ -4584,6 +4606,9 @@ fn main() -> u64 {
     }
     if v2lu_keep() != 0 {
         vd_lu_line(0);
+    }
+    if v2lu_pmode() != 0 {
+        vd_lup_line();
     }
     vd_word(0);
     put(vd_mode);
