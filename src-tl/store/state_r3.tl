@@ -182,7 +182,7 @@ enum Sr3Tries {
     Kept,
 }
 var sr3_tries: Sr3Tries;
-var sr3_shr: u64;                  // sr3_share's result at the last fork (0: the pool is shared)
+var sr3_shr: u64;                  // sr3_share's last result (sr3_cfg, sr3_reshare; 0: the pool is shared)
 var sr3_n_drop: u64;               // drops
 var sr3_b_drop: u64;               // the pool bytes in use at the last drop
 // the posted root (sr3_post, sr3_take)
@@ -326,7 +326,7 @@ var sr3_prepd: u64;
     // load and any fork), so neither r3's workers nor any other process
     // forked later holds a copy-on-write image of it (sr3_share)
     sr3_shok = 1;
-    sr3_share(1);
+    sr3_shr = sr3_share(1);
     return 1;
 }
 
@@ -549,7 +549,8 @@ fn sr3_reshare() -> u64 {
         return 0;
     }
     sr3_scan();
-    return sr3_share(1);
+    sr3_shr = sr3_share(1);
+    return sr3_shr;
 }
 
 // Before a fork of the workers: the provider's index of this base built here
@@ -565,7 +566,6 @@ fn sr3_prefork() -> u64 {
         xpm_cx_build();
     }
     sr3_scan();
-    sr3_shr = sr3_share(0);
     return sr3_fork_skip(1);
 }
 
@@ -601,26 +601,6 @@ fn sr3_pool_drop() -> u64 {
         flush();
     }
     return 0;
-}
-
-// The first start: r3_start sets up the JIT keccak and maps r3's shared
-// memory, first-use allocations kept out of the run phase (a root reaches
-// here from the node's run-phase paths); later starts are r3_respawn's,
-// which allocates nothing.
-var sr3_once: u64;
-@once fn sr3_first(r: u64, inl: u64) -> u64 {
-    if sr3_once == 1 {
-        return 0;
-    }
-    sr3_once = 1;
-    if inl == 0 {
-        sr3_prefork();
-    }
-    let e = r3_start(r, inl, sr3_flush);
-    if inl == 0 {
-        sr3_fork_skip(0);
-    }
-    return e;
 }
 
 // r3 started (or started again) over the tries as they are: the caller has
