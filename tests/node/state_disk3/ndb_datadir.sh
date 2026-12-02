@@ -20,7 +20,7 @@ FE=0xfeec000000000000000000000000000000000000
 python3 -I tests/store/temposb_gen.py "$W/d1.bin" "$P0,$P1,$FE" 300 --blocks-per-addr 2 --seed 7 --zero-every 7 --dup-every 11
 python3 -I tests/node/state_disk3/nonce_dump.py "$W/d1.bin" 100 3
 DD="$W/dd"
-TL_DATADIR_V2=1 TL_DATADIR_TOOL="$DT2" bash scripts/harness/tl-datadir init-from-binary-dump --chain "$G" --datadir "$DD" "$W/d1.bin" > "$W/imp.log" 2>&1
+TL_V2_PREIMAGES=1 TL_DATADIR_V2=1 TL_DATADIR_TOOL="$DT2" bash scripts/harness/tl-datadir init-from-binary-dump --chain "$G" --datadir "$DD" "$W/d1.bin" > "$W/imp.log" 2>&1
 SF="$DD/tempolang/state.v2"
 TL_D3_NDB=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_V3_RT_MIB=1 "$S3" 30 1 0 16 "$SF" 1 1 100 < "$W/g.lines" > "$W/ndb.out" 2>&1
 grep -q '^state_disk3: ndb on' "$W/ndb.out" || { bad "NDB did not start"; exit 1; }
