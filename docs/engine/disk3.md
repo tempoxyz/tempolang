@@ -1894,6 +1894,35 @@ ms, past the lead. W's selection costs 7.0-7.3 us/tx here (classify 3.4-3.6, mer
 (12.2, above). Rust tempo's replay (scripts/engine/xe_box.sh verify, VERIFY_TL=0) of one chain per arm ran 30 min at ~14 s a block and
 was stopped unfinished (the d3 chain at block 126 of 654), so these chains are not verified.
 
+**The take fixed, on a bench box, 2026-12-02, 437560b98: pwe still loses to pipe.** 437560b98 takes a deadline-cut worker job
+posted before its call on its body (00d96f4b2), prints a PQX line for a job not taken (fe353bca9), and adds TL_D3_PWPIN (off,
+not set here). The same box type and settings as the row above: an m4-metal-large bench box (EPYC 9254, performance governor, 48
+busy loops 3,350-3,375 MHz), lone validator, bloat10gf, 150k offered, CPUS=0-7 COLD=1 (MEM_CAP not applied), TXGEN_CPUS=8-23
+TXGEN_PIPES=4 LOAD_ACCOUNTS=1250 --max-pending 0, 90 s cold and warm phases. One STATE_FILES=disk3 PIPE_PROPOSE=1 bundle
+(0.1.0-tempolang+437560b9898b); the arms are env wrappers, rotated, N=3 per arm. Blocks of 1,000+ transactions; P wait is
+node_propose's wait_us; PQ means (p50) over the taken jobs; why=7 counts PP lines with why=7 over those blocks:
+
+| Arm (env) | Included tx/s, cold | warm | interval | P wait | PP call | jobs taken (early) / blocks | PQ post, wait, take | W exec, W selection | why=7 |
+|---|---|---|---|---|---|---|---|---|---|
+| d3 (TL_PIPE=0) | 57,658, 57,046, 56,428 (57,044) | 59,596, 62,110, 62,397 (61,368) | 401 ms | 318 ms | - | - (24.4k txs a block) | - | - (L x= 9.9-10.0 us/tx) | - |
+| pipe (TL_PIPE=1 TL_D3_R3=1) | 43,513, 44,961, 43,776 (44,084) | 47,578, 49,222, 48,926 (48,576) | 367 ms | 298 ms | 291 ms | - (16.9k txs a block) | - | - (L x= 12.4 us/tx) | 0, 0, 0 |
+| pwe (+ TL_D3_PW=1 TL_D3_PWE=1) | 27,959, 28,424, 27,846 (28,076) | 41,356, 41,761, 41,931 (41,682) | 321 ms | 262 ms | 222 ms | 600 (599)/600, 604 (603)/604, 603 (602)/603 (10.8k txs a block) | 34.7, 178 (p50 182-191), 35 ms | 16.5-16.8 us/tx, - | 0, 0, 0 |
+| pwsele (+ TL_D3_PWSEL=1) | 21,762, 20,880, 20,600 (21,081) | 24,870, 24,487, 24,253 (24,537) | 405 ms | 363 ms | 350 ms | 459 (456)/460, 449 (448)/450, 444 (443)/444 (9.5k txs a block) | 8.6, 231 (p50 243-251), 110 ms | 16.3-17.6 us/tx, 7.2-7.3 us/tx | 1, 1, 1 |
+
+The fix does what it set out to do: why=7 went from 262 of 310 blocks at 1fa0597eb to 0 in every pwe run, pwe printed no PQX
+line, and every job was posted early and taken (eposted = etaken). It still loses: against pipe, pwe is -36.3% cold and -14.2%
+warm, pwsele -52.2% and -49.5% (ranges apart in every pair; pipe is -22.7% and -20.8% against d3). The interval falls (367 to
+321 ms), but a block holds 10.8k transactions against pipe's 16.9k. The job is posted ~44 ms before its call (PQ age_us), runs
+222 ms with W at 16.5-16.8 us/tx (L executes at 12.4 us/tx in pipe), so the call still waits 178 ms at the take, and the block
+carries what the job selected at its post. Cold is worse: over each pwe run's first 95 s of blocks the blocks average
+9.5-9.7k transactions and the jobs 245-248 ms (wait 204-207 ms), against 11.8-11.9k and 200-204 ms after (pipe: 16.0-16.3k,
+then 17.5-17.7k). pwsele adds W's selection (7.2-7.3 us/tx), a 110 ms take and 117-119 empty-selection failures a run (PQX
+st=3 why=9, PWF w=9). Shadow counters stayed at refused=0 resync=0 mismatch=0 ckbad=0 in every pwe and pwsele run. Rust
+tempo's replay (scripts/engine/xe_box.sh verify, VERIFY_TL=0, RR_CHUNK=25: each block's header, tx root, senders, gas,
+receipts root and bloom checked, the state root at every 25th block) accepted one chain per arm in full, every block to the
+run's last finalized one with its hash: d3 650 of 650, pipe 672 of 672, pwe 732 of 732, pwsele 583 of 583, all_ok. The other
+two rounds' chains are not verified. TL_D3_PWPIN was not measured.
+
 ## 13. The xe seam: disk3 as xe's cold tier
 
 The in-memory execution engine xe keeps the tip of every key it touches in its own arenas, so disk3 makes no
