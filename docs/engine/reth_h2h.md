@@ -162,13 +162,41 @@ For r3, from reth:
   17-23 us/tx even pruning every block, so r3 can evict and reveal from
   disk3 at a cost well under its own budget per transaction.
 
+## Why r3's median close-to-root is above reth's
+
+r3's close-to-root is the block's hashing, done at the close: each of its 8
+workers takes about 15-17k marked writes a block, under FLUSH 16,384, so no
+hash-ahead pass runs inside a block (the 100 GiB arm: worker_us_tx ahead
+0.01, phase1 2.24, so 11.2 ms of phase 1 a worker against 11.3 ms to the
+root; wakes, barriers, phase 2 and the fold are about 0.2 ms). reth hashes
+as the updates arrive and leaves less to the end, at 10x the CPU. The late
+passes (store/r3.tl r3_config_tail, docs/engine/r3.md "The close's
+timeline and the late passes") hash before the block ends; on the Hand they
+cut the close's hashes 5.5-6x. Box A/B:
+`R=8 TXS=40000 BLOCKS=140 BLOATS="0 41000000 420000000" TAILS="0 1 1024"
+CPUS=0-15 sh scripts/engine/r3_bench.sh 3`.
+
+## r3 over disk3's provider on reth's keys
+
+scripts/engine/r3_v3_bench.sh (store/drivers/r3_v3_bench.tl) builds a
+datadir v2 holding sr-h2h gen's state (the same keys and values, staged
+through v2's write path in key-ordered batches, each big trie at an
+import's bucket depth) and runs r3_bench's blocks with R forked r3 workers
+over store/v3_r3p.tl. Its roots are reth's: the built datadir's root8
+equals sr-h2h gen's at BLOAT 100,000 (8689540064150000005) and 41M
+(10934072819223944619), and after 5 + 140 blocks the run's equals reth's
+(no bloat 7655881902176194142, 10 GiB 10425107832240469736). On the Hand
+(R=3, ratios) its worker CPU is within ~10% of r3_bench's at the same
+shape, with no reveals in the measured blocks (a cold start's 93k reveals
+land in the 5 warm blocks). Box: `CPUS=0-15 BLOATS="0 41000000 420000000"
+TAILS="0 1" DATA=/data/r3v3 sh scripts/engine/r3_v3_bench.sh 3`.
+
 ## Not measured yet
 
-- The 100 GiB shape (420M leaves per token trie; about 40 minutes to
-  generate reth's MDBX on the box).
-- r3 over disk3's provider (store/v3_r3p.tl) at these shapes. In this
-  workload r3 makes no reveals in the measured blocks, so its provider is
-  not called there.
+- r3 over disk3's provider on the box (above), and r3 after a cold start:
+  disk3 restarts r3 every TL_D3_R3_EPOCH finalizations, and the first
+  blocks after a start reveal from the provider (93k reveals over 5 blocks
+  at 10 GiB, 23 s for the first block on the Hand without a warm-up).
 
 ## Reproduce
 
