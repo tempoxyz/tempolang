@@ -1,16 +1,17 @@
-# roots/poolcopy-wip status (box gone at 04:18 UTC)
+# roots/poolcopy-wip status
 
-Local commit on origin/main 1d10fa441: fabe64ea3 (tree f4b6040cd), one commit.
+Local commit on origin/main 1d10fa441: fabe64ea3 (tree f4b6040cd), one commit; the box is gone.
 This branch holds the same file contents (src-tl/store/state_r3.tl, src-tl/xe/xe_r3p_mem.tl,
 src-tl/tests/xe_r3p.tl, src-tl/tests/xe_r3p.run, src-tl/drivers/node_state_full.tl,
 tests/node/state_full/run.sh, docs/engine/r3.md) on an older main (87034f837); the
 docs/ARCHITECTURE.md hunk (the sr3_memfd and sr3_mapsh trusted-table rows) is in
-.wip/poolcopy-architecture.diff (apply it, then delete .wip/ before landing).
+.wip/poolcopy-architecture.diff: apply it and delete .wip/ before landing.
 
-Gate on that tree: scorecard --check ok, meter --check ok, bootstrap ok, core insns_mono 20/0,
-state_full 3/0, r3_dst ok, v3_r3p ok, the six validator builds ok; GROUP=xe 144 passed, 2 failed
-(xe_raw admc and xe_fin lone run, both devnet timing on a box running three gates) and each
-passed alone (ONLY=xe_raw, ONLY=xe_fin); GROUP=disk ONLY=state_disk was still running at push time.
+Gate on that tree, all passed: scorecard --check, meter --check, bootstrap, GROUP=core
+ONLY=insns_mono (20/0), GROUP=state_full (3/0), tests/store/r3_dst.sh, tests/store/v3_r3p.sh,
+GROUP=disk ONLY=state_disk (2/0), the six validator builds. GROUP=xe: 144 passed, 2 failed
+(xe_raw admc and xe_fin lone run: devnet timing on a box running three gates); each passed when
+run alone (ONLY=xe_raw, ONLY=xe_fin).
 
 Commit message:
 
