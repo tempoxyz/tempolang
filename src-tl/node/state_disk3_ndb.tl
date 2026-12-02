@@ -383,8 +383,9 @@ fn d3n_begin(ep: u64) -> u64 {
 
 // Before v2's finalization of block (srs: r3's storage roots for it, srn
 // bytes): the block's record appended and synced, the table's block
-// published, and v2 told the account's storage root when the block changed
-// it. 0, or exits 77 on a failed or refused WAL write.
+// published, the cells it makes due removed (ndb_reap), and v2 told the
+// account's storage root when the block changed it. 0, or nonzero on a
+// failed or refused WAL write (the caller stops the store).
 @span(srs, srn) fn d3n_finish(block: u64, srs: u64, srn: u64) -> u64 {
     if d3n_mode != D3Ndb.On {
         return 0;
@@ -412,6 +413,12 @@ fn d3n_begin(ep: u64) -> u64 {
         return 74 + rc;
     }
     ndb_publish(d3n_ep, block, bufaddr(d3n_root));
+    // the cells zeroed NDB_R epochs ago removed (readers that old are refused)
+    let rr = ndb_reap(d3n_ep);
+    if rr != 0 {
+        d3n_say(bufaddr(d3n_m_wal), 48, 70 + rr);
+        return 70 + rr;
+    }
     let i = block & (D3N_BR - 1);
     d3n_bb[i] = block;
     d3n_be[i] = d3n_ep;
@@ -460,7 +467,11 @@ fn ndb_ck_start(m: u64) -> u64 {
     if d3n_can == 1 {
         named = wadd(m, 1);
     }
+    // reaps wait while the scan runs (store/ndb.tl ndb_scan_set); one that
+    // moved cells anyway fails it (2: no checkpoint this generation)
+    ndb_scan_set(r3s_now());
     let rc = ndbc_write(1 + (gen & 1), gen, named, d3n_be[i], r, d3n_bs[i], d3n_bo[i]);
+    ndb_scan_set(0);
     if rc == 0 {
         d3n_ckb = wadd(m, 1);
         d3n_ckg = gen;

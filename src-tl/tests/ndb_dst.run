@@ -1,10 +1,16 @@
 # The Nonce precompile's database (store/ndb.tl, store/ndb_log.tl) against
 # its model (tests/ndb_dst.tl): SEED EPOCHS DIR [CANARY]. A forked reader at
-# older epochs, a checkpoint at EPOCHS / 2, a restart from it and the WAL.
+# older epochs while the owner reaps, a checkpoint at EPOCHS / 2 with reaps
+# paused and one unpaused (refused when a reap moved cells), a restart from
+# the first and the WAL. 2000 epochs churn about a million keys through the
+# table, whose live cells must stay bounded.
 # Canaries: 1 a checkpoint one block off is refused (6), 2 readers that
-# ignore versions and 3 a replay one record short are caught (1).
+# ignore versions, 3 a replay one record short and 4 readers and scans that
+# ignore the generation are caught (1).
 1 200 $B/ndb1
 2 120 $B/ndb2
+4 2000 $B/ndb4
 !6 3 120 $B/ndbc1 1
 !1 3 120 $B/ndbc2 2
 !1 3 120 $B/ndbc3 3
+!1 3 120 $B/ndbc4 4
