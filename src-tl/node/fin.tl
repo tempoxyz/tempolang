@@ -90,7 +90,7 @@ var nfin_r_view: View;
     return wsub(c, 87);
 }
 
-fn nfin_init() -> u64 {
+@once fn nfin_init() -> u64 {
     if nfin_ready == 1 {
         return 0;
     }
@@ -116,25 +116,20 @@ fn nfin_init() -> u64 {
     return 0;
 }
 
-// The arena blocks nfin_init allocates, as spans.
+// The arena blocks nfin_init allocates, as spans: each getter runs the
+// @once nfin_init (a no-op once it ran), so none can see a block missing.
 @span(return, NFIN_IDB) fn nfin_idsp() -> u64 {
-    if nfin_ids == 0 {
-        exit(72);
-    }
+    nfin_init();
     return nfin_ids;
 }
 
-@halts("unreviewed") @span(return, 4096) fn nfin_bufp() -> u64 {
-    if nfin_buf == 0 {
-        exit(72);
-    }
+@span(return, 4096) fn nfin_bufp() -> u64 {
+    nfin_init();
     return nfin_buf;
 }
 
-@halts("unreviewed") @span(return, 96) fn nfin_ltidp() -> u64 {
-    if nfin_lt_id == 0 {
-        exit(72);
-    }
+@span(return, 96) fn nfin_ltidp() -> u64 {
+    nfin_init();
     return nfin_lt_id;
 }
 

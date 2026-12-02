@@ -87,7 +87,7 @@ var sn_cna: u64;       // the accounts, slots and codes the last snapshot body w
 var sn_cns: u64;
 var sn_cnc: u64;
 
-@total fn sn_init() -> u64 {
+@once @total fn sn_init() -> u64 {
     if sn_ready == 1 {
         return 0;
     }
@@ -105,74 +105,55 @@ var sn_cnc: u64;
     return 0;
 }
 
-// The buffers sn_init made, as spans (halt before it).
+// The buffers sn_init makes, as spans: each getter runs the @once sn_init
+// (a no-op once it ran), so none can see a buffer missing.
 @span(return, SN_BUF) fn sn_b() -> u64 {
-    if sn_buf == 0 {
-        exit(81);
-    }
+    sn_init();
     return sn_buf;
 }
 
 @span(return, 256) fn sn_s() -> u64 {
-    if sn_scr == 0 {
-        exit(81);
-    }
+    sn_init();
     return sn_scr;
 }
 
 @span(return, SN_PATH) fn sn_pp() -> u64 {
-    if sn_path == 0 {
-        exit(81);
-    }
+    sn_init();
     return sn_path;
 }
 
 @span(return, SN_PATH) fn sn_tp() -> u64 {
-    if sn_tmp == 0 {
-        exit(81);
-    }
+    sn_init();
     return sn_tmp;
 }
 
 @span(return, SN_PATH) fn sn_lp() -> u64 {
-    if sn_lpath == 0 {
-        exit(81);
-    }
+    sn_init();
     return sn_lpath;
 }
 
 @span(return, SN_KW) fn sn_ks() -> u64 {
-    if sn_ksrc == 0 {
-        exit(81);
-    }
+    sn_init();
     return sn_ksrc;
 }
 
 @span(return, SN_KW) fn sn_kl() -> u64 {
-    if sn_klen == 0 {
-        exit(81);
-    }
+    sn_init();
     return sn_klen;
 }
 
 @span(return, SN_KW) fn sn_kd() -> u64 {
-    if sn_kdst == 0 {
-        exit(81);
-    }
+    sn_init();
     return sn_kdst;
 }
 
 @span(return, SN_KW) fn sn_kc() -> u64 {
-    if sn_kcell == 0 {
-        exit(81);
-    }
+    sn_init();
     return sn_kcell;
 }
 
 @span(return, SN_KO) fn sn_ko() -> u64 {
-    if sn_kout == 0 {
-        exit(81);
-    }
+    sn_init();
     return sn_kout;
 }
 
