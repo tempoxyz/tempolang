@@ -457,6 +457,18 @@ fn pb_stats() -> u64 {
     na_enum(pb_n_sp_abort);
     na_eput(47);
     na_enum(pb_n_sp_unled);
+    if pb_sver != 0 {
+        na_eputs(bufaddr(pb_m3), 37);
+        na_enum(pb_n_xopen);
+        na_eput(47);
+        na_enum(pb_n_xclose);
+        na_eput(47);
+        na_enum(pb_n_xabort);
+        na_eput(47);
+        na_enum(pb_n_xagain);
+        na_eput(47);
+        na_enum(pb_n_xunsend);
+    }
     return 0;
 }
 
@@ -939,5 +951,48 @@ fn pb_fx_gone() -> u64 {
     return 0;
 }
 
+
+// ---- xe's build (TL_SVER) ----
+//
+// TL_SVER=1 (default 0: off, nothing above or in xe changes): a
+// STATE_FILES=xe validator's proposal through xe's pipeline (src-tl/xe/
+// xe_pipe.tl xg_propose1, TL_XE=3) streams its block as version 1 parts as
+// it builds, in the block's final order, through the glue's vg_bp_open /
+// vg_bp_put / vgb_bp_flush / vg_bp_close: the hooks are src-tl/xe/
+// xe_glue.tl's xbp_* (xe's build calls none of the pb_* above; the old
+// path it falls back to streams through them as TL_BP=1's). TL_SVER turns
+// TL_BP=1's mode on (vg_bp 1) when the node input set none ("I"), so the
+// receivers check each ended stream against its channel 3 block as they do
+// TL_BP=1's ("bp match/mismatch"). The parts leave
+//   part 0  the env and the hot segment, as soon as x3_hot ordered it
+//           (xe_x3.tl x3_order: those positions are final)
+//   next    the general segment, once the execution rounds left it final
+//   final   the digest and the count, right after the seal: before
+//           xe_fin_keep, JOURNAL.cand's fdatasync and the channel 3 block
+// (a part carries BP_TXS transactions or BP_BYTES bytes at most, so a
+// segment may take several). The stats line adds "bp xe
+// open/close/abort/again/unsend": streams opened, ended with their final
+// part, aborted (an execution or seal that failed, a part that did not go
+// out), sent again from part 0 (the block's first transactions not the
+// ones sent), and ended but dropped (the glue declined the block: its
+// abort part, as pb_sp_drop's).
+var pb_k_sver: [u8; 16] = "TL_SVER=";
+var pb_sver: u64;                  // TL_SVER (pb_sver_conf)
+var pb_n_xopen: u64;
+var pb_n_xclose: u64;
+var pb_n_xabort: u64;
+var pb_n_xagain: u64;
+var pb_n_xunsend: u64;
+var pb_m3: [u8; 40] = " bp xe open/close/abort/again/unsend ";
+
+// node_start, after the node input (read_in): TL_SVER, read once; with it
+// on and no "I" line, TL_BP=1's mode (vg_bp_mode: this process sends).
+fn pb_sver_conf() -> u64 {
+    pb_sver = imp_env(bufaddr(pb_k_sver), 8, 0);
+    if pb_sver != 0 && vg_bp == 0 {
+        vg_bp = vg_bp_mode(1);
+    }
+    return pb_sver;
+}
 
 unitless pb_off "turns the stream off (a verb): clears pb_live and imp_bp_on and returns 0, not an offset";

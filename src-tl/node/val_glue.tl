@@ -1821,6 +1821,7 @@ fn node_start(gen: u64) -> u64 {
     hd_static_init();
     nd_warm();    // the node's first-use buffers at startup, before any fork
     st_warm();    // the store's first-use mappings, before any fork (node/state_full.tl)
+    vg_svf_init();                // TL_SVER_FAULT, TL_SVER_PTX (tests)
     // the history ring's MiB (node/state_full.tl sfh_init; 0: its default)
     nd_sfh_mb = imp_env(bufaddr(vg_k_sfh), 10, 0);
     sf_hist_warm();               // that ring mapped now, before any fork (node/state_full.tl)
@@ -1862,6 +1863,7 @@ fn node_start(gen: u64) -> u64 {
     imp_epoch_len = ep_len;
     if_epoch_len = ep_len;
     read_in();
+    pb_sver_conf();                 // TL_SVER=1: xe's build streams its parts (node/pr_bp.tl)
     vg_state_presize();
     vg_recw = ly_count(LY_RCW);
     vg_spec = VG_SPEC;
@@ -3171,6 +3173,8 @@ fn vg_bp_stats() -> u64 {
     na_eput(47);
     na_enum(vg_n_bp_vdrop);
     vg_bp2_stats();
+    vg_sv_stats();
+    vg_sl_stats();
     return 0;
 }
 
@@ -3195,6 +3199,37 @@ fn vgb_bp_start(epoch: Epoch, view: View) -> u64 {
     vg_bp_sb = 0;
     vg_bp_stot = 0;
     return 1;
+}
+
+// TL_SVER_FAULT=<f> (tests only, tests/xe/multi.sh SVER_FAULT; read once
+// at node_start, default 0 off): each stream's parts reach this receiver
+// faulty, as from a faulty leader or link (vg_bp_in): part 1 (the second)
+// 1 dropped, 2 taken after part 2 (reordered), 3 taken twice (a
+// duplicate), 4 with a byte of its first transaction changed (a part that
+// does not match its block); 5 every final part naming another digest.
+// The streamed verify must fall back to the whole-block verify (net/
+// bparts.tl's order checks, vg_bp_blk's compare). TL_SVER_PTX=<k> (tests)
+// ends the leader's parts at k transactions (default and at most BP_TXS),
+// so a small block streams as several parts.
+var vg_svf_k1: [u8; 16] = "TL_SVER_FAULT=";
+var vg_svf_k2: [u8; 16] = "TL_SVER_PTX=";
+var vg_svf: u64;                   // the mode (0 off)
+var vg_bp_ptx: u64;                // a part's transactions at most (TL_SVER_PTX; 0: BP_TXS)
+var vga_svf_p: [u8; VG_BP_SCAP];   // a part taken faulty, or held (mode 2)
+var vg_svf_pn: u64;
+var vg_n_svf_in: u64;              // parts taken faulty
+
+fn vg_svf_init() -> u64 {
+    let m = imp_env(bufaddr(vg_svf_k1), 14, 0);
+    if m > 5 {
+        m = 0;
+    }
+    vg_svf = m;
+    vg_bp_ptx = imp_env(bufaddr(vg_svf_k2), 12, 0);
+    if vg_bp_ptx > BP_TXS {
+        vg_bp_ptx = 0;
+    }
+    return m;
 }
 
 // Sends the part being filled (final: with digest d and the stream's
@@ -3234,7 +3269,7 @@ fn vg_bp_put(t: u64, m: u64) -> u64 {
     if vg_bp_son == VgBpSon.Off {
         return 0;
     }
-    if vg_bp_sk >= BP_TXS || (vg_bp_sk > 0 && wadd(vg_bp_sb, m) > BP_BYTES) {
+    if vg_bp_sk >= BP_TXS || (vg_bp_ptx > 0 && vg_bp_sk >= vg_bp_ptx) || (vg_bp_sk > 0 && wadd(vg_bp_sb, m) > BP_BYTES) {
         let pk = np_pf_ib(NP_PF_BP);
         let fr = vgb_bp_flush(0, bufaddr(vga_bp_z32));
         np_pf_ie(pk, NP_PF_BP);
@@ -4847,6 +4882,833 @@ fn vg_bp2_poll(now: u64) -> u64 {
     return 0;
 }
 
+// ---- the same-leader shortcut (TL_SLEAD) ----
+//
+// TL_SLEAD=1 (read once; default 0: off, nothing here runs): a validator
+// that just proposed view v's block n and is also the known leader of view
+// v + 1 (its early seed elected it: consensus sx_leader) builds n + 1 on
+// its own post-state of n at once, in the next node_idle (n's proposal,
+// its notarize vote and its parts go out first), and holds it; the
+// proposal of view v + 1 on parent n (node_propose) then answers with it.
+// So such a height costs max(the build, n's notarization) instead of
+// their sum: n's leader never verifies n (it built it) and no longer waits
+// for n's notarization to start building. The held block is a proposal
+// like any other (built through xe, kept in JOURNAL.cand before any vote,
+// its parts streamed as it builds: node/pr_bp.tl), proposed only in its
+// own view on its own parent: a proposal for anything else drops it (its
+// parts aborted, vg_bp_unsend; its refs back to xe's queue at the next
+// finalization poll, as for any block never finalized). Never near an
+// epoch boundary (an outcome or a dealer log may be due), nor while a
+// streamed verify runs (TL_SVER: its block is open). The stats line adds
+// " sl due/built/used/drop/fail".
+var vg_slk: [u8; 16] = "TL_SLEAD=";
+machine VgSlOn {
+    Unread, Off = 1, On = 2;
+    * -> Unread;
+    * -> Off;
+    * -> On;
+}
+var vg_sl: VgSlOn;
+machine VgSlSt {
+    None, Due = 1, Held = 2;
+    * -> None;
+    * -> Due;
+    * -> Held;
+}
+var vg_sl_st: VgSlSt;              // Due: node_idle builds it; Held
+var vga_sl_par: [u8; 32];          // n's digest
+var vg_sl_view: u64;               // v + 1
+var vg_sl_ep: Epoch;
+var vga_sl_out: [u8; 32];          // the held block's digest
+machine VgSlBon {
+    No, Out = 1;
+    * -> No;
+    * -> Out;
+}
+var vg_sl_bon: VgSlBon;            // its stream went out (vg_sl_bep, vg_sl_bv, vg_sl_bi: for its abort)
+var vg_sl_bep: Epoch;
+var vg_sl_bv: View;
+var vg_sl_bi: u64;
+var vg_n_sl_due: u64;
+var vg_n_sl_built: u64;
+var vg_n_sl_used: u64;
+var vg_n_sl_drop: u64;
+var vg_n_sl_fail: u64;
+var vg_m_sl: [u8; 32] = " sl due/built/used/drop/fail ";
+unitless vg_sl_view "a View kept plain: node_propose's view, as consensus passes it (sx_node_propose.view)";
+unitless vg_sl_note.view "a View kept plain: node_propose's";
+unitless vg_sl_take.view "a View kept plain: node_propose's";
+
+fn vg_sl_on() -> u64 {
+    if vg_sl == VgSlOn.Unread {
+        vg_sl = VgSlOn.Off;
+        if imp_env(bufaddr(vg_slk), 9, 0) >= 1 {
+            vg_sl = VgSlOn.On;
+        }
+    }
+    if vg_sl == VgSlOn.On {
+        return 1;
+    }
+    return 0;
+}
+
+// node_propose's block out of view (epoch e) went out: n + 1 pending
+// (vg_sl_st 1) unless a boundary is near; node_idle builds it once view +
+// 1's leader is known to be this validator (its early seed's partials come
+// as the others enter view, after this proposal), and forgets it when that
+// leader is another or the node's view reaches view + 1 first.
+@span(out, 32) fn vg_sl_note(out: u64, view: u64, e: Epoch) -> u64 {
+    if vg_sl_on() == 0 || vg_sl_st != VgSlSt.None || view >= 4611686018427387904 {
+        return 0;
+    }
+    if ep_len != 0 {
+        let ph = vg_height(out);
+        if ph == U64_ALL || wadd(ph, 2) >= ep_last(e) || vg_can_log(e, wadd(ph, 1)) == 1 || vg_can_log(e, wadd(ph, 2)) == 1 {
+            return 0;
+        }
+    }
+    mem_copy(bufaddr(vga_sl_par), out, 32);
+    vg_sl_view = view + 1;
+    vg_sl_ep = e;
+    vg_sl_st = VgSlSt.Due;
+    return 1;
+}
+
+// node_idle: the pending block, once this validator is known to lead its
+// view, built on n and held.
+fn vg_sl_build() -> u64 {
+    if vg_sl_st != VgSlSt.Due {
+        return 0;
+    }
+    if vg_sl_ep != vd_epoch || sx_view[0] >= vg_sl_view || vg_sl_view >= 4611686018427387904 {
+        vg_sl_st = VgSlSt.None;                // the view came first: the proposal builds as always
+        return 0;
+    }
+    let l = sx_leader(vg_sl_view);
+    if l == SX_NOLEADER {
+        return 0;                    // its leader not known yet
+    }
+    vg_sl_st = VgSlSt.None;
+    if l != sx_me[sx_inst] {
+        return 0;
+    }
+    vg_n_sl_due = wadd(vg_n_sl_due, 1);
+    if vt_sv_live == VtSvLive.On {
+        vg_n_sl_fail = wadd(vg_n_sl_fail, 1);
+        return 0;
+    }
+    vt_settle(VtSite.Propose);
+    vt_extra_n = 0;
+    vt_ctx_epoch = vg_sl_ep;
+    vt_ctx_pview = wsub(vg_sl_view, 1);
+    sx_participant_pk(vd_me, vgc_v32(VT_N + 1));
+    vt_build_ms = vg_build_ms;
+    vt_sel_ms = vg_sel_ms;
+    spv_drain();
+    pb_now = PbNow.Now;
+    pr_fx_dd = PrFxDd.On;
+    let si0 = vg_n_bp_sent;
+    let r = vgl_vt_node_propose(bufaddr(vga_sl_par), vg_sl_view, sx_now[0], bufaddr(vga_sl_out));
+    pr_fx_dd = PrFxDd.Off;
+    pb_end();
+    vt_extra_n = 0;
+    if r != 1 || vt_find(bufaddr(vga_sl_out)) >= VT_N {
+        vg_n_sl_fail = wadd(vg_n_sl_fail, 1);
+        return 0;
+    }
+    vg_sl_bon = VgSlBon.No;
+    if vg_n_bp_sent != si0 && vg_bp_sv == vg_sl_view {
+        vg_sl_bon = VgSlBon.Out;
+        vg_sl_bep = vg_bp_sep;
+        vg_sl_bv = vg_bp_sv;
+        vg_sl_bi = vg_bp_si;
+    }
+    vg_sl_st = VgSlSt.Held;
+    vg_n_sl_built = wadd(vg_n_sl_built, 1);
+    return 1;
+}
+
+// node_propose(parent, view) in epoch e: 1 with the held block at out when
+// it is that proposal's; else a held block is dropped, 0.
+@span(parent, 32, out, 32) fn vg_sl_take(parent: u64, view: u64, e: Epoch, out: u64) -> u64 {
+    if vg_sl_st == VgSlSt.Due {
+        vg_sl_st = VgSlSt.None;                // not built yet: the proposal builds now
+    }
+    if vg_sl_st != VgSlSt.Held {
+        return 0;
+    }
+    vg_sl_st = VgSlSt.None;
+    if view == vg_sl_view && e == vg_sl_ep && mem_eq(parent, bufaddr(vga_sl_par), 32) == 1 && vt_find(bufaddr(vga_sl_out)) < VT_N {
+        mem_copy(out, bufaddr(vga_sl_out), 32);
+        vg_n_sl_used = wadd(vg_n_sl_used, 1);
+        return 1;
+    }
+    if vg_sl_bon == VgSlBon.Out {
+        vg_bp_unsend(vg_sl_bep, vg_sl_bv, vg_sl_bi);
+    }
+    vg_n_sl_drop = wadd(vg_n_sl_drop, 1);
+    return 0;
+}
+
+fn vg_sl_stats() -> u64 {
+    if vg_sl != VgSlOn.On {
+        return 0;
+    }
+    na_eputs(bufaddr(vg_m_sl), 29);
+    na_enum(vg_n_sl_due);
+    na_eput(47);
+    na_enum(vg_n_sl_built);
+    na_eput(47);
+    na_enum(vg_n_sl_used);
+    na_eput(47);
+    na_enum(vg_n_sl_drop);
+    na_eput(47);
+    na_enum(vg_n_sl_fail);
+    return 0;
+}
+// ---- streamed verify (TL_SVER) ----
+//
+// TL_SVER=1 (read once; default 0: nothing here runs, nothing new goes on
+// the wire): the stream of a view's leader (block parts, TL_BP 1 or 2: an
+// xe leader sends them as it builds, node/pr_bp.tl) executes here as it
+// arrives, in this process, on the consensus thread: node_idle runs at most
+// TL_SVER_K (VG_SV_K) of its transactions a pass (vg_sv_idle), so votes,
+// timeouts and intake run between them. A stream opens (vg_sv_open) once its
+// parent is verified (the tip, or a Valid block kept as an overlay,
+// node/voter.tl vt_sv_at) and xe's kernel can take it (src-tl/xe/xe_x3v.tl
+// xe_sv_begin, node/import.tl imp_sv_open on part 0's facts); one at a time,
+// the lower view first. node_verify for the stream's final digest
+// (vg_sv_take) runs what is left, then, once the channel 3 block came equal
+// to the stream (vg_bp_blk: env, extra data, every transaction, digest),
+// finishes it (vt_sv_finish: the header and body checks, the roots compared
+// as for any block) and answers from it. No vote before that verdict: the
+// block's notarize vote follows node_verify's 1 as for any block. Anything
+// else falls back to today's whole-block verify: a stream that ends or
+// misses a part (net/bparts.tl's aborts: a gap, a duplicate, a part out of
+// order, a timeout, the leader's abort), a block that differs from it, a
+// transaction the kernel does not run hot, a finish that does not match, or
+// a hook that must touch the state first (voter.tl vt_sv_guard). The verdict
+// of a stream that does not match is never used: its block is dropped and
+// verified whole, so a faulty leader's block is refused by the whole-block
+// path with its own code. TL_SVER_RX=0 keeps this side off.
+// Each finished stream prints "node: sv <view> <number> n=<txs> ok=<0|1>
+// why=<fallback reason> open_ms=<part 0 to the open> run_us=<its chunks'
+// us> chunks=<n> left=<txs run in node_verify> tail_us=<node_verify's us
+// running them> fin_us=<the finish's us> hinted=<senders the hints gave>";
+// the stats line adds " sv open/ok/fall/gone/late" (vg_sv_stats) and the
+// falls by reason (VG_SV_W*).
+const VG_SV_K = 512;               // transactions a node_idle pass runs at most (TL_SVER_K)
+const VG_SV_KMAX = 32768;          // a pass's transactions at most (PR_MAXTX)
+const VG_SV_W_OPEN = 1;            // its parent not verified, or the open failed
+const VG_SV_W_REC = 2;             // a record past its part
+const VG_SV_W_XE = 3;              // a transaction the kernel did not run hot
+const VG_SV_W_ABORT = 4;           // the stream was aborted (net/bparts.tl)
+const VG_SV_W_REUSE = 5;           // its slot taken by a newer stream
+const VG_SV_W_GONE = 6;            // a hook touched the state (vt_sv_guard)
+const VG_SV_W_SHORT = 7;           // node_verify came before its final part
+const VG_SV_W_BLK = 8;             // its block differs from it, or never came on channel 3
+const VG_SV_W_FIN = 9;             // the finish did not match (the whole verify decides)
+const VG_SV_W_SLOT = 10;           // no slot for its block
+const VG_SV_WN = 11;
+var vg_svk1: [u8; 16] = "TL_SVER=";
+var vg_svk2: [u8; 16] = "TL_SVER_RX=";
+var vg_svk3: [u8; 16] = "TL_SVER_K=";
+machine VgSvOn {
+    Unread, Off = 1, On = 2;
+    * -> Unread;
+    * -> Off;
+    * -> On;
+}
+var vg_sv: VgSvOn;
+var vg_sv_kp: u64;                 // TL_SVER_K
+machine VgSvSt {
+    None, Run = 1, Done = 2;
+    * -> None;
+    * -> Run;
+    * -> Done;
+}
+var vg_sv_st: VgSvSt;              // Run: its block open; Done: every transaction ran
+var vg_sv_s: u64;                  // its slot (net/bparts.tl's)
+var vg_sv_ep: Epoch;
+var vg_sv_view: View;
+var vg_sv_num: u64;
+var vga_sv_d: [u8; 32];            // its final part's digest (vg_sv_fin 1)
+machine VgSvFin {
+    No, Fin = 1;
+    * -> No;
+    * -> Fin;
+}
+var vg_sv_fin: VgSvFin;
+var vg_sv_tot: u64;                // the final part's count
+var vg_sv_ro: u64;                 // the records run: their bytes
+var vg_sv_k: u64;                  // and transactions
+machine VgSvBlk {
+    None, Same = 1, Differs = 2;
+    * -> None;
+    * -> Same;
+    * -> Differs;
+}
+var vg_sv_blk: VgSvBlk;            // its channel 3 block came, equal to it or not
+machine VgSvAb {
+    No, Ab = 1;
+    * -> No;
+    * -> Ab;
+}
+var vg_sv_ab: VgSvAb;              // net/bparts.tl aborted it (vgb_sx_abort)
+var vg_sv_t0: u64;                 // its open (us)
+var vg_sv_p0: u64;                 // its part 0's arrival (us)
+var vg_sv_ck: u64;                 // its chunks
+var vg_sv_rus: u64;                // their us
+var vg_sv_hg: u64;                 // its senders the hints gave (vg_sv_hints)
+var vg_sv_tv: [u64; 2];            // per slot (BP_NS): the view last tried + 1
+var vga_sv_h: [u8; 32];            // a transaction's hash
+var vg_n_sv_open: u64;
+var vg_n_sv_ok: u64;
+var vg_n_sv_fall: u64;
+var vg_n_sv_tx: u64;
+var vg_n_sv_why: [u64; 16];        // falls by reason (VG_SV_W*)
+var vg_m_sv: [u8; 32] = " sv open/ok/fall/gone/late ";
+var vg_m_svw: [u8; 16] = " sv_why ";
+var vg_m_svl: [u8; 16] = "node: sv ";
+
+fn vg_sv_on() -> u64 {
+    if vg_sv == VgSvOn.Unread {
+        vg_sv = VgSvOn.Off;
+        if imp_env(bufaddr(vg_svk1), 8, 0) >= 1 && imp_env(bufaddr(vg_svk2), 11, 1) != 0 {
+            vg_sv = VgSvOn.On;
+        }
+        vg_sv_kp = imp_env(bufaddr(vg_svk3), 10, VG_SV_K);
+        if vg_sv_kp == 0 || vg_sv_kp > VG_SV_KMAX {
+            vg_sv_kp = VG_SV_K;
+        }
+    }
+    if vg_sv == VgSvOn.On {
+        return 1;
+    }
+    return 0;
+}
+
+// The stream's state cleared, counted ok (w 0) or as a fall for reason w.
+@pre(w < 16) fn vg_sv_clear(w: u64) -> u64 {
+    if vg_sv_st == VgSvSt.None {
+        return 0;
+    }
+    vg_sv_st = VgSvSt.None;
+    vg_sv_s = BP_NS;
+    if w == 0 {
+        vg_n_sv_ok = wadd(vg_n_sv_ok, 1);
+    } else {
+        vg_n_sv_fall = wadd(vg_n_sv_fall, 1);
+        vg_n_sv_why[w] = wadd(vg_n_sv_why[w], 1);
+    }
+    return 0;
+}
+
+// The stream ends for reason w: its block dropped (voter.tl vt_sv_drop), the
+// state rewound; its block is verified whole.
+@pre(w < 16) fn vg_sv_stop(w: u64) -> u64 {
+    if vg_sv_st == VgSvSt.None {
+        return 0;
+    }
+    vt_sv_drop();
+    return vg_sv_clear(w);
+}
+
+// 1 when the stream ended (and its state is cleared): a hook dropped its
+// block (voter.tl vt_sv_guard), net/bparts.tl aborted it, or its block
+// differs from it.
+fn vg_sv_ended() -> u64 {
+    if vg_sv_st == VgSvSt.None {
+        return 1;
+    }
+    if vt_sv_live == VtSvLive.Off {
+        vg_sv_clear(VG_SV_W_GONE);
+        return 1;
+    }
+    if vg_sv_ab == VgSvAb.Ab {
+        vg_sv_stop(VG_SV_W_ABORT);
+        return 1;
+    }
+    if vg_sv_blk == VgSvBlk.Differs {
+        vg_sv_stop(VG_SV_W_BLK);
+        return 1;
+    }
+    return 0;
+}
+
+// The stream's senders, made as its parts arrive (vgb_sx_txs, every
+// stream of the two slots): each position's transaction hash, and its
+// sender from the mempool (a classified entry under the stream's fork, or
+// the sender cache), else a job for the sender workers (node/voter.tl
+// vs_post: they recover it while the stream waits its turn), so a chunk
+// takes them as hints (vg_sv_hints) instead of x3_prep recovering them on
+// this thread.
+const VG_SVP = 32768;              // positions kept a slot (PR_MAXTX)
+const VG_SVPH = 2097152;           // BP_NS * VG_SVP * 32
+const VG_SVPS = 1376256;           // BP_NS * VG_SVP * 21
+var vg_svp_n: [u64; 2];            // per slot (BP_NS): positions made
+var vga_svp_h: [u8; VG_SVPH];      // per position: its transaction's hash
+var vga_svp_s: [u8; VG_SVPS];      // per position: 0 and its sender, 1 none, 2 a job
+var vg_svp_j: [u64; 65536];        // per position: its job (vs_post's position + 1)
+var vg_n_svp_pool: u64;            // senders the mempool gave as the parts came
+var vg_n_svp_job: u64;             // jobs posted
+var vg_n_svp_took: u64;            // jobs' senders taken at the chunks
+
+// The pool's sender of the transaction with hash h under fork hf1 - 1 into
+// out (20 bytes): 1, else 0.
+@span(h, 32, out, 20) fn vg_sv_pool(h: u64, hf1: u64, out: u64) -> u64 {
+    if mp_on == MpWatch.Off || mp_live == 0 {
+        return 0;
+    }
+    let s = mp_find(h);
+    if s < MP_N && mp_st[s] == MpState.Ok && pr_hf[s] == hf1 && pr_hs[s] == 1 {
+        mem_copy(out, pr_from_at(s), 20);
+        return 1;
+    }
+    let e = sc_get(h);
+    if e != 0 {
+        mem_copy(out, vtx_sc_from(e), 20);
+        return 1;
+    }
+    return 0;
+}
+
+// Slot s's stream: the fork its part 0 names, + 1 (0: no env).
+fn vg_sv_hf1(s: u64) -> u64 {
+    if s >= BP_NS || vg_bp_renvn[s] < BP_ENV {
+        return 0;
+    }
+    let re = mem_sl(bufaddr(vga_bp_renv), VG_BP_ECAP2, s * VG_BP_ECAP, VG_BP_ECAP);
+    let ts: u64 = load64(mem_sl(re, VG_BP_ECAP, 16, 8)) / 1000;
+    return wadd(imp_hf_at(ts), 1);
+}
+
+// The next k records (n bytes at recs) of slot s's stream, as they came.
+@span(recs, n) fn vg_sv_prep(s: u64, recs: u64, n: u64, k: u64) -> u64 {
+    if vg_sv != VgSvOn.On || s >= BP_NS {
+        return 0;
+    }
+    let hf1 = vg_sv_hf1(s);
+    let o = 0;
+    let i = 0;
+    let posted = 0;
+    while i < k fuel BP_TXS {
+        let p = vg_svp_n[s];
+        if p >= VG_SVP || o > n {
+            return 0;
+        }
+        let rr = n - o;
+        if rr < 8 {
+            return 0;
+        }
+        let m = load64(mem_sl(recs, n, o, 8));
+        if m > rr - 8 {
+            return 0;
+        }
+        let raw = mem_sl(recs, n, o + 8, m);
+        let x = wadd(wmul(s, VG_SVP), p);
+        let hp = mem_sl(bufaddr(vga_svp_h), VG_SVPH, wmul(x, 32), 32);
+        keccak256(raw, m, hp);
+        let sp = mem_sl(bufaddr(vga_svp_s), VG_SVPS, wmul(x, 21), 21);
+        store8(sp, 1);
+        if vg_sv_pool(hp, hf1, mem_sl(sp, 21, 1, 20)) == 1 {
+            store8(sp, 0);
+            vg_n_svp_pool = wadd(vg_n_svp_pool, 1);
+        } else {
+            let j = vs_post(hp, raw, m);
+            if j != 0 && x < 65536 {
+                store8(sp, 2);
+                vg_svp_j[x] = j;
+                posted = 1;
+                vg_n_svp_job = wadd(vg_n_svp_job, 1);
+            }
+        }
+        vg_svp_n[s] = p + 1;
+        o = o + 8 + m;
+        i = i + 1;
+    }
+    if posted == 1 {
+        vs_wake();
+    }
+    return 1;
+}
+
+// The senders of the next k records (n bytes at recs), at positions k0 ..,
+// as hints in imp_hint: those slot s's parts made (the pool's, a job's
+// once done, the pool asked again for one that had none), else the pool's
+// now; none (xe's x3_prep recovers it) when neither gives it.
+@span(recs, n) fn vg_sv_hints(recs: u64, n: u64, k: u64, k0: u64, hf1: u64) -> u64 {
+    if k0 >= IMP_MAX_TX || k > IMP_MAX_TX - k0 {
+        return 0;
+    }
+    let s = vg_sv_s;
+    let until = wadd(imp_now_us(), VT_VS_WAIT_US);
+    let o = 0;
+    let i = 0;
+    let got = 0;
+    while i < k fuel VG_SV_KMAX {
+        let p = wadd(k0, i);
+        vtx_hint_flag(p, 1);
+        if o > n {
+            return got;
+        }
+        let rr = n - o;
+        if rr < 8 {
+            return got;
+        }
+        let m = load64(mem_sl(recs, n, o, 8));
+        if m > rr - 8 {
+            return got;
+        }
+        if s < BP_NS && p < vg_svp_n[s] && p < VG_SVP {
+            let x = wadd(wmul(s, VG_SVP), p);
+            let hp = mem_sl(bufaddr(vga_svp_h), VG_SVPH, wmul(x, 32), 32);
+            let sp = mem_sl(bufaddr(vga_svp_s), VG_SVPS, wmul(x, 21), 21);
+            let f = load8(sp);
+            if f == 2 && x < 65536 && vs_take(vg_svp_j[x], hp, mem_sl(sp, 21, 1, 20), until) == 1 {
+                f = 0;
+                vg_n_svp_took = wadd(vg_n_svp_took, 1);
+            } else if f != 0 && vg_sv_pool(hp, hf1, mem_sl(sp, 21, 1, 20)) == 1 {
+                f = 0;
+            }
+            if f == 0 {
+                vtx_hint_flag(p, 0);
+                mem_copy(vtx_hint_from(p), mem_sl(sp, 21, 1, 20), 20);
+                got = wadd(got, 1);
+            }
+        } else {
+            let h = bufaddr(vga_sv_h);
+            keccak256(mem_sl(recs, n, o + 8, m), m, h);
+            if vg_sv_pool(h, hf1, vtx_hint_from(p)) == 1 {
+                vtx_hint_flag(p, 0);
+                got = wadd(got, 1);
+            }
+        }
+        o = o + 8 + m;
+        i = i + 1;
+    }
+    return got;
+}
+
+// Slot s's stream opened: its parent verified, its block open on it, xe's
+// kernel set on its facts. 1 opened.
+fn vg_sv_open(s: u64) -> u64 {
+    if s >= BP_NS || vg_sv_st != VgSvSt.None {
+        return 0;
+    }
+    let en = vg_bp_renvn[s];
+    if en < BP_ENV || en > VG_BP_ECAP {
+        return 0;
+    }
+    let re = mem_sl(bufaddr(vga_bp_renv), VG_BP_ECAP2, s * VG_BP_ECAP, VG_BP_ECAP);
+    let num = load64(mem_sl(re, VG_BP_ECAP, 8, 8));
+    let ts = load64(mem_sl(re, VG_BP_ECAP, 16, 8));
+    let gl = load64(mem_sl(re, VG_BP_ECAP, 24, 8));
+    let bf = load64(mem_sl(re, VG_BP_ECAP, 32, 8));
+    let xn = load64(mem_sl(re, VG_BP_ECAP, 124, 8));
+    if xn > BP_XMAX || en != BP_ENV + xn {
+        return 0;
+    }
+    let par = mem_sl(re, VG_BP_ECAP, 40, 32);
+    if vt_sv_at(par) == 0 {
+        vg_n_sv_why[VG_SV_W_OPEN] = wadd(vg_n_sv_why[VG_SV_W_OPEN], 1);
+        return 0;
+    }
+    if imp_have_parent == 0 || num != wadd(imp_p_number, 1) {
+        vt_sv_drop();
+        vg_n_sv_why[VG_SV_W_OPEN] = wadd(vg_n_sv_why[VG_SV_W_OPEN], 1);
+        return 0;
+    }
+    let cb = mem_sl(re, VG_BP_ECAP, 104, 20);
+    imp_sv_env(num, ts, gl, bf, cb, par);
+    if xe_sv_begin(par, ts, bf, gl, cb) == 0 {
+        vt_sv_drop();
+        vg_n_sv_why[VG_SV_W_OPEN] = wadd(vg_n_sv_why[VG_SV_W_OPEN], 1);
+        return 0;
+    }
+    if imp_sv_open(mem_sl(re, VG_BP_ECAP, 72, 32), mem_sl(re, VG_BP_ECAP, BP_ENV, xn), xn) != 0 {
+        vt_sv_drop();
+        vg_n_sv_why[VG_SV_W_OPEN] = wadd(vg_n_sv_why[VG_SV_W_OPEN], 1);
+        return 0;
+    }
+    vg_sv_st = VgSvSt.Run;
+    vg_sv_s = s;
+    vg_sv_ep = bpx_epoch[s];
+    vg_sv_view = bpx_view[s];
+    vg_sv_num = num;
+    vg_sv_fin = VgSvFin.No;
+    vg_sv_tot = 0;
+    vg_sv_ro = 0;
+    vg_sv_k = 0;
+    vg_sv_blk = VgSvBlk.None;
+    vg_sv_ab = VgSvAb.No;
+    vg_sv_ck = 0;
+    vg_sv_rus = 0;
+    vg_sv_hg = 0;
+    vg_sv_t0 = sk_now_us();
+    vg_sv_p0 = vg_bp_t0[s];
+    vt_sv_gone = VtSvGone.No;
+    if bpx_st[s] == 2 {
+        vg_sv_fin = VgSvFin.Fin;
+        vg_sv_tot = bpx_n[s];
+        mem_copy(bufaddr(vga_sv_d), mem_sl(bufaddr(bpx_dig), 64, s * 32, 32), 32);
+    }
+    vg_n_sv_open = wadd(vg_n_sv_open, 1);
+    return 1;
+}
+
+// 1 when slot s's ended stream's block is verified already.
+fn vg_sv_known(s: u64) -> u64 {
+    if s >= BP_NS {
+        return 0;
+    }
+    let v = vt_find(mem_sl(bufaddr(bpx_dig), 64, s * 32, 32));
+    if v < VT_N && vt_st[v] == VtSt.Valid {
+        return 1;
+    }
+    return 0;
+}
+
+// A stream to open: the slot of the lower view whose stream (open or ended,
+// this epoch's, its records whole) was not tried yet.
+fn vg_sv_try() -> u64 {
+    if vg_sv_st != VgSvSt.None || vg_bp == 0 || vg_sv_on() == 0 || vt_sv_live == VtSvLive.On {
+        return 0;
+    }
+    let best = BP_NS;
+    let s = 0;
+    while s < BP_NS fuel BP_NS {
+        if (bpx_st[s] == 1 || bpx_st[s] == 2) && bpx_epoch[s] == vd_epoch && vg_sv_tv[s] != wadd(bpx_view[s], 1) && vg_bp_rxbad[s] != VgBpRxBad.Bad && vg_bp_renvn[s] >= BP_ENV {
+            if bpx_view[s] < sx_view[0] || (bpx_st[s] == 2 && vg_sv_known(s) == 1) {
+                vg_sv_tv[s] = wadd(bpx_view[s], 1);    // a past view's, or its block verified already: not run
+            } else if best >= BP_NS || bpx_view[s] < bpx_view[best] {
+                best = s;
+            }
+        }
+        s = s + 1;
+    }
+    if best >= BP_NS {
+        return 0;
+    }
+    vg_sv_tv[best] = wadd(bpx_view[best], 1);
+    return vg_sv_open(best);
+}
+
+// The running stream's next transactions, lim at most: their hints, then
+// xe's kernel (xe_sv_chunk). 1 when some ran.
+fn vg_sv_pump(lim: u64) -> u64 {
+    if vg_sv_st != VgSvSt.Run {
+        return 0;
+    }
+    if vg_sv_ended() == 1 {
+        return 0;
+    }
+    let s = vg_sv_s;
+    if s >= BP_NS || vg_bp_rxbad[s] == VgBpRxBad.Bad {
+        return vg_sv_stop(VG_SV_W_REC);
+    }
+    let rn = vg_bp_rxn[s];
+    let rk = vg_bp_rxk[s];
+    if vg_sv_k >= rk {
+        if vg_sv_fin == VgSvFin.Fin && vg_sv_k == vg_sv_tot {
+            vg_sv_st = VgSvSt.Done;
+        }
+        return 0;
+    }
+    let c = rk - vg_sv_k;
+    if c > lim {
+        c = lim;
+    }
+    if c > VG_SV_KMAX {
+        c = VG_SV_KMAX;
+    }
+    if rn > VG_BP_RCAP {
+        return vg_sv_stop(VG_SV_W_REC);
+    }
+    let rx = mem_sl(bufaddr(vga_bp_rx), VG_BP_RCAP2, s * VG_BP_RCAP, VG_BP_RCAP);
+    let o0 = vg_sv_ro;
+    let o = o0;
+    let i = 0;
+    while i < c fuel VG_SV_KMAX {
+        if o > rn {
+            return vg_sv_stop(VG_SV_W_REC);
+        }
+        let rr = rn - o;
+        if rr < 8 {
+            return vg_sv_stop(VG_SV_W_REC);
+        }
+        let m = load64(mem_sl(rx, VG_BP_RCAP, o, 8));
+        if m > rr - 8 {
+            return vg_sv_stop(VG_SV_W_REC);
+        }
+        o = o + 8 + m;
+        i = i + 1;
+    }
+    if o0 > o || o > VG_BP_RCAP {
+        return vg_sv_stop(VG_SV_W_REC);
+    }
+    let t0 = sk_now_us();
+    let rl = o - o0;
+    let recs = mem_sl(rx, VG_BP_RCAP, o0, rl);
+    let hf1 = wadd(imp_hf_at(load64(imp_env_m() + BE_TIMESTAMP)), 1);
+    vg_sv_hg = wadd(vg_sv_hg, vg_sv_hints(recs, rl, c, vg_sv_k, hf1));
+    if xe_sv_chunk(recs, rl, c) == 0 {
+        return vg_sv_stop(VG_SV_W_XE);
+    }
+    vg_sv_rus = wadd(vg_sv_rus, wsub(sk_now_us(), t0));
+    vg_sv_ck = wadd(vg_sv_ck, 1);
+    vg_sv_ro = o;
+    vg_sv_k = wadd(vg_sv_k, c);
+    if vg_sv_fin == VgSvFin.Fin && vg_sv_k == vg_sv_tot {
+        vg_sv_st = VgSvSt.Done;
+    }
+    return 1;
+}
+
+// node_idle's pass: a finalization that waited committed once no stream is
+// open, a stream opened when none runs, then its next transactions. 2
+// while it has some left to run now (the loop polls without waiting).
+fn vg_sv_idle() -> u64 {
+    if vg_sv == VgSvOn.Off {
+        return 0;
+    }
+    if vg_sv_st != VgSvSt.None {
+        vg_sv_ended();
+    }
+    node_fin_late();
+    if vg_sv_st == VgSvSt.None {
+        vg_sv_try();
+    }
+    if vg_sv_st != VgSvSt.Run {
+        return 0;
+    }
+    vg_sv_pump(vg_sv_kp);
+    if vg_sv_st == VgSvSt.Run && vg_sv_s < BP_NS && vg_sv_k < vg_bp_rxk[vg_sv_s] {
+        return 2;
+    }
+    return 0;
+}
+
+// node_verify(parent, digest): the stream whose final digest it is run to
+// its end and finished (voter.tl vt_sv_finish). 1 when its verdict stands
+// (the slot Valid: vt_sv_verdict answers), else 0 (the stream ended: the
+// block is verified whole; a verification of another block leaves it).
+@span(parent, 32, digest, 32) fn vg_sv_take(parent: u64, digest: u64) -> u64 {
+    if vg_sv_ended() == 1 {
+        return 0;
+    }
+    if vg_sv_fin == VgSvFin.No {
+        if vg_sv_s < BP_NS && bpx_view[vg_sv_s] == vt_ctx_view {
+            return vg_sv_stop(VG_SV_W_SHORT);    // its block's verify before its final part
+        }
+        return 0;
+    }
+    if mem_eq(bufaddr(vga_sv_d), digest, 32) == 0 {
+        return 0;
+    }
+    let t0 = sk_now_us();
+    let k0 = vg_sv_k;
+    let r = 0;
+    while vg_sv_st == VgSvSt.Run && r < 64 fuel 64 {
+        if vg_sv_pump(VG_SV_KMAX) == 0 {
+            break;
+        }
+        r = r + 1;
+    }
+    if vg_sv_st != VgSvSt.Done {
+        return vg_sv_stop(VG_SV_W_SHORT);
+    }
+    if vg_sv_blk != VgSvBlk.Same {
+        return vg_sv_stop(VG_SV_W_BLK);
+    }
+    let s = vt_find(digest);
+    if s >= VT_N {
+        return vg_sv_stop(VG_SV_W_SLOT);
+    }
+    let t1 = sk_now_us();
+    let e = vt_sv_finish(s, vg_sv_k);
+    let t2 = sk_now_us();
+    let ok = 0;
+    if e == 0 {
+        ok = 1;
+        vg_n_sv_tx = wadd(vg_n_sv_tx, vg_sv_k);
+    }
+    vga_puts(bufaddr(vg_m_svl), 16);
+    put_num(vg_sv_view);
+    put(' ');
+    put_num(vg_sv_num);
+    vg_kv(bufaddr(vg_k_svn), 8, vg_sv_k);
+    vg_kv(bufaddr(vg_k_svok), 8, ok);
+    vg_kv(bufaddr(vg_k_svw), 8, e);
+    vg_kv(bufaddr(vg_k_svo), 8, wsub(vg_sv_t0, vg_sv_p0) / 1000);
+    vg_kv(bufaddr(vg_k_svr), 8, vg_sv_rus);
+    vg_kv(bufaddr(vg_k_svc), 8, vg_sv_ck);
+    vg_kv(bufaddr(vg_k_svl), 8, wsub(vg_sv_k, k0));
+    vg_kv(bufaddr(vg_k_svt), 8, wsub(t1, t0));
+    vg_kv(bufaddr(vg_k_svf), 8, wsub(t2, t1));
+    vg_kv(bufaddr(vg_k_svh), 8, vg_sv_hg);
+    put(10);
+    if e != 0 {
+        vt_sv_drop();
+        return vg_sv_clear(VG_SV_W_FIN);
+    }
+    vg_sv_clear(0);
+    return 1;
+}
+var vg_k_svn: [u8; 8] = "n";
+var vg_k_svok: [u8; 8] = "ok";
+var vg_k_svw: [u8; 8] = "why";
+var vg_k_svo: [u8; 8] = "open_ms";
+var vg_k_svr: [u8; 8] = "run_us";
+var vg_k_svc: [u8; 8] = "chunks";
+var vg_k_svl: [u8; 8] = "left";
+var vg_k_svt: [u8; 8] = "tail_us";
+var vg_k_svf: [u8; 8] = "fin_us";
+var vg_k_svh: [u8; 8] = "hinted";
+
+// The stats line's streamed verify fields (TL_SVER on).
+fn vg_sv_stats() -> u64 {
+    if vg_sv != VgSvOn.On {
+        return 0;
+    }
+    na_eputs(bufaddr(vg_m_sv), 27);
+    na_enum(vg_n_sv_open);
+    na_eput(47);
+    na_enum(vg_n_sv_ok);
+    na_eput(47);
+    na_enum(vg_n_sv_fall);
+    na_eput(47);
+    na_enum(vt_n_sv_gone);
+    na_eput(47);
+    na_enum(vt_n_svf);
+    na_eputs(bufaddr(vg_m_svw), 8);
+    let w = 1;
+    while w < VG_SV_WN fuel VG_SV_WN {
+        if w > 1 {
+            na_eput(47);
+        }
+        na_enum(vg_n_sv_why[w]);
+        w = w + 1;
+    }
+    na_eputs(bufaddr(vg_m_svp), 26);
+    na_enum(vg_n_svp_pool);
+    na_eput(47);
+    na_enum(vg_n_svp_job);
+    na_eput(47);
+    na_enum(vg_n_svp_took);
+    na_eputs(bufaddr(vg_m_svg), 9);
+    let g = 1;
+    while g < 19 fuel 19 {
+        if g > 1 {
+            na_eput(47);
+        }
+        na_enum(vt_n_sv_site[g]);
+        g = g + 1;
+    }
+    return 0;
+}
+var vg_m_svg: [u8; 16] = " sv_gone ";
+var vg_m_svp: [u8; 32] = " sv senders pool/job/took ";
 // ---- receiving ----
 
 // The streamed verify's seam: W7's vt_sx_begin / vt_sx_txs / vt_sx_end /
@@ -4871,6 +5733,11 @@ fn vg_bp2_poll(now: u64) -> u64 {
     if s >= BP_NS {
         return 0;
     }
+    if vg_sv_st != VgSvSt.None && vg_sv_s == s {
+        vg_sv_stop(VG_SV_W_REUSE);   // TL_SVER: its records are about to be overwritten
+    }
+    vg_sv_tv[s] = 0;
+    vg_svp_n[s] = 0;
     vg_bp_rxn[s] = 0;
     vg_bp_rxk[s] = 0;
     vg_bp_rxbad[s] = VgBpRxBad.Ok;
@@ -4895,14 +5762,23 @@ fn vg_bp2_poll(now: u64) -> u64 {
     mem_copy(mem_sl(bufaddr(vga_bp_rx), VG_BP_RCAP2, s * VG_BP_RCAP + o, n), recs, n);
     vg_bp_rxn[s] = o + n;
     vg_bp_rxk[s] = wadd(vg_bp_rxk[s], k);
+    vg_sv_prep(s, recs, n, k);       // TL_SVER: their senders, as they come
     return 1;
 }
 
 @span(digest, 32) fn vgb_sx_end(s: u64, digest: u64, total: u64) -> u64 {
+    if vg_sv_st != VgSvSt.None && vg_sv_s == s {
+        vg_sv_fin = VgSvFin.Fin;               // TL_SVER: the digest node_verify finishes it for
+        vg_sv_tot = total;
+        mem_copy(bufaddr(vga_sv_d), digest, 32);
+    }
     return 1;
 }
 
 fn vgb_sx_abort(s: u64, why: BpWhy) -> u64 {
+    if why != BpWhy.None && vg_sv_st != VgSvSt.None && vg_sv_s == s {
+        vg_sv_ab = VgSvAb.Ab;                // TL_SVER: the stream ended without its block (ended at its next step)
+    }
     return 0;
 }
 
@@ -4985,8 +5861,64 @@ fn vg_bp_view(now: u64) -> u64 {
     return d;
 }
 
-// A part (channel 6, tag BP_TAG) from peer np_from.
+// A part (channel 6, tag BP_TAG) from peer np_from; with TL_SVER_FAULT
+// (tests), taken faulty (above).
 @span(p, n) fn vg_bp_in(p: u64, n: u64) -> u64 {
+    if vg_svf == 0 || n < BP_HDR || n > VG_BP_SCAP || vg_bp == 0 {
+        return vg_bp_in1(p, n);
+    }
+    let fl = load8(mem_sl(p, n, 2, 1));
+    let ix = load64(mem_sl(p, n, 19, 8));
+    let m = vg_svf;
+    if m == 5 && (fl & BP_F_FINAL) != 0 && n >= BP_HDR + BP_FIN {
+        mem_copy(mem_sl(bufaddr(vga_svf_p), VG_BP_SCAP, 0, n), p, n);
+        let q = mem_sl(bufaddr(vga_svf_p), VG_BP_SCAP, n - BP_FIN, 1);
+        store8(q, load8(q) ^ 1);
+        vg_n_svf_in = wadd(vg_n_svf_in, 1);
+        return vg_bp_in1(mem_sl(bufaddr(vga_svf_p), VG_BP_SCAP, 0, n), n);
+    }
+    if ix != 1 || (fl & (BP_F_FINAL | BP_F_ABORT)) != 0 {
+        if m == 2 && ix == 2 && vg_svf_pn > 0 {
+            // part 2 first, then the part 1 held
+            let a = vg_bp_in1(p, n);
+            let hn = vg_svf_pn;
+            vg_svf_pn = 0;
+            if hn > VG_BP_SCAP {
+                return a;
+            }
+            vg_bp_in1(mem_sl(bufaddr(vga_svf_p), VG_BP_SCAP, 0, hn), hn);
+            return a;
+        }
+        return vg_bp_in1(p, n);
+    }
+    vg_n_svf_in = wadd(vg_n_svf_in, 1);
+    if m == 1 {
+        return 0;                    // dropped
+    }
+    if m == 2 {
+        mem_copy(mem_sl(bufaddr(vga_svf_p), VG_BP_SCAP, 0, n), p, n);
+        vg_svf_pn = n;
+        return 0;                    // held until part 2
+    }
+    if m == 3 {
+        vg_bp_in1(p, n);
+        return vg_bp_in1(p, n);      // and again
+    }
+    if m == 4 {
+        // a byte of the first transaction (its records after the header
+        // and the count, bp_tx_at(1, 0)), past its type byte
+        mem_copy(mem_sl(bufaddr(vga_svf_p), VG_BP_SCAP, 0, n), p, n);
+        let o = wadd(bp_tx_at(1, 0), 48);
+        if o < n {
+            let q = mem_sl(bufaddr(vga_svf_p), VG_BP_SCAP, o, 1);
+            store8(q, load8(q) ^ 1);
+        }
+        return vg_bp_in1(mem_sl(bufaddr(vga_svf_p), VG_BP_SCAP, 0, n), n);
+    }
+    return vg_bp_in1(p, n);
+}
+
+@span(p, n) fn vg_bp_in1(p: u64, n: u64) -> u64 {
     vg_n_bp_in = wadd(vg_n_bp_in, 1);
     if vg_bp == 0 {
         return 0;
@@ -5064,6 +5996,9 @@ fn vg_bp_view(now: u64) -> u64 {
         if bpd_ver == BP_VER2 {
             vgb_bp2_end(s, p, n, now);
         }
+    }
+    if vg_sv == VgSvOn.On && (a & BP_A_BEGIN) != 0 && vg_sv_st == VgSvSt.None {
+        vg_sv_try();                 // TL_SVER: a stream opens at its part 0 when its parent is verified
     }
     return a;
 }
@@ -5202,12 +6137,22 @@ fn vg_bp_slots() -> u64 {
             }
         }
         // a version 2 stream left unused holds only what resolved: not compared
+        let same = 0;
         if vg_bp2_on[h] != 0 {
             vg_bp2_on[h] = 0;
         } else if vgb_bp_same(h, d, b, n) == 1 {
             vg_n_bp_match = wadd(vg_n_bp_match, 1);
+            same = 1;
         } else {
             vg_n_bp_mism = wadd(vg_n_bp_mism, 1);
+        }
+        if vg_sv_st != VgSvSt.None && vg_sv_s == h {
+            // TL_SVER: the stream executes only toward a block equal to it
+            if hit == 1 && same == 1 {
+                vg_sv_blk = VgSvBlk.Same;
+            } else {
+                vg_sv_blk = VgSvBlk.Differs;               // (ended at its next step)
+            }
         }
         if vd_rx3_on == 1 {
             na_eputs(bufaddr(vg_m_bpr), 18);
@@ -5411,13 +6356,15 @@ fn vg_dl_run() -> u64 {
         dw_poll(now);
     }
     vg_bp_slots();
+    let svh = vg_sv_idle();          // TL_SVER: a stream's next transactions (2 while some are left)
+    vg_sl_build();                   // TL_SLEAD: the block due on our own proposal, built and held
     vg_bp2_idle(now);
     let pbh = pb_idle();             // TL_BP=1: a speculative child's parts (node/pr_bp.tl): 1 while it streams
     // the gossip batch going out, once it is VG_GB_MS old
     if vg_gbn > 2 && now >= vg_gbt && now - vg_gbt >= VG_GB_MS {
         vg_gb_flush();
     }
-    if vg_iq_n > 0 {
+    if vg_iq_n > 0 || svh == 2 {
         return 2;
     }
     if (vg_gbn > 2 || pbh == 1) && vg_in_hot == 0 {
@@ -5762,7 +6709,12 @@ fn vg_wait_noted() -> u64 {
         vg_vx_snap();
     }
     vt_ds_want = 1;                  // its seal after the vote (voter.tl vt_ds)
-    let r = vt_node_verify(parent, digest);
+    let r = 2;
+    if vg_sv_take(parent, digest) == 1 {
+        r = vt_sv_verdict(parent, digest);   // TL_SVER: its stream verified it (vg_sv_take)
+    } else {
+        r = vt_node_verify(parent, digest);
+    }
     vt_ds_want = 0;
     if vg_vx != 0 && vt_vx_n > vx0 {
         vg_vx_vline(digest, r);
@@ -6100,11 +7052,16 @@ var vg_m_gdx: [u8; 16] = " xin_us=";
             put(10);
         }
     }
-    pb_now = PbNow.Now;                      // TL_BP=1: the build below sends its parts as it executes (node/pr_bp.tl)
-    pr_fx_dd = PrFxDd.On;                    // the child's overlay loaded after the broadcast below
-    let r = vgl_vt_node_propose(parent, view, ts_ms, out);
-    pr_fx_dd = PrFxDd.Off;
-    pb_end();                        // (a stream its build left open: aborted)
+    let r = 0;
+    if vg_sl_take(parent, view, sx_hook_epoch, out) == 1 {
+        r = 1;                       // TL_SLEAD: the block built on our own parent at its seal
+    } else {
+        pb_now = PbNow.Now;                  // TL_BP=1: the build below sends its parts as it executes (node/pr_bp.tl)
+        pr_fx_dd = PrFxDd.On;                // the child's overlay loaded after the broadcast below
+        r = vgl_vt_node_propose(parent, view, ts_ms, out);
+        pr_fx_dd = PrFxDd.Off;
+        pb_end();                    // (a stream its build left open: aborted)
+    }
     vt_extra_n = 0;
     if r != 1 {
         vrh_seln = 0;                // its selection waits again (node/vr_hold.tl)
@@ -6275,6 +7232,9 @@ var vg_m_gdx: [u8; 16] = " xin_us=";
         // counts
         let sl4 = vt_len[s];
         vd_block_epoch(e, sk_now_ms(), vt_rawb(s, sl4), sl4);
+    }
+    if what == 0 {
+        vg_sl_note(out, view, sx_hook_epoch);   // TL_SLEAD: the next block due now when we lead its view too
     }
     return 1;
 }

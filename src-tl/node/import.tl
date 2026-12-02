@@ -7367,6 +7367,232 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
 }
 
 
+// ---- the streamed import (TL_SVER: node/val_glue.tl vg_sv_*) ----------------------
+// A peer's block whose transactions arrive as parts and run on xe's kernel
+// chunk by chunk (src-tl/xe/xe_x3v.tl xe_sv_*), each chunk's writes and
+// receipts put into the open block as it runs. imp_sv_open is imp_execute1's
+// prologue for it before any transaction is known, on the facts the
+// leader's part 0 gives (imp_sv_env); imp_sv_end its epilogue once every
+// transaction ran, against the block's header decoded at slot 0, as
+// imp_execute1 checks one, the env first (imp_block_env's must equal the one
+// the stream ran on). The plain verify branch only (no TL_PAR workers,
+// staged receipts or per-transaction write-back), no system transaction
+// (the kernel runs only 0x76 transactions), receipts at 0 .. n - 1.
+var imp_sv_envb: [u8; 200];       // BE_SIZE: the env the stream ran on
+
+// The streamed block's env (imp_env_m(), imp_block_env's layout) from its
+// facts: number, timestamp (ms), gas limit, base fee, beneficiary (20
+// bytes) and parent hash, the rest as a tl leader's header writes it
+// (xe/xe_pipe.tl xpp_header): shared gas gl / 10 (0 from T4), general gas
+// imp_general_gas, a zero mix hash and beacon root. Kept in imp_sv_envb.
+@span(cb, 20, ph, 32) fn imp_sv_env(num: u64, ts_ms: Millis, gl: u64, bf: u64, cb: u64, ph: u64) -> u64 {
+    let ts: u64 = ts_ms / 1000;
+    let f = imp_hf_at(ts);
+    let shared = gl / 10;
+    if hf_at(f, Hardfork.T4) {
+        shared = 0;
+    }
+    let env = imp_env_m();
+    store64(env + BE_NUMBER, num);
+    store64(env + BE_TIMESTAMP, ts);
+    let msp: u64 = ts_ms % 1000;
+    store64(env + BE_MILLIS, msp);
+    store64(env + BE_GAS_LIMIT, gl);
+    store64(env + BE_BASE_FEE, bf);
+    store64(env + BE_GENERAL_GAS, imp_general_gas(f, gl, shared));
+    store64(env + BE_SHARED_GAS, shared);
+    store64(env + BE_CHAIN_ID, imp_chain);
+    store64(env + BE_HARDFORK, f);
+    if_state_hf = f;
+    hd_zero(env + BE_COINBASE, 32);
+    mem_copy(env + BE_COINBASE, cb, 20);
+    hd_zero(env + BE_PREVRANDAO, 32);
+    mem_copy(env + BE_PARENT_HASH, ph, 32);
+    hd_zero(env + BE_BEACON_ROOT, 32);
+    mem_copy(bufaddr(imp_sv_envb), env, BE_SIZE);
+    return env;
+}
+
+// imp_execute1's prologue for the streamed block on the env imp_sv_env made,
+// its proposer key pk (the consensus context's: T14's beneficiary check) and
+// extra data (xp, xn bytes: T15's DKG check): the receipts trie open, the
+// block begun in the state and in exec, the lanes begun. 0, else the code.
+@span(pk, 32, xp, xn) fn imp_sv_open(pk: u64, xp: u64, xn: u64) -> u64 {
+    if imp_trie_open == 1 {
+        trie_root(imp_root_m());
+        imp_trie_open = 0;
+    }
+    imp_exec_reached = ImpReach.None;
+    imp_rq_on = 0;
+    imp_gas_sum = 0;
+    hd_hx_n = 0;
+    imp_px_gok = 0;
+    imp_px_gn = 0;
+    imp_hint_n = 0;
+    imp_hx_n = 0;
+    imp_kept_n = 0;
+    imp_kept_used = 0;
+    imp_kept_over = 0;
+    let env = imp_env_m();
+    let num = load64(env + BE_NUMBER);
+    imp_kept_num = wadd(num, 1);
+    hd_fp_live = HdFp.Stale;
+    if imp_build != 0 || imp_px_w != 0 || imp_pa_on != 0 || imp_rq == 1 || imp_wb_tx == 1 || imp_wm_cur != 0 || imp_wm_pend == 1 || imp_b_defer == 1 {
+        return ImpErr.UnavExec;
+    }
+    imp_px_on = 0;
+    tp_bat_begin(imp_block_writeback(0, 0, 0, 0, 0));
+    imp_st_mark(ST_SND);
+    imp_exec_reached = ImpReach.Senders;
+    let hf = imp_hf_at(load64(env + BE_TIMESTAMP));
+    tp_bh_guard = 0;
+    na_bh_nohist = 0;
+    tp_bh_hit = 0;
+    if num > 0 {
+        if_bh_put(num - 1, env + BE_PARENT_HASH);
+    }
+    if_bh_miss = 0;
+    let proot = imp_p_state_root;
+    if imp_root_deferred == 1 {
+        proot = 0;
+    }
+    if imp_st_begin(num, proot) != IfRes.Ok {
+        return ImpErr.UnavState;
+    }
+    // apply_pre_execution_changes, as imp_execute1 (imp_benef_check, the
+    // DKG boundary check), on the part's facts
+    if hf_at(hf, Hardfork.T14) {
+        let r = dkg_fee_recipient(num, pk, mem_sl(bufaddr(imp_fr), 32, 0, 20));
+        if r == DkgRes.Unavailable {
+            return ImpErr.UnavState;
+        }
+        if r != 0 || mem_eq(env + BE_COINBASE, bufaddr(imp_fr), 20) == 0 {
+            return ImpErr.Beneficiary;
+        }
+        imp_fr_checked = wadd(imp_fr_checked, 1);
+    }
+    if hf_at(hf, Hardfork.T15) {
+        let el = if_epoch_len;
+        if el == 0 {
+            el = 21600;
+        }
+        let d = dkg_boundary_check(num, el, xp, xn);
+        if d == DkgRes.Reject {
+            return ImpErr.DkgOutcome;
+        }
+        if d != DkgRes.Ok {
+            return ImpErr.UnavState;
+        }
+        imp_dkg_checked = wadd(imp_dkg_checked, dkg_ran);
+    }
+    if exec_block_begin(env) != IfRes.Ok {
+        return ImpErr.UnavExec;
+    }
+    let bl = imp_bloom_m();
+    let i = 0;
+    while i < 256 fuel 256 {
+        store8(bl + i, 0);
+        i = i + 1;
+    }
+    if trie_begin() != IfRes.Ok {
+        return ImpErr.UnavTrie;
+    }
+    imp_trie_open = 1;
+    // imp_lanes_begin's, from the env
+    imp_section = ImpSec.Start;
+    let gl = load64(env + BE_GAS_LIMIT);
+    let sh = load64(env + BE_SHARED_GAS);
+    imp_nonshared_left = 0;
+    if gl > sh {
+        imp_nonshared_left = gl - sh;
+    }
+    imp_nonpay_left = load64(env + BE_GENERAL_GAS);
+    imp_incentive_gas = 0;
+    imp_blk_pay = 0;
+    imp_blk_nonpay = 0;
+    imp_blk_np_gas = 0;
+    imp_blk_pay_gas = 0;
+    imp_st_mark(ST_PRE);
+    return 0;
+}
+
+// imp_execute1's epilogue for the streamed block, its n transactions run
+// (xe_sv_end), against its header decoded at slot 0: the env the stream ran
+// on its header's, the lanes ended, exec's block end, then the gas used,
+// receipts root, logs bloom and state root compared with the header's. 0
+// when everything matched, else the code (the caller drops the block).
+fn imp_sv_end(n: u64) -> u64 {
+    let hdr = fld(0, 0);
+    let inner = imp_inner(hdr);
+    if pool_l(fld(0, B_TXS)) != n || n > IMP_MAX_TX {
+        return ImpErr.TxInvalid;
+    }
+    let env = imp_block_env(hdr);
+    if mem_eq(env, bufaddr(imp_sv_envb), BE_SIZE) == 0 {
+        return ImpErr.UnavExec;      // not the facts it ran on: verified whole
+    }
+    imp_st_mark(ST_EXEC);
+    let hf = imp_hf_at(imp_u(hdr, I_TIMESTAMP));
+    let le = imp_lanes_end(hf, 0);
+    if le != 0 {
+        return le;
+    }
+    let xf = fld(inner, I_EXTRA);
+    if_extra = pool_o(xf);
+    if_extra_len = pool_l(xf);
+    exec_par_sync();
+    xe_leave();
+    if exec_block_end(env) != IfRes.Ok {
+        return ImpErr.UnavExec;
+    }
+    if if_bh_miss == 1 || tp_bh_hit == 1 {
+        tp_bh_guard = 0;
+        return ImpErr.UnavExec;
+    }
+    if imp_exec_reached == ImpReach.Senders {
+        imp_exec_reached = ImpReach.Executed;
+    }
+    imp_st_mark(ST_END);
+    if imp_gas_sum != imp_u(hdr, I_GAS_USED) {
+        return ImpErr.GasSum;
+    }
+    imp_trie_open = 0;
+    if imp_root_every <= 1 || imp_u(hdr, I_NUMBER) % imp_root_every == 0 {
+        state_root_pre();
+    }
+    if xe_rroot(imp_root_m()) == 0 {
+        if trie_root(imp_root_m()) != IfRes.Ok {
+            return ImpErr.UnavTrie;
+        }
+    }
+    if mem_eq(imp_root_m(), pool_span(fld(inner, I_RECEIPTS_ROOT), 32), 32) == 0 {
+        return ImpErr.ReceiptsRoot;
+    }
+    if mem_eq(imp_bloom_m(), pool_span(fld(inner, I_BLOOM), 256), 256) == 0 {
+        return ImpErr.Bloom;
+    }
+    if imp_root_every > 1 && imp_u(hdr, I_NUMBER) % imp_root_every != 0 {
+        imp_root_deferred = 1;
+        if imp_exec_reached == ImpReach.Executed {
+            imp_exec_reached = ImpReach.Rooted;
+        }
+        return 0;
+    }
+    imp_root_deferred = 0;
+    imp_st_mark(ST_RROOT);
+    if imp_st_root(imp_root_m()) != IfRes.Ok {
+        return ImpErr.UnavStateRoot;
+    }
+    imp_st_mark(ST_SROOT);
+    if mem_eq(imp_root_m(), pool_span(fld(inner, I_STATE_ROOT), 32), 32) == 0 {
+        return ImpErr.StateRoot;
+    }
+    if imp_exec_reached == ImpReach.Executed {
+        imp_exec_reached = ImpReach.Rooted;
+    }
+    return 0;
+}
+
 // ---- genesis ----------------------------------------------------------------
 // reth does not validate block 0: it builds it from the chainspec's genesis
 // (crates/chainspec/src/genesis/{presto,moderato}.json). imp_genesis checks a

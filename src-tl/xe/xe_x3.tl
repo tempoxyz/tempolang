@@ -157,6 +157,17 @@ var x3_vm: u64;                    // 1: x3's records are a peer block's (xe_vfy
 var x3_vrecs: [u8; X3_VRB];        // (static: no allocation on the block path; untouched pages cost nothing)
 var x3_vraws: [u8; X3_VWB];
 var x3_vskip: u64;                 // xe_hot_skip: the block's leading transactions xe_hot_put wrote (verifying)
+// TL_SVER's streamed verify (xe_x3v.tl xe_sv_*): a stream's chunks run
+// (On: xe_sv_begin to xe_sv_end or xe_sv_abort), and xe_hot_put then
+// writes the chunk at positions x3s_k0 .. x3_h, its receipts' gas from x3s_cum.
+machine X3sOn {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var x3s_on: X3sOn;
+var x3s_k0: u64;
+var x3s_cum: u64;
 
 var x3_k2: [u8; 16] = "TL_XE3_ARRIVAL=";
 var x3_k3: [u8; 16] = "TL_XE3_NOR3E=";
@@ -555,9 +566,9 @@ var x3_n_hk: u64;                   // trie keys hashed for read hints, in all (
 // hash's seen key (2), and each candidate's seen key (X3_TCF 1), in
 // keccak256_many batches. TL_XE3_CANARY=5 (test builds): every one off by
 // a byte, which TL_D3H_CHECK=1 must catch at the first it takes.
-fn x3_hk_r1(nc: u64) -> u64 {
+fn x3_hk_r1_at(j0: u64, nc: u64) -> u64 {
     let kb = 0;
-    let j = 0;
+    let j = j0;
     while j < nc && j < PR_MAXTX fuel PR_MAXTX {
         let x = x3_tsp(j);
         let fl = load64(x + X3_TFL);
@@ -590,7 +601,7 @@ fn x3_hk_r1(nc: u64) -> u64 {
         xe_kmany(kb);
     }
     if tcx_x3() == 5 {
-        let jx = 0;
+        let jx = j0;
         while jx < nc && jx < PR_MAXTX fuel PR_MAXTX {
             let c = x3_hkrp(jx);
             store8(c, load8(c) ^ 1);
@@ -603,9 +614,9 @@ fn x3_hk_r1(nc: u64) -> u64 {
 }
 
 // Round 2's: the seen keys of the hashes round 1's slots held (X3_TFL 3).
-fn x3_hk_r2(nc: u64) -> u64 {
+fn x3_hk_r2_at(j0: u64, nc: u64) -> u64 {
     let kb = 0;
-    let j = 0;
+    let j = j0;
     while j < nc && j < PR_MAXTX fuel PR_MAXTX {
         let x = x3_tsp(j);
         if load64(x + X3_TFL) == 3 {
@@ -1253,12 +1264,18 @@ fn x3_rm_mask() -> u64 {
 // would read of its sender and recipient this epoch, each account's keys
 // once (X3_APF). The keys queued.
 fn x3_pf_block(n: u64) -> u64 {
+    return x3_pf_at(0, n);
+}
+
+// x3_pf_block over positions k0 .. n (a streamed block's chunk, xe_x3v.tl
+// xe_sv_chunk).
+fn x3_pf_at(k0: u64, n: u64) -> u64 {
     x3_pfs = wadd(x3_pfs, 1);
     if x3_pfs >= 72057594037927936 {
         x3_pfs = 1;
     }
     let q = 0;
-    let i = 0;
+    let i = k0;
     while i < n && i < PR_MAXTX fuel PR_MAXTX {
         if x3_rsn[i] != 0 {
             if x3_arr == 1 {
@@ -1670,9 +1687,9 @@ fn x3_ring_tail(gc: GenesisClean, np: u64, fresh: u64) -> u64 {
 // with a zero hash (no cell names it). Every candidate kept: one whose hash
 // has a cell is the kernel's to refuse, one with none has seen value 0.
 // No key left for x3_keys to reuse (x3_rkp, x3_okp).
-fn x3_ring_skip(gc: GenesisClean, nc: u64, p0: u64) -> u64 {
+fn x3_ring_skip_at(gc: GenesisClean, j0: u64, nc: u64, p0: u64) -> u64 {
     let p = p0;
-    let j = 0;
+    let j = j0;
     while j < nc && j < PR_MAXTX fuel PR_MAXTX {
         x3_rkp[j] = 0;
         x3_okp[j] = 0;
@@ -1692,7 +1709,7 @@ fn x3_ring_skip(gc: GenesisClean, nc: u64, p0: u64) -> u64 {
         j = j + 1;
     }
     x3_n_cov = wadd(x3_n_cov, 1);
-    return nc;
+    return wsub(nc, j0);
 }
 
 // ---- the expired-genesis precondition --------------------------------------------
@@ -2092,10 +2109,23 @@ fn x3_spf_new(i: u64, h: u64, nm: u64) -> u64 {
 }
 
 fn x3_ring_need(nc: u64) -> u64 {
-    if nc > PR_MAXTX {
+    return x3_ring_need_at(0, nc);
+}
+
+// x3_ring_need over positions j0 .. j0 + nn of x3_cand and x3_tsp (a
+// streamed block's chunk, xe_x3v.tl xe_sv_chunk: positions 0 .. j0 ran
+// already, so the kernel's pointer is the one candidate j0 writes at),
+// the candidates kept compacted from j0: their count, XE_U64 when a
+// value did not read.
+fn x3_ring_need_at(j0: u64, nn: u64) -> u64 {
+    if nn > PR_MAXTX || j0 > PR_MAXTX - nn {
         return XE_U64;
     }
+    let nc = j0 + nn;               // the end: positions j0 .. nc
     if x4_covered() == 1 {
+        if j0 != 0 {
+            return XE_U64;           // (TL_XE=4 runs no streamed chunk)
+        }
         return x4_ring_skip(nc);     // TL_XE=4: the ring and seen table exact in the arenas (xe_x4.tl)
     }
     x3r_need_reads();                // TL_X3_STRICT=1: a covered epoch reads nothing here (xe_x3r.tl)
@@ -2112,24 +2142,24 @@ fn x3_ring_need(nc: u64) -> u64 {
     let gc = x3_gc;
     if gc != 0 {
         if x3_ring_cov(gc) == 1 {
-            return x3_ring_skip(gc, nc, p0);
+            return x3_ring_skip_at(gc, j0, nc, p0);
         }
         tl = x3_et;
     }
     // with the expired-genesis token: a hash with no cell has a seen value
     // at or below the block time, so no seen entry is read (x3_gx_cov)
-    let gx = x3_gx_cov(nc);
+    let gx = x3_gx_cov(nn);
     if gx == 1 {
-        x3_n_gxn = wadd(x3_n_gxn, nc);
+        x3_n_gxn = wadd(x3_n_gxn, nn);
     }
-    x3_n_rnc = wadd(x3_n_rnc, nc);
+    x3_n_rnc = wadd(x3_n_rnc, nn);
     // round 1's keys: X3_TFL 1 the slot (not held), 2 its hash's seen
     // entry (held, the hash has no cell), 0 nothing (or a slot not held
     // from tl on: held as empty, no read)
     let q = 0;
     let kb = 0;
     let p = p0;
-    let j = 0;
+    let j = j0;
     while j < nc && j < PR_MAXTX fuel PR_MAXTX {
         let x = x3_tsp(j);
         store64(x + X3_TPOS, p);
@@ -2174,7 +2204,7 @@ fn x3_ring_need(nc: u64) -> u64 {
     if kb <= XE_KB {
         xe_kmany(kb);
     }
-    let jq = 0;
+    let jq = j0;
     while jq < nc && jq < PR_MAXTX fuel PR_MAXTX {
         let xq = x3_tsp(jq);
         let fq = load64(xq + X3_TFL);
@@ -2212,11 +2242,11 @@ fn x3_ring_need(nc: u64) -> u64 {
         jq = jq + 1;
     }
     if q == 0 {
-        return nc;
+        return nn;
     }
     let hk = xn_hk_on();
     if hk == 1 {
-        x3_hk_r1(nc);
+        x3_hk_r1_at(j0, nc);
     }
     let sp = xn_sp_on();
     if pf == 1 {
@@ -2233,7 +2263,7 @@ fn x3_ring_need(nc: u64) -> u64 {
     let gon = xn_guess_on();
     x3_gr = 0;
     x3_gj = 0;
-    let j1 = 0;
+    let j1 = j0;
     while j1 < nc && j1 < PR_MAXTX fuel PR_MAXTX {
         x3_spf_ring(j1, nc, nm);
         x3_spf_tok(j1, nc, nm, 2, 0);
@@ -2307,7 +2337,7 @@ fn x3_ring_need(nc: u64) -> u64 {
         }
         j1 = j1 + 1;
     }
-    let j4 = 0;
+    let j4 = j0;
     while j4 < nc && j4 < PR_MAXTX fuel PR_MAXTX {
         let j5 = wadd(j4, X3_PFD);
         if j5 < nc && j5 < PR_MAXTX {
@@ -2344,13 +2374,13 @@ fn x3_ring_need(nc: u64) -> u64 {
         xe_kmany(m2);
     }
     if hk == 1 && n2 > 0 {
-        x3_hk_r2(nc);
+        x3_hk_r2_at(j0, nc);
     }
     // round 2: the seen entries of the hashes the slots read held (one a
     // cell put meanwhile already names is skipped: the same node value)
     if n2 > 0 {
         if pf == 1 {
-            let jr = 0;
+            let jr = j0;
             while jr < nc && jr < PR_MAXTX fuel PR_MAXTX {
                 let xr = x3_tsp(jr);
                 if load64(xr + X3_TFL) == 3 {
@@ -2360,7 +2390,7 @@ fn x3_ring_need(nc: u64) -> u64 {
             }
             xn_pf_flush();
         }
-        let j2 = 0;
+        let j2 = j0;
         while j2 < nc && j2 < PR_MAXTX fuel PR_MAXTX {
             x3_spf_tok(j2, nc, nm, 3, 0);
             let j3 = wadd(j2, X3_PFD);
@@ -2422,9 +2452,9 @@ fn x3_ring_need(nc: u64) -> u64 {
         }
     }
     // the candidates' entries: a live one refuses its candidate
-    let k = 0;
+    let k = j0;
     let stop = 0;
-    let jc = 0;
+    let jc = j0;
     while jc < nc && jc < PR_MAXTX fuel PR_MAXTX {
         x3_spf_seen(jc, nc, nm);
         let xc = x3_tsp(jc);
@@ -2464,7 +2494,7 @@ fn x3_ring_need(nc: u64) -> u64 {
         jc = jc + 1;
     }
     x3_l_rfn = wadd(x3_l_rfn, rd);
-    return k;
+    return wsub(k, j0);
 }
 
 // The us of this proposal's execution that the selection does not learn
@@ -2608,10 +2638,15 @@ fn x3_blk_at(ts: Timestamp, bf: u64, gl: u64) -> u64 {
 // (keccak256(u(pos) . u(2))) and the evicted hash's seen key
 // (keccak256(old . u(1))), XE_KB at a time.
 fn x3_keys(h: u64) -> u64 {
-    if h > PR_MAXTX {
+    return x3_keys_at(0, h);
+}
+
+// x3_keys over positions h0 .. h (a streamed block's chunk).
+fn x3_keys_at(h0: u64, h: u64) -> u64 {
+    if h > PR_MAXTX || h0 > h {
         return 0;
     }
-    let i = 0;
+    let i = h0;
     let j = 0;
     while i < h fuel PR_MAXTX {
         if j >= XE_KB {
@@ -2630,7 +2665,7 @@ fn x3_keys(h: u64) -> u64 {
     if j <= XE_KB {
         xe_kmany(j);
     }
-    let i2 = 0;
+    let i2 = h0;
     let j2 = 0;
     while i2 < h fuel PR_MAXTX {
         let x2 = x3_tsp(i2);
@@ -2660,7 +2695,7 @@ fn x3_keys(h: u64) -> u64 {
     if xn_tkeys_on() == 0 {
         return 0;
     }
-    let i3 = 0;
+    let i3 = h0;
     let j3 = 0;
     while i3 < h fuel PR_MAXTX {
         if j3 >= XE_KB - 1 {
@@ -3080,6 +3115,7 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
     // the block: [the hot segment][the rest in selection order]; after a
     // gas cut the hot segment alone, the rest back to the queue's head
     x3_order(n);
+    xbp_hot(h);                      // TL_SVER=1: those h are final, their part goes out (xe_glue.tl)
     let q = 0;
     while q < h && q < PR_MAXTX fuel PR_MAXTX {
         xpp_res[q] = 1 | (((load64(x3_cell(q)) >> 8) & X3_U32) << 32);
@@ -3350,15 +3386,17 @@ fn x3_r3_tick(n: u64) -> u64 {
 // The segment's nonces: every evicted hash's seen entry zeroed, then each
 // transaction's seen entry (its valid_before) and ring slot, then the ring
 // pointer (xe_nb.tl xe_wb's order: evictions before inserts).
-@unspecced("writes the nonce entries into store records through xn_wr: no term names a store record") @cell(nonce) fn x3_put_nonce(h: u64) -> u64 {
-    if h > PR_MAXTX {
+// (over positions h0 .. h: a streamed block's chunk, the pointer written
+// x3_ptr1, the kernel's after position h - 1)
+@unspecced("writes the nonce entries into store records through xn_wr: no term names a store record") @cell(nonce) fn x3_put_nonce_at(h0: u64, h: u64) -> u64 {
+    if h > PR_MAXTX || h0 > h {
         return 0;
     }
     let nm = xe_fixa_nm();
     let v = x3_s(X3_SV);
     let z = x3_s(X3_SK);
     hd_zero(z, 32);
-    let i = 0;
+    let i = h0;
     while i < h fuel PR_MAXTX {
         x3_spf_old(i, h, nm);
         let x = x3_tsp(i);
@@ -3376,7 +3414,7 @@ fn x3_r3_tick(n: u64) -> u64 {
         }
         i = i + 1;
     }
-    let i2 = 0;
+    let i2 = h0;
     while i2 < h fuel PR_MAXTX {
         x3_spf_new(i2, h, nm);
         let x2 = x3_tsp(i2);
@@ -3413,7 +3451,7 @@ fn x3_r3_tick(n: u64) -> u64 {
         x3_r3_tick(2);
         i2 = i2 + 1;
     }
-    if h > 0 {
+    if h > h0 {
         hd_u64_32(v, x3_ptr1);
         let kp = mem_sl(x3_sbm(), X3_SB, X3_SKP, 32);
         let hp = xn_wr(nm, kp, xe_hptr, v);
@@ -3504,7 +3542,53 @@ fn x3_r3_tick(n: u64) -> u64 {
 // kept receipts; returns h, the general segment's first receipt index.
 // 0 when not armed.
 // budget: emit 900 ns/tx (5 shared vCPUs, direction only)
-@unspecced("calls x3_put_bal and x3_put_nonce, whose cells are store records no term names") @span(env, BE_SIZE) fn xe_hot_put(ok: u64, env: u64) -> u64 {
+@unspecced("calls x3_put_bal and x3_put_nonce_at, whose cells are store records no term names") @span(env, BE_SIZE) fn xe_hot_put(ok: u64, env: u64) -> u64 {
+    if x3s_on == X3sOn.On {
+        // a streamed chunk (xe_x3v.tl xe_sv_chunk): positions x3s_k0 .. x3_h
+        // written into the open block (each cell the chunk dirtied, the fee
+        // manager's, the nonce entries and the ring pointer) and their
+        // receipts put (keys k0 .. h - 1, the cumulative gas carried in
+        // x3s_cum); h, or XE_U64 when it could not (the stream ends)
+        let k0 = x3s_k0;
+        let h = x3_h;
+        if h > PR_MAXTX || k0 > h {
+            return XE_U64;           // (never: xe_sv_chunk ran k0 .. h) the stream ends
+        }
+        x3_put_bal();
+        x3_ser = wadd(x3_ser, 1);        // the next chunk lists its cells again
+        x3_dn = 0;
+        x3_put_nonce_at(k0, h);
+        let bl = imp_bloom_m();
+        let b = xe_rtm();
+        let b2 = xe_rt2m();
+        let cum = x3s_cum;
+        let q = k0;
+        while q < h && q < PR_MAXTX fuel PR_MAXTX {
+            let g = load64(x3_cell(q)) >> 8;
+            cum = wadd(cum, g);
+            let e = 0;
+            if x3_tail(q) == xe_rtm() {
+                e = imp_receipt_tail(0x76, q, 1, cum, mem_sl(b, XE_RT, 8, XE_RT - 8), XE_RT - 8, bl);
+            } else {
+                e = imp_receipt_tail(0x76, q, 1, cum, mem_sl(b2, XE_RT2, 8, XE_RT2 - 8), XE_RT2 - 8, bl);
+            }
+            if e != 0 {
+                return XE_U64;       // a receipt that did not encode: the stream ends
+            }
+            imp_lanes_tx(1, g);
+            if imp_keep == 1 {
+                imp_gas_sum = cum;
+                imp_keep_tx(q);
+            }
+            if q < IMP_MAX_TX {
+                mem_copy(imp_sender_at(q), mem_sl(x3_rec(q), XR_SZ, XR_SENDER, 20), 20);
+            }
+            q = q + 1;
+        }
+        imp_gas_sum = cum;
+        x3s_cum = cum;
+        return h;
+    }
     x3_hb = 0;
     x3_vskip = 0;
     if x3_arm == X3Arm.Off {
@@ -3536,7 +3620,7 @@ fn x3_r3_tick(n: u64) -> u64 {
     x3_r3c = 0;
     if h > 0 {
         x3_put_bal();
-        x3_put_nonce(h);
+        x3_put_nonce_at(0, h);
         // exec's per-block cache reads the node state again (tempo.tl
         // tp_cache_bound's reset; it is empty here)
         let tm = tp_miss;

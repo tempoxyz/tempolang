@@ -39,3 +39,10 @@
 // drivers/sx_validator.tl main's startup call: TL_XE=4's sealer started
 // (src-tl/xe/xe_x4.tl x4_warm); nothing without xe.
 @init @total fn x4_warm() -> u64 { return 0; }
+// node/voter.tl and node/val_glue.tl's streamed verify (TL_SVER): the
+// chunks run on xe's kernel (xe_x3v.tl xe_sv_*); without xe no stream runs
+@total @span(par, 32, cb, 20) fn xe_sv_begin(par: u64, ts_ms: Millis, bf: u64, gl: u64, cb: u64) -> u64 { return 0; }
+@total @span(recs, n) fn xe_sv_chunk(recs: u64, n: u64, k: u64) -> u64 { return 0; }
+@total fn xe_sv_end() -> u64 { return 18446744073709551615; }
+@total fn xe_sv_abort() -> u64 { return 0; }
+@total fn xe_sv_close(e: u64) -> u64 { return 0; }
