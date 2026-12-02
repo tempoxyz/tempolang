@@ -779,6 +779,10 @@ build0 < tests/safety/ok_run_warm.tl
 check0 < tests/safety/ok_run_warm.tl => tests/safety/ok_run_warm.report
 !1 build0 < tests/safety/reject_run_report_word.tl => tests/safety/reject_run_report_word.out
 !1 check0 < tests/safety/reject_run_report_word.tl => tests/safety/reject_run_report_word.report
+build0 < tests/safety/ok_input_size.tl
+check0 < tests/safety/ok_input_size.tl => tests/safety/ok_input_size.report
+!1 build0 < tests/safety/reject_input_alone.tl => tests/safety/reject_input_alone.out
+!1 check0 < tests/safety/reject_input_alone.tl => tests/safety/reject_input_alone.report
 !1 build0 < tests/safety/reject_once_else.tl => tests/safety/reject_once_else.out
 !1 check0 < tests/safety/reject_once_else.tl => tests/safety/reject_once_else.report
 !1 build0 < tests/safety/reject_once_guard2.tl => tests/safety/reject_once_guard2.out
