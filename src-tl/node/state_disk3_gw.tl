@@ -77,3 +77,8 @@ fn d3g_reject(off: Off, n: Len) -> u64 {
 @span(addr20, 20) fn d3g_cold_hasst(addr20: u64) -> u64 {
     return d3_hasst1(addr20);
 }
+
+// A reclaimed kid's tip cell dropped (node/state_disk3_xe.tl d3e_p2_release).
+fn d3g_drop(kid: u64) -> u64 {
+    return xg_drop(kid);
+}
