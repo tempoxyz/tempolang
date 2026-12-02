@@ -33,6 +33,9 @@
 # presets: txgen.nu fixture-preset) runs once per node, so it takes PHASES=cold
 # (its default), TXGEN_PIPES=1 and WORKLOAD=hot; it needs the dataset's chain
 # 1337 with T10+ (zone portals) and nonzero bloat, as tempo's pipeline checks.
+# SKEW_RECIPIENTS=FILE (with PRESET=realmix): its recipients only, a list
+# scripts/storage/skew_holders.py makes (holders whose balance slots share a
+# prefix: r3 regions' skewed load).
 # PRESET=realmix: this checkout's scripts/storage/presets/realmix.yml (four
 # TIP-20 tokens, fees in non-default tokens through the FeeAMM, sponsored
 # transactions, memo transfers, 2D and protocol nonces with 300 s valid_before,
@@ -302,6 +305,13 @@ if [ "$PRESET" = realmix ]; then
     sb_die "load: PRESET=realmix: no txgen assets in $SD/src/tempo"
   cp "$SB_ROOT/scripts/storage/presets/realmix.yml" "$SB_ROOT/scripts/storage/presets/realmix-setup.yml" "$out/txgen/presets/"
   spec=$out/txgen/presets/realmix.yml
+  # SKEW_RECIPIENTS=FILE (scripts/storage/skew_holders.py's list): the
+  # recipients are those holders only, whose balance slots share a prefix
+  # (r3 regions' skewed load, docs/engine/r3.md "Regions")
+  if [ -n "${SKEW_RECIPIENTS:-}" ]; then
+    python3 -I "$SB_ROOT/scripts/storage/skew_holders.py" --pool "$SKEW_RECIPIENTS" "$spec" ||
+      sb_die "load: SKEW_RECIPIENTS=$SKEW_RECIPIENTS: cannot set the recipient pool"
+  fi
   LOAD_MIX=${LOAD_MIX:-count}
   [ "$LOAD_MIX" = count ] || sb_die "load: PRESET=realmix's weights are transaction counts: LOAD_MIX=count"
   [ "$WORKLOAD" = hot ] || sb_die "load: PRESET=realmix sends to the dump's holders already: WORKLOAD=hot"
