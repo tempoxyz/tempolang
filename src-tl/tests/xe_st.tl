@@ -980,6 +980,94 @@ fn xt_coal(blocks: u64) -> u64 {
     return 0;
 }
 
+// Mode 4: the open range parked between writes (xw_park, xw_unpark): a
+// block's range opened and parked, each of n writes unparks, puts and
+// parks it, the close unparks it for xw_end; nothing parked unparks 0, and
+// a second park while one is parked is refused.
+fn xt_park(n: u64) -> u64 {
+    if xs_plan(XT_KCAP, 1024) != 0 || xm_open(XO_POP) != 0 || xs_open(XT_KCAP, 1024) != 0 {
+        return xt_fail(100, 0, 0);
+    }
+    xq_set_role(1);
+    let o = xs_own(10);
+    let z = xw_unpark(o);
+    if z != 0 {
+        xt_fail(101, xw_end(z), 0);
+    }
+    let kid = xt_ckid(o, 0);
+    if kid == 0 {
+        return xt_fail(102, 0, 0);
+    }
+    let blk = 0;
+    while blk < 3 fuel 3 {
+        let b = xw_begin(o, blk);
+        if b == 0 {
+            return xt_fail(103, blk, 0);
+        }
+        let off = xw_off();
+        if xw_park(b) != 0 {
+            xt_fail(104, blk, 0);
+        }
+        let i = 0;
+        while i < n && i < 100000 fuel 100000 {
+            let u = xw_unpark(o);
+            if u == 0 {
+                return xt_fail(105, blk, i);
+            }
+            xt_word(bufaddr(xt_v), wadd(1000, i));
+            xt_word(bufaddr(xt_o), wadd(5000, i));
+            if xw_put(u, kid, XsKind.Slot, bufaddr(xt_v), bufaddr(xt_o)) != 0 {
+                xt_fail(106, blk, i);
+            }
+            if xw_park(u) != 0 {
+                xt_fail(107, blk, i);
+            }
+            i = i + 1;
+        }
+        let c = xw_unpark(o);
+        if c == 0 {
+            return xt_fail(108, blk, 0);
+        }
+        let got = xw_end(c);
+        if got != n {
+            xt_fail(113, blk, got);
+        }
+        if xw_kid(wadd(off, 0)) != kid || xt_wv(xw_val(wadd(off, wsub(n, 1)))) != wadd(1000, wsub(n, 1)) {
+            xt_fail(114, blk, 0);
+        }
+        xw_release(o, xw_head());
+        blk = blk + 1;
+    }
+    // a second range cannot be parked over a parked one
+    let b2 = xw_begin(o, 99);
+    if b2 == 0 {
+        return xt_fail(109, 0, 0);
+    }
+    if xw_park(b2) != 0 {
+        xt_fail(110, 0, 0);
+    }
+    let b3 = xw_begin(o, 98);
+    if b3 == 0 {
+        return xt_fail(111, 0, 0);
+    }
+    if xw_park(b3) == 0 {
+        xt_fail(112, 0, 0);
+    }
+    let b4 = xw_unpark(o);
+    if b4 != 0 {
+        xw_end(b4);
+    }
+    mv_puts_lit();
+    mv_put('p'); mv_put('a'); mv_put('r'); mv_put('k'); mv_put(' '); mv_num(n);
+    mv_put(' '); mv_put('m'); mv_put('i'); mv_put('s'); mv_put('m'); mv_put('a'); mv_put('t'); mv_put('c'); mv_put('h'); mv_put('e'); mv_put('s'); mv_put('='); mv_num(xt_bad);
+    mv_put(10);
+    mv_flush();
+    if xt_bad != 0 {
+        return 1;
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     let seed = mv_argnum(1, 1);
     let ops = mv_argnum(2, 200000);
@@ -1002,6 +1090,9 @@ fn main() -> u64 {
     }
     if mv_argnum(3, 0) == 3 {
         return xt_coal(ops);
+    }
+    if mv_argnum(3, 0) == 4 {
+        return xt_park(ops);
     }
     if xs_open(XT_KCAP, 1024) == 0 {
         xt_fail(42, 0, 0);

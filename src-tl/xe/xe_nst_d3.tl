@@ -329,9 +329,83 @@ var xn_lrec: u64;
     return r;
 }
 
+// ---- phase 2's write front (docs/engine/state_iface.md section 7.1) ----
+//
+// Under TL_XE_D3P2=1 (the knob is the build switch's, node/state_disk3_xe.tl:
+// it calls xn_p2_set at start), with the general tier's tip store linked
+// (xg_active 1; its stub, xe_gw_d3_none.tl, answers 0), a write on L goes to xe's write set, never to
+// disk3's record table: one writer per key. xn_wr then interns the slot's
+// kid (xk_intern, pending until the close seals it), reads the key's value
+// before the write from xe's tip (xe_gw_d3.tl xg_sload), sets the tip
+// (xg_tip_set), and puts one entry in
+// program order into the block's open range, which the block driver
+// parked at the block's open (xw_begin, xw_park) and unparks at its close
+// (xw_unpark, xn_wf_close, xw_end). xw_coalesce keeps the last entry of a
+// key with its first entry's old value. A write with no open range, a key
+// table that is full or a ring that is full is refused (0), so a write
+// never skips the write set.
+enum XnP2 {
+    Off,
+    On,
+}
+var xn_p2: XnP2;
+const XN_WF_SITE = 1501;           // xs_own's site
+var xn_wf_n: u64;                  // entries put
+var xn_wf_old: [u8; 32];
+fn xn_p2_set(on: u64) -> u64 {
+    xn_p2 = XnP2.Off;
+    if on == 1 {
+        xn_p2 = XnP2.On;
+    }
+    return 0;
+}
+fn xn_wfront_on() -> u64 {
+    if xn_p2 == XnP2.On && xg_active() == 1 {
+        return 1;
+    }
+    return 0;
+}
+@span(a20, 20, k32, 32, v32, 32) fn xn_wr_p2(a20: u64, k32: u64, v32: u64) -> u64 {
+    let o = xs_own(XN_WF_SITE);
+    let kid = xk_intern(o, a20, k32, XsKind.Slot);
+    if kid == 0 {
+        return 0;
+    }
+    // the key's value before this write: xe's tip (the hot segment's or the
+    // general tier's last write in this block, else the committed value
+    // xc_fill handed over), never the record table, stale for an xe-owned key
+    let old = bufaddr(xn_wf_old);
+    if xg_sload(o, a20, k32, old) != IfRes.Ok {
+        return 0;
+    }
+    xg_tip_set(kid, XsKind.Slot, v32);
+    let b = xw_unpark(o);
+    if b == 0 {
+        return 0;
+    }
+    let r = xw_put(b, kid, XsKind.Slot, v32, old);
+    if xw_park(b) != 0 || r != 0 {
+        return 0;
+    }
+    xn_wf_n = wadd(xn_wf_n, 1);
+    return XN_NOREC;
+}
+// The block driver's close, before xw_unpark and xw_end: the block's kids
+// sealed (their hashed keys made, one keccak256_many batch at a time),
+// so everything downstream reads hashed keys from the key table.
+fn xn_wf_close() -> u64 {
+    if xn_wfront_on() == 0 {
+        return 0;
+    }
+    return xk_hseal(xs_own(XN_WF_SITE));
+}
+
 // Slot k32 of a20 takes v32; h a handle or 0. The record written (a handle
 // for the next time), or 0 when the state refused.
 @span(a20, 20, k32, 32, v32, 32) fn xn_wr(a20: u64, k32: u64, h: u64, v32: u64) -> u64 {
+    if xn_wfront_on() == 1 {
+        return xn_wr_p2(a20, k32, v32);
+    }
     if h != 0 && h != XN_NOREC {
         state_hint_set(h);
     }
