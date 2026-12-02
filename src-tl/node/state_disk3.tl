@@ -219,7 +219,7 @@ var d3_m_mem7: [u8; 16] = " skipped ";
 var d3_lns: [u64; 8];
 var d3_m_lt: [u8; 128] = "state_disk3 L: commits=| pre_us=| build_us=| reclaim_us=| c1_us=| hf_us=| x_us=| commit_us=|";
 var d3_m_lt2: [u8; 128] = " views=| view_us=| sxi=| sxf=| sxb=| ld0_us=| ldm_us=| ldi_us=| sxpub=| sxskip=| hfb=| hfk=| hfr=| minflt=| majflt=| pop_mib=|";
-var d3_m_lt3: [u8; 48] = " kclaims=| kkept=| kreload=| kunheld=|";
+var d3_m_lt3: [u8; 64] = " kclaims=| kkept=| kreload=| kunheld=| sto_a=| sto_s=| sto_ms=|";
 var d3_m_mem5: [u8; 16] = " budget MiB ";
 // the stager's counters on the node's log after the mem line (its
 // "stx built=" line, node/state_disk3_stx.tl d3x_report)
@@ -439,18 +439,29 @@ fn d3_ltline() -> u64 {
         put_num(v);
         k = k + 1;
     }
-    // the build children's store views (node/state_disk3_kid.tl d3c_kview)
+    // the build children's store views (node/state_disk3_kid.tl d3c_kview),
+    // then this process's execution-time misses the store answered
+    // (accounts, slots: d3_acct's and d3_slot's d3_n_store_*, no side or
+    // hot answer) and the ms those reads took (d3_ns_store)
     k = 0;
     i = 0;
-    while k < 4 fuel 4 {
-        while i < 48 && d3_m_lt3[i] != '|' fuel 48 {
+    while k < 7 fuel 7 {
+        while i < 64 && d3_m_lt3[i] != '|' fuel 64 {
             put(d3_m_lt3[i]);
             i = i + 1;
         }
-        if i < 48 {
+        if i < 64 {
             i = i + 1;
         }
-        put_num(d3c_kview(k));
+        if k < 4 {
+            put_num(d3c_kview(k));
+        } else if k == 4 {
+            put_num(d3_n_store_a);
+        } else if k == 5 {
+            put_num(d3_n_store_s);
+        } else {
+            put_num(d3_ns_store / 1000000);
+        }
         k = k + 1;
     }
     put(10);
