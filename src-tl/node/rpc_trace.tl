@@ -318,9 +318,9 @@ fn trf_sacct(e: u64) -> u64 {
 }
 
 // Word w of log record l.
-@halts("unreviewed") fn trf_lw(l: u64, w: u64) -> u64 {
-    if l >= TR_MAXL { rt_fatal(99); return 0; }
-    if w >= TR_LSW { rt_fatal(99); return 0; }
+fn trf_lw(l: u64, w: u64) -> u64 {
+    if l >= TR_MAXL { return rpc_internal(); }
+    if w >= TR_LSW { return rpc_internal(); }
     return span_ld64(tr_lm(), TR_LW, l * TR_LSW + w);
 }
 
@@ -331,13 +331,11 @@ fn trf_sacct(e: u64) -> u64 {
 // Account j's code (word w, as trf_code) as hex.
 fn trf_code_hex(j: u64, w: u64) -> u64 {
     if w != 14 && w != 16 {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     let n = tr_ar(j, w + 1);
     if n > 268435456 {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     return rj_hex(trf_code(j, w, n), n);
 }
@@ -345,8 +343,7 @@ fn trf_code_hex(j: u64, w: u64) -> u64 {
 // The n heap bytes at offset o as hex.
 fn trf_heap_hex(o: u64, n: u64) -> u64 {
     if n > TR_HEAP {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     return rj_hex(trl_heap(o, n), n);
 }
@@ -876,8 +873,7 @@ fn trf_used(f: u64) -> u64 {
             let ho = trf_lw(l - 1, 4);
             let nt = trf_lw(l - 1, 5);
             if ho > TR_HEAP || nt > 4 {
-                rt_fatal(99);
-                return 0;
+                return rpc_internal();
             }
             rj_obj();
             rj_key(rk_address);

@@ -20,6 +20,7 @@ enum CapKind {
     Journal,   // state journal entries
     Accounts,  // accounts touched by one block
     Slots,     // storage slots touched by one block
+    Codes,     // code bytes of one block (node/state_store.tl sv_ctake)
 }
 var cap_full: u64;
 

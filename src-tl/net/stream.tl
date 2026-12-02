@@ -209,8 +209,7 @@ var ns_sum2: [u8; 32];
 // 1 when the n bytes at a and b are equal (constant time in the data).
 @span(a, n, b, n) fn ns_eq(a: u64, b: u64, n: u64) -> u64 {
     if n > NS_CPMAX {
-        // the old loop ran out of fuel (trapped)
-        rt_fatal(70);
+        // the old loop ran out of fuel (trapped): not equal
         return 0;
     }
     let d = 0;
@@ -473,7 +472,7 @@ fn ns_vfeed(b: u64) -> u64 {
         ns_vshift = s + 7;
         return 0;
     }
-    rt_fatal(70);
+    // past a u32's five bytes: invalid
     return 2;
 }
 @total fn ns_vreset() -> u64 {

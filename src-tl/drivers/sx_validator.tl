@@ -101,7 +101,13 @@
 // one), it keeps following; once it has no peer, or no finalization fed,
 // for ALONE_MS (default 20000) ms, the node writes its committed state to
 // JOURNAL.snap (node_stop: node/snap.tl's format, which the RPC follower
-// resumes from) and it exits 3.
+// resumes from) and it exits 106 (VD_REMOVED), a code nothing else in the
+// validator exits with: the launcher (drivers/validator_launcher.tl) follows
+// the chain on that code alone and stops on any other nonzero one.
+//
+// GENESIS is mapped read-only at its own size (mmap of the file), so a
+// genesis of any size up to VD_GMAX (1 TiB) loads; one it cannot open,
+// size or map, or an empty one, fails 2 (exit 1).
 //
 // Prints "V <kind> <view>" per own vote sent and a stats line on stderr
 // every 10 s; after SECONDS (default 60) the node writes JOURNAL.snap too,
@@ -675,15 +681,24 @@ fn vd_die(code: u64) -> ! {
     return 0;
 }
 
+// The removal exit (vd_alone_tick): removed by a reshare, then alone. The
+// launcher follows the chain on it alone, so nothing else the validator
+// links exits with it: the literal halt codes are 0..99 and 127, and
+// store/r3.tl's R3_HALT + n are 88..102 and 107..145. It was 3, which is
+// also sys.tl's halt on a file over its buffer (a genesis over 16 MiB).
+const VD_REMOVED = 106;
+// The largest genesis the validator maps (1 TiB: vd_find's bound).
+const VD_GMAX = 1099511627776;
+
 // The first offset at or after from where the 0-terminated literal lit
 // (an ln-byte array) starts in buf[0..n); U64_ALL when none.
-@span(buf, n, lit, ln) @pre(n <= 16777216 && ln <= 256) fn vd_find(buf: u64, n: u64, from: u64, lit: u64, ln: u64) -> u64 {
+@span(buf, n, lit, ln) @pre(n <= VD_GMAX && ln <= 256) fn vd_find(buf: u64, n: u64, from: u64, lit: u64, ln: u64) -> u64 {
     let m = 0;
     while m < ln && load8(lit + m) != 0 fuel 256 {
         m = m + 1;
     }
     let i = from;
-    while i < n fuel 16777216 {
+    while i < n fuel 1099511627776 {
         let j = 0;
         while j < m fuel 256 {
             if j >= n - i {
@@ -3003,9 +3018,10 @@ fn vd_dial_tick(now: u64) -> u64 {
 
 // A removed validator (vd_gone) with no connected peer, or no
 // finalization or catch-up block fed, for vd_alone_ms: the node writes
-// its committed state to JOURNAL.snap (node_stop), then exits 3, so the
-// launcher (scripts/node-devnet/tl-validator-full.sh) follows the chain
-// from an RPC, resuming from that snapshot, rather than stalling here.
+// its committed state to JOURNAL.snap (node_stop), then exits VD_REMOVED
+// (106), so the launcher (scripts/node-devnet/tl-validator-full.sh) follows
+// the chain from an RPC, resuming from that snapshot, rather than stalling
+// here.
 fn vd_alone_tick(now: u64) -> u64 {
     if vd_gone == 0 {
         return 0;
@@ -3027,7 +3043,7 @@ fn vd_alone_tick(now: u64) -> u64 {
     vd_stats();
     vd_snap_stop();
     flush();
-    exit(3);
+    exit(VD_REMOVED);
     return 0;
 }
 
@@ -3204,6 +3220,7 @@ fn vd_stats() -> u64 {
 
 fn main() -> u64 {
     imp_bufs();          // the node's import buffers, first (a no-op in the stub build)
+    enc_init();          // node/rlp.tl's encoder buffer wb, also first (the same)
     if argc() < 5 {
         na_eputs(bufaddr(vd_m_use), 144);
         na_eput(10);
@@ -3259,10 +3276,27 @@ fn main() -> u64 {
     if argc() > 13 {
         vd_alone_ms = na_num(13);
     }
-    // genesis: epoch 0's outcome (polynomial and players) and the epoch length
-    let g = mem_alloc8(16777216);
-    let gn = sys_read_file(genp, g, 16777216);
-    if gn > 16777216 {
+    // genesis: epoch 0's outcome (polynomial and players) and the epoch
+    // length, from the file mapped at its own size (it was read into a
+    // 16 MiB buffer, and a larger file halted with code 3, which the
+    // launcher took for removal and followed instead of validating)
+    let gfd = sys_open(genp, 0, 0);
+    if slt(gfd, 0) == 1 {
+        vd_die(2);
+        return 0;
+    }
+    // lseek(fd, 0, SEEK_END): its size (a -errno is above VD_GMAX)
+    let gn = syscall6(8, gfd, 0, 2, 0, 0, 0);
+    if gn == 0 || gn > VD_GMAX {
+        sys_close(gfd);
+        vd_die(2);
+        return 0;
+    }
+    // mmap(NULL, gn, PROT_READ, MAP_PRIVATE, fd, 0): a file mapping, page
+    // cache rather than the process's memory (tlc mem0 counts it apart)
+    let g = syscall6(9, 0, gn, 1, 2, gfd, 0);
+    sys_close(gfd);
+    if g > 18446744073709547520 {
         vd_die(2);
         return 0;
     }
@@ -3444,6 +3478,10 @@ fn main() -> u64 {
         }
     }
     vd_node_start(gen);
+    // TL_XE=4's sealer Z forked now, after the node's other workers and
+    // before the run phase, not at the first hot segment (src-tl/xe/xe_x4.tl
+    // x4_warm; a no-op otherwise)
+    x4_warm();
     let now = sk_now_ms();
     if vd_epath != 0 && ep_load(vd_epath) == 1 && ep_s_epoch > 0 && ep_s_outn <= VD_OCAP {
         let son = ep_s_outn;

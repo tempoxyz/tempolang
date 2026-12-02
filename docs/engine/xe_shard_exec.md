@@ -354,7 +354,7 @@ the kept receipts on; the XP and RESULT lines: x4_print), src-tl/xe/xe_nb.tl (TL
 set; xe_leave calls x4_leave) and src-tl/xe/xe_src.tl (the v0 feed's slab and raw cells are shared mappings
 under TL_XE=4). TL_XE=3 and below run as before. Test: tests/node/xe_x3/run.sh's TL_XE=4 arms (GROUP=xe).
 
-**What runs.** The sealer Z is a process forked once, at TL_XE=4's first hot segment, without the leader's
+**What runs.** The sealer Z is a process forked once, at the validator's startup (x4_warm, after node_start's other workers; a driver without that call forks it at TL_XE=4's first hot segment), without the leader's
 private mappings of 16 MiB or more (MADV_DONTFORK around the fork: store/fork_skip.tl, the rule store/state_r3.tl
 uses for r3's workers, from /proc/self/maps: store/state.tl's tables among them), so no page L writes later is copied for it.
 It shares a 512 KiB control region, node/import.tl's kept receipts (imp_kept and imp_kept_logs, mapped shared in

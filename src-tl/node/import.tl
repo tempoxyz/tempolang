@@ -2307,7 +2307,7 @@ const IMP_VCK_INS = 160;
 // and the critical-path profile's file.
 world import_os {
     clock: imp_now_ns, imp_fast_ns, imp_ins_now, imp_px_clkc, cr_now, cr_slowdown;
-    spawn: px_kill, pr_fx_end, imp_px_futex, imp_px_proc, imp_wm_alive, imp_px_pdone, imp_px_bar, imp_pdeath, imp_px_reap, imp_px_waitall, imp_px_wait4, imp_px_kill;
+    spawn: px_kill, pr_fx_end, imp_px_futex, imp_px_proc, imp_wm_alive, imp_px_pdone, imp_px_bar, imp_pdeath, imp_px_reap, imp_px_waitall, imp_px_wait4, imp_px_kill, imp_px_punch;
     out: imp_pxs_oflush;
     env: imp_proc_read;
     disk: cr_wr, cr_write;
@@ -4989,6 +4989,16 @@ fn imp_px_init() -> u64 {
     imp_px_mem = nd_mmap_shared(PX_MEMSZ);   // huge pages: node/hex.tl ND_HUGE
     nd_pool_note(imp_px_mem, PX_MEMSZ, ND_P_IMP_PX_MEM);
     imp_px_w = w;
+    // TL_PX_KRING=1: the build children's regions (imp_px_kpick)
+    imp_px_kk = PX_KR;
+    if imp_env(bufaddr(imp_px_kkr), 12, 0) == 1 {
+        imp_px_r0 = nd_mmap_shared(PX_MEMSZ);
+        imp_px_r1 = nd_mmap_shared(PX_MEMSZ);
+        imp_px_r2 = nd_mmap_shared(PX_MEMSZ);
+        imp_px_r3 = nd_mmap_shared(PX_MEMSZ);
+        imp_px_r4 = nd_mmap_shared(PX_MEMSZ);
+        imp_px_r5 = nd_mmap_shared(PX_MEMSZ);
+    }
     // private: zero in the committer, so each worker forks a clear table
     imp_px_ht = nd_mmap(PX_HTSZ);
     imp_px_hc = nd_mmap(PX_HCSZ);
@@ -5867,6 +5877,116 @@ var imp_px_lastn: u64;      // txs of the last parallel block
     return 0;
 }
 
+// TL_PX_KRING=1 (default 0, until a bench A/B): the speculative build
+// child's workers' mapping (imp_px_own) is one of PX_KR regions the
+// validator maps in imp_px_init (imp_px_r0 .. imp_px_r5), not a fresh one
+// the child maps after its fork. pr_fx_spawn hands each child the free
+// region released longest ago (imp_px_kk); a region is held from the fork
+// until its child leaves pr_fx_pid's slots (reaped: imp_px_kpick frees
+// it then), so no two live children share one, and with PX_KR =
+// PR_FX_Z + 2 (at most PR_FX_Z children parked) the region of a child just
+// killed, whose workers may still be dying, is never the next one handed
+// out. The child clears its region when it starts and before it exits
+// (MADV_REMOVE: the pages freed, read back as zeros), as a fresh mapping
+// starts zero and is freed with its last process. disk3's children
+// (if_par_veto) map their own, as before.
+const PX_KR = 6;
+var imp_px_kkr: [u8; 16] = "TL_PX_KRING=";
+var imp_px_r0: u64;                // the regions (nd_mmap_shared(PX_MEMSZ) each; imp_px_r0 != 0: the ring is mapped)
+var imp_px_r1: u64;
+var imp_px_r2: u64;
+var imp_px_r3: u64;
+var imp_px_r4: u64;
+var imp_px_r5: u64;
+var imp_px_kpid: [u64; PX_KR];     // the child holding each, 0 free
+var imp_px_kage: [u64; PX_KR];     // when each was freed (imp_px_kseq)
+var imp_px_kseq: u64;
+var imp_px_kk: u64;                // the region the child forked next takes (PX_KR: none, its own mapping)
+
+// The free region freed longest ago, PX_KR when none is (or no ring). A
+// held region whose child is in none of pr_fx_pid's slots is freed first
+// (pr_fx_reap has run: that child was reaped).
+@total fn imp_px_kpick() -> u64 {
+    if imp_px_r0 == 0 {
+        return PX_KR;
+    }
+    let r = 0;
+    while r < PX_KR fuel PX_KR {
+        let c = imp_px_kpid[r];
+        if c != 0 {
+            let held = 0;
+            let i = 0;
+            while i < PR_FX_Z fuel PR_FX_Z {
+                if pr_fx_pid[i] == c {
+                    held = 1;
+                }
+                i = i + 1;
+            }
+            if held == 0 {
+                imp_px_kpid[r] = 0;
+                imp_px_kseq = wadd(imp_px_kseq, 1);
+                imp_px_kage[r] = imp_px_kseq;
+            }
+        }
+        r = r + 1;
+    }
+    let best = PX_KR;
+    let ba = 0;
+    r = 0;
+    while r < PX_KR fuel PX_KR {
+        if imp_px_kpid[r] == 0 {
+            if best == PX_KR || imp_px_kage[r] < ba {
+                best = r;
+                ba = imp_px_kage[r];
+            }
+        }
+        r = r + 1;
+    }
+    return best;
+}
+
+// Region r held by child pid (pr_fx_spawn, after the fork).
+@total fn imp_px_ktake(r: u64, pid: u64) -> u64 {
+    if r < PX_KR {
+        imp_px_kpid[r] = pid;
+    }
+    return 0;
+}
+
+// imp_px_mem = region k (k < PX_KR).
+@total fn imp_px_kuse(k: u64) -> u64 {
+    if k == 0 {
+        imp_px_mem = imp_px_r0;
+    } else if k == 1 {
+        imp_px_mem = imp_px_r1;
+    } else if k == 2 {
+        imp_px_mem = imp_px_r2;
+    } else if k == 3 {
+        imp_px_mem = imp_px_r3;
+    } else if k == 4 {
+        imp_px_mem = imp_px_r4;
+    } else {
+        imp_px_mem = imp_px_r5;
+    }
+    return 0;
+}
+
+// The child's ring region cleared, when it has one.
+@total fn imp_px_kclear() -> u64 {
+    if imp_px_r0 != 0 && imp_px_kk < PX_KR && imp_px_mem != 0 {
+        imp_px_punch();
+    }
+    return 0;
+}
+
+// madvise(2) MADV_REMOVE of this process's workers' mapping (ipx_mem,
+// PX_MEMSZ shared bytes): its pages freed, the range still mapped and
+// reading back as zeros (node/state_disk3.tl d3_punch's call).
+@total fn imp_px_punch() -> u64 {
+    syscall6(28, ipx_mem(), PX_MEMSZ, 9, 0, 0, 0);
+    return 0;
+}
+
 // Forks the workers; 0 when none could start.
 // A forked process that executes blocks of its own (propose.tl's
 // speculative build child) takes a fresh shared mapping, so its workers'
@@ -5877,9 +5997,15 @@ var imp_px_lastn: u64;      // txs of the last parallel block
         return 0;
     }
     // the parent's mapping stays mapped here, untouched (its pages are the
-    // parent's); this process's workers write a fresh one
-    imp_px_mem = nd_mmap_shared(PX_MEMSZ);
-    nd_pool_note(imp_px_mem, PX_MEMSZ, ND_P_IMP_PX_MEM);
+    // parent's); this process's workers write a fresh one (TL_PX_KRING=1:
+    // the ring region pr_fx_spawn handed it, cleared)
+    if imp_px_r0 != 0 && imp_px_kk < PX_KR {
+        imp_px_kuse(imp_px_kk);
+        imp_px_kclear();
+    } else {
+        imp_px_mem = nd_mmap_shared(PX_MEMSZ);
+        nd_pool_note(imp_px_mem, PX_MEMSZ, ND_P_IMP_PX_MEM);
+    }
     let w = 0;
     while w < PX_MAXK fuel PX_MAXK {
         px_forget(w);

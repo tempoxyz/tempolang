@@ -62,7 +62,9 @@
 #                 "F <its state.v2>") made before any started, with the v2
 #                 defaults the packed disk3 front (scripts/harness/tempo)
 #                 exports with --trusted-peers; canary: TL_STATE=full gives
-#                 no datadir and the fake stops 89, as main's launcher did
+#                 no datadir and the fake stops 89, as main's launcher did;
+#                 a pipelined bundle (bin/PIPE) gets TL_PIPE only as the
+#                 caller set it (unset stays off), its startup line says it
 #
 # usage: sh tests/harness/guards.sh [CASE...]   prints PASS/FAIL harness/CASE
 set -u
@@ -363,6 +365,18 @@ env | grep "^TL_" | grep -v "^TL_BUNDLE_DIR=" | sort > "$GUARD_DN/front.env"
     tr ' ' '\n' < "$S/d3/run/v0-tl/cmd" | grep '^TL_' | grep -v '^TL_DATADIR_TOOL=' | sort > "$S/up.env"
     cmp -s "$S/up.env" "$S/front.env" || { ok=0; bad d3devnet "up.sh's disk3 defaults are not the front's: up.sh $(tr '\n' ' ' < "$S/up.env"), front $(tr '\n' ' ' < "$S/front.env")"; }
   else ok=0; bad d3devnet "the packed disk3 front did not run: $(tail -n 2 "$S/pack.log" "$S/finit.log" "$S/front.log" 2> /dev/null | tr '\n' ' ')"; fi
+  # a pipelined bundle (bin/PIPE, PIPE_PROPOSE=1): the front passes TL_PIPE
+  # through as the caller set it (unset stays off) and its startup line says
+  # which; canary: the old front exported TL_PIPE=1 for any bin/PIPE bundle
+  if PIPE_PROPOSE=1 STATE_FILES=disk3 sh scripts/harness/pack.sh "$S/b_pp" "$S/envval" > "$S/packpp.log" 2>&1; then
+    for pe in unset 0 1; do
+      pv=$pe; [ "$pe" = unset ] && pv=
+      env -i PATH="$PATH" HOME="$HOME" TL_BUNDLE_DIR="$S/bupp" GUARD_DN="$S" ${pv:+TL_PIPE=$pv} "$S/b_pp" node --datadir "$S/fd" --consensus.signing-key "$S/ln/127.0.0.1:19400/signing.key" \
+        --consensus.listen-address 127.0.0.1:19400 > "$S/frontpp.log" 2>&1 || { ok=0; bad d3devnet "the pipelined front (TL_PIPE $pe) did not run: $(tail -n 2 "$S/frontpp.log" | tr '\n' ' ')"; continue; }
+      got=$(sed -n 's/^TL_PIPE=//p' "$S/front.env"); [ "$got" = "$pv" ] || { ok=0; bad d3devnet "pipelined bundle, TL_PIPE $pe: the validator got TL_PIPE='$got'"; }
+      grep -q "TL_PIPE=${pv:-0} (pipelined bundle))$" "$S/frontpp.log" || { ok=0; bad d3devnet "pipelined bundle, TL_PIPE $pe: no TL_PIPE=${pv:-0} on the startup line: $(grep 'consensus port' "$S/frontpp.log")"; }
+    done
+  else ok=0; bad d3devnet "pack.sh PIPE_PROPOSE=1 failed: $(tail -n 2 "$S/packpp.log" | tr '\n' ' ')"; fi
   # canary: a full launch of the same validator, as before the fix
   dn full TL_STATE=full || { ok=0; bad d3devnet "up.sh TL_STATE=full failed: $(tail -n 3 "$S/full.log")"; }
   ls "$S/full/data/"*.datadir > /dev/null 2>&1 && { ok=0; bad d3devnet "TL_STATE=full made datadirs"; }
