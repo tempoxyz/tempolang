@@ -250,6 +250,48 @@ also writes 29.8 of the 30.8 MB/s written. No process uses more than 2.2% of
 the box's read or write bandwidth ceiling (write_bytes counts pages as they
 are dirtied, so write rows can also exceed the device).
 
+## 5. E2: disk3 at 100 GiB, all-cold vs DRAM allowed, cold and warm phases (bench box, FRA)
+
+disk3 at b9b65d3 (bundle 0.1.0-tempolang+b9b65d3cae5b: origin/main 640fff4 plus
+LOAD_BIOHIST and the txgen patch for 54fdbc0d), m4-metal-large (EPYC 9254, 2x
+Samsung MZQL23T8 in md RAID0, kernel 7.0.0-44), gate 4,060 MHz on CPUS 0-7,
+MEM_CAP=24G, COLD=1, TL_D3_R3_PROV=3, txgen 4 pipelines on CPUs 8-23,32-47,
+50,000 tx/s offered, 60 s cold then 60 s warm phase, arms interleaved A1 B1 A2
+B2 A3 B3, N=3, medians [min-max]. Dataset bloat100gf (stage100's default:
+`SIZE_MIB=102400 BLOAT_BALANCE=16777215`, SIGNABLE unset; 1,683,721,732 slots,
+107,758,438,184 B dump, sha256 5bae52e2c441...cdf3), not section 4's
+bloat100gfs. Import: 779 s. This box's DISK_CEIL: riops=2,221,180,
+wiops=1,298,383, rmbs=12,419, wmbs=8,079. **Row UNVERIFIED** (VERIFY=0).
+
+| Arm, phase | tx/s | dev reads/tx | read B/tx | B/read | writes/tx | write B/tx | node CPU us/tx | cores | block p99 ms |
+|---|---|---|---|---|---|---|---|---|---|
+| A (LOAD_DROP=1), cold | 1,550 [1,544-1,564] | 12.63 | 154,405 | 12,226 | 1.23 | 23,042 | 1,416 | 2.19 | 8,280 |
+| A (LOAD_DROP=1), warm | 1,134 [1,131-1,148] | 19.97 | 141,453 | 7,085 | 5.71 | 30,579 | 1,589 | 1.80 | 11,344 |
+| B (LOAD_DROP=0), cold | 2,210 [2,210-2,226] | 4.39 | 49,672 | 11,328 | 2.15 | 24,079 | 1,337 | 2.95 | 4,131 |
+| B (LOAD_DROP=0), warm | 2,274 [2,251-2,397] | 4.12 | 46,057 | 11,187 | 4.49 | 24,647 | 1,354 | 3.09 | 4,773 |
+
+Use of the measured limits (percent of DISK_CEIL, medians; busiest second's IOPS):
+
+| Arm, phase | read IOPS | read MB/s | write IOPS | write MB/s | dev_util | peak IOPS |
+|---|---|---|---|---|---|---|
+| A, cold | 0.88% | **1.94%** | 0.15% | 0.44% | 2.38% | 58,670 |
+| A, warm | 1.03% | 1.29% | 0.50% | 0.43% | 1.73% | 92,585 |
+| B, cold | 0.44% | 0.88% | 0.37% | 0.66% | 1.54% | 98,204 |
+| B, warm | 0.42% | 0.83% | 0.79% | 0.70% | 1.52% | 122,500 |
+
+**No resource saturates.** The most-used disk limit is read bandwidth in A's
+cold phase, at 1.94%; the node used 1.8-3.1 of its 8 gated cores. Throughput is
+set by the node's serial path (block p99 of 8-11 s in A), not by the device or
+by CPU capacity. Dropping the page cache every second (A) costs 30% of tx/s
+in the cold phase and 50% in the warm phase, against 2.9x (cold) to 4.8x
+(warm) the device reads per transaction. In A's warm phase the reads get
+smaller (7.1 KB, against 12.2 KB cold) and more numerous (20.0/tx).
+
+**Read-size histogram and page-cache hit rate: not recorded.** LOAD_BIOHIST=1
+ran in every phase, but every bio-<phase>.txt is empty, and the driver did not
+keep bio-<phase>.err, so the cause (bpftrace 0.20.2 on kernel 7.0) is not
+known. The next run keeps the .err files.
+
 ## Reproduce
 
 ```
