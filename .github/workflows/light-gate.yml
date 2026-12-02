@@ -125,9 +125,11 @@ jobs:
         run: GROUP=store SHARD=${{ matrix.shard }}/4 bash scripts/test.sh
 
   # A fast subset of scripts/test.sh's xe group, one test a job: the xe
-  # engine's memory driver (tests/xe_mem), its footprints (xe_fp), early
-  # refusal under a full pool (xe_early) and the xe validator smoke test
-  # (xe_node, tests/xe/run.sh). The whole xe group runs nightly
+  # engine's memory driver (tests/xe_mem), its footprints (xe_fp) and the xe
+  # validator smoke test
+  # (xe_node, tests/xe/run.sh). xe_early is nightly only: on GitHub-hosted
+  # runners its full-state reference validator segfaults loading the genesis
+  # dump (pipe_devnet). The whole xe group runs nightly
   # (xe-nightly.yml) and on the merge queue's trains.
   xe:
     name: xe ${{ matrix.only }}
@@ -139,7 +141,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        only: [tests/xe_mem, xe_fp, xe_early, xe_node]
+        only: [tests/xe_mem, xe_fp, xe_node]
     steps:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
@@ -151,15 +153,3 @@ jobs:
           GROUP: xe
           ONLY: ${{ matrix.only }}
         run: bash scripts/test.sh
-      # test.sh keeps only a FAIL line; when early.sh fails without one, its
-      # own output says why.
-      - name: early.sh output on failure
-        if: ${{ failure() && matrix.only == 'xe_early' }}
-        env:
-          EARLY_ENV: TL_FW_ZC=1
-        run: |
-          set +e
-          bash -x tests/xe/early.sh > /tmp/early.out 2>&1
-          echo "early.sh exit $?"
-          tail -n 80 /tmp/early.out
-          for f in /tmp/xe_early.*/run.log /tmp/xe_early.*/run/*.log; do [ -f "$f" ] && { echo "== $f"; tail -n 40 "$f"; }; done
