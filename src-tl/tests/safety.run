@@ -489,6 +489,20 @@ build0 < tests/safety/ok_span_global_fold.tl
 check0 < tests/safety/ok_span_global_fold.tl => tests/safety/ok_span_global_fold.report
 build0 < tests/safety/ok_span_global_decl.tl
 check0 < tests/safety/ok_span_global_decl.tl => tests/safety/ok_span_global_decl.report
+build0 < tests/safety/ok_span_arr.tl
+check0 < tests/safety/ok_span_arr.tl => tests/safety/ok_span_arr.report
+!1 build0 < tests/safety/reject_span_arr_short.tl => tests/safety/reject_span_arr_short.out
+!1 check0 < tests/safety/reject_span_arr_short.tl => tests/safety/reject_span_arr_short.report
+!1 build0 < tests/safety/reject_span_arr_trusted.tl => tests/safety/reject_span_arr_trusted.out
+!1 check0 < tests/safety/reject_span_arr_trusted.tl => tests/safety/reject_span_arr_trusted.report
+!1 build0 < tests/safety/reject_span_arr_zero.tl => tests/safety/reject_span_arr_zero.out
+!1 check0 < tests/safety/reject_span_arr_zero.tl => tests/safety/reject_span_arr_zero.report
+!1 build0 < tests/safety/reject_span_arr_escape.tl => tests/safety/reject_span_arr_escape.out
+!1 check0 < tests/safety/reject_span_arr_escape.tl => tests/safety/reject_span_arr_escape.report
+!1 build0 < tests/safety/reject_span_arr_past.tl => tests/safety/reject_span_arr_past.out
+!1 check0 < tests/safety/reject_span_arr_past.tl => tests/safety/reject_span_arr_past.report
+!1 build0 < tests/safety/reject_span_arr_sibling.tl => tests/safety/reject_span_arr_sibling.out
+!1 check0 < tests/safety/reject_span_arr_sibling.tl => tests/safety/reject_span_arr_sibling.report
 !1 build0 < tests/safety/reject_span_global_align_alias.tl => tests/safety/reject_span_global_align_alias.out
 !1 check0 < tests/safety/reject_span_global_align_alias.tl => tests/safety/reject_span_global_align_alias.report
 !1 build0 < tests/safety/reject_span_global_align_before.tl => tests/safety/reject_span_global_align_before.out

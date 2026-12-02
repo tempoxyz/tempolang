@@ -2923,6 +2923,26 @@ span, a global array, a reset to 0, exit 0), `reject_span_global_decl_short.tl`
 (a `@trusted` setter storing an unproven pointer) and
 `reject_span_global_decl_zero.tl` (a read not known nonzero) pin it.
 
+Declared span global arrays (`@span(K) var a: [u64; N];`, tl0c/region.tl
+rg_garr, rg_gspans, rg_gstore and rg_let). A fixed-size global pointer
+table whose entries each point to K mapped bytes or 0 (such as
+crypto/hooks.tl's `srq_out`) carries `@span(K)` on the array declaration
+itself: K is a constant expression as for scalar span globals, the array
+has no initializer, and every mention outside the declaration must be
+indexed (`a[...]`), so its address never escapes (`bufaddr(a)` or a bare
+use is 65 at the declaration). Every element store `a[i] = v;` in every
+function (`@trusted` and `@legacy` ones too) must prove `v` has K bytes,
+is 0, is another span global or span-array entry of at least K bytes, or
+is a stable `@span0` local of at least K bytes (else 65 at the store).
+Binding a stable local `let p = a[i];` gives `p` a K-byte `@span0` fact
+(taint-tracked under Rule 5 on `a`), so `p` holds K mapped bytes once
+checked nonzero (`if p != 0`); sibling `let` bindings of the same name
+clear the fact on entry to `rg_let`. `tests/safety/ok_span_arr.tl`
+(allocations, a parameter span, a global array, a 0 reset, copying
+between span arrays and guarded reads, exit 0) and
+`reject_span_arr_{short,trusted,zero,escape,past,sibling}.tl` (all 65)
+pin it.
+
 Aligned carve-outs (tl0c/region.tl rg_align, rg_gnz). A block 64-byte
 aligned inside a global array (`k_jit_st = (bufaddr(k_jit_stb) + 63) &
 ~63`, crypto/keccak_jit.tl) had no form past the `&`, so its declared span
@@ -11535,11 +11555,13 @@ Claims proved ratchet: claims_proved >= 16 rows (scripts/meter.d/claims.sh throu
 
 Claims validated ratchet: claims_validated >= 56 functions (word.tl's functions tl0tv validated whose definition and callees are unchanged since, docs/claims/tl0tv.tsv; 52 of 81 at seed f88953ae with a 60 s limit, with tl0c c7a61f1a's @span entry checks modeled (17 without); it only rises)
 
-Claims trusted base ratchet: claims_tcb_lines <= 59251 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
+Claims trusted base ratchet: claims_tcb_lines <= 59331 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
 
 Lowered from 61151 (main as measured once three ratchet lines for this meter, 61231, 62031 and 62168, became this one) to 61130: four functions nothing called left the trusted files (tvc_skip and tvc_epoch in tvx/check.tl, dt_any_p in tl0c/det.tl, tvt_csub in tvx/term.tl).
 
 The trusted base's rise rule: claims_tcb_lines may rise from one commit to the next only in a commit that also raises claims_validated or claims_proved, so trusted lines arrive with the claim they buy. scripts/claims.sh --tcb-rise measures the three meters at HEAD^ (CLAIMS_BASE overrides it; only the files --meter reads come out of git archive) and on this tree, and fails a rise in claims_tcb_lines alone; scripts/meter.d/claims.sh runs it, so meter.sh --check does, and GROUP=core runs it with its cases (tests/claims/tcb-rise.sh). A clone without HEAD^ (depth 1) skips it with a note; the light gate fetches depth 2.
+
+Raised from 59251 to 59331 for the declared @span(K) on [u64; N] global arrays checker rule (tl0c/region.tl rg_garr, rg_gisa, rg_gspans, rg_gstore, rg_let and tl0c/safety.tl sf_stmt): the 80 lines it adds to tl0c/region.tl and tl0c/safety.tl, which the checked rows trust.
 
 Raised from 61541 to 62189 on main 54fb8789d: 61541 was measured at #997's own base, and docs/claims.list's rows (unchanged) trust main's current copies of their files, which measure 62189 (scripts/claims.sh --meter), so the meter failed this line on main once #992 landed. Raised from 62189 to 62617 with the input-growth pass ("Input growth" under "Memory bounds"): the 428 lines it adds to tl0c/safety.tl and tl0c/tick.tl, which the checked rows trust. Lowered from 62615 to 62174 when that pass moved to tl0c/insize.tl, which no row trusts: it only prints check0's input reach, the size column and the runalloc lines it ends (sf_alloc_report, with it) and decides no verdict; safety.tl keeps the @input word, its place check (error 60) and one call at each place the report prints. Lowered from 62174 to 62168 with the quotient spans ("Quotient spans" under the span checks): the lines they add to tl0c/region.tl and tl0c/safety.tl are paid for by one shared reader of a number or const token (safety.tl sf_kv, region.tl rg_cval) in place of ten copies, and region.tl's counters through safety.tl's sf_inc. Lowered from 62168 when gen0.tl's 111 checked array readers (one fn per array, each the same bound check) became one, g0_at, whose @ensures(result < n) proves each index at its site, and when tl0c's three argument matchers (check0, infer0, meter0) became one, sf_arg_is, and ensures.tl's and specs.tl's word matchers one, es_is, each reading its words through a @span parameter (to 61231): the modules gen0 prints unchanged. Lowered from 61130 to 61098 when divfact.tl dvf_room and dvf_trips, proved in Lean (lean/Tl0/DivFacts.lean, row dv_facts), took the division-fact arithmetic out of safety.tl, and region.tl reads a known q == m / K through sf_bc_get in place of sf_dv_k. Lowered from 61098 to 59251 by consolidating gen0.tl's 32 fragment emitters onto shared g0_fseek/g0_frag/g0_fraga/g0_fragh helpers, 15 word matchers across parse.tl and gen0.tl onto shared src_is_w/tok_is_w, and repeated bounds/depth/node-scan guards onto pa_at, pa_add_at, fail_mt, g0_dep_inc/dec, @ensures postconditions and direct n_nd loops.
 
