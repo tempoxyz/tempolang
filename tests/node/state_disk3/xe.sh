@@ -101,6 +101,37 @@ else
   bad "coverage: switches $T_SW, rebuilds $T_RB, hand-backs $T_REL, refills $T_REF, reads $T_RD, forked-reader checks $T_XR, stale entries $T_XS, rejected $T_RJ, destroying on a pending parent $T_RJD (each must be > 0)"
 fi
 
+# phase 2's node calls (TL_DZ_P2=1: node/state_disk3_xe.tl d3_xe_p2_*, as
+# state_root, ovl_seal, bk_state_abort, ovl_commit and ovl_drop make them
+# under TL_XE_D3P2=1): the same roots, rejections and commits as full mode,
+# a commit of a digest never registered or of a dropped block refused
+# (driver kinds 91, 92), at 1 and 4 workers
+T_P2=0
+for s in $(seq 1 "$SEEDS"); do
+  "$W/xf" "$STEPS" "$s" "$W/d1.bin" < "$W/g.lines" > "$W/f.out"
+  for R in 1 4; do
+    rc=0; x3run "$W/d.out" "$s" TL_D3_R3_W=$R TL_DZ_P2=1 || rc=$?
+    t="phase 2 seed $s R=$R"
+    if [ "$rc" != 0 ]; then bad "$t: exit $rc: $(grep -h -m1 'state_disk3\|xe ' "$W/d.out.err" "$W/d.out" | head -1)"; continue; fi
+    cmp_runs "$t" "$W/f.out" "$W/d.out"
+    [ "$(last "$W/d.out" fail)" = 0 ] || bad "$t: driver checks: $(tail -1 "$W/d.out")"
+    T_P2=$((T_P2 + $(last "$W/d.out" rejects)))
+  done
+done
+if [ "$T_P2" -gt 0 ]; then ok "phase 2: $T_P2 rejected blocks undone"; else bad "phase 2: no rejected block undone"; fi
+# phase 2's canaries: 8 a closed block streams one entry short into r3 (a
+# write that skipped the write set: a root differs), 9 the ring released
+# below the watermark (the stager's retention check stops the run, 95)
+for c in 8 9; do
+  caught=0
+  for s in $(seq 1 "$SEEDS"); do
+    "$W/xf" "$STEPS" "$s" "$W/d1.bin" < "$W/g.lines" > "$W/f.out"
+    rc=0; x3run "$W/d.out" "$s" TL_DZ_P2=1 TL_D3E_CAN=$c || rc=$?
+    if [ "$rc" != 0 ] || [ "$(last "$W/d.out" fail)" != 0 ] || ! diff <(grep '^[GERCJ] ' "$W/f.out") <(grep '^[GERCJ] ' "$W/d.out") > /dev/null; then caught=1; break; fi
+  done
+  if [ "$caught" = 1 ]; then ok "phase 2 canary $c caught (seed $s, exit $rc)"; else bad "phase 2 canary $c not caught"; fi
+done
+
 # evict-all: eviction around xe-owned entries, slot misses under accounts
 # xe holds, and the reader's answers taken late, each one checked
 T_FT=0; T_FS=0
