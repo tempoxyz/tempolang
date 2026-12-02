@@ -40,7 +40,13 @@ const EV_FUEL = 1099511627776;
 
 var evm_unsupported: u64;
 var ev_trace: u64;     // 1: print depth pc op gas sp per step (debug drivers); 2: alist.tl's access-list step hook; 3: struct log steps (trace.tl); 4: no output, fused pairs off (drivers/evm_fuse.tl)
-var ev_inited: u64;
+// ev_init has run (Ready) or not yet (Unset).
+machine EvInited {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var ev_inited: EvInited;
 @range(140737488355328) var ev_fh: u64;
 @range(EV_FH) var ev_ftop: u64;   // <= EV_FH
 var ev_in: [u8; 256];
@@ -150,10 +156,10 @@ fn ev_init_mem() -> u64 {
 }
 
 @once fn ev_init() -> u64 {
-    if ev_inited == 1 {
+    if ev_inited == EvInited.Ready {
         return 0;
     }
-    ev_inited = 1;
+    ev_inited = EvInited.Ready;
     ev_init_mem();
     ev_io(0x01, 0x07, 2, 1);
     ev_io(0x08, 0x09, 3, 1);
