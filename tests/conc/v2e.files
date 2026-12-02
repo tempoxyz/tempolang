@@ -13,5 +13,5 @@ edit store/v2_merge.tl my %k=map{$_,1}qw(v2e_init v2e_sp v2e_reserve v2e_take v2
 edit store/v2_merge.tl my $a = qr/(?:[^(),]++|\((?:[^()]++|\([^()]*\))*\))*/; s/\bpf_r64\(($a), ($a), ($a)\)/load64(wadd($1, $3))/g; s/\bpf_w64\(($a), ($a), ($a), ($a)\)/store64(wadd($1, $3), $4)/g
 tests/mc.tl
 tests/mc_v2e.tl
-# three slots (the table's 64, shrunk: every scan is a scheduling point per slot)
-edit store/v2_merge.tl s/^const V2E_SLOTS = 64;/const V2E_SLOTS = 3;/m
+# two slots (the table's 64, shrunk: every scan reads each slot): a reader's and L's, the reader's below L's (HOLE 1) or above it
+edit store/v2_merge.tl s/^const V2E_SLOTS = 64;/const V2E_SLOTS = 2;/m

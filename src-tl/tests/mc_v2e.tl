@@ -17,7 +17,8 @@
 // (v2l_publish), then the adoptions counter (v2e_tab word 0).
 //
 // Participants:
-//   p0  S, the stager: K adoptions (MODE 1: first releases the r3 worker's
+//   p0  S, the stager: adoptions 2..K (the setup made the first, so L
+//       starts one behind) (MODE 1: first releases the r3 worker's
 //       slot, at once when TO 1, as d3x_r3_fork goes on after its reap
 //       timed out, else once the worker is done)
 //   p1  L, the validator: a reader over its own slot (sd2r_begin: when the
@@ -185,6 +186,10 @@ var v2l_rd_dummy: u64;
     if vx_mode == 1 {
         vx_ws = v2e_reserve_gen();
     }
+    // the stager's first adoption, before the participants run: L starts
+    // one adoption behind, as it reads between adoptions (so the race
+    // takes one preemption, into the next adoption's scan)
+    ms_adopt(1);
     return 0;
 }
 
@@ -207,7 +212,11 @@ var v2l_rd_dummy: u64;
 
 @trusted("mc harness: L, the validator") fn ml_run() -> u64 {
     v2e_rgen = 0;
-    let seen = ml_begin(0);
+    // a read of the view it has, from before the setup's adoption of
+    // generation 1 (no sd2r_begin between it and the reserve, as
+    // d3_xe_reserve has none)
+    vx_read(v2_gen);
+    let seen = 0;
     // d3_xe_reserve, then the fork: the child inherits L's view
     let cs = v2e_reserve();
     mc_hst(vx_mb + 8, cs);
@@ -256,7 +265,7 @@ var v2l_rd_dummy: u64;
         // d3x_r3_fork: the old workers' slots released
         v2e_release(vx_ws);
     }
-    let g = 1;
+    let g = 2;
     while g <= vx_k && g < 8 fuel 8 {
         ms_adopt(g);
         g = g + 1;
