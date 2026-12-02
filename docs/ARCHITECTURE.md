@@ -2154,9 +2154,17 @@ per front-worker start through rfr_start and val_rpc.tl vr_fr_go); the
 mapping is a first-use block of its own (`if rwp_live == 0`), and the
 followers' `mem total` fell by 1.23e13 bytes, the validators' by
 1.23e12. The follower
-with the stub state (node/state_store.tl) still copies every code it is
-given into the arena (bk_state_set_code, prestate_account): that is its
-state, which has an account capacity (SV_MAXA) but no code-bytes one.
+with the stub state (node/state_store.tl) copied every code it was given
+into the arena (bk_state_set_code, prestate_account), though its tables
+start empty at every block (prestate_reset): each block's codes stayed
+behind until the 16 GiB arena was full, and its "mem why" lines (tp_wb_run,
+pax_apply1: arena per code) left every input path of that build without a
+per-call bound. The codes now go to one region of SV_CODEB bytes, mapped
+once in sv_init (MAP_NORESERVE, 4 KiB pages) and emptied by prestate_reset
+(sv_ctake): a block whose codes pass SV_CODEB, the arena's size, is
+refused as one past SV_MAXA accounts is (cap_hit, CapKind.Codes: the
+block is ImpErr.UnavCap), so no block the arena held is refused, and the
+build's input roots allocate nothing per call.
 
 `tlc mem0 v` prints every site's bytes per call (`mem s FN line L k K d
 DEST n BYTES CALLEE`) and every walked function's forms (`mem f`), to find
