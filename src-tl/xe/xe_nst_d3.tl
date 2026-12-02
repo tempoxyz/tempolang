@@ -220,33 +220,44 @@ var xn_gxz: [u8; 96];
 
 // The ring's dump for x3's arenas (xe/xe_x3r.tl), served by disk3's
 // feeder off L (node/state_disk3_hot.tl d3hd_*): request n tuples from ring
-// index i0 on (1 asked, 0 not: tables not adopted, a request still out);
+// index i0 on in slot k, one of D3HD_K (1 asked, 0 not: tables not adopted,
+// a request still out in that slot);
 // the answer (0 not yet, 1 still, 2 ask again), with info's words the
 // tuples written and P, the committed ring pointer they hold; tuple j
 // (i + 1 | h | seen[h], 96 bytes). Never waits.
+// disk3's nonce tables' answers so far (which 0: ring, seen and absent
+// answers; 1: reads that fell to the record table or the store), for
+// x3_ring_need's per-round counters (xe_x3.tl x3_rf_mark).
+fn xn_nt_ans(which: u64) -> u64 {
+    if which == 1 {
+        return d3h_fall;
+    }
+    return wadd(wadd(d3h_hr, d3h_hs), d3h_ha);
+}
+
 @total fn xn_ring_dump_has() -> u64 {
     return 1;
 }
 
-fn xn_ring_dump_req(i0: u64, n: u64) -> u64 {
-    return d3hd_req(i0, n);
+fn xn_ring_dump_req(k: u64, i0: u64, n: u64) -> u64 {
+    return d3hd_req(k, i0, n);
 }
 
-@span(info, 16) fn xn_ring_dump_get(info: u64) -> u64 {
-    let r = d3hd_get();
+@span(info, 16) fn xn_ring_dump_get(k: u64, info: u64) -> u64 {
+    let r = d3hd_get(k);
     if r == 1 {
-        pf_w64(info, 16, 0, d3hd_cnt());
-        pf_w64(info, 16, 8, d3hd_ptr());
+        pf_w64(info, 16, 0, d3hd_cnt(k));
+        pf_w64(info, 16, 8, d3hd_ptr(k));
     }
     return r;
 }
 
-// Tests (TL_X3R_WAIT=1): wait for the dump's answer, up to 60 s. 1 once
+// Tests (TL_X3R_WAIT=1): wait for slot k's answer, up to 60 s. 1 once
 // answered, 0 not.
-fn xn_ring_dump_wait() -> u64 {
+fn xn_ring_dump_wait(k: u64) -> u64 {
     let n = 0;
     while n < 60000 fuel 60000 {
-        if d3hd_get() != 0 {
+        if d3hd_get(k) != 0 {
             return 1;
         }
         v2wd_nap(1000);
@@ -255,8 +266,8 @@ fn xn_ring_dump_wait() -> u64 {
     return 0;
 }
 
-@span(return, 96) fn xn_ring_dump_at(j: u64) -> u64 {
-    return d3hd_t(j);
+@span(return, 96) fn xn_ring_dump_at(k: u64, j: u64) -> u64 {
+    return d3hd_t(k, j);
 }
 
 @total fn xn_hpf(h: u64) -> u64 {
