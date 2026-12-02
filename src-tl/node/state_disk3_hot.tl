@@ -345,7 +345,6 @@ fn d3h_init() -> u64 {
     d3h_tokun = 0;
     d3h_pid = d3_getpid();
     d3h_st = 0;
-    d3h_prof_read();
     if d3h_cap0 == 0 || d3h_cap0 > D3H_CAP0 {
         d3h_cap0 = D3H_CAP0;
     }
@@ -1121,11 +1120,15 @@ fn d3h_sync_one(i: u64) -> u64 {
 // seen committed read, seen set), printed after each sync that walked
 // 10,000 indices or more (d3h_prof_line). Same results as d3h_sync_one.
 var d3h_k_prof: [u8; 16] = "TL_D3H_PROF=";
-var d3h_prof: u64;                 // 1: on (read at the tables' open, d3h_prof_read)
+var d3h_prof: u64;                 // 1: on (read at the first sync, d3h_prof_read)
+var d3h_profr: u64;                // 1 once read
 var d3h_pt: [u64; 8];
 var d3h_pn: [u64; 4];              // indices walked, ring entries found, seen lookups, seen entries found
 fn d3h_prof_read() -> u64 {
-    d3h_prof = d3s_env(bufaddr(d3h_k_prof), 12, d3_env_read(), 0);
+    if d3h_profr == 0 {
+        d3h_prof = d3s_env(bufaddr(d3h_k_prof), 12, d3_env_read(), 0);
+        d3h_profr = 1;
+    }
     return 0;
 }
 
@@ -1300,6 +1303,52 @@ var d3h_m_ws2: [u8; 8] = " us, ";
 var d3h_m_ws3: [u8; 16] = " so far, ";
 var d3h_m_ws4: [u8; 16] = " us mean";
 
+// One line a drop at a sync (each costs a rebuild after the eviction):
+// "state_disk3: nonce tables dropped at sync: slots S adv A p0 P cap C ahead H ptr Q"
+var d3h_m_dr: [u8; 64] = "state_disk3: nonce tables dropped at sync: slots ";
+var d3h_m_dr1: [u8; 8] = " adv ";
+var d3h_m_dr2: [u8; 8] = " p0 ";
+var d3h_m_dr3: [u8; 8] = " cap ";
+var d3h_m_dr4: [u8; 8] = " ahead ";
+var d3h_m_dr5: [u8; 8] = " ptr ";
+var d3h_dr: [u64; 8];              // the last drop's words, [6] 1 until printed
+fn d3h_drop_line() -> u64 {
+    if d3h_dr[6] != 1 {
+        return 0;
+    }
+    d3h_dr[6] = 0;
+    d3h_puts(bufaddr(d3h_m_dr), 64);
+    put_num(d3h_dr[0]);
+    d3h_puts(bufaddr(d3h_m_dr1), 8);
+    put_num(d3h_dr[1]);
+    d3h_puts(bufaddr(d3h_m_dr2), 8);
+    put_num(d3h_dr[2]);
+    d3h_puts(bufaddr(d3h_m_dr3), 8);
+    put_num(d3h_dr[3]);
+    d3h_puts(bufaddr(d3h_m_dr4), 8);
+    put_num(d3h_dr[4]);
+    d3h_puts(bufaddr(d3h_m_dr5), 8);
+    put_num(d3h_dr[5]);
+    put(10);
+    flush();
+    return 0;
+}
+
+// "state_disk3: nonce sync waited U us for the builder" (over 10 ms)
+var d3h_m_wt: [u8; 48] = "state_disk3: nonce sync waited ";
+var d3h_m_wt1: [u8; 32] = " us for the builder";
+fn d3h_wait_line(ns: u64) -> u64 {
+    if ns < 10000000 {
+        return 0;
+    }
+    d3h_puts(bufaddr(d3h_m_wt), 48);
+    put_num(ns / 1000);
+    d3h_puts(bufaddr(d3h_m_wt1), 32);
+    put(10);
+    flush();
+    return 0;
+}
+
 fn d3h_sync() -> SyOpen {
     d3h_sync0();
     return 1;
@@ -1308,11 +1357,14 @@ fn d3h_sync() -> SyOpen {
 fn d3h_sync0() -> u64 {
     if d3h_st == 3 && d3h_pid == d3_getpid() {
         // the builder's tables are needed now: wait for it
+        let tw = r3s_now();
         d3h_poll(1);
+        d3h_wait_line(wsub(r3s_now(), tw));
     }
     if d3h_st != 1 || d3h_pid != d3_getpid() {
         return 0;
     }
+    d3h_prof_read();
     // the readers' generation odd from here until after the eviction that
     // follows (d3h_after_evict; node/state_disk3_rds.tl)
     d3rs_lock();
@@ -1347,6 +1399,13 @@ fn d3h_sync0() -> u64 {
         if d3h_adv < D3H_CAP && d3h_p0 < cap && d3h_ahead(cap) != p1 {
             d3h_ndrift = wadd(d3h_ndrift, 1);
         }
+        d3h_dr[0] = v3t_anslots(a);
+        d3h_dr[1] = d3h_adv;
+        d3h_dr[2] = d3h_p0;
+        d3h_dr[3] = cap;
+        d3h_dr[4] = d3h_ahead(cap);
+        d3h_dr[5] = p1;
+        d3h_dr[6] = 1;
         d3h_st = 0;
         d3rs_unheld();
         return 0;
@@ -1475,6 +1534,18 @@ fn d3h_track() -> u64 {
     return 0;
 }
 
+// "state_disk3: nonce tables rebuilt in U us" (d3h_after_evict)
+var d3h_m_rb: [u8; 48] = "state_disk3: nonce tables rebuilt in ";
+var d3h_m_rb1: [u8; 8] = " us";
+fn d3h_rb_line(ns: u64) -> u64 {
+    d3h_puts(bufaddr(d3h_m_rb), 48);
+    put_num(ns / 1000);
+    d3h_puts(bufaddr(d3h_m_rb1), 8);
+    put(10);
+    flush();
+    return 0;
+}
+
 // After an eviction: a ring that may have come round is read again, here,
 // over the finalized store (the kept layers popped first).
 fn d3h_after_evict(s: SyOpen) -> u64 {
@@ -1489,11 +1560,14 @@ fn d3h_after_evict(s: SyOpen) -> u64 {
         d3h_track0();
         d3h_zero();
         d3rs_repub();
+        let tb = r3s_now();
         d3h_build();
+        d3h_rb_line(wsub(r3s_now(), tb));
         d3h_log(0);
     }
     // the sync's generation even again (when held)
     d3rs_unlock();
+    d3h_drop_line();
     return 0;
 }
 
