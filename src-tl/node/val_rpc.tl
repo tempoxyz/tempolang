@@ -269,13 +269,23 @@ fn vr_hold_tick(now: u64) -> u64 {
             vrh_back_us = wadd(vrh_back_us, wsub(now, vrh_bt));
         }
     }
+    // the builder's ring (TL_MP_OCC_HOLD): its live entries against
+    // MP_OCC_LIM, released below three quarters of it
+    let ho = 0;
+    if mp_occ() == 1 {
+        ho = vrh_want(vr_occ_cnt(), MP_OCC_LIM, vrh_ho);
+        if ho == 1 && vrh_ho == 0 {
+            vrh_n_occ = wadd(vrh_n_occ, 1);
+        }
+    }
     let ch = 0;
-    if hw != vrh_hw || hb != vrh_hb {
+    if hw != vrh_hw || hb != vrh_hb || ho != vrh_ho {
         ch = 1;
     }
     vrh_hw = hw;
     vrh_hb = hb;
-    let h = hw | hb;
+    vrh_ho = ho;
+    let h = hw | hb | ho;
     if vr_hold == 0 && h == 1 {
         vr_hold = 1;
         vr_n_hold = wadd(vr_n_hold, 1);
@@ -310,6 +320,15 @@ fn vr_wait_cnt() -> u64 {
     return vrh_cnt;
 }
 
+// The builder's live entries (TL_MP_OCC_HOLD): in the mempool process as
+// the consensus process published them (VRH_C_OCC), else mp_live here.
+fn vr_occ_cnt() -> u64 {
+    if spv_role == SpvRole.Mempool {
+        return mem_ld64(spv_ctlp(), 512, VRH_C_OCC / 8);
+    }
+    return mp_live;
+}
+
 // The consensus process's side of the count (node/vr_hold.tl): bw from
 // mp_live, the unfinalized blocks' transactions (vrh_inf, as node/val_glue.tl
 // vg_inf_pub last counted them) and the build's selection (vrh_seln), then
@@ -324,6 +343,7 @@ fn vr_wait_pub(tk: u64) -> u64 {
         mem_st64(cp, 512, VRH_C_W / 8, vrh_bw);
         mem_st64(cp, 512, VRH_C_TK / 8, tk);
         mem_st64(cp, 512, VRH_C_FIN / 8, vt_tip_num);
+        mem_st64(cp, 512, VRH_C_OCC / 8, mp_live);
     }
     return 0;
 }

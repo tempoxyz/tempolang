@@ -299,22 +299,14 @@ var rg_ncall: u64;
         rg_par[s] = 0;
         rg_hl[s] = 0;
     }
-    let ic1 = rg_cnt[s];
-    if ic1 >= T0_U64_MAX {
-        fail_at(1, 0);
-    }
-    rg_cnt[s] = ic1 + 1;
+    rg_cnt[s] = sf_inc(rg_cnt[s]);
     return 0;
 }
 
 // Before function i's parameters: a new epoch, and every name the body
 // assigns or declares counted.
 @total fn rg_begin(i: u64) -> u64 {
-    let ic1 = rg_ep;
-    if ic1 >= T0_U64_MAX {
-        fail_at(1, 0);
-    }
-    rg_ep = ic1 + 1;
+    rg_ep = sf_inc(rg_ep);
     rg_none();
     rg_rmin = T0_U64_MAX;
     rg_rbad = 0;
@@ -330,10 +322,7 @@ var rg_ncall: u64;
     rg_newbk(0);
     while t < e fuel MAX_TOK {
         if sf_isp(t, P_LB) {
-            if d >= T0_U64_MAX {
-                fail_at(1, 0);
-            }
-            d = d + 1;
+            d = sf_inc(d);
             rg_newbk(d);
         } else if sf_isp(t, P_RB) && d > 0 {
             d = d - 1;
@@ -352,11 +341,7 @@ var rg_ncall: u64;
 
 // A block opens at brace depth d (rg_begin).
 @total fn rg_newbk(d: u64) -> u64 {
-    let ic1 = rg_nbk;
-    if ic1 >= T0_U64_MAX {
-        fail_at(1, 0);
-    }
-    rg_nbk = ic1 + 1;
+    rg_nbk = sf_inc(rg_nbk);
     if d < RG_DMAX {
         rg_bk[d] = rg_nbk;
     }
@@ -750,6 +735,15 @@ fn rg_has(k: u64, v: u64, r: u64, w: u64) -> u64 {
     return 0;
 }
 
+// The number or const at token t from 1 to RG_SMAX, else 0.
+@total fn rg_cval(t: u64) -> u64 {
+    let k = sf_kv(t);
+    if k > RG_SMAX {
+        return 0;
+    }
+    return k;
+}
+
 // The right operand of a + at tokens t..e-1 as "x * K" or "K * x", x a
 // local and K a number or const from 1 to RG_SMAX: x, with K in rg_mk
 // (else SF_NONE). Its value is x's at the +, so a relation on x holds.
@@ -768,19 +762,8 @@ var rg_mk: u64;
     if tok_kind[x] != TK_IDENT || !rg_local(tok_val[x]) {
         return SF_NONE;
     }
-    let k = 0;
-    let cv = tok_val[c];
-    if tok_kind[c] == TK_NUM {
-        k = cv;
-    } else if tok_kind[c] == TK_IDENT {
-        if cv >= SYM_CAP {
-            fail_at(1, 0);
-        }
-        if cn_def[cv] && !rg_local(cv) {
-            k = cn_val[cv];
-        }
-    }
-    if k == 0 || k > RG_SMAX {
+    let k = rg_cval(c);
+    if k == 0 {
         return SF_NONE;
     }
     rg_mk = k;
@@ -968,11 +951,7 @@ var rg_mk: u64;
     if sf_quiet || sf_infer {
         return 0;
     }
-    let ic1 = rg_nadd;
-    if ic1 >= T0_U64_MAX {
-        fail_at(1, 0);
-    }
-    rg_nadd = ic1 + 1;
+    rg_nadd = sf_inc(rg_nadd);
     return 1;
 }
 
@@ -996,11 +975,7 @@ var rg_mk: u64;
         rg_defer();
     }
     if rg_xk != RG_NONE {
-        let ic1 = rg_nadd;
-        if ic1 >= T0_U64_MAX {
-            fail_at(1, 0);
-        }
-        rg_nadd = ic1 + 1;
+        rg_nadd = sf_inc(rg_nadd);
         return 1;
     }
     return 0;
@@ -1015,11 +990,7 @@ fn rg_raw(a: u64, w: u64) -> u64 {
         fail_at(1, 0);
     }
     if rg_has(rg_ak[a], rg_av[a], rg_ar[a], w) {
-        let ic1 = rg_nraw;
-        if ic1 >= T0_U64_MAX {
-            fail_at(1, 0);
-        }
-        rg_nraw = ic1 + 1;
+        rg_nraw = sf_inc(rg_nraw);
         return 1;
     }
     return 0;
@@ -1073,11 +1044,7 @@ fn rg_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
         if q != 0 {
             let a = base + k;
             if sf_quiet == 0 && sf_infer == 0 {
-                let ic1 = rg_ncall;
-                if ic1 >= T0_U64_MAX {
-                    fail_at(1, 0);
-                }
-                rg_ncall = ic1 + 1;
+                rg_ncall = sf_inc(rg_ncall);
             }
             if a >= SF_ARGS {
                 fail_at(1, 0);
@@ -1089,11 +1056,7 @@ fn rg_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
         let o = rg_ovf[j * RG_PMAX + k];
         if o != 0 {
             if sf_quiet == 0 && sf_infer == 0 {
-                let ic2 = rg_ncall;
-                if ic2 >= T0_U64_MAX {
-                    fail_at(1, 0);
-                }
-                rg_ncall = ic2 + 1;
+                rg_ncall = sf_inc(rg_ncall);
             }
             let oko = rg_ovf_ok(base + k, o);
             sf_pv_ur(j, oko);
@@ -1256,20 +1219,8 @@ var rg_sw: u64;
     let k = 1;
     if t + 2 < MAX_TOK && sf_isp(t + 1, P_STAR) {
         rg_sw = 3;
-        k = 0;
-        let kt = t + 2;
-        if tok_kind[kt] == TK_NUM {
-            k = tok_val[kt];
-        } else if tok_kind[kt] == TK_IDENT {
-            let kv = tok_val[kt];
-            if kv >= SYM_CAP {
-                fail_at(1, 0);
-            }
-            if cn_def[kv] {
-                k = cn_val[kv];
-            }
-        }
-        if k == 0 || k > RG_SMAX {
+        k = rg_cval(t + 2);
+        if k == 0 {
             return 0;
         }
     }
@@ -1801,6 +1752,77 @@ fn rg_span_scaled(a: u64, b: u64, k: u64) -> u64 {
     return qk <= SF_ADDR_TOP && rg_has(rg_ak[a], rg_av[a], rg_ar[a], qk);
 }
 
+// The tail argument "x + (m - y)" at t, x a local at the base of a span
+// of at least m bytes (its length m, or known at most it) and m, y locals:
+// y, else SF_NONE. The "-" traps unless y <= m, so at least y bytes are
+// left there; a call's arguments all read one value of y.
+fn rg_tail(t: u64) -> u64 {
+    if t >= MAX_TOK - 8 || tok_kind[t] != TK_IDENT || !rg_local(tok_val[t]) || !sf_isp(t + 1, P_PLUS) || !sf_isp(t + 2, P_LP) || tok_kind[t + 3] != TK_IDENT || !sf_isp(t + 4, P_MINUS) || tok_kind[t + 5] != TK_IDENT || !sf_isp(t + 6, P_RP) || !(sf_isp(t + 7, P_COMMA) || sf_isp(t + 7, P_RP)) {
+        return SF_NONE;
+    }
+    let m = tok_val[t + 3];
+    let y = tok_val[t + 5];
+    rg_name(tok_val[t]);
+    let ok = rg_xk == RG_SPAN && rg_xv == 0 && rg_local(m) && rg_local(y) && (m == rg_sn(rg_xr) || sf_rel(m, rg_sn(rg_xr)));
+    rg_none();
+    if ok {
+        return y;
+    }
+    return SF_NONE;
+}
+
+// Quotient spans: the argument at a has k times the value at b mapped (k
+// the callee's scale) when a is a span of s * m bytes at its base (or the
+// tail of one, rg_tail: s = 1, m = y) and b is "x", "x * c" or "c * x"
+// with x == m or x <= m known and k * c <= s, or x == q / K known with
+// q <= m and k * c <= s * K (safety.tl sf_dv_le); or b is "(x / d) * c"
+// or "c * (x / d)", c and d numbers or consts from 1 to RG_SMAX, with
+// x == m or x <= m known and k * c <= s * d. Unsigned division rounds
+// down, so c * (x / d) <= d * (x / d) <= x for any x.
+fn rg_quot_span(a: u64, b: u64, k: u64) -> u64 {
+    if a >= SF_ARGS || b >= SF_ARGS || k > RG_SMAX {
+        return 0;
+    }
+    let t = rg_at[b];
+    if t >= MAX_TOK - 8 {
+        return 0;
+    }
+    let m = SF_NONE;
+    let s = 1;
+    if rg_ak[a] == RG_SPAN && rg_av[a] == 0 {
+        m = rg_sn(rg_ar[a]);
+        s = rg_sk(rg_ar[a]);
+    } else {
+        m = rg_tail(rg_at[a]);
+    }
+    let x = rg_mul(t, t + 3);
+    let c = rg_mk;
+    let d = 1;
+    if sf_ass[b] != SF_NONE {
+        x = sf_ass[b];
+        c = 1;
+    } else if x == SF_NONE || !(sf_isp(t + 3, P_COMMA) || sf_isp(t + 3, P_RP)) {
+        // i: the "(" of "(x / d) * c" (st: its "*") or of "c * (x / d)"
+        let i = t + 2;
+        let st = t + 1;
+        c = rg_cval(t);
+        if sf_isp(t, P_LP) {
+            i = t;
+            st = t + 5;
+            c = rg_cval(t + 6);
+        }
+        x = tok_val[i + 1];
+        d = rg_cval(i + 3);
+        if !sf_isp(i, P_LP) || tok_kind[i + 1] != TK_IDENT || !rg_local(x) || !sf_isp(i + 2, P_SLASH) || !sf_isp(i + 4, P_RP) || !sf_isp(st, P_STAR) || !(sf_isp(t + 7, P_COMMA) || sf_isp(t + 7, P_RP)) {
+            return 0;
+        }
+    }
+    if m >= SYM_CAP || x >= SYM_CAP || c == 0 || d == 0 || s > RG_SMAX {
+        return 0;
+    }
+    return (k * c <= s * d && (x == m || sf_rel(x, m))) || (d == 1 && sf_dv_le(x, k * c, s, m));
+}
+
 // A call of function j: each @span its declaration names.
 fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
     if j >= MAX_FN {
@@ -1850,21 +1872,17 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
                     ok = rg_subspan_ok(base + pk, base + sc);
                 }
                 if ok == 0 {
-                    ok = rg_fitspan_ok(base + pk, base + sc);
+                    ok = rg_fitspan_ok(base + pk, base + sc) || rg_quot_span(base + pk, base + sc, 1);
                 }
             } else if lk == 2 && sc < na {
                 if base >= SF_ARGS || pk >= SF_ARGS || sc >= SF_ARGS {
                     fail_at(1, 0);
                 }
-                ok = rg_span_scaled(base + pk, base + sc, ss);
+                ok = rg_span_scaled(base + pk, base + sc, ss) || rg_quot_span(base + pk, base + sc, ss);
             }
         }
         if sf_quiet == 0 && sf_infer == 0 {
-            let ic3 = rg_ncall;
-            if ic3 >= T0_U64_MAX {
-                fail_at(1, 0);
-            }
-            rg_ncall = ic3 + 1;
+            rg_ncall = sf_inc(rg_ncall);
             let ns = rg_nspc;
             let nk = rg_nspan;
             if ns >= T0_U64_MAX || nk >= T0_U64_MAX {
@@ -2629,10 +2647,7 @@ fn rg_gcap_ok(g: u64, c: u64) -> u64 {
     t = rs;
     while t < tc fuel MAX_TOK {
         if sf_isp(t, P_LB) {
-            if d >= T0_U64_MAX {
-                fail_at(1, 0);
-            }
-            d = d + 1;
+            d = sf_inc(d);
         } else if sf_isp(t, P_RB) {
             if d == 0 {
                 return 0;
@@ -2687,19 +2702,7 @@ var rg_csmc: [u8; 16] = "mem_copy";
     if tok_kind[t] != TK_IDENT || !sf_isp(t + 1, P_COMMA) || !sf_isp(t + 3, P_RP) || sf_match(t - 1) != t + 3 {
         return SF_NONE;
     }
-    let k = 0;
-    let kt = t + 2;
-    if tok_kind[kt] == TK_NUM {
-        k = tok_val[kt];
-    } else if tok_kind[kt] == TK_IDENT {
-        let kv = tok_val[kt];
-        if kv >= SYM_CAP {
-            fail_at(1, 0);
-        }
-        if cn_def[kv] {
-            k = cn_val[kv];
-        }
-    }
+    let k = sf_kv(t + 2);
     if k == 0 || k > RG_CSKMAX {
         return SF_NONE;
     }
@@ -2793,11 +2796,7 @@ fn rg_raw_rd(a: u64) -> u64 {
     }
     let k = rg_ak[a];
     if sf_quiet == 0 && sf_infer == 0 && (k == RG_CREAD || (k == RG_CSTR && rg_av[a] == 0)) {
-        let ic1 = rg_nraw;
-        if ic1 >= T0_U64_MAX {
-            fail_at(1, 0);
-        }
-        rg_nraw = ic1 + 1;
+        rg_nraw = sf_inc(rg_nraw);
         return 1;
     }
     return rg_raw(a, 1);
