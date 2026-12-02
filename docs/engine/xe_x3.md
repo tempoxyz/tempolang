@@ -534,6 +534,31 @@ The tests require x3r_bad=0. Counters on the XP and RESULT lines:
 | x3r_us | L's µs for the load: this proposal's on the XP line, the run's on the RESULT line |
 | x3r_ns | windows answered while the tables changed |
 | x3r_chk, x3r_bad | slots read back (TL_X3R_CHECK=1); strict and check failures (must be 0) |
+| x3r_on, x3r_gc | 1 when TL_X3_COV is on; 1 when x3 holds the clean-genesis token |
+| x3r_cov_us, x3r_cov_blk | us and hot blocks from the first step to the first coverage (0: not yet) |
+
+These counters are printed on every XP and RESULT line (zeros with TL_X3_COV
+off, so a run's lines show whether coverage ran and when it held).
+
+**The writes of a covered ring (xn_ring_wr).** A slot x3's fill reads has its
+record in the record table when x3_put_nonce writes it. A covered ring is not
+read, so each write missed the record table and, with no index offered, went
+to the store, which L waited for. Measured on a four-validator disk3 net
+(TL_XE=3 TL_XE_SRC=0, a ring filled by 3,000,000 transactions and the
+validators restarted, 70k offered, 50 s, main 46ccd63): without TL_X3_COV L
+spent 5.64 us a hot transaction on the build and the fill 2.14; with it
+9.61 (the ring and seen fill fell to 0.32, but x3_emit_ns rose from 2.0 to
+7.6 and L waited 0.495 store reads, 3.25 us, a transaction), and included tx/s
+fell from 44,980 to 38,293. x3_put_nonce now writes the ring slot through
+xn_ring_wr, which offers the slot's index as xn_ring_rd does
+(state_disk3_hot.tl d3h_ring_at), so the miss is answered from the nonce
+tables' memory: the store reads L waits for fall to 0.0002 a transaction
+(N=3, 40 s: build 5.87, 6.05, 5.94 us off and 8.10, 7.36, 6.78 on; included
+42.8k, 44.8k, 44.1k off and 41.4k, 42.3k, 44.4k on; verify p50 208, 208, 201
+ms off and 191, 181, 181 on). Coverage still builds 1 to 2 us a transaction
+slower than the on-demand fill, probably because the record-table fills the reads did
+in batches (with hinted trie keys) now happen at the writes one by one:
+TL_X3_COV stays off by default.
 
 ## Counters
 

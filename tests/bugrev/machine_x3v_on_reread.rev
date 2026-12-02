@@ -1,0 +1,11 @@
+# x3v_enabled storing On without first leaving Unread through Off (the
+# read-once order: Unread -> Off -> On). x3v_on is a machine (X3vOn:
+# Unread -> Off, Off -> On), so On straight from Unread is 262
+# (docs/STATE_MACHINES_PIPELINE.md, "Machines landed").
+class=out-of-order-state
+fix="machine X3vOn, 2026-12-02"
+file=xe/xe_x3v.tl
+edit='s/    if x3v_on == X3vOn\.Unread \{\n        x3v_on = X3vOn\.Off;\n/    if x3v_on == X3vOn.Unread {\n/'
+build=validator_xe
+expect=262
+at='x3v_on = X3vOn\.On;'

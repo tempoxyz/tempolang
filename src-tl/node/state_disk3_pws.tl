@@ -801,7 +801,7 @@ session Build {
         return why;
     }
     let e = d3b_build(h, gen);
-    if e == 3 && (if_bh_miss == 1 || tp_bh_hit == 1) {
+    if e == 3 && (if_bh_miss == 1 || tp_bh_hit == TpBhHit.Hit) {
         store64(g + D3Q_WBH, wadd(none, 1));
     }
     d3q_wnote();

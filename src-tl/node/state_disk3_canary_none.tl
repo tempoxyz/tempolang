@@ -10,6 +10,11 @@
 
 @deterministic;
 
+// NDB's open (node/state_disk3_ndb.tl d3n_can): no canary
+fn d3t_ndb_can() -> u64 {
+    return 0;
+}
+
 // r3's start (d3s_start): the knobs, from the environment d3_env_read left
 fn d3t_env(n: u64) -> u64 {
     return 0;
@@ -17,6 +22,22 @@ fn d3t_env(n: u64) -> u64 {
 
 // the prefetch's side table opened in a new epoch (d3pf_open)
 fn d3t_pf_side(on: u64) -> u64 {
+    return 0;
+}
+
+// 1: a lap of the nonce ring counted at the n-th pointer move (d3h_track)
+fn d3t_hlap(n: u64) -> u64 {
+    return 0;
+}
+
+// before a rebuild of the nonce tables, v2's unfinalized layers u
+// (node/state_disk3_hot.tl d3h_kpop): 1 skips their pop
+fn d3t_h_kpop(u: u64) -> u64 {
+    return 0;
+}
+
+// and those left once popped (d3h_kpop), which the rebuild would read
+fn d3t_h_kfin(u: u64) -> u64 {
     return 0;
 }
 

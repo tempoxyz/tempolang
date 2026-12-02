@@ -244,5 +244,6 @@ edit node/fpx.tl s/            return 9;\n/            syscall6(60, 9, 0, 0, 0, 
 edit node/state_full.tl $_ = "mc_fpx: sf_ml_put1's publish after the entry is gone\n" unless /sf_ring_put\(sf_ml, sf_mlcap, wadd\(w, SF_MLE\), src, wn\);\n    \}\n    store64\(wp, wadd\(w, len\)\);\n    return 1;/
 edit node/fpx.tl $_ = "mc_fpx: fpx_worker's done word and replayed length are gone\n" unless /store64\(fpx_done_w\(w\), wadd\(wmul\(2, g\), f\)\);.*fpx_rd = wadd\(fpx_rd, len\);\n        store64\(c \+ 64 \+ 8 \* w, fpx_rd\);/s
 # planted: imp_px_pdone without its wait4 of a worker that has not
-# answered: a dead worker is never noticed (fpx_idle polls on)
-edit node/import.tl s/    if pid == 0 \|\| mch_reap\(pid\) == pid \{/    if pid == 0 {/
+# answered: a dead worker is never noticed (fpx_idle polls on); the
+# reap and its report become blank lines, so every line keeps its number
+edit node/import.tl s/    let g = mch_reap\(pid\);\n    rt_child\(RT_CH_IMPORT, pid, g, [^\n]*\);\n    if g == pid \{\n        px_gone\(w\);/\n\n    if pid == 0 {\n        px_gone(w);/

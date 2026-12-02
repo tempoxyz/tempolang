@@ -149,7 +149,18 @@ var st_rootb: [u8; 32];
 var st_nibb: [u8; 64];
 var st_erb: [u8; 32];    // mpt_eroot, the empty trie's root
 var st_atrie: u64;    // account trie root node
-var st_root_ok: u64;  // 1: st_rootb is the tables' root; 2: r3's posted root will be (store/state_r3.tl sr3_post: nothing changed since); 0: neither
+// The root cache (docs/engine/disk3_states.md machine 40): Fresh when
+// st_rootb is the tables' root, Posted when r3's posted root will be
+// (nothing changed since sr3_post), Stale otherwise. Any write or load
+// makes it Stale; only a root makes it Fresh.
+machine RootCache {
+    Stale, Fresh = 1, Posted = 2;
+    Stale -> Fresh | Posted;
+    Fresh -> Fresh | Posted;
+    Posted -> Fresh;
+    * -> Stale;
+}
+var st_root_ok: RootCache;  // 1: st_rootb is the tables' root; 2: r3's posted root will be (store/state_r3.tl sr3_post: nothing changed since); 0: neither
 var st_tgen: u64;     // bumped whenever the tries change (node/state_full.tl sf_tpos)
 // 1: state_root's root comes from the r3 engine (store/state_r3.tl
 // sr3_root, TL_FULL_R3): the dirty records are streamed to its workers
@@ -158,7 +169,14 @@ var st_tgen: u64;     // bumped whenever the tries change (node/state_full.tl sf
 // of the dirty marks are then r3's: a record not marked dirty holds the
 // value r3 last took. Builds without the engine link store/state_r3_none.tl.
 var st_r3: u64;
-var st_in_block: u64;
+// A block: none open (between blocks), or open from st_begin_* until its
+// commit, abort, a load or a reset.
+machine StBlock {
+    Between, Open;
+    Between -> Open;
+    * -> Between;
+}
+var st_in_block: StBlock;
 var st_number: BlockNum;
 var st_cnew: u64;     // code entries created since the last commit
 @capacity(ST_CN_CAP, drop) var st_cnewn: u64;
@@ -171,7 +189,12 @@ var st_dsrt: u64;     // st_sync: the dirty records ordered by trie key
 // st_track_begin: records written since (bit i of st_trk_a / st_trk_s for
 // account / slot record i), and the code entries from st_trk_cn on: what
 // a delta snapshot (node/snap.tl) holds
-var st_trk: u64;
+// Write tracking for a delta snapshot: off, or on from st_track_begin.
+machine StTrack {
+    Off, On;
+    * -> On;
+}
+var st_trk: StTrack;
 var st_trk_a: u64;
 var st_trk_s: u64;
 var st_trk_cn: u64;
@@ -383,7 +406,7 @@ var st_mfn: [u8; 16];      // a memfd's name
     }
     st_cp32(bufaddr(st_erb), mpt_eroot);
     st_atrie = 0;
-    st_root_ok = 0;
+    st_root_ok = RootCache.Stale;
     st_jep = 1;
     st_mem_a = 0;
     st_ready = 1;
@@ -924,7 +947,7 @@ var st_hint_n: u64;   // offers taken
     let h = wmul(st_h4(a, load64(slot32), load64(slot32 + 8), load64(slot32 + 16)) ^ load64(slot32 + 24), 0x9E3779B97F4A7C15);
     h = st_hfold(h ^ (h >> 29));
     st_spf_tab(st_stab, st_scap, h, stage);
-    if st_xon == 1 && st_xmem != 0 {
+    if st_xon == StXOverlay.On && st_xmem != 0 {
         st_spf_tab(st_xmem, ST_XCAP, h, stage);
     }
     return 1;
@@ -962,25 +985,30 @@ var st_hint_n: u64;   // offers taken
 // very key instead of hashing it. A memo, never cleared: the key it holds
 // always maps to its own hash.
 var st_hs_b: [u8; 64];
-var st_hs_v: u64;      // 1: st_hs_b holds an offer
+// The offer: none yet, or one in st_hs_b (a new offer replaces it).
+machine StOffer {
+    None, Held;
+    * -> Held;
+}
+var st_hs_v: StOffer;
 var st_hs_n: u64;      // stats: offers taken
 
 @total @span(k32, 32, h32, 32) fn bk_state_hslot_offer(k32: u64, h32: u64) -> u64 {
     let b = bufaddr(st_hs_b);
     st_cp32(b, k32);
     st_cp32(b + 32, h32);
-    st_hs_v = 1;
+    st_hs_v = StOffer.Held;
     return 1;
 }
 
 // st_hslot (the trie key of slot32 into dst), from the offer when it is
 // slot32's.
 @total @span(slot32, 32, dst, 32) fn st_hslot_o(slot32: u64, dst: u64) -> u64 {
-    if st_hlazy == 1 {
+    if st_hlazy == StHashKey.Lazy {
         return 0;
     }
     let b = bufaddr(st_hs_b);
-    if st_hs_v == 1 && veq(b, slot32, 32) {
+    if st_hs_v == StOffer.Held && veq(b, slot32, 32) {
         store64(dst, load64(b + 32));
         store64(dst + 8, load64(b + 40));
         store64(dst + 16, load64(b + 48));
@@ -1190,7 +1218,13 @@ const ST_XCAP = 4194304 - TL_WASM * (4194304 - 262144);   // cells (32 MiB, popu
 const ST_XMAX = 2097152;   // entries (half full at most)
 var st_nocow: u64;         // TL_NOCOW (import.tl imp_init): 1 unless 0; 2: canary, overlay entries never found
 var st_xmem: u64;
-var st_xon: u64;           // 1: new entries go in the overlay
+// The overlay: off, or on (new entries go in it) until st_x_flush.
+machine StXOverlay {
+    Off, On;
+    Off -> On;
+    On -> Off;
+}
+var st_xon: StXOverlay;
 @capacity(ST_XMAX, drop) var st_xn: u64;   // its entries (past ST_XMAX: the big table)
 
 // The slots table's overlay (TL_PAR). Forked workers share the big table's
@@ -1205,7 +1239,12 @@ var st_xon: u64;           // 1: new entries go in the overlay
 const ST_QCAP = 65536;     // cells of each small table
 const ST_QMAX = 32768;     // entries of each (half full at most)
 var st_qmem: u64;          // two tables, then two logs of their used cells
-var st_qon: u64;           // 1: new entries go in the new table
+// The two small tables: off, or on (new entries go in the new one).
+machine StQTables {
+    Off, On;
+    * -> On;
+}
+var st_qon: StQTables;
 @range(1) var st_qo: u64;  // which table is the old one (0 or 1)
 var st_qm: u64;            // old table's log entries already moved
 var st_qn: [u64; 2];       // log entries of each table
@@ -1245,10 +1284,10 @@ var st_qn: [u64; 2];       // log entries of each table
         exit(81);
     }
     let c = st_cell(st_stab, st_scap, st_probe_s(st_stab, st_scap, k));
-    if load64(c) != 0 || (st_qmem == 0 && st_xon == 0) {
+    if load64(c) != 0 || (st_qmem == 0 && st_xon == StXOverlay.Off) {
         return c;
     }
-    if st_xon == 1 && st_xmem != 0 {
+    if st_xon == StXOverlay.On && st_xmem != 0 {
         let x = st_cell(st_xmem, ST_XCAP, st_probe_s(st_xmem, ST_XCAP, k));
         if load64(x) != 0 && st_nocow != 2 {
             return x;
@@ -1280,7 +1319,7 @@ var st_qn: [u64; 2];       // log entries of each table
         t = 0;
     }
     let qn = st_qn[t];
-    if mk == 1 && st_qon == 1 && qn < ST_QMAX {
+    if mk == 1 && st_qon == StQTables.On && qn < ST_QMAX {
         let nt = st_q_tab(t);
         let nq = st_cell(nt, ST_QCAP, st_probe_s(nt, ST_QCAP, k));
         store64(st_q_log(t) + 8 * qn, nq);
@@ -1348,7 +1387,7 @@ fn st_q_turn() -> u64 {
     }
     st_q_drain();
     st_qo = st_q_new();
-    st_qon = 1;
+    st_qon = StQTables.On;
     return 0;
 }
 
@@ -1372,13 +1411,21 @@ fn st_q_turn() -> u64 {
 
 // Before forking processes that live on: new slot entries in the overlay.
 fn st_x_on() -> u64 {
-    if st_nocow == 0 || st_ready == 0 || st_xon == 1 {
+    if st_nocow == 0 || st_ready == 0 || st_xon == StXOverlay.On {
         return 0;
     }
+    st_x_map();
+    st_xon = StXOverlay.On;
+    return 0;
+}
+
+// The overlay's mapping (ST_X_B bytes, its pages untouched until used),
+// once: at startup (node/state_full.tl st_warm), or at st_x_on's first call
+// (st_xmem is 0 until then; a fresh mapping, as mpt_block's).
+@once fn st_x_map() -> u64 {
     if st_xmem == 0 {
-        st_xmem = mpt_block(ST_X_B, 1);
+        st_xmem = mmap(ST_X_B);
     }
-    st_xon = 1;
     return 0;
 }
 
@@ -1387,7 +1434,7 @@ fn st_x_on() -> u64 {
 // MADV_POPULATE_WRITE), not a read and a write fault per page as probes and
 // new entries first touch them at random.
 fn st_x_fresh() -> u64 {
-    if st_xon == 1 {
+    if st_xon == StXOverlay.On {
         os_madv(st_xmem, 8 * ST_XCAP, 23);
         os_madv(st_aslab, wmul(wadd(wmul(ST_A_SIZE, st_an), 4095) / 4096, 4096), 23);   // and the records so far:
         os_madv(st_sslab, wmul(wadd(wmul(ST_S_SIZE, st_sn), 4095) / 4096, 4096), 23);   // no copy-on-write fault as journals first write them
@@ -1401,7 +1448,7 @@ fn st_x_fresh() -> u64 {
 
 // Every overlay entry in the big table, the overlay empty and off.
 fn st_x_flush() -> u64 {
-    if st_xon == 0 {
+    if st_xon == StXOverlay.Off {
         return 0;
     }
     if st_xmem != 0 && st_stab != 0 {
@@ -1420,7 +1467,7 @@ fn st_x_flush() -> u64 {
         }
     }
     st_xn = 0;
-    st_xon = 0;
+    st_xon = StXOverlay.Off;
     return 0;
 }
 
@@ -1547,8 +1594,8 @@ fn st_q_flush() -> u64 {
 }
 
 @span(a, ST_A_SIZE) fn st_dirty_a(a: u64) -> u64 {
-    st_root_ok = 0;
-    if st_trk == 1 && st_trk_a != 0 {
+    st_root_ok = RootCache.Stale;
+    if st_trk == StTrack.On && st_trk_a != 0 {
         st_bit_set(st_trk_a, st_awl, wsub(a, st_aslab) / ST_A_SIZE);
     }
     if load64(a + ST_A_DIRTY) == 0 && st_nojr == 0 {
@@ -1563,8 +1610,8 @@ fn st_q_flush() -> u64 {
 }
 
 @span(s, ST_S_SIZE) fn st_dirty_s(s: u64) -> u64 {
-    st_root_ok = 0;
-    if st_trk == 1 && st_trk_s != 0 {
+    st_root_ok = RootCache.Stale;
+    if st_trk == StTrack.On && st_trk_s != 0 {
         st_bit_set(st_trk_s, st_swl, wsub(s, st_sslab) / ST_S_SIZE);
     }
     if load64(s + ST_S_DIRTY) == 0 && st_nojr == 0 {
@@ -1666,10 +1713,10 @@ fn st_q_flush() -> u64 {
 
 // st_begin_one without a parent root to check.
 fn st_begin_any(number: BlockNum) -> u64 {
-    if st_ready == 0 || st_in_block == 1 {
+    if st_ready == 0 || st_in_block == StBlock.Open {
         return IfRes.Invalid;
     }
-    st_in_block = 1;
+    st_in_block = StBlock.Open;
     st_number = number;
     st_jn = 0;
     st_jep = wadd(st_jep, 1);
@@ -1680,7 +1727,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
 // Block number opens over the state whose root is the 32 bytes at
 // parent_root32 (0: no check, never read).
 @span(parent_root32, 32) fn st_begin_one(number: BlockNum, parent_root32: StateRoot) -> u64 {
-    if st_ready == 0 || st_in_block == 1 {
+    if st_ready == 0 || st_in_block == StBlock.Open {
         return IfRes.Invalid;
     }
     // (a process forked after r3's start cannot root: store/state_r3.tl)
@@ -2101,7 +2148,7 @@ fn state_root_pre() -> u64 {
     if st_ready == 0 {
         return IfRes.Unavailable;
     }
-    if st_root_ok != 1 {
+    if st_root_ok != RootCache.Fresh {
         if st_r3 == 1 {
             sr3_root();
         } else {
@@ -2130,7 +2177,7 @@ fn st_root_mm() -> u64 {
     mm_root_node = st_atrie;
     mm_root(bufaddr(st_rootb));
     mpt_node_max = saved;
-    st_root_ok = 1;
+    st_root_ok = RootCache.Fresh;
     return 0;
 }
 
@@ -2152,7 +2199,7 @@ fn st_commit_one() -> u64 {
     st_cnewn = 0;
     st_jn = 0;
     st_jep = wadd(st_jep, 1);
-    st_in_block = 0;
+    st_in_block = StBlock.Between;
     if st_fetch == 1 { st_back(StBack.Idle, 0, 0, 0); }
     return IfRes.Ok;
 }
@@ -2166,7 +2213,7 @@ fn st_commit_one() -> u64 {
     }
     state_revert(0);
     st_nwiped = 0;
-    st_in_block = 0;
+    st_in_block = StBlock.Between;
     return IfRes.Ok;
 }
 
@@ -2527,23 +2574,31 @@ fn st_put_slots(n: u64) -> u64 {
 // Rebuild every trie from the tables in a fresh mpt_mem pool (mpt_mem never
 // frees: replaced values and nodes stay allocated). Safe at any point, also
 // mid-block: the journal holds records, not trie nodes. state_root calls it
-// when the pool is three quarters full. Memory mode only.
+// when the pool is three quarters full. Memory mode only. In this process,
+// one trie after another (a snapshot load's parallel rebuild is
+// st_compact_load's).
 fn st_compact() -> u64 {
-    sr3_pool_w();
-    st_tgen = wadd(st_tgen, 1);
-    let saved = mpt_node_max;
-    mpt_node_max = 1024;
-    mm_reset();
-    st_atrie = 0;
-    st_dan = 0;
-    st_dsn = 0;
-    if st_need_hash == 1 {
+    let saved = st_compact_open();
+    if st_need_hash == StSlotKeys.Unhashed {
+        st_hash_range(0, st_sn);
+        st_need_hash = StSlotKeys.Hashed;
+    }
+    return st_compact_serial(saved);
+}
+
+// st_compact for a snapshot load (st_load_done_par): with st_par_w > 1
+// workers and the loader's slot counts, the keys hashed and the storage
+// tries built in forked workers (st_compact_par), else (or when they
+// failed) as st_compact.
+fn st_compact_load() -> u64 {
+    let saved = st_compact_open();
+    if st_need_hash == StSlotKeys.Unhashed {
         if st_par_w < 2 || st_sfd == 0 || st_par_hash(st_par_w) != 0 {
             st_hash_range(0, st_sn);
         }
-        st_need_hash = 0;
+        st_need_hash = StSlotKeys.Hashed;
     }
-    if st_par_w > 1 && st_pcnt_on != 0 && st_compact_par() == 0 {
+    if st_par_w > 1 && st_pcnt_on != StPCounts.None && st_compact_par() == 0 {
         let j = 0;
         while j < st_an && j < ST_LIST_MAX fuel ST_LIST_MAX {
             let pa = st_arec(j);
@@ -2553,12 +2608,31 @@ fn st_compact() -> u64 {
             j = j + 1;
         }
         mpt_node_max = saved;
-        st_root_ok = 0;
+        st_root_ok = RootCache.Stale;
         return 0;
     }
+    return st_compact_serial(saved);
+}
+
+// A rebuild's start: the pool emptied and the tries dropped; the caller's
+// mpt_node_max, which the rebuild sets back.
+fn st_compact_open() -> u64 {
+    sr3_pool_w();
+    st_tgen = wadd(st_tgen, 1);
+    let saved = mpt_node_max;
+    mpt_node_max = 1024;
     mm_reset();
-    // every storage trie first, then all of their dirty nodes hashed as
-    // one flush (8 at a time across tries), then the accounts
+    st_atrie = 0;
+    st_dan = 0;
+    st_dsn = 0;
+    return saved;
+}
+
+// Every trie built in this process: every storage trie first, then all of
+// their dirty nodes hashed as one flush (8 at a time across tries), then
+// the accounts; mpt_node_max back to saved.
+fn st_compact_serial(saved: u64) -> u64 {
+    mm_reset();
     mm_flush_begin();
     let i = 0;
     while i < st_an && i < ST_LIST_MAX fuel ST_LIST_MAX {
@@ -2582,13 +2656,13 @@ fn st_compact() -> u64 {
         i = i + 1;
     }
     mpt_node_max = saved;
-    st_root_ok = 0;
+    st_root_ok = RootCache.Stale;
     return 0;
 }
 
 // --- parallel rebuild (memory mode, a snapshot load) ------------------------
 // st_par_w > 1 workers (set by a loader that gave every account's slot count
-// with st_load_count) make the next st_compact build the storage tries in
+// with st_load_count) make the next st_compact_load build the storage tries in
 // forked processes: the node pool is mapped shared (a memfd) over
 // [mm_pool, mm_pool + the regions) while they run, each worker inserts and
 // hashes its tasks' tries in a region of its own, and the parent then maps
@@ -2609,7 +2683,12 @@ const ST_PAR_MAX = 64;
 const ST_PAR_BPS = 640;     // pool bytes per slot a region gets (about 2x)
 var st_par_w: u64;
 var st_pcnt: u64;           // 8 per account record: its slot count
-var st_pcnt_on: u64;        // 1 once a loader gave the counts
+// The slot counts per account record: none, or given by a loader.
+machine StPCounts {
+    None, Given;
+    * -> Given;
+}
+var st_pcnt_on: StPCounts;
 var st_tkn: u64;
 var st_preg: [u64; 64];     // region starts
 var st_plen: [u64; 64];
@@ -2621,7 +2700,13 @@ var st_pload: [u64; 64];  // slots per worker
 // workers over contiguous ranges of the slot slab, which st_share_slab
 // maps shared (a memfd) before the load's first slot, or here in one
 // process. The slab is mapped private again after the rebuild.
-var st_need_hash: u64;
+// The loaded slots' trie keys: hashed, or still to hash (st_compact).
+machine StSlotKeys {
+    Hashed, Unhashed;
+    * -> Unhashed;
+    Unhashed -> Hashed;
+}
+var st_need_hash: StSlotKeys;
 var st_sfd: u64;            // the slab's memfd while shared (0: private)
 var st_slen: u64;
 var st_hsrc: u64;           // 3 x ST_HB words: keccak256_many's sources, lengths, results
@@ -2753,7 +2838,7 @@ fn st_par_hash(nw0: u64) -> u64 {
 // Account record a has k slots (a loader, for st_compact_par).
 fn st_load_count(a: u64, k: u64) -> u64 {
     store64(st_pcnt_at(wsub(a, st_aslab) / ST_A_SIZE), k);
-    st_pcnt_on = 1;
+    st_pcnt_on = StPCounts.Given;
     return 0;
 }
 
@@ -2855,7 +2940,7 @@ fn st_load_count(a: u64, k: u64) -> u64 {
 
 // 0 done; 1 not done (nothing changed that st_compact does not redo).
 // Once a process (a snapshot load's rebuild): a later call is not done, so
-// st_compact builds serially.
+// st_compact_load builds serially.
 var st_par_ran: u64;
 @once fn st_compact_par() -> u64 {
     if st_par_ran == 1 {
@@ -2995,7 +3080,7 @@ var st_par_ran: u64;
     // the same pages private again: MAP_PRIVATE | MAP_FIXED | MAP_NORESERVE
     st_shm_back(mm_pool, tot, fd);
     if ok == 0 {
-        // the pool past tot is untouched; mm_reset in st_compact starts over
+        // the pool past tot is untouched; mm_reset in st_compact_serial starts over
         mm_hw = wadd(mm_pool, tot);
         st_unmap(tk, tsz);
         return 1;
@@ -3149,7 +3234,7 @@ fn st_tab_reset() -> u64 {
     if st_ready == 0 {
         return st_init();
     }
-    if st_in_block != 0 {
+    if st_in_block != StBlock.Between {
         return 1;
     }
     st_q_flush();
@@ -3185,8 +3270,8 @@ fn st_tab_reset() -> u64 {
     mm_reset();
     st_atrie = 0;
     st_tgen = wadd(st_tgen, 1);
-    st_root_ok = 0;
-    st_in_block = 0;
+    st_root_ok = RootCache.Stale;
+    st_in_block = StBlock.Between;
     st_number = 0;
     return 0;
 }
@@ -3260,8 +3345,31 @@ fn st_tab_reset() -> u64 {
     return load64(st_cr(e) + 32);
 }
 
-// Loading done: block number; memory mode rebuilds every trie.
+// Loading done (a genesis or an overlay's load): block number; memory mode
+// rebuilds every trie, in this process.
 fn st_load_done(number: BlockNum) -> u64 {
+    st_load_open(number);
+    st_compact();
+    st_root_ok = RootCache.Stale;
+    return 0;
+}
+
+// A snapshot's load done (node/snap.tl, drivers/node_snapconv.tl): as
+// st_load_done, the tries rebuilt in st_par_w forked workers when the loader
+// set it (st_compact_load), and the slot slab the load shared with them
+// private again (st_unshare_slab).
+fn st_load_done_par(number: BlockNum) -> u64 {
+    st_load_open(number);
+    st_compact_load();
+    st_unshare_slab();
+    // the pool the rebuild mapped over shared with r3's workers again
+    sr3_reshare();
+    st_root_ok = RootCache.Stale;
+    return 0;
+}
+
+// A load's end before its rebuild: block number, no block open.
+fn st_load_open(number: BlockNum) -> u64 {
     // r3's state is not the loaded one: its posted root read and its
     // workers stopped before the rebuild rewrites the tries they read
     // (store/state_r3.tl); it starts again over the new tries
@@ -3272,10 +3380,7 @@ fn st_load_done(number: BlockNum) -> u64 {
     st_number = number;
     st_jn = 0;
     st_jep = wadd(st_jep, 1);
-    st_in_block = 0;
-    st_compact();
-    st_unshare_slab();
-    st_root_ok = 0;
+    st_in_block = StBlock.Between;
     return 0;
 }
 
@@ -3288,7 +3393,7 @@ fn st_load_done(number: BlockNum) -> u64 {
 
 // (the bitmaps: st_init maps them)
 @total fn st_track_begin() -> u64 {
-    st_trk = 1;
+    st_trk = StTrack.On;
     st_trk_cn = st_cn;
     return 0;
 }
@@ -3356,10 +3461,10 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
 // 1 when the state can be imaged now: fixed addresses, memory mode,
 // between blocks, every trie hashed and nothing dirty.
 @total fn st_img_ready() -> u64 {
-    if st_ready == 0 || st_fix == 0 || st_in_block != 0 || st_sfd != 0 {
+    if st_ready == 0 || st_fix == 0 || st_in_block != StBlock.Between || st_sfd != 0 {
         return 0;
     }
-    if st_jn != 0 || st_dan != 0 || st_dsn != 0 || st_root_ok != 1 {
+    if st_jn != 0 || st_dan != 0 || st_dsn != 0 || st_root_ok != RootCache.Fresh {
         return 0;
     }
     return 1;
@@ -3494,8 +3599,10 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
     st_dsn = 0;
     st_cnewn = 0;
     st_nwiped = 0;
-    st_in_block = 0;
-    st_root_ok = 0;
+    st_in_block = StBlock.Between;
+    st_root_ok = RootCache.Stale;
+    // the pool the image mapped over shared with r3's workers again
+    sr3_reshare();
     return 0;
 }
 
@@ -3523,6 +3630,5 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
     return s0;
 }
 
-unitless st_root_ok "a flag (0, 1 or 2): whether st_rootb holds the tables' root, not a root";
 unitless st_need_hash "a flag: the loaded slots' trie keys are still to hash";
 unitless st_sl.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";

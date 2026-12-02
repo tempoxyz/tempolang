@@ -1403,6 +1403,13 @@ fn vd_flush() -> u64 {
                 put(' ');
                 put('r');
             }
+            // the send's wall clock (ms), as the P and F lines' w= (node/val_glue.tl
+            // vg_wall): splits the gap between a proposal and the next build
+            // into the vote round and the hand-off
+            put(' ');
+            put('w');
+            put('=');
+            put_num(sk_now_ms());
             put(10);
             if vd_tr != 0 {
                 let ev = 'n';
@@ -3221,6 +3228,16 @@ fn vd_stats() -> u64 {
 fn main() -> u64 {
     imp_bufs();          // the node's import buffers, first (a no-op in the stub build)
     enc_init();          // node/rlp.tl's encoder buffer wb, also first (the same)
+    pl_maps();
+    pl_envsave_buf();
+    pla_ring_once();
+    rpc_err_init();
+    rjc_init();
+    sh_init();
+    if_bh_init();
+    hd_init();
+    vg_bd_dig_once();
+    pr_init();
     if argc() < 5 {
         na_eputs(bufaddr(vd_m_use), 144);
         na_eput(10);

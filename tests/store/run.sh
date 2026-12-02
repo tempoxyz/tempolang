@@ -147,6 +147,12 @@ part 1 && [ -f tests/store/v2_root.sh ] && { sh tests/store/v2_root.sh ${V2_ROOT
 # The r3 root engine (store/r3.tl) against mpt_mem and the genesis roots;
 # R3_DST="seeds blocks" scales it.
 part 2 && [ -f tests/store/r3_dst.sh ] && { sh tests/store/r3_dst.sh ${R3_DST:-} || fail=1; }
+# The NDB root worker (store/ndb_root.tl) against store/mpt.tl's roots from
+# scratch, its canary; NDR="N BLOCKS OPS" scales it.
+part 1 && [ -f tests/store/ndr.sh ] && { LIST=ndr3_dst sh tests/store/ndr.sh ${NDR:-} || fail=1; }
+# r3 with the NDB relay as its external owner: the relay killed while r3's
+# root worker waits on it fails the root (R3Err.Ext), never hangs
+part 1 && [ -f tests/store/ndr3_kill_p2.sh ] && { sh tests/store/ndr3_kill_p2.sh || fail=1; }
 # r3's incremental root == a fresh engine's root for any number of closes:
 # the hot-leaf deferral's model check and its planted rule edits
 part 1 && [ -f tests/store/r3_eqv.sh ] && { TLC=${TL0C:-seed/tlc} sh tests/store/r3_eqv.sh || fail=1; }
@@ -164,6 +170,9 @@ part 1 && [ -f tests/store/v2_ring.sh ] && { sh tests/store/v2_ring.sh || fail=1
 part 2 && [ -f tests/store/v2_kill.sh ] && { sh tests/store/v2_kill.sh ${V2_KILL:-} || fail=1; }
 # the merger's delta adopted at scale (many index chunks, few changed), checked against the whole read
 part 1 && [ -f tests/store/v2_dx.sh ] && { sh tests/store/v2_dx.sh ${V2_DX:-} || fail=1; }
+# a forked reader's advances reloading only the changed index chunks
+# (store/v2.tl TL_V2_RDCH) against every chunk read, banks, canary
+part 1 && [ -f tests/store/v2_rdch.sh ] && { sh tests/store/v2_rdch.sh ${V2_RDCH:-} || fail=1; }
 # disk3's batched cold reads (store/v3_pf.tl) against v2's own reads
 part 1 && [ -f tests/store/v3_pf.sh ] && { sh tests/store/v3_pf.sh || fail=1; }
 # forced mod-V2_PSN stamp-collision and failed-reread regression for v3_pf.tl

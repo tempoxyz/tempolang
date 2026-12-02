@@ -19,7 +19,7 @@ enum EvStatus {
 
 // frame heap bytes (own MAP_NORESERVE mapping: 1024 frames of 1 MB memory
 // fit); 512 MiB of wasm's static 4 GiB (tl0c/parse.tl TL_WASM)
-const EV_FH = 8589934592 - TL_WASM * (8589934592 - 536870912);
+const EV_FH = 8589934592 - TL_WASM * (8589934592 - 536870912) - TL_WASM_TF * (536870912 - 2097152);
 const EV_MEMCAP = 67108864;    // EVM memory above this is treated as out of gas
 // A length whose gas was charged: only ev_mem_u, the memory expansion's
 // charge (with the copy, hash, log data or init code gas of the same
@@ -40,7 +40,13 @@ const EV_FUEL = 1099511627776;
 
 var evm_unsupported: u64;
 var ev_trace: u64;     // 1: print depth pc op gas sp per step (debug drivers); 2: alist.tl's access-list step hook; 3: struct log steps (trace.tl); 4: no output, fused pairs off (drivers/evm_fuse.tl)
-var ev_inited: u64;
+// ev_init has run (Ready) or not yet (Unset).
+machine EvInited {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var ev_inited: EvInited;
 @range(140737488355328) var ev_fh: u64;
 @range(EV_FH) var ev_ftop: u64;   // <= EV_FH
 var ev_in: [u8; 256];
@@ -150,10 +156,10 @@ fn ev_init_mem() -> u64 {
 }
 
 @once fn ev_init() -> u64 {
-    if ev_inited == 1 {
+    if ev_inited == EvInited.Ready {
         return 0;
     }
-    ev_inited = 1;
+    ev_inited = EvInited.Ready;
     ev_init_mem();
     ev_io(0x01, 0x07, 2, 1);
     ev_io(0x08, 0x09, 3, 1);
@@ -605,9 +611,9 @@ fn ev_cold_acct_skip(k: u64, pre: u64) -> u64 {
     if cf_gas < gp(GP_WARM) {
         return 1;
     }
-    tp_warming = 1;
+    tp_warming = TpWarm.Warming;
     let e = sx_sfind(0, cf_self, key, 0);
-    tp_warming = 0;
+    tp_warming = TpWarm.Run;
     if e > SX_MAXS {
         rt_fatal(99); return 0;
     }
@@ -747,7 +753,7 @@ fn ev_is_precompile_w(a: u64) -> u64 {
         ev_tab_ver = ev_add(gas_ver, 1);
     }
     ev_analyze(code, clen);
-    if ev_trace == 3 && tr_st_vm == 1 {
+    if ev_trace == 3 && tr_st_vm == TrOpt.On {
         tr_frame_code(code, clen);   // trace.tl: vmTrace's code
     }
     cf_code = ev_an_code;
@@ -795,7 +801,7 @@ fn ev_is_precompile_w(a: u64) -> u64 {
             ev_halt_gas = cf_gas;
             ev_halt_sp = cf_sp;
         }
-        if tr_on == 1 {
+        if tr_on == TrOn.On {
             let h = cf_sp;
             let stk = cf_stk;
             if h > 1024 || stk >= 140737488355328 {
@@ -915,10 +921,10 @@ var ev_bk: [u64; 256];
 // byte). Code that lives in the state heap is immutable for the life of a
 // state (sx_gen), so its analysis is cached by address; other code (init
 // code from memory or a transaction) is analysed on the frame heap.
-const EV_CHB = 67108864;       // cache region bytes
-const EV_CHN = 16384;          // cache table entries (power of two)
+const EV_CHB = 67108864 - TL_WASM_TF * (67108864 - 1048576);       // cache region bytes
+const EV_CHN = 16384 - TL_WASM_TF * (16384 - 2048);          // cache table entries (power of two)
 @range(140737488355328) var ev_ch: u64;
-@range(67108864) var ev_chtop: u64;   // <= EV_CHB
+@range(EV_CHB) var ev_chtop: u64;   // <= EV_CHB
 var ev_chgen: u64;
 var ev_ch_key: [u64; EV_CHN];
 var ev_ch_len: [Len; EV_CHN];
@@ -933,15 +939,15 @@ var ev_an_jd: u64;
 // ev_an_build lays them out], keyed by the 32-byte hash, and the account's
 // code pointer is the padded copy itself, so ev_analyze needs no lookup. A
 // full region or table falls back to the per-transaction copy.
-const EV_PAC_BYTES = 134217728;
-const EV_PAC_KEYB = 1048576;   // 32 bytes per EV_PAC_N entry
-const EV_PAC_N = 32768;          // table entries (power of two)
+const EV_PAC_BYTES = 134217728 - TL_WASM_TF * (134217728 - 1048576);
+const EV_PAC_KEYB = 1048576 - TL_WASM_TF * (1048576 - 32768);   // 32 bytes per EV_PAC_N entry
+const EV_PAC_N = 32768 - TL_WASM_TF * (32768 - 1024);          // table entries (power of two)
 @range(140737488355328) var ev_pac: u64;
 var ev_pac_top: u64;
 @range(140737488355328) var ev_pac_keys: u64;            // 32 bytes per entry
 // One bit per 8-byte word of ev_pac: set at each entry's padded code copy
 // (ev_pac_get_s), so ev_pac_hit accepts only real entry starts.
-const EV_PAC_ENTB = 2097152;     // EV_PAC_BYTES / 64
+const EV_PAC_ENTB = 2097152 - TL_WASM_TF * (2097152 - 16384);     // EV_PAC_BYTES / 64
 @range(140737488355328) var ev_pac_ent: u64;
 var ev_pac_val: [u64; EV_PAC_N];
 var ev_pac_used: u64;
@@ -3062,7 +3068,7 @@ fn ev_call_out(st: EvStatus, ooff: u64, osz: Paid) -> u64 {
     let send = ec_send;
     let inp = ev_mwin(ioff, isz);
     if cf_depth >= EV_MAXDEPTH || r < 5 || (has_value && nz && ev_bal_lt(cf_self, vw)) {
-        if tr_on == 1 {
+        if tr_on == TrOn.On {
             // revm's inspector sees the call, then its result without a frame
             ev_tr_call(op, target, vw, inp, isz, send);
             if cf_depth >= EV_MAXDEPTH || r < 5 {
@@ -3082,7 +3088,7 @@ fn ev_call_out(st: EvStatus, ooff: u64, osz: Paid) -> u64 {
     let value = vw;
     let stat = cf_static;
     let pre = ev_is_precompile(target);
-    if tr_on == 1 {
+    if tr_on == TrOn.On {
         ev_tr_call(op, target, vw, inp, isz, send);
         if pre {
             tr_mark_pre();
@@ -3091,7 +3097,7 @@ fn ev_call_out(st: EvStatus, ooff: u64, osz: Paid) -> u64 {
     if op == 0xf1 {
         if sx_live[target] == 0 {
             if pre == 0 && nz == 0 {
-                if tr_on == 1 {
+                if tr_on == TrOn.On {
                     tr_exit(EvStatus.Ok, send, 0, 0);
                 }
                 cf_gas = ev_add(cf_gas, send);
@@ -3135,7 +3141,7 @@ fn ev_call_out(st: EvStatus, ooff: u64, osz: Paid) -> u64 {
     if st != EvStatus.Ok {
         jr_revert(snap);
     }
-    if tr_on == 1 {
+    if tr_on == TrOn.On {
         tr_exit(st, ev_r_gas, ev_r_out, ev_r_len);
     }
     return ev_call_out(st, ooff, osz);
@@ -3223,7 +3229,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
         if depth == 0 {
             ev_halt_create = bad;
         }
-        if tr_on == 1 {
+        if tr_on == TrOn.On {
             if bad == 1 {
                 tr_fail(Halt.CodeSizeLimit);
             } else if bad == 2 {
@@ -3247,7 +3253,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
 }
 
 @span(value, 32, init, n) @rec(EV_REC) @pre(r >= 6 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> EvStatus {
-    if tr_on == 1 {
+    if tr_on == TrOn.On {
         tr_enter(TraceKind(TraceKind.Create + ev_tr_c2), acct_addr(sender), acct_addr(t), value, init, n, gas);
         let st = ev_do_create1(r - 1, sender, t, value, init, n, gas, depth);
         if st == EvStatus.Ok {
@@ -3265,7 +3271,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
     // crates/evm2/src/evm/state/mod.rs:761-767 create_account) checks nonce
     // and code hash, never storage, and the chain follows it.
     if sx_nonce[t] != 0 || sx_clen[t] != 0 || (fork_is(gas_tempo, Fork.None) && sx_has_storage(t)) {
-        if tr_on == 1 {
+        if tr_on == TrOn.On {
             tr_fail(Halt.Collision);
         }
         ev_r_gas = 0;
@@ -3368,7 +3374,7 @@ fn ev_create_pre(op: u64) -> EvStatus {
     let salt = ev_tw(3);
     let init = ev_mwin(off, n);
     if cf_depth >= EV_MAXDEPTH || r < 7 || ev_bal_lt(cf_self, vw) {
-        if tr_on == 1 {
+        if tr_on == TrOn.On {
             // the inspector sees the creation, then its result without a frame
             let g0 = ev_sub(cf_gas, cf_gas / 64);
             let z = ev_tw(5);
@@ -3439,7 +3445,7 @@ fn ev_create_pre(op: u64) -> EvStatus {
         return EvStatus.Err;
     }
     ev_pop(1);
-    if tr_on == 1 {
+    if tr_on == TrOn.On {
         tr_selfdestruct(acct_addr(b), bal);
     }
     sx_make_live(b);

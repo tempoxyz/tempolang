@@ -71,6 +71,12 @@ fn v2m_plan() -> Planned {
             if v2f_use == 1 {
                 v2f_note(mpt_sl(e, V2L_AE, 0, PF_AR));
             }
+            if v2xo_can != 1 && v2_xown_is(mpt_sl(e, V2L_AE, 0, 32)) == 1 {
+                // the external owner's storage root: the newest layer's
+                // (never rooted from its slots or pages; TL_V2X_CAN=1 the
+                // canary takes its pages' record instead)
+                v2m_xown(e);
+            }
             a = a + 1;
         }
         let ns = v2l_ns(l);
@@ -113,6 +119,19 @@ fn v2m_plan() -> Planned {
     return 1;
 }
 
+// A merged layer's entry e of the external owner (store/v2.tl
+// v2_config_xown): its storage root given to the batch, or none when the
+// layer leaves no account (a later layer's entry replaces either).
+@span(e, V2L_AE) fn v2m_xown(e: u64) -> u64 {
+    if pf_r64(e, V2L_AE, 216) != 1 {
+        return v2xo_take_back();
+    }
+    if (pf_r8(e, V2L_AE, 72) & 2) == 0 {
+        return v2xo_give(bufaddr(v2_eroot));
+    }
+    return v2xo_give(mpt_sl(e, V2L_AE, 112, 32));
+}
+
 fn v2m_cancel(p: Planned) -> u64 {
     v2_abort();
     v2l_off = 0;
@@ -142,8 +161,21 @@ fn v2m_sync(w: Written) -> Synced {
 }
 
 // The other superblock, naming the new index and the WAL after the merged
-// blocks, durable.
+// blocks, durable. First NDB's checkpoint at the newest merged block
+// (TL_D3_NDB: the seam ndb_ck_merge, store/ndb_ck_none.tl without NDB's
+// store; in the forked child, or in-line), which sets the superblock's
+// NDB fields (store/v2.tl v2_sb_ndb_set): when it fails the flip does
+// not happen, the fields are as before it, and the merge fails (v2m_rc
+// 20). A forked child's fields reach the node only at the adoption of the
+// superblock it flipped (v2m_adopt), so a failed or abandoned child
+// changes none.
 fn v2m_flip(s: Synced) -> Flipped {
+    v2sb_save();
+    if ndb_ck_merge(v2_blk) != 0 {
+        v2sb_back();
+        v2m_rc = 20;
+        return 0;
+    }
     if v2w_canary != 3 {
         v2_wal_lw = v2w_pos;
         v2_wal_seq = v2w_seq;
@@ -367,9 +399,11 @@ var v2m_t_free: u64;              // making the free list
 // v2_given_settle, a close's) count nothing and print no X mstat line,
 // except with TL_V2_NRUN: then the same line with k=0, the counters' words
 // 0 and the owner run's nr_ fields (store/v2_nrun.tl v2nr_report).
+// joins / joinx: the pages the page join absorbed (TL_V2_JOIN, 0 with it
+// off) and of them across an index chunk edge.
 var v2m_naddr: [u8; 32] = "NONCE";   // the Nonce precompile, 0x4e4f4e4345 00.. (node/state_disk3_hot.tl d3h_naddr)
 var v2m_m_xs: [u8; 16] = "X mstat g=";
-var v2m_m_oc: [u8; 256] = " nonce_sl= nonce_pr= nonce_ph= nonce_pw= nonce_wb= nonce_ns= nonce_bg= nonce_br= all_ow= all_sl= all_pr= all_ph= all_pw= all_wb= all_ns= all_bg= all_br= m_pr= m_ph= m_pw= m_wb= m_ns=";
+var v2m_m_oc: [u8; 288] = " nonce_sl= nonce_pr= nonce_ph= nonce_pw= nonce_wb= nonce_ns= nonce_bg= nonce_br= all_ow= all_sl= all_pr= all_ph= all_pw= all_wb= all_ns= all_bg= all_br= m_pr= m_ph= m_pw= m_wb= m_ns= joins= joinx=";
 
 fn v2oc_init() -> u64 {
     if v2oc_sh != 0 || v2r_envv(4, 0, 0, 1) != 1 {
@@ -410,9 +444,9 @@ fn v2oc_line(g: u64, kl: u64, oc: u64) -> u64 {
     // each label up to its '=', then its word
     let p = 0;
     let k = 0;
-    while k < 22 && p < 256 fuel 22 {
+    while k < V2OC_K && p < 288 fuel 24 {
         let n = 0;
-        while p < 256 && n < 16 fuel 16 {
+        while p < 288 && n < 16 fuel 16 {
             let c2 = v2m_m_oc[p];
             p = p + 1;
             n = n + 1;
@@ -566,6 +600,7 @@ fn v2e_advance_lim(slot: u64, lim: u64) -> u64 {
             }
             let o = v2l_view_word(6);
             v2l_pin_set(i, wadd(o, 1), me);
+            v2rc_pin_was(pf_r64(v2e_sp(i), 16, 0), v2e_rgen);
             pf_w64(v2e_sp(i), 16, 0, wadd(g, 1));
             // the pins visible before the view's recheck below: the owner's
             // reclaim fences before it reads the pins (store/v2_delta.tl
@@ -615,6 +650,7 @@ fn v2e_advance_gen(slot: u64) -> u64 {
             v2wd_nap(50);
         } else {
             let g = v2l_view_word(1);
+            v2rc_pin_was(pf_r64(v2e_sp(i), 16, 0), v2e_rgen);
             pf_w64(v2e_sp(i), 16, 0, wadd(g, 1));
             // the pin visible before the recheck (v2e_advance_lim's fence)
             mfence();
@@ -710,6 +746,15 @@ fn v2e_adoptions() -> u64 {
 // In the child: the merge, then exit with its code (never returns).
 fn v2m_child(ppid: u64) -> ! {
     v2wd_pdeath(ppid);
+    // the NDB checkpoint of this merge's block, written while its table is
+    // still near it (store/ndb_ck_none.tl's seam; named at the flip,
+    // ndb_ck_merge)
+    ndb_ck_start(v2_blk);
+    // TL_V2M_RDB=1: open this merger child's own io_uring ring (nothing opened
+    // in the stager or validator) for batched commit-data reads.
+    if v2_rdb_on() == 1 {
+        v2_rdb_open();
+    }
     // the kept (unfinalized) segments are this copy's to undo: the merge
     // roots the finalized state
     v2_seg_clear();
@@ -1553,6 +1598,21 @@ fn v2m_dx_ix(nfa: u64, nfs: u64) -> u64 {
                 pf_w8(pg, 4096, 1, x2);
                 pf_w16(pg, 4096, 2, n);
                 pf_w16(pg, 4096, 4, PF_HDR + n * V2X_IE);
+                if v2rc_on() == 1 {
+                    // TL_V2_RDCH: a reader keeps this buffer (forked from
+                    // the node, or copied from a bank it publishes) for
+                    // the page the record names, so it must be that page
+                    // byte for byte: sealed as the child sealed it
+                    // (store/v2.tl v2_pnew: the generation the adopted
+                    // superblock names), its checksum the record's, else
+                    // the whole read (counted in v2m_stat 21)
+                    pf_w32(pg, 4096, 8, wadd(v2m_gfork, 1) & 0xFFFFFFFF);
+                    let cs2 = pf_csum(pg, 4096);
+                    pf_w32(pg, 4096, 12, cs2);
+                    if cs2 != (w2 >> 32) {
+                        return 2;
+                    }
+                }
                 v2x_set_written(x2, ci, w2 & 0xFFFFFFFF, w2 >> 32);
                 k = k + 1;
                 v2m_rpl = wadd(v2m_rpl, 1);
@@ -1931,6 +1991,11 @@ fn v2m_dx_verify() -> u64 {
     v2_gen = g;
     v2_wal_lw = pf_r64(sb, 4096, 120);
     v2_wal_seq = pf_r64(sb, 4096, 128);
+    // NDB's checkpoint the child's superblock names (store/v2.tl)
+    if v2sb_load(sb) != 0 {
+        v2_corrupt(2);
+        return 4;
+    }
     v2_npf = 0;
     // the owner run's counters (store/v2_nrun.tl)
     v2nr_adopt(g, 0);
@@ -2484,7 +2549,15 @@ fn v2g_depth_ok() -> u64 {
 // at every merge; 0 every TL_V2_RECHECK-th (default 16, at most 64) and a
 // sample of the buckets in the merges between (v2f_samp); 2 (tests of the
 // install path) none.
-var v2g_selfcheck: u64;
+// The merges' self-check of the bucket records: a sample (the node's
+// default, 0), every merge (1, every test driver) or none (2, tests of the
+// install path). Drivers set it at their start.
+machine V2gCheck {
+    Sample, Every = 1, Install = 2;
+    * -> Every;
+    Every -> Install;
+}
+var v2g_selfcheck: V2gCheck;
 
 // Block's records (n bytes of V2F_RE-byte records at buf), for its next
 // finalization (v2_finalize_given, or v2_finalize_kept of that block),
@@ -2506,7 +2579,15 @@ var v2g_selfcheck: u64;
     }
     let i = 0;
     while i < k && i < V2F_PCAP fuel V2F_PCAP {
-        let rc = v2f_take(block, mpt_sl(buf, n, i * V2F_RE, V2F_RE));
+        let br = mpt_sl(buf, n, i * V2F_RE, V2F_RE);
+        if pf_r64(br, V2F_RE, 0) == 1 {
+            // none exist for the external owner's storage trie
+            if v2xo_refuse(mpt_sl(br, V2F_RE, 24, 32)) == 1 {
+                v2f_np = 0;
+                return 36;
+            }
+        }
+        let rc = v2f_take(block, br);
         if rc == 2 {
             v2f_np = 0;
             return 9;
@@ -2593,10 +2674,10 @@ fn v2g_flat_begin() -> u64 {
     v2f_merge_start();
     let every = v2f_recheck();
     v2f_sampoff = 0;
-    if v2g_selfcheck == 2 {
+    if v2g_selfcheck == V2gCheck.Install {
         v2f_sampoff = 1;
     }
-    if v2g_selfcheck != 2 && (v2g_selfcheck == 1 || every <= 1 || wadd(v2_gen, 1) % every == 0) {
+    if v2g_selfcheck != V2gCheck.Install && (v2g_selfcheck == V2gCheck.Every || every <= 1 || wadd(v2_gen, 1) % every == 0) {
         v2f_chk = 1;
     }
     return 0;

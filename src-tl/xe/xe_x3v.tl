@@ -67,7 +67,14 @@
 @deterministic;
 
 var x3v_k1: [u8; 16] = "TL_XE_VERIFY=";
-var x3v_on: u64;                   // 0 unread, 1 off, 2 on (x3v_enabled)
+// xe's verify switch, read once (x3v_enabled): Unread until the first
+// read, then Off or On for the life of the process.
+machine X3vOn {
+    Unread, Off = 1, On = 2;
+    Unread -> Off;
+    Off -> On;
+}
+var x3v_on: X3vOn;
 var x3v_log: u64;                  // TL_XE_VERIFY=2: an XVB line a block (its phases' us)
 var x3v_t: [u64; 8];               // this block's phase clocks (x3v_note)
 var x3v_seq: u64;                  // records made: each one's XR_POS, so no older mark matches it
@@ -103,16 +110,22 @@ var x3v_w: [u8; 64] = "xv_blk xv_hot xv_gen xv_keep xv_drop xv_bad xv_fall xv_us
 // unless TL_XE_VEAGER=1 (the whole decode at arrival, as before; read
 // once). The kernel copies its hot run's raw bytes (x3v_put) and the
 // generic rest decodes where it runs.
-var x3v_lz: u64;                   // 0 unread, 1 off, 2 on
+// Read once (xe_vfy_lazy), as X3vOn.
+machine X3vLz {
+    Unread, Off = 1, On = 2;
+    Unread -> Off;
+    Off -> On;
+}
+var x3v_lz: X3vLz;
 var x3v_k2: [u8; 16] = "TL_XE_VEAGER=";
 fn xe_vfy_lazy() -> u64 {
-    if x3v_lz == 0 {
-        x3v_lz = 1;
+    if x3v_lz == X3vLz.Unread {
+        x3v_lz = X3vLz.Off;
         if x3v_enabled() == 1 && xe_getenv(bufaddr(x3v_k2), 13) != 1 {
-            x3v_lz = 2;
+            x3v_lz = X3vLz.On;
         }
     }
-    if x3v_lz == 2 {
+    if x3v_lz == X3vLz.On {
         return 1;
     }
     return 0;
@@ -123,21 +136,21 @@ fn xe_vfy_lazy() -> u64 {
 // leader's receipts); TL_XE_VERIFY=0 keeps the generic import, 1 turns the
 // verify on, 2 on with an XVB line a block (x3v_xvb).
 fn x3v_enabled() -> u64 {
-    if x3v_on == 0 {
-        x3v_on = 1;
+    if x3v_on == X3vOn.Unread {
+        x3v_on = X3vOn.Off;
         let d = 0;
         if imp_env(bufaddr(xe_k1), 6, 0) == 3 {
             d = 1;                   // TL_XE=3's default
         }
         let v = imp_env(bufaddr(x3v_k1), 13, d);
         if v == 1 || v == 2 {
-            x3v_on = 2;
+            x3v_on = X3vOn.On;
         }
         if v == 2 {
             x3v_log = 1;
         }
     }
-    if x3v_on == 2 {
+    if x3v_on == X3vOn.On {
         return 1;
     }
     return 0;
@@ -657,6 +670,9 @@ fn x3v_begin(hdr: u64) -> u64 {
     let t0 = imp_now_us();
     x3_arm = X3Arm.Off;
     let h = x3_vskip;                // the segment the import wrote (0: none)
+    x3v_l_hot = h;
+    x3v_l_nb = x3v_nb;
+    x3v_l_num = wsub(imp_kept_num, 1);
     if h > 0 {
         x3v_n_blk = wadd(x3v_n_blk, 1);
         x3v_n_hot = wadd(x3v_n_hot, h);
@@ -752,6 +768,34 @@ fn x3v_xvb(h: u64, eus: u64) -> u64 {
     return 0;
 }
 
+// The last import's segment, transactions and number (xe_vfy_end), for
+// x3v_late_refuse.
+var x3v_l_hot: u64;
+var x3v_l_nb: u64;
+var x3v_l_num: u64;
+
+// A block whose import passed with its state root left to the glue
+// (TL_PIPE_VERIFY, docs/engine/pipe_verify.md; xe/xe_glue.tl
+// vgl_verify_root) refused once that root compared unequal (code e): the
+// cache unkept, and counted and printed as xe_vfy_end refuses a block
+// whose segment ran (xv_bad=, the XV line).
+fn x3v_late_refuse(e: u64) -> u64 {
+    x3_valid = 0;
+    if x3v_l_hot == 0 {
+        return 0;
+    }
+    x3v_n_bad = wadd(x3v_n_bad, 1);
+    put('X');
+    put('V');
+    put(' ');
+    put_num(x3v_l_num);
+    x3v_kvs(bufaddr(x3v_r1), 16, e);
+    x3v_kvs(bufaddr(x3v_r2), 16, x3v_l_hot);
+    x3v_kvs(bufaddr(x3v_r3), 16, x3v_l_nb);
+    put(10);
+    return 0;
+}
+
 var x3v_r1: [u8; 16] = "refused code";
 var x3v_r2: [u8; 16] = "hot";
 var x3v_r3: [u8; 16] = "n";
@@ -794,7 +838,7 @@ fn x3v_kv(k: u64, v: u64) -> u64 {
 
 // The XP line's verify counters (xe_glue.tl), with the verify on only.
 fn x3v_summary() -> u64 {
-    if x3v_on != 2 {
+    if x3v_on != X3vOn.On {
         return 0;
     }
     x3v_kv(0, x3v_n_blk);

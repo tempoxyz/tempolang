@@ -50,9 +50,9 @@ fn main() -> u64 {
     if argc() > 1 {
         st_argv_raw(1);                 // into statetest.tl's st_arg
         if st_arg[0] == 's' {
-            pc_jit_mode = 1;
+            pc_jit_mode = PcJit.NoSha;
         } else if st_arg[0] == 't' {
-            pc_jit_mode = 2;
+            pc_jit_mode = PcJit.Tl0;
         }
     }
     exec_init();

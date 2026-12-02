@@ -1820,6 +1820,7 @@ fn node_start(gen: u64) -> u64 {
     // the handler's and exec's buffers, mapped before any fork (node/handler.tl hd_static_init)
     hd_static_init();
     nd_warm();    // the node's first-use buffers at startup, before any fork
+    st_warm();    // the store's first-use mappings, before any fork (node/state_full.tl)
     // the history ring's MiB (node/state_full.tl sfh_init; 0: its default)
     nd_sfh_mb = imp_env(bufaddr(vg_k_sfh), 10, 0);
     sf_hist_warm();               // that ring mapped now, before any fork (node/state_full.tl)
@@ -2125,6 +2126,8 @@ fn node_start(gen: u64) -> u64 {
     if FW_XE == 1 {
         // the RPC store's filer process (src-tl/xe/xe_fin.tl, TL_XE_FIN_W=1)
         xfw_start();
+        // TL_XE_TXRH: the transactions root's helper (src-tl/xe/xe_pipe.tl)
+        xpp_th_start();
     }
     if vg_fed() == 1 {
         // sender recovery workers for the mempool (propose.tl rcw_start)
@@ -2816,6 +2819,15 @@ fn vg_iq_admit(end: u64) -> u64 {
     // xe's intake (STATE_FILES=xe): the front workers' records admitted
     // (src-tl/xe/xe_in.tl xin_drain)
     if FW_XE == 1 {
+        // TL_XE_GADM=1: what general admission's process (src-tl/xe/
+        // xe_gadm_glue.tl) admitted, into the builder's mempool before
+        // xin_drain pools it as general records
+        if spv_gp == SpvGp.Lead {
+            let ph = spv_pump(now);
+            if ph > vg_in_hot {
+                vg_in_hot = ph;
+            }
+        }
         // hot (the validator's 1 ms poll) for VR_HOT_MS after a drain that
         // found records, as vr_poll_until keeps the RPC's: a drain that
         // finds none between a client's answers and its next requests
@@ -5384,7 +5396,7 @@ fn vg_dl_run() -> u64 {
         vg_idle_t = now;
         mp_poll(now);
         rcw_dispatch();
-        if pr_ready == 1 {
+        if pr_ready == PrReady.Ready {
             pr_preclassify(now, VG_IDLE_PRE_MS);
         }
     }
@@ -5544,7 +5556,7 @@ var vg_n_sp_again: u64;            // speculative builds tried again (vg_spec_ag
 // outcome, re-proposal and dealer logs go through node_propose).
 @run(report) fn vg_spec_run() -> u64 {
     vg_sp_pend = VgSpPend.Off;
-    if pr_ready == 0 {
+    if pr_ready == PrReady.Unset {
         return 0;
     }
     if vg_sp_rt != 0 {
@@ -5750,8 +5762,18 @@ fn vg_wait_noted() -> u64 {
         vg_vx_snap();
     }
     vt_ds_want = 1;                  // its seal after the vote (voter.tl vt_ds)
+    imp_v_posted = ImpVp.Off;
+    vt_vr_want = vgl_verify_want(parent, digest);
     let r = vt_node_verify(parent, digest);
     vt_ds_want = 0;
+    vt_vr_want = 0;
+    if imp_v_posted == ImpVp.On {
+        // its state root left posted, not compared: the next view's block
+        // built on it while r3 roots it, then the compare and the verdict
+        // (TL_PIPE_VERIFY, docs/engine/pipe_verify.md; the glue's)
+        imp_v_posted = ImpVp.Off;
+        r = vgl_verify_root(parent, digest, r);
+    }
     if vg_vx != 0 && vt_vx_n > vx0 {
         vg_vx_vline(digest, r);
     }
@@ -5963,6 +5985,9 @@ var vg_ew_v: u64;            // the view the wait began in, + 1
 var vg_ew_t0: Millis;        // and when (ms)
 var vg_n_ew: u64;            // proposals deferred so
 
+var vg_m_gd: [u8; 16] = "node: gdrain n=";
+var vg_m_gdu: [u8; 16] = " drain_us=";
+var vg_m_gdx: [u8; 16] = " xin_us=";
 @budget(stage=broadcast, us_tx=0.2, ratchet=1.3, field=P.send_us, per=P.t)
 @span(parent, 32, out, 32) fn node_propose(parent: u64, view: u64, ts_ms: Millis, out: u64) -> u64 {
     if vd_tr != 0 {
@@ -6047,8 +6072,13 @@ var vg_n_ew: u64;            // proposals deferred so
     vt_sel_ms = vg_sel_ms;
     // the mempool process's ready transactions into the builder's mempool
     // before it selects (node/spv.tl spv_drain; TL_SPLITVAL's consensus
-    // process only)
+    // process only), or xe's general admission's (src-tl/xe/xe_gadm_glue.tl)
     spv_drain();
+    if FW_XE == 1 {
+        if spv_gp == SpvGp.Lead {
+            spv_gdrain();
+        }
+    }
     if what == 0 && vg_ew_ms > 0 && spv_l_drain == 0 && vrh_bwait(mp_live, vrh_inf, 0) == 0 {
         if vg_ew_v != wadd(view, 1) {
             vg_ew_v = wadd(view, 1);
@@ -6057,6 +6087,27 @@ var vg_n_ew: u64;            // proposals deferred so
         if wsub(pnow, vg_ew_t0) < vg_ew_ms {
             vg_n_ew = wadd(vg_n_ew, 1);
             return 0;
+        }
+    }
+    // TL_XE_GDRAIN=1 under xe's intake: the general records the front
+    // workers hold answered, and admission's queue taken, before the
+    // selection (node/val_rpc.tl vr_gd_on)
+    if FW_XE == 1 {
+        if vr_gd_on() == 1 && xin_src_on() == 1 {
+            let g0 = imp_fast_us();
+            let k = vr_fr_drain_gd(wadd(g0, VR_GD_PRE_US), 1);
+            let g1 = imp_fast_us();
+            xin_drain();
+            let g2 = imp_fast_us();
+            vr_n_gdpre = wadd(vr_n_gdpre, k);
+            // one line a proposal while the switch is on (the A/B reads it)
+            vga_puts(bufaddr(vg_m_gd), 16);
+            put_num(k);
+            vga_puts(bufaddr(vg_m_gdu), 16);
+            put_num(wsub(g1, g0));
+            vga_puts(bufaddr(vg_m_gdx), 16);
+            put_num(wsub(g2, g1));
+            put(10);
         }
     }
     pb_now = PbNow.Now;                      // TL_BP=1: the build below sends its parts as it executes (node/pr_bp.tl)
@@ -6259,7 +6310,12 @@ var vg_oc: [u8; EP_SCAP];    // the outcome of a boundary on vg_oc_par
 var vg_oc_n: u64;
 var vg_oc_ep: u64;
 var vg_oc_par: [u8; 32];
-var vgc_ep_on: u64;          // 1 once vg_ep_init ran
+// vg_ep_init has run (On, set once).
+machine VgcEpOn {
+    Off, On = 1;
+    Off -> On;
+}
+var vgc_ep_on: VgcEpOn;
 var vg_mylog_fin: u64;       // epoch + 1 whose committed blocks carry our log
 var vg_n_repro: u64;
 var vg_n_repro_prop: u64;
@@ -6273,10 +6329,10 @@ var vg_m_pnoout: [u8; 48] = "P fail no-outcome view ";
 var vg_m_oeq: [u8; 8] = "O ";
 
 @once fn vg_ep_init() -> u64 {
-    if vgc_ep_on != 0 {
+    if vgc_ep_on != VgcEpOn.Off {
         return 0;
     }
-    vgc_ep_on = 1;
+    vgc_ep_on = VgcEpOn.On;
     let i = 0;
     while i < 20 fuel 20 {
         vg_va[i] = 0;

@@ -23,7 +23,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/cdprop.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/cdprop.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, tests/xe/pipe_verify.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow, conc (the
@@ -195,6 +195,17 @@ if grp core && want intrin; then
     bad intrin "$(grep '^FAIL' "$T/intrin" | head -n 3 | tr '\n' ' ')"
   fi
   took intrin
+fi
+
+# The trusted base's rise rule (scripts/claims.sh --tcb-rise, against HEAD^)
+# and its cases (tests/claims/tcb-rise.sh).
+if grp core && want claims/tcb-rise; then
+  if sh scripts/claims.sh --tcb-rise > "$T/tcbrise" 2>&1 && sh tests/claims/tcb-rise.sh >> "$T/tcbrise" 2>&1; then
+    ok "claims/tcb-rise ($(head -n 1 "$T/tcbrise" | sed 's/^claims: tcb-rise: //'); $(tail -n 1 "$T/tcbrise" | sed 's/^claims tcb-rise: //'))"
+  else
+    bad claims/tcb-rise "$(grep -h 'FAIL' "$T/tcbrise" | head -n 3 | tr '\n' ' ')"
+  fi
+  took claims_tcb_rise
 fi
 
 if grp core && want quotient_bounds; then
@@ -692,7 +703,9 @@ fi
 # tests/machine (src-tl/tl0c/machine.tl): each ok_X.tl, built by the
 # drivers' tlc for units (t_units), runs to exit 0, and a machine is types
 # only: ok_bytes_machine.tl and ok_bytes_flag.tl (it with a u64 flag for
-# its machine) compile to the same bytes.
+# its machine) compile to the same bytes, as do ok_bytes_value.tl and
+# ok_bytes_value_flag.tl (places as values: compares kept or returned, a
+# place returned, stored into another, copied into a let).
 if [ -x "$T/t_units" ]; then
   for f in tests/machine/ok_*.tl; do
     "$T/t_units" build0 < "$f" > "$T/machine_ok" 2> "$T/machine_ok.err" && chmod +x "$T/machine_ok" && "$T/machine_ok"
@@ -701,6 +714,7 @@ if [ -x "$T/t_units" ]; then
   done
   if "$T/t_units" build0 < tests/machine/ok_bytes_machine.tl > "$T/machine_b1" 2> /dev/null && "$T/t_units" build0 < tests/machine/ok_bytes_flag.tl > "$T/machine_b2" 2> /dev/null && cmp -s "$T/machine_b1" "$T/machine_b2"; then ok "tests/machine zero cost"; else bad "tests/machine zero cost" "ok_bytes_machine.tl and ok_bytes_flag.tl differ"; fi
   if "$T/t_units" build0 < tests/machine/ok_set_once.tl > "$T/machine_s1" 2> /dev/null && "$T/t_units" build0 < tests/machine/ok_set_once_flag.tl > "$T/machine_s2" 2> /dev/null && cmp -s "$T/machine_s1" "$T/machine_s2"; then ok "tests/machine set-once zero cost"; else bad "tests/machine set-once zero cost" "ok_set_once.tl and ok_set_once_flag.tl differ"; fi
+  if "$T/t_units" build0 < tests/machine/ok_bytes_value.tl > "$T/machine_v1" 2> /dev/null && "$T/t_units" build0 < tests/machine/ok_bytes_value_flag.tl > "$T/machine_v2" 2> /dev/null && cmp -s "$T/machine_v1" "$T/machine_v2"; then ok "tests/machine places as values zero cost"; else bad "tests/machine places as values zero cost" "ok_bytes_value.tl and ok_bytes_value_flag.tl differ"; fi
   # a machine in a shared first file (rt.tl's place) leaves the next file's
   # kind families unchecked: no 160 (tl0c/enum.tl en_famon)
   { cat tests/machine/shared_once.tl; printf '
@@ -970,7 +984,7 @@ fi
 # by the times CI reports (par alone takes about four).
 nshard() {
   case $1 in
-    node|ca|chan|check0|devnet|difffuzz|dkg|fin|ip_fmt_hex|utf8_step|keychain|kc_scope|aa_decode|max_height|mempool) echo 1 ;;
+    node|ca|chan|check0|devnet|difffuzz|dkg|fin|fatal|ip_fmt_hex|utf8_step|keychain|kc_scope|aa_decode|max_height|mempool) echo 1 ;;
     adm_fast|adm_fast_diff|fee_floor|par|mixnet|mixnet_follow|paths|replaybox|rpc|rpc_call) echo 2 ;;
     *) echo 3 ;;
   esac
@@ -987,6 +1001,20 @@ fi
 if [ -f tests/node/body_trie/run.sh ] && grp node && want body_trie; then
   if TL0C="$TL0C" sh tests/node/body_trie/run.sh tests/crypto/tlc.sh > "$T/body_trie.log" 2>&1; then ok "body_trie ($(tail -n 2 "$T/body_trie.log" | head -n 1 | cut -c12-200))"; else bad body_trie "$(grep FAIL "$T/body_trie.log" | head -n 2 | tr '\n' ' ')"; fi
   took body_trie
+fi
+
+# The builder ring's occupancy hold (on by default, node/mempool.tl
+# MP_OCC_LIM) under a burst: the pipelined disk3 validator (PIPE_PROPOSE=1,
+# TL_PIPE=1) fed 300,988 transfers at 96k tx/s (tests/node/pipe_devnet
+# PER=300 CHUNK=24000, step 1) includes every one. Without the hold the
+# ring fills before the RPC hold engages, refuses 16-34k newcomers and
+# strands their senders' later nonces until the TTL (193-240k included).
+if [ -f tests/node/pipe_devnet/run.sh ] && grp node && want pd_occ && command -v python3 > /dev/null; then
+  if env -u BIN PIPE_PROPOSE=1 STATE_FILES=disk3 sh scripts/node-devnet/build-validator.sh seed/tlc "$T/pd_occ_val" > "$T/pd_occ_build.log" 2>&1 &&
+    VAL="$T/pd_occ_val" VAL_STATE=disk3 VAL_ENV="TL_PIPE=1 TL_D3_R3=1" SPEC= STEPS=1 PER=300 EXP=1000 CHUNK=24000 VAL_K=450 GAS_LIMIT=3000000000 TIMEOUT=300 bash tests/node/pipe_devnet/run.sh > "$T/pd_occ.log" 2>&1; then
+    ok "pd_occ ($(grep -h 'chain holds' "$T/pd_occ.log" | cut -c11-80))"
+  else bad pd_occ "$(grep -h 'FAIL' "$T/pd_occ.log" "$T/pd_occ_build.log" 2> /dev/null | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took pd_occ
 fi
 
 # The node's groups (tests/node/<group>/run.sh): chain vectors per area, a
@@ -1029,8 +1057,9 @@ fi
 # decoder refuses what tempo's TempoTransaction::validate refuses: empty
 # calls, a CREATE after the first call or beside an authorization list, and
 # valid_before <= valid_after (aa_decode); a block at height u64::MAX runs
-# instead of halting (max_height).
-for g in aa_decode abi_boundary adm_fast benef body_roots ca chan check0 devnet difffuzz dkg fee fee_floor fetch_blocks fetch_live fetch_witness fin fork_schedule ip_fmt_hex utf8_step keychain kc_scope launcher max_height load_offer loadgen_accounting mempool keyed mixnet mixnet_follow par parx_recovery paths regenesis replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
+# instead of halting (max_height); a fatal exit of a TL_FATAL=1 build says
+# its code and site, and a parent names a child that failed (fatal).
+for g in aa_decode abi_boundary adm_fast benef body_roots ca chan check0 devnet difffuzz dkg fee fee_floor fetch_blocks fetch_live fetch_witness fin fatal fork_schedule ip_fmt_hex utf8_step keychain kc_scope launcher max_height load_offer loadgen_accounting mempool keyed mixnet mixnet_follow par parx_recovery paths regenesis replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
   case $g in
     fetch_blocks) set -- sh tests/node/fetch_blocks/run.sh --compiler "$TL0C" --out "$T/fetch-blocks" --phase all ;;
     fetch_live) set -- sh tests/node/fetch_live/run.sh "$TL0C" ;;
@@ -1039,6 +1068,7 @@ for g in aa_decode abi_boundary adm_fast benef body_roots ca chan check0 devnet 
     launcher) set -- sh tests/node/launcher/run.sh "$TL0C" ;;
     mixnet_follow) set -- sh tests/node/mixnet_follow/run.sh "$TL0C" ;;
     ip_fmt_hex) set -- sh tests/node/ip_fmt_hex/run.sh "$TL0C" ;;
+    fatal) set -- sh tests/node/fatal/run.sh "$TL0C" ;;
     utf8_step) set -- sh tests/node/utf8_step/run.sh "$TL0C" ;;
     parx_recovery) set -- sh tests/node/parx_recovery/run.sh "$TL0C" "$T/parx-recovery" ;;
     pcvec) set -- sh tests/node/pcvec/run.sh "$TL0C" ;;
@@ -1164,7 +1194,10 @@ fi
 # the store (TL_D3H_CHECK=1, exit 75 on a difference): the tables are built
 # from the store at open, so they hold the ring only after step 4's restart
 # (a small record table, TL_V3_RT_MIB=32, prints their counters at each
-# sync), whose run must show answers.
+# sync), whose run must show answers. Then TL_XE=3 with the transactions
+# root on xe_seal.tl's helper (TL_XE_TXRH=2, src-tl/xe/xe_pipe.tl: each
+# block's root L's too, exit 75 on a difference): its XP lines must show
+# the helper answered (txrh > 0).
 if [ -f tests/node/pipe_devnet/run.sh ] && grp xe && want xe_d3 && command -v python3 > /dev/null; then
   xd=0
   VAL_STATE=xe_d3 STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_d3.log" 2>&1 || xd=1
@@ -1190,7 +1223,8 @@ if [ -f tests/node/pipe_devnet/run.sh ] && grp xe && want xe_d3 && command -v py
   # the restarted validator's last counters: its ring, seen and absent answers
   ha=$(grep -h 'answers ring/seen/absent' "$T/xe_d3h/kill.out" 2> /dev/null | tail -n 1 | sed -n 's|.*answers ring/seen/absent \([0-9]*\) \([0-9]*\) \([0-9]*\).*|\1 \2 \3|p')
   if [ -z "$ha" ] || [ "$ha" = "0 0 0" ]; then xd=1; echo "FAIL xe_d3h: no nonce-ring answers checked after the restart (${ha:-none})" >> "$T/xe_d3h.log"; fi
-  if [ $xd = 0 ]; then ok "xe_d3 ($(cat "$T/xe_d3.log" "$T/xe_d3_t15.log" "$T/xe_d3h.log" | grep -c '^ok ') checks; nonce-ring answers checked, ring/seen/absent $ha)"; else bad xe_d3 "$(grep -h FAIL "$T/xe_d3.log" "$T/xe_d3_t15.log" "$T/xe_d3h.log" "$T/xe_d3c.log" | head -n 3 | tr '\n' ' ')"; fi
+  VAL_STATE=xe_d3 VAL_ENV="TL_XE=3 TL_XE_TXRH=2" STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_d3_txrh.log" 2>&1 || xd=1
+  if [ $xd = 0 ]; then ok "xe_d3 ($(cat "$T/xe_d3.log" "$T/xe_d3_t15.log" "$T/xe_d3h.log" "$T/xe_d3_txrh.log" | grep -c '^ok ') checks; nonce-ring answers checked, ring/seen/absent $ha)"; else bad xe_d3 "$(grep -h FAIL "$T/xe_d3.log" "$T/xe_d3_t15.log" "$T/xe_d3h.log" "$T/xe_d3c.log" "$T/xe_d3_txrh.log" | head -n 3 | tr '\n' ' ')"; fi
   rm -rf "$T/xe_d3h"
   took xe_d3
 fi
@@ -1637,6 +1671,34 @@ if [ -f tests/xe/exp.sh ] && grp xe && want xe_exp; then
   took xe_exp
 fi
 
+# Head-of-line blocking at xe's intake (tests/xe/hol.sh: a lone xe validator
+# builds big blocks back to back from a flood of hot transfers while other
+# connections pipeline hot transfers behind general transactions; with
+# TL_XE_GADM=1, general admission's own process, node/spv.tl, the hot ones
+# behind a general one are answered in p90 within half a build).
+if [ -f tests/xe/hol.sh ] && grp xe && want xe_hol && command -v python3 > /dev/null; then
+  if bash tests/xe/hol.sh > "$T/xe_hol.log" 2>&1; then ok "xe_hol ($(grep -h 'answered in p90' "$T/xe_hol.log" | tail -n 1 | sed 's/^xe_hol: //' | cut -c1-200))"; else bad xe_hol "$(grep FAIL "$T/xe_hol.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_hol
+fi
+# The RPC's reads of pooled general transactions (tests/xe/gpend.sh: a lone
+# xe validator, with TL_XE_GADM=1 and without): eth_getTransactionCount at
+# "pending" and eth_getTransactionByHash of queued EIP-1559, 2D-nonce,
+# fee-token and sponsored transactions answer from the pool that holds them,
+# general admission's own process's with TL_XE_GADM=1
+# (src-tl/xe/xe_gadm_glue.tl spv_gnonce, spv_gtx).
+if [ -f tests/xe/gpend.sh ] && grp xe && want xe_gpend; then
+  if bash tests/xe/gpend.sh > "$T/xe_gpend.log" 2>&1; then ok "xe_gpend ($(grep -h 'gadm=1: general' "$T/xe_gpend.log" | tail -n 1 | sed 's/^xe_gpend: //' | cut -c1-200))"; else bad xe_gpend "$(grep FAIL "$T/xe_gpend.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_gpend
+fi
+# the same over disk3 (GP_D3=1: an XE_COLD=disk3 validator on a datadir
+# v2): with TL_SPLITVAL=1 general admission's process reads the state
+# through the store's reserved reader slot; without it TL_XE_GADM=1 stays
+# off and says so
+if [ -f tests/xe/gpend.sh ] && grp xe && want xe_gpend_d3; then
+  if GP_D3=1 bash tests/xe/gpend.sh > "$T/xe_gpend_d3.log" 2>&1; then ok "xe_gpend_d3 ($(grep -h 'answered\|stays off' "$T/xe_gpend_d3.log" | sed 's/^xe_gpend: //' | cut -c1-120 | tr '\n' ' ' | cut -c1-240))"; else bad xe_gpend_d3 "$(grep FAIL "$T/xe_gpend_d3.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_gpend_d3
+fi
+
 # Blocks of 30,000+ transactions through xe's intake (tests/xe/big.sh: a
 # lone STATE_FILES=xe validator with TL_XE_SRC=1 takes a burst in one block;
 # every block and the biggest one's body and receipts read over its RPC and
@@ -1701,6 +1763,27 @@ if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi_neg; then
   if NEG=1 bash tests/xe/multi.sh > "$T/xe_multi_neg.log" 2>&1; then ok "xe_multi_neg ($(grep 'canary block' "$T/xe_multi_neg.log" | head -n 1 | cut -c20-220))"; else bad xe_multi_neg "$(grep FAIL "$T/xe_multi_neg.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_multi_neg
 fi
+# The same network with TL_PIPE_VERIFY (tests/xe/pipe_verify.sh,
+# docs/engine/pipe_verify.md): the next leader builds the next view's block
+# on a peer's block while r3 roots it, compares the root before that
+# build's seal, then votes and proposes the held block; multi.sh's chain
+# checks hold, blocks were built under a verify and proposed. _all: under
+# every peer block's verify on every validator (TL_PIPE_VERIFY=2), through
+# the generic import (VERIFY=0). _neg: the faulty leader (NEG=1, a wrong
+# state root) refused by each of the other three after a build on its
+# block, which each drops.
+if [ -f tests/xe/pipe_verify.sh ] && grp xe && want xe_pipe_verify; then
+  if MODE=1 bash tests/xe/pipe_verify.sh > "$T/xe_pipe_verify.log" 2>&1; then ok "xe_pipe_verify ($(grep 'PV lines' "$T/xe_pipe_verify.log" | head -n 1 | cut -c8-220))"; else bad xe_pipe_verify "$(grep FAIL "$T/xe_pipe_verify.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_pipe_verify
+fi
+if [ -f tests/xe/pipe_verify.sh ] && grp xe && want xe_pipe_verify_all; then
+  if MODE=2 VERIFY=0 bash tests/xe/pipe_verify.sh > "$T/xe_pipe_verify_all.log" 2>&1; then ok "xe_pipe_verify_all ($(grep 'PV lines' "$T/xe_pipe_verify_all.log" | head -n 1 | cut -c8-220))"; else bad xe_pipe_verify_all "$(grep FAIL "$T/xe_pipe_verify_all.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_pipe_verify_all
+fi
+if [ -f tests/xe/pipe_verify.sh ] && grp xe && want xe_pipe_verify_neg; then
+  if MODE=2 NEG=1 bash tests/xe/pipe_verify.sh > "$T/xe_pipe_verify_neg.log" 2>&1; then ok "xe_pipe_verify_neg ($(grep 'faulty block' "$T/xe_pipe_verify_neg.log" | head -n 1 | cut -c13-220))"; else bad xe_pipe_verify_neg "$(grep FAIL "$T/xe_pipe_verify_neg.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_pipe_verify_neg
+fi
 # Hot transactions gossiped (tests/xe/multi.sh GOSSIP=1 VERIFY=1: xe's
 # intake with TL_XE_GOSSIP=1 on every validator, the hot transfers sent to
 # one validator's RPC only; every validator then leads blocks with hot
@@ -1712,8 +1795,10 @@ fi
 
 # The RPC store's filer process (tests/xe/fin.sh: a lone xe validator with
 # TL_XE_FIN_W=1, its committed blocks filed by the filer: every reported
-# block readable with its receipts, REF's import of the RPC chain, and a
-# 30,000+ transaction block's JSON against the full node's).
+# block readable with its receipts, REF's import of the RPC chain, a
+# 30,000+ transaction block's JSON against the full node's, and the
+# finalize stage on a store small enough to evict all along, its oldest
+# blocks read as they go with no answer torn).
 if [ -f tests/xe/fin.sh ] && grp xe && want xe_fin; then
   if bash tests/xe/fin.sh > "$T/xe_fin.log" 2>&1; then ok "xe_fin ($(tail -n 1 "$T/xe_fin.log" | cut -c1-200))"; else bad xe_fin "$(grep FAIL "$T/xe_fin.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_fin
