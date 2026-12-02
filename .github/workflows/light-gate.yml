@@ -157,4 +157,9 @@ jobs:
         if: ${{ failure() && matrix.only == 'xe_early' }}
         env:
           EARLY_ENV: TL_FW_ZC=1
-        run: bash tests/xe/early.sh 2>&1 | tail -n 60
+        run: |
+          set +e
+          bash -x tests/xe/early.sh > /tmp/early.out 2>&1
+          echo "early.sh exit $?"
+          tail -n 80 /tmp/early.out
+          ls -la /tmp/early.* 2>/dev/null; command -v python3 xxd jq curl nc ss
