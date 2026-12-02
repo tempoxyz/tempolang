@@ -126,6 +126,10 @@ var sr3_k_fl: [u8; 24] = "TL_FULL_R3_FLUSH=";
 var sr3_k_st: [u8; 24] = "TL_FULL_R3_STATS=";
 var sr3_k_mx: [u8; 24] = "TL_FULL_R3_MAXMB=";
 var sr3_k_onl: [u8; 24] = "TL_FULL_R3_ONL=";
+var sr3_k_drop: [u8; 24] = "TL_FULL_R3_DROP=";
+var sr3_m_drop: [u8; 40] = "state_full: r3 pool dropped KiB ";
+var sr3_m_cx: [u8; 16] = " copy KiB ";
+var sr3_m_cxms: [u8; 16] = " built ms ";
 var sr3_m_on: [u8; 40] = "state_full: r3 roots, workers ";
 var sr3_m_cap: [u8; 16] = " restart MiB ";
 var sr3_m_err: [u8; 40] = "\nstate_full: r3 failed, error ";
@@ -159,6 +163,14 @@ var sr3_ns_stream: u64;            // streaming, ns
 var sr3_ns_wait: u64;              // the wait for the root after the close, ns
 var sr3_n_early: u64;              // mid-block streams (sr3_early)
 var sr3_n_post: u64;               // roots posted (sr3_post) and read later
+// the pool dropped while the workers run (TL_FULL_R3_DROP: sr3_pool_drop)
+var sr3_drop: u64;                 // TL_FULL_R3_DROP (default 0)
+var sr3_keepm: u64;                // 1: a reader rebuilt the tries: kept for the rest of the process
+var sr3_dropd: u64;                // 1: the pool's pages are freed (the tries are gone until a rebuild)
+var sr3_cxok: u64;                 // 1: the provider's copy of this base is built (sr3_prefork)
+var sr3_shr: u64;                  // sr3_share's result at the last fork (0: the pool is shared)
+var sr3_n_drop: u64;               // drops
+var sr3_b_drop: u64;               // the pool bytes in use at the last drop
 // the posted root (sr3_post, sr3_take)
 var sr3_pst: u64;                  // 0 none, 1 posted (r3_close(sr3_pbn), not read yet), 2 read (sr3_prt)
 var sr3_pbn: u64;                  // its close
@@ -252,6 +264,15 @@ world state_r3_os { env: sr3_slurp; spawn: sr3_memfd, sr3_mapsh; disk: sr3_pwrit
     // alone they queued behind the front workers (bench box, 8 CPUs: root
     // wait 1.55 -> 1.10 us/tx); TL_FULL_R3_ONL=0 keeps them off it
     r3_onl = sr3_getenv(bufaddr(sr3_k_onl), 15, 1);
+    // the provider's copy (xe/xe_r3p_mem.tl xpm_cx_build), so the pool is
+    // freed while forked workers run: its region mapped once, here
+    sr3_drop = sr3_getenv(bufaddr(sr3_k_drop), 16, 0) & 1;
+    if sr3_nw == 0 {
+        sr3_drop = 0;
+    }
+    if sr3_drop == 1 {
+        xpm_cx_map();
+    }
     sr3_pa = mpt_block(ST_D_B, 1);
     sr3_ps = mpt_block(ST_D_B, 1);
     sr3_pid = r3s_getpid();
@@ -393,13 +414,16 @@ var sr3_n_share: u64;              // bytes copied into it (stats)
     return xpm_gen_bump();
 }
 
-@trusted("memfd_create(2) of the NUL-terminated 16-byte sr3_mfn, then ftruncate(2) to n bytes (sparse); the fd, or 0 when either fails (the fd closed)") fn sr3_memfd(n: u64) -> u64 {
-    let fd = syscall6(319, bufaddr(sr3_mfn), 0, 0, 0, 0, 0);
-    if slt(fd, 0) == 1 {
+@trusted("memfd_create(2) of the NUL-terminated 16-byte sr3_mfn when old is 0, else the memfd old; ftruncate(2) to 0 bytes (its pages freed), then to n bytes (sparse); the fd, or 0 when any fails (a new fd closed)") fn sr3_memfd(old: u64, n: u64) -> u64 {
+    let fd = old;
+    if old == 0 {
+        fd = syscall6(319, bufaddr(sr3_mfn), 0, 0, 0, 0, 0);
+    }
+    if slt(fd, 0) == 1 || syscall6(77, fd, 0, 0, 0, 0, 0) != 0 {
         return 0;
     }
     if syscall6(77, fd, n, 0, 0, 0, 0) != 0 {
-        syscall6(3, fd, 0, 0, 0, 0, 0);
+        if old == 0 { syscall6(3, fd, 0, 0, 0, 0, 0); }
         return 0;
     }
     return fd;
@@ -422,7 +446,7 @@ var sr3_n_share: u64;              // bytes copied into it (stats)
     return 0;
 }
 
-@trusted("mmap(2) of [at, at + n), a page-aligned range of the node pool this process maps, MAP_SHARED | MAP_FIXED from fd at offset off, where sr3_pwrite just put the same bytes: the range stays mapped with its contents; 0, or 1 when mmap fails") fn sr3_mapsh(at: u64, n: u64, fd: u64, off: Off) -> u64 {
+@trusted("mmap(2) of [at, at + n), a page-aligned range of the node pool this process maps, MAP_SHARED | MAP_FIXED from fd at offset off, where sr3_pwrite just put the same bytes (the range stays mapped with its contents) or sr3_pool_drop just emptied the file (the range reads zeros); 0, or 1 when mmap fails") fn sr3_mapsh(at: u64, n: u64, fd: u64, off: Off) -> u64 {
     let p = syscall6(9, at, n, 3, 17, fd, off);
     if p != at {
         return 1;
@@ -440,7 +464,7 @@ fn sr3_share(all: u64) -> u64 {
         sr3_shend = mm_pool;
     }
     if sr3_shfd == 0 {
-        sr3_shfd = sr3_memfd(mm_map());
+        sr3_shfd = sr3_memfd(0, mm_map());
         if sr3_shfd == 0 {
             return 1;
         }
@@ -481,9 +505,47 @@ fn sr3_share(all: u64) -> u64 {
 // the fork (sr3_fork_skip).
 fn sr3_prefork() -> u64 {
     xpm_ix_build();
+    sr3_cxok = 0;
+    if sr3_drop == 1 && sr3_keepm == 0 && xpm_cx_build() == 0 {
+        sr3_cxok = 1;
+    } else {
+        xpm_cx_off();
+    }
     sr3_scan();
-    sr3_share(0);
+    sr3_shr = sr3_share(0);
     return sr3_fork_skip(1);
+}
+
+// TL_FULL_R3_DROP=1, right after the workers forked with the provider's
+// copy (xpm_cx_build): the pool's pages freed, the memfd emptied
+// (ftruncate to 0 and back to its size: sr3_memfd) and mapped shared over
+// the pool again up to its high-water mark (sr3_shend), so the range reads
+// zeros. The tries are gone (sr3_dropd) until a rebuild from the tables
+// (st_compact): every reader of them goes through sr3_mm_root, which
+// rebuilds (sr3_mm_cur: proofs, snapshot images; sr3_cap: the memory cap),
+// and sr3_root rebuilds before it roots through them again.
+fn sr3_pool_drop() -> u64 {
+    if sr3_cxok == 0 || sr3_shr != 0 || sr3_shfd == 0 || sr3_shend <= mm_pool {
+        return 1;
+    }
+    sr3_b_drop = wsub(mm_pp, mm_pool);
+    sr3_dropd = 1;
+    if sr3_memfd(sr3_shfd, mm_map()) == 0 || sr3_mapsh(mm_pool, wsub(sr3_shend, mm_pool), sr3_shfd, 0) != 0 {
+        return sr3_fail(R3Err.Dead);
+    }
+    sr3_n_drop = wadd(sr3_n_drop, 1);
+    if sr3_n_drop == 1 {
+        flush();
+        sr3_say(bufaddr(sr3_m_drop), 40);
+        put_num(sr3_b_drop / 1024);
+        sr3_say(bufaddr(sr3_m_cx), 16);
+        put_num(xpm_cx_stat(0) / 1024);
+        sr3_say(bufaddr(sr3_m_cxms), 16);
+        put_num(xpm_cx_stat(1) / 1000000);
+        put(10);
+        flush();
+    }
+    return 0;
 }
 
 // The first start: r3_start sets up the JIT keccak and maps r3's shared
@@ -530,6 +592,9 @@ fn sr3_go() -> u64 {
     }
     if e != 0 {
         return sr3_fail(R3Err.Dead);
+    }
+    if inl == 0 && sr3_cxok == 1 {
+        sr3_pool_drop();
     }
     sr3_up = 1;
     sr3_bn = 0;
@@ -810,6 +875,12 @@ fn sr3_root() -> u64 {
             // forked over the shared pool: its inserts would be the node's
             return sr3_fail(R3Err.Prod);
         }
+        if sr3_dropd == 1 {
+            // the pool was dropped (sr3_pool_drop): the tries from the tables
+            sr3_pclear();
+            st_compact();
+            sr3_dropd = 0;
+        }
         st_root_mm();
         // r3's base: the tries at this root (see "start")
         if st_in_block == 1 && r3s_getpid() == sr3_pid {
@@ -861,7 +932,7 @@ fn sr3_cap() -> u64 {
     }
     sr3_n_cap = wadd(sr3_n_cap, 1);
     let n0 = sr3_n_start;
-    sr3_mm_root();
+    sr3_mm_root(0);
     if sr3_n_start == n0 {
         // the catch-up kept the workers: start them again over the tries,
         // which hold this root with every node hashed
@@ -972,7 +1043,7 @@ fn sr3_mm_cur() -> u64 {
         // mark gone)
         sr3_root();
     }
-    return sr3_mm_root();
+    return sr3_mm_root(1);
 }
 
 // node/snap.tl's image check: the image holds the tries, which r3's roots
@@ -987,11 +1058,19 @@ fn sr3_img_ready() -> u64 {
 // without a restart: r3 holds every write the tries took, and its provider
 // reads each storage trie's root node from the account record at each
 // question (xe/xe_r3p_mem.tl xpm_live), since the catch-up moves them.
-fn sr3_mm_root() -> u64 {
+// With the pool dropped (sr3_dropd) it rebuilds the tries from the tables
+// (as for a full catch-up list); a reader's rebuild (reader 1: sr3_mm_cur)
+// keeps them for the rest of the process (sr3_keepm: the workers start
+// again over the tries and nothing is dropped again), the memory cap's
+// (sr3_cap) drops them again at the restart.
+fn sr3_mm_root(reader: u64) -> u64 {
     sr3_n_cur = wadd(sr3_n_cur, 1);
     st_cp32(bufaddr(sr3_rt), bufaddr(st_rootb));
     let full = 0;
-    if sr3_pfull == 1 || wsub(wsub(mm_pp, mm_pool), mm_gap) > mm_pool_size() / 4 * 3 {
+    if reader == 1 && sr3_dropd == 1 {
+        sr3_keepm = 1;
+    }
+    if sr3_dropd == 1 || sr3_pfull == 1 || wsub(wsub(mm_pp, mm_pool), mm_gap) > mm_pool_size() / 4 * 3 {
         full = 1;
     }
     let again = 0;
@@ -1006,6 +1085,7 @@ fn sr3_mm_root() -> u64 {
         sr3_n_rebuild = wadd(sr3_n_rebuild, 1);
         sr3_pclear();
         st_compact();
+        sr3_dropd = 0;
         st_root_mm();
     } else if sr3_pan > 0 || sr3_psn > 0 {
         sr3_catchup();
@@ -1168,7 +1248,10 @@ fn sr3_pf_run() -> u64 {
 // workers (sr3_fork_skip), 11 restarts for the memory cap (sr3_cap), 12
 // bytes copied into the shared pool (sr3_share), 13 roots posted and read
 // later (sr3_post), 14 proofs answered from r3's tries (sr3_pf_get), 15
-// answers that were not the trie's (the caller fell back to the tries).
+// answers that were not the trie's (the caller fell back to the tries),
+// 16 pool drops (TL_FULL_R3_DROP: sr3_pool_drop), 17 the pool bytes in use
+// at the last, 18 the provider's copy's bytes, 19 its build us, 20 1 once
+// a reader keeps the tries (sr3_keepm).
 @total fn sr3_stat(k: u64) -> u64 {
     if k == 0 { return sr3_n_roots; }
     if k == 1 { return sr3_n_acct; }
@@ -1186,5 +1269,10 @@ fn sr3_pf_run() -> u64 {
     if k == 13 { return sr3_n_post; }
     if k == 14 { return sr3_n_pf; }
     if k == 15 { return sr3_n_pfbad; }
+    if k == 16 { return sr3_n_drop; }
+    if k == 17 { return sr3_b_drop; }
+    if k == 18 { return xpm_cx_stat(0); }
+    if k == 19 { return xpm_cx_stat(1) / 1000; }
+    if k == 20 { return sr3_keepm; }
     return 0;
 }
