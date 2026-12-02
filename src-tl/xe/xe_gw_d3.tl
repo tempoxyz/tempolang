@@ -223,17 +223,6 @@ fn xg_jkid(i: u64) -> u64 {
     return 0;
 }
 
-// v as a big-endian word at p (a nonce entry's value), and back.
-@total @span(p, 32) fn xg_word(p: u64, v: u64) -> u64 {
-    std_bytes_zero32(p);
-    let k = 0;
-    while k < 8 fuel 8 {
-        store8(p + 31 - k, (v >> (8 * k)) & 255);
-        k = k + 1;
-    }
-    return 0;
-}
-
 // --- the hand-over ---------------------------------------------------------------------------
 
 fn xg_filled(o: XsOwn, kid: u64) -> u64 {
@@ -511,8 +500,8 @@ fn xg_begin_block(number: BlockNum) -> u64 {
 
 @span(c, 128, old, 128) fn xg_put_acct(b: XwOpen, kid: u64, c: u64, old: u64) -> u64 {
     let r = xw_put(b, kid, XsKind.ABal, c + XG_C_VAL, old + XG_C_VAL);
-    xg_word(bufaddr(xg_v), load64(c + XG_C_NONCE));
-    xg_word(bufaddr(xg_o1), load64(old + XG_C_NONCE));
+    hd_u64_32(bufaddr(xg_v), load64(c + XG_C_NONCE));
+    hd_u64_32(bufaddr(xg_o1), load64(old + XG_C_NONCE));
     r = r | xw_put(b, kid, XsKind.ANonce, bufaddr(xg_v), bufaddr(xg_o1));
     r = r | xw_put(b, kid, XsKind.ACh, c + XG_C_CH, old + XG_C_CH);
     if std_bytes_is_zero32(c + XG_C_CC) == 0 || std_bytes_eq32(c + XG_C_CC, old + XG_C_CC) == 0 {
