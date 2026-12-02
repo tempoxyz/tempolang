@@ -317,6 +317,7 @@ fn xn_p2_set(on: u64) -> u64 {
     xn_p2 = XnP2.Off;
     if on == 1 {
         xn_p2 = XnP2.On;
+        xn_jcan = d3s_env(bufaddr(xn_k_jcan), 11, d3_env_read(), 0);
     }
     return 0;
 }
@@ -350,6 +351,14 @@ fn xn_wfront_on() -> u64 {
     }
     xn_wf_n = wadd(xn_wf_n, 1);
     return XN_NOREC;
+}
+// 1 when the general tier refused the open block (xe_gw_d3.tl xg_refuse):
+// the block's root and seal refuse it (node/state_disk3_xe.tl).
+fn xn_wf_refused() -> u64 {
+    if xn_wfront_on() == 0 {
+        return 0;
+    }
+    return xg_refused();
 }
 // The block driver's close, before xw_unpark and xw_end: the block's kids
 // sealed (their hashed keys made, one keccak256_many batch at a time),
@@ -468,15 +477,10 @@ fn xn_pf_more() -> u64 {
 // TL_XN_JCAN=1 (canary): the tier's journal reads as empty, the gap this
 // closes, so x3 keeps stale cells; a check that catches it must fail.
 var xn_k_jcan: [u8; 16] = "TL_XN_JCAN=";
+// 1 when the knob is set: read once, when phase 2 switches on (xn_p2_set)
 var xn_jcan: u64;
 fn xn_p2_jn() -> u64 {
-    if xn_jcan == 0 {
-        xn_jcan = 1;
-        if d3s_env(bufaddr(xn_k_jcan), 11, d3_env_read(), 0) == 1 {
-            xn_jcan = 2;
-        }
-    }
-    if xn_jcan == 2 {
+    if xn_jcan == 1 {
         return 0;
     }
     return xg_jlen();

@@ -2600,7 +2600,7 @@ fn d3e_p2_close() -> u64 {
         v3t_z32(out32, 32, 0);
         return IfRes.Invalid;
     }
-    if xg_refused() == 1 {
+    if xn_wf_refused() == 1 {
         // the general tier refused the block (xe_gw_d3.tl xg_refuse): undone
         d3_xe_p2_reject();
         v3t_z32(out32, 32, 0);
@@ -2628,7 +2628,7 @@ fn d3_xe_p2_range(which: u64) -> u64 {
     if d3e_p2b != D3P2Blk.Shut {
         return IfRes.Invalid;
     }
-    if xg_refused() == 1 || d3e_find(d32) != D3E_NONE {
+    if xn_wf_refused() == 1 || d3e_find(d32) != D3E_NONE {
         // a digest L already holds (the head, or pending: the node builds
         // its own proposal again when it verifies it): refused as disk3's
         // ovl_seal refuses one, with this copy's range undone, rather than
