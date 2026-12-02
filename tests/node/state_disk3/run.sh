@@ -1047,8 +1047,9 @@ nrun_runs() {
 # then killed at 300 and 900 ms and reopened at a commit; the canary
 # TL_NDB_CAN=1 (a checkpoint that names its block plus one) refused at the
 # reopen ("ndb refused at open"); an NDB datadir opened with
-# TL_D3_NDB=0 refused; and the default (TL_D3_NDB unset): on under the
-# stager, off without it.
+# TL_D3_NDB=0 refused; the default (TL_D3_NDB unset): on under the
+# stager, off without it; and destroys of the precompile inside one block,
+# then a write or the close, as full mode and TL_D3_NDB=0.
 # NDB_ONLY=1: only these.
 ndb_runs() {
   cp "$W/d1.bin" "$W/d3.bin"
@@ -1151,6 +1152,35 @@ ndb_runs() {
   TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_V3_RT_MIB=1 TL_D3_MERGE_K=1 "$W/s3" "$NS" 2 0 16 "$W/n.v2" 1 1 400 < "$W/g.lines" > "$W/n.out" 2>&1 || rh=$?
   if [ "$rh" = 0 ]; then cmp_runs "ndb seed 2 by default under the stager" "$W/f.out" "$W/n.out"; else bad "ndb default: exit $rh: $(grep -m1 'state_disk3' "$W/n.out")"; fi
   if grep -q '^state_disk3: ndb on' "$W/n.out"; then ok "ndb seed 2 by default under the stager: NDB on"; else bad "ndb seed 2 by default under the stager: no ndb line"; fi
+  # destroys of the precompile inside one block (the driver's nonce 3: one
+  # block in 32 destroys it as its last op, half of them writing it again
+  # right after, so r3 sends the wipe before a write or at the close):
+  # every G/E/R/C line as full mode's and as the same run's with
+  # TL_D3_NDB=0, NDB's WAL holding blocks of both kinds
+  # (ndb_wal_wipes.py), and the datadir reopened from its checkpoint and WAL
+  Z="TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_V3_RT_MIB=1 TL_D3_MERGE_K=1"
+  for s in 2 4; do
+    t="ndb seed $s destroys in one block"
+    "$W/sf" "$NS" "$s" 0 16 "$W/d3.bin" 1 3 400 < "$W/g.lines" > "$W/f.out" || bad "$t: full run exit $?"
+    for nd in 0 1; do
+      cp --sparse=always "$W/hp.v2" "$W/n.v2"; rm -f "$W/n.v2.wal" "$W/n.v2.ndbw" "$W/n.v2.ndbc0" "$W/n.v2.ndbc1"
+      rh=0
+      # shellcheck disable=SC2086
+      env $Z TL_D3_NDB=$nd "$W/s3" "$NS" "$s" 0 16 "$W/n.v2" 1 3 400 < "$W/g.lines" > "$W/n$nd.out" 2>&1 || rh=$?
+      [ "$rh" = 0 ] || bad "$t: TL_D3_NDB=$nd exit $rh: $(grep -m1 'state_disk3' "$W/n$nd.out")"
+    done
+    cmp_runs "$t: NDB as full mode" "$W/f.out" "$W/n1.out"
+    cmp_runs "$t: NDB as TL_D3_NDB=0" "$W/n0.out" "$W/n1.out"
+    wl=$(python3 -I tests/node/state_disk3/ndb_wal_wipes.py "$W/n.v2.ndbw")
+    dw=$(echo "$wl" | sed -n 's/.*destroy-then-write \([0-9]*\).*/\1/p')
+    dc=$(echo "$wl" | sed -n 's/.*destroy-then-close \([0-9]*\).*/\1/p')
+    if [ "${dw:-0}" -gt 0 ] && [ "${dc:-0}" -gt 0 ]; then ok "$t: $wl"; else bad "$t: not both kinds: $wl"; fi
+    rh=0
+    # shellcheck disable=SC2086
+    env $Z TL_D3_NDB=1 "$W/s3" "$STEPS" 99 0 16 "$W/n.v2" 1 < "$W/g.lines" > "$W/n2.out" 2>&1 || rh=$?
+    if [ "$rh" = 0 ] && grep -q '^state_disk3: ndb loaded checkpoint' "$W/n2.out"; then ok "$t: reopened from NDB's checkpoint and WAL"
+    else bad "$t: reopen exit $rh: $(grep -m1 'state_disk3' "$W/n2.out")"; fi
+  done
 }
 if [ -n "${NDB_ONLY:-}" ]; then
   NS=$((STEPS * 10))

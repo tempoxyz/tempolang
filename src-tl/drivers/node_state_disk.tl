@@ -15,7 +15,9 @@
 //     line at every root check and a "C <block> <root>" line at every
 //     commit (the store's root after it in disk mode).
 //   [nonce] [ring slots]: nonce 1 (2: and destroys of the precompile,
-//     which no chain makes, among the workload's) adds the expiring-nonce precompile's check_and_mark to a
+//     which no chain makes, among the workload's; 3: as 2, and in one block
+//     of 32 the precompile destroyed as its last op, half the time written
+//     again right after) adds the expiring-nonce precompile's check_and_mark to a
 //     quarter of the blocks (d_nonce_op: seen[ring[i]] and ring[i] of a
 //     slot passed, seen[new hash], ring[ptr] and seen[ring[ptr]] read into
 //     the checksum, then the mark written and the pointer moved on), over
@@ -769,6 +771,16 @@ fn d_block(step: u64) -> u64 {
         d_kid_tick(depth);
         d_writes = wadd(d_writes, 1);
         o = o + 1;
+    }
+    if d_nonce == 3 && d_nokill == 0 && d_rand() % 32 == 0 {
+        // nonce 3: the precompile destroyed as the block's last op, and
+        // half the time written again at once (check_and_mark into the
+        // emptied storage): a destroy then a write in one block, else a
+        // destroy then the block's close
+        state_destroy(bufaddr(d_naddr));
+        if d_rand() % 2 == 0 {
+            d_nonce_op(step);
+        }
     }
     return 0;
 }
