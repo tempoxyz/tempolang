@@ -470,3 +470,35 @@ fn xn_block_close(num: BlockNum, ok: u64) -> u64 {
     d3_xe_hist(num);
     return 0;
 }
+
+// wip (IFACE x3_imp profile, not for main): on the XP line, disk3's
+// unknown-root storage checks (d3_n_unk), kept layers popped (d3_stat 8),
+// the union's merges and rebuilds (v2lu_stat 0, 1) and the scan flag.
+var xn_ifw: [u8; 64] = " ifp_unk= ifp_kpop= ifp_lua= ifp_lur= ifp_rscan=";
+fn xn_ifk(k: u64, v: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 64 fuel 64 {
+        let c = xn_ifw[i];
+        if c == ' ' {
+            w = wadd(w, 1);
+        }
+        if w == k + 1 {
+            put(c);
+            if c == '=' {
+                put_num(v);
+                return 0;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+fn xn_ifp() -> u64 {
+    xn_ifk(0, d3_n_unk);
+    xn_ifk(1, d3_stat(8));
+    xn_ifk(2, v2lu_stat(0));
+    xn_ifk(3, v2lu_stat(1));
+    xn_ifk(4, v2l_rscan);
+    return 0;
+}
