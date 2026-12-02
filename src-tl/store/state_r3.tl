@@ -182,7 +182,7 @@ enum Sr3Tries {
     Kept,
 }
 var sr3_tries: Sr3Tries;
-var sr3_shr: u64;                  // sr3_share's result at the last fork (0: the pool is shared)
+var sr3_shr: u64;                  // sr3_share's last result (sr3_cfg, sr3_reshare; 0: the pool is shared)
 var sr3_n_drop: u64;               // drops
 var sr3_b_drop: u64;               // the pool bytes in use at the last drop
 // the posted root (sr3_post, sr3_take)
@@ -326,7 +326,7 @@ var sr3_prepd: u64;
     // load and any fork), so neither r3's workers nor any other process
     // forked later holds a copy-on-write image of it (sr3_share)
     sr3_shok = 1;
-    sr3_share(1);
+    sr3_shr = sr3_share(1);
     return 1;
 }
 
@@ -549,7 +549,8 @@ fn sr3_reshare() -> u64 {
         return 0;
     }
     sr3_scan();
-    return sr3_share(1);
+    sr3_shr = sr3_share(1);
+    return sr3_shr;
 }
 
 // Before a fork of the workers: the provider's index of this base built here
@@ -565,27 +566,27 @@ fn sr3_prefork() -> u64 {
         xpm_cx_build();
     }
     sr3_scan();
-    sr3_shr = sr3_share(0);
     return sr3_fork_skip(1);
 }
 
 // TL_FULL_R3_DROP=1, right after the workers forked with the provider's
-// copy (xpm_cx_build): the pool's pages freed, the memfd emptied
-// (ftruncate to 0 and back to its size: sr3_memfd) and mapped shared over
-// the pool again up to its high-water mark (sr3_shend), so the range reads
-// zeros. The tries are gone (Sr3Tries.Dropped) until a rebuild from the tables
+// copy (xpm_cx_build): the pool's pages freed, the shared memfd's
+// pages over the pool up to its high-water mark (sr3_shend) punched out
+// (lib/os.tl os_punch, madvise MADV_REMOVE: nothing mapped on the block
+// path), so the range reads zeros. The tries are gone (Sr3Tries.Dropped) until a rebuild from the tables
 // (st_compact): every reader of them goes through sr3_mm_root, which
 // rebuilds (sr3_mm_cur: proofs, snapshot images; sr3_cap: the memory cap),
 // and sr3_root rebuilds before it roots through them again.
-// 0 (dropped, or left when the pool is not shared), or 1 when emptying or
-// mapping it failed (sr3_go stops the run: the range may no longer map).
+// 0 (dropped, or left when the pool is not shared), or 1 when the punch
+// failed (sr3_go stops the run).
 fn sr3_pool_drop() -> u64 {
     if xpm_cx_on() == 0 || sr3_shr != 0 || sr3_shfd == 0 || sr3_shend <= mm_pool {
         return 0;
     }
     sr3_b_drop = wsub(mm_pp, mm_pool);
     sr3_tries = Sr3Tries.Dropped;
-    if sr3_memfd(sr3_shfd, mm_map()) == 0 || sr3_mapsh(mm_pool, wsub(sr3_shend, mm_pool), sr3_shfd, 0) != 0 {
+    let n = wsub(sr3_shend, mm_pool);
+    if os_punch(mm_at(mm_pool, n), n) != 0 {
         return 1;
     }
     sr3_n_drop = wadd(sr3_n_drop, 1);
@@ -601,26 +602,6 @@ fn sr3_pool_drop() -> u64 {
         flush();
     }
     return 0;
-}
-
-// The first start: r3_start sets up the JIT keccak and maps r3's shared
-// memory, first-use allocations kept out of the run phase (a root reaches
-// here from the node's run-phase paths); later starts are r3_respawn's,
-// which allocates nothing.
-var sr3_once: u64;
-@once fn sr3_first(r: u64, inl: u64) -> u64 {
-    if sr3_once == 1 {
-        return 0;
-    }
-    sr3_once = 1;
-    if inl == 0 {
-        sr3_prefork();
-    }
-    let e = r3_start(r, inl, sr3_flush);
-    if inl == 0 {
-        sr3_fork_skip(0);
-    }
-    return e;
 }
 
 // r3 started (or started again) over the tries as they are: the caller has
