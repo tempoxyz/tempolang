@@ -31,7 +31,7 @@ id: notrap
 claim: Checked code cannot trap or stop the process
 scope: src-tl outside tests and benches: function lines checked by default or @total, with no halt site
 status: checked
-trusts: tl0c's interval prover and region checks (tl0c/safety.tl, region.tl, infer.tl, pure.tl, checked.tl), the contracts of @trusted functions and of the compiler intrinsics, seed/tlc
+trusts: tl0c's interval prover and region checks (tl0c/safety.tl, region.tl, infer.tl, pure.tl, checked.tl), the contracts of @trusted functions and of the compiler intrinsics, seed/tlc; not the division facts' arithmetic (tl0c/divfact.tl: dvf_room's room and dvf_trips's trip bound, which safety.tl's sf_dv_room and sf_dc_shape call), proved in Lean (row dv_facts), so divfact.tl is outside this tcb
 tcb: src-tl/tl0c/safety.tl src-tl/tl0c/region.tl src-tl/tl0c/infer.tl src-tl/tl0c/pure.tl src-tl/tl0c/checked.tl
 measure: awk '$1 == "checked" { c = $2 } $1 == "total" { t = $2 } END { if (t) printf "%d of %d function lines (%.1f%%)\n", c, t, 100 * c / t }' "$CL/meter-halts.out"
 reproduce: sh scripts/meter.sh --check
@@ -92,6 +92,19 @@ about: src-tl/exec/word.tl:w_add_c_s,w_store4,w_store4_s,w_add_c
 copy: lean/examples/word_add.tl
 sha: 0fc90efcc8b33f0dda333422ae7844dc18baf7b9d28fb6448380651feda2c442
 measure: sh scripts/claims.sh --slice src-tl/exec/word.tl w_store4 w_store4_s w_add_c w_add_c_s | cut -c1-16 | sed 's/^/source sha256 /'
+reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
+
+id: dv_facts
+claim: tl0c's division-fact arithmetic is sound: dvf_room's nonzero value v has bk * b + v <= n whenever b + d <= n / k (d1 = d + 1), and dvf_trips bounds a down cursor's trips (a trip after t others needs k * (R / k) + t * st < R, and then t is below its value, for k, st >= 1); both end without a trap and leave the state alone
+scope: src-tl/tl0c/divfact.tl dvf_room and dvf_trips (the arithmetic safety.tl's sf_dv_room and sf_dc_shape use for notrap), as tl0's Lean semantics runs them
+status: proved
+trusts: the Lean kernel and the axioms propext, Quot.sound, Classical.choice; tl0's Lean semantics (lean/Tl0/Semantics.lean, fuzzed against tl0c's native code by scripts/lean-diff.sh); the Lean parser's reading of the source (lean/Tl0/Parse.lean, checked against the copy by #guard)
+tcb: lean/Tl0/Semantics.lean lean/Tl0/Syntax.lean lean/Tl0/Parse.lean
+theorem: Tl0.DivFacts.div_facts_correct
+about: src-tl/tl0c/divfact.tl:dvf_room,dvf_trips
+copy: lean/examples/div_facts.tl
+sha: 9ef2865ee2b4409221ee32a31745cf69b2ac198fd5dbe3a2607dbed75e7e28c4
+measure: sh scripts/claims.sh --slice src-tl/tl0c/divfact.tl dvf_room dvf_trips | cut -c1-16 | sed 's/^/source sha256 /'
 reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
 
 id: w_store4_s_x86

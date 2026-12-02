@@ -1779,8 +1779,8 @@ fn rg_dvtail_ok(a: u64, b: u64) -> u64 {
     if q == SF_NONE || q != q2 || ka != kb || m >= SYM_CAP || !rg_local(m) {
         return 0;
     }
-    let kq = sf_dv_k(q, m);
-    if kq == 0 || ka != kq {
+    let kq = sf_bc_get(q, m, SF_DV);
+    if kq == SF_NONE || ka != kq {
         return 0;
     }
     rg_name(tok_val[ta]);
