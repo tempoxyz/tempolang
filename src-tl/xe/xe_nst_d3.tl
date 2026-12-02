@@ -6,7 +6,14 @@
 //   handles  disk3 keeps no record handles (state_hint_find answers 0 and
 //            state_sstore leaves if_rec 0): a successful write returns
 //            XN_NOREC, never the refusal 0, and XN_NOREC is never offered
-//            back as a hint.
+//            back as a hint. A read's handle (xn_rdh's xn_lrec) is the
+//            record table's handle of the entry it found (store/v3_rt.tl
+//            v3t_hs, which bk_state_sload leaves in if_shint), and a write
+//            offered one hands it to disk3's write (state_disk3.tl
+//            d3_slot_hinted: taken only while it names a live entry of the
+//            same key, else the entry is looked up as before), so
+//            x3_put_nonce's writes of the ring slots and seen entries
+//            x3_ring_need read skip the second record-table lookup.
 //   journal  xn_jn / xn_jmark / xn_jent read the record table's journal of
 //            the open block (v3t_jpush: one record per write in write order,
 //            truncated by a revert), not store/state.tl's: an account write
@@ -308,12 +315,20 @@ fn xn_ring_dump_wait() -> u64 {
     return 1;
 }
 
-// xn_rdh (xe_nst.tl's): no record handles over disk3, xn_lrec stays 0.
+// xn_rdh (xe_nst.tl's): xn_lrec the record table's handle of the entry
+// the read found (bk_state_sload's if_shint: 0 with TL_D3_SHINT=0, and
+// never taken outside the table's owner, whose readers' handles are not
+// the table's).
 var xn_lrec: u64;
 
 @span(a20, 20, k32, 32, out32, 32) fn xn_rdh(a20: u64, k32: u64, h: u64, out32: u64) -> u64 {
     xn_lrec = 0;
-    return xn_rd(a20, k32, h, out32);
+    if_shint = 0;
+    let r = xn_rd(a20, k32, h, out32);
+    if r == 1 && v3t_isown() == 1 {
+        xn_lrec = if_shint;
+    }
+    return r;
 }
 
 // xe_nst.tl's xn_ring_rd: ring slot i read with its index offered, as
@@ -407,7 +422,7 @@ fn xn_wf_close() -> u64 {
         return xn_wr_p2(a20, k32, v32);
     }
     if h != 0 && h != XN_NOREC {
-        state_hint_set(h);
+        if_shint = h;              // xn_rdh's handle: d3_slot_hinted checks it
     }
     if state_sstore(a20, k32, v32) != IfRes.Ok {
         return 0;
