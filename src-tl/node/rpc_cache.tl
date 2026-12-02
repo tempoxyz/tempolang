@@ -260,6 +260,11 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
     let need0 = rj_need;
     let ak0 = rj_afterkey;
     let full0 = rj_full;
+    // a guard that fails while the part is written (node/rpc.tl
+    // rpc_internal) keeps nothing, and the enclosing request answers the
+    // error
+    let ierr0 = rpc_ierr;
+    rpc_ierr = 0;
     rj_need = 0;
     rj_afterkey = 0;
     rs_pool_mark();
@@ -267,6 +272,7 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
         rs_pool_release();
         rj_need = need0;
         rj_afterkey = ak0;
+        rpc_ierr = ierr0;
         return 0;
     }
     let cnt = 0;
@@ -302,8 +308,10 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
         cnt = ntx;
     } else {
         if rs_bloom == 0 {
-            rt_fatal(99);               // never: rjc_fill's first test
-            return 0;
+            rs_pool_release();          // never: rjc_fill's first test
+            rj_need = need0;
+            rj_afterkey = ak0;
+            return rpc_internal();
         }
         let i = 0;
         while i < 256 fuel 256 {
@@ -353,6 +361,11 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
         }
     }
     rs_pool_release();
+    if rpc_ierr == 1 {
+        over = 1;
+    } else {
+        rpc_ierr = ierr0;
+    }
     let jn = tp_sub(rj_n, n0);
     let r = 0;
     if rj_full == 0 && over == 0 && rjc_meta_n <= RJC_METAN && cnt <= RJC_TABN && jn <= RJ_CAP && n0 <= RJ_CAP - jn {

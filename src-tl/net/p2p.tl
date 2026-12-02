@@ -125,7 +125,7 @@ var pp_err: u64;
     // shift grows by 7 up to bits: at most 10 bytes
     while it < 10 && p < n fuel 10 {
         if shift >= bits {
-            rt_fatal(70);
+            // more groups than the type holds: malformed (pp_err stays 1)
             return 0;
         }
         let b = mem_ld8(buf, n, p);
@@ -173,7 +173,7 @@ var pp_err: u64;
     let len = pp_varint(buf, n, 32);
     let p = pp_pos;
     if p > n {
-        rt_fatal(70);
+        // the varint's cursor past the frame: malformed
         return 0;
     }
     if pp_err != 0 || len > max || n - p != len {
@@ -193,7 +193,7 @@ var pp_err: u64;
     }
     let p = pp_pos;
     if p > n {
-        rt_fatal(70);
+        // the varint's cursor past the frame: malformed
         return 0;
     }
     pp_sub = s;
