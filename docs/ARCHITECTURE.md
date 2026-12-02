@@ -3829,7 +3829,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/keccak.tl` | `keccak_jit_sponge` | runs the AVX-512 sponge on n bytes at caller memory src into 32 bytes at dst through the k_jit_ctl block |
 | `src-tl/crypto/keccak.tl` | `keccak256_many` | reads the caller arrays srcs, lens and dsts of cnt words and the messages they name; k8_ord/k8_cnt indexed by block counts below K8_STEPS + 2 |
 | `src-tl/crypto/keccak.tl` | `keccak8_group` | fills the 8-way control block k8_ctl (K8_SIZE bytes, mapped at setup) from the caller arrays for k8_ord[g .. g + k], k <= 8 |
-| `src-tl/crypto/keccak.tl` | `keccak_sponge_buf` | absorbs kmsg[off .. off + len], callers keep off + len within KMSG_CAP (each kmsg index is bounds-checked); @pre cannot state the sum |
 | `src-tl/crypto/keccak.tl` | `keccak256` | hashes n bytes at src into the 32 bytes at dst; raw sponge state in its own buffers |
 | `src-tl/crypto/secp256k1.tl` | `ec_wnaf` | wNAF digit loop: bit skips and window steps keep bit <= nb <= 263 and words below 2^w, which the fuel and interval proofs do not see |
 | `src-tl/crypto/secp256k1.tl` | `k6_pdbl` | dispatches to JIT-generated code through call2 on k6v addresses |

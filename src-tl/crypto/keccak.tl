@@ -15,8 +15,9 @@
 // API (lane-wide; inputs are public lengths, data may be secret):
 //   keccak256_mem(addr, len)  hash len bytes at an arena address (load64/
 //                             load8), the fast path
-//   keccak256_buf(off, len)   hash kmsg[off..off+len] (a global byte buffer
-//                             callers fill when they have no arena address)
+//   keccak256_buf(0, len)     hash kmsg[0..len] (a global byte buffer
+//                             callers fill when they have no arena address;
+//                             off is 0, len at most KMSG_CAP)
 //   keccak256(src, n, dst)    arena in, 32 digest bytes stored at arena dst
 //   sha3_256_mem(addr, len)   FIPS 202 SHA3-256, same input convention
 //   keccak256_many(cnt, srcs, lens, dsts)  cnt independent messages (u64
@@ -576,43 +577,12 @@ fn keccak_final(rem: u64, pad: u64) -> u64 {
     return keccak_final(rem, pad);
 }
 
-@trusted("absorbs kmsg[off .. off + len], callers keep off + len within KMSG_CAP (each kmsg index is bounds-checked); @pre cannot state the sum") fn keccak_sponge_buf(off: u64, len: u64, pad: u64) -> u64 {
-    if k_jit_avx != 0 && k_use_ref == 0 {
-        keccak_jit_sponge(bufaddr(kmsg) + off, len, bufaddr(kout), pad);
-        return keccak_kh_from_kout();
-    }
-    keccak_reset();
-    let pos = 0;
-    while len - pos >= KECCAK_RATE fuel KMSG_CAP {
-        let j = 0;
-        while j < KECCAK_RATE / 8 fuel 17 {
-            let w = 0;
-            let k = 8;
-            while k > 0 fuel 8 {
-                k = k - 1;
-                w = (w << 8) | kmsg[off + pos + 8 * j + k];
-            }
-            kst[j] = kst[j] ^ w;
-            j = j + 1;
-        }
-        keccak_permute();
-        pos = pos + KECCAK_RATE;
-    }
-    let rem = len - pos;
-    let i = 0;
-    while i < rem fuel KECCAK_RATE {
-        kblk[i] = kmsg[off + pos + i];
-        i = i + 1;
-    }
-    return keccak_final(rem, pad);
-}
-
 @span(addr, len) fn keccak256_mem(addr: u64, len: u64) -> u64 {
     return keccak_sponge_mem(addr, len, 0x01);
 }
 
-fn keccak256_buf(off: u64, len: u64) -> u64 {
-    return keccak_sponge_buf(off, len, 0x01);
+@pre(off == 0 && len <= KMSG_CAP) fn keccak256_buf(off: u64, len: u64) -> u64 {
+    return keccak_sponge_mem(bufaddr(kmsg) + off, len, 0x01);
 }
 
 // keccak256 of n bytes at arena address src, digest stored at arena
