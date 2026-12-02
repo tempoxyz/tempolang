@@ -16,7 +16,8 @@
 //      (no copy), the rest read in one v2d_read_batch;
 //   4. check: each page read against its kind and the checksum its index
 //      entry names (v2_pget's check); a cached page was checked when it
-//      was filled, and its slot must still hit when it is used. Only v3p_check makes a V3pPage (a sealed
+//      was filled, and its slot must still hit when it is used, else the
+//      page is read again (v3p_still). Only v3p_check makes a V3pPage (a sealed
 //      token), and the decoders take one, so no record is decoded from a
 //      page that failed or was never read; a failure is v2_corrupt(2)
 //      (fail-stop exits 94, as every v2 read), and the key reads absent;
@@ -113,6 +114,9 @@ var v3p_bad: u64;                 // pages that failed their check
 var v3p_short: u64;               // pages the device could not read whole
 var v3p_sfirst: u64;              // 1 (the validator only): v3p_run takes the side table's answers first
 var v3p_sside: u64;               // keys the side table answered in v3p_run
+var v3p_am: u64;                  // the batch's area slots in use (v3p_rdpages' reads, then v3p_still's)
+var v3p_rereads: u64;             // pages answered in place whose slot stopped hitting, read again (v3p_still)
+var v3p_pfbump: u64;              // tests (0 in nodes): 1 the stamp of every page the batch answers in place moved by an id sharing it, between v3p_rdpages and v3p_finish
 
 @halts("halt primitive: stops the process") fn v3p_halt(code: u64) -> ! {
     exit(code);
@@ -222,6 +226,7 @@ fn v3p_unpage() -> u64 {
         j = j + 1;
     }
     v3p_np = 0;
+    v3p_am = 0;
     return 0;
 }
 
@@ -442,6 +447,7 @@ fn v3p_rdpages() -> u64 {
         }
         j = j + 1;
     }
+    v3p_am = m;
     if m > 0 {
         let bad = v2d_read_batch(v3p_offs, v3p_area, V3P_AB, m);
         v3p_short = wadd(v3p_short, bad);
@@ -505,16 +511,50 @@ fn v3p_check(j: u64) -> V3pPage {
     return ok;
 }
 
-// A page from v2's cache is read where it is: its slot must still hit
-// (tag, kind and the page id's reuse stamp, v2_pc_hit) when it is used.
+// Page slot j, when the batch answers it in place (v2's cache), still a
+// hit (tag, kind and the page id's reuse stamp, v2_pc_hit), else read again
+// into the batch's area and checked (v2_pget: the batch's view names the
+// page, so the store still holds it there): Ok, or Bad when it fails its
+// check (v2_corrupt). A hit stops holding when the reuse stamp moves: a
+// write of any page whose id shares this one's stamp (ids equal modulo
+// V2_PSN, which a datadir past 4 GiB has), such as the stager's forked
+// merge writing while this batch reads, bumps it between v3p_rdpages and
+// the key's answer. That costs a read, as it costs v2_pget a miss; it
+// halted the node (exit 86) before.
+fn v3p_still(j: u64) -> u64 {
+    let p = v3p_ppp(j);
+    if pf_r64(p, V3P_PE, 32) != V3pPgSt.Ok + 16 {
+        return 0;
+    }
+    let pid = pf_r64(p, V3P_PE, 0);
+    let cs = pf_r64(p, V3P_PE, 8);
+    let kind = PageKind(pf_r64(p, V3P_PE, 16));
+    if v2_pc_hit(pid, cs, kind) == pf_r64(p, V3P_PE, 24) {
+        return 0;
+    }
+    // one area slot a page: at most v3p_np of them in all
+    let a = v3p_am;
+    let pg = v3p_areap(a);
+    v3p_am = wadd(a, 1);
+    v3p_rereads = wadd(v3p_rereads, 1);
+    pf_w64(p, V3P_PE, 24, a);
+    if v2_pget(pid, cs, kind, pg) == 1 {
+        pf_w64(p, V3P_PE, 32, V3pPgSt.Ok);
+    } else {
+        pf_w64(p, V3P_PE, 32, V3pPgSt.Bad);
+        v3p_bad = wadd(v3p_bad, 1);
+    }
+    return 0;
+}
+
+// A page from v2's cache is read where it is while its slot still hits
+// (v3p_still); every other page from the batch's area.
 @span(return, 4096) fn v3p_pg(ok: V3pPage) -> u64 {
-    let p = v3p_ppp(wsub(ok, 1));
+    let j = wsub(ok, 1);
+    v3p_still(j);
+    let p = v3p_ppp(j);
     if pf_r64(p, V3P_PE, 32) == V3pPgSt.Ok + 16 {
-        let s = pf_r64(p, V3P_PE, 24);
-        if v2_pc_hit(pf_r64(p, V3P_PE, 0), pf_r64(p, V3P_PE, 8), PageKind(pf_r64(p, V3P_PE, 16))) != s {
-            return v3p_halt(V3P_HALT);
-        }
-        return v2_pcp(s);
+        return v2_pcp(pf_r64(p, V3P_PE, 24));
     }
     return v3p_areap(pf_r64(p, V3P_PE, 24));
 }
@@ -526,6 +566,7 @@ fn v3p_finish(i: u64) -> u64 {
     if pf_r64(e, V3P_KE, 8) & V3P_PAGE == 0 || ps == 0 {
         return 0;
     }
+    v3p_still(ps - 1);
     let ok = v3p_check(ps - 1);
     if ok == 0 {
         v3p_st_or(i, V3P_BAD);
@@ -570,6 +611,21 @@ fn v3p_finish(i: u64) -> u64 {
     return 0;
 }
 
+// Tests (v3p_pfbump 1): the reuse stamp of every page the batch answers in
+// place bumped through another id that shares it (pid + V2_PSN), as a
+// merge writing that id in another process would while the batch reads.
+fn v3p_bump_pc() -> u64 {
+    let j = 0;
+    while j < v3p_np && j < V3P_PCAP fuel V3P_PCAP {
+        let p = v3p_ppp(j);
+        if pf_r64(p, V3P_PE, 32) == V3pPgSt.Ok + 16 {
+            v2_pc_bump(wadd(pf_r64(p, V3P_PE, 0), V2_PSN));
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
 // Answers every key of the batch: the pages read from the device.
 fn v3p_run() -> u64 {
     v3p_init();
@@ -590,6 +646,9 @@ fn v3p_run() -> u64 {
     let m = 0;
     if v3p_np > 0 {
         m = v3p_rdpages();
+    }
+    if v3p_pfbump == 1 {
+        v3p_bump_pc();
     }
     i = 0;
     while i < v3p_nk && i < V3P_CAP fuel V3P_CAP {
@@ -650,6 +709,9 @@ fn v3p_run() -> u64 {
     }
     if k == 9 {
         return v3p_sside;
+    }
+    if k == 10 {
+        return v3p_rereads;
     }
     return 0;
 }

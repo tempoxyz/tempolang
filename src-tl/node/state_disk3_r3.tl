@@ -118,6 +118,8 @@ var d3s_k_xu: [u8; 16] = "TL_D3_R3_XU=";
 // for, in one batch a drain (store/r3.tl r3_pf_scan, store/v3_r3p.tl
 // r3p_prefetch); 0, the default: each reveal reads its pages one at a time
 var d3s_k_pf: [u8; 16] = "TL_D3_R3_PF=";
+var d3s_k_spl: [u8; 16] = "TL_D3_R3_SPLIT=";
+var d3s_spl: u64;                  // 1: writes routed by r3's regions (TL_D3_R3_SPLIT)
 // r3's eviction under the stager (d3s_evict): TL_D3_R3_EVICT=K the idle
 // closes (0, the default: off), TL_D3_R3_EVALL=1 (tests) at every new
 // generation rather than past three quarters of the budget,
@@ -415,6 +417,14 @@ fn d3s_start() -> u64 {
     d3s_xu = d3s_env(bufaddr(d3s_k_xu), 12, n, 0);
     // before r3 starts: its workers inherit it
     r3_config_pf(d3s_env(bufaddr(d3s_k_pf), 12, n, 0));
+    // TL_D3_R3_SPLIT=1: load-based regions (store/r3.tl r3_config_split),
+    // planned over the stager's workers; off by default. Before r3_start,
+    // which maps the split table and the overlay the workers inherit
+    d3s_spl = d3s_env(bufaddr(d3s_k_spl), 15, n, 0) & 1;
+    if d3s_spl == 1 {
+        r3_config_split(1, 4096);
+        r3_config_split_remote(1);
+    }
     d3s_evk = d3s_env(bufaddr(d3s_k_evk), 15, n, 0);
     d3sf_on = d3s_env(bufaddr(d3sf_k), 8, n, 0);
     d3s_evall = d3s_env(bufaddr(d3s_k_eva), 15, n, 0);
@@ -459,6 +469,14 @@ fn d3s_acct_e(e: u64) -> u64 {
     return r3_acct(p, hk, v3t_r(b, 112, 8), mpt_sl(b, 112, 16, 32), mpt_sl(b, 112, 48, 32), mpt_sl(b, 112, 80, 32));
 }
 
+// A storage write into r3: routed by its regions with TL_D3_R3_SPLIT on.
+@span(h, 32, s, 32, v, 32) fn d3s_r3slot(p: R3Prod, h: u64, s: u64, v: u64) -> u64 {
+    if d3s_spl == 1 {
+        return r3_slot_sp(p, h, s, v);
+    }
+    return r3_slot(p, h, s, v);
+}
+
 // Slot entry s at its visible value, when its account exists (an absent
 // account's storage went with its r3_delacct).
 fn d3s_slot_e(s: u64) -> u64 {
@@ -469,7 +487,7 @@ fn d3s_slot_e(s: u64) -> u64 {
     let p = r3_prod(D3sProd.Slot);
     let v = bufaddr(d3s_v);
     v3t_sget(s, v);
-    return r3_slot(p, v3t_ahk(a), v3t_shs(s), v);
+    return d3s_r3slot(p, v3t_ahk(a), v3t_shs(s), v);
 }
 
 // Account entry e rebuilt at its visible state (a wipe r3 applied was
@@ -497,7 +515,7 @@ fn d3s_rebuild(e: u64) -> u64 {
         let it = 0;
         while it < 4294967296 && v2_next(t, k, v) == 1 fuel 4294967296 {
             v2_next_hs(hs);
-            r3_slot(p, hk, hs, v);
+            d3s_r3slot(p, hk, hs, v);
             it = it + 1;
         }
         v2_slots_end(t);
@@ -1130,10 +1148,10 @@ fn d3sf_unpark() -> SfFeeding {
             let cv = bufaddr(d3sf_cv);
             v3t_cp32(cv, 32, 0, val, 32, 0);
             pf_w8(cv, 32, 31, pf_r8(cv, 32, 31) ^ 1);
-            r3_slot(p, hk, hs, cv);
+            d3s_r3slot(p, hk, hs, cv);
             return 1;
         }
-        r3_slot(p, hk, hs, val);
+        d3s_r3slot(p, hk, hs, val);
     }
     return 0;
 }
@@ -1485,7 +1503,7 @@ fn d3s_xcatch(a: u64, b: u64) -> u64 {
                 r3_acct(p, mpt_sl(o, 192, 40, 32), pf_r64(o, 192, 72), mpt_sl(o, 192, 80, 32), mpt_sl(o, 192, 112, 32), mpt_sl(o, 192, 144, 32));
                 m = wadd(m, 1);
             } else if kind == D3xOp.Slot {
-                r3_slot(p, mpt_sl(o, 192, 40, 32), mpt_sl(o, 192, 104, 32), mpt_sl(o, 192, 136, 32));
+                d3s_r3slot(p, mpt_sl(o, 192, 40, 32), mpt_sl(o, 192, 104, 32), mpt_sl(o, 192, 136, 32));
                 m = wadd(m, 1);
             }
             at = wadd(at, n);
