@@ -1154,3 +1154,7 @@ import Glue
 #print axioms Glue.bool_dec_ne
 #print axioms Glue.bool_dec_eq
 #print axioms Glue.consume_spec
+#print axioms Glue.spent_get_lt
+#print axioms Glue.spent_get_max
+#print axioms Glue.spent_ens
+#print axioms Glue.consume_ens

@@ -12,3 +12,4 @@ import Glue.Store
 import Glue.Max
 import Glue.Host
 import Glue.Consume
+import Glue.Ens
