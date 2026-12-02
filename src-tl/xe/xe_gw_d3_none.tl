@@ -12,6 +12,14 @@
     return 0;
 }
 
+// xe_gw_d3.tl's journal (x3's view of the general tier's writes): none.
+@total fn xg_jlen() -> u64 {
+    return 0;
+}
+@total fn xg_jkid(i: u64) -> u64 {
+    return 0;
+}
+
 // The general tier's tip of (a20, slot32) into out32 (xe_gw_d3.tl): IfRes.Ok
 // on an answer, as bk_state_sload. Off: no tip, out32 zeroed,
 // IfRes.Unavailable (callers take it only when xg_active() == 1).
