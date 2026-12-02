@@ -1861,7 +1861,7 @@ const E_INVALID_SIG = 0x8baa579f;        // InvalidSignature()
 const E_ROOT_RETIRED = 0x5eb7b977;       // RootKeyRetired(address)
 
 // storage.keccak256: 30 + 6 per word, then the hash.
-@total @pre(n <= 140737488355328) fn np_t20_keccak(p: u64, n: u64, out32: u64) -> PcStatus {
+@total @span(p, n, out32, 32) @pre(n <= 140737488355328) fn np_t20_keccak(p: u64, n: u64, out32: u64) -> PcStatus {
     let r = np_use(30 + 6 * ((n + 31) / 32));
     if r != PcStatus.Ok {
         return r;
@@ -1878,8 +1878,8 @@ const E_ROOT_RETIRED = 0x5eb7b977;       // RootKeyRetired(address)
     if r != PcStatus.Ok { return r; }
     let b = bufaddr(np_t20_dmb);
     let sl = np_sl;
-    if sl > 0xffffffff {
-        return np_uns(185);                  // unreachable: np_t20_load_str answers longer lengths with Panic(0x11)
+    if sl > NP_OUTCAP {
+        return np_uns(185);                  // unreachable: np_t20_load_str answers longer lengths with Panic(0x11), and keeps at most NP_STR_MAX + 31 bytes
     }
     r = np_t20_keccak(sb, sl, b + 32);
     if r != PcStatus.Ok { return r; }
