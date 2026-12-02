@@ -41,6 +41,16 @@
 // index was offered, any slot still not held is read through x3_ring_sync
 // (none expected), and coverage holds (x4_covered).
 //
+// TL_X3_COV=2: the same load, ahead first: while any of the next X3R_AH
+// slots from the kernel's pointer T (the slots the next block's
+// x3_ring_need reads) is not held, the window asked for is the one from T
+// (x3r_ahead), not the sweep's next; its answer is installed by the same
+// (w) and (i) (x3r_take, which holds for any window), and the sweep goes
+// on once they are held. So a peer block's verify (xe_x3v.tl x3v_hot) and
+// a proposal (x3_hot) find their ring slots, and the seen cells of the
+// hashes there, filled off L by the feeder from the epoch's second block
+// on, instead of reading them on L until the sweep comes round to them;
+// only the candidates' own seen reads stay until coverage.
 // TL_X3R_WAIT=1 (tests): L waits on the feeder for every window in its
 // first step, so a short run covers through the same install.
 // TL_X3R_CHECK=1 (tests): every slot a window installs is read back from
@@ -80,8 +90,13 @@ enum X3rOut {
 
 const X3R_N = 65536;               // ring indices a window (node/state_disk3_hot.tl D3HD_N)
 const X3R_WMAX = 1000000;          // P .. T longer than this: the window skipped (asked again)
+const X3R_AH = 40000;              // TL_X3_COV=2: slots from the kernel's pointer held before the sweep goes on (a block's x3_ring_need reads at most PR_MAXTX, 32,768)
 
 var x3r_on: X3rFlag;                   // TL_X3_COV: 1 on, 0 off
+var x3r_ahd: X3rFlag;                  // TL_X3_COV=2: the windows from the kernel's pointer first (x3r_ahead)
+var x3r_tg: X3rFlag;                   // the window out is x3r_ahead's (from the pointer), not the sweep's
+var x3r_n_aha: u64;                // x3r_ahead's windows asked for
+var x3r_n_ahi: u64;                // and installed
 var x3r_strict: X3rFlag;               // TL_X3_STRICT: 1 halts on a ring read on L once covered
 var x3r_ready: X3rFlag;
 var x3r_ep: u64;                   // x3_ep + 1 of the epoch the load belongs to (0 none)
@@ -118,8 +133,13 @@ fn x3r_init() -> u64 {
     }
     x3r_ready = X3rFlag.On;
     x3r_on = X3rFlag.Off;
-    if xe_getenv(bufaddr(x3r_k1), 10) == 1 {
+    x3r_ahd = X3rFlag.Off;
+    let cv = xe_getenv(bufaddr(x3r_k1), 10);
+    if cv == 1 || cv == 2 {
         x3r_on = X3rFlag.On;
+    }
+    if cv == 2 {
+        x3r_ahd = X3rFlag.On;
     }
     x3r_strict = X3rFlag.Off;
     if xe_getenv(bufaddr(x3r_k2), 13) == 1 {
@@ -325,14 +345,53 @@ fn x3r_mem() -> u64 {
     return x3r_finish();
 }
 
+// TL_X3_COV=2: the first of five of the X3R_AH slots from the kernel's
+// pointer (at 0, 1/4, 1/2, 3/4 and the last) not held this epoch, where
+// x3r_poll's next window starts (a window holds a run, so a gap shows at
+// a sample past its end); XE_RN when all five are held.
+fn x3r_ahead() -> u64 {
+    if x3r_ahd == X3rFlag.Off {
+        return XE_RN;
+    }
+    let t = load64(xe_misc() + XM_PTR);
+    if t >= XE_RN {
+        return XE_RN;
+    }
+    let k = 0;
+    while k < 5 fuel 5 {
+        let o = X3R_AH - 1;
+        if k < 4 {
+            o = wmul(k, X3R_AH / 4);
+        }
+        let i = wadd(t, o);
+        if i >= XE_RN {
+            i = wsub(i, XE_RN);
+        }
+        if x3r_held(i) == 0 {
+            return i;
+        }
+        k = k + 1;
+    }
+    return XE_RN;
+}
+
 // Over disk3: the last window's answer installed (when it is the one
-// asked for), then the next window asked for.
+// asked for), then the next window asked for: x3r_ahead's from the
+// kernel's pointer when it needs one (TL_X3_COV=2), else the sweep's.
 fn x3r_poll() -> u64 {
     if x3r_out == X3rOut.Asked {
         let r = xn_ring_dump_get(bufaddr(x3r_info));
         if r == 1 {
             x3r_out = X3rOut.Idle;
-            if x3r_ri == x3r_next {
+            if x3r_tg == X3rFlag.On {
+                x3r_tg = X3rFlag.Off;
+                let ka = x3r_take();
+                if ka == 2 {
+                    x3r_st = X3rSt.Gave;
+                } else if ka == 1 {
+                    x3r_n_ahi = wadd(x3r_n_ahi, 1);
+                }
+            } else if x3r_ri == x3r_next {
                 let k = x3r_take();
                 if k == 2 {
                     x3r_st = X3rSt.Gave;
@@ -342,11 +401,29 @@ fn x3r_poll() -> u64 {
             }
         } else if r == 2 {
             x3r_out = X3rOut.Idle;
+            x3r_tg = X3rFlag.Off;
             x3r_n_ns = wadd(x3r_n_ns, 1);
         }
     }
     if x3r_st == X3rSt.Loading && x3r_next >= XE_RN {
         x3r_finish();
+    }
+    let t = XE_RN;
+    if x3r_st == X3rSt.Loading && x3r_out == X3rOut.Idle {
+        t = x3r_ahead();
+    }
+    if t < XE_RN {
+        let na = X3R_N;
+        if wsub(XE_RN, t) < na {
+            na = wsub(XE_RN, t);     // to the ring's end: the next one from 0
+        }
+        if xn_ring_dump_req(t, na) == 1 {
+            x3r_out = X3rOut.Asked;
+            x3r_tg = X3rFlag.On;
+            x3r_ri = t;
+            x3r_rn = na;
+            x3r_n_aha = wadd(x3r_n_aha, 1);
+        }
     }
     if x3r_st == X3rSt.Loading && x3r_out == X3rOut.Idle && x3r_next < XE_RN {
         let n = XE_RN - x3r_next;
@@ -462,6 +539,12 @@ fn x3r_print(t: u64) -> u64 {
     put_num(x3r_n_ns);
     put(' '); put('x'); put('3'); put('r'); put('_'); put('l'); put('a'); put('t'); put('e'); put('=');
     put_num(x3r_n_late);
+    if x3r_ahd == X3rFlag.On {
+        put(' '); put('x'); put('3'); put('r'); put('_'); put('a'); put('h'); put('a'); put('=');
+        put_num(x3r_n_aha);
+        put(' '); put('x'); put('3'); put('r'); put('_'); put('a'); put('h'); put('i'); put('=');
+        put_num(x3r_n_ahi);
+    }
     put(' '); put('x'); put('3'); put('r'); put('_'); put('g'); put('c'); put('=');
     let gc = x3_gc;
     if gc != 0 {

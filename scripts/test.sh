@@ -1183,10 +1183,20 @@ if [ -f tests/node/pipe_devnet/run.sh ] && grp xe && want xe_d3 && command -v py
   xf=0; for kv in x3r_cov=1 x3r_gc=1 x3r_bad=0; do case " $xc " in *" $kv "*) ;; *) xf=1 ;; esac; done
   if [ $xf = 0 ]; then [ "$xt" = 1 ] || { xd=1; echo "FAIL xe_d3 coverage: token $xt" >> "$T/xe_d3c.log"; }; else xd=1; echo "FAIL xe_d3 coverage: no x3r_cov=1 x3r_gc=1 x3r_bad=0 after the restart" >> "$T/xe_d3c.log"; fi
   xi=$(echo "$xc" | tr ' ' '\n' | sed -n 's/^x3r_ins=//p'); [ "${xi:-0}" -gt 0 ] || { xd=1; echo "FAIL xe_d3 coverage: nothing installed" >> "$T/xe_d3c.log"; }
+  # TL_X3_COV=2 (ahead first: the windows from the kernel's pointer before
+  # the sweep's), L not waiting on the feeder: every slot a window installs
+  # read back from the node at the tip (TL_X3R_CHECK=1, x3r_bad=0), windows
+  # from the pointer asked for (x3r_aha > 0), the chain imported by REF
+  rm -rf "$T/xe_d3a"
+  KEEP=1 W="$T/xe_d3a" VAL_STATE=xe_d3 VAL_ENV="TL_XE=3 TL_XE_SRC=0 TL_V3_PF=4 TL_D3H_CHECK=1 TL_V3_RT_MIB=32 TL_D3H_WAIT=1 TL_X3_COV=2 TL_X3_STRICT=1 TL_X3R_CHECK=1" STEPS="1 2 4" bash tests/node/pipe_devnet/run.sh > "$T/xe_d3a.log" 2>&1 || xd=1
+  xa=$(grep -h '^XP' "$T/xe_d3a/kill.out" 2> /dev/null | tail -n 1)
+  case " $xa " in *" x3r_bad=0 "*) ;; *) xd=1; echo "FAIL xe_d3 ahead: no x3r_bad=0 after the restart" >> "$T/xe_d3a.log" ;; esac
+  xaa=$(echo "$xa" | tr ' ' '\n' | sed -n 's/^x3r_aha=//p'); [ "${xaa:-0}" -gt 0 ] || { xd=1; echo "FAIL xe_d3 ahead: no window from the pointer asked for" >> "$T/xe_d3a.log"; }
+  rm -rf "$T/xe_d3a"
   # the restarted validator's last counters: its ring, seen and absent answers
   ha=$(grep -h 'answers ring/seen/absent' "$T/xe_d3h/kill.out" 2> /dev/null | tail -n 1 | sed -n 's|.*answers ring/seen/absent \([0-9]*\) \([0-9]*\) \([0-9]*\).*|\1 \2 \3|p')
   if [ -z "$ha" ] || [ "$ha" = "0 0 0" ]; then xd=1; echo "FAIL xe_d3h: no nonce-ring answers checked after the restart (${ha:-none})" >> "$T/xe_d3h.log"; fi
-  if [ $xd = 0 ]; then ok "xe_d3 ($(cat "$T/xe_d3.log" "$T/xe_d3_t15.log" "$T/xe_d3h.log" | grep -c '^ok ') checks; nonce-ring answers checked, ring/seen/absent $ha)"; else bad xe_d3 "$(grep -h FAIL "$T/xe_d3.log" "$T/xe_d3_t15.log" "$T/xe_d3h.log" "$T/xe_d3c.log" | head -n 3 | tr '\n' ' ')"; fi
+  if [ $xd = 0 ]; then ok "xe_d3 ($(cat "$T/xe_d3.log" "$T/xe_d3_t15.log" "$T/xe_d3h.log" | grep -c '^ok ') checks; nonce-ring answers checked, ring/seen/absent $ha)"; else bad xe_d3 "$(grep -h FAIL "$T/xe_d3.log" "$T/xe_d3_t15.log" "$T/xe_d3h.log" "$T/xe_d3c.log" "$T/xe_d3a.log" | head -n 3 | tr '\n' ' ')"; fi
   rm -rf "$T/xe_d3h"
   took xe_d3
 fi

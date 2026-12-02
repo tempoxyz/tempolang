@@ -504,6 +504,20 @@ So I1 and I2 hold after each window. A drop starts the windows again from
 index 0. Once every index has been offered, any slot still not held is read
 through x3_ring_sync, and coverage holds.
 
+**Ahead first (TL_X3_COV=2).** The sweep from index 0 holds the slots the
+next block reads (from T on) only when it happens to pass them, so until
+coverage a block's x3_ring_need still reads most of its slots on L (on a
+bloated ring three reads a candidate). With TL_X3_COV=2, before asking for
+the sweep's next window, L samples five of the X3R_AH (40,000) slots from T
+(at 0, a quarter, a half, three quarters and the last); when one is not
+held, the window asked for starts there instead (x3r_ahead, x3r_tg), and its
+answer is installed by the same two steps, which hold for any window. The
+sweep goes on once the samples are held. So from the epoch's second block
+on, a peer block's verify (xe_x3v.tl x3v_hot) and a proposal find their
+ring slots held and their hashes' seen cells put by the feeder, off L, and
+only (c) stays on L until coverage. The XP and RESULT lines add x3r_aha and
+x3r_ahi (those windows asked for and installed).
+
 **Its states** (named as docs/engine/disk3_states.md names disk3's):
 
 - **The dump channel** is a second request channel of the builder and
