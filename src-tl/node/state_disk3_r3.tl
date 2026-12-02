@@ -267,6 +267,7 @@ fn d3s_pins() -> u64 {
         }
         w = w + 1;
     }
+    d3n_rebase();
     d3s_np = 0;
     d3s_top = V3T_NONE;
     d3s_fins = 0;
@@ -436,6 +437,10 @@ fn d3s_start() -> u64 {
     d3_rc(v2_given_settle(), 8);
     // the bucket records' arena (once: a run path maps nothing)
     d3s_bk_init();
+    // TL_D3_NDB=1: the Nonce precompile's database and its root worker, and
+    // r3 told its storage is external (node/state_disk3_ndb.tl), before r3
+    // forks
+    d3n_open(bufaddr(d3_path));
     d3s_go();
     d3_say(bufaddr(d3s_m_on), 40);
     put_num(d3s_nw);
@@ -1562,6 +1567,7 @@ fn d3s_xrestart() -> u64 {
         // r3 holds nothing above the entries: the next sync streams the
         // whole kept path (as d3s_pins resets it for a restart over the
         // pages)
+        d3n_rebase();
         d3s_np = 0;
         d3s_top = V3T_NONE;
         d3s_fins = 0;

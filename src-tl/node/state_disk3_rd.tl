@@ -1432,6 +1432,15 @@ fn d3r_cchk_bad(kind: u64) -> ! {
         if r == 1 {
             return 0;
         }
+        if r == 0 && d3n_is(addr) == 1 {
+            // the Nonce precompile's own database at the pinned epoch
+            // (node/state_disk3_ndb.tl): 2 pins newer
+            r = d3n_rd(slot, out32, d3r_ev);
+            if r == 1 {
+                d3c_lg_s(addr, slot, out32);
+                return 0;
+            }
+        }
         if r == 0 && nt == 1 {
             r = d3rs_try(addr, slot, out32, d3r_ev, g);
             if r == 1 {

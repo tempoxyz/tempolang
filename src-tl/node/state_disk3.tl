@@ -863,6 +863,12 @@ var d3_n_shint_miss: u64;          // hints given that no longer held
     d3_n_fills_s = wadd(d3_n_fills_s, 1);
     let v = bufaddr(d3_sv);
     v3t_z32(v, 32, 0);
+    if d3_scold(a) == 1 && d3n_is(addr20) == 1 {
+        // the Nonce precompile's own database (node/state_disk3_ndb.tl): its
+        // finalized value, the hashed key cached in the entry
+        d3n_miss(slot32, v);
+        return v3t_sfill_h(o, a, addr20, slot32, v, d3n_hkbuf());
+    }
     if d3_scold(a) == 1 {
         // the expiring-nonce ring and seen set answer their misses
         // (node/state_disk3_hot.tl), else the store
@@ -1182,6 +1188,9 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
 
 // 1 when the finalized store holds a slot of addr20 (kept layers popped).
 @span(addr20, 20) fn d3_any_stored(addr20: u64) -> u64 {
+    if d3n_is(addr20) == 1 {
+        return d3n_stored();
+    }
     d3_kpop_to(0);
     d3x_sync();
     let addr = mpt_sl(bufaddr(d3_tmp), 512, 0, 20);
@@ -1196,6 +1205,9 @@ var d3_n_unk: u64;                 // storage checks of an unknown stored root
 // 1 when account entry e's stored storage holds a slot that no pending
 // write on the path (the ones stamped ep, all zero now) zeroed.
 fn d3_stored_left(e: u64, ep: u64) -> u64 {
+    if d3n_is(v3t_aaddr(e)) == 1 {
+        return d3n_stored();
+    }
     // the store's slots as finalized: no kept layer of another fork
     d3_kpop_to(0);
     d3x_sync();
@@ -2428,6 +2440,9 @@ fn sb_store_load(path: u64) -> u64 {
         st_keccak256(bufaddr(d3h_naddr), 20, bufaddr(d3_nrh));
         v2nr_config(bufaddr(d3_nrh), nr);
     }
+    // TL_D3_NDB=1 (node/state_disk3_ndb.tl): the Nonce precompile's storage
+    // in its own database; v2 told before its open
+    d3n_env();
     if d3_open(path) != 0 {
         return D3_SB_E_STORE;
     }
@@ -2483,8 +2498,11 @@ fn sb_store_load(path: u64) -> u64 {
     // the pipelined node's deferrals (TL_PIPE=1, node/state_disk3_pipe.tl)
     d3p_open();
     d3_root_at_tip();
-    // the expiring-nonce ring and seen set, read by a forked builder
-    d3h_open();
+    // the expiring-nonce ring and seen set, read by a forked builder (not
+    // with NDB, whose table is the owner's whole storage)
+    if d3n_on() == 0 {
+        d3h_open();
+    }
     // TL_D3H_WAIT=1 (tests, benches): its tables adopted before the first
     // block, as a node running past the build's seconds has them
     if d3_env_num(bufaddr(d3_dwk), 12, 0, 0) == 1 {
@@ -2498,6 +2516,7 @@ fn sb_store_load(path: u64) -> u64 {
     // TL_D3_STX=1: the stager owns the store from here on
     // (node/state_disk3_stx.tl)
     d3x_open();
+    d3n_check();
     // TL_D3E_FVH=1: the history slot's reader (node/state_disk3_xe.tl
     // d3_xe_open; a no-op without the seam)
     d3_xe_open();

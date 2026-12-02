@@ -1841,6 +1841,10 @@ fn d3_fv_take() -> u64 {
         }
         return 1;
     }
+    if d3n_is(a20) == 1 {
+        // the Nonce precompile's slots are its own database's (TL_D3_NDB)
+        return 0;
+    }
     if v3t_sfind(a20, s32) != 0 {
         d3e_n_fvres = wadd(d3e_n_fvres, 1);
         return 0;
@@ -2263,7 +2267,7 @@ fn d3e_stx_stage(off: Off, n: Len, num: BlockNum) -> u64 {
             }
             i = wadd(i, 1);
         } else if k == XsKind.Del {
-            let rc = v2_del_account_h(xk_addr(kid), xk_hown(kid));
+            let rc = d3n_del(xk_addr(kid), xk_hown(kid));
             if rc != 0 {
                 return rc;
             }
@@ -2291,7 +2295,7 @@ fn d3e_stx_stage(off: Off, n: Len, num: BlockNum) -> u64 {
             let sk = xw_kid(j);
             // the test builds' canary: the next kid's key
             sk = d3t_e_sk(sk, k2);
-            let rc3 = v2_put_slot_hh(xk_addr(sk), xk_hown(sk), xk_slot(sk), xk_hslot(sk), xw_val(j));
+            let rc3 = d3n_slot(xk_addr(sk), xk_hown(sk), xk_slot(sk), xk_hslot(sk), xw_val(j));
             if rc3 != 0 {
                 return rc3;
             }

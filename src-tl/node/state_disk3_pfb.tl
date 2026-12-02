@@ -510,7 +510,7 @@ fn d3pf_tick() -> u64 {
     // the ring and seen set held resident (node/state_disk3_hot.tl answers
     // their misses without IO): their keys are not read ahead
     v3k_nres = 0;
-    if d3h_st == 1 {
+    if d3h_st == 1 || d3n_on() == 1 {
         v3k_nres = 1;
     }
     v3k_reset();

@@ -16,7 +16,8 @@
 //   versions (a ring of NDB_NV of NDB_VE bytes, appended in order): 0 seq
 //   + 1, 8 stamp + 1 of the value it holds, 16 prev, 32 value
 //   header (NDB_HB): 0 magic, 8 epoch applied + 1, 16 block applied, 24
-//   versions appended, 32 live cells, 48 the storage root at that block
+//   versions appended, 32 live cells, 40 cells with a nonzero value, 48
+//   the storage root at that block
 // A write of hs := v at epoch e (ndb_put): the cell's current (value,
 // stamp, prev) appended as a version, then under the busy bit the value,
 // stamp e and prev that version; a new key's cell takes busy, its key,
@@ -141,6 +142,23 @@ fn ndb_clear() -> u64 {
     return ndb_hget(3);
 }
 
+// Keys with a nonzero value (the owner's has_storage).
+@total fn ndb_nonzero() -> u64 {
+    return ndb_hget(4);
+}
+
+// The nonzero count after a value of hs went from old (1 nonzero) to v32.
+@span(v32, 32) fn ndb_nz(old: u64, v32: u64) -> u64 {
+    let nz = ndb_hget(4);
+    let now = 1 - v3t_zero(v32);
+    if old == 0 && now == 1 {
+        pf_w64(ndb_hdr(), NDB_HB, 40, wadd(nz, 1));
+    } else if old == 1 && now == 0 {
+        pf_w64(ndb_hdr(), NDB_HB, 40, wsub(nz, 1));
+    }
+    return 0;
+}
+
 // The storage root at the block applied (as the block's record named it).
 @span(out32, 32) fn ndb_root_of(out32: u64) -> u64 {
     std_bytes_cp32(out32, mpt_sl(ndb_hdr(), NDB_HB, 48, 32));
@@ -195,8 +213,11 @@ fn ndb_clear() -> u64 {
         xo_fence();
         store64(c, st);
         pf_w64(ndb_hdr(), NDB_HB, 32, wadd(live, 1));
+        ndb_nz(0, v32);
         return 0;
     }
+    let old = 1 - v3t_zero(mpt_sl(c, NDB_CE, 48, 32));
+    ndb_nz(old, v32);
     if (w >> 1) == wadd(e, 1) {
         // a second write of hs in one epoch: the value changes in place
         store64(c, w | 1);

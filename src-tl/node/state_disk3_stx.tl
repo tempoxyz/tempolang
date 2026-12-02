@@ -2156,6 +2156,9 @@ fn d3x_apply(q: u64) -> u64 {
         return d3x_fail(95);
     }
     v2_abort();
+    // TL_D3_NDB: the Nonce precompile's ops go to its own database
+    // (node/state_disk3_ndb.tl)
+    d3n_begin(ep);
     let o = bufaddr(d3x_ob);
     let p = wadd(pos, D3X_HB);
     let i = 0;
@@ -2168,14 +2171,14 @@ fn d3x_apply(q: u64) -> u64 {
         }
         d3x_get_at(wadd(p, 16), o, D3X_OB, 16, n - 16);
         if kind == D3xOp.Del {
-            d3x_rc(v2_del_account_h(mpt_sl(o, D3X_OB, 16, 20), mpt_sl(o, D3X_OB, 40, 32)), 1);
+            d3x_rc(d3n_del(mpt_sl(o, D3X_OB, 16, 20), mpt_sl(o, D3X_OB, 40, 32)), 1);
         } else if kind == D3xOp.Put {
             d3x_rc(v2_put_account_h(mpt_sl(o, D3X_OB, 16, 20), mpt_sl(o, D3X_OB, 40, 32), pf_r64(o, D3X_OB, 72), mpt_sl(o, D3X_OB, 80, 32), mpt_sl(o, D3X_OB, 112, 32), mpt_sl(o, D3X_OB, 144, 32)), 2);
         } else if kind == D3xOp.Code {
             let cl = pf_r64(o, D3X_OB, 56);
             d3x_rc(v2_put_code(mpt_sl(o, D3X_OB, 16, 32), d3_cbytes(pf_r64(o, D3X_OB, 48), cl), cl), 5);
         } else if kind == D3xOp.Slot {
-            d3x_rc(v2_put_slot_hh(mpt_sl(o, D3X_OB, 16, 20), mpt_sl(o, D3X_OB, 40, 32), mpt_sl(o, D3X_OB, 72, 32), mpt_sl(o, D3X_OB, 104, 32), mpt_sl(o, D3X_OB, 136, 32)), 3);
+            d3x_rc(d3n_slot(mpt_sl(o, D3X_OB, 16, 20), mpt_sl(o, D3X_OB, 40, 32), mpt_sl(o, D3X_OB, 72, 32), mpt_sl(o, D3X_OB, 104, 32), mpt_sl(o, D3X_OB, 136, 32)), 3);
         } else {
             return d3x_fail(95);
         }
@@ -2207,6 +2210,8 @@ fn d3x_apply(q: u64) -> u64 {
     // the admission side table's write horizon (store/v3_pf.tl)
     v3p_note_staged();
     d3x_cw(D3X_STARTED, ep);
+    // the Nonce precompile's record durable before v2's (TL_D3_NDB)
+    d3x_rc(d3n_finish(block, mpt_sl(srs, 75497472, 0, srn), srn), 9);
     let rc = v2_finalize_given(block, mpt_sl(h, D3X_HB, 64, 32), mpt_sl(srs, 75497472, 0, srn), srn);
     if rc == 19 {
         d3x_cw(D3X_ERR, 73);

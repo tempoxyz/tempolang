@@ -1,0 +1,454 @@
+// state_disk3_ndb.tl: the Nonce precompile's storage in its own database
+// under STATE_FILES=disk3 (TL_D3_NDB=1, default 0; docs/engine/ndb.md),
+// prefix d3n_: store/ndb.tl's table, store/ndb_log.tl's WAL and checkpoint,
+// store/ndb_root.tl's root worker, r3's external owner (store/r3.tl
+// r3_config_xown mode 2) and v2's external storage root (store/v2.tl
+// v2_xown_*), wired into the store's open, the stager, the miss paths and
+// the merge child.
+//
+// - Open (sb_store_load, d3s_start between v2_given_settle and r3's
+//   start): the table loaded from the checkpoint the superblock names and
+//   the WAL replayed to v2's block, or, the first time, copied from v2's
+//   pages of the owner and checkpointed at once; the root worker forked
+//   over it, its root checked against v2's NonceManager storage root
+//   (exit 4 on any difference: a checkpoint of another block, a WAL behind
+//   v2); r3 told the owner is external, so its writes go to the worker.
+// - The stager (d3x_apply, d3e_stx_stage): every staged slot of the owner
+//   goes to the table at the entry's epoch and into the block's NDB record
+//   (d3n_slot), never to v2; a destroy wipes it (d3n_del); before v2's
+//   finalization the record is appended and synced (d3n_finish) with the
+//   storage root r3 exported for the block, and v2 stages the account with
+//   that root (v2_xown_stage).
+// - Misses: the owner's (d3_slot) from the table's newest value; a forked
+//   reader's (node/state_disk3_rd.tl d3r_cslot) at its epoch (a version
+//   gone: it pins newer). The d3h tables are not opened.
+// - The merge child (store/v2_merge.tl's seam ndb_ck_merge): every
+//   TL_NDB_CK-th generation (default 8), or when the WAL's live records pass
+//   half its ring, the table as of the merge's block into the checkpoint
+//   slot the generation names, then the superblock's NDB fields
+//   (v2_sb_ndb_set) before the flip; the stager moves the WAL's live start
+//   to it after the adoption.
+// Exits: 4 a restart's checkpoint, WAL or root disagrees with v2; 76
+// store/ndb.tl's; 77 TL_D3_NDB=1 without r3 or the stager, or a WAL write
+// that failed or found no room.
+
+@deterministic;
+
+machine D3Ndb {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var d3n_mode: D3Ndb;
+var d3n_k: [u8; 16] = "TL_D3_NDB=";
+var d3n_kck: [u8; 16] = "TL_NDB_CK=";
+var d3n_kcan: [u8; 16] = "TL_NDB_CAN=";
+var d3n_hk: [u8; 32];               // keccak of the precompile's address
+var d3n_root: [u8; 32];
+var d3n_r2: [u8; 32];
+var d3n_hs: [u8; 32];
+var d3n_v: [u8; 32];
+var d3n_ck: u64;                    // checkpoint every d3n_ck generations
+var d3n_can: u64;                   // tests: 1 a checkpoint names its block plus one
+var d3n_ep: u64;                    // the stager's entry: its epoch
+var d3n_dirty: u64;                 // its owner ops, plus 1 per wipe (counted)
+var d3n_wiped: u64;                 // flags of its record (1: wiped first)
+var d3n_m_on: [u8; 48] = "state_disk3: ndb on, keys ";
+var d3n_m_open: [u8; 48] = "state_disk3: ndb refused at open: ";
+var d3n_m_wal: [u8; 48] = "state_disk3: ndb WAL failed: ";
+var d3n_m_req: [u8; 80] = "state_disk3: TL_D3_NDB=1 needs r3 (TL_D3_R3=1, workers) and the stager (TL_D3_STX=1)";
+
+// The block -> (epoch, WAL seq and offset after it, root) of the last
+// D3N_BR records the stager logged: the merge child's checkpoint reads its
+// block's (the child inherits them at its fork).
+const D3N_BR = 1024;
+var d3n_bb: [u64; 1024];
+var d3n_be: [u64; 1024];
+var d3n_bs: [u64; 1024];
+var d3n_bo: [u64; 1024];
+var d3n_br: [u8; 32768];            // D3N_BR roots
+
+@total fn d3n_on() -> u64 {
+    if d3n_mode == D3Ndb.On {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when addr20 is the Nonce precompile and NDB holds its storage.
+@span(addr20, 20) fn d3n_is(addr20: u64) -> u64 {
+    if d3n_mode != D3Ndb.On {
+        return 0;
+    }
+    return pf_cmp20(addr20, bufaddr(d3h_naddr));
+}
+
+// 1 when hk (a hashed owner) is the precompile's and NDB holds its storage.
+@span(hk, 32) fn d3n_ishk(hk: u64) -> u64 {
+    if d3n_mode != D3Ndb.On {
+        return 0;
+    }
+    if pf_cmp(hk, bufaddr(d3n_hk)) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+fn d3n_say(m: u64, n: u64, v: u64) -> u64 {
+    flush();
+    d3_say(m, n);
+    put_num(v);
+    put(10);
+    flush();
+    return 0;
+}
+
+// sb_store_load's first step: TL_D3_NDB read, the owner armed in v2 (its
+// open then takes the superblock's flag) and the table mapped (before any
+// fork).
+fn d3n_env() -> u64 {
+    d3n_mode = D3Ndb.Off;
+    if d3_env_num(bufaddr(d3n_k), 10, 0, 0) != 1 {
+        return 0;
+    }
+    d3n_mode = D3Ndb.On;
+    d3n_ck = d3_env_num(bufaddr(d3n_kck), 10, 8, 1);
+    d3n_can = d3_env_num(bufaddr(d3n_kcan), 11, 0, 0);
+    st_keccak256(bufaddr(d3h_naddr), 20, bufaddr(d3n_hk));
+    v2_xown_arm(bufaddr(d3n_hk));
+    ndb_init();
+    return 0;
+}
+
+// The precompile's storage root in v2's account record (its finalized
+// one): into out32. 0, or 1 when the account is absent (the empty root).
+@span(out32, 32) fn d3n_v2root(out32: u64) -> u64 {
+    let a = mpt_sl(bufaddr(d3n_acct), 136, 0, 136);
+    if v2_account(bufaddr(d3h_naddr), a) != 1 {
+        rlp_copy_from(out32, 32, 0, bufaddr(d3n_eroot), 32, 0, 32);
+        return 1;
+    }
+    rlp_copy_from(out32, 32, 0, a, 136, 72, 32);
+    return 0;
+}
+var d3n_acct: [u8; 136];
+// keccak(rlp("")): the empty trie
+var d3n_eroot: [u8; 32] = [0x56, 0xe8, 0x1f, 0x17, 0x1b, 0xcc, 0x55, 0xa6, 0xff, 0x83, 0x45, 0xe6, 0x92, 0xc0, 0xf8, 0x6e, 0x5b, 0x48, 0xe0, 0x1b, 0x99, 0x6c, 0xad, 0xc0, 0x01, 0x62, 0x2f, 0xb5, 0xe3, 0x63, 0xb4, 0x21];
+
+fn d3n_refuse(why: u64) -> ! {
+    d3n_say(bufaddr(d3n_m_open), 48, why);
+    exit(4);
+    return 0;
+}
+
+// The store's open (d3s_start, after v2_given_settle, before r3 starts):
+// the table, its WAL position and the root worker. path: the state file's.
+@span(path, 4096) fn d3n_open(path: u64) -> u64 {
+    if d3n_mode != D3Ndb.On {
+        return 0;
+    }
+    if d3s_on != 1 || d3s_nw == 0 || d3_env_num(bufaddr(d3x_key), 10, 0, 0) != 1 {
+        flush();
+        d3_say(bufaddr(d3n_m_req), 80);
+        put(10);
+        flush();
+        exit(77);
+    }
+    if ndbw_open(path) != 0 || ndbf_open(path, 1) != 0 || ndbf_open(path, 2) != 0 {
+        d3n_refuse(1);
+    }
+    let blk = v2_block();
+    d3n_v2root(bufaddr(d3n_root));
+    if v2_xown_on() == 1 {
+        // the superblock names a checkpoint: load it, replay the WAL to v2's block
+        let gen = v2_sb_ndb(0);
+        let cb = v2_sb_ndb(1);
+        v2_sb_ndb_root(bufaddr(d3n_r2));
+        let rc = ndbc_load(1 + (gen & 1), gen, cb, bufaddr(d3n_r2), 0);
+        if rc != 0 {
+            d3n_refuse(10 + rc);
+        }
+        ndbw_replay(v2_sb_ndb(3), v2_sb_ndb(4), blk);
+        if ndb_block() != blk {
+            d3n_refuse(20);
+        }
+        ndb_root_of(bufaddr(d3n_r2));
+        if pf_cmp(bufaddr(d3n_r2), bufaddr(d3n_root)) != 1 {
+            d3n_refuse(21);
+        }
+    } else {
+        // the first open with NDB: the owner's slots copied out of v2's
+        // pages (every layer is merged), checkpointed at once
+        ndb_clear();
+        let it = 0;
+        v2_slots_iter(bufaddr(d3h_naddr));
+        while it < 4294967296 fuel 4294967296 {
+            if v2_next(bufaddr(d3n_r2), bufaddr(d3n_v)) == 0 {
+                break;
+            }
+            v2_next_hs(bufaddr(d3n_hs));
+            if v3t_zero(bufaddr(d3n_v)) == 0 {
+                ndb_put(bufaddr(d3n_hs), bufaddr(d3n_v), 0);
+            }
+            it = it + 1;
+        }
+        ndb_publish(0, blk, bufaddr(d3n_root));
+        ndbw_at(0, 0, 0, 0);
+        if ndbc_write(2, 1, blk, 0, bufaddr(d3n_root), 0, 0) != 0 {
+            d3n_refuse(30);
+        }
+        v2_xown_now();
+        v2_sb_ndb_set(1, blk, bufaddr(d3n_root), 0, 0);
+        if v2_sb_write_now() != 0 {
+            d3n_refuse(31);
+        }
+    }
+    // the root worker over the table as it is now (ndb_base_at)
+    ndr_init();
+    ndr_start(NDB_NC);
+    if ndr_base_root(bufaddr(d3n_r2)) != 0 || pf_cmp(bufaddr(d3n_r2), bufaddr(d3n_root)) != 1 {
+        d3n_refuse(40);
+    }
+    r3_config_xown(2, bufaddr(d3n_hk));
+    d3n_say(bufaddr(d3n_m_on), 48, ndb_live());
+    return 0;
+}
+
+// The root worker's base (store/ndb_root.tl's seam): cell i of the table
+// as it is at the open.
+@span(hs32, 32, v32, 32) fn ndb_base_at(i: u64, hs32: u64, v32: u64) -> u64 {
+    if ndb_cell_at(i, NDB_NOW, hs32, v32) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// r3's external owner (store/r3.tl's seam): its writes, closes, wipes and
+// roots are the root worker's.
+@span(slot32, 32, val32, 32) fn r3x_put(slot32: u64, val32: u64) -> u64 {
+    return ndr_put(slot32, val32);
+}
+
+fn r3x_close(bn: u64) -> u64 {
+    return ndr_close(bn);
+}
+
+fn r3x_wipe() -> u64 {
+    return ndr_wipe();
+}
+
+@span(out32, 32) fn r3x_root(bn: u64, out32: u64) -> u64 {
+    return ndr_root(bn, out32);
+}
+
+
+// Before r3 restarts (d3s_pins, d3s_xrestart: r3 then stands on the
+// committed head and the next sync streams the path again): every slot of
+// the owner the path r3 stood on wrote, sent to the root worker at its
+// committed value, so the worker stands on the committed head too (a
+// restart that meets a new position re-streams only the new path's keys).
+fn d3n_rebase() -> u64 {
+    if d3n_mode != D3Ndb.On {
+        return 0;
+    }
+    let v = bufaddr(d3n_v);
+    let i = 0;
+    while i < d3s_np && i < D3_OV fuel D3_OV {
+        let u = v3t_ov_slist(d3s_p[i]);
+        let j = 0;
+        while u != 0 && j < V3T_SVMAX fuel V3T_SVMAX {
+            let s = v3t_sv_ent(u);
+            let a = v3t_sacct(s);
+            if pf_cmp(v3t_ahk(a), bufaddr(d3n_hk)) == 1 {
+                v3t_scommitted(s, v);
+                ndr_put(v3t_shs(s), v);
+            }
+            u = v3t_sv_next(u);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// After the stager's open: NDB needs it (its writes are the stager's).
+fn d3n_check() -> u64 {
+    if d3n_mode == D3Ndb.On && d3x_on != D3xRole.Leader {
+        flush();
+        d3_say(bufaddr(d3n_m_req), 80);
+        put(10);
+        flush();
+        exit(77);
+    }
+    return 0;
+}
+
+// --- the stager ------------------------------------------------------------------
+
+// An entry begins (d3x_apply, before its ops): its epoch.
+fn d3n_begin(ep: u64) -> u64 {
+    if d3n_mode != D3Ndb.On {
+        return 0;
+    }
+    d3n_ep = ep;
+    d3n_dirty = 0;
+    d3n_wiped = 0;
+    ndbw_begin();
+    // the WAL's live records start at the newest durable checkpoint's
+    ndbw_at(ndbw_stat(0), ndbw_stat(1), v2_sb_ndb(3), v2_sb_ndb(4));
+    return 0;
+}
+
+// A staged slot (the stager's ops, xe's ring): the owner's to the table
+// and the block's record, any other to v2.
+@span(addr, 20, hk, 32, slot, 32, hs, 32, val, 32) fn d3n_slot(addr: u64, hk: u64, slot: u64, hs: u64, val: u64) -> u64 {
+    if d3n_ishk(hk) == 0 {
+        return v2_put_slot_hh(addr, hk, slot, hs, val);
+    }
+    ndb_put(hs, val, d3n_ep);
+    if ndbw_op(hs, val) != 0 {
+        d3n_say(bufaddr(d3n_m_wal), 48, 3);
+        exit(77);
+    }
+    d3n_dirty = wadd(d3n_dirty, 1);
+    return 0;
+}
+
+// A staged destroy: the owner's storage wiped in the table too.
+@span(addr, 20, hk, 32) fn d3n_del(addr: u64, hk: u64) -> u64 {
+    if d3n_ishk(hk) == 1 {
+        ndb_wipe(d3n_ep);
+        d3n_wiped = 1;
+        d3n_dirty = wadd(d3n_dirty, 1);
+    }
+    return v2_del_account_h(addr, hk);
+}
+
+// Before v2's finalization of block (srs: r3's storage roots for it, srn
+// bytes): the block's record appended and synced, the table's block
+// published, and v2 told the account's storage root when the block changed
+// it. 0, or exits 77 on a failed or refused WAL write.
+@span(srs, srn) fn d3n_finish(block: u64, srs: u64, srn: u64) -> u64 {
+    if d3n_mode != D3Ndb.On {
+        return 0;
+    }
+    ndb_root_of(bufaddr(d3n_root));
+    let k = 0;
+    let n = srn / V2G_SRE;
+    while k < n && k < V2G_SRCAP fuel V2G_SRCAP {
+        let o = wmul(k, V2G_SRE);
+        if wadd(o, 64) <= srn && pf_cmp(mpt_sl(srs, srn, o, 32), bufaddr(d3n_hk)) == 1 {
+            rlp_copy_from(bufaddr(d3n_root), 32, 0, srs, srn, wadd(o, 32), 32);
+        }
+        k = k + 1;
+    }
+    let rc = ndbw_log(block, d3n_ep, d3n_wiped, bufaddr(d3n_root));
+    if rc != 0 {
+        d3n_say(bufaddr(d3n_m_wal), 48, rc);
+        exit(77);
+    }
+    ndb_publish(d3n_ep, block, bufaddr(d3n_root));
+    let i = block & (D3N_BR - 1);
+    d3n_bb[i] = block;
+    d3n_be[i] = d3n_ep;
+    d3n_bs[i] = ndbw_stat(0);
+    d3n_bo[i] = ndbw_stat(1);
+    rlp_copy_from(bufaddr(d3n_br), 32768, 32 * i, bufaddr(d3n_root), 32, 0, 32);
+    if d3n_dirty != 0 {
+        return v2_xown_stage(bufaddr(d3h_naddr), bufaddr(d3n_hk), bufaddr(d3n_root));
+    }
+    return 0;
+}
+
+// --- the merge child ---------------------------------------------------------------
+
+// store/v2_merge.tl's seam, in the merge child before its flip at block
+// m: the checkpoint of block m on every d3n_ck-th generation (or when the
+// WAL's live records pass half the ring), named in the superblock the
+// child flips. 0 (a checkpoint not due, or not made: the superblock keeps
+// the last one), or 1 when its write failed.
+fn ndb_ck_merge(m: u64) -> u64 {
+    if d3n_mode != D3Ndb.On {
+        return 0;
+    }
+    let i = m & (D3N_BR - 1);
+    if d3n_bb[i] != m {
+        return 0;
+    }
+    let gen = wadd(v2_sb_ndb(0), 1);
+    let used = wsub(ndbw_stat(1), v2_sb_ndb(4));
+    if ndbw_stat(1) < v2_sb_ndb(4) {
+        used = NDB_WRING;
+    }
+    if (gen % d3n_ck) != 0 && used < NDB_WRING / 2 {
+        return 0;
+    }
+    let r = mpt_sl(bufaddr(d3n_br), 32768, 32 * i, 32);
+    let named = m;
+    if d3n_can == 1 {
+        named = wadd(m, 1);
+    }
+    let rc = ndbc_write(1 + (gen & 1), gen, named, d3n_be[i], r, d3n_bs[i], d3n_bo[i]);
+    if rc == 2 {
+        return 0;
+    }
+    if rc != 0 {
+        return 1;
+    }
+    v2_sb_ndb_set(gen, m, r, d3n_bs[i], d3n_bo[i]);
+    return 0;
+}
+
+// --- the misses ----------------------------------------------------------------------
+
+var d3n_hkv: u64;                   // 1 when d3n_hkb holds the last miss's hashed key
+var d3n_hkb: [u8; 32];
+var d3n_raw: [u8; 32];
+var d3n_n_miss: u64;
+
+// The owner's miss of slot32 (d3_slot): its finalized value into out32,
+// the hashed key kept for the fill (d3n_hk_of).
+@span(slot32, 32, out32, 32) fn d3n_miss(slot32: u64, out32: u64) -> u64 {
+    let hk = bufaddr(d3n_hkb);
+    if st_hk_take(slot32, hk) == 0 {
+        st_keccak256(slot32, 32, hk);
+    }
+    rlp_copy_from(bufaddr(d3n_raw), 32, 0, slot32, 32, 0, 32);
+    d3n_hkv = 1;
+    d3n_n_miss = wadd(d3n_n_miss, 1);
+    ndb_get(hk, out32);
+    return 0;
+}
+
+// 1 when the last miss's hashed key is slot32's (the fill caches it).
+@span(slot32, 32) fn d3n_hk_of(slot32: u64) -> u64 {
+    if d3n_hkv == 1 && pf_cmp(slot32, bufaddr(d3n_raw)) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+@span(return, 32) fn d3n_hkbuf() -> u64 {
+    return bufaddr(d3n_hkb);
+}
+
+// A forked reader's miss of the owner's slot32 at epoch ev: 1 with its
+// value in out32, 2 when the version it needs is gone (pin newer).
+@span(slot32, 32, out32, 32) fn d3n_rd(slot32: u64, out32: u64, ev: u64) -> u64 {
+    let hk = bufaddr(d3n_hkb);
+    st_keccak256(slot32, 32, hk);
+    let r = ndb_get_at(hk, ev, out32);
+    if r == 2 {
+        return 2;
+    }
+    return 1;
+}
+
+// The owner's has_storage: 1 when its finalized storage holds a nonzero
+// value.
+fn d3n_stored() -> u64 {
+    if ndb_nonzero() > 0 {
+        return 1;
+    }
+    return 0;
+}
