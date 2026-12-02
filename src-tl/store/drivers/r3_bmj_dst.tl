@@ -478,7 +478,7 @@ fn main() -> u64 {
     put(10);
     flush();
     if bad != 0 {
-        exit(1);
+        return 1;
     }
     return 0;
 }

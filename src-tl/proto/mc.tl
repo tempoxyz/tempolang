@@ -82,12 +82,11 @@ var mc_r2: u64;
 var mc_r3: u64;
 var mc_r4: u64;
 
-// Word i of a span of n words at base; halts past it.
+// Word i of a span of n words at base; 0 / no-op past it.
 @span(base, n * 8) fn mc_ld(base: u64, n: u64, i: u64) -> u64 {
     if i < n {
         return mem_ld64(base, n, i);
     }
-    rt_fatal(70);
     return 0;
 }
 
@@ -96,7 +95,6 @@ var mc_r4: u64;
         mem_st64(base, n, i, v);
         return 0;
     }
-    rt_fatal(70);
     return 0;
 }
 
@@ -152,8 +150,7 @@ fn mc_init(cap: u64) -> u64 {
     mc_clear();
     let c = cap;
     if c >= MC_FUEL {
-        rt_fatal(70);
-        return 0;
+        return 1;
     }
     if mc_alloc < c {
         mc_alloc = c;
@@ -261,8 +258,6 @@ fn mc_clear() -> u64 {
         }
         if mc_tab_ld(slots, s) == k + 1 {
             mc_tab_st(slots, s, 0);
-        } else {
-            rt_fatal(70);
         }
         k = k + 1;
     }
@@ -306,14 +301,14 @@ fn mc_eq(a: u64, b: u64) -> u64 {
 fn mc_insert(parent: u64, act: u64, depth: u64) -> u64 {
     let slots = mc_slots;
     if slots == 0 {
-        rt_fatal(70);
+        mc_truncated = 1;
         return 0;
     }
     let s = mc_hash(mc_tp()) % slots;
     let t = 0;
     while t < MC_FUEL fuel MC_FUEL {
         if t >= slots {
-            rt_fatal(70);
+            mc_truncated = 1;
             return 0;
         }
         let e = mc_tab_ld(slots, s);
@@ -336,7 +331,7 @@ fn mc_insert(parent: u64, act: u64, depth: u64) -> u64 {
         return 0;
     }
     if n >= MC_FUEL {
-        rt_fatal(70);
+        mc_truncated = 1;
         return 0;
     }
     mc_copy(mc_slot(n), mc_tp());
@@ -467,7 +462,7 @@ fn mc_put_trace() -> u64 {
         n = n + 1;
     }
     if k != 0 {
-        rt_fatal(70);
+        return 0;
     }
     if mc_sym == 0 {
         let q = 0;

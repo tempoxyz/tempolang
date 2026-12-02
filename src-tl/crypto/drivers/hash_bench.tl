@@ -45,9 +45,12 @@ var hb_m_mib: [u8; 16] = " MiB/s";
 var hb_m_skip: [u8; 32] = ": skipped (no cpu support)";
 var hb_m_use: [u8; 128] = "usage: hash_bench keccak256|keccak256jit|sha256|sha256jit|sha256ni|sha512|ripemd160|blake3|blake2f|blake2fjit [MS]";
 
+var hb_err: u64;
+
 fn hb_ns() -> u64 {
     if syscall6(228, 2, bufaddr(hb_ts), 0, 0, 0, 0) != 0 {
-        exit(90);
+        hb_err = 90;
+        return 0;
     }
     let p = bufaddr(hb_ts);
     return wadd(wmul(load64(p), 1000000000), load64(p + 8));
@@ -282,6 +285,9 @@ fn main() -> u64 {
         put(' ');
         hb_dec1(hb_mib10(1048576));
         hb_puts(bufaddr(hb_m_mib), 16);
+    }
+    if hb_err != 0 {
+        return hb_err;
     }
     put('\n');
     flush();
