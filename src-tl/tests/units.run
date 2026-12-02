@@ -170,4 +170,12 @@ build0 < tests/machine/ok_state.tl
 build0 < tests/machine/ok_store_param.tl
 build0 < tests/machine/ok_test_edge.tl
 build0 < tests/machine/ok_test_edge_driver.tl
+# tl0c/mem.tl's first-use inference with set-once machine guards (mm_gnum,
+# docs/TYPESTATE.md "Set-once flags"): an init guarded by a set-once
+# machine place counts its allocation once, as with a 0/1 flag (the
+# budget holds); a machine that is not set-once, or a guard that returns
+# on the zero state, still allocates per call (212).
+build0 < tests/machine/ok_mem_once_machine.tl
+mem0 < tests/machine/ok_mem_once_machine.tl => tests/machine/ok_mem_once_machine.mem
+!1 mem0 < tests/machine/reject_mem_once_machine.tl => tests/machine/reject_mem_once_machine.out
 !1 build0 < tests/units/reject_fuel_nounit.tl => tests/units/reject_fuel_nounit.out

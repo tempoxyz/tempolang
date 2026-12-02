@@ -364,6 +364,27 @@ is rule 73's guard with 262 checking the same set; storing another state,
 another machine's state, or a machine whose zero state has two edges out
 is 73 (tests/safety ok_once_machine, reject_once_machine_*).
 
+The memory bound reads the same machines as flags. tlc mem0's first-use
+inference (tl0c/mem.tl mm_infer_once: a function without `@once` whose
+body opens with "if G == 1 { return ...; }" and sets `G = 1;` at its top
+level allocates once in the program) takes a set-once machine place for
+the 0/1 flag it replaced (mm_gnum): for a machine whose zero state Z's
+only edge leads to a terminal state S (sf_once_setval's rule above), Z
+reads 0 and S reads 1, so `if g == M.S { return ...; }` or
+`if g != M.Z { return ...; }` (g holds only Z or S) with `g = M.S;` is
+the flag form, also as one `||` term of the guard, and mm_gflag still
+reads every store of g in the program (each must be S). So converting an
+init guard leaves mem0's report as it was: the 24 init guards of the
+exec and node lanes (na_inited, tr_ready, nfin_ready, sv_ready, ...)
+converted at once give the five node builds' mem0 reports byte for byte
+those of their u64 flags. A machine that is not set-once (an edge back
+out of S, two edges out of Z, Z's edge to a state that moves on) or a
+guard that returns on Z still allocates per call
+(tests/machine ok_mem_once_machine, reject_mem_once_machine, run by
+mem0). The first-use block form `if g == 0 { g = 1; ... }` stays as
+numbers have it: a block counts once only when it stores an allocation
+into its guard, which a machine place never holds.
+
 Relation to the other types: sessions (120-127) follow tokens and their
 linearity; a machine's place is its own owner, and 263 is its linearity
 (no copy of the state outlives the next store). Units and sealed types

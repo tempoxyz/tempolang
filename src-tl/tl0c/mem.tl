@@ -1692,6 +1692,40 @@ fn mm_rhs_nz(i: u64, r: u64) -> u64 {
     return mm_call_nz(r) && sf_isp(sf_match(r + 1) + 1, P_SEMI);
 }
 
+// A set-once machine's state as the number a 0/1 flag would hold
+// (docs/TYPESTATE.md, "Set-once flags"): for a machine place g whose zero
+// state's only edge leads to a terminal state S, with no edge out but to
+// itself (safety.tl sf_once_setval, the @once guard's rule), the token at
+// t naming the zero state Z reads 0 and S reads 1, so the first-use rules
+// below take "g == S" for "g == 1", "g != Z" for "g != 0" and "g = S;"
+// for "g = 1;". The flag rule (mm_gflag) still reads every store of g in
+// the program, so g holds only 0 or S. A number reads as itself for a
+// plain global; anything else (another state, a machine that is not
+// set-once, a number against a machine place) is SF_NONE.
+fn mm_gnum(g: u64, t: u64) -> u64 {
+    if t >= MAX_TOK {
+        return SF_NONE;
+    }
+    if mc_gmach(g) == 0 {
+        if sf_tk(t) == TK_NUM {
+            return sf_tv(t);
+        }
+        return SF_NONE;
+    }
+    let sv = sf_once_setval(g);
+    let v = mc_gval(g, t);
+    if sv == SF_NONE || sv == 0 || v == EN_NONE {
+        return SF_NONE;
+    }
+    if v == 0 {
+        return 0;
+    }
+    if v == sv {
+        return 1;
+    }
+    return SF_NONE;
+}
+
 // Whether every assignment to global scalar g in the program stores an
 // allocation, a fresh function's result (safety.tl sf_fresh: it halts
 // rather than return 0) or a nonzero literal, and no function has a local
@@ -1700,7 +1734,8 @@ fn mm_rhs_nz(i: u64, r: u64) -> u64 {
 var mm_gfr: [u8; SYM_CAP];
 var mm_gfo: [u8; SYM_CAP];
 var mm_gfr1: u64;
-// With "== 1" guards: every assignment stores the literal 1.
+// With "== 1" guards: every assignment stores the literal 1 (for a
+// set-once machine place, its terminal state: mm_gnum).
 fn mm_gflag(g: u64) -> u64 {
     if g >= SYM_CAP {
         fail_at(1, 0);
@@ -1748,7 +1783,7 @@ fn mm_gfresh(g: u64) -> u64 {
                     }
                     let lit = sf_tk(r) == TK_NUM && sf_tv(r) != 0 && sf_isp(r + 1, P_SEMI);
                     if mm_gfr1 != 0 {
-                        lit = sf_tk(r) == TK_NUM && sf_tv(r) == 1 && sf_isp(r + 1, P_SEMI);
+                        lit = mm_gnum(g, r) == 1 && sf_isp(r + 1, P_SEMI);
                         if !lit {
                             return 0;
                         }
@@ -1769,6 +1804,8 @@ fn mm_gfresh(g: u64) -> u64 {
 // opens with "if ... || G != 0 || ... { return E; }" (no else), G a global
 // scalar mm_gfresh keeps, and the first statement after it that calls
 // anything is "G = <allocation or fresh call>;" at the body's top level.
+// A set-once machine place G reads as a flag (mm_gnum): "G == S" or
+// "G != Z" with "G = S;" is the "G == 1" form below.
 // Its rest runs only with G == 0, and allocates nothing before G turns
 // nonzero for good: the rest allocates once in the program. Returns the
 // rest's first token (SF_NONE: no such shape).
@@ -1817,13 +1854,18 @@ fn mm_infer_once(f: u64) -> u64 {
         } else if k < lb && sf_isp(k, P_ANDAND) {
             return SF_NONE;
         } else if k == lb || sf_isp(k, P_OROR) {
-            if k == st + 3 && sf_tk(st) == TK_IDENT && sf_tk(st + 2) == TK_NUM && g == SF_NONE {
+            if k == st + 3 && sf_tk(st) == TK_IDENT && (sf_tk(st + 2) == TK_NUM || sf_tk(st + 2) == TK_IDENT) && g == SF_NONE {
                 let v = sf_tv(st);
-                let ne0 = sf_isp(st + 1, P_NE) && sf_tv(st + 2) == 0;
-                let eq1 = sf_isp(st + 1, P_EQEQ) && sf_tv(st + 2) == 1;
+                let c = mm_gnum(v, st + 2);
+                let ne0 = sf_isp(st + 1, P_NE) && c == 0;
+                let eq1 = sf_isp(st + 1, P_EQEQ) && c == 1;
                 if v < SYM_CAP && gv_def[v] != 0 && !sf_user(v) && (ne0 || eq1) {
                     g = v;
                     gk = eq1;
+                    if sf_tk(st + 2) == TK_IDENT {
+                        // a set-once machine holds only Z or S: "!= Z" is "== S"
+                        gk = 1;
+                    }
                 }
             }
             st = k + 1;
@@ -1854,7 +1896,7 @@ fn mm_infer_once(f: u64) -> u64 {
                 return SF_NONE;
             }
             d = d - 1;
-        } else if gk == 1 && d == 0 && sf_tk(j) == TK_IDENT && sf_tv(j) == g && sf_isp(j + 1, P_EQ) && sf_tk(j + 2) == TK_NUM && sf_tv(j + 2) == 1 && sf_isp(j + 3, P_SEMI) && (sf_isp(j - 1, P_SEMI) || sf_isp(j - 1, P_RB) || j == m + 1) {
+        } else if gk == 1 && d == 0 && sf_tk(j) == TK_IDENT && sf_tv(j) == g && sf_isp(j + 1, P_EQ) && mm_gnum(g, j + 2) == 1 && sf_isp(j + 3, P_SEMI) && (sf_isp(j - 1, P_SEMI) || sf_isp(j - 1, P_RB) || j == m + 1) {
             if call == 0 || mm_selfreach(f) == 0 {
                 return m + 1;
             }
