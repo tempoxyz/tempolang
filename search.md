@@ -57,3 +57,7 @@ Rules tried: single view >256 (fired on tip20 startup burst), 8 in a row >256 (f
 - p99 confirmed: every >800 ms interval is a 600-1,050 ms re-read view advance (radv). TL_V2_RDCH=1 doesn't shorten them. W1 owns it (advance between blocks next).
 - 2nd replayed GDRAIN=1 chain: gv 18,500, Rust all_ok 375 blocks.
 - GADM alone (#1067): 17,156, sent 35k, 95% of blocks cap-bound: L-bound. GDRAIN alone is higher (18.5-18.8k).
+
+## TL_V2LU_KEEP (Dec 2 07:19 PST, box xeluk-e0f3), N=3
+- KEEP=0 18,531/18,697/18,635; KEEP=1 18,648/18,460/18,649. Advances 683-1,031 ms against 614-1,014 ms. Only the second post-adoption advance goes (430 → 55 ms). VSCAN=1 14,628, with no advances.
+- The bulk of the advance cost is elsewhere (v2_rd_load index reload?). Asked W1 for v2lu counters on the stx line.
