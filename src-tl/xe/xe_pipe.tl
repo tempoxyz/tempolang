@@ -1492,6 +1492,7 @@ var xpp_busy: u64;
     if ts <= imp_p_ms {
         ts = wadd(imp_p_ms, 1);
     }
+    xbp_open(view, ts);              // TL_SVER=1: the block's parts as it builds (xe_glue.tl)
     let num = wadd(imp_p_number, 1);
     let sel = xe_sel_take(ts, view);
     vr_sel_note(xpp_n);              // no longer waiting (node/val_rpc.tl: the RPC hold's count)
@@ -1505,12 +1506,14 @@ var xpp_busy: u64;
         xpp_n_xfail = wadd(xpp_n_xfail, 1);
         return xpp_fail(xpp_code);
     }
+    xbp_rest();                      // TL_SVER=1: the general segment's part
     let sealed = xe_seal_block(exe, parent, ts, view, out);
     if sealed == 0 {
         x3_sealed(0, out);
         xpp_back_all();
         return xpp_fail(vt_propose_code);
     }
+    xbp_close(out);                  // TL_SVER=1: the final part, before the block goes anywhere
     x3_sealed(1, out);               // TL_XE=3: the cache reflects this block
     xe_fin_keep(sealed, out, parent, num);
     let n = xpp_n;
@@ -1559,6 +1562,7 @@ var xpp_busy: u64;
 }
 
 fn xpp_fail(code: u64) -> u64 {
+    xbp_abort();                     // TL_SVER=1: a stream this proposal opened
     vt_rewind();
     vt_propose_code = code;
     vt_n_propose_fail = wadd(vt_n_propose_fail, 1);

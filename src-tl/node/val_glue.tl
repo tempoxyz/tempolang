@@ -1861,6 +1861,7 @@ fn node_start(gen: u64) -> u64 {
     imp_epoch_len = ep_len;
     if_epoch_len = ep_len;
     read_in();
+    pb_sver_conf();                 // TL_SVER=1: xe's build streams its parts (node/pr_bp.tl)
     vg_state_presize();
     vg_recw = ly_count(LY_RCW);
     vg_spec = VG_SPEC;

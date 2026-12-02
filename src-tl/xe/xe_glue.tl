@@ -281,6 +281,9 @@ var xgg_khx: [u8; 8] = "hxhit";
         vg_kv(bufaddr(xgg_k21), 8, xpp_n_fnote);
     }
     vg_kv(bufaddr(xgg_k22), 8, xpp_n_fhx);
+    if pb_sver != 0 {
+        vg_kv(bufaddr(xgg_k31), 8, xbp_us);   // TL_SVER=1: the parts' time on this thread (below)
+    }
     // finalization's receipts and mempool hashes: blocks executed again,
     // receipts kept, hashes kept (node/voter.tl vt_fin_ovl, mempool.tl mp_hx)
     vg_kv(bufaddr(vg_k_rx), 8, vt_n_rx);
@@ -293,7 +296,217 @@ var xgg_khx: [u8; 8] = "hxhit";
     xn_lreads();                    // store reads on L over disk3 (src-tl/xe/xe_nst_d3.tl)
     put(10);
     // durable before the voter journals its notarize vote for it
-    return xgg_keep(1, out);
+    let k = xgg_keep(1, out);
+    if k == 0 {
+        xbp_unsend();               // TL_SVER: its ended stream dropped
+    }
+    xbp_end = 0;
+    return k;
+}
+
+// ---- the block's parts as it builds (TL_SVER=1, node/pr_bp.tl) ----
+//
+// xe's proposal streams its block in the block's final order (xpp_refs
+// [0..xpp_n): the hot segment in the kernel's order, then the general
+// segment in selection order less what the rounds struck or cut), each
+// transaction its kept raw bytes (xe_src_rawx: EIP-2718, the parts' own
+// form). xg_propose1 opens the stream once the parent is loaded and the
+// block's timestamp fixed (the env vg_bp_open writes is the header's:
+// xe_pipe.tl xpp_header); x3_hot puts the hot segment right after
+// x3_order fixed it, and the part goes out (xbp_hot); after the rounds the
+// rest goes, and the part (xbp_rest); after the seal, the final part
+// (xbp_close), only when the stream carried exactly the block's xpp_n;
+// xpp_fail aborts it (xbp_abort). Each hook does nothing without an open
+// stream (TL_SVER=0, TL_BP=2, a forked child: vg_bp_open's checks), and
+// node/pr_bp_none.tl has their no-op twins for the offline builder.
+var xbp_live: u64;                  // 1: this proposal's stream is open
+var xbp_view: View;                 // its view and timestamp (a resend's)
+var xbp_ts: Millis;
+var xbp_s: u64;                     // xpp_refs[0..xbp_s) sent
+var xbp_refs: [u8; XPP_REFB];       // those refs as sent
+var xbp_end: u64;                   // 1: the stream ended (final part out), its block not kept yet
+var xbp_epoch: Epoch;               // that stream's epoch, view and part count
+var xbp_eview: View;
+var xbp_si: u64;
+var xbp_us: u64;                    // this proposal's time in the hooks (the XP line's sv_us=)
+var xgg_k31: [u8; 8] = "sv_us";
+
+// xg_propose1, the parent loaded (imp_p_*, vt_fee_recipient) and the
+// block's timestamp ts_ms fixed: the stream opens (nothing goes out yet).
+// A speculative stream of ours ends first, as pb_open's does. 1 opened.
+fn xbp_open(view: View, ts_ms: Millis) -> u64 {
+    xbp_live = 0;
+    xbp_s = 0;
+    xbp_end = 0;
+    xbp_us = 0;
+    if pb_sver == 0 || vg_bp != 1 {
+        return 0;
+    }
+    pb_fx_gone();
+    pb_sp_drop();
+    if vg_bp_open(view, ts_ms) != 1 {
+        return 0;
+    }
+    xbp_live = 1;
+    xbp_view = view;
+    xbp_ts = ts_ms;
+    pb_n_xopen = wadd(pb_n_xopen, 1);
+    return 1;
+}
+
+// The stream aborted (its abort part, once a part went out). 0.
+fn xbp_abort() -> u64 {
+    if xbp_live == 0 {
+        return 0;
+    }
+    xbp_live = 0;
+    vg_bp_abort();
+    pb_n_xabort = wadd(pb_n_xabort, 1);
+    return 0;
+}
+
+// xpp_refs[k0..k1) put on the stream (vg_bp_put: a full part goes out
+// first) and kept in xbp_refs; 1, else 0 with the stream aborted.
+fn xbp_put(k0: u64, k1: u64) -> u64 {
+    if k1 > PR_MAXTX || k0 > k1 {
+        return xbp_abort();
+    }
+    let rb = bufaddr(xpp_refs);
+    let k = k0;
+    while k < k1 && k < PR_MAXTX fuel PR_MAXTX {
+        let r = xe_ld32(mem_sl(rb, XPP_REFB, wmul(k, 4), 4));
+        let x = xe_src_rec(r);
+        let m = xr_raw_len(x);
+        if vg_bp_put(xe_src_rawx(r, x, m), m) == 0 {
+            return xbp_abort();
+        }
+        k = k + 1;
+    }
+    if k1 > k0 {
+        let o = k0 * 4;
+        let c = (k1 - k0) * 4;
+        mem_copy(mem_sl(bufaddr(xbp_refs), XPP_REFB, o, c), mem_sl(rb, XPP_REFB, o, c), c);
+    }
+    xbp_s = k1;
+    return 1;
+}
+
+// The part being filled goes out now (when it holds a transaction); 1,
+// else 0 with the stream aborted.
+fn xbp_flush() -> u64 {
+    if vg_bp_son == VgBpSon.Off {
+        return xbp_abort();
+    }
+    if vg_bp_sk == 0 {
+        return 1;
+    }
+    let pk = np_pf_ib(NP_PF_BP);
+    let fr = vgb_bp_flush(0, bufaddr(vga_bp_z32));
+    np_pf_ie(pk, NP_PF_BP);
+    if fr == 0 {
+        return xbp_abort();
+    }
+    return 1;
+}
+
+// x3_hot (xe_x3.tl), right after x3_order: the hot segment, h refs at
+// xpp_refs[0..h), is the block's first h (the rounds execute and strike
+// only past it), so it goes out now, with the env as part 0.
+fn xbp_hot(h: u64) -> u64 {
+    if xbp_live == 0 || h == 0 {
+        return 0;
+    }
+    if h > xpp_n || xbp_s != 0 {
+        return xbp_abort();
+    }
+    let t0 = imp_now_us();
+    let r = xbp_put(0, h);
+    if r == 1 {
+        r = xbp_flush();
+    }
+    xbp_us = wadd(xbp_us, wsub(imp_now_us(), t0));
+    return r;
+}
+
+// xe_exec_run returned the block executed: the rest of xpp_refs goes out.
+// When the refs sent are not the block's first ones (never expected: the
+// rounds keep the hot segment), the stream is aborted and sent again whole
+// from part 0 (pb_n_xagain).
+fn xbp_rest() -> u64 {
+    if xbp_live == 0 {
+        return 0;
+    }
+    let t0 = imp_now_us();
+    let r = xbp_rest1();
+    xbp_us = wadd(xbp_us, wsub(imp_now_us(), t0));
+    return r;
+}
+
+fn xbp_rest1() -> u64 {
+    let n = xpp_n;
+    if n > PR_MAXTX {
+        return xbp_abort();
+    }
+    let s = xbp_s;
+    let same = 1;
+    if s > n {
+        same = 0;
+    } else if s > 0 {
+        let c = s * 4;
+        same = mem_eq(mem_sl(bufaddr(xbp_refs), XPP_REFB, 0, c), mem_sl(bufaddr(xpp_refs), XPP_REFB, 0, c), c);
+    }
+    if same == 0 {
+        xbp_live = 0;
+        vg_bp_abort();
+        pb_n_xagain = wadd(pb_n_xagain, 1);
+        if vg_bp_open(xbp_view, xbp_ts) != 1 {
+            return 0;
+        }
+        xbp_live = 1;
+        s = 0;
+    }
+    if xbp_put(s, n) == 0 {
+        return 0;
+    }
+    return xbp_flush();
+}
+
+// The seal (digest out), before xe_fin_keep and the glue's journal and
+// channel 3 broadcast: the final part (the digest, the count) when the
+// stream carried exactly the block's xpp_n transactions, else aborted. 1
+// ended.
+@span(out, 32) fn xbp_close(out: u64) -> u64 {
+    if xbp_live == 0 {
+        return 0;
+    }
+    if xbp_s != xpp_n || vg_bp_stot != xpp_n {
+        return xbp_abort();
+    }
+    xbp_live = 0;
+    let t0 = imp_now_us();
+    let c = vg_bp_close(out);
+    xbp_us = wadd(xbp_us, wsub(imp_now_us(), t0));
+    if c != 1 {
+        pb_n_xabort = wadd(pb_n_xabort, 1);
+        return 0;
+    }
+    xbp_end = 1;
+    xbp_epoch = vg_bp_sep;
+    xbp_eview = vg_bp_sv;
+    xbp_si = vg_bp_si;
+    pb_n_xclose = wadd(pb_n_xclose, 1);
+    return 1;
+}
+
+// The glue declined the sealed block (not kept: never proposed): its ended
+// stream's abort part, so the peers drop it (vg_bp_unsend). 1 sent.
+fn xbp_unsend() -> u64 {
+    if xbp_end == 0 {
+        return 0;
+    }
+    xbp_end = 0;
+    pb_n_xunsend = wadd(pb_n_xunsend, 1);
+    return vg_bp_unsend(xbp_epoch, xbp_eview, xbp_si);
 }
 
 // Startup (node/val_glue.tl node_start calls it first, before any fork):

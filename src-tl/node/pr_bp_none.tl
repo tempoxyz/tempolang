@@ -3,7 +3,8 @@
 // offline builder, the voter and RPC drivers, the follower, the importer
 // and the tests): no stream ever opens, so node/import.tl's loop never
 // calls pb_tick (imp_bp_on stays 0), and no speculative build streams
-// (pb_sp_*, pb_fx_*).
+// (pb_sp_*, pb_fx_*). xe's (src-tl/xe/xe_glue.tl xbp_*: xe_pipe.tl and
+// xe_x3.tl call them, and the offline builder links those) none either.
 
 @deterministic;
 @total fn pb_open(view: View, ts_ms: Millis) -> u64 { return 0; }
@@ -20,3 +21,8 @@
 @total fn pb_fx_pump() -> u64 { return 0; }
 @total fn pb_fx_gone() -> u64 { return 0; }
 @total fn pb_sp_skip(view: View) -> u64 { return 0; }
+@total fn xbp_open(view: View, ts_ms: Millis) -> u64 { return 0; }
+@total fn xbp_hot(h: u64) -> u64 { return 0; }
+@total fn xbp_rest() -> u64 { return 0; }
+@total @span(out, 32) fn xbp_close(out: u64) -> u64 { return 0; }
+@total fn xbp_abort() -> u64 { return 0; }

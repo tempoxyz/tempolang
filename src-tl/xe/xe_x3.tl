@@ -3075,6 +3075,7 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
     // the block: [the hot segment][the rest in selection order]; after a
     // gas cut the hot segment alone, the rest back to the queue's head
     x3_order(n);
+    xbp_hot(h);                      // TL_SVER=1: those h are final, their part goes out (xe_glue.tl)
     let q = 0;
     while q < h && q < PR_MAXTX fuel PR_MAXTX {
         xpp_res[q] = 1 | (((load64(x3_cell(q)) >> 8) & X3_U32) << 32);
