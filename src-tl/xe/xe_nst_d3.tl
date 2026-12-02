@@ -521,3 +521,10 @@ fn xn_block_close(num: BlockNum, ok: u64) -> u64 {
     d3_xe_hist(num);
     return 0;
 }
+
+// Phase 2 (TL_XE_D3P2=1, node/state_disk3_xe.tl d3_xe_p2_start): xe's
+// regions mapped and owned before the store opens (xe/xe_in.tl xin_premap).
+// 1 when they are.
+fn xn_p2_regions() -> u64 {
+    return xin_premap();
+}

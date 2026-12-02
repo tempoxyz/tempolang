@@ -32,3 +32,9 @@ fn d3_xe_open() -> u64 {
 fn d3_xe_hist(num: BlockNum) -> u64 {
     return 0;
 }
+
+// TL_XE_D3P2's regions (node/state_disk3_xe.tl d3_xe_p2_regions): none
+// without the seam.
+fn d3_xe_p2_regions() -> u64 {
+    return 0;
+}
