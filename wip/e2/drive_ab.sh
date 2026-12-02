@@ -6,7 +6,7 @@ set -u
 mkdir -p ~/prof
 cd ~/tl
 log() { echo "e2 $(date -u +%H:%M:%S): $*"; }
-sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mdadm fio bpftrace sysstat >/dev/null 2>&1; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq linux-tools-$(uname -r) >/dev/null 2>&1 || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq linux-tools-generic >/dev/null 2>&1; log "perf: $(perf --version 2>&1 | head -1)"
+sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mdadm fio bpftrace sysstat fuse3 >/dev/null 2>&1; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq linux-tools-$(uname -r) >/dev/null 2>&1 || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq linux-tools-generic >/dev/null 2>&1; log "perf: $(perf --version 2>&1 | head -1)"
 for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo performance | sudo tee $g >/dev/null; done
 sudo mdadm --create /dev/md/data --run --level=0 --chunk=512 --raid-devices=2 /dev/nvme2n1 /dev/nvme3n1 >/dev/null 2>&1
 sudo mkfs.ext4 -q -F -E lazy_itable_init=0,lazy_journal_init=0 /dev/md/data && sudo mkdir -p /data && sudo mount -o noatime /dev/md/data /data && sudo chown ubuntu /data
