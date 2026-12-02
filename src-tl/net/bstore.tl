@@ -554,7 +554,7 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
     }
     bs_clear_tables();
     let hd = bs_g_hdr();
-    let wb = bs_g_wbuf();
+    let bwb = bs_g_wbuf();
     let fd = bs_sys_open(path);
     if sk_bad(fd) {
         bs_cap = 0;
@@ -606,7 +606,7 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
         bs_pread(hd, BS_HDR, last);
         let len = bs_rlen(hd);
         if len >= BS_HDR && len <= BS_RMAX {
-            if bs_pread(wb, len, last) == 0 || bs_sum(wb, len - BS_HDR) != bs_get64(wb + 56) {
+            if bs_pread(bwb, len, last) == 0 || bs_sum(bwb, len - BS_HDR) != bs_get64(bwb + 56) {
                 off = last;
             }
         }
