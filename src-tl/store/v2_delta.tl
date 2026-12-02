@@ -2161,15 +2161,24 @@ fn v2lu_wbit(l: u64, j: u64) -> u64 {
     return 0;
 }
 
+// TL_V2LU_KEEP=2's copy of the kept union (two V2LU_B arrays), mapped once.
+var v2lu_kready: u64;
+@once fn v2lu_kinit() -> u64 {
+    if v2lu_kready == 1 {
+        return 0;
+    }
+    v2lu_cka = mpt_block(V2LU_B, 1);
+    v2lu_cks = mpt_block(V2LU_B, 1);
+    v2lu_kready = 1;
+    return 0;
+}
+
 // TL_V2LU_KEEP=2: the kept union against one built again from every
 // layer, reference for reference; a difference halts (75). The rebuilt
 // one is the union after.
 fn v2lu_kcheck() -> u64 {
     v2lu_init();
-    if v2lu_cka == 0 {
-        v2lu_cka = mpt_block(V2LU_B, 1);
-        v2lu_cks = mpt_block(V2LU_B, 1);
-    }
+    v2lu_kinit();
     let na = v2lu_na;
     let ns = v2lu_ns;
     if na > V2LU_CAP || ns > V2LU_CAP || v2lu_cka == 0 || v2lu_cks == 0 {
