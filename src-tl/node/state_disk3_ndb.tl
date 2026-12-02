@@ -426,12 +426,16 @@ fn d3n_begin(ep: u64) -> u64 {
 
 // --- the merge child ---------------------------------------------------------------
 
-// store/v2_merge.tl's seam, in the merge child before its flip at block
-// m: the checkpoint of block m on every d3n_ck-th generation (or when the
-// WAL's live records pass half the ring), named in the superblock the
-// child flips. 0 (a checkpoint not due, or not made: the superblock keeps
-// the last one), or 1 when its write failed.
-fn ndb_ck_merge(m: u64) -> u64 {
+// store/v2_merge.tl's seams in a merge child of block m: at its start
+// (ndb_ck_start) the checkpoint of block m on every d3n_ck-th generation
+// (or when the WAL's live records pass half the ring), written while the
+// table is within NDB_R epochs of m; at its flip (ndb_ck_merge) the
+// superblock told of it. 0 (none due, or none made: the superblock keeps
+// the last one), or 1 when its write failed (the merge fails).
+var d3n_ckb: u64;                   // the child's checkpoint: its block + 1 (0: none)
+var d3n_ckg: u64;
+fn ndb_ck_start(m: u64) -> u64 {
+    d3n_ckb = 0;
     if d3n_mode != D3Ndb.On {
         return 0;
     }
@@ -457,13 +461,22 @@ fn ndb_ck_merge(m: u64) -> u64 {
         named = wadd(m, 1);
     }
     let rc = ndbc_write(1 + (gen & 1), gen, named, d3n_be[i], r, d3n_bs[i], d3n_bo[i]);
-    if rc == 2 {
+    if rc == 0 {
+        d3n_ckb = wadd(m, 1);
+        d3n_ckg = gen;
+    }
+    return 0;
+}
+
+fn ndb_ck_merge(m: u64) -> u64 {
+    if d3n_mode != D3Ndb.On || d3n_ckb != wadd(m, 1) {
         return 0;
     }
-    if rc != 0 {
-        return 1;
+    let i = m & (D3N_BR - 1);
+    if d3n_bb[i] != m {
+        return 0;
     }
-    v2_sb_ndb_set(gen, m, r, d3n_bs[i], d3n_bo[i]);
+    v2_sb_ndb_set(d3n_ckg, m, mpt_sl(bufaddr(d3n_br), 32768, 32 * i, 32), d3n_bs[i], d3n_bo[i]);
     return 0;
 }
 

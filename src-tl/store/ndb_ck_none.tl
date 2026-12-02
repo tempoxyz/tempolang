@@ -11,3 +11,7 @@
 @total fn ndb_ck_merge(block: u64) -> u64 {
     return 0;
 }
+
+@total fn ndb_ck_start(block: u64) -> u64 {
+    return 0;
+}

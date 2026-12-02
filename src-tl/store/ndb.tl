@@ -45,6 +45,12 @@ const NDB_VE = 64;
 const NDB_VB = 134217728;           // NDB_NV * NDB_VE
 const NDB_HB = 4096;
 const NDB_NOW = 18446744073709551614;   // ndb_get_at's epoch for the newest
+// A cell whose value went to zero at epoch z is reused for a new key from
+// epoch z + NDB_R on (one new seen key and one zeroed per expiring-nonce
+// transaction: without reuse the table fills); a reader more than NDB_R
+// epochs behind the epoch applied is refused (2: pin newer), as a reused
+// cell no longer names the key it read.
+const NDB_R = 16;
 // ndb_put's errors (the caller stops the store: node/state_disk3_ndb.tl)
 const NDB_E_MAP = 1;                // used before ndb_init
 const NDB_E_FULL = 2;               // past NDB_MAX live keys
@@ -174,6 +180,43 @@ fn ndb_clear() -> u64 {
     return NDB_NC;
 }
 
+// The cell for a write of hs at epoch e among the cells at t: hs's own
+// when live (ndb_fk 1), else the first dead cell on its probe that may be
+// reused at e (ndb_fk 2: zero since an epoch at least NDB_R before e),
+// else the empty cell that ends the probe (ndb_fk 0); NDB_NC when full.
+var ndb_fk: u64;
+@span(t, NDB_TB, hs, 32) fn ndb_find_w(t: u64, hs: u64, e: u64) -> u64 {
+    let i = ndb_home(hs);
+    let reuse = NDB_NC;
+    let n = 0;
+    while n < NDB_NC fuel 8388608 {
+        let c = ndb_cellp(t, i);
+        let w = load64(c);
+        if w == 0 {
+            if reuse != NDB_NC {
+                ndb_fk = 2;
+                return reuse;
+            }
+            ndb_fk = 0;
+            return i;
+        }
+        if pf_cmp(mpt_sl(c, NDB_CE, 16, 32), hs) == 1 {
+            ndb_fk = 1;
+            return i;
+        }
+        if reuse == NDB_NC && (w & 1) == 0 && wadd(w >> 1, NDB_R) <= wadd(e, 1) && v3t_zero(mpt_sl(c, NDB_CE, 48, 32)) == 1 {
+            reuse = i;
+        }
+        i = (i + 1) & (NDB_NC - 1);
+        n = n + 1;
+    }
+    if reuse != NDB_NC {
+        ndb_fk = 2;
+        return reuse;
+    }
+    return NDB_NC;
+}
+
 // The nonzero count after a value went from old (1 nonzero) to v32.
 @span(v32, 32) fn ndb_nz(old: u64, v32: u64) -> u64 {
     let nz = ndb_hget(4);
@@ -194,13 +237,25 @@ fn ndb_clear() -> u64 {
     if ndb_t == 0 || ndb_v == 0 || ndb_h == 0 {
         return NDB_E_MAP;
     }
-    let i = ndb_find(ndb_t, hs);
+    let i = ndb_find_w(ndb_t, hs, e);
     if i >= NDB_NC {
         return NDB_E_FULL;
     }
     let c = ndb_cellp(ndb_t, i);
     let w = load64(c);
     let st = wadd(e, 1) << 1;
+    if ndb_fk == 2 {
+        // a dead cell taken over: the new key absent before e
+        store64(c, w | 1);
+        xo_fence();
+        std_bytes_cp32(mpt_sl(c, NDB_CE, 16, 32), hs);
+        std_bytes_cp32(mpt_sl(c, NDB_CE, 48, 32), v32);
+        store64(c + 8, 0);
+        xo_fence();
+        store64(c, st);
+        ndb_nz(0, v32);
+        return 0;
+    }
     if w == 0 {
         let live = ndb_hget(3);
         if live >= NDB_MAX {
@@ -302,6 +357,9 @@ fn ndb_clear() -> u64 {
     let it = 0;
     while it < 1048576 fuel 1048576 {
         it = it + 1;
+        if e != NDB_NOW && wadd(e, NDB_R) < ndb_epoch() {
+            return 2;
+        }
         let i = ndb_find(ndb_t, hs);
         if i >= NDB_NC {
             v3t_z32(out32, 32, 0);
@@ -317,8 +375,9 @@ fn ndb_clear() -> u64 {
             xo_fence();
             std_bytes_cp32(out32, mpt_sl(c, NDB_CE, 48, 32));
             let pv = load64(c + 8);
+            let same = pf_cmp(mpt_sl(c, NDB_CE, 16, 32), hs);
             xo_fence();
-            if load64(c) == w0 {
+            if load64(c) == w0 && same == 1 {
                 if (w0 >> 1) <= wadd(e, 1) || ndb_canary == 2 {
                     return 1;
                 }
@@ -370,6 +429,9 @@ fn ndb_clear() -> u64 {
     let it = 0;
     while it < 1048576 fuel 1048576 {
         it = it + 1;
+        if e != NDB_NOW && wadd(e, NDB_R) < ndb_epoch() {
+            return 2;
+        }
         let c = ndb_cellp(ndb_t, i);
         let w0 = load64(c);
         if w0 == 0 {

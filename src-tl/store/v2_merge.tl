@@ -709,6 +709,10 @@ fn v2e_adoptions() -> u64 {
 // In the child: the merge, then exit with its code (never returns).
 fn v2m_child(ppid: u64) -> ! {
     v2wd_pdeath(ppid);
+    // the NDB checkpoint of this merge's block, written while its table is
+    // still near it (store/ndb_ck_none.tl's seam; named at the flip,
+    // ndb_ck_merge)
+    ndb_ck_start(v2_blk);
     // the kept (unfinalized) segments are this copy's to undo: the merge
     // roots the finalized state
     v2_seg_clear();

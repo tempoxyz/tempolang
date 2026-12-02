@@ -19,7 +19,12 @@
 // plus one (the load refuses it), 2 readers ignore versions (store/ndb.tl
 // ndb_canary), 3 the replay stops one record early.
 
-const NU = 65536;
+const NU = 131072;
+// keys are born NB an epoch and live NW epochs (written at birth, then by
+// mix's rule, zeroed at NW): the seen set's shape, so dead cells are taken
+// over by new keys (store/ndb.tl NDB_R) and the table stays bounded
+const NB = 512;
+const NW = 50;
 const OPS_MASK = 7;
 
 var nd_seed: u64;
@@ -41,6 +46,16 @@ fn nd_mix(i: u64, e: u64) -> u64 {
 // The value key i takes at epoch e (0: zero), or all ones when e writes no
 // value to it.
 fn nd_w(i: u64, e: u64) -> u64 {
+    let b = i / NB;
+    if e < b || e > wadd(b, NW) {
+        return 18446744073709551615;
+    }
+    if e == b {
+        return wadd((i << 32) | e, 1);
+    }
+    if e == wadd(b, NW) {
+        return 0;
+    }
     let m = nd_mix(i, e);
     if (m & OPS_MASK) != 0 {
         return 18446744073709551615;
@@ -54,6 +69,9 @@ fn nd_w(i: u64, e: u64) -> u64 {
 // The value of key i at epoch e (the newest write at or before it; 0 none).
 fn nd_at(i: u64, e: u64) -> u64 {
     let x = e;
+    if x > wadd(i / NB, NW) {
+        return 0;
+    }
     let n = 0;
     while x > 0 && n < 1048576 fuel 1048576 {
         let v = nd_w(i, x);
@@ -153,8 +171,16 @@ fn nd_reader(stop: u64) -> ! {
             xo_pause();
         } else {
         z = wadd(wmul(z, 6364136223846793005), 1442695040888963407);
-        let i = (z >> 20) & (NU - 1);
         let e = pe - ((z >> 50) & 3);
+        let lo = 0;
+        if e > NW + 1 {
+            lo = wmul(wsub(e, NW + 1), NB);
+        }
+        let sp = wsub(wmul(wadd(e, 1), NB), lo);
+        if sp == 0 {
+            sp = 1;
+        }
+        let i = wadd(lo, (z >> 20) % sp) & (NU - 1);
         let r = nd_check(i, e, e, 9);
         if r == 2 {
             gone = gone + 1;
@@ -201,7 +227,7 @@ fn main() -> u64 {
     ndb_init();
     nd_hk = mpt_block(NU * 32, 1);
     let i = 0;
-    while i < NU fuel 65536 {
+    while i < NU fuel 131072 {
         nd_enc(bufaddr(nd_k32), i);
         st_keccak256(bufaddr(nd_k32), 32, nd_key(i));
         i = i + 1;
@@ -230,8 +256,12 @@ fn main() -> u64 {
     let e = 1;
     while e <= ep && e <= 100000 fuel 100001 {
         ndbw_begin();
-        let k = 0;
-        while k < NU fuel 65536 {
+        let k0 = 0;
+        if e > NW + 1 {
+            k0 = wmul(wsub(e, NW + 1), NB);
+        }
+        let k = k0;
+        while k < wmul(wadd(e, 1), NB) && k < NU fuel 131072 {
             let v = nd_w(k, e);
             if v != 18446744073709551615 {
                 nd_enc(bufaddr(nd_v32), v);
@@ -254,7 +284,11 @@ fn main() -> u64 {
         // every key once in a while, else a sample
         let c = 0;
         while c < 512 fuel 512 {
-            let x = nd_mix(c, wadd(e, 1000000)) & (NU - 1);
+            let sp = wsub(wmul(wadd(e, 1), NB), k0);
+            if sp == 0 {
+                sp = 1;
+            }
+            let x = wadd(k0, nd_mix(c, wadd(e, 1000000)) % sp) & (NU - 1);
             nd_check(x, NDB_NOW, e, 1);
             if e > 2 {
                 if nd_check(x, e - 1, e - 1, 2) == 2 {
@@ -303,7 +337,7 @@ fn main() -> u64 {
         nd_fail(5, ndb_block(), upto, 0, 0);
     }
     i = 0;
-    while i < NU fuel 65536 {
+    while i < wmul(wadd(rr, 1), NB) && i < NU fuel 131072 {
         nd_check(i, NDB_NOW, rr, 6);
         i = i + 1;
     }
