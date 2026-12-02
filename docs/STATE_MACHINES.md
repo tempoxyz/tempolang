@@ -1433,7 +1433,7 @@ So the live xe roots are: in memory, store/state_r3.tl's record stream (xn_root_
 - Proposed explicit form: unit XnMark = xn_jmark; on x3_jm and x3_inv's start (types only, byte-identical); sealed X3Tagged for the parent check would need a token through x3_hot's paths (code change).
 
 ### Verifier side of the seam
-- Where: node/import.tl:6732-6745 (verify: state_root_pre on root-every blocks, trie_root, receipts root compared with the header's), xe/xe_x3v.tl (TL_XE_VERIFY: xe_vfy_begin :426, xe_vfy_end :531), x3v_on 0 unread / 1 off / 2 on (:69).
+- Where: node/import.tl:6732-6745 (verify: state_root_pre on root-every blocks, trie_root, receipts root compared with the header's), xe/xe_x3v.tl (TL_XE_VERIFY: xe_vfy_begin :426, xe_vfy_end :531), x3v_on, the machine X3vOn (Unread, Off = 1, On = 2; Unread -> Off -> On).
 - Owner: L importing a peer's block (vt_apply).
 - States: as the cache row above; x3v_on read once.
 - Invariants: the verifier's receipts root still goes through trie_root (mpt_root), not xsl_mpt_root (b4ee0d4 changed the build only), and both must give the same bytes (tests/xe_seal mode 1 compares them); the hot run's writes go in only through imp_execute1's plain verify branch, else the import runs every transaction and the cache is dropped.
@@ -1631,7 +1631,7 @@ var xe_mode: XeModeOk;                  // a store elsewhere (refck_x3's) is 115
 
 ### TL_XE_VERIFY (0 / 1 / 2): a peer block's leading hot run on the kernel
 - Where: xe_x3v.tl:85 x3v_enabled (key :68). Hooks xe_vfy_begin :426 and xe_vfy_end :531, called at node/voter.tl:1078-1080 around a peer block's imp_execute.
-- Globals: x3v_on (:69: 0 unread, 1 off, 2 on), x3v_log (:70: TL_XE_VERIFY=2 also prints an XVB line per block).
+- Globals: x3v_on (the machine X3vOn: Unread, Off = 1, On = 2), x3v_log (:70: TL_XE_VERIFY=2 also prints an XVB line per block).
 - Default: on with TL_XE=3 (x3v_enabled reads TL_XE for it), off under any other TL_XE. 0 is off, 1 and 2 are on, other values are off.
 - Effective only if xe_mode == 3, xpp_busy == 0 and x3v_enabled (:430). With xe_x4 == 1 it counts xv_fall and returns (:433-436: Z builds only the leader's receipts). The import's xok must also be 2 (import.tl:6526).
 - Owner: the consensus process when it verifies a peer's block. That is any validator while it is not running its own proposal, not a "follower" role check: nothing tests a role, only xpp_busy.
