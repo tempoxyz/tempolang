@@ -152,3 +152,25 @@ jobs:
           GROUP: xe
           ONLY: ${{ matrix.only }}
         run: bash scripts/test.sh
+
+  # scripts/test.sh's disk group, xe_nst alone: the disk3 driver over xe's
+  # state files (tests/node/state_disk3/xe_nst.sh). It went red on main
+  # unseen once (#1031, fixed by #1090) and takes about a minute.
+  disk:
+    name: disk xe_nst
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: xe_nst
+        env:
+          GROUP: disk
+          ONLY: xe_nst
+        run: bash scripts/test.sh
