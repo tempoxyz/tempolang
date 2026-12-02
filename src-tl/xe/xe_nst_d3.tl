@@ -80,6 +80,11 @@ fn xn_hk_on() -> u64 {
 }
 
 @span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_h(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
+    // phase 2: the write front, as xn_wr's (one writer per key: xe's
+    // write set, never the record table)
+    if xn_wfront_on() == 1 {
+        return xn_wr_p2(a20, k32, v32);
+    }
     if bk_state_sstore_zh(a20, k32, v32, t32, 0) != IfRes.Ok {
         return 0;
     }
@@ -92,6 +97,11 @@ fn xn_hk_on() -> u64 {
 // xn_wr_h when the caller already proved the slot's parent-state value is
 // zero (x3_put_nonce on a fresh seen entry or an empty ring slot).
 @span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_hz(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
+    // phase 2: the write front, as xn_wr's (one writer per key: xe's
+    // write set, never the record table)
+    if xn_wfront_on() == 1 {
+        return xn_wr_p2(a20, k32, v32);
+    }
     if bk_state_sstore_zh(a20, k32, v32, t32, 1) != IfRes.Ok {
         return 0;
     }
