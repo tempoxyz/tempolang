@@ -126,7 +126,6 @@ src-tl/crypto/secp256k1.tl	ecv_sqrt	jit_cpu	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_word	region_global	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_cpuid	jit_cpu	crypto
 src-tl/crypto/sha256.tl	sha256_blocks	jit_cpu	crypto
-src-tl/crypto/sha256.tl	sha256_update	byte_loop	crypto
 src-tl/crypto/x86_jit.tl	xj_end	syscall	crypto
 src-tl/crypto/x86_jit.tl	xj_copy	jit_cpu	crypto
 src-tl/crypto/x86_jit.tl	xj_probe	jit_cpu	crypto
@@ -232,7 +231,6 @@ src-tl/exec/state.tl	sx_lw	region_param	regions
 src-tl/exec/state.tl	sx_lw_set	region_param	regions
 src-tl/exec/state.tl	sx_rsort	arena_alloc	regions
 src-tl/exec/state.tl	sx_wset64	region_param	regions
-src-tl/exec/state.tl	sx_bytes_copy	byte_loop	crypto
 src-tl/exec/state.tl	sx_ahash_of	region_param	regions
 src-tl/exec/state.tl	sx_ah	region_global	regions
 src-tl/exec/state.tl	sx_ah_set	region_global	regions
@@ -289,7 +287,6 @@ src-tl/exec/word.tl	w_push_be	region_param	regions
 src-tl/exec/word.tl	w_load_be32	region_param	regions
 src-tl/exec/word.tl	w_store_be32	region_param	regions
 src-tl/exec/word.tl	w_from_be	region_param	regions
-src-tl/fetch_live/linux.tl	fl_len	byte_loop	crypto
 src-tl/fetch_live/linux.tl	fl_sp	region_param	regions
 src-tl/fetch_live/linux.tl	fl_sys	syscall	sys
 src-tl/interp.tl	ip_win	region_param	regions
@@ -303,8 +300,6 @@ src-tl/lib/json.tl	j_ib	region_global	regions
 src-tl/lib/json.tl	j_node	region_global	regions
 src-tl/lib/json.tl	j_sptr	region_global	regions
 src-tl/lib/json.tl	j_kbuf	region_global	regions
-src-tl/lib/json.tl	j_hex_word	byte_loop	crypto
-src-tl/lib/json.tl	j_hex_bytes	byte_loop	crypto
 src-tl/lib/mem.tl	mem_alloc64	arena_alloc	regions
 src-tl/lib/mem.tl	mem_sl	region_param	regions
 src-tl/lib/mem.tl	mem_at	region_param	regions
@@ -341,7 +336,6 @@ src-tl/net/stream.tl	ns_cp_open	call_unchecked	regions
 src-tl/node/codec.tl	pool_span	region_global	regions
 src-tl/node/fin.tl	nfin_id96	region_global	regions
 src-tl/node/fin.tl	nfin_sl	region_param	regions
-src-tl/node/handler.tl	hd_eq	byte_loop	crypto
 src-tl/node/handler.tl	hd_cto_at	region_global	regions
 src-tl/node/handler.tl	hd_cdata_at	region_global	regions
 src-tl/node/handler.tl	hd_envp	region_global	regions
@@ -469,7 +463,6 @@ src-tl/store/trie_async.tl	pv_child	region_global	regions
 src-tl/store/trie_async.tl	pv_flush_touched	region_global	regions
 src-tl/store/trie_async.tl	pv_big_rec	region_global	regions
 src-tl/store/trie_async.tl	pv_phase_s	region_global	regions
-src-tl/store/trie_async.tl	pv_acct_leaf	byte_loop	crypto
 src-tl/store/trie_async.tl	pv_phase_a1	region_global	regions
 src-tl/store/trie_async.tl	pv_phase_a2	region_global	regions
 src-tl/store/trie_async.tl	pv_block	region_global	regions
