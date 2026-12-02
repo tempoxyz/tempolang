@@ -989,7 +989,7 @@ if [ -f tests/node/body_trie/run.sh ] && grp node && want body_trie; then
   took body_trie
 fi
 
-# The builder ring's occupancy hold (TL_MP_OCC_HOLD=1, node/mempool.tl
+# The builder ring's occupancy hold (on by default, node/mempool.tl
 # MP_OCC_LIM) under a burst: the pipelined disk3 validator (PIPE_PROPOSE=1,
 # TL_PIPE=1) fed 300,988 transfers at 96k tx/s (tests/node/pipe_devnet
 # PER=300 CHUNK=24000, step 1) includes every one. Without the hold the
@@ -997,7 +997,7 @@ fi
 # strands their senders' later nonces until the TTL (193-240k included).
 if [ -f tests/node/pipe_devnet/run.sh ] && grp node && want pd_occ && command -v python3 > /dev/null; then
   if env -u BIN PIPE_PROPOSE=1 STATE_FILES=disk3 sh scripts/node-devnet/build-validator.sh seed/tlc "$T/pd_occ_val" > "$T/pd_occ_build.log" 2>&1 &&
-    VAL="$T/pd_occ_val" VAL_STATE=disk3 VAL_ENV="TL_PIPE=1 TL_D3_R3=1 TL_MP_OCC_HOLD=1" SPEC= STEPS=1 PER=300 EXP=1000 CHUNK=24000 VAL_K=450 GAS_LIMIT=3000000000 TIMEOUT=300 bash tests/node/pipe_devnet/run.sh > "$T/pd_occ.log" 2>&1; then
+    VAL="$T/pd_occ_val" VAL_STATE=disk3 VAL_ENV="TL_PIPE=1 TL_D3_R3=1" SPEC= STEPS=1 PER=300 EXP=1000 CHUNK=24000 VAL_K=450 GAS_LIMIT=3000000000 TIMEOUT=300 bash tests/node/pipe_devnet/run.sh > "$T/pd_occ.log" 2>&1; then
     ok "pd_occ ($(grep -h 'chain holds' "$T/pd_occ.log" | cut -c11-80))"
   else bad pd_occ "$(grep -h 'FAIL' "$T/pd_occ.log" "$T/pd_occ_build.log" 2> /dev/null | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took pd_occ

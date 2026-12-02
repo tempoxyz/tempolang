@@ -273,7 +273,7 @@ fn vr_hold_tick(now: u64) -> u64 {
     // MP_OCC_LIM, released below three quarters of it
     let ho = 0;
     if mp_occ() == 1 {
-        ho = vrh_want(vr_occ_cnt(), MP_OCC_LIM, vrh_ho);
+        ho = vrh_want(vr_occ_cnt(), mp_occ_lim, vrh_ho);
         if ho == 1 && vrh_ho == 0 {
             vrh_n_occ = wadd(vrh_n_occ, 1);
         }
