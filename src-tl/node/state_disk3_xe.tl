@@ -1005,6 +1005,7 @@ fn d3_xe_close(num: BlockNum) -> XcClosed {
     let bn = d3s_bn;
     r3_close(r3_prod(D3sProd.Close), bn);
     d3s_bn = wadd(bn, 1);
+    d3s_pv_close(num);
     d3e_lnum = num;
     d3e_lbn = bn;
     return 1;

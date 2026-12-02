@@ -629,7 +629,83 @@ evict_runs() {
   done
   if [ $caught -ge 1 ]; then ok "stager eviction canary 7 (a kept bucket past the view advance) caught at run $caught"; else bad "stager eviction canary 7 not caught in 40 runs"; fi
 }
+# TL_D3_R3_PROV=4 and 5 (node/state_disk3_r3.tl d3s_pv_move): the provider
+# starts at 3 and moves to 0 once: at the first restart past the budget
+# (5: the stager forks the new workers at 0), or in place at a close, every
+# worker told by a record (4: a worker's footprint at 1% of a budget of
+# 1,500 live units, TL_D3_R3_PVFP=1, so the move comes before the first
+# restart and the restarts after it fork at 0; or, with the footprint off
+# and a budget of 20,000, the reveals' window at TL_D3_R3_PVRV=1 a close
+# over TL_D3_R3_PVN=2 closes). At 1 and 2
+# workers, merge and stream, every G, E, R and C line alike with
+# TL_D3H_CHECK=1, the move's line printed once with its trigger. Without the
+# stager (no budget restart) the reveals' move in place, inline and at 4
+# workers, alike too. PROV_ONLY=1: only these.
+pv_line() { # out trigger: 0 when the move's line is there once, with its trigger
+  [ "$(grep -c '^state_disk3: r3 provider auto -> 0 at block ' "$1")" = 1 ] && grep -q "^state_disk3: r3 provider auto -> 0 at block [0-9][0-9]* ($2)$" "$1"
+}
+PVRATE="TL_D3_R3_PROV=4 TL_D3_R3_PVFP=0 TL_D3_R3_PVRV=1 TL_D3_R3_PVN=2 TL_D3_R3_PVSK=0"
+prov_runs() {
+  for mode in merge stream; do
+    for R in 1 2; do
+      for s in 1 2; do
+        # at the first restart (64 units: one every few closes)
+        xrest_one "stager PROV auto (restart, $mode) R=$R" TL_D3_R3_W=$R TL_D3X_SETTLE=$mode TL_D3H_CHECK=1 TL_D3_R3_PROV=5
+        if pv_line "$W/x.out" restart; then ok "stager PROV auto (restart, $mode) R=$R seed $s: $(grep -m1 '^state_disk3: r3 provider auto' "$W/x.out")"
+        else bad "stager PROV auto (restart, $mode) R=$R seed $s: $(grep -c '^state_disk3: r3 provider auto' "$W/x.out" || :) move lines $(grep -m1 '^state_disk3: r3 provider auto' "$W/x.out" || :)"; fi
+        # in place: the footprint's at a budget of 1,500 units, so the move
+        # comes first and the restarts after it fork the workers at 0; the
+        # reveals' at 20,000 (it waits for the warm-up, which a restart
+        # every few closes can outrun), no restart needed
+        for v in footprint reveals; do
+          e="TL_D3_R3_PROV=4 TL_D3_R3_PVFP=1 TL_D3_R3_XU=1500"
+          xmin=1
+          [ "$v" = reveals ] && e="$PVRATE TL_D3_R3_XU=20000" && xmin=0
+          "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
+          cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+          rx=0
+          # shellcheck disable=SC2086
+          env TL_D3_R3=1 TL_D3_STX=1 TL_D3X_SLOW=2 TL_D3_R3_W=$R TL_D3X_SETTLE=$mode TL_D3H_CHECK=1 $e "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+          xr=$(stx "$W/x.out" xrest || :)
+          if [ "$rx" = 0 ] && pv_line "$W/x.out" "$v" && [ "${xr:-0}" -ge "$xmin" ]; then cmp_runs "stager PROV auto ($v, $mode) R=$R seed $s ($xr restarts): $(grep -m1 '^state_disk3: r3 provider auto' "$W/x.out")" "$W/f.out" "$W/x.out"
+          else bad "stager PROV auto ($v, $mode) R=$R seed $s: exit $rx, restarts ${xr:-none}, $(grep -c '^state_disk3: r3 provider auto' "$W/x.out" || :) move lines $(grep -m1 'state_disk3: r3 provider auto\|r3 failed' "$W/x.out" || :)"; fi
+        done
+      done
+    done
+  done
+  for R in 0 4; do
+    for s in 1 2; do
+      "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
+      cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+      rx=0
+      # shellcheck disable=SC2086
+      env TL_D3_R3=1 TL_D3_R3_W=$R TL_D3H_CHECK=1 $PVRATE "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+      if [ "$rx" = 0 ] && pv_line "$W/x.out" reveals; then cmp_runs "PROV auto (reveals, no stager) R=$R seed $s: $(grep -m1 '^state_disk3: r3 provider auto' "$W/x.out")" "$W/f.out" "$W/x.out"
+      else bad "PROV auto (reveals, no stager) R=$R seed $s: exit $rx $(grep -m1 'state_disk3: r3 provider auto\|r3 failed' "$W/x.out" || :)"; fi
+    done
+  done
+}
+# TL_D3_R3_SHARE=P (node/state_disk3_r3.tl d3s_mib_def): the default
+# per-worker budget is P percent of the process's memory over the workers
+# (25 when unset, 0 or past 100), so 50 doubles it (within a MiB), and an
+# explicit TL_D3_R3_MIB wins.
+share_runs() {
+  local m
+  m=""
+  for e in "" TL_D3_R3_SHARE=25 TL_D3_R3_SHARE=50 TL_D3_R3_SHARE=0 "TL_D3_R3_SHARE=50 TL_D3_R3_MIB=777"; do
+    cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+    # shellcheck disable=SC2086
+    env TL_D3_R3=1 TL_D3_STX=1 TL_D3_R3_W=2 $e "$W/s3" 40 1 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || :
+    m="$m $(sed -n 's/^state_disk3: r3 roots, workers 2 restart MiB a worker \([0-9]*\).*/\1/p' "$W/x.out" | head -1)"
+  done
+  # shellcheck disable=SC2086
+  set -- $m
+  if [ $# = 5 ] && [ "$1" = "$2" ] && [ "$1" = "$4" ] && [ $(( $3 - 2 * $1 )) -le 1 ] && [ $(( 2 * $1 - $3 )) -le 1 ] && [ "$5" = 777 ]; then ok "TL_D3_R3_SHARE: MiB a worker unset/25/50/0/MIB=777:$m"
+  else bad "TL_D3_R3_SHARE: MiB a worker unset/25/50/0/MIB=777:$m"; fi
+}
 xrest_runs() {
+  share_runs
+  prov_runs
   for R in 1 2; do
     for s in 1 2; do
       xrest_one "stager restart R=$R" TL_D3_R3_W=$R
@@ -749,6 +825,13 @@ if [ -n "${SX_ONLY:-}" ]; then
 fi
 if [ -n "${EVICT_ONLY:-}" ]; then
   evict_runs
+  echo "state_disk3: $PASS passed, $FAIL failed"
+  [ "$FAIL" = 0 ]
+  exit
+fi
+if [ -n "${PROV_ONLY:-}" ]; then
+  share_runs
+  prov_runs
   echo "state_disk3: $PASS passed, $FAIL failed"
   [ "$FAIL" = 0 ]
   exit

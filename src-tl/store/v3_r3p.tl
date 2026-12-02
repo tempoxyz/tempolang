@@ -1039,3 +1039,20 @@ fn r3p_advance(view: u64) -> u64 {
     return 0;
 }
 unitless r3p_advance.view "the provider's own view token (disk3: a store generation; the test driver: a slot index), not a quantity";
+
+// r3's provider mode (store/r3.tl r3_pmode), in a worker at a point of its
+// stream (disk3's TL_D3_R3_PROV=4 or 5: 3 to 0 at a close): v3p_pmode from
+// here on. Nothing kept is of another mode: under bit 0 no bucket was kept
+// (v3p_cread refuses before it reads), and the bucket it keeps from here on
+// is read from the same view the leaves answers were; the last answer's
+// leaves and the kept bucket are dropped all the same, so the first
+// question after it reads afresh. Counted (v3p_n_mode).
+var v3p_n_mode: u64;
+
+fn r3p_mode(m: u64) -> u64 {
+    v3p_pmode = m & 3;
+    v3p_ok = V3pAns.Stale;
+    v3p_cv = V3pCache.Stale;
+    v3p_n_mode = wadd(v3p_n_mode, 1);
+    return 0;
+}

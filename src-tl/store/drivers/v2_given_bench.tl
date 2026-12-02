@@ -359,6 +359,12 @@ unitless gb_ms "prints nanoseconds as milliseconds and returns 0, not a time";
 }
 unitless r3p_advance.view "the provider's own view token (disk3: a store generation; the test driver: a slot index), not a quantity";
 
+// r3's provider mode (store/r3.tl r3_pmode): this provider answers one
+// way, so a mode changes nothing.
+@total fn r3p_mode(m: u64) -> u64 {
+    return 0;
+}
+
 // r3's read-ahead (store/r3.tl r3_pf_scan): this provider reads no device,
 // so hints do nothing.
 @total fn r3p_pf_open() -> u64 {

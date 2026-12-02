@@ -142,6 +142,9 @@ const D3X_PUB_HANDED = 1;
 // the validator's wait word: bumped after every take and by a failure (with
 // ERR set first), so a failure changes the word d3x_wait1 sleeps on (stager)
 const D3X_TBELL = 392;
+// the provider's mode the next workers fork at, + 1 (0: the stager's own;
+// node/state_disk3_r3.tl TL_D3_R3_PROV=4 and 5) (validator)
+const D3X_R3PM = 400;
 
 // The stager role of this process (docs/engine/disk3_states.md machine 17's
 // stored part): Off (no stager: the store is this process's own), Leader
@@ -1877,6 +1880,7 @@ fn d3x_r3_request(nw: u64, fl: u64) -> u64 {
     let n = wadd(d3x_cr(D3X_R3ACK), 1);
     d3x_cw(D3X_R3ARG, nw);
     d3x_cw(D3X_R3FL, fl);
+    d3x_cw(D3X_R3PM, wadd(v3p_pmode, 1));
     d3x_cw(D3X_R3REQ, n);
     d3x_bell(D3X_BELL_REQ);
     // the wait sleeps on the ACK it checked: an answer stored after that
@@ -2072,6 +2076,12 @@ fn d3x_r3_fork(q: u64) -> u64 {
     // the test builds' canary: r3's own region read-only too
     // (tests/d3_canary.tl)
     ron = d3t_x_ro(ron);
+    // the validator's provider mode (TL_D3_R3_PROV=4 and 5 move it), which
+    // the workers inherit
+    let pm = d3x_cr(D3X_R3PM);
+    if pm != 0 {
+        r3p_mode(wsub(pm, 1));
+    }
     if r3_fork_workers(nw, fl, bufaddr(d3x_ro), ron) != 0 {
         return d3x_fail(97);
     }

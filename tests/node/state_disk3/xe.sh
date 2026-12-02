@@ -148,6 +148,31 @@ for s in $(seq 1 "$SEEDS"); do
   done
 done
 if [ "$T_XRS" -gt 0 ] && [ "$T_XRC" -gt 0 ]; then ok "r3 restarts: $T_XRS, $T_XRC with entries caught up"; else bad "r3 restarts: $T_XRS, $T_XRC with entries caught up (each must be > 0)"; fi
+# TL_D3_R3_PROV=4 and 5 under xe (node/state_disk3_r3.tl d3s_pv_move,
+# called from d3_xe_close and d3s_xrestart): the provider moves from 3 to 0
+# once, at the first restart past the budget (5, 64 units), or in place at
+# an xe close when the reveals' window averages TL_D3_R3_PVRV=1 a close
+# over 2 closes (4, footprint off, 1,500 units: the restarts after it fork
+# at 0). At 1 and 4 workers every line alike, the move's line once with its
+# trigger.
+for s in 1 2; do
+  "$W/xf" "$STEPS" "$s" "$W/d1.bin" < "$W/g.lines" > "$W/f.out"
+  for R in 1 4; do
+    for v in restart reveals; do
+      e="TL_D3_R3_PROV=5 TL_D3_R3_XU=64"
+      [ "$v" = reveals ] && e="TL_D3_R3_PROV=4 TL_D3_R3_PVFP=0 TL_D3_R3_PVRV=1 TL_D3_R3_PVN=2 TL_D3_R3_PVSK=0 TL_D3_R3_XU=1500"
+      # shellcheck disable=SC2086
+      rc=0; XARGS="0 0 8" x3run "$W/d.out" "$s" TL_D3_R3_W=$R TL_D3X_SLOW=2 $e || rc=$?
+      t="PROV auto ($v) seed $s R=$R"
+      pl=$(cat "$W/d.out" "$W/d.out.err" | grep '^state_disk3: r3 provider auto -> 0 at block ' || :)
+      if [ "$rc" != 0 ]; then bad "$t: exit $rc: $(grep -h -m1 'state_disk3\|xe ' "$W/d.out.err" "$W/d.out" | head -1)"; continue; fi
+      if [ "$(echo "$pl" | grep -c "($v)$")" = 1 ] && [ "$(echo "$pl" | wc -l)" = 1 ]; then cmp_runs "$t ($(grep -c '^state_disk3: r3 restart ' "$W/d.out") restarts): $pl" "$W/f.out" "$W/d.out"
+      else bad "$t: move lines: $(echo "$pl" | tr '
+' ' ')"; fi
+      [ "$(last "$W/d.out" fail)" = 0 ] || bad "$t: driver checks: $(tail -1 "$W/d.out")"
+    done
+  done
+done
 # A canary bites only at a restart that catches entries up, so each one
 # runs over up to 2 x SEEDS seeds (it stops at the first that catches it)
 # and must have reached that precondition: at least XCAN_MIN restarts with

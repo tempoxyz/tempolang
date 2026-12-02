@@ -200,6 +200,7 @@ enum R3Rec {
     Move,                // version @8: the split table's next version (r3_plan, r3_apply_move)
     Proof,               // a key's path asked for (r3_pf_rec): st, sum, last, request @8 | owner @16 | key @48 | batch @80
     Prof,                // close nb @8 (r3_prof)
+    Pmode,               // the provider's mode m @8 (r3_pmode)
 }
 
 // account flags (root block w7)
@@ -6074,6 +6075,9 @@ var r3_cst: [u64; 8];     // close sub-phases (r3_wstat 34..): 0 hot marks ns, 1
         } else if kind == R3Rec.Prof {
             r3_apply_prof();
             tail = tail + 1;
+        } else if kind == R3Rec.Pmode {
+            r3p_mode(pf_r64(bufaddr(r3_rec), 256, 8));
+            tail = tail + 1;
         } else if kind == R3Rec.Close {
             let bn = pf_r64(bufaddr(r3_rec), 256, 8);
             r3_cst[5] = wadd(r3_cst[5], wsub(head, tail));
@@ -8682,6 +8686,28 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
 }
 
 var r3_nevict: u64;       // EVICT records the producer published
+
+// The provider's mode from here on (r3p_mode: disk3's TL_D3_R3_PROV, which
+// moves it once, at a close, under TL_D3_R3_PROV=4 or 5): every worker
+// takes it at this point of its stream, so the records before it are
+// answered in the old mode and the ones after it in the new. A mode
+// changes how the provider answers a question (a bucket's leaves, or their
+// branch from the leaves it keeps), never what the answer is of: every
+// answer is its view's, so no root changes (docs/engine/r3.md "Cold
+// buckets"). The inline engine takes it at its next drain, in order too.
+@total fn r3_pmode(p: R3Prod, m: u64) -> u64 {
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        let at = r3_slot_at(w);
+        let sh = r3_sh();
+        pf_w64(sh, R3_SHB, at, R3Rec.Pmode);
+        pf_w64(sh, R3_SHB, at + 8, m);
+        r3_publish0(w, 1);
+        w = w + 1;
+    }
+    return r3_wake_all();
+}
+unitless r3_pmode.m "the provider's own mode bits (disk3: store/v3_r3p.tl v3p_pmode), not a quantity";
 
 // A profile of the workers' tries (measurement: docs/engine/r3_bound.md
 // "Where the pool grows"): every worker, at this point of its stream,
