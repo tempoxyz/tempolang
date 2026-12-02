@@ -71,7 +71,9 @@
 // hash-ahead passes, default 4096), TL_FULL_R3_STATS (r3's "r3:" timing
 // line every that many roots, 0 none), TL_FULL_R3_MAXMB (the workers'
 // resident nodes, MiB in all, that restart them: sr3_cap; default 8192, 0
-// never).
+// never), TL_FULL_R3_DROP (default 0; 1: at each start with forked workers
+// the provider answers from its copy and the pool's pages are freed:
+// sr3_pool_drop).
 // Exits: 74 an r3 call failed (a worker died or halted, or an inline
 // engine's rebase) or sr3_take was given a stale ticket, 76 the catch-up's
 // mpt_mem root differs from r3's.
