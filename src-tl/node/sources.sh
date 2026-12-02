@@ -148,8 +148,9 @@ if [ "${STATE_FILES:-}" = xe ]; then
     D3_XE=${D3_XE:-1}
     D3_XE_IN_XE=1
     # phase 2's general tier (xe/xe_gw_d3.tl; live only under TL_XE_D3P2=1);
-    # XE_GW=0 links its no-op stub instead (xe/xe_gw_d3_none.tl)
-    if [ "${XE_GW:-1}" = 1 ]; then XE_FILES="$XE_FILES $S/xe/xe_gw_d3.tl $S/node/state_disk3_gw.tl"; else XE_FILES="$XE_FILES $S/xe/xe_gw_d3_none.tl"; fi
+    # XE_GW=0, or D3_XE=0 (no seam to attach), links its no-op stub instead
+    # (xe/xe_gw_d3_none.tl)
+    if [ "${XE_GW:-1}" = 1 ] && [ "$D3_XE" = 1 ]; then XE_FILES="$XE_FILES $S/xe/xe_gw_d3.tl $S/node/state_disk3_gw.tl"; else XE_FILES="$XE_FILES $S/xe/xe_gw_d3_none.tl"; fi
     # whose xc_fill takes xe_cold_mem.tl's place (section 7's phase 1 copy,
     # which no node path calls)
     if [ "$D3_XE" = 1 ]; then XE_FILES=$(echo " $XE_FILES " | sed "s| $S/xe/xe_cold_mem.tl | |"); fi
