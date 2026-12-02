@@ -2321,6 +2321,10 @@ fn ovl_home_lazy() -> u64 { return ovl_home(); }
 
 fn ovl_has(d32: u64) -> u64 {
     d3_init();
+    if d3_xe_p2_on() == 1 {
+        // phase 2's blocks are the seam's (node/state_disk3_xe.tl)
+        return d3_xe_p2_has(d3_raw(d32, 32));
+    }
     if d3_find(d3_raw(d32, 32)) == D3_NONE {
         return 0;
     }
