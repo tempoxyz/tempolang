@@ -2182,7 +2182,7 @@ build's input roots allocate nothing per call.
 DEST n BYTES CALLEE`) and every walked function's forms (`mem f`), to find
 where a bound comes from.
 
-Memory ratchet: mem_bounded >= 131 programs (scripts/meter.d/mem.sh through scripts/mem-meter.sh: of the 133 test driver programs, src-tl/tests/*.files, those whose whole process bound, `mem total`, tlc mem0 proves finite; it only rises; the 102 -> 100 dip after #787 was three refinement drivers that stopped building without the canary no-op stubs, fixed in 23d5c368 (103); 130 with phase 2's rules; 132 of 135 with phase 3's; 131 of 134 once tests/xe_jit, a bounded program that only decoded the xe JIT page, went with that page).
+Memory ratchet: mem_bounded >= 162 programs (scripts/meter.d/mem.sh through scripts/mem-meter.sh: of the 133 test driver programs, src-tl/tests/*.files, those whose whole process bound, `mem total`, tlc mem0 proves finite; it only rises; the 102 -> 100 dip after #787 was three refinement drivers that stopped building without the canary no-op stubs, fixed in 23d5c368 (103); 130 with phase 2's rules; 132 of 135 with phase 3's; 131 of 134 once tests/xe_jit, a bounded program that only decoded the xe JIT page, went with that page; 162 of 164 on Dec 2).
 
 Memory ratchet: mem_node_causes <= 0 sites (the sites that leave a node build's mappings without a bound: the follower lite 7 and full 8, the validator full 2, xe 26 and disk3 2 at the first count; 2 since phase 2, one in each follower: main's input loop of 10^9 lines around a handler that maps per call; 0 since phase 3; it only falls).
 
@@ -2192,9 +2192,9 @@ Memory ratchet: mem_escapes <= 2 annotations (@mem_once and @mem_grow in src-tl 
 
 Memory ratchet: mem_resident >= 11 mappings (the node builds' fixed mappings counted at their fill counter's capacity: @mem_fill claims that hold, "mem fill ... form" lines; disk3's v3t_aslab, v3t_sslab, v3t_aix and v3t_six at the first count; 11 with phase 3's r3_pw (a global array, in the validator and disk3) and rs_mem (in all five); it only rises).
 
-Memory ratchet: mem_tree_bounded >= 107 programs (of the test driver programs, those whose process-tree bound, "mem tree form": the parent and every forked child's count times its private pages, is finite; 108 of 135 at the first count, phase 3; 107 of 134 without tests/xe_jit, deleted with the xe JIT page; it only rises).
+Memory ratchet: mem_tree_bounded >= 141 programs (of the test driver programs, those whose process-tree bound, "mem tree form": the parent and every forked child's count times its private pages, is finite; 108 of 135 at the first count, phase 3; 107 of 134 without tests/xe_jit, deleted with the xe JIT page; it only rises; 141 of 164 on Dec 2).
 
-Memory ratchet: mem_tree_causes <= 42 causes (the "mem tree why" lines of the five node builds: forks whose count has no bound, child blocks that can leave, forks with no child block; 59 at the first count, 10 to 14 a build; 45 once the child blocks of ys_fork, rcw_fork, np_nq_start, bs_wstart and spv_start (now spv_fork) end in an exit their worker never reaches, 6 to 12 a build; 42 once node/val_harness.tl vh_go's (the metrics process: its fork was node_start's "fork" cause in the three validator builds) and node/fpx.tl fpx_start's do too, 5 to 12 a build, fpx_start's two then counted as a fork count with no bound; it only falls).
+Memory ratchet: mem_tree_causes <= 36 causes (the "mem tree why" lines of the five node builds: forks whose count has no bound, child blocks that can leave, forks with no child block; 59 at the first count, 10 to 14 a build; 45 once the child blocks of ys_fork, rcw_fork, np_nq_start, bs_wstart and spv_start (now spv_fork) end in an exit their worker never reaches, 6 to 12 a build; 42 once node/val_harness.tl vh_go's (the metrics process: its fork was node_start's "fork" cause in the three validator builds) and node/fpx.tl fpx_start's do too, 5 to 12 a build, fpx_start's two then counted as a fork count with no bound; it only falls; 36 on Dec 2).
 
 Input growth. What arrives from outside (a request, a peer's message, a
 block to import) must not size an allocation with no declared bound.
