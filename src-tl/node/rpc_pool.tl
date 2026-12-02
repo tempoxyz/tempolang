@@ -289,7 +289,7 @@ fn pl_init() -> u64 {
 // process. A longer transaction's bytes lie at its slot's PL_MAXIN bytes of
 // pl_bigm (pl_validate refuses more), on 4 KiB pages, so a slot touches the
 // pages its bytes cover, as an arena block of its own did.
-fn pl_maps() -> u64 {
+@once fn pl_maps() -> u64 {
     if pl_raw == 0 {
         pl_raw = nd_mmap(PL_N * PL_SMALL); nd_pool_note(pl_raw, PL_N * PL_SMALL, ND_P_PL_RAW);
         pl_hash = nd_mmap(PL_N32);
