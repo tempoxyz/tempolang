@@ -29,6 +29,8 @@ var d3t_k_pc: [u8; 16] = "TL_D3_R3_PCAN=";
 var d3t_k_c0: [u8; 16] = "TL_D3H_CAP0=";
 var d3t_k_ev: [u8; 16] = "TL_D3_EVK=";
 var d3t_k_br: [u8; 16] = "TL_D3S_BKR=";
+var d3t_k_kp: [u8; 16] = "TL_D3T_KPOP=";
+var d3t_kpn: u64;
 var d3t_cn: u64;
 var d3t_sv: [u8; 32];
 
@@ -57,6 +59,17 @@ fn d3t_sizes() -> u64 {
     d3h_cap0 = d3_env_num(bufaddr(d3t_k_c0), 12, D3H_CAP0, 1);
     d3_evk = d3_env_num(bufaddr(d3t_k_ev), 10, 0, 0);
     d3s_bkcap = wmul(d3_env_num(bufaddr(d3t_k_br), 11, 0, 0), D3S_BKE);
+    d3t_kpn = d3_env_num(bufaddr(d3t_k_kp), 12, 0, 0);
+    return 0;
+}
+
+// TL_D3T_KPOP=N: at the N-th keep every kept slot popped first, as the nonce
+// tables' rebuild after an eviction pops them (node/state_disk3_hot.tl
+// d3h_after_evict); d3s_rearm must keep the chain again
+fn d3t_kpop(nkeep: u64) -> u64 {
+    if d3t_kpn != 0 && nkeep == d3t_kpn {
+        return 1;
+    }
     return 0;
 }
 

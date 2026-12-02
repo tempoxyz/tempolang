@@ -20,6 +20,11 @@ fn d3t_pf_side(on: u64) -> u64 {
     return 0;
 }
 
+// 1: every kept slot popped before the keep after the nkeep-th (d3s_keep)
+fn d3t_kpop(nkeep: u64) -> u64 {
+    return 0;
+}
+
 // the n-th finalization from staging, its root at fr (d3s_fin)
 fn d3t_fin(n: u64, fr: u64) -> u64 {
     return 0;

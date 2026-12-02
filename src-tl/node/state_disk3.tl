@@ -1748,6 +1748,8 @@ fn d3_seal_open() -> u64 {
     d3_ofirst[x] = d3_first;
     if ok == 1 {
         d3_keep(x);
+        // a lost kept chain kept again (node/state_disk3_r3.tl d3s_rearm)
+        d3s_rearm_after(x);
     }
     d3_stg = 0;
     return x;

@@ -1382,6 +1382,26 @@ for s in $(seq 1 "$SEEDS"); do
     else bad "stager R=$R seed $s: exit $rx K $k $(grep '^stx ' "$W/x.out" | tail -1) $(grep -m1 'state_disk3' "$W/x.out")"; fi
   done
 done
+# A lost kept chain (TL_D3T_KPOP=10: every kept slot popped at the 10th
+# keep, as the nonce tables' rebuild after an eviction pops them) is kept
+# again (node/state_disk3_r3.tl d3s_rearm): alike, re-armed, and more
+# entries handed from a keep than with TL_D3_KREARM=0 (alike too, but once
+# lost a pipelined chain never comes back).
+"$W/sf" "$STEPS" 1 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
+kpr=""
+for kr in 1 0; do
+  cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+  rx=0
+  TL_D3T_KPOP=10 TL_D3_KREARM=$kr TL_D3_R3=1 TL_D3_R3_W=1 TL_D3_STX=1 "$W/s3" "$STEPS" 1 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+  kp=$(stx "$W/x.out" kpub); ra=$(grep -c '^state_disk3: kept chain re-armed' "$W/x.out")
+  kpr="$kpr $kp"
+  if [ "$rx" = 0 ] && { [ "$kr" = 0 ] || [ "$ra" -ge 1 ]; } && { [ "$kr" = 1 ] || [ "$ra" = 0 ]; }; then
+    cmp_runs "stager: a lost kept chain, TL_D3_KREARM=$kr ($kp from a keep, $ra re-arms)" "$W/f.out" "$W/x.out"
+  else bad "stager: a lost kept chain, TL_D3_KREARM=$kr: exit $rx, $ra re-arms, $(grep '^stx ' "$W/x.out" | tail -1)"; fi
+done
+set -- $kpr
+if [ "${1:-0}" -gt "${2:-0}" ] 2> /dev/null; then ok "stager: the re-arm keeps more ($1 from a keep against $2)"
+else bad "stager: the re-arm keeps no more ($1 against $2 from a keep)"; fi
 "$W/sf" "$STEPS" 1 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
 cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
 rx=0
