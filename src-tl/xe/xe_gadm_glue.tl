@@ -76,7 +76,9 @@ fn spv_gstart() -> u64 {
     let pid = nd_fork();
     if pid == 0 {
         spv_gchild(imp_pdeath_cons(spv_ppid));
-        spv_exit_group(0);             // never past its loop: it runs none of this process's code
+        // never past its loop; the exit keeps the child out of this
+        // process's code (and the process tree's mem_tree_causes at 59)
+        spv_exit_group(0);
     }
     if pid > 18446744073709547520 {
         return 0;
@@ -139,9 +141,7 @@ fn spv_gchild(armed: PdArmed) -> u64 {
             store64(c + SPV_C_REP, rep);
             store64(c + SPV_C_LOOP, wadd(load64(c + SPV_C_LOOP), 1));
             spv_child_line(busy, rep);
-            if nd_getppid() != spv_ppid {
-                spv_exit_group(0);
-            }
+            spv_orphan();
         }
     }
     return 0;
@@ -182,15 +182,18 @@ fn spv_ghead_post() -> u64 {
 // State op 7 in general admission's process (pn payload bytes at q): the
 // consensus process's RPC head as this process's (the record read in place
 // in the shared ring), then its pool's pass over that block. A record out
-// of the ring or a slot that is not its number's: exit 9, as spv_replay's
-// other corrupt records.
+// of the ring or a slot that is not its number's (never: the consensus
+// process writes it from its own store) is not taken: the process's copy
+// is stale from then on (spv_stale, as a write set it could not apply),
+// which the consensus process reports (spv_said's line).
 @span(q, SPV_SB) fn spv_ghead(q: u64, pn: u64) -> u64 {
     let num = load64(q);
     let s = load64(q + 8);
     let off = load64(q + 16);
     let len = load64(q + 24);
     if pn < 40 || s >= RS_SLOTS || s != num % RS_SLOTS || off > RS_MAX || len > RS_MAX - off {
-        syscall6(60, 9, 0, 0, 0, 0, 0);
+        spv_stale = SpvCopy.Stale;
+        store64(spv_ctlp() + SPV_C_STALE, 1);
         return 0;
     }
     rs_num[s] = wadd(num, 1);

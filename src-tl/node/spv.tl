@@ -546,6 +546,17 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
     return 0;
 }
 
+// A forked process of the consensus process's (the mempool process,
+// xe's general admission process: xe/xe_gadm_glue.tl spv_gchild), once a
+// second: it stops when the consensus process is gone and it was handed to
+// another parent (the death signal, imp_pdeath_cons, is the first way out).
+fn spv_orphan() -> u64 {
+    if nd_getppid() != spv_ppid {
+        spv_exit_group(0);
+    }
+    return 0;
+}
+
 // armed: its death signal, made after the fork (#518)
 fn spv_child(armed: PdArmed) -> u64 {
     spv_role = SpvRole.Mempool;
