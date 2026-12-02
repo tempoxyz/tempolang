@@ -463,6 +463,23 @@ fn xn_wf_close() -> u64 {
 // only: a key not prefetched is read as before.
 var xn_pfq: u64;                   // keys queued since the last flush
 var xn_pfz: [u8; 32];
+// Under phase 2 (xn_wfront_on): the queued keys' kids, u32 each, filled into
+// the general tier's tip at the flush in one batch (xe_gw_d3.tl
+// xg_fill_many), so the first touches that follow find their cells filled
+// instead of reading the store one key at a time.
+var xn_pfk: [u8; 64512];           // 4 * D3PF_FLUSH
+const XN_PFKB = 64512;
+
+// A queued key's kid (the key interned, pending until the close seals it):
+// 0 when the key table refuses it (the key then fills on first touch).
+@span(a20, 20, k32, 32) fn xn_pf_p2(a20: u64, k32: u64, kind: XsKind) -> u64 {
+    let kid = xk_intern(xs_own(XN_WF_SITE), a20, k32, kind);
+    if kid == 0 || xn_pfq >= D3PF_FLUSH {
+        return 0;
+    }
+    store32(mpt_sl(bufaddr(xn_pfk), XN_PFKB, wmul(xn_pfq, 4), 4), kid);
+    return xn_pf_more();
+}
 
 fn xn_pf_on() -> u64 {
     if d3pf_on == 0 || d3pf_on == 3 || v3t_isown() != 1 {
@@ -475,6 +492,9 @@ fn xn_pf_on() -> u64 {
     if xn_pf_on() == 0 || xn_d3h_holds(a20) == 1 {
         return 0;
     }
+    if xn_wfront_on() == 1 {
+        return xn_pf_p2(a20, k32, XsKind.Slot);
+    }
     xn_pf_start();
     v3k_add(2, a20, k32);
     return xn_pf_more();
@@ -484,6 +504,9 @@ fn xn_pf_on() -> u64 {
     if xn_pf_on() == 0 {
         return 0;
     }
+    if xn_wfront_on() == 1 {
+        return xn_pf_p2(a20, bufaddr(xn_pfz), XsKind.ABal);
+    }
     xn_pf_start();
     v3k_add(1, a20, bufaddr(xn_pfz));
     return xn_pf_more();
@@ -492,6 +515,18 @@ fn xn_pf_on() -> u64 {
 fn xn_pf_flush() -> u64 {
     if xn_pfq == 0 || xn_pf_on() == 0 {
         xn_pfq = 0;
+        return 0;
+    }
+    if xn_wfront_on() == 1 {
+        // the batch's keys read once (d3_fill_ahead's own prefetch) and their
+        // tier cells filled
+        let n = xn_pfq;
+        xn_pfq = 0;
+        if n > D3PF_FLUSH {
+            n = D3PF_FLUSH;
+        }
+        let kn = wmul(n, 4);
+        xg_fill_many(xs_own(XN_WF_SITE), mpt_sl(bufaddr(xn_pfk), XN_PFKB, 0, kn), kn);
         return 0;
     }
     d3_prefetch();
