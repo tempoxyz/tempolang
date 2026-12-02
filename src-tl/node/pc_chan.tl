@@ -364,7 +364,7 @@ fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64, ck
 }
 
 // get_voucher_digest_inner(bufaddr(ch_idb)-like id32, cumulative word at cum32) into out32.
-@total @span(id32, 32, cum32, 32) fn ch_digest(id32: u64, cum32: u64, out32: u64) -> PcStatus {
+@total @span(id32, 32, cum32, 32, out32, 32) fn ch_digest(id32: u64, cum32: u64, out32: u64) -> PcStatus {
     let b = bufaddr(ch_dgb);
     hd_copy(b, bufaddr(ch_kb) + 64, 32);
     hd_copy(b + 32, id32, 32);
