@@ -177,12 +177,10 @@ src-tl/exec/drivers/diff_fee.tl	df_hd_fsload	call_unchecked	regions
 src-tl/exec/drivers/diff_fee.tl	df_hd_set_token	call_unchecked	regions
 src-tl/exec/drivers/diff_fee.tl	df_hd_fee_fields	call_unchecked	regions
 src-tl/exec/drivers/diffgen.tl	dg_sign_hash	call_unchecked	regions
-src-tl/exec/drivers/evm_fuse.tl	fz_wp	region_global	regions
 src-tl/exec/drivers/evm_fuse.tl	fz_pacp	region_global	regions
 src-tl/exec/drivers/evm_pac.tl	pc_pacp	region_global	regions
 src-tl/exec/drivers/tempotest.tl	tt_rt	region_global	regions
 src-tl/exec/drivers/tempotest.tl	tt_aa_access_gas	call_unchecked	regions
-src-tl/exec/dump.tl	dp_hb	region_global	regions
 src-tl/exec/dump.tl	dp_hexb	call_unchecked	regions
 src-tl/exec/dump.tl	dp_lgdata	call_unchecked	regions
 src-tl/exec/dump.tl	dp_slot_kv	region_global	regions
@@ -249,7 +247,6 @@ src-tl/exec/state.tl	sx_tf	region_global	regions
 src-tl/exec/state.tl	sx_tf_set	region_global	regions
 src-tl/exec/state.tl	sx_shash_of	region_param	regions
 src-tl/exec/state.tl	sx_dla_at	region_global	regions
-src-tl/exec/statetest.tl	st_t0p	region_global	regions
 src-tl/exec/statetest.tl	st_st64	region_param	regions
 src-tl/exec/statetest.tl	st_argv_raw	argv	sys
 src-tl/exec/statetest.tl	st_argb	region_global	regions
@@ -392,9 +389,6 @@ src-tl/node/voter.tl	vtx_ovl_commit	call_unchecked	regions
 src-tl/node/voter.tl	vt_bytes	region_param	regions
 src-tl/node/voter.tl	vtx_sc_from	region_param	regions
 src-tl/node/voter.tl	vtx_rxm	region_global	regions
-src-tl/node/vpx.tl	vpx_payp	region_global	regions
-src-tl/node/vpx.tl	vpx_bufp	region_global	regions
-src-tl/node/vpx.tl	vpx_ehp	region_global	regions
 src-tl/node/vpx.tl	vpx_sl	region_param	regions
 src-tl/oracle/native_g0.tl	g0n_const	call_unchecked	regions
 src-tl/proto/mc.tl	mc_slot	region_global	regions

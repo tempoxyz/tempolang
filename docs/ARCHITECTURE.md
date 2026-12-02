@@ -3141,9 +3141,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 552 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 546 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 4925 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 4901 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3825,12 +3825,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_set_token` | handler.tl's hd_fee_token, not checked yet: copies the 20-byte token at a20 when t is 0, else fee contract t (1 pathUSD, else OUSD) |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fee_fields` | handler.tl is not checked yet: hd_init allocates the 20/32/20/20/32-byte fee buffers; hd_logs_build reads these same fields when hd_fee_log == 1; destination is 124 bytes |
 | `src-tl/exec/drivers/diffgen.tl` | `dg_sign_hash` | secp256k1_sign.tl's sign_hash, not checked yet: signs the 32-byte hash h with the 32-byte key k into the 65-byte sig |
-| `src-tl/exec/drivers/evm_fuse.tl` | `fz_wp` | fz_w is 0 or w_new() (main, its only assignment), a 32-byte word; halts on 0 |
 | `src-tl/exec/drivers/evm_fuse.tl` | `fz_pacp` | ev_pac_hit(p, n) means p is an EV_PAC entry start (ev_pac_ent bit) analysed for n bytes whose ev_an_size(n)-byte block from p - 8 lies inside the arena, so p maps n code bytes; halts unless it holds |
 | `src-tl/exec/drivers/evm_pac.tl` | `pc_pacp` | ev_pac_hit(p, n): p - 16 is an EV_PAC entry's length word n, so p - 8 starts its ev_an_size(n)-byte analysis block; off + len within that block and the arena are checked, halting otherwise |
 | `src-tl/exec/drivers/tempotest.tl` | `tt_rt` | fk_runtime(id) is runtime id's decoded code, rt_alloc(zr_len(id) + 8); halts unless n == zr_len(id) |
 | `src-tl/exec/drivers/tempotest.tl` | `tt_aa_access_gas` | tempo.tl's tp_aa_access_gas, not checked yet: the per-call access gas of the n targets and create flags |
-| `src-tl/exec/dump.tl` | `dp_hb` | dp_hash is 0 or rt_alloc(32) (dp_init, its only assignment); halts on 0 |
 | `src-tl/exec/dump.tl` | `dp_hexb` | json.tl's j_hex_bytes(n) returns an arena buffer of j_hex_len(n) bytes (its trusted contract, length checked on cached returns); halts unless j_hex_len(n) == m and m > 0 |
 | `src-tl/exec/dump.tl` | `dp_lgdata` | logs.tl's lg_data: lg_head reserved the complete record and lg_dlen(k) data bytes after its topics; live k and matching positive length checked |
 | `src-tl/exec/dump.tl` | `dp_slot_kv` | dp_dump_slots' table sl holds only its rt_alloc(64) results (its dp_st64 stores), which dp_sort permutes; halts on 0 or an address past user space |
@@ -3900,7 +3898,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_tf_set` | raw store: sx_ts holds SX_MAXT entries of SX_TE bytes |
 | `src-tl/exec/state.tl` | `sx_shash_of` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_dla_at` | raw load of dirty-list entry q of the SX_MAXA cells sx_dl_on allocates |
-| `src-tl/exec/statetest.tl` | `st_t0p` | every assignment of st_t0 (here and in blocktest.tl) is a w_new() (32 bytes) or st_argv's rt_alloc(72); halts on 0 |
 | `src-tl/exec/statetest.tl` | `st_st64` | p maps n bytes (its @span); i < n / 8 is checked (halts otherwise), so p + 8 * i maps 8 bytes |
 | `src-tl/exec/statetest.tl` | `st_argv_raw` | argv builtin: argv[i] into the 64-byte st_arg, at most 64 bytes |
 | `src-tl/exec/statetest.tl` | `st_argb` | st_ab and st_fbuf are 0 or st_argv's 72-byte rt_alloc buffers (their only assignments); halts on 0 or l > 64 |
@@ -4043,9 +4040,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vt_bytes` | p is vt_raw[s] / vt_tip_raw with n = vt_len[s] / vt_tip_len (vt_keep_slot sized them), vt_raw[s] with n at most vt_cap[s] (vt_node_block, after vt_keep_slot sized it to n) or a caller's received message of n bytes; halts if [p, p + n) wraps |
 | `src-tl/node/voter.tl` | `vtx_sc_from` | e is a nonzero sc_get result (node/mempool.tl): an SC_SZ-byte entry of the sender cache sc_tab, whose bytes 32..52 hold the sender; halts on 0 |
 | `src-tl/node/voter.tl` | `vtx_rxm` | vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e] |
-| `src-tl/node/vpx.tl` | `vpx_payp` | vpx_pay is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_bufp` | vpx_buf is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_ehp` | vpx_eh is 0 or the VPX_HDR-byte arena block vpx_init allocates (its only assignment; the arena never frees); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/oracle/native_g0.tl` | `g0n_const` | g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it) |
 | `src-tl/proto/mc.tl` | `mc_slot` | mc_states_mem maps mc_alloc * KW words (mc_init sets both together); k < mc_alloc is checked, so the slot's KW words lie inside it |

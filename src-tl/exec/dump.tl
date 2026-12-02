@@ -65,7 +65,7 @@ var dp_ls: u64;           // label bytes of the current case
 var dp_ll: u64;
 var dp_kw: u64;           // scratch words for dumps
 var dp_vw: [u8; 32];
-@range(140737488355328) var dp_hash: CodeHash;         // 32-byte digest buffer
+@span(32) @range(140737488355328) var dp_hash: CodeHash;         // 32-byte digest buffer
 var dp_inited: u64;
 var dp_fee_mode: u64;     // 1: keep Tempo-fork fees, seed the pathUSD balance
 @range(140737488355328) var dp_txw: u64;          // TX_N words: the protocol's tx fields (fee hook reads them)
@@ -89,7 +89,7 @@ fn dp_init() -> u64 {
 }
 
 // dp_hash as a 32-byte span.
-@trusted("dp_hash is 0 or rt_alloc(32) (dp_init, its only assignment); halts on 0") @span(return, 32) fn dp_hb() -> u64 {
+@span(return, 32) fn dp_hb() -> u64 {
     if dp_hash == 0 { rt_fatal(99); return 0; }
     return dp_hash;
 }

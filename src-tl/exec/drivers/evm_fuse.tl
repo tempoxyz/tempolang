@@ -33,7 +33,7 @@ const FZ_BIG = 40000;     // the long PUSH run's buffer
 var fz_vec: [u8; 128] = "600356600560060100|6001600557808001005b00|6005565b0000|600160020100|610004565b00|600160075700005b00|80600100|";
 
 // The scratch buffers as spans for the checker.
-@trusted("fz_w is 0 or w_new() (main, its only assignment), a 32-byte word; halts on 0") @span(return, 32) fn fz_wp() -> u64 {
+@span(return, 32) fn fz_wp() -> u64 {
     if fz_w == 0 { rt_fatal(SPAN_BAD); return 0; }
     return fz_w;
 }

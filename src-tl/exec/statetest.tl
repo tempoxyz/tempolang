@@ -75,7 +75,7 @@ var st_name: u64;       // test name string node
 var st_d: u64;
 var st_g: u64;
 var st_v: u64;
-var st_t0: u64;         // scratch words
+@span(32) var st_t0: u64;         // scratch words
 var st_t1: [u8; 32];
 var st_t2: [u8; 32];
 @range(140737488355328) var st_hbuf: u64;      // 32-byte digest buffer
@@ -288,7 +288,7 @@ fn st_fail(m: u64) -> u64 {
 }
 
 // The scratch word st_t0.
-@trusted("every assignment of st_t0 (here and in blocktest.tl) is a w_new() (32 bytes) or st_argv's rt_alloc(72); halts on 0") @span(return, 32) fn st_t0p() -> u64 {
+@span(return, 32) fn st_t0p() -> u64 {
     if st_t0 == 0 { rt_fatal(99); return 0; }
     return st_t0;
 }
