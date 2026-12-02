@@ -2290,7 +2290,7 @@ var r3_nhash: Len;
 // Copy branch id's own reference (bref, at byte 40) to buf[off ..]: its
 // length. (Five word stores: up to 7 bytes past the reference are scratch
 // the message's next item overwrites; callers leave 8 bytes of room.)
-@insns(311)
+@insns(310)
 @span(buf, cap) fn r3_putref(buf: u64, cap: u64, off: Off, id: u64) -> u64 {
     let l = (r3_g(id, 0) >> 32) & 255;
     if l == 0 || l > 33 || off > cap || cap - off < 40 {

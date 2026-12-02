@@ -9,7 +9,7 @@ GROUP=core's bugrev step).
 A class is enforced when a fixed bug of that class, put back into the real tree
 (tests/bugrev), stops the build with a tl0c error on the bug's line. Each class
 below lists those errors and the passes that raise them, the small programs that
-pin each error, the bugrev cases, and the fixes they put back. 317 bugrev cases, 167
+pin each error, the bugrev cases, and the fixes they put back. 318 bugrev cases, 167
 of them compile-time.
 
 ## Enforced at compile time
@@ -68,7 +68,7 @@ of them compile-time.
 - Reject programs: `tests/taint/reject_auth_forge.tl` (115), `tests/units/reject_auth_role.tl` (115), `tests/units/reject_body_unchecked.tl` (115), 8 more for 115, `tests/units/reject_pd_fork.tl` (118), `tests/units/reject_r3prod_fork.tl` (118), `tests/session/reject_plain_copy.tl` (122), `tests/session/reject_undeclared_op.tl` (122), `tests/session/reject_park_store.tl` (122), 2 more for 122, `tests/session/reject_dropped.tl` (124), `tests/session/reject_outlives_exit.tl` (124), `tests/session/reject_unbound.tl` (124), 8 more for 124, `tests/safety/reject_after_branch.tl` (132), `tests/safety/reject_after_loop.tl` (132), `tests/safety/reject_after_short.tl` (132), 1 more for 132
 - bugrev: `fallback_push_654` (132), `fetch_base_exit_669` (124), `fetch_cancel_669` (124), `fetch_retry_exit_669` (124), `fx_exit_cut` (124), `fx_fork_drop` (124), `fx_slot_store` (122), `fx_take_exit` (124), `parx_pdeath_518` (115), `pdarmed_fork_518` (118), `px_exit_518` (124), `px_slot_store` (122), `px_unpark_drop` (124), `r3_fork_token` (118), `rcw_fork_drop` (124), `rwp_pdeath_518` (115), `spv_pdeath_518` (115), `v3_own_token` (118), `v3_own_write` (118), `witness_exit_live` (124), `witness_group_wait` (122), `xq_fork_token` (118), `ys_exit_651` (124), `ys_exit_px` (124), `ys_import_leak_518` (124)
 - Bugs caught: #654 (84af7b17); #669 (44b85dde); #518 (ab2e8392); #518 (PdArmed until fork); #518 (rwp_child takes PdArmed); #518 (spv_child takes PdArmed); #665 (f19ffd3a), rule outlives; #665 (f19ffd3a); #651 (7b743db6); #518 (fba6fc25)
-- Caught without a compile error: `d3w_claim_twice` (test), `d3x_r3_zombie` (test), `mc_parx_push_654` (test), `mc_parx_sibling_654` (test), `mc_v3_fork_fill` (test), `mc_v3_own_write` (test), `mc_wm_stale_done` (test), `r3_fork_mc` (test), `r3_fork_publish` (test), `sealer_shared_regions_mc` (test), `v2_adopt_orphans` (test), `v3_fork_fill` (test), `wm_stale_done` (test), `xh_mark_nofence` (test), `xh_wake_nofence` (test), `xn_post_fence` (test), `xsg_dead_stage` (test)
+- Caught without a compile error: `d3w_claim_twice` (test), `d3x_r3_zombie` (test), `mc_parx_push_654` (test), `mc_parx_sibling_654` (test), `mc_v3_fork_fill` (test), `mc_v3_own_write` (test), `mc_wm_stale_done` (test), `r3_fork_mc` (test), `r3_fork_publish` (test), `sealer_shared_regions_mc` (test), `v2_adopt_orphans` (test), `v2e_min_scan` (test), `v3_fork_fill` (test), `wm_stale_done` (test), `xh_mark_nofence` (test), `xh_wake_nofence` (test), `xn_post_fence` (test), `xsg_dead_stage` (test)
 
 ### unbounded cost
 

@@ -48,6 +48,16 @@ fn tvx_commit(i: u64, n: u64, from1: u64, ovf: u64) -> u64 {
         }
         if f < MAX_FN {
             tvx_cbad[f] = 1;
+            if tvx_verbose && i < MAX_FN {
+                // an undischarged call: caller, callee
+                tvx_pfx();
+                put('c');
+                put(' ');
+                tvx_put_fn(i);
+                put(' ');
+                tvx_put_fn(f);
+                put(10);
+            }
         }
         k = k + 1;
     }
@@ -645,15 +655,20 @@ fn main() -> u64 {
             // the modular contracts' verdicts: md, cbad, st
             let j0 = 0;
             while j0 < n_fl && j0 < MAX_FN fuel MAX_FN {
-                if tvx_ok[j0] != 0 && (tvx_asm[j0] != 0 || tvx_md[j0] != 0) && tvs_cfn(j0) {
+                let ys = fl_sym[j0];
+                if ys < SYM_CAP && rg_spn[ys] != 0 {
+                    // every function with a @span: ok, md, cbad, st, and
+                    // whether its @span is a modular contract (no entry check)
                     tvx_pfx();
                     put('m');
                     put(' ');
                     tvx_put_fn(j0);
                     put(' ');
+                    put_num(tvx_ok[j0]);
                     put_num(tvx_md[j0]);
                     put_num(tvx_cbad[j0]);
                     put_num(tvx_st[j0]);
+                    put_num(tvs_cfn(j0));
                     put(10);
                 }
                 j0 = j0 + 1;

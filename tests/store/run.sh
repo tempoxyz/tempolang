@@ -166,6 +166,8 @@ part 2 && [ -f tests/store/v2_kill.sh ] && { sh tests/store/v2_kill.sh ${V2_KILL
 part 1 && [ -f tests/store/v2_dx.sh ] && { sh tests/store/v2_dx.sh ${V2_DX:-} || fail=1; }
 # disk3's batched cold reads (store/v3_pf.tl) against v2's own reads
 part 1 && [ -f tests/store/v3_pf.sh ] && { sh tests/store/v3_pf.sh || fail=1; }
+# forced mod-V2_PSN stamp-collision and failed-reread regression for v3_pf.tl
+part 1 && [ -f tests/store/v3_pf_stamp.sh ] && { sh tests/store/v3_pf_stamp.sh || fail=1; }
 # the bloat holders WORKLOAD=cold loads send to (scripts/storage/holders.py)
 part 1 && [ -f tests/store/holders.sh ] && { sh tests/store/holders.sh || fail=1; }
 # the count weights mixed-preset loads run with (scripts/storage/mixw.py)
