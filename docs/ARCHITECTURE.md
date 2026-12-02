@@ -3010,6 +3010,35 @@ and reject_span_fit_scaled (an `n * 8` callee span) pin it (65). Next: global
 invariants (`@range` on node counters) and spans in place of the
 32-byte-cell `@trusted` word primitives.
 
+Exact-difference fit spans (region.tl rg_fitspan_ok, safety.tl sf_bc_let).
+`let k = m - y;` (k, m and y locals) computed m - y without a borrow, so
+y == m - k exactly while neither y nor m is assigned (and k == m - y); with
+k holding one value (rg_stable) and n == k or n <= k known, y + n <= m. A
+call `f(x + y, n)` to an unscaled `@span(p, n)` then passes n bytes at x + y
+when x has m bytes (its span's length, a local known at most it, or a bound
+its region covers), as for the fit guard: sha256.tl sha256_update's top-up
+of min(64 - f, len) bytes into s2blk at f, `let k = m - f;` with
+`let m = 64;` and either `len < k` (len bytes) or k itself.
+`tests/safety/ok_span_eq_fit.tl` (exit 42) and reject_span_eq_fit_wide
+(n only below k + 1), _wmoved (k assigned after its let), _ymoved (y
+assigned after it), _mmoved (m grown after it), _other (m not x's span)
+and _sum (`let k = m + y`, no difference) pin it (65).
+
+Division-tail spans (region.tl rg_dvtail_ok, safety.tl sf_dv_let). With
+q == m / K known and x the base of a span of m bytes (its length m, or a
+local known at most it), the call arguments `x + K * q` and `m - K * q`
+(or `q * K`, the same K in both) pass the m - K * q bytes left after q
+whole K-byte blocks to an unscaled `@span(p, n)`: K * (m / K) <= m, and
+the length is the `x - K * q` the division facts prove below K. sf_dv_room's
+offsets `K' * i` with i + d <= q leave K * d bytes, none at i = q; this
+names the tail itself (sha256.tl sha256_update's partial block after
+sha256_blocks). `tests/safety/ok_span_dv_tail.tl` (exit 42: K * q, q * K
+and a span `a + k` of r == len - k bytes) and reject_span_dv_tail_scale (an
+offset of 64 * q with a length from 32 * q), _wide (64 * q with
+q == m / 32), _other (q from another length), _len (m not x's span),
+_qmoved (q raised), _mmoved (m grown after the division) and _mixq (two
+quotients) pin it (65).
+
 C-string parameters (region.tl rg_cs_*, safety.tl sf_while). `@cstr(p, K)`
 on a function says p points at bytes p[0..z] that are mapped, with p[z] ==
 0, z < K and nothing writing them while it runs. Every call proves it: the
