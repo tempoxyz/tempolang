@@ -610,7 +610,7 @@ fn d3n_begin(ep: u64) -> u64 {
 // published, the cells it makes due removed (ndb_reap), and v2 told the
 // account's storage root when the block changed it. 0, or nonzero on a
 // failed or refused WAL write (the caller stops the store).
-@span(srs, srn) fn d3n_finish(block: u64, srs: u64, srn: u64) -> u64 {
+@after(bs_await) @span(srs, srn) fn d3n_finish(block: u64, srs: u64, srn: u64) -> u64 {
     if d3n_mode != D3Ndb.On {
         return 0;
     }

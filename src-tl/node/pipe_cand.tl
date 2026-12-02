@@ -371,7 +371,11 @@ unit PpcKept = ppc_keep;
         return 0;
     }
     let rec = wadd(PPC_HDR, bl);
-    if (ppc_top != 0 && vt_have_tip == 1 && ppc_top <= vt_tip_num) || wadd(ppc_size, rec) > PPC_FMAX {
+    // with TL_BS_ASYNC the kept copies go once the store's writer
+    // acknowledged their heights durable (net/bstore.tl bs_acked; until
+    // then the record is appended), or at once with a full file (ppc_drop
+    // waits for the ack)
+    if (ppc_top != 0 && vt_have_tip == 1 && ppc_top <= vt_tip_num && bs_acked(ppc_top) == 1) || wadd(ppc_size, rec) > PPC_FMAX {
         // every record the block store holds durable before the kept
         // copies go (ppc_drop is @after(bs_durable): the blocks at or below
         // the tip are in JOURNAL.blocks, and on disk, before JOURNAL.cand
@@ -422,8 +426,22 @@ unit PpcKept = ppc_keep;
 
 // JOURNAL.cand emptied (1), or left as it was (0: nothing appended yet, a
 // failed emptying is reported and the proposal declined); only after the
-// block store is durable (net/bstore.tl bs_durable).
+// block store is durable (net/bstore.tl bs_durable) and, with
+// TL_BS_ASYNC, its writer acknowledged the kept heights up to the tip
+// (bs_await; ppc_empty is @after it).
 @after(bs_durable) fn ppc_drop() -> u64 {
+    let ah = 0;
+    if vt_have_tip == 1 {
+        ah = ppc_top;
+        if ah > vt_tip_num {
+            ah = vt_tip_num;
+        }
+    }
+    bs_await(ah);
+    return ppc_empty();
+}
+
+@after(bs_await) fn ppc_empty() -> u64 {
     if sk_bad(bs_sys_trunc(ppc_fd, 0)) {
         ppc_say_fail(6);
         return 0;

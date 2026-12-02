@@ -1,3 +1,4 @@
+net/bstore.tl:bs_dask
 net/bstore.tl:bs_wloop
 net/bstore.tl:bs_wput
 net/bstore.tl:bs_wstop

@@ -151,6 +151,10 @@
 #     the input cut at 120 must commit 121..200 from it, with no peer and
 #     no RPC; a canary cuts the store's last record short (torn at open):
 #     the restart stops at 199.
+#  8. TL_BS_ASYNC=1 (the store's fdatasync on its forked writer): the
+#     restart of 7 commits 1..200 from the store, and the snapshot of 6
+#     (node_stop waits for the writer's ack of the tip) is byte for byte
+#     the same.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -299,4 +303,14 @@ if [ "$r0" = 2 ] && [ "$r1" = 2 ]; then echo "restart from the block store: ok";
 sz=$(wc -c < "$OUT/r.blocks"); truncate -s $((sz - 10)) "$OUT/r.blocks"
 st "$OUT/in0.txt"
 if grep -q '^node: from the block store 199 blocks 1..199$' "$OUT/o" && grep -q '^node: caught up to 199 ' "$OUT/o"; then echo "canary torn store: caught"; else echo "canary torn store: NOT caught"; fail=1; fi
+# 8: TL_BS_ASYNC=1 (the block store's fdatasync on its forked writer,
+# TL_BS_W=1; net/bstore.tl bs_async): a restart still resumes from the
+# store, and the snapshot (node_stop, which waits for the writer's ack of
+# the tip) is byte for byte the one step 6 wrote
+sta() { TL_BS_W=1 TL_BS_ASYNC=1 "$OUT/val" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 "$OUT/$2" < "$1" > "$OUT/o" 2> "$OUT/e" || true; }
+sta "$OUT/in.txt" ra
+sta "$OUT/in0.txt" ra
+a1=$(grep -c "^node: from the block store 200 blocks 1..200$\|^node: caught up to 200 $H$" "$OUT/o" || :)
+sta "$OUT/in150.txt" ja
+if [ "$a1" = 2 ] && cmp -s "$OUT/j.snap" "$OUT/ja.snap"; then echo "TL_BS_ASYNC restart and snapshot: ok"; else echo "TL_BS_ASYNC restart and snapshot: FAIL ($a1, snapshot $(cmp "$OUT/j.snap" "$OUT/ja.snap" 2>&1 | head -1))"; fail=1; fi
 if [ $fail = 0 ]; then echo "val_full: ok"; else echo "val_full: FAIL"; exit 1; fi
