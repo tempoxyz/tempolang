@@ -1,1 +1,1 @@
-tl0c: error 261 line 11: tab is given a value that is not one of its states
+tl0c: error 262 line 11: illegal transition: tab may hold Phase.Idle, which has no edge to Phase.Idle

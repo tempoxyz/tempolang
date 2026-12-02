@@ -218,9 +218,9 @@ function, after enum.tl has made each match an if chain.
 | error | what it rejects |
 |---|---|
 | 260 | a malformed machine: a line that is neither `A -> B \| C;` nor `* -> B;`, an unknown state in a line, a state or an edge declared twice, more than 64 states, no state of value 0 |
-| 261 | a store into a place of anything but one of its machine's states, or a parameter or local of the same machine: a number, a computed value, a global place's state, a cast `Phase(x)`, a call's result, another machine's parameter |
+| 261 | a store into a place of anything but one of its machine's states or a value of the same machine (a place, a parameter or local, a call of a function returning the machine: below): a number, a computed value, a cast `Phase(x)`, a plain function's result, another machine's place or parameter |
 | 262 | an illegal transition: `place = Phase.B` where some state the place may hold at that point has no edge to B (`A -> A` only when declared) |
-| 263 | a copy: a place read anywhere but as an operand of `==` or `!=` with one of its states inside an if's or a while's condition, as a match scrutinee, or lent (below) (no `let x = place`, no `let ok = place == Phase.A`, no returning or arithmetic, no passing but lending): a decision is made on the live state, never on a stale copy |
+| 263 | a copy: a place read anywhere but as an operand of `==` or `!=` with one of its states (in a condition, or as a 0/1 value), as a match scrutinee, lent, or moved whole as a value of its machine (below: stored into a place of the same machine, copied into a let, returned from a function of the machine's type): no arithmetic, no `\|` of places, no plain u64 let, parameter or result; the state never leaves the machine as a number |
 | 264 | a call of a function declared `@state(place, ...)` where the place may hold a state outside the declared set |
 
 The states a place may hold (its known states) are followed per function
@@ -236,9 +236,11 @@ parameter or global, or `sv_st[3]`):
   continue, a call that never returns) only the else's states go on;
 - after `place = Phase.B`: {B}; a store into `sv_st[j]` may reach
   `sv_st[i]` (B joins its states) unless both are different numbers;
-- `place = x` (or `let y: Phase = x;`), x a parameter or local of type
-  Phase: x's known states, each checked as a transition from each state
-  the place may hold (262 names the first pair with no edge), so
+- `place = x` (or `let y: Phase = x;`, or `let y = x;`), x a value of
+  machine Phase (a parameter or local, another place, a call of a
+  function returning Phase: "Places as values" below): x's known states,
+  each checked as a transition from each state the place may hold (262
+  names the first pair with no edge), so
   `if x == Phase.Idle { return 1; } pp_phase = x;` stores the rest; the
   place then holds x's states (tests/machine ok_store_param,
   reject_store_param, reject_store_param_other);
@@ -285,8 +287,48 @@ not ordered): `if st >= Stage.Exec` narrows the then block to {Exec,
 Seal} and the else to the rest, by value, and compiles to the single
 compare the u64 flag had (tests/machine ok_ordered,
 reject_ordered_narrow, reject_unordered_compare, reject_ordered_values).
-Not yet: returning a place's state from a function of the machine's
-return type (still 263).
+
+Places as values. A place's state may leave the place in four shapes,
+each typed so the state stays a value of its machine and costs no code
+(tests/machine ok_bytes_value.tl builds to the same ELF as
+ok_bytes_value_flag.tl, the program with u64 flags, which
+scripts/test.sh compares):
+
+- a compare as a value: `let x = g == M.On || ...;`,
+  `return g == M.Off && ...;`, `f(a, g != M.Idle)`. Its result is the
+  0/1 the same compare of a u64 flag makes (gen.tl), a plain number that
+  narrows nothing: a decision on it later is on what the state was then,
+  and a store made on it is checked from every state the place may hold
+  (tests/machine ok_value_compare, reject_stale);
+- a function of a machine's type returns a place of the machine (a
+  global, a slot, a parameter, a local): `fn lk_get() -> Link { return
+  lk; }`. Its callers compare the result, or bind or store it as below;
+  the result carries the states the function's returns give, each
+  return's known states joined (a state `return Link.Down;` its own,
+  another value every state), so a function declared
+  `@state(lk, Link.Up)` that returns lk gives Up only. tl0c walks the
+  functions that return a machine first; one called before its own walk
+  (another such function earlier in the program) gives every state
+  (tests/machine ok_return_place, reject_return_set, reject_return_plain);
+- a place stored into another place of the same machine:
+  `pax_bad_blk = pax_ebad;`, `tab[i] = blk;`: the target takes the
+  source's known states there, each checked as a transition as from a
+  parameter (tests/machine ok_store_place, reject_store_place,
+  reject_store_other);
+- a place copied into a let, `let key = mp_hx_kon;` (or `let key:
+  MpHxKon = mp_hx_kon;`): the local is a place of the same machine
+  holding the states the source held there, read only as a place is
+  (compared, matched, lent, moved whole again), so a later
+  `mp_hx_kon = MpHxKon.Off;` leaves the copy's states as they were and
+  `if key == MpHxKon.On` decides on the state the copy took
+  (tests/machine ok_copy_local, reject_copy_set, reject_copy_pass).
+
+What stays 263: arithmetic on a place (`g + 1`, tests/machine
+reject_value_arith), `|` or `&` of places (reject_value_or), a place
+given to a u64 parameter (reject_pass), a plain u64 let
+(`let p: u64 = g;`, reject_copy) or returned from a function of type u64
+(reject_return_plain). A function's stored-state summary counts a store
+of a value (anything but a state) as every state.
 
 Test-only edges. A line that ends with the word `test` (`* -> Idle test;`,
 `Sealed -> Building test;`) declares edges only test code may take: a
@@ -304,9 +346,11 @@ reject_test_edge). An edge may not be both a test-only and a plain edge
 Lending relaxes 263 for one shape: a place passed whole (`f(pp_phase)`,
 `f(sv_st[i])`) to a parameter of its machine's type that the callee
 never stores (no `p = ...`, no `let p` over it). The callee's own walk
-holds the rest: it may only compare or match the parameter or lend it on
-the same way, never return or copy it, so its copy cannot outlive the
-call. Inside the callee the parameter may hold any state (a parameter
+holds the rest: it may only compare or match the parameter, lend it on
+the same way or move it whole as a value of its machine (a copy in a let
+is a place of the machine, a function of the machine's type may return
+it, with every state), never as a number, so no copy of it outlives the
+call as anything but a value of its machine. Inside the callee the parameter may hold any state (a parameter
 that is never stored feeds only compares, so a known set there would
 check nothing); nothing it learns flows back to the caller. A parameter
 of another type (`p: u64`) is still 263 at the call.

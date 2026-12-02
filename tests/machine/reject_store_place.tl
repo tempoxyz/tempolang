@@ -1,4 +1,4 @@
-// tl0c: error 261 line 11. A slot is given another place's state: a copy, not one of the machine's states.
+// tl0c: error 262 line 11. A slot given another place of its machine takes that place's states: pp_phase may hold any state here, and Idle has no edge to Idle.
 machine Phase {
     Idle, Building, Sealed;
     Idle -> Building;
