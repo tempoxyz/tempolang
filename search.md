@@ -32,3 +32,7 @@ Rules tried: single view >256 (fired on tip20 startup burst), 8 in a row >256 (f
 - ACCTS=262144: 10,684/11,031, 67 ~520k. ACCTS=1048576: 15,886/15,702, 67 ~0. SRC=0: 17,409/17,431.
 - The E1 gap is config: xin_acap's default of 131,072 plus VSCAN=1. Left: ~9% SRC=1 vs SRC=0 (hot 1.20M vs 1.50M).
 - VSCAN=2 switched late in b1 (753k searches).
+
+## Intake knobs (Dec 2 00:38 PST, box x9pct-975e), all arms ACCTS=1M
+- p SRC=1: 15,655/15,446 (sent 21.8k). q plus RPCW=8 HOLD=110000 PENDING=120000: 15,870/15,691 (noise). r SRC=0: 16,366/16,564 (sent 27.3k).
+- SRC=1 is intake-bound (admission in the consensus process). ACCTS=1M also caps xi, which hurts SRC=0 (67 ~215k).
