@@ -1,0 +1,18 @@
+fn emit_add line 21 cost 20 traps 16 unproven 1 raw 0 alloc @trusted
+fn emit_zero line 31 cost 12 traps 8 unproven 1 raw 0 alloc @trusted
+fn wrap_add line 38 cost 24 traps 1 unproven 0 raw 0 @total
+fn setup_pages line 43 cost 98 traps 1 unproven 0 raw 0 @total
+fn call_scalar line 53 cost 5 traps 1 unproven 0 raw 0 @total
+fn call_scaled line 58 cost 9 traps 2 unproven 0 raw 0 @total
+fn call_quot line 65 cost 16 traps 4 unproven 0 raw 0 @total
+fn call_avx_mode1 line 77 cost 15 traps 4 unproven 0 raw 0 @total
+fn call_avx_sponge line 87 cost 19 traps 6 unproven 0 raw 0 @total
+fn call_copy line 101 cost 12 traps 2 unproven 0 raw 0 @total
+fn call_ind_scaled line 108 cost 7 traps 2 unproven 0 raw 0 @total
+fn call_const2 line 114 cost 5 traps 1 unproven 0 raw 0 @total
+fn main line 119 cost 241 traps 14 unproven 0 raw 0 @total
+site 26 kind 12
+site 34 kind 12
+summary fns 13 bounded 13 recursive 0 unbounded 0 bound_attr 0 total_attr 11 traps 62 unproven 2 raw 0 alloc_fns 2 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
+region: 24 raw sites and 11 additions proven, 13 call sites checked, 0 functions with requirements, 13 of 13 span arguments proven
+insns budgets 0 over 0 unbounded 0 cost_assumed 0 jit_verified 8

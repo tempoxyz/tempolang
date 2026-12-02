@@ -706,6 +706,7 @@ fn sf_attrs() -> u64 {
     sp_reset_p();
     wx_reset_p();
     tn_p = 0;
+    c2_pat = 0;
     let any = 0;
     let seen = 0;
     let tq = tp;
@@ -723,6 +724,13 @@ fn sf_attrs() -> u64 {
         any = 1;
         if sf_tk(tp) != TK_IDENT {
             t0_fail(60);
+        }
+        if sf_tv(tp) == S_CALL2 {
+            if c2_pat != 0 { t0_fail(60); }
+            p_adv();
+            if tk_is_p(P_LP) == 0 { t0_fail(60); }
+            c2_pat = p_group();
+            continue;
         }
         let w = sf_word_of(sf_tv(tp));
         if w == 0 {
@@ -948,7 +956,7 @@ fn sf_attrs() -> u64 {
         t0_fail(60);
     }
     if any && tk_is_p(P_SEMI) {
-        if es_pe != 0 || es_pm != 0 || sf_prf != 0 || tn_p != 0 || sp_pending() || qk_fpending() || ((seen >> 54) & 1) != 0 {
+        if es_pe != 0 || es_pm != 0 || sf_prf != 0 || tn_p != 0 || sp_pending() || qk_fpending() || c2_pat != 0 || ((seen >> 54) & 1) != 0 {
             t0_fail(60);
         }
         bg_not_fn();
@@ -972,8 +980,8 @@ fn sf_attrs() -> u64 {
         }
         // @range alone before a var; the others before a fn.
         let want = S_FN;
-        if sf_pr != 0 || cy_pn != 0 || gn_pcache != 0 || mm_pending_var() {
-            if sf_pr != 0 && cy_pn != 0 {
+        if sf_pr != 0 || cy_pn != 0 || gn_pcache != 0 || mm_pending_var() || c2_pat != 0 {
+            if (sf_pr != 0 && cy_pn != 0) || (c2_pat != 0 && (rg_pspan != 0 || sf_pr != 0 || cy_pn != 0 || gn_pcache != 0 || mm_pending_var())) {
                 t0_fail(60);
             }
             want = S_VAR;
@@ -1031,6 +1039,7 @@ fn sf_attrs() -> u64 {
     dt_attr_var(name);
     mm_attr_var(name);
     sp_attr_var(name);
+    c2_attr_var(name);
     return 0;
 }
 
@@ -4193,17 +4202,9 @@ fn sf_lazy_fn(i: u64, pr: u64) -> u64 {
     if sf_quiet || sf_infer {
         return 0;
     }
-    let ic1 = sf_ntr[sf_cur];
-    if ic1 >= T0_U64_MAX {
-        fail_at(1, 0);
-    }
-    sf_ntr[sf_cur] = ic1 + 1;
+    sf_ntr[sf_cur] = sf_inc(sf_ntr[sf_cur]);
     if ok == 0 {
-        let ic1 = sf_nun[sf_cur];
-        if ic1 >= T0_U64_MAX {
-            fail_at(1, 0);
-        }
-        sf_nun[sf_cur] = ic1 + 1;
+        sf_nun[sf_cur] = sf_inc(sf_nun[sf_cur]);
         if sf_ctot {
             sf_viol(65, line);
         }
@@ -5214,11 +5215,7 @@ var sf_hsl: [u64; SF_HS];
     if sf_quiet || sf_infer {
         return 0;
     }
-    let ic1 = sf_nraw[sf_cur];
-    if ic1 >= T0_U64_MAX {
-        fail_at(1, 0);
-    }
-    sf_nraw[sf_cur] = ic1 + 1;
+    sf_nraw[sf_cur] = sf_inc(sf_nraw[sf_cur]);
     if sf_rep && sf_nus < SF_US {
         sf_usk[sf_nus] = 15;
         sf_usl[sf_nus] = line;
@@ -5311,11 +5308,8 @@ fn sf_set(s: u64, l: u64, lo: u64, hi: u64) -> u64 {
         l = 4;
     }
     sf_set(s, l, lo, hi);
-    let ic1 = sf_ver[s];
-    if ic1 >= T0_U64_MAX {
-        fail_at(1, 0);
-    }
-    sf_ver[s] = ic1 + 1;
+    sf_ver[s] = sf_inc(sf_ver[s]);
+    c2_m_drop(s);
     return 0;
 }
 
@@ -7352,15 +7346,12 @@ fn sf_call(n: u64) -> u64 {
     // sizes from input (tl0c/taint.tl)
     tn_call(n, base, na, line);
     if sf_user(n) || n == S_CALL2 {
-        let c_ncall = sf_ncall;
-        if c_ncall >= T0_U64_MAX {
-            fail_at(1, 0);
-        }
-        sf_ncall = c_ncall + 1;
+        sf_ncall = sf_inc(sf_ncall);
         es_call_pre(n, base, na);
         es_mcall(n);
         sf_gh_call(n);
         sf_once_post(n);
+        if sf_user(n) { c2_m_clear(); }
     }
     if sf_user(n) && sf_pcol {
         if n >= SYM_CAP {
@@ -7528,12 +7519,12 @@ fn sf_call(n: u64) -> u64 {
     } else if n == S_EXIT || (n == S_SYSCALL6 && na == 7 && sf_sys_ok(base)) {
         // exit halts as asked; a syscall the table knows touches no memory
         // past its spans (sf_sys_ok).
-    } else if n == S_LOAD64 || n == S_STORE64 || n == S_STORE64_NT || n == S_CALL2 || n == S_SYSCALL6 {
-        if n == S_CALL2 {
-            let cm = sf_nlg;
-            cy_reset();
-            sf_cy_keep(cm);
-        }
+    } else if n == S_CALL2 {
+        let cm = sf_nlg;
+        cy_reset();
+        sf_cy_keep(cm);
+        if sf_call2_ok(base, na) == 0 { sf_raw(line); }
+    } else if n == S_LOAD64 || n == S_STORE64 || n == S_STORE64_NT || n == S_SYSCALL6 {
         sf_raw(line);
     } else if n == S_ARENA || n == S_MMAP {
         // An allocation intrinsic: its contract is the bytes asked for,
@@ -7544,8 +7535,9 @@ fn sf_call(n: u64) -> u64 {
     } else if n == S_READ || n == S_WRITE || n == S_ARGV || n == S_MPROTECT || n == S_ARENA_RESERVE {
         sf_sitek((n == S_READ || n == S_WRITE) && na == 4 && sf_rw_ok(rwb, base, rwx), line, 12);
     }
-    // Word facts (tl0c/ensures.tl).
+    // Word facts (tl0c/ensures.tl) and call2 control-block stores (tl0c/intrinsics.tl).
     es_mbuiltin(n, base, na);
+    c2_m_call(n, base, na);
     if na == 1 && md_ghost_fn(n) {
         // ghost(e) is e to the proofs (tl0c/modes.tl): a ghost let's value
         // feeds a @pre as a ghost argument
@@ -7737,17 +7729,9 @@ fn sf_pre_site(j: u64, base: u64, na: u64, line: u64) -> u64 {
     if ok && byrel && sf_pvat < MAX_TOK {
         sf_pvpr[sf_pvat] = 1;
     }
-    let ic2 = sf_ntr[sf_cur];
-    if ic2 >= T0_U64_MAX {
-        fail_at(1, 0);
-    }
-    sf_ntr[sf_cur] = ic2 + 1;
+    sf_ntr[sf_cur] = sf_inc(sf_ntr[sf_cur]);
     if ok == 0 {
-        let ic2 = sf_nun[sf_cur];
-        if ic2 >= T0_U64_MAX {
-            fail_at(1, 0);
-        }
-        sf_nun[sf_cur] = ic2 + 1;
+        sf_nun[sf_cur] = sf_inc(sf_nun[sf_cur]);
         if sf_rep && sf_nus < SF_US {
             sf_usk[sf_nus] = 16;
             sf_usl[sf_nus] = line;
@@ -8356,6 +8340,7 @@ fn sf_stmt() -> u64 {
         }
         in_store(rt, sf_rhi);
         es_mstore(k == SFK_PLACE, eqt, tv);
+        c2_m_store(k == SFK_PLACE, gs);
         return sf_sadd(sf_unit, sf_ecost);
     }
     sf_val(k);
@@ -8766,6 +8751,7 @@ fn sf_if() -> u64 {
     let p0 = sf_npm;
     let pb = sf_pm_save(p0);
     let efr = es_if_save();
+    let c2s = c2_mlive;
     sf_assume(cs, ce, 1);
     es_cond(cs, ce, 1);
     let ct = sf_block_d(dep - 1);
@@ -8802,6 +8788,8 @@ fn sf_if() -> u64 {
     // The else path starts from the state before the then block.
     sf_rebase(m, nl);
     es_if_else(efr);
+    let c2t = c2_mlive;
+    c2_mlive = c2s;
     let ce2 = 0;
     let has_else = 0;
     let ex = 0;
@@ -8874,6 +8862,7 @@ fn sf_if() -> u64 {
     if jx > SYM_CAP {
         fail_at(1, 0);
     }
+    c2_m_join(c2t, tx, ex);
     sf_ij_put(b, k);
     es_ij_put(b, k);
     es_if_done(efr);
@@ -9734,6 +9723,7 @@ fn sf_while() -> u64 {
     }
     // after the havoc and the invariant's new versions
     es_lp_post(lpb);
+    c2_m_clear();
     sf_nwx = w0;
     sf_ij_put(b, kj);
     sf_ijn = b;
@@ -9841,6 +9831,7 @@ fn sf_while() -> u64 {
     sf_lck = olck;
     sf_bkb = obkb;
     sf_bkk = obkk;
+    c2_m_clear();
     return sf_sadd(sf_smul(sf_sadd(n, 1), cc), sf_smul(n, cb));
 }
 
@@ -9945,6 +9936,7 @@ fn sf_walk(i: u64) -> u64 {
     cy_reset();
     sf_cy_keep(cm);
     es_enter(i, s);
+    c2_m_reset();
     if (sf_attr[s] & SF_A_REC) != 0 && sf_p0 == SF_NONE {
         sf_viol(69, line);
     }
@@ -10348,6 +10340,7 @@ fn sf_check() -> u64 {
     ow_check();
     rg_scan_addr();
     rg_gspans();
+    c2_scan();
     rg_cs_scan();
     ef_check();
     af_check();

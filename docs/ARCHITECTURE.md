@@ -3239,6 +3239,7 @@ functions ..."), the last two under the Intrinsic class ratchet below.
 | close, fork, clone (CLONE_FILES, CLONE_PARENT, exit signal), exit, exit_group, kill, prctl PR_SET_PDEATHSIG, fsync, fdatasync, ftruncate, fallocate, fadvise64, flock, lseek, fcntl 1..4, mlock, munlock, setpgid, setpriority, sched_yield, getpid, getppid, socket, listen, accept with no address, eventfd2, epoll_create1, dup2, alarm | no memory | the number (and a constant option where the call has one) |
 | mfence, pause, rdtsc, sfence, fence_sl (one or two CPU instructions where written) | no memory: an effect; rdtsc returns a plain u64 | nothing to prove (tests/tl0 fence_pause_rdtsc, sfence_store64_nt, fence_sl) |
 | load32, store32, store64_nt | 4, 4 and 8 bytes at a (store32 traps on v >= 2^32 unless proven below it) | a region at a, as load64 and store64 (tests/tl0 load32_store32, store32_trap, store32_checked, sfence_store64_nt) |
+| call2 (checked JIT target) | the control block a, optional buffer b (at(OFF) [* S] or mode(MOFF, OFF, POFF, P1)), and declared indirect pointers (OFF, LEN) in a | enclosing @jit, target a proven-nonzero @call2(...) global holding only 0 or a page unconditionally sealed read+exec via mprotect(..., 5), and proven spans for every declared buffer (tl0c/intrinsics.tl c2_scan / sf_call2_ok; tests/safety/ok_call2.tl + 18 reject_call2_*.tl) |
 
 The page-multiple assumption is the registry's one stated gap: the kernel
 rounds a MAP_FIXED or zeroing madvise length up to whole pages, so the
@@ -11528,7 +11529,7 @@ Claims proved ratchet: claims_proved >= 16 rows (scripts/meter.d/claims.sh throu
 
 Claims validated ratchet: claims_validated >= 56 functions (word.tl's functions tl0tv validated whose definition and callees are unchanged since, docs/claims/tl0tv.tsv; 52 of 81 at seed f88953ae with a 60 s limit, with tl0c c7a61f1a's @span entry checks modeled (17 without); it only rises)
 
-Claims trusted base ratchet: claims_tcb_lines <= 58579 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
+Claims trusted base ratchet: claims_tcb_lines <= 58572 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
 
 Lowered from 61151 (main as measured once three ratchet lines for this meter, 61231, 62031 and 62168, became this one) to 61130: four functions nothing called left the trusted files (tvc_skip and tvc_epoch in tvx/check.tl, dt_any_p in tl0c/det.tl, tvt_csub in tvx/term.tl).
 

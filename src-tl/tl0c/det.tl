@@ -964,7 +964,7 @@ var dt_cur: u64;                // the walked function (fl_*)
             } else if s == S_ARGC || s == S_ARGV {
                 dt_viol(203, t);
             } else if s == S_CALL2 {
-                if trusted {
+                if trusted || c2_det_ok(me, t) != 0 {
                     dt_ntc2 = wadd(dt_ntc2, 1);
                 } else {
                     dt_viol(209, t);
