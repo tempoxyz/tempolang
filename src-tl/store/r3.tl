@@ -7420,6 +7420,14 @@ var r3_sprem: u64;           // 1: plan over workers another process forks (test
     return r3_spnsm;
 }
 
+// Plans over workers another process forks (disk3's stager: its workers
+// inherit the split mapping and the overlay r3_start made), before
+// r3_start.
+@total fn r3_config_split_remote(on: u64) -> u64 {
+    r3_sprem = on & 1;
+    return 0;
+}
+
 // Tests (the model checker's MODE 5): every (mask + 1)th write sampled, a
 // plan from nsm samples, and plans made over workers another process forks
 // (the harness's run root forks them, sharing the split mapping its main
