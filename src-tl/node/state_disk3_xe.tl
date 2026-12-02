@@ -436,6 +436,42 @@ fn d3e_hold_a(o: V3Own, kid: u64) -> u64 {
     return 0;
 }
 
+// Key kid's committed value into out (D3E_FE bytes) when its record-table
+// entry is resident: the entry marked xe-owned, as d3_fill_ahead does, with
+// no admission batch (a one-key batch costs ~1.9 us even for a resident key,
+// the general tier's first touch, xe/xe_gw_d3.tl xg_filled). 1 filled from
+// a resident entry; else with miss 1 the entry filled through the record
+// table's miss path one key at a time (d3_slot / d3_acct: the nonce tables,
+// admission's side answers, then the store: what d3_fill_ahead does with
+// its batch off), 2; with miss 0, nothing, 0. The forked reader's answers
+// are taken first, as d3_fill_ahead takes them.
+@span(out, on) fn d3_fill_res(kid: u64, out: u64, on: u64, miss: u64) -> u64 {
+    d3e_owner_x(2);
+    if on < D3E_FE {
+        return 0;
+    }
+    d3_fv_take();
+    let e = 0;
+    if d3e_isacct(kid) == 1 {
+        e = v3t_afind(xk_addr(kid));
+    } else {
+        e = v3t_sfind(xk_addr(kid), xk_slot(kid));
+    }
+    if e == 0 && miss == 0 {
+        return 0;
+    }
+    let o = v3t_own(D3Site.Fill);
+    let q = mpt_sl(out, on, 0, D3E_FE);
+    d3e_fill1(o, kid, q);
+    if d3e_isacct(kid) == 1 && v3t_r(q, D3E_FE, 0) == 1 && v3t_r(q, D3E_FE, 112) == 0 {
+        d3e_srne_post(kid);
+    }
+    if e == 0 {
+        return 2;
+    }
+    return 1;
+}
+
 // One key of d3_fill_ahead (budget: today's static bound, ratchets down): its entry resident and xe-owned, its committed
 // value into q (D3E_FE bytes). The per-key cost of a fill once admission's
 // batch made the keys resident (target ~400 est.: a probe 265, the mark, the

@@ -104,6 +104,14 @@ var xg_q: [u8; 128];
 // has-storage read from the store 5, cells restored 6, rejected blocks 7,
 // refusals 8, the last refusal's site 9
 var xg_n: [u64; 10];
+// fills one at a time 0, of them from a resident entry 1, cells
+// xg_fill_many filled 2, its d3_fill_ahead calls 3, ns of all fills 4
+var xg_fs: [u64; 5];
+const XG_FB = 1024;                 // kids a d3_fill_ahead call of xg_fill_many
+const XG_FBK = 4096;                // XG_FB * 4
+const XG_FBQ = 131072;              // XG_FB * 128 (D3E_FE)
+var xg_fbk: [u8; 4096];
+var xg_fbq: [u8; 131072];
 // a refused key's cell, journal or touched entry: written, never read back
 var xg_sc: [u8; 136];
 
@@ -254,15 +262,8 @@ fn xg_jkid(i: u64) -> u64 {
 
 // --- the hand-over ---------------------------------------------------------------------------
 
-fn xg_filled(o: XsOwn, kid: u64) -> u64 {
-    let c = xg_cellp(kid);
-    if (load64(c + XG_C_FL) & XG_F_FILL) != 0 {
-        return c;
-    }
-    let kb = bufaddr(xg_kb);
-    store64(kb, kid);
-    let q = bufaddr(xg_q);
-    d3_fill_ahead(kb, 4, q, 128);
+// Kid's cell c taken from its fill answer q (d3_fill_ahead's D3E_FE bytes).
+@span(c, 128, q, 128) fn xg_install(kid: u64, c: u64, q: u64) -> u64 {
     let fl = XG_F_FILL;
     if xk_kind(kid) == XsKind.Slot {
         std_bytes_cp32(c + XG_C_VAL, q);
@@ -294,7 +295,103 @@ fn xg_filled(o: XsOwn, kid: u64) -> u64 {
     store64(c + XG_C_TB, 0);
     store64(c + XG_C_SEQ, 0);
     xg_count(0, 1);
+    return 0;
+}
+
+// Kid's cell, filled at its first touch from its record-table entry
+// (d3_fill_res): resident, else the record table's miss path (the nonce
+// tables, admission's side answers, then the store), with no one-key
+// admission batch. xg_fill_many batches the keys a block will touch ahead
+// of it. Counted on the XP line (xg_fill_print).
+fn xg_filled(o: XsOwn, kid: u64) -> u64 {
+    let c = xg_cellp(kid);
+    if (load64(c + XG_C_FL) & XG_F_FILL) != 0 {
+        return c;
+    }
+    let t0 = r3s_now();
+    let q = bufaddr(xg_q);
+    if d3_fill_res(kid, q, 128, 1) == 1 {
+        xg_fs[1] = wadd(xg_fs[1], 1);
+    }
+    xg_install(kid, c, q);
+    xg_fs[0] = wadd(xg_fs[0], 1);
+    xg_fs[4] = wadd(xg_fs[4], wsub(r3s_now(), t0));
     return c;
+}
+
+// The cells of the n u32 kids at kids (kn bytes) that are not filled yet,
+// filled with one d3_fill_ahead call a XG_FB kids (it batches the keys the
+// record table lacks through admission's d3_prefetch); filled cells and kids
+// the tip cannot hold are left alone. The kids filled.
+@span(kids, kn) fn xg_fill_many(o: XsOwn, kids: u64, kn: u64) -> u64 {
+    if xg_up() == 0 {
+        return 0;
+    }
+    let t0 = r3s_now();
+    let got = 0;
+    let off = 0;
+    let fb = bufaddr(xg_fbk);
+    let fq = bufaddr(xg_fbq);
+    while off < kn && kn - off >= 4 fuel 18446744073709551615 {
+        // up to XG_FB kids not filled yet, at fb
+        let mo = 0;
+        while off < kn && kn - off >= 4 && mo < XG_FBK fuel 18446744073709551615 {
+            let kid = load32(mpt_sl(kids, kn, off, 4));
+            if kid != 0 && kid < xg_cap && kid < XG_KMAX {
+                let c = xg_cellp(kid);
+                if (load64(c + XG_C_FL) & XG_F_FILL) == 0 {
+                    store32(mpt_sl(fb, XG_FBK, mo, 4), kid);
+                    mo = mo + 4;
+                }
+            }
+            off = off + 4;
+        }
+        if mo > XG_FBK {
+            mo = XG_FBK;
+        }
+        if mo > 0 {
+            d3_fill_ahead(fb, mo, fq, XG_FBQ);
+            xg_fs[3] = wadd(xg_fs[3], 1);
+            let jo = 0;
+            let qo = 0;
+            while jo < mo && jo < XG_FBK && qo < XG_FBQ fuel XG_FB {
+                let kid = load32(mpt_sl(fb, XG_FBK, jo, 4));
+                let c = xg_cellp(kid);
+                if (load64(c + XG_C_FL) & XG_F_FILL) == 0 {
+                    xg_install(kid, c, mpt_sl(fq, XG_FBQ, qo, 128));
+                    got = wadd(got, 1);
+                }
+                jo = jo + 4;
+                qo = qo + 128;
+            }
+        }
+    }
+    xg_fs[2] = wadd(xg_fs[2], got);
+    xg_fs[4] = wadd(xg_fs[4], wsub(r3s_now(), t0));
+    return got;
+}
+
+// " xg_fill=.. xg_fres=.. xg_fbat=.. xg_fbc=.. xg_fill_us=..": the cells
+// filled one at a time and of them from a resident entry, the cells
+// xg_fill_many filled and its d3_fill_ahead calls, and the us of both
+// (totals since start; a block's is two lines' difference).
+fn xg_fill_print() -> u64 {
+    if xg_up() == 0 {
+        return 0;
+    }
+    put(' '); put('x'); put('g'); put('_'); put('f'); put('i'); put('l'); put('l'); put('=');
+    put_num(xg_fs[0]);
+    put(' '); put('x'); put('g'); put('_'); put('f'); put('r'); put('e'); put('s'); put('=');
+    put_num(xg_fs[1]);
+    put(' '); put('x'); put('g'); put('_'); put('f'); put('b'); put('a'); put('t'); put('=');
+    put_num(xg_fs[2]);
+    put(' '); put('x'); put('g'); put('_'); put('f'); put('b'); put('c'); put('=');
+    put_num(xg_fs[3]);
+    put(' '); put('x'); put('g'); put('_'); put('f'); put('i'); put('l'); put('l'); put('_'); put('u'); put('s'); put('=');
+    put_num(xg_fs[4] / 1000);
+    put(' '); put('d'); put('3'); put('_'); put('s'); put('t'); put('o'); put('r'); put('e'); put('=');
+    put_num(wadd(d3_stat(10), d3_stat(11)));
+    return 0;
 }
 
 @span(addr20, 20, slot32, 32) fn xg_kid(o: XsOwn, addr20: u64, slot32: u64, kind: XsKind) -> u64 {

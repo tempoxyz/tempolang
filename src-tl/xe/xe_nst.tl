@@ -169,6 +169,10 @@ fn xn_lreads() -> u64 {
 
 // The ring's dump (xe_nst_d3.tl over disk3): none in memory.
 var xn_dz: [u8; 96];
+@total fn xn_p2_print() -> u64 {
+    return 0;
+}
+
 @total fn xn_ring_dump_has() -> u64 {
     return 0;
 }
