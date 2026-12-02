@@ -38,6 +38,8 @@ var vb_ae: [u64; 16];
 var vb_sum: u64;
 var vb_hist: [u64; 40];
 var vb_cj: [u64; 4096];             // mode 11's keys
+var vb_pe: [u64; 1048576];          // mode 14's entries, as written
+var vb_pk: [u64; 1048576];          // mode 14's entries, reordered
 
 // clock_gettime(CLOCK_MONOTONIC) into its own 16-byte vb_ts: nanoseconds.
 @total fn vb_now() -> u64 {
@@ -261,6 +263,9 @@ fn vb_only(m: u64, n: u64, q: u64) -> u64 {
     }
     if m == 12 || m == 13 {
         return vb_destroy(m, n, q);
+    }
+    if m == 14 {
+        return vb_put(n, q);
     }
     if m >= 5 {
         return vb_only_a(m, n, q);
@@ -546,6 +551,66 @@ fn vb_destroy(m: u64, n: u64, q: u64) -> u64 {
     vb_lab('m', 'i', 'n', 0, mn);
     vb_lab('a', 'v', 'g', 0, med);
     vb_lab('m', 'a', 'x', 0, mx);
+    put(10);
+    flush();
+    return 0;
+}
+
+// Mode 14: v3t_sput's cost. A sealed block writes q (at most 2^20) random
+// resident keys; the next block writes their entries again in another
+// order after 64 MiB of other writes, timed (every head is the older
+// block's, a duplicate's the open one's). Prints "put n <n> q <q> put <ns>"
+// and the two v3t_sown counters.
+fn vb_put(n: u64, q: u64) -> u64 {
+    if q > 1048576 {
+        return 1;
+    }
+    let k = bufaddr(vb_key);
+    let kp = mpt_sl(k, 52, 0, 20);
+    let ks = mpt_sl(k, 52, 20, 32);
+    let v = bufaddr(vb_val);
+    if v3t_begin() == V3T_NONE {
+        return 1;
+    }
+    let i = 0;
+    while i < q && i < 1048576 fuel 1048576 {
+        vb_mk(st_seed_mix(i) % n, k);
+        let s = v3t_sfind(kp, ks);
+        if s == 0 {
+            return 1;
+        }
+        v3t_sput(v3t_own(3), s, v);
+        vb_pe[i] = s;
+        i = i + 1;
+    }
+    v3t_seal();
+    if v3t_begin() == V3T_NONE {
+        return 1;
+    }
+    // the entries in a fresh order (a stride coprime to 2^20), the table's
+    // lines and versions evicted from the cache by the other writes
+    i = 0;
+    while i < q && i < 1048576 fuel 1048576 {
+        vb_pk[i] = vb_pe[wmul(i, 699053) % q];
+        i = i + 1;
+    }
+    vb_thrash(os_shm(VB_TB, 1, V3T_HALT));
+    let t0 = vb_now();
+    i = 0;
+    while i < q && i < 1048576 fuel 1048576 {
+        v3t_sput(v3t_own(3), vb_pk[i], v);
+        i = i + 1;
+    }
+    let tp = wsub(vb_now(), t0);
+    v3t_seal();
+    put('p');
+    put('u');
+    put('t');
+    vb_lab('n', 0, 0, 0, n);
+    vb_lab('q', 0, 0, 0, q);
+    vb_lab('p', 'u', 't', 0, vb_per(tp, 0, q));
+    vb_lab('r', 'w', 0, 0, v3t_n_sown_rw);
+    vb_lab('s', 'k', 'i', 'p', v3t_n_sown_skip);
     put(10);
     flush();
     return 0;

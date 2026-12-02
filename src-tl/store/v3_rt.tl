@@ -219,6 +219,8 @@ var v3t_svfree: u64;
 @range(134217728) var v3t_sn: u64;
 var v3t_avn: u64;                        // live versions
 var v3t_svn: u64;
+var v3t_n_sown_rw: u64;                  // v3t_sown: the open block rewrote its version
+var v3t_n_sown_skip: u64;                // v3t_sown: an older head, its load skipped
 @capacity(8388608, fatal) var v3t_jn: u64;
 var v3t_wp: u64;                         // write position (only grows)
 var v3t_nwipe: u64;                      // live versions with a wipe mark
@@ -2038,7 +2040,12 @@ fn v3t_avnew(o: V3Own) -> u64 {
 fn v3t_svnew(o: V3Own) -> u64 {
     let v = v3t_svfree;
     if v != 0 {
-        v3t_svfree = v3t_r(v3t_sv(v), V3T_SV, 0);
+        let nx = v3t_r(v3t_sv(v), V3T_SV, 0);
+        v3t_svfree = nx;
+        if nx != 0 {
+            // the next pop's load and zeroing, a put later
+            prefetch(v3t_sv(nx));
+        }
     } else {
         if v3t_svhw >= V3T_SVMAX {
             return v3t_table_full();
@@ -2190,7 +2197,16 @@ fn v3t_sown(o: V3Own, e: u64) -> u64 {
     }
     let p = v3t_s(e);
     let h = v3t_r(p, V3T_SE, 8);
-    if h != 0 && v3t_r(v3t_sv(h), V3T_SV, 16) == x {
+    // word 48's high half: 1 + the slot whose sown last wrote the entry
+    // (above its address's last 4 bytes, which v3t_aset leaves 0 there).
+    // While x is open only this function makes x's versions and each sets
+    // it, so a head in x means the word names x: a word naming another
+    // slot skips the head's load (a cache miss when the head is an older
+    // block's); a word naming x is checked against the head (stale after
+    // an undo, or from an earlier block in slot x).
+    let w48 = v3t_r(p, V3T_SE, 48);
+    if h != 0 && (w48 >> 32) == x + 1 && v3t_r(v3t_sv(h), V3T_SV, 16) == x {
+        v3t_n_sown_rw = wadd(v3t_n_sown_rw, 1);
         let q0 = v3t_sv(h);
         let j0 = v3t_jpush(o);
         v3t_w(j0, V3T_JE, 0, 2);
@@ -2206,6 +2222,10 @@ fn v3t_sown(o: V3Own, e: u64) -> u64 {
     v3t_w(q1, V3T_SV, 0, h);
     v3t_w(q1, V3T_SV, 24, v3t_ov_sh[x]);
     v3t_w(p, V3T_SE, 8, v);
+    v3t_w(p, V3T_SE, 48, (w48 & 4294967295) | ((x + 1) << 32));
+    if h != 0 && (w48 >> 32) != x + 1 {
+        v3t_n_sown_skip = wadd(v3t_n_sown_skip, 1);
+    }
     v3t_ov_sh[x] = v;
     v3t_ov_ns[x] = wadd(v3t_ov_ns[x], 1);
     let j1 = v3t_jpush(o);
