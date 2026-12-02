@@ -3204,6 +3204,7 @@ fn vd_stats() -> u64 {
 
 fn main() -> u64 {
     imp_bufs();          // the node's import buffers, first (a no-op in the stub build)
+    enc_init();          // node/rlp.tl's encoder buffer wb, also first (the same)
     if argc() < 5 {
         na_eputs(bufaddr(vd_m_use), 144);
         na_eput(10);
