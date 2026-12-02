@@ -21,4 +21,5 @@ src-tl/net/rlpx.tl
 src-tl/net/snappy.tl
 src-tl/net/forkid.tl
 src-tl/net/devp2p.tl
+src-tl/net/p2p_fetch_det.tl
 src-tl/net/p2p_fetch.tl

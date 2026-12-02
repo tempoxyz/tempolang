@@ -28,7 +28,13 @@
 //   Z <certificate hex>        when a peer gossiped this block's
 //   R <raw block hex>
 // A peer that fails, stalls (10 s a request) or does not hold the range
-// is dropped and the next one dialed, round robin. A peer's requests for
+// is dropped and the next one dialed, round robin. So is a quiet one
+// (pf_idle, "why=400", counted in idle=): a session up 10 s without any
+// certificate, or, once caught up, 30 s without one that raises the tip
+// (dozens of block times: a peer gossips each finalization at once). After
+// a full round of quiet peers the chain is quiet, not the peers: the
+// current session is kept and the wait doubles (at most 8 times) until a
+// certificate raises the tip again. A peer's requests for
 // headers, bodies, receipts or pooled transactions get empty replies, its
 // Pings Pongs. Notes and a stats line every 10 s go to stderr.
 //
@@ -45,7 +51,6 @@ use std::hex;
 const PF_MAXP = 32;
 const PF_RING = 256;          // certificates kept, by block hash
 const PF_CERT = 1024;         // tempo/1's MAX_FRAME_BYTES
-const PF_REQ_MS = 10000;
 const PF_BMAX = 1024;
 
 var pf_gen: [u8; 32];
@@ -116,45 +121,11 @@ var pf_k_certs: [u8; 8] = "certs";
 var pf_k_z: [u8; 8] = "own";
 var pf_k_dial: [u8; 8] = "dials";
 var pf_k_drops: [u8; 8] = "drops";
+var pf_k_idle: [u8; 8] = "idle";
 var pf_k_req: [u8; 8] = "reqs";
 var pf_k_kb: [u8; 8] = "kB";
 var pf_k_ms: [u8; 8] = "ms";
 var pf_k_why: [u8; 8] = "why";
-
-// Arithmetic on addresses, lengths, counters and times: each trapped on
-// overflow before; each halts there now (rt_fatal(70)).
-fn pf_add(a: u64, b: u64) -> u64 {
-    let s = wadd(a, b);
-    if s >= a {
-        return s;
-    }
-    rt_fatal(70);
-    return a;
-}
-
-fn pf_inc(v: u64) -> u64 {
-    if v < U64_ALL {
-        return v + 1;
-    }
-    rt_fatal(70);
-    return v;
-}
-
-fn pf_sub(a: u64, b: u64) -> u64 {
-    if b <= a {
-        return a - b;
-    }
-    rt_fatal(70);
-    return 0;
-}
-
-fn pf_mul(a: u64, b: u64) -> u64 {
-    if mulhi(a, b) == 0 {
-        return wmul(a, b);
-    }
-    rt_fatal(70);
-    return 0;
-}
 
 // Calls into files the checker does not prove yet (net/devp2p.tl,
 // net/rlpx.tl, net/sock.tl, net/forkid.tl, rlp.tl's writers) and the raw
@@ -399,6 +370,7 @@ fn pf_stat() -> u64 {
     pf_ekv(bufaddr(pf_k_z), 8, pf_n_z);
     pf_ekv(bufaddr(pf_k_dial), 8, pf_n_dial);
     pf_ekv(bufaddr(pf_k_drops), 8, pf_n_drop);
+    pf_ekv(bufaddr(pf_k_idle), 8, pf_n_idle);
     pf_ekv(bufaddr(pf_k_req), 8, pf_n_req);
     pf_ekv(bufaddr(pf_k_kb), 8, pf_n_bytes / 1000);
     pf_ekv(bufaddr(pf_k_ms), 8, pf_sub(sk_now_ms(), pf_t0));
@@ -659,6 +631,7 @@ var pf_vo: u64;
         pf_tip_view = view;
         pf_have_tip = 1;
         pf_tip_asked = 0;
+        pf_quiet_tip(sk_now_ms());
     }
     return 0;
 }
@@ -911,6 +884,7 @@ fn pf_go_up(t: PfStatusOk) -> u64 {
         return r;
     }
     pf_last_ping = pf_dnow;
+    pf_quiet_up(sk_now_ms());
     na_eputs(bufaddr(pf_s_up), 16);
     na_enum(i);
     pf_ekv(bufaddr(pf_s_tempo), 8, pf_tempo);
@@ -1348,6 +1322,8 @@ fn main() -> ! {
         } else {
             if pf_pump(0, 500) > 1 {
                 pf_drop(300);
+            } else if pf_idle(sk_now_ms(), pf_have_tip, pf_np) == 1 {
+                pf_drop(400);
             }
         }
         it = it + 1;

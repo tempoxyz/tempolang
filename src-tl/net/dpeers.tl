@@ -25,7 +25,9 @@
 //       N" (listen on 0.0.0.0:N), "peer enode://HEX@IP:PORT" (dial it and
 //       keep it dialed), "forks gtime b0,t123,..." (the genesis timestamp
 //       and every block and time activation, for the EIP-2124 fork id),
-//       "net N" (the network id; default the chain id)
+//       "net N" (the network id; default the chain id), "finmax N"
+//       (tempo/1 gossips only the first N finalization certificates, then
+//       none: the quiet peer of tests/node/tlnet/p2p.sh)
 //   dw_start(genesis32, chain) -> 0 | 1   after the config: 1 when the key
 //       or the listener failed
 //   dw_set_head(hash32, number)     the Status head (the finalized tip)
@@ -511,6 +513,9 @@ var dw_w_port: [u8; 8] = "port";
 var dw_w_peer: [u8; 8] = "peer";
 var dw_w_forks: [u8; 8] = "forks";
 var dw_w_net: [u8; 8] = "net";
+var dw_w_fmax: [u8; 8] = "finmax";
+var dw_fmax: u64;             // "finmax N": N + 1 (0: every certificate)
+var dw_nfc: u64;              // certificates dw_fin took
 var dw_w_enode: [u8; 16] = "enode://";
 
 // 1 when s[0..n] starts with the word at w (NUL-terminated in its 8 bytes)
@@ -696,6 +701,12 @@ fn dw_cur(s: u64, e: u64) -> u64 {
         dw_cp = mem_add(dw_cp, 3);
         dw_sp(s, n);
         dw_net = dw_dec(s, n);
+        return 0;
+    }
+    if dw_word_at(s, n, dw_cp, dw_w_fmax) == 1 {
+        dw_cp = mem_add(dw_cp, 6);
+        dw_sp(s, n);
+        dw_fmax = mem_inc(dw_dec(s, n));
         return 0;
     }
     if dw_word_at(s, n, dw_cp, dw_w_forks) == 1 {
@@ -1946,6 +1957,12 @@ var dw_fcn: u64;
 @span(cert, n) fn dw_fin(cert: u64, n: u64) -> u64 {
     if dw_on == 0 || n == 0 || n > 1024 {
         return 0;
+    }
+    if dw_fmax != 0 {
+        if dw_nfc >= dw_fmax - 1 {
+            return 0;
+        }
+        dw_nfc = mem_inc(dw_nfc);
     }
     rx_cp(dw_fc, cert, n);
     dw_fcn = n;

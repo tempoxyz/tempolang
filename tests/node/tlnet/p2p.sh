@@ -14,11 +14,17 @@
 # finalized (fin=ok or desc, none na or bad), some with their own
 # certificate, no reorg or gap, and the hashes the follower imported are the
 # validators' finalized digests (their F lines).
+# IDLE=1: the first two enodes are quiet peers, live but no help: slot 2
+# gossips no certificate on tempo/1 ("D finmax 0") and slot 3 only its
+# first three, so the follower gets an old tip from it and then nothing
+# ("D finmax 3"); the follower must drop each (idle= in its stats line, 2
+# or more) and sync from the other three all the same.
 # usage: tests/node/tlnet/p2p.sh <tl0c>   (the seed; from the repository root; needs jq)
 # env: TLNET_BIN (a validator already built from this tree), FOLLOW_BIN (a
 #      node_follow built with STATE_FILES=full), FETCH_BIN (a p2p_fetch),
 #      PORT (devp2p base port, default 18790), CATCH (default 60), COUNT
-#      (default 120), KEEP (copy logs there on failure)
+#      (default 120), KEEP (copy logs there on failure), IDLE (1: the
+#      quiet first peers above), FSECS (the follower's limit, default 600)
 #      (the consensus ports are the localnet's 8200..8600: one run per host,
 #      which TLNET_LOCK enforces: tests/node/tlnet/lock.sh)
 set -eu
@@ -38,6 +44,7 @@ tlnet_lock
 B=${PORT:-18790}
 CATCH=${CATCH:-60}
 COUNT=${COUNT:-120}
+IDLE=${IDLE:-0}
 gzip -dc $D/genesis.json.gz > "$OUT/genesis.json"
 gzip -dc $D/node0.txt.gz > "$OUT/node0.txt"
 G=$OUT/genesis.json
@@ -47,7 +54,10 @@ FK=$(jq -r '.config | to_entries[] | select((.key|test("(Block|Time)$")) and (.v
 SLOTS="2 3 4 5 6"
 while read -r i k s; do echo "$k" > "$OUT/key$i"; echo "$s" > "$OUT/share$i"; done < $D/slots.txt
 for i in $SLOTS; do
-  { echo "D key $OUT/enode$i.key"; echo "D port $((B + i))"; echo "D forks $GT ${FK:-b0}"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
+  { echo "D key $OUT/enode$i.key"; echo "D port $((B + i))"; echo "D forks $GT ${FK:-b0}"
+    if [ "$IDLE" = 1 ] && [ "$i" = 2 ]; then echo "D finmax 0"; fi
+    if [ "$IDLE" = 1 ] && [ "$i" = 3 ]; then echo "D finmax 3"; fi
+    cat "$OUT/node0.txt"; } > "$OUT/in$i"
   "$V" "8${i}00" "$(cat "$OUT/key$i")" "$OUT/share$i" "$G" 1000 "$OUT/j$i" 2000 0 < "$OUT/in$i" >> "$OUT/o$i" 2>> "$OUT/e$i" &
   PIDS="$PIDS $!"
 done
@@ -63,7 +73,7 @@ done
 np=$(echo "$PEERS" | tr , '\n' | grep -c enode || :)
 check "validators finalized $(fin_of 3) blocks in ${t}s, $np enodes" "$([ "$np" = 5 ] && [ "$(fin_of 3)" -ge "$CATCH" ] && echo ok || echo bad)"
 t0=$(date +%s%3N)
-W=$OUT/fw SECS=600 FOLLOW_BIN=$FB FETCH=$PF sh scripts/node-follow/p2p.sh "$G" "$PEERS" "$COUNT" > "$OUT/f" 2> "$OUT/fe" || echo "follower exited $?" >> "$OUT/fe"
+W=$OUT/fw SECS=${FSECS:-600} FOLLOW_BIN=$FB FETCH=$PF sh scripts/node-follow/p2p.sh "$G" "$PEERS" "$COUNT" > "$OUT/f" 2> "$OUT/fe" || echo "follower exited $?" >> "$OUT/fe"
 t1=$(date +%s%3N)
 nb=$(grep -c '^blk ' "$OUT/f" || :)
 nok=$(grep '^blk ' "$OUT/f" | grep -c 'code=ok\|genesis=ok' || :)
@@ -80,6 +90,10 @@ grep -h '^F .* n=' "$OUT"/o? | sed 's/^F [0-9]* \(0x\)\{0,1\}\([0-9a-f]*\).* n=\
 grep '^blk ' "$OUT/f" | awk '$2 > 0 { h = $3; sub(/^0x/, "", h); print $2, h }' | sort -u > "$OUT/bd"
 nm=$(join "$OUT/fd" "$OUT/bd" | awk '$2 != $3' | wc -l); nj=$(join "$OUT/fd" "$OUT/bd" | wc -l)
 check "$nj imported heights named in validators' F lines, $nm differ" "$([ "$nj" -gt 0 ] && [ "$nm" = 0 ] && echo ok || echo bad)"
+if [ "$IDLE" = 1 ]; then
+  ni=$(grep '^p2p: next=' "$OUT/fe" | tail -n 1 | sed -n 's/.* idle=\([0-9]*\).*/\1/p')
+  check "quiet first peers dropped: idle=${ni:-none}" "$([ "${ni:-0}" -ge 2 ] && echo ok || echo bad)" "$(grep '^p2p: drop' "$OUT/fe" | head -n 4 | tr '\n' ' ')"
+fi
 grep '^p2p: next=' "$OUT/fe" | tail -n 1
 echo "sync: $nb blocks in $((t1 - t0)) ms; $(echo "$sum" | grep -o 'blocks_per_s_x100=[0-9]*\|lag_ms_avg=[0-9]*' | tr '\n' ' ')"
 for i in $SLOTS; do grep -h '^node: ' "$OUT/o$i" | tail -n 1 | cut -c1-200; done | head -n 1

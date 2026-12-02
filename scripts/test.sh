@@ -1389,6 +1389,11 @@ if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *
     # alone (eth/68 blocks, tempo/1 certificates), every block checked
     if TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/p2p.sh "$TL0C" > "$T/tlnet_p2p.log" 2>&1; then ok "tlnet_p2p ($(grep -c ': ok$' "$T/tlnet_p2p.log") checks; $(grep '^sync:' "$T/tlnet_p2p.log" | cut -c7-))"; else bad tlnet_p2p "$(grep FAIL "$T/tlnet_p2p.log" | head -n 3 | tr '\n' ' ')"; fi
     took tlnet_p2p
+    # the same with the first two enodes quiet (IDLE=1: one gossips no
+    # certificate, one an old tip and then none): the follower drops each
+    # and syncs from the other three
+    if TLNET_BIN=$T/tlnet_val IDLE=1 sh tests/node/tlnet/p2p.sh "$TL0C" > "$T/tlnet_p2p_idle.log" 2>&1; then ok "tlnet_p2p_idle ($(grep -c ': ok$' "$T/tlnet_p2p_idle.log") checks; $(grep '^sync:' "$T/tlnet_p2p_idle.log" | cut -c7-))"; else bad tlnet_p2p_idle "$(grep FAIL "$T/tlnet_p2p_idle.log" | head -n 3 | tr '\n' ' ')"; fi
+    took tlnet_p2p_idle
     # tests/node/tlnet/es_fault.sh: one of the five sends early seed
     # partials that are missing, bad, no point, of another epoch or
     # duplicated; the five finalize and agree, the others recover seeds
