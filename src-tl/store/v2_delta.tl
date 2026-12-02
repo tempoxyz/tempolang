@@ -102,6 +102,10 @@ var v2l_canary: u64;              // 1: v2l_leaves merges the layers one by one;
 var v2l_hits: u64;
 var v2l_veiled: u64;              // 1: the top layer is hidden (v2l_veil)
 var v2l_rscan: u64;               // 1: a reader that keeps no union (v2l_rd_scan)
+var v2l_nscan: u64;               // the layer searches its reads made (v2l_acct_scan, v2l_slot_scan), in all
+var v2l_scan_at: u64;             // v2l_nscan at its last view
+var v2l_scan_max: u64;            // v2l_rd_scan_auto's limit (0: none)
+var v2l_scan_back: u64;           // 1 once a view took the union back (v2l_rd_scan_auto)
 
 @halts("halt primitive: stops the process") fn v2l_halt(code: u64) -> ! {
     exit(code);
@@ -377,6 +381,14 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
     if n > V2L_LCAP || fin > n {
         return 1;
     }
+    if v2l_rscan == 1 && v2l_scan_max != 0 && wsub(v2l_nscan, v2l_scan_at) > v2l_scan_max {
+        // v2l_rd_scan_auto: too many misses since the last view for a
+        // search per layer: the union from here on (rebuilt below)
+        v2l_rscan = 0;
+        v2lu_stale = 1;
+        v2l_scan_back = 1;
+    }
+    v2l_scan_at = v2l_nscan;
     if v2l_rscan == 1 {
         // no union: its reads search the layers one by one (v2l_rd_scan)
         let i = 0;
@@ -446,6 +458,30 @@ fn v2l_rd_scan() -> u64 {
     v2l_rscan = 1;
     v2lu_stale = 1;
     return 1;
+}
+
+// v2l_rd_scan, until the reads miss often: a view taken after more than
+// max layer searches since the one before (v2l_nscan) keeps a union from
+// then on, as a reader that never scanned (v2l_view_set rebuilds it, and
+// the reads after use it). A reader whose misses are rare keeps the
+// scan's cheap view advances; one whose every read misses (xe over disk3
+// on a load that mostly runs the general segment: each miss then searched
+// every live layer) stops paying a search per layer per read. 1 on.
+fn v2l_rd_scan_auto(max: u64) -> u64 {
+    let r = v2l_rd_scan();
+    if r == 1 {
+        v2l_scan_max = max;
+        v2l_scan_at = v2l_nscan;
+    }
+    return r;
+}
+
+// 0 the layer searches made, 1 whether a view took the union back.
+@total fn v2l_scan_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2l_nscan;
+    }
+    return v2l_scan_back;
 }
 
 // Of the published view's first n layers, how many have ids below lim
@@ -935,6 +971,7 @@ fn v2l_drop(k: u64) -> u64 {
 
 // v2l_acct by a search of every layer (the union's reference).
 @span(hk, 32) fn v2l_acct_scan(hk: u64) -> u64 {
+    v2l_nscan = wadd(v2l_nscan, 1);
     let l = v2l_n;
     while l > 0 fuel V2L_LCAP {
         l = l - 1;
@@ -983,6 +1020,7 @@ fn v2l_drop(k: u64) -> u64 {
 
 // v2l_slot by a search of every layer (the union's reference).
 @span(hk, 32, hs, 32, out, 32) fn v2l_slot_scan(hk: u64, hs: u64, out: u64) -> u64 {
+    v2l_nscan = wadd(v2l_nscan, 1);
     let l = v2l_n;
     while l > 0 fuel V2L_LCAP {
         l = l - 1;
