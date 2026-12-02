@@ -841,7 +841,7 @@ fn nbp_nap(ns: u64) -> u64 {
             rt_fatal(99);
             return 0;
         }
-        pr_fly[s] = 0;
+        pr_fly[s] = PrFly.Off;
         let f = load8(res + 64 + i);
         if f == 1 {
             mp_drop(s);
@@ -1651,8 +1651,8 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
     if pid > 18446744073709547520 {
         px_exit(70);
     }
-    mp_on = 0;                  // the selector's mempool: blocks drop nothing here
-    sf_ws_code = 1;             // the selector reads nonces and balances, never code
+    mp_on = MpWatch.Off;                  // the selector's mempool: blocks drop nothing here
+    sf_ws_code = SfWsCode.On;             // the selector reads nonces and balances, never code
     if nbk_on == 1 {
         pr_dk_open();               // NBK_HDR + NBP_D * IMP_RQ_CAP bytes (node/propose.tl PR_DK_MAP)
         nbs = pr_dk;
@@ -1995,7 +1995,131 @@ fn nb_p50(num: u64) -> u64 {
     return 0;
 }
 
+// "node_build clk": the fast clock (node/import.tl imp_fast_ns: the vDSO's
+// clock_gettime) against clock_gettime(2) (imp_now_ns) over NB_CLK_N
+// reads, each between two syscall reads: never outside them and never
+// back; the same for the syscall fallback (imp_vck 0); then on this machine
+// the ns a read of each takes and, with the instruction counter, the
+// instructions:u of a vDSO read (imp_fast_ns, the loop included),
+// which must stay within IMP_VCK_INS. Prints "clk ok ..." or "clk FAIL
+// ..." (tests/node/clk). The vDSO's must be found: every x86-64 Linux
+// maps one.
+const NB_CLK_N = 1000000;
+const NB_CLK_T = 200000;
+var nb_ck_txt: [u8; 160] = "clk \0ok\0FAIL\0 vdso=\0 reads=\0 outside=\0 back=\0 sys_outside=\0 sys_ns_x10=\0 vdso_ns_x10=\0 vdso_ins=\0 none\0 bound=\0";
+fn nb_ck_w(w: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < w && i < 160 fuel 160 {
+        if nb_ck_txt[i] == 0 {
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    while i < 160 && nb_ck_txt[i] != 0 fuel 160 {
+        put(nb_ck_txt[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// n reads between two syscall reads: how many fell outside them or went
+// back from the one before.
+fn nb_ck_sand(n: u64) -> u64 {
+    let bad = 0;
+    let prev = 0;
+    let i = 0;
+    while i < n fuel NB_CLK_N {
+        let a = imp_now_ns();
+        let v = imp_fast_ns();
+        let b = imp_now_ns();
+        if v < a || v > b || v < prev {
+            bad = wadd(bad, 1);
+        }
+        prev = v;
+        i = i + 1;
+    }
+    return bad;
+}
+
+fn nb_clk() -> u64 {
+    imp_clk_init();
+    let f = imp_vck;
+    let back = 0;
+    let out = nb_ck_sand(NB_CLK_N);
+    // the us clock never goes back either (the node's timings)
+    let pu = 0;
+    let i = 0;
+    while i < NB_CLK_N fuel NB_CLK_N {
+        let u = imp_fast_us();
+        if u < pu {
+            back = wadd(back, 1);
+        }
+        pu = u;
+        i = i + 1;
+    }
+    imp_vck = 0;
+    let sout = nb_ck_sand(NB_CLK_N / 10);
+    imp_vck = f;
+    // ns a read, x10 (this machine's, for the record)
+    let t0 = imp_now_ns();
+    let x = 0;
+    i = 0;
+    while i < NB_CLK_T fuel NB_CLK_T {
+        x = wadd(x, imp_now_ns());
+        i = i + 1;
+    }
+    let t1 = imp_now_ns();
+    i = 0;
+    while i < NB_CLK_T fuel NB_CLK_T {
+        x = wadd(x, imp_fast_ns());
+        i = i + 1;
+    }
+    let t2 = imp_now_ns();
+    // instructions:u a vDSO read takes, the loop's included
+    let ins = 0;
+    let over = 0;
+    if f != 0 && nb_ins_open() == 1 {
+        let i0 = imp_ins_now();
+        i = 0;
+        while i < 1000 fuel 1000 {
+            imp_fast_ns();
+            i = i + 1;
+        }
+        ins = wsub(imp_ins_now(), i0) / 1000;
+        if ins > IMP_VCK_INS {
+            over = 1;
+        }
+    }
+    let fail = 0;
+    if f == 0 || out != 0 || back != 0 || sout != 0 || over != 0 {
+        fail = 1;
+    }
+    nb_ck_w(0);
+    if fail == 0 { nb_ck_w(1); } else { nb_ck_w(2); }
+    nb_ck_w(3); put_num(f != 0);
+    nb_ck_w(4); put_num(NB_CLK_N);
+    nb_ck_w(5); put_num(out);
+    nb_ck_w(6); put_num(back);
+    nb_ck_w(7); put_num(sout);
+    nb_ck_w(8); put_num(wmul(wsub(t1, t0), 10) / NB_CLK_T);
+    nb_ck_w(9); put_num(wmul(wsub(t2, t1), 10) / NB_CLK_T);
+    nb_ck_w(10);
+    if imp_ins_fd == 0 || f == 0 { nb_ck_w(11); } else { put_num(ins); }
+    nb_ck_w(12); put_num(IMP_VCK_INS);
+    put('\n');
+    flush();
+    if x == 1 {
+        put('\n');
+    }
+    return fail;
+}
+
 fn main() -> u64 {
+    // "clk": the clock's check (nb_clk), nothing else
+    if argc() > 1 && sys_argv_raw(1) == 3 && sys_arg[0] == 'c' && sys_arg[1] == 'l' && sys_arg[2] == 'k' {
+        return nb_clk();
+    }
     tempo_schemas();
     raw = nd_alloc(RAW_CAP);
     let bh = nd_alloc(64);

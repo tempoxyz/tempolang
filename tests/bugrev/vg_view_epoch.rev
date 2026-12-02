@@ -8,7 +8,7 @@
 class=unit-mixup
 fix="42062a1a (#560)"
 file=node/val_glue.tl
-edit='s/if sx_hook_epoch < vg_sp_epoch \|\| \(sx_hook_epoch == vg_sp_epoch && vg_sp_any == 1 && v <= vg_sp_pview\) \{/if v < vg_sp_pview || (v == vg_sp_pview && vg_sp_epoch == sx_hook_epoch) {/'
+edit='s/if sx_hook_epoch < vg_sp_epoch \|\| \(sx_hook_epoch == vg_sp_epoch && vg_sp_any == VgSpAny.On && v <= vg_sp_pview\) \{/if v < vg_sp_pview || (v == vg_sp_pview && vg_sp_epoch == sx_hook_epoch) {/'
 build=validator
 expect=147
 at='if v < vg_sp_pview \|\| '

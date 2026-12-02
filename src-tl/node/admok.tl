@@ -108,7 +108,7 @@ var ak_t: [u8; 32];                // ak_put20's scratch cell
     ak_put20(wadd(pr_from, o), mem_sl(r, RCW_HDR, 32, 20));
     pr_g[a] = ak_w(17);
     pr_mf[a] = ak_w(18);
-    pr_bfc[a] = 0;
+    pr_bfc[a] = PrBfc.No;
     pr_pay[a] = ak_w(19);
     pr_hf[a] = ak_hf1;
     pr_hs[a] = 1;
@@ -117,9 +117,9 @@ var ak_t: [u8; 32];                // ak_put20's scratch cell
     pr_kc[a] = PrKey.None;
     pr_va[a] = 0;
     pr_vb[a] = 0;
-    pr_gapc[a] = 0;
-    pr_feec[a] = 0;
-    pr_timec[a] = 0;
+    pr_gapc[a] = PrGapc.No;
+    pr_feec[a] = PrFeec.No;
+    pr_timec[a] = PrTimec.No;
     ak_put20(wadd(pr_payer, o), mem_sl(r, RCW_HDR, 32, 20));
     if ak_w(RCW_A_ON / 8) == 1 {
         pr_va[a] = ak_w(RCW_A_VA / 8);

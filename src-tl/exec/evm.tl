@@ -1382,11 +1382,11 @@ fn ev_pac_init() -> u64 {
                         cf_sp = sd;
                     } else {
                         let wa = itop - 32;
-                        let wb = itop - ((op - 0x8e) << 5);
+                        let wsb = itop - ((op - 0x8e) << 5);
                         let wt = bufaddr(ev_swt);
                         vcopy(wt, wa, 32);
-                        vcopy(wa, wb, 32);
-                        vcopy(wb, wt, 32);
+                        vcopy(wa, wsb, 32);
+                        vcopy(wsb, wt, 32);
                     }
                     cf_pc = ip + 1;
                     let fd = load8(jd + ip);
@@ -1957,11 +1957,11 @@ var ev_bx_no: EvBx;
                 if op >= 0xa0 {
                     break;        // never: no class-1 op here
                 } else if op >= 0x90 {
-                    let wb = top - ((op - 0x8e) << 5);
+                    let wsb = top - ((op - 0x8e) << 5);
                     let wt = bufaddr(ev_swt);
                     vcopy(wt, top - 32, 32);
-                    vcopy(top - 32, wb, 32);
-                    vcopy(wb, wt, 32);
+                    vcopy(top - 32, wsb, 32);
+                    vcopy(wsb, wt, 32);
                 } else {
                     vcopy(top, top - ((op - 0x7f) << 5), 32);
                     sp = (sp + 1) & EV_SPM;

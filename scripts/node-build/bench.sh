@@ -58,6 +58,10 @@
 #      expiring nonces, txgen's tip20 preset), VALID (valid_before in s,
 #      default 3600; the default genesis's timestamp is 0, and an expiring
 #      nonce must be valid at most 300 s ahead from T11, 30 before: 25),
+#      TS0 (the genesis's timestamp in s and the signer's now, valid_before
+#      VALID after it; default 0, the genesis's own: 1796000000 gives a
+#      0x76 transfer the 5-byte valid_before of a real chain's, 257 B with
+#      TXG=1, tests/xe/cap.sh),
 #      TXG (1: txgen's tip20 preset as the scoreboard signs it, node_load's
 #      kind 8: 0x76 on expiring nonces with a drawn nonce, priority fee =
 #      max fee, the fee token pathUSD named in the transaction, the
@@ -108,15 +112,15 @@ glines() { if [ -n "$GLINES" ]; then cat "$GLINES"; else sh src-tl/node/genesis.
 # test-only halves (src-tl/tests/canary.tl, tempo_canary.tl, xe_canary.tl):
 # binaries of their own (bin-SRC hashes the flag and those files). CHECK's
 # validator is built without them.
-SRC=$( { cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl src-tl/xe/*.tl src-tl/xe/xe.files src-tl/tests/canary.tl src-tl/tests/tempo_canary.tl src-tl/tests/xe_canary.tl; echo "canaries=${CANARIES:-0}"; } | sha256sum | cut -c1-12)
+SRC=$( { cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl src-tl/xe/*.tl src-tl/xe/xe.files src-tl/tests/canary.tl src-tl/tests/tempo_canary.tl src-tl/tests/xe_canary.tl; echo "canaries=${CANARIES:-0}"; [ -z "${TL_OPT:-}${TL_OPT_OFF:-}" ] || echo "opt=${TL_OPT:-}/${TL_OPT_OFF:-}"; } | sha256sum | cut -c1-12)
 B=${BENCH_BIN:-$W/bin-$SRC}; mkdir -p "$B"
 one() { # one <out> <files under src-tl>
   o=$1; shift
   [ -x "$o" ] && return 0
   for x in "$@"; do cat "src-tl/$x"; printf '\n\034'; done | "${TL0C:-seed/tlc}" build0 > "$o.tmp" && chmod +x "$o.tmp" && mv "$o.tmp" "$o"
 }
-one "$B/keys" rt.tl sys.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl crypto/ecrecover.tl drivers/node_keys.tl
-one "$B/load" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl drivers/node_load.tl
+one "$B/keys" rt.tl lib/os.tl sys.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl crypto/ecrecover.tl drivers/node_keys.tl
+one "$B/load" rt.tl lib/os.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl drivers/node_load.tl
 # PIPE_PROPOSE=1: the builder with the pipelined propose (scripts/node-build/build.sh;
 # on with TL_PIPE=1), checked by the default validator
 NB=$B/nb; [ "${PIPE_PROPOSE:-0}" = 1 ] && NB=$B/nb-pp
@@ -135,6 +139,10 @@ NBS=${STATE_FILES:-full}; [ "${XE:-0}" != 0 ] && NB=$NB-xe && NBS=xe
 VB=$B/val-mm; VF=0; [ "$VR3" = 1 ] && VB=$B/val && VF=1
 if [ "$CHECK" = 1 ] && [ ! -x "$VB" ]; then env -u PIPE_PROPOSE -u STATE_FILES -u XE_PIPE -u CANARIES FULL_R3=$VF sh scripts/node-devnet/build-validator.sh "${TL0C:-seed/tlc}" "$VB" > /dev/null; fi
 case $GENESIS in *.gz) gzip -dc "$GENESIS" > "$W/genesis.json" ;; *) cp "$GENESIS" "$W/genesis.json" ;; esac
+TS0=${TS0:-0}
+if [ "$TS0" != 0 ]; then
+  jq --arg t "$(printf '0x%x' "$TS0")" '.timestamp = $t' "$W/genesis.json" > "$W/genesis.json.tmp" && mv "$W/genesis.json.tmp" "$W/genesis.json"
+fi
 # BH: two contracts in the genesis that read block hashes, each storing the
 # hash it read in its slot 0 and logging it, at depth slot2 + amount % slot1
 # (amount: the transfer's, 1 + its global index): BHC1 by BLOCKHASH, BHC2 by
@@ -166,8 +174,8 @@ if [ ! -s "$IN" ]; then
     if [ "${12}" = 1 ]; then ft=0x20c0000000000000000000000000000000000000; ex=" 0 0 1"; [ $((g % 2)) = 1 ] && tok=0x20c0000000000000000000000000000000000001; fi
     i=0; : > "$1/k$g"
     while [ $i -lt $n ]; do "$4" $((g + i * $3)) 1 >> "$1/k$g"; i=$((i + 1)); done
-    { echo "C 1337 40000000000 $5 0 $((n * $6)) 0 ${11} $tok $ft$ex"; [ -z "${13}" ] || echo "Z 1 ${13} 0 0"; awk "{ \$4 = 1; print }" "$1/k$g"; } |
-      "$7" | grep "^X " > "$1/x$g"' _ "$D" "$ACCOUNTS" "$NG" "$B/keys" "$GAS" "$PER" "$B/load" "$BH" $BHC1 $BHC2 "$VALID $MIX6" "$TXG" "$ZMIX"
+    { echo "C 1337 40000000000 $5 ${14} $((n * $6)) 0 ${11} $tok $ft$ex"; [ -z "${13}" ] || echo "Z 1 ${13} 0 0"; awk "{ \$4 = 1; print }" "$1/k$g"; } |
+      "$7" | grep "^X " > "$1/x$g"' _ "$D" "$ACCOUNTS" "$NG" "$B/keys" "$GAS" "$PER" "$B/load" "$BH" $BHC1 $BHC2 "$VALID $MIX6" "$TXG" "$ZMIX" "$TS0"
   # genesis.sh first, on its own: in a pipeline its failure (no jq on the
   # box) went unseen and node_build failed later on a chain with no genesis
   glines > "$W/genesis.v" || { echo "bench: genesis.sh failed" >&2; exit 1; }

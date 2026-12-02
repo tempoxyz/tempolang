@@ -2,6 +2,7 @@
 # can sit in its store buffer while it reads L's asleep flag as 0, so L
 # sleeps on the old done value: a lost wake)
 rt.tl
+lib/os.tl
 store/lines.tl
 xe/xe_sys.tl
 !xe/xe_pool.tl

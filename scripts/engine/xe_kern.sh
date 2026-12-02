@@ -64,7 +64,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
-sh scripts/build0.sh -o "$T/xkb" src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_rec.tl src-tl/xe/xe_kern.tl src-tl/xe/drivers/xe_kernbench.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl || { echo "xe_kern build FAILED"; exit 1; }
+sh scripts/build0.sh -o "$T/xkb" src-tl/rt.tl src-tl/lib/os.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_rec.tl src-tl/xe/xe_kern.tl src-tl/xe/drivers/xe_kernbench.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl || { echo "xe_kern build FAILED"; exit 1; }
 "$T/xkb" 1 || { echo "xe_kern check FAILED"; exit 1; }
 if [ "$HUGE" = 1 ]; then
     need=${HUGEPAGES:-180}

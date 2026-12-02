@@ -729,7 +729,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     return 0;
 }
 
-@insns(43)
+@insns(42)
 @total @span(p, n * 4) @pre(i < n) fn xad_ld32(p: u64, n: u64, i: u64) -> u64 {
     let a = p + i * 4;
     return load8(a) | (load8(a + 1) << 8) | (load8(a + 2) << 16) | (load8(a + 3) << 24);

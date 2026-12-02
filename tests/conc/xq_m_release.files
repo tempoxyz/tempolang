@@ -1,5 +1,6 @@
 # xe_ring with a planted bug: xq_bawait's fence between the central release store and the followers' flags removed
 rt.tl
+lib/os.tl
 store/lines.tl
 xe/xe_sys.tl
 !xe/xe_ring.tl

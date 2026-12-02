@@ -9,6 +9,8 @@
 var dig: [u8; 32];
 var kad: [u8; 32];
 
+var kd_err: u64;
+
 fn hexv(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
@@ -19,7 +21,9 @@ fn hexv(c: u64) -> u64 {
     if c >= 'A' && c <= 'F' {
         return c - 'A' + 10;
     }
-    exit(4);
+    if kd_err == 0 {
+        kd_err = 4;
+    }
     return 0;
 }
 
@@ -121,15 +125,18 @@ fn keccak_drv_main() -> u64 {
             n = (e - pos) / 2;
         }
         if n > KMSG_CAP {
-            exit(5);
+            return 5;
         }
         let i = 0;
         while i < n fuel KMSG_CAP {
             let a = pos + 2 * i;
             if a + 1 >= len {
-                exit(5);
+                return 5;
             }
             let b = hexv(src[a]) * 16 + hexv(src[a + 1]);
+            if kd_err != 0 {
+                return kd_err;
+            }
             store8(mem + i, b);
             kmsg[i] = b;
             i = i + 1;

@@ -40,14 +40,26 @@ const RWP_HOLD = 1;              // ms a worker waits on a kept connection
 const RWP_CLONE = 1041;          // CLONE_FILES | SIGCHLD
 const RWP_SPIN = 1000000000000;  // a worker's events before it exits
 var rwp_n: u64;              // workers per generation, 0: none
-var rwp_role: u64;           // 1 in a worker
+// Worker in a read worker, Main in the process that forks them.
+machine RwpRole {
+    Main, Worker;
+    Main -> Worker;
+    Worker -> Worker;
+}
+var rwp_role: RwpRole;
 var rwp_gen: u64;            // rpc_n_blocks + 1 of the live generation, 0 none
 var rwp_ep: u64;             // the shared epoll set + 1
 var rwp_live: u64;           // MAP_SHARED: the live generation, then a cache line per slot (1: idle in the set)
 var rwp_seq: u64;            // generations forked
 var rwp_mg: u64;             // in a worker: its generation
 var rwp_ms: u64;             // in a worker: its slot
-var rwp_hold: u64;           // 1: workers hold kept connections (2 k <= the cores)
+// On: workers hold kept connections (2 k <= the cores).
+machine RwpHold {
+    Off, On;
+    Off -> On;
+    On -> On;
+}
+var rwp_hold: RwpHold;
 var rwp_sock: [u64; 64];     // follower ends of the workers' sockets + 1
 var rwp_wsk: [u64; 64];      // worker ends + 1 (the file table is shared)
 var rwp_pid: [u64; 64];      // their pids (0: reaped)
@@ -74,17 +86,45 @@ var rwp_k3: [u8; 8] = "txpool_";
 var rwp_k4: [u8; 16] = "pending";
 var rwp_k5: [u8; 16] = "subscribe";
 
-var rwp_front: u64;          // 1: front workers (no generations, node/rpc_fw.tl)
+// Front: front workers (no generations, node/rpc_fw.tl); Gen: generation workers.
+machine RwpFront {
+    Gen, Front;
+    Gen -> Front;
+    Front -> Front;
+    * -> Gen;
+}
+var rwp_front: RwpFront;
 @capacity(RFR_MAXB, drop) var rfr_ns: u64;   // staged (full: the request goes to the validator)
 var rfr_k: u64;              // answering: the next staged entry
 var rfr_ph: u64;             // 1 staging, 2 answering, 0 neither
-var rfr_main: u64;           // 1: the request goes to the validator
-var rfr_again: u64;          // 1: the ring had no room for the request
+// Main: the request goes to the validator; Here: a worker answers it.
+machine RfrMain {
+    Here, Main;
+    Here -> Main;
+    Main -> Main;
+    * -> Here;
+}
+var rfr_main: RfrMain;
+// Again: the ring had no room for the request.
+machine RfrAgain {
+    No, Again;
+    No -> Again;
+    Again -> Again;
+    * -> No;
+}
+var rfr_again: RfrAgain;
 var rfr_base: u64;           // the request's first ring position
 var rfr_room: u64;           // the ring entries it may stage
 var rfr_all: u64;            // answering: every call was staged
 var rfr_ci: u64;             // staging: its eth_sendRawTransaction calls
-var rfr_shed: u64;           // 1: the request's calls are refused (node/rpc_fw.tl fw_hold)
+// Shed: the request's calls are refused (node/rpc_fw.tl fw_hold).
+machine RfrShed {
+    No, Shed;
+    No -> Shed;
+    Shed -> Shed;
+    * -> No;
+}
+var rfr_shed: RfrShed;
 
 // Whether the sn bytes at s occur in the n bytes at p (the first 2^24
 // starts only).
@@ -213,15 +253,15 @@ fn rwp_head(fd: u64, n: u64, hlen: u64) -> u64 {
         }
         return 0;
     }
-    if rwp_role == 1 && rwp_main_only(p, pn) == 1 {
+    if rwp_role == RwpRole.Worker && rwp_main_only(p, pn) == 1 {
         return rwp_handoff(fd, n);
     }
-    rpc_main_need = 0;
+    rpc_main_need = RpcMainNeed.No;
     rpc_handle(p, pn);
-    if rwp_role == 1 && rpc_main_need == 1 {
+    if rwp_role == RwpRole.Worker && rpc_main_need == RpcMainNeed.Yes {
         // a proof or an older block's state with r3's roots (pf_ready):
         // the follower answers it, the worker's answer is dropped
-        rpc_main_need = 0;
+        rpc_main_need = RpcMainNeed.No;
         return rwp_handoff(fd, n);
     }
     return 0;
@@ -280,9 +320,9 @@ world rpc_workers_os { net: rwp_recvnum, rwp_ready, rwp_ctl; }
     }
     rh_pre = n;
     // a kept connection goes back to the workers' set for its next request
-    rh_keep_ok = 1;
+    rh_keep_ok = RhKeep.Keep;
     let r = rh_serve_all(fd);
-    rh_keep_ok = 0;
+    rh_keep_ok = RhKeep.Close;
     if r == 4 {
         rwp_ctl(1, fd, RWP_ONESHOT);
     } else if r != 2 {
@@ -402,7 +442,7 @@ const RWP_LIVE = 8192;      // rwp_live's mapping (rwp_fresh)
 @nondeterministic("serves an RPC client connection in a read worker, polling for its next request while held, then re-arms or closes it: depends on clients") fn rwp_one(c: u64, armed: u64) -> u64 {
     let r = rh_serve_all(c);
     let t = 0;
-    while r == 4 && rwp_hold == 1 && t < RWP_SPIN && rwp_old() == 0 && rwp_idle() == 1 fuel RWP_SPIN {
+    while r == 4 && rwp_hold == RwpHold.On && t < RWP_SPIN && rwp_old() == 0 && rwp_idle() == 1 fuel RWP_SPIN {
         t = t + 1;
         store64(bufaddr(rwp_pf), c | (1 << 32));
         if syscall6(7, bufaddr(rwp_pf), 1, RWP_HOLD, 0, 0, 0) != 1 || rwp_old() == 1 {
@@ -439,7 +479,7 @@ const RWP_LIVE = 8192;      // rwp_live's mapping (rwp_fresh)
 // when the follower died before the prctl), made after the clone (#518)
 @nondeterministic("an RPC read worker's loop: epoll wait on the shared listener set, accept, the parent check: serves clients") fn rwp_child(armed: PdArmed) -> ! {
     n_out = 0;
-    rwp_role = 1;
+    rwp_role = RwpRole.Worker;
     let lfd = wsub(rh_lfd, 1);
     let lfd2 = 4294967295;
     if rh_lfd2 != 0 {
@@ -487,11 +527,11 @@ var rwp_warm_ns: u64;
 var rwp_fork_ns: u64;
 var rwp_fork_max: u64;
 @nondeterministic("forks a fresh generation of RPC workers (socketpair, epoll, eventfd, clone, sched_getaffinity for the core count) and times it with the clock for metrics: RPC serving, outside block results") fn rwp_fresh() -> u64 {
-    if rwp_n == 0 || rh_lfd == 0 || (rwp_front == 0 && rwp_gen == wadd(rpc_n_blocks, 1)) || (rwp_front == 1 && rwp_gen != 0) {
+    if rwp_n == 0 || rh_lfd == 0 || (rwp_front == RwpFront.Gen && rwp_gen == wadd(rpc_n_blocks, 1)) || (rwp_front == RwpFront.Front && rwp_gen != 0) {
         return 0;
     }
     let t0 = rjc_now();
-    if rwp_front == 0 {
+    if rwp_front == RwpFront.Gen {
         rjc_warm();
     }
     let t1 = rjc_now();
@@ -502,16 +542,16 @@ var rwp_fork_max: u64;
         if rh_lfd2 != 0 {
             syscall6(72, wsub(rh_lfd2, 1), 4, 2048, 0, 0, 0);
         }
-        // the answers the workers share (node/rpc_memo.tl) and the live
-        // generation, mapped before any clone
+        // the answers the workers share (node/rpc_memo.tl) and the live generation (once:
+        // after a failed epoll set below the next call keeps it), mapped before any clone
         // (the front workers' ring: node/rpc_fw.tl rfr_start)
-        if rwp_front == 0 {
+        if rwp_front == RwpFront.Gen {
             rjm_init();
         }
-        rwp_live = nd_mmap_shared(RWP_LIVE);   // halts when the mapping fails
+        if rwp_live == 0 { rwp_live = nd_mmap_shared(RWP_LIVE); }   // halts when the mapping fails
         // the CPUs this process may run on (lib/layout.tl)
         if wmul(2, rwp_n) <= ly_cpus() {
-            rwp_hold = 1;
+            rwp_hold = RwpHold.On;
         }
         let e = syscall6(291, 0, 0, 0, 0, 0, 0);
         if sk_bad(e) {
@@ -543,7 +583,7 @@ var rwp_fork_max: u64;
         let a = load64(bufaddr(rwp_fds)) & 4294967295;
         let b = load64(bufaddr(rwp_fds)) >> 32;
         // a front worker's own epoll set and eventfd (EFD_NONBLOCK)
-        if rwp_front == 1 {
+        if rwp_front == RwpFront.Front {
             let pe = syscall6(291, 0, 0, 0, 0, 0, 0);
             let ef = syscall6(290, 0, 2048, 0, 0, 0, 0);
             if s >= FW_MAX || sk_bad(pe) || sk_bad(ef) {
@@ -565,10 +605,10 @@ var rwp_fork_max: u64;
             rjm_me = s;    // node/rpc_memo.tl: the slot's partition
             // a front worker forks before the node set up its generated
             // code (exec/pc_jit.tl): its recoveries and hashes build their own
-            if rwp_front == 1 {
+            if rwp_front == RwpFront.Front {
                 pc_jit_init();
                 n_out = 0;
-                rwp_role = 1;
+                rwp_role = RwpRole.Worker;
                 fw_child(imp_pdeath(rwp_ppid));
             }
             rwp_child(imp_pdeath(rwp_ppid));
@@ -632,14 +672,14 @@ fn rfr_start(k: u64) -> u64 {
         return 0;
     }
     fw_map();
-    rwp_front = 1;
+    rwp_front = RwpFront.Front;
     rwp_n = k;
     if k > FW_MAX {
         rwp_n = FW_MAX;
     }
     rwp_fresh();
     if rwp_gen == 0 || fw_ring == 0 {
-        rwp_front = 0;
+        rwp_front = RwpFront.Gen;
         rwp_n = 0;
         return 0;
     }

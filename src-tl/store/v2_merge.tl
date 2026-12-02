@@ -567,6 +567,11 @@ fn v2e_advance_lim(slot: u64, lim: u64) -> u64 {
             let o = v2l_view_word(6);
             v2l_pin_set(i, wadd(o, 1), me);
             pf_w64(v2e_sp(i), 16, 0, wadd(g, 1));
+            // the pins visible before the view's recheck below: the owner's
+            // reclaim fences before it reads the pins (store/v2_delta.tl
+            // v2l_reclaim), so either it sees these pins or this recheck sees
+            // its publish (x86-TSO lets a store wait behind a later load)
+            mfence();
             let ok = 1;
             if g != v2e_rgen && v2e_canary != 1 {
                 if v2_rd_load(g) != 0 {
@@ -611,6 +616,8 @@ fn v2e_advance_gen(slot: u64) -> u64 {
         } else {
             let g = v2l_view_word(1);
             pf_w64(v2e_sp(i), 16, 0, wadd(g, 1));
+            // the pin visible before the recheck (v2e_advance_lim's fence)
+            mfence();
             if v2l_view_seq() == s1 {
                 if g == v2e_rgen {
                     return 0;
@@ -647,21 +654,47 @@ fn v2e_advance_gen(slot: u64) -> u64 {
 }
 
 // The oldest generation a pinned reader holds, or g when none is older.
+// A pin can move between slots while a scan runs (v2e_reserve copies the
+// node's generation into a free slot, then the node moves its own slot
+// on): a scan in slot order may pass the new slot before the copy and the
+// node's after the move, and see neither. So the table is collected
+// twice, until two collects agree; when none do in V2E_TRIES, 0 (nothing
+// older is freed this time).
+var v2e_snap: [u64; 128];
 fn v2e_min(g: u64) -> u64 {
     if v2e_tab == 0 {
         return g;
     }
-    let m = g;
-    let i = 0;
-    while i < V2E_SLOTS fuel V2E_SLOTS {
-        let s = v2e_sp(i);
-        let e = pf_r64(s, 16, 0);
-        if pf_r64(s, 16, 8) == 1 && e != 0 && e - 1 < m {
-            m = e - 1;
+    let t = 0;
+    while t < V2E_TRIES fuel V2E_TRIES {
+        let i = 0;
+        while i < V2E_SLOTS && i < 64 fuel V2E_SLOTS {
+            let s = v2e_sp(i);
+            v2e_snap[2 * i] = pf_r64(s, 16, 0);
+            v2e_snap[2 * i + 1] = pf_r64(s, 16, 8);
+            i = i + 1;
         }
-        i = i + 1;
+        let m = g;
+        let same = 1;
+        i = 0;
+        while i < V2E_SLOTS && i < 64 fuel V2E_SLOTS {
+            let s = v2e_sp(i);
+            let e = pf_r64(s, 16, 0);
+            let st = pf_r64(s, 16, 8);
+            if e != v2e_snap[2 * i] || st != v2e_snap[2 * i + 1] {
+                same = 0;
+            }
+            if st == 1 && e != 0 && e - 1 < m {
+                m = e - 1;
+            }
+            i = i + 1;
+        }
+        if same == 1 {
+            return m;
+        }
+        t = t + 1;
     }
-    return m;
+    return 0;
 }
 
 // Adoptions so far (readers in tests wait on it).
@@ -699,7 +732,7 @@ fn v2m_child(ppid: u64) -> ! {
     return v2wd_exit(rc);
 }
 
-@after(v2r_ah_wait) fn v2m_fork() -> MjLive {
+fn v2m_fork() -> MjLive {
     flush();
     let ppid = v2wd_getpid();
     let pid = v2wd_fork();
@@ -799,9 +832,6 @@ fn v2m_start() -> u64 {
         return v2m_merge();
     }
     v2m_init();
-    // root-ahead rounds (store/v2_root.tl) read pages the free list may now
-    // hold, planned over an index an adoption replaced: all answered first
-    v2r_ah_wait();
     v2m_kfork = v2l_fcount();
     v2m_gfork = v2_gen;
     v2m_nflf = v2_nfl;

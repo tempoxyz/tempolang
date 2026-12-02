@@ -107,17 +107,22 @@ fn cb2(a: u64, b: u64) -> u64 {
     return 0;
 }
 
+@once fn cz_tmp_init() -> u64 {
+    if cz_tmp == 0 {
+        cz_tmp = rt_alloc(32);
+    }
+    return 0;
+}
+
 @span(return, 32) fn cz_tp() -> u64 {
-    if cz_tmp == 0 { rt_fatal(SPAN_BAD); return 0; }
+    cz_tmp_init();
     return cz_tmp;
 }
 
 // PUSH20 of address word w.
 fn cpush_addr(w: u64) -> u64 {
-    if cz_tmp == 0 {
-        cz_tmp = rt_alloc(32);
-    }
-    w_to_be(cz_tmp, 0, w);
+    cz_tmp_init();
+    w_to_be(cz_tp(), 0, w);
     cb(0x73);
     let i = 12;
     while i < 32 fuel 32 {
@@ -386,15 +391,20 @@ var cz_mx: u64;
 
 // Header: three 32-byte big-endian lengths, each given as (byte index, value)
 // of one nonzero byte pattern written by the caller; then three data bytes.
+@once fn cz_mx_init() -> u64 {
+    if cz_mx == 0 {
+        cz_mx = rt_alloc(256);
+    }
+    return 0;
+}
+
 @span(return, 256) fn cz_mxp() -> u64 {
-    if cz_mx == 0 { rt_fatal(SPAN_BAD); return 0; }
+    cz_mx_init();
     return cz_mx;
 }
 
 fn mx_begin() -> u64 {
-    if cz_mx == 0 {
-        cz_mx = rt_alloc(256);
-    }
+    cz_mx_init();
     let i = 0;
     while i < 99 fuel 99 {
         span_st8(cz_mxp(), 256, i, 0);

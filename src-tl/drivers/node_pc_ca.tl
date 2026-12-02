@@ -31,6 +31,17 @@ var cd_db: [u8; 64];
 var cd_hexb: [u8; 4096];
 var cd_snap: u64;
 
+// if_pc_success as its number (1 success, 0 revert, 2 halt), for the checks and prints
+fn pca_succ() -> u64 {
+    if if_pc_success == IfPcSuccess.Success {
+        return 1;
+    }
+    if if_pc_success == IfPcSuccess.Halt {
+        return 2;
+    }
+    return 0;
+}
+
 // The n bytes at p (memory the node handed back: output, code, logs) in
 // hex, copied out 4096 at a time (exec/evm.tl ev_move).
 fn cd_hex_raw(p: u64, n: u64) -> u64 {
@@ -172,12 +183,12 @@ fn cd_call_at(target: u64) -> u64 {
         put(82); put(32); put(85); put(32); put_num(np_uns_why); put(10);
         return 0;
     }
-    if if_pc_success != 1 {
+    if if_pc_success != IfPcSuccess.Success {
         // a reverted or halted call drops its journal entries (tp_precompile)
         jr_revert(cd_snap);
         lg_sync();
     }
-    put(82); put(32); put_num(if_pc_success); put(32); put_num(if_pc_gas); put(32);
+    put(82); put(32); put_num(pca_succ()); put(32); put_num(if_pc_gas); put(32);
     cd_hex_or_dash(if_pc_out, if_pc_out_len);
     put(10);
     lg_sync();
@@ -378,7 +389,7 @@ fn cd_r_line(r: u64) -> u64 {
         put(82); put(32); put(85); put(32); put_num(np_uns_why); put(10);
         return 0;
     }
-    put(82); put(32); put_num(if_pc_success); put(32); put_num(if_pc_gas); put(32);
+    put(82); put(32); put_num(pca_succ()); put(32); put_num(if_pc_gas); put(32);
     cd_hex_or_dash(if_pc_out, if_pc_out_len);
     put(10);
     return 0;

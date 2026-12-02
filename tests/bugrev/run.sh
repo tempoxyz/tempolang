@@ -117,7 +117,8 @@ compile() {
     list:*)
       lst=$ROOT/${2#list:}
       [ -f "$lst" ] || { echo "bugrev: no list $lst" > "$3.log"; return 2; }
-      (cd "$1" && for f in $(cat "$lst"); do cat "$f"; printf '
+      # with the std modules the files use (scripts/std.sh, from the copy's src-tl)
+      (cd "$1" && for f in $(sh "$ROOT/scripts/std.sh" expand $(cat "$lst")); do cat "$f"; printf '
 '; done) > "$3.src" || return 2
       "$TL0C" build0 < "$3.src" > "$3" 2> "$3.log" && chmod +x "$3" ;;
     *) echo "bugrev: unknown build $2" > "$3.log"; return 2 ;;
@@ -174,7 +175,11 @@ one() {
     [ -f "$f" ] || { fail "$name" "no file src-tl/$file"; return; }
     perl -0pe "$edit" "$ROOT/src-tl/$file" > "$f.new" && mv "$f.new" "$f"
     if cmp -s "$ROOT/src-tl/$file" "$f"; then fail "$name" "$(stale "$edit" "src-tl/$file")"; return; fi
-    if (cd "$d/tree" && eval "$test") < /dev/null > "$d/out" 2>&1; then fail "$name" "the reintroduced bug passed its test"; return; fi
+    # The test runs unsharded: the light gate's SHARD=i/n picks this run's
+    # cases, and left in the environment it would make scripts/test.sh run
+    # only its own i-th slice of the drivers, which can leave out the one
+    # test that catches the bug.
+    if (cd "$d/tree" && unset SHARD && eval "$test") < /dev/null > "$d/out" 2>&1; then fail "$name" "the reintroduced bug passed its test"; return; fi
     if grep -Eq -- "$want" "$d/out"; then pass "$name" "$class: $(grep -Eom1 -- "$want" "$d/out")"
     else fail "$name" "$(tail -n 2 "$d/out" | tr '\n' ' ' | cut -c1-200)"; fi
     return

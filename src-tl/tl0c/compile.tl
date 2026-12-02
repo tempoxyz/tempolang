@@ -22,8 +22,10 @@ fn tl0c_main() -> u64 {
     gen_program();
     // @insns budgets (tl0c/cost.tl) on the code just emitted, and the
     // @tick, @drain, @blocks bounds over it (tl0c/tick.tl); not on
-    // instrumented code (san.tl), whose counters and checks are extra
-    if t0_cov == 0 && t0_asan == 0 {
+    // instrumented code (san.tl), whose counters and checks are extra, nor
+    // with an optimization switched off (gen.tl t0_opt_full), whose code
+    // grows
+    if t0_cov == 0 && t0_asan == 0 && t0_opt_full() {
         ic_check();
         qk_check();
     }

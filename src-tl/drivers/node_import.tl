@@ -750,7 +750,7 @@ fn main() -> u64 {
     if n_unavail[6] != 0 {
         kv(30, n_unavail[6]);
     }
-    if in_trunc != 0 {
+    if in_trunc != InTrunc.Whole {
         kv(31, 1);
     }
     put('\n');

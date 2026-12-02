@@ -202,7 +202,7 @@ empty block) on the block the cache reflects keeps it (xe_x3.tl x3_keep0:
 live with a segment of 0, so the import's xe_hot_put marks the journal,
 x3_after follows the block's ring slots and refreshes every account its
 journal shows written, x3_sealed tags it), and so does a peer's block
-imported on it without TL_XE_VERIFY, and under TL_XE=4 (xe_x3v.tl
+imported on it with TL_XE_VERIFY=0, and under TL_XE=4 (xe_x3v.tl
 x3v_keep, the same through the import's plain verify branch; xe_vfy_end
 tags it, and a catch-up that stops part way leaves the cache invalid).
 x3_keep= on the XP and RESULT lines counts those blocks. Measured on the
@@ -534,6 +534,31 @@ The tests require x3r_bad=0. Counters on the XP and RESULT lines:
 | x3r_us | L's µs for the load: this proposal's on the XP line, the run's on the RESULT line |
 | x3r_ns | windows answered while the tables changed |
 | x3r_chk, x3r_bad | slots read back (TL_X3R_CHECK=1); strict and check failures (must be 0) |
+| x3r_on, x3r_gc | 1 when TL_X3_COV is on; 1 when x3 holds the clean-genesis token |
+| x3r_cov_us, x3r_cov_blk | us and hot blocks from the first step to the first coverage (0: not yet) |
+
+These counters are printed on every XP and RESULT line (zeros with TL_X3_COV
+off, so a run's lines show whether coverage ran and when it held).
+
+**The writes of a covered ring (xn_ring_wr).** A slot x3's fill reads has its
+record in the record table when x3_put_nonce writes it. A covered ring is not
+read, so each write missed the record table and, with no index offered, went
+to the store, which L waited for. Measured on a four-validator disk3 net
+(TL_XE=3 TL_XE_SRC=0, a ring filled by 3,000,000 transactions and the
+validators restarted, 70k offered, 50 s, main 46ccd63): without TL_X3_COV L
+spent 5.64 us a hot transaction on the build and the fill 2.14; with it
+9.61 (the ring and seen fill fell to 0.32, but x3_emit_ns rose from 2.0 to
+7.6 and L waited 0.495 store reads, 3.25 us, a transaction), and included tx/s
+fell from 44,980 to 38,293. x3_put_nonce now writes the ring slot through
+xn_ring_wr, which offers the slot's index as xn_ring_rd does
+(state_disk3_hot.tl d3h_ring_at), so the miss is answered from the nonce
+tables' memory: the store reads L waits for fall to 0.0002 a transaction
+(N=3, 40 s: build 5.87, 6.05, 5.94 us off and 8.10, 7.36, 6.78 on; included
+42.8k, 44.8k, 44.1k off and 41.4k, 42.3k, 44.4k on; verify p50 208, 208, 201
+ms off and 191, 181, 181 on). Coverage still builds 1 to 2 us a transaction
+slower than the on-demand fill, probably because the record-table fills the reads did
+in batches (with hinted trie keys) now happen at the writes one by one:
+TL_X3_COV stays off by default.
 
 ## Counters
 
@@ -595,18 +620,22 @@ case (106-109 the fee part, 110-115 the call's configs and flags, 116-118
 TIP-1060 credits and overflow, 119 gas); 80 after a gas cut (back to the
 queue); 90 after the segment ended (TL_XE3_ARRIVAL=1).
 
-## A follower's import through xe (TL_XE_VERIFY=1)
+## A follower's import through xe (TL_XE_VERIFY, on by default)
 
 Status: built, Nov 30 2026. Code: src-tl/xe/xe_x3v.tl (prefix x3v_), its seams
 in node/voter.tl vt_apply (xe_vfy_begin before the block's imp_execute,
 xe_vfy_end after it; src-tl/xe/xe_none.tl's stubs elsewhere), node/import.tl
 (imp_execute1's plain verify branch, xok 2, and its loop's first position,
 xe_hot_skip) and xe_x3.tl (a record by ref through x3_srec and x3_sraw, the
-block's facts through x3_blk_at, xe_hot_put's verify case). Off by default;
-on with TL_XE=3 TL_XE_VERIFY=1 in a STATE_FILES=xe build (2: also an XVB
-line a block with its phases' us). TL_XE=4 keeps the generic import (its sealer
-process builds the leader's receipts only). Test: tests/xe/multi.sh VERIFY=1 and
-NEG=1 (scripts/test.sh GROUP=xe: xe_multi_verify, xe_multi_neg).
+block's facts through x3_blk_at, xe_hot_put's verify case). On by default
+with TL_XE=3 in a STATE_FILES=xe build since Dec 1 2026 (the netbench A/B at
+0561d0e76, docs/engine/netbench_stages.md: 41,060 against 35,680 landed
+tx/s, +15.1%); TL_XE_VERIFY=0 keeps the generic import, 2 also prints an XVB line a
+block with its phases' us. TL_XE=4 keeps the generic import (its sealer
+process builds the leader's receipts only). Test: tests/xe/multi.sh VERIFY=1
+(the default) and NEG=1 (scripts/test.sh GROUP=xe: xe_multi_verify,
+xe_multi_neg); VERIFY=0, the generic import with the cache following the peers'
+blocks (xe_multi).
 
 Without it, a validator of several verifies another leader's block through
 the generic import (~30k tx/s measured on the bench box at 2,500 MHz), and
@@ -659,7 +688,7 @@ xv_keep= (blocks the cache followed), xv_drop=, xv_bad= (refused after a
 segment ran), xv_fall= (blocks the import's branch kept off it) and xv_us=.
 
 **Checks.** tests/xe/multi.sh VERIFY=1: four STATE_FILES=xe validators with
-TL_XE=3 TL_XE_MULTI=1 TL_XE_VERIFY=1: the same digest at every height, the
+TL_XE=3 TL_XE_MULTI=1 (the verify on by default): the same digest at every height, the
 same chain over the four RPCs, the receipts of the biggest block the same
 JSON over the four, the full validator importing the chain with every root
 checked, and on every validator peer blocks through the kernel (Hand run:

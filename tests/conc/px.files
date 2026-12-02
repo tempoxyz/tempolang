@@ -3,6 +3,7 @@
 # the follower build's files (scripts/node-follow/build.sh, STATE_FILES=full)
 # with the harness in place of its driver
 rt.tl
+lib/os.tl
 lib/layout.tl
 node/hex.tl
 crypto/keccak.tl

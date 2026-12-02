@@ -554,7 +554,7 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
     }
     bs_clear_tables();
     let hd = bs_g_hdr();
-    let wb = bs_g_wbuf();
+    let bwb = bs_g_wbuf();
     let fd = bs_sys_open(path);
     if sk_bad(fd) {
         bs_cap = 0;
@@ -606,7 +606,7 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
         bs_pread(hd, BS_HDR, last);
         let len = bs_rlen(hd);
         if len >= BS_HDR && len <= BS_RMAX {
-            if bs_pread(wb, len, last) == 0 || bs_sum(wb, len - BS_HDR) != bs_get64(wb + 56) {
+            if bs_pread(bwb, len, last) == 0 || bs_sum(bwb, len - BS_HDR) != bs_get64(bwb + 56) {
                 off = last;
             }
         }
@@ -664,7 +664,7 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
     let len = BS_HDR + cl + bl;
     let sz = bs_size;
     if sz > BS_FMAX {
-        rt_fatal(70);
+        // the file is full: the block is refused, not stored
         return 0;
     }
     if bs_pwrite(r, len, sz) == 0 {
@@ -683,7 +683,7 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
 }
 
 // Entry e's record (BS_HDR + certlen + blocklen bytes) into dst, a span of
-// dn bytes; 1 ok. Halts when the record does not fit in dn.
+// dn bytes; 1 ok, 0 (nothing read) when the record does not fit in dn.
 @span(dst, dn) fn bs_read(e: u64, dst: u64, dn: u64) -> u64 {
     let w = bs_elw(e);
     let cl = w >> 32;
@@ -693,18 +693,15 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
         return 0;
     }
     if cl > BS_CMAX || bl > BS_BMAX {
-        // indexed records were checked against the limits
-        rt_fatal(70);
+        // indexed records were checked against the limits: not read
         return 0;
     }
     let body = cl + bl;
     if body + BS_HDR > dn {
-        rt_fatal(70);
         return 0;
     }
     let len = BS_HDR + body;
     if len > dn {
-        rt_fatal(70);
         return 0;
     }
     let off = bs_tld(1, e);
@@ -785,7 +782,7 @@ var bs_wst: [u8; 8];       // wait4's status (unused)
 
 // The forked writer's seams (tl0c/det.tl): its process, shared memory and
 // futex calls, its lock, and its naps and clock.
-world bstore_writer { spawn: bs_sysc, bs_shm, bs_fx; disk: bs_flock; clock: bs_nap, bs_clock; }
+world bstore_writer { spawn: bs_sysc, bs_fx; disk: bs_flock; clock: bs_nap, bs_clock; }
 
 // Scalar syscalls tl0c proves (docs/ARCHITECTURE.md, "Typed syscalls"):
 // fork 57, wait4 61 (status into bs_wst, no rusage), getpid 39, getppid
@@ -814,16 +811,8 @@ fn bs_sysc(nr: u64, a: u64, b: u64) -> u64 {
     return syscall6(73, fd, op, 0, 0, 0, 0);
 }
 
-@halts("start-up allocation: halts when the mmap fails") @span(return, n) fn bs_shm(n: u64) -> u64 {
-    let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if p > 18446744073709547520 {
-        rt_fatal(70);
-    }
-    return p;
-}
-
 // The control page and the ring: span globals (tl0c/region.tl), each one's
-// only assignment a bs_shm of a constant length in bs_wstart, so past the
+// only assignment a lib/os.tl os_shm of a constant length in bs_wstart, so past the
 // guard the checker knows their spans.
 @span(return, 4096) fn bs_wcp() -> u64 {
     if bs_wc == 0 {
@@ -954,7 +943,7 @@ fn bs_wroom(hd: u64, n: u64) -> u64 {
     let len = BS_HDR + cl + bl;
     let sz = bs_size;
     if sz > BS_FMAX {
-        rt_fatal(70);
+        // the file is full: the block is refused, not stored
         return 0;
     }
     let need = bs_wneed(len);
@@ -1078,10 +1067,10 @@ fn bs_wstart() -> u64 {
         return 1;
     }
     if bs_wc == 0 {
-        bs_wc = bs_shm(4096);
+        bs_wc = os_shm(4096, 0, 70);
     }
     if bs_wr == 0 {
-        bs_wr = bs_shm(BS_WRN);
+        bs_wr = os_shm(BS_WRN, 0, 70);
         // its pages present now (zero), not faulted in by bs_put
         let p = bs_wrg();
         let i = 0;
@@ -1109,7 +1098,7 @@ fn bs_wstart() -> u64 {
     if pid == 0 {
         ly_child();
         bs_sysc(231, bs_wloop(me), 0);
-        return 0;
+        exit(0);    // never: exit_group above
     }
     if sk_bad(pid) {
         bs_flock(bs_fd, 8);

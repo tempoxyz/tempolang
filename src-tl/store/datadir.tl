@@ -1113,10 +1113,13 @@ fn dd_j(k: u64) -> u64 {
     dd_j(6);
     dd_put_addr_cs(bufaddr(dd_a));
     dd_j(7);
-    eng_slots_iter(bufaddr(dd_a));
+    let t = eng_slots_iter(bufaddr(dd_a));
+    if t == 0 {
+        return 0;
+    }
     let n = 0;
     let k = 0;
-    while k < DD_ITER_MAX && eng_next(bufaddr(dd_s), bufaddr(dd_v)) == 1 fuel DD_ITER_MAX {
+    while k < DD_ITER_MAX && eng_next(t, bufaddr(dd_s), bufaddr(dd_v)) == 1 fuel DD_ITER_MAX {
         k = k + 1;
         if eng_is0(bufaddr(dd_v), 32) == 0 {
             if n == 0 {
@@ -1136,6 +1139,7 @@ fn dd_j(k: u64) -> u64 {
             break;
         }
     }
+    eng_slots_end(t);
     dd_iter_end(k);
     if n == 0 {
         dd_j(8);
@@ -1172,9 +1176,12 @@ fn dd_j(k: u64) -> u64 {
 }
 
 @span(addr, 20) fn dd_put_s_lines(addr: u64, limit: u64) -> u64 {
-    eng_slots_iter(addr);
+    let t = eng_slots_iter(addr);
+    if t == 0 {
+        return 0;
+    }
     let n = 0;
-    while n < limit && n < DD_ITER_MAX && eng_next(bufaddr(dd_s), bufaddr(dd_v)) == 1 fuel DD_ITER_MAX {
+    while n < limit && n < DD_ITER_MAX && eng_next(t, bufaddr(dd_s), bufaddr(dd_v)) == 1 fuel DD_ITER_MAX {
         put('S');
         put(' ');
         dd_put0x(addr, 20);
@@ -1185,6 +1192,7 @@ fn dd_j(k: u64) -> u64 {
         put('\n');
         n = n + 1;
     }
+    eng_slots_end(t);
     if n < limit {
         dd_iter_end(n);
     }

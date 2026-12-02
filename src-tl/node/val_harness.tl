@@ -181,7 +181,12 @@ fn vh_ok(ok: u64) -> u64 {
 }
 
 // The faucet (Q)
-var vh_fon: u64;
+// The harness funds accounts (On).
+machine VhFon {
+    Off, On = 1;
+    * -> On;
+}
+var vh_fon: VhFon;
 var vh_key: [u8; 32];
 var vh_amt: [u8; 32];
 const VH_TOK = 16;
@@ -266,7 +271,7 @@ fn vh_fund_line() -> u64 {
         c = vh_at(0);
     }
     vh_ntok = t;
-    vh_fon = 1;
+    vh_fon = VhFon.On;
     vh_say(bufaddr(vh_m_fct), t);
     put(10);
     flush();
@@ -522,7 +527,7 @@ fn vh_drain() -> u64 {
             if ((e >> 48) & 65535) != 0 {
                 if (e & 4294967295) == wsub(vh_rfd, 1) {
                     if vh_drain() == 1 {
-                        exit(0);
+                        return 0;    // vh_go's child block exits
                     }
                 } else {
                     let c = syscall6(43, e & 4294967295, 0, 0, 0, 0, 0);
@@ -585,7 +590,7 @@ fn vh_fork_idle(on: u64) -> u64 {
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
         ly_child();
-        vh_serve();
+        vh_serve(); exit(0);    // vh_serve returns once the counters pipe is drained and closed
     }
     vh_fork_idle(0);
     // the validator keeps no copy of the listeners or the read end
@@ -615,7 +620,7 @@ enum VhMethod {
     if mn > 65536 {
         return VhMethod.None;
     }
-    if vh_fon == 1 && rq_eq(m, mn, bufaddr(vh_k_fund)) == 1 {
+    if vh_fon == VhFon.On && rq_eq(m, mn, bufaddr(vh_k_fund)) == 1 {
         return VhMethod.Fund;
     }
     if rq_eq(m, mn, bufaddr(vh_k_dclr)) == 1 {

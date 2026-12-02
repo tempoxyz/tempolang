@@ -3,6 +3,7 @@
 # producer's full-ring sleep flag (r3_tail_set) without its fence after
 # the tail store.
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/layout.tl
 crypto/keccak.tl

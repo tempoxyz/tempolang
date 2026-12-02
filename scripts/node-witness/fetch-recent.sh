@@ -44,8 +44,8 @@ OUT=${3:-recent-$FIRST.txt}
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 K="$C/keccak.tl $C/keccak_f.tl"
-"$TLC" build0 $S/rt.tl $N/hex.tl $K $S/lib/mem.tl $S/lib/layout.tl $S/rlp.tl $N/rlp.tl $N/vectors.tl $S/fetch_live/state_units.tl $N/iface.tl $N/witness.tl $N/state_store.tl $N/state_api.tl $S/drivers/node_state.tl -o "$T/node_state" > /dev/null
-"$TLC" build0 $S/rt.tl $N/hex.tl $K $S/lib/mem.tl $S/lib/layout.tl $N/rlp.tl $N/vectors.tl $S/drivers/node_state_grind.tl -o "$T/grind" > /dev/null
+"$TLC" build0 $S/rt.tl $S/lib/os.tl $N/hex.tl $K $S/lib/mem.tl $S/lib/layout.tl $S/rlp.tl $N/rlp.tl $N/vectors.tl $S/fetch_live/state_units.tl $N/iface.tl $N/witness.tl $N/state_store.tl $N/state_api.tl $S/drivers/node_state.tl -o "$T/node_state" > /dev/null
+"$TLC" build0 $S/rt.tl $S/lib/os.tl $N/hex.tl $K $S/lib/mem.tl $S/lib/layout.tl $N/rlp.tl $N/vectors.tl $S/drivers/node_state_grind.tl -o "$T/grind" > /dev/null
 echo "blocks $FIRST..$((FIRST + COUNT - 1)) (head $HEAD)" >&2
 sh "$N/fetch_witness.sh" "$RPC" "$FIRST" "$COUNT" > "$T/w.txt"
 echo "witness: $(grep -c '^W ' "$T/w.txt") nodes; oldest block now $(( $(rpc eth_blockNumber "") - FIRST )) behind head" >&2

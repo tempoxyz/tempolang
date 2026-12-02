@@ -263,7 +263,7 @@ const NP_ROLE_MINT = 3;
         }
         let kb = np_pb(22);
         hd_zero(kb, 28);
-        let a0 = np_arg(inp, 0);
+        let a0 = np_arg(inp, n, 0);
         hd_copy(kb + 28, a0 + 28, 4);
         let base = np_pb(23);
         hd_map(base, kb, 32, 1);
@@ -495,7 +495,7 @@ const NP_NOFF = 0xffffffffffffffff;
         return NP_NOFF;                 // unreachable: calldata stays far below 4 GiB
     }
     let ow = np_tw(34);
-    w_from_be(ow, np_arg(inp, i), 0, 32);
+    w_from_be(ow, np_arg(inp, n, i), 0, 32);
     if w_fits64(ow) == 0 {
         return NP_NOFF;
     }
@@ -825,7 +825,7 @@ var np_sv_dg: u64;
         if o1 > n || l1 > n - o1 {
             return np_rev_empty();
         }
-        r = np_sig_at(np_arg(inp, 0), inp + o1, n - o1, l1, a);
+        r = np_sig_at(np_arg(inp, n, 0), inp + o1, n - o1, l1, a);
         if r != PcStatus.Ok {
             return r;
         }
@@ -841,11 +841,11 @@ var np_sv_dg: u64;
         if o2 > n || l2 > n - o2 {
             return np_rev_empty();
         }
-        r = np_sig_at(np_arg(inp, 1), inp + o2, n - o2, l2, a);
+        r = np_sig_at(np_arg(inp, n, 1), inp + o2, n - o2, l2, a);
         if r != PcStatus.Ok {
             return r;
         }
-        return np_ret64(hd_eq(a, np_arg_addr(inp, 0), 20));
+        return np_ret64(hd_eq(a, np_arg_addr(inp, n, 0), 20));
     }
     if (sel == 0x6c0c731e || sel == 0x5f6fc5b7) && tempo_at(Fork.T6) {
         // verifyKeychain / verifyKeychainAdmin(address account, bytes32 hash, bytes signature) -> bool
@@ -857,9 +857,9 @@ var np_sv_dg: u64;
         if o3 > n || l3 > n - o3 {
             return np_rev_empty();
         }
-        r = np_sv_kc_at(np_arg_addr(inp, 0), np_arg(inp, 1), inp + o3, n - o3, l3, sel == 0x5f6fc5b7);
+        r = np_sv_kc_at(np_arg_addr(inp, n, 0), np_arg(inp, n, 1), inp + o3, n - o3, l3, sel == 0x5f6fc5b7);
         if r == PcStatus.Ok && np_sv_dg != 0 {
-            r = np_sv_dg_at(np_arg_addr(inp, 0), np_arg(inp, 1), inp + o3, n - o3, l3);
+            r = np_sv_dg_at(np_arg_addr(inp, n, 0), np_arg(inp, n, 1), inp + o3, n - o3, l3);
         }
         if r != PcStatus.Ok {
             return r;
@@ -876,7 +876,7 @@ var np_sv_dg: u64;
         if o4 > n || l4 > n - o4 {
             return np_rev_empty();
         }
-        r = np_ca_vsig_at(np_arg_addr(inp, 0), np_arg(inp, 1), inp + o4, n - o4, l4);
+        r = np_ca_vsig_at(np_arg_addr(inp, n, 0), np_arg(inp, n, 1), inp + o4, n - o4, l4);
         if r != PcStatus.Ok {
             return r;
         }
@@ -1072,7 +1072,7 @@ var tf_ab: [u8; 64];      // tf_addr's preimage: sender (left-padded), salt
 var tf_sp: u64;
 var tf_sl: u64;
 @total @span(inp, n) @pre(i < 8) fn tf_str(inp: u64, n: u64, i: u64) -> u64 {
-    let o = np_arg(inp, i);
+    let o = np_arg(inp, n, i);
     if hd_iszero(o, 24) == 0 {
         return 0;
     }
@@ -1526,9 +1526,9 @@ var tf_sl: u64;
     if ms != PcStatus.Ok {
         return ms;
     }
-    let quote = np_arg_addr(inp, 3);
-    let admin = np_arg_addr(inp, 4);
-    let salt = np_arg(inp, 5);
+    let quote = np_arg_addr(inp, n, 3);
+    let admin = np_arg_addr(inp, n, 4);
+    let salt = np_arg(inp, n, 5);
     let tok = tf_w(10);
     let id = tf_addr(sender20, salt, tok);
     let r = np_acct_code(tok);

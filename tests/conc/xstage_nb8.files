@@ -1,5 +1,6 @@
 # xe_stage under the model checker at its own XSG_NB (8: no slot reused for E <= 8; src-tl/tests/mc_xstage.tl DROP 2)
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/mem.tl
 xe/xe_sys.tl

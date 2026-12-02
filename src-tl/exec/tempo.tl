@@ -613,12 +613,12 @@ fn tp_op_ef() -> u64 {
         return EvStatus.Err;
     }
     cf_gas = cf_gas - if_pc_gas;
-    if if_pc_success == 2 {
+    if if_pc_success == IfPcSuccess.Halt {
         return EvStatus.Err;               // halt (PrecompileError)
     }
     cf_oaddr = if_pc_out;
     cf_olen = if_pc_out_len;
-    if if_pc_success == 1 {
+    if if_pc_success == IfPcSuccess.Success {
         return EvStatus.Ok;
     }
     return EvStatus.Revert;
@@ -819,14 +819,14 @@ fn tp_op_ef() -> u64 {
         evm_unsupported = 34;
         return EvStatus.Err;
     }
-    if if_pc_gas > gas || if_pc_success == 2 {
+    if if_pc_gas > gas || if_pc_success == IfPcSuccess.Halt {
         return EvStatus.Err;
     }
     ev_r_gas = gas - if_pc_gas;
     ev_r_len = if_pc_out_len;
     ev_r_out = ev_alloc_nz(if_pc_out_len);
     ev_move(ev_r_out, if_pc_out, if_pc_out_len);
-    if if_pc_success == 1 {
+    if if_pc_success == IfPcSuccess.Success {
         return EvStatus.Ok;
     }
     return EvStatus.Revert;

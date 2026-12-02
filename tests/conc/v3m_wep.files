@@ -3,6 +3,7 @@
 # (header word 0) before the last wipe's epoch (word 24), so a lagging
 # reader can pin the epoch and still read the older wipe.
 rt.tl
+lib/os.tl
 sys.tl
 crypto/keccak.tl
 crypto/keccak_f.tl

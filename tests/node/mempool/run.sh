@@ -3,8 +3,9 @@
 # node/mempool.tl): live lookups and the included set against a scan of the
 # ring through a full ring, drops, duplicates, the included ring's
 # eviction, mp_unseen and expiry, and a full ring of young entries
-# refusing a newcomer; TL_TRACE's admitted lines; a full index table
-# halting with 97. No input, no network.
+# refusing a newcomer; expiring transactions leaving at their valid_before
+# (the RPC hold's waiting count with them); TL_TRACE's admitted lines; a
+# full index table halting with 97. No input, no network.
 # usage: tests/node/mempool/run.sh <tlc>   (from the repository root)
 # Exits 1 on any failure.
 set -eu
@@ -14,7 +15,7 @@ OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 . "$S/node/sources.sh" > /dev/null
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
-"$TLC" build0 $S/rt.tl $S/sys.tl $S/node/hex.tl $CRYPTO $CODEC $S/node/mempool.tl $S/drivers/node_mempool.tl -o "$OUT/mp" > /dev/null
+"$TLC" build0 $S/rt.tl $S/lib/os.tl $S/sys.tl $S/node/hex.tl $CRYPTO $CODEC $S/node/mempool.tl $S/node/vr_hold.tl $S/drivers/node_mempool.tl -o "$OUT/mp" > /dev/null
 "$OUT/mp" > "$OUT/o" || { cat "$OUT/o"; echo "mempool: FAIL"; exit 1; }
 cat "$OUT/o"
 # the counts depend on the ring's size (MP_N); the driver checks each of
@@ -29,6 +30,21 @@ t=$(sed -n 's/^mempool traced=//p' "$OUT/o")
 grep -q '^mempool compact accepted=1 moved=1 live=2$' "$OUT/o" || { echo "mempool: compaction FAIL"; exit 1; }
 st=0; TL_MP_COMPACT=0 "$OUT/mp" > "$OUT/c0" || st=$?
 if [ "$st" = 1 ] && grep -q '^mempool compact accepted=0 ' "$OUT/c0"; then echo "mempool: compaction canary (TL_MP_COMPACT=0 refuses): caught"; else echo "mempool: compaction canary exit $st: FAIL"; exit 1; fi
+# expiring transactions (0x76) leave at their valid_before with no feed open
+# (node/mempool.tl mp_vb_expire), and the RPC hold's waiting count drops
+grep -q '^mempool valid_before left=3 waiting_before=8 waiting_after=5 live=2$' "$OUT/o" || { echo "mempool: valid_before FAIL"; exit 1; }
+# the TTL with no feed open (an RPC-fed validator): entries past MP_TTL_MS leave
+grep -q '^mempool ttl left=2 live=0$' "$OUT/o" || { echo "mempool: ttl without a feed FAIL ($(grep '^mempool ttl' "$OUT/o"))"; exit 1; }
+# the ring's occupancy hold (TL_MP_OCC_HOLD=1, node/mempool.tl MP_OCC_LIM):
+# a feed of 70,000 lines stops at 65,536 live entries with the rest left in
+# the feed, and 1000 entries leaving let exactly 1000 more in; canary:
+# without the switch every line is added (70,000 live, 1000 after the drop)
+awk 'BEGIN { for (i = 0; i < 70000; i++) { s = "T "; for (k = 0; k < 25; k++) s = s sprintf("%08x", i * 25 + k); print s } }' > "$OUT/feed"
+TL_MP_OCC_HOLD=1 "$OUT/mp" occ "$OUT/feed" > "$OUT/occ" || { cat "$OUT/occ"; echo "mempool: occupancy hold exit: FAIL"; exit 1; }
+grep -q '^mempool occ live=65536 stops=[1-9][0-9]* added=1000 live=65536$' "$OUT/occ" || { cat "$OUT/occ"; echo "mempool: occupancy hold FAIL"; exit 1; }
+"$OUT/mp" occ "$OUT/feed" > "$OUT/occ0" || { cat "$OUT/occ0"; echo "mempool: occupancy hold off exit: FAIL"; exit 1; }
+if grep -q '^mempool occ live=70000 stops=0 added=0 live=69000$' "$OUT/occ0"; then echo "mempool: occupancy hold canary (off: every line added): caught"; else cat "$OUT/occ0"; echo "mempool: occupancy hold canary FAIL"; exit 1; fi
+cat "$OUT/occ"
 # a full mp_ix (put) and a full mp_incx (lookup) halt with 97
 for m in ix inc; do
     st=0; "$OUT/mp" $m > "$OUT/f" || st=$?

@@ -62,7 +62,7 @@ MNEMONIC=${MNEMONIC:-test test test test test test test test test test test junk
 W=${LOAD_DIR:-$MIXNET/load}; mkdir -p "$W"
 BIN=${LOAD_BIN:-$W/node_load}
 if [ ! -x "$BIN" ]; then
-  for x in rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl \
+  for x in rt.tl lib/os.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl \
     crypto/secp256k1_sign.tl drivers/node_load.tl; do cat "$R/src-tl/$x"; printf '\n\034'; done |
     nice -n 10 "$R/seed/tlc" build0 > "$BIN.tmp" && chmod +x "$BIN.tmp" && mv "$BIN.tmp" "$BIN" || { echo "load.sh: build failed" >&2; exit 1; }
 fi

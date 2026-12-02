@@ -11,6 +11,17 @@ var us_zero: u64;
 var us_id: u64;
 var us_failed: u64;
 
+// if_pc_success as its number (1 success, 0 revert, 2 halt), for the checks and prints
+fn us_succ() -> u64 {
+    if if_pc_success == IfPcSuccess.Success {
+        return 1;
+    }
+    if if_pc_success == IfPcSuccess.Halt {
+        return 2;
+    }
+    return 0;
+}
+
 fn us_eq(got: u64, want: u64) -> u64 {
     if got != want {
         us_failed = us_failed + 1;
@@ -109,13 +120,13 @@ fn us_call(addr: u64, n: u64, fork: Fork, malformed: u64) -> u64 {
     us_eq(tempo_precompile_call(addr, us_zero, us_zero, us_p, n, 30000000, us_env), IfRes.Ok);
     us_eq(cf_gas, saved);
     if malformed && fork_at(fork, Fork.T11) {
-        us_eq(np_abi_bad, 1); us_eq(if_pc_success, 0); us_eq(if_pc_out_len, 0);
+        us_eq(np_abi_bad, 1); us_eq(us_succ(), 0); us_eq(if_pc_out_len, 0);
     } else {
         us_eq(np_abi_bad, 0);
         if fork_at(fork, Fork.T12) {
-            us_eq(if_pc_success, 2); us_eq(if_pc_out_len, 0);
+            us_eq(us_succ(), 2); us_eq(if_pc_out_len, 0);
         } else {
-            us_eq(if_pc_success, 0); us_eq(if_pc_out_len, 4);
+            us_eq(us_succ(), 0); us_eq(if_pc_out_len, 4);
             us_eq(np_be(if_pc_out, 4), E_STATIC_CALL);
         }
     }

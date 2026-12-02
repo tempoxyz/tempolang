@@ -19,4 +19,5 @@ var key: u64;
     return s;
 }
 fn main() -> u64 { return sum() & 0; }
+@keyed(key) fn home(x: u64) -> u64 { return (x ^ key) & 7; }
 @legacy;

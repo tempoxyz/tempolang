@@ -83,10 +83,10 @@ K="$K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $JITCK"
 # (the driver sets sf_canary: src-tl/tests/sf_canary.tl in place of the
 # node's no-op seam)
 SF=$(echo " $ST " | sed "s| $S/node/state_full_canary_none.tl | $S/tests/sf_canary.tl |; s| $S/node/state_full.tl | |; s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $OUT/sf_exec.tl |")
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
+"$TLC" build0 $S/rt.tl $S/lib/os.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
   $S/node/state_full.tl $S/node/state_api.tl $S/sys.tl $S/drivers/node_state_full.tl -o "$OUT/sf" > /dev/null
 fail=0
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $K $T/mpt.tl $T/state_root.tl $SF \
+"$TLC" build0 $S/rt.tl $S/lib/os.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $K $T/mpt.tl $T/state_root.tl $SF \
   $S/node/state_full.tl $S/node/state_api.tl $S/drivers/node_state_cc_full.tl -o "$OUT/cc" > /dev/null
 "$OUT/cc" < /dev/null || fail=1
 for v in presto_genesis moderato_genesis; do
@@ -144,7 +144,7 @@ mkdir -p "$OUT/m8"
 perl -0pe 's/r3_canary == 29 &&/1 == 1 &&/' "$T/r3.tl" > "$OUT/m8/r3.tl"
 if cmp -s "$T/r3.tl" "$OUT/m8/r3.tl"; then echo "canary 8: mutant not applied"; fail=1; else
   MSF=$(echo " $SF " | sed "s| $T/r3.tl | $OUT/m8/r3.tl |")
-  if "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $MSF \
+  if "$TLC" build0 $S/rt.tl $S/lib/os.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $MSF \
     $S/node/state_full.tl $S/node/state_api.tl $S/sys.tl $S/drivers/node_state_full.tl -o "$OUT/m8/sf" > /dev/null; then
     TL_FULL_R3=1 "$OUT/m8/sf" 300 1 0 50 0 0 5 < "$OUT/presto_genesis.txt" > "$OUT/m8/log" 2>&1 || true
     if grep -q '^M Q ' "$OUT/m8/log"; then echo "presto_genesis: canary 8 caught (a cut proof path)"; else echo "presto_genesis: canary 8 NOT caught: $(head -n 3 "$OUT/m8/log" | tr '\n' ' ')"; fail=1; fi
@@ -156,7 +156,7 @@ mutant() {
   perl -0pe "$2" "$SR3" > "$OUT/m$1/state_r3.tl"
   if cmp -s "$SR3" "$OUT/m$1/state_r3.tl"; then echo "canary $1: mutant not applied"; fail=1; return; fi
   MSF=$(echo " $SF " | sed "s| $SR3 | $OUT/m$1/state_r3.tl |")
-  "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $MSF \
+  "$TLC" build0 $S/rt.tl $S/lib/os.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $MSF \
     $S/node/state_full.tl $S/node/state_api.tl $S/sys.tl $S/drivers/node_state_full.tl -o "$OUT/m$1/sf" > /dev/null || { echo "canary $1: build failed"; fail=1; return; }
   rc=0
   TL_FULL_R3=1 "$OUT/m$1/sf" 500 2 0 50 1 < "$OUT/presto_genesis.txt" > "$OUT/m$1/log" 2>&1 || rc=$?
@@ -175,7 +175,7 @@ mkdir -p "$OUT/m7"
 perl -0pe 's/        sr3_stop\(\);\n        again = 1;\n//' "$SR3" > "$OUT/m7/state_r3.tl"
 if cmp -s "$SR3" "$OUT/m7/state_r3.tl"; then echo "canary 7: mutant not applied"; fail=1; else
   MSF=$(echo " $SF " | sed "s| $SR3 | $OUT/m7/state_r3.tl |")
-  if "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $MSF \
+  if "$TLC" build0 $S/rt.tl $S/lib/os.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $MSF \
     $S/node/state_full.tl $S/node/state_api.tl $S/sys.tl $S/drivers/node_state_full.tl -o "$OUT/m7/sf" > /dev/null; then
     rc=0
     TL_FULL_R3=1 "$OUT/m7/sf" 500 2 0 50 1 < "$OUT/presto_genesis.txt" > "$OUT/m7/log" 2>&1 || rc=$?
@@ -202,13 +202,13 @@ mkdir -p "$OUT/m6"
 perl -0pe 's/r3_canary == 22\)/1 == 1)/g' "$T/r3.tl" > "$OUT/m6/r3.tl"
 if [ "$(grep -c '|| 1 == 1)' "$OUT/m6/r3.tl")" != 2 ]; then echo "canary 6: mutant not applied"; fail=1; else
   MSF=$(echo " $SF " | sed "s| $T/r3.tl | $OUT/m6/r3.tl |")
-  if "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $MSF \
+  if "$TLC" build0 $S/rt.tl $S/lib/os.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $MSF \
     $S/node/state_full.tl $S/node/state_api.tl $S/sys.tl $S/drivers/node_state_full.tl -o "$OUT/m6/sf" > /dev/null; then
     TL_FULL_R3=1 "$OUT/m6/sf" 0 2 0 0 1 300 < "$OUT/presto_genesis.txt" > "$OUT/m6/log" 2>&1 || true
     if [ "$(grep -m 1 '^M ' "$OUT/m6/log")" = "M W 260" ]; then echo "presto_genesis: canary 6 caught (the take of block 259)"; else echo "presto_genesis: canary 6 NOT caught at block 259: $(head -n 3 "$OUT/m6/log" | tr '\n' ' ')"; fail=1; fi
   else echo "canary 6: build failed"; fail=1; fi
 fi
-HEAD="$S/rt.tl $S/node/hex.tl"
+HEAD="$S/rt.tl $S/lib/os.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 "$TLC" build0 $HEAD $CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl \
   $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/drivers/node_import.tl -o "$OUT/import" > /dev/null

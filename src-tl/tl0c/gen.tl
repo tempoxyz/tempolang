@@ -110,6 +110,90 @@ var t0_lay: [u64; 4];
     return x - 1;
 }
 
+// ---- optimization ablation (TL_OPT, TL_OPT_OFF) ----
+// tlc build0 reads TL_OPT (0, 1 or 2) and TL_OPT_OFF (a comma list of the
+// names below) from its environment (tlc.tl tlc_opt_entry) to turn the code
+// generator's own choices off, one at a time, to measure what each is
+// worth. Unset, or TL_OPT=2, every one is on and the ELF is the same as
+// without them. Each switch only takes a choice away: what runs instead is
+// the code the choice replaced, so every trap the source implies is still
+// there and the program computes the same results.
+//   facts   the checker's proofs (safety.tl sf_pv_final's sf_pvs 4, its
+//           accessor guards sf_gd_fn, refinement bounds md_ty_hi1): the
+//           carry, borrow, index, divisor, shift, store8, fuel and guard
+//           checks they drop are emitted, and every @pre and @span is
+//           checked on entry (t0_pre_entry) as if no call proved it
+//   ranges  gen's own bounds (t0_ub, t0_bm), hoisted index checks
+//           (t0_hoist) and counted loops (t0_counted): the index, store8,
+//           product and fuel checks they drop are emitted
+//   depth   depth-free functions (t0_depth_free), a leaf's check without
+//           the count, inlined calls' guards folded into the prologue
+//   ra      registers by live range (rc_assign): the whole-function
+//           allocation (rc_assign1) everywhere
+//   regs    locals in registers at all: every local in its frame slot
+//   inline  inlining (il_on), forwarders compiled in place included
+//   cse     unique spans' kept loads (modes.tl md_cse_*)
+//   isel    * / % by constants as shifts, masks and magic multiplies (and
+//           t0_div_test), constant chains and operands folded (t0_cx_*,
+//           t0_cfold_at), element addresses folded into the load or store
+//           (t0_ea_*), raw addressing modes (t0_am_at), a proven + C as a
+//           displacement (t0_ad_take) and loads as right operands
+//   cold    cold blocks moved past the code's end (TL_COLD's default 0)
+// TL_OPT=0 turns all of them off; TL_OPT=1 only what rests on the
+// checker's proofs (facts, cse), keeping the conventional ones.
+const T0_O_FACTS = 1;
+const T0_O_RANGES = 2;
+const T0_O_DEPTH = 4;
+const T0_O_RA = 8;
+const T0_O_REGS = 16;
+const T0_O_INLINE = 32;
+const T0_O_CSE = 64;
+const T0_O_ISEL = 128;
+const T0_O_COLD = 256;
+const T0_O_ALL = 511;
+const T0_O_L1 = 65;
+// The switches TL_OPT and TL_OPT_OFF turned off (bits T0_O_*).
+var t0_opt_lv: u64;
+var t0_opt_ls: u64;
+
+// TL_OPT=v: 1, or 0 when v is not 0, 1 or 2.
+@total fn t0_opt_level(v: u64) -> u64 {
+    if v == 0 {
+        t0_opt_lv = T0_O_ALL;
+    } else if v == 1 {
+        t0_opt_lv = T0_O_L1;
+    } else if v == 2 {
+        t0_opt_lv = 0;
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
+// A TL_OPT_OFF name: switch b (T0_O_*) off.
+@total fn t0_opt_drop(b: u64) -> u64 {
+    t0_opt_ls = t0_opt_ls | (b & T0_O_ALL);
+    return 0;
+}
+
+// Whether switch b is on.
+@total fn t0_on(b: u64) -> u64 {
+    return ((t0_opt_lv | t0_opt_ls) & b) == 0;
+}
+
+// Every switch on (the default): @insns and @tick budgets apply.
+@total fn t0_opt_full() -> u64 {
+    return (t0_opt_lv | t0_opt_ls) == 0;
+}
+
+// TL_COLD's default: the target's, or 0 with cold off.
+@total fn t0_cold_def() -> u64 {
+    if t0_on(T0_O_COLD) {
+        return TZ_COLD_DEFAULT;
+    }
+    return 0;
+}
+
 // ---- cold blocks (TL_COLD, target_zen4.tl "code layout") ----
 // By default (TZ_COLD_DEFAULT; TL_COLD=0 turns it off) an if with no else
 // whose then block always exits and starts with a call statement (xe_tx's
@@ -1429,6 +1513,9 @@ var t0_ad_r: u64;
 // The fallback: the RC_NREG hottest counters get registers of their own.
 @total fn rc_assign1() -> u64 {
     rc_nused = 0;
+    if t0_on(T0_O_REGS) == 0 {
+        return 0;
+    }
     // A leaf with no intrinsic that clobbers registers (t0_vol) keeps its
     // two hottest in rsi and rdi: no caller keeps a local there across a
     // call, so they are not saved (exit's mov rdi does not return).
@@ -2133,7 +2220,7 @@ var t0_ea_d: u64;
 
 // An upper bound of rax's value, or T0_NOB.
 @total fn t0_ub_get() -> u64 {
-    if t0_ub_end != 0 && t0_ub_end == asm_len {
+    if t0_ub_end != 0 && t0_ub_end == asm_len && t0_on(T0_O_RANGES) {
         return t0_ub;
     }
     return T0_NOB;
@@ -2209,7 +2296,7 @@ var t0_ea_d: u64;
 
 // The bound of the local at d among the first top marks, or T0_NOB.
 @total fn t0_bm_at(top: u64, d: u64) -> u64 {
-    if bm_off {
+    if bm_off || t0_on(T0_O_RANGES) == 0 {
         return T0_NOB;
     }
     let i = top;
@@ -2562,6 +2649,10 @@ fn t0_bm_lt(d: u64, op: u64, c: u64) -> u64 {
     t0_ea_at = asm_len;
     t0_ea_emit(1, 0x8d, 0, 0, b, ix, sc, disp);
     t0_ea_end = asm_len;
+    if t0_on(T0_O_ISEL) == 0 {
+        // isel off: the lea stays, the access goes through [rax]
+        t0_ea_end = 0;
+    }
     t0_ea_b = b;
     t0_ea_i = ix;
     t0_ea_s = sc;
@@ -2743,7 +2834,7 @@ const T0_AM_LIM = 0x7fff0000;
 // by t0_am_xend), is of the form above (t0_am_b, t0_am_i, t0_am_s,
 // t0_am_x, t0_am_xt, t0_am_c, t0_am_e).
 @total fn t0_am_at(t: u64, end: u64) -> u64 {
-    if t0_asan {
+    if t0_asan || t0_on(T0_O_ISEL) == 0 {
         // TL_ASAN: each raw access has its address in rax to check
         return 0;
     }
@@ -3263,7 +3354,7 @@ fn t0_ub_bound(d: u64, m: u64, c: u64) -> u64 {
     return s == S_WADD || s == S_WSUB || s == S_WMUL || s == S_SAR || s == S_SLT || s == S_NEG || s == S_MULHI || s == S_ADC || s == S_SBB || s == S_CARRY || s == S_ROTL || s == S_ROTR || s == S_NOT || s == S_BSWAP;
 }
 @total fn t0_hoist(t: u64, xs: u64, d: u64, m: u64, c: u64, n: u64) -> u64 {
-    if d == 0 || n == 0 {
+    if d == 0 || n == 0 || t0_on(T0_O_RANGES) == 0 {
         return 0;
     }
     let n1 = n - 1;
@@ -3886,7 +3977,7 @@ var t0_sr_n: u64;
 // (it ends at an operator of level lv or below, or at no operator) and
 // longer than one token: 1 with cx_v and cx_t, else 0.
 @total fn t0_cx_whole(t: u64, lv: u64) -> u64 {
-    if t >= MAX_TOK - 2 {
+    if t >= MAX_TOK - 2 || t0_on(T0_O_ISEL) == 0 {
         return 0;
     }
     let lp = tok_kind[t] == TK_P && tok_val[t] == P_LP;
@@ -3908,6 +3999,9 @@ var t0_sr_n: u64;
     let t = tp;
     if t >= MAX_TOK - 2 {
         fail_at(1, 0);
+    }
+    if t0_on(T0_O_ISEL) == 0 {
+        return 0;
     }
     let lp = tok_kind[t] == TK_P && tok_val[t] == P_LP;
     if lp == 0 && t0_level_at(t + 1) < 4 {
@@ -4072,7 +4166,7 @@ var t0_nc: u64;
 // Whether the + or - at token t was proven not to carry or borrow
 // (sf_pvs 4).
 @total fn t0_pv(t: u64) -> u64 {
-    if t >= MAX_TOK {
+    if t >= MAX_TOK || t0_on(T0_O_FACTS) == 0 {
         return 0;
     }
     return sf_pvs[t] == 4;
@@ -4098,7 +4192,7 @@ var t0_nc: u64;
 @total fn t0_ad_take() -> u64 {
     let al = asm_len;
     t0_ad_r = 0;
-    if t0_asan {
+    if t0_asan || t0_on(T0_O_ISEL) == 0 {
         return 0;
     }
     if asm_bound_at == al + 1 {
@@ -4672,7 +4766,7 @@ var t0_nc: u64;
 // follow at a level min admits: the compare is emitted (rax = 0 or 1, its
 // flags kept as a comparison's) and tp is past the 0. Else 0, nothing done.
 @total fn t0_div_test(d: u64, min: u64) -> u64 {
-    if min > 3 || d < 3 || d >= 0x8000000000000000 || t0_log2(d) < 64 {
+    if t0_on(T0_O_ISEL) == 0 || min > 3 || d < 3 || d >= 0x8000000000000000 || t0_log2(d) < 64 {
         return 0;
     }
     let t = tp;
@@ -4744,7 +4838,7 @@ var t0_nc: u64;
 // rax = rax op (the simple operand of kind sk, value v), rax at most lu.
 @total fn t0_gen_op_simple(op: u64, sk: u64, v: u64, lu: u64) -> u64 {
     let rm = t0_op_rm(op);
-    if sk == 1 && (op == P_STAR || op == P_SLASH || op == P_PCT) {
+    if sk == 1 && (op == P_STAR || op == P_SLASH || op == P_PCT) && t0_on(T0_O_ISEL) {
         let pk = t0_log2(v);
         if pk < 64 {
             if op == P_STAR {
@@ -5181,7 +5275,7 @@ var el_ka: u64;     // a constant index's address
 // borrow, a shift count below 64); otherwise the op runs as before and
 // traps where it did.
 @total fn t0_cfold_at(lv: u64, op: u64, al: u64) -> u64 {
-    if t0_im_end == 0 || t0_im_end != al || asm_bound_at == al + 1 || al < 5 || asm_code[al - 5] != 0xb8 {
+    if t0_on(T0_O_ISEL) == 0 || t0_im_end == 0 || t0_im_end != al || asm_bound_at == al + 1 || al < 5 || asm_code[al - 5] != 0xb8 {
         return 0;
     }
     let a = t0_im_v;
@@ -5407,7 +5501,7 @@ var r3_u: u64;
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
-    if (s == S_LOAD64 || s == S_LOAD8) && fn_def[s] == 0 && gen_local(s) == 0 && t0_asan == 0 {
+    if (s == S_LOAD64 || s == S_LOAD8) && fn_def[s] == 0 && gen_local(s) == 0 && t0_asan == 0 && t0_on(T0_O_ISEL) {
         if tok_kind[t + 1] != TK_P || tok_val[t + 1] != P_LP {
             return 0;
         }
@@ -5933,7 +6027,7 @@ var r3_u: u64;
                     // folded to one imm: only the operand's token is left
                     sk = 3;
                     pk = 64;
-                } else if op == P_STAR && t0_im_end != 0 && t0_im_end == al && asm_bound_at != al + 1 && al >= 5 && asm_code[al - 5] == 0xb8 {
+                } else if op == P_STAR && t0_on(T0_O_ISEL) && t0_im_end != 0 && t0_im_end == al && asm_bound_at != al + 1 && al >= 5 && asm_code[al - 5] == 0xb8 {
                     pk = t0_log2(t0_im_v);
                     if pk < 64 {
                         t0_rewind(al - 5);
@@ -6759,7 +6853,7 @@ var t0_mw_tp: u64;
 
 // Which functions are inlined (before pass 2 compiles any).
 @total fn il_scan() -> u64 {
-    il_on = ASM_DEPTH_ADDR < 0x80000000 && ASM_MAX_DEPTH < 0x80000000 && ASM_MAX_DEPTH > 1024;
+    il_on = ASM_DEPTH_ADDR < 0x80000000 && ASM_MAX_DEPTH < 0x80000000 && ASM_MAX_DEPTH > 1024 && t0_on(T0_O_INLINE);
     let i = 0;
     while i < n_fl fuel MAX_FN {
         let s = fl_sym[i];
@@ -7228,7 +7322,7 @@ var t0_mw_tp: u64;
 // nt): the body is compiled from after the guard's "}", without its test
 // or its block. tp is just after the body's "{".
 fn t0_gd_skip(nt: u64, n: u64, fi: u64) -> u64 {
-    if nt >= MAX_TOK || fi >= SF_FN || tok_kind[nt] != TK_IDENT || tok_val[nt] != n || sf_pvs[nt] != 4 {
+    if nt >= MAX_TOK || fi >= SF_FN || tok_kind[nt] != TK_IDENT || tok_val[nt] != n || sf_pvs[nt] != 4 || t0_on(T0_O_FACTS) == 0 {
         return 0;
     }
     let bs = sf_bs[fi];
@@ -7427,7 +7521,7 @@ fn t0_gd_skip(nt: u64, n: u64, fi: u64) -> u64 {
             if il_sa[j] == 0 {
                 // a refined parameter (tl0c/modes.tl) keeps its type's bound
                 let rh = md_ty_hi1(n, k);
-                if rh != 0 {
+                if rh != 0 && t0_on(T0_O_FACTS) {
                     t0_bm_set(il_sd[j], t0_min(il_su[j], rh - 1));
                 } else {
                     t0_bm_set(il_sd[j], il_su[j]);
@@ -9311,7 +9405,7 @@ var t0_lx_at: u64;
     }
     // a cold block's condition ends in one jcc to f (TL_COLD)
     let cj = 0;
-    if kf == 0 && mh == 0 && rc_mode == 0 && t0_lay_get(T0_LAY_COLD, TZ_COLD_DEFAULT) != 0 {
+    if kf == 0 && mh == 0 && rc_mode == 0 && t0_lay_get(T0_LAY_COLD, t0_cold_def()) != 0 {
         cj = t0_cold_jcc(f);
     }
     let cb0 = asm_len;
@@ -9395,6 +9489,9 @@ var t0_lx_at: u64;
 // x reaches C, so it runs at most C <= fuel times and its fuel never runs
 // out. 1 for such a loop; j is its fuel token, tp its condition.
 fn t0_counted(j: u64, fv: u64) -> u64 {
+    if t0_on(T0_O_RANGES) == 0 {
+        return 0;
+    }
     let c = tp;
     // The EOF token ends every token list well before MAX_TOK.
     if c >= MAX_TOK - 4 || j >= MAX_TOK - 9 {
@@ -10098,7 +10195,7 @@ var t0_ndf: u64;
 // After the checks, before the functions compile: t0_dfree per function.
 fn t0_depth_free() -> u64 {
     let n = n_fl;
-    if n > SF_FN {
+    if n > SF_FN || t0_on(T0_O_DEPTH) == 0 {
         return 0;
     }
     // a program that reads calldepth() reads r10: none is depth-free
@@ -10315,7 +10412,7 @@ fn gen_func(i: u64) -> u64 {
     gen_func_body(i);
     let slots = max_slots;
     t0_leaf = t0_ncall == 0;
-    t0_ilh = 1;
+    t0_ilh = t0_on(T0_O_DEPTH);
     t0_rewind(a_len);
     asm_n_labels = a_labels;
     asm_n_fixups = a_fix;
@@ -10335,7 +10432,7 @@ fn gen_func(i: u64) -> u64 {
     // A huge function (rc_assign's loops grow with ranges times loops and
     // candidates) keeps the whole-function allocation: compile time stays
     // linear in deeply nested programs.
-    if rc_nrg > 4096 || rc_nlp > 1024 || rc_ncp > 4096 || rc_nrg * (rc_nlp + 1) > 1048576 {
+    if rc_nrg > 4096 || rc_nlp > 1024 || rc_ncp > 4096 || rc_nrg * (rc_nlp + 1) > 1048576 || t0_on(T0_O_RA) == 0 || t0_on(T0_O_REGS) == 0 {
         bad1 = 1;
     }
     rc_save_base = slots;
@@ -10404,15 +10501,18 @@ fn gen_func(i: u64) -> u64 {
     if i >= MAX_FN {
         fail_at(1, 0);
     }
-    if sf_pv_sck(i) && sf_pv_cs(cs) == 0 {
+    // facts off: every @span and @pre is checked on entry, as if no call
+    // proved it
+    let fo = t0_on(T0_O_FACTS) == 0;
+    if (sf_pv_sck(i) || (fo && t0_span_live(i))) && (sf_pv_cs(cs) == 0 || fo) {
         t0_span_entry(i);
-    }
-    if sf_pv_ck(i) == 0 {
-        return 0;
     }
     let s = fl_sym[i];
     if s >= SYM_CAP {
         fail_at(1, 0);
+    }
+    if sf_pv_ck(i) == 0 && (fo == 0 || (sf_attr[s] & SF_A_PRE) == 0) {
+        return 0;
     }
     let ps = sf_pret[s];
     if ps == 0 || ps >= MAX_TOK {
@@ -10422,6 +10522,16 @@ fn gen_func(i: u64) -> u64 {
     t0_stmt_tp = ps;
     t0_cond(dep - 1, t0_g_trap);
     return 0;
+}
+
+// Function i has a @span and some call names it (or it is main): what
+// sf_pv_sck asks before any call's proof.
+@total fn t0_span_live(i: u64) -> u64 {
+    if i >= SF_FN {
+        fail_at(1, 0);
+    }
+    let s = sf_fs(i);
+    return rg_spn[s] != 0 && (rg_inc[i] != 0 || s == S_MAIN);
 }
 
 // Function i's @span lengths on entry, when some call did not prove a
@@ -10534,7 +10644,7 @@ fn gen_func(i: u64) -> u64 {
     if t0_ilh && t0_ilx > 64 {
         fail_at(1, 0);
     }
-    if t0_leaf {
+    if t0_leaf && t0_on(T0_O_DEPTH) {
         // a leaf: cmp r10, MAX - (x - 1); jae trap (depth + 1 > MAX, r10 + x > MAX)
         asm_b3(0x49, 0x81, 0xfa);
         if x > 1 {
@@ -10555,7 +10665,7 @@ fn gen_func(i: u64) -> u64 {
 
 // --depth; mov rsp, rbp; pop rbp; ret.
 @total fn t0_epilogue() -> u64 {
-    if t0_leaf == 0 && t0_df == 0 {
+    if (t0_leaf == 0 || t0_on(T0_O_DEPTH) == 0) && t0_df == 0 {
         // dec r10
         asm_b3(0x49, 0xff, 0xca);
     }
@@ -10623,7 +10733,7 @@ fn gen_func_body(i: u64) -> u64 {
             gen_push_local(p, pd);
             // a refined parameter (type T = u64 where self < N): every caller
             // proved it (198), so it starts with its bound
-            if rh != 0 {
+            if rh != 0 && t0_on(T0_O_FACTS) {
                 t0_bm_set(pd, rh - 1);
             }
             k = k1;
@@ -10681,7 +10791,7 @@ fn gen_func_body(i: u64) -> u64 {
     tp = bt;
     // unique spans' kept loads (tl0c/modes.tl): their hidden locals first
     md_cse_begin(i);
-    if t0_asan {
+    if t0_asan || t0_on(T0_O_CSE) == 0 {
         // every raw load goes through its own check (san.tl)
         md_cse_n = 0;
     }

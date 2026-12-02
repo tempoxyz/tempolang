@@ -4,7 +4,8 @@
 # and run one load with a /proc sample of every node process
 # (docs/engine/xe_intake.md, the end-to-end runs). Run from a checkout's root
 # as root (sudo -E), on an m4-metal-large box.
-#   sudo -E bash scripts/engine/xe_box.sh setup            governor, loopback NOTRACK,
+#   sudo -E bash scripts/engine/xe_box.sh setup            governor, loopback NOTRACK and
+#                                                          early ACCEPT,
 #                                                          stage100 prep + the bloat1gf data
 #   bash scripts/engine/xe_box.sh gate                     the all-core clock on CPUS 0-7 (the row's
 #                                                          gate: loads msr; exit 1 without Bzy_MHz)
@@ -15,14 +16,18 @@
 #   sudo -E bash scripts/engine/xe_box.sh run TAG BUNDLE [VAR=value ...]
 #                                                          one cold phase at TPS (150000) offered;
 #                                                          fails when a front worker's Private_Dirty
-#                                                          passes FWPD_MAX_KB (loadprof/fwpd.py)
+#                                                          passes FWPD_MAX_KB (loadprof/fwpd.py) or
+#                                                          finalization executed a block again for its
+#                                                          receipts (the F lines' rx=)
 #   sudo -E bash scripts/engine/xe_box.sh run-rust TAG [VAR=value ...]
 #                                                          the same load on Rust tempo ($SD/bin/tempo-reth,
 #                                                          reth's import of DS), same env and defaults; no
 #                                                          verify (it is the reference)
 #   bash scripts/engine/xe_box.sh show TAG...              tps, block p50/p99, CPU per tx, the clock gate,
-#                                                          memory against the cap, import, env; fails on
-#                                                          a TAG with a metric twice
+#                                                          memory against the cap, import, env, fin_rx
+#                                                          (FIN-REEXEC when finalization executed a block
+#                                                          again for its receipts); fails on a TAG with a
+#                                                          metric twice
 # A TAG that has results ($SD/results/TAG.*) is refused: FORCE=1 deletes them
 # (and the GROUP's .done list stage100.sh skips by) first.
 #   sudo -E bash scripts/engine/xe_box.sh d3run TAG BUNDLE [VAR=value ...]
@@ -386,6 +391,14 @@ setup)
   # conntrack off on loopback for every arm (box overhead, not node work)
   iptables -t raw -C PREROUTING -i lo -j NOTRACK 2> /dev/null || iptables -t raw -I PREROUTING -i lo -j NOTRACK
   iptables -t raw -C OUTPUT -o lo -j NOTRACK 2> /dev/null || iptables -t raw -I OUTPUT -o lo -j NOTRACK
+  # loopback accepted first in the filter chains, so its packets skip the
+  # rules and jumps after it (the box agent's and Tailscale's chains, which
+  # never act on lo); accept only: nothing else changes. What netfilter
+  # runs per packet is kept beside the results (base chains still each cost
+  # an nft_do_chain per packet).
+  iptables -C INPUT -i lo -j ACCEPT 2> /dev/null || iptables -I INPUT 1 -i lo -j ACCEPT
+  iptables -C OUTPUT -o lo -j ACCEPT 2> /dev/null || iptables -I OUTPUT 1 -o lo -j ACCEPT
+  mkdir -p "$SD/results"; { nft list ruleset 2> /dev/null || iptables-save; } > "$SD/results/netfilter.txt" 2>&1
   # prep packs a disk3 bundle unless TL_FRONT_DISK3 names one: a placeholder
   ph=$SD/xe_box_placeholder; mkdir -p "$SD"; printf '#!/bin/sh\nexit 0\n' > "$ph"; chmod +x "$ph"
   env DS=$DS SIZE_MIB=1024 BLOAT_BALANCE=16777215 TL_FRONT_DISK3=$ph sh scripts/storage/stage100.sh prep &&
@@ -442,9 +455,11 @@ run | run-rust)
     echo "elf=$(bmeta "$bundle" elf) engine=$eng bundle=$bundle" > "$SD/results/$tag.producer"
     [ "$eng" = r3 ] || echo '{"metric":"root_inline","value":1}' >> "$SD/results/$tag.jsonl"
   fi
-  # the imported datadir every run copies; a failed import can leave it empty
+  # the imported datadir every run copies; a failed import can leave it empty.
+  # The import's GROUP (its .done list) is keyed by DS: one list for every
+  # dataset made a second DS on a box skip its import ("done before")
   imp="$SD/dd/$impl-$DS"
-  [ -n "$(ls -A "$imp" 2> /dev/null)" ] || { rm -rf "$imp"; GROUP=$gi AXES=import sh scripts/storage/stage100.sh import "$impl"; }
+  [ -n "$(ls -A "$imp" 2> /dev/null)" ] || { rm -rf "$imp"; GROUP=$gi-$DS AXES=import sh scripts/storage/stage100.sh import "$impl"; }
   [ -n "$(ls -A "$imp" 2> /dev/null)" ] || { echo "xe_box: $impl import of $DS failed ($imp is empty)" >&2; exit 1; }
   row_pre "$tag" "$@" "${arm[@]}"
   sp=; fp=
@@ -467,6 +482,11 @@ run | run-rust)
   printf '{"metric":"fw_private_dirty_max_kb","value":%s}\n' "${fw:-0}" >> "$SD/results/$tag.jsonl"
   fwfail=0
   if [ "${fw:-0}" -gt "${FWPD_MAX_KB:-32768}" ]; then echo "xe_box: $tag: FAIL: a front worker held ${fw} kB private (over ${FWPD_MAX_KB:-32768})" >&2; fwfail=1; fi
+  # finalized blocks executed again for their receipts (the node log's last
+  # F line's rx=, node/voter.tl vt_n_rx): a bench row needs none
+  frx=$(awk '$1 == "F" { for (i = 4; i <= NF; i++) if ($i ~ /^rx=/) rx = substr($i, 4) } END { print rx + 0 }' "$(cat "$SD/results/$tag.logname")" 2> /dev/null)
+  printf '{"metric":"fin_rx","value":%s}\n' "${frx:-0}" >> "$SD/results/$tag.jsonl"
+  if [ "${frx:-0}" -gt 0 ]; then echo "xe_box: $tag: FAIL: finalization executed ${frx} blocks again for their receipts" >&2; fwfail=1; fi
   # every xe row carries its chain's import by a full validator
   vr=0; [ "${VERIFY:-1}" = 0 ] || bash "$0" verify "$tag" || vr=1
   [ "$fwfail" = 0 ] && [ "$vr" = 0 ] ;;
@@ -480,7 +500,7 @@ d3run)
   echo "elf=$(bmeta "$bundle" elf) engine=r3 bundle=$bundle" > "$SD/results/$tag.producer"
   # the datadir v2 import every run copies (stage100.sh's tempolang@disk3)
   imp3="$SD/dd/tempolang@disk3-$DS"
-  [ -n "$(ls -A "$imp3" 2> /dev/null)" ] || { rm -rf "$imp3"; GROUP=imp-d3 AXES=import sh scripts/storage/stage100.sh import tempolang@disk3; }
+  [ -n "$(ls -A "$imp3" 2> /dev/null)" ] || { rm -rf "$imp3"; GROUP=imp-d3-$DS AXES=import sh scripts/storage/stage100.sh import tempolang@disk3; }
   [ -n "$(ls -A "$imp3" 2> /dev/null)" ] || { echo "xe_box: disk3 import of $DS failed ($imp3 is empty)" >&2; exit 1; }
   # the verifier (d3_verifier): VERIFY_STATE=disk3, disk3's own on a copy of
   # that import; else the full validator on the same dataset imported for it
@@ -490,7 +510,7 @@ d3run)
     [ -x "$full" ] || STATE_FILES=full sh scripts/harness/pack.sh "$full" > "$SD/results/$tag.verify.pack" 2>&1 ||
       { echo "xe_box: d3run $tag: packing the full bundle failed ($SD/results/$tag.verify.pack)" >&2; exit 1; }
     impm="$SD/dd/tempolang@mem-$DS"
-    [ -n "$(ls -A "$impm" 2> /dev/null)" ] || { rm -rf "$impm"; TL_FRONT_MEM=$full GROUP=imp-mem AXES=import sh scripts/storage/stage100.sh import tempolang@mem; }
+    [ -n "$(ls -A "$impm" 2> /dev/null)" ] || { rm -rf "$impm"; TL_FRONT_MEM=$full GROUP=imp-mem-$DS AXES=import sh scripts/storage/stage100.sh import tempolang@mem; }
   fi
   [ "${VERIFY:-1}" = 0 ] || [ "${VERIFY_STATE:-full}" != disk3 ] || [ -x "$full" ] ||
     { echo "xe_box: d3run $tag: no disk3 verifier at $full (VERIFY_BUNDLE, default $SD/bundle/tl-disk3)" >&2; exit 1; }
@@ -761,6 +781,10 @@ show)
         v["dev_util_pct"], v["dev_r_iops"], v["dev_w_iops"], v["dev_r_mbs"], v["dev_w_mbs"], v["dev_r_b_tx"], v["dev_w_b_tx"], v["node_util_pct"], v["proc_top_bw_pct"] }' "$SD/results/$t".*.out 2> /dev/null
     printf ' import_roots="%s"' "$(sed -n 's/.*"metric":"import_roots","value":"\([^"]*\)".*/\1/p' "$SD/results/$t.jsonl" 2> /dev/null | tail -n 1)"
     printf ' env="%s"' "$(sed -n 's/.*"metric":"env","value":"\([^"]*\)".*/\1/p' "$SD/results/$t.jsonl" 2> /dev/null | head -1)"
+    # finalized blocks executed again for their receipts (the node log's
+    # last F line, node/voter.tl vt_n_rx): a bench row needs none
+    awk '$1 == "F" { for (i = 4; i <= NF; i++) { if ($i ~ /^rx=/) rx = substr($i, 4); if ($i ~ /^rxhit=/) rh = substr($i, 7) } }
+      END { if (rx != "") { printf " fin_rx=%s fin_rxhit=%s", rx, rh; if (rx + 0 > 0) printf " FIN-REEXEC" } }' "$(cat "$SD/results/$t.logname" 2> /dev/null)" 2> /dev/null
     # last on the line (tests/harness/guards.sh reads it there)
     printf ' rust_field=%s' "$(grep -ho '"metric":"rust_field","value":"[^"]*"' "$SD/results/$t.jsonl" 2> /dev/null | tail -n 1 | sed 's/.*:"//; s/"$//')"
     echo

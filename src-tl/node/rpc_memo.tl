@@ -185,7 +185,7 @@ fn rjm_get(q: u64, tag: u64, kn: u64) -> u64 {
 // result was found and written after "result":.
 @span(m, mn, pp, pn) fn rjm_try(m: u64, mn: u64, pp: u64, pn: u64) -> u64 {
     rjm_kc = 0;
-    if rjm_on == 0 || rjc_no == 1 || (rwp_role == 0 && rwp_n != 0) {
+    if rjm_on == 0 || rjc_no == 1 || (rwp_role == RwpRole.Main && rwp_n != 0) {
         return 0;
     }
     if mn > RJM_KCAP - 2 || pn > RJM_KCAP || mn + pn + 2 > RJM_KCAP || rwp_has(pp, pn, bufaddr(rjm_pend), 9) == 1 {

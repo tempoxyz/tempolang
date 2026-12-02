@@ -63,6 +63,8 @@ const XSV_NONE = 18446744073709551615;
 var xsv_ready_once: u64;
 var xsv_slab: u64;                   // XSV_SLAB bytes: the records
 var xsv_rawa: u64;                   // XSV_RAWB bytes: the raw cells
+var xsv_rawsh: u64;                  // xsv_rawa when the slabs are shared (TL_XE=4, TL_XE_TXRH), else 0
+var xsv_k_th: [u8; 16] = "TL_XE_TXRH=";
 var xsv_st: [XsvSt; XSV_N];           // XsvSt.Free / XsvSt.Ready / XsvSt.Out
 var xsv_try: [u64; XSV_N];            // retries so far
 var xsv_free: [u64; XSV_N];           // the free refs (a stack)
@@ -373,11 +375,14 @@ fn xbg_take(n: u64) -> u64 {
         return 0;
     }
     xsv_ready_once = 1;
-    if xe_getenv(bufaddr(xe_k1), 6) == 4 {
+    if xe_getenv(bufaddr(xe_k1), 6) == 4 || xe_getenv(bufaddr(xsv_k_th), 11) != 0 {
         // TL_XE=4: shared, so the sealer process forked later (src-tl/xe/xe_x4.tl)
-        // reads the records and raw bytes the feed writes after its fork
+        // reads the records and raw bytes the feed writes after its fork;
+        // TL_XE_TXRH: so does the transactions root's helper (xe_pipe.tl
+        // xpp_th_start)
         xsv_slab = xo_map(XSV_SLAB, 0);
         xsv_rawa = xo_map(XSV_RAWB, 0);
+        xsv_rawsh = xsv_rawa;
     } else {
         xsv_slab = nd_mmap(XSV_SLAB);
         xsv_rawa = nd_mmap(XSV_RAWB);
@@ -804,6 +809,7 @@ fn xsv_v0_take(q: u64, s: u64) -> u64 {
     let h = mp_hash_of(s);
     mem_copy(x + XR_HASH, h, 32);
     store64(x + XR_GAS, xsv_v0_gas(raw, n));
+    store64(x + XR_VB, mp_vb_of(raw, n));        // its valid_before (0: none), for xe_pipe.tl xpp_expired
     store64(x + XR_POS, q);
     let f = 0;
     if xsv_v0_sender(h, x, s & (MP_N - 1)) == 1 {
@@ -871,7 +877,7 @@ fn xe_src_gone(r: u64) -> u64 {
                 // admission's own record: with TL_XE_GOSSIP=1 a peer's
                 // finalized block may hold its transaction (xe_src_adm.tl
                 // xsa_gossip)
-                if xsa_gos == 2 && mp_was_included(x + XR_HASH) == 1 {
+                if xsa_gos == XsaGos.On && mp_was_included(x + XR_HASH) == 1 {
                     return 1;
                 }
                 return 0;

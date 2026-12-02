@@ -1,5 +1,6 @@
 # xe_stage's stage framework under the model checker (src-tl/tests/mc_xstage.tl)
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/mem.tl
 xe/xe_sys.tl

@@ -116,8 +116,8 @@ fn cd_vec() -> u64 {
     if c == 'o' {
         return cd_open();
     }
-    exit(5);
-    return 0;
+    vf_err = 5;
+    return 5;
 }
 
 fn chacha20poly1305_drv_main() -> u64 {
@@ -126,6 +126,9 @@ fn chacha20poly1305_drv_main() -> u64 {
     while it < MAX_SRC && vf_next() == 1 fuel MAX_SRC {
         it = it + 1;
         cd_vec();
+        if vf_err != 0 {
+            return vf_err;
+        }
     }
     return vf_done(bufaddr(cd_name), 24);
 }

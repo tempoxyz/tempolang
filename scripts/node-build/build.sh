@@ -16,11 +16,12 @@ export STATE_FILES
 # JITCK_LAST: the page check (crypto/jit_bound.tl) links last
 JITCK_LAST=1
 . "$S/node/sources.sh" > /dev/null
-HEAD="$S/rt.tl $S/sys.tl $S/node/hex.tl"
+HEAD="$S/rt.tl $S/lib/os.tl $S/sys.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 # disk3's speculative build child (node/state_disk3_fx.tl, which calls into
-# node/propose.tl) in place of sources.sh's stubs for the store-only builds
-if [ "${SF_DISK:-0}" = 3 ]; then HOOKS=$(echo " $HOOKS " | sed "s| $S/node/state_disk3_fxs.tl | $S/node/state_disk3_fx.tl |; s|^ *||; s| *$||"); fi
+# node/propose.tl; with it the worker's selection, node/state_disk3_pws.tl)
+# in place of sources.sh's stubs for the store-only builds
+if [ "${SF_DISK:-0}" = 3 ]; then HOOKS=$(echo " $HOOKS " | sed "s| $S/node/state_disk3_fxs.tl | $S/node/state_disk3_fx.tl $S/node/state_disk3_pwr.tl $S/node/state_disk3_pws.tl |; s|^ *||; s| *$||"); fi
 NBP="$S/drivers/node_build_prop.tl"
 # the store interface: the in-memory fake for STATE_FILES=full only; disk3
 # (sources.sh SF_DISK=3) links its own pp_st_* (node/state_disk3_pipe.tl),
@@ -30,8 +31,11 @@ NBP="$S/drivers/node_build_prop.tl"
 PST=${PIPE_ST-}
 [ -n "$PST" ] || [ "${SF_DISK:-0}" != 0 ] || PST="$S/node/pipe_st_full.tl"
 [ "${SF_DISK:-0}" = 3 ] || PST="$PST $S/node/pipe_st_sf.tl"
-# PIPE_XE: node/pipe.tl's xe build provider (default node/pipe_xe_none.tl's stubs)
-[ "${PIPE_PROPOSE:-0}" = 1 ] && NBP="$S/node/pipe.tl $PST ${PIPE_XE:-$S/node/pipe_xe_none.tl} $S/drivers/node_build_pipe.tl"
+# PIPE_XE: node/pipe.tl's xe build provider (default node/pipe_xe_none.tl's stubs);
+# its disk3 build-worker provider: node/pipe_d3q.tl on disk3, else node/pipe_d3q_none.tl's stubs
+PD3Q=$S/node/pipe_d3q_none.tl
+[ "${SF_DISK:-0}" = 3 ] && PD3Q=$S/node/pipe_d3q.tl
+[ "${PIPE_PROPOSE:-0}" = 1 ] && NBP="$S/node/pipe.tl $PST ${PIPE_XE:-$S/node/pipe_xe_none.tl} $PD3Q $S/drivers/node_build_pipe.tl"
 # XE_PIPE=1 (with STATE_FILES=xe): proposals through xe's pipeline
 # (src-tl/xe/xe_pipe.tl)
 [ -n "$XE_FILES" ] && [ "${XE_PIPE:-0}" = 1 ] && NBP="$S/drivers/node_build_xe.tl"

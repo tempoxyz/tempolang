@@ -79,7 +79,10 @@
 // such storage (D3H_GCLEAN: read from tests/store/vectors' genesis files,
 // whose state roots tests/store/vectors/state_roots.txt pins and the
 // chains' block 0 commits to; tests/node/state_disk3/gclean.py checks the
-// list against them). Any other genesis gets no genesis token (only the
+// list against them). The state the node runs on at the anchor must also be that block's (its
+// root the root block 0 commits to: d3h_gen_anchor), and gclean.py checks the
+// pins against node/import.tl's imp_gh_*. Any other genesis or state gets no
+// genesis token (only the
 // builder's check can mint one there).
 //
 // Exits: 75 a table accessor outside the mapping.
@@ -161,7 +164,27 @@ var d3h_nj: u64;
 var d3h_nf: u64;
 var d3h_exp: u64;                   // the ring slot predicted next
 var d3h_ev: u64;                    // 1: d3h_eraw is ring[d3h_exp]'s slot
-var d3h_sv: u64;                    // 1: d3h_sraw is seen[the ring slot just answered]'s slot
+var d3h_sv: u64;                    // 1: d3h_sraw is seen[the ring slot just answered]'s slot; 2 (TL_D3H_SPRE) d3h_sh is its hash, the slot not yet hashed
+// TL_D3H_SPRE (xe_nst_d3.tl xn_sp_on): after a ring answer the seen slot of
+// its hash is not hashed at once (d3h_sslot); the hash waits in d3h_sh
+// (d3h_sv 2), and the next read takes x3's hint that it is that seen slot
+// (d3h_sp_hint: x3_ring_need's round 2 hashed seen keys in its
+// keccak256_many batch), else hashes it then. TL_D3H_CHECK=1 hashes every
+// hinted one and halts (75) on a difference.
+var d3h_spre: u64;                  // TL_D3H_SPRE: 1 on, the default; 0 off (state_disk3.tl sb_store_load reads it)
+var d3h_sh: [u8; 32];
+// x3's seen-slot hint (d3h_sp_hint): Held when d3h_sps is keccak(d3h_sph . 1)
+// for the next read.
+enum D3hSp {
+    No,
+    Held,
+}
+var d3h_spv: D3hSp;
+var d3h_sps: [u8; 32];
+var d3h_sph: [u8; 32];
+var d3h_n_spt: u64;                 // seen slots matched by a hint, without a keccak
+var d3h_n_spl: u64;                 // waiting seen slots hashed at a later read (no hint for it)
+var d3h_n_spo: u64;                 // seen reads hinted for another hash (the waiting one kept unhashed)
 var d3h_hr: u64;                    // answers: ring, seen, absent seen; to the store
 var d3h_hs: u64;
 var d3h_ha: u64;
@@ -189,6 +212,8 @@ var d3h_gtok: D3hTok;                  // 1: the anchored genesis is one pinned 
 // precompile: presto (mainnet) and moderato (testnet).
 var d3h_gc0: [u8; 64] = "49d7ec7085e77bf5a403d0fcb4cfc42a4084a89dfff60477579c5e09c9e03c54";
 var d3h_gc1: [u8; 64] = "ba49153e6f3996a340f3fe3d69e7c0826b717ae672cb115cf0527cada0b78e9e";
+var d3h_gnroot: u64;                // 1: the last anchor's block-0 root was not the state's (no genesis token)
+unitless d3h_gnroot "a 0/1 count of the last anchor's root mismatch, not a root";
 var d3h_gcan: u64;                  // 1 (the test builds' canary TL_D3H_GCAN, tests/d3_canary.tl d3t_h_env): the genesis token for any genesis
 var d3h_tokcan: u64;                // 1 (the test builds' canary TL_D3H_TOKCAN, tests/d3_canary.tl d3t_h_env): the token without the check
 var d3h_tokun: u64;                 // the check's live slots outside the ring and its seen set (the builder's at hdr 56)
@@ -204,11 +229,11 @@ var d3h_check: u64;                 // 1 (tests, TL_D3H_CHECK=1): every answer r
 var d3h_cmp: [u8; 32];
 var d3h_m7: [u8; 48] = "state_disk3: nonce answer differs, path ";
 
-// The tables' pages freed (state_disk3.tl d3_punch): they read as zeros in
+// The tables' pages freed (lib/os.tl os_punch): they read as zeros in
 // every process that maps them.
 fn d3h_zero() -> u64 {
     if d3h_mem != 0 {
-        d3_punch(d3h_tab(), D3H_M);
+        os_punch(d3h_tab(), D3H_M);
     }
     return 0;
 }
@@ -385,9 +410,21 @@ fn d3h_init() -> u64 {
     return 1;
 }
 
-// The validator anchored to genesis hash gen32 (node/state_disk3.tl
-// state_gen_anchored): the genesis token when it is pinned clean.
-@span(gen32, 32) fn d3h_gen_anchor(gen32: u64) -> u64 {
+// The validator anchored to genesis hash gen32, whose block 0 commits to
+// state root root32, with cur32 the root of the state this node runs on
+// (node/state_disk3.tl state_gen_anchored): the genesis token when the hash
+// is pinned clean AND cur32 is root32. The hash names the genesis; the root
+// check makes the state that genesis's own, so a state-bloat dump laid over
+// the alloc (the bench's: its root is the alias's, not block 0's), a
+// datadir past genesis or any other state gets no genesis token (only the
+// builder's check can mint one there). TL_D3H_GCAN=1 (the test builds'
+// canary) skips the pin, never the root check.
+@span(gen32, 32, root32, 32, cur32, 32) fn d3h_gen_anchor(gen32: u64, root32: StateRoot, cur32: u64) -> u64 {
+    d3h_gnroot = 0;
+    if v3t_eq32(root32, 32, 0, cur32, 32, 0) == 0 {
+        d3h_gnroot = 1;
+        return 0;
+    }
     if d3h_gcan == 1 || d3h_hexeq(gen32, bufaddr(d3h_gc0)) == 1 || d3h_hexeq(gen32, bufaddr(d3h_gc1)) == 1 {
         d3h_gtok = D3hTok.Held;
         d3rs_repub();
@@ -401,10 +438,10 @@ fn d3h_init() -> u64 {
 // The token check's pages given back (a builder that died mid-check).
 fn d3h_tokfree() -> u64 {
     if d3h_tqm != 0 {
-        d3_punch(mpt_sl(d3h_tqm, D3H_TQB, 0, D3H_TQB), D3H_TQB);
+        os_punch(mpt_sl(d3h_tqm, D3H_TQB, 0, D3H_TQB), D3H_TQB);
     }
     if d3h_trv != 0 {
-        d3_punch(mpt_sl(d3h_trv, D3H_TRB, 0, D3H_TRB), D3H_TRB);
+        os_punch(mpt_sl(d3h_trv, D3H_TRB, 0, D3H_TRB), D3H_TRB);
     }
     return 0;
 }
@@ -450,7 +487,7 @@ unitless d3h_off "turns the hot lane off and returns 0; off is the verb, not an 
 // slot of a hash the ring holds or the pointer collected with its value in
 // that view (store/v2.tl v2q_un: a key a later layer zeroed reads zero) and
 // those with a nonzero value counted. 1 when none, else 0. Its two buffers
-// are freed after (d3_punch).
+// are freed after (lib/os.tl os_punch).
 fn d3h_tokchk(oh: u64) -> u64 {
     d3h_tokun = 0;
     if d3h_tokcan == 1 {
@@ -484,13 +521,13 @@ fn d3h_tokchk(oh: u64) -> u64 {
                 stop = 1;            // refused at one view: no token
             } else {
                 // the view moved or a read failed: again, from empty pages
-                d3_punch(t, D3H_TQB);
-                d3_punch(rv, D3H_TRB);
+                os_punch(t, D3H_TQB);
+                os_punch(rv, D3H_TRB);
             }
         }
     }
-    d3_punch(t, D3H_TQB);
-    d3_punch(rv, D3H_TRB);
+    os_punch(t, D3H_TQB);
+    os_punch(rv, D3H_TRB);
     return ok;
 }
 
@@ -971,6 +1008,42 @@ var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
     return 0;
 }
 
+// x3's hint (TL_D3H_SPRE): slot32 is keccak(h32 . 1), seen[h32]'s slot,
+// hashed in x3_ring_need's batch; for the next read only.
+@span(slot32, 32, h32, 32) fn d3h_sp_hint(slot32: u64, h32: u64) -> u64 {
+    v3t_cp32(bufaddr(d3h_sps), 32, 0, slot32, 32, 0);
+    v3t_cp32(bufaddr(d3h_sph), 32, 0, h32, 32, 0);
+    d3h_spv = D3hSp.Held;
+    return 0;
+}
+
+// x3's hint for slot32 against the hash waiting in d3h_sh (d3h_sv 2):
+// 1 the hint names slot32 as seen[that hash]; 2 it names slot32 as the
+// seen slot of another hash, so slot32 is not seen[that hash]; 0 no hint
+// for slot32. The hint is gone either way. Check mode hashes a hinted
+// slot (1 or 2) and halts (75) when it differs.
+var d3h_mspre: [u8; 48] = "state_disk3: hinted seen slot differs";
+@span(slot32, 32) fn d3h_sp_take(slot32: u64) -> u64 {
+    if d3h_spv == D3hSp.No {
+        return 0;
+    }
+    d3h_spv = D3hSp.No;
+    if v3t_eq32(slot32, 32, 0, bufaddr(d3h_sps), 32, 0) == 0 {
+        return 0;
+    }
+    if d3h_check != 0 {
+        let x = bufaddr(d3h_cmp);
+        d3h_sslot(bufaddr(d3h_sph), x);
+        d3h_same(x, slot32, bufaddr(d3h_mspre), 0);
+    }
+    if v3t_eq32(bufaddr(d3h_sph), 32, 0, bufaddr(d3h_sh), 32, 0) == 0 {
+        d3h_n_spo = wadd(d3h_n_spo, 1);
+        return 2;
+    }
+    d3h_n_spt = wadd(d3h_n_spt, 1);
+    return 1;
+}
+
 // d3h_answer's: 0 not answered, else the path (1 seen, 2 absent seen, 3 ring).
 @span(addr20, 20, slot32, 32, out32, 32) fn d3h_answer1(addr20: u64, slot32: u64, out32: u64) -> u64 {
     d3h_hkv = 0;
@@ -996,6 +1069,21 @@ var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
         d3h_hs = wadd(d3h_hs, 1);
         return 1;
     }
+    if d3h_sv == 2 {
+        let sp = d3h_sp_take(slot32);
+        if sp == 1 {
+            v3t_z32(out32, 32, 0);
+            d3h_ha = wadd(d3h_ha, 1);
+            return 2;
+        }
+        // a ring read (hd_ringh offered) or a seen read hinted for another
+        // hash is not seen[h]: the hash keeps waiting, unhashed
+        if sp == 0 && hd_ringh == 0 {
+            d3h_sslot(bufaddr(d3h_sh), bufaddr(d3h_sraw));
+            d3h_sv = 1;
+            d3h_n_spl = wadd(d3h_n_spl, 1);
+        }
+    }
     if d3h_sv == 1 && v3t_eq32(slot32, 32, 0, bufaddr(d3h_sraw), 32, 0) == 1 {
         v3t_z32(out32, 32, 0);
         d3h_ha = wadd(d3h_ha, 1);
@@ -1015,9 +1103,15 @@ var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
     let h = d3h_rv(i);
     v3t_cp32(out32, 32, 0, h, 32, 0);
     d3h_sv = 0;
+    d3h_spv = D3hSp.No;
     if v3t_zero(h) == 0 {
-        d3h_sslot(h, bufaddr(d3h_sraw));
-        d3h_sv = 1;
+        if d3h_spre == 1 {
+            v3t_cp32(bufaddr(d3h_sh), 32, 0, h, 32, 0);
+            d3h_sv = 2;
+        } else {
+            d3h_sslot(h, bufaddr(d3h_sraw));
+            d3h_sv = 1;
+        }
     }
     d3h_exp = i + 1;
     if d3h_exp >= D3H_CAP || (d3h_small == 1 && d3h_exp >= d3h_cap0) {
@@ -1202,8 +1296,9 @@ fn d3h_sync0() -> u64 {
     d3h_exp = p1;
     d3h_syncs = wadd(d3h_syncs, 1);
     d3h_ms = wadd(d3h_ms, wsub(d3h_now(), t0));
-    if d3_mib < 64 {
-        // tests' tiny budgets: a line at every sync
+    if d3_mib < 64 || (d3h_syncs & 63) == 0 {
+        // tests' tiny budgets: a line at every sync; real budgets: one every
+        // 64 syncs, so a run's log carries the syncs' running ms and count
         d3h_log(n);
     }
     return 0;
@@ -1296,14 +1391,42 @@ fn d3h_track() -> u64 {
         return 0;
     }
     d3h_adv = wadd(d3h_adv, d3h_fwd(a, b));
+    d3h_ntrack = wadd(d3h_ntrack, 1);
+    if d3t_hlap(d3h_ntrack) == 1 {
+        // tests (TL_D3T_HLAP): a lap of the T11 ring counted here, so the
+        // next sync drops the tables and the eviction after it rebuilds them
+        d3h_adv = wadd(d3h_adv, D3H_CAP);
+    }
     return 0;
 }
 
+var d3h_ntrack: u64;               // commits that moved the pointer (d3h_track)
+
+// Before a rebuild over the finalized store (d3h_after_evict): v2's
+// unfinalized (kept) layers popped, which d3h_build's scan (v2q_scan) and
+// the pointer's read (d3h_ptr_store) would read, only when v2 holds any
+// (v2_unfin). Under the stager it holds none: d3s_keep1's leader branch
+// builds the stager's entry and returns before v2_keep_given, so the kept
+// chain lives in the stager's ring as unpublished entries
+// (node/state_disk3_stx.tl), and d3_kpop_to's leader branch only cuts those
+// entries (d3x_cut): nothing the rebuild reads, and every block after it
+// finalized from staging instead of its kept entry. The test builds check
+// both sides (tests/d3_canary.tl): none under the stager before the pop
+// (d3t_h_kpop, exit 75), none left after it (d3t_h_kfin, exit 75), and hold
+// the canary that skips a pop that is needed (TL_D3T_KPOPCAN=1).
+fn d3h_kpop() -> u64 {
+    let u = v2_unfin();
+    if d3t_h_kpop(u) == 0 && u > 0 {
+        d3_kpop_to(0);
+    }
+    return d3t_h_kfin(v2_unfin());
+}
+
 // After an eviction: a ring that may have come round is read again, here,
-// over the finalized store (the kept layers popped first).
+// over the finalized store (v2's kept layers popped first, d3h_kpop).
 fn d3h_after_evict(s: SyOpen) -> u64 {
     if d3h_st == 0 && d3h_mem != 0 && d3h_pid == d3_getpid() {
-        d3_kpop_to(0);
+        d3h_kpop();
         let p = d3h_ptr_store();
         if p >= D3H_CAP {
             return d3h_off(1);
@@ -1320,6 +1443,64 @@ fn d3h_after_evict(s: SyOpen) -> u64 {
     return 0;
 }
 
+// One commit's move of the pointer must be below the ring's capacity:
+// d3h_fwd counts it modulo the capacity, so a block with a lap of marks in
+// it would read as less and leave ring slots unsynced. A block holds at most
+// ~44k expiring-nonce marks (one a transaction; 8 MiB PR_CAP over a ~190-byte
+// minimum encoded expiring transaction; ~143k by gas: 5 Bgas over ~35k
+// intrinsic), under both capacities (300,000 before T11, 3,000,000 from it).
+// A block's marks write consecutive ring indices, so a block with a lap of
+// them writes every index: when x wrote fewer slots in all than the ring
+// holds, or any ring index's slot is not among x's writes, it moved less
+// than a lap (the first index checked is almost always unwritten). A block
+// that wrote every index is counted as a lap (the advance raised by the
+// capacity, so the next sync walks the whole ring, or drops and rebuilds the
+// T11 tables) and named on a line, rather than under-counted.
+fn d3h_cap_chk(x: u64) -> u64 {
+    let cap = D3H_CAP;
+    if d3h_cap0 < cap {
+        cap = d3h_cap0;
+    }
+    if v3t_ov_count(x) < cap {
+        return 0;
+    }
+    let raw = bufaddr(d3h_raw);
+    let i = 0;
+    while i < cap fuel D3H_CAP {
+        d3h_rslot(i, raw);
+        let e = v3t_sfind(bufaddr(d3h_naddr), raw);
+        if e == 0 || d3h_ov_has(x, e) == 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    d3h_adv = wadd(d3h_adv, cap);
+    d3h_puts(bufaddr(d3h_m_cap), 64);
+    put_num(cap);
+    d3h_puts(bufaddr(d3h_m_cap1), 16);
+    put_num(v3t_ov_count(x));
+    put(10);
+    flush();
+    return 0;
+}
+
+// 1 when slot entry e has a version in overlay slot x.
+fn d3h_ov_has(x: u64, e: u64) -> u64 {
+    let u = v3t_ov_slist(x);
+    let j = 0;
+    while u != 0 && j < V3T_SVMAX fuel V3T_SVMAX {
+        if v3t_sv_ent(u) == e {
+            return 1;
+        }
+        u = v3t_sv_next(u);
+        j = j + 1;
+    }
+    return 0;
+}
+
+var d3h_m_cap: [u8; 64] = "state_disk3: a block wrote the whole nonce ring: ring ";
+var d3h_m_cap1: [u8; 16] = " writes ";
+
 // A commit of overlay slot x (node/state_disk3.tl d3_commit1, before
 // v3t_commit1): a destroy of the precompile in it would empty the store's
 // slots of it under the tables, so they are dropped (no chain destroys a
@@ -1333,6 +1514,7 @@ fn d3h_commit0(x: u64) -> u64 {
     if d3h_st == 0 || d3h_st == 2 || d3h_me() == 0 {
         return 0;
     }
+    d3h_cap_chk(x);
     d3h_track();
     if v3t_ov_wipes(x) == 0 {
         return 0;

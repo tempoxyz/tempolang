@@ -90,6 +90,26 @@ check0 < tests/safety/ok_div_tail.tl => tests/safety/ok_div_tail.report
 !1 check0 < tests/safety/reject_div_other.tl => tests/safety/reject_div_other.report
 !1 build0 < tests/safety/reject_div_shift.tl => tests/safety/reject_div_shift.out
 !1 check0 < tests/safety/reject_div_shift.tl => tests/safety/reject_div_shift.report
+build0 < tests/safety/ok_div_span.tl
+check0 < tests/safety/ok_div_span.tl => tests/safety/ok_div_span.report
+!1 build0 < tests/safety/reject_div_span_plus1.tl => tests/safety/reject_div_span_plus1.out
+!1 check0 < tests/safety/reject_div_span_plus1.tl => tests/safety/reject_div_span_plus1.report
+!1 build0 < tests/safety/reject_div_span_scale.tl => tests/safety/reject_div_span_scale.out
+!1 check0 < tests/safety/reject_div_span_scale.tl => tests/safety/reject_div_span_scale.report
+!1 build0 < tests/safety/reject_div_span_wide.tl => tests/safety/reject_div_span_wide.out
+!1 check0 < tests/safety/reject_div_span_wide.tl => tests/safety/reject_div_span_wide.report
+!1 build0 < tests/safety/reject_div_span_vardiv.tl => tests/safety/reject_div_span_vardiv.out
+!1 check0 < tests/safety/reject_div_span_vardiv.tl => tests/safety/reject_div_span_vardiv.report
+!1 build0 < tests/safety/reject_div_span_rest.tl => tests/safety/reject_div_span_rest.out
+!1 check0 < tests/safety/reject_div_span_rest.tl => tests/safety/reject_div_span_rest.report
+!1 build0 < tests/safety/reject_div_span_tail.tl => tests/safety/reject_div_span_tail.out
+!1 check0 < tests/safety/reject_div_span_tail.tl => tests/safety/reject_div_span_tail.report
+!1 build0 < tests/safety/reject_div_span_moved.tl => tests/safety/reject_div_span_moved.out
+!1 check0 < tests/safety/reject_div_span_moved.tl => tests/safety/reject_div_span_moved.report
+!1 build0 < tests/safety/reject_div_span_lead.tl => tests/safety/reject_div_span_lead.out
+!1 check0 < tests/safety/reject_div_span_lead.tl => tests/safety/reject_div_span_lead.report
+!1 build0 < tests/safety/reject_div_span_off.tl => tests/safety/reject_div_span_off.out
+!1 check0 < tests/safety/reject_div_span_off.tl => tests/safety/reject_div_span_off.report
 !1 build0 < tests/safety/reject_dc_entry.tl => tests/safety/reject_dc_entry.out
 !1 check0 < tests/safety/reject_dc_entry.tl => tests/safety/reject_dc_entry.report
 !1 build0 < tests/safety/reject_dc_width.tl => tests/safety/reject_dc_width.out
@@ -517,6 +537,8 @@ check0 < tests/safety/ok_once_set.tl => tests/safety/ok_once_set.report
 !1 check0 < tests/safety/reject_once_set_addr.tl => tests/safety/reject_once_set_addr.report
 build0 < tests/safety/ok_once_start.tl
 check0 < tests/safety/ok_once_start.tl => tests/safety/ok_once_start.report
+build0 < tests/safety/ok_once_start_machine.tl
+check0 < tests/safety/ok_once_start_machine.tl => tests/safety/ok_once_start_machine.report
 !1 build0 < tests/safety/reject_once_start_callee.tl => tests/safety/reject_once_start_callee.out
 !1 check0 < tests/safety/reject_once_start_callee.tl => tests/safety/reject_once_start_callee.report
 !1 build0 < tests/safety/reject_once_start_prefix.tl => tests/safety/reject_once_start_prefix.out
@@ -529,6 +551,16 @@ check0 < tests/safety/ok_once_start.tl => tests/safety/ok_once_start.report
 !1 check0 < tests/safety/reject_once_start_main.tl => tests/safety/reject_once_start_main.report
 !1 build0 < tests/safety/reject_once_start_branch.tl => tests/safety/reject_once_start_branch.out
 !1 check0 < tests/safety/reject_once_start_branch.tl => tests/safety/reject_once_start_branch.report
+build0 < tests/safety/ok_once_machine.tl
+check0 < tests/safety/ok_once_machine.tl => tests/safety/ok_once_machine.report
+!1 build0 < tests/safety/reject_once_machine_mid.tl => tests/safety/reject_once_machine_mid.out
+!1 check0 < tests/safety/reject_once_machine_mid.tl => tests/safety/reject_once_machine_mid.report
+!1 build0 < tests/safety/reject_once_machine_other.tl => tests/safety/reject_once_machine_other.out
+!1 check0 < tests/safety/reject_once_machine_other.tl => tests/safety/reject_once_machine_other.report
+!1 build0 < tests/safety/reject_once_machine_fork.tl => tests/safety/reject_once_machine_fork.out
+!1 check0 < tests/safety/reject_once_machine_fork.tl => tests/safety/reject_once_machine_fork.report
+!1 build0 < tests/safety/reject_once_machine_u64.tl => tests/safety/reject_once_machine_u64.out
+!1 check0 < tests/safety/reject_once_machine_u64.tl => tests/safety/reject_once_machine_u64.report
 # Word spans checked: under @span(p, n * K) the word p + i * K' (K' <= K)
 # with i < n is inside, and a getter's @span(return, n * K) keeps K at the
 # call; a word past the scale, i <= n, or a 4n-byte getter result given to
@@ -779,6 +811,10 @@ build0 < tests/safety/ok_run_warm.tl
 check0 < tests/safety/ok_run_warm.tl => tests/safety/ok_run_warm.report
 !1 build0 < tests/safety/reject_run_report_word.tl => tests/safety/reject_run_report_word.out
 !1 check0 < tests/safety/reject_run_report_word.tl => tests/safety/reject_run_report_word.report
+build0 < tests/safety/ok_input_size.tl
+check0 < tests/safety/ok_input_size.tl => tests/safety/ok_input_size.report
+!1 build0 < tests/safety/reject_input_alone.tl => tests/safety/reject_input_alone.out
+!1 check0 < tests/safety/reject_input_alone.tl => tests/safety/reject_input_alone.report
 !1 build0 < tests/safety/reject_once_else.tl => tests/safety/reject_once_else.out
 !1 check0 < tests/safety/reject_once_else.tl => tests/safety/reject_once_else.report
 !1 build0 < tests/safety/reject_once_guard2.tl => tests/safety/reject_once_guard2.out
@@ -1329,6 +1365,16 @@ mem0 < tests/safety/ok_mem_orzero.tl => tests/safety/ok_mem_orzero.mem
 check0 < tests/safety/ok_mem_orzero.tl => tests/safety/ok_mem_orzero.report
 !1 mem0 < tests/safety/reject_mem_orzero.tl => tests/safety/reject_mem_orzero.mem
 !1 check0 < tests/safety/reject_mem_orzero.tl => tests/safety/reject_mem_orzero.report
+# Input paths keep nothing per input in the arena: a fixed buffer under a
+# length cap that refuses, a first-use block of its own under an input
+# flag, and a record buffer taken whole on first use (consensus/epoch.tl
+# ep_save, node/handler_par_tail.tl exec_par_oclear, net/conn.tl
+# nc_room); the old shapes are over @mem_budget(0) (212, 213).
+build0 < tests/safety/ok_mem_input_bufs.tl
+mem0 < tests/safety/ok_mem_input_bufs.tl => tests/safety/ok_mem_input_bufs.mem
+check0 < tests/safety/ok_mem_input_bufs.tl => tests/safety/ok_mem_input_bufs.report
+!1 mem0 < tests/safety/reject_mem_input_bufs.tl => tests/safety/reject_mem_input_bufs.mem
+!1 check0 < tests/safety/reject_mem_input_bufs.tl => tests/safety/reject_mem_input_bufs.report
 # The process tree (tl0c/mem.tl mm_tree): "mem tree" lines, the parent and
 # each forked child's count times its private pages, MAP_SHARED counted
 # once (ok_mem_tree: finite), and what leaves it without a bound

@@ -16,7 +16,7 @@ S=src-tl
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 . "$S/node/sources.sh" > /dev/null
-HEAD="$S/rt.tl $S/node/hex.tl"
+HEAD="$S/rt.tl $S/lib/os.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 V="$S/node/vectors.tl"
 SIG="$S/node/sighash.tl $S/node/authhash.tl"

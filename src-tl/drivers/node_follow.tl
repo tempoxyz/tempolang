@@ -437,7 +437,7 @@ fn summary() -> u64 {
         // gas per wall microsecond is Mgas/s
         kv(62, wmul(n_gas, 100) / dt);
     }
-    if rpc_on == 1 {
+    if rpc_on == RpcOn.On {
         // the JSON-RPC's window: the oldest block it keeps and the oldest
         // it can trace (node/rpc_trace_state.tl's capture ring)
         let ro = rs_oldest();
@@ -1464,12 +1464,6 @@ fn ys_ring_new() -> u64 {
     return 0;
 }
 
-// MADV_DONTFORK (10) or MADV_DOFORK (11) of the n bytes at a.
-@trusted("madvise(2) MADV_DONTFORK (10) or MADV_DOFORK (11), its only advice values (halts otherwise), of whole private anonymous mappings ys_dontfork read from /proc/self/maps (start and length as listed): the pages stay mapped in this process, only a fork leaves them out") fn ys_madv(a: u64, n: u64, adv: u64) -> u64 {
-    if adv != 10 && adv != 11 { exit(81); }
-    return syscall6(28, a, n, adv, 0, 0, 0);
-}
-
 // Re-executes the follower in a child just forked (exit 127 when that fails).
 @trusted("execve(2) of the exec block ys_execblk wrote at s (s + 64 the NUL-terminated path, s the argv array, s + 16 the envp array, their strings inside its 512 bytes), in a child just forked, then exit_group(2) 127 when execve returns") fn ys_exec(s: u64) -> ! {
     syscall6(59, s + 64, s, s + 16, 0, 0, 0);
@@ -1820,7 +1814,7 @@ fn ys_dontfork(keep: u64, on: u64) -> u64 {
     if on == 0 {
         let k = 0;
         while k < ys_dfn && k < 64 fuel 64 {
-            ys_madv(ys_dfa[k], ys_dfl[k], 11);
+            os_madv(ys_dfa[k], ys_dfl[k], 11);
             k = k + 1;
         }
         ys_dfn = 0;
@@ -1887,7 +1881,7 @@ fn ys_dontfork(keep: u64, on: u64) -> u64 {
         }
         i = wadd(i, 1);
         if wr == 1 && anon == 1 && e > a && e - a >= 1048576 && (keep < a || keep >= e) && ys_dfn < 64 {
-            if ys_madv(a, e - a, 10) == 0 {
+            if os_madv(a, e - a, 10) == 0 {
                 let d = ys_dfn;
                 if d < 64 {
                     ys_dfa[d] = a;
@@ -2095,6 +2089,7 @@ fn ys_fork(s: u64, w: u64, off: u64, cnt: u64) -> YsLive {
             ys_exec(s);
         }
         ys_child(w, off, cnt);
+        exit(0);    // never: ys_child exits (231)
     }
     if slt(pid, 0) == 1 { return 0; }
     return pid;
@@ -2392,7 +2387,7 @@ fn yf_import() -> u64 {
     return 0;
 }
 
-fn do_block(num: u64, rawlen: u64) -> u64 {
+@run(report) @input fn do_block(num: u64, rawlen: u64) -> u64 {
     // replay mode times one block in TIME_EVERY (two clock syscalls each)
     let timed = quiet == 0 || n_blocks % TIME_EVERY == 0;
     if n_blocks == 0 {
@@ -2983,6 +2978,14 @@ fn par_wait() -> u64 {
 
 fn main() -> u64 {
     imp_bufs();                      // node/import.tl's buffers, first (start-up once-set globals)
+    enc_init();                      // node/rlp.tl's encoder buffer wb, also first
+    pl_maps();
+    pl_envsave_buf();
+    pla_ring_once();
+    rpc_err_init();
+    rjc_init();
+    sh_init();
+    if_bh_init();
     hash_use_jit();                  // crypto/hash_jit.tl: generated keccak and sha256
     tempo_schemas();
     sum_every = SUMMARY_EVERY;
@@ -3261,7 +3264,7 @@ fn main() -> u64 {
         } else if tag == 'H' {
             // H <port> [<bytes> [<code bytes> [<workers> [<no cache> [<bind> [<lb>]]]]]]: keep every
             // block for the JSON-RPC (node/rpc.tl; in a ring of that many
-            // bytes, default RS_CAP; the trace capture's code table in that
+            // bytes, default rs_cap_for; the trace capture's code table in that
             // many, node/rpc_trace_state.tl) and listen on 127.0.0.1:port
             // (0: no listener, J lines only), answering with that many read
             // workers (node/rpc_workers.tl; 0 or none: one at a time here);
@@ -3284,10 +3287,10 @@ fn main() -> u64 {
             if nwk <= 64 {
                 rwp_n = nwk;
             }
-            if ringb != 0 && rpc_on == 0 {
+            if ringb != 0 && rpc_on == RpcOn.Off {
                 rs_cap = ringb;
             }
-            if codeb != 0 && trs_ready == 0 {
+            if codeb != 0 && trs_ready == TrsReady.Unset {
                 tc_code_cap = codeb;
             }
             if rh_listen(port) != 0 {

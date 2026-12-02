@@ -1,5 +1,6 @@
 # xe's sharded parallel kernel under the model checker (src-tl/tests/mc_xy.tl)
 rt.tl
+lib/os.tl
 sys.tl
 store/lines.tl
 xe/xe_sys.tl

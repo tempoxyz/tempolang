@@ -1460,7 +1460,7 @@ fn main() -> u64 {
                     tm_load();
                 }
                 snap_get_path(0);
-                sf_gen = 0;
+                sf_gen = SfGen.Sealed;
                 // workers rebuild the storage tries (no output buffered
                 // across their fork)
                 flush();

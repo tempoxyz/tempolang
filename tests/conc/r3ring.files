@@ -1,5 +1,6 @@
 # r3 (tests/conc/r3.files) with rings of 4 records.
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/layout.tl
 crypto/keccak.tl

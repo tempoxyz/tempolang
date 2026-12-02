@@ -1,4 +1,5 @@
 rt.tl
+lib/os.tl
 lib/layout.tl
 crypto/keccak.tl
 crypto/keccak_f.tl
@@ -10,8 +11,10 @@ crypto/jit_bound.tl
 rlp.tl
 store/mpt.tl
 store/pages.tl
+lib/mem.tl
 xe/xe_sys.tl
 store/r3_sys.tl
+std/bytes.tl
 store/r3.tl
 store/r3_nostore.tl
 store/drivers/r3_eqv.tl

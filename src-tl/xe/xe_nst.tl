@@ -62,6 +62,31 @@ var xn_lrec: u64;
     return if_rec;
 }
 
+// x3's read hints (xe_x3.tl x3_hk_r1): the in-memory state hashes no slot
+// key at a read, so none are made.
+@total fn xn_hk_on() -> u64 {
+    return 0;
+}
+@total @span(k32, 32, t32, 32) fn xn_hk_hint(k32: u64, t32: u64) -> u64 {
+    return 0;
+}
+@total fn xn_hk_taken() -> u64 {
+    return 0;
+}
+// TL_D3H_SPRE's seen-slot hints (xe_nst_d3.tl): none in memory.
+@total fn xn_sp_on() -> u64 {
+    return 0;
+}
+@total @span(k32, 32, h32, 32) fn xn_sp_hint(k32: u64, h32: u64) -> u64 {
+    return 0;
+}
+@total fn xn_sp_taken() -> u64 {
+    return 0;
+}
+@total fn xn_sp_late() -> u64 {
+    return 0;
+}
+
 // 1: xn_wr_h's trie key makes the new record's (bk_state_sstore_h), so x3
 // hashes the trie keys of the records its writes make ahead (x3_keys).
 @total fn xn_tkeys_on() -> u64 {
@@ -75,6 +100,10 @@ var xn_lrec: u64;
         return 0;
     }
     return if_rec;
+}
+
+@span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_hz(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
+    return xn_wr_h(a20, k32, t32, v32);
 }
 
 // A cache prefetch ahead of a read or write of slot k32 of a20 (stage 0
@@ -116,6 +145,12 @@ var xn_lrec: u64;
 // (xe_nst_d3.tl); in memory, xn_rdh.
 @span(a20, 20, k32, 32, out32, 32) fn xn_ring_rd(i: u64, a20: u64, k32: u64, h: u64, out32: u64) -> u64 {
     return xn_rdh(a20, k32, h, out32);
+}
+
+// x3_put_nonce's write of ring slot i: xn_wr's (no tables to answer a miss
+// in memory); over disk3 the index is offered (xe_nst_d3.tl).
+@span(a20, 20, k32, 32, v32, 32) fn xn_ring_wr(i: u64, a20: u64, k32: u64, h: u64, v32: u64) -> u64 {
+    return xn_wr(a20, k32, h, v32);
 }
 
 // The XP line's store reads on L since the last line (xe_nst_d3.tl over

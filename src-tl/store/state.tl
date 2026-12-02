@@ -217,7 +217,7 @@ var st_fixp: u64;
 // argument and result handling only: anonymous and memfd mappings shared
 // with forked rebuild workers, munmap, prctl(PR_SET_PDEATHSIG) and wait4
 // (retried on EINTR).
-world state_os { spawn: st_mapat, st_shm_over, st_shm_back, st_shmap, st_unmap, st_pdeath, st_wait; }
+world state_os { spawn: st_mapat, st_shm_over, st_shm_back, st_shmap, st_unmap, st_pdeath, st_wait, st_getpid, st_fork; }
 
 // n zeroed bytes (MAP_NORESERVE) at address a, else anywhere.
 @trusted("mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes") @span(return, n) fn st_mapat(a: u64, n: u64) -> u64 {
@@ -291,6 +291,12 @@ var st_mfn: [u8; 16];      // a memfd's name
     return 0;
 }
 
+// getpid(2): this process's id (the forked workers' parent, for st_pdeath).
+@total fn st_getpid() -> u64 { return syscall6(39, 0, 0, 0, 0, 0, 0); }
+
+// fork(2): 0 in the child, the child's pid or a negative errno in the parent.
+@total fn st_fork() -> u64 { return syscall6(57, 0, 0, 0, 0, 0, 0); }
+
 // Every allocation of state.tl, once.
 @once fn st_init() -> u64 {
     if st_ready == 1 {
@@ -343,10 +349,10 @@ var st_mfn: [u8; 16];      // a memfd's name
     st_sslab = st_fmap(st_sbytes);
     // the hash tables are probed at random: huge pages where the kernel
     // has them (madvise MADV_HUGEPAGE; ignored without)
-    mm_madv(st_atab, 8 * st_acap, 14);
-    mm_madv(st_aslab, st_abytes, 14);
-    mm_madv(st_stab, 8 * st_scap, 14);
-    mm_madv(st_sslab, st_sbytes, 14);
+    os_madv(st_atab, 8 * st_acap, 14);
+    os_madv(st_aslab, st_abytes, 14);
+    os_madv(st_stab, 8 * st_scap, 14);
+    os_madv(st_sslab, st_sbytes, 14);
     st_ccap = st_pow2(2 * st_cfg_codes) & ST_CAP_MASK;
     st_ctab = st_fmap(8 * st_ccap);
     st_cslab = st_fmap(st_cebytes);
@@ -1044,7 +1050,7 @@ fn st_pop_ahead(e: u64, popd: u64, lim: u64) -> u64 {
     if hi <= lo {
         return popd;
     }
-    mm_madv(lo, hi - lo, 23);
+    os_madv(lo, hi - lo, 23);
     return hi;
 }
 
@@ -1054,10 +1060,10 @@ fn st_pop_ahead(e: u64, popd: u64, lim: u64) -> u64 {
 // most of their pages anyway, each first write a fault of its own.
 fn st_pop_tabs() -> u64 {
     if st_atab != 0 {
-        mm_madv(st_atab, 8 * st_acap, 23);
+        os_madv(st_atab, 8 * st_acap, 23);
     }
     if st_stab != 0 {
-        mm_madv(st_stab, 8 * st_scap, 23);
+        os_madv(st_stab, 8 * st_scap, 23);
     }
     return 0;
 }
@@ -1096,14 +1102,14 @@ fn st_pop_step() -> u64 {
         if n > ae - o {
             n = ae - o;
         }
-        mm_madv(wadd(st_atab, o), n, 23);
+        os_madv(wadd(st_atab, o), n, 23);
     } else {
         let so = o - ae;
         let se = 8 * st_scap;
         if so < se && n > se - so {
             n = se - so;
         }
-        mm_madv(wadd(st_stab, so), n, 23);
+        os_madv(wadd(st_stab, so), n, 23);
     }
     st_cpop = wadd(st_cpop, n);
     if st_cpop >= st_cpop_end {
@@ -1382,9 +1388,9 @@ fn st_x_on() -> u64 {
 // new entries first touch them at random.
 fn st_x_fresh() -> u64 {
     if st_xon == 1 {
-        mm_madv(st_xmem, 8 * ST_XCAP, 23);
-        mm_madv(st_aslab, wmul(wadd(wmul(ST_A_SIZE, st_an), 4095) / 4096, 4096), 23);   // and the records so far:
-        mm_madv(st_sslab, wmul(wadd(wmul(ST_S_SIZE, st_sn), 4095) / 4096, 4096), 23);   // no copy-on-write fault as journals first write them
+        os_madv(st_xmem, 8 * ST_XCAP, 23);
+        os_madv(st_aslab, wmul(wadd(wmul(ST_A_SIZE, st_an), 4095) / 4096, 4096), 23);   // and the records so far:
+        os_madv(st_sslab, wmul(wadd(wmul(ST_S_SIZE, st_sn), 4095) / 4096, 4096), 23);   // no copy-on-write fault as journals first write them
     }
     return 0;
 }
@@ -1435,7 +1441,7 @@ fn st_x_flush() -> u64 {
     if n > wsub(cap, at) {
         n = wsub(cap, at);
     }
-    mm_madv(wadd(base, at), wmul(wadd(n, 4095) / 4096, 4096), 23);
+    os_madv(wadd(base, at), wmul(wadd(n, 4095) / 4096, 4096), 23);
     return wadd(c, 1);
 }
 const ST_AHEAD = 2097152;
@@ -2647,7 +2653,7 @@ fn st_unshare_slab() -> u64 {
         // TL_NOCOW: every loaded record's page mapped now (MADV_POPULATE_READ), not one fault per
         // 64 KiB as blocks first read them, and one page written so the mapping has its anonymous
         // side and forks copy its page tables: the root verifier and TL_PARX workers fault none in
-        mm_madv(st_sslab, wmul(ST_S_SIZE, st_sn), 22);
+        os_madv(st_sslab, wmul(ST_S_SIZE, st_sn), 22);
         let s = st_srec(0);
         store64(s + ST_S_NEXT, load64(s + ST_S_NEXT));
     }
@@ -2699,7 +2705,7 @@ fn st_wait(pid: u64) -> u64 {
 }
 
 // 0: every slot hashed by nw workers.
-@nondeterministic("forks the slot-key hashing workers (getpid, fork, exit_group inline); each hashes a fixed contiguous range of the slot slab and a failed worker makes the caller hash in one process, so the keys are the same") fn st_par_hash(nw0: u64) -> u64 {
+fn st_par_hash(nw0: u64) -> u64 {
     let nw = nw0;
     if nw > ST_PAR_MAX {
         nw = ST_PAR_MAX;
@@ -2709,9 +2715,9 @@ fn st_wait(pid: u64) -> u64 {
     }
     let ok = 1;
     let w = 0;
-    let me = syscall6(39, 0, 0, 0, 0, 0, 0);
+    let me = st_getpid();
     while w < nw fuel ST_PAR_MAX {
-        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        let pid = st_fork();
         if pid == 0 {
             st_pdeath(me);
             st_hash_range(wmul(st_sn, w) / nw, wmul(st_sn, w + 1) / nw);
@@ -2851,7 +2857,7 @@ fn st_load_count(a: u64, k: u64) -> u64 {
 // Once a process (a snapshot load's rebuild): a later call is not done, so
 // st_compact builds serially.
 var st_par_ran: u64;
-@nondeterministic("forks the parallel storage-trie rebuild workers (getpid, fork, exit_group inline); tasks go to workers by a fixed least-loaded order over the account records, roots come from each trie's contents, and a failed worker falls back to the serial build") @once fn st_compact_par() -> u64 {
+@once fn st_compact_par() -> u64 {
     if st_par_ran == 1 {
         return 1;
     }
@@ -2961,9 +2967,9 @@ var st_par_ran: u64;
     }
     let ok = 1;
     w = 0;
-    let me = syscall6(39, 0, 0, 0, 0, 0, 0);
+    let me = st_getpid();
     while w < nw fuel ST_PAR_MAX {
-        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        let pid = st_fork();
         if pid == 0 {
             st_pdeath(me);
             st_par_work(w, tk, tsz, pres);
@@ -3016,7 +3022,7 @@ var st_par_ran: u64;
         while w < nw fuel ST_PAR_MAX {
             let u = wadd(wsub(load64(pres + 8 * w), 1), 4095) / 4096 * 4096;
             if u > 0 {
-                mm_madv(st_preg[w], u, 22);
+                os_madv(st_preg[w], u, 22);
             }
             w = w + 1;
         }

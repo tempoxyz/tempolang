@@ -291,6 +291,40 @@ for rb in 16384 32768; do
       else o[m]++ }
     END { for (x in n) printf "ring_%s: %s traced %d/%d, unavailable %d/%d, older %d\n", rb, x, k[x], t[x], uk[x], u[x], o[x] | "sort" }' >> "$OUT/actual" 2>> "$OUT/mis"
 done
+# The summary ring (node/rpc_leaf.tl rsl_): devnet_dev with a block ring of
+# 65536 bytes ("H 0 65536": the newest few blocks in full) answers
+# eth_getBlockBy*(_, false), the transaction and uncle counts,
+# eth_getHeaderBy* and debug_getRawHeader for every block the same bytes as
+# with the default ring, from a block's summary once its record is evicted;
+# eth_getBlockByNumber(_, true) for an evicted one answers null.
+seq 0 120 | awk '{ n = sprintf("\"0x%x\"", $1)
+  printf "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"eth_getBlockByNumber\",\"params\":[%s,false]}\n", 6 * NR, n
+  printf "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"eth_getBlockTransactionCountByNumber\",\"params\":[%s]}\n", 6 * NR + 1, n
+  printf "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"eth_getUncleCountByBlockNumber\",\"params\":[%s]}\n", 6 * NR + 2, n
+  printf "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"eth_getHeaderByNumber\",\"params\":[%s]}\n", 6 * NR + 3, n
+  printf "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"debug_getRawHeader\",\"params\":[%s]}\n", 6 * NR + 4, n
+  printf "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"eth_getBlockByNumber\",\"params\":[%s,true]}\n", 6 * NR + 5, n }' > "$OUT/sr_q"
+for rb in 0 65536; do
+  { echo "H 0 $rb"; echo "Q 1000000 0"; gzip -dc $D/devnet_dev/stream.txt.gz; sed 's/^/J /' "$OUT/sr_q"; } | "$OUT/follow_full" > "$OUT/sr_log$rb"
+  grep '^rpc ' "$OUT/sr_log$rb" | cut -c5- > "$OUT/sr_a$rb"
+done
+jq -r 'select(.id % 6 == 0 and .result.hash != null) | .result.hash' "$OUT/sr_a0" | awk '{ h = "\"" $1 "\""
+  printf "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"eth_getBlockByHash\",\"params\":[%s,false]}\n", 3 * NR, h
+  printf "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"eth_getBlockTransactionCountByHash\",\"params\":[%s]}\n", 3 * NR + 1, h
+  printf "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"eth_getHeaderByHash\",\"params\":[%s]}\n", 3 * NR + 2, h }' > "$OUT/sr_h"
+for rb in 0 65536; do
+  { echo "H 0 $rb"; echo "Q 1000000 0"; gzip -dc $D/devnet_dev/stream.txt.gz; sed 's/^/J /' "$OUT/sr_h"; } | "$OUT/follow_full" | grep '^rpc ' | cut -c5- > "$OUT/sr_b$rb"
+done
+ro=$(grep '^summary' "$OUT/sr_log65536" | tail -1 | sed -n 's/.* rpc_oldest=\([0-9]*\).*/\1/p')
+paste -d '\t' "$OUT/sr_q" "$OUT/sr_a0" "$OUT/sr_a65536" | awk -F '\t' -v ro="$ro" '
+  { m = $1; sub(/.*"method":"/, "", m); sub(/".*/, "", m); full = ($1 ~ /,true\]/); b = $1; sub(/.*"params":\["0x/, "", b); sub(/".*/, "", b)
+    nb = 0; for (i = 1; i <= length(b); i++) { c = index("0123456789abcdef", substr(b, i, 1)) - 1; nb = nb * 16 + c }
+    if (full) { if (nb < ro) { e++; if ($3 ~ /"result":null/) en++ } else { f++; if ($2 == $3) fk++ } ; next }
+    t[m]++; if ($2 == $3) k[m]++; else if (bad++ < 3) print "summary ring mismatch " m " " nb > "/dev/stderr" }
+  END { for (x in t) printf "summary_ring: %s %d/%d\n", x, k[x], t[x] | "sort"; close("sort"); printf "summary_ring: full blocks kept %d/%d, evicted (null) %d/%d, oldest kept %s\n", fk, f, en, e, ro }' >> "$OUT/actual" 2>> "$OUT/mis"
+paste -d '\t' "$OUT/sr_h" "$OUT/sr_b0" "$OUT/sr_b65536" | awk -F '\t' '
+  { m = $1; sub(/.*"method":"/, "", m); sub(/".*/, "", m); t[m]++; if ($2 == $3) k[m]++; else if (bad++ < 3) print "summary ring mismatch " m > "/dev/stderr" }
+  END { for (x in t) printf "summary_ring: %s %d/%d\n", x, k[x], t[x] | "sort" }' >> "$OUT/actual" 2>> "$OUT/mis"
 # The capture's code table is kept by reference (node/rpc_trace_state.tl):
 # a code entry lives while a block in the capture ring read it, and a block
 # whose code does not fit the table drops the capture's oldest blocks first.
@@ -326,7 +360,7 @@ done
 # answers as the J lines; then 8 connections of head reads kept busy while
 # the chain imports again in a fresh follower, a generation per block, every
 # request answered.
-"$TLC" build0 src-tl/rt.tl src-tl/lib/mem.tl src-tl/lib/layout.tl src-tl/node/hex.tl src-tl/sys.tl src-tl/drivers/rpc_bench.tl -o "$OUT/rpc_bench"
+"$TLC" build0 src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/mem.tl src-tl/lib/layout.tl src-tl/node/hex.tl src-tl/sys.tl src-tl/drivers/rpc_bench.tl -o "$OUT/rpc_bench"
 P=$(( 20000 + $$ % 20000 ))
 fx=devnet_dev
 : > "$OUT/q"; : > "$OUT/ref"

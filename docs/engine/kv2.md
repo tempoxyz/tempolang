@@ -119,6 +119,43 @@ of exe spent waiting on r3 (x3_root_us); "L less wait" is against the 10 us seri
   it was charged. Delta layers and versions have no counter of their own: they sit in shmem (the stager's ring and
   pages, 5.5-7.9 GB) and anon.
 
+## The model at 100k tx/s: modelled, not measured
+
+Every number in this section is an estimate. Each cell takes a per-transaction or per-key figure measured above and multiplies it by 100,000 tx/s and 2 keys per
+transaction. The hot set comes from the diagnostic arm (r3's budget raised), because that is the only arm where r3 holds
+its working set. Zipf and uniform come from the same arm. Every cell is *(est.)*. The node gets 8 cores (CPUS=0-7),
+the leader 10 us/tx (one core at 100k), and MEM_CAP 24 GiB (25.77 GB).
+
+| Component at 100k | hot (70k keys) | Zipf(0.99) | uniform | measured from |
+|---|---|---|---|---|
+| Leader (L), on CPU, less its root wait | 10.0 us/tx: **1.0 core, at the serial budget** | 17.7: 1.77 cores of serial work, **over the budget** | 29.4: 2.94, **over** | XP lines, xdU |
+| L's wait on r3's root | 4.5 us/tx: fits inside the 10 us interval | 81.5: **8 s of root a second** | 175: **17.5 s a second** | x3_root_us, xdU |
+| Merger | 8.3 us/tx: 0.83 core | 46: 4.6 cores | 91: 9.1 cores | stx mergecpu, xdU |
+| Rest of the node (front workers, admission, r3 workers, stager, feeders) | 61.7 us/tx: 6.2 cores | ~293: 29 cores | ~665: 66 cores | load.sh's node cgroup CPU less the rows above, xdU |
+| **Node** | **80.6 us/tx: 8.1 cores** (the 8-core budget is 80) | **357: 36 cores** | **785: 79 cores** | load_cold.cpu_us_tx, xdU |
+| Device reads | 1.4 KB/tx: 0.14 GB/s, ~34k reads/s | 46 KB/tx: 4.6 GB/s, **~1.1M 4 KiB reads/s** (one PM9A3's ceiling) | 106 KB/tx: 10.6 GB/s, **~2.6M/s** (over the box's two disks, ~2.2M (est.)) | io.stat; REAL_STATE.md "NVMe 4 KiB random reads" |
+| Merge writes | 1.35 KB/tx: 0.14 GB/s | 11.1 KB/tx: 1.1 GB/s | 22.6 KB/tx: 2.3 GB/s | stx mergemb |
+| r3's tries | **9.1 GB, flat** (the key set is fixed) | ~44 KB a new key (37 GB over ~0.85M keys in 45 s): **~8 GB/s of growth** with no eviction | ~100 KB a new key (39 GB over ~0.38M): **~20 GB/s** | memory line, xdU |
+| Stager ring and pages (shmem) | 7.9 GB | 6.5 GB | 6.1 GB | cgroup memory.stat |
+| Page cache it keeps | 24 GB at the 96G cap; at 24G only what is left after the rest | | | cgroup memory.stat |
+| **Hard memory** (anon + shmem + kernel) | **24.2 GB: 94% of the 24G cap** before any page cache | grows with r3 | grows with r3 | cgroup memory.stat |
+
+What the model says:
+
+- **hot**: 100k fits on CPU only just (8.1 of 8 cores, the leader at 10.0 of 10 us), and does not fit in memory.
+  r3's 9.1 GB plus the stager's 7.9 GB leaves the 24G cap with ~1.5 GB of page cache. The hot set needs r3 to hold
+  its working set in less memory (eviction of persisted subtries, docs/engine/r3_bound.md) and 10-20% less CPU
+  outside the leader.
+- **Zipf and uniform**: no single component is enough. The leader's own work is over the serial budget (17.7 and
+  29.4 us/tx), r3's root would need 8-17 times the wall time it has, the merger needs 4.6 to 9 cores alone, and the
+  device reads reach one disk's 4 KiB ceiling (Zipf) or exceed two (uniform). Any cold-key load at 100k needs reads
+  that are not on the leader's path, r3 work that is not serial with the block, and fewer device reads per key
+  (today 5.6 and 13 4 KiB reads per cold key).
+- The arithmetic this note started from got the merger right (0 to ~10 cores) and r3 wrong: it is the largest cost
+  and the only serial one.
+- These cells extrapolate rows at 4-58k up to 100k linearly. Per-transaction costs that fall with batch size
+  (recovery, merges per window) would come in lower, and the hot set's page cache would have to shrink.
+
 ## Reproduce
 
     # box: stage100.sh prep, then the dataset and disk3's import

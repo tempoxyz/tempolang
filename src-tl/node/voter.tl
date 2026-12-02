@@ -678,7 +678,7 @@ var vt_ah_sn: [u64; 256];
 const VT_AHB = 256;
 @grant(decode) @span(digest, 32, bytes, len) fn vt_node_block_ahead(digest: u64, bytes: u64, len: Len) -> u64 {
     vt_init();
-    if vs_n == 0 || vt_vs_own() == 0 || len > VT_SLOTB || vt_used >= VT_N || (mp_on == 1 && mp_live == 1 && pr_ready == 1) {
+    if vs_n == 0 || vt_vs_own() == 0 || len > VT_SLOTB || vt_used >= VT_N || (mp_on == MpWatch.On && mp_live == 1 && pr_ready == 1) {
         return vt_node_block(digest, bytes, len);
     }
     if vt_find(digest) != VT_NONE {
@@ -1254,6 +1254,7 @@ fn vt_vs_jset(b: u64, k: u64, v: u64) -> u64 {
     if b >= VT_VSB || vt_vs_hk[b] != n || n == 0 || n > MP_HXN {
         return 0;
     }
+    mp_hx_open();                    // a slot of the kept-hashes ring for them
     let k = 0;
     while k < n && k < MP_HXN fuel IMP_MAX_TX {
         mem_copy(mp_hxp(k), vt_vs_hxp(b, k), 32);
@@ -1270,7 +1271,7 @@ fn vt_vs_block() -> u64 {
     // without a live pool (a catch-up's replay, a validator not fed yet)
     // every transaction is posted: nothing else knows a sender
     let pool = 0;
-    if mp_on == 1 && mp_live == 1 && pr_ready == 1 {
+    if mp_on == MpWatch.On && mp_live == 1 && pr_ready == 1 {
         pool = 1;
     }
     if vt_vs_own() == 0 {
@@ -1600,7 +1601,7 @@ fn vt_mp_hints(hdr: u64) -> u64 {
     vt_vs_took = 0;
     vt_vs_late = 0;
     vt_vs_wus = 0;
-    if mp_on == 0 || mp_live == 0 || pr_ready == 0 {
+    if mp_on == MpWatch.Off || mp_live == 0 || pr_ready == 0 {
         // no pool: the sender workers' jobs for the block (vt_vs_block
         // posted every transaction at its arrival), and this thread
         vt_hx_got = vt_vs_hints(txs, n);
@@ -1760,7 +1761,7 @@ var vt_n_rwpost: u64;              // jobs posted before the body check
 // static bound, ratchets down.
 @insns(22)
 fn vt_rw_workers() -> u64 {
-    if rcw_base == 0 || rcw_ro == 1 {
+    if rcw_base == 0 || rcw_ro == RcwRo.On {
         return 0;
     }
     return rcw_n;
@@ -1849,7 +1850,7 @@ fn vt_rw_workers() -> u64 {
 // vt_apply, the block decoded in slot 0 (header hdr, hash d32): its
 // transactions the mempool cannot hint yet go to the workers.
 @span(d32, 32) fn vt_rw_early(d32: u64, hdr: u64) -> u64 {
-    if vt_rw_workers() == 0 || mp_on == 0 || mp_live == 0 || pr_ready == 0 {
+    if vt_rw_workers() == 0 || mp_on == MpWatch.Off || mp_live == 0 || pr_ready == 0 {
         return 0;
     }
     let txs = fld(0, B_TXS);
@@ -2551,31 +2552,41 @@ var vt_pd: [u8; 32];             // vt_prune: an overlay digest
 }
 
 // Receipts of executed blocks for the JSON-RPC (vt_wants_receipts): a block
-// executed while verified (vt_at) or built here (node/propose.tl pr_seal)
-// keeps, by digest, what node/rpc.tl rpc_after_block takes from its
-// execution (the senders, imp_kept and its logs, how far it got), so
-// vt_fin_ovl commits it from its overlay without executing it a second time
-// for its receipts. Execution is a function of the parent state and the
-// block, so they are the receipts that execution would give. VT_RXN
-// entries, round robin; VT_RX 0 executes again as before.
+// executed while verified (vt_at) or built here (node/propose.tl pr_seal,
+// xe/xe_pipe.tl xe_seal_block) keeps, by digest, what node/rpc.tl
+// rpc_after_block takes from its execution (the senders, imp_kept and its
+// logs, how far it got), so vt_fin_ovl commits it from its overlay without
+// executing it a second time for its receipts. Execution is a function of
+// the parent state and the block, so they are the receipts that execution
+// would give. VT_RXN entries keyed by digest: a save takes the entry that
+// already holds its block, else a free one (the lowest, so the few a
+// pipeline keeps busy are the ones whose pages are warm), else the one of
+// the lowest block number (vt_n_rxevict); finalization frees its block's
+// entry (vt_rx_commit). An entry is one mapping made at start-up (vt_init)
+// holding import.tl's buffers in a row: the
+// senders at 0, the kept words at IMP_KEPT_REC, the fee payers at
+// 2 * IMP_KEPT_REC, the logs at 3 * IMP_KEPT_REC. VT_RX 0 executes again as before.
+// vt_n_rx (finalized blocks executed again for their receipts) and
+// vt_n_rxhit go on the F and XP lines.
 const VT_RX = 1;
-const VT_RXN = 4;
-var vt_rx_dig: [u8; 128];
-var vt_rx_ok: [u64; 4];
-var vt_rx_mem: [u64; 4];
-var vt_rx_cap: [u64; 4];
-var vt_rx_num: [u64; 4];
-var vt_rx_n: [u64; 4];
-var vt_rx_used: [u64; 4];
-var vt_rx_reached: [u64; 4];
-var vt_rx_next: u64;
+const VT_RXN = 32;
+var vt_rx_dig: [u8; 1024];         // VT_RXN * 32
+var vt_rx_ok: [u64; 32];
+var vt_rx_mem: [u64; 32];
+var vt_rx_cap: [u64; 32];
+var vt_rx_num: [u64; 32];
+var vt_rx_n: [u64; 32];
+var vt_rx_used: [u64; 32];
+var vt_rx_reached: [u64; 32];
+var vt_rx_next: u64;               // unused: kept for the line printers' layout
 var vt_n_rxsave: u64;
 var vt_n_rxhit: u64;
+var vt_n_rxevict: u64;             // saves that took an unfinalized block's entry
 
-// An entry's mapping: the most a block keeps (n * 64 + u + 8 with n <=
-// IMP_MAX_TX, u <= IMP_KEPT_CAP: 2 * IMP_KEPT_REC + IMP_KEPT_CAP + 8),
-// mapped once (its pages are touched only as used).
-const VT_RXCAP = 71303176;
+// An entry's mapping: import.tl's buffers in a row (3 * IMP_KEPT_REC +
+// IMP_KEPT_CAP: the senders, the kept words, the fee payers, the logs) and
+// 8 bytes; its pages are touched only as used.
+const VT_RXCAP = 73400328;
 @trusted("vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e]") @span(return, k) fn vtx_rxm(e: u64, off: u64, k: u64) -> u64 {
     if e >= VT_RXN || vt_rx_mem[e] == 0 || off > vt_rx_cap[e] || k > vt_rx_cap[e] - off { rt_fatal(70); return 0; }
     return vt_rx_mem[e] + off;
@@ -2590,13 +2601,47 @@ const VT_RXCAP = 71303176;
     return xj_copy(dst, mem_sl(src, sn, 0, n), n);
 }
 
-fn vt_rx_save(d32: u64, reached: u64) -> u64 {
+// The entry keeping block d32's receipts, else VT_RXN.
+@span(d32, 32) fn vt_rx_find(d32: u64) -> u64 {
+    let e = 0;
+    while e < VT_RXN fuel VT_RXN {
+        if vt_rx_ok[e] == 1 && mem_eq(bufaddr(vt_rx_dig) + 32 * e, d32, 32) == 1 {
+            return e;
+        }
+        e = e + 1;
+    }
+    return VT_RXN;
+}
+
+// The entry a save of block d32 takes: its own, else the lowest free one,
+// else the one of the lowest block number (counted: vt_n_rxevict).
+@span(d32, 32) fn vt_rx_pick(d32: u64) -> u64 {
+    let f = vt_rx_find(d32);
+    if f < VT_RXN {
+        return f;
+    }
+    let low = VT_RXN;
+    let e = 0;
+    while e < VT_RXN fuel VT_RXN {
+        if vt_rx_ok[e] == 0 {
+            return e;
+        }
+        if low >= VT_RXN || vt_rx_num[e] < vt_rx_num[low] {
+            low = e;
+        }
+        e = e + 1;
+    }
+    vt_n_rxevict = wadd(vt_n_rxevict, 1);
+    return low;
+}
+
+@span(d32, 32) fn vt_rx_save(d32: u64, reached: u64) -> u64 {
     if VT_RX == 0 || vt_wants_receipts() == 0 || imp_kept_over == 1 || imp_exec_reached == ImpReach.None || imp_exec_reached == ImpReach.Senders {
         return 0;
     }
     let n = imp_kept_n;
     let u = imp_kept_used;
-    let e = vt_rx_next;
+    let e = vt_rx_pick(d32);
     if n > IMP_MAX_TX || u > IMP_KEPT_CAP || e >= VT_RXN {
         rt_fatal(70);       // past imp_kept's and imp_kept_logs' mappings (node/import.tl), or vt_rx_*'s
         return 0;
@@ -2607,15 +2652,17 @@ fn vt_rx_save(d32: u64, reached: u64) -> u64 {
     }
     let k = n * 32;
     vt_copy(vtx_rxm(e, 0, k), imp_senders_m(), IMP_KEPT_REC, k);
-    vt_copy(vtx_rxm(e, k, k), imp_kept_m(), IMP_KEPT_REC, k);
-    vt_copy(vtx_rxm(e, n * 64, u), imp_kept_logs_m(), IMP_KEPT_CAP, u);
+    vt_copy(vtx_rxm(e, IMP_KEPT_REC, k), imp_kept_m(), IMP_KEPT_REC, k);
+    vt_copy(vtx_rxm(e, 3 * IMP_KEPT_REC, u), imp_kept_logs_m(), IMP_KEPT_CAP, u);
+    if imp_kept_fp != ImpFp.Off {
+        vt_copy(vtx_rxm(e, 2 * IMP_KEPT_REC, k), bufaddr(imp_kept_fpb), IMP_KEPT_REC, k);   // the fee payers (node/import.tl imp_kept_fp)
+    }
     mem_copy(bufaddr(vt_rx_dig) + 32 * e, d32, 32);
     vt_rx_num[e] = imp_kept_num;
     vt_rx_n[e] = n;
     vt_rx_used[e] = u;
     vt_rx_reached[e] = reached;
     vt_rx_ok[e] = 1;
-    vt_rx_next = (e + 1) % VT_RXN;
     vt_n_rxsave = wadd(vt_n_rxsave, 1);
     return 1;
 }
@@ -2627,24 +2674,29 @@ fn vt_rx_save(d32: u64, reached: u64) -> u64 {
 // at; 1 when written.
 var vt_rxh: [u8; 24];
 @span(d32, 32, q, n) fn vt_rx_put(d32: u64, q: u64, n: u64, ro: u64, at: u64) -> u64 {
-    if imp_keep == 0 || n < 8 || at > n - 8 || ro < 8 || ro > n || vt_rx_load(d32) == 0 {
+    if VT_RX == 0 || imp_keep == 0 || n < 8 || at > n - 8 || ro < 8 || ro > n {
+        return 0;
+    }
+    let e = vt_rx_find(d32);
+    if e >= VT_RXN {
         return 0;
     }
     let m = n - ro;
-    let kn = imp_kept_n;
-    let ku = imp_kept_used;
+    let kn = vt_rx_n[e];
+    let ku = vt_rx_used[e];
     if kn > IMP_MAX_TX || ku > IMP_KEPT_CAP || m < 24 || kn * 64 + ku > m - 24 {
         return 0;
     }
-    let kum: u64 = imp_kept_num;
+    vt_n_rxhit = wadd(vt_n_rxhit, 1);
     store64(bufaddr(vt_rxh), kn);
     store64(bufaddr(vt_rxh) + 8, ku);
-    store64(bufaddr(vt_rxh) + 16, kum);
+    store64(bufaddr(vt_rxh) + 16, vt_rx_num[e]);
     let r = q + ro;
+    let k = kn * 32;
     mem_copy(r, bufaddr(vt_rxh), 24);
-    mem_copy(r + 24, imp_senders, kn * 32);
-    mem_copy(r + 24 + kn * 32, imp_kept, kn * 32);
-    mem_copy(r + 24 + kn * 64, imp_kept_logs, ku);
+    vt_copy(mem_sl(q, n, ro + 24, k), vtx_rxm(e, 0, k), k, k);
+    vt_copy(mem_sl(q, n, ro + 24 + k, k), vtx_rxm(e, IMP_KEPT_REC, k), k, k);
+    vt_copy(mem_sl(q, n, ro + 24 + 2 * k, ku), vtx_rxm(e, 3 * IMP_KEPT_REC, ku), ku, ku);
     store64(q + at, ro);
     return 1;
 }
@@ -2683,35 +2735,45 @@ var vt_rxh: [u8; 24];
 }
 
 // The kept receipts of block d32 back where rpc_after_block reads them;
-// 1 found.
+// its entry + 1, 0 none.
 @span(d32, 32) fn vt_rx_load(d32: u64) -> u64 {
     if VT_RX == 0 {
         return 0;
     }
-    let e = 0;
-    while e < VT_RXN fuel 4 {
-        if vt_rx_ok[e] == 1 && mem_eq(bufaddr(vt_rx_dig) + 32 * e, d32, 32) == 1 {
-            let n = vt_rx_n[e];
-            let u = vt_rx_used[e];
-            if n > IMP_MAX_TX || u > IMP_KEPT_CAP {
-                rt_fatal(70);   // vt_rx_save keeps n <= IMP_MAX_TX, u <= IMP_KEPT_CAP
-                return 0;
-            }
-            let k = n * 32;
-            vt_copy(mem_sl(imp_senders_m(), IMP_KEPT_REC, 0, k), vtx_rxm(e, 0, k), k, k);
-            vt_copy(mem_sl(imp_kept_m(), IMP_KEPT_REC, 0, k), vtx_rxm(e, k, k), k, k);
-            vt_copy(mem_sl(imp_kept_logs_m(), IMP_KEPT_CAP, 0, u), vtx_rxm(e, n * 64, u), u, u);
-            imp_kept_num = vt_rx_num[e];
-            imp_kept_n = n;
-            imp_kept_used = u;
-            imp_kept_over = 0;
-            imp_reach_set(vt_rx_reached[e]);
-            vt_n_rxhit = wadd(vt_n_rxhit, 1);
-            return 1;
-        }
-        e = e + 1;
+    let e = vt_rx_find(d32);
+    if e >= VT_RXN {
+        return 0;
     }
-    return 0;
+    let n = vt_rx_n[e];
+    let u = vt_rx_used[e];
+    if n > IMP_MAX_TX || u > IMP_KEPT_CAP {
+        rt_fatal(70);   // vt_rx_save keeps n <= IMP_MAX_TX, u <= IMP_KEPT_CAP
+        return 0;
+    }
+    let k = n * 32;
+    vt_copy(mem_sl(imp_senders_m(), IMP_KEPT_REC, 0, k), vtx_rxm(e, 0, k), k, k);
+    vt_copy(mem_sl(imp_kept_m(), IMP_KEPT_REC, 0, k), vtx_rxm(e, IMP_KEPT_REC, k), k, k);
+    vt_copy(mem_sl(imp_kept_logs_m(), IMP_KEPT_CAP, 0, u), vtx_rxm(e, 3 * IMP_KEPT_REC, u), u, u);
+    if imp_kept_fp != ImpFp.Off {
+        vt_copy(mem_sl(bufaddr(imp_kept_fpb), IMP_KEPT_REC, 0, k), vtx_rxm(e, 2 * IMP_KEPT_REC, k), k, k);
+    }
+    imp_kept_num = vt_rx_num[e];
+    imp_kept_n = n;
+    imp_kept_used = u;
+    imp_kept_over = 0;
+    imp_reach_set(vt_rx_reached[e]);
+    vt_n_rxhit = wadd(vt_n_rxhit, 1);
+    return e + 1;
+}
+
+// vt_committed(c), then the receipts entry e1 - 1 vt_rx_load took (0 none)
+// freed: its block is final.
+@effect(final) fn vt_rx_commit(c: u64, e1: u64) -> u64 {
+    let r = vt_committed(c);
+    if e1 > 0 && e1 <= VT_RXN {
+        vt_rx_ok[e1 - 1] = 0;
+    }
+    return r;
 }
 
 // vt_node_finalized on the full state: the n blocks of vt_chain are committed
@@ -2730,7 +2792,7 @@ var vt_rxh: [u8; 24];
         let c = vt_link(i);
         let d = vt_dg(c);
         // receipts from the execution that made its overlay, if kept
-        let kept = 0;
+        let kept = 0;               // its entry + 1 (vt_rx_commit)
         if rx == 1 && ovl_has(d) == 1 {
             kept = vt_rx_load(d);
         }
@@ -2761,7 +2823,7 @@ var vt_rxh: [u8; 24];
         vt_code[c] = 0;
         // its transactions leave the mempool: by the hashes its
         // verification kept (mempool.tl mp_seen_kept), else decoded again
-        if mp_on == 1 {
+        if mp_on == MpWatch.On {
             mp_tr_num = vt_num[c];
             mp_hx_for(d);
             if mp_seen_kept() == 0 {
@@ -2778,7 +2840,8 @@ var vt_rxh: [u8; 24];
         vt_set_tip(c);
         vt_mark_ok(c);
         vt_n_final = wadd(vt_n_final, 1);
-        vt_committed(c);
+        vt_rx_commit(c, kept);
+        mp_hx_free(d);               // the store has its hashes (node/val_rpc.tl rs_hx_has)
         i = i + 1;
     }
     if e != 0 {
@@ -2848,6 +2911,7 @@ var vt_rxh: [u8; 24];
         // committed: the JSON-RPC's head moves (node/val_rpc.tl; no-op in
         // node/val_rpc_none.tl)
         vt_committed(c);
+        mp_hx_free(bufaddr(vt_dig) + c * 32);
         i = i + 1;
     }
     vt_free_below();

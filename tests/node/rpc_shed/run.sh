@@ -36,7 +36,7 @@ cleanup() {
 trap cleanup EXIT
 STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$OUT/follow" > /dev/null
 S=src-tl
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/crypto/sha256.tl $S/crypto/secp256k1.tl \
+"$TLC" build0 $S/rt.tl $S/lib/os.tl $S/node/hex.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/crypto/sha256.tl $S/crypto/secp256k1.tl \
   $S/crypto/secp256k1_sign.tl $S/drivers/node_load.tl -o "$OUT/node_load"
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "$1: ok"; else echo "$1: FAIL (got $2, want $3)"; fail=1; fi; }

@@ -31,7 +31,7 @@ var nbx_np: u64;                   // proposals made
         nb_hex(x3_rec(x3_h - 1) + XR_SEEN, 32);
         put('\n');
     }
-    nb_blk = xpp_buf;
+    nb_blk = x4_bkp();
     nb_blk_n = xpp_len;
     return r;
 }

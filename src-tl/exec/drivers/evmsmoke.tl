@@ -20,9 +20,16 @@ fn sm_addr(d: u64, b: u64) -> u64 {
 
 var sm_code: u64;
 
+@once fn sm_alloc() -> u64 {
+    if sm_code == 0 {
+        sm_code = rt_alloc(SM_CAP);
+    }
+    return 0;
+}
+
 // sm_code as a span for the checker.
 @span(return, SM_CAP) fn sm_g() -> u64 {
-    if sm_code == 0 { rt_fatal(SPAN_BAD); return 0; }
+    sm_alloc();
     return sm_code;
 }
 
@@ -33,7 +40,7 @@ var sm_code: u64;
     let a = w_new();
     sm_addr(a, 0xcc);
     let c = acct_get(a);
-    if n > SM_CAP { rt_fatal(SPAN_BAD); return 0; }
+    if n > SM_CAP { return 0; }
     acct_set_code(c, sm_g(), n);
     sm_addr(a, 0xaa);
     let s = acct_get(a);
@@ -90,7 +97,7 @@ fn sm_set(i: u64, b: u64) -> u64 {
 
 fn main() -> u64 {
     exec_init();
-    sm_code = rt_alloc(SM_CAP);
+    sm_alloc();
     // 1: PUSH1 1 PUSH1 2 ADD PUSH1 0 SSTORE : slot0 = 3; gas 21000 + 3*3+3 + 22100 = 43112
     sm_set(0, 0x60); sm_set(1, 1); sm_set(2, 0x60); sm_set(3, 2); sm_set(4, 0x01); sm_set(5, 0x60); sm_set(6, 0); sm_set(7, 0x55);
     sm_case(1, 8, 0, 3, 43112);

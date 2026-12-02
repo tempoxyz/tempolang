@@ -312,6 +312,7 @@ enum SchedChain gate() {
     imp_p_state_root = nd_alloc(32);
     imp_sys = nd_alloc(IMP_MAX_TX);
     imp_skip = nd_alloc(IMP_MAX_TX);
+    imp_clk_init();
     imp_zero20 = nd_alloc(32);
     imp_ehash = nd_alloc(32);
     imp_bal = nd_alloc(32);
@@ -1245,12 +1246,28 @@ var imp_kept_n: u64;
 var imp_kept_used: u64;
 var imp_kept_over: u64;
 var imp_kept_num: BlockNum;
+// Each kept tx's fee payer (32 bytes at imp_kept_fp + 32 k: its 20 bytes,
+// then at + 24 imp_kept_num when they are this block's, 0 when none was
+// kept): the handler's (node/handler.tl hd_fpay: the sender, or the
+// sponsor its signature recovered to, kept only when the handler validated
+// this very transaction, hd_fp_live), so the RPC store copies a sponsored
+// transaction's fee payer instead of recovering it a second time
+// (node/rpc.tl rs_fill). 1 when they are kept: node/rpc.tl rpc_init
+// sets it and pre-faults imp_kept_fpb (below); 0: none kept.
+// Whether the kept receipts carry each transaction's fee payer
+// (imp_kept_fpb).
+enum ImpFp {
+    Off, // none kept (Z, which keeps the hot receipts itself)
+    On, // kept: node/rpc.tl rpc_init
+}
+var imp_kept_fp: ImpFp;
 
 // The kept receipts' mappings (span globals: nd_mmap of these sizes, 0
 // before): made on first use, at startup by node/val_glue.tl nd_warm (and
 // node/rpc.tl rpc_init where that runs first), untouched until a receipt
 // is kept. Whether receipts are kept is imp_keep, not these pointers.
 const IMP_KEPT_REC = 2097152;   // IMP_MAX_TX * 32
+var imp_kept_fpb: [u8; IMP_KEPT_REC];   // the fee payers (imp_kept_fp)
 @total fn imp_kept_map() -> u64 {
     if imp_kept == 0 {
         imp_kept = nd_mmap(IMP_KEPT_REC);
@@ -1284,6 +1301,19 @@ fn imp_keep_tx(k: u64) -> u64 {
     store64(r, if_success);
     store64(r + 8, imp_gas_sum);
     store64(r + 16, if_gas_used);
+    if imp_kept_fp != ImpFp.Off {
+        // the handler's fee payer when it validated this transaction (a
+        // hot one xe's kernel ran never passed it: none kept)
+        let f = mem_sl(bufaddr(imp_kept_fpb), IMP_KEPT_REC, k * 32, 32);
+        let kn: u64 = imp_kept_num;
+        if hd_fp_live == HdFp.Live {
+            mem_copy(f, hd_fpay(), 20);
+            store64(f + 24, kn);
+        } else {
+            store64(f + 24, 0);
+        }
+    }
+    hd_fp_live = HdFp.Stale;
     let u = imp_kept_used;
     store64(r + 24, u);
     let ll = if_logs_len;
@@ -2054,7 +2084,216 @@ var imp_b_defer: u64;
 var imp_b_preal: u64;     // 32: the real hash of the parent, 0 not yet known
 var imp_skip: u64;        // 1 byte per tx
 var imp_n_skip: u64;
-var imp_clk: [u8; 16];    // clock_gettime(2)'s timespec
+var imp_clkb: [u8; 16];   // the clock's timespec
+
+// The fast clock (imp_fast_ns, imp_fast_us: the intake's and the RPC's
+// loops, node/val_glue.tl, node/val_rpc.tl, xe/xe_in.tl): CLOCK_MONOTONIC
+// through the vDSO, the kernel's own clock_gettime that Linux maps into
+// every process (its ELF image at the auxiliary vector's AT_SYSINFO_EHDR),
+// which reads the kernel's time data and the TSC in user space: the value
+// clock_gettime(2) returns (imp_now_us; the kernel's mult, shift and NTP
+// adjustment; it makes the syscall itself where its clock source has no
+// user-space reader), without the kernel entry and its mitigations (a
+// syscall read costs several times a vDSO one: tests/node/clk prints both
+// on the machine it runs on). Its call2 counts as
+// storing any global (no @modifies_assumed: it is kernel code), so only
+// those loops call it and the rest of the node reads imp_now_us. imp_vck
+// is __vdso_clock_gettime's address, found once at start-up (imp_clk_init,
+// from imp_init) and kept by every process forked after it (fork keeps the
+// mapping); 0 where there is no vDSO, it lacks the symbol or its first read
+// is not between two syscall reads, and the fast clock is the syscall.
+// tests/node/clk: the two clocks over many reads.
+var imp_vck: u64;
+var imp_fastb: [u8; 16];
+const IMP_AUXCAP = 4096;      // /proc/self/auxv bytes read
+var imp_auxb: [u8; 4096];
+const IMP_VIMG = 16384;       // the vDSO image's bytes read at most (x86-64's: 8 KiB)
+var imp_vimg: [u8; 16384];
+var imp_vsym: [u8; 24] = "__vdso_clock_gettime";
+// Instructions one call into the vDSO's clock_gettime runs (its seqlock
+// read: one pass unless the kernel updates the time data meanwhile, once a
+// tick, when it reads again), with call2's saves: the @jit form of
+// imp_fast_ns; tests/node/clk measures a read's instructions:u under it.
+const IMP_VCK_INS = 160;
+
+// The 8 bytes at off in the vDSO image's copy (imp_vimg), 0 past it.
+@total fn imp_v64(off: Off) -> u64 {
+    if off > IMP_VIMG - 8 {
+        return 0;
+    }
+    return load64(bufaddr(imp_vimg) + off);
+}
+
+// AT_SYSINFO_EHDR (33) of the auxiliary vector (/proc/self/auxv): the vDSO
+// image's address, 0 when there is none.
+@total fn imp_vdso_base() -> u64 {
+    let n = imp_proc_read(1, 0, bufaddr(imp_auxb), IMP_AUXCAP);
+    let k = 0;
+    while k < 256 && k * 16 + 16 <= n fuel 256 {
+        let t = load64(bufaddr(imp_auxb) + k * 16);
+        if t == 0 {
+            return 0;
+        }
+        if t == 33 {
+            return load64(bufaddr(imp_auxb) + k * 16 + 8);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// __vdso_clock_gettime's address in the vDSO image at base, 0 when not
+// found: the image read into imp_vimg (/proc/self/mem at base), its ELF64
+// x86-64 header, its first PT_LOAD (file offset 0: the image's p_memsz bytes
+// from base) and PT_DYNAMIC, the dynamic section's DT_HASH (its chain count
+// is the symbol count), DT_SYMTAB, DT_STRTAB and DT_STRSZ, then the defined
+// function symbol of that name, inside the image.
+@total fn imp_vdso_sym(base: u64) -> u64 {
+    if base == 0 || (base & 4095) != 0 || base >= 140737488355328 {
+        return 0;
+    }
+    let got = imp_proc_read(2, base, bufaddr(imp_vimg), IMP_VIMG);
+    // \x7f E L F, ELFCLASS64, little-endian, version 1; e_machine EM_X86_64
+    if got < 4096 || (imp_v64(0) & 0xffffffffffffff) != 0x010102464c457f || ((imp_v64(16) >> 16) & 0xffff) != 62 {
+        return 0;
+    }
+    let phoff = imp_v64(32);
+    let phn = imp_v64(56) & 0xffff;
+    if (imp_v64(54) & 0xffff) != 56 || phoff > 4096 || phn > 16 {
+        return 0;
+    }
+    let size = 0;
+    let lo = 0;
+    let dva = 0;
+    let dsz = 0;
+    let k = 0;
+    while k < phn && k < 16 fuel 16 {
+        let ph = phoff + k * 56;
+        let ty = imp_v64(ph) & 0xffffffff;
+        if ty == 1 && size == 0 {
+            if imp_v64(ph + 8) != 0 {
+                return 0;
+            }
+            lo = wsub(base, imp_v64(ph + 16));
+            size = imp_v64(ph + 40);
+            if size == 0 {
+                return 0;
+            }
+        }
+        if ty == 2 {
+            dva = imp_v64(ph + 16);
+            dsz = imp_v64(ph + 40);
+        }
+        k = k + 1;
+    }
+    // offsets in the copy: an address less base, all within the image's read bytes
+    if size > got {
+        size = got;
+    }
+    let d = wsub(wadd(dva, lo), base);
+    if size < 4096 || dsz == 0 || d >= size || dsz > size - d {
+        return 0;
+    }
+    let hash = 0;
+    let strt = 0;
+    let symt = 0;
+    let strsz = 0;
+    let syme = 0;
+    let j = 0;
+    while j < 4096 && j + 16 <= dsz fuel 256 {
+        let tag = imp_v64(d + j);
+        let v = wsub(wadd(imp_v64(d + j + 8), lo), base);
+        if tag == 0 {
+            break;
+        }
+        if tag == 4 { hash = v; }
+        if tag == 5 { strt = v; }
+        if tag == 6 { symt = v; }
+        if tag == 10 { strsz = imp_v64(d + j + 8); }
+        if tag == 11 { syme = imp_v64(d + j + 8); }
+        j = j + 16;
+    }
+    if hash == 0 || strt == 0 || symt == 0 || syme != 24 || hash > size - 8 || strt >= size || strsz > size - strt {
+        return 0;
+    }
+    let nsym = imp_v64(hash) >> 32;
+    if symt >= size || nsym > (size - symt) / 24 {
+        return 0;
+    }
+    let s = 0;
+    while s < nsym && s < IMP_VIMG fuel IMP_VIMG {
+        let sy = symt + s * 24;
+        let nm = imp_v64(sy) & 0xffffffff;
+        // STT_FUNC, defined (st_shndx not SHN_UNDEF), the name and its NUL inside the string table
+        if (imp_v64(sy + 4) & 15) == 2 && ((imp_v64(sy + 6) & 0xffff) != 0) && nm < strsz && strsz - nm >= 21 {
+            let c = 0;
+            let eq = 1;
+            while c < 21 fuel 21 {
+                if (imp_v64(strt + nm + c) & 255) != imp_vsym[c] {
+                    eq = 0;
+                    break;
+                }
+                c = c + 1;
+            }
+            let a = wsub(wadd(imp_v64(sy + 8), lo), base);
+            if eq == 1 && a < size {
+                return base + a;
+            }
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+
+// The vDSO's clock_gettime for the fast clock (imp_init): only when its
+// first read lies between two syscall reads. 1 when it reads through the
+// vDSO.
+@total fn imp_clk_init() -> u64 {
+    imp_vck = 0;
+    let f = imp_vdso_sym(imp_vdso_base());
+    if f == 0 {
+        return 0;
+    }
+    let a = imp_now_ns();
+    imp_vck = f;
+    let v = imp_fast_ns();
+    let b = imp_now_ns();
+    if v < a || v > b {
+        imp_vck = 0;
+        return 0;
+    }
+    return 1;
+}
+
+// The monotonic clock in ns since boot: clock_gettime(2) (CLOCK_MONOTONIC)
+// into imp_clkb.
+@bound(IMP_STEP_COST) @total fn imp_now_ns() -> u64 {
+    syscall6(228, 1, bufaddr(imp_clkb), 0, 0, 0, 0);
+    return wadd(wmul(load64(bufaddr(imp_clkb)), 1000000000), load64(bufaddr(imp_clkb) + 8));
+}
+
+// The vDSO's clock_gettime (CLOCK_MONOTONIC) at imp_vck into imp_fastb: 0.
+@bound(IMP_STEP_COST) @jit(IMP_VCK_INS, "the vDSO's clock_gettime(CLOCK_MONOTONIC): one seqlock pass, again only while the kernel updates its time data (tests/node/clk measures a read's instructions:u under IMP_VCK_INS)") @trusted("call2 into the vDSO's clock_gettime at imp_vck (imp_clk_init found it in the image at AT_SYSINFO_EHDR and checked it against the syscall) with CLOCK_MONOTONIC and its own 16-byte imp_fastb, which it fills as struct timespec") fn imp_vck_read() -> u64 {
+    call2(imp_vck, 1, bufaddr(imp_fastb));
+    return 0;
+}
+// The same clock through the vDSO when imp_vck holds its clock_gettime,
+// else clock_gettime(2).
+@bound(IMP_STEP_COST) @total fn imp_fast_ns() -> u64 {
+    let r = 1;
+    if imp_vck != 0 {
+        r = imp_vck_read();
+    }
+    if r != 0 {
+        syscall6(228, 1, bufaddr(imp_fastb), 0, 0, 0, 0);
+    }
+    return wadd(wmul(load64(bufaddr(imp_fastb)), 1000000000), load64(bufaddr(imp_fastb) + 8));
+}
+
+// The fast clock in us, the same floor as imp_now_us.
+@bound(IMP_STEP_COST) @total fn imp_fast_us() -> u64 {
+    return imp_fast_ns() / 1000;
+}
 
 // The monotonic clock in ms: imp_now_us / 1000, the same floor as
 // seconds * 1000 + ns / 10^6.
@@ -2067,17 +2306,16 @@ var imp_clk: [u8; 16];    // clock_gettime(2)'s timespec
 // setpgid, barrier, parent-death signal, affinity), stderr, the environment
 // and the critical-path profile's file.
 world import_os {
-    clock: imp_now_us, imp_ins_now, imp_px_clkc, cr_now, cr_slowdown;
-    spawn: px_kill, pr_fx_end, imp_px_futex, imp_px_proc, imp_wm_alive, imp_px_pdone, imp_px_bar, imp_pdeath, imp_px_reap, imp_px_waitall, imp_rc_pin;
+    clock: imp_now_ns, imp_fast_ns, imp_ins_now, imp_px_clkc, cr_now, cr_slowdown;
+    spawn: px_kill, pr_fx_end, imp_px_futex, imp_px_proc, imp_wm_alive, imp_px_pdone, imp_px_bar, imp_pdeath, imp_px_reap, imp_px_waitall, imp_px_wait4, imp_px_kill, imp_px_punch;
     out: imp_pxs_oflush;
-    env: imp_env_read;
-    disk: cr_open, cr_wr, cr_write;
+    env: imp_proc_read;
+    disk: cr_wr, cr_write;
 }
-// The monotonic clock in us (the parallel import's timings too).
-// clock_gettime(CLOCK_MONOTONIC) into the 16-byte imp_clk, read back as us.
+// The monotonic clock in us (the parallel import's timings too): the same
+// floor as seconds * 10^6 + ns / 1000.
 @bound(IMP_STEP_COST) @total fn imp_now_us() -> u64 {
-    syscall6(228, 1, bufaddr(imp_clk), 0, 0, 0, 0);
-    return wadd(wmul(load64(bufaddr(imp_clk)), 1000000), load64(bufaddr(imp_clk) + 8) / 1000);
+    return imp_now_ns() / 1000;
 }
 
 // The offline builder's instruction counter (drivers/node_build.tl, its
@@ -2243,6 +2481,11 @@ var imp_px_opid: u64;       // the process whose workers imp_px_pid names (px_pa
 // Worker c killed and reaped (wait4 gives ECHILD at once for one forked
 // by a tree's forker rather than this process).
 @total fn px_kill(c: PxLive) -> u64 { syscall6(62, c, 9, 0, 0, 0, 0); syscall6(61, c, bufaddr(imp_px_st), 0, 0, 0, 0); return 0; }
+// wait4(2) of pid (a pid, or minus a process group's id) into imp_px_st,
+// with options opt (1: WNOHANG).
+@total fn imp_px_wait4(pid: u64, opt: u64) -> u64 { return syscall6(61, pid, bufaddr(imp_px_st), opt, 0, 0, 0); }
+// kill(2) of pid (a pid, or minus a process group's id) with signal sig.
+@total fn imp_px_kill(pid: u64, sig: u64) -> u64 { return syscall6(62, pid, sig, 0, 0, 0, 0); }
 // The drain: an exit of code that reaches the table (its callers) kills
 // and reaps every worker first, so none outlives the process even without
 // its death signal; a forked process's copy (not imp_px_opid's) names its
@@ -2861,7 +3104,7 @@ const WM_IDLE_MS = 50;
 
 // 1 when every persistent worker finished generation g (or died), waiting
 // at most ms.
-@nondeterministic("waits for the warm-build workers to go idle: polls their done slots with sched_yield and gives up after a monotonic-clock timeout, and the build then runs without them") @total fn imp_wm_idle(g: u64, ms: u64) -> u64 {
+@total fn imp_wm_idle(g: u64, ms: u64) -> u64 {
     imp_px_pgen = g;
     let t0 = imp_now_ms();
     let w = 0;
@@ -2970,7 +3213,7 @@ const WM_IDLE_MS = 50;
 // Builder: posts the block just decoded from raw (rl bytes, its hints in
 // imp_hint) to the persistent workers; 1 posted (imp_execute then commits
 // their records), else 0 (it runs alone).
-@nondeterministic("hands a build to the warm workers over shared memory, probing the other builder's process and forking and reaping (wait4) a child that ends the previous build; a refused hand runs the build serially") @halts("unreviewed") fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
+@halts("unreviewed") fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
     imp_wm_pend = 0;
     let n = imp_wm_fit(rl);
     let nh = imp_wm_nh(n);
@@ -3026,7 +3269,7 @@ const WM_IDLE_MS = 50;
             syscall6(60, 0, 0, 0, 0, 0, 0);
         }
         if slt(pid, 0) == 0 {
-            syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0);
+            imp_px_wait4(pid, 0);
         }
     } else if tcy_wm() == 2 {
         store64(bx + 16, g);         // left at once: the committer runs the block itself
@@ -3330,7 +3573,11 @@ var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec 
     }
     return 0;
 }
-var imp_px_env: [u8; 4096] = "/proc/self/environ";   // 4096: the open contract reads PATH_MAX bytes at a path
+// imp_proc_read's paths, 24 bytes each: /proc/self/environ, auxv and mem
+// 4096: the open contract reads PATH_MAX bytes at a path (tl0c/intrinsics.tl)
+var imp_pp_env: [u8; 4096] = "/proc/self/environ";
+var imp_pp_aux: [u8; 4096] = "/proc/self/auxv";
+var imp_pp_mem: [u8; 4096] = "/proc/self/mem";
 var imp_px_k1: [u8; 8] = "TL_PAR=";
 var imp_px_k2: [u8; 16] = "TL_PAR_MIN=";
 var imp_px_k4: [u8; 16] = "TL_PAR_AFF=";
@@ -4559,30 +4806,42 @@ var imp_envn: u64;
     if imp_envb == 0 { exit(95); }
     return imp_envb;
 }
-// open(2), read(2) and close(2) of /proc/self/environ (the NUL-terminated
-// path imp_px_env) into the IMP_ENVCAP-byte span b: its length, at most
-// IMP_ENVCAP.
-@span(b, IMP_ENVCAP) fn imp_env_read(b: u64) -> u64 {
+// Up to cap bytes of /proc/self/environ, /proc/self/auxv or /proc/self/mem
+// (w 0, 1, 2), read-only from offset off (lseek(2) when off != 0), into the
+// cap-byte span b: how many (0 when the open or the seek failed).
+@total @span(b, cap) @pre(w < 3) fn imp_proc_read(w: u64, off: Off, b: u64, cap: u64) -> u64 {
     let n = 0;
-    let fd = syscall6(2, bufaddr(imp_px_env), 0, 0, 0, 0, 0);
-    if slt(fd, 0) == 0 {
-        let it = 0;
-        while n < IMP_ENVCAP && it < 1024 fuel 1024 {
-            it = it + 1;
-            let r = syscall6(0, fd, b + n, IMP_ENVCAP - n, 0, 0, 0);
-            if slt(r, 1) == 1 || r > IMP_ENVCAP - n {
-                break;
-            }
-            n = n + r;
-        }
-        syscall6(3, fd, 0, 0, 0, 0, 0);
+    let fd = 0;
+    if w == 0 {
+        fd = syscall6(2, bufaddr(imp_pp_env), 0, 0, 0, 0, 0);
+    } else if w == 1 {
+        fd = syscall6(2, bufaddr(imp_pp_aux), 0, 0, 0, 0, 0);
+    } else {
+        fd = syscall6(2, bufaddr(imp_pp_mem), 0, 0, 0, 0, 0);
     }
+    if slt(fd, 0) == 1 {
+        return 0;
+    }
+    if off != 0 && syscall6(8, fd, off, 0, 0, 0, 0) != off {
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    let it = 0;
+    while n < cap && it < 1024 fuel 1024 {
+        it = it + 1;
+        let r = syscall6(0, fd, b + n, cap - n, 0, 0, 0);
+        if slt(r, 1) == 1 || r > cap - n {
+            break;
+        }
+        n = n + r;
+    }
+    syscall6(3, fd, 0, 0, 0, 0, 0);
     return n;
 }
 @total @span(key, klen) fn imp_env(key: u64, klen: u64, def: u64) -> u64 {
     if imp_envb == 0 {
         imp_envb = nd_mmap(IMP_ENVCAP);
-        imp_envn = imp_env_read(imp_envm());
+        imp_envn = imp_proc_read(0, 0, imp_envm(), IMP_ENVCAP);
     }
     let n = imp_envn;
     if n > IMP_ENVCAP {
@@ -4730,6 +4989,16 @@ fn imp_px_init() -> u64 {
     imp_px_mem = nd_mmap_shared(PX_MEMSZ);   // huge pages: node/hex.tl ND_HUGE
     nd_pool_note(imp_px_mem, PX_MEMSZ, ND_P_IMP_PX_MEM);
     imp_px_w = w;
+    // TL_PX_KRING=1: the build children's regions (imp_px_kpick)
+    imp_px_kk = PX_KR;
+    if imp_env(bufaddr(imp_px_kkr), 12, 0) == 1 {
+        imp_px_r0 = nd_mmap_shared(PX_MEMSZ);
+        imp_px_r1 = nd_mmap_shared(PX_MEMSZ);
+        imp_px_r2 = nd_mmap_shared(PX_MEMSZ);
+        imp_px_r3 = nd_mmap_shared(PX_MEMSZ);
+        imp_px_r4 = nd_mmap_shared(PX_MEMSZ);
+        imp_px_r5 = nd_mmap_shared(PX_MEMSZ);
+    }
     // private: zero in the committer, so each worker forks a clear table
     imp_px_ht = nd_mmap(PX_HTSZ);
     imp_px_hc = nd_mmap(PX_HCSZ);
@@ -4908,7 +5177,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // lanes' counts, and the txs of a lane past TL_PAR_HOT percent of the
 // block marked to run on the committer (imp_px_hk), worker w publishing
 // state 2 for its own (txs w, w + n, ...) at once.
-@nondeterministic("a TL_PAR worker's lane marks: spins with sched_yield until the other workers publish each transaction's sender header in shared memory") @total fn imp_px_lanes(w: u64, txs: u64, n: u64) -> u64 {
+@total fn imp_px_lanes(w: u64, txs: u64, n: u64) -> u64 {
     let nw = imp_px_w;
     if n > IMP_MAX_TX || nw == 0 {
         return 0;
@@ -5131,7 +5400,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // then, once every tx's sender is known (byte 52 of its header), its own
 // txs in order, keeping their writes. Header word 64: w + 1, and 256 when
 // the tx wrote to this worker's node state.
-@nondeterministic("a forked TL_PAR worker's body: recovers senders and executes its share of the block into shared memory, spinning with sched_yield on the other workers' headers; the committer checks and merges the records in transaction order") @run(report) @halts("unreviewed") @drain(IMP_MAX_TX) fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
+@run(report) @halts("unreviewed") @drain(IMP_MAX_TX) fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     let nw = imp_px_w;
     if n > IMP_MAX_TX || w >= PX_MAXW || nw == 0 || nw > PX_MAXW {
         exit(95);
@@ -5608,6 +5877,116 @@ var imp_px_lastn: u64;      // txs of the last parallel block
     return 0;
 }
 
+// TL_PX_KRING=1 (default 0, until a bench A/B): the speculative build
+// child's workers' mapping (imp_px_own) is one of PX_KR regions the
+// validator maps in imp_px_init (imp_px_r0 .. imp_px_r5), not a fresh one
+// the child maps after its fork. pr_fx_spawn hands each child the free
+// region released longest ago (imp_px_kk); a region is held from the fork
+// until its child leaves pr_fx_pid's slots (reaped: imp_px_kpick frees
+// it then), so no two live children share one, and with PX_KR =
+// PR_FX_Z + 2 (at most PR_FX_Z children parked) the region of a child just
+// killed, whose workers may still be dying, is never the next one handed
+// out. The child clears its region when it starts and before it exits
+// (MADV_REMOVE: the pages freed, read back as zeros), as a fresh mapping
+// starts zero and is freed with its last process. disk3's children
+// (if_par_veto) map their own, as before.
+const PX_KR = 6;
+var imp_px_kkr: [u8; 16] = "TL_PX_KRING=";
+var imp_px_r0: u64;                // the regions (nd_mmap_shared(PX_MEMSZ) each; imp_px_r0 != 0: the ring is mapped)
+var imp_px_r1: u64;
+var imp_px_r2: u64;
+var imp_px_r3: u64;
+var imp_px_r4: u64;
+var imp_px_r5: u64;
+var imp_px_kpid: [u64; PX_KR];     // the child holding each, 0 free
+var imp_px_kage: [u64; PX_KR];     // when each was freed (imp_px_kseq)
+var imp_px_kseq: u64;
+var imp_px_kk: u64;                // the region the child forked next takes (PX_KR: none, its own mapping)
+
+// The free region freed longest ago, PX_KR when none is (or no ring). A
+// held region whose child is in none of pr_fx_pid's slots is freed first
+// (pr_fx_reap has run: that child was reaped).
+@total fn imp_px_kpick() -> u64 {
+    if imp_px_r0 == 0 {
+        return PX_KR;
+    }
+    let r = 0;
+    while r < PX_KR fuel PX_KR {
+        let c = imp_px_kpid[r];
+        if c != 0 {
+            let held = 0;
+            let i = 0;
+            while i < PR_FX_Z fuel PR_FX_Z {
+                if pr_fx_pid[i] == c {
+                    held = 1;
+                }
+                i = i + 1;
+            }
+            if held == 0 {
+                imp_px_kpid[r] = 0;
+                imp_px_kseq = wadd(imp_px_kseq, 1);
+                imp_px_kage[r] = imp_px_kseq;
+            }
+        }
+        r = r + 1;
+    }
+    let best = PX_KR;
+    let ba = 0;
+    r = 0;
+    while r < PX_KR fuel PX_KR {
+        if imp_px_kpid[r] == 0 {
+            if best == PX_KR || imp_px_kage[r] < ba {
+                best = r;
+                ba = imp_px_kage[r];
+            }
+        }
+        r = r + 1;
+    }
+    return best;
+}
+
+// Region r held by child pid (pr_fx_spawn, after the fork).
+@total fn imp_px_ktake(r: u64, pid: u64) -> u64 {
+    if r < PX_KR {
+        imp_px_kpid[r] = pid;
+    }
+    return 0;
+}
+
+// imp_px_mem = region k (k < PX_KR).
+@total fn imp_px_kuse(k: u64) -> u64 {
+    if k == 0 {
+        imp_px_mem = imp_px_r0;
+    } else if k == 1 {
+        imp_px_mem = imp_px_r1;
+    } else if k == 2 {
+        imp_px_mem = imp_px_r2;
+    } else if k == 3 {
+        imp_px_mem = imp_px_r3;
+    } else if k == 4 {
+        imp_px_mem = imp_px_r4;
+    } else {
+        imp_px_mem = imp_px_r5;
+    }
+    return 0;
+}
+
+// The child's ring region cleared, when it has one.
+@total fn imp_px_kclear() -> u64 {
+    if imp_px_r0 != 0 && imp_px_kk < PX_KR && imp_px_mem != 0 {
+        imp_px_punch();
+    }
+    return 0;
+}
+
+// madvise(2) MADV_REMOVE of this process's workers' mapping (ipx_mem,
+// PX_MEMSZ shared bytes): its pages freed, the range still mapped and
+// reading back as zeros (node/state_disk3.tl d3_punch's call).
+@total fn imp_px_punch() -> u64 {
+    syscall6(28, ipx_mem(), PX_MEMSZ, 9, 0, 0, 0);
+    return 0;
+}
+
 // Forks the workers; 0 when none could start.
 // A forked process that executes blocks of its own (propose.tl's
 // speculative build child) takes a fresh shared mapping, so its workers'
@@ -5618,9 +5997,15 @@ var imp_px_lastn: u64;      // txs of the last parallel block
         return 0;
     }
     // the parent's mapping stays mapped here, untouched (its pages are the
-    // parent's); this process's workers write a fresh one
-    imp_px_mem = nd_mmap_shared(PX_MEMSZ);
-    nd_pool_note(imp_px_mem, PX_MEMSZ, ND_P_IMP_PX_MEM);
+    // parent's); this process's workers write a fresh one (TL_PX_KRING=1:
+    // the ring region pr_fx_spawn handed it, cleared)
+    if imp_px_r0 != 0 && imp_px_kk < PX_KR {
+        imp_px_kuse(imp_px_kk);
+        imp_px_kclear();
+    } else {
+        imp_px_mem = nd_mmap_shared(PX_MEMSZ);
+        nd_pool_note(imp_px_mem, PX_MEMSZ, ND_P_IMP_PX_MEM);
+    }
     let w = 0;
     while w < PX_MAXK fuel PX_MAXK {
         px_forget(w);
@@ -5750,7 +6135,7 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     return 0;
 }
 
-@nondeterministic("forks the per-block TL_PAR workers (fork, setpgid); when fewer start than asked the block runs without them, with the same results") fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
+fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     if imp_px_pool == 1 {
         // persistent workers (node/vpx.tl): this block only when it was
         // handed to them (headers cleared there), else run it alone
@@ -5807,7 +6192,7 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     state_fork_skip(1);
     exec_fork_wipe(1);
     imp_px_ppid = nd_getpid();
-    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    let pid = nd_fork();
     if pid == 0 {
         imp_px_spawn(txs, n, env, imp_pdeath_lfd(imp_px_ppid));
     }
@@ -5914,7 +6299,7 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     return 0;
 }
 
-@nondeterministic("SIGKILLs and reaps (wait4) the per-block TL_PAR workers' process group and turns exec's parallel mode off: process management, not block results") @total fn imp_px_stop() -> u64 {
+@total fn imp_px_stop() -> u64 {
     if imp_px_pool == 1 {
         imp_px_nk = 0;               // persistent workers stay (node/vpx.tl)
         exec_par_begin(0);
@@ -5926,18 +6311,18 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     imp_px_pg = 0;
     let r = 1;
     if pg != 0 {
-        r = syscall6(61, wsub(0, pg), bufaddr(imp_px_st), 1, 0, 0, 0);   // WNOHANG: reap the exited ones
+        r = imp_px_wait4(wsub(0, pg), 1);   // WNOHANG: reap the exited ones
         let i_1 = 0;
         while slt(r, 0) == 0 && r != 0 && i_1 < 64 fuel 64 {
-            r = syscall6(61, wsub(0, pg), bufaddr(imp_px_st), 1, 0, 0, 0);
+            r = imp_px_wait4(wsub(0, pg), 1);
             i_1 = i_1 + 1;
         }
     }
     if r == 0 {
-        syscall6(62, wsub(0, pg), 9, 0, 0, 0, 0);
+        imp_px_kill(wsub(0, pg), 9);
         let i_2 = 0;
         while r != wsub(0, 10) && i_2 < 1048576 fuel 1048576 {
-            r = syscall6(61, wsub(0, pg), bufaddr(imp_px_st), 0, 0, 0, 0);
+            r = imp_px_wait4(wsub(0, pg), 0);
             if slt(r, 0) == 1 && r != wsub(0, 4) {
                 r = wsub(0, 10);
             }
@@ -5956,9 +6341,9 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     while w < imp_px_nk && w < PX_MAXK fuel PX_MAXK {
         let pid = imp_px_pid[w];
         if pid != 0 {
-            syscall6(62, pid, 9, 0, 0, 0, 0);
+            imp_px_kill(pid, 9);
             let i_3 = 0;
-            while syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0) == wsub(0, 4) && i_3 < 1048576 fuel 1048576 {
+            while imp_px_wait4(pid, 0) == wsub(0, 4) && i_3 < 1048576 fuel 1048576 {
                 i_3 = i_3 + 1;
             }
             px_gone(w);
@@ -5999,7 +6384,7 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
 
 // The committer leaves out tx k (building): a worker that ran it and kept
 // its writes has left the committer's state.
-@nondeterministic("waits with sched_yield for a TL_PAR worker's record of transaction k, then releases its worker; gives up when a worker died") @total fn imp_px_drop(k: u64) -> u64 {
+@total fn imp_px_drop(k: u64) -> u64 {
     if imp_px_aff == 0 {
         return 0;
     }
@@ -6145,7 +6530,7 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     return exec_par_commit(rec, n, env);
 }
 
-@nondeterministic("the committer's wait on the TL_PAR workers for transaction k: spins with sched_yield and naps until a worker publishes its record, else runs it here; which side runs it depends on timing, and a worker's record is committed only through exec_par_trust or exec_par_commit's checks") @pre(k < IMP_MAX_TX) @span(env, BE_SIZE) fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
+@pre(k < IMP_MAX_TX) @span(env, BE_SIZE) fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let h = imp_px_hdr(k);
     let w = 0;
     if imp_px_on == 2 {
@@ -6460,7 +6845,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     return 0;
 }
 
-@run(report) @roots(report) @drain(IMP_MAX_TX) fn imp_execute1(blk: u64) -> u64 {
+@input @run(report) @roots(report) @drain(IMP_MAX_TX) fn imp_execute1(blk: u64) -> u64 {
     // A block that failed after trie_begin left its receipts trie open:
     // close it so trie nesting stays balanced.
     if imp_trie_open == 1 {
@@ -6494,6 +6879,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     imp_kept_used = 0;
     imp_kept_over = 0;
     imp_kept_num = wadd(imp_u(hdr, I_NUMBER), 1);
+    hd_fp_live = HdFp.Stale;     // no transaction of this block validated yet (imp_keep_tx)
     if n > IMP_MAX_TX {
         return ImpErr.TxInvalid;
     }
@@ -6502,7 +6888,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         skipping = 1;
     }
     imp_b_cut = n;
-    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == 0 {
+    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == IfParVeto.Off {
         imp_px_on = 1;
         // A persistent worker (imp_px_role) takes the block as handed:
         // whoever handed it (vpx_hand, imp_wm_hand) found it not hot with
@@ -6518,7 +6904,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     if imp_pa_on == 1 {
         imp_pa_n = n;
         imp_px_on = 0;
-        if imp_build == 0 && if_par_veto == 0 && imp_pa_g <= imp_pa_cap && n <= imp_pa_cap - imp_pa_g {
+        if imp_build == 0 && if_par_veto == IfParVeto.Off && imp_pa_g <= imp_pa_cap && n <= imp_pa_cap - imp_pa_g {
             imp_px_on = 2;
         }
     }
@@ -6689,13 +7075,13 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         // state its copy of the verifier's left it at; the caller drops
         // the open block
         imp_px_on = 0;
-        if if_par_veto == 1 {
+        if if_par_veto == IfParVeto.On {
             return ImpErr.UnavPxw + 1;
         }
         imp_px_child(imp_px_role - 1, txs, n, env);
         return ImpErr.UnavPxw;
     }
-    if imp_px_on == 1 && (if_par_veto == 1 || imp_px_start(txs, n, env) == 0) {
+    if imp_px_on == 1 && (if_par_veto == IfParVeto.On || imp_px_start(txs, n, env) == 0) {
         imp_px_stop();
         imp_px_on = 0;
         let se = imp_px_senders(blk);
@@ -8012,14 +8398,8 @@ fn cr_report() -> u64 {
 // event count and events; then the block count and per block its number,
 // shipped time (ns), critical class x 64 + kind and that state's share of
 // the block's path in thousandths.
-// open(2) of the NUL-terminated name in its own cr_fn (tl-crit.bin),
-// O_WRONLY | O_CREAT | O_TRUNC, mode 0644: the fd or a negative errno.
-@total fn cr_open() -> u64 {
-    return syscall6(2, bufaddr(cr_fn), 577, 420, 0, 0, 0);
-}
-
 @span(bt, btn) fn cr_write(bt: u64, btn: u64) -> u64 {
-    let fd = cr_open();
+    let fd = syscall6(2, bufaddr(cr_fn), 577, 420, 0, 0, 0);   // open(2) of cr_fn (tl-crit.bin), O_WRONLY | O_CREAT | O_TRUNC, mode 0644
     if slt(fd, 0) == 1 {
         return 0;
     }

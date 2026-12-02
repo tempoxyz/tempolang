@@ -105,7 +105,28 @@ var ta_tk: [u8; 16];          // writer: a token (position, bytes)
 // ta_await polls the pipe, pv_wait waits on a shared progress word
 // (sched_yield, nanosleep, wait4 WNOHANG); clock: pv_now reads the
 // monotonic clock for its spin budget.
-world trie_async_os { spawn: ta_write_all, ta_take, ta_await, pv_wait; clock: pv_now; }
+world trie_async_os { spawn: ta_write_all, ta_take, ta_await, pv_wait, ta_mmap_nr, ta_mmap_sh, ta_sigaction, ta_pipe2, ta_pipe_sz, ta_close, ta_poll, ta_wait4, ta_pdeath; clock: pv_now; }
+
+// The rings', shared page's and tables' mappings, the verifier pipes and
+// the forked processes' control: each one system call, its result returned.
+// mmap(2) of n read-write MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE bytes:
+// the address, or a negative errno that callers test before use.
+fn ta_mmap_nr(n: u64) -> u64 { return syscall6(9, 0, n, 3, 0x4021, wsub(0, 1), 0); }
+// mmap(2) of n read-write MAP_SHARED | MAP_ANONYMOUS bytes (the same).
+fn ta_mmap_sh(n: u64) -> u64 { return syscall6(9, 0, n, 3, 0x21, wsub(0, 1), 0); }
+@trusted("rt_sigaction(2) of signal sig from the 32-byte action at act (sigset size 8), no old action written") fn ta_sigaction(sig: u64, act: u64) -> u64 { return syscall6(13, sig, act, 0, 8, 0, 0); }
+// pipe2(2) with O_CLOEXEC: the kernel writes the two 4-byte fds at fds.
+@span(fds, 8) fn ta_pipe2(fds: u64) -> u64 { return syscall6(293, fds, 0x80000, 0, 0, 0, 0); }
+// fcntl(2) F_SETPIPE_SZ of pipe fd to n bytes.
+@trusted("fcntl(2) F_SETPIPE_SZ (1031) of pipe fd to n bytes: no memory argument") fn ta_pipe_sz(fd: u64, n: u64) -> u64 { return syscall6(72, fd, 1031, n, 0, 0, 0); }
+@total fn ta_close(fd: u64) -> u64 { return syscall6(3, fd, 0, 0, 0, 0, 0); }
+// poll(2) of the one 8-byte pollfd record at p (the kernel writes its
+// revents), no wait.
+@span(p, 8) fn ta_poll(p: u64) -> u64 { return syscall6(7, p, 1, 0, 0, 0, 0); }
+// wait4(2) of pid: the kernel writes its 4-byte status at st.
+@span(st, 4) fn ta_wait4(pid: u64, st: u64) -> u64 { return syscall6(61, pid, st, 0, 0, 0, 0); }
+// prctl(2) PR_SET_PDEATHSIG SIGKILL.
+@total fn ta_pdeath() -> u64 { return syscall6(157, 1, 9, 0, 0, 0, 0); }
 
 @trusted("raw write(2) loop of n bytes from a caller buffer at p") fn ta_write_all(fd: u64, p: u64, n: u64) -> u64 {
     let t0 = imp_now_us();
@@ -268,13 +289,13 @@ fn ta_await() -> u64 {
 
 // Forks the verifier (call with no block open, after flush()); 1 when the
 // pipe or fork failed (nothing changed: roots stay synchronous).
-@nondeterministic("maps the rings and shared page and forks the state and receipts root verifiers (mmap, sigaction, pipe2, fork inline); the executor's roots and blocks do not depend on them, they only check its roots") @trusted("mmap of the rings and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits") fn ta_start() -> u64 {
+@trusted("mmap of the rings and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits") fn ta_start() -> u64 {
     if ta_on == 1 {
         return 0;
     }
     if ta_buf == 0 {
         // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, then MADV_HUGEPAGE and MADV_POPULATE_WRITE (node/hex.tl ND_HUGE): the ring the verifier reads
-        let b = syscall6(9, 0, TA_CAP, 3, 0x4021, wsub(0, 1), 0);
+        let b = ta_mmap_nr(TA_CAP);
         if slt(b, 0) == 1 { return 1; } ta_buf = b;
         syscall6(28, ta_buf, TA_CAP, 14, 0, 0, 0);
         syscall6(28, ta_buf, TA_CAP, 23, 0, 0, 0);
@@ -285,7 +306,7 @@ fn ta_await() -> u64 {
         ta_rcopy = imp_env(bufaddr(ta_k_rc), 12, 1);
         pv_ts = ta_tmp + 96;
         // MAP_SHARED | MAP_ANONYMOUS
-        let m = syscall6(9, 0, 4096, 3, 0x21, wsub(0, 1), 0);
+        let m = ta_mmap_sh(4096);
         if slt(m, 0) == 1 {
             return 1;
         }
@@ -303,33 +324,33 @@ fn ta_await() -> u64 {
     store64(act + 8, 0);
     store64(act + 16, 0);
     store64(act + 24, 0);
-    syscall6(13, 13, act, 0, 8, 0, 0);
+    ta_sigaction(13, act);
     let fds = ta_tmp + 64;
     store64(fds, 0);
     // pipe2(O_CLOEXEC)
-    if syscall6(293, fds, 0x80000, 0, 0, 0, 0) != 0 {
+    if ta_pipe2(fds) != 0 {
         return 1;
     }
     let rfd = load64(fds) & 0xffffffff;
     let wfd = load64(fds) >> 32;
     // F_SETPIPE_SZ 1 MiB (best effort: the default 64 KiB also works)
-    syscall6(72, wfd, 1031, 1048576, 0, 0, 0);
-    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    ta_pipe_sz(wfd, 1048576);
+    let pid = nd_fork();
     if slt(pid, 0) == 1 {
-        syscall6(3, rfd, 0, 0, 0, 0, 0);
-        syscall6(3, wfd, 0, 0, 0, 0, 0);
+        ta_close(rfd);
+        ta_close(wfd);
         return 1;
     }
     if pid == 0 {
         cr_self(CR_VSLOT);
-        syscall6(3, wfd, 0, 0, 0, 0, 0);
+        ta_close(wfd);
         ta_fd = rfd;
         if ta_rcopy == 1 {
             mm_cow_mark();
         }
         ta_verify();
     }
-    syscall6(3, rfd, 0, 0, 0, 0, 0);
+    ta_close(rfd);
     ta_fd = wfd;
     ta_pid = pid;
     ta_n = 0;
@@ -351,25 +372,25 @@ fn ta_await() -> u64 {
         // committer checks the receipts (imp_rq_start)
         imp_rq_dis = 0;
         if ta_rbuf == 0 {
-            ta_rbuf = syscall6(9, 0, TA_CAP, 3, 0x4021, wsub(0, 1), 0);
+            ta_rbuf = ta_mmap_nr(TA_CAP);
             if slt(ta_rbuf, 0) == 0 { syscall6(28, ta_rbuf, TA_CAP, 14, 0, 0, 0); syscall6(28, ta_rbuf, TA_CAP, 23, 0, 0, 0); }
         }
         store64(fds, 0);
-        if slt(ta_rbuf, 0) == 0 && syscall6(293, fds, 0x80000, 0, 0, 0, 0) == 0 {
+        if slt(ta_rbuf, 0) == 0 && ta_pipe2(fds) == 0 {
             let rr = load64(fds) & 0xffffffff;
             let rw = load64(fds) >> 32;
-            syscall6(72, rw, 1031, 1048576, 0, 0, 0);
-            let rp = syscall6(57, 0, 0, 0, 0, 0, 0);
+            ta_pipe_sz(rw, 1048576);
+            let rp = nd_fork();
             if rp == 0 {
                 cr_self(CR_RSLOT);
-                syscall6(3, rw, 0, 0, 0, 0, 0);
-                syscall6(3, ta_fd, 0, 0, 0, 0, 0);
+                ta_close(rw);
+                ta_close(ta_fd);
                 ta_rfd = rr;
                 ta_rverify();
             }
-            syscall6(3, rr, 0, 0, 0, 0, 0);
+            ta_close(rr);
             if slt(rp, 0) == 1 {
-                syscall6(3, rw, 0, 0, 0, 0, 0);
+                ta_close(rw);
             } else {
                 ta_rfd = rw;
                 ta_rpid = rp;
@@ -408,7 +429,7 @@ fn ta_await() -> u64 {
 // one: the ring's start (a new lap, after flushing) when they do not fit
 // before its end or the reader took everything; first waits until the
 // reader took the bytes they would overwrite, unless it is gone.
-@nondeterministic("waits (poll, sched_yield inline) until the forked verifier has read the ring bytes about to be overwritten; the offset it returns depends only on the ring positions") @trusted("poll(2) of the pipe's write end in ta_tmp; a load of the shared page") fn ta_room(c: u64, n: u64, need: u64) -> u64 {
+@trusted("poll(2) of the pipe's write end in ta_tmp; a load of the shared page") fn ta_room(c: u64, n: u64, need: u64) -> u64 {
     let rd = ta_shm + 112 + 8 * c;
     if n + need > TA_CAP || (n > 0 && n == ta_f[c] && load64(rd) == ta_wl[c] + n) {
         ta_flush();
@@ -426,7 +447,7 @@ fn ta_await() -> u64 {
     while ta_wl[c] + n + need > TA_CAP + r && r != ta_gap[c] fuel 1099511627776 {
         // POLLERR: the reader is gone, so nobody reads the bytes
         store64(ta_tmp + 48, fd);
-        if syscall6(7, ta_tmp + 48, 1, 0, 0, 0, 0) == 1 {
+        if ta_poll(ta_tmp + 48) == 1 {
             return n;
         }
         syscall6(24, 0, 0, 0, 0, 0, 0);
@@ -545,29 +566,29 @@ fn ta_await() -> u64 {
 
 // The end (executor): the rest to the verifier, then its counts; returns
 // ta_bad, 0 when every shipped block's root was checked and matched.
-@nondeterministic("closes the verifier pipes and reaps the forked root verifiers (close, wait4 inline), then reads their counts from the shared page") @trusted("close and wait4 on the verifier, raw loads of the shared page") fn ta_finish() -> u64 {
+@trusted("close and wait4 on the verifier, raw loads of the shared page") fn ta_finish() -> u64 {
     if ta_on == 0 {
         return 0;
     }
     ta_flush();
-    syscall6(3, ta_fd, 0, 0, 0, 0, 0);
+    ta_close(ta_fd);
     if ta_rsp == 1 {
-        syscall6(3, ta_rfd, 0, 0, 0, 0, 0);
+        ta_close(ta_rfd);
     }
     let st = ta_tmp;
     store64(st, 0);
     cr_wk(CR_BLOCK, CR_VSLOT);
-    let r = syscall6(61, ta_pid, st, 0, 0, 0, 0);
+    let r = ta_wait4(ta_pid, st);
     while r == wsub(0, 4) fuel 1048576 {
-        r = syscall6(61, ta_pid, st, 0, 0, 0, 0);
+        r = ta_wait4(ta_pid, st);
     }
     let st2 = ta_tmp + 8;
     store64(st2, 0);
     if ta_rsp == 1 {
         cr_wk(CR_BLOCK, CR_RSLOT);
-        r = syscall6(61, ta_rpid, st2, 0, 0, 0, 0);
+        r = ta_wait4(ta_rpid, st2);
         while r == wsub(0, 4) fuel 1048576 {
-            r = syscall6(61, ta_rpid, st2, 0, 0, 0, 0);
+            r = ta_wait4(ta_rpid, st2);
         }
     }
     cr_resume();
@@ -1305,8 +1326,8 @@ fn pv_bget(k8: u64) -> u64 {
 }
 
 // A helper: blocks as the verifier publishes them, until it quits.
-@nondeterministic("a forked root helper's main loop: sets PR_SET_PDEATHSIG inline, then applies each block the verifier publishes") @trusted("prctl(PR_SET_PDEATHSIG); raw loads of the shared page; exits") fn pv_helper() -> ! {
-    syscall6(157, 1, 9, 0, 0, 0, 0);
+@trusted("prctl(PR_SET_PDEATHSIG); raw loads of the shared page; exits") fn pv_helper() -> ! {
+    ta_pdeath();
     let k = 1;
     while 1 == 1 fuel 18446744073709551615 {
         pv_wait(pv_shm + PV_SEQ, k);
@@ -1321,7 +1342,7 @@ fn pv_bget(k8: u64) -> u64 {
 // Verifier, before its first block: the big accounts, the shared tables
 // from the clean tries, the helpers. 1 when the tries do not allow a split
 // (the verifier then stays alone: ta_nw = 1).
-@nondeterministic("maps the parallel root processes' shared tables and forks the helpers (mmap, fork inline); subtries are split between them by key nibble, so each root is the same as one process's") @trusted("mmap of the shared page, message and tables; raw node and record loads; fork") fn pv_setup() -> u64 {
+@trusted("mmap of the shared page, message and tables; raw node and record loads; fork") fn pv_setup() -> u64 {
     if ta_nw > PV_MAXW {
         ta_nw = PV_MAXW;
     }
@@ -1334,8 +1355,8 @@ fn pv_bget(k8: u64) -> u64 {
     }
     let tsz = PV_BREF + 2 * PV_REF * 16 * PV_BIGCAP;
     // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE
-    pv_shm = syscall6(9, 0, tsz, 3, 0x4021, wsub(0, 1), 0);
-    pv_msg = syscall6(9, 0, TA_CAP, 3, 0x4021, wsub(0, 1), 0);
+    pv_shm = ta_mmap_nr(tsz);
+    pv_msg = ta_mmap_nr(TA_CAP);
     if slt(pv_shm, 0) == 1 || slt(pv_msg, 0) == 1 {
         return 1;
     }
@@ -1389,12 +1410,12 @@ fn pv_bget(k8: u64) -> u64 {
     pv_w = 0;
     let w = 1;
     while w < ta_nw fuel PV_MAXW {
-        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        let pid = nd_fork();
         if pid == 0 {
             pv_w = w;
             cr_self(CR_VSLOT + w);
             imp_rc_pin(0, w);
-            syscall6(3, ta_fd, 0, 0, 0, 0, 0);
+            ta_close(ta_fd);
             if ta_rcopy == 1 {
                 mm_cow_mark();
             }

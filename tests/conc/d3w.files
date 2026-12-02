@@ -10,6 +10,7 @@
 # segments a hand. The harness models the stager's ring (32 bytes), the
 # kept chain and the export, and checks what a worker read.
 rt.tl
+lib/os.tl
 store/lines.tl
 xe/xe_sys.tl
 node/state_disk3_canary_none.tl

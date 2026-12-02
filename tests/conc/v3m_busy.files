@@ -3,6 +3,7 @@
 # busy bit), so a reader's copy inside a change sees an unchanged word on
 # both sides of it.
 rt.tl
+lib/os.tl
 sys.tl
 crypto/keccak.tl
 crypto/keccak_f.tl

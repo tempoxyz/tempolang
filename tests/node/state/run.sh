@@ -20,7 +20,7 @@ T=${STORE_DIR:-$S/store}
 # keccak256 comes with $CRYPTO (main moved store/keccak.tl into crypto/).
 REF="$T/mpt.tl $T/state_root.tl"
 if [ -f "$T/keccak.tl" ]; then REF="$T/keccak.tl $REF"; fi
-HEAD="$S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl"
+HEAD="$S/rt.tl $S/lib/os.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl"
 # state_store.tl's units (Nonce, StateRoot, ...) are rt.tl's, in HEAD.
 bad=0
 ST="$S/node/iface.tl $S/node/witness.tl $S/node/state_store.tl $S/node/state_api.tl"

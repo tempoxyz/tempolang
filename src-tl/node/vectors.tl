@@ -9,7 +9,12 @@ const IN_CAP = 268435456 - TL_WASM * (268435456 - 33554432);
 var inb: [u8; IN_CAP];
 var in_len: Len;
 var ip: u64;
-var in_trunc: u64;   // read_in hit IN_CAP and dropped the input's tail
+// read_in hit IN_CAP and dropped the input's tail (Truncated).
+machine InTrunc {
+    Whole, Truncated = 1;
+    * -> Truncated;
+}
+var in_trunc: InTrunc;   // read_in hit IN_CAP and dropped the input's tail
 
 var raw: u64;      // arena: decoded raw block
 var tmp: u64;      // arena: scratch hash outputs
@@ -49,7 +54,7 @@ fn read_in() -> u64 {
             // Input larger than the buffer: keep the complete lines read so
             // far and drop the rest (in_trunc tells the driver).
             cap_hit(CapKind.Input);
-            in_trunc = 1;
+            in_trunc = InTrunc.Truncated;
             while n > 0 && inb[n - 1] != '\n' fuel IN_CAP {
                 n = n - 1;
             }
@@ -129,12 +134,18 @@ var hexv_ready: u64;
 // Sixteen ASCII hex digits (x the first eight, little-endian, y the next)
 // as eight bytes, when every one is 0-9 or a-f (hex16_ok = 1); else
 // hex16_ok = 0 and get_hex takes those digits one pair at a time.
-var hex16_ok: u64;
+// hex16's digits were all hex (Ok) or not (Bad).
+machine Hex16 {
+    Bad, Ok = 1;
+    * -> Bad;
+    * -> Ok;
+}
+var hex16_ok: Hex16;
 
 @total fn hex4(x: u64) -> u64 {
     let hi = 0x8080808080808080;
     if (x & hi) != 0 {
-        hex16_ok = 0;
+        hex16_ok = Hex16.Bad;
         return 0;
     }
     // per byte, top bit: c >= '0', c <= '9', c >= 'a', c <= 'f' (no byte
@@ -142,7 +153,7 @@ var hex16_ok: u64;
     let dig = wsub(x | hi, 0x3030303030303030) & wsub(0xb9b9b9b9b9b9b9b9, x) & hi;
     let alpha = wsub(x | hi, 0x6161616161616161) & wsub(0xe6e6e6e6e6e6e6e6, x) & hi;
     if (dig | alpha) != hi {
-        hex16_ok = 0;
+        hex16_ok = Hex16.Bad;
         return 0;
     }
     let v = (x & 0x0f0f0f0f0f0f0f0f) + 9 * (alpha >> 7);
@@ -154,7 +165,7 @@ var hex16_ok: u64;
 }
 
 @total fn hex16(x: u64, y: u64) -> u64 {
-    hex16_ok = 1;
+    hex16_ok = Hex16.Ok;
     let a = hex4(x);
     let b = hex4(y);
     return a | (b << 32);
@@ -183,7 +194,7 @@ var hex16_ok: u64;
     let base = bufaddr(inb);
     while p < len && len - p >= 16 fuel IN_CAP {
         let w = hex16(load64(base + p), load64(base + p + 8));
-        if hex16_ok == 0 {
+        if hex16_ok == Hex16.Bad {
             break;
         }
         if n + 8 > cap {

@@ -168,6 +168,7 @@ var d3_key: [u8; 16] = "TL_V3_RT_MIB=";
 var d3_spk: [u8; 16] = "TL_SPLITVAL=";
 var d3_pwk: [u8; 16] = "TL_V2_PREWRITE=";
 var d3_hck: [u8; 16] = "TL_D3H_CHECK=";
+var d3_sprek: [u8; 16] = "TL_D3H_SPRE=";
 var d3_mkk: [u8; 16] = "TL_D3_MERGE_K=";
 // TL_V2_NRUN (store/v2.tl v2nr_): the Nonce precompile's storage merged as
 // one packed run (1, the default since the box A/B, docs/engine/disk3.md 11); 0 off
@@ -285,7 +286,7 @@ fn d3_env_read() -> u64 {
 }
 
 // the world seam: thin syscall wrappers a simulation world replaces
-world state_disk3_os { env: d3_slurp; disk: d3_punch; }
+world state_disk3_os { env: d3_slurp; }
 
 @total @span(dst, cap) fn d3_slurp(dst: u64, cap: u64) -> u64 {
     let fd = syscall6(2, bufaddr(d3_cgp), 0, 0, 0, 0, 0);
@@ -304,11 +305,6 @@ world state_disk3_os { env: d3_slurp; disk: d3_punch; }
     }
     syscall6(3, fd, 0, 0, 0, 0, 0);
     return k;
-}
-
-@total @span(p, n) fn d3_punch(p: u64, n: u64) -> u64 {
-    syscall6(28, p, n, 9, 0, 0, 0);
-    return 0;
 }
 
 // TL_V3_RT_MIB from the environment, in [1, D3_MAX_MIB], else the budget
@@ -540,11 +536,11 @@ fn d3_getpid() -> u64 {
     st_kempty = bufaddr(d3_kempty);
     d3_eroot[0] = 128;
     st_keccak256(bufaddr(d3_eroot), 1, bufaddr(d3_eroot));
-    d3_cix = v3t_shm(D3_CIXB);
-    d3_cent = v3t_shm(D3_CEB);
+    d3_cix = os_shm(D3_CIXB, 1, V3T_HALT);
+    d3_cent = os_shm(D3_CEB, 1, V3T_HALT);
     // shared, as the index and the entries: the split mempool process
     // reads codes the node cached (node/state_disk3_rd.tl)
-    d3_cb = v3t_shm(D3_CBYTES);
+    d3_cb = os_shm(D3_CBYTES, 1, V3T_HALT);
     d3_ga = mpt_block(D3_GAB, 1);
     d3_gs = mpt_block(D3_GSB, 1);
     d3_gen = 1;
@@ -885,6 +881,35 @@ var d3_n_shint_miss: u64;          // hints given that no longer held
     return v3t_sfill(o, a, addr20, slot32, v);
 }
 
+// d3_slot with pre-hashed trie key hk32 = keccak256(slot32), and z 1 when
+// the caller already proved the slot's parent-state value is zero (xe's
+// x3_put_nonce on a fresh seen entry or an empty ring slot): on a
+// record-table miss the slot has no uncommitted version (eviction drops
+// clean entries only), so its committed value is zero and the store read
+// is skipped; v3t_sfill_h caches hk32 so r3 streaming hashes nothing on L.
+@span(addr20, 20, slot32, 32, hk32, 32) fn d3_slot_zh(addr20: u64, slot32: u64, hk32: u64, z: u64) -> u64 {
+    let s = v3t_sfind(addr20, slot32);
+    if s != 0 {
+        return s;
+    }
+    let o = v3t_own(D3Site.Slot);
+    let a = d3_acct(addr20);
+    d3_n_fills_s = wadd(d3_n_fills_s, 1);
+    let v = bufaddr(d3_sv);
+    v3t_z32(v, 32, 0);
+    if z == 0 && d3_scold(a) == 1 {
+        if d3h_answer(addr20, slot32, v) == 0 {
+            if d3pf_side_slot(addr20, slot32, v) == 0 {
+                d3_n_store_s = wadd(d3_n_store_s, 1);
+                let t0 = r3s_now();
+                d3_v2_slot(addr20, slot32, v);
+                d3_ns_store = wadd(d3_ns_store, wsub(r3s_now(), t0));
+            }
+        }
+    }
+    return v3t_sfill_h(o, a, addr20, slot32, v, hk32);
+}
+
 // The newest pending block of the current position: the open block, else
 // the sealed tip (V3T_NONE: the committed head). Every walk of the path
 // starts here (a walk from the open block alone missed the sealed path
@@ -1186,9 +1211,11 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     d3x_sync();
     let addr = mpt_sl(bufaddr(d3_tmp), 512, 0, 20);
     rlp_copy_from(addr, 20, 0, addr20, 20, 0, 20);
-    v2_slots_iter(addr);
+    let t = v2_slots_iter(addr);
     d3_n_unk = wadd(d3_n_unk, 1);
-    return v2_next(bufaddr(d3_sk), bufaddr(d3_sv));
+    let r = v2_next(t, bufaddr(d3_sk), bufaddr(d3_sv));
+    v2_slots_end(t);
+    return r;
 }
 
 var d3_n_unk: u64;                 // storage checks of an unknown stored root
@@ -1203,19 +1230,22 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     rlp_copy_from(addr, 20, 0, v3t_aaddr(e), 20, 0, 20);
     let hs = mpt_sl(bufaddr(d3_tmp), 512, 32, 32);
     let v = bufaddr(d3_sv);
-    v2_slots_iter(addr);
+    let t = v2_slots_iter(addr);
+    let left = 0;
     let it = 0;
     while it < 4294967296 fuel 4294967296 {
-        if v2_next(bufaddr(d3_sk), v) == 0 {
-            return 0;
+        if v2_next(t, bufaddr(d3_sk), v) == 0 {
+            break;
         }
         v2_next_hs(hs);
         if d3_zeroed_has(e, ep, hs) == 0 {
-            return 1;
+            left = 1;
+            break;
         }
         it = it + 1;
     }
-    return 0;
+    v2_slots_end(t);
+    return left;
 }
 
 // 1 when a pending write on the path to slot entry of account e with
@@ -1269,6 +1299,29 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
         return IfRes.Unavailable;
     }
     let s = d3_slot_hinted(addr20, slot32);
+    let a = v3t_sacct(s);
+    let cur = bufaddr(d3_sv);
+    v3t_sget(s, cur);
+    if v3t_aexists(a) == 1 && v3t_eq32(cur, 32, 0, val32, 32, 0) == 1 {
+        return IfRes.Ok;
+    }
+    d3_wrote();
+    d3_touch(a);
+    return d3s_sput(s, val32);
+}
+
+// bk_state_sstore with pre-hashed trie key hk32 = keccak256(slot32), and
+// z 1 when the caller already proved the slot's parent-state value is zero
+// (xe_nst_d3.tl xn_wr_h / xn_wr_hz).
+@span(addr20, 20, slot32, 32, val32, 32, hk32, 32) fn bk_state_sstore_zh(addr20: u64, slot32: u64, val32: u64, hk32: u64, z: u64) -> u64 {
+    d3_init();
+    if d3_rd() == 1 {
+        return d3r_sstore(addr20, slot32, val32);
+    }
+    if d3_need_block() == 1 {
+        return IfRes.Unavailable;
+    }
+    let s = d3_slot_zh(addr20, slot32, hk32, z);
     let a = v3t_sacct(s);
     let cur = bufaddr(d3_sv);
     v3t_sget(s, cur);
@@ -1670,7 +1723,7 @@ fn d3_begin(number: BlockNum, parent_root32_in: StateRoot) -> u64 {
     d3x_pre();
     // the veto again (sb_store_load): the follower's front
     // (node/rpc_trace_state.tl state_begin_block) clears it before each block
-    if_par_veto = 1;
+    if_par_veto = IfParVeto.On;
     if d3_inblk == 0 {
         if parent_root32_in != 0 {
             let p = d3_parent_root(number, d3_raw(parent_root32_in, 32));
@@ -2346,11 +2399,18 @@ fn prestate_bloat_begin() -> u64 {
 }
 
 // The state root block 0's header carries.
-// The genesis hash the validator anchored to (node/val_glue.tl vg_anchor0):
-// the nonce tables' genesis token (node/state_disk3_hot.tl d3h_gen_anchor).
-@span(gen32, 32) fn state_gen_anchored(gen32: u64) -> u64 {
-    return d3h_gen_anchor(gen32);
+// The genesis hash the validator anchored to and the state root its block 0
+// commits to (node/val_glue.tl vg_anchor0): the nonce tables' genesis
+// token (node/state_disk3_hot.tl d3h_gen_anchor), only while the state this
+// node runs on is that block's.
+@span(gen32, 32, root32, 32) fn state_gen_anchored(gen32: u64, root32: StateRoot) -> u64 {
+    let cur = bufaddr(d3_ganr);
+    if state_root(cur) != IfRes.Ok {
+        return 0;
+    }
+    return d3h_gen_anchor(gen32, root32, cur);
 }
+var d3_ganr: [u8; 32];
 
 @span(out32, 32) fn state_genesis_root(out32: u64) -> u64 {
     d3_init();
@@ -2399,6 +2459,7 @@ fn sb_store_load(path: u64) -> u64 {
     d3_init();
     d3h_init();
     d3h_check = d3_env_num(bufaddr(d3_hck), 13, 0, 0);
+    d3h_spre = d3_env_num(bufaddr(d3_sprek), 12, 1, 0) & 1;
     // the test builds' canaries (tests/d3_canary.tl d3t_h_*)
     d3t_h_env();
     // the nonce feeder (node/state_disk3_hot.tl d3hf_*; TL_D3H_FEED=0: off)
@@ -2441,7 +2502,7 @@ fn sb_store_load(path: u64) -> u64 {
     // Vetoed: every block runs in this process. So does the speculative
     // build (node/propose.tl pr_fork, the node input's "P 2"): its child
     // classified the pool through bk_state_* and halted (92) at every view.
-    if_par_veto = 1;
+    if_par_veto = IfParVeto.On;
     st_fetch = 1;
     // the split mempool process (TL_SPLITVAL=1, node/spv.tl) reads the
     // table and, through this reserved v2 slot, the store

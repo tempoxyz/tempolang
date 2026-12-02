@@ -587,7 +587,7 @@ fn main() -> u64 {
         }
         i = i + 1;
     }
-    let sh = r3s_shm(4096);
+    let sh = os_shm(4096, 0, R3S_HALT);
     let ok = 1;
     // a few keys resident before the fork (account 0 with a slot)
     f_owner(sh, 200);

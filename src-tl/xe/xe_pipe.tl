@@ -106,6 +106,43 @@ var xpp_par: [u8; 32];               // the proposal's parent (x3_hot)
 var xpp_hgl: u64;                    // the header's gas limit and base fee (xpp_header)
 var xpp_hbf: u64;
 
+// TL_XE_TXRH (read once, at xpp_th_start): the transactions root off L.
+// 0 (the default): xpp_txroot computes it on L after the execution, as
+// before. 1: xe_seal.tl's helper (xsl_start: a process forked once, at
+// the validator's startup, node/val_glue.tl node_start) computes it while
+// L executes: xe_exec_run posts the selection's (address, length) pairs
+// before the execution's first step (xpp_th_post: before TL_XE=3's hot
+// segment, x3_hot; posted again after it when its x3_order changed them
+// and the helper is idle, xpp_th_again), and the seal takes the answer
+// (xpp_th_take, xsl_hwait) when the block's refs are still those posted,
+// in their order (a struck or cut transaction, or a reorder the helper was
+// too busy to take, changes them: then L computes it, as when the helper
+// died, XSL_E_HELPER). The raw bytes must lie in mappings shared
+// before the fork: admission's pool slab and the big store (xin_src_on,
+// xe_in.tl xin_init), or the v0 feed's slabs, which xsv_init maps shared
+// under TL_XE_TXRH; neither, and the helper never starts. 2: as 1, and L
+// computes the root too: a difference exits 75 ("xe: TL_XE_TXRH=2: the
+// helper's transactions root differs"). The XP line then carries txrh=
+// (blocks whose root the helper answered, since the start), txrh_l= (with
+// the helper running, blocks L rooted itself) and txrh_w= (us the last
+// seal waited for the answer).
+enum XppTh {
+    Unread,
+    Off,
+    On,
+    Check,                           // on, and L's root compared
+}
+var xpp_th: XppTh;
+var xpp_th_q: u64;                   // this block's post (xsl_hpost's sequence number; 0: none)
+var xpp_th_n: u64;                   // its transactions
+var xpp_th_refs: [u8; XPP_REFB];     // and refs, as posted
+var xpp_thr: [u8; 32];               // the helper's root
+var xpp_l_thw: u64;                  // us the last seal waited for it
+var xpp_n_th: u64;                   // blocks the helper rooted
+var xpp_n_thl: u64;                  // blocks L rooted with the helper on
+var xpp_th_m1: [u8; 80] = "xe: TL_XE_TXRH=2: the helper's transactions root differs at block ";
+var xpp_th_m2: [u8; 80] = "xe: TL_XE_TXRH: the raw bytes are not shared: the root stays on L";
+
 // the last proposal's figures (the glue's XP line)
 var xpp_l_n: u64;
 var xpp_l_sel: u64;
@@ -117,6 +154,9 @@ var xpp_l_fed: u64;
 var xpp_l_hint: u64;
 var xpp_l_rounds: u64;
 var xpp_l_struck: u64;
+var xpp_l_expd: u64;                 // refs dropped as expired (valid_before <= the block's time): at the selection, or struck
+var xpp_l_sx3: u64;                  // of the struck, those expired (valid_before <= the block's time: hd_inv 4, the nonce window's code 3): dropped, not retried
+var xpp_l_sinv: u64;                 // the handler's code (hd_inv_last) when a round struck a transaction that had not expired
 var xpp_l_cut: u64;
 var xpp_l_freed: u64;
 var xpp_l_back: u64;
@@ -129,6 +169,7 @@ var xpp_l_scap: u64;
 // totals
 var xpp_n_prop: u64;
 var xpp_n_struck: u64;
+var xpp_n_expd: u64;
 var xpp_n_cut: u64;
 var xpp_n_slow: u64;
 var xpp_n_xfail: u64;
@@ -179,10 +220,11 @@ var xpp_kw: [u8; 32];
 //     the finalized tip is a peer's block above it (its walk from the tip
 //     reaches only our consecutive blocks), counted in fnote=.
 // A follower verifies a peer's block through node/voter.tl vt_node_verify
-// (the generic import, every root checked; with TL_XE_VERIFY=1 its leading
-// hot run on the kernel, xe_x3v.tl, after which the cache reflects that
-// block), and TL_XE=3's cache is checked against each proposal's parent
-// (xe_x3.tl x3_hot: dropped when it is not the block the cache reflects).
+// (the generic import, every root checked; under TL_XE=3, unless
+// TL_XE_VERIFY=0, its leading hot run on the kernel, xe_x3v.tl, after
+// which the cache reflects that block), and TL_XE=3's cache is checked
+// against each proposal's parent (xe_x3.tl x3_hot: dropped when it is not
+// the block the cache reflects).
 var xpp_kmulti: [u8; 16] = "TL_XE_MULTI=";
 var xpp_multi: u64;                  // 0 unread, 1 off, 2 on
 var xpp_n_fhx: u64;                  // finalizations whose hashes xe_fin_hx took from the records
@@ -510,7 +552,12 @@ fn xpp_item_big(r: u64, n: u64) -> u64 {
     }
     let pay = wadd(wadd(hl, xpp_hlen_of(t)), wadd(t, 2));
     let bh = xpp_hlen_of(pay);
-    if xpp_buf == 0 || hl > XPP_CAP - 9 || pay > XPP_CAP - 9 {
+    // the block's encoded length, bh + pay, is at most PR_CAP: Rust tempo's
+    // consensus refuses a longer one (MAX_RLP_BLOCK_SIZE,
+    // Block::try_from_execution_block). xe_sel_take's budget keeps it
+    // there (node/propose.tl PR_HDR_RES), so a longer one is a selection
+    // that miscounted: halt before writing it
+    if xpp_buf == 0 || hl > XPP_CAP - 9 || pay > XPP_CAP - 9 || wadd(bh, pay) > PR_CAP {
         rt_fatal(70);
         return 0;
     }
@@ -582,8 +629,32 @@ fn xpp_multi_on() -> u64 {
     return 0;
 }
 
+// 1 when ref r's transaction is an expiring-nonce one whose valid_before is
+// at or before the block's time ts_ms (s): the handler refuses it
+// (valid_before <= now: hd_inv 4, and check_and_mark_expiring_nonce's
+// window, code 3) in this block and every later one, so it is dropped,
+// never retried (a retried one kept the queue at its cap with
+// transactions no block could include).
+fn xpp_expired(r: u64, ts_ms: Millis) -> u64 {
+    let vb = load64(xe_src_rec(r) + XR_VB);
+    let now: u64 = ts_ms / 1000;
+    if vb != 0 && vb <= now {
+        return 1;
+    }
+    return 0;
+}
+
+// The bytes the selection counts for a raw transaction of n bytes: its
+// item in the block, the raw bytes and their RLP string header (a typed
+// transaction's; a legacy one's item is its raw list, smaller), from the
+// record's length alone (xpp_item_len reads the raw).
+@total fn xpp_sel_len(n: u64) -> Len {
+    return wadd(n, xpp_hlen_of(n));
+}
+
 // Selection: refs popped from the ready queue into xpp_refs (xpp_n), up to
-// the cap. Never fails (an empty block is a block).
+// the cap. Never fails (an empty block is a block). An expired ref
+// (xpp_expired) is dropped as it is popped.
 @budget(stage=xe_select, us_tx=0.3, ratchet=5.0, field=P.merge_us, per=P.t)
 fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     let t0 = imp_now_us();
@@ -616,7 +687,9 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
         cap = 0;                     // (drivers: NB_EMPTY's empty block)
     }
     let glim = wmul(imp_p_gas_limit, PR_GAS_OVER);
-    let budget = wsub(PR_CAP - 65536, vt_extra_n);
+    // the transactions' items' bytes (node/propose.tl PR_HDR_RES: the
+    // block is then at most PR_CAP bytes, which xpp_block checks)
+    let budget = wsub(PR_CAP - PR_HDR_RES, vt_extra_n);
     let sum = 0;
     let bytes = 0;
     let n = 0;
@@ -624,6 +697,7 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     let nh = 0;
     let c = 0;
     xpp_l_gone = 0;
+    xpp_l_expd = 0;
     if multi == 1 {
         pr_bid = wadd(pr_bid, 1);    // mh_held walks the parent's unfinalized chain once for this selection
     }
@@ -659,19 +733,26 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
                 continue;
             }
         }
+        if xpp_expired(r, ts_ms) == 1 {
+            xe_src_drop(r);
+            xpp_l_expd = wadd(xpp_l_expd, 1);
+            continue;
+        }
         let x = xe_src_rec(r);
         sum = wadd(sum, load64(x + XR_GAS));
-        bytes = wadd(bytes, wadd(xr_raw_len(x), 4));
+        bytes = wadd(bytes, xpp_sel_len(xr_raw_len(x)));
         n = n + 1;
     }
-    // a transaction over its source's cell (up to XBG_MAX bytes, xe_src.tl's
-    // big store) may take the block's bytes past the budget the check
-    // before each pop leaves room for: the last one back to the queue's
-    // head (before the held ones, popped earlier), the next block's first
+    // the check before each pop stops once no transaction of 128 bytes or
+    // more fits, so the last one popped may take the block's bytes past
+    // the budget (a full block of 257-byte transfers, or one over its
+    // source's cell, up to XBG_MAX bytes, xe_src.tl's big store): it goes
+    // back to the queue's head (before the held ones, popped earlier), the
+    // next block's first
     if bytes > budget && n > 1 {
         n = n - 1;
         let x0 = xe_src_rec(xe_ld32(bufaddr(xpp_refs) + n * 4));
-        bytes = wsub(bytes, wadd(xr_raw_len(x0), 4));
+        bytes = wsub(bytes, xpp_sel_len(xr_raw_len(x0)));
         xe_src_requeue(xe_ld32(bufaddr(xpp_refs) + n * 4));
     }
     // the held ones back to the queue's head, in their order
@@ -820,7 +901,14 @@ fn xpp_hints(b: u64) -> u64 {
     while k < cut && j <= wadd(b, k) && wadd(b, k) < PR_MAXTX fuel PR_MAXTX {
         let r = xpp_ref(wadd(b, k));
         if load8(sk + k) == 1 {
-            xe_src_retry(r);
+            if xpp_expired(r, ts_ms) == 1 {
+                xe_src_drop(r);
+                xpp_l_sx3 = wadd(xpp_l_sx3, 1);
+                xpp_l_expd = wadd(xpp_l_expd, 1);
+            } else {
+                xe_src_retry(r);
+                xpp_l_sinv = hd_inv_last;
+            }
             xpp_l_struck = wadd(xpp_l_struck, 1);
         } else {
             if j < PR_MAXTX {
@@ -881,8 +969,12 @@ fn xpp_fp(b: u64) -> u64 {
     let t0 = imp_now_us();
     xpp_dirty = 0;
     xpp_l_struck = 0;
+    xpp_l_sx3 = 0;
+    xpp_l_sinv = 0;
     xpp_l_cut = 0;
+    xpp_th_post();                     // TL_XE_TXRH: the transactions root on xe_seal.tl's helper while L executes
     x3_hot(bufaddr(xpp_par), ts_ms);   // TL_XE=3: the hot segment on the kernel (xe_x3.tl)
+    xpp_th_again();                    // (and again when the hot segment reordered the block)
     xpp_fp(x3_base());                 // the general segment's footprints (xe_fp.tl)
     let rounds = 0;
     let e = 0;
@@ -925,31 +1017,191 @@ fn xpp_fp(b: u64) -> u64 {
 
 // The transactions root of xpp_refs over their kept raw bytes into xpp_txr
 // (node/propose.tl pr_root's trie, built as xe/xe_seal.tl's ordered trie:
-// xsl_root, bottom-up with keccak256_many): 0, else ImpErr.UnavTrie.
+// xsl_root, bottom-up with keccak256_many): 0, else ImpErr.UnavTrie. With
+// TL_XE_TXRH the helper's answer to this block's post when it has one
+// (xpp_th_take); with TL_XE_TXRH=2 L's too, and the two compared.
 fn xpp_txroot() -> u64 {
     let n = xpp_n;
+    let q = xpp_th_q;
+    xpp_th_q = 0;
+    xpp_l_thw = 0;
     if n == 0 {
         mem_copy(bufaddr(xpp_txr), bufaddr(xpp_eroot), 32);
         return 0;
     }
-    if n > PR_MAXTX {
-        rt_fatal(70);
+    // the halt's code: 70, n past PR_MAXTX; 75, TL_XE_TXRH=2's difference
+    let die = 70;
+    if n <= PR_MAXTX {
+        let h = 0;
+        if q != 0 {
+            h = xpp_th_take(q, n);
+        }
+        if h == 0 && (xpp_th == XppTh.On || xpp_th == XppTh.Check) {
+            xpp_n_thl = wadd(xpp_n_thl, 1);
+        }
+        if h == 1 && xpp_th != XppTh.Check {
+            mem_copy(bufaddr(xpp_txr), bufaddr(xpp_thr), 32);
+            return 0;
+        }
+        if xsl_ready == 0 {
+            xsl_init();
+        }
+        let k = 0;
+        while k < n fuel PR_MAXTX {
+            let r = xe_ld32(bufaddr(xpp_refs) + k * 4);
+            let len = xr_raw_len(xe_src_rec(r));
+            xsl_val(k, xe_src_raw(r, len), len);
+            k = k + 1;
+        }
+        if xsl_root(n, bufaddr(xpp_txr)) != 0 {
+            return ImpErr.UnavTrie;
+        }
+        if h == 0 || mem_eq(bufaddr(xpp_txr), bufaddr(xpp_thr), 32) == 1 {
+            return 0;
+        }
+        xpp_th_say(bufaddr(xpp_th_m1), 80);
+        put_num(wadd(imp_p_number, 1));
+        put(10);
+        flush();
+        die = 75;
+    }
+    rt_fatal(die);
+    return 0;
+}
+
+// The message at m (at most mn bytes, up to its first 0) on stdout.
+@span(m, mn) fn xpp_th_say(m: u64, mn: u64) -> u64 {
+    let i = 0;
+    while i < mn && load8(m + i) != 0 fuel 80 {
+        put(load8(m + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+// TL_XE_TXRH's helper, once (node/val_glue.tl node_start, after the forks
+// of xe's intake, xe_in.tl xin_start, so admission's pool slab and the big
+// store are mapped and shared; the v0 feed's slabs by then too, xsv_init):
+// xe_seal.tl's xsl_start forked without the node's large private mappings
+// (xe_x4.tl x4_fork_skip, as TL_XE=4's sealer) and moved off the pinned
+// leader's core (lib/layout.tl ly_child_of). 1 when it runs, else 0 (off,
+// the raw bytes not shared, or the fork failed): the root stays on L.
+fn xpp_th_start() -> u64 {
+    if xpp_th != XppTh.Unread {
+        return 0;
+    }
+    xpp_th = XppTh.Off;
+    let m = imp_env(bufaddr(xsv_k_th), 11, 0);
+    if m == 0 {
+        return 0;
+    }
+    let sh = xsv_rawsh;
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            sh = 1;
+        }
+    }
+    if sh == 0 {
+        xpp_th_say(bufaddr(xpp_th_m2), 80);
+        put(10);
+        flush();
         return 0;
     }
     if xsl_ready == 0 {
         xsl_init();
     }
+    flush();
+    x4_fork_skip(1);
+    let e = xsl_start();
+    x4_fork_skip(0);
+    if e != 0 {
+        return 0;
+    }
+    ly_child_of(xsl_hpid);
+    xpp_th = XppTh.On;
+    if m >= 2 {
+        xpp_th = XppTh.Check;
+    }
+    return 1;
+}
+
+// The selection's (address, length) pairs posted to the helper (xe_exec_run,
+// before the execution's first step), so it hashes them while L executes;
+// the refs kept as posted (xpp_th_take compares them). Nothing when the
+// helper is off or gone, or the block is empty.
+fn xpp_th_post() -> u64 {
+    xpp_th_q = 0;
+    if xpp_th == XppTh.Unread || xpp_th == XppTh.Off || xsl_sh == 0 {
+        return 0;
+    }
+    let n = xpp_n;
+    if n == 0 || n > PR_MAXTX || n > XSL_MAXN {
+        return 0;
+    }
     let k = 0;
     while k < n fuel PR_MAXTX {
         let r = xe_ld32(bufaddr(xpp_refs) + k * 4);
         let len = xr_raw_len(xe_src_rec(r));
+        if len == 0 || len > XSL_VMAX {
+            // xsl_val would refuse it: xpp_txroot puts them again and
+            // refuses the block on L, as without the helper
+            return 0;
+        }
         xsl_val(k, xe_src_raw(r, len), len);
         k = k + 1;
     }
-    if xsl_root(n, bufaddr(xpp_txr)) != 0 {
-        return ImpErr.UnavTrie;
-    }
+    mem_copy(bufaddr(xpp_th_refs), bufaddr(xpp_refs), wmul(n, 4));
+    xpp_th_n = n;
+    xpp_th_q = xsl_hpost(n);
     return 0;
+}
+
+// After TL_XE=3's hot segment (x3_hot): when it changed the block's refs
+// (x3_order: the hot segment first, the rest after it; a gas cut) and the
+// helper already answered the first post, the block's refs posted again,
+// so the general segment's execution overlaps their root; while the helper
+// still works on the first post, nothing (the seal's xpp_th_take finds the
+// refs changed, and L roots them).
+fn xpp_th_again() -> u64 {
+    let q = xpp_th_q;
+    let n = xpp_n;
+    if q == 0 {
+        return 0;
+    }
+    if n > PR_MAXTX {
+        return 0;
+    }
+    let nb = n * 4;
+    if n == xpp_th_n && mem_eq(mem_sl(bufaddr(xpp_refs), XPP_REFB, 0, nb), mem_sl(bufaddr(xpp_th_refs), XPP_REFB, 0, nb), nb) == 1 {
+        return 0;
+    }
+    if xsl_hdone(q) == 0 {
+        return 0;
+    }
+    return xpp_th_post();
+}
+
+// At the seal, the helper's answer to post q into xpp_thr: 1 when the
+// block's n refs are those posted, in their order, and the helper rooted
+// them; else 0 (the refs changed after the post, the helper died or refused
+// them), and L roots them. An answer not waited for is left unread: the
+// next post waits for it first (xsl_hpost).
+fn xpp_th_take(q: u64, n: u64) -> u64 {
+    if n != xpp_th_n || n > PR_MAXTX {
+        return 0;
+    }
+    let nb = n * 4;
+    if mem_eq(mem_sl(bufaddr(xpp_refs), XPP_REFB, 0, nb), mem_sl(bufaddr(xpp_th_refs), XPP_REFB, 0, nb), nb) == 0 {
+        return 0;
+    }
+    let t0 = imp_now_us();
+    let e = xsl_hwait(q, bufaddr(xpp_thr));
+    xpp_l_thw = wsub(imp_now_us(), t0);
+    if e != 0 {
+        return 0;
+    }
+    xpp_n_th = wadd(xpp_n_th, 1);
+    return 1;
 }
 
 // node/import.tl's build, its receipts root: the open trie (store/
@@ -976,32 +1228,63 @@ fn xpp_txroot() -> u64 {
 }
 
 // The block's hashes kept for its finalization (node/pr_hx.tl pr_hx_seal's,
-// from the records: TL_FIN_HX as there).
+// from the records: TL_FIN_HX as there) and the JSON-RPC's store
+// (node/val_rpc.tl rs_hx_has), in a slot of mempool.tl's mp_hx ring of
+// their own, so sealing block N+1 before N finalizes keeps N's. Over
+// admission (TL_XE_SRC=1) only the general records' are marked pooled
+// (mempool.tl mp_hx_pmark): its hot transactions never entered the
+// consensus process's mempool (xe/xe_in.tl), so its finalization (voter.tl
+// vt_fin_ovl, mempool.tl mp_seen_n) takes out of the mempool only what the
+// mempool holds, instead of an included-set entry and a pool probe for
+// every transaction.
+// 1 when ref r's transaction came from the consensus process's mempool:
+// every record of the v0 feed, a general record of admission's
+// (xe_src_adm.tl xsa_mpos), not a hot one.
+fn xpp_pooled(r: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            if xsa_mpos(r) == 0 {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
 @span(d32, 32) fn xe_seal_keep(d32: u64) -> u64 {
     let mode = imp_env(bufaddr(pr_hx_k), 10, 1);
     let n = xpp_n;
-    if mode == 0 || imp_b_defer == 1 || mp_on == 0 || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
+    if mode == 0 || imp_b_defer == 1 || mp_on == MpWatch.Off || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
         return 0;
     }
-    mp_hx_ok = 0;
+    mp_hx_open();
+    let adm = 0;
+    if XSV_ADM == 1 {
+        adm = xin_src_on();
+    }
+    if adm == 1 {
+        mp_hx_pclear(n);
+    }
     let k = 0;
     while k < n && k < MP_HXN fuel PR_MAXTX {
-        let x = xe_src_rec(xe_ld32(bufaddr(xpp_refs) + k * 4));
+        let r = xe_ld32(bufaddr(xpp_refs) + k * 4);
+        let x = xe_src_rec(r);
         mem_copy(mp_hxp(k), x + XR_HASH, 32);
+        if adm == 1 && xpp_pooled(r) == 1 {
+            mp_hx_pmark(k);
+        }
         k = k + 1;
     }
     if mode == 2 && n > 1 {
         mem_copy(mp_hxp(1), mp_hxp(0), 32);
     }
-    mp_hx_n = n;
-    mem_copy(bufaddr(mp_hx_d), d32, 32);
-    mp_hx_ok = 1;
+    mp_hx_close(d32, n);
     vt_n_hxkeep = wadd(vt_n_hxkeep, 1);
     return 0;
 }
 
-// node/voter.tl vt_fin_ovl, when the pool's kept hashes are another
-// block's (the next block's seal, xe_seal_keep, replaced them before this
+// node/voter.tl vt_fin_ovl, when the pool's kept hashes for this block are
+// gone (mempool.tl's mp_hx ring gave its slot to later blocks' before this
 // one finalized): our sealed block with digest d32 gets them back from its
 // records (xe_fin_keep's refs, which stay ours until xe_fin_poll frees
 // them), each its XR_HASH, the hash the front worker took of the bytes the
@@ -1014,24 +1297,32 @@ fn xpp_txroot() -> u64 {
     }
     let mode = imp_env(bufaddr(pr_hx_k), 10, 1);
     let n = xfn_cnt[i];
-    if mode == 0 || mp_on == 0 || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
+    if mode == 0 || mp_on == MpWatch.Off || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
         return 0;
     }
-    mp_hx_ok = 0;
+    mp_hx_open();
+    let adm = 0;
+    if XSV_ADM == 1 {
+        adm = xin_src_on();
+    }
+    if adm == 1 {
+        mp_hx_pclear(n);
+    }
     let o = xfn_off[i];
     let k = 0;
     while k < n && k < MP_HXN fuel PR_MAXTX {
         let r = xe_ld32(bufaddr(xfn_refs) + (wadd(o, k) % XFN_RN) * 4);
         let x = xe_src_rec(r);
         mem_copy(mp_hxp(k), x + XR_HASH, 32);
+        if adm == 1 && xpp_pooled(r) == 1 {
+            mp_hx_pmark(k);
+        }
         k = k + 1;
     }
     if mode == 2 && n > 1 {
         mem_copy(mp_hxp(1), mp_hxp(0), 32);
     }
-    mp_hx_n = n;
-    mem_copy(bufaddr(mp_hx_d), d32, 32);
-    mp_hx_ok = 1;
+    mp_hx_close(d32, n);
     xpp_n_fhx = wadd(xpp_n_fhx, 1);
     return 1;
 }
@@ -1047,22 +1338,40 @@ fn xpp_txroot() -> u64 {
     xpp_gas = imp_b_gas;
     let reached = imp_reach_word();
     let num = wadd(imp_p_number, 1);
-    let te = xpp_txroot();
+    // TL_XE_RSEAL=1: the sealer's transactions root and list, when its
+    // answer for this block holds them (xe_x4.tl x4_rs_ok)
+    let zs = x4_rs_ok(xpp_n);
+    let te = 0;
+    if zs == 1 {
+        x4_rs_txr(bufaddr(xpp_txr));
+    } else {
+        te = xpp_txroot();
+    }
+    let t1 = imp_now_us();
     if te != 0 {
         vt_rewind();
         vt_propose_code = te;
         xpp_l_seal = wsub(imp_now_us(), t0);
         return 0;
     }
-    let len = xpp_block(ts_ms, view, bufaddr(xpp_sr), bufaddr(xpp_txr), bufaddr(xpp_rr), bufaddr(xpp_bl), xpp_gas);
+    let len = 0;
+    if zs == 1 {
+        len = x4_rs_block(ts_ms, view, bufaddr(xpp_sr), bufaddr(xpp_txr), bufaddr(xpp_rr), bufaddr(xpp_bl), xpp_gas);
+    }
+    if len == 0 {
+        x4_bz = 0;
+        len = xpp_block(ts_ms, view, bufaddr(xpp_sr), bufaddr(xpp_txr), bufaddr(xpp_rr), bufaddr(xpp_bl), xpp_gas);
+    }
+    let bk = x4_bkp();               // the block's first byte: xpp_buf, or in the sealer's buffer
     if xpp_buf == 0 || xpp_hoff > XPP_CAP || xpp_hlen > XPP_CAP - xpp_hoff {
         rt_fatal(70);
         return 0;
     }
-    keccak256(xpp_buf + xpp_hoff, xpp_hlen, out);
+    x4_seal_note(wsub(t1, t0), wsub(imp_now_us(), t1));
+    keccak256(bk + xpp_hoff, xpp_hlen, out);
     if xpp_dirty == 0 && vt_self_check == 0 {
         xe_seal_keep(out);
-        vt_node_keep(out, xpp_buf, len, num, ts_ms, parent);
+        vt_node_keep(out, bk, len, num, ts_ms, parent);
         let s = vt_find(out);
         if s < VT_N && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 {
             if vt_st[s] != VtSt.Valid && ovl_on() == 1 {
@@ -1096,7 +1405,7 @@ fn xpp_txroot() -> u64 {
     // verified as a peer's (pr_seal's slow path)
     xpp_n_slow = wadd(xpp_n_slow, 1);
     vt_rewind();
-    let de = vt_decode(xpp_buf, len);
+    let de = vt_decode(bk, len);
     if de != 0 {
         vt_propose_code = de;
         xpp_l_seal = wsub(imp_now_us(), t0);
@@ -1107,7 +1416,7 @@ fn xpp_txroot() -> u64 {
         xpp_l_seal = wsub(imp_now_us(), t0);
         return 0;
     }
-    vt_node_block(out, xpp_buf, len);
+    vt_node_block(out, bk, len);
     let save = vt_ctx_on;
     vt_ctx_on = 0;
     let v = vt_node_verify(parent, out);
@@ -1443,6 +1752,7 @@ var xpp_busy: u64;
     xpp_l_n = n;
     xpp_n_prop = wadd(xpp_n_prop, 1);
     xpp_n_struck = wadd(xpp_n_struck, xpp_l_struck);
+    xpp_n_expd = wadd(xpp_n_expd, xpp_l_expd);
     xpp_n_cut = wadd(xpp_n_cut, xpp_l_cut);
     return 1;
 }

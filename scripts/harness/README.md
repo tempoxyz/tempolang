@@ -53,8 +53,28 @@ tempolang one:
 | `--faucet.enabled` with `--faucet.private-key K --faucet.amount N --faucet.address T…` | `Q K N T…` |
 | `--datadir D` | `tl-datadir node-input` (the genesis.sh lines, synced accounts replaced, then `F <dump>`) and `tl-datadir genesis` (GENESIS argument) |
 | `--chain` | Logged. The node starts from the datadir's genesis |
-| `--tl.*` / `TL_*` | tempolang knobs: gossip (`G *` by default), spec, build-ms, block-ms, recw, stream, overlap, vxlog, rpc-ring, timeout-ms, fetch-ms, alone-ms, verbose, dry-run |
+| `--tl.*` / `TL_*` | tempolang knobs: gossip (`G *` by default), spec, build-ms, block-ms, recw, stream, overlap, vxlog, rpc-ring, rpc-keep and rpc-tps (the RPC's retention, below), timeout-ms, fetch-ms, alone-ms, verbose, dry-run |
 | any other flag | Logged once and ignored |
+
+## RPC retention
+
+The JSON-RPC keeps each block's full record (its receipts, logs and
+transactions) in a ring of bytes (node/rpc.tl rs_cap_for). Without
+`--tl.rpc-ring`, the ring is sized from a promise: every block's receipts
+stay readable for at least `--tl.rpc-keep` seconds (`TL_RPC_KEEP_S`, 180
+by default) while the chain runs at up to `--tl.rpc-tps` transactions a
+second (`TL_RPC_TPS`, 64,000 by default). The ring takes 512 bytes a
+transaction for that (the store keeps about 0.46 KB a TIP-20 transfer),
+so the default is 512 x 64,000 x 180 = 5,898,240,000 bytes. Under a
+cgroup memory.max below the RAM, the sized ring is at most 1/16 of it
+(1.5 GiB at 24 GiB), because its page cache counts against the cap beside
+the store's datadir pages; the window there is shorter, and a bench that
+needs more names it. The ring is never less than 1.5 GiB. Transactions with more logs or bigger raw forms
+shorten the window in proportion. Past the window, a block keeps its
+summary (header and transaction hashes: `eth_getBlockByNumber(_, false)` and
+the counts), and its receipts answer as for an unknown block. The node's
+`node: rpc_ring <bytes>` startup line says what the ring holds;
+`--tl.rpc-ring <BYTES>` names the size instead.
 
 Peers come from the ValidatorConfigV2 account in the state, which regenesis
 syncs from the run genesis. The consensus listener binds 0.0.0.0.

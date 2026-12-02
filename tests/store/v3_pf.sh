@@ -36,7 +36,7 @@ T=${TMPDIR:-/tmp}/tl-store-v3pf.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-L="src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl"
+L="src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl"
 # shellcheck disable=SC2086
 "$TLC" build0 $L $S/v2_sim.tl $S/v2_wal_sim.tl $S/uring.tl $S/v2_sim_batch.tl $S/v3_pf.tl $S/drivers/v3_pf_dst.tl -o "$T/sim" >/dev/null || { echo "v3_pf build (simdisk) FAILED"; exit 1; }
 # shellcheck disable=SC2086
@@ -123,6 +123,17 @@ for s in 1 2; do
         *) echo "v3_pf FAIL file pread seed $s: the ring was not off: $LAST"; fail=1 ;;
     esac
 done
+rm -f "$T/state.v2" "$T/wal.v2"
+echo "$LAST"
+# the reuse stamps of pages answered in place moved between the batch's
+# reads and its answers (ARG 12, v3p_pfbump: an id sharing each stamp
+# bumped, as a merge writing in another process does on a datadir past
+# V2_PSN pages): every answer still v2's, each such page read again
+# (rereads > 0), where the node halted (exit 86) before
+for s in 1 2; do
+    one "stamp moved sim seed $s" "$T/sim" $s "$BLOCKS" 2 $((s % 2)) 0 1 1 0 0 0 0 1
+done
+one "stamp moved file seed 1" "$T/file" 1 "$BLOCKS" 2 1 "$T/state.v2" 1 1 0 0 0 0 1
 rm -f "$T/state.v2" "$T/wal.v2"
 echo "$LAST"
 pc

@@ -1,4 +1,4 @@
-// tl0c: error 262 line 15. A store in a loop: each round starts in any state, and only Building has an edge to Sealed.
+// tl0c: error 262 line 15. A store in a loop: the second round starts in Sealed too (the first round's end comes back to the head), and only Building has an edge to Sealed.
 machine Phase {
     Idle, Building, Sealed;
     Idle -> Building;

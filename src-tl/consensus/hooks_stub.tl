@@ -13,6 +13,9 @@ fn node_start(gen: u64) -> u64 {
     return 0;
 }
 
+// No sealer to start (src-tl/xe/xe_x4.tl x4_warm; xe_none.tl's without xe).
+@init @total fn x4_warm() -> u64 { return 0; }
+
 // Nothing refuses the start (val_glue.tl's: an xe build's TL_XE).
 fn node_refuse() -> u64 {
     return 0;
@@ -192,5 +195,36 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
 // Not @once: with nothing to guard it ends main's @once prefix here, which
 // allocates nothing in this build either.
 @total fn imp_bufs() -> u64 {
+    return 0;
+}
+
+// node/rlp.tl's encoder start (its buffer wb), which sx_validator's main
+// calls first too: nothing in the stub build, not @once for the same reason.
+@total fn enc_init() -> u64 {
+    return 0;
+}
+
+// The pool's, the RPC errors', the RPC cache's, sighash's and the BLOCKHASH
+// ring's start-up allocators, which sx_validator's main calls next: none in
+// the stub build.
+@total fn pl_maps() -> u64 {
+    return 0;
+}
+@total fn pl_envsave_buf() -> u64 {
+    return 0;
+}
+@total fn pla_ring_once() -> u64 {
+    return 0;
+}
+@total fn rpc_err_init() -> u64 {
+    return 0;
+}
+@total fn rjc_init() -> u64 {
+    return 0;
+}
+@total fn sh_init() -> u64 {
+    return 0;
+}
+@total fn if_bh_init() -> u64 {
     return 0;
 }

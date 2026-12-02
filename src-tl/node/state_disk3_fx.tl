@@ -445,8 +445,12 @@ session Build {
 // as a speculative block for exactly that parent, view and context. 1 when
 // loaded, else 0 (nothing finished, or the take failed: counted lost).
 fn ovl_kid_early() -> u64 {
+    d3q_idle();                                // node/pipe.tl's provider: its worker (node/state_disk3_pws.tl)
+    if d3q_pj_live() == 1 {
+        return 0;                              // the pipeline's job (TL_D3_PWE): its next call takes it
+    }
     let pw = ovl_pw_live();
-    if if_par_veto == 0 || pr_fx == 0 || (pr_fx_pid[0] == 0 && pw == 0) {
+    if if_par_veto == IfParVeto.Off || pr_fx == 0 || (pr_fx_pid[0] == 0 && pw == 0) {
         return 0;
     }
     let h = pr_fxm();
@@ -462,13 +466,16 @@ fn ovl_kid_early() -> u64 {
             ovl_pw_failed();
             pr_fx_reap(3);
             vt_n_spec_lost = wadd(vt_n_spec_lost, 1);
+            if d3q_lastwhy() == 9 && d3q_job != D3qJob.Pipe {
+                vg_spec_again();               // the worker selected nothing yet: again, with the arrivals since (node/val_glue.tl)
+            }
             return 0;
         }
     } else if load64(h + 8) != 2 {
         return 0;
     }
     pr_fx_reap(2);
-    pr_sp_ok = 0;
+    pr_sp_ok = PrSpOk.No;
     let tk = 0;
     if pw == 1 {
         tk = d3b_take(mem_sl(h, PR_FX_SZ, 104, 32));
@@ -496,7 +503,7 @@ fn ovl_kid_early() -> u64 {
         pr_sp_stg[g] = mem_ld64(h, PR_FX_SZ / 8, PR_FX_STG / 8 + g);
         g = g + 1;
     }
-    pr_sp_ok = 1;
+    pr_sp_ok = PrSpOk.Kept;
     d3k_n_early = wadd(d3k_n_early, 1);
     return 1;
 }
@@ -666,6 +673,7 @@ var d3b_sel: [u64; 32768];        // the job's selection (pr_sel), kept for the 
 var d3b_real: [u8; 32];           // worker: P's digest (imp_b_preal)
 var d3b_key: [u8; 32];            // worker: its receipts' key
 var d3b_fr: [u8; 32];            // L: the take's beneficiary
+var d3b_tkw: u64;                 // L: the last take's refusal (node/pipe_d3q.tl's PQX line): 0 taken, else the check that refused it
 // d3b_c, the counters ovl_kid_stat 15.. reads: 0 posted, 1 refused busy,
 // 2 refused other, 3 taken, 4 takes failed, 5 jobs the worker failed, 6
 // of them cut, 7 skipped, 8 workers forked, 9 sum post us, 10 sum queue
@@ -828,6 +836,35 @@ fn ovl_pw_need() -> u64 {
     return 1;
 }
 
+// TL_D3_PWPIN=1 (off by default): the worker and the validator each on a
+// CPU of its own, when their mask holds two or more: the validator onto
+// the mask's first CPU once the worker forked (d3b_forked), the worker
+// onto its second (d3b_loop's start, after ly_child), so neither shares
+// or trades a core with the other (lib/layout.tl ly_pin_nth). The node's
+// other processes still float.
+machine D3bPin {
+    Unread, Off, On;
+    Unread -> Off | On;
+}
+var d3b_pin: D3bPin;
+var d3b_kpin: [u8; 16] = "TL_D3_PWPIN=";
+
+// 1 when TL_D3_PWPIN=1 (read once, before the fork: the worker has its
+// parent's answer).
+fn d3b_pin_on() -> u64 {
+    if d3b_pin == D3bPin.Unread {
+        if imp_env(bufaddr(d3b_kpin), 12, 0) == 1 {
+            d3b_pin = D3bPin.On;
+        } else {
+            d3b_pin = D3bPin.Off;
+        }
+    }
+    if d3b_pin == D3bPin.On {
+        return 1;
+    }
+    return 0;
+}
+
 // The worker's reader slot armed and parked through its fork: 1, else 0.
 fn d3b_pre() -> u64 {
     let h = pr_fxm();
@@ -841,6 +878,8 @@ fn d3b_pre() -> u64 {
         return 0;
     }
     d3w_park(a, 0);
+    d3b_pin_on();                              // (read before the fork)
+    d3q_pre();                                 // TL_D3_PWSEL's region and replica (node/state_disk3_pws.tl)
     // the jobs it takes are those posted after this (read before the fork)
     d3b_v[5] = load64(h + D3B_SEQ);
     d3b_v[6] = wadd(d3b_v[6], 1);
@@ -860,6 +899,9 @@ fn d3b_forked(pid: u64) -> u64 {
         return 0;
     }
     d3w_park(a, pid);
+    if d3b_pin_on() == 1 {
+        ly_pin_nth(0, 0, 2);
+    }
     d3b_v[1] = pid;
     d3b_v[2] = load64(pr_fxm() + D3B_DONE);
     d3b_c[8] = wadd(d3b_c[8], 1);
@@ -889,7 +931,7 @@ session Build {
         d3b_c[1] = wadd(d3b_c[1], 1);         // still on an abandoned job
         return 0;
     }
-    let b = d3b_begin(parent, view, ts_ms);
+    let b = d3q_begin(parent, view, ts_ms);     // d3b_begin, or the worker selects (node/state_disk3_pws.tl)
     if b == 0 {
         d3b_c[2] = wadd(d3b_c[2], 1);
         return 0;
@@ -911,6 +953,9 @@ session Build {
 // pr_build makes them), the hints, the hand, P's record, the deadline,
 // then the generation. 1, else 0.
 @after(pr_fee_own) @span(parent, 32) fn d3b_post(b: Selected, parent: u64, view: View) -> u64 {
+    if d3q_wsel() == 1 {
+        return d3q_post(parent, view);          // TL_D3_PWSEL: the worker selects (node/state_disk3_pws.tl)
+    }
     let h = pr_fxm();
     let n = pr_nsel;
     if n == 0 || n > PR_MAXTX {
@@ -990,9 +1035,17 @@ session Build {
     let gen = load64(h);
     d3b_v[2] = gen;
     d3b_v[3] = gen;
-    // the chunks' words (TL_D3_PWCH), before the generation: the last
-    // job's feed void first (an abandoned take's); the feed names the base
-    // by P's digest (D3B_PH, ovl_pw_feed)
+    d3b_post_feed(h, gen);
+    store64(h + D3B_SEQ, gen);
+    imp_px_futex(mem_sl(h, PR_FX_SZ, D3B_SEQ, 8), 1, 1, 0);
+    return 1;
+}
+
+// The chunks' words (TL_D3_PWCH) of job gen, before its generation
+// (d3b_post, node/state_disk3_pws.tl d3q_post): the last job's feed void
+// first (an abandoned take's); the feed names the base by P's digest
+// (D3B_PH, ovl_pw_feed).
+@span(h, PR_FX_SZ) fn d3b_post_feed(h: u64, gen: u64) -> u64 {
     if d3b_sf_on() == 1 {
         d3b_sf_void();
     }
@@ -1001,9 +1054,7 @@ session Build {
     store64(h + D3B_WH, 0);
     store64(h + D3B_WCN, 0);
     store64(h + D3B_WGEN, gen);
-    store64(h + D3B_SEQ, gen);
-    imp_px_futex(mem_sl(h, PR_FX_SZ, D3B_SEQ, 8), 1, 1, 0);
-    return 1;
+    return 0;
 }
 
 // The take's wait (pr_fx_take, L): until the worker finished the live job
@@ -1054,6 +1105,9 @@ fn ovl_pw_wait(dl: u64) -> u64 {
 // imp_pdeath's PR_SET_PDEATHSIG). Its state word when its fuel ends.
 fn d3b_loop() -> u64 {
     imp_bp_on = 0;
+    if d3b_pin_on() == 1 {
+        ly_pin_nth(0, 1, 2);
+    }
     let h = pr_fxm();
     nd_prefault(h, PR_FX_SZ, 0);
     if imp_rq_buf == 0 {
@@ -1096,7 +1150,7 @@ fn d3b_job(gen: u64) -> u64 {
         store64(h + D3B_TB, wsub(r3s_now(), c0) / 1000);
         store64(h + D3B_BO, d3w_stat(12));
         if b != 0 {
-            why = d3b_build(h, gen);
+            why = d3q_wbuild(h, gen);          // d3b_build, after the worker's selection with TL_D3_PWSEL
             state_abort();
             if d3w_end(b) == 0 && why == 0 {
                 why = 7;
@@ -1147,7 +1201,7 @@ fn d3b_job(gen: u64) -> u64 {
     // every BLOCKHASH a state read (EIP-2935) but P's (its real digest)
     if_bh_reset();
     mem_copy(bufaddr(d3b_real), h + 104, 32);
-    imp_b_preal = bufaddr(d3b_real);
+    imp_b_preal = d3q_preal(bufaddr(d3b_real));   // 0: a provisional parent (node/pipe_d3q.tl)
     if vt_decode(mem_sl(h, PR_FX_SZ, PR_FX_HDR, len), len) != 0 {
         return 2;
     }
@@ -1391,6 +1445,21 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
     return wadd(wadd(wadd(o, 1), ll), l);
 }
 
+// 1 when the bodies (the bytes past the header item) of the blocks at a
+// (na bytes) and b (nb bytes) are the same bytes, else 0.
+@span(a, na, b, nb) fn d3b_bsame(a: u64, na: u64, b: u64, nb: u64) -> u64 {
+    let ea = d3b_hend(a, na);
+    let eb = d3b_hend(b, nb);
+    if ea > na || eb > nb {
+        return 0;
+    }
+    let bn = na - ea;
+    if bn != nb - eb {
+        return 0;
+    }
+    return mem_eq(mem_sl(a, na, ea, bn), mem_sl(b, nb, eb, bn), bn);
+}
+
 // The finished job's block on parent (ovl_kid_take, L): the header with
 // the worker's roots and gas over the selection kept at the post, the body
 // the worker executed, then the child's take (load, r3's root, seal). 1,
@@ -1405,25 +1474,33 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
 
 @grant(decode) @span(parent, 32) fn d3b_take1(parent: u64) -> u64 {
     let t0 = r3s_now();
+    d3b_tkw = 0;
     let f0 = vg_minflt();
     let h = pr_fxm();
     let te = load64(h + D3B_TE);
     if t0 > te {
         d3b_c[14] = wadd(d3b_c[14], wsub(t0, te) / 1000);
     }
+    if d3q_tsel() == 0 {
+        d3b_tkw = 1;
+        return 0;                              // TL_D3_PWSEL: an entry the worker selected changed since
+    }
     let n = d3b_v[7];
     let len0 = load64(h + D3B_LEN);
     let wn = load64(h + 24);
     let cap = PR_FX_SZ - PR_FX_HDR - PR_FX_RAW;
     if n == 0 || n > PR_MAXTX || len0 > PR_FX_RAW || wn > cap || d3w_hand_ok(d3b_v[4]) == 0 {
+        d3b_tkw = 2;
         return 0;
     }
     if d3b_cx_take(h, wn) == 0 {
+        d3b_tkw = 3;
         return 0;
     }
     pr_init();
     state_abort();
     if ovl_open(parent) != IfRes.Ok {
+        d3b_tkw = 4;
         return 0;
     }
     // P's record and the beneficiary as at the post
@@ -1444,6 +1521,7 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
     }
     if mem_eq(bufaddr(d3b_fr), h + D3B_FR, 20) == 0 {
         vt_rewind();
+        d3b_tkw = 5;
         return 0;
     }
     let k = 0;
@@ -1455,6 +1533,7 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
     let cut = load64(h + D3B_CUT);
     if cut >= n {
         vt_rewind();
+        d3b_tkw = 6;
         return 0;
     }
     let same = 0;
@@ -1465,24 +1544,18 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
         len = lb;
         let l0 = len0;
         if lb > 0 && lb <= PR_CAP && lb <= PR_FX_RAW && l0 <= PR_FX_RAW {
-            let pb = mem_sl(pr_bufm(), PR_CAP, 0, lb);
-            let raw = mem_sl(h, PR_FX_SZ, PR_FX_HDR, l0);
-            let e1 = d3b_hend(pb, lb);
-            let e0 = d3b_hend(raw, l0);
-            if e1 <= lb && e0 <= l0 {
-                let bn = lb - e1;
-                if bn == l0 - e0 {
-                    same = mem_eq(mem_sl(pb, lb, e1, bn), mem_sl(raw, l0, e0, bn), bn);
-                }
-            }
+            same = d3b_bsame(mem_sl(pr_bufm(), PR_CAP, 0, lb), lb, mem_sl(h, PR_FX_SZ, PR_FX_HDR, l0), l0);
         }
     } else {
         // the deadline cut its last transactions: the posted block made
-        // again (the same bytes when no pool entry changed since), then
-        // the executed prefix, its transactions root here
+        // again, its body the bytes the worker executed (the same when no
+        // pool entry changed since; its header is the take's, whose
+        // consensus context a job posted before its call, TL_D3_PWE, did
+        // not have, so the whole block never matched there), then the
+        // executed prefix, its transactions root here
         let l0 = pr_block(ts, d3b_v[9], bufaddr(pr_zero), bufaddr(pr_eroot), bufaddr(pr_eroot), bufaddr(pr_zero), 0);
-        if l0 == len0 && l0 > 0 && l0 <= PR_CAP {
-            same = mem_eq(mem_sl(pr_bufm(), PR_CAP, 0, l0), mem_sl(h, PR_FX_SZ, PR_FX_HDR, len0), l0);
+        if l0 > 0 && l0 <= PR_CAP && len0 <= PR_FX_RAW {
+            same = d3b_bsame(mem_sl(pr_bufm(), PR_CAP, 0, l0), l0, mem_sl(h, PR_FX_SZ, PR_FX_HDR, len0), len0);
         }
         if same == 1 {
             pr_nsel = n - cut;
@@ -1497,6 +1570,10 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
     }
     if same != 1 || len == 0 || len > PR_FX_RAW || len > PR_CAP {
         vt_rewind();
+        d3b_tkw = 7;
+        if cut > 0 {
+            d3b_tkw = 9;                           // (a deadline cut's posted block made again)
+        }
         return 0;
     }
     let pb = mem_sl(pr_bufm(), PR_CAP, 0, len);
@@ -1506,6 +1583,7 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
     dec_lazy = dl;
     if de != 0 {
         vt_rewind();
+        d3b_tkw = 8;
         return 0;
     }
     let hdr = fld(0, 0);
@@ -1517,11 +1595,15 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
     if d3b_sf_on() == 1 {
         ovl_pw_feed();                             // the last chunk
         if load64(h + D3B_WEND) != D3B_WVOID {
-            d3k_sfg = d3b_v[2];                    // ovl_kid_take loads through d3sf_load
+            d3k_sfg = d3b_v[2];                    // the take loads through d3sf_load
         }
     }
-    let ok = ovl_kid_take(h, parent);
+    let ok = d3q_ttail(h, parent);             // ovl_kid_take, or left open for node/pipe_d3q.tl
     d3k_sfg = 0;
+    if ok != 1 {
+        d3b_tkw = 10;
+    }
+    d3q_took(ok);
     if ok == 1 {
         d3b_c[3] = wadd(d3b_c[3], 1);
         d3b_c[18] = wadd(d3b_c[18], pr_nsel);
@@ -1571,8 +1653,24 @@ fn d3b_cx_take(h: u64, wn: u64) -> u64 {
 // The worker's failures, by the live job's D3B_WHY (L, pr_fx_take).
 fn ovl_pw_failed() -> u64 {
     let h = pr_fxm();
+    let qw = d3q_failed();                     // TL_D3_PWSEL: a replica the worker refused resyncs
     d3b_c[5] = wadd(d3b_c[5], 1);
     let w = load64(h + D3B_WHY);
+    // PWF <parent number + 1> why=<D3B_WHY> sel=<D3Q_WWHY, 11: read the parent's hash>
+    put('P');
+    put('W');
+    put('F');
+    put(' ');
+    put_num(wadd(load64(h + D3B_PR), 1));
+    put(' ');
+    put('w');
+    put('=');
+    put_num(w);
+    put(' ');
+    put('s');
+    put('=');
+    put_num(qw);
+    put(10);
     if w == 4 {
         d3b_c[7] = wadd(d3b_c[7], 1);
     }
