@@ -63,7 +63,8 @@ fn td_vec() -> u64 {
         let seek = vf_num(2);
         let outn = vf_blen(3);
         if seek > TD_OCAP || outn > TD_OCAP {
-            exit(5);
+            vf_err = 5;
+            return 5;
         }
         let o = bufaddr(td_o);
         tr_noise_seek(t, d1, n1, seek, o, outn);
@@ -78,8 +79,8 @@ fn td_vec() -> u64 {
         }
         return vf_check(same & vf_eq(o, outn, 3), o, outn);
     }
-    exit(5);
-    return 0;
+    vf_err = 5;
+    return 5;
 }
 
 fn transcript_drv_main() -> u64 {
@@ -88,6 +89,9 @@ fn transcript_drv_main() -> u64 {
     while it < MAX_SRC && vf_next() == 1 fuel MAX_SRC {
         it = it + 1;
         td_vec();
+        if vf_err != 0 {
+            return vf_err;
+        }
     }
     return vf_done(bufaddr(td_m_sum), 16);
 }

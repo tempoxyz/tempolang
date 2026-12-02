@@ -32,7 +32,8 @@ fn bd_input(k: u64) -> u64 {
     if at(vf_ts[k]) == 'p' {
         let v = vf_num_from(k, 1);
         if v > BD_INCAP {
-            exit(5);
+            vf_err = 5;
+            return 0;
         }
         let i = 0;
         while i < v && i < BD_INCAP fuel BD_INCAP {
@@ -43,7 +44,8 @@ fn bd_input(k: u64) -> u64 {
     }
     let n = vf_blen(k);
     if n > BD_INCAP {
-        exit(5);
+        vf_err = 5;
+        return 0;
     }
     let i = 0;
     while i < n && i < BD_INCAP fuel BD_INCAP {
@@ -115,14 +117,16 @@ fn bd_vec() -> u64 {
     if c == 'k' || c == 'd' {
         f = 2;
     } else if c != 'h' {
-        exit(5);
+        vf_err = 5;
+        return 5;
     }
     let key = bufaddr(bd_key);
     let kn = 0;
     if f == 2 {
         kn = vf_blen(1);
         if kn > BD_KEY {
-            exit(5);
+            vf_err = 5;
+            return 5;
         }
         let i = 0;
         while i < kn fuel BD_KEY {
@@ -131,9 +135,16 @@ fn bd_vec() -> u64 {
         }
     }
     let n = bd_input(f);
+    if vf_err != 0 || n > BD_INCAP {
+        if vf_err == 0 {
+            vf_err = 5;
+        }
+        return vf_err;
+    }
     let outn = vf_blen(f + 1);
     if outn > BD_OCAP {
-        exit(5);
+        vf_err = 5;
+        return 5;
     }
     let m = bufaddr(bd_in);
     let o = bufaddr(bd_o);
@@ -179,6 +190,9 @@ fn blake3_drv_main() -> u64 {
     while it < MAX_SRC && vf_next() == 1 fuel MAX_SRC {
         it = it + 1;
         bd_vec();
+        if vf_err != 0 {
+            return vf_err;
+        }
     }
     return vf_done(bufaddr(bd_m_sum), 16);
 }

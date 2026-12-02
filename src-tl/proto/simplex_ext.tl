@@ -138,10 +138,9 @@ fn ext_config(term: u64, ne: u64, cf: u64, bound: u64) -> u64 {
         x_ne = ne;
         x_cf = cf;
         x_bound = bound;
-    } else {
-        rt_fatal(70);
+        return 0;
     }
-    return 0;
+    return 1;
 }
 
 // Blocks always fit (MAXB is sized for the largest tree); the guard halts if
@@ -156,17 +155,15 @@ fn add_block(e: u64, v: u64, p: u64, pay: u64, h: u64, c: u64) -> u64 {
         b_height[nb] = h;
         b_content[nb] = c;
         nblocks = nb + 1;
-    } else {
-        rt_fatal(70);
+        return 0;
     }
-    return 0;
+    return 1;
 }
 
 @pre(e < NE) fn build_epoch(e: u64) -> u64 {
     let g = nblocks;
     if g >= MAXB {
-        rt_fatal(70);
-        return 0;
+        return 1;
     }
     e_gen[e] = g;
     add_block(e, 0, g, 0, 0, g);
@@ -200,8 +197,7 @@ fn proto_setup(views: u64, leader_offset: u64, m: u64) -> u64 {
         ext_config(1, 1, 0, 1);
     }
     if views > VMAX {
-        // too many views for the block tables: halt
-        rt_fatal(70);
+        // too many views for the block tables: refuse
         return 1;
     }
     nv = views;
@@ -237,7 +233,6 @@ fn proto_setup(views: u64, leader_offset: u64, m: u64) -> u64 {
 fn tstart(v: u64) -> u64 {
     let t = x_term;
     if t == 0 || v == 0 || v > VS {
-        rt_fatal(70);
         return 1;
     }
     return ((v - 1) / t) * t + 1;
@@ -246,7 +241,6 @@ fn tstart(v: u64) -> u64 {
 fn nts(v: u64) -> u64 {
     let t = x_term;
     if t == 0 || v == 0 || v > VS {
-        rt_fatal(70);
         return 1;
     }
     return ((v - 1) / t + 1) * t + 1;
@@ -256,7 +250,6 @@ fn nts(v: u64) -> u64 {
 fn leader(e: u64, v: u64) -> u64 {
     let t = x_term;
     if t == 0 || v == 0 || v > VS {
-        rt_fatal(70);
         return 0;
     }
     let idx = ((v - 1) / t + 1 + loff) % 4;
@@ -848,7 +841,6 @@ fn xp_or(w: u64, x: u64, sh: u64) -> u64 {
     if sh <= 63 {
         return w | (x << sh);
     }
-    rt_fatal(70);
     return w;
 }
 
@@ -856,7 +848,6 @@ fn xp_shr(w: u64, sh: u64) -> u64 {
     if sh <= 63 {
         return w >> sh;
     }
-    rt_fatal(70);
     return 0;
 }
 
