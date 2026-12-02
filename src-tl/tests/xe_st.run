@@ -11,3 +11,5 @@
 # xw_coalesce against a model: a key both tiers write, an account destroyed
 # after hot writes, then random two-tier blocks with DELs.
 1 3000 3
+# the open range parked between a block's writes (xw_park, xw_unpark)
+1 200 4

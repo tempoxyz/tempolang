@@ -80,6 +80,13 @@ var ep_s_outn: u64;
 // The state file image (EP_SCAP + 256 bytes), a global so sys_write_file
 // and ep_readall see its span.
 var ep_sbuf: [u8; 33024];
+// ep_save's "PATH.tmp" and directory names (a path is at most 4096
+// bytes: PATH.tmp 4104 with its NUL, the directory 4098) and ep_load's
+// digest: fixed, not taken from the never-freeing arena on each epoch
+// transition.
+var ep_tbuf: [u8; 4104];
+var ep_dbuf: [u8; 4104];
+var ep_hbuf: [u8; 32];
 var ep_magic: [u8; 8] = "TLEPOCH";
 @range(9) var ep_dig: [u64; 24];
 var ep_pathn: u64;          // the byte length of the last ep_path string
@@ -681,9 +688,9 @@ const EP_SBUF = 33024;    // EP_SCAP + 256: ep_sbuf's bytes
     }
     // PATH.tmp, and the directory part of PATH ("." when none)
     let tn = tl + 8;
-    let tmp = mem_alloc8(tn);
+    let tmp = bufaddr(ep_tbuf);
     let dn = tl + 2;
-    let dir = mem_alloc8(dn);
+    let dir = bufaddr(ep_dbuf);
     if tmp >= EP_AMAX || dir >= EP_AMAX {
         rt_fatal(70);
         return 0;
@@ -760,7 +767,7 @@ fn ep_load(path: u64) -> u64 {
     if 96 + on + 32 != n {
         return 0;
     }
-    let h = mem_alloc8(32);
+    let h = bufaddr(ep_hbuf);
     ep_sha256(s, 96 + on, h);
     if ep_eq(h, s + 96 + on, 32) == 0 {
         return 0;

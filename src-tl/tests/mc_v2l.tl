@@ -1,22 +1,24 @@
 // mc_v2l: model checker for datadir v2's delta-layer reclaim and reader
-// pin/advance protocol (real store/v2_delta.tl + store/v2_merge.tl functions).
+// pin/advance x86-TSO Dekker fence pairs (real store/v2_delta.tl +
+// store/v2_merge.tl functions). Settle-to-0 / stale-pin coverage lives in
+// mc_pin (src-tl/tests/mc_pin.tl).
 //
 //   mc_v2l MODE PB RUNS TOUT SW SHOW
 //
-//   MODE 0 (Bug 1: settle-to-0 + v2e_reserve in reader L):
-//     Starts right after an r3-restart settle (layers 0..1 at 0..16384 merged,
-//     v2l_pz=16384, v2l_n=0, L's slot pinned at id 2, L's private v2l_next=0).
-//     p0 (owner S): writes live layers 2..3 (at 16384..32768).
-//     p1 (reader L): calls v2e_reserve() (exact dz_rdfork -> d3_xe_reserve).
-//     Checks: mch_punch never overlaps any live layer (check 1) or held layer (check 2).
-//
-//   MODE 1 (Bug 2: v2e_advance_lim preemption/TSO before v2l_pin_set):
+//   MODE 0 (v2e_advance_lim vs v2l_reclaim fence pair):
 //     Starts with layer 0 live (0..8192) and an unpinned fresh reader slot for p1.
 //     p0 (owner S): settles layer 0 (v2l_reset), writes live layers 1, 2.
 //     p1 (reader L): calls v2e_advance(mv_slot), then verifies none of the
 //     layers in its taken view were punched (check 2).
 //     Checks: mch_punch never overlaps any live layer (check 1) or any layer
 //     currently held by reader p1 (check 2).
+//
+//   MODE 1 (v2e_advance_gen vs v2l_publish + v2e_min fence pair):
+//     Starts at generation 1 with an unpinned fresh reader slot for p1.
+//     p0 (owner S): adopts gen 2 (v2_gen = 2; v2l_publish), then adopts gen 3
+//     (syscall/fence + v2e_min(3)) and frees gen 1 if emin > 1 (check 4).
+//     p1 (reader L): calls v2e_advance_gen(mv_slot); if it takes gen 1, marks
+//     gen 1 held and verifies gen 1 was not freed (check 4).
 
 const V2_NONE = 18446744073709551615;
 const V2_HALT = 93;
@@ -29,7 +31,7 @@ var v2_gen: u64;
 
 var mv_mode: u64;
 var mv_slot: u64;
-var mv_sh: u64; // shared bookkeeping: 0..127 punched[id], 128..255 held[id]
+var mv_sh: u64; // shared bookkeeping: 0..127 punched/freed[id], 128..255 held[id]
 
 @trusted("mc harness: participant pid") fn v2l_getpid() -> u64 {
     return mc_me + 100;
@@ -138,28 +140,6 @@ var mv_sh: u64; // shared bookkeeping: 0..127 punched[id], 128..255 held[id]
     if mv_mode == 0 {
         store64(wadd(v2l_tpid(0), 88), 0);
         store64(wadd(v2l_tpid(0), 72), 8192);
-        store64(wadd(v2l_tpid(1), 88), 8192);
-        store64(wadd(v2l_tpid(1), 72), 16384);
-        v2_gen = 2;
-        v2e_rgen = 2;
-        v2l_n = 0;
-        v2l_fin = 0;
-        v2l_hw = 16384;
-        v2l_lo = 16384;
-        v2l_pz = 16384;
-        v2l_next = 2;
-        v2l_r0p = 2;
-        store64(wadd(v2e_tab, 64), 3);
-        store64(wadd(v2e_tab, 72), 1);
-        store64(wadd(v2l_ctl, V2L_PINS), 3);
-        store64(wadd(v2l_ctl, V2L_PINS + 8), 102);
-        store64(wadd(v2l_ctl, 8), 2);
-        store64(wadd(v2l_ctl, 16), 0);
-        store64(wadd(v2l_ctl, 48), 2);
-        store64(wadd(v2l_ctl, 56), 2);
-    } else {
-        store64(wadd(v2l_tpid(0), 88), 0);
-        store64(wadd(v2l_tpid(0), 72), 8192);
         v2_gen = 1;
         v2e_rgen = 1;
         v2l_n = 1;
@@ -180,6 +160,23 @@ var mv_sh: u64; // shared bookkeeping: 0..127 punched[id], 128..255 held[id]
         store64(wadd(v2l_ctl, 48), 0);
         store64(wadd(v2l_ctl, 56), 1);
         store64(wadd(v2l_ctl, V2L_IDS), 0);
+    } else {
+        v2_gen = 1;
+        v2e_rgen = 0;
+        v2l_n = 0;
+        v2l_fin = 0;
+        v2l_hw = 0;
+        v2l_lo = 0;
+        v2l_pz = 0;
+        v2l_next = 0;
+        v2l_r0p = 0;
+        store64(wadd(v2e_tab, 64), 0);
+        store64(wadd(v2e_tab, 72), 1);
+        store64(wadd(v2l_ctl, 0), 0);
+        store64(wadd(v2l_ctl, 8), 1);
+        store64(wadd(v2l_ctl, 16), 0);
+        store64(wadd(v2l_ctl, 48), 0);
+        store64(wadd(v2l_ctl, 56), 0);
     }
 
     mc_shared(v2l_ctl, 64);
@@ -196,26 +193,32 @@ var mv_sh: u64; // shared bookkeeping: 0..127 punched[id], 128..255 held[id]
 
 @trusted("mc harness: owner S (p0)") fn mv_owner() -> u64 {
     if mv_mode == 0 {
-        mv_write_layer(); // id 2 at 16384..24576
-        mv_write_layer(); // id 3 at 24576..32768
-    } else {
         v2_gen = wadd(v2_gen, 1);
         v2l_reset();      // settles layer 0: v2l_r0p -> 1
         mv_write_layer(); // id 1 at 8192..16384: v2l_reclaim advances v2l_pz -> 8192
         mv_write_layer(); // id 2 at 16384..24576: v2l_reclaim with id 1 live
+        mc_result(v2l_next);
+    } else {
+        // Adoption of gen 2: publish new view (v2l_ctl+8 = 2, seq bumped)
+        v2_gen = 2;
+        v2l_publish();
+        // Adoption of gen 3: superblock read/syscall drains store buffer,
+        // then v2e_min(3) decides whether gen 1's retired pages can be freed.
+        mc_fence(0);
+        let emin = v2e_min(3);
+        if emin > 1 {
+            store64(wadd(mv_sh, 8), 1);
+            if load64(wadd(mv_sh, 128 + 8)) != 0 {
+                mc_fail(4, emin, 0);
+            }
+        }
+        mc_result(v2_gen);
     }
-    mc_result(v2l_next);
     return 0;
 }
 
 @trusted("mc harness: reader L (p1)") fn mv_reader() -> u64 {
     if mv_mode == 0 {
-        v2l_next = 0;
-        let cs = v2e_reserve();
-        if cs != 0 {
-            v2e_release(cs);
-        }
-    } else {
         v2l_next = 0;
         if v2e_advance(mv_slot) == 0 {
             // While L is alive and reading its taken view: mark held, verify not punched,
@@ -237,6 +240,18 @@ var mv_sh: u64; // shared bookkeeping: 0..127 punched[id], 128..255 held[id]
                 }
                 l = l + 1;
             }
+        }
+    } else {
+        if v2e_advance_gen(mv_slot) == 0 && v2e_rgen == 1 {
+            store64(wadd(mv_sh, 128 + 8), 1);
+            if load64(wadd(mv_sh, 8)) != 0 {
+                mc_fail(4, 1, 0);
+            }
+            let dummy = v2l_view_seq();
+            if load64(wadd(mv_sh, 8)) != 0 {
+                mc_fail(4, 1, 1);
+            }
+            store64(wadd(mv_sh, 128 + 8), 0);
         }
     }
     return 0;

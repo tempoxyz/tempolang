@@ -1,5 +1,6 @@
 #!/bin/bash
-# Early refusal under a full pool (node/rpc_fw.tl fw_xearly): a lone
+# Early refusal under a full pool (node/rpc_fw.tl fw_xearly, TL_FW_EARLY=1,
+# with TL_FW_RFULL=1's full-ring bound; both off by default): a lone
 # STATE_FILES=xe validator (TL_XE_SRC=1) on tests/node/pipe_devnet's
 # one-validator genesis, nothing fed from the node input, its front workers
 # counting the pool full from TL_FW_XHI (EARLY_XHI, 64) pooled records on,
@@ -23,7 +24,7 @@ build() { # build <state> <out>
 }
 [ -n "${VAL:-}" ] || { VAL=$W/val_xe; build xe "$VAL"; }
 [ -n "${REF:-}" ] || { REF=$W/val_full; build full "$REF"; }
-KEEP=1 W=$W/run VAL=$VAL REF=$REF VAL_STATE=full VAL_ENV="TL_XE_SRC=1 TL_FW_STATS=1 TL_FW_XHI=${EARLY_XHI:-64} ${EARLY_ENV:-}" STEPS=1 NOFEED=1 \
+KEEP=1 W=$W/run VAL=$VAL REF=$REF VAL_STATE=full VAL_ENV="TL_XE_SRC=1 TL_FW_EARLY=1 TL_FW_RFULL=1 TL_FW_STATS=1 TL_FW_XHI=${EARLY_XHI:-64} ${EARLY_ENV:-}" STEPS=1 NOFEED=1 \
   LONE_HOOK=tests/xe/early_send.sh bash tests/node/pipe_devnet/run.sh > "$W/run.log" 2>&1 || :
 grep -E '^early_(send|post): ' "$W/run.log" | sed 's/^/xe_early: /' || :
 p=$(ls "$W"/run/*.epost 2> /dev/null | head -1)

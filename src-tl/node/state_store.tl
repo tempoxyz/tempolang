@@ -86,6 +86,18 @@ machine SvLoad {
     * -> On;
 }
 var sv_loading: SvLoad;
+// The block's code bytes (prestate_account, bk_state_set_code): one
+// reservation of SV_CODEB bytes (sv_init; MAP_NORESERVE, 4 KiB pages, so
+// only what a block writes is touched), filled from sv_cb up and emptied
+// by prestate_reset with the accounts that point into it. Each code was
+// arena bytes once, never given back, so the follower's code copies grew
+// with every block until the arena (16 GiB, T0_ARENA_SIZE) was full; a
+// block whose codes pass SV_CODEB, the arena's size, is refused (cap_hit,
+// ImpErr.UnavCap) as one past SV_MAXA accounts is, so no block the arena
+// held is refused.
+const SV_CODEB = 17179869184;
+var sv_cbm: u64;
+var sv_cb: u64;
 
 fn sv_init() -> u64 {
     if sv_ready == 1 {
@@ -100,6 +112,7 @@ fn sv_init() -> u64 {
     sj_w1 = rt_alloc(SJ_W32B);
     sj_w2 = rt_alloc(SJ_W32B);
     sv_empty_ch = rt_alloc(32);
+    sv_cbm = nd_mmap_4k(SV_CODEB);
     keccak256(sv_ecp(), 0, sv_ecp());
     sv_ready = 1;
     return 0;
@@ -113,6 +126,24 @@ fn sv_init() -> u64 {
         exit(SV_HALT);
     }
     return sv_addr + 20 * i;
+}
+
+// n bytes of the block's code region (8-aligned). A block whose codes
+// would pass SV_CODEB is refused as one past SV_MAXA accounts is: cap_hit
+// (the block is ImpErr.UnavCap) and the region's start is the sink.
+@halts("unreviewed") @span(return, n) fn sv_ctake(n: u64) -> u64 {
+    if sv_cbm == 0 {
+        exit(SV_HALT);           // never: callers run sv_init, which maps it or halts
+    }
+    let o = sv_cb;
+    if n > SV_CODEB || o > SV_CODEB - n {
+        cap_hit(CapKind.Codes);
+        o = 0;
+    } else {
+        let e = o + n + 7;
+        sv_cb = (e >> 3) << 3;
+    }
+    return mem_sl(sv_cbm, SV_CODEB, o, n);
 }
 
 @halts("unreviewed") @span(return, 32) fn sv_bp(i: u64) -> u64 {
@@ -371,6 +402,7 @@ fn prestate_reset() -> u64 {
     sv_init();
     ws_gen = wadd(ws_gen, 1);
     sv_n = 0;
+    sv_cb = 0;
     ss_trunc(0);
     sj_n = 0;
     ws_init();
@@ -395,7 +427,7 @@ fn prestate_reset() -> u64 {
     mem_copy(sv_bp(i), bal32, 32);
     sv_nonce[i] = nonce;
     if code_len > 0 {
-        let c = rt_alloc(code_len);
+        let c = sv_ctake(code_len);
         mem_copy(c, code, code_len);
         sv_code[i] = c;
         sv_codelen[i] = code_len;
@@ -709,7 +741,7 @@ fn bk_state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
     sv_set[i] = 1;
     let c = 0;
     if code_len > 0 {
-        c = rt_alloc(code_len);
+        c = sv_ctake(code_len);
         mem_copy(c, code, code_len);
         keccak256(c, code_len, sv_hp(i));
     } else {

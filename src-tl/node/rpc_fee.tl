@@ -160,18 +160,17 @@ var rf_m: u64;               // the double's 53-bit mantissa
 var rf_e: u64;               // its binary exponent + 2048 (v = m * 2^(e-2048))
 
 // u / d (0 < d < 2^62, u <= d * 2^52) to the nearest double, ties to
-// even, as rf_m * 2^(rf_e - 2048); 0 when u is 0. The rt_fatal(99) checks
+// even, as rf_m * 2^(rf_e - 2048); 0 when u is 0. The rpc_internal checks
 // hold the invariants (r < d, m < 2^nb) the arithmetic relies on: they never
-// fire inside the contract, and u > d * 2^52 halts.
-@halts("unreviewed") @pre(d > 0 && d < 4611686018427387904) fn rf_to_double(u: u64, d: u64) -> u64 {
+// fire inside the contract, and u > d * 2^52 fails the request (-32603).
+@total @pre(d > 0 && d < 4611686018427387904) fn rf_to_double(u: u64, d: u64) -> u64 {
     if u == 0 {
         return 0;
     }
     let ip = u / d;
     let r = u % d;
     if ip > 4503599627370496 || r >= d {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     let m = 0;
     let e = 2048;
@@ -188,8 +187,7 @@ var rf_e: u64;               // its binary exponent + 2048 (v = m * 2^(e-2048))
         let z = 0;
         while z < 1100 fuel 1100 {
             if r >= d {
-                rt_fatal(99);
-                return 0;
+                return rpc_internal();
             }
             r = r * 2;
             if r >= d {
@@ -208,8 +206,7 @@ var rf_e: u64;               // its binary exponent + 2048 (v = m * 2^(e-2048))
     }
     while nb < 53 fuel 64 {
         if r >= d || m >= 4503599627370496 {
-            rt_fatal(99);
-            return 0;
+            return rpc_internal();
         }
         r = r * 2;
         m = m * 2;
@@ -221,8 +218,7 @@ var rf_e: u64;               // its binary exponent + 2048 (v = m * 2^(e-2048))
     }
     // round bit, sticky
     if r >= d || m >= 9007199254740992 {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     r = r * 2;
     let g = 0;
@@ -250,13 +246,11 @@ fn rf_shortest() -> u64 {
     let m0 = rf_m;
     let e0 = rf_e;
     if m0 >= 9007199254740992 || e0 > 2048 {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     let ne = 2048 - e0;
     if ne > 157 {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     if m0 == 4503599627370496 {
         rfb_set(rfb_r, m0 * 4);
@@ -270,7 +264,8 @@ fn rf_shortest() -> u64 {
         rfb_set(rfb_mm, 1);
     }
     let ok = 1 - (m0 & 1);
-    // k = 64 + up - dn; a scaling loop that would have run out of fuel halts
+    // k = 64 + up - dn; a scaling loop that would have run out of fuel
+    // fails the request (rpc_internal)
     let up = 0;
     rfb_add(rfb_t, rfb_r, rfb_mp);
     while up < 400 && rf_high(rfb_t, ok) == 1 fuel 400 {
@@ -278,8 +273,7 @@ fn rf_shortest() -> u64 {
         up = up + 1;
     }
     if up >= 400 && rf_high(rfb_t, ok) == 1 {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     let dn = 0;
     rfb_add(rfb_t, rfb_r, rfb_mp);
@@ -294,8 +288,7 @@ fn rf_shortest() -> u64 {
     }
     let k = 64 + up;
     if (dn >= 400 && rf_high(rfb_t, ok) == 0) || dn > k {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     k = k - dn;
     let nd = 0;
@@ -309,8 +302,7 @@ fn rf_shortest() -> u64 {
             dg = dg + 1;
         }
         if dg >= 10 && rfb_cmp(rfb_r, rfb_s) >= 1 {
-            rt_fatal(99);
-            return 0;
+            return rpc_internal();
         }
         let c = rfb_cmp(rfb_r, rfb_mm);
         let lo = 0;
@@ -342,15 +334,15 @@ fn rf_shortest() -> u64 {
 }
 
 // The JSON number of u / d as serde_json writes the f64 (ryu's format64).
-// d < 2^62 (gas limits, Prague's max blob gas); a larger one halts.
+// d < 2^62 (gas limits, Prague's max blob gas); a larger one fails the
+// request (rpc_internal).
 fn rf_ratio(u: u64, d: u64) -> u64 {
     rj_pre();
     if u == 0 || d == 0 {
         rj_b('0'); rj_b('.'); return rj_b('0');
     }
     if d >= 4611686018427387904 {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     if rf_to_double(u, d) == 0 {
         rj_b('0'); rj_b('.'); return rj_b('0');
@@ -360,8 +352,7 @@ fn rf_ratio(u: u64, d: u64) -> u64 {
     let kk = rf_k;
     // rf_shortest leaves at most 30 digits and 64 + 400 for k
     if n > 30 || kk > 464 {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     // kk: 10^(kk-1) <= v < 10^kk, here kk = rf_k - 64 (signed)
     let i = 0;
@@ -546,9 +537,9 @@ var rf_neg: RfSign;
 }
 
 // fake_exponential(1, excess, RF_BLOB_FRAC) (EIP-4844). An overflow or a
-// series past 4096 terms halts (rt_fatal(99)), where it trapped before.
+// series past 4096 terms fails the request (rpc_internal: -32603).
 const RF_U64_MAX = 18446744073709551615;
-@halts("unreviewed") fn rf_blob_fee(excess: u64) -> u64 {
+@total fn rf_blob_fee(excess: u64) -> u64 {
     if excess == 0 {
         return 1;
     }
@@ -557,22 +548,20 @@ const RF_U64_MAX = 18446744073709551615;
     let acc = RF_BLOB_FRAC;
     while acc > 0 && i <= 4096 fuel 4096 {
         if out > RF_U64_MAX - acc || acc > RF_U64_MAX / excess {
-            rt_fatal(99);
-            return 0;
+            return rpc_internal();
         }
         out = out + acc;
         acc = acc * excess / (RF_BLOB_FRAC * i);
         i = i + 1;
     }
     if acc > 0 {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     return out / RF_BLOB_FRAC;
 }
 
 // Receipt k < ntx (checked) of the open block as its EIP-2718 hex string.
-@halts("unreviewed") fn rpc_rcpt_hex(k: u64) -> u64 {
+@total fn rpc_rcpt_hex(k: u64) -> u64 {
     if rs_bloom == 0 {
         return 0;
     }
@@ -607,21 +596,19 @@ const RF_U64_MAX = 18446744073709551615;
     enc_list_end(ls);
     let n = wp;
     if n > ENC_CAP {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     return rj_hex(enc_at(0, n), n);
 }
 
 
 // The rewards row of the open block (rpc_open) for rf_pct. A block with
-// more than IMP_MAX_TX txs or a decreasing cumulative gas halts, where it
-// trapped before.
+// more than IMP_MAX_TX txs or a decreasing cumulative gas fails the request
+// (rpc_internal: -32603).
 fn rf_rewards(bf: u64) -> u64 {
     let n = rpc_ntx();
     if n > IMP_MAX_TX {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     let prev = 0;
     let k = 0;
@@ -631,8 +618,7 @@ fn rf_rewards(bf: u64) -> u64 {
         let tip = 0;
         if ep > bf { tip = ep - bf; }
         if cum < prev {
-            rt_fatal(99);
-            return 0;
+            return rpc_internal();
         }
         // insertion by tip, ascending
         let j = k;
@@ -665,14 +651,12 @@ fn rf_rewards(bf: u64) -> u64 {
                 ti = ti + 1;
                 let g = rf_tg[ti];
                 if acc > RF_U64_MAX - g {
-                    rt_fatal(99);
-                    return 0;
+                    return rpc_internal();
                 }
                 acc = acc + g;
             }
             if ti >= IMP_MAX_TX {
-                rt_fatal(99);
-                return 0;
+                return rpc_internal();
             }
             rj_qty(rf_tip[ti]);
         }
@@ -769,16 +753,14 @@ fn m_fee_history() -> u64 {
     let end = rpc_sel_num;
     // a held block's number (a tag reads the head or below it)
     if end >= 4611686018427387904 {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     let e1 = end + 1;
     if e1 < cnt {
         cnt = e1;
     }
     if cnt > e1 {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     let start = e1 - cnt;
     // the headers, all held
@@ -804,8 +786,7 @@ fn m_fee_history() -> u64 {
             rf_bu[i] = pool_v(fld(inner, 17));
             let x = pool_v(fld(inner, 18));
             if x == RF_U64_MAX {
-                rt_fatal(99);
-                return 0;
+                return rpc_internal();
             }
             rf_bx[i] = x + 1;
         }
@@ -848,8 +829,7 @@ fn m_fee_history() -> u64 {
         let b = bxl - 1;
         let u = rf_bu[last];
         if b > RF_U64_MAX - u {
-            rt_fatal(99);
-            return 0;
+            return rpc_internal();
         }
         let x = b + u;
         if x < RF_BLOB_TARGET { x = 0; } else { x = x - RF_BLOB_TARGET; }
@@ -869,8 +849,7 @@ fn m_fee_history() -> u64 {
             let now = fol_now_us() / 1000000;
             let ts = rpc_ts();
             if ts > RF_U64_MAX - RF_LIVE_S {
-                rt_fatal(99);
-                return 0;
+                return rpc_internal();
             }
             if now < ts + RF_LIVE_S {
                 cached = 1;
@@ -884,8 +863,7 @@ fn m_fee_history() -> u64 {
         while i < rf_np && i < RF_MAXP fuel RF_MAXP {
             let p = rf_pct[i];
             if p > 100 * RF_PSCALE {
-                rt_fatal(99);
-                return 0;
+                return rpc_internal();
             }
             let q = (p * RF_RES + RF_PSCALE / 2) / RF_PSCALE;
             rf_pct[i] = q * (RF_PSCALE / RF_RES);
@@ -1002,8 +980,7 @@ fn m_raw_receipts() -> u64 {
         k = k + 1;
     }
     if k < ntx {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     rj_end_arr();
     rs_pool_release();
