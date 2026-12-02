@@ -71,6 +71,10 @@
 #    the worker that frees it, with no sleep ended by the backstop while
 #    work waited; canaries 27 (a publish never wakes) and 28 (a worker
 #    never wakes the producer) must fail.
+#  - madvise over the pool (r3_fork mode 14): r3_pw need not start on a
+#    page, so r3s_madv advises the whole pages inside a span: the pool's
+#    MADV_HUGEPAGE returns 0 (-22 on a kernel without THP), populate-ahead
+#    returns 0 and faults its pages in, spans under a page make no call.
 #  - proofs (PF 1, docs/engine/r3.md "Proofs"): after every root a batch
 #    of eth_getProof paths (store/r3.tl r3_pf_add / r3_pf_run /
 #    r3_pf_get: accounts present, deleted and absent, keys one nibble off a
@@ -372,6 +376,16 @@ for a in "2 12 27" "1 13 28"; do
     timeout 120 "$T/fork" $a > /dev/null 2>&1; rc=$?
     if [ $rc -eq 0 ] || [ $rc -eq 124 ]; then echo "r3 FAIL canary wake $a (rc=$rc) was not caught"; fail=1; fi
 done
+# madvise over r3's pool (store/drivers/r3_fork.tl mode 14): r3_pw need
+# not start on a page, so r3s_madv advises the span's whole pages; the
+# pool's MADV_HUGEPAGE returns 0 (-22 without transparent huge pages in the
+# kernel) and populate-ahead returns 0 and faults the pages in (no faults
+# reading them after; with THP they may fault in as 2 MiB pages)
+thp=0
+[ -d /sys/kernel/mm/transparent_hugepage ] && thp=1
+out=$(timeout 120 "$T/fork" 0 14 $thp 2>&1); rc=$?
+nfork=$((nfork + 1))
+case "$out" in *" ok=1"*) [ $rc -eq 0 ] || { echo "r3 FAIL madv rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL madv rc=$rc: $out"; fail=1 ;; esac
 while read -r name root; do
     [ -f tests/store/vectors/$name.json ] || continue
     "$T/gv" - < tests/store/vectors/$name.json > "$T/$name.lines" || { echo "r3 FAIL genesis $name: convert"; fail=1; continue; }

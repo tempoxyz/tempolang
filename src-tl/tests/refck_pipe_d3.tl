@@ -14,7 +14,13 @@
 fn sf_exec_full() -> u64 { return 0; }
 var if_nohist: u64;
 var if_root_here: u64;
-var if_par_veto: u64;
+// the machine of src-tl/node/iface.tl (if_par_veto)
+machine IfParVeto {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var if_par_veto: IfParVeto;
 fn imp_env(key: u64, klen: u64, def: u64) -> u64 { return def; }
 @span(a, n, b, n) @pre(n <= 512) fn st_eq(a: u64, b: u64, n: u64) -> u64 { return mem_eq(a, b, n); }
 @span(p, 32) fn st_zero32(p: u64) -> u64 { store64(p, 0); store64(p + 8, 0); store64(p + 16, 0); store64(p + 24, 0); return 0; }

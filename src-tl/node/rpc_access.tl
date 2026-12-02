@@ -33,7 +33,14 @@ var rk_ra_err: [u8; 8] = "error";
 var rm_ra_big: [u8; 32] = "access list too large";
 
 var ra_first: [u8; 32];      // the top-level destination
-var ra_has_first: u64;
+// Some: ra_first holds an address.
+machine RaFirst {
+    None, Some;
+    None -> Some;
+    Some -> Some;
+    * -> None;
+}
+var ra_has_first: RaFirst;
 const RA_AIB = 131072;       // 8 * AL_AMAX
 const RA_KIB = 524288;       // 8 * AL_KMAX
 var ra_ai: u64;              // AL_AMAX u64: address indices, sorted
@@ -306,13 +313,13 @@ fn ra_write(used: u64, err: u64) -> u64 {
 
 // Pruned seed: the sender, the destination or a precompile (none for 0x76).
 @total @span(a20, 20) fn ra_pruned(a20: u64) -> u64 {
-    if rc_aa == 1 {
+    if rc_aa == RcAa.Aa {
         return 0;
     }
     if mem_eq(a20, bufaddr(rc_from), 20) == 1 {
         return 1;
     }
-    if ra_has_first == 1 && mem_eq(a20, bufaddr(ra_first), 20) == 1 {
+    if ra_has_first == RaFirst.Some && mem_eq(a20, bufaddr(ra_first), 20) == 1 {
         return 1;
     }
     let x = al_xn;
@@ -336,7 +343,7 @@ fn ra_err_msg(k: RcOutcome, gl: u64) -> u64 {
         return 0;
     }
     rc_fail_revert();
-    if rc_rev_tempo == 0 {
+    if rc_rev_tempo == RcRevT.Other {
         return 0;
     }
     let b = bufaddr(ra_bufb);
@@ -387,15 +394,15 @@ fn ra_err_msg(k: RcOutcome, gl: u64) -> u64 {
     // the top-level destinations (a 0x76 request runs its calls, then to)
     tp_if_account(bufaddr(rc_from), rc_p_bal(), rc_p_ch());
     rc_create_addr(if_nonce);
-    ra_has_first = 0;
-    if rc_aa == 1 {
+    ra_has_first = RaFirst.None;
+    if rc_aa == RcAa.Aa {
         al_pre = 0;
     } else {
         let d = ra_dest();
         al_exclude(bufaddr(rc_from));
         al_exclude(d);
         mem_copy(bufaddr(ra_first), d, 20);
-        ra_has_first = 1;
+        ra_has_first = RaFirst.Some;
     }
     rc_trace = 2;
     let k = rc_exec(gl);

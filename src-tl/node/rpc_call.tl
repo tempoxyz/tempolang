@@ -118,9 +118,23 @@ var rc_mn: u64;
 var rc_ka: u64;                 // 20 bytes: created address
 // Tempo AA requests (TempoTransactionRequest::has_aa_fields): a 0x76
 // transaction of calls ++ [the to call], a mock secp256k1 signature
-var rc_aa: u64;
+// Aa: the request has Tempo AA fields; Plain: it does not.
+machine RcAa {
+    Plain, Aa;
+    Plain -> Aa;
+    Aa -> Aa;
+    * -> Plain;
+}
+var rc_aa: RcAa;
 var rc_ft: u64;                 // 32: feeToken (20 used)
-var rc_has_ft: u64;
+// Yes: the request named a feeToken.
+machine RcFt {
+    No, Yes;
+    No -> Yes;
+    Yes -> Yes;
+    * -> No;
+}
+var rc_has_ft: RcFt;
 var rc_nk: u64;                 // 32: nonceKey
 var rc_vb: u64;
 var rc_va: u64;
@@ -548,8 +562,8 @@ var rc_m_nocall: [u8; 56] = "Missing 'calls' or 'to' field for Tempo transaction
 
 // The Tempo fields of the call object.
 @span(o, n) fn rc_parse_aa(o: u64, n: u64) -> u64 {
-    rc_aa = 0;
-    rc_has_ft = 0;
+    rc_aa = RcAa.Plain;
+    rc_has_ft = RcFt.No;
     rc_nc = 0;
     rc_vb = 0;
     rc_va = 0;
@@ -562,29 +576,29 @@ var rc_m_nocall: [u8; 56] = "Missing 'calls' or 'to' field for Tempo transaction
         if rc_vhex(o, n, rc_p_ft(), 20) != 20 {
             return rpc_fail(1, 32602, rc_m_badp, 32);
         }
-        rc_has_ft = 1;
-        rc_aa = 1;
+        rc_has_ft = RcFt.Yes;
+        rc_aa = RcAa.Aa;
     }
     let h = rc_word_opt(o, n, rc_k_nk, rc_p_nk());
     if h == 2 {
         return rpc_fail(1, 32602, rc_m_badp, 32);
     }
     if h == 1 {
-        rc_aa = 1;
+        rc_aa = RcAa.Aa;
     }
     if rc_get(o, n, rc_k_vb) == 1 {
         rc_vb = rc_vqty(o, n);
         if rq_bad == 1 {
             return rpc_fail(1, 32602, rc_m_badp, 32);
         }
-        rc_aa = 1;
+        rc_aa = RcAa.Aa;
     }
     if rc_get(o, n, rc_k_va) == 1 {
         rc_va = rc_vqty(o, n);
         if rq_bad == 1 {
             return rpc_fail(1, 32602, rc_m_badp, 32);
         }
-        rc_aa = 1;
+        rc_aa = RcAa.Aa;
     }
     if rc_get(o, n, rc_k_calls) == 1 {
         let nc = rc_velems(o, n);
@@ -649,10 +663,10 @@ var rc_m_nocall: [u8; 56] = "Missing 'calls' or 'to' field for Tempo transaction
         }
         rc_nc = nc;
         if nc > 0 {
-            rc_aa = 1;
+            rc_aa = RcAa.Aa;
         }
     }
-    if rc_aa == 1 && rc_nc == 0 && rc_has_to == 0 {
+    if rc_aa == RcAa.Aa && rc_nc == 0 && rc_has_to == 0 {
         return rpc_fail(1, 32602, rc_m_nocall, 56);
     }
     return 0;
@@ -768,7 +782,7 @@ fn rc_enc_al() -> u64 {
 // The bytes live in rc_txb (the pool's spans point there), not in the
 // shared encoder buffer the handler reuses.
 fn rc_build_tx(nonce: Nonce, gl: u64) -> u64 {
-    if rc_aa == 1 {
+    if rc_aa == RcAa.Aa {
         return rc_build_aa(nonce, gl);
     }
     enc_init();
@@ -913,7 +927,7 @@ fn rc_build_aa(nonce: Nonce, gl: u64) -> u64 {
     enc_u64(nonce);
     enc_u64(rc_vb);
     enc_u64(rc_va);
-    if rc_has_ft == 1 {
+    if rc_has_ft == RcFt.Yes {
         enc_str(rc_p_ft(), 20);
     } else {
         enc_byte(0x80);
@@ -932,7 +946,7 @@ var rc_ns: [u8; 32];
 var rc_nv: [u8; 32];
 fn rc_aa_nonce(acct_nonce: Nonce) -> Nonce {
     let nk = rc_p_nk();
-    if rc_aa == 0 || hd_iszero(nk, 32) {
+    if rc_aa == RcAa.Plain || hd_iszero(nk, 32) {
         return acct_nonce;
     }
     let i = 0;
@@ -1062,12 +1076,26 @@ var rc_basev: [u8; BE_SIZE];     // rc_base, copied
 // across the request's calls; each run opens at a checkpoint, and rc_close
 // keeps its writes when rc_keep is 1 (the calls after see them) or reverts
 // to the checkpoint.
-var rc_many: u64;
-var rc_keep: u64;
+// Many while trace_callMany keeps the block open across calls; One otherwise.
+machine RcMany {
+    One, Many;
+    One -> Many;
+    Many -> Many;
+    * -> One;
+}
+var rc_many: RcMany;
+// Keep: a call's writes stay for the calls after; Revert: they are undone.
+machine RcKeep {
+    Revert, Keep;
+    Revert -> Keep;
+    Keep -> Keep;
+    * -> Revert;
+}
+var rc_keep: RcKeep;
 var rc_cp: u64;
 fn rc_open() -> u64 {
     rc_save_pn = pn;
-    if rc_many == 1 {
+    if rc_many == RcMany.Many {
         rc_cp = state_checkpoint();
     } else if rcl_begin(wadd(rc_imp64(BE_NUMBER), 1)) != IfRes.Ok {
         return 1;
@@ -1082,7 +1110,7 @@ fn rc_open() -> u64 {
     let nb = load64(env + BE_NUMBER);
     store64(env + BE_NUMBER, rc_base64(BE_NUMBER));
     if exec_block_begin(env) != IfRes.Ok {
-        if rc_many == 1 {
+        if rc_many == RcMany.Many {
             state_revert(rc_cp);
         } else {
             state_abort();
@@ -1118,8 +1146,8 @@ fn rc_close() -> u64 {
     hd_rpc = 0;
     tz_rpc = 0;
     ro_end();
-    if rc_many == 1 {
-        if rc_keep == 0 {
+    if rc_many == RcMany.Many {
+        if rc_keep == RcKeep.Revert {
             state_revert(rc_cp);
         }
     } else {
@@ -1132,7 +1160,7 @@ fn rc_close() -> u64 {
 // The request's (last) call is a CREATE: no to, or an AA batch of one call
 // without one.
 @total fn rc_is_create() -> u64 {
-    if rc_aa == 0 {
+    if rc_aa == RcAa.Plain {
         return rc_has_to == 0;
     }
     return rc_has_to == 0 && rc_nc == 1 && rc_c_hto[0] == 0;
@@ -1211,14 +1239,14 @@ var rc_tr: u64;
                 @ignore("no deployed code to answer: the output stays empty") if tp_if_account(rc_p_ka(), rc_p_bal(), rc_p_ch()) == IfRes.Ok && tp_if_code(rc_p_ch()) == IfRes.Ok {
                     rc_take_out(if_code, if_code_len);
                 }
-            } else if rc_aa == 1 {
+            } else if rc_aa == RcAa.Aa {
                 rc_take_out(hd_aa_out, hd_aa_outn);
             } else {
                 rc_take_out(ev_r_out, ev_r_len);
             }
         } else if tz_status == EvStatus.Revert {
             k = RcOutcome.Revert;
-            if rc_aa == 1 {
+            if rc_aa == RcAa.Aa {
                 rc_take_out(hd_aa_out, hd_aa_outn);
             } else {
                 rc_take_out(ev_r_out, ev_r_len);
@@ -1235,7 +1263,7 @@ var rc_tr: u64;
                 }
             }
         }
-    } else if r == IfRes.Invalid && rc_aa == 1 {
+    } else if r == IfRes.Invalid && rc_aa == RcAa.Aa {
         k = RcOutcome.Invalid;
         rc_inv = hd_inv_last;
         rc_txerr = TxErr.None;
@@ -1389,7 +1417,7 @@ fn rc_fail_expiring() -> u64 {
 
 // The error of an RcOutcome.Invalid outcome.
 fn rc_fail_invalid() -> u64 {
-    if rc_aa == 1 && rc_txerr == TxErr.None && rc_fee_err == 0 {
+    if rc_aa == RcAa.Aa && rc_txerr == TxErr.None && rc_fee_err == 0 {
         if rc_inv == 7 {
             return rpc_fail(1, 32003, rc_m_aavalue, 56);
         }
@@ -1465,7 +1493,7 @@ fn rc_fail_invalid() -> u64 {
 // Tempo rejects native value before any state access
 // (handler/config.rs validate_no_native_value).
 fn rc_value_check() -> u64 {
-    if rc_aa == 1 {
+    if rc_aa == RcAa.Aa {
         return 0;
     }
     let v = rc_p_value();
@@ -1828,7 +1856,14 @@ var rc_m_panic: [u8; 8] = "panic: ";
 var rc_m_unk: [u8; 16] = "unknown code";
 
 // The revert error (code 3, data the revert bytes) of rc_out / rc_on.
-var rc_rev_tempo: u64;          // the last revert read as a Tempo precompile error
+// Tempo: the last revert read as a Tempo precompile error.
+machine RcRevT {
+    Other, Tempo;
+    Other -> Tempo;
+    Tempo -> Tempo;
+    * -> Other;
+}
+var rc_rev_tempo: RcRevT;
 fn rc_fail_revert() -> u64 {
     if rc_et_n == 0 && rc_inited == 1 {
         rc_et_init(); // the Tempo error table, once (rc_init leaves it to its first use)
@@ -1838,7 +1873,7 @@ fn rc_fail_revert() -> u64 {
     if n > RC_OUTCAP {
         n = RC_OUTCAP;          // never: rc_take_out caps it
     }
-    rc_rev_tempo = 0;
+    rc_rev_tempo = RcRevT.Other;
     rc_m_reset();
     rc_m_lit(rc_m_rev, 24);
     let done = 0;
@@ -1855,7 +1890,7 @@ fn rc_fail_revert() -> u64 {
                 rc_m_lit(rc_m_colon, 4);
                 if rc_m_tempo_err(e, d, n) == 1 {
                     done = 1;
-                    rc_rev_tempo = 1;
+                    rc_rev_tempo = RcRevT.Tempo;
                 } else {
                     rc_mn = m0;
                     done = 2;

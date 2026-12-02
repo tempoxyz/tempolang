@@ -68,8 +68,22 @@ const TS_NB = 8388608;          // TS_N * 8
 const TC_STAGE_LAST = 33554312; // TC_STAGE - TR_REC: the last record's offset in a stage
 const TC_HEAP_MAX = 140737488355328;   // 2^47: no mapping is larger
 
-var trs_mode: u64;              // 0 pass-through (capturing when the RPC keeps blocks), 2 replay
-var trs_miss: u64;              // a replay read had no record
+// Pass: pass-through (capturing when the RPC keeps blocks); Replay: reads answer from the replayed block's records.
+machine TrsMode {
+    Pass, Replay = 2;
+    Pass -> Replay;
+    Replay -> Replay;
+    * -> Pass;
+}
+var trs_mode: TrsMode;
+// Missed: a replay read had no record.
+machine TrsMiss {
+    Ok, Missed;
+    Ok -> Missed;
+    Missed -> Missed;
+    * -> Ok;
+}
+var trs_miss: TrsMiss;
 var trs_ready: u64;
 var tc_ring: u64;
 var tc_max: u64;                // capture ring bytes at most (TC_RATIO x rs_cap): set once
@@ -82,8 +96,22 @@ var tc_ft: u64;                 // oldest
 @capacity(TC_SLOTS, evict) var tc_fn: u64;
 var tc_stage: u64;
 var tc_sn: u64;                 // staged bytes
-var tc_on: u64;                 // a block's capture is open
-var tc_over: u64;               // its records outgrew the stage (not filed)
+// Open while a block's capture is open.
+machine TcOn {
+    Closed, Open;
+    Closed -> Open;
+    Open -> Open;
+    * -> Closed;
+}
+var tc_on: TcOn;
+// Over: its records outgrew the stage (not filed).
+machine TcOver {
+    Fits, Over;
+    Fits -> Over;
+    Over -> Over;
+    * -> Fits;
+}
+var tc_over: TcOver;
 var tc_num: u64;                // its number
 var tc_bnum: [u64; TC_SLOTS];   // number + 1 filed in the slot
 var tc_boff: [u64; TC_SLOTS];   // logical ring offset
@@ -533,12 +561,12 @@ fn tc_code_tmp_clear() -> u64 {
 
 fn tc_begin(number: BlockNum) -> u64 {
     trs_init();
-    if tc_on == 1 {
+    if tc_on == TcOn.Open {
         tc_release_stage();
     }
     tc_code_tmp_clear();
-    tc_on = 1;
-    tc_over = 0;
+    tc_on = TcOn.Open;
+    tc_over = TcOver.Fits;
     tc_sn = 0;
     tc_num = number;
     ts_clear();
@@ -549,7 +577,7 @@ fn tc_begin(number: BlockNum) -> u64 {
 fn tc_first(h: u64) -> u64 {
     let e = ts_find(h, 1);
     if e == TS_N {
-        tc_over = 1;
+        tc_over = TcOver.Over;
         return 0;
     }
     if ts_get(e) != 0 {
@@ -564,7 +592,7 @@ fn tc_first(h: u64) -> u64 {
 @span(a20, 20) fn tc_rec(kind: TrsKind, st: u64, a20: u64) -> u64 {
     let sn = tc_sn;
     if sn > TC_STAGE_LAST || tc_stage == 0 {
-        tc_over = 1;
+        tc_over = TcOver.Over;
         return 0;
     }
     let r = tc_stage + sn;
@@ -715,10 +743,10 @@ fn tc_alloc(n: u64) -> u64 {
 }
 
 fn tc_commit() -> u64 {
-    if tc_on == 0 {
+    if tc_on == TcOn.Closed {
         return 0;
     }
-    tc_on = 0;
+    tc_on = TcOn.Closed;
     let s = tc_num % TC_SLOTS;
     // a re-imported number (a reorg) or a slot reused: its old records go
     if tc_bnum[s] != 0 {
@@ -732,7 +760,7 @@ fn tc_commit() -> u64 {
         tc_release_slot(s);
     }
     let sn = tc_sn;
-    if tc_over == 1 || sn > tc_max / 4 || tc_stage == 0 || sn > TC_STAGE || tc_num >= RS_NONE {
+    if tc_over == TcOver.Over || sn > tc_max / 4 || tc_stage == 0 || sn > TC_STAGE || tc_num >= RS_NONE {
         tc_release_stage();
         return 0;
     }
@@ -825,7 +853,7 @@ fn trs_load(number: BlockNum) -> u64 {
     ts_clear();
     trs_an = 0;
     trs_wiped = 0;
-    trs_miss = 0;
+    trs_miss = TrsMiss.Ok;
     trs_bnum = number;
     let n = tc_found_len;
     if n > TC_STAGE {
@@ -899,7 +927,7 @@ fn trs_load(number: BlockNum) -> u64 {
 }
 
 @total fn trs_missed() -> u64 {
-    trs_miss = 1;
+    trs_miss = TrsMiss.Missed;
     return IfRes.Unavailable;
 }
 
@@ -921,11 +949,18 @@ fn trs_load(number: BlockNum) -> u64 {
 // trs_fb_find: 0 unavailable, 1 the head state, else the record (k32: a
 // slot's key, else ignored).
 
-var trs_fb: u64;
+// On: the head-state fallback (only while a txIndex call runs).
+machine TrsFb {
+    Off, On;
+    Off -> On;
+    On -> On;
+    * -> Off;
+}
+var trs_fb: TrsFb;
 var trs_bnum: u64;              // the replayed block (trs_load)
 
 @span(a20, 20, k32, 32) fn trs_fb_find(kind: TrsKind, a20: u64, k32: u64) -> u64 {
-    if trs_fb == 0 {
+    if trs_fb == TrsFb.Off {
         return 0;
     }
     if load8(a20) == 0 && load8(a20 + 1) == 0 && load8(a20 + 2) == 0xf9 && load8(a20 + 3) == 0x08 && load8(a20 + 18) == 0x29 && load8(a20 + 19) == 0x35 {
@@ -986,12 +1021,12 @@ var trs_bnum: u64;              // the replayed block (trs_load)
 // ---- the iface.tl state calls ----------------------------------------------------
 
 fn state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
-    if rpc_on == 1 && trs_mode == 0 {
+    if rpc_on == 1 && trs_mode == TrsMode.Pass {
         tc_begin(number);
     }
-    if_par_veto = 0;
-    if tc_on == 1 || trs_mode != 0 {
-        if_par_veto = 1;
+    if_par_veto = IfParVeto.Off;
+    if tc_on == TcOn.Open || trs_mode != TrsMode.Pass {
+        if_par_veto = IfParVeto.On;
     }
     let r = bk_state_begin_block(number, parent_root32);
     if pax_wl == 1 {
@@ -1001,7 +1036,7 @@ fn state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
 }
 
 fn state_commit() -> u64 {
-    if tc_on == 1 {
+    if tc_on == TcOn.Open {
         tc_commit();
     }
     let r = bk_state_commit();
@@ -1012,10 +1047,10 @@ fn state_commit() -> u64 {
 }
 
 fn state_abort() -> u64 {
-    if tc_on == 1 {
+    if tc_on == TcOn.Open {
         tc_release_stage();
     }
-    tc_on = 0;
+    tc_on = TcOn.Closed;
     let r = bk_state_abort();
     if pax_wl == 1 {
         pax_lg_abort();
@@ -1024,7 +1059,7 @@ fn state_abort() -> u64 {
 }
 
 @unspecced("if_nonce is the nonce word of a traced prestate record: no term names it") @span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
-    if trs_mode == 2 {
+    if trs_mode == TrsMode.Replay {
         let r = trs_get(TrsKind.Acct, addr20, bufaddr(tc_z32), 0);
         if r == 0 {
             if trs_is_wiped(addr20) == 1 {
@@ -1053,7 +1088,7 @@ fn state_abort() -> u64 {
         return load64(q2 + 8);
     }
     let st = bk_state_account(addr20, bal32, codehash32);
-    if tc_on == 1 && tc_first(trs_hash(TrsKind.Acct, addr20)) == 1 {
+    if tc_on == TcOn.Open && tc_first(trs_hash(TrsKind.Acct, addr20)) == 1 {
         let x = tc_rec(TrsKind.Acct, st, addr20);
         if x != 0 {
             let r2 = tc_srec(x);
@@ -1066,7 +1101,7 @@ fn state_abort() -> u64 {
 }
 
 @span(addr20, 20, bal32, 32, codehash32, 32) fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
-    if trs_mode == 2 {
+    if trs_mode == TrsMode.Replay {
         let r = trs_get(TrsKind.Acct, addr20, bufaddr(tc_z32), 1);
         if r == 0 {
             return trs_missed();
@@ -1082,7 +1117,7 @@ fn state_abort() -> u64 {
         }
         return IfRes.Ok;
     }
-    if tc_on == 1 {
+    if tc_on == TcOn.Open {
         tc_first(trs_hash(TrsKind.Acct, addr20));
         tc_first(trs_hash(TrsKind.Exists, addr20));
     }
@@ -1095,7 +1130,7 @@ fn state_abort() -> u64 {
 }
 
 @span(addr20, 20, slot32, 32, out32, 32) fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
-    if trs_mode == 2 {
+    if trs_mode == TrsMode.Replay {
         let r = trs_get(TrsKind.Slot, addr20, slot32, 0);
         if r == 0 {
             if trs_is_wiped(addr20) == 1 {
@@ -1118,7 +1153,7 @@ fn state_abort() -> u64 {
         return load64(q2 + 8);
     }
     let st = bk_state_sload(addr20, slot32, out32);
-    if tc_on == 1 && tc_first(trs_hash_k(TrsKind.Slot, addr20, slot32)) == 1 {
+    if tc_on == TcOn.Open && tc_first(trs_hash_k(TrsKind.Slot, addr20, slot32)) == 1 {
         let x = tc_rec(TrsKind.Slot, st, addr20);
         if x != 0 {
             let r2 = tc_srec(x);
@@ -1130,7 +1165,7 @@ fn state_abort() -> u64 {
 }
 
 @span(addr20, 20, slot32, 32, val32, 32) fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
-    if trs_mode == 2 {
+    if trs_mode == TrsMode.Replay {
         let r = trs_get(TrsKind.Slot, addr20, slot32, 1);
         if r == 0 {
             return trs_missed();
@@ -1140,7 +1175,7 @@ fn state_abort() -> u64 {
         mem_copy(q + 88, val32, 32);
         return IfRes.Ok;
     }
-    if tc_on == 1 {
+    if tc_on == TcOn.Open {
         tc_first(trs_hash_k(TrsKind.Slot, addr20, slot32));
     }
     let r2 = bk_state_sstore(addr20, slot32, val32);
@@ -1157,7 +1192,7 @@ fn state_abort() -> u64 {
 }
 
 @span(codehash32, 32) fn state_code(codehash32: CodeHash) -> u64 {
-    if trs_mode == 2 {
+    if trs_mode == TrsMode.Replay {
         let e = tc_code_find(codehash32);
         let live = 0;
         if e != 0 {
@@ -1165,7 +1200,7 @@ fn state_abort() -> u64 {
         }
         if live == 0 {
             // code by hash never changes: the backend's when it has it
-            if trs_fb == 1 && na_full_state == 1 && bk_state_code(codehash32) == IfRes.Ok {
+            if trs_fb == TrsFb.On && na_full_state == 1 && bk_state_code(codehash32) == IfRes.Ok {
                 return IfRes.Ok;
             }
             if_code = 0;
@@ -1183,9 +1218,9 @@ fn state_abort() -> u64 {
         return IfRes.Ok;
     }
     let st = bk_state_code(codehash32);
-    if tc_on == 1 && st == IfRes.Ok && tc_first(trs_hash_k(TrsKind.Code, bufaddr(tc_z32), codehash32)) == 1 {
+    if tc_on == TcOn.Open && st == IfRes.Ok && tc_first(trs_hash_k(TrsKind.Code, bufaddr(tc_z32), codehash32)) == 1 {
         if tc_code_ref(codehash32, if_code, if_code_len) == 0 {
-            tc_over = 1;
+            tc_over = TcOver.Over;
         } else {
             let x = tc_rec(TrsKind.Code, IfRes.Ok, bufaddr(tc_z32));
             if x == 0 {
@@ -1199,7 +1234,7 @@ fn state_abort() -> u64 {
 }
 
 @span(addr20, 20, code, code_len) fn state_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
-    if trs_mode == 2 {
+    if trs_mode == TrsMode.Replay {
         if trs_tmp == 0 {
             return IfRes.Ok;
         }
@@ -1228,7 +1263,7 @@ fn state_abort() -> u64 {
 }
 
 @span(addr20, 20, out32, 32) fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
-    if trs_mode == 2 {
+    if trs_mode == TrsMode.Replay {
         let r = trs_get(TrsKind.Cc, addr20, bufaddr(tc_z32), 0);
         if r == 0 {
             if trs_is_wiped(addr20) == 1 {
@@ -1251,7 +1286,7 @@ fn state_abort() -> u64 {
         return load64(q2 + 8);
     }
     let st = bk_state_config_commitment(addr20, out32);
-    if tc_on == 1 && tc_first(trs_hash(TrsKind.Cc, addr20)) == 1 {
+    if tc_on == TcOn.Open && tc_first(trs_hash(TrsKind.Cc, addr20)) == 1 {
         let x = tc_rec(TrsKind.Cc, st, addr20);
         if x != 0 {
             mem_copy(tc_srec(x) + 88, out32, 32);
@@ -1261,7 +1296,7 @@ fn state_abort() -> u64 {
 }
 
 @span(addr20, 20, h32, 32) fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
-    if trs_mode == 2 {
+    if trs_mode == TrsMode.Replay {
         let r = trs_get(TrsKind.Cc, addr20, bufaddr(tc_z32), 1);
         if r == 0 {
             return trs_missed();
@@ -1271,7 +1306,7 @@ fn state_abort() -> u64 {
         mem_copy(q + 88, h32, 32);
         return IfRes.Ok;
     }
-    if tc_on == 1 {
+    if tc_on == TcOn.Open {
         tc_first(trs_hash(TrsKind.Cc, addr20));
     }
     let r2 = bk_state_set_config_commitment(addr20, h32);
@@ -1283,7 +1318,7 @@ fn state_abort() -> u64 {
 }
 
 @span(addr20, 20) fn state_exists(addr20: u64) -> u64 {
-    if trs_mode == 2 {
+    if trs_mode == TrsMode.Replay {
         let r = trs_get(TrsKind.Exists, addr20, bufaddr(tc_z32), 0);
         if r == 0 {
             if trs_is_wiped(addr20) == 1 {
@@ -1296,13 +1331,13 @@ fn state_abort() -> u64 {
             if fr > 1 {
                 return load64(tc_rrec(fr) + 16);
             }
-            trs_miss = 1;
+            trs_miss = TrsMiss.Missed;
             return 0;
         }
         return load64(trs_rec(r) + 16);
     }
     let v = bk_state_exists(addr20);
-    if tc_on == 1 && tc_first(trs_hash(TrsKind.Exists, addr20)) == 1 {
+    if tc_on == TcOn.Open && tc_first(trs_hash(TrsKind.Exists, addr20)) == 1 {
         let x = tc_rec(TrsKind.Exists, IfRes.Ok, addr20);
         if x != 0 {
             store64(tc_srec(x) + 16, v);
@@ -1340,7 +1375,7 @@ fn state_abort() -> u64 {
 }
 
 @span(addr20, 20) fn state_has_storage(addr20: u64) -> u64 {
-    if trs_mode == 2 {
+    if trs_mode == TrsMode.Replay {
         let w = trs_is_wiped(addr20);
         // a non-zero slot written (or recorded) for it answers 1
         if trs_slots_of(addr20, 0) == 1 {
@@ -1358,13 +1393,13 @@ fn state_abort() -> u64 {
             if fr > 1 {
                 return load64(tc_rrec(fr) + 16);
             }
-            trs_miss = 1;
+            trs_miss = TrsMiss.Missed;
             return 0;
         }
         return load64(trs_rec(r) + 16);
     }
     let v = bk_state_has_storage(addr20);
-    if tc_on == 1 && tc_first(trs_hash(TrsKind.HasSt, addr20)) == 1 {
+    if tc_on == TcOn.Open && tc_first(trs_hash(TrsKind.HasSt, addr20)) == 1 {
         let x = tc_rec(TrsKind.HasSt, IfRes.Ok, addr20);
         if x != 0 {
             store64(tc_srec(x) + 16, v);
@@ -1374,7 +1409,7 @@ fn state_abort() -> u64 {
 }
 
 @span(addr20, 20) fn state_destroy(addr20: u64) -> u64 {
-    if trs_mode == 2 {
+    if trs_mode == TrsMode.Replay {
         trs_get(6, addr20, bufaddr(tc_z32), 1);
         trs_slots_of(addr20, 1);
         let r = trs_get(TrsKind.Acct, addr20, bufaddr(tc_z32), 1);
@@ -1397,7 +1432,7 @@ fn state_abort() -> u64 {
         }
         return IfRes.Ok;
     }
-    if tc_on == 1 {
+    if tc_on == TcOn.Open {
         tc_first(trs_hash(TrsKind.Acct, addr20));
         tc_first(trs_hash(TrsKind.Cc, addr20));
         tc_first(trs_hash(TrsKind.Exists, addr20));

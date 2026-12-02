@@ -101,8 +101,20 @@ const PB_TXS = 512;                // emit after this many transactions ...
 const PB_MS = 10;                  // ... or this many ms
 const PB_FLUSH_MS = 20;            // a part goes out at least this often
 
-var pb_now: u64;                   // 1: node_propose builds the block it proposes now (the glue)
-var pb_try: u64;                   // 1: this pr_end's build streams
+// node_propose builds the block it proposes Now (the glue), or not.
+machine PbNow {
+    Later, Now = 1;
+    * -> Later;
+    * -> Now;
+}
+var pb_now: PbNow;                   // 1: node_propose builds the block it proposes now (the glue)
+// This pr_end's build streams (On) or not.
+machine PbTry {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var pb_try: PbTry;                   // 1: this pr_end's build streams
 var pb_live: u64;                  // 1: its stream is open
 var pb_pid: u64;
 var pb_view: View;
@@ -113,7 +125,14 @@ var pb_tf: Millis;                 // the last part out (ms)
 var pb_si: u64;                    // vg_bp_si then
 var pb_cfg: u64;
 var pb_cut: u64;                   // TL_BP_CUT
-var pb_force: u64;                 // 1: this stream may be cut (TL_BP_CUT)
+// This stream may be cut (TL_BP_CUT): On until its first part is out.
+machine PbForce {
+    Off, On = 1;
+    * -> Off;
+    Off -> On;
+    On -> On;
+}
+var pb_force: PbForce;                 // 1: this stream may be cut (TL_BP_CUT)
 var pb_n_elig: u64;                // streams that could be cut
 var pb_n_open: u64;
 var pb_n_close: u64;
@@ -126,9 +145,21 @@ var pb_k_spdrop: [u8; 16] = "TL_BP_SPDROP=";
 var pb_spdrop: u64;                // TL_BP_SPDROP
 var pb_n_sp_seen: u64;
 var pb_spec_on: u64;               // TL_BP_SPEC (default 1)
-var pb_spec: u64;                  // 1: pr_sp_build's build in this process streams
+// pr_sp_build's build in this process streams (On) or not.
+machine PbSpec {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var pb_spec: PbSpec;                  // 1: pr_sp_build's build in this process streams
 var pb_kid: u64;                   // 1: the forked build child, its stream into pb_xm
-var pb_dq: u64;                    // 1: pr_sp_build's sealed block's stream waits for pb_sp_end (digest pb_dd)
+// pr_sp_build's sealed block's stream Waits for pb_sp_end, or Idle.
+machine PbDq {
+    Idle, Waits = 1;
+    * -> Idle;
+    * -> Waits;
+}
+var pb_dq: PbDq;                    // 1: pr_sp_build's sealed block's stream waits for pb_sp_end (digest pb_dd)
 var pb_dd: [u8; 32];
 const PBX_SZ = 33554432;           // the speculative child's stream mapping
 const PBX_W = 4194304;             // its words
@@ -143,14 +174,26 @@ var pb_xoff: u64;                  // its records' end and
 var pb_xn: u64;                    // the run's transactions
 var pb_fx_arm: u64;                // the validator: 1 while the child's stream may still send
 var pb_fx_run: u64;                // the run it sends
-var pb_fx_live: u64;               // 1: that stream is open
+// The child's stream, as the validator sends it: Closed or Open.
+machine PbFxLive {
+    Closed, Open = 1;
+    * -> Closed;
+    * -> Open;
+}
+var pb_fx_live: PbFxLive;               // 1: that stream is open
 var pb_fx_off: Off;                // the next record to send
 var pb_fx_ep: Epoch;               // the build's epoch and view
 var pb_fx_view: View;
 var pb_fx_t0: Millis;              // the fork (ms)
 var pb_fx_si: u64;
 var pb_fx_tf: Millis;              // the last part out (ms)
-var pb_sp_on: u64;                 // 1: a speculative stream ended, its block not proposed yet
+// A speculative stream ended and its block is not proposed yet (On).
+machine PbSpOn {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var pb_sp_on: PbSpOn;                 // 1: a speculative stream ended, its block not proposed yet
 var pb_sp_ep: Epoch;
 var pb_sp_v: View;
 var pb_sp_si: u64;
@@ -191,7 +234,7 @@ fn pb_start(view: View, ts_ms: Millis) -> u64 {
     pb_si = 0;
     imp_bp_k = PB_STEP;
     imp_bp_on = 1;
-    if pb_spec == 1 {
+    if pb_spec == PbSpec.On {
         imp_bp_on = 0;               // pr_sp_build's: sent whole after it (pb_sp_send)
     }
     return 1;
@@ -209,15 +252,15 @@ fn pb_conf() -> u64 {
 }
 
 fn pb_open(view: View, ts_ms: Millis) -> u64 {
-    pb_try = 0;
-    pb_force = 0;
+    pb_try = PbTry.Off;
+    pb_force = PbForce.Off;
     if pb_live == 1 {
         pb_abort();
     }
     if pb_kid == 1 {
         return pb_xopen(view, ts_ms);
     }
-    if vg_bp != 1 || (pb_now == 0 && pb_spec == 0) {
+    if vg_bp != 1 || (pb_now == PbNow.Later && pb_spec == PbSpec.Off) {
         return 0;
     }
     pb_fx_gone();                    // a child's stream ends before ours opens,
@@ -226,13 +269,13 @@ fn pb_open(view: View, ts_ms: Millis) -> u64 {
     if pb_start(view, ts_ms) == 0 {
         return 0;
     }
-    pb_try = 1;
+    pb_try = PbTry.On;
     pb_pid = nd_getpid();
     pb_view = view;
     pb_ts = ts_ms;
     pb_n_open = wadd(pb_n_open, 1);
     if pb_cut > 0 {
-        pb_force = 1;
+        pb_force = PbForce.On;
     }
     return 1;
 }
@@ -250,13 +293,13 @@ fn pb_abort() -> u64 {
 }
 
 fn pb_again(view: View, ts_ms: Millis) -> u64 {
-    if pb_try == 0 {
+    if pb_try == PbTry.Off {
         return 0;
     }
     pb_abort();
     pb_n_again = wadd(pb_n_again, 1);
     if view != pb_view || ts_ms != pb_ts || pb_start(view, ts_ms) == 0 {
-        pb_try = 0;
+        pb_try = PbTry.Off;
         return 0;
     }
     return 1;
@@ -281,7 +324,7 @@ fn pb_emit(k: u64, now: u64) -> u64 {
         pb_si = vg_bp_si;
         pb_tf = now;
     }
-    if vg_bp_son == 1 && vg_bp_sk > 0 && wsub(now, pb_tf) >= PB_FLUSH_MS {
+    if vg_bp_son == VgBpSon.On && vg_bp_sk > 0 && wsub(now, pb_tf) >= PB_FLUSH_MS {
         if vgb_bp_flush(0, bufaddr(vga_bp_z32)) == 0 {
             pb_abort();
             return pb_off();
@@ -289,8 +332,8 @@ fn pb_emit(k: u64, now: u64) -> u64 {
         pb_si = vg_bp_si;
         pb_tf = now;
     }
-    if pb_force == 1 && vg_bp_si > 0 {
-        pb_force = 0;
+    if pb_force == PbForce.On && vg_bp_si > 0 {
+        pb_force = PbForce.Off;
         pb_n_elig = wadd(pb_n_elig, 1);
         let n = pb_cut;
         let m = 1001;
@@ -310,11 +353,11 @@ fn pb_cut1(k: u64, c: u64) -> u64 {
     pb_n_cut = wadd(pb_n_cut, 1);
     pb_abort();
     if c != 0 {
-        pb_try = 0;
+        pb_try = PbTry.Off;
         return 0;
     }
     if pb_start(pb_view, pb_ts) == 0 {
-        pb_try = 0;
+        pb_try = PbTry.Off;
         return 0;
     }
     if k > 0 && vg_bp_emit(0, k) == 0 {
@@ -351,7 +394,7 @@ fn pb_built(e: u64) -> u64 {
 }
 
 @span(out, 32) fn pb_close(out: u64) -> u64 {
-    pb_try = 0;
+    pb_try = PbTry.Off;
     if pb_live == 0 {
         return 0;
     }
@@ -361,10 +404,10 @@ fn pb_built(e: u64) -> u64 {
     if nd_getpid() != pb_pid {
         return pb_abort();
     }
-    if pb_spec == 1 {
+    if pb_spec == PbSpec.On {
         pb_off();                    // nothing went out: pb_sp_end sends it
         mem_copy(bufaddr(pb_dd), out, 32);
-        pb_dq = 1;
+        pb_dq = PbDq.Waits;
         return 1;
     }
     if vg_bp_stot != pr_nsel {
@@ -373,7 +416,7 @@ fn pb_built(e: u64) -> u64 {
     pb_off();
     if vg_bp_close(out) == 1 {
         pb_n_close = wadd(pb_n_close, 1);
-        if pb_spec == 1 {
+        if pb_spec == PbSpec.On {
             pb_sp_mark(vg_bp_sep, vg_bp_sv, vg_bp_si, pb_sp_t0);
         }
         return 1;
@@ -382,8 +425,8 @@ fn pb_built(e: u64) -> u64 {
 }
 
 fn pb_end() -> u64 {
-    pb_now = 0;
-    pb_try = 0;
+    pb_now = PbNow.Later;
+    pb_try = PbTry.Off;
     return pb_abort();
 }
 
@@ -440,7 +483,7 @@ fn pb_sp_lead(view: View) -> u64 {
 // The speculative stream of view (epoch), its last part's index si, ended
 // with its final part: it waits for its view's proposal.
 fn pb_sp_mark(ep: u64, v: u64, si: u64, t0: u64) -> u64 {
-    pb_sp_on = 1;
+    pb_sp_on = PbSpOn.On;
     pb_sp_ep = ep;
     pb_sp_v = v;
     pb_sp_si = si;
@@ -452,10 +495,10 @@ fn pb_sp_mark(ep: u64, v: u64, si: u64, t0: u64) -> u64 {
 // The ended speculative stream's block will not be proposed: its abort
 // part goes out (node/val_glue.tl vg_bp_unsend).
 fn pb_sp_drop() -> u64 {
-    if pb_sp_on == 0 {
+    if pb_sp_on == PbSpOn.Off {
         return 0;
     }
-    pb_sp_on = 0;
+    pb_sp_on = PbSpOn.Off;
     pb_n_sp_drop = wadd(pb_n_sp_drop, 1);
     return vg_bp_unsend(pb_sp_ep, pb_sp_v, pb_sp_si);
 }
@@ -463,10 +506,10 @@ fn pb_sp_drop() -> u64 {
 // vt_node_propose (pr_fx_take, or pr_sp_build's block) proposes the
 // speculative block of view: its ended stream was the block's.
 fn pb_sp_used(view: View) -> u64 {
-    if pb_sp_on == 0 || pb_sp_v != view {
+    if pb_sp_on == PbSpOn.Off || pb_sp_v != view {
         return 0;
     }
-    pb_sp_on = 0;
+    pb_sp_on = PbSpOn.Off;
     pb_n_sp_used = wadd(pb_n_sp_used, 1);
     return 1;
 }
@@ -484,7 +527,7 @@ fn pb_sp_skip(view: View) -> u64 {
     if pb_spdrop == 0 {
         return 0;
     }
-    if (pb_sp_on == 1 && pb_sp_v == view) || (pb_fx_arm == 1 && pb_fx_view == view) {
+    if (pb_sp_on == PbSpOn.On && pb_sp_v == view) || (pb_fx_arm == 1 && pb_fx_view == view) {
         pb_n_sp_seen = wadd(pb_n_sp_seen, 1);
         if pb_n_sp_seen % pb_spdrop == 0 {
             return 1;
@@ -496,13 +539,13 @@ fn pb_sp_skip(view: View) -> u64 {
 // pr_sp_build, before its pr_propose for view: the last speculative block
 // is replaced; this one streams when we lead view.
 fn pb_sp_begin(view: View) -> u64 {
-    pb_spec = 0;
+    pb_spec = PbSpec.Off;
     pb_fx_gone();
     pb_sp_drop();
     if pb_sp_lead(view) == 0 {
         return 0;
     }
-    pb_spec = 1;
+    pb_spec = PbSpec.On;
     pb_sp_t0 = pb_ms();
     pb_n_sp_open = wadd(pb_n_sp_open, 1);
     return 1;
@@ -510,22 +553,22 @@ fn pb_sp_begin(view: View) -> u64 {
 
 // pr_sp_build, after it: kept 1 when its block is kept for the proposal.
 fn pb_sp_end(kept: u64) -> u64 {
-    if pb_spec == 0 {
+    if pb_spec == PbSpec.Off {
         return 0;
     }
-    pb_spec = 0;
+    pb_spec = PbSpec.Off;
     if pb_live == 1 {
         pb_abort();
     }
-    if pb_dq == 1 {
-        pb_dq = 0;
+    if pb_dq == PbDq.Waits {
+        pb_dq = PbDq.Idle;
         if kept == 1 {
             pb_sp_send();
         } else {
             vg_bp_abort();           // nothing went out
         }
     }
-    if pb_sp_on == 0 {
+    if pb_sp_on == PbSpOn.Off {
         pb_n_sp_abort = wadd(pb_n_sp_abort, 1);
         return 0;
     }
@@ -567,7 +610,7 @@ fn pb_idle() -> u64 {
         return 0;
     }
     pb_fx_pump();
-    if pb_sp_on == 1 && (pb_sp_ep != sx_hook_epoch || sx_view[sx_inst] > pb_sp_v || wsub(pb_ms(), pb_sp_t) > PR_SP_AGE_MS + PB_SP_GRACE) {
+    if pb_sp_on == PbSpOn.On && (pb_sp_ep != sx_hook_epoch || sx_view[sx_inst] > pb_sp_v || wsub(pb_ms(), pb_sp_t) > PR_SP_AGE_MS + PB_SP_GRACE) {
         pb_sp_drop();
     }
     return pb_fx_arm;
@@ -607,7 +650,7 @@ fn pb_fx_fork(view: View) -> u64 {
     }
     pb_fx_arm = 1;
     pb_fx_run = 0;
-    pb_fx_live = 0;
+    pb_fx_live = PbFxLive.Closed;
     pb_fx_off = 0;
     pb_fx_ep = vt_ctx_epoch;
     pb_fx_view = view;
@@ -630,15 +673,15 @@ fn pb_fx_kid() -> u64 {
     }
     pb_kid = pb_fx_arm;
     pb_fx_arm = 0;
-    pb_fx_live = 0;
-    pb_sp_on = 0;
+    pb_fx_live = PbFxLive.Closed;
+    pb_sp_on = PbSpOn.Off;
     pb_live = 0;
-    pb_now = 0;
-    pb_spec = 0;
+    pb_now = PbNow.Later;
+    pb_spec = PbSpec.Off;
     pb_xrun = 0;
     pb_xoff = 0;
     pb_xn = 0;
-    vg_bp_son = 0;
+    vg_bp_son = VgBpSon.Off;
     return 0;
 }
 
@@ -666,7 +709,7 @@ fn pb_xopen(view: View, ts_ms: Millis) -> u64 {
     if pb_xstart(ts_ms) == 0 {
         return 0;
     }
-    pb_try = 1;
+    pb_try = PbTry.On;
     pb_view = view;
     pb_ts = ts_ms;
     return 1;
@@ -735,7 +778,7 @@ fn pb_xemit(k: u64) -> u64 {
 
 // The validator: the child's stream aborted.
 fn pb_fx_cut() -> u64 {
-    pb_fx_live = 0;
+    pb_fx_live = PbFxLive.Closed;
     pb_n_sp_abort = wadd(pb_n_sp_abort, 1);
     return vg_bp_abort();
 }
@@ -768,7 +811,7 @@ fn pb_fx_open(w: u64) -> u64 {
         pb_n_sp_abort = wadd(pb_n_sp_abort, 1);
         return 0;
     }
-    pb_fx_live = 1;
+    pb_fx_live = PbFxLive.Open;
     pb_fx_off = s0;
     pb_fx_si = 0;
     pb_fx_tf = pb_ms();
@@ -797,7 +840,7 @@ fn pb_fx_send(e: u64) -> u64 {
             return 0;
         }
         if vg_bp_put(mem_sl(m, PBX_SZ, wadd(PBX_REC + 8, o), n), n) == 0 {
-            pb_fx_live = 0;              // vg_bp_put aborted it
+            pb_fx_live = PbFxLive.Closed;              // vg_bp_put aborted it
             pb_n_sp_abort = wadd(pb_n_sp_abort, 1);
             return 0;
         }
@@ -822,14 +865,14 @@ fn pb_fx_pump() -> u64 {
         return 0;
     }
     if run != pb_fx_run {
-        if pb_fx_live == 1 {
+        if pb_fx_live == PbFxLive.Open {
             pb_fx_cut();                 // the last run's stream (a retry round's)
         }
         if pb_fx_open(w) == 0 {
             return 0;
         }
     }
-    if pb_fx_live == 0 {
+    if pb_fx_live == PbFxLive.Closed {
         return 0;
     }
     let e = mem_ld64(m, PBX_W, 4);
@@ -848,9 +891,9 @@ fn pb_fx_pump() -> u64 {
         return pb_fx_cut();
     }
     if st == 2 {
-        pb_fx_live = 0;
+        pb_fx_live = PbFxLive.Closed;
         pb_fx_arm = 0;
-        if vg_bp_son == 0 || vg_bp_stot != mem_ld64(m, PBX_W, 5) {
+        if vg_bp_son == VgBpSon.Off || vg_bp_stot != mem_ld64(m, PBX_W, 5) {
             pb_n_sp_abort = wadd(pb_n_sp_abort, 1);
             return vg_bp_abort();
         }
@@ -866,7 +909,7 @@ fn pb_fx_pump() -> u64 {
         pb_fx_si = vg_bp_si;
         pb_fx_tf = now;
     }
-    if vg_bp_son == 1 && vg_bp_sk > 0 && (vg_bp_si == 0 || wsub(now, pb_fx_tf) >= PB_FLUSH_MS) {
+    if vg_bp_son == VgBpSon.On && vg_bp_sk > 0 && (vg_bp_si == 0 || wsub(now, pb_fx_tf) >= PB_FLUSH_MS) {
         if vgb_bp_flush(0, bufaddr(vga_bp_z32)) == 0 {
             return pb_fx_cut();
         }
@@ -888,7 +931,7 @@ fn pb_fx_gone() -> u64 {
         return 0;                        // it closed
     }
     pb_fx_arm = 0;
-    if pb_fx_live == 1 {
+    if pb_fx_live == PbFxLive.Open {
         pb_fx_cut();
     } else if pb_fx_run == 0 {
         pb_n_sp_abort = wadd(pb_n_sp_abort, 1);   // gone before its stream opened: nothing went out

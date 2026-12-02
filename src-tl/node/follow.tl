@@ -9,10 +9,24 @@
 
 @deterministic;
 
-var fol_eof: u64;
+// The input Ended (end of file) or is still Open.
+machine FolEof {
+    Open, Ended = 1;
+    * -> Open;
+    * -> Ended;
+}
+var fol_eof: FolEof;
 var fol_scan: u64;   // inb[ip..fol_scan] holds no newline
 var fol_ts: [u8; 16]; // struct timespec
-var fol_skip: u64;   // dropping the rest of a line longer than IN_CAP
+// Reading lines, or Skipping the rest of one longer than IN_CAP.
+machine FolSkip {
+    Reading, Skipping = 1;
+    Reading -> Skipping;
+    Skipping -> Reading;
+    Skipping -> Skipping;
+    Reading -> Reading;
+}
+var fol_skip: FolSkip;   // dropping the rest of a line longer than IN_CAP
 var fol_ncap: u64;   // lines dropped that way (cap_full CapKind.Input)
 
 @total fn fol_init() -> u64 {
@@ -58,7 +72,7 @@ fn fol_line() -> u64 {
         if m > IN_CAP {
             exit(5);
         }
-        if fol_skip == 1 {
+        if fol_skip == FolSkip.Skipping {
             // Drop input up to the end of the oversized line.
             let p = ip;
             while p < m && inb[p] != '\n' fuel IN_CAP {
@@ -66,7 +80,7 @@ fn fol_line() -> u64 {
             }
             ip = p;
             if p < m {
-                fol_skip = 0;
+                fol_skip = FolSkip.Reading;
             } else {
                 ip = 0;
                 in_len = 0;
@@ -97,7 +111,7 @@ fn fol_line() -> u64 {
             s = s + 1;
         }
         fol_scan = s;
-        if fol_eof == 1 {
+        if fol_eof == FolEof.Ended {
             if ip < m {
                 return 1;
             }
@@ -110,18 +124,18 @@ fn fol_line() -> u64 {
                 exit(5);
             }
         }
-        if m == IN_CAP && fol_skip == 0 {
+        if m == IN_CAP && fol_skip == FolSkip.Reading {
             // One line longer than the buffer: drop it (its block never
             // imports; the next block re-anchors) and count it.
             cap_hit(CapKind.Input);
             fol_ncap = wadd(fol_ncap, 1);
-            fol_skip = 1;
+            fol_skip = FolSkip.Skipping;
             ip = m;
             continue;
         }
         let r = read(0, inb, m, IN_CAP - m);
         if r == 0 || r > IN_CAP - m {
-            fol_eof = 1;
+            fol_eof = FolEof.Ended;
         } else {
             in_len = m + r;
         }

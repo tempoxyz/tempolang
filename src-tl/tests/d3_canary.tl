@@ -10,7 +10,8 @@
 //   TL_D3_R3_PCAN=K    store/v3_r3p.tl's canaries (v3p_canary): 4 no layer
 //                      streamed at r3's restart, 5 the first record's leaf
 //                      count of a close off by one (a self-check merge must
-//                      halt: V2_HALT + 26)
+//                      halt: V2_HALT + 26), 7 a worker's kept bucket kept
+//                      past an eviction's view advance (r3p_advance)
 //   TL_V3_PF=9         the side table's rule not applied (entries of older
 //                      views taken: store/v3_pf.tl v3p_pfcanary 5)
 // and the sizes tests/node/state_disk3/wrap.sh makes small, which a node

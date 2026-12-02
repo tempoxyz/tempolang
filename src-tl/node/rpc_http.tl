@@ -34,7 +34,14 @@ var rh_kseq: u64;
 var rh_krr: u64;             // the kept slot polled first
 var rh_n_kept: u64;          // requests answered on a kept connection
 var rh_n_pipe: u64;          // requests answered from bytes read with an earlier one
-var rh_keep_ok: u64;         // 1: the caller keeps this connection when the client asks
+// Keep: the caller keeps this connection when the client asks.
+machine RhKeep {
+    Close, Keep;
+    Close -> Keep;
+    Keep -> Keep;
+    * -> Close;
+}
+var rh_keep_ok: RhKeep;
 var rh_used: u64;            // rh_serve: the request's bytes in rh_buf
 var rh_rest: u64;            // and the bytes read past it (the next pipelined request)
 var rh_hd: [u8; 256];        // a response's head
@@ -79,7 +86,7 @@ fn rh_unav() -> u64 {
     if rh_lb == 0 {
         return 0;
     }
-    if rpc_unav == 1 || rs_have == 0 {
+    if rpc_unav == RpcUnav.Unav || rs_have == RsHave.Empty {
         return 1;
     }
     let ts: u64 = rpc_head_ts;
@@ -186,7 +193,7 @@ fn rh_ready(fd: u64) -> u64 {
 
 // Whether the follower's input holds a complete line (or ended).
 @halts("unreviewed") fn rh_line_ready() -> u64 {
-    if fol_eof == 1 {
+    if fol_eof == FolEof.Ended {
         return 1;
     }
     let n = in_len;
@@ -328,9 +335,9 @@ fn rh_ready(fd: u64) -> u64 {
 // requests read on it; kept when the client keeps it, else closed (a
 // WebSocket goes to node/rpc_ws.tl).
 @nondeterministic("serves an RPC client connection, then keeps or closes its socket: depends on clients") fn rh_conn(c: u64, k: u64) -> u64 {
-    rh_keep_ok = 1;
+    rh_keep_ok = RhKeep.Keep;
     let r = rh_serve_all(c);
-    rh_keep_ok = 0;
+    rh_keep_ok = RhKeep.Close;
     if r == 4 {
         if k >= RH_KN {
             rh_kput(c);
@@ -587,7 +594,7 @@ const RH_MORE = 32768;       // MSG_MORE
         return 1;
     }
     // a read worker hands WebSocket upgrades to the follower
-    if rwp_role == 1 {
+    if rwp_role == RwpRole.Worker {
         let hu = rwp_head(fd, n, body);
         if hu != 0 {
             return hu;
@@ -643,7 +650,7 @@ const RH_MORE = 32768;       // MSG_MORE
     // Connection: close, in a read worker or where the caller keeps it
     // (rh_keep_ok); the bytes read past this request are the next one's
     let ka = 0;
-    if rwp_role == 1 || rh_keep_ok == 1 {
+    if rwp_role == RwpRole.Worker || rh_keep_ok == RhKeep.Keep {
         ka = rwp_keep(body);
     }
     rh_used = end;

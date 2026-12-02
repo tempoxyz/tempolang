@@ -277,7 +277,7 @@ const PF_MSGN = 256;
 fn pf_block() -> u64 {
     pf_at = rs_head;
     if rpc_np < 3 {
-        if rs_have == 0 {
+        if rs_have == RsHave.Empty {
             return rpc_fail(1, 32000, rm_nostate, 32);
         }
         return 0;
@@ -304,7 +304,7 @@ fn pf_block() -> u64 {
     if rpc_bad == 1 {
         return rpc_inv();
     }
-    if rs_have == 0 {
+    if rs_have == RsHave.Empty {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
     if s == RS_NONE {

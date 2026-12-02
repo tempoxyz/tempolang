@@ -9,7 +9,13 @@
 @trusted("refinement checker: test-only driver code") fn sf_exec_full() -> u64 { return 0; }
 var if_nohist: u64;
 var if_root_here: u64;
-var if_par_veto: u64;
+// the machine of src-tl/node/iface.tl (if_par_veto)
+machine IfParVeto {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var if_par_veto: IfParVeto;
 @trusted("refinement checker: test-only driver code") fn imp_env(key: u64, klen: u64, def: u64) -> u64 { return def; }
 
 var rkd_name: [u8; 8] = "disk3";

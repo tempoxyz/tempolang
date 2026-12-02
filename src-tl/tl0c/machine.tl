@@ -1893,13 +1893,14 @@ fn mc_tok_out(i: u64) -> u64 {
             let pk = mc_pl[0];
             let pm = mc_pl[1];
             let pb = mc_pl[2];
+            // a bare array name: EN_MAXE, which no enum id reaches
             if mc_pl[6] {
-                pm = 256;
+                pm = EN_MAXE;
             }
             if i1 > i0 {
                 mc_expr_d(ASM_MAX_DEPTH, i0, i1, s, 0);
             }
-            if pm == 256 {
+            if pm == EN_MAXE {
                 if mc_err(261, mc_line(t)) {
                     en_sym(pb % SYM_CAP);
                     mc_m(7);

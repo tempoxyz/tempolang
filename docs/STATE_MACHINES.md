@@ -1632,7 +1632,7 @@ var xe_mode: XeModeOk;                  // a store elsewhere (refck_x3's) is 115
 ### TL_XE_VERIFY (0 / 1 / 2): a peer block's leading hot run on the kernel
 - Where: xe_x3v.tl:85 x3v_enabled (key :68). Hooks xe_vfy_begin :426 and xe_vfy_end :531, called at node/voter.tl:1078-1080 around a peer block's imp_execute.
 - Globals: x3v_on (:69: 0 unread, 1 off, 2 on), x3v_log (:70: TL_XE_VERIFY=2 also prints an XVB line per block).
-- Default: off. 1 and 2 are on. Other values are off.
+- Default: on with TL_XE=3 (x3v_enabled reads TL_XE for it), off under any other TL_XE. 0 is off, 1 and 2 are on, other values are off.
 - Effective only if xe_mode == 3, xpp_busy == 0 and x3v_enabled (:430). With xe_x4 == 1 it counts xv_fall and returns (:433-436: Z builds only the leader's receipts). The import's xok must also be 2 (import.tl:6526).
 - Owner: the consensus process when it verifies a peer's block. That is any validator while it is not running its own proposal, not a "follower" role check: nothing tests a role, only xpp_busy.
 - Rejected combinations: none at startup. TL_XE_VERIFY with TL_XE != 3, or with TL_XE=4, is silently a no-op.
@@ -1642,17 +1642,17 @@ var xe_mode: XeModeOk;                  // a store elsewhere (refck_x3's) is 115
 
 ### TL_XE_GOSSIP: gossip admitted hot tx to peers
 - Where: xe_src_adm.tl:190 xsa_gos_on (key :185), read in xsa_pump :155 and used in xsa_gossip :204. Also read *raw* (xsa_gos == 2, without calling xsa_gos_on) in xe_src_gone, xe_src.tl:531.
-- Global: xsa_gos (xe_src_adm.tl:186: 0 unread, 1 off, 2 on). Default off. Only exactly 1 turns it on.
+- Global: xsa_gos, the machine XsaGos (Unread, Off = 1, On = 2; Unread -> Off -> On). Default off. Only exactly 1 turns it on.
 - Linked only with XSV_ADM = 1 (STATE_FILES=xe validator), and it runs only while admission feeds the pipeline (xin_src_on, i.e. TL_XE_SRC=1).
 - Enables: hot admitted tx are sent to peers as they reach L's queue. A peer's finalized inclusion frees our copy (xe_src_gone: mp_was_included).
 - Owner: L (consensus process). Admission's own process does not gossip.
 - Invariants: xe_src_gone relies on xsa_pump having resolved xsa_gos first. Before that it reads 0 and treats gossip as off, which is safe: it only skips an early free. Meaningful only with several validators and TL_XE_SRC=1, and neither is checked.
-- Typed today: nothing.
-- Proposed explicit form: resolve it with the mode, and make xe_src.tl:531 call xsa_gos_on() or read the resolved record (byte-identical only in the read-the-record form, if the field keeps the same encoding).
+- Typed today: the machine XsaGos (docs/STATE_MACHINES_PIPELINE.md, "Machines landed"); xe_src_gone still reads the place without resolving it first (an Unread read means off).
+- Next: resolve it with the mode, and make xe_src_gone call xsa_gos_on() (not byte-identical).
 
 ### TL_XE_SRC and TL_XE_ADM_PROC: who admits, and in which process
 - Where: TL_XE_SRC is read in xin_want (xe_in.tl:428, key :205), called from spv_start (node/spv.tl:87) and xin_listen (xe_in.tl:439). TL_XE_ADM_PROC is read three times: xin_init :358 (sets xin_aon), xin_listen :444 (reserves the core) and nowhere it is cached between them.
-- Globals: xin_on (:116), xin_aon (:130), xin_role (:129: 0 none, 1 admission+leader or leader only when xin_aon, 2 worker, 3 admission's own process), xin_apid, xi_wpid.
+- Globals: xin_on (:116), xin_aon (:130), xin_role (XinRole: None, Lead = 1 admission+leader or leader only when xin_aon, Worker = 2, Adm = 3 admission's own process), xin_apid, xi_wpid.
 - Defaults: SRC=0 (today's mempool intake and the v0 feed), ADM_PROC=1 (default on since 29a20b3).
 - Transitions (startup, consensus process):
 
@@ -1666,7 +1666,7 @@ var xe_mode: XeModeOk;                  // a store elsewhere (refck_x3's) is 115
 
 - Invariants: the pool size (xe_adm_size) and xin_aon are chosen before any fork, so every role holds the same values (xe_in.tl:121-123). After xin_afork the account index's single writer is admission's process (xi_wpid = pid, :500). The leader only finds (xi_get_ax). Pool slots below xin_alo belong to admission's process (xe_in.tl:2277, :2296). ADM_PROC without SRC=1 does nothing. SRC=1 needs the RPC on (vr_on) and no split mempool process (spv_role == 0); otherwise it is silently off.
 - Children: admission's own process inherits xin_aon and the sizes, and reads TL_XE_ADM_CPU itself (xe_in.tl:517). Front workers read no TL_XE*.
-- Typed today: XqBatch / XqP / XqC (`until fork`) for the rings, GasReady for the head facts, FrontReq for a worker's request. The *role* (xin_role) and xin_aon are plain globals.
+- Typed today: XqBatch / XqP / XqC (`until fork`) for the rings, GasReady for the head facts, FrontReq for a worker's request. The role is the machine XinRole (docs/STATE_MACHINES_PIPELINE.md, "Machines landed"); xin_aon is a plain global.
 - Proposed explicit form: `unit XinRole = xin_role_of until fork`, minted per process after its fork in the way XqP/XqC are. xin_aon would be resolved once and stored, so xin_listen's re-read at :444 reads xin_aon (xin_listen runs before xin_init today, so the resolution has to move ahead of both). The unit is erased. The ordering change is a small code change that is not byte-identical.
 
 ### Sizing and test knobs (no state machine of their own)

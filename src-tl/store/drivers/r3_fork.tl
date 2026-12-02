@@ -26,6 +26,19 @@
 // canary) makes r3's own shared map read-only, so every worker faults at
 // its first write and the parent must stop on the dead workers (an error
 // or a halt) instead of waiting: it must fail.
+//
+// Mode 14 (r3_fork 0 14 THP): madvise over r3's pool r3_pw, a global array
+// that need not start on a page (store/r3_sys.tl r3s_madv): r3s_huge over
+// the whole pool must return 0 (THP 1) or -22 EINVAL (THP 0: a kernel
+// without transparent huge pages), r3s_populate of r3_alloc's first
+// populate-ahead window 0, and of a 32 MiB window at an odd offset 8 GiB in
+// (untouched) 0, faulting its 8,191 whole pages in: getrusage's minor
+// faults rise by at least 8,191 in the madvise (16 with THP 1, where the
+// window may fault in as 2 MiB pages) and by under 64 over one read in
+// each of those pages after it; spans under a page (no whole page
+// in them) return 0 with no call. Prints "r3_madv off= huge= pop=
+// flt_pop= flt_read= ok=" (off: the pool's start within its page; huge
+// and pop as negated results) and exits 1 unless ok.
 
 var f_arg: [u8; 32];
 var f_a: [u8; 32];
@@ -209,6 +222,9 @@ fn main() -> u64 {
     }
     if mode == 12 || mode == 13 {
         return k_main(mode);
+    }
+    if mode == 14 {
+        return m_main(f_num(3, 0));
     }
     if r > 16 {
         r = 16;
@@ -822,6 +838,81 @@ fn k_main(mode: u64) -> u64 {
     put(10);
     flush();
     if ok == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// ---- mode 14: madvise over r3's pool (r3s_huge, r3s_populate) ----
+
+@total fn m_say(k: u64, v: u64) -> u64 {
+    put(' ');
+    if k == 0 {
+        put('o'); put('f'); put('f');
+    } else if k == 1 {
+        put('h'); put('u'); put('g'); put('e');
+    } else if k == 2 {
+        put('p'); put('o'); put('p');
+    } else if k == 3 {
+        put('f'); put('l'); put('t'); put('_'); put('p'); put('o'); put('p');
+    } else if k == 4 {
+        put('f'); put('l'); put('t'); put('_'); put('r'); put('e'); put('a'); put('d');
+    } else {
+        put('o'); put('k');
+    }
+    put('=');
+    put_num(v);
+    return 0;
+}
+
+fn m_main(thp: u64) -> u64 {
+    let p = r3_pool();
+    let ok = 1;
+    let hw = 0;
+    if thp == 0 {
+        hw = 18446744073709551594;
+    }
+    let h = r3s_huge(p, R3_PB);
+    if h != hw {
+        ok = 0;
+    }
+    if r3s_populate(mpt_sl(p, R3_PB, 33554432, 33554432), 33554432) != 0 {
+        ok = 0;
+    }
+    let o = 8589934593;
+    let f0 = r3s_minflt();
+    let e = r3s_populate(mpt_sl(p, R3_PB, o, 33554432), 33554432);
+    let f1 = r3s_minflt();
+    let x = 0;
+    let k = 1;
+    while k < 8192 fuel 8191 {
+        x = x | pf_r64(p, R3_PB, 8589934592 + k * 4096);
+        k = k + 1;
+    }
+    let f2 = r3s_minflt();
+    // with THP the window faults in as 2 MiB pages: 32 MiB, at least 16
+    let fmin = 8191;
+    if thp == 1 {
+        fmin = 16;
+    }
+    if e != 0 || x != 0 || wsub(f1, f0) < fmin || wsub(f2, f1) >= 64 {
+        ok = 0;
+    }
+    let s1 = mpt_sl(p, R3_PB, 8589934593, 4095);
+    let s2 = mpt_sl(p, R3_PB, 8589942785, 4095);
+    if r3s_populate(s1, 4095) != 0 || r3s_huge(s2, 4095) != 0 {
+        ok = 0;
+    }
+    put('r'); put('3'); put('_'); put('m'); put('a'); put('d'); put('v');
+    m_say(0, p & 4095);
+    m_say(1, wsub(0, h));
+    m_say(2, wsub(0, e));
+    m_say(3, wsub(f1, f0));
+    m_say(4, wsub(f2, f1));
+    m_say(5, ok);
+    put(10);
+    flush();
+    if ok != 1 {
         return 1;
     }
     return 0;

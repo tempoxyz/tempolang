@@ -79,7 +79,13 @@ var sj_codelen: [u64; SV_MAXJ];
 var sj_w1: u64;        // 32 per entry: old balance or old slot value
 var sj_w2: u64;        // 32 per entry: old code hash
 var sv_empty_ch: u64;  // keccak("")
-var sv_loading: u64;
+// A prestate load runs (On): no journal entries.
+machine SvLoad {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var sv_loading: SvLoad;
 
 fn sv_init() -> u64 {
     if sv_ready == 1 {
@@ -186,7 +192,7 @@ fn sv_init() -> u64 {
 }
 
 fn sj_push(kind: SvJournal, idx: u64) -> u64 {
-    if sv_loading == 1 {
+    if sv_loading == SvLoad.On {
         return 0;
     }
     if sj_n >= SV_MAXJ {
@@ -228,7 +234,7 @@ fn sj_push(kind: SvJournal, idx: u64) -> u64 {
 
 @span(addr20, 20) fn sv_get(addr20: u64) -> u64 {
     let i = sv_find(addr20);
-    if i == SV_NONE && sv_loading == 0 && ws_live == 1 {
+    if i == SV_NONE && sv_loading == SvLoad.Off && ws_live == WsLive.Open {
         i = ws_load(addr20);
     }
     if i == SV_NONE {
@@ -239,7 +245,7 @@ fn sj_push(kind: SvJournal, idx: u64) -> u64 {
 
 // Saves account i's fields in the journal before a change.
 @unspecced("journals sv_nonce[i] into sj_nonce[j]: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") fn sv_save(i: u64) -> u64 {
-    if sv_loading == 1 {
+    if sv_loading == SvLoad.On {
         return 0;
     }
     if i >= SV_MAXA {
@@ -266,7 +272,7 @@ fn sj_push(kind: SvJournal, idx: u64) -> u64 {
     if sv_st[i] == st && sv_wiped[i] == wiped {
         return 0;
     }
-    if sv_loading == 0 {
+    if sv_loading == SvLoad.Off {
         let j = sj_push(SvJournal.Flag, i);
         if j >= SV_MAXJ {
             exit(SV_HALT);
@@ -368,9 +374,9 @@ fn prestate_reset() -> u64 {
     ss_trunc(0);
     sj_n = 0;
     ws_init();
-    ws_first = 1;
-    ws_have = 0;
-    ws_live = 0;
+    ws_first = WsFirst.First;
+    ws_have = WsHave.No;
+    ws_live = WsLive.Closed;
     return 0;
 }
 
@@ -381,7 +387,7 @@ fn prestate_reset() -> u64 {
     if sv_find(addr20) != SV_NONE {
         return 0;
     }
-    sv_loading = 1;
+    sv_loading = SvLoad.On;
     let i = sv_add(addr20);
     if i >= SV_MAXA {
         exit(SV_HALT);
@@ -395,13 +401,13 @@ fn prestate_reset() -> u64 {
         sv_codelen[i] = code_len;
         keccak256(c, code_len, sv_hp(i));
     }
-    sv_loading = 0;
+    sv_loading = SvLoad.Off;
     return 0;
 }
 
 @span(addr20, 20, key32, 32, val32, 32) fn prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
     sv_init();
-    sv_loading = 1;
+    sv_loading = SvLoad.On;
     let a = sv_get(addr20);
     if ss_find(a, key32) == SV_NONE {
         if ss_n >= SV_MAXS {
@@ -418,7 +424,7 @@ fn prestate_reset() -> u64 {
         ss_link(s);
         ss_n = s + 1;
     }
-    sv_loading = 0;
+    sv_loading = SvLoad.Off;
     return 0;
 }
 
@@ -432,7 +438,13 @@ fn prestate_reset() -> u64 {
 var ws_gen: u64;
 var ws_post: u64;
 var ws_post_gen: u64;
-var ws_post_ok: u64;
+// The post-state trie of the last root is kept for proofs (Yes).
+machine WsPost {
+    No, Yes = 1;
+    * -> No;
+    * -> Yes;
+}
+var ws_post_ok: WsPost;
 var ws_post_st: u64;          // SV_MAXA u64
 
 // A simulated block (eth_call, estimateGas, the pool's checks: parent root
@@ -440,7 +452,15 @@ var ws_post_st: u64;          // SV_MAXA u64
 // its nodes are allocated above a mark that bk_state_abort goes back to (no
 // node is changed in place: puts are functional and resolving decodes a
 // new node), so eth_getProof still answers after it.
-var ws_sim: u64;              // 1 while such a block is open
+// A simulated block over the kept trie: Off, Open, or Rooted (its root replaced the kept trie).
+machine WsSim {
+    Off, Open = 1, Rooted = 2;
+    * -> Off;
+    * -> Open;
+    Open -> Rooted;
+    Rooted -> Rooted;
+}
+var ws_sim: WsSim;              // 1 while such a block is open
 var ws_sim_n: u64;            // the mark: wn_n, wt_dp, wt_missing, wt_need_n
 var ws_sim_dp: u64;
 var ws_sim_miss: u64;
@@ -452,15 +472,15 @@ fn bk_state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
     sv_init();
     ws_init();
     sj_n = 0;
-    ws_sim = 0;
+    ws_sim = WsSim.Off;
     // parent_root32 0 (no pointer: the RPC's simulations) reads as the zero root
     let pz = 1;
     if parent_root32 != 0 {
         mem_copy(ws_valp(), parent_root32, 32);
         pz = ws_is_zero(ws_valp(), 32);
     }
-    if pz == 1 && ws_post_ok == 1 && ws_post_gen == ws_gen && number == wadd(ws_num, 1) {
-        ws_sim = 1;
+    if pz == 1 && ws_post_ok == WsPost.Yes && ws_post_gen == ws_gen && number == wadd(ws_num, 1) {
+        ws_sim = WsSim.Open;
         ws_sim_n = wn_n;
         ws_sim_dp = wt_dp;
         ws_sim_miss = wt_missing;
@@ -472,7 +492,7 @@ fn bk_state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
     }
     ws_num = number;
     ws_beg_miss = wt_missing;
-    if pz == 1 && ws_have == 1 {
+    if pz == 1 && ws_have == WsHave.Yes {
         mem_copy(ws_parent, ws_wroot, 32);
     } else if parent_root32 == 0 {
         sv_zero(ws_parentp(), 32);
@@ -480,8 +500,8 @@ fn bk_state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
         mem_copy(ws_parent, parent_root32, 32);
     }
     ws_ptrie = wt_trie(ws_parentp());
-    ws_live = 1;
-    ws_ext_bad_blk = 0;
+    ws_live = WsLive.Open;
+    ws_ext_bad_blk = WsExtBlk.Clean;
     return IfRes.Ok;
 }
 
@@ -491,7 +511,7 @@ fn bk_state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
     if i >= SV_MAXA {
         exit(SV_HALT);
     }
-    if sv_loading == 0 {
+    if sv_loading == SvLoad.Off {
         let j = sj_push(SvJournal.Cc, i);
         if j >= SV_MAXJ {
             exit(SV_HALT);
@@ -525,7 +545,7 @@ fn bk_state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
             return IfRes.Ok;
         }
     }
-    if ws_live == 0 {
+    if ws_live == WsLive.Closed {
         if if_state_hf < IF_HF_T14 {
             return IfRes.Ok;
         }
@@ -536,7 +556,7 @@ fn bk_state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
         return IfRes.Ok;
     }
     if r != 1 {
-        if ws_leaf_bad == 1 {
+        if ws_leaf_bad == WsLeaf.Bad {
             return IfRes.Invalid;
         }
         return IfRes.Unavailable;
@@ -556,7 +576,7 @@ fn bk_state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
 @unspecced("if_nonce is the stored account nonce (sv_nonce[i]): no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     sv_init();
     let i = sv_find(addr20);
-    if i == SV_NONE && ws_live == 1 {
+    if i == SV_NONE && ws_live == WsLive.Open {
         i = ws_load(addr20);
     }
     if i == SV_NONE {
@@ -613,7 +633,7 @@ fn bk_state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
         }
     }
     sv_zero(out32, 32);
-    if ws_live == 1 && ws_sload(addr20, slot32, out32) == 1 {
+    if ws_live == WsLive.Open && ws_sload(addr20, slot32, out32) == 1 {
         sv_get(addr20);
         prestate_slot(addr20, slot32, out32);
     }
@@ -771,26 +791,26 @@ fn state_root_pre() -> u64 {
 }
 
 fn state_root(out32: u64) -> u64 {
-    if ws_sim == 1 {
+    if ws_sim == WsSim.Open {
         // the kept trie gives way to the simulated block's
-        ws_sim = 2;
+        ws_sim = WsSim.Rooted;
     }
     return ws_root(out32);
 }
 
 fn bk_state_commit() -> u64 {
     sj_n = 0;
-    if ws_sim == 1 {
+    if ws_sim == WsSim.Open {
         // committed without a root: the kept trie is no longer the state's
         ws_gen = wadd(ws_gen, 1);
     }
-    ws_sim = 0;
+    ws_sim = WsSim.Off;
     return IfRes.Ok;
 }
 
 fn bk_state_abort() -> u64 {
     let r = state_revert(0);
-    if ws_sim == 1 {
+    if ws_sim == WsSim.Open {
         let sn = ws_sim_n;
         if sn <= WT_MAXN {
             wn_n = sn;
@@ -799,12 +819,12 @@ fn bk_state_abort() -> u64 {
         wt_missing = ws_sim_miss;
         wt_need_n = ws_sim_need;
         ws_num = ws_sim_num;
-    } else if ws_sim == 2 {
+    } else if ws_sim == WsSim.Rooted {
         // its root replaced the kept trie: nothing to prove from now
-        ws_post_ok = 0;
+        ws_post_ok = WsPost.No;
         ws_gen = wadd(ws_gen, 1);
     }
-    ws_sim = 0;
+    ws_sim = WsSim.Off;
     return r;
 }
 
@@ -818,8 +838,21 @@ var sv_st: [u8; SV_MAXA];     // SVS_*: existence this block
 var sv_wiped: [u8; SV_MAXA];  // destroyed this block: parent storage discarded (stays 1 when recreated)
 var ss_dirty: [u8; SV_MAXS];  // slot written this block
 var ws_ready: u64;
-var ws_first: u64;            // the next W line is the block's root node
-var ws_have: u64;
+// The next W line is the block's root node (First) or not.
+machine WsFirst {
+    Rest, First = 1;
+    * -> First;
+    First -> Rest;
+    Rest -> Rest;
+}
+var ws_first: WsFirst;            // the next W line is the block's root node
+// The block's witness root was read (Yes).
+machine WsHave {
+    No, Yes = 1;
+    * -> No;
+    * -> Yes;
+}
+var ws_have: WsHave;
 var ws_wroot: StateRoot;            // 32: root of the first W line
 var ws_parent: StateRoot;           // 32: the parent state root
 var ws_post_root: StateRoot;        // 32: ws_post's root (rpc_proof_sparse.tl checks it against the header)
@@ -832,19 +865,46 @@ var ws_bal: u64;              // 32
 var ws_sroot: StorageRoot;            // 32
 var ws_ch: u64;               // 32
 var ws_cc: u64;               // 32: the leaf's config commitment (zero: no extension)
-var ws_leaf_bad: u64;         // 1: the last leaf ws_acct_leaf decoded has an extension Tempo rejects
+// The last leaf ws_acct_leaf decoded: Ok, or Bad (an extension Tempo rejects).
+machine WsLeaf {
+    Ok, Bad = 1;
+    * -> Ok;
+    Ok -> Bad;
+    Bad -> Bad;
+}
+var ws_leaf_bad: WsLeaf;         // 1: the last leaf ws_acct_leaf decoded has an extension Tempo rejects
 var ws_ext_bad: u64;          // such leaves seen (all blocks)
-var ws_ext_bad_blk: u64;      // 1: one was seen this block (state_root is unavailable)
+// This block met a rejected leaf extension (Bad: its state root is unavailable).
+machine WsExtBlk {
+    Clean, Bad = 1;
+    * -> Clean;
+    * -> Bad;
+}
+var ws_ext_bad_blk: WsExtBlk;      // 1: one was seen this block (state_root is unavailable)
 var ws_zero32: u64;           // 32 zero bytes
 var ws_val: u64;              // 32
 var ws_trimmed: u64;
 var ws_missing_blocks: u64;
-var ws_live: u64;             // the parent trie is open (bk_state_begin_block)
+// The parent trie is Open (bk_state_begin_block) or Closed.
+machine WsLive {
+    Closed, Open = 1;
+    * -> Closed;
+    * -> Open;
+}
+var ws_live: WsLive;             // the parent trie is open (bk_state_begin_block)
 var ws_num: BlockNum;
 var ws_read_miss: u64;          // witness misses on reads (all blocks)
 const WS_DEBUG = 0;           // 1: print this block's write set (wx/wy) and misses
 var ws_need_acct: u64;        // index of the account whose trie missed a node
-var ws_need_storage: u64;     // 1: its storage trie, 0: the account trie
+// Where the trie of account ws_need_acct missed a node: the account trie (Account), its storage trie (Storage), its account leaf (Leaf) or its storage root's walk (Walk).
+machine WsNeed {
+    Account, Storage = 1, Leaf = 7, Walk = 8;
+    * -> Account;
+    * -> Storage;
+    * -> Leaf;
+    * -> Walk;
+}
+var ws_need_storage: WsNeed;     // 1: its storage trie, 0: the account trie
 
 fn ws_init() -> u64 {
     if ws_ready == 1 {
@@ -957,10 +1017,10 @@ fn ws_init() -> u64 {
 fn witness_node(p: u64, n: u64) -> u64 {
     ws_init();
     let h = wt_add(p, n);
-    if ws_first == 1 {
+    if ws_first == WsFirst.First {
         mem_copy(ws_wroot, h, 32);
-        ws_have = 1;
-        ws_first = 0;
+        ws_have = WsHave.Yes;
+        ws_first = WsFirst.Rest;
     }
     return 0;
 }
@@ -988,8 +1048,8 @@ fn witness_node(p: u64, n: u64) -> u64 {
 // or the leaf's extension is one Tempo rejects (ws_leaf_bad = 1).
 @unspecced("ws_nonce is decoded from a trie leaf: no term names a decoded field") @span(addr20, 20) fn ws_acct_leaf(addr20: u64) -> u64 {
     ws_init();
-    ws_leaf_bad = 0;
-    if ws_ptrie == 0 && ws_have == 0 {
+    ws_leaf_bad = WsLeaf.Ok;
+    if ws_ptrie == 0 && ws_have == WsHave.No {
         return 2;
     }
     wt_hkey(addr20, 20, ws_keyp());
@@ -1024,9 +1084,9 @@ fn witness_node(p: u64, n: u64) -> u64 {
     mem_copy(ws_ch, wt_ip, 32);
     sv_zero(ws_ccp(), 32);
     if q < qe && ws_ext(q, qe) == 0 {
-        ws_leaf_bad = 1;
+        ws_leaf_bad = WsLeaf.Bad;
         ws_ext_bad = wadd(ws_ext_bad, 1);
-        ws_ext_bad_blk = 1;
+        ws_ext_bad_blk = WsExtBlk.Bad;
         return 2;
     }
     return 1;
@@ -1057,7 +1117,7 @@ fn ws_ext(q: u64, qe: u64) -> u64 {
     if ws_acct_leaf(addr20) != 1 {
         return SV_NONE;
     }
-    sv_loading = 1;
+    sv_loading = SvLoad.On;
     let i = sv_add(addr20);
     if i >= SV_MAXA {
         exit(SV_HALT);
@@ -1065,7 +1125,7 @@ fn ws_ext(q: u64, qe: u64) -> u64 {
     sv_nonce[i] = ws_nonce;
     mem_copy(sv_bp(i), ws_bal, 32);
     mem_copy(sv_hp(i), ws_ch, 32);
-    sv_loading = 0;
+    sv_loading = SvLoad.Off;
     return i;
 }
 
@@ -1134,7 +1194,7 @@ fn ws_ext(q: u64, qe: u64) -> u64 {
 @span(addr20, 20) fn bk_state_exists(addr20: u64) -> u64 {
     sv_init();
     let i = sv_find(addr20);
-    if i == SV_NONE && ws_live == 1 {
+    if i == SV_NONE && ws_live == WsLive.Open {
         i = ws_load(addr20);
         if i != SV_NONE {
             return 1;
@@ -1152,7 +1212,7 @@ fn ws_ext(q: u64, qe: u64) -> u64 {
     if sv_st[i] == SvStatus.Live {
         return 1;
     }
-    if ws_live == 1 {
+    if ws_live == WsLive.Open {
         let r = ws_acct_leaf(addr20);
         if r == 1 {
             return 1;
@@ -1178,7 +1238,7 @@ fn ws_ext(q: u64, qe: u64) -> u64 {
 @span(addr20, 20) fn bk_state_has_storage(addr20: u64) -> u64 {
     sv_init();
     let i = sv_find(addr20);
-    if i == SV_NONE && ws_live == 1 {
+    if i == SV_NONE && ws_live == WsLive.Open {
         i = ws_load(addr20);
     }
     let dirty = 0;
@@ -1203,7 +1263,7 @@ fn ws_ext(q: u64, qe: u64) -> u64 {
             return 0;
         }
     }
-    if ws_live == 0 {
+    if ws_live == WsLive.Closed {
         return 0;
     }
     let r = ws_acct_leaf(addr20);
@@ -1307,7 +1367,7 @@ fn ws_root(out32: u64) -> u64 {
     if ws_post_st == 0 {
         ws_post_st = rt_alloc(WS_POSTB);
     }
-    ws_post_ok = 0;
+    ws_post_ok = WsPost.No;
     let i = 0;
     while i < sv_n fuel SV_MAXA {
         store64(ws_postp() + 8 * i, 0);
@@ -1326,7 +1386,7 @@ fn ws_root(out32: u64) -> u64 {
             let f = ws_acct_leaf(a20);
             if wt_missing > mm {
                 ws_need_acct = i;
-                ws_need_storage = 7;
+                ws_need_storage = WsNeed.Leaf;
             }
             wt_hkey(a20, 20, ws_keyp());
             if f != 1 || sv_wiped[i] == 1 {
@@ -1350,7 +1410,7 @@ fn ws_root(out32: u64) -> u64 {
                             st = wt_del(st, ws_skeyp(), 64, 0);
                             if wt_need_n > m0 {
                                 ws_need_acct = i;
-                                ws_need_storage = 1;
+                                ws_need_storage = WsNeed.Storage;
                                 ws_tag_needs(m0, i * 2 + 1);
                             }
                         } else {
@@ -1365,9 +1425,9 @@ fn ws_root(out32: u64) -> u64 {
                     wt_root(st, ws_sroot);
                     store64(ws_postp() + 8 * i, wadd(st, 1));
                 }
-                if wt_missing > mm && ws_need_storage != 1 {
+                if wt_missing > mm && ws_need_storage != WsNeed.Storage {
                     ws_need_acct = i;
-                    ws_need_storage = 8;
+                    ws_need_storage = WsNeed.Walk;
                 }
                 let v = wt_alloc(192);
                 let vl = ws_leaf(i, f, v);
@@ -1376,7 +1436,7 @@ fn ws_root(out32: u64) -> u64 {
                     root = wt_del(root, ws_keyp(), 64, 0);
                     if wt_need_n > m1 {
                         ws_need_acct = i;
-                        ws_need_storage = 0;
+                        ws_need_storage = WsNeed.Account;
                         ws_tag_needs(m1, i * 2);
                     }
                 } else {
@@ -1390,7 +1450,7 @@ fn ws_root(out32: u64) -> u64 {
         i = i + 1;
     }
     wt_root(root, out32);
-    if ws_ext_bad_blk == 1 {
+    if ws_ext_bad_blk == WsExtBlk.Bad {
         ws_missing_blocks = wadd(ws_missing_blocks, 1);
         return IfRes.Unavailable;
     }
@@ -1401,7 +1461,7 @@ fn ws_root(out32: u64) -> u64 {
     ws_post = root;
     mem_copy(ws_post_root, out32, 32);
     ws_post_gen = ws_gen;
-    ws_post_ok = 1;
+    ws_post_ok = WsPost.Yes;
     return IfRes.Ok;
 }
 

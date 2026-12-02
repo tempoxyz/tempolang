@@ -139,6 +139,50 @@ fn rpc_sel0(by_hash: u64) -> u64 {
     return load64(h32) | 1;
 }
 
+// ---- the summary ring (rsl_) ------------------------------------------------
+// Every stored block also gets a summary in a second ring (node/rpc.tl
+// rsl_put, at rs_link): its RS_HDR-byte header (RS_F_LEAN in its flags, the
+// raw block's length at + 72), its transactions' hashes (32 bytes each) and
+// the raw block with an empty transaction list. Once the full record is
+// evicted (the RPC ring holds rs_cap bytes, a few seconds of a load), the
+// summary still answers eth_getBlockBy*(_, false), the transaction counts,
+// eth_getHeaderBy*, eth_getUncleCountBy* and debug_getRawHeader, the same
+// bytes as the full record gave; every other method answers as for a block
+// the store does not hold. A summary's slot is RS_SLOTS + the block number's
+// slot: rs_rec, rs_at and rs_raw read it from the summary ring, and rs_slot
+// and rs_by_hash give it only while rs_lean_ok is Lean (those methods' block
+// selection). About 32 bytes a transaction: RSL_CAP holds 30M.
+const RSL_CAP = 1073741824;
+const RSL_MAX = 17179869184;
+const RS_F_LEAN = 8;
+var rsl_mem: u64;
+var rsl_cap: u64;
+var rsl_head_off: Off;
+var rsl_num: [u64; RS_SLOTS];  // number + 1 of the summary in the slot, 0 empty
+var rsl_off: [Off; RS_SLOTS];
+var rsl_len: [Len; RS_SLOTS];
+var rsl_fs: [u64; RS_SLOTS];   // slots in write order (ring) and their offsets
+var rsl_fo: [u64; RS_SLOTS];
+var rsl_ft: u64;
+@capacity(RS_SLOTS, evict) var rsl_fn: u64;
+// Lean: rs_slot and rs_by_hash may give a summary (the methods it answers).
+machine RsLean {
+    Full, Lean;
+    Full -> Lean;
+    Lean -> Full;
+    Full -> Full;
+    Lean -> Lean;
+}
+var rs_lean_ok: RsLean;
+
+// 1 when the summary ring holds block n.
+@total fn rsl_has(n: u64) -> u64 {
+    if rsl_num[n % RS_SLOTS] == wadd(n, 1) {
+        return 1;
+    }
+    return 0;
+}
+
 // The record of slot s: its RS_HDR-byte header (its number must be checked
 // by the caller; a slot past the ring halts).
 @span(return, 80) fn rs_rec(s: u64) -> u64 {
@@ -147,12 +191,31 @@ fn rpc_sel0(by_hash: u64) -> u64 {
             return mem_sl(rs_mem, RS_MAX, rs_off[s], 80);
         }
     }
+    if s >= RS_SLOTS && rsl_mem != 0 {
+        let ls = s - RS_SLOTS;
+        if ls < RS_SLOTS {
+            let b = rsl_off[ls];
+            if rsl_len[ls] >= 80 && b <= RSL_MAX - 80 {
+                return mem_sl(rsl_mem, RSL_MAX, b, 80);
+            }
+        }
+    }
     rt_fatal(99);
     return mem_sl(bufaddr(rs_halt), 128, 0, 80);
 }
 
 // The n bytes at offset o of slot s's record (halts past its rs_len).
 @span(return, n) fn rs_at(s: u64, o: u64, n: u64) -> u64 {
+    if s >= RS_SLOTS && rsl_mem != 0 {
+        let ls = s - RS_SLOTS;
+        if ls < RS_SLOTS {
+            let b = rsl_off[ls];
+            let l = rsl_len[ls];
+            if b <= RSL_MAX && l <= RSL_MAX - b && o <= l && n <= l - o {
+                return mem_sl(rsl_mem, RSL_MAX, b + o, n);
+            }
+        }
+    }
     if s < RS_SLOTS {
         let b = rs_off[s];
         let l = rs_len[s];
@@ -181,6 +244,9 @@ fn rpc_sel0(by_hash: u64) -> u64 {
         rt_fatal(99);
         return mem_sl(bufaddr(rs_halt), 128, 0, n);
     }
+    if s >= RS_SLOTS {
+        return rs_at(s, RS_HDR + ntx * 32, n);
+    }
     return rs_at(s, RS_HDR + ntx * RS_TX, n);
 }
 
@@ -191,6 +257,23 @@ var rpc_rs: u64;
 }
 fn rpc_ntx() -> u64 {
     return load64(rs_rec(rpc_rs) + 8);
+}
+
+// Tx k's hash in the open block's record or summary (k < ntx, else halts).
+@span(return, 32) fn rpc_txh(k: u64) -> u64 {
+    if rpc_rs >= RS_SLOTS && k < rpc_ntx() && k <= 4294967296 {
+        return rs_at(rpc_rs, RS_HDR + k * 32, 32);
+    }
+    // a record's entry (rpc_txe halts past the block's transactions)
+    return mem_sl(rpc_txe(k), 128, 32, 32);
+}
+
+// The open block's raw length: a summary keeps it at + 72.
+fn rpc_rawlen() -> u64 {
+    if rpc_rs >= RS_SLOTS {
+        return load64(rpc_hdr() + 72);
+    }
+    return load64(rpc_hdr() + 16);
 }
 
 // Tx k's RS_TX-byte entry in the open block's record (k < ntx, else halts).
@@ -264,7 +347,11 @@ fn rpc_head_json(full: u64) -> u64 {
 @total fn rs_slot(n: u64) -> u64 {
     let s = n % RS_SLOTS;
     let v = rs_num[s];
-    if rs_have == 0 || n > rs_head || v == 0 || v - 1 != n {
+    if rs_have == RsHave.Empty || n > rs_head || v == 0 || v - 1 != n {
+        // its summary, for the methods it answers (rs_lean_ok)
+        if rs_lean_ok == RsLean.Lean && rs_have == RsHave.Stored && n <= rs_head && rsl_has(n) == 1 {
+            return RS_SLOTS + s;
+        }
         return RS_NONE;
     }
     return s;
@@ -302,11 +389,18 @@ fn rpc_head_json(full: u64) -> u64 {
 var rpc_bad: u64;
 var rpc_sel_num: u64;
 var rpc_sel_hash: u64;       // 1: selected by hash (EIP-1898)
-var rpc_sel_pend: u64;       // 1: "pending"
+// Pending: the block parameter was "pending".
+machine RpcSelPend {
+    Other, Pending;
+    Other -> Pending;
+    Pending -> Pending;
+    * -> Other;
+}
+var rpc_sel_pend: RpcSelPend;
 @total @span(a, n) @pre(n <= 268435456) fn rpc_sel_tag(a: u64, n: u64) -> u64 {
     rpc_bad = 0;
     rpc_sel_hash = 0;
-    rpc_sel_pend = 0;
+    rpc_sel_pend = RpcSelPend.Other;
     if n > 0 && load8(a) == '{' {
         if rq_get(a, n, rk_blockHash) == 1 {
             return rpc_sel_val(a, n, rq_voff, rq_vn, 1);
@@ -356,12 +450,12 @@ var rpc_sel_pend: u64;       // 1: "pending"
 // that is itself an object) is malformed, as reth's BlockNumberOrTag reads it.
 @total @span(a, n) @pre(n <= 268435456) fn rpc_sel_num_tag(a: u64, n: u64) -> u64 {
     if rq_is_str(a, n, rt_pending) == 1 {
-        rpc_sel_pend = 1;
+        rpc_sel_pend = RpcSelPend.Pending;
         rpc_sel_num = rs_head;
         return RS_NONE;
     }
     if rq_is_str(a, n, rt_latest) == 1 || rq_is_str(a, n, rt_finalized) == 1 || rq_is_str(a, n, rt_safe) == 1 {
-        if rs_have == 0 {
+        if rs_have == RsHave.Empty {
             rpc_sel_num = 0;
             return RS_NONE;
         }
@@ -424,7 +518,7 @@ var rpc_sel_pend: u64;       // 1: "pending"
 @total @span(a, n) @pre(n <= 268435456) fn rpc_sel_id(a: u64, n: u64) -> u64 {
     if n == 68 && load8(a) == '"' && load8(a + 1) == '0' && (load8(a + 2) == 'x' || load8(a + 2) == 'X') {
         rpc_sel_hash = 1;
-        rpc_sel_pend = 0;
+        rpc_sel_pend = RpcSelPend.Other;
         let s = rpc_sel_hashv(a, n);
         if s != RS_NONE {
             rpc_sel_num = load64(rs_rec(s));

@@ -176,12 +176,19 @@ const TRF_DEP = 1100;           // frame nesting: 1024 calls deep under the root
 
 // A tracer config flag: 1 for true; a value other than true, false or null
 // makes the config invalid (trq_cfg_bad, reth's "invalid tracer config").
-var trq_cfg_bad: u64;
+// Bad: the tracer config is invalid.
+machine TrqCfg {
+    Ok, Bad;
+    Ok -> Bad;
+    Bad -> Bad;
+    * -> Ok;
+}
+var trq_cfg_bad: TrqCfg;
 var rm_tracer_cfg: [u8; 24] = "invalid tracer config";
 @total @span(a, n) fn trq_flag(a: u64, n: u64) -> u64 {
     let b = (n == 4 && load8(a) == 't') || (n == 5 && load8(a) == 'f') || (n == 4 && load8(a) == 'n');
     if b == 0 {
-        trq_cfg_bad = 1;
+        trq_cfg_bad = TrqCfg.Bad;
     }
     return rq_true(a, n);
 }
@@ -256,7 +263,7 @@ fn trq_parse(i: u64) -> u64 {
     trq_diff = 0;
     trq_nocode = 0;
     trq_nost = 0;
-    trq_cfg_bad = 0;
+    trq_cfg_bad = TrqCfg.Ok;
     if i >= rpc_np || i >= 64 {
         return 0;
     }
@@ -386,7 +393,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
         j = j + 1;
     }
     imp_block_env(hdr);
-    trs_mode = 2;
+    trs_mode = TrsMode.Replay;
     let err = 0;
     if imp_env == 0 {
         err = 1;
@@ -400,7 +407,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
     while err == 0 && k <= last && k < ntx && k < rn && k < IMP_MAX_TX fuel IMP_MAX_TX {
         let t = rpc_tx_slot(k);
         let e = rpc_txe(k);
-        if trc_idx_on == 1 && k == want {
+        if trc_idx_on == TrcIdx.On && k == want {
             // debug_traceCall's txIndex: the call in the tx's place
             // (node/rpc_trace_call.tl)
             err = trc_idx_hook(imp_env);
@@ -419,7 +426,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
                 tr_steps_init();
                 ev_trace = 3;            // the struct logger's steps (node/rpc_trace_struct.tl)
             }
-            if trq_t == Tracer.Parity && rpt_vm == 1 {
+            if trq_t == Tracer.Parity && rpt_vm == RptAsk.Yes {
                 tr_steps_init();         // vmTrace (node/rpc_trace_parity.tl)
                 tr_st_vm = 1;
                 tr_st_stack = 0;
@@ -439,7 +446,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
         }
         tr_on = 0;
         ev_trace = 0;
-        if r != IfRes.Ok || trs_miss == 1 || if_bh_miss == 1 {
+        if r != IfRes.Ok || trs_miss == TrsMiss.Missed || if_bh_miss == 1 {
             err = 1;
         } else if if_success != load64(e + 88) || if_gas_used != load64(e + 104) {
             err = 2;
@@ -463,7 +470,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
     if block == 1 {
         rj_end_arr();
     }
-    trs_mode = 0;
+    trs_mode = TrsMode.Pass;
     mem_copy(imp_env, bufaddr(trp_env), BE_SIZE);
     if_state_hf = hf_save;
     mem_copy(if_bh, trp_bh, 256 * 32);
@@ -541,7 +548,7 @@ fn m_trace_tx() -> u64 {
     if trq_t == Tracer.Bad {
         return rpc_fail(1, 32603, rm_tracer, 32);
     }
-    if trq_cfg_bad == 1 {
+    if trq_cfg_bad == TrqCfg.Bad {
         return rpc_fail(1, 32602, rm_tracer_cfg, 24);
     }
     rs_pool_mark();
@@ -608,7 +615,7 @@ fn m_trace_block(by_hash: u64) -> u64 {
     if trq_t == Tracer.Bad {
         return rpc_fail(1, 32603, rm_tracer, 32);
     }
-    if trq_cfg_bad == 1 {
+    if trq_cfg_bad == TrqCfg.Bad {
         return rpc_fail(1, 32602, rm_tracer_cfg, 24);
     }
     rs_pool_mark();

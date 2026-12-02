@@ -1,0 +1,11 @@
+# xsa_gos_on storing On without first leaving Unread through Off (the
+# read-once order: Unread -> Off -> On). xsa_gos is a machine (XsaGos:
+# Unread -> Off, Off -> On), so On straight from Unread is 262
+# (docs/STATE_MACHINES_PIPELINE.md, "Machines landed").
+class=out-of-order-state
+fix="machine XsaGos, 2026-12-01"
+file=xe/xe_src_adm.tl
+edit='s/        xsa_gos = XsaGos\.Off;\n        if imp_env\(bufaddr\(xsa_kgos\), 13, 0\) == 1 \{\n            xsa_gos = XsaGos\.On;\n        \}\n/        if imp_env(bufaddr(xsa_kgos), 13, 0) == 1 {\n            xsa_gos = XsaGos.On;\n        }\n        xsa_gos = XsaGos.Off;\n/'
+build=validator_xe
+expect=262
+at='xsa_gos = XsaGos\.On;'

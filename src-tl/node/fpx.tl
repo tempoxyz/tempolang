@@ -61,7 +61,13 @@ const FPX_WAIT_MS = 400;         // the block handed before must be done by then
 const FPX_HDR = 88;              // state_full.tl SF_MLE
 const FPX_EP = 1099511627776;    // 2^40: barrier epochs apart from the per-block forks' block counts
 var fpx_ppid: u64;               // the follower's pid: the workers die with it
-var fpx_on: u64;                 // 1 while the workers live
+// The persistent workers: Off, or On while they live.
+machine FpxRun {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var fpx_on: FpxRun;                 // 1 while the workers live
 var fpx_cool: u64;        // blocks left before the workers may start again (a hot block stopped them)
 var fpx_ctl: u64;
 var fpx_log: u64;
@@ -71,7 +77,14 @@ var fpx_pid: u64;                // the process that runs the workers
 var fpx_rd: u64;                 // worker: its replayed length
 var fpx_buf: u64;                // worker: an entry's payload
 var fpx_eh: u64;                 // worker: an entry's header
-var fpx_stale: u64;              // worker: its copy no longer follows the committer's
+// A worker's state copy: Following the committer's, or Stale (it stops executing).
+machine FpxCopy {
+    Following, Stale = 1;
+    * -> Following;
+    Following -> Stale;
+    Stale -> Stale;
+}
+var fpx_stale: FpxCopy;              // worker: its copy no longer follows the committer's
 var fpx_ts: [u8; 16];
 var fpx_pay: u64;                // committer: a block entry's payload scratch
 var fpx_forks: u64;
@@ -162,14 +175,14 @@ world fpx_os { clock: fpx_nap; }
 }
 
 // Ends the workers.
-@nondeterministic("SIGKILLs and reaps (wait4) the persistent import workers and clears the pool state: process management, not block results") @total fn fpx_stop() -> u64 {
+@total fn fpx_stop() -> u64 {
     let w = 0;
     while w < fpx_n && w < 64 fuel 64 {
         let pid = imp_px_pid[w];
         if pid != 0 {
-            syscall6(62, pid, 9, 0, 0, 0, 0);
+            imp_px_kill(pid, 9);
             let i = 0;
-            while syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0) == wsub(0, 4) && i < 1048576 fuel 1048576 {
+            while imp_px_wait4(pid, 0) == wsub(0, 4) && i < 1048576 fuel 1048576 {
                 i = i + 1;
             }
             px_gone(w);
@@ -179,13 +192,13 @@ world fpx_os { clock: fpx_nap; }
     ovl_mirror(0, 0, 0, 0, 0);
     imp_px_pool = 0;
     imp_px_pub = 0;
-    fpx_on = 0;
+    fpx_on = FpxRun.Off;
     return 0;
 }
 
 // Forks the workers over the committer's committed state (between blocks);
 // 1 started.
-@nondeterministic("forks the persistent import workers over shared memory; when fewer start than asked it stops them and blocks run without them, with the same results") fn fpx_start() -> u64 {
+fn fpx_start() -> u64 {
     if fpx_ctl == 0 {
         return 0;
     }
@@ -206,7 +219,7 @@ world fpx_os { clock: fpx_nap; }
     fpx_ppid = nd_getpid();
     w = 0;
     while w < fpx_n && w < PX_MAXW fuel 64 {
-        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        let pid = nd_fork();
         if pid == 0 {
             fpx_worker(w, imp_pdeath_lfd(fpx_ppid));
         }
@@ -227,13 +240,13 @@ world fpx_os { clock: fpx_nap; }
     ovl_mirror(fpx_logm(), FPX_LOG, c, c + 64, fpx_n);
     ovl_mirror_commits(1);
     imp_px_pool = 1;
-    fpx_on = 1;
+    fpx_on = FpxRun.On;
     return 1;
 }
 
 // 1 when every worker finished the block handed last, waiting at most
 // FPX_WAIT_MS; 0 when one is still on it, stopped short or died.
-@nondeterministic("waits for the persistent import workers to finish the last block: polls their done slots with sched_yield and gives up after FPX_WAIT_MS of the monotonic clock, and the block then runs without them") @total fn fpx_idle() -> u64 {
+@total fn fpx_idle() -> u64 {
     imp_px_pgen = fpx_gen;
     let t0 = imp_now_ms();
     let waited = 0;
@@ -283,7 +296,7 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
     if nd_getpid() != fpx_pid {
         return 0;
     }
-    if fpx_on == 1 {
+    if fpx_on == FpxRun.On {
         fpx_lag();
     }
     let n = pool_l(fld(0, B_TXS));
@@ -298,7 +311,7 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
         // the workers' state mirror costs the committer page faults on
         // every commit: stop them, and start them again only after 8
         // blocks in a row that are not hot
-        if fpx_on == 1 {
+        if fpx_on == FpxRun.On {
             fpx_stop();
         }
         fpx_cool = 8;
@@ -308,16 +321,16 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
         fpx_cool = fpx_cool - 1;
         return 0;
     }
-    if fpx_on == 1 && ovl_mirror_bad() == 1 {
+    if fpx_on == FpxRun.On && ovl_mirror_bad() == 1 {
         fpx_stop();
         fpx_restarts = wadd(fpx_restarts, 1);
         fpx_r_bad = wadd(fpx_r_bad, 1);
     }
-    if fpx_on == 1 && fpx_idle() == 0 {
+    if fpx_on == FpxRun.On && fpx_idle() == 0 {
         fpx_stop();
         fpx_restarts = wadd(fpx_restarts, 1);
     }
-    if fpx_on == 0 && fpx_start() == 0 {
+    if fpx_on == FpxRun.Off && fpx_start() == 0 {
         return 0;
     }
     let nh = 0;
@@ -468,7 +481,7 @@ fn fpx_w_exec(w: u64) -> u64 {
     return 1;
 }
 
-@nondeterministic("a persistent import worker's loop in its forked process: spins with sched_yield and waits on a shared futex for the next block; what it computes goes to shared memory, where the committer checks it") fn fpx_worker(w: u64, armed: PdArmed) -> u64 {
+fn fpx_worker(w: u64, armed: PdArmed) -> u64 {
     if w >= PX_MAXW {
         px_exit(95);
         return 0;
@@ -479,7 +492,7 @@ fn fpx_w_exec(w: u64) -> u64 {
     imp_px_role = w + 1;
     imp_px_pool = 0;
     fpx_rd = 0;
-    fpx_stale = 0;
+    fpx_stale = FpxCopy.Following;
     let c = fpx_ctlm();
     let idle = 0;
     while 1 fuel 18446744073709551615 {
@@ -513,18 +526,18 @@ fn fpx_w_exec(w: u64) -> u64 {
         if op == 5 {
             // TL_VPX_CANARY=1 (tests): the commits are skipped, the worker
             // staying on its old state
-            if fpx_stale == 0 && tcy_vpx() == 0 && fpx_w_commit(n) != 0 {
-                fpx_stale = 1;
+            if fpx_stale == FpxCopy.Following && tcy_vpx() == 0 && fpx_w_commit(n) != 0 {
+                fpx_stale = FpxCopy.Stale;
             }
         } else if op == 4 {
             let g = load64(fpx_bufm());
             let f = 1;
-            if fpx_stale == 0 {
+            if fpx_stale == FpxCopy.Following {
                 f = fpx_w_exec(w);
             }
             store64(fpx_done_w(w), wadd(wmul(2, g), f));
         } else {
-            fpx_stale = 1;           // an overlay operation: no longer followed
+            fpx_stale = FpxCopy.Stale;           // an overlay operation: no longer followed
         }
         fpx_rd = wadd(fpx_rd, len);
         store64(c + 64 + 8 * w, fpx_rd);

@@ -13,6 +13,6 @@
 class=unbounded-cost
 fix="w3/pprestart (fix(node): the pipelined propose carries our DKG dealer log)"
 file=node/pipe.tl
-edit='s/if pp_on == 0 \|\| \(vt_extra_n != 0 && pp_xok == 0\) \|\| vt_self_check != 0 \{/if pp_on == 0 || vt_extra_n != 0 || vt_self_check != 0 {/'
+edit='s/if pp_on == 0 \|\| \(vt_extra_n != 0 && pp_xok == PpXok.No\) \|\| vt_self_check != 0 \{/if pp_on == 0 || vt_extra_n != 0 || vt_self_check != 0 {/'
 test='PIPE_ONLY=extra sh tests/node/pipe/run.sh "$TL0C"'
 want='extra builder: FAIL'

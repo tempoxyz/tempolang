@@ -117,7 +117,8 @@ compile() {
     list:*)
       lst=$ROOT/${2#list:}
       [ -f "$lst" ] || { echo "bugrev: no list $lst" > "$3.log"; return 2; }
-      (cd "$1" && for f in $(cat "$lst"); do cat "$f"; printf '
+      # with the std modules the files use (scripts/std.sh, from the copy's src-tl)
+      (cd "$1" && for f in $(sh "$ROOT/scripts/std.sh" expand $(cat "$lst")); do cat "$f"; printf '
 '; done) > "$3.src" || return 2
       "$TL0C" build0 < "$3.src" > "$3" 2> "$3.log" && chmod +x "$3" ;;
     *) echo "bugrev: unknown build $2" > "$3.log"; return 2 ;;

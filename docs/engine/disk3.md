@@ -994,7 +994,7 @@ should reach the deferred root by sending its seal through node/pipe.tl's steps 
 by landing its own copy.
 
 Since dc2b0850 a STATE_FILES=xe validator of several proposes through xe's pipeline (TL_XE_MULTI, on by
-default) and verifies peer blocks through the x3 kernel (TL_XE_VERIFY=1). That path seals every block with
+default) and verifies peer blocks through the x3 kernel (TL_XE_VERIFY, on by default with TL_XE=3). That path seals every block with
 its real root inline (no sr3_post on main), and wip/xe-defer, written before it, hands any vd_n > 1 view
 to vt_node_propose, so it needs a rebase that keeps the deferral off there. With peers xe meets the same
 limit as TL_PIPE_NET below: the leader sends only blocks sealed with their real root, so the overlap left
@@ -1076,13 +1076,31 @@ The excess is the stager and merge path, and that is what the pieces below
 target.
 
 Direction: read with O_DIRECT into the store's own cache instead of buffered
-`pread`, and count the merge's cost in bytes written, not pages touched. The
-pieces in flight, each in progress and default off:
+`pread`, and count the merge's cost in bytes written, not pages touched. Where
+the pieces stand:
 
-- batched merge reads (TL_V2_MRB);
-- page join, so the merge writes fewer, fuller pages (TL_V2_JOIN);
-- readers load only the chunks a merge rewrote (TL_V2_RDCH);
-- a packed whole-run rewrite of the nonce precompile's owner (TL_V2_NRUN).
+- a packed whole-run rewrite of the nonce precompile's owner (TL_V2_NRUN) is on
+  by default (1); its rows are in section 11 ("The Nonce owner's run") and
+  [REAL_STATE.md](../REAL_STATE.md). At the landed head 90a9cfd (quiet box, N=3, valid
+  under the memory rule): disk3 at 75 GiB went 52,191 -> 64,242 warm tx/s
+  (+23%), cold +2.2%; xe over disk3 at 75 GiB went 41,932 -> 78,769 warm (+88%),
+  cold +13.7%. Rust has not yet replayed these 75 GiB chains; the 10 GiB stock
+  replays (373 and 417 blocks) are all_ok. A later N=3 A/B at 0e55682b4
+  (section 11, UNVERIFIED: not yet replayed by Rust) found NRUN=1 flat on disk3
+  and +10% on xe over disk3, with NRUN=0 itself measuring higher at that head,
+  so the 90a9cfd gains are not the current ones.
+  At 100 GiB with WORKLOAD=disk and
+  LOAD_DROP=1 it has no effect: the ~44 KB per tx of device writes there come
+  from the stager and its merges generally, not from this owner;
+- batched merge reads (TL_V2_MRB) were tried and parked: the read ring missed
+  ~40% and the plan phase is not batched. The stager's merge warmer
+  (TL_D3X_WARM) stays;
+- page join, so the merge writes fewer, fuller pages (TL_V2_JOIN), readers
+  loading only the chunks a merge rewrote (TL_V2_RDCH) and a POSIX_FADV_RANDOM
+  hint on state.v2 (TL_V2_FADV) are in progress, default off and not yet on
+  main. First box rows (100 GiB, 150k tx/s offered, N=3, valid under the memory
+  rule, not yet replayed by Rust): all three together took warm 46,058 -> 57,464
+  tx/s and cut device reads by more than half.
 
 Measured at main a5853e7 on the bench box (bloat75gf, 150k tx/s offered, 90 s
 phases, N=5 interleaved, medians, TL_D3_MERGE_K=32): 56,198 cold and 57,464 warm
@@ -1306,6 +1324,10 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   whole-run path (nr_whole 0, ~20k Nonce pages a merge in both arms) and the arms are alike. Keeping
   the run resident in shared buffers as well (an NRUN=2 prototype, no preads) took warm merge reads to
   0.40 KB/tx but cost more merge CPU and was no faster than NRUN=1, so it is not here.
+
+  These deltas are 90a9cfd's. At 0e55682b4 (2026-12-02, N=3, UNVERIFIED: not Rust-replayed; docs/REAL_STATE.md) the
+  NRUN=0 control measured 61,841 warm on disk3 and 78,178 on xe over disk3, and NRUN=1 measured 61,882 (flat) and
+  86,004 (+10%), with merge writer bytes -33% on disk3.
 
   Tests: tests/store/v2_dst.sh, v2g.sh and v2_kill.sh run their drivers at TL_V2_NRUN=1 (the run owner:
   the driver's owner with the most slots), canary 4 caught by the index checks or the state comparison;
@@ -1727,6 +1749,201 @@ canaries:
 The glue's calls are W's chunker's (node/state_disk3_fx.tl, TL_D3_PWCH=1 with TL_D3SF=1): d3sf_feed at the
 voter's hooks (val_glue vg_dl_run) and at ovl_pw_wait's 1 ms slices, d3sf_load in the take, d3sf_void when a job
 is refused, its worker dies or the next job is posted.
+
+### 12.2 The worker selects (TL_D3_PWSEL, W3; node/state_disk3_pwr.tl, node/state_disk3_pws.tl) and the pipeline's worker provider (node/pipe_d3q.tl)
+
+Off by default; both need TL_D3_PW=1.
+
+- **The pool copy** (node/state_disk3_pwr.tl). W is forked from L, so its mempool (mp_*) and selection tables (pr_*) start as L's.
+  At each post L compares every pool slot with what it last shipped and writes the difference into its own shared region:
+  DEL records (a slot and hash key W holds that L dropped or replaced), ADD records (slot, ring position, arrival, length, hash,
+  the sender L's cache holds, the raw bytes), OK records (an entry L classified since it was shipped, with its sender), then
+  L's ring head, tail, live count and a checksum of its live set. A RESET record first makes W drop everything (resync after
+  a diff that did not fit, a post refused after its diff, or W's checksum not L's).
+  W applies the records with mp_drop and mp_add at the entry's own position, puts the senders into its own sender cache, and
+  fails the job (D3Q_WWHY 8) when its checksum differs from L's.
+- **The selection in W** (node/state_disk3_pws.tl d3q_wsel_run, on the base d3w_begin opened at P). P's record, the consensus
+  context, the extra data, the caps and deadlines (vt_build_ms, vt_sel_ms, pr_xns, pr_zns, pr_mns, pr_t0, pr_nanc) and L's
+  recovery-worker positions come in as job words. W installs L's classifications (below), then classifies the entries an
+  inline selection would that it holds no classification of: every entry L had classified, and the others up to D3Q_CQ, the
+  first arrival whose recovery worker is still busy at the post. It then runs
+  pr_fee_own and pr_sel_run with pr_dlon List (node/propose.tl pr_sdrop and pr_sreject: drops and refusals listed, nothing
+  dropped in place), and writes pr_block and pr_hints where d3b_build reads them.
+  The result holds the selected slots with their hash keys and lengths and the drop list.
+- **L's classifications** (d3q_cdiff, d3q_capply; TL_D3_PWCLS=0 turns them off). pr_classify's per-entry results are a
+  function of the entry's bytes and the fork alone. After the pool's diff L ships a record of each entry it holds classified
+  whose classification W lacks (d3q_chf, d3q_chk: the fork and hash key shipped, cleared wherever the diff ships the slot
+  again): sender, access key, gas limit, max fees, nonce and its check, replay hash or nonce key, validity window, fee check,
+  token, payer and max fee, the access key check and its limits, and with a recovery worker's take the seen slot pair
+  (pr_xs) and the payer's balance slot (node/pr_lane.tl prl_tab). It also ships a checksum over every entry it holds
+  classified (d3q_cmix). W installs each record whose slot still holds that hash key, without decoding or recovering, and
+  fails the job (8: a resync) when its own checksum over the entries L had classified differs.
+- **The warm-up** (d3r_tmiss, d3q_wnote, d3q_mtake, d3q_mdrain; TL_D3_PWWARM=0 turns it off). W's committed reads go through
+  its forked reader: L's record table, else W's epoch cache, else the store, and only L fills the table. A key only W reads
+  (a payer's user token at the fee manager, which L reads only when it selects itself) missed in every job, from the store
+  whenever the epoch moved. W notes each committed read the table did not hold (node/state_disk3_rd.tl, at most D3R_TMN a
+  job), and L fills them at its idle step through its own miss path (node/state_disk3.tl d3_slot, d3_acct: the committed
+  value, as L's own read would put it there), at most D3Q_MQK keys and about 2 ms a call. No value changes, only where W
+  finds it.
+- **The take** (d3q_tsel, d3q_took). Every selected slot must still hold the same hash key and length in L's pool, else the
+  take is refused and L builds inline. Then the header is remade and the body compared, as before. W's drops are applied only
+  where the hash key still matches.
+- **Shadow** (TL_D3_PWSEL=2). L also selects at the post (its own pr_select) and the take compares the two lists:
+  PQS mismatch=, with PQM lines for the first difference.
+- **The provider** (node/pipe.tl pp_prov D3w, node/pipe_d3q.tl; node/pipe_d3q_none.tl's stubs elsewhere). pp_init picks it
+  with TL_PIPE=1 TL_D3_PW=1. d3q_pp_begin, in pp_xbegin's place, posts each pipelined block as a job (L's selection, or W's
+  with TL_D3_PWSEL). When the parent is the pending block's provisional digest, the parent's hash is withheld (D3Q_PROV:
+  imp_b_preal 0), so a transaction that reads it fails the job as PpErr.Bh and pp_step executes it again on the real parent.
+  d3q_pp_build, in pp_xbuild's place, waits for the job and takes it with the block left open on the parent, W's write set
+  loaded (d3q_ttail), its roots, gas and receipts W's. pp_post then defers its state root as for an inline block.
+  The worker is forked from node_idle (d3q_idle), never on the block path. A job that was not posted builds as provider 0
+  does, in the same call. Each taken job prints a PQ line: post_us, job_us, wait_us, take_us, apply_us, wsel_us; with
+  TL_D3_PWSEL also a PQW line, W's split of the job (node/state_disk3_pwr.tl D3Q_WQ's words), and PQF for a failed one.
+
+**Measured on the Hand (shared 5 vCPUs, not a bench box), 2026-12-01.** tests/node/pipe_devnet with PER=60 CHUNK=3000,
+STEPS="1 2", one binary run three times. All three chains were verified by REF, every root checked. txs and PP call_us are
+means over the pipelined calls whose next block held over 1,000 transactions; post, wait and take are means over every
+job's PQ line:
+
+| VAL_ENV (with TL_PIPE=1 TL_D3_R3=1) | txs | L: post or selection | L: waits for W | L: take | PP call_us |
+|---|---|---|---|---|---|
+| inline (no TL_D3_PW) | 3,219 | sel 6.0 ms | - | - (exe 51.7 ms inline) | 61.6 ms |
+| TL_D3_PW=1 (L selects) | 3,388 | 7.75 ms | 49.8 ms | 3.05 ms | 69.0 ms |
+| TL_D3_PW=1 TL_D3_PWSEL=1 | 2,996 | 1.88 ms | 69.8 ms (W: apply 2.7, selection 20.0) | 3.3 ms | 90.1 ms |
+
+The selection leaves L: L's post falls from 7.75 to 1.88 ms. W's selection, though, costs ~7 us/tx against L's ~2 us/tx, so
+the serial post + job + take grows from 54.6 to 75.0 ms a job. W classifies every arrival itself (decode, sender from its cache
+or recovered), and its merge's nonce, balance and seen reads go through its base, colder than L's table. Next steps: ship L's
+classification records instead of the raw entries' state, keep W's reads warm across jobs, and take the job after the pending
+block's attach and real seal (pp_step d) rather than inside pp_exec.
+
+**W's selection after L's classifications and the warm-up, measured on the Hand, 2026-12-01.** The same harness and settings,
+one binary per row (the before row the 7eaee7903 build). Means over the taken jobs of over 1,000 transactions but the first
+(the PQ and PQW lines). W's split per transaction: its classification (pr_classify of what it holds no classification of),
+the install of L's records with the checksum, the merge (pr_sel_run, its fee, nonce, seen and key checks timed one in 16),
+pr_block and the hints; committed reads are those past W's base layer, by where they were answered.
+
+| W (TL_PIPE=1 TL_D3_R3=1 TL_D3_PW=1 TL_D3_PWSEL=1) | W selection | classify | install | merge (of it fee checks) | committed reads: cache, store | L: post, wait, take |
+|---|---|---|---|---|---|---|
+| before | 5.66 us/tx | - | - | - | - | 2.24, 68.7, 2.53 ms |
+| L's records, no warm-up (TL_D3_PWWARM=0) | 2.94 us/tx | 0.10 | 0.30 | 2.74 (2.03) | 2.05: 1.70, 0.32 | 2.64, 61.0, 4.10 ms |
+| L's records and the warm-up (default) | 1.63 us/tx | 0.10 | 0.11 | 1.45 (1.03) | 2.05: 0.19, 0.035 | 2.49, 53.3, 2.51 ms |
+| shadow (TL_D3_PWSEL=2: L also selects, so its reads fill the table) | 1.42 us/tx | 0.07 | 0.31 | 1.26 (0.88) | 2.08: 0, 0 | 7.87, 53.3, 3.39 ms |
+
+W now selects at about L's own cost (inline: 5.8 ms for 3,050 transactions, 1.9 us/tx). After two jobs the warm-up leaves
+about 50 store reads a job (the new expiring nonces' seen slots). A second run of the default row measured 2.21 us/tx: one job
+found 3,000 arrivals L had not classified at the post, which W classifies itself at about 10 us each. TL_D3_PW=1 alone: post
+6.72 ms, wait 53.7, take 2.99, PP call 72.5 ms; inline: selection 5.8 ms, execution 50.8, PP call 60.3 ms; the default row
+68.9 ms. Some posts select nothing (PQF lines: live = the pending block's entries, all stale at its state), when a block's
+job is posted before the next chunk arrives.
+
+### 12.3 The worker's job ready at the propose (TL_D3_PWE, W3; node/pipe_d3q.tl, node/state_disk3_pws.tl d3q_e*)
+
+Off by default; needs TL_PIPE=1 TL_D3_PW=1 (with or without TL_D3_PWSEL). The provider in 12.2 posted each pipelined block
+at pp_step's step c and waited for it in the same call, so the worker only moved work off L: L's call still waited the whole
+job (PQ wait_us ~45-70 ms on the Hand). With TL_D3_PWE=1 the job runs between calls:
+
+- **Armed at the call's end** (d3q_pp_arm, from node/pipe_glue.tl after the PP line): on the pending block's provisional
+  digest (the block step c would execute next), or, with none pending, on the returned block itself (the next call's step b,
+  pp_fresh, on a real parent). Its timestamp is pp_next_ts's at the post; its context is this call's. A call with extra data
+  arms nothing. The job is due when the next call is (node/val_glue.tl vg_pace_wait on the returned block).
+- **Posted from the idle step** (d3q_eidle, from d3q_idle) once the next call is due within the lead: 5/4 of the last taken
+  job's post-to-done time (or 7/8 of the last lead, whichever is larger) plus 5 ms. When the next call is due at once (the
+  pending block stopped at a cap) it is posted in d3q_pp_arm, the proposal's measures put back for node_propose's P line. A
+  post that selects nothing is tried again every 5 ms. The idle step's early take (ovl_kid_early) leaves a pipeline job alone.
+- **Taken by the next call** (d3q_pp_begin): when it is live, its parent is that call's step c (or b) parent and the call has
+  no extra data, the call skips its post and goes straight to the take; otherwise the job is dropped and the call posts as
+  before. The PQ line's wait_us is now the take's own wait; early=1 marks such a job, age_us its age at the take.
+
+The speculative path for several validators already posts at the parent's verdict (vg_spec_want, then vg_spec_run from the
+idle step) and takes the job at node_propose, or earlier at the idle step once it finished (ovl_kid_early). With
+TL_D3_PWSEL=1 a job whose selection came back empty (no entry ready at the verdict: the parent's own transactions are
+still live and stale at its state) is now posted again 10 ms later from the idle step (vg_spec_again; the stats line's spec
+again), and every failed worker job prints a PWF line with the worker's reason.
+
+**Measured on the Hand (shared 5 vCPUs, not a bench box), 2026-12-01, c170a7f24.** tests/node/pipe_devnet PER=60 CHUNK=3000
+STEPS="1 2", one binary; every chain verified by REF (all_ok). Means (p50) over the jobs of over 1,000 transactions; PP call
+over the calls whose next block held over 1,000; interval between consecutive finalized heights:
+
+| VAL_ENV (with TL_PIPE=1 TL_D3_R3=1) | L: post | L: wait at the take | L: take | PP call | W selection | interval |
+|---|---|---|---|---|---|---|
+| inline | - | - | - | 67.6 (65.8) ms | - | 368 ms |
+| TL_D3_PW=1 | 6.9 ms | 53.8 (52.0) ms | 2.5 ms | 66.2 (64.4) ms | - | 367 ms |
+| TL_D3_PW=1 TL_D3_PWE=1 | 7.2 ms (between calls) | 6.3 (0.001) ms | 2.8 ms | 8.2 (5.6) ms | - | 280 ms |
+| TL_D3_PW=1 TL_D3_PWSEL=1 | 2.3 ms | 59.3 (55.2) ms | 3.4 ms | 72.5 (60.5) ms | 2.23 us/tx | 369 ms |
+| TL_D3_PW=1 TL_D3_PWSEL=1 TL_D3_PWE=1 | 2.2 ms (between calls) | 9.9 (0.001) ms | 3.9 ms | 4.8 (5.1) ms | 2.82 us/tx | 274 ms |
+
+With TL_D3_PWE 25 of 27 and 21 of 26 jobs were posted early and taken by the next call; the jobs that still waited were
+posted late (their chunk arrived after the post was due) or ran over their lead. W selection here is the mean over every
+job, the first ones included (12.2's table leaves the first out). The shadow runs (TL_D3_PWSEL=2, with and without
+TL_D3_PWE, and with VAL_K=0) kept mismatch=0 ckbad=0.
+
+tests/node/tlnet/pipe_spec.sh, VAL_STATE=disk3, 5 validators (slots 0 and 1 of the localnet never run, so their views time
+out and the proposals after them have no speculative block: the pre=0 column), NONCES=6000 CHUNK=100 FEED_MS=200, proposals
+of 100 transactions or more, node_propose's wait_us p50 (count):
+
+| VAL_ENV (with TL_PIPE=1) | taken at the propose (pre=1) | loaded at the idle step (pre=2) | none (pre=0) | interval p50 |
+|---|---|---|---|---|
+| inline | - | 2.0 ms (9) | 53.6 ms (11) | 405 ms |
+| TL_D3_PW=1 | 4.2 ms (4) | 2.5 ms (7) | 50.2 ms (11) | 392 ms |
+| TL_D3_PW=1 TL_D3_PWSEL=1 | 13.6 ms (5) | 2.9 ms (5) | 48.3 ms (12) | 400 ms |
+
+On the Hand the worker's speculative block is ready at the propose about as often as the inline one; the AWS loss in the
+TL_D3_PW A/B (docs/engine/netbench_stages.md: node_propose waited 257-286 ms with the worker) does not reproduce here, where
+blocks hold ~1,400 transactions against ~16,700 there.
+
+**Measured on a bench box, 2026-12-01, 1fa0597eb: TL_D3_PWE does not carry over.** An m4-metal-large bench box (EPYC 9254,
+performance governor, 48 busy loops 3,362-3,375 MHz), lone validator, bloat10gf, 150k offered, CPUS=0-7 COLD=1 (MEM_CAP not
+applied: the job was not root), TXGEN_CPUS=8-23 TXGEN_PIPES=4 LOAD_ACCOUNTS=1250 --max-pending 0, 90 s cold and warm phases.
+One STATE_FILES=disk3 PIPE_PROPOSE=1 bundle (0.1.0-tempolang+1fa0597eba6e); the arms are env wrappers, rotated, N=2 (a third
+round did not fit the box). Blocks of 1,000+ transactions; P wait is node_propose's wait_us; PQ means over the taken jobs:
+
+| Arm (env) | Included tx/s, cold | warm | interval | P wait | PP call | jobs taken (early) / blocks | PQ post, wait, take | W exec, W selection |
+|---|---|---|---|---|---|---|---|---|
+| d3 (TL_PIPE=0) | 56,214, 57,678 (56,946) | 61,069, 61,174 (61,121) | 397 ms | 318 ms | - | - | - | - (L x= 10.1 us/tx) |
+| pipe (TL_PIPE=1 TL_D3_R3=1) | 44,117, 44,698 (44,408) | 48,732, 48,501 (48,617) | 365 ms | 297 ms | 290 ms | - (16.9k txs a block) | - | - (L x= 12.4 us/tx) |
+| pwe (+ TL_D3_PW=1 TL_D3_PWE=1) | 37,630, 37,994 (37,812) | 42,782, 42,653 (42,718) | 539 ms | 523 ms | 472 ms | 57 (46), 48 (40) / ~311 | 30, 168 (p50 154-162), 35 ms | 19.4-19.5 us/tx, - |
+| pwsele (+ TL_D3_PWSEL=1) | 36,274, 35,578 (35,926) | 39,498, 39,808 (39,653) | 545 ms | 538 ms | 520 ms | 48 (37), 48 (36) / ~302 | 7.4, 201 (p50 199-200), 85 ms | 20.4-21.1 us/tx, 7.0-7.3 us/tx |
+
+Against pipe, pwe is -14.9% cold and -12.1% warm, pwsele -19.1% and -18.4% (pwsele below pwe by 5.0% and 7.2%, ranges apart);
+pipe itself is -22.0% and -20.5% against d3 at this load. The Hand's picture (call 5-8 ms, wait p50 1 us) does not hold:
+about 85% of the PWE blocks (262 of 310 in a pwe run, 253 of 301 in a pwsele run) end their pipelined call with PP why=7
+(3 + PpErr.Exec: the worker job's build rewound with another import code) after 516-552 ms of call (exe 198-227 ms), print no PQ
+line and are then built inline by node_propose (P b= 310-325 ms), so each such block pays the call and an inline build. pwe
+prints no PQF or PWF line, so the failure is at the take, not in the worker; pwsele also has 130 PWF w=9 (empty selection)
+a run. The jobs that are taken still wait 150-200 ms: W executes at 19-21 us/tx against L's 10 us/tx and a job takes 198-238
+ms, past the lead. W's selection costs 7.0-7.3 us/tx here (classify 3.4-3.6, merge 3.5-3.6), against 1.6-2.8 on the Hand
+(12.2, above). Rust tempo's replay (scripts/engine/xe_box.sh verify, VERIFY_TL=0) of one chain per arm ran 30 min at ~14 s a block and
+was stopped unfinished (the d3 chain at block 126 of 654), so these chains are not verified.
+
+**The take fixed, on a bench box, 2026-12-02, 437560b98: pwe still loses to pipe.** 437560b98 takes a deadline-cut worker job
+posted before its call on its body (00d96f4b2), prints a PQX line for a job not taken (fe353bca9), and adds TL_D3_PWPIN (off,
+not set here). The same box type and settings as the row above: an m4-metal-large bench box (EPYC 9254, performance governor, 48
+busy loops 3,350-3,375 MHz), lone validator, bloat10gf, 150k offered, CPUS=0-7 COLD=1 (MEM_CAP not applied), TXGEN_CPUS=8-23
+TXGEN_PIPES=4 LOAD_ACCOUNTS=1250 --max-pending 0, 90 s cold and warm phases. One STATE_FILES=disk3 PIPE_PROPOSE=1 bundle
+(0.1.0-tempolang+437560b9898b); the arms are env wrappers, rotated, N=3 per arm. Blocks of 1,000+ transactions; P wait is
+node_propose's wait_us; PQ means (p50) over the taken jobs; why=7 counts PP lines with why=7 over those blocks:
+
+| Arm (env) | Included tx/s, cold | warm | interval | P wait | PP call | jobs taken (early) / blocks | PQ post, wait, take | W exec, W selection | why=7 |
+|---|---|---|---|---|---|---|---|---|---|
+| d3 (TL_PIPE=0) | 57,658, 57,046, 56,428 (57,044) | 59,596, 62,110, 62,397 (61,368) | 401 ms | 318 ms | - | - (24.4k txs a block) | - | - (L x= 9.9-10.0 us/tx) | - |
+| pipe (TL_PIPE=1 TL_D3_R3=1) | 43,513, 44,961, 43,776 (44,084) | 47,578, 49,222, 48,926 (48,576) | 367 ms | 298 ms | 291 ms | - (16.9k txs a block) | - | - (L x= 12.4 us/tx) | 0, 0, 0 |
+| pwe (+ TL_D3_PW=1 TL_D3_PWE=1) | 27,959, 28,424, 27,846 (28,076) | 41,356, 41,761, 41,931 (41,682) | 321 ms | 262 ms | 222 ms | 600 (599)/600, 604 (603)/604, 603 (602)/603 (10.8k txs a block) | 34.7, 178 (p50 182-191), 35 ms | 16.5-16.8 us/tx, - | 0, 0, 0 |
+| pwsele (+ TL_D3_PWSEL=1) | 21,762, 20,880, 20,600 (21,081) | 24,870, 24,487, 24,253 (24,537) | 405 ms | 363 ms | 350 ms | 459 (456)/460, 449 (448)/450, 444 (443)/444 (9.5k txs a block) | 8.6, 231 (p50 243-251), 110 ms | 16.3-17.6 us/tx, 7.2-7.3 us/tx | 1, 1, 1 |
+
+The fix does what it set out to do: why=7 went from 262 of 310 blocks at 1fa0597eb to 0 in every pwe run, pwe printed no PQX
+line, and every job was posted early and taken (eposted = etaken). It still loses: against pipe, pwe is -36.3% cold and -14.2%
+warm, pwsele -52.2% and -49.5% (ranges apart in every pair; pipe is -22.7% and -20.8% against d3). The interval falls (367 to
+321 ms), but a block holds 10.8k transactions against pipe's 16.9k. The job is posted ~44 ms before its call (PQ age_us), runs
+222 ms with W at 16.5-16.8 us/tx (L executes at 12.4 us/tx in pipe), so the call still waits 178 ms at the take, and the block
+carries what the job selected at its post. Cold is worse: over each pwe run's first 95 s of blocks the blocks average
+9.5-9.7k transactions and the jobs 245-248 ms (wait 204-207 ms), against 11.8-11.9k and 200-204 ms after (pipe: 16.0-16.3k,
+then 17.5-17.7k). pwsele adds W's selection (7.2-7.3 us/tx), a 110 ms take and 117-119 empty-selection failures a run (PQX
+st=3 why=9, PWF w=9). Shadow counters stayed at refused=0 resync=0 mismatch=0 ckbad=0 in every pwe and pwsele run. Rust
+tempo's replay (scripts/engine/xe_box.sh verify, VERIFY_TL=0, RR_CHUNK=25: each block's header, tx root, senders, gas,
+receipts root and bloom checked, the state root at every 25th block) accepted one chain per arm in full, every block to the
+run's last finalized one with its hash: d3 650 of 650, pipe 672 of 672, pwe 732 of 732, pwsele 583 of 583, all_ok. The other
+two rounds' chains are not verified. TL_D3_PWPIN was not measured.
 
 ## 13. The xe seam: disk3 as xe's cold tier
 

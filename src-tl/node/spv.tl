@@ -19,7 +19,13 @@ var spv_pid: u64;
 var spv_m2: u64;
 var spv_sb: u64;              // a record's payload (mempool process)
 var spv_eh: u64;              // a state record's header
-var spv_stale: u64;
+// The mempool process's state copy: Following the voter's, or Stale.
+machine SpvCopy {
+    Following, Stale = 1;
+    Following -> Stale;
+    Stale -> Stale;
+}
+var spv_stale: SpvCopy;
 var spv_ts: [u8; 16];
 var spv_pump_us: u64;         // consensus process: us spv_pump spent
 var spv_n_take: u64;          // ready records taken
@@ -27,7 +33,13 @@ var spv_n_take1: u64;         // of which transactions (type 1: the RPC hold's c
 var spv_n_add: u64;           // of which the mempool took
 var spv_n_gin: u64;           // gin records posted
 var spv_n_gdrop: u64;         // and refused, the ring full
-var spv_said: u64;
+// The stale copy was reported (once).
+machine SpvSaid {
+    Unset, Said = 1;
+    Unset -> Said;
+    Said -> Said;
+}
+var spv_said: SpvSaid;
 var spv_c_stale: u64;         // the mempool process's words, as spv_pump last read them
 var spv_c_busy: u64;
 var spv_c_rep: u64;
@@ -101,7 +113,7 @@ fn spv_start() -> u64 {
     }
     // over a disk store: with TL_SPLITVAL=1, when the store serves forked
     // readers (st_fork_rd 1, node/state_disk2.tl)
-    if vr_on == 0 || spv_role != 0 || st_fetch > st_fork_rd || imp_env(bufaddr(spv_k), 12, wmul(spv_dflt, wsub(1, st_fetch))) != 1 {
+    if vr_on == 0 || spv_role != SpvRole.Off || st_fetch > st_fork_rd || imp_env(bufaddr(spv_k), 12, wmul(spv_dflt, wsub(1, st_fetch))) != 1 {
         return 0;
     }
     let mapped = spv_map();
@@ -139,7 +151,7 @@ fn spv_start() -> u64 {
     spv_pid = pid;
     let c = spv_ctlp();
     ovl_mirror2(spv_m2, SPV_M2, c + SPV_C_MW, c + SPV_C_MR);
-    spv_role = 1;
+    spv_role = SpvRole.Consensus;
     // the mempool process serves the RPC, older blocks' proofs included
     // (node/rpc_proof_full.tl): this process files no history for them
     if_nohist = 1;
@@ -260,7 +272,7 @@ fn spv_alive(now: u64) -> u64 {
 // records taken).
 fn spv_drain() -> u64 {
     spv_l_drain = 0;
-    if spv_role != 1 {
+    if spv_role != SpvRole.Consensus {
         return 0;
     }
     let t0 = imp_now_us();
@@ -306,8 +318,8 @@ fn spv_drain() -> u64 {
     spv_c_busy = load64(c + SPV_C_BUSY);
     spv_c_rep = load64(c + SPV_C_REP);
     store64(c + SPV_C_LOST, wadd(wadd(wadd(wadd(mp_n_strike, mp_n_old), mp_n_full), mp_n_refuse), mp_n_bad));
-    if spv_said == 0 && (load64(c + SPV_C_STALE) == 1 || ovl_mirror2_bad() == 1) {
-        spv_said = 1;
+    if spv_said == SpvSaid.Unset && (load64(c + SPV_C_STALE) == 1 || ovl_mirror2_bad() == 1) {
+        spv_said = SpvSaid.Said;
         na_eputs(bufaddr(spv_m_stale), 48);
         na_enum(load64(c + SPV_C_STALE));
         na_eput(47);
@@ -332,7 +344,7 @@ var spv_m_ew: [u8; 8] = " ew ";
 
 // The consensus process's part of the stats line.
 @total fn spv_stats() -> u64 {
-    if spv_role != 1 {
+    if spv_role != SpvRole.Consensus {
         return 0;
     }
     na_eputs(bufaddr(spv_m_st), 96);
@@ -380,7 +392,7 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
         spv_take_block(spv_sbp());
         return 0;
     }
-    if spv_stale == 1 {
+    if spv_stale == SpvCopy.Stale {
         return 0;
     }
     let bad = 0;
@@ -395,7 +407,7 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
         state_par_settle();
     }
     if bad == 1 {
-        spv_stale = 1;
+        spv_stale = SpvCopy.Stale;
         store64(spv_ctlp() + SPV_C_STALE, 1);
     }
     return 0;
@@ -508,7 +520,7 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
 
 // armed: its death signal, made after the fork (#518)
 fn spv_child(armed: PdArmed) -> u64 {
-    spv_role = 2;
+    spv_role = SpvRole.Mempool;
     nd_prefault(spv_m2, SPV_M2, 0);     // the ring it replays, mapped in this process (spv_start)
     st_fork_rd = wmul(st_fork_rd, 3);   // a reader of the disk store (node/state_disk2_rd.tl)
     store64(spv_ctlp() + SPV_C_PID, nd_getpid());
@@ -524,7 +536,7 @@ fn spv_child(armed: PdArmed) -> u64 {
     rcw_start(vg_recw);
     vh_fork_idle(0);
     pl_init();                       // the RPC pool's buffers before the first admission (static allocation)
-    vg_inrun = 1;
+    vg_inrun = VgInRun.On;
     let busy = 0;
     let rep = 0;
     let idle = 0;

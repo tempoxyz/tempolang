@@ -1245,12 +1245,28 @@ var imp_kept_n: u64;
 var imp_kept_used: u64;
 var imp_kept_over: u64;
 var imp_kept_num: BlockNum;
+// Each kept tx's fee payer (32 bytes at imp_kept_fp + 32 k: its 20 bytes,
+// then at + 24 imp_kept_num when they are this block's, 0 when none was
+// kept): the handler's (node/handler.tl hd_fpay: the sender, or the
+// sponsor its signature recovered to, kept only when the handler validated
+// this very transaction, hd_fp_live), so the RPC store copies a sponsored
+// transaction's fee payer instead of recovering it a second time
+// (node/rpc.tl rs_fill). 1 when they are kept: node/rpc.tl rpc_init
+// sets it and pre-faults imp_kept_fpb (below); 0: none kept.
+// Whether the kept receipts carry each transaction's fee payer
+// (imp_kept_fpb).
+enum ImpFp {
+    Off, // none kept (Z, which keeps the hot receipts itself)
+    On, // kept: node/rpc.tl rpc_init
+}
+var imp_kept_fp: ImpFp;
 
 // The kept receipts' mappings (span globals: nd_mmap of these sizes, 0
 // before): made on first use, at startup by node/val_glue.tl nd_warm (and
 // node/rpc.tl rpc_init where that runs first), untouched until a receipt
 // is kept. Whether receipts are kept is imp_keep, not these pointers.
 const IMP_KEPT_REC = 2097152;   // IMP_MAX_TX * 32
+var imp_kept_fpb: [u8; IMP_KEPT_REC];   // the fee payers (imp_kept_fp)
 @total fn imp_kept_map() -> u64 {
     if imp_kept == 0 {
         imp_kept = nd_mmap(IMP_KEPT_REC);
@@ -1284,6 +1300,19 @@ fn imp_keep_tx(k: u64) -> u64 {
     store64(r, if_success);
     store64(r + 8, imp_gas_sum);
     store64(r + 16, if_gas_used);
+    if imp_kept_fp != ImpFp.Off {
+        // the handler's fee payer when it validated this transaction (a
+        // hot one xe's kernel ran never passed it: none kept)
+        let f = mem_sl(bufaddr(imp_kept_fpb), IMP_KEPT_REC, k * 32, 32);
+        let kn: u64 = imp_kept_num;
+        if hd_fp_live == HdFp.Live {
+            mem_copy(f, hd_fpay(), 20);
+            store64(f + 24, kn);
+        } else {
+            store64(f + 24, 0);
+        }
+    }
+    hd_fp_live = HdFp.Stale;
     let u = imp_kept_used;
     store64(r + 24, u);
     let ll = if_logs_len;
@@ -2068,7 +2097,7 @@ var imp_clk: [u8; 16];    // clock_gettime(2)'s timespec
 // and the critical-path profile's file.
 world import_os {
     clock: imp_now_us, imp_ins_now, imp_px_clkc, cr_now, cr_slowdown;
-    spawn: px_kill, pr_fx_end, imp_px_futex, imp_px_proc, imp_wm_alive, imp_px_pdone, imp_px_bar, imp_pdeath, imp_px_reap, imp_px_waitall, imp_rc_pin;
+    spawn: px_kill, pr_fx_end, imp_px_futex, imp_px_proc, imp_wm_alive, imp_px_pdone, imp_px_bar, imp_pdeath, imp_px_reap, imp_px_waitall, imp_rc_pin, imp_px_wait4, imp_px_kill;
     out: imp_pxs_oflush;
     env: imp_env_read;
     disk: cr_open, cr_wr, cr_write;
@@ -2243,6 +2272,11 @@ var imp_px_opid: u64;       // the process whose workers imp_px_pid names (px_pa
 // Worker c killed and reaped (wait4 gives ECHILD at once for one forked
 // by a tree's forker rather than this process).
 @total fn px_kill(c: PxLive) -> u64 { syscall6(62, c, 9, 0, 0, 0, 0); syscall6(61, c, bufaddr(imp_px_st), 0, 0, 0, 0); return 0; }
+// wait4(2) of pid (a pid, or minus a process group's id) into imp_px_st,
+// with options opt (1: WNOHANG).
+@total fn imp_px_wait4(pid: u64, opt: u64) -> u64 { return syscall6(61, pid, bufaddr(imp_px_st), opt, 0, 0, 0); }
+// kill(2) of pid (a pid, or minus a process group's id) with signal sig.
+@total fn imp_px_kill(pid: u64, sig: u64) -> u64 { return syscall6(62, pid, sig, 0, 0, 0, 0); }
 // The drain: an exit of code that reaches the table (its callers) kills
 // and reaps every worker first, so none outlives the process even without
 // its death signal; a forked process's copy (not imp_px_opid's) names its
@@ -2861,7 +2895,7 @@ const WM_IDLE_MS = 50;
 
 // 1 when every persistent worker finished generation g (or died), waiting
 // at most ms.
-@nondeterministic("waits for the warm-build workers to go idle: polls their done slots with sched_yield and gives up after a monotonic-clock timeout, and the build then runs without them") @total fn imp_wm_idle(g: u64, ms: u64) -> u64 {
+@total fn imp_wm_idle(g: u64, ms: u64) -> u64 {
     imp_px_pgen = g;
     let t0 = imp_now_ms();
     let w = 0;
@@ -2970,7 +3004,7 @@ const WM_IDLE_MS = 50;
 // Builder: posts the block just decoded from raw (rl bytes, its hints in
 // imp_hint) to the persistent workers; 1 posted (imp_execute then commits
 // their records), else 0 (it runs alone).
-@nondeterministic("hands a build to the warm workers over shared memory, probing the other builder's process and forking and reaping (wait4) a child that ends the previous build; a refused hand runs the build serially") @halts("unreviewed") fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
+@halts("unreviewed") fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
     imp_wm_pend = 0;
     let n = imp_wm_fit(rl);
     let nh = imp_wm_nh(n);
@@ -3026,7 +3060,7 @@ const WM_IDLE_MS = 50;
             syscall6(60, 0, 0, 0, 0, 0, 0);
         }
         if slt(pid, 0) == 0 {
-            syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0);
+            imp_px_wait4(pid, 0);
         }
     } else if tcy_wm() == 2 {
         store64(bx + 16, g);         // left at once: the committer runs the block itself
@@ -4908,7 +4942,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // lanes' counts, and the txs of a lane past TL_PAR_HOT percent of the
 // block marked to run on the committer (imp_px_hk), worker w publishing
 // state 2 for its own (txs w, w + n, ...) at once.
-@nondeterministic("a TL_PAR worker's lane marks: spins with sched_yield until the other workers publish each transaction's sender header in shared memory") @total fn imp_px_lanes(w: u64, txs: u64, n: u64) -> u64 {
+@total fn imp_px_lanes(w: u64, txs: u64, n: u64) -> u64 {
     let nw = imp_px_w;
     if n > IMP_MAX_TX || nw == 0 {
         return 0;
@@ -5131,7 +5165,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // then, once every tx's sender is known (byte 52 of its header), its own
 // txs in order, keeping their writes. Header word 64: w + 1, and 256 when
 // the tx wrote to this worker's node state.
-@nondeterministic("a forked TL_PAR worker's body: recovers senders and executes its share of the block into shared memory, spinning with sched_yield on the other workers' headers; the committer checks and merges the records in transaction order") @run(report) @halts("unreviewed") @drain(IMP_MAX_TX) fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
+@run(report) @halts("unreviewed") @drain(IMP_MAX_TX) fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     let nw = imp_px_w;
     if n > IMP_MAX_TX || w >= PX_MAXW || nw == 0 || nw > PX_MAXW {
         exit(95);
@@ -5750,7 +5784,7 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     return 0;
 }
 
-@nondeterministic("forks the per-block TL_PAR workers (fork, setpgid); when fewer start than asked the block runs without them, with the same results") fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
+fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     if imp_px_pool == 1 {
         // persistent workers (node/vpx.tl): this block only when it was
         // handed to them (headers cleared there), else run it alone
@@ -5807,7 +5841,7 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     state_fork_skip(1);
     exec_fork_wipe(1);
     imp_px_ppid = nd_getpid();
-    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    let pid = nd_fork();
     if pid == 0 {
         imp_px_spawn(txs, n, env, imp_pdeath_lfd(imp_px_ppid));
     }
@@ -5914,7 +5948,7 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     return 0;
 }
 
-@nondeterministic("SIGKILLs and reaps (wait4) the per-block TL_PAR workers' process group and turns exec's parallel mode off: process management, not block results") @total fn imp_px_stop() -> u64 {
+@total fn imp_px_stop() -> u64 {
     if imp_px_pool == 1 {
         imp_px_nk = 0;               // persistent workers stay (node/vpx.tl)
         exec_par_begin(0);
@@ -5926,18 +5960,18 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     imp_px_pg = 0;
     let r = 1;
     if pg != 0 {
-        r = syscall6(61, wsub(0, pg), bufaddr(imp_px_st), 1, 0, 0, 0);   // WNOHANG: reap the exited ones
+        r = imp_px_wait4(wsub(0, pg), 1);   // WNOHANG: reap the exited ones
         let i_1 = 0;
         while slt(r, 0) == 0 && r != 0 && i_1 < 64 fuel 64 {
-            r = syscall6(61, wsub(0, pg), bufaddr(imp_px_st), 1, 0, 0, 0);
+            r = imp_px_wait4(wsub(0, pg), 1);
             i_1 = i_1 + 1;
         }
     }
     if r == 0 {
-        syscall6(62, wsub(0, pg), 9, 0, 0, 0, 0);
+        imp_px_kill(wsub(0, pg), 9);
         let i_2 = 0;
         while r != wsub(0, 10) && i_2 < 1048576 fuel 1048576 {
-            r = syscall6(61, wsub(0, pg), bufaddr(imp_px_st), 0, 0, 0, 0);
+            r = imp_px_wait4(wsub(0, pg), 0);
             if slt(r, 0) == 1 && r != wsub(0, 4) {
                 r = wsub(0, 10);
             }
@@ -5956,9 +5990,9 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     while w < imp_px_nk && w < PX_MAXK fuel PX_MAXK {
         let pid = imp_px_pid[w];
         if pid != 0 {
-            syscall6(62, pid, 9, 0, 0, 0, 0);
+            imp_px_kill(pid, 9);
             let i_3 = 0;
-            while syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0) == wsub(0, 4) && i_3 < 1048576 fuel 1048576 {
+            while imp_px_wait4(pid, 0) == wsub(0, 4) && i_3 < 1048576 fuel 1048576 {
                 i_3 = i_3 + 1;
             }
             px_gone(w);
@@ -5999,7 +6033,7 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
 
 // The committer leaves out tx k (building): a worker that ran it and kept
 // its writes has left the committer's state.
-@nondeterministic("waits with sched_yield for a TL_PAR worker's record of transaction k, then releases its worker; gives up when a worker died") @total fn imp_px_drop(k: u64) -> u64 {
+@total fn imp_px_drop(k: u64) -> u64 {
     if imp_px_aff == 0 {
         return 0;
     }
@@ -6145,7 +6179,7 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     return exec_par_commit(rec, n, env);
 }
 
-@nondeterministic("the committer's wait on the TL_PAR workers for transaction k: spins with sched_yield and naps until a worker publishes its record, else runs it here; which side runs it depends on timing, and a worker's record is committed only through exec_par_trust or exec_par_commit's checks") @pre(k < IMP_MAX_TX) @span(env, BE_SIZE) fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
+@pre(k < IMP_MAX_TX) @span(env, BE_SIZE) fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let h = imp_px_hdr(k);
     let w = 0;
     if imp_px_on == 2 {
@@ -6494,6 +6528,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     imp_kept_used = 0;
     imp_kept_over = 0;
     imp_kept_num = wadd(imp_u(hdr, I_NUMBER), 1);
+    hd_fp_live = HdFp.Stale;     // no transaction of this block validated yet (imp_keep_tx)
     if n > IMP_MAX_TX {
         return ImpErr.TxInvalid;
     }
@@ -6502,7 +6537,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         skipping = 1;
     }
     imp_b_cut = n;
-    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == 0 {
+    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == IfParVeto.Off {
         imp_px_on = 1;
         // A persistent worker (imp_px_role) takes the block as handed:
         // whoever handed it (vpx_hand, imp_wm_hand) found it not hot with
@@ -6518,7 +6553,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     if imp_pa_on == 1 {
         imp_pa_n = n;
         imp_px_on = 0;
-        if imp_build == 0 && if_par_veto == 0 && imp_pa_g <= imp_pa_cap && n <= imp_pa_cap - imp_pa_g {
+        if imp_build == 0 && if_par_veto == IfParVeto.Off && imp_pa_g <= imp_pa_cap && n <= imp_pa_cap - imp_pa_g {
             imp_px_on = 2;
         }
     }
@@ -6689,13 +6724,13 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         // state its copy of the verifier's left it at; the caller drops
         // the open block
         imp_px_on = 0;
-        if if_par_veto == 1 {
+        if if_par_veto == IfParVeto.On {
             return ImpErr.UnavPxw + 1;
         }
         imp_px_child(imp_px_role - 1, txs, n, env);
         return ImpErr.UnavPxw;
     }
-    if imp_px_on == 1 && (if_par_veto == 1 || imp_px_start(txs, n, env) == 0) {
+    if imp_px_on == 1 && (if_par_veto == IfParVeto.On || imp_px_start(txs, n, env) == 0) {
         imp_px_stop();
         imp_px_on = 0;
         let se = imp_px_senders(blk);

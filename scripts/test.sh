@@ -23,7 +23,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow, conc (the
@@ -1575,6 +1575,13 @@ if [ -f tests/xe/hold.sh ] && grp xe && want xe_hold; then
   if bash tests/xe/hold.sh > "$T/xe_hold.log" 2>&1; then ok "xe_hold ($(tail -n 1 "$T/xe_hold.log" | cut -c1-200))"; else bad xe_hold "$(grep FAIL "$T/xe_hold.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_hold
 fi
+# an admitted transaction past its valid_before before its block (tests/xe/exp.sh:
+# a lone xe validator with TL_XE_SRC=1 and a long cadence): dropped at the
+# selection, never struck or retried, and the valid one beside it included
+if [ -f tests/xe/exp.sh ] && grp xe && want xe_exp; then
+  if bash tests/xe/exp.sh > "$T/xe_exp.log" 2>&1; then ok "xe_exp ($(tail -n 1 "$T/xe_exp.log" | cut -c1-200))"; else bad xe_exp "$(grep FAIL "$T/xe_exp.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_exp
+fi
 
 # Blocks of 30,000+ transactions through xe's intake (tests/xe/big.sh: a
 # lone STATE_FILES=xe validator with TL_XE_SRC=1 takes a burst in one block;
@@ -1605,16 +1612,17 @@ if [ -f tests/xe/raw.sh ] && grp xe && want xe_raw; then
   took xe_raw
 fi
 
-# xe on every validator of a four-validator network (tests/xe/multi.sh:
-# TL_XE=3 with TL_XE_MULTI on (its default) on each, load fed to two validators' mempools at
+# xe on every validator of a four-validator network (tests/xe/multi.sh VERIFY=0:
+# TL_XE=3 TL_XE_VERIFY=0 with TL_XE_MULTI on (its default) on each, the peers' blocks
+# through the generic import and the cache following them, load fed to two validators' mempools at
 # once; the same digests, the same chain over all four RPCs, every validator
 # proposing through xe, the full node importing the chain with every root
 # checked).
 if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi; then
-  if bash tests/xe/multi.sh > "$T/xe_multi.log" 2>&1; then ok "xe_multi ($(grep 'xe proposals with' "$T/xe_multi.log" | head -n 1 | cut -c10-200))"; else bad xe_multi "$(grep FAIL "$T/xe_multi.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  if VERIFY=0 bash tests/xe/multi.sh > "$T/xe_multi.log" 2>&1; then ok "xe_multi ($(grep 'xe proposals with' "$T/xe_multi.log" | head -n 1 | cut -c10-200))"; else bad xe_multi "$(grep FAIL "$T/xe_multi.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_multi
 fi
-# The same network with TL_XE_VERIFY=1 (tests/xe/multi.sh VERIFY=1: each
+# The same network with xe's verify, TL_XE=3's default (tests/xe/multi.sh VERIFY=1: each
 # validator verifies the others' blocks through xe's kernel and keeps its
 # cache across them; the receipts of the biggest block the same over all
 # four RPCs), and NEG=1: one validator's canary block (a balance one
@@ -1635,6 +1643,15 @@ fi
 if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi_gossip; then
   if GOSSIP=1 VERIFY=1 bash tests/xe/multi.sh > "$T/xe_multi_gossip.log" 2>&1; then ok "xe_multi_gossip ($(grep 'xe proposals with' "$T/xe_multi_gossip.log" | head -n 1 | cut -c10-200))"; else bad xe_multi_gossip "$(grep FAIL "$T/xe_multi_gossip.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_multi_gossip
+fi
+
+# The RPC store's filer process (tests/xe/fin.sh: a lone xe validator with
+# TL_XE_FIN_W=1, its committed blocks filed by the filer: every reported
+# block readable with its receipts, REF's import of the RPC chain, and a
+# 30,000+ transaction block's JSON against the full node's).
+if [ -f tests/xe/fin.sh ] && grp xe && want xe_fin; then
+  if bash tests/xe/fin.sh > "$T/xe_fin.log" 2>&1; then ok "xe_fin ($(tail -n 1 "$T/xe_fin.log" | cut -c1-200))"; else bad xe_fin "$(grep FAIL "$T/xe_fin.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_fin
 fi
 
 # One keep-alive sender's answer latency through xe's intake (tests/xe/lat.sh:

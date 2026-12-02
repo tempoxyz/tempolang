@@ -80,17 +80,51 @@ var rpt_errs: [u8; Halt] = {
 };
 var rpt_suicide: [u8; 8] = "suicide";
 
-const RPT_LOCAL = 1;            // write block fields (trace_transaction, trace_block, trace_filter, trace_get)
-var rpt_mode: u64;              // 0 per-method replay; RPT_LOCAL
-var rpt_trace: u64;             // replay types asked
-var rpt_diff: u64;
-var rpt_vm: u64;
-var rpt_get: u64;               // trace_get: the address asked (count in rpt_getn, at rpt_geta)
+// Method: per-method replay; Local: write block fields (trace_transaction, trace_block, trace_filter, trace_get).
+machine RptMode {
+    Method, Local;
+    Method -> Local;
+    Local -> Local;
+    * -> Method;
+}
+var rpt_mode: RptMode;
+// Yes: that replay type (trace, stateDiff, vmTrace) was asked.
+machine RptAsk {
+    No, Yes;
+    No -> Yes;
+    Yes -> Yes;
+    * -> No;
+}
+var rpt_trace: RptAsk;
+var rpt_diff: RptAsk;
+var rpt_vm: RptAsk;
+// On: trace_get, for the address asked (count in rpt_getn, at rpt_geta).
+machine RptGet {
+    Off, On;
+    Off -> On;
+    On -> On;
+    * -> Off;
+}
+var rpt_get: RptGet;
 var rpt_getn: u64;
 var rpt_geta: [u64; 64];
-var rpt_found: u64;
+// Found: trace_get's trace was written.
+machine RptFound {
+    No, Found;
+    No -> Found;
+    Found -> Found;
+    * -> No;
+}
+var rpt_found: RptFound;
 var rpt_addr: [u64; 1026];      // the trace address being written
-var rpt_flt: u64;               // trace_filter active
+// On: trace_filter is active.
+machine RptFlt {
+    Off, On;
+    Off -> On;
+    On -> On;
+    * -> Off;
+}
+var rpt_flt: RptFlt;
 var rpt_fa: u64;                // from / to address lists (20 bytes each)
 var rpt_fan: u64;
 var rpt_ta: u64;
@@ -182,8 +216,8 @@ fn rpt_subtraces(f: u64) -> u64 {
 // 1 when the trace about to be written is wanted (trace_get's address,
 // trace_filter's addresses and window); counts it.
 @span(from, 20, to, 20) fn rpt_want(depth: u64, from: u64, to: u64) -> u64 {
-    if rpt_get == 1 {
-        if depth != rpt_getn || rpt_found == 1 {
+    if rpt_get == RptGet.On {
+        if depth != rpt_getn || rpt_found == RptFound.Found {
             return 0;
         }
         let i = 0;
@@ -193,10 +227,10 @@ fn rpt_subtraces(f: u64) -> u64 {
             }
             i = i + 1;
         }
-        rpt_found = 1;
+        rpt_found = RptFound.Found;
         return 1;
     }
-    if rpt_flt == 1 {
+    if rpt_flt == RptFlt.On {
         if rpt_fa == 0 || rpt_ta == 0 {
             return 0;
         }
@@ -234,7 +268,7 @@ fn rpt_trace_address(depth: u64) -> u64 {
 }
 
 @total fn rpt_local() -> u64 {
-    if rpt_mode != RPT_LOCAL {
+    if rpt_mode != RptMode.Local {
         return 0;
     }
     rj_key(rk_blockHash);
@@ -245,7 +279,7 @@ fn rpt_trace_address(depth: u64) -> u64 {
 }
 
 fn rpt_local_tx() -> u64 {
-    if rpt_mode != RPT_LOCAL {
+    if rpt_mode != RptMode.Local {
         return 0;
     }
     rj_key(rk_transactionHash);
@@ -279,7 +313,7 @@ fn rpt_local_tx() -> u64 {
         // blockNumber, error, result, subtraces, traceAddress,
         // transactionHash, transactionPosition, type
         rj_obj();
-        if rpt_mode != RPT_LOCAL {
+        if rpt_mode != RptMode.Local {
             rj_key(rk_type);
             trs_nth(bufaddr(rpt_types), RPT_TN, kind);
         }
@@ -360,7 +394,7 @@ fn rpt_local_tx() -> u64 {
         rj_num(rpt_subtraces(f));
         rpt_trace_address(depth);
         rpt_local_tx();
-        if rpt_mode == RPT_LOCAL {
+        if rpt_mode == RptMode.Local {
             rj_key(rk_type);
             trs_nth(bufaddr(rpt_types), RPT_TN, kind);
         }
@@ -391,7 +425,7 @@ fn rpt_local_tx() -> u64 {
         let self = trf_fb(f, so, 20);
         if rpt_want(depth + 1, self, trf_fb(f, TRF_SDTO, 20)) == 1 {
             rj_obj();
-            if rpt_mode != RPT_LOCAL {
+            if rpt_mode != RptMode.Local {
                 rj_key(rk_type);
                 rj_strz(rpt_suicide);
             }
@@ -411,7 +445,7 @@ fn rpt_local_tx() -> u64 {
             rj_num(0);
             rpt_trace_address(depth + 1);
             rpt_local_tx();
-            if rpt_mode == RPT_LOCAL {
+            if rpt_mode == RptMode.Local {
                 rj_key(rk_type);
                 rj_strz(rpt_suicide);
             }
@@ -548,19 +582,19 @@ fn rpt_replay_result(block: u64) -> u64 {
     trl_init();
     trl_return_value();
     rj_key(rk_stateDiff);
-    if rpt_diff == 1 && tr_nf > 0 {
+    if rpt_diff == RptAsk.Yes && tr_nf > 0 {
         rpt_state_diff();
     } else {
         rj_null();
     }
     rj_key(rk_trace);
     rj_arr();
-    if rpt_trace == 1 {
+    if rpt_trace == RptAsk.Yes {
         rpt_traces();
     }
     rj_end_arr();
     rj_key(rk_vmTrace);
-    if rpt_vm == 1 {
+    if rpt_vm == RptAsk.Yes {
         rpt_vm_root();
     } else {
         rj_null();
@@ -793,9 +827,9 @@ fn rpt_vm_mem(i: u64) -> u64 {
 
 // The trace types of param i: 0 ok, 1 malformed.
 fn rpt_types_parse(i: u64) -> u64 {
-    rpt_trace = 0;
-    rpt_diff = 0;
-    rpt_vm = 0;
+    rpt_trace = RptAsk.No;
+    rpt_diff = RptAsk.No;
+    rpt_vm = RptAsk.No;
     if i >= rpc_np || i >= 64 {
         return 1;
     }
@@ -819,11 +853,11 @@ fn rpt_types_parse(i: u64) -> u64 {
         }
         let a = rq_elem(k, en);
         if rq_is_str(a, en, rt_trace) == 1 {
-            rpt_trace = 1;
+            rpt_trace = RptAsk.Yes;
         } else if rq_is_str(a, en, rt_stateDiff) == 1 {
-            rpt_diff = 1;
+            rpt_diff = RptAsk.Yes;
         } else if rq_is_str(a, en, rt_vmTrace) == 1 {
-            rpt_vm = 1;
+            rpt_vm = RptAsk.Yes;
         } else {
             return 1;
         }
@@ -834,10 +868,10 @@ fn rpt_types_parse(i: u64) -> u64 {
 
 @total fn rpt_reset() -> u64 {
     rpt_init();
-    rpt_mode = RPT_LOCAL;
-    rpt_get = 0;
-    rpt_found = 0;
-    rpt_flt = 0;
+    rpt_mode = RptMode.Local;
+    rpt_get = RptGet.Off;
+    rpt_found = RptFound.No;
+    rpt_flt = RptFlt.Off;
     rpt_count = RS_NONE;
     rpt_after = 0;
     rpt_seen = 0;
@@ -880,7 +914,7 @@ fn rpt_get_parse() -> u64 {
         rpt_geta[k] = v;
         k = k + 1;
     }
-    rpt_get = 1;
+    rpt_get = RptGet.On;
     rpt_getn = c;
     return 0;
 }
@@ -905,7 +939,7 @@ fn m_ptrace_tx(mode: u64) -> u64 {
         }
     }
     if mode == 2 {
-        rpt_mode = 0;
+        rpt_mode = RptMode.Method;
         if rpt_types_parse(1) != 0 {
             return rpc_inv();
         }
@@ -932,7 +966,7 @@ fn m_ptrace_tx(mode: u64) -> u64 {
     if r == 0 && mode == 0 {
         rj_end_arr();
     }
-    if r == 0 && mode == 1 && rpt_found == 0 {
+    if r == 0 && mode == 1 && rpt_found == RptFound.No {
         rj_n = mark;
         rj_need = 0;
         rj_afterkey = 1;
@@ -962,7 +996,7 @@ fn m_ptrace_block(mode: u64) -> u64 {
     }
     rpt_reset();
     if mode == 3 {
-        rpt_mode = 0;
+        rpt_mode = RptMode.Method;
         if rpt_types_parse(1) != 0 {
             return rpc_inv();
         }
@@ -1116,7 +1150,7 @@ fn m_ptrace_filter() -> u64 {
         return rpc_inv();
     }
     rpt_reset();
-    rpt_flt = 1;
+    rpt_flt = RptFlt.On;
     if rpt_fa == 0 {
         return rpc_inv();
     }

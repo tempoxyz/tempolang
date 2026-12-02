@@ -287,7 +287,7 @@ fn main() -> u64 {
     hash_use_jit();                  // crypto/hash_jit.tl: generated keccak and sha256
     tempo_schemas();
     read_in();
-    if in_trunc != 0 {
+    if in_trunc != InTrunc.Whole {
         return th_err(5);
     }
     let chain = 4217;

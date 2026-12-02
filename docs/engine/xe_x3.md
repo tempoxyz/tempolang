@@ -202,7 +202,7 @@ empty block) on the block the cache reflects keeps it (xe_x3.tl x3_keep0:
 live with a segment of 0, so the import's xe_hot_put marks the journal,
 x3_after follows the block's ring slots and refreshes every account its
 journal shows written, x3_sealed tags it), and so does a peer's block
-imported on it without TL_XE_VERIFY, and under TL_XE=4 (xe_x3v.tl
+imported on it with TL_XE_VERIFY=0, and under TL_XE=4 (xe_x3v.tl
 x3v_keep, the same through the import's plain verify branch; xe_vfy_end
 tags it, and a catch-up that stops part way leaves the cache invalid).
 x3_keep= on the XP and RESULT lines counts those blocks. Measured on the
@@ -595,18 +595,22 @@ case (106-109 the fee part, 110-115 the call's configs and flags, 116-118
 TIP-1060 credits and overflow, 119 gas); 80 after a gas cut (back to the
 queue); 90 after the segment ended (TL_XE3_ARRIVAL=1).
 
-## A follower's import through xe (TL_XE_VERIFY=1)
+## A follower's import through xe (TL_XE_VERIFY, on by default)
 
 Status: built, Nov 30 2026. Code: src-tl/xe/xe_x3v.tl (prefix x3v_), its seams
 in node/voter.tl vt_apply (xe_vfy_begin before the block's imp_execute,
 xe_vfy_end after it; src-tl/xe/xe_none.tl's stubs elsewhere), node/import.tl
 (imp_execute1's plain verify branch, xok 2, and its loop's first position,
 xe_hot_skip) and xe_x3.tl (a record by ref through x3_srec and x3_sraw, the
-block's facts through x3_blk_at, xe_hot_put's verify case). Off by default;
-on with TL_XE=3 TL_XE_VERIFY=1 in a STATE_FILES=xe build (2: also an XVB
-line a block with its phases' us). TL_XE=4 keeps the generic import (its sealer
-process builds the leader's receipts only). Test: tests/xe/multi.sh VERIFY=1 and
-NEG=1 (scripts/test.sh GROUP=xe: xe_multi_verify, xe_multi_neg).
+block's facts through x3_blk_at, xe_hot_put's verify case). On by default
+with TL_XE=3 in a STATE_FILES=xe build since Dec 1 2026 (the netbench A/B at
+0561d0e76, docs/engine/netbench_stages.md: 41,060 against 35,680 landed
+tx/s, +15.1%); TL_XE_VERIFY=0 keeps the generic import, 2 also prints an XVB line a
+block with its phases' us. TL_XE=4 keeps the generic import (its sealer
+process builds the leader's receipts only). Test: tests/xe/multi.sh VERIFY=1
+(the default) and NEG=1 (scripts/test.sh GROUP=xe: xe_multi_verify,
+xe_multi_neg); VERIFY=0, the generic import with the cache following the peers'
+blocks (xe_multi).
 
 Without it, a validator of several verifies another leader's block through
 the generic import (~30k tx/s measured on the bench box at 2,500 MHz), and
@@ -659,7 +663,7 @@ xv_keep= (blocks the cache followed), xv_drop=, xv_bad= (refused after a
 segment ran), xv_fall= (blocks the import's branch kept off it) and xv_us=.
 
 **Checks.** tests/xe/multi.sh VERIFY=1: four STATE_FILES=xe validators with
-TL_XE=3 TL_XE_MULTI=1 TL_XE_VERIFY=1: the same digest at every height, the
+TL_XE=3 TL_XE_MULTI=1 (the verify on by default): the same digest at every height, the
 same chain over the four RPCs, the receipts of the biggest block the same
 JSON over the four, the full validator importing the chain with every root
 checked, and on every validator peer blocks through the kernel (Hand run:

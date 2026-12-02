@@ -96,7 +96,14 @@ var af_gtx: u64;              // gp(GP_TX), gp(GP_TX_DATA_ZERO), gp(GP_TX_FLOOR_
 var af_gzero: u64;
 var af_gfloor: u64;
 var af_gcap: u64;
-var af_t14: u64;              // 1: the head's fork is T14 or later (af_facts)
+// The head's fork: before T14 (Pre), or T14 or later (af_facts).
+machine AfT14 {
+    Pre, T14 = 1;
+    * -> Pre;
+    Pre -> T14;
+    T14 -> T14;
+}
+var af_t14: AfT14;              // 1: the head's fork is T14 or later (af_facts)
 var af_tok: u64;              // af_shape: the calldata's tokens, gas limit, valid_before
 var af_gl: u64;
 var af_vb: u64;
@@ -325,9 +332,9 @@ fn af_shape(t: u64) -> u64 {
     if hf_is(hf, Hardfork.Genesis) || fork_before(fk, Fork.T12) || fork_after(fk, Fork.T15) {
         return 0;
     }
-    af_t14 = 0;
+    af_t14 = AfT14.Pre;
     if fork_at(fk, Fork.T14) {
-        af_t14 = 1;
+        af_t14 = AfT14.T14;
     }
     gas_set_fork(FORK_OSAKA, fk);
     af_gtx = gp(GP_TX);
@@ -378,7 +385,7 @@ fn af_shape(t: u64) -> u64 {
     }
     // T14+: the state answers the coinbase's config commitment (hd_aa loads
     // the coinbase: a status other than IfRes.Ok makes every tx unavailable)
-    if af_t14 == 1 && tp_if_cc(env + BE_COINBASE, v) != IfRes.Ok {
+    if af_t14 == AfT14.T14 && tp_if_cc(env + BE_COINBASE, v) != IfRes.Ok {
         return 0;
     }
     // the expiring-nonce ring slot at the pointer: empty, or its hash expired
@@ -421,7 +428,7 @@ fn af_shape(t: u64) -> u64 {
     if tp_if_account(a20, bufaddr(af_bal), bufaddr(af_ch)) != IfRes.Ok || hd_eq(bufaddr(af_ch), bufaddr(af_ke), 32) == 0 {
         return 0;
     }
-    if af_t14 == 1 && (tp_if_cc(a20, v) != IfRes.Ok || hd_iszero(v, 32) == 0) {
+    if af_t14 == AfT14.T14 && (tp_if_cc(a20, v) != IfRes.Ok || hd_iszero(v, 32) == 0) {
         return 0;
     }
     af_map(sl, a20, 20, HD_T20_BALANCES);

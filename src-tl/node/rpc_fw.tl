@@ -152,7 +152,7 @@ world rpc_fw_os { clock: fw_now_us; net: fw_ep, rfr_wake; env: fw_rlimit; }
         }
     }
     if fw_ring == 0 {
-        fw_ring = nd_mmap_shared(FW_RING);
+        fw_ring = nd_mmap_sparse(FW_RING);
         nd_pool_note(fw_ring, FW_RING, ND_P_FW_RING);
     }
     fw_nofile();
@@ -229,8 +229,8 @@ fn fw_nofile() -> u64 {
     rfr_ns = 0;
     rfr_k = 0;
     rfr_ci = 0;
-    rfr_main = 0;
-    rfr_again = 0;
+    rfr_main = RfrMain.Here;
+    rfr_again = RfrAgain.No;
     rpc_handle(p, n);
     rfr_ph = 0;
     return rfr_ns;
@@ -308,9 +308,30 @@ var fw_ans: [u8; 4096];      // per ring entry: answered (or abandoned)
 var fw_cur: u64;             // the next ring position to stage
 var fw_cons: u64;            // ring positions below this are free again
 var fw_done: u64;            // the done word the last answer pass saw
-var fw_dwait: u64;           // 1: a request outgrew the ring's room; stage nothing until it is empty
-var fw_held: u64;            // 1: a request waits on the hold this loop
-var fw_go: u64;              // 1: a connection can progress without an event
+// Wait: a request outgrew the ring's room, so nothing is staged until it is empty.
+machine FwDwait {
+    Go, Wait;
+    Go -> Wait;
+    Wait -> Wait;
+    * -> Go;
+}
+var fw_dwait: FwDwait;
+// Held: a request waits on the hold this loop.
+machine FwHeld {
+    No, Held;
+    No -> Held;
+    Held -> Held;
+    * -> No;
+}
+var fw_held: FwHeld;
+// Ready: a connection can progress without an event.
+machine FwGo {
+    Idle, Ready;
+    Idle -> Ready;
+    Ready -> Ready;
+    * -> Idle;
+}
+var fw_go: FwGo;
 var fw_ep0: u64;             // this worker's epoll set
 var fw_qi: [u64; 256];       // per recovery queue position: its ring position + 1
 var fw_ev: [u8; 3072];       // FW_EV events
@@ -322,7 +343,13 @@ var fw_pf: [u8; 8];
 var fw_opt: [u8; 8];
 var fw_iter: u64;
 var fw_nsys: u64;            // reads and writes on connections
-var fw_ur: u64;              // 1: reads and writes in io_uring batches (fw_rbatch, fw_sbatch)
+// Ring: reads and writes go in io_uring batches; Plain: one syscall each.
+machine FwUr {
+    Plain, Ring;
+    Plain -> Ring;
+    Ring -> Ring;
+}
+var fw_ur: FwUr;
 var fw_k_ur: [u8; 16] = "TL_FW_URING=";
 
 @total fn fw_cg(c: u64, f: u64) -> u64 {
@@ -355,13 +382,18 @@ var fw_k_ur: [u8; 16] = "TL_FW_URING=";
     return 0;
 }
 
-// Word f of connection c's j-th pending request.
+// Word f of connection c's j-th pending request. Queue position i of every
+// connection is one run of FW_CN entries (i-major), and a queue that empties
+// starts again at position 0 (fw_answer_conn): a worker's pending requests
+// sit in the first runs, a few pages of fw_q and fw_pa however many
+// connections it holds, where c-major cells left two pages of fw_pa and
+// fw_q's 1 KiB written for every connection (its private memory).
 @total fn fw_qa(c: u64, j: u64, f: u64) -> u64 {
     let i = wadd(fw_cg(c, FC_QH), j) % FW_PQ;
     if c >= FW_CN || f >= 4 {
         return 0;
     }
-    return (c * FW_PQ + i) * 4 + f;
+    return (i * FW_CN + c) * 4 + f;
 }
 
 @total fn fw_qg(c: u64, j: u64, f: u64) -> u64 {
@@ -405,7 +437,7 @@ var fw_k_ur: [u8; 16] = "TL_FW_URING=";
         rt_fatal(93);
     }
     let i = wadd(fw_cg(c, FC_QH), j) % FW_PQ;
-    return mem_sl(fw_pa, FW_PAT, (c * FW_PQ + i) * FW_PAB, FW_PAB);
+    return mem_sl(fw_pa, FW_PAT, (i * FW_CN + c) * FW_PAB, FW_PAB);
 }
 
 // 1 when the validator admitted each of ring entries [a, a + n) (pl_admit's
@@ -924,10 +956,10 @@ var fw_hv: u64;
             ms = 3600000;
         }
         if wsub(now, t0) < ms * 1000 {
-            fw_held = 1;
+            fw_held = FwHeld.Held;
             return 1;
         }
-        rfr_shed = 1;
+        rfr_shed = RfrShed.Shed;
     }
     if t0 != 0 {
         store64(h + 24, wadd(load64(h + 24), wsub(now, t0) / 1000));
@@ -936,7 +968,7 @@ var fw_hv: u64;
         // waited since t0 too, so the next one's hold goes on from t0 (and
         // is refused at once while the hold lasts), never a whole
         // rfr_hold_ms again (k pipelined requests waited k times it)
-        if rfr_shed == 1 && more == 1 {
+        if rfr_shed == RfrShed.Shed && more == 1 {
             fw_cs(c, FC_HOLD, t0);
             store64(h + 8, wadd(load64(h + 8), 1));
         }
@@ -1032,7 +1064,7 @@ var fw_n_pcache: u64;        // and looked at again from the cache
             fw_cs(c, FC_RD, rd - pos);
             fw_cs(c, FC_POS, 0);
             fw_cs(c, FC_PV, 0);
-            fw_go = 1;
+            fw_go = FwGo.Ready;
         }
         return 0;
     }
@@ -1088,7 +1120,7 @@ fn fw_parse(c: u64) -> u64 {
                 }
             }
         }
-        if snd == 1 && (fw_dwait == 1 || room == 0 || room > RFR_N || fw_hn >= RFR_N) {
+        if snd == 1 && (fw_dwait == FwDwait.Wait || room == 0 || room > RFR_N || fw_hn >= RFR_N) {
             fw_fset(c, FL_BLK);
             return 0;
         }
@@ -1106,14 +1138,14 @@ fn fw_parse(c: u64) -> u64 {
         let keep = fw_keep(b, pos, he);
         let base = fw_cur;
         let ns = fw_rpc(1, base, room, body, clen);
-        rfr_shed = 0;
-        if rfr_main == 1 || rfr_again == 1 || ns > room {
+        rfr_shed = RfrShed.No;
+        if rfr_main == RfrMain.Main || rfr_again == RfrAgain.Again || ns > room {
             // nothing posted: the queued recoveries' entries are free again
             fw_flush();
-            if rfr_main == 1 {
+            if rfr_main == RfrMain.Main {
                 fw_fset(c, FL_HAND);
             } else {
-                fw_dwait = 1;
+                fw_dwait = FwDwait.Wait;
                 fw_fset(c, FL_BLK);
             }
             return 0;
@@ -1317,7 +1349,12 @@ fn fw_answer_conn(c: u64, d: u64) -> u64 {
         if fw_cg(c, FC_FD) == 0 {
             return 0;
         }
-        fw_cs(c, FC_QH, wadd(fw_cg(c, FC_QH), 1) % FW_PQ);
+        // an empty queue starts again at position 0 (fw_qa)
+        if qn == 1 {
+            fw_cs(c, FC_QH, 0);
+        } else {
+            fw_cs(c, FC_QH, wadd(fw_cg(c, FC_QH), 1) % FW_PQ);
+        }
         fw_cs(c, FC_QN, qn - 1);
         did = 1;
     }
@@ -1325,7 +1362,7 @@ fn fw_answer_conn(c: u64, d: u64) -> u64 {
         fw_tail(c);
         if fw_cg(c, FC_FD) != 0 && fw_cg(c, FC_POS) < fw_cg(c, FC_RD) {
             fw_activate(c);
-            fw_go = 1;
+            fw_go = FwGo.Ready;
         }
     }
     return 0;
@@ -1414,7 +1451,7 @@ fn fw_urun(snd: u64) -> u64 {
 // more to read): one recv each, as fw_read's first recvfrom, so fw_step
 // reads on (fw_read) only after a full buffer or a hang-up.
 fn fw_rbatch(n: u64) -> u64 {
-    if fw_ur == 0 {
+    if fw_ur == FwUr.Plain {
         return 0;
     }
     let m = 0;
@@ -1515,7 +1552,7 @@ fn fw_step(c: u64) -> u64 {
         return 0;
     }
     if fw_has(c, FL_RD) == 1 && fw_cg(c, FC_RD) < FW_IB {
-        fw_go = 1;
+        fw_go = FwGo.Ready;
         return 1;
     }
     return fw_has(c, FL_BLK);
@@ -1560,7 +1597,7 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
 // One loop: wait, take what is ready, stage, post, answer, send.
 @nondeterministic("the RPC front worker's event loop: epoll wait, the monotonic clock for its hold and flush timers, the parent check and the eventfd wake; serves clients, outside block results") @run(report) @span(h, 128) fn fw_loop(h: u64) -> u64 {
     let tmo = 50;
-    if fw_cur != fw_cons || fw_held == 1 || fw_hn > 0 || fw_actn > 0 {
+    if fw_cur != fw_cons || fw_held == FwHeld.Held || fw_hn > 0 || fw_actn > 0 {
         tmo = 2;
     }
     if srq_n > 0 {
@@ -1571,11 +1608,11 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
             tmo = 2;
         }
     }
-    if fw_go == 1 {
+    if fw_go == FwGo.Ready {
         tmo = 0;
     }
-    fw_go = 0;
-    fw_held = 0;
+    fw_go = FwGo.Idle;
+    fw_held = FwHeld.No;
     if tmo != 0 && fw_cur != fw_cons {
         store64(h + 32, 1);
         if load64(h + 64) != fw_done {
@@ -1702,12 +1739,12 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
     if FW_XE == 1 {
         xin_fw_answers(d);
     }
-    if fw_dwait == 1 && fw_cons == fw_cur {
-        fw_dwait = 0;
-        fw_go = 1;
+    if fw_dwait == FwDwait.Wait && fw_cons == fw_cur {
+        fw_dwait = FwDwait.Go;
+        fw_go = FwGo.Ready;
     }
     // one send per connection that has answer bytes
-    if fw_ur == 1 && fw_dn >= 2 {
+    if fw_ur == FwUr.Ring && fw_dn >= 2 {
         fw_sbatch();
     }
     let m = 0;
@@ -1737,9 +1774,13 @@ fn fw_child(armed: PdArmed) -> u64 {
     nd_pool_note(fw_ib, FW_IBT, ND_P_FW_IB);
     fw_ob = nd_mmap_sparse(FW_OBT);
     nd_pool_note(fw_ob, FW_OBT, ND_P_FW_OB);
-    fw_sb = nd_mmap_shared(FW_SB);
+    // the stash and the precomputed answers are this worker's alone (mapped
+    // after its fork) and touched a few KiB at a time: 4 KiB pages, as
+    // fw_ib and fw_ob (on huge pages each touched 2 MiB counted whole
+    // against the worker's private memory)
+    fw_sb = nd_mmap_sparse(FW_SB);
     nd_pool_note(fw_sb, FW_SB, ND_P_FW_SB);
-    fw_pa = nd_mmap_shared(FW_PAT);
+    fw_pa = nd_mmap_sparse(FW_PAT);
     nd_pool_note(fw_pa, FW_PAT, ND_P_FW_PA);
     let i = 0;
     while i < FW_CN fuel FW_CN {
@@ -1757,7 +1798,7 @@ fn fw_child(armed: PdArmed) -> u64 {
     fw_cons = fw_cur;
     fw_done = load64(h + 64);
     if ur_env_zero(bufaddr(fw_k_ur), 12) == 0 && ur_on() == 1 {
-        fw_ur = 1;
+        fw_ur = FwUr.Ring;
     }
     if FW_XE == 1 {
         xin_role_f(rwp_ms);

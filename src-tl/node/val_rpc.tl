@@ -124,7 +124,7 @@ fn vr_listen(port: u64) -> u64 {
     // TL_SPLITVAL: the front workers share the fd table of the process
     // that starts them, so the mempool process starts them (node/spv.tl)
     // started by vr_fr_go (vr_listen(1 << 33))
-    vr_fr_pend = 1;
+    vr_fr_pend = VrFrPend.Pending;
     return 0;
 }
 
@@ -137,14 +137,20 @@ fn vr_listen(port: u64) -> u64 {
 // a disk store needed 32 of them (cold 1,548 -> 2,011 tx/s against 6 on the
 // 10 GiB real-state load, docs/REAL_STATE.md "Intake: 32 front workers",
 // 2026-11-23). The store is open by now (st_fetch).
-var vr_fr_pend: u64;
+// The front workers wait for vr_fr_go (Pending).
+machine VrFrPend {
+    Idle, Pending = 1;
+    * -> Idle;
+    * -> Pending;
+}
+var vr_fr_pend: VrFrPend;
 fn vr_fr_go() -> u64 {
     pl_init();                       // the RPC pool's buffers before the first admission (static allocation)
     vr_fr_k = ly_use(LY_FRONT, imp_env(bufaddr(vr_k_rpcw), 8, ly_count(LY_FRONT)));
-    if vr_fr_pend == 1 && spv_env() != 1 {
+    if vr_fr_pend == VrFrPend.Pending && spv_env() != 1 {
         vr_fr_n = rfr_start(vr_fr_k);
     }
-    vr_fr_pend = 0;
+    vr_fr_pend = VrFrPend.Idle;
     return 0;
 }
 
@@ -187,7 +193,7 @@ fn vr_fr_go() -> u64 {
         // every pool entry removed, the block builder's copy too
         let i = 0;
         while i < PL_N fuel PL_N {
-            if pl_used[i] != 0 {
+            if pl_used[i] != PlSlot.Free {
                 vrl_pl_drop(i);
                 n = wadd(n, 1);
             }
@@ -217,7 +223,7 @@ fn vr_hold_tick() -> u64 {
     let hw = vrh_want(c, vr_hold_n, vrh_hw);
     let hb = 0;
     let p = pl_scn(PL_PENDING);
-    if pl_ready == 1 {
+    if pl_ready == PlReady.Ready {
         hb = vrh_back(p, pl_scb(PL_PENDING), pl_cap_p, pl_capb_p, vrh_pn, vrh_hb);
     }
     if hb != vrh_hb {
@@ -256,7 +262,7 @@ fn vr_hold_tick() -> u64 {
 // consensus process published them (the takes read first); with no
 // mempool process, the builder's waiting entries here.
 fn vr_wait_cnt() -> u64 {
-    if spv_role == 2 {
+    if spv_role == SpvRole.Mempool {
         let cp = spv_ctlp();
         let tk = mem_ld64(cp, 512, VRH_C_TK / 8);
         let bw = mem_ld64(cp, 512, VRH_C_W / 8);
@@ -278,7 +284,7 @@ var vrh_tk: u64;
 fn vr_wait_pub(tk: u64) -> u64 {
     vrh_tk = tk;
     vrh_bw = vrh_bwait(mp_live, vrh_inf, vrh_seln);
-    if spv_role == 1 {
+    if spv_role == SpvRole.Consensus {
         let cp = spv_ctlp();
         mem_st64(cp, 512, VRH_C_W / 8, vrh_bw);
         mem_st64(cp, 512, VRH_C_TK / 8, tk);
@@ -319,7 +325,7 @@ var vr_m_h2: [u8; 40] = " hold2 back/ms/wait/ring/bw/lag ";
     na_eput(47);
     let bw = vrh_bw;
     let lag = 0;
-    if spv_role == 2 {
+    if spv_role == SpvRole.Mempool {
         let cp = spv_ctlp();
         bw = mem_ld64(cp, 512, VRH_C_W / 8);
         let fin = mem_ld64(cp, 512, VRH_C_FIN / 8);
@@ -466,6 +472,10 @@ fn vr_poll() -> u64 {
     }
     vr_hold_tick();
     let t0 = imp_now_us();
+    if FW_XE == 1 {
+        // the blocks xe's filer process returned, into the store first
+        xfw_drain();
+    }
     let k = wadd(vr_fr_drain(0), rh_serve_ready(16));
     vr_rpc_us = wadd(vr_rpc_us, wsub(imp_now_us(), t0));
     vr_n_req = wadd(vr_n_req, k);
@@ -490,6 +500,9 @@ fn vr_poll_until(end: u64) -> u64 {
         return 0;
     }
     vr_hold_tick();
+    if FW_XE == 1 {
+        xfw_drain();
+    }
     let t0 = imp_now_us();
     let k = 0;
     let more = 0;
@@ -531,8 +544,15 @@ fn vr_poll_until(end: u64) -> u64 {
     if vr_on == 0 {
         return 0;
     }
-    if spv_role == 1 {
+    if spv_role == SpvRole.Consensus {
         return spv_post_block(raw, n, 0);
+    }
+    if FW_XE == 1 {
+        // xe's filer process files it (src-tl/xe/xe_fin.tl, TL_XE_FIN_W=1)
+        xfh_clear();
+        if xfw_post(raw, n, 0) == 1 {
+            return 0;
+        }
     }
     return rpc_after_block(raw, n, raw, 0);
 }
@@ -542,21 +562,27 @@ fn vr_poll_until(end: u64) -> u64 {
 // xe/xe_pipe.tl xe_seal_keep, node/pipe.tl pp_hx_arm; or its verification's
 // or finalization's, node/mempool.tl mp_txh), so the RPC store copies them
 // (rs_hx_at) instead of hashing every transaction again.
+var rs_hx_slot: u64;                // mp_hx's slot rs_hx_has found
 @span(d32, 32) fn rs_hx_has(d32: u64, n: u64) -> u64 {
-    if mp_hx_ok == 1 && mp_hx_n == n && n <= MP_HXN && mem_eq(bufaddr(mp_hx_d), d32, 32) == 1 {
+    if n > MP_HXN {
+        return 0;
+    }
+    let f = mp_hx_find(d32);
+    if f < MP_HXR && mp_hx_n[f] == n {
+        rs_hx_slot = f;
         return 1;
     }
     return 0;
 }
 
 // Transaction k's kept hash (rs_hx_has said 1 for its block) into out32.
+// 1 copied, 0 not (never: rs_hx_has checked the count; rs_fill hashes it).
 @span(out32, 32) fn rs_hx_at(k: u64, out32: u64) -> u64 {
-    if k >= mp_hx_n || k >= MP_HXN {
-        rt_fatal(99);                   // rs_hx_has checked the count
+    if k >= mp_hx_n[rs_hx_slot & 7] || k >= MP_HXN {
         return 0;
     }
-    mem_copy(out32, mp_hxp(k), 32);
-    return 0;
+    mem_copy(out32, mp_hxsp(rs_hx_slot, k), 32);
+    return 1;
 }
 
 // 1 when each committed block's receipts must come from its own
@@ -571,10 +597,19 @@ fn vr_poll_until(end: u64) -> u64 {
     }
     let n = vt_len[s];
     let raw = vt_rawb(s, n);
-    if spv_role == 1 {
+    if spv_role == SpvRole.Consensus {
         return spv_post_block(raw, n, 1);
     }
     vr_n_blk = wadd(vr_n_blk, 1);
+    if FW_XE == 1 {
+        // xe's own block's transaction hashes from its records, for the
+        // store; its filer process files it (src-tl/xe/xe_fin.tl,
+        // TL_XE_FIN_W=1)
+        xfh_load(mem_sl(bufaddr(vt_dig), VT_N * 32, s * 32, 32), vt_num[s]);
+        if xfw_post(raw, n, 1) == 1 {
+            return 0;
+        }
+    }
     return rpc_after_block(raw, n, raw, 0);
 }
 
@@ -582,7 +617,7 @@ fn vr_poll_until(end: u64) -> u64 {
     if vr_on == 0 {
         return 0;
     }
-    if spv_role == 2 {
+    if spv_role == SpvRole.Mempool {
         return spv_sink(p, n, h32);
     }
     // gossiped and announced once, as it first turns pending, whether the
@@ -647,14 +682,14 @@ fn vr_poll_until(end: u64) -> u64 {
 // vr_pool_has 1 when held; vr_pool_raw its length (vr_rawp its bytes), 0.
 var vr_rawp: u64;
 @span(h32, 32) fn vr_pool_has(h32: u64) -> u64 {
-    if vr_on == 0 || spv_role == 1 {
+    if vr_on == 0 || spv_role == SpvRole.Consensus {
         return 0;
     }
     return rpool_raw(h32) != 0;
 }
 
 @span(h32, 32) fn vr_pool_raw(h32: u64) -> u64 {
-    if vr_on == 0 || spv_role == 1 {
+    if vr_on == 0 || spv_role == SpvRole.Consensus {
         return 0;
     }
     let n = rpool_raw(h32);
@@ -683,7 +718,7 @@ var vr_n_rec_miss: u64;            // jobs not done in time: recovered here
 const VR_SPIN = 20000;             // reads of a job's done word (some 20 us)
 fn pl_rec_on() -> u64 {
     // never from a front worker (node/rpc_workers.tl): the ring is the validator's
-    if vr_on == 1 && rcw_n != 0 && rwp_role == 0 {
+    if vr_on == 1 && rcw_n != 0 && rwp_role == RwpRole.Main {
         return 1;
     }
     return 0;
@@ -699,7 +734,7 @@ fn pl_rec_batch() -> u64 {
 // Posts n raw bytes at p (hash h32) as a job: its position + 1, 0 when the
 // ring has no free job.
 @span(p, n, h32, 32) fn pl_rec_post(p: u64, n: u64, h32: u64) -> u64 {
-    if vr_on == 0 || rcw_n == 0 || rcw_ro == 1 || n > RCW_PAY || rwp_role == 1 {
+    if vr_on == 0 || rcw_n == 0 || rcw_ro == RcwRo.On || n > RCW_PAY || rwp_role == RwpRole.Worker {
         return 0;
     }
     let pos = rcw_post;
@@ -835,7 +870,7 @@ fn pl_sc_note(t: u64, h32: u64, from20: u64) -> u64 {
 // rpc_pool.tl then offers its pending entries again after the block.
 var vr_lost: u64;
 fn pl_sink_lost() -> u64 {
-    if spv_role == 2 {
+    if spv_role == SpvRole.Mempool {
         let x = wadd(load64(spv_ctlp() + SPV_C_LOST), spv_n_rdrop);
         if x == vr_lost {
             return 0;
@@ -855,7 +890,7 @@ fn pl_sink_lost() -> u64 {
     if vr_on == 0 {
         return 0;
     }
-    if spv_role == 2 {
+    if spv_role == SpvRole.Mempool {
         if spv_rdy != 0 && spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 2, h32, 32, h32, 0) == 1 {
             vr_n_del = wadd(vr_n_del, 1);
         }
@@ -890,7 +925,14 @@ fn pl_sink_lost() -> u64 {
 //          rpc_after_block, so its reads and its pool's nonces are the
 //          finalized tip's.
 // Records: length u64 (header and payload, padded to 8), type u64, payload.
-var spv_role: u64;            // 0 off, 1 consensus, 2 mempool
+// TL_SPLITVAL: this process is the Consensus or the Mempool side, or Off.
+machine SpvRole {
+    Off, Consensus = 1, Mempool = 2;
+    * -> Off;
+    * -> Consensus;
+    * -> Mempool;
+}
+var spv_role: SpvRole;            // 0 off, 1 consensus, 2 mempool
 var spv_k: [u8; 16] = "TL_SPLITVAL=";
 var spv_dflt: u64;            // TL_SPLITVAL's default: 1 in the full validator
                               // (node/val_glue.tl's H line), 0 where no node/spv.tl forks it;
@@ -1100,7 +1142,7 @@ var spv_rn: u64;
     if spv_rdy == 0 || spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 1, rh, 152, p, n) == 0 {
         // counted (pl_sink_lost): the pool offers it again after the block
         spv_n_rdrop = wadd(spv_n_rdrop, 1);
-        pl_sink_miss = 1;
+        pl_sink_miss = PlSinkMiss.Missed;
         return 0;
     }
     spv_n_rput = wadd(spv_n_rput, 1);

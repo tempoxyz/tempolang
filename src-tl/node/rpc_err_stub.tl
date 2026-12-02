@@ -12,7 +12,15 @@ var rpc_e_msg: u64;         // arena RPC_E_CAP
 var rpc_e_mn: u64;
 var rpc_e_data: u64;        // mmap RPC_E_DCAP: data bytes (hex) or raw JSON
 var rpc_e_dn: u64;
-var rpc_e_dkind: u64;       // 0 none, 1 bytes written as "0x..", 2 raw JSON
+// The error's data: None, Hex (bytes written as "0x..") or Raw (raw JSON).
+machine RpcEData {
+    None, Hex, Raw;
+    None -> Hex | Raw;
+    Hex -> Hex | Raw;
+    Raw -> Hex | Raw;
+    * -> None;
+}
+var rpc_e_dkind: RpcEData;
 var rpc_req_base: u64;      // the request line's first byte (serde error columns), 0 unknown
 const RPC_E_CAP = 65536;
 
@@ -36,7 +44,7 @@ const RPC_E_DCAP = 16777216;
     rpc_e_on = 0;
     rpc_e_mn = 0;
     rpc_e_dn = 0;
-    rpc_e_dkind = 0;
+    rpc_e_dkind = RpcEData.None;
     return 0;
 }
 
@@ -55,7 +63,7 @@ const RPC_E_DCAP = 16777216;
     mem_copy(rpc_e_msg, p, m);
     rpc_e_mn = m;
     rpc_e_dn = 0;
-    rpc_e_dkind = 0;
+    rpc_e_dkind = RpcEData.None;
     return 1;
 }
 
@@ -86,13 +94,13 @@ const RPC_E_DCAP = 16777216;
     }
     mem_copy(rpc_e_data, p, m);
     rpc_e_dn = m;
-    rpc_e_dkind = 1;
+    rpc_e_dkind = RpcEData.Hex;
     return 0;
 }
 
 @span(p, n) fn rpc_set_data_json(p: u64, n: u64) -> u64 {
     rpc_set_data(p, n);
-    rpc_e_dkind = 2;
+    rpc_e_dkind = RpcEData.Raw;
     return 0;
 }
 
@@ -124,10 +132,10 @@ var rpc_e_k_data: [u8; 8] = "data";
         dn = RPC_E_DCAP;
     }
     rj_str(rpc_e_msg, mn);
-    if rpc_e_dkind == 1 {
+    if rpc_e_dkind == RpcEData.Hex {
         rj_key(rpc_e_k_data);
         rj_hex(rpc_e_data, dn);
-    } else if rpc_e_dkind == 2 {
+    } else if rpc_e_dkind == RpcEData.Raw {
         rj_key(rpc_e_k_data);
         rj_json(rpc_e_data, dn);
     }

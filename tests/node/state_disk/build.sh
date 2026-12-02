@@ -26,7 +26,8 @@ echo 'var if_nohist: u64;' >> "$TMPD/sf_exec.tl"
 # and its if_root_here, which node/state_full.tl sets (TL_FULL_R3)
 echo 'var if_root_here: u64;' >> "$TMPD/sf_exec.tl"
 # and its if_par_veto, which node/state_disk3.tl sets at the store's open
-echo 'var if_par_veto: u64;' >> "$TMPD/sf_exec.tl"
+# (the machine of node/iface.tl, IfParVeto)
+printf 'machine IfParVeto {\n    Off, On = 1;\n    * -> Off;\n    * -> On;\n}\nvar if_par_veto: IfParVeto;\n' >> "$TMPD/sf_exec.tl"
 # shellcheck disable=SC2154
 # (the driver sets sf_canary: src-tl/tests/sf_canary.tl in place of the
 # node's no-op seam)

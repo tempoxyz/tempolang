@@ -20,6 +20,83 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe over disk3 at 75 GiB: x3 hints the trie keys of its ring-fill reads (TL_X3_HKR=1) against off (main 93d657fd5, 2026-12-02)
+
+**With TL_X3_HKR=1, xe over disk3 includes 100,026 tx/s at 75 GiB (150k offered, median of 3) against 94,572 with it off (+5.8%, no overlap), and every chain was replayed by Rust tempo 1.19.0 + rr_patch. CPU per tx is 62.73 against 65.73 µs (-4.6%), and L's serial time is 7.5 against 8.1 µs/tx.**
+Main 93d657fd5 (the hint, 68d5f34c3 rebased; its consumer d3h_answer1 was already on main): one bundle (pack.sh STATE_FILES=xe
+XE_COLD=disk3, elf 3e35fe835d8ce028) for both arms, the knob only. One m4-metal-large in FRA (EPYC 9254, msr loaded,
+xe_box.sh's clock gate 4,060 MHz on cores 0-7 in every run, all valid). xe_box.sh d3run, TL_XE_SRC=1, txgen on the node's
+box (TXGEN_CPUS=8-23,32-47, 4 pipes), 150k offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, N=3 interleaved (1 0 0 1 1 0),
+every load before every check.
+
+- **What it does**: x3_ring_need hashes the trie keys of the NONCE slots it is about to read (ring slot, held hash's seen
+  slot, each candidate's seen slot) in its keccak256_many batches and hints each to the state, so a record-table miss in
+  d3h_answer1 takes the key instead of hashing it on L. 2.80-2.85 keys hashed and 2.65-2.70 hints taken per tx (XP x3_hk,
+  x3_hkt; 94.7% taken).
+- **Verify**: Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6 (RR_INCR=1) on a base marked base_trie_ok=root by
+  check-base --root (stored-trie root 0x7c6b173d… equal to the dump import's, 256 sampled leaves, 0 bad). Two-box method:
+  bloat75gf regenerated on a second box, dump sha256 188029a5… equal to the load box's, Rust's import 80.2 min there.
+  The base then moved over TCP (sha256 equal at both ends) to a third box with reflinks, which replayed every chain:
+  6 of 6 all_ok (209-217 blocks, 3.07-3.34M txs, 968-1030 s each), each tip equal to the run's finalized hash.
+  The node logs are kept.
+- **Memory**: every run valid, memory.events high/max/oom/oom_kill 0/0/0/0, workingset_refault_file 0, anon+shmem peak at most
+  57.8% of the cap.
+
+| 150k offered | Included tx/s (3 runs) | Median | Offered | Block p50 / p99 | CPU / tx | Cores | anon+shmem / file peak | Chain import |
+|---|---|---|---|---|---|---|---|---|
+| **75 GiB HKR=1** | 101,913 / 100,026 / 100,018 | **100,026** | 139.5-140.9k | 266-267 / 457-692 ms | 62.1-62.8 us | 6.3 | 13.6-13.9 / 15.1-15.7 GiB | Rust + rr_patch all_ok 3/3 |
+| 75 GiB HKR=0 | 94,572 / 93,325 / 95,105 | **94,572** | 140.0-141.2k | 277-280 / 678-732 ms | 65.2-66.2 us | 6.2 | 13.7-13.8 / 14.9 GiB | Rust + rr_patch all_ok 3/3 |
+
+- L (perf -g at 999 Hz, 15 s, one profile run per arm, not the rows above): 7.19 against 8.01 µs/tx. keccak is 15.3%
+  against 20.3% of L. d3h_answer1 is 0.91 against 1.69 µs/tx, and its keccak 3.9% against 12.9% of L: the direct hash
+  goes, and d3h_sslot's 3.9% stays. XP serial (sel+exe+seal+fin+feed) is 7.37-7.62 against 8.07-8.25 µs/tx, with x3_rfill_us
+  2.43-2.49 against 3.08-3.21.
+- HKR=0 against aac906bf3's d3x1 at 75 GiB (95,422): -0.9%, a different commit, not an A/B.
+- Both arms are node-bound: 0.84-0.98M (on) and 1.11-1.13M (off) sends refused per run.
+- The `state_disk3: nonce ring` line prints only at startup in these runs (ms 12.1-12.3k, syncs 0), so d3h_sync's totals over
+  a run are not in the logs.
+
+## xe over disk3 at 75 GiB: the D1 row of record at 3c5e8e53a, and an interleaved A/B against aac906bf3 (2026-12-01)
+
+**xe over disk3 includes 92,624 tx/s at 75 GiB (150k offered, median of 3), and Rust tempo 1.19.0 + rr_patch replayed every chain block by block. D1 (a verified median >= 100,000) does not pass. On the same box, 3c5e8e53a beats aac906bf3 in 6 of 6 interleaved pairs (medians 95,541 against 92,599, +3.2%). The row's median sits below aac906bf3's recorded 95,422 because of box-to-box spread, not a regression.**
+Main 3c5e8e53a (after ae0524e70, where TL_D3_R3_PROV defaults to 3). The commit was fixed before the first run and used for every D1 run.
+Box T: one m4-metal-large in AMS (EPYC 9254, msr loaded), nothing else on it. xe_box.sh's clock gate read 4,060-4,061 MHz on cores 0-7 in every run (all valid).
+Settings, the aac906bf3 section's method: xe_box.sh d3run, bloat75gf (the dump's sha256 188029a5..., equal to that section's), pack.sh STATE_FILES=xe XE_COLD=disk3 FULL_R3=1 (D3_XE=1, the default) with TL_XE_SRC=1, 150k offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, txgen on the node's box (TXGEN_CPUS=8-23,32-47, 4 pipes), N=3, VERIFY=0. Every load ran before every check.
+
+- **Verify** (the two-box method): box R, a second m4-metal-large in AMS, regenerated bloat75gf (same sha256) and imported it into stock Rust 1.19.0 (80.4 min, /data on XFS with reflink).
+  check-base --root passed: the stored trie's root equals the import's (0x7c6b173d...), 256 sampled leaves, 0 bad, so the base is marked base_trie_ok=root.
+  The chains moved from T to R through the hosted Hand with copy_files (sha256 equal on all three).
+  Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6 (RR_INCR=1) replayed all three in parallel through xe_box.sh verify (VERIFY_TL=0): 3 of 3 all_ok, rust_import_ok=1, rust_blocks equal to each run's finalized height, 860-881 s each.
+  The node logs were kept this time, so xe_chain_check.py also tied every stored block to the node's chain over RPC and to load_sum's counted blocks, finalized hash included: chain_ok in all three. There is no tempolang second check at 75 GiB.
+- **Memory** (de9119278's rule): every run valid, memory.events high/max/oom/oom_kill 0/0/0/0, workingset_refault_file 0, pgmajfault 26. anon+shmem peaked at 13.61-13.68 GiB (56.7-57.0% of the cap), file cache at 14.82-14.92 GiB.
+
+| 150k offered, 75 GiB | Included tx/s | Offered | Block p50 / p99 | CPU / tx | Cores | L: XP build / F fin, us/tx | Rust 1.19.0 + rr_patch replay |
+|---|---|---|---|---|---|---|---|
+| r1 | 91,230 | 138.3k | 283 / 704 ms | 67.2 us | 6.13 | 8.49 / 0.25 | all_ok, 208 of 208 blocks (3,011,220 txs) |
+| r2 | 95,614 | 140.9k | 278 / 693 ms | 65.7 us | 6.28 | 8.09 / 0.25 | all_ok, 210 of 210 (3,118,345) |
+| r3 | 92,624 | 138.4k | 281 / 712 ms | 66.9 us | 6.20 | 8.36 / 0.25 | all_ok, 208 of 208 (3,062,533) |
+| **median** | **92,624** | | | 66.9 us | | | 3 of 3 |
+
+- L comes from scripts/engine/kv_sum.py: the XP lines' build time per included tx over the full blocks, including x3's root wait (1.8-1.9 us/tx), and F's fin_us per tx.
+- Against aac906bf3's row (95,422): -2.9%. The A/B below shows the gap is the box, not the code. Block p99 is 693-712 ms against 441-471 ms there; aac906bf3 shows the same p99 on this box (690-731 ms).
+
+**A/B, same box T, after the D1 runs.** aac906bf3 was packed the same way (pack.sh STATE_FILES=xe XE_COLD=disk3 FULL_R3=1 at that commit). Both arms ran under 3c5e8e53a's harness with the arguments above, each arm at its own commit's defaults. Order: aac906bf3, then 3c5e8e53a, for 6 rounds. Unverified (VERIFY=0): the chains are kept, not replayed.
+
+| pair | aac906bf3 tx/s | 3c5e8e53a tx/s | CPU / tx, aac / new | L XP build, aac / new | F fin, aac / new |
+|---|---|---|---|---|---|
+| 1 | 93,144 | 94,979 | 66.8 / 65.7 us | 8.15 / 8.08 | 0.29 / 0.25 |
+| 2 | 93,200 | 93,670 | 66.5 / 66.9 | 8.18 / 8.27 | 0.30 / 0.24 |
+| 3 | 92,288 | 94,680 | 66.7 / 66.0 | 8.29 / 8.08 | 0.28 / 0.25 |
+| 4 | 92,427 | 97,114 | 67.4 / 64.8 | 8.31 / 7.92 | 0.29 / 0.26 |
+| 5 | 92,770 | 97,751 | 67.0 / 64.2 | 8.23 / 7.86 | 0.29 / 0.26 |
+| 6 | 91,766 | 96,104 | 67.6 / 65.0 | 8.32 / 8.03 | 0.30 / 0.26 |
+| **median** | **92,599** | **95,541** | 66.9 / 65.3 | 8.26 / 8.06 | 0.29 / 0.255 |
+
+- 3c5e8e53a wins every pair, by +470 to +4,981 tx/s. Its leader's build is about 0.2 us/tx lower, and finalize about 0.04 us/tx lower.
+- Since it never lost, the filer-off arm (TL_XE_FIN_W=0) was not run.
+- aac906bf3 measured 92,599 here against its recorded 95,422 on another AMS box: about 3% of box-to-box spread at 75 GiB. A single-box median near the 100k gate needs an interleaved control to be read.
+- Every A/B run is valid: memory.events 0/0/0/0, and the clock gate read 4,060-4,061 MHz.
+
 ## xe over disk3 at 10 and 75 GiB, D3_XE=1 against D3_XE=0, the baseline before TL_XE_D3P2 (main aac906bf3, 2026-12-01)
 
 **xe over disk3 includes 97,653 tx/s at 10 GiB and 95,422 at 75 GiB (150k offered, medians of 3), every chain replayed by Rust tempo 1.19.0; the seam's link (D3_XE=1, #978's default) costs nothing measurable against the stub (D3_XE=0: 98,161). xe in memory cannot run either size at 24G.**
@@ -46,8 +123,10 @@ CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, N=3 interleaved, every load befo
 - **Memory** (de9119278's rule): every over-disk3 run valid, memory.events high/max/oom/oom_kill 0/0/0/0,
   workingset_refault_file 0. Every xem run was OOM-killed (exit 137): INVALID(mem: oom=1, anon+shmem 99.3% of the cap
   at 10 GiB, 92.3% at 75 GiB).
-- Main's restart canary TL_D3S_XCAN=1 is red at this commit (a fix is in progress); it does not touch these
-  throughput rows.
+- Main's restart canary TL_D3S_XCAN=1 is not red: it was green on main at 796cc9e54 (20 passed, 0 failed, twice).
+  It does not touch these throughput rows.
+- r3's eviction under the stager (TL_D3_R3_EVICT) is off in these rows. It had a merge-root bug under
+  TL_D3_R3_PROV=0, fixed or being fixed; none of these rows ran it.
 
 | 150k offered | Included tx/s (3 runs) | Median | Offered | Block p50 / p99 | CPU / tx | Cores | anon+shmem / file peak | Chain import |
 |---|---|---|---|---|---|---|---|---|
@@ -62,7 +141,32 @@ CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, N=3 interleaved, every load befo
 - All over-disk3 arms are node-bound: 1.05-1.26M sends refused per run.
 - Against 09dcae73's verified xd1 (88,347 at 10 GiB): +10.5%, with the knobs above changed; not an A/B.
 
-## disk3 and xe over disk3: the Nonce owner's run rewritten whole and packed (TL_V2_NRUN=1, default since 90a9cfd), N=3 (2026-12-01)
+## disk3 and xe over disk3, TL_V2_NRUN 0 against 1 at 0e55682b4, N=3 (2026-12-02), UNVERIFIED
+
+*Scope: lone validator, tip20 hot shape at 150k offered, bloat75gf, 90 s cold and warm phases. Head 0e55682b4 for every
+row, 48+ commits behind main when measured (before TL_X3_HKR, 93d657fd5, and the TL_D3_PWE/PWSEL build-worker
+commits): not main's numbers.*
+
+One m4-metal-large (FRA, EPYC 9254, server sv_dexA0qobz5lQV), clock gate 4,060 MHz before and 4,061 MHz after
+on cores 0-7, nothing else on the box; the same stage100 load as the 90a9cfd rows below (CPUS=0-7 MEM_CAP=24G COLD=1
+TXGEN_PIPES=4 TXGEN_CPUS=8-23 LOAD_ACCOUNTS=1250 --max-pending 0 TL_D3X_LOG=1), arms interleaved d0 d1 x0 x1 for three
+rounds. d1-n0 ran under the schedutil governor and was replaced by a rerun (d4-n0); d2-n1's one-instant clock sample
+at 60 s read 2,900 MHz on one core (the other seven 4,122-4,125), so the disk3 NRUN=1 row is N=2 without it (its warm
+61,877 is inside that range). The memory samples are missing on every run (UNSCORED(mem)); no OOM.
+
+| run | NRUN=0 tx/s cold / warm | NRUN=1 tx/s cold / warm | warm p99 ms 0 / 1 | merge writer bytes/tx 0 / 1 |
+|---|---|---|---|---|
+| disk3 | 49,934 / 61,841 [49,479-49,990 / 61,608-61,873] | 49,026 / 61,882 [48,754-49,300 / 61,602-62,163], N=2 | 782 / 688 | 2,215 / 1,494 |
+| xe over disk3 | 65,535 / 78,178 [65,000-66,435 / 77,522-80,967] | 67,945 / 86,004 [67,632-67,994 / 82,891-87,080] | 818 / 734 | 1,293 / 1,218 |
+
+- **UNVERIFIED**: no chain was replayed. Box R (server sv_XDO7NYJGD5Pgw) imported Rust 1.19.0's base in 81 min and
+  passed check-base --root, then three rr_patch replays reached block 156 of ~636 before the box's 2 h limit. The 12
+  chains are kept for a replay.
+- Against the 90a9cfd rows below, the NRUN=0 control moved from 52,191 to 61,841 warm (disk3) and from 41,932 to
+  78,178 (xe over disk3), so their +23% and +88% are 90a9cfd's effect, not the current one: at 0e55682b4 NRUN=1 is
+  flat on disk3 (merge writer bytes -33%) and +10% warm on xe over disk3.
+
+## disk3 and xe over disk3: the Nonce owner's run rewritten whole and packed (TL_V2_NRUN=1, default since 90a9cfd), N=3 (2026-12-01), measured at 90a9cfd
 
 *Scope: lone validator, tip20 hot shape at 150k offered, bloat75gf, 90 s cold and warm phases. Not a node-vs-node comparison.*
 
@@ -829,6 +933,38 @@ m4-metal-large AMS (EPYC 9254, sv_zZOo0lK6OaKQY), gate 4,059-4,060 MHz before ev
 m4-metal-large AMS (EPYC 9254, sv_gXQvNeYJENzpb), gate 4,060 MHz before every run; a2d472ce (before #873, #878, #895) against 44364cf0, each at text pads 0/1024/2048, order rotated; every chain replayed all_ok by a STATE_FILES=full validator. L CPU 5.18-5.24 -> 4.56-4.65 us/tx (-11 to -12%), landed 135.8-138.0k -> 137.1-138.2k: at 150k offered L is 72-74% busy and no longer the bound.
 
 **Where L's 4.65 us/tx goes (perf, 13.6k samples; JIT samples given to their caller):** execution 2.17 (x3_hot 1.03: x3_prep 0.36, x3_put_nonce 0.32, x3_ring_need 0.31; the receipts root, now xsl_mpt_root, 0.46), finalize 1.06 (rpc_after_block 0.60: receipt-log encoding 0.18, kernel 0.08, the fee-payer field walk rs_txl_fp 0.06, rs_tx_put 0.03, rpool_on_block 0.03; ovl_commit and the rest), seal 0.61 (xpp_txroot 0.26, ovl_seal 0.18), the next block's open 0.18, admission's drain 0.27 (xin_lref 0.22: its balance read puts the lazy head back, bk_state_home_s -> sf_position, 518 of the gate's 538 samples), keccak256_many under all of it 0.76. Syscalls on L in 8 s: 15,089 clock_gettime, 1,984 futex, 1,434 nanosleep, 859 getrusage, 852 poll, 634 madvise.
+
+## xe leader: kept hashes and receipts survive the next seal (2026-11-30)
+
+*Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 150k offered, 60 s cold. Not a node-vs-node comparison.*
+
+**Run.** m4-metal-large FRA (EPYC 9254), 4,051-4,060 MHz all-core on CPUs 0-7 by
+xe_box.sh gate (gate_mhz=4060 on every row). Bundles `FULL_R3=1 STATE_FILES=xe`: main bfae3922 (TL_XE_FULL=2 the
+default, the refill from sealed records in) against the same commit plus the change (576af97f; landed rebased as
+271e0fac). xe_box.sh run with TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 TL_FULL_R3=1 TL_XE=3 TL_XE_SRC=1 TL_PAR=0
+TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8, arms interleaved (base new x3). Every chain replayed by a
+STATE_FILES=full validator, every root checked: all_ok in all 6 runs (381-385 blocks each), memory events 0/0/0.
+Rust's replay ran on new1 alone (all_ok, 382 blocks, 1,855 s); the other runs skipped it (VERIFY_TL_ONLY=1), so the rows read TL_ONLY.
+L's finalize is the F line's fin_us per transaction over full blocks (XP n >= 1000, block > 20).
+
+**What changed.** mempool.tl's mp_hx kept one block's transaction hashes: sealing block N+1 before N finalized
+overwrote N's, so N's finalization refilled them from its sealed records (xe_fin_hx) or decoded and hashed again,
+and the RPC store's rs_hx_has missed. mp_hx is now 8 slots keyed by digest, freed after the block's finalization
+and RPC store took them; over admission the seal marks which transactions came from the mempool, so finalization
+skips an included-set insert and a pool probe for the hot ones. voter.tl's receipts ring grows from 4 to 32 entries
+keyed by digest.
+
+| arm | landed tx/s (TL_ONLY) | L finalize us/tx | refills (fhx) | rx / rxhit / hxhit |
+|---|---|---|---|---|
+| main bfae3922 | 136,866 / 135,851 / 136,737 | 1.039 / 0.970 / 1.004 | 243 / 229 / 226 | (not counted) |
+| + kept slots | 136,426 / 135,924 / 136,276 | 0.825 / 0.842 / 0.841 | 0 / 0 / 0 | 0 / 381 / 381 each |
+
+- Finalize on L drops 0.13-0.21 us/tx (-17%) in every pair; landed tx/s within noise (medians 136,737 and 136,276).
+  With blocks proposed at once (TL_XE_FULL=2) the next seal lands before most blocks finalize: main's refill ran
+  for ~60% of blocks, the ring for none.
+- No finalized block was executed again for its receipts (rx=0) and every block's kept hashes were found.
+- Earlier A/Bs at main 6abe7071 (before TL_XE_FULL=2) and 24f49b62 (before the refill) read 0.740-0.757 against
+  0.598-0.600 and 0.817-0.830 against 0.616-0.629.
 
 ## xe leader: finalize takes a sealed block's hashes from its refs (2026-11-30)
 

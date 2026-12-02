@@ -489,13 +489,13 @@ fn df_op() -> u64 {
         put(117); put(110); put(115); df_sp(); put_num(np_uns_why); put(10);
         return 1;
     }
-    if if_pc_success == 1 {
+    if if_pc_success == IfPcSuccess.Success {
         put(111); put(107); put(10);
     } else {
         jr_revert(snap);
         df_rev[op] = wadd(df_rev[op], 1);
         put(114); put(101); put(118); put(101); put(114); put(116); df_sp();
-        if if_pc_success == 2 {
+        if if_pc_success == IfPcSuccess.Halt {
             put(79); put(79); put(71);
         } else {
             df_name();

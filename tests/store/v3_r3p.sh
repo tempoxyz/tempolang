@@ -63,6 +63,13 @@ while [ "$s" -le "$SEEDS" ]; do
     for o in 1 2 3; do
         one "file R=2 seed $s bucket 4 provider off $o" "$T/file" $s 20 "$BLOCKS" 4 2 "$T/state.v2" 0 0 0 0 $o
     done
+    # eviction (EVICT 1): after every generation the workers' view moves
+    # to it and r3 frees the tries idle since its block's close, with the
+    # kept buckets (provider 0) and without them (3); every root still v2's
+    for o in 0 3; do
+        one "file R=4 seed $s bucket 3 evict provider $o" "$T/file" $s 20 80 3 4 "$T/state.v2" 0 0 0 0 $o 1
+        case "$LAST" in *" ev=0 "*) echo "v3_r3p FAIL evict R=4 seed $s provider $o asked no eviction: $LAST"; fail=1 ;; esac
+    done
     s=$((s + 1))
 done
 echo "$LAST"

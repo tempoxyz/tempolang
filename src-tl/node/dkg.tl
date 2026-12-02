@@ -115,9 +115,21 @@ var dkg_egl: u64;
 var dkg_sl: u64;         // dkg_load_str: length
 var dkg_n: u64;          // dkg_num: the number read
 var dkg_gn: u64;         // dkg_groups: groups read
-var dkg_g4: u64;         // dkg_groups: ended with an embedded IPv4
+// dkg_groups ended with an embedded IPv4 (Yes).
+machine DkgG4 {
+    No, Yes = 1;
+    * -> No;
+    * -> Yes;
+}
+var dkg_g4: DkgG4;         // dkg_groups: ended with an embedded IPv4
 var dkg_cp: u64;         // decoder: position in the extra data
-var dkg_cerr: u64;       // decoder: 1 after an error
+// dkg_decode's cursor met an error (Bad) or not (Ok).
+machine DkgCerr {
+    Ok, Bad = 1;
+    * -> Ok;
+    * -> Bad;
+}
+var dkg_cerr: DkgCerr;       // decoder: 1 after an error
 var dkg_set_at: u64;     // dkg_set: offset of the first key
 
 @once fn dkg_init() -> u64 {
@@ -410,7 +422,7 @@ var dkg_set_at: u64;     // dkg_set: offset of the first key
 // index past them, dkg_gn groups read, dkg_g4 = 1 when an embedded IPv4
 // (two groups, tried while at least two are left) ended them.
 @span(p, l) @pre(limit <= 8 && l <= DKG_STRCAP) fn dkg_groups(p: u64, i: u64, l: u64, limit: u64) -> u64 {
-    dkg_g4 = 0;
+    dkg_g4 = DkgG4.No;
     let n = 0;
     while n < limit fuel 8 {
         let j = i;
@@ -432,7 +444,7 @@ var dkg_set_at: u64;     // dkg_set: offset of the first key
             let k = dkg_v4(p, j, l);
             if k != DKG_FAIL {
                 dkg_gn = n + 2;
-                dkg_g4 = 1;
+                dkg_g4 = DkgG4.Yes;
                 return k;
             }
         }
@@ -454,7 +466,7 @@ var dkg_set_at: u64;     // dkg_set: offset of the first key
     if head == 8 {
         return i;
     }
-    if dkg_g4 == 1 {
+    if dkg_g4 == DkgG4.Yes {
         return DKG_FAIL;
     }
     if i >= l || l - i < 2 {
@@ -687,18 +699,18 @@ fn dkg_sort() -> u64 {
     while sh < bits fuel 10 {
         let cp = dkg_cp;
         if cp >= n {
-            dkg_cerr = 1;
+            dkg_cerr = DkgCerr.Bad;
             return 0;
         }
         let x = load8(b + cp);
         dkg_cp = cp + 1;
         if sh > 0 && x == 0 {
-            dkg_cerr = 1;
+            dkg_cerr = DkgCerr.Bad;
             return 0;
         }
         if bits - sh <= 7 {
             if dkg_bitlen(x) > bits - sh {
-                dkg_cerr = 1;
+                dkg_cerr = DkgCerr.Bad;
                 return 0;
             }
         }
@@ -708,7 +720,7 @@ fn dkg_sort() -> u64 {
         }
         sh = sh + 7;
     }
-    dkg_cerr = 1;
+    dkg_cerr = DkgCerr.Bad;
     return 0;
 }
 
@@ -742,16 +754,16 @@ fn dkg_rawload(d: u64, a: u64) -> u64 {
 // b[dkg_cp..n]: its length (first key at dkg_set_at).
 @span(b, n) fn dkg_set(b: u64, n: u64, minlen: u64) -> u64 {
     let c = dkg_uint(b, n, 32);
-    if dkg_cerr != 0 {
+    if dkg_cerr != DkgCerr.Ok {
         return 0;
     }
     if c < minlen || c > DKG_MAXP {
-        dkg_cerr = 1;
+        dkg_cerr = DkgCerr.Bad;
         return 0;
     }
     let cp = dkg_cp;
     if cp > n || c > (n - cp) / 32 {
-        dkg_cerr = 1;
+        dkg_cerr = DkgCerr.Bad;
         return 0;
     }
     dkg_set_at = cp;
@@ -759,21 +771,21 @@ fn dkg_rawload(d: u64, a: u64) -> u64 {
     while i < c fuel 65535 {
         let off = cp + 32 * i;
         if off >= n || n - off < 32 {
-            dkg_cerr = 1;
+            dkg_cerr = DkgCerr.Bad;
             return 0;
         }
         if ed_decode(ED_PA, b + off) == 0 {
-            dkg_cerr = 1;
+            dkg_cerr = DkgCerr.Bad;
             return 0;
         }
         if i > 0 {
             let pk = cp + 32 * (i - 1);
             if pk >= n || n - pk < 32 {
-                dkg_cerr = 1;
+                dkg_cerr = DkgCerr.Bad;
                 return 0;
             }
             if dkg_cmp(b + pk, b + off) != 0 {
-                dkg_cerr = 1;
+                dkg_cerr = DkgCerr.Bad;
                 return 0;
             }
         }
@@ -788,12 +800,12 @@ fn dkg_rawload(d: u64, a: u64) -> u64 {
     dkg_init();
     ed_setup();
     dkg_cp = 0;
-    dkg_cerr = 0;
+    dkg_cerr = DkgCerr.Ok;
     dkg_epoch = 0;
     dkg_np = 0;
     dkg_full = 0;
     let e = dkg_uint(extra, len, 64);
-    if dkg_cerr != 0 {
+    if dkg_cerr != DkgCerr.Ok {
         return 1;
     }
     dkg_epoch = e;
@@ -817,7 +829,7 @@ fn dkg_rawload(d: u64, a: u64) -> u64 {
     }
     dkg_cp = cp + 37;
     let c = dkg_uint(extra, len, 32);
-    if dkg_cerr != 0 {
+    if dkg_cerr != DkgCerr.Ok {
         return 1;
     }
     if c == 0 || c > DKG_MAXP {
@@ -841,20 +853,20 @@ fn dkg_rawload(d: u64, a: u64) -> u64 {
     dkg_cp = cp;
     // dealers, players, revealed
     dkg_set(extra, len, 1);
-    if dkg_cerr != 0 {
+    if dkg_cerr != DkgCerr.Ok {
         return 1;
     }
     dkg_set(extra, len, 1);
-    if dkg_cerr != 0 {
+    if dkg_cerr != DkgCerr.Ok {
         return 1;
     }
     dkg_set(extra, len, 0);
-    if dkg_cerr != 0 {
+    if dkg_cerr != DkgCerr.Ok {
         return 1;
     }
     dkg_np_cnt_at = dkg_cp;
     let np = dkg_set(extra, len, 1);
-    if dkg_cerr != 0 {
+    if dkg_cerr != DkgCerr.Ok {
         return 1;
     }
     dkg_np = np;

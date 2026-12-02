@@ -117,6 +117,9 @@ var xpp_l_fed: u64;
 var xpp_l_hint: u64;
 var xpp_l_rounds: u64;
 var xpp_l_struck: u64;
+var xpp_l_expd: u64;                 // refs dropped as expired (valid_before <= the block's time): at the selection, or struck
+var xpp_l_sx3: u64;                  // of the struck, those expired (valid_before <= the block's time: hd_inv 4, the nonce window's code 3): dropped, not retried
+var xpp_l_sinv: u64;                 // the handler's code (hd_inv_last) when a round struck a transaction that had not expired
 var xpp_l_cut: u64;
 var xpp_l_freed: u64;
 var xpp_l_back: u64;
@@ -129,6 +132,7 @@ var xpp_l_scap: u64;
 // totals
 var xpp_n_prop: u64;
 var xpp_n_struck: u64;
+var xpp_n_expd: u64;
 var xpp_n_cut: u64;
 var xpp_n_slow: u64;
 var xpp_n_xfail: u64;
@@ -179,10 +183,11 @@ var xpp_kw: [u8; 32];
 //     the finalized tip is a peer's block above it (its walk from the tip
 //     reaches only our consecutive blocks), counted in fnote=.
 // A follower verifies a peer's block through node/voter.tl vt_node_verify
-// (the generic import, every root checked; with TL_XE_VERIFY=1 its leading
-// hot run on the kernel, xe_x3v.tl, after which the cache reflects that
-// block), and TL_XE=3's cache is checked against each proposal's parent
-// (xe_x3.tl x3_hot: dropped when it is not the block the cache reflects).
+// (the generic import, every root checked; under TL_XE=3, unless
+// TL_XE_VERIFY=0, its leading hot run on the kernel, xe_x3v.tl, after
+// which the cache reflects that block), and TL_XE=3's cache is checked
+// against each proposal's parent (xe_x3.tl x3_hot: dropped when it is not
+// the block the cache reflects).
 var xpp_kmulti: [u8; 16] = "TL_XE_MULTI=";
 var xpp_multi: u64;                  // 0 unread, 1 off, 2 on
 var xpp_n_fhx: u64;                  // finalizations whose hashes xe_fin_hx took from the records
@@ -582,8 +587,24 @@ fn xpp_multi_on() -> u64 {
     return 0;
 }
 
+// 1 when ref r's transaction is an expiring-nonce one whose valid_before is
+// at or before the block's time ts_ms (s): the handler refuses it
+// (valid_before <= now: hd_inv 4, and check_and_mark_expiring_nonce's
+// window, code 3) in this block and every later one, so it is dropped,
+// never retried (a retried one kept the queue at its cap with
+// transactions no block could include).
+fn xpp_expired(r: u64, ts_ms: Millis) -> u64 {
+    let vb = load64(xe_src_rec(r) + XR_VB);
+    let now: u64 = ts_ms / 1000;
+    if vb != 0 && vb <= now {
+        return 1;
+    }
+    return 0;
+}
+
 // Selection: refs popped from the ready queue into xpp_refs (xpp_n), up to
-// the cap. Never fails (an empty block is a block).
+// the cap. Never fails (an empty block is a block). An expired ref
+// (xpp_expired) is dropped as it is popped.
 @budget(stage=xe_select, us_tx=0.3, ratchet=5.0, field=P.merge_us, per=P.t)
 fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     let t0 = imp_now_us();
@@ -624,6 +645,7 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     let nh = 0;
     let c = 0;
     xpp_l_gone = 0;
+    xpp_l_expd = 0;
     if multi == 1 {
         pr_bid = wadd(pr_bid, 1);    // mh_held walks the parent's unfinalized chain once for this selection
     }
@@ -658,6 +680,11 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
                 nh = nh + 1;
                 continue;
             }
+        }
+        if xpp_expired(r, ts_ms) == 1 {
+            xe_src_drop(r);
+            xpp_l_expd = wadd(xpp_l_expd, 1);
+            continue;
         }
         let x = xe_src_rec(r);
         sum = wadd(sum, load64(x + XR_GAS));
@@ -820,7 +847,14 @@ fn xpp_hints(b: u64) -> u64 {
     while k < cut && j <= wadd(b, k) && wadd(b, k) < PR_MAXTX fuel PR_MAXTX {
         let r = xpp_ref(wadd(b, k));
         if load8(sk + k) == 1 {
-            xe_src_retry(r);
+            if xpp_expired(r, ts_ms) == 1 {
+                xe_src_drop(r);
+                xpp_l_sx3 = wadd(xpp_l_sx3, 1);
+                xpp_l_expd = wadd(xpp_l_expd, 1);
+            } else {
+                xe_src_retry(r);
+                xpp_l_sinv = hd_inv_last;
+            }
             xpp_l_struck = wadd(xpp_l_struck, 1);
         } else {
             if j < PR_MAXTX {
@@ -881,6 +915,8 @@ fn xpp_fp(b: u64) -> u64 {
     let t0 = imp_now_us();
     xpp_dirty = 0;
     xpp_l_struck = 0;
+    xpp_l_sx3 = 0;
+    xpp_l_sinv = 0;
     xpp_l_cut = 0;
     x3_hot(bufaddr(xpp_par), ts_ms);   // TL_XE=3: the hot segment on the kernel (xe_x3.tl)
     xpp_fp(x3_base());                 // the general segment's footprints (xe_fp.tl)
@@ -976,32 +1012,63 @@ fn xpp_txroot() -> u64 {
 }
 
 // The block's hashes kept for its finalization (node/pr_hx.tl pr_hx_seal's,
-// from the records: TL_FIN_HX as there).
+// from the records: TL_FIN_HX as there) and the JSON-RPC's store
+// (node/val_rpc.tl rs_hx_has), in a slot of mempool.tl's mp_hx ring of
+// their own, so sealing block N+1 before N finalizes keeps N's. Over
+// admission (TL_XE_SRC=1) only the general records' are marked pooled
+// (mempool.tl mp_hx_pmark): its hot transactions never entered the
+// consensus process's mempool (xe/xe_in.tl), so its finalization (voter.tl
+// vt_fin_ovl, mempool.tl mp_seen_n) takes out of the mempool only what the
+// mempool holds, instead of an included-set entry and a pool probe for
+// every transaction.
+// 1 when ref r's transaction came from the consensus process's mempool:
+// every record of the v0 feed, a general record of admission's
+// (xe_src_adm.tl xsa_mpos), not a hot one.
+fn xpp_pooled(r: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            if xsa_mpos(r) == 0 {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
 @span(d32, 32) fn xe_seal_keep(d32: u64) -> u64 {
     let mode = imp_env(bufaddr(pr_hx_k), 10, 1);
     let n = xpp_n;
-    if mode == 0 || imp_b_defer == 1 || mp_on == 0 || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
+    if mode == 0 || imp_b_defer == 1 || mp_on == MpWatch.Off || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
         return 0;
     }
-    mp_hx_ok = 0;
+    mp_hx_open();
+    let adm = 0;
+    if XSV_ADM == 1 {
+        adm = xin_src_on();
+    }
+    if adm == 1 {
+        mp_hx_pclear(n);
+    }
     let k = 0;
     while k < n && k < MP_HXN fuel PR_MAXTX {
-        let x = xe_src_rec(xe_ld32(bufaddr(xpp_refs) + k * 4));
+        let r = xe_ld32(bufaddr(xpp_refs) + k * 4);
+        let x = xe_src_rec(r);
         mem_copy(mp_hxp(k), x + XR_HASH, 32);
+        if adm == 1 && xpp_pooled(r) == 1 {
+            mp_hx_pmark(k);
+        }
         k = k + 1;
     }
     if mode == 2 && n > 1 {
         mem_copy(mp_hxp(1), mp_hxp(0), 32);
     }
-    mp_hx_n = n;
-    mem_copy(bufaddr(mp_hx_d), d32, 32);
-    mp_hx_ok = 1;
+    mp_hx_close(d32, n);
     vt_n_hxkeep = wadd(vt_n_hxkeep, 1);
     return 0;
 }
 
-// node/voter.tl vt_fin_ovl, when the pool's kept hashes are another
-// block's (the next block's seal, xe_seal_keep, replaced them before this
+// node/voter.tl vt_fin_ovl, when the pool's kept hashes for this block are
+// gone (mempool.tl's mp_hx ring gave its slot to later blocks' before this
 // one finalized): our sealed block with digest d32 gets them back from its
 // records (xe_fin_keep's refs, which stay ours until xe_fin_poll frees
 // them), each its XR_HASH, the hash the front worker took of the bytes the
@@ -1014,24 +1081,32 @@ fn xpp_txroot() -> u64 {
     }
     let mode = imp_env(bufaddr(pr_hx_k), 10, 1);
     let n = xfn_cnt[i];
-    if mode == 0 || mp_on == 0 || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
+    if mode == 0 || mp_on == MpWatch.Off || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
         return 0;
     }
-    mp_hx_ok = 0;
+    mp_hx_open();
+    let adm = 0;
+    if XSV_ADM == 1 {
+        adm = xin_src_on();
+    }
+    if adm == 1 {
+        mp_hx_pclear(n);
+    }
     let o = xfn_off[i];
     let k = 0;
     while k < n && k < MP_HXN fuel PR_MAXTX {
         let r = xe_ld32(bufaddr(xfn_refs) + (wadd(o, k) % XFN_RN) * 4);
         let x = xe_src_rec(r);
         mem_copy(mp_hxp(k), x + XR_HASH, 32);
+        if adm == 1 && xpp_pooled(r) == 1 {
+            mp_hx_pmark(k);
+        }
         k = k + 1;
     }
     if mode == 2 && n > 1 {
         mem_copy(mp_hxp(1), mp_hxp(0), 32);
     }
-    mp_hx_n = n;
-    mem_copy(bufaddr(mp_hx_d), d32, 32);
-    mp_hx_ok = 1;
+    mp_hx_close(d32, n);
     xpp_n_fhx = wadd(xpp_n_fhx, 1);
     return 1;
 }
@@ -1443,6 +1518,7 @@ var xpp_busy: u64;
     xpp_l_n = n;
     xpp_n_prop = wadd(xpp_n_prop, 1);
     xpp_n_struck = wadd(xpp_n_struck, xpp_l_struck);
+    xpp_n_expd = wadd(xpp_n_expd, xpp_l_expd);
     xpp_n_cut = wadd(xpp_n_cut, xpp_l_cut);
     return 1;
 }

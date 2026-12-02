@@ -91,6 +91,20 @@ var d_akl: u64;           // account key shape
 var d_hotp: u64;          // HOT: percent of picks from the hot set
 var d_nrs: u64;           // RESTART: restarts made
 var d_spl: u64;           // SPLIT (r3_config_split)
+
+// 1 when account a's storage slot of v2 bucket b (at depth d_bkd) is split
+// in the producer's newest table (store/r3.tl r3_spfind).
+@total fn d_split_slot(a: u64, b: u64) -> u64 {
+    if r3_tv == 0 || r3_sp0 == 0 || d_bkd == 0 || d_bkd > 3 {
+        return 0;
+    }
+    r3_kload(d_k(a % DA), 1);
+    let n = (b >> (4 * (d_bkd - 1))) & 15;
+    if r3_spfind(r3_tv, n) != 0 {
+        return 1;
+    }
+    return 0;
+}
 var d_evp: u64;           // EVICT: blocks between eviction points
 var d_evk: u64;           // IDLE closes
 var d_evi: u64;           // eviction points so far
@@ -714,8 +728,10 @@ var d_bkh: [u8; 32];
             skip = 1;
         }
         // regions (SPLIT): a split slot's buckets have no records (a
-        // merge rebuilds them); the records made must still be right
-        if st == 1 && d_spl != 0 {
+        // merge rebuilds them): skip only owners whose slot of this
+        // bucket is in the producer's owner map (it only grows); the
+        // records made must still be right
+        if st == 1 && d_spl != 0 && skip == 0 && d_split_slot(a, dt_b[t]) == 1 {
             skip = 1;
         }
         if skip == 0 {

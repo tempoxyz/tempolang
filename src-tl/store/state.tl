@@ -217,7 +217,7 @@ var st_fixp: u64;
 // argument and result handling only: anonymous and memfd mappings shared
 // with forked rebuild workers, munmap, prctl(PR_SET_PDEATHSIG) and wait4
 // (retried on EINTR).
-world state_os { spawn: st_mapat, st_shm_over, st_shm_back, st_shmap, st_unmap, st_pdeath, st_wait; }
+world state_os { spawn: st_mapat, st_shm_over, st_shm_back, st_shmap, st_unmap, st_pdeath, st_wait, st_getpid, st_fork; }
 
 // n zeroed bytes (MAP_NORESERVE) at address a, else anywhere.
 @trusted("mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes") @span(return, n) fn st_mapat(a: u64, n: u64) -> u64 {
@@ -290,6 +290,12 @@ var st_mfn: [u8; 16];      // a memfd's name
     }
     return 0;
 }
+
+// getpid(2): this process's id (the forked workers' parent, for st_pdeath).
+@total fn st_getpid() -> u64 { return syscall6(39, 0, 0, 0, 0, 0, 0); }
+
+// fork(2): 0 in the child, the child's pid or a negative errno in the parent.
+@total fn st_fork() -> u64 { return syscall6(57, 0, 0, 0, 0, 0, 0); }
 
 // Every allocation of state.tl, once.
 @once fn st_init() -> u64 {
@@ -2699,7 +2705,7 @@ fn st_wait(pid: u64) -> u64 {
 }
 
 // 0: every slot hashed by nw workers.
-@nondeterministic("forks the slot-key hashing workers (getpid, fork, exit_group inline); each hashes a fixed contiguous range of the slot slab and a failed worker makes the caller hash in one process, so the keys are the same") fn st_par_hash(nw0: u64) -> u64 {
+fn st_par_hash(nw0: u64) -> u64 {
     let nw = nw0;
     if nw > ST_PAR_MAX {
         nw = ST_PAR_MAX;
@@ -2709,9 +2715,9 @@ fn st_wait(pid: u64) -> u64 {
     }
     let ok = 1;
     let w = 0;
-    let me = syscall6(39, 0, 0, 0, 0, 0, 0);
+    let me = st_getpid();
     while w < nw fuel ST_PAR_MAX {
-        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        let pid = st_fork();
         if pid == 0 {
             st_pdeath(me);
             st_hash_range(wmul(st_sn, w) / nw, wmul(st_sn, w + 1) / nw);
@@ -2851,7 +2857,7 @@ fn st_load_count(a: u64, k: u64) -> u64 {
 // Once a process (a snapshot load's rebuild): a later call is not done, so
 // st_compact builds serially.
 var st_par_ran: u64;
-@nondeterministic("forks the parallel storage-trie rebuild workers (getpid, fork, exit_group inline); tasks go to workers by a fixed least-loaded order over the account records, roots come from each trie's contents, and a failed worker falls back to the serial build") @once fn st_compact_par() -> u64 {
+@once fn st_compact_par() -> u64 {
     if st_par_ran == 1 {
         return 1;
     }
@@ -2961,9 +2967,9 @@ var st_par_ran: u64;
     }
     let ok = 1;
     w = 0;
-    let me = syscall6(39, 0, 0, 0, 0, 0, 0);
+    let me = st_getpid();
     while w < nw fuel ST_PAR_MAX {
-        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        let pid = st_fork();
         if pid == 0 {
             st_pdeath(me);
             st_par_work(w, tk, tsz, pres);

@@ -125,9 +125,15 @@ var ur_n_faults: u64;
 // io_uring disk reads: the setup, enter and ring mappings, pread and close
 // are the syscalls with argument handling only; ur_env_read reads
 // /proc/self/environ; ur_ready compares getpid with the ring's owner.
-world uring_os { disk: ur_sys_setup, ur_sys_enter, ur_map_ring, ur_map_sqes, ur_sys_pread, ur_close; env: ur_env_read; spawn: ur_ready; }
+world uring_os { disk: ur_sys_setup, ur_sys_enter, ur_map_ring, ur_map_sqes, ur_sys_pread, ur_close, ur_sys_close; env: ur_env_read; spawn: ur_ready, ur_getpid; }
 
 // ---- raw syscalls and the shared ring words ----
+
+// getpid(2): this process's id (the ring's owner, ur_pid).
+@total fn ur_getpid() -> u64 { return syscall6(39, 0, 0, 0, 0, 0, 0); }
+
+// close(2) of fd.
+@total fn ur_sys_close(fd: u64) -> u64 { return syscall6(3, fd, 0, 0, 0, 0, 0); }
 
 @total fn ur_sys_setup(entries: u64) -> u64 {
     return syscall6(UR_SYS_SETUP, entries, bufaddr(ur_p), 0, 0, 0, 0);
@@ -364,8 +370,8 @@ fn ur_try_setup(fl: u64) -> u64 {
 }
 
 // 1 when the ring is up in this process (set up on the first call).
-@nondeterministic("sets up this process's io_uring (getpid, close inline) after reading the environment and the kernel's ring layout; it only picks how pages are read, the bytes read are the same with pread") fn ur_on() -> u64 {
-    let pid = syscall6(39, 0, 0, 0, 0, 0, 0);
+fn ur_on() -> u64 {
+    let pid = ur_getpid();
     if ur_state != 0 && ur_pid == pid {
         return ur_state & 1;
     }
@@ -407,7 +413,7 @@ fn ur_try_setup(fl: u64) -> u64 {
     }
     ur_flags = fl;
     if ur_layout(fd) == 0 {
-        syscall6(3, fd, 0, 0, 0, 0, 0);
+        ur_sys_close(fd);
         ur_ring = 0;
         ur_rlen = 0;
         ur_sqes = 0;

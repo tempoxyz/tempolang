@@ -550,6 +550,30 @@ keep_fail_check() {
   if [ "$m" = "1 1 1" ]; then ok "$1: the failed append of block $KEEP_FAIL to JOURNAL.cand declined its proposal (fail 96), then $KEEP_FAIL was kept and finalized"
   else bad "$1: KEEP_FAIL=$KEEP_FAIL: failed append seen, its proposal declined, $KEEP_FAIL finalized after: $m (want 1 1 1)"; fi
 }
+# pw_check <name>: with TL_PIPE=1 TL_D3_PW=1 in VAL_ENV (node/pipe.tl's
+# disk3 build-worker provider, node/pipe_d3q.tl) the pipeline's blocks must
+# have been worker jobs (PQ lines, one per job taken); with TL_D3_PWSEL=1 or
+# 2 the worker selected them (PQS lines, node/state_disk3_pws.tl), its pool
+# copy always L's (ckbad=0), and with 2 (shadow) L's own selection at every
+# post the worker's (mismatch=0). Prints the jobs' mean post, job, wait and
+# take us (the validator's critical path per block: post, its wait for the
+# job, take).
+pw_check() {
+  case " $VAL_ENV " in *" TL_PIPE=1 "*) ;; *) return 0 ;; esac
+  case " $VAL_ENV " in *" TL_D3_PW=1 "*) ;; *) return 0 ;; esac
+  local n m last
+  n=$(grep -c '^PQ ' "$W/$1.out" || :)
+  m=$(awk '$1 == "PQ" { k++; for (i = 3; i <= NF; i++) { split($i, a, "="); v[a[1]] += a[2] } }
+    END { if (k) printf "%d jobs, %.0f txs each; mean us: post %.0f, job %.0f, wait %.0f, take %.0f, worker apply %.0f, worker selection %.0f", k, v["n"] / k, v["post_us"] / k, v["job_us"] / k, v["wait_us"] / k, v["take_us"] / k, v["apply_us"] / k, v["wsel_us"] / k }' "$W/$1.out")
+  [ "$n" -gt 0 ] && ok "$1: the build worker built the pipeline's blocks: $m" || bad "$1: no pipelined block was a build worker job (no PQ line)"
+  case " $VAL_ENV " in *" TL_D3_PWSEL=1 "*|*" TL_D3_PWSEL=2 "*) ;; *) return 0 ;; esac
+  last=$(grep '^PQS ' "$W/$1.out" | tail -n 1)
+  [ -n "$last" ] || { bad "$1: TL_D3_PWSEL: no block the worker selected (no PQS line)"; return 0; }
+  echo "$last" | grep -q ' ckbad=0 ' && ok "$1: the worker's pool copy was the validator's at every job ($last)" || bad "$1: the worker's pool copy differed: $last"
+  case " $VAL_ENV " in *" TL_D3_PWSEL=2 "*)
+    echo "$last" | grep -q ' mismatch=0 ' && ok "$1: shadow: the validator's own selection was the worker's at every job" || bad "$1: shadow selections differ: $last" ;;
+  esac
+}
 # ---------------------------------------------------------------- steps
 for s in $STEPS; do case $s in 1|2|3|4) ;; *) die "STEPS: 1 2 3 4" ;; esac; done
 has() { case " $STEPS " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -598,7 +622,7 @@ verify_step() { # verify_step <name>: both proofs, over its RPC's chain and over
 if has 1 || has 2; then
   t=$(now_ms)
   echo "== 1. lone validator"
-  if run_lone lone; then collect lone "$VRPC" || :; cadence_check lone; xe_check lone; keep_fail_check lone; fi
+  if run_lone lone; then collect lone "$VRPC" || :; cadence_check lone; xe_check lone; keep_fail_check lone; pw_check lone; fi
   stop lone
   # a pipelined block finalizes from its kept receipts, never executed again
   # (the PP line's rx=: node/voter.tl vt_n_rx)

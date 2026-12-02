@@ -22,6 +22,17 @@ var tc_cases: u64;
 var tc_id: u64;
 var tc_order: [u64; 64];
 
+// if_pc_success as its number (1 success, 0 revert, 2 halt), for the checks and prints
+fn tc_succ() -> u64 {
+    if if_pc_success == IfPcSuccess.Success {
+        return 1;
+    }
+    if if_pc_success == IfPcSuccess.Halt {
+        return 2;
+    }
+    return 0;
+}
+
 fn tc_want(got: u64, want: u64) -> u64 {
     tc_checks = tc_checks + 1;
     if got != want {
@@ -210,12 +221,12 @@ fn tc_call(pid: u64, dirty: u64, gas: Gas, expected: u64, no_counter: u64) -> u6
     let snap = jr_n; let saved = cf_gas; let before_logs = lg_count();
     let r = tempo_precompile_call(tc_tok, tc_caller, tc_zero, tc_p, 36, gas, tc_env);
     tc_want(r, IfRes.Ok); tc_want(cf_gas, saved); tc_want(if_pc_gas <= gas, 1);
-    if expected != 3 { tc_want(if_pc_success, expected); }
+    if expected != 3 { tc_want(tc_succ(), expected); }
     if expected == 2 {
         tc_policy(gas_tempo, pid, 0); tc_want(lg_count(), before_logs);
     }
     if no_counter { tc_want(tc_counter_warm(), 0); }
-    if if_pc_success == 1 {
+    if if_pc_success == IfPcSuccess.Success {
         tc_want(if_pc_out_len, 0); tc_want(lg_count(), before_logs + 1);
         let l = lg_count() - 1;
         tc_want(lg_ntop(l), 3); tc_want(lg_dlen(l), 0);
@@ -225,12 +236,12 @@ fn tc_call(pid: u64, dirty: u64, gas: Gas, expected: u64, no_counter: u64) -> u6
         tc_word(tc_v, pid); tc_want(hd_eq(lg_topic(l, 2), tc_v, 32), 1);
     }
     put(67); put(32); put_num(tc_id); put(32); put_num(pid); put(32);
-    put_num(gas); put(32); put_num(r); put(32); put_num(if_pc_success); put(32);
+    put_num(gas); put(32); put_num(r); put(32); put_num(tc_succ()); put(32);
     put_num(if_pc_gas); put(32); put_num(if_pc_out_len); put(32);
     hd_phex(if_pc_out, if_pc_out_len); put(10);
     // Include pre-rollback state: OOG after a store must be observable here.
     put(80); put(32); put_num(sx_refund); put(10); tc_access(); tc_logs();
-    if if_pc_success != 1 {
+    if if_pc_success != IfPcSuccess.Success {
         jr_revert(snap); lg_sync(); tc_want(jr_n, snap);
         tc_want(lg_count(), before_logs);
     }
@@ -240,7 +251,7 @@ fn tc_call(pid: u64, dirty: u64, gas: Gas, expected: u64, no_counter: u64) -> u6
 }
 // Assert the exact production rejection; never accept an earlier auth/ABI revert.
 fn tc_invalid_policy() -> u64 {
-    tc_want(if_pc_success, 0); tc_want(if_pc_out_len, 4);
+    tc_want(tc_succ(), 0); tc_want(if_pc_out_len, 4);
     tc_want(np_be(if_pc_out, 4), E_INVALID_POLICY); return 0;
 }
 fn tc_pid(i: u64) -> u64 {
@@ -298,7 +309,7 @@ fn tc_window(fork: Fork, warm: u64, center: u64) -> u64 {
     while i < 5 fuel 5 {
         tc_fixture(fork, 3, 0, 1, warm);
         tc_call(2, 0, center - 2 + i, 3, 0);
-        tc_policy(fork, 2, if_pc_success == 1); i = i + 1;
+        tc_policy(fork, 2, if_pc_success == IfPcSuccess.Success); i = i + 1;
     }
     return 0;
 }
@@ -321,7 +332,7 @@ fn tc_sweep(fork: Fork, warm: u64) -> u64 {
         while p < 2 fuel 2 {
             tc_fixture(fork, 3, 0, 1, 0);
             tc_call(p, 0, prefix - 1, 3, 1);
-            tc_policy(fork, p, if_pc_success == 1); p = p + 1;
+            tc_policy(fork, p, if_pc_success == IfPcSuccess.Success); p = p + 1;
         }
     }
     // Explicit counter OOG then full success on SAME rolled-back state.

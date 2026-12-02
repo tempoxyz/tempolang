@@ -58,6 +58,13 @@
 # through their base while the validator verifies and goes on, and
 # persistent ones taking a hand per block; see par_runs. PAR_ONLY=1: only
 # these.
+# Worker selection's pool copy (W3, TL_D3_PWSEL, node/state_disk3_pwr.tl):
+# drivers/node_d3q_rep.tl over node/mempool.tl, a validator's pool changed
+# for 80 rounds (adds, drops, inclusions, expiry, classified entries with
+# their senders, RESETs, the ring's slots reused past MP_N positions) and
+# each round's difference applied by a forked worker: its pool the
+# validator's every round; canary (a byte of one added hash changed in the
+# diff) refused by the worker's checksum. PWSEL_ONLY=1: only these.
 # Wrap (tests/node/state_disk3/wrap.sh): counters and ring offsets driven
 # past their wrap with small sizes, at the end.
 # The shared index's banks (store/v2.tl v2sx_*): see sx_runs. SX_ONLY=1:
@@ -85,6 +92,28 @@ PASS=0
 FAIL=0
 ok() { echo "ok   $1"; PASS=$((PASS + 1)); }
 bad() { echo "FAIL $1"; FAIL=$((FAIL + 1)); }
+pwsel_runs() {
+  local S=src-tl CODEC
+  # shellcheck disable=SC1091
+  . "$S/node/sources.sh" > /dev/null
+  CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
+  # shellcheck disable=SC2086
+  tests/store/tlc build0 $S/rt.tl $S/sys.tl $S/node/hex.tl $CRYPTO $CODEC $S/node/mempool.tl $S/node/state_disk3_pwr.tl $S/drivers/node_d3q_rep.tl -o "$W/rep" > /dev/null
+  local rr=0
+  "$W/rep" > "$W/rep.out" 2>&1 || rr=$?
+  if [ "$rr" = 0 ] && grep -q '^d3q replica rounds=80 ok=80 bad=0 ' "$W/rep.out"; then ok "pwsel: the worker's pool the validator's: $(tail -n 1 "$W/rep.out")"
+  else bad "pwsel: exit $rr: $(tail -n 3 "$W/rep.out" | tr '\n' ' ')"; fi
+  rr=0
+  "$W/rep" can > "$W/repc.out" 2>&1 || rr=$?
+  if [ "$rr" = 0 ] && grep -q ' caught=1 ' "$W/repc.out"; then ok "pwsel canary (a hash in the diff changed): caught"
+  else bad "pwsel canary: exit $rr: $(tail -n 1 "$W/repc.out")"; fi
+}
+if [ -n "${PWSEL_ONLY:-}" ]; then
+  pwsel_runs
+  echo "state_disk3: $PASS passed, $FAIL failed"
+  [ "$FAIL" = 0 ]
+  exit
+fi
 
 nice sh tests/node/state_disk/build.sh full "$W/sf" > /dev/null
 nice sh tests/node/state_disk/build.sh disk3 "$W/s3" > /dev/null
@@ -572,6 +601,26 @@ evict_runs() {
     if [ "$rx" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then caught=$((caught + 1)); fi
   done
   if [ "$caught" -ge 1 ]; then ok "stager eviction canary (the newest close named) caught in $caught of 3 seeds"; else bad "stager eviction canary not caught"; fi
+  # the provider's kept bucket after an eviction (store/v3_r3p.tl
+  # r3p_advance): R=4 seed 2 with kept buckets (TL_D3_R3_PROV=0), EVREP runs (default
+  # 50) all alike with full mode; canary 7 (the kept bucket outlives the
+  # view advance, so an evicted trie reloads from the old view's leaves;
+  # 12 of 30 runs failed before the fix, about 1 in 10 with this canary)
+  # must be caught within 40 runs
+  s=2; nf=0; n=${EVREP:-50}; i=0
+  while [ $i -lt $n ]; do
+    evict_one "stager eviction kept bucket" TL_D3_R3_W=4 TL_D3_R3_PROV=0
+    if [ "$rx" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then nf=$((nf + 1)); fi
+    i=$((i + 1))
+  done
+  if [ $nf -eq 0 ]; then ok "stager eviction R=4 seed 2 over the kept buckets: $n of $n alike"; else bad "stager eviction R=4 seed 2 over the kept buckets: $nf of $n failed"; fi
+  caught=0; i=0
+  while [ $i -lt 40 ] && [ $caught -eq 0 ]; do
+    evict_one "stager eviction kept-bucket canary" TL_D3_R3_W=4 TL_D3_R3_PROV=0 TL_D3_R3_PCAN=7
+    i=$((i + 1))
+    if [ "$rx" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then caught=$i; fi
+  done
+  if [ $caught -ge 1 ]; then ok "stager eviction canary 7 (a kept bucket past the view advance) caught at run $caught"; else bad "stager eviction canary 7 not caught in 40 runs"; fi
 }
 xrest_runs() {
   for R in 1 2; do
@@ -1549,6 +1598,7 @@ if [ -z "${PART:-}" ]; then
   feed_runs
   chunk_runs
   par_runs
+  pwsel_runs
 fi
 echo "state_disk3: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
