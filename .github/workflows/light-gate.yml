@@ -151,3 +151,10 @@ jobs:
           GROUP: xe
           ONLY: ${{ matrix.only }}
         run: bash scripts/test.sh
+      # test.sh keeps only a FAIL line; when early.sh fails without one, its
+      # own output says why.
+      - name: early.sh output on failure
+        if: ${{ failure() && matrix.only == 'xe_early' }}
+        env:
+          EARLY_ENV: TL_FW_ZC=1
+        run: bash tests/xe/early.sh 2>&1 | tail -n 60
