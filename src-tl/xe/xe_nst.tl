@@ -188,23 +188,28 @@ fn xn_lreads() -> u64 {
 
 // The ring's dump (xe_nst_d3.tl over disk3): none in memory.
 var xn_dz: [u8; 96];
+// No nonce tables in memory (xe_nst_d3.tl's counts x3_ring_need's rounds).
+@total fn xn_nt_ans(which: u64) -> u64 {
+    return 0;
+}
+
 @total fn xn_ring_dump_has() -> u64 {
     return 0;
 }
 
-@total fn xn_ring_dump_req(i0: u64, n: u64) -> u64 {
+@total fn xn_ring_dump_req(k: u64, i0: u64, n: u64) -> u64 {
     return 0;
 }
 
-@total @span(info, 16) fn xn_ring_dump_get(info: u64) -> u64 {
+@total @span(info, 16) fn xn_ring_dump_get(k: u64, info: u64) -> u64 {
     return 0;
 }
 
-@total fn xn_ring_dump_wait() -> u64 {
+@total fn xn_ring_dump_wait(k: u64) -> u64 {
     return 0;
 }
 
-@total @span(return, 96) fn xn_ring_dump_at(j: u64) -> u64 {
+@total @span(return, 96) fn xn_ring_dump_at(k: u64, j: u64) -> u64 {
     return bufaddr(xn_dz);
 }
 

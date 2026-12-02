@@ -1577,7 +1577,7 @@ fn d3h_commit0(x: u64) -> u64 {
 const D3HF_N = 65536;               // ring indices one request covers at most
 const D3HF_TE = 192;                // 0 i + 1 | 32 ring raw | 64 its keccak | 96 h | 128 seen raw | 160 its keccak
 const D3HF_BB = 12582912;           // a buffer: D3HF_N * D3HF_TE
-const D3HF_M = 31465472;            // a 4096-byte header and two buffers, then the dump channel (D3HD_O)
+const D3HF_M = 75505664;            // a 4096-byte header and two buffers, then the dump channel (D3HD_O: its header and D3HD_K buffers)
 // header: 0 request number (node) | 8 its first ring index | 16 its count |
 // 24 stop (node) | 64 the last request done (feeder)
 
@@ -1695,14 +1695,14 @@ fn d3hf_feed() -> u64 {
     }
     let h = d3hf_hdr();
     let done = pf_r64(h, 128, 64);
-    let dd = pf_r64(d3hd_hdr(), 128, 64);
+    let dd = 0;
     let it = 0;
     while it < 4611686018427387904 fuel 4611686018427387904 {
         if pf_r64(h, 128, 24) != 0 {
             return 0;
         }
         let s = pf_r64(h, 128, 0);
-        let d2 = d3hd_serve(dd);
+        let d2 = d3hd_serve_all(dd);
         if s != 0 && s != done {
             d3hf_fill(s & 1, pf_r64(h, 128, 8), pf_r64(h, 128, 16));
             done = s;
@@ -1727,8 +1727,11 @@ fn d3hf_feed() -> u64 {
 // value from the seen table (zero when it names no entry for h: d3h's
 // invariant, seen[h] is nonzero only while the table names it). The channel
 // lives in the feeder's mapping past its two buffers (D3HD_O): a header,
-// then one buffer, one request at a time (the node writes the request
-// words, the feeder the tuples, the answer words and the done word last).
+// then D3HD_K buffers, one per slot. Each slot is its own channel, one
+// request at a time (the node writes the request words, the feeder the
+// tuples, the answer words and the done word last), so the node keeps up to
+// D3HD_K windows asked and each answers still or not still on its own; the
+// feeder serves the asked slots in turn (d3hd_serve_all).
 //
 // What the answer is. The feeder reads the readers' words
 // (node/state_disk3_rds.tl, d3rs_hd) first: the generation g0 (even and
@@ -1743,33 +1746,35 @@ fn d3hf_feed() -> u64 {
 // Racing reads are memory safe as the readers' are (bounded probes, span
 // checked; an entry index is checked below D3H_CAP).
 //
-// header (at D3HD_O): 0 request number (node) | 8 its first index | 16 its
-// count | 64 the last request done (feeder) | 72 its answer (1 still, 2
-// not) | 80 S | 88 P | 96 tuples written.
+// header (at D3HD_O), slot k's 128 bytes at 128 k: 0 request number (node)
+// | 8 its first index | 16 its count | 64 the last request done (feeder) |
+// 72 its answer (1 still, 2 not) | 80 S | 88 P | 96 tuples written.
 const D3HD_O = 25169920;            // the dump channel in the feeder's mapping
 const D3HD_N = 65536;               // indices one request covers at most
 const D3HD_TE = 96;                 // 0 i + 1 | 32 h | 64 seen[h]
-const D3HD_BB = 6291456;            // the buffer: D3HD_N * D3HD_TE
+const D3HD_BB = 6291456;            // a buffer: D3HD_N * D3HD_TE
+const D3HD_K = 8;                   // slots (D3HF_M holds D3HD_K buffers past the header's 4096 bytes)
 
-var d3hd_seq: u64;                  // the node's last request (0: none)
+var d3hd_seq: [u64; 8];             // the node's last request a slot (0: none)
 var d3hd_nreq: u64;                 // requests made, answers not still
 var d3hd_nns: u64;
 var d3hd_hk: [u8; 32];              // the feeder's: a seen slot's keccak
 var d3hd_sr: [u8; 32];              // and the seen slot
 
-@span(return, 128) fn d3hd_hdr() -> u64 {
-    return mpt_sl(d3hf_tab(), D3HF_M, D3HD_O, 128);
+// Slot k's header words (k below D3HD_K: taken mod it).
+@span(return, 128) fn d3hd_hdr(k: u64) -> u64 {
+    return mpt_sl(d3hf_tab(), D3HF_M, D3HD_O + 128 * (k % D3HD_K), 128);
 }
 
-// Tuple j of the dump's buffer (j below D3HD_N: its callers bound it).
-@span(return, D3HD_TE) fn d3hd_t(j: u64) -> u64 {
-    return mpt_sl(d3hf_tab(), D3HF_M, D3HD_O + 4096 + (j % D3HD_N) * D3HD_TE, D3HD_TE);
+// Tuple j of slot k's buffer (j below D3HD_N, k below D3HD_K: taken mod).
+@span(return, D3HD_TE) fn d3hd_t(k: u64, j: u64) -> u64 {
+    return mpt_sl(d3hf_tab(), D3HF_M, D3HD_O + 4096 + (k % D3HD_K) * D3HD_BB + (j % D3HD_N) * D3HD_TE, D3HD_TE);
 }
 
-// In the feeder: n tuples from ring index i0 on, and the answer words.
-fn d3hd_fill(i0: u64, n: u64) -> u64 {
+// In the feeder: slot k's n tuples from ring index i0 on, and its answer words.
+fn d3hd_fill(k: u64, i0: u64, n: u64) -> u64 {
     let w = d3rs_hd();
-    let hd = d3hd_hdr();
+    let hd = d3hd_hdr(k);
     let g0 = pf_r64(w, 64, 0);
     let held = pf_r64(w, 64, 8);
     let s0 = pf_r64(w, 64, 16);
@@ -1784,7 +1789,7 @@ fn d3hd_fill(i0: u64, n: u64) -> u64 {
     let i = i0;
     let j = 0;
     while j < n && j < D3HD_N fuel D3HD_N {
-        let t = d3hd_t(j);
+        let t = d3hd_t(k, j);
         pf_w64(t, D3HD_TE, 0, i + 1);
         let h = mpt_sl(t, D3HD_TE, 32, 32);
         v3t_cp32(h, 32, 0, d3h_rv(i), 32, 0);
@@ -1814,53 +1819,70 @@ fn d3hd_fill(i0: u64, n: u64) -> u64 {
     return 0;
 }
 
-// In the feeder's loop: a new dump request served, then its number
-// published (after the tuples and the answer). The last one done, or done.
-fn d3hd_serve(done: u64) -> u64 {
-    let hd = d3hd_hdr();
+// In the feeder's loop: slot k's new request served, then its number
+// published (after the tuples and the answer). 1 when one was served.
+fn d3hd_serve(k: u64) -> u64 {
+    let hd = d3hd_hdr(k);
     let s = pf_r64(hd, 128, 0);
-    if s == 0 || s == done {
-        return done;
+    if s == 0 || s == pf_r64(hd, 128, 64) {
+        return 0;
     }
-    d3hd_fill(pf_r64(hd, 128, 8), pf_r64(hd, 128, 16));
+    d3hd_fill(k, pf_r64(hd, 128, 8), pf_r64(hd, 128, 16));
     pf_w64(hd, 128, 64, s);
-    return s;
+    return 1;
+}
+
+// In the feeder's loop: every slot with a new request served once, in slot
+// order. A count that moves whenever one was served (the loop naps only
+// when it did not move).
+fn d3hd_serve_all(c: u64) -> u64 {
+    let n = c;
+    let k = 0;
+    while k < D3HD_K fuel D3HD_K {
+        if d3hd_serve(k) == 1 {
+            n = wadd(n, 1);
+        }
+        k = k + 1;
+    }
+    return n;
 }
 
 // The node (the store's owner, tables held, the feeder on): request n
-// tuples from ring index i0 on. 1 when asked, 0 when it cannot be (not
-// held, a pre-T11 ring, a request still out).
-fn d3hd_req(i0: u64, n: u64) -> u64 {
+// tuples from ring index i0 on in slot k. 1 when asked, 0 when it cannot be
+// (not held, a pre-T11 ring, a request still out in that slot).
+fn d3hd_req(k: u64, i0: u64, n: u64) -> u64 {
     if d3h_st == 3 && d3h_me() == 1 {
         d3h_poll(0);
     }
     if d3hf_mem == 0 || d3h_st != 1 || d3h_me() == 0 || st_fork_rd == 3 || d3h_small == 1 {
         return 0;
     }
-    if i0 >= D3H_CAP || n == 0 || n > D3HD_N {
+    if i0 >= D3H_CAP || n == 0 || n > D3HD_N || k >= D3HD_K {
         return 0;
     }
-    let hd = d3hd_hdr();
-    if d3hd_seq != 0 && pf_r64(hd, 128, 64) != d3hd_seq {
+    let hd = d3hd_hdr(k);
+    let sq = d3hd_seq[k];
+    if sq != 0 && pf_r64(hd, 128, 64) != sq {
         return 0;
     }
     pf_w64(hd, 128, 8, i0);
     pf_w64(hd, 128, 16, n);
-    d3hd_seq = wadd(d3hd_seq, 1);
+    sq = wadd(sq, 1);
+    d3hd_seq[k] = sq;
     d3hd_nreq = wadd(d3hd_nreq, 1);
-    pf_w64(hd, 128, 0, d3hd_seq);
+    pf_w64(hd, 128, 0, sq);
     return 1;
 }
 
 // The node: the last request's answer: 0 not done yet (or none out), 1
 // done and still (tuples d3hd_t(0 .. d3hd_cnt() - 1), d3hd_ptr() their
 // P), 2 done but not still, or the tables not held since (ask again).
-fn d3hd_get() -> u64 {
-    if d3hf_mem == 0 || d3hd_seq == 0 {
+fn d3hd_get(k: u64) -> u64 {
+    if d3hf_mem == 0 || k >= D3HD_K || d3hd_seq[k] == 0 {
         return 0;
     }
-    let hd = d3hd_hdr();
-    if pf_r64(hd, 128, 64) != d3hd_seq {
+    let hd = d3hd_hdr(k);
+    if pf_r64(hd, 128, 64) != d3hd_seq[k] {
         return 0;
     }
     if d3h_st != 1 || pf_r64(hd, 128, 72) != 1 {
@@ -1870,12 +1892,12 @@ fn d3hd_get() -> u64 {
     return 1;
 }
 
-fn d3hd_cnt() -> u64 {
-    return pf_r64(d3hd_hdr(), 128, 96);
+fn d3hd_cnt(k: u64) -> u64 {
+    return pf_r64(d3hd_hdr(k), 128, 96);
 }
 
-fn d3hd_ptr() -> u64 {
-    return pf_r64(d3hd_hdr(), 128, 88);
+fn d3hd_ptr(k: u64) -> u64 {
+    return pf_r64(d3hd_hdr(k), 128, 88);
 }
 
 fn d3hf_poll() -> u64 {

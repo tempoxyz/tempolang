@@ -16,9 +16,11 @@
 //   over disk3  disk3's feeder process reads its nonce tables a window of
 //               X3R_N indices at a time (node/state_disk3_hot.tl d3hd_*:
 //               each index's hash and its seen value, the committed values
-//               at the tables' epoch S, with P their ring pointer), off L;
-//               L installs one answered window a block (x3r_step, before
-//               x3_ring_need) and asks for the next. It never waits.
+//               at the tables' epoch S, with P their ring pointer), off L,
+//               up to X3R_K windows asked at once (one a slot of the
+//               feeder's channel); L installs up to TL_X3R_PER answered
+//               windows a block (default 4: x3r_step, before x3_ring_need)
+//               and asks for the next ones. It never waits.
 //
 // Installing a window (x3r_take), with T the kernel's pointer (the sealed
 // tip's ring pointer), between blocks:
@@ -36,8 +38,10 @@
 //       seen[h] only because v was at most that block's time: I2's second
 //       case). A cell is only put naming a slot held from here (I1, I2
 //       hold after).
-// When the epoch changes (a drop) the windows start again from index 0; a
-// window answered while the tables changed (2) is asked again. Once every
+// Windows are installed in any order (each tuple's install is on its own:
+// (w) runs before each). When the epoch changes (a drop) every window is
+// due again, and an answer asked in an earlier epoch is dropped; a window
+// answered while the tables changed (2) is asked again. Once every
 // index was offered, any slot still not held is read through x3_ring_sync
 // (none expected), and coverage holds (x4_covered).
 //
@@ -72,13 +76,10 @@ enum X3rSt {
     Gave,      // a value did not read: on demand this epoch
 }
 
-// The dump channel as this side sees it (x3r_out).
-enum X3rOut {
-    Idle,
-    Asked,
-}
-
 const X3R_N = 65536;               // ring indices a window (node/state_disk3_hot.tl D3HD_N)
+const X3R_K = 8;                   // windows asked at once (node/state_disk3_hot.tl D3HD_K)
+const X3R_NW = 46;                 // windows in the ring: XE_RN / X3R_N rounded up
+const X3R_PER = 4;                 // windows installed a block by default (TL_X3R_PER)
 const X3R_WMAX = 1000000;          // P .. T longer than this: the window skipped (asked again)
 
 var x3r_on: X3rFlag;                   // TL_X3_COV: 1 on, 0 off
@@ -86,10 +87,15 @@ var x3r_strict: X3rFlag;               // TL_X3_STRICT: 1 halts on a ring read o
 var x3r_ready: X3rFlag;
 var x3r_ep: u64;                   // x3_ep + 1 of the epoch the load belongs to (0 none)
 var x3r_st: X3rSt;                   // 0 loading, 1 covered, 2 loaded without the clean-genesis token, 3 gave up (this epoch)
-var x3r_next: u64;                 // the next ring index to ask for
-var x3r_out: X3rOut;                  // 1: a window asked for, from x3r_ri, x3r_rn indices
-var x3r_ri: u64;
-var x3r_rn: u64;
+// per window w (ring indices X3R_N w ..): 0 due, 1 asked, 2 installed
+// (x3r_wst); per slot k the window it asked for plus 1 (0 idle) and the
+// epoch it asked in plus 1 (x3r_sw, x3r_sep)
+var x3r_wst: [u8; 64];
+var x3r_sw: [u64; 8];
+var x3r_sep: [u64; 8];
+var x3r_wdone: u64;                // windows installed this epoch
+var x3r_per: u64;                  // TL_X3R_PER: windows installed a block at most
+var x3r_k5: [u8; 16] = "TL_X3R_PER=";
 var x3r_cep: u64;                  // x3_ep + 1 of the last epoch covered (strict)
 var x3r_l_us: u64;                 // us of this proposal's step (one-time costs)
 var x3r_n_us: u64;
@@ -136,6 +142,10 @@ fn x3r_init() -> u64 {
     x3r_check = X3rFlag.Off;
     if xe_getenv(bufaddr(x3r_k4), 13) == 1 {
         x3r_check = X3rFlag.On;
+    }
+    x3r_per = xe_getenv(bufaddr(x3r_k5), 11);
+    if x3r_per == 0 || x3r_per > X3R_K {
+        x3r_per = X3R_PER;
     }
     return 0;
 }
@@ -237,11 +247,11 @@ fn x3r_runs(p: u64, d: u64) -> u64 {
 // (w) and (i): the answered window installed. 1, 0 when it was skipped
 // (asked again), 2 when the load gives up (a value did not read, or the
 // answer is not the window asked for).
-fn x3r_take() -> u64 {
+fn x3r_take(k: u64, ri: u64, rn: u64) -> u64 {
     let n = load64(bufaddr(x3r_info));
     let p = load64(bufaddr(x3r_info) + 8);
     let t = load64(xe_misc() + XM_PTR);
-    if p >= XE_RN || t >= XE_RN || n > X3R_N || n > x3r_rn {
+    if p >= XE_RN || t >= XE_RN || n > X3R_N || n > rn {
         return 2;
     }
     let d = x3r_fwd(p, t);
@@ -254,9 +264,9 @@ fn x3r_take() -> u64 {
     let mm = xe_mm();
     let j = 0;
     while j < n && j < X3R_N fuel X3R_N {
-        let tu = xn_ring_dump_at(j);
+        let tu = xn_ring_dump_at(k, j);
         let i = wsub(load64(tu), 1);
-        if i >= XE_RN || i != wadd(x3r_ri, j) % XE_RN {
+        if i >= XE_RN || i != wadd(ri, j) % XE_RN {
             return 2;
         }
         if x3r_held(i) == 0 && x3r_fwd(p, i) >= d {
@@ -277,7 +287,7 @@ fn x3r_take() -> u64 {
         }
         j = j + 1;
     }
-    if n < x3r_rn {
+    if n < rn {
         return 0;
     }
     return 1;
@@ -344,39 +354,79 @@ fn x3r_mem() -> u64 {
     return x3r_finish();
 }
 
-// Over disk3: the last window's answer installed (when it is the one
-// asked for), then the next window asked for.
-fn x3r_poll() -> u64 {
-    if x3r_out == X3rOut.Asked {
-        let r = xn_ring_dump_get(bufaddr(x3r_info));
-        if r == 1 {
-            x3r_out = X3rOut.Idle;
-            if x3r_ri == x3r_next {
-                let k = x3r_take();
-                if k == 2 {
-                    x3r_st = X3rSt.Gave;
-                } else if k == 1 {
-                    x3r_next = wadd(x3r_next, x3r_rn);
-                }
-            }
-        } else if r == 2 {
-            x3r_out = X3rOut.Idle;
-            x3r_n_ns = wadd(x3r_n_ns, 1);
-        }
+// Window w's first ring index and length.
+@total fn x3r_wi(w: u64) -> u64 {
+    return wmul(w, X3R_N);
+}
+@total fn x3r_wn(w: u64) -> u64 {
+    let i = wmul(w, X3R_N);
+    if i >= XE_RN {
+        return 0;
     }
-    if x3r_st == X3rSt.Loading && x3r_next >= XE_RN {
+    let n = XE_RN - i;
+    if n > X3R_N {
+        return X3R_N;
+    }
+    return n;
+}
+
+// Over disk3: every slot's answer taken (up to x3r_per installed this
+// block; one asked in an earlier epoch dropped), then each idle slot asks
+// for the next due window. Once every window is installed, the load ends.
+fn x3r_poll() -> u64 {
+    let ep1 = wadd(x3_ep, 1);
+    let ins = 0;
+    let k = 0;
+    while k < X3R_K fuel X3R_K {
+        let w1 = x3r_sw[k];
+        if w1 != 0 && x3r_st == X3rSt.Loading {
+            let w = wsub(w1, 1);
+            let r = xn_ring_dump_get(k, bufaddr(x3r_info));
+            if r != 0 && x3r_sep[k] != ep1 {
+                // asked before a drop: the window is due again (x3r_step
+                // reset it), the answer dropped
+                x3r_sw[k] = 0;
+            } else if r == 1 && ins < x3r_per && w < X3R_NW {
+                x3r_sw[k] = 0;
+                let t = x3r_take(k, x3r_wi(w), x3r_wn(w));
+                if t == 2 {
+                    x3r_st = X3rSt.Gave;
+                } else if t == 1 {
+                    x3r_wst[w] = 2;
+                    x3r_wdone = wadd(x3r_wdone, 1);
+                } else {
+                    x3r_wst[w] = 0;
+                }
+                ins = ins + 1;
+            } else if r == 2 && w < X3R_NW {
+                x3r_sw[k] = 0;
+                x3r_wst[w] = 0;
+                x3r_n_ns = wadd(x3r_n_ns, 1);
+            }
+        }
+        k = k + 1;
+    }
+    if x3r_st == X3rSt.Loading && x3r_wdone >= X3R_NW {
         x3r_finish();
     }
-    if x3r_st == X3rSt.Loading && x3r_out == X3rOut.Idle && x3r_next < XE_RN {
-        let n = XE_RN - x3r_next;
-        if n > X3R_N {
-            n = X3R_N;
+    // the idle slots ask for the due windows, lowest first
+    let w2 = 0;
+    let k2 = 0;
+    while k2 < X3R_K && x3r_st == X3rSt.Loading fuel X3R_K {
+        if x3r_sw[k2] == 0 {
+            while w2 < X3R_NW && x3r_wst[w2] != 0 fuel X3R_NW {
+                w2 = w2 + 1;
+            }
+            if w2 < X3R_NW && x3r_wn(w2) > 0 {
+                if xn_ring_dump_req(k2, x3r_wi(w2), x3r_wn(w2)) == 1 {
+                    x3r_sw[k2] = wadd(w2, 1);
+                    x3r_sep[k2] = ep1;
+                    x3r_wst[w2] = 1;
+                }
+                w2 = w2 + 1;
+            }
         }
-        if xn_ring_dump_req(x3r_next, n) == 1 {
-            x3r_out = X3rOut.Asked;
-            x3r_ri = x3r_next;
-            x3r_rn = n;
-        }
+        k2 = k2 + 1;
     }
     return 0;
 }
@@ -410,7 +460,12 @@ fn x3r_step() -> u64 {
     if x3r_ep != wadd(x3_ep, 1) {
         x3r_ep = wadd(x3_ep, 1);
         x3r_st = X3rSt.Loading;
-        x3r_next = 0;
+        x3r_wdone = 0;
+        let w = 0;
+        while w < 64 fuel 64 {
+            x3r_wst[w] = 0;
+            w = w + 1;
+        }
         x3r_gave = X3rFlag.Off;
     }
     if x3r_st == X3rSt.Held && x4_covered() == 1 {
@@ -433,11 +488,14 @@ fn x3r_step() -> u64 {
         // so a short run loads the whole ring through the same install
         let it = 0;
         while x3r_wait == X3rFlag.On && x3r_st == X3rSt.Loading && it < 4096 fuel 4096 {
-            if x3r_out == X3rOut.Asked && xn_ring_dump_wait() == 0 {
-                x3r_st = X3rSt.Gave;
-            } else {
-                x3r_poll();
+            let k = 0;
+            while k < X3R_K && x3r_st == X3rSt.Loading fuel X3R_K {
+                if x3r_sw[k] != 0 && xn_ring_dump_wait(k) == 0 {
+                    x3r_st = X3rSt.Gave;
+                }
+                k = k + 1;
             }
+            x3r_poll();
             it = it + 1;
         }
     }
@@ -506,6 +564,8 @@ fn x3r_print(t: u64) -> u64 {
     put_num(x3r_t1);
     put(' '); put('x'); put('3'); put('r'); put('_'); put('c'); put('o'); put('v'); put('_'); put('b'); put('l'); put('k'); put('=');
     put_num(x3r_b1);
+    put(' '); put('x'); put('3'); put('r'); put('_'); put('w'); put('d'); put('=');
+    put_num(x3r_wdone);
     if x3r_check == X3rFlag.On {
         put(' '); put('x'); put('3'); put('r'); put('_'); put('c'); put('h'); put('k'); put('=');
         put_num(x3r_n_chk);
