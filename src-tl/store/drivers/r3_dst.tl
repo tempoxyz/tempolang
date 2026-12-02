@@ -1,7 +1,7 @@
 // r3_dst.tl: the r3 root engine (store/r3.tl) against store/mpt_mem.tl's
 // root of a model, from scratch, every block.
 //
-//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [0 [WRAP [RESTART [HOT [EVICT [IDLE [SPLIT [PF [TAIL [TAILHOT [EVDEPTH [EVTARGET]]]]]]]]]]]]]]]]]
+//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [0 [WRAP [RESTART [HOT [EVICT [IDLE [SPLIT [PF [TAIL [TAILHOT [EVDEPTH [EVTARGET [HINT]]]]]]]]]]]]]]]]]]
 //
 // A random base state (accounts, some with large storage; keys random or
 // clustered under long shared prefixes, down to the last nibble, so tries
@@ -78,6 +78,17 @@
 // is made a stub and read back stale: a root must differ. EVTARGET T
 // (with EVDEPTH): each worker stops making stubs once its live units are T
 // or fewer, the oldest cold subtrees first.
+// HINT 1 (store/r3.tl r3_hint): reveal-only hints between the operations
+// and at each block's start, drawn from a random stream of their own (so
+// the operations, and every root, are those of the same run without
+// them): accounts live, deleted and never made, slot keys live, deleted
+// and of wiped tries, random keys under live owners and under owners
+// with no account, keys one nibble off a live one, and after each DEL the
+// destroyed account's key and slot keys (again after a re-creation).
+// HINT 2: the same with the workers' read-ahead on (r3_config_pf), so
+// hints are probed too. Every root must still be the model's; prints
+// " hints=" (sent). CANARY 31 (store/r3.tl): a hint writes its key as its
+// own value: a root must differ.
 
 const DA = 1024;          // accounts
 const DS = 262144;        // slot entries
@@ -1311,6 +1322,100 @@ var d_nsr: u64;           // records checked
 
 // ---- the run ----
 
+// ---- HINT: reveal-only hints (store/r3.tl r3_hint) ----
+var d_hint: u64;           // HINT
+var d_hrng: u64;           // their own random stream
+var d_hk: [u8; 32];
+var d_ho: [u8; 32];
+var d_nhint: u64;          // hints sent
+var d_hdel: [u64; 8];      // a deleted account's slot entries hinted
+
+fn d_hr() -> u64 {
+    let x = d_hrng;
+    x = x ^ (x << 13);
+    x = x ^ (x >> 7);
+    x = x ^ (x << 17);
+    d_hrng = x;
+    return x;
+}
+
+@span(p, 32) fn d_hrand(p: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        pf_w8(p, 32, i, d_hr() & 255);
+        i = i + 1;
+    }
+    return 0;
+}
+
+@span(owner, 32, key, 32) fn d_hsend(st: u64, owner: u64, key: u64) -> u64 {
+    d_nhint = wadd(d_nhint, 1);
+    return r3_hint(r3_prod(0), st, owner, key);
+}
+
+// One hint of a random kind.
+fn d_hint_one() -> u64 {
+    let k = d_hr() % 8;
+    let a = 0;
+    if d_na > 0 {
+        a = d_hr() % d_na;
+    }
+    let s = DNONE;
+    if d_ns > 0 {
+        s = d_hr() % d_ns;
+    }
+    let hk = bufaddr(d_hk);
+    let ho = bufaddr(d_ho);
+    if k == 0 && d_na > 0 {
+        // an account: live, deleted or re-created
+        return d_hsend(0, d_k(a), d_k(a));
+    }
+    if k == 1 {
+        // an account never made
+        d_hrand(hk);
+        return d_hsend(0, hk, hk);
+    }
+    if (k == 2 || k == 3) && s != DNONE {
+        // a slot key: live, deleted, or of a wiped trie
+        return d_hsend(1, d_k(d_sa[s % DS]), d_skp(s));
+    }
+    if k == 4 && d_na > 0 {
+        // a key never written under a live (or deleted) owner
+        d_hrand(hk);
+        return d_hsend(1, d_k(a), hk);
+    }
+    if k == 5 {
+        // under an owner with no account
+        d_hrand(ho);
+        d_hrand(hk);
+        return d_hsend(1, ho, hk);
+    }
+    if k == 6 && s != DNONE {
+        // a slot key one nibble off a live one
+        d_cp(hk, d_skp(s));
+        pf_w8(hk, 32, 31, pf_r8(hk, 32, 31) ^ (1 + d_hr() % 15));
+        return d_hsend(1, d_k(d_sa[s % DS]), hk);
+    }
+    if k == 7 && d_na > 0 {
+        d_cp(hk, d_k(a));
+        pf_w8(hk, 32, 31, pf_r8(hk, 32, 31) ^ (16 * (1 + d_hr() % 15)));
+        return d_hsend(0, hk, hk);
+    }
+    return 0;
+}
+
+// Account a's key and up to 8 of its slot entries' keys (d_hdel, n of
+// them) hinted.
+fn d_hint_acct(a: u64, n: u64) -> u64 {
+    d_hsend(0, d_k(a), d_k(a));
+    let i = 0;
+    while i < n && i < 8 fuel 8 {
+        d_hsend(1, d_k(a), d_skp(d_hdel[i]));
+        i = i + 1;
+    }
+    return 0;
+}
+
 // One random operation of a block, in the model and the engine.
 var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0: all)
 
@@ -1419,6 +1524,17 @@ var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0
     }
     // delete (sometimes re-create at once, with new storage)
     r3_delacct(r3_prod(0), d_k(a2));
+    // HINT: the destroyed keys hinted right after the DEL
+    let nh = 0;
+    if d_hint != 0 {
+        let e = d_ah[a2 % DA];
+        while e != 0 && nh < 8 fuel 8 {
+            d_hdel[nh] = e - 1;
+            nh = nh + 1;
+            e = d_sn[(e - 1) % DS];
+        }
+        d_hint_acct(a2, nh);
+    }
     d_dead[a2 % DA] = 1;
     d_touch(0, a2, d_k(a2));
     d_wipe(a2);
@@ -1426,6 +1542,10 @@ var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0
     if k < 95 {
         d_ae[a2 % DA] = 1;
         d_put_acct(a2);
+        if d_hint != 0 {
+            // and again in the re-created account's empty trie
+            d_hint_acct(a2, nh);
+        }
         let s4 = d_new_slot(a2);
         if s4 != DNONE {
             d_rval(bufaddr(d_val));
@@ -1852,6 +1972,11 @@ fn main() -> u64 {
         r3_config(canary, 0);
     }
     r3_config_tail(d_num(21, 0), d_num(22, 0));
+    d_hint = d_num(25, 0);
+    d_hrng = rotl(seed, 41) ^ 0x2545F4914F6CDD1D;
+    if d_hint == 2 {
+        r3_config_pf(1);
+    }
     let inl = 0;
     if r == 0 {
         inl = 1;
@@ -1896,7 +2021,19 @@ fn main() -> u64 {
         }
         let j = 0;
         let wk = 0;
+        if d_hint != 0 {
+            // a block's start: a burst of hints, as disk3's prefetch sends
+            let hb = d_hr() % 64;
+            let hi = 0;
+            while hi < hb fuel 64 {
+                d_hint_one();
+                hi = hi + 1;
+            }
+        }
         while j < m && j < 1000000 fuel 1000000 {
+            if d_hint != 0 && d_hr() % 4 == 0 {
+                d_hint_one();
+            }
             // WRAP: the groups' two rounds at a third and two thirds
             if d_wrap != 0 && wk == 0 && j == m / 3 {
                 d_wround(n, 0);
@@ -2074,6 +2211,9 @@ fn d_print(seed: u64, r: u64, blocks: u64, total: u64, ok: u64, bad: u64, first:
     if d_wrap != 0 {
         put(' '); put('w'); put('h'); put('o'); put('t'); put('='); put_num(d_wnh);
         put(' '); put('w'); put('g'); put('a'); put('p'); put('='); put_num(d_wnr);
+    }
+    if d_hint != 0 {
+        put(' '); put('h'); put('i'); put('n'); put('t'); put('s'); put('='); put_num(d_nhint);
     }
     if d_spl != 0 {
         put(' '); put('s'); put('p'); put('l'); put('i'); put('t'); put('s'); put('='); put_num(r3_split_stat(2));

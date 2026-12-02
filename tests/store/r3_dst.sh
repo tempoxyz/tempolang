@@ -95,6 +95,22 @@
 #    with regions (SPLIT 2) too, where a storage trie with a split slot
 #    falls back to the tries (r3_pf_split); canary 29 (a path cut after a
 #    branch) must fail.
+#  - reveal ahead (HINT 1, 2; store/r3.tl r3_hint, docs/engine/r3.md
+#    "Reveal ahead"): reveal-only hints between the operations and at each
+#    block's start, from a random stream of their own (so the operations
+#    are those of the same run without them): accounts live, deleted and
+#    never made, slot keys live, deleted and of wiped tries, keys never
+#    written under live owners and under owners with no account, keys one
+#    nibble off a live one, and each DEL's destroyed keys right after it
+#    (and again after a re-creation); HINT 2 with the workers' read-ahead
+#    probing them too. Every root, storage root and bucket record the
+#    model's, inline and at 1..16 workers, hashing at the close or every
+#    few writes, lagged roots, with restarts and a hot set, eviction (in
+#    tries too),
+#    regions (storage hints dropped), proofs, the warm-up, the late pass and
+#    the close number's wrap; a run with hints and the same run without
+#    make the same operations and both match the model at every block;
+#    canary 31 (a hint writes its key as its own value) must fail.
 # Usage: sh tests/store/r3_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -171,6 +187,42 @@ for s in 1 2; do
         runs=$((runs + 1)); npf=$((npf + 1))
         case "$out" in *" bad=0 "*" pf="*" pfbad=0 "*" splits="*) [ $rc -eq 0 ] || { echo "r3 FAIL pf split rc=$rc seed=$s R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL pf split rc=$rc seed=$s R=$r leaves=$lv: $out"; fail=1 ;; esac
     done
+done
+# reveal ahead (HINT 1, 2): see the header
+nhint=0
+for s in 1 2 3 4; do
+    for r in 0 1 2 4 8 16; do
+        f=$(( (s + r) % 3 * 5 ))
+        lv=$(( (s + r) % 3 ))
+        lag=$(( (s + r / 2) % 2 ))
+        bkd=$(( (s + r) % 4 ))
+        h=$(( 1 + (s + r) % 2 ))
+        out=$(timeout 300 "$T/dst" $s "$BLOCKS" $r $f 0 1500 $lv $lag 0 5 $bkd 0 0 0 0 0 0 0 0 0 0 0 0 0 $h 2>&1); rc=$?
+        runs=$((runs + 1)); nhint=$((nhint + 1))
+        case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*" hints="[1-9]*) [ $rc -eq 0 ] || { echo "r3 FAIL hint rc=$rc seed=$s R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL hint rc=$rc seed=$s R=$r flush=$f leaves=$lv lag=$lag bkd=$bkd hint=$h: $out"; fail=1 ;; esac
+    done
+done
+# with restarts and a hot set, eviction (whole tries, and inside tries with
+# and without a target), regions, proofs, the warm-up with read-ahead, the
+# late pass, the wrap, churn
+for a in "1 2000 4 64 0 40 1 0 0 5 0 0 0 0 97 60 0 0 0 0 0 0 0 0 1" "2 300 4 64 0 300 2 0 0 5 2 0 0 0 0 60 4 1 0 0 0 0 3 0 1" "3 300 16 0 0 300 0 0 0 2 1 0 0 0 0 0 5 2 0 0 0 0 2 1000 2" "2 300 4 64 0 300 2 0 0 5 2 0 0 0 0 60 4 1 0 0 0 0 0 0 2" "3 60 4 3 0 1500 1 0 0 5 1 0 0 0 0 0 0 1 2 0 0 0 0 0 1" "4 20 8 0 0 1500 2 0 0 2 1 0 0 0 0 0 0 0 0 1 0 0 0 0 2" "5 20 4 5 0 1500 1 0 0 5 2 1 0 0 0 0 0 0 0 0 0 0 0 0 2" "6 20 4 5 0 1500 1 1 0 3 1 0 0 0 0 70 0 1 0 0 1 1 0 0 1" "7 640 4 3 0 30 1 0 0 5 1 0 0 1 0 0 0 0 0 0 0 0 0 0 1" "8 30 4 3 0 3000 1 0 19 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 2"; do
+    out=$(timeout 600 "$T/dst" $a 2>&1); rc=$?
+    runs=$((runs + 1)); nhint=$((nhint + 1))
+    case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*" hints="[1-9]*) [ $rc -eq 0 ] || { echo "r3 FAIL hint rc=$rc ($a): $out"; fail=1; } ;; *) echo "r3 FAIL hint rc=$rc ($a): $out"; fail=1 ;; esac
+done
+# the same run with hints and without: the same operations, the model's
+# roots at every block in both
+for r in 0 4; do
+    o0=$(timeout 300 "$T/dst" 9 "$BLOCKS" $r 5 0 1500 1 0 0 5 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 2>&1); r0=$?
+    o1=$(timeout 300 "$T/dst" 9 "$BLOCKS" $r 5 0 1500 1 0 0 5 2 0 0 0 0 0 0 0 0 0 0 0 0 0 1 2>&1); r1=$?
+    k0=$(echo "$o0" | tr ' ' '\n' | grep -E '^(ops|ok|bad|accounts|slots)=' | tr '\n' ' ')
+    k1=$(echo "$o1" | tr ' ' '\n' | grep -E '^(ops|ok|bad|accounts|slots)=' | tr '\n' ' ')
+    nhint=$((nhint + 1))
+    case "$o1" in *" bad=0 "*" hints="[1-9]*) [ $r0 -eq 0 ] && [ $r1 -eq 0 ] && [ "$k0" = "$k1" ] || { echo "r3 FAIL hint pair R=$r rc=$r0/$r1: [$k0] [$k1]"; fail=1; } ;; *) echo "r3 FAIL hint pair R=$r rc=$r0/$r1: $o1"; fail=1 ;; esac
+done
+for r in 0 4; do
+    timeout 120 "$T/dst" 1 12 $r 0 31 400 1 0 0 5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 >/dev/null 2>&1; rc=$?
+    if [ $rc -eq 0 ] || [ $rc -eq 124 ]; then echo "r3 FAIL canary 31 (a hint that writes) at R=$r was not caught (rc=$rc)"; fail=1; fi
 done
 for r in 0 4; do
     timeout 120 "$T/dst" 1 12 $r 0 29 800 0 0 0 2 0 0 0 0 0 0 0 0 0 1 >/dev/null 2>&1; rc=$?
@@ -452,5 +504,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set, $nev with evictions, 8 of them inside tries, $nspl with regions split and moved, $npf with every proof against mpt_mem, $ntail with the late pass), 34 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag; 27 and 28: a lost wake; 29: a cut proof path), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set, $nev with evictions, 8 of them inside tries, $nspl with regions split and moved, $npf with every proof against mpt_mem, $ntail with the late pass, $nhint with reveal-only hints), 35 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag; 27 and 28: a lost wake; 29: a cut proof path; 31: a hint that writes), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail
