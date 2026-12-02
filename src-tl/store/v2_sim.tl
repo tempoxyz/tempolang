@@ -5,7 +5,15 @@
 
 @deterministic;
 
-var v2d_isopen: u64;
+// The simulated device: closed, or open (store/v2_file.tl's V2dFile).
+// Its open and close store unconditionally, so each state's edge to
+// itself is declared.
+machine V2dFile {
+    Closed, Open;
+    Closed -> Open | Closed;
+    Open -> Closed | Open;
+}
+var v2d_isopen: V2dFile;
 var v2d_resv: u64;                 // bytes at the device's end for the WAL (store/v2_wal_sim.tl)
 
 @total fn v2d_size() -> u64 {
@@ -18,7 +26,7 @@ var v2d_resv: u64;                 // bytes at the device's end for the WAL (sto
     if v2d_size() == 0 {
         return 7;
     }
-    v2d_isopen = 1;
+    v2d_isopen = V2dFile.Open;
     return 0;
 }
 
@@ -52,14 +60,22 @@ fn v2d_grow(size: u64) -> u64 {
     return 0;
 }
 
+// store/v2_file.tl's readahead advice (TL_V2_FADV): the simulated disk
+// reads no more than it is asked for, so there is nothing to advise.
+var v2d_rand: u64;
+var v2d_rand_rc: u64;
+
 fn v2d_close() -> u64 {
-    v2d_isopen = 0;
+    v2d_isopen = V2dFile.Closed;
     return 0;
 }
 
 // 1 once the simulated power loss happened (every later write is dropped).
 @total fn v2d_crashed() -> u64 {
-    return sd_crashed;
+    if sd_crashed == SdPower.Lost {
+        return 1;
+    }
+    return 0;
 }
 unitless v2d_read.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
 unitless v2d_write.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";

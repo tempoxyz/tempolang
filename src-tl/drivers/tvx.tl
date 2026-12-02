@@ -532,7 +532,7 @@ fn main() -> u64 {
             exit(2);
         }
     }
-    tvs_init();
+    tvh_index_fns();
     let nv = 0;
     let ns = 0;
     let na = 0;
@@ -622,7 +622,7 @@ fn main() -> u64 {
                         put('-');
                         tvx86_rname(tvc_ov[0]);
                     } else {
-                        tvc_putmsg(tvc_why);
+                        tvh_putsel(bufaddr(tvc_fmsgs), 128, tvc_why);
                     }
                     if tvc_why == TVF_OUT {
                         put(' ');

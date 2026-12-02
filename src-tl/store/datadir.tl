@@ -53,7 +53,13 @@ const DD_GEN_GS = 8;
 const DD_GS_E = 96;          // used 8 | addr 24 | slot 32 | value 32
 const DD_GS_MAXE = 4294967296;  // the slot table's largest capacity
 
-var dd_ready: u64;
+// set once and never cleared (docs/TYPESTATE.md "Machines")
+machine DdOnce {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var dd_ready: DdOnce;
 var dd_in: u64;              // 0 or DD_IN_CAP bytes (dd_inp)
 @range(DD_IN_CAP) var dd_in_len: Len;
 @range(DD_IN_CAP) var dd_ip: u64;
@@ -92,14 +98,14 @@ var dd_gs_hits: u64;
 var dd_msgs: [u8; 1100] = "cannot read stdin|genesis lines: storage of an address that is not the account before it|cannot open state dump|truncated state dump header|invalid state dump magic|unsupported state dump version|unsupported state dump flags|empty state dump block|truncated state dump entry|empty state dump|state bloat references account missing from genesis:|store open failed, rc|store holds an incomplete import (rerun init-from-binary-dump)|genesis account is missing from --chain alloc:|bad hex|store meta missing or not Store Format 2|malformed line|warning: synced account state root differs from --chain genesis state root|bad argument|";
 
 fn dd_init() -> u64 {
-    if dd_ready == 1 {
+    if dd_ready == DdOnce.Ready {
         return 0;
     }
     sr_init();
     dd_code = mpt_block(DD_CODE_CAP, 1);
     dd_set = mpt_block(DD_SET_BYTES, 1);
     st_keccak256(bufaddr(dd_x), 0, bufaddr(dd_kempty));
-    dd_ready = 1;
+    dd_ready = DdOnce.Ready;
     return 0;
 }
 

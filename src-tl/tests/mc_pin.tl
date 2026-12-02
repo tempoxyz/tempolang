@@ -193,6 +193,7 @@ var md_clk: u64;
 @trusted("mc harness: stub") fn v2_rd_clear() -> u64 { return 0; }
 @trusted("mc harness: stub (no read met a freed page: such a read fails the run)") fn v2_rd_bad() -> u64 { return 0; }
 @trusted("mc harness: stub (the shared index is off)") fn v2sx_view_ready() -> u64 { return 1; }
+@trusted("mc harness: stub (TL_V2_RDCH is off: whether the pin held is never asked)") fn v2rc_pin_was(w: u64, rg: u64) -> u64 { return 0; }
 @trusted("mc harness: a clock") fn r3s_now() -> u64 {
     md_clk = md_clk + 1;
     return md_clk;

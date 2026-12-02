@@ -72,7 +72,12 @@ const XFN_RB = 2097152;              // XFN_RN * 4
 const XPP_EST_N = 32;
 const XPP_XNS_MAX = 200000;
 
-var xpp_ready_once: u64;
+machine XppReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var xpp_ready_once: XppReady;
 var xpp_buf: u64;                    // XPP_CAP bytes: the block
 var xpp_p: u64;
 var xpp_stk: [u64; 16];
@@ -161,7 +166,7 @@ var xpp_l_cut: u64;
 var xpp_l_freed: u64;
 var xpp_l_back: u64;
 var xpp_l_full: u64;                 // 1: the selection stopped at a cap (count, gas or bytes), not an empty source
-var xpp_l_stop: u64;                 // why it stopped: 0 an empty source, 1 the count cap, 2 gas, 3 bytes
+var xpp_l_stop: u64;                 // why it stopped: 0 an empty source, 1 the count cap, 2 gas, 3 bytes, 4 the cold tier's cap (TL_D3X_SEALNB)
 var xpp_l_sn: u64;                   // its transactions, raw bytes (each + 4), byte budget and count cap
 var xpp_l_sb: u64;
 var xpp_l_budget: u64;
@@ -241,10 +246,10 @@ var xpp_n_fnote: u64;
 
 
 @once fn xpp_init() -> u64 {
-    if xpp_ready_once == 1 {
+    if xpp_ready_once == XppReady.Ready {
         return 0;
     }
-    xpp_ready_once = 1;
+    xpp_ready_once = XppReady.Ready;
     xpp_buf = nd_mmap(XPP_CAP);
     let z = bufaddr(xpp_zero);
     store8(z, 0x80);
@@ -683,6 +688,14 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     if vt_build_maxtx > 0 && vt_build_maxtx < cap {
         cap = vt_build_maxtx;
     }
+    // the cold tier's (xe_nst_d3.tl xn_selcap: over disk3 with
+    // TL_D3X_SEALNB=1, from its stager ring's fill; none otherwise)
+    let cc = xn_selcap(xpp_l_n);
+    let ring = 0;
+    if cc < cap {
+        cap = cc;
+        ring = 1;
+    }
     if vt_build_empty == VtBuild.Empty {
         cap = 0;                     // (drivers: NB_EMPTY's empty block)
     }
@@ -703,6 +716,9 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     }
     xpp_l_full = 1;
     xpp_l_stop = 1;
+    if ring == 1 && vt_build_empty != VtBuild.Empty {
+        xpp_l_stop = 4;              // the cold tier's cap (xn_selcap) binds
+    }
     while n < cap && n < PR_MAXTX && c < XSV_N fuel XSV_N {
         c = c + 1;
         if wadd(sum, 21000) > glim {
@@ -1043,7 +1059,7 @@ fn xpp_txroot() -> u64 {
             mem_copy(bufaddr(xpp_txr), bufaddr(xpp_thr), 32);
             return 0;
         }
-        if xsl_ready == 0 {
+        if xsl_ready == XslReady.Unset {
             xsl_init();
         }
         let k = 0;
@@ -1107,7 +1123,7 @@ fn xpp_th_start() -> u64 {
         flush();
         return 0;
     }
-    if xsl_ready == 0 {
+    if xsl_ready == XslReady.Unset {
         xsl_init();
     }
     flush();
@@ -1215,7 +1231,7 @@ fn xpp_th_take(q: u64, n: u64) -> u64 {
     if sti_depth == 0 {
         return 0;
     }
-    if xsl_ready == 0 {
+    if xsl_ready == XslReady.Unset {
         xsl_init();
     }
     let m = sti_marks[sti_depth - 1];
@@ -1329,9 +1345,50 @@ fn xpp_pooled(r: u64) -> u64 {
 
 // Seal: 1 with the digest at out, the block kept as a verified candidate
 // on parent; else 0 (vt_propose_code).
+// ---- TL_PIPE_VERIFY: the verified parent's root before this block's seal ----
+// xe/xe_glue.tl's vgl_verify_root arms it around the build it runs on a
+// peer's block whose state root it left posted (docs/engine/pipe_verify.md):
+// between this block's execution (r3 rooted the parent meanwhile) and its
+// seal, the parent's root is taken (xpv_st_attach: xe/xe_pv_mem.tl or
+// xe_pv_d3.tl) and compared with the parent's header. Unequal, the seal is
+// refused, so no block is ever sealed on a parent whose root did not
+// compare. A build that stops before its seal leaves it armed: the glue
+// takes the root then (xpv_take).
+machine XpvArm {
+    Off, Armed = 1;
+    * -> Off;
+    * -> Armed;
+}
+var xpv_armed: XpvArm;
+var xpv_num: u64;                  // the parent's number
+var xpv_ok: u64;                   // 1: the last take compared equal
+var xpv_rt: [u8; 32];              // the parent's root from the store
+var xpv_wait: u64;                 // the last take's wait (us)
+
+// The parent's root taken and compared with its header's (node/import.tl
+// imp_v_hroot): 1 when equal.
+fn xpv_take() -> u64 {
+    xpv_armed = XpvArm.Off;
+    xpv_ok = 0;
+    let t0 = imp_now_us();
+    let e = xpv_st_attach(xpv_num, bufaddr(xpv_rt));
+    xpv_wait = wsub(imp_now_us(), t0);
+    if e == 0 && mem_eq(bufaddr(xpv_rt), bufaddr(imp_v_hroot), 32) == 1 {
+        xpv_ok = 1;
+    }
+    return xpv_ok;
+}
+
 @budget(stage=xe_seal, us_tx=1.5, ratchet=20, field=P.seal_us, per=P.t)
 @run @after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn xe_seal_block(b: XeExecuted, parent: u64, ts_ms: Millis, view: View, out: u64) -> XeSealed {
     let t0 = imp_now_us();
+    if xpv_armed == XpvArm.Armed && xpv_take() == 0 {
+        // the parent's root did not compare: this block is never sealed
+        vt_rewind();
+        vt_propose_code = PrNoBlock.Invalid;
+        xpp_l_seal = wsub(imp_now_us(), t0);
+        return 0;
+    }
     mem_copy(bufaddr(xpp_sr), imp_root_m(), 32);
     mem_copy(bufaddr(xpp_rr), imp_b_rroot_m(), 32);
     mem_copy(bufaddr(xpp_bl), imp_bloom_m(), 256);

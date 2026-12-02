@@ -215,7 +215,7 @@ fn pc_put_len(k: u64, len: Len, nblocks: u64) -> u64 {
 
 // sha256 of the len bytes at p into out.
 @span(p, len, out, 32) fn pc_sha256_at(p: u64, len: u64, out: u64) -> u64 {
-    if pc_jit_mode == 2 {
+    if pc_jit_mode == PcJit.Tl0 {
         return pc_x_sha256_to(p, len, out);
     }
     if len > 2305843009213693951 {
@@ -259,7 +259,7 @@ fn pc_put_len(k: u64, len: Len, nblocks: u64) -> u64 {
 // --- one-entry memo for the hash precompiles (pure functions; a contract
 // hashing the same buffer in a loop pays the hash once) ---
 
-const PC_MEMO_CAP = 1048576;
+const PC_MEMO_CAP = 1048576 - TL_WASM_TF * (1048576 - 262144);
 const PC_MEMO_SZ = PC_MEMO_CAP + 8;     // pc_memo_buf's bytes
 const PC_MEMO_W = PC_MEMO_CAP / 8;
 @range(140737488355328) var pc_memo_buf: u64;

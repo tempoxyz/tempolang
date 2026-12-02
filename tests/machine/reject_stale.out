@@ -1,1 +1,1 @@
-tl0c: error 263 line 10: pp_phase is read as a value: only compared with a state in a condition, or matched
+tl0c: error 262 line 12: illegal transition: pp_phase may hold Phase.Building, which has no edge to Phase.Building

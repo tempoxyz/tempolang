@@ -800,7 +800,15 @@ var mm_fl_node: u64;             // 8 per node, collection order
 var mm_fl_ht: u64;               // 1 per node: its height
 var mm_fl_sorted: u64;           // 8 per node, by height
 var mm_fl_cnt: [u64; 257];
-var mm_fl_over: u64;             // collection overflowed MM_FL_CAP
+// A flush's collection: within MM_FL_CAP, or overflowed (the recursion
+// hashes the rest) until the next mm_flush_begin.
+machine MmFlCol {
+    Fits, Over;
+    Fits -> Over;
+    Over -> Over;
+    * -> Fits;
+}
+var mm_fl_over: MmFlCol;
 var mm_fl_maxh: u64;
 var mm_fl_scr: u64;
 var mm_fl_roots: u64;            // 8 per added root
@@ -867,7 +875,10 @@ const MM_HB_B = 524288;         // MM_HB_CAP * 8
 }
 
 var mm_fl_ready: u64;
-@once fn mm_flush_begin() -> u64 {
+// The flush's tables (MM_FL_NB, MM_FL_CAP, MM_FL_SCR, ... bytes: mappings
+// whose pages are touched as used), once: at startup (node/state_full.tl
+// st_warm), or at the first flush.
+@once fn mm_fl_map() -> u64 {
     if mm_fl_ready == 0 {
         mm_fl_ready = 1;
         mm_fl_node = mpt_block(MM_FL_NB, 1);
@@ -879,9 +890,14 @@ var mm_fl_ready: u64;
         mm_hb_len = mpt_block(MM_HB_B, 1);
         mm_hb_dst = mpt_block(MM_HB_B, 1);
     }
+    return 0;
+}
+
+fn mm_flush_begin() -> u64 {
+    mm_fl_map();
     mm_hash_batch();
     mm_fl_n = 0;
-    mm_fl_over = 0;
+    mm_fl_over = MmFlCol.Fits;
     mm_fl_maxh = 0;
     mm_fl_nr = 0;
     let i = 0;
@@ -956,7 +972,7 @@ fn mm_col(n: u64) -> u64 {
     }
     let k = mm_fl_n;
     if k >= MM_FL_CAP || h >= MM_FL_H {
-        mm_fl_over = 1;
+        mm_fl_over = MmFlCol.Over;
         return wadd(h, 1);
     }
     store64(mm_fl_nodes() + 8 * k, n);
@@ -970,7 +986,7 @@ fn mm_col(n: u64) -> u64 {
 }
 
 fn mm_flush_add(root: u64) -> u64 {
-    if root == 0 || mm_fl_over == 1 {
+    if root == 0 || mm_fl_over == MmFlCol.Over {
         return 0;
     }
     if mm_w(root, MM_DIRTY) == 0 {
@@ -978,7 +994,7 @@ fn mm_flush_add(root: u64) -> u64 {
     }
     let k = mm_fl_nr;
     if k >= MM_FL_ROOTS {
-        mm_fl_over = 1;
+        mm_fl_over = MmFlCol.Over;
         return 0;
     }
     store64(mm_fl_rts() + 8 * k, root);
@@ -1086,23 +1102,10 @@ fn mm_fork_skip(on: u64) -> u64 {
     return 0;
 }
 
-// Around the forks of processes that read no state at all (node/val_harness.tl
-// vh_fork_idle): on 1 makes [at, at + len) MADV_DONTFORK, the range
-// store/state.tl's st_init mapped the pool, the tables and the slabs in,
-// on 0 MADV_DOFORK again; len 0 (no such range) the pool alone, as
-// mm_fork_skip. madvise(2) advises every mapping in the range and answers
-// ENOMEM for the holes between st_init's 1 GiB-aligned mappings.
-fn mm_fork_idle(on: u64, at: u64, len: Len) -> u64 {
-    if len == 0 {
-        return mm_fork_skip(on);
-    }
-    let adv = 11;
-    if on == 1 {
-        adv = 10;
-    }
-    os_madv(at, len, adv);
-    return 0;
-}
+// mm_fork_idle (the forks of processes that read no state) is
+// store/mpt_mem_fork.tl's, linked beside this file by the in-memory builds;
+// a disk3 build, which links this file for src-tl/tests/ndb_root.tl's worker
+// alone, has node/state_disk3.tl's.
 
 // Before a batch of inserts that may allocate up to n bytes: the pool
 // pages from the high-water mark to n past it are faulted in by one
@@ -1349,7 +1352,7 @@ fn mm_pf_kids(n: u64) -> u64 {
 fn mm_flush_run() -> u64 {
     // the leaves mm_col encoded
     mm_hash_batch();
-    if mm_fl_over == 1 {
+    if mm_fl_over == MmFlCol.Over {
         // too many: the recursion (every collected node but the leaves,
         // hashed above, is still dirty)
         let save = mpt_sp;
