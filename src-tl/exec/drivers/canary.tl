@@ -147,9 +147,9 @@ fn cpush_addr(w: u64) -> u64 {
     env_set(ENV_BASEFEE, w64(0));
     env_set(ENV_CHAINID, w64(1));
     tempo_set_millis(0);
-    tps_mode = 0;
+    tps_mode = TpsMode.Unavail;
     tps_gas = 0;
-    tps_pre_fail = 0;
+    tps_pre_fail = TpsPre.Pass;
     let s = acct_get(sender());
     w_set64(acct_balance(s), 1000000000000);
     acct_set_nonce(s, 1);
@@ -201,7 +201,7 @@ fn txrun(to: u64, value: u64, gl: u64, price: u64, data: u64, dlen: u64) -> TxEr
 // ---- 1xx: top-level frames of one transaction (a Tempo 0x76 batch runs
 // each call as its own depth-0 frame, the node handler's loop) ----
 
-var cz_zero: u64;
+@span(32) var cz_zero: u64;
 
 fn top_begin(t: u64) -> u64 {
     tz_init();
@@ -219,7 +219,7 @@ fn top_begin(t: u64) -> u64 {
     return 0;
 }
 
-@trusted("cz_zero is 0 or w_new() (its only assignment), a 32-byte word; halts on 0") @span(return, 32) fn cz_zw() -> u64 {
+@span(return, 32) fn cz_zw() -> u64 {
     if cz_zero == 0 { rt_fatal(SPAN_BAD); return 0; }
     return cz_zero;
 }
@@ -367,7 +367,7 @@ fn warm_set_reverts_with_frame_and_resets_per_tx() -> u64 {
     // failing) leaves no warm marks and no nonce bump behind.
     setup(FORK_OSAKA, Fork.T0);
     warm_contracts();
-    tps_pre_fail = 1;
+    tps_pre_fail = TpsPre.Fail;
     tx_reset();
     tx_set(TX_NONCE, w64(snonce()));
     tx_set(TX_SENDER, sender());
@@ -376,7 +376,7 @@ fn warm_set_reverts_with_frame_and_resets_per_tx() -> u64 {
     tx_set(TX_TYPE, w64(1));
     tx_add_access(cz_B);
     chk(306, tx_run(), TxErr.Funds);
-    tps_pre_fail = 0;
+    tps_pre_fail = TpsPre.Pass;
     chk(307, snonce(), 1);
     chk(308, sx_warm[acct_get(cz_B)], 0);
     chk(309, sx_warm[acct_get(sender())], 0);

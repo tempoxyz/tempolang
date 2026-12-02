@@ -6,7 +6,14 @@
 //   handles  disk3 keeps no record handles (state_hint_find answers 0 and
 //            state_sstore leaves if_rec 0): a successful write returns
 //            XN_NOREC, never the refusal 0, and XN_NOREC is never offered
-//            back as a hint.
+//            back as a hint. A read's handle (xn_rdh's xn_lrec) is the
+//            record table's handle of the entry it found (store/v3_rt.tl
+//            v3t_hs, which bk_state_sload leaves in if_shint), and a write
+//            offered one hands it to disk3's write (state_disk3.tl
+//            d3_slot_hinted: taken only while it names a live entry of the
+//            same key, else the entry is looked up as before), so
+//            x3_put_nonce's writes of the ring slots and seen entries
+//            x3_ring_need read skip the second record-table lookup.
 //   journal  xn_jn / xn_jmark / xn_jent read the record table's journal of
 //            the open block (v3t_jpush: one record per write in write order,
 //            truncated by a revert), not store/state.tl's: an account write
@@ -102,6 +109,11 @@ fn xn_hk_on() -> u64 {
 }
 
 @span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_h(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
+    // phase 2: the write front, as xn_wr's (one writer per key: xe's
+    // write set, never the record table)
+    if xn_wfront_on() == 1 {
+        return xn_wr_p2(a20, k32, v32);
+    }
     if bk_state_sstore_zh(a20, k32, v32, t32, 0) != IfRes.Ok {
         return 0;
     }
@@ -114,6 +126,11 @@ fn xn_hk_on() -> u64 {
 // xn_wr_h when the caller already proved the slot's parent-state value is
 // zero (x3_put_nonce on a fresh seen entry or an empty ring slot).
 @span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_hz(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
+    // phase 2: the write front, as xn_wr's (one writer per key: xe's
+    // write set, never the record table)
+    if xn_wfront_on() == 1 {
+        return xn_wr_p2(a20, k32, v32);
+    }
     if bk_state_sstore_zh(a20, k32, v32, t32, 1) != IfRes.Ok {
         return 0;
     }
@@ -147,6 +164,19 @@ fn xn_hk_on() -> u64 {
 //                 the store on L (no nonce-ring, side-table or prefetch
 //                 answer: node/state_disk3.tl d3_stat 10, 11)
 //   l_sus=        the µs those reads took (d3_stat 12)
+//   sealw_us=     the µs L waited for disk3's stager ring inside seals
+//                 (node/state_disk3_stx.tl d3x_room's waits in d3s_keep's
+//                 build; TL_D3X_SEALNB=1 keeps it 0)
+//   bpcap=        this block's selection cap from the stager ring's fill
+//                 (xn_selcap, TL_D3X_SEALNB=1), - when none
+//   put_b=        the bytes L put in the stager's ring since the last line
+//                 (entries built: this block's at its seal, commits' from
+//                 staging)
+//   ring_mib=     the ring's entries not taken, MiB, after the seal
+//   tk_n= tk_us=  entries the stager took since the last line, and their
+//                 mean us finalizing (its take time per entry)
+//   bpb_mib=      TL_D3X_SEALNB's occupancy budget a block, MiB (0 off)
+//   bp0=          selections its cap made empty so far
 // The prefetch-then-execute stage's measure: every one is a device or page
 // read L waited for.
 var xn_lr_a: u64;
@@ -164,7 +194,53 @@ fn xn_lr_kv(c: u64, v: u64) -> u64 {
     return 0;
 }
 
+var xn_lr_sw: u64;
+var xn_k_sw: [u8; 16] = " sealw_us=";
+var xn_k_bp: [u8; 16] = " bpcap=";
+var xn_k_pb: [u8; 16] = " put_b=";
+var xn_k_rm: [u8; 16] = " ring_mib=";
+var xn_k_tn: [u8; 16] = " tk_n=";
+var xn_k_tu: [u8; 16] = " tk_us=";
+var xn_k_bb: [u8; 16] = " bpb_mib=";
+var xn_k_b0: [u8; 16] = " bp0=";
+var xn_lr_pb: u64;
+var xn_lr_tn: u64;
+var xn_lr_tns: u64;
 fn xn_lreads() -> u64 {
+    let sw = d3x_sealw_ns();
+    d3_say(bufaddr(xn_k_sw), 16);
+    put_num(wsub(sw, xn_lr_sw) / 1000);
+    xn_lr_sw = sw;
+    d3_say(bufaddr(xn_k_bp), 16);
+    let bp = d3x_bp_cap1();
+    if bp == 0 {
+        put('-');
+    } else {
+        put_num(bp - 1);
+    }
+    let sb = d3x_xp(0);
+    d3_say(bufaddr(xn_k_pb), 16);
+    put_num(wsub(sb, xn_lr_pb));
+    xn_lr_pb = sb;
+    d3_say(bufaddr(xn_k_rm), 16);
+    put_num(d3x_xp(1) / 1048576);
+    let tn = d3x_xp(2);
+    let tns = d3x_xp(3);
+    let dn = wsub(tn, xn_lr_tn);
+    d3_say(bufaddr(xn_k_tn), 16);
+    put_num(dn);
+    d3_say(bufaddr(xn_k_tu), 16);
+    if dn > 0 {
+        put_num(wsub(tns, xn_lr_tns) / dn / 1000);
+    } else {
+        put('0');
+    }
+    xn_lr_tn = tn;
+    xn_lr_tns = tns;
+    d3_say(bufaddr(xn_k_bb), 16);
+    put_num(d3x_xp(4) / 1048576);
+    d3_say(bufaddr(xn_k_b0), 16);
+    put_num(d3x_xp(5));
     let a = d3_stat(10);
     let s = d3_stat(11);
     let ns = d3_stat(12);
@@ -184,6 +260,13 @@ fn xn_lreads() -> u64 {
     return 0;
 }
 
+// xe_pipe.tl xe_sel_take's cap from the cold tier: disk3's stager ring's
+// fill with TL_D3X_SEALNB=1 (node/state_disk3_stx.tl d3x_selcap), nlast
+// the last block's transactions; 18446744073709551615 (none) otherwise.
+fn xn_selcap(nlast: u64) -> u64 {
+    return d3x_selcap(nlast);
+}
+
 // xe_nst.tl's xn_gnm. A disk3 node starts from a datadir at any height,
 // so its genesis lines are not the origin of the state it runs on; instead
 // the nonce tables' builder checks (P) at the finalized view it read
@@ -192,6 +275,10 @@ fn xn_lreads() -> u64 {
 // state x3 meets descends from that view, so (P) holds for each: 1 once the
 // owner holds the token, else 0 (not checked yet, or not clean).
 fn xn_gnm() -> u64 {
+    if d3n_on() == 1 {
+        // the Nonce precompile's own database: its open's check
+        return d3n_tokh();
+    }
     if d3h_st == 3 && d3h_me() == 1 {
         d3h_poll(0);
     }
@@ -231,6 +318,10 @@ var xn_gxz: [u8; 96];
 // no split mempool process), nothing else polls them. Polled here (once
 // the builder has finished, not waiting).
 @span(a20, 20) fn xn_d3h_holds(a20: u64) -> u64 {
+    if d3n_is(a20) == 1 {
+        // resident in the Nonce precompile's own database (TL_D3_NDB)
+        return 1;
+    }
     if d3h_st == 3 && d3h_me() == 1 {
         d3h_poll(0);
     }
@@ -246,15 +337,32 @@ var xn_gxz: [u8; 96];
 // the answer (0 not yet, 1 still, 2 ask again), with info's words the
 // tuples written and P, the committed ring pointer they hold; tuple j
 // (i + 1 | h | seen[h], 96 bytes). Never waits.
+// Phase 2's general-tier fills on the XP line (xe_gw_d3.tl xg_fill_print).
+fn xn_p2_print() -> u64 {
+    return xg_fill_print();
+}
+
 @total fn xn_ring_dump_has() -> u64 {
     return 1;
 }
 
 fn xn_ring_dump_req(i0: u64, n: u64) -> u64 {
+    if d3n_on() == 1 {
+        // served by the NDB root engine's relay (store/ndb_r3.tl)
+        return ndr_dump_req(i0, n);
+    }
     return d3hd_req(i0, n);
 }
 
 @span(info, 16) fn xn_ring_dump_get(info: u64) -> u64 {
+    if d3n_on() == 1 {
+        let r2 = ndr_dump_get();
+        if r2 == 1 {
+            pf_w64(info, 16, 0, ndr_dump_cnt());
+            pf_w64(info, 16, 8, ndr_dump_ptr());
+        }
+        return r2;
+    }
     let r = d3hd_get();
     if r == 1 {
         pf_w64(info, 16, 0, d3hd_cnt());
@@ -268,7 +376,11 @@ fn xn_ring_dump_req(i0: u64, n: u64) -> u64 {
 fn xn_ring_dump_wait() -> u64 {
     let n = 0;
     while n < 60000 fuel 60000 {
-        if d3hd_get() != 0 {
+        if d3n_on() == 1 {
+            if ndr_dump_get() != 0 {
+                return 1;
+            }
+        } else if d3hd_get() != 0 {
             return 1;
         }
         v2wd_nap(1000);
@@ -278,6 +390,9 @@ fn xn_ring_dump_wait() -> u64 {
 }
 
 @span(return, 96) fn xn_ring_dump_at(j: u64) -> u64 {
+    if d3n_on() == 1 {
+        return ndr_dump_t(j);
+    }
     return d3hd_t(j);
 }
 
@@ -308,12 +423,20 @@ fn xn_ring_dump_wait() -> u64 {
     return 1;
 }
 
-// xn_rdh (xe_nst.tl's): no record handles over disk3, xn_lrec stays 0.
+// xn_rdh (xe_nst.tl's): xn_lrec the record table's handle of the entry
+// the read found (bk_state_sload's if_shint: 0 with TL_D3_SHINT=0, and
+// never taken outside the table's owner, whose readers' handles are not
+// the table's).
 var xn_lrec: u64;
 
 @span(a20, 20, k32, 32, out32, 32) fn xn_rdh(a20: u64, k32: u64, h: u64, out32: u64) -> u64 {
     xn_lrec = 0;
-    return xn_rd(a20, k32, h, out32);
+    if_shint = 0;
+    let r = xn_rd(a20, k32, h, out32);
+    if r == 1 && v3t_isown() == 1 {
+        xn_lrec = if_shint;
+    }
+    return r;
 }
 
 // xe_nst.tl's xn_ring_rd: ring slot i read with its index offered, as
@@ -356,6 +479,7 @@ fn xn_p2_set(on: u64) -> u64 {
     xn_p2 = XnP2.Off;
     if on == 1 {
         xn_p2 = XnP2.On;
+        xn_jcan = d3s_env(bufaddr(xn_k_jcan), 11, d3_env_read(), 0);
     }
     return 0;
 }
@@ -390,6 +514,14 @@ fn xn_wfront_on() -> u64 {
     xn_wf_n = wadd(xn_wf_n, 1);
     return XN_NOREC;
 }
+// 1 when the general tier refused the open block (xe_gw_d3.tl xg_refuse):
+// the block's root and seal refuse it (node/state_disk3_xe.tl).
+fn xn_wf_refused() -> u64 {
+    if xn_wfront_on() == 0 {
+        return 0;
+    }
+    return xg_refused();
+}
 // The block driver's close, before xw_unpark and xw_end: the block's kids
 // sealed (their hashed keys made, one keccak256_many batch at a time),
 // so everything downstream reads hashed keys from the key table.
@@ -397,7 +529,15 @@ fn xn_wf_close() -> u64 {
     if xn_wfront_on() == 0 {
         return 0;
     }
-    return xk_hseal(xs_own(XN_WF_SITE));
+    // the general tier's entries (xe_gw_d3.tl xg_emit), after the hot
+    // segment's, into the parked range
+    let o = xs_own(XN_WF_SITE);
+    let b = xw_unpark(o);
+    if b != 0 {
+        xg_emit(o, b);
+        xw_park(b);
+    }
+    return xk_hseal(o);
 }
 
 // Slot k32 of a20 takes v32; h a handle or 0. The record written (a handle
@@ -407,7 +547,7 @@ fn xn_wf_close() -> u64 {
         return xn_wr_p2(a20, k32, v32);
     }
     if h != 0 && h != XN_NOREC {
-        state_hint_set(h);
+        if_shint = h;              // xn_rdh's handle: d3_slot_hinted checks it
     }
     if state_sstore(a20, k32, v32) != IfRes.Ok {
         return 0;
@@ -444,6 +584,23 @@ fn xn_wf_close() -> u64 {
 // only: a key not prefetched is read as before.
 var xn_pfq: u64;                   // keys queued since the last flush
 var xn_pfz: [u8; 32];
+// Under phase 2 (xn_wfront_on): the queued keys' kids, u32 each, filled into
+// the general tier's tip at the flush in one batch (xe_gw_d3.tl
+// xg_fill_many), so the first touches that follow find their cells filled
+// instead of reading the store one key at a time.
+var xn_pfk: [u8; 64512];           // 4 * D3PF_FLUSH
+const XN_PFKB = 64512;
+
+// A queued key's kid (the key interned, pending until the close seals it):
+// 0 when the key table refuses it (the key then fills on first touch).
+@span(a20, 20, k32, 32) fn xn_pf_p2(a20: u64, k32: u64, kind: XsKind) -> u64 {
+    let kid = xk_intern(xs_own(XN_WF_SITE), a20, k32, kind);
+    if kid == 0 || xn_pfq >= D3PF_FLUSH {
+        return 0;
+    }
+    store32(mpt_sl(bufaddr(xn_pfk), XN_PFKB, wmul(xn_pfq, 4), 4), kid);
+    return xn_pf_more();
+}
 
 fn xn_pf_on() -> u64 {
     if d3pf_on == 0 || d3pf_on == 3 || v3t_isown() != 1 {
@@ -456,6 +613,9 @@ fn xn_pf_on() -> u64 {
     if xn_pf_on() == 0 || xn_d3h_holds(a20) == 1 {
         return 0;
     }
+    if xn_wfront_on() == 1 {
+        return xn_pf_p2(a20, k32, XsKind.Slot);
+    }
     xn_pf_start();
     v3k_add(2, a20, k32);
     return xn_pf_more();
@@ -465,6 +625,9 @@ fn xn_pf_on() -> u64 {
     if xn_pf_on() == 0 {
         return 0;
     }
+    if xn_wfront_on() == 1 {
+        return xn_pf_p2(a20, bufaddr(xn_pfz), XsKind.ABal);
+    }
     xn_pf_start();
     v3k_add(1, a20, bufaddr(xn_pfz));
     return xn_pf_more();
@@ -473,6 +636,18 @@ fn xn_pf_on() -> u64 {
 fn xn_pf_flush() -> u64 {
     if xn_pfq == 0 || xn_pf_on() == 0 {
         xn_pfq = 0;
+        return 0;
+    }
+    if xn_wfront_on() == 1 {
+        // the batch's keys read once (d3_fill_ahead's own prefetch) and their
+        // tier cells filled
+        let n = xn_pfq;
+        xn_pfq = 0;
+        if n > D3PF_FLUSH {
+            n = D3PF_FLUSH;
+        }
+        let kn = wmul(n, 4);
+        xg_fill_many(xs_own(XN_WF_SITE), mpt_sl(bufaddr(xn_pfk), XN_PFKB, 0, kn), kn);
         return 0;
     }
     d3_prefetch();
@@ -500,10 +675,48 @@ fn xn_pf_more() -> u64 {
     return 0;
 }
 
+// ---- x3's journal under phase 2 -------------------------------------------------
+// Under phase 2 the general segment's writes go to the general tier's tip
+// (xe_gw_d3.tl), never to disk3's record table, so the record table's
+// journal holds none of them and x3_inv / x3_after1 would keep stale cells.
+// xn_jn / xn_jmark / xn_jent then read the tier's own journal (one entry
+// per write, in write order, truncated by xg_revert): each entry's kid
+// through the key table (xe_st.tl xk_kind, xk_addr, xk_slot). xn_jval and
+// xn_jacct read through bk_state, which phase 2 routes to the tier, so they
+// answer the tip. With phase 2 off nothing here runs.
+// TL_XN_JCAN=1 (canary): the tier's journal reads as empty, the gap this
+// closes, so x3 keeps stale cells; a check that catches it must fail.
+var xn_k_jcan: [u8; 16] = "TL_XN_JCAN=";
+// 1 when the knob is set: read once, when phase 2 switches on (xn_p2_set)
+var xn_jcan: u64;
+fn xn_p2_jn() -> u64 {
+    if xn_jcan == 1 {
+        return 0;
+    }
+    return xg_jlen();
+}
+// Entry i: 1 an account key (its address into a20), 2 a slot (its
+// owner's address into a20, the raw slot key into k32), 0 past it.
+@span(a20, 20, k32, 32) fn xn_p2_jent(i: u64, a20: u64, k32: u64) -> u64 {
+    let kid = xg_jkid(i);
+    if kid == 0 {
+        return 0;
+    }
+    hd_copy(a20, xk_addr(kid), 20);
+    if xk_kind(kid) == XsKind.Slot {
+        hd_copy(k32, xk_slot(kid), 32);
+        return 2;
+    }
+    return 1;
+}
+
 // The open block's journal (store/v3_rt.tl: one record per write, in
 // write order, truncated by a revert): its length.
 fn xn_jn() -> u64 {
     xn_d3_own();
+    if xn_wfront_on() == 1 {
+        return xn_p2_jn();
+    }
     // state.tl's journal holds at most ST_J_CAP (4,194,304) records and its
     // consumers' walks are sized to it; disk3's open block may journal up
     // to V3T_JMAX (8,388,608): halt rather than hand them a longer one
@@ -527,6 +740,11 @@ fn xn_d3_own() -> u64 {
 // (disk3 journals every write, so no new epoch is needed).
 fn xn_jmark() -> u64 {
     xn_d3_own();
+    if xn_wfront_on() == 1 {
+        // every general-tier write is journaled (xe_gw_d3.tl xg_prewrite):
+        // the length is the mark, with no checkpoint on the tier's stack
+        return xg_jlen();
+    }
     return v3t_checkpoint();
 }
 
@@ -535,6 +753,9 @@ fn xn_jmark() -> u64 {
 // into k32), 0 past the journal.
 @span(a20, 20, k32, 32) fn xn_jent(i: u64, a20: u64, k32: u64) -> u64 {
     xn_d3_own();
+    if xn_wfront_on() == 1 {
+        return xn_p2_jent(i, a20, k32);
+    }
     if i >= v3t_jn {
         return 0;
     }
@@ -626,7 +847,18 @@ fn xn_block_close(num: BlockNum, ok: u64) -> u64 {
         xn_bc_rej = wadd(xn_bc_rej, 1);
     }
     xn_bc_num = num;
+    // phase 2: a refused or failed block is undone, never registered
+    if ok != 1 {
+        d3_xe_p2_reject();
+    }
     // the EIP-2935 history key two blocks on read ahead off L (TL_D3E_FVH=1)
     d3_xe_hist(num);
     return 0;
+}
+
+// Phase 2 (TL_XE_D3P2=1, node/state_disk3_xe.tl d3_xe_p2_start): xe's
+// regions mapped and owned before the store opens (xe/xe_in.tl xin_premap).
+// 1 when they are.
+fn xn_p2_regions() -> u64 {
+    return xin_premap();
 }

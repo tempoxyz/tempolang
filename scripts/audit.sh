@@ -48,6 +48,9 @@ done
 T=$(mktemp -d "${TMPDIR:-/tmp}/audit.XXXXXX")
 trap 'rm -rf "$T"' EXIT INT TERM
 bad=0
+# generated files in lean/ (which lake build Tl0 compiles) whose address or
+# bytes this seed no longer gives: the proofs reading them cannot build
+stale_gen=""
 fail() { echo "audit: FAIL $*"; bad=$((bad + 1)); }
 sha() { sha256sum | cut -c1-64; }
 seed=$(sha < seed/tlc)
@@ -99,6 +102,9 @@ while read -r id st thm about want copy gen; do
                 { fail "$id: seed/tlc does not build $prog"; continue; }
             addr=$(awk -v n="$fn" '$2 == n { print $1 }' "$T/prog.syms")
             [ -n "$addr" ] || { fail "$id: no symbol $fn"; continue; }
+            # the command that regenerates this file at this seed
+            regen="sh scripts/tl0tv.sh --lean $fn $gen $prog"
+            [ -z "$calls" ] || regen="CALLS='$calls' DEPTH=$(sed -n 's/^  calls: .*(DEPTH=\([0-9]*\))$/\1/p' "$gen") $regen"
             i=0
             for sf in $fn $calls; do
                 sn=seg; [ $i = 0 ] || sn=seg$i
@@ -107,10 +113,16 @@ while read -r id st thm about want copy gen; do
                 [ -n "$addr" ] || { fail "$id: no symbol $sf"; continue; }
                 sed -n "/^def $sn : Seg := /,/\] }$/p" "$gen" > "$T/seg"
                 base=$(sed -n "s/^def $sn : Seg := { base := \([0-9]*\),.*/\1/p" "$T/seg")
-                [ "$base" = "$((0x$addr))" ] || fail "$id: $gen puts $sf at $base, the ELF at $((0x$addr))"
+                if [ "$base" != "$((0x$addr))" ]; then
+                    fail "$id: $gen puts $sf at $base, the ELF at $((0x$addr)): tl0c moved the code; regenerate X86Gen ($regen) and move the proof's code list and addresses with it"
+                    case "$gen" in lean/*) case " $stale_gen " in *" $gen "*) ;; *) stale_gen="$stale_gen $gen" ;; esac ;; esac
+                fi
                 sed '1d; $ s/\] }$//' "$T/seg" | tr -d ' ' | tr ',' '\n' | grep . > "$T/gbytes"
                 od -An -v -tu1 -j $((0x$addr - 0x400000)) -N "$(wc -l < "$T/gbytes")" "$T/prog.elf" | tr -s ' \n' '\n\n' | grep . > "$T/ebytes"
-                cmp -s "$T/gbytes" "$T/ebytes" || fail "$id: $gen's code bytes are not the ELF's for $sf"
+                if ! cmp -s "$T/gbytes" "$T/ebytes"; then
+                    fail "$id: $gen's code bytes are not the ELF's for $sf: regenerate X86Gen ($regen) and follow in the proof"
+                    case "$gen" in lean/*) case " $stale_gen " in *" $gen "*) ;; *) stale_gen="$stale_gen $gen" ;; esac ;; esac
+                fi
                 # the function ends where the bytes do: the next symbol
                 next=$(awk '{ print $1 }' "$T/prog.syms" | LC_ALL=C sort | awk -v a="$addr" 'f { print; exit } $1 == a { f = 1 }')
                 [ -z "$next" ] || [ $((0x$next - 0x$addr)) = "$(wc -l < "$T/gbytes")" ] || fail "$id: $gen's code is not the whole of $sf ($(wc -l < "$T/gbytes") of $((0x$next - 0x$addr)) bytes)"
@@ -139,6 +151,12 @@ if [ "$lean" = 1 ]; then
     command -v lake > /dev/null || { echo "audit: no lake (install elan, or --no-lean)" >&2; exit 2; }
     if grep -rnE '\b(sorry|native_decide|bv_decide)\b' lean/Tl0 lean/Tl0.lean lean/Main.lean; then
         fail "sorry, native_decide or bv_decide in lean/"
+    fi
+    if [ -n "$stale_gen" ]; then
+        # the proofs about a stale file fail to build for the same reason: say that, once
+        fail "lake build Tl0 skipped: regenerate X86Gen first, then move the proofs that read these files with it:$stale_gen"
+        echo "audit: $bad refusals ($np proved, $nv validated rows)"
+        exit 1
     fi
     (cd lean && nice -n 10 lake build Tl0 > "$T/build.log" 2>&1) || { tail -n 20 "$T/build.log"; fail "lake build Tl0"; }
     {

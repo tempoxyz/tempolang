@@ -47,6 +47,7 @@ var mv_sh: u64; // shared bookkeeping: 0..127 punched/freed[id], 128..255 held[i
 @trusted("mc harness: stub") fn v2lu_add(a: u64) -> u64 { return 0; }
 @trusted("mc harness: stub") fn v2lu_rebuild() -> u64 { return 0; }
 @trusted("mc harness: stub") fn v2_rd_load(g: u64) -> u64 { return 0; }
+@trusted("mc harness: stub (TL_V2_RDCH is off: whether the pin held is never asked)") fn v2rc_pin_was(w: u64, rg: u64) -> u64 { return 0; }
 @trusted("mc harness: stub") fn v2wd_nap(us: u64) -> u64 { mc_pause(0); return 0; }
 @trusted("mc harness: stub") fn v2e_init() -> u64 { return 0; }
 @trusted("mc harness: halt hook") fn mch_halt(code: u64) -> u64 {
@@ -130,7 +131,9 @@ var mv_sh: u64; // shared bookkeeping: 0..127 punched/freed[id], 128..255 held[i
     v2l_pendb = 0;
     v2l_punched = 0;
     v2l_off = 0;
-    v2l_veiled = 0;
+    if v2l_veiled == V2lTop.Veiled {
+        v2l_veiled = V2lTop.Shown;
+    }
     v2l_rscan = 1;
     v2l_canary = 0;
     v2e_finonly = 0;

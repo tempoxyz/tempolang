@@ -45,10 +45,16 @@
 //                              other superblock and fsync (M2 replaces this
 //                              with a WAL record and a merger)
 //   v2_abort()                 drop the staged writes
+//   the external storage-root owner (TL_D3_NDB, its section below):
+//     v2_xown_arm(hk), v2_xown_now(), v2_xown_on(), v2_config_xown(hk),
+//     v2_xown_stage(addr, hk, root); the superblock's NDB fields:
+//     v2_sb_ndb_set(gen, block, root, seq, off), v2_sb_ndb(k),
+//     v2_sb_ndb_root(out32), v2_sb_write_now()
 // Errors: 2 corrupt, 4 the newest commit damaged, 5 an import that did
 // not finish, 6 locked/open, 7 no datadir, 8 slots for an account that does not exist after the batch,
 // 9 a staging cap is full, 12 not open, 14 finalized blocks wait in delta
-// layers (store/v2_wal.tl finalizes and merges them).
+// layers (store/v2_wal.tl finalizes and merges them), 21 a datadir with
+// the NDB flag opened without its external owner armed (v2_xown_arm).
 //
 // Checked: every buffer is a span global of constant size (v2_setup, mapped
 // NORESERVE: only touched pages cost memory), read through accessors that
@@ -229,12 +235,15 @@ var v2_writes: u64;
 // (v2oc_end). In every other process (v2oc_on 0) a hook is a compare.
 const V2OC_N = 9;                 // a class: slots | reads | hits | writes | bytes | ns | given | rebuilt | owners
 const V2OC_W = 27;                // V2OC_N * 3
-const V2OC_B = 176;               // the shared area: 22 words in v2oc_end's order
+const V2OC_K = 24;                // the shared area's words: 22 per owner and merge, then the page join's 2
+const V2OC_B = 192;               // V2OC_K * 8, in v2oc_end's order
 @span(V2OC_B) var v2oc_sh: u64;   // 0, or the shared area
 var v2oc_on: u64;                 // the shared area a forked merge child counts into, else 0
 var v2oc_own: [u8; 32];
 var v2oc_c: [u64; 27];
 var v2oc_t: [u64; 12];            // a class's marks: reads | hits | writes | ns
+var v2oc_j0: u64;                 // v2_joins at the child's start
+var v2oc_jx0: u64;                // v2_joinx at the child's start
 // The WAL (store/v2_wal.tl) the superblock covers: the ring offset of the
 // first record after its block, and that record's sequence number
 var v2_wal_lw: u64;
@@ -254,6 +263,10 @@ var v2_rehash: Len;
         return 0;
     }
     v2x_init();
+    // TL_V2_RDCH's saved directory and kept-buffer bits, before anything forks
+    if v2rc_on() == 1 {
+        v2rc_mk();
+    }
     v2_lv = mpt_block(V2_LVB, 1);
     v2_tr = mpt_block(V2_TRB, 1);
     v2_tso = mpt_block(262144, 1);
@@ -2680,6 +2693,9 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
 // ai set to val (the WAL's replay and the merger stage hashed keys).
 @span(hs, 32, slot, 32, val, 32) fn v2_put_slot_h(ai: u64, hs: u64, slot: u64, val: u64) -> u64 {
     let hk = mpt_sl(v2_sap(ai), V2_SAE, 32, 32);
+    if v2xo_refuse(hk) == 1 {
+        return 36;
+    }
     let m = v2_ssmask();
     let h = v2_mix(v2_k8(hk), v2_k8(hs)) & m;
     let it = 0;
@@ -2720,6 +2736,197 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
     }
     v2_stage_ver = wadd(v2_stage_ver, 1);
     return 0;
+}
+
+// --- the external storage-root owner (TL_D3_NDB, docs/engine/ndb.md) ----------
+// One hashed owner whose slots live in a store of their own: v2 keeps its
+// account, whose storage root is given from outside (v2_xown_stage) and
+// never computed here from slots, pages, layers or tries. Staging a slot
+// of it is refused (36), as is a bucket record of its storage trie
+// (store/v2_merge.tl v2g_buckets). A root (v2_root_pending,
+// store/v2_wal.tl v2g_fill) puts the batch's given storage root into the
+// owner's account, a merge (store/v2_merge.tl v2m_plan) the newest merged
+// layer's, a WAL record carries it in its header and its replay gives it
+// again (store/v2_wal.tl v2w_xhdr); a batch that gives none keeps the
+// stored record's. Pages and a trie the owner had before stay as they
+// were and are never read for its root.
+//
+// The two opens: v2_xown_arm(hk) before v2_open names the owner. A datadir
+// whose superblock has the NDB flag (word 104 bit 2, the owner at 208:
+// see the superblock below) opens with it external from recovery on (its
+// WAL records with the flag carry its root); one whose superblock has it
+// not keeps it an ordinary owner until v2_xown_now (a datadir's first NDB
+// open: after recovery and every layer merged and adopted, before any new
+// block is staged), which makes it external and every later superblock
+// carry the flag (v2_sb_ndb_set, v2_sb_write_now make it durable at
+// once). A flagged datadir opened without that owner armed is refused (21).
+machine V2Xo {
+    Off, Armed, Ext;
+    * -> Off;
+    * -> Armed;
+    * -> Ext;
+}
+var v2xo_mode: V2Xo;
+var v2xo_auto: V2On;              // On (v2_config_xown before an open): external from the next create or open
+var v2xo_hk: [u8; 32];            // the owner (keccak of its address)
+var v2xo_root: [u8; 32];          // the batch's given storage root of it
+var v2xo_st: V2On;                // On: the batch gives it (v2_xown_stage, a replayed record, a merge's newest layer)
+var v2xo_can: u64;                // tests (store/drivers/v2_dst.tl, TL_V2X_CAN): 1 a merge roots the owner from its pages' record
+var v2xo_n: u64;                  // given storage roots put into the owner's account
+
+@span(hk32, 32) fn v2xo_arm1(hk32: u64) -> u64 {
+    v2xo_mode = V2Xo.Off;
+    v2xo_auto = V2On.Off;
+    v2xo_st = V2On.Off;
+    std_bytes_cp32(bufaddr(v2xo_hk), hk32);
+    if v2_z32(hk32) == 0 {
+        v2xo_mode = V2Xo.Armed;
+    }
+    v2xo_can = 0;
+    return 0;
+}
+
+// The external owner named (hashed: keccak of its address), before
+// v2_open; 32 zero bytes: none. 0, or 6 (open).
+@span(hk32, 32) fn v2_xown_arm(hk32: u64) -> u64 {
+    if v2_isopen == 1 {
+        return 6;
+    }
+    return v2xo_arm1(hk32);
+}
+
+// The armed owner external from now on (a datadir's first NDB open; see
+// above), the NDB flag in every superblock written after. 0, or 6 (layers
+// or staged writes: nothing changed), 12 (not open), 13 (none armed).
+fn v2_xown_now() -> u64 {
+    if v2_isopen == 0 {
+        return 12;
+    }
+    if v2xo_mode == V2Xo.Off {
+        return 13;
+    }
+    if v2l_count() != 0 || v2_nsa != 0 || v2_nss != 0 || v2_ncs != 0 {
+        return 6;
+    }
+    v2xo_mode = V2Xo.Ext;
+    return 0;
+}
+
+// 1 when the owner is external (the open datadir's flag, or v2_xown_now).
+@total fn v2_xown_on() -> u64 {
+    if v2xo_mode == V2Xo.Ext {
+        return 1;
+    }
+    return 0;
+}
+
+// v2_xown_arm and v2_xown_now in one (the tests): before an open, the
+// owner external from the next create or open whatever its superblock
+// says; on an open datadir, at once. 32 zero bytes: none. 0, or 6 (open
+// with layers or staged writes).
+@span(hk32, 32) fn v2_config_xown(hk32: u64) -> u64 {
+    if v2_isopen == 1 {
+        if v2l_count() != 0 || v2_nsa != 0 || v2_nss != 0 || v2_ncs != 0 {
+            return 6;
+        }
+        v2xo_arm1(hk32);
+        if v2xo_mode == V2Xo.Armed {
+            v2xo_mode = V2Xo.Ext;
+        }
+        return 0;
+    }
+    v2xo_arm1(hk32);
+    if v2xo_mode == V2Xo.Armed {
+        v2xo_auto = V2On.On;
+    }
+    return 0;
+}
+
+// 1 when haddr hk is the external owner.
+@span(hk, 32) fn v2_xown_is(hk: u64) -> u64 {
+    if v2xo_mode != V2Xo.Ext {
+        return 0;
+    }
+    return v2_eq32(hk, bufaddr(v2xo_hk));
+}
+
+// Storage of haddr hk about to enter v2 (a staged slot, a bucket record):
+// 1 for the external owner (the caller refuses it: 36), else 0.
+@span(hk, 32) fn v2xo_refuse(hk: u64) -> u64 {
+    return v2_xown_is(hk);
+}
+
+// The external owner's account (addr20, hk32 = keccak(addr20)) staged as
+// it is but for its storage root, root32: the owner's storage root after
+// the batch. The batch's root then commits the account's leaf to root32
+// even when nothing else of it changed (a given finalization's storage-
+// root record for it must agree: the given root checks hold it). 0, or 9
+// (the staging is full), 12 (not open), 13 (hk32 is not the external
+// owner).
+@span(addr20, 20, hk32, 32, root32, 32) fn v2_xown_stage(addr20: u64, hk32: u64, root32: StorageRoot) -> u64 {
+    if v2_isopen == 0 {
+        return 12;
+    }
+    if v2_xown_is(hk32) == 0 {
+        return 13;
+    }
+    if v2_sa_get_h(addr20, hk32) == V2_NONE {
+        return 9;
+    }
+    v2xo_give(root32);
+    return 0;
+}
+
+// The batch gives the external owner storage root root.
+@span(root, 32) fn v2xo_give(root: StorageRoot) -> u64 {
+    std_bytes_cp32(bufaddr(v2xo_root), root);
+    v2xo_st = V2On.On;
+    v2_stage_ver = wadd(v2_stage_ver, 1);
+    return 0;
+}
+
+// The batch gives none (a merged layer deleted the account).
+fn v2xo_take_back() -> u64 {
+    v2xo_st = V2On.Off;
+    v2_stage_ver = wadd(v2_stage_ver, 1);
+    return 0;
+}
+
+// The batch's given storage root into the external owner's staged
+// account, after the accounts' fields and stored roots are set (by a root
+// or a given fill): it changes the account's leaf. 0, or 8 (a root other
+// than the empty one for an account that does not exist after the batch).
+fn v2xo_apply() -> u64 {
+    if v2xo_mode != V2Xo.Ext || v2xo_st != V2On.On {
+        return 0;
+    }
+    let ai = v2_sa_find(bufaddr(v2xo_hk));
+    if ai == V2_NONE {
+        return 0;
+    }
+    let a = v2_sap(ai);
+    if pf_r64(a, V2_SAE, 216) != 1 {
+        if v2_eq32(bufaddr(v2xo_root), bufaddr(v2_eroot)) == 0 {
+            return 8;
+        }
+        return 0;
+    }
+    std_bytes_cp32(mpt_sl(a, V2_SAE, 176, 32), bufaddr(v2xo_root));
+    pf_w64(a, V2_SAE, 208, 1);
+    v2xo_n = wadd(v2xo_n, 1);
+    return 0;
+}
+
+// Counters: 0 given storage roots put into the owner's account, 1 the mode
+// (1: an external owner).
+@total fn v2xo_stat(i: u64) -> u64 {
+    if i == 1 {
+        if v2xo_mode == V2Xo.Ext {
+            return 1;
+        }
+        return 0;
+    }
+    return v2xo_n;
 }
 
 @span(hash, 32, p, len) fn v2_put_code(hash: CodeHash, p: u64, len: Len) -> u64 {
@@ -2810,6 +3017,7 @@ fn v2_abort() -> u64 {
     v2_nss = 0;
     v2_ncs = 0;
     v2_cbn = 0;
+    v2xo_st = V2On.Off;
     v2_stage_ver = wadd(v2_stage_ver, 1);
     return 0;
 }
@@ -3502,6 +3710,11 @@ var v2_bkt_p: u64;
         }
         q = q + 1;
     }
+    // the external owner's storage root: the batch's given one
+    let xrc = v2xo_apply();
+    if xrc != 0 {
+        return xrc;
+    }
     // store/v2_root.tl: every storage root, then the account trie, in
     // batches over the root workers; below, the serial reference
     // (the jobs carry the delta layers' leaves over their pages: v2r_overlay)
@@ -3697,9 +3910,15 @@ fn v2_samek8(x: V2Idx, a: u64, b: u64) -> u64 {
 // [s, e) of kind into v2_mr: the count. Slots: a zero value deletes;
 // accounts: one that does not exist after the batch is deleted.
 fn v2_merge_recs(x: V2Idx, d: u64, s: u64, e: u64) -> u64 {
+    return v2_merge_recs_at(x, d, s, e, 0);
+}
+
+// v2_merge_recs written into v2_mr from k0 (a join appends a page's records
+// after the ones before it): the new count.
+fn v2_merge_recs_at(x: V2Idx, d: u64, s: u64, e: u64, k0: u64) -> u64 {
     let i = 0;
     let j = s;
-    let k = 0;
+    let k = k0;
     let it = 0;
     while (i < d || j < e) && it < 8388608 fuel 8388608 {
         it = it + 1;
@@ -3981,8 +4200,372 @@ fn v2_patch_checks(on: u64) -> u64 {
     return 0;
 }
 
+// Page join (docs/DISK_NODE.md 7: "split at 100%, join below 50%";
+// TL_V2_JOIN=1, default 0, read once per process): a page the merge
+// encodes again whose records fill under half a page takes in the owner's
+// next page (the same k1; for FA any next page) when the union fits one
+// page, and again while it stays under half, up to V2_JOINMAX pages. The
+// next page's staged items join it (they route there and follow in staged
+// order); its entry goes (a Replace with no entries) and both old pages
+// are freed once the superblock that stops naming them is durable, as
+// every replaced page is (v2_pfree_later: readers' epochs hold them). Keys
+// that routed to the absorbed page route to the merged one, whose first
+// key is the first page's: strict fences hold, since every key of the next
+// page is at or past its entry's k2. Not on the patch path (its fill does
+// not change) nor for new or wiped runs.
+const V2_JOINMAX = 4;
+const V2_JOINLO = 2048;           // under half a page
+const V2_JOINNO = 65535;          // v2_fill1: the records do not fit one page
+var v2_join: u64;                 // 0 unread, else 1 + on (TL_V2_JOIN or v2_join_set)
+var v2_joins: u64;                // pages absorbed
+var v2_joinx: u64;                // of those, across an index chunk edge
+var v2_jpos: [u64; 4];            // V2_JOINMAX: the absorbed positions
+
+fn v2_join_on() -> u64 {
+    if v2_join == 0 {
+        v2_join = 1 + v2r_envv(5, 0, 0, 1);
+    }
+    if v2_join == 2 {
+        return 1;
+    }
+    return 0;
+}
+
+// Tests and drivers: the join on (1) or off (0), whatever TL_V2_JOIN says.
+fn v2_join_set(on: u64) -> u64 {
+    v2_join = 1 + (on & 1);
+    return 0;
+}
+
+// The bytes records [0, n) of v2_mr use as one page (pf_used), adding
+// until they reach lim; V2_JOINNO when they do not fit one page.
+@span(owner, 32) fn v2_fill1(x: V2Idx, owner: u64, n: u64, lim: u64) -> u64 {
+    let mode = PF_FS_BIS;
+    if x == V2Idx.Fs && (v2_flags & 1) != 0 {
+        mode = mode | PF_FS_PRE;
+    }
+    let pg = v2_pgb(8);
+    v2_pinit(x, pg, owner, mode);
+    let i = 0;
+    while i < n && i < V2_MRCAP fuel V2_MRCAP {
+        if v2_padd(x, pg, i) == 0 {
+            return V2_JOINNO;
+        }
+        let u = pf_used(pg, 4096);
+        if u >= lim {
+            return u;
+        }
+        i = i + 1;
+    }
+    return pf_used(pg, 4096);
+}
+
+// An absorbed page's id: freed once the superblock is durable (canary 6:
+// at once, so this merge may write over a page the durable superblock and
+// every reader still name).
+// 1 while a join's extra ops and frees (V2_JOINMAX more of each) fit
+// under the commit's op list and free list with room to spare, so a join
+// never takes either past its cap: past that point pages split as before.
+fn v2_join_room() -> u64 {
+    if v2x_nops + 2 * V2_JOINMAX + 2 >= V2X_OCAP || v2_npf + V2_JOINMAX + 1 >= V2_PFCAP {
+        return 0;
+    }
+    return 1;
+}
+
+fn v2_join_free(pid: u64) -> u64 {
+    if v2_canary == 6 && pid >= 2 && v2_nfl < V2_FLCAP {
+        v2_plw(0, v2_nfl, pid);
+        v2_nfl = v2_nfl + 1;
+        return 0;
+    }
+    return v2_pfree_later(pid);
+}
+
 // The page rewrite of one owner's (or, x = V2Idx.Fa, the accounts') sorted
 // staged items [i, j) of kind: ops on index x.
+//
+// Batched commit-data reads (TL_V2M_RDB=1, default 0, read once per process):
+// collect up to V2_RDB_N (64) cache-miss page reads ahead of v2_rewrite_run,
+// v2_rewrite (both FS owners and FA), and consecutive small FS owners in
+// v2_commit_data, issue them together through v2d_read_batch (io_uring in
+// v2m_child; nothing opened in the stager), then verify each page's kind and
+// checksum and fill v2_pc in exact sequential order on consumption. Static
+// 256 KiB BSS buffer (untouched pages cost zero physical RAM in processes
+// that never run with RDB=1). Canary 8 (v2_canary == 8): flips 1 bit in a
+// batched page's checksum before pf_page_ok, which must fail with v2_corrupt.
+const V2_RDB_N = 64;
+const V2_RDB_PB = 262144;         // V2_RDB_N * 4096
+var v2_rdb: u64;                  // 0 unread, else 1 + on (TL_V2M_RDB or v2_rdb_set)
+var v2_rdb_cur: u64;
+var v2_rdb_cnt: u64;
+var v2_rdb_qskip: u64;
+var v2_rdb_batches: u64;
+var v2_rdb_pages: u64;
+var v2_rdb_off: [u8; 512];        // V2_RDB_N * 8 byte offsets for v2d_read_batch
+var v2_rdb_pid: [u64; 64];
+var v2_rdb_cs: [u64; 64];
+var v2_rdb_pg: [u8; 262144];
+
+machine V2RdbOpen {
+    Off = 0,
+    Open = 1;
+    Off -> Open;
+}
+var v2_rdb_st: V2RdbOpen;
+
+// Open this merger child's io_uring ring once (called only in v2m_child,
+// which never returns; @once keeps the child-only ring setup out of the
+// parent's @run reach).
+@once fn v2_rdb_open() -> u64 {
+    if v2_rdb_st == V2RdbOpen.Open {
+        return 0;
+    }
+    v2d_batch_open();
+    v2_rdb_st = V2RdbOpen.Open;
+    return 0;
+}
+
+fn v2_rdb_on() -> u64 {
+    if v2_rdb == 0 {
+        v2_rdb = 1 + v2r_envv(8, 0, 0, 1);
+    }
+    if v2_rdb == 2 {
+        return 1;
+    }
+    return 0;
+}
+
+// Tests and drivers: batched merge reads on (1) or off (0).
+fn v2_rdb_set(on: u64) -> u64 {
+    v2_rdb = 1 + (on & 1);
+    return 0;
+}
+
+// Counters: 0 batches issued, 1 pages read in batches.
+@total fn v2_rdb_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2_rdb_batches;
+    }
+    return v2_rdb_pages;
+}
+
+fn v2_rdb_reset() -> u64 {
+    v2_rdb_cur = 0;
+    v2_rdb_cnt = 0;
+    v2_rdb_qskip = 0;
+    return 0;
+}
+
+// Queue page (pid, cs) of kind into the pending batch when it misses v2_pc.
+// Returns 0 when full, 1 when queued or already cached, 2 on an invalid pid
+// (caller stops refilling so the sequential path reports v2_corrupt in order).
+fn v2_rdb_add(pid: u64, cs: u64, kind: PageKind) -> u64 {
+    if v2_rdb_cnt >= V2_RDB_N {
+        return 0;
+    }
+    if pid < 2 || pid >= v2_np || pid > 4294967295 || cs > 4294967295 {
+        return 2;
+    }
+    if v2_pc_tbits == 0 && v2_pc_hit(pid, cs, kind) != V2_NONE {
+        return 1;
+    }
+    let m = v2_rdb_cnt;
+    pf_w64(bufaddr(v2_rdb_off), 512, m * 8, pid * 4096);
+    v2_rdb_pid[m] = pid;
+    v2_rdb_cs[m] = cs;
+    v2_rdb_cnt = m + 1;
+    return 1;
+}
+
+fn v2_rdb_issue() -> u64 {
+    if v2_rdb_cnt == 0 {
+        return 0;
+    }
+    v2_rdb_batches = wadd(v2_rdb_batches, 1);
+    v2_rdb_pages = wadd(v2_rdb_pages, v2_rdb_cnt);
+    v2d_read_batch(bufaddr(v2_rdb_off), bufaddr(v2_rdb_pg), V2_RDB_PB, v2_rdb_cnt);
+    return 0;
+}
+
+// Consume a page from the current batch if present, else fall back to v2_pget.
+// Reproduces v2_pget's exact v2_pc_hits, v2_pc_miss, v2_reads, pf_page_ok,
+// checksum check, v2_corrupt(2), and v2_pc_fill order.
+@span(dst, 4096) fn v2_rdb_get(pid: u64, cs: u64, kind: PageKind, dst: u64) -> u64 {
+    if v2_rdb_on() == 0 {
+        return v2_pget(pid, cs, kind, dst);
+    }
+    if pid < 2 || pid >= v2_np || pid > 4294967295 || cs > 4294967295 {
+        v2_corrupt(2);
+        return 0;
+    }
+    let s = v2_pc_hit(pid, cs, kind);
+    if s != V2_NONE {
+        rlp_copy_from(dst, 4096, 0, v2_pcp(s), 4096, 0, 4096);
+        v2_pc_hits = wadd(v2_pc_hits, 1);
+        return 1;
+    }
+    let f = v2_rdb_cur;
+    while f < v2_rdb_cnt && f < V2_RDB_N fuel V2_RDB_N {
+        if v2_rdb_pid[f] == pid && v2_rdb_cs[f] == cs {
+            v2_rdb_pid[f] = 0;
+            let c = v2_rdb_cur;
+            while c < v2_rdb_cnt && c < V2_RDB_N && v2_rdb_pid[c] == 0 fuel V2_RDB_N {
+                c = c + 1;
+            }
+            v2_rdb_cur = c;
+            v2_pc_miss = wadd(v2_pc_miss, 1);
+            v2_reads = wadd(v2_reads, 1);
+            rlp_copy_from(dst, 4096, 0, bufaddr(v2_rdb_pg), V2_RDB_PB, f * 4096, 4096);
+            if v2_canary == 8 {
+                pf_w32(dst, 4096, 12, pf_r32(dst, 4096, 12) ^ 1);
+            }
+            if pf_page_ok(dst, 4096, kind) == 0 || pf_r32(dst, 4096, 12) != cs {
+                v2_corrupt(2);
+                return 0;
+            }
+            v2_pc_fill(pid, cs, dst);
+            return 1;
+        }
+        f = f + 1;
+    }
+    return v2_pget(pid, cs, kind, dst);
+}
+
+// Refill up to V2_RDB_N miss pages ahead in v2_rewrite for sorted staged items
+// [s0, j) of index x.
+fn v2_rdb_fill_rw(x: V2Idx, k1: u64, kind: u64, pkind: PageKind, first: u64, s0: u64, j: u64) -> u64 {
+    v2_rdb_cur = 0;
+    v2_rdb_cnt = 0;
+    let ss = s0;
+    let it = 0;
+    while ss < j && v2_rdb_cnt < V2_RDB_N && it < 256 fuel 256 {
+        it = it + 1;
+        let pos2 = v2_route(x, k1, v2_sk8(kind, ss), first);
+        let e2 = wadd(ss, 1);
+        let it2 = 0;
+        while e2 < j && v2_route(x, k1, v2_sk8(kind, e2), first) == pos2 && it2 < V2_SSCAP fuel V2_SSCAP {
+            e2 = e2 + 1;
+            it2 = it2 + 1;
+        }
+        let ent = v2x_at(x, pos2);
+        if v2_rdb_add(v2x_pid(ent), v2x_cs(ent), pkind) == 2 {
+            break;
+        }
+        ss = e2;
+    }
+    return v2_rdb_issue();
+}
+
+// Refill up to V2_RDB_N miss pages ahead in v2_rewrite_run starting at index
+// position pos0 and staged-slot cursor s0.
+fn v2_rdb_fill_run(k1: u64, whole: u64, pos0: u64, s0: u64, j: u64) -> u64 {
+    v2_rdb_cur = 0;
+    v2_rdb_cnt = 0;
+    let p = pos0;
+    let ss = s0;
+    let it = 0;
+    while p != V2X_NONE && v2_rdb_cnt < V2_RDB_N && it < 256 fuel 256 {
+        it = it + 1;
+        let e = v2x_at(V2Idx.Fs, p);
+        if v2x_k1(e) != k1 {
+            break;
+        }
+        let nx = v2x_next(V2Idx.Fs, p);
+        let has_nx = 0;
+        let nx_k2 = 0;
+        if nx != V2X_NONE {
+            let en = v2x_at(V2Idx.Fs, nx);
+            if v2x_k1(en) == k1 {
+                has_nx = 1;
+                nx_k2 = v2x_k2(en);
+            }
+        }
+        let keep = 0;
+        if whole == 1 {
+            keep = 0;
+        } else if ss >= j {
+            keep = 1;
+        } else if has_nx == 1 && v2_sk8(0, ss) >= nx_k2 {
+            keep = 1;
+        }
+        if keep == 0 {
+            if v2_rdb_add(v2x_pid(e), v2x_cs(e), PageKind.Fs) == 2 {
+                break;
+            }
+            if whole == 0 {
+                if has_nx == 1 {
+                    let it2 = 0;
+                    while ss < j && v2_sk8(0, ss) < nx_k2 && it2 < V2_SSCAP fuel V2_SSCAP {
+                        ss = wadd(ss, 1);
+                        it2 = it2 + 1;
+                    }
+                } else {
+                    ss = j;
+                }
+            }
+        }
+        p = nx;
+    }
+    return v2_rdb_issue();
+}
+
+// Pre-batch across consecutive small non-wiped, non-nrun FS owners starting
+// at account index q0 and slot cursor i0 (v2x is read-only across the whole
+// FS rewrite loop until v2x_ops_apply).
+fn v2_rdb_fill_fs(q0: u64, i0: u64) -> u64 {
+    v2_rdb_cur = 0;
+    v2_rdb_cnt = 0;
+    let q = q0;
+    let i = i0;
+    let it = 0;
+    while q < v2_nsa && v2_rdb_cnt < V2_RDB_N && it < 256 fuel 256 {
+        it = it + 1;
+        let sa = v2_sap(v2_u32(0, V2_SSCAP + q));
+        let hk = mpt_sl(sa, V2_SAE, 32, 32);
+        let j = i;
+        while j < v2_nso && v2_eq32(v2_ssp(v2_u32(0, j)), hk) == 1 && j < V2_SSCAP fuel V2_SSCAP {
+            j = j + 1;
+        }
+        let wiped = 0;
+        if (pf_r64(sa, V2_SAE, 64) & V2_OP_WIPE) != 0 {
+            wiped = 1;
+        }
+        if j > i {
+            if wiped == 1 || v2_nrun_owner(hk) == 1 {
+                break;
+            }
+            let k1 = v2_k8(hk);
+            let first = v2_first(V2Idx.Fs, k1);
+            if first != V2X_NONE {
+                let ss = i;
+                let it2 = 0;
+                while ss < j && v2_rdb_cnt < V2_RDB_N && it2 < 256 fuel 256 {
+                    it2 = it2 + 1;
+                    let pos2 = v2_route(V2Idx.Fs, k1, v2_sk8(0, ss), first);
+                    let e2 = wadd(ss, 1);
+                    let it3 = 0;
+                    while e2 < j && v2_route(V2Idx.Fs, k1, v2_sk8(0, e2), first) == pos2 && it3 < V2_SSCAP fuel V2_SSCAP {
+                        e2 = e2 + 1;
+                        it3 = it3 + 1;
+                    }
+                    let ent = v2x_at(V2Idx.Fs, pos2);
+                    if v2_rdb_add(v2x_pid(ent), v2x_cs(ent), PageKind.Fs) == 2 {
+                        return v2_rdb_issue();
+                    }
+                    ss = e2;
+                }
+            }
+        }
+        i = j;
+        q = q + 1;
+    }
+    if v2_rdb_cnt == 0 {
+        v2_rdb_qskip = q;
+    }
+    return v2_rdb_issue();
+}
+
 @span(owner, 32) fn v2_rewrite(x: V2Idx, owner: u64, wiped: u64, i: u64, j: u64) -> u64 {
     let kind = 0;
     let k1 = 0;
@@ -4037,8 +4620,11 @@ fn v2_patch_checks(on: u64) -> u64 {
             it4 = it4 + 1;
         }
         let ent = v2x_at(x, pos2);
+        if v2_rdb_on() == 1 && v2_rdb_cur >= v2_rdb_cnt && (v2_pc_tbits != 0 || v2_pc_hit(v2x_pid(ent), v2x_cs(ent), pkind) == V2_NONE) {
+            v2_rdb_fill_rw(x, k1, kind, pkind, first, s, j);
+        }
         let pg = v2_pgb(0);
-        if v2_pget(v2x_pid(ent), v2x_cs(ent), pkind, pg) == 0 {
+        if v2_rdb_get(v2x_pid(ent), v2x_cs(ent), pkind, pg) == 0 {
             return 2;
         }
         let d = v2_decode(x, pg, owner);
@@ -4054,9 +4640,67 @@ fn v2_patch_checks(on: u64) -> u64 {
             v2x_op_ent(k1, v2_k8(v2_decr(0)), pid, pf_r32(pg, 4096, 12));
         } else {
             let n2 = v2_merge_recs(x, d, s, e2);
+            let nj = 0;
+            if n2 > 0 && v2_join_on() == 1 && (x != V2Idx.Fs || v2_nrun_owner(owner) == 0) && v2_join_room() == 1 && v2_fill1(x, owner, n2, V2_JOINLO) < V2_JOINLO {
+                let last = pos2;
+                let it5 = 0;
+                while nj < V2_JOINMAX && it5 < V2_JOINMAX fuel V2_JOINMAX {
+                    it5 = it5 + 1;
+                    let p = v2x_next(x, last);
+                    if p == V2X_NONE {
+                        break;
+                    }
+                    let pe = v2x_at(x, p);
+                    if v2x_k1(pe) != k1 {
+                        break;
+                    }
+                    // the staged items that route to the next page follow
+                    let e3 = e2;
+                    let it6 = 0;
+                    while e3 < j && v2_route(x, k1, v2_sk8(kind, e3), first) == p && it6 < V2_SSCAP fuel V2_SSCAP {
+                        e3 = e3 + 1;
+                        it6 = it6 + 1;
+                    }
+                    let pg2 = v2_pgb(9);
+                    if v2_rdb_get(v2x_pid(pe), v2x_cs(pe), pkind, pg2) == 0 {
+                        return 2;
+                    }
+                    let d2 = v2_decode(x, pg2, owner);
+                    if v2_bad != 0 {
+                        return 2;
+                    }
+                    if v2_canary == 5 && d2 > 0 {
+                        d2 = d2 - 1;
+                    }
+                    let n3 = v2_merge_recs_at(x, d2, e2, e3, n2);
+                    let u = v2_fill1(x, owner, n3, V2_JOINNO);
+                    if u > 4096 {
+                        break;
+                    }
+                    v2_jpos[nj] = p;
+                    nj = nj + 1;
+                    n2 = n3;
+                    e2 = e3;
+                    last = p;
+                    if u >= V2_JOINLO {
+                        break;
+                    }
+                }
+            }
             v2x_op_begin(pos2, V2xOp.Replace);
             v2_pfree_later(v2x_pid(ent));
             v2_encode(x, owner, n2);
+            let q = 0;
+            while q < nj && q < V2_JOINMAX fuel V2_JOINMAX {
+                let p2 = v2_jpos[q];
+                v2x_op_begin(p2, V2xOp.Replace);
+                v2_join_free(v2x_pid(v2x_at(x, p2)));
+                if p2 / 256 != pos2 / 256 {
+                    v2_joinx = wadd(v2_joinx, 1);
+                }
+                q = q + 1;
+            }
+            v2_joins = wadd(v2_joins, nj);
         }
         s = e2;
     }
@@ -4486,7 +5130,10 @@ fn v2nr_staged(s: u64) -> u64 {
                 v2_pfree_later(pid);
             }
             nrw = wadd(nrw, 1);
-            if v2_pget(pid, cs, PageKind.Fs, src) == 0 {
+            if v2_rdb_on() == 1 && v2_rdb_cur >= v2_rdb_cnt && (v2_pc_tbits != 0 || v2_pc_hit(pid, cs, PageKind.Fs) == V2_NONE) {
+                v2_rdb_fill_run(k1, whole, pos, s, j);
+            }
+            if v2_rdb_get(pid, cs, PageKind.Fs, src) == 0 {
                 return 2;
             }
             let d = v2_decode(V2Idx.Fs, src, owner);
@@ -4662,7 +5309,7 @@ fn v2_commit_tries() -> u64 {
             v2_trie_drop(t);
             t = V2_NONE;
         }
-        if pf_r64(a, V2_SAE, 208) == 1 {
+        if pf_r64(a, V2_SAE, 208) == 1 && v2_xown_is(hk) == 0 {
             if t == V2_NONE && whole == 1 && n > 2 * v2_bk() {
                 let t2 = v2_trie_new(hk, 0, v2_depth_for(n));
                 v2_trie_fill(t2);
@@ -5026,7 +5673,155 @@ fn v2_meta_write() -> u64 {
 // Superblock (page gen % 2): 0 magic | 8 format | 16 gen | 24 block |
 // 32 root | 64 meta page | 72 meta pages | 80 meta checksum | 88 meta bytes
 // | 96 file pages | 104 flags | 112 import in progress | 120 WAL low water |
-// 128 its seq | 136 WAL id (store/v2_wal.tl) | 504 checksum of bytes 0..504.
+// 128 its seq | 136 WAL id (store/v2_wal.tl) | 144..240 NDB (below) |
+// 504 checksum of bytes 0..504.
+//
+// NDB (TL_D3_NDB, docs/engine/ndb.md "Durability"): with an external owner
+// (v2_xown_on) bit 2 of the flags word 104 is set (bit 1: slot
+// preimages), 208 holds the owner, and 144..208 its checkpoint: 144 its
+// generation | 152 its block | 160 the owner's storage root at that block
+// | 192 the NDB WAL seq of the first record after that block | 200 that
+// record's byte offset in the NDB WAL (zeros until v2_sb_ndb_set). Kept in
+// RAM from v2_sb_ndb_set (the merge's ndb_ck_merge sets it before the
+// flip) and written by every superblock after until set again; read back
+// at open, by a reader and at a merge's adoption (v2sb_load).
+var v2sb_w: [u64; 4];             // generation, block, seq, offset
+var v2sb_root: [u8; 32];
+
+// NDB's checkpoint for the next superblocks. 0, or 13 (no external owner).
+@span(root32, 32) fn v2_sb_ndb_set(gen: u64, block: u64, root32: StorageRoot, seq: u64, off: Off) -> u64 {
+    if v2xo_mode != V2Xo.Ext {
+        return 13;
+    }
+    v2sb_w[0] = gen;
+    v2sb_w[1] = block;
+    v2sb_w[2] = seq;
+    v2sb_w[3] = off;
+    std_bytes_cp32(bufaddr(v2sb_root), root32);
+    return 0;
+}
+
+// The superblock's NDB checkpoint (the one opened or adopted, or set
+// since): k 0 its generation, 1 its block, 2 1 when the datadir has the
+// NDB flag (an external owner; else every field reads 0), 3 the NDB WAL
+// seq after it, 4 that record's offset.
+@total fn v2_sb_ndb(k: u64) -> u64 {
+    if v2xo_mode != V2Xo.Ext {
+        return 0;
+    }
+    if k == 0 {
+        return v2sb_w[0];
+    }
+    if k == 1 {
+        return v2sb_w[1];
+    }
+    if k == 2 {
+        return 1;
+    }
+    if k == 3 {
+        return v2sb_w[2];
+    }
+    if k == 4 {
+        return v2sb_w[3];
+    }
+    return 0;
+}
+
+// Its storage root into out32: 1, or 0 (zeros) when there is none.
+@total @span(out32, 32) fn v2_sb_ndb_root(out32: u64) -> u64 {
+    if v2xo_mode != V2Xo.Ext {
+        std_bytes_zero32(out32);
+        return 0;
+    }
+    std_bytes_cp32(out32, bufaddr(v2sb_root));
+    return 1;
+}
+
+// The superblock written again now at the next generation, durable: the
+// last one's state with NDB's fields as set (v2_sb_ndb_set), for NDB's
+// first checkpoint of a datadir at v2_block(). Only with every layer merged
+// and adopted (so no merge runs and the pages are the state at v2_block())
+// and nothing staged. 0, or 6 (layers or staged writes), 12 (not open),
+// 78 (the sync failed: the caller stops, as a commit's would).
+fn v2_sb_write_now() -> u64 {
+    if v2_isopen == 0 {
+        return 12;
+    }
+    if v2l_count() != 0 || v2_nsa != 0 || v2_nss != 0 || v2_ncs != 0 {
+        return 6;
+    }
+    let g = wadd(v2_gen, 1);
+    v2_sb_write(g);
+    if v2d_sync() != 0 {
+        return 78;
+    }
+    v2_gen = g;
+    // forked readers' views name this generation from here (its pages
+    // and index are the last one's)
+    v2l_publish();
+    return 0;
+}
+
+// NDB's fields of superblock sb: with the flag, the owner it names must
+// be the armed one, which is external then; without it an armed owner is
+// ordinary (external with v2_config_xown's v2xo_auto). 0, or 21 (the flag
+// without that owner armed).
+@span(sb, 4096) fn v2sb_load(sb: u64) -> u64 {
+    v2sb_clear();
+    if (pf_r64(sb, 4096, 104) & 2) == 0 {
+        if v2xo_mode == V2Xo.Ext {
+            v2xo_mode = V2Xo.Armed;
+        }
+        if v2xo_mode == V2Xo.Armed && v2xo_auto == V2On.On {
+            v2xo_mode = V2Xo.Ext;
+        }
+        return 0;
+    }
+    if v2xo_mode == V2Xo.Off || v2_eq32(mpt_sl(sb, 4096, 208, 32), bufaddr(v2xo_hk)) == 0 {
+        return 21;
+    }
+    v2xo_mode = V2Xo.Ext;
+    v2sb_w[0] = pf_r64(sb, 4096, 144);
+    v2sb_w[1] = pf_r64(sb, 4096, 152);
+    rlp_copy_from(bufaddr(v2sb_root), 32, 0, sb, 4096, 160, 32);
+    v2sb_w[2] = pf_r64(sb, 4096, 192);
+    v2sb_w[3] = pf_r64(sb, 4096, 200);
+    return 0;
+}
+
+// The checkpoint in RAM kept aside (v2sb_save) and put back (v2sb_back):
+// an in-line merge whose NDB checkpoint failed leaves it as it was.
+var v2sb_kw: [u64; 4];
+var v2sb_kr: [u8; 32];
+
+fn v2sb_save() -> u64 {
+    v2sb_kw[0] = v2sb_w[0];
+    v2sb_kw[1] = v2sb_w[1];
+    v2sb_kw[2] = v2sb_w[2];
+    v2sb_kw[3] = v2sb_w[3];
+    std_bytes_cp32(bufaddr(v2sb_kr), bufaddr(v2sb_root));
+    return 0;
+}
+
+fn v2sb_back() -> u64 {
+    v2sb_w[0] = v2sb_kw[0];
+    v2sb_w[1] = v2sb_kw[1];
+    v2sb_w[2] = v2sb_kw[2];
+    v2sb_w[3] = v2sb_kw[3];
+    std_bytes_cp32(bufaddr(v2sb_root), bufaddr(v2sb_kr));
+    return 0;
+}
+
+// No NDB checkpoint in RAM (the superblock a reset is followed by says
+// which, v2sb_load).
+fn v2sb_clear() -> u64 {
+    v2sb_w[0] = 0;
+    v2sb_w[1] = 0;
+    v2sb_w[2] = 0;
+    v2sb_w[3] = 0;
+    std_bytes_zero32(bufaddr(v2sb_root));
+    return 0;
+}
 
 // The bulk import is over: the next commit's superblock opens.
 @total fn v2_import_done() -> u64 {
@@ -5057,7 +5852,17 @@ fn v2_sb_write(gen: u64) -> u64 {
     pf_w64(pg, 4096, 80, v2_meta_cs);
     pf_w64(pg, 4096, 88, v2_mbn);
     pf_w64(pg, 4096, 96, v2_np);
-    pf_w64(pg, 4096, 104, v2_flags);
+    let fl = v2_flags;
+    if v2xo_mode == V2Xo.Ext {
+        fl = fl | 2;
+        rlp_copy_from(pg, 4096, 208, bufaddr(v2xo_hk), 32, 0, 32);
+        pf_w64(pg, 4096, 144, v2sb_w[0]);
+        pf_w64(pg, 4096, 152, v2sb_w[1]);
+        rlp_copy_from(pg, 4096, 160, bufaddr(v2sb_root), 32, 0, 32);
+        pf_w64(pg, 4096, 192, v2sb_w[2]);
+        pf_w64(pg, 4096, 200, v2sb_w[3]);
+    }
+    pf_w64(pg, 4096, 104, fl);
     pf_w64(pg, 4096, 112, v2_importing);
     pf_w64(pg, 4096, 120, v2_wal_lw);
     pf_w64(pg, 4096, 128, v2_wal_seq);
@@ -5141,6 +5946,7 @@ fn v2_commit_data(tries: u64) -> u64 {
     }
     // FS: owners in haddr order (every owner with staged slots has a staged
     // account: v2_put_slot makes one)
+    v2_rdb_reset();
     v2x_ops_begin(V2Idx.Fs);
     if v2oc_on != 0 {
         v2oc_mark(1);
@@ -5166,14 +5972,21 @@ fn v2_commit_data(tries: u64) -> u64 {
             }
             if wiped == 0 && v2_nrun_owner(hk) == 1 {
                 // the run owner (TL_V2_NRUN): its whole run, packed
+                v2_rdb_reset();
                 if v2_rewrite_run(hk, i, j) != 0 {
+                    v2_rdb_reset();
                     return 2;
                 }
+                v2_rdb_reset();
             } else {
                 if wiped == 1 && v2_nrun_owner(hk) == 1 {
                     v2nr_sadd(V2NR_S_OLD, 1);
                 }
+                if v2_rdb_on() == 1 && wiped == 0 && j > i && q >= v2_rdb_qskip && v2_rdb_cur >= v2_rdb_cnt && wsub(j, i) < V2_RDB_N {
+                    v2_rdb_fill_fs(q, i);
+                }
                 if v2_rewrite(V2Idx.Fs, hk, wiped, i, j) != 0 {
+                    v2_rdb_reset();
                     return 2;
                 }
             }
@@ -5197,12 +6010,15 @@ fn v2_commit_data(tries: u64) -> u64 {
     v2x_xrec_ops();
     v2x_ops_apply();
     // FA: the accounts whose leaf changes
+    v2_rdb_reset();
     v2x_ops_begin(V2Idx.Fa);
     let zero = bufaddr(v2_val);
     std_bytes_zero32(zero);
     if v2_fa_rewrite(zero) != 0 {
+        v2_rdb_reset();
         return 2;
     }
+    v2_rdb_reset();
     v2x_xrec_ops();
     v2x_ops_apply();
     v2_undo_keep();
@@ -5239,6 +6055,10 @@ fn v2_commit_data(tries: u64) -> u64 {
 
 fn v2_reset() -> u64 {
     v2_lvskip = 0;
+    v2sb_clear();
+    if v2xo_mode == V2Xo.Ext {
+        v2xo_mode = V2Xo.Armed;
+    }
     v2_pc_clear();
     v2_abort();
     v2l_reset();
@@ -5273,18 +6093,73 @@ fn v2_reset() -> u64 {
     return 0;
 }
 
+// TL_V2_FADV=1 (default 0, read once per process): right after the datadir
+// file opens (v2_create, v2_open), posix_fadvise(POSIX_FADV_RANDOM) on it
+// (store/v2_file.tl v2d_open_fd, v2d_rand), so a page read brings no readahead with
+// it. Forked children share the open file description and its advice.
+var v2_fadv: u64;                 // 0 unread, else 1 + on
+var v2_fadvn: u64;                // advices given (this process)
+var v2_fadvbad: u64;              // of those, refused by the kernel
+
+fn v2_fadv_on() -> u64 {
+    if v2_fadv == 0 {
+        v2_fadv = 1 + v2r_envv(7, 0, 0, 1);
+    }
+    if v2_fadv == 2 {
+        return 1;
+    }
+    return 0;
+}
+
+// Before v2d_open: whether it advises the file it opens (TL_V2_FADV).
+fn v2_fadv_prep() -> u64 {
+    v2d_rand = v2_fadv_on();
+    v2d_rand_rc = 0;
+    return 0;
+}
+
+// After v2d_open: the advice it gave counted, when TL_V2_FADV is on.
+fn v2_fadv_open() -> u64 {
+    if v2_fadv_on() == 0 {
+        return 0;
+    }
+    v2_fadvn = wadd(v2_fadvn, 1);
+    if v2d_rand_rc != 0 {
+        v2_fadvbad = wadd(v2_fadvbad, 1);
+    }
+    return 0;
+}
+
+// TL_V2_FADV's counters: 0 advices given, 1 of those refused, else 0.
+@total fn v2_fadv_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2_fadvn;
+    }
+    if i == 1 {
+        return v2_fadvbad;
+    }
+    return 0;
+}
+
 // A fresh, empty datadir at path (flags 1: keep slot preimages), committed
 // at block 0 with the empty root: 0, or 6/7 as v2d_open.
 @span(path, 4096) fn v2_create(path: u64, flags: u64) -> u64 {
     v2_setup();
+    v2_join_on();
     if v2_isopen == 1 {
         return 6;
     }
+    v2_fadv_prep();
     let rc = v2d_open(path, 1);
     if rc > 1 {
         return rc;
     }
+    v2_fadv_open();
     v2_reset();
+    if v2xo_mode == V2Xo.Armed && v2xo_auto == V2On.On {
+        // v2_config_xown before the create: external from the start
+        v2xo_mode = V2Xo.Ext;
+    }
     v2_flags = flags & 1;
     // flags 2: a bulk import follows; the datadir does not open (5) until
     // the commit that ends it (v2_import_done)
@@ -5427,7 +6302,7 @@ fn v2_parse() -> u64 {
     }
     let own = bufaddr(v2_key2);
     let lean = 0;
-    if v2_rd_idx == 2 {
+    if v2_rd_idx == V2Reader.Lean {
         lean = 1;
     }
     let t = 0;
@@ -5516,6 +6391,12 @@ fn v2_load_pages() -> u64 {
     if rc != 0 {
         return rc;
     }
+    return v2_load_tts();
+}
+
+// The TT pages the meta names, read and checked (the index loaded); the
+// summaries above each trie's buckets rebuilt.
+fn v2_load_tts() -> u64 {
     let t = 0;
     while t < v2_ntr && t < V2_TCAP fuel V2_TCAP {
         let r = v2_trp(t);
@@ -5638,9 +6519,11 @@ fn v2_free_map() -> u64 {
 // superblock's. 0, 4 the newest commit damaged, 6, 7.
 @span(path, 4096) fn v2_open(path: u64) -> u64 {
     v2_setup();
+    v2_join_on();
     if v2_isopen == 1 {
         return 6;
     }
+    v2_fadv_prep();
     let rc = v2d_open(path, 0);
     if rc == 1 {
         v2d_close();
@@ -5649,6 +6532,7 @@ fn v2_free_map() -> u64 {
     if rc > 1 {
         return rc;
     }
+    v2_fadv_open();
     // the delta layers' shared regions, before anything forks
     v2l_init();
     v2_reset();
@@ -5681,6 +6565,12 @@ fn v2_free_map() -> u64 {
     v2_wal_lw = pf_r64(sb, 4096, 120);
     v2_wal_seq = pf_r64(sb, 4096, 128);
     v2_wal_id = pf_r64(sb, 4096, 136);
+    if v2sb_load(sb) != 0 {
+        // an NDB datadir opened without its external owner armed
+        v2_reset();
+        v2d_close();
+        return 21;
+    }
     rlp_copy_from(bufaddr(v2_root_c), 32, 0, sb, 4096, 32, 32);
     let rc2 = v2_load(sb);
     if rc2 == 0 {
@@ -5731,10 +6621,18 @@ fn v2_free_map() -> u64 {
 // advance to a new generation loads only the index chunks (v2_load_index),
 // not every TT page (an open's second's worth on a 10 GB store). Its tries
 // are left empty: it must not root, export or merge.
-var v2_rd_idx: u64;
+// Which reader this is: a full one (the zero state), an index-only one
+// (v2_rd_index_only, set unconditionally at its setup) or a lean index-only
+// one (v2_rd_lean_on, only from Index).
+machine V2Reader {
+    Full, Index = 1, Lean = 2;
+    * -> Index;
+    Index -> Lean;
+}
+var v2_rd_idx: V2Reader;
 
 @total fn v2_rd_index_only() -> u64 {
-    v2_rd_idx = 1;
+    v2_rd_idx = V2Reader.Index;
     return 0;
 }
 
@@ -5749,8 +6647,8 @@ var v2_rd_idx: u64;
 var v2_lvskip: u64;               // tries made lean since the last reset (v2_sp halts while nonzero)
 
 @total fn v2_rd_lean_on() -> u64 {
-    if v2_rd_idx == 1 {
-        v2_rd_idx = 2;
+    if v2_rd_idx == V2Reader.Index {
+        v2_rd_idx = V2Reader.Lean;
     }
     return 0;
 }
@@ -5797,6 +6695,7 @@ var v2sx_pg: [u64; 3];           // the owner: each bank's generation (V2_NONE: 
 var v2sx_pdir: u64;              // this process's own directory and buffers (v2x_init's)
 var v2sx_pcb: u64;
 var v2sx_in: u64;                // 1: v2x_dir and v2x_cb are a bank's
+var v2sx_cur: u64;               // the bank installed last
 var v2sx_ninst: u64;             // a reader's installs, loads without a bank, banks refused
 var v2sx_nfall: u64;
 var v2sx_nbad: u64;
@@ -5809,7 +6708,14 @@ var v2sx_nsi: u64;
 // without the directory check (their reads meet wrong pages), 3 a
 // reader that refused banks (v2sx_refuse) installs them all the same
 var v2sx_canary: u64;
-var v2sx_nobank: u64;            // 1: this reader installs no bank (v2sx_refuse)
+// Whether this reader installs the owner's banks, or refuses them from
+// v2sx_refuse on (which may run again on a reader that already refused).
+machine V2sxBanks {
+    Take, Refuse;
+    Take -> Refuse;
+    Refuse -> Refuse;
+}
+var v2sx_nobank: V2sxBanks;
 
 // The header and both banks mapped (before the owner forks; v2x_init
 // done): 0, or 1 when the index is not set up.
@@ -5989,7 +6895,7 @@ fn v2sx_own() -> u64 {
 // the bank rule). 1 when its index is a bank's now: it must move its view
 // again (a load) before it reads.
 fn v2sx_refuse() -> u64 {
-    v2sx_nobank = 1;
+    v2sx_nobank = V2sxBanks.Refuse;
     return v2sx_in;
 }
 
@@ -6005,7 +6911,7 @@ fn v2sx_install(g: u64) -> u64 {
     if v2sx_h == 0 || v2sx_pdir == 0 || v2x_dir != v2sx_pdir {
         return 1;
     }
-    if v2sx_nobank == 1 && v2sx_canary != 3 {
+    if v2sx_nobank == V2sxBanks.Refuse && v2sx_canary != 3 {
         v2sx_nfall = wadd(v2sx_nfall, 1);
         return 1;
     }
@@ -6042,6 +6948,7 @@ fn v2sx_install(g: u64) -> u64 {
         x = x + 1;
     }
     let p = v2sx_bank(b);
+    v2sx_cur = b;
     v2x_cbhw = nb;
     v2x_nfree = 0;
     v2x_dir = mpt_sl(p, V2SX_BB, 0, V2X_DIRB);
@@ -6101,6 +7008,391 @@ fn v2sx_stat(i: u64) -> u64 {
     return v2sx_hr(536) / 1000;
 }
 
+// --- a reader's changed chunks (TL_V2_RDCH, default 0) -----------------------------
+// A view advance to a new generation G' (v2_rd_load) reads, checks and
+// copies every chunk page of both indexes. Chunks are copy-on-write: a
+// merge writes a chunk it changed at a new page id and keeps every other
+// chunk's page id, checksum and first key. So with TL_V2_RDCH=1 a reader
+// whose own directory and buffers hold generation G keeps each chunk whose
+// directory record (both keys, page id and checksum) G' names unchanged,
+// and reads, checks and copies only the others. Records are matched by
+// key, not by position (both directories are in key order), so inserts,
+// splits and removed chunks shift nothing: a merge walk over the two.
+// Sound because the reader's slot held G (or older) until it pinned G'
+// (store/v2_merge.tl v2e_advance: the pin moves just before the load;
+// v2rc_pin_was checks it held, else a full load), and a page G names is
+// retired with the generation that last named it and freed only once
+// every pinned reader holds a later one: a page id both name is the same,
+// unwritten page. Its buffer was checked against that record when it was
+// loaded, so every record of G' is checked: kept by an exact match, or read
+// and checked. A full load (counted) when the old index is unusable: a
+// load failed, a chunk is dirty or unwritten, or a record is out of range.
+// A reader whose index is a bank's (v2sx_install) copies the bank's
+// chunks for the records that match (its pin moved, so the bank may be
+// rewritten meanwhile: the bank's state word must still name the
+// generation installed after the copy, else a full load, counted; the
+// owner clears it before it rewrites a bank, x86 TSO keeps both sides'
+// order). TL_V2_RDCH=2 also reads every kept chunk's page and counts it
+// (v2rc_stat 9) and fails the load (corrupt: the retry loads whole) unless
+// it equals the kept buffer; 7 (tests, as v2_canary
+// 7): each load keeps one changed chunk of the slot index as it was (must
+// be caught).
+const V2RC_BMB = 131072;          // V2X_CBCAP / 8: old buffers kept
+var v2rc_mode: u64;               // TL_V2_RDCH + 1 once read (0: not read)
+var v2rc_old: u64;                // V2X_DIRB: the directory the reader leaves
+var v2rc_bm: u64;                 // V2RC_BMB
+var v2rc_onc: [u64; 2];           // its chunks per index
+var v2rc_ohw: u64;                // its buffers' high water
+var v2rc_src: u64;                // 0 none (full load), 1 own buffers, 2 a bank's
+enum V2rcOwn {
+    Kept,                         // the own index is v2_gen's: the next load may keep from it
+    Stale,                        // it is not (the last load failed, or a bank holds the index)
+}
+var v2rc_own: V2rcOwn;
+var v2rc_held: u64;               // 1: the advance's slot pinned the index's generation or older until now
+var v2rc_bk: u64;                 // the bank installed, its state word then (0: none)
+var v2rc_bkw: u64;
+var v2rc_nld: u64;                // loads that kept chunks
+var v2rc_nkeep: u64;              // chunks kept, copied from a bank, read
+var v2rc_ncopy: u64;
+var v2rc_nread: u64;
+var v2rc_nfull: u64;              // full loads: no usable old index
+var v2rc_nfail: u64;              // full loads after the bank moved or a buffer named twice
+var v2rc_ntot: u64;               // chunks of every generation loaded (a full load's reads)
+var v2rc_ns: u64;
+var v2rc_nmis: u64;               // TL_V2_RDCH=2: kept chunks that differed from their page
+
+// 1 when on (TL_V2_RDCH read once; inherited by forks).
+fn v2rc_on() -> u64 {
+    if v2rc_mode == 0 {
+        v2rc_mode = wadd(v2r_envv(6, 0, 0, 9), 1);
+    }
+    if v2rc_mode >= 2 {
+        return 1;
+    }
+    return 0;
+}
+
+// Saved record ci of index x; out of range (callers keep x < 2 and ci
+// below the saved count, so never), a zero record no record matches.
+var v2rc_z: [u8; 48];
+@span(return, V2X_DE) fn v2rc_de(x: u64, ci: u64) -> u64 {
+    if v2rc_old == 0 || x > 1 || ci >= V2X_DCAP {
+        return mpt_sl(bufaddr(v2rc_z), V2X_DE, 0, V2X_DE);
+    }
+    return mpt_sl(v2rc_old, V2X_DIRB, (x * V2X_DCAP + ci) * V2X_DE, V2X_DE);
+}
+
+// Old buffer b kept already (1 out of range: never kept twice).
+fn v2rc_bit(b: u64) -> u64 {
+    if v2rc_bm == 0 || b >= V2X_CBCAP {
+        return 1;
+    }
+    return (pf_r8(v2rc_bm, V2RC_BMB, b / 8) >> (b % 8)) & 1;
+}
+
+fn v2rc_bset(b: u64) -> u64 {
+    if v2rc_bm == 0 || b >= V2X_CBCAP {
+        return 0;
+    }
+    let i = b / 8;
+    return pf_w8(v2rc_bm, V2RC_BMB, i, pf_r8(v2rc_bm, V2RC_BMB, i) | (1 << (b % 8)));
+}
+
+// The saved directory and the kept buffers' bits: mapped once, from v2_setup's
+// @once region (with TL_V2_RDCH on), before anything forks.
+fn v2rc_mk() -> u64 {
+    v2rc_old = mpt_block(V2X_DIRB, 1);
+    v2rc_bm = mpt_block(V2RC_BMB, 1);
+    return 0;
+}
+
+// A reader's advance, about to pin a new generation over the slot epoch
+// word w (generation + 1, 0 unpinned) while its index is generation rg's
+// (store/v2_merge.tl v2e_advance_lim, v2e_advance_gen): 1 in v2rc_held
+// when the slot pinned rg or older until now, so nothing rg names was
+// freed since the index was loaded and a page id both generations name is
+// one unwritten page. A slot unpinned between views (a persistent
+// verifier worker's, node/state_disk3_par.tl d3w_unpin) holds 0: its next
+// load is a full one.
+fn v2rc_pin_was(w: u64, rg: u64) -> u64 {
+    v2rc_held = 0;
+    if w != 0 && rg != V2_NONE && w - 1 <= rg {
+        v2rc_held = 1;
+    }
+    return 0;
+}
+
+// Before v2_rd_load resets: the directory it leaves saved, when it can be
+// kept from (v2rc_src): its pin held (v2rc_pin_was) and every record
+// clean and in range.
+fn v2rc_save() -> u64 {
+    v2rc_src = 0;
+    if v2rc_on() == 0 {
+        return 0;
+    }
+    if v2rc_old == 0 || v2rc_bm == 0 {
+        return 0;
+    }
+    let held = v2rc_held;
+    v2rc_held = 0;
+    if held == 0 {
+        return 0;
+    }
+    let src = 1;
+    if v2sx_in == 1 {
+        src = 2;
+        if v2rc_bkw == 0 || v2rc_bk >= V2SX_NB || v2sx_hr(64 * v2rc_bk) != v2rc_bkw {
+            return 0;
+        }
+    } else if v2rc_own == V2rcOwn.Stale {
+        return 0;
+    }
+    let x = 0;
+    while x < 2 fuel 2 {
+        let nc = v2x_nchunks(x);
+        let ci = 0;
+        while ci < nc && ci < V2X_DCAP fuel V2X_DCAP {
+            let s = v2x_de(x, ci);
+            let n = v2x_dn(s);
+            if pf_r32(s, V2X_DE, 36) != 0 || pf_r32(s, V2X_DE, 24) < 2 || n == 0 || n > V2X_ICAP || pf_r64(s, V2X_DE, 16) >= v2x_cbhw {
+                return 0;
+            }
+            v2x_dcp(v2rc_de(x, ci), s);
+            ci = ci + 1;
+        }
+        v2rc_onc[x] = nc;
+        x = x + 1;
+    }
+    v2rc_ohw = v2x_cbhw;
+    v2rc_src = src;
+    return 0;
+}
+
+// Record a (new) and b (old) name the same chunk page.
+@span(a, V2X_DE, b, V2X_DE) fn v2rc_same(a: u64, b: u64) -> u64 {
+    if pf_r64(a, V2X_DE, 0) == pf_r64(b, V2X_DE, 0) && pf_r64(a, V2X_DE, 8) == pf_r64(b, V2X_DE, 8) && pf_r64(a, V2X_DE, 24) == pf_r64(b, V2X_DE, 24) {
+        return 1;
+    }
+    return 0;
+}
+
+// Both indexes as v2_load_index loads them: 0, or 2.
+fn v2rc_full() -> u64 {
+    v2x_cbhw = 0;
+    v2x_nfree = 0;
+    return v2_load_index();
+}
+
+// The index chunks of the generation v2_parse just read (its records in
+// v2x_dir): v2_load_index when off, else only the changed ones read
+// (see above). 0, or 2.
+fn v2rc_index() -> u64 {
+    if v2rc_on() == 0 {
+        return v2_load_index();
+    }
+    let t0 = v2r_ns();
+    let src = v2rc_src;
+    v2rc_src = 0;
+    v2rc_ntot = wadd(v2rc_ntot, wadd(v2x_nchunks(0), v2x_nchunks(1)));
+    if src == 0 {
+        v2rc_nfull = wadd(v2rc_nfull, 1);
+        let rc0 = v2rc_full();
+        v2rc_ns = wadd(v2rc_ns, wsub(v2r_ns(), t0));
+        return rc0;
+    }
+    let ohw = v2rc_ohw;
+    if src == 1 {
+        if ohw > V2X_CBCAP || v2rc_bm == 0 {
+            v2rc_nfail = wadd(v2rc_nfail, 1);
+            return v2rc_full();
+        }
+        pf_zero(v2rc_bm, V2RC_BMB);
+    }
+    v2x_cbhw = 0;
+    v2x_nfree = 0;
+    let can = 0;
+    if v2_canary == 7 || v2rc_mode == 8 {
+        can = 1;
+    }
+    let fail = 0;
+    let keep = 0;
+    let copy = 0;
+    let x = 0;
+    while x < 2 && fail == 0 fuel 2 {
+        let nc = v2x_nchunks(x);
+        let on = v2rc_onc[x];
+        let j = 0;
+        let ci = 0;
+        while ci < nc && ci < V2X_DCAP && fail == 0 fuel V2X_DCAP {
+            let d = v2x_de(x, ci);
+            let k1 = pf_r64(d, V2X_DE, 0);
+            let k2 = pf_r64(d, V2X_DE, 8);
+            // the old records before this one's key
+            while j < on && j < V2X_DCAP fuel V2X_DCAP {
+                let o = v2rc_de(x, j);
+                if v2x_le(k1, k2, pf_r64(o, V2X_DE, 0), pf_r64(o, V2X_DE, 8)) == 1 {
+                    break;
+                }
+                j = j + 1;
+            }
+            if j < on {
+                let o2 = v2rc_de(x, j);
+                let same = v2rc_same(d, o2);
+                if same == 0 && can == 1 && x == 1 && src == 1 && pf_r64(o2, V2X_DE, 0) == k1 && pf_r64(o2, V2X_DE, 8) == k2 {
+                    // canary: a changed chunk of the slot index kept as it was
+                    same = 1;
+                    can = 0;
+                }
+                if same == 1 {
+                    let b = pf_r64(o2, V2X_DE, 16);
+                    if src == 1 {
+                        if b >= ohw || v2rc_bit(b) == 1 {
+                            fail = 1;
+                        } else {
+                            v2rc_bset(b);
+                            pf_w64(d, V2X_DE, 16, b);
+                            pf_w32(d, V2X_DE, 32, v2x_dn(o2));
+                            pf_w32(d, V2X_DE, 36, 0);
+                            keep = wadd(keep, 1);
+                        }
+                    } else if b >= ohw || b >= V2X_CBCAP || v2x_load_chunk(x, ci, v2sx_buf(v2rc_bk, b)) != 0 {
+                        fail = 1;
+                    } else {
+                        copy = wadd(copy, 1);
+                    }
+                    j = j + 1;
+                }
+            }
+            ci = ci + 1;
+        }
+        x = x + 1;
+    }
+    if fail == 0 && src == 2 && v2sx_hr(64 * v2rc_bk) != v2rc_bkw {
+        fail = 1;
+    }
+    if fail == 1 {
+        v2rc_nfail = wadd(v2rc_nfail, 1);
+        let rc1 = v2rc_full();
+        v2rc_ns = wadd(v2rc_ns, wsub(v2r_ns(), t0));
+        return rc1;
+    }
+    if src == 1 {
+        // the old buffers not kept are free, the lowest handed out first
+        if ohw > V2X_CBCAP {
+            return v2rc_full();
+        }
+        v2x_cbhw = ohw;
+        let b2 = ohw;
+        while b2 > 0 fuel V2X_CBCAP {
+            b2 = b2 - 1;
+            if v2rc_bit(b2) == 0 {
+                v2x_bfree(b2);
+            }
+        }
+    }
+    // the chunks not kept, read and checked
+    let rd = 0;
+    x = 0;
+    while x < 2 fuel 2 {
+        let nc2 = v2x_nchunks(x);
+        let c2 = 0;
+        while c2 < nc2 && c2 < V2X_DCAP fuel V2X_DCAP {
+            let d2 = v2x_de(x, c2);
+            let pg = v2_pgb(4);
+            if v2x_dn(d2) == 0 {
+                if v2_pget(pf_r32(d2, V2X_DE, 24), pf_r32(d2, V2X_DE, 28), PageKind.Ix, pg) == 0 {
+                    return 2;
+                }
+                if v2x_load_chunk(x, c2, pg) != 0 {
+                    v2_corrupt(2);
+                    return 2;
+                }
+                rd = wadd(rd, 1);
+            } else if v2rc_mode == 3 {
+                // every kept chunk against its page
+                if v2_pget(pf_r32(d2, V2X_DE, 24), pf_r32(d2, V2X_DE, 28), PageKind.Ix, pg) == 0 {
+                    return 2;
+                }
+                let q = v2x_buf(pf_r64(d2, V2X_DE, 16));
+                let w = 0;
+                while w < 4096 fuel 512 {
+                    if pf_r64(q, 4096, w) != pf_r64(pg, 4096, w) {
+                        // counted; the load fails (its retry loads whole)
+                        v2rc_nmis = wadd(v2rc_nmis, 1);
+                        v2_corrupt(2);
+                        return 2;
+                    }
+                    w = w + 8;
+                }
+            }
+            c2 = c2 + 1;
+        }
+        x = x + 1;
+    }
+    v2rc_nld = wadd(v2rc_nld, 1);
+    v2rc_nkeep = wadd(v2rc_nkeep, keep);
+    v2rc_ncopy = wadd(v2rc_ncopy, copy);
+    v2rc_nread = wadd(v2rc_nread, rd);
+    v2rc_ns = wadd(v2rc_ns, wsub(v2r_ns(), t0));
+    return 0;
+}
+
+// After v2_rd_load (rc its result): what the next load may keep from.
+fn v2rc_after(g: u64, rc: u64) -> u64 {
+    if v2rc_on() == 0 {
+        return 0;
+    }
+    v2rc_bkw = 0;
+    if rc != 0 {
+        v2rc_own = V2rcOwn.Stale;
+    } else if v2sx_in == 1 {
+        // a bank's: the own buffers hold an older generation
+        v2rc_own = V2rcOwn.Stale;
+        v2rc_bk = v2sx_cur;
+        v2rc_bkw = wadd(g, 1);
+    } else {
+        v2rc_own = V2rcOwn.Kept;
+    }
+    return 0;
+}
+
+// Counters: 0 loads that kept chunks, 1 chunks kept, 2 copied from a
+// bank, 3 read, 4 full loads (no usable old index), 5 full loads after the
+// bank moved or a buffer was named twice, 6 chunks of every generation
+// loaded (what full loads would read), 7 us in the index loads, 8 1 when
+// on, 9 kept chunks that differed from their page (TL_V2_RDCH=2).
+fn v2rc_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2rc_nld;
+    }
+    if i == 1 {
+        return v2rc_nkeep;
+    }
+    if i == 2 {
+        return v2rc_ncopy;
+    }
+    if i == 3 {
+        return v2rc_nread;
+    }
+    if i == 4 {
+        return v2rc_nfull;
+    }
+    if i == 5 {
+        return v2rc_nfail;
+    }
+    if i == 6 {
+        return v2rc_ntot;
+    }
+    if i == 7 {
+        return v2rc_ns / 1000;
+    }
+    if i == 9 {
+        return v2rc_nmis;
+    }
+    return v2rc_on();
+}
+
 // The view moved to superblock generation g (the one the node adopted:
 // store/v2_merge.tl v2e_advance): its index, meta chain, codes and tries,
 // every layer and the page cache dropped. Corruption is soft while it
@@ -6114,23 +7406,31 @@ fn v2_rd_load(g: u64) -> u64 {
     }
     let ss = v2_soft;
     let wid = v2_wal_id;
+    v2rc_save();
     v2sx_own();
     v2_reset();
     v2_soft = 1;
     v2_wal_id = wid;
     v2_gen = g;
     v2_blk = pf_r64(sb, 4096, 24);
+    if v2sb_load(sb) != 0 {
+        v2_soft = ss;
+        return 4;
+    }
     rlp_copy_from(bufaddr(v2_root_c), 32, 0, sb, 4096, 32, 32);
     let t1 = v2r_ns();
     let rc = v2_load(sb);
     let t2 = v2r_ns();
-    if rc == 0 && v2_rd_idx != 0 {
+    if rc == 0 && v2_rd_idx != V2Reader.Full {
         // the owner's published index when it has this generation's
         if v2sx_install(g) != 0 {
-            rc = v2_load_index();
+            rc = v2rc_index();
         }
     } else if rc == 0 {
-        rc = v2_load_pages();
+        rc = v2rc_index();
+        if rc == 0 {
+            rc = v2_load_tts();
+        }
     }
     let t3 = v2r_ns();
     v2sx_nsr = wadd(v2sx_nsr, wsub(t1, t0));
@@ -6139,6 +7439,7 @@ fn v2_rd_load(g: u64) -> u64 {
     let bad = v2_bad;
     v2_bad = 0;
     v2_soft = ss;
+    v2rc_after(g, rc | bad);
     if rc != 0 || bad != 0 {
         return 4;
     }
@@ -6215,7 +7516,7 @@ fn v2oc_get(k: u64) -> u64 {
     if v2oc_sh == 0 {
         return 0;
     }
-    if k >= 22 {
+    if k >= V2OC_K {
         return 0;
     }
     return pf_r64(v2oc_sh, V2OC_B, 8 * k);
@@ -6234,6 +7535,8 @@ fn v2oc_begin() -> u64 {
         i = i + 1;
     }
     v2oc_mark(2);
+    v2oc_j0 = v2_joins;
+    v2oc_jx0 = v2_joinx;
     return 0;
 }
 
@@ -6264,6 +7567,10 @@ fn v2oc_end() -> u64 {
         v2oc_put(17 + m, v2oc_c[19 + m]);
         m = m + 1;
     }
+    // the page join (TL_V2_JOIN; 0 with it off): pages absorbed, and of
+    // them across an index chunk edge
+    v2oc_put(22, wsub(v2_joins, v2oc_j0));
+    v2oc_put(23, wsub(v2_joinx, v2oc_jx0));
     v2oc_on = 0;
     return 0;
 }
@@ -6273,7 +7580,7 @@ fn v2oc_put(k: u64, v: u64) -> u64 {
     if v2oc_sh == 0 {
         return 0;
     }
-    if k >= 22 {
+    if k >= V2OC_K {
         return 0;
     }
     return pf_w64(v2oc_sh, V2OC_B, 8 * k, v);

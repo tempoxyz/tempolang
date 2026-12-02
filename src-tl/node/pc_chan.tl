@@ -34,7 +34,13 @@ const CH_E_OVERFLOW = 0x1132981b;
 const CH_E_INVALID_TOKEN = 0xc1ab6dc1;   // TIP20Error::InvalidToken()
 const CH_E_ROOT_RETIRED = 0x5eb7b977;    // RootKeyRetired(address)
 
-var ch_inited: u64;
+// ch_init's one-time setup: Cold until ch_init ran, Ready after.
+machine ChInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var ch_inited: ChInit;
 var ch_a: u64;           // 0x4d50.. (20 of 32 bytes), for the generated module; this file names ch_ab
 var ch_ab: [u8; 32];     // the reserve's address
 var ch_acb: [u8; 32];    // the same 32 bytes, ch_a's (the generated module's)
@@ -62,10 +68,10 @@ var ch_ptb: [u8; 32];    // resolved payee of open / topUp (20)
 var ch_domb: [u8; 160];  // domain_separator_inner's ABI encoding
 
 @once @total fn ch_init() -> u64 {
-    if ch_inited == 1 {
+    if ch_inited == ChInit.Ready {
         return 0;
     }
-    ch_inited = 1;
+    ch_inited = ChInit.Ready;
     np_put20(ch_acb_at(), 0x4d505000);
     ch_a = ch_acb_at();
     store8(bufaddr(ch_ab), 0x4d);

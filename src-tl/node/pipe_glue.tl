@@ -38,7 +38,13 @@
 
 @deterministic;
 
-var ppg_have: u64;
+// The node input's cadence (ppg_bms): Cold until it was kept, Ready after.
+machine PpgHave {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var ppg_have: PpgHave;
 var ppg_bms: u64;                  // the node input's cadence (vg_block_ms before the pipeline)
 var ppg_k1: [u8; 8] = "piped";
 var ppg_k2: [u8; 8] = "pre_ms";
@@ -129,6 +135,10 @@ var ppg_k24: [u8; 8] = "rmiss";
 }
 
 @budget(stage=glue, us_tx=0.3, ratchet=0.5, field=P.wait_us-PP.call_us, per=P.t)
+// TL_PIPE_VERIFY is xe's (xe/xe_glue.tl): this glue verifies as before
+@span(parent, 32, digest, 32) fn vgl_verify_want(parent: u64, digest: u64) -> u64 { return 0; }
+@span(parent, 32, digest, 32) fn vgl_verify_root(parent: u64, digest: u64, r: u64) -> u64 { return r; }
+
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     pp_init();
     // the blocks our journal may have voted for, held again after a restart
@@ -154,8 +164,8 @@ var ppg_k24: [u8; 8] = "rmiss";
         return ppc_voted(k);
     }
     // the node input's cadence, kept for ppg_cadence
-    if ppg_have == 0 {
-        ppg_have = 1;
+    if ppg_have == PpgHave.Cold {
+        ppg_have = PpgHave.Ready;
         ppg_bms = vg_block_ms;
     }
     vg_block_ms = ppg_bms;

@@ -14,5 +14,6 @@ store/pages.tl
 xe/xe_sys.tl
 store/r3_sys.tl
 store/r3.tl
+store/r3x_none.tl
 store/r3_nostore.tl
 tests/equiv_r3_batch.tl

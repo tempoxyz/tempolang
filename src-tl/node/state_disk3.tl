@@ -221,6 +221,11 @@ var d3_lns: [u64; 8];
 var d3_m_lt: [u8; 128] = "state_disk3 L: commits=| pre_us=| build_us=| reclaim_us=| c1_us=| hf_us=| x_us=| commit_us=|";
 var d3_m_lt2: [u8; 128] = " views=| view_us=| sxi=| sxf=| sxb=| ld0_us=| ldm_us=| ldi_us=| sxpub=| sxskip=| hfb=| hfk=| hfr=| minflt=| majflt=| pop_mib=|";
 var d3_m_lt3: [u8; 48] = " kclaims=| kkept=| kreload=| kunheld=|";
+// with TL_V2_RDCH (store/v2.tl v2rc_stat 0-7): the view advances' index
+// loads that kept chunks, chunks kept, copied from a bank, read, full
+// loads, full loads after a failed keep, chunks of every generation loaded
+// and the us in them; printed only when it is on
+var d3_m_lt4: [u8; 128] = " rdch_ld=| rdch_keep=| rdch_copy=| rdch_read=| rdch_full=| rdch_fail=| rdch_chunks=| rdch_us=|";
 var d3_m_mem5: [u8; 16] = " budget MiB ";
 // the stager's counters on the node's log after the mem line (its
 // "stx built=" line, node/state_disk3_stx.tl d3x_report)
@@ -448,6 +453,21 @@ fn d3_ltline() -> u64 {
         }
         put_num(d3c_kview(k));
         k = k + 1;
+    }
+    if v2rc_stat(8) == 1 {
+        k = 0;
+        i = 0;
+        while k < 8 fuel 8 {
+            while i < 128 && d3_m_lt4[i] != '|' fuel 128 {
+                put(d3_m_lt4[i]);
+                i = i + 1;
+            }
+            if i < 128 {
+                i = i + 1;
+            }
+            put_num(v2rc_stat(k));
+            k = k + 1;
+        }
     }
     put(10);
     return 0;
@@ -691,6 +711,12 @@ fn d3_cptr(c: u64) -> u64 {
 }
 
 @span(addr, 20, slot, 32, out, 32) fn d3_v2_slot(addr: u64, slot: u64, out: u64) -> u64 {
+    if d3n_is(addr) == 1 {
+        // the Nonce precompile's storage is NDB's, never v2's (its pages
+        // there stop at the migration): its finalized value
+        d3n_miss(slot, out);
+        return 1 - v2_z32(out);
+    }
     if d3x_on == D3xRole.Leader {
         return sd2r_slot(addr, slot, out);
     }
@@ -859,6 +885,12 @@ var d3_n_shint_miss: u64;          // hints given that no longer held
     d3_n_fills_s = wadd(d3_n_fills_s, 1);
     let v = bufaddr(d3_sv);
     v3t_z32(v, 32, 0);
+    if d3_scold(a) == 1 && d3n_is(addr20) == 1 {
+        // the Nonce precompile's own database (node/state_disk3_ndb.tl): its
+        // finalized value, the hashed key cached in the entry
+        d3n_miss(slot32, v);
+        return v3t_sfill_h(o, a, addr20, slot32, v, d3n_hkbuf());
+    }
     if d3_scold(a) == 1 {
         // the expiring-nonce ring and seen set answer their misses
         // (node/state_disk3_hot.tl), else the store
@@ -897,7 +929,11 @@ var d3_n_shint_miss: u64;          // hints given that no longer held
     d3_n_fills_s = wadd(d3_n_fills_s, 1);
     let v = bufaddr(d3_sv);
     v3t_z32(v, 32, 0);
-    if z == 0 && d3_scold(a) == 1 {
+    if z == 0 && d3_scold(a) == 1 && d3n_is(addr20) == 1 {
+        // the Nonce precompile's own database (TL_D3_NDB): its finalized
+        // value (hk32 its hashed key)
+        ndb_get(hk32, v);
+    } else if z == 0 && d3_scold(a) == 1 {
         if d3h_answer(addr20, slot32, v) == 0 {
             if d3pf_side_slot(addr20, slot32, v) == 0 {
                 d3_n_store_s = wadd(d3_n_store_s, 1);
@@ -1052,6 +1088,10 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_account(addr20, bal32, codehash32);
     }
+    // phase 2: xe's tip (node/state_disk3_gw.tl, xe/xe_gw_d3.tl)
+    if d3_xe_p2_on() == 1 {
+        return d3g_account(addr20, bal32, codehash32);
+    }
     let e = d3_acct(addr20);
     let b = bufaddr(d3_ab);
     v3t_aget(e, b);
@@ -1072,7 +1112,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
 // and the other bucket when the home spilled): a hint, in
 // the table's owner only.
 @span(addr20, 20, slot32, 32) fn bk_state_sprefetch(addr20: u64, slot32: u64, stage: u64) -> u64 {
-    if d3_ready == 0 || d3_rd() == 1 {
+    if d3_ready == 0 || d3_rd() == 1 || d3_xe_p2_on() == 1 {
         return 0;
     }
     return v3t_sprefetch(addr20, slot32, stage);
@@ -1082,6 +1122,9 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_sload(addr20, slot32, out32);
+    }
+    if d3_xe_p2_on() == 1 {
+        return d3g_sload(addr20, slot32, out32);
     }
     let s = d3_slot(addr20, slot32);
     v3t_sget(s, out32);
@@ -1117,6 +1160,9 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_config_commitment(addr20, out32);
     }
+    if d3_xe_p2_on() == 1 {
+        return d3g_cc(addr20, out32);
+    }
     let e = d3_acct(addr20);
     let b = bufaddr(d3_ab);
     v3t_aget(e, b);
@@ -1132,6 +1178,9 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_exists(addr20);
     }
+    if d3_xe_p2_on() == 1 {
+        return d3g_exists(addr20);
+    }
     return v3t_aexists(d3_acct(addr20));
 }
 
@@ -1141,6 +1190,16 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_has_storage(addr20);
     }
+    if d3_xe_p2_on() == 1 {
+        return d3g_has_storage(addr20);
+    }
+    return d3_hasst1(addr20);
+}
+
+// bk_state_has_storage from the record table and the pending path (phase 1;
+// under phase 2, xe's hand-over of an account whose stored storage its fill
+// did not know: node/state_disk3_gw.tl d3g_cold_hasst).
+@span(addr20, 20) fn d3_hasst1(addr20: u64) -> u64 {
     let e = d3_acct(addr20);
     if v3t_aexists(e) == 0 {
         return 0;
@@ -1207,6 +1266,9 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
 
 // 1 when the finalized store holds a slot of addr20 (kept layers popped).
 @span(addr20, 20) fn d3_any_stored(addr20: u64) -> u64 {
+    if d3n_is(addr20) == 1 {
+        return d3n_stored();
+    }
     d3_kpop_to(0);
     d3x_sync();
     let addr = mpt_sl(bufaddr(d3_tmp), 512, 0, 20);
@@ -1223,6 +1285,9 @@ var d3_n_unk: u64;                 // storage checks of an unknown stored root
 // 1 when account entry e's stored storage holds a slot that no pending
 // write on the path (the ones stamped ep, all zero now) zeroed.
 fn d3_stored_left(e: u64, ep: u64) -> u64 {
+    if d3n_is(v3t_aaddr(e)) == 1 {
+        return d3_ndb_left(e, ep);
+    }
     // the store's slots as finalized: no kept layer of another fork
     d3_kpop_to(0);
     d3x_sync();
@@ -1246,6 +1311,46 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     }
     v2_slots_end(t);
     return left;
+}
+
+// d3_stored_left for the Nonce precompile (TL_D3_NDB): its finalized
+// slots are the table's. More nonzero keys there than pending writes of e
+// on the path: one is left; else every nonzero key looked up on the path.
+fn d3_ndb_left(e: u64, ep: u64) -> u64 {
+    let nz = ndb_nonzero();
+    if nz == 0 {
+        return 0;
+    }
+    let c = 0;
+    let x = d3_top();
+    let n = 0;
+    while n < 1041 && x < D3_OV fuel 1041 {
+        let u = v3t_ov_slist(x);
+        let k = 0;
+        while u != 0 && k < V3T_SVMAX fuel V3T_SVMAX {
+            if v3t_sacct(v3t_sv_ent(u)) == e {
+                c = wadd(c, 1);
+            }
+            u = v3t_sv_next(u);
+            k = k + 1;
+        }
+        x = v3t_par(x);
+        n = n + 1;
+    }
+    if nz > c {
+        return 1;
+    }
+    d3x_sync();
+    let hs = mpt_sl(bufaddr(d3_tmp), 512, 32, 32);
+    let v = bufaddr(d3_sv);
+    let i = 0;
+    while i < NDB_NC fuel 16777216 {
+        if ndb_cell_at(i, NDB_NOW, hs, v) == 1 && v3t_zero(v) == 0 && d3_zeroed_has(e, ep, hs) == 0 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
 }
 
 // 1 when a pending write on the path to slot entry of account e with
@@ -1280,6 +1385,9 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_set_account(addr20, nonce, bal32, codehash32);
     }
+    if d3_xe_p2_on() == 1 {
+        return d3g_set_account(addr20, nonce, bal32, codehash32);
+    }
     if d3_need_block() == 1 {
         return IfRes.Unavailable;
     }
@@ -1294,6 +1402,9 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_sstore(addr20, slot32, val32);
+    }
+    if d3_xe_p2_on() == 1 {
+        return d3g_sstore(addr20, slot32, val32);
     }
     if d3_need_block() == 1 {
         return IfRes.Unavailable;
@@ -1368,6 +1479,16 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     if code_len > D3_CODE_CAP {
         return d3_die(96);
     }
+    if d3_xe_p2_on() == 1 {
+        // the bytes into the code cache the stager stages from, the hash
+        // into xe's tip
+        let ch2 = mpt_sl(bufaddr(d3_tmp), 512, 320, 32);
+        st_keccak256(code, code_len, ch2);
+        if code_len > 0 {
+            d3_cadd(v3t_own(D3Site.Setcode), ch2, code, code_len, 0);
+        }
+        return d3g_set_ch(addr20, ch2);
+    }
     let e = d3_acct(addr20);
     let ch = mpt_sl(bufaddr(d3_tmp), 512, 320, 32);
     if d3_code_same(e, code, code_len) == 1 {
@@ -1390,6 +1511,9 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_set_config_commitment(addr20, h32);
     }
+    if d3_xe_p2_on() == 1 {
+        return d3g_set_cc(addr20, h32);
+    }
     if d3_need_block() == 1 {
         return IfRes.Unavailable;
     }
@@ -1406,6 +1530,9 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_destroy(addr20);
     }
+    if d3_xe_p2_on() == 1 {
+        return d3g_destroy(addr20);
+    }
     if d3_need_block() == 1 {
         return IfRes.Unavailable;
     }
@@ -1421,12 +1548,18 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_checkpoint();
     }
+    if d3_xe_p2_on() == 1 {
+        return d3g_checkpoint();
+    }
     return v3t_checkpoint();
 }
 
 @refines(rs_revert, rk_check_all) fn state_revert(cp: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_revert(cp);
+    }
+    if d3_xe_p2_on() == 1 {
+        return d3g_revert(cp);
     }
     if d3_inblk == 0 {
         return IfRes.Unavailable;
@@ -1665,6 +1798,9 @@ fn d3_pre_ok(x: u64) -> u64 {
         return IfRes.Unavailable;
     }
     d3_init();
+    if d3_xe_p2_on() == 1 {
+        return d3_xe_p2_root(out32);
+    }
     if d3_root_ok == 0 {
         d3_close(bufaddr(d3_root));
         d3_root_ok = 1;
@@ -1694,6 +1830,23 @@ fn d3_pre_ok(x: u64) -> u64 {
 @refines(rs_begin, rk_check_all) fn bk_state_begin_block(number: BlockNum, parent_root32_in: StateRoot) -> u64 {
     // no write-back hint crosses a block boundary (d3_slot_hinted)
     if_shint = 0;
+    // phase 2: the block's write-set range, xe's arenas the state
+    if d3_xe_p2_on() == 1 {
+        // the node holds the whole state here too (d3_begin's), so the
+        // fork-boundary writes run (exec/node_adapter.tl na_fork_markers:
+        // the precompiles' 0xef markers, which a devnet needs on block 1)
+        sf_exec_full();
+        d3g_begin(number);
+        let rp = d3_xe_p2_open(number);
+        // the block's transactions' keys read ahead into the record table
+        // (node/state_disk3_pftx.tl d3pf_block), as phase 1 does, so the
+        // general tier's first touches find them resident (xe_gw_d3.tl
+        // d3_fill_res) instead of reading the store one key at a time
+        if rp == IfRes.Ok {
+            d3pf_block();
+        }
+        return rp;
+    }
     let r = d3_begin(number, parent_root32_in);
     if r == IfRes.Ok {
         // TL_D3_SHADOW: a forked child runs the block first (the child
@@ -1771,6 +1924,10 @@ fn d3_root_at_tip() -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_abort();
+    }
+    if d3_xe_p2_on() == 1 {
+        d3_xe_p2_reject();
+        return IfRes.Ok;
     }
     if d3_inblk == 1 {
         d3s_abort();
@@ -2078,6 +2235,9 @@ fn d3_evict_idle0() -> u64 {
 @refines(rs_commit, rk_check_all) fn bk_state_commit() -> u64 {
     d3_init();
     d3_owner();
+    if d3_xe_p2_on() == 1 {
+        return d3_xe_p2_root(mpt_sl(bufaddr(d3_tmp), 512, 160, 32));
+    }
     if d3_inblk == 0 {
         return IfRes.Ok;
     }
@@ -2094,7 +2254,14 @@ fn d3_evict_idle0() -> u64 {
 
 @span(d32, 32) fn ovl_head(d32: u64) -> u64 {
     d3_init();
-    return v3t_cp32(bufaddr(d3_head), 32, 0, d32, 32, 0);
+    v3t_cp32(bufaddr(d3_head), 32, 0, d32, 32, 0);
+    // phase 2: the seam's head follows (sb_store_load's d3_xe_p2_ready ran
+    // before the node anchored genesis, so the seam held a zero head and
+    // block 1's parent was unknown: d3_block_ws site 9)
+    if d3_xe_p2_on() == 1 {
+        d3_xe_p2_ready(bufaddr(d3_head), sf_store_block());
+    }
+    return 0;
 }
 
 // The slot of digest d32 (0 or the head's: V3T_NONE), or D3_NONE - 1 when
@@ -2117,6 +2284,14 @@ fn d3_slot_of(d32: u64) -> u64 {
 @refines(rs_ovl_open, rk_check_all) fn ovl_open(d32: u64) -> u64 {
     d3_init();
     d3_owner();
+    if d3_xe_p2_on() == 1 {
+        if d32 == 0 {
+            d3_xe_p2_parent_head();
+        } else {
+            d3_xe_p2_parent(d3_raw(d32, 32));
+        }
+        return IfRes.Ok;
+    }
     d3_gen_seal();
     if d3_inblk == 1 {
         bk_state_abort();
@@ -2141,6 +2316,9 @@ fn d3_slot_of(d32: u64) -> u64 {
         // digest (node/state_disk3_kid.tl)
         return d3c_seal(d32);
     }
+    if d3_xe_p2_on() == 1 {
+        return d3_xe_p2_seal(d3_raw(d32, 32));
+    }
     if d3_ovopen == 0 || d3_inblk == 0 || d3_find(d32) != D3_NONE {
         return IfRes.Invalid;
     }
@@ -2155,6 +2333,13 @@ fn d3_slot_of(d32: u64) -> u64 {
 
 @refines(rs_ovl_drop, rk_check_all) fn ovl_drop(d32: u64) -> u64 {
     d3_init();
+    if d3_xe_p2_on() == 1 {
+        if d32 == 0 {
+            d3_xe_p2_reject();
+            return IfRes.Ok;
+        }
+        return d3_xe_drop(d3_raw(d32, 32));
+    }
     if d32 == 0 {
         if d3_inblk == 1 {
             bk_state_abort();
@@ -2186,6 +2371,13 @@ fn d3_slot_of(d32: u64) -> u64 {
 @refines(rs_ovl_commit, rk_check_all) fn ovl_commit(d32: u64) -> u64 {
     d3_init();
     d3_owner();
+    if d3_xe_p2_on() == 1 {
+        if d3_xe_p2_commit(d3_raw(d32, 32)) != IfRes.Ok {
+            return IfRes.Invalid;
+        }
+        v3t_cp32(bufaddr(d3_head), 32, 0, d3_raw(d32, 32), 32, 0);
+        return IfRes.Ok;
+    }
     let x = d3_find(d3_raw(d32, 32));
     if x == D3_NONE || d3_inblk == 1 {
         return IfRes.Invalid;
@@ -2224,6 +2416,10 @@ fn ovl_home_lazy() -> u64 { return ovl_home(); }
 
 fn ovl_has(d32: u64) -> u64 {
     d3_init();
+    if d3_xe_p2_on() == 1 {
+        // phase 2's blocks are the seam's (node/state_disk3_xe.tl)
+        return d3_xe_p2_has(d3_raw(d32, 32));
+    }
     if d3_find(d3_raw(d32, 32)) == D3_NONE {
         return 0;
     }
@@ -2489,6 +2685,15 @@ fn sb_store_load(path: u64) -> u64 {
         st_keccak256(bufaddr(d3h_naddr), 20, bufaddr(d3_nrh));
         v2nr_config(bufaddr(d3_nrh), nr);
     }
+    // TL_D3_NDB=1 (node/state_disk3_ndb.tl): the Nonce precompile's storage
+    // in its own database; v2 told before its open
+    d3_rc(d3n_env(), 42);
+    // TL_XE_D3P2=1: xe's regions mapped before the store forks
+    // (node/state_disk3_xe.tl d3_xe_p2_regions)
+    d3_xe_p2_regions();
+    // TL_XE_D3P2=1: xe over disk3's phase 2 attached before the store forks
+    // (node/state_disk3_xe.tl d3_xe_p2_start; phase 1 when it cannot)
+    d3_xe_p2_start();
     if d3_open(path) != 0 {
         return D3_SB_E_STORE;
     }
@@ -2544,8 +2749,15 @@ fn sb_store_load(path: u64) -> u64 {
     // the pipelined node's deferrals (TL_PIPE=1, node/state_disk3_pipe.tl)
     d3p_open();
     d3_root_at_tip();
-    // the expiring-nonce ring and seen set, read by a forked builder
-    d3h_open();
+    // the expiring-nonce ring and seen set, read by a forked builder (not
+    // with NDB, whose table is the owner's whole storage)
+    if d3n_on() == 0 {
+        d3h_open();
+    } else {
+        // off for good (13: NDB holds the precompile's storage), so no
+        // eviction's sync rebuilds the tables from v2's stale run of it
+        d3h_off(13);
+    }
     // TL_D3H_WAIT=1 (tests, benches): its tables adopted before the first
     // block, as a node running past the build's seconds has them
     if d3_env_num(bufaddr(d3_dwk), 12, 0, 0) == 1 {
@@ -2559,9 +2771,12 @@ fn sb_store_load(path: u64) -> u64 {
     // TL_D3_STX=1: the stager owns the store from here on
     // (node/state_disk3_stx.tl)
     d3x_open();
+    d3_rc(d3n_check(), 41);
     // TL_D3E_FVH=1: the history slot's reader (node/state_disk3_xe.tl
     // d3_xe_open; a no-op without the seam)
     d3_xe_open();
+    // phase 2: the seam's head is the store's
+    d3_xe_p2_ready(bufaddr(d3_head), sf_store_block());
     return 0;
 }
 

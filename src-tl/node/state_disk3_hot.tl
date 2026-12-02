@@ -263,6 +263,7 @@ world state_disk3_hot_os { spawn: d3h_nice, d3h_wait; }
         r = syscall6(61, pid, bufaddr(d3h_wst), nohang, 0, 0, 0);
         t = t + 1;
     }
+    rt_child(RT_CH_D3_HOT, pid, r, load64(bufaddr(d3h_wst)) & 4294967295);
     return r;
 }
 
@@ -976,7 +977,7 @@ var d3h_mrh: [u8; 48] = "state_disk3: ring hint differs ";
     if v3t_zero(slot32) == 1 {
         return 0;
     }
-    let k = mpt_sl(bufaddr(hd_snk), 2097152, 32 * (load64(slot32 + 24) & 65535), 32);
+    let k = mpt_sl(bufaddr(hd_snk), HD_SNK_B, 32 * (load64(slot32 + 24) & HD_SNK_M), 32);
     return v3t_eq32(slot32, 32, 0, k, 32, 0);
 }
 
@@ -1427,6 +1428,12 @@ fn d3h_kpop() -> u64 {
 fn d3h_after_evict(s: SyOpen) -> u64 {
     if d3h_st == 0 && d3h_mem != 0 && d3h_pid == d3_getpid() {
         d3h_kpop();
+        // The read order is load-bearing: the pointer (p0) is read before
+        // the tables' scan (d3h_build), never the reverse. The reader's view
+        // only moves forward, so the scan is never older than p0, and the
+        // next sync's walk from p0 rewrites every index a block applied in
+        // between to its committed value. A scan older than p0 would leave
+        // those indices stale.
         let p = d3h_ptr_store();
         if p >= D3H_CAP {
             return d3h_off(1);

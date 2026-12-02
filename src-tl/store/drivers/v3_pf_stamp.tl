@@ -58,7 +58,7 @@ var st_fail: u64;
     if n > V2DB_MAX || n > cap / 4096 {
         return n;       // past the batch's bound: every page reads as bad, as a closed file's batch does
     }
-    if v2d_isopen == 0 {
+    if v2d_isopen == V2dFile.Closed {
         return n;
     }
     v2db_batches = wadd(v2db_batches, 1);
@@ -194,7 +194,7 @@ fn main() -> u64 {
     if mode == 0 {
         v2_pc_clear();
         st_ok(v2_account(bufaddr(st_a0), bufaddr(st_got0)) == 1, 30);
-        v3p_nopc = 0;
+        v3p_nopc = V3pPcache.Use;
         v3p_warm = 0;
         st_pid = pid_a;
         st_mult = 1;
@@ -222,7 +222,7 @@ fn main() -> u64 {
     } else if mode == 1 {
         v2_pc_clear();
         st_ok(v2_slot(bufaddr(st_a0), bufaddr(st_s0), bufaddr(st_sgot0)) == 1, 50);
-        v3p_nopc = 0;
+        v3p_nopc = V3pPcache.Use;
         v3p_warm = 1;
         st_pid = pid_s;
         st_mult = 2;
@@ -251,7 +251,7 @@ fn main() -> u64 {
         v2_rd_clear();
         v2_pc_clear();
         st_ok(v2_account(bufaddr(st_a0), bufaddr(st_got0)) == 1, 70);
-        v3p_nopc = 0;
+        v3p_nopc = V3pPcache.Use;
         v3p_warm = 0;
         st_pid = pid_a;
         st_mult = 1;

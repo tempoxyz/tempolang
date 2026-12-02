@@ -86,7 +86,7 @@ M = [
  ("neg_id", "a difference's direction not inverted", "    if a == 1 {\n        return 2;\n    }", "    if a == 1 {\n        return 1;\n    }"),
  ("le_flip", "a <= require's window the wrong way", "    if op == 0 || op == 1 {\n        return g0_fpcomb(g0_fpneg(l), r);", "    if op == 0 || op == 1 {\n        return g0_fpcomb(l, g0_fpneg(r));"),
  ("dir3_guard", "a non-monotone require read as a guard", "        } else {\n            u = G0_FPU_RO;\n        }", "        } else {\n            u = G0_FPU_RG;\n        }"),
- ("if_guard", "an if's condition read as a require", "g0_fpatoms(g0_at_s_a(s), g0_at_s_b(s), G0_FPU_RO);", "g0_fpatoms(g0_at_s_a(s), g0_at_s_b(s), 0);"),
+ ("if_guard", "an if's condition read as a require", "g0_fpatoms(s_a[g0_at(s, MAX_STMTS)], s_b[g0_at(s, MAX_STMTS)], G0_FPU_RO);", "g0_fpatoms(s_a[g0_at(s, MAX_STMTS)], s_b[g0_at(s, MAX_STMTS)], 0);"),
  ("const_key", "a constant key printed as none", "        return g0_loc(G0_C0 + k - KEY_CONST);", "        return g0_loc(0);"),
  ("acct_self", "an account cell's entry at the program's account", "hd_copy(out + 32, out + 76, 20);", "hd_zero(out + 32, 20);"),
  ("depth_node", "a key read from a cell counted at depth 0", "    if d == NIL || d >= ASM_MAX_DEPTH {\n        return NIL;\n    }\n    return d + 1;\n}", "    if d == NIL || d >= ASM_MAX_DEPTH {\n        return NIL;\n    }\n    return d;\n}"),

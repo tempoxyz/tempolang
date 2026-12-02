@@ -144,15 +144,20 @@ fn ei_kdf() -> u64 {
     }
     ei_kdf();
     let iv = rnd + 32;
-    let ml = 16 + n;
-    let ivo = mem_sl(out, on, 65, ml);
     ei_cp(out + 65, on - 65, rnd + 32, 48 - 32, 16);
     let co = mem_at(out, on, 81);
     ei_cp(out + 81, on - 81, msg, n, n);
     let cx = ei_ctx(iv);
     // ct-declassify: the ciphertext goes on the wire
     ei_ctr(cx, co, n);
-    ei_mac(ivo, ml, s2, s2n);
+    // the MAC covers iv || c: 16 + n of the on - 65 bytes at out + 65
+    let oa = 65;
+    let ivr = on - oa;
+    let ivn = 16 + n;
+    if ivn > ivr {
+        return 0;
+    }
+    ei_mac(out + oa, ivn, s2, s2n);
     let tp = 81 + n;
     if tp > on {
         return 0;
@@ -204,9 +209,15 @@ fn ei_kdf() -> u64 {
         return U64_ALL;
     }
     ei_kdf();
-    let ml = 16 + m;
-    let ivi = mem_sl(in, n, 65, ml);
-    ei_mac(ivi, ml, s2, s2n);
+    // the MAC covers iv || c: 16 + m of the n - 65 bytes at in + 65
+    let ivi = in + 65;
+    let ia = 65;
+    let ivr = n - ia;
+    let ivn = 16 + m;
+    if ivn > ivr {
+        return U64_ALL;
+    }
+    ei_mac(in + ia, ivn, s2, s2n);
     let tp = 81 + m;
     if tp > n {
         return U64_ALL;

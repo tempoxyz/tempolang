@@ -34,12 +34,18 @@ const VC_E_NOT_FOUND = 0x580e542f;   // ValidatorNotFound()
 const VC_E_PUBKEY = 0xa2d0fee8;      // InvalidPublicKey()
 const VC_E_HOSTPORT = 0xad764df2;    // NotHostPort(string,string,string)
 const VC_E_IPPORT = 0x89ac2be7;      // NotIpPort(string,string,string)
-const VC_STRCAP = 8388608;           // longest string (calldata-bounded)
-const VC_NCH = 262145;               // VC_STRCAP / 32 + 1
+const VC_STRCAP = 8388608 - TL_WASM_TF * (8388608 - 262144);           // longest string (calldata-bounded)
+const VC_NCH = 262145 - TL_WASM_TF * (262145 - 8193);               // VC_STRCAP / 32 + 1
 const VC_MSG_LEN = 97;
 
 var vc_msgs: [u8; VC_MSG_LEN] = "inboundAddressoutboundAddressinput was not of the form `<ip>:<port>`Parse(AddrParseError(Socket))";
-var vc_inited: u64;
+// vc_init's one-time setup: Cold until vc_init ran, Ready after.
+machine VcInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var vc_inited: VcInit;
 var vc_a: u64;           // 0xcccccccc00..: bufaddr(vc_ab)
 var vc_ab: [u8; 32];
 var vc_b: u64;           // scratch words vc_b + 32k, k < 32
@@ -50,24 +56,24 @@ var vc_in: u64;          // loaded record: inbound address bytes: bufaddr(vc_inb
 var vc_in_len: Len;
 var vc_out: u64;         // loaded record: outbound address bytes: bufaddr(vc_outb)
 var vc_out_len: Len;
-const VC_STRBUF = 8388672;           // VC_STRCAP + 64
+const VC_STRBUF = 8388672 - TL_WASM_TF * (8388672 - 262208);           // VC_STRCAP + 64
 var vc_pkb: [u8; 32];
 var vc_s1b: [u8; 32];
-var vc_inb: [u8; 8388672];
-var vc_outb: [u8; 8388672];
+var vc_inb: [u8; VC_STRBUF];
+var vc_outb: [u8; VC_STRBUF];
 var vc_sl: u64;          // vc_load_str: length
 var vc_sp: u64;          // vc_arg_str: data pointer / length
 var vc_sn: u64;
 var vc_so: u64;          // vc_arg_str: the data's offset in the call input
-const VC_LZN = 25165888;             // 3 VC_STRCAP + 64
-const VC_LZ2 = 50331776;             // 2 VC_LZN
+const VC_LZN = 25165888 - TL_WASM_TF * (25165888 - 786496);             // 3 VC_STRCAP + 64
+const VC_LZ2 = 50331776 - TL_WASM_TF * (50331776 - 1572992);             // 2 VC_LZN
 var vc_lzm: [u8; VC_LZ2]; // string arguments 0 and 1, copied (from_utf8_lossy: 3 VC_STRCAP each)
 
 @once @total fn vc_init() -> u64 {
-    if vc_inited == 1 {
+    if vc_inited == VcInit.Ready {
         return 0;
     }
-    vc_inited = 1;
+    vc_inited = VcInit.Ready;
     np_put20(bufaddr(vc_ab), 0xcccccccc);
     vc_a = bufaddr(vc_ab);
     vc_b = bufaddr(vc_b_buf);
@@ -442,7 +448,7 @@ var vc_lzm: [u8; VC_LZ2]; // string arguments 0 and 1, copied (from_utf8_lossy: 
     if k2 == 0 && vc_ssame(bufaddr(vc_outb), vc_out_len, w + 96) == 0 {
         return np_uns(129);                     // unreachable: as above
     }
-    if (k | k2) != 0 && vc_big != 0 {
+    if (k | k2) != 0 && vc_big != VcStr.Fits {
         return np_uns(127);                     // unreachable: see vc_arg_str (vc_ip_bad passes it)
     }
     let il = vc_slen(k, 0);
@@ -500,18 +506,24 @@ var vc_lzm: [u8; VC_LZ2]; // string arguments 0 and 1, copied (from_utf8_lossy: 
 // bytes). The op's word for it is its marker (31 bytes 0xff, then 2 k + 1).
 var vc_ap: [u64; 2];
 var vc_an: [u64; 2];
-var vc_big: u64;         // a string past VC_STRCAP (unreachable: see vc_arg_str)
+// The last string argument: Fits, or Big (past VC_STRCAP).
+machine VcStr {
+    Fits, Big;
+    * -> Fits;
+    * -> Big;
+}
+var vc_big: VcStr;         // a string past VC_STRCAP (unreachable: see vc_arg_str)
 
 @total @span(inp, n, o, 16) fn vc_str_arg(inp: u64, n: u64, jj: u64, k: u64, o: u64) -> u64 {
     vc_init();
     if k == 0 {
-        vc_big = 0;
+        vc_big = VcStr.Fits;
     }
     let d = vc_lzb(k);
     let l = 0;
     let r = vc_arg_str(inp, n, jj);
     if r == 2 {
-        vc_big = 1;
+        vc_big = VcStr.Big;
     } else if r == 0 {
         return 0;
     } else {
@@ -567,7 +579,7 @@ var vc_big: u64;         // a string past VC_STRCAP (unreachable: see vc_arg_str
     if k == 0 {
         return 1;                               // unreachable: the op keys it by its string arguments alone (gen0 checks)
     }
-    if vc_big != 0 {
+    if vc_big != VcStr.Fits {
         return 0;
     }
     let l = vc_an[(k - 1) & 1];

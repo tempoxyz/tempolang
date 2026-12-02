@@ -661,86 +661,40 @@ fn ct_sha256_block() -> u64 {
     return 0;
 }
 
-// Copy n bytes from src[off .. off + n] into s2blk[pos .. pos + n].
-// ct-entry
-// ct-public: pos src slen off n
-@total @span(src, slen) fn sha256_fill(pos: u64, src: u64, slen: u64, off: u64, n: u64) -> u64 {
-    if pos > 64 || n > 64 - pos || off > slen || n > slen - off {
-        return 0;
-    }
-    let blk = bufaddr(s2blk);
-    let i = 0;
-    while i < n fuel 8 {
-        if n - i < 8 {
-            break;
-        }
-        let p = pos + i;
-        let q = off + i;
-        if p <= 56 && q < slen && slen - q >= 8 {
-            let w = load64(src + q);
-            store64(blk + p, w);
-        }
-        i = i + 8;
-    }
-    while i < n fuel 64 {
-        let p = pos + i;
-        let q = off + i;
-        if p < 64 && q < slen {
-            s2blk[p] = load8(src + q);
-        }
-        i = i + 1;
-    }
-    return 0;
-}
-
-// Feed addr[off .. len] with s2blk empty.
-// ct-entry
-// ct-public: addr len off
-@total @span(addr, len) @pre(off <= len) fn sha256_feed(addr: u64, len: u64, off: u64) -> u64 {
-    let rem = len - off;
-    let nb = rem / 64;
-    let full = 64 * nb;
-    if full > rem {
-        return 0;
-    }
-    let tail = rem - full;
-    if tail > 63 {
-        return 0;
-    }
-    sha256_blocks(addr + off, nb);
-    if tail != 0 {
-        sha256_fill(0, addr, len, off + full, tail);
-    }
-    s2_fill = tail;
-    return 0;
-}
-
 // ct-entry
 // ct-public: addr len
-@total @span(addr, len) fn sha256_update(addr: u64, len: u64) -> u64 {
+@span(addr, len) fn sha256_update(addr: u64, len: u64) -> u64 {
     // ct-declassify: the total length is public (mod 2^64, as the spec's length)
     s2_total = wadd(s2_total, len);
     let blk = bufaddr(s2blk);
-    let f0 = s2_fill;
-    if f0 != 0 {
-        // top up the partial block; if it stays partial, return with s2_fill = f0 + len
-        let need = 64 - f0;
-        if len < need {
-            if len < 64 {
-                let f1 = f0 + len;
-                if f1 < 64 {
-                    sha256_fill(f0, addr, len, 0, len);
-                    s2_fill = f1;
-                }
-            }
+    let f = s2_fill;
+    if f != 0 {
+        // top up the partial block with min(64 - f, len) bytes
+        let m = 64;
+        let k = m - f;
+        if len < k {
+            // it stays partial: f + len < 64
+            sha256_copy(blk + f, addr, len);
+            s2_fill = (f + len) & 63;
             return 0;
         }
-        sha256_fill(f0, addr, len, 0, need);
+        sha256_copy(blk + f, addr, k);
         sha256_blocks(blk, 1);
-        s2_fill = 0;
-        return sha256_feed(addr, len, need);
+        // the buffer is empty: whole blocks straight from memory, then the
+        // tail (under 64 bytes) into s2blk
+        let r = len - k;
+        let p = addr + k;
+        let q = r / 64;
+        sha256_blocks(p, q);
+        sha256_copy(blk, p + 64 * q, r - 64 * q);
+        s2_fill = r - 64 * q;
+        return 0;
     }
-    return sha256_feed(addr, len, 0);
+    let nb = len / 64;
+    sha256_blocks(addr, nb);
+    sha256_copy(blk, addr + 64 * nb, len - 64 * nb);
+    s2_fill = len - 64 * nb;
+    return 0;
 }
 
 // The two 32-bit halves of v, each byte-reversed.

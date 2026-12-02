@@ -36,9 +36,12 @@ jobs:
     steps:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+      # Depth 2: scripts/claims.sh --tcb-rise (meter.d/claims.sh) measures
+      # the trusted base at HEAD^ too.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: meter
         run: sh scripts/meter.sh --check
       # Each check runs even when one before it failed.

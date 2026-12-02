@@ -109,7 +109,13 @@ const P384_NSLOT2 = 10134; // P384_NSLOT2 (points below it)
 // p384_jit_init).
 var p384v_at: [u8; 8];
 var p384v: [u64; 60816];   // P384_NSLOT slots
-var p384_ready: u64;
+// The P-384 tables: Cold, or Ready once p384_init built them.
+machine P384Init {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var p384_ready: P384Init;
 var p384_nver: u64;
 // Entries of the generated code (node/pc_p384_jit.tl), 0 while the tl0
 // bodies run; p384_nojit = 1 before the first verify keeps them off.
@@ -125,7 +131,13 @@ var p384j_jadd: u64;
 var p384j_jaddn: u64;
 var p384j_binvp: u64;
 var p384j_binvn: u64;
-var p384_nojit: u64;
+// The P-384 JIT: Allowed, or Off (set before the first verify).
+machine P384Jit {
+    Allowed, Off;
+    Allowed -> Off;
+    Off -> Off;
+}
+var p384_nojit: P384Jit;
 // wNAF digits ((|d| << 1) | negative, 0 for none) of u1 at 0.., u2 at 400..
 var p384_naf: [u64; 800];
 
@@ -133,7 +145,13 @@ var p384_inf: u64;     // P384_ACC is at infinity
 // Key tables (p384_ktab): key e's x, y (plain words) at p384_kk[12 e..],
 // p384_kok[e] = 1 once its table is built; p384_notab = 1 keeps them off.
 var p384_kk: [u64; 384];
-var p384_kok: [u64; 32];
+// A key's table slot: Empty, or Built.
+machine P384Ktab {
+    Empty, Built;
+    * -> Empty;
+    * -> Built;
+}
+var p384_kok: [P384Ktab; 32];
 var p384_knext: u64;
 var p384_seen: [u64; 64];
 var p384_notab: u64;
@@ -145,7 +163,13 @@ var p384_nfb: u64;     // generated additions that hit equal x
 // p384_ck[30 e..], p384_cv[e] = 1 once filled.
 const P384_CN = 256;
 var p384_ck: [u64; 7680];
-var p384_cv: [u64; 256];
+// A cache slot of p384_ck: Empty, or Filled.
+machine P384Cslot {
+    Empty, Filled;
+    Empty -> Filled;
+    Filled -> Filled;
+}
+var p384_cv: [P384Cslot; 256];
 var p384_cw: [u64; 30];
 var p384_nhit: u64;
 
@@ -153,7 +177,13 @@ var s384k: [u64; 80];
 var s384h: [u64; 8];
 var s384w: [u64; 80];
 var s384blk: [u8; 128];
-var s384_ready: u64;
+// SHA-384's constants: Cold, or Ready once s384_consts wrote them.
+machine S384Init {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var s384_ready: S384Init;
 
 const P384_P0 = 0xffffffff;
 const P384_P1 = 0xffffffff00000000;
@@ -2002,13 +2032,13 @@ fn p384_pow(d: u64, a: u64, e: u64, mn: u64) -> u64 {
 }
 
 fn p384_init() -> u64 {
-    if p384_ready == 1 {
+    if p384_ready == P384Init.Ready {
         return 0;
     }
     p384_consts();
     p384_jit_init();
     p384_btab(P384_GX, P384_GY, 32, P384_GT);
-    p384_ready = 1;
+    p384_ready = P384Init.Ready;
     return 0;
 }
 
@@ -2239,7 +2269,7 @@ fn p384_ktab() -> u64 {
     let e = 0;
     while e < P384_NK fuel 32 {
         let o = 12 * e;
-        if p384_kok[e] == 1 && p384_kk[o] == p384v[xo] {
+        if p384_kok[e] == P384Ktab.Built && p384_kk[o] == p384v[xo] {
             let df = 0;
             let i = 0;
             while i < 6 fuel 6 {
@@ -2272,7 +2302,7 @@ fn p384_ktab() -> u64 {
     p384_seen[si] = 0;
     e = p384_knext;
     p384_knext = (e + 1) % P384_NK;
-    p384_kok[e] = 0;
+    p384_kok[e] = P384Ktab.Empty;
     let kt = P384_KT + 256 * e;
     p384_btab(P384_XM, P384_YM, 16, kt);
     let o = 12 * e;
@@ -2282,7 +2312,7 @@ fn p384_ktab() -> u64 {
         p384_kk[o + 6 + i] = p384v[yo + i];
         i = i + 1;
     }
-    p384_kok[e] = 1;
+    p384_kok[e] = P384Ktab.Built;
     p384_nbuild = wadd(p384_nbuild, 1);
     return kt;
 }
@@ -2407,7 +2437,7 @@ fn p384_verify_slots() -> u64 {
     }
     let e = hs >> 56;
     let o = e * 30;
-    if p384_cv[e] == 1 {
+    if p384_cv[e] == P384Cslot.Filled {
         let df = 0;
         i = 0;
         while i < 30 fuel 30 {
@@ -2426,7 +2456,7 @@ fn p384_verify_slots() -> u64 {
             p384_ck[o + i] = p384_cw[i];
             i = i + 1;
         }
-        p384_cv[e] = 1;
+        p384_cv[e] = P384Cslot.Filled;
     }
     return res;
 }
@@ -2487,7 +2517,7 @@ fn p384_verify_slots() -> u64 {
 }
 
 @span(src, n, out48, 48) @pre(n <= 16777216) fn sha384(src: u64, n: u64, out48: u64) -> u64 {
-    if s384_ready == 0 {
+    if s384_ready == S384Init.Cold {
         s384_consts();
     }
     s384_iv();
@@ -2619,7 +2649,7 @@ fn p384_verify_slots() -> u64 {
     s384k[77] = 0x597f299cfc657e2a;
     s384k[78] = 0x5fcb6fab3ad6faec;
     s384k[79] = 0x6c44198c4a475817;
-    s384_ready = 1;
+    s384_ready = S384Init.Ready;
     return 0;
 }
 

@@ -29,14 +29,17 @@ fn streamed(mem: u64, n: u64, piece: u64) -> u64 {
     let it = 0;
     while p < n && it < MAX_SRC fuel MAX_SRC {
         it = it + 1;
-        let k = piece;
-        if n - p < k {
-            k = n - p;
+        let rest = n - p;
+        if rest >= piece {
+            sha256_update(mem + p, piece);
+        } else {
+            sha256_update(mem + p, rest);
         }
-        if k <= n - p {
-            sha256_update(mem + p, k);
+        if rest >= piece {
+            p = p + piece;
+        } else {
+            p = n;
         }
-        p = p + k;
     }
     sha256_final();
     let i = 0;

@@ -39,7 +39,7 @@ const DX_CREDS = 5;
 
 const DX_MIN_TB = 30768;      // MIN_TICK -2000
 const DX_MAX_TB = 34768;      // MAX_TICK 2000
-const DX_HEAP = 4194304;
+const DX_HEAP = 4194304 - TL_WASM_TF * (4194304 - 1048576);
 
 // Errors (tempo-contracts precompiles/stablecoin_dex.rs).
 const DXE_UNAUTHORIZED = 0x82b42900;
@@ -62,7 +62,13 @@ const DXE_INDEX_SET = 0x1918c05d;
 const DXE_INVALID_CURRENCY = 0xf5993428;   // TIP20Error::InvalidCurrency
 const DXE_TIP20_INVALID_TOKEN = 0xc1ab6dc1;
 
-var dx_inited: u64;
+// dx_init's one-time setup: Cold until dx_init ran, Ready after.
+machine DxInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var dx_inited: DxInit;
 var dx_a: u64;            // bufaddr(dx_ab): checked code names dx_ab itself
 var dx_ab: [u8; 32];      // DEX address 0xdec0.. (20 bytes, 12 zero)
 var dx_pusd: u64;         // pathUSD 0x20c0...0 (20 bytes)
@@ -82,10 +88,10 @@ var dx_has: u64;          // bool result
 var dx_nt: u64;           // next_initialized_tick result (biased)
 
 @once @total fn dx_init() -> u64 {
-    if dx_inited == 1 {
+    if dx_inited == DxInit.Ready {
         return 0;
     }
-    dx_inited = 1;
+    dx_inited = DxInit.Ready;
     np_put20(bufaddr(dx_ab), 0xdec00000);
     dx_a = bufaddr(dx_ab);
     np_put20(dx_cw(0), 0x20c00000);
@@ -104,10 +110,10 @@ var dx_nt: u64;           // next_initialized_tick result (biased)
 }
 
 // The route, path, credit-delta and index buffers (static).
-const DX_ROUTEN = 1310720;      // 40 DX_RCAP
-const DX_PBUFN = 2097152;       // 128 DX_PCAP
-const DX_CDN = 2621440;         // 40 DX_CD_CAP
-const DX_CDIXN = 1048576;       // 16 DX_CD_CAP
+const DX_ROUTEN = 1310720 - TL_WASM_TF * (1310720 - 327680);      // 40 DX_RCAP
+const DX_PBUFN = 2097152 - TL_WASM_TF * (2097152 - 524288);       // 128 DX_PCAP
+const DX_CDN = 2621440 - TL_WASM_TF * (2621440 - 655360);         // 40 DX_CD_CAP
+const DX_CDIXN = 1048576 - TL_WASM_TF * (1048576 - 262144);       // 16 DX_CD_CAP
 
 @total @span(return, DX_ROUTEN) fn dx_routeb() -> u64 {
     return bufaddr(dx_route);
@@ -699,12 +705,18 @@ const DX_CDIXN = 1048576;       // 16 DX_CD_CAP
 // dx_bigk: a big-endian order id word above 2^64 (cancel, getOrder,
 // cancelStaleOrder of an id no order can have) used instead of id: 1 while
 // dx_bigkb holds it.
-var dx_bigk: u64;
+// The order id word: Small, or Big (above 2^64).
+machine DxKey {
+    Small, Big;
+    * -> Small;
+    * -> Big;
+}
+var dx_bigk: DxKey;
 var dx_bigkb: [u8; 32];
 
 @total @span(return, 32) fn dx_oslot(id: u64) -> u64 {
     let k = dx_alloc(32);
-    if dx_bigk != 0 {
+    if dx_bigk != DxKey.Small {
         hd_map(k, bufaddr(dx_bigkb), 32, DX_ORDERS);
         return k;
     }
@@ -717,14 +729,14 @@ var dx_bigkb: [u8; 32];
 // not modelled.
 fn dx_big_id_op(sel: u64, caller20: u64, a0: u64) -> PcStatus {
     w_to_be(bufaddr(dx_bigkb), 0, a0);
-    dx_bigk = 1;
+    dx_bigk = DxKey.Big;
     let r = PcStatus.Ok;
     if sel == 0x81649d06 {
         r = dx_cancel(caller20, 0);
     } else {
         r = dx_cancel_stale(0);
     }
-    dx_bigk = 0;
+    dx_bigk = DxKey.Small;
     if r == PcStatus.Ok {
         return np_uns(40);   // unreachable: order ids stay below 2^64
     }
@@ -1305,7 +1317,7 @@ fn dx_big_id_op(sel: u64, caller20: u64, a0: u64) -> PcStatus {
 // maker's slots (saturating) and credits makers in address order. Every add
 // follows an order delete or unlink (cold reads, 2100+ gas each) under a
 // 30M per-tx cap, so a swap makes fewer than DX_CD_CAP adds.
-const DX_CD_CAP = 65536;
+const DX_CD_CAP = 65536 - TL_WASM_TF * (65536 - 16384);
 @capacity(DX_CD_CAP, full) var dx_cd_n: u64;
 var dx_cd: [u8; DX_CDN];  // DX_CD_CAP entries of 40 bytes: maker (32), slots
 var dx_cd_ix: [u8; DX_CDIXN];  // 2 * DX_CD_CAP indices (merge sort)
@@ -2593,8 +2605,8 @@ var dx_rn: u64;
 // slot (a cold SLOAD, 2100 gas; quote links form no cycle) under a 30M
 // per-tx cap, so a path stays below 14300 entries. A warm loop would run
 // out of gas (100 per hop) before the fuel.
-const DX_PCAP = 16384;
-const DX_RCAP = 32768;
+const DX_PCAP = 16384 - TL_WASM_TF * (16384 - 4096);
+const DX_RCAP = 32768 - TL_WASM_TF * (32768 - 8192);
 // The most orders (or ticks) one swap or quote walks: more cost more gas
 // than a block holds.
 const DX_WALK = 100000;
@@ -3248,22 +3260,28 @@ fn dx_cancel(sender20: u64, id: u64) -> PcStatus {
 // selectors it declares; any other (its else, np_dex_else) runs here after
 // it, in this file's unchecked part (np_dex_rest), the input already
 // charged by the module.
-var dx_rest: u64;
+// dx_rest's window: Off, or On.
+machine DxRest {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var dx_rest: DxRest;
 var dx_rest_sel: u64;
 
 @span(caller20, 20, inp, n) fn np_dex_call(caller20: u64, inp: u64, n: u64) -> PcStatus {
     let r = tlg_stablecoin_dex_node_abi(caller20, inp, n);
-    if dx_rest == 0 {
+    if dx_rest == DxRest.Off {
         return r;
     }
-    dx_rest = 0;
+    dx_rest = DxRest.Off;
     return np_dex_rest(caller20, inp, n, dx_rest_sel);
 }
 
 // The module's else (node abi_group PA_DEX else np_dex_else): selector sel
 // is np_dex_rest's, which np_dex_call runs once the module returns.
 @total @span(c20, 20, inp, n) fn np_dex_else(c20: u64, inp: u64, n: u64, sel: u64) -> PcStatus {
-    dx_rest = 1;
+    dx_rest = DxRest.On;
     dx_rest_sel = sel;
     return PcStatus.Ok;
 }

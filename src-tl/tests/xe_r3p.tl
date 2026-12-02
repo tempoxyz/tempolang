@@ -18,6 +18,14 @@
 // mode 2: mode 0 with keys hot in one block and written again 255, 256,
 //   257, 511 and 512 blocks later (t_wround below; canary 22 is r3's, the
 //   rule before store/r3.tl's R3_H_HL, and must fail).
+// mode 3: the provider's copy (xe/xe_r3p_mem.tl xpm_cx_build, what the
+//   workers answer from with TL_FULL_R3_DROP=1) against the tries on the
+//   same random questions after blocks rooted through the store (t_copy
+//   below; argument 8: thousands of questions over ten); canary 3 (a copy's
+//   NODE answer off by a bit) must fail. Modes 4 and 6: modes 0 and 2 with
+//   the forked workers answering from the copy (R 0 has none). Mode 5: mode
+//   1 with the questions and the workers answering from the copy, and the
+//   pool's and the copy's KiB and the copy's build ms.
 // mode 1: costs (direction only off the bench box): the provider's answers
 //   in this process over a large base (ns per r3p_sum, index build), then
 //   r3 over it at R workers with blocks of ops random slot writes into the
@@ -665,7 +673,7 @@ fn t_wround(b: u64, k: u64) -> u64 {
     return 0;
 }
 
-fn t_dst(seed: u64, r: u64, blocks: u64, ops: u64, canary: u64, flush: u64, wrap: u64) -> u64 {
+fn t_dst(seed: u64, r: u64, blocks: u64, ops: u64, canary: u64, flush: u64, wrap: u64, copy: u64) -> u64 {
     t_base(wadd(30, t_below(50)), 1000, 1);
     state_root(bufaddr(t_st));
     let xc = canary;
@@ -679,6 +687,13 @@ fn t_dst(seed: u64, r: u64, blocks: u64, ops: u64, canary: u64, flush: u64, wrap
     if r == 0 {
         inl = 1;
         rr = 1;
+    }
+    if copy == 1 && inl == 0 {
+        // the forked workers answer from the provider's copy of this base
+        xpm_ix_build();
+        if xpm_cx_build() != 0 {
+            return 2;
+        }
     }
     if r3_start(rr, inl, flush) != 0 {
         return 2;
@@ -761,6 +776,182 @@ fn t_dst(seed: u64, r: u64, blocks: u64, ops: u64, canary: u64, flush: u64, wrap
     return 0;
 }
 
+// ---- mode 3: the provider's copy (xe/xe_r3p_mem.tl xpm_cx_build) ----
+// The base, then blocks rooted through the store (the tries move: splits,
+// collapses, deleted and re-created accounts), then the copy built and the
+// same random questions asked of the tries and of the copy: every answer
+// (its kind, its 288 bytes, and for LEAVES the leaves r3p_leaves lists)
+// must be equal, and every kind must come up. Keys: random, an existing
+// leaf's, or one sharing a random number of its first nibbles; depths
+// 1..64, half of them 1..8. canary 3 (a NODE answer from the copy off by a
+// bit) must fail.
+var t_oa: [u8; 288];
+var t_ob: [u8; 288];
+var t_la: [u8; 917504];
+var t_lb: [u8; 917504];
+var t_kind: [u64; 4];
+var t_n25: [u8; 16] = "copy_q";
+var t_n26: [u8; 16] = "empty";
+var t_n27: [u8; 16] = "leaf";
+var t_n28: [u8; 16] = "node";
+var t_n29: [u8; 16] = "leaves";
+var t_n30: [u8; 16] = "copy_kib";
+var t_n31: [u8; 16] = "tries";
+var t_n32: [u8; 16] = "sum_ns_tries";
+var t_n33: [u8; 16] = "sum_ns_copy";
+var t_n34: [u8; 16] = "pool_kib";
+var t_n35: [u8; 16] = "cx_ms";
+
+@span(p, 288) fn t_zero288(p: u64) -> u64 {
+    let i = 0;
+    while i < 36 fuel 36 {
+        store64(p + 8 * i, 0);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// One question to both: 0 when the answers agree.
+@span(owner, 32) fn t_ask2(st: u64, owner: u64, d: u64) -> u64 {
+    t_zero288(bufaddr(t_oa));
+    t_zero288(bufaddr(t_ob));
+    xpm_cx_use(0);
+    let ra = r3p_sum(st, owner, bufaddr(t_k), d, bufaddr(t_oa));
+    let na = 0;
+    if ra == R3Sum.Leaves {
+        na = r3p_leaves(st, owner, bufaddr(t_k), d, bufaddr(t_la), R3_LVCAP);
+    }
+    xpm_cx_use(1);
+    let rb = r3p_sum(st, owner, bufaddr(t_k), d, bufaddr(t_ob));
+    let nb = 0;
+    if rb == R3Sum.Leaves {
+        nb = r3p_leaves(st, owner, bufaddr(t_k), d, bufaddr(t_lb), R3_LVCAP);
+    }
+    xpm_cx_use(0);
+    t_kind[R3Sum(ra) % 4] = wadd(t_kind[R3Sum(ra) % 4], 1);
+    if ra != rb || na != nb {
+        return 1;
+    }
+    let i = 0;
+    while i < 288 fuel 288 {
+        if t_oa[i] != t_ob[i] {
+            return 1;
+        }
+        i = i + 1;
+    }
+    let m = na * R3_LE;
+    if na > R3_LVCAP {
+        return 1;
+    }
+    i = 0;
+    while i < m && i < 917504 fuel 917504 {
+        if t_la[i] != t_lb[i] {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// q questions from the side asked (0 the tries, 1 the copy) alone: ns each.
+fn t_qtime(side: u64, q: u64) -> u64 {
+    xpm_cx_use(side);
+    let t0 = r3s_now();
+    let i = 0;
+    while i < q && i < 10000000 fuel 10000000 {
+        let s = t_below(t_ns);
+        let a = t_sa[s % TS] % TA;
+        st_cp32(bufaddr(t_k), t_hsp(s));
+        t_near(bufaddr(t_k), t_below(65));
+        r3p_sum(1, t_hkp(a), bufaddr(t_k), wadd(1, t_below(8)), bufaddr(t_oa));
+        i = i + 1;
+    }
+    let ns = wsub(r3s_now(), t0);
+    xpm_cx_use(0);
+    if q == 0 {
+        return 0;
+    }
+    return ns / q;
+}
+
+fn t_copy(blocks: u64, ops: u64, canary: u64, q: u64) -> u64 {
+    t_base(wadd(30, t_below(50)), 1000, 1);
+    state_root(bufaddr(t_st));
+    xpm_config(canary);
+    // the blocks through a forked worker too (the ops publish to r3), its
+    // roots checked; stopped before the questions
+    if r3_start(1, 0, 0) != 0 {
+        return 2;
+    }
+    let b = 1;
+    while b <= blocks && b < 100000 fuel 100000 {
+        st_begin_any(b);
+        let n = wadd(1, t_below(ops));
+        let i = 0;
+        while i < n && i < 1000000 fuel 1000000 {
+            t_op();
+            i = i + 1;
+        }
+        r3_close(r3_prod(0), b);
+        state_root(bufaddr(t_st));
+        if r3_root(b, bufaddr(t_r3)) != 0 || t_eq(bufaddr(t_r3), bufaddr(t_st)) == 0 {
+            t_fail(1, b);
+        }
+        st_commit_one();
+        b = b + 1;
+    }
+    r3_stop(r3_prod(0));
+    xpm_ix_build();
+    if xpm_cx_build() != 0 {
+        t_fail(3, 0);
+        mv_flush();
+        return 1;
+    }
+    let i = 0;
+    while i < q && i < 10000000 fuel 10000000 {
+        let st = t_below(2);
+        let a = t_below(t_na);
+        let how = t_below(3);
+        if how == 0 || t_ns == 0 {
+            t_rand(bufaddr(t_k));
+        } else if st == 0 {
+            st_cp32(bufaddr(t_k), t_hkp(t_below(t_na)));
+        } else {
+            let s = t_below(t_ns);
+            a = t_sa[s % TS] % TA;
+            st_cp32(bufaddr(t_k), t_hsp(s));
+        }
+        if how == 2 {
+            t_near(bufaddr(t_k), t_below(65));
+        }
+        let d = wadd(1, t_below(64));
+        if t_below(2) == 0 {
+            d = wadd(1, t_below(8));
+        }
+        if t_ask2(st, t_hkp(a), d) != 0 {
+            t_bad = wadd(t_bad, 1);
+        }
+        i = i + 1;
+    }
+    let tn = t_qtime(0, q / 4);
+    let cn = t_qtime(1, q / 4);
+    t_str(bufaddr(t_s1), 7);
+    t_kv(bufaddr(t_n25), 6, q);
+    t_kv(bufaddr(t_n26), 5, t_kind[0]);
+    t_kv(bufaddr(t_n27), 4, t_kind[1]);
+    t_kv(bufaddr(t_n28), 4, t_kind[2]);
+    t_kv(bufaddr(t_n29), 6, t_kind[3]);
+    t_kv(bufaddr(t_n30), 8, xpm_cx_stat(0) / 1024);
+    t_kv(bufaddr(t_n31), 5, xpm_cx_stat(3));
+    t_kv(bufaddr(t_n32), 12, tn);
+    t_kv(bufaddr(t_n33), 11, cn);
+    t_str(bufaddr(t_s2), 5); mv_num(t_bad); mv_put(10);
+    if t_bad != 0 || t_kind[0] == 0 || t_kind[1] == 0 || t_kind[2] == 0 || t_kind[3] == 0 {
+        return 1;
+    }
+    return 0;
+}
+
 // ---- mode 1: costs ----
 
 @trusted("raw syscall: getrusage(RUSAGE_SELF) into its own 144-byte t_ru; ru_minflt is the word at byte 64") fn t_minflt() -> u64 {
@@ -828,10 +1019,19 @@ fn t_wcpu(r: u64) -> u64 {
     return c;
 }
 
-fn t_cost(r: u64, blocks: u64, ops: u64, na: u64, canary: u64, flush: u64) -> u64 {
+fn t_cost(r: u64, blocks: u64, ops: u64, na: u64, canary: u64, flush: u64, copy: u64) -> u64 {
     // a large base: na accounts (a few with tens of thousands of slots)
     t_base(na, 20000, 200);
     state_root(bufaddr(t_st));
+    // mode 5: the provider's copy of this base, which the questions below
+    // and the forked workers answer from
+    let poolb = wsub(mm_pp, mm_pool);
+    if copy == 1 {
+        xpm_ix_build();
+        if xpm_cx_build() != 0 {
+            return 2;
+        }
+    }
     // the provider in this process: random first-touch questions at
     // depths 1..6 of the account trie and of random storage tries
     let q = 100000;
@@ -844,6 +1044,9 @@ fn t_cost(r: u64, blocks: u64, ops: u64, na: u64, canary: u64, flush: u64) -> u6
         i = i + 1;
     }
     let sum_ns = wsub(wsub(r3s_now(), t0), xpm_stat(7));
+    if copy == 1 {
+        sum_ns = wsub(r3s_now(), t0);
+    }
     let ixns = xpm_stat(7);
     let ixn = xpm_stat(6);
     // r3 over it: the parent writes ops existing slots a block
@@ -986,6 +1189,11 @@ fn t_cost(r: u64, blocks: u64, ops: u64, na: u64, canary: u64, flush: u64) -> u6
     t_kv(bufaddr(t_n21), 4, nk4);
     t_kv(bufaddr(t_n22), 4, nlz);
     t_kv(bufaddr(t_n24), 5, nk5);
+    t_kv(bufaddr(t_n34), 8, poolb / 1024);
+    if copy == 1 {
+        t_kv(bufaddr(t_n30), 8, xpm_cx_stat(0) / 1024);
+        t_kv(bufaddr(t_n35), 5, xpm_cx_stat(1) / 1000000);
+    }
     t_str(bufaddr(t_s2), 5); mv_num(t_bad); mv_put(10);
     if t_bad != 0 {
         return 1;
@@ -1008,17 +1216,22 @@ fn main() -> u64 {
     keccak_use_jit();
     mpt_init();
     let na = mv_argnum(8, 20000);
-    if mode == 1 {
+    if mode == 1 || mode == 5 {
         st_config(wadd(wmul(na, 2), 1024), 16777216, 4, 4096);
     } else {
         st_config(65536, 1048576, 4, 4096);
     }
     st_init();
     let rc = 0;
-    if mode == 1 {
-        rc = t_cost(r, blocks, ops, na, canary, flush);
+    if mode >= 3 {
+        xpm_cx_map();
+    }
+    if mode == 1 || mode == 5 {
+        rc = t_cost(r, blocks, ops, na, canary, flush, mode / 5);
+    } else if mode == 3 {
+        rc = t_copy(blocks, ops, canary, wmul(na, 10));
     } else {
-        rc = t_dst(seed, r, blocks, ops, canary, flush, mode / 2);
+        rc = t_dst(seed, r, blocks, ops, canary, flush, (mode % 4) / 2, mode / 4);
     }
     mv_flush();
     return rc;

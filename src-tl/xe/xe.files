@@ -39,6 +39,9 @@ xe/xe_nst.tl
 xe/xe_nb.tl
 xe/xe_shadow.tl
 xe/xe_src.tl
+# TL_PIPE_VERIFY's store side (docs/engine/pipe_verify.md): the in-memory
+# state's; over disk3 node/sources.sh puts xe/xe_pv_d3.tl in its place
+xe/xe_pv_mem.tl
 xe/xe_pipe.tl
 # TL_XE=3: the pipeline's hot segment on the kernel over the slab's refs
 # (docs/engine/xe_x3.md)
@@ -54,3 +57,6 @@ xe/xe_x3r.tl
 # vt_apply's xe_vfy_begin, xe_vfy_end)
 xe/xe_x3v.tl
 xe/xe_glue.tl
+# TL_XE_GADM=1: general admission in a process of its own (the validator
+# only: node/spv.tl spv_start calls it under FW_XE)
+xe/xe_gadm_glue.tl
