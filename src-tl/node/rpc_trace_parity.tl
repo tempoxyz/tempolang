@@ -734,8 +734,7 @@ fn rpt_vm_child(f: u64, s: u64) -> u64 {
                     let po = tr_s2(i, 16);
                     let pn = tr_s2(i, 17);
                     if po > TR_HEAP {
-                        rt_fatal(99);
-                        return 0;
+                        return rpc_internal();
                     }
                     let k = 0;
                     while k < pn && k < 1025 fuel 1025 {
@@ -800,8 +799,7 @@ fn rpt_vm_mem(i: u64) -> u64 {
     let n = tr_s2(i, 15);
     let have = tr_s2(i, 20);
     if have > TR_HEAP {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     // tr_bytes copied only what memory held: the rest reads as zero
     let p = trl_heap(tr_s2(i, 19), have);
