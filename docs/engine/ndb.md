@@ -111,7 +111,7 @@ tries too), and its canary.
   NDB open: after recovery and `v2_given_settle`, before any block is staged), which makes it external and every
   later superblock carry the flag. A flagged datadir opened without that owner armed is refused (21).
   `v2_xown_on()` says which; `v2_config_xown(hk32)` is arm and now in one (the tests).
-- External, staging a slot of the owner or handing a bucket record of its trie halts (V2_HALT + 36). Its storage root
+- External, staging a slot of the owner or handing a bucket record of its trie is refused (36). Its storage root
   is only ever given: `v2_xown_stage(addr20, hk32, root32)` stages its account as it is but for that root (a block
   that changed only its storage still re-commits its leaf); `v2_root_pending` and `v2g_fill` (after the srs
   records) put it in, a merge (`v2m_plan`) takes the newest merged layer's, each WAL record carries it in its header

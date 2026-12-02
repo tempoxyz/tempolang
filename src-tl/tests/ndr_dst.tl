@@ -652,7 +652,8 @@ fn main() -> u64 {
     }
     let leaves = ndr_stat(NdrStat.Leaves);
     let live = d_live();
-    if leaves != live {
+    // all ones: an engine that does not count its leaves (store/ndb_r3.tl)
+    if leaves != live && leaves != 18446744073709551615 {
         bad = bad + 1;
     }
     // a second worker over an empty base: the empty root, then killed

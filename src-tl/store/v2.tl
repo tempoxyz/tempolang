@@ -2655,7 +2655,9 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
 // ai set to val (the WAL's replay and the merger stage hashed keys).
 @span(hs, 32, slot, 32, val, 32) fn v2_put_slot_h(ai: u64, hs: u64, slot: u64, val: u64) -> u64 {
     let hk = mpt_sl(v2_sap(ai), V2_SAE, 32, 32);
-    v2xo_refuse(hk);
+    if v2xo_refuse(hk) == 1 {
+        return 36;
+    }
     let m = v2_ssmask();
     let h = v2_mix(v2_k8(hk), v2_k8(hs)) & m;
     let it = 0;
@@ -2702,7 +2704,7 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
 // One hashed owner whose slots live in a store of their own: v2 keeps its
 // account, whose storage root is given from outside (v2_xown_stage) and
 // never computed here from slots, pages, layers or tries. Staging a slot
-// of it halts (V2_HALT + 36), as does a bucket record of its storage trie
+// of it is refused (36), as is a bucket record of its storage trie
 // (store/v2_merge.tl v2g_buckets). A root (v2_root_pending,
 // store/v2_wal.tl v2g_fill) puts the batch's given storage root into the
 // owner's account, a merge (store/v2_merge.tl v2m_plan) the newest merged
@@ -2812,13 +2814,9 @@ fn v2_xown_now() -> u64 {
 }
 
 // Storage of haddr hk about to enter v2 (a staged slot, a bucket record):
-// halts (V2_HALT + 36) for the external owner.
+// 1 for the external owner (the caller refuses it: 36), else 0.
 @span(hk, 32) fn v2xo_refuse(hk: u64) -> u64 {
-    if v2_xown_is(hk) == 1 {
-        flush();
-        exit(V2_HALT + 36);
-    }
-    return 0;
+    return v2_xown_is(hk);
 }
 
 // The external owner's account (addr20, hk32 = keccak(addr20)) staged as

@@ -29,6 +29,11 @@ var r3ns_depth: u64;
 
 // r3's eviction (store/r3.tl r3_evict): this provider keeps one view, so
 // it refuses to move it and nothing is evicted.
+// The NDB root engine's (store/ndb_r3.tl): this provider is empty anyway.
+@total fn r3p_empty_on() -> u64 {
+    return 0;
+}
+
 @total fn r3p_advance(view: u64) -> u64 {
     return 1;
 }

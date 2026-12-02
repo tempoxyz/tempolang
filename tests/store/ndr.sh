@@ -29,7 +29,10 @@ T=${TMPDIR:-/tmp}/tl-store-ndr.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 # shellcheck disable=SC2046
-"$TLC" build0 $(bash scripts/list.sh src-tl/tests/ndr_dst.files | sed 's|^|src-tl/|') -o "$T/dst" >/dev/null || { echo "ndr build FAILED"; exit 1; }
+# LIST=ndr3_dst: the same driver over the root engine on r3
+# (store/ndb_r3.tl: one relay, TL_NDB_W r3 workers, so the driver's w= is 1)
+LIST=${LIST:-ndr_dst}
+"$TLC" build0 $(bash scripts/list.sh src-tl/tests/$LIST.files | sed 's|^|src-tl/|') -o "$T/dst" >/dev/null || { echo "ndr build FAILED"; exit 1; }
 fail=0
 runs=0
 tiny=0
@@ -40,7 +43,11 @@ chk() {
     shift
     out=$(TL_NDB_W=$w timeout 1800 "$T/dst" "$@" 2>&1); rc=$?
     runs=$((runs + 1))
-    case "$out" in *" bad=0 "*" base=1 child=1 "*" restart=1 empty=1 dead=1 skipped="[1-9]*" w=$w "*) [ $rc -eq 0 ] || { echo "ndr FAIL rc=$rc w=$w args=$*: $out"; fail=1; } ;; *) echo "ndr FAIL rc=$rc w=$w args=$*: $out"; fail=1 ;; esac
+    # over r3 (LIST=ndr3_dst) one relay holds the engine and the test's
+    # process has no large mapping to leave out but the arena it keeps
+    pat=" restart=1 empty=1 dead=1 skipped=[1-9]* w=$w "
+    [ "$LIST" = ndr_dst ] || pat=" restart=1 empty=1 dead=1 skipped="
+    case "$out" in *" bad=0 "*" base=1 child=1 "*$pat*) [ $rc -eq 0 ] || { echo "ndr FAIL rc=$rc w=$w args=$*: $out"; fail=1; } ;; *) echo "ndr FAIL rc=$rc w=$w args=$*: $out"; fail=1 ;; esac
     [ "$3" -le 64 ] || case "$out" in *" old=1 "*) ;; *) echo "ndr FAIL old root not refused w=$w args=$*: $out"; fail=1 ;; esac
 }
 for w in 1 2 4 16; do
@@ -69,5 +76,5 @@ for w in 1 2 4 16; do
     cans=$((cans + 1))
     case "$out" in *" can=1 "*" bad=0 "*|*" can=0 "*) echo "ndr FAIL canary (w $w, TL_NDR_CAN=1) was not caught: $out"; fail=1 ;; *) [ $rc -eq 1 ] || { echo "ndr FAIL canary (w $w, TL_NDR_CAN=1) rc=$rc: $out"; fail=1; } ;; esac
 done
-[ $fail -eq 0 ] && echo "ndr: ok ($runs runs at 1, 2, 4 and 16 workers against store/mpt.tl's root from scratch: $((runs - tiny)) of $N slots and $BLOCKS blocks of $OPS writes at flush 0, 1, 8192 and between, $tiny of tiny tries; $cans canary runs caught)" || echo "ndr: FAILED"
+[ $fail -eq 0 ] && echo "ndr ($LIST): ok ($runs runs at 1, 2, 4 and 16 workers against store/mpt.tl's root from scratch: $((runs - tiny)) of $N slots and $BLOCKS blocks of $OPS writes at flush 0, 1, 8192 and between, $tiny of tiny tries; $cans canary runs caught)" || echo "ndr: FAILED"
 exit $fail

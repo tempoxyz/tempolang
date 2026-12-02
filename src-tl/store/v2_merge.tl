@@ -2520,7 +2520,10 @@ var v2g_selfcheck: u64;
         let br = mpt_sl(buf, n, i * V2F_RE, V2F_RE);
         if pf_r64(br, V2F_RE, 0) == 1 {
             // none exist for the external owner's storage trie
-            v2xo_refuse(mpt_sl(br, V2F_RE, 24, 32));
+            if v2xo_refuse(mpt_sl(br, V2F_RE, 24, 32)) == 1 {
+                v2f_np = 0;
+                return 36;
+            }
         }
         let rc = v2f_take(block, br);
         if rc == 2 {
