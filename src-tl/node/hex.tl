@@ -317,10 +317,11 @@ const ND_P_ST_CBYTES = 51;
 const ND_P_MM_POOL = 52;
 const ND_P_FW_PA = 53;
 const ND_P_SF_SET_RI = 54;
+const ND_P_RSL_MEM = 55;
 const ND_PMAX = 64;
 var nd_sfh_mb: u64;           // node/state_full.tl's history ring in MiB (TL_SFH_MB, node/val_glue.tl), 0: its default
-const ND_PNAMES = 443;
-var nd_pnames: [u8; 443] = "|rs_mem|imp_px_mem|sf_pool|rjm_mem|fw_ib|sfh_pool|rjc_mem|pr_dk|fw_ring|imp_px_kmem|cr_map|xe_m|xi_acc|spv_sb|sf_mlbuf|imp_rq_buf|hd_out|rj_buf|pl_tmp|x3_accm_p|tf_lp|pr_fx|pl_raw|pxs_arr|fw_ob|rcw_base|xsv_rawa|sn_buf|sf_set_key|sf_set_ep|rw_buf|rw_asm|imp_kept_logs|rjc_meta|fw_sb|ev_fh|js_in|js_scratch|j_nodes|j_hexc|j_stk|j_kids|vpx_pay|vpx_buf|st_atab|st_aslab|st_stab|st_sslab|st_ctab|st_cslab|st_cbytes|mm_pool|fw_pa|sf_set_ri|";
+const ND_PNAMES = 451;
+var nd_pnames: [u8; 451] = "|rs_mem|imp_px_mem|sf_pool|rjm_mem|fw_ib|sfh_pool|rjc_mem|pr_dk|fw_ring|imp_px_kmem|cr_map|xe_m|xi_acc|spv_sb|sf_mlbuf|imp_rq_buf|hd_out|rj_buf|pl_tmp|x3_accm_p|tf_lp|pr_fx|pl_raw|pxs_arr|fw_ob|rcw_base|xsv_rawa|sn_buf|sf_set_key|sf_set_ep|rw_buf|rw_asm|imp_kept_logs|rjc_meta|fw_sb|ev_fh|js_in|js_scratch|j_nodes|j_hexc|j_stk|j_kids|vpx_pay|vpx_buf|st_atab|st_aslab|st_stab|st_sslab|st_ctab|st_cslab|st_cbytes|mm_pool|fw_pa|sf_set_ri|rsl_mem|";
 var nd_pa: [u64; 64];         // registered pools: address (0: a free entry), bytes, tag
 var nd_pn: [u64; 64];
 var nd_pt: [u64; 64];
