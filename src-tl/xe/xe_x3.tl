@@ -2287,6 +2287,9 @@ fn x3_ring_need(nc: u64) -> u64 {
             if hk == 1 {
                 xn_hk_hint(x1 + X3_TOK, x3_hkrp(j1));
             }
+            if sp == 1 {
+                xn_sp_hint(x1 + X3_TOK, rs1);   // X3_TOK is keccak(rs1 . HD_SEEN)
+            }
             if x3_nm_u64h(x1 + X3_TOK, x3_hdl(ps) + 8) == 0 {
                 return XE_U64;
             }
@@ -2430,6 +2433,9 @@ fn x3_ring_need(nc: u64) -> u64 {
             xn_seen_note(x3_rec(pc) + XR_SEEN);
             if xn_hk_on() == 1 {
                 xn_hk_hint(x3_rec(pc) + XR_SEEN, x3_hkcp(jc));
+            }
+            if xn_sp_on() == 1 {
+                xn_sp_hint(x3_rec(pc) + XR_SEEN, x3_rec(pc) + XR_REPLAY);   // XR_SEEN is keccak(XR_REPLAY . HD_SEEN)
             }
             if xn_rd(nm, x3_rec(pc) + XR_SEEN, 0, v) == 0 {
                 return XE_U64;
