@@ -788,31 +788,11 @@ var tvt_opn: [u8; 128] = "? k v ld64 ld8 + - * mulh / % & | ^ << >> sar rotl bsw
     return 0;
 }
 
-@total fn tvt_put_hex(v: u64) -> u64 {
-    put('0');
-    put('x');
-    let k = 0;
-    let started = 0;
-    while k < 16 fuel 16 {
-        let d = (v >> (60 - 4 * k)) & 15;
-        if d != 0 || started || k == 15 {
-            started = 1;
-            if d < 10 {
-                put('0' + d);
-            } else {
-                put('a' + d - 10);
-            }
-        }
-        k = k + 1;
-    }
-    return 0;
-}
-
 // Term t as a prefix expression, dep levels deep (deeper: #index).
 @rec(8) fn tvt_print_d(dep: u64, t: u64) -> u64 {
     let op = tvt_op(t);
     if op == TO_K {
-        tvt_put_hex(tvt_v(t));
+        tvh_put_hex(tvt_v(t));
         return 0;
     }
     if op == TO_VAR {

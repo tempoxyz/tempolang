@@ -338,10 +338,11 @@ const XO_NTMAX = 4096;       // xo_ntcpy's n at most (a bounded call)
 // errno (ECHILD: no child left). The status word goes to xo_wstat.
 var xo_wst: [u8; 8];
 var xo_wstat: u64;
-@total fn xo_wait4(pid: u64, nohang: u64) -> u64 {
+@total fn xo_wait4(pid: u64, nohang: u64, role: u64) -> u64 {
     store64(bufaddr(xo_wst), 0);
     let r = syscall6(61, pid, bufaddr(xo_wst), nohang & 1, 0, 0, 0);
     xo_wstat = load64(bufaddr(xo_wst)) & 4294967295;
+    rt_child(role, pid, r, xo_wstat);   // rt.tl: "child <role> pid P exited code N" when it failed
     return r;
 }
 

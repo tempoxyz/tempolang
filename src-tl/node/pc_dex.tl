@@ -39,7 +39,7 @@ const DX_CREDS = 5;
 
 const DX_MIN_TB = 30768;      // MIN_TICK -2000
 const DX_MAX_TB = 34768;      // MAX_TICK 2000
-const DX_HEAP = 4194304;
+const DX_HEAP = 4194304 - TL_WASM_TF * (4194304 - 1048576);
 
 // Errors (tempo-contracts precompiles/stablecoin_dex.rs).
 const DXE_UNAUTHORIZED = 0x82b42900;
@@ -104,10 +104,10 @@ var dx_nt: u64;           // next_initialized_tick result (biased)
 }
 
 // The route, path, credit-delta and index buffers (static).
-const DX_ROUTEN = 1310720;      // 40 DX_RCAP
-const DX_PBUFN = 2097152;       // 128 DX_PCAP
-const DX_CDN = 2621440;         // 40 DX_CD_CAP
-const DX_CDIXN = 1048576;       // 16 DX_CD_CAP
+const DX_ROUTEN = 1310720 - TL_WASM_TF * (1310720 - 327680);      // 40 DX_RCAP
+const DX_PBUFN = 2097152 - TL_WASM_TF * (2097152 - 524288);       // 128 DX_PCAP
+const DX_CDN = 2621440 - TL_WASM_TF * (2621440 - 655360);         // 40 DX_CD_CAP
+const DX_CDIXN = 1048576 - TL_WASM_TF * (1048576 - 262144);       // 16 DX_CD_CAP
 
 @total @span(return, DX_ROUTEN) fn dx_routeb() -> u64 {
     return bufaddr(dx_route);
@@ -1305,7 +1305,7 @@ fn dx_big_id_op(sel: u64, caller20: u64, a0: u64) -> PcStatus {
 // maker's slots (saturating) and credits makers in address order. Every add
 // follows an order delete or unlink (cold reads, 2100+ gas each) under a
 // 30M per-tx cap, so a swap makes fewer than DX_CD_CAP adds.
-const DX_CD_CAP = 65536;
+const DX_CD_CAP = 65536 - TL_WASM_TF * (65536 - 16384);
 @capacity(DX_CD_CAP, full) var dx_cd_n: u64;
 var dx_cd: [u8; DX_CDN];  // DX_CD_CAP entries of 40 bytes: maker (32), slots
 var dx_cd_ix: [u8; DX_CDIXN];  // 2 * DX_CD_CAP indices (merge sort)
@@ -2593,8 +2593,8 @@ var dx_rn: u64;
 // slot (a cold SLOAD, 2100 gas; quote links form no cycle) under a 30M
 // per-tx cap, so a path stays below 14300 entries. A warm loop would run
 // out of gas (100 per hop) before the fuel.
-const DX_PCAP = 16384;
-const DX_RCAP = 32768;
+const DX_PCAP = 16384 - TL_WASM_TF * (16384 - 4096);
+const DX_RCAP = 32768 - TL_WASM_TF * (32768 - 8192);
 // The most orders (or ticks) one swap or quote walks: more cost more gas
 // than a block holds.
 const DX_WALK = 100000;

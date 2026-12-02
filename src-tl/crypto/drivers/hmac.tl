@@ -28,12 +28,16 @@ fn hd_pieces(key: u64, kl: u64, m: u64, n: u64, piece: u64, o: u64) -> u64 {
     while p < n && it < MAX_SRC fuel MAX_SRC {
         it = it + 1;
         let rest = n - p;
-        let k = piece;
-        if rest < piece {
-            k = rest;
+        if rest >= piece {
+            hm_update(m + p, piece);
+        } else {
+            hm_update(m + p, rest);
         }
-        hm_update(m + p, k);
-        p = p + k;
+        if rest >= piece {
+            p = p + piece;
+        } else {
+            p = n;
+        }
     }
     return hm_end(o);
 }

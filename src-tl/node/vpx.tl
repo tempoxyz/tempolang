@@ -98,15 +98,15 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
     if vpx_log == 0 { rt_fatal(70); return 0; }
     return vpx_log;
 }
-@trusted("vpx_pay is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0") @span(return, VPX_BUF) fn vpx_payp() -> u64 {
+@span(return, VPX_BUF) fn vpx_payp() -> u64 {
     if vpx_pay == 0 { rt_fatal(70); return 0; }
     return vpx_pay;
 }
-@trusted("vpx_buf is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0") @span(return, VPX_BUF) fn vpx_bufp() -> u64 {
+@span(return, VPX_BUF) fn vpx_bufp() -> u64 {
     if vpx_buf == 0 { rt_fatal(70); return 0; }
     return vpx_buf;
 }
-@trusted("vpx_eh is 0 or the VPX_HDR-byte arena block vpx_init allocates (its only assignment; the arena never frees); halts on 0") @span(return, VPX_HDR) fn vpx_ehp() -> u64 {
+@span(return, VPX_HDR) fn vpx_ehp() -> u64 {
     if vpx_eh == 0 { rt_fatal(70); return 0; }
     return vpx_eh;
 }
@@ -164,8 +164,8 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
     if i > n { rt_fatal(70); return 0; }
     return base + i;
 }
-fn vpx_mmap(n: u64) -> u64 { return mmap(n); }
-fn vpx_alloc(n: u64) -> u64 { return arena_alloc(n); }
+@span(return, n) fn vpx_mmap(n: u64) -> u64 { return mmap(n); }
+@span(return, n) fn vpx_alloc(n: u64) -> u64 { return arena_alloc(n); }
 @halts("halt primitive: stops the process") fn vpx_exit(c: u64) -> ! { return syscall6(60, c, 0, 0, 0, 0, 0); }
 
 // World seam (tl0c/det.tl): the sleep.

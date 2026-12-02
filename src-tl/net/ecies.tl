@@ -52,7 +52,7 @@ var ei_cx: [u8; 1056];       // the one AES-CTR context ECIES reuses (AX_SIZE by
 }
 
 // ei_tag = HMAC-SHA256(ei_mk, iv || c || s2) over the n bytes at ivc.
-@total fn ei_mac(ivc: u64, n: u64, s2: u64, s2n: u64) -> u64 {
+@trusted("call into crypto/hmac_sha256.tl: HMAC over the n caller bytes at ivc and the s2n at s2 (hm_update's @span); its callers do not carry spans for them yet") fn ei_mac(ivc: u64, n: u64, s2: u64, s2n: u64) -> u64 {
     hm_begin(bufaddr(ei_mk), 32);
     hm_update(ivc, n);
     if s2n > 0 {

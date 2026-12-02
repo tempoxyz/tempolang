@@ -86,7 +86,7 @@ T=${TMPDIR:-/tmp}/tl-store-v2.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-"$TLC" build0 src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl $S/v2_sim.tl $S/v2_wal_sim.tl $S/drivers/v2_dst.tl -o "$T/v2_dst" >/dev/null || { echo "v2_dst build FAILED"; exit 1; }
+"$TLC" build0 src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl $S/v2_sim.tl $S/v2_wal_sim.tl $S/v2_sim_batch.tl $S/drivers/v2_dst.tl -o "$T/v2_dst" >/dev/null || { echo "v2_dst build FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 # ONE="MODE SEED BLOCKS BUCKET PRE": that run alone (tests/bugrev's cases)
 if [ -n "${ONE:-}" ]; then
@@ -468,5 +468,39 @@ for m in d c x D C X U V u G H I w p P; do
     done
 done
 echo "v2_dst rdch runs=$rr"
+# Batched commit-data reads (TL_V2M_RDB=1, store/v2.tl v2_rdb_*): every mode's
+# whole output alike with it off and on (including TL_V2_JOIN=1 and
+# TL_V2_NRUN=1), batches > 0, and canary 8 (checksum bit flipped on a batched
+# page before pf_page_ok) must fail.
+br=0
+bb=0
+bp=0
+for m in d c x D C X U V u G H I w p P; do
+    for s in 1 2; do
+        p=$((s % 2))
+        ref=$(run env -u TL_V2M_RDB "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1)
+        out=$(run env TL_V2M_RDB=1 "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1)
+        br=$((br + 1))
+        v=$(echo "$out" | sed -n 's/^v2_dst rdb batches=\([0-9]*\) pages=\([0-9]*\)$/\1 \2/p' | tail -n 1)
+        set -- ${v:-0 0}
+        bb=$((bb + $1)); bp=$((bp + $2))
+        [ "$(echo "$out" | grep -v '^v2_dst rdb ')" = "$ref" ] || { echo "v2_dst FAIL rdb $m seed $s pre $p: output differs from TL_V2M_RDB=0"; fail=1; }
+    done
+done
+for extra in "TL_V2_JOIN=1" "TL_V2_NRUN=1"; do
+    ref=$(run env -u TL_V2M_RDB $extra "$T/v2_dst" c 1 $BLOCKS 2 0 0 1 0 0 0 0 0 0 0 0 0 0 8 2>&1)
+    out=$(run env TL_V2M_RDB=1 $extra "$T/v2_dst" c 1 $BLOCKS 2 0 0 1 0 0 0 0 0 0 0 0 0 0 8 2>&1)
+    br=$((br + 1))
+    [ "$(echo "$out" | grep -v '^v2_dst rdb ')" = "$ref" ] || { echo "v2_dst FAIL rdb+$extra: output differs from TL_V2M_RDB=0"; fail=1; }
+done
+echo "v2_dst rdb runs=$br batches=$bb pages=$bp"
+[ $bb -gt 0 ] && [ $bp -gt 0 ] || { echo "v2_dst FAIL rdb: no batched reads issued"; fail=1; }
+s=1; caught=0
+while [ $s -le 20 ] && [ $caught = 0 ]; do
+    last=$(run env TL_V2M_RDB=1 "$T/v2_dst" c $s 80 2 0 8 2>&1 | tail -n 1)
+    case "$last" in *" fail=0") ;; *) caught=$s ;; esac
+    s=$((s + 1))
+done
+if [ $caught = 0 ]; then echo "v2_dst canary 8 (rdb checksum) NOT caught in 20 seeds"; fail=1; else echo "v2_dst canary 8 caught (seed $caught)"; fi
 [ $fail -eq 0 ] && echo "v2_dst PASS"
 exit $fail

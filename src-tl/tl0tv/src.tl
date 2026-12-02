@@ -68,7 +68,6 @@ var tvq_lsym: [u64; TVQ_LOC];
 var tvq_lval: [u64; TVQ_LOC];
 var tvq_nl: u64;
 var tvq_fbase: u64;
-var tvq_t: u64;
 var tvq_live: u64;
 var tvq_pure: u64;
 var tvq_st: u64;
@@ -80,56 +79,16 @@ var tvq_steps: u64;
 var tvq_cy: u64;
 // in an attribute (tvq_pure): the trap conditions its arithmetic avoids
 var tvq_pok: u64;
-// fn index + 1 of each function symbol
-var tvq_fidx: [u64; SYM_CAP];
 // A place: its address term and type (tvq_isp 1).
 var tvq_isp: u64;
 var tvq_pa: u64;
 var tvq_pty: u64;
 var tvq_argv: [u64; 128];
 
-@total fn tvq_index_fns() -> u64 {
-    let i = 0;
-    while i < n_fl && i < MAX_FN fuel MAX_FN {
-        let s = fl_sym[i];
-        if s < SYM_CAP {
-            tvq_fidx[s] = i + 1;
-        }
-        i = i + 1;
-    }
-    return 0;
-}
-
-@total fn tvq_kind(t: u64) -> u64 {
-    if t >= MAX_TOK {
-        return TK_EOF;
-    }
-    return tok_kind[t];
-}
-@total fn tvq_val(t: u64) -> u64 {
-    if t >= MAX_TOK {
-        return 0;
-    }
-    return tok_val[t];
-}
-@total fn tvq_isp_at(t: u64, p: u64) -> u64 {
-    return tvq_kind(t) == TK_P && tvq_val(t) == p;
-}
-@total fn tvq_iskw(t: u64, s: u64) -> u64 {
-    return tvq_kind(t) == TK_IDENT && tvq_val(t) == s;
-}
-@total fn tvq_adv() -> u64 {
-    let t = tvq_t;
-    if t < MAX_TOK {
-        tvq_t = t + 1;
-    }
-    return 0;
-}
 // Consume punctuation p, else out of scope (tl0c accepted the program, so
 // this only happens on a form tl0tv does not parse).
 @total fn tvq_want(p: u64) -> u64 {
-    if tvq_isp_at(tvq_t, p) {
-        tvq_adv();
+    if tvh_eatp(p) {
         return 1;
     }
     tvq_out(10);
@@ -139,7 +98,7 @@ var tvq_argv: [u64; 128];
 @total fn tvq_out(why: u64) -> u64 {
     if tvq_abort == 0 {
         tvq_abort = TVQ_OUT;
-        tvp_oos(100 + why, tvq_t);
+        tvp_oos(100 + why, tvh_tp);
     }
     return 0;
 }
@@ -201,41 +160,6 @@ var tvq_argv: [u64; 128];
 }
 
 // ---- operators ----
-
-@total fn tvq_level(t: u64) -> u64 {
-    if tvq_kind(t) != TK_P {
-        return 0;
-    }
-    let p = tvq_val(t);
-    if p == P_OROR {
-        return 1;
-    }
-    if p == P_ANDAND {
-        return 2;
-    }
-    if p == P_EQEQ || p == P_NE || p == P_LT || p == P_LE || p == P_GT || p == P_GE {
-        return 3;
-    }
-    if p == P_PIPE {
-        return 4;
-    }
-    if p == P_CARET {
-        return 5;
-    }
-    if p == P_AMP {
-        return 6;
-    }
-    if p == P_SHL || p == P_SHR {
-        return 7;
-    }
-    if p == P_PLUS || p == P_MINUS {
-        return 8;
-    }
-    if p == P_STAR || p == P_SLASH || p == P_PCT {
-        return 9;
-    }
-    return 0;
-}
 
 @total fn tvq_binop(op: u64, l: u64, r: u64) -> u64 {
     if tvq_live == 0 {
@@ -359,12 +283,12 @@ var tvq_argv: [u64; 128];
         if tvq_abort != 0 {
             return tvt_k(0);
         }
-        let lv = tvq_level(tvq_t);
+        let lv = tvh_level(tvh_tp);
         if lv == 0 || lv < min {
             break;
         }
-        let op = tvq_val(tvq_t);
-        tvq_adv();
+        let op = tvh_val(tvh_tp);
+        tvh_adv();
         if op == P_ANDAND || op == P_OROR {
             if tvq_live == 0 {
                 tvq_expr(dep - 1, lv + 1);
@@ -417,9 +341,9 @@ var tvq_argv: [u64; 128];
         tvq_out(5);
         return tvt_k(0);
     }
-    let t = tvq_t;
-    if tvq_isp_at(t, P_BANG) {
-        tvq_adv();
+    let t = tvh_tp;
+    if tvh_isp(t, P_BANG) {
+        tvh_adv();
         let x = tvq_unary(dep - 1);
         if tvq_live == 0 {
             return tvt_k(0);
@@ -427,19 +351,19 @@ var tvq_argv: [u64; 128];
         return tvt_eq(x, tvt_k(0));
     }
     let v = 0;
-    let k = tvq_kind(t);
+    let k = tvh_kind(t);
     if k == TK_NUM {
-        tvq_adv();
-        v = tvt_k(tvq_val(t));
-    } else if tvq_isp_at(t, P_LP) {
-        tvq_adv();
+        tvh_adv();
+        v = tvt_k(tvh_val(t));
+    } else if tvh_isp(t, P_LP) {
+        tvh_adv();
         v = tvq_expr(dep - 1, 1);
         tvq_want(P_RP);
     } else if k == TK_IDENT {
-        let s = tvq_val(t);
-        tvq_adv();
-        if tvq_isp_at(tvq_t, P_LP) {
-            tvq_adv();
+        let s = tvh_val(t);
+        tvh_adv();
+        if tvh_isp(tvh_tp, P_LP) {
+            tvh_adv();
             v = tvq_call(dep - 1, s);
         } else {
             let l = tvq_local(s);
@@ -462,8 +386,8 @@ var tvq_argv: [u64; 128];
     }
     let steps = 0;
     while steps < 256 && tvq_abort == 0 fuel 256 {
-        if tvq_isp_at(tvq_t, P_LS) {
-            tvq_adv();
+        if tvh_isp(tvh_tp, P_LS) {
+            tvh_adv();
             if tvq_isp == 0 {
                 tvq_out(8);
                 return tvt_k(0);
@@ -484,14 +408,14 @@ var tvq_argv: [u64; 128];
             tvq_isp = 1;
             tvq_pa = tvt_add(pa, tvt_mul(i, tvt_k(ty_size(e))));
             tvq_pty = e;
-        } else if tvq_isp_at(tvq_t, P_DOT) {
-            tvq_adv();
+        } else if tvh_isp(tvh_tp, P_DOT) {
+            tvh_adv();
             if tvq_isp == 0 {
                 tvq_out(8);
                 return tvt_k(0);
             }
-            let f = tvq_val(tvq_t);
-            tvq_adv();
+            let f = tvh_val(tvh_tp);
+            tvh_adv();
             let pt = tvq_pty;
             if pt >= MAX_TY || ty_kind[pt] != TYK_STRUCT {
                 tvq_out(9);
@@ -542,8 +466,8 @@ var tvq_argv: [u64; 128];
         tvq_out(11);
         return 0;
     }
-    if tvq_isp_at(tvq_t, P_RP) {
-        tvq_adv();
+    if tvh_isp(tvh_tp, P_RP) {
+        tvh_adv();
         return 0;
     }
     while n < TVQ_ARGS && tvq_abort == 0 && dep > 0 fuel TVQ_ARGS {
@@ -553,8 +477,8 @@ var tvq_argv: [u64; 128];
             tvq_argv[j] = v;
         }
         n = n + 1;
-        if tvq_isp_at(tvq_t, P_COMMA) {
-            tvq_adv();
+        if tvh_isp(tvh_tp, P_COMMA) {
+            tvh_adv();
         } else {
             tvq_want(P_RP);
             return n;
@@ -585,7 +509,7 @@ var tvq_argv: [u64; 128];
         return tvt_k(0);
     }
     let b = cd * TVQ_ARGS;
-    tvq_cst[cd] = wsub(tvq_t, 2);
+    tvq_cst[cd] = wsub(tvh_tp, 2);
     tvq_cd = cd + 1;
     let na = tvq_args(dep - 1, b);
     let r = tvq_apply(dep - 1, s, b, na);
@@ -699,13 +623,13 @@ var tvq_argv: [u64; 128];
         tvq_out(14);
         return tvt_k(0);
     }
-    let fi1 = tvq_fidx[s];
+    let fi1 = tvh_fidx[s];
     if fi1 == 0 || fi1 > MAX_FN {
         tvq_out(14);
         return tvt_k(0);
     }
     let fi = fi1 - 1;
-    let back = tvq_t;
+    let back = tvh_tp;
     let fb = tvq_fbase;
     let nl0 = tvq_nl;
     tvq_fbase = nl0;
@@ -735,7 +659,7 @@ var tvq_argv: [u64; 128];
     tvq_st = TVQ_NORMAL;
     tvq_nl = nl0;
     tvq_fbase = fb;
-    tvq_t = back;
+    tvh_tp = back;
     return r;
 }
 
@@ -821,14 +745,14 @@ const TVQ_TOP = 1000000;
         return 0;
     }
     let t = fl_tok[fi];
-    if t >= MAX_TOK - 1 || !tvq_isp_at(t, P_LP) {
+    if t >= MAX_TOK - 1 || !tvh_isp(t, P_LP) {
         tvq_out(15);
         return 0;
     }
     t = t + 1;
     let k = 0;
-    while k < 64 && t < MAX_TOK && !tvq_isp_at(t, P_RP) fuel 64 {
-        let s = tvq_val(t);
+    while k < 64 && t < MAX_TOK && !tvh_isp(t, P_RP) fuel 64 {
+        let s = tvh_val(t);
         let v = tvt_var(k);
         if b != TVQ_TOP {
             v = tvq_arg(b, k);
@@ -836,11 +760,11 @@ const TVQ_TOP = 1000000;
         tvq_push(s, v);
         // skip ": type" to the comma or ")"
         let j = 0;
-        while j < 16 && t < MAX_TOK && !tvq_isp_at(t, P_COMMA) && !tvq_isp_at(t, P_RP) fuel 16 {
+        while j < 16 && t < MAX_TOK && !tvh_isp(t, P_COMMA) && !tvh_isp(t, P_RP) fuel 16 {
             t = t + 1;
             j = j + 1;
         }
-        if tvq_isp_at(t, P_COMMA) {
+        if tvh_isp(t, P_COMMA) {
             t = t + 1;
         }
         k = k + 1;
@@ -865,21 +789,21 @@ const TVQ_TOP = 1000000;
 // ---- statements ----
 
 @rec(1024) fn tvq_block(dep: u64, lb: u64) -> u64 {
-    if dep == 0 || lb >= MAX_TOK - 1 || !tvq_isp_at(lb, P_LB) {
+    if dep == 0 || lb >= MAX_TOK - 1 || !tvh_isp(lb, P_LB) {
         tvq_out(17);
         return 0;
     }
     let mark = tvq_nl;
-    tvq_t = lb + 1;
+    tvh_tp = lb + 1;
     let n = 0;
-    while n < 100000 && tvq_abort == 0 && tvq_st == TVQ_NORMAL && !tvq_isp_at(tvq_t, P_RB) && tvq_kind(tvq_t) != TK_EOF fuel 100000 {
+    while n < 100000 && tvq_abort == 0 && tvq_st == TVQ_NORMAL && !tvh_isp(tvh_tp, P_RB) && tvh_kind(tvh_tp) != TK_EOF fuel 100000 {
         tvq_stmt(dep - 1);
         n = n + 1;
     }
     if tvq_nl >= mark {
         tvq_nl = mark;
     }
-    tvq_t = t0_block_end(lb);
+    tvh_tp = t0_block_end(lb);
     return 0;
 }
 
@@ -893,7 +817,7 @@ const TVQ_TOP = 1000000;
     let n = 0;
     while i < MAX_TOK && n < 65536 fuel 65536 {
         n = n + 1;
-        let k = tvq_kind(i);
+        let k = tvh_kind(i);
         if k == TK_EOF {
             return 0;
         }
@@ -925,18 +849,18 @@ const TVQ_TOP = 1000000;
         return 0;
     }
     tvq_steps = st + 1;
-    let t = tvq_t;
+    let t = tvh_tp;
     if t >= MAX_TOK - 4 {
         tvq_out(22);
         return 0;
     }
-    if tvq_iskw(t, S_LET) {
-        tvq_adv();
-        let s = tvq_val(tvq_t);
-        tvq_adv();
-        if tvq_isp_at(tvq_t, P_COLON) {
-            tvq_adv();
-            tvq_adv();
+    if tvh_iskw(t, S_LET) {
+        tvh_adv();
+        let s = tvh_val(tvh_tp);
+        tvh_adv();
+        if tvh_isp(tvh_tp, P_COLON) {
+            tvh_adv();
+            tvh_adv();
         }
         tvq_want(P_EQ);
         let v = tvq_expr(dep - 1, 1);
@@ -944,18 +868,18 @@ const TVQ_TOP = 1000000;
         tvq_push(s, v);
         return 0;
     }
-    if tvq_iskw(t, S_IF) {
-        tvq_adv();
+    if tvh_iskw(t, S_IF) {
+        tvh_adv();
         return tvq_if(dep - 1);
     }
-    if tvq_iskw(t, S_WHILE) {
-        tvq_adv();
+    if tvh_iskw(t, S_WHILE) {
+        tvh_adv();
         return tvq_while(dep - 1);
     }
-    if tvq_iskw(t, S_RETURN) {
-        tvq_adv();
+    if tvh_iskw(t, S_RETURN) {
+        tvh_adv();
         let v = tvt_k(0);
-        if !tvq_isp_at(tvq_t, P_SEMI) {
+        if !tvh_isp(tvh_tp, P_SEMI) {
             v = tvq_expr(dep - 1, 1);
         }
         tvq_want(P_SEMI);
@@ -966,22 +890,22 @@ const TVQ_TOP = 1000000;
         tvq_st = TVQ_RETURN;
         return 0;
     }
-    if tvq_iskw(t, S_BREAK) {
-        tvq_adv();
+    if tvh_iskw(t, S_BREAK) {
+        tvh_adv();
         tvq_want(P_SEMI);
         tvq_st = TVQ_BREAK;
         return 0;
     }
-    if tvq_iskw(t, S_CONTINUE) {
-        tvq_adv();
+    if tvh_iskw(t, S_CONTINUE) {
+        tvh_adv();
         tvq_want(P_SEMI);
         tvq_st = TVQ_CONT;
         return 0;
     }
     if tvq_assigns(t) {
-        if tvq_kind(t) == TK_IDENT && tvq_isp_at(t + 1, P_EQ) {
-            let s = tvq_val(t);
-            tvq_t = t + 2;
+        if tvh_kind(t) == TK_IDENT && tvh_isp(t + 1, P_EQ) {
+            let s = tvh_val(t);
+            tvh_tp = t + 2;
             let v = tvq_expr(dep - 1, 1);
             tvq_want(P_SEMI);
             let l = tvq_local(s);
@@ -1028,7 +952,7 @@ const TVQ_TOP = 1000000;
     let n = 0;
     while n < 1024 && tvq_abort == 0 fuel 1024 {
         let c = tvq_expr(dep - 1, 1);
-        let lb = tvq_t;
+        let lb = tvh_tp;
         tvq_live = live0;
         if tvq_abort != 0 {
             return 0;
@@ -1044,22 +968,22 @@ const TVQ_TOP = 1000000;
                 return 0;
             }
         } else {
-            tvq_t = t0_block_end(lb);
+            tvh_tp = t0_block_end(lb);
         }
-        if !tvq_iskw(tvq_t, S_ELSE) {
+        if !tvh_iskw(tvh_tp, S_ELSE) {
             return 0;
         }
-        tvq_adv();
-        if tvq_iskw(tvq_t, S_IF) {
-            tvq_adv();
+        tvh_adv();
+        if tvh_iskw(tvh_tp, S_IF) {
+            tvh_adv();
             // a branch already taken: parse the condition without effects
             if taken {
                 tvq_live = 0;
             }
         } else {
-            let eb = tvq_t;
+            let eb = tvh_tp;
             if taken {
-                tvq_t = t0_block_end(eb);
+                tvh_tp = t0_block_end(eb);
             } else {
                 tvq_block(dep - 1, eb);
             }
@@ -1078,21 +1002,21 @@ const TVQ_TOP = 1000000;
         tvq_out(5);
         return 0;
     }
-    let tw = tvq_t;
+    let tw = tvh_tp;
     let j = tw;
-    while j < MAX_TOK && !tvq_iskw(j, S_FUEL) && tvq_kind(j) != TK_EOF fuel MAX_TOK {
+    while j < MAX_TOK && !tvh_iskw(j, S_FUEL) && tvh_kind(j) != TK_EOF fuel MAX_TOK {
         j = j + 1;
     }
-    if !tvq_iskw(j, S_FUEL) || j >= MAX_TOK - 2 {
+    if !tvh_iskw(j, S_FUEL) || j >= MAX_TOK - 2 {
         tvq_out(21);
         return 0;
     }
     let ft = j + 1;
     let fl = 0;
-    if tvq_kind(ft) == TK_NUM {
-        fl = tvq_val(ft);
+    if tvh_kind(ft) == TK_NUM {
+        fl = tvh_val(ft);
     } else {
-        let fs = tvq_val(ft);
+        let fs = tvh_val(ft);
         if fs >= SYM_CAP || cn_def[fs] == 0 {
             tvq_out(21);
             return 0;
@@ -1110,7 +1034,7 @@ const TVQ_TOP = 1000000;
     tvq_nfl = lv + 1;
     let it = 0;
     while it < TVQ_STEPS && tvq_abort == 0 fuel TVQ_STEPS {
-        tvq_t = tw;
+        tvh_tp = tw;
         // cut mode: a run that starts here takes the cut's state now
         let fresh = 0;
         if tvc_on != 0 && tvq_live != 0 && tvq_pure == 0 {
@@ -1154,7 +1078,7 @@ const TVQ_TOP = 1000000;
         it = it + 1;
     }
     tvq_nfl = lv;
-    tvq_t = endt;
+    tvh_tp = endt;
     return 0;
 }
 
@@ -1225,7 +1149,7 @@ var tvq_afi: u64;
         return tvt_k(1);
     }
     tvq_afi = fi;
-    let t0 = tvq_t;
+    let t0 = tvh_tp;
     let pure0 = tvq_pure;
     tvq_pure = 1;
     let a = tvt_k(1);
@@ -1233,7 +1157,7 @@ var tvq_afi: u64;
     let t = fl_tok[fi];
     if t < 3 {
         tvq_pure = pure0;
-        tvq_t = t0;
+        tvh_tp = t0;
         return a;
     }
     t = t - 3;
@@ -1241,16 +1165,16 @@ var tvq_afi: u64;
     while n < 64 && t > 1 fuel 64 {
         let e = t;
         let a0 = 0;
-        if tvq_isp_at(t, P_RP) {
+        if tvh_isp(t, P_RP) {
             let d = 0;
             let i = t;
             if i >= MAX_TOK {
                 break;
             }
             while i > 0 fuel MAX_TOK {
-                if tvq_isp_at(i, P_RP) && d < MAX_TOK {
+                if tvh_isp(i, P_RP) && d < MAX_TOK {
                     d = d + 1;
-                } else if tvq_isp_at(i, P_LP) {
+                } else if tvh_isp(i, P_LP) {
                     if d > 0 {
                         d = d - 1;
                     }
@@ -1266,11 +1190,11 @@ var tvq_afi: u64;
             }
             t = i - 1;
         }
-        if tvq_kind(t) != TK_IDENT || t < 1 || !tvq_isp_at(t - 1, P_AT) {
+        if tvh_kind(t) != TK_IDENT || t < 1 || !tvh_isp(t - 1, P_AT) {
             break;
         }
         let nm = t;
-        let isp = tvq_named(tvq_val(nm), 0);
+        let isp = tvq_named(tvh_val(nm), 0);
         if a0 != 0 && (which == 0 || (which == 1 && isp) || (which == 2 && !isp)) {
             a = tvt_band(a, tvq_attr(dep - 1, nm, a0, e, which));
         }
@@ -1281,7 +1205,7 @@ var tvq_afi: u64;
         n = n + 1;
     }
     tvq_pure = pure0;
-    tvq_t = t0;
+    tvh_tp = t0;
     return a;
 }
 
@@ -1320,13 +1244,13 @@ var tvq_s_span: [u8; 8] = "span";
 
 // Attribute at name token nm with arguments in parentheses lp .. rp.
 @rec(1024) fn tvq_attr(dep: u64, nm: u64, lp: u64, rp: u64, which: u64) -> u64 {
-    let s = tvq_val(nm);
+    let s = tvh_val(nm);
     if dep == 0 || lp >= MAX_TOK - 2 {
         return tvt_k(1);
     }
     tvq_pok = tvt_k(1);
     if tvq_named(s, 0) {
-        tvq_t = lp + 1;
+        tvh_tp = lp + 1;
         let c = tvq_expr(dep - 1, 1);
         if tvq_abort != 0 {
             tvq_abort = 0;
@@ -1345,16 +1269,16 @@ var tvq_s_span: [u8; 8] = "span";
         let t = lp + 1;
         let k = 0;
         while k < 16 && t < rp && t < MAX_TOK - 2 fuel 16 {
-            let p = tvq_val(t);
+            let p = tvh_val(t);
             let t0s = t + 2;
-            tvq_t = t + 2;
+            tvh_tp = t + 2;
             let pok0 = tvq_pok;
             tvq_pok = tvt_k(1);
             let n = tvq_expr(dep - 1, 1);
             let okn = tvq_pok;
             tvq_pok = pok0;
-            t = tvq_t;
-            if tvq_isp_at(t, P_COMMA) && t < MAX_TOK {
+            t = tvh_tp;
+            if tvh_isp(t, P_COMMA) && t < MAX_TOK {
                 t = t + 1;
             }
             let l = tvq_local(p);
