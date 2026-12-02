@@ -97,7 +97,7 @@ const PAX_HW = 9;            // words per header (PX_HDR / 8)
 const PAX_BAD = 96;          // exit code of the halting checks below
 @range(64) var pax_w: u64;   // workers (0: off)
 @range(65536) var pax_win: u64;  // blocks per window
-@range(140737488355328) @mode(contended) var pax_tab: u64;  // the shared mapping (MAP_SHARED: contended, tl0c/modes.tl)
+@span(PAX_TABW * 8) @range(140737488355328) @mode(contended) var pax_tab: u64;  // the shared mapping (MAP_SHARED: contended, tl0c/modes.tl)
 @range(140737488355328) var pax_stg: u64;  // the two staging buffers
 @range(140737488355328) var pax_lgm: u64;  // the two write logs
 var pax_off: u64;            // per window block: offset, length (worker: in its staging buffer)
@@ -207,7 +207,7 @@ var pax_lbl6: [u8; 48] = " parx_wwait_us= parx_waits=";
 var pax_wdef: u64;           // 1: TL_PARX_WAIT unset
 var pax_wauto: u64;          // 1: pax_place gave the committer and each worker a CPU, 8+ allowed
 var pax_ps: u64;             // TL_PX_PERSIST (default 0): the committer forks worker 0 alone, the rest fork in a tree (pax_tree); 2 the canary (no death signal in the tree)
-var pax_pp: u64;             // TL_PX_PERSIST: shared pid slots, worker w's in word w (0 not yet forked, PAX_NONE its fork failed)
+@span(PAX_MAXW * 8) var pax_pp: u64;             // TL_PX_PERSIST: shared pid slots, worker w's in word w (0 not yet forked, PAX_NONE its fork failed)
 var pax_cpid: u64;           // the committer's pid (every worker and the roots helper die with it)
 var pax_hpid: u64;           // committer: the roots helper's pid, 0 none (pax_helper)
 var pax_rh: u64;             // TL_PX_RHELP (default 1, 0 off): the senders helper beside the roots helper (pax_rhelp)
@@ -233,7 +233,7 @@ fn pax_bad() -> ! {
 
 // The shared and per-process tables as spans of their lengths. Each halts
 // while its table is unmapped (0).
-@trusted("pax_tab is 0 or the nd_shm map pax_init makes (its only assignment) of PAX_REG0 + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0") @span(return, PAX_TABW * 8) @mode(return: contended) @atomic fn pax_g_tab() -> u64 {
+@span(return, PAX_TABW * 8) @mode(return: contended) @atomic fn pax_g_tab() -> u64 {
     if pax_tab == 0 {
         return pax_bad();
     }
@@ -1188,7 +1188,7 @@ fn pax_stop() -> u64 {
 }
 
 // TL_PX_PERSIST: worker pid slot w.
-@trusted("pax_pp is 0 or the nd_shm map pax_init makes (its only assignment) of 8 * PAX_MAXW bytes; halts on 0") @span(return, PAX_MAXW * 8) fn pax_g_pp() -> u64 {
+@span(return, PAX_MAXW * 8) fn pax_g_pp() -> u64 {
     if pax_pp == 0 {
         return pax_bad();
     }

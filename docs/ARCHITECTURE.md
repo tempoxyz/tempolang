@@ -3141,9 +3141,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 552 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 548 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 4925 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 4903 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3815,7 +3815,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/drivers/authscratch.tl` | `as_guard` | tz_auth is the 32 * 6 * TZ_MAXAUTH-byte block tz_init made (its only assignment), at least 32 bytes; halts unless it starts where tz_t's 512-byte scratch block ends |
 | `src-tl/exec/drivers/canary.tl` | `cz_st8` | cz_buf has cz_cap bytes: cz_begin and sb_code assign the two together; n < cz_cap checked |
 | `src-tl/exec/drivers/canary.tl` | `cz_code` | cz_bs[k] maps cz_bc[k] bytes: only cz_note writes them, called by cz_begin and sb_code with the buffer they just rt_alloc'd and its size; code checked equal to a nonzero cz_bs[k] with n <= cz_bc[k]; halts otherwise |
-| `src-tl/exec/drivers/canary.tl` | `cz_zw` | cz_zero is 0 or w_new() (its only assignment), a 32-byte word; halts on 0 |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_tx` | dp_txw is the 32 * TX_N-byte block dp_init allocates (its only assignment); halts on 0 |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_data` | tz_data is the TZ_DATACAP-byte buffer tz_init allocates (its only assignment); halts on 0 |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_tx` | handler.tl's tx globals, not checked yet: block env e (BE_SIZE bytes), no fee log, keychain off, no unsupported route, sender = fee payer = address word w |
@@ -3861,9 +3860,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/logs.tl` | `lg_rp` | hp + len <= LG_HEAP, checked: the record lies inside lg_h()'s LG_HEAP bytes; halts otherwise |
 | `src-tl/exec/node_adapter.tl` | `na_extra` | if_extra..+if_extra_len is the extra-data field of the header import.tl decoded (both set together, before exec_block_end); halts unless l is that length and a non-empty field has a pointer |
 | `src-tl/exec/node_adapter.tl` | `na_np_committee` | node/pc.tl's np_init and the generated committee entry: the np 32-byte keys at a + off of the header's extra data, a zeroed np_tw word as the sender |
-| `src-tl/exec/par_ahead.tl` | `pax_g_tab` | pax_tab is 0 or the nd_shm map pax_init makes (its only assignment) of PAX_REG0 + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_off` | pax_off is 0, pax_init's rt_alloc(16 * 65536) or a worker's pax_stg + p * PAX_SSZ + PAX_STAGE (the 16 * 65536 slot bytes ending its PAX_SSZ staging buffer); halts on 0 |
-| `src-tl/exec/par_ahead.tl` | `pax_g_pp` | pax_pp is 0 or the nd_shm map pax_init makes (its only assignment) of 8 * PAX_MAXW bytes; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_lg_at` | pax_lgm is 0 or the 2 * PAX_LOGCAP-byte nd_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off |
 | `src-tl/exec/par_ahead.tl` | `pax_onote` | handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32), px_onote_a when the slot is 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_affine` | sched_setaffinity(2) of this process to the 128-byte mask m |
@@ -4195,7 +4192,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_st.tl` | `xs_fse` | xs_fs is 0 or the 8 * xs_kcap-byte private mapping xs_open made (xs_kcap a power of two); i is masked by xs_kcap - 1; halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xw_ent` | xs_ws is 0 or the XS_WE * xs_wcap-byte shared region xs_open took from xe_mem's plan (xm_at) (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xw_oldp` | xs_wo is 0 or the 32 * xs_wcap-byte shared region xs_open took from xe_mem's plan (xm_at) (xs_wcap a power of two); i is masked by xs_wcap - 1; halts on 0 |
-| `src-tl/xe/xe_st.tl` | `xs_ctlp` | xs_ctl is 0 or the xs_ctlb-byte shared region xs_open took from xe_mem's plan (xm_at), xs_ctlb >= XS_CTLB; halts on 0 |
 | `src-tl/xe/xe_sys.tl` | `xo_map` | raw syscalls: mmap(NULL, len, PROT_READ   PROT_WRITE, MAP_SHARED or MAP_PRIVATE   MAP_ANONYMOUS, with MAP_HUGETLB   MAP_HUGE_2MB and len = n rounded up to 2 MiB first when asked, else MAP_NORESERVE and len = n), then madvise(MADV_HUGEPAGE or MADV_NOHUGEPAGE) on that mapping, then xo_populate when asked; with XO_HUGE1G and XO_HUGETLB first the same with MAP_HUGE_1GB and len = n rounded up to 1 GiB; halts when the plain mmap fails, so the result maps at least n bytes |
 | `src-tl/xe/xe_sys.tl` | `xo_unmap` | raw syscall: munmap(a, len) of a mapping xo_map made with this n, len rounded to 2 MiB or 1 GiB as xo_map rounded it when got says hugetlb; the caller drops its span |
 | `src-tl/xe/xe_sys.tl` | `xo_reap` | raw syscall: wait4(pid, NULL, 0, NULL): no buffers; the pid reaped or a negative errno |

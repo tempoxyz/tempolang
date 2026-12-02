@@ -196,7 +196,7 @@ fn txrun(to: u64, value: u64, gl: u64, price: u64, data: u64, dlen: u64) -> TxEr
 // ---- 1xx: top-level frames of one transaction (a Tempo 0x76 batch runs
 // each call as its own depth-0 frame, the node handler's loop) ----
 
-var cz_zero: u64;
+@span(32) var cz_zero: u64;
 
 fn top_begin(t: u64) -> u64 {
     tz_init();
@@ -214,7 +214,7 @@ fn top_begin(t: u64) -> u64 {
     return 0;
 }
 
-@trusted("cz_zero is 0 or w_new() (its only assignment), a 32-byte word; halts on 0") @span(return, 32) fn cz_zw() -> u64 {
+@span(return, 32) fn cz_zw() -> u64 {
     if cz_zero == 0 { rt_fatal(SPAN_BAD); return 0; }
     return cz_zero;
 }

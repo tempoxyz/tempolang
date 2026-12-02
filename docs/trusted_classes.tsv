@@ -167,7 +167,6 @@ src-tl/exec/blocktest.tl	bz_sha256_to	call_unchecked	regions
 src-tl/exec/drivers/authscratch.tl	as_guard	region_global	regions
 src-tl/exec/drivers/canary.tl	cz_st8	region_global	regions
 src-tl/exec/drivers/canary.tl	cz_code	region_global	regions
-src-tl/exec/drivers/canary.tl	cz_zw	region_global	regions
 src-tl/exec/drivers/diff_fee.tl	df_tx	region_global	regions
 src-tl/exec/drivers/diff_fee.tl	df_data	region_global	regions
 src-tl/exec/drivers/diff_fee.tl	df_hd_tx	call_unchecked	regions
@@ -210,9 +209,7 @@ src-tl/exec/logs.tl	lg_stkw	region_global	regions
 src-tl/exec/logs.tl	lg_rp	region_global	regions
 src-tl/exec/node_adapter.tl	na_extra	region_global	regions
 src-tl/exec/node_adapter.tl	na_np_committee	call_unchecked	regions
-src-tl/exec/par_ahead.tl	pax_g_tab	region_global	regions
 src-tl/exec/par_ahead.tl	pax_g_off	region_global	regions
-src-tl/exec/par_ahead.tl	pax_g_pp	region_global	regions
 src-tl/exec/par_ahead.tl	pax_lg_at	region_global	regions
 src-tl/exec/par_ahead.tl	pax_onote	call_unchecked	regions
 src-tl/exec/par_ahead.tl	pax_affine	syscall	sys
@@ -540,7 +537,6 @@ src-tl/xe/xe_st.tl	xs_fqe	region_global	regions
 src-tl/xe/xe_st.tl	xs_fse	region_global	regions
 src-tl/xe/xe_st.tl	xw_ent	region_global	regions
 src-tl/xe/xe_st.tl	xw_oldp	region_global	regions
-src-tl/xe/xe_st.tl	xs_ctlp	region_global	regions
 src-tl/xe/xe_sys.tl	xo_map	syscall	sys
 src-tl/xe/xe_sys.tl	xo_unmap	syscall	sys
 src-tl/xe/xe_sys.tl	xo_reap	syscall	sys
