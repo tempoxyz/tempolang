@@ -4,6 +4,7 @@ import Tl0.Print
 import Tl0.Gen
 import Tl0.Diff
 import Tl0.Mutate
+import Tl0.Coverage
 
 open Tl0
 
@@ -11,6 +12,7 @@ def usage : String :=
   "usage: tl0lean run FILE            evaluate a core tl0 program; print its outcome\n" ++
   "       tl0lean ast FILE            print its Lean AST (Tl0.Program)\n" ++
   "       tl0lean gen SEED            print the generated program for SEED\n" ++
+  "       tl0lean coverage N SEED [--calldepth]  report emitted source forms\n" ++
   "       tl0lean mutant CORPUS.tl SEED  print the mutant harness for SEED\n" ++
   "       tl0lean fuzz TL0C N SEED OUT [--calldepth] [--min=CHECKS] [CORPUS.tl ...]\n" ++
   "                                   N programs from SEED (grammar), then mutants of\n" ++
@@ -126,6 +128,17 @@ def fuzz (tl0c : String) (count seed : Nat) (out : String) (args : List String) 
   IO.println s!"mutants: {summary mst}"
   return if gram.diverge + mst.diverge == 0 then 0 else 1
 
+def coverage (count seed : Nat) (args : List String) : IO UInt32 := do
+  let mut seen : List String := []
+  for i in [0:count] do
+    let p := Gen.program (seed + i).toUInt64 (args.contains "--calldepth")
+    for f in Coverage.sourceForms p do
+      unless seen.contains f do seen := f :: seen
+  let missing := Coverage.forms.filter (!seen.contains ·)
+  IO.println s!"grammar forms {Coverage.forms.length - missing.length}/{Coverage.forms.length}"
+  IO.println s!"missing: {", ".intercalate missing}"
+  return 0
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["run", f] =>
@@ -141,5 +154,6 @@ def main (args : List String) : IO UInt32 := do
     | .error e => IO.eprintln e; return 2
     | .ok c => IO.print (Print.program (Mutate.mutant c s.toNat!.toUInt64)); return 0
   | ["gen", s] => IO.print (Print.program (Gen.program s.toNat!.toUInt64)); return 0
+  | "coverage" :: n :: s :: flags => coverage n.toNat! s.toNat! flags
   | "fuzz" :: tl0c :: n :: s :: out :: corpus => fuzz tl0c n.toNat! s.toNat! out corpus
   | _ => IO.eprint usage; return 2
