@@ -21,6 +21,7 @@ world lib_os { spawn: os_shm, os_wof, os_madv; disk: os_punch; }
 @halts("start-up allocation: halts when the mmap fails") @span(return, n) fn os_shm(n: u64, hp: u64, code: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
     if p > 18446744073709547520 || p == 0 {
+        rt_f86(code, 0, n, wsub(0, p), hp);
         exit(code);
     }
     if hp != 0 && n >= hp {
@@ -38,9 +39,12 @@ world lib_os { spawn: os_shm, os_wof, os_madv; disk: os_punch; }
 @halts("start-up allocation: halts when the mmap or MADV_WIPEONFORK fails") @span(return, 4096) fn os_wof(code: u64) -> u64 {
     let p = syscall6(9, 0, 4096, 3, 34, 18446744073709551615, 0);
     if p > 18446744073709547520 {
+        rt_f86(code, 1, 4096, wsub(0, p), 0);
         exit(code);
     }
-    if syscall6(28, p, 4096, 18, 0, 0, 0) != 0 {
+    let mr = syscall6(28, p, 4096, 18, 0, 0, 0);
+    if mr != 0 {
+        rt_f86(code, 2, p, wsub(0, mr), 0);
         exit(code);
     }
     return p;
