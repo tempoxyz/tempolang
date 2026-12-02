@@ -20,6 +20,26 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe over disk3 at 75 GiB: x3's seen-slot hints (TL_D3H_SPRE) 0 against 1, Rust-replayed, and the default flipped on (2026-12-02)
+
+**TL_D3H_SPRE=1 includes a median of 102,669 tx/s at 75 GiB, against 100,642 with it off (+2.0%). It wins 3 of 3 interleaved pairs, and Rust tempo 1.19.0 + rr_patch replayed all six chains block by block. L's XP build drops from a median of 7.57 to 7.37 us/tx, and CPU per tx from 62.97 to 62.05 us. This change turns it on by default.**
+Commit 95aebbb5d (W11's wip/w11-spre on main 09d0eaf96: e4b84cca8 adds the hints, 95aebbb5d hashes a waiting seen slot only for a read that may be it).
+Box T: one m4-metal-large in AMS (EPYC 9254), nothing else on it. Clock gate 4,059-4,060 MHz on cores 0-7 in every run.
+Method: the D1 rows'. xe_box.sh d3run, bloat75gf (sha256 188029a5...), one bundle (pack.sh STATE_FILES=xe XE_COLD=disk3 FULL_R3=1), TL_XE_SRC=1 TL_X3_HKR=1, 150k offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, TXGEN_CPUS=8-23,32-47, 4 pipes, VERIFY=0. Only TL_D3H_SPRE varies, in the order 0 1 1 0 0 1.
+
+| pair | SPRE=0 tx/s | SPRE=1 tx/s | L XP build, us/tx (0 / 1) | CPU / tx, us (0 / 1) | block p50 (0 / 1) |
+|---|---|---|---|---|---|
+| 1 | 97,835 | 101,005 | 7.78 / 7.56 | 64.1 / 63.3 | 273 / 268 ms |
+| 2 | 102,013 | 102,669 | 7.46 / 7.36 | 62.4 / 62.1 | 266 / 262 ms |
+| 3 | 100,642 | 102,889 | 7.57 / 7.37 | 63.0 / 61.4 | 269 / 264 ms |
+| **median** | **100,642** | **102,669** | 7.57 / 7.37 | 62.97 / 62.05 | |
+
+- **Verify**: box R, a second m4-metal-large in AMS, imported the same bloat75gf into stock Rust 1.19.0, passed check-base --root (base_trie_ok=root), and built rr_patch on the box (TEMPO_RR_INCREMENTAL 6 times in its binary, stock 0). Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6 (RR_INCR=1) replayed all 6 chains through xe_box.sh verify (VERIFY_TL=0): 6 of 6 all_ok, rust_import_ok=1, rust_blocks equal to the finalized height (213-217 blocks, 3.24-3.36M txs). chain_ok on all 6.
+- **Memory**: every run valid, memory.events high/max/oom/oom_kill 0/0/0/0, anon+shmem 57.7-58.4% of the cap.
+- The hints are taken: x3_spl (seen slots hashed late) is 0 or 1 a run, where SPRE v1 (ae2e5d901's parent) hashed ~2.76M late with no gain.
+- Two unverified runs of the same A/B on W11's box (pyramid-prd-w11-t2-2579, AMS, 4,060 MHz) agree: ae2e5d901 99,251 -> 103,772 (L XP 7.67 -> 7.26), and 95aebbb5d 100,363 -> 104,129 (7.62 -> 7.26). Across the three boxes, the gain is +2.0% to +4.6% and L XP falls 0.20-0.41 us/tx.
+- Against D1's bar (a verified 30 s median >= 100,000): the SPRE=1 arm clears it in every run, with 1.0-2.9% to spare.
+
 ## Networked: AWS 4 validators, xe over disk3, the rows of record (2026-12-02; Rust-replayed)
 
 **N1 is 62,837 included tx/s, verified:** 4 x c6id.8xlarge in us-west-2, xe over disk3 (TL_XE=3 TL_XE_SRC=1 TL_PIPE=0
