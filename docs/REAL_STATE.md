@@ -20,6 +20,31 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe over disk3 at 75 GiB: phase 2 (TL_XE_D3P2=1) against off, N=3 interleaved, at main 8e2178a17 (2026-12-02): stays off; the 75 GiB chains UNVERIFIED, the 1 GiB verify chains Rust-replayed
+
+**With TL_XE_D3P2=1, xe over disk3 includes 54,900 tx/s at 75 GiB (150k offered, median of 3) against 109,745 with it off (0.50x). Every phase-2 run is below every off run (54,519-55,311 against 108,209-110,446). L's exe goes from 6.45 to 13.93 µs/tx: the ring fill (x3_rfill_us) rises 2.40 -> 7.03 and the state root on L (x3_root_us) 1.70 -> 4.49. Phase 2 makes 3.01 xe tier fills (xg_fill) per tx at 1.37 µs each (4.12 µs/tx), almost all answered by the tier: 0.018 per tx go to the region (xg_fres) and 0.002 per tx to the store (d3_store). Batched fills (xg_fbat) stop growing after the first blocks (0.008 per tx).**
+main 8e2178a17 (contains d5fb330e5): one bundle (mio_ab.sh build, kind xd: STATE_FILES=xe XE_COLD=disk3) for both arms; only TL_XE_D3P2 differs. One m4-metal-large in AMS
+(FRA2 had no stock; EPYC 9254, xe_box.sh's clock gate 4,059-4,060 MHz on cores 0-7 before every run, all valid). scripts/engine/mio_ab.sh all
+(xe_box.sh d3run each run, VERIFY=0), both arms TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8
+TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 TL_D3_STX=1 TL_X3_HKR=1, TL_D3_NDB at main's default, plain bloat75gf, 150k offered, CPUS=0-7, MEM_CAP=24G, cold phase 30 s, N=3 rotated
+(off p2 p2 off off p2), every run on a fresh copy of one datadir v2 import.
+
+- **Verify**: the 75 GiB chains were not replayed. Each arm instead ran 30 s on bloat1gf and Rust 1.19.0 (697ea978) + rr_patch replayed that
+  chain on the same box (mio_ab.sh verify): off 236/236 blocks, p2 193/193, first_bad 0, chain_ok 1 for both.
+- **Memory**: mio_sum.py's peak was 21.9-22.0 GiB (off) and 19.8 GiB (p2) of the 24 GiB cap.
+- **Where phase 2's cost goes** (XP lines, blocks with at least 1,000 transactions, per tx): exe 13.77-13.98 against 6.39-6.47 µs.
+  x3_rfill_us 6.96-7.04 against 2.37-2.41 (+4.6), consistent with the tier fills' 4.05-4.17 µs/tx (xg_fill_us). x3_root_us 4.42-4.57 against 1.69-1.75 (+2.8).
+  seal_us 0.32 against 0.48. Nearly every read is answered by the tier, so the cost is the fill path itself, not the store.
+  Batching (W13's xg_fill_many, d3pf_block) covers only the first blocks.
+- Against the pre-batching run at 260b68e9b (26,777 against 97,791, another box and commit, not an A/B): the gap narrowed from 0.27x to 0.50x.
+
+| 150k offered | Included tx/s (3 runs) | Median | Block p50 / p99 | CPU / tx | Cores | Blocks | Chain import |
+|---|---|---|---|---|---|---|---|
+| 75 GiB D3P2=1 | 54,519 / 54,900 / 55,311 | **54,900** | 400-402 / 477-962 ms | 76.5-80.8 us | 4.2-4.4 | 95-97 | 1 GiB verify chain Rust all_ok |
+| **75 GiB D3P2=0** | 108,209 / 109,745 / 110,446 | **109,745** | 244-246 / 635-667 ms | 51.9-52.2 us | 5.6-5.7 | 133-134 | 1 GiB verify chain Rust all_ok |
+
+- Kept off by default: 0.50x is a clear loss. The next step is the per-fill cost on L (one xg_fill per read, about 3 per tx) and the state-root cost under phase 2, not store reads.
+
 ## disk3 all-cold (gascost S1) at 75 and 100 GiB, TL_D3_R3_PROV 3, and 0 against 3 at 100 GiB (2026-12-02): 75 GiB Rust-replayed, 100 GiB UNVERIFIED
 
 **At 100 GiB, all-cold S1 includes a median of 4,392 tx/s with TL_D3_R3_PROV=0, against 2,469 with PROV=3 (+78%, 3 of 3 interleaved pairs on one box). PROV=3 restarts r3 10 times a run, and its p99 block is 4.9 s. PROV=0 doesn't restart r3, and its p99 is 604-855 ms. At 75 GiB, PROV=3 includes 3,048 tx/s with 8 restarts a run, and Rust tempo 1.19.0 + rr_patch replayed every chain block by block. The 100 GiB rows are not Rust-replayed.**
