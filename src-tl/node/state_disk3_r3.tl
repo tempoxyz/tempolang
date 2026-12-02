@@ -490,16 +490,17 @@ fn d3s_rebuild(e: u64) -> u64 {
         d3_kpop_to(d3_kprefix());
         // the stager's store at the committed head (node/state_disk3_stx.tl)
         d3x_sync();
-        v2_slots_iter(v3t_aaddr(e));
+        let t = v2_slots_iter(v3t_aaddr(e));
         let k = bufaddr(d3s_k);
         let v = bufaddr(d3s_v);
         let hs = bufaddr(d3s_hs);
         let it = 0;
-        while it < 4294967296 && v2_next(k, v) == 1 fuel 4294967296 {
+        while it < 4294967296 && v2_next(t, k, v) == 1 fuel 4294967296 {
             v2_next_hs(hs);
             r3_slot(p, hk, hs, v);
             it = it + 1;
         }
+        v2_slots_end(t);
     }
     // and every slot of it the current path wrote, at its visible value
     let ep = v3t_stamp_new();

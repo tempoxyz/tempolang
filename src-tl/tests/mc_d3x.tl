@@ -189,7 +189,6 @@ var md_how: u64;            // HOW 0: d3x_fail (a staging error), 1: d3x_rc (a s
 @trusted("mc harness: model") fn v2w_bud() -> u64 { return 1099511627776; }
 @trusted("mc harness: model") fn v2w_live() -> u64 { return 0; }
 @trusted("mc harness: model") fn v2m_init() -> u64 { return 0; }
-@trusted("mc harness: model") fn v2r_ah_wait() -> u64 { return 0; }
 @trusted("mc harness: model") fn v2m_tt_clean() -> u64 { return 0; }
 @trusted("mc harness: model") fn v2g_adopt() -> u64 { return 0; }
 @trusted("mc harness: model") fn v2_halt(code: u64) -> ! { mc_fail(600 + code % 100, code, 0); mc_exit_now(96); return 0; }

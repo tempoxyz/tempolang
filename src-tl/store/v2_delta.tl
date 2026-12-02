@@ -347,6 +347,21 @@ fn v2l_reclaim() -> u64 {
     return 0;
 }
 
+// The overlay iterators dropped: the layers in view move (a reset, a view
+// set, a veil). A slot iteration still open (store/v2.tl SlotIter) would
+// go on over the pages alone and miss the layers' entries, or read pages
+// an adoption replaced, so a move while one is open halts (exit 111)
+// instead. No node path moves the view inside an iteration (each opens
+// it after d3x_sync and closes it before anything that reads or advances).
+fn v2l_it_drop() -> u64 {
+    if v2_sit == V2SlotIt.Open {
+        v2l_halt(V2L_HALT + 22);
+    }
+    v2l_it_on = 0;
+    v2l_ai_on = 0;
+    return 0;
+}
+
 // Every layer dropped (open, close, and after a merge of all of them). In
 // a process that does not own the shared regions, only its own view.
 fn v2l_reset() -> u64 {
@@ -356,8 +371,7 @@ fn v2l_reset() -> u64 {
     v2lu_ns = 0;
     v2lu_stale = 0;
     v2l_off = 0;
-    v2l_it_on = 0;
-    v2l_ai_on = 0;
+    v2l_it_drop();
     if v2l_mine() == 1 {
         v2l_pend = 0;
         v2l_publish();
@@ -387,8 +401,7 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
         v2l_n = n;
         v2l_fin = fin;
         v2l_off = 0;
-        v2l_it_on = 0;
-        v2l_ai_on = 0;
+        v2l_it_drop();
         v2lu_stale = 1;
         return 0;
     }
@@ -405,8 +418,7 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
         }
     }
     v2l_off = 0;
-    v2l_it_on = 0;
-    v2l_ai_on = 0;
+    v2l_it_drop();
     v2l_fin = fin;
     if ext == 1 {
         let a = v2l_n;
@@ -645,8 +657,7 @@ fn v2l_veil() -> u64 {
     }
     v2l_n = v2l_n - 1;
     v2lu_stale = 1;
-    v2l_it_on = 0;
-    v2l_ai_on = 0;
+    v2l_it_drop();
     v2l_veiled = 1;
     return 0;
 }
@@ -657,8 +668,7 @@ fn v2l_unveil() -> u64 {
     }
     v2l_veiled = 0;
     v2l_n = v2l_n + 1;
-    v2l_it_on = 0;
-    v2l_ai_on = 0;
+    v2l_it_drop();
     if v2lu_stale == 0 {
         return v2lu_add(v2l_n - 1);
     }

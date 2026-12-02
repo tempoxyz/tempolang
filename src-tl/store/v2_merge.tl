@@ -699,7 +699,7 @@ fn v2m_child(ppid: u64) -> ! {
     return v2wd_exit(rc);
 }
 
-@after(v2r_ah_wait) fn v2m_fork() -> MjLive {
+fn v2m_fork() -> MjLive {
     flush();
     let ppid = v2wd_getpid();
     let pid = v2wd_fork();
@@ -799,9 +799,6 @@ fn v2m_start() -> u64 {
         return v2m_merge();
     }
     v2m_init();
-    // root-ahead rounds (store/v2_root.tl) read pages the free list may now
-    // hold, planned over an index an adoption replaced: all answered first
-    v2r_ah_wait();
     v2m_kfork = v2l_fcount();
     v2m_gfork = v2_gen;
     v2m_nflf = v2_nfl;

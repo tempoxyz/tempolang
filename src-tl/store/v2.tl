@@ -31,7 +31,7 @@
 //                                balance, code hash, storage root, cc)
 //     v2_slot(addr, slot, out32) 1/0
 //     v2_code(hash, dst, cap)    len + 1, or 0
-//     v2_slots_iter(addr), v2_next(k, v)   raw slot (zero without
+//     v2_slots_iter(addr), v2_next(t, k, v), v2_slots_end(t)   raw slot (zero without
 //                                preimages) and value, in hashed order
 //     v2_accounts_iter(), v2_next_account(addr_out, dst136)
 //     v2_root(out32), v2_block(), v2_meta(dst256)
@@ -2199,17 +2199,48 @@ var v2q_xmax: u64;
     return mpt_sl(v2_itb, 1048576, 524288 + i * PF_AR, PF_AR);
 }
 
-@span(addr, 20) fn v2_slots_iter(addr: u64) -> u64 {
-    v2_it_on = 0;
-    if v2_isopen == 0 {
-        return 0;
+// A slot iteration: v2_slots_iter opens it, v2_next reads it, and
+// v2_slots_end closes it, on every path (docs/TYPESTATE.md). Its position
+// is one per process, so one iteration is open at a time: v2_sit is Open
+// from v2_slots_iter to v2_slots_end, and a v2_slots_iter while one is open
+// halts (V2_HALT + 17) instead of restarting the open one's position; a
+// view change while one is open halts too (store/v2_delta.tl).
+session SlotIter {
+    -> SlotsOpen by v2_slots_iter;
+    SlotsOpen: v2_next;
+    SlotsOpen -> by v2_slots_end;
+}
+
+machine V2SlotIt {
+    Idle, Open;
+    Idle -> Open;
+    * -> Idle;
+}
+
+var v2_sit: V2SlotIt;
+
+@span(addr, 20) fn v2_slots_iter(addr: u64) -> SlotsOpen {
+    if v2_sit == V2SlotIt.Open {
+        v2_halt(V2_HALT + 17);
     }
-    st_keccak256(addr, 20, bufaddr(v2_it_own));
-    v2_it_pos = v2_first(V2Idx.Fs, v2_k8(bufaddr(v2_it_own)));
-    v2_it_i = 0;
-    v2_it_n = 0;
-    v2_it_on = 1;
-    v2l_it_slots(bufaddr(v2_it_own));
+    v2_sit = V2SlotIt.Open;
+    v2_it_on = 0;
+    if v2_isopen == 1 {
+        st_keccak256(addr, 20, bufaddr(v2_it_own));
+        v2_it_pos = v2_first(V2Idx.Fs, v2_k8(bufaddr(v2_it_own)));
+        v2_it_i = 0;
+        v2_it_n = 0;
+        v2_it_on = 1;
+        v2l_it_slots(bufaddr(v2_it_own));
+    }
+    return 1;
+}
+
+// The iteration closed: the next v2_slots_iter may open one.
+fn v2_slots_end(t: SlotsOpen) -> u64 {
+    v2_it_on = 0;
+    v2l_it_on = 0;
+    v2_sit = V2SlotIt.Idle;
     return 0;
 }
 
@@ -2217,7 +2248,7 @@ var v2q_xmax: u64;
 // (zero when the datadir keeps no preimages, for a slot on the pages; a
 // delta layer keeps every slot's raw key) and value; 1, or 0 at the end.
 // v2_next_hs then names its hashed slot.
-@span(kout, 32, vout, 32) fn v2_next(kout: u64, vout: u64) -> u64 {
+@span(kout, 32, vout, 32) fn v2_next(t: SlotsOpen, kout: u64, vout: u64) -> u64 {
     if v2l_it_on == 1 {
         return v2l_it_next(kout, vout);
     }
@@ -6118,10 +6149,8 @@ fn v2_close() -> u64 {
     if v2_isopen == 0 {
         return 0;
     }
-    // the root workers hold the datadir's fd (and its flock); nothing
-    // planned ahead holds past the close
+    // the root workers hold the datadir's fd (and its flock)
     v2r_stop();
-    v2r_ah_drop();
     v2_abort();
     v2d_close();
     v2_isopen = 0;

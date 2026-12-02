@@ -1186,9 +1186,11 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     d3x_sync();
     let addr = mpt_sl(bufaddr(d3_tmp), 512, 0, 20);
     rlp_copy_from(addr, 20, 0, addr20, 20, 0, 20);
-    v2_slots_iter(addr);
+    let t = v2_slots_iter(addr);
     d3_n_unk = wadd(d3_n_unk, 1);
-    return v2_next(bufaddr(d3_sk), bufaddr(d3_sv));
+    let r = v2_next(t, bufaddr(d3_sk), bufaddr(d3_sv));
+    v2_slots_end(t);
+    return r;
 }
 
 var d3_n_unk: u64;                 // storage checks of an unknown stored root
@@ -1203,19 +1205,22 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     rlp_copy_from(addr, 20, 0, v3t_aaddr(e), 20, 0, 20);
     let hs = mpt_sl(bufaddr(d3_tmp), 512, 32, 32);
     let v = bufaddr(d3_sv);
-    v2_slots_iter(addr);
+    let t = v2_slots_iter(addr);
+    let left = 0;
     let it = 0;
     while it < 4294967296 fuel 4294967296 {
-        if v2_next(bufaddr(d3_sk), v) == 0 {
-            return 0;
+        if v2_next(t, bufaddr(d3_sk), v) == 0 {
+            break;
         }
         v2_next_hs(hs);
         if d3_zeroed_has(e, ep, hs) == 0 {
-            return 1;
+            left = 1;
+            break;
         }
         it = it + 1;
     }
-    return 0;
+    v2_slots_end(t);
+    return left;
 }
 
 // 1 when a pending write on the path to slot entry of account e with
