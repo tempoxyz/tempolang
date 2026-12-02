@@ -1220,7 +1220,14 @@ machine MpHx {
 var mp_hx_ok: [MpHx; 8];           // 1: slot i holds block mp_hx_d[i]'s
 var mp_hx_d: [u8; 256];           // MP_HXR * 32
 var mp_hx_key: [u8; 32];          // the block the next mp_txh is for, when mp_hx_kon
-var mp_hx_kon: u64;
+// On: mp_hx_key names the block the next mp_txh is for (mp_hx_for).
+machine MpHxKon {
+    Off, On;
+    Off -> On;
+    On -> On;
+    * -> Off;
+}
+var mp_hx_kon: MpHxKon;
 var mp_hx_src: [u8; 2048];       // MP_HXB words each: keccak256_many's arrays
 var mp_hx_len: [u8; 2048];
 var mp_hx_dst: [u8; 2048];
@@ -1241,7 +1248,7 @@ var mp_n_hxskip: u64;             // kept hashes finalization left alone (not po
 // The next mp_txh is for the block with hash d32 (its hashes are kept for it).
 @span(d32, 32) fn mp_hx_for(d32: u64) -> u64 {
     mem_copy(bufaddr(mp_hx_key), d32, 32);
-    mp_hx_kon = 1;
+    mp_hx_kon = MpHxKon.On;
     return 0;
 }
 
@@ -1364,7 +1371,7 @@ fn mp_hx_pclear(n: u64) -> u64 {
 // its arrival hashed them into).
 @span(d32, 32) @pre(n <= MP_HXN) fn mp_hx_set(d32: u64, n: u64) -> u64 {
     mp_hx_close(d32, n);
-    mp_hx_kon = 0;
+    mp_hx_kon = MpHxKon.Off;
     return 0;
 }
 
@@ -1396,8 +1403,8 @@ fn mp_hx_pclear(n: u64) -> u64 {
         return 0;
     }
     let key = mp_hx_kon;
-    mp_hx_kon = 0;
-    if key == 1 {
+    mp_hx_kon = MpHxKon.Off;
+    if key == MpHxKon.On {
         let f = mp_hx_find(bufaddr(mp_hx_key));
         if f < MP_HXR && mp_hx_n[f] == n {
             mp_hx_c = f;
@@ -1457,7 +1464,7 @@ fn mp_hx_pclear(n: u64) -> u64 {
         bi = bi + 1;
     }
     mp_hx_n[mp_hx_c & 7] = n;
-    if key == 1 {
+    if key == MpHxKon.On {
         mp_hx_close(bufaddr(mp_hx_key), n);
     }
     return n;
@@ -1478,13 +1485,13 @@ fn mp_hx_pclear(n: u64) -> u64 {
 // its hashes to that block as mp_hx_for asked).
 @effect(final) fn mp_seen_kept() -> u64 {
     if mp_on == MpWatch.Off {
-        mp_hx_kon = 0;
+        mp_hx_kon = MpHxKon.Off;
         return 1;
     }
-    if mp_hx_kon == 0 || mp_hx_use(bufaddr(mp_hx_key)) == 0 {
+    if mp_hx_kon == MpHxKon.Off || mp_hx_use(bufaddr(mp_hx_key)) == 0 {
         return 0;
     }
-    mp_hx_kon = 0;
+    mp_hx_kon = MpHxKon.Off;
     mp_n_hxhit = wadd(mp_n_hxhit, 1);
     return mp_seen_n(mp_hx_n[mp_hx_c & 7]);
 }
