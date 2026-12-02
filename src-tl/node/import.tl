@@ -4989,16 +4989,14 @@ fn imp_px_init() -> u64 {
     imp_px_mem = nd_mmap_shared(PX_MEMSZ);   // huge pages: node/hex.tl ND_HUGE
     nd_pool_note(imp_px_mem, PX_MEMSZ, ND_P_IMP_PX_MEM);
     imp_px_w = w;
-    // TL_PX_KRING=1: the build children's regions (imp_px_kpick)
+    // the build children's regions (imp_px_kpick)
     imp_px_kk = PX_KR;
-    if imp_env(bufaddr(imp_px_kkr), 12, 0) == 1 {
-        imp_px_r0 = nd_mmap_shared(PX_MEMSZ);
-        imp_px_r1 = nd_mmap_shared(PX_MEMSZ);
-        imp_px_r2 = nd_mmap_shared(PX_MEMSZ);
-        imp_px_r3 = nd_mmap_shared(PX_MEMSZ);
-        imp_px_r4 = nd_mmap_shared(PX_MEMSZ);
-        imp_px_r5 = nd_mmap_shared(PX_MEMSZ);
-    }
+    imp_px_r0 = nd_mmap_shared(PX_MEMSZ);
+    imp_px_r1 = nd_mmap_shared(PX_MEMSZ);
+    imp_px_r2 = nd_mmap_shared(PX_MEMSZ);
+    imp_px_r3 = nd_mmap_shared(PX_MEMSZ);
+    imp_px_r4 = nd_mmap_shared(PX_MEMSZ);
+    imp_px_r5 = nd_mmap_shared(PX_MEMSZ);
     // private: zero in the committer, so each worker forks a clear table
     imp_px_ht = nd_mmap(PX_HTSZ);
     imp_px_hc = nd_mmap(PX_HCSZ);
@@ -5877,21 +5875,21 @@ var imp_px_lastn: u64;      // txs of the last parallel block
     return 0;
 }
 
-// TL_PX_KRING=1 (default 0, until a bench A/B): the speculative build
-// child's workers' mapping (imp_px_own) is one of PX_KR regions the
-// validator maps in imp_px_init (imp_px_r0 .. imp_px_r5), not a fresh one
-// the child maps after its fork. pr_fx_spawn hands each child the free
-// region released longest ago (imp_px_kk); a region is held from the fork
-// until its child leaves pr_fx_pid's slots (reaped: imp_px_kpick frees
-// it then), so no two live children share one, and with PX_KR =
-// PR_FX_Z + 2 (at most PR_FX_Z children parked) the region of a child just
-// killed, whose workers may still be dying, is never the next one handed
-// out. The child clears its region when it starts and before it exits
-// (MADV_REMOVE: the pages freed, read back as zeros), as a fresh mapping
-// starts zero and is freed with its last process. disk3's children
-// (if_par_veto) map their own, as before.
+// The speculative build child's workers' mapping (imp_px_own) is one of
+// PX_KR regions the validator maps in imp_px_init (imp_px_r0 ..
+// imp_px_r5): a child maps nothing after its fork (before the ring, each
+// mapped a fresh PX_MEMSZ one; TL_PX_KRING=1 until a bench A/B won).
+// pr_fx_spawn hands each child the free region released longest ago
+// (imp_px_kk); a region is held from the fork until its child leaves
+// pr_fx_pid's slots (reaped: imp_px_kpick frees it then), so no two live
+// children share one, and with PX_KR = PR_FX_Z + 2 (at most PR_FX_Z
+// children parked) the region of a child just killed, whose workers may
+// still be dying, is never the next one handed out. The child clears its
+// region when it starts and before it exits (MADV_REMOVE: the pages
+// freed, read back as zeros), as a fresh mapping starts zero and is freed
+// with its last process. A child with no region (disk3's, if_par_veto,
+// which run no workers) runs without workers.
 const PX_KR = 6;
-var imp_px_kkr: [u8; 16] = "TL_PX_KRING=";
 var imp_px_r0: u64;                // the regions (nd_mmap_shared(PX_MEMSZ) each; imp_px_r0 != 0: the ring is mapped)
 var imp_px_r1: u64;
 var imp_px_r2: u64;
@@ -5989,22 +5987,23 @@ var imp_px_kk: u64;                // the region the child forked next takes (PX
 
 // Forks the workers; 0 when none could start.
 // A forked process that executes blocks of its own (propose.tl's
-// speculative build child) takes a fresh shared mapping, so its workers'
-// records never meet those of the blocks its parent verifies meanwhile,
-// and forgets the parent's workers (never its to reap).
+// speculative build child) takes the ring region pr_fx_spawn handed it, so
+// its workers' records never meet those of the blocks its parent verifies
+// meanwhile, and forgets the parent's workers (never its to reap). With no
+// region (disk3's children: if_par_veto) it runs without workers, and the
+// parent's mapping stays untouched.
 @total fn imp_px_own() -> u64 {
     if imp_px_w == 0 {
         return 0;
     }
     // the parent's mapping stays mapped here, untouched (its pages are the
-    // parent's); this process's workers write a fresh one (TL_PX_KRING=1:
-    // the ring region pr_fx_spawn handed it, cleared)
+    // parent's); this process's workers write the ring region pr_fx_spawn
+    // handed it, cleared
     if imp_px_r0 != 0 && imp_px_kk < PX_KR {
         imp_px_kuse(imp_px_kk);
         imp_px_kclear();
     } else {
-        imp_px_mem = nd_mmap_shared(PX_MEMSZ);
-        nd_pool_note(imp_px_mem, PX_MEMSZ, ND_P_IMP_PX_MEM);
+        imp_px_w = 0;            // no region: no workers here, the parent's mapping never written
     }
     let w = 0;
     while w < PX_MAXK fuel PX_MAXK {

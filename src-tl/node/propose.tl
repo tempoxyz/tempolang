@@ -3955,7 +3955,7 @@ fn pr_fx_reap(st: u64) -> u64 {
     imp_wm_slot = 1;                               // TL_WARM_BUILD: its own claim word (node/import.tl imp_wm_hand)
     if imp_wm_box != 0 && imp_px_pool == 1 {
         imp_px_pub = 0;                            // TL_WARM_BUILD: the verifier's workers (node/vpx.tl), not its hands
-        imp_px_kk = PX_KR;                         // TL_PX_KRING=1: no ring region taken, so imp_px_kclear leaves the verifier's mapping alone
+        imp_px_kk = PX_KR;                         // no ring region taken, so imp_px_kclear leaves the verifier's mapping alone
     } else {
         imp_px_own();                              // TL_PAR: its own workers' mapping
     }
@@ -4034,7 +4034,7 @@ fn pr_fx_reap(st: u64) -> u64 {
         }
     }
     store64(h + 8, st);
-    imp_px_kclear();                               // TL_PX_KRING=1: its region's pages freed (node/import.tl)
+    imp_px_kclear();                               // its ring region's pages freed (node/import.tl)
     syscall6(60, 0, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -4043,7 +4043,7 @@ fn pr_fx_reap(st: u64) -> u64 {
 // the fork failed.
 @span(parent, 32) fn pr_fx_spawn(parent: u64, view: View, ts_ms: Millis) -> FxLive {
     pr_ppid = nd_getpid();
-    // TL_PX_KRING=1: the region its workers write (node/import.tl imp_px_kpick); none free, no fork
+    // the ring region its workers write (node/import.tl imp_px_kpick); none free, no fork
     let kr = PX_KR;
     if if_par_veto == IfParVeto.Off { kr = imp_px_kpick(); if imp_px_r0 != 0 && kr >= PX_KR { return 0; } }
     imp_px_kk = kr;
