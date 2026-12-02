@@ -506,7 +506,7 @@ var xn_n_pfhm: u64;                // handles offered that no longer held
 fn xn_pfh_on() -> u64 {
     if xn_pfh_st == XnPfh.Unread {
         xn_pfh_st = XnPfh.On;
-        if imp_env(bufaddr(xn_pfh_k), 10, 1) == 0 {
+        if d3_env_num(bufaddr(xn_pfh_k), 10, 1, 0) == 0 {
             xn_pfh_st = XnPfh.Off;
         }
     }
@@ -566,8 +566,8 @@ var xn_pfhf: [u8; 32];
 fn xn_pfh_chk(e: u64, f: u64) -> u64 {
     let x = bufaddr(xn_pfhe);
     let y = bufaddr(xn_pfhf);
-    hd_zero(x, 32);
-    hd_zero(y, 32);
+    v3t_z32(x, 32, 0);
+    v3t_z32(y, 32, 0);
     store64(x, e);
     store64(y, f);
     return d3h_same(x, y, bufaddr(xn_mpfh), 0);
