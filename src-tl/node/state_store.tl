@@ -96,7 +96,10 @@ var sv_loading: SvLoad;
 // block whose codes pass SV_CODEB, the arena's size, is refused (cap_hit,
 // ImpErr.UnavCap) as one past SV_MAXA accounts is, so no block the arena
 // held is refused.
-const SV_CODEB = 17179869184;
+// A wasm-tf core (an embedder's node, a few dozen MiB in all) maps 2 MiB
+// and takes a block's codes past it from the arena (sv_ctake): such a block
+// grows the arena by them rather than being refused.
+const SV_CODEB = 17179869184 - TL_WASM_TF * (17179869184 - 2097152);
 var sv_cbm: u64;
 var sv_cb: u64;
 
@@ -138,6 +141,9 @@ fn sv_init() -> u64 {
     }
     let o = sv_cb;
     if n > SV_CODEB || o > SV_CODEB - n {
+        if TL_WASM_TF != 0 {
+            return rt_alloc(n);      // wasm-tf: past its 2 MiB, the arena's
+        }
         cap_hit(CapKind.Codes);
         o = 0;
     } else {
