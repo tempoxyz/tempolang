@@ -237,11 +237,6 @@ var dt_cur: u64;                // the walked function (fl_*)
     return dt_pkey != 0 && dt_pdet == 0 && dt_pnd == 0 && dt_pfold == 0 && dt_psort == 0;
 }
 
-// Whether any determinism attribute is pending (sf_attrs' item checks).
-@total fn dt_any_p() -> u64 {
-    return dt_pkey != 0 || dt_pdet != 0 || dt_pnd != 0 || dt_pfold != 0 || dt_psort != 0;
-}
-
 // sf_module_attr: file f's module attributes. Only @deterministic and
 // @nondeterministic("reason") are module attributes here.
 @total fn dt_module_attr(f: u64) -> u64 {

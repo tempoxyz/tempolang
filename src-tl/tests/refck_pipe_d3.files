@@ -33,9 +33,15 @@ store/v3_rt.tl
 xe/xe_sys.tl
 store/r3_sys.tl
 store/r3.tl
+store/fork_skip.tl
+store/mpt_mem.tl
+store/ndb_r3.tl
+store/ndb.tl
+store/ndb_log.tl
 store/v3_r3p.tl
 tests/d3_canary.tl
 node/state_disk3.tl
+node/state_disk3_ndb.tl
 node/state_disk3_pf.tl
 node/state_disk3_pfb.tl
 node/state_disk3_r3.tl

@@ -15,6 +15,14 @@
 #                                     proved, validated and checked rows trust,
 #                                     lean/Tl0/X86.lean aside), claims_x86_model_lines
 #                                     (lines of that x86-64 model)
+#   scripts/claims.sh --tcb-rise      the trusted base's rise rule, for scripts/meter.d/claims.sh
+#                                     and GROUP=core: fails when claims_tcb_lines rose from
+#                                     the base commit (CLAIMS_BASE, default HEAD^) to this
+#                                     tree while neither claims_validated nor claims_proved
+#                                     rose; skips with a note when the base is not in the
+#                                     clone (a depth-1 checkout). CLAIMS_BASE_METER and
+#                                     CLAIMS_HEAD_METER, files of --meter output, stand in
+#                                     for either side's measurement (tests/claims/tcb-rise.sh)
 #   scripts/claims.sh --cache halts|meter|lean-diff
 #                                     keep a slow tool's output in $CL (target/claims):
 #                                     meter.sh --halts, meter.sh, lean-diff.sh 200 1
@@ -152,6 +160,47 @@ case $mode in
     seednote="at this seed"
     [ "$seed_now" = "$seed_was" ] || seednote="at seed $(echo "$seed_was" | cut -c1-12), not this one (stale until scripts/claims.sh --tl0tv)"
     echo "$v of $n functions validated, $fresh of them unchanged since ($s source-stale), $seednote"
+    exit 0 ;;
+--tcb-rise)
+    # The base's meters: only what --meter reads (the list, the validated
+    # table, the sources, the Lean files, word_main.tl and the seed, ~40 MB)
+    # out of the base commit, measured by this tree's claims.sh so both
+    # sides count alike.
+    base=${CLAIMS_BASE:-HEAD^}
+    T=$(mktemp -d "${TMPDIR:-/tmp}/claims-rise.XXXXXX")
+    trap 'rm -rf "$T"' EXIT INT TERM
+    if [ -n "${CLAIMS_BASE_METER:-}" ]; then
+        cp "$CLAIMS_BASE_METER" "$T/base"
+    else
+        if ! git rev-parse -q --verify "$base^{commit}" > /dev/null 2>&1; then
+            echo "claims: tcb-rise: skipped: no base commit $base in this clone (a shallow checkout; CI fetches depth 2)"
+            exit 0
+        fi
+        mkdir -p "$T/b/scripts"
+        paths=""
+        for q in docs/claims.list docs/claims src-tl lean tests/tl0tv seed; do
+            if git cat-file -e "$base:$q" 2> /dev/null; then paths="$paths $q"; fi
+        done
+        [ -n "$paths" ] || { echo "claims: tcb-rise: skipped: $base has no claims ledger"; exit 0; }
+        # shellcheck disable=SC2086
+        git archive "$base" $paths | tar -x -C "$T/b"
+        cp scripts/claims.sh "$T/b/scripts/claims.sh"
+        env -u CLAIMS_LIST -u CLAIMS_TSV CL="$T/cl" sh "$T/b/scripts/claims.sh" --meter > "$T/base"
+    fi
+    if [ -n "${CLAIMS_HEAD_METER:-}" ]; then cp "$CLAIMS_HEAD_METER" "$T/head"; else sh "$0" --meter > "$T/head"; fi
+    mval() { sed -n "s/^meter $1 \([0-9]*\) .*/\1/p" "$2" | head -n 1; }
+    bt=$(mval claims_tcb_lines "$T/base"); ht=$(mval claims_tcb_lines "$T/head")
+    bv=$(mval claims_validated "$T/base"); hv=$(mval claims_validated "$T/head")
+    bp=$(mval claims_proved "$T/base"); hp=$(mval claims_proved "$T/head")
+    for x in "$bt" "$ht" "$bv" "$hv" "$bp" "$hp"; do
+        [ -n "$x" ] || { echo "claims: tcb-rise: FAIL: a side printed no claims_tcb_lines, claims_validated or claims_proved meter" >&2; exit 1; }
+    done
+    what="claims_tcb_lines $bt -> $ht, claims_validated $bv -> $hv, claims_proved $bp -> $hp, against ${CLAIMS_BASE_METER:+a given meter}${CLAIMS_BASE_METER:-$base}"
+    if [ "$ht" -gt "$bt" ] && [ "$hv" -le "$bv" ] && [ "$hp" -le "$bp" ]; then
+        echo "claims: tcb-rise: FAIL: the trusted base rose while neither validated nor proved claims did ($what): trust new lines only in the commit that buys a claim with them" >&2
+        exit 1
+    fi
+    echo "claims: tcb-rise: ok ($what)"
     exit 0 ;;
 --meter)
     tmp=$(mktemp "${TMPDIR:-/tmp}/claims.XXXXXX")
