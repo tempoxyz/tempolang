@@ -10,3 +10,9 @@ Rule (Georgios, Dec 1 18:45 PST): on a <~1% plateau, switch optimizer kind (mode
 - x3_imp_us = x3_l_ius = imp_execute of the general segment, not a state import.
 - v2l_slo callers: v2l_*_scan (non-owner readers only), v2l_it_slots via d3_any_stored/d3_stored_left (unknown stored root), v2q_scan via d3h_build/d3h_tokchk, d3e_rebuild.
 - Next: callchain on L over the cold window with counters d3_n_unk, d3_n_kpops, v2lu_rebuilds; then A/B N=3 vs default disk3.
+
+## x3_imp callchain (Dec 1, box pyramid-prd-x3imp-0dcc AMS, 9d9d53b87 = ae0524e70 + IFP counters, bloat1gf public-mix 40k, cold 60 s, N=1)
+- Default (TL_XE_SRC=1 so TL_D3X_VSCAN=1): 8,119 cold tx/s; ifp_rscan=1, union merges 0. v2l_slo 15.0% self, under v2l_slot_scan 18.6% <- v2l_slot <- v2_slot_k <- sd2r_slot <- tp_miss_slot <- d3_slot 28.6% <- bk_state_sload <- imp_execute (general segment).
+- TL_D3X_VSCAN=0: 9,807 cold tx/s (+20.8%); union on (218 merges); v2l_slo gone, v2lu_slo 3.0%; d3_slot still 19.7% incl.
+- Not d3_any_stored: ifp_unk=0 in every run.
+- Cause: TL_D3X_VSCAN defaults on with TL_XE_SRC=1 (44da217aa, Nov 30), which assumes L's misses are rare; public-mix is 79% general.
