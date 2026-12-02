@@ -109,6 +109,11 @@ fn xn_hk_on() -> u64 {
 }
 
 @span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_h(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
+    // phase 2: the write front, as xn_wr's (one writer per key: xe's
+    // write set, never the record table)
+    if xn_wfront_on() == 1 {
+        return xn_wr_p2(a20, k32, v32);
+    }
     if bk_state_sstore_zh(a20, k32, v32, t32, 0) != IfRes.Ok {
         return 0;
     }
@@ -121,6 +126,11 @@ fn xn_hk_on() -> u64 {
 // xn_wr_h when the caller already proved the slot's parent-state value is
 // zero (x3_put_nonce on a fresh seen entry or an empty ring slot).
 @span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_hz(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
+    // phase 2: the write front, as xn_wr's (one writer per key: xe's
+    // write set, never the record table)
+    if xn_wfront_on() == 1 {
+        return xn_wr_p2(a20, k32, v32);
+    }
     if bk_state_sstore_zh(a20, k32, v32, t32, 1) != IfRes.Ok {
         return 0;
     }
@@ -319,6 +329,11 @@ var xn_gxz: [u8; 96];
 // the answer (0 not yet, 1 still, 2 ask again), with info's words the
 // tuples written and P, the committed ring pointer they hold; tuple j
 // (i + 1 | h | seen[h], 96 bytes). Never waits.
+// Phase 2's general-tier fills on the XP line (xe_gw_d3.tl xg_fill_print).
+fn xn_p2_print() -> u64 {
+    return xg_fill_print();
+}
+
 @total fn xn_ring_dump_has() -> u64 {
     return 1;
 }
@@ -437,6 +452,7 @@ fn xn_p2_set(on: u64) -> u64 {
     xn_p2 = XnP2.Off;
     if on == 1 {
         xn_p2 = XnP2.On;
+        xn_jcan = d3s_env(bufaddr(xn_k_jcan), 11, d3_env_read(), 0);
     }
     return 0;
 }
@@ -471,6 +487,14 @@ fn xn_wfront_on() -> u64 {
     xn_wf_n = wadd(xn_wf_n, 1);
     return XN_NOREC;
 }
+// 1 when the general tier refused the open block (xe_gw_d3.tl xg_refuse):
+// the block's root and seal refuse it (node/state_disk3_xe.tl).
+fn xn_wf_refused() -> u64 {
+    if xn_wfront_on() == 0 {
+        return 0;
+    }
+    return xg_refused();
+}
 // The block driver's close, before xw_unpark and xw_end: the block's kids
 // sealed (their hashed keys made, one keccak256_many batch at a time),
 // so everything downstream reads hashed keys from the key table.
@@ -478,7 +502,15 @@ fn xn_wf_close() -> u64 {
     if xn_wfront_on() == 0 {
         return 0;
     }
-    return xk_hseal(xs_own(XN_WF_SITE));
+    // the general tier's entries (xe_gw_d3.tl xg_emit), after the hot
+    // segment's, into the parked range
+    let o = xs_own(XN_WF_SITE);
+    let b = xw_unpark(o);
+    if b != 0 {
+        xg_emit(o, b);
+        xw_park(b);
+    }
+    return xk_hseal(o);
 }
 
 // Slot k32 of a20 takes v32; h a handle or 0. The record written (a handle
@@ -525,6 +557,23 @@ fn xn_wf_close() -> u64 {
 // only: a key not prefetched is read as before.
 var xn_pfq: u64;                   // keys queued since the last flush
 var xn_pfz: [u8; 32];
+// Under phase 2 (xn_wfront_on): the queued keys' kids, u32 each, filled into
+// the general tier's tip at the flush in one batch (xe_gw_d3.tl
+// xg_fill_many), so the first touches that follow find their cells filled
+// instead of reading the store one key at a time.
+var xn_pfk: [u8; 64512];           // 4 * D3PF_FLUSH
+const XN_PFKB = 64512;
+
+// A queued key's kid (the key interned, pending until the close seals it):
+// 0 when the key table refuses it (the key then fills on first touch).
+@span(a20, 20, k32, 32) fn xn_pf_p2(a20: u64, k32: u64, kind: XsKind) -> u64 {
+    let kid = xk_intern(xs_own(XN_WF_SITE), a20, k32, kind);
+    if kid == 0 || xn_pfq >= D3PF_FLUSH {
+        return 0;
+    }
+    store32(mpt_sl(bufaddr(xn_pfk), XN_PFKB, wmul(xn_pfq, 4), 4), kid);
+    return xn_pf_more();
+}
 
 fn xn_pf_on() -> u64 {
     if d3pf_on == 0 || d3pf_on == 3 || v3t_isown() != 1 {
@@ -537,6 +586,9 @@ fn xn_pf_on() -> u64 {
     if xn_pf_on() == 0 || xn_d3h_holds(a20) == 1 {
         return 0;
     }
+    if xn_wfront_on() == 1 {
+        return xn_pf_p2(a20, k32, XsKind.Slot);
+    }
     xn_pf_start();
     v3k_add(2, a20, k32);
     return xn_pf_more();
@@ -546,6 +598,9 @@ fn xn_pf_on() -> u64 {
     if xn_pf_on() == 0 {
         return 0;
     }
+    if xn_wfront_on() == 1 {
+        return xn_pf_p2(a20, bufaddr(xn_pfz), XsKind.ABal);
+    }
     xn_pf_start();
     v3k_add(1, a20, bufaddr(xn_pfz));
     return xn_pf_more();
@@ -554,6 +609,18 @@ fn xn_pf_on() -> u64 {
 fn xn_pf_flush() -> u64 {
     if xn_pfq == 0 || xn_pf_on() == 0 {
         xn_pfq = 0;
+        return 0;
+    }
+    if xn_wfront_on() == 1 {
+        // the batch's keys read once (d3_fill_ahead's own prefetch) and their
+        // tier cells filled
+        let n = xn_pfq;
+        xn_pfq = 0;
+        if n > D3PF_FLUSH {
+            n = D3PF_FLUSH;
+        }
+        let kn = wmul(n, 4);
+        xg_fill_many(xs_own(XN_WF_SITE), mpt_sl(bufaddr(xn_pfk), XN_PFKB, 0, kn), kn);
         return 0;
     }
     d3_prefetch();
@@ -581,10 +648,48 @@ fn xn_pf_more() -> u64 {
     return 0;
 }
 
+// ---- x3's journal under phase 2 -------------------------------------------------
+// Under phase 2 the general segment's writes go to the general tier's tip
+// (xe_gw_d3.tl), never to disk3's record table, so the record table's
+// journal holds none of them and x3_inv / x3_after1 would keep stale cells.
+// xn_jn / xn_jmark / xn_jent then read the tier's own journal (one entry
+// per write, in write order, truncated by xg_revert): each entry's kid
+// through the key table (xe_st.tl xk_kind, xk_addr, xk_slot). xn_jval and
+// xn_jacct read through bk_state, which phase 2 routes to the tier, so they
+// answer the tip. With phase 2 off nothing here runs.
+// TL_XN_JCAN=1 (canary): the tier's journal reads as empty, the gap this
+// closes, so x3 keeps stale cells; a check that catches it must fail.
+var xn_k_jcan: [u8; 16] = "TL_XN_JCAN=";
+// 1 when the knob is set: read once, when phase 2 switches on (xn_p2_set)
+var xn_jcan: u64;
+fn xn_p2_jn() -> u64 {
+    if xn_jcan == 1 {
+        return 0;
+    }
+    return xg_jlen();
+}
+// Entry i: 1 an account key (its address into a20), 2 a slot (its
+// owner's address into a20, the raw slot key into k32), 0 past it.
+@span(a20, 20, k32, 32) fn xn_p2_jent(i: u64, a20: u64, k32: u64) -> u64 {
+    let kid = xg_jkid(i);
+    if kid == 0 {
+        return 0;
+    }
+    hd_copy(a20, xk_addr(kid), 20);
+    if xk_kind(kid) == XsKind.Slot {
+        hd_copy(k32, xk_slot(kid), 32);
+        return 2;
+    }
+    return 1;
+}
+
 // The open block's journal (store/v3_rt.tl: one record per write, in
 // write order, truncated by a revert): its length.
 fn xn_jn() -> u64 {
     xn_d3_own();
+    if xn_wfront_on() == 1 {
+        return xn_p2_jn();
+    }
     // state.tl's journal holds at most ST_J_CAP (4,194,304) records and its
     // consumers' walks are sized to it; disk3's open block may journal up
     // to V3T_JMAX (8,388,608): halt rather than hand them a longer one
@@ -608,6 +713,11 @@ fn xn_d3_own() -> u64 {
 // (disk3 journals every write, so no new epoch is needed).
 fn xn_jmark() -> u64 {
     xn_d3_own();
+    if xn_wfront_on() == 1 {
+        // every general-tier write is journaled (xe_gw_d3.tl xg_prewrite):
+        // the length is the mark, with no checkpoint on the tier's stack
+        return xg_jlen();
+    }
     return v3t_checkpoint();
 }
 
@@ -616,6 +726,9 @@ fn xn_jmark() -> u64 {
 // into k32), 0 past the journal.
 @span(a20, 20, k32, 32) fn xn_jent(i: u64, a20: u64, k32: u64) -> u64 {
     xn_d3_own();
+    if xn_wfront_on() == 1 {
+        return xn_p2_jent(i, a20, k32);
+    }
     if i >= v3t_jn {
         return 0;
     }
@@ -707,7 +820,18 @@ fn xn_block_close(num: BlockNum, ok: u64) -> u64 {
         xn_bc_rej = wadd(xn_bc_rej, 1);
     }
     xn_bc_num = num;
+    // phase 2: a refused or failed block is undone, never registered
+    if ok != 1 {
+        d3_xe_p2_reject();
+    }
     // the EIP-2935 history key two blocks on read ahead off L (TL_D3E_FVH=1)
     d3_xe_hist(num);
     return 0;
+}
+
+// Phase 2 (TL_XE_D3P2=1, node/state_disk3_xe.tl d3_xe_p2_start): xe's
+// regions mapped and owned before the store opens (xe/xe_in.tl xin_premap).
+// 1 when they are.
+fn xn_p2_regions() -> u64 {
+    return xin_premap();
 }
