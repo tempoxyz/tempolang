@@ -667,7 +667,7 @@ var mv3_arg: [u8; 16];
 }
 
 @trusted("mc harness: the run root's setup with the real v3_rt code") fn mch_setup() -> u64 {
-    v3t_nopop = 1;
+    v3t_nopop = V3tNoPop.NoPop;
     v3t_init(1);
     // tiny indexes (store/drivers/v3_rt_dst.tl's even seeds): A and B, and
     // X and Y, share their home cell

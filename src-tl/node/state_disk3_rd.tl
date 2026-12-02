@@ -461,7 +461,7 @@ fn d3r_start(slot: u64) -> u64 {
     if d3r_on == 1 {
         return 0;
     }
-    v2e_finonly = 1;
+    v2e_finonly = V2eView.FinOnly;
     d3r_lag = 0;
     if d3x_on == D3xRole.Leader {
         d3r_lag = d3s_env(bufaddr(d3r_k_lag), 11, d3_env_read(), 0);

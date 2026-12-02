@@ -75,7 +75,13 @@ var v2x_nch: [u64; 2];            // chunks per index
 @range(16777217) var v2x_nope: u64;
 var v2x_opx: V2Idx;               // the index the open op list is for
 @range(169) var v2x_tcap: u64;     // tests: a chunk a commit rebuilds splits past this many entries (0: V2X_ICAP), so small indexes have chunk edges
-var v2x_ready: u64;
+// The index is set up.
+machine V2xReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v2x_ready: V2xReady;
 var v2x_check: V2On;              // 1 (tests): every applied op list's index checked whole (v2x_chk_all)
 var v2x_nopatch: V2On;            // 1: no chunk patched in place (every touched chunk rebuilt: the reference path)
 // chunk pages a commit replaced or removed (store/v2.tl frees them once
@@ -89,7 +95,7 @@ var v2x_gone: u64;               // V2X_FREEB
 }
 
 @once fn v2x_init() -> u64 {
-    if v2x_ready == 1 {
+    if v2x_ready == V2xReady.Ready {
         return 0;
     }
     v2x_dir = mpt_block(V2X_DIRB, 1);
@@ -100,7 +106,7 @@ var v2x_gone: u64;               // V2X_FREEB
     v2x_ops = mpt_block(V2X_OPB, 1);
     v2x_ope = mpt_block(V2X_EPB, 1);
     v2x_g = mpt_block(V2X_GB, 1);
-    v2x_ready = 1;
+    v2x_ready = V2xReady.Ready;
     return 0;
 }
 

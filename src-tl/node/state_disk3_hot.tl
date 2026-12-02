@@ -619,7 +619,7 @@ fn d3h_tokchk(oh: u64) -> u64 {
 // every ring slot by index, then the seen slot of every hash the ring
 // holds. 1 held, else 0 (not held: d3h_off).
 fn d3h_build() -> u64 {
-    if d3h_mem == 0 || v2_isopen == 0 {
+    if d3h_mem == 0 || v2_isopen == V2Open.Closed {
         d3h_st = 2;
         return 0;
     }
@@ -706,7 +706,7 @@ fn d3h_child(slot: u64, ppid: u64) -> ! {
     v2wd_pdeath(ppid);
     d3h_nice();
     d3h_inbld = D3hRole.Builder;
-    v2e_finonly = 1;
+    v2e_finonly = V2eView.FinOnly;
     sd2r_start(slot);
     let h = d3h_hdr();
     if d3h_build() == 1 {

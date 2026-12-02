@@ -88,7 +88,13 @@ enum V3pPgSt {
 
 sealed V3pPage = v3p_check;
 
-var v3p_ready: u64;
+// The prefetcher is set up.
+machine V3pReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v3p_ready: V3pReady;
 var v3p_ke: u64;                  // V3P_KB
 var v3p_pp: u64;                  // V3P_PB
 var v3p_area: u64;                // V3P_AB
@@ -131,7 +137,7 @@ var v3p_pfbump: u64;              // tests (0 in nodes): 1 the stamp of every pa
 }
 
 @once fn v3p_init() -> u64 {
-    if v3p_ready == 1 {
+    if v3p_ready == V3pReady.Ready {
         return 0;
     }
     v3p_ke = mpt_block(V3P_KB, 1);
@@ -142,7 +148,7 @@ var v3p_pfbump: u64;              // tests (0 in nodes): 1 the stamp of every pa
     v3p_ms = mpt_block(V3P_MB, 1);
     v3p_ml = mpt_block(V3P_MB, 1);
     v3p_md = mpt_block(V3P_MB, 1);
-    v3p_ready = 1;
+    v3p_ready = V3pReady.Ready;
     return 0;
 }
 
@@ -377,7 +383,7 @@ fn v3p_need(i: u64, x: u64, kind: PageKind) -> u64 {
 // 2. Key i against the layers, else the index: answered, or its page named.
 fn v3p_resolve(i: u64) -> u64 {
     let e = v3p_kp(i);
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         pf_w64(e, V3P_KE, 8, V3P_NOSTORE);
         return 0;
     }
@@ -798,7 +804,13 @@ var v3p_side: u64;                // V3P_SB, shared, admission writes
 var v3p_vctl: u64;                // V3P_VB, shared, the validator writes
 var v3p_lw: u64;                  // V3P_LWB, the validator's
 var v3p_lwo: u64;                 // V3P_LOB
-var v3p_sready: u64;
+// The prefetcher's shared ring is set up.
+machine V3pSReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v3p_sready: V3pSReady;
 var v3p_spid: u64;                // the process that maps them: the validator
 var v3p_epoch: u64;               // the validator's (private copy)
 var v3p_sbuf: [u8; 256];          // a probe's copy of an entry
@@ -813,7 +825,7 @@ var v3p_s_notes: u64;
 // The shared regions, mapped before any fork (lib/os.tl os_shm),
 // by the validator.
 @once fn v3p_side_init() -> u64 {
-    if v3p_sready == 1 {
+    if v3p_sready == V3pSReady.Ready {
         return 0;
     }
     v3p_side = os_shm(V3P_SB, 2097152, 78);
@@ -823,7 +835,7 @@ var v3p_s_notes: u64;
     v3p_lw = os_shm(V3P_LWB, 2097152, 78);
     v3p_lwo = os_shm(V3P_LOB, 2097152, 78);
     v3p_spid = v2l_getpid();
-    v3p_sready = 1;
+    v3p_sready = V3pSReady.Ready;
     return 0;
 }
 
@@ -896,7 +908,7 @@ fn v3p_lw_max(o: u64, h: u64, id: V3pHz) -> u64 {
 // their owners, for a wipe), its slots (and their owners' accounts, whose
 // storage roots they change).
 fn v3p_note_layer(l: u64, id: V3pHz) -> u64 {
-    if v3p_sready == 0 {
+    if v3p_sready == V3pSReady.Unset {
         return 0;
     }
     let z = bufaddr(v2l_zero);
@@ -932,7 +944,7 @@ fn v3p_note_layer(l: u64, id: V3pHz) -> u64 {
 // starts may drop the layer at once, so it is noted from the staging). A
 // batch then aborted leaves notes behind: refusals only.
 fn v3p_note_staged() -> u64 {
-    if v3p_sready == 0 {
+    if v3p_sready == V3pSReady.Unset {
         return 0;
     }
     let id = v3p_hz(v2l_next, 0);
@@ -963,7 +975,7 @@ fn v3p_note_staged() -> u64 {
 // The validator, before it pops its top layer: its keys noted at a fresh
 // horizon (v2l_next + 1), above every one a view can hold.
 fn v3p_note_pop() -> u64 {
-    if v3p_sready == 0 || v2l_n == 0 || v3p_pfcanary == 3 {
+    if v3p_sready == V3pSReady.Unset || v2l_n == 0 || v3p_pfcanary == 3 {
         return 0;
     }
     return v3p_note_layer(v2l_n - 1, v3p_hz(v2l_next, 0));
@@ -972,7 +984,7 @@ fn v3p_note_pop() -> u64 {
 // The validator, before it drops every unfinalized layer (v2_unfin_drop):
 // each noted as a pop.
 fn v3p_note_unfin() -> u64 {
-    if v3p_sready == 0 || v3p_pfcanary == 3 {
+    if v3p_sready == V3pSReady.Unset || v3p_pfcanary == 3 {
         return 0;
     }
     let l = v2l_fin;

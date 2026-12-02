@@ -32,7 +32,7 @@ var xn_lrec: u64;
 // else the slot looked up (state_hint_find). 1 when the state answered.
 @span(a20, 20, k32, 32, out32, 32) fn xn_rdh(a20: u64, k32: u64, h: u64, out32: u64) -> u64 {
     xn_lrec = 0;
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return 0;
     }
     let s = 0;
@@ -120,7 +120,7 @@ var xn_lrec: u64;
 // in the big table never reads), so the prefetches in flight are those
 // the reads use. Hints only.
 @span(a20, 20, k32, 32) fn xn_spfb(a20: u64, k32: u64, stage: u64) -> u64 {
-    if st_ready == 0 || st_stab == 0 || st_fetch != 0 || st_scap == 0 {
+    if st_ready == StReady.Unset || st_stab == 0 || st_fetch != 0 || st_scap == 0 {
         return 0;
     }
     let a = st_aget(a20);

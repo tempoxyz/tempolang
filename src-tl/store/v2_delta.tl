@@ -57,7 +57,13 @@ const V2L_PINS = 1024;
 const V2L_NPIN = 64;              // store/v2_merge.tl's V2E_SLOTS
 const V2L_IDS = 8192;
 
-var v2l_ready: u64;
+// The delta layers are set up.
+machine V2lReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v2l_ready: V2lReady;
 var v2l_ar: u64;                  // V2L_ARB
 var v2l_tab: u64;                 // V2L_TB
 @range(4097) var v2l_n: u64;      // live layers, oldest first
@@ -84,16 +90,58 @@ var v2l_wipe: u64;                // v2l_leaves: a wipe hides the pages
 var v2l_ov: u64;                  // V2L_OVB: an iterator's overlay
 var v2l_ov2: u64;                 // V2L_OVB: its merge scratch
 var v2l_nov: u64;
-var v2l_it_on: u64;               // the slot iterator merges the overlay
+// The slot iterator merges the overlay.
+machine V2lIt {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var v2l_it_on: V2lIt;               // the slot iterator merges the overlay
 var v2l_it_i: u64;
-var v2l_it_wiped: u64;
-var v2l_it_ph: u64;               // 1: a page record is held in v2l_it_pr
-var v2l_it_pend: u64;             // 1: the page stream ended
+// The iterated account's storage was wiped in the overlay.
+machine V2lWiped {
+    Kept, Wiped;
+    * -> Kept;
+    * -> Wiped;
+}
+var v2l_it_wiped: V2lWiped;
+// A page record is held in v2l_it_pr.
+machine V2lItHeld {
+    Empty, Held;
+    * -> Empty;
+    * -> Held;
+}
+var v2l_it_ph: V2lItHeld;               // 1: a page record is held in v2l_it_pr
+// The page stream ended.
+machine V2lItEnd {
+    Streaming, Ended;
+    * -> Streaming;
+    * -> Ended;
+}
+var v2l_it_pend: V2lItEnd;             // 1: the page stream ended
 var v2l_it_pr: [u8; 96];          // hslot | value | raw of the held record
-var v2l_ai_on: u64;
+// The account iterator merges the overlay.
+machine V2lAi {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var v2l_ai_on: V2lAi;
 var v2l_ai_i: u64;
-var v2l_ai_ph: u64;
-var v2l_ai_pend: u64;
+// A page record is held.
+machine V2lAiHeld {
+    Empty, Held;
+    * -> Empty;
+    * -> Held;
+}
+var v2l_ai_ph: V2lAiHeld;
+// The page stream ended.
+machine V2lAiEnd {
+    Streaming, Ended;
+    * -> Streaming;
+    * -> Ended;
+}
+var v2l_ai_pend: V2lAiEnd;
 var v2l_ai_addr: [u8; 32];
 var v2l_ai_rec: [u8; 136];
 var v2l_ai_hk: [u8; 32];
@@ -113,7 +161,13 @@ machine V2lTop {
     Veiled -> Shown;
 }
 var v2l_veiled: V2lTop;
-var v2l_rscan: u64;               // 1: a reader that keeps no union (v2l_rd_scan)
+// A reader keeps the union, or scans (v2l_rd_scan).
+machine V2lRscan {
+    Union, Scan;
+    * -> Union;
+    * -> Scan;
+}
+var v2l_rscan: V2lRscan;               // 1: a reader that keeps no union (v2l_rd_scan)
 var v2l_nscan: u64;               // the layer searches its reads made (v2l_acct_scan, v2l_slot_scan), in all
 var v2l_scan_at: u64;             // v2l_nscan at its last view
 var v2l_scan_max: u64;            // v2l_rd_scan_auto's limit (0: none)
@@ -126,7 +180,7 @@ var v2l_scan_avg: u64;            // the searches a view, averaged (each view's 
 }
 
 @once fn v2l_init() -> u64 {
-    if v2l_ready == 1 {
+    if v2l_ready == V2lReady.Ready {
         return 0;
     }
     v2l_ar = os_shm(V2L_ARB, 2097152, 78);
@@ -136,7 +190,7 @@ var v2l_scan_avg: u64;            // the searches a view, averaged (each view's 
     v2l_ov = mpt_block(V2L_OVB, 1);
     v2l_ov2 = mpt_block(V2L_OVB, 1);
     v2lu_init();
-    v2l_ready = 1;
+    v2l_ready = V2lReady.Ready;
     return 0;
 }
 
@@ -377,8 +431,8 @@ fn v2l_it_drop() -> u64 {
     if v2_sit == V2SlotIt.Open {
         v2l_halt(V2L_HALT + 22);
     }
-    v2l_it_on = 0;
-    v2l_ai_on = 0;
+    v2l_it_on = V2lIt.Off;
+    v2l_ai_on = V2lAi.Off;
     return 0;
 }
 
@@ -389,7 +443,7 @@ fn v2l_reset() -> u64 {
     v2l_fin = 0;
     v2lu_na = 0;
     v2lu_ns = 0;
-    v2lu_stale = 0;
+    v2lu_stale = V2luStale.Fresh;
     v2l_off = 0;
     v2l_it_drop();
     if v2l_mine() == 1 {
@@ -411,19 +465,19 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
     if n > V2L_LCAP || fin > n {
         return 1;
     }
-    if v2l_rscan == 1 && v2l_scan_max != 0 {
+    if v2l_rscan == V2lRscan.Scan && v2l_scan_max != 0 {
         let a = v2l_scan_avg;
         v2l_scan_avg = wadd(wsub(a, a / 8), wsub(v2l_nscan, v2l_scan_at) / 8);
         if v2l_scan_avg > v2l_scan_max {
             // v2l_rd_scan_auto: the reads miss too often for a search per
             // layer: the union from here on (rebuilt below)
-            v2l_rscan = 0;
-            v2lu_stale = 1;
+            v2l_rscan = V2lRscan.Union;
+            v2lu_stale = V2luStale.Stale;
             v2l_scan_back = 1;
         }
     }
     v2l_scan_at = v2l_nscan;
-    if v2l_rscan == 1 {
+    if v2l_rscan == V2lRscan.Scan {
         // no union: its reads search the layers one by one (v2l_rd_scan)
         let i = 0;
         while i < n && i < V2L_LCAP fuel V2L_LCAP {
@@ -434,11 +488,11 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
         v2l_fin = fin;
         v2l_off = 0;
         v2l_it_drop();
-        v2lu_stale = 1;
+        v2lu_stale = V2luStale.Stale;
         return 0;
     }
     let ext = 0;
-    if n >= v2l_n && v2l_n <= V2L_LCAP && v2lu_stale == 0 {
+    if n >= v2l_n && v2l_n <= V2L_LCAP && v2lu_stale == V2luStale.Fresh {
         ext = 1;
         let k = 0;
         while k < v2l_n && k < V2L_LCAP fuel V2L_LCAP {
@@ -487,8 +541,8 @@ fn v2l_rd_scan() -> u64 {
     if v2l_mine() == 1 {
         return 0;
     }
-    v2l_rscan = 1;
-    v2lu_stale = 1;
+    v2l_rscan = V2lRscan.Scan;
+    v2lu_stale = V2luStale.Stale;
     return 1;
 }
 
@@ -688,7 +742,7 @@ fn v2l_pop_top() -> u64 {
     }
     // the union is rebuilt at its next use: a binding that drops every
     // kept layer pops several in a row (node/state_disk2.tl sd2_kdrop)
-    v2lu_stale = 1;
+    v2lu_stale = V2luStale.Stale;
     v2l_publish();
     return 0;
 }
@@ -717,7 +771,7 @@ fn v2l_veil() -> u64 {
         return v2l_halt(V2L_HALT + 3);
     }
     v2l_n = v2l_n - 1;
-    v2lu_stale = 1;
+    v2lu_stale = V2luStale.Stale;
     v2l_it_drop();
     v2l_veiled = V2lTop.Veiled;
     return 0;
@@ -730,7 +784,7 @@ fn v2l_unveil() -> u64 {
     v2l_veiled = V2lTop.Shown;
     v2l_n = v2l_n + 1;
     v2l_it_drop();
-    if v2lu_stale == 0 {
+    if v2lu_stale == V2luStale.Fresh {
         return v2lu_add(v2l_n - 1);
     }
     return 0;
@@ -988,7 +1042,7 @@ fn v2l_drop(k: u64) -> u64 {
 // Haddr hk in the layers: 0 not there (the pages answer), 1 it exists
 // (its PF_AR record in store/v2.tl's v2_rec), 2 deleted.
 @span(hk, 32) fn v2l_acct(hk: u64) -> u64 {
-    if v2l_rscan == 1 {
+    if v2l_rscan == V2lRscan.Scan {
         return v2l_acct_scan(hk);
     }
     let p = v2lu_afind(hk);
@@ -1027,7 +1081,7 @@ fn v2l_drop(k: u64) -> u64 {
 // Slot (hk, hs) in the layers: 0 not there, else 1 with its value at out
 // (zero: absent, deleted or wiped).
 @span(hk, 32, hs, 32, out, 32) fn v2l_slot(hk: u64, hs: u64, out: u64) -> u64 {
-    if v2l_rscan == 1 {
+    if v2l_rscan == V2lRscan.Scan {
         return v2l_slot_scan(hk, hs, out);
     }
     let p = v2lu_slo(hk, v2_k8(hs));
@@ -1179,7 +1233,7 @@ fn v2l_merge_older(n: u64, m: u64) -> u64 {
 // wiped the owner, so the pages hold none of its leaves. Arrays 0 and 1
 // are scratch.
 @span(owner, 32) fn v2l_leaves(x: V2Idx, owner: u64, lo8: u64, hi8: u64) -> u64 {
-    if v2l_canary == 1 || v2l_rscan == 1 {
+    if v2l_canary == 1 || v2l_rscan == V2lRscan.Scan {
         return v2l_leaves_scan(x, owner, lo8, hi8);
     }
     v2l_wipe = 0;
@@ -1416,19 +1470,19 @@ fn v2l_ov_merge(n: u64, m: u64, koff: u64) -> u64 {
 // v2l_ov sorted by hslot; v2l_it_wiped 1 when a layer wiped it. 1 when
 // the layers touch the owner at all, else 0 (the pages answer alone).
 @span(hk, 32) fn v2l_it_slots(hk: u64) -> u64 {
-    v2l_it_on = 0;
+    v2l_it_on = V2lIt.Off;
     if v2l_on() == 0 {
         return 0;
     }
     v2l_init();
-    v2l_it_wiped = 0;
+    v2l_it_wiped = V2lWiped.Kept;
     let lo = 0;
     let touched = 0;
     let l = v2l_n;
     while l > 0 fuel V2L_LCAP {
         l = l - 1;
         if v2l_wiped(l, hk) == 1 {
-            v2l_it_wiped = 1;
+            v2l_it_wiped = V2lWiped.Wiped;
             touched = 1;
             lo = l;
             break;
@@ -1475,9 +1529,9 @@ fn v2l_ov_merge(n: u64, m: u64, koff: u64) -> u64 {
     }
     v2l_nov = n;
     v2l_it_i = 0;
-    v2l_it_ph = 0;
-    v2l_it_pend = 0;
-    v2l_it_on = 1;
+    v2l_it_ph = V2lItHeld.Empty;
+    v2l_it_pend = V2lItEnd.Streaming;
+    v2l_it_on = V2lIt.On;
     return 1;
 }
 
@@ -1489,39 +1543,39 @@ var v2l_it_lhs: [u8; 32];
 @span(kout, 32, vout, 32) fn v2l_it_next(kout: u64, vout: u64) -> u64 {
     let pr = bufaddr(v2l_it_pr);
     let it = 0;
-    while v2l_it_on == 1 && it < 4294967296 fuel 4294967296 {
+    while v2l_it_on == V2lIt.On && it < 4294967296 fuel 4294967296 {
         it = it + 1;
-        if v2l_it_ph == 0 && v2l_it_pend == 0 && v2l_it_wiped == 0 {
+        if v2l_it_ph == V2lItHeld.Empty && v2l_it_pend == V2lItEnd.Streaming && v2l_it_wiped == V2lWiped.Kept {
             if v2_next_page(mpt_sl(pr, 96, 64, 32), mpt_sl(pr, 96, 32, 32)) == 1 {
                 std_bytes_cp32(pr, bufaddr(v2_it_hs));
-                v2l_it_ph = 1;
+                v2l_it_ph = V2lItHeld.Held;
             } else {
-                v2l_it_pend = 1;
+                v2l_it_pend = V2lItEnd.Ended;
             }
         }
         let ov = 0;
         if v2l_it_i < v2l_nov {
             ov = 1;
         }
-        if v2l_it_ph == 0 && ov == 0 {
-            v2l_it_on = 0;
+        if v2l_it_ph == V2lItHeld.Empty && ov == 0 {
+            v2l_it_on = V2lIt.Off;
             return 0;
         }
         let c = 2;
-        if v2l_it_ph == 1 && ov == 1 {
+        if v2l_it_ph == V2lItHeld.Held && ov == 1 {
             c = pf_cmp(pr, mpt_sl(v2l_ovp(0, v2l_it_i), V2L_OVE, 32, 32));
-        } else if v2l_it_ph == 1 {
+        } else if v2l_it_ph == V2lItHeld.Held {
             c = 0;
         }
         if c == 0 {
-            v2l_it_ph = 0;
+            v2l_it_ph = V2lItHeld.Empty;
             std_bytes_cp32(kout, mpt_sl(pr, 96, 64, 32));
             std_bytes_cp32(vout, mpt_sl(pr, 96, 32, 32));
             std_bytes_cp32(bufaddr(v2l_it_lhs), pr);
             return 1;
         }
         if c == 1 {
-            v2l_it_ph = 0;
+            v2l_it_ph = V2lItHeld.Empty;
         }
         let r = v2l_ovp(0, v2l_it_i);
         v2l_it_i = wadd(v2l_it_i, 1);
@@ -1538,7 +1592,7 @@ var v2l_it_lhs: [u8; 32];
 // Every account in the layers (newest wins) as V2L_AE entries in v2l_ov
 // sorted by haddr. 1 when there are any, else 0.
 fn v2l_it_accts() -> u64 {
-    v2l_ai_on = 0;
+    v2l_ai_on = V2lAi.Off;
     if v2l_on() == 0 {
         return 0;
     }
@@ -1576,9 +1630,9 @@ fn v2l_it_accts() -> u64 {
     }
     v2l_nov = n;
     v2l_ai_i = 0;
-    v2l_ai_ph = 0;
-    v2l_ai_pend = 0;
-    v2l_ai_on = 1;
+    v2l_ai_ph = V2lAiHeld.Empty;
+    v2l_ai_pend = V2lAiEnd.Streaming;
+    v2l_ai_on = V2lAi.On;
     return 1;
 }
 
@@ -1589,38 +1643,38 @@ fn v2l_it_accts() -> u64 {
     let pd = bufaddr(v2l_ai_rec);
     let ph = bufaddr(v2l_ai_hk);
     let it = 0;
-    while v2l_ai_on == 1 && it < 4294967296 fuel 4294967296 {
+    while v2l_ai_on == V2lAi.On && it < 4294967296 fuel 4294967296 {
         it = it + 1;
-        if v2l_ai_ph == 0 && v2l_ai_pend == 0 {
+        if v2l_ai_ph == V2lAiHeld.Empty && v2l_ai_pend == V2lAiEnd.Streaming {
             if v2_next_account_page(mpt_sl(pa, 32, 0, 20), pd) == 1 {
                 std_bytes_cp32(ph, bufaddr(v2_ai_hk));
-                v2l_ai_ph = 1;
+                v2l_ai_ph = V2lAiHeld.Held;
             } else {
-                v2l_ai_pend = 1;
+                v2l_ai_pend = V2lAiEnd.Ended;
             }
         }
         let ov = 0;
         if v2l_ai_i < v2l_nov {
             ov = 1;
         }
-        if v2l_ai_ph == 0 && ov == 0 {
-            v2l_ai_on = 0;
+        if v2l_ai_ph == V2lAiHeld.Empty && ov == 0 {
+            v2l_ai_on = V2lAi.Off;
             return 0;
         }
         let c = 2;
-        if v2l_ai_ph == 1 && ov == 1 {
+        if v2l_ai_ph == V2lAiHeld.Held && ov == 1 {
             c = pf_cmp(ph, mpt_sl(v2l_ovp(0, v2l_ai_i), V2L_OVE, 0, 32));
-        } else if v2l_ai_ph == 1 {
+        } else if v2l_ai_ph == V2lAiHeld.Held {
             c = 0;
         }
         if c == 0 {
-            v2l_ai_ph = 0;
+            v2l_ai_ph = V2lAiHeld.Empty;
             rlp_copy_from(aout, 20, 0, pa, 32, 0, 20);
             rlp_copy_from(dst, 136, 0, pd, 136, 0, 136);
             return 1;
         }
         if c == 1 {
-            v2l_ai_ph = 0;
+            v2l_ai_ph = V2lAiHeld.Empty;
         }
         let e = v2l_ovp(0, v2l_ai_i);
         v2l_ai_i = wadd(v2l_ai_i, 1);
@@ -1671,30 +1725,42 @@ var v2lu_s: u64;                  // V2LU_B: slot references
 var v2lu_s2: u64;
 @range(8388609) var v2lu_na: u64;
 @range(8388609) var v2lu_ns: u64;
-var v2lu_ready: u64;
+// The union is set up.
+machine V2luReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v2lu_ready: V2luReady;
 @range(2) var v2lu_ac: u64;       // which account array is the union (0 a, 1 a2)
 @range(2) var v2lu_sc: u64;       // which slot array (0 s, 1 s2)
 var v2lu_adds: u64;
 var v2lu_rebuilds: u64;
-var v2lu_stale: u64;              // 1: layers were popped since the union was built
+// Layers were popped since the union was built.
+machine V2luStale {
+    Fresh, Stale;
+    * -> Fresh;
+    * -> Stale;
+}
+var v2lu_stale: V2luStale;              // 1: layers were popped since the union was built
 
 // The union as the live layers make it (rebuilt when a pop left it stale).
 fn v2lu_fresh() -> u64 {
-    if v2lu_stale == 1 {
+    if v2lu_stale == V2luStale.Stale {
         v2lu_rebuild();
     }
     return 0;
 }
 
 @once fn v2lu_init() -> u64 {
-    if v2lu_ready == 1 {
+    if v2lu_ready == V2luReady.Ready {
         return 0;
     }
     v2lu_a = mpt_block(V2LU_B, 1);
     v2lu_a2 = mpt_block(V2LU_B, 1);
     v2lu_s = mpt_block(V2LU_B, 1);
     v2lu_s2 = mpt_block(V2LU_B, 1);
-    v2lu_ready = 1;
+    v2lu_ready = V2luReady.Ready;
     return 0;
 }
 
@@ -1974,7 +2040,7 @@ fn v2lu_add(l: u64) -> u64 {
 
 // The union rebuilt from the live layers.
 fn v2lu_rebuild() -> u64 {
-    v2lu_stale = 0;
+    v2lu_stale = V2luStale.Fresh;
     v2lu_na = 0;
     v2lu_ns = 0;
     let l = 0;
@@ -2049,7 +2115,7 @@ fn v2lu_rebuild() -> u64 {
 // process forked now may search its copy (node/state_disk2_rd.tl
 // sd2r_keep) without rebuilding it.
 @total fn v2lu_is_fresh() -> u64 {
-    if v2lu_ready == 1 && v2lu_stale == 0 && v2l_rscan == 0 && v2l_veiled == V2lTop.Shown && v2l_off == 0 {
+    if v2lu_ready == V2luReady.Ready && v2lu_stale == V2luStale.Fresh && v2l_rscan == V2lRscan.Union && v2l_veiled == V2lTop.Shown && v2l_off == 0 {
         return 1;
     }
     return 0;

@@ -70,8 +70,20 @@ session Blk {
     WalApplied -> Applied by v2b_land;
 }
 
-var v2w_ready: u64;
-var v2w_on: u64;                  // 1: a WAL is open (v2w_open)
+// The WAL buffers are set up.
+machine V2wReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v2w_ready: V2wReady;
+// A WAL is open (v2w_open).
+machine V2wOn {
+    Closed, Open;
+    * -> Closed;
+    * -> Open;
+}
+var v2w_on: V2wOn;                  // 1: a WAL is open (v2w_open)
 var v2w_buf: u64;                 // V2W_BUFB
 var v2w_buf2: u64;                // V2W_BUFB: a record's second copy (v2w_read_mend)
 var v2w_map: u64;                 // V2W_MAPB
@@ -106,13 +118,13 @@ var v2w_prewrite: u64;            // 1: a fresh WAL's ring is written with zeros
 var v2w_syncs: u64;
 
 @once fn v2w_init() -> u64 {
-    if v2w_ready == 1 {
+    if v2w_ready == V2wReady.Ready {
         return 0;
     }
     v2w_buf = mpt_block(V2W_BUFB, 1);
     v2w_buf2 = mpt_block(V2W_BUFB, 1);
     v2w_map = mpt_block(V2W_MAPB, 1);
-    v2w_ready = 1;
+    v2w_ready = V2wReady.Ready;
     return 0;
 }
 
@@ -424,7 +436,7 @@ fn v2w_stage() -> u64 {
 
 // The staged batch is block's writes.
 fn v2b_built(block: u64) -> Built {
-    if v2_isopen == 0 || v2w_on == 0 {
+    if v2_isopen == V2Open.Closed || v2w_on == V2wOn.Closed {
         v2w_rc = 12;
         return 0;
     }
@@ -434,7 +446,7 @@ fn v2b_built(block: u64) -> Built {
 
 // Its root (the pending one when nothing was staged since).
 fn v2b_root(b: Built) -> Rooted {
-    if v2_pending == 0 || v2_root_ver != v2_stage_ver {
+    if v2_pending == V2Pend.Staged || v2_root_ver != v2_stage_ver {
         let rc = v2_root_pending(bufaddr(v2w_root));
         if rc != 0 {
             v2w_rc = rc;
@@ -586,7 +598,7 @@ fn v2b_apply_do() -> u64 {
     v2_blk = v2w_block;
     std_bytes_cp32(bufaddr(v2_root_c), bufaddr(v2w_root));
     v2_nbkt = 0;
-    v2_pending = 0;
+    v2_pending = V2Pend.Staged;
     v2_abort();
     return 1;
 }
@@ -598,7 +610,7 @@ fn v2b_apply_do() -> u64 {
 // finalized with a given root since the open: v2_finalize_given), or the
 // merger's code.
 fn v2_finalize(block: u64) -> u64 {
-    if v2g_on == 1 {
+    if v2g_on == V2gOn.Given {
         // given roots since the open: the summaries are the superblock's
         return 17;
     }
@@ -690,10 +702,22 @@ const V2G_HDR = 128;
 const V2G_SRE = 72;                   // a storage-root record: hashed owner 32 | root 32 | exists u64 (r3's R3_SRE)
 const V2G_SRCAP = 1048576;            // records read (r3: R3_SRCAP a worker, 16 workers)
 const V2G_XB = 1241518080;            // V2G_HDR + V2_UCAP * (V2K_SE + V2_VE), rounded up to a page
-var v2g_on: u64;                  // 1: this process finalized with a given root (or settled) since the open
+// This process finalized with a given root (or settled) since the open.
+machine V2gOn {
+    Off, Given;
+    * -> Off;
+    * -> Given;
+}
+var v2g_on: V2gOn;                  // 1: this process finalized with a given root (or settled) since the open
 var v2g_jx: u64;                  // v2g_on at the newest merge's fork: its child exports, its adoption imports
 var v2g_xb: u64;                  // 0, or the merger's export (shared, mapped before the first fork)
-var v2g_xk: u64;                  // 1 (tests): an in-line merge exports, undoes and imports its changes
+// Tests: an in-line merge exports, undoes and imports its changes.
+machine V2gXk {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var v2g_xk: V2gXk;                  // 1 (tests): an in-line merge exports, undoes and imports its changes
 var v2g_canary: u64;              // tests: 1 the adoption (or the in-line import) skips the summaries, 3 a wiped owner's trie kept, 5 the merge makes and deepens no trie, 6 the adoption loads no trie the merge made, 7 the adoption keeps a trie the merge made again at its depth, 8 v2_finalize_given turns given mode on before the steps that can fail
 var v2g_mk: u64;                  // 1 while a given-roots merge writes: its commit makes and deepens tries (v2_commit_tries)
 var v2g_loads: u64;               // tries an adoption loaded from the new superblock's TT pages
@@ -727,7 +751,7 @@ fn v2g_init() -> u64 {
 @span(srs, srn) fn v2g_fill(srs: u64, srn: u64) -> u64 {
     v2_undo();
     v2_undo_on = 0;
-    v2_pending = 0;
+    v2_pending = V2Pend.Staged;
     v2_sort_staged();
     let q = 0;
     while q < v2_nsa && q < V2_SACAP fuel V2_SACAP {
@@ -946,10 +970,10 @@ var v2g_krefused: u64;            // keeps refused: a storage root unknown
 // (9, as v2_keep_root1). 0, or 8, 19 (as v2g_fill), 9, 12, 17 (not under
 // given roots).
 @span(root, 32, srs, srn) fn v2_keep_given(block: u64, root: StateRoot, srs: u64, srn: u64) -> u64 {
-    if v2_isopen == 0 || v2w_on == 0 {
+    if v2_isopen == V2Open.Closed || v2w_on == V2wOn.Closed {
         return 12;
     }
-    if v2g_on == 0 {
+    if v2g_on == V2gOn.Off {
         return 17;
     }
     let k = v2_unfin();
@@ -987,7 +1011,7 @@ var v2g_krefused: u64;            // keeps refused: a storage root unknown
     v2u_marks[3 * k + 2] = f0;
     v2_undo_on = 0;
     v2_seg_base();
-    v2_pending = 0;
+    v2_pending = V2Pend.Staged;
     v2_abort();
     v2u_keeps = wadd(v2u_keeps, 1);
     v2g_keeps = wadd(v2g_keeps, 1);
@@ -1040,7 +1064,7 @@ fn v2b_apply_given(f: WalSync) -> WalApplied {
     v2g_drop_wiped();
     v2_blk = v2w_block;
     std_bytes_cp32(bufaddr(v2_root_c), bufaddr(v2w_root));
-    v2_pending = 0;
+    v2_pending = V2Pend.Staged;
     v2_abort();
     v2g_fins = wadd(v2g_fins, 1);
     return 1;
@@ -1084,7 +1108,7 @@ fn v2g_after() -> u64 {
         return v2w_rc;
     }
     if v2g_canary == 8 {
-        v2g_on = 1;
+        v2g_on = V2gOn.Given;
     }
     let r = v2b_given(b, root, srs, srn);
     if r == 0 {
@@ -1098,7 +1122,7 @@ fn v2g_after() -> u64 {
     // roots disagree with (v2b_given) or a record that does not fit
     // (v2b_log) leaves it as it was, so a plain v2_finalize is still taken
     // and no merge exports for it (v2m_start's v2g_jx)
-    v2g_on = 1;
+    v2g_on = V2gOn.Given;
     let f = v2b_send(l);
     if f == 0 {
         return 2;
@@ -1123,7 +1147,7 @@ fn v2g_after() -> u64 {
 // layers); it turns given mode on. 0, or 6 (writes staged), 12, 15, or a
 // merge's code.
 fn v2_given_settle() -> u64 {
-    if v2_isopen == 0 || v2w_on == 0 {
+    if v2_isopen == V2Open.Closed || v2w_on == V2wOn.Closed {
         return 12;
     }
     if v2_unfin() != 0 {
@@ -1138,7 +1162,7 @@ fn v2_given_settle() -> u64 {
     // adoption imports the summaries). A failed settle leaves it on: a merge
     // forked here may still be adopted, and importing its summaries over a
     // plain process's newer ones would move them back
-    v2g_on = 1;
+    v2g_on = V2gOn.Given;
     v2f_clear();
     let rc = v2m_poll(1);
     if rc != 0 {
@@ -1720,12 +1744,12 @@ fn v2w_read_copy(at: u64, seq: u64) -> u64 {
         v2_close();
         return 7;
     }
-    v2w_on = 1;
+    v2w_on = V2wOn.Open;
     v2e_init();
     // the owner run's counters (store/v2_nrun.tl v2nr_open), before anything forks
     v2nr_open();
     v2k_init();
-    v2g_on = 0;
+    v2g_on = V2gOn.Off;
     v2f_clear();
     v2k_dfr = 0;
     if v2_wal_id == 0 {
@@ -1783,7 +1807,7 @@ fn v2w_drop() -> u64 {
     v2m_nrt = 0;
     v2l_reset();
     v2wd_close();
-    v2w_on = 0;
+    v2w_on = V2wOn.Closed;
     v2_close();
     return 0;
 }
@@ -1792,7 +1816,7 @@ fn v2w_drop() -> u64 {
 // nothing the superblock does not cover).
 fn v2w_close() -> u64 {
     let rc = 0;
-    if v2w_on == 1 && v2_isopen == 1 {
+    if v2w_on == V2wOn.Open && v2_isopen == V2Open.Open {
         v2_abort();
         v2_unfin_drop();
         rc = v2m_poll(1);
@@ -1895,18 +1919,18 @@ fn v2_unfin_block(i: u64) -> u64 {
 // 0, or 9 (no valid pending root, no room, or a wipe: such a batch is
 // finalized from staging), 12.
 fn v2_keep_root(block: u64) -> u64 {
-    if v2k_xk != V2kXk.Off && v2_pending == 1 && v2_root_ver == v2_stage_ver && v2_isopen == 1 && v2w_on == 1 {
+    if v2k_xk != V2kXk.Off && v2_pending == V2Pend.Rooted && v2_root_ver == v2_stage_ver && v2_isopen == V2Open.Open && v2w_on == V2wOn.Open {
         return v2_keep_xk(block);
     }
     return v2_keep_root1(block);
 }
 
 fn v2_keep_root1(block: u64) -> u64 {
-    if v2_isopen == 0 || v2w_on == 0 {
+    if v2_isopen == V2Open.Closed || v2w_on == V2wOn.Closed {
         return 12;
     }
     let k = v2_unfin();
-    if k >= V2U_MAX || v2_pending == 0 || v2_root_ver != v2_stage_ver {
+    if k >= V2U_MAX || v2_pending == V2Pend.Staged || v2_root_ver != v2_stage_ver {
         return 9;
     }
     // no wipe is kept: a wipe of an owner with a trie drops the trie only at
@@ -1932,7 +1956,7 @@ fn v2_keep_root1(block: u64) -> u64 {
     v2u_marks[3 * k + 2] = f0;
     v2_undo_on = 0;
     v2_seg_base();
-    v2_pending = 0;
+    v2_pending = V2Pend.Staged;
     v2_abort();
     v2u_keeps = wadd(v2u_keeps, 1);
     return 0;
@@ -2061,7 +2085,7 @@ fn v2k_init() -> u64 {
 // when there is no valid pending root, they do not fit, or a changed LEAF's
 // value is not loaded (the node roots it itself then).
 fn v2_seg_export(block: u64, h: u64) -> u64 {
-    if v2_isopen == 0 || v2_pending == 0 || v2_root_ver != v2_stage_ver {
+    if v2_isopen == V2Open.Closed || v2_pending == V2Pend.Staged || v2_root_ver != v2_stage_ver {
         return 0;
     }
     let out = v2_seg_buf(h);
@@ -2186,7 +2210,7 @@ fn v2_seg_check(block: u64, h: u64) -> u64 {
 }
 
 fn v2_keep_import(block: u64, h: u64) -> u64 {
-    if v2_isopen == 0 || v2w_on == 0 {
+    if v2_isopen == V2Open.Closed || v2w_on == V2wOn.Closed {
         return 12;
     }
     if v2_seg_check(block, h) != 0 {
@@ -2196,7 +2220,7 @@ fn v2_keep_import(block: u64, h: u64) -> u64 {
     let ns = pf_r64(p, V2K_HALF, 8);
     let na = pf_r64(p, V2K_HALF, 16);
     v2_undo();
-    v2_pending = 0;
+    v2_pending = V2Pend.Staged;
     v2_sort_staged();
     let o = V2K_HDR;
     let q = 0;
@@ -2237,7 +2261,7 @@ fn v2_keep_import(block: u64, h: u64) -> u64 {
     }
     v2_acct_n = pf_r64(p, V2K_HALF, 24);
     std_bytes_cp32(bufaddr(v2_pend_root), mpt_sl(p, V2K_HALF, 32, 32));
-    v2_pending = 1;
+    v2_pending = V2Pend.Rooted;
     v2_root_ver = v2_stage_ver;
     v2k_imports = wadd(v2k_imports, 1);
     return v2_keep_root1(block);
@@ -2305,7 +2329,7 @@ fn v2k_acct_pass() -> u64 {
 // root: 0, or 9 (a layer already waits, no room, a wipe: root it as
 // before), 12.
 fn v2_keep_defer(block: u64) -> u64 {
-    if v2_isopen == 0 || v2w_on == 0 {
+    if v2_isopen == V2Open.Closed || v2w_on == V2wOn.Closed {
         return 12;
     }
     let k = v2_unfin();
@@ -2322,7 +2346,7 @@ fn v2_keep_defer(block: u64) -> u64 {
     }
     v2_undo();
     v2_undo_on = 0;
-    v2_pending = 0;
+    v2_pending = V2Pend.Staged;
     v2_sort_staged();
     v2k_acct_pass();
     let n0 = v2_ubn;
@@ -2369,7 +2393,7 @@ fn v2_keep_defer(block: u64) -> u64 {
 // export does not fit it (nothing changed: root it here).
 fn v2_keep_attach(block: u64, h: u64) -> u64 {
     let k = v2k_dfr;
-    if k == 0 || k != v2_unfin() || v2k_dblk != block || v2_nun != v2_ubn || v2_isopen == 0 {
+    if k == 0 || k != v2_unfin() || v2k_dblk != block || v2_nun != v2_ubn || v2_isopen == V2Open.Closed {
         return 9;
     }
     let l = wadd(v2l_fcount(), k - 1);
@@ -2510,7 +2534,7 @@ fn v2_keep_attach(block: u64, h: u64) -> u64 {
 // The root at out: 0, or 9 when no layer of block waits or its batch cannot
 // be staged, rooted or exported here (nothing kept changed), 12.
 @span(out, 32) fn v2_root_waiting(block: u64, h: u64, out: u64) -> u64 {
-    if v2_isopen == 0 || v2w_on == 0 {
+    if v2_isopen == V2Open.Closed || v2w_on == V2wOn.Closed {
         return 12;
     }
     let k = v2k_dfr;
@@ -2598,7 +2622,7 @@ fn v2_keep_xk(block: u64) -> u64 {
 // account's fields and op, the codes, the metadata), sorted: 0, or 9 when
 // the view names none or the staging is full.
 fn v2_stage_pending() -> u64 {
-    if v2_isopen == 0 || v2e_pend == 0 {
+    if v2_isopen == V2Open.Closed || v2e_pend == 0 {
         return 9;
     }
     return v2_stage_layer(v2e_pend - 1);
@@ -2609,7 +2633,7 @@ fn v2_stage_pending() -> u64 {
 // the layers below it), sorted: 0, or 9 when the table's slot holds another
 // layer or the staging is full.
 fn v2_stage_layer(id: u64) -> u64 {
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 9;
     }
     v2_abort();
@@ -2697,7 +2721,7 @@ fn v2_stage_layer(id: u64) -> u64 {
 // dropped either way.
 fn v2_keep_mirror(block: u64) -> u64 {
     let k = v2k_mk;
-    if k >= V2U_MAX || v2_pending == 0 || v2_root_ver != v2_stage_ver {
+    if k >= V2U_MAX || v2_pending == V2Pend.Staged || v2_root_ver != v2_stage_ver {
         v2_abort();
         return 9;
     }
@@ -2716,7 +2740,7 @@ fn v2_keep_mirror(block: u64) -> u64 {
     v2k_mk = k + 1;
     v2_undo_on = 0;
     v2_seg_base();
-    v2_pending = 0;
+    v2_pending = V2Pend.Staged;
     v2_abort();
     return 0;
 }
@@ -3016,7 +3040,7 @@ fn v2_finalize_kept(block: u64) -> u64 {
     if s == 0 {
         return 2;
     }
-    if v2g_on == 1 {
+    if v2g_on == V2gOn.Given {
         v2g_bk_final(block);
     }
     let rc = v2m_after();

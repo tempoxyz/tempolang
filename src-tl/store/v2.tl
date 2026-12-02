@@ -121,8 +121,20 @@ const V2_SOB = 33554432;          // sorted staged slot ids (u32), and a temp
 const V2_PSET = 8388608;          // a page set (pids) for open's free map: bitmap bytes
 const V2_NONE = 18446744073709551615;
 
-var v2_ready: u64;
-var v2_isopen: u64;
+// V2's buffers are set up.
+machine V2Ready {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v2_ready: V2Ready;
+// A v2 store is open.
+machine V2Open {
+    Closed, Open;
+    * -> Closed;
+    * -> Open;
+}
+var v2_isopen: V2Open;
 var v2_soft: u64;                 // 1: corruption is reported, not fatal (the DST)
 // Canaries (tests/store/v2_dst.sh: each must be caught): 1 no fsync
 // before the superblock, 2 a staged slot delete ignored by the bucket
@@ -194,7 +206,13 @@ var v2_itb: u64;                  // 1048576: the iterator's decoded page
 var v2_dbk: u64;                  // 16 MiB: u32 dirty bucket ids
 var v2_mr: u64;                   // V2_MRB: merged records of one page or owner
 var v2_mpl: u64;                  // 4 MiB: the meta chain's page ids (u32)
-var v2_pending: u64;              // 1: the staged writes' root is computed
+// The staged writes: root not computed yet, or computed.
+machine V2Pend {
+    Staged, Rooted;
+    * -> Staged;
+    * -> Rooted;
+}
+var v2_pending: V2Pend;              // 1: the staged writes' root is computed
 var v2_pend_root: [u8; 32];
 var v2_stage_ver: u64;            // bumps with every staged write
 var v2_root_ver: u64;             // v2_stage_ver when the pending root was computed
@@ -210,12 +228,24 @@ var v2_pay: u64;                  // 66 levels x 600: branch payloads
 var v2_nodeb: [u8; 640];
 var v2_hpb: [u8; 48];
 // iteration
-var v2_it_on: u64;
+// A slot iteration runs.
+machine V2It {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var v2_it_on: V2It;
 var v2_it_pos: u64;
 var v2_it_i: u64;
 var v2_it_n: u64;
 var v2_it_own: [u8; 32];
-var v2_ai_on: u64;
+// An account iteration runs.
+machine V2Ai {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var v2_ai_on: V2Ai;
 var v2_ai_pos: u64;
 var v2_ai_i: u64;
 var v2_ai_n: u64;
@@ -259,7 +289,7 @@ var v2_rehash: Len;
 }
 
 @once fn v2_setup() -> u64 {
-    if v2_ready == 1 {
+    if v2_ready == V2Ready.Ready {
         return 0;
     }
     v2x_init();
@@ -315,7 +345,7 @@ var v2_rehash: Len;
     v2_pcf = mpt_block(V2_PCT, 1);
     // shared: every process forked from here sees the page writes' bumps
     v2_pcs = v2r_shm(V2_PSB);
-    v2_ready = 1;
+    v2_ready = V2Ready.Ready;
     return 0;
 }
 
@@ -1788,7 +1818,7 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
 }
 
 @span(addr, 20, dst, 136) fn v2_account(addr: u64, dst: u64) -> u64 {
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 0;
     }
     st_keccak256(addr, 20, bufaddr(v2_hk));
@@ -1958,7 +1988,7 @@ var v2q_xmax: u64;
     return j;
 }
 @span(hk, 32, tab, tb, vals, vb) fn v2q_scan(hk: u64, tab: u64, tb: u64, vals: u64, vb: u64) -> u64 {
-    if v2_isopen == 0 || v2q_db == 0 {
+    if v2_isopen == V2Open.Closed || v2q_db == 0 {
         return V2_NONE;
     }
     let found = 0;
@@ -2032,7 +2062,7 @@ var v2q_xmax: u64;
 // above it skipped (STATE_FILES=disk3's stored-storage check: a kept layer
 // of another fork must not answer). 1 with the record at dst, or 0.
 @span(addr, 20, dst, 136) fn v2_account_fin(addr: u64, dst: u64) -> u64 {
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 0;
     }
     let hk = bufaddr(v2_hk);
@@ -2080,7 +2110,7 @@ var v2q_xmax: u64;
 // v2_slot's read of owner v2_hk's slot v2_key (both hashed).
 @span(out, 32) fn v2_slot_k(out: u64) -> u64 {
     std_bytes_zero32(out);
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 0;
     }
     let hk = bufaddr(v2_hk);
@@ -2237,13 +2267,13 @@ var v2_sit: V2SlotIt;
         v2_halt(V2_HALT + 17);
     }
     v2_sit = V2SlotIt.Open;
-    v2_it_on = 0;
-    if v2_isopen == 1 {
+    v2_it_on = V2It.Off;
+    if v2_isopen == V2Open.Open {
         st_keccak256(addr, 20, bufaddr(v2_it_own));
         v2_it_pos = v2_first(V2Idx.Fs, v2_k8(bufaddr(v2_it_own)));
         v2_it_i = 0;
         v2_it_n = 0;
-        v2_it_on = 1;
+        v2_it_on = V2It.On;
         v2l_it_slots(bufaddr(v2_it_own));
     }
     return 1;
@@ -2251,8 +2281,8 @@ var v2_sit: V2SlotIt;
 
 // The iteration closed: the next v2_slots_iter may open one.
 fn v2_slots_end(t: SlotsOpen) -> u64 {
-    v2_it_on = 0;
-    v2l_it_on = 0;
+    v2_it_on = V2It.Off;
+    v2l_it_on = V2lIt.Off;
     v2_sit = V2SlotIt.Idle;
     return 0;
 }
@@ -2262,7 +2292,7 @@ fn v2_slots_end(t: SlotsOpen) -> u64 {
 // delta layer keeps every slot's raw key) and value; 1, or 0 at the end.
 // v2_next_hs then names its hashed slot.
 @span(kout, 32, vout, 32) fn v2_next(t: SlotsOpen, kout: u64, vout: u64) -> u64 {
-    if v2l_it_on == 1 {
+    if v2l_it_on == V2lIt.On {
         return v2l_it_next(kout, vout);
     }
     return v2_next_page(kout, vout);
@@ -2271,7 +2301,7 @@ fn v2_slots_end(t: SlotsOpen) -> u64 {
 // The hslot of the slot v2_next returned last (with or without slot
 // preimages), into out.
 @span(out, 32) fn v2_next_hs(out: u64) -> u64 {
-    if v2l_it_on == 1 {
+    if v2l_it_on == V2lIt.On {
         std_bytes_cp32(out, bufaddr(v2l_it_lhs));
         return 0;
     }
@@ -2282,7 +2312,7 @@ fn v2_slots_end(t: SlotsOpen) -> u64 {
 // The next slot on the pages alone (its hslot in v2_it_hs).
 @span(kout, 32, vout, 32) fn v2_next_page(kout: u64, vout: u64) -> u64 {
     let it = 0;
-    while v2_it_on == 1 && it < 4294967296 fuel 4294967296 {
+    while v2_it_on == V2It.On && it < 4294967296 fuel 4294967296 {
         it = it + 1;
         if v2_it_i < v2_it_n {
             let r = v2_itr(v2_it_i);
@@ -2293,22 +2323,22 @@ fn v2_slots_end(t: SlotsOpen) -> u64 {
             return 1;
         }
         if v2_it_pos == V2X_NONE {
-            v2_it_on = 0;
+            v2_it_on = V2It.Off;
             return 0;
         }
         let e = v2x_at(V2Idx.Fs, v2_it_pos);
         if v2x_k1(e) != v2_k8(bufaddr(v2_it_own)) {
-            v2_it_on = 0;
+            v2_it_on = V2It.Off;
             return 0;
         }
         let pg = v2_pgb(3);
         if v2_pget(v2x_pid(e), v2x_cs(e), PageKind.Fs, pg) == 0 {
-            v2_it_on = 0;
+            v2_it_on = V2It.Off;
             return 0;
         }
         if pf_cmp(mpt_sl(pg, 4096, 16, 32), bufaddr(v2_it_own)) != 1 {
             v2_corrupt(2);
-            v2_it_on = 0;
+            v2_it_on = V2It.Off;
             return 0;
         }
         if v2_itb == 0 {
@@ -2317,7 +2347,7 @@ fn v2_slots_end(t: SlotsOpen) -> u64 {
         let d = pf_fs_decode_r(pg, 4096, mpt_sl(v2_itb, 1048576, 0, 524288), 524288, 96);
         if d == PF_BAD {
             v2_corrupt(2);
-            v2_it_on = 0;
+            v2_it_on = V2It.Off;
             return 0;
         }
         v2_it_n = d;
@@ -2328,14 +2358,14 @@ fn v2_slots_end(t: SlotsOpen) -> u64 {
 }
 
 fn v2_accounts_iter() -> u64 {
-    v2_ai_on = 0;
-    if v2_isopen == 0 {
+    v2_ai_on = V2Ai.Off;
+    if v2_isopen == V2Open.Closed {
         return 0;
     }
     v2_ai_pos = v2x_next(V2Idx.Fa, V2X_NONE);
     v2_ai_i = 0;
     v2_ai_n = 0;
-    v2_ai_on = 1;
+    v2_ai_on = V2Ai.On;
     v2l_it_accts();
     return 0;
 }
@@ -2343,7 +2373,7 @@ fn v2_accounts_iter() -> u64 {
 // The next account in hashed-address order: its address and its record in
 // eng_account's layout; 1, or 0 at the end.
 @span(aout, 20, dst, 136) fn v2_next_account(aout: u64, dst: u64) -> u64 {
-    if v2l_ai_on == 1 {
+    if v2l_ai_on == V2lAi.On {
         return v2l_ai_next(aout, dst);
     }
     return v2_next_account_page(aout, dst);
@@ -2352,7 +2382,7 @@ fn v2_accounts_iter() -> u64 {
 // The next account on the pages alone (its haddr in v2_ai_hk).
 @span(aout, 20, dst, 136) fn v2_next_account_page(aout: u64, dst: u64) -> u64 {
     let it = 0;
-    while v2_ai_on == 1 && it < 4294967296 fuel 4294967296 {
+    while v2_ai_on == V2Ai.On && it < 4294967296 fuel 4294967296 {
         it = it + 1;
         if v2_ai_i < v2_ai_n {
             let ar = v2_ita(v2_ai_i);
@@ -2363,13 +2393,13 @@ fn v2_accounts_iter() -> u64 {
             return 1;
         }
         if v2_ai_pos == V2X_NONE {
-            v2_ai_on = 0;
+            v2_ai_on = V2Ai.Off;
             return 0;
         }
         let e = v2x_at(V2Idx.Fa, v2_ai_pos);
         let pg = v2_pgb(3);
         if v2_pget(v2x_pid(e), v2x_cs(e), PageKind.Fa, pg) == 0 {
-            v2_ai_on = 0;
+            v2_ai_on = V2Ai.Off;
             return 0;
         }
         if v2_itb == 0 {
@@ -2378,7 +2408,7 @@ fn v2_accounts_iter() -> u64 {
         let d = pf_fa_decode(pg, 4096, mpt_sl(v2_itb, 1048576, 524288, 524288), 524288);
         if d == PF_BAD {
             v2_corrupt(2);
-            v2_ai_on = 0;
+            v2_ai_on = V2Ai.Off;
             return 0;
         }
         v2_ai_n = d;
@@ -2605,7 +2635,7 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
 }
 
 @span(addr, 20, bal, 32, ch, 32, cc, 32) fn v2_put_account(addr: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64) -> u64 {
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 12;
     }
     st_keccak256(addr, 20, bufaddr(v2_key2));
@@ -2614,7 +2644,7 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
 
 // v2_put_account with hk = keccak(addr) given.
 @span(addr, 20, hk, 32, bal, 32, ch, 32, cc, 32) fn v2_put_account_h(addr: u64, hk: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64) -> u64 {
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 12;
     }
     let i = v2_sa_get_h(addr, hk);
@@ -2634,7 +2664,7 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
 // The account and all its storage deleted (a later put in the same batch
 // makes it anew, with only the slots put after this).
 @span(addr, 20) fn v2_del_account(addr: u64) -> u64 {
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 12;
     }
     st_keccak256(addr, 20, bufaddr(v2_key2));
@@ -2643,7 +2673,7 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
 
 // v2_del_account with hk = keccak(addr) given.
 @span(addr, 20, hk, 32) fn v2_del_account_h(addr: u64, hk: u64) -> u64 {
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 12;
     }
     let i = v2_sa_get_h(addr, hk);
@@ -2665,7 +2695,7 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
 }
 
 @span(addr, 20, slot, 32, val, 32) fn v2_put_slot(addr: u64, slot: u64, val: u64) -> u64 {
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 12;
     }
     let ai = v2_sa_get(addr);
@@ -2679,7 +2709,7 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
 // v2_put_slot with hk = keccak(addr) and hs = keccak(slot) given (the
 // node's records hold both).
 @span(addr, 20, hk, 32, slot, 32, hs, 32, val, 32) fn v2_put_slot_hh(addr: u64, hk: u64, slot: u64, hs: u64, val: u64) -> u64 {
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 12;
     }
     let ai = v2_sa_get_h(addr, hk);
@@ -2789,7 +2819,7 @@ var v2xo_n: u64;                  // given storage roots put into the owner's ac
 // The external owner named (hashed: keccak of its address), before
 // v2_open; 32 zero bytes: none. 0, or 6 (open).
 @span(hk32, 32) fn v2_xown_arm(hk32: u64) -> u64 {
-    if v2_isopen == 1 {
+    if v2_isopen == V2Open.Open {
         return 6;
     }
     return v2xo_arm1(hk32);
@@ -2799,7 +2829,7 @@ var v2xo_n: u64;                  // given storage roots put into the owner's ac
 // above), the NDB flag in every superblock written after. 0, or 6 (layers
 // or staged writes: nothing changed), 12 (not open), 13 (none armed).
 fn v2_xown_now() -> u64 {
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 12;
     }
     if v2xo_mode == V2Xo.Off {
@@ -2825,7 +2855,7 @@ fn v2_xown_now() -> u64 {
 // says; on an open datadir, at once. 32 zero bytes: none. 0, or 6 (open
 // with layers or staged writes).
 @span(hk32, 32) fn v2_config_xown(hk32: u64) -> u64 {
-    if v2_isopen == 1 {
+    if v2_isopen == V2Open.Open {
         if v2l_count() != 0 || v2_nsa != 0 || v2_nss != 0 || v2_ncs != 0 {
             return 6;
         }
@@ -2864,7 +2894,7 @@ fn v2_xown_now() -> u64 {
 // (the staging is full), 12 (not open), 13 (hk32 is not the external
 // owner).
 @span(addr20, 20, hk32, 32, root32, 32) fn v2_xown_stage(addr20: u64, hk32: u64, root32: StorageRoot) -> u64 {
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 12;
     }
     if v2_xown_is(hk32) == 0 {
@@ -2930,7 +2960,7 @@ fn v2xo_apply() -> u64 {
 }
 
 @span(hash, 32, p, len) fn v2_put_code(hash: CodeHash, p: u64, len: Len) -> u64 {
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 12;
     }
     if v2_code_find(hash) != V2_NONE {
@@ -2968,7 +2998,7 @@ fn v2xo_apply() -> u64 {
 fn v2_abort() -> u64 {
     v2_undo();
     v2_undo_on = 0;
-    v2_pending = 0;
+    v2_pending = V2Pend.Staged;
     // a map at most 8 times its entries is zeroed whole (sequential stores),
     // a sparser one entry by entry (each entry's cluster from its bucket)
     let ma = v2_samask();
@@ -3500,10 +3530,10 @@ fn v2_sk8(kind: u64, s: u64) -> u64 {
         // v2f_get), or rebuilds it and checks the record (v2f_chk)
         let fe = v2f_get(t, d, b);
         let smp = 0;
-        if fe != V2_NONE && v2f_chk == 0 {
+        if fe != V2_NONE && v2f_chk == V2fChk.Off {
             smp = v2f_samp(t, b);
         }
-        if fe != V2_NONE && v2f_chk == 0 && smp == 0 {
+        if fe != V2_NONE && v2f_chk == V2fChk.Off && smp == 0 {
             v2f_install(t, d, b, fe);
             v2oc_bk(wo, 6);
         } else {
@@ -3658,12 +3688,12 @@ var v2_bkt_p: u64;
 // The state root with the staged writes, to out: 0, 8 (slots for an
 // account that does not exist after the batch) or 12.
 @span(out, 32) fn v2_root_pending(out: u64) -> u64 {
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 12;
     }
     v2_undo();
     v2_undo_on = 1;
-    v2_pending = 0;
+    v2_pending = V2Pend.Staged;
     v2_sort_staged();
     // every staged account: what it was, what it becomes
     let q = 0;
@@ -3724,7 +3754,7 @@ var v2_bkt_p: u64;
             return rc;
         }
         std_bytes_cp32(bufaddr(v2_pend_root), out);
-        v2_pending = 1;
+        v2_pending = V2Pend.Rooted;
         v2_root_ver = v2_stage_ver;
         return 0;
     }
@@ -3777,7 +3807,7 @@ var v2_bkt_p: u64;
         }
     }
     std_bytes_cp32(bufaddr(v2_pend_root), out);
-    v2_pending = 1;
+    v2_pending = V2Pend.Rooted;
     v2_root_ver = v2_stage_ver;
     return 0;
 }
@@ -5744,7 +5774,7 @@ var v2sb_root: [u8; 32];
 // and nothing staged. 0, or 6 (layers or staged writes), 12 (not open),
 // 78 (the sync failed: the caller stops, as a commit's would).
 fn v2_sb_write_now() -> u64 {
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 12;
     }
     if v2l_count() != 0 || v2_nsa != 0 || v2_nss != 0 || v2_ncs != 0 {
@@ -5909,14 +5939,14 @@ fn v2_free_pending() -> u64 {
 
 // The staged writes durable as block's state (its root the pending one).
 fn v2_commit(block: u64) -> u64 {
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 12;
     }
     if v2l_n > 0 {
         // finalized blocks wait in delta layers: store/v2_wal.tl commits
         return 14;
     }
-    if v2_pending == 0 || v2_root_ver != v2_stage_ver {
+    if v2_pending == V2Pend.Staged || v2_root_ver != v2_stage_ver {
         let rc = v2_root_pending(bufaddr(v2_tmp));
         if rc != 0 {
             return rc;
@@ -5930,7 +5960,7 @@ fn v2_commit(block: u64) -> u64 {
     std_bytes_cp32(bufaddr(v2_root_c), bufaddr(v2_pend_root));
     v2_durable();
     v2_nbkt = 0;
-    v2_pending = 0;
+    v2_pending = V2Pend.Staged;
     v2_abort();
     return 0;
 }
@@ -6085,10 +6115,10 @@ fn v2_reset() -> u64 {
     v2_uba = 0;
     v2_ubf = 0;
     v2_bad = 0;
-    v2_pending = 0;
+    v2_pending = V2Pend.Staged;
     v2_undo_on = 0;
-    v2_it_on = 0;
-    v2_ai_on = 0;
+    v2_it_on = V2It.Off;
+    v2_ai_on = V2Ai.Off;
     v2_nbkt = 0;
     return 0;
 }
@@ -6146,7 +6176,7 @@ fn v2_fadv_open() -> u64 {
 @span(path, 4096) fn v2_create(path: u64, flags: u64) -> u64 {
     v2_setup();
     v2_join_on();
-    if v2_isopen == 1 {
+    if v2_isopen == V2Open.Open {
         return 6;
     }
     v2_fadv_prep();
@@ -6180,7 +6210,7 @@ fn v2_fadv_open() -> u64 {
     v2_gen = 0;
     v2_blk = 0;
     std_bytes_cp32(bufaddr(v2_root_c), bufaddr(v2_eroot));
-    v2_isopen = 1;
+    v2_isopen = V2Open.Open;
     v2_durable();
     return 0;
 }
@@ -6520,7 +6550,7 @@ fn v2_free_map() -> u64 {
 @span(path, 4096) fn v2_open(path: u64) -> u64 {
     v2_setup();
     v2_join_on();
-    if v2_isopen == 1 {
+    if v2_isopen == V2Open.Open {
         return 6;
     }
     v2_fadv_prep();
@@ -6585,16 +6615,16 @@ fn v2_free_map() -> u64 {
         // the superblock is whole, so its pages were durable: damaged since
         return 4;
     }
-    v2_isopen = 1;
+    v2_isopen = V2Open.Open;
     // the account trie's root must be the superblock's
     let root = bufaddr(v2_val);
     v2_root_pending(root);
     v2_undo();
     v2_undo_on = 0;
-    v2_pending = 0;
+    v2_pending = V2Pend.Staged;
     if v2_eq32(root, bufaddr(v2_root_c)) == 0 || v2_bad != 0 {
         v2_corrupt(2);
-        v2_isopen = 0;
+        v2_isopen = V2Open.Closed;
         v2_reset();
         v2d_close();
         return 4;
@@ -6694,7 +6724,13 @@ const V2SX_NB = 3;
 var v2sx_pg: [u64; 3];           // the owner: each bank's generation (V2_NONE: none)
 var v2sx_pdir: u64;              // this process's own directory and buffers (v2x_init's)
 var v2sx_pcb: u64;
-var v2sx_in: u64;                // 1: v2x_dir and v2x_cb are a bank's
+// V2x_dir and v2x_cb are this store's, or a bank's.
+machine V2sxIn {
+    Own, Bank;
+    * -> Own;
+    * -> Bank;
+}
+var v2sx_in: V2sxIn;                // 1: v2x_dir and v2x_cb are a bank's
 var v2sx_cur: u64;               // the bank installed last
 var v2sx_ninst: u64;             // a reader's installs, loads without a bank, banks refused
 var v2sx_nfall: u64;
@@ -6881,10 +6917,10 @@ fn v2sx_publish(m: u64) -> u64 {
 // A reader, before it loads a generation: its own directory and buffers
 // back (the meta chain's directory records go there).
 fn v2sx_own() -> u64 {
-    if v2sx_in == 1 && v2sx_pdir != 0 && v2sx_pcb != 0 {
+    if v2sx_in == V2sxIn.Bank && v2sx_pdir != 0 && v2sx_pcb != 0 {
         v2x_dir = mpt_sl(v2sx_pdir, V2X_DIRB, 0, V2X_DIRB);
         v2x_cb = mpt_sl(v2sx_pcb, V2X_CBB, 0, V2X_CBB);
-        v2sx_in = 0;
+        v2sx_in = V2sxIn.Own;
     }
     return 0;
 }
@@ -6896,12 +6932,12 @@ fn v2sx_own() -> u64 {
 // again (a load) before it reads.
 fn v2sx_refuse() -> u64 {
     v2sx_nobank = V2sxBanks.Refuse;
-    return v2sx_in;
+    return v2sx_in == V2sxIn.Bank;
 }
 
 // 1 while this process's index is a bank's.
 @total fn v2sx_inbank() -> u64 {
-    return v2sx_in;
+    return v2sx_in == V2sxIn.Bank;
 }
 
 // A reader that parsed generation g's meta chain (its directory records in
@@ -6953,7 +6989,7 @@ fn v2sx_install(g: u64) -> u64 {
     v2x_nfree = 0;
     v2x_dir = mpt_sl(p, V2SX_BB, 0, V2X_DIRB);
     v2x_cb = mpt_sl(p, V2SX_BB, V2X_DIRB, V2X_CBB);
-    v2sx_in = 1;
+    v2sx_in = V2sxIn.Bank;
     v2sx_ninst = wadd(v2sx_ninst, 1);
     return 0;
 }
@@ -7140,7 +7176,7 @@ fn v2rc_save() -> u64 {
         return 0;
     }
     let src = 1;
-    if v2sx_in == 1 {
+    if v2sx_in == V2sxIn.Bank {
         src = 2;
         if v2rc_bkw == 0 || v2rc_bk >= V2SX_NB || v2sx_hr(64 * v2rc_bk) != v2rc_bkw {
             return 0;
@@ -7346,7 +7382,7 @@ fn v2rc_after(g: u64, rc: u64) -> u64 {
     v2rc_bkw = 0;
     if rc != 0 {
         v2rc_own = V2rcOwn.Stale;
-    } else if v2sx_in == 1 {
+    } else if v2sx_in == V2sxIn.Bank {
         // a bank's: the own buffers hold an older generation
         v2rc_own = V2rcOwn.Stale;
         v2rc_bk = v2sx_cur;
@@ -7447,14 +7483,14 @@ fn v2_rd_load(g: u64) -> u64 {
 }
 
 fn v2_close() -> u64 {
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 0;
     }
     // the root workers hold the datadir's fd (and its flock)
     v2r_stop();
     v2_abort();
     v2d_close();
-    v2_isopen = 0;
+    v2_isopen = V2Open.Closed;
     return 0;
 }
 

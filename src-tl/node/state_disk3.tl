@@ -538,7 +538,7 @@ fn d3_getpid() -> u64 {
     // 2: the account and slot slabs present to their budgets at the open
     let pp = d3_env_num(bufaddr(d3_ppk), 13, 1, 0);
     if pp == 0 {
-        v3t_nopop = 1;
+        v3t_nopop = V3tNoPop.NoPop;
     }
     if pp == 2 {
         v3t_set_popall();
@@ -2669,9 +2669,9 @@ fn sb_store_load(path: u64) -> u64 {
         d3h_cap0 = D3H_CAP0;
     }
     d3hf_keep = d3_env_num(bufaddr(d3_fkk), 13, 0, 0);
-    v3t_cnofuse = 0;
+    v3t_cnofuse = V3tFuse.Fused;
     if d3_env_num(bufaddr(d3_cfk), 12, 1, 0) == 0 {
-        v3t_cnofuse = 1;
+        v3t_cnofuse = V3tFuse.TwoWalk;
     }
     // a fresh WAL pre-written (store/v2_wal.tl v2w_prewrite; the front sets
     // TL_V2_PREWRITE=1 for v2 bundles)

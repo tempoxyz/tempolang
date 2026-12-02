@@ -56,7 +56,13 @@ const TA_RQH = 304;           // receipts section head: receipts root, bloom, co
 var ta_rq_root: RcptRoot;          // executor, before ta_ship: the block header's receipts root
 var ta_rq_bloom: u64;         // and its logs bloom (with node/import.tl imp_rq_on)
 
-var ta_on: u64;
+// The async trie workers run.
+machine TaOn {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var ta_on: TaOn;
 var ta_canary: u64;
 var ta_fd: u64;
 var ta_pid: u64;
@@ -301,7 +307,7 @@ fn ta_await() -> u64 {
 // Forks the verifier (call with no block open, after flush()); 1 when the
 // pipe or fork failed (nothing changed: roots stay synchronous).
 @trusted("mmap of the rings and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits") fn ta_start() -> u64 {
-    if ta_on == 1 {
+    if ta_on == TaOn.On {
         return 0;
     }
     if ta_buf == 0 {
@@ -376,7 +382,7 @@ fn ta_await() -> u64 {
     ta_gap[0] = 1;
     ta_gap[1] = 1;
     ta_rshipped = 0;
-    ta_on = 1;
+    ta_on = TaOn.On;
     if imp_rq_dis != 0 {
         // the receipts verifier: forked after the state verifier, so only it
         // holds the state pipe's write end, which it closes; without it the
@@ -578,7 +584,7 @@ fn ta_await() -> u64 {
 // The end (executor): the rest to the verifier, then its counts; returns
 // ta_bad, 0 when every shipped block's root was checked and matched.
 @trusted("close and wait4 on the verifier, raw loads of the shared page") fn ta_finish() -> u64 {
-    if ta_on == 0 {
+    if ta_on == TaOn.Off {
         return 0;
     }
     ta_flush();
@@ -603,7 +609,7 @@ fn ta_await() -> u64 {
         }
     }
     cr_resume();
-    ta_on = 0;
+    ta_on = TaOn.Off;
     imp_rq = 0;
     ta_checked = load64(ta_shm);
     ta_bad = load64(ta_shm + 8);

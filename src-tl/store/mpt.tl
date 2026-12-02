@@ -188,7 +188,13 @@ const MPT_SCRATCH = 134217728 - TL_WASM_TF * (134217728 - 1048576);
 const MPT_KEY_MAX = 1024;
 const MPT_REC = 2050;
 
-var mpt_ready: u64;
+// Mpt_init has run.
+machine MptReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var mpt_ready: MptReady;
 @capacity(MPT_CAP, fatal) var mpt_n: u64;
 var mpt_key: u64;
 var mpt_klen: u64;
@@ -237,7 +243,7 @@ var mpt_lk: u64;
 }
 
 @once fn mpt_init() -> u64 {
-    if mpt_ready == 1 {
+    if mpt_ready == MptReady.Ready {
         return 0;
     }
     mpt_key = mpt_block(MPT_TAB, 0);
@@ -258,7 +264,7 @@ var mpt_lk: u64;
     store64(mpt_dmark, mpt_dp);
     store8(mpt_eroot, 0x80);
     st_keccak256(mpt_eroot, 1, mpt_eroot);
-    mpt_ready = 1;
+    mpt_ready = MptReady.Ready;
     return 0;
 }
 
