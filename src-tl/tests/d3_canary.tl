@@ -89,7 +89,7 @@ fn d3t_pf_side(on: u64) -> u64 {
 // the root it was sealed with (tests must catch it); 2: the keep of the
 // first block a re-arm tries refused at every try while it is pending (the
 // re-arm stops short there and must not retry until it commits)
-fn d3t_krcan(bn: u64) -> u64 {
+fn d3t_krcan(bn: BlockNum) -> u64 {
     if d3t_krc == 2 {
         if d3t_krb == 0 {
             d3t_krb = wadd(bn, 1);

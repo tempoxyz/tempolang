@@ -1867,8 +1867,7 @@ var d3s_n_rearmx: u64;             // re-arms that stopped short
 var d3s_rp: [u64; 64];
 var d3s_rearm_x: u64;              // 1 + the slot d3s_keep asked to re-arm at (0: none)
 var d3s_rno: [u64; 1040];          // per overlay slot (D3_OV): 1 + the block a re-arm stopped at there (0: none)
-var d3s_rstop: u64;                // 1 when the last re-arm stopped short
-var d3s_rstopn: u64;               // the block it stopped at
+var d3s_rstopn: u64;               // 1 + the block the last re-arm stopped at (0: it did not stop short)
 var d3s_n_rskip: u64;              // re-arms not tried: the slot one stopped at still pending
 
 // After a seal (node/state_disk3.tl d3_seal_open, outside d3s_keep: the
@@ -1914,7 +1913,7 @@ fn d3s_rearm(x: u64) -> u64 {
         }
         j = j + 1;
     }
-    d3s_rstop = 0;
+    d3s_rstopn = 0;
     let t0 = r3s_now();
     let r = bufaddr(d3s_rt);
     // the head's close first: the oldest slot's export is then over the head
@@ -1951,8 +1950,7 @@ fn d3s_rearm(x: u64) -> u64 {
         }
         if ok == 0 && y < D3_OV {
             d3s_rno[y] = wadd(d3_onum[y], 1);
-            d3s_rstop = 1;
-            d3s_rstopn = d3_onum[y];
+            d3s_rstopn = wadd(d3_onum[y], 1);
         }
     }
     // On a stop-short r3's last close is at the slot it stopped at (or the
@@ -1982,9 +1980,9 @@ fn d3s_rearm(x: u64) -> u64 {
     d3_say(bufaddr(d3s_m_ra3), 8);
     put_num(us);
     d3_say(bufaddr(d3s_m_ra4), 8);
-    if ok == 0 && d3s_rstop != 0 {
+    if ok == 0 && d3s_rstopn != 0 {
         d3_say(bufaddr(d3s_m_ra5), 16);
-        put_num(d3s_rstopn);
+        put_num(wsub(d3s_rstopn, 1));
     }
     put(10);
     flush();
@@ -2001,6 +1999,7 @@ var d3s_m_ra5: [u8; 16] = ", stopped at ";
 // d3s_keep's keep of x, its parent the kept chain's top or the head with
 // no kept layer (d3s_keep and d3s_rearm checked it), with root: the root x
 // was sealed with (d3s_keep), or r3's at x that d3s_rearm checked against it.
+unitless d3s_keep1.root "the address of the 32-byte root x is kept with, not a root value";
 @span(root, 32) fn d3s_keep1(x: u64, root: u64) -> u64 {
     if x >= D3_OV || d3_nk >= 64 {
         return 0;

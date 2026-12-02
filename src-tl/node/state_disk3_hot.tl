@@ -345,6 +345,7 @@ fn d3h_init() -> u64 {
     d3h_tokun = 0;
     d3h_pid = d3_getpid();
     d3h_st = 0;
+    d3h_prof_read();
     if d3h_cap0 == 0 || d3h_cap0 > D3H_CAP0 {
         d3h_cap0 = D3H_CAP0;
     }
@@ -1096,6 +1097,9 @@ var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
 // ring[i] from its entry's committed value, and the seen slots of the hash
 // it held and the one it holds.
 fn d3h_sync_one(i: u64) -> u64 {
+    if d3h_prof == 1 {
+        return d3h_sync_one_p(i);
+    }
     let raw = bufaddr(d3h_raw);
     d3h_rslot(i, raw);
     let e = v3t_sfind(bufaddr(d3h_naddr), raw);
@@ -1110,6 +1114,124 @@ fn d3h_sync_one(i: u64) -> u64 {
     }
     v3t_cp32(old, 32, 0, d3h_rv(i), 32, 0);
     return d3h_sync_seen(old);
+}
+
+// TL_D3H_PROF=1: d3h_sync_one timed by part (ns into d3h_pt[0..6]: ring
+// slot keccak, ring find, ring committed read, seen slot keccak, seen find,
+// seen committed read, seen set), printed after each sync that walked
+// 10,000 indices or more (d3h_prof_line). Same results as d3h_sync_one.
+var d3h_k_prof: [u8; 16] = "TL_D3H_PROF=";
+var d3h_prof: u64;                 // 1: on (read at the tables' open, d3h_prof_read)
+var d3h_pt: [u64; 8];
+var d3h_pn: [u64; 4];              // indices walked, ring entries found, seen lookups, seen entries found
+fn d3h_prof_read() -> u64 {
+    d3h_prof = d3s_env(bufaddr(d3h_k_prof), 12, d3_env_read(), 0);
+    return 0;
+}
+
+fn d3h_sync_one_p(i: u64) -> u64 {
+    d3h_pn[0] = wadd(d3h_pn[0], 1);
+    let raw = bufaddr(d3h_raw);
+    let t0 = r3s_now();
+    d3h_rslot(i, raw);
+    let t1 = r3s_now();
+    let e = v3t_sfind(bufaddr(d3h_naddr), raw);
+    let t2 = r3s_now();
+    d3h_pt[0] = wadd(d3h_pt[0], wsub(t1, t0));
+    d3h_pt[1] = wadd(d3h_pt[1], wsub(t2, t1));
+    if e == 0 {
+        return 1;
+    }
+    d3h_pn[1] = wadd(d3h_pn[1], 1);
+    let old = bufaddr(d3h_old);
+    v3t_cp32(old, 32, 0, d3h_rv(i), 32, 0);
+    v3t_scommitted(e, d3h_rv(i));
+    d3h_pt[2] = wadd(d3h_pt[2], wsub(r3s_now(), t2));
+    if d3h_sync_seen_p(old) == 0 {
+        return 0;
+    }
+    v3t_cp32(old, 32, 0, d3h_rv(i), 32, 0);
+    return d3h_sync_seen_p(old);
+}
+
+@span(h, 32) fn d3h_sync_seen_p(h: u64) -> u64 {
+    if v3t_zero(h) == 1 {
+        return 1;
+    }
+    d3h_pn[2] = wadd(d3h_pn[2], 1);
+    let raw = bufaddr(d3h_raw);
+    let t0 = r3s_now();
+    d3h_sslot(h, raw);
+    let t1 = r3s_now();
+    let e = v3t_sfind(bufaddr(d3h_naddr), raw);
+    let t2 = r3s_now();
+    d3h_pt[3] = wadd(d3h_pt[3], wsub(t1, t0));
+    d3h_pt[4] = wadd(d3h_pt[4], wsub(t2, t1));
+    if e == 0 {
+        return 1;
+    }
+    d3h_pn[3] = wadd(d3h_pn[3], 1);
+    let v = bufaddr(d3h_v);
+    v3t_scommitted(e, v);
+    let t3 = r3s_now();
+    let r = d3h_seen_set(v3t_shs(e), v);
+    let t4 = r3s_now();
+    d3h_pt[5] = wadd(d3h_pt[5], wsub(t3, t2));
+    d3h_pt[6] = wadd(d3h_pt[6], wsub(t4, t3));
+    return r;
+}
+
+// "state_disk3: nonce sync prof n= ring= seenq= seen= us rk= rf= rc= sk= sf= sc= set=":
+// one sync's counts and its parts in us (then zeroed).
+var d3h_m_pf: [u8; 48] = "state_disk3: nonce sync prof n=";
+var d3h_m_pf0: [u8; 8] = " ring=";
+var d3h_m_pf1: [u8; 8] = " seenq=";
+var d3h_m_pf2: [u8; 8] = " seen=";
+var d3h_m_pf3: [u8; 8] = " us rk=";
+var d3h_m_pf4: [u8; 8] = " rf=";
+var d3h_m_pf5: [u8; 8] = " rc=";
+var d3h_m_pf6: [u8; 8] = " sk=";
+var d3h_m_pf7: [u8; 8] = " sf=";
+var d3h_m_pf8: [u8; 8] = " sc=";
+var d3h_m_pf9: [u8; 8] = " set=";
+fn d3h_prof_line() -> u64 {
+    if d3h_prof != 1 || d3h_pn[0] < 10000 {
+        d3h_pn[0] = 0;
+        return 0;
+    }
+    d3h_puts(bufaddr(d3h_m_pf), 48);
+    put_num(d3h_pn[0]);
+    d3h_puts(bufaddr(d3h_m_pf0), 8);
+    put_num(d3h_pn[1]);
+    d3h_puts(bufaddr(d3h_m_pf1), 8);
+    put_num(d3h_pn[2]);
+    d3h_puts(bufaddr(d3h_m_pf2), 8);
+    put_num(d3h_pn[3]);
+    d3h_puts(bufaddr(d3h_m_pf3), 8);
+    put_num(d3h_pt[0] / 1000);
+    d3h_puts(bufaddr(d3h_m_pf4), 8);
+    put_num(d3h_pt[1] / 1000);
+    d3h_puts(bufaddr(d3h_m_pf5), 8);
+    put_num(d3h_pt[2] / 1000);
+    d3h_puts(bufaddr(d3h_m_pf6), 8);
+    put_num(d3h_pt[3] / 1000);
+    d3h_puts(bufaddr(d3h_m_pf7), 8);
+    put_num(d3h_pt[4] / 1000);
+    d3h_puts(bufaddr(d3h_m_pf8), 8);
+    put_num(d3h_pt[5] / 1000);
+    d3h_puts(bufaddr(d3h_m_pf9), 8);
+    put_num(d3h_pt[6] / 1000);
+    put(10);
+    flush();
+    let z = 0;
+    while z < 8 fuel 8 {
+        d3h_pt[z] = 0;
+        if z < 4 {
+            d3h_pn[z] = 0;
+        }
+        z = z + 1;
+    }
+    return 0;
 }
 
 // Before an eviction (between blocks, node/state_disk3.tl d3_idle): what
@@ -1249,6 +1371,7 @@ fn d3h_sync0() -> u64 {
         }
         n = n + 1;
     }
+    d3h_prof_line();
     d3h_adv = 0;
     d3h_wrap0 = 0;
     d3h_p0 = p1;

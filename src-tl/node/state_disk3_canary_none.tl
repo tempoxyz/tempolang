@@ -26,7 +26,7 @@ fn d3t_kpop(nkeep: u64) -> u64 {
 }
 
 // the re-arm's canary at a slot of block bn (d3s_rearm): 0 (none)
-fn d3t_krcan(bn: u64) -> u64 {
+fn d3t_krcan(bn: BlockNum) -> u64 {
     return 0;
 }
 
