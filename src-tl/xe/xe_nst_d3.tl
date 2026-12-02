@@ -101,6 +101,46 @@ fn xn_hk_on() -> u64 {
     return if_rec;
 }
 
+// TL_D3H_XEOFF=1 (default 0): x3_put_nonce writes with known parent-state
+// values (bk_state_sstore_vh) and disk3 turns the nonce tables off once x3
+// covers the ring with no split mempool reader (d3h_xe_stop).
+var xn_xed3_k: [u8; 16] = "TL_D3H_XEOFF=";
+enum XnXeD3h {
+    Unread,
+    Keep,
+    Stop,
+}
+var xn_xed3_v: XnXeD3h;
+fn xn_xe_d3h_on() -> u64 {
+    if xn_xed3_v == XnXeD3h.Unread {
+        xn_xed3_v = XnXeD3h.Keep;
+        if imp_env(bufaddr(xn_xed3_k), 13, 0) == 1 {
+            xn_xed3_v = XnXeD3h.Stop;
+        }
+    }
+    if xn_xed3_v == XnXeD3h.Stop {
+        return 1;
+    }
+    return 0;
+}
+
+@span(a20, 20, k32, 32, t32, 32, v32, 32, old32, 32) fn xn_wr_hv(a20: u64, k32: u64, t32: u64, v32: u64, old32: u64) -> u64 {
+    if bk_state_sstore_vh(a20, k32, v32, t32, old32) != IfRes.Ok {
+        return 0;
+    }
+    if if_rec == 0 {
+        return XN_NOREC;
+    }
+    return if_rec;
+}
+
+fn xn_d3h_stop(blk: BlockNum) -> u64 {
+    if xn_xe_d3h_on() == 0 {
+        return 0;
+    }
+    return d3h_xe_stop(blk);
+}
+
 // Cache prefetches (xe_nst.tl's): none over disk3, whose reads go
 // through its own prefetch seam (xn_pf).
 @total @span(a20, 20, k32, 32) fn xn_spf(a20: u64, k32: u64, stage: u64) -> u64 {

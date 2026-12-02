@@ -207,3 +207,8 @@ fn d3t_h_hk(hk: u64) -> u64 {
 fn d3t_h_feed(t: u64, i: u64) -> u64 {
     return 0;
 }
+
+// known parent value v (32 bytes) before bk_state_sstore_vh's check (d3_slot_vh)
+@span(v, 32) fn d3t_h_vh(v: u64) -> u64 {
+    return 0;
+}

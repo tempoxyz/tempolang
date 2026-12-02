@@ -14,6 +14,8 @@
 //                    taken without its checks (x3_gexp, x3_gx_cov)
 //   TL_XE3_CANARY=5  over disk3 with TL_X3_HKR=1, the ring fill's read hints
 //                    carry trie keys off by a byte (x3_hk_r1)
+//   TL_XE3_CANARY=6  over disk3 with TL_D3H_XEOFF=1, x3_put_nonce passes
+//                    parent values off by a bit to bk_state_sstore_vh
 //   TL_XE4_CANARY=1  the sealer Z's first hot receipt one gas higher
 //   TL_XE4_CANARY=2  L takes the ring as exact without loading it (x4_covered)
 //   TL_XESH_CANARY=1 Track B's merge drops the last shard's credits; 2 it
@@ -45,7 +47,7 @@ fn tcx_load() -> u64 {
         tcx_zv = 1;
     }
     let c3 = xe_getenv(bufaddr(tcx_k2), 14);
-    if c3 == 1 || c3 == 2 || c3 == 3 || c3 == 4 || c3 == 5 {
+    if c3 == 1 || c3 == 2 || c3 == 3 || c3 == 4 || c3 == 5 || c3 == 6 {
         tcx_3v = c3;
     }
     tcx_4v = xe_getenv(bufaddr(tcx_k3), 14);

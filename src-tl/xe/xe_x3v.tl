@@ -393,6 +393,10 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
             cov = 1;
         }
     }
+    let xeoff = xn_xe_d3h_on();
+    if cov == 1 && xeoff == 1 {
+        xn_d3h_stop(wadd(imp_p_number, 1));
+    }
     let gas = 0;
     let h = 0;
     let j = 0;
@@ -429,7 +433,8 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
             }
             let x = x3_tsp(h);
             hd_copy(x + X3_TOLD, xe_ring(p), 32);
-            store64(x + X3_TEXP, load64(mem_sl(mm, XE_BYTES, XE_EXP + 8 * p, 8)));
+            let oexp = load64(mem_sl(mm, XE_BYTES, XE_EXP + 8 * p, 8));
+            store64(x + X3_TEXP, oexp);
             store64(x + X3_TPOS, p);
             let sz = 0;
             if cov == 1 {
@@ -438,7 +443,16 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
                     sz = 1;
                 }
             }
-            store64(x + X3_TCF, sz);
+            let sv = 0;
+            if xeoff == 1 && oexp != 0 && std_bytes_is_zero32(x + X3_TOLD) == 0 {
+                let okf = xe_seen_kfind(mm, x + X3_TOLD);
+                if okf >= 1 && okf <= XE_SCAP {
+                    if (load64(mm + XE_SEEN + 8 * (okf - 1)) & XE_PMASK) == p + 1 {
+                        sv = 1;
+                    }
+                }
+            }
+            store64(x + X3_TCF, sz | (sv << 1));
             let cl = x3_cell(h);
             xe_tx1(mm, r2, cl, wsb, 0);
             let cw = load64(cl);

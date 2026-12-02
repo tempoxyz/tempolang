@@ -186,6 +186,11 @@ var d3_rslot: u64;                 // the v2 reader slot reserved for the split 
 var d3_sxk: [u8; 16] = "TL_D3R_SXOWN=";
 var d3_sxk_src: [u8; 16] = "TL_XE_SRC=";
 var d3_sxown: u64;                 // 1: that slot never reads a shared index bank (node/state_disk3_rd.tl d3r_start, node/state_disk3_stx.tl d3x_sx_min)
+enum D3XeSrc {
+    Off,
+    On,
+}
+var d3_xe_src: D3XeSrc;            // On when TL_XE_SRC=1 (node/spv.tl skips forking the split mempool process)
 var d3_envb: [u8; 131072];
 var d3_m_store: [u8; 48] = "\nstate_disk3: no store (the F line) opened\n";
 var d3_m_fork: [u8; 56] = "\nstate_disk3: a forked process wrote the state\n";
@@ -914,6 +919,47 @@ var d3_n_shint_miss: u64;          // hints given that no longer held
     return v3t_sfill_h(o, a, addr20, slot32, v, hk32);
 }
 
+// d3_slot with pre-hashed trie key hk32 = keccak256(slot32) and known
+// parent-state value old32 (xe's x3_put_nonce under TL_D3H_XEOFF=1): on a
+// record-table miss the slot has no uncommitted version (eviction drops
+// clean entries only), so its committed value is old32 and both d3h_answer
+// and d3_v2_slot are skipped; v3t_sfill_h caches hk32 so r3 streaming
+// hashes nothing on L. Under TL_D3H_CHECK=1, compares old32 against the
+// table (on a hit) or d3_v2_slot (on a miss) and hk32 against keccak256(slot32).
+@span(addr20, 20, slot32, 32, hk32, 32, old32, 32) fn d3_slot_vh(addr20: u64, slot32: u64, hk32: u64, old32: u64) -> u64 {
+    let s = v3t_sfind(addr20, slot32);
+    if s != 0 {
+        if d3h_check != 0 {
+            let v = bufaddr(d3_sv);
+            v3t_cp32(v, 32, 0, old32, 32, 0);
+            d3t_h_vh(v);
+            let cur = mpt_sl(bufaddr(d3_tmp), 512, 0, 32);
+            v3t_sget(s, cur);
+            d3h_vh_chk_cur(slot32, hk32, cur, v);
+        }
+        return s;
+    }
+    let o = v3t_own(D3Site.Slot);
+    let a = d3_acct(addr20);
+    d3_n_fills_s = wadd(d3_n_fills_s, 1);
+    let v = bufaddr(d3_sv);
+    v3t_cp32(v, 32, 0, old32, 32, 0);
+    d3t_h_vh(v);
+    if d3h_check != 0 {
+        d3h_vh_chk(addr20, slot32, hk32, v);
+    }
+    return v3t_sfill_h(o, a, addr20, slot32, v, hk32);
+}
+
+// 1 when no split mempool process reads the store (TL_SPLITVAL=0, or
+// TL_XE_SRC=1 where node/spv.tl skips forking the mempool process).
+@total fn d3_no_spv() -> u64 {
+    if st_fork_rd == 0 || (st_fork_rd == 1 && d3_xe_src == D3XeSrc.On) {
+        return 1;
+    }
+    return 0;
+}
+
 // The newest pending block of the current position: the open block, else
 // the sealed tip (V3T_NONE: the committed head). Every walk of the path
 // starts here (a walk from the open block alone missed the sealed path
@@ -1326,6 +1372,28 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
         return IfRes.Unavailable;
     }
     let s = d3_slot_zh(addr20, slot32, hk32, z);
+    let a = v3t_sacct(s);
+    let cur = bufaddr(d3_sv);
+    v3t_sget(s, cur);
+    if v3t_aexists(a) == 1 && v3t_eq32(cur, 32, 0, val32, 32, 0) == 1 {
+        return IfRes.Ok;
+    }
+    d3_wrote();
+    d3_touch(a);
+    return d3s_sput(s, val32);
+}
+
+// bk_state_sstore with pre-hashed trie key hk32 = keccak256(slot32) and
+// known parent-state value old32 (xe_nst_d3.tl xn_wr_hv, under TL_D3H_XEOFF=1).
+@span(addr20, 20, slot32, 32, val32, 32, hk32, 32, old32, 32) fn bk_state_sstore_vh(addr20: u64, slot32: u64, val32: u64, hk32: u64, old32: u64) -> u64 {
+    d3_init();
+    if d3_rd() == 1 {
+        return d3r_sstore(addr20, slot32, val32);
+    }
+    if d3_need_block() == 1 {
+        return IfRes.Unavailable;
+    }
+    let s = d3_slot_vh(addr20, slot32, hk32, old32);
     let a = v3t_sacct(s);
     let cur = bufaddr(d3_sv);
     v3t_sget(s, cur);
@@ -2524,6 +2592,7 @@ fn sb_store_load(path: u64) -> u64 {
             let sxd = 0;
             if d3_env_num(bufaddr(d3_sxk_src), 10, 0, 0) == 1 {
                 sxd = 1;
+                d3_xe_src = D3XeSrc.On;
             }
             d3_sxown = d3_env_num(bufaddr(d3_sxk), 13, sxd, 0);
         }

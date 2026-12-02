@@ -2645,18 +2645,24 @@ fn x3_keys(h: u64) -> u64 {
     if xn_tkeys_on() == 0 {
         return 0;
     }
+    let xeoff = xn_xe_d3h_on();
     let i3 = 0;
     let j3 = 0;
     while i3 < h fuel PR_MAXTX {
-        if j3 >= XE_KB - 1 {
+        if (xeoff == 1 && j3 >= XE_KB - 2) || (xeoff == 0 && j3 >= XE_KB - 1) {
             xe_kmany(j3);
             j3 = 0;
         }
         let x3 = x3_tsp(i3);
         xe_kput(j3, x3_rec(i3) + XR_SEEN, 32, x3 + X3_TSTR);
         j3 = j3 + 1;
-        if load64(x3 + X3_TFL) == 0 && j3 < XE_KB {
+        let fl3 = load64(x3 + X3_TFL);
+        if (fl3 == 0 || xeoff == 1) && j3 < XE_KB {
             xe_kput(j3, x3 + X3_TRK, 32, x3 + X3_TRTR);
+            j3 = j3 + 1;
+        }
+        if xeoff == 1 && fl3 == 1 && j3 < XE_KB {
+            xe_kput(j3, x3 + X3_TOK, 32, x3 + X3_TPRE);
             j3 = j3 + 1;
         }
         i3 = i3 + 1;
@@ -2952,6 +2958,10 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
             cov = 1;
         }
     }
+    let xeoff = xn_xe_d3h_on();
+    if cov == 1 && xeoff == 1 {
+        xn_d3h_stop(wadd(imp_p_number, 1));
+    }
     let gas = 0;
     let h = 0;
     let j = 0;
@@ -2993,7 +3003,8 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
             }
             let x = x3_tsp(h);
             hd_copy(x + X3_TOLD, xe_ring(p), 32);
-            store64(x + X3_TEXP, load64(mem_sl(mm, XE_BYTES, XE_EXP + 8 * p, 8)));
+            let oexp = load64(mem_sl(mm, XE_BYTES, XE_EXP + 8 * p, 8));
+            store64(x + X3_TEXP, oexp);
             store64(x + X3_TPOS, p);
             let sz = 0;
             if cov == 1 {
@@ -3002,7 +3013,16 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
                     sz = 1;
                 }
             }
-            store64(x + X3_TCF, sz);
+            let sv = 0;
+            if xeoff == 1 && oexp != 0 && std_bytes_is_zero32(x + X3_TOLD) == 0 {
+                let okf = xe_seen_kfind(mm, x + X3_TOLD);
+                if okf >= 1 && okf <= XE_SCAP {
+                    if (load64(mm + XE_SEEN + 8 * (okf - 1)) & XE_PMASK) == p + 1 {
+                        sv = 1;
+                    }
+                }
+            }
+            store64(x + X3_TCF, sz | (sv << 1));
             let cl = x3_cell(h);
             xe_tx1(mm, r2, cl, wsb, 0);
             let cw = load64(cl);
@@ -3342,6 +3362,8 @@ fn x3_r3_tick(n: u64) -> u64 {
     let nm = xe_fixa_nm();
     let v = x3_s(X3_SV);
     let z = x3_s(X3_SK);
+    let cbuf = x3_s(X3_SK2);
+    let xeoff = xn_xe_d3h_on();
     hd_zero(z, 32);
     let i = 0;
     while i < h fuel PR_MAXTX {
@@ -3353,7 +3375,21 @@ fn x3_r3_tick(n: u64) -> u64 {
             return 0;
         }
         if load64(x + X3_TFL) == 1 {
-            if xn_wr(nm, x + X3_TOK, load64(x3_hdl(p) + 8), z) == 0 {
+            let wo = 0;
+            if xeoff == 1 {
+                if (load64(x + X3_TCF) & 2) != 0 {
+                    hd_u64_32(v, load64(x + X3_TEXP));
+                    if tcx_x3() == 6 {
+                        store8(v + 31, load8(v + 31) ^ 1);
+                    }
+                    wo = xn_wr_hv(nm, x + X3_TOK, x + X3_TPRE, z, v);
+                } else {
+                    wo = xn_wr_h(nm, x + X3_TOK, x + X3_TPRE, z);
+                }
+            } else {
+                wo = xn_wr(nm, x + X3_TOK, load64(x3_hdl(p) + 8), z);
+            }
+            if wo == 0 {
                 rt_fatal(99);
                 return 0;
             }
@@ -3374,8 +3410,18 @@ fn x3_r3_tick(n: u64) -> u64 {
         let hd = x3_hdl(p2);
         hd_u64_32(v, load64(r + XR_VB));
         let ws = 0;
-        if load64(x2 + X3_TCF) == 1 {
-            ws = xn_wr_hz(nm, r + XR_SEEN, x2 + X3_TSTR, v);
+        if (load64(x2 + X3_TCF) & 1) == 1 {
+            if xeoff == 1 {
+                if tcx_x3() == 6 {
+                    hd_zero(cbuf, 32);
+                    store8(cbuf + 31, 1);
+                    ws = xn_wr_hv(nm, r + XR_SEEN, x2 + X3_TSTR, v, cbuf);
+                } else {
+                    ws = xn_wr_hv(nm, r + XR_SEEN, x2 + X3_TSTR, v, z);
+                }
+            } else {
+                ws = xn_wr_hz(nm, r + XR_SEEN, x2 + X3_TSTR, v);
+            }
         } else {
             ws = xn_wr_h(nm, r + XR_SEEN, x2 + X3_TSTR, v);
         }
@@ -3386,7 +3432,25 @@ fn x3_r3_tick(n: u64) -> u64 {
         store64(hd + 8, ws);
         let wr = 0;
         if load64(x2 + X3_TFL) == 0 {
-            wr = xn_wr_hz(nm, x2 + X3_TRK, x2 + X3_TRTR, r + XR_REPLAY);
+            if xeoff == 1 {
+                if tcx_x3() == 6 {
+                    hd_zero(cbuf, 32);
+                    store8(cbuf + 31, 1);
+                    wr = xn_wr_hv(nm, x2 + X3_TRK, x2 + X3_TRTR, r + XR_REPLAY, cbuf);
+                } else {
+                    wr = xn_wr_hv(nm, x2 + X3_TRK, x2 + X3_TRTR, r + XR_REPLAY, z);
+                }
+            } else {
+                wr = xn_wr_hz(nm, x2 + X3_TRK, x2 + X3_TRTR, r + XR_REPLAY);
+            }
+        } else if xeoff == 1 {
+            if tcx_x3() == 6 {
+                hd_copy(cbuf, x2 + X3_TOLD, 32);
+                store8(cbuf + 31, load8(cbuf + 31) ^ 1);
+                wr = xn_wr_hv(nm, x2 + X3_TRK, x2 + X3_TRTR, r + XR_REPLAY, cbuf);
+            } else {
+                wr = xn_wr_hv(nm, x2 + X3_TRK, x2 + X3_TRTR, r + XR_REPLAY, x2 + X3_TOLD);
+            }
         } else {
             wr = xn_wr(nm, x2 + X3_TRK, load64(hd), r + XR_REPLAY);
         }

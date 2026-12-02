@@ -439,6 +439,28 @@ fn d3h_off(why: u64) -> u64 {
 }
 unitless d3h_off "turns the hot lane off and returns 0; off is the verb, not an offset";
 
+// TL_D3H_XEOFF=1 (xe_nst_d3.tl xn_d3h_stop): once xe's x3 holds the whole
+// ring with the clean-ring token and no split mempool reader runs
+// (d3_no_spv), x3_ring_need reads nothing and x3_put_nonce writes with
+// known parent values (bk_state_sstore_vh), so the nonce tables and feeder
+// are no longer needed; stopping them avoids eviction syncs/rebuilds and
+// returns d3h_mem's pages. Only from held state (d3h_st == 1), never while
+// a builder still holds a v2 reader slot (d3h_st == 3).
+var d3h_mxe0: [u8; 48] = "state_disk3: nonce tables off at block ";
+var d3h_mxe1: [u8; 24] = " (xe ring covered)";
+fn d3h_xe_stop(blk: BlockNum) -> u64 {
+    if d3h_st != 1 || d3h_me() == 0 || d3_no_spv() == 0 {
+        return 0;
+    }
+    d3h_off(14);
+    d3h_puts(bufaddr(d3h_mxe0), 48);
+    put_num(blk);
+    d3h_puts(bufaddr(d3h_mxe1), 24);
+    put(10);
+    flush();
+    return 1;
+}
+
 // Owner hk's slots the seen table names, from the store, into vals.
 @span(oh, 32, vals, vb) fn d3h_scan(oh: u64, vals: u64, vb: u64) -> u64 {
     return d3h_scant(oh, d3h_q(), D3H_QB, vals, vb);
@@ -965,11 +987,31 @@ var d3h_mrh: [u8; 48] = "state_disk3: ring hint differs ";
 // (the test builds', tests/d3_canary.tl d3t_h_hk) corrupts each first, which the
 // check must catch.
 var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
+var d3h_mvh: [u8; 48] = "state_disk3: vh parent value differs";
 @span(slot32, 32, hk, 32) fn d3h_hk_chk(slot32: u64, hk: u64) -> u64 {
     d3t_h_hk(hk);
     let x = bufaddr(d3h_cmp);
     st_keccak256(slot32, 32, x);
     return d3h_same(x, hk, bufaddr(d3h_mhk), 0);
+}
+
+// Check mode (TL_D3H_CHECK=1): bk_state_sstore_vh's trie key hk matches
+// keccak256(slot32) and known parent value old32 matches the resident
+// entry's visible value cur (hit) or the store's committed value (miss).
+@span(slot32, 32, hk, 32, cur, 32, old32, 32) fn d3h_vh_chk_cur(slot32: u64, hk: u64, cur: u64, old32: u64) -> u64 {
+    let x = bufaddr(d3h_cmp);
+    st_keccak256(slot32, 32, x);
+    d3h_same(x, hk, bufaddr(d3h_mhk), 0);
+    return d3h_same(cur, old32, bufaddr(d3h_mvh), 0);
+}
+
+@span(addr20, 20, slot32, 32, hk, 32, old32, 32) fn d3h_vh_chk(addr20: u64, slot32: u64, hk: u64, old32: u64) -> u64 {
+    let x = bufaddr(d3h_cmp);
+    st_keccak256(slot32, 32, x);
+    d3h_same(x, hk, bufaddr(d3h_mhk), 0);
+    v3t_z32(x, 32, 0);
+    d3_v2_slot(addr20, slot32, x);
+    return d3h_same(x, old32, bufaddr(d3h_mvh), 0);
 }
 
 // Check mode: x and y the same 32 bytes, else message m (48 bytes) and,

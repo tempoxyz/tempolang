@@ -117,6 +117,8 @@ fn d3t_stx_bk(at: u64, got: u64) -> u64 {
 //                    TL_D3X_SETTLE=stream one finalized layer too few
 //   TL_D3H_HKCAN=1   node/state_disk3_hot.tl: every hinted hashed key off by
 //                    a bit before its check
+//   TL_D3H_VHCAN=1   node/state_disk3.tl: every bk_state_sstore_vh parent
+//                    value off by a bit before its check
 //   TL_D3H_CHECK=2   check mode, every slot taken as noted (d3h_noted; the
 //                    owner's check, node/state_disk3_rds.tl)
 //   TL_D3H_FEED=9    the feeder on, every 7th ring index's hashed key off by a
@@ -127,6 +129,7 @@ var d3t_k_w: [u8; 16] = "TL_D3W_CAN=";
 var d3t_k_x: [u8; 16] = "TL_D3X_PCAN=";
 var d3t_k_s: [u8; 16] = "TL_D3S_XCAN=";
 var d3t_k_hk: [u8; 16] = "TL_D3H_HKCAN=";
+var d3t_k_vh: [u8; 16] = "TL_D3H_VHCAN=";
 // the clean-ring tokens' canaries (node/state_disk3_hot.tl d3h_tokchk,
 // d3h_gen_anchor): minted without the check, or for any genesis
 var d3t_k_tok: [u8; 16] = "TL_D3H_TOKCAN=";
@@ -137,6 +140,7 @@ var d3t_wcan: u64;
 var d3t_xpcan: u64;
 var d3t_xcan: u64;
 var d3t_hkcan: u64;
+var d3t_vhcan: u64;
 
 fn d3t_p_env() -> u64 {
     d3t_pcan = d3_env_num(bufaddr(d3t_k_p), 14, 0, 0);
@@ -350,6 +354,7 @@ fn d3t_s_layers(n: u64) -> u64 {
 
 fn d3t_h_env() -> u64 {
     d3t_hkcan = d3_env_num(bufaddr(d3t_k_hk), 13, 0, 0);
+    d3t_vhcan = d3_env_num(bufaddr(d3t_k_vh), 13, 0, 0);
     d3h_tokcan = d3_env_num(bufaddr(d3t_k_tok), 14, 0, 0);
     d3h_gcan = d3_env_num(bufaddr(d3t_k_gen), 12, 0, 0);
     return 0;
@@ -372,6 +377,13 @@ fn d3t_h_hk(hk: u64) -> u64 {
 fn d3t_h_feed(t: u64, i: u64) -> u64 {
     if d3hf_on == 9 && (i % 7) == 3 {
         pf_w8(t, D3HF_TE, 64, pf_r8(t, D3HF_TE, 64) ^ 1);
+    }
+    return 0;
+}
+
+@span(v, 32) fn d3t_h_vh(v: u64) -> u64 {
+    if d3t_vhcan == 1 {
+        store8(v + 31, load8(v + 31) ^ 1);
     }
     return 0;
 }
