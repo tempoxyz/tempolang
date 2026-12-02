@@ -297,6 +297,12 @@ var d3x_n_sealb: u64;              // entries built at a seal, and the last one'
 var d3x_sealn: u64;
 var d3x_snbu: u64;                 // d3x_snb_fits' bound of the last slot it looked at, its windows left out
 var d3x_bp_seen: u64;              // d3x_n_sealb at the last estimate
+var d3x_occ: [u64; 4];             // the ring's bytes not taken at the last 4 blocks' selections
+var d3x_occi: u64;                 // selections sampled so far
+var d3x_bpb: u64;                  // the occupancy budget, bytes a block (0: off)
+var d3x_n_bpon: u64;               // times it came on
+var d3x_bpbig: u64;                // the bound of the last block of 256 or more a seal built
+var d3x_n_bp0: u64;                // selections it capped at 0 (empty by backpressure)
 var d3x_m_lw: [u8; 32] = "state_disk3: L waited ";
 var d3x_m_lw1: [u8; 40] = " us for the stager ring: used ";
 var d3x_m_lw2: [u8; 16] = " MiB of ";
@@ -1608,22 +1614,39 @@ fn d3x_sealed(w0: u64) -> u64 {
 }
 
 // xe's selection cap for the next block (xe/xe_nst_d3.tl xn_selcap, called
-// by xe_pipe.tl xe_sel_take), nlast its last block's transactions: D3X_NONE
-// (no cap) without TL_D3X_SEALNB=1 or when it is a block's most
-// (D3X_SELMAX, node/propose.tl's PR_MAXTX) or more; else half of the bytes the entries not taken leave
-// below 7/8 of the ring (d3x_rsv's two windows out), over the bytes a transaction's
-// entry may take (d3x_snb_fits' bound of the last slot a seal built over
-// nlast, smoothed, once a block of 256 or more gives it; no cap until
-// then: a small block's fixed bytes would make the estimate too high),
-// so the next block's bound fits too: used + bound + windows stays within
-// (used + 7/8 of the ring) / 2 + one window. Smooth in the fill, 0 at 7/8.
+// by xe_pipe.tl xe_sel_take), nlast its last block's transactions (0 after
+// an empty or failed block: then it only skips the estimate's update, never
+// divides by it or caps from it): D3X_NONE
+// (no cap) without TL_D3X_SEALNB=1, before the bytes a transaction's entry
+// may take are learned, or when the cap is a block's most (D3X_SELMAX,
+// node/propose.tl's PR_MAXTX) or more. Else the least of two, in
+// transactions at those bytes (d3x_snb_fits' bound of the last slot a seal
+// built over nlast, smoothed, from blocks of 256 or more: a small block's
+// fixed bytes would make it too high):
+//  - occupancy: a budget of bytes a block (d3x_bpb) that follows whether
+//    the ring drains. Once the entries not taken stayed above a quarter of
+//    the ring at each of the last 4 blocks (the stager's take rate below
+//    the validator's put rate, as after a long merge), it starts at 3/4 of
+//    the last block's bound and falls by 1/8 each block that holds, to no
+//    less than a 64th of the ring (never a stop); each block that finds the
+//    ring at or below a quarter raises it by 1/4, and past half the ring or
+//    twice the last big block's bound (it no longer binds) it is off again. So occupancy settles near a quarter of the ring with the
+//    rest as headroom for a merge's stall, the blocks moving smoothly.
+//  - room: half of the bytes the entries not taken leave below 7/8 of the
+//    ring (d3x_rsv's two windows out), so the next block's bound fits too
+//    (used + bound + windows stays within (used + 7/8 of the ring) / 2 +
+//    one window: d3x_snb_fits does not refuse), 0 at 7/8.
 const D3X_SELMAX = 32768;
 fn d3x_selcap(nlast: u64) -> u64 {
     d3x_bp_last = 0;
     if d3x_snb == D3xSnb.Off || d3x_on != D3xRole.Leader {
         return D3X_NONE;
     }
+    let rb = d3x_ringb();
+    let used = wsub(d3x_head, d3x_tail(d3x_head));
+    let low = rb / 4;
     if d3x_n_sealb != d3x_bp_seen {
+        // once a block: the estimate, the occupancy window and its budget
         d3x_bp_seen = d3x_n_sealb;
         if nlast >= 256 {
             let per = d3x_sealn / nlast;
@@ -1632,24 +1655,57 @@ fn d3x_selcap(nlast: u64) -> u64 {
             } else {
                 d3x_bpe = wadd(wmul(d3x_bpe, 3), per) / 4;
             }
+            d3x_bpbig = d3x_sealn;
+        }
+        d3x_occ[d3x_occi % 4] = used;
+        d3x_occi = wadd(d3x_occi, 1);
+        let fmin = used;
+        let i = 0;
+        while i < 4 fuel 4 {
+            if d3x_occ[i] < fmin {
+                fmin = d3x_occ[i];
+            }
+            i = i + 1;
+        }
+        if d3x_occi >= 4 && fmin > low {
+            if d3x_bpb == 0 {
+                // from the last block of 256 or more, never from an empty
+                // or refused one (nlast 0 changes nothing here)
+                d3x_bpb = wmul(d3x_bpbig / 4, 3);
+                d3x_n_bpon = wadd(d3x_n_bpon, 1);
+            } else {
+                d3x_bpb = wmul(d3x_bpb / 8, 7);
+            }
+            if d3x_bpb < rb / 64 {
+                d3x_bpb = rb / 64;
+            }
+        } else if d3x_bpb != 0 && used <= low {
+            d3x_bpb = wadd(d3x_bpb, d3x_bpb / 4);
+            if d3x_bpb >= rb / 2 || (d3x_bpbig > 0 && d3x_bpb >= wmul(d3x_bpbig, 2)) {
+                d3x_bpb = 0;
+            }
         }
     }
-    let rb = d3x_ringb();
-    let used = wsub(d3x_head, d3x_tail(d3x_head));
+    let per = d3x_bpe;
+    if per == 0 {
+        return D3X_NONE;
+    }
     let lim = wsub(wmul(rb / 8, 7), wmul(D3X_RSV, 2));
     let room = 0;
     if used < lim {
         room = (lim - used) / 2;
     }
-    let per = d3x_bpe;
-    if per == 0 {
-        return D3X_NONE;
+    if d3x_bpb != 0 && d3x_bpb < room {
+        room = d3x_bpb;
     }
     let cap = room / per;
     if cap >= D3X_SELMAX {
         return D3X_NONE;
     }
     d3x_n_bp = wadd(d3x_n_bp, 1);
+    if cap == 0 {
+        d3x_n_bp0 = wadd(d3x_n_bp0, 1);
+    }
     d3x_bp_last = wadd(cap, 1);
     if d3x_bp_min == 0 || d3x_bp_last < d3x_bp_min {
         d3x_bp_min = d3x_bp_last;
@@ -1665,6 +1721,33 @@ fn d3x_sealw_ns() -> u64 {
 
 fn d3x_bp_cap1() -> u64 {
     return d3x_bp_last;
+}
+
+// xe's XP line, per block (xe/xe_nst_d3.tl xn_lreads): i 0 the bytes the
+// validator put in the ring so far (every entry built), 1 the ring's bytes not taken, 2
+// entries the stager took so far, 3 its ns finalizing them so far, 4 the
+// occupancy budget (d3x_bpb, 0 off), 5 selections capped at 0 so far. 0
+// without the stager.
+fn d3x_xp(i: u64) -> u64 {
+    if d3x_on != D3xRole.Leader || d3x_c == 0 {
+        return 0;
+    }
+    if i == 0 {
+        return d3x_n_bytes;
+    }
+    if i == 1 {
+        return wsub(d3x_head, d3x_tail(d3x_head));
+    }
+    if i == 2 {
+        return d3x_cr(D3X_TAKEN);
+    }
+    if i == 3 {
+        return d3x_cr(D3X_NS);
+    }
+    if i == 5 {
+        return d3x_n_bp0;
+    }
+    return d3x_bpb;
 }
 
 // --- the forked build child's view of kept entries (node/state_disk3_kid.tl) ---------------
@@ -3367,14 +3450,15 @@ fn d3x_report2() -> u64 {
 
 // The "stx" line's tail: the validator's waits for the ring (us, those over
 // 50 ms, us of them inside seals) and TL_D3X_SEALNB's keeps refused at the
-// seal and selections capped (with the smallest cap + 1; 0 none). v2's merge
-// stalls are on the stx2 line (d3x_report2).
-var d3x_words3: [u8; 80] = " lwait_us=| lwaits=| sealw_us=| snbref=| bpn=| bpmin1=|";
+// seal and selections capped (with the smallest cap + 1; 0 none) and the
+// times its occupancy budget came on. v2's merge stalls are on the stx2 line
+// (d3x_report2).
+var d3x_words3: [u8; 80] = " lwait_us=| lwaits=| sealw_us=| snbref=| bpn=| bpmin1=| bpon=|";
 
 fn d3x_report_lw() -> u64 {
     let k = 0;
     let i = 0;
-    while k < 6 fuel 6 {
+    while k < 7 fuel 7 {
         while i < 80 && d3x_words3[i] != '|' fuel 80 {
             put(d3x_words3[i]);
             i = i + 1;
@@ -3393,6 +3477,8 @@ fn d3x_report_lw() -> u64 {
             v = d3x_n_snbref;
         } else if k == 4 {
             v = d3x_n_bp;
+        } else if k == 6 {
+            v = d3x_n_bpon;
         }
         put_num(v);
         k = k + 1;

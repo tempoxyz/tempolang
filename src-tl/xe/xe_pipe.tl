@@ -124,7 +124,7 @@ var xpp_l_cut: u64;
 var xpp_l_freed: u64;
 var xpp_l_back: u64;
 var xpp_l_full: u64;                 // 1: the selection stopped at a cap (count, gas or bytes), not an empty source
-var xpp_l_stop: u64;                 // why it stopped: 0 an empty source, 1 the count cap, 2 gas, 3 bytes
+var xpp_l_stop: u64;                 // why it stopped: 0 an empty source, 1 the count cap, 2 gas, 3 bytes, 4 the cold tier's cap (TL_D3X_SEALNB)
 var xpp_l_sn: u64;                   // its transactions, raw bytes (each + 4), byte budget and count cap
 var xpp_l_sb: u64;
 var xpp_l_budget: u64;
@@ -649,8 +649,10 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     // the cold tier's (xe_nst_d3.tl xn_selcap: over disk3 with
     // TL_D3X_SEALNB=1, from its stager ring's fill; none otherwise)
     let cc = xn_selcap(xpp_l_n);
+    let ring = 0;
     if cc < cap {
         cap = cc;
+        ring = 1;
     }
     if vt_build_empty == VtBuild.Empty {
         cap = 0;                     // (drivers: NB_EMPTY's empty block)
@@ -672,6 +674,9 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     }
     xpp_l_full = 1;
     xpp_l_stop = 1;
+    if ring == 1 && vt_build_empty != VtBuild.Empty {
+        xpp_l_stop = 4;              // the cold tier's cap (xn_selcap) binds
+    }
     while n < cap && n < PR_MAXTX && c < XSV_N fuel XSV_N {
         c = c + 1;
         if wadd(sum, 21000) > glim {

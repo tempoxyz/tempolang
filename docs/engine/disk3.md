@@ -1242,13 +1242,18 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   over disk3 at 75 GiB a kept slot's entry is built in the seal (`ovl_seal` -> `d3s_keep` -> `d3x_build`),
   and while a merge holds the stager past v2m_after's bounds (store/v2_merge.tl) the ring fills and
   `d3x_room` sleeps until the merge ends: seals of 1-8 s, with stx waits= and L's build_us growing only while
-  merges ran. With the knob: (1) xe's selection is capped from the ring's fill (`d3x_selcap`, through
-  xe/xe_nst_d3.tl `xn_selcap`, one hook in xe_pipe.tl `xe_sel_take`): half of what the entries not taken
-  leave below 7/8 of the ring (d3x_rsv's two windows out), over the bytes a transaction's entry may take
-  (the bound in (2) of the last blocks of 256 or more; no cap before one), and no cap while that is 32,768
-  or more; so blocks shrink smoothly as the stager is held and grow back as it drains, and the fill stays
-  below 7/8 (0 there: empty blocks, which consensus still makes). With a 640 MiB ring and ~1.2 KB a
-  transaction it binds only past ~3/4 of the ring. (2) A kept slot whose entry might not fit now
+  merges ran. With the knob: (1) xe's selection is capped (`d3x_selcap`, through xe/xe_nst_d3.tl
+  `xn_selcap`, one hook in xe_pipe.tl `xe_sel_take`; the XP line's stop=4 when it binds) at the least of two
+  budgets of bytes, in transactions at the bytes a transaction's entry may take (the bound in (2) of the last
+  blocks of 256 or more; no cap before one), and no cap while that is 32,768 or more. Occupancy: once the
+  entries not taken stayed above a quarter of the ring at each of the last 4 blocks (the stager's take rate
+  below the validator's put rate, as the D1 control showed after its first long merge: waits 0 -> 34,990 with
+  the ring at 390-443 MiB), a budget a block starts at 3/4 of the last block's bound and falls by 1/8 each block
+  that holds, to no less than a 64th of the ring (never a stop); each block that finds the ring at or below a
+  quarter raises it by 1/4, and past half the ring or twice the last big block's bound it is off. So occupancy settles near a quarter of the ring,
+  the rest headroom for a merge's stall. Room: half of what the entries not taken leave below 7/8 of the ring
+  (d3x_rsv's two windows out), so the next block's bound fits and (2) does not fire while the estimate holds
+  (0 at 7/8: empty blocks, which consensus still makes). (2) A kept slot whose entry might not fit now
   (`d3x_snb_fits`: each account write 312 bytes, each slot write 168, the header, storage roots and bucket
   records, two windows; or a full entry table) is not kept at its seal (log: "state_disk3: the seal keeps no
   entry: used <bytes>, bound <bytes> of <ring bytes>"): its commit roots it again and builds its entry from
@@ -1260,12 +1265,14 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   after its parent's commit; (1) keeps (2) from firing while its estimate holds. Counters (always on): a
   wait for the ring or the entry table over 50 ms prints "state_disk3: L waited <us> us for the stager ring:
   used <MiB> MiB of <MiB> MiB, taken <T> put <P>[, at seal|, at commit]"; xe's XP line has sealw_us= (this
-  block's seal's waits) and bpcap= (its selection's cap, - for none); the stx line ends with lwait_us=
-  lwaits= sealw_us= snbref= bpn= bpmin1=, and the stager's merge stalls (store/v2_merge.tl v2m_after) are
-  the stx2 line's stalls= stall_ms= stall_max_ms= st_lay= st_byt= st_wal= (`d3x_report2`). Tests knobs: TL_D3X_STALL=ms (from its 16th entry the stager sleeps that long once
-  twice that passed since its last such sleep, as a merge's stall holds it), TL_D3X_RINGKB=N (a resident
-  ring of N KiB, 256..65536, so a devnet's blocks fill it) and TL_D3X_SEALNB=2 (=1, and every third keep
-  refused at its seal).
+  block's seal's waits), bpcap= (its selection's cap, - for none), put_b= (bytes L put in the ring since
+  the last block), ring_mib= (the entries not taken), tk_n= tk_us= (entries the stager took since, its mean us
+  an entry) and bpb_mib= (the occupancy budget, 0 off); the stx line ends with lwait_us= lwaits= sealw_us=
+  snbref= bpn= bpmin1= bpon=, and the stager's merge stalls (store/v2_merge.tl v2m_after) are the stx2 line's
+  stalls= stall_ms= stall_max_ms= st_lay= st_byt= st_wal= (`d3x_report2`). Tests knobs: TL_D3X_STALL=ms
+  (from its 16th entry the stager sleeps that long once twice that passed since its last such sleep, as a
+  merge's stall holds it), TL_D3X_RINGKB=N (a resident ring of N KiB, 256..65536, so a devnet's blocks fill
+  it) and TL_D3X_SEALNB=2 (=1, and every third keep refused at its seal).
   Local repro (tests/node/pipe_devnet VAL_STATE=xe_d3 STEPS='1 2' PER=150 CHUNK=6000 VAL_K=2000,
   VAL_ENV TL_XE=3 TL_D3_STX=1 TL_D3X_RINGKB=3072 TL_D3X_STALL=10000, a 5-core Hand, N=1): off, one seal of
   7,265,850 us (sealw_us=7,260,707, "L waited 7260707 us ... used 3 MiB of 3 MiB, taken 17 put 22, at seal",
@@ -1433,8 +1440,8 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
 - Counters: the line "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec= taken=
   xrest= xcat= unreaped= punched= padv= views= viewus= radv= radvus= adopts= adms= admax= adin= merges= mergems=
   mergemax= mergemb= mergecpu= settles= settlems= settlemax= gapmax= xdefer= lwait_us=
-  lwaits= sealw_us= snbref= bpn= bpmin1=" after r3's (`d3s_report`; the last six: "The seal never waits for
-  the ring" above), then "stx2 app_ms= fin_ms= aft_ms= stalls= stall_ms= stall_max_ms= st_lay= st_byt= st_wal="
+  lwaits= sealw_us= snbref= bpn= bpmin1= bpon=" after r3's (`d3s_report`; the last seven: "The seal never waits
+  for the ring" above), then "stx2 app_ms= fin_ms= aft_ms= stalls= stall_ms= stall_max_ms= st_lay= st_byt= st_wal="
   (`d3x_report2`: the stager's apply time by phase and v2's merge stalls by the bound that held):
   padv the views moved at a block's begin (`d3x_pre`), views and viewus every view advance and the us
   in them (`sd2r_advance`), radv and radvus those a read made (`sd2r_begin`). The node prints the same line, prefixed "state_disk3 ", after each

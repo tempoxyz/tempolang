@@ -152,6 +152,14 @@ fn xn_hk_on() -> u64 {
 //                 build; TL_D3X_SEALNB=1 keeps it 0)
 //   bpcap=        this block's selection cap from the stager ring's fill
 //                 (xn_selcap, TL_D3X_SEALNB=1), - when none
+//   put_b=        the bytes L put in the stager's ring since the last line
+//                 (entries built: this block's at its seal, commits' from
+//                 staging)
+//   ring_mib=     the ring's entries not taken, MiB, after the seal
+//   tk_n= tk_us=  entries the stager took since the last line, and their
+//                 mean us finalizing (its take time per entry)
+//   bpb_mib=      TL_D3X_SEALNB's occupancy budget a block, MiB (0 off)
+//   bp0=          selections its cap made empty so far
 // The prefetch-then-execute stage's measure: every one is a device or page
 // read L waited for.
 var xn_lr_a: u64;
@@ -172,6 +180,15 @@ fn xn_lr_kv(c: u64, v: u64) -> u64 {
 var xn_lr_sw: u64;
 var xn_k_sw: [u8; 16] = " sealw_us=";
 var xn_k_bp: [u8; 16] = " bpcap=";
+var xn_k_pb: [u8; 16] = " put_b=";
+var xn_k_rm: [u8; 16] = " ring_mib=";
+var xn_k_tn: [u8; 16] = " tk_n=";
+var xn_k_tu: [u8; 16] = " tk_us=";
+var xn_k_bb: [u8; 16] = " bpb_mib=";
+var xn_k_b0: [u8; 16] = " bp0=";
+var xn_lr_pb: u64;
+var xn_lr_tn: u64;
+var xn_lr_tns: u64;
 fn xn_lreads() -> u64 {
     let sw = d3x_sealw_ns();
     d3_say(bufaddr(xn_k_sw), 16);
@@ -184,6 +201,29 @@ fn xn_lreads() -> u64 {
     } else {
         put_num(bp - 1);
     }
+    let sb = d3x_xp(0);
+    d3_say(bufaddr(xn_k_pb), 16);
+    put_num(wsub(sb, xn_lr_pb));
+    xn_lr_pb = sb;
+    d3_say(bufaddr(xn_k_rm), 16);
+    put_num(d3x_xp(1) / 1048576);
+    let tn = d3x_xp(2);
+    let tns = d3x_xp(3);
+    let dn = wsub(tn, xn_lr_tn);
+    d3_say(bufaddr(xn_k_tn), 16);
+    put_num(dn);
+    d3_say(bufaddr(xn_k_tu), 16);
+    if dn > 0 {
+        put_num(wsub(tns, xn_lr_tns) / dn / 1000);
+    } else {
+        put('0');
+    }
+    xn_lr_tn = tn;
+    xn_lr_tns = tns;
+    d3_say(bufaddr(xn_k_bb), 16);
+    put_num(d3x_xp(4) / 1048576);
+    d3_say(bufaddr(xn_k_b0), 16);
+    put_num(d3x_xp(5));
     let a = d3_stat(10);
     let s = d3_stat(11);
     let ns = d3_stat(12);
