@@ -125,6 +125,17 @@ for s in 1 2; do
 done
 rm -f "$T/state.v2" "$T/wal.v2"
 echo "$LAST"
+# the reuse stamps of pages answered in place moved between the batch's
+# reads and its answers (ARG 12, v3p_pfbump: an id sharing each stamp
+# bumped, as a merge writing in another process does on a datadir past
+# V2_PSN pages): every answer still v2's, each such page read again
+# (rereads > 0), where the node halted (exit 86) before
+for s in 1 2; do
+    one "stamp moved sim seed $s" "$T/sim" $s "$BLOCKS" 2 $((s % 2)) 0 1 1 0 0 0 0 1
+done
+one "stamp moved file seed 1" "$T/file" 1 "$BLOCKS" 2 1 "$T/state.v2" 1 1 0 0 0 0 1
+rm -f "$T/state.v2" "$T/wal.v2"
+echo "$LAST"
 pc
 # the side table across processes
 one "side table torn" "$T/sim" 1 2000000 2 1 0 1 1 0 1
