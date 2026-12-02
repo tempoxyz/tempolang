@@ -72,6 +72,8 @@ var v2l_ids: [u64; 4096];         // layer l's id (private)
 var v2l_next: u64;                // the next layer's id
 var v2l_r0p: u64;                 // the oldest retained id at the reclaim before
 var v2l_pz: u64;                  // the ring is freed up to here
+var v2l_pzid: u64;                // the id whose start v2l_pz is (ids below it are freed)
+var v2l_nback: u64;               // reclaims whose bound was below v2l_pzid: nothing freed
 var v2l_zero: [u8; 32];
 var v2l_pend: u64;                // the pending layer's id + 1 (0: none)
 var v2l_pendb: u64;
@@ -98,7 +100,10 @@ var v2l_ai_hk: [u8; 32];
 // counters
 var v2l_appends: u64;
 var v2l_canary: u64;              // 1: v2l_leaves merges the layers one by one;
-                                  // 2: the union forgets wipes (must be caught)
+                                  // 2: the union forgets wipes (must be caught);
+                                  // 4: a non-owner's empty view pins its own stale
+                                  // next id; 5: a reclaim bound below the freed
+                                  // id is taken (4 and 5 must be caught)
 var v2l_hits: u64;
 var v2l_veiled: u64;              // 1: the top layer is hidden (v2l_veil)
 var v2l_rscan: u64;               // 1: a reader that keeps no union (v2l_rd_scan)
@@ -227,9 +232,17 @@ fn v2l_pin_set(i: u64, idp1: u64, pid: u64) -> u64 {
     return 0;
 }
 
-// The node's oldest live id (the next id when no layer lives).
+// The node's oldest live id (the next id when no layer lives). v2l_next
+// moves only in the process that writes the layers (v2l_write), so in any
+// other (a reader, or the validator once the stager owns the layers) an
+// empty view takes the published next id: its own v2l_next is the one it
+// had when it last wrote, and a pin at it (v2e_reserve) would name bytes
+// the owner freed long ago. Canary 4 (tests): the private one.
 fn v2l_oldest() -> u64 {
     if v2l_n == 0 {
+        if v2l_mine() == 0 && v2l_ctl != 0 && v2l_canary != 4 {
+            return v2l_cr(56);
+        }
         return v2l_next;
     }
     return v2l_id(0);
@@ -310,6 +323,14 @@ fn v2l_reclaim() -> u64 {
         use = v2l_r0p;
     }
     v2l_r0p = r0;
+    // ids only rise, so a bound below the id already freed up to frees
+    // nothing and leaves v2l_pz where it is: such a bound's bytes are gone,
+    // and taking its start (below v2l_pz) for the ring's wrap would free
+    // every live layer above v2l_pz. Canary 5 (tests): taken as before.
+    if use < v2l_pzid && v2l_canary != 5 {
+        v2l_nback = wadd(v2l_nback, 1);
+        return 0;
+    }
     let lo = v2l_hw;
     if use < v2l_next {
         lo = v2l_start(use);
@@ -325,6 +346,7 @@ fn v2l_reclaim() -> u64 {
         v2l_punch(0, lo);
     }
     v2l_pz = lo;
+    v2l_pzid = use;
     v2l_lo = lo;
     return 0;
 }
