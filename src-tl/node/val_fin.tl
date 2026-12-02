@@ -9,6 +9,18 @@
 // The F line's receipt counters (node/voter.tl vt_n_rx, vt_n_rxhit).
 var vg_k_rx: [u8; 8] = "rx";
 var vg_k_rxhit: [u8; 8] = "rxhit";
+// fin_us's parts (us), each set by the last vg_commit: bs_us the block
+// store's puts and its bs_durable (one fdatasync), st_us the state commit
+// (vt_node_finalized: vt_fin_ovl and the rest) less the RPC store, rpc_us
+// the RPC store (node/voter.tl vt_fus_rpc: vt_committed's rpc_after_block
+// or xe's xfw_post), keep_us vg_keep_block's and vgc_cert's
+var vg_k_fbs: [u8; 8] = "bs_us";
+var vg_k_fst: [u8; 8] = "st_us";
+var vg_k_frpc: [u8; 8] = "rpc_us";
+var vg_k_fkeep: [u8; 8] = "keep_us";
+var vg_fus_bs: u64;
+var vg_fus_st: u64;
+var vg_fus_keep: u64;
 
 // 1 when digest d's slot failed its verification (an import code below 100).
 fn vgc_failed(d: u64) -> u64 {
@@ -60,7 +72,9 @@ fn vgc_failed(d: u64) -> u64 {
     // lands inside it
     let fu = imp_now_us();
     vg_commit(digest, epoch, view, cert, certlen);
+    let cu = imp_now_us();
     vgc_cert(digest, cert, certlen);
+    vg_fus_keep = wadd(vg_fus_keep, wsub(imp_now_us(), cu));
     fu = wsub(imp_now_us(), fu);
     // the metrics page (node/val_harness.tl): the height, and whether this
     // validator led the view
@@ -89,6 +103,10 @@ fn vgc_failed(d: u64) -> u64 {
         // the commit's time on this thread: the store's finalization of
         // the blocks it covers, the certificate kept
         vg_kv(bufaddr(vg_k_fin), 8, fu);
+        vg_kv(bufaddr(vg_k_fbs), 8, vg_fus_bs);
+        vg_kv(bufaddr(vg_k_fst), 8, vg_fus_st);
+        vg_kv(bufaddr(vg_k_frpc), 8, vt_fus_rpc);
+        vg_kv(bufaddr(vg_k_fkeep), 8, vg_fus_keep);
         // finalized blocks executed again for their receipts, and those
         // whose execution's were kept (node/voter.tl vt_fin_ovl)
         vg_kv(bufaddr(vg_k_rx), 8, vt_n_rx);
@@ -164,6 +182,7 @@ fn vg_commit(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> 
         i = i + 1;
     }
     let tip0 = vt_tip_num;
+    let t = imp_now_us();
     if n == 1 {
         vpx_want(digest, 0);         // a block committed unverified (node/vpx.tl)
     }
@@ -189,7 +208,16 @@ fn vg_commit(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> 
     if sk_bad(dr) {
         vd_die(66);
     }
+    vg_fus_bs = wsub(imp_now_us(), t);
+    vt_fus_rpc = 0;
+    t = imp_now_us();
     vg_fin_state(digest, epoch, view, cert, certlen);
+    let su = wsub(imp_now_us(), t);
+    vg_fus_st = 0;
+    if su > vt_fus_rpc {
+        vg_fus_st = su - vt_fus_rpc;
+    }
+    t = imp_now_us();
     i = 0;
     while i < n && i < VT_DEPTH fuel VT_DEPTH {
         if vt_have_tip == 1 && vg_ch[i] <= vt_tip_num && vg_ch[i] > tip0 {
@@ -199,6 +227,7 @@ fn vg_commit(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> 
         }
         i = i + 1;
     }
+    vg_fus_keep = wsub(imp_now_us(), t);
     return 0;
 }
 
