@@ -56,6 +56,8 @@ var d3n_dirty: u64;                 // its owner ops, plus 1 per wipe (counted)
 var d3n_wiped: u64;                 // flags of its record (1: wiped first)
 var d3n_m_on: [u8; 48] = "state_disk3: ndb on, keys ";
 var d3n_m_open: [u8; 48] = "state_disk3: ndb refused at open: ";
+// gen, its block, the WAL records replayed, the block they reached, v2's
+var d3n_m_ld: [u8; 48] = "state_disk3: ndb loaded checkpoint ";
 var d3n_m_wal: [u8; 48] = "state_disk3: ndb WAL failed: ";
 var d3n_m_req: [u8; 96] = "state_disk3: TL_D3_NDB=1 needs r3 (TL_D3_R3=1, workers) and the stager (TL_D3_STX=1)";
 
@@ -167,7 +169,20 @@ fn d3n_refuse(why: u64) -> u64 {
         if rc != 0 {
             return d3n_refuse(10 + rc);
         }
-        ndbw_replay(v2_sb_ndb(3), v2_sb_ndb(4), blk);
+        let nr = ndbw_replay(v2_sb_ndb(3), v2_sb_ndb(4), blk);
+        flush();
+        d3_say(bufaddr(d3n_m_ld), 48);
+        put_num(gen);
+        put(32);
+        put_num(cb);
+        put(32);
+        put_num(nr);
+        put(32);
+        put_num(ndb_block());
+        put(32);
+        put_num(blk);
+        put(10);
+        flush();
         if ndb_block() != blk {
             return d3n_refuse(20);
         }
@@ -300,6 +315,24 @@ fn d3n_check() -> u64 {
     return 0;
 }
 
+
+// An undone wipe's rebuild (node/state_disk3_r3.tl d3s_rebuild,
+// node/state_disk3_xe.tl d3e_rebuild) of the owner: its finalized slots
+// streamed from the table (the stager's at the committed head: the caller
+// synced it), not from v2's pages, which no longer hold them.
+@span(hk, 32) fn d3n_rebuild(p: R3Prod, hk: u64) -> u64 {
+    let hs = bufaddr(d3n_hs);
+    let v = bufaddr(d3n_v);
+    let i = 0;
+    while i < NDB_NC fuel 8388608 {
+        if ndb_cell_at(i, NDB_NOW, hs, v) == 1 {
+            r3_slot(p, hk, hs, v);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // --- the stager ------------------------------------------------------------------
 
 // An entry begins (d3x_apply, before its ops): its epoch.
@@ -357,14 +390,21 @@ fn d3n_begin(ep: u64) -> u64 {
         return 0;
     }
     ndb_root_of(bufaddr(d3n_root));
+    // r3's record of the owner for this block (exists 1, or 0: destroyed and
+    // not made again), when the block changed it
+    let ex = 2;
     let k = 0;
     let n = srn / V2G_SRE;
     while k < n && k < V2G_SRCAP fuel V2G_SRCAP {
         let o = wmul(k, V2G_SRE);
-        if wadd(o, 64) <= srn && pf_cmp(mpt_sl(srs, srn, o, 32), bufaddr(d3n_hk)) == 1 {
+        if wadd(o, 72) <= srn && pf_cmp(mpt_sl(srs, srn, o, 32), bufaddr(d3n_hk)) == 1 {
             rlp_copy_from(bufaddr(d3n_root), 32, 0, srs, srn, wadd(o, 32), 32);
+            ex = pf_r64(srs, srn, wadd(o, 64));
         }
         k = k + 1;
+    }
+    if ex == 0 {
+        rlp_copy_from(bufaddr(d3n_root), 32, 0, bufaddr(v2_eroot), 32, 0, 32);
     }
     let rc = ndbw_log(block, d3n_ep, d3n_wiped, bufaddr(d3n_root));
     if rc != 0 {
@@ -378,7 +418,7 @@ fn d3n_begin(ep: u64) -> u64 {
     d3n_bs[i] = ndbw_stat(0);
     d3n_bo[i] = ndbw_stat(1);
     rlp_copy_from(bufaddr(d3n_br), 32768, 32 * i, bufaddr(d3n_root), 32, 0, 32);
-    if d3n_dirty != 0 {
+    if ex == 1 {
         return v2_xown_stage(bufaddr(d3h_naddr), bufaddr(d3n_hk), bufaddr(d3n_root));
     }
     return 0;

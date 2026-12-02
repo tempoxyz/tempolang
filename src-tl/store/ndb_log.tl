@@ -413,38 +413,64 @@ fn ndbw_read(off: u64, seq: u64) -> u64 {
     return tot;
 }
 
-// Replay from the checkpoint's position (seq, off): every whole record of
-// a block up to upto applied to the table (store/ndb.tl ndb_put at its
-// epoch, ndb_publish), in order; the first record past upto, or the first
-// that is not whole, ends it. The writer's position is set after the last
-// applied record. Returns the number applied; ndbw_lastb the last block.
+// Replay from the checkpoint's position (seq, off) to the record of v2's
+// block upto: the whole records in order are found first (the first that
+// is not whole ends them), then every one up to the last whose block is
+// upto is applied to the table (store/ndb.tl ndb_put at its epoch,
+// ndb_publish); records past it (a block NDB logged that v2 did not) are
+// dropped, and none is applied when no record names upto (v2's block is the
+// checkpoint's). Block numbers are compared for equality only (a test
+// chain's need not grow). The writer's position is set after the last
+// applied record. Returns the number applied; ndbw_lastb the last block,
+// ndbw_rerr 1 when a record could not be applied (the table full).
 var ndbw_lastb: u64;
-var ndbw_rerr: u64;                 // 1: the replay could not apply a record (the table full)
+var ndbw_rerr: u64;
 fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
+    ndbw_lastb = 0;
+    ndbw_rerr = 0;
+    // pass 1: the whole records, and the last that names upto
     let seq = seq0;
     let off = off0;
     let n = 0;
-    ndbw_lastb = 0;
-    ndbw_rerr = 0;
+    let want = 0;
     while n < 4294967296 && ndbw_b != 0 fuel 4294967296 {
         let tot = ndbw_read(off, seq);
         if tot == 0 && off != 0 {
-            // a record that did not fit before the end went to 0
             tot = ndbw_read(0, seq);
             if tot != 0 {
                 off = 0;
             }
         }
-        if tot == 0 {
+        if tot == 0 || ndbw_b == 0 {
+            break;
+        }
+        n = n + 1;
+        if pf_r64(ndbw_b, NDB_BUFB, 16) == upto {
+            want = n;
+        }
+        off = wadd(off, tot);
+        seq = wadd(seq, 1);
+    }
+    // pass 2: the first want of them applied
+    seq = seq0;
+    off = off0;
+    let k = 0;
+    while k < want && ndbw_b != 0 fuel 4294967296 {
+        let tot = ndbw_read(off, seq);
+        if tot == 0 && off != 0 {
+            tot = ndbw_read(0, seq);
+            if tot != 0 {
+                off = 0;
+            }
+        }
+        if tot == 0 || ndbw_b == 0 {
+            ndbw_rerr = 1;
             break;
         }
         let h = mpt_sl(ndbw_b, NDB_BUFB, 0, NDB_RH);
         let blk = pf_r64(h, NDB_RH, 16);
-        if blk > upto {
-            break;
-        }
         let e = pf_r64(h, NDB_RH, 24);
-        let k = pf_r64(h, NDB_RH, 32);
+        let m = pf_r64(h, NDB_RH, 32);
         if (pf_r64(h, NDB_RH, 48) & 1) != 0 {
             if ndb_wipe(e) != 0 {
                 ndbw_rerr = 1;
@@ -452,7 +478,7 @@ fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
             }
         }
         let i = 0;
-        while i < k && i < NDB_OPS fuel 4194240 {
+        while i < m && i < NDB_OPS && ndbw_b != 0 fuel 4194240 {
             let o = NDB_RH + i * NDB_OE;
             if ndb_put(mpt_sl(ndbw_b, NDB_BUFB, o, 32), mpt_sl(ndbw_b, NDB_BUFB, o + 32, 32), e) != 0 {
                 ndbw_rerr = 1;
@@ -460,20 +486,20 @@ fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
             }
             i = i + 1;
         }
-        if ndbw_rerr != 0 {
+        if ndbw_rerr != 0 || ndbw_b == 0 {
             break;
         }
-        ndb_publish(e, blk, mpt_sl(h, NDB_RH, 56, 32));
+        ndb_publish(e, blk, mpt_sl(ndbw_b, NDB_BUFB, 56, 32));
         ndbw_lastb = blk;
         off = wadd(off, tot);
         seq = wadd(seq, 1);
-        n = n + 1;
+        k = k + 1;
     }
     ndbw_seq = seq;
     ndbw_pos = off;
     ndbw_lws = seq0;
     ndbw_lwo = off0;
-    return n;
+    return k;
 }
 
 // --- the checkpoint ------------------------------------------------------------------
