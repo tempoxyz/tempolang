@@ -98,7 +98,9 @@ const PAX_BAD = 96;          // exit code of the halting checks below
 @range(64) var pax_w: u64;   // workers (0: off)
 @range(65536) var pax_win: u64;  // blocks per window
 @range(140737488355328) @mode(contended) var pax_tab: u64;  // the shared mapping (MAP_SHARED: contended, tl0c/modes.tl)
-@range(140737488355328) var pax_stg: u64;  // the two staging buffers
+@span(2 * PAX_SSZ) @range(140737488355328) var pax_stg: u64;  // the two staging buffers
+var pax_z0: [u8; 1];
+var pax_pre_req: u64;
 @range(140737488355328) var pax_lgm: u64;  // the two write logs
 var pax_off: u64;            // per window block: offset, length (worker: in its staging buffer)
 @range(65536) var pax_cnt: u64;  // blocks in this window
@@ -887,16 +889,18 @@ fn pax_await(g: u64) -> u64 {
 // Starts a window of cnt blocks from base (pax_off's slots): stages them
 // for the workers (forking them first when none run); the committer then
 // imports them in order with pax_before / pax_after around each.
-fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
+@span(base, blen) fn pax_start(base: u64, blen: u64, cnt: u64, txs: u64) -> u64 {
+    let pre_req = pax_pre_req;
+    pax_pre_req = 0;
     if pax_w != 0 && pax_live != 0 && pax_i < pax_cnt {
-        return pax_stage(base, cnt, txs);    // TL_PX_EARLY: the window still runs
+        return pax_stage(base, blen, cnt, txs);    // TL_PX_EARLY: the window still runs
     }
     let pre = 0;
     let g1 = pax_gen;
     if g1 == PAX_NONE {
         return pax_bad();
     }
-    if base == 0 && pax_nx != 0 && pax_nx == g1 + 1 {
+    if pre_req != 0 && pax_nx != 0 && pax_nx == g1 + 1 {
         pre = 1;                 // staged ahead (pax_stage)
         cnt = pax_ncnt;
         txs = pax_ntx;
@@ -925,7 +929,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         pax_stop();
     }
     let p = ng % 2;
-    if pre == 0 && pax_copy(ng, base, cnt, txs) == 0 {
+    if pre == 0 && pax_copy(ng, base, blen, cnt, txs) == 0 {
         return 0;
     }
     let np = pax_npre;
@@ -1048,8 +1052,8 @@ fn pax_hb(g: u64) -> u64 {
 
 // Window ng's cnt blocks from base (pax_off's slots) into the staging
 // buffer of its parity: 0 when they do not fit.
-fn pax_copy(ng: u64, base: u64, cnt: u64, txs: u64) -> u64 {
-    if cnt == 0 || cnt > 65536 {
+@span(base, blen) fn pax_copy(ng: u64, base: u64, blen: u64, cnt: u64, txs: u64) -> u64 {
+    if cnt == 0 || cnt > 65536 || pax_stg == 0 {
         return 0;
     }
     let o = span_ld64(pax_g_off(), 131072, 2 * (cnt - 1));
@@ -1058,11 +1062,22 @@ fn pax_copy(ng: u64, base: u64, cnt: u64, txs: u64) -> u64 {
         return 0;
     }
     let len = o + ol;
+    if len > blen {
+        return 0;
+    }
     let p = ng % 2;
-    let sb = pax_stg + p * PAX_SSZ;
     pax_spop(p, len);
-    sx_bytes_copy(sb, base, len);
-    sx_bytes_copy(sb + PAX_STAGE, pax_off, 16 * cnt);
+    if pax_stg == 0 {
+        return 0;
+    }
+    let stg = pax_stg;
+    let d0 = mem_sl(stg, 2 * PAX_SSZ, p * PAX_SSZ, len);
+    let s0 = mem_sl(base, blen, 0, len);
+    sx_bytes_copy(d0, s0, len);
+    let ob = 16 * cnt;
+    let d1 = mem_sl(stg, 2 * PAX_SSZ, p * PAX_SSZ + PAX_STAGE, ob);
+    let s1 = mem_sl(pax_g_off(), 131072 * 8, 0, ob);
+    sx_bytes_copy(d1, s1, ob);
     pax_tst(PAX_CNT + 8 * p, cnt);
     pax_tst(PAX_TXN + 8 * p, txs);
     pax_tst(PAX_LOGN + 8 * p, 0);
@@ -1083,12 +1098,12 @@ fn pax_acked(g: u64) -> u64 {
 
 // TL_PX_EARLY: the next window staged while this one runs (pax_start from
 // pax_next's yf_window); published at PAX_NXT for the workers' phase 1.
-fn pax_stage(base: u64, cnt: u64, txs: u64) -> u64 {
+@span(base, blen) fn pax_stage(base: u64, blen: u64, cnt: u64, txs: u64) -> u64 {
     if pax_gen >= 18446744073709551614 {
         return pax_bad();
     }
     let ng = pax_gen + 1;
-    if ng < 2 || pax_acked(ng - 2) == 0 || pax_copy(ng, base, cnt, txs) == 0 {
+    if ng < 2 || pax_acked(ng - 2) == 0 || pax_copy(ng, base, blen, cnt, txs) == 0 {
         return 0;
     }
     pax_ncnt = cnt;
@@ -1122,7 +1137,8 @@ fn pax_next(off: u64) -> u64 {
     }
     if pax_after() == 1 {
         if pax_nx != 0 && pax_nx == g1 + 1 {
-            pax_start(0, 0, 0);
+            pax_pre_req = 1;
+            pax_start(bufaddr(pax_z0), 0, 0, 0);
             return 0;
         }
         return 1;
@@ -1465,34 +1481,34 @@ fn pax_lg_failed(r: u64) -> u64 {
 // to its state (state_hint_set), which takes it, without the table probes,
 // only when its own record at that address holds the key (one made before
 // the workers' fork).
-fn pax_lg_acct(a20: u64, nonce: Nonce, bal32: u64, ch32: u64) -> u64 {
+@span(a20, 20, bal32, 32, ch32, 32) fn pax_lg_acct(a20: u64, nonce: Nonce, bal32: u64, ch32: u64) -> u64 {
     pax_onote(a20, 0, 0);
     let p = pax_lg_put(1, 120);
     if p != 0 {
         let e = pax_lg_ent(p, 120);
-        sx_bytes_copy(e + 16, a20, 20);
+        sx_bytes_copy(mem_sl(e, 120, 16, 20), a20, 20);
         span_st64(e, 15, 5, nonce);
-        sx_bytes_copy(e + 48, bal32, 32);
-        sx_bytes_copy(e + 80, ch32, 32);
+        sx_bytes_copy(mem_sl(e, 120, 48, 32), bal32, 32);
+        sx_bytes_copy(mem_sl(e, 120, 80, 32), ch32, 32);
         span_st64(e, 15, 14, if_rec);
     }
     return 0;
 }
 
-fn pax_lg_slot(a20: u64, k32: u64, v32: u64) -> u64 {
+@span(a20, 20, k32, 32, v32, 32) fn pax_lg_slot(a20: u64, k32: u64, v32: u64) -> u64 {
     pax_onote(a20, k32, if_rec);
     let p = pax_lg_put(2, 112);
     if p != 0 {
         let e = pax_lg_ent(p, 112);
-        sx_bytes_copy(e + 16, a20, 20);
-        sx_bytes_copy(e + 40, k32, 32);
-        sx_bytes_copy(e + 72, v32, 32);
+        sx_bytes_copy(mem_sl(e, 112, 16, 20), a20, 20);
+        sx_bytes_copy(mem_sl(e, 112, 40, 32), k32, 32);
+        sx_bytes_copy(mem_sl(e, 112, 72, 32), v32, 32);
         span_st64(e, 14, 13, if_rec);
     }
     return 0;
 }
 
-fn pax_lg_code(a20: u64, code: u64, n: u64) -> u64 {
+@span(a20, 20, code, n) fn pax_lg_code(a20: u64, code: u64, n: u64) -> u64 {
     pax_onote(a20, 0, 0);
     if n > PAX_LOGCAP {
         pax_lbad = 1;            // pax_lg_put's full log
@@ -1503,20 +1519,20 @@ fn pax_lg_code(a20: u64, code: u64, n: u64) -> u64 {
     let p = pax_lg_put(3, len);
     if p != 0 {
         let e = pax_lg_ent(p, len);
-        sx_bytes_copy(e + 16, a20, 20);
+        sx_bytes_copy(mem_sl(e, len, 16, 20), a20, 20);
         span_st64(e, 6, 5, n);
-        sx_bytes_copy(e + 48, code, n);
+        sx_bytes_copy(mem_sl(e, len, 48, n), code, n);
     }
     return 0;
 }
 
-fn pax_lg_cc(a20: u64, h32: u64) -> u64 {
+@span(a20, 20, h32, 32) fn pax_lg_cc(a20: u64, h32: u64) -> u64 {
     pax_onote(a20, 0, 2);
     let p = pax_lg_put(4, 72);
     if p != 0 {
         let e = pax_lg_ent(p, 72);
-        sx_bytes_copy(e + 16, a20, 20);
-        sx_bytes_copy(e + 40, h32, 32);
+        sx_bytes_copy(mem_sl(e, 72, 16, 20), a20, 20);
+        sx_bytes_copy(mem_sl(e, 72, 40, 32), h32, 32);
     }
     return 0;
 }
@@ -1528,12 +1544,12 @@ fn pax_lg_cc(a20: u64, h32: u64) -> u64 {
     return exec_par_onote(a20, k32, what);
 }
 
-fn pax_lg_destroy(a20: u64) -> u64 {
+@span(a20, 20) fn pax_lg_destroy(a20: u64) -> u64 {
     pax_onote(a20, 0, 1);
     let p = pax_lg_put(5, 40);
     if p != 0 {
         let e = pax_lg_ent(p, 40);
-        sx_bytes_copy(e + 16, a20, 20);
+        sx_bytes_copy(mem_sl(e, 40, 16, 20), a20, 20);
     }
     return 0;
 }
@@ -2554,7 +2570,7 @@ fn pax_sq_resolve() -> u64 {
         }
         if gk < PAX_CAP && gk >= past && pax_hld(gk, 3) == w + 1 {
             let c0 = pax_us();
-            sx_bytes_copy(pax_snd, pax_own(PAX_HDR0 + PX_HDR * gk + 32), 20);
+            sx_bytes_copy(mem_sl(pax_g_snd(), 64, 0, 20), mem_sl(pax_g_own(), PAX_TABW * 8, PAX_HDR0 + PX_HDR * gk + 32, 20), 20);
             let z = 0;
             while z < 12 fuel 12 {
                 span_st8(pax_g_snd(), 64, 20 + z, 0);
