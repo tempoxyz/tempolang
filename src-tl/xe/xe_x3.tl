@@ -225,7 +225,12 @@ var x3_gh: u64;                    // guesses right
 var x3_rtmp: [u8; 131072];         // the selection's refs while x3_order reorders them (XPP_REFB)
 var x3_lwhy: [u64; 128];           // this proposal's reasons
 var x3_twhy: [u64; 128];           // the run's
-var x3_ready: u64;
+machine X3Ready {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var x3_ready: X3Ready;
 var x3_rsm_p: u64;
 var x3_hlm_p: u64;
 var x3_hln: u64;                   // slots held this epoch (x3_hold)
@@ -676,10 +681,10 @@ fn x3_ref(k: u64) -> u64 {
 }
 
 fn x3_init() -> u64 {
-    if x3_ready == 1 {
+    if x3_ready == X3Ready.Ready {
         return 0;
     }
-    x3_ready = 1;
+    x3_ready = X3Ready.Ready;
     x3_arr = 0;
     if xe_getenv(bufaddr(x3_k2), 15) == 1 {
         x3_arr = 1;
@@ -3563,7 +3568,7 @@ fn x3_r3_tick(n: u64) -> u64 {
         x3_l_rus = wadd(x3_l_rus, wsub(t3, t1));
         return h;
     }
-    if xsl_ready == 0 {
+    if xsl_ready == XslReady.Unset {
         xsl_init();                  // x3_tail's encoder's constants (xe_seal.tl)
     }
     let bl = imp_bloom_m();
