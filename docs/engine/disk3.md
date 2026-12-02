@@ -407,6 +407,15 @@ Medians +77.8% cold, +85.2% warm, at +6.4 GB peak (under MEM_CAP=24G).
   `d3s_akill`): each streams the key's new visible value with the cached hashed keys (`v3t_ahk`,
   `v3t_shs`), so r3's workers apply and hash ahead (TL_D3_R3_FLUSH writes per worker between passes,
   default 4096) and the close does only the tail.
+- **Workers.** TL_D3_R3_W (0: r3 inline in this process, tests) defaults to lib/layout.tl's
+  `ly_count(LY_R3D3)`: the allowed CPUs, 2 to 16, at most a quarter of the memory over 768 MiB, so 8 on
+  8 CPUs at MEM_CAP=24G (it was n/2 at most m/4 / 1536, 4 there). TL_D3_R3_MIB's default divides the same
+  quarter by the workers (1,536 MiB a worker at 4, 768 at 8). At 8 against 4 on the bench box (EPYC 9254
+  ~4.06 GHz, N=3 interleaved): xe over disk3, bloat75gf, 150k offered, CPUs 0-7, MEM_CAP=24G, 98,302 ->
+  104,006 tx/s median (+5.8%, 3 of 3 pairs), L's root wait 2.07 -> 1.28 us/tx, anon+shmem peak 13.9 ->
+  14.8 GiB, both chains replayed all_ok by Rust tempo; the 10 GiB public mix (bloat10gf, 40k uncapped,
+  60 s cold, TL_V3_PF=4 TL_V3_PF_BLK=1 TL_V3_PF_MEMO=1 TL_D3_R3_PF=1, TL_D3_R3_PROV=3) 5,399 tx/s at 4 (Rust-replayed) and 9,074 at 8 (a later main, a separate
+  session on the same box, its replay pending).
 - **Undone writes.** A revert (`d3s_revert`) captures the keys the journal's records from the checkpoint
   name before `v3t_revert`, an abort (`d3s_abort`) the open slot's lists before `v3t_abort`; both stream
   the restored values after. A drop (`d3s_drop`) of a slot on the path positions the table at its parent

@@ -34,7 +34,7 @@
 //   front workers   f, 2 to 16           (node/rpc_fw.tl FW_MAX)
 //   admission       1
 //   r3 (full / xe)  n/2, 2 to 16, at most m / the build's MiB per worker
-//   r3 (disk3)      n/2, 2 to 16, at most m/4 / 1536 MiB
+//   r3 (disk3)      n, 2 to 16, at most m/4 / 768 MiB
 //   v2 roots        n, 2 to 16
 //   v2 import       n, 2 to 32, at most m / 512 MiB
 //   TL_PAR          n/4 (0 below 2: two workers lose to sequential), at most 16
@@ -651,8 +651,11 @@ fn ly_count(p: u64) -> u64 {
         return ly_r3(0);
     }
     if p == LY_R3D3 {
-        let w = ly_clamp(n / 2, LY_FLOOR, 16);
-        let mw = m / 4 / 1536;
+        // n, not n/2: 8 workers on 8 CPUs beat 4 by 5.8% (xe over disk3,
+        // 75 GiB, MEM_CAP=24G, docs/engine/disk3.md section 4); each keeps
+        // at least 768 MiB of the quarter (d3s_mib_def: 768 at 24 GiB).
+        let w = ly_clamp(n, LY_FLOOR, 16);
+        let mw = m / 4 / 768;
         if mw < w {
             w = ly_clamp(mw, 1, 16);
         }

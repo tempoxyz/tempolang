@@ -53,7 +53,9 @@
 // itself at every merge (the merged state's root, exit 116) and at every
 // recovery (the WAL replays with v2's roots).
 // Knobs: TL_D3_R3 (1, the default: r3; 0: v2's roots), TL_D3_R3_W (workers, 0: inline in this process;
-// default 4), TL_D3_R3_FLUSH (writes per worker between hash-ahead passes,
+// default lib/layout.tl ly_count(LY_R3D3): the allowed CPUs, 2 to 16, at
+// most a quarter of the memory / 768 MiB, so 8 on 8 CPUs at 24 GiB),
+// TL_D3_R3_FLUSH (writes per worker between hash-ahead passes,
 // default 4096; 0: hash only at the close), TL_D3_R3_EPOCH, TL_D3_R3_STATS (an r3: line
 // of root timings every N roots), TL_D3_R3_WARM (the warm-up's wait at open in
 // ms, default 30000; 0: no warm-up; d3s_warm), TL_D3_WARM_BG (1: the open
@@ -401,9 +403,11 @@ fn d3s_stop() -> u64 {
 // limit or the machine's RAM, the smaller, lib/layout.tl ly_mib) shared by
 // the nw workers, at least 384: 1536 at a 24 GiB cap and 4 workers, the
 // live budget the 10 GiB cold-heavy load ran with (3072 was OOM-killed in
-// its warm phase). The 75 GiB 150k load holds each worker at a 1,280 MiB
-// footprint, under it; a restart every few blocks there (a 768 MiB budget)
-// stopped the chain (docs/engine/r3_bound.md).
+// its warm phase), and 768 at 8 workers (the default there). At 4 workers
+// the 75 GiB 150k load holds each worker at a 1,280 MiB footprint, under
+// 1536; a 768 MiB budget at 4 workers restarted every few blocks and
+// stopped the chain (docs/engine/r3_bound.md). At 8 workers each holds
+// about half the keys and the same load runs its blocks all_ok.
 fn d3s_mib_def(cg: u64, nw: u64) -> u64 {
     let dv = wmul(nw, 4);
     if cg == 0 || dv == 0 {

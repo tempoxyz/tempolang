@@ -652,7 +652,7 @@ named below as they land); the rest go to the lane that owns the class.
 | sx_on_vote searches the proposals twice; sx_copy and sx_eq go byte by byte on every digest; each sx_step round rescans the window | consensus/simplex.tl:376,385,1557,1628,1696,1705 | perf: prune redundant work |
 | the clock read three times and mp_poll twice per finalization; raw clock_gettime syscalls on intake and cold-miss paths | node/val_glue.tl:5573,5641, node/voter.tl:324, store/r3_sys.tl:60 | perf: prune redundant work |
 | each block copied about four times on the main thread (resolver ring, slot, tip copy freed right after, writer ring) and its header hashed twice | net/resolver.tl:921, node/voter.tl:514,1995, node/val_glue.tl:5518 | perf: static allocation on the block path |
-| disk3 vetoes parallel verify on every block but its bundle still runs TL_PAR and warm-build workers; r3's worker count fixed at 4 | node/state_disk3.tl:1619, scripts/harness/tempo:342, node/state_disk3_r3.tl:350 | perf: auto-saturate worker pools |
+| disk3 vetoes parallel verify on every block but its bundle still runs TL_PAR and warm-build workers; r3's worker count fixed at 4 (now lib/layout.tl ly_count, 8 on 8 CPUs) | node/state_disk3.tl:1619, scripts/harness/tempo:342, node/state_disk3_r3.tl:350 | perf: auto-saturate worker pools |
 | our votes for view v go out only after view v+1's block is verified or proposed in the same handler; the proposer fdatasyncs JOURNAL.cand (truncate plus append) before broadcasting; the vote journal appends with one fdatasync a 64-byte record (about 3 a view) | consensus/simplex.tl:1531,1615, node/pipe_cand.tl:281-298, drivers/sx_validator.tl:846 | consensus (no lane) |
 | catch-up waits 100 ms after each Error answer before asking the next untried peer, one in flight per height | net/resolver.tl:1711,1773,2115 | consensus (no lane) |
 
@@ -681,7 +681,7 @@ at a block's close (TL_FULL_R3_ONL=0 keeps them off it).
 | RPC front workers | node/val_rpc.tl, xe/xe_in.tl | 2 (4 over a disk store) | f, 2..16 | TL_RPCW |
 | xe admission | xe/xe_in.tl | 1, pinned to XE_TOPO's CPU 4 | 1, on its own core beside the leader's | TL_XE_ADM_PROC, TL_XE_ADM_CPU |
 | r3 (full, xe) | store/state_r3.tl | build-time 4 (xe) / 2 (full) | n/2, 2..16, at most m / 6144 (xe) or 12288 (full) | TL_FULL_R3_W |
-| r3 (disk3) | node/state_disk3_r3.tl | 4 | n/2, 2..16, at most m/4 / 1536 | TL_D3_R3_W |
+| r3 (disk3) | node/state_disk3_r3.tl | 4 | n, 2..16, at most m/4 / 768 (8 on 8 CPUs at 24 GiB; was n/2, at most m/4 / 1536) | TL_D3_R3_W |
 | v2 roots | store/v2_root.tl | 8 | n, 2..16 | TL_V2_ROOTW |
 | v2 import | store/v2_import.tl | its own sched_getaffinity | n, 2..32, at most m / 512 | TL_V2_WORKERS |
 | TL_PAR (full validator) | node/val_glue.tl | n/4 (own probe) | n/4; 0 in an xe validator (below) | TL_PAR |
