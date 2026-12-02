@@ -2363,7 +2363,8 @@ fn d3s_fin(x: u64) -> u64 {
     if sn > 75497472 {
         return d3s_fail(R3Err.Export);
     }
-    let rc = d3s_agree(v2_finalize_given(d3_onum[x], bufaddr(d3s_fr), mpt_sl(bufaddr(d3s_srs), 75497472, 0, sn), sn), d3_onum[x]);
+    bs_await(d3_onum[x]);
+    let rc = d3s_agree(d3_v2fin_given(d3_onum[x], bufaddr(d3s_fr), mpt_sl(bufaddr(d3s_srs), 75497472, 0, sn), sn), d3_onum[x]);
     d3_rc(rc, 6);
     return 0;
 }

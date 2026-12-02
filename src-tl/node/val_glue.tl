@@ -1547,6 +1547,35 @@ fn vg_par_default() -> u64 {
 // keeps few of the validator's pages. On by default from 4 CPUs (lib/
 // layout.tl); TL_BS_W=0 keeps them on the validator's thread.
 var vg_bsw_k: [u8; 16] = "TL_BS_W=";
+// TL_BS_ASYNC=1 (off by default): that writer also runs the store's
+// fdatasync, and the validator's thread goes on (net/bstore.tl bs_async);
+// the F line then adds bsa_lag= (heights committed but not yet durable) and
+// bsa_wait_us= (the time this process's persistent writers waited for the
+// writer's ack, bs_await).
+var vg_bsa_k: [u8; 16] = "TL_BS_ASYNC=";
+// TL_BS_ASYNC=1 read at node_start (On, set once), or Off
+machine VgBsa {
+    Off, On;
+    * -> On;
+}
+var vg_bsa: VgBsa;
+var vg_k_bsal: [u8; 8] = "bsa_lag";
+var vg_k_bsaw: [u8; 16] = "bsa_wait_us";
+
+// The F line's TL_BS_ASYNC fields (node/val_fin.tl node_finalized).
+fn vg_bsa_kv() -> u64 {
+    if vg_bsa != VgBsa.On {
+        return 0;
+    }
+    let a = bs_dsize_ack();
+    let lag = 0;
+    if bs_aon == BsAsync.On && vt_tip_num > a {
+        lag = vt_tip_num - a;
+    }
+    vg_kv(bufaddr(vg_k_bsal), 8, lag);
+    vg_kv(bufaddr(vg_k_bsaw), 16, bs_await_ns / 1000);
+    return 0;
+}
 
 var vg_k_sfh: [u8; 16] = "TL_SFH_MB=";
 
@@ -1828,6 +1857,10 @@ fn node_start(gen: u64) -> u64 {
     if imp_env(bufaddr(vg_bsw_k), 8, ly_count(LY_BSW)) == 1 {
         ly_use(LY_BSW, 1);
         bs_wstart();
+    }
+    if imp_env(bufaddr(vg_bsa_k), 12, 0) == 1 {
+        vg_bsa = VgBsa.On;
+        bs_async(1);
     }
     vg_tr_init();
     // the buffers first used later, mapped now (static allocation:
@@ -7965,6 +7998,20 @@ var vg_sy_lat_h: u64;
         return 0;
     }
     vt_rewind();
+    // JOURNAL.snap holds the state at the tip: written once the block store
+    // holds the tip durable (TL_BS_ASYNC: the writer's ack)
+    bs_await(vt_tip_num);
+    return vg_snap_write(path, pn);
+}
+
+// node_stop's snapshot, which persists the committed state: only after
+// bs_await (net/bstore.tl). (A build without snapshots links
+// node/snap_stub.tl, whose snap_write never returns: the path check keeps
+// a returning path.)
+@after(bs_await) @span(path, pn) fn vg_snap_write(path: u64, pn: u64) -> u64 {
+    if path == 0 {
+        return 0;
+    }
     snap_set_path(path, pn);
     return snap_write(ep_len);
 }

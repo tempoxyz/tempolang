@@ -43,9 +43,18 @@
 //                                  caller stops: the kernel may have dropped
 //                                  the dirty pages). bs_nsyncs counts them,
 //                                  bs_sync_ns their time (the resolver's
-//                                  stats line: " store syncs N/us")
+//                                  stats line: " store syncs N/us"). With
+//                                  the switch below on, it asks the writer
+//                                  for the fdatasync instead and returns
 //   bs_wstart() -> 1 forked        the writes on a forked writer from here on
 //                                  (below); bs_wstop() / bs_wdrain()
+//   bs_async(on) -> 1 on           TL_BS_ASYNC: bs_durable hands the
+//                                  fdatasync to the running writer (below)
+//   bs_cover(h)                    every committed height up to h is stored:
+//                                  the height bs_durable's next ask names
+//   bs_dsize_ack() -> h            the height the writer acknowledged durable
+//   bs_await(h)                    until bs_dsize_ack() >= h (at once with
+//                                  the switch off)
 // bs_n entries indexed, bs_size the file's length, bs_trunc the bytes cut
 // off a torn tail at open, bs_puts records appended since.
 //
@@ -67,6 +76,29 @@
 // producer at its next bs_put or bs_read (without the writer bs_put
 // returned 0 and the record was cut at the next open). A process forked
 // from the producer later (bs_wme is not its pid) writes as before.
+//
+// The writer's fdatasync (TL_BS_ASYNC=1, read at node/val_glue.tl
+// node_start; bs_async, on only while this process's writer runs). bs_durable
+// then asks instead of syncing: it posts the store's size and the height
+// bs_cover named (every committed height up to it is stored below that
+// size) and returns, so the validator's thread does not wait for the disk.
+// The writer, once it has written every record below the size asked, runs
+// one fdatasync and publishes the size, then the height (bs_dsize_ack):
+// both only grow, and only the writer writes them. The state the
+// validator commits in memory runs ahead of the ack; whatever persists
+// state covering height h (disk3's finalization, JOURNAL.snap, the
+// emptying of JOURNAL.cand) first waits in bs_await(h) and is
+// @after(bs_await), so the state on disk never runs ahead of the store
+// (bugrev/bsa_persist_unacked). Readers of the store need no ack: bs_read
+// returns only records the writer wrote. A failed fdatasync on the writer
+// is the next bs_durable's result (the caller stops, as without the
+// switch). The readers serve finalized blocks only, each with its
+// certificate, so serving one before its ack loses a peer nothing; but
+// after a power loss this node's served head (the store's top,
+// eth_blockNumber) can go back by up to bsa_lag heights, which the restart
+// fetches again. The switch is published in the writer's control page
+// (BS_W_AON), and a process forked from the producer reads it there
+// (bs_aon_now), so a persistent writer forked before bs_async still waits.
 
 const BS_HDR = 64;
 const BS_MAGIC = 1396855892;
@@ -100,6 +132,16 @@ var bs_puts: u64;
 var bs_dsize: u64;          // bs_size at the last bs_durable fdatasync (0 at open: what the file held is synced once)
 var bs_nsyncs: u64;         // fdatasyncs bs_durable ran
 var bs_sync_ns: u64;        // ns bs_durable spent in them (the drain and the fdatasync)
+// TL_BS_ASYNC with this store's writer running (On, bs_async), or Off
+machine BsAsync {
+    Off, On;
+    Off -> On;
+    * -> Off;
+}
+var bs_aon: BsAsync;
+var bs_dh: u64;             // the highest height bs_cover named
+var bs_dhp: u64;            // bs_dh at the last ask (bs_dask; bs_dsize: its size)
+var bs_await_ns: u64;       // ns this process waited in bs_await
 var bs_cl: u64;
 var bs_bl: u64;
 @range(1099511627775) var bs_hmask: u64;
@@ -729,10 +771,15 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
 
 // The block store durable up to bs_size (see the header): the state commit
 // that includes a block (node/val_glue.tl vg_fin_state) and the drop of a
-// kept proposal (node/pipe_cand.tl ppc_drop) are @after(bs_durable).
+// kept proposal (node/pipe_cand.tl ppc_drop) are @after(bs_durable). With
+// TL_BS_ASYNC the writer runs the fdatasync (bs_dask) and what persists
+// state waits for its ack (bs_await).
 fn bs_durable() -> u64 {
     if bs_fd == 0 {
         return 0;
+    }
+    if bs_aon == BsAsync.On && bs_wmine() == 1 {
+        return bs_dask();
     }
     let sz = bs_size;
     if sz == bs_dsize {
@@ -769,6 +816,11 @@ const BS_W_STOP = 256;     // drain and exit (producer)
 const BS_W_N = 320;        // records written (writer)
 const BS_W_NS = 328;       // ns the writer spent summing and writing (writer)
 const BS_W_WAKE = 384;     // puts and the stop (producer; the writer's futex word: each changes it)
+const BS_W_RQS = 448;      // TL_BS_ASYNC: the size a sync is asked for (producer, bs_dask)
+const BS_W_RQH = 456;      // and the height asked with it, stored after RQS (producer)
+const BS_W_DSIZE = 512;    // the size the writer's last fdatasync covered (writer)
+const BS_W_DHGT = 520;     // bs_dsize_ack: the height asked with it, stored after DSIZE (writer)
+const BS_W_AON = 576;      // TL_BS_ASYNC is on for this writer: 1 (producer, bs_async)
 
 var bs_wc: u64;            // the control page (shared, 4096 bytes) or 0
 var bs_wr: u64;            // the ring (shared, BS_WRN bytes) or 0
@@ -911,8 +963,14 @@ fn bs_wmine() -> u64 {
 }
 
 fn bs_werr() -> u64 {
-    if bs_wcr(BS_W_ERR) != 0 {
-        // the writer failed a write (it exited): the store lost a record
+    return bs_wlost(0);
+}
+
+// The store's one halt for lost durability: the writer failed a write (it
+// exited, BS_W_ERR), or bad != 0 (bs_await: the producer's own fdatasync
+// failed, or the writer never acknowledged).
+fn bs_wlost(bad: u64) -> u64 {
+    if bad != 0 || bs_wcr(BS_W_ERR) != 0 {
         rt_fatal(70);
     }
     return 0;
@@ -1014,18 +1072,46 @@ fn bs_wsee(end: u64) -> u64 {
 // ring drained either way. Returns its exit code.
 @run fn bs_wloop(ppid: u64) -> u64 {
     let tail = bs_wcr(BS_W_TAIL);
+    let ds = bs_wcr(BS_W_DSIZE);
+    let dh = bs_wcr(BS_W_DHGT);
     let it = 0;
     while it < 1099511627776 fuel 1099511627776 {
         it = it + 1;
-        // BS_W_WAKE before HEAD and STOP: a put or the stop after these
-        // reads changes it, so the wait below returns at once
+        // BS_W_WAKE before HEAD and STOP: a put, an ask or the stop after
+        // these reads changes it, so the wait below returns at once
         let g = bs_wcr(BS_W_WAKE);
         let hd = bs_wcr(BS_W_HEAD);
-        if hd == tail {
-            if bs_wcr(BS_W_STOP) == 1 || bs_sysc(110, 0, 0) != ppid {
-                return 0;
+        // an ask (TL_BS_ASYNC, bs_dask): RQH before RQS, which the producer
+        // stores first, so the size read is at least the one asked with
+        // the height
+        let rh = bs_wcr(BS_W_RQH);
+        let rs = bs_wcr(BS_W_RQS);
+        if (rs > ds || rh > dh) && bs_wcr(BS_W_END) >= rs {
+            // every record below rs written: one fdatasync (none when the
+            // file did not grow since the last), then the size and, behind
+            // a fence, the height
+            if rs > ds {
+                if sk_bad(bs_sync()) {
+                    bs_wcw(BS_W_ERR, 3);
+                    return 75;
+                }
+                ds = rs;
+                bs_wcw(BS_W_DSIZE, ds);
             }
-            bs_futex(BS_W_WAKE, 0, g & 4294967295);
+            mfence();
+            if rh > dh {
+                dh = rh;
+                bs_wcw(BS_W_DHGT, dh);
+            }
+        } else if hd == tail {
+            if bs_wcr(BS_W_STOP) == 1 || bs_sysc(110, 0, 0) != ppid {
+                // an ask made before the stop is answered first
+                if bs_wcr(BS_W_RQS) <= ds && bs_wcr(BS_W_RQH) <= dh {
+                    return 0;
+                }
+            } else {
+                bs_futex(BS_W_WAKE, 0, g & 4294967295);
+            }
         } else {
             let pos = tail % BS_WRN;
             let at = bs_wat(pos);
@@ -1087,6 +1173,11 @@ fn bs_wstart() -> u64 {
     bs_wcw(BS_W_N, 0);
     bs_wcw(BS_W_NS, 0);
     bs_wcw(BS_W_WAKE, 0);
+    bs_wcw(BS_W_RQS, 0);
+    bs_wcw(BS_W_RQH, 0);
+    bs_wcw(BS_W_DSIZE, 0);
+    bs_wcw(BS_W_DHGT, 0);
+    bs_dhp = 0;
     bs_whead = 0;
     // LOCK_EX | LOCK_NB: bs_open waited for any other holder
     if bs_flock(bs_fd, 6) != 0 {
@@ -1108,6 +1199,128 @@ fn bs_wstart() -> u64 {
     bs_wpid = pid;
     return 1;
 }
+
+// TL_BS_ASYNC (node/val_glue.tl node_start, after bs_wstart): on (1) only
+// while this process's writer runs; processes forked later keep the flag
+// and wait on the writer's ack in bs_await.
+fn bs_async(on: u64) -> u64 {
+    bs_aon = BsAsync.Off;
+    if bs_wmine() != 1 {
+        return 0;
+    }
+    // published for the processes forked from here (bs_aon_now): a
+    // persistent writer forked before this call still waits for the ack
+    bs_wcw(BS_W_AON, on == 1);
+    if on == 1 {
+        bs_aon = BsAsync.On;
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when bs_durable asks the writer rather than syncing: on the producer
+// its own switch; in a process forked from it (disk3's stager), the switch
+// the producer published in the writer's control page, never the copy it
+// inherited, so where the fork happens does not matter.
+fn bs_aon_now() -> u64 {
+    if bs_wc == 0 {
+        return 0;
+    }
+    if bs_wmine() == 1 {
+        return bs_aon == BsAsync.On;
+    }
+    return bs_wcr(BS_W_AON) == 1;
+}
+
+// Every committed height up to h is stored (node/val_fin.tl vg_commit,
+// before bs_durable): the height the next ask names.
+fn bs_cover(h: u64) -> u64 {
+    if h > bs_dh {
+        bs_dh = h;
+    }
+    return 0;
+}
+
+// The height the writer acknowledged durable: every record stored before
+// the ask that named it is on disk (0: none yet, or no writer).
+fn bs_dsize_ack() -> u64 {
+    if bs_wc == 0 {
+        return 0;
+    }
+    return bs_wcr(BS_W_DHGT);
+}
+
+// 1 when height h is durable in the store: always with the switch off
+// (bs_durable synced it in place), else once the writer acknowledged it.
+fn bs_acked(h: u64) -> u64 {
+    if bs_aon_now() == 0 || bs_dsize_ack() >= h {
+        return 1;
+    }
+    return 0;
+}
+
+// bs_durable with TL_BS_ASYNC, on the producer: the size and the height
+// asked of the writer (RQS, then RQH), then its futex word, and back to
+// the caller; nothing new since the last ask asks nothing. A failed
+// fdatasync on the writer is the result here (EIO: the caller stops).
+fn bs_dask() -> u64 {
+    if bs_wcr(BS_W_ERR) == 3 {
+        return wsub(0, 5);
+    }
+    bs_werr();
+    let sz = bs_size;
+    let h = bs_dh;
+    if sz == bs_dsize && h == bs_dhp {
+        return 0;
+    }
+    bs_wcw(BS_W_RQS, sz);
+    bs_wcw(BS_W_RQH, h);
+    bs_dsize = sz;
+    bs_dhp = h;
+    bs_wcw(BS_W_WAKE, wadd(bs_wcr(BS_W_WAKE), 1));
+    bs_futex(BS_W_WAKE, 1, 0);
+    return 0;
+}
+
+// Until the writer acknowledged height h durable (bs_dsize_ack() >= h), so
+// state that covers h is persisted only once the store holds h on disk:
+// whatever persists it (disk3's finalization, node/state_disk3*.tl d3_v2fin*;
+// JOURNAL.snap, node/val_glue.tl node_stop; JOURNAL.cand's emptying,
+// node/pipe_cand.tl ppc_drop) is @after(bs_await). With the switch off
+// bs_durable synced already: returns at once. On the producer a height no
+// ask named yet (one anchored from the store at the start) is made durable
+// in place, as bs_durable does without the switch. A writer that failed
+// halts here (bs_werr). bs_await_ns counts the wait.
+fn bs_await(h: u64) -> u64 {
+    if bs_aon_now() == 0 || bs_dsize_ack() >= h {
+        return 0;
+    }
+    let t0 = bs_clock();
+    // the producer awaits a height it has not asked for only before its
+    // first ask covering it (the anchor at startup: vg_commit asks for
+    // every committed height before anything persists state over it), so
+    // syncing in place here is a startup path
+    if bs_wmine() == 1 && h > bs_dhp {
+        bs_wdrain();
+        bs_wlost(sk_bad(bs_sync()));
+    } else {
+        let k = 0;
+        // at most BS_AWAIT_NS: a writer killed without setting BS_W_ERR
+        // (SIGKILL, OOM) halts here rather than after 1e8 naps
+        while bs_dsize_ack() < h && k < 100000000 && wsub(bs_clock(), t0) < BS_AWAIT_NS fuel 100000000 {
+            bs_werr();
+            bs_nap(20);
+            k = k + 1;
+        }
+        bs_wlost(bs_dsize_ack() < h);
+    }
+    bs_await_ns = wadd(bs_await_ns, wsub(bs_clock(), t0));
+    return 0;
+}
+
+// The longest a forked process waits in bs_await for the writer's ack:
+// 30 s, far past any fdatasync, then the store halts (bs_wlost).
+const BS_AWAIT_NS = 30000000000;
 
 // Producer: until every record bs_put stored is written.
 fn bs_wdrain() -> u64 {
@@ -1136,6 +1349,9 @@ fn bs_wstop() -> u64 {
         }
     }
     bs_wpid = 0;
+    // every ask was answered before the writer exited (bs_wloop): bs_durable
+    // syncs in place from here
+    bs_aon = BsAsync.Off;
     return 0;
 }
 

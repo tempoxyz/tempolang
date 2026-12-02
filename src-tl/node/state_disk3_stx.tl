@@ -2573,9 +2573,13 @@ fn d3x_apply(q: u64) -> u64 {
     d3x_cw(D3X_STARTED, ep);
     let t1 = r3s_now();
     d3x_cadd(D3X_SAPP, wsub(t1, t0));
+    // the block store's writer acknowledged the block durable first (the
+    // validator's TL_BS_ASYNC: net/bstore.tl bs_await, on the shared ack),
+    // before the Nonce precompile's record and v2's finalization persist it
+    bs_await(block);
     // the Nonce precompile's record durable before v2's (TL_D3_NDB)
     d3x_rc(d3n_finish(block, mpt_sl(srs, 75497472, 0, srn), srn), 9);
-    let rc = v2_finalize_given(block, mpt_sl(h, D3X_HB, 64, 32), mpt_sl(srs, 75497472, 0, srn), srn);
+    let rc = d3_v2fin_given(block, mpt_sl(h, D3X_HB, 64, 32), mpt_sl(srs, 75497472, 0, srn), srn);
     if rc == 19 {
         d3x_cw(D3X_ERR, 73);
         d3s_agree(rc, block);
