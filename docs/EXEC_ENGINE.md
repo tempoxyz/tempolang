@@ -518,7 +518,7 @@ The xe run of this input sits ~468 MiB above the full node's in tree RSS. The ra
 
 | region | where | bytes | prefaulted |
 |---|---|---|---|
-| account index XM_R_AIX | xe_mem plan, shared | 32 B x (2 x cap + 32) + 128 KiB stash: 8.1 MiB at the default cap 131,072 (TL_XE_ACCTS sets the cap) | at xm_open |
+| account index XM_R_AIX | xe_mem plan, shared | 32 B x (2 x cap + 32) + 128 KiB stash: 64.1 MiB at the default cap 1,048,576 (TL_XE_ACCTS sets the cap) | at xm_open |
 | admission pool XM_R_RECS | xe_mem plan, shared | 2^17 slots x (256 B record + 512 B raw) = 96 MiB | at xm_open |
 | footprints XM_R_FP | xe_mem plan, shared | 128 KiB counts + 2^14 x 1 KiB = 16.1 MiB | at xm_open |
 | front-worker staging XM_R_FE | xe_mem plan, shared | k x 656 KiB | at xm_open; each worker attaches it (xm_attach) |
