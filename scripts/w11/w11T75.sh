@@ -5,6 +5,7 @@ L=~/w11T.log; log(){ echo "== $(date -u +%H:%M:%S) $*" >> $L; }
 sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git "linux-tools-$(uname -r)" linux-tools-common >/dev/null 2>&1
 /usr/bin/git clone -q https://github.com/tempoxyz/tempolang ~/tl && cd ~/tl && /usr/bin/git checkout -q $SHA
 log "head $(/usr/bin/git rev-parse HEAD)"
+for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo performance | sudo tee $g >/dev/null; done
 sudo modprobe msr; sudo bash scripts/engine/xe_box.sh gate >> $L 2>&1 || { log GATE_FAIL; exit 1; }
 cat > ~/w11T_root.sh <<'EOF'
 export SD=/data/storage DS=bloat75gf SIZE_MIB=76800 BLOAT_BALANCE=16777215
