@@ -67,7 +67,7 @@ var vr_n_req: u64;           // connections and frames served
 var vr_gin: u64;             // 1 while a gossiped transaction is admitted
 
 var vr_k_rpcw: [u8; 16] = "TL_RPCW=";
-// TL_XE_GDRAIN=1 (off by default until a box A/B wins): the front
+// TL_XE_GDRAIN (default 1; 0 off): the front
 // workers' calls L answers (vr_fr_drain: the general records xe's intake
 // leaves to the mempool, admitted here by pl_admit) get their own time,
 // so a request a client is waiting on is not left behind a block build:
@@ -92,7 +92,7 @@ var vr_n_gdpre: u64;        // general records answered right before a proposal 
 fn vr_gd_on() -> u64 {
     if vr_gd == VrGd.Unread {
         vr_gd = VrGd.Off;
-        if imp_env(bufaddr(vr_k_gd), 13, 0) != 0 {
+        if imp_env(bufaddr(vr_k_gd), 13, 1) != 0 {
             vr_gd = VrGd.On;
         }
     }
