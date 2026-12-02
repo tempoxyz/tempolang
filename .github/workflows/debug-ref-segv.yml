@@ -1,0 +1,91 @@
+name: Debug full-state validator crash
+
+# Temporary: reproduce tests/xe/early.sh's reference validator
+# (STATE_FILES=full) crash on GitHub-hosted runners and report the host,
+# the faulting instruction and a backtrace. Not for merging.
+
+"on":
+  pull_request:
+    paths:
+      - .github/workflows/debug-ref-segv.yml
+
+permissions:
+  contents: read
+
+jobs:
+  segv:
+    name: debug ref segv
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: debug
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set +e
+          D=/tmp/dbg; mkdir -p "$D/cores"; R="$D/report.md"
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gdb strace > "$D/apt.log" 2>&1
+          sudo sysctl -w kernel.core_pattern="$D/cores/core.%e.%p" > /dev/null
+          {
+            echo '## host'; echo '```'
+            grep -m1 'model name' /proc/cpuinfo; echo "nproc $(nproc)"; uname -r
+            echo "flags: $(grep -m1 '^flags' /proc/cpuinfo | tr ' ' '\n' | grep -E '^(avx2|avx512[a-z0-9_]*|bmi1|bmi2|adx|sha_ni|vaes|vpclmulqdq|gfni|la57|pdpe1gb|movbe|lzcnt|popcnt)$' | sort | tr '\n' ' ')"
+            grep -E '^(MemTotal|MemAvailable|SwapTotal|CommitLimit|Committed_AS|Hugepagesize):' /proc/meminfo
+            sysctl vm.overcommit_memory vm.overcommit_ratio vm.max_map_count kernel.randomize_va_space
+            echo "thp $(cat /sys/kernel/mm/transparent_hugepage/enabled) shmem $(cat /sys/kernel/mm/transparent_hugepage/shmem_enabled)"
+            ulimit -a
+            df -h /tmp /dev/shm | tail -n 2
+            echo "gdb: $(command -v gdb) strace: $(command -v strace)"
+            echo '```'
+          } > "$R"
+          W=$D/early; mkdir -p "$W"
+          STATE_FILES=full sh scripts/node-devnet/build-validator.sh seed/tlc "$W/val_full" > "$W/val_full.log" 2>&1; echo "build full rc=$?" >> "$R"
+          cat > "$W/ref" << EOF
+          #!/bin/bash
+          ulimit -c unlimited
+          exec strace -f -o "$D/strace.\$\$" -e trace=memory,signal,process,ipc "$W/val_full" "\$@"
+          EOF
+          chmod +x "$W/ref"
+          ulimit -c unlimited
+          REF=$W/ref W=$W bash tests/xe/early.sh > "$D/early.log" 2>&1; echo "early.sh rc=$?" >> "$R"
+          {
+            echo '## early.sh tail'; echo '```'; tail -n 15 "$D/early.log"; echo '```'
+            echo '## ref_gen.err'; echo '```'; tail -n 20 "$W"/run/ref_gen.err 2>/dev/null; echo '```'
+            echo '## cores'; echo '```'; ls -la "$D/cores"; echo '```'
+          } >> "$R"
+          for c in "$D"/cores/core.*; do
+            [ -f "$c" ] || continue
+            {
+              echo "## gdb $c"; echo '```'
+              gdb -q -batch -ex 'p $_siginfo._sifields._sigfault.si_addr' -ex 'info registers' -ex 'x/12i $pc-24' -ex 'x/12i $pc' -ex 'bt 30' -ex 'info proc mappings' "$W/val_full" "$c" 2>&1 | head -n 160
+              echo '```'
+            } >> "$R"
+            pc=$(gdb -q -batch -ex 'p/x $pc' "$W/val_full" "$c" 2>/dev/null | sed -n 's/.*= 0x//p' | head -1)
+            echo "pc 0x$pc" >> "$R"
+            break
+          done
+          {
+            echo '## symbols near pc'; echo '```'
+            ls "$W"/val_full* | head; for s in "$W"/val_full.syms "$W"/val_full*.syms; do [ -f "$s" ] && { echo "== $s"; head -n 3 "$s"; [ -n "$pc" ] && python3 -I -c 'import sys; pc=int(sys.argv[2],16); xs=[(int(l.split()[0],16),l.strip()) for l in open(sys.argv[1]) if l.split() and all(c in "0123456789abcdefABCDEFx" for c in l.split()[0])]; c=[x for x in xs if x[0]<=pc]; print("nearest:", max(c) if c else None)' "$s" "$pc"; }; done
+            echo '```'
+          } >> "$R"
+          {
+            echo '## strace of the crashing run (memory syscalls that failed, signals)'; echo '```'
+            for s in "$D"/strace.*; do grep -q 'SIGSEGV' "$s" && { echo "== $s"; grep -E '= -1|SIGSEGV|killed' "$s" | head -n 40; echo '-- last 40'; tail -n 40 "$s"; break; }; done
+            echo '```'
+          } >> "$R"
+          cat "$R"
+          cat "$R" >> "$GITHUB_STEP_SUMMARY"
+          head -c 60000 "$R" > "$D/comment.md"
+          gh pr comment "$PR" --repo "$REPO" --body-file "$D/comment.md" || echo "comment failed"
