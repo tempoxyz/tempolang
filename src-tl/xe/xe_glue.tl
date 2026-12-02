@@ -34,7 +34,9 @@
 //     segment's footprints (xe_fp.tl xfp_summary: xfp_n= xfp_keys=
 //     xfp_none= xfp_skip= xfp_full= xfp_freed= xfp_recl=) and, over disk3,
 //     the store reads L waited for (xe_nst_d3.tl xn_lreads: l_sa= l_ss=
-//     l_sus=)
+//     l_sus=); with TL_SVER=1 also sv_us= and sv_send_us= after fhx= (the
+//     block parts' time on this thread, and the part of it sending them:
+//     xbp_*, below)
 // so scripts/engine/loadprof/breakdown.py-style tools read xe's own
 // stages; the P line's t=, b=, s=, x=, cls_us (the feed), merge_us (the
 // selection), lres_us (the finalization poll), root_us and seal_us are
@@ -283,6 +285,7 @@ var xgg_khx: [u8; 8] = "hxhit";
     vg_kv(bufaddr(xgg_k22), 8, xpp_n_fhx);
     if pb_sver != 0 {
         vg_kv(bufaddr(xgg_k31), 8, xbp_us);   // TL_SVER=1: the parts' time on this thread (below)
+        vg_kv(bufaddr(xgg_k32), 16, xbp_fus);
     }
     // finalization's receipts and mempool hashes: blocks executed again,
     // receipts kept, hashes kept (node/voter.tl vt_fin_ovl, mempool.tl mp_hx)
@@ -300,7 +303,7 @@ var xgg_khx: [u8; 8] = "hxhit";
     if k == 0 {
         xbp_unsend();               // TL_SVER: its ended stream dropped
     }
-    xbp_end = 0;
+    xbp_end = XbpEnd.No;
     return k;
 }
 
@@ -319,26 +322,41 @@ var xgg_khx: [u8; 8] = "hxhit";
 // xpp_fail aborts it (xbp_abort). Each hook does nothing without an open
 // stream (TL_SVER=0, TL_BP=2, a forked child: vg_bp_open's checks), and
 // node/pr_bp_none.tl has their no-op twins for the offline builder.
-var xbp_live: u64;                  // 1: this proposal's stream is open
+// This proposal's stream is open (On).
+machine XbpLive {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var xbp_live: XbpLive;
 var xbp_view: View;                 // its view and timestamp (a resend's)
 var xbp_ts: Millis;
 var xbp_s: u64;                     // xpp_refs[0..xbp_s) sent
 var xbp_refs: [u8; XPP_REFB];       // those refs as sent
-var xbp_end: u64;                   // 1: the stream ended (final part out), its block not kept yet
+// The stream ended (its final part out) and its block is not kept yet (Ended).
+machine XbpEnd {
+    No, Ended = 1;
+    * -> No;
+    * -> Ended;
+}
+var xbp_end: XbpEnd;
 var xbp_epoch: Epoch;               // that stream's epoch, view and part count
 var xbp_eview: View;
 var xbp_si: u64;
 var xbp_us: u64;                    // this proposal's time in the hooks (the XP line's sv_us=)
+var xbp_fus: u64;                   // ... of it sending parts (sv_send_us=: vgb_bp_flush, vg_bp_close)
 var xgg_k31: [u8; 8] = "sv_us";
+var xgg_k32: [u8; 16] = "sv_send_us";
 
 // xg_propose1, the parent loaded (imp_p_*, vt_fee_recipient) and the
 // block's timestamp ts_ms fixed: the stream opens (nothing goes out yet).
 // A speculative stream of ours ends first, as pb_open's does. 1 opened.
 fn xbp_open(view: View, ts_ms: Millis) -> u64 {
-    xbp_live = 0;
+    xbp_live = XbpLive.Off;
     xbp_s = 0;
-    xbp_end = 0;
+    xbp_end = XbpEnd.No;
     xbp_us = 0;
+    xbp_fus = 0;
     if pb_sver == 0 || vg_bp != 1 {
         return 0;
     }
@@ -347,7 +365,7 @@ fn xbp_open(view: View, ts_ms: Millis) -> u64 {
     if vg_bp_open(view, ts_ms) != 1 {
         return 0;
     }
-    xbp_live = 1;
+    xbp_live = XbpLive.On;
     xbp_view = view;
     xbp_ts = ts_ms;
     pb_n_xopen = wadd(pb_n_xopen, 1);
@@ -356,10 +374,10 @@ fn xbp_open(view: View, ts_ms: Millis) -> u64 {
 
 // The stream aborted (its abort part, once a part went out). 0.
 fn xbp_abort() -> u64 {
-    if xbp_live == 0 {
+    if xbp_live == XbpLive.Off {
         return 0;
     }
-    xbp_live = 0;
+    xbp_live = XbpLive.Off;
     vg_bp_abort();
     pb_n_xabort = wadd(pb_n_xabort, 1);
     return 0;
@@ -377,6 +395,12 @@ fn xbp_put(k0: u64, k1: u64) -> u64 {
         let r = xe_ld32(mem_sl(rb, XPP_REFB, wmul(k, 4), 4));
         let x = xe_src_rec(r);
         let m = xr_raw_len(x);
+        if vg_bp_sk >= BP_TXS || (vg_bp_sk > 0 && wadd(vg_bp_sb, m) > BP_BYTES) {
+            // the part is full: out first (vg_bp_put's own rule), timed apart
+            if xbp_flush() == 0 {
+                return 0;
+            }
+        }
         if vg_bp_put(xe_src_rawx(r, x, m), m) == 0 {
             return xbp_abort();
         }
@@ -400,9 +424,11 @@ fn xbp_flush() -> u64 {
     if vg_bp_sk == 0 {
         return 1;
     }
+    let t0 = imp_now_us();
     let pk = np_pf_ib(NP_PF_BP);
     let fr = vgb_bp_flush(0, bufaddr(vga_bp_z32));
     np_pf_ie(pk, NP_PF_BP);
+    xbp_fus = wadd(xbp_fus, wsub(imp_now_us(), t0));
     if fr == 0 {
         return xbp_abort();
     }
@@ -413,7 +439,7 @@ fn xbp_flush() -> u64 {
 // xpp_refs[0..h), is the block's first h (the rounds execute and strike
 // only past it), so it goes out now, with the env as part 0.
 fn xbp_hot(h: u64) -> u64 {
-    if xbp_live == 0 || h == 0 {
+    if xbp_live == XbpLive.Off || h == 0 {
         return 0;
     }
     if h > xpp_n || xbp_s != 0 {
@@ -433,7 +459,7 @@ fn xbp_hot(h: u64) -> u64 {
 // rounds keep the hot segment), the stream is aborted and sent again whole
 // from part 0 (pb_n_xagain).
 fn xbp_rest() -> u64 {
-    if xbp_live == 0 {
+    if xbp_live == XbpLive.Off {
         return 0;
     }
     let t0 = imp_now_us();
@@ -456,13 +482,13 @@ fn xbp_rest1() -> u64 {
         same = mem_eq(mem_sl(bufaddr(xbp_refs), XPP_REFB, 0, c), mem_sl(bufaddr(xpp_refs), XPP_REFB, 0, c), c);
     }
     if same == 0 {
-        xbp_live = 0;
+        xbp_live = XbpLive.Off;
         vg_bp_abort();
         pb_n_xagain = wadd(pb_n_xagain, 1);
         if vg_bp_open(xbp_view, xbp_ts) != 1 {
             return 0;
         }
-        xbp_live = 1;
+        xbp_live = XbpLive.On;
         s = 0;
     }
     if xbp_put(s, n) == 0 {
@@ -476,21 +502,23 @@ fn xbp_rest1() -> u64 {
 // stream carried exactly the block's xpp_n transactions, else aborted. 1
 // ended.
 @span(out, 32) fn xbp_close(out: u64) -> u64 {
-    if xbp_live == 0 {
+    if xbp_live == XbpLive.Off {
         return 0;
     }
     if xbp_s != xpp_n || vg_bp_stot != xpp_n {
         return xbp_abort();
     }
-    xbp_live = 0;
+    xbp_live = XbpLive.Off;
     let t0 = imp_now_us();
     let c = vg_bp_close(out);
-    xbp_us = wadd(xbp_us, wsub(imp_now_us(), t0));
+    let d = wsub(imp_now_us(), t0);
+    xbp_us = wadd(xbp_us, d);
+    xbp_fus = wadd(xbp_fus, d);
     if c != 1 {
         pb_n_xabort = wadd(pb_n_xabort, 1);
         return 0;
     }
-    xbp_end = 1;
+    xbp_end = XbpEnd.Ended;
     xbp_epoch = vg_bp_sep;
     xbp_eview = vg_bp_sv;
     xbp_si = vg_bp_si;
@@ -501,10 +529,10 @@ fn xbp_rest1() -> u64 {
 // The glue declined the sealed block (not kept: never proposed): its ended
 // stream's abort part, so the peers drop it (vg_bp_unsend). 1 sent.
 fn xbp_unsend() -> u64 {
-    if xbp_end == 0 {
+    if xbp_end == XbpEnd.No {
         return 0;
     }
-    xbp_end = 0;
+    xbp_end = XbpEnd.No;
     pb_n_xunsend = wadd(pb_n_xunsend, 1);
     return vg_bp_unsend(xbp_epoch, xbp_eview, xbp_si);
 }
