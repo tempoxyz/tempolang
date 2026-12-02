@@ -2274,7 +2274,7 @@ sealed IntrOk = hd_intr_ok;
 
 @total @pre(intr <= 4611686018427387904 && ng <= 4611686018427387904) fn hd_intr_ok(gl: Gas, intr: Gas, ng: NonceGas, floor: Gas) -> IntrOk {
     let need: Gas = intr;
-    if gas_genesis == 0 {
+    if gas_genesis == GasGenesis.Off {
         let n: u64 = ng;
         need = intr + n;
     }
@@ -2973,7 +2973,10 @@ sealed IntrOk = hd_intr_ok;
     // execute_batch: one checkpoint over all calls; any failure reverts all
     let snap = jr_n;
     let remaining = HD_UNBOUNDED;
-    let unb = gas_genesis != 0 && intr > gl;
+    let unb = 0;
+    if gas_genesis == GasGenesis.On && intr > gl {
+        unb = 1;
+    }
     if !unb {
         remaining = tp_sub(gl, intr);
     }

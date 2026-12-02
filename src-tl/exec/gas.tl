@@ -99,7 +99,13 @@ var gas_tempo: Fork;
 // 1 under the node's Genesis hardfork (before T0; moderato's first 3767359
 // blocks): gas_tempo is Fork.T0, but hardfork is_t0() checks fail (the
 // keychain's expiry-in-past check). Set per block by node_adapter.tl.
-var gas_genesis: u64;
+// The node's Genesis hardfork (On) or a later one (Off), per block.
+machine GasGenesis {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var gas_genesis: GasGenesis;
 
 // A block's Tempo hardfork ordinal (crates/hardfork: Genesis, T0, T1, T1A,
 // T1B, T1C, T2..T15), as the chainspec's schedule gives it: node/import.tl's
@@ -162,7 +168,10 @@ enum Hardfork gate(imp_hf_at, imp_init, na_tempo, rcw_cls, rc_be_hf, ea_env_hf, 
 // (error 89 on any comparison with it: Genesis runs as it), so a T0 gate is
 // this call and cannot forget gas_genesis (#104).
 @total fn tempo_is_t0() -> u64 {
-    return gas_tempo != Fork.None && gas_genesis == 0;
+    if gas_tempo != Fork.None && gas_genesis == GasGenesis.Off {
+        return 1;
+    }
+    return 0;
 }
 @range(1) var gas_zone: u64;      // 1: a zone's schedule (gas_set_zone), 0: Tempo L1 / Ethereum
 

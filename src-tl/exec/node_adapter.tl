@@ -177,9 +177,9 @@ fn na_span(d: u64, f: u64) -> u64 {
     env_set(ENV_PREVRANDAO, w);
     tx_set_fork(FORK_OSAKA);
     tx_set_tempo(na_tempo(hf_load(env + TPE_HARDFORK)));
-    gas_genesis = 0;
+    gas_genesis = GasGenesis.Off;
     if load64(env + TPE_HARDFORK) == 0 {
-        gas_genesis = 1;
+        gas_genesis = GasGenesis.On;
     }
     tempo_set_millis(load64(env + TPE_MILLIS));
     tp_env_ext = env;
