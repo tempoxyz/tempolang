@@ -14,13 +14,17 @@
 #    checked (pipe_devnet step 2), and the filer ran (its startup line)
 #    as the log dictionary's one writer: the ring file-backed, and no
 #    receipt-log encoder process beside it (TL_XE_FIN_W=1 supersedes
-#    TL_RPC_LZW: the startup line's "lzw 0");
+#    TL_RPC_LZW: the startup line's "lzw 0"), its ring sized from
+#    TL_RPC_KEEP_S=40 at TL_RPC_TPS=100000 (node/rpc.tl rs_cap_for: 512 x
+#    100,000 x 40 = 2,048,000,000 bytes, at most 1/16 of a memory.max
+#    below the RAM, its startup line);
 #  - big: tests/xe/big.sh's arm in the scoreboard mode (TL_XE=3,
 #    TL_FULL_R3=1): a block of MIN_BIG (30,000) or more transactions read
 #    whole over the RPC (tests/xe/big_send.sh) and REF's
 #    eth_getBlockByNumber and eth_getBlockReceipts for it the same JSON as
 #    the xe validator's (tests/xe/big_ref.sh), REF replaying the chain with
-#    every root checked.
+#    every root checked; with neither set, its ring is rs_cap_for's
+#    default, 180 s at 64,000 tx/s (5,898,240,000 bytes).
 # The receipts read in both arms carry log values the filer added to the
 # shared dictionary after the fork (each transfer's recipient), decoded by
 # the leader's RPC against the shared count (node/rpc_logz.tl lz_cnt): a
@@ -63,7 +67,7 @@ trap 'exit 1' INT TERM HUP
 # ---- in: xe's intake, the visibility poller, REF's import of the RPC chain
 b=$(freebase)
 VPORT=$b VRPC=$((b + 1)) XPORT=$((b + 2)) XRPC=$((b + 3)) FPORT=$((b + 4)) FRPC=$((b + 5)) TIMEOUT=${IN_TIMEOUT:-600} \
-KEEP=1 W=$W/in VAL=$VAL REF=$REF VAL_STATE=full STEPS="1 2" VAL_ENV="TL_XE_SRC=1 TL_XE_FIN_W=1" ACCOUNTS=20 PER=1 EXP=0 NOFEED=1 \
+KEEP=1 W=$W/in VAL=$VAL REF=$REF VAL_STATE=full STEPS="1 2" VAL_ENV="TL_XE_SRC=1 TL_XE_FIN_W=1 TL_RPC_KEEP_S=40 TL_RPC_TPS=100000" ACCOUNTS=20 PER=1 EXP=0 NOFEED=1 \
   LONE_HOOK=tests/xe/in_send.sh bash tests/node/pipe_devnet/run.sh > "$W/in.log" 2>&1 &
 PD=$!
 wait "$PD" || :
@@ -81,6 +85,24 @@ if grep -qs '^node: rpc_ring [0-9]* file ' "$o.out" "$o.err"; then
   if grep -qs '^node: xfw filer process [0-9]* lzw 0$' "$o.out" "$o.err"; then echo "xe_fin: in: one dictionary writer, no encoder process beside the filer: ok"
   else echo "xe_fin: FAIL in: an encoder process beside the filer ($(cat "$o.out" "$o.err" | grep -m1 '^node: xfw filer process'))"; fail=1; fi
 else echo "xe_fin: FAIL in: the RPC ring is not file-backed, so the one-writer check proves nothing"; fail=1; fi
+# the ring's retention: TL_RPC_KEEP_S x TL_RPC_TPS x 512 bytes, at most
+# 1/16 of the cgroup's memory.max when that is below the RAM, at least 1.5 GiB
+ring_want() {
+  local c=$1 p m b ram
+  ram=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)
+  p=$(sed -n 's/^0:://p' /proc/self/cgroup); m=
+  while :; do
+    b=$(cat "/sys/fs/cgroup$p/memory.max" 2> /dev/null || :)
+    case $b in ''|max) ;; *) b=$((b / 1048576)); [ -n "$m" ] && [ "$m" -le "$b" ] || m=$b ;; esac
+    [ -n "$p" ] && [ "$p" != / ] || break; p=${p%/*}
+  done
+  [ -z "$m" ] || [ "$m" -ge "$ram" ] || [ "$c" -le $((m * 1048576 / 16)) ] || c=$((m * 1048576 / 16))
+  [ "$c" -ge 1610612736 ] || c=1610612736
+  echo "$c"
+}
+rl=$(cat "$o.out" "$o.err" 2> /dev/null | grep -m1 '^node: rpc_ring ' | awk '{ print $3 }')
+rw=$(ring_want 2048000000)
+[ "$rl" = "$rw" ] && echo "xe_fin: in: the ring keeps 40 s at 100,000 tx/s ($rl bytes): ok" || { echo "xe_fin: FAIL in: ring ${rl:-none} bytes, not $rw (40 s x 100,000 tx/s x 512, the cgroup's cap)"; fail=1; }
 # the admitted, less in_send.sh's U underpriced ones (their lines in
 # $o.under): answered with their hash, refused by admission for their fee,
 # never landed (tests/xe/in.sh's count)
@@ -105,6 +127,9 @@ grep -q '^big_send: ok   the validator alive' "$W/big.log" || { echo "xe_fin: FA
 [ "$(grep -c '^big_ref: ok' "$W/big.log" || :)" = 2 ] || { echo "xe_fin: FAIL big: big_ref.sh: REF's answers not compared"; fail=1; }
 grep -q 'REF imported its rpc chain.*all_ok\|REF replayed its block store.*every root checked' "$W/big.log" || { echo "xe_fin: FAIL big: REF did not check its chain's roots"; fail=1; }
 grep -qs '^node: xfw filer process [0-9]' "$W/big/lone.out" "$W/big/lone.err" || { echo "xe_fin: FAIL big: no filer process"; fail=1; }
+rl=$(cat "$W/big/lone.out" "$W/big/lone.err" 2> /dev/null | grep -m1 '^node: rpc_ring ' | awk '{ print $3 }')
+rw=$(ring_want 5898240000)
+[ "$rl" = "$rw" ] && echo "xe_fin: big: the default ring keeps 180 s at 64,000 tx/s ($rl bytes): ok" || { echo "xe_fin: FAIL big: default ring ${rl:-none} bytes, not $rw"; fail=1; }
 n=$(sed -n 's/^big_send: ok   the biggest block, [0-9]*, holds \([0-9]*\) .*/\1/p' "$W/big.log" | head -1)
 echo "xe_fin: $(( $(date +%s) - t0 )) s"
 if [ $fail = 0 ]; then echo "xe_fin: ok (the filer's records served and compared, a block of ${n:-?} transactions)"; [ -n "${KEEP:-}" ] || rm -rf "$W"

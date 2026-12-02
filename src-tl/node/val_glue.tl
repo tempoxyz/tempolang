@@ -1705,6 +1705,13 @@ world node_host {
     imp_kept_logs_map();
     imp_p_hash_buf();
     vg_gb_buf();
+    // the BN254 precompiles' generated code (crypto/bn254_jit.tl: its page
+    // mapped and written once, here before any fork rather than at the
+    // first 0x06-0x08 call; bnj_ready still answers bnj_off)
+    bnj_init();
+    // and the P-384 precompile's (node/pc_p384_jit.tl, which p384_init
+    // then finds written)
+    p384_jit_init();
     return 0;
 }
 
@@ -1860,6 +1867,9 @@ fn node_start(gen: u64) -> u64 {
     vg_build_ms = VG_BUILD_MS;
     vg_sel_ms = VG_SEL_MS;
     vg_block_ms = VG_BLOCK_MS;
+    // the state's tables and pools mapped now, at the sizes presize set and
+    // before the state loads (node/state_full.tl sf_warm)
+    sf_warm();
     let chain = 4217;
     let inited = 0;
     let num = 0;
@@ -1912,7 +1922,7 @@ fn node_start(gen: u64) -> u64 {
             vg_vx = get_dec();
         } else if tag == 'H' {
             // H <port> [<bytes>]: the RPC's block ring in that many bytes
-            // (node/rpc.tl, default RS_CAP)
+            // (node/rpc.tl, default rs_cap_for)
             let port = get_dec();
             let ringb = get_dec();
             if ringb != 0 && rpc_on == RpcOn.Off {

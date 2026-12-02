@@ -111,16 +111,14 @@ var rx_kid_ok: KeyId;
 fn rpc_span(f: u64) -> u64 {
     let n = pool_l(f);
     if n > 268435456 {
-        rt_fatal(99);
-        return 0;
+        return rj_internal();
     }
     return rj_hex(pool_span(f, n), n);
 }
 fn rpc_span_qty(f: u64) -> u64 {
     let n = pool_l(f);
     if n > 4096 {
-        rt_fatal(99);
-        return 0;
+        return rj_internal();
     }
     return rj_qty_be(pool_span(f, n), n);
 }
@@ -169,8 +167,7 @@ fn rx_access_list(l: u64) -> u64 {
     let i = 0;
     let n_i = pool_l(l);
     if n_i > 16777216 {
-        rt_fatal(99);
-        return 0;
+        return rj_internal();
     }
     while i < n_i fuel 16777216 {
         let it = wadd(pool_v(l), i);
@@ -183,8 +180,7 @@ fn rx_access_list(l: u64) -> u64 {
         let j = 0;
         let n_j = pool_l(ks);
         if n_j > 16777216 {
-            rt_fatal(99);
-            return 0;
+            return rj_internal();
         }
         while j < n_j fuel 16777216 {
             rpc_span(wadd(pool_v(ks), j));
@@ -242,8 +238,7 @@ fn rx_rsv(rf: u64, sf: u64, par: u64) -> u64 {
             rj_key(rx_k_wadata);
             let w = sg_wa_len;
             if w > 268435456 {
-                rt_fatal(99);
-                return 0;
+                return rj_internal();
             }
             rj_hex(sig_fld(a, n, sg_wa, w), w);
         }
@@ -256,8 +251,7 @@ fn rx_rsv(rf: u64, sf: u64, par: u64) -> u64 {
 fn rx_sig_json(f: u64, mode: SigMode, with_kid: u64) -> u64 {
     let n = pool_l(f);
     if n > 268435456 {
-        rt_fatal(99);
-        return 0;
+        return rj_internal();
     }
     let a = pool_span(f, n);
     let e = sig_parse(DEC_DEP, a, n, mode);
@@ -280,8 +274,7 @@ fn rx_sig_json(f: u64, mode: SigMode, with_kid: u64) -> u64 {
     rj_key(rx_k_signature);
     if sg_prim == SigType.Config {
         if n < 22 {
-            rt_fatal(99);
-            return 0;
+            return rj_internal();
         }
         let m22 = n - 22;
         rj_hex(mem_sl(a, n, 22, m22), m22);
@@ -308,8 +301,7 @@ fn rx_sig_json(f: u64, mode: SigMode, with_kid: u64) -> u64 {
 @pre(off <= 64) fn rtx_pad(f: u64, off: Off) -> u64 {
     let n = pool_l(f);
     if n > 32 {
-        rt_fatal(99);
-        return 0;
+        return rj_internal();
     }
     let a = pool_span(f, n);
     let z = 32 - n;
@@ -387,8 +379,7 @@ fn rx_keyauth_json(ska: u64) -> u64 {
         let i = 0;
         let n_i = pool_l(f);
         if n_i > 65536 {
-            rt_fatal(99);
-            return 0;
+            return rj_internal();
         }
         while i < n_i fuel 65536 {
             let tl = wadd(pool_v(f), i);
@@ -418,8 +409,7 @@ fn rx_keyauth_json(ska: u64) -> u64 {
         let i2 = 0;
         let n_i2 = pool_l(f);
         if n_i2 > 65536 {
-            rt_fatal(99);
-            return 0;
+            return rj_internal();
         }
         while i2 < n_i2 fuel 65536 {
             let cs = wadd(pool_v(f), i2);
@@ -433,8 +423,7 @@ fn rx_keyauth_json(ska: u64) -> u64 {
                 let j = 0;
                 let n_j = pool_l(rules);
                 if n_j > 65536 {
-                    rt_fatal(99);
-                    return 0;
+                    return rj_internal();
                 }
                 while j < n_j fuel 65536 {
                     let sr = wadd(pool_v(rules), j);
@@ -448,8 +437,7 @@ fn rx_keyauth_json(ska: u64) -> u64 {
                         let m = 0;
                         let n_m = pool_l(rc);
                         if n_m > 65536 {
-                            rt_fatal(99);
-                            return 0;
+                            return rj_internal();
                         }
                         while m < n_m fuel 65536 {
                             rpc_span(wadd(pool_v(rc), m));
@@ -507,8 +495,7 @@ fn rx_tempo_fields(s: u64) -> u64 {
     let i = 0;
     let n_i = pool_l(cl);
     if n_i > 1048576 {
-        rt_fatal(99);
-        return 0;
+        return rj_internal();
     }
     while i < n_i fuel 1048576 {
         let c = wadd(pool_v(cl), i);
@@ -569,8 +556,7 @@ fn rx_tempo_fields(s: u64) -> u64 {
     let j = 0;
     let n_j = pool_l(al);
     if n_j > 65536 {
-        rt_fatal(99);
-        return 0;
+        return rj_internal();
     }
     while j < n_j fuel 65536 {
         let a = wadd(pool_v(al), j);
@@ -678,8 +664,7 @@ fn rx_tempo_fields(s: u64) -> u64 {
             let i = 0;
             let n_i = pool_l(al);
             if n_i > 65536 {
-                rt_fatal(99);
-                return 0;
+                return rj_internal();
             }
             while i < n_i fuel 65536 {
                 let a = wadd(pool_v(al), i);
