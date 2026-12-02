@@ -35,15 +35,18 @@ if [ "$st" = 1 ] && grep -q '^mempool compact accepted=0 ' "$OUT/c0"; then echo 
 grep -q '^mempool valid_before left=3 waiting_before=8 waiting_after=5 live=2$' "$OUT/o" || { echo "mempool: valid_before FAIL"; exit 1; }
 # the TTL with no feed open (an RPC-fed validator): entries past MP_TTL_MS leave
 grep -q '^mempool ttl left=2 live=0$' "$OUT/o" || { echo "mempool: ttl without a feed FAIL ($(grep '^mempool ttl' "$OUT/o"))"; exit 1; }
-# the ring's occupancy hold (TL_MP_OCC_HOLD=1, node/mempool.tl MP_OCC_LIM):
-# a feed of 70,000 lines stops at 65,536 live entries with the rest left in
-# the feed, and 1000 entries leaving let exactly 1000 more in; canary:
-# without the switch every line is added (70,000 live, 1000 after the drop)
-awk 'BEGIN { for (i = 0; i < 70000; i++) { s = "T "; for (k = 0; k < 25; k++) s = s sprintf("%08x", i * 25 + k); print s } }' > "$OUT/feed"
-TL_MP_OCC_HOLD=1 "$OUT/mp" occ "$OUT/feed" > "$OUT/occ" || { cat "$OUT/occ"; echo "mempool: occupancy hold exit: FAIL"; exit 1; }
-grep -q '^mempool occ live=65536 stops=[1-9][0-9]* added=1000 live=65536$' "$OUT/occ" || { cat "$OUT/occ"; echo "mempool: occupancy hold FAIL"; exit 1; }
-"$OUT/mp" occ "$OUT/feed" > "$OUT/occ0" || { cat "$OUT/occ0"; echo "mempool: occupancy hold off exit: FAIL"; exit 1; }
-if grep -q '^mempool occ live=70000 stops=0 added=0 live=69000$' "$OUT/occ0"; then echo "mempool: occupancy hold canary (off: every line added): caught"; else cat "$OUT/occ0"; echo "mempool: occupancy hold canary FAIL"; exit 1; fi
+# the ring's occupancy hold (on by default, node/mempool.tl MP_OCC_LIM):
+# a feed of 100,000 lines stops at 98,304 live entries with the rest left in
+# the feed, and 1000 entries leaving let exactly 1000 more in; TL_MP_OCC_LIM
+# sets another limit (65,536 here); canary: TL_MP_OCC_HOLD=0 adds every line
+# (100,000 live, 99,000 after the drop)
+awk 'BEGIN { for (i = 0; i < 100000; i++) { s = "T "; for (k = 0; k < 25; k++) s = s sprintf("%08x", i * 25 + k); print s } }' > "$OUT/feed"
+"$OUT/mp" occ "$OUT/feed" > "$OUT/occ" || { cat "$OUT/occ"; echo "mempool: occupancy hold exit: FAIL"; exit 1; }
+grep -q '^mempool occ live=98304 stops=[1-9][0-9]* added=1000 live=98304$' "$OUT/occ" || { cat "$OUT/occ"; echo "mempool: occupancy hold FAIL"; exit 1; }
+TL_MP_OCC_LIM=65536 "$OUT/mp" occ "$OUT/feed" > "$OUT/occl" || { cat "$OUT/occl"; echo "mempool: occupancy hold limit exit: FAIL"; exit 1; }
+grep -q '^mempool occ live=65536 stops=[1-9][0-9]* added=1000 live=65536$' "$OUT/occl" || { cat "$OUT/occl"; echo "mempool: occupancy hold limit FAIL"; exit 1; }
+TL_MP_OCC_HOLD=0 "$OUT/mp" occ "$OUT/feed" > "$OUT/occ0" || { cat "$OUT/occ0"; echo "mempool: occupancy hold off exit: FAIL"; exit 1; }
+if grep -q '^mempool occ live=100000 stops=0 added=0 live=99000$' "$OUT/occ0"; then echo "mempool: occupancy hold canary (TL_MP_OCC_HOLD=0: every line added): caught"; else cat "$OUT/occ0"; echo "mempool: occupancy hold canary FAIL"; exit 1; fi
 cat "$OUT/occ"
 # a full mp_ix (put) and a full mp_incx (lookup) halt with 97
 for m in ix inc; do

@@ -20,7 +20,7 @@
 //     clock, no feed open), and the RPC hold's waiting count (vr_hold.tl
 //     vrh_bwait over mp_live) drops with them.
 //  Argument occ <feed> (tm_occ): the ring's occupancy hold
-//     (TL_MP_OCC_HOLD=1, node/mempool.tl MP_OCC_LIM) over a feed file.
+//     (on by default, node/mempool.tl MP_OCC_LIM) over a feed file.
 // Prints "mempool ..." with the counts and exits 1 on any disagreement.
 
 const B_TXS = 1;                  // node/import.tl's, for mp_seen (not linked here)
@@ -212,11 +212,12 @@ var tm_kttl: [u8; 24] = "mempool ttl left=";
 
 // The ring's occupancy hold over a feed file (argument occ <feed>, more
 // lines than MP_OCC_LIM): the feed read to its end; then the ring's 1000
-// oldest entries dropped and the feed read again. With TL_MP_OCC_HOLD=1
+// oldest entries dropped and the feed read again. With the hold on
 // the first reads stop at MP_OCC_LIM live entries (the other lines wait in
 // the feed, mp_n_occ counts the stops) and the second adds exactly the
 // 1000 that left; without it every line is added at once. Prints
-// "mempool occ live=<first> stops=<n> added=<second> live=<after>".
+// "mempool occ live=<first> stops=<n> added=<second> live=<after>"
+// (TL_MP_OCC_HOLD=0: no stops).
 var tm_kocc: [u8; 24] = "mempool occ live=";
 var tm_kstops: [u8; 16] = "stops";
 var tm_kadded: [u8; 16] = "added";
