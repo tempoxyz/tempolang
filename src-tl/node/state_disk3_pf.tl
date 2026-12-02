@@ -146,10 +146,20 @@ fn v3k_hset(c: u64, v: u64) -> u64 {
 // Key (kind, addr, slot) into the list unless it is there (its dedupe
 // cell kept in the entry's bytes 28-29, for v3k_reset).
 @span(addr, 20, slot, 32) fn v3k_add(kind: u64, addr: u64, slot: u64) -> u64 {
+    v3k_addi(kind, addr, slot);
+    return 0;
+}
+
+// v3k_add, answering the key's list index + 1 (the entry it already had,
+// or the new one), or 0 when the list is full: xe's ring fill
+// (xe/xe_nst_d3.tl xn_pf) keeps it to take the key's record entry from
+// d3_prefetch (node/state_disk3_pfb.tl d3pf_lent).
+@span(addr, 20, slot, 32) fn v3k_addi(kind: u64, addr: u64, slot: u64) -> u64 {
     v3k_init();
     let c = v3k_cell(kind, addr, slot);
-    if v3k_hget(c) != 0 {
-        return 0;
+    let had = v3k_hget(c);
+    if had != 0 {
+        return had;
     }
     if v3k_n >= V3K_CAP {
         v3k_misses = wadd(v3k_misses, 1);
@@ -166,7 +176,7 @@ fn v3k_hset(c: u64, v: u64) -> u64 {
     }
     pf_w8(e2, V3K_E, 28, c & 255);
     pf_w8(e2, V3K_E, 29, (c >> 8) & 255);
-    return 0;
+    return v3k_n;
 }
 
 @total @span(a, 20, b, 20) fn pf_cmp20(a: u64, b: u64) -> u64 {

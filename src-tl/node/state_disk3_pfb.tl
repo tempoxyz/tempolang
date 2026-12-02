@@ -52,6 +52,17 @@ var d3pf_ka: u64;                  // D3PF_KAB
 var d3pf_ks: u64;                  // D3PF_KSB
 var d3pf_oa: u64;                  // D3PF_OB
 var d3pf_os: u64;                  // D3PF_OB
+// The entries of a batch's listed slot keys, for xe's ring fill
+// (xe/xe_nst_d3.tl xn_pf_flush asks with d3pf_lon 1): d3pf_le, a word per
+// list index i below d3pf_ln, the record-table entry that holds key i once
+// d3_prefetch returns (the one its probe found, or the one its fill made),
+// 0 for a key it left to the miss path; d3pf_ji maps a v3p key back to its
+// list index + 1 meanwhile. Handles only: a reader checks an entry is still
+// its key's (store/v3_rt.tl v3t_hs_key) before it takes it.
+var d3pf_le: [u64; 16384];         // V3K_CAP
+var d3pf_ji: [u64; 16384];         // V3P_CAP
+var d3pf_lon: u64;
+var d3pf_ln: u64;
 var d3pf_on: u64;
 var d3pf_blocks: u64;
 var d3pf_keys: u64;
@@ -189,6 +200,15 @@ var d3pf_kread: u64;               // keys read (v3p batches)
     return mpt_sl(d3pf_os, D3PF_OB, 0, D3PF_OB);
 }
 
+// The entry the last d3_prefetch asked with d3pf_lon 1 left for list index
+// i (d3pf_le), else 0.
+fn d3pf_lent(i: u64) -> u64 {
+    if i >= d3pf_ln || i >= V3K_CAP {
+        return 0;
+    }
+    return d3pf_le[i];
+}
+
 // The list's first n keys probed in two batches (accounts, slots): their
 // entries into d3pf_oa / d3pf_os in list order, kind by kind.
 fn d3pf_probe(n: u64) -> u64 {
@@ -262,6 +282,7 @@ fn d3pf_open() -> u64 {
 // then slots. Leaves the list as it was, owners appended.
 fn d3_prefetch() -> u64 {
     d3_init();
+    d3pf_ln = 0;
     if d3pf_may() == 0 {
         return 0;
     }
@@ -270,6 +291,10 @@ fn d3_prefetch() -> u64 {
     // the list's keys probed in batches; owners appended below one by one
     let n0 = v3k_n;
     d3pf_probe(n0);
+    let lo = d3pf_lon;
+    if lo == 1 {
+        d3pf_ln = n0;
+    }
     let ia = 0;
     let is = 0;
     let i = 0;
@@ -309,6 +334,12 @@ fn d3_prefetch() -> u64 {
                 v3t_z32(z, 32, 0);
                 v3k_add(1, addr, z);
                 got = v3p_slotk(addr, slot);
+                if lo == 1 && got < V3P_CAP {
+                    d3pf_ji[got] = wadd(i, 1);
+                }
+            }
+            if lo == 1 && i < n0 && i < V3K_CAP {
+                d3pf_le[i] = hs;
             }
         }
         if got == V3P_NONE {
@@ -336,7 +367,8 @@ fn d3_prefetch() -> u64 {
         if v3p_kind(j) == V3pKey.Slot {
             let s20 = v3p_addrp(j);
             let s32 = v3p_slotp(j);
-            if v3t_sfind(s20, s32) == 0 {
+            let se = v3t_sfind(s20, s32);
+            if se == 0 {
                 let a = v3t_afind(s20);
                 if a == 0 {
                     // evicted since (a tiny budget): the miss path reads it
@@ -352,8 +384,14 @@ fn d3_prefetch() -> u64 {
                             v3p_out_slot(j, z);
                         }
                     }
-                    v3t_sfill_h(v3t_own(D3Site.Pfs), a, s20, s32, z, v3p_hsp(j));
+                    se = v3t_sfill_h(v3t_own(D3Site.Pfs), a, s20, s32, z, v3p_hsp(j));
                     d3pf_fs = wadd(d3pf_fs, 1);
+                }
+            }
+            if lo == 1 && j < V3P_CAP {
+                let li = d3pf_ji[j];
+                if li != 0 && li <= n0 && li <= V3K_CAP {
+                    d3pf_le[li - 1] = se;
                 }
             }
         }

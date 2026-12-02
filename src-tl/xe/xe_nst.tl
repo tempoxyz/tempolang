@@ -266,6 +266,27 @@ var xn_dz: [u8; 96];
     return 0;
 }
 
+// xn_pf's tickets (xe_nst_d3.tl's: a batch's resolved entries): none here.
+@total fn xn_pf_tbegin() -> u64 {
+    return 0;
+}
+
+@total fn xn_pf_h(t: u64) -> u64 {
+    return 0;
+}
+
+@total @span(a20, 20, k32, 32) fn xn_pfr(i: u64, a20: u64, k32: u64) -> u64 {
+    return 0;
+}
+
+@total @span(a20, 20, k32, 32) fn xn_pfs(a20: u64, k32: u64) -> u64 {
+    return 0;
+}
+
+@total @span(hk32, 32) fn xn_pf_hk(t: u64, hk32: u64) -> u64 {
+    return 0;
+}
+
 // The open block's journal (store/state.tl's undo journal: an entry per
 // record written, once per checkpoint): its length.
 fn xn_jn() -> u64 {

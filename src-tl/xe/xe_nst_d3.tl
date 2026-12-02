@@ -318,6 +318,9 @@ fn xn_ring_dump_wait(k: u64) -> u64 {
 // handle, 0 or XN_NOREC. 1 when the state answered.
 @span(a20, 20, k32, 32, out32, 32) fn xn_rd(a20: u64, k32: u64, h: u64, out32: u64) -> u64 {
     if h != 0 && h != XN_NOREC {
+        if xn_pfh_take(h, a20, k32, out32) == 1 {
+            return 1;
+        }
         state_hint_set(h);
     }
     if state_sload(a20, k32, out32) != IfRes.Ok {
@@ -478,13 +481,114 @@ fn xn_pf_on() -> u64 {
     return 1;
 }
 
+// xn_pf answers a ticket (1 + its index here, 0 for none) under
+// TL_XN_PFH=1 (the default; 0 off, for an A/B): a flush turns the tickets
+// of its batch into the record handles (store/v3_rt.tl v3t_hs) of the
+// entries d3_prefetch left for their keys (node/state_disk3_pfb.tl
+// d3pf_lent), which xn_pf_h answers, so x3's ring fill (xe_x3.tl
+// x3_ring_need) offers each read the entry its batch resolved and xn_rd
+// takes it (xn_pfh_take) instead of looking the key up again. A ring fill
+// starts its tickets afresh (xn_pf_tbegin); one past XN_PFT gets none.
+const XN_PFT = 98304;              // 3 * PR_MAXTX: a ring fill's keys (two a candidate in round 1, one in round 2)
+var xn_pft: [u64; 98304];          // ticket t - 1: the key's list index + 1 until its flush, then its handle (0 none)
+var xn_pft_n: u64;                 // tickets given since xn_pf_tbegin
+var xn_pft_lo: u64;                // of them, those a flush turned into handles
+enum XnPfh {
+    Unread,
+    On,
+    Off,
+}
+var xn_pfh_st: XnPfh;              // TL_XN_PFH, read once
+var xn_pfh_k: [u8; 16] = "TL_XN_PFH=";
+var xn_n_pfh: u64;                 // reads that took their batch's entry
+var xn_n_pfhm: u64;                // handles offered that no longer held
+
+fn xn_pfh_on() -> u64 {
+    if xn_pfh_st == XnPfh.Unread {
+        xn_pfh_st = XnPfh.On;
+        if d3_env_num(bufaddr(xn_pfh_k), 10, 1, 0) == 0 {
+            xn_pfh_st = XnPfh.Off;
+        }
+    }
+    if xn_pfh_st == XnPfh.On {
+        return 1;
+    }
+    return 0;
+}
+
+fn xn_pf_tbegin() -> u64 {
+    xn_pft_n = 0;
+    xn_pft_lo = 0;
+    xn_ntn = 0;
+    return 0;
+}
+
+// Ticket t's handle once its batch was issued, else 0.
+fn xn_pf_h(t: u64) -> u64 {
+    if t == 0 || t > xn_pft_lo || t > XN_PFT {
+        return 0;
+    }
+    let i = t - 1;
+    return xn_pft[i];
+}
+
+// xn_rd's read of a20's slot k32 from handle h: when h still names the
+// entry of that key in the record table (v3t_hs_key: no eviction pass
+// since it was made, a live entry of the same key), its value into out32
+// and 1, as bk_state_sload answers from the entry d3_slot finds (it is the
+// key's only entry); else 0 (the read goes to the state). Only in the
+// table's owner with handles on (TL_D3_SHINT, d3_shint_on) and no home
+// bookkeeping due. TL_D3H_CHECK=1 looks the key up too and halts (75) when
+// the entries differ.
+@span(a20, 20, k32, 32, out32, 32) fn xn_pfh_take(h: u64, a20: u64, k32: u64, out32: u64) -> u64 {
+    if xn_pfh_on() == 0 || d3_shint_on != 1 || bk_home_due != 0 || v3t_isown() != 1 {
+        return 0;
+    }
+    let e = v3t_hs_key(h, a20, k32);
+    if e == 0 {
+        xn_n_pfhm = wadd(xn_n_pfhm, 1);
+        return 0;
+    }
+    if d3h_check == 1 {
+        xn_pfh_chk(e, v3t_sfind(a20, k32));
+    }
+    v3t_sget(e, out32);
+    if_shint = v3t_hs(e);
+    xn_n_pfh = wadd(xn_n_pfh, 1);
+    return 1;
+}
+
+// Check mode: the entry a handle named (e) is the one the lookup finds
+// (f), else a halt (75, node/state_disk3_hot.tl d3h_same).
+var xn_mpfh: [u8; 48] = "xe: a batch's entry differs from the lookup";
+var xn_pfhe: [u8; 32];
+var xn_pfhf: [u8; 32];
+fn xn_pfh_chk(e: u64, f: u64) -> u64 {
+    let x = bufaddr(xn_pfhe);
+    let y = bufaddr(xn_pfhf);
+    v3t_z32(x, 32, 0);
+    v3t_z32(y, 32, 0);
+    store64(x, e);
+    store64(y, f);
+    return d3h_same(x, y, bufaddr(xn_mpfh), 0);
+}
+
 @span(a20, 20, k32, 32) fn xn_pf(a20: u64, k32: u64) -> u64 {
     if xn_pf_on() == 0 || xn_d3h_holds(a20) == 1 {
         return 0;
     }
     xn_pf_start();
-    v3k_add(2, a20, k32);
-    return xn_pf_more();
+    let li = v3k_addi(2, a20, k32);
+    let t = 0;
+    let n = xn_pft_n;
+    if li != 0 && n < XN_PFT && xn_pfh_on() == 1 {
+        xn_pft[n] = li;
+        xn_ntm[n] = 0;
+        t = n + 1;
+        xn_pft_n = t;
+    }
+    xn_pf_more();
+    return t;
 }
 
 @span(a20, 20) fn xn_pf_acct(a20: u64) -> u64 {
@@ -497,11 +601,40 @@ fn xn_pf_on() -> u64 {
 }
 
 fn xn_pf_flush() -> u64 {
+    let lo = xn_pft_lo;
+    let n = xn_pft_n;
+    if xn_ntn > 0 {
+        xn_ntn = 0;
+        xn_nt_flush(lo, n);
+    }
     if xn_pfq == 0 || xn_pf_on() == 0 {
         xn_pfq = 0;
+        xn_pft_lo = n;
         return 0;
     }
+    if n > lo {
+        d3pf_lon = 1;
+    }
     d3_prefetch();
+    d3pf_lon = 0;
+    // this batch's tickets: their keys' entries as handles
+    let t = lo;
+    while t < n && t < XN_PFT fuel XN_PFT {
+        if xn_ntm[t] == 0 {
+            let li = xn_pft[t];
+            let e = 0;
+            if li != 0 {
+                e = d3pf_lent(li - 1);
+            }
+            let h = 0;
+            if e != 0 {
+                h = v3t_hs(e);
+            }
+            xn_pft[t] = h;
+        }
+        t = t + 1;
+    }
+    xn_pft_lo = n;
     v3k_reset();
     xn_pfq = 0;
     return 0;
@@ -522,6 +655,227 @@ fn xn_pf_more() -> u64 {
     xn_pfq = wadd(xn_pfq, 1);
     if xn_pfq >= D3PF_FLUSH {
         return xn_pf_flush();
+    }
+    return 0;
+}
+
+// ---- the nonce batch: x3's keys answered together (TL_XN_PFH) ----------
+//
+// While disk3's nonce tables hold the precompile (xn_d3h_holds), its keys
+// are no admission prefetch's (they would read the store, which the tables
+// answer without IO): x3's ring fill queues them here instead, a ring slot
+// with its index (xn_pfr), a seen slot it derived from a hash (xn_pfs), and
+// a flush (xn_pf_flush) answers the queue together (xn_nt_flush): the
+// record table probed in one v3t_sfind_many, the misses' hashed keys made
+// in keccak256_many batches and their seen-table cells prefetched, then
+// each miss answered by its derivation (node/state_disk3_hot.tl
+// d3h_answer_x, the miss path's own answers) and filled as d3_slot fills
+// it. Every key's entry becomes its ticket's handle, which the read takes
+// (xn_pfh_take). Elsewhere (tables not held, TL_XN_PFH=0) both are xn_pf.
+const XN_NTB = 3145728;            // XN_PFT keys of 32 bytes
+const XN_NTC = 256;                // keys a step: one keccak256_many, one v3t_sfind_many
+var xn_ntk: [u8; 3145728];         // ticket t - 1's slot key at 32 * (t - 1)
+var xn_ntm: [u64; 98304];          // ticket t - 1: 1 + its ring index (a ring slot), 1 << 32 (a seen slot), 0 not queued here
+var xn_ntn: u64;                   // keys queued here since the last flush
+var xn_nth: [u8; 3145728];         // ticket t - 1's hashed key at 32 * (t - 1), when given (xn_pf_hk)
+var xn_nthv: [u64; 98304];         // t when ticket t's was given (xn_pf_hk), else not
+var xn_ntkb: [u8; 13312];          // a step's keys, packed (addr | slot, 52 bytes)
+var xn_ntob: [u8; 2048];           // their entries (a word each)
+var xn_nthb: [u8; 8192];           // their hashed keys
+var xn_ntsb: [u8; 2048];           // keccak256_many's sources, lengths and destinations
+var xn_ntlb: [u8; 2048];
+var xn_ntdb: [u8; 2048];
+var xn_ntt: [u64; 256];            // a step's tickets - 1
+var xn_ntv: [u8; 32];
+var xn_n_ntq: u64;                 // keys queued here
+var xn_n_ntf: u64;                 // of them filled from the tables
+
+const XN_NT_SEEN = 4294967296;
+
+@span(a20, 20) fn xn_nt_on(a20: u64) -> u64 {
+    if xn_pf_on() == 0 || xn_pfh_on() == 0 {
+        return 0;
+    }
+    return xn_d3h_holds(a20);
+}
+
+// Ring slot i of a20 (k32 its raw slot, keccak(i . 2)) queued: its ticket.
+@span(a20, 20, k32, 32) fn xn_pfr(i: u64, a20: u64, k32: u64) -> u64 {
+    if i < XN_NT_SEEN - 1 && xn_nt_on(a20) == 1 {
+        return xn_nt_put(wadd(i, 1), k32);
+    }
+    return xn_pf(a20, k32);
+}
+
+// Seen slot k32 of a20 (keccak(h . 1) of a hash h the caller holds) queued.
+@span(a20, 20, k32, 32) fn xn_pfs(a20: u64, k32: u64) -> u64 {
+    if xn_nt_on(a20) == 1 {
+        return xn_nt_put(XN_NT_SEEN, k32);
+    }
+    return xn_pf(a20, k32);
+}
+
+@span(k32, 32) fn xn_nt_put(m: u64, k32: u64) -> u64 {
+    let n = xn_pft_n;
+    if n >= XN_PFT {
+        return 0;
+    }
+    xn_pft[n] = 0;
+    xn_ntm[n] = m;
+    xn_nthv[n] = 0;
+    hd_copy(mpt_sl(bufaddr(xn_ntk), XN_NTB, n * 32, 32), k32, 32);
+    xn_pft_n = n + 1;
+    xn_ntn = wadd(xn_ntn, 1);
+    xn_n_ntq = wadd(xn_n_ntq, 1);
+    return n + 1;
+}
+
+// Ticket t's hashed key (keccak256 of its slot) given by the caller, which
+// made it in its own batch (xe_x3.tl x3_hk_r1, x3_hk_r2): the flush then
+// hashes none of its own. Only for a key queued here and not yet flushed;
+// check mode (TL_D3H_CHECK=1) hashes it again at the flush.
+@span(hk32, 32) fn xn_pf_hk(t: u64, hk32: u64) -> u64 {
+    if t == 0 || t > xn_pft_n || t <= xn_pft_lo || t > XN_PFT {
+        return 0;
+    }
+    let i = t - 1;
+    if xn_ntm[i] == 0 {
+        return 0;
+    }
+    hd_copy(mpt_sl(bufaddr(xn_nth), XN_NTB, i * 32, 32), hk32, 32);
+    xn_nthv[i] = t;
+    return 0;
+}
+
+// The queue's keys among tickets lo .. n - 1 answered, XN_NTC a step.
+fn xn_nt_flush(lo: u64, n: u64) -> u64 {
+    let nm = bufaddr(d3h_naddr);
+    let a = d3_acct(mpt_sl(nm, 32, 0, 20));
+    let cold = d3_scold(a);
+    let m = 0;
+    let t = lo;
+    while t < n && t < XN_PFT fuel XN_PFT {
+        if xn_ntm[t] != 0 && m < XN_NTC {
+            xn_ntt[m] = t;
+            m = m + 1;
+            if m == XN_NTC {
+                xn_nt_step(m, a, cold);
+                m = 0;
+            }
+        }
+        t = t + 1;
+    }
+    if m > 0 {
+        xn_nt_step(m, a, cold);
+    }
+    return 0;
+}
+
+@span(return, 13312) fn xn_ntkp() -> u64 {
+    return mpt_sl(bufaddr(xn_ntkb), 13312, 0, 13312);
+}
+
+@span(return, 2048) fn xn_ntop() -> u64 {
+    return mpt_sl(bufaddr(xn_ntob), 2048, 0, 2048);
+}
+
+// One step: m keys (xn_ntt), the precompile's entry a (cold: d3_scold).
+fn xn_nt_step(m: u64, a: u64, cold: u64) -> u64 {
+    if m > XN_NTC {
+        return 0;
+    }
+    let nm = mpt_sl(bufaddr(d3h_naddr), 32, 0, 20);
+    let kb = bufaddr(xn_ntkb);
+    let k = 0;
+    while k < m && k < XN_NTC fuel XN_NTC {
+        let t = xn_ntt[k];
+        if t < XN_PFT {
+            hd_copy(mpt_sl(kb, 13312, k * 52, 20), nm, 20);
+            hd_copy(mpt_sl(kb, 13312, k * 52 + 20, 32), mpt_sl(bufaddr(xn_ntk), XN_NTB, t * 32, 32), 32);
+        }
+        k = k + 1;
+    }
+    let ob = bufaddr(xn_ntob);
+    v3t_sfind_many(xn_ntkp(), m * 52, xn_ntop(), 2048);
+    // the misses' hashed keys, in one batch
+    let hb = bufaddr(xn_nthb);
+    let nh = 0;
+    k = 0;
+    while k < m && k < XN_NTC fuel XN_NTC {
+        let t = xn_ntt[k];
+        if pf_r64(ob, 2048, k * 8) == 0 && t < XN_PFT {
+            if xn_nthv[t] == t + 1 {
+                hd_copy(mpt_sl(hb, 8192, k * 32, 32), mpt_sl(bufaddr(xn_nth), XN_NTB, t * 32, 32), 32);
+                if d3h_check != 0 {
+                    d3h_hk_chk(mpt_sl(kb, 13312, k * 52 + 20, 32), mpt_sl(hb, 8192, k * 32, 32));
+                }
+            } else {
+                pf_w64(bufaddr(xn_ntsb), 2048, nh * 8, mpt_sl(kb, 13312, k * 52 + 20, 32));
+                pf_w64(bufaddr(xn_ntlb), 2048, nh * 8, 32);
+                pf_w64(bufaddr(xn_ntdb), 2048, nh * 8, mpt_sl(hb, 8192, k * 32, 32));
+                nh = nh + 1;
+            }
+        }
+        k = k + 1;
+    }
+    if nh > 0 {
+        keccak256_many(nh, bufaddr(xn_ntsb), bufaddr(xn_ntlb), bufaddr(xn_ntdb));
+    }
+    // their seen-table cells read ahead, then each answered and filled
+    k = 0;
+    while k < m && k < XN_NTC fuel XN_NTC {
+        let t = xn_ntt[k];
+        if pf_r64(ob, 2048, k * 8) == 0 && t < XN_PFT && xn_ntm[t] == XN_NT_SEEN {
+            d3h_qpf(mpt_sl(hb, 8192, k * 32, 32));
+        }
+        k = k + 1;
+    }
+    let o = v3t_own(D3Site.Slot);
+    let v = bufaddr(xn_ntv);
+    k = 0;
+    while k < m && k < XN_NTC fuel XN_NTC {
+        let t = xn_ntt[k];
+        if pf_r64(ob, 2048, k * 8) == 0 && t < XN_PFT {
+            let s32 = mpt_sl(kb, 13312, k * 52 + 20, 32);
+            let e = v3t_sfind(nm, s32);
+            if e == 0 {
+                v3t_z32(v, 32, 0);
+                let ok = 1;
+                if cold == 1 {
+                    let i1 = 0;
+                    if xn_ntm[t] != XN_NT_SEEN {
+                        i1 = xn_ntm[t];
+                    }
+                    ok = d3h_answer_x(i1, s32, mpt_sl(hb, 8192, k * 32, 32), v);
+                }
+                if ok == 1 {
+                    d3_n_fills_s = wadd(d3_n_fills_s, 1);
+                    xn_n_ntf = wadd(xn_n_ntf, 1);
+                    e = v3t_sfill_h(o, a, nm, s32, v, mpt_sl(hb, 8192, k * 32, 32));
+                }
+            }
+            pf_w64(ob, 2048, k * 8, e);
+        }
+        k = k + 1;
+    }
+    return xn_nt_hand(m);
+}
+
+// The step's entries as its tickets' handles.
+fn xn_nt_hand(m: u64) -> u64 {
+    let ob = bufaddr(xn_ntob);
+    let k = 0;
+    while k < m && k < XN_NTC fuel XN_NTC {
+        let t = xn_ntt[k];
+        let e = pf_r64(ob, 2048, k * 8);
+        if t < XN_PFT {
+            let h = 0;
+            if e != 0 {
+                h = v3t_hs(e);
+            }
+            xn_pft[t] = h;
+        }
+        k = k + 1;
     }
     return 0;
 }
