@@ -625,3 +625,23 @@ v2e_pin_hole_adv v2e 5 pin 1 0 3 1
 # (d3x_r3_fork; released while the worker still reads it is unsafe by
 # construction)
 v2e_gen_reaped v2e_g 5 gen 0 2 1
+
+# ndb_r3 (src-tl/store/ndb_r3.tl, src-tl/tests/mc_ndr3.tl):
+#   MODE NBASE NOPS B WIPE PB RUNS TOUT SW SHOW
+# NDR_RN=4, NDR_SPIN=1, NDR_TAILN=2, inline r3 in relay (tests/conc/ndr3.files).
+# TOUT 0 throughout (except ndr3_ring_bt): no wait relies on its 2 ms timeout.
+ndr3_basic ndr3 4 0 1 2 1 0 1 0 0 1
+ndr3_b2 ndr3 4 0 1 1 2 0 1 0 0 1
+ndr3_reader ndr3 4 1 1 1 1 0 1 0 0 1
+ndr3_wipe ndr3 4 0 1 1 2 1 1 0 0 1
+ndr3_dump ndr3 4 2 1 1 1 0 1 0 0 1
+# Full ring + spill (NOPS 5 > NDR_RN 4): TOUT 1 passes via 2 ms backstop;
+# TOUT 0 (ndr3_ring) catches the lost-wake deadlock in ndr_room_wait
+# (ndr_put publishes with fence=0, relay sleeps on HEAD, ndr_room_wait sleeps
+# on TAIL without waking HEAD after its fence).
+ndr3_ring_bt ndr3 4 0 0 5 1 0 1 0 1 1
+ndr3_ring ndr3 4 0 0 5 1 0 1 0 0 1
+# Planted bugs (tests/conc/ndr3m_*.files): each loses a wake (TOUT 0)
+!deadlock ndr3m_nowake ndr3m_nowake 2 0 1 2 1 0 1 0 0 1
+!deadlock ndr3m_pubfence ndr3m_pubfence 2 0 1 2 1 0 1 0 0 1
+!deadlock ndr3m_postnowake ndr3m_postnowake 2 1 1 1 1 0 1 0 0 1

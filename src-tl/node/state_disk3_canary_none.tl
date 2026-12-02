@@ -10,6 +10,11 @@
 
 @deterministic;
 
+// NDB's open (node/state_disk3_ndb.tl d3n_can): no canary
+fn d3t_ndb_can() -> u64 {
+    return 0;
+}
+
 // r3's start (d3s_start): the knobs, from the environment d3_env_read left
 fn d3t_env(n: u64) -> u64 {
     return 0;

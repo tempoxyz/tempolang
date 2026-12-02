@@ -179,8 +179,13 @@ if [ -n "$XE_FILES" ] || [ "${D3_XE:-}" = 1 ]; then R3XS=; fi
 if [ "${STATE_FILES:-}" = disk2 ]; then echo "sources.sh: STATE_FILES=disk2 is retired: use disk3 (docs/engine/disk3.md)" >&2; exit 2; fi
 # STATE_FILES=disk3: the backend at layer 2 (node/state_disk3.tl over the
 # record table store/v3_rt.tl and datadir v2; docs/engine/disk3.md): its
-# own bk_state_*, roots and overlays, so neither store/state.tl,
-# node/state_full.tl nor store/mpt_mem.tl. Its files link only into disk3
+# own bk_state_*, roots and overlays, so neither store/state.tl nor
+# node/state_full.tl; store/mpt_mem.tl (without store/mpt_mem_fork.tl:
+# node/state_disk3.tl has its own mm_fork_idle) only for the NDB root
+# worker (src-tl/tests/ndb_root.tl, docs/engine/ndb.md), whose forked process
+# holds the Nonce precompile's storage trie in it (TL_D3_NDB: its base
+# and seams are node/state_disk3_ndb.tl's, with store/ndb.tl and
+# store/ndb_log.tl). Its files link only into disk3
 # builds: with them the cold-read prefetch (store/uring.tl and
 # v2_file_batch.tl's batched page reads, store/v3_pf.tl, the key derivation
 # node/state_disk3_pf.tl and the backend side node/state_disk3_pfb.tl; the
@@ -205,14 +210,14 @@ if [ "${STATE_FILES:-}" = disk3 ]; then
   else
     echo 'fn sf_exec_full() -> u64 { return 0; }' > "$SD3/sf_exec.tl"
   fi
-  STATE_FILES="$T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_nrun.tl $T/v2_file.tl $T/v2_wal_file.tl $T/uring.tl $T/v2_file_batch.tl $T/v3_pf.tl $T/seed.tl $T/v3_rt.tl $R3XS $T/r3_sys.tl $T/fork_skip.tl $T/r3.tl $T/v3_r3p.tl $S/node/state_disk3_canary_none.tl $S/node/state_disk3.tl $S/node/state_disk3_pf.tl $S/node/state_disk3_pfb.tl $S/node/state_disk3_r3.tl $S/node/state_disk3_pipe.tl $S/node/state_disk3_stx.tl $S/node/state_disk2_rd.tl $S/node/state_disk3_rd.tl $S/node/state_disk3_hot.tl $S/node/state_disk3_rds.tl $S/node/state_disk3_kid.tl $S/node/state_disk3_par.tl $S/node/state_disk3_fxs.tl $D3SH $D3XE $S/node/state_disk3_stub.tl $SD3/sf_exec.tl"
+  STATE_FILES="$T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_nrun.tl $T/v2_file.tl $T/v2_wal_file.tl $T/uring.tl $T/v2_file_batch.tl $T/v3_pf.tl $T/seed.tl $T/v3_rt.tl $R3XS $T/r3_sys.tl $T/fork_skip.tl $T/r3.tl $T/mpt_mem.tl $T/ndb_r3.tl $T/ndb.tl $T/ndb_log.tl $T/v3_r3p.tl $S/node/state_disk3_canary_none.tl $S/node/state_disk3.tl $S/node/state_disk3_ndb.tl $S/node/state_disk3_pf.tl $S/node/state_disk3_pfb.tl $S/node/state_disk3_r3.tl $S/node/state_disk3_pipe.tl $S/node/state_disk3_stx.tl $S/node/state_disk2_rd.tl $S/node/state_disk3_rd.tl $S/node/state_disk3_hot.tl $S/node/state_disk3_rds.tl $S/node/state_disk3_kid.tl $S/node/state_disk3_par.tl $S/node/state_disk3_fxs.tl $D3SH $D3XE $S/node/state_disk3_stub.tl $SD3/sf_exec.tl"
 fi
 if [ "${STATE_FILES:-}" = full ]; then
   # store/fork_skip.tl (fork hygiene: state_r3.tl's workers and xe_x4.tl's
   # sealer fork without the node's large private mappings) links into
   # every full and disk3 build (an xe build without FULL_R3=1 links x4
   # without r3), so each build with either caller has it once.
-  STATE_FILES="$T/mpt_mem.tl $T/state.tl $T/fork_skip.tl"
+  STATE_FILES="$T/mpt_mem.tl $T/mpt_mem_fork.tl $T/state.tl $T/fork_skip.tl"
   # FULL_R3=1: state.tl's roots through r3 when the node runs with
   # TL_FULL_R3=1 (store/state_r3.tl; default 0, inline): the engine, its provider over
   # state.tl's tries (xe/xe_r3p_mem.tl) and the caller; r3 needs the JIT
@@ -226,7 +231,7 @@ if [ "${STATE_FILES:-}" = full ]; then
   if [ "${FULL_R3:-0}" = 1 ]; then
     SR3D=$(mktemp -d)
     echo "const SR3_WMIB = $SR3_WMIB;" > "$SR3D/state_r3_w.tl"
-    STATE_FILES="$STATE_FILES $T/pages.tl $R3XS $T/r3_sys.tl $T/r3.tl $S/xe/xe_r3p_mem.tl $SR3D/state_r3_w.tl $T/state_r3.tl"
+    STATE_FILES="$STATE_FILES $T/pages.tl $R3XS $T/r3_sys.tl $T/r3.tl $T/r3x_none.tl $S/xe/xe_r3p_mem.tl $SR3D/state_r3_w.tl $T/state_r3.tl"
   else
     STATE_FILES="$STATE_FILES $R3XS $T/state_r3_none.tl"
   fi

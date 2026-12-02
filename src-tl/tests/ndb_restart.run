@@ -1,0 +1,3 @@
+# The NDB table across a restart (tests/ndb_restart.tl): replayed keys read
+# through later epochs, a checkpoint after the restart, its reaps.
+$B/ndbrst1

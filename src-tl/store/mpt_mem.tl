@@ -1086,23 +1086,10 @@ fn mm_fork_skip(on: u64) -> u64 {
     return 0;
 }
 
-// Around the forks of processes that read no state at all (node/val_harness.tl
-// vh_fork_idle): on 1 makes [at, at + len) MADV_DONTFORK, the range
-// store/state.tl's st_init mapped the pool, the tables and the slabs in,
-// on 0 MADV_DOFORK again; len 0 (no such range) the pool alone, as
-// mm_fork_skip. madvise(2) advises every mapping in the range and answers
-// ENOMEM for the holes between st_init's 1 GiB-aligned mappings.
-fn mm_fork_idle(on: u64, at: u64, len: Len) -> u64 {
-    if len == 0 {
-        return mm_fork_skip(on);
-    }
-    let adv = 11;
-    if on == 1 {
-        adv = 10;
-    }
-    os_madv(at, len, adv);
-    return 0;
-}
+// mm_fork_idle (the forks of processes that read no state) is
+// store/mpt_mem_fork.tl's, linked beside this file by the in-memory builds;
+// a disk3 build, which links this file for src-tl/tests/ndb_root.tl's worker
+// alone, has node/state_disk3.tl's.
 
 // Before a batch of inserts that may allocate up to n bytes: the pool
 // pages from the high-water mark to n past it are faulted in by one

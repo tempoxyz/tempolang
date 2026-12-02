@@ -192,6 +192,10 @@ fn xn_lreads() -> u64 {
 // state x3 meets descends from that view, so (P) holds for each: 1 once the
 // owner holds the token, else 0 (not checked yet, or not clean).
 fn xn_gnm() -> u64 {
+    if d3n_on() == 1 {
+        // the Nonce precompile's own database: its open's check
+        return d3n_tokh();
+    }
     if d3h_st == 3 && d3h_me() == 1 {
         d3h_poll(0);
     }
@@ -231,6 +235,10 @@ var xn_gxz: [u8; 96];
 // no split mempool process), nothing else polls them. Polled here (once
 // the builder has finished, not waiting).
 @span(a20, 20) fn xn_d3h_holds(a20: u64) -> u64 {
+    if d3n_is(a20) == 1 {
+        // resident in the Nonce precompile's own database (TL_D3_NDB)
+        return 1;
+    }
     if d3h_st == 3 && d3h_me() == 1 {
         d3h_poll(0);
     }
@@ -251,10 +259,22 @@ var xn_gxz: [u8; 96];
 }
 
 fn xn_ring_dump_req(i0: u64, n: u64) -> u64 {
+    if d3n_on() == 1 {
+        // served by the NDB root engine's relay (store/ndb_r3.tl)
+        return ndr_dump_req(i0, n);
+    }
     return d3hd_req(i0, n);
 }
 
 @span(info, 16) fn xn_ring_dump_get(info: u64) -> u64 {
+    if d3n_on() == 1 {
+        let r2 = ndr_dump_get();
+        if r2 == 1 {
+            pf_w64(info, 16, 0, ndr_dump_cnt());
+            pf_w64(info, 16, 8, ndr_dump_ptr());
+        }
+        return r2;
+    }
     let r = d3hd_get();
     if r == 1 {
         pf_w64(info, 16, 0, d3hd_cnt());
@@ -268,7 +288,11 @@ fn xn_ring_dump_req(i0: u64, n: u64) -> u64 {
 fn xn_ring_dump_wait() -> u64 {
     let n = 0;
     while n < 60000 fuel 60000 {
-        if d3hd_get() != 0 {
+        if d3n_on() == 1 {
+            if ndr_dump_get() != 0 {
+                return 1;
+            }
+        } else if d3hd_get() != 0 {
             return 1;
         }
         v2wd_nap(1000);
@@ -278,6 +302,9 @@ fn xn_ring_dump_wait() -> u64 {
 }
 
 @span(return, 96) fn xn_ring_dump_at(j: u64) -> u64 {
+    if d3n_on() == 1 {
+        return ndr_dump_t(j);
+    }
     return d3hd_t(j);
 }
 

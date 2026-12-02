@@ -1362,7 +1362,7 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   finalization is still adopted there (counted as adin, untimed). With **TL_D3X_LOG=1** (default 0) the stager
   prints one line per entry, "X n=<block> q=<entry> lag=<entries waiting> fin_us=<the entry's staging and
   finalization, adoption included> gap_us=<since the last finalization> ad_us=<its timed adoption, 0 none>
-  w=<unix ms>", one per merge child it reaps, "X merge n=<store block> k=<layers> dur_ms=<fork to exit as seen>
+  w=<unix ms> wal=<its v2 WAL record's padded bytes> wsl=<the record's slots> wns=<of them the Nonce precompile's>", one per merge child it reaps, "X merge n=<store block> k=<layers> dur_ms=<fork to exit as seen>
   wb=<bytes written> cpu_ms=<user + system> exact=<1: read as a zombie> w=", one per restart it settles, "X settle
   q=<entry> wait_ms=<a merge in flight waited for; stream: the fork to the validator's hold> merge_ms=<the in-line
   merge> k=<layers> mode=<0 merge, 1 stream> w=", and the mempool process one per pin that waited 10 ms or more,

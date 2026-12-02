@@ -172,6 +172,7 @@ var d3s_n_xcatch: u64;             // records the catch-ups streamed
 var d3s_xo: [u8; 192];             // a catch-up op
 var d3s_xh: [u8; 128];             // its entry's header
 var d3s_k_st: [u8; 16] = "TL_D3_R3_STATS=";
+var d3s_xow: [u8; 32];             // keccak of the Nonce precompile's address (r3_config_xown)
 var d3s_k_wm: [u8; 16] = "TL_D3_R3_WARM=";
 var d3s_wm: u64;                   // the warm-up: 0 off, else ms the store's open waits for it (TL_D3_R3_WARM)
 var d3s_wo: [u8; 32];              // the Nonce precompile's hashed address
@@ -301,6 +302,7 @@ fn d3s_pins() -> u64 {
         }
         w = w + 1;
     }
+    d3n_rebase();
     d3s_np = 0;
     d3s_top = V3T_NONE;
     d3s_fins = 0;
@@ -470,6 +472,15 @@ fn d3s_start() -> u64 {
     d3sf_can = d3t_sf_can();
     // an "r3:" line of root timings every that many roots (0: none)
     r3_stat_every = d3s_env(bufaddr(d3s_k_st), 15, n, 0);
+    // with it, the Nonce precompile's storage trie's share of the workers'
+    // work on that line (nx=; store/r3.tl r3_config_xown), before r3 starts
+    // (mode 1, Stat; mode 2, Ext, is NDB's: docs/engine/ndb.md)
+    st_keccak256(bufaddr(d3h_naddr), 20, bufaddr(d3s_xow));
+    let xmode = 0;
+    if r3_stat_every != 0 {
+        xmode = 1;
+    }
+    r3_config_xown(xmode, bufaddr(d3s_xow));
     // the warm-up's wait at open, ms (0: no warm-up)
     d3s_wm = d3s_env(bufaddr(d3s_k_wm), 14, n, 30000);
     // 1: the open does not wait for it (default 0 until a box A/B)
@@ -479,6 +490,10 @@ fn d3s_start() -> u64 {
     d3_rc(v2_given_settle(), 8);
     // the bucket records' arena (once: a run path maps nothing)
     d3s_bk_init();
+    // TL_D3_NDB=1: the Nonce precompile's database and its root worker, and
+    // r3 told its storage is external (node/state_disk3_ndb.tl), before r3
+    // forks
+    d3_rc(d3n_open(bufaddr(d3_path)), 40);
     d3s_go();
     d3_say(bufaddr(d3s_m_on), 40);
     put_num(d3s_nw);
@@ -542,17 +557,22 @@ fn d3s_rebuild(e: u64) -> u64 {
         d3_kpop_to(d3_kprefix());
         // the stager's store at the committed head (node/state_disk3_stx.tl)
         d3x_sync();
-        let t = v2_slots_iter(v3t_aaddr(e));
-        let k = bufaddr(d3s_k);
-        let v = bufaddr(d3s_v);
-        let hs = bufaddr(d3s_hs);
-        let it = 0;
-        while it < 4294967296 && v2_next(t, k, v) == 1 fuel 4294967296 {
-            v2_next_hs(hs);
-            d3s_r3slot(p, hk, hs, v);
-            it = it + 1;
+        if d3n_is(v3t_aaddr(e)) == 1 {
+            // the Nonce precompile's slots are its own database's (TL_D3_NDB)
+            d3n_rebuild(p, hk);
+        } else {
+            let t = v2_slots_iter(v3t_aaddr(e));
+            let k = bufaddr(d3s_k);
+            let v = bufaddr(d3s_v);
+            let hs = bufaddr(d3s_hs);
+            let it = 0;
+            while it < 4294967296 && v2_next(t, k, v) == 1 fuel 4294967296 {
+                v2_next_hs(hs);
+                d3s_r3slot(p, hk, hs, v);
+                it = it + 1;
+            }
+            v2_slots_end(t);
         }
-        v2_slots_end(t);
     }
     // and every slot of it the current path wrote, at its visible value
     let ep = v3t_stamp_new();
@@ -1614,6 +1634,7 @@ fn d3s_xrestart() -> u64 {
         // r3 holds nothing above the entries: the next sync streams the
         // whole kept path (as d3s_pins resets it for a restart over the
         // pages)
+        d3n_rebase();
         d3s_np = 0;
         d3s_top = V3T_NONE;
         d3s_fins = 0;

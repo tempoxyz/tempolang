@@ -691,6 +691,12 @@ fn d3_cptr(c: u64) -> u64 {
 }
 
 @span(addr, 20, slot, 32, out, 32) fn d3_v2_slot(addr: u64, slot: u64, out: u64) -> u64 {
+    if d3n_is(addr) == 1 {
+        // the Nonce precompile's storage is NDB's, never v2's (its pages
+        // there stop at the migration): its finalized value
+        d3n_miss(slot, out);
+        return 1 - v2_z32(out);
+    }
     if d3x_on == D3xRole.Leader {
         return sd2r_slot(addr, slot, out);
     }
@@ -859,6 +865,12 @@ var d3_n_shint_miss: u64;          // hints given that no longer held
     d3_n_fills_s = wadd(d3_n_fills_s, 1);
     let v = bufaddr(d3_sv);
     v3t_z32(v, 32, 0);
+    if d3_scold(a) == 1 && d3n_is(addr20) == 1 {
+        // the Nonce precompile's own database (node/state_disk3_ndb.tl): its
+        // finalized value, the hashed key cached in the entry
+        d3n_miss(slot32, v);
+        return v3t_sfill_h(o, a, addr20, slot32, v, d3n_hkbuf());
+    }
     if d3_scold(a) == 1 {
         // the expiring-nonce ring and seen set answer their misses
         // (node/state_disk3_hot.tl), else the store
@@ -897,7 +909,11 @@ var d3_n_shint_miss: u64;          // hints given that no longer held
     d3_n_fills_s = wadd(d3_n_fills_s, 1);
     let v = bufaddr(d3_sv);
     v3t_z32(v, 32, 0);
-    if z == 0 && d3_scold(a) == 1 {
+    if z == 0 && d3_scold(a) == 1 && d3n_is(addr20) == 1 {
+        // the Nonce precompile's own database (TL_D3_NDB): its finalized
+        // value (hk32 its hashed key)
+        ndb_get(hk32, v);
+    } else if z == 0 && d3_scold(a) == 1 {
         if d3h_answer(addr20, slot32, v) == 0 {
             if d3pf_side_slot(addr20, slot32, v) == 0 {
                 d3_n_store_s = wadd(d3_n_store_s, 1);
@@ -1207,6 +1223,9 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
 
 // 1 when the finalized store holds a slot of addr20 (kept layers popped).
 @span(addr20, 20) fn d3_any_stored(addr20: u64) -> u64 {
+    if d3n_is(addr20) == 1 {
+        return d3n_stored();
+    }
     d3_kpop_to(0);
     d3x_sync();
     let addr = mpt_sl(bufaddr(d3_tmp), 512, 0, 20);
@@ -1223,6 +1242,9 @@ var d3_n_unk: u64;                 // storage checks of an unknown stored root
 // 1 when account entry e's stored storage holds a slot that no pending
 // write on the path (the ones stamped ep, all zero now) zeroed.
 fn d3_stored_left(e: u64, ep: u64) -> u64 {
+    if d3n_is(v3t_aaddr(e)) == 1 {
+        return d3_ndb_left(e, ep);
+    }
     // the store's slots as finalized: no kept layer of another fork
     d3_kpop_to(0);
     d3x_sync();
@@ -1246,6 +1268,46 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     }
     v2_slots_end(t);
     return left;
+}
+
+// d3_stored_left for the Nonce precompile (TL_D3_NDB): its finalized
+// slots are the table's. More nonzero keys there than pending writes of e
+// on the path: one is left; else every nonzero key looked up on the path.
+fn d3_ndb_left(e: u64, ep: u64) -> u64 {
+    let nz = ndb_nonzero();
+    if nz == 0 {
+        return 0;
+    }
+    let c = 0;
+    let x = d3_top();
+    let n = 0;
+    while n < 1041 && x < D3_OV fuel 1041 {
+        let u = v3t_ov_slist(x);
+        let k = 0;
+        while u != 0 && k < V3T_SVMAX fuel V3T_SVMAX {
+            if v3t_sacct(v3t_sv_ent(u)) == e {
+                c = wadd(c, 1);
+            }
+            u = v3t_sv_next(u);
+            k = k + 1;
+        }
+        x = v3t_par(x);
+        n = n + 1;
+    }
+    if nz > c {
+        return 1;
+    }
+    d3x_sync();
+    let hs = mpt_sl(bufaddr(d3_tmp), 512, 32, 32);
+    let v = bufaddr(d3_sv);
+    let i = 0;
+    while i < NDB_NC fuel 16777216 {
+        if ndb_cell_at(i, NDB_NOW, hs, v) == 1 && v3t_zero(v) == 0 && d3_zeroed_has(e, ep, hs) == 0 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
 }
 
 // 1 when a pending write on the path to slot entry of account e with
@@ -2489,6 +2551,9 @@ fn sb_store_load(path: u64) -> u64 {
         st_keccak256(bufaddr(d3h_naddr), 20, bufaddr(d3_nrh));
         v2nr_config(bufaddr(d3_nrh), nr);
     }
+    // TL_D3_NDB=1 (node/state_disk3_ndb.tl): the Nonce precompile's storage
+    // in its own database; v2 told before its open
+    d3_rc(d3n_env(), 42);
     if d3_open(path) != 0 {
         return D3_SB_E_STORE;
     }
@@ -2544,8 +2609,15 @@ fn sb_store_load(path: u64) -> u64 {
     // the pipelined node's deferrals (TL_PIPE=1, node/state_disk3_pipe.tl)
     d3p_open();
     d3_root_at_tip();
-    // the expiring-nonce ring and seen set, read by a forked builder
-    d3h_open();
+    // the expiring-nonce ring and seen set, read by a forked builder (not
+    // with NDB, whose table is the owner's whole storage)
+    if d3n_on() == 0 {
+        d3h_open();
+    } else {
+        // off for good (13: NDB holds the precompile's storage), so no
+        // eviction's sync rebuilds the tables from v2's stale run of it
+        d3h_off(13);
+    }
     // TL_D3H_WAIT=1 (tests, benches): its tables adopted before the first
     // block, as a node running past the build's seconds has them
     if d3_env_num(bufaddr(d3_dwk), 12, 0, 0) == 1 {
@@ -2559,6 +2631,7 @@ fn sb_store_load(path: u64) -> u64 {
     // TL_D3_STX=1: the stager owns the store from here on
     // (node/state_disk3_stx.tl)
     d3x_open();
+    d3_rc(d3n_check(), 41);
     // TL_D3E_FVH=1: the history slot's reader (node/state_disk3_xe.tl
     // d3_xe_open; a no-op without the seam)
     d3_xe_open();

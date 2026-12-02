@@ -139,8 +139,15 @@ fn eng_open(path: u64, ram_mib: u64) -> u64 {
         return 7;
     }
     v2e_knobs();
+    // a datadir whose Nonce precompile's storage is NDB's (TL_D3_NDB,
+    // docs/engine/ndb.md): its owner named, so the open takes the
+    // superblock's NDB flag (the owner stays ordinary without it)
+    st_keccak256(bufaddr(v2e_naddr), 20, bufaddr(v2e_nhk));
+    v2_xown_arm(bufaddr(v2e_nhk));
     return v2_open(bufaddr(v2e_path));
 }
+var v2e_naddr: [u8; 32] = "NONCE";   // the Nonce precompile, 0x4e4f4e4345 00..
+var v2e_nhk: [u8; 32];
 
 fn eng_close() -> u64 {
     return v2_close();

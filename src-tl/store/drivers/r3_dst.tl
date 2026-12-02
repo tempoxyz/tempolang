@@ -1,7 +1,7 @@
 // r3_dst.tl: the r3 root engine (store/r3.tl) against store/mpt_mem.tl's
 // root of a model, from scratch, every block.
 //
-//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [0 [WRAP [RESTART [HOT [EVICT [IDLE [SPLIT [PF [TAIL [TAILHOT [EVDEPTH [EVTARGET]]]]]]]]]]]]]]]]]
+//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [0 [WRAP [RESTART [HOT [EVICT [IDLE [SPLIT [PF [TAIL [TAILHOT [EVDEPTH [EVTARGET [XO]]]]]]]]]]]]]]]]]]
 //
 // A random base state (accounts, some with large storage; keys random or
 // clustered under long shared prefixes, down to the last nibble, so tries
@@ -78,6 +78,19 @@
 // is made a stub and read back stale: a root must differ. EVTARGET T
 // (with EVDEPTH): each worker stops making stubs once its live units are T
 // or fewer, the oldest cold subtrees first.
+// XO 1 (argument 25; store/r3.tl r3_config_xown mode Ext, store/r3x_model.tl; no PF or
+// WRAP): account 0 (the base's largest storage) is the external owner, its
+// storage never r3's: about 40% of the operations write its slots (r3
+// hands them to the model seam), the random deletes leave it alone, and in
+// odd seeds it is deleted and re-created with writes in the same block at
+// a third of the run, deleted at half of it and re-created next block
+// without writes, and (seeds 3 mod 4) deleted and re-created without
+// writes at two thirds. Every root and storage root must still be the
+// model's from scratch; a provider question about the owner's storage
+// trie fails the run (counted in the model's shared page), and no bucket
+// record of that trie is expected. Prints " xo= xw= xdel= xroots= xasks="
+// (the owner's writes, deletes, the seam's roots, those questions). CANARY 93: the model seam posts every root with a bit
+// flipped: a root must differ.
 
 const DA = 1024;          // accounts
 const DS = 262144;        // slot entries
@@ -131,6 +144,9 @@ var d_dcan: u64;          // this driver's canary (90, 91)
 var d_evn: u64;           // tries the workers evicted (r3_wstat 24, summed)
 var d_foot: u64;          // the largest worker's pool footprint at the end (units; printed " foot=" MiB)
 var d_flive: u64;         // the largest worker's live units at the end (printed " live=" MiB)
+var d_xo: u64;            // XO: account 0's storage is external (r3_config_xown mode Ext)
+var d_xw: u64;            // XO: the owner's slot writes
+var d_xdel: u64;          // XO: the owner's deletes
 
 // the base (the provider's): copies at the start, sorted
 var b_ak: [u8; 32768];
@@ -389,7 +405,12 @@ fn d_r() -> u64 {
     let same = pf_cmp(d_svp(s), p);
     d_cp(d_svp(s), p);
     r3_slot_sp(r3_prod(0), d_k(a), d_skp(s), p);
-    d_touch(1, a, d_skp(s));
+    // XO: the external owner's storage makes no bucket records
+    if d_xo == 0 || a != 0 {
+        d_touch(1, a, d_skp(s));
+    } else {
+        d_xw = wadd(d_xw, 1);
+    }
     if same != 1 {
         d_touch(0, a, d_k(a));
     }
@@ -1190,7 +1211,17 @@ var r_t: u64;
     return w;
 }
 
+// XO: r3 never asks about the external owner's storage trie (counted in
+// the model's shared page, from any worker: the run fails on any).
+@span(owner, 32) fn d_xask(st: u64, owner: u64) -> u64 {
+    if d_xo != 0 && st == 1 && pf_cmp(owner, d_k(0)) == 1 {
+        return r3xm_ask();
+    }
+    return 0;
+}
+
 @span(owner, 32, key, 32, out, 288) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
+    d_xask(st, owner);
     d_calls = wadd(d_calls, 1);
     r_range(st, owner, key, d);
     let lo = r_lo;
@@ -1244,15 +1275,18 @@ var r_t: u64;
 // The v2 bucket depth of every trie (BKD), and a bucket's leaves at the
 // base.
 @span(owner, 32) fn r3p_depth(st: u64, owner: u64) -> u64 {
+    d_xask(st, owner);
     return d_bkd;
 }
 
 @span(owner, 32, key, 32) fn r3p_cnt(st: u64, owner: u64, key: u64, d: u64) -> u64 {
+    d_xask(st, owner);
     r_range(st, owner, key, d);
     return wsub(r_hi, r_lo);
 }
 
 @span(owner, 32, key, 32, buf, 917504) fn r3p_leaves(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
+    d_xask(st, owner);
     r_range(st, owner, key, d);
     let lo = r_lo;
     let hi = r_hi;
@@ -1336,7 +1370,86 @@ var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0
     return 0;
 }
 
+// XO: a write of the external owner's storage (account 0): an entry of
+// it overwritten, written its own value or deleted, or a new slot.
+@total fn d_xop() -> u64 {
+    let x = d_r() % 10;
+    if x < 6 && d_ns > 0 {
+        let s = d_r() % d_ns;
+        if d_sa[s % DS] == 0 && d_sdead[s % DS] == 0 {
+            let y = d_r() % 8;
+            if y == 0 {
+                d_zero32(bufaddr(d_val));
+            } else if y == 1 {
+                d_cp(bufaddr(d_val), d_svp(s));
+            } else {
+                d_rval(bufaddr(d_val));
+            }
+            d_write(s, bufaddr(d_val));
+            return 0;
+        }
+    }
+    let s2 = d_new_slot(0);
+    if s2 != DNONE {
+        d_rval(bufaddr(d_val));
+        d_write(s2, bufaddr(d_val));
+    }
+    return 0;
+}
+
+// XO: the external owner deleted (r3_delacct: the seam's r3x_wipe), then
+// re-created at once with w new slots when re > 0.
+@total fn d_xdelete(re: u64, w: u64) -> u64 {
+    if d_ae[0] == 0 {
+        return 0;
+    }
+    r3_delacct(r3_prod(0), d_k(0));
+    d_xdel = wadd(d_xdel, 1);
+    d_dead[0] = 1;
+    d_touch(0, 0, d_k(0));
+    d_wipe(0);
+    d_ae[0] = 0;
+    if re > 0 {
+        d_ae[0] = 1;
+        d_put_acct(0);
+        let j = 0;
+        while j < w && j < 64 fuel 64 {
+            d_xop();
+            j = j + 1;
+        }
+    }
+    return 0;
+}
+
+// XO: the run's planned deletes of the owner in block n of nb (seed s).
+@total fn d_xevent(n: u64, nb: u64, s: u64) -> u64 {
+    if (s & 1) == 0 || nb < 6 {
+        return 0;
+    }
+    if n == nb / 3 {
+        return d_xdelete(1, 3 + d_r() % 20);
+    }
+    if n == nb / 2 {
+        return d_xdelete(0, 0);
+    }
+    if n == wadd(nb / 2, 1) && d_ae[0] == 0 {
+        // re-created without writes: the empty root until an XROOT
+        d_ae[0] = 1;
+        d_an[0] = 0;
+        d_rval(d_bal(0));
+        d_put_acct(0);
+        return 0;
+    }
+    if (s & 3) == 3 && n == wmul(nb / 3, 2) {
+        return d_xdelete(1, 0);
+    }
+    return 0;
+}
+
 @total fn d_op() -> u64 {
+    if d_xo != 0 && d_ae[0] == 1 && d_r() % 100 < 40 {
+        return d_xop();
+    }
     let k = d_r() % 100;
     if d_allowed(k) == 0 && d_na > 0 {
         return 0;
@@ -1417,7 +1530,11 @@ var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0
         d_put_acct(a2);
         return 0;
     }
-    // delete (sometimes re-create at once, with new storage)
+    // delete (sometimes re-create at once, with new storage); XO: the
+    // external owner only by d_xevent
+    if d_xo != 0 && a2 == 0 {
+        return 0;
+    }
     r3_delacct(r3_prod(0), d_k(a2));
     d_dead[a2 % DA] = 1;
     d_touch(0, a2, d_k(a2));
@@ -1837,6 +1954,12 @@ fn main() -> u64 {
         return 2;
     }
     d_pf = d_num(20, 0);
+    d_xo = d_num(25, 0);
+    if d_xo != 0 && (d_pf != 0 || d_wrap != 0) {
+        put_num(95);
+        flush();
+        return 2;
+    }
     let nb = 40 + d_r() % 80;
     if d_wrap != 0 {
         nb = 8 + nb % 16;
@@ -1848,10 +1971,25 @@ fn main() -> u64 {
     b_freeze();
     // CANARY 90 (this driver's): a restart keeps the old base, so the new
     // workers reveal written prefixes at their old content
-    if canary != 90 && canary != 91 && canary != 92 {
+    if canary != 90 && canary != 91 && canary != 92 && canary != 93 {
         r3_config(canary, 0);
     }
     r3_config_tail(d_num(21, 0), d_num(22, 0));
+    // XO: account 0's storage in the model seam (its slots at the base),
+    // its shared page mapped before r3_start; CANARY 93 its roots off by a
+    // bit
+    if d_xo != 0 {
+        r3xm_open();
+        r3xm_canary(canary);
+        let xs = 0;
+        while xs < d_ns && xs < DS fuel 262144 {
+            if d_sa[xs] == 0 && d_sdead[xs] == 0 && d_isz(d_svp(xs)) == 0 {
+                r3x_put(d_skp(xs), d_svp(xs));
+            }
+            xs = xs + 1;
+        }
+        r3_config_xown(2, d_k(0));
+    }
     let inl = 0;
     if r == 0 {
         inl = 1;
@@ -1896,7 +2034,12 @@ fn main() -> u64 {
         }
         let j = 0;
         let wk = 0;
+        let xk = 0;
         while j < m && j < 1000000 fuel 1000000 {
+            if d_xo != 0 && xk == 0 && j == m / 2 {
+                d_xevent(n, blocks, seed);
+                xk = 1;
+            }
             // WRAP: the groups' two rounds at a third and two thirds
             if d_wrap != 0 && wk == 0 && j == m / 3 {
                 d_wround(n, 0);
@@ -1908,6 +2051,9 @@ fn main() -> u64 {
             }
             d_op();
             j = j + 1;
+        }
+        if d_xo != 0 && xk == 0 {
+            d_xevent(n, blocks, seed);
         }
         if d_wrap != 0 && wk == 0 {
             d_wround(n, 0);
@@ -1976,6 +2122,10 @@ fn main() -> u64 {
         } else {
             ok = wadd(ok, 1);
         }
+    }
+    // XO: a provider question about the owner's storage trie fails the run
+    if d_xo != 0 && r3xm_asks() != 0 {
+        bad = wadd(bad, 1);
     }
     put_src(0, 0);
     let hs = r3_wstat(0, 5);
@@ -2074,6 +2224,13 @@ fn d_print(seed: u64, r: u64, blocks: u64, total: u64, ok: u64, bad: u64, first:
     if d_wrap != 0 {
         put(' '); put('w'); put('h'); put('o'); put('t'); put('='); put_num(d_wnh);
         put(' '); put('w'); put('g'); put('a'); put('p'); put('='); put_num(d_wnr);
+    }
+    if d_xo != 0 {
+        put(' '); put('x'); put('o'); put('='); put_num(d_xo);
+        put(' '); put('x'); put('w'); put('='); put_num(d_xw);
+        put(' '); put('x'); put('d'); put('e'); put('l'); put('='); put_num(d_xdel);
+        put(' '); put('x'); put('r'); put('o'); put('o'); put('t'); put('s'); put('='); put_num(r3xm_nroots);
+        put(' '); put('x'); put('a'); put('s'); put('k'); put('s'); put('='); put_num(r3xm_asks());
     }
     if d_spl != 0 {
         put(' '); put('s'); put('p'); put('l'); put('i'); put('t'); put('s'); put('='); put_num(r3_split_stat(2));
