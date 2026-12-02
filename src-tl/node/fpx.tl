@@ -246,7 +246,7 @@ world fpx_os { clock: fpx_nap; }
 
 // 1 when every worker finished the block handed last, waiting at most
 // FPX_WAIT_MS; 0 when one is still on it, stopped short or died.
-@nondeterministic("waits for the persistent import workers to finish the last block: polls their done slots with sched_yield and gives up after FPX_WAIT_MS of the monotonic clock, and the block then runs without them") @total fn fpx_idle() -> u64 {
+@total fn fpx_idle() -> u64 {
     imp_px_pgen = fpx_gen;
     let t0 = imp_now_ms();
     let waited = 0;
@@ -481,7 +481,7 @@ fn fpx_w_exec(w: u64) -> u64 {
     return 1;
 }
 
-@nondeterministic("a persistent import worker's loop in its forked process: spins with sched_yield and waits on a shared futex for the next block; what it computes goes to shared memory, where the committer checks it") fn fpx_worker(w: u64, armed: PdArmed) -> u64 {
+fn fpx_worker(w: u64, armed: PdArmed) -> u64 {
     if w >= PX_MAXW {
         px_exit(95);
         return 0;

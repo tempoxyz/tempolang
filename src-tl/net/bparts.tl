@@ -55,6 +55,8 @@
 // before its view's leader was known (provisional) once that leader is
 // known and is not the stream's peer.
 
+@deterministic;
+
 const BP_TAG = 0xfb;
 const BP_VER = 1;
 const BP_VER2 = 2;              // short-id parts (below, "Version 2")

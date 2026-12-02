@@ -61,3 +61,9 @@ check0 < tests/det/ok_det_shadow.tl => tests/det/ok_det_shadow.report
 !1 check0 < tests/det/reject_det_shadow_global.tl => tests/det/reject_det_shadow_global.report
 !1 build0 < tests/det/reject_fold_escape.tl => tests/det/reject_fold_escape.out
 !1 check0 < tests/det/reject_fold_escape.tl => tests/det/reject_fold_escape.report
+build0 < tests/det/ok_det_yield.tl
+check0 < tests/det/ok_det_yield.tl => tests/det/ok_det_yield.report
+!1 build0 < tests/det/reject_key_unused_fn.tl => tests/det/reject_key_unused_fn.out
+!1 check0 < tests/det/reject_key_unused_fn.tl => tests/det/reject_key_unused_fn.report
+!1 build0 < tests/det/reject_key_unread_table.tl => tests/det/reject_key_unread_table.out
+!1 check0 < tests/det/reject_key_unread_table.tl => tests/det/reject_key_unread_table.report
