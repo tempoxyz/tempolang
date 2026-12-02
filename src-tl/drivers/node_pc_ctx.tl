@@ -77,7 +77,7 @@ fn px_out_is(sel: u64) -> u64 {
     store8(b + 1, (sel >> 16) & 255);
     store8(b + 2, (sel >> 8) & 255);
     store8(b + 3, sel & 255);
-    return hd_eq(if_pc_out, b, 4);
+    return hd_eq(np_o(), b, 4);
 }
 
 @pre(base < 1000) fn px_fork(base: u64, fork: Fork) -> u64 {
@@ -152,7 +152,7 @@ fn px_out_is(sel: u64) -> u64 {
     px_sel(0xf698da25);
     px_ck(id, px_call(ch, 4, 0, 0), IfRes.Ok);
     px_ck(id + 1, pxc_succ(), 1);
-    px_ck(id + 2, if_pc_out_len == 32 && hd_eq(if_pc_out, want, 32), 1);
+    px_ck(id + 2, if_pc_out_len == 32 && hd_eq(np_o(), want, 32), 1);
     store64(env + BE_CHAIN_ID, 4217);
     return 0;
 }

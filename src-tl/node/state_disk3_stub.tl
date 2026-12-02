@@ -19,7 +19,6 @@ var st_fetch: u64;                 // 1: the state is a store's (node/val_rpc.tl
 var st_fork_rd: u64;               // 1: the split mempool process may fork (a v2 reader slot is reserved), 3 in it
 var st_sn: u64;                    // records loaded (stats)
 var st_fixp: u64;
-var mm_pool: u64;
 var sf_bl_n: u64;                  // the store's dump entries (stats)
 var sf_bl_seal: u64;
 var st_kempty: u64;                // keccak("")'s address (store/state.tl's; node/state_disk3.tl sets it)

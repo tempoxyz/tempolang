@@ -23,7 +23,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/cdprop.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/hol.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/cdprop.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, tests/xe/pipe_verify.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow, conc (the
@@ -100,7 +100,7 @@ x86_elf    rt.tl elf.tl drivers/x86_elf.tl
 x86_exe    rt.tl x86.tl elf.tl drivers/x86_exe.tl
 interp     rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl drivers/interp_main.tl
 dst        rt.tl sys.tl u256.tl num.tl lex.tl parse.tl interp.tl errs.tl prover.tl lin.tl aara.tl costw.tl gen0.tl dst/rng.tl dst/store.tl dst/native_g0.tl dst/modes.tl dst/steer2.tl dst/main.tl dst/stdin.tl
-tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl x86dec.tl tl0c/target_zen4.tl tl0c/gen.tl tl0c/san.tl tl0c/safety.tl tl0c/endck.tl tl0c/insize.tl tl0c/intrinsics.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/machine.tl tl0c/gens.tl tl0c/modes.tl tl0c/taint.tl tl0c/capck.tl tl0c/effects.tl tl0c/cost.tl tl0c/mem.tl tl0c/det.tl tl0c/tick.tl tl0c/after.tl tl0c/ensures.tl tl0c/specs.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
+tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl x86dec.tl tl0c/target_zen4.tl tl0c/gen.tl tl0c/san.tl tl0c/divfact.tl tl0c/safety.tl tl0c/endck.tl tl0c/insize.tl tl0c/intrinsics.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/machine.tl tl0c/gens.tl tl0c/modes.tl tl0c/taint.tl tl0c/capck.tl tl0c/effects.tl tl0c/cost.tl tl0c/mem.tl tl0c/det.tl tl0c/tick.tl tl0c/after.tl tl0c/ensures.tl tl0c/specs.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
 progs      rt.tl tests/lib/progs.tl sys.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
 parse_tables rt.tl u256.tl lex.tl parse.tl drivers/parse_tables.tl
@@ -195,6 +195,17 @@ if grp core && want intrin; then
     bad intrin "$(grep '^FAIL' "$T/intrin" | head -n 3 | tr '\n' ' ')"
   fi
   took intrin
+fi
+
+# The trusted base's rise rule (scripts/claims.sh --tcb-rise, against HEAD^)
+# and its cases (tests/claims/tcb-rise.sh).
+if grp core && want claims/tcb-rise; then
+  if sh scripts/claims.sh --tcb-rise > "$T/tcbrise" 2>&1 && sh tests/claims/tcb-rise.sh >> "$T/tcbrise" 2>&1; then
+    ok "claims/tcb-rise ($(head -n 1 "$T/tcbrise" | sed 's/^claims: tcb-rise: //'); $(tail -n 1 "$T/tcbrise" | sed 's/^claims tcb-rise: //'))"
+  else
+    bad claims/tcb-rise "$(grep -h 'FAIL' "$T/tcbrise" | head -n 3 | tr '\n' ' ')"
+  fi
+  took claims_tcb_rise
 fi
 
 if grp core && want quotient_bounds; then
@@ -1751,6 +1762,27 @@ fi
 if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi_neg; then
   if NEG=1 bash tests/xe/multi.sh > "$T/xe_multi_neg.log" 2>&1; then ok "xe_multi_neg ($(grep 'canary block' "$T/xe_multi_neg.log" | head -n 1 | cut -c20-220))"; else bad xe_multi_neg "$(grep FAIL "$T/xe_multi_neg.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_multi_neg
+fi
+# The same network with TL_PIPE_VERIFY (tests/xe/pipe_verify.sh,
+# docs/engine/pipe_verify.md): the next leader builds the next view's block
+# on a peer's block while r3 roots it, compares the root before that
+# build's seal, then votes and proposes the held block; multi.sh's chain
+# checks hold, blocks were built under a verify and proposed. _all: under
+# every peer block's verify on every validator (TL_PIPE_VERIFY=2), through
+# the generic import (VERIFY=0). _neg: the faulty leader (NEG=1, a wrong
+# state root) refused by each of the other three after a build on its
+# block, which each drops.
+if [ -f tests/xe/pipe_verify.sh ] && grp xe && want xe_pipe_verify; then
+  if MODE=1 bash tests/xe/pipe_verify.sh > "$T/xe_pipe_verify.log" 2>&1; then ok "xe_pipe_verify ($(grep 'PV lines' "$T/xe_pipe_verify.log" | head -n 1 | cut -c8-220))"; else bad xe_pipe_verify "$(grep FAIL "$T/xe_pipe_verify.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_pipe_verify
+fi
+if [ -f tests/xe/pipe_verify.sh ] && grp xe && want xe_pipe_verify_all; then
+  if MODE=2 VERIFY=0 bash tests/xe/pipe_verify.sh > "$T/xe_pipe_verify_all.log" 2>&1; then ok "xe_pipe_verify_all ($(grep 'PV lines' "$T/xe_pipe_verify_all.log" | head -n 1 | cut -c8-220))"; else bad xe_pipe_verify_all "$(grep FAIL "$T/xe_pipe_verify_all.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_pipe_verify_all
+fi
+if [ -f tests/xe/pipe_verify.sh ] && grp xe && want xe_pipe_verify_neg; then
+  if MODE=2 NEG=1 bash tests/xe/pipe_verify.sh > "$T/xe_pipe_verify_neg.log" 2>&1; then ok "xe_pipe_verify_neg ($(grep 'faulty block' "$T/xe_pipe_verify_neg.log" | head -n 1 | cut -c13-220))"; else bad xe_pipe_verify_neg "$(grep FAIL "$T/xe_pipe_verify_neg.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_pipe_verify_neg
 fi
 # Hot transactions gossiped (tests/xe/multi.sh GOSSIP=1 VERIFY=1: xe's
 # intake with TL_XE_GOSSIP=1 on every validator, the hot transfers sent to

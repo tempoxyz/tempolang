@@ -29,10 +29,21 @@ var r3ns_depth: u64;
 
 // r3's eviction (store/r3.tl r3_evict): this provider keeps one view, so
 // it refuses to move it and nothing is evicted.
+// The NDB root engine's (store/ndb_r3.tl): this provider is empty anyway.
+@total fn r3p_empty_on() -> u64 {
+    return 0;
+}
+
 @total fn r3p_advance(view: u64) -> u64 {
     return 1;
 }
 unitless r3p_advance.view "the provider's own view token (disk3: a store generation; the test driver: a slot index), not a quantity";
+
+// r3's provider mode (store/r3.tl r3_pmode): this provider answers one
+// way, so a mode changes nothing.
+@total fn r3p_mode(m: u64) -> u64 {
+    return 0;
+}
 
 // r3's read-ahead (store/r3.tl r3_pf_scan): this provider reads no device,
 // so hints do nothing.

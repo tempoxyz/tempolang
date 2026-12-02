@@ -18,6 +18,7 @@ store/mpt.tl
 xe/xe_sys.tl
 !store/r3_sys.tl
 !store/r3.tl
+store/r3x_none.tl
 store/r3_nostore.tl
 tests/mc.tl
 tests/mc_r3.tl

@@ -9,6 +9,6 @@
 class=stale-read
 fix="#428 (bf756fdf)"
 file=drivers/node_follow.tl
-edit='s/    if ta_on == 1 \|\| ta_stale == 1 \{/    if ta_on == 1 {/'
+edit='s/    if ta_on == 1 \|\| ta_stale == TaTries.Stale \{/    if ta_on == 1 {/'
 test='sh tests/node/snap/run.sh tests/crypto/tlc.sh'
 want='async roots: EOF \(deferred_root 4260 bad\)'

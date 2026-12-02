@@ -11,12 +11,13 @@ var ff_trim: [u8; 7] = "abc\n\n\n";
 var fwr_byte: [u8; 1] = "!";
 fn main() -> u64 {
     if argc() != 2 { return 1; }
-    let fd = fl_num(sys_argv(1));
+    let fd = fl_num(fl_reg_s(sys_argv(1), 4097));
     let i = 0;
     while i < 256 fuel 256 { fl_st[i] = 165; i = i + 1; }
     if fl_write(fd, bufaddr(fwr_byte), 1) != 0 { return 2; }
     i = 0;
     while i < 256 fuel 256 { if fl_st[i] != 165 { return 3; } i = i + 1; }
+    fl_reg_s(bufaddr(ff_hash), 4);
     fl_pool = rt_mmap(FL_MEM); fl_used = 0;
     let token = fl_token(ff_token, 10, 2);
     if fl_token_end != 5 || fl_eq(token, ff_hash) != 1 { return 26; }

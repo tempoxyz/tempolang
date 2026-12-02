@@ -112,7 +112,7 @@ class Controls(unittest.TestCase):
         self.assertEqual(sorted(map(int, re.findall(r'return (\d+);', legacy))),
                          [0, 1, 2, 3] + list(range(26, 31)))
         # Preserve the full EAGAIN/canary setup and the original five cases.
-        self.assertIn('    if argc() != 2 { return 1; }\n    let fd = fl_num(sys_argv(1));\n    let i = 0;\n    while i < 256 fuel 256 { fl_st[i] = 165; i = i + 1; }\n    if fl_write(fd, bufaddr(fwr_byte), 1) != 0 { return 2; }\n    i = 0;\n    while i < 256 fuel 256 { if fl_st[i] != 165 { return 3; } i = i + 1; }\n', legacy)
+        self.assertIn('    if argc() != 2 { return 1; }\n    let fd = fl_num(fl_reg_s(sys_argv(1), 4097));\n    let i = 0;\n    while i < 256 fuel 256 { fl_st[i] = 165; i = i + 1; }\n    if fl_write(fd, bufaddr(fwr_byte), 1) != 0 { return 2; }\n    i = 0;\n    while i < 256 fuel 256 { if fl_st[i] != 165 { return 3; } i = i + 1; }\n', legacy)
         self.assertIn('    fl_pool = rt_mmap(FL_MEM); fl_used = 0;\n    let token = fl_token(ff_token, 10, 2);\n    if fl_token_end != 5 || fl_eq(token, ff_hash) != 1 { return 26; }\n    token = fl_token(ff_token, 10, 5);\n    if fl_token_end != 5 || fl_len(token) != 0 { return 27; }\n    token = fl_token(ff_token, 10, 10);\n    if fl_token_end != 10 || fl_len(token) != 0 { return 28; }\n    let trimmed = fl_trim(ff_trim, 6);\n    if fl_eq(trimmed, ff_hash) != 1 { return 29; }\n    trimmed = fl_trim(ff_trim, 0);\n    if fl_len(trimmed) != 0 { return 30; }\n', legacy)
         runner = (ROOT / 'tests/node/fetch_live/run.sh').read_text()
         self.assertIn('set -eu\n', runner)

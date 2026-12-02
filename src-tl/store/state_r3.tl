@@ -71,7 +71,9 @@
 // hash-ahead passes, default 4096), TL_FULL_R3_STATS (r3's "r3:" timing
 // line every that many roots, 0 none), TL_FULL_R3_MAXMB (the workers'
 // resident nodes, MiB in all, that restart them: sr3_cap; default 8192, 0
-// never).
+// never), TL_FULL_R3_DROP (default 0; 1: at each start with forked workers
+// the provider answers from its copy and the pool's pages are freed:
+// sr3_pool_drop).
 // Exits: 74 an r3 call failed (a worker died or halted, or an inline
 // engine's rebase) or sr3_take was given a stale ticket, 76 the catch-up's
 // mpt_mem root differs from r3's.
@@ -126,6 +128,10 @@ var sr3_k_fl: [u8; 24] = "TL_FULL_R3_FLUSH=";
 var sr3_k_st: [u8; 24] = "TL_FULL_R3_STATS=";
 var sr3_k_mx: [u8; 24] = "TL_FULL_R3_MAXMB=";
 var sr3_k_onl: [u8; 24] = "TL_FULL_R3_ONL=";
+var sr3_k_drop: [u8; 24] = "TL_FULL_R3_DROP=";
+var sr3_m_drop: [u8; 40] = "state_full: r3 pool dropped KiB ";
+var sr3_m_cx: [u8; 16] = " copy KiB ";
+var sr3_m_cxms: [u8; 16] = " built ms ";
 var sr3_m_on: [u8; 40] = "state_full: r3 roots, workers ";
 var sr3_m_cap: [u8; 16] = " restart MiB ";
 var sr3_m_err: [u8; 40] = "\nstate_full: r3 failed, error ";
@@ -144,7 +150,13 @@ var sr3_pa: u64;                   // the catch-up lists: account records
 @capacity(ST_D_CAP, drop) var sr3_pan: u64;
 var sr3_ps: u64;                   // and slot records
 @capacity(ST_D_CAP, drop) var sr3_psn: u64;
-var sr3_pfull: u64;                // 1: a list filled up (the catch-up rebuilds)
+// The catch-up lists: room, or full (the catch-up rebuilds) until sr3_pclear.
+machine Sr3Lists {
+    Room, Full;
+    Room -> Full;
+    * -> Room;
+}
+var sr3_pfull: Sr3Lists;
 var sr3_rt: [u8; 32];
 var sr3_n_skip: u64;               // mappings the last start left out of the workers
 // counters
@@ -159,8 +171,30 @@ var sr3_ns_stream: u64;            // streaming, ns
 var sr3_ns_wait: u64;              // the wait for the root after the close, ns
 var sr3_n_early: u64;              // mid-block streams (sr3_early)
 var sr3_n_post: u64;               // roots posted (sr3_post) and read later
+// the pool dropped while the workers run (TL_FULL_R3_DROP: sr3_pool_drop)
+var sr3_drop: u64;                 // TL_FULL_R3_DROP (default 0)
+// the tries: Here (the pool holds them; a start with workers drops them),
+// Dropped (the pool's pages freed: gone until a rebuild from the tables),
+// Kept (a reader rebuilt them: kept for the rest of the process)
+enum Sr3Tries {
+    Here,
+    Dropped,
+    Kept,
+}
+var sr3_tries: Sr3Tries;
+var sr3_shr: u64;                  // sr3_share's result at the last fork (0: the pool is shared)
+var sr3_n_drop: u64;               // drops
+var sr3_b_drop: u64;               // the pool bytes in use at the last drop
 // the posted root (sr3_post, sr3_take)
-var sr3_pst: u64;                  // 0 none, 1 posted (r3_close(sr3_pbn), not read yet), 2 read (sr3_prt)
+// The posted root: none, posted (r3_close(sr3_pbn), not read yet) or read
+// (sr3_prt). sr3_post posts or roots at once after an sr3_wait it cannot
+// see the outcome of, so either store is legal from every state.
+machine Sr3Post {
+    None = 0, Posted = 1, Read = 2;
+    * -> Posted;
+    * -> Read;
+}
+var sr3_pst: Sr3Post;
 var sr3_pbn: u64;                  // its close
 var sr3_seq: u64;                  // the latest ticket
 var sr3_prt: [u8; 32];             // its root, once read
@@ -274,6 +308,15 @@ var sr3_prepd: u64;
     // alone they queued behind the front workers (bench box, 8 CPUs: root
     // wait 1.55 -> 1.10 us/tx); TL_FULL_R3_ONL=0 keeps them off it
     r3_onl = sr3_getenv(bufaddr(sr3_k_onl), 15, 1);
+    // the provider's copy (xe/xe_r3p_mem.tl xpm_cx_build), so the pool is
+    // freed while forked workers run: its region mapped once, here
+    sr3_drop = sr3_getenv(bufaddr(sr3_k_drop), 16, 0) & 1;
+    if sr3_nw == 0 {
+        sr3_drop = 0;
+    }
+    if sr3_drop == 1 {
+        xpm_cx_map();
+    }
     sr3_pid = r3s_getpid();
     // the pool's generation word, shared with every process forked from
     // now on (mapped once, here at startup: no run-phase mapping)
@@ -373,7 +416,7 @@ fn sr3_scan() -> u64 {
 // the worker then holds for as long as it lives: on a large state the
 // node's written memory twice over). on 1 before the fork (the scan), 0
 // after (the same ranges forked again): store/fork_skip.tl fks_fork,
-// madvise(2) MADV_DONTFORK / MADV_DOFORK (store/mpt_mem.tl mm_fork_idle,
+// madvise(2) MADV_DONTFORK / MADV_DOFORK (store/mpt_mem_fork.tl mm_fork_idle,
 // os_madv).
 fn sr3_fork_skip(on: u64) -> u64 {
     sr3_n_skip = fks_fork(on);
@@ -413,13 +456,11 @@ var sr3_n_share: u64;              // bytes copied into it (stats)
     return xpm_gen_bump();
 }
 
-@trusted("memfd_create(2) of the NUL-terminated 16-byte sr3_mfn, then ftruncate(2) to n bytes (sparse); the fd, or 0 when either fails (the fd closed)") fn sr3_memfd(n: u64) -> u64 {
-    let fd = syscall6(319, bufaddr(sr3_mfn), 0, 0, 0, 0, 0);
-    if slt(fd, 0) == 1 {
-        return 0;
-    }
-    if syscall6(77, fd, n, 0, 0, 0, 0) != 0 {
-        syscall6(3, fd, 0, 0, 0, 0, 0);
+@trusted("memfd_create(2) of the NUL-terminated 16-byte sr3_mfn when old is 0, else the memfd old; ftruncate(2) to 0 bytes (its pages freed), then to n bytes (sparse); the fd, or 0 when any fails (a new fd closed)") fn sr3_memfd(old: u64, n: u64) -> u64 {
+    let fd = old;
+    if old == 0 { fd = syscall6(319, bufaddr(sr3_mfn), 0, 0, 0, 0, 0); }
+    if slt(fd, 0) == 1 || syscall6(77, fd, 0, 0, 0, 0, 0) != 0 || syscall6(77, fd, n, 0, 0, 0, 0) != 0 {
+        if old == 0 && slt(fd, 0) == 0 { syscall6(3, fd, 0, 0, 0, 0, 0); }
         return 0;
     }
     return fd;
@@ -442,7 +483,7 @@ var sr3_n_share: u64;              // bytes copied into it (stats)
     return 0;
 }
 
-@trusted("mmap(2) of [at, at + n), a page-aligned range of the node pool this process maps, MAP_SHARED | MAP_FIXED from fd at offset off, where sr3_pwrite just put the same bytes: the range stays mapped with its contents; 0, or 1 when mmap fails") fn sr3_mapsh(at: u64, n: u64, fd: u64, off: Off) -> u64 {
+@trusted("mmap(2) of [at, at + n), a page-aligned range of the node pool this process maps, MAP_SHARED | MAP_FIXED from fd at offset off, where sr3_pwrite just put the same bytes (the range stays mapped with its contents) or sr3_pool_drop just emptied the file (the range reads zeros); 0, or 1 when mmap fails") fn sr3_mapsh(at: u64, n: u64, fd: u64, off: Off) -> u64 {
     let p = syscall6(9, at, n, 3, 17, fd, off);
     if p != at {
         return 1;
@@ -460,7 +501,7 @@ fn sr3_share(all: u64) -> u64 {
         sr3_shend = mm_pool;
     }
     if sr3_shfd == 0 {
-        sr3_shfd = sr3_memfd(mm_map());
+        sr3_shfd = sr3_memfd(0, mm_map());
         if sr3_shfd == 0 {
             return 1;
         }
@@ -517,8 +558,69 @@ fn sr3_reshare() -> u64 {
 // pool is shared already (sr3_cfg, sr3_reshare): nothing is mapped here.
 fn sr3_prefork() -> u64 {
     xpm_ix_build();
+    // the provider's copy, which the workers then answer from (none when
+    // it does not fit: they answer from the tries, and nothing is dropped)
+    xpm_cx_none();
+    if sr3_drop == 1 && sr3_tries != Sr3Tries.Kept {
+        xpm_cx_build();
+    }
     sr3_scan();
+    sr3_shr = sr3_share(0);
     return sr3_fork_skip(1);
+}
+
+// TL_FULL_R3_DROP=1, right after the workers forked with the provider's
+// copy (xpm_cx_build): the pool's pages freed, the memfd emptied
+// (ftruncate to 0 and back to its size: sr3_memfd) and mapped shared over
+// the pool again up to its high-water mark (sr3_shend), so the range reads
+// zeros. The tries are gone (Sr3Tries.Dropped) until a rebuild from the tables
+// (st_compact): every reader of them goes through sr3_mm_root, which
+// rebuilds (sr3_mm_cur: proofs, snapshot images; sr3_cap: the memory cap),
+// and sr3_root rebuilds before it roots through them again.
+// 0 (dropped, or left when the pool is not shared), or 1 when emptying or
+// mapping it failed (sr3_go stops the run: the range may no longer map).
+fn sr3_pool_drop() -> u64 {
+    if xpm_cx_on() == 0 || sr3_shr != 0 || sr3_shfd == 0 || sr3_shend <= mm_pool {
+        return 0;
+    }
+    sr3_b_drop = wsub(mm_pp, mm_pool);
+    sr3_tries = Sr3Tries.Dropped;
+    if sr3_memfd(sr3_shfd, mm_map()) == 0 || sr3_mapsh(mm_pool, wsub(sr3_shend, mm_pool), sr3_shfd, 0) != 0 {
+        return 1;
+    }
+    sr3_n_drop = wadd(sr3_n_drop, 1);
+    if sr3_n_drop == 1 {
+        flush();
+        sr3_say(bufaddr(sr3_m_drop), 40);
+        put_num(sr3_b_drop / 1024);
+        sr3_say(bufaddr(sr3_m_cx), 16);
+        put_num(xpm_cx_stat(0) / 1024);
+        sr3_say(bufaddr(sr3_m_cxms), 16);
+        put_num(xpm_cx_stat(1) / 1000000);
+        put(10);
+        flush();
+    }
+    return 0;
+}
+
+// The first start: r3_start sets up the JIT keccak and maps r3's shared
+// memory, first-use allocations kept out of the run phase (a root reaches
+// here from the node's run-phase paths); later starts are r3_respawn's,
+// which allocates nothing.
+var sr3_once: u64;
+@once fn sr3_first(r: u64, inl: u64) -> u64 {
+    if sr3_once == 1 {
+        return 0;
+    }
+    sr3_once = 1;
+    if inl == 0 {
+        sr3_prefork();
+    }
+    let e = r3_start(r, inl, sr3_flush);
+    if inl == 0 {
+        sr3_fork_skip(0);
+    }
+    return e;
 }
 
 // r3 started (or started again) over the tries as they are: the caller has
@@ -538,6 +640,9 @@ fn sr3_go() -> u64 {
     let e = r3_respawn(r, inl, sr3_flush);
     if inl == 0 {
         sr3_fork_skip(0);
+    }
+    if e == 0 && inl == 0 && xpm_cx_on() == 1 {
+        e = sr3_pool_drop();
     }
     if e != 0 {
         return sr3_fail(R3Err.Dead);
@@ -590,7 +695,7 @@ fn sr3_pclear() -> u64 {
         }
     }
     sr3_psn = 0;
-    sr3_pfull = 0;
+    sr3_pfull = Sr3Lists.Room;
     return 0;
 }
 
@@ -610,13 +715,13 @@ fn sr3_rebase() -> u64 {
 
 // Account record a listed for the catch-up.
 @span(a, ST_A_SIZE) fn sr3_pend_a(a: u64) -> u64 {
-    if load64(a + ST_A_MPEND) != 0 || sr3_pfull == 1 {
+    if load64(a + ST_A_MPEND) != 0 || sr3_pfull == Sr3Lists.Full {
         return 0;
     }
     let pl = sr3_pa_s();
     let k = sr3_pan;
     if k >= SR3_PMAX {
-        sr3_pfull = 1;
+        sr3_pfull = Sr3Lists.Full;
         return 0;
     }
     store64(pl + 8 * k, a);
@@ -626,13 +731,13 @@ fn sr3_rebase() -> u64 {
 }
 
 @span(s, ST_S_SIZE) fn sr3_pend_s(s: u64) -> u64 {
-    if load64(s + ST_S_MPEND) != 0 || sr3_pfull == 1 {
+    if load64(s + ST_S_MPEND) != 0 || sr3_pfull == Sr3Lists.Full {
         return 0;
     }
     let pl = sr3_ps_s();
     let k = sr3_psn;
     if k >= SR3_PMAX {
-        sr3_pfull = 1;
+        sr3_pfull = Sr3Lists.Full;
         return 0;
     }
     store64(pl + 8 * k, s);
@@ -718,7 +823,7 @@ fn sr3_stream1(early: u64) -> u64 {
 // in order, the last value stands), and the block's root streams the
 // rest. 1 when it streamed; 0 when r3 does not run in this process.
 fn sr3_early() -> u64 {
-    if st_r3 == 0 || sr3_up == 0 || st_in_block == 0 || sr3_inl == 1 || r3_isprod() == 0 {
+    if st_r3 == 0 || sr3_up == 0 || st_in_block == StBlock.Between || sr3_inl == 1 || r3_isprod() == 0 {
         return 0;
     }
     let t0 = r3s_now();
@@ -748,7 +853,7 @@ fn sr3_close1() -> u64 {
 // with nothing changed since its post (st_root_ok 2) it is the tables' root
 // (st_rootb, st_root_ok 1). 1 then (the caller's sr3_cap may follow), else 0.
 fn sr3_wait() -> u64 {
-    if sr3_pst != 1 {
+    if sr3_pst != Sr3Post.Posted {
         return 0;
     }
     let t1 = r3s_now();
@@ -756,12 +861,12 @@ fn sr3_wait() -> u64 {
     if e != 0 {
         return sr3_fail(e);
     }
-    sr3_pst = 2;
+    sr3_pst = Sr3Post.Read;
     sr3_ns_wait = wadd(sr3_ns_wait, wsub(r3s_now(), t1));
     sr3_n_roots = wadd(sr3_n_roots, 1);
-    if st_root_ok == 2 {
+    if st_root_ok == RootCache.Posted {
         st_cp32(bufaddr(st_rootb), bufaddr(sr3_prt));
-        st_root_ok = 1;
+        st_root_ok = RootCache.Fresh;
         return 1;
     }
     return 0;
@@ -776,10 +881,13 @@ fn sr3_wait() -> u64 {
         sr3_cap();
     }
     sr3_seq = wadd(sr3_seq, 1);
-    if st_r3 == 1 && sr3_up == 1 && st_root_ok != 1 {
+    if st_r3 == 1 && sr3_up == 1 && st_root_ok != RootCache.Fresh {
         sr3_pbn = sr3_close1();
-        sr3_pst = 1;
-        st_root_ok = 2;
+        sr3_pst = Sr3Post.Posted;
+        // Posted from Stale or Fresh (the close's calls may have rooted)
+        if st_root_ok != RootCache.Posted {
+            st_root_ok = RootCache.Posted;
+        }
         sr3_n_post = wadd(sr3_n_post, 1);
         if sr3_capd() == 1 && sr3_wait() == 1 {
             // the restart needs this root: read now
@@ -790,14 +898,14 @@ fn sr3_wait() -> u64 {
     // r3 off or not started (a start roots through the tries), or nothing
     // changed since the last root: the root now
     state_root(bufaddr(sr3_prt));
-    sr3_pst = 2;
+    sr3_pst = Sr3Post.Read;
     return sr3_seq;
 }
 
 // The second half: ticket t's root (sr3_post's latest) into out32, waited
 // for when it is still being computed. 0; halts (74) on any other ticket.
 @run @span(out32, 32) fn sr3_take(t: u64, out32: u64) -> u64 {
-    if t == 0 || t != sr3_seq || sr3_pst == 0 {
+    if t == 0 || t != sr3_seq || sr3_pst == Sr3Post.None {
         return sr3_fail(R3Err.Seq);
     }
     if sr3_wait() == 1 {
@@ -813,7 +921,7 @@ fn sr3_root() -> u64 {
     if sr3_wait() == 1 {
         sr3_cap();
     }
-    if st_root_ok == 1 && st_dan == 0 && st_dsn == 0 {
+    if st_root_ok == RootCache.Fresh && st_dan == 0 && st_dsn == 0 {
         return 0;
     }
     if sr3_up == 0 {
@@ -821,9 +929,15 @@ fn sr3_root() -> u64 {
             // forked over the shared pool: its inserts would be the node's
             return sr3_fail(R3Err.Prod);
         }
+        if sr3_tries == Sr3Tries.Dropped {
+            // the pool was dropped (sr3_pool_drop): the tries from the tables
+            sr3_pclear();
+            st_compact();
+            sr3_tries = Sr3Tries.Here;
+        }
         st_root_mm();
         // r3's base: the tries at this root (see "start")
-        if st_in_block == 1 && r3s_getpid() == sr3_pid {
+        if st_in_block == StBlock.Open && r3s_getpid() == sr3_pid {
             sr3_pclear();
             sr3_go();
         }
@@ -837,7 +951,7 @@ fn sr3_root() -> u64 {
     }
     sr3_ns_wait = wadd(sr3_ns_wait, wsub(r3s_now(), t1));
     sr3_n_roots = wadd(sr3_n_roots, 1);
-    st_root_ok = 1;
+    st_root_ok = RootCache.Fresh;
     sr3_cap();
     return 0;
 }
@@ -872,7 +986,7 @@ fn sr3_cap() -> u64 {
     }
     sr3_n_cap = wadd(sr3_n_cap, 1);
     let n0 = sr3_n_start;
-    sr3_mm_root();
+    sr3_mm_root(0);
     if sr3_n_start == n0 {
         // the catch-up kept the workers: start them again over the tries,
         // which hold this root with every node hashed
@@ -967,7 +1081,7 @@ fn sr3_catchup() -> u64 {
     mm_root_node = st_atrie;
     mm_root(bufaddr(st_rootb));
     mpt_node_max = saved;
-    st_root_ok = 1;
+    st_root_ok = RootCache.Fresh;
     return 0;
 }
 
@@ -978,12 +1092,12 @@ fn sr3_mm_cur() -> u64 {
     if st_r3 == 0 || sr3_up == 0 || st_ready == 0 {
         return 0;
     }
-    if st_root_ok != 1 || st_dan != 0 || st_dsn != 0 {
+    if st_root_ok != RootCache.Fresh || st_dan != 0 || st_dsn != 0 {
         // not right after a root (or one is posted): root first (every
         // mark gone)
         sr3_root();
     }
-    return sr3_mm_root();
+    return sr3_mm_root(1);
 }
 
 // node/snap.tl's image check: the image holds the tries, which r3's roots
@@ -998,11 +1112,23 @@ fn sr3_img_ready() -> u64 {
 // without a restart: r3 holds every write the tries took, and its provider
 // reads each storage trie's root node from the account record at each
 // question (xe/xe_r3p_mem.tl xpm_live), since the catch-up moves them.
-fn sr3_mm_root() -> u64 {
+// With the pool dropped (Sr3Tries.Dropped) it rebuilds the tries from the tables
+// (as for a full catch-up list); a reader's rebuild (reader 1: sr3_mm_cur)
+// keeps them for the rest of the process (Sr3Tries.Kept: the workers start
+// again over the tries and nothing is dropped again), the memory cap's
+// (sr3_cap) drops them again at the restart.
+fn sr3_mm_root(reader: u64) -> u64 {
     sr3_n_cur = wadd(sr3_n_cur, 1);
     st_cp32(bufaddr(sr3_rt), bufaddr(st_rootb));
     let full = 0;
-    if sr3_pfull == 1 || wsub(wsub(mm_pp, mm_pool), mm_gap) > mm_pool_size() / 4 * 3 {
+    let gone = 0;
+    if sr3_tries == Sr3Tries.Dropped {
+        gone = 1;
+        if reader == 1 {
+            sr3_tries = Sr3Tries.Kept;
+        }
+    }
+    if gone == 1 || sr3_pfull == Sr3Lists.Full || wsub(wsub(mm_pp, mm_pool), mm_gap) > mm_pool_size() / 4 * 3 {
         full = 1;
     }
     let again = 0;
@@ -1017,6 +1143,9 @@ fn sr3_mm_root() -> u64 {
         sr3_n_rebuild = wadd(sr3_n_rebuild, 1);
         sr3_pclear();
         st_compact();
+        if sr3_tries == Sr3Tries.Dropped {
+            sr3_tries = Sr3Tries.Here;
+        }
         st_root_mm();
     } else if sr3_pan > 0 || sr3_psn > 0 {
         sr3_catchup();
@@ -1090,7 +1219,7 @@ fn sr3_pf_mode() -> u64 {
 }
 
 fn sr3_pf_begin() -> u64 {
-    if st_root_ok != 1 || st_dan != 0 || st_dsn != 0 {
+    if st_root_ok != RootCache.Fresh || st_dan != 0 || st_dsn != 0 {
         sr3_root();
     }
     return r3_pf_reset();
@@ -1179,7 +1308,10 @@ fn sr3_pf_run() -> u64 {
 // workers (sr3_fork_skip), 11 restarts for the memory cap (sr3_cap), 12
 // bytes copied into the shared pool (sr3_share), 13 roots posted and read
 // later (sr3_post), 14 proofs answered from r3's tries (sr3_pf_get), 15
-// answers that were not the trie's (the caller fell back to the tries).
+// answers that were not the trie's (the caller fell back to the tries),
+// 16 pool drops (TL_FULL_R3_DROP: sr3_pool_drop), 17 the pool bytes in use
+// at the last, 18 the provider's copy's bytes, 19 its build us, 20 1 once
+// a reader keeps the tries (Sr3Tries.Kept).
 @total fn sr3_stat(k: u64) -> u64 {
     if k == 0 { return sr3_n_roots; }
     if k == 1 { return sr3_n_acct; }
@@ -1197,5 +1329,10 @@ fn sr3_pf_run() -> u64 {
     if k == 13 { return sr3_n_post; }
     if k == 14 { return sr3_n_pf; }
     if k == 15 { return sr3_n_pfbad; }
+    if k == 16 { return sr3_n_drop; }
+    if k == 17 { return sr3_b_drop; }
+    if k == 18 { return xpm_cx_stat(0); }
+    if k == 19 { return xpm_cx_stat(1) / 1000; }
+    if k == 20 && sr3_tries == Sr3Tries.Kept { return 1; }
     return 0;
 }

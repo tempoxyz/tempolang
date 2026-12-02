@@ -835,11 +835,6 @@ fn tvt_cadd(a: u64, b: u64) -> u64 {
     return tvt_node(TVK_CADD, a, b, 0);
 }
 
-// a - b borrows: a < b
-fn tvt_csub(a: u64, b: u64) -> u64 {
-    return tvt_ult(a, b);
-}
-
 // a * b overflows 64 bits
 fn tvt_cmul(a: u64, b: u64) -> u64 {
     if tvt_isk(a) && tvt_isk(b) {

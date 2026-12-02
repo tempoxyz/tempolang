@@ -560,6 +560,29 @@ slower than the on-demand fill, probably because the record-table fills the read
 in batches (with hinted trie keys) now happen at the writes one by one:
 TL_X3_COV stays off by default.
 
+
+### TL_X3_COV at 75 GiB: why it does not help (2026-12-02)
+
+Measured on bloat75gf, 150k offered, 30 s, D1's settings, unverified (the Rust replays were cut):
+
+- Coverage holds from about the 40th block (all 46 windows installed, 0.26-0.28 s on L once). x3_ring_need's fill on L falls from 2.28-2.41 to 0.001-0.17 us a hot transaction.
+- L's build is unchanged (6.5 us/tx in both arms in one A/B; XP 7.58/7.93 off against 7.73/7.75 on in another), and so is included tx/s (medians 101,783 off against 100,445 on; 104,435 on with the write prefetch below against 103,255 without).
+- The time reappears in x3_put_nonce (~1.35 to ~3.98 us a hot transaction; emit ~2.1 to ~4.8).
+
+The cause, counted by path on the xe_d3 devnet (20,568 hot transactions, x3_put_nonce's record-table writes):
+
+| | resident probe | fill (insert) | hint |
+|---|---|---|---|
+| TL_X3_COV=0 | 41,715 (258 ns each) | 1,164 (372 ns) | 0 |
+| TL_X3_COV=1 | 21,547 (269 ns) | 21,732 (494 ns) | 0 |
+
+About one write a hot transaction turns from a probe of a resident entry into the insert of a new one. Without coverage x3_ring_need's own read of that key was the miss that inserted it (counted in x3_rfill_us). Coverage cannot take the insert away: it only moves it into the write. At 75 GiB the insert is the dearer part (a cold index and slab). So:
+
+- a batched read ahead of the writes (TL_X3_PFW, tried and dropped) fired (~9.5M keys a run) and changed nothing (x3_pn_ns the same on and off);
+- a record handle for the writes (xn_pf tickets through if_shint) would skip only the cheap resident probe.
+
+Coverage stays off by default. Do not retry it as a read cut; only the reads that were pure probes of resident entries are left to save.
+
 ## Counters
 
 The XP line (xe_glue.tl, x3_summary: the last proposal) and the builder's

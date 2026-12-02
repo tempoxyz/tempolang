@@ -469,7 +469,7 @@ fn pr_fee_class_orig(t: u64, s: u64, hf: Hardfork) -> u64 {
     // setUserToken(token) to the fee manager (not 0x76, the sender pays):
     // the token it sets, read from the calldata (alloy's abi_decode: the
     // low 20 bytes of the word, trailing bytes allowed)
-    if aa == 0 && to0 != 0 && hd_eq(to0, hd_a_fm, 20) == 1 && hd_clen[0] >= 36 && hd_sel(0) == 0xe7897444 {
+    if aa == 0 && to0 != 0 && hd_eq(hd_cto_at(0), hd_afm(), 20) == 1 && hd_clen[0] >= 36 && hd_sel(0) == 0xe7897444 {
         mem_copy(tk, mem_sl(hd_cdata_at(0, 36), 36, 16, 20), 20);
         pr_fk[s] = PrFee.Fixed;
         return 1;
@@ -483,7 +483,7 @@ fn pr_fee_class_orig(t: u64, s: u64, hf: Hardfork) -> u64 {
     let j = 0;
     while can == 1 && j < hd_ncalls && j < 1024 fuel 1024 {
         let sl = hd_sel(j);
-        if hd_cto[j] == 0 || hd_eq(hd_cto[j], to0, 20) == 0 {
+        if hd_cto[j] == 0 || hd_eq(hd_cto_at(j), hd_cto_at(0), 20) == 0 {
             can = 0;
         } else if sl != 0xa9059cbb && sl != 0x95777d59 {
             if hf_at(hf, Hardfork.T7) || sl != 0x940a4e45 {
@@ -499,7 +499,7 @@ fn pr_fee_class_orig(t: u64, s: u64, hf: Hardfork) -> u64 {
     }
     // swapExactAmountIn / swapExactAmountOut(tokenIn, tokenOut, uint128,
     // uint128) on the DEX (a 0x76 tx's only call): tokenIn
-    if to0 != 0 && hd_eq(to0, hd_a_dex, 20) == 1 && (aa == 0 || hd_ncalls == 1) && hd_clen[0] >= 132 {
+    if to0 != 0 && hd_eq(hd_cto_at(0), hd_adex(), 20) == 1 && (aa == 0 || hd_ncalls == 1) && hd_clen[0] >= 132 {
         let sw = hd_sel(0);
         if sw == 0xf8856c0f || sw == 0xf0122b75 {
             mem_copy(tk, mem_sl(hd_cdata_at(0, 36), 36, 16, 20), 20);

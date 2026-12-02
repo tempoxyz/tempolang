@@ -17,5 +17,6 @@ xe/xe_sys.tl
 store/r3_sys.tl
 std/bytes.tl
 store/r3.tl
+store/r3x_none.tl
 tests/refck_root.tl
 tests/refck_r3.tl

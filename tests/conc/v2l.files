@@ -8,7 +8,7 @@ lib/layout.tl
 store/lines.tl
 xe/xe_sys.tl
 !store/v2_delta.tl
-edit store/v2_delta.tl my %k=map{$_,1}qw(v2l_mine v2l_cr v2l_cw v2l_id v2l_set_id v2l_tpid v2l_start v2l_pin v2l_pin_pid v2l_pin_set v2l_oldest v2l_minpin v2l_publish v2l_punch v2l_reclaim v2l_reset v2l_view_set v2l_view_below v2l_view_seq v2l_view_word v2l_drop v2l_bump v2l_it_drop); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } elsif(!$in && /^use /){ $in=0; $_="\n" } $o .= ($in==1 || (!$in && /^(?:const|var|\@range\([^)]*\) var) /)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+edit store/v2_delta.tl my %k=map{$_,1}qw(v2l_mine v2l_cr v2l_cw v2l_id v2l_set_id v2l_tpid v2l_start v2l_pin v2l_pin_pid v2l_pin_set v2l_oldest v2l_minpin v2l_publish v2l_punch v2l_reclaim v2l_reset v2l_view_set v2l_view_below v2l_view_seq v2l_view_word v2l_drop v2l_bump v2l_it_drop); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } elsif(!$in && /^machine \w+ \{/){ $in=1 } elsif(!$in && /^use /){ $in=0; $_="\n" } $o .= ($in==1 || (!$in && /^(?:const|var|\@range\([^)]*\) var) /)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
 edit store/v2_delta.tl s/const V2L_ARB = 17179869184;/const V2L_ARB = 65536;/
 edit store/v2_delta.tl s/const V2L_LCAP = 4096;/const V2L_LCAP = 16;/
 edit store/v2_delta.tl s/const V2L_TB = 524288;/const V2L_TB = 2048;/
@@ -25,7 +25,7 @@ edit store/v2_delta.tl s/v2l_at\(x, len\)/wadd(v2l_ar, x)/
 edit store/v2_delta.tl s/v2l_halt\(/mch_halt(/g
 edit store/v2_delta.tl s/\@span\(return, V2L_TE\) //
 !store/v2_merge.tl
-edit store/v2_merge.tl my %k=map{$_,1}qw(v2e_sp v2e_reserve v2e_hold v2e_unpin v2e_release v2e_advance v2e_advance_lim v2e_advance_gen v2e_min); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } elsif(!$in && /^(?:use |session )\w+/){ $in=$1 eq "use "?0:2; $_="\n" if $1 eq "use " } $o .= ($in==1 || (!$in && /^(?:const|var) (?:V2E_|v2e_)/)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+edit store/v2_merge.tl my %k=map{$_,1}qw(v2e_sp v2e_reserve v2e_hold v2e_unpin v2e_release v2e_advance v2e_advance_lim v2e_advance_gen v2e_min); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } elsif(!$in && /^machine \w+ \{/){ $in=1 } elsif(!$in && /^(?:use |session )\w+/){ $in=$1 eq "use "?0:2; $_="\n" if $1 eq "use " } $o .= ($in==1 || (!$in && /^(?:const|var) (?:V2E_|v2e_)/)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
 edit store/v2_merge.tl s/const V2E_SLOTS = 64;/const V2E_SLOTS = 4;/
 edit store/v2_merge.tl s/mpt_sl\(v2e_tab, V2E_TB, 64 \+ i \* 16, 16\)/wadd(v2e_tab, 64 + i * 16)/
 edit store/v2_merge.tl s/pf_r64\(s, 16, ([08])\)/load64(wadd(s, $1))/g

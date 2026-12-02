@@ -40,7 +40,14 @@ const D3D_SXN = 4;                 // the stash
 const D3D_NONE = 18446744073709551615;
 
 var d3d_dw: [u64; 4160];           // slot x's digest: words 4x .. 4x + 3 (little-endian loads of its bytes)
-var d3d_in: [u64; 1040];           // 1: slot x is in the table
+// Slot x: out of the table, or in it (d3d_put to d3d_del; d3d_init empties all).
+machine D3dSlot {
+    Out, In;
+    Out -> In;
+    In -> Out;
+    * -> Out;
+}
+var d3d_in: [D3dSlot; 1040];
 @keyed(d3d_seed) var d3d_ck0: [u64; 65536];         // a cell's digest words
 @keyed(d3d_seed) var d3d_ck1: [u64; 65536];
 @keyed(d3d_seed) var d3d_ck2: [u64; 65536];
@@ -67,7 +74,7 @@ var d3d_n_refused: u64;            // puts refused (stash full)
     }
     let x = 0;
     while x < D3D_N fuel D3D_N {
-        d3d_in[x] = 0;
+        d3d_in[x] = D3dSlot.Out;
         x = x + 1;
     }
     let s = 0;
@@ -131,7 +138,7 @@ var d3d_n_refused: u64;            // puts refused (stash full)
 // finds both a place and a duplicate: d32 sits, when present, before the
 // window's first empty cell (or in the stash).
 @keyed(d3d_seed) @span(d32, 32) fn d3d_put(x: u64, d32: u64) -> u64 {
-    if x >= D3D_N || d3d_in[x] != 0 {
+    if x >= D3D_N || d3d_in[x] != D3dSlot.Out {
         return 1;
     }
     let w0 = load64(d32);
@@ -173,7 +180,7 @@ var d3d_n_refused: u64;            // puts refused (stash full)
     d3d_dw[b + 1] = w1;
     d3d_dw[b + 2] = w2;
     d3d_dw[b + 3] = w3;
-    d3d_in[x] = 1;
+    d3d_in[x] = D3dSlot.In;
     d3d_n = wadd(d3d_n, 1);
     if at < D3D_IXN {
         d3d_ck0[at] = w0;
@@ -198,10 +205,10 @@ var d3d_n_refused: u64;            // puts refused (stash full)
 // emptied and the cells after it, up to the next empty one, shift back
 // when that moves their key no further from its home.
 @keyed(d3d_seed) fn d3d_del(x: u64) -> u64 {
-    if x >= D3D_N || d3d_in[x] == 0 {
+    if x >= D3D_N || d3d_in[x] == D3dSlot.Out {
         return 1;
     }
-    d3d_in[x] = 0;
+    d3d_in[x] = D3dSlot.Out;
     if d3d_n > 0 {
         d3d_n = d3d_n - 1;
     }

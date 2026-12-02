@@ -1001,17 +1001,22 @@ fn d3e_tipof(x: u64) -> u64 {
     if lb == 0 {
         // the stager's store at the committed head (node/state_disk3_stx.tl)
         d3x_sync();
-        let t = v2_slots_iter(xk_addr(kid));
-        let kb = bufaddr(d3e_k);
-        let v = bufaddr(d3e_v);
-        let hs = bufaddr(d3e_hs);
-        let it = 0;
-        while it < 4294967296 && v2_next(t, kb, v) == 1 fuel 4294967296 {
-            v2_next_hs(hs);
-            d3s_r3slot(p, hk, hs, v);
-            it = it + 1;
+        if d3n_is(xk_addr(kid)) == 1 {
+            // the Nonce precompile's slots are its own database's (TL_D3_NDB)
+            d3n_rebuild(p, hk);
+        } else {
+            let t = v2_slots_iter(xk_addr(kid));
+            let kb = bufaddr(d3e_k);
+            let v = bufaddr(d3e_v);
+            let hs = bufaddr(d3e_hs);
+            let it = 0;
+            while it < 4294967296 && v2_next(t, kb, v) == 1 fuel 4294967296 {
+                v2_next_hs(hs);
+                d3s_r3slot(p, hk, hs, v);
+                it = it + 1;
+            }
+            v2_slots_end(t);
         }
-        v2_slots_end(t);
     }
     j = np;
     while j > 0 fuel D3E_OV {
@@ -1041,6 +1046,7 @@ fn d3_xe_close(num: BlockNum) -> XcClosed {
     let bn = d3s_bn;
     r3_close(r3_prod(D3sProd.Close), bn);
     d3s_bn = wadd(bn, 1);
+    d3s_pv_close(num);
     d3e_lnum = num;
     d3e_lbn = bn;
     return 1;
@@ -1878,6 +1884,10 @@ fn d3_fv_take() -> u64 {
         }
         return 1;
     }
+    if d3n_is(a20) == 1 {
+        // the Nonce precompile's slots are its own database's (TL_D3_NDB)
+        return 0;
+    }
     if v3t_sfind(a20, s32) != 0 {
         d3e_n_fvres = wadd(d3e_n_fvres, 1);
         return 0;
@@ -2305,7 +2315,7 @@ fn d3e_stx_stage(off: Off, n: Len, num: BlockNum) -> u64 {
             }
             i = wadd(i, 1);
         } else if k == XsKind.Del {
-            let rc = v2_del_account_h(xk_addr(kid), xk_hown(kid));
+            let rc = d3n_del(xk_addr(kid), xk_hown(kid));
             if rc != 0 {
                 return rc;
             }
@@ -2333,7 +2343,7 @@ fn d3e_stx_stage(off: Off, n: Len, num: BlockNum) -> u64 {
             let sk = xw_kid(j);
             // the test builds' canary: the next kid's key
             sk = d3t_e_sk(sk, k2);
-            let rc3 = v2_put_slot_hh(xk_addr(sk), xk_hown(sk), xk_slot(sk), xk_hslot(sk), xw_val(j));
+            let rc3 = d3n_slot(xk_addr(sk), xk_hown(sk), xk_slot(sk), xk_hslot(sk), xw_val(j));
             if rc3 != 0 {
                 return rc3;
             }
@@ -2369,7 +2379,8 @@ fn d3e_stx_acct(i: u64, end: u64, kid: u64) -> u64 {
         if d3e_sdeladd(kid) != 0 {
             return 95;
         }
-        return v2_del_account_h(xk_addr(kid), xk_hown(kid));
+        // the Nonce precompile's storage wiped with it (TL_D3_NDB)
+        return d3n_del(xk_addr(kid), xk_hown(kid));
     }
     // the commitment: the group's ACC, else zero
     let c = bufaddr(d3e_c32);

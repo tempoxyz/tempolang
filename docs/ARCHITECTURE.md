@@ -1794,7 +1794,7 @@ each `parks T;` line inside a `session NAME { ... }` item, and state.sh
 leaves out every T those rows name. tests/units/meter_state.tl pins
 meter0's rows.
 
-State ratchet: implicit_state <= 405 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines; one fewer when disk3's stager role d3x_on became the machine D3xRole, and one fewer each when xe's gossip switch xsa_gos, intake role xin_role and verify switches x3v_on and x3v_lz became XsaGos, XinRole, X3vOn and X3vLz; 72 fewer when the build, pipeline, glue and state flags of node/propose.tl, pr_bp.tl, val_glue.tl, pipe*.tl, state_full.tl, state_store.tl and their neighbours became machines; 54 fewer when exec's and proto's flags became machines (their first-use init guards wait for mem.tl to read a machine guard); four fewer when exec's @once guards al_ready, ev_inited, fk_rt_ready and lg_ready became machines; 34 fewer when node/handler*.tl and node/pc*.tl flags became machines; 22 fewer when their @once guards became set-once machines; five fewer each when the @once init guards of node/mempool.tl and rpc*.tl, then of dkg.tl, val_glue.tl, state_full.tl and propose.tl, became set-once machines; 10 fewer when the init guards of node/fin.tl, pipe_cand.tl, pipe_glue.tl, pipe_st_full.tl, pr_bp.tl, snap.tl, state_store.tl and witness.tl became set-once machines, which tlc mem0 reads as the flags they were, docs/TYPESTATE.md; six fewer when the places read as values, which tl0c now types (docs/TYPESTATE.md, "Places as values"), became machines: rpc_gas.tl's rg_short (stored into rg_lshort), rpc_call.tl's rc_has_to, rc_c_hto and rc_has_gas (compared in a return and a let), mempool.tl's mp_hx_kon and pc_modexp.tl's pcm_big (copied into a let); 11 fewer when eleven xe initialization flags became machines).
+State ratchet: implicit_state <= 331 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines; one fewer when disk3's stager role d3x_on became the machine D3xRole, and one fewer each when xe's gossip switch xsa_gos, intake role xin_role and verify switches x3v_on and x3v_lz became XsaGos, XinRole, X3vOn and X3vLz; 72 fewer when the build, pipeline, glue and state flags of node/propose.tl, pr_bp.tl, val_glue.tl, pipe*.tl, state_full.tl, state_store.tl and their neighbours became machines; 54 fewer when exec's and proto's flags became machines (their first-use init guards wait for mem.tl to read a machine guard); four fewer when exec's @once guards al_ready, ev_inited, fk_rt_ready and lg_ready became machines; 34 fewer when node/handler*.tl and node/pc*.tl flags became machines; 22 fewer when their @once guards became set-once machines; five fewer each when the @once init guards of node/mempool.tl and rpc*.tl, then of dkg.tl, val_glue.tl, state_full.tl and propose.tl, became set-once machines; 10 fewer when the init guards of node/fin.tl, pipe_cand.tl, pipe_glue.tl, pipe_st_full.tl, pr_bp.tl, snap.tl, state_store.tl and witness.tl became set-once machines, which tlc mem0 reads as the flags they were, docs/TYPESTATE.md; six fewer when the places read as values, which tl0c now types (docs/TYPESTATE.md, "Places as values"), became machines: rpc_gas.tl's rg_short (stored into rg_lshort), rpc_call.tl's rc_has_to, rc_c_hto and rc_has_gas (compared in a return and a let), mempool.tl's mp_hx_kon and pc_modexp.tl's pcm_big (copied into a let); 11 fewer when eleven xe initialization flags became machines).
 
 #### Memory bounds
 
@@ -2786,8 +2786,11 @@ X only steps down. With T the three tokens `K * Q`, Q == R / K known on
 entry and Q not assigned in the body, every trip has X > K * Q and lowers
 X by S from at most R, and R - K * Q <= K - 1, so the loop runs at most
 ceil((K - 1) / S) trips, a bound sf_iters cannot see (its decreasing rule
-takes a one-token T). This is keccak.tl keccak256's tail: `w = rem / 8`
-whole words at `src + off + 8 * i` (i < w), then `j = rem` stepped down
+takes a one-token T). The room's and the trip bound's arithmetic is
+`divfact.tl` dvf_room and dvf_trips, proved in Lean against tl0's
+semantics (lean/Tl0/DivFacts.lean, docs/claims.list row dv_facts), so
+notrap's trusted base leaves that file out. This is keccak.tl keccak256's
+tail: `w = rem / 8` whole words at `src + off + 8 * i` (i < w), then `j = rem` stepped down
 to `8 * w` reading `src + off + j`, and `1 << (8 * (rem - 8 * w))`.
 tests/safety ok_div_tail.tl (a span's words and bytes, and a block
 absorb's tail, exit 17) proves; reject_div_scale (w = n / 4 read as
@@ -3311,9 +3314,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 545 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 531 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 4849 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 4722 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3323,7 +3326,7 @@ Raised from 36 to 43 for the shared-memory intrinsics: mfence(), pause(), rdtsc(
 
 Raised from 43 to 44 for fence_sl(): lock or qword [rsp], 0, the store-before-load order on write-back memory; its test is tests/tl0 fence_sl (the store-buffering litmus over two processes).
 
-Crypto lane ratchet: crypto_trusted <= 67 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 61 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
 Crypto lines ratchet: crypto_trusted_lines <= 1258 function lines of @trusted functions in src-tl/crypto.
 
@@ -4046,7 +4049,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_lw_set` | raw store: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
 | `src-tl/exec/state.tl` | `sx_rsort` | sx_rs_init allocates the 8 * SX_RSN-byte scratch and 8192-byte counts once (their only assignments), then passes them with the 8n-byte span p as nb = 8n <= 8 * SX_RSN |
 | `src-tl/exec/state.tl` | `sx_wset64` | raw limb access: its word arguments are 32-byte cells |
-| `src-tl/exec/state.tl` | `sx_bytes_copy` | passes its n-byte destination and source |
 | `src-tl/exec/state.tl` | `sx_ahash_of` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_ah` | raw load: sx_ahash holds SX_AMASK + 1 words |
 | `src-tl/exec/state.tl` | `sx_ah_set` | raw store: sx_ahash holds SX_AMASK + 1 words |
@@ -4103,7 +4105,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/word.tl` | `w_load_be32` | passes the 32-byte cell d and the 32 bytes at p |
 | `src-tl/exec/word.tl` | `w_store_be32` | passes the 32 bytes at p and the 32-byte cell a |
 | `src-tl/exec/word.tl` | `w_from_be` | passes buf[off..off+n], n <= 32, and the 32-byte cell d |
-| `src-tl/fetch_live/linux.tl` | `fl_len` | NUL scan of a string this program built or was given: a static literal, an fl_alloc copy, an argv or /proc/self/environ record, each NUL-terminated within FL_STR bytes; halts (70) past FL_STR |
 | `src-tl/fetch_live/linux.tl` | `fl_sp` | p is NUL-terminated with n = fl_len(p) bytes before its NUL (fl_len's contract), so [p, p + n] is mapped; halts (70) unless n < FL_STR |
 | `src-tl/fetch_live/linux.tl` | `fl_sys` | Linux x86-64 syscalls on scalar arguments, NUL-terminated paths and static buffers: stat 4 (144-byte fl_st), munmap 11 (a whole rt_mmap mapping), rt_sigaction 13 (32-byte fl_action), rt_sigprocmask 14 (8-byte fl_mask), access 21, execve 59 (0-terminated fl_av and fl_env), fcntl 72, mkdir 83, rmdir 84, unlink 87, setpgid 109, getpgid 121, waitid 247 (128-byte fl_info), signalfd4 289 (8-byte fl_mask), getrandom 318 (8-byte fl_random) |
 | `src-tl/interp.tl` | `ip_win` | t is the base of n mapped bytes: an ip_alloc block of the size kept beside it (tab_cap, tab_old_bytes, jr_bytes, vs_bytes) or the array words it_arr_set's caller passed; off <= n and k <= n - off are checked (halts otherwise), so t + off maps k bytes |
@@ -4117,8 +4118,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/json.tl` | `j_node` | j_nodes is the J_NODE_CAP * 32-byte mapping j_init made, and 0 < n < j_count <= J_NODE_CAP (j_count is 0 before j_init, so the check halts then) |
 | `src-tl/lib/json.tl` | `j_sptr` | a string or number node's bytes lie in the JS_CAP-byte input from j_start(n); halts unless off + l fits below JS_CAP |
 | `src-tl/lib/json.tl` | `j_kbuf` | j_name_add stores only buffers its @span proves to map n bytes; k < J_NAMES and l == j_klen[k] checked |
-| `src-tl/lib/json.tl` | `j_hex_word` | raw stores of a 32-byte word cell from at most 64 hex digits |
-| `src-tl/lib/json.tl` | `j_hex_bytes` | decodes into an arena buffer of j_hex_len bytes; the cache j_hexc (J_NODE_CAP * 16 bytes, private) holds (buffer, length) per node id < J_NODE_CAP, filled only here, and a cached buffer is returned only when its length equals j_hex_len(n); raw loads of the node's digits |
 | `src-tl/lib/mem.tl` | `mem_alloc64` | arena allocation at init |
 | `src-tl/lib/mem.tl` | `mem_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/lib/mem.tl` | `mem_at` | address inside a span; @pre and a halting check keep i within it |
@@ -4155,7 +4154,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/codec.tl` | `pool_span` | dec_field sets po[f] and pl[f] together to bytes inside the [p, lim) it decodes (dec_txl_at inside the list payload dec_listof recorded), which the caller keeps mapped while it reads the pool; f >= POOL or n != pl[f] halts (checked here) |
 | `src-tl/node/fin.tl` | `nfin_id96` | id is a nonzero nfin_identity result: one of the NFIN_SLOTS 96-byte entries of nfin_ids or the 96-byte nfin_anchor (arena blocks nfin_init allocated, never freed); halts otherwise |
 | `src-tl/node/fin.tl` | `nfin_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
-| `src-tl/node/handler.tl` | `hd_eq` | raw byte compare: callers pass two n-byte buffers; halts past 1 MiB |
 | `src-tl/node/handler.tl` | `hd_cto_at` | hd_cto[k] is 0 (a create) or po[tf], the decoded to of call k, and hd_ctol[k] its length pl[tf] (hd_calls_of, their only stores); halts unless k < hd_ncalls, the pointer is nonzero and its length is 20 |
 | `src-tl/node/handler.tl` | `hd_cdata_at` | hd_cdata[k] is po[df], the decoded data of call k, hd_clen[k] bytes (hd_calls_of stores both); halts unless k < hd_ncalls and n <= hd_clen[k] |
 | `src-tl/node/handler.tl` | `hd_envp` | hd_env is 0 or the BE_SIZE-byte block env record hd_aa was given (its only assignment); halts on 0 |
@@ -4260,9 +4258,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/state.tl` | `st_shm_back` | mmap(2) MAP_PRIVATE   MAP_FIXED   MAP_NORESERVE of memfd fd over [at, at + len), the range st_shm_over mapped from it: the same pages, copy on write, so it stays mapped; close(2) of fd, madvise(2) MADV_HUGEPAGE (a hint) |
 | `src-tl/store/state.tl` | `st_shmap` | mmap(2) MAP_SHARED   MAP_ANONYMOUS of n bytes, shared with forked workers: n bytes mapped, or 0 when the mapping fails (callers test it before use) |
 | `src-tl/store/state.tl` | `st_unmap` | munmap(2) of the n bytes at p that st_shmap mapped (callers drop p) |
-| `src-tl/store/state_r3.tl` | `sr3_memfd` | memfd_create(2) of the NUL-terminated 16-byte sr3_mfn, then ftruncate(2) to n bytes (sparse); the fd, or 0 when either fails (the fd closed) |
+| `src-tl/store/state_r3.tl` | `sr3_memfd` | memfd_create(2) of the NUL-terminated 16-byte sr3_mfn when old is 0, else the memfd old; ftruncate(2) to 0 bytes (its pages freed), then to n bytes (sparse); the fd, or 0 when any fails (a new fd closed) |
 | `src-tl/store/state_r3.tl` | `sr3_pwrite` | pwrite(2) of the n bytes at p, a range of the node pool this process maps (sr3_share), to fd at offset off, until all are written: 0, or 1 when a write fails |
-| `src-tl/store/state_r3.tl` | `sr3_mapsh` | mmap(2) of [at, at + n), a page-aligned range of the node pool this process maps, MAP_SHARED   MAP_FIXED from fd at offset off, where sr3_pwrite just put the same bytes: the range stays mapped with its contents; 0, or 1 when mmap fails |
+| `src-tl/store/state_r3.tl` | `sr3_mapsh` | mmap(2) of [at, at + n), a page-aligned range of the node pool this process maps, MAP_SHARED   MAP_FIXED from fd at offset off, where sr3_pwrite just put the same bytes (the range stays mapped with its contents) or sr3_pool_drop just emptied the file (the range reads zeros); 0, or 1 when mmap fails |
 | `src-tl/store/trie_async.tl` | `ta_sigaction` | rt_sigaction(2) of signal sig from the 32-byte action at act (sigset size 8), no old action written |
 | `src-tl/store/trie_async.tl` | `ta_pipe_sz` | fcntl(2) F_SETPIPE_SZ (1031) of pipe fd to n bytes: no memory argument |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
@@ -4282,7 +4280,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/trie_async.tl` | `pv_flush_touched` | raw loads of the touched lists; shared reference stores |
 | `src-tl/store/trie_async.tl` | `pv_big_rec` | raw loads of a message slot record and of a big account's record |
 | `src-tl/store/trie_async.tl` | `pv_phase_s` | raw loads of the dirty slot list and records |
-| `src-tl/store/trie_async.tl` | `pv_acct_leaf` | rlp encoding into pv_scr |
 | `src-tl/store/trie_async.tl` | `pv_phase_a1` | raw loads of the dirty account list and records |
 | `src-tl/store/trie_async.tl` | `pv_phase_a2` | raw loads of pv_al and shared references; shared-page stores |
 | `src-tl/store/trie_async.tl` | `pv_block` | raw loads of records in the shared message (bounded by the verifier before publishing) |
@@ -11542,15 +11539,17 @@ covers an iteration at any limb (both loads, the address carries the
 @span contract rules out, the compare's three ends), so the loop's four
 iterations are four applications of it.
 
-Claims proved ratchet: claims_proved >= 15 rows (scripts/meter.d/claims.sh through scripts/claims.sh --meter: proved rows whose source still has the row's sha256; it only rises)
+Claims proved ratchet: claims_proved >= 16 rows (scripts/meter.d/claims.sh through scripts/claims.sh --meter: proved rows whose source still has the row's sha256; it only rises)
 
 Claims validated ratchet: claims_validated >= 52 functions (word.tl's functions tl0tv validated whose definition and callees are unchanged since, docs/claims/tl0tv.tsv; 52 of 81 at seed f88953ae with a 60 s limit, with tl0c c7a61f1a's @span entry checks modeled (17 without); it only rises)
 
-Claims trusted base ratchet: claims_tcb_lines <= 61231 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
-Claims trusted base ratchet: claims_tcb_lines <= 62031 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
-Claims trusted base ratchet: claims_tcb_lines <= 62168 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
+Claims trusted base ratchet: claims_tcb_lines <= 61098 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
 
-Raised from 61541 to 62189 on main 54fb8789d: 61541 was measured at #997's own base, and docs/claims.list's rows (unchanged) trust main's current copies of their files, which measure 62189 (scripts/claims.sh --meter), so the meter failed this line on main once #992 landed. Raised from 62189 to 62617 with the input-growth pass ("Input growth" under "Memory bounds"): the 428 lines it adds to tl0c/safety.tl and tl0c/tick.tl, which the checked rows trust. Lowered from 62615 to 62174 when that pass moved to tl0c/insize.tl, which no row trusts: it only prints check0's input reach, the size column and the runalloc lines it ends (sf_alloc_report, with it) and decides no verdict; safety.tl keeps the @input word, its place check (error 60) and one call at each place the report prints. Lowered from 62174 to 62168 with the quotient spans ("Quotient spans" under the span checks): the lines they add to tl0c/region.tl and tl0c/safety.tl are paid for by one shared reader of a number or const token (safety.tl sf_kv, region.tl rg_cval) in place of ten copies, and region.tl's counters through safety.tl's sf_inc. Lowered from 62168 when gen0.tl's 111 checked array readers (one fn per array, each the same bound check) became one, g0_at, whose @ensures(result < n) proves each index at its site, and when tl0c's three argument matchers (check0, infer0, meter0) became one, sf_arg_is, and ensures.tl's and specs.tl's word matchers one, es_is, each reading its words through a @span parameter (to 61231): the modules gen0 prints unchanged.
+Lowered from 61151 (main as measured once three ratchet lines for this meter, 61231, 62031 and 62168, became this one) to 61130: four functions nothing called left the trusted files (tvc_skip and tvc_epoch in tvx/check.tl, dt_any_p in tl0c/det.tl, tvt_csub in tvx/term.tl).
+
+The trusted base's rise rule: claims_tcb_lines may rise from one commit to the next only in a commit that also raises claims_validated or claims_proved, so trusted lines arrive with the claim they buy. scripts/claims.sh --tcb-rise measures the three meters at HEAD^ (CLAIMS_BASE overrides it; only the files --meter reads come out of git archive) and on this tree, and fails a rise in claims_tcb_lines alone; scripts/meter.d/claims.sh runs it, so meter.sh --check does, and GROUP=core runs it with its cases (tests/claims/tcb-rise.sh). A clone without HEAD^ (depth 1) skips it with a note; the light gate fetches depth 2.
+
+Raised from 61541 to 62189 on main 54fb8789d: 61541 was measured at #997's own base, and docs/claims.list's rows (unchanged) trust main's current copies of their files, which measure 62189 (scripts/claims.sh --meter), so the meter failed this line on main once #992 landed. Raised from 62189 to 62617 with the input-growth pass ("Input growth" under "Memory bounds"): the 428 lines it adds to tl0c/safety.tl and tl0c/tick.tl, which the checked rows trust. Lowered from 62615 to 62174 when that pass moved to tl0c/insize.tl, which no row trusts: it only prints check0's input reach, the size column and the runalloc lines it ends (sf_alloc_report, with it) and decides no verdict; safety.tl keeps the @input word, its place check (error 60) and one call at each place the report prints. Lowered from 62174 to 62168 with the quotient spans ("Quotient spans" under the span checks): the lines they add to tl0c/region.tl and tl0c/safety.tl are paid for by one shared reader of a number or const token (safety.tl sf_kv, region.tl rg_cval) in place of ten copies, and region.tl's counters through safety.tl's sf_inc. Lowered from 62168 when gen0.tl's 111 checked array readers (one fn per array, each the same bound check) became one, g0_at, whose @ensures(result < n) proves each index at its site, and when tl0c's three argument matchers (check0, infer0, meter0) became one, sf_arg_is, and ensures.tl's and specs.tl's word matchers one, es_is, each reading its words through a @span parameter (to 61231): the modules gen0 prints unchanged. Lowered from 61130 to 61098 when divfact.tl dvf_room and dvf_trips, proved in Lean (lean/Tl0/DivFacts.lean, row dv_facts), took the division-fact arithmetic out of safety.tl, and region.tl reads a known q == m / K through sf_bc_get in place of sf_dv_k.
 
 Claims machine model ratchet: claims_x86_model_lines <= 536 lines (lean/Tl0/X86.lean, the x86-64 model the machine-code rows trust: it may rise only in a commit that also raises claims_proved, and only once every instruction form it adds has run on the processor against the model, scripts/x86-diff.sh in GROUP=claims; 536 with the SIB addresses, bswap and shl/shr/sar by imm8, 1 and cl that the w_ld, w_st, w_bswap, w_load_be32_s, w_store_be32_s, w_pick, w_nlz32 and w_lt_s proofs need, each checked that way)
 
