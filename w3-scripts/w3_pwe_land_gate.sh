@@ -1,6 +1,6 @@
 #!/bin/sh
-L=$HOME/w3/pwlg/g1; rm -rf $L; mkdir -p $L; cd ~/wt/pwe-land
-git rev-parse HEAD > $L/head; git rev-parse HEAD~3 > $L/base
+L=$HOME/w3/pwlg/g4; rm -rf $L; mkdir -p $L; cd ~/wt/pwe-land
+git rev-parse HEAD > $L/head; git rev-parse HEAD~4 > $L/base
 run() { n=$1; shift; s=$(date +%s); "$@" > $L/$n.log 2>&1; rc=$?; echo "$n rc=$rc $(( $(date +%s) - s ))s" >> $L/summary; }
 env -u BIN sh scripts/bootstrap.sh --update > $L/bsu.log 2>&1; echo "bsu rc=$?" >> $L/summary
 run scorecard env -u BIN sh scripts/scorecard.sh --check &
