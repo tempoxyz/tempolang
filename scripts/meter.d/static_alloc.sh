@@ -18,7 +18,7 @@ wait
 for b in full xe; do
     grep -q '^summary ' "$T/sa_$b.out" 2> /dev/null || { echo "static_alloc: check0 over the $b validator build gave no report: $(head -c 300 "$T/sa_$b.out" 2> /dev/null)" >&2; exit 1; }
 done
-cat "$T/sa_full.out" "$T/sa_xe.out" | awk '/^runalloc / { print $2, "direct" } /^lazy / { print $2, $NF }' | LC_ALL=C sort -u > "$T/sa_sites"
+cat "$T/sa_full.out" "$T/sa_xe.out" | awk '/^runalloc / { print $2, "direct" } /^lazy / { print $2, $6 }' | LC_ALL=C sort -u > "$T/sa_sites"
 n=$(awk '{ print $1 }' "$T/sa_sites" | LC_ALL=C sort -u | wc -l | tr -d ' ')
 sar() { sed -n 's/^summary .* run_reach \([0-9]*\) .*/\1/p' "$T/sa_$1.out"; }
 k() { grep -c " $1$" "$T/sa_sites" || :; }
