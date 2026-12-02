@@ -42,7 +42,8 @@ const XN_NOREC = 18446744073709551615;
 // read (xn_hk_hint: store/mpt.tl st_hk_hint), so disk3's answer of a
 // record-table miss (state_disk3_hot.tl d3h_answer1) takes it instead of
 // hashing the key again; TL_D3H_CHECK=1 recomputes every one it takes.
-// Default 0 until its box A/B wins.
+// On by default since its 75 GiB A/B (docs/REAL_STATE.md, 2026-12-02:
+// 100,026 against 94,572 tx/s); TL_X3_HKR=0 turns it off.
 var xn_hk_k: [u8; 16] = "TL_X3_HKR=";
 enum XnHk {
     Unread,
@@ -53,7 +54,7 @@ var xn_hkv: XnHk;
 fn xn_hk_on() -> u64 {
     if xn_hkv == XnHk.Unread {
         xn_hkv = XnHk.Off;
-        if imp_env(bufaddr(xn_hk_k), 10, 0) == 1 {
+        if imp_env(bufaddr(xn_hk_k), 10, 1) == 1 {
             xn_hkv = XnHk.On;
         }
     }
