@@ -556,7 +556,10 @@ fi
 # layer not streamed) caught too. One stream run with TL_D3X_LOG=1 prints
 # the stager's X lines (an entry's, a merge's, a settle's), at least one
 # for each merge and settle the last stx line counts (the run goes on
-# after it). XREST_ONLY=1: only these.
+# after it). One run with TL_D3_R3_STATS=1 (an r3: line every root): every
+# r3: line's changes counted from the restarted workers' zero, no number
+# of 16 digits or more (a baseline kept from the old workers wraps). XREST_ONLY=1:
+# only these.
 xrest_one() { # tag env...
   local t=$1; shift
   "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
@@ -635,6 +638,12 @@ xrest_runs() {
       xrest_one "stager restart R=$R" TL_D3_R3_W=$R
     done
   done
+  s=1
+  xrest_one "stager restart R=2 TL_D3_R3_STATS=1" TL_D3_R3_W=2 TL_D3_R3_STATS=1
+  nl=$(grep -c '^r3: ' "$W/x.out" || :)
+  wr=$(grep '^r3: ' "$W/x.out" | grep -cE '[=/][0-9]{16,}' || :)
+  if [ "${nl:-0}" -ge 2 ] && [ "${wr:-0}" = 0 ]; then ok "stager restart stats: $nl r3: lines, none wrapped"
+  else bad "stager restart stats: ${nl:-0} r3: lines, ${wr:-0} wrapped $(grep -m1 -E '^r3: .*[=/][0-9]{16,}' "$W/x.out" | cut -c1-160 || :)"; fi
   for s in 1 2; do
     xrest_one "stager restart R=2 TL_D3_MERGE_K=1" TL_D3_R3_W=2 TL_D3_MERGE_K=1 TL_V2_RECHECK=1
   done
