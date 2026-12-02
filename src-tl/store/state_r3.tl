@@ -167,9 +167,15 @@ var sr3_n_early: u64;              // mid-block streams (sr3_early)
 var sr3_n_post: u64;               // roots posted (sr3_post) and read later
 // the pool dropped while the workers run (TL_FULL_R3_DROP: sr3_pool_drop)
 var sr3_drop: u64;                 // TL_FULL_R3_DROP (default 0)
-var sr3_keepm: u64;                // 1: a reader rebuilt the tries: kept for the rest of the process
-var sr3_dropd: u64;                // 1: the pool's pages are freed (the tries are gone until a rebuild)
-var sr3_cxok: u64;                 // 1: the provider's copy of this base is built (sr3_prefork)
+// the tries: Here (the pool holds them; a start with workers drops them),
+// Dropped (the pool's pages freed: gone until a rebuild from the tables),
+// Kept (a reader rebuilt them: kept for the rest of the process)
+enum Sr3Tries {
+    Here,
+    Dropped,
+    Kept,
+}
+var sr3_tries: Sr3Tries;
 var sr3_shr: u64;                  // sr3_share's result at the last fork (0: the pool is shared)
 var sr3_n_drop: u64;               // drops
 var sr3_b_drop: u64;               // the pool bytes in use at the last drop
@@ -507,11 +513,11 @@ fn sr3_share(all: u64) -> u64 {
 // the fork (sr3_fork_skip).
 fn sr3_prefork() -> u64 {
     xpm_ix_build();
-    sr3_cxok = 0;
-    if sr3_drop == 1 && sr3_keepm == 0 && xpm_cx_build() == 0 {
-        sr3_cxok = 1;
-    } else {
-        xpm_cx_off();
+    // the provider's copy, which the workers then answer from (none when
+    // it does not fit: they answer from the tries, and nothing is dropped)
+    xpm_cx_none();
+    if sr3_drop == 1 && sr3_tries != Sr3Tries.Kept {
+        xpm_cx_build();
     }
     sr3_scan();
     sr3_shr = sr3_share(0);
@@ -522,18 +528,20 @@ fn sr3_prefork() -> u64 {
 // copy (xpm_cx_build): the pool's pages freed, the memfd emptied
 // (ftruncate to 0 and back to its size: sr3_memfd) and mapped shared over
 // the pool again up to its high-water mark (sr3_shend), so the range reads
-// zeros. The tries are gone (sr3_dropd) until a rebuild from the tables
+// zeros. The tries are gone (Sr3Tries.Dropped) until a rebuild from the tables
 // (st_compact): every reader of them goes through sr3_mm_root, which
 // rebuilds (sr3_mm_cur: proofs, snapshot images; sr3_cap: the memory cap),
 // and sr3_root rebuilds before it roots through them again.
+// 0 (dropped, or left when the pool is not shared), or 1 when emptying or
+// mapping it failed (sr3_go stops the run: the range may no longer map).
 fn sr3_pool_drop() -> u64 {
-    if sr3_cxok == 0 || sr3_shr != 0 || sr3_shfd == 0 || sr3_shend <= mm_pool {
-        return 1;
+    if xpm_cx_on() == 0 || sr3_shr != 0 || sr3_shfd == 0 || sr3_shend <= mm_pool {
+        return 0;
     }
     sr3_b_drop = wsub(mm_pp, mm_pool);
-    sr3_dropd = 1;
+    sr3_tries = Sr3Tries.Dropped;
     if sr3_memfd(sr3_shfd, mm_map()) == 0 || sr3_mapsh(mm_pool, wsub(sr3_shend, mm_pool), sr3_shfd, 0) != 0 {
-        return sr3_fail(R3Err.Dead);
+        return 1;
     }
     sr3_n_drop = wadd(sr3_n_drop, 1);
     if sr3_n_drop == 1 {
@@ -592,11 +600,11 @@ fn sr3_go() -> u64 {
             sr3_fork_skip(0);
         }
     }
+    if e == 0 && inl == 0 && xpm_cx_on() == 1 {
+        e = sr3_pool_drop();
+    }
     if e != 0 {
         return sr3_fail(R3Err.Dead);
-    }
-    if inl == 0 && sr3_cxok == 1 {
-        sr3_pool_drop();
     }
     sr3_up = 1;
     sr3_bn = 0;
@@ -877,11 +885,11 @@ fn sr3_root() -> u64 {
             // forked over the shared pool: its inserts would be the node's
             return sr3_fail(R3Err.Prod);
         }
-        if sr3_dropd == 1 {
+        if sr3_tries == Sr3Tries.Dropped {
             // the pool was dropped (sr3_pool_drop): the tries from the tables
             sr3_pclear();
             st_compact();
-            sr3_dropd = 0;
+            sr3_tries = Sr3Tries.Here;
         }
         st_root_mm();
         // r3's base: the tries at this root (see "start")
@@ -1060,19 +1068,23 @@ fn sr3_img_ready() -> u64 {
 // without a restart: r3 holds every write the tries took, and its provider
 // reads each storage trie's root node from the account record at each
 // question (xe/xe_r3p_mem.tl xpm_live), since the catch-up moves them.
-// With the pool dropped (sr3_dropd) it rebuilds the tries from the tables
+// With the pool dropped (Sr3Tries.Dropped) it rebuilds the tries from the tables
 // (as for a full catch-up list); a reader's rebuild (reader 1: sr3_mm_cur)
-// keeps them for the rest of the process (sr3_keepm: the workers start
+// keeps them for the rest of the process (Sr3Tries.Kept: the workers start
 // again over the tries and nothing is dropped again), the memory cap's
 // (sr3_cap) drops them again at the restart.
 fn sr3_mm_root(reader: u64) -> u64 {
     sr3_n_cur = wadd(sr3_n_cur, 1);
     st_cp32(bufaddr(sr3_rt), bufaddr(st_rootb));
     let full = 0;
-    if reader == 1 && sr3_dropd == 1 {
-        sr3_keepm = 1;
+    let gone = 0;
+    if sr3_tries == Sr3Tries.Dropped {
+        gone = 1;
+        if reader == 1 {
+            sr3_tries = Sr3Tries.Kept;
+        }
     }
-    if sr3_dropd == 1 || sr3_pfull == 1 || wsub(wsub(mm_pp, mm_pool), mm_gap) > mm_pool_size() / 4 * 3 {
+    if gone == 1 || sr3_pfull == 1 || wsub(wsub(mm_pp, mm_pool), mm_gap) > mm_pool_size() / 4 * 3 {
         full = 1;
     }
     let again = 0;
@@ -1087,7 +1099,9 @@ fn sr3_mm_root(reader: u64) -> u64 {
         sr3_n_rebuild = wadd(sr3_n_rebuild, 1);
         sr3_pclear();
         st_compact();
-        sr3_dropd = 0;
+        if sr3_tries == Sr3Tries.Dropped {
+            sr3_tries = Sr3Tries.Here;
+        }
         st_root_mm();
     } else if sr3_pan > 0 || sr3_psn > 0 {
         sr3_catchup();
@@ -1253,7 +1267,7 @@ fn sr3_pf_run() -> u64 {
 // answers that were not the trie's (the caller fell back to the tries),
 // 16 pool drops (TL_FULL_R3_DROP: sr3_pool_drop), 17 the pool bytes in use
 // at the last, 18 the provider's copy's bytes, 19 its build us, 20 1 once
-// a reader keeps the tries (sr3_keepm).
+// a reader keeps the tries (Sr3Tries.Kept).
 @total fn sr3_stat(k: u64) -> u64 {
     if k == 0 { return sr3_n_roots; }
     if k == 1 { return sr3_n_acct; }
@@ -1275,6 +1289,6 @@ fn sr3_pf_run() -> u64 {
     if k == 17 { return sr3_b_drop; }
     if k == 18 { return xpm_cx_stat(0); }
     if k == 19 { return xpm_cx_stat(1) / 1000; }
-    if k == 20 { return sr3_keepm; }
+    if k == 20 && sr3_tries == Sr3Tries.Kept { return 1; }
     return 0;
 }

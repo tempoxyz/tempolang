@@ -600,11 +600,18 @@ fn xpm_kept(root: XpmNode) -> u64 {
 @insns(28454481574) @span(owner, 32, key, 32, out, 288) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> R3Sum {
     xpm_count(0, 1);
     xpm_gen_ok();
-    if d == 0 || d > 64 {
+    let cx = 0;
+    let ca = R3Sum.Empty;
+    if d >= 1 && d <= 64 && xpm_cxon == 1 && r3_inline == 0 {
+        // from the copy: an inconsistency it met (xpm_cxbad) halts here
+        ca = xpm_cx_sum(st, owner, key, d, out);
+        cx = 1;
+    }
+    if d == 0 || d > 64 || xpm_cxbad != 0 {
         return R3Sum(xpm_bad());
     }
-    if xpm_cxon == 1 && r3_inline == 0 {
-        return xpm_cx_sum(st, owner, key, d, out);
+    if cx == 1 {
+        return ca;
     }
     let root = xpm_root(st, owner);
     xpm_unpack(key);
@@ -721,11 +728,17 @@ fn xpm_kept(root: XpmNode) -> u64 {
 
 @span(owner, 32, key, 32, buf, 917504) fn r3p_leaves(st: u64, owner: u64, key: u64, d: u64, buf: u64, cap: u64) -> u64 {
     xpm_gen_ok();
-    if d == 0 || d > 64 {
+    let cx = 0;
+    let cn = 0;
+    if d >= 1 && d <= 64 && xpm_cxon == 1 && r3_inline == 0 {
+        cn = xpm_cx_leaves(st, owner, key, d, buf, cap);
+        cx = 1;
+    }
+    if d == 0 || d > 64 || xpm_cxbad != 0 {
         return xpm_bad();
     }
-    if xpm_cxon == 1 && r3_inline == 0 {
-        return xpm_cx_leaves(st, owner, key, d, buf, cap);
+    if cx == 1 {
+        return cn;
     }
     let root = xpm_root(st, owner);
     xpm_unpack(key);
@@ -786,7 +799,10 @@ unitless r3p_advance.view "the provider's own view token (disk3: a store generat
 // (the sample key is the question's with nibbles d..b the branch's path).
 // Header, 8 words a trie: 0 first leaf (global), 1 leaves, 2 first branch
 // (global), 3 branches, 4 its directory's offset, 5 k (0: none). Every
-// access is a checked slice of the region (mpt_sl).
+// access is a checked slice of the region (mpt_sl). An inconsistency
+// counts in xpm_cxbad instead of halting where it is found: the build then
+// keeps no copy (the provider answers from the tries), and r3p_sum and
+// r3p_leaves halt with the provider's error after an answer that met one.
 const XPM_CXDIR = 64;             // leaves from which a trie has a directory
 const XPM_CXB = 34359738368;      // the region's bytes (32 GiB of address space, untouched pages free)
 const XPM_LMAX = 1099511627776;   // leaves, branches or directory entries at most (a loop's fuel)
@@ -800,6 +816,7 @@ var xpm_cxr: u64;                 // branches, 48 bytes each
 var xpm_cxsz: u64;                // bytes the last build used
 var xpm_cxns: u64;                // its ns
 var xpm_cxn: u64;                 // builds
+var xpm_cxbad: u64;               // inconsistencies the copy met (a build's: no copy; an answer's: r3p_sum and r3p_leaves halt)
 // the build's cursors: leaves, branches and value bytes so far (global),
 // and the trie's first leaf
 var xpm_cl: u64;
@@ -818,21 +835,33 @@ var xpm_chi: u64;
     return 0;
 }
 
-@span(return, XPM_CXB) fn xpm_cx_s() -> u64 {
+// k bytes of the region from byte i (halts past its end). Without the
+// region (never: the build and the answers run only once it is mapped) an
+// inconsistency, and k bytes of a scratch block.
+var xpm_cxz: [u8; 256];
+@span(return, k) fn xpm_cx_at(i: u64, k: u64) -> u64 {
     if xpm_cxp == 0 {
-        xpm_bad();
+        xpm_cx_err();
+        return mpt_sl(bufaddr(xpm_cxz), 256, 0, k);
     }
-    return xpm_cxp;
+    return mpt_sl(xpm_cxp, XPM_CXB, i, k);
 }
 
-// k bytes of the region at offset off (halts past its end).
-@span(return, k) fn xpm_cx_at(off: u64, k: u64) -> u64 {
-    return mpt_sl(xpm_cx_s(), XPM_CXB, off, k);
-}
-
-// Answers from the tries again (the caller keeps them: sr3_keepm).
-@total fn xpm_cx_off() -> u64 {
+// Answers from the tries again (the caller keeps them: state_r3.tl's
+// Sr3Tries.Kept).
+@total fn xpm_cx_none() -> u64 {
     xpm_cxon = 0;
+    return 0;
+}
+
+// 1 when the processes forked from now on answer from the copy.
+@total fn xpm_cx_on() -> u64 {
+    return xpm_cxon;
+}
+
+// One inconsistency met (xpm_cxbad).
+@total fn xpm_cx_err() -> u64 {
+    xpm_cxbad = wadd(xpm_cxbad, 1);
     return 0;
 }
 
@@ -857,7 +886,7 @@ fn xpm_cx_root(t: u64) -> u64 {
         return st_atrie;
     }
     if t > XPM_DCAP {
-        return xpm_bad();
+        return xpm_cx_err();
     }
     return xpm_dn[t - 1];
 }
@@ -908,13 +937,13 @@ fn xpm_cx_h(t: u64, w: u64) -> u64 {
 // and value bytes into the cursors) or copied (w 1).
 @rec(XPM_REC) fn xpm_cx_r(r: u64, n: u64, pos: u64, w: u64) -> u64 {
     if r == 0 || n == 0 {
-        return xpm_bad();
+        return xpm_cx_err();
     }
     let s = xpm_node(n);
     let t = MmKind(load64(s));
     if t == MmKind.Branch {
         if pos >= 64 {
-            return xpm_bad();
+            return xpm_cx_err();
         }
         if w == 1 {
             let q = xpm_cx_at(wadd(xpm_cxr, wmul(xpm_cb, 48)), 48);
@@ -944,7 +973,7 @@ fn xpm_cx_h(t: u64, w: u64) -> u64 {
     }
     let pl = load64(s + 8 * MM_PL);
     if pl > 64 || pos > 64 - pl {
-        return xpm_bad();
+        return xpm_cx_err();
     }
     if t == MmKind.Ext {
         if w == 1 {
@@ -953,11 +982,11 @@ fn xpm_cx_h(t: u64, w: u64) -> u64 {
         return xpm_cx_r(r - 1, load64(s + 8 * MM_XC), wadd(pos, pl), w);
     }
     if t != MmKind.Leaf || wadd(pos, pl) != 64 {
-        return xpm_bad();
+        return xpm_cx_err();
     }
     let vl = load64(s + 8 * MM_VL);
     if vl == 0 || vl > R3_VMAX {
-        return xpm_bad();
+        return xpm_cx_err();
     }
     if w == 1 {
         xpm_set(mm_at(load64(s + 8 * MM_PA), pl), pl, pos);
@@ -1033,6 +1062,7 @@ fn xpm_cx_dir(t: u64) -> u64 {
 // forked after (xpm_cxon), not in this one's inline engine.
 fn xpm_cx_build() -> u64 {
     xpm_cxon = 0;
+    xpm_cxbad = 0;
     if xpm_cxp == 0 {
         return 1;
     }
@@ -1095,14 +1125,19 @@ fn xpm_cx_build() -> u64 {
         if n != 0 {
             xpm_cx_r(XPM_REC, n, 0, 1);
         }
-        if xpm_cl != wadd(xpm_cx_h(t, 0), xpm_cx_h(t, 1)) {
-            return xpm_bad();
+        if xpm_cxbad != 0 || xpm_cl != wadd(xpm_cx_h(t, 0), xpm_cx_h(t, 1)) {
+            xpm_cxbad = 0;
+            return 1;
         }
         xpm_cx_hset(t, 4, wadd(dob, xpm_cx_h(t, 4)));
         xpm_cx_dir(t);
         t = t + 1;
     }
     store64(xpm_cx_at(wadd(vo, wmul(nl, 8)), 8), xpm_cv);
+    if xpm_cxbad != 0 {
+        xpm_cxbad = 0;
+        return 1;
+    }
     xpm_cxnt = nt;
     xpm_cxsz = end;
     xpm_cxns = wsub(r3s_now(), t0);
@@ -1254,7 +1289,7 @@ fn xpm_cx_lb(l0: u64, a: u64, b: u64, d: u64, want: u64) -> u64 {
         a = wadd(a, 1);
         it = it + 1;
     }
-    xpm_bad();
+    xpm_cx_err();
     return xpm_cx_at(0, 48);
 }
 
@@ -1269,7 +1304,8 @@ fn xpm_cx_lb(l0: u64, a: u64, b: u64, d: u64, want: u64) -> u64 {
         return 0;
     }
     if e >= xpm_cxnt {
-        return xpm_bad();
+        xpm_cx_err();
+        return 0;
     }
     return wadd(e, 1);
 }
@@ -1281,10 +1317,11 @@ fn xpm_cx_val(g: u64) -> u64 {
     let v = xpm_cx_at(wadd(xpm_cxv, wmul(g, 8)), 16);
     let v0 = load64(v);
     let vl = wsub(load64(v + 8), v0);
-    if vl == 0 || vl > R3_VMAX {
-        return xpm_bad();
-    }
     xpm_cvl = vl;
+    if vl == 0 || vl > R3_VMAX {
+        xpm_cvl = 1;
+        xpm_cx_err();
+    }
     return wadd(xpm_cxb, v0);
 }
 
@@ -1308,7 +1345,8 @@ fn xpm_cx_val(g: u64) -> u64 {
         let vo = xpm_cx_val(g);
         let vl = xpm_cvl;
         if vl == 0 || vl > R3_VMAX {
-            return R3Sum(xpm_bad());
+            xpm_cx_err();
+            return R3Sum.Empty;
         }
         pf_w64(out, R3_SB, 0, load64(kp));
         pf_w64(out, R3_SB, 8, load64(kp + 8));
@@ -1327,7 +1365,8 @@ fn xpm_cx_val(g: u64) -> u64 {
     let kz = xpm_cx_key(wadd(g, wsub(c, 1)));
     let b = xpm_cx_lcp(kp, kz);
     if b < d || b >= 64 {
-        return R3Sum(xpm_bad());
+        xpm_cx_err();
+        return R3Sum.Empty;
     }
     let q = xpm_cx_br(t, xpm_clo, b);
     if ((load64(q) >> 6) & 1) == 1 && xpm_canary != 2 {
@@ -1375,14 +1414,14 @@ fn xpm_cx_val(g: u64) -> u64 {
             it = it + 1;
             let k = xpm_lvn;
             if k >= cap || k >= R3_LVCAP {
-                return xpm_bad();
+                return xpm_cx_err();
             }
             let g = wadd(l0, i);
             let kp = xpm_cx_key(g);
             let vo = xpm_cx_val(g);
             let vl = xpm_cvl;
             if vl == 0 || vl > R3_VMAX {
-                return xpm_bad();
+                return xpm_cx_err();
             }
             let e = k * R3_LE;
             pf_w64(buf, XPM_LVB, e, load64(kp));
