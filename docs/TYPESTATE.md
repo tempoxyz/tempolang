@@ -246,7 +246,11 @@ parameter or global, or `sv_st[3]`):
 - after a call: its states joined with the states the callee may store
   there, itself or through its callees (its stored-state summary, mc_mods:
   each function's own `place = Phase.B` stores, then a fixed point over
-  safety.tl's call graph). A callee that stores none (a hook, a counter)
+  safety.tl's call graph, passes taking turns in and against the
+  functions' order). The summary keeps every global place of the program
+  apart, however many (a bit per place, a cell of states per place a
+  function may store; tests/machine ok_many_places, reject_many_places).
+  A callee that stores none (a hook, a counter)
   leaves the place as it was; one that stores only Idle adds Idle. A
   call2 runs either an address-taken function (a name the program uses
   but does not call) or generated code, which cannot name a place (its
