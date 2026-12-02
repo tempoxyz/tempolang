@@ -117,6 +117,8 @@ const D3H_SB = 96000000;            // seen values: D3H_CAP entries * 32
 const D3H_FB = 24000000;            // free seen entries: D3H_CAP * 8
 const D3H_B = 417326592;            // all four
 const D3H_M = 417330688;            // and a 4096-byte header (the builder's words)
+const D3H_MA = 417370112;           // and from the next page boundary, D3HB_O (never punched: d3h_zero's madvise rounds D3H_M up to it), the builder's sync's D3HB_M
+const D3HB_O = 417333248;
 const D3H_QMAX = 3565158;           // 85% of the cells: past this the set is not held
 const D3H_TQB = 402653184;          // the token check's table: 8,388,608 cells of V2Q_E (48), in the builder only
 const D3H_TRB = 192000000;          // its values: the ring's, then the keys it does not name (2 * D3H_RB)
@@ -246,7 +248,7 @@ fn d3h_now() -> u64 {
     return r3s_clock(1) / 1000000;
 }
 
-@span(return, D3H_M) fn d3h_tab() -> u64 {
+@span(return, D3H_MA) fn d3h_tab() -> u64 {
     if d3h_mem == 0 {
         exit(75);
     }
@@ -330,7 +332,7 @@ fn d3h_now() -> u64 {
 // The mapping, before anything forks (sb_store_load).
 fn d3h_init() -> u64 {
     if d3h_mem == 0 {
-        d3h_mem = nd_shm(D3H_M);
+        d3h_mem = nd_shm(D3H_MA);
     }
     if d3hf_mem == 0 {
         d3hf_mem = nd_shm(D3HF_M);
@@ -341,10 +343,9 @@ fn d3h_init() -> u64 {
     if d3h_trv == 0 {
         d3h_trv = nd_shm(D3H_TRB);
     }
-    // the builder's sync (TL_D3H_BSYNC=1, default 0: the owner's walk)
-    if d3hb_mem == 0 {
-        d3hb_mem = nd_shm(D3HB_M);
-    }
+    // the builder's sync (TL_D3H_BSYNC=1, default 0: the owner's walk):
+    // its words past the tables' (d3hb_tab)
+    d3hb_mem = d3h_mem;
     d3hb_on = d3_env_num(bufaddr(d3hb_k_on), 13, 0, 0);
     d3hb_lag = d3_env_num(bufaddr(d3hb_k_lag), 11, 16, 0);
     d3h_tok = D3hTok.No;
@@ -2353,8 +2354,9 @@ fn d3hf_step0() -> u64 {
 // answers once S reaches the adoption's epoch (every eviction made without
 // the limit came before it: d3hb_r).
 //
-// The mapping (d3hb_mem, mapped at d3h_init before anything forks; never
-// punched): a 4096-byte header, then the ring.
+// The words (d3hb_tab: D3HB_M bytes from the page boundary past the
+// tables' D3H_M in their mapping, made at d3h_init before anything forks;
+// never punched): a 4096-byte header, then the ring.
 //   the owner: 0 head (requests published) | 8 Q | 16 F | 24 LW
 //   the builder: 64 BB | 72 GB | 80 failed (1 the seen set no longer fits,
 //     2 a request it cannot read) | 88 chunks | 96 indices synced | 104
@@ -2373,7 +2375,7 @@ const D3HB_RE = 32;                 // a request's bytes
 const D3HB_M = 36864;               // the header and D3HB_RN requests
 const D3HB_C = 256;                 // ring indices a chunk syncs at most
 
-var d3hb_mem: u64;
+var d3hb_mem: u64;                  // d3h_mem once mapped (d3h_init): the words are past the tables'
 var d3hb_on: u64;                   // TL_D3H_BSYNC (default 0; 1 the builder syncs)
 var d3hb_lag: u64;                  // TL_D3H_LAG (default 16 blocks)
 var d3hb_k_on: [u8; 16] = "TL_D3H_BSYNC=";
@@ -2401,11 +2403,10 @@ var d3hb_hs2: [u8; 32];
 var d3hb_vo: [u8; 32];
 var d3hb_vn: [u8; 32];
 
+// (in the tables' mapping, past the page d3h_zero's punch of D3H_M bytes
+// ends in)
 @span(return, D3HB_M) fn d3hb_tab() -> u64 {
-    if d3hb_mem == 0 {
-        exit(75);
-    }
-    return d3hb_mem;
+    return mpt_sl(d3h_tab(), D3H_MA, D3HB_O, D3HB_M);
 }
 
 @span(return, 4096) fn d3hb_hdr() -> u64 {
@@ -2809,13 +2810,13 @@ fn d3h_bfall() -> u64 {
 // later request has it). The limit lets go of exactly those claims, so a
 // builder that skipped an index or published S ahead of what it synced is
 // caught here, not only when an evicted key's miss comes back (exit 75,
-// "state_disk3: nonce bsync differs at index I path P"). 1, or 0 when the
-// tables went off.
+// "state_disk3: nonce bsync differs at ring I", or "at seen of I"). 1, or
+// 0 when the tables went off.
 var d3hb_ck: u64;                   // the owner: requests checked
 
 var d3hb_nck: u64;                  // and indices
-var d3hb_m_ck: [u8; 48] = "state_disk3: nonce bsync differs at index ";
-var d3hb_m_ck1: [u8; 8] = " path ";
+var d3hb_m_ck: [u8; 48] = "state_disk3: nonce bsync differs at ring ";
+var d3hb_m_ck1: [u8; 48] = "state_disk3: nonce bsync differs at seen of ";
 fn d3h_bchk() -> u64 {
     if d3h_check == 0 {
         return 1;
@@ -2907,27 +2908,13 @@ fn d3h_bchk1(i: u64, s: u64) -> u64 {
     return 1;
 }
 
-// x and y the same 32 bytes, else the message for index i and path, and a
-// halt (75).
+// x and y the same 32 bytes, else the message for index i's path (1 its
+// ring value, 2 its hash's seen value) and a halt (75, d3h_same).
 @span(x, 32, y, 32) fn d3h_bchk_eq(x: u64, y: u64, i: u64, path: u64) -> u64 {
-    if v3t_eq32(x, 32, 0, y, 32, 0) == 1 {
-        return 0;
+    if path == 1 {
+        return d3h_same(x, y, bufaddr(d3hb_m_ck), wadd(i, 1));
     }
-    d3h_puts(bufaddr(d3hb_m_ck), 48);
-    put_num(i);
-    d3h_puts(bufaddr(d3hb_m_ck1), 8);
-    put_num(path);
-    // the committed value's low word, the tables', S
-    put(32);
-    put_num(d3h_be64(x));
-    put(32);
-    put_num(d3h_be64(y));
-    put(32);
-    put_num(d3hb_rd(144));
-    put(10);
-    flush();
-    exit(75);
-    return 0;
+    return d3h_same(x, y, bufaddr(d3hb_m_ck1), wadd(i, 1));
 }
 
 // After an eviction: the most slot entries one pass kept for the limit.
