@@ -1,7 +1,7 @@
 // v3_r3p_dst.tl: store/r3.tl's roots over store/v3_r3p.tl (its provider over
 // datadir v2) against store/v2.tl's own roots (tests/store/v3_r3p.sh).
 //
-//   v3_r3p_dst SEED BASE BLOCKS BUCKET R PATH RESTART [CANARY [BIG [PF [OFF]]]]
+//   v3_r3p_dst SEED BASE BLOCKS BUCKET R PATH RESTART [CANARY [BIG [PF [OFF [EVICT]]]]]
 //
 // A datadir v2 (a file at PATH, or the simulated device when PATH is 0)
 // grows BASE blocks of random contents (RP_NA accounts with up to RP_NS
@@ -27,7 +27,13 @@
 // reader epoch (the merger reuses pages their view names), 6 a kept leaf's
 // hashed reference off by a bit (store/v3_r3p.tl v3p_crefs); each must fail.
 // OFF: the provider's v3p_pmode (store/v3_r3p.tl: 3 as before its kept
-// buckets).
+// buckets). EVICT 1 (forked workers): after every block whose finalize
+// moved v2's generation, r3 evicts (store/r3.tl r3_evict, one idle close)
+// with that generation as the workers' view and the close of the block its
+// pages hold (v2_blk), as disk3's stager names them; the workers' kept
+// buckets must not outlive the view they were read from. Canary 7
+// (store/v3_r3p.tl: r3p_advance keeps the kept bucket) must fail. Prints
+// " ev=" (evictions asked) and " evtries=" (tries freed).
 
 const RP_NA = 160;
 const RP_NS = 600;
@@ -54,6 +60,9 @@ var rp_v2ns: u64;               // v2_root_pending's time, summed
 var rp_r3ns: u64;               // r3's close to root, summed (writes streamed as staged)
 var rp_big: u64;                // BIG: every block's writes x 8
 var rp_pfr: u64;                // pages the workers' read-ahead read (PF 1; printed " pf=")
+var rp_ev: u64;                 // EVICT: evictions asked
+var rp_sbb: [u8; 4096];         // EVICT: the superblock of v2's generation
+var rp_evt: u64;                // and the tries the workers freed (r3_wstat 24)
 var rp_words: [u8; 128] = "v3_r3p_dst seed=| blocks=| roots=| sums=| leafreads=| restarts=| v2rootus=| r3rootus=| fail=|";
 
 fn rp_word(k: u64) -> u64 {
@@ -336,6 +345,8 @@ fn main() -> u64 {
     // the next page's tag, unchecked) must fail
     r3_config_pf(rp_arg(10, 0));
     v3p_pmode = rp_arg(11, 0);
+    let evict = rp_arg(12, 0);
+    let egen = v2_gen;
     let file = 0;
     if argc() > 6 {
         let pn = rp_argv(6);
@@ -406,6 +417,24 @@ fn main() -> u64 {
         rp_ok(v2_eq32(root, root3), 35);
         rp_roots = wadd(rp_roots, 1);
         rp_ok(v2_finalize(b) == 0, 36);
+        // EVICT: the pages of generation v2_gen hold block m (its
+        // superblock's word 24, as the stager reads it: node/
+        // state_disk3_stx.tl d3x_gen_note), whose root r3 gave at close
+        // m - base - 1; evict at that close with this generation
+        if evict != 0 && r != 0 && v2_gen != egen {
+            let sb = bufaddr(rp_sbb);
+            if v2d_read((v2_gen % 2) * 4096, sb, 4096) == 0 && pf_r64(sb, 4096, 16) == v2_gen {
+                let m = pf_r64(sb, 4096, 24);
+                if m > base && m <= b {
+                    let ec = wsub(wsub(m, base), 1);
+                    if ec <= k {
+                        r3_evict(r3_prod(0), ec, wadd(k, 1), 1, v2_gen);
+                        rp_ev = wadd(rp_ev, 1);
+                    }
+                }
+                egen = v2_gen;
+            }
+        }
         b = b + 1;
         k = k + 1;
         if rp_fail != 0 {
@@ -415,6 +444,7 @@ fn main() -> u64 {
     let pw = 0;
     while pw < r && pw < 16 fuel 16 {
         rp_pfr = wadd(rp_pfr, r3_wstat(pw, 32));
+        rp_evt = wadd(rp_evt, r3_wstat(pw, 24));
         pw = pw + 1;
     }
     rp_stop();
@@ -436,6 +466,8 @@ fn main() -> u64 {
     rp_word(7);
     put_num(rp_r3ns / 1000);
     put(32); put('p'); put('f'); put('='); put_num(rp_pfr);
+    put(32); put('e'); put('v'); put('='); put_num(rp_ev);
+    put(32); put('e'); put('v'); put('t'); put('r'); put('i'); put('e'); put('s'); put('='); put_num(rp_evt);
     rp_word(8);
     put_num(rp_fail);
     put(10);
