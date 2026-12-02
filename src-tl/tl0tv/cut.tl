@@ -1295,16 +1295,59 @@ var tvc_ufrel: [u64; 320];
     return tvt_bnot(tvc_lt[q]);
 }
 
-// Cut c's path-condition candidates from source path s's decisions (again
-// standing when c is reached anew).
+// Like other candidate invariants, a guessed literal must hold on every
+// incoming edge (tvc_cutmis); a counterexample can drop it (tvc_drop).
+@total fn tvc_lit_add(c: u64, t: u64, v: u64) -> u64 {
+    let r = tvc_nlit;
+    if r < TVC_LIT {
+        tvc_lc[r] = c;
+        tvc_lt[r] = t;
+        tvc_lv[r] = v & 1;
+        tvc_la[r] = 1;
+        tvc_nlit = r + 1;
+    }
+    return 0;
+}
+
+// Keep terms over immutable arguments and entry memory (version 0).
+// Each cut has its own memory versions and fresh local variables.
+@rec(8) fn tvc_input_term(dep: u64, t: u64) -> u64 {
+    let op = tvt_op(t);
+    if op == TO_K {
+        return 1;
+    }
+    if op == TO_VAR {
+        return tvt_v(t) < TVM_V_REG;
+    }
+    if dep == 0 {
+        return 0;
+    }
+    if op == TO_LD8 || op == TO_LD64 {
+        return tvt_v(t) == 0 && tvc_input_term(dep - 1, tvt_a(t));
+    }
+    if op < TO_ADD || op > TO_ITE {
+        return 0;
+    }
+    let b = tvt_b(t);
+    let c = tvt_c(t);
+    return tvc_input_term(dep - 1, tvt_a(t))
+        && (b == 0 || tvc_input_term(dep - 1, b))
+        && (c == 0 || tvc_input_term(dep - 1, c));
+}
+
+// Cut c's candidates: source path s's decisions and standing literals
+// of the segment it came from (for example a callee's unchecked span).
 @total fn tvc_lits(c: u64, s: u64) -> u64 {
     if s >= 16384 {
         return 0;
     }
     let q0 = 0;
-    while q0 < tvc_nlit && q0 < TVC_LIT fuel TVC_LIT {
+    let n0 = tvc_nlit;
+    while q0 < n0 && q0 < TVC_LIT fuel TVC_LIT {
         if tvc_lc[q0] == c {
             tvc_la[q0] = 0;
+        } else if tvc_lc[q0] == tvc_seg && tvc_la[q0] != 0 && tvc_input_term(8, tvc_lt[q0]) {
+            tvc_lit_add(c, tvc_lt[q0], tvc_lv[q0]);
         }
         q0 = q0 + 1;
     }
@@ -1313,13 +1356,8 @@ var tvc_ufrel: [u64; 320];
     let k = 0;
     while k < n && k < TVC_LITC fuel TVC_LITC {
         let x = wadd(o, k);
-        let r = tvc_nlit;
-        if x < TVP_PCPOOL && r < TVC_LIT {
-            tvc_lc[r] = c;
-            tvc_lt[r] = tvp_poolt[x];
-            tvc_lv[r] = tvp_poolv[x] & 1;
-            tvc_la[r] = 1;
-            tvc_nlit = r + 1;
+        if x < TVP_PCPOOL {
+            tvc_lit_add(c, tvp_poolt[x], tvp_poolv[x]);
         }
         k = k + 1;
     }

@@ -72,6 +72,11 @@ fn wf_state_run() -> u64 {
                 let prefix = wf_field(5); let n = wf_strlen(prefix);
                 if n == 0 || n > 64 { wf_die(1); }
                 wf_hex(prefix, n); wf_need(block, addr, prefix);
+            } else if wf_tag('x') || wf_tag('y') {
+                // node/state_store.tl's ws_dbg_acct: the written accounts
+                // and slots of an account whose trie lacked nodes, printed
+                // with every unavailable root (reference.sh's awk kept only
+                // the state_unavailable lines)
             } else { wf_die(1); }
         }
         it = it + 1;

@@ -37,17 +37,17 @@ theorem src (s : State) (x : Word) (hdep : s.depth + 1 ≤ maxDepth) :
 
 /-! ## The machine -/
 
-def code : Code := [(4217775, Insn.push (Operand.reg 5), 1),
- (4217776, Insn.movMR (Operand.reg 5) 4, 3),
- (4217779, Insn.aluMI AluOp.sub (Operand.reg 4) 0x0000000000000010#64, 7),
- (4217786, Insn.movMR (Operand.mem 5 (-8#64)) 0, 7),
- (4217793, Insn.movRM 0 (Operand.mem 5 (-8#64)), 7),
- (4217800, Insn.bswap 0, 3),
- (4217803, Insn.jmp 5, 5),
- (4217808, Insn.movImm 0 0x0000000000000000#64, 5),
- (4217813, Insn.movMR (Operand.reg 4) 5, 3),
- (4217816, Insn.pop 5, 1),
- (4217817, Insn.ret, 1)]
+def code : Code := [(4217751, Insn.push (Operand.reg 5), 1),
+ (4217752, Insn.movMR (Operand.reg 5) 4, 3),
+ (4217755, Insn.aluMI AluOp.sub (Operand.reg 4) 0x0000000000000010#64, 7),
+ (4217762, Insn.movMR (Operand.mem 5 (-8#64)) 0, 7),
+ (4217769, Insn.movRM 0 (Operand.mem 5 (-8#64)), 7),
+ (4217776, Insn.bswap 0, 3),
+ (4217779, Insn.jmp 5, 5),
+ (4217784, Insn.movImm 0 0x0000000000000000#64, 5),
+ (4217789, Insn.movMR (Operand.reg 4) 5, 3),
+ (4217792, Insn.pop 5, 1),
+ (4217793, Insn.ret, 1)]
 
 set_option maxRecDepth 100000 in
 theorem decode_eq : decodeAll [Gen.w_bswap.seg] = some code := by decide
@@ -55,7 +55,7 @@ theorem decode_eq : decodeAll [Gen.w_bswap.seg] = some code := by decide
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 100000 in
 theorem run (ms : MState) (sp ra : Nat) (x : Word)
-    (hrip : ms.rip = 4217775) (hsp : ms.regs rsp = BitVec.ofNat 64 sp)
+    (hrip : ms.rip = 4217751) (hsp : ms.regs rsp = BitVec.ofNat 64 sp)
     (hsp1 : 24 ≤ sp) (hsp2 : sp + 16 < 2 ^ 64) (hra2 : ra < 2 ^ 64)
     (hra : ms.mem.read64 sp = BitVec.ofNat 64 ra) (hx : ms.regs rax = x) :
     ∃ ms', exec code 10 ms = some ms' ∧ ms'.rip = ra ∧ ms'.regs rax = bswap64 x ∧
@@ -101,7 +101,7 @@ theorem refines : Gen.w_bswap.obligation E := by
   have hx : ms.regs rax = x := by
     rw [Args, if_pos (by simp)] at hargs
     simpa [argReg] using hargs 0 (by simp)
-  have hrip : ms.rip = 4217775 := by
+  have hrip : ms.rip = 4217751 := by
     simp only [List.head?_cons, Option.map_some, Option.some.injEq, Gen.w_bswap.seg] at hstart
     exact hstart.symm
   obtain ⟨ms', hex, hrip', hrax, hrsp, hregs, hmem'⟩ :=
