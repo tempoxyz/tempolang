@@ -704,7 +704,7 @@ var rq_en: [u64; 64];
 // The guards inside the loop never fire (i + 1 < d = n - 4 and o < nb <= max)
 // and state those bounds for the checker.
 var rq_hex_digits: u64;
-@span(a, n, dst, max) @pre(n <= 268435456) fn rq_hex(a: u64, n: u64, dst: u64, max: u64) -> u64 {
+@span(a, n, dst, max) @pre(n <= 268435456) @ensures(result <= max when result != 4294967295) fn rq_hex(a: u64, n: u64, dst: u64, max: u64) -> u64 {
     if n < 4 {
         return 4294967295;
     }

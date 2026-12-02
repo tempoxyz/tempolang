@@ -3172,10 +3172,10 @@ fn dx_cancel(sender20: u64, id: u64) -> PcStatus {
 // The generated pairKey's witness (node abi pair_key witness key =
 // pair_key_of host np_dex_pk_key), its tokens at a and a + 32:
 // compute_book_key, keccak(token_a || token_b), into pair_key_of: token_b
-// at b + 32 first, then token_a's word over its leading zeros (np_tw(45)
-// and np_tw(46) are adjacent scratch words).
+// at b + 32 first, then token_a's word over its leading zeros (scratch
+// words 45 and 46 of np_w_buf, as np_tw(45) and np_tw(46): one 64-byte span).
 @total @span(a, 256) fn np_dex_pk_key(a: u64) -> PcStatus {
-    let b = np_tw(45);
+    let b = bufaddr(np_w_buf) + 32 * 45;
     w_to_be(b + 20, 0, a + 32);
     w_to_be(b, 0, a);
     keccak256(b + 12, 40, bufaddr(tlg_stablecoin_dex_node_in_pair_key_of));
