@@ -165,7 +165,7 @@ mutant() {
 mkdir -p "$OUT/m3" "$OUT/m4" "$OUT/m5"
 mutant 3 's/(return sr3_fail\(R3Err\.Seq\);\n    \}\n)    if sr3_wait\(\) == 1 \{\n        sr3_cap\(\);\n    \}\n/$1/'
 mutant 4 's/(    sr3_stream1\(1\);\n(    \/\/[^\n]*\n)*)    st_tgen = wadd\(st_tgen, 1\);\n/$1/'
-mutant 5 's/    if st_root_ok == 2 \{\n        st_cp32\(bufaddr\(st_rootb\)/    if st_root_ok != 1 {\n        st_cp32(bufaddr(st_rootb)/'
+mutant 5 's/    if st_root_ok == RootCache.Posted \{\n        st_cp32\(bufaddr\(st_rootb\)/    if st_root_ok != RootCache.Fresh {\n        st_cp32(bufaddr(st_rootb)/'
 # Canary 7: the tries' catch-up without stopping r3's workers first (the
 # pool they read written under them): the pool's generation
 # (store/state_r3.tl sr3_pool_w, xe/xe_r3p_mem.tl xpm_gen_ok) must stop the

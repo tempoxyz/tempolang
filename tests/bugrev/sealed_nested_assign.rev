@@ -7,7 +7,7 @@
 class=checker-unsound
 fix="tl0c sealed values through nested blocks (2026-11-29)"
 file=exec/tx.tl
-edit='s/(    let chain = tz_chain_ok\(\);\n    if chain == 0 \{\n        return TxErr.Other;\n    \}\n)/$1    if tz_rpc == 0 {\n        chain = tz_chain_ok();\n    }\n/'
+edit='s/(    let chain = tz_chain_ok\(\);\n    if chain == 0 \{\n        return TxErr.Other;\n    \}\n)/$1    if tz_rpc == TzRpc.Block {\n        chain = tz_chain_ok();\n    }\n/'
 build=validator
 expect=116
 at='tz_apply\(v, chain'

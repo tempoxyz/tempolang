@@ -1,0 +1,9 @@
+fn sum8 line 5 cost 562949953421317 traps 4 unproven 0 raw 0 @total
+fn tail line 15 cost 562949953421321 traps 7 unproven 2 raw 0 @total
+fn main line 20 cost 2 traps 1 unproven 0 raw 0 @total
+site 17 kind 2
+site 17 kind 19
+violation 65 line 17
+violation 65 line 17
+summary fns 3 bounded 3 recursive 0 unbounded 0 bound_attr 0 total_attr 3 traps 12 unproven 2 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 2 inferred 0 dropped 0
+region: 1 raw sites and 2 additions proven, 1 call sites checked, 0 functions with requirements, 0 of 1 span arguments proven

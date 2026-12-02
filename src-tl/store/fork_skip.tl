@@ -20,7 +20,7 @@
 //       failed).
 //   fks_fork(on)
 //       on 1: MADV_DONTFORK of each listed mapping, on 0: MADV_DOFORK
-//       (through mm_fork_idle: store/mpt_mem.tl's madvise in an in-memory
+//       (through mm_fork_idle: store/mpt_mem_fork.tl's madvise in an in-memory
 //       build; node/state_disk3.tl's over disk3 advises nothing, so the
 //       child forks with them there). Returns the mappings advised.
 //   fks_n(), fks_at(q), fks_len(q)

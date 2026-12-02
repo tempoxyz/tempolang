@@ -184,14 +184,20 @@ var fk_rt_code: [u64; FK_NRT];
 var fk_rt_hash: [CodeHash; FK_NRT];
 var fk_rt_buf: [u64; FK_NRT];     // runtime id's decode buffer (fk_rt_alloc)
 var fk_rt_hb: [u64; FK_NRT];      // and its 32-byte code hash
-var fk_rt_ready: u64;
+// The runtimes' buffers are allocated (Ready) or not yet (Unset).
+machine FkRtReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var fk_rt_ready: FkRtReady;
 
 // The runtimes' buffers, on first use or at startup (node/handler.tl
 // hd_static_init): arena blocks, untouched until fk_runtime decodes into
 // them, which stays on first use (the block that installs the runtimes).
 @once fn fk_rt_alloc() -> u64 {
-    if fk_rt_ready == 0 {
-        fk_rt_ready = 1;
+    if fk_rt_ready == FkRtReady.Unset {
+        fk_rt_ready = FkRtReady.Ready;
         let id = 0;
         while id < FK_NRT fuel FK_NRT {
             // an id past ZR_MAX keeps no buffer: fk_runtime halts on it first

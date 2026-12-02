@@ -20,9 +20,9 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
-## disk3 all-cold (gascost S1) at 75 and 100 GiB, TL_D3_R3_PROV 3, and 0 against 3 at 100 GiB (2026-12-02), UNVERIFIED
+## disk3 all-cold (gascost S1) at 75 and 100 GiB, TL_D3_R3_PROV 3, and 0 against 3 at 100 GiB (2026-12-02): 75 GiB Rust-replayed, 100 GiB UNVERIFIED
 
-**At 100 GiB, all-cold S1 includes a median of 4,392 tx/s with TL_D3_R3_PROV=0, against 2,469 with PROV=3 (+78%, 3 of 3 interleaved pairs on one box). PROV=3 restarts r3 10 times a run, and its p99 block is 4.9 s. PROV=0 doesn't restart r3, and its p99 is 604-855 ms. At 75 GiB, PROV=3 includes 3,048 tx/s with 8 restarts a run. No row here is Rust-replayed.**
+**At 100 GiB, all-cold S1 includes a median of 4,392 tx/s with TL_D3_R3_PROV=0, against 2,469 with PROV=3 (+78%, 3 of 3 interleaved pairs on one box). PROV=3 restarts r3 10 times a run, and its p99 block is 4.9 s. PROV=0 doesn't restart r3, and its p99 is 604-855 ms. At 75 GiB, PROV=3 includes 3,048 tx/s with 8 restarts a run, and Rust tempo 1.19.0 + rr_patch replayed every chain block by block. The 100 GiB rows are not Rust-replayed.**
 
 Method: scripts/engine/gascost/run.sh setup, then arms 3 (S1: WORKLOAD=cold LOAD_AMOUNT=1, 50k offered, one txgen pipe, 2,000 senders, 120 s), COLD=1, MEM_CAP=24G, CPUS=0-7, VERIFY=0, on m4-metal-large in AMS. The disk3 bundle was packed at the run's head (TL_SYMS=1). 75 GiB: main 2440f074d, gate 4,059-4,060 MHz, TL_D3_R3_PROV=3. 100 GiB: main 613b538c8, gate 4,060-4,061 MHz, with two arms added to run.sh on the box only (S1 with TL_D3_R3_PROV=3, and with 0), alternated and rotated each round. Every run is valid, with oom 0.
 
@@ -39,9 +39,13 @@ Method: scripts/engine/gascost/run.sh setup, then arms 3 (S1: WORKLOAD=cold LOAD
   - A PROV=0 block holds about twice the transactions, so it spends about half the reveal time per transaction.
   - The 75 GiB runs printed no r3 line.
 - **Against the 75 GiB PROV=0 row of 4,518 tx/s (98bf7a5)**: that row has a different commit and box, so this isn't an A/B.
-- **Why unverified**:
-  - 100 GiB: Rust 1.19.0's import of bloat100gf (dump sha256 5bae52e2...) was still computing its state root after 104 min on a 2 h box, so no 100 GiB base exists. The chains, the genesis, the finalized heights and the node logs are kept with a SHA256SUMS manifest for a later replay.
-  - 75 GiB: a second box regenerated bloat75gf on XFS (dump sha256 188029a5..., equal) and imported it into stock Rust 1.19.0 in 79.3 min, and check-base --root passed (base_trie_ok=root). But each replay's block 1 (no transactions) ran a whole MerkleExecute: 35% after 13 min, with reth's ETA another 23 min. So the box's 2 h ran out before any chain was replayed. The cause: the replay binary, labelled rr_patch 1a29b37a9babbef6, holds no TEMPO_RR_INCREMENTAL. Its reth was compiled without the patch by a build cache that ignored the patched checkout, so it ran as stock 1.19.0. rust_replay.sh now refuses such a binary. The chains are kept, and their replay with a rebuilt binary is pending.
+- **75 GiB verified**: a second box regenerated bloat75gf on XFS (dump sha256 188029a5..., equal) and imported it into Rust 1.19.0 in 80.1 min, and check-base --root passed (stored-trie root 0x7c6b173d... equal, 256 sampled leaves, base_trie_ok=root). rr_patch 1a29b37a9babbef6 was built on that box with plain cargo (binary sha256 9c4f1cc808a270a8, TEMPO_RR_INCREMENTAL present). The three chains replayed in parallel, each all_ok with its tip hash equal to the chain's:
+  - run 1: 364 of 364 blocks, 385,571 txs, 1,008 s.
+  - run 2: 363 of 363 blocks, 382,544 txs, 965 s.
+  - run 3: 364 of 364 blocks, 386,512 txs, 1,008 s.
+  - An earlier attempt used a binary whose reth a build cache had compiled without the patch, so it ran as stock 1.19.0 (a whole MerkleExecute per block) and ran out of box time; #1116 makes rust_replay.sh refuse such a binary.
+- **Why 100 GiB is unverified**:
+  - Rust 1.19.0's import of bloat100gf (dump sha256 5bae52e2...) was still computing its state root after 104 min on a 2 h box, so no 100 GiB base exists. The chains, the genesis, the finalized heights and the node logs are kept with a SHA256SUMS manifest for a later replay.
 
 ## disk3 against Rust tempo at 10 GiB public-mix: the four PF knobs with r3 at W=8 and PROV=0, the row of record at main 99ef35108, Rust-replayed (2026-12-02)
 
@@ -620,6 +624,63 @@ scripts/engine/xe_box.sh d3run, one bundle (pack.sh STATE_FILES=xe XE_COLD=disk3
 | **TL_X3_COV=1 c1 / c2** | 52,767 / 52,528 | 3.20M / 3.20M | **0.75 s (0.235) / 0.71 s (0.222)** | **0.99M (0.31) / 0.95M (0.30)** | 2,995,904 / 2,998,289 | 0.25 s / 0.24 s | **293-300** / 423-427 ms |
 
 The remaining fill is the blocks before coverage holds (the feeder's 46 windows, one a block; coverage from about block 50 on, x3r_cov=1 in 239-240 XP lines) and the slots between the tables' pointer and the tip each window reads on L. A correctness run (w14chk, 30 s, TL_X3_STRICT=1 TL_X3R_CHECK=1 TL_D3H_CHECK=1) read every one of 2,289,664 installed slots back from the node at the tip: all equal (x3r_bad=0), Rust all_ok over 125 blocks. The full validator's replay of these disk3 chains stops at block 1, the known block-0 header gap above.
+## disk3 merge-I/O switches at 100 GiB on main with TL_V2_NRUN=1 (2026-12-01): the warm gain is gone, defaults stay off
+
+**On main with the packed Nonce run on by default, off's warm tx/s is 57,955 and JOIN, RDCH and FADV together give 57,309, so the +25% below came from the per-page Nonce rewrite that TL_V2_NRUN=1 replaced. The switches still cut device reads ~65% (362 -> 127 B/tx cold) and the stager's warm finalize time 33% (29.5 -> 19.7 s). Cold tx/s is 56,012 against 58,294, within the run spread.** UNVERIFIED: no Rust replay was run. Rows are valid under the memory rule of de9119278 (no OOM, peak anon+shmem 74.4-77.1%). One m4-metal-large in AMS (EPYC 9254, server sv_owPOapy8K0B4x), clock gate 4,059-4,060 MHz. mio_ab.sh, one build at 14a526f7 (main 8c015f9b + the switches), bloat100gf, the same settings as below, N=3 interleaved. Medians, cold / warm:
+
+| metric | off | JOIN+RDCH+FADV |
+|---|---|---|
+| tx/s | 58,294 / 57,955 (warm 50,350-58,734) | 56,012 / 57,309 (warm 46,071-57,559) |
+| seal us/tx | 0.82 / 3.76 | 1.05 / 3.73 |
+| stager warm: finalize s summed, longest entry ms | 29.5, 5,198 | 19.7, 2,248 |
+| merge median ms | 2,981 / 3,288 | 2,952 / 3,298 |
+| merge CPU us/tx (ms a merged layer over the run) | 6.87 / 5.83 (128-133) | 7.01 / 6.16 (125-135) |
+| device read B/tx | 362 / 601 | 127 / 200 |
+| device write B/tx | 2,873 / 2,702 | 2,916 / 2,642 |
+| datadir after the phases (from 64.09 GB) | 81.3-82.0 GB | 81.1-81.6 GB |
+
+## disk3 merge-I/O switches at 100 GiB before TL_V2_NRUN: all three on, then each alone, bloat100gf at 150k (2026-12-01; UNVERIFIED, superseded above)
+
+**With JOIN, RDCH and FADV all on, warm included tx/s rose 46,058 -> 57,464 (+25%; every on run above every off run) and the stager's longest warm entry fell from 11.0 s to 0.55 s. Unverified: no Rust replay was run. These runs predate TL_V2_NRUN=1 (the packed Nonce run, now the default), so both arms rewrote the Nonce owner page by page.** Rows are valid under the memory rule of de9119278: no OOM, peak anon+shmem 74.8-77.6% of MEM_CAP. One m4-metal-large in AMS (EPYC 9254, server sv_dexA0qr88NlQV, performance governor), clock gate 4,060 MHz before every run. scripts/engine/mio_ab.sh, one build at 5d959ef6 (main ad30a07a + the switches), bloat100gf (64.09 GB imported), MEM_CAP=24G, CPUS=0-7, TXGEN_PIPES=4, TXGEN_CPUS=8-23, 90 s cold then 90 s warm, N=3 interleaved, TL_D3X_LOG=1. Medians, cold / warm.
+
+| metric | off | all on |
+|---|---|---|
+| tx/s | 55,162 / 46,058 (warm 39,286-48,931) | 55,677 / 57,464 (warm 56,620-58,049) |
+| seal us/tx | 1.39 / 5.98 | 1.24 / 3.87 |
+| stager warm: finalize s summed, longest entry ms, gaps over 1 s, ring waits | 62.5, 11,022, 11, 3,621 | 21.8, 548, 3, 0 |
+| merge median ms | 3,454 / 5,635 | 3,732 / 4,684 |
+| merge CPU us/tx | 7.42 / 3.69 | 7.75 / 8.37 |
+| device read B/tx | 468 / 1,406 | 143 / 282 |
+| device write B/tx | 3,418 / 3,616 | 3,245 / 3,038 |
+| refault_file (M) | 2.3-2.6 | 0.55-0.81 |
+| datadir after the phases | 84.1-84.6 GB | 83.6-83.8 GB |
+
+- Each switch alone, a second interleaved A/B on the same box and import right after the first (N=3, not interleaved with off): FADV 54,194 / 49,700 tx/s (device reads 180 / 732 B/tx, warm seal 10.09 us/tx); JOIN 56,003 / 52,114 (warm seal 7.86, ring waits 0). Neither alone reaches all three together. RDCH has no arm of its own.
+- Merge CPU: warm us/tx doubles with all on (3.69 -> 8.37), but over each whole run it is 121-145 ms a merged layer off against 165-168 on, with 20% more layers merged (564-583 against 433-554). A layer carries more transactions at the higher rate (25-29 MB written a layer off, 31 on). So most of the warm jump is merges keeping up inside the window, which off's merges did not (its ring waits). Cold, where neither arm lags, merge CPU is +4% (7.42 -> 7.75). Per layer it is JOIN 131-140 ms and FADV 112-132.
+- Before any default: the same arms on current main with TL_V2_NRUN=1 in both, and a Rust 1.19.0 replay of one chain per arm (the two-box method), or at 75 GiB if 100 GiB's import does not fit a box.
+
+## disk3 merge-I/O switches, one at a time against off, bloat75gf at 150k (2026-12-01): no default changes
+
+**At 75 GiB and 150k offered no switch moves included tx/s past the run-to-run spread (off's warm runs span 53.7-64.5k), so all three stay off. FADV (POSIX_FADV_RANDOM on state.v2) cuts device reads 55-65% and major faults ~10x. JOIN (page join under half full) cuts warm seal 52%, FS pages written per slot written 9-25% and the datadir's growth 7%, for 9-14% more merge CPU.** Rows are valid under the memory rule of de9119278: no OOM, peak anon+shmem 74.9-76.6% of MEM_CAP; file cache met memory.max. tx/s is UNVERIFIED: no Rust replay was run. One m4-metal-large in AMS (EPYC 9254, server sv_dmkONWdyo5jL1, performance governor), clock gate 4,059-4,060 MHz before every run. scripts/engine/mio_ab.sh used one build of the landed switches at 4826b3bb (main ad30a07a + JOIN, RDCH, FADV), bloat75gf, MEM_CAP=24G, CPUS=0-7, TXGEN_PIPES=4, TXGEN_CPUS=8-23, 90 s cold then 90 s warm, N=3 interleaved, TL_D3X_LOG=1. Medians, cold / warm.
+
+| metric | off | TL_V2_JOIN=1 | TL_V2_FADV=1 |
+|---|---|---|---|
+| tx/s | 58,321 / 58,775 | 57,997 / 59,840 | 57,700 / 61,671 |
+| seal us/tx | 0.98 / 3.54 | 0.84 / 1.69 | 0.98 / 7.85 |
+| stager: finalize s summed, longest gap ms | 37.8, 9,138 / 41.9, 7,923 | 37.7, 8,379 / 41.8, 12,450 | 37.0, 9,113 / 24.0, 2,090 |
+| merge median ms | 3,430 / 5,102 | 3,777 / 4,732 | 3,422 / 4,917 |
+| merge CPU us/tx | 7.04 / 6.95 | 8.05 / 7.59 | 7.55 / 7.47 |
+| merge bytes written / tx | 1,528 / 1,547 | 1,547 / 1,374 | 1,668 / 1,776 |
+| FS pages written per slot written | 0.140 / 0.164 | 0.127 / 0.123 | 0.141 / 0.165 |
+| device read B/tx | 269 / 1,931 | 239 / 981 | 122 / 682 |
+| device write B/tx | 3,399 / 3,535 | 3,273 / 3,094 | 3,501 / 3,321 |
+| major faults (run), refault_file (M) | 268-433, 3.4-3.7 | 80-96, 1.6-1.8 | 32, 1.6-2.1 |
+| datadir after the phases (from 48.25 GB) | 80.7-81.5 GB | 78.7-79.0 GB | 79.6-80.1 GB |
+
+- FADV's warm seal rose (3.54 -> 7.85 us/tx, one 37 ms seal) while the stager's warm finalize time fell 43% and its longest gap went from 7.9 s to 2.1 s. That needs a profile before FADV is a default.
+- TL_V2_RDCH (readers keep unchanged index chunks) was not given its own arm: on the Hand it reads 38-62% fewer chunk pages per view advance. At 75 GiB a merge's ~175k random page rewrites touch ~67% of ~156k chunks, so the model expects at most ~33% fewer.
+- An earlier box the same day (one m4-metal-large in FRA, server sv_dexA0qobz5lQV, wip/mio-all 362fb018, scored under the old memory rule and not re-scorable: no anon+shmem samples) ran all switches together with batched merge reads (TL_V2_MRB) and the warmer off. Warm tx/s fell 57,766 -> 50,892. Its N=2 split put that on MRB without the warmer (warm merges 7.5 s against 5.8 s): MRB's ring missed ~40% and the plan phase's reads were not batched, so MRB was parked and is not on main.
+- Tiered or LSM merges were evaluated, not built: at this size a merge takes ~1.1M transactions and the Nonce owner's pages are saturated, so tiers gain nothing. The model and counts are on wip/mio-tier.
 
 ## xe at 400k asked: the baseline row of record at 401256e05, two-box, Rust-replayed (2026-11-30)
 

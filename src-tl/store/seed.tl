@@ -19,7 +19,13 @@
 @deterministic;
 
 var st_seed_v: u64;
-var st_seed_done: u64;
+// set once and never cleared (docs/TYPESTATE.md "Machines")
+machine SeedOnce {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var st_seed_done: SeedOnce;
 var st_seed_rnd: [u8; 16];
 var st_seed_path: [u8; 16] = "/dev/urandom";
 var st_seed_tsr: [u8; 16];
@@ -38,16 +44,16 @@ var st_seed_tsm: [u8; 16];
 // tests: the seed st_seed64 returns from now on.
 fn st_seed_pin(s: u64) -> u64 {
     st_seed_v = s;
-    st_seed_done = 1;
+    st_seed_done = SeedOnce.Ready;
     return 0;
 }
 
 fn st_seed64() -> u64 {
-    if st_seed_done == 1 {
+    if st_seed_done == SeedOnce.Ready {
         return st_seed_v;
     }
     st_seed_v = st_seed_draw();
-    st_seed_done = 1;
+    st_seed_done = SeedOnce.Ready;
     return st_seed_v;
 }
 

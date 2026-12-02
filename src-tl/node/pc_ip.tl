@@ -23,7 +23,13 @@
 
 const IP_FAIL = 0xffffffffffffffff;
 
-var ip_inited: u64;
+// ip_init's one-time setup: Cold until ip_init ran, Ready after.
+machine IpInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var ip_inited: IpInit;
 var ip_o: [u8; 32];  // parsed address: 4 octets (V4) or 16 (V6); 16..19 an IPv4 tail
 var ip_port: u64;
 var ip_scope: u64;
@@ -31,13 +37,21 @@ var ip_seg: [u8; 64]; // 8 IPv6 groups, 8 bytes each
 var ip_tl: [u8; 64];  // the groups after "::", 8 bytes each
 var ip_nv: u64;      // ip_num: the value read
 var ip_gn: u64;      // ip_groups: groups read
-var ip_g4: u64;      // ip_groups: 1 when an IPv4 tail ended them
+// How ip_groups ended: V6 groups only, or a V4 tail.
+machine IpTail {
+    V6, V4;
+    V6 -> V4;
+    V4 -> V4;
+
+    * -> V6;
+}
+var ip_g4: IpTail;      // ip_groups: 1 when an IPv4 tail ended them
 
 @total @once fn ip_init() -> u64 {
-    if ip_inited == 1 {
+    if ip_inited == IpInit.Ready {
         return 0;
     }
-    ip_inited = 1;
+    ip_inited = IpInit.Ready;
     return 0;
 }
 
@@ -142,7 +156,7 @@ var ip_g4: u64;      // ip_groups: 1 when an IPv4 tail ended them
 // most limit of them: the index past them, the count in ip_gn and whether
 // an IPv4 tail ended them in ip_g4.
 @total @span(p, l, dst, 64) @pre(l <= 16777216 && limit <= 8) fn ip_groups(p: u64, i: u64, l: u64, dst: u64, limit: u64) -> u64 {
-    ip_g4 = 0;
+    ip_g4 = IpTail.V6;
     let t = ip_ob();
     let k = 0;
     while k < limit fuel 8 {
@@ -158,7 +172,7 @@ var ip_g4: u64;      // ip_groups: 1 when an IPv4 tail ended them
                 store64(dst + 8 * k, load8(t + 16) * 256 + load8(t + 17));
                 store64(dst + 8 * k + 8, load8(t + 18) * 256 + load8(t + 19));
                 ip_gn = k + 2;
-                ip_g4 = 1;
+                ip_g4 = IpTail.V4;
                 return j;
             }
         }
@@ -194,7 +208,7 @@ var ip_g4: u64;      // ip_groups: 1 when an IPv4 tail ended them
     i = ip_groups(p, i, l, seg, 8);
     let hs = ip_gn;
     if hs < 8 {
-        if ip_g4 == 1 {
+        if ip_g4 == IpTail.V4 {
             return IP_FAIL;              // no IPv4 part before "::"
         }
         i = ip_char(p, i, l, 58);

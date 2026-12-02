@@ -11,6 +11,6 @@
 class=capacity
 fix="fix(exec) trace frames and account table, 2026-11-30"
 file=exec/trace.tl
-edit='s/        tr_fdrop = 1;\n        tr_over = 1;\n        if tr_skip < TR_MAXF \{\n            tr_skip = tr_skip \+ 1;\n        \}\n        return 0;/        rt_fatal(91);\n        return 0;/'
+edit='s/        tr_fdrop = TrFdrop.Dropped;\n        tr_over = TrOver.Over;\n        if tr_skip < TR_MAXF \{\n            tr_skip = tr_skip \+ 1;\n        \}\n        return 0;/        rt_fatal(91);\n        return 0;/'
 test='sh scripts/meter.sh --halts-in src-tl/exec/trace.tl:tr_enter 3'
 want='tr_enter has [0-9]+ halt sites, more than 3'

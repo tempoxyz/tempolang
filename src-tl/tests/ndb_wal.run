@@ -1,0 +1,3 @@
+# The NDB WAL ring's edges (tests/ndb_wal.tl): a full ring refused, a dropped
+# record never replayed after a wrap.
+$B/ndbwal1

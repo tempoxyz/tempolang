@@ -123,7 +123,13 @@ var pb_k: u64;                     // pr_sel[0..pb_k) emitted
 var pb_t: Millis;                  // the last emit (ms)
 var pb_tf: Millis;                 // the last part out (ms)
 var pb_si: u64;                    // vg_bp_si then
-var pb_cfg: u64;
+// TL_BP_CUT and TL_BP_SPEC: Cold until pb_conf read them, Ready after.
+machine PbCfg {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var pb_cfg: PbCfg;
 var pb_cut: u64;                   // TL_BP_CUT
 // This stream may be cut (TL_BP_CUT): On until its first part is out.
 machine PbForce {
@@ -242,8 +248,8 @@ fn pb_start(view: View, ts_ms: Millis) -> u64 {
 
 // TL_BP_CUT and TL_BP_SPEC, read once.
 fn pb_conf() -> u64 {
-    if pb_cfg == 0 {
-        pb_cfg = 1;
+    if pb_cfg == PbCfg.Cold {
+        pb_cfg = PbCfg.Ready;
         pb_cut = imp_env(bufaddr(pb_k_cut), 10, 0);
         pb_spec_on = imp_env(bufaddr(pb_k_spec), 11, 1);
         pb_spdrop = imp_env(bufaddr(pb_k_spdrop), 13, 0);

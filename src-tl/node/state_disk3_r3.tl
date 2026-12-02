@@ -59,7 +59,9 @@
 // ms, default 30000; 0: no warm-up; d3s_warm), TL_D3_WARM_BG (1: the open
 // posts the warm-up and goes on; default 0), TL_D3_R3_PROV (the provider's
 // v3p_pmode: 3, the default, the provider before kept buckets; 0 kept
-// buckets and branch answers, off by default: docs/engine/r3.md).
+// buckets and branch answers, off by default: docs/engine/r3.md),
+// TL_D3_R3_RVA (1: the block-begin prefetch's keys go to r3 as reveal-only
+// hints, d3s_rva_*; 0, the default: none).
 // Exits: 74 an r3 call failed (a worker died or halted), 73 a root r3 gave
 // differs from v2's for the same finalized block, 95 the capture is full.
 
@@ -83,6 +85,7 @@ enum D3sProd {
     Evict,             // d3s_evict
     Feed,              // d3sf_send
     Prof,              // d3s_post (TL_D3_R3_PROF)
+    Hint,              // d3s_rva_acct, d3s_rva_slot, d3s_rva_batch
 }
 
 var d3s_on: u64;
@@ -172,6 +175,7 @@ var d3s_n_xcatch: u64;             // records the catch-ups streamed
 var d3s_xo: [u8; 192];             // a catch-up op
 var d3s_xh: [u8; 128];             // its entry's header
 var d3s_k_st: [u8; 16] = "TL_D3_R3_STATS=";
+var d3s_xow: [u8; 32];             // keccak of the Nonce precompile's address (r3_config_xown)
 var d3s_k_wm: [u8; 16] = "TL_D3_R3_WARM=";
 var d3s_wm: u64;                   // the warm-up: 0 off, else ms the store's open waits for it (TL_D3_R3_WARM)
 var d3s_wo: [u8; 32];              // the Nonce precompile's hashed address
@@ -186,7 +190,14 @@ var d3s_k_wbg: [u8; 16] = "TL_D3_WARM_BG=";
 // is off until an N=3 bench-box A/B on the row config wins.
 var d3s_k_prov: [u8; 16] = "TL_D3_R3_PROV=";
 var d3s_wbg: u64;                  // 1: the open posts the warm-up and does not wait (TL_D3_WARM_BG)
-var d3s_wpend: u64;                // 1: a background warm-up not seen done yet (d3s_warm_poll)
+// A background warm-up: none pending, or posted and not seen done yet
+// (d3s_warm_poll).
+machine D3sWarm {
+    Idle, Pending;
+    Idle -> Pending | Idle;
+    Pending -> Idle | Pending;
+}
+var d3s_wpend: D3sWarm;
 var d3s_wt0: u64;                  // when it was posted (ns)
 var d3s_m_wbg: [u8; 48] = "state_disk3: r3 warm-up in the background\n";
 var d3s_m_wbd: [u8; 48] = "state_disk3: r3 warm-up done (background) ms ";
@@ -301,6 +312,7 @@ fn d3s_pins() -> u64 {
         }
         w = w + 1;
     }
+    d3n_rebase();
     d3s_np = 0;
     d3s_top = V3T_NONE;
     d3s_fins = 0;
@@ -327,7 +339,7 @@ fn d3s_warm(wait: u64) -> u64 {
         // the first closes need not wait for it) and d3s_warm_poll says when
         // it finished
         d3s_wt0 = r3s_now();
-        d3s_wpend = 1;
+        d3s_wpend = D3sWarm.Pending;
         d3_say(bufaddr(d3s_m_wbg), 42);
         flush();
         return 0;
@@ -346,13 +358,13 @@ fn d3s_warm(wait: u64) -> u64 {
 // Between blocks (state_disk3.tl d3_idle): a background warm-up's end
 // reported once (its time from the open's post).
 fn d3s_warm_poll() -> u64 {
-    if d3s_wpend != 1 || d3s_up != 1 {
+    if d3s_wpend != D3sWarm.Pending || d3s_up != 1 {
         return 0;
     }
     if r3_warm_done() == 0 {
         return 0;
     }
-    d3s_wpend = 0;
+    d3s_wpend = D3sWarm.Idle;
     d3s_wok = 1;
     d3_say(bufaddr(d3s_m_wbd), 46);
     put_num(wsub(r3s_now(), d3s_wt0) / 1000000);
@@ -455,6 +467,7 @@ fn d3s_start() -> u64 {
         r3_config_split_remote(1);
     }
     r3_config_tail(d3s_env(bufaddr(d3s_k_tail), 14, n, 0), d3s_env(bufaddr(d3s_k_tailh), 15, n, 0));
+    d3s_rva = d3s_env(bufaddr(d3s_k_rva), 13, n, 0) & 1;
     d3s_evk = d3s_env(bufaddr(d3s_k_evk), 15, n, 0);
     d3sf_on = d3s_env(bufaddr(d3sf_k), 8, n, 0);
     d3s_evall = d3s_env(bufaddr(d3s_k_eva), 15, n, 0);
@@ -470,6 +483,15 @@ fn d3s_start() -> u64 {
     d3sf_can = d3t_sf_can();
     // an "r3:" line of root timings every that many roots (0: none)
     r3_stat_every = d3s_env(bufaddr(d3s_k_st), 15, n, 0);
+    // with it, the Nonce precompile's storage trie's share of the workers'
+    // work on that line (nx=; store/r3.tl r3_config_xown), before r3 starts
+    // (mode 1, Stat; mode 2, Ext, is NDB's: docs/engine/ndb.md)
+    st_keccak256(bufaddr(d3h_naddr), 20, bufaddr(d3s_xow));
+    let xmode = 0;
+    if r3_stat_every != 0 {
+        xmode = 1;
+    }
+    r3_config_xown(xmode, bufaddr(d3s_xow));
     // the warm-up's wait at open, ms (0: no warm-up)
     d3s_wm = d3s_env(bufaddr(d3s_k_wm), 14, n, 30000);
     // 1: the open does not wait for it (default 0 until a box A/B)
@@ -479,12 +501,87 @@ fn d3s_start() -> u64 {
     d3_rc(v2_given_settle(), 8);
     // the bucket records' arena (once: a run path maps nothing)
     d3s_bk_init();
+    // TL_D3_NDB=1: the Nonce precompile's database and its root worker, and
+    // r3 told its storage is external (node/state_disk3_ndb.tl), before r3
+    // forks
+    d3_rc(d3n_open(bufaddr(d3_path)), 40);
     d3s_go();
     d3_say(bufaddr(d3s_m_on), 40);
     put_num(d3s_nw);
     d3_say(bufaddr(d3s_m_mib), 24);
     put_num(d3s_mib);
     put(10);
+    return 0;
+}
+
+// --- reveal ahead (TL_D3_R3_RVA; off by default) ----------------------------------
+// The keys the block-begin prefetch selects (node/state_disk3_pfb.tl
+// d3_prefetch: every key v3k derived, held by the table or read, and each
+// read slot's owner) go to r3 as reveal-only hints (store/r3.tl r3_hint)
+// before the block runs, so r3's workers reveal their paths, and read the
+// provider's pages for them, while it executes rather than when its
+// records arrive. A hint changes no value and no root at any position r3
+// holds (a reveal only expands a stub into the base's content, which a
+// prefix r3 never wrote still has), so it needs no sync, no capture and no
+// feed rule (D3sFeed counts the bytes it forwards, not ring records); only
+// r3's producer sends them, with forked workers (a forked child's
+// prefetch, d3pf_rd_txs, sends none), and a full ring drops them rather
+// than wait. The hashed keys come from the table's caches (v3t_ahk,
+// v3t_shs) for held keys and from the batch's own hashing (v3p_hkp,
+// v3p_hsp) for the rest: no keccak of its own beyond the caches' misses.
+var d3s_k_rva: [u8; 16] = "TL_D3_R3_RVA=";
+var d3s_rva: u64;                  // TL_D3_R3_RVA (0, the default: no hints)
+var d3s_hz: [u8; 32];              // an account hint's owner (unused: zero)
+var d3s_hda: [u64; 64];            // owners hinted in this prefetch call: account entry + 1, at entry % 64
+var d3s_hdg: [u64; 64];            //   and the call (d3s_hgen) that hinted it
+var d3s_hgen: u64;                 // prefetch calls that sent hints
+
+// 1 when this prefetch call sends hints (a new call for the owners' dedupe).
+fn d3s_rva_begin() -> u64 {
+    if d3s_rva != 1 || d3s_up != 1 || d3s_inl == 1 || r3_isprod() == 0 {
+        return 0;
+    }
+    d3s_hgen = wadd(d3s_hgen, 1);
+    return 1;
+}
+
+// Held account entry e's path (once a call).
+fn d3s_rva_acct(e: u64) -> u64 {
+    if e == 0 {
+        return 0;
+    }
+    let i = e & 63;
+    if d3s_hda[i] == wadd(e, 1) && d3s_hdg[i] == d3s_hgen {
+        return 0;
+    }
+    d3s_hda[i] = wadd(e, 1);
+    d3s_hdg[i] = d3s_hgen;
+    return r3_hint(r3_prod(D3sProd.Hint), 0, bufaddr(d3s_hz), v3t_ahk(e));
+}
+
+// Held slot entry s's path, and its owner's.
+fn d3s_rva_slot(s: u64) -> u64 {
+    let a = v3t_sacct(s);
+    if a == 0 {
+        return 0;
+    }
+    d3s_rva_acct(a);
+    return r3_hint(r3_prod(D3sProd.Hint), 1, v3t_ahk(a), v3t_shs(s));
+}
+
+// The prefetch batch's keys j < m (store/v3_pf.tl; its run hashed them).
+fn d3s_rva_batch(m: u64) -> u64 {
+    let p = r3_prod(D3sProd.Hint);
+    let j = 0;
+    while j < m && j < V3P_CAP fuel V3P_CAP {
+        let k = v3p_kind(j);
+        if k == V3pKey.Acct {
+            r3_hint(p, 0, bufaddr(d3s_hz), v3p_hkp(j));
+        } else if k == V3pKey.Slot {
+            r3_hint(p, 1, v3p_hkp(j), v3p_hsp(j));
+        }
+        j = j + 1;
+    }
     return 0;
 }
 
@@ -542,17 +639,22 @@ fn d3s_rebuild(e: u64) -> u64 {
         d3_kpop_to(d3_kprefix());
         // the stager's store at the committed head (node/state_disk3_stx.tl)
         d3x_sync();
-        let t = v2_slots_iter(v3t_aaddr(e));
-        let k = bufaddr(d3s_k);
-        let v = bufaddr(d3s_v);
-        let hs = bufaddr(d3s_hs);
-        let it = 0;
-        while it < 4294967296 && v2_next(t, k, v) == 1 fuel 4294967296 {
-            v2_next_hs(hs);
-            d3s_r3slot(p, hk, hs, v);
-            it = it + 1;
+        if d3n_is(v3t_aaddr(e)) == 1 {
+            // the Nonce precompile's slots are its own database's (TL_D3_NDB)
+            d3n_rebuild(p, hk);
+        } else {
+            let t = v2_slots_iter(v3t_aaddr(e));
+            let k = bufaddr(d3s_k);
+            let v = bufaddr(d3s_v);
+            let hs = bufaddr(d3s_hs);
+            let it = 0;
+            while it < 4294967296 && v2_next(t, k, v) == 1 fuel 4294967296 {
+                v2_next_hs(hs);
+                d3s_r3slot(p, hk, hs, v);
+                it = it + 1;
+            }
+            v2_slots_end(t);
         }
-        v2_slots_end(t);
     }
     // and every slot of it the current path wrote, at its visible value
     let ep = v3t_stamp_new();
@@ -1614,6 +1716,7 @@ fn d3s_xrestart() -> u64 {
         // r3 holds nothing above the entries: the next sync streams the
         // whole kept path (as d3s_pins resets it for a restart over the
         // pages)
+        d3n_rebase();
         d3s_np = 0;
         d3s_top = V3T_NONE;
         d3s_fins = 0;
@@ -1922,7 +2025,21 @@ fn d3s_keep(x: u64) -> u64 {
         if k0 >= 64 {
             return 0;
         }
+        // TL_D3X_SEALNB=1: an entry that might wait for the stager's ring
+        // is not built here; the slot is not kept, so its commit roots it
+        // again and builds its entry from staging (d3s_fin), as a refused
+        // keep does (node/state_disk3_stx.tl d3x_snb_fits)
+        if d3x_snb_fits(x, srn, rec, d3s_cbn) == 0 {
+            d3x_kq[x] = D3X_NONE;
+            d3x_n_snbref = wadd(d3x_n_snbref, 1);
+            d3s_n_krefused = wadd(d3s_n_krefused, 1);
+            return 0;
+        }
+        let w0 = d3x_wns;
+        d3x_at = D3xAt.Seal;
         d3x_kq[x] = d3x_build(d3x_pub(3), x, d3s_cbn, srn, rec, d3_orootp(x));
+        d3x_at = D3xAt.Other;
+        d3x_sealed(w0);
         d3_kept[k0] = x;
         d3_nk = k0 + 1;
         d3_n_keeps = wadd(d3_n_keeps, 1);
@@ -2003,7 +2120,9 @@ fn d3s_fin(x: u64) -> u64 {
         // the stager stages and finalizes it (node/state_disk3_stx.tl)
         v3t_store_ahead(v3t_own(D3Site.Store));
         let xp = d3x_pub(4);
+        d3x_at = D3xAt.Commit;
         let q = d3x_build(xp, x, d3s_cbn, srn, 1, bufaddr(d3s_fr));
+        d3x_at = D3xAt.Other;
         d3x_publish(xp, q, wadd(v3t_epoch, 1), bufaddr(d3s_fr));
         d3x_n_fpub = wadd(d3x_n_fpub, 1);
         return 0;

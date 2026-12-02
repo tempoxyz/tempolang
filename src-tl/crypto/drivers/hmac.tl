@@ -20,14 +20,6 @@ var hd_o7: [u8; 32];
 var hd_prk: [u8; 32];
 var hd_x: [u8; HD_OCAP];
 
-// The k bytes at the last rest of the n at m (k <= rest <= n).
-@span(m, n) fn hd_piece(m: u64, n: u64, rest: u64, k: u64) -> u64 {
-    if rest > n || k > rest {
-        return 0;
-    }
-    return hm_update(m + (n - rest), k);
-}
-
 @span(key, kl, m, n, o, 32)
 fn hd_pieces(key: u64, kl: u64, m: u64, n: u64, piece: u64, o: u64) -> u64 {
     hm_begin(key, kl);
@@ -36,12 +28,16 @@ fn hd_pieces(key: u64, kl: u64, m: u64, n: u64, piece: u64, o: u64) -> u64 {
     while p < n && it < MAX_SRC fuel MAX_SRC {
         it = it + 1;
         let rest = n - p;
-        let k = piece;
-        if rest < piece {
-            k = rest;
+        if rest >= piece {
+            hm_update(m + p, piece);
+        } else {
+            hm_update(m + p, rest);
         }
-        hd_piece(m, n, rest, k);
-        p = p + k;
+        if rest >= piece {
+            p = p + piece;
+        } else {
+            p = n;
+        }
     }
     return hm_end(o);
 }

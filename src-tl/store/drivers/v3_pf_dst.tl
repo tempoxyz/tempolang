@@ -310,9 +310,9 @@ fn pd_check(n: u64) -> u64 {
         // (kept under the knob: old tags meet reused ids more often)
         v2_pc_clear();
     }
-    v3p_nopc = 0;
+    v3p_nopc = V3pPcache.Use;
     if pd_below(4) == 0 {
-        v3p_nopc = 1;
+        v3p_nopc = V3pPcache.Bypass;
     }
     v3p_warm = pd_below(2);
     let e0 = v3p_vepoch();
@@ -484,7 +484,7 @@ fn pd_torn(n: u64) -> u64 {
 fn main() -> u64 {
     // every given-roots merge checks the bucket records it would take
     // (store/v2_root.tl's self-check)
-    v2g_selfcheck = 1;
+    v2g_selfcheck = V2gCheck.Every;
     let seed = pd_arg(1, 1);
     let blocks = pd_arg(2, 40);
     let bucket = pd_arg(3, 2);

@@ -11139,14 +11139,15 @@ fn sf_check0_run() -> u64 {
     return 0;
 }
 
-// Whether the NUL-terminated argument at a is "check0".
-@span(a, 8) fn sf_is_check0(a: u64) -> u64 {
+// Whether the NUL-terminated argument at a is the NUL-terminated word at w:
+// tlc's subcommands check0 (sf_cmd), infer0 (in_cmd) and meter0 (mt_w).
+@span(a, 8, w, 8) fn sf_arg_is(a: u64, w: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
-        if load8(a + i) != sf_cmd[i] {
+        if load8(a + i) != load8(w + i) {
             return 0;
         }
-        if sf_cmd[i] == 0 {
+        if load8(w + i) == 0 {
             return 1;
         }
         i = i + 1;

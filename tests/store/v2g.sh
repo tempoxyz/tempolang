@@ -12,7 +12,9 @@
 # popped and reopens (r3 restarted over the pages with the layers streamed,
 # store/v3_r3p.tl v3p_catchup) and restarts every few blocks, and pinned
 # (no bucket records and no restart at a depth change, so the workers'
-# reader epochs outlive many merges and adoptions). Then the
+# reader epochs outlive many merges and adoptions), and once with the
+# workers' advances reloading only the changed index chunks
+# (TL_V2_RDCH=2, store/v2.tl v2rc_*). Then the
 # canary: the 20th finalization's given root off by a bit must be caught (a
 # merge's root check or the reopen's).
 # Usage: sh tests/store/v2g.sh [SEEDS] [BLOCKS]
@@ -25,11 +27,11 @@ T=${TMPDIR:-/tmp}/tl-store-v2g.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-L="src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl"
+L="src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/ndb_ck_none.tl $S/v2_nrun.tl"
 # shellcheck disable=SC2086
-"$TLC" build0 $L $S/v2_sim.tl $S/v2_wal_sim.tl $S/v2_sim_batch.tl src-tl/xe/xe_sys.tl $S/r3_sys.tl $S/r3.tl $S/v3_r3p.tl $S/drivers/v2g_dst.tl -o "$T/sim" >/dev/null || { echo "v2g build (simdisk) FAILED"; exit 1; }
+"$TLC" build0 $L $S/v2_sim.tl $S/v2_wal_sim.tl $S/v2_sim_batch.tl src-tl/xe/xe_sys.tl $S/r3_sys.tl $S/r3.tl $S/r3x_none.tl $S/v3_r3p.tl $S/drivers/v2g_dst.tl -o "$T/sim" >/dev/null || { echo "v2g build (simdisk) FAILED"; exit 1; }
 # shellcheck disable=SC2086
-"$TLC" build0 $L $S/v2_file.tl $S/v2_wal_file.tl $S/uring.tl $S/v2_file_batch.tl src-tl/xe/xe_sys.tl $S/r3_sys.tl $S/r3.tl $S/v3_r3p.tl $S/drivers/v2g_dst.tl -o "$T/file" >/dev/null || { echo "v2g build (file) FAILED"; exit 1; }
+"$TLC" build0 $L $S/v2_file.tl $S/v2_wal_file.tl $S/uring.tl $S/v2_file_batch.tl src-tl/xe/xe_sys.tl $S/r3_sys.tl $S/r3.tl $S/r3x_none.tl $S/v3_r3p.tl $S/drivers/v2g_dst.tl -o "$T/file" >/dev/null || { echo "v2g build (file) FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 fail=0
 LAST=
@@ -62,6 +64,10 @@ while [ "$s" -le "$SEEDS" ]; do
         # pin fails its checksum)
         one "file r3 R=$r seed $s bucket $b pinned" "$T/file" $s 8 "$BLOCKS" $b "$T/state.v2" 1 $r 0 0 0 400 0 1
     done
+    # r3's workers' generation epochs (v2e_advance_gen, readers that load
+    # every TT page) reloading only the index chunks the merges rewrote,
+    # every kept chunk compared with its page (TL_V2_RDCH=2, store/v2.tl)
+    one "file r3 R=2 seed $s TL_V2_RDCH=2" env TL_V2_RDCH=2 "$T/file" $s 8 "$BLOCKS" 2 "$T/state.v2" 1 2 0 0
     s=$((s + 1))
 done
 echo "$LAST"
