@@ -310,14 +310,11 @@ var d3x_ksx: [u8; 16] = "TL_V2_SHX=";
 // child on main 44da217aa: +5.0% tx/s (docs/REAL_STATE.md). Without xe's
 // intake the validator reads the store itself, so the union stays there.
 var d3x_kvscan: [u8; 16] = "TL_D3X_VSCAN=";
-// TL_D3X_VSMAX (with TL_D3X_VSCAN=2): the layer searches between two of
-// L's views past which a view counts as missing often; 8 such views in a
-// row and L keeps a union again (store/v2_delta.tl v2l_rd_scan_auto).
-// Box A/B (bloat1gf, 40k offered, cold 60 s, N=3): public-mix
-// (79% of transactions in the general segment) 8,327 -> see the PR;
-// tip20 (99.9% hot) unchanged, never switched
+// TL_D3X_VSMAX (with TL_D3X_VSCAN=2, default 2048): L's layer searches a
+// view, averaged, past which L keeps a union again (store/v2_delta.tl
+// v2l_rd_scan_auto)
 var d3x_kvsmax: [u8; 16] = "TL_D3X_VSMAX=";
-const D3X_VSMAX = 256;
+const D3X_VSMAX = 2048;
 var d3x_kxsrc: [u8; 16] = "TL_XE_SRC=";
 var d3x_vscan: u64;
 // TL_V2_RDLEAN (default 1 with xe's intake, TL_XE_SRC=1, else 0; 0 off,

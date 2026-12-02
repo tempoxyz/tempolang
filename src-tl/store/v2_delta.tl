@@ -106,8 +106,7 @@ var v2l_nscan: u64;               // the layer searches its reads made (v2l_acct
 var v2l_scan_at: u64;             // v2l_nscan at its last view
 var v2l_scan_max: u64;            // v2l_rd_scan_auto's limit (0: none)
 var v2l_scan_back: u64;           // 1 once a view took the union back (v2l_rd_scan_auto)
-var v2l_scan_run: u64;            // the views in a row that came after more than v2l_scan_max searches
-const V2L_SCAN_K = 8;             // that many views in a row take the union back
+var v2l_scan_avg: u64;            // the searches a view, averaged (each view's weight 1/8)
 
 @halts("halt primitive: stops the process") fn v2l_halt(code: u64) -> ! {
     exit(code);
@@ -384,12 +383,9 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
         return 1;
     }
     if v2l_rscan == 1 && v2l_scan_max != 0 {
-        if wsub(v2l_nscan, v2l_scan_at) > v2l_scan_max {
-            v2l_scan_run = wadd(v2l_scan_run, 1);
-        } else {
-            v2l_scan_run = 0;
-        }
-        if v2l_scan_run >= V2L_SCAN_K {
+        let a = v2l_scan_avg;
+        v2l_scan_avg = wadd(wsub(a, a / 8), wsub(v2l_nscan, v2l_scan_at) / 8);
+        if v2l_scan_avg > v2l_scan_max {
             // v2l_rd_scan_auto: the reads miss too often for a search per
             // layer: the union from here on (rebuilt below)
             v2l_rscan = 0;
@@ -469,13 +465,14 @@ fn v2l_rd_scan() -> u64 {
     return 1;
 }
 
-// v2l_rd_scan, until the reads miss often: after V2L_SCAN_K views in a
-// row each taken after more than max layer searches since the one before
-// (v2l_nscan), the reader keeps a union from then on, as one that never
+// v2l_rd_scan, until the reads miss often: once the layer searches a view
+// (v2l_nscan between two views), averaged with each view's weight 1/8,
+// pass max, the reader keeps a union from then on, as one that never
 // scanned (v2l_view_set rebuilds it, and the reads after use it). A burst
-// of misses in a block or two does not count (a hot-heavy load's: 2 views
-// in a row at most, its median 3 searches a view; a load that mostly runs
-// xe's general segment: 146-203 views in a row, its median ~2,300-2,900). A reader whose misses are rare keeps the
+// of misses in a block or two does not move the average far: on bloat1gf
+// at 40k offered a hot-heavy load (tip20) peaked at 705 with a median of
+// 3 searches a view, a load that mostly runs xe's general segment
+// (public-mix) at 12,000-13,100, past 2,048 at its first busy blocks. A reader whose misses are rare keeps the
 // scan's cheap view advances; one whose every read misses (xe over disk3
 // on a load that mostly runs the general segment: each miss then searched
 // every live layer) stops paying a search per layer per read. 1 on.
@@ -484,7 +481,7 @@ fn v2l_rd_scan_auto(max: u64) -> u64 {
     if r == 1 {
         v2l_scan_max = max;
         v2l_scan_at = v2l_nscan;
-        v2l_scan_run = 0;
+        v2l_scan_avg = 0;
     }
     return r;
 }
