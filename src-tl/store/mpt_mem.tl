@@ -1050,7 +1050,7 @@ var mm_pf_code: u64;
 }
 
 // madvise(2) of [at, at + len) with advice adv.
-@trusted("madvise(2): 14 (MADV_HUGEPAGE), 22 (MADV_POPULATE_READ) and 23 (MADV_POPULATE_WRITE) of pool pages, and of store/state.tl's tables, slabs and overlay, keep them mapped with their contents (a hint, or the pages faulted in); 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), and of the pool, tables and slabs store/state.tl mapped at its fixed range around forks of processes that read no state (mm_fork_idle), and of the whole private mappings store/state_r3.tl sr3_scan found in /proc/self/maps (start and length as listed) around forks of r3's workers, which never read them (sr3_fork_skip), so they stay mapped in every process that reads them") fn mm_madv(at: u64, len: Len, adv: u64) -> u64 {
+@trusted("madvise(2): 14 (MADV_HUGEPAGE), 22 (MADV_POPULATE_READ) and 23 (MADV_POPULATE_WRITE) of pool pages, and of store/state.tl's tables, slabs and overlay, keep them mapped with their contents (a hint, or the pages faulted in); 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), and of the pool, tables and slabs store/state.tl mapped at its fixed range around forks of processes that read no state (mm_fork_idle), and of the whole private mappings store/state_r3.tl sr3_scan found in /proc/self/maps (start and length as listed) around forks of r3's workers, which never read them (sr3_fork_skip), and those store/fork_skip.tl fks_scan listed around the fork of the NDB root worker, which never reads them, and DOFORK again of store/mpt.tl's scratch stack within them, which it reads (store/ndb_root.tl ndr_skip), so they stay mapped in every process that reads them") fn mm_madv(at: u64, len: Len, adv: u64) -> u64 {
     if adv != 10 && adv != 11 && adv != 14 && adv != 22 && adv != 23 {
         exit(81);
     }
@@ -1094,23 +1094,10 @@ fn mm_fork_skip(on: u64) -> u64 {
     return 0;
 }
 
-// Around the forks of processes that read no state at all (node/val_harness.tl
-// vh_fork_idle): on 1 makes [at, at + len) MADV_DONTFORK, the range
-// store/state.tl's st_init mapped the pool, the tables and the slabs in,
-// on 0 MADV_DOFORK again; len 0 (no such range) the pool alone, as
-// mm_fork_skip. madvise(2) advises every mapping in the range and answers
-// ENOMEM for the holes between st_init's 1 GiB-aligned mappings.
-fn mm_fork_idle(on: u64, at: u64, len: Len) -> u64 {
-    if len == 0 {
-        return mm_fork_skip(on);
-    }
-    let adv = 11;
-    if on == 1 {
-        adv = 10;
-    }
-    mm_madv(at, len, adv);
-    return 0;
-}
+// mm_fork_idle (the forks of processes that read no state) is
+// store/mpt_mem_fork.tl's, linked beside this file by the in-memory builds;
+// a disk3 build, which links this file for store/ndb_root.tl's worker
+// alone, has node/state_disk3.tl's.
 
 // Before a batch of inserts that may allocate up to n bytes: the pool
 // pages from the high-water mark to n past it are faulted in by one
