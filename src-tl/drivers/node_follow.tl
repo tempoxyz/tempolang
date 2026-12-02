@@ -1328,7 +1328,8 @@ fn yf_window(cnt: u64, done: u64, q: u64) -> u64 {
         p = wadd(p, total);
         i = i + 1;
     }
-    pax_start(wadd(wadd(bufaddr(yf_buf), yf_s), q), i, nt);
+    let wlen = wsub(p, q);
+    pax_start(mem_sl(bufaddr(yf_buf), YF_CAP, wadd(yf_s, q), wlen), wlen, i, nt);
     return 0;
 }
 

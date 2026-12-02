@@ -571,7 +571,7 @@ fn st_expected(state: u64, a: u64) -> u64 {
                 let listed = 0;
                 s = 0;
                 while s < m fuel J_STEPS {
-                    j_hex_word(j_key(sto, s), st_t0);
+                    j_hex_word(j_key(sto, s), st_t0p());
                     if w_eq(st_t0, st_t1) {
                         listed = 1;
                         break;
