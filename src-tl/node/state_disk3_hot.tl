@@ -1156,7 +1156,7 @@ var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
 // ring[i] from its entry's committed value, and the seen slots of the hash
 // it held and the one it holds.
 fn d3h_sync_one(i: u64) -> u64 {
-    if d3h_prof == 1 {
+    if d3h_prof == 2 {
         return d3h_sync_one_p(i);
     }
     let raw = bufaddr(d3h_raw);
@@ -1180,14 +1180,12 @@ fn d3h_sync_one(i: u64) -> u64 {
 // seen committed read, seen set), printed after each sync that walked
 // 10,000 indices or more (d3h_prof_line). Same results as d3h_sync_one.
 var d3h_k_prof: [u8; 16] = "TL_D3H_PROF=";
-var d3h_prof: u64;                 // 1: on (read at the first sync, d3h_prof_read)
-var d3h_profr: u64;                // 1 once read
+var d3h_prof: u64;                 // 1 + TL_D3H_PROF (0: not read yet; read at the first sync, d3h_prof_read): 2 on
 var d3h_pt: [u64; 8];
 var d3h_pn: [u64; 4];              // indices walked, ring entries found, seen lookups, seen entries found
 fn d3h_prof_read() -> u64 {
-    if d3h_profr == 0 {
-        d3h_prof = d3s_env(bufaddr(d3h_k_prof), 12, d3_env_read(), 0);
-        d3h_profr = 1;
+    if d3h_prof == 0 {
+        d3h_prof = wadd(d3s_env(bufaddr(d3h_k_prof), 12, d3_env_read(), 0), 1);
     }
     return 0;
 }
@@ -1258,7 +1256,7 @@ var d3h_m_pf7: [u8; 8] = " sf=";
 var d3h_m_pf8: [u8; 8] = " sc=";
 var d3h_m_pf9: [u8; 8] = " set=";
 fn d3h_prof_line() -> u64 {
-    if d3h_prof != 1 || d3h_pn[0] < 10000 {
+    if d3h_prof != 2 || d3h_pn[0] < 10000 {
         d3h_pn[0] = 0;
         return 0;
     }
@@ -3036,7 +3034,7 @@ fn d3hb_chunk() -> u64 {
 
 // TL_D3H_PROF=1's clock in the builder (0 without it: no syscall).
 fn d3hb_clk() -> u64 {
-    if d3h_prof != 1 {
+    if d3h_prof != 2 {
         return 0;
     }
     return r3s_now();
