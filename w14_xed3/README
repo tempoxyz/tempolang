@@ -1,0 +1,6 @@
+Machine: Pyramid hosted Hand (thread bd88f184), 5 vCPU, load average 7-8 during the runs (meter, scorecard, state_disk3 and builds running in parallel).
+Command: KEEP=1 W=/tmp/rC VAL_STATE=xe_d3 VAL_ENV="TL_XE=3 TL_XE_SRC=0 TL_V3_PF=4 TL_D3H_CHECK=1 TL_V3_RT_MIB=32 TL_D3H_WAIT=1" STEPS="1 2 4" bash tests/node/pipe_devnet/run.sh
+main-48f73591d: FAIL restart: the chain holds 3750 of 4000; pipe_devnet FAIL (2)
+txrh-head (8bd26fa7e, TXRH off): FAIL restart: not drained, 3450 of 4000
+TL_X3_COV leg on txrh head: FAIL restart: not drained
+run.log: stdout only; txg_xed3.log is test.sh GROUP=xe ONLY=xe_d3 on the txrh head.

@@ -1,0 +1,34 @@
+sx_validator: participant 0 of 1 epochs 302400
+resolver: block store 0/0 cut 0 ms 12
+pool: slots=131072 pending=50000 queued=50000 pending_mib=64 queued_mib=64
+layout: cpus=5 cores=5 l3=1 quota=4 mem=14706M leader=- adm=- seal=- pool=0-4 front=4 adms=1* r3=2* r3d3=2 v2root=4 v2imp=4* par=0 vsw=2 rcw=2 pipe=2* bsw=1 nsend=0 d3tab=32M
+sx_validator: dealt in epoch 0 acks 1/1 log bytes 293/1 at height 0
+sx_validator: tracking peer 1
+sx_validator: tracking peer 2
+sx_validator: tracking peer 3
+sx_validator: tracking peer 4
+sx_validator: tracking peer 5
+sx_validator: tracking peer 6
+sx_validator: voting from view 1
+node: pool xe_m 0x7f589352d000 327155712
+node: pool xi_acc 0x7f5871265000 536870912
+node: pool x3_accm_p 0x7f5861065000 268435456
+node: pool xsv_rawa 0x7f5850af4000 67108864
+node: pool hd_out 0x7f577ef53000 268435456
+node: pool rj_buf 0x7f5774f52000 167772160
+node: pool pl_tmp 0x7f5767c8e000 167772160
+node: pool pl_raw 0x7f5747c8e000 536870912
+node: pool rjc_mem 0x7f472eced000 268435456
+node: pool rjc_meta 0x7f47286ec000 67108864
+node: pool rw_buf 0x7f47246ec000 67108864
+node: pool rw_asm 0x7f47206ec000 67108864
+node: pool imp_kept_logs 0x7f46fecda000 67108864
+node: pool rs_mem 0x7f266d250000 68719476736
+node: pool rsl_mem 0x7f226d250000 17179869184
+node: pool fw_ring 0x7f084d148000 805314560
+node: pool rcw_base 0x7f0847d45000 88084480
+node: pool ev_fh 0x7f206094a000 8589934592
+node: tip 1 verify ok/invalid/pending 0/0/0 propose ok/fail/wait 1/0/0 final ok/pending/fail 1/0/0 blocks committed 1 backfill 0 code 0 slots full/evicted 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0 seeds out/in/recovered/bad 2/0/2/0 mempool live/in/seen/strike/bad/old/vb/full/refused 0/0/0/0/0/0/0/0/0 built txs/blocks/retry/empty/skip/early/cut/fee/expired/fallback/max_ms/basefee 0/0/0/0/0/0/0/0/0/0/54/0 preclassified/senders from mempool/selection full/cap/slow 0/0/0/0/0 workers posted/taken/full/waits 0/0/0/0 bal_cached 0 ctx_hdr_only 0 spec built/used 0/0 spec forks/waits/lost 0/0/0 spec other leader 0 spec again 0 held blocks/marked/skipped/read 0/0/0/0 mempool compacted 0
+sx_validator: conn 0 view 16 fin 15/15 sent n/z/f 15/0/15 votes in 0 bls ok/bad/batched 0/0/0 certs ok/bad 0/0 blocks 0 verify ok/no 0/0 seeds 16 certs made n/z/f/fwd/bad 15/0/15/0/0 ch3/ch4/oth 0/0/0 fetch req/resp/err/tmo/bad/got/late/wantv 0/0/0/0/0/0/0/0 serve in/ok/err 0/0/0 sxres req/resp/err/tmo/bad/got/unres/fed/want 0/0/0/0/0/0/0/0/0 ch2 in/ok/err 0/0/0 hist in/ok b/f/n 0:0 0:0 0:0 store 15/319647 notar want/got 0/0 backfill req/got/bad/err/skip 0/0/0/0/0 store hits 0 store syncs 15/65759 epoch 0/15/1 busy_max_ms 133 dkg ch5/deal/ack/logs/ourack 0/0/0/1/1 b3 sent/ahead_kb/max_kb/out_us/max_us 0/0/0/0/0 loop ms poll ch0-7/handle ch0-7/wait/intake/idle/rest/all 0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/8479/28/38/1449/10002
+node: tip 26 verify ok/invalid/pending 0/0/0 propose ok/fail/wait 26/0/0 final ok/pending/fail 26/0/0 blocks committed 26 backfill 0 code 0 slots full/evicted 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0 seeds out/in/recovered/bad 27/0/27/0 mempool live/in/seen/strike/bad/old/vb/full/refused 0/3200/3200/0/0/0/0/0/0 built txs/blocks/retry/empty/skip/early/cut/fee/expired/fallback/max_ms/basefee 3200/20/0/0/0/0/0/0/0/0/109/0 preclassified/senders from mempool/selection full/cap/slow 0/0/0/0/0 workers posted/taken/full/waits 3200/0/0/0 bal_cached 0 ctx_hdr_only 0 spec built/used 0/0 spec forks/waits/lost 0/0/0 spec other leader 0 spec again 0 held blocks/marked/skipped/read 0/0/0/0 mempool compacted 0
+sx_validator: conn 0 view 41 fin 39/39 sent n/z/f 40/0/40 votes in 0 bls ok/bad/batched 0/0/0 certs ok/bad 0/0 blocks 0 verify ok/no 0/0 seeds 41 certs made n/z/f/fwd/bad 40/0/40/0/0 ch3/ch4/oth 0/0/0 fetch req/resp/err/tmo/bad/got/late/wantv 0/0/0/0/0/0/0/0 serve in/ok/err 0/0/0 sxres req/resp/err/tmo/bad/got/unres/fed/want 0/0/0/0/0/0/0/0/0 ch2 in/ok/err 0/0/0 hist in/ok b/f/n 0:0 0:0 0:0 store 40/800787 notar want/got 0/0 backfill req/got/bad/err/skip 0/0/0/0/0 store hits 0 store syncs 39/206225 epoch 0/39/1 busy_max_ms 320 dkg ch5/deal/ack/logs/ourack 0/0/0/1/1 b3 sent/ahead_kb/max_kb/out_us/max_us 0/0/0/0/0 loop ms poll ch0-7/handle ch0-7/wait/intake/idle/rest/all 0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/16254/54/75/3631/20026
