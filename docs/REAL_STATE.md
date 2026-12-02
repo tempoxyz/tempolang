@@ -20,6 +20,52 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe over disk3 at 75 GiB: the transactions root on xe_seal's helper while L executes (TL_XE_TXRH=1) against off (fb29bda39, 2026-12-02)
+
+**With TL_XE_TXRH=1, xe over disk3 includes 101,983 tx/s at 75 GiB (150k offered, median of 3) against 101,024 with it off (+0.9%), and every chain was replayed by Rust tempo 1.19.0 + rr_patch. The ranges overlap (off's best 101,958 is above on's worst 101,689), but on wins each of the three adjacent pairs (+1,439, +2,903, +665). L's seal drops from 0.54 to 0.35 µs/tx and L's serial time from 7.54 to 7.38 µs/tx; CPU per tx is 61.91 against 62.18 µs (-0.4%).**
+wip/w14-txrh fb29bda39 (main 46ccd63da + 86fcd0a99, 82bca41b2, fb29bda39): one bundle (xe_box.sh pack, STATE_FILES=xe
+XE_COLD=disk3, elf fe6e32a249b400f2) for both arms, the knob only; TL_D3H_SPRE unset in both. One m4-metal-large in FRA
+(FRA2 had no stock; EPYC 9254, xe_box.sh's clock gate 4,060-4,061 MHz on cores 0-7 before every run, all valid). xe_box.sh
+d3run, TL_XE_SRC=1, TL_XE the bundle's default (xe=3 and x3_hot > 0 on every XP line in both arms), txgen on the node's box
+(TXGEN_CPUS=8-23,32-47, 4 pipes), 150k offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, N=3 interleaved (1 0 0 1 1 0),
+every load before every check.
+
+- **What it does**: xe_exec_run posts the selection's (address, length) pairs to xe_seal's forked helper before the
+  execution's first step (posted again after x3_hot reorders the block), and the seal takes the helper's root instead of
+  hashing the transactions trie on L. The helper answered 119, 122 and 117 blocks, and L rooted 1, 0 and 2 itself
+  (XP txrh, txrh_l; 120, 122 and 119 full blocks). The seal waited 1.4-1.7 µs a block on average for the answer, 8 µs at
+  most (txrh_w).
+- **Verify**: Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6 (RR_INCR=1, built natively on the replay box: TEMPO_RR_INCREMENTAL x6)
+  on a base marked base_trie_ok=root by check-base --root (stored-trie root 0x7c6b173d… equal to the dump import's, 256
+  sampled leaves, 0 bad). Two-box method (scripts/verify/rr75_twobox.sh): a second m4-metal-large in FRA, started with the
+  load box, regenerated bloat75gf on XFS with reflink (dump sha256 188029a5…, equal to the load box's), and Rust's import
+  took 80.4 min there. The chains moved through the hosted Hand with copy_files (SHA256SUMS checked at each end). That box
+  replayed every chain at once: 6 of 6 all_ok (218-223 blocks, 3.28-3.41M txs, 1,007-1,043 s each), each tip equal to the
+  run's finalized hash. The node logs are kept.
+- **Memory**: every run valid, memory.events high/max/oom/oom_kill 0/0/0/0, workingset_refault_file 0, anon+shmem peak at most
+  58.3% of the cap.
+
+| 150k offered | Included tx/s (3 runs) | Median | Offered | Block p50 / p99 | CPU / tx | Cores | anon+shmem / file peak | Chain import |
+|---|---|---|---|---|---|---|---|---|
+| **75 GiB TXRH=1** | 101,983 / 104,861 / 101,689 | **101,983** | 140.0-141.5k | 261-265 / 429-719 ms | 61.0-62.4 us | 6.3-6.4 | 13.9-14.0 / 15.6-15.8 GiB | Rust + rr_patch all_ok 3/3 |
+| 75 GiB TXRH=0 | 100,543 / 101,958 / 101,024 | **101,024** | 139.0-141.0k | 264-266 / 429-665 ms | 61.9-62.7 us | 6.3 | 13.5-13.9 / 15.6 GiB | Rust + rr_patch all_ok 3/3 |
+
+- XP serial (sel+exe+seal+fin+feed) is 7.18-7.42 against 7.46-7.57 µs/tx (medians 7.38 against 7.54). seal_us is
+  0.343-0.358 against 0.541-0.545 µs/tx: the 0.19 µs/tx the root cost on L goes, and exe_us is unchanged (6.81-7.03
+  against 6.90-7.01).
+- L (perf -g at 999 Hz, 15 s, one profile run per arm, not the rows above): 7.25 against 7.09 µs/tx in the profiled
+  window, where XP serial is 7.56 against 7.61. xsl_hash is 4.96% against 7.72% of L (0.36 against 0.55 µs/tx).
+  xpp_txroot (the transactions root) is 0.06% against 2.81% (0.004 against 0.20 µs/tx), xsl_hash under it 0.05% against
+  2.73%. The receipts root (xe_rroot, whose frame the stacks don't show: its xsl_mpt_root under imp_execute1) stays at
+  5.34% against 5.42% (0.39 µs/tx in both), xsl_hash under it 4.91% against 4.99%. Posting costs L 0.34% (xpp_th_post
+  0.21%, xpp_th_again 0.13%: 0.02 µs/tx). [kernel] leaf samples are 6.7% against 4.7% of L (0.49 against 0.33 µs/tx),
+  which is why L's profiled total did not fall. That is one profile run per arm, with no kernel symbols in the kept
+  profile, so it is unattributed.
+- Against the HKR=1 row (100,026 at 93d657fd5, another FRA box): TXRH=0 here is +1.0%, a different commit and box, not an A/B.
+- Both arms are node-bound: 0.79-0.93M (on) and 0.88-0.95M (off) sends refused per run.
+
+- Kept off by default: +0.9% with overlapping ranges is not a clean N=3 win; to be revisited with the receipts root on the helper too.
+
 ## xe over disk3 at 75 GiB: x3's seen-slot hints (TL_D3H_SPRE) 0 against 1, Rust-replayed, and the default flipped on (2026-12-02)
 
 **TL_D3H_SPRE=1 includes a median of 102,669 tx/s at 75 GiB, against 100,642 with it off (+2.0%). It wins 3 of 3 interleaved pairs, and Rust tempo 1.19.0 + rr_patch replayed all six chains block by block. L's XP build drops from a median of 7.57 to 7.37 us/tx, and CPU per tx from 62.97 to 62.05 us. This change turns it on by default.**
