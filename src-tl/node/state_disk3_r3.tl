@@ -426,8 +426,13 @@ fn d3s_start() -> u64 {
     r3_stat_every = d3s_env(bufaddr(d3s_k_st), 15, n, 0);
     // with it, the Nonce precompile's storage trie's share of the workers'
     // work on that line (nx=; store/r3.tl r3_config_xown), before r3 starts
+    // (mode 1, Stat; mode 2, Ext, is NDB's: docs/engine/ndb.md)
     st_keccak256(bufaddr(d3h_naddr), 20, bufaddr(d3s_xow));
-    r3_config_xown(r3_stat_every, bufaddr(d3s_xow));
+    let xmode = 0;
+    if r3_stat_every != 0 {
+        xmode = 1;
+    }
+    r3_config_xown(xmode, bufaddr(d3s_xow));
     // the warm-up's wait at open, ms (0: no warm-up)
     d3s_wm = d3s_env(bufaddr(d3s_k_wm), 14, n, 30000);
     // 1: the open does not wait for it (default 0 until a box A/B)
