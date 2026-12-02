@@ -657,6 +657,8 @@ const XN_NTC = 256;                // keys a step: one keccak256_many, one v3t_s
 var xn_ntk: [u8; 3145728];         // ticket t - 1's slot key at 32 * (t - 1)
 var xn_ntm: [u64; 98304];          // ticket t - 1: 1 + its ring index (a ring slot), 1 << 32 (a seen slot), 0 not queued here
 var xn_ntn: u64;                   // keys queued here since the last flush
+var xn_nth: [u8; 3145728];         // ticket t - 1's hashed key at 32 * (t - 1), when given (xn_pf_hk)
+var xn_nthv: [u64; 98304];         // 1: given
 var xn_ntkb: [u8; 13312];          // a step's keys, packed (addr | slot, 52 bytes)
 var xn_ntob: [u8; 2048];           // their entries (a word each)
 var xn_nthb: [u8; 8192];           // their hashed keys
@@ -700,11 +702,29 @@ const XN_NT_SEEN = 4294967296;
     }
     xn_pft[n] = 0;
     xn_ntm[n] = m;
+    xn_nthv[n] = 0;
     hd_copy(mpt_sl(bufaddr(xn_ntk), XN_NTB, n * 32, 32), k32, 32);
     xn_pft_n = n + 1;
     xn_ntn = wadd(xn_ntn, 1);
     xn_n_ntq = wadd(xn_n_ntq, 1);
     return n + 1;
+}
+
+// Ticket t's hashed key (keccak256 of its slot) given by the caller, which
+// made it in its own batch (xe_x3.tl x3_hk_r1, x3_hk_r2): the flush then
+// hashes none of its own. Only for a key queued here and not yet flushed;
+// check mode (TL_D3H_CHECK=1) hashes it again at the flush.
+@span(hk32, 32) fn xn_pf_hk(t: u64, hk32: u64) -> u64 {
+    if t == 0 || t > xn_pft_n || t <= xn_pft_lo || t > XN_PFT {
+        return 0;
+    }
+    let i = t - 1;
+    if xn_ntm[i] == 0 {
+        return 0;
+    }
+    hd_copy(mpt_sl(bufaddr(xn_nth), XN_NTB, i * 32, 32), hk32, 32);
+    xn_nthv[i] = 1;
+    return 0;
 }
 
 // The queue's keys among tickets lo .. n - 1 answered, XN_NTC a step.
@@ -762,18 +782,25 @@ fn xn_nt_step(m: u64, a: u64, cold: u64) -> u64 {
     let nh = 0;
     k = 0;
     while k < m && k < XN_NTC fuel XN_NTC {
-        if pf_r64(ob, 2048, k * 8) == 0 {
-            pf_w64(bufaddr(xn_ntsb), 2048, nh * 8, mpt_sl(kb, 13312, k * 52 + 20, 32));
-            pf_w64(bufaddr(xn_ntlb), 2048, nh * 8, 32);
-            pf_w64(bufaddr(xn_ntdb), 2048, nh * 8, mpt_sl(hb, 8192, k * 32, 32));
-            nh = nh + 1;
+        let t = xn_ntt[k];
+        if pf_r64(ob, 2048, k * 8) == 0 && t < XN_PFT {
+            if xn_nthv[t] == 1 {
+                hd_copy(mpt_sl(hb, 8192, k * 32, 32), mpt_sl(bufaddr(xn_nth), XN_NTB, t * 32, 32), 32);
+                if d3h_check != 0 {
+                    d3h_hk_chk(mpt_sl(kb, 13312, k * 52 + 20, 32), mpt_sl(hb, 8192, k * 32, 32));
+                }
+            } else {
+                pf_w64(bufaddr(xn_ntsb), 2048, nh * 8, mpt_sl(kb, 13312, k * 52 + 20, 32));
+                pf_w64(bufaddr(xn_ntlb), 2048, nh * 8, 32);
+                pf_w64(bufaddr(xn_ntdb), 2048, nh * 8, mpt_sl(hb, 8192, k * 32, 32));
+                nh = nh + 1;
+            }
         }
         k = k + 1;
     }
-    if nh == 0 {
-        return xn_nt_hand(m);
+    if nh > 0 {
+        keccak256_many(nh, bufaddr(xn_ntsb), bufaddr(xn_ntlb), bufaddr(xn_ntdb));
     }
-    keccak256_many(nh, bufaddr(xn_ntsb), bufaddr(xn_ntlb), bufaddr(xn_ntdb));
     // their seen-table cells read ahead, then each answered and filled
     k = 0;
     while k < m && k < XN_NTC fuel XN_NTC {

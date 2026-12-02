@@ -283,6 +283,10 @@ var xn_dz: [u8; 96];
     return 0;
 }
 
+@total @span(hk32, 32) fn xn_pf_hk(t: u64, hk32: u64) -> u64 {
+    return 0;
+}
+
 // The open block's journal (store/state.tl's undo journal: an entry per
 // record written, once per checkpoint): its length.
 fn xn_jn() -> u64 {

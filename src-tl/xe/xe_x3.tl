@@ -2260,6 +2260,20 @@ fn x3_ring_need(nc: u64) -> u64 {
     let hk = xn_hk_on();
     if hk == 1 {
         x3_hk_r1(nc);
+        if pf == 1 {
+            // the batch's keys hashed already: it hashes none again
+            let jh = 0;
+            while jh < nc && jh < PR_MAXTX fuel PR_MAXTX {
+                let fh = load64(x3_tsp(jh) + X3_TFL);
+                if fh == 1 || fh == 2 {
+                    xn_pf_hk(x3_pt1[jh], x3_hkrp(jh));
+                }
+                if load64(x3_tsp(jh) + X3_TCF) == 1 {
+                    xn_pf_hk(x3_ptc[jh], x3_hkcp(jh));
+                }
+                jh = jh + 1;
+            }
+        }
     }
     let sp = xn_sp_on();
     if pf == 1 {
@@ -2403,6 +2417,9 @@ fn x3_ring_need(nc: u64) -> u64 {
                 x3_pt1[jr] = 0;
                 if load64(xr + X3_TFL) == 3 {
                     x3_pt1[jr] = xn_pfs(nm, xr + X3_TOK);
+                    if hk == 1 {
+                        xn_pf_hk(x3_pt1[jr], x3_hkrp(jr));
+                    }
                 }
                 jr = jr + 1;
             }
