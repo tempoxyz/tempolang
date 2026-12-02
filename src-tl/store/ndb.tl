@@ -21,7 +21,9 @@
 //   reap moves cells), 88 scan since (a checkpoint's scan began then, in
 //   CLOCK_MONOTONIC ns; 0 none), 96 the reap queue's head and 104 its tail
 //   (entries pushed and popped), 112 cells removed, 120 reaps deferred by a
-//   scan, 128 queue entries lost to a full queue
+//   scan, 128 queue entries lost to a full queue, 136 the sweep's epoch + 1
+//   (the latest zero written without a queue entry: a wipe's, or one a full
+//   queue lost; 0 none)
 //   reap queue (after the header in the same mapping: a ring of NDB_NQ
 //   entries of NDB_QE bytes): 0 hashed slot, 32 the epoch it was zeroed
 // A write of hs := v at epoch e (ndb_put): the cell's current (value,
@@ -51,17 +53,22 @@
 // ndbc_write) fails when it changed over the scan. While a scan runs (scan
 // since set and younger than NDB_SCAN_NS) reaps wait, unless the queue is
 // past NDB_QHI (then the scan fails and is retried at a later
-// generation).
+// generation). Zeros without a queue entry (a wipe writes none: every
+// nonzero value at once; a full queue loses one) are removed by a sweep of
+// every cell once the latest of them is NDB_R epochs old (ndb_sweep, in
+// the reap: each cell holding a zero stamped NDB_R or more epochs back).
 //
 // No halts: errors return (NDB_E_*) and the caller stops the store.
 
 @deterministic;
 
 const NDB_MAGIC = 0x3142444E4F4E4C54;
-const NDB_NC = 8388608;             // cells, a power of two
+// cells, a power of two: room at 85% for the expiring-nonce ring and its
+// seen set (3M keys each) plus NDB_R epochs of zeros not yet removed
+const NDB_NC = 16777216;
 const NDB_CE = 80;
-const NDB_TB = 671088640;           // NDB_NC * NDB_CE
-const NDB_MAX = 7130317;            // 85% of the cells
+const NDB_TB = 1342177280;          // NDB_NC * NDB_CE
+const NDB_MAX = 14260633;           // 85% of the cells
 const NDB_NV = 2097152;             // versions, a power of two
 const NDB_VE = 64;
 const NDB_VB = 134217728;           // NDB_NV * NDB_VE
@@ -82,6 +89,8 @@ const NDB_H_QT = 104;
 const NDB_H_RM = 112;
 const NDB_H_DEF = 120;
 const NDB_H_LOST = 128;
+const NDB_H_SWEEP = 136;
+const NDB_SWN = 33554432;           // a sweep's steps at most: each cell once, again after a deletion
 // A cell whose value went to zero at epoch z is removed from epoch z +
 // NDB_R on (one new seen key and one zeroed per expiring-nonce
 // transaction: without removal the table fills); a reader more than NDB_R
@@ -273,7 +282,7 @@ fn ndb_scan_set(ns: u64) -> u64 {
 @span(t, NDB_TB, hs, 32) fn ndb_find(t: u64, hs: u64) -> u64 {
     let i = ndb_home(hs);
     let n = 0;
-    while n < NDB_NC fuel 8388608 {
+    while n < NDB_NC fuel 16777216 {
         let c = ndb_cellp(t, i);
         if load64(c) == 0 {
             return i;
@@ -301,8 +310,17 @@ fn ndb_scan_set(ns: u64) -> u64 {
 
 // --- the writer --------------------------------------------------------------------
 
+// A zero written at epoch e without a queue entry: the sweep (ndb_sweep)
+// runs once e is NDB_R epochs old.
+@total fn ndb_sweep_at(e: u64) -> u64 {
+    if wadd(e, 1) > ndb_hw(NDB_H_SWEEP) {
+        ndb_hwset(NDB_H_SWEEP, wadd(e, 1));
+    }
+    return 0;
+}
+
 // (hs, e) queued for removal (a zero written at epoch e); a full queue
-// drops it (counted: that cell then stays until written again).
+// drops it (counted, and the sweep removes that cell: ndb_sweep_at).
 @span(hs, 32) fn ndb_qpush(hs: u64, e: u64) -> u64 {
     if ndb_h == 0 {
         return 0;
@@ -310,6 +328,7 @@ fn ndb_scan_set(ns: u64) -> u64 {
     let hd = ndb_hw(NDB_H_QH);
     if wsub(hd, ndb_hw(NDB_H_QT)) >= NDB_NQ {
         ndb_hwset(NDB_H_LOST, wadd(ndb_hw(NDB_H_LOST), 1));
+        ndb_sweep_at(e);
         return 0;
     }
     let q = ndb_qp(ndb_h, hd);
@@ -322,6 +341,12 @@ fn ndb_scan_set(ns: u64) -> u64 {
 // hs := v32 at epoch e (the writer's; epochs never go back): 0, or
 // NDB_E_MAP, or NDB_E_FULL past NDB_MAX live keys (nothing written).
 @must @span(hs, 32, v32, 32) fn ndb_put(hs: u64, v32: u64, e: u64) -> u64 {
+    return ndb_putq(hs, v32, e, 1);
+}
+
+// ndb_put, a zero queued for removal when q is 1 (ndb_wipe's are not:
+// the sweep removes them).
+@must @span(hs, 32, v32, 32) fn ndb_putq(hs: u64, v32: u64, e: u64, q: u64) -> u64 {
     if ndb_t == 0 || ndb_v == 0 || ndb_h == 0 {
         return NDB_E_MAP;
     }
@@ -347,7 +372,7 @@ fn ndb_scan_set(ns: u64) -> u64 {
         store64(c, st);
         ndb_hset(3, wadd(live, 1));
         ndb_nz(0, v32);
-        if z == 1 {
+        if z == 1 && q == 1 {
             ndb_qpush(hs, e);
         }
         return 0;
@@ -361,7 +386,7 @@ fn ndb_scan_set(ns: u64) -> u64 {
         std_bytes_cp32(mpt_sl(c, NDB_CE, 48, 32), v32);
         xo_fence();
         store64(c, st);
-        if z == 1 && old == 1 {
+        if z == 1 && old == 1 && q == 1 {
             ndb_qpush(hs, e);
         }
         return 0;
@@ -383,7 +408,7 @@ fn ndb_scan_set(ns: u64) -> u64 {
     store64(c + 8, wadd(seq, 1));
     xo_fence();
     store64(c, st);
-    if z == 1 {
+    if z == 1 && q == 1 {
         ndb_qpush(hs, e);
     }
     return 0;
@@ -397,7 +422,7 @@ fn ndb_scan_set(ns: u64) -> u64 {
     let hole = i & (NDB_NC - 1);
     let k = (hole + 1) & (NDB_NC - 1);
     let n = 0;
-    while n < NDB_NC fuel 8388608 {
+    while n < NDB_NC fuel 16777216 {
         let ck = ndb_cellp(t, k);
         let wk = load64(ck);
         if wk == 0 {
@@ -458,10 +483,10 @@ fn ndb_scanning(hd: u64, tl: u64) -> u64 {
     let tl = ndb_hw(NDB_H_QT);
     let hd = ndb_hw(NDB_H_QH);
     if tl == hd {
-        return 0;
+        return ndb_sweep(e);
     }
     if wadd(pf_r64(ndb_qp(ndb_h, tl), NDB_QE, 32), NDB_R) > e {
-        return 0;
+        return ndb_sweep(e);
     }
     let gen = ndb_hw(NDB_H_GEN);
     let open = gen & 1;
@@ -508,6 +533,66 @@ fn ndb_scanning(hd: u64, tl: u64) -> u64 {
     }
     ndb_hwset(NDB_H_QT, tl);
     ndb_hwset(NDB_H_RM, wadd(ndb_hw(NDB_H_RM), rm));
+    return ndb_sweep(e);
+}
+
+// The sweep due at epoch e (ndb_reap's last step): once the sweep's epoch
+// (NDB_H_SWEEP) is NDB_R epochs old, every cell holding a zero stamped
+// NDB_R or more epochs back deleted (ndb_del; a cell a deletion moved into
+// i is looked at again), in steps of at most NDB_RC under an odd
+// generation, then the sweep's epoch cleared. Waits while a scan runs, as
+// the reap does. 0.
+fn ndb_sweep(e: u64) -> u64 {
+    let sw = ndb_hw(NDB_H_SWEEP);
+    if ndb_t == 0 || sw == 0 || wadd(wsub(sw, 1), NDB_R) > e {
+        return 0;
+    }
+    if ndb_scanning(ndb_hw(NDB_H_QH), ndb_hw(NDB_H_QT)) == 1 {
+        ndb_hwset(NDB_H_DEF, wadd(ndb_hw(NDB_H_DEF), 1));
+        return 0;
+    }
+    let gen = ndb_hw(NDB_H_GEN);
+    let open = 0;
+    let rm = 0;
+    let i = 0;
+    let n = 0;
+    while i < NDB_NC && n < NDB_SWN fuel 33554432 {
+        n = n + 1;
+        let c = ndb_cellp(ndb_t, i);
+        let w = load64(c);
+        let due = 0;
+        if w != 0 && (w & 1) == 0 && wadd(w >> 1, NDB_R) <= wadd(e, 1) {
+            if v3t_zero(mpt_sl(c, NDB_CE, 48, 32)) == 1 {
+                due = 1;
+            }
+        }
+        if due == 1 {
+            if open == 0 {
+                gen = wadd(gen, 1);
+                ndb_hwset(NDB_H_GEN, gen);
+                xo_fence();
+                open = 1;
+            }
+            ndb_del(ndb_t, i);
+            rm = wadd(rm, 1);
+            if (rm % NDB_RC) == 0 {
+                xo_fence();
+                gen = wadd(gen, 1);
+                ndb_hwset(NDB_H_GEN, gen);
+                xo_fence();
+                open = 0;
+            }
+        } else {
+            i = i + 1;
+        }
+    }
+    if open == 1 {
+        xo_fence();
+        ndb_hwset(NDB_H_GEN, wadd(gen, 1));
+        xo_fence();
+    }
+    ndb_hwset(NDB_H_SWEEP, 0);
+    ndb_hwset(NDB_H_RM, wadd(ndb_hw(NDB_H_RM), rm));
     return 0;
 }
 
@@ -526,24 +611,26 @@ fn ndb_scanning(hd: u64, tl: u64) -> u64 {
 }
 
 // A destroy of the precompile at epoch e: every nonzero value zero, a
-// version each (readers behind it read theirs while the ring holds them).
+// version each (readers behind it read theirs while the ring holds them),
+// none queued: the sweep removes them NDB_R epochs on (ndb_sweep).
 @must fn ndb_wipe(e: u64) -> u64 {
     if ndb_t == 0 {
         return NDB_E_MAP;
     }
     let hs = bufaddr(ndb_hs);
     let i = 0;
-    while i < NDB_NC fuel 8388608 {
+    while i < NDB_NC fuel 16777216 {
         let c = ndb_cellp(ndb_t, i);
         if load64(c) != 0 && v3t_zero(mpt_sl(c, NDB_CE, 48, 32)) == 0 {
             std_bytes_cp32(hs, mpt_sl(c, NDB_CE, 16, 32));
-            let rc = ndb_put(hs, bufaddr(ndb_zero), e);
+            let rc = ndb_putq(hs, bufaddr(ndb_zero), e, 0);
             if rc != 0 {
                 return rc;
             }
         }
         i = i + 1;
     }
+    ndb_sweep_at(e);
     return 0;
 }
 

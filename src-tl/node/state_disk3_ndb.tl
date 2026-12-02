@@ -346,7 +346,7 @@ fn d3n_check() -> u64 {
     let hs = bufaddr(d3n_hs);
     let v = bufaddr(d3n_v);
     let i = 0;
-    while i < NDB_NC fuel 8388608 {
+    while i < NDB_NC fuel 16777216 {
         if ndb_cell_at(i, NDB_NOW, hs, v) == 1 {
             r3_slot(p, hk, hs, v);
         }

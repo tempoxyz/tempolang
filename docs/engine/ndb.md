@@ -52,7 +52,7 @@ flowchart LR
 ## The table (store/ndb.tl)
 
 One MAP_SHARED | MAP_NORESERVE mapping made at open before any fork: a header page followed by the reap queue,
-2^23 cells of 80 bytes (hashed slot, value, stamp, previous version) in open addressing with linear probing, and
+2^24 cells of 80 bytes (hashed slot, value, stamp, previous version) in open addressing with linear probing, and
 a version arena. The writer is the stager (L before the stager forks, at open). A write at epoch E (L's commit
 count of that block, carried in the d3x entry) appends the cell's old (value, stamp, prev) to the arena, then
 sets the value, stamp E and prev, under the cell's seqlock word. A zero value is a version like any other. L
@@ -68,7 +68,11 @@ the stager calls `ndb_reap(E)`: it pops every entry whose epoch z has z + NDB_R 
 still holds zero stamped z (not written since), deletes the cell by backward shift (the later cells of its
 cluster whose home allows it move up into the hole; no tombstone). A removed key was zero at every epoch a reader
 may still ask for, so absent answers it; its versions stay in the ring unreachable. Live cells stay near the
-live keys plus NDB_R epochs of zeroings.
+live keys plus NDB_R epochs of zeroings: at most 85% of the cells (14.26M) hold a key, room for the expiring-nonce
+ring and its seen set at 3M keys each with 100k zeroings an epoch (tests/store/ndb_scale.sh). A zero with no queue
+entry (a wipe queues none; a full queue loses one) sets the sweep's epoch: once it is NDB_R epochs old the reap
+sweeps every cell and deletes each zero stamped NDB_R or more epochs back (`ndb_sweep`), so neither leaves cells
+behind.
 
 Moves change where a key is found, so they run under a generation word in the header: odd while a step of at
 most 256 removals moves cells, even otherwise. Probing readers (`ndb_get_at`, so `ndb_get` too) read it before
