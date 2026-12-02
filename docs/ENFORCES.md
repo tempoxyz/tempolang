@@ -9,7 +9,7 @@ GROUP=core's bugrev step).
 A class is enforced when a fixed bug of that class, put back into the real tree
 (tests/bugrev), stops the build with a tl0c error on the bug's line. Each class
 below lists those errors and the passes that raise them, the small programs that
-pin each error, the bugrev cases, and the fixes they put back. 316 bugrev cases, 167
+pin each error, the bugrev cases, and the fixes they put back. 317 bugrev cases, 167
 of them compile-time.
 
 ## Enforced at compile time
@@ -84,7 +84,7 @@ of them compile-time.
 - Reject programs: `tests/safety/reject_alloc_in_run.tl` (61), `tests/safety/reject_grow_wrapped.tl` (61), `tests/safety/reject_run_const_shadow.tl` (61), 3 more for 61
 - bugrev: `r3_restart_jit` (61), `r3s_proc_nr` (61), `v2f_tables_first_use` (61)
 - Bugs caught: 3c602d5e (fix(node): nothing disk3's r3 restart runs allocates; r3_start sets the JIT keccak up once); dd5c456f (Revert \"perf(r3): encode a chunk's branches in one generated loop\"), relanded as b4f04066; 9c9d142e (fix(store): bucket-record tables are @once, so the disk3 validator builds)
-- Caught without a compile error: `vt_keep_linear` (test)
+- Caught without a compile error: `mp_add_regrow_input` (test), `vt_keep_linear` (test)
 
 ### stale read (cached value reused after a change)
 

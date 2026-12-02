@@ -3121,7 +3121,7 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4971 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !`, in checked and @trusted function bodies alike, in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down. 4756 -> 5001 when @trusted bodies began to count (tlc meter0's x rows): trusted bodies now counted; no site added, and freeing a @trusted function no longer looks like adding halts. Lowered to 4981 when it landed on main: main had removed 20 halt sites since its base. Lowered to 4971 by the lib/os.tl fold.
+Halt ratchet: halts_input <= 4787 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !`, in checked and @trusted function bodies alike, in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down. 4756 -> 5001 when @trusted bodies began to count (tlc meter0's x rows): trusted bodies now counted; no site added, and freeing a @trusted function no longer looks like adding halts. Lowered to 4981 when it landed on main: main had removed 20 halt sites since its base. Lowered to 4971 by the lib/os.tl fold.
 
 Raised from 4822 to 4829 when the fresh-mmap leaves left @trusted (their failure test became the plain comparison with the -errno range the registry reads): the 7 halts they always had count now (v2l_shm, v2i_shm, v2wd_shm, ur_map_ring and ur_map_sqes halt when the mmap fails, xo_wof when the mmap or its MADV_WIPEONFORK fails); no halt was added, and each says @halts("reason").
 
@@ -4136,7 +4136,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/trie_async.tl` | `pv_verify` | verifier: messages ta_take finds in the ring, bounded by their token, copied into the shared message; shared-page stores; exits |
 | `src-tl/store/trie_async.tl` | `pv_stats` | shared-page stores of the verifier's timing |
 | `src-tl/store/trie_async_stub.tl` | `ta_start` | stub: a follower build without the full state refuses an A line and halts (exit 8) |
-| `src-tl/store/uring.tl` | `ur_sys_enter` | raw syscall: io_uring_enter(fd, to_submit, min_complete, flags) with no signal mask; the kernel reads the SQEs this file wrote, reads or writes the buffers they name (ur_push: a caller page of UR_PAGE bytes; ur_sk_push: its checked span, only inside this call) and writes CQEs into the ring mapping |
+| `src-tl/store/uring.tl` | `ur_sys_enter` | raw syscall: io_uring_enter(fd, to_submit, min_complete, flags) with no signal mask, or (flags has UR_ENTER_EXT_ARG) with the 24-byte getevents argument ur_ga naming the 16-byte timeout ur_ts; the kernel reads the SQEs this file wrote, reads or writes the buffers they name (ur_push: a caller page of UR_PAGE bytes; ur_sk_push: its checked span, only inside this call; ur_ep_push: the caller's events array, a global it keeps until the wait completes) and writes CQEs into the ring mapping |
 | `src-tl/store/uring.tl` | `ur_ld32` | ur_ring is 0 or ur_map_ring's ur_rlen bytes; off % 4 == 0 and off + 8 <= ur_rlen checked; halts otherwise |
 | `src-tl/store/uring.tl` | `ur_st32` | ur_ring is 0 or ur_map_ring's ur_rlen bytes; off % 4 == 0 and off + 8 <= ur_rlen checked, so the aligned word holding the u32 lies inside; halts otherwise; no kernel write races it (DEFER_TASKRUN) |
 | `src-tl/store/uring.tl` | `ur_cqe_ud` | ur_ring holds UR_CQ_N CQEs of 16 bytes at ur_cqes_off, checked against ur_rlen; the index is masked; halts if the ring is unmapped |
@@ -10850,6 +10850,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up and stop (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer; the workers' empty-ring sleeps and the producer's full-ring sleep lose no wake with timeouts off (r3_idle_sleep, r3_wake_w, r3_wake_all, r3_slot_wait, r3_tail_set) | bugrev/r3_fork_mc (r3fork); 6 planted orders; 3 wake mutants (r3_wake_all's and r3_tail_set's fences, the announcement's number); fixed, with timeouts off: r3_stop's C_GONE wait (r3_stop_gone), r3_wait_all's and r3_wait_p3's re-read (r3_bar_wake, r3_p3_wake), r3_warm_wait's missing waker (r3_warm_wake), a full ring's wait (r3_ring) |
 | disk3's record table: one writer, forked readers (store/v3_rt.tl) | mc_v3 | every value a reader takes is the committed state at its pinned epoch, across the cuckoo index's moves (a fill that moves the read key to its other bucket) and its overflow behind both buckets; one writer; a forked child stays off the write paths | bugrev/mc_v3_miss_store_ahead (d3rd), mc_v3_fork_fill (d3fill), mc_v3_own_write (d3write); 10 reader canaries (the move sequence ignored or probed while odd, a move that keeps its cell's bucket flag, probes that skip the overflow among them), 3 publication-order mutants |
 | disk3's stager and r3's restart under it (node/state_disk3_stx.tl, store/v2_merge.tl) | mc_d3x | never two flips from one base generation, at most one merge at a time, every finalized entry in the pages at the new workers' fork; with TL_D3X_SETTLE=stream, nothing taken or adopted before the validator holds the new workers' store; a stager that fails (d3x_fail, d3x_rc) halts the validator with its code (FAIL), its wake not lost with timeouts off | bugrev/d3x_r3_merge_inflight_mc (r3bound); the stager loop's, d3x_r3_request's and the stream settle's lost wakes (fixed: d3x_req_woken, d3x_ack_woken, d3x_stream), d3x_fail's and d3x_rc's wake of TAKEN, slept through (d3x_fail_lost)) |
+| v2's reader pins: the epoch table, the adoption's free list, the delta layers' pins and ring reclaim, a forked reader's start (store/v2_merge.tl v2e_*, v2m_free; store/v2_delta.tl v2l_*; node/state_disk2_rd.tl sd2r_*) | mc_pin | every layer and page a forked reader reads, and every layer the stager merges, holds what was written for its view, across merges that free and reuse pages, a reused slot and a build child's kept view | the real code's canaries (v2w_canary 5, v2l_canary 3: races); a slot released while its reader reads (pin_unreaped); a reader reserved over a view with no layer pinned the validator's stale v2l_next and the ring's reclaim punched every live layer, fixed in 5803e290 (pin_stale_read, pin_stale_merge, pin_stale_keep pass; both halves undone, pin_m_stale_*, and the private id alone, pin_can_priv, fail) |
 | disk3's verifier workers (node/state_disk3_par.tl) | mc_d3w | a kept base holds exactly the hand's bytes; a kept block read no commit made after its hand | 7 planted check removals |
 | xe's forked fill reader and the block store's writer (node/state_disk3_xe.tl, net/bstore.tl) | mc_fv, mc_bs | requests and entries race-free; no lost wake with timeouts off (every post, put and stop changes the sleeper's futex word) | the head published before what it announces (fv_m_order, bs_m_order: races); before the fix both stops slept out their timeout (fv_stop, bs_stop) |
 | TL_PAR's publish/nap, imp_px_bar, the phase marks, TL_PARX's phase-1 words, the warm-build mailbox (node/import.tl, exec/par_ahead.tl) | mc_px | the committer gives up a dead worker's records and never naps after; a fallback for every transaction given up pending (#654); one writer per barrier word; at most one warm-build post at a time | bugrev/mc_parx_sibling_654, mc_parx_push_654 (#654), mc_px_given_up, mc_wm_stale_done; the warm-build post's check-then-act, now an exclusive claim (px_wm_two_posts, px_wm_post_window: two posters raced before it) |
@@ -10857,7 +10858,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | the voter's sender workers: the job ring, its eventcount (vs_wake, vs_worker) and the job handoff (vs_post, vs_take) (node/voter.tl) | mc_voter | no lost wake with timeouts off (a ring that wraps, a mid-block wake, a wake with no new job); a job a worker decodes is one whole posted transaction and a sender vs_take gives is its own (payload race-free); a dead worker costs only its jobs; the workers leave a dead poster through their parent check (timeouts on) | 5 planted: the wake removed, the count not bumped, the count read after the job (lost wakes); the position published before the job, the done word before the code (races); the done word's second writer, vs_post's reset, fixed (vs_done_writers: one writer per word) |
 | disk2's root workers and attach (retired; models from git history) | mc_model_v2r, mc_model_attach | own regions: results are f(own jobs); bump-and-flip: a reader's copy is whole | bugrev/sealer_shared_regions_mc, attach_inplace_mc |
 
-Findings: no live finding is left; one must-fail case stays, benign: x4_zserve reads X4_C_OP
+Findings: none live. One must-fail case stays, benign: x4_zserve reads X4_C_OP
 and X4_C_N before it knows which post they belong to (L's next post
 can land between Z's sequence number load and them): a race on payload
 words, benign under x86-TSO since L stores OP last and a FIN read before
@@ -10867,6 +10868,15 @@ publish/nap is an unfenced Dekker pair whose lost wake costs one
 PX_NAP_NS nap (a hardware litmus saw none in 1.7M naps). Redundant:
 xq_sleep's, xh_until's and xn_wait1's waiter-side fences (the futex
 syscall drains the store buffer before it compares the word). Fixed:
+v2e_reserve pinned a forked reader's delta layers at v2l_oldest() + 1,
+and in a process that is not the layers' owner with no layer in its view
+(disk3's validator after a restart's settle) that was its own v2l_next,
+frozen at the stager's fork: until the reader's first v2e_advance pin was
+visible, the stager's next v2l_reclaim took that id and punched as if the
+ring wrapped, every live layer, under the reader and under its next merge
+(5803e290: v2l_oldest takes the published next id there, and a reclaim
+never frees backwards; pin_stale_read, pin_stale_merge, pin_stale_keep;
+the reclaim's guard alone does not hold, pin_can_priv);
 r3's producer spun on a full ring while its worker napped on a head
 nobody woke (r3_slot, r3_acct and r3_delacct publish without a wake),
 until the nap's 1 ms timeout; now a worker announces its sleep and a
@@ -10936,7 +10946,7 @@ tests/conc/unmodeled.txt. `scripts/meter.sh` (its plugin scripts/meter.d/conc.sh
 futex functions, M model-checked, U unmodeled, N unlisted; H harnesses" and
 meter conc_checked, and `--check` fails on an unlisted one or when M drops below the ratchet.
 
-Concurrency ratchet: conc_checked >= 67 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
+Concurrency ratchet: conc_checked >= 68 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
 
 What it rests on: the bound (PB preemptions, the workloads' sizes; no case
 is unbounded), x86-TSO as the memory model (non-temporal stores' weaker

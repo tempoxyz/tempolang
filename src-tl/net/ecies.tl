@@ -117,16 +117,14 @@ fn ei_kdf() -> u64 {
 }
 
 // out maps on >= n + EI_OVER bytes: 0x04, the ephemeral key, the IV, the
-// ciphertext, the tag; halts if it is shorter.
+// ciphertext, the tag; 0, as for a bad key, if it is shorter.
 @span(msg, n, rnd, 48, out, on) fn ei_encrypt(p: u64, msg: u64, n: u64, s2: u64, s2n: u64, rnd: u64, out: u64, on: u64) -> u64 {
     if n > EI_MAX {
-        // the old copy loop ran out of fuel (trapped)
-        rt_fatal(70);
+        // the old copy loop ran out of fuel (trapped): nothing encrypted
         return 0;
     }
     let need = n + EI_OVER;
     if need > on {
-        rt_fatal(70);
         return 0;
     }
     return ei_encrypt_s(p, msg, n, s2, s2n, rnd, out, need);
@@ -134,8 +132,7 @@ fn ei_kdf() -> u64 {
 
 @span(msg, n, rnd, 48, out, on) fn ei_encrypt_s(p: u64, msg: u64, n: u64, s2: u64, s2n: u64, rnd: u64, out: u64, on: u64) -> u64 {
     if on < EI_OVER || n > on - EI_OVER {
-        // ei_encrypt passes n + EI_OVER
-        rt_fatal(70);
+        // ei_encrypt passes n + EI_OVER: nothing encrypted
         return 0;
     }
     mem_st8(out, on, 0, 4);
@@ -157,7 +154,6 @@ fn ei_kdf() -> u64 {
     ei_mac(ivo, 16 + n, s2, s2n);
     let tp = 81 + n;
     if tp > on {
-        rt_fatal(70);
         return 0;
     }
     // ct-declassify: the tag goes on the wire
@@ -165,16 +161,16 @@ fn ei_kdf() -> u64 {
     return on;
 }
 
-// in maps n bytes; out maps on >= n - EI_OVER bytes (the plaintext); halts
-// if it is shorter.
+// in maps n bytes; out maps on >= n - EI_OVER bytes (the plaintext);
+// U64_ALL, as for a bad tag, if it is shorter.
 @span(in, n, out, on) fn ei_decrypt(k: u64, in: u64, n: u64, s2: u64, s2n: u64, out: u64, on: u64) -> u64 {
     if n < EI_OVER {
         return U64_ALL;
     }
     let m = n - EI_OVER;
     if m > on {
-        rt_fatal(70);
-        return 0;
+        // the plaintext does not fit out: refused
+        return U64_ALL;
     }
     return ei_decrypt_s(k, in, n, s2, s2n, out, m);
 }
@@ -182,8 +178,8 @@ fn ei_kdf() -> u64 {
 // 0 when the 32 bytes at t equal ei_tag.
 @span(t, tn) fn ei_tagdiff(t: u64, tn: u64) -> u64 {
     if tn < 32 {
-        rt_fatal(70);
-        return 0;
+        // no room for a tag: a mismatch
+        return 1;
     }
     let d = 0;
     let i = 0;
@@ -197,9 +193,8 @@ fn ei_kdf() -> u64 {
 
 @span(in, n, out, m) fn ei_decrypt_s(k: u64, in: u64, n: u64, s2: u64, s2n: u64, out: u64, m: u64) -> u64 {
     if n < EI_OVER || m > n - EI_OVER {
-        // ei_decrypt passes n - EI_OVER
-        rt_fatal(70);
-        return 0;
+        // ei_decrypt passes n - EI_OVER: refused if not
+        return U64_ALL;
     }
     if mem_ld8(in, n, 0) != 4 {
         return U64_ALL;
@@ -212,16 +207,14 @@ fn ei_kdf() -> u64 {
     ei_mac(ivi, 16 + m, s2, s2n);
     let tp = 81 + m;
     if tp > n {
-        rt_fatal(70);
-        return 0;
+        return U64_ALL;
     }
     if ei_tagdiff(in + tp, n - tp) != 0 {
         return U64_ALL;
     }
     if m > EI_MAX {
-        // the old copy loop ran out of fuel (trapped)
-        rt_fatal(70);
-        return 0;
+        // the old copy loop ran out of fuel (trapped): refused
+        return U64_ALL;
     }
     ei_cp(out, m, in + 81, n - 81, m);
     let cx = ei_ctx(ivi);

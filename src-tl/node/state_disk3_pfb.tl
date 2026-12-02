@@ -80,6 +80,7 @@ var d3pf_m12: [u8; 32] = " refused miss/torn/stale/epoch ";
 var d3pf_m13: [u8; 16] = " batch reads ";
 var d3pf_m14: [u8; 16] = " store a/s ";
 var d3pf_m15: [u8; 16] = " again/drop ";
+var d3pf_m16: [u8; 16] = " reread ";      // pages answered in place read again (store/v3_pf.tl v3p_still)
 // admission's prefetch (the split mempool process; d3pf_admit)
 var d3pf_sd: u64;                  // 1 (the validator): the side table is up, misses and batches ask it first
 var d3pf_blk: u64;                 // TL_V3_PF_BLK (default 1): 0 derives no keys at block begin
@@ -439,6 +440,8 @@ fn d3pf_line() -> u64 {
     put_num(v3p_pfstat(3));
     d3_say(bufaddr(d3pf_m6), 8);
     put_num(v3p_pfstat(6));
+    d3_say(bufaddr(d3pf_m16), 16);
+    put_num(v3p_pfstat(10));
     d3_say(bufaddr(d3pf_m9), 8);
     put_num(wadd(d3pf_over, v3k_misses));
     // of the misses, those the store answered (not the side table, not
