@@ -127,9 +127,8 @@ jobs:
   # A fast subset of scripts/test.sh's xe group, one test a job: the xe
   # engine's memory driver (tests/xe_mem), its footprints (xe_fp) and the xe
   # validator smoke test
-  # (xe_node, tests/xe/run.sh). xe_early is nightly only: on GitHub-hosted
-  # runners its full-state reference validator segfaults loading the genesis
-  # dump (pipe_devnet). The whole xe group runs nightly
+  # (xe_node, tests/xe/run.sh), and early refusal under a full pool
+  # (xe_early). The whole xe group runs nightly
   # (xe-nightly.yml) and on the merge queue's trains.
   xe:
     name: xe ${{ matrix.only }}
@@ -141,7 +140,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        only: [tests/xe_mem, xe_fp, xe_node]
+        only: [tests/xe_mem, xe_fp, xe_early, xe_node]
     steps:
       - name: Secure runner
         uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
