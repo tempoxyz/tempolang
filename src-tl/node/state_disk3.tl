@@ -180,6 +180,7 @@ var d3_sdk: [u8; 16] = "TL_V3_RT_SEED=";
 var d3_fdk: [u8; 16] = "TL_D3H_FEED=";
 var d3_fkk: [u8; 16] = "TL_D3HF_KEEP=";
 var d3_cfk: [u8; 16] = "TL_D3_CFUSE=";
+var d3_otk: [u8; 16] = "TL_V3T_OWNTAG=";
 var d3_dwk: [u8; 16] = "TL_D3H_WAIT=";
 var d3_evk: u64;                   // tests (tests/d3_canary.tl d3t_sizes, TL_D3_EVK=k): only every k-th idle over budget evicts (its nonce sync first); 0 in a node
 var d3_evn: u64;
@@ -542,6 +543,10 @@ fn d3_getpid() -> u64 {
     }
     if pp == 2 {
         v3t_set_popall();
+    }
+    // TL_V3T_OWNTAG=1: v3t_sown skips an older head's load (off by default)
+    if d3_env_num(bufaddr(d3_otk), 14, 0, 0) == 1 {
+        v3t_set_owntag();
     }
     // TL_D3_SHINT=0: no write-back hints (d3_slot_hinted)
     d3_shint_on = d3_env_num(bufaddr(d3_shk), 12, 1, 0);

@@ -560,10 +560,14 @@ fn vb_destroy(m: u64, n: u64, q: u64) -> u64 {
 // resident keys; the next block writes their entries again in another
 // order after 64 MiB of other writes, timed (every head is the older
 // block's, a duplicate's the open one's). Prints "put n <n> q <q> put <ns>"
-// and the two v3t_sown counters.
+// and the two v3t_sown counters. A 7th argument 1: v3t_owntag on.
 fn vb_put(n: u64, q: u64) -> u64 {
     if q > 1048576 {
         return 1;
+    }
+    // a 7th argument: 1 turns v3t_owntag on (TL_V3T_OWNTAG=1)
+    if vb_argn(7, 0) == 1 {
+        v3t_set_owntag();
     }
     let k = bufaddr(vb_key);
     let kp = mpt_sl(k, 52, 0, 20);

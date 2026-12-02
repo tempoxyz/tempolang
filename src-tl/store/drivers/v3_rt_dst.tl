@@ -2652,6 +2652,11 @@ fn main() -> u64 {
     // a run repeats)
     st_seed_pin(st_seed_mix(wadd(seed, 0x6A09E667F3BCC909)));
     v3t_init(1);
+    // every other pair of seeds runs the owner-tag put path
+    // (TL_V3T_OWNTAG, store/v3_rt.tl v3t_sown), so both paths meet the model
+    if (seed / 2) % 2 == 1 {
+        v3t_set_owntag();
+    }
     if seed % 2 == 0 {
         // tiny indexes (before any insert): buckets fill and fills move
         // cells; 12 accounts in 14 lanes
