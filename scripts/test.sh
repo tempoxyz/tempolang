@@ -1166,7 +1166,10 @@ if [ -f tests/node/pipe_devnet/run.sh ] && grp xe && want xe_d3 && command -v py
   KEEP=1 W="$T/xe_d3c" VAL_STATE=xe_d3 VAL_ENV="TL_XE=3 TL_XE_SRC=0 TL_V3_PF=4 TL_D3H_CHECK=1 TL_V3_RT_MIB=32 TL_D3H_WAIT=1 TL_X3_COV=1 TL_X3_STRICT=1 TL_X3R_WAIT=1" STEPS="1 2 4" bash tests/node/pipe_devnet/run.sh > "$T/xe_d3c.log" 2>&1 || xd=1
   xc=$(grep -h '^XP' "$T/xe_d3c/kill.out" 2> /dev/null | tail -n 1)
   xt=$(grep -h 'nonce ring' "$T/xe_d3c/kill.out" 2> /dev/null | tail -n 1 | sed -n 's/.* token \([0-9]*\) .*/\1/p')
-  case " $xc " in *" x3r_cov=1 "*" x3r_gc=1 "*" x3r_bad=0 "*) [ "$xt" = 1 ] || { xd=1; echo "FAIL xe_d3 coverage: token $xt" >> "$T/xe_d3c.log"; } ;; *) xd=1; echo "FAIL xe_d3 coverage: no x3r_cov=1 x3r_gc=1 x3r_bad=0 after the restart" >> "$T/xe_d3c.log" ;; esac
+  # each field alone: adjacent fields share one space, so a single pattern
+  # " a "*" b " would need two between them
+  xf=0; for kv in x3r_cov=1 x3r_gc=1 x3r_bad=0; do case " $xc " in *" $kv "*) ;; *) xf=1 ;; esac; done
+  if [ $xf = 0 ]; then [ "$xt" = 1 ] || { xd=1; echo "FAIL xe_d3 coverage: token $xt" >> "$T/xe_d3c.log"; }; else xd=1; echo "FAIL xe_d3 coverage: no x3r_cov=1 x3r_gc=1 x3r_bad=0 after the restart" >> "$T/xe_d3c.log"; fi
   xi=$(echo "$xc" | tr ' ' '\n' | sed -n 's/^x3r_ins=//p'); [ "${xi:-0}" -gt 0 ] || { xd=1; echo "FAIL xe_d3 coverage: nothing installed" >> "$T/xe_d3c.log"; }
   # the restarted validator's last counters: its ring, seen and absent answers
   ha=$(grep -h 'answers ring/seen/absent' "$T/xe_d3h/kill.out" 2> /dev/null | tail -n 1 | sed -n 's|.*answers ring/seen/absent \([0-9]*\) \([0-9]*\) \([0-9]*\).*|\1 \2 \3|p')
