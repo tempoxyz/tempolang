@@ -3547,7 +3547,7 @@ Off the consensus path: node/rpc_*.tl node/val_harness.tl exec/statetest.tl exec
 
 Determinism consensus ratchet: det_consensus_gap <= 0 lines (function lines of consensus-path files, the determinism scope's files but drivers/ and those the line above names, that are neither deterministic nor a seam's: escaped functions and files; it only goes down, to 0, when every consensus-path line is checked; scripts/meter.d/det.sh's detgap lines name the files, its detcons lines give the share per directory).
 
-Units ratchet: units_typed >= 1092 declarations (the domain-named globals, parameters and results of node/, exec/, store/, xe/, consensus/ and net/ that carry a unit: scripts/meter.d/units.sh, "Domain units by default"). Raise it as coverage grows.
+Units ratchet: units_typed >= 1235 declarations (the domain-named globals, parameters and results of node/, exec/, store/, xe/, consensus/ and net/ that carry a unit: scripts/meter.d/units.sh, "Domain units by default"). Raise it as coverage grows.
 
 Units rule ratchet: units_untyped <= 0 declarations (those with neither a unit nor an unitless escape, error 148: scripts/meter.sh --check prints each FILE:LINE).
 
