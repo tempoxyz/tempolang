@@ -4,7 +4,7 @@
 // every write lands in a bucket of v2's (docs/DISK_NODE.md 2) that r3 has
 // never revealed.
 //
-//   r3_cold_bench PATH R BLOCKS COLD HOT PACE SEED FLUSH [CHECK [OFF [OWNERS]]]
+//   r3_cold_bench PATH R BLOCKS COLD HOT PACE SEED FLUSH [CHECK [OFF [OWNERS [BURST [RVA]]]]]
 //
 // PATH (at most 60 bytes) a state.v2 an import made (scripts/engine/r3_cold_bench.sh makes one:
 // OWNERS owners 0x20c0..00 to ..03, 1 to 4, default 4, with the dump's
@@ -21,6 +21,14 @@
 // max), and over the measured blocks per cold write the workers' apply,
 // hash-ahead, phase 1 and phase 2 us (r3_wstat), process CPU, hashes and
 // reveals, and the live MiB the workers hold (and bytes added per cold write).
+// BURST 1: the block's writes all come after PACE ms with none (as xe's
+// write set reaches r3 after the block executed) instead of spread over
+// them. RVA 1 (store/r3.tl r3_hint, disk3's TL_D3_R3_RVA): at the block's
+// start every key it will write goes to r3 as a reveal-only hint first (the
+// block's keys drawn ahead from a copy of the random stream, so the writes
+// are those of the run without hints); prints hint_reveals_cold= (the
+// reveals the hints made, r3_wstat 51), so reveals_cold less it is what the
+// writes revealed. CHECK 1 checks every root against v2's with hints too.
 
 var cb_nw: [u8; 8];             // cb_nap's word (always 0)
 var cb_path: [u8; 4096];
@@ -37,6 +45,10 @@ var cb_lat: [u64; 4096];
 var cb_sv: [u64; 16];
 var cb_check: u64;
 var cb_fail: u64;
+var cb_burst: u64;
+var cb_rva: u64;
+var cb_nhint: u64;
+var cb_hv0: u64;               // the hints' reveals before the measured blocks
 
 const CB_HOT = 2000;
 
@@ -138,6 +150,13 @@ var cb_words: [u8; 400] = "r3_cold_bench block=| writes=| root_ms=|r3_cold_bench
     return 0;
 }
 
+// A hint of the write cb_write(o, raw) would make.
+@span(raw, 32) fn cb_hint(o: u64, raw: u64) -> u64 {
+    st_keccak256(raw, 32, bufaddr(cb_hs));
+    cb_nhint = wadd(cb_nhint, 1);
+    return r3_hint(r3_prod(0), 1, mpt_sl(bufaddr(cb_hk), 128, (o & 3) * 32, 32), bufaddr(cb_hs));
+}
+
 @span(return, 32) fn cb_hotp(o: u64, h: u64) -> u64 {
     return mpt_sl(bufaddr(cb_hot), 256000, ((o & 3) * CB_HOT + h % CB_HOT) * 32, 32);
 }
@@ -178,6 +197,8 @@ fn main() -> u64 {
     cb_check = mv_argnum(9, 0);
     v3p_pmode = mv_argnum(10, 0);
     let nown = mv_argnum(11, 4);
+    cb_burst = mv_argnum(12, 0) & 1;
+    cb_rva = mv_argnum(13, 0) & 1;
     if nown == 0 || nown > 4 {
         nown = 4;
     }
@@ -231,10 +252,38 @@ fn main() -> u64 {
         cb_sv[s0] = cb_ws(r, s0);
         s0 = s0 + 1;
     }
+    cb_hv0 = cb_ws(r, 51);
     let n = 0;
     while n < blocks && n < 4096 fuel 4096 {
         let te = cb_now();
         let tot = wadd(cold, hot);
+        if cb_rva == 1 {
+            // the block's keys ahead: the same draws, the stream put back
+            let r0 = cb_rng;
+            let k1 = 0;
+            let c1 = 0;
+            while k1 < tot && k1 < 10000000 fuel 10000000 {
+                cb_rand32(bufaddr(cb_val), 24);
+                if c1 < cold && (k1 % 2 == 0 || wsub(k1, c1) >= hot) {
+                    let ow1 = cb_r() % nown;
+                    cb_rand32(bufaddr(cb_raw), 0);
+                    cb_hint(ow1, bufaddr(cb_raw));
+                    c1 = c1 + 1;
+                } else {
+                    let x1 = cb_r();
+                    cb_hint(x1 % nown, cb_hotp(x1 % nown, (x1 >> 8) % CB_HOT));
+                }
+                k1 = k1 + 1;
+            }
+            cb_rng = r0;
+        }
+        if cb_burst == 1 && pace != 0 {
+            // the block executes: no write reaches r3 until its end
+            let el0 = wsub(cb_now(), te);
+            if el0 < pace * 1000000 {
+                cb_nap(wsub(pace * 1000000, el0));
+            }
+        }
         let k = 0;
         let c = 0;
         while k < tot && k < 10000000 fuel 10000000 {
@@ -250,7 +299,7 @@ fn main() -> u64 {
                 cb_write(x % nown, cb_hotp(x % nown, (x >> 8) % CB_HOT));
             }
             k = k + 1;
-            if pace != 0 && k % 256 == 0 && tot > 0 {
+            if cb_burst == 0 && pace != 0 && k % 256 == 0 && tot > 0 {
                 let due = wmul(pace * 1000000 / tot, k);
                 let el = wsub(cb_now(), te);
                 if el < due {
@@ -329,6 +378,11 @@ fn main() -> u64 {
     put_num(wmul(cb_ws(r, 7), 128) >> 20);
     cb_word(20);
     put_num(wmul(wsub(cb_ws(r, 7), cb_sv[7]), 128) / nc);
+    if cb_rva == 1 {
+        put(' '); put('h'); put('i'); put('n'); put('t'); put('s'); put('='); put_num(cb_nhint);
+        put(' '); put('h'); put('i'); put('n'); put('t'); put('_'); put('r'); put('e'); put('v'); put('e'); put('a'); put('l'); put('s'); put('_'); put('c'); put('o'); put('l'); put('d'); put('=');
+        cb_c(wmul(wsub(cb_ws(r, 51), cb_hv0), 100) / nc);
+    }
     cb_word(21);
     put_num(cb_check);
     cb_word(22);
