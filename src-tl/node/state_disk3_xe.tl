@@ -71,7 +71,8 @@ const D3E_P_RANGE = 9;             // r3_prod sites
 // records written @0 (L), records published @8 (the publisher), r3's roots
 // ring head d3e_xh @16 (L). A record (D3E_CE bytes): block @0 | ws off @8 |
 // ws n @16 | storage roots at @24, bytes @32 | records at @40, bytes @48 |
-// epoch @56 | root @64.
+// epoch @56 | root @64 | r3's close of the block + 1 @96 (the stager's
+// eviction map: node/state_disk3_stx.tl d3x_gen_note).
 const D3E_CN = 128;
 const D3E_CE = 128;
 const D3E_CH = 64;
@@ -999,12 +1000,19 @@ fn d3e_tipof(x: u64) -> u64 {
     return 0;
 }
 
-// L: the entries streamed so far end block num in r3: r3's close.
+// L: the entries streamed so far end block num in r3: r3's close. With
+// TL_D3_R3_EVICT=K the eviction follows it, between closes, as after
+// disk3's (node/state_disk3_r3.tl d3s_post, d3s_evict): its close is the
+// one that rooted the block the stager's newest generation holds, from
+// xe's commit records (d3_commit @96), so every subtree it frees was last
+// written at or before that block's close and the view holds it as r3 does;
+// a fork switch's or a rejected block's undo writes again after it.
 fn d3_xe_close(num: BlockNum) -> XcClosed {
     d3e_owner(22);
     let bn = d3s_bn;
     r3_close(r3_prod(D3sProd.Close), bn);
     d3s_bn = wadd(bn, 1);
+    d3s_evict();
     d3e_lnum = num;
     d3e_lbn = bn;
     return 1;
@@ -1346,6 +1354,7 @@ fn d3e_wipes(o: V3Own, off: Off, n: Len) -> u64 {
     pf_w64(c, D3E_CE, 48, d3e_rbk[r]);
     pf_w64(c, D3E_CE, 56, wadd(v3t_epoch, 1));
     v3t_cp32(c, D3E_CE, 64, root, 32, 0);
+    pf_w64(c, D3E_CE, 96, wadd(bn, 1));
     d3e_cq_w(16, d3e_xh);
     // the record before the count that names it
     if ok == 1 {
@@ -1414,7 +1423,7 @@ fn d3_fin_publish(p: D3XPub) -> u64 {
         let srs = d3e_xat(pf_r64(c, D3E_CE, 24), srn);
         let bk = d3e_xat(pf_r64(c, D3E_CE, 40), bkn);
         let root = mpt_sl(c, D3E_CE, 64, 32);
-        let q = d3x_build_xe(p, pf_r64(c, D3E_CE, 0), pf_r64(c, D3E_CE, 8), pf_r64(c, D3E_CE, 16), srs, srn, bk, bkn, root);
+        let q = d3x_build_xe(p, pf_r64(c, D3E_CE, 0), pf_r64(c, D3E_CE, 8), pf_r64(c, D3E_CE, 16), srs, srn, bk, bkn, root, pf_r64(c, D3E_CE, 96));
         d3x_publish(p, q, pf_r64(c, D3E_CE, 56), root);
         d3e_cq_w(8, wadd(seq, 1));
         r3s_wake(d3e_cq_wp());

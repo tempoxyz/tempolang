@@ -1342,7 +1342,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
 // in the header for the stager to stage from xe's ring and key table
 // itself, then r3's storage roots (srn bytes) and bucket records (bkn) of
 // its close, its number and root.
-@span(srs, srn, bk, bkn, root, 32) fn d3x_build_xe(p: D3XPub, num: BlockNum, off: Off, n: Len, srs: u64, srn: u64, bk: u64, bkn: u64, root: StateRoot) -> u64 {
+@span(srs, srn, bk, bkn, root, 32) fn d3x_build_xe(p: D3XPub, num: BlockNum, off: Off, n: Len, srs: u64, srn: u64, bk: u64, bkn: u64, root: StateRoot, cl: u64) -> u64 {
     if srn > D3X_SRB || bkn > D3S_BKA {
         exit(95);
     }
@@ -1372,6 +1372,8 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
     pf_w64(h, D3X_HB, 32, srn);
     pf_w64(h, D3X_HB, 40, bkn);
     pf_w64(h, D3X_HB, 48, D3X_FXE);
+    // the r3 close that rooted the block + 1 (the stager's eviction map)
+    pf_w64(h, D3X_HB, 56, cl);
     rlp_copy_from(h, D3X_HB, 64, root, 32, 0, 32);
     pf_w64(h, D3X_HB, 96, off);
     pf_w64(h, D3X_HB, 104, n);

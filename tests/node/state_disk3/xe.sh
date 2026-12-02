@@ -148,6 +148,49 @@ for s in $(seq 1 "$SEEDS"); do
   done
 done
 if [ "$T_XRS" -gt 0 ] && [ "$T_XRC" -gt 0 ]; then ok "r3 restarts: $T_XRS, $T_XRC with entries caught up"; else bad "r3 restarts: $T_XRS, $T_XRC with entries caught up (each must be > 0)"; fi
+
+# r3's eviction under xe (node/state_disk3_xe.tl d3_xe_close, node/
+# state_disk3_r3.tl d3s_evict; docs/engine/r3_bound.md "Eviction"): xe's
+# commit records carry each block's r3 close (d3_commit @96), the stager
+# publishes the close of the block its newest generation holds, and after
+# each xe close TL_D3_R3_EVICT=1 with TL_D3_R3_EVALL=1 (at every generation)
+# and merges after every block (TL_D3_MERGE_K=1) moves every worker's view
+# there and frees the tries and (TL_D3_R3_EVD=2) the clean subtrees not
+# written since that close, around fork switches, drops and rejected
+# blocks: at 1 and 4 workers every line alike, evictions asked, tries or
+# subtrees freed and none refused. Canary TL_D3_R3_EVCAN=1 (the newest close
+# named instead of the generation's) must be caught.
+xe_evict() { # out seed [env...]
+  local o=$1 s=$2; shift 2
+  x3run "$o" "$s" TL_D3_R3_EVICT=1 TL_D3_R3_EVALL=1 TL_D3_MERGE_K=1 TL_D3_R3_EVD=2 "$@"
+}
+T_EVN=0; T_EVF=0
+for s in $(seq 1 "$SEEDS"); do
+  "$W/xf" "$STEPS" "$s" "$W/d1.bin" < "$W/g.lines" > "$W/f.out"
+  for R in 1 4; do
+    rc=0; xe_evict "$W/d.out" "$s" TL_D3_R3_W=$R || rc=$?
+    t="r3 eviction seed $s R=$R"
+    if [ "$rc" != 0 ]; then bad "$t: exit $rc: $(grep -h -m1 'state_disk3\|xe ' "$W/d.out.err" "$W/d.out" | head -1)"; continue; fi
+    # the last "state_disk3: r3 evict N close generation tries refused subtrees MiB" line (xe's driver prints no r3 report)
+    el=$(grep '^state_disk3: r3 evict ' "$W/d.out" | tail -1 || :)
+    en=$(echo "$el" | awk '{print $4}'); et=$(echo "$el" | awk '{print $7}'); ef=$(echo "$el" | awk '{print $8}'); es=$(echo "$el" | awk '{print $9}')
+    if [ "${en:-0}" -ge 1 ] && [ "${ef:-1}" = 0 ]; then
+      cmp_runs "$t ($en evictions, ${et:-0} tries and ${es:-0} subtrees freed)" "$W/f.out" "$W/d.out"
+    else
+      bad "$t: evictions ${en:-none} refused ${ef:-none}: $(grep -m1 'state_disk3: r3 failed' "$W/d.out" || :)"
+    fi
+    [ "$(last "$W/d.out" fail)" = 0 ] || bad "$t: driver checks: $(tail -1 "$W/d.out")"
+    T_EVN=$((T_EVN + ${en:-0})); T_EVF=$((T_EVF + ${et:-0} + ${es:-0}))
+  done
+done
+if [ "$T_EVN" -gt 0 ] && [ "$T_EVF" -gt 0 ]; then ok "r3 eviction: $T_EVN evictions, $T_EVF tries and subtrees freed"; else bad "r3 eviction: $T_EVN evictions, $T_EVF freed (each must be > 0)"; fi
+caught=0
+for s in $(seq 1 $((2 * SEEDS))); do
+  "$W/xf" "$STEPS" "$s" "$W/d1.bin" < "$W/g.lines" > "$W/f.out"
+  rc=0; xe_evict "$W/d.out" "$s" TL_D3_R3_W=2 TL_D3_R3_EVCAN=1 || rc=$?
+  if [ "$rc" != 0 ] || [ "$(last "$W/d.out" fail)" != 0 ] || ! diff <(grep '^[GERCJ] ' "$W/f.out") <(grep '^[GERCJ] ' "$W/d.out") > /dev/null; then caught=1; break; fi
+done
+if [ "$caught" = 1 ]; then ok "r3 eviction canary (the newest close named) caught (seed $s)"; else bad "r3 eviction canary not caught"; fi
 # A canary bites only at a restart that catches entries up, so each one
 # runs over up to 2 x SEEDS seeds (it stops at the first that catches it)
 # and must have reached that precondition: at least XCAN_MIN restarts with
