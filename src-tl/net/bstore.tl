@@ -1098,7 +1098,7 @@ fn bs_wstart() -> u64 {
     if pid == 0 {
         ly_child();
         bs_sysc(231, bs_wloop(me), 0);
-        return 0;
+        exit(0);    // never: exit_group above
     }
     if sk_bad(pid) {
         bs_flock(bs_fd, 8);

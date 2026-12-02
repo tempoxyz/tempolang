@@ -73,6 +73,19 @@ var xn_lrec: u64;
 @total fn xn_hk_taken() -> u64 {
     return 0;
 }
+// TL_D3H_SPRE's seen-slot hints (xe_nst_d3.tl): none in memory.
+@total fn xn_sp_on() -> u64 {
+    return 0;
+}
+@total @span(k32, 32, h32, 32) fn xn_sp_hint(k32: u64, h32: u64) -> u64 {
+    return 0;
+}
+@total fn xn_sp_taken() -> u64 {
+    return 0;
+}
+@total fn xn_sp_late() -> u64 {
+    return 0;
+}
 
 // 1: xn_wr_h's trie key makes the new record's (bk_state_sstore_h), so x3
 // hashes the trie keys of the records its writes make ahead (x3_keys).
