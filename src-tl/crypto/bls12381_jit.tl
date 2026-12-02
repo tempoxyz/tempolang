@@ -160,13 +160,12 @@ var bj_r_mladd: u64;
 var bj_f_mldbl: u64;
 var bj_f_mladd: u64;
 
-// One byte at bj_pos in the page bj_code; halts (exit 94) rather than
-// write past its BJ_PAGE bytes or with no page.
+// One byte at bj_pos in the page bj_code. A byte past its BJ_PAGE bytes
+// (or with no page) is dropped, never stored outside it.
 fn bj_b(x: u64) -> u64 {
-    if bj_code == 0 || bj_pos >= BJ_PAGE {
-        exit(94);
+    if bj_code != 0 && bj_pos < BJ_PAGE {
+        store8(bj_code + bj_pos, x & 255);
     }
-    store8(bj_code + bj_pos, x & 255);
     bj_pos = bj_pos + 1;
     return 0;
 }

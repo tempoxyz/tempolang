@@ -68,7 +68,6 @@ src-tl/consensus/verify.tl	cwx_g1_mul_x2_jac	call_unchecked	regions
 src-tl/consensus/verify.tl	cwx_h2c_q	call_unchecked	regions
 src-tl/consensus/verify.tl	cwv_bptr_of	region_global	regions
 src-tl/consensus/verify.tl	cwv_getrandom	syscall	sys
-src-tl/crypto/bls12381_jit.tl	bj_b	jit_cpu	crypto
 src-tl/crypto/bls12381_jit.tl	bj_prot	jit_cpu	crypto
 src-tl/crypto/bls12381_jit.tl	ct_fp_mul	jit_cpu	crypto
 src-tl/crypto/bls12381_jit.tl	ct_fp_sqr	jit_cpu	crypto
@@ -128,11 +127,9 @@ src-tl/crypto/secp256k1_jit.tl	kj_word	region_global	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_cpuid	jit_cpu	crypto
 src-tl/crypto/sha256.tl	sha256_blocks	jit_cpu	crypto
 src-tl/crypto/sha256.tl	sha256_update	byte_loop	crypto
-src-tl/crypto/x86_jit.tl	xj_b	jit_cpu	crypto
 src-tl/crypto/x86_jit.tl	xj_end	syscall	crypto
 src-tl/crypto/x86_jit.tl	xj_copy	jit_cpu	crypto
 src-tl/crypto/x86_jit.tl	xj_probe	jit_cpu	crypto
-src-tl/crypto/x86_jit.tl	xj_patch32	jit_cpu	crypto
 src-tl/drivers/engine_admit.tl	eal_vr_anchor	call_unchecked	regions
 src-tl/drivers/engine_admit.tl	eal_spv_sink	call_unchecked	regions
 src-tl/drivers/engine_admit.tl	eal_state_account	hook	regions
