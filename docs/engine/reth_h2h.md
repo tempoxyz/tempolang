@@ -195,7 +195,7 @@ TAILS="0 1" DATA=/data/r3v3 sh scripts/engine/r3_v3_bench.sh 3`.
 
 ## Results: late passes, reth's retrofits and r3 over disk3's provider (bench box, 2026-12-02)
 
-Bench box m4-metal-large FRA (AMD EPYC 9254, 48 threads), governor
+Bench box (AMD EPYC 9254, 48 threads), governor
 performance, THP madvise; tempolang 958c2ec3 (rebased on main ae0524e70),
 reth b7cc5f53 with the retrofit patches (01 AHK, 02 HOT and BATCH, 03
 PRUNE_LAG, kept outside this repository; switches RETH_SR_AHK=D,
@@ -373,7 +373,7 @@ raise its median close-to-root 4.3x.
 
 ### The 100 GiB cell (earlier box run)
 
-From an earlier bench box run (m4-metal-large FRA, EPYC 9254; reth b7cc5f53
+From an earlier bench box run (EPYC 9254; reth b7cc5f53
 harness, the tempolang head not recorded in its log; median clock 3,056 MHz
 as that log records it, sampled differently from the medians above), N=3
 interleaved, 140 blocks, reth with the persistence cycle (3 prunes):
