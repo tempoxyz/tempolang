@@ -1,0 +1,36 @@
+pipe_devnet: VAL=/home/hand/.cache/tl-pipe-devnet/val-xe_d3-7c4e7008b766 (disk3, TL_XE=3 TL_XE_SRC=0 TL_V3_PF=4 TL_D3H_CHECK=1 TL_V3_RT_MIB=32 TL_D3H_WAIT=1) REF=/home/hand/.cache/tl-pipe-devnet/val-full-7c4e7008b766 FOL=/home/hand/.cache/tl-pipe-devnet/val-full-7c4e7008b766 (full) W=/tmp/p44_2
+pipe_devnet: sha256 VAL 216c3fa85cd3b352 REF 35e0c2753a6541e7 FOL 35e0c2753a6541e7
+ok   datadir v2 import root = REF's genesis + dump root (0a1e4cb7579fbdad0eee1cf8ec6f85bf13d57b03b1bad418e81625faebe59235)
+pipe_devnet: block 0 root d01822bc2e1ea7763bc4399133c0f1d9746809efd2d1810072a52325328b228d, genesis + dump root 0a1e4cb7579fbdad0eee1cf8ec6f85bf13d57b03b1bad418e81625faebe59235; 3000 protocol + 1000 expiring transfers in 20 steps
+  (inputs: 37 s)
+== 1. lone validator
+ok   lone: 4000 transfers included by height 88
+ok   lone: 89 heights over rpc, every F line's digest the chain's
+ok   lone: the chain holds 4000 transactions in 39 blocks
+ok   lone: block 0's state root is REF's (d01822bc2e1ea7763bc4399133c0f1d9746809efd2d1810072a52325328b228d)
+ok   lone: started on REF's genesis + dump root
+ok   lone: 100 proposals through xe's pipeline, 4000 transactions, none left to the old path or verified as a peer's
+ok   lone: xe's blocks hold all 4000 transfers
+ok   lone: xe's kernel ran 50 transactions over disk3
+  (step 1: 54 s)
+ok   TL_XE=5 (no mode): the xe validator refused to start (exit 2)
+== 2. verify
+ok   lone: REF imported its rpc chain 1..88 from genesis + dump, every root checked (all_ok)
+ok   lone: REF replayed its block store 1..100 from genesis + dump, every root checked
+ok   lone: the same hash, roots and txs over its rpc and REF's at all 89 heights
+  (verify lone: 16 s)
+== 4. SIGKILL and restart
+  SIGKILL (the process group) at height 28 with 1600 of 4000 transfers included
+ok   restart: resumed at height 28 (28 finalized before the kill; node: from the block store 28 blocks 1..28 node: caught up to 28 b29648cc1ded355b952ed4b14829436628acb857393f296bae9017448f5aa788 )
+  kill: 1800 of 2400 included
+FAIL restart: not drained
+ok   restart: the first proposal with transactions (block 30, n=32) ran the hot segment: x3_hot=0 x3_why=61:3000
+ok   kill: REF replayed its block store 1..477 from genesis + dump, every root checked
+  (verify kill: 26 s)
+ok   restart: the 28 blocks finalized before the kill are the chain's
+ok   restart: the 449 blocks finalized after the restart are the chain's
+FAIL restart: the chain holds 3400 of 4000
+  (step 4: 302 s)
+pipe_devnet: 423 s
+pipe_devnet: FAIL (2)
+pipe_devnet: work dir kept: /tmp/p44_2
