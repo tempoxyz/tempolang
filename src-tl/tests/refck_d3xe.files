@@ -55,6 +55,8 @@ xe/xe_st.tl
 node/state_disk3_dix.tl
 tests/d3xe_canary.tl
 node/state_disk3_xe.tl
+node/state_disk3_xen_none.tl
+node/state_disk3_gw_none.tl
 node/state_disk3_stub.tl
 tests/refck_d3xe.tl
 node/state_disk3_pfstub.tl
