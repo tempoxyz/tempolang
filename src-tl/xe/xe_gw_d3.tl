@@ -154,6 +154,19 @@ fn xg_active() -> u64 {
     return mpt_sl(bufaddr(xg_ja), XG_JB, XG_JE * i, XG_JE);
 }
 
+// The journal's length and entry i's kid, 0 past it (xe_nst_d3.tl's
+// xn_jn/xn_jent under phase 2: x3 reads the general tier's writes here,
+// since disk3's record-table journal holds none of them).
+@total fn xg_jlen() -> u64 {
+    return xg_jn;
+}
+fn xg_jkid(i: u64) -> u64 {
+    if i >= xg_jn {
+        return 0;
+    }
+    return load64(xg_jent(i));
+}
+
 @span(return, 136) fn xg_tent(i: u64) -> u64 {
     if i >= XG_TMAX {
         xg_bad(5);
