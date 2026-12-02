@@ -193,6 +193,35 @@ fn xg_active() -> u64 {
     return mpt_sl(bufaddr(xg_ja), XG_JB, XG_JE * i, XG_JE);
 }
 
+// Kid kid about to be reused (back on the key table's free stack): its key
+// handed back to the record table and its cell dropped, so the key that
+// reuses the kid fills from the committed state, not this tip.
+fn xg_drop(kid: u64) -> u64 {
+    if xg_up() == 0 || kid == 0 || kid >= xg_cap || kid >= XG_KMAX {
+        return 0;
+    }
+    let c = xg_cellp(kid);
+    let fl = load64(c + XG_C_FL);
+    if (fl & XG_F_FILL) != 0 {
+        // its record-table entry handed back with the final committed value
+        // (the tip's: the watermark is past its last write), so the key's
+        // next fill reads that, not the entry as it was filled
+        if xk_kind(kid) == XsKind.Slot {
+            d3_release(kid, c + XG_C_VAL);
+        } else if xk_kind(kid) == XsKind.ABal {
+            let ex = 0;
+            if (fl & XG_F_EX) != 0 {
+                ex = 1;
+            }
+            d3_release_acct(kid, ex, load64(c + XG_C_NONCE), c + XG_C_VAL, c + XG_C_CH, c + XG_C_CC);
+        }
+    }
+    store64(c + XG_C_FL, 0);
+    store64(c + XG_C_TB, 0);
+    store64(c + XG_C_SEQ, 0);
+    return 0;
+}
+
 // The journal's length and entry i's kid, 0 past it (xe_nst_d3.tl's
 // xn_jn/xn_jent under phase 2: x3 reads the general tier's writes here,
 // since disk3's record-table journal holds none of them).

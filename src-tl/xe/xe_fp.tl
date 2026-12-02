@@ -100,6 +100,13 @@ var xfp_touched: u64;                // 1 once xfp_touch wrote the arrays' pages
 
 // 1 when this process owns xe's key table and region XM_R_FP is mapped.
 @total fn xfp_on() -> u64 {
+    // phase 2 owns the kids' lifetime (node/state_disk3_xe.tl: freed at a
+    // block's close, reclaimed once the stager and r3 are past it); the
+    // footprints' frees at the seal and reclaims at finalization would
+    // reclaim kids a range not yet streamed still names
+    if xn_wfront_on() == 1 {
+        return 0;
+    }
     if xs_isown() == 0 || xm_isopen() == 0 || xm_len(XM_R_FP) < XFP_REGB {
         return 0;
     }

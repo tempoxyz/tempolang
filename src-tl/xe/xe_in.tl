@@ -365,13 +365,13 @@ fn xin_pool_say() -> u64 {
 // xe's regions planned and mapped (xe_mem.tl: one mapping, before any fork):
 // the account index (acap accounts), admission's pool, n front workers'
 // staging, xe's key table and write-set ring. 0, or 1.
-fn xin_map(n: u64, acap: u64) -> u64 {
+fn xin_map(n: u64, acap: u64, kcap: u64, wcap: u64) -> u64 {
     xe_adm_size();
     xin_pool_say();
     if acap > XAI_CAPMAX / 2 {
         return 1;
     }
-    if xai_plan(2 * acap) != 0 || xe_adm_plan() != 0 || xe_fe_plan(n) != 0 || xs_plan(XFP_KCAP, XFP_WCAP) != 0 || xm_open(XO_POP) != 0 || xai_init(acap, wadd(imp_now_us(), 7)) != 0 {
+    if xai_plan(2 * acap) != 0 || xe_adm_plan() != 0 || xe_fe_plan(n) != 0 || xs_plan(kcap, wcap) != 0 || xm_open(XO_POP) != 0 || xai_init(acap, wadd(imp_now_us(), 7)) != 0 {
         return 1;
     }
     return 0;
@@ -389,14 +389,22 @@ machine XinPre {
     No -> Yes;
 }
 var xin_pre: XinPre;
+// Phase 2's key table and write-set ring: every pending block's whole write
+// set goes through them (a block's entries and kids live until the stager
+// and r3 are past it, node/state_disk3_xe.tl d3e_p2_release), where phase 1's
+// hold only the front's footprints (xe_fp.tl XFP_KCAP, XFP_WCAP: 16,384
+// entries were a few hundred transactions). The key table as large as the
+// general tier's tip (xe_gw_d3.tl XG_KMAX).
+const XIN_P2_KCAP = 1048576;
+const XIN_P2_WCAP = 1048576;
 fn xin_premap() -> u64 {
     if xin_pre == XinPre.Yes {
         return 1;
     }
-    if xin_on != 0 || xin_map(16, xin_acap()) != 0 {
+    if xin_on != 0 || xin_map(16, xin_acap(), XIN_P2_KCAP, XIN_P2_WCAP) != 0 {
         return 0;
     }
-    if xs_open(XFP_KCAP, XFP_WCAP) != 0 {
+    if xs_open(XIN_P2_KCAP, XIN_P2_WCAP) != 0 {
         return 0;
     }
     xin_pre = XinPre.Yes;
@@ -426,7 +434,7 @@ fn xin_init(k: u64) -> u64 {
     if xin_aon == 1 {
         ar = XIN_RAP;
     }
-    if xin_pre == XinPre.No && xin_map(n, acap) != 0 {
+    if xin_pre == XinPre.No && xin_map(n, acap, XFP_KCAP, XFP_WCAP) != 0 {
         return 0;
     }
     // the pool's size (xe_adm_plan chose it): the split, the rings, the
