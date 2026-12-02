@@ -47,9 +47,9 @@ var tp_millis: u64;       // header timestamp_millis_part (0..999)
 @range(140737488355328) var tp_env: u64;          // TPE record handed to the precompile seams
 var tp_env_ext: u64;      // nonzero: a caller-owned env record (node adapter)
 @range(140737488355328) var tp_cred: u64;         // STORAGE_CREDITS_ADDRESS 0x1060..00 as a word
-var tp_reg: [u8; 65536];  // configurable-account registration per account slot (SX_MAXA)
+var tp_reg: [u8; SX_MAXA];  // configurable-account registration per account slot (SX_MAXA)
 @range(140737488355328) var tp_cc: u64;           // 32 * SX_MAXA: the slot's TIP-1108 config commitment as loaded (node build)
-var tp_ccd: [u8; 65536];  // the slot's commitment was written (tp_cc_set) since it was loaded or written back
+var tp_ccd: [u8; SX_MAXA];  // the slot's commitment was written (tp_cc_set) since it was loaded or written back
 var tp_cc_bad: u64;       // the node could not give a loaded account's commitment (state_config_commitment's
                           // status, sticky until tempo_cc_reset): the embedder makes the block unavailable
 var tp_caller: u64;       // 1 + account slot of the caller for a top-level precompile call, else 0
@@ -68,16 +68,17 @@ var tp_live_empty: u64;
 var tp_warming: u64;
 var tp_blobfee_fixed: u64;   // 1: ev_blobfee is set per block by the embedder (tx.tl keeps it)
 var tp_cur: u64;
-var tp_apend: [u8; 65536];   // SX_MAXA
-var tp_cmiss: [u8; 65536];   // the account's code was missing (the iface set tp_load_failed in state_code)
-var tp_cmiss_h: [u8; 2097152];  // 32 * SX_MAXA: its code hash
+var tp_apend: [u8; SX_MAXA];   // SX_MAXA
+var tp_cmiss: [u8; SX_MAXA];   // the account's code was missing (the iface set tp_load_failed in state_code)
+const TP_CMHB = 32 * SX_MAXA;
+var tp_cmiss_h: [u8; TP_CMHB];  // 32 * SX_MAXA: its code hash
 // The code hash the node gave with slot i's account (tp_miss_acct), while
 // the slot still holds the code loaded with it (same buffer and length;
 // exec never changes a code buffer in place, it points the slot at a new
 // one): tp_write_back reuses it instead of hashing the code again.
-var tp_chv: [u8; 65536];     // valid
-var tp_chp: [u64; 65536];    // the code buffer it describes
-var tp_chl: [u64; 65536];    // its length
+var tp_chv: [u8; SX_MAXA];     // valid
+var tp_chp: [u64; SX_MAXA];    // the code buffer it describes
+var tp_chl: [u64; SX_MAXA];    // its length
 @range(140737488355328) var tp_chh: u64;             // 32 * SX_MAXA: the hash
 var tp_code_retry: u64;      // 1 while tp_code_load asks the iface to report the missing code
 // What tp_write_back last wrote for slot i (valid while tp_wbv[i] is 1:
@@ -86,14 +87,14 @@ var tp_code_retry: u64;      // 1 while tp_code_load asks the iface to report th
 // written again. state.tl's cache lives for the block, so before this every
 // tx wrote back every account the block had touched so far, which made a
 // block's node journal grow with the square of its transactions.
-var tp_wbv: [u8; 65536];
-var tp_wbn: [u64; 65536];    // nonce
-var tp_wbc: [u64; 65536];    // code buffer
-var tp_wbl: [u64; 65536];    // code length
+var tp_wbv: [u8; SX_MAXA];
+var tp_wbn: [u64; SX_MAXA];    // nonce
+var tp_wbc: [u64; SX_MAXA];    // code buffer
+var tp_wbl: [u64; SX_MAXA];    // code length
 @range(140737488355328) var tp_wbb: u64;             // 32 * SX_MAXA: balance (word)
 var tp_n_wb_skip: u64;       // accounts not written again (stats)
-var tp_spend: [u8; 524288];  // SX_MAXS
-var tp_shint: [u64; 524288];  // SX_MAXS: the backend's handle of each slot entry's read (if_shint), stamped with sx_gen
+var tp_spend: [u8; SX_MAXS];
+var tp_shint: [u64; SX_MAXS];  // the backend's handle of each slot entry's read (if_shint), stamped with sx_gen
 const TP_SH_IDX = 1099511627775;   // a handle's bits (40); sx_gen's low 24 bits above them
 
 const TP_ENVB = 288;        // 32 * ENV_N: evm.tl ev_env
@@ -195,7 +196,7 @@ fn tempo_set_registered(addr_w: u64, on: u64) -> u64 {
     return if_code;
 }
 
-const TP_CCB = 2097152;       // 32 * 65536: tp_cc's bytes
+const TP_CCB = 32 * SX_MAXA;  // tp_cc's bytes
 @span(return, TP_CCB) fn tp_ccb() -> u64 {
     tp_cc_alloc();
     if tp_cc == 0 { rt_fatal(99); return 0; }
@@ -206,30 +207,30 @@ const TP_CCB = 2097152;       // 32 * 65536: tp_cc's bytes
     if i >= SX_MAXA {
         rt_fatal(99);
     }
-    return mem_sl(tp_ccb(), TP_CCB, 32 * (i & 65535), 32);   // SX_MAXA is 65536
+    return mem_sl(tp_ccb(), TP_CCB, 32 * (i & (SX_MAXA - 1)), 32);   // SX_MAXA is a power of two
 }
 
 // The lazily allocated per-slot tables (32 * SX_MAXA bytes each, kept
 // below 2^47 by arena_alloc): each allocates on first use.
 fn tp_cc_alloc() -> u64 {
     if tp_cc == 0 {
-        tp_cc = rt_alloc(32 * 65536);
+        tp_cc = rt_alloc(32 * SX_MAXA);
     }
     return 0;
 }
 fn tp_chh_alloc() -> u64 {
     if tp_chh == 0 {
-        tp_chh = rt_alloc(32 * 65536);
+        tp_chh = rt_alloc(32 * SX_MAXA);
     }
     return 0;
 }
 // Slot i's entry in tp_cmiss_h.
 @total @pre(i < SX_MAXA) @span(return, 32) fn tp_cmiss_at(i: u64) -> u64 {
-    return mem_sl(bufaddr(tp_cmiss_h), 2097152, 32 * i, 32);
+    return mem_sl(bufaddr(tp_cmiss_h), TP_CMHB, 32 * i, 32);
 }
 fn tp_wbb_alloc() -> u64 {
     if tp_wbb == 0 {
-        tp_wbb = rt_alloc(32 * 65536);
+        tp_wbb = rt_alloc(32 * SX_MAXA);
     }
     return 0;
 }
@@ -1267,8 +1268,8 @@ var px_ser: u64;          // this tx's serial for px_ef
 @range(140737488355328) var px_ut: u64;   // capped delta-window slots (px_urow), then scratch
 @capacity(PX_UMAX, drop) var px_nu: u64;   // full: no gains replayed in the tx (px_famt)
 
-const TP_SXSB = 4194304;    // 8 * SX_MAXS
-const TP_SXAB = 524288;     // 8 * SX_MAXA
+const TP_SXSB = 8 * SX_MAXS;
+const TP_SXAB = 8 * SX_MAXA;
 
 @span(return, TP_SXSB) fn px_efg() -> u64 {
     if px_ef == 0 { rt_fatal(93); return 0; }
@@ -2524,7 +2525,7 @@ fn tp_miss_slot_post(e: u64, st: u64) -> u64 {
 @range(140737488355328) var tp_wl: u64;   // tp_write_back's sorted account list (sx_lists), TP_WLN words
 var tp_wln: u64;
 @range(140737488355328) var tp_el: u64;   // its sorted storage entries, SX_MAXS words
-const TP_WLN = 131072;       // the dirty and loaded lists' accounts, 2 * SX_MAXA
+const TP_WLN = 2 * SX_MAXA;       // the dirty and loaded lists' accounts, 2 * SX_MAXA
 
 // The accounts and slots tp_write_back visits: with the dirty lists
 // (state.tl sx_dl_on) the accounts the tx changed or loaded since the last
@@ -2539,7 +2540,7 @@ var tp_wlser: u64;
 var tp_wb_unsorted: u64;
 var tp_eln: u64;
 
-const TP_WLB = 1048576;     // 8 * TP_WLN
+const TP_WLB = 8 * TP_WLN;
 
 @span(return, TP_WLB) fn tp_wlg() -> u64 {
     if tp_wl == 0 { rt_fatal(93); return 0; }
@@ -3104,7 +3105,7 @@ var tp_bser: u64;        // the lists' serial: marks equal to it are listed
 @range(140737488355328) var tp_beo: u64;   // 32 per entry: its value at the block's start
 var tp_n_flush: u64;     // flushes (a count)
 
-const TP_BEOB = 16777216;   // 32 * SX_MAXS
+const TP_BEOB = 32 * SX_MAXS;
 
 @span(return, TP_SXAB) fn tp_bag() -> u64 {
     if tp_ba == 0 { rt_fatal(93); return 0; }

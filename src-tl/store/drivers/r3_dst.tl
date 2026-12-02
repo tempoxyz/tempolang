@@ -2109,6 +2109,7 @@ fn main() -> u64 {
             xs = xs + 1;
         }
         r3_config_xown(2, d_k(0));
+    }
     d_hint = d_num(25, 0);
     d_hrng = rotl(seed, 41) ^ 0x2545F4914F6CDD1D;
     if d_hint == 2 {
@@ -2367,6 +2368,7 @@ fn d_print(seed: u64, r: u64, blocks: u64, total: u64, ok: u64, bad: u64, first:
         put(' '); put('x'); put('d'); put('e'); put('l'); put('='); put_num(d_xdel);
         put(' '); put('x'); put('r'); put('o'); put('o'); put('t'); put('s'); put('='); put_num(r3xm_nroots);
         put(' '); put('x'); put('a'); put('s'); put('k'); put('s'); put('='); put_num(r3xm_asks());
+    }
     if d_hint != 0 {
         put(' '); put('h'); put('i'); put('n'); put('t'); put('s'); put('='); put_num(d_nhint);
     }
