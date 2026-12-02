@@ -9,7 +9,7 @@ TLC=$1; OUTB=$2
 S=src-tl
 export STATE_FILES=full
 . "$S/node/sources.sh" > /dev/null
-HEAD="$S/rt.tl $S/node/hex.tl"
+HEAD="$S/rt.tl $S/lib/os.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 # shellcheck disable=SC2086
 "$TLC" build0 $HEAD $CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl \

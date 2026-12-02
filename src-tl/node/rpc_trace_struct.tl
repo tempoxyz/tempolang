@@ -216,22 +216,22 @@ fn trl_sm_begin(n: u64) -> u64 {
         let c = trl_sm_hc[h];
         if c == 0 {
             let k = trl_sm_nc;
-            if k >= TR_MAXST { rt_fatal(99); return 0; }
+            if k >= TR_MAXST { rpc_internal(); return TR_MAXST; }
             trl_sm_nc = k + 1;
             trl_sm_cstep[k] = step;
             trl_sm_head[k] = 0;
             trl_sm_hc[h] = k + 1;
             return k;
         }
-        if c > TR_MAXST { rt_fatal(99); return 0; }
+        if c > TR_MAXST { rpc_internal(); return TR_MAXST; }
         if mem_eq(trl_s2b(trl_sm_cstep[c - 1], 72, 20), a, 20) == 1 {
             return c - 1;
         }
         h = (h + 1) & trl_sm_mask;
         t = t + 1;
     }
-    rt_fatal(99);
-    return 0;
+    rpc_internal();
+    return TR_MAXST;
 }
 
 // Records step i's change; returns its contract.
@@ -239,7 +239,7 @@ fn trl_sm_put(i: u64) -> u64 {
     let ad = trl_s2b(i, 72, 20);
     let k = trl_s2b(i, 8, 32);
     let c = trl_sm_contract(ad, i);
-    if c >= TR_MAXST { rt_fatal(99); return 0; }
+    if c >= TR_MAXST { return TR_MAXST; }
     let h = (trl_sm_hash_a(ad) ^ trl_sm_hash_k(k)) & trl_sm_mask;
     let t = 0;
     while t < TRL_SMH fuel TRL_SMH {
@@ -247,7 +247,7 @@ fn trl_sm_put(i: u64) -> u64 {
         if e == 0 {
             break;
         }
-        if e > TR_MAXST { rt_fatal(99); return 0; }
+        if e > TR_MAXST { rpc_internal(); return TR_MAXST; }
         let s = trl_sm_step[e - 1];
         if mem_eq(trl_s2b(s, 8, 32), k, 32) == 1 && mem_eq(trl_s2b(s, 72, 20), ad, 20) == 1 {
             trl_sm_last[e - 1] = i;   // a later change of the same key
@@ -257,7 +257,7 @@ fn trl_sm_put(i: u64) -> u64 {
         t = t + 1;
     }
     let n = trl_sm_ne;
-    if n >= TR_MAXST { rt_fatal(99); return 0; }
+    if n >= TR_MAXST { rpc_internal(); return TR_MAXST; }
     trl_sm_ne = n + 1;
     trl_sm_h[h] = n + 1;
     trl_sm_step[n] = i;
@@ -285,7 +285,7 @@ fn trl_sm_put(i: u64) -> u64 {
 
 fn trl_storage(i: u64) -> u64 {
     let c = trl_sm_put(i);
-    if c >= TR_MAXST { rt_fatal(99); return 0; }
+    if c >= TR_MAXST { return rpc_internal(); }
     rj_key(rk_storage);
     rj_obj();
     let q = trl_sm_head[c];
@@ -351,7 +351,7 @@ fn trl_return_value() -> u64 {
         return rj_hex(bufaddr(trl_wb), 0);
     }
     let n = tr_fw(f, TRF_OUTN / 8);
-    if n > TR_HEAP { rt_fatal(99); return 0; }
+    if n > TR_HEAP { return rpc_internal(); }
     return rj_hex(trl_heap(tr_fw(f, TRF_OUT / 8), n), n);
 }
 

@@ -16,6 +16,20 @@
 
 var spv_ppid: u64;
 var spv_pid: u64;
+
+// Forks the mempool process: its pid here, the fork's -errno when it
+// failed. The child serves the RPC (it keeps that listener) and never
+// comes back: spv_child returns once the parent is gone (or exits through
+// spv_exit_group, or traps), and px_exit, the import workers' drain
+// (node/import.tl), is the exit it takes.
+fn spv_fork() -> u64 {
+    let pid = nd_fork();
+    if pid == 0 {
+        spv_child(imp_pdeath_cons(spv_ppid));
+        px_exit(0);
+    }
+    return pid;
+}
 var spv_m2: u64;
 var spv_sb: u64;              // a record's payload (mempool process)
 var spv_eh: u64;              // a state record's header
@@ -140,10 +154,7 @@ fn spv_start() -> u64 {
     flush();
     na_eflush();
     spv_ppid = nd_getpid();
-    let pid = nd_fork();
-    if pid == 0 {
-        spv_child(imp_pdeath_cons(spv_ppid));    // it serves the RPC: keeps that listener
-    }
+    let pid = spv_fork();
     if pid > 18446744073709547520 {
         vr_fr_n = rfr_start(vr_fr_k);
         return 0;
@@ -572,7 +583,7 @@ fn spv_child(armed: PdArmed) -> u64 {
             store64(c + SPV_C_LOOP, wadd(load64(c + SPV_C_LOOP), 1));
             spv_child_line(busy, rep);
             if nd_getppid() != spv_ppid {
-                spv_exit_group(0);
+                return 0;    // the parent is gone: spv_fork's px_exit
             }
         }
     }

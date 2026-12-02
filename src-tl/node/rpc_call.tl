@@ -207,11 +207,11 @@ var rc_fhave: u64;              // 32: and balance
     return 0;
 }
 
-@halts("unreviewed") fn rc_m_b(c: u64) -> u64 {
+fn rc_m_b(c: u64) -> u64 {
     let n = rc_mn;
     if n < 65536 {
         if rc_msg == 0 {
-            rt_fatal(99);
+            return rpc_internal();
         }
         store8(rc_msg + n, c & 255);
         rc_mn = n + 1;
@@ -768,12 +768,14 @@ fn rc_enc_al() -> u64 {
         let k0 = rc_al_k0[i];
         let kn = rc_al_kn[i];
         if k0 > RC_AKMAX {
-            rt_fatal(99);       // never: rc_parse and ra_to_request keep k0 + kn <= RC_AKMAX
-        }
-        let j = 0;
-        while j < kn && j < RC_AKMAX fuel RC_AKMAX {
-            enc_str(rc_ak_at(k0 + j), 32);
-            j = j + 1;
+            // never: rc_parse and ra_to_request keep k0 + kn <= RC_AKMAX
+            rpc_internal();
+        } else {
+            let j = 0;
+            while j < kn && j < RC_AKMAX fuel RC_AKMAX {
+                enc_str(rc_ak_at(k0 + j), 32);
+                j = j + 1;
+            }
         }
         enc_list_end(kb);
         enc_list_end(it);
@@ -1027,7 +1029,7 @@ fn rc_create_addr(nonce: Nonce) -> u64 {
     if nonce >= 0x80 {
         let bl = be_len(nonce);
         if bl > 8 {
-            rt_fatal(99);       // never: a u64 has at most 8 bytes
+            return rpc_internal(); // never: a u64 has at most 8 bytes
         }
         nl = 1 + bl;
     }
@@ -2455,10 +2457,11 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 // Hardfork's gate list.
 @expand fn rc_be_hf() -> Hardfork { return Hardfork(rc_be64(BE_HARDFORK)); }
 
-// A u64 field of the head's env (import.tl imp_env; halts before the first import).
-@halts("unreviewed") @pre(off <= 192) fn rc_imp64(off: Off) -> u64 {
+// A u64 field of the head's env (import.tl imp_env; before the first import
+// the request fails).
+@pre(off <= 192) fn rc_imp64(off: Off) -> u64 {
     if imp_env == 0 {
-        rt_fatal(99);
+        return rpc_internal();
     }
     return load64(imp_env + off);
 }
@@ -2538,7 +2541,7 @@ fn rc_m_json(m0: u64) -> u64 {
 fn rc_enc_data() -> u64 {
     let dl = rc_dlen;
     if dl > RC_DCAP {
-        rt_fatal(99);           // never: rq_hex keeps it within RC_DCAP
+        return rpc_internal();  // never: rq_hex keeps it within RC_DCAP
     }
     return enc_str(rc_data_at(0, dl), dl);
 }
