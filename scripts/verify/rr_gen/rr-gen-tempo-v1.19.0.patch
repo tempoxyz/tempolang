@@ -1,0 +1,1048 @@
+diff --git a/bin/tempo/Cargo.toml b/bin/tempo/Cargo.toml
+index 3221a565c..5b5e988c2 100644
+--- a/bin/tempo/Cargo.toml
++++ b/bin/tempo/Cargo.toml
+@@ -136,6 +136,9 @@ antithesis-instrumentation = { workspace = true, optional = true }
+ nix = { version = "0.30.1", features = ["signal"], optional = true }
+ 
+ [dev-dependencies]
++reth-tasks.workspace = true
++libc.workspace = true
++rocksdb = { version = "0.24", default-features = false, features = ["lz4", "zstd", "bindgen-runtime"] }
+ jsonrpsee.workspace = true
+ 
+ [build-dependencies]
+diff --git a/bin/tempo/examples/rr_gen.rs b/bin/tempo/examples/rr_gen.rs
+new file mode 100644
+index 000000000..2584dd335
+--- /dev/null
++++ b/bin/tempo/examples/rr_gen.rs
+@@ -0,0 +1,1028 @@
++//! rr-gen: a parallel builder for the Rust-verified replay's base datadir.
++//!
++//! Drop-in replacement for 'tempo init-from-binary-dump' (tempo v1.19.0,
++//! crates/state-bloat/src/import.rs) on a datadir 'tempo init --chain' made: it
++//! writes the same HashedStorages, StoragesTrie, AccountsTrie, block-0 storage
++//! changesets (static files) and storage history (RocksDB), and prints the same
++//! "Binary state dump loaded successfully ... state_root=0x..." line.
++//!
++//! 1. pass 1 (N threads): the dump's blocks are split into units; each thread hashes
++//!    its unit's slots and appends 64-byte (hashed slot, value) records to a file per
++//!    (address, first byte of the hashed slot), and the raw slots genesis lacks to a
++//!    file per (address, first byte of the raw slot).
++//! 2. pass 2, hashed side (N/2 threads + one MDBX writer): each partition is sorted,
++//!    merged with genesis's hashed storage, and its storage subtrie (the node at
++//!    [n, m]) is built by a HashBuilder retaining its branch nodes; the writer appends
++//!    the entries to HashedStorages in key order (chunked commits) and writes the
++//!    subtrie's nodes; the 256 subtrie hashes are joined with add_branch (what reth's
++//!    walker does with stored branches) into the two levels above. Accounts with
++//!    fewer than 65,536 slots are built by one HashBuilder in order.
++//! 3. pass 2, raw side (N/2 threads + one static-file writer): each raw partition is
++//!    sorted and deduplicated; its slots go to StoragesHistory (RocksDB, last shard ->
++//!    [0], as the import writes) and, merged with genesis's block-0 changesets, to the
++//!    StorageChangeSets static file in (address, slot) order.
++//! 4. the account trie: one HashBuilder over HashedAccounts with the storage roots.
++//!
++//! Keys both the dump and genesis hold: the import keeps whichever entry its ETL
++//! collector yields last. The collector sorts each 200 MiB buffer with an unstable
++//! sort and merges files by (key, value), so across files the greatest compressed
++//! value wins. rr-gen replays the collector's file boundaries exactly and applies
++//! that rule; two different values of one key in the same ETL file (dumps under
++//! ~200 MiB) have no defined outcome in the import, and rr-gen refuses them.
++
++use std::{
++    collections::{BTreeMap, HashMap, HashSet},
++    fs::{File, OpenOptions},
++    os::unix::fs::FileExt,
++    path::PathBuf,
++    sync::{
++        Condvar, Mutex,
++        atomic::{AtomicU64, AtomicUsize, Ordering},
++    },
++    time::Instant,
++};
++
++use alloy_primitives::{Address, B256, U256, keccak256};
++use clap::Parser;
++use reth_chainspec::EthChainSpec as _;
++use eyre::{WrapErr as _, bail, ensure, eyre};
++use reth_cli_commands::common::{AccessRights, EnvironmentArgs};
++use reth_cli_runner::CliRunner;
++use reth_db_api::{
++    cursor::{DbCursorRO, DbDupCursorRW},
++    database::Database,
++    models::{CompactU256, StorageBeforeTx, storage_sharded_key::StorageShardedKey},
++    table::{Compress, Encode as _},
++    tables,
++    transaction::{DbTx, DbTxMut},
++};
++use reth_primitives_traits::{Account, StorageEntry};
++use reth_provider::{
++    BlockNumReader, DBProvider, DatabaseProviderFactory,
++    StaticFileProviderFactory, StaticFileSegment, StorageChangeSetReader, StorageSettingsCache,
++    TrieWriter,
++};
++use reth_trie::{
++    BranchNodeCompact, EMPTY_ROOT_HASH, HashBuilder, Nibbles,
++    updates::{StorageTrieUpdatesSorted, TrieUpdates},
++};
++use reth_trie_db::{DatabaseStorageTrieCursor, PackedKeyAdapter, PackedStoragesTrie};
++use tempo_chainspec::spec::TempoChainSpecParser;
++
++/// The import's reth-etl buffer size (import.rs ETL_FILE_SIZE).
++const ETL_FILE_SIZE: u64 = 200 * 1024 * 1024;
++/// Pairs per pass-1 unit.
++const UNIT_PAIRS: u64 = 1 << 20;
++/// Per-thread, per-partition write buffer.
++const PART_BUF: usize = 16 * 1024;
++/// Accounts with at least this many slots are built as 256 parallel subtries.
++const SPLIT_MIN: u64 = 1 << 16;
++
++#[derive(Debug, Parser)]
++#[command(name = "rr-gen", about = "Fast, equivalent replacement for tempo init-from-binary-dump")]
++struct Args {
++    #[command(flatten)]
++    env: EnvironmentArgs<TempoChainSpecParser>,
++
++    /// The TEMPOSB v1 dump (tempo-xtask generate-state-bloat).
++    #[arg(value_name = "BINARY_DUMP_FILE")]
++    state: PathBuf,
++
++    /// Worker threads (default: all CPUs).
++    #[arg(long)]
++    threads: Option<usize>,
++
++    /// Directory for the partition files (default: <datadir>/rr-gen-tmp); needs about
++    /// 1.5x the dump's size, removed at the end.
++    #[arg(long)]
++    tmp_dir: Option<PathBuf>,
++
++    /// Pass-2 workers for the hashed side (default: two thirds of the threads).
++    #[arg(long)]
++    hashed_threads: Option<usize>,
++
++    /// Pass-2 workers for the changeset/history side (default: the rest).
++    #[arg(long)]
++    raw_threads: Option<usize>,
++
++    /// HashedStorages entries per MDBX commit.
++    #[arg(long, default_value_t = 1 << 26)]
++    commit_entries: u64,
++}
++
++/// Wall and thread-CPU nanoseconds spent per stage, summed over threads.
++static NS: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
++static CPU: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
++thread_local!(static LAST_CPU: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
++fn thread_cpu_ns() -> u64 {
++    let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
++    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
++    ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64
++}
++const NS_NAMES: [&str; 8] = [
++    "h.read+sort+merge",
++    "h.subtrie",
++    "h.append",
++    "h.nodes+commit",
++    "r.read+sort",
++    "-",
++    "r.changeset-append",
++    "r.history-sst",
++];
++/// Starts a stage on this thread.
++fn start() -> Instant {
++    LAST_CPU.with(|c| c.set(thread_cpu_ns()));
++    Instant::now()
++}
++/// Ends stage i begun at t (by start or the previous tick) and starts the next.
++fn tick(i: usize, t: Instant) -> Instant {
++    let now = Instant::now();
++    NS[i].fetch_add((now - t).as_nanos() as u64, Ordering::Relaxed);
++    let c = thread_cpu_ns();
++    CPU[i].fetch_add(c.saturating_sub(LAST_CPU.with(|l| l.replace(c))), Ordering::Relaxed);
++    now
++}
++
++fn main() -> eyre::Result<()> {
++    tempo_node::init_version_metadata(tempo_node::tempo_version_metadata!());
++    let args = Args::parse();
++    let runner = CliRunner::try_default_runtime()?;
++    let runtime = runner.runtime();
++    let r = runner.run_blocking_until_ctrl_c(async move { run(args, runtime) });
++    if let Err(e) = &r &&
++        e.to_string().starts_with(UNSUPPORTED)
++    {
++        eprintln!("rr-gen: {e}");
++        std::process::exit(3);
++    }
++    r
++}
++
++/// Errors that mean "use the stock import for this dump" (exit code 3; the database
++/// is untouched when they are raised).
++const UNSUPPORTED: &str = "unsupported:";
++
++macro_rules! log {
++    ($t0:expr, $($arg:tt)*) => {
++        eprintln!("rr-gen [{:>8.1}s] {}", $t0.elapsed().as_secs_f64(), format!($($arg)*))
++    };
++}
++
++struct Block {
++    address: Address,
++    off: u64,
++    pairs: u64,
++}
++
++struct Unit {
++    block: usize,
++    off: u64,
++    pairs: u64,
++}
++
++#[derive(Default)]
++struct UnitStat {
++    /// (compressed value length, count) runs of the unit's nonzero entries, in order.
++    runs: Vec<(u8, u64)>,
++    /// Dump entries whose (address, slot) genesis holds: (ordinal among the unit's
++    /// nonzero entries, hashed address, hashed slot, value).
++    cands: Vec<(u64, B256, B256, U256)>,
++    nonzero: u64,
++}
++
++struct Part {
++    file: File,
++    off: AtomicU64,
++}
++
++#[derive(Clone, Copy)]
++struct HJob {
++    ha: B256,
++    dump: Option<usize>,
++    /// 256: the whole (genesis-only) account
++    byte: u16,
++    split: bool,
++    last: bool,
++}
++
++#[derive(Clone, Copy)]
++struct RJob {
++    address: Address,
++    dump: Option<usize>,
++    byte: u16,
++}
++
++struct HOut {
++    entries: Vec<(B256, U256)>,
++    sub: Option<(B256, bool, Vec<(Nibbles, BranchNodeCompact)>)>,
++}
++
++/// The import's ETL size of a value: its CompactU256 compression's length, by the
++/// value's byte length (table from reth's own encoder).
++fn vlen(v: &U256) -> u8 {
++    static T: std::sync::OnceLock<[u8; 33]> = std::sync::OnceLock::new();
++    T.get_or_init(|| {
++        let mut t = [0u8; 33];
++        for (i, e) in t.iter_mut().enumerate() {
++            let v = if i == 0 { U256::ZERO } else { U256::from(1u64) << (8 * (i - 1)) };
++            *e = compressed(v).len() as u8;
++        }
++        t
++    })[v.byte_len()]
++}
++
++fn compressed(v: U256) -> Vec<u8> {
++    CompactU256::from(v).compress().to_vec()
++}
++
++fn vm_hwm_kib() -> u64 {
++    std::fs::read_to_string("/proc/self/status")
++        .unwrap_or_default()
++        .lines()
++        .find_map(|l| l.strip_prefix("VmHWM:"))
++        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
++        .unwrap_or(0)
++}
++
++fn nib2(byte: u16) -> Nibbles {
++    Nibbles::from_nibbles([(byte >> 4) as u8, (byte & 15) as u8])
++}
++
++/// Writes one account's storage trie nodes the way the import's write_trie_updates
++/// does (reth's DatabaseStorageTrieCursor, packed keys), the root path excluded.
++fn write_nodes<TX: DbTxMut + DbTx>(
++    tx: &TX,
++    ha: B256,
++    nodes: Vec<(Nibbles, BranchNodeCompact)>,
++) -> eyre::Result<usize> {
++    let mut nodes: Vec<_> =
++        nodes.into_iter().filter(|(p, _)| !p.is_empty()).map(|(p, n)| (p, Some(n))).collect();
++    if nodes.is_empty() {
++        return Ok(0);
++    }
++    nodes.sort_unstable_by(|a, b| a.0.cmp(&b.0));
++    let mut c = DatabaseStorageTrieCursor::<_, PackedKeyAdapter>::new(
++        tx.cursor_dup_write::<PackedStoragesTrie>()?,
++        ha,
++    );
++    Ok(c.write_storage_trie_updates_sorted(&StorageTrieUpdatesSorted { storage_nodes: nodes })?)
++}
++
++fn run(args: Args, runtime: reth_tasks::Runtime) -> eyre::Result<()> {
++    let t0 = Instant::now();
++    let threads = args
++        .threads
++        .unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4))
++        .max(2);
++    let data_dir =
++        args.env.datadir.clone().resolve_datadir(args.env.chain.chain()).data_dir().to_path_buf();
++    let tmp = args.tmp_dir.clone().unwrap_or_else(|| data_dir.join("rr-gen-tmp"));
++    let environment = args.env.init::<tempo_node::node::TempoNode>(AccessRights::RW, runtime)?;
++    let factory = environment.provider_factory;
++
++    // ---- genesis state, read as the import reads it ----
++    let mut gen_cs: BTreeMap<Address, Vec<(B256, U256)>> = BTreeMap::new();
++    let mut gen_hs: BTreeMap<B256, Vec<(B256, U256)>> = BTreeMap::new();
++    let mut gen_hs_order: Vec<(B256, B256, U256)> = Vec::new();
++    let mut accounts: Vec<(B256, Account)> = Vec::new();
++    {
++        let provider_rw = factory.database_provider_rw()?;
++        let last_block = provider_rw.last_block_number()?;
++        ensure!(
++            last_block == 0,
++            "rr-gen must run on a freshly initialized database at block 0, but found block {last_block}"
++        );
++        ensure!(
++            provider_rw.cached_storage_settings().storage_v2,
++            "rr-gen only supports storage v2 databases"
++        );
++        for (index, entry) in provider_rw.storage_changeset(0)? {
++            gen_cs.entry(index.address()).or_default().push((entry.key, entry.value));
++        }
++        let tx = provider_rw.tx_ref();
++        for row in tx.cursor_read::<tables::HashedStorages>()?.walk(None)? {
++            let (ha, e) = row?;
++            gen_hs.entry(ha).or_default().push((e.key, e.value));
++            gen_hs_order.push((ha, e.key, e.value));
++        }
++        for row in tx.cursor_read::<tables::HashedAccounts>()?.walk(None)? {
++            accounts.push(row?);
++        }
++    }
++    for v in gen_cs.values_mut() {
++        v.sort_by_key(|e| e.0);
++        v.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
++        ensure!(
++            v.windows(2).all(|w| w[0].0 != w[1].0),
++            "genesis block-0 changesets repeat a slot with different values"
++        );
++    }
++    let gen_raw: HashMap<Address, HashSet<B256>> =
++        gen_cs.iter().map(|(a, v)| (*a, v.iter().map(|e| e.0).collect())).collect();
++    let account_set: HashMap<B256, Account> = accounts.iter().cloned().collect();
++    log!(
++        t0,
++        "genesis: {} accounts, {} hashed storage entries, {} changeset entries",
++        accounts.len(),
++        gen_hs_order.len(),
++        gen_cs.values().map(|v| v.len()).sum::<usize>()
++    );
++
++    // ---- dump headers (format.rs's checks) ----
++    let dump = File::open(&args.state)
++        .wrap_err_with(|| format!("failed to open {}", args.state.display()))?;
++    let size = dump.metadata()?.len();
++    let mut blocks = Vec::new();
++    let mut off = 0u64;
++    while off < size {
++        ensure!(size - off >= 40, "truncated state dump header");
++        let mut h = [0u8; 40];
++        dump.read_exact_at(&mut h, off)?;
++        ensure!(&h[..8] == b"TEMPOSB\0", "invalid state dump magic");
++        ensure!(u16::from_be_bytes([h[8], h[9]]) == 1, "unsupported state dump version");
++        ensure!(h[10..12] == [0, 0], "unsupported state dump flags");
++        let address = Address::from_slice(&h[12..32]);
++        let pairs = u64::from_be_bytes(h[32..40].try_into()?);
++        ensure!(pairs > 0, "empty state dump block");
++        ensure!((size - off - 40) / 64 >= pairs, "truncated state dump entry");
++        blocks.push(Block { address, off: off + 40, pairs });
++        off += 40 + pairs * 64;
++    }
++    ensure!(!blocks.is_empty(), "empty state dump");
++    for b in &blocks {
++        ensure!(
++            account_set.contains_key(&keccak256(b.address)),
++            "state bloat references account {} that is missing from genesis",
++            b.address
++        );
++    }
++    let mut dump_addrs: Vec<Address> = blocks.iter().map(|b| b.address).collect();
++    dump_addrs.sort();
++    dump_addrs.dedup();
++    let total_blocks = blocks.len() as u64;
++    let total_pairs: u64 = blocks.iter().map(|b| b.pairs).sum();
++    log!(
++        t0,
++        "dump: {} blocks, {} pairs, {} addresses; {} threads",
++        total_blocks,
++        total_pairs,
++        dump_addrs.len(),
++        threads
++    );
++
++    let didx: HashMap<Address, usize> =
++        dump_addrs.iter().enumerate().map(|(i, a)| (*a, i)).collect();
++    let dhash: Vec<B256> = dump_addrs.iter().map(keccak256).collect();
++    std::fs::create_dir_all(&tmp)?;
++    let open_parts = |kind: &str| -> eyre::Result<Vec<Part>> {
++        let mut v = Vec::with_capacity(dump_addrs.len() * 256);
++        for a in 0..dump_addrs.len() {
++            for b in 0..256 {
++                let p = tmp.join(format!("{kind}-{a}-{b:02x}"));
++                let file =
++                    OpenOptions::new().create(true).truncate(true).read(true).write(true).open(&p)?;
++                v.push(Part { file, off: AtomicU64::new(0) });
++            }
++        }
++        Ok(v)
++    };
++    let hparts = open_parts("h")?;
++    let rparts = open_parts("r")?;
++
++    let mut units = Vec::new();
++    for (bi, b) in blocks.iter().enumerate() {
++        let mut o = 0;
++        while o < b.pairs {
++            let n = (b.pairs - o).min(UNIT_PAIRS);
++            units.push(Unit { block: bi, off: b.off + o * 64, pairs: n });
++            o += n;
++        }
++    }
++
++    // ---- pass 1 ----
++    let stats: Vec<Mutex<UnitStat>> =
++        (0..units.len()).map(|_| Mutex::new(UnitStat::default())).collect();
++    let next = AtomicUsize::new(0);
++    let err: Mutex<Option<eyre::Report>> = Mutex::new(None);
++    let p1_cpu = AtomicU64::new(0);
++    std::thread::scope(|s| {
++        for _ in 0..threads {
++            s.spawn(|| {
++                let r = (|| -> eyre::Result<()> {
++                    let nparts = dump_addrs.len() * 256;
++                    let mut hb: Vec<Vec<u8>> = (0..nparts).map(|_| Vec::new()).collect();
++                    let mut rb: Vec<Vec<u8>> = (0..nparts).map(|_| Vec::new()).collect();
++                    let flush = |parts: &[Part], buf: &mut Vec<u8>, i: usize| -> eyre::Result<()> {
++                        if !buf.is_empty() {
++                            let o = parts[i].off.fetch_add(buf.len() as u64, Ordering::Relaxed);
++                            parts[i].file.write_all_at(buf, o)?;
++                            buf.clear();
++                        }
++                        Ok(())
++                    };
++                    let mut data = vec![0u8; (UNIT_PAIRS * 64) as usize];
++                    loop {
++                        if err.lock().unwrap().is_some() {
++                            return Ok(());
++                        }
++                        let ui = next.fetch_add(1, Ordering::Relaxed);
++                        if ui >= units.len() {
++                            break;
++                        }
++                        let u = &units[ui];
++                        let address = blocks[u.block].address;
++                        let ai = didx[&address];
++                        let ha = dhash[ai];
++                        let gk = gen_raw.get(&address);
++                        let buf = &mut data[..(u.pairs * 64) as usize];
++                        dump.read_exact_at(buf, u.off)?;
++                        let mut st = UnitStat::default();
++                        for e in buf.chunks_exact(64) {
++                            let value = U256::from_be_slice(&e[32..]);
++                            if value.is_zero() {
++                                continue;
++                            }
++                            let slot = B256::from_slice(&e[..32]);
++                            let l = vlen(&value);
++                            match st.runs.last_mut() {
++                                Some((rl, c)) if *rl == l => *c += 1,
++                                _ => st.runs.push((l, 1)),
++                            }
++                            let hs = keccak256(slot);
++                            if gk.is_some_and(|k| k.contains(&slot)) {
++                                st.cands.push((st.nonzero, ha, hs, value));
++                            } else {
++                                let pi = ai * 256 + slot[0] as usize;
++                                rb[pi].extend_from_slice(slot.as_slice());
++                                if rb[pi].len() >= PART_BUF {
++                                    flush(&rparts, &mut rb[pi], pi)?;
++                                }
++                            }
++                            let pi = ai * 256 + hs[0] as usize;
++                            hb[pi].extend_from_slice(hs.as_slice());
++                            hb[pi].extend_from_slice(&e[32..]);
++                            if hb[pi].len() >= PART_BUF {
++                                flush(&hparts, &mut hb[pi], pi)?;
++                            }
++                            st.nonzero += 1;
++                        }
++                        *stats[ui].lock().unwrap() = st;
++                    }
++                    for i in 0..nparts {
++                        flush(&hparts, &mut hb[i], i)?;
++                        flush(&rparts, &mut rb[i], i)?;
++                    }
++                    Ok(())
++                })();
++                p1_cpu.fetch_add(thread_cpu_ns(), Ordering::Relaxed);
++                if let Err(e) = r {
++                    err.lock().unwrap().get_or_insert(e);
++                }
++            });
++        }
++    });
++    if let Some(e) = err.lock().unwrap().take() {
++        return Err(e);
++    }
++    let stats: Vec<UnitStat> = stats.into_iter().map(|m| m.into_inner().unwrap()).collect();
++    let total_entries: u64 = stats.iter().map(|s| s.nonzero).sum();
++    for v in [U256::from(1u64), U256::from(255u64), U256::from(256u64), U256::from(1_000_000u64), U256::MAX] {
++        ensure!(
++            compressed(v).len() == vlen(&v) as usize,
++            "CompactU256 length model is wrong for {v}"
++        );
++    }
++    let part_bytes: u64 =
++        hparts.iter().chain(rparts.iter()).map(|p| p.off.load(Ordering::Relaxed)).sum();
++    log!(
++        t0,
++        "pass 1: {} nonzero entries hashed and partitioned ({:.2} GiB; {:.1} thread-cpu s), peak RSS {} MiB",
++        total_entries,
++        part_bytes as f64 / (1u64 << 30) as f64,
++        p1_cpu.load(Ordering::Relaxed) as f64 / 1e9,
++        vm_hwm_kib() / 1024
++    );
++
++    // ---- the import's ETL files: which one each colliding entry lands in ----
++    // Hashed collector input: the dump's nonzero entries in dump order, then genesis's
++    // hashed storage in table order; a flush follows the insert that takes the buffer
++    // (64-byte key + compressed value per entry) past ETL_FILE_SIZE.
++    let mut occ: HashMap<(B256, B256), Vec<(u64, U256)>> = HashMap::new();
++    let etl_files;
++    {
++        let (mut acc, mut file) = (0u64, 0u64);
++        for st in &stats {
++            let mut ci = 0;
++            let mut pos = 0u64;
++            for &(l, count) in &st.runs {
++                let s = 64 + l as u64;
++                let mut k = count;
++                while k > 0 {
++                    let need = (ETL_FILE_SIZE - acc) / s + 1;
++                    let take = need.min(k);
++                    while ci < st.cands.len() && st.cands[ci].0 < pos + take {
++                        let c = &st.cands[ci];
++                        occ.entry((c.1, c.2)).or_default().push((file, c.3));
++                        ci += 1;
++                    }
++                    if need <= k {
++                        acc = 0;
++                        file += 1;
++                    } else {
++                        acc += take * s;
++                    }
++                    pos += take;
++                    k -= take;
++                }
++            }
++        }
++        for (ha, hs, v) in &gen_hs_order {
++            acc += 64 + vlen(v) as u64;
++            if let Some(o) = occ.get_mut(&(*ha, *hs)) {
++                o.push((file, *v));
++            }
++            if acc > ETL_FILE_SIZE {
++                acc = 0;
++                file += 1;
++            }
++        }
++        etl_files = file + u64::from(acc > 0);
++    }
++    let mut winners: HashMap<(B256, B256), U256> = HashMap::new();
++    let (mut coll_same, mut coll_gen, mut coll_dump) = (0u64, 0u64, 0u64);
++    for (k, o) in &occ {
++        // genesis's entry, when it has one, was pushed last
++        let gv = if o.len() >= 2 { Some(o[o.len() - 1].1) } else { None };
++        let w = if o.iter().all(|e| e.1 == o[0].1) {
++            o[0].1
++        } else {
++            for i in 0..o.len() {
++                for j in i + 1..o.len() {
++                    if o[i].0 == o[j].0 && o[i].1 != o[j].1 {
++                        let _ = std::fs::remove_dir_all(&tmp);
++                        bail!(
++                            "{UNSUPPORTED} slot {}/{} has two values in one 200 MiB ETL file of the \
++                             import (a dump under ~200 MiB), where the import's pick depends on its \
++                             unstable sort: use tempo init-from-binary-dump",
++                            k.0,
++                            k.1
++                        );
++                    }
++                }
++            }
++            o.iter().map(|e| (compressed(e.1), e.1)).max_by(|a, b| a.0.cmp(&b.0)).unwrap().1
++        };
++        if o.iter().all(|e| e.1 == w) {
++            coll_same += 1;
++        } else if Some(w) == gv {
++            coll_gen += 1;
++        } else {
++            coll_dump += 1;
++        }
++        winners.insert(*k, w);
++    }
++    log!(
++        t0,
++        "dump/genesis key collisions: {} ({} same value, {} keep genesis's, {} keep the dump's), import ETL files {}",
++        winners.len(),
++        coll_same,
++        coll_gen,
++        coll_dump,
++        etl_files
++    );
++
++    // ---- pass 2 jobs ----
++    let mut haddrs: Vec<B256> = gen_hs.keys().copied().chain(dhash.iter().copied()).collect();
++    haddrs.sort();
++    haddrs.dedup();
++    let dhidx: HashMap<B256, usize> = dhash.iter().enumerate().map(|(i, h)| (*h, i)).collect();
++    let mut hjobs = Vec::new();
++    for ha in &haddrs {
++        let gcount = gen_hs.get(ha).map_or(0, |v| v.len()) as u64;
++        if let Some(&ai) = dhidx.get(ha) {
++            let dcount: u64 =
++                (0..256).map(|b| hparts[ai * 256 + b].off.load(Ordering::Relaxed) / 64).sum();
++            let split = dcount + gcount >= SPLIT_MIN && account_set.contains_key(ha);
++            for b in 0..256u16 {
++                hjobs.push(HJob { ha: *ha, dump: Some(ai), byte: b, split, last: b == 255 });
++            }
++        } else {
++            hjobs.push(HJob { ha: *ha, dump: None, byte: 256, split: false, last: true });
++        }
++    }
++    let mut raddrs: Vec<Address> =
++        gen_cs.keys().copied().chain(dump_addrs.iter().copied()).collect();
++    raddrs.sort();
++    raddrs.dedup();
++    let mut rjobs = Vec::new();
++    for a in &raddrs {
++        if let Some(&ai) = didx.get(a) {
++            for b in 0..256u16 {
++                rjobs.push(RJob { address: *a, dump: Some(ai), byte: b });
++            }
++        } else {
++            rjobs.push(RJob { address: *a, dump: None, byte: 256 });
++        }
++    }
++
++    let read_part = |p: &Part, rec: usize| -> eyre::Result<Vec<u8>> {
++        let n = p.off.load(Ordering::Relaxed) as usize;
++        let mut v = vec![0u8; n];
++        p.file.read_exact_at(&mut v, 0)?;
++        ensure!(n % rec == 0, "partition file size {n} is not a multiple of {rec}");
++        Ok(v)
++    };
++
++    let empty: Vec<(B256, U256)> = Vec::new();
++    let hwork = |j: &HJob| -> eyre::Result<HOut> {
++        let t = start();
++        let g = gen_hs.get(&j.ha).unwrap_or(&empty);
++        let entries = if let Some(ai) = j.dump {
++            let raw = read_part(&hparts[ai * 256 + j.byte as usize], 64)?;
++            let mut recs: Vec<(B256, U256)> = raw
++                .chunks_exact(64)
++                .map(|c| (B256::from_slice(&c[..32]), U256::from_be_slice(&c[32..])))
++                .collect();
++            drop(raw);
++            recs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
++            let lo = g.partition_point(|e| (e.0[0] as u16) < j.byte);
++            let hi = g.partition_point(|e| (e.0[0] as u16) <= j.byte);
++            let g = &g[lo..hi];
++            let mut out: Vec<(B256, U256)> = Vec::with_capacity(recs.len() + g.len());
++            let (mut i, mut gi) = (0, 0);
++            while i < recs.len() || gi < g.len() {
++                if gi >= g.len() || (i < recs.len() && recs[i].0 < g[gi].0) {
++                    let k = recs[i].0;
++                    let mut v = recs[i].1;
++                    let mut e = i + 1;
++                    while e < recs.len() && recs[e].0 == k {
++                        if recs[e].1 != v && !winners.contains_key(&(j.ha, k)) {
++                            bail!("the dump repeats slot {}/{} with different values", j.ha, k);
++                        }
++                        e += 1;
++                    }
++                    if let Some(w) = winners.get(&(j.ha, k)) {
++                        v = *w;
++                    }
++                    out.push((k, v));
++                    i = e;
++                } else if i >= recs.len() || g[gi].0 < recs[i].0 {
++                    out.push(g[gi]);
++                    gi += 1;
++                } else {
++                    let k = g[gi].0;
++                    let w = *winners.get(&(j.ha, k)).ok_or_else(|| {
++                        eyre!("dump slot {}/{} collides with genesis outside its changesets", j.ha, k)
++                    })?;
++                    while i < recs.len() && recs[i].0 == k {
++                        i += 1;
++                    }
++                    out.push((k, w));
++                    gi += 1;
++                }
++            }
++            out
++        } else {
++            g.clone()
++        };
++        let t = tick(0, t);
++        let sub = if j.split {
++            ensure!(
++                entries.len() >= 2 &&
++                    Nibbles::unpack(entries[0].0).get_unchecked(2) !=
++                        Nibbles::unpack(entries[entries.len() - 1].0).get_unchecked(2),
++                "account {} partition {:02x} is too sparse to split",
++                j.ha,
++                j.byte
++            );
++            let mut hb = HashBuilder::default().with_updates(true);
++            for (k, v) in &entries {
++                hb.add_leaf(Nibbles::unpack(*k).slice(2..), alloy_rlp::encode_fixed_size(v).as_ref());
++            }
++            let root = hb.root();
++            let (_, updates) = hb.split();
++            let prefix = nib2(j.byte);
++            let mut stored = false;
++            let nodes: Vec<(Nibbles, BranchNodeCompact)> = updates
++                .into_iter()
++                .map(|(p, mut n)| {
++                    if p.is_empty() {
++                        stored = true;
++                        n.root_hash = None;
++                    }
++                    (prefix.join(&p), n)
++                })
++                .collect();
++            Some((root, stored, nodes))
++        } else {
++            None
++        };
++        tick(1, t);
++        Ok(HOut { entries, sub })
++    };
++
++    let block_zero_history =
++        tables::BlockNumberList::new([0]).expect("single block is always sorted");
++    let hist_value: Vec<u8> = Compress::compress(block_zero_history.clone()).into();
++    let history_count = AtomicU64::new(0);
++    // raw worker: one partition's changeset entries, and its history keys (last shard ->
++    // [0], the import's StoragesHistory rows) as a sorted SST file ingested at the end
++    let rwork = |j: &RJob| -> eyre::Result<(Vec<(B256, U256)>, Option<PathBuf>)> {
++        let g = gen_cs.get(&j.address).unwrap_or(&empty);
++        let Some(ai) = j.dump else { return Ok((g.clone(), None)) };
++        let raw = read_part(&rparts[ai * 256 + j.byte as usize], 32)?;
++        let t = start();
++        let mut slots: Vec<B256> = raw.chunks_exact(32).map(B256::from_slice).collect();
++        drop(raw);
++        slots.sort_unstable();
++        slots.dedup();
++        let t = tick(4, t);
++        let _ = t;
++        let t = start();
++        let sst = tmp.join(format!("hist-{ai}-{:02x}.sst", j.byte));
++        if !slots.is_empty() {
++            let mut o = rocksdb::Options::default();
++            o.set_compression_type(rocksdb::DBCompressionType::Lz4);
++            let mut w = rocksdb::SstFileWriter::create(&o);
++            w.open(&sst)?;
++            for s in &slots {
++                let k = StorageShardedKey::last(j.address, *s).encode();
++                w.put(k.as_ref(), &hist_value)?;
++            }
++            w.finish()?;
++        }
++        history_count.fetch_add(slots.len() as u64, Ordering::Relaxed);
++        tick(7, t);
++        let lo = g.partition_point(|e| (e.0[0] as u16) < j.byte);
++        let hi = g.partition_point(|e| (e.0[0] as u16) <= j.byte);
++        let g = &g[lo..hi];
++        let mut out = Vec::with_capacity(slots.len() + g.len());
++        let (mut i, mut gi) = (0, 0);
++        while i < slots.len() || gi < g.len() {
++            if gi >= g.len() || (i < slots.len() && slots[i] < g[gi].0) {
++                out.push((slots[i], U256::ZERO));
++                i += 1;
++            } else {
++                ensure!(i >= slots.len() || slots[i] != g[gi].0, "raw partition holds a genesis key");
++                out.push(g[gi]);
++                gi += 1;
++            }
++        }
++        Ok((out, (!slots.is_empty()).then_some(sst)))
++    };
++
++    let hthreads = args.hashed_threads.unwrap_or((threads * 2 / 3).max(1));
++    let rthreads = args.raw_threads.unwrap_or((threads - hthreads).max(1));
++    let mut storage_roots: HashMap<B256, B256> = HashMap::new();
++    let mut hashed_written = 0u64;
++    let mut trie_nodes = 0usize;
++    let mut cs_written = 0u64;
++    let mut hist_files: Vec<PathBuf> = Vec::new();
++    let commit_entries = args.commit_entries;
++    let t_p2 = Instant::now();
++    let mut t_hashed = 0f64;
++    let mut t_cs = 0f64;
++    let (hres, rres) = std::thread::scope(|s| {
++        let h = s.spawn(|| -> eyre::Result<()> {
++            let db = factory.db_ref();
++            let mut tx = db.tx_mut()?;
++            tx.clear::<tables::HashedStorages>()?;
++            tx.clear::<tables::AccountsTrie>()?;
++            tx.clear::<tables::StoragesTrie>()?;
++            let mut since = 0u64;
++            let mut seq: Option<HashBuilder> = None;
++            let mut subs: Vec<(Nibbles, B256, bool)> = Vec::new();
++            ordered(&hjobs, hthreads, hthreads + 2, &hwork, |i, out: HOut| {
++                let j = hjobs[i];
++                let t = start();
++                {
++                    let mut c = tx.cursor_dup_write::<tables::HashedStorages>()?;
++                    for (k, v) in &out.entries {
++                        c.append_dup(j.ha, StorageEntry { key: *k, value: *v })?;
++                    }
++                }
++                tick(2, t);
++                hashed_written += out.entries.len() as u64;
++                since += out.entries.len() as u64;
++                if j.split {
++                    let (root, stored, nodes) = out.sub.expect("a split job has a subtrie");
++                    trie_nodes += write_nodes(&tx, j.ha, nodes)?;
++                    subs.push((nib2(j.byte), root, stored));
++                } else if account_set.contains_key(&j.ha) {
++                    let hb = seq.get_or_insert_with(|| HashBuilder::default().with_updates(true));
++                    for (k, v) in &out.entries {
++                        hb.add_leaf(Nibbles::unpack(*k), alloy_rlp::encode_fixed_size(v).as_ref());
++                    }
++                }
++                let t = start();
++                if j.last {
++                    let hb = if j.split {
++                        ensure!(subs.len() == 256, "account {} has {} subtries", j.ha, subs.len());
++                        let mut hb = HashBuilder::default().with_updates(true);
++                        for (p, h, st) in subs.drain(..) {
++                            hb.add_branch(p, h, st);
++                        }
++                        Some(hb)
++                    } else {
++                        seq.take()
++                    };
++                    if let Some(mut hb) = hb {
++                        let root = hb.root();
++                        let (_, updates) = hb.split();
++                        trie_nodes += write_nodes(&tx, j.ha, updates.into_iter().collect())?;
++                        storage_roots.insert(j.ha, root);
++                    }
++                }
++                if since >= commit_entries {
++                    let old = std::mem::replace(&mut tx, db.tx_mut()?);
++                    old.commit()?;
++                    since = 0;
++                }
++                tick(3, t);
++                Ok(())
++            })?;
++            tx.commit()?;
++            t_hashed = t_p2.elapsed().as_secs_f64();
++            Ok(())
++        });
++        let (fr, csw, hf) = (&factory, &mut cs_written, &mut hist_files);
++        let r = s.spawn(move || -> eyre::Result<()> {
++            fr.static_file_provider().delete_segment(StaticFileSegment::StorageChangeSets)?;
++            let mut writer = fr.get_static_file_writer(0, StaticFileSegment::StorageChangeSets)?;
++            writer.begin_storage_changeset(0)?;
++            ordered(&rjobs, rthreads, rthreads + 2, &rwork, |i, (out, batch)| {
++                if let Some(f) = batch {
++                    hf.push(f);
++                }
++                let address = rjobs[i].address;
++                let t = start();
++                for (key, value) in out {
++                    writer.append_storage_changeset_entry(StorageBeforeTx { address, key, value })?;
++                    *csw += 1;
++                }
++                tick(6, t);
++                Ok(())
++            })?;
++            drop(writer);
++            Ok(())
++        });
++        let h = h.join().map_err(|_| eyre!("hashed writer panicked"));
++        let r = r.join().map_err(|_| eyre!("changeset writer panicked"));
++        t_cs = t_p2.elapsed().as_secs_f64();
++        (h, r)
++    });
++    hres??;
++    rres??;
++    log!(
++        t0,
++        "pass 2: {} HashedStorages entries + {} StoragesTrie nodes ({:.1}s), {} changesets + {} history keys ({:.1}s), peak RSS {} MiB",
++        hashed_written,
++        trie_nodes,
++        t_hashed,
++        cs_written,
++        history_count.load(Ordering::Relaxed),
++        t_cs,
++        vm_hwm_kib() / 1024
++    );
++    log!(
++        t0,
++        "pass 2 stage seconds (summed over threads; {} hashed + {} raw workers): {}",
++        hthreads,
++        rthreads,
++        NS_NAMES
++            .iter()
++            .zip(NS.iter())
++            .zip(CPU.iter())
++            .map(|((n, v), c)| {
++                format!(
++                    "{n}={:.1}/{:.1}cpu",
++                    v.load(Ordering::Relaxed) as f64 / 1e9,
++                    c.load(Ordering::Relaxed) as f64 / 1e9
++                )
++            })
++            .collect::<Vec<_>>()
++            .join(" ")
++    );
++    drop(hparts);
++    drop(rparts);
++
++    // ---- account trie, then the final commit (static files finalized here, as the
++    // import's provider commit does) ----
++    let provider_rw = factory.database_provider_rw()?;
++    let mut hb = HashBuilder::default().with_updates(true);
++    let mut buf = Vec::new();
++    for (ha, account) in &accounts {
++        let root = storage_roots.get(ha).copied().unwrap_or(EMPTY_ROOT_HASH);
++        buf.clear();
++        alloy_rlp::Encodable::encode(&account.clone().into_trie_account(root), &mut buf);
++        hb.add_leaf(Nibbles::unpack(*ha), &buf);
++    }
++    let state_root = hb.root();
++    let (_, updates) = hb.split();
++    let mut tu = TrieUpdates::default();
++    tu.account_nodes.extend(updates.into_iter().filter(|(p, _)| !p.is_empty()));
++    let n = provider_rw.write_trie_updates(tu)?;
++    provider_rw.commit()?;
++    log!(t0, "account trie: {} nodes written", n);
++
++    // ---- storage history: ingest the sorted, disjoint SST files (RocksDB closed by reth) ----
++    drop(factory);
++    let rpath = data_dir.join("rocksdb");
++    {
++        let opts = rocksdb::Options::default();
++        let cfs = rocksdb::DB::list_cf(&opts, &rpath)?;
++        let db = rocksdb::DB::open_cf(&opts, &rpath, &cfs)?;
++        let name = <tables::StoragesHistory as reth_db_api::table::Table>::NAME;
++        let cf = db.cf_handle(name).ok_or_else(|| eyre!("no {name} column family"))?;
++        let mut io = rocksdb::IngestExternalFileOptions::default();
++        io.set_move_files(true);
++        if !hist_files.is_empty() {
++            db.ingest_external_file_cf_opts(cf, &io, hist_files.clone())?;
++        }
++        db.flush_wal(true)?;
++    }
++    let _ = std::fs::remove_dir_all(&tmp);
++    log!(
++        t0,
++        "storage history: {} SST files ingested; done, peak RSS {} MiB",
++        hist_files.len(),
++        vm_hwm_kib() / 1024
++    );
++    println!(
++        "Binary state dump loaded successfully total_blocks={total_blocks} total_entries={total_entries} state_root={state_root}"
++    );
++    Ok(())
++}
++
++/// Runs work over jobs on 'workers' threads, at most 'window' jobs ahead of the
++/// consumer, and hands each result to consume in job order on the calling thread.
++fn ordered<J: Sync, R: Send>(
++    jobs: &[J],
++    workers: usize,
++    window: usize,
++    work: &(dyn Fn(&J) -> eyre::Result<R> + Sync),
++    mut consume: impl FnMut(usize, R) -> eyre::Result<()>,
++) -> eyre::Result<()> {
++    struct St<R> {
++        next: usize,
++        consumed: usize,
++        done: BTreeMap<usize, R>,
++        err: Option<eyre::Report>,
++    }
++    let st = Mutex::new(St { next: 0, consumed: 0, done: BTreeMap::new(), err: None });
++    let cv = Condvar::new();
++    std::thread::scope(|s| {
++        for _ in 0..workers {
++            s.spawn(|| loop {
++                let i = {
++                    let mut g = st.lock().unwrap();
++                    while g.err.is_none() && g.next < jobs.len() && g.next >= g.consumed + window {
++                        g = cv.wait(g).unwrap();
++                    }
++                    if g.err.is_some() || g.next >= jobs.len() {
++                        return;
++                    }
++                    g.next += 1;
++                    g.next - 1
++                };
++                let r = work(&jobs[i]);
++                let mut g = st.lock().unwrap();
++                match r {
++                    Ok(r) => {
++                        g.done.insert(i, r);
++                    }
++                    Err(e) => {
++                        g.err.get_or_insert(e);
++                    }
++                }
++                cv.notify_all();
++            });
++        }
++        for i in 0..jobs.len() {
++            let r = {
++                let mut g = st.lock().unwrap();
++                loop {
++                    if g.err.is_some() {
++                        return;
++                    }
++                    if let Some(r) = g.done.remove(&i) {
++                        g.consumed = i + 1;
++                        cv.notify_all();
++                        break r;
++                    }
++                    g = cv.wait(g).unwrap();
++                }
++            };
++            if let Err(e) = consume(i, r) {
++                let mut g = st.lock().unwrap();
++                g.err.get_or_insert(e);
++                cv.notify_all();
++                return;
++            }
++        }
++    });
++    match st.into_inner().unwrap().err {
++        Some(e) => Err(e),
++        None => Ok(()),
++    }
++}

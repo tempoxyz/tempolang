@@ -94,6 +94,13 @@
 #                both checks agreed on the same base; a leaf planted under
 #                stored nodes passed (1) and was caught by (2) when sampled;
 #                a changed account or a wrong root failed (1).
+# RR_GEN: make_base builds the base's dump step with rr-gen (build-rrgen) instead of
+# init-from-binary-dump: the same tables and log line, ~10x faster (scripts/verify/rr_gen/
+# README.md); RR_GEN_ARGS passes it options (--threads N, --tmp-dir DIR). It exits 3,
+# leaving the datadir as init made it, for a dump under ~200 MiB whose genesis collisions
+# the import resolves by its unstable sort; make_base then runs the stock import.
+#   bash scripts/verify/rust_replay.sh build-rrgen [OUT]   rr-gen into OUT ($SD/bin/
+#                rr-gen-1.19.0), from tempo/v1.19.0 with scripts/verify/rr_gen/'s patch
 # A replay's datadir is the base copied with cp --reflink=auto: extents shared
 # copy on write where the filesystem can (XFS with reflink, btrfs), a full copy
 # elsewhere.
@@ -109,7 +116,7 @@ R=$(cd "$(dirname "$0")/../.." && pwd)
 export SD=${SD:-/data/storage}
 DS=${DS:-bloat1gf}
 RETH=${RETH:-$SD/bin/tempo-reth}
-cmd=${1:?usage: rust_replay.sh run CHAIN GENESIS OUT | base | check-base CHAIN GENESIS OUT | build-main [REF] [OUT] | build-rrp [OUT]}; shift
+cmd=${1:?usage: rust_replay.sh run CHAIN GENESIS OUT | base | check-base CHAIN GENESIS OUT | build-main [REF] [OUT] | build-rrp [OUT] | build-rrgen [OUT]}; shift
 log() { echo "rust_replay $(date -u +%H:%M:%S): $*" >&2; }
 die() { log "$*"; exit 1; }
 bin_id() { sha256sum "$RETH" | cut -c1-16; }
@@ -153,8 +160,17 @@ make_base() {
   log "importing $DS into $b with $("$bb" --version | head -n 1)"
   rm -rf "$b"; mkdir -p "$b"
   "$bb" init --chain "$SD/$DS/genesis.json" --datadir "$b" > "$b.init.log" 2>&1 || { tail -5 "$b.init.log" >&2; die "init failed"; }
-  "$bb" init-from-binary-dump --chain "$SD/$DS/genesis.json" --datadir "$b" "$SD/$DS/state_bloat.bin" > "$b.dump.log" 2>&1 ||
-    { tail -5 "$b.dump.log" >&2; die "init-from-binary-dump failed"; }
+  if [ -n "${RR_GEN:-}" ]; then
+    # rr-gen (tempo v1.19.0's crates, parallel): the same tables and log line as init-from-binary-dump
+    [ -x "$RR_GEN" ] || die "no rr-gen at $RR_GEN"
+    "$RR_GEN" --chain "$SD/$DS/genesis.json" --datadir "$b" ${RR_GEN_ARGS:-} "$SD/$DS/state_bloat.bin" > "$b.dump.log" 2>&1; rc=$?
+    [ $rc = 3 ] && { log "rr-gen: $(tail -n 1 "$b.dump.log"); the stock import instead"; rr_gen_stock=1; }
+    [ $rc = 0 ] || [ $rc = 3 ] || { tail -5 "$b.dump.log" >&2; die "rr-gen failed"; }
+  fi
+  if [ -z "${RR_GEN:-}" ] || [ -n "${rr_gen_stock:-}" ]; then
+    "$bb" init-from-binary-dump --chain "$SD/$DS/genesis.json" --datadir "$b" "$SD/$DS/state_bloat.bin" > "$b.dump.log" 2>&1 ||
+      { tail -5 "$b.dump.log" >&2; die "init-from-binary-dump failed"; }
+  fi
   touch "$b/.rr_ok"; echo "$b"
 }
 
@@ -216,6 +232,20 @@ build-rrp)
   (cd "$src" && CARGO_TARGET_DIR=$SD/target-tempo-rrp cargo build --offline -q --release -p tempo-state-bloat --example rr_trie_check) || die "rr_trie_check build failed"
   cp "$SD/target-tempo-rrp/release/examples/rr_trie_check" "$out-trie-check"
   log "$out: $("$out" --version | head -n 1), rr_patch $(rrp_id)"
+  echo "$out" ;;
+build-rrgen)
+  # rr-gen: init-from-binary-dump's tables built in parallel (scripts/verify/rr_gen/), an
+  # example of tempo/v1.19.0's own bin crate; make_base uses it when RR_GEN names it
+  out=${1:-$SD/bin/rr-gen-1.19.0}; src=$SD/src/tempo-rrgen
+  command -v cargo > /dev/null || { [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"; }
+  command -v cargo > /dev/null || die "no cargo"
+  [ -d "$src/.git" ] || git clone -q --filter=blob:none https://github.com/tempoxyz/tempo "$src" || die "clone failed"
+  (cd "$src" && git fetch -q --tags origin && git checkout -q -f tempo/v1.19.0 && git clean -qfd bin/tempo/examples) || die "no tempo/v1.19.0"
+  (cd "$src" && git apply "$R/scripts/verify/rr_gen/rr-gen-tempo-v1.19.0.patch") || die "rr-gen patch failed"
+  log "building rr-gen against tempo/v1.19.0"
+  (cd "$src" && CARGO_TARGET_DIR=$SD/target-tempo-rrgen cargo build -q --release -p tempo --example rr_gen) || die "build failed"
+  cp "$SD/target-tempo-rrgen/release/examples/rr_gen" "$out"
+  log "$out: $("$out" --help | head -n 1)"
   echo "$out" ;;
 build-main)
   ref=${1:-main}; src=$SD/src/tempo-main
