@@ -1912,7 +1912,7 @@ fn node_start(gen: u64) -> u64 {
             vg_vx = get_dec();
         } else if tag == 'H' {
             // H <port> [<bytes>]: the RPC's block ring in that many bytes
-            // (node/rpc.tl, default RS_CAP)
+            // (node/rpc.tl, default rs_cap_for)
             let port = get_dec();
             let ringb = get_dec();
             if ringb != 0 && rpc_on == RpcOn.Off {

@@ -6,7 +6,7 @@
 //
 //   vr_listen(port)       "H <port> [<bytes>]" on the node input: keeps every
 //                         committed block for the RPC (in a ring of that
-//                         many bytes, default node/rpc.tl's RS_CAP, 6 GiB)
+//                         many bytes, default node/rpc.tl's rs_cap_for)
 //                         and listens on 127.0.0.1:port
 //                         (0: the store only). 0 ok, 1 the port is taken.
 //   vr_poll()             serves the requests and WebSocket frames that are

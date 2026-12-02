@@ -649,6 +649,27 @@ var vd_share: [u8; 32];
 const VD_DCAP = 1048576;
 var vd_dbuf: [u8; VD_DCAP];
 
+// The genesis file's size in bytes (lseek to its end), 0 when it does not
+// open or seek (sys_read_file then reports it as before). main refuses one
+// of VD_GCAP bytes or more (fail 4) before reading it: sys_read_file halts
+// with exit 3 on a file that fills its buffer, and the launcher
+// (drivers/validator_launcher.tl) reads exit 3 as removal from the
+// validator set and starts following instead.
+const VD_GCAP = 16777216;
+var vd_m_gbig: [u8; 48] = "sx_validator: genesis file of 16 MiB or more: ";
+fn vd_gen_size(p: u64) -> u64 {
+    let fd = sys_open(p, 0, 0);
+    if slt(fd, 0) == 1 {
+        return 0;
+    }
+    let n = syscall6(8, fd, 0, 2, 0, 0, 0);
+    sys_close(fd);
+    if slt(n, 0) == 1 {
+        return 0;
+    }
+    return n;
+}
+
 fn vd_die(code: u64) -> ! {
     na_eputs(bufaddr(vd_m_die), 32);
     na_enum(code);
@@ -3204,6 +3225,7 @@ fn vd_stats() -> u64 {
 
 fn main() -> u64 {
     imp_bufs();          // the node's import buffers, first (a no-op in the stub build)
+    enc_init();          // node/rlp.tl's encoder buffer wb, also first (the same)
     if argc() < 5 {
         na_eputs(bufaddr(vd_m_use), 144);
         na_eput(10);
@@ -3260,6 +3282,13 @@ fn main() -> u64 {
         vd_alone_ms = na_num(13);
     }
     // genesis: epoch 0's outcome (polynomial and players) and the epoch length
+    let gsz = vd_gen_size(genp);
+    if gsz >= VD_GCAP {
+        na_eputs(bufaddr(vd_m_gbig), 46);
+        na_enum(gsz);
+        na_eput(10);
+        vd_die(4);
+    }
     let g = mem_alloc8(16777216);
     let gn = sys_read_file(genp, g, 16777216);
     if gn > 16777216 {

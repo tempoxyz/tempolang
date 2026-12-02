@@ -144,7 +144,7 @@ fn rpc_sel0(by_hash: u64) -> u64 {
 // rsl_put, at rs_link): its RS_HDR-byte header (RS_F_LEAN in its flags, the
 // raw block's length at + 72), its transactions' hashes (32 bytes each) and
 // the raw block with an empty transaction list. Once the full record is
-// evicted (the RPC ring holds rs_cap bytes, a few seconds of a load), the
+// evicted (the RPC ring holds rs_cap bytes, rs_cap_for's window), the
 // summary still answers eth_getBlockBy*(_, false), the transaction counts,
 // eth_getHeaderBy*, eth_getUncleCountBy* and debug_getRawHeader, the same
 // bytes as the full record gave; every other method answers as for a block

@@ -220,6 +220,11 @@ var d3_lns: [u64; 8];
 var d3_m_lt: [u8; 128] = "state_disk3 L: commits=| pre_us=| build_us=| reclaim_us=| c1_us=| hf_us=| x_us=| commit_us=|";
 var d3_m_lt2: [u8; 128] = " views=| view_us=| sxi=| sxf=| sxb=| ld0_us=| ldm_us=| ldi_us=| sxpub=| sxskip=| hfb=| hfk=| hfr=| minflt=| majflt=| pop_mib=|";
 var d3_m_lt3: [u8; 48] = " kclaims=| kkept=| kreload=| kunheld=|";
+// with TL_V2_RDCH (store/v2.tl v2rc_stat 0-7): the view advances' index
+// loads that kept chunks, chunks kept, copied from a bank, read, full
+// loads, full loads after a failed keep, chunks of every generation loaded
+// and the us in them; printed only when it is on
+var d3_m_lt4: [u8; 128] = " rdch_ld=| rdch_keep=| rdch_copy=| rdch_read=| rdch_full=| rdch_fail=| rdch_chunks=| rdch_us=|";
 var d3_m_mem5: [u8; 16] = " budget MiB ";
 // the stager's counters on the node's log after the mem line (its
 // "stx built=" line, node/state_disk3_stx.tl d3x_report)
@@ -447,6 +452,21 @@ fn d3_ltline() -> u64 {
         }
         put_num(d3c_kview(k));
         k = k + 1;
+    }
+    if v2rc_stat(8) == 1 {
+        k = 0;
+        i = 0;
+        while k < 8 fuel 8 {
+            while i < 128 && d3_m_lt4[i] != '|' fuel 128 {
+                put(d3_m_lt4[i]);
+                i = i + 1;
+            }
+            if i < 128 {
+                i = i + 1;
+            }
+            put_num(v2rc_stat(k));
+            k = k + 1;
+        }
     }
     put(10);
     return 0;

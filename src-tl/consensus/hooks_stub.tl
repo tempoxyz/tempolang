@@ -194,3 +194,9 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
 @total fn imp_bufs() -> u64 {
     return 0;
 }
+
+// node/rlp.tl's encoder start (its buffer wb), which sx_validator's main
+// calls first too: nothing in the stub build, not @once for the same reason.
+@total fn enc_init() -> u64 {
+    return 0;
+}

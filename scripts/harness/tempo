@@ -46,6 +46,9 @@
 #                         the build executes, node/pr_bp.tl; 2 the test
 #                         mode, node/val_glue.tl vg_bp_*)
 #   --tl.vxlog 1 "U 1"   --tl.rpc-ring N  (H's ring bytes)
+#   --tl.rpc-keep S, --tl.rpc-tps N  (TL_RPC_KEEP_S, TL_RPC_TPS: without
+#                         --tl.rpc-ring, the ring keeps S seconds of blocks
+#                         at N tx/s, node/rpc.tl rs_cap_for)
 #   --tl.timeout-ms N (2000)  --tl.fetch-ms N (300)  --tl.alone-ms N (20000)
 #   --tl.verbose N (0)        validator arguments, as tl-validator-full.sh's
 #   --tl.env K=V[,K=V...]     TL_* knobs exported before the defaults below, for
@@ -132,6 +135,8 @@ Options:
       --tl.bp <0|1|2>
       --tl.vxlog <0|1>
       --tl.rpc-ring <BYTES>
+      --tl.rpc-keep <SECONDS>
+      --tl.rpc-tps <TX/S>
       --tl.timeout-ms <MS>
       --tl.fetch-ms <MS>
       --tl.alone-ms <MS>
@@ -272,6 +277,8 @@ run_node() {
       --tl.bp) bp=$v ;;
       --tl.vxlog) vxlog=$v ;;
       --tl.rpc-ring) ring=$v ;;
+      --tl.rpc-keep) export TL_RPC_KEEP_S=$v ;;
+      --tl.rpc-tps) export TL_RPC_TPS=$v ;;
       --tl.timeout-ms) tmo=$v ;;
       --tl.fetch-ms) fetch=$v ;;
       --tl.alone-ms) alone=$v ;;
