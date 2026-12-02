@@ -935,7 +935,7 @@ fn dbx_drain() -> u64 {
 // must be its call count.
 @span(p, n) fn dbx_front(p: u64, n: u64, staged: u64, ph2: u64) -> u64 {
     fw_map();
-    if fw_rpc(1, 0, RFR_MAXB, p, n) != staged || rfr_main != 0 || rfr_again != 0 {
+    if fw_rpc(1, 0, RFR_MAXB, p, n) != staged || rfr_main != RfrMain.Here || rfr_again != RfrAgain.No {
         return dbx_bad(17);
     }
     if ph2 == 1 {

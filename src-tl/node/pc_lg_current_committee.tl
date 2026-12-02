@@ -120,7 +120,7 @@ fn tlg_current_committee_lslot(out32: u64, base32: u64, i: u64) -> u64 {
 // word and the elements lie inside the calldata. Then P_lp and P_ln are
 // its elements; 0 when it does not decode.
 @span(inp, n) fn tlg_current_committee_lst(inp: u64, n: u64, j: u64) -> u64 {
-    let w = np_arg(inp, j);
+    let w = np_arg(inp, n, j);
     if hd_iszero(w, 24) == 0 {
         return 0;
     }
@@ -341,7 +341,7 @@ fn tlg_current_committee_do_set_committee_members(x0: u64, x1: u64, x2: u64, n2:
             return np_uns(153);
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
+        w_from_be(a + 32, np_arg(inp, n, 0), 24, 8);
         lr_zero(a + 64);
         tlg_current_committee_m = 1;
         tlg_current_committee_err = PcStatus.Ok;

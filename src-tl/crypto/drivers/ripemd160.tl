@@ -28,7 +28,8 @@ fn rmdd_vec() -> u64 {
         // R COUNT BYTEHEX DIGEST: COUNT copies of one byte
         let k = vf_num(1);
         if k > MAX_SRC {
-            exit(5);
+            vf_err = 5;
+            return 5;
         }
         let b = vf_get(2, 1);
         let v = load8(b);
@@ -41,8 +42,8 @@ fn rmdd_vec() -> u64 {
         ripemd160_to(big, k, o);
         return vf_check(vf_eq(o, 20, 3), o, 20);
     }
-    exit(5);
-    return 0;
+    vf_err = 5;
+    return 5;
 }
 
 fn ripemd160_drv_main() -> u64 {
@@ -51,6 +52,9 @@ fn ripemd160_drv_main() -> u64 {
     while it < MAX_SRC && vf_next() == 1 fuel MAX_SRC {
         it = it + 1;
         rmdd_vec();
+        if vf_err != 0 {
+            return vf_err;
+        }
     }
     return vf_done(bufaddr(rmdd_m_sum), 16);
 }

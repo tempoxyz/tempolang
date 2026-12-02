@@ -3,6 +3,7 @@
 # as the loads, stores and futex calls they are at their callers' lines,
 # bs_wstart's fork left to mc (the writer is participant 1)
 rt.tl
+lib/os.tl
 world/os.tl
 lib/mem.tl
 lib/layout.tl

@@ -24,10 +24,14 @@
 // this process or any it forked (merges, root workers: three over a real
 // file), counts in pc_stale, which must stay 0 (the reuse stamp turns them
 // into misses). ARG 11 1: the stamp ignored (v2_pc_canary, the rule before
-// it), which must make it fail.
+// it), which must make it fail. ARG 12 1: between v3p_rdpages and the
+// answers, the reuse stamp of every page answered in place moves through an
+// id that shares it (store/v3_pf.tl v3p_pfbump), as a merge writing in
+// another process does on a datadir past V2_PSN pages: every answer must
+// still be v2's (the page read again, rereads > 0), where it halted (86).
 // The last line: "v3_pf_dst seed= blocks= checks= keys= layer= pages=
 // shared= pchits= ios= bad= kept= pops= ring= urpreads= side_hits=
-// side_stale= side_bad= pc_stale= pc_refused= fail=" (ring: 1
+// side_stale= side_bad= pc_stale= pc_refused= rereads= fail=" (ring: 1
 // the io_uring ring was up, 2 pread only), exit status 0 when fail=0.
 
 const PD_NA = 48;
@@ -59,18 +63,18 @@ var pd_file: u64;
 var pd_kept: u64;
 var pd_pops: u64;
 var pd_put: [u8; 48];           // this batch: 1 put, 2 wiped, 3 wiped then put
-var pd_words: [u8; 186] = "v3_pf_dst seed=| blocks=| checks=| keys=| layer=| pages=| shared=| pchits=| ios=| bad=| kept=| pops=| ring=| urpreads=| side_hits=| side_stale=| side_bad=| pc_stale=| pc_refused=| fail=|";
+var pd_words: [u8; 196] = "v3_pf_dst seed=| blocks=| checks=| keys=| layer=| pages=| shared=| pchits=| ios=| bad=| kept=| pops=| ring=| urpreads=| side_hits=| side_stale=| side_bad=| pc_stale=| pc_refused=| rereads=| fail=|";
 
 fn pd_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 186 && w < k fuel 186 {
+    while i < 196 && w < k fuel 196 {
         if pd_words[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 186 && pd_words[i] != '|' fuel 186 {
+    while i < 196 && pd_words[i] != '|' fuel 196 {
         put(pd_words[i]);
         i = i + 1;
     }
@@ -136,14 +140,16 @@ fn pd_ok(c: u64, tag: u64) -> u64 {
 
 @span(return, 32) fn pd_ap(a: u64) -> u64 {
     if a >= PD_NA {
-        exit(70);
+        pd_fail = wadd(pd_fail, 1);
+        return mpt_sl(bufaddr(pd_addr), 1536, 0, 32);
     }
     return mpt_sl(bufaddr(pd_addr), 1536, a * 32, 32);
 }
 
 @span(return, 32) fn pd_sp(s: u64) -> u64 {
     if s >= PD_NS {
-        exit(70);
+        pd_fail = wadd(pd_fail, 1);
+        return mpt_sl(bufaddr(pd_raw), 9600, 0, 32);
     }
     return mpt_sl(bufaddr(pd_raw), 9600, s * 32, 32);
 }
@@ -465,7 +471,7 @@ fn pd_torn(n: u64) -> u64 {
     if v3p_pfcanary != 6 {
         pd_ok(v3p_sstat(1) > 0, 62);
     }
-    pd_word(19);
+    pd_word(20);
     put_num(pd_fail);
     put(10);
     flush();
@@ -488,6 +494,7 @@ fn main() -> u64 {
     v3p_pfcanary = pd_arg(8, 0);
     v2_pc_tbits = pd_arg(10, 0);
     v2_pc_canary = pd_arg(11, 0);
+    v3p_pfbump = pd_arg(12, 0);
     if pd_arg(9, 0) == 1 {
         pd_rng = wadd(seed, 77);
         return pd_torn(blocks);
@@ -638,6 +645,12 @@ fn main() -> u64 {
     pd_word(18);
     put_num(v2_pc_stale(1));
     pd_word(19);
+    put_num(v3p_pfstat(10));
+    if v3p_pfbump == 1 {
+        // the stamps moved under in-place answers: each was read again
+        pd_ok(v3p_pfstat(10) > 0, 72);
+    }
+    pd_word(20);
     put_num(pd_fail);
     put(10);
     flush();

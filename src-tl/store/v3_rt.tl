@@ -122,7 +122,7 @@ unit V3Ov;
 unit V3Epoch;
 
 // The table's one writer (docs/engine/disk3.md "Fork safety"): the process
-// that mapped it (v3t_init). Its handle is word 0 of a private page v3t_wof
+// that mapped it (v3t_init). Its handle is word 0 of a private page os_wof
 // maps with MADV_WIPEONFORK in v3t_init, 1 there. fork(2), and clone(2)
 // without CLONE_VM, give every child the page zero-filled, so a forked copy
 // of the owner (a build child, a recovery or parallel worker, the mempool
@@ -291,7 +291,7 @@ var v3t_k3: u64;
 var v3t_k4: u64;
 var v3t_k5: u64;
 var v3t_k6: u64;
-var v3t_wof0: u64;                       // the owner's handle page (v3t_wof, in v3t_init)
+var v3t_wof0: u64;                       // the owner's handle page (os_wof, in v3t_init)
 var v3t_m_own: [u8; 64] = "\nv3_rt: a write outside the table's owner (forked), site ";
 const V3T_E_OWN = 92;                    // v3t_own's exit
 
@@ -303,16 +303,7 @@ const V3T_E_OWN = 92;                    // v3t_own's exit
 // The v3 runtime's system calls, each the syscall(s) with argument and
 // result handling only: the wipe-on-fork handle page and the shared
 // mappings forked readers use (spawn), and a 20 us nanosleep (clock).
-world v3_rt_os { spawn: v3t_wof, v3t_shm; clock: v3t_rd_nap; }
-
-@halts("start-up allocation: halts when the mmap or MADV_WIPEONFORK fails") @span(return, 4096) fn v3t_wof() -> u64 {
-    let p = syscall6(9, 0, 4096, 3, 34, 18446744073709551615, 0);
-    if p <= 18446744073709547520 && syscall6(28, p, 4096, 18, 0, 0, 0) == 0 {
-        return p;
-    }
-    exit(V3T_HALT);
-    return 0;
-}
+world v3_rt_os { clock: v3t_rd_nap; }
 
 @span(return, 4096) fn v3t_wp() -> u64 {
     if v3t_wof0 == 0 {
@@ -377,19 +368,6 @@ world v3_rt_os { spawn: v3t_wof, v3t_shm; clock: v3t_rd_nap; }
         return 0;
     }
     return pf_w64(v3t_wp(), 4096, 8, 1);
-}
-
-// Huge pages where the kernel gives them to shared memory
-// (shmem_enabled): a DRAM miss on the table costs 114 ns with THP against
-// 140 ns on 4 KiB pages (docs/engine/microbench.md); the advice is only a
-// hint, its failure changes nothing.
-@halts("start-up allocation: halts when the mmap fails") @span(return, n) fn v3t_shm(n: u64) -> u64 {
-    let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if p > 18446744073709547520 {
-        exit(V3T_HALT);
-    }
-    syscall6(28, p, n, 14, 0, 0, 0);
-    return p;
 }
 
 // Pages of a region made present before the owner's hot path touches them.
@@ -514,17 +492,17 @@ fn v3t_seed_get() -> u64 {
     if v3t_ready == 1 {
         return 0;
     }
-    v3t_aslab = v3t_shm(V3T_ASLAB);
-    v3t_sslab = v3t_shm(V3T_SSLAB);
-    v3t_avslab = v3t_shm(V3T_AVSLAB);
-    v3t_svslab = v3t_shm(V3T_SVSLAB);
-    v3t_jslab = v3t_shm(V3T_JSLAB);
-    v3t_aix = v3t_shm(V3T_AIXB);
-    v3t_six = v3t_shm(V3T_SIXB);
-    v3t_hdr = v3t_shm(V3T_HDB);
-    v3t_ast = v3t_shm(V3T_STB);
-    v3t_sst = v3t_shm(V3T_STB);
-    v3t_wof0 = v3t_wof();
+    v3t_aslab = os_shm(V3T_ASLAB, 1, V3T_HALT);
+    v3t_sslab = os_shm(V3T_SSLAB, 1, V3T_HALT);
+    v3t_avslab = os_shm(V3T_AVSLAB, 1, V3T_HALT);
+    v3t_svslab = os_shm(V3T_SVSLAB, 1, V3T_HALT);
+    v3t_jslab = os_shm(V3T_JSLAB, 1, V3T_HALT);
+    v3t_aix = os_shm(V3T_AIXB, 1, V3T_HALT);
+    v3t_six = os_shm(V3T_SIXB, 1, V3T_HALT);
+    v3t_hdr = os_shm(V3T_HDB, 1, V3T_HALT);
+    v3t_ast = os_shm(V3T_STB, 1, V3T_HALT);
+    v3t_sst = os_shm(V3T_STB, 1, V3T_HALT);
+    v3t_wof0 = os_wof(V3T_HALT);
     pf_w64(v3t_wp(), 4096, 0, 1);
     v3t_keys(st_seed64());
     v3t_w(v3t_hd(), V3T_HDB, 40, v3t_seed);
@@ -889,7 +867,7 @@ fn v3t_ahead() -> u64 {
 
 // Tests only: v3t_park's page, mapped before the driver forks.
 fn v3t_gate_map() -> u64 {
-    v3t_gate = v3t_shm(4096);
+    v3t_gate = os_shm(4096, 1, V3T_HALT);
     return 0;
 }
 

@@ -106,7 +106,13 @@ var if_rtail: u64;
 // w, index, its bytes) takes a record on its index alone when it can.
 var if_root_here: u64; // 1: state roots only in this process (STATE_FILES=full with TL_FULL_R3=1: r3's producer, store/state_r3.tl): no build child
 unitless if_root_here "a 0/1 switch: state roots only in this process, not a root";
-var if_par_veto: u64;  // 1: every node read must happen in this process (trace capture; disk3's one-writer table): no workers, no build child
+// Every node read must happen in this process (On): no workers, no build child.
+machine IfParVeto {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var if_par_veto: IfParVeto;  // 1: every node read must happen in this process (trace capture; disk3's one-writer table): no workers, no build child
 
 
 // fn exec_genesis_fork(hf) -> status
@@ -127,7 +133,14 @@ var if_par_veto: u64;  // 1: every node read must happen in this process (trace 
 // sets if_pc_success, if_pc_out / if_pc_out_len (return data, arena) and
 // if_pc_gas (gas used). caller20 and value32 are the call frame's caller and
 // value; state goes through the state_* functions.
-var if_pc_success: u64;
+// The last precompile call's outcome: Success, Revert, or Halt (exceptional).
+machine IfPcSuccess {
+    Revert, Success = 1, Halt = 2;
+    * -> Revert;
+    * -> Success;
+    * -> Halt;
+}
+var if_pc_success: IfPcSuccess;
 var if_pc_out: u64;
 var if_pc_out_len: Len;
 var if_pc_gas: Gas;

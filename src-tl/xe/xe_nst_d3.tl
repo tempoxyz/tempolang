@@ -37,17 +37,90 @@
 // A successful write on a backend that keeps no record handles.
 const XN_NOREC = 18446744073709551615;
 
-// xn_wr of a slot whose trie key t32 is given (xe_nst.tl's): offered,
-// then written.
-// 0: disk3 takes no trie key at a write (state_disk3.tl bk_state_hslot_offer
-// keeps none), so x3 does not hash them ahead (x3_keys).
-@total fn xn_tkeys_on() -> u64 {
+// TL_X3_HKR=1: x3 hashes the trie keys of the slots its ring fill reads
+// (xe_x3.tl x3_hk_r1, in its keccak256_many batches) and hints each at its
+// read (xn_hk_hint: store/mpt.tl st_hk_hint), so disk3's answer of a
+// record-table miss (state_disk3_hot.tl d3h_answer1) takes it instead of
+// hashing the key again; TL_D3H_CHECK=1 recomputes every one it takes.
+// On by default since its 75 GiB A/B (docs/REAL_STATE.md, 2026-12-02:
+// 100,026 against 94,572 tx/s); TL_X3_HKR=0 turns it off.
+var xn_hk_k: [u8; 16] = "TL_X3_HKR=";
+enum XnHk {
+    Unread,
+    Off,
+    On,
+}
+var xn_hkv: XnHk;
+fn xn_hk_on() -> u64 {
+    if xn_hkv == XnHk.Unread {
+        xn_hkv = XnHk.Off;
+        if imp_env(bufaddr(xn_hk_k), 10, 1) == 1 {
+            xn_hkv = XnHk.On;
+        }
+    }
+    if xn_hkv == XnHk.On {
+        return 1;
+    }
     return 0;
+}
+@total @span(k32, 32, t32, 32) fn xn_hk_hint(k32: u64, t32: u64) -> u64 {
+    return st_hk_hint(k32, t32);
+}
+// TL_D3H_SPRE=1: x3 tells disk3's nonce tables that the seen read it is
+// about to make is seen[h]'s (its round 2 hashed the slot in a batch), so
+// the answer after a ring answer needs no keccak (state_disk3_hot.tl
+// d3h_sp_hint, d3h_sp_take). On by default since its 75 GiB box A/B (Rust-replayed 6/6);
+// TL_D3H_SPRE=0 turns it off.
+@total fn xn_sp_on() -> u64 {
+    if d3h_spre == 1 {
+        return 1;
+    }
+    return 0;
+}
+@span(k32, 32, h32, 32) fn xn_sp_hint(k32: u64, h32: u64) -> u64 {
+    return d3h_sp_hint(k32, h32);
+}
+// seen slots matched by a hint, and waiting ones hashed at a later read
+@total fn xn_sp_taken() -> u64 {
+    return d3h_n_spt;
+}
+@total fn xn_sp_late() -> u64 {
+    return d3h_n_spl;
+}
+
+// the hints the state took (a record-table miss it answered without a keccak)
+@total fn xn_hk_taken() -> u64 {
+    return st_hk_nt;
+}
+
+// 1: x3 hashes the trie keys of the new seen and empty ring slots ahead
+// in its keccak256_many batches (x3_keys) and passes them directly to
+// disk3's bk_state_sstore_zh so v3t_sfill_h caches hs in the record table
+// and r3 streaming hashes nothing on L.
+@total fn xn_tkeys_on() -> u64 {
+    return 1;
 }
 
 @span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_h(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
-    xn_offer(k32, t32);
-    return xn_wr(a20, k32, 0, v32);
+    if bk_state_sstore_zh(a20, k32, v32, t32, 0) != IfRes.Ok {
+        return 0;
+    }
+    if if_rec == 0 {
+        return XN_NOREC;
+    }
+    return if_rec;
+}
+
+// xn_wr_h when the caller already proved the slot's parent-state value is
+// zero (x3_put_nonce on a fresh seen entry or an empty ring slot).
+@span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_hz(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
+    if bk_state_sstore_zh(a20, k32, v32, t32, 1) != IfRes.Ok {
+        return 0;
+    }
+    if if_rec == 0 {
+        return XN_NOREC;
+    }
+    return if_rec;
 }
 
 // Cache prefetches (xe_nst.tl's): none over disk3, whose reads go
@@ -256,9 +329,83 @@ var xn_lrec: u64;
     return r;
 }
 
+// ---- phase 2's write front (docs/engine/state_iface.md section 7.1) ----
+//
+// Under TL_XE_D3P2=1 (the knob is the build switch's, node/state_disk3_xe.tl:
+// it calls xn_p2_set at start), with the general tier's tip store linked
+// (xg_active 1; its stub, xe_gw_d3_none.tl, answers 0), a write on L goes to xe's write set, never to
+// disk3's record table: one writer per key. xn_wr then interns the slot's
+// kid (xk_intern, pending until the close seals it), reads the key's value
+// before the write from xe's tip (xe_gw_d3.tl xg_sload), sets the tip
+// (xg_tip_set), and puts one entry in
+// program order into the block's open range, which the block driver
+// parked at the block's open (xw_begin, xw_park) and unparks at its close
+// (xw_unpark, xn_wf_close, xw_end). xw_coalesce keeps the last entry of a
+// key with its first entry's old value. A write with no open range, a key
+// table that is full or a ring that is full is refused (0), so a write
+// never skips the write set.
+enum XnP2 {
+    Off,
+    On,
+}
+var xn_p2: XnP2;
+const XN_WF_SITE = 1501;           // xs_own's site
+var xn_wf_n: u64;                  // entries put
+var xn_wf_old: [u8; 32];
+fn xn_p2_set(on: u64) -> u64 {
+    xn_p2 = XnP2.Off;
+    if on == 1 {
+        xn_p2 = XnP2.On;
+    }
+    return 0;
+}
+fn xn_wfront_on() -> u64 {
+    if xn_p2 == XnP2.On && xg_active() == 1 {
+        return 1;
+    }
+    return 0;
+}
+@span(a20, 20, k32, 32, v32, 32) fn xn_wr_p2(a20: u64, k32: u64, v32: u64) -> u64 {
+    let o = xs_own(XN_WF_SITE);
+    let kid = xk_intern(o, a20, k32, XsKind.Slot);
+    if kid == 0 {
+        return 0;
+    }
+    // the key's value before this write: xe's tip (the hot segment's or the
+    // general tier's last write in this block, else the committed value
+    // xc_fill handed over), never the record table, stale for an xe-owned key
+    let old = bufaddr(xn_wf_old);
+    if xg_sload(o, a20, k32, old) != IfRes.Ok {
+        return 0;
+    }
+    xg_tip_set(kid, XsKind.Slot, v32);
+    let b = xw_unpark(o);
+    if b == 0 {
+        return 0;
+    }
+    let r = xw_put(b, kid, XsKind.Slot, v32, old);
+    if xw_park(b) != 0 || r != 0 {
+        return 0;
+    }
+    xn_wf_n = wadd(xn_wf_n, 1);
+    return XN_NOREC;
+}
+// The block driver's close, before xw_unpark and xw_end: the block's kids
+// sealed (their hashed keys made, one keccak256_many batch at a time),
+// so everything downstream reads hashed keys from the key table.
+fn xn_wf_close() -> u64 {
+    if xn_wfront_on() == 0 {
+        return 0;
+    }
+    return xk_hseal(xs_own(XN_WF_SITE));
+}
+
 // Slot k32 of a20 takes v32; h a handle or 0. The record written (a handle
 // for the next time), or 0 when the state refused.
 @span(a20, 20, k32, 32, v32, 32) fn xn_wr(a20: u64, k32: u64, h: u64, v32: u64) -> u64 {
+    if xn_wfront_on() == 1 {
+        return xn_wr_p2(a20, k32, v32);
+    }
     if h != 0 && h != XN_NOREC {
         state_hint_set(h);
     }
@@ -269,6 +416,19 @@ var xn_lrec: u64;
         return XN_NOREC;
     }
     return if_rec;
+}
+
+// x3_put_nonce's write of ring slot i (k32 its raw slot), with the index
+// offered as xn_ring_rd offers it: a record-table miss (a slot x3's fill did
+// not read, as with TL_X3_COV=1, which holds the ring without reading it) is
+// answered from the nonce ring's tables (state_disk3_hot.tl d3h_ring_at)
+// instead of a store read L waits for.
+@span(a20, 20, k32, 32, v32, 32) fn xn_ring_wr(i: u64, a20: u64, k32: u64, h: u64, v32: u64) -> u64 {
+    hd_copy(bufaddr(hd_ringk), k32, 32);
+    hd_ringh = wadd(i, 1);
+    let r = xn_wr(a20, k32, h, v32);
+    hd_ringh = 0;
+    return r;
 }
 
 // Prefetch (xe_nst.tl's contract: xn_pf queues a slot, xn_pf_acct an

@@ -39,6 +39,17 @@
 // reads it (r3_pf_get, check 5: it answers, its root node hashes to the
 // root r3_root gave, and the account is in it).
 //
+// MODE 5: regions (r3_config_split(2): a split or a move at every close,
+// every write sampled, a plan from 2 samples, over the run root's
+// workers): the producer writes through r3_slot_sp, and after each close
+// posts a MOVE whose giver ships the unit's content and whose receivers
+// wait for it (r3_apply_move), so block 2 on runs under the new table and
+// the next close builds the split slots from every worker's items. Blocks
+// after the first leave slot 1 (the unit block 1's plan moves) as it was,
+// so its content reaches its new worker only through the ship. The oracle
+// writes the same slots with r3_slot inline (no regions). Check 6: the run
+// made a split or a move (r3_split_stat 2, 3).
+//
 // NOORACLE 1: no inline oracle (check 1 off; nondet still compares the
 // runs' roots), for a planted bug the inline engine trips on too.
 // SHOW: events a failure prints (0: the last 64; mc_set_show). Only loads
@@ -72,6 +83,7 @@ var mr_s: [u8; 32];
 var mr_v: [u8; 32];
 var mr_z: [u8; 32];
 var mr_out: [u8; 32];
+var mr_inl: u64;                    // 1 in the oracle's child (MODE 5: r3_slot, no regions)
 var mr_pf: [u8; 4096];              // MODE 4: the proof r3_pf_get returns
 
 // First bytes of the keys: account i's picks its account worker, slot j's
@@ -135,7 +147,14 @@ var mr_pf: [u8; 4096];              // MODE 4: the proof r3_pf_get returns
         while j < mr_ns && j < 4 fuel 4 {
             mr_skey(j);
             mr_val(b, i, j + 1);
-            r3_slot(p, bufaddr(mr_a), bufaddr(mr_s), bufaddr(mr_v));
+            if mr_mode == 5 && b > 1 && j == 1 {
+                // after block 1, slot 1 (the one block 1's plan moves)
+                // keeps its value: block 2 on reads it from the ship
+            } else if mr_mode == 5 && mr_inl == 0 {
+                r3_slot_sp(p, bufaddr(mr_a), bufaddr(mr_s), bufaddr(mr_v));
+            } else {
+                r3_slot(p, bufaddr(mr_a), bufaddr(mr_s), bufaddr(mr_v));
+            }
             j = j + 1;
         }
         i = i + 1;
@@ -147,9 +166,10 @@ var mr_pf: [u8; 4096];              // MODE 4: the proof r3_pf_get returns
 // The oracle: block b's root, as the inline engine makes it (no workers),
 // in a forked child that writes every root to the shared page at mr_exp.
 @trusted("mc harness: an inline r3 in a forked child; its roots into the shared page mr_exp (32 bytes a block, at most 64 blocks)") fn mr_oracle() -> u64 {
-    mr_exp = r3s_shm(4096);
+    mr_exp = os_shm(4096, 0, R3S_HALT);
     let pid = r3s_fork();
     if pid == 0 {
+        mr_inl = 1;
         if r3_start(1, 1, 0) != 0 {
             exit(96);
         }
@@ -219,6 +239,31 @@ var mr_pf: [u8; 4096];              // MODE 4: the proof r3_pf_get returns
         w2 = w2 + 1;
     }
     mc_data(sh + R3_OOFF, 4096);
+    if mr_mode == 5 {
+        // the split mapping: both table slots, the region items and the
+        // ships' entries data; the move's version and giver, and each
+        // giver's ship count and done word, synchronization
+        let sp = r3_sp();
+        mc_data(sp, R3_SPT * 2);
+        mc_shared(sp + R3_SP_MV, 64);
+        mc_shared(sp + R3_SP_SH, R3_SHE0);
+        let g = 0;
+        while g < mr_r && g < 8 fuel 8 {
+            mc_data(sp + R3_SP_SH + R3_SHE0 + g * R3_SHGB, R3_SHE * 256);
+            g = g + 1;
+        }
+        let w3 = 0;
+        while w3 < mr_r && w3 < 8 fuel 8 {
+            mc_shared(sh + 1024 * w3 + R3_C_MV, 8);
+            mc_quiet(sh + 1024 * w3 + R3_C_SPT, 24);
+            let q2 = 0;
+            while q2 < 2 fuel 2 {
+                mc_data(sp + R3_SP_RI + (2 * w3 + q2) * R3_RIB, 64 + R3_RIE * 64);
+                q2 = q2 + 1;
+            }
+            w3 = w3 + 1;
+        }
+    }
     return 0;
 }
 
@@ -288,6 +333,9 @@ var mr_pf: [u8; 4096];              // MODE 4: the proof r3_pf_get returns
         }
         h = wadd(wmul(h, 31), r3_pf_vl);
     }
+    if mr_mode == 5 && wadd(r3_split_stat(2), r3_split_stat(3)) == 0 {
+        mc_fail(6, 0, 0);
+    }
     r3_stop(p);
     mc_result(h);
     return 0;
@@ -340,11 +388,17 @@ fn main() -> u64 {
     if runs == 0 {
         runs = 1000000;
     }
-    if mr_r < 1 || mr_r > 6 || mr_b < 1 || mr_b > 8 || mr_spin == 0 {
+    if mr_r < 1 || mr_r > 6 || mr_b < 1 || mr_b > 8 || mr_spin == 0 || mr_mode > 5 {
         return 2;
     }
     if mv_argnum(12, 0) == 0 {
         mr_oracle();
+    }
+    if mr_mode == 5 {
+        // before the first r3_start (it maps the split table): every write
+        // sampled, a plan from 2 samples, over the run root's workers
+        r3_config_split(2, 1);
+        r3_config_split_test(0, 2, 1);
     }
     // r3 started and stopped for real (the JIT keccak, the shared mapping)
     if r3_start(mr_r, 0, 0) != 0 {

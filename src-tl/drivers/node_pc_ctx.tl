@@ -20,6 +20,17 @@ var px_whob: [u8; 32];
 var px_chb: [u8; 32];
 var px_selb: [u8; 8];
 
+// if_pc_success as its number (1 success, 0 revert, 2 halt), for the checks and prints
+fn pxc_succ() -> u64 {
+    if if_pc_success == IfPcSuccess.Success {
+        return 1;
+    }
+    if if_pc_success == IfPcSuccess.Halt {
+        return 2;
+    }
+    return 0;
+}
+
 fn px_ck(id: u64, got: u64, want: u64) -> u64 {
     px_n = wadd(px_n, 1);
     if got != want {
@@ -83,25 +94,25 @@ fn px_out_is(sel: u64) -> u64 {
     store8(inp + 4 + 63, 1);
     px_ck(base + 1, px_call(tok, 68, 1, 0), IfRes.Ok);
     if t12 {
-        px_ck(base + 2, if_pc_success, 2);
+        px_ck(base + 2, pxc_succ(), 2);
         px_ck(base + 3, if_pc_gas, 1000000);
     } else {
-        px_ck(base + 2, if_pc_success, 0);
+        px_ck(base + 2, pxc_succ(), 0);
         px_ck(base + 3, px_out_is(E_STATIC_CALL), 1);
     }
     // the same call outside a static context is not a static rejection
     px_ck(base + 4, px_call(tok, 68, 0, 0), IfRes.Ok);
     px_ck(base + 5, px_out_is(E_STATIC_CALL), 0);
-    px_ck(base + 6, if_pc_success == 2, 0);
+    px_ck(base + 6, pxc_succ() == 2, 0);
     // balanceOf(who): a view answers under STATICCALL
     px_sel(0x70a08231);
     px_addr(0, who);
     px_ck(base + 7, px_call(tok, 36, 1, 0), IfRes.Ok);
-    px_ck(base + 8, if_pc_success, 1);
+    px_ck(base + 8, pxc_succ(), 1);
     px_ck(base + 9, if_pc_out_len, 32);
     // DELEGATECALL into the token: DelegateCallNotAllowed, no gas
     px_ck(base + 10, px_call(tok, 36, 0, 1), IfRes.Ok);
-    px_ck(base + 11, if_pc_success, 0);
+    px_ck(base + 11, pxc_succ(), 0);
     px_ck(base + 12, px_out_is(E_DELEGATE_CALL), 1);
     px_ck(base + 13, if_pc_gas, 0);
     // fee manager setUserToken(token): mutating
@@ -109,7 +120,7 @@ fn px_out_is(sel: u64) -> u64 {
     px_addr(0, tok);
     px_ck(base + 14, px_call(fm, 36, 1, 0), IfRes.Ok);
     if t12 {
-        px_ck(base + 15, if_pc_success, 2);
+        px_ck(base + 15, pxc_succ(), 2);
     } else {
         px_ck(base + 15, px_out_is(E_STATIC_CALL), 1);
     }
@@ -120,7 +131,7 @@ fn px_out_is(sel: u64) -> u64 {
     store8(inp + 4 + 95, 1);
     px_ck(base + 16, px_call(dex, 132, 1, 0), IfRes.Ok);
     if t12 {
-        px_ck(base + 17, if_pc_success, 2);
+        px_ck(base + 17, pxc_succ(), 2);
     } else {
         px_ck(base + 17, px_out_is(E_STATIC_CALL), 1);
     }
@@ -140,7 +151,7 @@ fn px_out_is(sel: u64) -> u64 {
     store8(ch + 2, 0x50);
     px_sel(0xf698da25);
     px_ck(id, px_call(ch, 4, 0, 0), IfRes.Ok);
-    px_ck(id + 1, if_pc_success, 1);
+    px_ck(id + 1, pxc_succ(), 1);
     px_ck(id + 2, if_pc_out_len == 32 && hd_eq(if_pc_out, want, 32), 1);
     store64(env + BE_CHAIN_ID, 4217);
     return 0;

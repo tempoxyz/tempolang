@@ -36,7 +36,12 @@ const RO_CODE = 4;
 const RO_STATE = 8;
 const RO_DIFF = 16;
 
-var ro_inited: u64;
+machine RoInit {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var ro_inited: RoInit;
 @capacity(RO_AMAX, full, 16384) var ro_n: u64;
 var ro_addr: [u8; 8192];        // 32 per account (20 used)
 var ro_fl: [u64; RO_AMAX];
@@ -78,15 +83,22 @@ var ro_benv: [u8; BE_SIZE];
 // saved around a run
 var ro_bh_save: [u8; 8192];     // 256 x 32
 var ro_bhn_save: [u64; 256];
-var ro_saved: u64;
+// Saved: ro_begin saved the BLOCKHASH ring for ro_end to put back.
+machine RoSaved {
+    No, Saved;
+    No -> Saved;
+    Saved -> Saved;
+    * -> No;
+}
+var ro_saved: RoSaved;
 var ro_blob_save: u64;
 var ro_blobw_save: [u8; 32];    // ev_blobfee
 
 @total @once fn ro_init() -> u64 {
-    if ro_inited == 1 {
+    if ro_inited == RoInit.Ready {
         return 0;
     }
-    ro_inited = 1;
+    ro_inited = RoInit.Ready;
     ro_sk = nd_mmap(RO_SKB);
     ro_sv = nd_mmap(RO_SKB);
     ro_heap = nd_mmap(RO_HEAP);
@@ -330,13 +342,20 @@ var ro_mend: u64;               // 1: the object ended
 }
 
 // The low 64 bits of a 32-byte big-endian word; ro_big 1 when it is larger.
-var ro_big: u64;
+// Big when the word is larger than 64 bits.
+machine RoBig {
+    Fits, Big;
+    Fits -> Big;
+    Big -> Big;
+    * -> Fits;
+}
+var ro_big: RoBig;
 @total @span(w, 32) fn ro_low64(w: u64) -> u64 {
-    ro_big = 0;
+    ro_big = RoBig.Fits;
     let j = 0;
     while j < 24 fuel 24 {
         if load8(w + j) != 0 {
-            ro_big = 1;
+            ro_big = RoBig.Big;
         }
         j = j + 1;
     }
@@ -682,14 +701,14 @@ fn ro_apply() -> u64 {
         if keep == 1 {
             let ln = cn;
             if ln >= TP_PTR_MAX {
-                rt_fatal(99); return 0;   // never: no mapping is that long
+                return rpc_internal();   // never: no mapping is that long
             }
             if ln != 0 && (f & RO_CODE) != 0 && ro_heap != 0 {
                 tp_if_set_code(a, mem_sl(ro_heap, RO_HEAP, ro_co[i], ln), ln);
             } else if ln != 0 && kept == 1 {
                 // the code tp_if_code gave above: the destroy sets no if_code
                 if tp_ifcode(ln) != c {
-                    rt_fatal(99); return 0;
+                    return rpc_internal();
                 }
                 tp_if_set_code(a, tp_ifcode(ln), ln);
             }
@@ -854,7 +873,7 @@ var ro_k_bh: [u8; 16] = "blockHash";
                     return 1;
                 }
                 ro_b_num = ro_low64(w);
-                if ro_big == 1 {
+                if ro_big == RoBig.Big {
                     ro_b_num = 18446744073709551615;
                 }
                 ro_has_num = 1;
@@ -889,7 +908,7 @@ var ro_k_bh: [u8; 16] = "blockHash";
                     return 1;
                 }
                 ro_b_bf = ro_low64(w);       // saturating to u64
-                if ro_big == 1 {
+                if ro_big == RoBig.Big {
                     ro_b_bf = 18446744073709551615;
                 }
                 ro_has_bf = 1;
@@ -975,7 +994,7 @@ fn ro_env(base: u64) -> u64 {
 // when there is none), blob base fee and BLOCKHASH entries in place;
 // ro_end puts the hash ring and the blob fee back.
 fn ro_begin(num: u64) -> u64 {
-    ro_saved = 0;
+    ro_saved = RoSaved.No;
     ro_blob_save = tp_blobfee_fixed;
     if ro_any() == 0 {
         return 0;
@@ -998,7 +1017,7 @@ fn ro_begin(num: u64) -> u64 {
             ro_bhn_save[i] = if_bh_num[i];
             i = i + 1;
         }
-        ro_saved = 1;
+        ro_saved = RoSaved.Saved;
         i = 0;
         while i < ro_bh_n && i < RO_BHMAX fuel RO_BHMAX {
             let b = ro_bh_num[i];
@@ -1016,14 +1035,14 @@ fn ro_end() -> u64 {
         w_copy(ev_blobfee, ro_blobw_save);
     }
     tp_blobfee_fixed = ro_blob_save;
-    if ro_saved == 1 {
+    if ro_saved == RoSaved.Saved {
         mem_copy(if_bh, ro_bh_save, 256 * 32);
         let i = 0;
         while i < 256 fuel 256 {
             if_bh_num[i] = ro_bhn_save[i];
             i = i + 1;
         }
-        ro_saved = 0;
+        ro_saved = RoSaved.No;
     }
     return 0;
 }

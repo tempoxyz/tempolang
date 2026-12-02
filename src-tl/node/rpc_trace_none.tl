@@ -4,7 +4,7 @@
 // traced runs (rc_tr) never start.
 @deterministic;
 
-@roots(report) fn rpc_trace_dispatch(m: u64, mn: u64) -> u64 {
+@run(report) @input @roots(report) fn rpc_trace_dispatch(m: u64, mn: u64) -> u64 {
     return 0;
 }
 

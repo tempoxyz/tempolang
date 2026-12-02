@@ -27,7 +27,7 @@ grep -q '^const HD_DEBUG = 1;' "$OUT/handler.tl" || { echo "HD_DEBUG const not f
 HF=$(unset HANDLER_FILES; . "$S/node/sources.sh" > /dev/null; echo $HANDLER_FILES)
 export HANDLER_FILES=$(echo " $HF " | sed "s| $S/node/handler.tl | $OUT/handler.tl |")
 . "$S/node/sources.sh" > /dev/null
-HEAD="$S/rt.tl $S/node/hex.tl"
+HEAD="$S/rt.tl $S/lib/os.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 V="$S/node/vectors.tl"
 SIG="$S/node/sighash.tl $S/node/authhash.tl"

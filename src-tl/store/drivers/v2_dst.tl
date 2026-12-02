@@ -37,14 +37,7 @@
 // block as oracle/ tl-trie's block lines (H/X/Z, then R and v2's root;
 // TIP-1108 commitments zero, which tl-trie's accounts lack). Argument
 // 12: worker 1 dies at that round (the parent must take its share).
-//   v2_dst A SEED 0 BUCKET PRE  root-ahead's reuse checks, directed
-//     (vd_ahead_unit below); the last line as d's.
-//   v2_dst Y SEED 0 BUCKET PRE  root-ahead over kept layers, directed
-//     (vd_ahead_pop below: a kept layer replaced by one of the same size).
-// Argument 15: 1 turns root-ahead on (store/v2_root.tl: every slot put
-// noted, planned every 8 puts and at each block's end, built in-line over
-// simdisk or by the persistent workers over a file; notes dropped every
-// third block, so stale ones must only miss). Argument 10 "0" is no datadir file. Argument 13 (D, C, X): merge every
+// Argument 10 "0" is no datadir file. Argument 13 (D, C, X): merge every
 // that many blocks (0: 1-7 by seed). Argument 14 (C): the power loss at
 // exactly that disk op of every third finalize (tests/store/v2_dst.sh
 // sweeps it, so every op of an append, a sync and a merge is hit).
@@ -178,14 +171,11 @@ var vd_codes: [u8; 18944];      // up to 64 codes: len u64 | hash 32 | 256 bytes
 var vd_ccodes: [u8; 18944];
 @range(64) var vd_cncode: u64;
 var vd_orc: u64;                // 1: print tl-trie block lines
-var vd_ahead: u64;              // argument 15: root-ahead on
-var vd_ahn: u64;
-var vd_ahblk: u64;
 var vd_given: u64;              // modes G, I (1: given roots with the model's storage roots) and H (2: storage roots unknown)
 var vd_gwrong: u64;             // canary 42: a sixth of the given roots wrong
 var vd_gsrbad: u64;             // canary 44: given storage roots wrong
 var vd_srs: [u8; 1728];         // VD_NA records: haddr 32 | storage root 32 | exists u64
-var vd_words: [u8; 240] = "v2_dst mode=| seed=| blocks=| roots=| reads=| crashes=| detected=| tries=| pages=| hashed=| fail=|v2_root rounds=| jobs=| lost=| forks=|v2_ahead rounds=| jobs=| hits=| misses=|";
+var vd_words: [u8; 240] = "v2_dst mode=| seed=| blocks=| roots=| reads=| crashes=| detected=| tries=| pages=| hashed=| fail=|v2_root rounds=| jobs=| lost=| forks=|";
 
 fn vd_word(k: u64) -> u64 {
     let i = 0;
@@ -446,14 +436,6 @@ fn vd_ok(c: u64, tag: u64) -> u64 {
         }
     }
     vd_ok(v2_put_slot_hh(vd_ad(a), vd_ha(a), vd_rw(s), vd_hr(s), v) == 0, 2);
-    if vd_ahead == 1 {
-        // root-ahead (store/v2_root.tl): noted at once, planned every 8
-        v2r_ah_note(1 + a * VD_NS + s, vd_ad(a), vd_rw(s), v);
-        vd_ahn = wadd(vd_ahn, 1);
-        if vd_ahn % 8 == 0 {
-            v2r_ah_go();
-        }
-    }
     return 0;
 }
 
@@ -470,214 +452,8 @@ fn vd_ok(c: u64, tag: u64) -> u64 {
     return 0;
 }
 
-// Mode A: root-ahead's reuse checks, directed (store/v2_root.tl). Owner 0
-// gets 200 slots (bucket 2: depth 2, ~256 buckets) and two slots s1, s2 of
-// one bucket are found. (1) The base moves under a plan: s1 = X planned
-// ahead and dropped (abort), s2 changed and committed, then s1 = X again
-// unplanned: the same staged leaves over another base, which must not
-// reuse. (2) A stale value: s1 = Z planned, then s1 = W unplanned, same
-// keys and lengths. (3) A plan that holds is reused. Every root against
-// mpt_mem's; the hit counter must move only in (3).
-fn vd_aroot(tag: u64) -> u64 {
-    let root = bufaddr(vd_tmp) + 2048;
-    let want = bufaddr(vd_tmp) + 2080;
-    vd_ok(v2_root_pending(root) == 0, tag);
-    vd_ref_root(want);
-    vd_ok(vd_eq(root, want, 32), wadd(tag, 1));
-    vd_roots = wadd(vd_roots, 1);
-    return 0;
-}
-
-@span(src, 32) @pre(s < VD_NS) fn vd_aput(s: u64, src: u64, note: u64) -> u64 {
-    let v = vd_slot(0, s);
-    vd_cp(v, src, 32);
-    vd_ok(v2_put_slot(vd_ad(0), vd_rw(s), v) == 0, 60);
-    if note == 1 {
-        v2r_ah_note(1 + s, vd_ad(0), vd_rw(s), v);
-    }
-    return 0;
-}
-
-fn vd_ahead_unit() -> u64 {
-    v2r_ah_config(1);
-    vd_put_acct(0);
-    let s = 0;
-    while s < 200 fuel 200 {
-        vd_put_slot(0, s);
-        s = s + 1;
-    }
-    vd_aroot(61);
-    vd_ok(vd_commit(1) == 0, 63);
-    vd_save();
-    let t = v2_trie_find(vd_ha(0));
-    vd_ok(t != V2_NONE, 64);
-    if t == V2_NONE {
-        return 1;
-    }
-    let d = v2_tr_d(v2_trp(t));
-    vd_ok(d >= 1 && d <= 6, 65);
-    if d == 0 || d > 15 {
-        return 1;
-    }
-    let sh = 64 - 4 * d;
-    let s1 = 0;
-    let s2 = 0;
-    let i = 0;
-    while i < 200 && s2 == 0 fuel 200 {
-        let j = i + 1;
-        while j < 200 && s2 == 0 fuel 200 {
-            if (v2_k8(vd_hr(i)) >> sh) == (v2_k8(vd_hr(j)) >> sh) {
-                s1 = i;
-                s2 = j;
-            }
-            j = j + 1;
-        }
-        i = i + 1;
-    }
-    vd_ok(s2 != 0, 66);
-    if s1 >= 200 || s2 >= 200 {
-        return 1;
-    }
-    let x = bufaddr(vd_tmp) + 5000;
-    let y = bufaddr(vd_tmp) + 5032;
-    vd_rand32(x, 0);
-    vd_rand32(y, 0);
-    // (1) planned, aborted; s2 committed; s1 = X again, unplanned
-    vd_aput(s1, x, 1);
-    v2r_ah_go();
-    v2_abort();
-    vd_restore();
-    vd_aput(s2, y, 0);
-    vd_aroot(67);
-    vd_ok(vd_commit(2) == 0, 69);
-    vd_save();
-    let h0 = v2r_stat(14);
-    vd_aput(s1, x, 0);
-    vd_aroot(70);
-    vd_ok(v2r_stat(14) == h0, 72);
-    vd_ok(vd_commit(3) == 0, 73);
-    vd_save();
-    // (2) a stale value
-    vd_rand32(x, 0);
-    vd_rand32(y, 0);
-    vd_aput(s1, x, 1);
-    v2r_ah_go();
-    vd_aput(s1, y, 0);
-    vd_aroot(74);
-    vd_ok(v2r_stat(14) == h0, 76);
-    vd_ok(vd_commit(4) == 0, 77);
-    vd_save();
-    // (3) a plan that holds
-    vd_rand32(x, 0);
-    vd_aput(s1, x, 1);
-    v2r_ah_go();
-    vd_aroot(78);
-    vd_ok(v2r_stat(14) > h0, 80);
-    vd_ok(vd_commit(5) == 0, 81);
-    vd_save();
-    vd_check_reads();
-    return 0;
-}
-
-// Mode Y: root-ahead over kept layers (store/v2_wal.tl v2_keep_root,
-// v2_unfin_pop; store/v2_root.tl's bases kept across appended layers).
-// s2 = Y is kept as a layer, s1 = X is planned over it (its bucket's base
-// holds s2 = Y) and aborted, the kept layer is popped and s2 = Z kept in
-// its place with no ahead pass between (as many layers as before), then
-// s1 = X is planned again: its root must see s2 = Z, so the base kept over
-// the popped layer must not be used. Every root against mpt_mem's.
-fn vd_ahead_pop() -> u64 {
-    v2r_ah_config(1);
-    vd_put_acct(0);
-    let s = 0;
-    while s < 200 fuel 200 {
-        vd_put_slot(0, s);
-        s = s + 1;
-    }
-    vd_aroot(90);
-    vd_ok(vd_commit(1) == 0, 92);
-    vd_save();
-    let t = v2_trie_find(vd_ha(0));
-    vd_ok(t != V2_NONE, 93);
-    if t == V2_NONE {
-        return 1;
-    }
-    let d = v2_tr_d(v2_trp(t));
-    if d == 0 || d > 15 {
-        vd_ok(0, 93);
-        return 1;
-    }
-    let sh = 64 - 4 * d;
-    let s1 = 0;
-    let s2 = 0;
-    let i = 0;
-    while i < 200 && s2 == 0 fuel 200 {
-        let j = i + 1;
-        while j < 200 && s2 == 0 fuel 200 {
-            if (v2_k8(vd_hr(i)) >> sh) == (v2_k8(vd_hr(j)) >> sh) {
-                s1 = i;
-                s2 = j;
-            }
-            j = j + 1;
-        }
-        i = i + 1;
-    }
-    vd_ok(s2 != 0, 94);
-    if s1 >= 200 || s2 >= 200 {
-        return 1;
-    }
-    let x = bufaddr(vd_tmp) + 5000;
-    let y = bufaddr(vd_tmp) + 5032;
-    let z = bufaddr(vd_tmp) + 5064;
-    let w = bufaddr(vd_tmp) + 5096;
-    vd_rand32(x, 0);
-    vd_rand32(y, 0);
-    vd_rand32(z, 0);
-    vd_cp(w, vd_slot(0, s2), 32);
-    // block 2: s2 = Y, kept
-    vd_aput(s2, y, 0);
-    vd_aroot(95);
-    vd_ok(v2_keep_root(2) == 0, 97);
-    vd_save();
-    // block 3 over it: s1 = X planned, aborted
-    vd_aput(s1, x, 1);
-    v2r_ah_go();
-    v2_abort();
-    vd_restore();
-    // the kept layer popped, s2 = Z kept in its place, no pass between
-    vd_ok(v2_unfin_pop() == 0, 98);
-    vd_cp(vd_slot(0, s2), w, 32);
-    vd_save();
-    vd_aput(s2, z, 0);
-    vd_aroot(99);
-    vd_ok(v2_keep_root(3) == 0, 101);
-    vd_save();
-    // block 4: s1 = X planned again, rooted over s2 = Z
-    vd_aput(s1, x, 1);
-    v2r_ah_go();
-    vd_aroot(102);
-    // block 4 dropped, block 3 finalized: the run's last checks see it
-    v2_abort();
-    vd_restore();
-    vd_ok(v2_finalize_kept(3) == 0, 104);
-    vd_save();
-    vd_check_reads();
-    return 0;
-}
-
 fn vd_block() -> u64 {
-    if vd_ahead == 1 {
-        // notes kept across two blocks of three: stale ones must only miss
-        vd_ahblk = wadd(vd_ahblk, 1);
-        if vd_ahblk % 3 == 0 {
-            v2r_ah_clear();
-        }
-    }
-    let rc0 = vd_block1();
-    if vd_ahead == 1 {
-        v2r_ah_go();
-    }
-    return rc0;
+    return vd_block1();
 }
 
 fn vd_block1() -> u64 {
@@ -811,11 +587,12 @@ fn vd_check_reads() -> u64 {
             s = s + 1;
         }
         if (v2_flags & 1) == 1 && load64(m) == 1 {
-            v2_slots_iter(vd_ad(a));
+            let t = v2_slots_iter(vd_ad(a));
             let n = 0;
             let kk = bufaddr(vd_tmp) + 2500;
             let vv = bufaddr(vd_tmp) + 2532;
-            while n < 100000 && v2_next(kk, vv) == 1 fuel 100000 {
+            while n < 100000 && v2_next(t, kk, vv) == 1 fuel 100000 {
+                vd_it_misuse();
                 let idx = load8(kk + 30) * 256 + load8(kk + 31);
                 vd_ok(vd_z(kk, 30) == 1 && idx < VD_NS, 19);
                 if idx < VD_NS {
@@ -823,6 +600,7 @@ fn vd_check_reads() -> u64 {
                 }
                 n = n + 1;
             }
+            v2_slots_end(t);
             vd_ok(n == live, 21);
         }
         a = a + 1;
@@ -1088,8 +866,60 @@ fn vd_commit_given(b: u64) -> u64 {
         }
         n = VD_NA;
     }
+    if vd_given == 1 && v2g_on == 0 {
+        vd_given_fail(b, g);
+    }
     vd_flat(b);
     return v2_finalize_given(b, g, bufaddr(vd_srs), 72 * n);
+}
+
+// Canaries 55 and 56: the read check's slot iteration misused, the store
+// must halt (tests/store/v2_dst.sh): a second v2_slots_iter while it is
+// open (55, exit 110), not a silent restart of its position; the layers in
+// view set again while it is open (56, store/v2_delta.tl v2l_it_drop, exit
+// 111), not a silent fall back to the pages alone.
+var vd_itcan: u64;
+fn vd_it_misuse() -> u64 {
+    if vd_itcan == 55 {
+        let t2 = v2_slots_iter(vd_ad(0));
+        v2_slots_end(t2);
+    }
+    if vd_itcan == 56 {
+        v2l_view_set(v2l_n, v2l_fin);
+    }
+    return 0;
+}
+
+// Modes G and I, at the first given finalization after each open (given
+// mode still off): the same finalization tried first with one touched
+// account's exists flipped in its storage-root record, so v2b_given fails
+// (19: the caller's state and the batch disagree) before anything is
+// logged. It must fail and leave given mode off (canary 52: v2g_on set
+// before v2b_given and v2b_log); the real finalization follows. A block
+// that touched no account (codes alone) has nothing to flip: skipped.
+@span(g, 32) fn vd_given_fail(b: u64, g: u64) -> u64 {
+    if vd_tch_on == 0 {
+        return 0;
+    }
+    let t = VD_NA;
+    let a = 0;
+    while a < VD_NA && t == VD_NA fuel VD_NA {
+        if load8(bufaddr(vd_tch) + a * (VD_NS + 1)) != 0 {
+            t = a;
+        }
+        a = a + 1;
+    }
+    if t >= VD_NA {
+        return 0;
+    }
+    let e = bufaddr(vd_srs) + 72 * t;
+    let x = load64(e + 64);
+    store64(e + 64, 1 - (x & 1));
+    let rc = v2_finalize_given(b, g, bufaddr(vd_srs), 72 * VD_NA);
+    store64(e + 64, x);
+    vd_ok(rc != 0, 52);
+    vd_ok(v2g_on == 0, 53);
+    return 0;
 }
 
 // --- bucket records (store/v2_root.tl v2f_, store/v2_merge.tl v2g_buckets) ---
@@ -2869,11 +2699,11 @@ fn vd_cm_reads() -> u64 {
             s = s + 1;
         }
         if (v2_flags & 1) == 1 && load64(m) == 1 {
-            v2_slots_iter(vd_ad(a));
+            let t = v2_slots_iter(vd_ad(a));
             let n = 0;
             let kk = bufaddr(vd_tmp) + 2500;
             let vv = bufaddr(vd_tmp) + 2532;
-            while n < 100000 && v2_next(kk, vv) == 1 fuel 100000 {
+            while n < 100000 && v2_next(t, kk, vv) == 1 fuel 100000 {
                 let idx = load8(kk + 30) * 256 + load8(kk + 31);
                 vd_ok(vd_z(kk, 30) == 1 && idx < vd_cm_ns, 19);
                 if idx < VD_NS {
@@ -2881,6 +2711,7 @@ fn vd_cm_reads() -> u64 {
                 }
                 n = n + 1;
             }
+            v2_slots_end(t);
             vd_ok(n == live, 21);
         }
         a = a + 1;
@@ -4240,6 +4071,10 @@ fn main() -> u64 {
         v2f_canary = 1;          // store/v2_root.tl: records count before their block is final, whatever the merge's newest block (exit 116, with argument 16)
     } else if can == 51 {
         v2f_canary = 2;          // store/v2_root.tl: a record of another depth kept and installed (exit 116, with argument 16)
+    } else if can == 55 || can == 56 {
+        vd_itcan = can;          // the read check nests a slot iteration (55: store/v2.tl must halt, exit 110) or sets the view in one (56: store/v2_delta.tl must halt, exit 111)
+    } else if can == 52 {
+        v2g_canary = 8;          // store/v2_wal.tl: v2_finalize_given turns given mode on before v2b_given and v2b_log (mode G)
     } else if can == 44 {
         vd_gsrbad = 1;           // a quarter of the storage roots passed wrong: the layer's account reads must catch them
     } else if can == 40 {
@@ -4271,7 +4106,6 @@ fn main() -> u64 {
     v2r_use_ref(vd_arg(9, 0), vd_arg(8, 0));
     vd_orc = vd_arg(11, 0);
     v2r_test_kill(vd_arg(12, 0));
-    vd_ahead = vd_arg(15, 0);
     // every merge rebuilds each bucket it takes a record for and checks
     // the record (store/v2_root.tl's self-check), unless argument 16 is 1
     // (none checked: the install path alone, v2g_selfcheck 2)
@@ -4282,9 +4116,6 @@ fn main() -> u64 {
     }
     let mevery = vd_arg(13, 0);
     vd_dbg = vd_arg(17, 0);
-    if vd_ahead == 1 {
-        v2r_ah_config(1);
-    }
     // last: vd_arg reads each argument through vd_path
     let file = 0;
     if argc() > 10 && mode != 'K' {
@@ -4356,12 +4187,6 @@ fn main() -> u64 {
             mode = 'D';
         }
     }
-    if mode == 'Y' {
-        // root-ahead over kept layers (vd_ahead_pop): the WAL's layers
-        vd_wal = 1;
-        v2wd_reserve(8388608);
-        v2w_config(8, 1073741824, 0);
-    }
     if mode == 'G' || mode == 'H' || mode == 'I' {
         // given roots (store/v2_wal.tl v2_finalize_given): D (G, H) and C
         // (I); G and I export, undo and import each in-line merge's
@@ -4416,12 +4241,7 @@ fn main() -> u64 {
         st_keccak256(vd_ad(i), 20, vd_ha(i));
         i = i + 1;
     }
-    // (root-ahead's notes hash the raw keys themselves: no shared k8)
-    let k8 = 1;
-    if vd_ahead == 1 || mode == 'A' || mode == 'Y' {
-        k8 = 0;
-    }
-    vd_hkeys(k8);
+    vd_hkeys(1);
     vd_save();
     if kmode != 0 && pmode == 1 {
         vd_pipe_run(seed, blocks, kmode - 1);
@@ -4430,24 +4250,10 @@ fn main() -> u64 {
         vd_kept_run(seed, blocks, kmode - 1);
         blocks = 0;
     }
-    if mode == 'A' {
-        vd_ahead_unit();
-        blocks = 5;
-    }
-    if mode == 'Y' {
-        vd_ahead_pop();
-        blocks = 4;
-    }
     let root = bufaddr(vd_tmp) + 2048;
     let want = bufaddr(vd_tmp) + 2080;
     let pend = bufaddr(vd_tmp) + 2160;
     let b = 1;
-    if mode == 'A' {
-        b = 6;
-    }
-    if mode == 'Y' {
-        b = 5;
-    }
     while b <= blocks && b <= 100000 fuel 100000 {
         vd_restore();
         vd_block();
@@ -4628,17 +4434,6 @@ fn main() -> u64 {
         put_num(v2r_stat(2));
         vd_word(14);
         put_num(v2r_stat(3));
-        put(10);
-    }
-    if vd_ahead == 1 {
-        vd_word(15);
-        put_num(v2r_stat(12));
-        vd_word(16);
-        put_num(v2r_stat(13));
-        vd_word(17);
-        put_num(v2r_stat(14));
-        vd_word(18);
-        put_num(v2r_stat(15));
         put(10);
     }
     // every delta adoption matched its superblock whole (store/v2_merge.tl

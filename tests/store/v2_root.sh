@@ -17,14 +17,6 @@
 #    oracle/'s tl-trie (alloy-trie, the root Rust tempo computes) when it
 #    is built or cargo builds it offline (ORACLE=off skips it);
 #  - M2 on a real file (mode K, 4 persistent workers), then its reopen;
-#  - root-ahead (store/v2_root.tl 4.3; v2_dst argument 15): d, D, C over
-#    simdisk at every R (in-line), d over a file at odd R (the workers'
-#    op 2, every committed root against tl-trie), mode K at 4 and 8
-#    workers, a lost worker while ahead rounds are out, and mode A's
-#    directed checks (a plan over a base that moved, a stale value, a plan
-#    that holds), each of which a mutant of the reuse check fails, and
-#    mode Y's (a kept layer replaced by one of the same size: an epoch
-#    without the layers' ids fails it);
 #  - a lost worker (worker 1 exits instead of answering): the parent runs
 #    its share, roots still exact;
 #  - v2.tl's serial roots (v2r_use_ref) on the same seeds, the reference.
@@ -38,7 +30,7 @@ T=${TMPDIR:-/tmp}/tl-store-v2root.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-L="src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl"
+L="src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl"
 # shellcheck disable=SC2086
 "$TLC" build0 $L $S/v2_sim.tl $S/v2_wal_sim.tl $S/drivers/v2_dst.tl -o "$T/sim" >/dev/null || { echo "v2_root build (simdisk) FAILED"; exit 1; }
 # shellcheck disable=SC2086
@@ -51,12 +43,6 @@ fi
 fail=0
 runs=0
 orc=0
-# ahits NAME OUTPUT: root-ahead reused at least one bucket
-ahits() {
-    case "$(echo "$2" | grep '^v2_ahead ')" in
-        *" hits=0 "*|"") echo "v2_root FAIL $1: nothing reused ahead: $(echo "$2" | grep '^v2_ahead ')"; fail=1 ;;
-    esac
-}
 check() {
     # check NAME OUTPUT RC: the last line ends fail=0 and the run exited 0
     last=$(echo "$2" | tail -n 1)
@@ -83,21 +69,11 @@ while [ $r -le 8 ]; do
             out=$("$T/sim" $m $seed $BLOCKS $b $p 0 $r $cap 2>&1); rc=$?
             check "sim $m seed $seed bucket $b pre $p R $r cap $cap" "$out" $rc
         done
-        # root-ahead (argument 15), built in-line over simdisk
-        for m in d D C; do
-            seed=$((r * 100 + s + 20))
-            out=$("$T/sim" $m $seed $BLOCKS $b $p 0 $r $cap 0 0 0 0 0 0 1 2>&1); rc=$?
-            check "sim ahead $m seed $seed bucket $b pre $p R $r cap $cap" "$out" $rc
-            # (bucket 0 is 512 leaves: no owner gets buckets to plan)
-            [ $b != 0 ] && ahits "sim ahead $m seed $seed" "$out"
-        done
         seed=$((r * 100 + s + 50))
         rm -f "$T/d.v2"
         if [ "$ORACLE" != off ]; then
-            ah=$((r % 2))
-            out=$("$T/file" d $seed $BLOCKS $b $p 0 $r $cap 0 "$T/d.v2" 1 0 0 0 $ah 2>&1); rc=$?
-            check "file seed $seed bucket $b pre $p R $r cap $cap ahead $ah" "$out" $rc
-            [ $ah = 1 ] && [ $b != 0 ] && ahits "file ahead seed $seed R $r" "$out"
+            out=$("$T/file" d $seed $BLOCKS $b $p 0 $r $cap 0 "$T/d.v2" 1 2>&1); rc=$?
+            check "file seed $seed bucket $b pre $p R $r cap $cap" "$out" $rc
             o=$(echo "$out" | "$ORACLE" 2>&1 >/dev/null | tail -n 1)
             case "$o" in
                 *" input_mismatch=0") orc=$((orc + $(echo "$o" | sed 's/^oracle roots=\([0-9]*\) .*/\1/'))) ;;
@@ -134,32 +110,6 @@ for n in 40 120; do
         done) [ $rc -eq 0 ] || { echo "v2_root FAIL K $n rc=$rc"; fail=1; } ;;
         *) echo "v2_root FAIL K $n rc=$rc: $(echo "$out" | grep -v '^ack' | head -3)"; fail=1 ;;
     esac
-done
-# root-ahead's directed checks (mode A: a plan over a base that moved, a
-# stale value, a plan that holds), a lost worker while ahead rounds are out,
-# and M2's path on a file with ahead rounds at 4 and 8 persistent workers
-for s in 1 2 3; do
-    out=$("$T/sim" A $s 0 2 0 2>&1); rc=$?
-    check "ahead A seed $s" "$out" $rc
-    # mode Y: a kept layer popped and one of the same size kept in its
-    # place, no ahead pass between: the root must not reuse the plan made
-    # over the popped one (an epoch by layer count and bytes alone fails)
-    out=$("$T/sim" Y $s 0 2 0 2>&1); rc=$?
-    check "ahead Y seed $s" "$out" $rc
-done
-rm -f "$T/k2.v2"
-out=$("$T/file" d 9 $BLOCKS 2 0 0 4 0 0 "$T/k2.v2" 0 5 0 0 1 2>&1); rc=$?
-check "lost worker with ahead (file)" "$out" $rc
-for w in 4 8; do
-    rm -rf "$T/ka"; mkdir -p "$T/ka"
-    for n in 60 200; do
-        out=$("$T/file" K 6 $n 2 1 "$T/ka/state.v2" $w 0 0 0 0 0 0 0 1 2>&1); rc=$?
-        runs=$((runs + 1))
-        case "$(echo "$out" | tail -n 1)" in
-            done) [ $rc -eq 0 ] || { echo "v2_root FAIL K ahead R $w $n rc=$rc"; fail=1; } ;;
-            *) echo "v2_root FAIL K ahead R $w $n rc=$rc: $(echo "$out" | grep -v '^ack' | head -3)"; fail=1 ;;
-        esac
-    done
 done
 # the serial reference
 out=$("$T/sim" d 101 $BLOCKS 4 1 0 1 0 1 2>&1); rc=$?

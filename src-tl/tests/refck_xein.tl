@@ -825,7 +825,14 @@ var rfxi_o: u64;                // the writer's position in its buffer
 
 @trusted("test driver: one process plays every role (the ring's role page)") fn rfxi_role(r: u64, x: u64) -> u64 {
     store64(xq_rp(), r);
-    xin_role = x;
+    xin_role = XinRole.None;
+    if x == 1 {
+        xin_role = XinRole.Lead;
+    } else if x == 2 {
+        xin_role = XinRole.Worker;
+    } else if x == 3 {
+        xin_role = XinRole.Adm;
+    }
     return 0;
 }
 

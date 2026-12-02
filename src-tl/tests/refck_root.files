@@ -1,4 +1,5 @@
 rt.tl
+lib/os.tl
 crypto/keccak.tl
 crypto/keccak_f.tl
 crypto/jit_map.tl

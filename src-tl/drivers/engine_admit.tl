@@ -686,7 +686,7 @@ fn ea_stateless(n: u64) -> u64 {
             return 5;
         }
     }
-    if plf_has_chain == 1 && plf_chain != ea_env64(BE_CHAIN_ID) {
+    if plf_has_chain == PlfChain.Yes && plf_chain != ea_env64(BE_CHAIN_ID) {
         return 6;
     }
     if ty != TxType.Tempo {
@@ -862,7 +862,7 @@ fn ea_seq(i: u64, rec: u64) -> u64 {
 fn ea_reset() -> u64 {
     let i = 0;
     while i < PL_N fuel PL_N {
-        if pl_used[i] == 1 {
+        if pl_used[i] == PlSlot.Used {
             eal_pl_remove(i);
         }
         i = i + 1;
@@ -881,7 +881,7 @@ fn ea_pass(kind: u64) -> u64 {
     if kind == 3 {
         let j = 0;
         while j < PL_N fuel PL_N {
-            if pl_used[j] == 1 {
+            if pl_used[j] == PlSlot.Used {
                 pl_sink_new = 1;
                 pl_sink_from = wadd(pl_from, wmul(j, 32));
                 eal_spv_sink(pl_rawp(j), pl_len[j], wadd(pl_hash, wmul(j, 32)));
@@ -1492,7 +1492,7 @@ fn ea_diff(ring: u64) -> u64 {
     let j = 0;
     let c = 0;
     while j < PL_N fuel PL_N {
-        if pl_used[j] == 1 {
+        if pl_used[j] == PlSlot.Used {
             put('P'); put(' '); put_num(j); put(' '); put_num(pl_h64[j]); put(' '); put_num(pl_sub[j]); put(' ');
             put_num(pl_seq[j]); put(' '); put_num(pl_new[j]); put(' '); put_num(pl_kind[j]); put(' ');
             put_num(pl_nonce[j]); put(' '); put_num(pl_mf[j]); put(' '); put_num(pl_mp[j]); put(' ');
@@ -1699,7 +1699,7 @@ fn main() -> u64 {
     // the mempool process's sink: the ready ring (node/val_rpc.tl spv_sink)
     spv_ctl = nd_mmap(4096);
     spv_rdy = nd_mmap(SPV_RDY);
-    spv_role = 2;
+    spv_role = SpvRole.Mempool;
     // the senders, recovered once
     let i = 0;
     while i < ea_n && i < EA_MAXN fuel EA_MAXN {

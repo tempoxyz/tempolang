@@ -185,18 +185,25 @@ fn xsa_pump() -> u64 {
 // What admission refused, the general tier and peers' copies are not
 // gossiped from here (the general tier reached the mempool another way).
 var xsa_kgos: [u8; 16] = "TL_XE_GOSSIP=";
-var xsa_gos: u64;              // 0 unread, 1 off, 2 on
+// Read once (xsa_gos_on): Unread until the first read, then Off or On for
+// the life of the process.
+machine XsaGos {
+    Unread, Off = 1, On = 2;
+    Unread -> Off;
+    Off -> On;
+}
+var xsa_gos: XsaGos;
 var xsa_n_gos: u64;            // hot transactions gossiped
 
 // 1 when TL_XE_GOSSIP=1 (read once).
 fn xsa_gos_on() -> u64 {
-    if xsa_gos == 0 {
-        xsa_gos = 1;
+    if xsa_gos == XsaGos.Unread {
+        xsa_gos = XsaGos.Off;
         if imp_env(bufaddr(xsa_kgos), 13, 0) == 1 {
-            xsa_gos = 2;
+            xsa_gos = XsaGos.On;
         }
     }
-    if xsa_gos == 2 {
+    if xsa_gos == XsaGos.On {
         return 1;
     }
     return 0;

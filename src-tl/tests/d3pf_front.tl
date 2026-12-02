@@ -40,7 +40,7 @@ fn dpf_rand() -> u64 {
     return x;
 }
 
-// Word off of the shared page (dpf_cp, v2l_shm's 4096 bytes); nothing
+// Word off of the shared page (dpf_cp, os_shm's 4096 bytes); nothing
 // before it is mapped.
 @pre(off <= 4088) fn dpf_ld(off: u64) -> u64 {
     if dpf_cp == 0 {
@@ -148,7 +148,7 @@ fn dpf_split() -> u64 {
         dpf_sready = 1;
         dpf_sp = d3_env_num(bufaddr(dpf_spk), 15, 0, 0);
         if dpf_sp == 1 && st_fork_rd == 1 {
-            dpf_cp = v2l_shm(4096);
+            dpf_cp = os_shm(4096, 2097152, 78);
             // nothing buffered twice
             flush();
             let pid = syscall6(57, 0, 0, 0, 0, 0, 0);

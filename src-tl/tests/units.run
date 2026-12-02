@@ -127,12 +127,19 @@ build0 < tests/session/ok_ghost_token.tl
 # runs it (exit 0) and compares ok_bytes_machine.tl's ELF with
 # ok_bytes_flag.tl's (the same program with a u64 flag).
 !1 build0 < tests/machine/reject_after_call.tl => tests/machine/reject_after_call.out
+!1 build0 < tests/machine/reject_call_summary_illegal.tl => tests/machine/reject_call_summary_illegal.out
+!1 build0 < tests/machine/reject_callee_entry.tl => tests/machine/reject_callee_entry.out
 !1 build0 < tests/machine/reject_copy.tl => tests/machine/reject_copy.out
 !1 build0 < tests/machine/reject_edge_twice.tl => tests/machine/reject_edge_twice.out
+!1 build0 < tests/machine/reject_fork_child_return.tl => tests/machine/reject_fork_child_return.out
 !1 build0 < tests/machine/reject_illegal.tl => tests/machine/reject_illegal.out
 !1 build0 < tests/machine/reject_index_moved.tl => tests/machine/reject_index_moved.out
+!1 build0 < tests/machine/reject_lend_store.tl => tests/machine/reject_lend_store.out
+!1 build0 < tests/machine/reject_loop_fixpoint.tl => tests/machine/reject_loop_fixpoint.out
 !1 build0 < tests/machine/reject_loop_store.tl => tests/machine/reject_loop_store.out
 !1 build0 < tests/machine/reject_no_zero.tl => tests/machine/reject_no_zero.out
+!1 build0 < tests/machine/reject_ordered_narrow.tl => tests/machine/reject_ordered_narrow.out
+!1 build0 < tests/machine/reject_ordered_values.tl => tests/machine/reject_ordered_values.out
 !1 build0 < tests/machine/reject_pass.tl => tests/machine/reject_pass.out
 !1 build0 < tests/machine/reject_slot_alias.tl => tests/machine/reject_slot_alias.out
 !1 build0 < tests/machine/reject_stale.tl => tests/machine/reject_stale.out
@@ -141,13 +148,26 @@ build0 < tests/session/ok_ghost_token.tl
 !1 build0 < tests/machine/reject_store_cast.tl => tests/machine/reject_store_cast.out
 !1 build0 < tests/machine/reject_store_number.tl => tests/machine/reject_store_number.out
 !1 build0 < tests/machine/reject_store_place.tl => tests/machine/reject_store_place.out
+!1 build0 < tests/machine/reject_store_param.tl => tests/machine/reject_store_param.out
+!1 build0 < tests/machine/reject_store_param_other.tl => tests/machine/reject_store_param_other.out
+!1 build0 < tests/machine/reject_test_edge.tl => tests/machine/reject_test_edge.out
+!1 build0 < tests/machine/reject_unordered_compare.tl => tests/machine/reject_unordered_compare.out
 !1 build0 < tests/machine/reject_unknown_state.tl => tests/machine/reject_unknown_state.out
 build0 < tests/machine/ok_bytes_flag.tl
 build0 < tests/machine/ok_bytes_machine.tl
+build0 < tests/machine/ok_call_summary.tl
 build0 < tests/machine/ok_flag.tl
+build0 < tests/machine/ok_fork_child.tl
+build0 < tests/machine/ok_hook_nostore.tl
+build0 < tests/machine/ok_lend_pure.tl
+build0 < tests/machine/ok_local.tl
+build0 < tests/machine/ok_loop_break.tl
+build0 < tests/machine/ok_ordered.tl
 build0 < tests/machine/ok_set_once.tl
 build0 < tests/machine/ok_set_once_flag.tl
-build0 < tests/machine/ok_local.tl
 build0 < tests/machine/ok_slots.tl
 build0 < tests/machine/ok_state.tl
+build0 < tests/machine/ok_store_param.tl
+build0 < tests/machine/ok_test_edge.tl
+build0 < tests/machine/ok_test_edge_driver.tl
 !1 build0 < tests/units/reject_fuel_nounit.tl => tests/units/reject_fuel_nounit.out

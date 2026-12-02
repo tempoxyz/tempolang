@@ -33,7 +33,7 @@ fn rc_tr_begin() -> u64 {
         tr_steps_init();
         ev_trace = 3;
     }
-    if trq_t == Tracer.Parity && rpt_vm == 1 {
+    if trq_t == Tracer.Parity && rpt_vm == RptAsk.Yes {
         tr_steps_init();
         tr_st_vm = 1;
         tr_st_stack = 0;
@@ -54,7 +54,7 @@ fn rc_tr_done(t: u64) -> u64 {
 // with the error set (nf 0: debug's "block <id> not found", 1: trace's
 // "block not found: <id>").
 fn trc_block(i: u64, nf: u64) -> u64 {
-    if rs_have == 0 {
+    if rs_have == RsHave.Empty {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
     if i >= rpc_np || i >= 64 {
@@ -71,7 +71,7 @@ fn trc_block(i: u64, nf: u64) -> u64 {
     if rpc_bad == 1 {
         return rpc_inv();
     }
-    if rpc_sel_pend == 1 {
+    if rpc_sel_pend == RpcSelPend.Pending {
         return 0;
     }
     if s == RS_NONE {
@@ -189,18 +189,25 @@ var rm_trc_idxty2: [u8; 64] = "`, expected a 8 byte hex string at line 1 column 
     return load8(mem_sl(o, n, rq_voff, 4)) != 'n';
 }
 
-var trc_idx_on: u64;
+// On while a txIndex call runs.
+machine TrcIdx {
+    Off, On;
+    Off -> On;
+    On -> On;
+    * -> Off;
+}
+var trc_idx_on: TrcIdx;
 var trc_idx_n: u64;          // param 0's length (the call object, rq_param(0, n))
 
 // trp_run's hook at tx want: 0 the result written, 1 historical state
 // unavailable, 3 an error set.
 fn trc_idx_hook(env: u64) -> u64 {
     rc_base = env;
-    trs_miss = 0;
-    trs_fb = 1;                 // node/rpc_trace_state.tl's head-state fallback
+    trs_miss = TrsMiss.Ok;
+    trs_fb = TrsFb.On;                 // node/rpc_trace_state.tl's head-state fallback
     let n0 = trc_idx_n;
     let p = rc_prepare(rq_param(0, n0), n0);
-    if trs_miss == 1 {
+    if trs_miss == TrsMiss.Missed {
         rc_base = 0;
         return 1;
     }
@@ -212,7 +219,7 @@ fn trc_idx_hook(env: u64) -> u64 {
     let k = rc_exec(rc_gl);
     rc_tr = 0;
     rc_base = 0;
-    if trs_miss == 1 {
+    if trs_miss == TrsMiss.Missed {
         return 1;
     }
     if k == RcOutcome.Invalid {
@@ -228,7 +235,7 @@ fn trc_idx_hook(env: u64) -> u64 {
 
 // debug_traceCall at block param 1's tx i.
 fn trc_at_index(i: u64) -> u64 {
-    if rs_have == 0 {
+    if rs_have == RsHave.Empty {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
     let s = rs_slot(rs_head);
@@ -242,7 +249,7 @@ fn trc_at_index(i: u64) -> u64 {
             if rpc_bad == 1 {
                 return rpc_inv();
             }
-            if rpc_sel_pend == 1 {
+            if rpc_sel_pend == RpcSelPend.Pending {
                 return rpc_fail(1, 32000, rm_trc_pend, 24);
             }
             if s == RS_NONE {
@@ -268,10 +275,10 @@ fn trc_at_index(i: u64) -> u64 {
     }
     let n0 = rpc_pl[0];
     trc_idx_n = n0;
-    trc_idx_on = 1;
+    trc_idx_on = TrcIdx.On;
     let r = trp_run(s, i, i, 0);
-    trc_idx_on = 0;
-    trs_fb = 0;
+    trc_idx_on = TrcIdx.Off;
+    trs_fb = TrsFb.Off;
     rs_pool_release();
     return r;
 }
@@ -362,7 +369,7 @@ fn m_trace_call() -> u64 {
         if trq_t == Tracer.Bad {
             return rpc_fail(1, 32603, rm_tracer, 32);
         }
-        if trq_cfg_bad == 1 {
+        if trq_cfg_bad == TrqCfg.Bad {
             return rpc_fail(1, 32602, rm_tracer_cfg, 24);
         }
         return trc_at_index(idx);
@@ -377,7 +384,7 @@ fn m_trace_call() -> u64 {
     if trq_t == Tracer.Bad {
         return rpc_fail(1, 32603, rm_tracer, 32);
     }
-    if trq_cfg_bad == 1 {
+    if trq_cfg_bad == TrqCfg.Bad {
         return rpc_fail(1, 32602, rm_tracer_cfg, 24);
     }
     return trc_run();
@@ -395,7 +402,7 @@ fn m_ptrace_call() -> u64 {
         return rpc_inv();
     }
     rpt_reset();
-    rpt_mode = 0;
+    rpt_mode = RptMode.Method;
     if rpt_types_parse(1) != 0 {
         return rpc_inv();
     }
@@ -448,7 +455,14 @@ fn trc_cap_err() -> u64 {
 // ']' (trc_last 1 at ']'); 0 when malformed.
 var trc_eo: u64;
 var trc_en: u64;
-var trc_last: u64;
+// Last: the element read ended at ']'.
+machine TrcLast {
+    More, Last;
+    More -> Last;
+    Last -> Last;
+    * -> More;
+}
+var trc_last: TrcLast;
 @span(a, n) @pre(n <= 16777216) fn trc_elem(a: u64, n: u64, p: u64) -> u64 {
     let vs = rq_ws_i(a, n, p);
     let ve = rq_skip_i(a, n, vs);
@@ -461,9 +475,9 @@ var trc_last: u64;
     if q >= n {
         return 0;
     }
-    trc_last = 0;
+    trc_last = TrcLast.More;
     if load8(a + q) == ']' {
-        trc_last = 1;
+        trc_last = TrcLast.Last;
         return q + 1;
     }
     if load8(a + q) != ',' {
@@ -511,7 +525,14 @@ var rm_trc_var2: [u8; 80] = "`, expected one of `trace`, `vmTrace`, `stateDiff` 
 // One call of the bundle at e..e+n: [call, types], run and written; 0, or 1
 // with the error set.
 var trc_rem: u64;
-var trc_parse_only: u64;
+// ParseOnly: the calls are only parsed, not run.
+machine TrcParse {
+    Run, ParseOnly;
+    Run -> ParseOnly;
+    ParseOnly -> ParseOnly;
+    * -> Run;
+}
+var trc_parse_only: TrcParse;
 @span(e, n) fn trc_many_one(e: u64, n: u64) -> u64 {
     if n == 0 || load8(e) != '[' {
         return rpc_inv();       // n 0: never (an element has a byte)
@@ -527,7 +548,7 @@ var trc_parse_only: u64;
     }
     let co = rq_elem(0, cn);
     rpt_reset();
-    rpt_mode = 0;
+    rpt_mode = RptMode.Method;
     let np = rpc_np;
     let l1 = rq_en[1];
     let e1 = rq_eo[1];
@@ -543,7 +564,7 @@ var trc_parse_only: u64;
         let l63 = rpc_pl[63];
         return trc_bad_type(rq_param(63, l63), l63);
     }
-    if trc_parse_only == 1 {
+    if trc_parse_only == TrcParse.ParseOnly {
         // the params' serde pass: the call object's own errors only
         if rc_parse(co, cn) != 0 && rpc_ecode == 32602 && rpc_emsg_is_inv() == 1 {
             return 1;
@@ -561,9 +582,9 @@ var trc_parse_only: u64;
     }
     trp_pmode = 2;
     rc_tr = 1;
-    rc_keep = 1;
+    rc_keep = RcKeep.Keep;
     let k = rc_exec(gl);
-    rc_keep = 0;
+    rc_keep = RcKeep.Revert;
     rc_tr = 0;
     if k == RcOutcome.Invalid {
         if capped == 1 && rc_gas_low(k) {
@@ -604,29 +625,29 @@ fn m_ptrace_call_many() -> u64 {
     let empty = p < n0 && load8(a + p) == ']';
     if empty == 0 {
         p = 1;
-        trc_parse_only = 1;
+        trc_parse_only = TrcParse.ParseOnly;
         let it = 0;
         while p != 0 && it < 1048576 fuel 1048576 {
             it = it + 1;
             p = trc_elem(a, n0, p);
             if p == 0 {
-                trc_parse_only = 0;
+                trc_parse_only = TrcParse.Run;
                 return rpc_inv();
             }
             let eo = trc_eo;
             let en = trc_en;
             let e = mem_sl(a, n0, eo, en);
             if trc_many_one(e, en) != 0 {
-                trc_parse_only = 0;
+                trc_parse_only = TrcParse.Run;
                 return 1;
             }
             cnt = cnt + 1;
-            if trc_last == 1 {
+            if trc_last == TrcLast.Last {
                 break;
             }
         }
-        trc_parse_only = 0;
-        if trc_last == 0 {
+        trc_parse_only = TrcParse.Run;
+        if trc_last == TrcLast.More {
             return rpc_inv();   // past 1048576 calls (the loop's fuel trapped before)
         }
     }
@@ -650,7 +671,7 @@ fn m_ptrace_call_many() -> u64 {
         return rpc_fail(1, 32603, rc_m_na, 40);
     }
     let pn0 = rc_save_pn;
-    rc_many = 1;
+    rc_many = RcMany.Many;
     trc_rem = RC_GASCAP;
     let r = 0;
     p = 1;
@@ -663,11 +684,11 @@ fn m_ptrace_call_many() -> u64 {
         let en2 = trc_en;
         let e2 = mem_sl(a, n0, eo2, en2);
         r = trc_many_one(e2, en2);
-        if trc_last == 1 {
+        if trc_last == TrcLast.Last {
             break;
         }
     }
-    rc_many = 0;
+    rc_many = RcMany.One;
     rc_close();
     pn = pn0;
     if r != 0 {

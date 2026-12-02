@@ -70,7 +70,14 @@ var vpx_hd: [u8; 32];            // and its block
 var vpx_rd: u64;                 // worker: its replayed length
 var vpx_buf: u64;                // worker: an entry's payload
 var vpx_eh: u64;                 // worker: an entry's header
-var vpx_stale: u64;              // worker: its copy no longer follows the verifier's
+// A worker's state copy: Following the verifier's, or Stale (it stops building).
+machine VpxCopy {
+    Following, Stale = 1;
+    * -> Following;
+    Following -> Stale;
+    Stale -> Stale;
+}
+var vpx_stale: VpxCopy;              // worker: its copy no longer follows the verifier's
 var vpx_ts: [u8; 16];
 var vpx_pay: u64;                // verifier: a block entry's payload scratch
 // Counters (val_glue's stats line).
@@ -278,7 +285,7 @@ fn vpx_stop() -> u64 {
 @grant(wmbox) @drain(64) fn vpx_start() -> u64 {
     // nor for warm builds (vpx_wm_tick: disk3's speculative build forked
     // and reaped them at every view it led next)
-    if imp_px_w == 0 || imp_px_mem == 0 || imp_px_vpx == 0 || vpx_ctl == 0 || if_par_veto == 1 {
+    if imp_px_w == 0 || imp_px_mem == 0 || imp_px_vpx == 0 || vpx_ctl == 0 || if_par_veto == IfParVeto.On {
         return 0;
     }
     vpx_n = imp_px_w;
@@ -378,7 +385,7 @@ fn vpx_idle() -> u64 {
     // block of imp_px_min txs or more forked them here and in node_verify's
     // vpx_want, found the mirror missing and reaped them, on the thread
     // between the block's arrival and its verdict (bugrev/d3_vpx_churn).
-    if imp_px_w == 0 || imp_px_vpx == 0 || vpx_ctl == 0 || s == VT_NONE || if_par_veto == 1 {
+    if imp_px_w == 0 || imp_px_vpx == 0 || vpx_ctl == 0 || s == VT_NONE || if_par_veto == IfParVeto.On {
         return 0;
     }
     if vpx_wm_busy() == 1 {
@@ -702,7 +709,7 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
     imp_px_role = w + 1;
     imp_px_pool = 0;
     vpx_rd = 0;
-    vpx_stale = 0;
+    vpx_stale = VpxCopy.Following;
     let bseen = vpx_bfork;
     let idle = 0;
     while 1 fuel 18446744073709551615 {
@@ -717,7 +724,7 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
             bseen = bg;
             imp_px_beat(w);          // node/import.tl: the committer's wait sees progress
             let f = 1;
-            if vpx_stale == 0 && tcy_vpx() == 0 {
+            if vpx_stale == VpxCopy.Following && tcy_vpx() == 0 {
                 f = vpx_w_build(w);
             }
             vpx_done_st(w, wadd(wmul(2, bseen), f));
@@ -755,27 +762,27 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
         if op == 1 {
             // TL_VPX_CANARY=1 (tests): the seals are skipped, the worker
             // staying on its old state
-            if vpx_stale == 0 && tcy_vpx() == 0 && vpx_w_seal(pn) != 0 {
-                vpx_stale = 1;
+            if vpx_stale == VpxCopy.Following && tcy_vpx() == 0 && vpx_w_seal(pn) != 0 {
+                vpx_stale = VpxCopy.Stale;
             }
         } else if op == 2 && tcy_vpx() == 0 {
-            if vpx_stale == 0 {
+            if vpx_stale == VpxCopy.Following {
                 if vtx_ovl_commit(vpx_at(eh, VPX_HDR, 16)) != IfRes.Ok {
-                    vpx_stale = 1;
+                    vpx_stale = VpxCopy.Stale;
                 }
                 state_par_settle();
             }
         } else if op == 3 && tcy_vpx() == 0 {
-            if vpx_stale == 0 {
+            if vpx_stale == VpxCopy.Following {
                 if vtx_ovl_drop(vpx_at(eh, VPX_HDR, 16)) != IfRes.Ok {
-                    vpx_stale = 1;
+                    vpx_stale = VpxCopy.Stale;
                 }
                 state_par_settle();
             }
         } else if op == 4 {
             let g = vpx_ld64(vpx_bufp(), VPX_BUF / 8, 0);
             let f = 1;
-            if vpx_stale == 0 {
+            if vpx_stale == VpxCopy.Following {
                 f = vpx_w_exec(w);
             }
             vpx_done_st(w, wadd(wmul(2, g), f));

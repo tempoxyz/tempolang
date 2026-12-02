@@ -218,9 +218,9 @@ function, after enum.tl has made each match an if chain.
 | error | what it rejects |
 |---|---|
 | 260 | a malformed machine: a line that is neither `A -> B \| C;` nor `* -> B;`, an unknown state in a line, a state or an edge declared twice, more than 64 states, no state of value 0 |
-| 261 | a store into a place of anything but one of its machine's states: a number, a computed value, another place's state, a cast `Phase(x)`, a call's result |
+| 261 | a store into a place of anything but one of its machine's states, or a parameter or local of the same machine: a number, a computed value, a global place's state, a cast `Phase(x)`, a call's result, another machine's parameter |
 | 262 | an illegal transition: `place = Phase.B` where some state the place may hold at that point has no edge to B (`A -> A` only when declared) |
-| 263 | a copy: a place read anywhere but as an operand of `==` or `!=` with one of its states inside an if's or a while's condition, or as a match scrutinee (no `let x = place`, no `let ok = place == Phase.A`, no passing, returning or arithmetic): a decision is made on the live state, never on a stale copy |
+| 263 | a copy: a place read anywhere but as an operand of `==` or `!=` with one of its states inside an if's or a while's condition, as a match scrutinee, or lent (below) (no `let x = place`, no `let ok = place == Phase.A`, no returning or arithmetic, no passing but lending): a decision is made on the live state, never on a stale copy |
 | 264 | a call of a function declared `@state(place, ...)` where the place may hold a state outside the declared set |
 
 The states a place may hold (its known states) are followed per function
@@ -236,13 +236,80 @@ parameter or global, or `sv_st[3]`):
   continue, a call that never returns) only the else's states go on;
 - after `place = Phase.B`: {B}; a store into `sv_st[j]` may reach
   `sv_st[i]` (B joins its states) unless both are different numbers;
+- `place = x` (or `let y: Phase = x;`), x a parameter or local of type
+  Phase: x's known states, each checked as a transition from each state
+  the place may hold (262 names the first pair with no edge), so
+  `if x == Phase.Idle { return 1; } pp_phase = x;` stores the rest; the
+  place then holds x's states (tests/machine ok_store_param,
+  reject_store_param, reject_store_param_other);
 - an assignment to an index name forgets its slots' states;
-- after a call that may store the place (safety.tl's sf_mods for scalar
-  globals, with @modifies_assumed's call2 exemption, and a fixed point over
-  the same call graph for arrays): every state; a slot by a global's
-  name too when the call may store that global;
-- branches join by union; a loop starts with every state for the places
-  its condition, body or their calls store.
+- after a call: its states joined with the states the callee may store
+  there, itself or through its callees (its stored-state summary, mc_mods:
+  each function's own `place = Phase.B` stores, then a fixed point over
+  safety.tl's call graph, passes taking turns in and against the
+  functions' order). The summary keeps every global place of the program
+  apart, however many (a bit per place, a cell of states per place a
+  function may store; tests/machine ok_many_places, reject_many_places).
+  A callee that stores none (a hook, a counter)
+  leaves the place as it was; one that stores only Idle adds Idle. A
+  call2 runs either an address-taken function (a name the program uses
+  but does not call) or generated code, which cannot name a place (its
+  address is a read of it, 263), so its summary is the address-taken
+  functions' together; a `@modifies_assumed` function's call2 stores
+  nothing. A slot by a global's name may hold every state after a call
+  that may store that global. The callee's own stores are checked from
+  its own entry set (every state, or its `@state`), which holds every
+  state a caller can reach it in. A fork's child branch stores the
+  child's copy: in `if pid == 0 { ... }`, pid a fork's result (an earlier
+  `pid = F(...)` or `let pid = F(...)`, F a fork as units.tl's
+  un_fork_at reads it) and the block the child's alone (no return,
+  break or continue in it, its last statement a call that never
+  returns), the block's stores and the calls only it makes are left out
+  of the function's summary, so a function that forks a worker which
+  sets its role leaves the parent's known set as it was
+  (tests/machine ok_fork_child; a child branch that can return is the
+  caller's too, reject_fork_child_return);
+- branches join by union; a loop's head holds what enters it joined with
+  what its body's end and its continues bring back, iterated to a fixed
+  point (sets are masks of at most 64 states: each round adds one or the
+  loop is done; after 64 rounds the head holds every state, which is a
+  fixed point too); after the loop, the place holds what the condition's
+  false branch and the body's breaks leave (exhausted fuel traps), so a
+  store followed by `break` never reaches the head.
+
+Ordered machines. `machine Stage ordered { Idle, Read = 1, Exec = 2,
+Seal = 3; ... }` declares states whose values ascend in their order (260
+otherwise), and a place of it may be compared with `<`, `<=`, `>` and
+`>=` against a state as well as `==` and `!=` (263 for a machine that is
+not ordered): `if st >= Stage.Exec` narrows the then block to {Exec,
+Seal} and the else to the rest, by value, and compiles to the single
+compare the u64 flag had (tests/machine ok_ordered,
+reject_ordered_narrow, reject_unordered_compare, reject_ordered_values).
+Not yet: returning a place's state from a function of the machine's
+return type (still 263).
+
+Test-only edges. A line that ends with the word `test` (`* -> Idle test;`,
+`Sealed -> Building test;`) declares edges only test code may take: a
+function in a file whose first line is `// @test_only`
+(scripts/testonly.sh's mark, which every node build refuses to link,
+bugrev/testonly_linked), or one that is `@trusted("test driver...")`, the
+reason the repository's test drivers give (tl0c/machine.tl mc_testok,
+reading tl0c/scope.tl's fs_test). Anywhere else the edge is not there
+and the store is 262, so a driver that plays several roles or resets a
+place between cases does not widen the machine the node is checked
+against (tests/machine ok_test_edge, ok_test_edge_driver,
+reject_test_edge). An edge may not be both a test-only and a plain edge
+(260, an edge twice).
+
+Lending relaxes 263 for one shape: a place passed whole (`f(pp_phase)`,
+`f(sv_st[i])`) to a parameter of its machine's type that the callee
+never stores (no `p = ...`, no `let p` over it). The callee's own walk
+holds the rest: it may only compare or match the parameter or lend it on
+the same way, never return or copy it, so its copy cannot outlive the
+call. Inside the callee the parameter may hold any state (a parameter
+that is never stored feeds only compares, so a known set there would
+check nothing); nothing it learns flows back to the caller. A parameter
+of another type (`p: u64`) is still 263 at the call.
 
 Zero cost: a machine is types only. Its places are the u64s they were, its
 states consts, a match the if chain a flag would be written as (its last
@@ -274,6 +341,29 @@ on the kind-family check (160) the way an enum does, so one shared
 set-once machine can live in rt.tl (tests/machine/shared_once.tl and
 family_user.tl, built as two files).
 
+An `@once` guard may be a machine place (docs/ARCHITECTURE.md, `@once`):
+its set value is the machine's terminal state, the one the zero state's
+only edge leads to, with no edge out but to itself, found by the
+machine's structure (tl0c/safety.tl sf_once_setval), so
+
+    machine Once {
+        Unset, Ready;
+        Unset -> Ready;
+        Ready -> Ready;
+    }
+    var ready: Once;
+    @once fn init() -> u64 {
+        if ready == Once.Ready {
+            return 0;
+        }
+        ready = Once.Ready;
+        ...
+    }
+
+is rule 73's guard with 262 checking the same set; storing another state,
+another machine's state, or a machine whose zero state has two edges out
+is 73 (tests/safety ok_once_machine, reject_once_machine_*).
+
 Relation to the other types: sessions (120-127) follow tokens and their
 linearity; a machine's place is its own owner, and 263 is its linearity
 (no copy of the state outlives the next store). Units and sealed types
@@ -284,10 +374,18 @@ machine. tests/machine holds an ok_X per shape and a reject_X per rule
 scripts/test.sh).
 
 Not yet: an `@ensures` that keeps or pins the place (`@ensures(pp_phase ==
-Phase.Sealed when result == 0)`) leaves every state after the call rather
-than the pinned one; struct fields are not places; a stale read through a
-helper that only compares (lending the place) is 263 until mc_ctx_ok
-allows it. r3's per-worker control words live in shared memory (r3_shw /
+Phase.Sealed when result == 0)`) joins the summary's states after the
+call rather than the pinned one, so what a callee leaves on one of its
+return values is not known after it (rv_bf_next_req's Want on a nonzero
+request); a function's entry set is every state unless `@state`
+declares it (its callers' sets are not joined in); the summary says what
+a callee may store, not that it always stores (vt_settle leaves vt_ds
+None on every path, but a caller still knows only its own set joined
+with None); a call2 that only reaches generated code needs
+`@modifies_assumed` to store nothing, else it carries every address-taken
+function's summary (the node's hooks among them); relations between
+places or with a loop's counter (`i + 1 == n` on the last round) are not
+followed; struct fields are not places. r3's per-worker control words live in shared memory (r3_shw /
 r3_shr), not in places, so they stay outside the machine checker, covered
 by the r3 DST and mc_r3.
 
@@ -350,7 +448,7 @@ storage handles (store/).
 | XsgTake | xe/xe_stage.tl (the TL_XE=4 stage framework; tests/mc_xstage.tl is its only caller yet) | `-> XsgGot by xsg_next; XsgGot -> by xsg_done;` a stage process takes each epoch in order (xsg_next answers last + 1, never 0) and marks it done once; xsg_done takes the XsgGot as a ghost parameter beside the plain epoch, so the token adds no code | none fixed yet (preventive): a taken epoch never marked done, which L's back-pressure (xsg_wait_free) would wait on forever, is 124 (bugrev/xsg_take_undone), a second done, which moves the done word back, is 123 (bugrev/xsg_done_twice). Types only: the five validator builds are byte-identical (cmp), and tests/conc's xsg cases pass on the typed harness |
 | XnEpoch, XnBlock | xe/xe_topo.tl (the shard pool) | `-> XnShOwn by xn_epoch_begin; XnShOwn: xn_ep_block; XnShOwn: xn_ep_base; XnShOwn: xn_ep_n; XnShOwn -> XnShMerge by xn_phase_a; XnShMerge -> by xn_epoch_end;` (a shard's block, minted in the shard from L's posted command, phase A, the barrier, phase B, done) and `-> XnPosted by xn_blk_post; XnPosted -> by xn_blk_join;` (L's block: posted, joined once every shard ended it). The pool's command and done words carry plain numbers; each token is minted in its own process (its high byte the role that minted it; a step under another role halts, XN_HALT) | none fixed yet (preventive): a block posted and never joined, or a shard that skips the barrier or ends a block twice, does not compile (124, 112, 123) |
 | SxParentOk | consensus/simplex.tl (the voter's verify of a proposal) | `sealed SxParentOk = sx_parent_ok;` sx_node_verify (the node's verify hook) takes a parent digest only sx_parent_ok made: the proposal's parent is notarized (or the anchor, an older anchor, genesis or the finalized view) and every view between it and the proposal is nullified, checked non-zero first (116) | none fixed yet (preventive; the DST's SXM_NO_GAP plants the class inside the check): a verify on the parent's notarization alone (sx_notarized_dig) is 115 (bugrev/sx_verify_no_gap). Annotations only: the full, xe, pipelined and disk3 validators and the follower are byte-identical (cmp) |
-| V2MJob (path properties) | store/v2_merge.tl (the forked merge) | four `@after` edges around the job's tokens: v2m_tt_clean `@after(v2m_fork)` (the TT pages' dirty flags are cleared in the parent only once the child holds them: the child writes only dirty pages), v2m_adopt `@after(v2m_reap)` (the superblock the child flipped is adopted only from a reaped child, never while it may still write), v2m_fork `@after(v2r_ah_wait)` (the child forks only once every root-ahead round planned over the old index is answered) and v2g_adopt `@after(v2m_adopt)` (the given finalizations' export is applied only over the adopted superblock). tl0c allows AF_T = 32 distinct `@after` targets in a program (after.tl; it was 8, which the disk3 validator had reached) | none fixed yet (preventive): an adoption on the poll that finds the child still running is 132 (bugrev/v2m_adopt_running), the dirty flags cleared before the fork is 132 (bugrev/v2m_tt_clean_early), a fork ahead of the root-ahead wait is 132 (bugrev/v2m_fork_ahead), the export applied before the adoption is 132 (bugrev/v2g_adopt_first). Annotations only: the disk3 validator and the rest are byte-identical (cmp) |
+| V2MJob (path properties) | store/v2_merge.tl (the forked merge) | three `@after` edges around the job's tokens: v2m_tt_clean `@after(v2m_fork)` (the TT pages' dirty flags are cleared in the parent only once the child holds them: the child writes only dirty pages), v2m_adopt `@after(v2m_reap)` (the superblock the child flipped is adopted only from a reaped child, never while it may still write) and v2g_adopt `@after(v2m_adopt)` (the given finalizations' export is applied only over the adopted superblock). tl0c allows AF_T = 32 distinct `@after` targets in a program (after.tl; it was 8, which the disk3 validator had reached). A fourth, v2m_fork `@after(v2r_ah_wait)`, went with root-ahead (bugrev/v2m_fork_ahead with it) | none fixed yet (preventive): an adoption on the poll that finds the child still running is 132 (bugrev/v2m_adopt_running), the dirty flags cleared before the fork is 132 (bugrev/v2m_tt_clean_early), the export applied before the adoption is 132 (bugrev/v2g_adopt_first). Annotations only: the disk3 validator and the rest are byte-identical (cmp) |
 | datadir v2 open order (path properties) | store/v2_wal.tl v2w_open; node/state_disk3.tl sb_store_load (the disk3 node's open) | `@after` edges along the open: v2w_recover `@after(v2_open)` (the WAL is replayed only from the position and sequence of a superblock v2_open read), d3c_open `@after(d3_open)` (the build child's reader slot is reserved only in an open store) and d3x_open `@after(d3c_open)` (the stager, which owns the store from there, forks only once that slot is reserved). The open store itself stays process-wide state (the not-yet row below) | none fixed yet (preventive): a replay before the open is 132 (bugrev/v2w_recover_unopened), the slot reserved before the open is 132 (bugrev/d3c_open_unopened), the stager forked before the slot is 132 (bugrev/d3x_open_early). Annotations only: byte-identical (cmp) |
 | CertOk forward (path property) | consensus/certs.tl cct_got (a certificate from the network, counted and sent on once per view and kind) | cct_got `@after(cwv_cert)`: the validator's certificate handler (drivers/sx_validator.tl vd_on_cert) forwards a certificate only after cwv_cert verified it against the identity | none fixed yet (preventive): a forward before the check is 132 (bugrev/cct_got_unverified). Annotations only: byte-identical (cmp) |
 | RootOk, AllOkN | drivers/node_follow.tl, drivers/rpc_call_check.tl (do_block) | `sealed RootOk = fol_root_ok;` (from the block's imp_execute or imp_genesis error code: 0 when its state root was compared with the header's and did not match; a deferred or unavailable root is not refuted there) and `unit AllOkN = fol_all_ok;` over n_all_ok: a block counts all ok only through fol_all_ok, which takes a checked RootOk; the pipelined verifier's reset and the async verifier's unchecked blocks at EOF are taken back through n_all_ok_off, never by writing the count | the summary's all_ok counted a block whose compared root did not match, so a pipelined verifier with the stop off passed a chunk that printed state=bad (bugrev/allok_root_mismatch: 116 at the count; a count written outside fol_all_ok is 115). Validator ELFs byte-identical; the follower keeps its size (5,599,381 bytes) |
@@ -359,6 +457,7 @@ storage handles (store/).
 | (error results) | every enum whose first variant is Ok (IfRes, PcStatus, XeStat, ...), tl0c/enum.tl | not a session: a call returning one is never a dropped statement, and `f(x) == E.Ok` never heads an else-less branch that does not leave (237); `@ignore("why")` escapes are counted | #782 (bugrev/tx_root_fallthrough) |
 | DefRoot | drivers/node_follow.tl (root_settle, root_eof) | `-> DefBad by fol_root_bad; DefBad -> by fol_all_off;` a deferred state root (Q's root every) that settled bad, by the executor's own root (root_settle, before a snapshot or at EOF) or as the async verifier's first bad block at EOF (root_eof): fol_root_bad prints 'deferred_root <n> bad' and stops snapshots, and its token ends only in fol_all_off, which takes the block out of all_ok (n_all_ok_off); a settle that settled bad fails the run at EOF (exit 44) | the follower printed 'deferred_root 39 bad' and still counted block 39 all ok (40 of 40, exit 0); a bad verdict that leaves the block counted is 124 (bugrev/allok_deferred_root). A behaviour change in the follower's summary and exit only: validator ELFs byte-identical |
 | SenderOk (a sealed type with a valid value) | node/sighash.tl recover_sender, node/adm_fast.tl af_wpre, node/rpc_fw.tl fw_sender | `sealed SenderOk = recover_sender == 0;` recover_sender's code is the token, valid when it is IfRes.Ok (0), the form for a validator whose success is 0 (docs/ARCHITECTURE.md, "Units and sealed types"); the front worker's stateless admission (af_wpre) takes it as a ghost, so it runs only past the check of that code | none fixed yet (preventive: af_wpre's stamp for a transaction whose recovery failed; bugrev/fw_sender_unchecked: 116). Erased: validator and follower ELFs byte-identical. Not yet: the pool's other sender makers (rpc_pool.tl pl_sc_take, pl_claim_take, pl_rec_take) and the admission steps mp_add, pl_admit, af_admit, ak_take |
+| SlotIter | store/v2.tl, store/v2_eng.tl; callers node/state_disk3.tl, state_disk3_r3.tl, state_disk3_xe.tl, store/datadir.tl | `-> SlotsOpen by v2_slots_iter; SlotsOpen: v2_next; SlotsOpen -> by v2_slots_end;` (and eng_slots_iter, eng_next, eng_slots_end): every slot iteration opened is closed on every path, and v2_next reads only an open one. Its position is one per process, so the run-time half is a machine place (v2_sit, enum V2SlotIt: Idle, Open): a v2_slots_iter while one is open halts (exit 110) | a nested v2_slots_iter silently restarted the outer one's position (none hit it yet: preventive); tests/store/v2_dst.sh canary 55 nests one in the read check and must exit 110; a dropped v2_slots_end is 124 |
 | X3Cache, SgFacts (path properties) | xe/xe_x3.tl x3_sealed, xe/xe_x3v.tl xe_vfy_end, node/handler.tl hd_hx_fill | three `@after` edges on the xe verify cache and the sender facts (docs/STATE_MACHINES_PIPELINE.md, machines 2 and 3): x3_sealed `@after(x3_after)` (a proposal seals the cache only after the cache followed the execution: xe_exec_run counts as x3_after on every path that returns), xe_vfy_end `@after(xe_vfy_begin)` (a peer block's verification ends only one that began) and hd_hx_fill `@after(recover_sender)` (a transaction's recovery facts are read from recover_sender's signature scratch only after it ran). x3_arm_on after x3_hot waits on tl0c: a function holds one `@after`, and its caller xpp_exec_once already holds `@after(pr_fee_own)` | none fixed yet (preventive): a seal on a failed execution the cache did not follow is 132 (bugrev/x3_seal_unfollowed), an end without its begin is 132 (bugrev/xe_vfy_end_unbegun), a fill with no recovery before it is 132 (bugrev/hx_fill_unrecovered). Annotations only: the full, PIPE_PROPOSE=1, xe and disk3 validators and the follower are byte-identical (cmp) |
 
 ### Lifecycle coverage

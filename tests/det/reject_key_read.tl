@@ -8,4 +8,5 @@ fn leak() -> u64 {
     return k & 1;
 }
 fn main() -> u64 { k = 7; return leak() - 1; }
+@keyed(k) fn home(x: u64) -> u64 { return (x ^ k) & (N - 1); }
 @legacy;

@@ -3,6 +3,7 @@
 # the futex wait drains the store buffer and compares the word in memory
 # (which fence carries the no-lost-wake argument: the wakers')
 rt.tl
+lib/os.tl
 store/lines.tl
 xe/xe_sys.tl
 !xe/xe_pool.tl

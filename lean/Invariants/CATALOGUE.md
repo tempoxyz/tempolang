@@ -255,6 +255,85 @@ Levels:
 | TEMPO-TIP20-TRANSFER-EVENTS | Each observed balance moves exactly by the step's Transfer events, and the supply by its mints/burns | tip20/checks.rs:STEP_CHECKS[TRANSFER_EVENTS]: replays the step's `Transfer` logs from the token (from 0 = mint, to 0 = burn) over the pre-ledger restricted to the accounts both reads share, and requires exact equality with the post balances and supply | tip20.tl ops transfer*, mint*, burn*, burn_blocked, burn_at, claim_rewards (`ensures balance[...] == old(...) ± amount`, `total_supply == old(...) ± amount`). Events are emitted only in node code: src-tl/node/pc_tip20.tl np_t20_mint_em, np_t20_burn_em, np_t20_bfrom_em and the transfer emit | per-op `ensures` on the balance/supply deltas, e.g. mint: `ensures total_supply == old(total_supply) + amount && balance[to] == old(balance[to]) + amount && total_supply <= supply_cap` | c | The state-delta half is (a) per op. The link to logs is node-only. tip20.tl: "events are not state and are left out". Rust also handles pre-T3 mint-to-zero and burn-from-zero, which the T12+ specs don't model. |
 | TEMPO-TIP20-ROLE-AUTHZ | Only a role holder directly calls mint/mintWithMemo/pause/unpause/burnBlocked/burnAt | tip20/roles.rs:STEP_CHECKS[ROLE_AUTHZ]: for each committed call frame into the token with one of those selectors, the caller held the role (keccak of its name) in the pre-state, updated by `RoleMembershipUpdated` logs earlier in the step | tip20.tl ops mint, mint_with_memo, pause, unpause, burn_blocked, burn_at (`require roles[sender][X_ROLE] else Unauthorized`). tip20_node.tl: burn, burn_from, pause, unpause require the role, but its `mint` op is empty: the ISSUER check is in pc_tip20.tl np_t20_mint_em | per-op `ensures`, e.g. `ensures paused && roles[sender][PAUSE_ROLE]`, `ensures roles[sender][BURN_BLOCKED_ROLE] && !paused && !protected[from] && !may_send[from]`, `ensures roles[sender][BURN_AT_ROLE] && ...`, mint `ensures roles[sender][ISSUER_ROLE] && ...`. Related guards: `admin_only`, `role_admin` | a (tip20.tl); c for the node's mint path | No `guard` gates the role writes (`guard admin_only` covers DEFAULT_ADMIN state only). The "same tx granted the role earlier" case is a cross-call fact (c). |
 
+### TIP-20 transfer, transfer_from and approve: every clause, at the spec and at gen0's code
+
+Every ensures and modifies clause of these ops is a theorem, for every
+argument and store (Invariants/Tip20/Clauses.lean, namespace
+Invariants.Tip20.Clauses; the generated Invariants/Clauses/NAME/OP.lean
+prove the rest, and SUMMARY.tsv still counts only those). Each AllHold
+theorem (OP_all) bundles one op's whole clause set; clauses_stated checks
+by decide that the bridge skipped none. Each clause holds on every
+completed run (the op's requires held and its arithmetic fit u256), as
+Ledger/Clause.lean reads ensures; arithmetic is over the naturals, exact
+here because the step theorems give amount <= balance and the credit fits.
+
+For tip20_core and tip20_node's approve the clause set also holds of gen0's
+tl0 (Gen0/Spec.lean, namespace Gen0.Spec): under exactly the hypotheses of
+the refines theorem, the call returns ret and changes only memory and the
+carry, and either ret = 0 and the memory represents a store where every
+clause of the op holds from the store before (arguments: the 32-byte words
+at a), or ret != 0 and the spec stopped: a revert's error number with the
+store unchanged, or LR_FAULT on a u256 fault. ret = 0 exactly when the
+op's requires hold and its arithmetic fits (written out in each theorem).
+
+| Spec | Op | Clause | Spec-level theorem | Implementation-level theorem (gen0 tl0) |
+|---|---|---|---|---|
+| tip20.tl | transfer | modifies balance[sender], balance[to] | Invariants.Clauses.tip20.transfer_modifies | none: tip20.tl is reference-only (the node runs tip20_node, pc_tip20.tl and tip20_core) |
+| tip20.tl | transfer | ens 0: balance[sender] == old - amount && balance[to] == old + amount when sender != to | Invariants.Tip20.Clauses.tip20_transfer_ens_0 | none |
+| tip20.tl | transfer | ens 1: balance[sender] == old(balance[sender]) when sender == to | Invariants.Tip20.Clauses.tip20_transfer_ens_1 | none |
+| tip20.tl | transfer | ens 2: !paused && !invalid_recipient[to] && may_send[sender] && may_receive[to] && !reserved_recipient[to] | Invariants.Clauses.tip20.transfer_ens_2 | none |
+| tip20.tl | transfer_with_memo | modifies, ens 0, 1, 2 (as transfer) | transfer_with_memo_modifies; Tip20.Clauses.tip20_transfer_with_memo_ens_0, _1; Clauses.tip20.transfer_with_memo_ens_2 | none |
+| tip20.tl | transfer_from | modifies balance[from], balance[to], allowance[from][sender] | Invariants.Clauses.tip20.transfer_from_modifies | none |
+| tip20.tl | transfer_from | ens 0: allowance == old - amount when allowance < max_u256 | Invariants.Clauses.tip20.transfer_from_ens_0 | none |
+| tip20.tl | transfer_from | ens 1: allowance == max_u256 when allowance == max_u256 | Invariants.Clauses.tip20.transfer_from_ens_1 | none |
+| tip20.tl | transfer_from | ens 2: balance[from] == old - amount && balance[to] == old + amount when from != to | Invariants.Tip20.Clauses.tip20_transfer_from_ens_2 | none |
+| tip20.tl | transfer_from | ens 3: balance[from] == old(balance[from]) when from == to | Invariants.Tip20.Clauses.tip20_transfer_from_ens_3 | none |
+| tip20.tl | transfer_from | ens 4: !paused && !invalid_recipient[to] && may_send[from] && may_receive[to] && !reserved_recipient[to] | Invariants.Clauses.tip20.transfer_from_ens_4 | none |
+| tip20.tl | transfer_from_with_memo | modifies, ens 0-4 (as transfer_from) | transfer_from_with_memo_modifies, _ens_0, _1, _4; Tip20.Clauses.tip20_transfer_from_with_memo_ens_2, _3 | none |
+| tip20.tl | approve | modifies allowance[sender][spender]; ens 0: allowance[sender][spender] == amount | Invariants.Clauses.tip20.approve_modifies, approve_ens_0 | none (the node's approve is tip20_node's, below) |
+| tip20_core.tl | transfer | modifies balance[from], balance[to] | Invariants.Clauses.tip20_core.transfer_modifies | Gen0.Spec.transfer_spec (tlg_tip20_core_transfer) |
+| tip20_core.tl | transfer | ens 0: balance[from] == old - amount && balance[to] == old + amount when from != to | Invariants.Tip20.Clauses.core_transfer_ens_0 | Gen0.Spec.transfer_spec |
+| tip20_core.tl | transfer | ens 1: balance[from] == old(balance[from]) when from == to | Invariants.Tip20.Clauses.core_transfer_ens_1 | Gen0.Spec.transfer_spec |
+| tip20_core.tl | transfer | ens 2: total_supply == old(total_supply) | Invariants.Clauses.tip20_core.transfer_ens_2 | Gen0.Spec.transfer_spec |
+| tip20_core.tl | transfer_from | modifies allowance[from][spender], balance[from], balance[to] | Invariants.Clauses.tip20_core.transfer_from_modifies | Gen0.Spec.transfer_from_spec (tlg_tip20_core_transfer_from) |
+| tip20_core.tl | transfer_from | ens 0: balance[from] == old - amount && balance[to] == old + amount when from != to | Invariants.Tip20.Clauses.core_transfer_from_ens_0 | Gen0.Spec.transfer_from_spec |
+| tip20_core.tl | transfer_from | ens 1: balance[from] == old(balance[from]) when from == to | Invariants.Tip20.Clauses.core_transfer_from_ens_1 | Gen0.Spec.transfer_from_spec |
+| tip20_core.tl | transfer_from | ens 2: allowance == old - amount when allowance != max_u256 | Invariants.Clauses.tip20_core.transfer_from_ens_2 | Gen0.Spec.transfer_from_spec |
+| tip20_core.tl | transfer_from | ens 3: allowance == max_u256 when allowance == max_u256 | Invariants.Clauses.tip20_core.transfer_from_ens_3 | Gen0.Spec.transfer_from_spec |
+| tip20_core.tl | transfer_from | ens 4: total_supply == old(total_supply) | Invariants.Clauses.tip20_core.transfer_from_ens_4 | Gen0.Spec.transfer_from_spec |
+| tip20_core.tl | approve | modifies allowance[owner][spender]; ens 0: allowance[owner][spender] == amount | Invariants.Clauses.tip20_core.approve_modifies, approve_ens_0 | Gen0.Spec.approve_spec (tlg_tip20_core_approve; always ret = 0) |
+| tip20_node.tl | approve | modifies allowances[owner][spender], kc_old, kc_new, out; ens 0: allowances[owner][spender] == amount && kc_new == amount && kc_old == old(allowances[owner][spender]) | Invariants.Clauses.tip20_node.approve_modifies, approve_ens_0 | Gen0.Spec.node_approve_spec (tlg_tip20_node_approve; always ret = 0) |
+
+Whole sets: Invariants.Tip20.Clauses.tip20_transfer_all, tip20_transfer_with_memo_all,
+tip20_transfer_from_all, tip20_transfer_from_with_memo_all, tip20_approve_all,
+core_transfer_all, core_transfer_from_all, core_approve_all, node_approve_all.
+
+Assumptions of the implementation-level theorems: those of the refines
+theorems (Gen0/Transfer.lean, TransferFrom.lean, Approve.lean,
+T20N/Flags.lean): the environment holds gen0's functions as extracted
+(Mod, ModC, T20N.Mod/Fns; Gen0/Src.lean checks the extract against
+pc_lg_tip20_core.tl and pc_lg_tip20_node.tl at build time); the storage
+hosts get and put meet their contracts over a store relation Rel (Host);
+the argument words lie in the data segment apart from the workspace; the
+workspace's first word is 0 (T20N: Init, the @once constants); a call
+depth bound; tl0's Lean semantics (lean/Tl0), fuzzed against tl0c, not
+proved equal to it.
+
+validate_transfer (pc_tip20.tl np_t20_vpol, np_t20_valid_to,
+np_t20_inbound): proved from source under host contracts, Glue.V.vpol_spec,
+valid_to_spec and inbound_spec (Invariants/README.md, "From these theorems
+to the node"). np_t20_consume (transferFrom's allowance spend): proved
+from source under host contracts, Glue.consume_spec and Glue.consume_ens
+(tip20.tl transfer_from ens 0 and 1 at the node's code).
+
+Not covered: the rest of the node's glue around these calls (the
+composition np_t20_transfer of validate_transfer, the spend and the move;
+np_t20_move and gen0's
+wrapper tlg_tip20_core_do_transfer, which decodes the 20/20/32-byte
+big-endian inputs, sets the host mode and encodes the InsufficientBalance
+revert); the keychain spending-limit hooks; the Transfer and Approval
+events; tl0c's x86-64 for these functions (tl0tv does not cover the pc_lg
+modules yet).
 ## Fee manager / fee AMM
 
 | ID | Statement | Rust check | tempolang code | Existing clause | Level | Notes |

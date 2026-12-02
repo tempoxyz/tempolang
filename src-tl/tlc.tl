@@ -3118,7 +3118,7 @@ fn tlc_lay_val(n: u64, l: u64) -> u64 {
 // is TL_ALIGN_FN=, TL_ALIGN_LOOP=, TL_TEXT_PAD= or TL_COLD= its value is set (exit 2
 // when gen does not take it) and 1, else 0.
 fn tlc_lay_entry(n: u64) -> u64 {
-    if tlc_san_entry(n) {
+    if tlc_san_entry(n) || tlc_opt_entry(n) {
         return 1;
     }
     let k = T0_LAY_N;
@@ -3144,6 +3144,124 @@ fn tlc_lay_entry(n: u64) -> u64 {
         write(2, tlc_lay_m, 0, 115);
         rt_fatal(2);
     }
+    return 1;
+}
+
+// TL_OPT and TL_OPT_OFF (tl0c/gen.tl "optimization ablation"): TL_OPT=0, 1
+// or 2 and TL_OPT_OFF=a comma list of switch names turn the code
+// generator's optimizations off for one build; unset, every one is on and
+// the ELF is the same as without them. A value it does not take is an error
+// (exit 2).
+var tlc_opt_s: [u8; 80] = "TL_OPT=\0TL_OPT_OFF=\0facts\0ranges\0depth\0ra\0regs\0inline\0cse\0isel\0cold\0";
+var tlc_opt_m: [u8; 128] = "tlc build0: TL_OPT takes 0, 1 or 2, TL_OPT_OFF a comma list of facts ranges depth ra regs inline cse isel cold\n";
+
+// 1 when the environment entry in tlc_env_e (n bytes) starts with
+// tlc_opt_s[o..o + l).
+fn tlc_opt_pre(n: u64, o: u64, l: u64) -> u64 {
+    if l > n || l > 16 || o > 60 {
+        return 0;
+    }
+    let i = 0;
+    while i < l fuel 16 {
+        if tlc_env_e[i] != tlc_opt_s[o + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// The switch (gen.tl T0_O_*, in the order of the names in tlc_opt_s) that
+// tlc_env_e[a..b) names, or 0.
+fn tlc_opt_name(a: u64, b: u64) -> u64 {
+    if b <= a || b > 64 || b - a > 8 {
+        return 0;
+    }
+    let o = 20;
+    let k = 0;
+    while k < 9 fuel 9 {
+        if o >= 80 {
+            return 0;
+        }
+        let l = 0;
+        while l < 16 fuel 16 {
+            let x = o + l;
+            if x >= 80 || tlc_opt_s[x] == 0 {
+                break;
+            }
+            l = l + 1;
+        }
+        if l == b - a {
+            let eq = 1;
+            let i = 0;
+            while i < l fuel 16 {
+                let e = a + i;
+                let x = o + i;
+                if e >= 64 || x >= 80 {
+                    return 0;
+                }
+                if tlc_env_e[e] != tlc_opt_s[x] {
+                    eq = 0;
+                }
+                i = i + 1;
+            }
+            if eq {
+                return 1 << k;
+            }
+        }
+        o = o + l + 1;
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn tlc_opt_bad() -> ! {
+    write(2, tlc_opt_m, 0, 111);
+    rt_fatal(2);
+    return 0;
+}
+
+// One name of TL_OPT_OFF's list, tlc_env_e[a..j): its switch off (exit 2
+// when it names none); an empty one is nothing.
+fn tlc_opt_one(a: u64, j: u64) -> u64 {
+    if j <= a {
+        return 0;
+    }
+    let b = tlc_opt_name(a, j);
+    if b == 0 {
+        tlc_opt_bad();
+    }
+    t0_opt_drop(b);
+    return 0;
+}
+
+// The environment entry in tlc_env_e (n bytes, the first 64 kept): when it
+// is TL_OPT= or TL_OPT_OFF= its switches are set (exit 2 when gen does not
+// take the value) and 1, else 0.
+fn tlc_opt_entry(n: u64) -> u64 {
+    if tlc_opt_pre(n, 0, 7) {
+        let v = tlc_lay_val(n, 7);
+        if v == U64_ALL || t0_opt_level(v) == 0 {
+            tlc_opt_bad();
+        }
+        return 1;
+    }
+    if tlc_opt_pre(n, 8, 11) == 0 {
+        return 0;
+    }
+    if n > 64 {
+        tlc_opt_bad();
+    }
+    let a = 11;
+    let j = 11;
+    while j < n && j < 64 fuel 64 {
+        if tlc_env_e[j] == ',' {
+            tlc_opt_one(a, j);
+            a = j + 1;
+        }
+        j = j + 1;
+    }
+    tlc_opt_one(a, n);
     return 1;
 }
 

@@ -50,7 +50,14 @@ var rjc_off: u64;                // RS_SLOTS * RJC_PARTS: its array's offset (re
 var rjc_no: u64;                 // 1: off
 var rjc_ts: [u8; 16];
 var rjc_fb: u64;                 // 14 x 256: the filter's addresses' bloom bits
-var rjc_fb_ok: u64;
+// Built: the filter's bloom bits are made for this filter; Stale: not yet.
+machine RjcFb {
+    Stale, Built;
+    Stale -> Built;
+    Built -> Built;
+    * -> Stale;
+}
+var rjc_fb_ok: RjcFb;
 var rjc_tab: u64;                // scratch: RJC_TABN entries
 var rjc_meta: u64;               // scratch: log addresses and topics
 var rjc_meta_n: u64;
@@ -253,6 +260,11 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
     let need0 = rj_need;
     let ak0 = rj_afterkey;
     let full0 = rj_full;
+    // a guard that fails while the part is written (node/rpc.tl
+    // rpc_internal) keeps nothing, and the enclosing request answers the
+    // error
+    let ierr0 = rpc_ierr;
+    rpc_ierr = 0;
     rj_need = 0;
     rj_afterkey = 0;
     rs_pool_mark();
@@ -260,6 +272,7 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
         rs_pool_release();
         rj_need = need0;
         rj_afterkey = ak0;
+        rpc_ierr = ierr0;
         return 0;
     }
     let cnt = 0;
@@ -295,8 +308,10 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
         cnt = ntx;
     } else {
         if rs_bloom == 0 {
-            rt_fatal(99);               // never: rjc_fill's first test
-            return 0;
+            rs_pool_release();          // never: rjc_fill's first test
+            rj_need = need0;
+            rj_afterkey = ak0;
+            return rpc_internal();
         }
         let i = 0;
         while i < 256 fuel 256 {
@@ -346,6 +361,11 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
         }
     }
     rs_pool_release();
+    if rpc_ierr == 1 {
+        over = 1;
+    } else {
+        rpc_ierr = ierr0;
+    }
     let jn = tp_sub(rj_n, n0);
     let r = 0;
     if rj_full == 0 && over == 0 && rjc_meta_n <= RJC_METAN && cnt <= RJC_TABN && jn <= RJ_CAP && n0 <= RJ_CAP - jn {
@@ -496,10 +516,10 @@ fn rjc_receipts(s: u64) -> u64 {
 // addresses (any block when it names none or more than 14).
 @span(bloom, 256) fn rjc_bloom_may(bloom: u64) -> u64 {
     let fan = rpc_fa_n;
-    if fan == 0 || fan > 14 || rjc_fb == 0 || rpc_f_ok == 0 || rpc_fa == 0 {
+    if fan == 0 || fan > 14 || rjc_fb == 0 || rpc_f_ok == RpcFOk.Unread || rpc_fa == 0 {
         return 1;
     }
-    if rjc_fb_ok == 0 {
+    if rjc_fb_ok == RjcFb.Stale {
         let i = 0;
         while i < fan fuel 14 {
             let d = rjc_fbits(i);
@@ -513,7 +533,7 @@ fn rjc_receipts(s: u64) -> u64 {
             }
             i = i + 1;
         }
-        rjc_fb_ok = 1;
+        rjc_fb_ok = RjcFb.Built;
     }
     let i = 0;
     while i < fan fuel 14 {
@@ -528,7 +548,7 @@ fn rjc_receipts(s: u64) -> u64 {
 // Whether log i of the logs array t (tn bytes) passes the filter (as
 // node/rpc.tl rpc_log_match).
 @total @span(t, tn) fn rjc_log_match(t: u64, tn: u64, i: u64) -> u64 {
-    if i >= RJC_TABN || rpc_f_ok == 0 || rpc_fa == 0 || rpc_ft == 0 {
+    if i >= RJC_TABN || rpc_f_ok == RpcFOk.Unread || rpc_fa == 0 || rpc_ft == 0 {
         return 0;
     }
     let ent = mem_sl(t, tn, RJC_LHDR + i * RJC_LENT, RJC_LENT);
@@ -580,7 +600,7 @@ fn rjc_receipts(s: u64) -> u64 {
 
 // eth_getLogs starts (node/rpc.tl m_logs): the filter changed.
 @total fn rjc_logs_begin() -> u64 {
-    rjc_fb_ok = 0;
+    rjc_fb_ok = RjcFb.Stale;
     return 0;
 }
 
@@ -650,7 +670,7 @@ fn rjc_logs(s: u64) -> u64 {
 // The follower, before forking a generation of read workers: the head's
 // parts, then older blocks' (newest first) while RJC_WARM_NS lasts.
 fn rjc_warm() -> u64 {
-    if rjc_no == 1 || rs_have == 0 || rpc_log_removed == 1 {
+    if rjc_no == 1 || rs_have == RsHave.Empty || rpc_log_removed == 1 {
         return 0;
     }
     rjc_init();

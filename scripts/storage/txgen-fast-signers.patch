@@ -1,5 +1,5 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index e001189..bff9363 100644
+index a74d30c..2c700ec 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -6479,9 +6479,11 @@ dependencies = [
@@ -113,10 +113,10 @@ index 8e9283f..6804fc2 100644
      fn test_derive_single_signer() {
          let def =
 diff --git a/crates/txgen-tempo/src/lib.rs b/crates/txgen-tempo/src/lib.rs
-index fba59e7..df01ccb 100644
+index 8a6ff02..ddebb57 100644
 --- a/crates/txgen-tempo/src/lib.rs
 +++ b/crates/txgen-tempo/src/lib.rs
-@@ -712,7 +712,11 @@ impl NetworkAdapter for TempoAdapter {
+@@ -704,7 +704,11 @@ impl NetworkAdapter for TempoAdapter {
              .connect_http(rpc.parse().wrap_err("invalid RPC URL")?)
              .erased();
  
@@ -129,7 +129,7 @@ index fba59e7..df01ccb 100644
  
          nonce::prefetch_pending_parallel_nonces(&provider, accounts, spec, nonces).await?;
  
-@@ -734,7 +738,11 @@ impl NetworkAdapter for TempoAdapter {
+@@ -726,7 +730,11 @@ impl NetworkAdapter for TempoAdapter {
              .connect_http(rpc.parse().wrap_err("invalid RPC URL")?)
              .erased();
          let (spec, accounts, nonces) = ctx.prefetch_state();
@@ -143,13 +143,13 @@ index fba59e7..df01ccb 100644
          let _ = self.nonce_rpc.set(NonceRpc { provider, pending: false });
  
 diff --git a/crates/txgen-tempo/src/nonce.rs b/crates/txgen-tempo/src/nonce.rs
-index 7a8c1ca..c5df314 100644
+index 6f34156..e8e98df 100644
 --- a/crates/txgen-tempo/src/nonce.rs
 +++ b/crates/txgen-tempo/src/nonce.rs
-@@ -151,6 +151,26 @@ async fn fetch_parallel_lane_nonce<P: Provider<Ethereum>>(
- /// Prefetch only makes sense for nonce keys that are already fixed in the spec.
- /// Generated keys (`uniform`, `choice`, etc.) are resolved per transaction and
- /// cannot be known ahead of time.
+@@ -146,6 +146,26 @@ async fn fetch_parallel_lane_nonce<P: Provider<Ethereum>>(
+     Ok(storage_value.to::<u64>())
+ }
+ 
 +/// Whether any transaction the spec can emit takes a protocol nonce (read with
 +/// `eth_getTransactionCount` per account before generating): any setup step,
 +/// a sequence, or a mix template that is not an expiring-nonce one. A workload
@@ -170,10 +170,10 @@ index 7a8c1ca..c5df314 100644
 +    })
 +}
 +
- fn collect_prefetchable_parallel_nonce_keys(
-     spec: &txgen_core::WorkloadSpec,
-     include_all_templates: bool,
-@@ -332,6 +352,38 @@ mix:
+ /// Collect constant 2D nonce lanes that can be prefetched before generation.
+ ///
+ /// Prefetch only makes sense for nonce keys that are already fixed in the spec:
+@@ -342,6 +362,38 @@ mix:
          }
      }
  

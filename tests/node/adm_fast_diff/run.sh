@@ -67,8 +67,8 @@ OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 fail() { echo "adm_fast_diff: FAIL $*"; exit 1; }
 S=src-tl
-"$TLC" build0 $S/rt.tl $S/sys.tl $S/node/hex.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/crypto/sha256.tl $S/crypto/secp256k1.tl $S/crypto/secp256k1_sign.tl $S/crypto/ecrecover.tl $S/drivers/node_keys.tl -o "$OUT/keys" > /dev/null
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/crypto/sha256.tl $S/crypto/secp256k1.tl $S/crypto/secp256k1_sign.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $S/drivers/adm_sign.tl -o "$OUT/sign" > /dev/null
+"$TLC" build0 $S/rt.tl $S/lib/os.tl $S/sys.tl $S/node/hex.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/crypto/sha256.tl $S/crypto/secp256k1.tl $S/crypto/secp256k1_sign.tl $S/crypto/ecrecover.tl $S/drivers/node_keys.tl -o "$OUT/keys" > /dev/null
+"$TLC" build0 $S/rt.tl $S/lib/os.tl $S/node/hex.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/crypto/sha256.tl $S/crypto/secp256k1.tl $S/crypto/secp256k1_sign.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $S/drivers/adm_sign.tl -o "$OUT/sign" > /dev/null
 DRIVER=$S/drivers/engine_admit.tl sh scripts/node-witness/build-valrpc.sh "$TLC" "$OUT/admit" > "$OUT/build.log" 2>&1 || { tail -5 "$OUT/build.log"; fail build; }
 
 TS=1700000000
@@ -191,8 +191,8 @@ EOF
     CN=$((CN + 1))
     echo "adm_fast_diff: canary $name caught ($fk $st): $(head -n 1 "$OUT/cn.why" | cut -c1-160)"
   }
-  canary t14_root_key T14 base 'if af_t14 == 1 && (tp_if_cc(a20, v)' 'if af_t14 == 2 && (tp_if_cc(a20, v)'
-  canary t15_root_key T15 base 'if af_t14 == 1 && (tp_if_cc(a20, v)' 'if af_t14 == 2 && (tp_if_cc(a20, v)'
+  canary t14_root_key T14 base 'if af_t14 == AfT14.T14 && (tp_if_cc(a20, v)' 'if af_t14 == AfT14.Pre && (tp_if_cc(a20, v)'
+  canary t15_root_key T15 base 'if af_t14 == AfT14.T14 && (tp_if_cc(a20, v)' 'if af_t14 == AfT14.Pre && (tp_if_cc(a20, v)'
   canary fee_plus_one $CF base '    w_from_be(bw, v, 0, 32);\n' '    w_from_be(bw, v, 0, 32);\n    w_set64(bufaddr(af_rk), 1);\n    w_add(bw, bw, bufaddr(af_rk));\n'
   canary gas_minus_one $CF base 'let need = gtx + tok * gzero + HD_EXP_GAS;' 'let need = gtx + tok * gzero + HD_EXP_GAS - 1;'
   canary floor_minus_one $CF base 'floor = gtx + gfloor * tok;' 'floor = wsub(gtx + gfloor * tok, 1);'

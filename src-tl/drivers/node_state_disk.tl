@@ -57,6 +57,12 @@
 //     3 the same, noted first as a seen slot (the canary: under the token
 //     the tables then answer it absent, which check mode must catch); 0
 //     (the default): random.
+//   [anchor] (argument 17): after the load, the store is told the node
+//     anchored to a genesis (an unpinned hash: only the test builds' canary
+//     TL_D3H_GCAN=1 takes it) whose block 0 commits to the loaded state's
+//     root (1) or to that root off by a bit (2: no genesis token may be
+//     minted; node/state_disk3_hot.tl d3h_gen_anchor); 0 (the default):
+//     not told.
 // Same summary line and exit status as node_state_full.
 // The node/iface.tl seam's results (a state backend, the precompile
 // dispatch): node/iface.tl declares them, and a program that links a
@@ -113,6 +119,7 @@ var d_nonce: u64;         // 1: d_nonce_op in a quarter of the blocks
 var d_nk: u64;            // ring slots the dump holds (the pointer's start)
 var d_nwrap: u64;         // argument 12: the pointer wraps at it (0: never)
 var d_nahead: u64;        // argument 13: ring slots read past a nonce op's marks (0: none)
+var d_nanc: u64;          // argument 17: 1 the store told it is anchored at genesis with the head's root, 2 with a root off by a bit
 var d_norph: u64;         // argument 16: 1 the first mark draws the orphan's hash (0x5a repeated)
 var d_nmarks: u64;        // argument 14: marks a nonce op makes (0: the wrap argument's rule)
 var d_nhint: u64;         // argument 15: 0 the index offered, 1 the next one (canary), 2 none
@@ -828,6 +835,7 @@ fn main() -> u64 {
     d_nmarks = d_arg_num(14, 0);
     d_nhint = d_arg_num(15, 0);
     d_norph = d_arg_num(16, 0);
+    d_nanc = d_arg_num(17, 0);
     d_addrs = rt_alloc(D_ADDRB);
     d_gs = rt_alloc(D_GSB);
     prestate_reset();
@@ -881,6 +889,14 @@ fn main() -> u64 {
     prestate_reset();
     let t1 = d_now_us();
     state_root(bufaddr(d_head_root));
+    if d_nanc == 1 || d_nanc == 2 {
+        let gr = bufaddr(d_nb) + 448;
+        st_cp32(gr, bufaddr(d_head_root));
+        if d_nanc == 2 {
+            store8(gr + 31, load8(gr + 31) ^ 1);
+        }
+        state_gen_anchored(bufaddr(d_kempty), gr);
+    }
     let t2 = d_now_us();
     if st_fetch == 0 {
         state_root_full(bufaddr(d_tmp));

@@ -35,8 +35,13 @@
 #     included KILL_AT percent of the transfers, restarted on the same
 #     datadir, journal and mempool file: it resumes at or above its last
 #     finalized height (no finalized block lost or changed), includes every
-#     transfer, and the whole chain verifies as in 2. A pipelined VAL
-#     (PP lines in its log) must defer blocks again after the restart
+#     transfer, and the whole chain verifies as in 2. Its first run is fed
+#     the protocol transfers alone and the restarted one the expiring
+#     transfers, signed after it came back: an expiring transfer fed before
+#     the kill expires 25 s after it was signed, so how many the restart
+#     could still include would depend on how long the restart took (a
+#     loaded 5-vCPU host took 62 s, and the chain held 3400 of 4000). A
+#     pipelined VAL (PP lines in its log) must defer blocks again after the restart
 #     (its last PP line's fresh + pre > 0, once a block after the restart
 #     holds transactions), and execute blocks ahead (P lines with pre=3)
 #     when the pool held more than a block: PIPE_RUN (3) heights in a row
@@ -60,7 +65,9 @@
 #              blocks, x4_blk > 0) or xe_d3 (xe over disk3: built STATE_FILES=xe
 #              XE_COLD=disk3, run as disk3 with TL_XE=1 and TL_SPLITVAL=0,
 #              docs/engine/state_iface.md section 7; its XP lines must show
-#              the kernel ran, xe_tx > 0): VAL's backend (a bundle with
+#              the kernel ran, xe_tx > 0; with TL_XE_TXRH=1 or 2 in
+#              VAL_ENV, that xe_seal.tl's helper answered transactions
+#              roots, txrh > 0): VAL's backend (a bundle with
 #              bin/DATADIR_V2 is disk3; disk2 is retired)
 #   T15        1: every fork the genesis leaves unscheduled at time 0 (T14,
 #              T15), as scripts/storage/load.sh's chain (default 0)
@@ -103,8 +110,13 @@
 #   transfers each), EXP (1000 expiring transfers), CHUNK (150 protocol
 #   transfers a feed step, each with EXP/steps expiring ones), FEED_MS (250),
 #   GAS (300000), PAIRS (20000 dump pairs per block, 2 blocks each of
-#   pathUSD, AlphaUSD and the fee manager), KILL_AT (40: percent included
-#   before step 4's kill), TIMEOUT (180 s per wait), W (work dir, kept with
+#   pathUSD, AlphaUSD and the fee manager), DUMP_DUP (11: every 11th pair's
+#   slot written twice, which Rust tempo's init-from-binary-dump reads to
+#   another state root than tempolang's; 0 writes none, for a chain Rust
+#   replays: tests/xe/cap.sh), KILL_AT (40: percent included
+#   before step 4's kill), RESTART_SLEEP (tests, 0: seconds step 4 waits
+#   between the kill and the restart, as a loaded host's slow restart
+#   would), TIMEOUT (180 s per wait), W (work dir, kept with
 #   KEEP=1 or on failure; default a temp dir), CACHE (built binaries,
 #   default ~/.cache/tl-pipe-devnet), LOCK (tests/node/tlnet/lock.sh's
 #   lock: the localnet's ports 8200 and 8300 are fixed; "-" skips it)
@@ -116,7 +128,7 @@ cd "$R"
 D=$R/tests/node/pipe_devnet
 STEPS=${STEPS:-1 2 3 4}
 ACCOUNTS=${ACCOUNTS:-1000}; PER=${PER:-3}; EXP=${EXP:-1000}; CHUNK=${CHUNK:-150}; FEED_MS=${FEED_MS:-250}
-GAS=${GAS:-300000}; PAIRS=${PAIRS:-20000}; KILL_AT=${KILL_AT:-40}; TIMEOUT=${TIMEOUT:-180}
+GAS=${GAS:-300000}; PAIRS=${PAIRS:-20000}; DUMP_DUP=${DUMP_DUP:-11}; KILL_AT=${KILL_AT:-40}; TIMEOUT=${TIMEOUT:-180}
 SPEC=${SPEC-0}; CANARY=${CANARY:-0}; PIPE_RUN=${PIPE_RUN:-3}; CADENCE=${CADENCE:-400}
 VAL_STATE=${VAL_STATE:-disk3}; FOL_STATE=${FOL_STATE:-full}
 VAL_ENV=${VAL_ENV:-}; FOL_ENV=${FOL_ENV:-}
@@ -160,7 +172,7 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 
 # ---------------------------------------------------------------- binaries
-TLB=$(cat src-tl/rt.tl src-tl/node/hex.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/sha256.tl \
+TLB=$(cat src-tl/rt.tl src-tl/lib/os.tl src-tl/node/hex.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/sha256.tl \
   src-tl/crypto/secp256k1.tl src-tl/crypto/secp256k1_sign.tl src-tl/crypto/ecrecover.tl src-tl/sys.tl src-tl/drivers/node_keys.tl \
   src-tl/drivers/node_load.tl seed/tlc | sha256sum | cut -c1-12)
 one() { # one <out> <files under src-tl>: build0 with the seed compiler (scripts/node-build/bench.sh's)
@@ -169,8 +181,8 @@ one() { # one <out> <files under src-tl>: build0 with the seed compiler (scripts
   for x in "$@"; do cat "src-tl/$x"; printf '\n\034'; done | seed/tlc build0 > "$o.tmp.$$" && chmod +x "$o.tmp.$$" && mv "$o.tmp.$$" "$o"
 }
 KEYS=$CACHE/keys-$TLB; LOAD=$CACHE/load-$TLB
-one "$KEYS" rt.tl sys.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl crypto/ecrecover.tl drivers/node_keys.tl
-one "$LOAD" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl drivers/node_load.tl
+one "$KEYS" rt.tl lib/os.tl sys.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl crypto/ecrecover.tl drivers/node_keys.tl
+one "$LOAD" rt.tl lib/os.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl drivers/node_load.tl
 # the validators' inputs (src-tl, the seed, the build scripts), committed
 # and not, so a commit that changes nothing they read reuses the builds
 TREE=$( { git rev-parse HEAD:src-tl HEAD:seed HEAD:scripts/node-devnet HEAD:scripts/harness; git status --porcelain -- src-tl seed scripts/node-devnet scripts/harness
@@ -211,6 +223,8 @@ XE_X4=0
 XE_VAL=0
 case $VAL_STATE in xe|xe_r3|xe_d3) XE_VAL=1 ;; esac
 [ "$VAL_STATE" = xe_r3 ] && echo " $VAL_ENV " | grep -q ' TL_XE=4 ' && XE_X4=1
+XE_TXRH=0
+[ "$XE_VAL" = 1 ] && echo " $VAL_ENV " | grep -q ' TL_XE_TXRH=[12] ' && XE_TXRH=1
 case $VAL_STATE in xe|xe_r3) VAL_STATE=full ;; esac
 # xe over disk3 runs on disk3's datadir v2, its kernel on (TL_XE=1) and its
 # mempool in the consensus process (TL_SPLITVAL=0: xe's v0 feed takes the
@@ -250,7 +264,9 @@ fi
 if [ -n "${GAS_LIMIT:-}" ]; then
   jq --arg g "$(printf '0x%x' "$GAS_LIMIT")" '.gasLimit = $g' "$G" > "$G.gl" && mv "$G.gl" "$G"
 fi
-python3 -I tests/store/temposb_gen.py "$W/dump.bin" "$P0,$P1,$FE" "$PAIRS" --blocks-per-addr 2 --seed 7 --zero-every 7 --dup-every 11
+dup=; [ "$DUMP_DUP" = 0 ] || dup="--dup-every $DUMP_DUP"
+# shellcheck disable=SC2086
+python3 -I tests/store/temposb_gen.py "$W/dump.bin" "$P0,$P1,$FE" "$PAIRS" --blocks-per-addr 2 --seed 7 --zero-every 7 $dup
 # the canary dump: one value byte off (the first block's sixth pair)
 cp "$W/dump.bin" "$W/dump_bad.bin"
 python3 -I -c 'import sys; f = open(sys.argv[1], "r+b"); f.seek(40 + 64 * 5 + 63); b = f.read(1); f.seek(-1, 1); f.write(bytes([b[0] ^ 1]))' "$W/dump_bad.bin"
@@ -334,14 +350,16 @@ wait_rpc() { # wait_rpc <name> <port>: its RPC up and a block finalized
     sleep 0.2
   done
 }
-# feed <name> <from step> <to step>: steps of CHUNK protocol transfers and
-# EPC expiring ones (signed now, valid 25 s: TIP-1106 allows at most 30)
+# feed <name> <from step> <to step> [expiring]: steps of CHUNK protocol
+# transfers and EPC expiring ones (signed now, valid 25 s: TIP-1106 allows
+# at most 30); expiring 0 feeds none, and a step at or past NCH has no
+# protocol transfers left
 feed() {
-  local mp=$W/$1.mp s=$2 a
+  local mp=$W/$1.mp s=$2 a e=${4:-$EPC}
   while [ "$s" -lt "$3" ]; do
     a=$((s * CHUNK))
-    sed -n "$((a + 1)),$((a + CHUNK))p" "$W/tx.proto" >> "$mp"
-    if [ "$EPC" -gt 0 ]; then
+    [ "$a" -ge "$NPROTO" ] || sed -n "$((a + 1)),$((a + CHUNK))p" "$W/tx.proto" >> "$mp"
+    if [ "$EPC" -gt 0 ] && [ "$e" -gt 0 ]; then
       { echo "C 1337 40000000000 $GAS $(date +%s) $EPC $((NPROTO + s * EPC)) 25 0 0 0 0 1 0 $P0 $P1"; cat "$W/keys"; } |
         "$LOAD" | awk '$1 == "X" { print "T", $4 }' >> "$mp"
     fi
@@ -534,6 +552,16 @@ xe_check() {
     zb=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) if ($i ~ /^x4_blk=/ && substr($i, 8) + 0 > m) m = substr($i, 8) + 0 } END { print m + 0 }' "$W/$1.out")
     [ "$zb" -gt 0 ] && ok "$1: TL_XE=4's sealer sealed $zb blocks" || bad "$1: TL_XE=4's sealer sealed no block (x4_blk 0)"
   fi
+  # TL_XE_TXRH=1 or 2 (src-tl/xe/xe_pipe.tl): xe_seal.tl's helper must have
+  # answered blocks' transactions roots (txrh, cumulative; with 2 each one
+  # compared with L's, exit 75 on a difference), or the root could stay on
+  # L unseen
+  if [ "$XE_TXRH" = 1 ]; then
+    local th tl
+    th=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) if ($i ~ /^txrh=/ && substr($i, 6) + 0 > m) m = substr($i, 6) + 0 } END { print m + 0 }' "$W/$1.out")
+    tl=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) if ($i ~ /^txrh_l=/ && substr($i, 8) + 0 > m) m = substr($i, 8) + 0 } END { print m + 0 }' "$W/$1.out")
+    [ "$th" -gt 0 ] && ok "$1: TL_XE_TXRH's helper answered $th blocks' transactions roots ($tl rooted on L)" || bad "$1: TL_XE_TXRH's helper answered no transactions root (txrh 0, $tl rooted on L)"
+  fi
 }
 # keep_fail_check <name>: with KEEP_FAIL=h, the failed append of block h
 # (node: candidates fail 7, after h's P line: node_propose prints it before
@@ -549,6 +577,30 @@ keep_fail_check() {
     END { print (c > 0), d + 0, fin + 0 }' <(fins "$W/$1.out") "$W/$1.out")
   if [ "$m" = "1 1 1" ]; then ok "$1: the failed append of block $KEEP_FAIL to JOURNAL.cand declined its proposal (fail 96), then $KEEP_FAIL was kept and finalized"
   else bad "$1: KEEP_FAIL=$KEEP_FAIL: failed append seen, its proposal declined, $KEEP_FAIL finalized after: $m (want 1 1 1)"; fi
+}
+# pw_check <name>: with TL_PIPE=1 TL_D3_PW=1 in VAL_ENV (node/pipe.tl's
+# disk3 build-worker provider, node/pipe_d3q.tl) the pipeline's blocks must
+# have been worker jobs (PQ lines, one per job taken); with TL_D3_PWSEL=1 or
+# 2 the worker selected them (PQS lines, node/state_disk3_pws.tl), its pool
+# copy always L's (ckbad=0), and with 2 (shadow) L's own selection at every
+# post the worker's (mismatch=0). Prints the jobs' mean post, job, wait and
+# take us (the validator's critical path per block: post, its wait for the
+# job, take).
+pw_check() {
+  case " $VAL_ENV " in *" TL_PIPE=1 "*) ;; *) return 0 ;; esac
+  case " $VAL_ENV " in *" TL_D3_PW=1 "*) ;; *) return 0 ;; esac
+  local n m last
+  n=$(grep -c '^PQ ' "$W/$1.out" || :)
+  m=$(awk '$1 == "PQ" { k++; for (i = 3; i <= NF; i++) { split($i, a, "="); v[a[1]] += a[2] } }
+    END { if (k) printf "%d jobs, %.0f txs each; mean us: post %.0f, job %.0f, wait %.0f, take %.0f, worker apply %.0f, worker selection %.0f", k, v["n"] / k, v["post_us"] / k, v["job_us"] / k, v["wait_us"] / k, v["take_us"] / k, v["apply_us"] / k, v["wsel_us"] / k }' "$W/$1.out")
+  [ "$n" -gt 0 ] && ok "$1: the build worker built the pipeline's blocks: $m" || bad "$1: no pipelined block was a build worker job (no PQ line)"
+  case " $VAL_ENV " in *" TL_D3_PWSEL=1 "*|*" TL_D3_PWSEL=2 "*) ;; *) return 0 ;; esac
+  last=$(grep '^PQS ' "$W/$1.out" | tail -n 1)
+  [ -n "$last" ] || { bad "$1: TL_D3_PWSEL: no block the worker selected (no PQS line)"; return 0; }
+  echo "$last" | grep -q ' ckbad=0 ' && ok "$1: the worker's pool copy was the validator's at every job ($last)" || bad "$1: the worker's pool copy differed: $last"
+  case " $VAL_ENV " in *" TL_D3_PWSEL=2 "*)
+    echo "$last" | grep -q ' mismatch=0 ' && ok "$1: shadow: the validator's own selection was the worker's at every job" || bad "$1: shadow selections differ: $last" ;;
+  esac
 }
 # ---------------------------------------------------------------- steps
 for s in $STEPS; do case $s in 1|2|3|4) ;; *) die "STEPS: 1 2 3 4" ;; esac; done
@@ -598,7 +650,7 @@ verify_step() { # verify_step <name>: both proofs, over its RPC's chain and over
 if has 1 || has 2; then
   t=$(now_ms)
   echo "== 1. lone validator"
-  if run_lone lone; then collect lone "$VRPC" || :; cadence_check lone; xe_check lone; keep_fail_check lone; fi
+  if run_lone lone; then collect lone "$VRPC" || :; cadence_check lone; xe_check lone; keep_fail_check lone; pw_check lone; fi
   stop lone
   # a pipelined block finalizes from its kept receipts, never executed again
   # (the PP line's rx=: node/voter.tl vt_n_rx)
@@ -651,24 +703,34 @@ if has 4; then
   cp -a --sparse=always "$W/master-$VAL_STATE" "$W/dd-$n"
   start $n "$VAL" "$VAL_STATE" "$W/dd-$n" $VPORT $SK2 "$D/signing.share" "$VRPC" "$VAL_ENV"
   if wait_rpc $n "$VRPC"; then
-    feed $n 0 "$NCH" &
+    # the protocol transfers alone before the kill; the expiring ones after
+    # the restart (above: their 25 s would otherwise run out across it)
+    # one step's expiring transfers too, all included before the kill, so
+    # the restart rebuilds the expiring-nonce ring and seen set over them
+    # (TL_D3H_CHECK) and refuses them when it rereads the mempool file
+    { feed $n 0 1; feed $n 1 "$NCH" 0; } &
     fp=$!
-    want=$((TOTAL * KILL_AT / 100)); end=$(( $(now_ms) + TIMEOUT * 1000 ))
+    want=$((NPROTO * KILL_AT / 100 + EPC)); end=$(( $(now_ms) + TIMEOUT * 1000 ))
     while [ "$(included "$W/$n.out")" -lt "$want" ] && alive $n && [ "$(now_ms)" -lt $end ]; do sleep 0.05; done
     hardkill $n
     k_inc=$(included "$W/$n.out"); k_h=$(fin_h "$W/$n.out"); fins "$W/$n.out" > "$W/kill.fins"
     echo "  SIGKILL (the process group) at height $k_h with $k_inc of $TOTAL transfers included"
     wait "$fp" || :
-    mv "$W/$n.out" "$W/kill.out1"; mv "$W/$n.err" "$W/kill.err1"
+    mv "$W/$n.out" "$W/kill.out1"; mv "$W/$n.err" "$W/kill.err1"; sleep "${RESTART_SLEEP:-0}"
     start $n "$VAL" "$VAL_STATE" "$W/dd-$n" $VPORT $SK2 "$D/signing.share" "$VRPC" "$VAL_ENV"
     if wait_rpc $n "$VRPC"; then
       r_h=$(awk '/^node: caught up to / { print $5 }' "$W/$n.out" | tail -1)
       if [ -n "$r_h" ] && [ "$r_h" -ge "$k_h" ]; then ok "restart: resumed at height $r_h ($k_h finalized before the kill; $(grep -h '^node: from the block store\|^node: caught up' "$W/$n.out" | tr '\n' ' '))"
       else bad "restart: resumed at ${r_h:-?}, below the $k_h finalized before the kill"; fi
-      # what the first run did not include is still in the mempool file
-      # counted over the chain above the kill's last F line: a block the
-      # restart restored from JOURNAL.cand has its P line in the first log
+      # what the first run did not include is still in the mempool file,
+      # and the expiring transfers come now (steps NCH + 1 to 2 NCH - 1: their
+      # own nonce keys, no protocol transfers left), counted over the chain
+      # above the kill's last F line: a block the restart restored from
+      # JOURNAL.cand has its P line in the first log
+      feed $n $((NCH + 1)) $((2 * NCH)) &
+      fp=$!
       if drained $n "$((TOTAL - k_inc))" "$VRPC" "$((k_h + 1))" "$W/kill.out1"; then ok "restart: every transfer included by height $(fin_h "$W/$n.out")"; else bad "restart: not drained"; fi
+      wait "$fp" || :
       pipe_after "$W/kill.out1" "$W/$n.out"
       # TL_XE=3 and 4: the restarted process's first proposal with
       # transactions ran the hot segment (x3_hot > 0, or x3_why counting why

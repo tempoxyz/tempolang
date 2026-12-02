@@ -62,14 +62,14 @@ var rg_nv: u64;
 fn rg_block(s: u64) -> u64 {
     rg_cache_buf();
     if s >= RS_SLOTS {
-        exit(99);
+        return rpc_internal();
     }
     let e = s * RG_EW;
     let rec = rs_rec(s);
     let num = mem_ld64(rec, 10, 0);
     let k = rs_key(rec + 32);
     if rg_cache == 0 {
-        exit(99);                       // never: nd_mmap halts on failure
+        return rpc_internal();          // never: nd_mmap halts on failure
     }
     if mem_ld64(rg_cache, RG_CW, e) == wadd(num, 1) && mem_ld64(rg_cache, RG_CW, e + 1) == k {
         return e;
@@ -117,7 +117,7 @@ fn rg_block(s: u64) -> u64 {
     }
     rs_pool_release();
     if rg_cache == 0 {
-        exit(99);                       // never: set above
+        return rpc_internal();          // never: set above
     }
     if c >= 1 { mem_st64(rg_cache, RG_CW, e + 3, t0); }
     if c >= 2 { mem_st64(rg_cache, RG_CW, e + 4, t1); }
@@ -129,24 +129,31 @@ fn rg_block(s: u64) -> u64 {
 }
 
 // The suggested tip at the head; rg_err = 1 when there is no head.
-var rg_err: u64;
+// NoHead when there is no head to suggest a tip at.
+machine RgErr {
+    Ok, NoHead;
+    Ok -> NoHead;
+    NoHead -> NoHead;
+    * -> Ok;
+}
+var rg_err: RgErr;
 var rg_short: u64;      // the walk reached a block the ring does not hold before RG_BLOCKS (rpc_unav)
 var rg_lshort: u64;     // rg_short of the cached rg_lp
 fn rg_tip() -> u64 {
-    rg_err = 0;
-    if rs_have == 0 {
-        rg_err = 1;
+    rg_err = RgErr.Ok;
+    if rs_have == RsHave.Empty {
+        rg_err = RgErr.NoHead;
         return 0;
     }
     let hs = rs_slot(rs_head);
     if hs == RS_NONE {
-        rg_err = 1;
+        rg_err = RgErr.NoHead;
         return 0;
     }
     let hk = rs_key(rs_rec(hs) + 32);
     if rg_lk != 0 && rg_lk == hk {
         if rg_lshort == 1 {
-            rpc_unav = 1;
+            rpc_unav = RpcUnav.Unav;
         }
         return rg_lp;
     }
@@ -212,14 +219,14 @@ fn rg_tip() -> u64 {
     rg_lk = hk;
     rg_lshort = rg_short;
     if rg_short == 1 {
-        rpc_unav = 1;
+        rpc_unav = RpcUnav.Unav;
     }
     return price;
 }
 
 fn m_gas_price(with_base: u64) -> u64 {
     let tip = rg_tip();
-    if rg_err == 1 {
+    if rg_err == RgErr.NoHead {
         return rpc_fail(1, 32001, rm_rg_nohdr, 24);
     }
     if with_base == 0 {
@@ -239,7 +246,7 @@ fn m_gas_price(with_base: u64) -> u64 {
 }
 
 fn m_blob_base_fee() -> u64 {
-    if rs_have == 0 || rs_slot(rs_head) == RS_NONE {
+    if rs_have == RsHave.Empty || rs_slot(rs_head) == RS_NONE {
         return rpc_fail(1, 32001, rm_rg_nohdr, 24);
     }
     rs_pool_mark();
@@ -266,7 +273,7 @@ fn m_blob_base_fee() -> u64 {
 // Called from rpc_dispatch (node/rpc.tl): 1 when m is one of these
 // methods, its answer's return in rpc_gas_ret.
 var rpc_gas_ret: u64;
-@roots(report) @span(m, mn) fn rpc_gas_dispatch(m: u64, mn: u64) -> u64 {
+@run(report) @input @roots(report) @span(m, mn) fn rpc_gas_dispatch(m: u64, mn: u64) -> u64 {
     if mn > 65536 {
         return 0;                       // no method name here is that long
     }

@@ -51,17 +51,29 @@ var trl_some: [u8; 8] = "Some(";
 const TRL_HALTN = 235;          // trl_halts' bytes: each name and its '|'
 const TRL_OPSN = 1900;
 var trl_off: [Off; 257];
-var trl_ready: u64;
-var trl_nost: u64;              // disableStorage
+// Ready once trl_init has run.
+machine TrlReady {
+    Unset, Ready;
+    Unset -> Ready;
+}
+var trl_ready: TrlReady;
+// NoStorage: disableStorage was asked.
+machine TrlNost {
+    Storage, NoStorage;
+    Storage -> NoStorage;
+    NoStorage -> NoStorage;
+    * -> Storage;
+}
+var trl_nost: TrlNost;
 var trl_wb: [u8; 32];           // a stack word, big-endian
 var trl_kb: [u8; 72];           // a storage key as an object key: 0x, 64 digits, NUL
 var trl_eb: [u8; 64];           // a halting step's "Some(<halt>)"
 
 fn trl_init() -> u64 {
-    if trl_ready == 1 {
+    if trl_ready == TrlReady.Ready {
         return 0;
     }
-    trl_ready = 1;
+    trl_ready = TrlReady.Ready;
     let p = 0;
     let k = 0;
     while k < 256 fuel 256 {
@@ -102,7 +114,7 @@ fn trl_parse(i: u64) -> u64 {
     tr_st_stack = 1;
     tr_st_mem = 0;
     tr_st_rd = 0;
-    trl_nost = 0;
+    trl_nost = TrlNost.Storage;
     if i >= rpc_np || i >= 64 {
         return 0;
     }
@@ -117,7 +129,7 @@ fn trl_parse(i: u64) -> u64 {
     if trl_opt(o, n, rk_disableStack) == 1 { tr_st_stack = 0; }
     if trl_opt(o, n, rk_enableMemory) == 1 { tr_st_mem = 1; }
     if trl_opt(o, n, rk_enableReturnData) == 1 { tr_st_rd = 1; }
-    if trl_opt(o, n, rk_dstorage) == 1 { trl_nost = 1; }
+    if trl_opt(o, n, rk_dstorage) == 1 { trl_nost = TrlNost.NoStorage; }
     return 0;
 }
 
@@ -204,22 +216,22 @@ fn trl_sm_begin(n: u64) -> u64 {
         let c = trl_sm_hc[h];
         if c == 0 {
             let k = trl_sm_nc;
-            if k >= TR_MAXST { rt_fatal(99); return 0; }
+            if k >= TR_MAXST { rpc_internal(); return TR_MAXST; }
             trl_sm_nc = k + 1;
             trl_sm_cstep[k] = step;
             trl_sm_head[k] = 0;
             trl_sm_hc[h] = k + 1;
             return k;
         }
-        if c > TR_MAXST { rt_fatal(99); return 0; }
+        if c > TR_MAXST { rpc_internal(); return TR_MAXST; }
         if mem_eq(trl_s2b(trl_sm_cstep[c - 1], 72, 20), a, 20) == 1 {
             return c - 1;
         }
         h = (h + 1) & trl_sm_mask;
         t = t + 1;
     }
-    rt_fatal(99);
-    return 0;
+    rpc_internal();
+    return TR_MAXST;
 }
 
 // Records step i's change; returns its contract.
@@ -227,7 +239,7 @@ fn trl_sm_put(i: u64) -> u64 {
     let ad = trl_s2b(i, 72, 20);
     let k = trl_s2b(i, 8, 32);
     let c = trl_sm_contract(ad, i);
-    if c >= TR_MAXST { rt_fatal(99); return 0; }
+    if c >= TR_MAXST { return TR_MAXST; }
     let h = (trl_sm_hash_a(ad) ^ trl_sm_hash_k(k)) & trl_sm_mask;
     let t = 0;
     while t < TRL_SMH fuel TRL_SMH {
@@ -235,7 +247,7 @@ fn trl_sm_put(i: u64) -> u64 {
         if e == 0 {
             break;
         }
-        if e > TR_MAXST { rt_fatal(99); return 0; }
+        if e > TR_MAXST { rpc_internal(); return TR_MAXST; }
         let s = trl_sm_step[e - 1];
         if mem_eq(trl_s2b(s, 8, 32), k, 32) == 1 && mem_eq(trl_s2b(s, 72, 20), ad, 20) == 1 {
             trl_sm_last[e - 1] = i;   // a later change of the same key
@@ -245,7 +257,7 @@ fn trl_sm_put(i: u64) -> u64 {
         t = t + 1;
     }
     let n = trl_sm_ne;
-    if n >= TR_MAXST { rt_fatal(99); return 0; }
+    if n >= TR_MAXST { rpc_internal(); return TR_MAXST; }
     trl_sm_ne = n + 1;
     trl_sm_h[h] = n + 1;
     trl_sm_step[n] = i;
@@ -273,7 +285,7 @@ fn trl_sm_put(i: u64) -> u64 {
 
 fn trl_storage(i: u64) -> u64 {
     let c = trl_sm_put(i);
-    if c >= TR_MAXST { rt_fatal(99); return 0; }
+    if c >= TR_MAXST { return rpc_internal(); }
     rj_key(rk_storage);
     rj_obj();
     let q = trl_sm_head[c];
@@ -339,7 +351,7 @@ fn trl_return_value() -> u64 {
         return rj_hex(bufaddr(trl_wb), 0);
     }
     let n = tr_fw(f, TRF_OUTN / 8);
-    if n > TR_HEAP { rt_fatal(99); return 0; }
+    if n > TR_HEAP { return rpc_internal(); }
     return rj_hex(trl_heap(tr_fw(f, TRF_OUT / 8), n), n);
 }
 
@@ -400,7 +412,7 @@ fn trf_struct() -> u64 {
     rj_key(rk_structLogs);
     rj_arr();
     let n = tr_nst;
-    if trl_nost == 0 {
+    if trl_nost == TrlNost.Storage {
         trl_sm_begin(n);
     }
     if tr_batch == 1 {
@@ -458,7 +470,7 @@ fn trf_struct() -> u64 {
             }
             rj_end_arr();
         }
-        if trl_nost == 0 && trl_change(i) == 1 {
+        if trl_nost == TrlNost.Storage && trl_change(i) == 1 {
             trl_storage(i);
         }
         let rf = tr_s1(i, 5);

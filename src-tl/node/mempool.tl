@@ -13,11 +13,12 @@
 // block; a block only verified, proposed or on a proposal's path may still
 // be nullified, so its transactions stay, and the builder skips them while
 // such a block is the parent's ancestor), after MP_STRIKES builds it failed
-// in, or after MP_TTL_MS. When the ring's positions are full, the oldest
-// entry makes room only when it is older than MP_HOLD_MS (a straggler);
-// else, while fewer than MP_N entries are live, the oldest live entries
-// move to the tail past the holes (mp_compact), and only a ring of MP_N
-// live entries refuses the newcomer (mp_add). The hashes of the last MP_INC
+// in, at its valid_before when it is a Tempo transaction (0x76) that has
+// one (mp_vb_expire), or after MP_TTL_MS. When the ring's positions are
+// full, the oldest entry makes room only when it is older than
+// MP_HOLD_MS (a straggler); else, while fewer than MP_N entries are live,
+// the oldest live entries move to the tail past the holes (mp_compact),
+// and only a ring of MP_N live entries refuses the newcomer (mp_add). The hashes of the last MP_INC
 // transactions seen in blocks are kept, so one that reaches the mempool
 // after its block (the feed lags the pool) is refused at once. A
 // duplicate of a live entry is refused too.
@@ -61,9 +62,21 @@ const MP_RC = 9;
 const MP_RCL = 8;                   // the last class: 512 << MP_RCL is MP_MAXTX
 var mp_rb: [u64; MP_RC];
 
-var mp_ready: u64;
+machine MpReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var mp_ready: MpReady;
 var mp_fd: u64;                   // 0: no source
-var mp_on: u64;                   // 1: blocks are watched (mp_open, mp_enable)
+// Off: applied blocks are not watched; On: mp_open or mp_enable watches them (node_build's selector turns it Off).
+machine MpWatch {
+    Off, On;
+    Off -> On;
+    On -> On;
+    * -> Off;
+}
+var mp_on: MpWatch;
 const MP_SLOT = 512;               // a slot's own buffer (mp_init's slab)
 var mp_raw: [u64; MP_N];
 var mp_cap: [u64; MP_N];
@@ -83,7 +96,14 @@ var mp_hk: u64;                   // the tables' key (nd_random64 at mp_init)
 @keyed(mp_hk) var mp_incx: [u64; MP_INCXN];     // included keys, 0 empty
 var mp_lb: u64;
 var mp_ll: u64;
-var mp_skip: u64;                 // dropping the rest of an overlong line
+// Drop while the rest of an overlong line is dropped, up to its newline; Keep otherwise.
+machine MpSkip {
+    Keep, Drop;
+    Keep -> Drop;
+    Drop -> Drop;
+    * -> Keep;
+}
+var mp_skip: MpSkip;
 var mp_tx: u64;                   // MP_MAXTX scratch
 var mp_hh: u64;                   // 32 scratch
 var mp_hh_pre: u64;               // mp_add's hash when the caller has it (32), else 0
@@ -105,6 +125,8 @@ var mp_n_bad: u64;                // refused: not hex, empty, too large, or not 
 var mp_n_seen: u64;               // dropped: a block included it
 var mp_n_strike: u64;             // dropped: failed MP_STRIKES builds
 var mp_n_old: u64;                // dropped: older than MP_TTL_MS
+var mp_n_vb: u64;                 // dropped: a 0x76 transaction past its valid_before (mp_vb_expire;
+                                  // not a loss for pl_sink_lost: the pool's copy expired too)
 var mp_n_full: u64;               // dropped: the ring was full, the oldest past MP_HOLD_MS
 var mp_n_refuse: u64;             // refused: the ring was full of entries younger than that
 // Compaction (mp_compact, W4): a full ring of positions with holes (live
@@ -114,7 +136,54 @@ var mp_n_refuse: u64;             // refused: the ring was full of entries young
 const MP_CMP_MAX = 4096;          // entries one admission may move
 var mp_n_compact: u64;            // entries moved to the tail
 var mp_cmp_k: [u8; 16] = "TL_MP_COMPACT=";
-var mp_cmp_on: u64;               // 0 not read yet, 1 off, 2 on
+// Compaction's switch, read once on first use: Unread, then Off, or On when its env flag is set.
+machine MpCmp {
+    Unread, Off, On;
+    Unread -> Off;
+    Off -> On;
+}
+var mp_cmp_on: MpCmp;
+// The ring's occupancy hold (TL_MP_OCC_HOLD=1, off by default): at
+// MP_OCC_LIM live entries the feed's next lines wait in the file
+// (mp_poll), and the RPC holds (node/val_rpc.tl vr_hold_tick, from the
+// consensus process's mp_live on spv's shared words, VRH_C_OCC), so a
+// burst stops at the ring's real limit instead of filling it: a full ring
+// refuses newcomers (mp_add), and each refused transaction strands its
+// sender's later nonces until MP_TTL_MS (pipe_devnet at PER=300
+// CHUNK=24000, a 96k tx/s feed: 16-34k refused, 35-90k aged out). MP_N
+// less two RPC holds' worth (node/val_rpc.tl VR_HOLD): the blocks in
+// flight and the build's selection stay in the ring until finalized.
+const MP_OCC_LIM = 65536;
+machine MpOcc {
+    Unread, Off, On;
+    Unread -> Off;
+    Off -> On;
+}
+var mp_occ_on: MpOcc;
+var mp_occ_k: [u8; 16] = "TL_MP_OCC_HOLD=";
+var mp_n_occ: u64;                // mp_poll calls that left lines in the feed (the ring at MP_OCC_LIM)
+
+// 1 when TL_MP_OCC_HOLD=1 (read once).
+fn mp_occ() -> u64 {
+    if mp_occ_on == MpOcc.Unread {
+        mp_occ_on = MpOcc.Off;
+        if mp_env_flag_d(bufaddr(mp_occ_k), 15, 0) != 0 {
+            mp_occ_on = MpOcc.On;
+        }
+    }
+    if mp_occ_on == MpOcc.On {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when the occupancy hold holds: on, and mp_live at MP_OCC_LIM.
+fn mp_occ_full() -> u64 {
+    if mp_occ() == 1 && mp_live >= MP_OCC_LIM {
+        return 1;
+    }
+    return 0;
+}
 
 // The table index a key starts its probe at: keyed, so it is not a fixed
 // function of the key's bytes.
@@ -273,7 +342,7 @@ var mp_cmp_on: u64;               // 0 not read yet, 1 off, 2 on
 }
 
 @once fn mp_init() -> u64 {
-    if mp_ready == 1 {
+    if mp_ready == MpReady.Ready {
         return 0;
     }
     mp_hk = nd_random64();
@@ -297,7 +366,7 @@ var mp_cmp_on: u64;               // 0 not read yet, 1 off, 2 on
         mp_rb[k] = mp_rb_map(MP_N * (512 << k));
         k = k + 1;
     }
-    mp_ready = 1;
+    mp_ready = MpReady.Ready;
     return 0;
 }
 
@@ -339,7 +408,7 @@ fn mp_touch() -> u64 {
         return 0;
     }
     mp_fd = fd;
-    mp_on = 1;
+    mp_on = MpWatch.On;
     return 1;
 }
 
@@ -350,7 +419,7 @@ fn mp_touch() -> u64 {
 // Watches applied blocks (mp_seen) without a source: drivers that mp_add.
 fn mp_enable() -> u64 {
     mp_init();
-    mp_on = 1;
+    mp_on = MpWatch.On;
     return 0;
 }
 
@@ -410,6 +479,7 @@ fn mp_drop(s: u64) -> u64 {
         }
         mp_live = lv - 1;
         mp_ix_del(s);
+        mp_vb_unlink(s);
     }
     let h = mp_head;
     let t = mp_tail;
@@ -434,14 +504,14 @@ fn mp_drop(s: u64) -> u64 {
 // mp_head then steps past the holes behind it. Up to MP_CMP_MAX moves; 1
 // when a position is free after.
 fn mp_compact() -> u64 {
-    if mp_cmp_on == 0 {
-        mp_cmp_on = 1;
+    if mp_cmp_on == MpCmp.Unread {
+        mp_cmp_on = MpCmp.Off;
         if mp_env_flag(bufaddr(mp_cmp_k), 14) != 0 {
-            mp_cmp_on = 2;
+            mp_cmp_on = MpCmp.On;
         }
     }
     let k = 0;
-    while k < MP_CMP_MAX && mp_cmp_on == 2 fuel MP_CMP_MAX {
+    while k < MP_CMP_MAX && mp_cmp_on == MpCmp.On fuel MP_CMP_MAX {
         let hd = mp_head;
         let tl = mp_tail;
         if hd > tl || tl >= MP_NONE - 1 {
@@ -640,6 +710,7 @@ sealed MpIn = mp_add;
     mp_h64[s] = load64(hh);
     mem_copy(mp_hash_of(s), hh, 32);
     mp_ix_put(s);
+    mp_vb_link(s, mp_vb_of(mp_raw_of(s, n), n));
     let lv = mp_live;
     if lv >= MP_NONE {
         rt_fatal(99);                       // where the old increment trapped
@@ -795,9 +866,11 @@ fn mp_line(a: u64, b: u64) -> u64 {
 }
 
 // Drops entries past MP_TTL_MS (now: ms). Entries arrive in time order,
-// so only the oldest live ones can be past it.
+// so only the oldest live ones can be past it. Then those past their
+// valid_before (mp_vb_expire).
 fn mp_expire(now: u64) -> u64 {
     mp_now = now;
+    mp_vb_expire(now);
     let c = 0;
     let brk = 0;
     while c < MP_N && mp_head < mp_tail fuel MP_N {
@@ -828,6 +901,187 @@ fn mp_expire(now: u64) -> u64 {
     if brk == 0 && c == MP_N && mp_head < mp_tail {
         rt_fatal(97);                       // where the old loop ran out of fuel
     }
+    return 0;
+}
+
+// ---- valid_before ----
+// A Tempo transaction (0x76) whose valid_before (seconds) has passed can
+// never be included again, but the ring dropped one only at MP_TTL_MS
+// (and mp_expire runs only with a feed open), or when a build's selection
+// reached it (propose.tl pr_try). Under overload the backlog filled with
+// expired ones, which still counted in the RPC hold's waiting count
+// (vr_hold.tl: mp_live less the unfinalized blocks' transactions and the
+// build's), so the hold stopped every send while each block struck and
+// executed them again. The field is read at mp_add (mp_vb_of: nine RLP
+// headers, a 0x76 transaction only), not at classification: a validator
+// proposing through xe's pipeline classifies no entry ahead of a build
+// (propose.tl pr_cls_skip), and a backlog's tail is never classified.
+//
+// Entries are not ordered by valid_before, so they hang on a wheel of
+// MP_VBW one-second buckets, doubly linked through mp_vbn / mp_vbp so that
+// mp_drop unlinks one in O(1) whatever drops it (a free slot is never on
+// the wheel). An entry's bucket is its valid_before mod MP_VBW, clamped to
+// the seconds not walked yet (mp_vbs .. mp_vbs + MP_VBW - 1). mp_vb_expire
+// walks the buckets of the seconds from mp_vbs to now: an entry at or past
+// its valid_before is dropped (mp_drop: the hash index, mp_live and the
+// head as for any drop), a later one (clamped, or a lap ahead) moves to
+// the bucket of min(valid_before, the walked second + MP_VBW - 1), past
+// now unless now is that second. Cost per call, bounded whatever the pool
+// holds: one bucket per second elapsed since the last call, at most MP_VBW
+// (a jump of the clock walks each bucket once), and at most MP_VB_MAX
+// entries visited, the rest left to the next call (mp_vbs stays at the
+// unfinished second); a second call in the same second is one compare.
+//
+// An entry an unfinalized block holds (pr_held.tl) is dropped at its
+// valid_before as mp_expire drops one at MP_TTL_MS and pr_try at its
+// valid_before: that block's finalization (mp_seen) finds it gone, as
+// after either of those, and no later block can include it. Until then
+// the hold's bw counts it once less (its block's count still has it).
+const MP_VBW = 512;               // buckets (seconds, a power of two): past the 300 s window
+const MP_VB_MAX = 4096;           // entries one mp_vb_expire visits
+var mp_vb: [u64; MP_N];           // slot's valid_before (s), 0 none
+var mp_vbk: [u64; MP_N];          // its bucket + 1 while on the wheel, 0 off it
+var mp_vbn: [u64; MP_N];          // the next slot + 1 in its bucket, 0 none
+var mp_vbp: [u64; MP_N];          // the previous slot + 1, 0 the bucket's first
+var mp_vbh: [u64; MP_VBW];        // a bucket's first slot + 1, 0 empty
+var mp_vbs: u64;                  // the next second to walk (0: none walked yet)
+
+// A 0x76 transaction's valid_before (seconds) from its EIP-2718 bytes: its
+// list's field 8 (node/tempo.tl S_TEMPO); 0 for none, another type, or
+// bytes that do not parse (then MP_TTL_MS and the build drop it as before).
+@span(p, n) fn mp_vb_of(p: u64, n: u64) -> u64 {
+    if n < 2 || load8(p) != 0x76 {
+        return 0;
+    }
+    let e0 = wadd(p, n);
+    if rlp_list(p + 1, e0) != 0 {
+        return 0;
+    }
+    let o = rd_off;
+    let e = rd_end;
+    let i = 0;
+    while i < 8 fuel 8 {
+        if rlp_hdr(o, e) != 0 {
+            return 0;
+        }
+        o = rd_end;
+        i = i + 1;
+    }
+    if rlp_u64(o, e) != 0 {
+        return 0;
+    }
+    return rd_val;
+}
+
+// Slot s (live) with valid_before vb onto the wheel (none for 0): its
+// bucket's first. The guards below never fire (a free slot is off the
+// wheel: mp_drop) and halt nothing: a bad link only leaves an entry to
+// MP_TTL_MS and the build, as before this wheel.
+fn mp_vb_link(s: u64, vb: u64) -> u64 {
+    if s >= MP_N {
+        return 0;
+    }
+    if mp_vbk[s] != 0 {
+        mp_vb_unlink(s);
+    }
+    mp_vb[s] = vb;
+    if vb == 0 {
+        return 0;
+    }
+    let lo = mp_vbs;
+    let hi = wadd(lo, MP_VBW - 1);
+    let k = vb;
+    if k < lo {
+        k = lo;
+    }
+    if k > hi {
+        k = hi;
+    }
+    let b = k & (MP_VBW - 1);
+    let f = mp_vbh[b];
+    if f > MP_N {
+        return 0;
+    }
+    mp_vbn[s] = f;
+    mp_vbp[s] = 0;
+    if f != 0 {
+        mp_vbp[f - 1] = s + 1;
+    }
+    mp_vbh[b] = s + 1;
+    mp_vbk[s] = b + 1;
+    return 0;
+}
+
+// Slot s off the wheel (mp_drop's, for any drop), if it is on it.
+fn mp_vb_unlink(s: u64) -> u64 {
+    if s >= MP_N {
+        return 0;
+    }
+    let k = mp_vbk[s];
+    if k == 0 {
+        return 0;
+    }
+    let nx = mp_vbn[s];
+    let pv = mp_vbp[s];
+    if k > MP_VBW || nx > MP_N || pv > MP_N {
+        return 0;                           // never: links hold a slot + 1, a bucket + 1
+    }
+    if pv == 0 {
+        mp_vbh[k - 1] = nx;
+    } else {
+        mp_vbn[pv - 1] = nx;
+    }
+    if nx != 0 {
+        mp_vbp[nx - 1] = pv;
+    }
+    mp_vbk[s] = 0;
+    mp_vbn[s] = 0;
+    mp_vbp[s] = 0;
+    mp_vb[s] = 0;
+    return 0;
+}
+
+// Drops the entries whose valid_before is at or before now (ms): the wheel's
+// buckets of the seconds since the last call (see above for the bound).
+fn mp_vb_expire(now: u64) -> u64 {
+    let ns = now / 1000;
+    let c = mp_vbs;
+    if c > ns {
+        return 0;                           // this second walked (or the clock went back)
+    }
+    if ns - c >= MP_VBW {
+        c = wsub(ns, MP_VBW - 1);           // a jump: each bucket once (ns >= MP_VBW)
+    }
+    let v = 0;
+    let k = 0;
+    while c <= ns && k < MP_VBW fuel MP_VBW {
+        k = k + 1;
+        mp_vbs = c;                         // mp_vb_link's lowest second
+        let b = c & (MP_VBW - 1);
+        while v < MP_VB_MAX && mp_vbh[b] != 0 fuel MP_VB_MAX {
+            v = v + 1;
+            let f = mp_vbh[b];
+            if f == 0 || f > MP_N {
+                return 0;                   // never: the loop's test, a slot + 1
+            }
+            let s = f - 1;
+            let vb = mp_vb[s];
+            if mp_st[s] == MpState.Free {
+                mp_vb_unlink(s);            // never: a free slot is off the wheel (mp_drop)
+            } else if vb <= ns {
+                mp_n_vb = wadd(mp_n_vb, 1);
+                mp_drop(s);                 // unlinks it
+            } else {
+                mp_vb_unlink(s);
+                mp_vb_link(s, vb);          // a later bucket than b
+            }
+        }
+        if mp_vbh[b] != 0 {
+            return 0;                       // MP_VB_MAX visited: second c again next call
+        }
+        c = c + 1;
+    }
+    mp_vbs = c;
     return 0;
 }
 
@@ -864,6 +1118,11 @@ fn mp_lb_keep(st: u64, ll: u64) -> u64 {
 const MP_PQ = 65536;
 @insns(500000000000000000) @tick(500000000000000000) fn mp_poll(now: u64) -> u64 {
     mp_now = now;
+    // with no feed too (the RPC-fed validator's case: mp_fd 0), so the
+    // TTL and valid_before (mp_expire runs mp_vb_expire) run there:
+    // before, the return below came first and an entry no block took
+    // lived until the ring needed its position
+    mp_expire(now);
     if mp_fd == 0 {
         return 0;
     }
@@ -890,17 +1149,21 @@ const MP_PQ = 65536;
             i = i + 1;
         }
         if i < ll {
-            if mp_skip == 0 {
+            if mp_skip == MpSkip.Keep && mp_occ_full() == 1 {
+                mp_n_occ = wadd(mp_n_occ, 1);
+                break;                      // the ring at MP_OCC_LIM: this line and the rest wait
+            }
+            if mp_skip == MpSkip.Keep {
                 added = wadd(added, mp_line(st, i));
             }
-            mp_skip = 0;
+            mp_skip = MpSkip.Keep;
             st = i + 1;
             sc = st;
             continue;
         }
         // no whole line: keep the partial last one at the front, then read
         if st == 0 && ll == MP_LB {
-            mp_skip = 1;            // overlong: drop it up to its newline
+            mp_skip = MpSkip.Drop;            // overlong: drop it up to its newline
             mp_n_bad = wadd(mp_n_bad, 1);
             ll = 0;
         } else {
@@ -916,31 +1179,64 @@ const MP_PQ = 65536;
     }
     // the steps ran out with lines left: they wait at the front
     mp_ll = mp_lb_keep(st, ll);
-    mp_expire(now);
+    mp_expire(now);                 // again: the entries the feed just added
     return added;
 }
 
 // The hashes of the transactions of the decoded block in pool slot blk,
-// into mp_hx (mp_hxp(k): transaction k's); their count. Up to MP_HXB at a
-// time, keccak256_many hashes their EIP-2718 bytes together (eight at once
-// on AVX-512): the bytes each came as (codec.tl dec_tx_raw), else its
-// encoding in enc's buffer. Kept for the block mp_hx_for named
-// last: the same block's next mp_txh hashes nothing, so a block's
-// verification (voter.tl vt_mempool_hints) and its finalization (mp_seen)
-// hash its transactions once between them.
+// into mp_hx's current slot (mp_hxp(k): transaction k's); their count. Up
+// to MP_HXB at a time, keccak256_many hashes their EIP-2718 bytes together
+// (eight at once on AVX-512): the bytes each came as (codec.tl
+// dec_tx_raw), else its encoding in enc's buffer. Kept for the block
+// mp_hx_for named: the same block's next mp_txh hashes nothing, so a
+// block's verification (voter.tl vt_mempool_hints) and its finalization
+// (mp_seen) hash its transactions once between them.
+//
+// mp_hx is a ring of MP_HXR slots keyed by block digest, so the hashes kept
+// for a block (its verification's, or its seal's: node/pr_hx.tl
+// pr_hx_seal, xe/xe_pipe.tl xe_seal_keep, node/pipe.tl pp_hx_arm) survive
+// the next blocks' until its finalization takes them (mp_seen_kept, which
+// frees the slot): a proposer that seals block N+1 before N finalizes no
+// longer loses N's hashes, and N's finalization no longer decodes the
+// block and hashes every transaction again. A writer takes a free slot
+// (mp_hx_open), else the oldest; mp_hxp reads the current slot (the last
+// opened or found).
 const MP_HXN = 65536;             // node/import.tl's IMP_MAX_TX: a larger block halts (97)
 const MP_HXB = 256;               // a keccak256_many batch
-const MP_HXBYTES = 2097152;       // MP_HXN * 32
-var mp_hx: [u8; MP_HXBYTES];
-var mp_hx_n: u64;                 // hashes in mp_hx
-var mp_hx_ok: u64;                // 1: mp_hx holds block mp_hx_d's
-var mp_hx_d: [u8; 32];
+const MP_HXBYTES = 2097152;       // MP_HXN * 32: a slot
+const MP_HXR = 8;                 // slots
+const MP_HXALL = 16777216;        // MP_HXR * MP_HXBYTES
+var mp_hx: [u8; MP_HXALL];
+var mp_hx_c: u64;                 // the current slot (below MP_HXR)
+var mp_hx_next: u64;              // the next slot to take when none is free
+var mp_hx_n: [u64; 8];            // hashes in slot i
+// Held: mp_hx holds block mp_hx_d's transaction hashes; Stale: it does not.
+machine MpHx {
+    Stale, Held;
+    Stale -> Held;
+    Held -> Held;
+    * -> Stale;
+}
+var mp_hx_ok: [MpHx; 8];           // 1: slot i holds block mp_hx_d[i]'s
+var mp_hx_d: [u8; 256];           // MP_HXR * 32
 var mp_hx_key: [u8; 32];          // the block the next mp_txh is for, when mp_hx_kon
 var mp_hx_kon: u64;
 var mp_hx_src: [u8; 2048];       // MP_HXB words each: keccak256_many's arrays
 var mp_hx_len: [u8; 2048];
 var mp_hx_dst: [u8; 2048];
 var mp_n_hxhit: u64;              // mp_txh calls that found their block's hashes kept
+// Pooled marks (xe/xe_pipe.tl xe_seal_keep over admission): when
+// mp_hx_pon[i] is 1, bit k of slot i's 1024 words in mp_hx_pm is set for
+// transaction k when it came from this process's mempool, and finalization
+// (mp_seen_n) takes only those out of it; the others never entered it.
+var mp_hx_pm: [u64; 8192];        // MP_HXR * MP_HXN / 64
+// Whether slot i's mempool marks (mp_hx_pm) are set.
+enum MpPon {
+    Off,
+    On,
+}
+var mp_hx_pon: [MpPon; 8];
+var mp_n_hxskip: u64;             // kept hashes finalization left alone (not pooled)
 
 // The next mp_txh is for the block with hash d32 (its hashes are kept for it).
 @span(d32, 32) fn mp_hx_for(d32: u64) -> u64 {
@@ -949,20 +1245,127 @@ var mp_n_hxhit: u64;              // mp_txh calls that found their block's hashe
     return 0;
 }
 
-// mp_hx set to the block with hash d32's n transaction hashes, as a
-// mp_txh for it would leave it, once the caller copied them in
-// (node/voter.tl vt_vs_hx_use: the bank its arrival hashed them into).
-@span(d32, 32) @pre(n <= MP_HXN) fn mp_hx_set(d32: u64, n: u64) -> u64 {
-    mp_hx_n = n;
-    mem_copy(bufaddr(mp_hx_d), d32, 32);
-    mp_hx_ok = 1;
-    mp_hx_kon = 0;
+// Transaction k's hash in mp_hx's current slot.
+@span(return, 32) @pre(k < MP_HXN) fn mp_hxp(k: u64) -> u64 {
+    return mem_sl(bufaddr(mp_hx), MP_HXALL, (mp_hx_c & 7) * MP_HXBYTES + 32 * k, 32);
+}
+
+// The current slot's first b bytes (b <= MP_HXBYTES), to write.
+@span(return, b) @pre(b <= MP_HXBYTES) fn mp_hxw(b: u64) -> u64 {
+    return mem_sl(bufaddr(mp_hx), MP_HXALL, (mp_hx_c & 7) * MP_HXBYTES, b);
+}
+
+// The slot keeping block d32's hashes, else MP_HXR.
+@span(d32, 32) fn mp_hx_find(d32: u64) -> u64 {
+    let i = 0;
+    while i < MP_HXR fuel MP_HXR {
+        if mp_hx_ok[i] == MpHx.Held && mem_eq(mem_sl(bufaddr(mp_hx_d), 256, 32 * i, 32), d32, 32) == 1 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return MP_HXR;
+}
+
+// 1 (and the slot current) when block d32's hashes are kept.
+@span(d32, 32) fn mp_hx_use(d32: u64) -> u64 {
+    let i = mp_hx_find(d32);
+    if i >= MP_HXR {
+        return 0;
+    }
+    mp_hx_c = i;
+    return 1;
+}
+
+// A slot to write a block's hashes into, made current and not yet keyed:
+// a free one, else the oldest taken.
+fn mp_hx_open() -> u64 {
+    let i = 0;
+    let s = mp_hx_next & 7;
+    while i < MP_HXR fuel MP_HXR {
+        let t = (mp_hx_next + i) & 7;
+        if mp_hx_ok[t] == MpHx.Stale {
+            s = t;
+            break;
+        }
+        i = i + 1;
+    }
+    mp_hx_ok[s] = MpHx.Stale;
+    mp_hx_n[s] = 0;
+    mp_hx_pon[s] = MpPon.Off;
+    mp_hx_c = s;
+    mp_hx_next = (s + 1) & 7;
+    return s;
+}
+
+// The current slot's transactions 0..n-1 marked pooled (p = 1) or not, by
+// whole words: mp_hx_pmark sets the pooled ones' bits after.
+fn mp_hx_pclear(n: u64) -> u64 {
+    let c = mp_hx_c & 7;
+    let w = 0;
+    while w < 1024 && w * 64 < n fuel 1024 {
+        mp_hx_pm[(c * 1024 + w) & 8191] = 0;
+        w = w + 1;
+    }
+    mp_hx_pon[c] = MpPon.On;
     return 0;
 }
 
-// Transaction k's hash in mp_hx.
-@span(return, 32) @pre(k < MP_HXN) fn mp_hxp(k: u64) -> u64 {
-    return mem_sl(bufaddr(mp_hx), MP_HXBYTES, 32 * k, 32);
+// Transaction k of the current slot came from this process's mempool.
+@pre(k < MP_HXN) fn mp_hx_pmark(k: u64) -> u64 {
+    let i = (mp_hx_c & 7) * 1024 + k / 64;
+    mp_hx_pm[i & 8191] = mp_hx_pm[i & 8191] | (1 << (k % 64));
+    return 0;
+}
+
+// 1 when finalization takes transaction k of the current slot out of the
+// mempool: every one unless the slot's seal marked which were pooled.
+@pre(k < MP_HXN) fn mp_hx_pooled(k: u64) -> u64 {
+    let c = mp_hx_c & 7;
+    if mp_hx_pon[c] == MpPon.Off {
+        return 1;
+    }
+    return (mp_hx_pm[(c * 1024 + k / 64) & 8191] >> (k % 64)) & 1;
+}
+
+// Block d32's kept hashes are no longer wanted (its finalization and the
+// JSON-RPC's store, node/val_rpc.tl rs_hx_has, took them): its slot is
+// free again.
+@span(d32, 32) fn mp_hx_free(d32: u64) -> u64 {
+    let i = mp_hx_find(d32);
+    if i < MP_HXR {
+        mp_hx_ok[i] = MpHx.Stale;
+    }
+    return 0;
+}
+
+// Transaction k's hash in slot i (mp_hx_find's).
+@span(return, 32) @pre(k < MP_HXN) fn mp_hxsp(i: u64, k: u64) -> u64 {
+    return mem_sl(bufaddr(mp_hx), MP_HXALL, (i & 7) * MP_HXBYTES + 32 * k, 32);
+}
+
+// The current slot holds n hashes, kept for block d32 (another slot
+// keeping d32 is freed).
+@span(d32, 32) fn mp_hx_close(d32: u64, n: u64) -> u64 {
+    let c = mp_hx_c & 7;
+    let o = mp_hx_find(d32);
+    if o < MP_HXR && o != c {
+        mp_hx_ok[o] = MpHx.Stale;
+    }
+    mp_hx_n[c] = n;
+    mem_copy(mem_sl(bufaddr(mp_hx_d), 256, 32 * c, 32), d32, 32);
+    mp_hx_ok[c] = MpHx.Held;
+    return 0;
+}
+
+// The current slot keyed to the block with hash d32's n transaction
+// hashes, as a mp_txh for it would leave it, once the caller opened it
+// (mp_hx_open) and copied them in (node/voter.tl vt_vs_hx_use: the bank
+// its arrival hashed them into).
+@span(d32, 32) @pre(n <= MP_HXN) fn mp_hx_set(d32: u64, n: u64) -> u64 {
+    mp_hx_close(d32, n);
+    mp_hx_kon = 0;
+    return 0;
 }
 
 // keccak256_many over the first m entries of mp_hx_src / mp_hx_len /
@@ -994,11 +1397,15 @@ var mp_n_hxhit: u64;              // mp_txh calls that found their block's hashe
     }
     let key = mp_hx_kon;
     mp_hx_kon = 0;
-    if key == 1 && mp_hx_ok == 1 && mp_hx_n == n && mem_eq(bufaddr(mp_hx_d), bufaddr(mp_hx_key), 32) == 1 {
-        mp_n_hxhit = wadd(mp_n_hxhit, 1);
-        return n;
+    if key == 1 {
+        let f = mp_hx_find(bufaddr(mp_hx_key));
+        if f < MP_HXR && mp_hx_n[f] == n {
+            mp_hx_c = f;
+            mp_n_hxhit = wadd(mp_n_hxhit, 1);
+            return n;
+        }
     }
-    mp_hx_ok = 0;
+    mp_hx_open();
     let nb = (n + MP_HXB - 1) / MP_HXB;
     let bi = 0;
     while bi < nb && bi < MP_HXN / MP_HXB fuel 256 {
@@ -1049,10 +1456,9 @@ var mp_n_hxhit: u64;              // mp_txh calls that found their block's hashe
         mp_hx_hash(m);
         bi = bi + 1;
     }
-    mp_hx_n = n;
+    mp_hx_n[mp_hx_c & 7] = n;
     if key == 1 {
-        mem_copy(bufaddr(mp_hx_d), bufaddr(mp_hx_key), 32);
-        mp_hx_ok = 1;
+        mp_hx_close(bufaddr(mp_hx_key), n);
     }
     return n;
 }
@@ -1060,7 +1466,7 @@ var mp_n_hxhit: u64;              // mp_txh calls that found their block's hashe
 // The transactions of the decoded block in pool slot blk were included:
 // drop them and remember their hashes.
 @effect(final) fn mp_seen(blk: u64) -> u64 {
-    if mp_on == 0 {
+    if mp_on == MpWatch.Off {
         return 0;
     }
     return mp_seen_n(mp_txh(blk));
@@ -1071,27 +1477,31 @@ var mp_n_hxhit: u64;              // mp_txh calls that found their block's hashe
 // 1 done, 0 not kept (the caller decodes it and calls mp_seen, which keys
 // its hashes to that block as mp_hx_for asked).
 @effect(final) fn mp_seen_kept() -> u64 {
-    if mp_on == 0 {
+    if mp_on == MpWatch.Off {
         mp_hx_kon = 0;
         return 1;
     }
-    if mp_hx_kon == 0 || mp_hx_ok == 0 || mem_eq(bufaddr(mp_hx_d), bufaddr(mp_hx_key), 32) == 0 {
+    if mp_hx_kon == 0 || mp_hx_use(bufaddr(mp_hx_key)) == 0 {
         return 0;
     }
     mp_hx_kon = 0;
     mp_n_hxhit = wadd(mp_n_hxhit, 1);
-    return mp_seen_n(mp_hx_n);
+    return mp_seen_n(mp_hx_n[mp_hx_c & 7]);
 }
 
 // The first n hashes of mp_hx were included.
 @effect(final) fn mp_seen_n(n: u64) -> u64 {
     let k = 0;
     while k < n && k < MP_HXN fuel MP_HXN {
-        let h = mp_hxp(k);
-        if mp_tr != 0 {
-            mp_tr_tx('C', h);
+        if mp_hx_pooled(k) == 1 {
+            let h = mp_hxp(k);
+            if mp_tr != 0 {
+                mp_tr_tx('C', h);
+            }
+            mp_include(h);
+        } else {
+            mp_n_hxskip = wadd(mp_n_hxskip, 1);
         }
-        mp_include(h);
         k = k + 1;
     }
     return 1;
@@ -1170,7 +1580,13 @@ fn mp_reject(s: u64) -> u64 {
 const SC_N = 131072;              // a power of two
 const SC_SZ = 80;
 var sc_k: [u8; 16] = "TL_SIGCACHE=";
-var sc_on: u64;                   // 0 not read yet, 1 off, 2 on
+// The switch, read once on first use: Unread, then Off, or On when sc_env says so.
+machine ScOn {
+    Unread, Off, On;
+    Unread -> Off;
+    Off -> On;
+}
+var sc_on: ScOn;
 var sc_tab: u64;
 var vt_n_sc_put: u64;
 var vt_n_sc_hit: u64;
@@ -1203,9 +1619,15 @@ fn sc_env() -> u64 {
 // 0 when the environment sets the kn-byte key at k (its "NAME=") to a
 // value starting with 0, else 1 (node/pr_held.tl's TL_PURGE too).
 @span(k, kn) fn mp_env_flag(k: u64, kn: u64) -> u64 {
+    return mp_env_flag_d(k, kn, 1);
+}
+
+// mp_env_flag with d when the key is unset: 0 when its value starts with
+// 0, else 1.
+@span(k, kn) fn mp_env_flag_d(k: u64, kn: u64, d: u64) -> u64 {
     let fd = sc_sys_open();
     if slt(fd, 0) == 1 {
-        return 1;
+        return d;
     }
     let n = 0;
     let c = 0;
@@ -1238,7 +1660,7 @@ fn sc_env() -> u64 {
         return 0;
     }
     if n <= kn {
-        return 1;
+        return d;
     }
     let lim = n - kn;
     let i = 0;
@@ -1256,7 +1678,7 @@ fn sc_env() -> u64 {
         }
         i = i + 1;
     }
-    return 1;
+    return d;
 }
 
 // The sender cache's table on first use (reserved at startup by
@@ -1269,13 +1691,13 @@ fn sc_env() -> u64 {
 }
 
 fn sc_enabled() -> u64 {
-    if sc_on == 0 {
-        sc_on = 1;
+    if sc_on == ScOn.Unread {
+        sc_on = ScOn.Off;
         if sc_env() != 0 {
-            sc_on = 2;
+            sc_on = ScOn.On;
         }
     }
-    if sc_on != 2 {
+    if sc_on != ScOn.On {
         return 0;
     }
     sc_tab_buf();

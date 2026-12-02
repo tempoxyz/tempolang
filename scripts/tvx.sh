@@ -302,11 +302,11 @@ gmut() {
 # 179f9a92: a @pre a @trusted caller need not meet, not checked on entry
 # (t0_pre_entry returns before its checks), so its proven index and sums
 # lose their traps.
-gmut pre-entry tl0c/gen.tl 's/(    if sf_pv_ck\(i\) == 0) \{\n        return 0;/$1 || i < MAX_FN {\n        return 0;/' \
+gmut pre-entry tl0c/gen.tl 's/(    if sf_pv_ck\(i\) == 0 && \(fo == 0 \|\| \(sf_attr\[s\] & SF_A_PRE\) == 0\)) \{\n        return 0;/$1 || i < MAX_FN {\n        return 0;/' \
     tests/tl0/pv_index_trap.tl tests/tl0/pv_trusted_chain_trap.tl
 # 00520437: a @span length not checked on entry (no t0_span_entry), so a
 # product bounded by it loses its overflow trap.
-gmut span-entry tl0c/gen.tl 's/    if sf_pv_sck\(i\) && sf_pv_cs\(cs\) == 0 \{\n        t0_span_entry\(i\);\n    \}\n//' \
+gmut span-entry tl0c/gen.tl 's/    if \(sf_pv_sck\(i\) \|\| \(fo && t0_span_live\(i\)\)\) && \(sf_pv_cs\(cs\) == 0 \|\| fo\) \{\n        t0_span_entry\(i\);\n    \}\n//' \
     tests/tl0/pv_trusted_spanlen_trap.tl tests/tl0/pv_trusted_spanlen_const_trap.tl
 # The region-end entry check left out (t0_span_entry checks the length
 # alone): tvx's source side checks the end and draws p's bound from it, so

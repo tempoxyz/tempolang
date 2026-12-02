@@ -2,6 +2,7 @@
 # 128 bytes (a block of 8) starts only at 0, 128 or 256: the fourth put
 # writes a skip entry and waits for the first entry's room
 rt.tl
+lib/os.tl
 world/os.tl
 lib/mem.tl
 lib/layout.tl

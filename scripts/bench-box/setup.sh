@@ -18,12 +18,17 @@
 #     LONE=0 skips it, LOCALNET1=<dir> copies one)
 # Everything is skipped when already there; FORCE=1 remakes the localnets.
 # usage: scripts/bench-box/setup.sh   (from the repository root)
-# env: WORK (default ~/bench-box), LOCALNET, GAS_LIMIT (default 1500000000),
+# env: WORK (default ~/bench-box), LOCALNET, GAS_LIMIT (default 1500000000:
+#      it caps a block at 28,643 tip20 transfers of 52,367 gas, under the
+#      selection's byte budget of 32,259 (src-tl/xe/xe_pipe.tl xe_sel_take);
+#      a run comparing full blocks wants 1689307053 or more, warned below),
 #      ACCOUNTS (default 10000), FIRST (default 10), VALIDATORS (default 4),
 #      TAG (default tempo/v1.18.3), HARDFORK (default T13), SEED (default 1)
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd)
 WORK=${WORK:-$HOME/bench-box}; GAS_LIMIT=${GAS_LIMIT:-1500000000}; ACCOUNTS=${ACCOUNTS:-10000}
+# GAS_LIMIT's default caps blocks below the byte budget (the env note above)
+[ "$GAS_LIMIT" -ge 1689307053 ] || echo "setup: warning: GAS_LIMIT $GAS_LIMIT holds $((GAS_LIMIT / 52367)) tip20 transfers a block (52,367 gas each), under the 32,259 of the selection's byte budget: blocks are capped by gas, not bytes" >&2
 FIRST=${FIRST:-10}; NV=${VALIDATORS:-4}; TAG=${TAG:-tempo/v1.18.3}; HF=${HARDFORK:-T13}; SEED=${SEED:-1}
 VERSION=${TAG#tempo/v}
 mkdir -p "$WORK" "$HOME/devnet/bin" "$HOME/.local/bin"

@@ -1,0 +1,15 @@
+# f4f76c41: the record table's index hash was a fixed, unkeyed sum of the
+# key words times constants (store/v3_rt.tl v3t_ahash), so which keys share a
+# home was known in advance and a word's high bits reached only the sum's
+# high bits: keys differing only there fell on a few dozen homes and a fill
+# past V3T_MAXP halted (exit 95). The hash is @keyed(v3t_k0), the table's
+# own code; a keyed function that names neither its key, a table keyed by
+# it nor another of its keyed functions is 216, so the fixed sum does not
+# compile in its place.
+class=capacity
+fix=f4f76c41
+file=store/v3_rt.tl
+edit='s/    let a = v3t_mum\(load64\(addr\) \^ v3t_k0, load64\(addr \+ 8\) \^ v3t_k1\);\n    return v3t_mum\(a \^ v3t_k2, \(load64\(addr \+ 12\) >> 32\) \^ v3t_k3\);/    let w0 = load64(addr);\n    let w1 = load64(addr + 8);\n    let w2 = load64(addr + 12) >> 32;\n    return wadd(wadd(wmul(w0, 0x9E3779B97F4A7C15), wmul(w1, 0xC2B2AE3D27D4EB4F)), wmul(w2, 0x165667B19E3779F9));/'
+build=files:v3_rt_fork
+expect=216
+at='fn v3t_ahash\('

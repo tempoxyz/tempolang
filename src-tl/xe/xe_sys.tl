@@ -68,8 +68,8 @@ var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 
 // ends a deterministic caller's reach; a simulation world defines the same.
 world xe_os {
     clock: xo_now, xo_cpu, xo_tsc;
-    spawn: xo_map, xo_wof, xo_fork, xo_getpid, xo_pdeath, xo_reap, xo_kill, xo_wait4, xo_wait, xo_wake, xo_pin, xo_allowed, xo_mlock, xo_mbind;
-    disk: xo_unmap, xo_dontneed, xo_madv;
+    spawn: xo_map, xo_fork, xo_getpid, xo_pdeath, xo_reap, xo_kill, xo_wait4, xo_wait, xo_wake, xo_pin, xo_allowed, xo_mlock, xo_mbind;
+    disk: xo_unmap, xo_dontneed;
     env: xo_environ, xo_readf, xo_faults;
 }
 
@@ -144,23 +144,14 @@ world xe_os {
     return syscall6(149, a, n, 0, 0, 0, 0);
 }
 
-// madvise(2) of the caller's n bytes at a (a and n multiples of 4096),
-// advice adv: MADV_DONTNEED (4: a private anonymous mapping's pages there
-// are freed and read zero-filled again on the next touch), MADV_DONTFORK
-// (10: a child forked after it has no mapping there, so it inherits none of
-// the parent's big private memory; a child must never touch the range) or
-// MADV_DOFORK (11: undoes it). 0, or a negative errno.
-@trusted("raw syscall: madvise(a, n, how) on the caller's n-byte span at a, how DONTNEED 4 (pages read back as zeros), DONTFORK 10 or DOFORK 11 (only what a later fork inherits); no bytes outside the span") @span(a, n) @pre(how >= 4 && how <= 11 && how != 5 && how != 6 && how != 7 && how != 8 && how != 9) fn xo_madv(a: u64, n: u64, how: u64) -> u64 {
-    return syscall6(28, a, n, how, 0, 0, 0);
-}
 @total @span(a, n) fn xo_dontneed(a: u64, n: u64) -> u64 {
-    return xo_madv(a, n, 4);
+    return os_madv(a, n, 4);
 }
 @total @span(a, n) fn xo_dontfork(a: u64, n: u64) -> u64 {
-    return xo_madv(a, n, 10);
+    return os_madv(a, n, 10);
 }
 @total @span(a, n) fn xo_dofork(a: u64, n: u64) -> u64 {
-    return xo_madv(a, n, 11);
+    return os_madv(a, n, 11);
 }
 
 // mbind(2) MPOL_PREFERRED of the caller's n bytes at a to NUMA node
@@ -180,6 +171,15 @@ var xo_ru: [u8; 144];
 @insns(45) @total fn xo_faults() -> u64 {
     syscall6(98, 0, bufaddr(xo_ru), 0, 0, 0, 0);
     return wadd(load64(bufaddr(xo_ru) + 64), load64(bufaddr(xo_ru) + 72));
+}
+
+// The user (k 0) or system (k 1) CPU time in us of the rusage the last
+// xo_faults read (node/rpc_fw.tl fw_stats).
+@total fn xo_rus(k: u64) -> u64 {
+    if k == 0 {
+        return wadd(wmul(load64(bufaddr(xo_ru)), 1000000), load64(bufaddr(xo_ru) + 8));
+    }
+    return wadd(wmul(load64(bufaddr(xo_ru) + 16), 1000000), load64(bufaddr(xo_ru) + 24));
 }
 
 // Frames xo_stack goes down: 2048 of 32 bytes, 64 KiB of stack.
@@ -326,22 +326,6 @@ const XO_NTMAX = 4096;       // xo_ntcpy's n at most (a bounded call)
     return 0;
 }
 
-// One private page that fork(2) gives every child zero-filled
-// (MADV_WIPEONFORK, Linux 4.14): a per-process handle or role word that no
-// forked copy inherits (xe_ring.tl's role).
-// mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS),
-// then madvise(p, 4096, MADV_WIPEONFORK): 4096 private bytes that every
-// later fork's child sees as zero.
-@halts("start-up: halts when the mmap or the madvise fails") @span(return, 4096) fn xo_wof() -> u64 {
-    let p = syscall6(9, 0, 4096, 3, 34, 18446744073709551615, 0);
-    if p > 18446744073709547520 {
-        exit(XO_HALT);
-    }
-    if syscall6(28, p, 4096, 18, 0, 0, 0) != 0 {
-        exit(XO_HALT);
-    }
-    return p;
-}
 // ---- process control (the topology's supervisor, src-tl/xe/xe_topo.tl) ----
 
 // kill(pid, sig): 0 or a negative errno.
@@ -411,16 +395,18 @@ var xo_amask: [u8; 128];
 
 // /proc/self/environ (NUL-separated NAME=value entries) into b[0..cap):
 // its length, 0 when it cannot be read.
-var xo_envp: [u8; 24] = "/proc/self/environ";
-@trusted("raw syscalls: open(2) of the NUL-terminated path in its own xo_envp read-only, read(2) into the caller's cap bytes at b (its declared span), close(2)") @span(b, cap) fn xo_environ(b: u64, cap: u64) -> u64 {
+var xo_envp: [u8; 4096] = "/proc/self/environ";   // the open contract's PATH_MAX bytes
+@span(b, cap) fn xo_environ(b: u64, cap: u64) -> u64 {
     let n = 0;
     let fd = syscall6(2, bufaddr(xo_envp), 0, 0, 0, 0, 0);
     if sk_bad(fd) == 1 {
         return 0;
     }
-    while n < cap fuel 4096 {
+    let it = 0;
+    while n < cap && it < 4096 fuel 4096 {
+        it = it + 1;
         let r = syscall6(0, fd, b + n, cap - n, 0, 0, 0);
-        if sk_bad(r) == 1 || r == 0 {
+        if sk_bad(r) == 1 || r == 0 || r > cap - n {
             break;
         }
         n = n + r;

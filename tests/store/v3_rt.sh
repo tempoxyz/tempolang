@@ -99,7 +99,7 @@ T=${TMPDIR:-/tmp}/tl-store-v3rt.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-"$TLC" build0 src-tl/rt.tl src-tl/sys.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/seed.tl $S/v3_rt.tl $S/drivers/v3_rt_dst.tl -o "$T/v3_rt_dst" >/dev/null || { echo "v3_rt: build FAILED"; exit 1; }
+"$TLC" build0 src-tl/rt.tl src-tl/lib/os.tl src-tl/sys.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/seed.tl $S/v3_rt.tl $S/drivers/v3_rt_dst.tl -o "$T/v3_rt_dst" >/dev/null || { echo "v3_rt: build FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 if [ -n "${ONE:-}" ]; then
     # shellcheck disable=SC2086
@@ -323,7 +323,7 @@ if [ $nov -eq 0 ]; then echo "v3_rt: lane limit 2: no fill took an overflow cell
 # 65,536 slot keys that differ only in the top 4 bits of each slot word
 # (store/drivers/v3_rt_bench.tl mode 10) spread like random keys with a
 # drawn seed (unpinned): every fill placed (rc 0), three times.
-"$TLC" build0 src-tl/rt.tl src-tl/sys.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/seed.tl $S/v3_rt.tl $S/drivers/v3_rt_bench.tl -o "$T/v3_rt_bench" >/dev/null || { echo "v3_rt: bench build FAILED"; exit 1; }
+"$TLC" build0 src-tl/rt.tl src-tl/lib/os.tl src-tl/sys.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/seed.tl $S/v3_rt.tl $S/drivers/v3_rt_bench.tl -o "$T/v3_rt_bench" >/dev/null || { echo "v3_rt: bench build FAILED"; exit 1; }
 for r in 1 2 3; do
     out=$("$T/v3_rt_bench" 1024 65536 1 64 10 64 2>&1); rc=$?
     if [ $rc -ne 0 ]; then echo "v3_rt FAIL keyed hash run $r rc=$rc: $(echo "$out" | head -n 2 | tr '\n' ' ')"; fail=1; else echo "v3_rt: keyed hash: high-bit keys placed (run $r: $(echo "$out" | head -n 1))"; fi

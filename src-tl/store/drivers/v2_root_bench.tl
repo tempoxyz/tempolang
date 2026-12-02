@@ -2,7 +2,7 @@
 // store/v2_root.tl) per block over a real datadir, read-only (every block
 // is staged, rooted and aborted).
 //
-//   v2_root_bench PATH BLOCKS SLOTS ACCTS R SEED [REF [AHEAD [SPIN_US]]]
+//   v2_root_bench PATH BLOCKS SLOTS ACCTS R SEED [REF]
 //
 // Opens PATH (a state.v2 an import made), takes every owner whose trie has
 // buckets (D >= 1), weighted by its leaves (a random holder of txgen's
@@ -36,9 +36,7 @@ var vb_ow: [u64; 4096];           // cumulative leaves
 var vb_aaddr: [u8; 1310720];      // VB_ACAP accounts' addresses
 @range(65537) var vb_na: u64;
 var vb_ms: [Micros; 4096];
-var vb_ah: u64;                   // argument 8: root-ahead (each put noted, planned every 256)
-var vb_spin: u64;                 // argument 9: µs the parent spends between plans           // per-block µs
-var vb_words: [u8; 300] = "v2_root_bench blocks=| slots=| accts=| R=| ms_med=| ms_mean=| ms_p90=| ms_min=| jobs=| owners=| leaves=| eoas=| first_root=| open_ms=|w0_ms share,build,apply,keccak,msgs,plan,v2r_roots=|ahead rounds=| jobs=| hits=| misses=| plan_ms=|";
+var vb_words: [u8; 300] = "v2_root_bench blocks=| slots=| accts=| R=| ms_med=| ms_mean=| ms_p90=| ms_min=| jobs=| owners=| leaves=| eoas=| first_root=| open_ms=|w0_ms share,build,apply,keccak,msgs,plan,v2r_roots=|";
 
 // clock_gettime(CLOCK_MONOTONIC) into its own 16-byte vb_ts: microseconds.
 @total fn vb_now() -> u64 {
@@ -188,9 +186,6 @@ fn vb_rand32(p: u64, lz: u64) -> u64 {
 
 // One block staged: slots into weighted owners, account nonces + 1.
 fn vb_block(tot: u64, slots: u64, accts: u64) -> u64 {
-    if vb_ah == 1 {
-        v2r_ah_clear();
-    }
     let k = 0;
     while k < slots && vb_no > 0 && k < 4194304 fuel 4194304 {
         let o = vb_owner(tot);
@@ -202,22 +197,6 @@ fn vb_block(tot: u64, slots: u64, accts: u64) -> u64 {
             return 1;
         }
         k = k + 1;
-        if vb_ah == 1 {
-            // root-ahead: noted, planned every 256 puts after "executing"
-            // vb_spin µs (the parent busy, as the node's thread is)
-            v2r_ah_note(k, bufaddr(vb_addr), bufaddr(vb_root), bufaddr(vb_val));
-            if k % 256 == 0 {
-                v2r_ah_go();
-                let ts = vb_now();
-                let it = 0;
-                while wsub(vb_now(), ts) < vb_spin && it < 1000000000 fuel 1000000000 {
-                    it = it + 1;
-                }
-            }
-        }
-    }
-    if vb_ah == 1 {
-        v2r_ah_go();
     }
     let a = 0;
     while a < accts && vb_na > 0 && a < 262144 fuel 262144 {
@@ -251,11 +230,6 @@ fn main() -> u64 {
     let r = vb_num(5, 1);
     vb_rng = wadd(wmul(vb_num(6, 1), 2654435761), 12345);
     let rf = vb_num(7, 0);
-    vb_ah = vb_num(8, 0);
-    vb_spin = vb_num(9, 0);
-    if vb_ah == 1 {
-        v2r_ah_config(1);
-    }
     if blocks > VB_BCAP {
         blocks = VB_BCAP;
     }
@@ -375,19 +349,6 @@ fn main() -> u64 {
     put(' ');
     put_num(v2r_stat(11) / 1000000);
     put(10);
-    if vb_ah == 1 {
-        vb_word(15);
-        put_num(v2r_stat(12));
-        vb_word(16);
-        put_num(v2r_stat(13));
-        vb_word(17);
-        put_num(v2r_stat(14));
-        vb_word(18);
-        put_num(v2r_stat(15));
-        vb_word(19);
-        put_num(v2r_stat(16) / 1000000);
-        put(10);
-    }
     flush();
     v2_close();
     return 0;

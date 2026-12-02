@@ -94,8 +94,7 @@ fn rw_sub_on(k: u64) -> WsSubOn {
 // Subscription t parked in slot j.
 fn rw_sub_park(j: u64, t: WsSubOn) -> u64 {
     if j >= RW_SUBS {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     rw_kind[j] = t;
     return 0;
@@ -104,8 +103,7 @@ fn rw_sub_park(j: u64, t: WsSubOn) -> u64 {
 // The subscription in slot j taken out (0 when the slot is free).
 fn rw_sub_unpark(j: u64) -> WsSubOn {
     if j >= RW_SUBS {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     let t = rw_kind[j];
     rw_kind[j] = 0;
@@ -125,6 +123,7 @@ var rw_sv_n: u64;
 var rw_sv_need: u64;
 var rw_sv_after: u64;
 var rw_sv_full: u64;
+var rw_sv_ierr: u64;
 
 var rw_k_upgrade: [u8; 16] = "upgrade:";
 var rw_k_key: [u8; 24] = "sec-websocket-key:";
@@ -519,7 +518,7 @@ fn rw_frames(i: u64) -> u64 {
 }
 
 // Connection i is readable (node/rpc_http.tl rh_wait).
-@nondeterministic("reads WebSocket bytes from a client socket and parses its frames: input from clients") fn rws_readable(i: u64) -> u64 {
+@run(report) @input @nondeterministic("reads WebSocket bytes from a client socket and parses its frames: input from clients") fn rws_readable(i: u64) -> u64 {
     if i >= RW_N {
         return 0;
     }
@@ -545,6 +544,8 @@ fn rw_begin(j: u64) -> u64 {
     rw_sv_need = rj_need;
     rw_sv_after = rj_afterkey;
     rw_sv_full = rj_full;
+    rw_sv_ierr = rpc_ierr;
+    rpc_ierr = 0;
     rj = rw_nb;
     rj_n = 0;
     rj_need = 0;
@@ -564,9 +565,12 @@ fn rw_end(j: u64) -> u64 {
     rj_end_obj();
     rj_end_obj();
     let rn = rj_n;
-    if rj_full == 0 && j < RW_SUBS && rn <= RJ_CAP {
+    // a notification whose writing failed a guard (node/rpc.tl
+    // rpc_internal) is not sent
+    if rj_full == 0 && rpc_ierr == 0 && j < RW_SUBS && rn <= RJ_CAP {
         rw_send(rw_conn[j], 1, mem_sl(rj_mem(), RJ_CAP, 0, rn), rn);
     }
+    rpc_ierr = rw_sv_ierr;
     rj = rw_sv_rj;
     rj_n = rw_sv_n;
     rj_need = rw_sv_need;
@@ -913,7 +917,7 @@ fn m_unsubscribe() -> u64 {
 
 // Called from rpc_dispatch (node/rpc.tl); no method name is longer than
 // 65536 bytes.
-@roots(report) @span(m, mn) fn rpc_ws_methods(m: u64, mn: u64) -> u64 {
+@run(report) @input @roots(report) @span(m, mn) fn rpc_ws_methods(m: u64, mn: u64) -> u64 {
     if mn > 65536 {
         return 0;
     }

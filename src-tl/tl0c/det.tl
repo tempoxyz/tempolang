@@ -4,70 +4,24 @@
 // replays a run byte for byte from its seed (TigerBeetle's VOPR, with the
 // interface swap Zig does at comptime done here by the build list).
 //
-//     @deterministic;            every function of the file is a root
-//     @deterministic fn f        f is a root
-//     @nondeterministic("why");  the file's escape: never a root (the
-//                                meter's ratchet counts it; a file may not
-//                                carry both)
-//     @nondeterministic("why") fn f
-//                                f's escape, the narrowest one: never a
-//                                root, and a call to it ends the reach as
-//                                a seam's does (its body is not checked);
-//                                the meter counts its lines as escaped
-//     world W { clock: f, g; rand: h; net: ..; disk: ..; spawn: ..;
-//               env: ..; host: ..; out: ..; jit: ..; }
-//                                f, g, h, .. are the world's seam: calls
-//                                to them end the reach (the simulation
-//                                world defines the same functions)
+// Syntax (docs/HILLCLIMB.md, "Syntax"): @deterministic; and
+// @deterministic fn f mark roots; @nondeterministic("why"); and
+// @nondeterministic("why") fn f are the counted escapes (never roots; a call
+// to an escaped function ends the reach); world W { clock: f; .. } names
+// the seam functions, whose calls end the reach.
 //
 // The rule: from every root, over the direct call graph (sf_edge), every
-// function reached without passing a seam function (the reach) contains
-// none of
+// function reached without passing a seam function (the reach) contains no
+// source of non-determinism: errors 200-209 and 216, each with its source,
+// are docs/HILLCLIMB.md's table ("Error numbers (200-209) and what is
+// enforced"). Keyed tables: @keyed(K) var T (T's layout depends on K, set
+// once from the world's rand), @keyed(K) fn h (the table's own code: it may
+// read K and walk T, and its result must not depend on K), @commutative fn
+// f (its walks are folds), @sorts fn s (a key-independent order).
 //
-//     200  a syscall6 (any number, or one that is not one value; exit and
-//          exit_group are fine: nothing runs after them; so is madvise
-//          with a literal hint that keeps memory's contents)
-//     201  a syscall6 that reads or waits on time (clock_gettime,
-//          gettimeofday, time, nanosleep, clock_nanosleep)
-//     202  a syscall6 that reads randomness (getrandom)
-//     203  argc / argv, or an open of a "/proc..." path (the environment)
-//     204  an mmap or arena address in arithmetic that can reach output:
-//          * / % | ^ << >> on it, or & with a mask of 4096 or more (the
-//          base is the kernel's choice; offsets within a page are not)
-//     205  fork, vfork, clone, clone3, futex, wait4, waitid, kill, or a
-//          raw mmap (shared memory between processes)
-//     206  a loop that touches a @keyed table outside the table's own
-//          @keyed functions and outside a @commutative fold
-//     207  in a @commutative fold's loop: an early exit (break, return),
-//          output (put, put_num, flush, a seam call) or an append (X[n] =
-//          with n stepped in the loop) unless the function also calls a
-//          @sorts function
-//     208  a read of a table key outside its @keyed functions; a malformed
-//          world (unknown capability, a seam that names a var or const) or a
-//          file both deterministic and nondeterministic
-//     209  call2 (an indirect call) outside a @trusted function and
-//          outside a jit seam function (generated code: a function of its
-//          inputs that the call graph does not see)
-//
-// Keyed tables:
-//
-//     @keyed(K) var T: ..        T's layout depends on the key K (a global
-//                                set once from the world's rand)
-//     @keyed(K) fn h             h is the table's own code (hash, probe,
-//                                insert, delete): it may read K and loop
-//                                over T; its result must not depend on K
-//     @commutative fn f          f's loops over keyed tables are folds
-//     @sorts fn s                s sorts by a key-independent order
-//
-// Memory never written is never read differently across runs: a let has
-// an initializer, globals are zero (bss), and arena_alloc and mmap return
-// fresh zeroed pages (tl0c/gen.tl gen_runtime; the arena never frees), so
-// reads of unwritten memory are 0 in every run and need no rule.
-//
-// tlc check0 prints "determinism roots R reach N seams S seam_calls C
-// trusted_call2 K keyed_tables T keyed_fns F folds G" for a program with a
-// root or a world, and one "det violation C line L fn F root R" line per
-// violation.
+// Unwritten memory reads 0 in every run (lets are initialized, globals bss,
+// fresh pages zero), so it needs no rule. tlc check0 prints a "determinism
+// roots R reach N .." line and one "det violation C line L fn F root R" each.
 
 const DT_NW = 13;               // dt_text's words
 const DT_TXT = 72;
@@ -85,6 +39,8 @@ var dt_fold: [u8; SYM_CAP];     // @commutative
 var dt_sorts: [u8; SYM_CAP];    // @sorts
 var dt_key: [u64; SYM_CAP];     // @keyed(K): K's symbol + 1 (vars and fns)
 var dt_isk: [u8; SYM_CAP];      // the symbol is some table's key
+var dt_kvt: [u64; SYM_CAP];     // a @keyed var's "var" token + 1 (216)
+var dt_kread: [u8; SYM_CAP];    // key K is named by a @keyed(K) function
 var dt_tg: [u8; SYM_CAP];       // a global that holds an mmap address
 var dt_tr: [u8; SYM_CAP];       // a function that returns one
 var dt_tl: [u8; SYM_CAP];       // a local of the walked function that does
@@ -129,23 +85,17 @@ var dt_cur: u64;                // the walked function (fl_*)
 // ---- tokens ----
 
 @total fn dt_tk(t: u64) -> u64 {
-    if t >= MAX_TOK {
-        return TK_EOF;
-    }
+    if t >= MAX_TOK { return TK_EOF; }
     return tok_kind[t];
 }
 
 @total fn dt_tv(t: u64) -> u64 {
-    if t >= MAX_TOK {
-        return 0;
-    }
+    if t >= MAX_TOK { return 0; }
     return tok_val[t];
 }
 
 @total fn dt_ln(t: u64) -> u64 {
-    if t >= MAX_TOK {
-        return 0;
-    }
+    if t >= MAX_TOK { return 0; }
     return tok_line[t];
 }
 
@@ -363,6 +313,7 @@ var dt_cur: u64;                // the walked function (fl_*)
     if dt_pkey != 0 {
         dt_key[name] = dt_pkey;
         dt_nkt = wadd(dt_nkt, 1);
+        dt_kvt[name] = wadd(tp, 1);
     }
     dt_reset_p();
     return 0;
@@ -879,8 +830,8 @@ var dt_cur: u64;                // the walked function (fl_*)
     if !dt_isp(t + 3, P_COMMA) {
         return 200;
     }
-    // exit and exit_group end the run: no later step can differ
-    if v == 60 || v == 231 {
+    // exit and exit_group end the run; sched_yield returns 0, writes nothing
+    if v == 60 || v == 231 || v == 24 {
         return 0;
     }
     // madvise with a hint that keeps every byte's value (normal, random,
@@ -1050,9 +1001,58 @@ var dt_cur: u64;                // the walked function (fl_*)
     return 0;
 }
 
+// 216: keyed function i (fl_*) names its key K, a table keyed by K or
+// another @keyed(K) function; dt_kread[K] when it names K.
+@total fn dt_keyuse(i: u64) -> u64 {
+    if i >= SF_FN || i >= MAX_FN { return 0; }
+    let me = fl_sym[i];
+    if me >= SYM_CAP { return 0; }
+    let k = dt_key[me];
+    let e = sf_be[i];
+    if k == 0 || k > SYM_CAP || e > MAX_TOK {
+        return 0;
+    }
+    let used = 0;
+    let t = sf_bs[i];
+    while t < e fuel MAX_TOK {
+        let s = dt_id(t);
+        if s < SYM_CAP && s != me && (s == k - 1 || dt_key[s] == k) {
+            used = 1;
+            if s == k - 1 { dt_kread[s] = 1; }
+        }
+        t = t + 1;
+    }
+    if used == 0 {
+        dt_cur = i;
+        dt_viol(216, fl_tok[i]);
+    }
+    return 0;
+}
+
+// 216 over every keyed item, and every keyed table's key read by its code.
+@total fn dt_keys() -> u64 {
+    let i = 0;
+    while i < n_fl && i < SF_FN && dt_nkf != 0 fuel SF_FN {
+        dt_keyuse(i);
+        i = i + 1;
+    }
+    let s = 0;
+    while s < SYM_CAP && dt_nkt != 0 fuel SYM_CAP {
+        let k = dt_key[s];
+        let vt = dt_kvt[s];
+        if k != 0 && k <= SYM_CAP && vt != 0 && gv_def[s] != 0 && dt_kread[k - 1] == 0 {
+            dt_cur = 0;
+            dt_viol(216, vt - 1);
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+
 // From sf_passes: the rule over the program.
 @total fn dt_check() -> u64 {
     dt_worlds();
+    dt_keys();
     dt_roots();
     if dt_nroot == 0 {
         return 0;

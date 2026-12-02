@@ -2,12 +2,12 @@
 # load kept its block's voter slot index across calls (pr_fx_ps = s + 1)
 # and resumed after checking only that slot's parent, so a slot dropped
 # and reused in between would load the child's write set against another
-# block. pr_fx_ps is a @range(1) flag; the load finds its block again by
-# the child's digest (pr_fx + 136), so a slot index stored there is 71.
+# block. pr_fx_ps is a flag (the machine PrFxPs); the load finds its block again by
+# the child's digest (pr_fx + 136), so a slot index stored there is 261.
 class=out-of-order-state
 fix="this commit (pr_fx_ps a flag, the block found by digest)"
 file=node/propose.tl
-edit='s/\{ pr_fx_ps = 1; \}/{ pr_fx_ps = s + 1; }/'
+edit='s/\{ pr_fx_ps = PrFxPs.Pending; \}/{ pr_fx_ps = s + 1; }/'
 build=validator
-expect=71
+expect=261
 at='pr_fx_ps = s \+ 1'

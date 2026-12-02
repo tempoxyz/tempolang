@@ -3,6 +3,7 @@
 # wakes each announcement once (r3_woke), takes a later one for one it
 # already woke.
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/layout.tl
 crypto/keccak.tl

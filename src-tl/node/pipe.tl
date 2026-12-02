@@ -49,11 +49,11 @@
 // DKG dealer log, which vg_can_log puts only below the boundary) sets
 // pp_xok = 1 and the pipeline carries it; any other stays the old path.
 // A block executed ahead was selected under the budget its call's extra
-// data left (node/propose.tl pr_budget: PR_CAP - 65536 - vt_extra_n);
-// sealed with more extra data than that, it still fits while the extra
-// data is at most MAX_EXTRA (10 KiB, what node/import.tl lets a block
-// carry) and the header's other fields under the 65536 bytes left, else it
-// is dropped and built again (pp_fits). Without this a lone validator
+// data left (node/propose.tl pr_budget: PR_CAP - PR_HDR_RES - vt_extra_n,
+// its transactions counted as the bytes the block holds them in); sealed
+// with more extra data than that, it still fits while the extra data is
+// at most its call's plus what its selection left of that budget (pp_xn),
+// else it is dropped and built again (pp_fits). Without this a lone validator
 // restarted mid-epoch (whose replay of its block store does not mark its
 // log as on chain, so it proposes the log again until a block carrying it
 // is finalized: two blocks) built those blocks the old way, and on a pool
@@ -86,6 +86,15 @@
 // place for what the pipeline leaves). node/pipe_xe_none.tl's stubs link
 // in every PIPE_PROPOSE=1 build but xe's (the build var PIPE_XE names the
 // file), so with pp_prov 0 the program runs as without the provider.
+// Provider 2 (D3w, node/pipe_d3q.tl; node/pipe_d3q_none.tl's stubs in
+// every PIPE_PROPOSE=1 build but disk3's): disk3's persistent build worker
+// (node/state_disk3_fx.tl d3b_*), which pp_init picks when TL_PIPE=1 and
+// TL_D3_PW=1 (d3q_pp_want). d3q_pp_begin (pp_xbegin's place) posts the
+// block as a worker job (its selection the validator's, or with
+// TL_D3_PWSEL=1 the worker's: node/state_disk3_pws.tl), d3q_pp_build
+// (pp_xbuild's place, when d3q_pp_job says the job was posted) takes it
+// with the block left open on the parent, its roots the worker's; every
+// other step is provider 0's. A job not posted builds as provider 0.
 // pp_flags' PP_F_NOROOTS (pp_prov 1; pp_init clears it with any other
 // provider): the provisional header carries no state, receipts or
 // transactions root and a zero bloom (xe_pp_seal; pp_post leaves pr_*'s
@@ -119,6 +128,7 @@ var pp_ready: u64;
 enum PpProv {
     Pr,                 // node/propose.tl's pr_build and pr_seal
     Xe,                 // xe's (src-tl/xe/xe_pp.tl)
+    D3w,                // disk3's persistent build worker (node/pipe_d3q.tl; TL_D3_PW=1)
 }
 var pp_prov: PpProv;               // the build provider, set by the glue at its start
 var pp_flags: u64;                 // PP_F_* (pp_set_flags; pp_init keeps PP_F_NOROOTS only with xe's provider)
@@ -129,7 +139,14 @@ var pp_tsstep: u64;                // TL_PIPE_TS=<ms>: the next block's timestam
 var pp_k_on: [u8; 16] = "TL_PIPE=";
 var pp_k_ts: [u8; 16] = "TL_PIPE_TS=";
 var pp_tok: [u64; 1];              // the pending (Posted) block's token, 0 none
-var pp_bhre: u64;                  // c: the next block read the pending block's hash (execute again in e)
+// pp_exec's last run: Clean, or Reread (it read a parent's hash not known yet).
+machine PpBhre {
+    Clean, Reread = 1;
+    * -> Clean;
+    Clean -> Reread;
+    Reread -> Reread;
+}
+var pp_bhre: PpBhre;                  // c: the next block read the pending block's hash (execute again in e)
 var pp_real: [u8; 32];             // imp_b_preal's 32 bytes: a real parent's digest
 var pp_hbuf: [u8; 96];             // pp_xhist: address, slot, value
 
@@ -145,7 +162,13 @@ var pp_rc: [u8; 64];               // receipts root
 var pp_bm: [u8; 512];              // logs bloom
 var pp_gs: [u64; 2];               // gas used
 var pp_rt: [u8; 64];               // its state root (attached)
-var pp_lc: [u64; 2];               // 1: rooted at once (the store did not defer)
+// Per pipeline slot: the store Deferred its root, or it was Rooted at once.
+machine PpRoot {
+    Deferred, Rooted = 1;
+    * -> Deferred;
+    * -> Rooted;
+}
+var pp_lc: [PpRoot; 2];               // 1: rooted at once (the store did not defer)
 var pp_ph: [u8; 64];               // its parent record (node/import.tl imp_p_*)
 var pp_ps: [u8; 64];
 var pp_fr: [u8; 64];               // its beneficiary (vt_fee_recipient, 20 of 32: pr_fee_own's from T14)
@@ -156,7 +179,7 @@ var pp_pgu: [u64; 2];
 var pp_pbf: [u64; 2];
 var pp_pex: [u64; 2];
 var pp_pbu: [u64; 2];
-var pp_xn: [u64; 2];               // vt_extra_n when it was selected (its budget left that much)
+var pp_xn: [u64; 2];               // the extra data its block holds: vt_extra_n when it was selected and what the selection left of its budget
 var pp_ms: [Millis; 2];               // its build's ms (pr_ms), selection's and execution's
 var pp_mss: [u64; 2];
 var pp_msx: [u64; 2];
@@ -179,7 +202,13 @@ var pp_last_nt: u64;               // the next block's transactions (0: none pen
 var pp_last_full: u64;             // the next block stopped at a size or deadline cap (pp_fl; 0: not, or none pending)
 var pp_n_empty: u64;               // calls with nothing to select (an empty pool), left to vt_node_propose
 var pp_why: u64;                   // why the last call left its block to vt_node_propose (PP_W_*), 0 it did not
-var pp_xok: u64;                   // the caller's extra data (vt_extra) is not an outcome: the pipeline carries it (see above)
+// The caller's extra data is not an outcome: the pipeline carries it (Yes).
+machine PpXok {
+    No, Yes = 1;
+    * -> No;
+    * -> Yes;
+}
+var pp_xok: PpXok;                   // the caller's extra data (vt_extra) is not an outcome: the pipeline carries it (see above)
 // The serial thread's time in the last pp_propose call, by stage (us; the
 // glue's PP line): the selections (pp_xbegin: the parent's state and
 // pr_select), the executions with their transactions and receipts roots
@@ -202,6 +231,7 @@ var pp_hxn: [u64; 2];              // their transactions + 1 (0: none kept)
 session Build {
     -> Selected by pp_xbegin;
     -> Selected by xe_pp_begin;
+    -> Selected by d3q_pp_begin;
     Selected -> by pp_xbuild;
     Selected -> by pp_xe_build;
     Selected: xe_pp_build;
@@ -213,6 +243,9 @@ session Build {
 @span(parent, 32) fn pp_xbegin(parent: u64, view: View, ts_ms: Millis) -> Selected {
     if pp_prov == PpProv.Xe {
         return xe_pp_begin(parent, view, ts_ms);
+    }
+    if pp_prov == PpProv.D3w {
+        return d3q_pp_begin(parent, view, ts_ms);
     }
     return pr_begin(parent, view, ts_ms);
 }
@@ -272,10 +305,10 @@ session Build {
 }
 @after(pr_fee_own) @grant(build) @trusted("node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0") fn pp_xseal(parent: u64, ts: Millis, view: View, out: u64) -> u64 {
     imp_b_defer = 1;
-    pr_fx_kid = 1;
+    pr_fx_kid = PrFxKid.On;
     pr_skipped = 0;
     let v = pr_seal(parent, ts, view, out);
-    pr_fx_kid = 0;
+    pr_fx_kid = PrFxKid.Off;
     imp_b_defer = 0;
     if v != 1 || ovl_has(out) != 1 {
         return 0;
@@ -488,8 +521,15 @@ fn pp_keep(r: u64, parent: u64) -> u64 {
     mem_copy(bufaddr(pp_rc) + 32 * q, bufaddr(pr_rr), 32);
     mem_copy(bufaddr(pp_bm) + 256 * q, bufaddr(pr_bl), 256);
     pp_gs[q] = pr_gas;
-    pp_lc[q] = 0;
-    pp_xn[q] = vt_extra_n;
+    pp_lc[q] = PpRoot.Deferred;
+    // the extra data its block holds within PR_CAP: this call's, and what
+    // the selection left of its budget (pr_budget less pr_bytes); none past
+    // this call's for a block disk3's worker selected (d3q_pp_job)
+    let xn = vt_extra_n;
+    if pp_prov != PpProv.Xe && d3q_pp_job() == 0 {
+        xn = wadd(xn, wsub(pr_budget, pr_bytes));
+    }
+    pp_xn[q] = xn;
     pp_ms[q] = wsub(imp_now_ms(), pr_t0);
     pp_mss[q] = pr_ms_sel;
     pp_msx[q] = pr_ms_exec;
@@ -545,7 +585,7 @@ session BlockPipe {
 // rewound (pp_bhre 1 when it read a parent's hash not known yet).
 @span(parent, 32) fn pp_exec(r: u64, parent: u64, view: View, ts: Millis, mode: u64) -> Executed {
     let q = pp_r(r);
-    pp_bhre = 0;
+    pp_bhre = PpBhre.Clean;
     imp_b_preal = 0;
     if mode == PP_PROV && pp_live() == 0 {
         pr_fee_own(ts, 0);         // no block: no beneficiary to resolve (pp_xbegin resolves it on every other path)
@@ -572,6 +612,8 @@ session BlockPipe {
     let e = PpErr.Exec;
     if pp_prov == PpProv.Xe {
         e = pp_xe_build(b, view);
+    } else if pp_prov == PpProv.D3w && d3q_pp_job() == 1 {
+        e = d3q_pp_build(b, view);
     } else {
         e = pp_xbuild(b, view);
     }
@@ -580,7 +622,7 @@ session BlockPipe {
     if e != PpErr.Ok {
         pp_why = wadd(PP_W_BEGIN, e);
         if e == PpErr.Bh {
-            pp_bhre = 1;
+            pp_bhre = PpBhre.Reread;
         }
         return 0;
     }
@@ -635,7 +677,7 @@ fn pp_pend_full() -> u64 {
             vt_rewind();
             return 0;
         }
-        pp_lc[q] = 1;
+        pp_lc[q] = PpRoot.Rooted;
         pp_n_local = wadd(pp_n_local, 1);
     }
     pp_psel(q, 1);
@@ -657,7 +699,7 @@ fn pp_pend_full() -> u64 {
     dec_lazy = dl;
     if sv != 1 {
         pp_c_psl = wadd(pp_c_psl, wsub(imp_now_us(), t2));
-        if pp_lc[q] == 0 {
+        if pp_lc[q] == PpRoot.Deferred {
             pp_st_drop(num);
         }
         state_abort();
@@ -691,7 +733,7 @@ fn pp_attach(p: Posted) -> Attached {
     let q = pp_slot(p + 0);
     let t0 = imp_now_us();
     let e = 0;
-    if pp_lc[q] == 0 {
+    if pp_lc[q] == PpRoot.Deferred {
         // node/pipe_cand.tl's test kill 3, for every store backend: the
         // pending block's root being attached (on disk2 the sealer may
         // still be rooting it)
@@ -800,14 +842,14 @@ fn pp_fix(x: Executed, prov: u64, d32: u64) -> u64 {
 
 // 1 when pending block p is on parent and still kept (its candidate slot
 // verified, its overlay), and this call's extra data fits the budget it
-// was selected under (at most MAX_EXTRA, or no more than its call had).
+// was selected under (pp_xn: its call's and what its selection left).
 @span(parent, 32) fn pp_fits(p: Posted, parent: u64) -> u64 {
     let q = pp_slot(p + 0);
     let d = bufaddr(pp_dg) + 32 * q;
     if mem_eq(bufaddr(pp_pd) + 32 * q, parent, 32) == 0 {
         return 0;
     }
-    if vt_extra_n > MAX_EXTRA && vt_extra_n > pp_xn[q] {
+    if vt_extra_n > pp_xn[q] {
         return 0;
     }
     let s = vt_find(d);
@@ -828,7 +870,7 @@ fn pp_drop_x(x: Executed) -> u64 {
 fn pp_drop_p(p: Posted) -> u64 {
     let q = pp_slot(p + 0);
     let d = bufaddr(pp_dg) + 32 * q;
-    if pp_lc[q] == 0 {
+    if pp_lc[q] == PpRoot.Deferred {
         pp_st_drop(pp_nm[q]);
     }
     state_abort();
@@ -903,13 +945,12 @@ fn pp_hx_arm() -> u64 {
     if n > PR_MAXTX || n > MP_HXN {
         return 0;
     }
-    if mp_hx_ok == 1 && mem_eq(bufaddr(mp_hx_d), bufaddr(pp_hxd) + 32 * b, 32) == 1 {
+    if mp_hx_find(bufaddr(pp_hxd) + 32 * b) < MP_HXR {
         return 0;
     }
-    mem_copy(bufaddr(mp_hx), bufaddr(pp_hxh) + 32 * b * PR_MAXTX, 32 * n);
-    mp_hx_n = n;
-    mem_copy(bufaddr(mp_hx_d), bufaddr(pp_hxd) + 32 * b, 32);
-    mp_hx_ok = 1;
+    mp_hx_open();
+    mem_copy(mp_hxw(32 * n), bufaddr(pp_hxh) + 32 * b * PR_MAXTX, 32 * n);
+    mp_hx_close(bufaddr(pp_hxd) + 32 * b, n);
     return 0;
 }
 
@@ -975,6 +1016,9 @@ fn pp_init() -> u64 {
     vt_init();
     pp_on = imp_env(bufaddr(pp_k_on), 8, 0);
     pp_tsstep = imp_env(bufaddr(pp_k_ts), 11, 0);
+    if pp_on == 1 && pp_prov == PpProv.Pr && d3q_pp_want() == 1 {
+        pp_prov = PpProv.D3w;                          // disk3's build worker (node/pipe_d3q.tl)
+    }
     if pp_prov != PpProv.Xe && (pp_flags & PP_F_NOROOTS) != 0 {
         pp_set_flags(wsub(pp_flags, PP_F_NOROOTS));   // (only a provider gives the real seal its roots)
     }
@@ -1008,9 +1052,9 @@ fn pp_flush() -> u64 {
 
 @span(parent, 32, out, 32) fn pp_propose1(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     pp_why = 0;
-    if pp_on == 0 || (vt_extra_n != 0 && pp_xok == 0) || vt_self_check != 0 {
+    if pp_on == 0 || (vt_extra_n != 0 && pp_xok == PpXok.No) || vt_self_check != 0 {
         pp_why = PP_W_OFF;
-        if pp_on == 1 && vt_extra_n != 0 && pp_xok == 0 {
+        if pp_on == 1 && vt_extra_n != 0 && pp_xok == PpXok.No {
             pp_why = PP_W_EXTRA;
         }
         pp_flush();
@@ -1069,7 +1113,7 @@ fn pp_flush() -> u64 {
     pp_bh_chain(parent, pp_nm[q]);
     let b = pp_exec(nq, dq, view, tsn, PP_PROV);
     let reex = 0;
-    if b == 0 && pp_bhre == 1 {
+    if b == 0 && pp_bhre == PpBhre.Reread {
         reex = 1;
     }
     pp_last_pre_ms = wsub(imp_now_ms(), t0);

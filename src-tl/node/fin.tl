@@ -67,7 +67,13 @@ var nfin_anchor_hex: [u8; 192] = "8627d33753b0d90a8eae75363d6b393ab9204076545b3a
 var nfin_anchor: u64;    // arena 96
 var nfin_lt_id: u64;     // arena 96: identity whose line table is nfin_lt
 var nfin_lt: u64;
-var nfin_lt_ok: u64;
+// nfin_lt holds the Miller lines of the last identity (kept while it stays the same).
+machine NfinLines {
+    Unset, Ready = 1;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var nfin_lt_ok: NfinLines;
 var nfin_n_lines: u64;   // line tables computed
 var nfin_n_verify: u64;  // certificates whose signatures were checked
 
@@ -310,7 +316,7 @@ fn nfin_init() -> u64 {
 // recomputed only when the identity changes.
 @span(id, 96) fn nfin_lines(id: u64) -> u64 {
     let lid = nfin_ltidp();
-    if nfin_lt_ok == 1 && nfin_eq(lid, id, 96) == 1 {
+    if nfin_lt_ok == NfinLines.Ready && nfin_eq(lid, id, 96) == 1 {
         return nfin_lt;
     }
     let i = 0;
@@ -321,7 +327,7 @@ fn nfin_init() -> u64 {
     cwv_load(NFIN_PK, id, 48);
     cwv_load(NFIN_PK + 1, id + 48, 48);
     nfin_lt = bls_pk_lines(NFIN_PK);
-    nfin_lt_ok = 1;
+    nfin_lt_ok = NfinLines.Ready;
     nfin_n_lines = wadd(nfin_n_lines, 1);
     return nfin_lt;
 }

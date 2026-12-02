@@ -1,6 +1,7 @@
 # A planted bug (tests/conc/cases: must be caught): r3 (tests/conc/r3.files) whose r3_slot
 # publishes the head before it copies the record's value.
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/layout.tl
 crypto/keccak.tl

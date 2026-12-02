@@ -1,0 +1,27 @@
+# tl0c error number, then a one-line name of its rule (tab-separated);
+# a number without a row is named by the pass that raises it
+61	@run: the run phase reaches no allocation or non-constant syscall
+62	@bound(N): worst-case steps over the bound
+64	@must: a result that must be handled is dropped
+65	checked code: a trap site or raw access not proven
+66	@total calls a function that is not @total
+67	recursion without a proven depth
+71	@range: a store not proven to keep the bound
+72	@pre not proven at a call
+73	@once: guard shape, or a guard store outside its region
+80	match: a variant not handled
+89	comparison with a folded variant
+90	@effect: an effect reached without its @grant
+111	units: a quantity added to a unit it cannot add
+115	sealed type: a value made outside its maker
+116	sealed type: a token used before it is checked
+118	units: a value stale across a fork
+124	session: a linear token live at an exit or dropped
+128	probe table: a store after its probe without the full-table halt
+130	@ensures not proven at a return
+131	@modifies: a store outside the list
+132	@after(A): a call not preceded by A on some path
+136	@insns or @cost: over its budget
+163	@needs: a call without its required read
+224	@total or @consensus halts without @halts
+237	error results: a result dropped on a branch

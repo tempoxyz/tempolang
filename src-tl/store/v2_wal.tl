@@ -592,7 +592,7 @@ var v2g_on: u64;                  // 1: this process finalized with a given root
 var v2g_jx: u64;                  // v2g_on at the newest merge's fork: its child exports, its adoption imports
 var v2g_xb: u64;                  // 0, or the merger's export (shared, mapped before the first fork)
 var v2g_xk: u64;                  // 1 (tests): an in-line merge exports, undoes and imports its changes
-var v2g_canary: u64;              // tests: 1 the adoption (or the in-line import) skips the summaries, 3 a wiped owner's trie kept, 5 the merge makes and deepens no trie, 6 the adoption loads no trie the merge made, 7 the adoption keeps a trie the merge made again at its depth
+var v2g_canary: u64;              // tests: 1 the adoption (or the in-line import) skips the summaries, 3 a wiped owner's trie kept, 5 the merge makes and deepens no trie, 6 the adoption loads no trie the merge made, 7 the adoption keeps a trie the merge made again at its depth, 8 v2_finalize_given turns given mode on before the steps that can fail
 var v2g_mk: u64;                  // 1 while a given-roots merge writes: its commit makes and deepens tries (v2_commit_tries)
 var v2g_loads: u64;               // tries an adoption loaded from the new superblock's TT pages
 var v2g_newo: [u64; 4096];        // the meta stream offsets of the superblock's tries this process lacks (v2m_parse)
@@ -976,7 +976,9 @@ fn v2g_after() -> u64 {
     if b == 0 {
         return v2w_rc;
     }
-    v2g_on = 1;
+    if v2g_canary == 8 {
+        v2g_on = 1;
+    }
     let r = v2b_given(b, root, srs, srn);
     if r == 0 {
         return v2w_rc;
@@ -985,6 +987,11 @@ fn v2g_after() -> u64 {
     if l == 0 {
         return v2w_rc;
     }
+    // given mode only once the record is logged: a batch the caller's
+    // roots disagree with (v2b_given) or a record that does not fit
+    // (v2b_log) leaves it as it was, so a plain v2_finalize is still taken
+    // and no merge exports for it (v2m_start's v2g_jx)
+    v2g_on = 1;
     let f = v2b_send(l);
     if f == 0 {
         return 2;
@@ -1019,6 +1026,11 @@ fn v2_given_settle() -> u64 {
         return 6;
     }
     v2g_init();
+    // given mode first: the merges below are given-roots merges (v2m_merge
+    // reads v2g_on, and a forked one keeps it as v2g_jx at its fork, so its
+    // adoption imports the summaries). A failed settle leaves it on: a merge
+    // forked here may still be adopted, and importing its summaries over a
+    // plain process's newer ones would move them back
     v2g_on = 1;
     v2f_clear();
     let rc = v2m_poll(1);

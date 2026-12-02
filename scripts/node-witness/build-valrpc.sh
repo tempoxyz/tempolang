@@ -10,7 +10,7 @@ TLC=$1; O=$2
 S=src-tl
 export STATE_FILES=full
 . "$S/node/sources.sh" > /dev/null
-HEAD="$S/rt.tl $S/node/hex.tl"
+HEAD="$S/rt.tl $S/lib/os.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 . "$S/node/rpc_files.sh"
 RPC="$RPC_FILES $S/node/rpc_trace_none.tl $S/node/vr_hold.tl $S/node/val_rpc.tl $S/node/val_harness.tl $S/crypto/secp256k1_sign.tl"

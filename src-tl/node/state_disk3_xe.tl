@@ -208,8 +208,8 @@ fn d3_xe_attach() -> u64 {
     if d3e_ready == 1 {
         return 0;
     }
-    d3e_xa = r3s_shm(D3E_XA);
-    d3e_cq = r3s_shm(D3E_CB);
+    d3e_xa = os_shm(D3E_XA, 0, R3S_HALT);
+    d3e_cq = os_shm(D3E_CB, 0, R3S_HALT);
     st_keccak256(bufaddr(d3e_z), 0, bufaddr(d3e_kempty));
     d3t_e_env();
     d3e_evall = d3s_env(bufaddr(d3e_k_evall), 13, d3_env_read(), 0);
@@ -281,7 +281,7 @@ fn d3e_rt_own(site: D3Site) -> V3Own {
 // est.: one 72-byte record into r3's SPSC ring (~10 ns a record,
 // docs/engine/xe_state_iface.md); a full ring waits for r3's workers
 @span(h, 32, s, 32, v, 32) fn d3e_r3_slot(p: R3Prod, h: u64, s: u64, v: u64) -> u64 {
-    return r3_slot(p, h, s, v);
+    return d3s_r3slot(p, h, s, v);
 }
 
 @span(h, 32, bal, 32, ch, 32, cc, 32) fn d3e_r3_acct(p: R3Prod, h: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64) -> u64 {
@@ -468,7 +468,7 @@ fn d3e_hold_a(o: V3Own, kid: u64) -> u64 {
 // account, its code hash too), the entry resident and xe-owned.
 // Budget: today's static bound, ratchets down; target ~450 (est.: the probe
 // 265 of a resident key, the mark, one 32-byte copy).
-@insns(1492)
+@insns(1461)
 @span(out32, 32) fn xc_fill(o: XsOwn, kid: u64, k: XsKind, out32: u64) -> u64 {
     d3e_owner_x(3);
     std_bytes_cp32(out32, bufaddr(d3e_z));
@@ -965,16 +965,17 @@ fn d3e_tipof(x: u64) -> u64 {
     if lb == 0 {
         // the stager's store at the committed head (node/state_disk3_stx.tl)
         d3x_sync();
-        v2_slots_iter(xk_addr(kid));
+        let t = v2_slots_iter(xk_addr(kid));
         let kb = bufaddr(d3e_k);
         let v = bufaddr(d3e_v);
         let hs = bufaddr(d3e_hs);
         let it = 0;
-        while it < 4294967296 && v2_next(kb, v) == 1 fuel 4294967296 {
+        while it < 4294967296 && v2_next(t, kb, v) == 1 fuel 4294967296 {
             v2_next_hs(hs);
-            r3_slot(p, hk, hs, v);
+            d3s_r3slot(p, hk, hs, v);
             it = it + 1;
         }
+        v2_slots_end(t);
     }
     j = np;
     while j > 0 fuel D3E_OV {
@@ -988,7 +989,7 @@ fn d3e_tipof(x: u64) -> u64 {
                 if xw_kind(i) == XsKind.Slot && (lb == 0 || wsub(np, j) > lb || i > le) {
                     let sk = xw_kid(i);
                     if v3t_eq32(xk_hown(sk), 32, 0, hk, 32, 0) == 1 {
-                        r3_slot(p, hk, xk_hslot(sk), xw_val(i));
+                        d3s_r3slot(p, hk, xk_hslot(sk), xw_val(i));
                     }
                 }
                 k = k + 1;
@@ -1670,9 +1671,9 @@ fn d3_fv_open() -> u64 {
     if d3e_fvc != 0 {
         return 0;
     }
-    d3e_fvq = v3t_shm(D3E_FVQB);
-    d3e_fva = v3t_shm(D3E_FVB);
-    d3e_fvc = v3t_shm(D3E_FVC);
+    d3e_fvq = os_shm(D3E_FVQB, 1, V3T_HALT);
+    d3e_fva = os_shm(D3E_FVB, 1, V3T_HALT);
+    d3e_fvc = os_shm(D3E_FVC, 1, V3T_HALT);
     return 0;
 }
 

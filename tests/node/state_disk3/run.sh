@@ -58,6 +58,13 @@
 # through their base while the validator verifies and goes on, and
 # persistent ones taking a hand per block; see par_runs. PAR_ONLY=1: only
 # these.
+# Worker selection's pool copy (W3, TL_D3_PWSEL, node/state_disk3_pwr.tl):
+# drivers/node_d3q_rep.tl over node/mempool.tl, a validator's pool changed
+# for 80 rounds (adds, drops, inclusions, expiry, classified entries with
+# their senders, RESETs, the ring's slots reused past MP_N positions) and
+# each round's difference applied by a forked worker: its pool the
+# validator's every round; canary (a byte of one added hash changed in the
+# diff) refused by the worker's checksum. PWSEL_ONLY=1: only these.
 # Wrap (tests/node/state_disk3/wrap.sh): counters and ring offsets driven
 # past their wrap with small sizes, at the end.
 # The shared index's banks (store/v2.tl v2sx_*): see sx_runs. SX_ONLY=1:
@@ -85,6 +92,28 @@ PASS=0
 FAIL=0
 ok() { echo "ok   $1"; PASS=$((PASS + 1)); }
 bad() { echo "FAIL $1"; FAIL=$((FAIL + 1)); }
+pwsel_runs() {
+  local S=src-tl CODEC
+  # shellcheck disable=SC1091
+  . "$S/node/sources.sh" > /dev/null
+  CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
+  # shellcheck disable=SC2086
+  tests/store/tlc build0 $S/rt.tl $S/sys.tl $S/node/hex.tl $CRYPTO $CODEC $S/node/mempool.tl $S/node/state_disk3_pwr.tl $S/drivers/node_d3q_rep.tl -o "$W/rep" > /dev/null
+  local rr=0
+  "$W/rep" > "$W/rep.out" 2>&1 || rr=$?
+  if [ "$rr" = 0 ] && grep -q '^d3q replica rounds=80 ok=80 bad=0 ' "$W/rep.out"; then ok "pwsel: the worker's pool the validator's: $(tail -n 1 "$W/rep.out")"
+  else bad "pwsel: exit $rr: $(tail -n 3 "$W/rep.out" | tr '\n' ' ')"; fi
+  rr=0
+  "$W/rep" can > "$W/repc.out" 2>&1 || rr=$?
+  if [ "$rr" = 0 ] && grep -q ' caught=1 ' "$W/repc.out"; then ok "pwsel canary (a hash in the diff changed): caught"
+  else bad "pwsel canary: exit $rr: $(tail -n 1 "$W/repc.out")"; fi
+}
+if [ -n "${PWSEL_ONLY:-}" ]; then
+  pwsel_runs
+  echo "state_disk3: $PASS passed, $FAIL failed"
+  [ "$FAIL" = 0 ]
+  exit
+fi
 
 nice sh tests/node/state_disk/build.sh full "$W/sf" > /dev/null
 nice sh tests/node/state_disk/build.sh disk3 "$W/s3" > /dev/null
@@ -545,7 +574,9 @@ xrest_one() { # tag env...
 # TL_D3_R3_EVALL=1 (at every generation the stager publishes) and merges
 # after every block (TL_D3_MERGE_K=1), so each worker moves its view to the
 # newest generation and frees the storage tries untouched since the close of
-# the block its pages hold, many times a run: at 1, 2 and 4 workers every
+# the block its pages hold, and (TL_D3_R3_EVD=2) makes stubs of cold clean
+# subtrees at nibble depth 2 or more inside the tries it keeps, many times
+# a run: at 1, 2 and 4 workers every
 # G, E, R and C line alike, evictions asked, tries freed and none refused.
 # Canary TL_D3_R3_EVCAN=1 (the newest close named instead of the
 # generation's) must be caught. EVICT_ONLY=1: only these.
@@ -556,14 +587,19 @@ evict_one() { # tag env...
   rx=0
   env TL_D3_R3=1 TL_D3_STX=1 TL_D3_R3_EVICT=1 TL_D3_R3_EVALL=1 TL_D3_MERGE_K=1 "$@" "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
   el=$(grep '^state_disk3: r3 evictions ' "$W/x.out" | tail -1 || :)
-  en=$(echo "$el" | awk '{print $4}'); et=$(echo "$el" | awk '{print $6}'); ef=$(echo "$el" | awk '{print $8}')
+  en=$(echo "$el" | awk '{print $4}'); et=$(echo "$el" | awk '{print $6}'); ef=$(echo "$el" | awk '{print $8}'); es=$(echo "$el" | awk '{print $10}')
 }
 evict_runs() {
   for R in 1 2 4; do
     for s in 1 2; do
-      evict_one "stager eviction R=$R" TL_D3_R3_W=$R
-      if [ "$rx" = 0 ] && [ "${en:-0}" -ge 1 ] && [ "${et:-0}" -ge 1 ] && [ "${ef:-1}" = 0 ]; then cmp_runs "stager eviction R=$R seed $s ($en evictions, $et tries freed)" "$W/f.out" "$W/x.out"
+      evict_one "stager eviction R=$R" TL_D3_R3_W=$R TL_D3_R3_EVD=2
+      if [ "$rx" = 0 ] && [ "${en:-0}" -ge 1 ] && [ "${et:-0}" -ge 1 ] && [ "${es:-0}" -ge 1 ] && [ "${ef:-1}" = 0 ]; then cmp_runs "stager eviction R=$R seed $s ($en evictions, $et tries and $es subtrees freed)" "$W/f.out" "$W/x.out"
       else bad "stager eviction R=$R seed $s: exit $rx evictions ${en:-none} tries ${et:-none} refused ${ef:-none} $(grep -m1 'state_disk3: r3 failed' "$W/x.out" || :)"; fi
+      # with a target (TL_D3_R3_EVTU live units): the oldest cold subtrees
+      # first, stopping part way
+      evict_one "stager eviction target R=$R" TL_D3_R3_W=$R TL_D3_R3_EVD=2 TL_D3_R3_EVTU=${EVTU:-2048}
+      if [ "$rx" = 0 ] && [ "${en:-0}" -ge 1 ] && [ "${ef:-1}" = 0 ]; then cmp_runs "stager eviction target R=$R seed $s ($en evictions, $et tries and ${es:-0} subtrees freed)" "$W/f.out" "$W/x.out"
+      else bad "stager eviction target R=$R seed $s: exit $rx evictions ${en:-none} refused ${ef:-none} $(grep -m1 'state_disk3: r3 failed' "$W/x.out" || :)"; fi
     done
   done
   caught=0
@@ -572,6 +608,26 @@ evict_runs() {
     if [ "$rx" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then caught=$((caught + 1)); fi
   done
   if [ "$caught" -ge 1 ]; then ok "stager eviction canary (the newest close named) caught in $caught of 3 seeds"; else bad "stager eviction canary not caught"; fi
+  # the provider's kept bucket after an eviction (store/v3_r3p.tl
+  # r3p_advance): R=4 seed 2 with kept buckets (TL_D3_R3_PROV=0), EVREP runs (default
+  # 50) all alike with full mode; canary 7 (the kept bucket outlives the
+  # view advance, so an evicted trie reloads from the old view's leaves;
+  # 12 of 30 runs failed before the fix, about 1 in 10 with this canary)
+  # must be caught within 40 runs
+  s=2; nf=0; n=${EVREP:-50}; i=0
+  while [ $i -lt $n ]; do
+    evict_one "stager eviction kept bucket" TL_D3_R3_W=4 TL_D3_R3_PROV=0
+    if [ "$rx" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then nf=$((nf + 1)); fi
+    i=$((i + 1))
+  done
+  if [ $nf -eq 0 ]; then ok "stager eviction R=4 seed 2 over the kept buckets: $n of $n alike"; else bad "stager eviction R=4 seed 2 over the kept buckets: $nf of $n failed"; fi
+  caught=0; i=0
+  while [ $i -lt 40 ] && [ $caught -eq 0 ]; do
+    evict_one "stager eviction kept-bucket canary" TL_D3_R3_W=4 TL_D3_R3_PROV=0 TL_D3_R3_PCAN=7
+    i=$((i + 1))
+    if [ "$rx" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then caught=$i; fi
+  done
+  if [ $caught -ge 1 ]; then ok "stager eviction canary 7 (a kept bucket past the view advance) caught at run $caught"; else bad "stager eviction canary 7 not caught in 40 runs"; fi
 }
 xrest_runs() {
   for R in 1 2; do
@@ -1137,6 +1193,62 @@ for s in 1 3 5; do
   if [ "$rf/$rh" = 0/0 ] && [ $want ]; then cmp_runs "nonce seed $s (feeder $fd, budget $mib MiB: ring $ar, seen $as answers, $fr, $fs fed, new-hash $an answers)" "$W/f.out" "$W/h.out"
   else bad "nonce seed $s: exit full=$rf disk3=$rh: $nl"; fi
 done
+# The tables' rebuild (node/state_disk3_hot.tl d3h_after_evict) pops v2's
+# unfinalized (kept) layers only while v2 holds any (d3h_kpop: v2_unfin);
+# under the stager it holds none, and the test builds halt (75) if it held
+# one at a rebuild, or if one is left once popped (tests/d3_canary.tl
+# d3t_h_kpop, d3t_h_kfin). Under the stager (TL_D3_STX=1, r3 roots): seeds 1
+# and 3 (the feeder off and on) with a 1 MiB budget, so committed ring and
+# seen entries leave the table at every idle while the random phase moves
+# the position among pending blocks and drops sealed ones; seed 1 again
+# with r3 restarted every few blocks (TL_D3_R3_XU=64, TL_D3X_SLOW=2: at
+# least one restart); seed 3 with a lap counted at the 5th pointer move
+# (TL_D3T_HLAP=5) and seed 1 over a ring of 256 with one at the 100th (the
+# last phase, where pending blocks sit kept), so the tables are dropped and
+# rebuilt under the stager: each alike with full mode, every answer the
+# store's (TL_D3H_CHECK=1). Without the stager (v2's kept layers) the ring
+# of 256's lap at the 100th move is rebuilt with a kept layer popped, alike;
+# canary TL_D3T_KPOPCAN=1, that pop skipped: caught (75).
+WA="1 1 400 0 0 0 64"
+"$W/sf" 600 1 0 16 "$W/d2.bin" $WA < "$W/g.lines" > "$W/fw.out" || bad "nonce ring of 256: full run exit $?"
+kp_one() { # tag seed "driver arguments" full.out env...
+  local t=$1 s=$2 a=$3 fo=$4; shift 4
+  cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+  local ns=$NS; [ "$a" = "$WA" ] && ns=600
+  rh=0
+  # shellcheck disable=SC2086
+  env TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$@" "$W/s3" "$ns" "$s" 0 16 "$W/i.v2" $a < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+  ne=$(grep -c '^state_disk3: evicted ' "$W/h.out" || :)
+  if [ "$rh" = 0 ] && [ "$ne" -ge 1 ]; then cmp_runs "nonce $t seed $s ($ne evictions)" "$fo" "$W/h.out"
+  else bad "nonce $t seed $s: exit $rh, $ne evictions: $(grep -m1 'differs\|unfinalized' "$W/h.out" || :)"; fi
+}
+for s in 1 3; do
+  "$W/sf" "$NS" "$s" 0 16 "$W/d2.bin" 1 1 400 < "$W/g.lines" > "$W/f$s.out" || bad "nonce seed $s: full run exit $?"
+  fd=0; [ "$s" = 3 ] && fd=1
+  kp_one "stager" "$s" "1 1 400" "$W/f$s.out" TL_D3_STX=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3H_FEED=$fd
+done
+kp_one "stager, r3 restarts" 1 "1 1 400" "$W/f1.out" TL_D3_STX=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_R3_XU=64 TL_D3X_SLOW=2
+xr=$(stx "$W/h.out" xrest || :)
+[ "${xr:-0}" -ge 1 ] && ok "nonce stager seed 1: $xr r3 restarts" || bad "nonce stager seed 1: no r3 restart (${xr:-none})"
+kp_one "stager, a lap at the 5th move" 3 "1 1 400" "$W/f3.out" TL_D3_STX=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3T_HLAP=5
+kp_one "stager, ring of 256, a lap at the 100th move" 1 "$WA" "$W/fw.out" TL_D3_STX=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3H_CAP0=256 TL_D3T_HLAP=100
+kp_one "ring of 256, a lap at the 100th move, kept layers popped" 1 "$WA" "$W/fw.out" TL_D3H_CAP0=256 TL_D3T_HLAP=100
+cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rh=0
+# shellcheck disable=SC2086
+TL_D3T_KPOPCAN=1 TL_D3H_CAP0=256 TL_D3T_HLAP=100 TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" 600 1 0 16 "$W/i.v2" $WA < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+if [ "$rh" = 75 ] && grep -q '^state_disk3: a nonce rebuild over unfinalized v2 layers' "$W/h.out"; then ok "nonce rebuild canary (a needed pop of v2's kept layers skipped) caught: $(grep -m1 'unfinalized' "$W/h.out")"
+else bad "nonce rebuild canary (a needed pop skipped) not caught: exit $rh"; fi
+# A block that writes every index of the ring (a lap of marks in one
+# block) is counted as a lap rather than modulo the ring (d3h_cap_chk):
+# the same run over a ring of 64, whose end phase commits a block of 123
+# marks: the line, and alike with every answer the store's.
+cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rh=0
+# shellcheck disable=SC2086
+TL_D3H_CAP0=64 TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" 600 1 0 16 "$W/i.v2" $WA < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+if [ "$rh" = 0 ] && grep -q '^state_disk3: a block wrote the whole nonce ring' "$W/h.out"; then cmp_runs "nonce: a block over the whole ring of 64 counted a lap ($(grep -m1 'whole nonce ring' "$W/h.out" | sed 's/.*ring: //'))" "$W/fw.out" "$W/h.out"
+else bad "nonce: a block over the whole ring: exit $rh, $(grep -c 'whole nonce ring' "$W/h.out" || :) lines"; fi
 # the feeder's canary (TL_D3H_FEED=9: every 7th ring index's hashed key off
 # by a bit): the check mode stops at it (75)
 cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
@@ -1211,6 +1323,32 @@ rh=0
 TL_D3H_TOKCAN=1 TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" 5 0 16 "$W/i.v2" 1 1 400 0 0 0 0 0 0 0 3 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
 if [ "$rh" = 75 ] && grep -q '^state_disk3: nonce answer differs' "$W/h.out"; then ok "nonce S_nonces canary (noted as a seen slot under the token) caught: $(grep -m1 '^state_disk3: nonce answer differs' "$W/h.out")"
 else bad "nonce S_nonces canary not caught: exit $rh"; fi
+# the genesis token alone (node/state_disk3_hot.tl d3h_gen_anchor; the
+# test builds' TL_D3H_GCAN=1 takes the driver's unpinned genesis hash,
+# argument 17): over the 2D-nonce dump the builder's check refuses ("token
+# ... N > 0") and the genesis token holds it ("G 1"), every answer under it
+# the store's and the run alike with full; anchored with a root that is not
+# the state's (argument 17 = 2) no genesis token is minted ("G 0"); and the
+# canary: over the orphan dump, the genesis token taken (GCAN, the state's
+# root) answers the orphan's seen slot absent: caught (75).
+rf=0; rh=0
+"$W/sf" "$NS" 5 0 16 "$W/d4.bin" 1 1 400 0 0 0 0 0 0 0 2 1 < "$W/g.lines" > "$W/f.out" || rf=$?
+cp --sparse=always "$W/n.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+TL_D3H_GCAN=1 TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" 5 0 16 "$W/i.v2" 1 1 400 0 0 0 0 0 0 0 2 1 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+nl=$(grep '^state_disk3: nonce ring ' "$W/h.out" | tail -n 1)
+if [ "$rf/$rh" = 0/0 ] && echo "$nl" | grep -q ' token 1 [1-9][0-9]* 1'; then cmp_runs "nonce genesis token alone (the builder refused over a 2D nonce)" "$W/f.out" "$W/h.out"
+else bad "nonce genesis token alone: exit full=$rf disk3=$rh: $nl"; fi
+cp --sparse=always "$W/n.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rh=0
+TL_D3H_GCAN=1 TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" 5 0 16 "$W/i.v2" 1 1 400 0 0 0 0 0 0 0 2 2 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+nl=$(grep '^state_disk3: nonce ring ' "$W/h.out" | tail -n 1)
+if [ "$rh" = 0 ] && echo "$nl" | grep -q ' token 0 [1-9][0-9]* 0'; then ok "nonce genesis token refused when block 0's root is not the state's"
+else bad "nonce genesis token with a wrong root: exit $rh: $nl"; fi
+cp --sparse=always "$W/o.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rh=0
+TL_D3H_GCAN=1 TL_D3H_WAIT=1 TL_V3_RT_MIB=32 TL_D3H_CHECK=1 "$W/s3" "$NS" 5 0 16 "$W/i.v2" $OA 1 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+if [ "$rh" = 75 ] && grep -q '^state_disk3: nonce answer differs' "$W/h.out"; then ok "nonce genesis token canary (TL_D3H_GCAN over an orphan seen entry) caught: $(grep -m1 '^state_disk3: nonce answer differs' "$W/h.out")"
+else bad "nonce genesis token canary not caught: exit $rh"; fi
 # the genesis token's pins (node/state_disk3_hot.tl D3H_GCLEAN): each
 # pinned chain's genesis file holds no storage under the precompile
 if python3 -I tests/node/state_disk3/gclean.py; then ok "genesis token pins: no nonce-precompile storage in their genesis"; else bad "genesis token pins"; fi
@@ -1549,6 +1687,7 @@ if [ -z "${PART:-}" ]; then
   feed_runs
   chunk_runs
   par_runs
+  pwsel_runs
 fi
 echo "state_disk3: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

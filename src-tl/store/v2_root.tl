@@ -139,17 +139,6 @@ var v2r_sl: u64;
 var v2r_srf: u64;
 var v2r_so: u64;
 var v2r_sh: u64;
-// A process forked from the one that runs the workers (a sealer,
-// node/sealer2.tl) that runs workers of its own (v2r_own): their regions
-// are its own too, mapped after its fork, so its rounds and the parent's
-// never write the same job, leaf or result page.
-var v2r_alt: u64;
-var v2r_xready: u64;
-var v2r_xj: u64;
-var v2r_xl: u64;
-var v2r_xrf: u64;
-var v2r_xo: u64;
-var v2r_xh: u64;
 @range(4456449) var v2r_nj: u64;
 @range(4456449) var v2r_nl: u64;
 @range(16777217) var v2r_nr: u64;
@@ -177,7 +166,6 @@ var v2r_enc: [u8; 640];
 var v2r_envpath: [u8; 32] = "/proc/self/environ";
 var v2r_envb: [u8; 131072];
 var v2r_key: [u8; 16] = "TL_V2_ROOTW=";
-var v2r_key2: [u8; 16] = "TL_V2_AHEAD=";
 var v2r_key3: [u8; 16] = "TL_V2_RECHECK=";
 var v2r_key4: [u8; 16] = "TL_V2_SEAL2=";
 var v2r_key5: [u8; 16] = "TL_D3X_LOG=";
@@ -310,8 +298,9 @@ fn v2r_hash(cnt: u64) -> u64 {
     return k;
 }
 
-// Key sel (0 TL_V2_ROOTW=, 1 TL_V2_AHEAD=, 2 TL_V2_RECHECK=, 3 TL_V2_SEAL2=,
-// 4 TL_D3X_LOG=) from the environment, in [lo, hi], else def.
+// Key sel (0 TL_V2_ROOTW=, 2 TL_V2_RECHECK=, 3 TL_V2_SEAL2=, 4 TL_D3X_LOG=;
+// 1 was root-ahead's TL_V2_AHEAD=, deleted) from the environment, in
+// [lo, hi], else def.
 fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
     let n = v2r_env_read();
     if n > V2R_ENVB {
@@ -332,9 +321,7 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
             while k < kl && ok == 1 fuel 15 {
                 let q = i + k;
                 let kc = v2r_key[k];
-                if sel == 1 {
-                    kc = v2r_key2[k];
-                } else if sel == 2 {
+                if sel == 2 {
                     kc = v2r_key3[k];
                 } else if sel == 3 {
                     kc = v2r_key4[k];
@@ -406,9 +393,6 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
             d = V2R_WMAX;
         }
         v2r_r = ly_use(LY_V2ROOT, v2r_envv(0, d, 1, V2R_WMAX));
-    }
-    if v2r_ahen == 0 {
-        v2r_ahen = 1 + v2r_envv(1, 1, 0, 1);
     }
     v2r_ready = 1;
     return 0;
@@ -812,21 +796,10 @@ fn v2r_ov_merge(j: u64, nl: u64, wipe: u64) -> u64 {
             } else {
                 nc = v2_accts_lr(s, e);
             }
-            let ah = V2_NONE;
-            if kind == 0 && v2r_ahuse == 1 {
-                ah = v2r_ah_hit(t, b, nc);
-            }
-            if ah != V2_NONE {
-                // built ahead from these very leaves over this base
-                let jc = v2r_job(2, x, d, b, owner, 0);
-                v2r_st(v2r_jp(jc), V2R_JE, 64, V2R_SKIP);
-                rlp_copy_from(v2r_op(jc), V2R_OE, 0, v2r_aop(ah), V2R_OE, 0, V2R_OE);
-            } else {
-                let jb = v2r_job(0, x, d, b, owner, 0);
-                v2r_take(jb, nc);
-                if v2r_overlay(jb, x, owner, v2_lo8(b, d), v2_hi8(b, d)) == 0 {
-                    v2r_refs(jb, x, owner, v2_lo8(b, d), v2_hi8(b, d));
-                }
+            let jb = v2r_job(0, x, d, b, owner, 0);
+            v2r_take(jb, nc);
+            if v2r_overlay(jb, x, owner, v2_lo8(b, d), v2_hi8(b, d)) == 0 {
+                v2r_refs(jb, x, owner, v2_lo8(b, d), v2_hi8(b, d));
             }
         }
         s = e;
@@ -1503,8 +1476,7 @@ fn v2r_part(w: u64) -> u64 {
 }
 
 // Worker w's jobs among [j0, j1) (V2R_WMAX: all of them) built; a reused
-// job (kind 2) is never built, and while ahead jobs are built (v2r_ahm) a
-// page that fails its check marks its job (@88).
+// job (kind 2) is never built.
 fn v2r_part_r(w: u64, j0: u64, n: u64) -> u64 {
     let tp = v2r_ns();
     v2r_bsetup();
@@ -1515,14 +1487,7 @@ fn v2r_part_r(w: u64, j0: u64, n: u64) -> u64 {
     while j < n && j < V2R_JCAP fuel V2R_JCAP {
         let ej = v2r_jp(j);
         if (w == V2R_WMAX || v2r_ld(ej, V2R_JE, 64) == w) && v2r_ld(ej, V2R_JE, 0) != 2 {
-            if v2r_ahm == 1 {
-                v2_bad = 0;
-            }
             let na = v2r_gather(j);
-            if v2r_ahm == 1 && v2_bad != 0 {
-                v2r_st(v2r_jp(j), V2R_JE, 88, 1);
-                v2_bad = 0;
-            }
             let nc = v2r_staged(j);
             let up = wadd(na, nc);
             if up > cap {
@@ -1560,9 +1525,8 @@ fn v2r_part_r(w: u64, j0: u64, n: u64) -> u64 {
 // --- workers -------------------------------------------------------------------
 
 // Worker w: each request builds its share, then answers its generation,
-// its v2_bad and the op: op 1 a root's round (the final regions), op 2
-// ahead jobs [j0, j1) (the ahead regions; a bad page marks its job and is
-// not fatal); op 0 or a closed socket ends it.
+// its v2_bad and the op: op 1 a root's round (the final regions); op 0 or
+// a closed socket ends it.
 fn v2r_serve(w: u64) -> u64 {
     v2r_inw = 1;
     let it = 0;
@@ -1571,48 +1535,23 @@ fn v2r_serve(w: u64) -> u64 {
         if v2r_rmsg(v2r_ch[2 * w + 1]) != 32 || v2r_msg[0] == 0 {
             return v2r_exit(0);
         }
-        let op = pf_r64(bufaddr(v2r_msg), 64, 0);
         let gen = pf_r64(bufaddr(v2r_msg), 64, 8);
-        let j0 = pf_r64(bufaddr(v2r_msg), 64, 16);
-        let j1 = pf_r64(bufaddr(v2r_msg), 64, 24);
         v2r_served = wadd(v2r_served, 1);
         if v2r_kill != 0 && w == 1 && v2r_served == v2r_kill {
             // the test's lost worker
             return v2r_exit(3);
         }
-        if op == 2 && j0 <= j1 && j1 <= V2R_JCAP {
-            v2r_j = v2r_ahj;
-            v2r_l = v2r_ahl;
-            v2r_rf = v2r_ahrf;
-            v2r_o = v2r_aho;
-            v2r_h = v2r_ahh;
-            let ha = v2r_hp();
-            v2_np = pf_r64(ha, V2R_HB, 8);
-            v2_canary = pf_r64(ha, V2R_HB, 24);
-            v2_flags = pf_r64(ha, V2R_HB, 40);
-            v2r_cap = pf_r64(ha, V2R_HB, 48);
-            v2_soft = 1;
-            v2_bad = 0;
-            v2r_ahm = 1;
-            v2r_part_r(w, j0, j1);
-            v2r_ah_mark(w, j0, j1);
-            v2r_ahm = 0;
-            v2_bad = 0;
-            v2r_use_shared();
-        } else {
-            let h = v2r_hp();
-            v2_np = pf_r64(h, V2R_HB, 8);
-            v2_canary = pf_r64(h, V2R_HB, 24);
-            v2_soft = pf_r64(h, V2R_HB, 32);
-            v2_flags = pf_r64(h, V2R_HB, 40);
-            v2r_cap = pf_r64(h, V2R_HB, 48);
-            v2_bad = 0;
-            v2r_part(w);
-            op = 1;
-        }
+        let h = v2r_hp();
+        v2_np = pf_r64(h, V2R_HB, 8);
+        v2_canary = pf_r64(h, V2R_HB, 24);
+        v2_soft = pf_r64(h, V2R_HB, 32);
+        v2_flags = pf_r64(h, V2R_HB, 40);
+        v2r_cap = pf_r64(h, V2R_HB, 48);
+        v2_bad = 0;
+        v2r_part(w);
         pf_w64(bufaddr(v2r_msg), 64, 0, gen);
         pf_w64(bufaddr(v2r_msg), 64, 8, v2_bad);
-        pf_w64(bufaddr(v2r_msg), 64, 16, op);
+        pf_w64(bufaddr(v2r_msg), 64, 16, 1);
         if v2r_wmsg(v2r_ch[2 * w + 1]) != 32 {
             return v2r_exit(0);
         }
@@ -1633,59 +1572,13 @@ fn v2r_serve(w: u64) -> u64 {
     return 0;
 }
 
-@once fn v2r_xmap() -> u64 {
-    if v2r_xready == 1 {
-        return 0;
-    }
-    v2r_xj = v2r_shm(V2R_JB);
-    v2r_xl = v2r_shm(V2R_LB);
-    v2r_xrf = v2r_shm(V2R_RB);
-    v2r_xo = v2r_shm(V2R_OB);
-    v2r_xh = v2r_shm(V2R_HB);
-    v2r_xready = 1;
-    return 0;
-}
-
-// The job region this process's workers share with it.
-fn v2r_jshared() -> u64 {
-    if v2r_alt == 1 {
-        return v2r_xj;
-    }
-    return v2r_sj;
-}
-
 // A round's (or a worker's) regions: the ones this process's workers share.
 fn v2r_use_shared() -> u64 {
-    if v2r_alt == 1 {
-        v2r_j = v2r_xj;
-        v2r_l = v2r_xl;
-        v2r_rf = v2r_xrf;
-        v2r_o = v2r_xo;
-        v2r_h = v2r_xh;
-        return 0;
-    }
     v2r_j = v2r_sj;
     v2r_l = v2r_sl;
     v2r_rf = v2r_srf;
     v2r_o = v2r_so;
     v2r_h = v2r_sh;
-    return 0;
-}
-
-// In a process forked from the one that runs the workers: those forgotten
-// (its copies of their channels closed), and workers of its own started
-// at its next round over regions of its own.
-fn v2r_own() -> u64 {
-    if v2r_live > 1 && v2r_getpid() != v2r_owner {
-        let w = 1;
-        while w < v2r_live && w < V2R_WMAX fuel V2R_WMAX {
-            v2r_close(v2r_ch[2 * w]);
-            v2r_pid[w] = 0;
-            w = w + 1;
-        }
-    }
-    v2r_live = 0;
-    v2r_alt = 1;
     return 0;
 }
 
@@ -1696,14 +1589,7 @@ fn v2r_start() -> u64 {
     if v2r_live > 1 {
         return 0;
     }
-    if v2r_alt == 1 {
-        v2r_xmap();
-    } else {
-        v2r_smap();
-    }
-    if v2r_ahen == 2 {
-        v2r_ah_map();
-    }
+    v2r_smap();
     let me = v2r_getpid();
     v2r_owner = me;
     let r = v2r_workers();
@@ -1756,7 +1642,6 @@ fn v2r_stop() -> u64 {
                 v2r_reap(v2r_pid[w]);
             }
             v2r_pid[w] = 0;
-            v2r_ahq[w] = 0;
             w = w + 1;
         }
     }
@@ -1840,7 +1725,7 @@ fn v2r_round() -> u64 {
     pf_w64(h, V2R_HB, 48, v2r_cap);
     v2r_rounds = wadd(v2r_rounds, 1);
     v2r_jobs = wadd(v2r_jobs, v2r_nj);
-    if v2r_live <= 1 || v2r_nj < 2 || v2r_j != v2r_jshared() {
+    if v2r_live <= 1 || v2r_nj < 2 || v2r_j != v2r_sj {
         v2r_part(V2R_WMAX);
         return 0;
     }
@@ -1895,1064 +1780,7 @@ fn v2r_end() -> u64 {
     return 0;
 }
 
-// --- root-ahead (docs/DISK_NODE.md 4.3) -------------------------------------------
-// While a block executes, the node notes each listed slot at its current
-// value (v2r_ah_note) and, every few hundred listings, v2r_ah_go plans a job
-// for every bucket of a trie with buckets whose notes changed since its last
-// plan: its staged leaves (the notes, as v2_slots_lr would make them) over
-// the delta layers, with its page refs, in a second set of shared regions
-// (the ahead regions). Workers 1..R - 1 build them (op 2) while the parent
-// goes on executing; the parent never builds an ahead job when workers run.
-// At the root, a bucket of a storage trie reuses an ahead summary only when
-// (1) the base is the one the ahead plan read: the same superblock
-// generation, delta layer count, layer bytes and overlay switch (the
-// epoch; v2r_ah_go waits for the outstanding rounds and drops every entry
-// when it moves), (2) the same trie and bucket, (3) the ahead job finished
-// cleanly (status 1: the worker read every page it named with its checksum
-// right), and (4) the root's staged leaves of the bucket are byte for byte
-// the ahead job's. The summary of a bucket is a function of exactly those
-// inputs, so an ahead result is a hint: any stale note, mid-transaction
-// value, revert, abort or reused record only costs a rebuild. Off with
-// TL_V2_AHEAD=0, and without workers (v2r_ah_config forces it in-line for
-// the tests). A process other than the one that mapped the ahead regions
-// (a forked speculative build) neither plans nor reuses.
-
-const V2R_NCAP = 262144;          // notes
-const V2R_NE = 192;               // note: key @0 | changed @8 | hk 32 @16 | hs 32 @48 | val 32 @80 | raw 32 @112 | addr 20 @144 | map slot @168 | next in group (note + 1) @176 | group + 1 @184
-const V2R_GRCAP = 262144;         // note groups (a bucket of an owner)
-const V2R_GRE = 80;               // group: hk 32 @8 | d @40 | b @48 | first note + 1 @56 | map slot @64 | marked @72
-const V2R_GRB = 20971520;
-const V2R_GRMAP = 524288;
-const V2R_GRMB = 2097152;
-const V2R_DLB = 1048576;          // marked groups, u32
-const V2R_NB = 50331648;          // V2R_NCAP * V2R_NE
-const V2R_NMAP = 524288;          // note map: u32 note + 1
-const V2R_NMB = 2097152;
-const V2R_IDB = 1048576;          // V2R_NCAP u32 ids
-const V2R_BMAP = 524288;          // bucket map: u32 entry + 1
-const V2R_BMB = 2097152;
-const V2R_BECAP = 262144;
-const V2R_BEE = 96;               // entry: key @0 | job @8 | staged off @16 | staged n @24 | map slot @32 | base kept @40 | layer leaves off @48 | n @56 | wipe @64 | refs off @72 | n @80
-const V2R_BEB = 25165824;
-const V2R_LLCAP = 1048576;        // layer leaves kept per bucket and epoch
-const V2R_LLB = 201326592;        // V2R_LLCAP * V2_LR
-const V2R_ASCAP = 2097152;        // staged leaves kept for the comparison
-const V2R_ASB = 402653184;        // V2R_ASCAP * V2_LR
-const V2R_AHALF = 2228224;        // V2R_JCAP / 2: the ahead regions start over past it
 const V2R_SKIP = 255;             // a reused job's worker: nobody builds it
-const V2R_AHQ = 4;                // ahead rounds in flight per worker
-
-var v2r_ahen: u64;                // 0 unset, 1 off, 2 on (TL_V2_AHEAD, default on)
-var v2r_ahforce: u64;             // tests: ahead without workers, in-line
-var v2r_ahready: u64;
-var v2r_an: u64;
-var v2r_anm: u64;
-var v2r_ids: u64;
-var v2r_ids2: u64;
-var v2r_bm: u64;
-var v2r_be: u64;
-var v2r_as: u64;
-@range(262145) var v2r_nn: u64;
-var v2r_gr: u64;
-var v2r_grm: u64;
-var v2r_gdl: u64;
-@range(262145) var v2r_ngr: u64;
-@range(262145) var v2r_ndl: u64;
-var v2r_regroup: u64;             // 1: rebuild the groups at the next pass
-@range(262145) var v2r_nbe: u64;
-@range(2097153) var v2r_nas: u64;
-var v2r_ll: u64;
-@range(1048577) var v2r_nll: u64;
-var v2r_ahbase: u64;              // ahead jobs that reused a bucket's base
-var v2r_ahj: u64;                 // the ahead regions (shared)
-var v2r_ahl: u64;
-var v2r_ahrf: u64;
-var v2r_aho: u64;
-var v2r_ahh: u64;
-@range(4456449) var v2r_anj: u64;
-@range(4456449) var v2r_anl: u64;
-@range(16777217) var v2r_anr: u64;
-var v2r_svj: u64;                 // the regions saved while an ahead plan uses the cursors
-var v2r_svl: u64;
-var v2r_svrf: u64;
-var v2r_svo: u64;
-var v2r_svh: u64;
-@range(4456449) var v2r_svnj: u64;
-@range(4456449) var v2r_svnl: u64;
-@range(16777217) var v2r_svnr: u64;
-var v2r_ahq: [u64; 16];           // ahead rounds a worker has not answered
-var v2r_ahpid: u64;               // the process that mapped the ahead regions
-var v2r_ahep: [u64; 4];
-var v2r_ahepok: u64;
-var v2r_ahidh: u64;               // the epoch's layer ids, hashed
-var v2r_ahm: u64;                 // 1 while ahead jobs are built: a bad page marks the job
-var v2r_ahuse: u64;               // 1 while a root may reuse ahead results
-var v2r_ahrounds: u64;
-var v2r_ahjobs: u64;
-var v2r_ahhits: u64;
-var v2r_ahmiss: u64;
-var v2r_ahns: u64;
-
-// Tests: root-ahead on (in-line when no worker runs) or off.
-@total fn v2r_ah_config(on: u64) -> u64 {
-    if on == 1 {
-        v2r_ahen = 2;
-        v2r_ahforce = 1;
-    } else {
-        v2r_ahen = 1;
-        v2r_ahforce = 0;
-    }
-    return 0;
-}
-
-@once fn v2r_ah_setup() -> u64 {
-    if v2r_ahready == 1 {
-        return 0;
-    }
-    v2r_an = mpt_block(V2R_NB, 1);
-    v2r_anm = mpt_block(V2R_NMB, 1);
-    v2r_ids = mpt_block(V2R_IDB, 1);
-    v2r_ids2 = mpt_block(V2R_IDB, 1);
-    v2r_bm = mpt_block(V2R_BMB, 1);
-    v2r_be = mpt_block(V2R_BEB, 1);
-    v2r_ll = mpt_block(V2R_LLB, 1);
-    v2r_as = mpt_block(V2R_ASB, 1);
-    v2r_gr = mpt_block(V2R_GRB, 1);
-    v2r_grm = mpt_block(V2R_GRMB, 1);
-    v2r_gdl = mpt_block(V2R_DLB, 1);
-    v2r_ahready = 1;
-    return 0;
-}
-
-// The ahead regions, mapped shared before any worker is forked.
-@once fn v2r_ah_map() -> u64 {
-    if v2r_ahj != 0 {
-        return 0;
-    }
-    v2r_ahj = v2r_shm(V2R_JB);
-    v2r_ahl = v2r_shm(V2R_LB);
-    v2r_ahrf = v2r_shm(V2R_RB);
-    v2r_aho = v2r_shm(V2R_OB);
-    v2r_ahh = v2r_shm(V2R_HB);
-    v2r_ahpid = v2r_getpid();
-    return 0;
-}
-
-// 1 when this process may plan ahead.
-fn v2r_ah_ok() -> u64 {
-    if v2r_ahen != 2 || v2r_ref == 1 || v2r_inw == 1 {
-        return 0;
-    }
-    if v2r_workers() <= 1 && v2r_ahforce == 0 {
-        return 0;
-    }
-    return 1;
-}
-
-@span(return, V2R_NE) fn v2r_np(i: u64) -> u64 {
-    if v2r_an == 0 || i >= V2R_NCAP {
-        exit(V2R_HALT);
-    }
-    return mpt_sl(v2r_an, V2R_NB, i * V2R_NE, V2R_NE);
-}
-
-fn v2r_nmg(s: u64) -> u64 {
-    if v2r_anm == 0 || s >= V2R_NMAP {
-        exit(V2R_HALT);
-    }
-    return pf_r32(v2r_anm, V2R_NMB, 4 * s);
-}
-
-fn v2r_nmw(s: u64, v: u64) -> u64 {
-    if v2r_anm == 0 || s >= V2R_NMAP {
-        exit(V2R_HALT);
-    }
-    return pf_w32(v2r_anm, V2R_NMB, 4 * s, v & 0xFFFFFFFF);
-}
-
-// u32 id i of the sort arrays (a 0: ids, 1: the merge's other half).
-fn v2r_idg(a: u64, i: u64) -> u64 {
-    if i >= V2R_NCAP {
-        exit(V2R_HALT);
-    }
-    if a == 0 {
-        if v2r_ids == 0 {
-            exit(V2R_HALT);
-        }
-        return pf_r32(v2r_ids, V2R_IDB, 4 * i);
-    }
-    if v2r_ids2 == 0 {
-        exit(V2R_HALT);
-    }
-    return pf_r32(v2r_ids2, V2R_IDB, 4 * i);
-}
-
-fn v2r_idw(a: u64, i: u64, v: u64) -> u64 {
-    if i >= V2R_NCAP {
-        exit(V2R_HALT);
-    }
-    if a == 0 {
-        if v2r_ids == 0 {
-            exit(V2R_HALT);
-        }
-        return pf_w32(v2r_ids, V2R_IDB, 4 * i, v & 0xFFFFFFFF);
-    }
-    if v2r_ids2 == 0 {
-        exit(V2R_HALT);
-    }
-    return pf_w32(v2r_ids2, V2R_IDB, 4 * i, v & 0xFFFFFFFF);
-}
-
-fn v2r_bmg(s: u64) -> u64 {
-    if v2r_bm == 0 || s >= V2R_BMAP {
-        exit(V2R_HALT);
-    }
-    return pf_r32(v2r_bm, V2R_BMB, 4 * s);
-}
-
-fn v2r_bmw(s: u64, v: u64) -> u64 {
-    if v2r_bm == 0 || s >= V2R_BMAP {
-        exit(V2R_HALT);
-    }
-    return pf_w32(v2r_bm, V2R_BMB, 4 * s, v & 0xFFFFFFFF);
-}
-
-@span(return, V2R_BEE) fn v2r_bep(i: u64) -> u64 {
-    if v2r_be == 0 || i >= V2R_BECAP {
-        exit(V2R_HALT);
-    }
-    return mpt_sl(v2r_be, V2R_BEB, i * V2R_BEE, V2R_BEE);
-}
-
-@span(return, V2_LR) fn v2r_asp(i: u64) -> u64 {
-    if v2r_as == 0 || i >= V2R_ASCAP {
-        exit(V2R_HALT);
-    }
-    return mpt_sl(v2r_as, V2R_ASB, i * V2_LR, V2_LR);
-}
-
-// Result i of the ahead regions.
-@span(return, V2R_OE) fn v2r_aop(i: u64) -> u64 {
-    if v2r_aho == 0 || i >= V2R_JCAP {
-        exit(V2R_HALT);
-    }
-    return mpt_sl(v2r_aho, V2R_OB, i * V2R_OE, V2R_OE);
-}
-
-// 1 when n bytes at a and b are equal.
-@total @span(a, n, b, n) fn v2r_eqn(a: u64, b: u64, n: u64) -> u64 {
-    let i = 0;
-    while i < n && i < 256 fuel 256 {
-        if load8(a + i) != load8(b + i) {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 1;
-}
-
-// --- notes ---
-
-// Slot (addr, slot) at value val, under the caller's key (a state record, a
-// test's index; never 0): noted, and marked changed when it is new or its
-// value moved.
-@span(addr, 20, slot, 32, val, 32) fn v2r_ah_note(key: u64, addr: u64, slot: u64, val: u64) -> u64 {
-    v2r_setup();
-    if key == 0 || v2r_ah_ok() == 0 {
-        return 0;
-    }
-    v2r_ah_setup();
-    let h = v2_mix(key, 3) % V2R_NMAP;
-    let it = 0;
-    while it < V2R_NMAP fuel V2R_NMAP {
-        it = it + 1;
-        let v = v2r_nmg(h);
-        if v == 0 {
-            break;
-        }
-        let e = v2r_np(v - 1);
-        if v2r_ld(e, V2R_NE, 0) == key {
-            if v2r_eqn(mpt_sl(e, V2R_NE, 144, 20), addr, 20) == 0 || v2_eq32(mpt_sl(e, V2R_NE, 112, 32), slot) == 0 {
-                // the key names another slot now (its place in the order too)
-                v2r_regroup = 1;
-                rlp_copy_from(e, V2R_NE, 144, addr, 20, 0, 20);
-                std_bytes_cp32(mpt_sl(e, V2R_NE, 112, 32), slot);
-                st_keccak256(addr, 20, mpt_sl(e, V2R_NE, 16, 32));
-                st_keccak256(slot, 32, mpt_sl(e, V2R_NE, 48, 32));
-                std_bytes_cp32(mpt_sl(e, V2R_NE, 80, 32), val);
-                v2r_st(e, V2R_NE, 8, 1);
-            } else if v2_eq32(mpt_sl(e, V2R_NE, 80, 32), val) == 0 {
-                std_bytes_cp32(mpt_sl(e, V2R_NE, 80, 32), val);
-                v2r_st(e, V2R_NE, 8, 1);
-                let gp = v2r_ld(e, V2R_NE, 184);
-                if gp != 0 && gp <= V2R_GRCAP {
-                    v2r_gr_dirty(gp - 1);
-                }
-            }
-            return 0;
-        }
-        h = (h + 1) % V2R_NMAP;
-    }
-    if v2r_nn >= V2R_NCAP || v2r_nn >= V2R_NMAP / 2 {
-        return 0;
-    }
-    let i = v2r_nn;
-    let e2 = v2r_np(i);
-    v2r_st(e2, V2R_NE, 0, key);
-    v2r_st(e2, V2R_NE, 8, 1);
-    rlp_copy_from(e2, V2R_NE, 144, addr, 20, 0, 20);
-    std_bytes_cp32(mpt_sl(e2, V2R_NE, 112, 32), slot);
-    std_bytes_cp32(mpt_sl(e2, V2R_NE, 80, 32), val);
-    st_keccak256(addr, 20, mpt_sl(e2, V2R_NE, 16, 32));
-    st_keccak256(slot, 32, mpt_sl(e2, V2R_NE, 48, 32));
-    v2r_st(e2, V2R_NE, 168, h);
-    v2r_nmw(h, i + 1);
-    v2r_nn = i + 1;
-    if v2r_regroup == 0 {
-        v2r_gr_link(i);
-    }
-    return 0;
-}
-
-// Every note dropped (the node's lists were emptied or cut back).
-fn v2r_ah_clear() -> u64 {
-    if v2r_ahready == 0 {
-        return 0;
-    }
-    let i = 0;
-    while i < v2r_nn && i < V2R_NCAP fuel V2R_NCAP {
-        v2r_nmw(v2r_ld(v2r_np(i), V2R_NE, 168) % V2R_NMAP, 0);
-        i = i + 1;
-    }
-    v2r_nn = 0;
-    v2r_gr_reset();
-    v2r_regroup = 0;
-    return 0;
-}
-
-// 0 if note a's (hk, hs) < note b's, 1 equal, 2 greater.
-fn v2r_ncmp(a: u64, b: u64) -> u64 {
-    let ea = v2r_np(a);
-    let eb = v2r_np(b);
-    let c = pf_cmp(mpt_sl(ea, V2R_NE, 16, 32), mpt_sl(eb, V2R_NE, 16, 32));
-    if c != 1 {
-        return c;
-    }
-    return pf_cmp(mpt_sl(ea, V2R_NE, 48, 32), mpt_sl(eb, V2R_NE, 48, 32));
-}
-
-// Ids [base, base + n) sorted by (hk, hs) (bottom-up merge sort through
-// ids2's same range).
-fn v2r_ah_sort(base: u64, n: u64) -> u64 {
-    let w = 1;
-    let src = 0;
-    let it = 0;
-    while w < n && it < 64 fuel 64 {
-        it = it + 1;
-        let lo = 0;
-        let it2 = 0;
-        while lo < n && it2 < V2R_NCAP fuel V2R_NCAP {
-            it2 = it2 + 1;
-            let mid = wadd(lo, w);
-            if mid > n {
-                mid = n;
-            }
-            let hi = wadd(mid, w);
-            if hi > n {
-                hi = n;
-            }
-            let i = lo;
-            let j = mid;
-            let k = lo;
-            while k < hi && k < V2R_NCAP fuel V2R_NCAP {
-                let take = 0;
-                if i < mid && j < hi {
-                    if v2r_ncmp(v2r_idg(src, wadd(base, j)), v2r_idg(src, wadd(base, i))) == 0 {
-                        take = 1;
-                    }
-                } else if j < hi {
-                    take = 1;
-                }
-                if take == 1 {
-                    v2r_idw(1 - src, wadd(base, k), v2r_idg(src, wadd(base, j)));
-                    j = wadd(j, 1);
-                } else {
-                    v2r_idw(1 - src, wadd(base, k), v2r_idg(src, wadd(base, i)));
-                    i = wadd(i, 1);
-                }
-                k = k + 1;
-            }
-            lo = hi;
-        }
-        src = 1 - src;
-        w = wmul(w, 2);
-    }
-    if src == 1 {
-        let k2 = 0;
-        while k2 < n && k2 < V2R_NCAP fuel V2R_NCAP {
-            v2r_idw(0, wadd(base, k2), v2r_idg(1, wadd(base, k2)));
-            k2 = k2 + 1;
-        }
-    }
-    return 0;
-}
-
-// --- note groups: each bucket's notes, so a pass plans only the buckets
-// whose notes changed (no sort or scan of every note per pass) ---
-
-@span(return, V2R_GRE) fn v2r_grp(i: u64) -> u64 {
-    if v2r_gr == 0 || i >= V2R_GRCAP {
-        exit(V2R_HALT);
-    }
-    return mpt_sl(v2r_gr, V2R_GRB, i * V2R_GRE, V2R_GRE);
-}
-
-fn v2r_grmg(s: u64) -> u64 {
-    if v2r_grm == 0 || s >= V2R_GRMAP {
-        exit(V2R_HALT);
-    }
-    return pf_r32(v2r_grm, V2R_GRMB, 4 * s);
-}
-
-fn v2r_grmw(s: u64, v: u64) -> u64 {
-    if v2r_grm == 0 || s >= V2R_GRMAP {
-        exit(V2R_HALT);
-    }
-    return pf_w32(v2r_grm, V2R_GRMB, 4 * s, v & 0xFFFFFFFF);
-}
-
-fn v2r_dlg(i: u64) -> u64 {
-    if v2r_gdl == 0 || i >= V2R_GRCAP {
-        exit(V2R_HALT);
-    }
-    return pf_r32(v2r_gdl, V2R_DLB, 4 * i);
-}
-
-fn v2r_dlw(i: u64, v: u64) -> u64 {
-    if v2r_gdl == 0 || i >= V2R_GRCAP {
-        exit(V2R_HALT);
-    }
-    return pf_w32(v2r_gdl, V2R_DLB, 4 * i, v & 0xFFFFFFFF);
-}
-
-// Group g to plan at the next pass.
-fn v2r_gr_dirty(g: u64) -> u64 {
-    let e = v2r_grp(g);
-    if v2r_ld(e, V2R_GRE, 72) == 0 && v2r_ndl < V2R_GRCAP {
-        v2r_st(e, V2R_GRE, 72, 1);
-        v2r_dlw(v2r_ndl, g);
-        v2r_ndl = v2r_ndl + 1;
-    }
-    return 0;
-}
-
-// Note i into the group of its owner's bucket (an owner whose trie has
-// buckets), marked to plan; a note of any other owner joins none.
-fn v2r_gr_link(i: u64) -> u64 {
-    let e = v2r_np(i);
-    v2r_st(e, V2R_NE, 176, 0);
-    v2r_st(e, V2R_NE, 184, 0);
-    let hk = mpt_sl(e, V2R_NE, 16, 32);
-    let t = v2_trie_find(hk);
-    if t == V2_NONE {
-        return 0;
-    }
-    let d = v2_tr_d(v2_trp(t));
-    if d < 1 || d > V2_DMAX {
-        return 0;
-    }
-    let b = v2_k8(mpt_sl(e, V2R_NE, 48, 32)) >> (64 - 4 * d);
-    let h = v2_mix(v2_k8(hk) ^ (d << 56), b) % V2R_GRMAP;
-    let g = V2_NONE;
-    let it = 0;
-    while it < V2R_GRMAP fuel V2R_GRMAP {
-        it = it + 1;
-        let v = v2r_grmg(h);
-        if v == 0 {
-            break;
-        }
-        let ge = v2r_grp(v - 1);
-        if v2r_ld(ge, V2R_GRE, 40) == d && v2r_ld(ge, V2R_GRE, 48) == b && v2_eq32(mpt_sl(ge, V2R_GRE, 8, 32), hk) == 1 {
-            g = v - 1;
-            break;
-        }
-        h = (h + 1) % V2R_GRMAP;
-    }
-    if g == V2_NONE {
-        if v2r_ngr >= V2R_GRCAP || v2r_ngr >= V2R_GRMAP / 2 {
-            return 0;
-        }
-        g = v2r_ngr;
-        let ne = v2r_grp(g);
-        std_bytes_cp32(mpt_sl(ne, V2R_GRE, 8, 32), hk);
-        v2r_st(ne, V2R_GRE, 40, d);
-        v2r_st(ne, V2R_GRE, 48, b);
-        v2r_st(ne, V2R_GRE, 56, 0);
-        v2r_st(ne, V2R_GRE, 64, h);
-        v2r_st(ne, V2R_GRE, 72, 0);
-        v2r_grmw(h, g + 1);
-        v2r_ngr = g + 1;
-    }
-    let ge2 = v2r_grp(g);
-    v2r_st(e, V2R_NE, 176, v2r_ld(ge2, V2R_GRE, 56));
-    v2r_st(e, V2R_NE, 184, g + 1);
-    v2r_st(ge2, V2R_GRE, 56, i + 1);
-    v2r_gr_dirty(g);
-    return 0;
-}
-
-// Every group dropped.
-fn v2r_gr_reset() -> u64 {
-    let g = 0;
-    while g < v2r_ngr && g < V2R_GRCAP fuel V2R_GRCAP {
-        v2r_grmw(v2r_ld(v2r_grp(g), V2R_GRE, 64) % V2R_GRMAP, 0);
-        g = g + 1;
-    }
-    v2r_ngr = 0;
-    v2r_ndl = 0;
-    return 0;
-}
-
-// The groups rebuilt from every note (each marked to plan): after a note
-// changed its key, or when tries may have changed (an epoch move).
-fn v2r_gr_rebuild() -> u64 {
-    v2r_gr_reset();
-    let i = 0;
-    while i < v2r_nn && i < V2R_NCAP fuel V2R_NCAP {
-        v2r_gr_link(i);
-        i = i + 1;
-    }
-    v2r_regroup = 0;
-    return 0;
-}
-
-// Jobs for every group marked since the last pass: its notes sorted by
-// hslot, planned as one bucket (a bucket holding one slot twice, under two
-// keys, is not planned: the root rebuilds it).
-fn v2r_ah_plan() -> u64 {
-    if v2r_regroup == 1 {
-        v2r_gr_rebuild();
-    }
-    let q = 0;
-    while q < v2r_ndl && q < V2R_GRCAP fuel V2R_GRCAP {
-        let g = v2r_dlg(q);
-        let ge = v2r_grp(g);
-        v2r_st(ge, V2R_GRE, 72, 0);
-        let hk = mpt_sl(ge, V2R_GRE, 8, 32);
-        let d = v2r_ld(ge, V2R_GRE, 40);
-        let b = v2r_ld(ge, V2R_GRE, 48);
-        let t = v2_trie_find(hk);
-        if t == V2_NONE || v2_tr_d(v2_trp(t)) != d {
-            // the trie moved under the group: regrouped at the next pass
-            v2r_regroup = 1;
-        } else {
-            let m = 0;
-            let x = v2r_ld(ge, V2R_GRE, 56);
-            let it = 0;
-            while x != 0 && m < V2R_NCAP && it < V2R_NCAP fuel V2R_NCAP {
-                it = it + 1;
-                v2r_idw(0, m, x - 1);
-                m = m + 1;
-                x = v2r_ld(v2r_np(x - 1), V2R_NE, 176);
-            }
-            v2r_ah_sort(0, m);
-            let dup = 0;
-            let k = 1;
-            while k < m && k < V2R_NCAP fuel V2R_NCAP {
-                if v2_eq32(mpt_sl(v2r_np(v2r_idg(0, k)), V2R_NE, 48, 32), mpt_sl(v2r_np(v2r_idg(0, k - 1)), V2R_NE, 48, 32)) == 1 {
-                    dup = 1;
-                }
-                k = k + 1;
-            }
-            if dup == 0 && m > 0 {
-                v2r_ah_job(t, d, b, hk, 0, m);
-            }
-            let k2 = 0;
-            while k2 < m && k2 < V2R_NCAP fuel V2R_NCAP {
-                v2r_st(v2r_np(v2r_idg(0, k2)), V2R_NE, 8, 0);
-                k2 = k2 + 1;
-            }
-        }
-        q = q + 1;
-    }
-    v2r_ndl = 0;
-    return 0;
-}
-
-// --- the epoch and the bucket map ---
-
-fn v2r_ah_epoch_same() -> u64 {
-    // the layers by id, not only their count and bytes: a kept layer
-    // popped and another of the same size kept in its place moves the base
-    if v2r_ahepok == 1 && v2r_ahep[0] == v2_gen && v2r_ahep[1] == v2l_count() && v2r_ahep[2] == v2l_bytes() && v2r_ahep[3] == v2l_on() && v2r_ah_idh(v2l_count()) == v2r_ahidh {
-        return 1;
-    }
-    return 0;
-}
-
-// The ids of layers [0, n), hashed.
-fn v2r_ah_idh(n: u64) -> u64 {
-    let h = v2_mix(n, 11);
-    let l = 0;
-    while l < n && l < V2L_LCAP fuel V2L_LCAP {
-        h = v2_mix(h, v2l_id(l));
-        l = l + 1;
-    }
-    return h;
-}
-
-fn v2r_ah_epoch_set() -> u64 {
-    v2r_ahidh = v2r_ah_idh(v2l_count());
-    v2r_ahep[0] = v2_gen;
-    v2r_ahep[1] = v2l_count();
-    v2r_ahep[2] = v2l_bytes();
-    v2r_ahep[3] = v2l_on();
-    v2r_ahepok = 1;
-    return 0;
-}
-
-// The entry of trie t's bucket b, or V2_NONE.
-fn v2r_ah_get(t: u64, b: u64) -> u64 {
-    let key = ((t + 1) << 32) | (b & 0xFFFFFFFF);
-    let h = v2_mix(key, 7) % V2R_BMAP;
-    let it = 0;
-    while it < V2R_BMAP fuel V2R_BMAP {
-        it = it + 1;
-        let v = v2r_bmg(h);
-        if v == 0 {
-            return V2_NONE;
-        }
-        if v2r_ld(v2r_bep(v - 1), V2R_BEE, 0) == key {
-            return v - 1;
-        }
-        h = (h + 1) % V2R_BMAP;
-    }
-    return V2_NONE;
-}
-
-// Trie t's bucket b is ahead job j, its staged leaves kept at [off, off + n).
-fn v2r_ah_put(t: u64, b: u64, j: u64, off: Off, n: u64) -> u64 {
-    let key = ((t + 1) << 32) | (b & 0xFFFFFFFF);
-    let h = v2_mix(key, 7) % V2R_BMAP;
-    let it = 0;
-    while it < V2R_BMAP fuel V2R_BMAP {
-        it = it + 1;
-        let v = v2r_bmg(h);
-        if v == 0 {
-            break;
-        }
-        let e = v2r_bep(v - 1);
-        if v2r_ld(e, V2R_BEE, 0) == key {
-            v2r_st(e, V2R_BEE, 8, j);
-            v2r_st(e, V2R_BEE, 16, off);
-            v2r_st(e, V2R_BEE, 24, n);
-            return 0;
-        }
-        h = (h + 1) % V2R_BMAP;
-    }
-    if v2r_nbe >= V2R_BECAP || v2r_nbe >= V2R_BMAP / 2 {
-        return 0;
-    }
-    let i = v2r_nbe;
-    let e2 = v2r_bep(i);
-    v2r_st(e2, V2R_BEE, 0, key);
-    v2r_st(e2, V2R_BEE, 8, j);
-    v2r_st(e2, V2R_BEE, 16, off);
-    v2r_st(e2, V2R_BEE, 24, n);
-    v2r_st(e2, V2R_BEE, 32, h);
-    v2r_st(e2, V2R_BEE, 40, 0);
-    v2r_bmw(h, i + 1);
-    v2r_nbe = i + 1;
-    return 0;
-}
-
-// Every ahead round answered, then every entry dropped, the ahead regions
-// from the start, every note to plan again, and the epoch as it is now.
-fn v2r_ah_flush() -> u64 {
-    v2r_ah_wait();
-    let i = 0;
-    while i < v2r_nbe && i < V2R_BECAP fuel V2R_BECAP {
-        v2r_bmw(v2r_ld(v2r_bep(i), V2R_BEE, 32) % V2R_BMAP, 0);
-        i = i + 1;
-    }
-    v2r_nbe = 0;
-    v2r_nas = 0;
-    v2r_nll = 0;
-    v2r_anj = 0;
-    v2r_anl = 0;
-    v2r_anr = 0;
-    // tries may have changed: every group rebuilt and planned
-    v2r_regroup = 1;
-    v2r_ah_epoch_set();
-    return 0;
-}
-
-// The store closed (or reopened): nothing ahead holds.
-fn v2r_ah_drop() -> u64 {
-    if v2r_ahready == 0 {
-        return 0;
-    }
-    v2r_ahepok = 0;
-    let i = 0;
-    while i < v2r_nbe && i < V2R_BECAP fuel V2R_BECAP {
-        v2r_bmw(v2r_ld(v2r_bep(i), V2R_BEE, 32) % V2R_BMAP, 0);
-        i = i + 1;
-    }
-    v2r_nbe = 0;
-    v2r_nas = 0;
-    v2r_nll = 0;
-    v2r_anj = 0;
-    v2r_anl = 0;
-    v2r_anr = 0;
-    v2r_ah_clear();
-    return 0;
-}
-
-// --- planning ahead ---
-
-// The final regions and cursors set aside for the ahead ones, and back.
-fn v2r_ah_in() -> u64 {
-    v2r_svj = v2r_j;
-    v2r_svl = v2r_l;
-    v2r_svrf = v2r_rf;
-    v2r_svo = v2r_o;
-    v2r_svh = v2r_h;
-    v2r_svnj = v2r_nj;
-    v2r_svnl = v2r_nl;
-    v2r_svnr = v2r_nr;
-    v2r_j = v2r_ahj;
-    v2r_l = v2r_ahl;
-    v2r_rf = v2r_ahrf;
-    v2r_o = v2r_aho;
-    v2r_h = v2r_ahh;
-    v2r_nj = v2r_anj;
-    v2r_nl = v2r_anl;
-    v2r_nr = v2r_anr;
-    return 0;
-}
-
-fn v2r_ah_out() -> u64 {
-    v2r_anj = v2r_nj;
-    v2r_anl = v2r_nl;
-    v2r_anr = v2r_nr;
-    v2r_j = v2r_svj;
-    v2r_l = v2r_svl;
-    v2r_rf = v2r_svrf;
-    v2r_o = v2r_svo;
-    v2r_h = v2r_svh;
-    v2r_nj = v2r_svnj;
-    v2r_nl = v2r_svnl;
-    v2r_nr = v2r_svnr;
-    return 0;
-}
-
-// The ahead job of trie t (depth d) bucket b from the sorted notes [u, v)
-// (ids), owner hk: its staged leaves (kept for the comparison), the layers,
-// its page refs; workers 1..live - 1 build it.
-@span(hk, 32) fn v2r_ah_job(t: u64, d: u64, b: u64, hk: u64, u: u64, v: u64) -> u64 {
-    let m = wsub(v, u);
-    if m > V2_LRCAP || v2r_nas > V2R_ASCAP || m > V2R_ASCAP - v2r_nas || v2r_nbe >= V2R_BECAP {
-        return 0;
-    }
-    let k = 0;
-    while k < m && k < V2_LRCAP fuel V2_LRCAP {
-        let e = v2r_np(v2r_idg(0, wadd(u, k)));
-        let lr = v2_lrp(2, k);
-        std_bytes_cp32(lr, mpt_sl(e, V2R_NE, 48, 32));
-        let val = mpt_sl(e, V2R_NE, 80, 32);
-        if v2_z32(val) == 1 {
-            pf_w64(lr, V2_LR, 32, 0);
-        } else {
-            let vl = rlp_put_uint_be_s(lr, V2_LR, 40, val, 32);
-            pf_w64(lr, V2_LR, 32, vl);
-        }
-        rlp_copy_from(v2r_asp(wadd(v2r_nas, k)), V2_LR, 0, lr, V2_LR, 0, V2_LR);
-        k = k + 1;
-    }
-    let off = v2r_nas;
-    let nas = wadd(off, m);
-    if nas > V2R_ASCAP {
-        return 0;
-    }
-    v2r_nas = nas;
-    let jb = v2r_job(0, V2Idx.Fs, d, b, hk, 0);
-    if v2r_live > 1 && v2r_live <= V2R_WMAX {
-        let kb = v2_lo8(b, d) >> 56;
-        v2r_st(v2r_jp(jb), V2R_JE, 64, 1 + ((kb * (v2r_live - 1)) >> 8));
-    }
-    v2r_st(v2r_op(jb), V2R_OE, 0, 0);
-    v2r_take(jb, m);
-    // the bucket's base (the layers' leaves of its range and its page
-    // refs) depends only on the epoch, which every entry shares: taken
-    // once per bucket and epoch, then reused by every later plan of it
-    let ei = v2r_ah_get(t, b);
-    if ei != V2_NONE && v2r_ld(v2r_bep(ei), V2R_BEE, 40) == 1 {
-        let be = v2r_bep(ei);
-        let lo = v2r_ld(be, V2R_BEE, 48);
-        let ln = v2r_ld(be, V2R_BEE, 56);
-        if lo > V2R_LLCAP || ln > V2R_LLCAP - lo || ln > V2_LRCAP {
-            return v2r_halt(V2R_HALT + 2);
-        }
-        let q = 0;
-        while q < ln && q < V2_LRCAP fuel V2_LRCAP {
-            rlp_copy_from(v2_lrp(2, q), V2_LR, 0, v2r_llp(wadd(lo, q)), V2_LR, 0, V2_LR);
-            q = q + 1;
-        }
-        if ln > 0 {
-            v2r_ov_merge(jb, ln, 0);
-        }
-        if v2r_ld(be, V2R_BEE, 64) == 0 {
-            let je = v2r_jp(jb);
-            v2r_st(je, V2R_JE, 48, v2r_ld(be, V2R_BEE, 72));
-            v2r_st(je, V2R_JE, 56, v2r_ld(be, V2R_BEE, 80));
-        }
-        v2r_ah_put(t, b, jb, off, m);
-        v2r_ahbase = wadd(v2r_ahbase, 1);
-        v2r_ahjobs = wadd(v2r_ahjobs, 1);
-        return 0;
-    }
-    let nl = 0;
-    let wipe = 0;
-    if v2l_on() == 1 {
-        nl = v2l_leaves(V2Idx.Fs, hk, v2_lo8(b, d), v2_hi8(b, d));
-        wipe = v2l_wipe;
-    }
-    let keep = 0;
-    let lo2 = v2r_nll;
-    if nl <= V2_LRCAP && lo2 <= V2R_LLCAP && nl <= V2R_LLCAP - lo2 {
-        keep = 1;
-        let q2 = 0;
-        while q2 < nl && q2 < V2_LRCAP fuel V2_LRCAP {
-            rlp_copy_from(v2r_llp(wadd(lo2, q2)), V2_LR, 0, v2_lrp(2, q2), V2_LR, 0, V2_LR);
-            q2 = q2 + 1;
-        }
-        let nll = wadd(lo2, nl);
-        if nll <= V2R_LLCAP {
-            v2r_nll = nll;
-        }
-    }
-    if nl > 0 {
-        v2r_ov_merge(jb, nl, wipe);
-    }
-    let rf = v2r_nr;
-    if wipe == 0 {
-        v2r_refs(jb, V2Idx.Fs, hk, v2_lo8(b, d), v2_hi8(b, d));
-    }
-    let rn = wsub(v2r_nr, rf);
-    v2r_ah_put(t, b, jb, off, m);
-    let ei2 = v2r_ah_get(t, b);
-    if keep == 1 && ei2 != V2_NONE {
-        let be2 = v2r_bep(ei2);
-        v2r_st(be2, V2R_BEE, 48, lo2);
-        v2r_st(be2, V2R_BEE, 56, nl);
-        v2r_st(be2, V2R_BEE, 64, wipe);
-        v2r_st(be2, V2R_BEE, 72, rf);
-        v2r_st(be2, V2R_BEE, 80, rn);
-        v2r_st(be2, V2R_BEE, 40, 1);
-    }
-    v2r_ahjobs = wadd(v2r_ahjobs, 1);
-    return 0;
-}
-
-@span(return, V2_LR) fn v2r_llp(i: u64) -> u64 {
-    if v2r_ll == 0 || i >= V2R_LLCAP {
-        exit(V2R_HALT);
-    }
-    return mpt_sl(v2r_ll, V2R_LLB, i * V2_LR, V2_LR);
-}
-
-// Ahead jobs [j0, j1) of worker w (V2R_WMAX: all) built: status 1, or 2
-// when a page it named failed its check.
-fn v2r_ah_mark(w: u64, j0: u64, j1: u64) -> u64 {
-    let j = j0;
-    while j < j1 && j < V2R_JCAP fuel V2R_JCAP {
-        let e = v2r_jp(j);
-        if w == V2R_WMAX || v2r_ld(e, V2R_JE, 64) == w {
-            let st = 1;
-            if v2r_ld(e, V2R_JE, 88) != 0 {
-                st = 2;
-            }
-            v2r_st(v2r_op(j), V2R_OE, 0, st);
-        }
-        j = j + 1;
-    }
-    return 0;
-}
-
-// Ahead jobs [j0, j1) to the workers (op 2), or built here when none runs.
-fn v2r_ah_send(j0: u64, j1: u64) -> u64 {
-    if v2r_ahh == 0 {
-        return v2r_halt(V2R_HALT);
-    }
-    let h = mpt_sl(v2r_ahh, V2R_HB, 0, V2R_HB);
-    pf_w64(h, V2R_HB, 8, v2_np);
-    pf_w64(h, V2R_HB, 24, v2_canary);
-    pf_w64(h, V2R_HB, 40, v2_flags);
-    pf_w64(h, V2R_HB, 48, v2r_cap);
-    v2r_ahrounds = wadd(v2r_ahrounds, 1);
-    if v2r_live > 1 && v2r_live <= V2R_WMAX && v2r_fresh == 0 && v2r_getpid() == v2r_owner {
-        v2r_gen = wadd(v2r_gen, 1);
-        let lost = 0;
-        let w = 1;
-        while w < v2r_live && w < V2R_WMAX fuel V2R_WMAX {
-            // at most V2R_AHQ rounds in flight per worker: its answers
-            // read first, so neither side's socket buffer fills (a worker
-            // blocked sending an answer reads no request)
-            let it = 0;
-            while v2r_pid[w] != 0 && v2r_ahq[w] >= V2R_AHQ && it < 1048576 fuel 1048576 {
-                it = it + 1;
-                if v2r_rmsg(v2r_ch[2 * w]) == 32 && pf_r64(bufaddr(v2r_msg), 64, 16) == 2 {
-                    v2r_ahq[w] = wsub(v2r_ahq[w], 1);
-                } else {
-                    v2r_pid[w] = 0;
-                    v2r_ahq[w] = 0;
-                    lost = 1;
-                }
-            }
-            pf_w64(bufaddr(v2r_msg), 64, 0, 2);
-            pf_w64(bufaddr(v2r_msg), 64, 8, v2r_gen);
-            pf_w64(bufaddr(v2r_msg), 64, 16, j0);
-            pf_w64(bufaddr(v2r_msg), 64, 24, j1);
-            if v2r_pid[w] != 0 && v2r_wmsg(v2r_ch[2 * w]) == 32 {
-                v2r_ahq[w] = wadd(v2r_ahq[w], 1);
-            } else {
-                v2r_pid[w] = 0;
-            }
-            w = w + 1;
-        }
-        if lost == 1 {
-            v2r_lost = wadd(v2r_lost, 1);
-            v2r_stop();
-        }
-        return 0;
-    }
-    // here: the ahead regions, a bad page marks its job
-    v2r_ah_in();
-    let sbad = v2_bad;
-    let ssoft = v2_soft;
-    v2_soft = 1;
-    v2r_ahm = 1;
-    v2r_part_r(V2R_WMAX, j0, j1);
-    v2r_ah_mark(V2R_WMAX, j0, j1);
-    v2r_ahm = 0;
-    v2_soft = ssoft;
-    v2_bad = sbad;
-    v2r_ah_out();
-    return 0;
-}
-
-// Every outstanding ahead round answered; a worker that does not answer is
-// lost (its jobs keep status 0) and the workers stop.
-fn v2r_ah_wait() -> u64 {
-    if v2r_live <= 1 || v2r_live > V2R_WMAX || v2r_getpid() != v2r_owner {
-        return 0;
-    }
-    let lost = 0;
-    let w = 1;
-    while w < v2r_live && w < V2R_WMAX fuel V2R_WMAX {
-        let it = 0;
-        while v2r_ahq[w] > 0 && it < 1048576 fuel 1048576 {
-            it = it + 1;
-            if v2r_pid[w] != 0 && v2r_rmsg(v2r_ch[2 * w]) == 32 && pf_r64(bufaddr(v2r_msg), 64, 16) == 2 {
-                v2r_ahq[w] = wsub(v2r_ahq[w], 1);
-            } else {
-                v2r_ahq[w] = 0;
-                lost = 1;
-            }
-        }
-        w = w + 1;
-    }
-    if lost == 1 {
-        v2r_lost = wadd(v2r_lost, 1);
-        v2r_stop();
-    }
-    return 0;
-}
-
-// The node's hook, every few hundred listings: the changed buckets planned
-// ahead and handed to the workers.
-fn v2r_ah_go() -> u64 {
-    v2r_setup();
-    if v2r_ah_ok() == 0 {
-        return 0;
-    }
-    let t0 = v2r_ns();
-    v2r_ah_setup();
-    if v2r_workers() > 1 && v2r_fresh == 0 && v2r_live <= 1 && (v2r_ahj == 0 || v2r_getpid() == v2r_ahpid) {
-        v2r_start();
-    }
-    v2r_ah_map();
-    if v2r_getpid() != v2r_ahpid {
-        return 0;
-    }
-    if v2r_ah_epoch_same() == 0 || v2r_anj > V2R_AHALF || v2r_anl > V2R_AHALF || v2r_anr > V2R_RCAP / 2 || v2r_nas > V2R_ASCAP / 2 || v2r_nbe > V2R_BECAP / 2 || v2r_nll > V2R_LLCAP / 2 {
-        v2r_ah_flush();
-    }
-    if v2r_ndl == 0 && v2r_regroup == 0 {
-        return 0;
-    }
-    v2r_ah_in();
-    let j0 = v2r_nj;
-    v2r_ah_plan();
-    let j1 = v2r_nj;
-    v2r_ah_out();
-    if j1 > j0 {
-        v2r_ah_send(j0, j1);
-    }
-    v2r_ahns = wadd(v2r_ahns, wsub(v2r_ns(), t0));
-    return 0;
-}
-
-// At a root: every ahead round answered, and whether this root may reuse.
-fn v2r_ah_final() -> u64 {
-    v2r_ahuse = 0;
-    v2r_setup();
-    if v2r_ah_ok() == 0 || v2r_ahready == 0 || v2r_ahj == 0 {
-        return 0;
-    }
-    if v2r_getpid() != v2r_ahpid {
-        return 0;
-    }
-    v2r_ah_wait();
-    if v2r_ah_epoch_same() == 1 {
-        v2r_ahuse = 1;
-    }
-    return 0;
-}
-
-// The ahead job whose summary trie t's bucket b may reuse, its staged
-// leaves being array 2's [0, nc), or V2_NONE.
-fn v2r_ah_hit(t: u64, b: u64, nc: u64) -> u64 {
-    let ei = v2r_ah_get(t, b);
-    if ei == V2_NONE {
-        v2r_ahmiss = wadd(v2r_ahmiss, 1);
-        return V2_NONE;
-    }
-    let e = v2r_bep(ei);
-    let j = v2r_ld(e, V2R_BEE, 8);
-    let off = v2r_ld(e, V2R_BEE, 16);
-    if v2r_ld(e, V2R_BEE, 24) != nc || j >= V2R_JCAP || v2r_ld(v2r_aop(j), V2R_OE, 0) != 1 {
-        v2r_ahmiss = wadd(v2r_ahmiss, 1);
-        return V2_NONE;
-    }
-    let k = 0;
-    while k < nc && k < V2_LRCAP fuel V2_LRCAP {
-        let a = v2_lrp(2, k);
-        let c = v2r_asp(wadd(off, k));
-        let vl = v2r_ld(a, V2_LR, 32);
-        if v2_eq32(a, c) == 0 || vl != v2r_ld(c, V2_LR, 32) || vl > V2_VMAX {
-            v2r_ahmiss = wadd(v2r_ahmiss, 1);
-            return V2_NONE;
-        }
-        if v2r_eqn(mpt_sl(a, V2_LR, 40, vl), mpt_sl(c, V2_LR, 40, vl), vl) == 0 {
-            v2r_ahmiss = wadd(v2r_ahmiss, 1);
-            return V2_NONE;
-        }
-        k = k + 1;
-    }
-    v2r_ahhits = wadd(v2r_ahhits, 1);
-    return j;
-}
 
 // --- applying the results (the parent) ------------------------------------------
 
@@ -3200,7 +2028,6 @@ fn v2r_fix_all(acct: u64) -> u64 {
 
 @span(out, 32) fn v2r_roots1(out: u64) -> u64 {
     let tp = v2r_ns();
-    v2r_ah_final();
     v2r_begin();
     v2r_plan_storage();
     v2r_tpl = wadd(v2r_tpl, wsub(v2r_ns(), tp));
@@ -3302,24 +2129,6 @@ fn v2r_fix_all(acct: u64) -> u64 {
     }
     if i == 11 {
         return v2r_trt;
-    }
-    if i == 12 {
-        return v2r_ahrounds;
-    }
-    if i == 13 {
-        return v2r_ahjobs;
-    }
-    if i == 14 {
-        return v2r_ahhits;
-    }
-    if i == 15 {
-        return v2r_ahmiss;
-    }
-    if i == 16 {
-        return v2r_ahns;
-    }
-    if i == 17 {
-        return v2r_ahbase;
     }
     if i == 10 {
         return v2r_nh;

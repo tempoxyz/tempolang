@@ -1,6 +1,7 @@
 # a planted bug in xe_topo for tests/conc/cases (src-tl/tests/mc_xtopo.tl):
 # the supervisor sets GO but never wakes it
 rt.tl
+lib/os.tl
 lib/layout.tl
 store/lines.tl
 xe/xe_sys.tl

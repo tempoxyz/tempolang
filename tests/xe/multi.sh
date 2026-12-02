@@ -2,7 +2,7 @@
 # xe on every validator of a network: four STATE_FILES=xe validators run
 # with TL_XE=3 TL_XE_MULTI=1 (src-tl/xe/xe_glue.tl, xe_pipe.tl xpp_multi),
 # each proposing through xe's pipeline (TL_XE=3's kernel) whenever it leads
-# and verifying the others' blocks through the generic import, on
+# and verifying the others' blocks (VERIFY: through xe's kernel by default), on
 # tests/node/pipe_devnet's genesis with a four-player DKG outcome
 # (tests/xe/multi4.txt, made by tests/xe/multi_gen.py: slots 2..5 of the
 # tlnet localnet, threshold 3, epoch length 302400, 1000 funded
@@ -36,11 +36,12 @@
 #  - REF (a STATE_FILES=full validator) imports slot 2's chain from genesis
 #    with every block executed and its roots, gas, bloom and hash checked
 #    ("node: caught up to N <hash N>").
-# OFF=1 runs the same network with TL_XE_MULTI=0 (the old path on every
+# OFF=1 runs the same network with TL_XE_MULTI=0 TL_XE_VERIFY=0 (the old path on every
 # validator; TL_XE_MULTI is on by default): it must print no XP line, and the chain checks
 # hold (with the node's default 300 ms build deadline, VAL_K_OFF: the old
 # path's capped blocks at 3 ms let expiring transfers lapse).
-# VERIFY=1 adds TL_XE_VERIFY=1 (src-tl/xe/xe_x3v.tl): each validator verifies
+# VERIFY=1, the default (TL_XE_VERIFY unset: on with TL_XE=3, src-tl/xe/xe_x3v.tl;
+# VERIFY=0 sets TL_XE_VERIFY=0, the generic import): each validator verifies
 # the others' blocks through xe, their leading hot run on the kernel, and
 # keeps its cache across them. Also checked, on every validator's last XP
 # line: peer blocks verified through xe's kernel (xv_blk > 0, xv_hot > 0),
@@ -65,7 +66,8 @@
 # a peer includes the gossiped transfers but on the generic path.
 # usage: bash tests/xe/multi.sh   env: VAL (an xe validator ELF), REF (a
 #        STATE_FILES=full one; both built when unset), VAL_ENV (default
-#        "TL_XE=3 TL_XE_MULTI=1"; OFF=1: "TL_XE=3 TL_XE_MULTI=0"), PER (2), HOT (200),
+#        "TL_XE=3 TL_XE_MULTI=1"; VERIFY=0 adds TL_XE_VERIFY=0; OFF=1:
+#        "TL_XE=3 TL_XE_MULTI=0 TL_XE_VERIFY=0"), PER (2), HOT (200),
 #        FEEDS (8), FEED_MS (1500), VAL_K (3 ms), VAL_U (a "U <v>" node input line:
 #        1 prints the vx line a block), WAIT (240 s), PORT (RPC base port,
 #        19480: slot i's RPC at PORT + i), W (work dir, kept with KEEP=1 or
@@ -76,9 +78,10 @@ R=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$R"
 VAL_K=${VAL_K:-3}; [ "${OFF:-0}" != 1 ] || VAL_K=${VAL_K_OFF:-300}; PER=${PER:-2}; HOT=${HOT:-200}; FEEDS=${FEEDS:-8}; FEED_MS=${FEED_MS:-1500}; WAIT=${WAIT:-240}; B=${PORT:-19480}
 [ "${NEG:-0}" != 1 ] || VERIFY=1; NEG_SLOT=${NEG_SLOT:-3}
+[ "${OFF:-0}" != 1 ] || VERIFY=0; VERIFY=${VERIFY:-1}
 GOS=${GOSSIP:-}
 if [ -n "$GOS" ]; then XE_ADD="TL_XE_SRC=1 TL_XE_ADM_PROC=${GOSSIP_ADM:-0}"; [ "$GOS" = 1 ] && XE_ADD="$XE_ADD TL_XE_GOSSIP=1"; else XE_ADD=; fi
-if [ "${OFF:-0}" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=0}; elif [ "${VERIFY:-0}" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=1 TL_XE_VERIFY=1}; else VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=1}; fi
+if [ "${OFF:-0}" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=0 TL_XE_VERIFY=0}; elif [ "$VERIFY" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=1}; else VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=1 TL_XE_VERIFY=0}; fi
 if [ -n "${W:-}" ]; then mkdir -p "$W"; W=$(cd "$W" && pwd -P); else W=$(mktemp -d "${TMPDIR:-/tmp}/xe_multi.XXXXXX"); fi
 SLOTS="2 3 4 5"
 NK=1111111111111111111111111111111111111111111111111111111111111111
@@ -113,8 +116,8 @@ one() { # one <out> <files under src-tl>: build0 with the seed compiler
   for x in "$@"; do cat "src-tl/$x"; printf '\n\034'; done | seed/tlc build0 > "$o" && chmod +x "$o"
 }
 KEYS=$W/keys; LOAD=$W/load
-one "$KEYS" rt.tl sys.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl crypto/ecrecover.tl drivers/node_keys.tl
-one "$LOAD" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl drivers/node_load.tl
+one "$KEYS" rt.tl lib/os.tl sys.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl crypto/ecrecover.tl drivers/node_keys.tl
+one "$LOAD" rt.tl lib/os.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl drivers/node_load.tl
 echo "xe_multi: VAL=$VAL ($VAL_ENV $XE_ADD) REF=$REF W=$W"
 
 # ---------------------------------------------------------------- inputs
@@ -233,7 +236,7 @@ for i in $SLOTS; do chain "$i" "$hmin" "$W/chain$i" && nc=$((nc + 1)) || bad "sl
 same=0; for i in 3 4 5; do cmp -s "$W/chain2" "$W/chain$i" && same=$((same + 1)); done
 [ $nc = 4 ] && [ $same = 3 ] && ok "the same chain over all four RPCs: hash, state root, receipts root, txs at heights 0..$hmin" ||
   bad "the four RPCs' chains differ at heights 0..$hmin ($same of 3 equal to slot 2's)"
-if [ "${VERIFY:-0}" = 1 ]; then
+if [ "$VERIFY" = 1 ]; then
   # the receipts of the block with the most transactions, as each RPC keeps
   # them (three of the four verified it, through xe with TL_XE_VERIFY)
   hb=$(sort -k5,5n "$W/chain2" | tail -n 1 | awk '{ print $1 }')
@@ -294,7 +297,7 @@ else
   [ $((st + hd)) -gt 0 ] && [ "$fn" -gt 0 ] && ok "multi bookkeeping: $st stale refs freed, $hd held, $fn of our blocks freed by finalization" ||
     bad "multi bookkeeping idle: stale $st held $hd fnote $fn"
 fi
-if [ "${OFF:-0}" != 1 ] && [ "${VERIFY:-0}" != 1 ]; then
+if [ "${OFF:-0}" != 1 ] && [ "$VERIFY" != 1 ]; then
   # without the kernel's verify the cache still follows the peers' blocks
   # (xe_x3v.tl x3v_keep: imported with a segment of 0): kept blocks
   # (x3_keep, the totals on each validator's last XP line) on every one
@@ -307,7 +310,7 @@ if [ "${OFF:-0}" != 1 ] && [ "${VERIFY:-0}" != 1 ]; then
   echo "xe_multi: the cache across blocks others built (x3_keep: blocks followed with no hot segment of ours; x3_drop: the proposals' cache drops):$kline"
   [ $nk = 4 ] && ok "every validator's cache followed blocks it did not build ($kline)" || bad "the cache followed others' blocks on $nk of 4 validators ($kline)"
 fi
-if [ "${VERIFY:-0}" = 1 ]; then
+if [ "$VERIFY" = 1 ]; then
   # TL_XE_VERIFY's counters on each validator's last XP line (totals)
   nv=0; vline=""; drops=0
   for i in $SLOTS; do

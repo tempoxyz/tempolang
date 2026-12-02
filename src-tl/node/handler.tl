@@ -45,6 +45,13 @@ var hd_a_dex: u64;
 var hd_topic: u64;      // Transfer(address,address,uint256) topic, 32 bytes
 var hd_fee_token: Addr20;  // 20 bytes: resolved fee token of the current tx
 var hd_fee_payer: Addr20;  // 20 bytes
+// Whether hd_fee_payer is the executing transaction's (node/import.tl
+// imp_keep_tx keeps it only then).
+enum HdFp {
+    Stale, // another transaction's, or none
+    Live, // the executing transaction's
+}
+var hd_fp_live: HdFp;       // 1: hd_fee_payer is the executing transaction's (node/import.tl imp_keep_tx)
 var hd_fee_amt: u64;    // 32 bytes big-endian: actual spending
 var hd_fee_log: u64;    // 1: append the fee Transfer log
 var hd_val_tok: Addr20;    // 20 bytes: validator token of the beneficiary
@@ -1710,10 +1717,13 @@ fn hd_fk_set() -> u64 {
 
 // World seam (tl0c/det.tl): madvise of exec's index and cache pages around forks (DONTNEED, WIPEONFORK, KEEPONFORK, POPULATE_WRITE).
 world handler_os { spawn: hd_fk_madv; }
-// madvise(2) of entry i of hd_fk_a / hd_fk_l with advice adv, unless empty.
-@trusted("hd_fk_a[i], hd_fk_l[i] are 0 or a page-aligned interior of an exec index (hd_fk_set) or hd_mc's HD_MC_BYTES (exec_nocow_fresh), their only stores; adv is one of its callers' literals 4, 18, 19, 23, which keep the range mapped") @pre(i < 4) fn hd_fk_madv(i: u64, adv: u64) -> u64 {
+// madvise(2) (lib/os.tl os_madv) of entry i of hd_fk_a / hd_fk_l with advice
+// adv, unless empty: hd_fk_a[i], hd_fk_l[i] are 0 or a page-aligned interior
+// of an exec index (hd_fk_set) or hd_mc's HD_MC_BYTES (exec_nocow_fresh),
+// their only stores; adv is one of its callers' literals 4, 18, 19, 23.
+@total @pre(i < 4) fn hd_fk_madv(i: u64, adv: u64) -> u64 {
     if hd_fk_l[i] != 0 {
-        syscall6(28, hd_fk_a[i], hd_fk_l[i], adv, 0, 0, 0);
+        os_madv(hd_fk_a[i], hd_fk_l[i], adv);
     }
     return 0;
 }
@@ -2635,6 +2645,8 @@ sealed IntrOk = hd_intr_ok;
             return hd_inv(12);       // SelfSponsoredFeePayer
         }
     }
+    // hd_fpay is this transaction's until node/import.tl imp_keep_tx keeps it
+    hd_fp_live = HdFp.Live;
     // the transaction's journal
     let txj = hd_tx_open(cok, iok);
     ev_ftop = 0;

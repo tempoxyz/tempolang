@@ -848,9 +848,6 @@ fn sn_lopen() -> u64 {
     return o;
 }
 
-// snap_load's first call (1 once it ran): a snapshot loads into the
-// empty state once per process, so the second U line fails (exit 9)
-// instead of mapping and loading over the state loaded
 var sn_lonce: u64;
 fn snap_load() -> u64 {
     if sn_lonce == 1 {
@@ -1001,7 +998,7 @@ fn snap_load() -> u64 {
     if o != end {
         return sn_bad(num);
     }
-    sf_gen = 0;
+    sf_gen = SfGen.Sealed;
     let t1 = fol_now_us();
     // (no output buffered across the workers' fork)
     flush();
@@ -1547,7 +1544,7 @@ fn sn_load_image(fd: u64, t0: u64) -> u64 {
     }
     sn_close(fd);
     st_img_take(w);
-    sf_gen = 0;
+    sf_gen = SfGen.Sealed;
     let root = sn_s() + 64;
     state_root(root);
     let ok = st_eq(root, sh + 296, 32);

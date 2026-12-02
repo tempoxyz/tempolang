@@ -10,12 +10,12 @@ var nbq_w: [u8; 80] = "pp pp_piped pp_fresh pp_pre pp_reexec pp_drop pp_idle pp_
 @span(parent, 32, out, 32) fn nb_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     // drivers/node_build.tl's NB_EXTRA blocks: a dealer log's stand-in,
     // which the pipeline carries (node/pipe.tl "Extra data")
-    pp_xok = 0;
+    pp_xok = PpXok.No;
     if vt_extra_n != 0 {
-        pp_xok = 1;
+        pp_xok = PpXok.Yes;
     }
     let r = pp_propose(parent, view, ts_ms, out);
-    pp_xok = 0;
+    pp_xok = PpXok.No;
     return r;
 }
 

@@ -232,7 +232,10 @@ const FQ_WN = 8;                 // a commit's write set bytes
         while j < fq_nc fuel 16 {
             nc = nc + 1;
             store64(bufaddr(fq_ws), nc);
-            let on = fpx_on;
+            let on = 0;
+            if fpx_on == FpxRun.On {
+                on = 1;
+            }
             let ok = ovl_mirror_op(5, bufaddr(fq_d), bufaddr(fq_d), b, bufaddr(fq_ws), FQ_WN);
             if on == 1 && ok == 0 && fq_full == 0 {
                 mc_fail(3, b, nc);
@@ -241,7 +244,7 @@ const FQ_WN = 8;                 // a commit's write set bytes
         }
         b = b + 1;
     }
-    if fpx_on == 1 {
+    if fpx_on == FpxRun.On {
         let died = 0;
         if fq_die != 0 && fq_at <= fq_nb {
             died = 1;
@@ -284,7 +287,7 @@ const FQ_WN = 8;                 // a commit's write set bytes
     imp_px_bad = 0;
     imp_hint_n = 0;
     fpx_ctl = 0;
-    fpx_on = 0;
+    fpx_on = FpxRun.Off;
     fpx_cool = 0;
     fpx_gen = 0;
     fpx_restarts = 0;

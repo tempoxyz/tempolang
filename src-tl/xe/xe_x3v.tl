@@ -1,6 +1,7 @@
-// xe_x3v.tl: TL_XE_VERIFY=1 (with TL_XE=3 in a STATE_FILES=xe build): a
-// peer's block verified through xe's kernel, and xe's cache (xe_x3.tl)
-// kept across it. Prefix x3v_.
+// xe_x3v.tl: xe's verify, on by default with TL_XE=3 in a STATE_FILES=xe
+// build (TL_XE_VERIFY=0 keeps the generic import): a peer's block verified
+// through xe's kernel, and xe's cache (xe_x3.tl) kept across it. Prefix
+// x3v_.
 //
 // node/voter.tl vt_apply imports a block (decode, header and body checks,
 // the senders as hints from the mempool and the recovery workers, then
@@ -55,7 +56,7 @@
 // leader's hot receipts), not while xe's own proposal runs (xe_pipe.tl
 // xpp_busy: the blocks a proposal imports itself take the generic import),
 // on forks other than T12 to T15, in a zone, or with TL_PAR workers.
-// Counters on the XP line (xe_glue.tl) with TL_XE_VERIFY=1: xv_blk= (peer
+// Counters on the XP line (xe_glue.tl) with the verify on: xv_blk= (peer
 // blocks whose leading segment ran on the kernel), xv_hot= and xv_gen=
 // (their transactions on the kernel and on the generic path), xv_keep=
 // (blocks the cache followed: x3_tag moved to a block the node imported),
@@ -66,7 +67,14 @@
 @deterministic;
 
 var x3v_k1: [u8; 16] = "TL_XE_VERIFY=";
-var x3v_on: u64;                   // 0 unread, 1 off, 2 on (TL_XE_VERIFY=1 or 2)
+// xe's verify switch, read once (x3v_enabled): Unread until the first
+// read, then Off or On for the life of the process.
+machine X3vOn {
+    Unread, Off = 1, On = 2;
+    Unread -> Off;
+    Off -> On;
+}
+var x3v_on: X3vOn;
 var x3v_log: u64;                  // TL_XE_VERIFY=2: an XVB line a block (its phases' us)
 var x3v_t: [u64; 8];               // this block's phase clocks (x3v_note)
 var x3v_seq: u64;                  // records made: each one's XR_POS, so no older mark matches it
@@ -86,39 +94,63 @@ var x3v_n_fall: u64;
 var x3v_u: u64;
 var x3v_w: [u8; 64] = "xv_blk xv_hot xv_gen xv_keep xv_drop xv_bad xv_fall xv_us ";
 
+// node/state_disk3_pftx.tl d3pf_block: the leading hot transactions
+// xe_vfy_begin already executed for the open verify import (0 elsewhere),
+// so block-begin prefetch skips them instead of reading keys they already
+// handled.
+@total fn xe_vfy_pf_skip() -> u64 {
+    if x3_vm == 1 && x3_arm == X3Arm.Armed {
+        return x3_h;
+    }
+    return 0;
+}
+
 // node/voter.tl vt_node_block: 1 when a peer block's transactions are kept
 // as their bytes at its arrival (codec.tl dec_lazy 1): with xe's verify on,
 // unless TL_XE_VEAGER=1 (the whole decode at arrival, as before; read
 // once). The kernel copies its hot run's raw bytes (x3v_put) and the
 // generic rest decodes where it runs.
-var x3v_lz: u64;                   // 0 unread, 1 off, 2 on
+// Read once (xe_vfy_lazy), as X3vOn.
+machine X3vLz {
+    Unread, Off = 1, On = 2;
+    Unread -> Off;
+    Off -> On;
+}
+var x3v_lz: X3vLz;
 var x3v_k2: [u8; 16] = "TL_XE_VEAGER=";
 fn xe_vfy_lazy() -> u64 {
-    if x3v_lz == 0 {
-        x3v_lz = 1;
+    if x3v_lz == X3vLz.Unread {
+        x3v_lz = X3vLz.Off;
         if x3v_enabled() == 1 && xe_getenv(bufaddr(x3v_k2), 13) != 1 {
-            x3v_lz = 2;
+            x3v_lz = X3vLz.On;
         }
     }
-    if x3v_lz == 2 {
+    if x3v_lz == X3vLz.On {
         return 1;
     }
     return 0;
 }
 
-// 1 when TL_XE_VERIFY=1 (read once).
+// 1 when xe's verify is on (read once): by default with TL_XE=3, the
+// generic import with any other TL_XE (TL_XE=4's sealer builds only the
+// leader's receipts); TL_XE_VERIFY=0 keeps the generic import, 1 turns the
+// verify on, 2 on with an XVB line a block (x3v_xvb).
 fn x3v_enabled() -> u64 {
-    if x3v_on == 0 {
-        x3v_on = 1;
-        let v = xe_getenv(bufaddr(x3v_k1), 13);
+    if x3v_on == X3vOn.Unread {
+        x3v_on = X3vOn.Off;
+        let d = 0;
+        if imp_env(bufaddr(xe_k1), 6, 0) == 3 {
+            d = 1;                   // TL_XE=3's default
+        }
+        let v = imp_env(bufaddr(x3v_k1), 13, d);
         if v == 1 || v == 2 {
-            x3v_on = 2;
+            x3v_on = X3vOn.On;
         }
         if v == 2 {
             x3v_log = 1;
         }
     }
-    if x3v_on == 2 {
+    if x3v_on == X3vOn.On {
         return 1;
     }
     return 0;
@@ -342,6 +374,7 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
     }
     x3v_note(3);
     if nc > 0 {
+        x3r_step();
         let tr0 = imp_now_us();
         let nk = x3_ring_need(nc);
         let tr1 = imp_now_us();
@@ -366,6 +399,13 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
     }
     let left = wsub(gl, shared);
     x3_ptr0 = load64(xe_misc() + XM_PTR);
+    let cov = x4_covered();
+    let gc = x3_gc;
+    if gc != 0 {
+        if x3_ring_cov(gc) == 1 {
+            cov = 1;
+        }
+    }
     let gas = 0;
     let h = 0;
     let j = 0;
@@ -404,6 +444,14 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
             hd_copy(x + X3_TOLD, xe_ring(p), 32);
             store64(x + X3_TEXP, load64(mem_sl(mm, XE_BYTES, XE_EXP + 8 * p, 8)));
             store64(x + X3_TPOS, p);
+            let sz = 0;
+            if cov == 1 {
+                let kf = xe_seen_kfind(mm, r2 + XR_REPLAY);
+                if kf > XE_SCAP && kf != XE_SRUN {
+                    sz = 1;
+                }
+            }
+            store64(x + X3_TCF, sz);
             let cl = x3_cell(h);
             xe_tx1(mm, r2, cl, wsb, 0);
             let cw = load64(cl);
@@ -446,7 +494,7 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
 }
 
 // node/voter.tl vt_apply, before the block's imp_execute (its header at
-// pool slot hdr, decoded into slot 0): with TL_XE=3 and TL_XE_VERIFY=1,
+// pool slot hdr, decoded into slot 0): with TL_XE=3 and the verify on,
 // the block's leading hot run on the kernel and the import armed to write
 // it. The segment's length (0: the import runs every transaction).
 fn xe_vfy_begin(hdr: u64) -> u64 {
@@ -474,7 +522,7 @@ fn xe_vfy_begin(hdr: u64) -> u64 {
     return h;
 }
 
-// Without the kernel's verify (TL_XE_VERIFY off, or TL_XE=4): a peer's
+// Without the kernel's verify (TL_XE_VERIFY=0, or TL_XE=4): a peer's
 // block on the block the cache reflects (x3_tag) is imported with the cache
 // live and a segment of 0, as a proposal with no hot segment is
 // (xe_x3.tl x3_keep0): the import's xe_hot_put sets the journal's mark at
@@ -757,9 +805,9 @@ fn x3v_kv(k: u64, v: u64) -> u64 {
     return 0;
 }
 
-// The XP line's verify counters (xe_glue.tl), with TL_XE_VERIFY=1 only.
+// The XP line's verify counters (xe_glue.tl), with the verify on only.
 fn x3v_summary() -> u64 {
-    if x3v_on != 2 {
+    if x3v_on != X3vOn.On {
         return 0;
     }
     x3v_kv(0, x3v_n_blk);

@@ -33,6 +33,8 @@ fn pft_tx() -> u64 {
         return 0;
     }
     if hd_ctx_tx != pft_last {
+        // the derivation checked with every shape it knows (TL_V3_PF_MEMO)
+        v3k_memo = 1;
         if pft_last == 0 && hd_env != 0 {
             // the block's fee keys, once its beneficiary is known
             v3k_reset();
@@ -161,6 +163,7 @@ fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
 // table (node/state_disk3_pfb.tl, not linked here: this build's backend is
 // the full state's, and only disk3's bk_state_begin_block calls it).
 fn d3pf_txs(t0: u64, n: u64, senders: u64, need: u64, coinbase: u64) -> u64 { return 0; }
+fn d3pf_txs_from(t0: u64, k0: u64, n: u64, senders: u64, need: u64, coinbase: u64) -> u64 { return 0; }
 fn state_commit() -> u64 { return bk_state_commit(); }
 fn state_abort() -> u64 { return bk_state_abort(); }
 @span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 { pft_a(65, addr20); return bk_state_account(addr20, bal32, codehash32); }

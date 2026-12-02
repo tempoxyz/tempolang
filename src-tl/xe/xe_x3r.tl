@@ -98,6 +98,10 @@ var x3r_n_win: u64;
 var x3r_n_ns: u64;
 var x3r_n_cov: u64;
 var x3r_n_late: u64;               // tokens minted after the first epoch's try (x3r_step)
+var x3r_t0: u64;                   // imp_now_us of the first step (0 none)
+var x3r_t1: u64;                   // us from the first step to the first coverage (0 not yet)
+var x3r_nstep: u64;                // steps taken (blocks with hot candidates)
+var x3r_b1: u64;                   // steps taken when coverage first held (0 not yet)
 var x3r_info: [u8; 16];          // xn_ring_dump_get's answer: tuples written, P
 var x3r_k1: [u8; 16] = "TL_X3_COV=";
 var x3r_k2: [u8; 16] = "TL_X3_STRICT=";
@@ -279,6 +283,20 @@ fn x3r_take() -> u64 {
     return 1;
 }
 
+// The first coverage of the process (x3r_cov_us, x3r_cov_blk on the XP and
+// RESULT lines): the us and the steps since the first step.
+fn x3r_mark_cov() -> u64 {
+    if x3r_t1 == 0 {
+        let now = imp_now_us();
+        x3r_t1 = 1;
+        if now > x3r_t0 {
+            x3r_t1 = wsub(now, x3r_t0);
+        }
+        x3r_b1 = x3r_nstep;
+    }
+    return 0;
+}
+
 // The load's end: any slot still not held read through x3_ring_sync (none
 // expected: (w) and (i) hold every index), then covered, else gave up.
 fn x3r_finish() -> u64 {
@@ -293,6 +311,7 @@ fn x3r_finish() -> u64 {
         x3r_st = X3rSt.Covered;
         x3r_cep = wadd(x3_ep, 1);
         x3r_n_cov = wadd(x3r_n_cov, 1);
+        x3r_mark_cov();
         return 1;
     }
     let gc = x3_gc;
@@ -370,6 +389,13 @@ fn x3r_step() -> u64 {
     if x3r_on == X3rFlag.Off {
         return 0;
     }
+    if x3r_t0 == 0 {
+        x3r_t0 = imp_now_us();
+        if x3r_t0 == 0 {
+            x3r_t0 = 1;
+        }
+    }
+    x3r_nstep = wadd(x3r_nstep, 1);
     // the clean-genesis token, when the first epoch's try found none yet
     // and the backend's check has since passed (over disk3: the nonce
     // tables' clean-ring token, xe_nst_d3.tl xn_gnm)
@@ -391,6 +417,7 @@ fn x3r_step() -> u64 {
         x3r_st = X3rSt.Covered;                  // the token came after the load
         x3r_cep = wadd(x3_ep, 1);
         x3r_n_cov = wadd(x3r_n_cov, 1);
+        x3r_mark_cov();
     }
     if x3r_st != X3rSt.Loading {
         return 0;
@@ -435,12 +462,18 @@ fn x3r_need_reads() -> u64 {
     return 0;
 }
 
-// " x3r_cov=... x3r_ins=... x3r_win=... x3r_us=... x3r_ns=..." on the XP
-// line (t 0: this proposal's us) or the RESULT line (t 1: totals); nothing
-// when off.
+// " x3r_on=... x3r_cov=... x3r_ins=... x3r_win=... x3r_us=... x3r_ns=...
+// x3r_late= x3r_gc= x3r_cov_us= x3r_cov_blk=" on the XP line (t 0: this
+// proposal's us) or the RESULT line (t 1: totals), always (zeros when off;
+// x3r_cov_us the us from the first step to the first coverage, x3r_cov_blk
+// the steps taken by then, 0 for not yet).
 fn x3r_print(t: u64) -> u64 {
-    if x3r_on == X3rFlag.Off {
-        return 0;
+    x3r_init();
+    put(' '); put('x'); put('3'); put('r'); put('_'); put('o'); put('n'); put('=');
+    if x3r_on == X3rFlag.On {
+        put_num(1);
+    } else {
+        put_num(0);
     }
     put(' '); put('x'); put('3'); put('r'); put('_'); put('c'); put('o'); put('v'); put('=');
     if x3r_st == X3rSt.Covered && x3r_ep == wadd(x3_ep, 1) {
@@ -460,6 +493,19 @@ fn x3r_print(t: u64) -> u64 {
     }
     put(' '); put('x'); put('3'); put('r'); put('_'); put('n'); put('s'); put('=');
     put_num(x3r_n_ns);
+    put(' '); put('x'); put('3'); put('r'); put('_'); put('l'); put('a'); put('t'); put('e'); put('=');
+    put_num(x3r_n_late);
+    put(' '); put('x'); put('3'); put('r'); put('_'); put('g'); put('c'); put('=');
+    let gc = x3_gc;
+    if gc != 0 {
+        put_num(1);
+    } else {
+        put_num(0);
+    }
+    put(' '); put('x'); put('3'); put('r'); put('_'); put('c'); put('o'); put('v'); put('_'); put('u'); put('s'); put('=');
+    put_num(x3r_t1);
+    put(' '); put('x'); put('3'); put('r'); put('_'); put('c'); put('o'); put('v'); put('_'); put('b'); put('l'); put('k'); put('=');
+    put_num(x3r_b1);
     if x3r_check == X3rFlag.On {
         put(' '); put('x'); put('3'); put('r'); put('_'); put('c'); put('h'); put('k'); put('=');
         put_num(x3r_n_chk);

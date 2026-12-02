@@ -548,7 +548,13 @@ var pp_last_nt: u64;
 var pp_last_full: u64;
 var pp_n_empty: u64;
 var pp_why: u64;
-var pp_xok: u64;
+// the machine of src-tl/node/pipe.tl (pp_xok)
+machine PpXok {
+    No, Yes = 1;
+    * -> No;
+    * -> Yes;
+}
+var pp_xok: PpXok;
 var pp_c_sel: u64;
 var pp_c_exe: u64;
 var pp_c_dfr: u64;
@@ -556,6 +562,7 @@ var pp_c_psl: u64;
 var pp_c_call: u64;
 var pp_n_hx: u64;
 fn pp_init() -> u64 { return 0; }
+@total @span(out, 32) fn d3q_pp_arm(view: u64, out: u64) -> u64 { return 0; }   // node/pipe_d3q.tl's (TL_D3_PWE)
 fn pp_flush() -> u64 { return 0; }
 fn pp_pend_ms() -> u64 { return 0; }
 fn pp_pend_full() -> u64 { return 0; }
@@ -1405,7 +1412,13 @@ fn vg_stats(force: u64) -> u64 { return 0; }
 @span(d, 32) fn vg_want_missing(d: u64, at: u64) -> u64 { return 0; }
 const VG_PRECLASS_MS = 40;
 var vga_pfin: [u8; 32];
-var vg_pfin_on: u64;
+// the machine of src-tl/node/val_glue.tl (vg_pfin_on)
+machine VgPfin {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var vg_pfin_on: VgPfin;
 var vg_pfin_epoch: Epoch;
 var vg_pfin_view: View;
 var vg_fin_ok: u64;

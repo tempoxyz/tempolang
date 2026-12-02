@@ -55,7 +55,13 @@ var flt_jlen: [u64; FLT_MAX];
 var flt_id: u64;               // FLT_MAX x 16: the id, big-endian
 var flt_json: u64;             // FLT_MAX x FLT_JCAP
 var flt_s: u64;
-var flt_seeded: u64;           // 1: fixed seed, 2: random
+// The filter ids' seed: Unseeded, Fixed (no random source yet) or Random.
+machine FltSeed {
+    Unseeded, Fixed, Random;
+    Unseeded -> Fixed | Random;
+    Fixed -> Random;
+}
+var flt_seeded: FltSeed;
 var flt_ts: [u8; 16];
 var flt_rnd: [u8; 16];
 var flt_idb: [u8; 48];
@@ -110,14 +116,14 @@ fn flt_now() -> u64 {
 
 // splitmix64
 @total fn flt_rand() -> u64 {
-    if flt_seeded != 2 && rh_lfd != 0 {
+    if flt_seeded != FltSeed.Random && rh_lfd != 0 {
         flt_getrandom();
         flt_s = load64(bufaddr(flt_rnd)) ^ load64(bufaddr(flt_rnd) + 8);
-        flt_seeded = 2;
+        flt_seeded = FltSeed.Random;
     }
-    if flt_seeded == 0 {
+    if flt_seeded == FltSeed.Unseeded {
         flt_s = 7640891576956012809;
-        flt_seeded = 1;
+        flt_seeded = FltSeed.Fixed;
     }
     flt_s = wadd(flt_s, 11400714819323198485);
     let z = flt_s;
@@ -127,7 +133,7 @@ fn flt_now() -> u64 {
 }
 
 @total fn flt_best() -> u64 {
-    if rs_have == 0 {
+    if rs_have == RsHave.Empty {
         return 0;
     }
     return rs_head;
@@ -775,7 +781,7 @@ var flt_vn: u64;
 
 // Called from rpc_dispatch (node/rpc.tl): 1 when m is a filter method, its
 // answer's return in rpc_extra_ret.
-@roots(report) @span(m, mn) fn rpc_filters(m: u64, mn: u64) -> u64 {
+@run(report) @input @roots(report) @span(m, mn) fn rpc_filters(m: u64, mn: u64) -> u64 {
     if mn > 65536 {
         return 0; // no method name here is that long
     }

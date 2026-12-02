@@ -74,7 +74,7 @@ const EN_MAXM = 1024;
 const EN_LIT = 4294967295;
 const EN_NONE = 18446744073709551615;
 
-var en_text: [u8; 96] = "enum match names count priv _ __en folded expand gate kinds needs Ok ignore machine ";
+var en_text: [u8; 112] = "enum match names count priv _ __en folded expand gate kinds needs Ok ignore machine test ordered ";
 var en_nbuf: [u8; 512];
 var en_sym_enum: u64;           // symbol + 1, 0 when the source never spells it
 var en_sym_match: u64;
@@ -412,26 +412,26 @@ var en_msg: [u8; 1024] = "match on | misses |expected |, found |a number or plai
 @total fn en_word(k: u72, always: u72) -> u72 {
     let p = 0;
     let j = 0;
-    if k >= 16 {
+    if k >= 20 {
         fail_at(1, 0);
     }
-    while j < k fuel 16 {
-        while p < 96 && en_text[p] != ' ' fuel 96 {
+    while j < k fuel 20 {
+        while p < 112 && en_text[p] != ' ' fuel 112 {
             p = p + 1;
         }
         // Every word of en_text ends with a space.
-        if p >= 96 {
+        if p >= 112 {
             fail_at(1, 0);
         }
         p = p + 1;
         j = j + 1;
     }
     let n = 0;
-    if p >= 96 {
+    if p >= 112 {
         fail_at(1, 0);
     }
     let q = p;
-    while n < 96 && q < 96 && en_text[q] != ' ' fuel 96 {
+    while n < 112 && q < 112 && en_text[q] != ' ' fuel 112 {
         en_nbuf[n] = en_text[q];
         n = n + 1;
         q = q + 1;
@@ -1128,6 +1128,10 @@ var en_famon: u64;              // 1: kind families are checked in this program
     if en_isid(b, en_sym_gate) && en_p(b + 1, P_LP) {
         let c = en_close(b + 1);
         b = c + 1;
+    }
+    // "machine NAME ordered {" (tl0c/machine.tl)
+    if mc_n[19] != 0 && mc_n[12] != 0 && en_isid(i, mc_n[12]) && en_isid(b, mc_n[19]) {
+        b = b + 1;
     }
     return b;
 }
@@ -3212,6 +3216,8 @@ fn t0_enum() -> u64 {
     en_sym_ok = en_word(12, 0);
     en_sym_ignore = en_word(13, 0);
     mc_n[12] = en_word(14, 0);
+    mc_n[17] = en_word(15, 0);
+    mc_n[19] = en_word(16, 0);
     if en_sym_enum == 0 && en_sym_expand == 0 && en_sym_kinds == 0 && en_sym_ignore == 0 && mc_n[12] == 0 {
         return 0;
     }

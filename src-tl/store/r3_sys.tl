@@ -15,30 +15,9 @@ var r3s_ws: [u8; 16];
 // with its argument and result handling only. spawn: shared and private
 // anonymous mappings for the forked workers, fork, wait4, kill, futex,
 // getpid, prctl, mprotect and madvise hints (no contents change); clock:
-// clock_gettime.
-world r3_sys_os { spawn: r3s_shm, r3s_wof, r3s_fork, r3s_rdonly, r3s_getpid, r3s_pdeath, r3s_futex, r3s_reap, r3s_kill, r3s_madv; clock: r3s_clock; }
-
-@halts("start-up allocation: halts when the mmap fails") @span(return, n) fn r3s_shm(n: u64) -> u64 {
-    let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if p > 18446744073709547520 {
-        exit(R3S_HALT);
-    }
-    return p;
-}
-
-// One private page that fork(2) and clone(2) without CLONE_VM give the
-// child zero-filled (MADV_WIPEONFORK, Linux 4.14): r3's producer handle
-// (store/r3.tl r3_prod), so no forked copy of the producer holds it.
-@halts("start-up allocation: halts when the mmap or MADV_WIPEONFORK fails") @span(return, 4096) fn r3s_wof() -> u64 {
-    let p = syscall6(9, 0, 4096, 3, 34, 18446744073709551615, 0);
-    if p > 18446744073709547520 {
-        exit(R3S_HALT);
-    }
-    if syscall6(28, p, 4096, 18, 0, 0, 0) != 0 {
-        exit(R3S_HALT);
-    }
-    return p;
-}
+// clock_gettime; env: getrusage's minor fault count (tests and benches
+// only: r3 never reads it).
+world r3_sys_os { spawn: r3s_fork, r3s_rdonly, r3s_getpid, r3s_pdeath, r3s_futex, r3s_reap, r3s_kill, r3s_madv; clock: r3s_clock; env: r3s_minflt; }
 
 // A fork wrapper as tl0c knows one (its body returns the fork's result:
 // tl0c/units.tl un_forkers), so an until-fork value such as r3's R3Prod
@@ -124,28 +103,48 @@ fn r3s_wstatus() -> u64 {
     return 0;
 }
 
-// madvise(a, n, advice) on the caller's n-byte span at a, advice
-// MADV_HUGEPAGE (14, a hint) or MADV_POPULATE_WRITE (23, the pages faulted
-// in, zero as they were), a constant per call; any other advice is no call.
-// Its result is ignored.
+// madvise(b, e - b, advice) over the whole 4 KiB pages inside the caller's
+// n-byte span at a (b: a rounded up to a page, e: a + n rounded down; no
+// call when none is whole, since madvise(2) refuses a start off a page
+// boundary with EINVAL and r3's pool r3_pw, a global array, need not start
+// on one), advice MADV_HUGEPAGE (14, a hint) or MADV_POPULATE_WRITE (23,
+// the pages faulted in, zero as they were), a constant per call; any other
+// advice is no call. The call's result: 0, or a negative errno (-22 EINVAL
+// for MADV_HUGEPAGE on a kernel without transparent huge pages); 0 when no
+// call is made.
 @total @span(a, n) fn r3s_madv(a: u64, n: u64, advice: u64) -> u64 {
+    let b = wadd(a, 4095) & 18446744073709547520;
+    let e = wadd(a, n) & 18446744073709547520;
+    if e <= b || b < a {
+        return 0;
+    }
     if advice == 14 {
-        syscall6(28, a, n, 14, 0, 0, 0);
+        return syscall6(28, b, e - b, 14, 0, 0, 0);
     }
     if advice == 23 {
-        syscall6(28, a, n, 23, 0, 0, 0);
+        return syscall6(28, b, e - b, 23, 0, 0, 0);
     }
     return 0;
 }
 
-// madvise MADV_HUGEPAGE: a hint.
+// madvise MADV_HUGEPAGE over the span's whole pages: a hint; 0 or a
+// negative errno.
 @span(a, n) fn r3s_huge(a: u64, n: u64) -> u64 {
     return r3s_madv(a, n, 14);
 }
 
-// madvise MADV_POPULATE_WRITE: the pages faulted in (zero, as they were).
+// madvise MADV_POPULATE_WRITE over the span's whole pages: the pages
+// faulted in (zero, as they were); 0 or a negative errno.
 @span(a, n) fn r3s_populate(a: u64, n: u64) -> u64 {
     return r3s_madv(a, n, 23);
+}
+
+// getrusage(RUSAGE_SELF): this process's minor page faults (ru_minflt),
+// for tests and benches only.
+var r3s_ru: [u8; 144];
+@total fn r3s_minflt() -> u64 {
+    syscall6(98, 0, bufaddr(r3s_ru), 0, 0, 0, 0);
+    return load64(bufaddr(r3s_ru) + 64);
 }
 
 // CLOCK_PROCESS_CPUTIME_ID: this process's CPU time in nanoseconds.

@@ -23,6 +23,17 @@ var tm_tokens: [u64; 6];
 var tm_accounts: [u64; 6];
 var tm_order: [u64; 64];
 
+// if_pc_success as its number (1 success, 0 revert, 2 halt), for the checks and prints
+fn tm_succ() -> u64 {
+    if if_pc_success == IfPcSuccess.Success {
+        return 1;
+    }
+    if if_pc_success == IfPcSuccess.Halt {
+        return 2;
+    }
+    return 0;
+}
+
 fn tm_want(got: u64, want: u64) -> u64 {
     tm_checks = tm_checks + 1;
     if got != want {
@@ -237,7 +248,7 @@ fn tm_call(n: u64, gas: Gas, success: u64, result: u64, partial: u64) -> u64 {
     let snap = jr_n; let saved = cf_gas;
     let r = tempo_precompile_call(np_a_403, tm_zero, tm_zero, tm_p, n, gas, tm_env);
     tm_cases = tm_cases + 1;
-    tm_want(r, IfRes.Ok); tm_want(if_pc_success, success);
+    tm_want(r, IfRes.Ok); tm_want(tm_succ(), success);
     tm_want(cf_gas, saved); tm_want(if_pc_gas <= gas, 1);
     if success == 1 {
         tm_want(if_pc_out_len, 32);
@@ -245,7 +256,7 @@ fn tm_call(n: u64, gas: Gas, success: u64, result: u64, partial: u64) -> u64 {
         tm_want(np_be(if_pc_out + 24, 8), result);
     }
     put(67); put(32); put_num(tm_id); put(32); put_num(r); put(32);
-    put_num(if_pc_success); put(32); put_num(if_pc_gas); put(32);
+    put_num(tm_succ()); put(32); put_num(if_pc_gas); put(32);
     put_num(if_pc_out_len); put(32); hd_phex(if_pc_out, if_pc_out_len); put(10);
     if partial {
         // Calibrated singleton gas must finish B before a later OOG.

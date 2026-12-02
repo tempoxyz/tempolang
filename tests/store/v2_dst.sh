@@ -40,9 +40,11 @@
 # also runs merging every block and every 32. Canaries 41 (the import
 # skipped), 42 (a sixth of the given roots wrong: the merge or recovery
 # must catch them, the driver's own root check off), 44 (a quarter of the
-# storage roots passed wrong) and 45 (the merges make and deepen no trie:
+# storage roots passed wrong), 45 (the merges make and deepen no trie:
 # after every finalization each live trie must be at its count's depth)
-# run in mode G. Every given mode also hands v2, before each finalization,
+# and 52 (given mode turned on before the steps of v2_finalize_given that
+# can fail: G and I try each open's first given finalization with a wrong
+# exists first, which must fail and leave given mode off) run in mode G. Every given mode also hands v2, before each finalization,
 # the model's record of every bucket the block touched (r3's per-bucket
 # summaries: store/v2_merge.tl v2g_buckets, store/v2_root.tl's v2f_
 # section), an aborted block's records too and a decoy at another depth
@@ -76,7 +78,7 @@ T=${TMPDIR:-/tmp}/tl-store-v2.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-"$TLC" build0 src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl $S/v2_sim.tl $S/v2_wal_sim.tl $S/drivers/v2_dst.tl -o "$T/v2_dst" >/dev/null || { echo "v2_dst build FAILED"; exit 1; }
+"$TLC" build0 src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl $S/v2_sim.tl $S/v2_wal_sim.tl $S/drivers/v2_dst.tl -o "$T/v2_dst" >/dev/null || { echo "v2_dst build FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 # ONE="MODE SEED BLOCKS BUCKET PRE": that run alone (tests/bugrev's cases)
 if [ -n "${ONE:-}" ]; then
@@ -317,8 +319,10 @@ for c in 4; do
     else echo "v2_dst nrun canary $c caught (seed $caught, exit $code)"; fi
 done
 # 45: given-roots merges make and deepen no trie (simdisk: in-line merges;
-# 46 and 47, the adoption's loads, run in tests/store/v2_kill.sh)
-for c in 1 2 3 4 11 12 13 14 17 18 20 22 40 41 42 44 45 60 61; do
+# 46 and 47, the adoption's loads, run in tests/store/v2_kill.sh); 52: a
+# given finalization that fails before its record is logged turns given
+# mode on (v2_dst's vd_given_fail)
+for c in 1 2 3 4 11 12 13 14 17 18 20 22 40 41 42 44 45 52 60 61; do
     m=c
     [ $c -gt 10 ] && m=C
     [ $c -gt 16 ] && m=U
@@ -351,6 +355,18 @@ for c in 48 49 50 51; do
     if [ $caught = 0 ]; then echo "v2_dst canary $c NOT caught in 40 seeds"; fail=1
     elif [ $code != $want ]; then echo "v2_dst canary $c caught (seed $caught) with exit $code, not $want"; fail=1
     else echo "v2_dst canary $c caught (seed $caught, exit $code)"; fi
+done
+# 55, 56: a slot iteration misused by the driver's read check: a second
+# v2_slots_iter while one is open (store/v2.tl SlotIter) must halt with
+# exit 110, not restart the open one's position; the layers in view set
+# while one is open (store/v2_delta.tl v2l_it_drop, mode D) must halt with
+# exit 111, not go on over the pages alone
+for c in 55 56; do
+    want=110; m=d
+    [ $c = 56 ] && { want=111; m=D; }
+    out=$(run "$T/v2_dst" $m 1 60 2 1 $c 2>&1); rc=$?
+    if [ $rc != $want ]; then echo "v2_dst canary $c NOT caught: exit $rc, not $want: $(echo "$out" | tail -n 1)"; fail=1
+    else echo "v2_dst canary $c caught (exit $rc)"; fi
 done
 [ $fail -eq 0 ] && echo "v2_dst PASS"
 exit $fail

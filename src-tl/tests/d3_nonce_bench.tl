@@ -29,9 +29,16 @@ var if_rec: u64;
 var if_code: u64;
 var if_shint: u64;
 var if_code_len: u64;
-// src-tl/tests/d3pf_front.tl's draw pool (unused here: TL_V3_PF stays off)
+// what src-tl/tests/d3pf_front.tl and d3c_front.tl read of
+// drivers/node_state_disk.tl (unused here: TL_V3_PF and the build child stay
+// off; tests/xnj_d3.tl declares the same)
+var d_rng: u64;
+var d_writes: u64;
+var d_sum: u64;
 const D_NADDR = 1;
 const D_NGS = 1;
+const D_ADDRB = 20;           // 20 * D_NADDR: d_addrs's bytes (tests/d3c_front.tl's span)
+const D_GSB = 52;             // 52 * D_NGS: d_gs's bytes
 var d_addrs: u64;
 var d_gs: u64;
 @capacity(D_NGS, drop) var d_gsn: u64;
@@ -245,8 +252,8 @@ fn main() -> u64 {
     let head = rt_alloc(32);
     let r = rt_alloc(32);
     let dig = rt_alloc(32);
-    d_addrs = rt_alloc(32);
-    d_gs = rt_alloc(64);
+    d_addrs = rt_alloc(D_ADDRB);
+    d_gs = rt_alloc(D_GSB);
     let blocks = nb_arg_num(1, 40);
     let txs = nb_arg_num(2, 2000);
     let warm = nb_arg_num(4, 4);

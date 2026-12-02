@@ -26,7 +26,8 @@ echo 'var if_nohist: u64;' >> "$TMPD/sf_exec.tl"
 # and its if_root_here, which node/state_full.tl sets (TL_FULL_R3)
 echo 'var if_root_here: u64;' >> "$TMPD/sf_exec.tl"
 # and its if_par_veto, which node/state_disk3.tl sets at the store's open
-echo 'var if_par_veto: u64;' >> "$TMPD/sf_exec.tl"
+# (the machine of node/iface.tl, IfParVeto)
+printf 'machine IfParVeto {\n    Off, On = 1;\n    * -> Off;\n    * -> On;\n}\nvar if_par_veto: IfParVeto;\n' >> "$TMPD/sf_exec.tl"
 # shellcheck disable=SC2154
 # (the driver sets sf_canary: src-tl/tests/sf_canary.tl in place of the
 # node's no-op seam)
@@ -106,10 +107,10 @@ EOF
   # (src-tl/tests/d3pf_front.tl); no handler, so no transaction fields
   # (node/state_disk3_pfstub.tl)
   # shellcheck disable=SC2086
-  "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $S/x86dec.tl $S/crypto/jit_bound.tl $T/mpt.tl $T/state_root.tl $SF \
+  "$TLC" build0 $S/rt.tl $S/lib/os.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $S/x86dec.tl $S/crypto/jit_bound.tl $T/mpt.tl $T/state_root.tl $SF \
     $S/node/state_disk3_pfstub.tl $S/tests/d3pf_front.tl $S/tests/d3rs_front.tl $S/tests/d3c_front.tl $S/tests/d3c_xb.tl $S/tests/d3w_front.tl "$TMPD/d3_shim.tl" $S/sys.tl ${XSHIM:-} "${DRIVER:-$S/drivers/node_state_disk.tl}" -o "$OUT"
   exit 0
 fi
 # shellcheck disable=SC2086
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
+"$TLC" build0 $S/rt.tl $S/lib/os.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
   "$SFULL" $S/node/state_api.tl $EXTRA $S/sys.tl ${XSHIM:+$T/pages.tl} ${XSHIM:-} "${DRIVER:-$S/drivers/node_state_disk.tl}" -o "$OUT"

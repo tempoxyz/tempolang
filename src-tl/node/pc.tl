@@ -783,9 +783,22 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
 
 // ---- ABI arguments ---------------------------------------------------------
 
-// Argument i (32 bytes) of calldata inp.
-@trusted("address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes") @span(return, 32) fn np_arg(inp: u64, i: u64) -> u64 {
-    return inp + 4 + 32 * i;
+// Argument i (32 bytes) of the call input inp[0..n], its selector first:
+// the word itself when it lies inside the input, else the address of
+// np_arg_z, a zero word nothing writes. Every caller checks
+// np_need(n, i + 1) (or a longer length) first, which reverts a shorter
+// input before any word is read, so the zero word is never returned to
+// one; it only keeps the 32-byte span proven without a halt.
+var np_arg_z: [u8; 32];
+
+@total @span(inp, n, return, 32) fn np_arg(inp: u64, n: u64, i: u64) -> u64 {
+    if i < 134217728 {                  // 32 * i stays below 2^32
+        let o = 4 + 32 * i;
+        if o + 32 <= n {
+            return inp + o;
+        }
+    }
+    return bufaddr(np_arg_z);           // unreachable: callers check np_need(n, i + 1)
 }
 
 // Argument words decode laxly here at every fork: an address is its low 20
@@ -796,8 +809,8 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
 // own signatures, before it reads an argument. An entry never checks a
 // word's high bytes itself, so it cannot check them at the wrong fork
 // (#88, #99, #100, #101, #102).
-@total @span(return, 20) fn np_arg_addr(inp: u64, i: u64) -> u64 {
-    return np_arg(inp, i) + 12;
+@total @span(inp, n, return, 20) fn np_arg_addr(inp: u64, n: u64, i: u64) -> u64 {
+    return np_arg(inp, n, i) + 12;
 }
 
 // ---- the seam --------------------------------------------------------------
@@ -921,14 +934,14 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     if st == PcStatus.Oog {
         if_pc_gas = gas;
         if_pc_out_len = 0;
-        if_pc_success = 2;
+        if_pc_success = IfPcSuccess.Halt;
         return IfRes.Ok;
     }
     if_pc_gas = np_gas_used(gas, left);
     if st == PcStatus.Ok {
-        if_pc_success = 1;
+        if_pc_success = IfPcSuccess.Success;
     } else {
-        if_pc_success = 0;
+        if_pc_success = IfPcSuccess.Revert;
     }
     return IfRes.Ok;
 }
@@ -957,14 +970,14 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     if st == PcStatus.Oog {
         if_pc_gas = gas;
         if_pc_out_len = 0;
-        if_pc_success = 2;
+        if_pc_success = IfPcSuccess.Halt;
         return IfRes.Ok;
     }
     if_pc_gas = np_gas_used(gas, left);
     if st == PcStatus.Ok {
-        if_pc_success = 1;
+        if_pc_success = IfPcSuccess.Success;
     } else {
-        if_pc_success = 0;
+        if_pc_success = IfPcSuccess.Revert;
     }
     return IfRes.Ok;
 }

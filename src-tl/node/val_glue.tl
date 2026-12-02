@@ -125,11 +125,27 @@
 var vg_lpk: [u8; 32];
 var vg_pfin: u64;            // 32: a finalized digest not yet applied
 var vga_pfin: [u8; 32];      // the 32 bytes vg_pfin points at (node_start)
-var vg_pfin_on: u64;
+// A finalized digest waits to be applied (On).
+machine VgPfin {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var vg_pfin_on: VgPfin;
 var vg_pfin_epoch: Epoch;
 var vg_pfin_view: View;
-var vg_inrun: u64;
-var vg_anchored: u64;
+// The run phase started (On).
+machine VgInRun {
+    Off, On = 1;
+    * -> On;
+}
+var vg_inrun: VgInRun;
+// The node is anchored on a finalized block (Yes).
+machine VgAnch {
+    No, Yes = 1;
+    * -> Yes;
+}
+var vg_anchored: VgAnch;
 var vg_caught: u64;
 var vg_ver_ok: u64;
 var vg_ver_bad: u64;
@@ -148,7 +164,12 @@ var vg_pf_view: View;         // the last proposal failure printed
 var vg_pf_code: u64;
 var vg_last_stat: u64;
 const VG_GMAX = 16;
-var vg_g_all: u64;           // "G *": gossip to every peer
+// "G *": gossip to every peer (All).
+machine VgGAll {
+    Some, All = 1;
+    * -> All;
+}
+var vg_g_all: VgGAll;           // "G *": gossip to every peer
 var vg_g_keys: u64;          // VG_GMAX x 32: the "G <key>" peers
 @capacity(VG_GMAX, drop) var vg_g_n: u64;
 var vg_n_gout: u64;          // transactions gossiped (messages queued)
@@ -179,7 +200,7 @@ var vg_m_fail: [u8; 8] = " fail";
 var vg_m_ring: [u8; 16] = " rpc_ring ";
 var vg_m_rfile: [u8; 8] = " file ";
 var vg_m_ranon: [u8; 16] = " anonymous";
-var vg_m_mp: [u8; 56] = " mempool live/in/seen/strike/bad/old/full/refused ";
+var vg_m_mp: [u8; 56] = " mempool live/in/seen/strike/bad/old/vb/full/refused ";
 // Build deadline (node/propose.tl vt_build_ms): what executed by then is
 // sealed, so a proposal leaves well inside its view.
 const VG_BUILD_MS = 300;
@@ -239,7 +260,13 @@ var vg_m_cx: [u8; 16] = " ctx_hdr_only ";  // voter.tl vt_n_ctxdec: executed blo
 // builds here instead, "P 0" turns them off).
 const VG_SPEC = 2;
 var vg_spec: u64;
-var vg_sp_pend: u64;
+// A speculative build is pending (On).
+machine VgSpPend {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var vg_sp_pend: VgSpPend;
 var vg_sp_par: [u8; 32];
 var vg_sp_view: u64;
 unitless vg_sp_view "the view after a VgView (vg_spec_want), handed on to View parameters: the seam between the narrowed VgView and View";
@@ -251,10 +278,18 @@ unit VgPos;
 unit VgView = VgPos & 4294967295;
 var vg_sp_pview: VgView;
 var vg_sp_epoch: Epoch;
-var vg_sp_any: u64;               // 1 once a speculative build was wanted
+// A speculative build was wanted (On, from then on).
+machine VgSpAny {
+    Off, On = 1;
+    * -> On;
+}
+var vg_sp_any: VgSpAny;               // 1 once a speculative build was wanted
+var vg_sp_rt: u64;                 // a speculative build tried again not before this (sk_now_ms; vg_spec_again)
+const VG_SP_RETRY_MS = 10;
 var vg_m_sp: [u8; 24] = " spec built/used ";
 var vg_m_fk: [u8; 32] = " spec forks/waits/lost ";
 var vg_m_skip: [u8; 32] = " spec other leader ";
+var vg_m_again: [u8; 16] = " spec again ";
 var vg_m_kd: [u8; 88] = " disk3 kids refused/taken/failed/early, sums pre_ms/build_ms/fork_ms/take_ms ";   // node/state_disk3_fx.tl ovl_kid_stat
 var vg_m_kd2: [u8; 48] = " kids txs/reads/store/cache/minflt/claim_ms ";
 var vg_m_pw: [u8; 24] = " disk3 build worker ";   // node/state_disk3_fx.tl ovl_pw_stat 0..31 (TL_D3_PW)
@@ -409,7 +444,7 @@ var vg_m_npool: [u8; 16] = "node: pool ";
         na_eput(47);
         na_enum(dw_n_served);
     }
-    if mp_on == 1 {
+    if mp_on == MpWatch.On {
         na_eputs(vg_m_mp, 56);
         na_enum(mp_live);
         na_eput(47);
@@ -422,6 +457,8 @@ var vg_m_npool: [u8; 16] = "node: pool ";
         na_enum(mp_n_bad);
         na_eput(47);
         na_enum(mp_n_old);
+        na_eput(47);
+        na_enum(mp_n_vb);
         na_eput(47);
         na_enum(mp_n_full);
         na_eput(47);
@@ -482,7 +519,7 @@ var vg_m_npool: [u8; 16] = "node: pool ";
         na_enum(vt_n_spec_waits);
         na_eput('/');
         na_enum(vt_n_spec_lost);
-        if if_par_veto != 0 && ovl_kid_on() == 1 {   // disk3 with TL_D3_FX or TL_D3_PW only: the default line is main's
+        if if_par_veto != IfParVeto.Off && ovl_kid_on() == 1 {   // disk3 with TL_D3_FX or TL_D3_PW only: the default line is main's
             na_eputs(vg_m_kd, 88);
             let ki = 1;
             while ki < 9 fuel 8 {
@@ -525,6 +562,8 @@ var vg_m_npool: [u8; 16] = "node: pool ";
         }
         na_eputs(vg_m_skip, 32);
         na_enum(vg_n_sp_skip);
+        na_eputs(vg_m_again, 16);
+        na_enum(vg_n_sp_again);
         na_eputs(vg_m_mh, 40);
         na_enum(vt_n_mh_blk);
         na_eput('/');
@@ -561,12 +600,12 @@ var vg_m_npool: [u8; 16] = "node: pool ";
 var vga_wd: [u8; 32];        // a copy of a 32-byte digest to pass on
 @span(d, 32) fn vg_want_missing(d: u64, at: u64) -> u64 {
     // the window brings the blocks above the tip in height order
-    if vg_sy_run == 1 {
+    if vg_sy_run == VgSyRun.On {
         return 0;
     }
     let s = vt_find(d);
     if s == VT_NONE {
-        if vg_inrun == 1 {
+        if vg_inrun == VgInRun.On {
             mem_copy(bufaddr(vga_wd), d, 32);
             vd_wantv = wadd(vd_wantv, rv_want(bufaddr(vga_wd), at));
         }
@@ -580,7 +619,7 @@ var vga_wd: [u8; 32];        // a copy of a 32-byte digest to pass on
         }
         let p = vt_find(pd);
         if p == VT_NONE {
-            if vg_inrun == 1 {
+            if vg_inrun == VgInRun.On {
                 vg_back = wadd(vg_back, rv_want(pd, at));
             }
             return 1;
@@ -592,7 +631,7 @@ var vga_wd: [u8; 32];        // a copy of a 32-byte digest to pass on
 }
 
 fn vg_try_fin() -> u64 {
-    if vg_pfin_on == 0 {
+    if vg_pfin_on == VgPfin.Off {
         return 0;
     }
     vg_commit(bufaddr(vga_pfin), vg_pfin_epoch, vg_pfin_view, 0, 0);
@@ -600,7 +639,7 @@ fn vg_try_fin() -> u64 {
     // finalization committed it); its bytes missing keep it pending
     let ph = vg_height(bufaddr(vga_pfin));
     if vt_have_tip == 1 && (mem_eq(bufaddr(vt_tip), bufaddr(vga_pfin), 32) == 1 || (ph != U64_ALL && ph <= vt_tip_num)) {
-        vg_pfin_on = 0;
+        vg_pfin_on = VgPfin.Off;
         put('F');
         put(' ');
         put_num(vg_pfin_view);
@@ -657,11 +696,9 @@ fn vg_mempool_open() -> u64 {
     return 0;
 }
 
-// The anchor (genesis) as the RPC's first block, once the genesis state is
-// loaded (prestate_reset): the RPC reads state from its first block on.
 var vg_rpc_anch: u64;
 fn vg_rpc_anchor() -> u64 {
-    if vg_rpc_anch == 1 || vg_anchored == 0 {
+    if vg_rpc_anch == 1 || vg_anchored == VgAnch.No {
         return 0;
     }
     vg_rpc_anch = 1;
@@ -828,7 +865,12 @@ fn vg_state_presize() -> u64 {
 // Cancun; 8 the empty requests hash, Prague). Then it anchors as an R line
 // of block 0 does (vg_anchor0), so a validator starts from genesis with no
 // tempo node to read block 0 from.
-var vg_e_on: u64;
+// The E line gave extra data (On).
+machine VgEOn {
+    Off, On = 1;
+    * -> On;
+}
+var vg_e_on: VgEOn;
 var vg_e_nonce: [u8; 64];        // 8
 var vg_e_ts: Timestamp;
 var vg_e_gl: u64;
@@ -880,7 +922,7 @@ fn vg_gen_line() -> u64 {
         vd_die(61);
     }
     vg_e_xn = get_hex(bufaddr(vg_e_extra), VG_E_XCAP);
-    vg_e_on = 1;
+    vg_e_on = VgEOn.On;
     return 0;
 }
 
@@ -990,11 +1032,14 @@ var vg_rawa: u64;
 
 // Block 0 (n bytes in raw) as the anchor: the voter's genesis digest into
 // gen, epoch 0's identity from its extra data, kept for the devp2p peers.
+var vg_g0root: [u8; 32];         // block 0's header state root (vg_anchor0)
 fn vg_anchor0(gen: u64, n: u64) -> u64 {
     if vt_anchor(raw, n) != 0 {
         vd_die(60);
     }
-    vg_anchored = 1;
+    // block 0's committed state root, while its decode is the pool's
+    mem_copy(bufaddr(vg_g0root), pool_span(fld(imp_inner(fld(0, 0)), I_STATE_ROOT), 32), 32);
+    vg_anchored = VgAnch.Yes;
     // epoch 0's identity, from the genesis outcome
     if ep_hdr(mem_sl(vg_rawb(), RAW_CAP, 0, n), n) == 1 && ep_h_xn != 0 {
         let hn = ep_h_xn;
@@ -1003,7 +1048,7 @@ fn vg_anchor0(gen: u64, n: u64) -> u64 {
     mem_copy(gen, bufaddr(vt_tip), 32);
     // the state backend learns the genesis it is anchored to (disk3's
     // clean-ring token, node/state_disk3_hot.tl d3h_gen_anchor)
-    state_gen_anchored(bufaddr(vt_tip));
+    state_gen_anchored(bufaddr(vt_tip), bufaddr(vg_g0root));
     // block 0 for the devp2p peers (node_dw_block)
     if n <= VG_GEN_MAX {
         vg_gen_raw = nd_alloc(n);
@@ -1052,11 +1097,6 @@ fn vg_vpx_put() -> u64 {
     put_num(vpx_r_bad);
     return 0;
 }
-// "U 2" also fills the mempool before the catch-up's first block: the
-// whole source (an "M" line before the blocks) is read, the recovery
-// workers recover its senders and the entries are classified for the next
-// block (pr_preclassify), as a validator that held the blocks'
-// transactions in its pool before their proposals came.
 var vg_vx_pw: u64;
 var vga_bh: [u8; 64];        // the 64 bytes bh points at (node_start)
 var vga_tmp: [u8; 64];       // the 64 bytes tmp points at (node_start)
@@ -1665,6 +1705,13 @@ world node_host {
     imp_kept_logs_map();
     imp_p_hash_buf();
     vg_gb_buf();
+    // the BN254 precompiles' generated code (crypto/bn254_jit.tl: its page
+    // mapped and written once, here before any fork rather than at the
+    // first 0x06-0x08 call; bnj_ready still answers bnj_off)
+    bnj_init();
+    // and the P-384 precompile's (node/pc_p384_jit.tl, which p384_init
+    // then finds written)
+    p384_jit_init();
     return 0;
 }
 
@@ -1820,6 +1867,9 @@ fn node_start(gen: u64) -> u64 {
     vg_build_ms = VG_BUILD_MS;
     vg_sel_ms = VG_SEL_MS;
     vg_block_ms = VG_BLOCK_MS;
+    // the state's tables and pools mapped now, at the sizes presize set and
+    // before the state loads (node/state_full.tl sf_warm)
+    sf_warm();
     let chain = 4217;
     let inited = 0;
     let num = 0;
@@ -1872,10 +1922,10 @@ fn node_start(gen: u64) -> u64 {
             vg_vx = get_dec();
         } else if tag == 'H' {
             // H <port> [<bytes>]: the RPC's block ring in that many bytes
-            // (node/rpc.tl, default RS_CAP)
+            // (node/rpc.tl, default rs_cap_for)
             let port = get_dec();
             let ringb = get_dec();
-            if ringb != 0 && rpc_on == 0 {
+            if ringb != 0 && rpc_on == RpcOn.Off {
                 rs_cap = ringb;
             }
             // [<a.b.c.d>]: the address it binds (node/val_harness.tl)
@@ -1917,7 +1967,7 @@ fn node_start(gen: u64) -> u64 {
             get_dec();
             // ends the genesis load on the first block after it (st_load_done)
             prestate_reset();
-            if vg_anchored == 0 && vg_e_on == 1 {
+            if vg_anchored == VgAnch.No && vg_e_on == VgEOn.On {
                 vg_gen_synth(gen);
             }
             vg_rpc_anchor();
@@ -1954,7 +2004,7 @@ fn node_start(gen: u64) -> u64 {
             prestate_slot(pa, pb, pc);
         } else if tag == 'R' {
             let n = get_hex(vg_rawb(), RAW_CAP);
-            if vg_anchored == 0 {
+            if vg_anchored == VgAnch.No {
                 if num != 0 {
                     vd_die(60);
                 }
@@ -1989,11 +2039,11 @@ fn node_start(gen: u64) -> u64 {
     if it == 100000000 {
         px_exit(99);   // the old loop's fuel ran out
     }
-    if vg_anchored == 0 && vg_e_on == 1 {
+    if vg_anchored == VgAnch.No && vg_e_on == VgEOn.On {
         prestate_reset();
         vg_gen_synth(gen);
     }
-    if vg_anchored == 0 {
+    if vg_anchored == VgAnch.No {
         vd_die(60);
     }
     prestate_reset();
@@ -2072,6 +2122,12 @@ fn node_start(gen: u64) -> u64 {
     }
     vh_go();
     spv_start();
+    if FW_XE == 1 {
+        // the RPC store's filer process (src-tl/xe/xe_fin.tl, TL_XE_FIN_W=1)
+        xfw_start();
+        // TL_XE_TXRH: the transactions root's helper (src-tl/xe/xe_pipe.tl)
+        xpp_th_start();
+    }
     if vg_fed() == 1 {
         // sender recovery workers for the mempool (propose.tl rcw_start)
         flush();
@@ -2097,7 +2153,7 @@ fn node_start(gen: u64) -> u64 {
     // ly_count), not the starred default.
     ly_use(LY_PAR, imp_px_w);
     ly_report();
-    vg_inrun = 1;
+    vg_inrun = VgInRun.On;
     return 0;
 }
 
@@ -2112,7 +2168,7 @@ fn vg_gossip_line() -> u64 {
     // devp2p then announces the pool to tempo peers only (net/dpeers.tl dw_tl)
     dw_skip_tl = 1;
     if k < in_len && k < IN_CAP && inb[k] == '*' {
-        vg_g_all = 1;
+        vg_g_all = VgGAll.All;
         ip = k + 1;
         return 0;
     }
@@ -2138,7 +2194,7 @@ fn vg_gossip_line() -> u64 {
 @insns(126866362368)
 @total @span(p, n) fn vg_gossip_send(p: u64, n: u64) -> u64 {
     let k = 0;
-    if vg_g_all == 1 {
+    if vg_g_all == VgGAll.All {
         k = np_bcast(6, 0, p, n);
     } else {
         let j = 0;
@@ -2314,11 +2370,11 @@ var vg_m_rjob: [u8; 24] = " rjob take/wait/miss ";
 // Appends transaction p (n bytes) to the batch going out; 1 queued.
 fn node_gossip_tx(p: u64, n: u64) -> u64 {
     vt_settle(VtSite.Gossip);         // voter.tl vt_ds
-    if vg_g_all == 0 && vg_g_n == 0 {
+    if vg_g_all == VgGAll.Some && vg_g_n == 0 {
         return 0;
     }
     // "*" in a committee of one: nobody to send to, so no batch to build
-    if vg_g_all == 1 && np_n <= 1 {
+    if vg_g_all == VgGAll.All && np_n <= 1 {
         return 0;
     }
     if n == 0 || n > VG_GB_CAP - 30 {
@@ -2384,7 +2440,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 // parts (NP_PF_BP) apart from transaction batches and single transactions
 // (NP_PF_GRECV).
 @span(p, n) fn node_tx_in(p: u64, n: u64) -> u64 {
-    if np_pf_on == 0 || spv_role == 2 || n < 2 {
+    if np_pf_on == 0 || spv_role == SpvRole.Mempool || n < 2 {
         return vg_tx_in(p, n);
     }
     let b = NP_PF_GRECV;
@@ -2404,7 +2460,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
         return vg_bp_in(p, n);
     }
     // the mempool process admits peers' transactions (node/spv.tl)
-    if spv_role == 1 {
+    if spv_role == SpvRole.Consensus {
         return spv_gin_put(1, p, n);
     }
     if n >= 2 && load8(p) == VG_GB_TAG && load8(p + 1) == 1 {
@@ -2467,7 +2523,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 // mempool at once, as before.
 fn vg_iq_put(p: u64, n: u64, from20: u64) -> u64 {
     if vr_on == 0 {
-        if mp_on == 1 {
+        if mp_on == MpWatch.On {
             return mp_add(p, n);
         }
         return 0;
@@ -2575,9 +2631,11 @@ fn vg_iq_seen(h32: u64) -> u64 {
 // Posts queued transactions to the recovery workers, up to VG_IQ_AHEAD
 // ahead of admission and while the ring has a free job.
 fn vg_iq_post() -> u64 {
-    if rcw_n == 0 || rcw_ro == 1 {
+    if rcw_n == 0 || rcw_ro == RcwRo.On {
         return 0;
     }
+    // one clock read for the call's posts (ms: the worker's wait in vg_iq_admit)
+    let pms = 0;
     while vg_iq_p < vg_iq_t && vg_iq_np < VG_IQ_AHEAD fuel VG_IQ_AHEAD {
         vg_iq_cur[0] = vg_iq_p;
         let off = vg_iq_at();
@@ -2610,7 +2668,10 @@ fn vg_iq_post() -> u64 {
             jp = wadd(pos, 1);
         }
         store64(r + 8, jp);
-        store64(r + 48, imp_now_ms());
+        if pms == 0 {
+            pms = imp_fast_us() / 1000;
+        }
+        store64(r + 48, pms);
         vg_iq_p = wadd(q, VG_IQ_HDR + ((n + 7) & 18446744073709551608));
         vg_iq_np = vg_iq_np + 1;
     }
@@ -2621,6 +2682,9 @@ fn vg_iq_post() -> u64 {
 // passes end (us) or the next one's worker is not done: the count.
 fn vg_iq_admit(end: u64) -> u64 {
     let k = 0;
+    // the clock's last read: each admission's end is the next one's start
+    let now = imp_fast_us();
+    let fresh = 1;
     while vg_iq_h < vg_iq_t && k < 1048576 fuel 1048576 {
         vg_iq_cur[0] = vg_iq_h;
         let off = vg_iq_at();
@@ -2654,7 +2718,7 @@ fn vg_iq_admit(end: u64) -> u64 {
                 if load64(j) == jp {
                     if load64(j + 8) == jp {
                         use = jp;
-                    } else if imp_now_ms() < wadd(load64(r + 48), VG_IQ_WAIT_MS) {
+                    } else if now / 1000 < wadd(load64(r + 48), VG_IQ_WAIT_MS) {
                         return k;       // its worker is on it
                     } else {
                         vg_n_iq_late = wadd(vg_n_iq_late, 1);
@@ -2676,9 +2740,11 @@ fn vg_iq_admit(end: u64) -> u64 {
             } else if use == 0 {
                 vg_n_iq_self = wadd(vg_n_iq_self, 1);
             }
-            let ta = imp_now_us();
+            let ta = now;
             let took = vr_gossip_in_job(mem_sl(iq, VG_IQ_CAP, wadd(off, VG_IQ_HDR), n), n, use);
-            let tb = imp_now_us();
+            let tb = imp_fast_us();
+            now = tb;
+            fresh = 1;
             if took == 1 {
                 vg_n_gnew = wadd(vg_n_gnew, 1);
                 vg_us_new = wadd(vg_us_new, wsub(tb, ta));
@@ -2706,8 +2772,14 @@ fn vg_iq_admit(end: u64) -> u64 {
             vg_iq_np = vg_iq_np - 1;
         }
         k = k + 1;
-        if (k & 3) == 0 && imp_now_us() >= end {
-            return k;
+        if (k & 3) == 0 {
+            if fresh == 0 {
+                now = imp_fast_us();
+            }
+            if now >= end {
+                return k;
+            }
+            fresh = 0;
         }
     }
     return k;
@@ -2717,28 +2789,32 @@ fn vg_iq_admit(end: u64) -> u64 {
 // (drivers/sx_validator.tl): the intake queue and the RPC's requests, for
 // about VG_IN_US (the queue half of it first, the RPC at least one
 // request). Returns the RPC's busy level (node/val_rpc.tl vr_poll_until).
-@run(report) fn node_intake(now: u64) -> u64 {
+@input @run(report) fn node_intake(now: u64) -> u64 {
     vt_settle(VtSite.Intake);         // voter.tl vt_ds
     vg_inf_pub();
-    if spv_role == 1 {
+    if spv_role == SpvRole.Consensus {
         return spv_pump(now);
     }
-    let t0 = imp_now_us();
+    // one clock read after each stage, which the next one starts from
+    let t0 = imp_fast_us();
     let end = wadd(t0, VG_IN_US);
+    let t1 = t0;
     if vg_iq_n > 0 {
         vg_iq_post();
         vg_iq_admit(wadd(t0, VG_IN_US / 2));
+        t1 = imp_fast_us();
     }
-    let t1 = imp_now_us();
     vg_in_hot = vr_poll_until(end);
-    if wsub(imp_now_us(), t1) > vg_in_rpc_max {
-        vg_in_rpc_max = wsub(imp_now_us(), t1);
+    let t2 = imp_fast_us();
+    if wsub(t2, t1) > vg_in_rpc_max {
+        vg_in_rpc_max = wsub(t2, t1);
     }
-    if vg_iq_n > 0 && imp_now_us() < end {
+    if vg_iq_n > 0 && t2 < end {
         vg_iq_post();
         vg_iq_admit(end);
     }
     vg_iq_post();
+    let t3 = 0;
     // xe's intake (STATE_FILES=xe): the front workers' records admitted
     // (src-tl/xe/xe_in.tl xin_drain)
     if FW_XE == 1 {
@@ -2746,14 +2822,19 @@ fn vg_iq_admit(end: u64) -> u64 {
         // found records, as vr_poll_until keeps the RPC's: a drain that
         // finds none between a client's answers and its next requests
         // would otherwise leave them for the idle 20 ms poll
-        if xin_drain() > 0 {
-            vg_xe_hot = wadd(imp_now_ms(), VR_HOT_MS);
+        let got = xin_drain();
+        t3 = imp_fast_us();
+        if got > 0 {
+            vg_xe_hot = wadd(t3 / 1000, VR_HOT_MS);
         }
-        if vg_in_hot == 0 && imp_now_ms() < vg_xe_hot {
+        if vg_in_hot == 0 && t3 / 1000 < vg_xe_hot {
             vg_in_hot = 1;
         }
     }
-    let d = wsub(imp_now_us(), t0);
+    if t3 == 0 {
+        t3 = imp_fast_us();
+    }
+    let d = wsub(t3, t0);
     if d > vg_in_max {
         vg_in_max = d;
     }
@@ -2781,7 +2862,7 @@ var vg_m_hold: [u8; 40] = " hold n/ms/req/req_ms/shed/drop ";
 // entries demoted by an eviction before them, and eviction scans.
 var vg_m_pool: [u8; 64] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/shed ";
 @total fn vg_pool_stats() -> u64 {
-    if vr_on == 0 || pl_ready == 0 {
+    if vr_on == 0 || pl_ready == PlReady.Unset {
         return 0;
     }
     na_eputs(vg_m_pool, 56);
@@ -2966,7 +3047,13 @@ var vga_bp_tx: [u8; VG_BP_SCAP];
 var vga_bp_env: [u8; 136];       // the stream going out: its env record (BP_ENV)
 var vga_bp_sx: [u8; 65536];      // and extra data (BP_XMAX)
 var vg_bp_xn: u64;
-var vg_bp_son: u64;              // 1: a stream is going out
+// A block-parts stream is going out (On).
+machine VgBpSon {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var vg_bp_son: VgBpSon;              // 1: a stream is going out
 var vg_bp_sep: u64;              // its epoch and view
 var vg_bp_sv: u64;
 var vg_bp_si: u64;               // the part being filled: its index,
@@ -2983,7 +3070,13 @@ var vg_bp_renvn: [u64; BP_NS];
 var vga_bp_rx: [u8; VG_BP_RCAP2];    // TL_BP=1, 2: their transactions' records as received
 var vg_bp_rxn: [u64; BP_NS];
 var vg_bp_rxk: [u64; BP_NS];
-var vg_bp_rxbad: [u64; BP_NS];   // 1: they did not fit
+// Per stream slot: its transactions' records did not fit (Bad).
+machine VgBpRxBad {
+    Ok, Bad = 1;
+    * -> Ok;
+    * -> Bad;
+}
+var vg_bp_rxbad: [VgBpRxBad; BP_NS];   // 1: they did not fit
 var vg_bp_t0: [u64; BP_NS];      // part 0's arrival (us)
 var vg_bp_tf: [u64; BP_NS];      // the final part's
 var vg_bp_cv: u64;               // the last view whose channel 3 block was counted, + 1
@@ -3077,13 +3170,13 @@ fn vg_bp_stats() -> u64 {
 // (vg_bp_xn bytes) in place: part 0 starts filling. A stream still going
 // out is aborted first.
 fn vgb_bp_start(epoch: Epoch, view: View) -> u64 {
-    if vg_bp_son == 1 {
+    if vg_bp_son == VgBpSon.On {
         vg_bp_abort();
     }
     if vg_bp_xn > BP_XMAX {
         return 0;
     }
-    vg_bp_son = 1;
+    vg_bp_son = VgBpSon.On;
     vg_bp_sep = epoch;
     vg_bp_sv = view;
     vg_bp_si = 0;
@@ -3128,7 +3221,7 @@ fn vgb_bp_start(epoch: Epoch, view: View) -> u64 {
 // would take it past BP_BYTES. 1 appended; 0 none going out, or the stream
 // was aborted (a transaction that fits no part).
 fn vg_bp_put(t: u64, m: u64) -> u64 {
-    if vg_bp_son == 0 {
+    if vg_bp_son == VgBpSon.Off {
         return 0;
     }
     if vg_bp_sk >= BP_TXS || (vg_bp_sk > 0 && wadd(vg_bp_sb, m) > BP_BYTES) {
@@ -3175,7 +3268,7 @@ fn vg_bp_put(t: u64, m: u64) -> u64 {
 //   vg_bp_abort()  the build cut or threw away what was emitted (a rebuild
 //     opens a new stream; the peers drop the old one on its abort part).
 fn vg_bp_open(view: View, ts_ms: Millis) -> u64 {
-    if vg_bp != 1 || vg_inrun == 0 || nd_getpid() != vg_bp_pid {
+    if vg_bp != 1 || vg_inrun == VgInRun.Off || nd_getpid() != vg_bp_pid {
         return 0;
     }
     let x = vgb_bp_env(bufaddr(vga_bp_env), bufaddr(vga_bp_sx), ts_ms);
@@ -3211,7 +3304,7 @@ fn vg_bp_open(view: View, ts_ms: Millis) -> u64 {
 }
 
 fn vg_bp_emit(k0: u64, k1: u64) -> u64 {
-    if vg_bp_son == 0 {
+    if vg_bp_son == VgBpSon.Off {
         return 0;
     }
     let k = k0;
@@ -3232,13 +3325,13 @@ fn vg_bp_emit(k0: u64, k1: u64) -> u64 {
 }
 
 @span(d, 32) fn vg_bp_close(d: u64) -> u64 {
-    if vg_bp_son == 0 {
+    if vg_bp_son == VgBpSon.Off {
         return 0;
     }
     let pk = np_pf_ib(NP_PF_BP);
     let r = vgb_bp_flush(1, d);
     np_pf_ie(pk, NP_PF_BP);
-    vg_bp_son = 0;
+    vg_bp_son = VgBpSon.Off;
     return r;
 }
 
@@ -3263,10 +3356,10 @@ fn vg_bp_unsend(epoch: Epoch, view: View, idx: u64) -> u64 {
 }
 
 fn vg_bp_abort() -> u64 {
-    if vg_bp_son == 0 {
+    if vg_bp_son == VgBpSon.Off {
         return 0;
     }
-    vg_bp_son = 0;
+    vg_bp_son = VgBpSon.Off;
     if vg_bp_si == 0 {
         return 0;                    // nothing went out
     }
@@ -3609,7 +3702,13 @@ var vga_bp2_rh: [u8; VG_BP2_HCAP2];  // the receiver's hashes, per slot at s * V
 var vg_bp2_rk: [u64; BP_NS];         // positions so far
 var vg_bp2_on: [u64; BP_NS];         // nonzero: the slot's stream is version 2
 var vg_bp2_act: [u64; BP_NS];        // nonzero: still being resolved (not built, not given up)
-var vg_bp2_bad: [u64; BP_NS];        // 1: it cannot be built (a cap, a fetch failed)
+// Per stream slot: it cannot be built (Bad: a cap, a fetch failed).
+machine VgBp2Bad {
+    Ok, Bad = 1;
+    * -> Ok;
+    * -> Bad;
+}
+var vg_bp2_bad: [VgBp2Bad; BP_NS];        // 1: it cannot be built (a cap, a fetch failed)
 var vg_bp2_sep_r: [Epoch; BP_NS];    // its epoch and view
 var vg_bp2_vw: [View; BP_NS];
 var vg_bp2_ro: [u64; VG_BP2_RN];     // position: its record's offset in the slot's records + 1, 0 pending
@@ -3735,7 +3834,7 @@ fn vg_bp2_stats() -> u64 {
 // node_idle: the pending ids (vg_bp2_poll), and a HELLO to the gossip
 // peers every VG_BP2_HELLO_MS.
 fn vg_bp2_idle(now: u64) -> u64 {
-    if vg_bp_v != 2 || vg_inrun == 0 || nd_getpid() != vg_bp_pid {
+    if vg_bp_v != 2 || vg_inrun == VgInRun.Off || nd_getpid() != vg_bp_pid {
         return 0;
     }
     vg_bp2_poll(now);
@@ -3796,13 +3895,16 @@ fn vg_bp2_skip(now: u64) -> u64 {
 // The block's hashes from its seal (mp_hx, kept for its finalization) into
 // vga_bp2_h when they are block d's c transactions'. 1 taken.
 @span(d, 32) fn vgb_bp2_hx(d: u64, c: u64) -> u64 {
-    if vg_bp2_hxm != 1 || mp_hx_ok != 1 || mp_hx_n != c || c == 0 || c > VG_BP2_MAXTX || c > MP_HXN {
+    if vg_bp2_hxm != 1 || c == 0 || c > VG_BP2_MAXTX || c > MP_HXN {
         return 0;
     }
-    if mem_eq(bufaddr(mp_hx_d), d, 32) == 0 {
+    // the ring's slot that holds block d's hashes (node/mempool.tl
+    // mp_hx_find; read only: the current slot stays)
+    let i = mp_hx_find(d);
+    if i >= MP_HXR || mp_hx_n[i] != c {
         return 0;
     }
-    mem_copy(mem_sl(bufaddr(vga_bp2_h), VG_BP2_HCAP, 0, 32 * c), mem_sl(bufaddr(mp_hx), MP_HXBYTES, 0, 32 * c), 32 * c);
+    mem_copy(mem_sl(bufaddr(vga_bp2_h), VG_BP2_HCAP, 0, 32 * c), mem_sl(bufaddr(mp_hx), MP_HXALL, i * MP_HXBYTES, 32 * c), 32 * c);
     vg_n_bp2_hxr = wadd(vg_n_bp2_hxr, 1);
     return 1;
 }
@@ -3943,7 +4045,7 @@ fn vgb_bp2_adapt(c: u64) -> u64 {
     if vg_gbn > 2 {
         vg_gb_flush();
     }
-    if vg_bp_son == 1 {
+    if vg_bp_son == VgBpSon.On {
         vg_bp_abort();
     }
     vg_bp_sep = vg_bp_pep;
@@ -4158,22 +4260,22 @@ fn vgb_bp2_hello(now: u64) -> u64 {
 // Slot s's position i takes its transaction: its record (raw bytes t, m of
 // them) and its hash h (32 bytes). 1, 0 when it does not fit.
 @span(t, m, h, 32) fn vgb_bp2_put(s: u64, i: u64, t: u64, m: u64, h: u64) -> u64 {
-    if s >= BP_NS || i >= VG_BP2_MAXTX || vg_bp_rxbad[s] == 1 {
+    if s >= BP_NS || i >= VG_BP2_MAXTX || vg_bp_rxbad[s] == VgBpRxBad.Bad {
         return 0;
     }
     let y = s * VG_BP2_MAXTX + i;
     let o = vg_bp_rxn[s];
     if y >= VG_BP2_RN || o > VG_BP_RCAP {
-        vg_bp_rxbad[s] = 1;
+        vg_bp_rxbad[s] = VgBpRxBad.Bad;
         return 0;
     }
     let r = VG_BP_RCAP - o;
     if r < 8 {
-        vg_bp_rxbad[s] = 1;
+        vg_bp_rxbad[s] = VgBpRxBad.Bad;
         return 0;
     }
     if m > r - 8 {
-        vg_bp_rxbad[s] = 1;
+        vg_bp_rxbad[s] = VgBpRxBad.Bad;
         return 0;
     }
     let rx = mem_sl(bufaddr(vga_bp_rx), VG_BP_RCAP2, s * VG_BP_RCAP, VG_BP_RCAP);
@@ -4194,13 +4296,13 @@ fn vgb_bp2_pend(s: u64, i: u64, d: u64, z: u64) -> u64 {
     }
     let c = vg_bp2_pc[s];
     if c >= VG_BP2_MAXTX {
-        vg_bp2_bad[s] = 1;
+        vg_bp2_bad[s] = VgBp2Bad.Bad;
         return 0;
     }
     let x = s * VG_BP2_MAXTX + c;
     let y = s * VG_BP2_MAXTX + i;
     if x >= VG_BP2_RN || y >= VG_BP2_RN {
-        vg_bp2_bad[s] = 1;
+        vg_bp2_bad[s] = VgBp2Bad.Bad;
         return 0;
     }
     vg_bp2_pid[y] = d;
@@ -4217,7 +4319,7 @@ fn vgb_bp2_open(s: u64, e: Epoch, v: View) -> u64 {
     }
     vg_bp2_on[s] = wadd(s, 1);
     vg_bp2_act[s] = wadd(s, 1);
-    vg_bp2_bad[s] = 0;
+    vg_bp2_bad[s] = VgBp2Bad.Ok;
     vg_bp2_rk[s] = 0;
     vg_bp2_pc[s] = 0;
     vg_bp2_pn[s] = 0;
@@ -4248,12 +4350,12 @@ fn vgb_bp2_drop(s: u64) -> u64 {
     }
     let j = vg_bp2_np[s];
     if j >= VG_BP2_PMAX {
-        vg_bp2_bad[s] = 1;
+        vg_bp2_bad[s] = VgBp2Bad.Bad;
         return 0;
     }
     let x = s * VG_BP2_PMAX + j;
     if x >= VG_BP2_PN {
-        vg_bp2_bad[s] = 1;
+        vg_bp2_bad[s] = VgBp2Bad.Bad;
         return 0;
     }
     vg_bp2_pf[x] = vg_bp2_rk[s];
@@ -4266,12 +4368,12 @@ fn vgb_bp2_drop(s: u64) -> u64 {
     while w != 0 && e < BP_TXS fuel BP_TXS {
         let i = vg_bp2_rk[s];
         if i >= VG_BP2_MAXTX {
-            vg_bp2_bad[s] = 1;
+            vg_bp2_bad[s] = VgBp2Bad.Bad;
             return 0;
         }
         let y = s * VG_BP2_MAXTX + i;
         if y >= VG_BP2_RN {
-            vg_bp2_bad[s] = 1;
+            vg_bp2_bad[s] = VgBp2Bad.Bad;
             return 0;
         }
         vg_bp2_ro[y] = 0;
@@ -4285,7 +4387,7 @@ fn vgb_bp2_drop(s: u64) -> u64 {
                     z = 1;
                 }
             }
-            if z == 0 && vg_bp2_bad[s] == 0 {
+            if z == 0 && vg_bp2_bad[s] == VgBp2Bad.Ok {
                 ms = mp_find64(bpw_id);
             }
             if ms == MP_NONE - 1 {
@@ -4293,11 +4395,11 @@ fn vgb_bp2_drop(s: u64) -> u64 {
             } else if ms >= MP_N {
                 vg_n_bp2_miss = wadd(vg_n_bp2_miss, 1);
             }
-            if vg_bp2_bad[s] == 0 {
+            if vg_bp2_bad[s] == VgBp2Bad.Ok {
                 if ms < MP_N {
                     let m = mp_len[ms];
                     if vgb_bp2_put(s, i, mp_raw_of(ms, m), m, mp_hash_of(ms)) == 0 {
-                        vg_bp2_bad[s] = 1;
+                        vg_bp2_bad[s] = VgBp2Bad.Bad;
                     }
                 } else {
                     vgb_bp2_pend(s, i, bpw_id, z);
@@ -4307,11 +4409,11 @@ fn vgb_bp2_drop(s: u64) -> u64 {
             vg_n_bp2_full = wadd(vg_n_bp2_full, 1);
             let t = bpw_t;
             let m = bpw_m;
-            if vg_bp2_bad[s] == 0 && t <= n && m <= n - t {
+            if vg_bp2_bad[s] == VgBp2Bad.Ok && t <= n && m <= n - t {
                 let tp = mem_sl(p, n, t, m);
                 keccak256(tp, m, bufaddr(vga_bp2_rl));
                 if vgb_bp2_put(s, i, tp, m, bufaddr(vga_bp2_rl)) == 0 {
-                    vg_bp2_bad[s] = 1;
+                    vg_bp2_bad[s] = VgBp2Bad.Bad;
                 }
             }
         }
@@ -4334,7 +4436,7 @@ fn vgb_bp2_drop(s: u64) -> u64 {
     let post = bpd_post;
     let qn = bpd_postn;
     let lo = bpd_ldig;
-    if vg_bp2_bad[s] == 1 || pn > BP_SKMAX || qn > BP_SKMAX - pn || pre > n || pn > n - pre || post > n || qn > n - post {
+    if vg_bp2_bad[s] == VgBp2Bad.Bad || pn > BP_SKMAX || qn > BP_SKMAX - pn || pre > n || pn > n - pre || post > n || qn > n - post {
         return vgb_bp2_drop(s);
     }
     if lo > n || n - lo < 32 {
@@ -4371,7 +4473,7 @@ fn vgb_bp2_build(s: u64) -> u64 {
     }
     let k = vg_bp2_rk[s];
     let rn = vg_bp_rxn[s];
-    if vg_bp2_bad[s] == 1 || vg_bp_rxbad[s] == 1 || vg_bp2_pn[s] != 0 || k != vg_bp2_ftot[s] || k > VG_BP2_MAXTX || rn > VG_BP_RCAP {
+    if vg_bp2_bad[s] == VgBp2Bad.Bad || vg_bp_rxbad[s] == VgBpRxBad.Bad || vg_bp2_pn[s] != 0 || k != vg_bp2_ftot[s] || k > VG_BP2_MAXTX || rn > VG_BP_RCAP {
         return vgb_bp2_drop(s);
     }
     let rh = mem_sl(bufaddr(vga_bp2_rh), VG_BP2_HCAP2, s * VG_BP2_HCAP, VG_BP2_HCAP);
@@ -4505,12 +4607,12 @@ fn vgb_bp2_again(s: u64) -> u64 {
         let e = vg_bp2_pl[x];
         let i = e & VG_BP2_LOW;
         if i >= VG_BP2_MAXTX {
-            vg_bp2_bad[s] = 1;
+            vg_bp2_bad[s] = VgBp2Bad.Bad;
             return 0;
         }
         let y = s * VG_BP2_MAXTX + i;
         if y >= VG_BP2_RN {
-            vg_bp2_bad[s] = 1;
+            vg_bp2_bad[s] = VgBp2Bad.Bad;
             return 0;
         }
         if vg_bp2_ro[y] == 0 {
@@ -4520,7 +4622,7 @@ fn vgb_bp2_again(s: u64) -> u64 {
                 if ms < MP_N {
                     let m = mp_len[ms];
                     if vgb_bp2_put(s, i, mp_raw_of(ms, m), m, mp_hash_of(ms)) == 0 {
-                        vg_bp2_bad[s] = 1;
+                        vg_bp2_bad[s] = VgBp2Bad.Bad;
                         return 0;
                     }
                     done = 1;
@@ -4667,7 +4769,7 @@ fn vgb_bp2_qsend(s: u64, j: u64, o: u64, to: u64, now: u64) -> u64 {
         if i < VG_BP2_MAXTX {
             y = s * VG_BP2_MAXTX + i;
         }
-        if i < end && y < VG_BP2_RN && vg_bp2_ro[y] == 0 && vg_bp2_bad[s] == 0 {
+        if i < end && y < VG_BP2_RN && vg_bp2_ro[y] == 0 && vg_bp2_bad[s] == VgBp2Bad.Ok {
             let ok = 0;
             if m > 0 && t <= n && m <= n - t {
                 let tp = mem_sl(p, n, t, m);
@@ -4680,12 +4782,12 @@ fn vgb_bp2_qsend(s: u64, j: u64, o: u64, to: u64, now: u64) -> u64 {
             }
             if ok == 0 {
                 vg_n_bp2_fbad = wadd(vg_n_bp2_fbad, 1);
-                vg_bp2_bad[s] = 1;
+                vg_bp2_bad[s] = VgBp2Bad.Bad;
             }
         }
         e = e + 1;
     }
-    if vg_bp2_bad[s] == 1 {
+    if vg_bp2_bad[s] == VgBp2Bad.Bad {
         return vgb_bp2_drop(s);
     }
     if vg_bp2_pn[s] == 0 && vg_bp2_fin[s] != 0 {
@@ -4705,7 +4807,7 @@ fn vg_bp2_poll(now: u64) -> u64 {
     let s = 0;
     while s < BP_NS fuel BP_NS {
         if vg_bp2_act[s] != 0 {
-            if vg_bp2_bad[s] == 1 || bpx_st[s] == 0 || bpx_view[s] != vg_bp2_vw[s] || bpx_epoch[s] != vg_bp2_sep_r[s] {
+            if vg_bp2_bad[s] == VgBp2Bad.Bad || bpx_st[s] == 0 || bpx_view[s] != vg_bp2_vw[s] || bpx_epoch[s] != vg_bp2_sep_r[s] {
                 vgb_bp2_drop(s);
             } else {
                 if vg_bp2_pn[s] > 0 {
@@ -4715,15 +4817,15 @@ fn vg_bp2_poll(now: u64) -> u64 {
                         vgb_bp2_again(s);
                     }
                 }
-                if vg_bp2_pn[s] > 0 && vg_bp2_bad[s] == 0 {
+                if vg_bp2_pn[s] > 0 && vg_bp2_bad[s] == VgBp2Bad.Ok {
                     vgb_bp2_reqs(s, now);
                     let tq = vg_bp2_tq[s];
                     if tq != 0 && u > tq && u - tq > vg_bp2_ft {
                         vg_n_bp2_ftmo = wadd(vg_n_bp2_ftmo, 1);
-                        vg_bp2_bad[s] = 1;
+                        vg_bp2_bad[s] = VgBp2Bad.Bad;
                     }
                 }
-                if vg_bp2_bad[s] == 1 {
+                if vg_bp2_bad[s] == VgBp2Bad.Bad {
                     vgb_bp2_drop(s);
                 } else if vg_bp2_pn[s] == 0 && vg_bp2_fin[s] != 0 {
                     vgb_bp2_build(s);
@@ -4761,7 +4863,7 @@ fn vg_bp2_poll(now: u64) -> u64 {
     }
     vg_bp_rxn[s] = 0;
     vg_bp_rxk[s] = 0;
-    vg_bp_rxbad[s] = 0;
+    vg_bp_rxbad[s] = VgBpRxBad.Ok;
     vg_bp_renvn[s] = 0;
     if envn > VG_BP_ECAP {
         return 0;
@@ -4772,12 +4874,12 @@ fn vg_bp2_poll(now: u64) -> u64 {
 }
 
 @span(recs, n) fn vgb_sx_txs(s: u64, recs: u64, n: u64, k: u64) -> u64 {
-    if vg_bp == 0 || s >= BP_NS || vg_bp_rxbad[s] == 1 {
+    if vg_bp == 0 || s >= BP_NS || vg_bp_rxbad[s] == VgBpRxBad.Bad {
         return 1;
     }
     let o = vg_bp_rxn[s];
     if o > VG_BP_RCAP || n > VG_BP_RCAP - o {
-        vg_bp_rxbad[s] = 1;
+        vg_bp_rxbad[s] = VgBpRxBad.Bad;
         return 1;
     }
     mem_copy(mem_sl(bufaddr(vga_bp_rx), VG_BP_RCAP2, s * VG_BP_RCAP + o, n), recs, n);
@@ -4995,7 +5097,7 @@ fn vg_bp_slots() -> u64 {
 // equals the block b (n bytes, digest d) vgb_bp_parse just read: env
 // record, extra data, every transaction in order, digest. 1 equal.
 @span(d, 32, b, n) fn vgb_bp_same(s: u64, d: u64, b: u64, n: u64) -> u64 {
-    if s >= BP_NS || vg_bp_rxbad[s] == 1 || mem_eq(mem_sl(bufaddr(bpx_dig), 64, s * 32, 32), d, 32) == 0 {
+    if s >= BP_NS || vg_bp_rxbad[s] == VgBpRxBad.Bad || mem_eq(mem_sl(bufaddr(bpx_dig), 64, s * 32, 32), d, 32) == 0 {
         return 0;
     }
     let xn = vg_bp_pxn;
@@ -5164,7 +5266,7 @@ fn vg_devp2p_line() -> u64 {
 // alone, so it requests what it missed while it was away.
 const VG_DW_POOL = 16384;
 @total fn node_dw_live(i: u64) -> u64 {
-    if mp_on == 0 {
+    if mp_on == MpWatch.Off {
         return 0;
     }
     // a tempolang peer has the pool from channel 6 (dw_skip_tl)
@@ -5235,7 +5337,7 @@ var vg_gen_h: [u8; 32];
 // A devp2p peer's transaction: queued for admission as channel 6's are.
 @span(p, n) fn node_dw_tx(p: u64, n: u64) -> u64 {
     vt_settle(VtSite.Dwtx);           // voter.tl vt_ds
-    if spv_role == 1 {
+    if spv_role == SpvRole.Consensus {
         return spv_gin_put(2, p, n);
     }
     return vg_iq_put(p, n, 0);
@@ -5249,7 +5351,14 @@ var vg_gen_h: [u8; 32];
 // later of it and the block (the load took ~39 ms of every taken build on
 // m4-metal-large between the two, the peers holding the block ~14 ms of
 // it). Every hook that may read the block's state runs it first.
-var vg_dl_on: u64;
+// The deferred overlay load waits for vg_dl_run (On).
+machine VgDlOn {
+    Off, On = 1;
+    * -> On;
+    On -> Off;
+    Off -> Off;
+}
+var vg_dl_on: VgDlOn;
 var vg_dl_par: [u8; 32];
 var vg_dl_out: [u8; 32];
 var vg_dl_view: View;
@@ -5258,11 +5367,11 @@ fn vg_dl_run() -> u64 {
     vt_settle(VtSite.Dl);             // a verified block's seal (voter.tl vt_ds)
     pb_fx_pump();                    // TL_BP=1: a speculative child's parts, on every hook (node/pr_bp.tl)
     ovl_pw_feed();                   // TL_D3_PWCH + TL_D3SF: the build worker's chunks into r3 (node/state_disk3_fx.tl)
-    if vg_dl_on == 0 {
+    if vg_dl_on == VgDlOn.Off {
         return 0;
     }
-    vg_dl_on = 0;
-    if pr_fx_ps != 0 {
+    vg_dl_on = VgDlOn.Off;
+    if pr_fx_ps != PrFxPs.No {
         pr_fx_take(bufaddr(vg_dl_par), vg_dl_view, vg_dl_ts, bufaddr(vg_dl_out));   // the deferred overlay (propose.tl pr_fx_load)
     }
     return 0;
@@ -5273,7 +5382,7 @@ fn vg_dl_run() -> u64 {
     np_pf_tip = vt_tip_num;          // TL_NETPROF's stat line
     vg_dl_run();
     ovl_kid_early();                 // disk3: a finished speculative child's block loaded now (node/state_disk3_fx.tl)
-    if vg_inrun == 1 && vg_fed() == 1 && now >= vg_idle_t && now - vg_idle_t >= VG_IDLE_MS {
+    if vg_inrun == VgInRun.On && vg_fed() == 1 && now >= vg_idle_t && now - vg_idle_t >= VG_IDLE_MS {
         vg_idle_t = now;
         mp_poll(now);
         rcw_dispatch();
@@ -5282,7 +5391,7 @@ fn vg_dl_run() -> u64 {
         }
     }
     vg_spec_cut();
-    if vg_sp_pend == 1 {
+    if vg_sp_pend == VgSpPend.On {
         vg_spec_run();
     }
     // the stored block's receipt logs, encoded off the commit path
@@ -5403,27 +5512,49 @@ fn vg_spec_cut() -> u64 {
 // the last epoch's: 120-height epochs on four tl validators at 30k tx/s
 // built every proposal inline).
 fn vg_spec_want(digest: u64, v: VgView) -> u64 {
-    if v == U64_ALL || vg_spec == 0 || vg_inrun == 0 || vg_spec_fed() == 0 {
+    if v == U64_ALL || vg_spec == 0 || vg_inrun == VgInRun.Off || vg_spec_fed() == 0 {
         return 0;
     }
-    if sx_hook_epoch < vg_sp_epoch || (sx_hook_epoch == vg_sp_epoch && vg_sp_any == 1 && v <= vg_sp_pview) {
+    if sx_hook_epoch < vg_sp_epoch || (sx_hook_epoch == vg_sp_epoch && vg_sp_any == VgSpAny.On && v <= vg_sp_pview) {
         return 0;
     }
-    vg_sp_any = 1;
+    vg_sp_any = VgSpAny.On;
     mem_copy(bufaddr(vg_sp_par), digest, 32);
     vg_sp_pview = v;
     vg_sp_view = v + 1;
     vg_sp_epoch = sx_hook_epoch;
-    vg_sp_pend = 1;
+    vg_sp_pend = VgSpPend.On;
     return 1;
 }
+
+// The last speculative build came back with nothing selected (disk3's
+// build worker selecting its job found no entry ready: node/state_disk3_fx.tl
+// ovl_kid_early): built again for the same parent and view from the idle
+// step, VG_SP_RETRY_MS from now, with the arrivals since.
+fn vg_spec_again() -> u64 {
+    if vg_sp_any == VgSpAny.Off || vg_sp_pend == VgSpPend.On {
+        return 0;
+    }
+    vg_sp_pend = VgSpPend.On;
+    vg_sp_rt = wadd(sk_now_ms(), VG_SP_RETRY_MS);
+    vg_n_sp_again = wadd(vg_n_sp_again, 1);
+    return 1;
+}
+var vg_n_sp_again: u64;            // speculative builds tried again (vg_spec_again)
 
 // The pending speculative build: not near an epoch's boundary (its
 // outcome, re-proposal and dealer logs go through node_propose).
 @run(report) fn vg_spec_run() -> u64 {
-    vg_sp_pend = 0;
+    vg_sp_pend = VgSpPend.Off;
     if pr_ready == 0 {
         return 0;
+    }
+    if vg_sp_rt != 0 {
+        if sk_now_ms() < vg_sp_rt {
+            vg_sp_pend = VgSpPend.On;          // tried again (vg_spec_again) after VG_SP_RETRY_MS
+            return 0;
+        }
+        vg_sp_rt = 0;
     }
     if vg_other_leads(vg_sp_view) == 1 {
         vg_n_sp_skip = wadd(vg_n_sp_skip, 1);
@@ -5431,7 +5562,7 @@ fn vg_spec_want(digest: u64, v: VgView) -> u64 {
     }
     let par = bufaddr(vg_sp_par);
     if vg_pace_wait(par, sk_now_ms()) > 0 {
-        vg_sp_pend = 1;              // not before the cadence's build time
+        vg_sp_pend = VgSpPend.On;              // not before the cadence's build time
         return 0;
     }
     if ep_len != 0 {
@@ -5508,7 +5639,7 @@ var vg_inf_min: [u64; 16];
     if s < VT_N {
         vg_inf_n[s] = n;
         vg_inf_d[s] = mem_ld64(digest, 4, 0);
-        vg_inf_dirty = 1;
+        vg_inf_dirty = VgInfDirty.Dirty;
     }
     return 0;
 }
@@ -5544,19 +5675,25 @@ fn vg_inf_count() -> u64 {
 
 var vg_inf_last: u64;         // when vg_inf_pub last counted (monotonic ms)
 var vg_inf_tip: u64;          // the finalized tip's number then
-var vg_inf_dirty: u64;        // 1: a block was noted since
+// A block was noted since the last publish (Dirty).
+machine VgInfDirty {
+    Clean, Dirty = 1;
+    * -> Clean;
+    * -> Dirty;
+}
+var vg_inf_dirty: VgInfDirty;        // 1: a block was noted since
 const VG_INF_MS = 20;         // at least once per this many ms
 fn vg_inf_pub() -> u64 {
-    if spv_role == 2 {
+    if spv_role == SpvRole.Mempool {
         return 0;                    // the mempool process reads what the consensus process published
     }
     let t = imp_now_ms();
-    if vg_inf_dirty == 0 && vg_inf_tip == vt_tip_num && t >= vg_inf_last && t - vg_inf_last < VG_INF_MS {
+    if vg_inf_dirty == VgInfDirty.Clean && vg_inf_tip == vt_tip_num && t >= vg_inf_last && t - vg_inf_last < VG_INF_MS {
         return 0;
     }
     vg_inf_last = t;
     vg_inf_tip = vt_tip_num;
-    vg_inf_dirty = 0;
+    vg_inf_dirty = VgInfDirty.Clean;
     vrh_inf = vg_inf_count();
     return 0;
 }
@@ -5828,6 +5965,9 @@ var vg_ew_v: u64;            // the view the wait began in, + 1
 var vg_ew_t0: Millis;        // and when (ms)
 var vg_n_ew: u64;            // proposals deferred so
 
+var vg_m_gd: [u8; 16] = "node: gdrain n=";
+var vg_m_gdu: [u8; 16] = " drain_us=";
+var vg_m_gdx: [u8; 16] = " xin_us=";
 @budget(stage=broadcast, us_tx=0.2, ratchet=1.3, field=P.send_us, per=P.t)
 @span(parent, 32, out, 32) fn node_propose(parent: u64, view: u64, ts_ms: Millis, out: u64) -> u64 {
     if vd_tr != 0 {
@@ -5835,7 +5975,7 @@ var vg_n_ew: u64;            // proposals deferred so
     }
     vt_settle(VtSite.Propose);        // voter.tl vt_ds
     vg_dl_run();
-    pr_fx_ps = 0;                    // a deferred load not made by now is not made
+    pr_fx_ps = PrFxPs.No;                    // a deferred load not made by now is not made
     let qu = imp_now_us();
     let ocu = 0;
     vt_extra_n = 0;
@@ -5924,10 +6064,31 @@ var vg_n_ew: u64;            // proposals deferred so
             return 0;
         }
     }
-    pb_now = 1;                      // TL_BP=1: the build below sends its parts as it executes (node/pr_bp.tl)
-    pr_fx_dd = 1;                    // the child's overlay loaded after the broadcast below
+    // TL_XE_GDRAIN=1 under xe's intake: the general records the front
+    // workers hold answered, and admission's queue taken, before the
+    // selection (node/val_rpc.tl vr_gd_on)
+    if FW_XE == 1 {
+        if vr_gd_on() == 1 && xin_src_on() == 1 {
+            let g0 = imp_fast_us();
+            let k = vr_fr_drain_gd(wadd(g0, VR_GD_PRE_US), 1);
+            let g1 = imp_fast_us();
+            xin_drain();
+            let g2 = imp_fast_us();
+            vr_n_gdpre = wadd(vr_n_gdpre, k);
+            // one line a proposal while the switch is on (the A/B reads it)
+            vga_puts(bufaddr(vg_m_gd), 16);
+            put_num(k);
+            vga_puts(bufaddr(vg_m_gdu), 16);
+            put_num(wsub(g1, g0));
+            vga_puts(bufaddr(vg_m_gdx), 16);
+            put_num(wsub(g2, g1));
+            put(10);
+        }
+    }
+    pb_now = PbNow.Now;                      // TL_BP=1: the build below sends its parts as it executes (node/pr_bp.tl)
+    pr_fx_dd = PrFxDd.On;                    // the child's overlay loaded after the broadcast below
     let r = vgl_vt_node_propose(parent, view, ts_ms, out);
-    pr_fx_dd = 0;
+    pr_fx_dd = PrFxDd.Off;
     pb_end();                        // (a stream its build left open: aborted)
     vt_extra_n = 0;
     if r != 1 {
@@ -5990,8 +6151,8 @@ var vg_n_ew: u64;            // proposals deferred so
     np_bcast_skip(3, 0, vt_rawb(s, sl), sl, c3k);
     np_pf_ie(p3, NP_PF_CH3S);
     su = wsub(imp_now_us(), su);
-    if pr_fx_ps != 0 {
-        vg_dl_on = 1;                // the deferred overlay: after the proposal (vg_dl_run)
+    if pr_fx_ps != PrFxPs.No {
+        vg_dl_on = VgDlOn.On;                // the deferred overlay: after the proposal (vg_dl_run)
         mem_copy(bufaddr(vg_dl_par), parent, 32);
         mem_copy(bufaddr(vg_dl_out), out, 32);
         vg_dl_view = view;
@@ -6064,7 +6225,7 @@ var vg_n_ew: u64;            // proposals deferred so
     }
     vg_kv(bufaddr(vg_k_wait), 8, wu);
     vg_kv(bufaddr(vg_k_send), 8, su);
-    if spv_role == 1 {
+    if spv_role == SpvRole.Consensus {
         vg_kv(bufaddr(vg_k_dr), 8, spv_l_drain);
     }
     if what == 1 {
@@ -6222,7 +6383,7 @@ fn vg_height(d: u64) -> BlockNum {
 // those the "G <key>" lines name (tempolang validators: a tempo validator
 // drops a connection that sends on channel 6); none without a "G" line.
 fn node_es_peers() -> u64 {
-    if vg_g_all == 1 {
+    if vg_g_all == VgGAll.All {
         return U64_ALL;
     }
     let m = 0;
@@ -6719,28 +6880,40 @@ const VG_SY_WAIT = 500;
 const VG_SY_STALL = 10000;
 var vg_sy_since: u64;
 var vg_synced: u64;
-var vg_sy_run: u64;          // the window runs: no walks back by digest
-var vg_sy_later: u64;        // a later epoch's finalization was seen
+// The catch-up window runs (On): no walks back by digest.
+machine VgSyRun {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var vg_sy_run: VgSyRun;          // the window runs: no walks back by digest
+// A later epoch's finalization was seen (Yes).
+machine VgSyLater {
+    No, Yes = 1;
+    * -> No;
+    * -> Yes;
+}
+var vg_sy_later: VgSyLater;        // a later epoch's finalization was seen
 var vg_sy_lat_t: u64;
 var vg_sy_lat_h: u64;
 
 @span(tip, 32) fn node_sync(tip: u64, now: u64) -> u64 {
     vt_settle(VtSite.Sync);           // voter.tl vt_ds
-    vg_sy_run = 0;
-    if vg_inrun == 0 || vt_have_tip == 0 || (vg_pfin_on == 0 && vg_sy_later == 0) {
+    vg_sy_run = VgSyRun.Off;
+    if vg_inrun == VgInRun.Off || vt_have_tip == 0 || (vg_pfin_on == VgPfin.Off && vg_sy_later == VgSyLater.No) {
         vg_sy_since = 0;
         return 0;
     }
     if vg_sy_since == 0 {
         vg_sy_since = now;
     }
-    if vg_sy_later == 0 {
+    if vg_sy_later == VgSyLater.No {
         let ph = vg_height(bufaddr(vga_pfin));
         if (now < vg_sy_since || now - vg_sy_since < VG_SY_WAIT) && (ph == U64_ALL || ph <= wadd(vt_tip_num, 2)) {
             return 0;
         }
     }
-    vg_sy_run = 1;
+    vg_sy_run = VgSyRun.On;
     mem_copy(tip, bufaddr(vt_tip), 32);
     return wadd(vt_tip_num, 1);
 }
@@ -6753,27 +6926,27 @@ var vg_sy_lat_h: u64;
 // later 0: the voter reached the network's epoch.
 @total fn node_sync_later(vep: u64, later: u64, now: u64) -> u64 {
     if later == 0 {
-        vg_sy_later = 0;
+        vg_sy_later = VgSyLater.No;
         return 0;
     }
-    if vg_inrun == 0 || vt_have_tip == 0 || ep_len == 0 {
-        vg_sy_later = 0;
+    if vg_inrun == VgInRun.Off || vt_have_tip == 0 || ep_len == 0 {
+        vg_sy_later = VgSyLater.No;
         return 0;
     }
     let i = vep % VG_NBD;
     if vt_tip_num >= ep_last(vep) && (vg_bd_n[i] == 0 || vg_bd_ep[i] != vep) {
-        vg_sy_later = 0;
+        vg_sy_later = VgSyLater.No;
         return 0;
     }
-    if vg_sy_later == 0 || vt_tip_num > vg_sy_lat_h {
-        vg_sy_later = 1;
+    if vg_sy_later == VgSyLater.No || vt_tip_num > vg_sy_lat_h {
+        vg_sy_later = VgSyLater.Yes;
         vg_sy_lat_t = now;
         vg_sy_lat_h = vt_tip_num;
         return 1;
     }
     if now > vg_sy_lat_t {
         if now - vg_sy_lat_t > VG_SY_STALL {
-            vg_sy_later = 0;
+            vg_sy_later = VgSyLater.No;
             return 0;
         }
     }
@@ -6798,7 +6971,7 @@ var vg_sy_lat_h: u64;
 
 @span(path, pn) fn node_stop(path: u64, pn: u64) -> u64 {
     vt_settle(VtSite.Stop);           // voter.tl vt_ds
-    if path == 0 || vg_anchored == 0 || vt_have_tip == 0 {
+    if path == 0 || vg_anchored == VgAnch.No || vt_have_tip == 0 {
         return 0;
     }
     vt_rewind();

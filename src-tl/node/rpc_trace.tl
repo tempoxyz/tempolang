@@ -176,12 +176,19 @@ const TRF_DEP = 1100;           // frame nesting: 1024 calls deep under the root
 
 // A tracer config flag: 1 for true; a value other than true, false or null
 // makes the config invalid (trq_cfg_bad, reth's "invalid tracer config").
-var trq_cfg_bad: u64;
+// Bad: the tracer config is invalid.
+machine TrqCfg {
+    Ok, Bad;
+    Ok -> Bad;
+    Bad -> Bad;
+    * -> Ok;
+}
+var trq_cfg_bad: TrqCfg;
 var rm_tracer_cfg: [u8; 24] = "invalid tracer config";
 @total @span(a, n) fn trq_flag(a: u64, n: u64) -> u64 {
     let b = (n == 4 && load8(a) == 't') || (n == 5 && load8(a) == 'f') || (n == 4 && load8(a) == 'n');
     if b == 0 {
-        trq_cfg_bad = 1;
+        trq_cfg_bad = TrqCfg.Bad;
     }
     return rq_true(a, n);
 }
@@ -256,7 +263,7 @@ fn trq_parse(i: u64) -> u64 {
     trq_diff = 0;
     trq_nocode = 0;
     trq_nost = 0;
-    trq_cfg_bad = 0;
+    trq_cfg_bad = TrqCfg.Ok;
     if i >= rpc_np || i >= 64 {
         return 0;
     }
@@ -311,9 +318,9 @@ fn trf_sacct(e: u64) -> u64 {
 }
 
 // Word w of log record l.
-@halts("unreviewed") fn trf_lw(l: u64, w: u64) -> u64 {
-    if l >= TR_MAXL { rt_fatal(99); return 0; }
-    if w >= TR_LSW { rt_fatal(99); return 0; }
+fn trf_lw(l: u64, w: u64) -> u64 {
+    if l >= TR_MAXL { return rpc_internal(); }
+    if w >= TR_LSW { return rpc_internal(); }
     return span_ld64(tr_lm(), TR_LW, l * TR_LSW + w);
 }
 
@@ -324,13 +331,11 @@ fn trf_sacct(e: u64) -> u64 {
 // Account j's code (word w, as trf_code) as hex.
 fn trf_code_hex(j: u64, w: u64) -> u64 {
     if w != 14 && w != 16 {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     let n = tr_ar(j, w + 1);
     if n > 268435456 {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     return rj_hex(trf_code(j, w, n), n);
 }
@@ -338,8 +343,7 @@ fn trf_code_hex(j: u64, w: u64) -> u64 {
 // The n heap bytes at offset o as hex.
 fn trf_heap_hex(o: u64, n: u64) -> u64 {
     if n > TR_HEAP {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     return rj_hex(trl_heap(o, n), n);
 }
@@ -386,7 +390,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
         j = j + 1;
     }
     imp_block_env(hdr);
-    trs_mode = 2;
+    trs_mode = TrsMode.Replay;
     let err = 0;
     if imp_env == 0 {
         err = 1;
@@ -400,7 +404,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
     while err == 0 && k <= last && k < ntx && k < rn && k < IMP_MAX_TX fuel IMP_MAX_TX {
         let t = rpc_tx_slot(k);
         let e = rpc_txe(k);
-        if trc_idx_on == 1 && k == want {
+        if trc_idx_on == TrcIdx.On && k == want {
             // debug_traceCall's txIndex: the call in the tx's place
             // (node/rpc_trace_call.tl)
             err = trc_idx_hook(imp_env);
@@ -419,7 +423,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
                 tr_steps_init();
                 ev_trace = 3;            // the struct logger's steps (node/rpc_trace_struct.tl)
             }
-            if trq_t == Tracer.Parity && rpt_vm == 1 {
+            if trq_t == Tracer.Parity && rpt_vm == RptAsk.Yes {
                 tr_steps_init();         // vmTrace (node/rpc_trace_parity.tl)
                 tr_st_vm = 1;
                 tr_st_stack = 0;
@@ -439,7 +443,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
         }
         tr_on = 0;
         ev_trace = 0;
-        if r != IfRes.Ok || trs_miss == 1 || if_bh_miss == 1 {
+        if r != IfRes.Ok || trs_miss == TrsMiss.Missed || if_bh_miss == 1 {
             err = 1;
         } else if if_success != load64(e + 88) || if_gas_used != load64(e + 104) {
             err = 2;
@@ -463,7 +467,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
     if block == 1 {
         rj_end_arr();
     }
-    trs_mode = 0;
+    trs_mode = TrsMode.Pass;
     mem_copy(imp_env, bufaddr(trp_env), BE_SIZE);
     if_state_hf = hf_save;
     mem_copy(if_bh, trp_bh, 256 * 32);
@@ -541,7 +545,7 @@ fn m_trace_tx() -> u64 {
     if trq_t == Tracer.Bad {
         return rpc_fail(1, 32603, rm_tracer, 32);
     }
-    if trq_cfg_bad == 1 {
+    if trq_cfg_bad == TrqCfg.Bad {
         return rpc_fail(1, 32602, rm_tracer_cfg, 24);
     }
     rs_pool_mark();
@@ -608,7 +612,7 @@ fn m_trace_block(by_hash: u64) -> u64 {
     if trq_t == Tracer.Bad {
         return rpc_fail(1, 32603, rm_tracer, 32);
     }
-    if trq_cfg_bad == 1 {
+    if trq_cfg_bad == TrqCfg.Bad {
         return rpc_fail(1, 32602, rm_tracer_cfg, 24);
     }
     rs_pool_mark();
@@ -621,7 +625,7 @@ fn m_trace_block(by_hash: u64) -> u64 {
     return r;
 }
 
-@roots(report) @span(m, mn) fn rpc_trace_dispatch(m: u64, mn: u64) -> u64 {
+@run(report) @input @roots(report) @span(m, mn) fn rpc_trace_dispatch(m: u64, mn: u64) -> u64 {
     if mn > 65536 {
         return 0;
     }
@@ -869,8 +873,7 @@ fn trf_used(f: u64) -> u64 {
             let ho = trf_lw(l - 1, 4);
             let nt = trf_lw(l - 1, 5);
             if ho > TR_HEAP || nt > 4 {
-                rt_fatal(99);
-                return 0;
+                return rpc_internal();
             }
             rj_obj();
             rj_key(rk_address);

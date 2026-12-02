@@ -50,6 +50,14 @@
 #  - eviction (EVICT): storage tries untouched since a lagging view's close
 #    freed and loaded again, at 1, 4 and 16 workers, up to 2000 closes;
 #    canaries 91 (the view kept) and 24 (the close ignored) must fail;
+#    inside tries too (EVDEPTH: cold clean subtrees made stubs), also with
+#    a target (EVTARGET: the oldest first, stopping part way), canary 30
+#    (a subtree's last write ignored) must fail;
+#  - the late pass (TAIL, TAILHOT; store/r3.tl r3_config_tail): a
+#    hash-ahead pass before each block's predicted end, by records (TAIL > 1)
+#    or adaptive (TAIL 1: timed from the last block's pace and the passes'
+#    ns a write), with and without the hot leaves hashed in it, at R = 0 .. 16
+#    and over the close number's wrap;
 #  - the pinned genesis roots (tests/store/vectors/state_roots.txt:
 #    mainnet, sepolia, holesky, tempo presto, moderato, dev) through
 #    store/drivers/r3_lines.tl, inline and with 4 workers.
@@ -71,6 +79,10 @@
 #    the worker that frees it, with no sleep ended by the backstop while
 #    work waited; canaries 27 (a publish never wakes) and 28 (a worker
 #    never wakes the producer) must fail.
+#  - madvise over the pool (r3_fork mode 14): r3_pw need not start on a
+#    page, so r3s_madv advises the whole pages inside a span: the pool's
+#    MADV_HUGEPAGE returns 0 (-22 on a kernel without THP), populate-ahead
+#    returns 0 and faults its pages in, spans under a page make no call.
 #  - proofs (PF 1, docs/engine/r3.md "Proofs"): after every root a batch
 #    of eth_getProof paths (store/r3.tl r3_pf_add / r3_pf_run /
 #    r3_pf_get: accounts present, deleted and absent, keys one nibble off a
@@ -93,7 +105,7 @@ T=${TMPDIR:-/tmp}/tl-store-r3.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-C="src-tl/rt.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl"
+C="src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl"
 # shellcheck disable=SC2086
 "$TLC" build0 $C $S/mpt_mem.tl src-tl/xe/xe_sys.tl $S/r3_sys.tl $S/r3.tl $S/drivers/r3_dst.tl -o "$T/dst" >/dev/null || { echo "r3 build (dst) FAILED"; exit 1; }
 # shellcheck disable=SC2086
@@ -347,6 +359,31 @@ for c in 25 26; do
         if [ $rc -eq 0 ]; then echo "r3 FAIL canary $c (regions) at R=$r was not caught"; fail=1; fi
     done
 done
+# eviction inside tries (EVDEPTH; store/r3.tl r3_evict_sub): cold clean
+# subtrees at nibble depth 2..5 made stubs and revealed again from the
+# lagging view, at 1, 4 and 16 workers, with bucket records, a hot set,
+# churn and WRAP; canary 30 (the subtree's last write ignored) must fail
+for a in "1 300 1 0 0 300 1 0 0 5 0 0 0 0 0 0 5 1 0 0 0 0 2" "2 300 4 64 0 300 2 0 0 5 2 0 0 0 0 60 4 1 0 0 0 0 3" "3 300 16 0 0 300 0 0 0 2 1 0 0 0 0 0 5 2 0 0 0 0 2" "4 2000 4 64 0 40 1 0 0 5 0 0 0 0 0 60 7 2 0 0 0 0 3" "5 640 4 3 0 30 1 0 0 5 1 0 0 1 0 0 5 1 0 0 0 0 2" "6 1000 16 0 0 300 0 0 0 2 2 0 0 0 0 0 9 3 0 0 0 0 5" "7 1500 1 64 0 100 2 0 19 5 0 0 0 0 0 70 4 1 0 0 0 0 2" "8 400 4 0 0 1500 1 0 0 5 2 0 0 0 0 0 3 1 0 0 0 0 4"; do
+    out=$(timeout 600 "$T/dst" $a 2>&1); rc=$?
+    runs=$((runs + 1)); nev=$((nev + 1))
+    case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*" subs="[1-9]*) [ $rc -eq 0 ] || { echo "r3 FAIL in-trie evict DST rc=$rc ($a): $out"; fail=1; } ;; *) echo "r3 FAIL in-trie evict DST rc=$rc ($a): $out"; fail=1 ;; esac
+done
+for r in 1 4; do
+    timeout 300 "$T/dst" 1 300 $r 0 30 300 1 0 0 5 0 0 0 0 0 0 5 1 0 0 0 0 2 >/dev/null 2>&1; rc=$?
+    if [ $rc -eq 0 ]; then echo "r3 FAIL canary 30 (in-trie eviction) at R=$r was not caught"; fail=1; fi
+done
+# the same with a target (EVTARGET: each worker stops at that many live
+# units, the oldest cold subtrees first), low enough that some evictions
+# stop part way: every root and bucket record still the model's
+for a in "1 300 1 0 0 300 1 0 0 5 0 0 0 0 0 0 5 1 0 0 0 0 2 30000" "2 300 4 64 0 300 2 0 0 5 2 0 0 0 0 60 4 1 0 0 0 0 3 1000" "3 300 16 0 0 300 0 0 0 2 1 0 0 0 0 0 5 2 0 0 0 0 2 1000" "7 1500 1 64 0 100 2 0 19 5 0 0 0 0 0 70 4 1 0 0 0 0 2 30000"; do
+    out=$(timeout 600 "$T/dst" $a 2>&1); rc=$?
+    runs=$((runs + 1)); nev=$((nev + 1))
+    case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*" subs="[1-9]*) [ $rc -eq 0 ] || { echo "r3 FAIL in-trie evict target DST rc=$rc ($a): $out"; fail=1; } ;; *) echo "r3 FAIL in-trie evict target DST rc=$rc ($a): $out"; fail=1 ;; esac
+done
+for r in 1 4; do
+    timeout 300 "$T/dst" 1 300 $r 0 30 300 1 0 0 5 0 0 0 0 0 0 5 1 0 0 0 0 2 1000 >/dev/null 2>&1; rc=$?
+    if [ $rc -eq 0 ]; then echo "r3 FAIL canary 30 (in-trie eviction, target) at R=$r was not caught"; fail=1; fi
+done
 # workers forked by another process (mode 8), and its canary (mode 9: the
 # workers' r3 map read-only, so they die; the parent must fail, not hang)
 for r in 1 4 16; do
@@ -372,6 +409,41 @@ for a in "2 12 27" "1 13 28"; do
     timeout 120 "$T/fork" $a > /dev/null 2>&1; rc=$?
     if [ $rc -eq 0 ] || [ $rc -eq 124 ]; then echo "r3 FAIL canary wake $a (rc=$rc) was not caught"; fail=1; fi
 done
+# madvise over r3's pool (store/drivers/r3_fork.tl mode 14): r3_pw need
+# not start on a page, so r3s_madv advises the span's whole pages; the
+# pool's MADV_HUGEPAGE returns 0 (-22 without transparent huge pages in the
+# kernel) and populate-ahead returns 0 and faults the pages in (no faults
+# reading them after; with THP they may fault in as 2 MiB pages)
+thp=0
+[ -d /sys/kernel/mm/transparent_hugepage ] && thp=1
+out=$(timeout 120 "$T/fork" 0 14 $thp 2>&1); rc=$?
+nfork=$((nfork + 1))
+case "$out" in *" ok=1"*) [ $rc -eq 0 ] || { echo "r3 FAIL madv rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL madv rc=$rc: $out"; fail=1 ;; esac
+# the late pass (store/r3.tl r3_config_tail): a hash-ahead pass TAIL
+# records before each block's predicted end, or (TAIL 1) the adaptive passes
+# timed from the last block (blocks here vary in size, so they land anywhere,
+# or not at all), alone and with the hot leaves listed so far
+# marked and hashed in it (TAILHOT 1, with a hot set so leaves are hot),
+# inline and at 1..16 workers, flush passes on and off, lagged roots
+ntail=0
+for s in 1 2 3 4; do
+    for r in 0 1 4 8 16; do
+        f=$(( (s + r) % 3 * 5 ))
+        lag=$(( (s + r) % 2 ))
+        for th in "16 0" "200 1" "600 1" "1 0" "1 1"; do
+            set -- $th
+            out=$(timeout 300 "$T/dst" $s "$BLOCKS" $r $f 0 1500 $(( (s + r) % 3 )) $lag 0 $(( (s + r) % 3 * 2 + 1 )) $(( (s + r) % 4 )) 0 0 0 0 70 0 1 0 0 $1 $2 2>&1); rc=$?
+            runs=$((runs + 1)); ntail=$((ntail + 1))
+            case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*) [ $rc -eq 0 ] || { echo "r3 FAIL tail rc=$rc seed=$s R=$r tail=$th: $out"; fail=1; } ;; *) echo "r3 FAIL tail rc=$rc seed=$s R=$r flush=$f tail=$th: $out"; fail=1 ;; esac
+        done
+    done
+done
+# and over the wrap's hot leaves (written again 255..512 closes later)
+for r in 0 4; do
+    out=$(timeout 300 "$T/dst" 2 640 $r 5 0 30 1 0 0 3 0 0 0 1 0 0 0 1 0 0 8 1 2>&1); rc=$?
+    runs=$((runs + 1)); ntail=$((ntail + 1))
+    case "$out" in *" bad=0 "*) [ $rc -eq 0 ] || { echo "r3 FAIL tail wrap rc=$rc R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL tail wrap rc=$rc R=$r: $out"; fail=1 ;; esac
+done
 while read -r name root; do
     [ -f tests/store/vectors/$name.json ] || continue
     "$T/gv" - < tests/store/vectors/$name.json > "$T/$name.lines" || { echo "r3 FAIL genesis $name: convert"; fail=1; continue; }
@@ -380,5 +452,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set, $nev with evictions, $nspl with regions split and moved, $npf with every proof against mpt_mem), 33 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag; 27 and 28: a lost wake; 29: a cut proof path), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set, $nev with evictions, 8 of them inside tries, $nspl with regions split and moved, $npf with every proof against mpt_mem, $ntail with the late pass), 34 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag; 27 and 28: a lost wake; 29: a cut proof path), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail

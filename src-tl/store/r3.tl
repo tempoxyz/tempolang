@@ -196,9 +196,10 @@ enum R3Rec {
     Close,
     Stop,
     Warm,                // owner @16: reveal its storage trie ahead (r3_warm)
-    Evict,               // close e @8 | next close nb @16 | idle closes k @24 | view @32 (r3_evict)
+    Evict,               // close e @8 | next close nb @16 | idle closes k @24 | view @32 | depth d @40 | target t @48 (r3_evict)
     Move,                // version @8: the split table's next version (r3_plan, r3_apply_move)
     Proof,               // a key's path asked for (r3_pf_rec): st, sum, last, request @8 | owner @16 | key @48 | batch @80
+    Prof,                // close nb @8 (r3_prof)
 }
 
 // account flags (root block w7)
@@ -248,7 +249,7 @@ machine R3Run {
 }
 var r3_started: R3Run;
 var r3_err: u64;
-var r3_canary: u64;       // tests: 25 a move ships no region's content below its node, 26 each worker's last region item left out of the slots it builds; 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 12 no bucket records, 13 bucket counts never change, 14 each area's first record dropped, 8 skips the close's walk of the hot leaves, 20 a lazy child's stub keeps the walk's nibble (not its own) at depth d - 1, 21 a repack drops the references it should move, 22 a hot leaf's count goes on from the 8-bit close number alone, 23 a close's export areas rewritten under the old block's tag, 27 a publish never wakes a sleeping worker, 28 a worker never wakes the producer sleeping on its full ring, 29 a proof path cut after a branch
+var r3_canary: u64;       // tests: 30 in-trie eviction ignores a subtree's last write, 25 a move ships no region's content below its node, 26 each worker's last region item left out of the slots it builds; 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 12 no bucket records, 13 bucket counts never change, 14 each area's first record dropped, 8 skips the close's walk of the hot leaves, 20 a lazy child's stub keeps the walk's nibble (not its own) at depth d - 1, 21 a repack drops the references it should move, 22 a hot leaf's count goes on from the 8-bit close number alone, 23 a close's export areas rewritten under the old block's tag, 27 a publish never wakes a sleeping worker, 28 a worker never wakes the producer sleeping on its full ring, 29 a proof path cut after a branch
 var r3_flush_ops: u64;    // writes between flushes of the dirty slots (0: only at close)
 var r3_onl: u64;          // 1: workers may run on the leader's core too (TL_FULL_R3_ONL, store/state_r3.tl; on by default)
 var r3_spin: u64;         // the most idle polls before a futex sleep (r3_config; R3_SPIN0 at a start)
@@ -321,7 +322,7 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
 //
 // Only the process that started r3 writes its rings (records, heads) or
 // stops and kills its workers. Its handle is word 0 of a private page
-// r3s_wof maps with MADV_WIPEONFORK: 1 in that process from r3_respawn to
+// lib/os.tl os_wof maps with MADV_WIPEONFORK: 1 in that process from r3_respawn to
 // r3_stop. fork(2) and clone(2) without CLONE_VM give every child the page
 // zero-filled, so a forked copy of the producer (a build child, a parallel
 // or recovery worker, the mempool process, a front worker, r3's own
@@ -333,7 +334,7 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
 // a publish halts in r3_prod (exit 100) naming the caller's site.
 unit R3Prod = r3_prod until fork;
 
-var r3_wp0: u64;          // the handle's page (r3s_wof)
+var r3_wp0: u64;          // the handle's page (os_wof)
 var r3_ppid: u64;         // the producer's pid (r3_prod's message)
 // Workers forked by another process (the stager; docs/engine/r3_bound.md):
 // per worker in the control page, its pid @R3_C_PID, the v2 reader slot the
@@ -360,6 +361,12 @@ const R3_C_PFNS = 872;    // ns in it (r3_wstat 33)
 // stores anything else there (a sleep announcement) lets the producer read
 // answer areas the worker has not written yet.
 const R3_C_PFD = 920;
+const R3_C_CST = 928;     // close sub-phases, 8 words (r3_cst; r3_wstat 34..41)
+const R3_C_CTL = 648;     // the close's timeline, 8 words (r3_ctl; r3_wstat 42..49)
+const R3_C_CT0 = 992;     // this worker's phase 1 start of its last close (ns), for the others' timeline
+const R3_C_CT1 = 1000;    // its phase 1 end
+const R3_C_EVS = 1008;     // subtrees inside tries this worker made stubs (r3_wstat 26)
+const R3_C_EVU = 1016;     // the units they freed (r3_wstat 27)
 // The producer's workers: its own children (r3_respawn) or another
 // process's (disk3's stager, after r3_rings_reset). r3_stop keeps it, so a
 // stopped engine still knows whose children it last ran.
@@ -392,7 +399,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
 @total fn r3_prod_set(v: u64) -> u64 {
     if r3_wp0 == 0 {
-        r3_wp0 = r3s_wof();
+        r3_wp0 = os_wof(R3S_HALT);
     }
     return pf_w64(r3_wp(), 4096, 0, v);
 }
@@ -781,7 +788,25 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
     }
     r3_s(id, 0, kind | 256 | (R3_NONE << 16) | (occ << 48));
     r3_nk[kind & 7] = wadd(r3_nk[kind & 7], 1);
+    if kind == R3Kind.Branch {
+        // made by a write (a split): written now (r3_blw)
+        r3_s(id, 95, r3_cur);
+    }
     return id;
+}
+
+// A branch's last-write close (the epoch r3_cur of the last block that
+// wrote below it): its node's last word (a 3..6-unit branch's references
+// end before it), set by r3_mark on every write's path and when a write
+// makes a branch (r3_new, r3_new_branch2: a split's); 0 for one revealed
+// from the provider and never written since. Every
+// write below a branch marks it, so it is also the subtree's last write.
+@total fn r3_blw_at(id: u64) -> u64 {
+    let u = r3_units(id);
+    if u < 3 || u > 6 {
+        return 0;
+    }
+    return (u << 4) - 1;
 }
 
 // A leaf of key r3_kw and value r3_vb[0..vl).
@@ -878,6 +903,8 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
     }
     r3_s(id, 0, R3Kind.Branch | 256 | R3_H_RP | wr | (R3_NONE << 16) | (3 << 12));
     r3_nk[R3Kind.Branch] = wadd(r3_nk[R3Kind.Branch], 1);
+    // made by a write: written now (its last-write close, r3_blw_at)
+    r3_s(id, 47, r3_cur);
     r3_kset(id);
     r3_hset(id, 24, 255, b);
     r3_setchild(id, x, cx);
@@ -1054,6 +1081,13 @@ var r3_rpb: [u8; 576];    // r3_repack's copy of the packed references
         store64(dst + (k << 3), load64(src + (k << 3)));
         k = k + 1;
     }
+    // the last-write close moves to the new size's last word; a grow
+    // leaves no copy of it among the new size's references
+    let lw = load64(src + (ou << 7) - 8);
+    if ou < u {
+        store64(dst + (ou << 7) - 8, 0);
+    }
+    store64(dst + (u << 7) - 8, lw);
     let us = u;
     if u == 6 {
         us = 0;
@@ -1150,7 +1184,18 @@ var r3_ops: u64;          // writes since the last flush
         if skip == 0 {
             store64(bn + 80, load64(bn + 80) | (1 << (r3_pi[k] & 15)));
         }
-        store64(bn, load64(bn) | wm);
+        let h = load64(bn);
+        store64(bn, h | wm);
+        if k > 0 && (h & 255) == R3Kind.Branch {
+            // its last-write close (r3_blw_at): units in header bits 12..14
+            let u = (h >> 12) & 7;
+            if u == 0 {
+                u = 6;
+            }
+            if u >= 3 && u <= 6 {
+                store64(bn + (u << 7) - 8, r3_cur);
+            }
+        }
         k = k + 1;
     }
     r3_ops = wadd(r3_ops, 1);
@@ -2245,7 +2290,7 @@ var r3_nhash: Len;
 // Copy branch id's own reference (bref, at byte 40) to buf[off ..]: its
 // length. (Five word stores: up to 7 bytes past the reference are scratch
 // the message's next item overwrites; callers leave 8 bytes of room.)
-@insns(311)
+@insns(310)
 @span(buf, cap) fn r3_putref(buf: u64, cap: u64, off: Off, id: u64) -> u64 {
     let l = (r3_g(id, 0) >> 32) & 255;
     if l == 0 || l > 33 || off > cap || cap - off < 40 {
@@ -3853,6 +3898,374 @@ var r3_cur: R3Close;      // epoch of the block being applied (its close count +
 
 var r3_frc: u64;          // free combine caches (10 units), linked through w1
 
+// ---- the profile (r3_prof) ----
+
+var r3_pfa: [u64; 16];        // by last-write age bucket: tries
+var r3_pfau: [u64; 16];       // and their units
+var r3_pfs: [u64; 48];        // by size (floor log2 of units): tries
+var r3_pfsu: [u64; 48];       // and their units
+var r3_pft: [u64; 8];         // the largest tries' units
+var r3_pftg: [u64; 8];        // and their ages
+var r3_pftr: [u64; 8];        // and their root blocks
+var r3_pfc: [u64; 24];        // cold units below depth d (2..8) for K 1, 4, 16: [3 * (d - 2) + k]
+var r3_m_pf: [u8; 16] = "r3prof w=";
+
+// Units of the subtrie at c (iteratively, r3_free_tree's stack).
+@total fn r3_sub_units(c: u64) -> u64 {
+    if c == 0 || c == R3_LZ {
+        return 0;
+    }
+    let u = 0;
+    r3_stn[0] = c;
+    let sp = 1;
+    let it = 0;
+    while sp > 0 && sp < R3_SCAP && it < 1099511627776 fuel 1099511627776 {
+        it = it + 1;
+        sp = sp - 1;
+        let n = r3_stn[sp];
+        if n >= R3_PU - 16 {
+            return u;
+        }
+        if r3_kind(n) == R3Kind.Branch {
+            let i = 0;
+            while i < 16 fuel 16 {
+                let ch = r3_child(n, i);
+                if ch != 0 && ch != R3_LZ && sp < R3_SCAP - 1 {
+                    r3_stn[sp] = ch;
+                    sp = sp + 1;
+                }
+                i = i + 1;
+            }
+        }
+        u = wadd(u, r3_units(n));
+    }
+    return u;
+}
+
+// Units of root block rb's trie: its slots' subtries, the block itself (7),
+// its combine cache (10) and pending account node (1).
+@total fn r3_rb_units(rb: u64) -> u64 {
+    let u = 7;
+    let i = 0;
+    while i < 16 fuel 16 {
+        u = wadd(u, r3_sub_units(r3_child(rb, i)));
+        i = i + 1;
+    }
+    let cb = r3_g(rb, 8);
+    if cb >= 16 && cb < R3_PU - 16 {
+        u = wadd(u, 10);
+    }
+    let pb = r3_g(rb, 9);
+    if pb >= 16 && pb < R3_PU - 16 {
+        u = wadd(u, 1);
+    }
+    return u;
+}
+
+@total fn r3_age_b(a: u64) -> u64 {
+    if a == 0 {
+        return 0;
+    }
+    if a == 1 {
+        return 1;
+    }
+    if a < 4 {
+        return 2;
+    }
+    if a < 8 {
+        return 3;
+    }
+    if a < 16 {
+        return 4;
+    }
+    if a < 64 {
+        return 5;
+    }
+    if a < 256 {
+        return 6;
+    }
+    return 7;
+}
+
+@total fn r3_log2(v: u64) -> u64 {
+    let b = 0;
+    let x = v;
+    while x > 1 && b < 47 fuel 64 {
+        x = x >> 1;
+        b = b + 1;
+    }
+    return b;
+}
+
+@total fn r3_pf_say(m: u64, k: u64) -> u64 {
+    let i = 0;
+    while i < 16 fuel 16 {
+        let c = r3_m_pf[i];
+        if c == 0 {
+            return 0;
+        }
+        put(c);
+        i = i + 1;
+    }
+    return 0;
+}
+
+@total fn r3_pf_kv(c1: u64, c2: u64, c3: u64, c4: u64, v: u64) -> u64 {
+    put(32);
+    put(c1);
+    if c2 != 0 {
+        put(c2);
+    }
+    if c3 != 0 {
+        put(c3);
+    }
+    if c4 != 0 {
+        put(c4);
+    }
+    put('=');
+    put_num(v);
+    return 0;
+}
+
+// A PROF record at r3_rec: every storage trie in the directory measured
+// (units, age in closes since its last write here), and the account
+// trie's slots of this worker; printed as "r3prof w=W ..." lines.
+@total fn r3_apply_prof() -> u64 {
+    // the bytes this process inherited unflushed at its fork are its
+    // parent's to print
+    n_out = 0;
+    let k = 0;
+    while k < 16 fuel 16 {
+        r3_pfa[k] = 0;
+        r3_pfau[k] = 0;
+        k = k + 1;
+    }
+    k = 0;
+    while k < 48 fuel 48 {
+        r3_pfs[k] = 0;
+        r3_pfsu[k] = 0;
+        k = k + 1;
+    }
+    k = 0;
+    while k < 8 fuel 8 {
+        r3_pft[k] = 0;
+        r3_pftg[k] = 0;
+        k = k + 1;
+    }
+    let nt = 0;
+    let tu = 0;
+    let j = 0;
+    while j < R3_DCAP fuel 2097152 {
+        let rb = r3_dir[j];
+        if rb >= 16 && rb < R3_PU - 16 {
+            let t = r3_g(rb, 5);
+            if r3_g(rb, 6) > t {
+                t = r3_g(rb, 6);
+            }
+            let age = wsub(r3_cur, t);
+            if t > r3_cur {
+                age = 0;
+            }
+            let u = r3_rb_units(rb);
+            nt = wadd(nt, 1);
+            tu = wadd(tu, u);
+            let ab = r3_age_b(age);
+            r3_pfa[ab] = wadd(r3_pfa[ab], 1);
+            r3_pfau[ab] = wadd(r3_pfau[ab], u);
+            let sb = r3_log2(u);
+            if sb < 48 {
+                r3_pfs[sb] = wadd(r3_pfs[sb], 1);
+                r3_pfsu[sb] = wadd(r3_pfsu[sb], u);
+            }
+            // the largest eight (insertion, smallest last)
+            let q = 0;
+            while q < 8 fuel 8 {
+                if u > r3_pft[q] {
+                    let z = 7;
+                    while z > q fuel 8 {
+                        r3_pft[z] = r3_pft[z - 1];
+                        r3_pftg[z] = r3_pftg[z - 1];
+                        r3_pftr[z] = r3_pftr[z - 1];
+                        z = z - 1;
+                    }
+                    r3_pft[q] = u;
+                    r3_pftg[q] = age;
+                    r3_pftr[q] = rb;
+                    break;
+                }
+                q = q + 1;
+            }
+        }
+        j = j + 1;
+    }
+    // the account trie: its slots this worker owns
+    let au = 0;
+    let n = 0;
+    while n < 16 fuel 16 {
+        if r3_wof(n) == r3_w {
+            au = wadd(au, r3_sub_units(r3_child(1, n)));
+        }
+        n = n + 1;
+    }
+    let w = r3_w & 15;
+    r3_pf_say(0, 0);
+    put_num(w);
+    r3_pf_kv('c', 'u', 'r', 0, r3_cur);
+    r3_pf_kv('l', 'i', 'v', 'e', r3_live);
+    r3_pf_kv('f', 'o', 'o', 't', r3_foot());
+    r3_pf_kv('a', 'c', 'c', 't', au);
+    r3_pf_kv('t', 'r', 'i', 'e', nt);
+    r3_pf_kv('t', 'u', 0, 0, tu);
+    r3_pf_kv('d', 'i', 'r', 0, r3_ndir);
+    put(10);
+    k = 0;
+    while k < 8 fuel 8 {
+        if r3_pfa[k] != 0 {
+            r3_pf_say(0, 0);
+            put_num(w);
+            r3_pf_kv('a', 'g', 'e', 0, k);
+            r3_pf_kv('n', 0, 0, 0, r3_pfa[k]);
+            r3_pf_kv('u', 0, 0, 0, r3_pfau[k]);
+            put(10);
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < 48 fuel 48 {
+        if r3_pfs[k] != 0 {
+            r3_pf_say(0, 0);
+            put_num(w);
+            r3_pf_kv('s', 'z', 0, 0, k);
+            r3_pf_kv('n', 0, 0, 0, r3_pfs[k]);
+            r3_pf_kv('u', 0, 0, 0, r3_pfsu[k]);
+            put(10);
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < 8 fuel 8 {
+        if r3_pft[k] != 0 {
+            r3_pf_say(0, 0);
+            put_num(w);
+            r3_pf_kv('t', 'o', 'p', 0, k);
+            r3_pf_kv('u', 0, 0, 0, r3_pft[k]);
+            r3_pf_kv('a', 'g', 'e', 0, r3_pftg[k]);
+            put(10);
+        }
+        k = k + 1;
+    }
+    // the three largest tries: their cold subtrees by depth and idle closes
+    k = 0;
+    while k < 3 fuel 3 {
+        let rb = r3_pftr[k];
+        if r3_pft[k] != 0 && rb >= 16 && rb < R3_PU - 16 {
+            r3_pf_cold(rb);
+            let d = 2;
+            while d <= 8 fuel 7 {
+                r3_pf_say(0, 0);
+                put_num(w);
+                r3_pf_kv('c', 'o', 'l', 'd', k);
+                r3_pf_kv('u', 0, 0, 0, r3_pft[k]);
+                r3_pf_kv('d', 0, 0, 0, d);
+                r3_pf_kv('k', '1', 0, 0, r3_pfc[3 * (d - 2)]);
+                r3_pf_kv('k', '4', 0, 0, r3_pfc[3 * (d - 2) + 1]);
+                r3_pf_kv('k', '1', '6', 0, r3_pfc[3 * (d - 2) + 2]);
+                put(10);
+                d = d + 1;
+            }
+        }
+        k = k + 1;
+    }
+    flush();
+    return 0;
+}
+
+// Root block rb's units in subtrees below nibble depth d (the first branch
+// on each path at depth d or more, and everything under it) whose subtree
+// was not written in the last K closes (its root branch's last-write
+// close, r3_blw_at), for d = 2..8 and K = 1, 4, 16, into r3_pfc. A stack
+// entry's state (r3_std): bit d - 2 the boundary for d passed, bit
+// 8 + 8 j + d - 2 its subtree cold for the j-th K.
+@total fn r3_pf_cold(rb: u64) -> u64 {
+    let z = 0;
+    while z < 24 fuel 24 {
+        r3_pfc[z] = 0;
+        z = z + 1;
+    }
+    let sp = 0;
+    let i = 0;
+    while i < 16 fuel 16 {
+        let ch = r3_child(rb, i);
+        if ch != 0 && ch != R3_LZ && sp < R3_SCAP {
+            r3_stn[sp] = ch;
+            r3_std[sp] = 0;
+            sp = sp + 1;
+        }
+        i = i + 1;
+    }
+    let it = 0;
+    while sp > 0 && sp <= R3_SCAP && it < 1099511627776 fuel 1099511627776 {
+        it = it + 1;
+        sp = sp - 1;
+        let n = r3_stn[sp];
+        let st = r3_std[sp];
+        if n < R3_PU - 16 {
+            if r3_kind(n) == R3Kind.Branch {
+                let b = r3_b(n);
+                let lw = 0;
+                let wi = r3_blw_at(n);
+                if wi != 0 {
+                    lw = r3_g(n, wi);
+                }
+                let age = r3_cur;
+                if lw != 0 && lw <= r3_cur {
+                    age = r3_cur - lw;
+                }
+                let d = 2;
+                while d <= 8 fuel 7 {
+                    let bit = 1 << (d - 2);
+                    if (st & bit) == 0 && b >= d {
+                        st = st | bit;
+                        if age >= 1 {
+                            st = st | (bit << 8);
+                        }
+                        if age >= 4 {
+                            st = st | (bit << 16);
+                        }
+                        if age >= 16 {
+                            st = st | (bit << 24);
+                        }
+                    }
+                    d = d + 1;
+                }
+                let c = 0;
+                while c < 16 fuel 16 {
+                    let x = r3_child(n, c);
+                    if x != 0 && x != R3_LZ && sp < R3_SCAP - 1 {
+                        r3_stn[sp] = x;
+                        r3_std[sp] = st;
+                        sp = sp + 1;
+                    }
+                    c = c + 1;
+                }
+            }
+            let u = r3_units(n);
+            let d2 = 0;
+            while d2 < 7 fuel 7 {
+                let j = 0;
+                while j < 3 fuel 3 {
+                    if ((st >> (8 + 8 * j + d2)) & 1) == 1 {
+                        r3_pfc[3 * d2 + j] = wadd(r3_pfc[3 * d2 + j], u);
+                    }
+                    j = j + 1;
+                }
+                d2 = d2 + 1;
+            }
+        }
+    }
+    return 0;
+}
+
 // ---- eviction (r3_evict) ----
 
 const R3_EVCAP = 1048576;
@@ -3872,6 +4285,8 @@ var r3_nevf: u64;             // evictions the provider refused
     let nb = pf_r64(bufaddr(r3_rec), 256, 16);
     let k = pf_r64(bufaddr(r3_rec), 256, 24);
     let view = pf_r64(bufaddr(r3_rec), 256, 32);
+    let dd = pf_r64(bufaddr(r3_rec), 256, 40);
+    let tt = pf_r64(bufaddr(r3_rec), 256, 48);
     // the walkers started on records ahead hold nodes this may free
     let s = 0;
     while s < R3_LA fuel 16 {
@@ -3916,7 +4331,7 @@ var r3_nevf: u64;             // evictions the provider refused
         j = j + 1;
     }
     if n == 0 {
-        return 0;
+        return r3_evict_sub(lim, dd, tt);
     }
     // marked, so one pass over the bucket map finds their cells
     let m = 0;
@@ -3948,6 +4363,189 @@ var r3_nevf: u64;             // evictions the provider refused
     }
     r3_nev = wadd(r3_nev, n);
     r3_shw(1024 * (r3_w & 15) + R3_C_EVN, r3_nev);
+    return r3_evict_sub(lim, dd, tt);
+}
+
+// ---- eviction inside a trie: cold subtrees made stubs ----
+// In every storage trie this worker holds, each branch at nibble depth d or
+// more that is clean (hashed: no dirty bit, no dirty children, no repack
+// pending), whose subtree was not written since epoch lim (its last-write
+// close, r3_blw_at, is lim or older; 0, revealed and never written, is
+// older than any) and whose reference is made, is made a stub in place: its
+// header's depth, reference length and rdepth, its sample key and its own
+// reference kept (what a stub from the provider holds), the subtree freed.
+// The parent's packed reference to it is unchanged. The next walk that
+// reaches it reveals it from the provider's view (r3_reveal), which holds
+// it as of its last write (the caller's contract: the view holds every
+// block up to the close of lim). Not below a candidate: candidates are
+// disjoint. Canary 30: the last-write close is ignored, so a subtree
+// written after the view's close is made a stub and comes back stale.
+// Target t (live units; 0: none): candidates are freed oldest first, in
+// bands of their last-write close (never written since revealed; then at
+// least 1024, 256 and 64 closes before lim; then the rest), and the
+// eviction stops once the worker's live units are t or fewer, so the
+// warmer cold part stays resident and is not revealed again. Any subset of
+// the candidates is as sound as all of them.
+const R3_ESCAP = 1048576;
+var r3_esn: [u64; 1048576];   // candidates: the branch
+var r3_esl: [u64; 1048576];   // and the pool word that holds it
+var r3_esw: [u64; 1048576];   // and its last-write close (0: never written)
+var r3_nevs: u64;             // subtrees made stubs
+var r3_nevu: u64;             // units they freed
+
+@halts("unreviewed") fn r3_evict_sub(lim: u64, d: u64, t: u64) -> u64 {
+    if d == 0 || d > 63 {
+        return 0;
+    }
+    // not with regions (r3_config_split): a move ships a subtree to
+    // another worker without its last-write closes, so it would look cold
+    if r3_spl_on != 0 {
+        return 0;
+    }
+    if t != 0 && r3_live <= t {
+        return 0;
+    }
+    let nc = 0;
+    let j = 0;
+    while j < R3_DCAP && nc < R3_ESCAP fuel 2097152 {
+        let rb = r3_dir[j];
+        if rb >= 16 && rb < R3_PU - 16 {
+            // a DFS from its slots: (node, the word holding it)
+            let sp = 0;
+            let i = 0;
+            while i < 16 fuel 16 {
+                let ch = r3_child(rb, i);
+                if ch >= 16 && ch < R3_PU - 16 && sp < R3_SCAP {
+                    r3_stn[sp] = ch;
+                    r3_std[sp] = wadd(wadd(rb << 4, R3_W_KID), i);
+                    sp = sp + 1;
+                }
+                i = i + 1;
+            }
+            let it = 0;
+            while sp > 0 && sp <= R3_SCAP && nc < R3_ESCAP && it < 1099511627776 fuel 1099511627776 {
+                it = it + 1;
+                sp = sp - 1;
+                let n = r3_stn[sp];
+                let loc = r3_std[sp];
+                if r3_kind(n) == R3Kind.Branch {
+                    let take = 0;
+                    let h = r3_g(n, 0);
+                    let b = (h >> 24) & 255;
+                    let rl = (h >> 32) & 255;
+                    if b >= d && (h & 768) == 0 && r3_g(n, R3_W_MASK) == 0 && rl >= 1 && rl <= 33 {
+                        let wi = r3_blw_at(n);
+                        let lw = 0;
+                        if wi != 0 {
+                            lw = r3_g(n, wi);
+                        }
+                        if lw <= lim || r3_canary == 30 {
+                            take = 1;
+                        }
+                    }
+                    if take == 1 {
+                        r3_esn[nc] = n;
+                        r3_esl[nc] = loc;
+                        r3_esw[nc] = 0;
+                        let wi2 = r3_blw_at(n);
+                        if wi2 != 0 {
+                            r3_esw[nc] = r3_g(n, wi2);
+                        }
+                        nc = nc + 1;
+                    } else {
+                        let c = 0;
+                        while c < 16 fuel 16 {
+                            let x = r3_child(n, c);
+                            if x >= 16 && x < R3_PU - 16 && sp < R3_SCAP - 1 {
+                                r3_stn[sp] = x;
+                                r3_std[sp] = wadd(wadd(n << 4, R3_W_KID), c);
+                                sp = sp + 1;
+                            }
+                            c = c + 1;
+                        }
+                    }
+                }
+            }
+        }
+        j = j + 1;
+    }
+    let m = 0;
+    let fu = 0;
+    let ns = 0;
+    let band = 0;
+    if t == 0 {
+        band = 4;
+    }
+    let more = 1;
+    while band < 5 && more == 1 fuel 5 {
+        // band 0: never written; 1..3: at least 1024, 256, 64 closes before
+        // lim; 4: every candidate (without a target, the one band)
+        let th = lim;
+        let only0 = 0;
+        if t != 0 {
+            if band == 0 {
+                only0 = 1;
+            }
+            if band == 1 {
+                th = 0;
+                if lim > 1024 {
+                    th = wsub(lim, 1024);
+                }
+            }
+            if band == 2 {
+                th = 0;
+                if lim > 256 {
+                    th = wsub(lim, 256);
+                }
+            }
+            if band == 3 {
+                th = 0;
+                if lim > 64 {
+                    th = wsub(lim, 64);
+                }
+            }
+        }
+        // canary 30 frees every candidate, written since lim or not
+        if band == 4 && r3_canary == 30 {
+            th = 18446744073709551615;
+        }
+        m = 0;
+        while m < nc && m < R3_ESCAP && more == 1 fuel 1048576 {
+            let n = r3_esn[m];
+            let lw = r3_esw[m];
+            let ok = 0;
+            if n != 0 && ((only0 == 1 && lw == 0) || (only0 == 0 && lw <= th)) {
+                ok = 1;
+            }
+            let loc = r3_esl[m];
+            if ok == 1 && r3_wget(loc) == n {
+                r3_esn[m] = 0;
+                let u0 = r3_live;
+                let s = r3_new(R3Kind.Stub);
+                let w = 1;
+                while w < 10 fuel 9 {
+                    r3_s(s, w, r3_g(n, w));
+                    w = w + 1;
+                }
+                r3_hset(s, 16, 255, r3_rdepth(n));
+                r3_hset(s, 24, 255, r3_b(n));
+                r3_hset(s, 32, 255, r3_rlen(n));
+                r3_wset(loc, s);
+                r3_free_tree(n);
+                fu = wadd(fu, wsub(u0, r3_live));
+                ns = wadd(ns, 1);
+                if t != 0 && r3_live <= t {
+                    more = 0;
+                }
+            }
+            m = m + 1;
+        }
+        band = band + 1;
+    }
+    r3_nevs = wadd(r3_nevs, ns);
+    r3_nevu = wadd(r3_nevu, fu);
+    r3_shw(1024 * (r3_w & 15) + R3_C_EVS, r3_nevs);
+    r3_shw(1024 * (r3_w & 15) + R3_C_EVU, r3_nevu);
     return 0;
 }
 
@@ -4246,7 +4844,13 @@ var r3_xs: [u8; 2048];
 
 // Phase 1 of a close: flush the touched slots, export their summaries.
 @halts("unreviewed") fn r3_phase1(q: u64) -> u64 {
+    let tc0 = r3s_now();
+    let hc0 = r3_nhash;
+    let jc0 = r3_njobs;
+    r3_cst[3] = wadd(r3_cst[3], r3_ops);
+    r3_cops = r3_ops;
     r3_hot_mark_all();
+    let tc1 = r3s_now();
     let i = 0;
     while i < r3_ntl && i < R3_TCAP fuel 1048576 {
         r3_collect_rb(r3_tl[i]);
@@ -4254,6 +4858,19 @@ var r3_xs: [u8; 2048];
     }
     r3_run_jobs();
     r3_ops = 0;
+    let tc2 = r3s_now();
+    // the close's hashing is a pass too: its ns per write (x16) seeds the
+    // adaptive late passes' estimate when no flush_ops pass ran
+    if r3_tailw == 1 && r3_hns == 0 {
+        let cw = r3_cops;
+        if cw >= 256 && cw < 1099511627776 {
+            r3_hns = wmul(wsub(tc2, tc1), 16) / cw;
+        }
+    }
+    r3_cst[0] = wadd(r3_cst[0], wsub(tc1, tc0));
+    r3_cst[1] = wadd(r3_cst[1], wsub(tc2, tc1));
+    r3_cst[6] = wadd(r3_cst[6], wsub(r3_nhash, hc0));
+    r3_cst[7] = wadd(r3_cst[7], wsub(r3_njobs, jc0));
     let xo = r3_xoff(r3_w, q);
     let cnt = 0;
     i = 0;
@@ -4296,6 +4913,7 @@ var r3_xs: [u8; 2048];
     // the storage tries' dirty buckets, as v2 records (after the hashing:
     // every reference fresh)
     r3_bk_export(q, 0);
+    r3_cst[2] = wadd(r3_cst[2], wsub(r3s_now(), tc2));
     return 0;
 }
 
@@ -4948,6 +5566,16 @@ var r3_twait: u64;
 var r3_stat: [u64; 16];
 var r3_cerr: u64;
 var r3_ct: [u64; 5];
+// The close's timeline, summed over closes, each ns from the producer's
+// r3_close (its time at the block's root slot + 48): 0 this worker's phase
+// 1 began (the close record reached, its wake and the records before it
+// applied), 1 its phase 1 done, 2 the barrier passed (every worker's phase
+// 1 done), 3 its phase 2 done, 4 (worker 0) the root published; per close
+// over the workers (each as this worker read them after the barrier): 5 the
+// last worker's phase 1 start, 6 the last one's phase 1 end, and 7 the
+// barrier's own latency (this worker passing it, less 6).
+var r3_ctl: [u64; 8];
+var r3_ctr: u64;          // worker 0: when it published the root
 
 session R3Close {
     -> R3Flushed by r3_close_p1;
@@ -4958,6 +5586,7 @@ session R3Close {
 
 fn r3_close_p1(q: u64, bn: R3Close) -> R3Flushed {
     r3_ct[0] = r3s_now();
+    r3_shw(1024 * (r3_w & 15) + R3_C_CT0, r3_ct[0]);
     r3_blk_q = bn;
     r3_phase1(q);
     // a region error (r3_spfail) fails the close before its exports count
@@ -4965,6 +5594,7 @@ fn r3_close_p1(q: u64, bn: R3Close) -> R3Flushed {
         return 0;
     }
     r3_ct[1] = r3s_now();
+    r3_shw(1024 * (r3_w & 15) + R3_C_CT1, r3_ct[1]);
     r3_shw(1024 * (r3_w & 15) + 192, wadd(bn, 1));
     r3s_wake(mpt_sl(r3_sh(), R3_SHB, 1024 * (r3_w & 15) + 192, 8));
     return 1;
@@ -4978,6 +5608,28 @@ fn r3_close_bar(f: R3Flushed, bn: R3Close) -> R3Synced {
         return 0;
     }
     r3_ct[2] = r3s_now();
+    // the timeline's per-close maxima (every worker's phase 1 times, which
+    // each stored before its barrier word)
+    let tcl = r3_shr(R3_OOFF + 64 * (bn % 64) + 48);
+    let m0 = 0;
+    let m1 = 0;
+    let v = 0;
+    while v < r3_r && v < R3_WMAX fuel 16 {
+        let a0 = r3_shr(1024 * v + R3_C_CT0);
+        let a1 = r3_shr(1024 * v + R3_C_CT1);
+        if a0 > m0 {
+            m0 = a0;
+        }
+        if a1 > m1 {
+            m1 = a1;
+        }
+        v = v + 1;
+    }
+    if tcl != 0 && m0 >= tcl && m1 >= m0 && r3_ct[2] >= m1 {
+        r3_ctl[5] = wadd(r3_ctl[5], wsub(m0, tcl));
+        r3_ctl[6] = wadd(r3_ctl[6], wsub(m1, tcl));
+        r3_ctl[7] = wadd(r3_ctl[7], wsub(r3_ct[2], m1));
+    }
     return f;
 }
 
@@ -5005,8 +5657,19 @@ fn r3_close_end(c: R3Combined, q: u64, bn: R3Close) -> u64 {
         r3_shw(ro, wadd(bn, 1));
         r3_shw(320, wadd(bn, 1));
         r3s_wake(mpt_sl(r3_sh(), R3_SHB, 320, 8));
+        r3_ctr = r3s_now();
     }
     let t4 = r3s_now();
+    let tcl = r3_shr(R3_OOFF + 64 * (bn % 64) + 48);
+    if tcl != 0 && tcl <= r3_ct[0] {
+        r3_ctl[0] = wadd(r3_ctl[0], wsub(r3_ct[0], tcl));
+        r3_ctl[1] = wadd(r3_ctl[1], wsub(r3_ct[1], tcl));
+        r3_ctl[2] = wadd(r3_ctl[2], wsub(r3_ct[2], tcl));
+        r3_ctl[3] = wadd(r3_ctl[3], wsub(r3_ct[3], tcl));
+        if r3_w == 0 && r3_ctr >= tcl {
+            r3_ctl[4] = wadd(r3_ctl[4], wsub(r3_ctr, tcl));
+        }
+    }
     r3_stat[0] = wadd(r3_stat[0], wsub(r3_ct[1], r3_ct[0]));
     r3_stat[1] = wadd(r3_stat[1], wsub(r3_ct[2], r3_ct[1]));
     r3_stat[2] = wadd(r3_stat[2], wsub(r3_ct[3], r3_ct[2]));
@@ -5025,6 +5688,16 @@ fn r3_close_end(c: R3Combined, q: u64, bn: R3Close) -> u64 {
     while s < 16 fuel 16 {
         r3_shw(1024 * (r3_w & 15) + 448 + (s << 3), r3_stat[s]);
         s = s + 1;
+    }
+    let cs = 0;
+    while cs < 8 fuel 8 {
+        r3_shw(1024 * (r3_w & 15) + R3_C_CST + (cs << 3), r3_cst[cs]);
+        cs = cs + 1;
+    }
+    cs = 0;
+    while cs < 8 fuel 8 {
+        r3_shw(1024 * (r3_w & 15) + R3_C_CTL + (cs << 3), r3_ctl[cs]);
+        cs = cs + 1;
     }
     r3_shw(1024 * (r3_w & 15) + R3_C_FOOT, r3_foot());
     r3_shw(1024 * (r3_w & 15) + R3_C_RVNS, r3_rvns);
@@ -5224,6 +5897,109 @@ var r3_wkk: [u64; 64];
 
 // Apply the records in this worker's ring: returns 1 after a CLOSE (its
 // block done), 2 on STOP, 0 when the ring is empty.
+// A hash-ahead pass over every touched trie (hot 1: the hot leaves listed
+// so far are marked and hashed in it too, as the close would): its ns.
+@halts("unreviewed") fn r3_ahead_pass(hot: u64) -> u64 {
+    let tf = r3s_now();
+    let ops0 = r3_ops;
+    if hot == 1 {
+        r3_hot_mark_all();
+    }
+    r3_inahead = R3Pass.Ahead;
+    let i = 0;
+    while i < r3_ntl && i < R3_TCAP fuel 1048576 {
+        r3_collect_rb(r3_tl[i]);
+        i = i + 1;
+    }
+    r3_run_jobs();
+    r3_inahead = R3Pass.Apply;
+    r3_ops = 0;
+    let df = wsub(r3s_now(), tf);
+    r3_stat[9] = wadd(r3_stat[9], df);
+    // this pass's ns per write (x16), for the adaptive late passes
+    if ops0 >= 256 && ops0 < 1099511627776 && df < 1099511627776 {
+        let h16 = wmul(df, 16) / ops0;
+        if r3_hns == 0 {
+            r3_hns = h16;
+        } else {
+            r3_hns = wadd(wmul(r3_hns, 3), h16) / 4;
+        }
+    }
+    return df;
+}
+
+// The late pass (r3_config_tail): one hash-ahead pass a block once its
+// records reach the previous block's less r3_tailw, so the close finds only
+// the writes since (about r3_tailw) instead of up to flush_ops of them.
+// Blocks are about alike in a node (and in r3_bench), so the previous
+// block's count predicts this one's end; a longer block falls back to the
+// flush_ops passes, a shorter one closes with its writes since its last.
+var r3_tailw: u64;        // records before the predicted end (0: off)
+var r3_tailhot: u64;      // 1: the late pass hashes the hot leaves listed so far too
+var r3_brec0: u64;        // r3_nrec at the last close
+var r3_bprev: u64;        // the last block's records
+// Whether this block's late pass ran: Pending at each close record, Ran
+// once it has. The adaptive passes (r3_tailw 1) run more than one a block,
+// and both stores sit in the drain's loop where it may hold either state,
+// so each state's edge to itself is declared.
+machine R3Late {
+    Pending, Ran;
+    Pending -> Ran | Pending;
+    Ran -> Pending | Ran;
+}
+var r3_late: R3Late;
+var r3_nlate: u64;        // adaptive late passes this block
+var r3_hns: u64;          // a hash-ahead pass's ns per write, x16 (average of the last ones)
+var r3_bns: u64;          // the last block's ns from this worker's close before it to its close record
+var r3_tce: u64;          // when this worker's last close ended
+var r3_cops: u64;         // the writes left to the last close (since its last pass)
+var r3_cst: [u64; 8];     // close sub-phases (r3_wstat 34..): 0 hot marks ns, 1 phase-1 hashing ns, 2 exports ns, 3 writes left to the close, 4 late passes, 5 ring records waiting at the close record, 6 hashes and 7 jobs in the close's phase 1
+
+@total fn r3_late_due() -> u64 {
+    if r3_tailw == 1 {
+        return r3_late_adapt();
+    }
+    if r3_tailw == 0 || r3_late == R3Late.Ran || r3_bprev <= r3_tailw || r3_ops == 0 {
+        return 0;
+    }
+    if wsub(r3_nrec, r3_brec0) >= r3_bprev - r3_tailw {
+        return 1;
+    }
+    return 0;
+}
+
+// The adaptive late passes (r3_config_tail(1, hot)): checked every 64
+// records, a pass starts once the block's predicted rest (the last block's
+// records less this one's so far, at the last block's pace) is at most twice
+// the pass's predicted time (its writes at the last passes' ns a write) plus
+// 200 us, so the pass ends before the close record arrives and the close
+// finds only the records since; at most 4 a block. With no estimate yet (the
+// first block, a first pass) it waits for the flush_ops passes.
+@total fn r3_late_adapt() -> u64 {
+    let bp = r3_bprev;
+    let recs = wsub(r3_nrec, r3_brec0);
+    if bp == 0 || r3_bns == 0 || r3_hns == 0 || r3_nlate >= 4 || r3_ops < 64 || recs >= bp || (recs & 63) != 0 {
+        return 0;
+    }
+    if bp > 1099511627776 || r3_bns > 1099511627776 || r3_ops > 1099511627776 || r3_hns > 1099511627776 {
+        return 0;
+    }
+    let rem = wmul(wsub(bp, recs), r3_bns / bp);
+    let pass = wmul(r3_ops, r3_hns) / 16;
+    if rem <= wadd(wmul(pass, 2), 200000) {
+        return 1;
+    }
+    return 0;
+}
+
+// Late pass on (tail > 0: records before the block's predicted end; hot 1:
+// the hot leaves too), before r3_start (the workers inherit it).
+@total fn r3_config_tail(tail: u64, hot: u64) -> u64 {
+    r3_tailw = tail;
+    r3_tailhot = hot & 1;
+    return 0;
+}
+
 @run @halts("unreviewed") fn r3_drain() -> u64 {
     let ro = 1024 * (r3_w & 15);
     let head = r3_shr(ro);
@@ -5295,8 +6071,19 @@ var r3_wkk: [u64; 64];
         } else if kind == R3Rec.Proof {
             r3_pf_rec();
             tail = tail + 1;
+        } else if kind == R3Rec.Prof {
+            r3_apply_prof();
+            tail = tail + 1;
         } else if kind == R3Rec.Close {
             let bn = pf_r64(bufaddr(r3_rec), 256, 8);
+            r3_cst[5] = wadd(r3_cst[5], wsub(head, tail));
+            r3_bprev = wsub(r3_nrec, r3_brec0);
+            r3_brec0 = r3_nrec;
+            r3_late = R3Late.Pending;
+            r3_nlate = 0;
+            if r3_tce != 0 {
+                r3_bns = wsub(r3s_now(), r3_tce);
+            }
             tail = tail + 1;
             r3_tail_set(ro, tail);
             r3_stat[4] = wadd(r3_stat[4], wsub(wsub(r3s_now(), ta), tfl));
@@ -5305,6 +6092,7 @@ var r3_wkk: [u64; 64];
                 r3_shw(ro + 384, e);
                 return 2;
             }
+            r3_tce = r3s_now();
             return 1;
         } else if kind == R3Rec.Stop {
             tail = tail + 1;
@@ -5315,19 +6103,13 @@ var r3_wkk: [u64; 64];
             return 2;
         }
         if r3_flush_ops != 0 && r3_ops >= r3_flush_ops {
-            let tf = r3s_now();
-            r3_inahead = R3Pass.Ahead;
-            let i = 0;
-            while i < r3_ntl && i < R3_TCAP fuel 1048576 {
-                r3_collect_rb(r3_tl[i]);
-                i = i + 1;
-            }
-            r3_run_jobs();
-            r3_inahead = R3Pass.Apply;
-            r3_ops = 0;
-            let df = wsub(r3s_now(), tf);
-            tfl = wadd(tfl, df);
-            r3_stat[9] = wadd(r3_stat[9], df);
+            tfl = wadd(tfl, r3_ahead_pass(0));
+        } else if r3_late_due() == 1 {
+            // the late pass: the block's predicted end is near
+            r3_late = R3Late.Ran;
+            r3_nlate = wadd(r3_nlate, 1);
+            r3_cst[4] = wadd(r3_cst[4], 1);
+            tfl = wadd(tfl, r3_ahead_pass(r3_tailhot));
         }
         if (it & 63) == 0 {
             r3_tail_set(ro, tail);
@@ -5370,6 +6152,11 @@ var r3_wkk: [u64; 64];
         n = n + 1;
     }
     r3_s(1, R3_W_XM, mine);
+    // this worker's part of the regions' overlay is shared and outlives a
+    // restart: its hash slots emptied (r3_nov is 0 in a new worker)
+    if r3_ov0 != 0 {
+        r3_ov_clear();
+    }
     return 0;
 }
 
@@ -5563,15 +6350,18 @@ const R3_SPNODE = 4096;      // split nodes
 const R3_SPREG = 4096;       // regions
 const R3_SPPROBE = 8;        // owner map probes: r3_spown places an entry within them
 const R3_SPDMAX = 16;        // split nodes lie above depth 16 (a key's first word)
-const R3_SP_FLT = 64;        // filter: 65536 bits by (owner, slot)
+const R3_SPFB = 65536;       // filter bits (a power of two, at most 65536)
+const R3_SP_FLT = 64;        // filter: R3_SPFB bits by (owner, slot)
 const R3_SP_OWN = 8256;      // owner map: o0..o3, slot, child (6 words)
 const R3_SP_NOD = 204864;    // nodes: depth, 16 children (17 words)
 const R3_SP_REG = 761920;    // regions: 16 words (prefix 4, depth, worker, inst, src, srid, ref kind, ref index, ref nibble, owner entry)
 const R3_SP_END = 1286208;   // the used bytes of a table
 const R3_SP_MV = 8388608;    // the move: version @0 | giver @8
-const R3_SP_SH = 8392704;    // the ship: count @0 | done (version) @8 | entries from @64
+const R3_SP_SH = 8392704;    // the ship: per giver g, count @16 g | done (version) @16 g + 8; its entries from @R3_SHE0 + g * R3_SHGB
+const R3_SHE0 = 256;
+const R3_SHGB = 25164800;   // a giver's entries: R3_SHCAP * R3_SHE
 const R3_SHE = 384;          // ship entry: region @0 | depth @8 | kind @16 | prefix 32 @32 | summary 288 @64
-const R3_SHCAP = 1048576;
+const R3_SHCAP = 65534;      // entries a giver ships in one move (16 givers' areas fit below R3_SP_RI)
 const R3_SP_RI = 411045952;  // region items: worker w, parity q at R3_SP_RI + (2 w + q) * R3_RIB: count @0, items from @64
 const R3_RIE = 320;          // owner 32 @0 | slot @32 | kind @40 | b @48 | len @56 | key 32 @64 | reference or value @96
 const R3_RICAP = 8192;
@@ -5673,7 +6463,7 @@ var r3_sperr: u64;
 // places them (r3_slot's per-write bound).
 @halts("unreviewed") fn r3_spfind(v: u64, n: u64) -> u64 {
     let h = r3_sph(r3_ow[0], r3_ow[1], r3_ow[2], r3_ow[3], n);
-    let f = h & 65535;
+    let f = h & (R3_SPFB - 1);
     let tb = R3_SPT * (v & 1);
     let sp = r3_sp();
     let fw = pf_r64(sp, R3_SPMB, tb + R3_SP_FLT + ((f >> 6) << 3));
@@ -5838,13 +6628,69 @@ var r3_spt: [u64; 4];        // ns in MOVEs, region exports, slot builds (R3_C_S
 
 // ---- the overlay: a receiver's shipped answers (private to each worker) ----
 
-const R3_OVC = 1048576;
-const R3_OVH = 2097152;          // hash slots (a power of two)
-const R3_OVSB = 301989888;       // R3_OVC * R3_SB
-var r3_ovh: [u64; 2097152];       // hash slots: entry + 1
-var r3_ovk: [u64; 5242880];      // entry keys: region | inst << 20 | d << 56, prefix 4 words
-var r3_ovt: [u64; 1048576];       // entry kinds
-var r3_ovs: [u8; 301989888];      // entry summaries (R3_SB bytes)
+const R3_OVC = 65536;            // a worker's entries
+const R3_OVH = 131072;           // a worker's hash slots (a power of two)
+const R3_OVSB = 18874368;        // R3_OVC * R3_SB
+// One shared mapping made with the split mapping at the first start with
+// regions on (a process with regions off has none of it), cut into a
+// R3_OVW-byte part per worker that only that worker touches: hash slots
+// (entry + 1) @0, entry keys (region | inst << 20 | d << 56, prefix 4
+// words) @R3_OVK_OFF, entry kinds @R3_OVT_OFF, entry summaries (R3_SB
+// bytes) @R3_OVS_OFF.
+const R3_OVK_OFF = 1048576;      // R3_OVH * 8
+const R3_OVT_OFF = 3670016;      // + R3_OVC * 40
+const R3_OVS_OFF = 4194304;      // + R3_OVC * 8
+const R3_OVW = 23068672;         // + R3_OVSB
+const R3_OVB = 369098752;        // 16 workers' parts
+var r3_ov0: u64;
+
+// This worker's part of the overlay.
+@span(return, R3_OVW) fn r3_ov() -> u64 {
+    if r3_ov0 == 0 {
+        exit(R3_HALT);
+    }
+    return mpt_sl(r3_ov0, R3_OVB, (r3_w & 15) * R3_OVW, R3_OVW);
+}
+
+// Word i of overlay array k (0 hash slots, 1 keys, 2 kinds).
+@total fn r3_ovo(k: u64, i: u64) -> u64 {
+    if k == 0 && i < R3_OVH {
+        return i << 3;
+    }
+    if k == 1 && i < 5 * R3_OVC {
+        return R3_OVK_OFF + (i << 3);
+    }
+    if k == 2 && i < R3_OVC {
+        return R3_OVT_OFF + (i << 3);
+    }
+    // out of range: latched (the close fails), word 0 read meanwhile
+    r3_spfail(83);
+    return 0;
+}
+
+// This worker's overlay hash slots emptied (a new worker: r3_wsetup).
+@halts("unreviewed") fn r3_ov_clear() -> u64 {
+    pf_zero(mpt_sl(r3_ov(), R3_OVW, 0, R3_OVK_OFF), R3_OVK_OFF);
+    r3_nov = 0;
+    return 0;
+}
+
+// The byte offset of entry i's summary.
+@total fn r3_ovso(i: u64) -> u64 {
+    if i >= R3_OVC {
+        r3_spfail(83);
+        return R3_OVS_OFF;
+    }
+    return R3_OVS_OFF + R3_SB * i;
+}
+
+@halts("unreviewed") fn r3_ovg(k: u64, i: u64) -> u64 {
+    return pf_r64(r3_ov(), R3_OVW, r3_ovo(k, i));
+}
+
+@halts("unreviewed") fn r3_ovp(k: u64, i: u64, v: u64) -> u64 {
+    return pf_w64(r3_ov(), R3_OVW, r3_ovo(k, i), v);
+}
 var r3_nov: u64;
 
 // Word j (nibbles 16 j ..) of a key masked to its first d nibbles.
@@ -5883,12 +6729,12 @@ var r3_nov: u64;
     let it = 0;
     while it < R3_OVH fuel 2097152 {
         it = it + 1;
-        let e = r3_ovh[i];
+        let e = r3_ovg(0, i);
         if e == 0 {
             return 0;
         }
         let x = e - 1;
-        if x < R3_OVC && r3_ovk[5 * x] == t && r3_ovk[5 * x + 1] == r3_ksw[0] && r3_ovk[5 * x + 2] == r3_ksw[1] && r3_ovk[5 * x + 3] == r3_ksw[2] && r3_ovk[5 * x + 4] == r3_ksw[3] {
+        if x < R3_OVC && r3_ovg(1, 5 * x) == t && r3_ovg(1, 5 * x + 1) == r3_ksw[0] && r3_ovg(1, 5 * x + 2) == r3_ksw[1] && r3_ovg(1, 5 * x + 3) == r3_ksw[2] && r3_ovg(1, 5 * x + 4) == r3_ksw[3] {
             return e;
         }
         i = (i + 1) & (R3_OVH - 1);
@@ -5921,25 +6767,25 @@ var r3_nov: u64;
         r3_nov = wadd(x, 1);
         let i = r3_ovhash(t);
         let it = 0;
-        while it < R3_OVH && r3_ovh[i] != 0 fuel 2097152 {
+        while it < R3_OVH && r3_ovg(0, i) != 0 fuel 2097152 {
             i = (i + 1) & (R3_OVH - 1);
             it = it + 1;
         }
         if it == R3_OVH {
             return r3_spfail(73);
         }
-        r3_ovh[i] = wadd(x, 1);
-        r3_ovk[5 * x] = t;
-        r3_ovk[5 * x + 1] = r3_ksw[0];
-        r3_ovk[5 * x + 2] = r3_ksw[1];
-        r3_ovk[5 * x + 3] = r3_ksw[2];
-        r3_ovk[5 * x + 4] = r3_ksw[3];
+        r3_ovp(0, i, wadd(x, 1));
+        r3_ovp(1, 5 * x, t);
+        r3_ovp(1, 5 * x + 1, r3_ksw[0]);
+        r3_ovp(1, 5 * x + 2, r3_ksw[1]);
+        r3_ovp(1, 5 * x + 3, r3_ksw[2]);
+        r3_ovp(1, 5 * x + 4, r3_ksw[3]);
     }
     if x >= R3_OVC {
         return r3_spfail(74);
     }
-    r3_ovt[x] = kind;
-    rlp_copy_from(bufaddr(r3_ovs), R3_OVSB, R3_SB * x, sb, 288, 0, 288);
+    r3_ovp(2, x, kind);
+    rlp_copy_from(r3_ov(), R3_OVW, r3_ovso(x), sb, 288, 0, 288);
     return 0;
 }
 
@@ -5954,8 +6800,8 @@ var r3_nov: u64;
     if e == 0 || e > R3_OVC {
         return 0;
     }
-    rlp_copy_from(bufaddr(r3_sb), R3_SB, 0, bufaddr(r3_ovs), R3_OVSB, R3_SB * (e - 1), 288);
-    return wadd(r3_ovt[e - 1] & 255, 1);
+    rlp_copy_from(bufaddr(r3_sb), R3_SB, 0, r3_ov(), R3_OVW, r3_ovso(e - 1), 288);
+    return wadd(r3_ovg(2, e - 1) & 255, 1);
 }
 
 // The overlay without the answers of regions no longer this worker's
@@ -5967,7 +6813,7 @@ var r3_nov: u64;
     let n = 0;
     let x = 0;
     while x < r3_nov && x < R3_OVC fuel 1048576 {
-        let t = r3_ovk[5 * x];
+        let t = r3_ovg(1, 5 * x);
         let ri = t & 1048575;
         let keep = 0;
         if ri < R3_SPREG && r3_rg(v, ri, 5) == r3_w && r3_rg(v, ri, 6) == ((t >> 20) & 68719476735) {
@@ -5977,11 +6823,11 @@ var r3_nov: u64;
             if n != x {
                 let j = 0;
                 while j < 5 fuel 5 {
-                    r3_ovk[5 * n + j] = r3_ovk[5 * x + j];
+                    r3_ovp(1, 5 * n + j, r3_ovg(1, 5 * x + j));
                     j = j + 1;
                 }
-                r3_ovt[n] = r3_ovt[x];
-                rlp_copy_from(bufaddr(r3_ovs), R3_OVSB, R3_SB * n, bufaddr(r3_ovs), R3_OVSB, R3_SB * x, 288);
+                r3_ovp(2, n, r3_ovg(2, x));
+                rlp_copy_from(r3_ov(), R3_OVW, r3_ovso(n), r3_ov(), R3_OVW, r3_ovso(x), 288);
             }
             n = n + 1;
         }
@@ -5989,7 +6835,7 @@ var r3_nov: u64;
     }
     let i = 0;
     while i < R3_OVH fuel 2097152 {
-        r3_ovh[i] = 0;
+        r3_ovp(0, i, 0);
         i = i + 1;
     }
     r3_nov = n;
@@ -5997,19 +6843,19 @@ var r3_nov: u64;
     while x < n && x < R3_OVC fuel 1048576 {
         let j2 = 0;
         while j2 < 4 fuel 4 {
-            r3_ksw[j2] = r3_ovk[5 * x + 1 + j2];
+            r3_ksw[j2] = r3_ovg(1, 5 * x + 1 + j2);
             j2 = j2 + 1;
         }
-        let h = r3_ovhash(r3_ovk[5 * x]);
+        let h = r3_ovhash(r3_ovg(1, 5 * x));
         let it = 0;
-        while it < R3_OVH && r3_ovh[h] != 0 fuel 2097152 {
+        while it < R3_OVH && r3_ovg(0, h) != 0 fuel 2097152 {
             h = (h + 1) & (R3_OVH - 1);
             it = it + 1;
         }
         if it == R3_OVH {
             return r3_spfail(81);
         }
-        r3_ovh[h] = wadd(x, 1);
+        r3_ovp(0, h, wadd(x, 1));
         x = x + 1;
     }
     return 0;
@@ -6046,17 +6892,18 @@ var r3_nov: u64;
 // One ship entry: region ri, the first d nibbles of key bytes p, kind and
 // the summary in r3_sb.
 @span(p, 32) fn r3_ship(ri: u64, d: u64, p: u64, kind: u64) -> u64 {
-    let n = r3_spr(R3_SP_SH);
+    let gh = R3_SP_SH + ((r3_w & 15) << 4);
+    let n = r3_spr(gh);
     if n >= R3_SHCAP {
         return r3_spfail(75);
     }
-    let e = R3_SP_SH + 64 + n * R3_SHE;
+    let e = R3_SP_SH + R3_SHE0 + (r3_w & 15) * R3_SHGB + n * R3_SHE;
     r3_spw(e, ri);
     r3_spw(e + 8, d);
     r3_spw(e + 16, kind);
     rlp_copy_from(r3_sp(), R3_SPMB, e + 32, p, 32, 0, 32);
     rlp_copy_from(r3_sp(), R3_SPMB, e + 64, bufaddr(r3_sb), R3_SB, 0, 288);
-    r3_spw(R3_SP_SH, wadd(n, 1));
+    r3_spw(gh, wadd(n, 1));
     r3_nship = wadd(r3_nship, 1);
     return 0;
 }
@@ -6181,13 +7028,13 @@ var r3_nov: u64;
     let dr = r3_rg(v, ri, 4);
     let x = 0;
     while x < r3_nov && x < R3_OVC fuel 1048576 {
-        let t = r3_ovk[5 * x];
+        let t = r3_ovg(1, 5 * x);
         if (t & 1048575) == si && ((t >> 20) & 68719476735) == sinst && (t >> 56) >= dr {
             // under ri's prefix: the first dr nibbles agree
             let ok = 1;
             let j = 0;
             while j < 4 fuel 4 {
-                if r3_nmask(r3_ovk[5 * x + 1 + j] ^ r3_rg(v, ri, j), j, dr) != 0 {
+                if r3_nmask(r3_ovg(1, 5 * x + 1 + j) ^ r3_rg(v, ri, j), j, dr) != 0 {
                     ok = 0;
                 }
                 j = j + 1;
@@ -6195,11 +7042,11 @@ var r3_nov: u64;
             if ok == 1 {
                 j = 0;
                 while j < 4 fuel 4 {
-                    pf_w64(bufaddr(r3_kb), 32, (j << 3), bswap(r3_ovk[5 * x + 1 + j]));
+                    pf_w64(bufaddr(r3_kb), 32, (j << 3), bswap(r3_ovg(1, 5 * x + 1 + j)));
                     j = j + 1;
                 }
-                rlp_copy_from(bufaddr(r3_sb), R3_SB, 0, bufaddr(r3_ovs), R3_OVSB, R3_SB * x, 288);
-                r3_ship(ri, t >> 56, bufaddr(r3_kb), r3_ovt[x]);
+                rlp_copy_from(bufaddr(r3_sb), R3_SB, 0, r3_ov(), R3_OVW, r3_ovso(x), 288);
+                r3_ship(ri, t >> 56, bufaddr(r3_kb), r3_ovg(2, x));
             }
         }
         x = x + 1;
@@ -6463,8 +7310,14 @@ var r3_nov: u64;
     let nr = r3_spr(R3_SPT * (v & 1));
     let ov = r3_tv;
     r3_vrc_clear();
+    // the walkers started on records ahead hold nodes this may free
+    let ws = 0;
+    while ws < R3_LA fuel 16 {
+        r3_wkn[ws] = 0;
+        ws = ws + 1;
+    }
     if giver == r3_w {
-        r3_spw(R3_SP_SH, 0);
+        r3_spw(R3_SP_SH + ((r3_w & 15) << 4), 0);
         let ri = 0;
         while ri < nr && ri < R3_SPREG fuel 4096 {
             if r3_rg(v, ri, 6) == v && r3_rg(v, ri, 7) == r3_w {
@@ -6511,8 +7364,8 @@ var r3_nov: u64;
             }
             ri = ri + 1;
         }
-        r3_spw(R3_SP_SH + 8, v);
-        r3s_wake(mpt_sl(r3_sp(), R3_SPMB, R3_SP_SH + 8, 8));
+        r3_spw(R3_SP_SH + ((r3_w & 15) << 4) + 8, v);
+        r3s_wake(mpt_sl(r3_sp(), R3_SPMB, R3_SP_SH + ((r3_w & 15) << 4) + 8, 8));
     }
     r3_vrc_clear();
     r3_tv = v;
@@ -6528,22 +7381,28 @@ var r3_nov: u64;
     }
     if mine > 0 {
         let it = 0;
-        let cur = r3_spr(R3_SP_SH + 8);
+        let gd = R3_SP_SH + ((giver & 15) << 4) + 8;
+        let cur = r3_spr(gd);
         while cur != v && it < 1099511627776 fuel 1099511627776 {
             it = it + 1;
             xo_pause();
-            if r3_shr(1024 * (giver & 15) + 384) != 0 {
+            if r3_shr(1024 * (giver & 15) + 384) != 0 || r3_shr(1024 * (giver & 15) + R3_C_GONE) != 0 {
                 return r3_spfail(R3Err.Dead);
             }
             if it > r3_spin {
-                r3s_wait(mpt_sl(r3_sp(), R3_SPMB, R3_SP_SH + 8, 8), cur, 200000);
+                // a giver killed without its err word: about 10 s of
+                // 200 us waits, then this close fails instead of spinning
+                if wsub(it, r3_spin) > 50000 {
+                    return r3_spfail(R3Err.Dead);
+                }
+                r3s_wait(mpt_sl(r3_sp(), R3_SPMB, gd, 8), cur, 200000);
             }
-            cur = r3_spr(R3_SP_SH + 8);
+            cur = r3_spr(gd);
         }
-        let ne = r3_spr(R3_SP_SH);
+        let ne = r3_spr(gd - 8);
         let x = 0;
         while x < ne && x < R3_SHCAP fuel 1048576 {
-            let e = R3_SP_SH + 64 + x * R3_SHE;
+            let e = R3_SP_SH + R3_SHE0 + (giver & 15) * R3_SHGB + x * R3_SHE;
             let ri3 = r3_spr(e);
             if ri3 < nr && r3_rg(v, ri3, 6) == v && r3_rg(v, ri3, 5) == r3_w {
                 r3_ov_put(ri3, v, r3_spr(e + 8), mpt_sl(r3_sp(), R3_SPMB, e + 32, 32), r3_spr(e + 16), mpt_sl(r3_sp(), R3_SPMB, e + 64, 288));
@@ -6582,7 +7441,7 @@ var r3_spmin: u64;           // writes a block needs before a plan (r3_config_sp
 @halts("unreviewed") fn r3_psample(rr: u64, w: u64) -> u64 {
     r3_pcnt[w & 15] = wadd(r3_pcnt[w & 15], 1);
     r3_smc = wadd(r3_smc, 1);
-    if (r3_smc & 7) != 0 {
+    if (r3_smc & r3_smask()) != 0 {
         return 0;
     }
     let i = r3_nsm;
@@ -6650,13 +7509,46 @@ var r3_pl_sl: [u64; 16];     // sampled writes per worker
 var r3_pl_c: [u64; 16];      // per child nibble
 var r3_pl_w: [u64; 16];      // the worker of each child
 
-// Copy version a's table into version b's slot.
+// Copy version a's table into version b's slot: its header, filter and
+// owner map, and the nodes and regions it uses (not the whole table).
 @halts("unreviewed") fn r3_spcopy(a: u64, b: u64) -> u64 {
     let sa = R3_SPT * (a & 1);
     let sb = R3_SPT * (b & 1);
+    r3_spcp(sa, sb, 0, R3_SP_OWN + 48 * R3_SPOWN);
+    let nn = r3_spr(sa + 8);
+    let nr = r3_spr(sa);
+    if nn > R3_SPNODE || nr > R3_SPREG {
+        return r3_spfail(69);
+    }
+    r3_spcp(sa, sb, R3_SP_NOD, R3_SP_NOD + 136 * nn);
+    r3_spcp(sa, sb, R3_SP_REG, R3_SP_REG + 128 * nr);
+    return 0;
+}
+
+// Bytes [lo, hi) of table slot sa into sb: the header (64 bytes) is
+// copied whole, the filter only up to R3_SPFB bits.
+@halts("unreviewed") fn r3_spcp(sa: u64, sb: u64, lo: u64, hi: u64) -> u64 {
+    let k = lo;
+    while k < hi && k < R3_SPT fuel 524288 {
+        if k < R3_SP_FLT || k >= R3_SP_FLT + (R3_SPFB >> 3) {
+            if k < R3_SP_FLT || k >= R3_SP_OWN {
+                r3_spw(sb + k, r3_spr(sa + k));
+            }
+        } else {
+            r3_spw(sb + k, r3_spr(sa + k));
+        }
+        k = k + 8;
+    }
+    return 0;
+}
+
+// Table slot sb's header, filter and owner map zeroed (a first version).
+@halts("unreviewed") fn r3_spzero(sb: u64) -> u64 {
     let k = 0;
-    while k < R3_SP_END && k < 4194304 fuel 524288 {
-        r3_spw(sb + k, r3_spr(sa + k));
+    while k < R3_SP_OWN + 48 * R3_SPOWN && k < R3_SPT fuel 524288 {
+        if k < R3_SP_FLT + (R3_SPFB >> 3) || k >= R3_SP_OWN {
+            r3_spw(sb + k, 0);
+        }
         k = k + 8;
     }
     return 0;
@@ -6708,7 +7600,7 @@ var r3_pl_w: [u64; 16];      // the worker of each child
     let n = r3_smk[(u & 8191) << 2] >> 60;
     let h = r3_sph(r3_ow[0], r3_ow[1], r3_ow[2], r3_ow[3], n);
     let tag = (h << 4) | (n & 15);
-    let f = h & 65535;
+    let f = h & (R3_SPFB - 1);
     let fo = R3_SPT * (v & 1) + R3_SP_FLT + ((f >> 6) << 3);
     r3_spw(fo, r3_spr(fo) | (1 << (f & 63)));
     let i = (h >> 16) & (R3_SPOWN - 1);
@@ -6737,6 +7629,23 @@ var r3_pl_w: [u64; 16];      // the worker of each child
 
 // The plan after close bn: a new split-table version and its MOVE when a
 // worker took too many of the block's writes (tests: every close).
+var r3_spback: u64;          // closes with no plan after a start (r3_split_back)
+var r3_spcl: u64;            // closes since the start
+
+// r3_root saw R3Err.Split: the next start waits twice as long (64 closes
+// first, at most 65,536) before it plans.
+@total fn r3_split_back() -> u64 {
+    let b = wmul(r3_spback, 2);
+    if b < 64 {
+        b = 64;
+    }
+    if b > 65536 {
+        b = 65536;
+    }
+    r3_spback = b;
+    return 0;
+}
+
 @halts("unreviewed") fn r3_plan(bn: u64) -> u64 {
     let rr = r3_r;
     let tot = 0;
@@ -6746,7 +7655,14 @@ var r3_pl_w: [u64; 16];      // the worker of each child
         w = w + 1;
     }
     let ok = 1;
-    if r3_spl_on == 0 || r3_inline == 1 || rr < 2 || r3_remote == R3Kids.Stager || r3_sp0 == 0 || r3_nsm < 8 || tot < r3_spmin {
+    if r3_spl_on == 0 || r3_inline == 1 || rr < 2 || (r3_remote == R3Kids.Stager && r3_sprem == 0) || r3_sp0 == 0 || r3_nsm < r3_snsm() || tot < r3_spmin {
+        ok = 0;
+    }
+    // after a restart that a region error caused, no plan for r3_spback
+    // closes (doubling with each such error), so a move too large to ship
+    // (the ship or the overlay full) is not made again at every restart
+    r3_spcl = wadd(r3_spcl, 1);
+    if r3_spcl <= r3_spback && r3_spl_on == 1 {
         ok = 0;
     }
     // the last version taken by every worker
@@ -6855,11 +7771,7 @@ var r3_pl_w: [u64; 16];      // the worker of each child
     let v = wadd(r3_tv, 1);
     if r3_tv == 0 {
         // the first version starts from an empty table
-        let z = 0;
-        while z < R3_SP_END && z < 4194304 fuel 524288 {
-            r3_spw(R3_SPT * (v & 1) + z, 0);
-            z = z + 8;
-        }
+        r3_spzero(R3_SPT * (v & 1));
     } else {
         r3_spcopy(r3_tv, v);
     }
@@ -7084,6 +7996,44 @@ var r3_pl_w: [u64; 16];      // the worker of each child
     return 0;
 }
 
+var r3_smm: u64;             // the sampler's mask (r3_smask): 0 the default, 7; else mask + 1
+var r3_spnsm: u64;           // samples a plan needs (r3_snsm): 0 the default, 8
+var r3_sprem: u64;           // 1: plan over workers another process forks (tests)
+
+// The sampler takes every (r3_smask() + 1)th write.
+@total fn r3_smask() -> u64 {
+    if r3_smm == 0 {
+        return 7;
+    }
+    return (r3_smm - 1) & 7;
+}
+
+@total fn r3_snsm() -> u64 {
+    if r3_spnsm == 0 {
+        return 8;
+    }
+    return r3_spnsm;
+}
+
+// Plans over workers another process forks (disk3's stager: its workers
+// inherit the split mapping and the overlay r3_start made), before
+// r3_start.
+@total fn r3_config_split_remote(on: u64) -> u64 {
+    r3_sprem = on & 1;
+    return 0;
+}
+
+// Tests (the model checker's MODE 5): every (mask + 1)th write sampled, a
+// plan from nsm samples, and plans made over workers another process forks
+// (the harness's run root forks them, sharing the split mapping its main
+// made).
+@total fn r3_config_split_test(mask: u64, nsm: u64, remote: u64) -> u64 {
+    r3_smm = (mask & 7) + 1;
+    r3_spnsm = nsm;
+    r3_sprem = remote & 1;
+    return 0;
+}
+
 // Split counters: 0 the table version, 1 its regions, 2 splits, 3 moves
 // (the producer's), 4 + w worker w's applied version, 20 + 3 w + j worker
 // w's ns in MOVEs (j 0), region exports (1) and slot builds (2).
@@ -7113,6 +8063,7 @@ var r3_pl_w: [u64; 16];      // the worker of each child
 
 // A restart: no regions (a fresh table, the producer's counters zeroed).
 @halts("unreviewed") fn r3_split_reset() -> u64 {
+    r3_spcl = 0;
     r3_tv = 0;
     r3_spn = 0;
     r3_nsm = 0;
@@ -7159,7 +8110,8 @@ var r3_pl_w: [u64; 16];      // the worker of each child
     // regions' mapping (r3_config_split), at the first start only: a
     // restart (r3_respawn, run phase) reuses it
     if r3_spl_on != 0 && r3_sp0 == 0 {
-        r3_sp0 = r3s_shm(R3_SPMB);
+        r3_sp0 = os_shm(R3_SPMB, 0, R3S_HALT);
+        r3_ov0 = os_shm(R3_OVB, 0, R3S_HALT);
     }
     return r3_respawn(r, inline, flush_ops);
 }
@@ -7228,7 +8180,7 @@ var r3_pl_w: [u64; 16];      // the worker of each child
         r3_bs = R3_BS0;
     }
     if r3_sh0 == 0 {
-        r3_sh0 = r3s_shm(R3_SHB);
+        r3_sh0 = os_shm(R3_SHB, 0, R3S_HALT);
     } else {
         r3_reset_sh();
     }
@@ -7281,12 +8233,10 @@ var r3_pl_w: [u64; 16];      // the worker of each child
     r3_inline = 0;
     r3_flush_ops = flush_ops;
     r3_reset_sh();
-    // no regions over workers another process forks (r3_plan refuses to
-    // plan there; the new workers have no region tries): the producer
-    // routes by the fixed partition from here on
-    r3_tv = 0;
-    r3_spn = 0;
-    r3_nsm = 0;
+    // no regions over workers another process forks (they have no region
+    // tries): the producer routes by the fixed partition from here on,
+    // and the split mapping's move and ship words start again
+    r3_split_reset();
     r3_remote = R3Kids.Stager;
     r3_reset_prod();
     return 0;
@@ -7655,7 +8605,7 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
 @span(owner, 32, slot, 32) fn r3_proute(owner: u64, slot: u64, w0: u64) -> u64 {
     let w = w0;
     let rr = 0;
-    if r3_spn != 0 || (r3_smc & 7) == 7 {
+    if r3_spn != 0 || (r3_smc & r3_smask()) == r3_smask() {
         r3_kload(owner, 1);
         r3_kload(slot, 0);
         if r3_spn != 0 {
@@ -7712,7 +8662,7 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
 // of the next close (e < nb). The caller's contract: the view holds every
 // block up to close e on the path r3 stands on, so an owner untouched since
 // then reads back as r3 holds it.
-@total fn r3_evict(p: R3Prod, e: R3Close, nb: R3Close, k: u64, view: u64) -> u64 {
+@total fn r3_evict(p: R3Prod, e: R3Close, nb: R3Close, k: u64, view: u64, d: u64, t: u64) -> u64 {
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let at = r3_slot_at(w);
@@ -7722,6 +8672,8 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
         pf_w64(sh, R3_SHB, at + 16, nb);
         pf_w64(sh, R3_SHB, at + 24, k);
         pf_w64(sh, R3_SHB, at + 32, view);
+        pf_w64(sh, R3_SHB, at + 40, d);
+        pf_w64(sh, R3_SHB, at + 48, t);
         r3_publish(w, 1);
         w = w + 1;
     }
@@ -7730,6 +8682,26 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
 }
 
 var r3_nevict: u64;       // EVICT records the producer published
+
+// A profile of the workers' tries (measurement: docs/engine/r3_bound.md
+// "Where the pool grows"): every worker, at this point of its stream,
+// walks every trie it holds and prints "r3prof" lines (its own process's
+// stdout, flushed). nb is the producer's next close.
+@total fn r3_prof(p: R3Prod, nb: R3Close) -> u64 {
+    if r3_inline == 1 {
+        return 0;
+    }
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        let at = r3_slot_at(w);
+        let sh = r3_sh();
+        pf_w64(sh, R3_SHB, at, R3Rec.Prof);
+        pf_w64(sh, R3_SHB, at + 8, nb);
+        r3_publish(w, 1);
+        w = w + 1;
+    }
+    return 0;
+}
 
 // ---- the warm-up: a trie revealed ahead of its writes ----
 // A worker starts with every storage trie unrevealed: the first write under
@@ -8611,6 +9583,8 @@ var r3_pf_why: u64;                // the last r3_pf_get that answered 1: where 
 // Block bn's writes end (blocks close in order, from any first number).
 @run @refines(r3k_ref_step, r3k_abs) @total fn r3_close(p: R3Prod, bn: R3Close) -> u64 {
     r3p_tc[bn & 63] = r3s_now();
+    // the close's time, for the workers' timeline (r3_ctl)
+    r3_shw(R3_OOFF + 64 * (bn % 64) + 48, r3p_tc[bn & 63]);
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let at = r3_slot_at(w);
@@ -8747,11 +9721,122 @@ var r3_stat_every: u64;
         put('='); put_num(sum);
         j = j + 1;
     }
+    r3p_rline();
     put(10);
     flush();
     r3p_n = 0;
     r3p_wait = 0;
     r3p_lat = 0;
+    return 0;
+}
+
+// The close per root over the run, every line since the first (store/r3.tl
+// r3_wstat 34..49 and docs/engine/r3.md "The close's timeline and the late
+// passes"), in r3_bench's names: run= the roots, ahead= and phase1= the us
+// a worker hashed ahead (r3_wstat 9) and in its close's phase 1 (0), hm=
+// ch= ex= the us it marked hot leaves, hashed and exported in the close,
+// cw= chn= the writes left to its close and the close's hashes (each a
+// worker's mean), lp= every worker's late passes, and ctl_us= the latest
+// worker's timeline t0/t1/t2/t3/t4/m0/m1/bl, us from r3_close.
+var r3p_rlast: [u64; 512];  // worker w's r3_wstat 34 + j at 32 w + j (j < 16), 9 at + 16, 0 at + 17
+var r3p_run: [u64; 512];    // their change summed over the lines
+var r3p_rn: u64;            // the roots over the lines
+var r3p_rw: [u8; 64] = " run=| ahead=| phase1=| hm=| ch=| ex=| cw=| chn=| lp=| ctl_us=|";
+
+@total fn r3p_rword(k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 64 && w < k fuel 64 {
+        if r3p_rw[i] == '|' {
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    while i < 64 && r3p_rw[i] != '|' fuel 64 {
+        put(r3p_rw[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Worker counter j of the run (r3p_run), summed over the workers, or (mx 1)
+// the largest worker's.
+@total fn r3p_rsum(j: u64, mx: u64) -> u64 {
+    let s = 0;
+    let w = 0;
+    while w < r3_r && w < 16 fuel 16 {
+        let v = r3p_run[((w << 5) + (j & 31)) & 511];
+        if mx == 0 {
+            s = wadd(s, v);
+        } else if v > s {
+            s = v;
+        }
+        w = w + 1;
+    }
+    return s;
+}
+
+@total fn r3p_rline() -> u64 {
+    let w = 0;
+    while w < r3_r && w < 16 fuel 16 {
+        let j = 0;
+        while j < 18 fuel 18 {
+            let k = 34 + j;
+            if j == 16 {
+                k = 9;
+            } else if j == 17 {
+                k = 0;
+            }
+            let v = r3_wstat(w, k);
+            let ix = ((w << 5) + j) & 511;
+            // a counter that went back started again (a restart)
+            let l = r3p_rlast[ix];
+            let d = v;
+            if v >= l {
+                d = v - l;
+            }
+            r3p_rlast[ix] = v;
+            r3p_run[ix] = wadd(r3p_run[ix], d);
+            j = j + 1;
+        }
+        w = w + 1;
+    }
+    r3p_rn = wadd(r3p_rn, r3p_n);
+    let nb = r3p_rn;
+    if nb == 0 {
+        nb = 1;
+    }
+    let nbw = wmul(nb, r3_r);
+    if nbw == 0 {
+        nbw = 1;
+    }
+    r3p_rword(0);
+    put_num(r3p_rn);
+    r3p_rword(1);
+    put_num(r3p_rsum(16, 0) / nbw / 1000);
+    r3p_rword(2);
+    put_num(r3p_rsum(17, 0) / nbw / 1000);
+    r3p_rword(3);
+    put_num(r3p_rsum(0, 0) / nbw / 1000);
+    r3p_rword(4);
+    put_num(r3p_rsum(1, 0) / nbw / 1000);
+    r3p_rword(5);
+    put_num(r3p_rsum(2, 0) / nbw / 1000);
+    r3p_rword(6);
+    put_num(r3p_rsum(3, 0) / nbw);
+    r3p_rword(7);
+    put_num(r3p_rsum(6, 0) / nbw);
+    r3p_rword(8);
+    put_num(r3p_rsum(4, 0));
+    r3p_rword(9);
+    let t = 0;
+    while t < 8 fuel 8 {
+        if t > 0 {
+            put('/');
+        }
+        put_num(r3p_rsum(8 + t, 1) / nb / 1000);
+        t = t + 1;
+    }
     return 0;
 }
 
@@ -8776,6 +9861,9 @@ var r3p_last2: [u64; 128];
     let t0 = r3s_now();
     let e = r3_wait_p3(wadd(bn, 1));
     if e != 0 {
+        if e == R3Err.Split {
+            r3_split_back();
+        }
         return e;
     }
     let t1 = r3s_now();
@@ -8831,8 +9919,14 @@ var r3p_last2: [u64; 128];
 // k 17..21: its live nodes by kind at the last close (leaves, branches, stubs, long
 // leaves, root blocks), k 22 its lazy children.
 @total fn r3_wstat(w: u64, k: u64) -> u64 {
-    if w >= R3_WMAX || k > 33 {
+    if w >= R3_WMAX || k > 49 {
         return 0;
+    }
+    if k >= 42 {
+        return r3_shr(1024 * w + R3_C_CTL + ((k - 42) << 3));
+    }
+    if k >= 34 {
+        return r3_shr(1024 * w + R3_C_CST + ((k - 34) << 3));
     }
     if k >= 28 {
         return r3_shr(1024 * w + R3_C_RVNS + ((k - 28) << 3));
@@ -8845,6 +9939,12 @@ var r3p_last2: [u64; 128];
     }
     if k == 25 {
         return r3_shr(1024 * w + R3_C_EVF);
+    }
+    if k == 26 {
+        return r3_shr(1024 * w + R3_C_EVS);
+    }
+    if k == 27 {
+        return r3_shr(1024 * w + R3_C_EVU);
     }
     if k > 16 {
         return r3_shr(1024 * w + 576 + ((k - 16) << 3));

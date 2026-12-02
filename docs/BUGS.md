@@ -26,7 +26,7 @@ gas), tests/oracle/mutants.txt, tests/bugc, and ARCHITECTURE.md's "tl0 safety",
 | unchecked index / bounds | 12 | construction: checked by default; raw access only through `@span`/`[u8; N]` parameters the checker proves | 65 (every trap and raw site proven in checked code), `@span`; 112 for a decoded header slot of the wrong level (TempoHdr / InnerHdr units: bugrev/hdr_inner_twice); residual in `@trusted` code TODO: G2-A | G2-A (bugs) |
 | resource lifecycle (workers, children, waits) | 8 | construction: a spawned child is a linear session token whose only end kills, reaps and drains it, and an `outlives;` session cannot reach an exit with a token live | 122/124/125 on WfChild (witness_fix/process.tl), 124 at an exit for `outlives;` sessions; children parked in tables: a session's `parks T; drain D;` (122 for a store into T outside its transitions, 124 for an exit in code that reaches T, by name or through its callees, other than through D, or from a D that does not take out every slot: FwChild, fetch_witness fw_pid, #669); a function that ends every token it parked before each return (always-ends) keeps its callers out, and with `callees;` the same file's functions called while tokens are parked exit through D too: YsWorker, the follower's Y sender workers in ys_pid (#651: bugrev/ys_exit_651; bugrev/ys_import_leak_518); every forked worker's entry takes a PdArmed only imp_pdeath makes (115 for a fork child that reaches its work without its death signal: pax_worker, pax_helper, imp_px_spawn, fpx_worker, vpx_worker, rcw_worker, pr_fx_child, and the follower's RPC read workers' rwp_child and the split validator's spv_child, which had armed themselves with a raw prctl or dropped imp_pdeath's token; #518: bugrev/parx_pdeath_518, bugrev/rwp_pdeath_518, bugrev/spv_pdeath_518), and holds only until a fork (`unit PdArmed = imp_pdeath until fork`: 118 for one read after a fork without a new one, so a child cannot pass on a token it inherited: bugrev/pdarmed_fork_518); the shared worker table imp_px_pid (TL_PAR, TL_PARX, vpx, fpx) is session PxWorker: 122 for a direct store, 124 for a slot taken out without ending its worker (bugrev/px_slot_store, px_unpark_drop), and `outlives;` with the drain px_exit, so every exit of code that reaches the table (the validator's import and verify tree, the builder's, follower's and witnesses' mains) kills and reaps the workers first: 124 for an exit past it (bugrev/px_exit_518; bugrev/ys_exit_px: the follower's Y drain ends in px_exit, a drain ending in another table's drain counting as both); #654's fallback push only after the wait loop (132, `@after(cr_resume)`: bugrev/fallback_push_654); the build child's slot pr_fx_pid and the recovery workers' rcw_pid are sessions FxChild and RcWorker (122 for a direct store, 124 for a fork whose child is not parked: bugrev/fx_slot_store, fx_fork_drop, rcw_fork_drop); r3's rings have one producer: every publish takes an R3Prod, until fork (118: bugrev/r3_fork_token), whose only maker reads a MADV_WIPEONFORK handle, zero in a forked child (exit 100: bugrev/r3_fork_publish); disk3's record table has one writer: every insert takes a V3Own, until fork (118: bugrev/v3_own_token), whose only maker reads the table's MADV_WIPEONFORK handle (exit 92 in a child: bugrev/v3_fork_fill), and every state call routes a forked process to the reader path only when it holds the reader slot, else halts (92); the barrier counters themselves are model-checked, not typed: tests/conc's px cases (src-tl/tests/mc_px.tl over the real import.tl and par_ahead.tl) run TL_PARX's phase-1 words and pax_bar, imp_px_bar's epoch words and TL_PAR's byte-52 phase marks under the model checker: one writer each, no lost wake, and a waiter whose sibling died is released by the committer's dead checks (bugrev/mc_parx_sibling_654, bugrev/mc_parx_push_654); no compile-time rule yet that every waiter on them recovers by itself (G2-A) | G2-A (bugs) |
 | unbounded cost | 9 | construction: `@bound(N)` on roots, `@rec` depth, `@roots` dispatchers; in checked code a loop's fuel running out is an unproven trap (65) | 62/67/78, 65; whole-cache visits are `@effect(cachescan)` (90 outside the audited grants: #214's per-transaction write-back of every cached account, bugrev/write_back_all_214); a nonce lane's order is read only of an entry pr_keep checked live (115, `unit LnLive = pr_keep`: a dead entry met is unlinked, so the next arrival cannot walk it again, bugrev/lane_dead_tail); state.tl's per-account storage visits (sx_has_storage, sx_mask_created, sx_unmask, sx_delete) walk a per-account index (private chains, links checked) instead of every cached entry, and the whole-table visit they replaced, bounded by sto_count, is 90 (bugrev/sto_scan_214); the keychain's CallScope[] walkers are checked over the call input's span, so a fuel below the calldata-read count is 65 (bugrev/kc_scope_fuel_71); the pipelined propose leaving blocks with our DKG dealer log to the old path is a run-time test (bugrev/pipe_extra_idle), and disk3 forking TL_PAR verify workers for every block another (bugrev/d3_vpx_churn) | G2-A (bugs) |
-| run-phase allocation (map, allocate or grow on the block path) | 4 | construction: `@run` entries (simplex's sx_on_*, the resolver's and DKG's handlers) reach no arena_alloc, arena_reserve, mmap or syscall whose number is not a constant other than inside an `@once` initializer or a first-use or high-water block | 61 (bugrev/r3_restart_jit, bugrev/v2f_tables_first_use, bugrev/r3s_proc_nr); a high-water block that regrows by too little (5143bacc: vt_keep_slot and vt_keep_tip regrew to n + 64, leaving ~310 MiB of outgrown copies) is 215 in every function (tl0c/mem.tl: a block that replaces an arena buffer sets its capacity to at least its double; bugrev/vt_keep_linear), which found four more (mempool mp_add, rpc_pool pl_put, val_glue vg_bd_keep, outcome oc_keep: `@mem_grow` escapes, counted, left to the block-path allocation work) | G2-A (bugs) |
+| run-phase allocation (map, allocate or grow on the block path) | 5 | construction: `@run` entries (simplex's sx_on_*, the resolver's and DKG's handlers) reach no arena_alloc, arena_reserve, mmap or syscall whose number is not a constant other than inside an `@once` initializer or a first-use or high-water block | 61 (bugrev/r3_restart_jit, bugrev/v2f_tables_first_use, bugrev/r3s_proc_nr); a high-water block that regrows by too little (5143bacc: vt_keep_slot and vt_keep_tip regrew to n + 64, leaving ~310 MiB of outgrown copies) is 215 in every function (tl0c/mem.tl: a block that replaces an arena buffer sets its capacity to at least its double; bugrev/vt_keep_linear), which found four more (mempool mp_add, rpc_pool pl_put, val_glue vg_bd_keep, outcome oc_keep: `@mem_grow` escapes, counted, left to the block-path allocation work); what an `@input` entry (RPC, peer and import handlers) reaches is metered for allocations with no constant size bound and for `@mem_grow` (scripts/meter.d/input_growth.sh, ratchet input_growth; bugrev/mp_add_regrow_input) | G2-A (bugs) |
 | stale read (cached value reused after a change) | 7 | construction: gen0 error[stale_read], a read of a cached record word at a key other than the op's first read of it needs `node fresh OP CELL` (which reloads it, as the reference's own getter); property: an incremental root equals a fresh root (r3's hot-leaf deferral, tests/store/r3_eqv.sh) | gen0 bad_stale_read, bugrev/stale_read_677 (#677); 127 (session FrontReq, #644); v2's page cache hit needs the page id's reuse stamp, a run-time test (bugrev/v2_pc_reuse); r3_eqv's model check (bugrev/r3_hot_wrap, 1812e072) | records |
 | uncleared padding (stale bytes in record words) | 2 | construction: whole-record writes always clear the unused bytes | gen0: every byte of a record word is a cell or a `node pad` (whole: its writes clear it from T4; kept: never touched), else gen0 stops | bugrev/policy_pad_672 (#672); #57's string tails: one store, np_store_str (bugrev/str_tail_57) | records |
 | missing validation | 4 | construction: sealed tokens (ChainOk, BodyOk, TxValid …) only their validator makes; a step every seal needs first is a path property | 115/116; 132 (`@after(pr_fee_own)` on the header writers) | closed |
@@ -49,6 +49,158 @@ records; out-of-order and wrong state: typestate; the property language
 (pre/post/invariant/path properties, reference equality): props; unchecked
 index, capacity, unbounded cost, resource lifecycle, validate-before-access
 and the rest: G2-A (the bugs worker).
+
+## What the compiler enforces, by class
+
+Every class of past bug, with the rule that now rejects it and one real
+bug the rule rejects: its bugrev case puts the fixed bug back into the real
+file, and the build must stop with that rule on the bug's line. "enforced"
+means at least one real (not planted) bug of the class is rejected at
+compile time: by tl0c (an error number), tlc check (a two-state spec),
+gen0 (a record rule) or cttaint and ctx86 (constant time). "test only"
+means the class's real bugs are caught only by a test the case runs
+(refinement checkers, crash and model checkers, differential runs).
+"planted only" means only planted bugs (no past bug) exercise the rule.
+Results are from the light gate on main at `d340ce2c` (run 46745750807),
+which runs every case; the last column counts real bugs rejected at
+compile time / real bugs caught by a test / planted cases, and names any
+case that did not pass there.
+
+| class | status | rule that rejects it | one real bug: file, fix, case, result | compile / test / planted |
+|---|---|---|---|---|
+| out-of-order / wrong state | enforced | tl0c 72, 80, 90, 115, 116, 121, 122, 132 | node/voter.tl, fixed in #119 da8bc711: bugrev/certify_held_119, error 80 at node/voter.tl:2472 | 23 / 16 / 70, failing: bugrev/x3_first_hot |
+| resource lifecycle (workers, children, waits) | enforced | tl0c 115, 118, 122, 124, 132 | node/import.tl, fixed in #654 84af7b17: bugrev/fallback_push_654, error 132 at node/import.tl:6215 | 24 / 13 / 5 |
+| missing validation | enforced | tl0c 115, 116, 124, 132, 237 | node/handler.tl, fixed in #145 f5095bc7: bugrev/aa_chain_ignored_145, error 116 at node/handler.tl:2636 | 9 / 10 / 1 |
+| capacity | enforced | tl0c 65, 72, 74, 90, 128, 136 | node/handler_par_tail.tl, fixed in #432 871e5afb: bugrev/aara_bw_clear_probe_432, error 136 at node/handler_par_tail.tl:293 | 8 / 11 / 0 |
+| stale read | enforced | tl0c 115, 127 | node/rpc_fw.tl, fixed in #644 6b293337: bugrev/rfr_unstaged, error 127 at node/rpc_fw.tl:1254 | 2 / 16 / 1 |
+| unbounded cost | enforced | tl0c 65, 90, 115, 136, 211, 224 | exec/tempo.tl, fixed in #214 650e64f2: bugrev/aara_write_back_all_214, error 136 at exec/tempo.tl:2754 | 10 / 6 / 0 |
+| unchecked index / bounds | enforced | tl0c 65 | node/vectors.tl, fixed in #574 bac42182: bugrev/get_hex_cap, error 65 at node/vectors.tl:210 | 9 / 1 / 0 |
+| constant time | enforced | cttaint and ctx86 (branch, index, loop, pubarg) | crypto/chacha20poly1305.tl, fixed in 82384f3e: bugrev/ct_cp_tag_eq, cttaint: ct_cp_tag_eq crypto/chacha20poly1305.tl:838: branch | 14 / 0 / 0, failing: bugrev/ct_dk_scalar_ok, bugrev/ct_dk_share_eq, bugrev/ct_sm_lookup_index |
+| missing gas charge (incl. a read the reference charges) | enforced | tl0c 112, 132; gen0 error[stale_read]; tlc check, two-state spec (error[ensures]) | examples/precompiles/tip403_registry.tl, fixed in #670 679b84cc: bugrev/counter_read_670, 325: error[ensures]: op `set_policy_admin` may break `ensures read(policy_id_counter) when | 5 / 0 / 0 |
+| gas order | enforced | tl0c 111, 132 | node/handler.tl, fixed in #676 eb6470f9: bugrev/intr_nonce_early, error 111 at node/handler.tl:2615 | 2 / 0 / 3 |
+| wrong fork gate | enforced | tl0c 89, 163 | node/pc_kc.tl, fixed in #104 23db3e08: bugrev/genesis_t0_104, error 89 at node/pc_kc.tl:561 | 2 / 5 / 0 |
+| reference parity | enforced | tl0c 90 | node/handler.tl, fixed in #141 ba58870f: bugrev/fee_balance_cold, error 90 at node/handler.tl:1079 | 2 / 5 / 1 |
+| overflow / width | enforced | gen0 error[input_width]; gen0 error[width_view] | examples/precompiles/storage_credits.tl, fixed in #673 09fe4ec6: bugrev/credits_width_673, error[width_view]: `credits` is published as a uint64 (node view, node read), so it is a f | 2 / 5 / 0, failing: bugrev/xe_adm_cd_bit |
+| unit mix-up and narrowed counter wrap | enforced | tl0c 147 | store/r3.tl, fixed in 1812e072: bugrev/r3_close8_wrap, error 147 at store/r3.tl:1359 | 2 / 0 / 0 |
+| run-phase allocation | enforced | tl0c 61 | node/state_disk3_r3.tl, fixed in 3c602d5e: bugrev/r3_restart_jit, error 61 at line 191: return mmap(n); | 3 / 1 / 0 |
+| validate before access | enforced | tl0c 116 | node/pc_dex.tl, fixed in #675 431ae287: bugrev/dex_withdraw_token, error 116 at node/pc_dex.tl:1705 | 2 / 0 / 0 |
+| uncleared padding | enforced | gen0 gen0: has bytes no cell holds | examples/precompiles/tip403_registry.tl, fixed in #672 4c2c9da9: bugrev/policy_pad_672, line 1239: the packed word of policy_type has bytes no cell holds: declare them (node pad  | 1 / 1 / 0 |
+| checker unsound | enforced | tl0c 65, 116 | exec/tx.tl, fixed in tl0c never-returning callees (2026-11-29: bugrev/noret_callee_index, error 65 at exec/tx.tl:887 | 3 / 3 / 0 |
+| test-only code in node builds | enforced | tl0c 43 | node/import.tl, fixed in fix(node): the parallel import's and xe': bugrev/par_canary_node, error 43 at node/import.tl:4691 | 1 / 3 / 0 |
+| wrong state write | planted only | none at compile time | bugrev/acct_set_nonce_index (wrong-state-write: error 130 at line 100601: return 0;) | 0 / 0 / 7 |
+| harness and config | test only | none at compile time: the bench harness and lints refuse them (tests/harness/guards.sh: inline_root, self_verify, bench_self, bench_chain, unverified, rustreplay, doc_cut, doc_append, generic_env, preflight); bugrev/list_deleted_file | src-tl/tests/aara.files naming a deleted file, fixed in fa968fa0: bugrev/list_deleted_file, FAIL lint/files | 0 / 1 / 0 |
+| codegen | test only | none at compile time | tests/dst imm_rdx_ptr and scripts/tv.sh translation validation catch #62 (d4b30c68) at run time | 0 / 0 / 0 |
+| dropped result | unenforced | tl0c error 95 rejects a dropped pure result (tests/safety/reject_pure_drop), but the class's one real bug is a written flag never read, which 95 does not cover | c639e65a (node/rpc_trace_struct.tl tr_over): caught by tests/node/rpc only | 0 / 0 / 0 |
+| use before set (init order) | test only | none at compile time | 8208c413 (xe/xe_in.tl xin_pub_facts before gas_set_fork): bugrev/xe_gas_table_early, the refinement checker refck_xein | 0 / 1 / 0 |
+| duplicate unchecked path | unenforced | scorecard.sh duplicates ratchet (not a compile rule) | #57 string tails: one store, np_store_str (bugrev/str_tail_57 is uncleared padding) | 0 / 0 / 0 |
+
+The tl0c errors above, by number:
+
+| error | what it rejects |
+|---|---|
+| 43 | an undeclared name: test-only state is not linked into node builds |
+| 61 | run-phase allocation: no mmap, brk or arena growth reachable from the block path (@run) |
+| 65 | checked by default: every trap site (bounds, overflow, loop fuel, recursion) proven unreachable |
+| 72 | a call that does not prove its callee's @pre |
+| 74 | a @capacity counter grown without its eviction or halt |
+| 80 | exhaustive match: a match on an enum handles every variant |
+| 89 | a folded fork variant cannot be compared |
+| 90 | @effect capability used outside its grants |
+| 111 | a unit used as another (sealed nonce gas the gas total cannot add) |
+| 112 | units on keys and slots: a struct key or header slot of the wrong kind |
+| 115 | sealed token: only its validator makes it |
+| 116 | sealed token: used only once its check ran |
+| 118 | a token used after a fork (until fork) |
+| 121 | session: a step from a state with no such transition |
+| 122 | session: a token stored outside its steps |
+| 124 | session: a token left unended at an exit |
+| 127 | session: a step taken from the wrong state |
+| 128 | probe table: a store after a probe needs the full-table halt |
+| 132 | @after path order: the call comes after its prerequisite on every path |
+| 136 | static cost (AARA): a loop or callee over its budget |
+| 147 | a narrowed unit decides nothing alone (masked counter compared as the full one) |
+| 163 | a fork schedule built only through the chainspec (V lines) reader |
+| 211 | an untrusted value with no bound |
+| 224 | a halt in @total code without @halts |
+| 237 | an error result that falls through |
+
+In all: 124 real bugs are rejected at compile time, 97 more are caught
+only by a test, 88 cases are planted; 5 cases did not pass at
+`d340ce2c`. Classes with no compile-time rule for a real bug:
+wrong state write (planted only), harness and config (test only), codegen (test only), dropped result (unenforced), use before set (init order) (test only), duplicate unchecked path (unenforced). The target corpus's
+open rows (docs/TYPES_LEDGER.md) are the bugs no case puts back yet.
+
+Of the five, the three constant-time cases (ct_dk_scalar_ok,
+ct_dk_share_eq, ct_sm_lookup_index) pass from `2987a0bd`: before it ctx86
+skipped a function with no code of its own inside its callers and found no
+violation (#1001). bugrev/xe_adm_cd_bit and bugrev/x3_first_hot pass on a
+5-core host but not on the 4-vCPU runner, so they stay listed as failing
+until they pass there.
+
+Regenerate this section from tests/bugrev's .rev files (class=, the rule:
+expect=, spec=, gen0= or ct=) and a light-gate run's PASS lines; a case
+counts as planted when docs/BUGS.md names it only under a "Planted"
+heading.
+
+## Bugs the compiler caught before they landed
+
+Real defects a rule rejected before any report of them, counted apart from
+the corpus above (bugs found at run time, then pinned with a bugrev case).
+Two kinds:
+
+- latent: existing code a newly added rule refused, fixed in the commit
+  that added the rule. 29 on main (23 in node, consensus,
+  store and compiler code, 6 in test drivers and tooling).
+- in-flight: a change under review that a rule refused for a real defect,
+  fixed before it merged. 0 are on record: no commit message or pull
+  request on main says a rule refused a real defect in a change before it
+  merged (the rule hits recorded in review were false positives or policy,
+  such as #409's error 71 and #437's error 61). Lane branches' rejected
+  builds are not kept anywhere public, so this count is a floor, not a
+  measurement.
+
+Besides those, two bugs landed but never ran: tl0c refused the disk3
+validator's build with error 61 (run-phase allocation) after
+`37645e2e` and `31719a0`, until `9c9d142e` and `3c602d5e` fixed them;
+they are in the fix-commit table above.
+
+By rule: error 65 9, error 73 8, error 116 4, error 119 3, error 90 2, cttaint 2, error 74 1.
+Sources: every commit message on main and every merged pull request's
+text, each candidate checked against its diff. Left out: a rule's hit
+the change says was unreachable, annotation-only changes, false
+positives, and checker bugs the soundness fuzzer found.
+
+| commit | rule | file | defect |
+|---|---|---|---|
+| `47d4f388` | error 90 | net/p2p_fetch.tl | With GENESISHEX "-" the dial read the peer's Status before sending its own and answered the peer's eth requests in the meantime, so eth messages went out ahead of our Status (eth/68 requires Status first). |
+| `17e4d085` | error 90 | drivers/node_build.tl | In the offline builder's pipelined mode, the executor marked every entry it left out before the cut as struck, so later nonces that pr_strike had kept got struck. |
+| `#717` | error 116 | node/pc_dex.tl (dx_debit) | dx_debit read TIP-20 policy and pause state without first checking that the token is a TIP-20; the reference fails InvalidToken before it touches storage. |
+| `#717` | error 116 | node/pc_dex.tl (order placement) | Placing an order did not validate the escrow and non-escrow tokens as TIP-20 before the authorization and pause checks. |
+| `#717` | error 116 | node/pc_dex.tl (flip-order placement) | Placing a flip order did not validate either token as TIP-20 before the pause checks. |
+| `#717` | error 116 | node/pc_sys.tl (np_factory) | createTokenWithLogo wrote the logo URI without first validating the token address as TIP-20. |
+| `3c696f59` | error 65 | node/pc_kc.tl (kc_ak) | kc_ak built a 40-byte preimage in a 32-byte scratch word and wrote 8 bytes past it into the next word. |
+| `6f5081c1` | error 65 | node/pc_kc.tl (np_kc_host_limit) | np_kc_host_limit built 104 bytes in a 32-byte scratch word and overran the next three words. |
+| `6f5081c1` | error 65 | node/pc_sys.tl (tf_addr) | tf_addr built a 64-byte preimage in a 32-byte scratch word and overran the next word. |
+| `6f5081c1` | error 65 | node/pc_sys.tl (np_p256_addr) | np_p256_addr copied a 64-byte public key into a 32-byte scratch word and overran the next word. |
+| `1fc6914e` | error 65 | node/pc_ca.tl (ca_register, ca_update, ca_upgrade) | These functions built 64- and 96-byte event topics in a 32-byte scratch word and overran the next words. |
+| `0eeb97bb` | error 65 | node/pc_sys.tl (np_kc_spend) | np_kc_spend built a 40-byte preimage in a 32-byte scratch word and wrote 8 bytes past it. |
+| `9c4962f7` | error 65 | node/pc_guard.tl (gd_store) | gd_store built 128 bytes of TransferBlocked topics in a 32-byte scratch word and overran three words. |
+| `cfe867f9` | error 65 | node/rpc_pool.tl (pl_intrinsic) | The access-list and authorization-list walks ran under a fixed 4096-step budget below the counts a transaction within the pool's size limit can carry, so a large enough transaction trapped the node. |
+| `056c82f3` | error 65 | node/rpc_pool.tl (pl_qsel) | The quickselect's outer loop ran under a fixed 4096-step budget while its rounds are bounded only by the candidate count, which could trap on a full subpool. |
+| `337e3d88 (#296)` | error 73 | node/handler.tl (hd_lg_add) | The transaction handler's log table was written past its capacity with no full check. |
+| `337e3d88 (#296)` | error 73 | lib/json.tl (j_push/pop) | The JSON reader's pop used an unchecked base, which could move the stack pointer out of range. |
+| `337e3d88 (#296)` | error 73 | store/mpt.tl | The trie truncated to a mark that was never checked against its capacity. |
+| `337e3d88 (#296)` | error 74 | spf/zpc_keychain.tl | A key authorization's scopes past the decoder's tables were silently truncated instead of failing the transaction. |
+| `337e3d88 (#296)` | error 73 | tl0c (compiler loop table) | tl0c incremented its loop depth for a while's condition before checking MAX_LOOPS. |
+| `2fbca997 (#826)` | cttaint | consensus/dkg.tl (dk_reack) | When a dealer resent its dealing, the private share was compared with an early-exit byte compare, so the timing depended on the secret. |
+| `e9e3eaa7 (#790)` | cttaint | consensus/dkg.tl (dk_scalar_ok) | The range check on a dealer's share scalar used an early-exit compare and an early-return scan, so its run time depended on the secret scalar. |
+| `a8862282` | error 119 | oracle/replay.tl (native_mirror) | native_mirror walked a journal of up to 65,537 entries with only MAX_STMTS of fuel, so a full journal trapped. |
+| `337e3d88 (#296)` | error 73 | tests/lib/tl0_gen.tl (test tooling) | A test generator's take stored past its table without a room check. |
+| `337e3d88 (#296)` | error 73 | store/drivers/trie_gen.tl (test tooling) | The trie generator's address table grew past TG_MAXK with no check. |
+| `337e3d88 (#296)` | error 73 | tests/fuzz_mut.tl (test tooling, pool) | The mutation fuzzer's pool list was written without a room check. |
+| `337e3d88 (#296)` | error 73 | tests/fuzz_mut.tl (test tooling, edits) | The mutation fuzzer's edit list was written without a room check. |
+| `1c8cbfac` | error 119 | drivers/simplex_codec.tl (test driver) | The driver copied stdin with 1 MiB of fuel over a length bounded by MAX_SRC, so any input over 1 MiB trapped. |
+| `a8862282` | error 119 | test drivers: p256, bls, ecrecover, sign, node_load, tx_sign, node_pc_p384, zpc_t_script, rpc_bench | The input loops ran with 1 MiB, 1,000,000 or 100,000 of fuel over a length bounded by MAX_SRC, so a larger input trapped. |
 
 ## Bug table
 
@@ -137,6 +289,7 @@ are under tests/).
 | w3/store, 2026-11-26 (disk2's record budget; disk3 now) | the record tables held to a budget only by eviction, and eviction not running (disk2: only at a commit with nothing above the committed state, never under TL_PIPE=1), so under a record budget (MEM_CAP=24G) the tables grew without bound; disk3's between-blocks pass (node/state_disk3.tl d3_idle, d3_evict_idle, v3t_evict) evicts back to TL_V3_RT_MIB | capacity | property | 212 (tl0c/mem.tl): d3_idle carries `@mem_budget(0)`, so an idle pass that grows the table (maps a new slab) instead of evicting is over budget on that line; the slabs' touched pages are bounded by their fill counters (`@mem_fill`, the next row), and eviction skipped alone halts the table full under v3t_smaxn instead of growing it (run-time: the state_disk3 tests' budget runs) | bugrev/d3_evict_grow |
 | w3/store, 2026-11-26 (disk2's record budget, e4bdaf91; disk3's capacity) | the same bug's mechanism: disk2's record tables were held to the budget only by eviction, so with eviction gated off they grew inside their fixed slabs to the slabs' size; disk3's v3t_snew holds the slot table's fill under v3t_smaxn, derived from TL_V3_RT_MIB, whether eviction runs or not | capacity | property | 214 (tl0c/mem.tl): v3t_sslab carries `@mem_fill(v3t_shw, V3T_SE, ...)`, whose counter must be held under an input-derived capacity; the slot table held only by V3T_SMAX (the slab's own size) is refused on v3t_snew's guard | bugrev/d3_fill_unheld |
 | `5143bacc` fix(node), 2026-11-29 | node/voter.tl vt_keep_slot (256 slots) and vt_keep_tip replaced a kept block buffer with an n + 64 byte one whenever a block outgrew it, in the arena that never frees, so blocks growing a little at a time left every outgrown copy behind (+193 MiB in 53 regrowths and +117 MiB in 33 over a 60 s ramp); vt_grow takes at least twice the old capacity | run-phase-allocation | construction | 215 (tl0c/mem.tl, every function): a high-water block that replaces an arena buffer must at least double its capacity (2 * CAP, CAP << k, wmul(CAP, 2) or a doubler such as vt_grow), so what an outgrown buffer leaves behind is at most its final size | bugrev/vt_keep_linear |
+| `ecc24ec4d` perf(node) #946, 2026-11-30 | node/mempool.tl mp_add, on the RPC intake path, gave a transaction larger than its slot's buffer a fresh n + 64 byte arena block (at least 512) under `@mem_grow`, the escape from 215, so every outgrown buffer stayed in the never-freeing arena at a rate the senders chose; mp_init now maps a buffer class per size and mp_add only points the slot into one | run-phase-allocation | construction | the input-growth meter (scripts/meter.d/input_growth.sh: check0's `@input` reach, here node_intake's, with each allocation's size class and every `@mem_grow` function in it; its ratchet only falls) names mp_add | bugrev/mp_add_regrow_input |
 | #226 `4d82076b` | trace capture block-store ring wrapped over blocks still referenced | capacity | construction | 73 (ring overwriting a live entry) | safety/reject_ring_overwrite |
 | #230 `b00009f4` | trace replay "zero" tested a buffer for zero instead of zeroing it (result dropped) | dropped-result | construction | 95 | safety/reject_pure_drop |
 | #432 `871e5afb` | parallel block builder crashed above 32,768 writes per block; worker buffer overflow reran on the main process | capacity | construction | 90: the sharded commit's write buffer (px_bw) is emptied through the table slot each entry recorded when px_bw_putw made it (at 136), never by probing again (the bug: probing while emptying, first entry first, an emptied slot ended a later entry's probe and left it in the table, which filled and trapped); the probe px_bw_sloth is `@effect(bwprobe)`, granted only to the lookups px_bw_findh and px_bw_putw, so a clear that probes does not compile | bugrev/bw_clear_probe_432, bugrev/aara_bw_clear_probe_432 (136: with the bwprobe grant, a probe per entry is over px_bw_unslot's @insns budget in px_bwn, a size global); builder root-parity runs |
@@ -230,6 +383,7 @@ are under tests/).
 | e9e3eaa7 (#790) | dk_scalar_ok (consensus/dkg.tl, a dealer's share in 1..r-1) must subtract r over every byte and OR them: put back as ep_cmp against r and a return at the first nonzero byte | constant-time | property | cttaint (the share declared at dk_take) | bugrev/ct_dk_scalar_ok |
 | 1e5588ef (#122) | ct_sm_lookup_tl (the G1/G2 scalar multiplications' window table) must read every entry under a mask: put back as a read of the entry the share's digit names | constant-time | property | cttaint (the BLS share declared at cws_set_share, followed through the @slots regions signing shares with verification) | bugrev/ct_sm_lookup_index |
 | 2fbca997 (#826) | dk_reack (consensus/dkg.tl) must compare a resent dealing's share with the one it holds over all 32 bytes (dk_share_eq): put back as ep_eq, which returns at the first differing byte | constant-time | property | cttaint (the held shares declared at dk_priv_m) | bugrev/ct_dk_share_eq |
+| v2e_min scan, 2026-12-02 | store/v2_merge.tl v2e_min (an adoption's oldest pinned generation) scanned the 64 reader slots once, in order, while pins move: v2e_reserve copies the node's generation into the lowest free slot, then the node moves its own slot on (sd2r_begin's v2e_advance). With the copy's slot below the node's, one scan could read it before the copy and the node's after the move, miss both, and free the pages of the forked reader's generation (a merge then writes them under the reader). Latent in disk3's layout (r3's worker slot below the validator's is refilled by the stager while the validator waits in d3x_r3_request); found by the model checker (tests/conc v2e_pin_hole). v2e_min now collects the table until two collects agree (0, nothing older freed, when none do) | resource-lifecycle | property | the model checker over the real v2e_* functions: tests/conc v2e_pin_hole passes, every schedule at 2 preemptions | bugrev/v2e_min_scan, tests/conc v2e_pin_hole |
 
 | `4c319762` | src-tl/xe/xe_kern.tl xe_tx (xe's serial kernel) checked every gas limit (the block's and the fork's caps, intrinsic gas) before valid_before, and took valid_before == 0 as expired there, before the fee check; hd_aa rejects an expired valid_before before intrinsic gas and valid_before == 0 only after the fee check, so a transaction with two defects got another reject reason than the generic handler's; found by tests/xe_kprop | parity-semantics | property | per-step refinement against xe_ref.tl's sequential model with the reject reason observed (tests/refck_xekern: static lane, every two-defect transaction of its product alphabet) | bugrev/xe_kern_vb_order, xe_kprop 2000 1 |
 | `ec354f25` | src-tl/xe/xe_kern.tl xe_tx rejected an expired valid_before before the block's and the fork's gas caps, which hd_aa checks first, so a transaction over the block's gas limit with an expired valid_before got XE_INV_TIME where the handler's reason is the gas limit's; found by tests/xe_kprop (case 6) | parity-semantics | property | per-step refinement against xe_ref.tl's sequential model with the reject reason observed (tests/refck_xekern static and interaction lanes) | bugrev/xe_kern_gascap_order, xe_kprop 2000 2 |
@@ -261,7 +415,7 @@ are under tests/).
 | last height, 2026-12-01 | A block numbered u64::MAX halted the node: node/iface.tl if_bh_put kept number + 1 with wadd (halt on overflow) and exec/node_adapter.tl na_committee refused the block, where tempo (crates/evm/src/block.rs apply_current_committee_system_call) takes the T8+ committee boundary from block_number.saturating_add(1) and runs it. Unreachable from a peer (the parent link fails first); a parentless first block reached it. if_bh_put skips the last height, na_committee saturates | overflow-width | property | run-time test only | bugrev/max_height_halt, node/max_height |
 | fix(xe) admission calldata offset, `6abe7071`, 2026-11-30 | src-tl/xe/xe_adm.tl xe_adm_one and xad_refuse masked a record's flags with 0xfffefffb, meant to drop XR_F_ADMIT and the refusal code (bits 8-15): it cleared bit 16, the low bit of the calldata offset (bits 16-27, XR_CD_SHIFT), so every admitted transferWithMemo with an odd calldata offset carried it one byte short; TL_XE=3 (TL_XE_SRC=1) wrote its TransferWithMemo log and bloom from the memo one byte early, and a full validator rejected the block. Admission keeps 0xffff00fb (XAD_FLKEEP, 6abe7071); every hot receipt encoder reads the memo through xe_seal.tl xsl_memo_at (the calldata inside the raw bytes, the selector 0x95777d59 at the offset), and x3_adm runs an admitted memo transfer hot only when it answers (else x3_prep walks it again) | overflow-width | test | xe_adm's driver: xad_refuse and XAD_FLKEEP keep odd and even offsets (codes 15, 16), and every pooled record keeps its offset (code 39); xe_seal's canary: a memo offset one byte short is refused (xsl_memo_at), never encoded; tests/xe/in.sh's hot transactions half transferWithMemo, imported by a full validator | bugrev/xe_adm_cd_bit |
 | fix(xe) unknown TL_XE mode, 2026-12-01 | src-tl/xe/xe_nb.tl xe_init took TL_XE as read (0 off, 1 X-M1, 2 shadow, 3 the hot segment, 4 with the sealer) and any other value fell through to whichever branch tested it last, so TL_XE=5 ran silently as some mode: the offline builder built its blocks and the validator started and ran them. xe_mode_env answers XE_MODE_BAD for anything above 4 after the line "xe: TL_XE=<n> is not a mode (0-4): refused"; the validator refuses before node_start (node_refuse, exit 2) and the builder after the genesis (xe_init 1, px_exit 60) | missing-validation | test | none at compile time: tests/node/xe_x3 (txg) wants the builder's refusal of TL_XE=5; tests/node/pipe_devnet's xe validators want exit 2 and the line | bugrev/xe_mode_unknown |
-| fix(xe) first proposal's hot segment, 2026-12-01 | src-tl/xe/xe_x3.tl x3_hot checked xe_mode before calling xe_init, and nothing else reads TL_XE before a validator's first import (xe_nb.tl xe_block_begin), so a validator process's first proposal saw xe_mode 0 and ran every transaction on the general path: a restarted TL_XE=3 validator's first block of 2,400 transactions ran x3_hot=0 with x3_why=- (no candidate looked at). x3_hot calls xe_init first | out-of-order-state | test | none at compile time: tests/node/pipe_devnet step 4 (SIGKILL and restart, GROUP=xe's xe_d3h) wants the restarted process's first proposal with transactions to run the hot segment (x3_hot > 0, or x3_why counting why not) | bugrev/x3_first_hot |
+| fix(xe) first proposal's hot segment, 2026-12-01 | src-tl/xe/xe_x3.tl x3_hot checked xe_mode before calling xe_init, and nothing else reads TL_XE before a validator's first import (xe_nb.tl xe_block_begin), so a validator process's first proposal saw xe_mode 0 and ran every transaction on the general path: a restarted TL_XE=3 validator's first block of 2,400 transactions ran x3_hot=0 with x3_why=- (no candidate looked at). x3_hot calls xe_init first | out-of-order-state | test | none at compile time: the xe first-proposal test calls x3_hot on one candidate before any import, and checks that the fallback counts it in x3_why rather than silently skipping the hot segment | bugrev/x3_first_hot |
 | fix(xe) stage process death, 2026-12-01 | src-tl/xe/xe_stage.tl xsg_wait_done slept on a laggard stage's done word with no check that the stage process was still there: a stage that exited left L, and any stage waiting on its output, in that wait for good. After each nap it polls the registered stage processes (xsg_alive, wait4 WNOHANG) and halts L (XSG_HALT), as xsg_wait_free and xe_pool's gather (xh_alive) do | resource-lifecycle | test | none at compile time: tests/conc xsg_stage_death and xsg_stage_death_seal (mc_xstage DIE: a stage process dies, a futex timeout allowed) expect L's crash with XSG_HALT; before, both ran past the depth bound | bugrev/xsg_dead_stage |
 | fix(xe) stage drops, 2026-12-01 | src-tl/xe/xe_stage.tl xsg_drop recorded a drop in two control words (the epoch dropped, the epoch it rolls back to), so a second drop overwrote the first: after 2 back to 1 and then 4 back to 3, epoch 2 read as live again, a stage applied it, xsg_wait_done waited on its results and xsg_wait_free no longer freed its slot early. Each drop marks every epoch it abandons (XSG_C_AB, one word per epoch mod 64) and xsg_dropped answers from the marks | stale-read | test | none at compile time: tests/conc xsg_drop2 and xsg_drop2_pb1 (mc_xstage DROP 2, two drops before the stages look) want each stage to keep exactly epochs 1, 3 and 5 (check 4) | bugrev/xsg_drop_marks |
 | fix(xe) shard pool stop over an unjoined block, 2026-12-01 | src-tl/xe/xe_topo.tl xn_stop posted the shard pool's stop command (xn_pool_stop) whatever the pool was doing: over a block L had posted and not joined, a shard that had not begun that block read the stop's generation in its place and halted (xn_epoch_begin, XN_HALT), and L could read the block's results before the shards wrote them. L records the generation it joined (xn_jgen) and xn_stop refuses (1, nothing stopped) while a posted block is not joined | out-of-order-state | test | none at compile time: tests/conc xn_pool_stop_nojoin and xn_pool_stop_nojoin_b2 (mc_xtopo NOJOIN 1: L stops right after posting its last block) want the stop refused, then joined and stopped (check 7) | bugrev/xn_stop_unjoined |
@@ -311,7 +465,8 @@ so an invalid block could flip to verified: 112). Beside the session,
 bugrev/fx_slot_kept puts back propose.tl's deferred overlay load keeping
 its block's slot index across calls (a slot dropped and reused meanwhile
 would take the child's write set for another block): pr_fx_ps is a
-@range(1) flag and the load finds the block by digest, so the index is 71.
+flag (the machine PrFxPs) and the load finds the block by digest, so the
+index is 261.
 
 ## Planted header timestamp bugs (no past bug)
 
@@ -379,10 +534,9 @@ poll that finds the child still running adopts its superblock anyway,
 before v2m_reap: 132) and bugrev/v2m_tt_clean_early (the TT pages' dirty
 flags cleared before the fork, so the child writes none of them: 132).
 
-The merge's other two edges and the datadir's open order (docs/TYPESTATE.md,
+The merge's other edge and the datadir's open order (docs/TYPESTATE.md,
 V2MJob's path properties and the open order's) have none either:
-bugrev/v2m_fork_ahead (the child forked before the root-ahead rounds are
-answered: 132), bugrev/v2g_adopt_first (the given export applied before the
+bugrev/v2g_adopt_first (the given export applied before the
 adoption: 132), bugrev/v2w_recover_unopened (the WAL replayed before
 v2_open read the superblock: 132), bugrev/d3c_open_unopened (the build
 child's reader slot reserved before the open: 132) and
@@ -562,7 +716,7 @@ A row the bug table above already has says so.
 | `004c3a01` fix(tl0c): generations count the wide forms' memory accesses | tl0c/gens.tl knew only store64/store8 as writes and load64/load8 as reads, so a helper zeroing protected data with vzero summarised as writing nothing (rule 151 passed) and a @pure_in function vcopy-ing into given memory passed rule 152. | checker unsound | 151/152: tests/gens reject_write_wide, reject_pure_wide | compiler: one intrinsic effect table (gn_st/gn_ld) required for every intrinsic, so a new intrinsic without declared effects does not compile | compiler |
 | `25c02c54` fix(node): block parts keep the next view's stream, timed from the view's start | net/bparts.tl kept one receive stream, so a leader streaming view v+1's block (a speculative build) while v was being notarized was aborted (BP_R_NEWER) or replaced v's, and a stream's timeout ran from its last part rather than from the view's start, so streams of a not-yet-entered view timed out; now two slots (current and next view), timed from the view's start. | out-of-order / wrong state | run-time tests: src-tl/tests/net_bparts.tl (183 cases), tests/node/tlnet/bp.sh | typestate: a stream slot keyed by view phase (Next / Current / Ended) with timers only in Current; aborting a stream for a view the node has not entered is a compile error | lifecycle |
 | `625a9b51` fix(disk3): the xe stager stops at a kid freed before its block; commits read only their own destroy notes | node/state_disk3_xe.tl's stager staged block num with key ids (kids) freed in an earlier block, which xe may reuse for another key once the watermark passes, so staging used another key's hashes; d3e_wipes read xw_kind of ring notes xe may have released and rescanned up to 65,536 old notes. | resource lifecycle (id reuse after free) | run-time assert exit 95 (xk_reusable) + canary 6 in src-tl/tests/d3xe_seam.tl / tests/node/state_disk3/xe.sh; wrapped list exit 77 | trusted-base: a kid is a region-scoped handle whose lifetime ends at its free block; staging block num requires @pre(!xk_freed_before(kid, num)) proven, and ring notes are readable only inside the committed range token | trusted-base |
-| `f4f76c41` feat(store): the record table's index hash takes a per-process seed (message body mentions fix) | store/v3_rt.tl v3t_ahash/v3t_shash was a fixed, unkeyed sum of key words times constants whose high bits reached only the sum's high bits, so keys differing only there clustered on a few dozen homes and a fill past V3T_MAXP halted (exit 95). | capacity (unkeyed hash clustering) | run-time: tests/store/v3_rt.sh bench mode 10 (high-bit keys) | node-specs/determinism: a hash used for open addressing must be keyed by a seed drawn before fork and pinned in tests (TL_V3_RT_SEED); a probe-limit halt needs a proven distribution bound | determinism |
+| `f4f76c41` feat(store): the record table's index hash takes a per-process seed (message body mentions fix) | store/v3_rt.tl v3t_ahash/v3t_shash was a fixed, unkeyed sum of key words times constants whose high bits reached only the sum's high bits, so keys differing only there clustered on a few dozen homes and a fill past V3T_MAXP halted (exit 95). | capacity (unkeyed hash clustering) | 216 (tl0c/det.tl: a @keyed function that names no key, keyed table or keyed function; bugrev/v3t_unkeyed_hash); run-time: tests/store/v3_rt.sh bench mode 10 (high-bit keys) | node-specs/determinism: a hash used for open addressing must be keyed by a seed drawn before fork and pinned in tests (TL_V3_RT_SEED); a probe-limit halt needs a proven distribution bound | determinism |
 | `8208c413` fix(xe): the front workers stage nothing until the head's gas table is set; TL_XE=3 legs in the intake tests | xe/xe_in.tl xin_pub_facts published the chain id to the front workers before the gas table (gp(GP_TX), gp(GP_TX_DATA_ZERO)) was set, so the first hot transactions were staged with only the expiring nonce's intrinsic gas (33,446 instead of ~55,000) and a full validator's import stopped at E_GAS_SUM. | use before set (init order) | refinement: refck_xein rejects it (@refines on xin_pub_facts and the intake steps; bugrev/xe_gas_table_early); run time: tests/xe/in.sh's TL_XE_SRC=1 TL_XE=3 TL_FULL_R3=1 arm | the gas table is a value only gas_set_fork makes: gp() (at least publishing its entries to other processes, xin_pub_facts) takes a GasTable token gas_set_fork returns, so a read before the head's first gas_set_fork does not compile; the run-time proxy today is gas_ver != 0 | lifecycle |
 | `056c82f3` fix(node): pl_qsel counts its quickselect rounds under its fuel | node/rpc_pool.tl pl_qsel ran its outer quickselect loop under a fixed fuel of 4096 while its rounds are bounded only by the candidate count (up to PL_N). (row above: fix(node) pool quickselect rounds, 2026-11-28) | unbounded cost | 65 (@total pl_qsel/pl_kswap: fuel may end before the condition is an unproven trap); bugrev/pool_qsel_rounds | already rejected: @total default-on for rpc_pool.tl | units |
 | `cfe867f9` fix(node): pl_intrinsic walks the access and authorization lists by their counts | node/rpc_pool.tl pl_intrinsic walked the access list and EIP-7702 authorization list under a fixed step budget of 4096, below the counts a pool-sized transaction can carry, so intrinsic gas was undercounted for long lists. (row above: fix(node) pool intrinsic gas, 2026-11-28) | unbounded cost | 65 (@total pl_intrinsic); bugrev/pool_al_fuel | already rejected: @total default-on; gas sums with wadd/wmul | units |
@@ -845,7 +999,12 @@ backfill marked Sent after storing a response: 262),
 bugrev/machine_vt_ds_reopen (vt_settle leaving the deferred block Open:
 262), bugrev/machine_x3_live_rekeep (x3v_hot keeping a cache already
 kept: 262), bugrev/machine_x3_jset_twice (xe_hot_put marking the journal
-twice: 262) and bugrev/machine_x3_arm_copy (x3_arm_on arming from a copy of
-x3_live: 261, since every X3Arm edge is legal as tl0c sees the code).
+twice: 262), bugrev/machine_x3_arm_copy (x3_arm_on arming from a copy of
+x3_live: 261, since every X3Arm edge is legal as tl0c sees the code) ,
+bugrev/machine_xsa_gos_reread (xsa_gos_on storing On straight from
+Unread: 262), bugrev/machine_xin_role_retake (xin_role_a taking the
+leader's role without its no-role-yet check: 262), and
+bugrev/machine_x3v_on_reread and bugrev/machine_x3v_lz_reread
+(x3v_enabled and xe_vfy_lazy storing On straight from Unread: 262).
 
 <!-- end: docs/BUGS.md; add new rows and sections above this line -->

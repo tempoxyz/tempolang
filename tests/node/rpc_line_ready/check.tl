@@ -25,12 +25,20 @@ fn rr_call(start: u64, scan: u64, n: u64, eof: u64, want: u64) -> u64 {
     ip = start;
     fol_scan = scan;
     in_len = n;
-    fol_eof = eof;
+    if eof == 1 {
+        fol_eof = FolEof.Ended;
+    } else {
+        fol_eof = FolEof.Open;
+    }
     rr_ck(rh_line_ready(), want);
     rr_ck(ip, start);
     rr_ck(fol_scan, scan);
     rr_ck(in_len, n);
-    rr_ck(fol_eof, eof);
+    let ended = 0;
+    if fol_eof == FolEof.Ended {
+        ended = 1;
+    }
+    rr_ck(ended, eof);
     return 0;
 }
 
