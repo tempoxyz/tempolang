@@ -465,7 +465,6 @@ const KC_MAXN = 4294967296;
     return c;
 }
 
-var kc_efh: u64;         // kc_efh_at() once kc_efh_once ran
 var kc_efh_ok: u64;      // 1 once kc_efh_once ran
 var kc_efhb: [u8; 33];   // keccak256([0xef]) (32), then the preimage byte
 
@@ -473,14 +472,13 @@ var kc_efhb: [u8; 33];   // keccak256([0xef]) (32), then the preimage byte
     return bufaddr(kc_efhb);
 }
 
-// kc_efh, hashed on first use.
+// keccak256([0xef]) into kc_efhb, hashed on first use.
 @total @once fn kc_efh_once() -> u64 {
     if kc_efh_ok == 0 {
         kc_efh_ok = 1;
         let h = kc_efh_at();
         store8(h + 32, 0xef);
         keccak256(h + 32, 1, h);
-        kc_efh = kc_efh_at();
     }
     return 0;
 }
@@ -496,8 +494,7 @@ var kc_efhb: [u8; 33];   // keccak256([0xef]) (32), then the preimage byte
             return 0;
         }
         kc_efh_once();
-        if kc_efh == 0 { exit(99); }   // kc_efh_once ran
-        return hd_eqs(kc_efh, tp_cmiss_at(i), 32);
+        return hd_eqs(kc_efh_at(), tp_cmiss_at(i), 32);   // hashed by kc_efh_once
     }
     if hd_iszero(tp_cc_ptr(i), 32) {
         return acct_code_len(i) == 0;

@@ -67,11 +67,10 @@ var np_outb: [u8; NP_OUTCAP];
     return bufaddr(np_outb);
 }
 
-@halts("unreviewed") @span(return, NP_OUTCAP) fn np_o() -> u64 {
-    if np_out == 0 {
-        rt_fatal(98);                   // used before np_init: halt, never a read near address 0
-    }
-    return np_out;
+// np_outb itself (np_init points np_out at it): a static buffer, so there is
+// no state in which it is missing.
+@total @span(return, NP_OUTCAP) fn np_o() -> u64 {
+    return np_outb_at();
 }
 
 var np_env: u64;
