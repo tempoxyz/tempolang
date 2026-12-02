@@ -29,7 +29,11 @@
 // registers it used and jumps to _start (the code's first byte). Every
 // address and every code byte before the stub stay as they were. If the
 // mapping fails (or lands anywhere else) it writes elf_lz_msg to stderr and
-// exits 125. Smaller programs are written exactly as before.
+// exits 113 (not 125, which git bisect run reads as skip and timeout(1) uses
+// for itself). The kernel puts start_brk just past the shortened PT_LOAD,
+// inside the mapped range: no brk VMA exists at exec, so the mapping does
+// not collide, and the runtime never calls brk(2), but a brk would fail.
+// Smaller programs are written exactly as before.
 
 const ELF_HDR = 176;
 const ELF_TEXT_BASE = 0x400000;
@@ -108,7 +112,7 @@ fn elf_round(x: u64, m: u64) -> u64 {
 // PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE |
 // MAP_FIXED_NOREPLACE, -1, 0); on that address, zero the registers it used
 // and jmp to the code's first byte; otherwise write(2, message) and
-// exit(125). ELF_STUB bytes of code, then the message and a newline.
+// exit(113). ELF_STUB bytes of code, then the message and a newline.
 fn elf_stub(keep: u64, lazy: u64) -> u64 {
     if keep > ELF_DATA_CAP || elf_code_len > ELF_CODE_CAP {
         rt_fatal(1);
@@ -172,10 +176,10 @@ fn elf_stub(keep: u64, lazy: u64) -> u64 {
     elf_u32(ELF_LZ_MSGN + 1);
     elf_u8(0x0f);
     elf_u8(0x05);
-    elf_u8(0xb8);                       // mov eax, 60 (exit); mov edi, 125; syscall
+    elf_u8(0xb8);                       // mov eax, 60 (exit); mov edi, 113; syscall
     elf_u32(60);
     elf_u8(0xbf);
-    elf_u32(125);
+    elf_u32(113);
     elf_u8(0x0f);
     elf_u8(0x05);
     let i = 0;

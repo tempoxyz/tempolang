@@ -2,7 +2,7 @@ name: Seed update (temporary)
 
 # Temporary, removed before merge: rebuilds seed/tlc to a fixed point
 # (scripts/bootstrap.sh --update) after src-tl/elf.tl's change and commits
-# it to this branch, checking it against the expected sha256.
+# it to this branch (bootstrap's fixed-point check must pass first).
 
 "on":
   pull_request:
@@ -32,14 +32,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
-          WANT: 8d4ffec21597b6ceab49ab406e96018f4f880a4c02de65bef08a9ea47abd4b24
         run: |
           set -eu
           sh scripts/bootstrap.sh --update
           sh scripts/bootstrap.sh
           got=$(sha256sum seed/tlc | cut -d' ' -f1)
-          echo "seed/tlc sha256 $got, want $WANT"
-          [ "$got" = "$WANT" ]
+          echo "seed/tlc sha256 $got"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add seed/tlc seed/SHA256
