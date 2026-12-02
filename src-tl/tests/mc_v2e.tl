@@ -88,6 +88,7 @@ var v2l_rd_dummy: u64;
 @trusted("mc harness: stub") fn v2l_getpid() -> u64 { return mc_me; }
 @trusted("mc harness: stub") fn v2l_view_below(n: u64, lim: u64) -> u64 { return n; }
 @trusted("mc harness: stub") fn v2l_view_set(n: u64, fin: u64) -> u64 { return 0; }
+@trusted("mc harness: stub (TL_V2_RDCH is off: whether the pin held is never asked)") fn v2rc_pin_was(w: u64, rg: u64) -> u64 { return 0; }
 // the view under its seqlock: its sequence and its generation (word 1)
 @trusted("mc harness: the view's seqlock word") fn v2l_view_seq() -> u64 { return mc_hld(vx_view); }
 @trusted("mc harness: the view's words") fn v2l_view_word(i: u64) -> u64 {
