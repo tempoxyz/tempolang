@@ -65,7 +65,9 @@
 #              blocks, x4_blk > 0) or xe_d3 (xe over disk3: built STATE_FILES=xe
 #              XE_COLD=disk3, run as disk3 with TL_XE=1 and TL_SPLITVAL=0,
 #              docs/engine/state_iface.md section 7; its XP lines must show
-#              the kernel ran, xe_tx > 0): VAL's backend (a bundle with
+#              the kernel ran, xe_tx > 0; with TL_XE_TXRH=1 or 2 in
+#              VAL_ENV, that xe_seal.tl's helper answered transactions
+#              roots, txrh > 0): VAL's backend (a bundle with
 #              bin/DATADIR_V2 is disk3; disk2 is retired)
 #   T15        1: every fork the genesis leaves unscheduled at time 0 (T14,
 #              T15), as scripts/storage/load.sh's chain (default 0)
@@ -221,6 +223,8 @@ XE_X4=0
 XE_VAL=0
 case $VAL_STATE in xe|xe_r3|xe_d3) XE_VAL=1 ;; esac
 [ "$VAL_STATE" = xe_r3 ] && echo " $VAL_ENV " | grep -q ' TL_XE=4 ' && XE_X4=1
+XE_TXRH=0
+[ "$XE_VAL" = 1 ] && echo " $VAL_ENV " | grep -q ' TL_XE_TXRH=[12] ' && XE_TXRH=1
 case $VAL_STATE in xe|xe_r3) VAL_STATE=full ;; esac
 # xe over disk3 runs on disk3's datadir v2, its kernel on (TL_XE=1) and its
 # mempool in the consensus process (TL_SPLITVAL=0: xe's v0 feed takes the
@@ -547,6 +551,16 @@ xe_check() {
     local zb
     zb=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) if ($i ~ /^x4_blk=/ && substr($i, 8) + 0 > m) m = substr($i, 8) + 0 } END { print m + 0 }' "$W/$1.out")
     [ "$zb" -gt 0 ] && ok "$1: TL_XE=4's sealer sealed $zb blocks" || bad "$1: TL_XE=4's sealer sealed no block (x4_blk 0)"
+  fi
+  # TL_XE_TXRH=1 or 2 (src-tl/xe/xe_pipe.tl): xe_seal.tl's helper must have
+  # answered blocks' transactions roots (txrh, cumulative; with 2 each one
+  # compared with L's, exit 75 on a difference), or the root could stay on
+  # L unseen
+  if [ "$XE_TXRH" = 1 ]; then
+    local th tl
+    th=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) if ($i ~ /^txrh=/ && substr($i, 6) + 0 > m) m = substr($i, 6) + 0 } END { print m + 0 }' "$W/$1.out")
+    tl=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) if ($i ~ /^txrh_l=/ && substr($i, 8) + 0 > m) m = substr($i, 8) + 0 } END { print m + 0 }' "$W/$1.out")
+    [ "$th" -gt 0 ] && ok "$1: TL_XE_TXRH's helper answered $th blocks' transactions roots ($tl rooted on L)" || bad "$1: TL_XE_TXRH's helper answered no transactions root (txrh 0, $tl rooted on L)"
   fi
 }
 # keep_fail_check <name>: with KEEP_FAIL=h, the failed append of block h
