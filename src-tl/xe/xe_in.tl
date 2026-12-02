@@ -2253,7 +2253,9 @@ fn xin_apub() -> u64 {
 // the leader, admission's ready refs moved onto the leader's queue and the
 // finalized ones sent back (xe_src_adm.tl xsa_pump, each A ref's sender's
 // balance refreshed first), the stats line. What it did.
+var xin_lstep_ms: u64;          // wip (IFACE): the clock at the last xin_lstep
 @run(report) fn xin_lstep() -> u64 {
+    xin_lstep_ms = imp_now_ms();
     if xin_popd == 0 {
         xin_popd = 1;
         xin_pop_tables();

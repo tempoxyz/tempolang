@@ -636,6 +636,9 @@ fn xpp_expired(r: u64, ts_ms: Millis) -> u64 {
 @budget(stage=xe_select, us_tx=0.3, ratchet=5.0, field=P.merge_us, per=P.t)
 fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     let t0 = imp_now_us();
+    xn_wsel = wadd(xn_wsel, 1);
+    xn_wq0 = wadd(xn_wq0, xsa_feed());
+    xn_wgap = wadd(xn_wgap, wsub(imp_now_ms(), xin_lstep_ms));
     let cap = PR_MAXTX;
     xpp_selcap = 0;
     if vt_build_ms > 0 && xpp_xns > 0 {

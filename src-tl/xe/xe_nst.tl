@@ -341,3 +341,14 @@ fn xn_root_early() -> u64 {
 @total fn xn_block_close(num: BlockNum, ok: u64) -> u64 {
     return 0;
 }
+
+// wip (IFACE x3_imp profile): disk3's counters' line; none in memory.
+fn xn_ifp() -> u64 {
+    return 0;
+}
+
+// wip (IFACE): xe_pipe.tl's selection counters (selections, ready refs at
+// the start, ms since the last xin_lstep), summed
+var xn_wsel: u64;
+var xn_wq0: u64;
+var xn_wgap: u64;
