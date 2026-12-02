@@ -946,6 +946,43 @@ var vd_fcan: u64;               // canary 48: NODE hashes wrong, 49: counts wron
 var vd_fwords: [u8; 80] = "v2_dst flat installs=| checks=| taken=| dropped=| full=|";
 var vd_jwords: [u8; 48] = "v2_dst join joins=| edge=| fs_chunks=|";
 var vd_fawords: [u8; 32] = "v2_dst fadv given=| refused=|";
+var vd_luwords: [u8; 64] = "v2_dst v2lu| drops=| miss=| us=| wsearch=| checks=|";
+var vd_lurd: [u8; 8] = " reader";
+
+// "v2_dst v2lu drops= miss= us= wsearch= checks=" (TL_V2LU_KEEP, store/
+// v2_delta.tl v2lu_stat 4-8): the drops this process's union took in
+// place, carries a view did not match, their time, the wipe bits searched
+// for in the layers, and the compares with a rebuilt union (TL_V2LU_KEEP=2);
+// "v2_dst v2lu reader drops= ..." from an advancing reader (rd 1).
+fn vd_lu_line(rd: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while i < 64 && vd_luwords[i] != '|' fuel 64 {
+        put(vd_luwords[i]);
+        i = i + 1;
+    }
+    i = i + 1;
+    if rd == 1 {
+        let j = 0;
+        while j < 7 fuel 7 {
+            put(vd_lurd[j]);
+            j = j + 1;
+        }
+    }
+    while k < 5 fuel 5 {
+        while i < 64 && vd_luwords[i] != '|' && vd_luwords[i] != 0 fuel 64 {
+            put(vd_luwords[i]);
+            i = i + 1;
+        }
+        if i < 64 {
+            i = i + 1;
+        }
+        put_num(v2lu_stat(k + 4));
+        k = k + 1;
+    }
+    put(10);
+    return 0;
+}
 
 // "v2_dst fadv given= refused=" (TL_V2_FADV=1, store/v2.tl v2_fadv_stat):
 // this process's readahead advices on the datadir file, and those the
@@ -1435,6 +1472,10 @@ fn vd_reader_adv(slot: u64, ppid: u64) -> u64 {
     }
     store64(vd_digb() + 40000 + 8 * (slot % 64), pc);
     vd_rdch_line(gens);
+    if v2lu_keep() != 0 {
+        vd_lu_line(1);
+        flush();
+    }
     if v2rc_stat(9) != 0 {
         // TL_V2_RDCH=2 found a kept chunk unlike its page
         bad = 1;
@@ -4540,6 +4581,9 @@ fn main() -> u64 {
     }
     if v2_fadv_on() == 1 {
         vd_fadv_line();
+    }
+    if v2lu_keep() != 0 {
+        vd_lu_line(0);
     }
     vd_word(0);
     put(vd_mode);

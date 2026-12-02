@@ -103,7 +103,9 @@ var v2l_canary: u64;              // 1: v2l_leaves merges the layers one by one;
                                   // 2: the union forgets wipes (must be caught);
                                   // 4: a non-owner's empty view pins its own stale
                                   // next id; 5: a reclaim bound below the freed
-                                  // id is taken (4 and 5 must be caught)
+                                  // id is taken (4 and 5 must be caught); 6: a
+                                  // kept union (TL_V2LU_KEEP) keeps the dropped
+                                  // layers' wipes (must be caught)
 var v2l_hits: u64;
 var v2l_veiled: u64;              // 1: the top layer is hidden (v2l_veil)
 var v2l_rscan: u64;               // 1: a reader that keeps no union (v2l_rd_scan)
@@ -413,6 +415,12 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
         v2lu_stale = 1;
         return 0;
     }
+    // a reader that just loaded the adopted generation (v2_rd_load): the
+    // union it held, less the layers now on its pages (TL_V2LU_KEEP)
+    let took = 0;
+    if v2l_n == 0 && v2lu_cn != 0 && v2lu_take(n) == 0 {
+        took = 1;
+    }
     let ext = 0;
     if n >= v2l_n && v2l_n <= V2L_LCAP && v2lu_stale == 0 {
         ext = 1;
@@ -437,6 +445,9 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
             a = a + 1;
         }
         v2l_vadds = wadd(v2l_vadds, 1);
+        if took == 1 && v2lu_keep() == 2 {
+            v2lu_kcheck();
+        }
         return 0;
     }
     let l = 0;
@@ -862,6 +873,13 @@ fn v2l_drop(k: u64) -> u64 {
     v2l_fin = v2l_fin - k;
     v2l_publish();
     v2l_reclaim();
+    if v2lu_keep() != 0 && v2lu_ready == 1 && v2lu_stale == 0 && v2l_veiled == 0 {
+        v2lu_drop(k);
+        if v2lu_keep() == 2 {
+            v2lu_kcheck();
+        }
+        return 0;
+    }
     return v2lu_rebuild();
 }
 
@@ -1813,6 +1831,7 @@ fn v2lu_cp(sb: u64, si: u64, db: u64, di: u64, n: u64) -> u64 {
 // not one comparison per union entry, as the old two-way merge did).
 fn v2lu_add(l: u64) -> u64 {
     v2lu_init();
+    v2lu_cn = 0;
     if l >= V2L_LCAP {
         return v2l_halt(V2L_HALT);
     }
@@ -1931,6 +1950,264 @@ fn v2lu_rebuild() -> u64 {
     return 0;
 }
 
+// --- the union kept across a drop (TL_V2LU_KEEP, default 0) --------------------
+// A drop of the oldest k layers (an adoption put them on the pages: the
+// owner's v2l_drop, and a reader's view of the adopted generation) rebuilt
+// the union from every layer left, which on a busy chain's few dozen
+// layers took 600-1,050 ms in a reader at each adoption. The union over
+// the layers left is the one held less the dropped layers' references: a
+// key whose newest entry is in a dropped layer has none in a kept one (the
+// dropped are the oldest), a kept entry's wipe bit is set by a wipe in its
+// own layer or a kept one below it (a dropped layer's wipe is on the pages
+// now), and a slot kept is kept the same (a wipe that hid one is in a layer
+// above it). So with TL_V2LU_KEEP=1 the drop filters the union in place,
+// renumbering the kept layers' references; a reader carries its union
+// across v2_rd_load's reset (v2lu_carry) and takes it at its next view
+// when that view's layers are the ones it held less the oldest k, then
+// appended ones (v2lu_take; anything else rebuilds, as before).
+// TL_V2LU_KEEP=2 also compares each kept union with one rebuilt from every
+// layer and halts (75) on a difference.
+
+var v2lu_kmode: u64;              // TL_V2LU_KEEP + 1 once read (0: not read)
+var v2lu_cn: u64;                 // the carry: 1 + the layers its union was over (0: none)
+var v2lu_cids: [u64; 4096];       // their ids
+var v2lu_cna: u64;
+var v2lu_cns: u64;
+@range(2) var v2lu_cac: u64;
+@range(2) var v2lu_csc: u64;
+var v2lu_cka: u64;                // TL_V2LU_KEEP=2: the kept union's copy (V2LU_B)
+var v2lu_cks: u64;
+var v2lu_kdrops: u64;
+var v2lu_kmiss: u64;
+var v2lu_kns: u64;
+var v2lu_kws: u64;
+var v2lu_kchecks: u64;
+
+// TL_V2LU_KEEP (0, 1 or 2; read once, inherited by forks).
+fn v2lu_keep() -> u64 {
+    if v2lu_kmode == 0 {
+        v2lu_kmode = wadd(v2r_envv(9, 0, 0, 2), 1);
+    }
+    return wsub(v2lu_kmode, 1);
+}
+
+// In a reader about to load the generation the node adopted (store/v2.tl
+// v2_rd_load, before its reset): the union and the layers it is over,
+// kept for its next view. A reader with no layers by now (a load that
+// failed) keeps the carry it made before.
+fn v2lu_carry() -> u64 {
+    if v2l_mine() == 1 || v2l_rscan == 1 || v2l_n == 0 || v2lu_keep() == 0 {
+        return 0;
+    }
+    v2lu_cn = 0;
+    if v2lu_ready == 0 || v2lu_stale == 1 || v2l_veiled == 1 || v2l_n > V2L_LCAP {
+        return 0;
+    }
+    let l = 0;
+    while l < v2l_n && l < V2L_LCAP fuel V2L_LCAP {
+        v2lu_cids[l] = v2l_id(l);
+        l = l + 1;
+    }
+    v2lu_cna = v2lu_na;
+    v2lu_cns = v2lu_ns;
+    v2lu_cac = 0;
+    if v2lu_ac == 1 {
+        v2lu_cac = 1;
+    }
+    v2lu_csc = 0;
+    if v2lu_sc == 1 {
+        v2lu_csc = 1;
+    }
+    v2lu_cn = wadd(v2l_n, 1);
+    return 0;
+}
+
+// A reader's view of n layers (the control page's ids) right after its
+// reset: when they start with the carry's layers less its oldest k, those
+// are this process's layers again (v2l_n of them) with the carried union
+// less the k (v2lu_drop); the caller appends the rest. 0, or 1 (nothing
+// taken: the union is built again from every layer).
+fn v2lu_take(n: u64) -> u64 {
+    let cn = wsub(v2lu_cn, 1);
+    if v2lu_cn == 0 {
+        return 1;
+    }
+    v2lu_cn = 0;
+    if cn == 0 || cn > V2L_LCAP || n == 0 || n > V2L_LCAP || v2l_n != 0 {
+        return 1;
+    }
+    let f = v2l_cr(V2L_IDS);
+    let k = 0;
+    while k < cn && k < V2L_LCAP && v2lu_cids[k] != f fuel V2L_LCAP {
+        k = k + 1;
+    }
+    if k >= cn || wsub(cn, k) > n {
+        v2lu_kmiss = wadd(v2lu_kmiss, 1);
+        return 1;
+    }
+    let m = wsub(cn, k);
+    if m > V2L_LCAP {
+        return 1;
+    }
+    let i = 0;
+    while i < m && i < V2L_LCAP fuel V2L_LCAP {
+        let q = wadd(k, i);
+        if q >= V2L_LCAP {
+            return 1;
+        }
+        if v2lu_cids[q] != v2l_cr(V2L_IDS + 8 * i) {
+            v2lu_kmiss = wadd(v2lu_kmiss, 1);
+            return 1;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < m && i < V2L_LCAP fuel V2L_LCAP {
+        v2l_set_id(i, v2l_cr(V2L_IDS + 8 * i));
+        i = i + 1;
+    }
+    v2l_n = m;
+    if v2lu_cna > V2LU_CAP || v2lu_cns > V2LU_CAP {
+        return v2l_halt(V2L_HALT + 1);
+    }
+    v2lu_na = v2lu_cna;
+    v2lu_ns = v2lu_cns;
+    v2lu_ac = 0;
+    if v2lu_cac == 1 {
+        v2lu_ac = 1;
+    }
+    v2lu_sc = 0;
+    if v2lu_csc == 1 {
+        v2lu_sc = 1;
+    }
+    v2lu_stale = 0;
+    v2lu_drop(k);
+    return 0;
+}
+
+// The union, over the layers it was built from, less the oldest k of them
+// (this process's layers are the rest by now, moved down by k): their
+// references filtered out in place, the rest renumbered, and each kept
+// account's wipe bit worked out again (v2lu_wbit).
+fn v2lu_drop(k: u64) -> u64 {
+    let t0 = v2r_ns();
+    let a = v2lu_ac;
+    let x = 0;
+    let y = 0;
+    while x < v2lu_na && x < V2LU_CAP fuel V2LU_CAP {
+        let r = v2lu_rd(a, x);
+        let l = (r >> 32) & 0xFFFF;
+        if l >= k {
+            let nl = l - k;
+            let j = r & 0xFFFFFFFF;
+            let w = r & V2LU_W;
+            if w != 0 && v2l_canary != 6 {
+                w = v2lu_wbit(nl, j);
+            }
+            v2lu_wr(a, y, (nl << 32) | j | w);
+            y = wadd(y, 1);
+        }
+        x = x + 1;
+    }
+    if y > V2LU_CAP {
+        return v2l_halt(V2L_HALT + 1);
+    }
+    v2lu_na = y;
+    let sb = 2 + v2lu_sc;
+    x = 0;
+    y = 0;
+    while x < v2lu_ns && x < V2LU_CAP fuel V2LU_CAP {
+        let r = v2lu_rd(sb, x);
+        let l = (r >> 32) & 0xFFFF;
+        if l >= k {
+            v2lu_wr(sb, y, ((l - k) << 32) | (r & 0xFFFFFFFF));
+            y = wadd(y, 1);
+        }
+        x = x + 1;
+    }
+    if y > V2LU_CAP {
+        return v2l_halt(V2L_HALT + 1);
+    }
+    v2lu_ns = y;
+    v2lu_kdrops = wadd(v2lu_kdrops, 1);
+    v2lu_kns = wadd(v2lu_kns, wsub(v2r_ns(), t0));
+    return 0;
+}
+
+// The wipe bit of account entry j of layer l: set when it, or the same
+// account in a layer below it, wiped the owner (v2lu_add's, over the
+// layers this process holds).
+fn v2lu_wbit(l: u64, j: u64) -> u64 {
+    if l >= V2L_LCAP {
+        return v2l_halt(V2L_HALT);
+    }
+    if v2l_canary == 2 {
+        return 0;
+    }
+    let e = v2l_ae(l, j);
+    if (pf_r64(e, V2L_AE, 208) & V2_OP_WIPE) != 0 {
+        return V2LU_W;
+    }
+    v2lu_kws = wadd(v2lu_kws, 1);
+    let key = mpt_sl(e, V2L_AE, 0, 32);
+    let m = l;
+    while m > 0 fuel V2L_LCAP {
+        m = m - 1;
+        let q = v2l_afind(m, key);
+        if q != V2_NONE && (pf_r64(v2l_ae(m, q), V2L_AE, 208) & V2_OP_WIPE) != 0 {
+            return V2LU_W;
+        }
+    }
+    return 0;
+}
+
+// TL_V2LU_KEEP=2's copy of the kept union (two V2LU_B arrays), mapped once.
+var v2lu_kready: u64;
+@once fn v2lu_kinit() -> u64 {
+    if v2lu_kready == 1 {
+        return 0;
+    }
+    v2lu_cka = mpt_block(V2LU_B, 1);
+    v2lu_cks = mpt_block(V2LU_B, 1);
+    v2lu_kready = 1;
+    return 0;
+}
+
+// TL_V2LU_KEEP=2: the kept union against one built again from every
+// layer, reference for reference; a difference halts (75). The rebuilt
+// one is the union after.
+fn v2lu_kcheck() -> u64 {
+    v2lu_init();
+    v2lu_kinit();
+    let na = v2lu_na;
+    let ns = v2lu_ns;
+    if na > V2LU_CAP || ns > V2LU_CAP || v2lu_cka == 0 || v2lu_cks == 0 {
+        return v2l_halt(V2L_HALT + 1);
+    }
+    rlp_copy_from(mpt_sl(v2lu_cka, V2LU_B, 0, V2LU_B), V2LU_B, 0, v2lu_base(v2lu_ac), V2LU_B, 0, wmul(na, 8));
+    rlp_copy_from(mpt_sl(v2lu_cks, V2LU_B, 0, V2LU_B), V2LU_B, 0, v2lu_base(2 + v2lu_sc), V2LU_B, 0, wmul(ns, 8));
+    v2lu_rebuild();
+    if v2lu_na != na || v2lu_ns != ns {
+        return v2l_halt(75);
+    }
+    let i = 0;
+    while i < na && i < V2LU_CAP fuel V2LU_CAP {
+        if pf_r64(v2lu_cka, V2LU_B, 8 * i) != v2lu_rd(v2lu_ac, i) {
+            return v2l_halt(75);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < ns && i < V2LU_CAP fuel V2LU_CAP {
+        if pf_r64(v2lu_cks, V2LU_B, 8 * i) != v2lu_rd(2 + v2lu_sc, i) {
+            return v2l_halt(75);
+        }
+        i = i + 1;
+    }
+    v2lu_kchecks = wadd(v2lu_kchecks, 1);
+    return 0;
+}
+
 // The union's account position of haddr hk, or V2_NONE.
 @span(hk, 32) fn v2lu_afind(hk: u64) -> u64 {
     v2lu_fresh();
@@ -2000,7 +2277,10 @@ fn v2lu_rebuild() -> u64 {
     return 0;
 }
 
-// Counters: 0 merges into the union, 1 rebuilds, 2 accounts, 3 slots.
+// Counters: 0 merges into the union, 1 rebuilds, 2 accounts, 3 slots;
+// TL_V2LU_KEEP's 4 drops it took in place, 5 carries a view did not match,
+// 6 their time (us), 7 wipe bits searched for in the layers, 8 compares
+// with a rebuild (TL_V2LU_KEEP=2), 9 1 when on.
 @total fn v2lu_stat(i: u64) -> u64 {
     if i == 0 {
         return v2lu_adds;
@@ -2011,7 +2291,28 @@ fn v2lu_rebuild() -> u64 {
     if i == 2 {
         return v2lu_na;
     }
-    return v2lu_ns;
+    if i == 3 {
+        return v2lu_ns;
+    }
+    if i == 4 {
+        return v2lu_kdrops;
+    }
+    if i == 5 {
+        return v2lu_kmiss;
+    }
+    if i == 6 {
+        return v2lu_kns / 1000;
+    }
+    if i == 7 {
+        return v2lu_kws;
+    }
+    if i == 8 {
+        return v2lu_kchecks;
+    }
+    if v2lu_kmode >= 2 {
+        return 1;
+    }
+    return 0;
 }
 
 unitless v2l_off "a switch (1: reads see the pages only), not an offset";

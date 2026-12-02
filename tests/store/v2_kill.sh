@@ -32,7 +32,14 @@
 #     The same readers again with TL_V2_RDCH=1 and 2 (store/v2.tl: an
 #     advance reads again only the index chunks the merges rewrote; 2
 #     compares every kept chunk with its page), alike; canary 7 (v2_canary
-#     7: a changed chunk kept as it was) must fail.
+#     7: a changed chunk kept as it was) must fail. And again with
+#     TL_V2LU_KEEP=1 and 2 (store/v2_delta.tl: an adoption filters the
+#     layers' union in place, in the node and in each advancing reader,
+#     instead of building it again; 2 compares each kept union with a
+#     rebuilt one and halts, exit 75, on a difference): every run passes,
+#     the node and the readers keep unions (drops= above 0), and with 2
+#     every drop is compared; canary 26 (v2l_canary 6: the kept union keeps
+#     the dropped layers' wipes) must halt with exit 75 under 2.
 #  4. The adoption canaries (v2w_canary 5, 6 as 15, 16: reader epochs
 #     ignored; TT page ids kept from the fork): each must fail at some seed
 #     of up to 12.
@@ -191,6 +198,40 @@ while [ $s -le 12 ] && [ $caught = 0 ]; do
     s=$((s + 1))
 done
 if [ $caught = 0 ]; then echo "v2_kill canary 7 (TL_V2_RDCH=1) NOT caught in 12 seeds"; fail=1; else echo "v2_kill canary 7 (TL_V2_RDCH=1) caught (seed $caught)"; fi
+# the union kept across adoptions (TL_V2LU_KEEP=1, and 2: each kept union
+# compared with a rebuilt one, exit 75 on a difference)
+for e in 1 2; do
+    s=1; nd=0; rd=0; nc=0
+    while [ $s -le $SEEDS ]; do
+        for b in 2 4; do
+            rm -f "$T/f.v2" "$T/f.v2.wal"
+            out=$(env TL_V2LU_KEEP=$e "$T/v2k" D $s 150 $b 1 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
+            last=$(echo "$out" | tail -n 1)
+            case "$last" in
+                *" fail=0") [ $rc -eq 0 ] || { echo "v2_kill FAIL D TL_V2LU_KEEP=$e seed $s bucket $b rc=$rc: $last"; fail=1; } ;;
+                *) echo "v2_kill FAIL D TL_V2LU_KEEP=$e seed $s bucket $b rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+            esac
+            v=$(echo "$out" | sed -n 's/^v2_dst v2lu drops=\([0-9]*\) .* checks=\([0-9]*\)$/\1 \2/p' | tail -n 1)
+            set -- ${v:-0 0}
+            nd=$((nd + $1)); nc=$((nc + $2))
+            [ $e = 2 ] && [ "$1" != "$2" ] && { echo "v2_kill FAIL D TL_V2LU_KEEP=2 seed $s bucket $b: the node compared $2 of $1 kept unions"; fail=1; }
+            for x in $(echo "$out" | sed -n 's/^v2_dst v2lu reader drops=\([0-9]*\) .*/\1/p'); do rd=$((rd + x)); done
+        done
+        s=$((s + 1))
+    done
+    echo "v2_kill file D TL_V2LU_KEEP=$e: node drops=$nd checks=$nc reader drops=$rd; $(echo "$out" | grep '^v2_dst v2lu reader' | tail -n 1)"
+    [ "$SEEDS" -eq 0 ] || { [ $nd -gt 0 ] && [ $rd -gt 0 ]; } || { echo "v2_kill FAIL TL_V2LU_KEEP=$e: no union kept in the node or a reader"; fail=1; }
+done
+s=1; caught=0; code=0
+while [ $s -le 12 ] && [ $caught = 0 ]; do
+    rm -f "$T/f.v2" "$T/f.v2.wal"
+    out=$(env TL_V2LU_KEEP=2 "$T/v2k" D $s 150 2 1 26 1 0 0 "$T/f.v2" 2>&1); rc=$?
+    case "$(echo "$out" | tail -n 1)" in *" fail=0") [ $rc -eq 0 ] || { caught=$s; code=$rc; } ;; *) caught=$s; code=$rc ;; esac
+    s=$((s + 1))
+done
+if [ $caught = 0 ]; then echo "v2_kill canary 26 (TL_V2LU_KEEP=2) NOT caught in 12 seeds"; fail=1
+elif [ $code != 75 ]; then echo "v2_kill canary 26 (TL_V2LU_KEEP=2) caught (seed $caught) with exit $code, not 75"; fail=1
+else echo "v2_kill canary 26 (TL_V2LU_KEEP=2) caught (seed $caught, exit 75)"; fi
 for c in 15 16 23 30; do
     s=1; caught=0
     while [ $s -le 12 ] && [ $caught = 0 ]; do
