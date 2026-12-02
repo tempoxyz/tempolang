@@ -1,0 +1,11 @@
+# v2l_repro (src-tl/tests/v2l_repro.tl; tests/store/v2l_repro.sh runs the
+# same): datadir v2's delta-layer reclaim with the layers' owner in another
+# process. Arguments: MODE DATADIR CANARY. Mode 1: a non-owner whose view
+# holds no layer reserves a reader slot; mode 2: a stale pin after a
+# preemption. Both must leave every live layer whole (exit 0). The canaries
+# put the fix back: v2l_canary 4 (the private next id) halts in the stager
+# check (19), 5 (a reclaim bound below the freed id taken) in v2_merge (115).
+1 $B/v2l_m1.v2 0
+2 $B/v2l_m2.v2 0
+!19 1 $B/v2l_c4.v2 4
+!115 2 $B/v2l_c5.v2 5

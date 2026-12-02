@@ -549,10 +549,17 @@ vs_done_two voter 2 2 1 2 1 0 0 1 0 3
 !race vs_pubfirst voter_m_pubfirst 1 1 1 1 2
 !race vs_doneearly voter_m_doneearly 1 1 1 1 2 0 0 0 0 3
 
-# v2_delta / v2_merge reclaim & reader pin/advance (src-tl/tests/mc_v2l.tl):
+# v2_delta / v2_merge x86-TSO Dekker fence pairs (src-tl/tests/mc_v2l.tl;
+# settle-to-0 / stale-pin coverage lives in mc_pin below):
 #   MODE PB RUNS TOUT SW SHOW
-v2l_settle_reserve v2l 4 0 2 5000 0 0 40
-v2l_advance_race v2l 4 1 2 5000 0 0 40
+#   MODE 0: v2e_advance_lim vs v2l_reclaim (v2_delta.tl:320 + v2_merge.tl:574)
+#   MODE 1: v2e_advance_gen vs v2l_publish + v2e_min (v2_merge.tl:620)
+# Planted mutants remove each of the three mfence() calls individually.
+v2l_advance_race v2l 4 0 2 5000 0 0 40
+v2l_advance_gen_race v2l 4 1 2 5000 0 0 40
+!assert v2l_m_reclaim_nofence v2l_m_reclaim_nf 4 0 2 5000 0 0 40
+!assert v2l_m_advance_nofence v2l_m_advance_nf 4 0 2 5000 0 0 40
+!assert v2l_m_advgen_nofence v2l_m_advgen_nf 4 1 2 5000 0 0 40
 
 # v2's reader pins (src-tl/tests/mc_pin.tl over the real v2e_* epoch table,
 # v2m_free, the delta layers' pins, view and ring reclaim and the forked
