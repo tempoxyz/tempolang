@@ -46,7 +46,7 @@ var tp_millis: u64;       // header timestamp_millis_part (0..999)
 @range(140737488355328) var tp_t: u64;            // scratch words tp_t + 32k, k < 16
 @range(140737488355328) var tp_env: u64;          // TPE record handed to the precompile seams
 var tp_env_ext: u64;      // nonzero: a caller-owned env record (node adapter)
-@range(140737488355328) var tp_cred: u64;         // STORAGE_CREDITS_ADDRESS 0x1060..00 as a word
+@span(32) @range(140737488355328) var tp_cred: u64;         // STORAGE_CREDITS_ADDRESS 0x1060..00 as a word
 var tp_reg: [u8; SX_MAXA];  // configurable-account registration per account slot (SX_MAXA)
 @range(140737488355328) var tp_cc: u64;           // 32 * SX_MAXA: the slot's TIP-1108 config commitment as loaded (node build)
 var tp_ccd: [u8; SX_MAXA];  // the slot's commitment was written (tp_cc_set) since it was loaded or written back
@@ -127,6 +127,21 @@ const TP_ENVB = 288;        // 32 * ENV_N: evm.tl ev_env
     return c;
 }
 
+// STORAGE_CREDITS_ADDRESS's word, allocated once (tp_cred's only
+// assignment): tp_init makes it, and tp_credp on first use.
+@once fn tp_cred_map() -> u64 {
+    if tp_cred == 0 {
+        tp_cred = rt_alloc(32);
+        tp_cred_set(tp_cred);
+    }
+    return 0;
+}
+
+@span(return, 32) fn tp_credp() -> u64 {
+    tp_cred_map();
+    return tp_cred;
+}
+
 fn tp_init() -> u64 {
     if tp_inited == 1 {
         return 0;
@@ -135,7 +150,7 @@ fn tp_init() -> u64 {
     tp_t = rt_alloc(32 * 16);
     tp_env = rt_alloc(TPE_SIZE);
     tp_mb = rt_alloc(128);
-    tp_cred = tp_cred_set(rt_alloc(32));
+    tp_cred_map();
     ev_io(0x4f, 0x4f, 0, 1);
     ev_io(0xef, 0xef, 0, 0);
     return 0;
@@ -174,7 +189,7 @@ fn tp_init() -> u64 {
 
 // Marks the account at addr_w as a registered configurable account (its
 // account extension carries a non-zero config commitment), or clears it.
-fn tempo_set_registered(addr_w: u64, on: u64) -> u64 {
+@span(addr_w, 32) fn tempo_set_registered(addr_w: u64, on: u64) -> u64 {
     if on > 255 {
         rt_fatal(99); return 0;
     }
@@ -429,13 +444,13 @@ fn tp_op_millis() -> u64 {
     if owner >= SX_MAXA {
         rt_fatal(99); return 0;
     }
-    if w_eq(acct_addr(owner), tp_cred) {
+    if w_eq(acct_addr(owner), tp_credp()) {
         return 1;
     }
     if ev_use(gp(GP_WARM)) == 0 {
         return 0;
     }
-    let ci = sx_slot(tp_cred);
+    let ci = sx_slot(tp_credp());
     // The balance read loads the credits account and warms it (EIP-2929),
     // as the reference's backends do: the opcode hook's load_account
     // (crates/evm/src/instructions.rs:59, evm2 account.warm()) and the
@@ -537,7 +552,7 @@ fn tp_op_millis() -> u64 {
     if tempo_before(Fork.T7) || success == 0 {
         return 0;
     }
-    let f = sx_lookup(tp_cred);
+    let f = sx_lookup(tp_credp());
     if f == 0 {
         return 0;
     }
@@ -1123,7 +1138,7 @@ fn tp_pw_has(t: u64) -> u64 {
 // already counted, else cold once. targets: ncalls address words;
 // creates[k] = 1 for a CREATE call (no target, no access charge).
 // targets is an arena array (below 2^47), creates holds ncalls bytes.
-@span(creates, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_access_gas(targets: u64, creates: u64, ncalls: u64) -> Gas {
+@span(targets, ncalls * 32, creates, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_access_gas(targets: u64, creates: u64, ncalls: u64) -> Gas {
     let armed = tp_pw_on;
     tp_pw_on = 0;
     if ncalls <= 1 {
@@ -1205,7 +1220,7 @@ fn tp_cd_len(k: u64) -> Len {
 // initcode words) + access list + EIP-7702 per-auth (+ NEW_ACCOUNT for
 // nonce 0 from T1). Calldata of call k is tp_cd_get(k, tp_cd_len(k)).
 // Value must be zero (caller checks). Returns the regular gas.
-@span(creates, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic(sig_gas: Gas, targets: u64, creates: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: Gas) -> u64 {
+@span(targets, ncalls * 32, creates, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic(sig_gas: Gas, targets: u64, creates: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: Gas) -> u64 {
     let tokens = 0;
     let k = 0;
     while k < ncalls fuel 65536 {
@@ -1230,7 +1245,7 @@ fn tp_cd_len(k: u64) -> Len {
 
 // tp_aa_intrinsic with the calldata tokens counted by the caller (the
 // count its loop makes).
-@span(creates, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic_t(sig_gas: Gas, targets: u64, creates: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: Gas, tokens: u64) -> u64 {
+@span(targets, ncalls * 32, creates, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic_t(sig_gas: Gas, targets: u64, creates: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: Gas, tokens: u64) -> u64 {
     let g = tp_add(tp_add(gp(GP_TX), sig_gas), tp_aa_access_gas(targets, creates, ncalls));
     let k = 0;
     while k < ncalls fuel 65536 {

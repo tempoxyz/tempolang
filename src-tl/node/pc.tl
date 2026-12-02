@@ -523,13 +523,13 @@ var np_nc_inited: NpNcInit;
 // balance of owner word aw is read (warm read, cold surcharge) and left as
 // is. 0 when out of gas.
 @halts("unreviewed") fn np_credit_read(aw: u64) -> u64 {
-    if w_eq(aw, tp_cred) {
+    if w_eq(aw, tp_credp()) {
         return 1;
     }
     if ev_use(gp(GP_WARM)) == 0 {
         return 0;
     }
-    let e1 = np_find_c(0, sx_slot(tp_cred), aw);
+    let e1 = np_find_c(0, sx_slot(tp_credp()), aw);
     if e1 == 0 {
         rt_fatal(95); return 0;
     }

@@ -66,6 +66,17 @@ var tz_vonly: TzVonly;
 // assignments): by tz_init, and at node start (node/handler.tl
 // hd_static_init, before the run phase). tz_abp and tz_datap allocate them
 // first.
+// Access list address word j and storage key word k.
+@pre(j < TZ_MAXAL) @span(return, 32) fn tz_alw(j: u64) -> u64 {
+    tz_map();
+    return tz_al + 32 * j;
+}
+
+@pre(k < TZ_MAXKEYS) @span(return, 32) fn tz_keyw(k: u64) -> u64 {
+    tz_map();
+    return tz_keys + 32 * k;
+}
+
 @once fn tz_map() -> u64 {
     if tz_w == 0 {
         tz_w = rt_alloc(32 * TX_N);
@@ -160,7 +171,7 @@ fn tz_init() -> u64 {
         evm_unsupported = 41;
         return j;
     }
-    w_copy(tz_al + 32 * j, w);
+    w_copy(tz_alw(j), w);
     tz_nal = j + 1;
     return j;
 }
@@ -171,7 +182,7 @@ fn tz_init() -> u64 {
         evm_unsupported = 41;
         return 0;
     }
-    w_copy(tz_keys + 32 * k, w);
+    w_copy(tz_keyw(k), w);
     tz_keyj[k] = j;
     tz_nkeys = k + 1;
     return 0;
@@ -733,7 +744,7 @@ fn tx_run() -> TxErr {
     // EIP-2929 / 3651 warm set
     sx_warm_acct(sender);
     tp_warming = TpWarm.Warming;                  // warm-only: no lazy-load retry (tempo.tl)
-    let cb0 = sx_slot(ev_env + 32 * ENV_COINBASE);
+    let cb0 = sx_slot(ev_envw(ENV_COINBASE));
     if cb0 >= SX_MAXA { rt_fatal(99); return TxErr(0); }
     sx_warm_acct(cb0);
     tp_warm_precompiles(tz_fork);    // Tempo: Prague's set before T1C (tempo.tl tp_pc_fork)
@@ -741,7 +752,7 @@ fn tx_run() -> TxErr {
     if nal > TZ_MAXAL { rt_fatal(99); return TxErr(0); }
     let j = 0;
     while j < nal fuel TZ_MAXAL {
-        let aj = sx_slot(tz_al + 32 * j);
+        let aj = sx_slot(tz_alw(j));
         if aj >= SX_MAXA { rt_fatal(99); return TxErr(0); }
         sx_warm_acct(aj);
         j = j + 1;
@@ -752,8 +763,8 @@ fn tx_run() -> TxErr {
     while k < nk fuel TZ_MAXKEYS {
         let kj = tz_keyj[k];
         if kj >= TZ_MAXAL { rt_fatal(99); return TxErr(0); }
-        let ai = sx_slot(tz_al + 32 * kj);
-        let e = sx_sfind(0, ai, tz_keys + 32 * k, 1);
+        let ai = sx_slot(tz_alw(kj));
+        let e = sx_sfind(0, ai, tz_keyw(k), 1);
         if e == 0 || e > SX_MAXS { rt_fatal(99); return TxErr(0); }
         sx_warm_slot(e - 1);
         k = k + 1;
@@ -868,7 +879,7 @@ fn tx_run() -> TxErr {
     w_add(t2, acct_balance(sender), t2);
     sx_set_bal(sender, t2);
     // priority fee to the coinbase
-    let cb = sx_slot(ev_env + 32 * ENV_COINBASE);
+    let cb = sx_slot(ev_envw(ENV_COINBASE));
     if cb >= SX_MAXA { rt_fatal(99); return TxErr(0); }
     let tip = tz_tw(7);
     w_sub(tip, ev_price, basefee);

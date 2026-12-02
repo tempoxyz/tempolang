@@ -139,7 +139,7 @@ fn na_span(d: u64, f: u64) -> u64 {
 }
 
 // Address word d from 20 bytes at a.
-@total fn na_addr(d: u64, a: u64) -> u64 {
+@total @span(d, 32, return, 32) fn na_addr(d: u64, a: u64) -> u64 {
     w_from_be(d, a, 0, 20);
     return d;
 }
@@ -451,7 +451,7 @@ var na_cerr: NaCerr;
 }
 
 // Loads addr (word) from the node state into state.tl unless already there.
-@total fn na_load(aw: u64) -> u64 {
+@total @span(aw, 32) fn na_load(aw: u64) -> u64 {
     sx_slot(aw);                     // tp_miss_acct loads it on first sight
     return IfRes.Ok;
 }
@@ -571,7 +571,7 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
             k = k + 1;
         }
     }
-    na_load(ev_env + 32 * ENV_COINBASE);
+    na_load(ev_envw(ENV_COINBASE));
     let r = tx_run();
     if evm_unsupported != 0 {
         return IfRes.Unavailable;

@@ -19,13 +19,13 @@ var cz_cap: u64;          // cz_buf's size
 var cz_tmp: u64;
 var cz_used: u64;
 
-fn wl(l3: u64, l2: u64, l1: u64, l0: u64) -> u64 {
+@span(return, 32) fn wl(l3: u64, l2: u64, l1: u64, l0: u64) -> u64 {
     let w = w_new();
     w_store4(w, l0, l1, l2, l3);
     return w;
 }
 
-fn w64(v: u64) -> u64 {
+@span(return, 32) fn w64(v: u64) -> u64 {
     return wl(0, 0, 0, v);
 }
 
@@ -160,7 +160,7 @@ fn sender() -> u64 {
     return wl(0, 0x5e5e5e5e, 0, 1);
 }
 
-fn mk(addr: u64, code: u64, n: u64) -> u64 {
+@span(addr, 32) fn mk(addr: u64, code: u64, n: u64) -> u64 {
     let i = acct_get(addr);
     if n != 0 {
         acct_set_code(i, cz_code(code, n), n);
@@ -192,7 +192,7 @@ fn txrun(to: u64, value: u64, gl: u64, price: u64, data: u64, dlen: u64) -> TxEr
     return tx_run();
 }
 
-@grant(rawstate) fn sto(addr: u64, key: u64) -> u64 {
+@grant(rawstate) @span(addr, 32) fn sto(addr: u64, key: u64) -> u64 {
     let o = w_new();
     sto_get(acct_get(addr), w64(key), o);
     return w_low64(o);
@@ -331,38 +331,44 @@ fn batch_call_memory_starts_empty() -> u64 {
 
 // ---- 3xx: EIP-2929 warm set ----
 
-var cz_B: u64;
-var cz_C: u64;
-var cz_D: u64;
+// The three accounts' address words (a fresh word each call).
+@span(return, 32) fn cz_bw() -> u64 {
+    return wl(0, 0xbbbb0000, 0, 11);
+}
+
+@span(return, 32) fn cz_cw() -> u64 {
+    return wl(0, 0xcccc0000, 0, 12);
+}
+
+@span(return, 32) fn cz_dw() -> u64 {
+    return wl(0, 0xdddd0000, 0, 13);
+}
 
 // D: BALANCE(B) then REVERT. C: CALL D, then measure the gas of
 // PUSH20 B / BALANCE / POP / GAS into slot 0 (2607 cold, 107 warm).
 fn warm_contracts() -> u64 {
-    cz_B = wl(0, 0xbbbb0000, 0, 11);
-    cz_C = wl(0, 0xcccc0000, 0, 12);
-    cz_D = wl(0, 0xdddd0000, 0, 13);
     let d = cz_begin();
-    cpush_addr(cz_B); cb(0x31); cb(0x50);
+    cpush_addr(cz_bw()); cb(0x31); cb(0x50);
     cb2(0x60, 0x00); cb2(0x60, 0x00); cb(0xfd);
-    mk(cz_D, d, cz_n);
+    mk(cz_dw(), d, cz_n);
     let c = cz_begin();
     cb2(0x60, 0x00); cb2(0x60, 0x00); cb2(0x60, 0x00); cb2(0x60, 0x00); cb2(0x60, 0x00);
-    cpush_addr(cz_D); cb(0x5a); cb(0xf1); cb(0x50);
-    cb(0x5a); cpush_addr(cz_B); cb(0x31); cb(0x50); cb(0x5a); cb(0x90); cb(0x03);
+    cpush_addr(cz_dw()); cb(0x5a); cb(0xf1); cb(0x50);
+    cb(0x5a); cpush_addr(cz_bw()); cb(0x31); cb(0x50); cb(0x5a); cb(0x90); cb(0x03);
     cb2(0x60, 0x00); cb(0x55); cb(0x00);
-    mk(cz_C, c, cz_n);
+    mk(cz_cw(), c, cz_n);
     return 0;
 }
 
 fn warm_set_reverts_with_frame_and_resets_per_tx() -> u64 {
     setup(FORK_CANCUN, Fork.None);
     warm_contracts();
-    chk(301, txrun(cz_C, w64(0), 1000000, w64(0), 0, 0), 0);
+    chk(301, txrun(cz_cw(), w64(0), 1000000, w64(0), 0, 0), 0);
     chk(302, tz_status, EvStatus.Ok);
-    chk(303, sto(cz_C, 0), 2607);            // B cold again after D reverted
+    chk(303, sto(cz_cw(), 0), 2607);            // B cold again after D reverted
     // B ended tx 1 warm; tx 2 starts with an empty warm set
-    chk(304, txrun(cz_C, w64(0), 1000000, w64(0), 0, 0), 0);
-    chk(305, sto(cz_C, 0), 2607);
+    chk(304, txrun(cz_cw(), w64(0), 1000000, w64(0), 0, 0), 0);
+    chk(305, sto(cz_cw(), 0), 2607);
     // A tx rejected after its warm set was built (Tempo fee collection
     // failing) leaves no warm marks and no nonce bump behind.
     setup(FORK_OSAKA, Fork.T0);
@@ -371,17 +377,17 @@ fn warm_set_reverts_with_frame_and_resets_per_tx() -> u64 {
     tx_reset();
     tx_set(TX_NONCE, w64(snonce()));
     tx_set(TX_SENDER, sender());
-    tx_set(TX_TO, cz_C);
+    tx_set(TX_TO, cz_cw());
     tx_set(TX_GASLIMIT, w64(1000000));
     tx_set(TX_TYPE, w64(1));
-    tx_add_access(cz_B);
+    tx_add_access(cz_bw());
     chk(306, tx_run(), TxErr.Funds);
     tps_pre_fail = TpsPre.Pass;
     chk(307, snonce(), 1);
-    chk(308, sx_warm[acct_get(cz_B)], 0);
+    chk(308, sx_warm[acct_get(cz_bw())], 0);
     chk(309, sx_warm[acct_get(sender())], 0);
-    chk(310, txrun(cz_C, w64(0), 1000000, w64(0), 0, 0), 0);
-    chk(311, sto(cz_C, 0), 2607);
+    chk(310, txrun(cz_cw(), w64(0), 1000000, w64(0), 0, 0), 0);
+    chk(311, sto(cz_cw(), 0), 2607);
     return 0;
 }
 

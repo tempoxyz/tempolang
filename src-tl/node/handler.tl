@@ -2813,7 +2813,7 @@ sealed IntrOk = hd_intr_ok;
             return hd_tx_drop(txj, hd_inv(10));
         }
     }
-    sx_warm_acct(sx_slot(ev_env + 32 * ENV_COINBASE));
+    sx_warm_acct(sx_slot(ev_envw(ENV_COINBASE)));
     hd_kc_transient(sender);
     // seed_upgrade_authority: the outer configurable signature's account is
     // the directly authorized one; only a bare primitive signature may

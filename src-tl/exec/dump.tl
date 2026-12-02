@@ -641,14 +641,14 @@ fn dp_id(t: u64) -> u64 {
 }
 
 // Token t as a WORD (0x hex; "-" or absent: 0) into a fresh word.
-fn dp_word(t: u64) -> u64 {
+@span(return, 32) fn dp_word(t: u64) -> u64 {
     let w = w_new();
     if t >= dp_nt {
         return w;
     }
     let p = dp_ts[t];
     let n = dp_tl[t];
-    if n > J_STEPS { dp_bad(99); return 0; }
+    if n > J_STEPS { dp_bad(99); return w; }
     let i = 0;
     if n >= 2 && dp_at(p, 0) == '0' && dp_at(p, 1) == 'x' {
         i = 2;

@@ -7,13 +7,13 @@ var tt_pass: u64;
 var tt_fail: u64;
 var tt_cb: u64;
 
-fn wl(l3: u64, l2: u64, l1: u64, l0: u64) -> u64 {
+@span(return, 32) fn wl(l3: u64, l2: u64, l1: u64, l0: u64) -> u64 {
     let w = w_new();
     w_store4(w, l0, l1, l2, l3);
     return w;
 }
 
-fn w64(v: u64) -> u64 {
+@span(return, 32) fn w64(v: u64) -> u64 {
     return wl(0, 0, 0, v);
 }
 
@@ -61,7 +61,7 @@ fn sender() -> u64 {
     return wl(0, 0x5e5e5e5e, 0, 1);
 }
 
-@span(code, n) fn mk(addr: u64, code: u64, n: u64) -> u64 {
+@span(addr, 32, code, n) fn mk(addr: u64, code: u64, n: u64) -> u64 {
     let i = acct_get(addr);
     if n != 0 {
         acct_set_code(i, code, n);
@@ -89,7 +89,7 @@ fn sender() -> u64 {
     return tx_run();
 }
 
-@grant(rawstate) fn sto(addr: u64, key: u64) -> u64 {
+@grant(rawstate) @span(addr, 32) fn sto(addr: u64, key: u64) -> u64 {
     let o = w_new();
     sto_get(acct_get(addr), w64(key), o);
     return w_low64(o);

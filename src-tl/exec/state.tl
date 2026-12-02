@@ -487,7 +487,7 @@ fn sx_rs_init() -> u64 {
 
 // ---- accounts ----
 
-@trusted("raw limb access: its word arguments are 32-byte cells") fn sx_ahash_of(w: u64) -> u64 {
+@span(w, 32) fn sx_ahash_of(w: u64) -> u64 {
     return sx_mix(load64(w) ^ wmul(load64(w + 8), SX_K3) ^ wmul(load64(w + 16), SX_K2)) & SX_AMASK;
 }
 
@@ -679,7 +679,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 
 // index + 1 of the slot for address w, or 0 when it never had one.
 @insns(28748)
-@halts("unreviewed") fn sx_lookup(w: u64) -> u64 {
+@halts("unreviewed") @span(w, 32) fn sx_lookup(w: u64) -> u64 {
     let h0 = sx_ahash_of(w) & SX_AMASK;
     let p = 0;
     while p < SX_MAXP fuel SX_MAXP {
@@ -704,7 +704,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 }
 
 // The slot for address w, allocated (not live) when new.
-@halts("unreviewed") fn sx_slot(w: u64) -> u64 {
+@halts("unreviewed") @span(w, 32) fn sx_slot(w: u64) -> u64 {
     let h0 = sx_ahash_of(w) & SX_AMASK;
     let p = 0;
     while p < SX_MAXP fuel SX_MAXP {
@@ -734,7 +734,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
     return e - 1;
 }
 
-@total fn acct_find(w: u64) -> u64 {
+@total @span(w, 32) fn acct_find(w: u64) -> u64 {
     let e = sx_lookup(w);
     if e != 0 && e <= SX_MAXA && sx_live[e - 1] == 1 {
         return e;
@@ -742,7 +742,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
     return 0;
 }
 
-@halts("unreviewed") fn acct_get(w: u64) -> u64 {
+@halts("unreviewed") @span(w, 32) fn acct_get(w: u64) -> u64 {
     let i = sx_slot(w);
     if i >= SX_MAXA {
         rt_fatal(96); return 0;
