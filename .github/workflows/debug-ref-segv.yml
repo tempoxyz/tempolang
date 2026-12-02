@@ -27,6 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: roots/elf-lazy-bss
       - name: debug
         env:
           GH_TOKEN: ${{ github.token }}
@@ -58,7 +59,7 @@ jobs:
             sudo sysctl -w vm.overcommit_memory=1 > /dev/null; "$W/val_full" < /dev/null > /dev/null 2>&1; echo "overcommit 1: rc=$?"; sudo sysctl -w vm.overcommit_memory=0 > /dev/null
             echo '```'
             echo '## largest globals in the full build'; echo '```'
-            python3 -I .github/dbg_globals.py src-tl 2>&1 | head -n 25
+            echo skipped 2>&1 | head -n 25
             echo '```'
           } >> "$R"
           cat > "$W/ref" << EOF
@@ -68,7 +69,7 @@ jobs:
           EOF
           chmod +x "$W/ref"
           ulimit -c unlimited
-          REF=$W/ref W=$W bash tests/xe/early.sh > "$D/early.log" 2>&1; echo "early.sh rc=$?" >> "$R"
+          REF=$W/ref W=$W bash tests/xe/early.sh > "$D/early.log" 2>&1; echo "early.sh rc=$?" >> "$R"; echo "exec under ulimit -v 4 GB: $( (ulimit -v 4000000; "$W/val_full" < /dev/null 2>&1 >/dev/null); echo rc=$?)" >> "$R"
           {
             echo '## early.sh tail'; echo '```'; tail -n 15 "$D/early.log"; echo '```'
             echo '## ref_gen.err'; echo '```'; tail -n 20 "$W"/run/ref_gen.err 2>/dev/null; echo '```'
