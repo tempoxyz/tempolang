@@ -131,28 +131,32 @@ fn rp_ok(c: u64, tag: u64) -> u64 {
 
 @span(return, 20) fn rp_ap(a: u64) -> u64 {
     if a >= RP_NA {
-        exit(70);
+        rp_fail = wadd(rp_fail, 1);
+        return mpt_sl(bufaddr(rp_addr), 5120, 12, 20);
     }
     return mpt_sl(bufaddr(rp_addr), 5120, a * 32 + 12, 20);
 }
 
 @span(return, 32) fn rp_ah(a: u64) -> u64 {
     if a >= RP_NA {
-        exit(70);
+        rp_fail = wadd(rp_fail, 1);
+        return mpt_sl(bufaddr(rp_ahk), 5120, 0, 32);
     }
     return mpt_sl(bufaddr(rp_ahk), 5120, a * 32, 32);
 }
 
 @span(return, 32) fn rp_sp(s: u64) -> u64 {
     if s >= RP_NS {
-        exit(70);
+        rp_fail = wadd(rp_fail, 1);
+        return mpt_sl(bufaddr(rp_raw), 19200, 0, 32);
     }
     return mpt_sl(bufaddr(rp_raw), 19200, s * 32, 32);
 }
 
 @span(return, 32) fn rp_sh(s: u64) -> u64 {
     if s >= RP_NS {
-        exit(70);
+        rp_fail = wadd(rp_fail, 1);
+        return mpt_sl(bufaddr(rp_shk), 19200, 0, 32);
     }
     return mpt_sl(bufaddr(rp_shk), 19200, s * 32, 32);
 }

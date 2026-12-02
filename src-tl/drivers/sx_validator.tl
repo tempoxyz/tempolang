@@ -3221,6 +3221,13 @@ fn vd_stats() -> u64 {
 fn main() -> u64 {
     imp_bufs();          // the node's import buffers, first (a no-op in the stub build)
     enc_init();          // node/rlp.tl's encoder buffer wb, also first (the same)
+    pl_maps();
+    pl_envsave_buf();
+    pla_ring_once();
+    rpc_err_init();
+    rjc_init();
+    sh_init();
+    if_bh_init();
     if argc() < 5 {
         na_eputs(bufaddr(vd_m_use), 144);
         na_eput(10);
@@ -3478,6 +3485,10 @@ fn main() -> u64 {
         }
     }
     vd_node_start(gen);
+    // TL_XE=4's sealer Z forked now, after the node's other workers and
+    // before the run phase, not at the first hot segment (src-tl/xe/xe_x4.tl
+    // x4_warm; a no-op otherwise)
+    x4_warm();
     let now = sk_now_ms();
     if vd_epath != 0 && ep_load(vd_epath) == 1 && ep_s_epoch > 0 && ep_s_outn <= VD_OCAP {
         let son = ep_s_outn;

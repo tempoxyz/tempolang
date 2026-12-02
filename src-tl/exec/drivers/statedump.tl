@@ -19,7 +19,7 @@ fn main() -> u64 {
         let jn = j_n;
         dp_exec(mem_sl(j_ib(), JS_CAP, 0, jn), jn);
         flush();
-        return 0;
+        return dp_xcode;
     }
     if argc() < 3 || !sd_arg_is(1, 'p', 'r', 'o') {
         put_s('u', 's', 'a', 'g');
@@ -66,5 +66,5 @@ fn main() -> u64 {
         t = t + 1;
     }
     flush();
-    return 0;
+    return dp_xcode;
 }

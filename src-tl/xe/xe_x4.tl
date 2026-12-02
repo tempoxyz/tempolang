@@ -268,14 +268,18 @@ fn x4_fork_skip(on: u64) -> u64 {
     return fks_fork(on);
 }
 
-// Z started once, at TL_XE=4's first hot segment: the kept receipts' buffers
-// shared (imp_keep on), the control region mapped, then the fork. 1 when Z
-// runs.
+// Z started once, at startup (x4_warm) under TL_XE=4: the kept receipts'
+// buffers shared (imp_keep on), the control region mapped, then the fork.
+// Without TL_XE=4 only its guard is set (x4_hot never needs Z then). 1 when
+// Z runs.
 @once fn x4_start() -> u64 {
     if x4_started == 1 {
         return 1;
     }
     x4_started = 1;
+    if xe_mode_env() != 4 {
+        return 0;
+    }
     x4_init();
     // the kept receipts in shared memory (node/rpc.tl maps private ones when
     // the RPC is on: their pages released first)
@@ -326,6 +330,14 @@ fn x4_fork_skip(on: u64) -> u64 {
     }
     x4_pid = pid;
     return 1;
+}
+
+// Startup (drivers/sx_validator.tl main, once node_start forked the node's
+// other workers, before the run phase): x4_start's mappings and Z's fork
+// made now, not at TL_XE=4's first hot segment (x4_hot then finds Z running).
+@init fn x4_warm() -> u64 {
+    x4_start();
+    return 0;
 }
 
 // ---- L: the posts -------------------------------------------------------------------

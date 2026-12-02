@@ -3403,7 +3403,7 @@ fn x3_r3_tick(n: u64) -> u64 {
         if load64(x2 + X3_TFL) == 0 {
             wr = xn_wr_hz(nm, x2 + X3_TRK, x2 + X3_TRTR, r + XR_REPLAY);
         } else {
-            wr = xn_wr(nm, x2 + X3_TRK, load64(hd), r + XR_REPLAY);
+            wr = xn_ring_wr(p2, nm, x2 + X3_TRK, load64(hd), r + XR_REPLAY);
         }
         if wr == 0 {
             rt_fatal(99);

@@ -12,8 +12,7 @@ fn hx(c: u64) -> u64 {
     if c >= 'a' && c <= 'f' {
         return c - 'a' + 10;
     }
-    exit(4);
-    return 0;
+    return 16;
 }
 
 fn nib(v: u64) -> u64 {
@@ -71,7 +70,12 @@ fn sha256_drv_main() -> u64 {
             if a + 1 >= len {
                 break;
             }
-            store8(mem + i, hx(src[a]) * 16 + hx(src[a + 1]));
+            let hi = hx(src[a]);
+            let lo = hx(src[a + 1]);
+            if hi >= 16 || lo >= 16 {
+                return 4;
+            }
+            store8(mem + i, hi * 16 + lo);
             i = i + 1;
         }
         sha256_mem(mem, n);

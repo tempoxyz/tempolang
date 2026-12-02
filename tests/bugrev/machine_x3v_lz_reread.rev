@@ -1,0 +1,11 @@
+# xe_vfy_lazy storing On without first leaving Unread through Off (the
+# read-once order: Unread -> Off -> On). x3v_lz is a machine (X3vLz:
+# Unread -> Off, Off -> On), so On straight from Unread is 262
+# (docs/STATE_MACHINES_PIPELINE.md, "Machines landed").
+class=out-of-order-state
+fix="machine X3vLz, 2026-12-02"
+file=xe/xe_x3v.tl
+edit='s/    if x3v_lz == X3vLz\.Unread \{\n        x3v_lz = X3vLz\.Off;\n/    if x3v_lz == X3vLz.Unread {\n/'
+build=validator_xe
+expect=262
+at='x3v_lz = X3vLz\.On;'

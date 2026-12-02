@@ -68,6 +68,8 @@ machine XsvReady {
 var xsv_ready_once: XsvReady;
 var xsv_slab: u64;                   // XSV_SLAB bytes: the records
 var xsv_rawa: u64;                   // XSV_RAWB bytes: the raw cells
+var xsv_rawsh: u64;                  // xsv_rawa when the slabs are shared (TL_XE=4, TL_XE_TXRH), else 0
+var xsv_k_th: [u8; 16] = "TL_XE_TXRH=";
 var xsv_st: [XsvSt; XSV_N];           // XsvSt.Free / XsvSt.Ready / XsvSt.Out
 var xsv_try: [u64; XSV_N];            // retries so far
 var xsv_free: [u64; XSV_N];           // the free refs (a stack)
@@ -383,11 +385,14 @@ fn xbg_take(n: u64) -> u64 {
         return 0;
     }
     xsv_ready_once = XsvReady.Ready;
-    if xe_getenv(bufaddr(xe_k1), 6) == 4 {
+    if xe_getenv(bufaddr(xe_k1), 6) == 4 || xe_getenv(bufaddr(xsv_k_th), 11) != 0 {
         // TL_XE=4: shared, so the sealer process forked later (src-tl/xe/xe_x4.tl)
-        // reads the records and raw bytes the feed writes after its fork
+        // reads the records and raw bytes the feed writes after its fork;
+        // TL_XE_TXRH: so does the transactions root's helper (xe_pipe.tl
+        // xpp_th_start)
         xsv_slab = xo_map(XSV_SLAB, 0);
         xsv_rawa = xo_map(XSV_RAWB, 0);
+        xsv_rawsh = xsv_rawa;
     } else {
         xsv_slab = nd_mmap(XSV_SLAB);
         xsv_rawa = nd_mmap(XSV_RAWB);
