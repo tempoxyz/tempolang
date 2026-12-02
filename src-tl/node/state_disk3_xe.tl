@@ -2622,6 +2622,14 @@ fn d3_xe_p2_range(which: u64) -> u64 {
     if d3e_p2b != D3P2Blk.Shut {
         return IfRes.Invalid;
     }
+    if d3e_find(d32) != D3E_NONE {
+        // a digest L already holds (the head, or pending: the node builds
+        // its own proposal again when it verifies it): refused as disk3's
+        // ovl_seal refuses one, with this copy's range undone, rather than
+        // d3_block_ws's halt (site 9)
+        d3_xe_p2_reject();
+        return IfRes.Invalid;
+    }
     d3_block_ws(d32, bufaddr(d3e_p2par), d3e_p2off, d3e_p2n);
     d3e_p2b = D3P2Blk.Idle;
     d3e_n_p2blk = wadd(d3e_n_p2blk, 1);
