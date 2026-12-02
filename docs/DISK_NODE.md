@@ -712,6 +712,37 @@ Measured (REAL_STATE.md "Build path", 2026-11-23), and what it changes:
   fsyncs, flips the superblock and frees the layers. It never blocks a block:
   if it falls behind, the layers grow up to a budget (default 2 GiB); past it,
   finalization waits, and a counter shows it.
+- **Join, as built** (TL_V2_JOIN=1, default 0; store/v2.tl `v2_rewrite`):
+  until it, pages only split (greedy: the first page full, the rest in the
+  next), so a key set that churns (inserts split full pages, deletes thin
+  the rest) left pages ever emptier. With it, a page the merge encodes
+  again (not one it only patches, nor a new or wiped run) whose records
+  fill under half a page takes in the owner's next page (for FA, any next
+  page) with the staged items that route to it, when the union fits one
+  page, and again while it stays under half, up to 4 pages. The next
+  page's index entry is replaced with none, in the same op list (the two
+  entries may sit in different index chunks), and both old pages are freed
+  like any replaced page (`v2_pfree_later`: after the flip, behind reader
+  epochs). A join is skipped once its up to 4 more ops and frees would
+  come near the commit's op list or free list caps (`v2_join_room`), so it
+  never makes a merge halt where a plain rewrite would not. Keys that
+  routed to the absorbed page route to the merged one;
+  strict fences hold since every key of the next page is at or past its
+  entry. `v2_joins` counts pages absorbed. Only the right neighbour is
+  taken. Tests: tests/store/v2_dst.sh runs every mode with it on and index
+  chunks of 8 entries (argument 18, store/v2_index.tl `v2x_tcap`), so
+  joins cross chunk edges, and canaries 5 (the join drops the absorbed
+  page's last record) and 6 (the absorbed page freed at once, caught by a
+  power loss); tests/store/v2_kill.sh runs mode D on a file with it on and
+  canary 6, caught by a forked reader. store/drivers/v2_given_bench.tl's
+  CHURN argument measures it: a fixed live set, each block adding and
+  deleting as many keys. Under TL_D3X_LOG=1 each forked merge's "X mstat"
+  line counts joins= (pages absorbed) and joinx= (of them across a chunk
+  edge). A 2026-12-01 box A/B (bloat75gf, 150k offered, N=3,
+  docs/REAL_STATE.md) with it on: FS pages written per slot written fell
+  0.140 -> 0.127 cold and 0.164 -> 0.123 warm, warm seal 3.54 -> 1.69
+  us/tx, the datadir after the phases 78.7-79.0 GB instead of 80.7-81.5,
+  for 9-14% more merge CPU; tx/s within the runs' spread. Default off.
 
 Expected: commit and checkpoint, 26% of the thread → ~1 µs/tx (the append).
 Device writes per transfer from ~75 KB (v1: random 4 KiB copy-on-write leaves
@@ -979,6 +1010,17 @@ preimages; canaries 15 (adoption ignores reader epochs) and 16 (adoption
 keeps the TT page ids of the fork), each caught. tests/store/v2_dst.sh
 keeps the in-line merge under every crash class.
 
+Readahead advice (TL_V2_FADV=1, default 0; store/v2.tl v2_fadv_open,
+store/v2_file.tl v2d_open_fd, v2d_rand): right after v2_create or v2_open opens the
+datadir file, posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM) on it, so the
+kernel reads a page without its readahead window (every v2 read is a
+4 KiB page the index names). The advice belongs to the open file
+description: the forked merger, readers, warmer and root workers inherit
+the descriptor and read under it; nothing else opens state.v2. The
+simulated disk takes it as a no-op. Tests: tests/store/v2_dst.sh (every
+mode alike off and on), tests/store/v2_kill.sh (mode D on a file, and
+under strace one fadvise64 RANDOM per open, none with it off).
+
 ### 9.4 One root per block, as built (§4.1)
 
 node/state_disk2.tl and node/state_disk2_kept.tl keep every sealed block's
@@ -1095,7 +1137,33 @@ its own view only.
   and the summaries above them (store/v2.tl `v2_rd_index_only`): its reads
   go through the index, the pages and the layers, never the tries. A
   reader that roots reloads every TT page too, as an open does (about 1.1 s
-  on bloat10gf). The pending layer is
+  on bloat10gf). With **TL_V2_RDCH=1** (default 0; store/v2.tl `v2rc_*`)
+  the reload reads again only the chunks a merge rewrote: chunks are
+  copy-on-write (a changed chunk gets a new page id), so a chunk whose
+  directory record (both keys, page id, checksum) the new generation names
+  unchanged keeps its buffer. The two directories are matched by key, not
+  position (a merge walk), so splits, inserts and removed chunks need no
+  fallback. Sound because the reader pins the new generation only when it
+  lets go of the old one, and a page the old one names is freed only once
+  every pinned reader holds a later generation: a page id both name is the
+  same unwritten page. A full load (counted) when the old index is not
+  usable (a failed load, a dirty or unwritten chunk, a record out of
+  range); a reader whose index was a shared bank's (disk3, docs/engine/disk3.md
+  "The shared index") copies that bank's matching chunks and checks the
+  bank's state word after the copy (a full load, counted, when the bank was
+  rewritten meanwhile). TL_V2_RDCH=2 also compares every kept chunk with
+  its page: a difference is counted (v2rc_stat 9) and fails the load.
+  A reader forked from the node, or copying a bank the node published,
+  keeps the node's own chunk buffers, so they must equal their pages byte
+  for byte: a delta adoption (store/v2_merge.tl `v2m_dx_ix`) patches or
+  rebuilds the chunks the child rewrote in the node's buffers, and with
+  TL_V2_RDCH on also seals each as the child sealed its page (generation
+  word and checksum, store/v2.tl `v2_pnew`), the checksum checked against
+  the child's record (else the whole read, v2m_stat 21). Off, the node's
+  buffers keep the header words they had: no reader compares them then.
+  The meta chain is still
+  read and parsed whole: the merger writes it whole each generation, every
+  page new. The pending layer is
   not called from node/state_disk2.tl yet: build-path's sealer
   (node/sealer2.tl) will publish it and hand the kept layer back
   (`sd2_keep_from`).
@@ -1107,7 +1175,14 @@ adoptions and check a digest of every account and slot against the one
 the node published for the view's newest block. When a view names a
 pending layer, its slot entries must equal that block's final layer. At
 least one advancing reader must match across an adoption, and at least
-one pending layer must be checked. Canary 23 (the node ignores pins) and
+one pending layer must be checked. The same readers run again with
+TL_V2_RDCH=1 and 2, alike, and canary 7 (a changed chunk kept as it was)
+is caught. tests/store/v2_rdch.sh does it at scale (many chunks, few
+rewritten per merge; store/drivers/v2_rdch.tl): a reader checking a
+digest of every slot after each advance, alike with the switch off and
+on, with shared banks and with every other generation's bank, and canary
+7 caught by the digest (and by TL_V2_RDCH=2's comparison).
+Canary 23 (the node ignores pins) and
 canary 30 (an advance keeps the old generation's index) are caught at
 seed 1. tests/store/v2_dst.sh's modes, including the kept-root ones, give
 the same results as before.
