@@ -112,10 +112,12 @@ var xpp_hbf: u64;
 // the validator's startup, node/val_glue.tl node_start) computes it while
 // L executes: xe_exec_run posts the selection's (address, length) pairs
 // before the execution's first step (xpp_th_post: before TL_XE=3's hot
-// segment, x3_hot), and the seal takes the answer (xpp_th_take, xsl_hwait)
-// when the block's refs are still those posted, in their order (x3_order,
-// a struck or cut transaction change them: then L computes it, as when the
-// helper died, XSL_E_HELPER). The raw bytes must lie in mappings shared
+// segment, x3_hot; posted again after it when its x3_order changed them
+// and the helper is idle, xpp_th_again), and the seal takes the answer
+// (xpp_th_take, xsl_hwait) when the block's refs are still those posted,
+// in their order (a struck or cut transaction, or a reorder the helper was
+// too busy to take, changes them: then L computes it, as when the helper
+// died, XSL_E_HELPER). The raw bytes must lie in mappings shared
 // before the fork: admission's pool slab and the big store (xin_src_on,
 // xe_in.tl xin_init), or the v0 feed's slabs, which xsv_init maps shared
 // under TL_XE_TXRH; neither, and the helper never starts. 2: as 1, and L
@@ -972,6 +974,7 @@ fn xpp_fp(b: u64) -> u64 {
     xpp_l_cut = 0;
     xpp_th_post();                     // TL_XE_TXRH: the transactions root on xe_seal.tl's helper while L executes
     x3_hot(bufaddr(xpp_par), ts_ms);   // TL_XE=3: the hot segment on the kernel (xe_x3.tl)
+    xpp_th_again();                    // (and again when the hot segment reordered the block)
     xpp_fp(x3_base());                 // the general segment's footprints (xe_fp.tl)
     let rounds = 0;
     let e = 0;
@@ -1149,6 +1152,31 @@ fn xpp_th_post() -> u64 {
     xpp_th_n = n;
     xpp_th_q = xsl_hpost(n);
     return 0;
+}
+
+// After TL_XE=3's hot segment (x3_hot): when it changed the block's refs
+// (x3_order: the hot segment first, the rest after it; a gas cut) and the
+// helper already answered the first post, the block's refs posted again,
+// so the general segment's execution overlaps their root; while the helper
+// still works on the first post, nothing (the seal's xpp_th_take finds the
+// refs changed, and L roots them).
+fn xpp_th_again() -> u64 {
+    let q = xpp_th_q;
+    let n = xpp_n;
+    if q == 0 {
+        return 0;
+    }
+    if n > PR_MAXTX {
+        return 0;
+    }
+    let nb = n * 4;
+    if n == xpp_th_n && mem_eq(mem_sl(bufaddr(xpp_refs), XPP_REFB, 0, nb), mem_sl(bufaddr(xpp_th_refs), XPP_REFB, 0, nb), nb) == 1 {
+        return 0;
+    }
+    if xsl_hdone(q) == 0 {
+        return 0;
+    }
+    return xpp_th_post();
 }
 
 // At the seal, the helper's answer to post q into xpp_thr: 1 when the
