@@ -3075,6 +3075,35 @@ and reject_span_fit_scaled (an `n * 8` callee span) pin it (65). Next: global
 invariants (`@range` on node counters) and spans in place of the
 32-byte-cell `@trusted` word primitives.
 
+Exact-difference fit spans (region.tl rg_fitspan_ok, safety.tl sf_bc_let).
+`let k = m - y;` (k, m and y locals) computed m - y without a borrow, so
+y == m - k exactly while neither y nor m is assigned (and k == m - y); with
+k holding one value (rg_stable) and n == k or n <= k known, y + n <= m. A
+call `f(x + y, n)` to an unscaled `@span(p, n)` then passes n bytes at x + y
+when x has m bytes (its span's length, a local known at most it, or a bound
+its region covers), as for the fit guard: sha256.tl sha256_update's top-up
+of min(64 - f, len) bytes into s2blk at f, `let k = m - f;` with
+`let m = 64;` and either `len < k` (len bytes) or k itself.
+`tests/safety/ok_span_eq_fit.tl` (exit 42) and reject_span_eq_fit_wide
+(n only below k + 1), _wmoved (k assigned after its let), _ymoved (y
+assigned after it), _mmoved (m grown after it), _other (m not x's span)
+and _sum (`let k = m + y`, no difference) pin it (65).
+
+Division-tail spans (region.tl rg_dvtail_ok, safety.tl sf_dv_let). With
+q == m / K known and x the base of a span of m bytes (its length m, or a
+local known at most it), the call arguments `x + K * q` and `m - K * q`
+(or `q * K`, the same K in both) pass the m - K * q bytes left after q
+whole K-byte blocks to an unscaled `@span(p, n)`: K * (m / K) <= m, and
+the length is the `x - K * q` the division facts prove below K. sf_dv_room's
+offsets `K' * i` with i + d <= q leave K * d bytes, none at i = q; this
+names the tail itself (sha256.tl sha256_update's partial block after
+sha256_blocks). `tests/safety/ok_span_dv_tail.tl` (exit 42: K * q, q * K
+and a span `a + k` of r == len - k bytes) and reject_span_dv_tail_scale (an
+offset of 64 * q with a length from 32 * q), _wide (64 * q with
+q == m / 32), _other (q from another length), _len (m not x's span),
+_qmoved (q raised), _mmoved (m grown after the division) and _mixq (two
+quotients) pin it (65).
+
 C-string parameters (region.tl rg_cs_*, safety.tl sf_while). `@cstr(p, K)`
 on a function says p points at bytes p[0..z] that are mapped, with p[z] ==
 0, z < K and nothing writing them while it runs. Every call proves it: the
@@ -3283,7 +3312,7 @@ Lowered to 60.5% when halts became counted sites and "checked" came to mean no t
 
 Trusted ratchet: trusted <= 548 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 4877 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 4858 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3293,9 +3322,9 @@ Raised from 36 to 43 for the shared-memory intrinsics: mfence(), pause(), rdtsc(
 
 Raised from 43 to 44 for fence_sl(): lock or qword [rsp], 0, the store-before-load order on write-back memory; its test is tests/tl0 fence_sl (the store-buffering litmus over two processes).
 
-Crypto lane ratchet: crypto_trusted <= 68 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 67 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
-Crypto lines ratchet: crypto_trusted_lines <= 1286 function lines of @trusted functions in src-tl/crypto.
+Crypto lines ratchet: crypto_trusted_lines <= 1258 function lines of @trusted functions in src-tl/crypto.
 
 Ratchet: constant time >= 1956 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs (the BLS threshold share and the DKG's secrets declared, the secp256k1 key followed into the nonce derivation; 1571 before), each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
@@ -3913,7 +3942,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/secp256k1_jit.tl` | `kj_word` | raw load of word i of the global u64 array tl0c lays out right after the 8-byte anchor buffer at at (k6v_at, k6n_at or ec_naf_at), i below that array's length; kj_find and kj_find_naf trust the address only when the patterns they wrote through the array read back |
 | `src-tl/crypto/secp256k1_jit.tl` | `kj_cpuid` | CPUID probe: f is x86_jit.tl's probe page (xjn_probe_build), which call2 runs to write cpuid(leaf)'s eax..edx to the 16 bytes at buf |
 | `src-tl/crypto/sha256.tl` | `sha256_blocks` | compresses the n 64-byte blocks of caller memory at p, on the SHA-NI code through s2_jit_st (mapped by sha256_use_shani) or the tl0 rounds |
-| `src-tl/crypto/sha256.tl` | `sha256_update` | streams len caller bytes at addr through s2blk; no @span on addr yet: the top-up copy needs s2_fill + i <= 64 and i <= len for i = min(64 - s2_fill, len), and the tail len - i < 64, relations the span proofs do not keep; stores s2_fill only below 64 (its @range) |
 | `src-tl/crypto/x86_jit.tl` | `xj_end` | mprotect(2) of the XJ_PAGE-byte page xj_begin mapped to read+exec |
 | `src-tl/crypto/x86_jit.tl` | `xj_copy` | runs xj_copy_build's rep movsb page through call2 on the 16-byte block xj_cpc (dst, src): it writes only the n bytes at dst (the caller's span) from the n at src; halts when it is not built |
 | `src-tl/crypto/x86_jit.tl` | `xj_probe` | CPUID and XGETBV probes: runs xjn_probe_build's page (k 0) or xjk_xgetbv_build's (k 1) through call2, which writes to the 16-byte arena block xjn_cpu, and reads the u32 at off (at most 12) back |
@@ -4116,6 +4144,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/dpeers.tl` | `dw_out_at` | dw_ob[i] is 0 or slice i (DW_OUT bytes) of the DW_MAX * DW_OUT-byte mapping dw_bufs made (its only assignment); i < DW_MAX and off + n <= DW_OUT are checked here; halts otherwise |
 | `src-tl/net/ecies.tl` | `ei_ctr` | call into crypto/aes_ctr.tl: CTR keystream over n caller bytes |
 | `src-tl/net/ecies.tl` | `ei_mul` | call into crypto/secp256k1_ecdh.tl: the constant-time ladder |
+| `src-tl/net/ecies.tl` | `ei_mac` | call into crypto/hmac_sha256.tl: HMAC over the n caller bytes at ivc and the s2n at s2 (hm_update's @span); its callers do not carry spans for them yet |
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_fk` | argv: copies argument i into pf_fk[0..4095), its length |
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_pa` | argv: copies argument i into pf_pa[0..4095), its length |
 | `src-tl/net/peers.tl` | `np_g_c` | np_c[i] is 0 or the NS_BYTES-byte mem_alloc8 block npv_init made (its only assignment); halts on 0 |
