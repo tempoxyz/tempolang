@@ -121,6 +121,13 @@ var d3s_k_xu: [u8; 16] = "TL_D3_R3_XU=";
 var d3s_k_pf: [u8; 16] = "TL_D3_R3_PF=";
 var d3s_k_spl: [u8; 16] = "TL_D3_R3_SPLIT=";
 var d3s_spl: u64;                  // 1: writes routed by r3's regions (TL_D3_R3_SPLIT)
+// TL_D3_R3_TAIL=T: r3's late hash-ahead passes (store/r3.tl r3_config_tail,
+// docs/engine/r3.md "The close's timeline and the late passes"): T > 1 one
+// pass a block once its records reach the previous block's less T, 1 the
+// adaptive passes; 0, the default: off. TL_D3_R3_TAILH=1: those passes hash
+// the hot leaves too (default 0)
+var d3s_k_tail: [u8; 16] = "TL_D3_R3_TAIL=";
+var d3s_k_tailh: [u8; 16] = "TL_D3_R3_TAILH=";
 // r3's eviction under the stager (d3s_evict): TL_D3_R3_EVICT=K the idle
 // closes (0, the default: off), TL_D3_R3_EVALL=1 (tests) at every new
 // generation rather than past three quarters of the budget,
@@ -447,6 +454,7 @@ fn d3s_start() -> u64 {
         r3_config_split(1, 4096);
         r3_config_split_remote(1);
     }
+    r3_config_tail(d3s_env(bufaddr(d3s_k_tail), 14, n, 0), d3s_env(bufaddr(d3s_k_tailh), 15, n, 0));
     d3s_evk = d3s_env(bufaddr(d3s_k_evk), 15, n, 0);
     d3sf_on = d3s_env(bufaddr(d3sf_k), 8, n, 0);
     d3s_evall = d3s_env(bufaddr(d3s_k_eva), 15, n, 0);
