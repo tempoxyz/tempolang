@@ -438,7 +438,7 @@ var md_clk: u64;
         v2l_set_id(0, 2);
     }
     v2l_next = md_nxl;
-    v2l_rscan = 1;
+    v2l_rscan = V2lRscan.Scan;
     sd2r_on = 1;
     sd2r_slot_id = 1;
     sd2r_adopt = 1;
@@ -533,7 +533,7 @@ var md_clk: u64;
     sd2r_held = 0;
     sd2r_hold = Sd2rHold.Free;
     sd2r_sxt0 = 0;
-    v2e_finonly = 0;
+    v2e_finonly = V2eView.All;
     v2l_pid = SPID;
     v2_gen = load64(md_hd);
     v2e_rgen = load64(md_hd + 8);
@@ -556,7 +556,7 @@ var md_clk: u64;
     sd2r_on = 1;
     sd2r_slot_id = 1;
     // node/state_disk3_rd.tl d3r_start
-    v2e_finonly = 1;
+    v2e_finonly = V2eView.FinOnly;
     if md_keep == 1 {
         if sd2r_keep(slot) != 1 {
             mc_fail(6, slot, 1);
@@ -564,7 +564,7 @@ var md_clk: u64;
         }
     } else {
         sd2r_on = 0;
-        v2l_rscan = 1;
+        v2l_rscan = V2lRscan.Scan;
         sd2r_start(slot);
     }
     mc_hst(md_sy + SY_HELD, k);
@@ -630,7 +630,7 @@ var md_clk: u64;
     v2l_pz = wmul(3, 4096);
     v2l_lo = v2l_pz;
     v2l_r0p = 2;
-    v2l_ready = 1;
+    v2l_ready = V2lReady.Ready;
     v2l_publish();
     // one adoption so far; L's slot (1) held at generation 1, its layers
     // pinned from id 2 (the oldest its view's publish named)

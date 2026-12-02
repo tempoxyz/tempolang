@@ -18,14 +18,20 @@ const V2DB_BB = 524288;           // V2DB_MAX * 8
 var v2db_bufs: u64;               // V2DB_BB: page i's address, for ur_get_batch
 var v2db_batches: u64;
 var v2db_pages: u64;
-var v2db_ready: u64;
+// The file batch is set up.
+machine V2dbReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v2db_ready: V2dbReady;
 
 @once fn v2db_init() -> u64 {
-    if v2db_ready == 1 {
+    if v2db_ready == V2dbReady.Ready {
         return 0;
     }
     v2db_bufs = mpt_block(V2DB_BB, 1);
-    v2db_ready = 1;
+    v2db_ready = V2dbReady.Ready;
     return 0;
 }
 

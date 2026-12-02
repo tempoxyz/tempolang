@@ -1025,7 +1025,7 @@ fn vd_commit_given(b: u64) -> u64 {
         }
         n = VD_NA;
     }
-    if vd_given == 1 && v2g_on == 0 {
+    if vd_given == 1 && v2g_on == V2gOn.Off {
         vd_given_fail(b, g);
     }
     vd_flat(b);
@@ -1077,7 +1077,7 @@ fn vd_it_misuse() -> u64 {
     let rc = v2_finalize_given(b, g, bufaddr(vd_srs), 72 * VD_NA);
     store64(e + 64, x);
     vd_ok(rc != 0, 52);
-    vd_ok(v2g_on == 0, 53);
+    vd_ok(v2g_on == V2gOn.Off, 53);
     return 0;
 }
 
@@ -4057,7 +4057,7 @@ fn vd_cm_main(seed: u64, blocks: u64, bucket: u64, pre: u64) -> u64 {
         if (kinds & kd) != 0 {
             vd_cm_kind = kd;
             vd_given = 0;
-            v2g_xk = 0;
+            v2g_xk = V2gXk.Off;
             vd_cm_big = 0;
             vd_cm_kept = 0;
             vd_cm_ns = VD_CMNS;
@@ -4066,7 +4066,7 @@ fn vd_cm_main(seed: u64, blocks: u64, bucket: u64, pre: u64) -> u64 {
             }
             if kd == 2 {
                 vd_given = 1;
-                v2g_xk = 1;
+                v2g_xk = V2gXk.On;
             }
             if kd == 4 {
                 vd_cm_big = 1;
@@ -4333,9 +4333,9 @@ fn main() -> u64 {
     } else if can == 49 {
         vd_fcan = 2;             // the records' counts wrong: the self-check (exit 119)
     } else if can == 50 {
-        v2f_canary = 1;          // store/v2_root.tl: records count before their block is final, whatever the merge's newest block (exit 116, with argument 16)
+        v2f_canary = V2fCanary.Early;          // store/v2_root.tl: records count before their block is final, whatever the merge's newest block (exit 116, with argument 16)
     } else if can == 51 {
-        v2f_canary = 2;          // store/v2_root.tl: a record of another depth kept and installed (exit 116, with argument 16)
+        v2f_canary = V2fCanary.OtherDepth;          // store/v2_root.tl: a record of another depth kept and installed (exit 116, with argument 16)
     } else if can == 55 || can == 56 {
         vd_itcan = can;          // the read check nests a slot iteration (55: store/v2.tl must halt, exit 110) or sets the view in one (56: store/v2_delta.tl must halt, exit 111)
     } else if can == 52 {
@@ -4470,7 +4470,7 @@ fn main() -> u64 {
         if mode == 'H' {
             vd_given = 2;
         } else {
-            v2g_xk = 1;
+            v2g_xk = V2gXk.On;
         }
         if mode == 'I' {
             mode = 'C';
@@ -4544,7 +4544,7 @@ fn main() -> u64 {
             }
             v2_abort();
             vd_restore();
-            if v2f_canary == 1 && vd_below(4) == 0 {
+            if v2f_canary == V2fCanary.Early && vd_below(4) == 0 {
                 // a close merges the finalized layers with the aborted
                 // block's records handed (canary 50: taken, past the
                 // merge's newest block; only then, so every other run

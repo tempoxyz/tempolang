@@ -169,12 +169,18 @@ world mpt_mem_os { spawn: mm_os_init; }
 }
 
 // Startup only: maps the node pool once (a second call is a no-op).
-var mm_ready: u64;
+// The in-memory trie is set up.
+machine MmReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var mm_ready: MmReady;
 @once fn mm_init() -> u64 {
-    if mm_ready != 0 {
+    if mm_ready != MmReady.Unset {
         return mm_reset();
     }
-    mm_ready = 1;
+    mm_ready = MmReady.Ready;
     mm_cap = mm_map();
     let img = mm_pf_build();
     mm_pool = mm_os_init(mm_cap, img);
@@ -874,13 +880,19 @@ const MM_HB_B = 524288;         // MM_HB_CAP * 8
     return mm_hb_dst;
 }
 
-var mm_fl_ready: u64;
+// The flat layer is set up.
+machine MmFlReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var mm_fl_ready: MmFlReady;
 // The flush's tables (MM_FL_NB, MM_FL_CAP, MM_FL_SCR, ... bytes: mappings
 // whose pages are touched as used), once: at startup (node/state_full.tl
 // st_warm), or at the first flush.
 @once fn mm_fl_map() -> u64 {
-    if mm_fl_ready == 0 {
-        mm_fl_ready = 1;
+    if mm_fl_ready == MmFlReady.Unset {
+        mm_fl_ready = MmFlReady.Ready;
         mm_fl_node = mpt_block(MM_FL_NB, 1);
         mm_fl_ht = mpt_block(MM_FL_CAP, 1);
         mm_fl_sorted = mpt_block(MM_FL_NB, 1);

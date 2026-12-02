@@ -2109,7 +2109,7 @@ fn d3x_mnote() -> u64 {
 fn d3x_adopt_pre() -> u64 {
     d3x_adt = 0;
     d3x_mwatch();
-    if d3x_mpid == 0 || d3x_mz == D3xMerge.Running || v2m_busy != 1 {
+    if d3x_mpid == 0 || d3x_mz == D3xMerge.Running || v2m_busy != V2mBusy.Parked {
         return 0;
     }
     let t = r3s_now();
@@ -2129,7 +2129,7 @@ fn d3x_adopt_pre() -> u64 {
 // its counts) and adopted.
 fn d3x_mwait() -> u64 {
     let it = 0;
-    while v2m_busy == 1 && it < 100000000 fuel 100000000 {
+    while v2m_busy == V2mBusy.Parked && it < 100000000 fuel 100000000 {
         d3x_mwatch();
         if d3x_mz == D3xMerge.Ended || d3x_mpid == 0 {
             d3x_rc(v2m_poll(1), 9);
@@ -2723,7 +2723,7 @@ fn d3xw_after() -> u64 {
         return 0;
     }
     d3xw_forks = f;
-    if d3xw_pid != 0 || v2m_busy != 1 {
+    if d3xw_pid != 0 || v2m_busy != V2mBusy.Parked {
         return 0;
     }
     d3xw_mpid = v2m_pid;

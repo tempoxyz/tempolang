@@ -68,7 +68,7 @@ fn trie_init() -> u64 {
 }
 
 fn trie_begin() -> u64 {
-    if mpt_ready == 0 {
+    if mpt_ready == MptReady.Unset {
         exit(73);
     }
     if sti_depth == STI_DEPTH {

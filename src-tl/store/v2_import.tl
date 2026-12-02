@@ -83,7 +83,13 @@ const V2I_PGKB = 262144;          // V2I_PGCAP * 16
 const V2I_NONE = 18446744073709551615;
 const V2I_HALT = 95;
 
-var v2i_ready: u64;
+// The import is set up.
+machine V2iReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v2i_ready: V2iReady;
 // Canaries (tests/store/v2_import.sh: each must change the root): 1 a
 // repeated key keeps its first value, not the larger; 2 every big owner's
 // first non-empty bucket summary drops its last leaf.
@@ -540,7 +546,7 @@ fn v2i_pgks(i: u64, w: u64, v: u64) -> u64 {
 // --- setup ----------------------------------------------------------------------
 
 @once fn v2i_init() -> u64 {
-    if v2i_ready == 1 {
+    if v2i_ready == V2iReady.Ready {
         return 0;
     }
     v2i_own = os_shm(V2I_OB, 0, V2I_HALT);
@@ -553,7 +559,7 @@ fn v2i_pgks(i: u64, w: u64, v: u64) -> u64 {
     v2i_sum = os_shm(V2I_SUMB, 0, V2I_HALT);
     v2i_omap = mpt_block(V2I_OMB, 1);
     v2i_ord = mpt_block(V2I_ORDB, 1);
-    v2i_ready = 1;
+    v2i_ready = V2iReady.Ready;
     return 0;
 }
 
@@ -1542,7 +1548,7 @@ var v2i_sfx: [u8; 8] = ".spool.";
 // non-zero pairs in v2i_entries; phase times in v2i_t.
 @span(path, 4096) fn v2i_import(path: u64, fd: u64, size: u64, workers: u64) -> u64 {
     v2i_init();
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         return 12;
     }
     let t0 = v2i_now();

@@ -718,7 +718,7 @@ fn line_head(num: u64) -> u64 {
 // 44). Returns 1 when the state's root is checked and matched (also when
 // nothing was deferred).
 fn root_settle(num: u64) -> u64 {
-    if ta_on == 1 || ta_stale == TaTries.Stale {
+    if ta_on == TaOn.On || ta_stale == TaTries.Stale {
         // the executor's tries are stale once a block shipped (D line), also
         // after ta_finish: the verifier has the roots (#428)
         return 0;
@@ -765,7 +765,7 @@ fn root_say(num: u64, ok: u64) -> u64 {
 // block out of all_ok. Returns 1 when the verifier found any bad block or
 // a deferred root settled bad (exit 44).
 fn root_eof() -> u64 {
-    let ta_was = ta_on;
+    let ta_was = ta_on == TaOn.On;
     let rq_was = imp_rq;
     if ta_finish() != 0 {
         snap_bad = 1;
@@ -2257,12 +2257,12 @@ fn yf_import() -> u64 {
         cnt = wsub(pe, imp_p_number % pe);
     }
     pax_dwant = PaxDwant.None;
-    if ta_on == 1 || (quiet == 1 && pe == 0 && pipe_child == 0) {
+    if ta_on == TaOn.On || (quiet == 1 && pe == 0 && pipe_child == 0) {
         pax_dwant = PaxDwant.Wanted;
     }
     pax_dauto = PaxDauto.Fixed;               // a D line set its own root processes
     pax_dline = 0;
-    if ta_on == 0 {
+    if ta_on == TaOn.Off {
         pax_dauto = PaxDauto.Auto;
     } else {
         pax_dline = ta_nw;
@@ -2270,12 +2270,12 @@ fn yf_import() -> u64 {
     pax_init();
     nd_prefault(pax_lgm, YF_LPOP, 0);                  // the write logs' first pages present (MADV_POPULATE_WRITE):
     nd_prefault(wadd(pax_lgm, PAX_LOGCAP), YF_LPOP, 0); // no first-touch fault per page in the committer
-    if ta_on == 1 {
+    if ta_on == TaOn.On {
         pax_dpin(ta_pid);
         pax_dpin(ta_rpid);
         imp_rc_pin(ta_rpid, ta_nw);
     }
-    if pax_droots() == 1 && ta_on == 0 && quiet == 1 && pe == 0 && pipe_child == 0 {
+    if pax_droots() == 1 && ta_on == TaOn.Off && quiet == 1 && pe == 0 && pipe_child == 0 {
         // TL_PARX in replay mode (Q line: verdicts only for bad blocks): the state
         // roots on another core (store/trie_async.tl) unless TL_PARX_D=0 or a D line started it
         prestate_reset();
@@ -2654,7 +2654,7 @@ fn yf_import() -> u64 {
     if e == 0 || e == ImpErr.UnavStateRoot {
         state_commit();
         committed = 1;
-        if ta_on == 1 {
+        if ta_on == TaOn.On {
             ta_rq_root = pool_span(fld(inner, I_RECEIPTS_ROOT), 32);
             ta_rq_bloom = pool_span(fld(inner, I_BLOOM), 256);
             ta_stale = TaTries.Stale;

@@ -151,7 +151,13 @@ unit V3Epoch;
 // (v3t_rdhold_set, node/state_disk3.tl d3_rd), zero in its own children.
 unit V3Own = v3t_own until fork;
 
-var v3t_ready: u64;
+// The runtime is set up.
+machine V3tReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v3t_ready: V3tReady;
 // Touched bytes (tl0c/mem.tl @mem_fill, tlc mem0's "mem fill" lines): the
 // slabs' entries 1..v3t_ahw / v3t_shw and v3t_ahead's window past them
 // (V3T_APOP / V3T_SPOP); the indexes' cells below v3t_acap / v3t_scap.
@@ -228,7 +234,14 @@ var v3t_n_ssteps: u64;                   // the slot hand's steps so far (v3t_st
 var v3t_stampc: u64;                     // v3t_stamp_new's epochs
 var v3t_cur: [u8; 112];                  // v3t_aown_fill's visible state
 // the overlay slots
-var v3t_ov_st: [u64; 1040];              // 0 free, 1 open, 2 sealed
+// An overlay slot: free, open or sealed.
+machine V3tOv {
+    Free, Open, Sealed;
+    * -> Free;
+    * -> Open;
+    * -> Sealed;
+}
+var v3t_ov_st: [V3tOv; 1040];              // 0 free, 1 open, 2 sealed
 var v3t_ov_par: [u64; 1040];
 var v3t_ov_ah: [u64; 1040];              // its account versions (list, newest first)
 var v3t_ov_sh: [u64; 1040];
@@ -433,8 +446,20 @@ var v3t_popfb: u64;                 // populates done by touching (no MADV_POPUL
 // TL_D3_CFUSE=0 (node/state_disk3.tl): v3t_commit1 collapses the slot
 // versions, then frees them in a second walk, and rewrites the account's
 // storage mark under each slot (before 2026-11-30); default 1, one walk
-var v3t_cnofuse: u64;
-var v3t_nopop: u64;                 // tests: 1 populates nothing (the faults as before)
+// V3t_commit1 walks once, or twice (TL_D3_CFUSE=0).
+machine V3tFuse {
+    Fused, TwoWalk;
+    * -> Fused;
+    * -> TwoWalk;
+}
+var v3t_cnofuse: V3tFuse;
+// Tests: populate the pages, or nothing.
+machine V3tNoPop {
+    Populate, NoPop;
+    * -> Populate;
+    * -> NoPop;
+}
+var v3t_nopop: V3tNoPop;                 // tests: 1 populates nothing (the faults as before)
 // Whether v3t_init populates the account and slot slabs to their budgets
 // (TL_V3_RT_POP=2: v3t_set_popall, before the init, from either state).
 machine V3tPop {
@@ -447,7 +472,7 @@ var v3t_popall: V3tPop;
 // Bytes [from, to) of region p (n bytes) present, page-rounded and
 // clipped to the region: 0, or 1 when nothing was asked.
 @span(p, n) fn v3t_populate(p: u64, n: u64, from: u64, to: u64) -> u64 {
-    if v3t_nopop == 1 {
+    if v3t_nopop == V3tNoPop.NoPop {
         return 1;
     }
     let a = from / V3T_PG * V3T_PG;
@@ -534,7 +559,7 @@ fn v3t_seed_get() -> u64 {
 // entries (soft: eviction brings the table back to it between blocks;
 // the hard cap is 3/4 of the index cells, at least 2^20 of each).
 @once fn v3t_init(mib: u64) -> u64 {
-    if v3t_ready == 1 {
+    if v3t_ready == V3tReady.Ready {
         return 0;
     }
     v3t_aslab = os_shm(V3T_ASLAB, 1, V3T_HALT);
@@ -594,7 +619,7 @@ fn v3t_seed_get() -> u64 {
     v3t_slim = V3T_BL;
     v3t_open = V3T_NONE;
     v3t_tip = V3T_NONE;
-    v3t_ready = 1;
+    v3t_ready = V3tReady.Ready;
     v3t_pop_init();
     return 0;
 }
@@ -677,7 +702,7 @@ var v3t_pop_av: u64;
 // Between blocks (and at v3t_init), in the owner: each slab's window ahead
 // of its allocation present, so the block path's fills fault no page.
 fn v3t_ahead() -> u64 {
-    if v3t_ready == 0 || v3t_sslab == 0 || v3t_aslab == 0 || v3t_svslab == 0 || v3t_avslab == 0 {
+    if v3t_ready == V3tReady.Unset || v3t_sslab == 0 || v3t_aslab == 0 || v3t_svslab == 0 || v3t_avslab == 0 {
         return 0;
     }
     v3t_pop_s = v3t_ahead1(mpt_sl(v3t_sslab, V3T_SSLAB, 0, V3T_SSLAB), V3T_SSLAB, v3t_shw, V3T_SE, v3t_pop_s, V3T_SPOP);
@@ -2400,7 +2425,13 @@ fn v3t_state(x: u64) -> u64 {
     if x >= V3T_OV {
         return 0;
     }
-    return v3t_ov_st[x];
+    if v3t_ov_st[x] == V3tOv.Open {
+        return 1;
+    }
+    if v3t_ov_st[x] == V3tOv.Sealed {
+        return 2;
+    }
+    return 0;
 }
 
 // The state positioned at sealed slot tip (V3T_NONE: the committed head),
@@ -2419,7 +2450,7 @@ fn v3t_position(tip: u64) -> u64 {
     c = tip;
     n = 0;
     while c < V3T_OV && n < V3T_OV fuel V3T_OV {
-        if v3t_ov_st[c] != 2 {
+        if v3t_ov_st[c] != V3tOv.Sealed {
             return v3t_halt(V3T_HALT);
         }
         v3t_on[c] = 1;
@@ -2437,13 +2468,13 @@ fn v3t_begin() -> u64 {
         return v3t_halt(V3T_HALT);
     }
     let x = 0;
-    while x < V3T_OV && v3t_ov_st[x] != 0 fuel V3T_OV {
+    while x < V3T_OV && v3t_ov_st[x] != V3tOv.Free fuel V3T_OV {
         x = x + 1;
     }
     if x >= V3T_OV {
         return V3T_NONE;
     }
-    v3t_ov_st[x] = 1;
+    v3t_ov_st[x] = V3tOv.Open;
     v3t_ov_par[x] = v3t_tip;
     v3t_ov_ah[x] = 0;
     v3t_ov_sh[x] = 0;
@@ -2462,7 +2493,7 @@ fn v3t_seal() -> u64 {
     if x >= V3T_OV {
         return V3T_NONE;
     }
-    v3t_ov_st[x] = 2;
+    v3t_ov_st[x] = V3tOv.Sealed;
     v3t_open = V3T_NONE;
     v3t_tip = x;
     v3t_jn = 0;
@@ -2505,7 +2536,7 @@ fn v3t_free_slot(o: V3Own, x: u64) -> u64 {
         return v3t_halt(V3T_HALT);
     }
     v3t_free_versions(o, x);
-    v3t_ov_st[x] = 0;
+    v3t_ov_st[x] = V3tOv.Free;
     v3t_ov_par[x] = V3T_NONE;
     v3t_on[x] = 0;
     return 0;
@@ -2539,7 +2570,7 @@ fn v3t_under(i: u64, x: u64) -> u64 {
 // Sealed slot x and its descendants dropped (no block open). When the
 // state stands on one of them it moves to x's parent.
 fn v3t_drop(o: V3Own, x: u64) -> u64 {
-    if x >= V3T_OV || v3t_ov_st[x] != 2 || v3t_open != V3T_NONE {
+    if x >= V3T_OV || v3t_ov_st[x] != V3tOv.Sealed || v3t_open != V3T_NONE {
         return 1;
     }
     let par = v3t_ov_par[x];
@@ -2549,7 +2580,7 @@ fn v3t_drop(o: V3Own, x: u64) -> u64 {
     let i = 0;
     while i < V3T_OV fuel V3T_OV {
         v3t_mark[i] = V3tMark.Keep;
-        if v3t_ov_st[i] == 2 && v3t_under(i, x) == 1 {
+        if v3t_ov_st[i] == V3tOv.Sealed && v3t_under(i, x) == 1 {
             v3t_mark[i] = V3tMark.Drop;
         }
         i = i + 1;
@@ -2571,7 +2602,7 @@ fn v3t_drop(o: V3Own, x: u64) -> u64 {
 // and every other child of the head is dropped with its descendants.
 // 0, or 1 when x is not such a slot.
 fn v3t_commit1(o: V3Own, x: u64) -> u64 {
-    if x >= V3T_OV || v3t_ov_st[x] != 2 || v3t_ov_par[x] != V3T_NONE || v3t_open != V3T_NONE {
+    if x >= V3T_OV || v3t_ov_st[x] != V3tOv.Sealed || v3t_ov_par[x] != V3T_NONE || v3t_open != V3T_NONE {
         return 1;
     }
     if v3t_on[x] != 1 {
@@ -2583,7 +2614,7 @@ fn v3t_commit1(o: V3Own, x: u64) -> u64 {
     let i = 0;
     while i < V3T_OV fuel V3T_OV {
         v3t_mark[i] = V3tMark.Keep;
-        if v3t_ov_st[i] == 2 && v3t_under(i, x) == 0 {
+        if v3t_ov_st[i] == V3tOv.Sealed && v3t_under(i, x) == 0 {
             v3t_mark[i] = V3tMark.Drop;
         }
         i = i + 1;
@@ -2601,7 +2632,7 @@ fn v3t_commit1(o: V3Own, x: u64) -> u64 {
     v3t_free_slot(o, x);
     i = 0;
     while i < V3T_OV fuel V3T_OV {
-        if v3t_ov_st[i] != 0 && v3t_ov_par[i] == x {
+        if v3t_ov_st[i] != V3tOv.Free && v3t_ov_par[i] == x {
             v3t_ov_par[i] = V3T_NONE;
         }
         i = i + 1;
@@ -2658,7 +2689,7 @@ fn v3t_commit1(o: V3Own, x: u64) -> u64 {
     let n = 0;
     let la = 0;
     let fuse = 1;
-    if v3t_cnofuse == 1 {
+    if v3t_cnofuse == V3tFuse.TwoWalk {
         fuse = 0;
     }
     while v != 0 && n < V3T_SVMAX fuel V3T_SVMAX {

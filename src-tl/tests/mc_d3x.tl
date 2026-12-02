@@ -131,7 +131,13 @@ var v2_npf: u64;
 var v2_nfl: u64;                  // store/v2.tl: the free list and page count v2m_start notes for the delta (unused by the model)
 var v2_np: u64;
 var v2g_jx: u64;
-var v2g_on: u64;
+// This process finalized with a given root (or settled) since the open.
+machine V2gOn {
+    Off, Given;
+    * -> Off;
+    * -> Given;
+}
+var v2g_on: V2gOn;
 var v2w_size: u64;
 
 var md_st: u64;                     // the store model's page (shared)
@@ -202,7 +208,7 @@ var md_how: u64;            // HOW 0: d3x_fail (a staging error), 1: d3x_rc (a s
         return 0;
     }
     md_write(md_fl, md_fc, v2_gen);
-    if v2m_busy == 1 {
+    if v2m_busy == V2mBusy.Parked {
         mc_fail(9, md_nfork, md_fc);
     }
     v2_gen = v2_gen + 1;
@@ -501,7 +507,7 @@ var md_clk: u64;
 @trusted("mc harness: r3_fork_workers' precondition") fn r3_fork_workers(nw: u64, fl: u64, ro: u64, ron: u64) -> u64 {
     // ST 1: over the pages as they are (layers left, a merge in flight)
     if d3x_stream == 0 {
-        if md_fc != 0 || v2m_busy != 0 || md_merged != md_napplied {
+        if md_fc != 0 || v2m_busy != V2mBusy.Idle || md_merged != md_napplied {
             mc_fail(10, md_fc, md_merged);
         }
         if mc_hld(md_st + MD_SBGEN) != v2_gen {

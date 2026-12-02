@@ -634,7 +634,7 @@ var v3p_empty: V3pEmpty;
     let t0 = r3s_now();
     let m0 = v2_pc_miss;
     let off0 = v2l_off;
-    if v2g_on == 1 && v3p_canary != 3 {
+    if v2g_on == V2gOn.Given && v3p_canary != 3 {
         v2l_off = 1;
     }
     let k = v3p_sum1(st, owner, key, d, out);
@@ -760,7 +760,7 @@ var v3p_n_pfx: u64;               // of them not put in the cache (checksum)
     v3p_hold();
     let t0 = r3s_now();
     let off0 = v2l_off;
-    if v2g_on == 1 {
+    if v2g_on == V2gOn.Given {
         v2l_off = 1;
     }
     let m = 0;
@@ -821,7 +821,7 @@ fn v3p_pv_add(t0: u64, m0: u64) -> u64 {
         return 0;
     }
     let off0 = v2l_off;
-    if v2g_on == 1 && v3p_canary != 3 {
+    if v2g_on == V2gOn.Given && v3p_canary != 3 {
         v2l_off = 1;
     }
     let t0 = r3s_now();
@@ -838,7 +838,7 @@ fn v3p_pv_add(t0: u64, m0: u64) -> u64 {
 // view (an inline engine reads the node's live view, whose summaries can be
 // later than r3's base: no records there).
 @span(owner, 32) fn r3p_depth(st: u64, owner: u64) -> u64 {
-    if v2g_on == 0 || r3_inline == 1 || v3p_empty == V3pEmpty.On {
+    if v2g_on == V2gOn.Off || r3_inline == 1 || v3p_empty == V3pEmpty.On {
         return 0;
     }
     v3p_hold();

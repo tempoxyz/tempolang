@@ -626,7 +626,7 @@ fn main() -> u64 {
     pd_word(11);
     put_num(pd_pops);
     pd_word(12);
-    put_num(ur_state);
+    put_num(ur_state_num());
     pd_word(13);
     put_num(ur_n_pread);
     pd_word(14);

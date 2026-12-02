@@ -62,7 +62,25 @@ const UR_EBUSY = 16;
 const UR_EINVAL = 22;
 
 // 0 not set up in this process, 1 the ring is up, 2 pread only.
-@range(2) var ur_state: u64;
+// Not set up in this process, the ring is up, or pread only.
+machine UrState {
+    Down, Ring, Pread;
+    * -> Down;
+    * -> Ring;
+    * -> Pread;
+}
+var ur_state: UrState;
+
+// ur_state as its number (0, 1, 2), for the drivers' reports.
+fn ur_state_num() -> u64 {
+    if ur_state == UrState.Ring {
+        return 1;
+    }
+    if ur_state == UrState.Pread {
+        return 2;
+    }
+    return 0;
+}
 var ur_pid: u64;
 var ur_fd: u64;
 // Why the ring is off: On, Env (TL_URING=0), Forced (ur_force_off), Setup
@@ -348,10 +366,10 @@ fn ur_set_min_batch(m: u64) -> u64 {
 
 // Closes this process's ring; the next batch sets one up again.
 fn ur_close() -> u64 {
-    if ur_state == 1 {
+    if ur_state == UrState.Ring {
         syscall6(3, ur_fd, 0, 0, 0, 0, 0);
     }
-    ur_state = 0;
+    ur_state = UrState.Down;
     ur_ring = 0;
     ur_rlen = 0;
     ur_sqes = 0;
@@ -361,7 +379,7 @@ fn ur_close() -> u64 {
 // The ring off for the rest of this process.
 fn ur_force_off() -> u64 {
     ur_close();
-    ur_state = 2;
+    ur_state = UrState.Pread;
     ur_why = UrWhy.Forced;
     return 0;
 }
@@ -388,12 +406,12 @@ fn ur_try_setup(fl: u64) -> u64 {
 // 1 when the ring is up in this process (set up on the first call).
 fn ur_on() -> u64 {
     let pid = ur_getpid();
-    if ur_state != 0 && ur_pid == pid {
-        return ur_state & 1;
+    if ur_state != UrState.Down && ur_pid == pid {
+        return ur_state == UrState.Ring;
     }
-    if ur_state == 1 {
+    if ur_state == UrState.Ring {
         // a forked child: the parent's ring is not ours (its mapping stays)
-        ur_state = 0;
+        ur_state = UrState.Down;
         ur_ring = 0;
         ur_rlen = 0;
         ur_sqes = 0;
@@ -406,11 +424,11 @@ fn ur_on() -> u64 {
         ur_min_batch = 2;
     }
     if ur_why == UrWhy.Forced {
-        ur_state = 2;
+        ur_state = UrState.Pread;
         return 0;
     }
     if ur_env_says_off() == 1 {
-        ur_state = 2;
+        ur_state = UrState.Pread;
         ur_why = UrWhy.Env;
         return 0;
     }
@@ -422,7 +440,7 @@ fn ur_on() -> u64 {
         fd = ur_try_setup(fl);
     }
     if slt(fd, 0) == 1 {
-        ur_state = 2;
+        ur_state = UrState.Pread;
         ur_why = UrWhy.Setup;
         ur_errno = wsub(0, fd);
         return 0;
@@ -433,12 +451,12 @@ fn ur_on() -> u64 {
         ur_ring = 0;
         ur_rlen = 0;
         ur_sqes = 0;
-        ur_state = 2;
+        ur_state = UrState.Pread;
         ur_why = UrWhy.Layout;
         return 0;
     }
     ur_fd = fd;
-    ur_state = 1;
+    ur_state = UrState.Ring;
     ur_why = UrWhy.On;
     return 1;
 }
@@ -780,7 +798,7 @@ fn ur_dec(x: u64) -> u64 {
 // one up: a run-phase path (a @run handler's) may not reach ur_on's mmap
 // (tl0c error 61), so it asks this and its process calls ur_on at startup.
 fn ur_ready() -> u64 {
-    if ur_state == 1 && ur_pid == syscall6(39, 0, 0, 0, 0, 0, 0) {
+    if ur_state == UrState.Ring && ur_pid == syscall6(39, 0, 0, 0, 0, 0, 0) {
         return 1;
     }
     return 0;

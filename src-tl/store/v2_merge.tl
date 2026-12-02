@@ -33,7 +33,7 @@ var v2m_tmp: [u8; 136];
 // Every layer staged as one batch over the pages (the overlay off), and
 // its root checked against the committed one.
 fn v2m_plan() -> Planned {
-    if v2_isopen == 0 {
+    if v2_isopen == V2Open.Closed {
         v2m_rc = 12;
         return 0;
     }
@@ -68,7 +68,7 @@ fn v2m_plan() -> Planned {
                 v2m_rc = 9;
                 return 0;
             }
-            if v2f_use == 1 {
+            if v2f_use == V2fUse.Rooting {
                 v2f_note(mpt_sl(e, V2L_AE, 0, PF_AR));
             }
             if v2xo_can != 1 && v2_xown_is(mpt_sl(e, V2L_AE, 0, 32)) == 1 {
@@ -196,7 +196,7 @@ fn v2m_done(f: Flipped) -> u64 {
     }
     v2_free_pending();
     v2_nbkt = 0;
-    v2_pending = 0;
+    v2_pending = V2Pend.Staged;
     v2_abort();
     v2l_reset();
     v2m_merges = wadd(v2m_merges, 1);
@@ -211,7 +211,7 @@ fn v2m_merge() -> u64 {
         return 0;
     }
     v2nr_mt0 = v2r_ns();
-    if v2g_on == 1 {
+    if v2g_on == V2gOn.Given {
         // given finalizations (store/v2_wal.tl): every merge, in-line ones
         // too (a close's, v2m_start's), drops the wiped owners' tries
         return v2m_merge_g(0);
@@ -299,7 +299,13 @@ const V2M_RTB = 536870912;
 const V2M_BMB = 67108864;         // a byte per page (8 * V2_PSET pages)
 
 var v2m_job: [u64; 1];
-var v2m_busy: u64;                // 1: a job is parked
+// A merge job is parked.
+machine V2mBusy {
+    Idle, Parked;
+    * -> Idle;
+    * -> Parked;
+}
+var v2m_busy: V2mBusy;                // 1: a job is parked
 var v2m_pid: u64;                 // its process
 var v2m_kfork: u64;               // the layers it merges
 var v2m_gfork: u64;               // v2_gen at its fork
@@ -316,7 +322,13 @@ var v2e_pend: u64;                // in a reader: its view's pending layer id + 
 var v2e_pendb: u64;
 var v2e_advances: u64;
 var v2e_canary: u64;              // 1: an advance keeps the index of the old generation (must be caught)
-var v2e_finonly: u64;             // in a reader: 1 its view takes the finalized layers only (disk3's mempool process, node/state_disk3_rd.tl)
+// In a reader: the view takes every layer, or the finalized ones only.
+machine V2eView {
+    All, FinOnly;
+    * -> All;
+    * -> FinOnly;
+}
+var v2e_finonly: V2eView;             // in a reader: 1 its view takes the finalized layers only (disk3's mempool process, node/state_disk3_rd.tl)
 // counters
 var v2m_forks: u64;
 var v2m_adopts: u64;
@@ -328,7 +340,13 @@ var v2m_st_wal: u64;              // with the WAL's live part past half the ring
 var v2m_st_us: u64;               // microseconds finalizes waited in stalls
 var v2m_st_max: u64;              // the longest one
 
-var v2m_ready: u64;
+// The merge is set up.
+machine V2mReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v2m_ready: V2mReady;
 
 // The adoption's delta (see "adoption" below): the export the merger child
 // leaves in v2m_dx, and what the node checks it against.
@@ -364,7 +382,7 @@ var v2m_t_parse: u64;             // taking the meta stream in (index, tries, co
 var v2m_t_free: u64;              // making the free list
 
 @once fn v2m_init() -> u64 {
-    if v2m_ready == 1 {
+    if v2m_ready == V2mReady.Ready {
         return 0;
     }
     v2m_rt = mpt_block(V2M_RTB, 1);
@@ -377,7 +395,7 @@ var v2m_t_free: u64;              // making the free list
     v2x_xb = mpt_block(V2X_XB, 1);
     v2m_rst = V2WD_RUN;
     v2oc_init();
-    v2m_ready = 1;
+    v2m_ready = V2mReady.Ready;
     return 0;
 }
 
@@ -617,7 +635,7 @@ fn v2e_advance_lim(slot: u64, lim: u64) -> u64 {
                 }
             }
             let vn = n;
-            if v2e_finonly == 1 {
+            if v2e_finonly == V2eView.FinOnly {
                 vn = fin;
             }
             if ok == 1 && v2l_view_set(vn, fin) == 0 && v2l_view_seq() == s1 {
@@ -844,7 +862,7 @@ fn v2m_abort(code: u64) -> ! {
         }
         i = i + 1;
     }
-    v2m_busy = 0;
+    v2m_busy = V2mBusy.Idle;
     return v2_halt(code);
 }
 
@@ -870,7 +888,7 @@ fn v2m_abort(code: u64) -> ! {
 
 // A merge of every layer, forked when the device allows: 0, or a code.
 fn v2m_start() -> u64 {
-    if v2l_fcount() == 0 || v2m_busy == 1 {
+    if v2l_fcount() == 0 || v2m_busy == V2mBusy.Parked {
         return 0;
     }
     if v2wd_can_fork() == 0 {
@@ -884,7 +902,7 @@ fn v2m_start() -> u64 {
     if v2m_dx != 0 {
         v2m_dxhw(0, 0);
     }
-    v2g_jx = v2g_on;
+    v2g_jx = v2g_on == V2gOn.Given;
     v2m_rst = V2WD_RUN;
     let c = v2m_fork();
     if c == 0 {
@@ -893,7 +911,7 @@ fn v2m_start() -> u64 {
     v2m_tt_clean();
     v2_npf = 0;
     v2m_park(c);
-    v2m_busy = 1;
+    v2m_busy = V2mBusy.Parked;
     v2m_forks = wadd(v2m_forks, 1);
     return 0;
 }
@@ -902,12 +920,12 @@ fn v2m_start() -> u64 {
 // adopted: 0, or adoption's code. A job that failed stops the node with
 // its status (its merge could not be made durable).
 fn v2m_poll(block: u64) -> u64 {
-    if v2m_busy == 0 {
+    if v2m_busy == V2mBusy.Idle {
         return 0;
     }
     let c = v2m_unpark(0);
     if c == 0 {
-        v2m_busy = 0;
+        v2m_busy = V2mBusy.Idle;
         return 0;
     }
     if block == 0 && v2m_exited(c) == 0 {
@@ -915,7 +933,7 @@ fn v2m_poll(block: u64) -> u64 {
         return 0;
     }
     let st = v2m_reap(c);
-    v2m_busy = 0;
+    v2m_busy = V2mBusy.Idle;
     if st != 0 {
         flush();
         return v2_halt(st);
@@ -937,11 +955,11 @@ fn v2m_poll(block: u64) -> u64 {
 // The parked job killed (a close that writes nothing): what it made
 // durable, if anything, recovery finds.
 fn v2m_stop() -> u64 {
-    if v2m_busy == 0 {
+    if v2m_busy == V2mBusy.Idle {
         return 0;
     }
     let c = v2m_unpark(0);
-    v2m_busy = 0;
+    v2m_busy = V2mBusy.Idle;
     if c != 0 {
         v2m_kill(c);
     }
@@ -961,7 +979,7 @@ fn v2m_after() -> u64 {
     if rc != 0 {
         return rc;
     }
-    if v2m_busy == 1 {
+    if v2m_busy == V2mBusy.Parked {
         let k4 = wmul(v2w_kk(), 4);
         if k4 > V2L_LCAP - 8 {
             k4 = V2L_LCAP - 8;
@@ -990,7 +1008,7 @@ fn v2m_after() -> u64 {
             }
         }
     }
-    if v2m_busy == 0 && (v2l_fcount() >= v2w_kk() || v2l_bytes() > v2w_bud() / 2 || v2w_live() > v2w_size / 4) {
+    if v2m_busy == V2mBusy.Idle && (v2l_fcount() >= v2w_kk() || v2l_bytes() > v2w_bud() / 2 || v2w_live() > v2w_size / 4) {
         return v2m_start();
     }
     return 0;
@@ -2289,8 +2307,8 @@ fn v2m_merge_g(child: u64) -> u64 {
     v2g_flat_begin();
     let fb = v2f_fb;
     let p = v2m_plan();
-    v2f_use = 0;
-    v2f_chk = 0;
+    v2f_use = V2fUse.Off;
+    v2f_chk = V2fChk.Off;
     if p == 0 {
         v2_abort();
         v2l_off = 0;
@@ -2300,7 +2318,7 @@ fn v2m_merge_g(child: u64) -> u64 {
     // trie made for it after the wipe (by a recovery's replay) would keep
     // the summaries of the block it was made at, so it goes
     v2g_drop_wiped();
-    if child == 1 || v2g_xk == 1 {
+    if child == 1 || v2g_xk == V2gXk.On {
         if v2g_export() == 0 {
             v2m_cancel(p);
             return 18;
@@ -2567,7 +2585,7 @@ var v2g_selfcheck: V2gCheck;
 // of records, more than V2F_PCAP of them, or a record out of range:
 // nothing pending), 12 (not open).
 @span(buf, n) fn v2g_buckets(block: u64, buf: u64, n: u64) -> u64 {
-    if v2_isopen == 0 || v2w_on == 0 {
+    if v2_isopen == V2Open.Closed || v2w_on == V2wOn.Closed {
         return 12;
     }
     v2f_init();
@@ -2594,7 +2612,7 @@ var v2g_selfcheck: V2gCheck;
         }
         i = i + 1;
     }
-    if v2f_canary == 1 {
+    if v2f_canary == V2fCanary.Early {
         // canary: the records count before their block is final
         v2f_flush(block);
     }
@@ -2658,8 +2676,8 @@ fn v2g_bk_final(block: u64) -> u64 {
 // the newest finalized layer's), checking them by rebuilding every dirty
 // bucket when it is a self-check merge.
 fn v2g_flat_begin() -> u64 {
-    v2f_use = 0;
-    v2f_chk = 0;
+    v2f_use = V2fUse.Off;
+    v2f_chk = V2fChk.Off;
     v2f_mi = 0;
     v2f_mc = 0;
     let nf = v2l_fcount();
@@ -2670,15 +2688,15 @@ fn v2g_flat_begin() -> u64 {
     if v2f_n == 0 {
         return 0;
     }
-    v2f_use = 1;
+    v2f_use = V2fUse.Rooting;
     v2f_merge_start();
     let every = v2f_recheck();
-    v2f_sampoff = 0;
+    v2f_sampoff = V2fSamp.Sample;
     if v2g_selfcheck == V2gCheck.Install {
-        v2f_sampoff = 1;
+        v2f_sampoff = V2fSamp.NoSample;
     }
     if v2g_selfcheck != V2gCheck.Install && (v2g_selfcheck == V2gCheck.Every || every <= 1 || wadd(v2_gen, 1) % every == 0) {
-        v2f_chk = 1;
+        v2f_chk = V2fChk.Check;
     }
     return 0;
 }

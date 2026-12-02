@@ -974,7 +974,7 @@ fn main() -> u64 {
         return g_bench_run(b, blocks);
     }
     g_ok(v2_given_settle() == 0, 34);
-    g_ok(v2g_on == 1, 35);
+    g_ok(v2g_on == V2gOn.Given, 35);
     g_canary = canary;
     if g_src == 1 {
         g_r3_start();

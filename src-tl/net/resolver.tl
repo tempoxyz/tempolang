@@ -694,7 +694,7 @@ fn rv_key(k: u64) -> u64 {
     let q = rd_off;
     let e = rd_end;
     // rv_init made the trie; a run path never allocates it
-    if mpt_ready != 1 {
+    if mpt_ready != MptReady.Ready {
         return 0;
     }
     let m = mpt_mark();

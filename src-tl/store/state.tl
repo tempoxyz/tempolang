@@ -62,7 +62,13 @@ const ST_Q_B = 1572864;       // 16 * ST_QCAP + 16 * ST_QMAX
 const ST_X_B = 33554432 - TL_WASM * (33554432 - 2097152);      // 8 * ST_XCAP
 const ST_HB_B = 98304;        // 24 * ST_HB
 
-var st_ready: u64;
+// The state store is set up.
+machine StReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var st_ready: StReady;
 var st_canary: u64;
 var st_eip161: u64;
 // 1: the tables are a cache over a disk store (node/state_disk.tl): a miss
@@ -168,7 +174,13 @@ var st_tgen: u64;     // bumped whenever the tries change (node/state_full.tl sf
 // base until something reads them (sr3_mm_cur). "The tries" of st_tgen and
 // of the dirty marks are then r3's: a record not marked dirty holds the
 // value r3 last took. Builds without the engine link store/state_r3_none.tl.
-var st_r3: u64;
+// Whose roots: the tries, or r3 once sr3 takes them.
+machine StR3 {
+    Tries, R3;
+    Tries -> R3;
+    R3 -> R3;
+}
+var st_r3: StR3;
 // A block: none open (between blocks), or open from st_begin_* until its
 // commit, abort, a load or a reset.
 machine StBlock {
@@ -233,7 +245,13 @@ var st_mem_k2: u64;
 // Where the kernel refuses an address, st_fix is 0 and there are no images.
 const ST_FIX = 35184372088832;    // 0x200000000000
 const ST_FIX_AL = 1073741824;
-var st_fix: u64;
+// The slab is at ST_FIX, or the kernel refused that address.
+machine StFix {
+    Floating, Fixed;
+    * -> Floating;
+    * -> Fixed;
+}
+var st_fix: StFix;
 var st_fixp: u64;
 
 // The store's memory and process system calls, each the syscall(s) with
@@ -256,14 +274,14 @@ world state_os { spawn: st_mapat, st_shm_over, st_shm_back, st_shmap, st_unmap, 
 
 // n zeroed bytes at the next fixed address, else anywhere (st_fix cleared).
 @total @span(return, n) fn st_fmap(n: u64) -> u64 {
-    if st_fix == 0 {
+    if st_fix == StFix.Floating {
         return st_mapat(0, n);
     }
     let p = st_mapat(st_fixp, n);
     if p == st_fixp {
         st_fixp = wadd(p, wmul(wadd(n, ST_FIX_AL - 1) / ST_FIX_AL, ST_FIX_AL));
     } else {
-        st_fix = 0;
+        st_fix = StFix.Floating;
     }
     return p;
 }
@@ -322,19 +340,19 @@ var st_mfn: [u8; 16];      // a memfd's name
 
 // Every allocation of state.tl, once.
 @once fn st_init() -> u64 {
-    if st_ready == 1 {
+    if st_ready == StReady.Ready {
         return 0;
     }
     mpt_init();
     // every slab, table and the node pool at fixed addresses (st_fmap)
-    st_fix = 1;
+    st_fix = StFix.Fixed;
     st_fixp = ST_FIX + mm_map();
     if mm_pool == 0 {
         mm_fix_at = ST_FIX;
     }
     mm_init();
     if mm_pool != ST_FIX {
-        st_fix = 0;
+        st_fix = StFix.Floating;
     }
     sr_init();
     // the defaults: 64Ki accounts, 256Ki slots, 16Ki codes and 64 MiB of
@@ -409,7 +427,7 @@ var st_mfn: [u8; 16];      // a memfd's name
     st_root_ok = RootCache.Stale;
     st_jep = 1;
     st_mem_a = 0;
-    st_ready = 1;
+    st_ready = StReady.Ready;
     return 0;
 }
 
@@ -911,7 +929,7 @@ var st_hint_n: u64;   // offers taken
 // The record of addr20's account (slot32 0) or of its slot slot32; 0 when
 // there is none. slot32 is 32 bytes when not 0 (0 is never read).
 @span(addr20, 20, slot32, 32) fn state_hint_find(addr20: u64, slot32: u64) -> u64 {
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return 0;
     }
     let a = st_aget(addr20);
@@ -937,7 +955,7 @@ var st_hint_n: u64;   // offers taken
 // else; 0 and nothing done with a fetching store or when the account does
 // not exist. (TL_PAR's small tables, st_qmem, are not prefetched.)
 @span(addr20, 20, slot32, 32) fn bk_state_sprefetch(addr20: u64, slot32: u64, stage: u64) -> u64 {
-    if st_ready == 0 || st_stab == 0 || st_fetch != 0 || st_scap == 0 {
+    if st_ready == StReady.Unset || st_stab == 0 || st_fetch != 0 || st_scap == 0 {
         return 0;
     }
     let a = st_aget(addr20);
@@ -1026,7 +1044,7 @@ var st_hs_n: u64;      // stats: offers taken
     if i == 0 {
         return st_hint_n;
     }
-    if st_ready == 0 || st_fetch != 0 || i > 2 {
+    if st_ready == StReady.Unset || st_fetch != 0 || i > 2 {
         return 0;
     }
     if i == 1 {
@@ -1411,7 +1429,7 @@ fn st_q_turn() -> u64 {
 
 // Before forking processes that live on: new slot entries in the overlay.
 fn st_x_on() -> u64 {
-    if st_nocow == 0 || st_ready == 0 || st_xon == StXOverlay.On {
+    if st_nocow == 0 || st_ready == StReady.Unset || st_xon == StXOverlay.On {
         return 0;
     }
     st_x_map();
@@ -1713,7 +1731,7 @@ fn st_q_flush() -> u64 {
 
 // st_begin_one without a parent root to check.
 fn st_begin_any(number: BlockNum) -> u64 {
-    if st_ready == 0 || st_in_block == StBlock.Open {
+    if st_ready == StReady.Unset || st_in_block == StBlock.Open {
         return IfRes.Invalid;
     }
     st_in_block = StBlock.Open;
@@ -1727,7 +1745,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
 // Block number opens over the state whose root is the 32 bytes at
 // parent_root32 (0: no check, never read).
 @span(parent_root32, 32) fn st_begin_one(number: BlockNum, parent_root32: StateRoot) -> u64 {
-    if st_ready == 0 || st_in_block == StBlock.Open {
+    if st_ready == StReady.Unset || st_in_block == StBlock.Open {
         return IfRes.Invalid;
     }
     // (a process forked after r3's start cannot root: store/state_r3.tl)
@@ -1742,7 +1760,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
 }
 
 @unspecced("if_nonce is the account nonce the store holds: no term names a stored record") @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return IfRes.Unavailable;
     }
     let a = 0;
@@ -1774,7 +1792,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
 }
 
 @refines(rs_set_account, rk_check_all) @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return IfRes.Unavailable;
     }
     let h = st_want;
@@ -1803,7 +1821,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
 }
 
 @span(addr20, 20, slot32, 32, out32, 32) fn bk_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return IfRes.Unavailable;
     }
     let s = 0;
@@ -1830,7 +1848,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
 }
 
 @refines(rs_sstore, rk_check_all) @span(addr20, 20, slot32, 32, val32, 32) fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return IfRes.Unavailable;
     }
     let h = st_want;
@@ -1868,7 +1886,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
 // xn_wr_h): the record st_smk_h makes takes it, where bk_state_sstore
 // would take it from bk_state_hslot_offer's memo; no record hint.
 @span(addr20, 20, slot32, 32, val32, 32, hslot32, 32) fn bk_state_sstore_h(addr20: u64, slot32: u64, val32: u64, hslot32: u64) -> u64 {
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return IfRes.Unavailable;
     }
     st_want = 0;
@@ -1893,7 +1911,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
 }
 
 @span(codehash32, 32) fn bk_state_code(codehash32: CodeHash) -> u64 {
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return IfRes.Unavailable;
     }
     if st_eq(codehash32, bufaddr(st_keb), 32) == 1 {
@@ -1961,7 +1979,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
 }
 
 @refines(rs_set_code, rk_check_all) @span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return IfRes.Unavailable;
     }
     let a0 = st_amk(addr20);
@@ -2008,7 +2026,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
 // The tables only hold what this node wrote, so there is nothing to
 // validate here (the extension rule applies where a leaf is decoded).
 @span(addr20, 20, out32, 32) fn bk_state_config_commitment(addr20: u64, out32: u64) -> u64 {
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return IfRes.Unavailable;
     }
     let a = st_aget(addr20);
@@ -2026,7 +2044,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
 }
 
 @refines(rs_set_cc, rk_check_all) @span(addr20, 20, h32, 32) fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return IfRes.Unavailable;
     }
     let a0 = st_amk(addr20);
@@ -2057,7 +2075,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
 // SELFDESTRUCT: remove addr20's account and all of its storage (see the
 // header). A missing account is left alone.
 @refines(rs_destroy, rk_check_all) @span(addr20, 20) fn bk_state_destroy(addr20: u64) -> u64 {
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return IfRes.Unavailable;
     }
     let a0 = st_aget(addr20);
@@ -2110,7 +2128,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
 }
 
 @refines(rs_revert, rk_check_all) @drain(ST_J_CAP) fn state_revert(cp: u64) -> u64 {
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return IfRes.Unavailable;
     }
     if cp > st_jn {
@@ -2145,11 +2163,11 @@ fn state_root_pre() -> u64 {
 }
 
 @run @refines(rs_root, rk_check_all) @span(out32, 32) fn state_root(out32: u64) -> u64 {
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return IfRes.Unavailable;
     }
     if st_root_ok != RootCache.Fresh {
-        if st_r3 == 1 {
+        if st_r3 == StR3.R3 {
             sr3_root();
         } else {
             st_root_mm();
@@ -2182,7 +2200,7 @@ fn st_root_mm() -> u64 {
 }
 
 fn st_commit_one() -> u64 {
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return IfRes.Unavailable;
     }
     if st_nwiped > 0 {
@@ -2205,7 +2223,7 @@ fn st_commit_one() -> u64 {
 }
 
 @refines(rs_abort, rk_check_all) fn bk_state_abort() -> u64 {
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return IfRes.Unavailable;
     }
     if st_canary == 2 && st_jn > 0 {
@@ -2941,13 +2959,19 @@ fn st_load_count(a: u64, k: u64) -> u64 {
 // 0 done; 1 not done (nothing changed that st_compact does not redo).
 // Once a process (a snapshot load's rebuild): a later call is not done, so
 // st_compact_load builds serially.
-var st_par_ran: u64;
+// The parallel compaction ran once in this process.
+machine StParRan {
+    Fresh, Ran;
+    Fresh -> Ran;
+    Ran -> Ran;
+}
+var st_par_ran: StParRan;
 @once fn st_compact_par() -> u64 {
-    if st_par_ran == 1 {
+    if st_par_ran == StParRan.Ran {
         return 1;
     }
     sr3_pool_w();
-    st_par_ran = 1;
+    st_par_ran = StParRan.Ran;
     let nw = st_par_w;
     if nw > ST_PAR_MAX {
         nw = ST_PAR_MAX;
@@ -3162,7 +3186,7 @@ var st_par_ran: u64;
 
 // The same root recomputed from scratch over the tables (state_root.tl).
 @span(out32, 32) fn state_root_full(out32: u64) -> u64 {
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return IfRes.Unavailable;
     }
     sr_begin();
@@ -3231,7 +3255,7 @@ fn st_back(op: StBack, x: u64, y: u64, z: u64)-> ! {
 // reset when one is.
 fn st_tab_reset() -> u64 {
     sr3_pool_w();
-    if st_ready == 0 {
+    if st_ready == StReady.Unset {
         return st_init();
     }
     if st_in_block != StBlock.Between {
@@ -3373,7 +3397,7 @@ fn st_load_open(number: BlockNum) -> u64 {
     // r3's state is not the loaded one: its posted root read and its
     // workers stopped before the rebuild rewrites the tries they read
     // (store/state_r3.tl); it starts again over the new tries
-    if st_r3 == 1 {
+    if st_r3 == StR3.R3 {
         sr3_rebase();
     }
     sr3_pool_w();
@@ -3461,7 +3485,7 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
 // 1 when the state can be imaged now: fixed addresses, memory mode,
 // between blocks, every trie hashed and nothing dirty.
 @total fn st_img_ready() -> u64 {
-    if st_ready == 0 || st_fix == 0 || st_in_block != StBlock.Between || st_sfd != 0 {
+    if st_ready == StReady.Unset || st_fix == StFix.Floating || st_in_block != StBlock.Between || st_sfd != 0 {
         return 0;
     }
     if st_jn != 0 || st_dan != 0 || st_dsn != 0 || st_root_ok != RootCache.Fresh {
@@ -3484,7 +3508,7 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
     store64(w + 80, st_cfg_cbytes);
     store64(w + 88, mm_map());
     store64(w + 96, ST_FIX);
-    store64(w + 104, st_fix);
+    store64(w + 104, st_fix == StFix.Fixed);
     store64(w + 112, 0);
     store64(w + 120, 0);
     return 0;
@@ -3535,7 +3559,7 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
 // 0 when the words at w were written by this layout, into an empty state
 // whose regions are where they say and big enough; 1 otherwise.
 @span(w, ST_IMG_B) fn st_img_same(w: u64) -> u64 {
-    if st_ready == 0 || st_fix == 0 || st_an != 0 || st_sn != 0 || st_cn != 0 {
+    if st_ready == StReady.Unset || st_fix == StFix.Floating || st_an != 0 || st_sn != 0 || st_cn != 0 {
         return 1;
     }
     let mine = bufaddr(st_tb) + 2048;
@@ -3570,7 +3594,7 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
 @span(w, ST_IMG_B) fn st_img_take(w: u64) -> u64 {
     // the image's tries hold its state, r3 does not: it stops here and
     // starts again over them
-    if st_r3 == 1 {
+    if st_r3 == StR3.R3 {
         sr3_rebase();
     }
     sr3_pool_w();

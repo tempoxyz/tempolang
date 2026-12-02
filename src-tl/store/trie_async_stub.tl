@@ -3,7 +3,13 @@
 
 @deterministic;
 
-var ta_on: u64;
+// The async trie workers run.
+machine TaOn {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var ta_on: TaOn;
 var ta_canary: u64;
 var ta_shipped: u64;
 // The executor's own tries: fresh, or stale once any block's dirty marks

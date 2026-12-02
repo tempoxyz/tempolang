@@ -90,7 +90,13 @@ const V2R_NONE = 18446744073709551615;
 const V2R_HALT = 89;
 const V2R_ENVB = 131072;
 
-var v2r_ready: u64;
+// The root is set up.
+machine V2rReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v2r_ready: V2rReady;
 var v2r_ref: u64;                 // 1: v2.tl's serial roots
 var v2r_cap: u64;                 // leaves per chunk (0: V2R_CH)
 var v2r_r: u64;                   // root workers (1: all in this process)
@@ -156,7 +162,13 @@ var v2r_g: u64;
 @range(262145) var v2r_ng: u64;
 
 // The builder's scratch (per process).
-var v2r_bready: u64;
+// The root's buffers are set up.
+machine V2rBReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v2r_bready: V2rBReady;
 var v2r_br: u64;
 @range(65537) var v2r_nbr: u64;
 var v2r_lref: u64;
@@ -391,7 +403,7 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
 // --- regions -------------------------------------------------------------------
 
 @once fn v2r_setup() -> u64 {
-    if v2r_ready == 1 {
+    if v2r_ready == V2rReady.Ready {
         return 0;
     }
     v2r_pj = mpt_block(V2R_JB, 1);
@@ -414,12 +426,12 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
         }
         v2r_r = ly_use(LY_V2ROOT, v2r_envv(0, d, 1, V2R_WMAX));
     }
-    v2r_ready = 1;
+    v2r_ready = V2rReady.Ready;
     return 0;
 }
 
 @once fn v2r_bsetup() -> u64 {
-    if v2r_bready == 1 {
+    if v2r_bready == V2rBReady.Ready {
         return 0;
     }
     v2r_br = mpt_block(V2R_BB, 1);
@@ -431,7 +443,7 @@ fn v2r_envv(sel: u64, def: u64, lo: u64, hi: u64) -> u64 {
     v2r_cj = mpt_block(V2R_CJB, 1);
     v2r_lv = mpt_block(V2R_LVSZ, 1);
     v2r_fx = mpt_block(V2R_FXB, 1);
-    v2r_bready = 1;
+    v2r_bready = V2rBReady.Ready;
     return 0;
 }
 
@@ -802,7 +814,7 @@ fn v2r_ov_merge(j: u64, nl: u64, wipe: u64) -> u64 {
             it3 = it3 + 1;
         }
         let fe = v2f_get(t, d, b);
-        if fe != V2_NONE && v2f_chk == 0 && v2f_samp(t, b) == 0 {
+        if fe != V2_NONE && v2f_chk == V2fChk.Off && v2f_samp(t, b) == 0 {
             // r3's record of the bucket (v2f_get): a reused job
             let jf = v2r_job(2, x, d, b, owner, 0);
             v2r_st(v2r_jp(jf), V2R_JE, 64, V2R_SKIP);
@@ -1811,11 +1823,11 @@ fn v2r_apply_bucket(t: u64, j: u64) -> u64 {
     let o = v2r_op(j);
     let s = mpt_sl(bufaddr(v2r_pay), 640, 0, V2_SE);
     v2_s_cp(s, mpt_sl(o, V2R_OE, 48, V2_SE));
-    if pf_r64(e, V2R_JE, 0) == 0 && (v2f_chk == 1 || v2f_samp(t, pf_r64(e, V2R_JE, 24)) == 1) {
+    if pf_r64(e, V2R_JE, 0) == 0 && (v2f_chk == V2fChk.Check || v2f_samp(t, pf_r64(e, V2R_JE, 24)) == 1) {
         // self-check: the rebuilt bucket against r3's record
         let fe = v2f_get(t, pf_r64(e, V2R_JE, 16), pf_r64(e, V2R_JE, 24));
         if fe != V2_NONE {
-            if v2f_chk == 0 {
+            if v2f_chk == V2fChk.Off {
                 v2f_nsamp = wadd(v2f_nsamp, 1);
             }
             v2f_check(fe, s);
@@ -2218,11 +2230,30 @@ var v2f_p: u64;                   // V2F_PB: the pending records
 @range(262145) var v2f_np: u64;
 var v2f_pblk: u64;                // the block the pending records describe
 var v2f_gen: u64;                 // index slots of another generation are empty
-var v2f_use: u64;                 // 1 while a given-roots merge roots
+// A given-roots merge roots.
+machine V2fUse {
+    Off, Rooting;
+    * -> Off;
+    * -> Rooting;
+}
+var v2f_use: V2fUse;                 // 1 while a given-roots merge roots
 var v2f_fb: u64;                  // that merge's newest block
-var v2f_chk: u64;                 // 1: that merge rebuilds every dirty bucket and checks its record
+// That merge rebuilds every dirty bucket and checks its record.
+machine V2fChk {
+    Off, Check;
+    * -> Off;
+    * -> Check;
+}
+var v2f_chk: V2fChk;                 // 1: that merge rebuilds every dirty bucket and checks its record
 var v2f_every: u64;               // TL_V2_RECHECK (0: not read yet)
-var v2f_canary: u64;              // tests: 1 records enter the map before their block is final and a merge takes records of blocks past its newest, 2 a record of another depth is kept and taken
+// Tests' canary (see v2f_canary below).
+machine V2fCanary {
+    Off, Early, OtherDepth;
+    * -> Off;
+    * -> Early;
+    * -> OtherDepth;
+}
+var v2f_canary: V2fCanary;              // tests: 1 records enter the map before their block is final and a merge takes records of blocks past its newest, 2 a record of another depth is kept and taken
 var v2f_s: [u8; 80];
 // counters (this process's; a forked merger's reach the node at its
 // adoption: store/v2_merge.tl v2g_adopt)
@@ -2236,17 +2267,23 @@ var v2f_full: u64;                // records dropped: the map full
 
 // A first-use initializer (@once): disk3's block path reaches it
 // (store/v2_merge.tl v2g_buckets), and a run path may only allocate there.
-var v2f_ready: u64;
+// The given-roots map is set up.
+machine V2fReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v2f_ready: V2fReady;
 
 @once fn v2f_init() -> u64 {
-    if v2f_ready == 1 {
+    if v2f_ready == V2fReady.Ready {
         return 0;
     }
     v2f_m = mpt_block(V2F_MB, 1);
     v2f_ix = mpt_block(V2F_IB, 1);
     v2f_p = mpt_block(V2F_PB, 1);
     v2f_gen = 1;
-    v2f_ready = 1;
+    v2f_ready = V2fReady.Ready;
     return 0;
 }
 
@@ -2522,7 +2559,7 @@ fn v2f_flush(block: u64) -> u64 {
             return 1;
         }
     }
-    if t >= V2_TCAP || (v2_tr_d(v2_trp(t)) != d && v2f_canary != 2) {
+    if t >= V2_TCAP || (v2_tr_d(v2_trp(t)) != d && v2f_canary != V2fCanary.OtherDepth) {
         v2f_drop = wadd(v2f_drop, 1);
         return 1;
     }
@@ -2541,7 +2578,7 @@ fn v2f_flush(block: u64) -> u64 {
 // The record bucket b of trie t (at depth d, its current one) takes in
 // this merge's root, or V2_NONE.
 fn v2f_get(t: u64, d: u64, b: u64) -> u64 {
-    if v2f_use == 0 || v2f_n == 0 || t >= V2_TCAP || b > 0xFFFFFF {
+    if v2f_use == V2fUse.Off || v2f_n == 0 || t >= V2_TCAP || b > 0xFFFFFF {
         return V2_NONE;
     }
     let e = v2f_find((t << 24) | b);
@@ -2549,10 +2586,10 @@ fn v2f_get(t: u64, d: u64, b: u64) -> u64 {
         return V2_NONE;
     }
     let x = v2f_ep(e);
-    if pf_r64(x, V2F_E, 16) != 1 || (pf_r64(x, V2F_E, 8) > v2f_fb && v2f_canary != 1) {
+    if pf_r64(x, V2F_E, 16) != 1 || (pf_r64(x, V2F_E, 8) > v2f_fb && v2f_canary != V2fCanary.Early) {
         return V2_NONE;
     }
-    if pf_r64(x, V2F_E, 32) != d && v2f_canary != 2 {
+    if pf_r64(x, V2F_E, 32) != d && v2f_canary != V2fCanary.OtherDepth {
         return V2_NONE;
     }
     let r = v2_trp(t);
@@ -2721,10 +2758,16 @@ fn v2f_recheck() -> u64 {
 // planner (v2.tl) and its batched one (v2r_plan_trie, v2r_apply_bucket)
 // draw the same buckets.
 var v2f_nsamp: u64;               // buckets the sample rebuilt and checked
-var v2f_sampoff: u64;             // 1: no sample (store/v2_merge.tl v2g_selfcheck 2, set at each merge's start)
+// A merge samples, or not (v2g_selfcheck 2).
+machine V2fSamp {
+    Sample, NoSample;
+    * -> Sample;
+    * -> NoSample;
+}
+var v2f_sampoff: V2fSamp;             // 1: no sample (store/v2_merge.tl v2g_selfcheck 2, set at each merge's start)
 
 fn v2f_samp(t: u64, b: u64) -> u64 {
-    if v2f_sampoff == 1 {
+    if v2f_sampoff == V2fSamp.NoSample {
         return 0;
     }
     let n = v2f_recheck();
@@ -2792,15 +2835,21 @@ var v2f_unk: u64;                 // account buckets rebuilt: a storage root und
 
 // The storage-root table and the tries' marks, once (disk3's block path
 // reaches a merge's start: a run path allocates only in @once regions).
-var v2f_srready: u64;
+// The sample roots are set up.
+machine V2fSrReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v2f_srready: V2fSrReady;
 
 @once fn v2f_sr_init() -> u64 {
-    if v2f_srready == 1 {
+    if v2f_srready == V2fSrReady.Ready {
         return 0;
     }
     v2f_sr = mpt_block(V2F_SRB, 1);
     v2f_tt = mpt_block(V2_TCAP, 1);
-    v2f_srready = 1;
+    v2f_srready = V2fSrReady.Ready;
     return 0;
 }
 
@@ -2831,7 +2880,7 @@ fn v2f_mark(t: u64) -> u64 {
 // A merged layer's account record ar (PF_AR, staged by v2m_plan): its
 // given storage root, newest layer last.
 @span(ar, PF_AR) fn v2f_note(ar: u64) -> u64 {
-    if v2f_use == 0 || v2f_sr == 0 {
+    if v2f_use == V2fUse.Off || v2f_sr == 0 {
         return 0;
     }
     let ai = v2_sa_find(mpt_sl(ar, PF_AR, 0, 32));
@@ -2853,7 +2902,7 @@ fn v2f_mark(t: u64) -> u64 {
 // After the storage roots of a merge's root, before its account trie (see
 // above).
 fn v2f_sroots() -> u64 {
-    if v2f_use == 0 || v2f_ms == 0 || v2f_tt == 0 {
+    if v2f_use == V2fUse.Off || v2f_ms == 0 || v2f_tt == 0 {
         return 0;
     }
     let d0 = v2_tr_d(v2_trp(0));
