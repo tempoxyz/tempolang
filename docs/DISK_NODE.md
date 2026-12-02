@@ -1190,6 +1190,30 @@ the same results as before.
 Also: a pop of a kept layer leaves the delta-layer union stale and
 rebuilds it at its next use (37f83d09).
 
+**The union kept across an adoption (TL_V2LU_KEEP, default 0;
+store/v2_delta.tl v2lu_carry, v2lu_take, v2lu_drop).** An adoption drops
+the oldest k layers (they are on the new generation's pages), and the
+union was then built again from every layer left: in the node
+(v2l_drop) and in each advancing reader, whose v2_rd_load resets its
+layers and whose next view merged every layer back in one by one (600 to
+1,050 ms at each adoption in IFACE's public-mix reader). The union over
+the layers left is the one held less the dropped layers' references: a
+key whose newest entry is in a dropped layer has none in a kept one, since
+the dropped are the oldest; a kept account's wipe bit is set by a wipe in
+its own layer or a kept one below it, since a dropped layer's wipe is on
+the pages now; and a kept slot is kept the same, since a wipe that hid one
+is in a layer above it. With TL_V2LU_KEEP=1 the drop filters the union in
+place and renumbers the kept references, and a reader carries its union
+across the reload's reset and takes it at its next view when that view's
+layers are the carried ones less the oldest k, then appended ones
+(anything else builds it again, counted as a miss). TL_V2LU_KEEP=2 also
+compares each kept union with one built again from every layer, reference
+for reference, and halts (exit 75) on a difference. Tests:
+tests/store/v2_kill.sh's mode D on a file with TL_V2LU_KEEP=1 and 2 (the
+node and the advancing readers keep unions, and every one compared under
+2 matches), and canary 26 (v2l_canary 6: the kept union keeps the dropped
+layers' wipes) halts with exit 75.
+
 ### 9.7 The pipelined store (W3, TL_PIPE=1)
 
 Retired with STATE_FILES=disk2: node/state_disk2_pipe.tl and
