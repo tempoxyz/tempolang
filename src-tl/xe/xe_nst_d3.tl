@@ -418,6 +418,19 @@ fn xn_wf_close() -> u64 {
     return if_rec;
 }
 
+// x3_put_nonce's write of ring slot i (k32 its raw slot), with the index
+// offered as xn_ring_rd offers it: a record-table miss (a slot x3's fill did
+// not read, as with TL_X3_COV=1, which holds the ring without reading it) is
+// answered from the nonce ring's tables (state_disk3_hot.tl d3h_ring_at)
+// instead of a store read L waits for.
+@span(a20, 20, k32, 32, v32, 32) fn xn_ring_wr(i: u64, a20: u64, k32: u64, h: u64, v32: u64) -> u64 {
+    hd_copy(bufaddr(hd_ringk), k32, 32);
+    hd_ringh = wadd(i, 1);
+    let r = xn_wr(a20, k32, h, v32);
+    hd_ringh = 0;
+    return r;
+}
+
 // Prefetch (xe_nst.tl's contract: xn_pf queues a slot, xn_pf_acct an
 // account record, xn_pf_flush issues the queue, xn_pf_on 1 when the
 // backend batches). Over disk3 the queue is the admission prefetch's key

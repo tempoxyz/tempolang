@@ -1392,14 +1392,42 @@ fn d3h_track() -> u64 {
         return 0;
     }
     d3h_adv = wadd(d3h_adv, d3h_fwd(a, b));
+    d3h_ntrack = wadd(d3h_ntrack, 1);
+    if d3t_hlap(d3h_ntrack) == 1 {
+        // tests (TL_D3T_HLAP): a lap of the T11 ring counted here, so the
+        // next sync drops the tables and the eviction after it rebuilds them
+        d3h_adv = wadd(d3h_adv, D3H_CAP);
+    }
     return 0;
 }
 
+var d3h_ntrack: u64;               // commits that moved the pointer (d3h_track)
+
+// Before a rebuild over the finalized store (d3h_after_evict): v2's
+// unfinalized (kept) layers popped, which d3h_build's scan (v2q_scan) and
+// the pointer's read (d3h_ptr_store) would read, only when v2 holds any
+// (v2_unfin). Under the stager it holds none: d3s_keep1's leader branch
+// builds the stager's entry and returns before v2_keep_given, so the kept
+// chain lives in the stager's ring as unpublished entries
+// (node/state_disk3_stx.tl), and d3_kpop_to's leader branch only cuts those
+// entries (d3x_cut): nothing the rebuild reads, and every block after it
+// finalized from staging instead of its kept entry. The test builds check
+// both sides (tests/d3_canary.tl): none under the stager before the pop
+// (d3t_h_kpop, exit 75), none left after it (d3t_h_kfin, exit 75), and hold
+// the canary that skips a pop that is needed (TL_D3T_KPOPCAN=1).
+fn d3h_kpop() -> u64 {
+    let u = v2_unfin();
+    if d3t_h_kpop(u) == 0 && u > 0 {
+        d3_kpop_to(0);
+    }
+    return d3t_h_kfin(v2_unfin());
+}
+
 // After an eviction: a ring that may have come round is read again, here,
-// over the finalized store (the kept layers popped first).
+// over the finalized store (v2's kept layers popped first, d3h_kpop).
 fn d3h_after_evict(s: SyOpen) -> u64 {
     if d3h_st == 0 && d3h_mem != 0 && d3h_pid == d3_getpid() {
-        d3_kpop_to(0);
+        d3h_kpop();
         let p = d3h_ptr_store();
         if p >= D3H_CAP {
             return d3h_off(1);
@@ -1416,6 +1444,64 @@ fn d3h_after_evict(s: SyOpen) -> u64 {
     return 0;
 }
 
+// One commit's move of the pointer must be below the ring's capacity:
+// d3h_fwd counts it modulo the capacity, so a block with a lap of marks in
+// it would read as less and leave ring slots unsynced. A block holds at most
+// ~44k expiring-nonce marks (one a transaction; 8 MiB PR_CAP over a ~190-byte
+// minimum encoded expiring transaction; ~143k by gas: 5 Bgas over ~35k
+// intrinsic), under both capacities (300,000 before T11, 3,000,000 from it).
+// A block's marks write consecutive ring indices, so a block with a lap of
+// them writes every index: when x wrote fewer slots in all than the ring
+// holds, or any ring index's slot is not among x's writes, it moved less
+// than a lap (the first index checked is almost always unwritten). A block
+// that wrote every index is counted as a lap (the advance raised by the
+// capacity, so the next sync walks the whole ring, or drops and rebuilds the
+// T11 tables) and named on a line, rather than under-counted.
+fn d3h_cap_chk(x: u64) -> u64 {
+    let cap = D3H_CAP;
+    if d3h_cap0 < cap {
+        cap = d3h_cap0;
+    }
+    if v3t_ov_count(x) < cap {
+        return 0;
+    }
+    let raw = bufaddr(d3h_raw);
+    let i = 0;
+    while i < cap fuel D3H_CAP {
+        d3h_rslot(i, raw);
+        let e = v3t_sfind(bufaddr(d3h_naddr), raw);
+        if e == 0 || d3h_ov_has(x, e) == 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    d3h_adv = wadd(d3h_adv, cap);
+    d3h_puts(bufaddr(d3h_m_cap), 64);
+    put_num(cap);
+    d3h_puts(bufaddr(d3h_m_cap1), 16);
+    put_num(v3t_ov_count(x));
+    put(10);
+    flush();
+    return 0;
+}
+
+// 1 when slot entry e has a version in overlay slot x.
+fn d3h_ov_has(x: u64, e: u64) -> u64 {
+    let u = v3t_ov_slist(x);
+    let j = 0;
+    while u != 0 && j < V3T_SVMAX fuel V3T_SVMAX {
+        if v3t_sv_ent(u) == e {
+            return 1;
+        }
+        u = v3t_sv_next(u);
+        j = j + 1;
+    }
+    return 0;
+}
+
+var d3h_m_cap: [u8; 64] = "state_disk3: a block wrote the whole nonce ring: ring ";
+var d3h_m_cap1: [u8; 16] = " writes ";
+
 // A commit of overlay slot x (node/state_disk3.tl d3_commit1, before
 // v3t_commit1): a destroy of the precompile in it would empty the store's
 // slots of it under the tables, so they are dropped (no chain destroys a
@@ -1429,6 +1515,7 @@ fn d3h_commit0(x: u64) -> u64 {
     if d3h_st == 0 || d3h_st == 2 || d3h_me() == 0 {
         return 0;
     }
+    d3h_cap_chk(x);
     d3h_track();
     if v3t_ov_wipes(x) == 0 {
         return 0;
