@@ -553,3 +553,47 @@ vs_done_two voter 2 2 1 2 1 0 0 1 0 3
 #   MODE PB RUNS TOUT SW SHOW
 v2l_settle_reserve v2l 4 0 2 5000 0 0 40
 v2l_advance_race v2l 4 1 2 5000 0 0 40
+
+# v2's reader pins (src-tl/tests/mc_pin.tl over the real v2e_* epoch table,
+# v2m_free, the delta layers' pins, view and ring reclaim and the forked
+# reader's start): SOPS LOPS LV NXL KEEP NRD PB RUNS CAN SHOW (the
+# harness's header). Checks: every layer and page a forked reader reads, and
+# every layer the stager merges, holds what was written for its view.
+# Generation 1's pages and layer 2 under merges that free and reuse them,
+# with L's view holding layer 2 (LV 1), or none (LV 0) with L's v2l_next
+# the stager's current one (NXL 3): one fork (dz_rdfork), a build child's
+# fork that keeps L's view (KEEP 1) while L moves on, two forks (a slot
+# reused, the pins of a reaped reader cleared by v2l_minpin)
+pin_pages pin 1 1212 2 1 0 0 1 1 0
+pin_keep pin 1 1212 314 1 0 1 2 1 0
+pin_two pin 1 11 22 1 0 0 1 1 0
+pin_nxl pin 1 12 2 0 3 0 1 1 0
+pin_nxl2 pin 4 1 2 0 3 0 1 2 0
+# Found (live): with L's view holding no layer (LV 0, as after a restart's
+# settle), v2e_reserve pins the reader's layers at L's v2l_oldest(), which
+# in a process that is not the shared regions' owner is its own v2l_next,
+# never moved since the stager forked (NXL 0). Until the forked reader's
+# first v2e_advance stores its own pin, the stager's next v2l_reclaim (any
+# v2l_write) takes that id, below every byte it freed, finds its start
+# below the freed point and punches as if the ring wrapped: [pz, the
+# ring's end), every live layer. The reader then reads a layer of its view
+# that the punch zeroed (pin_stale_read: the race on layer 2, the forked
+# reader's mismatch kind=73), and the stager's next merge reads its own
+# zeroed layer (pin_stale_merge: check 4, disk3's v2_merge 115 / 116).
+# Both at PB 0: the stager runs while L sleeps in its wait4.
+!race pin_stale_read pin 1 1 2 0 0 0 1 0 0 0 400
+!assert pin_stale_merge pin 1 12 2 0 0 0 1 0 0 0 400
+# a forked child that keeps L's view (KEEP 1: a build child's sd2r_keep)
+# never advances, so the stale pin stays its own for its whole life: the
+# stager's first reclaim after the fork punches every live layer in the
+# default schedule
+!assert pin_stale_keep pin 1 12 314 0 0 1 1 0 0 0 400
+# a reader slot released while its reader still reads (node/
+# state_disk3_stx.tl d3x_r3_fork's release after its reap's 10 s wait,
+# R3UNR > 0): the ring and the merges free what it reads
+!race pin_unreaped pin 1 1212 315 1 0 1 2 1 0
+# planted (the real code's canaries): v2m_free frees every page the new
+# superblock does not name (v2w_canary 5), v2l_minpin sees no pin
+# (v2l_canary 3)
+!race pin_can_free pin 1 1212 314 1 0 1 2 1 0 5
+!race pin_can_minpin pin 1 121 314 1 0 1 2 1 0 3
