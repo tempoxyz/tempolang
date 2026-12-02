@@ -17,7 +17,13 @@
 
 @deterministic;
 
-var ppf_ready: u64;
+// TL_PIPE_REFUSE (ppf_refuse): Cold until pp_st_defer read it, Ready after.
+machine PpfInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var ppf_ready: PpfInit;
 var ppf_root: [u8; 64];
 var ppf_num: [u64; 2];             // number + 1 of the root each cell keeps, 0 none
 var ppf_n: u64;                    // defers asked
@@ -25,8 +31,8 @@ var ppf_refuse: u64;
 var ppf_k: [u8; 16] = "TL_PIPE_REFUSE=";
 
 @refines(ppk_ref_step, ppk_abs) fn pp_st_defer(num: u64) -> u64 {
-    if ppf_ready == 0 {
-        ppf_ready = 1;
+    if ppf_ready == PpfInit.Cold {
+        ppf_ready = PpfInit.Ready;
         ppf_refuse = imp_env(bufaddr(ppf_k), 15, 0);
     }
     ppf_n = wadd(ppf_n, 1);

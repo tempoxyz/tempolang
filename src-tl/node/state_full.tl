@@ -89,7 +89,12 @@ const SF_SET2_B = 8 * SF_SET2;  // its bytes
 const SF_RECS = SF_POOL / SF_REC;  // the records the pool holds
 const SF_ITER = 1099511627776; // 2^40: the bound of loops over a file or a write set
 
-var sf_ready: u64;
+// sf_init has run (Ready, set once).
+machine SfReady {
+    Unset, Ready = 1;
+    Unset -> Ready;
+}
+var sf_ready: SfReady;
 // Genesis until the genesis alloc is Sealed.
 machine SfGen {
     Sealed, Genesis = 1;
@@ -192,7 +197,7 @@ var sf_n_lzhead: u64;         // reads of the head's value answered from the laz
 }
 
 @once fn sf_init() -> u64 {
-    if sf_ready == 1 {
+    if sf_ready == SfReady.Ready {
         return 0;
     }
     st_init();
@@ -226,7 +231,7 @@ var sf_n_lzhead: u64;         // reads of the head's value answered from the laz
     mm_fork_add(sf_set_ep, SF_SET2_B);
     mm_fork_add(sf_set_ri, SF_SET2_B);
     sf_gen = SfGen.Genesis;
-    sf_ready = 1;
+    sf_ready = SfReady.Ready;
     return 0;
 }
 
@@ -234,7 +239,7 @@ var sf_n_lzhead: u64;         // reads of the head's value answered from the laz
 
 fn prestate_reset() -> u64 {
     sf_init();
-    if st_in_block == 1 && sf_open == SfOpen.Closed {
+    if st_in_block == StBlock.Open && sf_open == SfOpen.Closed {
         // a block the driver neither committed nor aborted (an unavailable
         // seam after bk_state_begin_block): drop it so the next can open
         bk_state_abort();
@@ -536,14 +541,14 @@ var sf_stacked: u64;          // blocks stacked on an open one (stats)
 
 @refines(rs_begin, rk_check_all) fn bk_state_begin_block(number: BlockNum, parent_root32_in: StateRoot) -> u64 {
     sf_init();
-    if st_in_block == 0 && sf_open == SfOpen.Closed {
+    if st_in_block == StBlock.Between && sf_open == SfOpen.Closed {
         ovl_settle();               // a block on the committed head: at it
     }
     sf_exec_full();
     // block 1 over a state-bloat dump: block 0's header root names the
     // bloated state (sf_parent_root, "state-bloat dump" below)
     let parent_root32 = sf_parent_root(number, sf_r32(parent_root32_in));
-    if st_in_block == 0 {
+    if st_in_block == StBlock.Between {
         sf_blk_first = number;
         return st_begin_one(number, parent_root32);
     }
@@ -702,7 +707,7 @@ fn sf_position(x: u64) -> u64 {
 fn sf_tat() -> u64 {
     let at = 1;
     if sf_depth > 0 { at = sf_path[sf_depth - 1] + 2; }
-    if sf_tpos == at && sf_tgen == st_tgen && st_in_block == 0 { sf_tclean(); }
+    if sf_tpos == at && sf_tgen == st_tgen && st_in_block == StBlock.Between { sf_tclean(); }
     return 0;
 }
 
@@ -710,7 +715,7 @@ fn sf_tat() -> u64 {
 // record holds its trie leaf's value, so the marks go and the root stays.
 fn sf_tclean() -> u64 {
     sf_undirty();
-    st_root_ok = 1;
+    st_root_ok = RootCache.Fresh;
     sf_n_tclean = wadd(sf_n_tclean, 1);
     return 0;
 }
@@ -767,7 +772,7 @@ fn sf_undirty() -> u64 {
         st_load_done(0);
         sf_gen = SfGen.Sealed;
     }
-    if st_in_block == 1 {
+    if st_in_block == StBlock.Open {
         bk_state_abort();
     }
     sf_open = SfOpen.Closed;
@@ -865,7 +870,7 @@ fn sf_seal_pf(j: u64, jn: u64) -> u64 {
 
 @refines(rs_ovl_seal, rk_check_all) @span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
     sf_init();
-    if sf_open == SfOpen.Closed || st_in_block == 0 || sf_find(d32) != SF_NONE {
+    if sf_open == SfOpen.Closed || st_in_block == StBlock.Between || sf_find(d32) != SF_NONE {
         return IfRes.Invalid;
     }
     let slot = 0;
@@ -878,7 +883,7 @@ fn sf_seal_pf(j: u64, jn: u64) -> u64 {
     // the tries hold the block's post-state when its root was the last
     // thing computed (see sf_tpos)
     let tok = 0;
-    if st_root_ok == 1 && st_dan == 0 && st_dsn == 0 {
+    if st_root_ok == RootCache.Fresh && st_dan == 0 && st_dsn == 0 {
         tok = 1;
     }
     let jn = st_jn;
@@ -1003,7 +1008,7 @@ fn sf_under(i: u64, x: u64) -> u64 {
 @refines(rs_ovl_drop, rk_check_all) fn ovl_drop(d32: u64) -> u64 {
     sf_init();
     if d32 == 0 {
-        if st_in_block == 1 {
+        if st_in_block == StBlock.Open {
             bk_state_abort();
         }
         sf_open = SfOpen.Closed;
@@ -1011,7 +1016,7 @@ fn sf_under(i: u64, x: u64) -> u64 {
     }
     let dg = sf_r32(d32);
     let x = sf_find(dg);
-    if x >= SF_OV_MAX || st_in_block == 1 {
+    if x >= SF_OV_MAX || st_in_block == StBlock.Open {
         return IfRes.Invalid;
     }
     let p = 0;
@@ -1051,7 +1056,7 @@ fn sf_under(i: u64, x: u64) -> u64 {
 @refines(rs_ovl_commit, rk_check_all) @span(d32, 32) fn ovl_commit(d32: u64) -> u64 {
     sf_init();
     let x = sf_find(d32);
-    if x >= SF_OV_MAX || st_in_block == 1 {
+    if x >= SF_OV_MAX || st_in_block == StBlock.Open {
         return IfRes.Invalid;
     }
     sf_lazy_set(0);
@@ -1209,7 +1214,7 @@ fn sf_compact() -> u64 {
         st_load_done(0);
         sf_gen = SfGen.Sealed;
     }
-    if st_in_block == 1 {
+    if st_in_block == StBlock.Open {
         bk_state_abort();
     }
     sf_open = SfOpen.Closed;
@@ -1229,7 +1234,7 @@ fn ovl_home_lazy() -> u64 {
         st_load_done(0);
         sf_gen = SfGen.Sealed;
     }
-    if st_in_block == 1 {
+    if st_in_block == StBlock.Open {
         bk_state_abort();
     }
     sf_open = SfOpen.Closed;
@@ -1253,7 +1258,7 @@ fn ovl_settle() -> u64 {
         return IfRes.Ok;
     }
     sf_lazy_set(0);
-    if sf_open == SfOpen.Open || st_in_block == 1 {
+    if sf_open == SfOpen.Open || st_in_block == StBlock.Open {
         // never: ovl_open and a block's begin end the lazy head
         return IfRes.Ok;
     }
@@ -1532,6 +1537,20 @@ var sfh_pc: u64;               // store/state.tl st_ahead's chunk of the ring (T
     return 0;
 }
 
+// The store's first-use mappings made at startup (node/val_glue.tl
+// node_start, before any fork), not on the block path: the trie flush's
+// tables (store/mpt_mem.tl mm_fl_map), the slots overlay (store/state.tl
+// st_x_map) and, with TL_FULL_R3=1, what r3's starts run on
+// (store/state_r3.tl sr3_prep), untouched reservations. Not st_init
+// (node_start applies the input's state sizes later).
+// node/state_disk3_stub.tl has the no-op.
+@init fn st_warm() -> u64 {
+    mm_fl_map();
+    st_x_map();
+    sr3_prep();
+    return 0;
+}
+
 // The store's tables, slabs and pools (sf_init) at startup (node/val_glue.tl
 // node_start, once vg_state_presize applied the input's sizes and before
 // the tag loop that loads the state), not at the first state call on the
@@ -1692,14 +1711,14 @@ fn sf_store_block() -> u64 {
 
 @refines(rs_commit, rk_check_all) fn bk_state_commit() -> u64 {
     sf_init();
-    if st_in_block == 1 && sf_gen == SfGen.Sealed && if_nohist == 0 {
+    if st_in_block == StBlock.Open && sf_gen == SfGen.Sealed && if_nohist == 0 {
         sfh_file_journal();      // only node/rpc_proof_full.tl reads it
     }
-    if st_in_block == 1 && ((sf_ml != 0 && sf_mlc == 1) || sf_m2 != 0) {
+    if st_in_block == StBlock.Open && ((sf_ml != 0 && sf_mlc == 1) || sf_m2 != 0) {
         sf_ml_commit();
     }
     sf_tpos = 0;
-    if st_fetch == 1 && st_in_block == 1 {
+    if st_fetch == 1 && st_in_block == StBlock.Open {
         // the disk store (node/state_disk2.tl): the block is final
         st_back(StBack.Final, st_number, 0, 0);
     }
@@ -1713,7 +1732,7 @@ fn sf_store_block() -> u64 {
 @must fn sfh_goto(b: u64) -> u64 {
     sf_init();
     ovl_settle();
-    if sfh_top == 0 || sfh_pos == SfhPos.Older || st_in_block == 1 || sf_depth != 0 || b >= sfh_top - 1 {
+    if sfh_top == 0 || sfh_pos == SfhPos.Older || st_in_block == StBlock.Open || sf_depth != 0 || b >= sfh_top - 1 {
         return 1;
     }
     let cur = sfh_top - 1;
@@ -1904,7 +1923,7 @@ var sf_ws_code: SfWsCode;
 // or an overlay (node/fpx.tl's workers replay the follower's commits so).
 @span(p, n) fn ovl_ws_apply(p: u64, n: u64) -> u64 {
     sf_init();
-    if st_in_block == 0 {
+    if st_in_block == StBlock.Between {
         return IfRes.Invalid;
     }
     let w = 0;
@@ -1996,7 +2015,7 @@ var sf_ws_code: SfWsCode;
 
 fn state_par_settle() -> u64 {
     sf_init();
-    if st_in_block == 1 {
+    if st_in_block == StBlock.Open {
         st_commit_one();
     }
     return sf_undirty();

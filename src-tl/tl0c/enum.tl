@@ -788,7 +788,7 @@ var en_rbuf: [u64; EN_MAXR];    // the run being read
 var en_rline: u64;
 var en_rval: u64;
 var en_rnext: u64;              // the token after the run's last ;
-var en_fesc: [u8; MAX_FILES1];  // a file's @kinds escape
+var en_fesc: [u8; MAX_FILES1];  // a file's @kinds escape, by file index (en_file_at: 0 the first)
 var en_xb: [u64; SYM_CAP];      // an @expand function: its expression's first token + 1
 var en_xe: [u64; SYM_CAP];      // its ;
 var en_xp: [u64; SYM_CAP];      // its first parameter in en_xps
@@ -805,7 +805,7 @@ var en_gpe: [u64; EN_MAXG];
 @capacity(EN_MAXG, fatal) var en_ngp: u64;
 var en_egate: [u8; EN_MAXE];
 var en_ehome: [u64; EN_MAXE];   // a gated enum's file + 1
-var en_curf: u64;               // the rewrite's file + 1
+var en_curf: u64;               // the rewrite's file (0 the first, as en_file_at)
 var en_mute: u64;               // 1 inside an @expand function's own item
 var en_sym_ok: u64;              // Ok, symbol + 1 (0 when never spelled)
 var en_sym_ignore: u64;          // ignore, symbol + 1
@@ -1006,7 +1006,7 @@ var en_famon: u64;              // 1: kind families are checked in this program
     if cf == 0 || cf > MAX_FILES || i == 0 || i + 2 >= MAX_TOK {
         return 0;
     }
-    if en_fesc[cf - 1] {
+    if en_fesc[cf] {
         return 0;
     }
     let y = EN_NONE;
@@ -1843,10 +1843,10 @@ fn en_ty_at(i: u64) -> u64 {
                 en_end();
             }
             let kf = en_file_at(i);
-            if kf == 0 || kf > MAX_FILES {
+            if kf > MAX_FILES {
                 fail_at(1, 0);
             }
-            en_fesc[kf - 1] = 1;
+            en_fesc[kf] = 1;
         } else if depth == 0 && tok_kind[i] == TK_IDENT && tok_kind[i + 1] == TK_IDENT && tok_val[i] <= S_FN {
             let n = tok_val[i + 1];
             if n >= SYM_CAP {

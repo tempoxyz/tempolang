@@ -11,6 +11,6 @@
 class=stale-read
 fix="W1 v3idx2, store/v3_rt.tl v3t_sfind / v3t_afind"
 file=store/v3_rt.tl
-edit='s/(let fo = v3t_sfind_st\(h, a0, a1, a2, s0, s1, s2, s3\);\n        if fo != 0 \{\n)            v3t_sm_ok = 0;\n/$1/'
+edit='s/(let fo = v3t_sfind_st\(h, a0, a1, a2, s0, s1, s2, s3\);\n        if fo != 0 \{\n)            v3t_sm_ok = V3tMiss.Gone;\n/$1/'
 test='sh tests/store/v3_rt.sh 2 1500'
 want='v3_rt FAIL lane limit seed'

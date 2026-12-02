@@ -68,6 +68,14 @@
 # reads and storage roots through the waiting layer; canary 60 (the waiting
 # layer rooted with it in view) and 61 (attach rewrites the account entries
 # a forked reader may read, in place) run in p.
+# Page join (TL_V2_JOIN=1, store/v2.tl v2_rewrite: a page under half full
+# takes in the owner's next page): every mode again with it on, index
+# chunks split past 8 entries (argument 18) so joins meet chunk edges, and
+# G with the bucket records installed unchecked (argument 16); pages must
+# be absorbed, some across a chunk edge. Canaries 5 (the join drops the
+# absorbed page's last record) and 6 (the absorbed page freed at once,
+# not after the flip: a power loss reads the page it was reused for) run
+# with it in modes c and C.
 # Usage: sh tests/store/v2_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -78,7 +86,7 @@ T=${TMPDIR:-/tmp}/tl-store-v2.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-"$TLC" build0 src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl $S/v2_sim.tl $S/v2_wal_sim.tl $S/drivers/v2_dst.tl -o "$T/v2_dst" >/dev/null || { echo "v2_dst build FAILED"; exit 1; }
+"$TLC" build0 src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/ndb_ck_none.tl $S/v2_nrun.tl $S/v2_sim.tl $S/v2_wal_sim.tl $S/v2_sim_batch.tl $S/drivers/v2_dst.tl -o "$T/v2_dst" >/dev/null || { echo "v2_dst build FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 # ONE="MODE SEED BLOCKS BUCKET PRE": that run alone (tests/bugrev's cases)
 if [ -n "${ONE:-}" ]; then
@@ -187,6 +195,57 @@ for m in U V u w p P D C X G H I; do
     done
 done
 echo "v2_dst rotating runs=$rot"
+# page join on (TL_V2_JOIN=1), chunks of 8 index entries (argument 18)
+jr=0
+jn=0
+jx=0
+for m in d c x D C X U V u G H I w p P; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        for p in 0 1; do
+            out=$(run env TL_V2_JOIN=1 "$T/v2_dst" $m $s $BLOCKS 2 $p 0 1 0 0 0 0 0 0 0 0 0 0 8 2>&1); rc=$?
+            last=$(echo "$out" | tail -n 1)
+            jr=$((jr + 1))
+            v=$(echo "$out" | sed -n 's/^v2_dst join joins=\([0-9]*\).*/\1/p' | tail -n 1)
+            jn=$((jn + ${v:-0}))
+            v=$(echo "$out" | sed -n 's/^v2_dst join .* edge=\([0-9]*\).*/\1/p' | tail -n 1)
+            jx=$((jx + ${v:-0}))
+            case "$last" in
+                *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL join $m seed $s pre $p rc=$rc: $last"; fail=1; } ;;
+                *) echo "v2_dst FAIL join $m seed $s pre $p rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+            esac
+        done
+        s=$((s + 1))
+    done
+done
+for m in G H I; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        out=$(run env TL_V2_JOIN=1 TL_V2_RECHECK=9999 "$T/v2_dst" $m $s $BLOCKS 2 $((s % 2)) 0 1 0 0 0 0 0 0 0 0 1 0 8 2>&1); rc=$?
+        last=$(echo "$out" | tail -n 1)
+        jr=$((jr + 1))
+        v=$(echo "$out" | sed -n 's/^v2_dst join joins=\([0-9]*\).*/\1/p' | tail -n 1)
+        jn=$((jn + ${v:-0}))
+        case "$last" in
+            *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL join records $m seed $s rc=$rc: $last"; fail=1; } ;;
+            *) echo "v2_dst FAIL join records $m seed $s rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+        esac
+        s=$((s + 1))
+    done
+done
+echo "v2_dst join runs=$jr joins=$jn edge=$jx"
+[ "$jn" -gt 0 ] && [ "$jx" -gt 0 ] || { echo "v2_dst FAIL join: no page absorbed or none across a chunk edge"; fail=1; }
+for c in 5 6; do
+    m=c
+    [ $c = 6 ] && m=C
+    s=1; caught=0
+    while [ $s -le 40 ] && [ $caught = 0 ]; do
+        last=$(run env TL_V2_JOIN=1 "$T/v2_dst" $m $s 120 2 0 $c 1 0 0 0 0 0 0 0 0 0 0 8 2>&1 | tail -n 1)
+        case "$last" in *" fail=0") ;; *) caught=$s ;; esac
+        s=$((s + 1))
+    done
+    if [ $caught = 0 ]; then echo "v2_dst canary $c NOT caught in 40 seeds"; fail=1; else echo "v2_dst canary $c caught (seed $caught)"; fi
+done
 # regressions (mode X; its documented residual, the last acknowledged record
 # damaged past the mend with no trace of the next, is counted apart as
 # detected=N/R and is not a failure: docs/DISK_NODE.md 5): an acknowledged
@@ -318,6 +377,94 @@ for c in 4; do
     if [ $caught = 0 ]; then echo "v2_dst nrun canary $c NOT caught in 40 seeds"; fail=1
     else echo "v2_dst nrun canary $c caught (seed $caught, exit $code)"; fi
 done
+# The external storage-root owner (store/v2.tl v2_config_xown, TL_D3_NDB;
+# the driver's TL_V2_DST_XOWN=1: account 5's slots never reach v2, the
+# model roots them and gives v2 that storage root, v2_xown_stage, in every
+# block that changed them): every mode but the pipelined and sealer ones
+# (u, p, P restage layers, store/v2_wal.tl v2_stage_layer, refused for it)
+# at seeds 1..SEEDS, buckets 0 and 2; the given modes and D merging every
+# block and every 32, also with every merge re-rooted whole
+# (TL_V2_RECHECK=1); the given modes with the bucket records installed
+# unchecked; the power loss at every disk op of a finalize. Roots must be
+# given (given= > 0). Then the canary (TL_V2X_CAN=1: a merge roots the
+# owner from its pages' record) must be caught in modes D and G.
+xo=0
+xg=0
+xone() { # the run's name, then the driver's environment and arguments
+    name=$1; shift
+    out=$(run env TL_V2_DST_XOWN=1 "$@" 2>&1); rc=$?
+    last=$(echo "$out" | tail -n 1)
+    xo=$((xo + 1))
+    g=$(echo "$out" | sed -n 's/^v2_dst xown staged=[0-9]* given=\([0-9]*\).*/\1/p' | tail -n 1)
+    xg=$((xg + ${g:-0}))
+    case "$last" in
+        *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL xown $name rc=$rc: $last"; fail=1; } ;;
+        *) echo "v2_dst FAIL xown $name rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+    esac
+}
+for m in d c x D C X U V w G H I; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        for b in 0 2; do
+            xone "$m seed $s bucket $b" "$T/v2_dst" $m $s $BLOCKS $b $((s % 2))
+        done
+        s=$((s + 1))
+    done
+done
+for m in G H I D; do
+    for k in 1 32; do
+        s=1
+        while [ $s -le $SEEDS ]; do
+            xone "$m seed $s merge every $k" "$T/v2_dst" $m $s $BLOCKS 2 $((s % 2)) 0 1 0 0 0 0 0 $k
+            xone "$m seed $s merge every $k recheck" TL_V2_RECHECK=1 "$T/v2_dst" $m $s $BLOCKS 2 $((s % 2)) 0 1 0 0 0 0 0 $k
+            s=$((s + 1))
+        done
+    done
+done
+for m in G H I; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        xone "records $m seed $s" TL_V2_RECHECK=9999 "$T/v2_dst" $m $s $BLOCKS 4 $((s % 2)) 0 1 0 0 0 0 0 0 0 0 1
+        s=$((s + 1))
+    done
+done
+o=1
+while [ $o -le 64 ]; do
+    xone "op $o" "$T/v2_dst" C 1 40 2 $((o % 2)) 0 1 0 0 0 0 0 $((1 + (o + 1) % 3)) $o
+    o=$((o + 1))
+done
+# a datadir's first NDB open (TL_V2_DST_XOWN=2: the owner armed but
+# ordinary until block BLOCKS / 2, then made external after a clean close
+# and open with a checkpoint written at once; at the end an open without
+# it armed refused, 21, and the checkpoint read back)
+for m in D G H I C; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        for b in 0 2; do
+            out=$(run env TL_V2_DST_XOWN=2 "$T/v2_dst" $m $s $BLOCKS $b $((s % 2)) 2>&1); rc=$?
+            last=$(echo "$out" | tail -n 1)
+            xo=$((xo + 1))
+            case "$last" in
+                *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL xown first open $m seed $s bucket $b rc=$rc: $last"; fail=1; } ;;
+                *) echo "v2_dst FAIL xown first open $m seed $s bucket $b rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+            esac
+        done
+        s=$((s + 1))
+    done
+done
+echo "v2_dst xown runs=$xo given=$xg"
+[ "$xg" -gt 0 ] || { echo "v2_dst FAIL xown: no storage root given"; fail=1; }
+for m in D G; do
+    s=1; caught=0; code=0
+    while [ $s -le 40 ] && [ $caught = 0 ]; do
+        out=$(run env TL_V2_DST_XOWN=1 TL_V2X_CAN=1 "$T/v2_dst" $m $s 120 2 0 2>&1); rc=$?
+        last=$(echo "$out" | tail -n 1)
+        case "$last" in *" fail=0") [ $rc -eq 0 ] || { caught=$s; code=$rc; } ;; *) caught=$s; code=$rc ;; esac
+        s=$((s + 1))
+    done
+    if [ $caught = 0 ]; then echo "v2_dst xown canary ($m) NOT caught in 40 seeds"; fail=1
+    else echo "v2_dst xown canary ($m) caught (seed $caught, exit $code)"; fi
+done
 # 45: given-roots merges make and deepen no trie (simdisk: in-line merges;
 # 46 and 47, the adoption's loads, run in tests/store/v2_kill.sh); 52: a
 # given finalization that fails before its record is logged turns given
@@ -368,5 +515,80 @@ for c in 55 56; do
     if [ $rc != $want ]; then echo "v2_dst canary $c NOT caught: exit $rc, not $want: $(echo "$out" | tail -n 1)"; fail=1
     else echo "v2_dst canary $c caught (exit $rc)"; fi
 done
+# Readahead advice (TL_V2_FADV=1, store/v2.tl v2_fadv_open: POSIX_FADV_RANDOM
+# on the datadir file after each open; the simulated disk takes it as a
+# no-op): every mode's whole output alike with it off and on, and the
+# driver's fadv line shows advices given and none refused. The whole
+# script also runs with TL_V2_FADV set in the environment.
+fr=0
+fg=0
+fb=0
+for m in d c x D C X U V u G H I w p P; do
+    for s in 1 2; do
+        p=$((s % 2))
+        ref=$(run env -u TL_V2_FADV "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1)
+        out=$(run env TL_V2_FADV=1 "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1)
+        fr=$((fr + 1))
+        v=$(echo "$out" | sed -n 's/^v2_dst fadv given=\([0-9]*\) refused=\([0-9]*\)$/\1 \2/p' | tail -n 1)
+        set -- ${v:-0 0}
+        fg=$((fg + $1)); fb=$((fb + $2))
+        [ "$(echo "$out" | grep -v '^v2_dst fadv ')" = "$ref" ] || { echo "v2_dst FAIL fadv $m seed $s pre $p: output differs from TL_V2_FADV=0"; fail=1; }
+    done
+done
+echo "v2_dst fadv runs=$fr given=$fg refused=$fb"
+[ $fg -ge $fr ] && [ $fb -eq 0 ] || { echo "v2_dst FAIL fadv: an open without its advice, or advices refused"; fail=1; }
+# A reader's changed chunks (TL_V2_RDCH=2, store/v2.tl v2rc_*: kept chunks
+# compared with their pages; store/v2_merge.tl v2m_dx_ix seals the chunks a
+# delta adoption rewrote): every mode's whole output alike with it off and
+# on (the simulated disk merges in line, so the switch must change nothing
+# here; the forked readers and the delta run in tests/store/v2_rdch.sh and
+# v2_kill.sh's file mode D). The whole script also runs with TL_V2_RDCH set
+# in the environment.
+rr=0
+for m in d c x D C X U V u G H I w p P; do
+    for s in 1 2; do
+        p=$((s % 2))
+        ref=$(run env -u TL_V2_RDCH "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1)
+        out=$(run env TL_V2_RDCH=2 "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1)
+        rr=$((rr + 1))
+        [ "$(echo "$out" | grep -v '^v2_rdch ')" = "$(echo "$ref" | grep -v '^v2_rdch ')" ] || { echo "v2_dst FAIL rdch $m seed $s pre $p: output differs from TL_V2_RDCH=0"; fail=1; }
+        case "$(echo "$out" | tail -n 1)" in *" fail=0") ;; *) echo "v2_dst FAIL rdch $m seed $s pre $p: $(echo "$out" | tail -n 1)"; fail=1 ;; esac
+    done
+done
+echo "v2_dst rdch runs=$rr"
+# Batched commit-data reads (TL_V2M_RDB=1, store/v2.tl v2_rdb_*): every mode's
+# whole output alike with it off and on (including TL_V2_JOIN=1 and
+# TL_V2_NRUN=1), batches > 0, and canary 8 (checksum bit flipped on a batched
+# page before pf_page_ok) must fail.
+br=0
+bb=0
+bp=0
+for m in d c x D C X U V u G H I w p P; do
+    for s in 1 2; do
+        p=$((s % 2))
+        ref=$(run env -u TL_V2M_RDB "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1)
+        out=$(run env TL_V2M_RDB=1 "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1)
+        br=$((br + 1))
+        v=$(echo "$out" | sed -n 's/^v2_dst rdb batches=\([0-9]*\) pages=\([0-9]*\)$/\1 \2/p' | tail -n 1)
+        set -- ${v:-0 0}
+        bb=$((bb + $1)); bp=$((bp + $2))
+        [ "$(echo "$out" | grep -v '^v2_dst rdb ')" = "$ref" ] || { echo "v2_dst FAIL rdb $m seed $s pre $p: output differs from TL_V2M_RDB=0"; fail=1; }
+    done
+done
+for extra in "TL_V2_JOIN=1" "TL_V2_NRUN=1"; do
+    ref=$(run env -u TL_V2M_RDB $extra "$T/v2_dst" c 1 $BLOCKS 2 0 0 1 0 0 0 0 0 0 0 0 0 0 8 2>&1)
+    out=$(run env TL_V2M_RDB=1 $extra "$T/v2_dst" c 1 $BLOCKS 2 0 0 1 0 0 0 0 0 0 0 0 0 0 8 2>&1)
+    br=$((br + 1))
+    [ "$(echo "$out" | grep -v '^v2_dst rdb ')" = "$ref" ] || { echo "v2_dst FAIL rdb+$extra: output differs from TL_V2M_RDB=0"; fail=1; }
+done
+echo "v2_dst rdb runs=$br batches=$bb pages=$bp"
+[ $bb -gt 0 ] && [ $bp -gt 0 ] || { echo "v2_dst FAIL rdb: no batched reads issued"; fail=1; }
+s=1; caught=0
+while [ $s -le 20 ] && [ $caught = 0 ]; do
+    last=$(run env TL_V2M_RDB=1 "$T/v2_dst" c $s 80 2 0 8 2>&1 | tail -n 1)
+    case "$last" in *" fail=0") ;; *) caught=$s ;; esac
+    s=$((s + 1))
+done
+if [ $caught = 0 ]; then echo "v2_dst canary 8 (rdb checksum) NOT caught in 20 seeds"; fail=1; else echo "v2_dst canary 8 caught (seed $caught)"; fi
 [ $fail -eq 0 ] && echo "v2_dst PASS"
 exit $fail

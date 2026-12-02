@@ -67,7 +67,7 @@ var vr_n_req: u64;           // connections and frames served
 var vr_gin: u64;             // 1 while a gossiped transaction is admitted
 
 var vr_k_rpcw: [u8; 16] = "TL_RPCW=";
-// TL_XE_GDRAIN=1 (off by default until a box A/B wins): the front
+// TL_XE_GDRAIN (default 1; 0 off): the front
 // workers' calls L answers (vr_fr_drain: the general records xe's intake
 // leaves to the mempool, admitted here by pl_admit) get their own time,
 // so a request a client is waiting on is not left behind a block build:
@@ -92,7 +92,7 @@ var vr_n_gdpre: u64;        // general records answered right before a proposal 
 fn vr_gd_on() -> u64 {
     if vr_gd == VrGd.Unread {
         vr_gd = VrGd.Off;
-        if imp_env(bufaddr(vr_k_gd), 13, 0) != 0 {
+        if imp_env(bufaddr(vr_k_gd), 13, 1) != 0 {
             vr_gd = VrGd.On;
         }
     }
@@ -269,13 +269,23 @@ fn vr_hold_tick(now: u64) -> u64 {
             vrh_back_us = wadd(vrh_back_us, wsub(now, vrh_bt));
         }
     }
+    // the builder's ring (TL_MP_OCC_HOLD): its live entries against
+    // MP_OCC_LIM, released below three quarters of it
+    let ho = 0;
+    if mp_occ() == 1 {
+        ho = vrh_want(vr_occ_cnt(), mp_occ_lim, vrh_ho);
+        if ho == 1 && vrh_ho == 0 {
+            vrh_n_occ = wadd(vrh_n_occ, 1);
+        }
+    }
     let ch = 0;
-    if hw != vrh_hw || hb != vrh_hb {
+    if hw != vrh_hw || hb != vrh_hb || ho != vrh_ho {
         ch = 1;
     }
     vrh_hw = hw;
     vrh_hb = hb;
-    let h = hw | hb;
+    vrh_ho = ho;
+    let h = hw | hb | ho;
     if vr_hold == 0 && h == 1 {
         vr_hold = 1;
         vr_n_hold = wadd(vr_n_hold, 1);
@@ -310,6 +320,15 @@ fn vr_wait_cnt() -> u64 {
     return vrh_cnt;
 }
 
+// The builder's live entries (TL_MP_OCC_HOLD): in the mempool process as
+// the consensus process published them (VRH_C_OCC), else mp_live here.
+fn vr_occ_cnt() -> u64 {
+    if spv_role == SpvRole.Mempool {
+        return mem_ld64(spv_ctlp(), 512, VRH_C_OCC / 8);
+    }
+    return mp_live;
+}
+
 // The consensus process's side of the count (node/vr_hold.tl): bw from
 // mp_live, the unfinalized blocks' transactions (vrh_inf, as node/val_glue.tl
 // vg_inf_pub last counted them) and the build's selection (vrh_seln), then
@@ -324,6 +343,7 @@ fn vr_wait_pub(tk: u64) -> u64 {
         mem_st64(cp, 512, VRH_C_W / 8, vrh_bw);
         mem_st64(cp, 512, VRH_C_TK / 8, tk);
         mem_st64(cp, 512, VRH_C_FIN / 8, vt_tip_num);
+        mem_st64(cp, 512, VRH_C_OCC / 8, mp_live);
     }
     return 0;
 }
@@ -655,6 +675,14 @@ fn vr_poll_until(end: u64) -> u64 {
         if xfw_post(raw, n, 0) == 1 {
             return 0;
         }
+        // xe's general admission process (src-tl/xe/xe_gadm_glue.tl)
+        // follows the head this process's RPC store filed (with the filer,
+        // xe_fin.tl xfw_take posts it once each record is filed)
+        if spv_gp == SpvGp.Lead {
+            let r = rpc_after_block(raw, n, raw, 0);
+            spv_ghead_post();
+            return r;
+        }
     }
     return rpc_after_block(raw, n, raw, 0);
 }
@@ -710,6 +738,14 @@ var rs_hx_slot: u64;                // mp_hx's slot rs_hx_has found
         xfh_load(mem_sl(bufaddr(vt_dig), VT_N * 32, s * 32, 32), vt_num[s]);
         if xfw_post(raw, n, 1) == 1 {
             return 0;
+        }
+        // xe's general admission process (src-tl/xe/xe_gadm_glue.tl)
+        // follows the head this process's RPC store filed (with the filer,
+        // xe_fin.tl xfw_take posts it once each record is filed)
+        if spv_gp == SpvGp.Lead {
+            let r = rpc_after_block(raw, n, raw, 0);
+            spv_ghead_post();
+            return r;
         }
     }
     return rpc_after_block(raw, n, raw, 0);

@@ -663,32 +663,37 @@ fn ct_sha256_block() -> u64 {
 
 // ct-entry
 // ct-public: addr len
-@trusted("streams len caller bytes at addr through s2blk; no @span on addr yet: the top-up copy needs s2_fill + i <= 64 and i <= len for i = min(64 - s2_fill, len), and the tail len - i < 64, relations the span proofs do not keep; stores s2_fill only below 64 (its @range)") fn sha256_update(addr: u64, len: u64) -> u64 {
+@span(addr, len) fn sha256_update(addr: u64, len: u64) -> u64 {
     // ct-declassify: the total length is public (mod 2^64, as the spec's length)
     s2_total = wadd(s2_total, len);
     let blk = bufaddr(s2blk);
-    let i = 0;
-    if s2_fill != 0 {
-        // top up the partial block; if it stays partial, i = len below
-        i = 64 - s2_fill;
-        if len < i {
-            i = len;
-        }
-        sha256_copy(blk + s2_fill, addr, i);
-        let f = s2_fill + i;
-        if f < 64 {
-            s2_fill = f;
+    let f = s2_fill;
+    if f != 0 {
+        // top up the partial block with min(64 - f, len) bytes
+        let m = 64;
+        let k = m - f;
+        if len < k {
+            // it stays partial: f + len < 64
+            sha256_copy(blk + f, addr, len);
+            s2_fill = (f + len) & 63;
             return 0;
         }
+        sha256_copy(blk + f, addr, k);
         sha256_blocks(blk, 1);
-        s2_fill = 0;
+        // the buffer is empty: whole blocks straight from memory, then the
+        // tail (under 64 bytes) into s2blk
+        let r = len - k;
+        let p = addr + k;
+        let q = r / 64;
+        sha256_blocks(p, q);
+        sha256_copy(blk, p + 64 * q, r - 64 * q);
+        s2_fill = r - 64 * q;
+        return 0;
     }
-    // the buffer is empty: whole blocks straight from memory
-    let nb = (len - i) / 64;
-    sha256_blocks(addr + i, nb);
-    i = i + 64 * nb;
-    sha256_copy(blk, addr + i, len - i);
-    s2_fill = (len - i) & 63;             // len - i < 64 here
+    let nb = len / 64;
+    sha256_blocks(addr, nb);
+    sha256_copy(blk, addr + 64 * nb, len - 64 * nb);
+    s2_fill = len - 64 * nb;
     return 0;
 }
 
@@ -734,7 +739,7 @@ fn ct_sha256_block() -> u64 {
 
 // ct-entry
 // ct-public: addr len
-@total fn sha256_mem(addr: u64, len: u64) -> u64 {
+@total @span(addr, len) fn sha256_mem(addr: u64, len: u64) -> u64 {
     sha256_init();
     sha256_update(addr, len);
     return sha256_final();

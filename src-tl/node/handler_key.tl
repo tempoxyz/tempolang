@@ -21,7 +21,7 @@
 // Walks the calls of the current tx for (account20, hd_kid).
 @grant(rawstate) @span(acct20, 20) fn hd_scopes(acct20: u64) -> u64 {
     hd_sc_gas = 0;
-    hd_sc_fail = 0;
+    hd_sc_fail = HdScope.Allowed;
     let b = hd_bp() + 256;
     hd_copy(b, acct20, 20);
     hd_copy(b + 20, hd_kidp(), 20);
@@ -38,7 +38,7 @@
         hd_kload(base, v);
         if load8(v + 31) != 0 {
             if hd_cto[k] == 0 {
-                hd_sc_fail = 1;
+                hd_sc_fail = HdScope.Denied;
                 return 0;
             }
             let tg = hd_cto_at(k);
@@ -46,7 +46,7 @@
             hd_map2(s2, tg, 20, s1);
             hd_kload(s2, v);
             if hd_iszero(v, 32) {
-                hd_sc_fail = 1;
+                hd_sc_fail = HdScope.Denied;
                 return 0;
             }
             hd_add32(s1, base, 3);
@@ -54,7 +54,7 @@
             hd_kload(ts, v);
             if hd_iszero(v, 32) == 0 {
                 if hd_clen[k] < 4 {
-                    hd_sc_fail = 1;
+                    hd_sc_fail = HdScope.Denied;
                     return 0;
                 }
                 let sel = hd_cdata_at(k, 4);
@@ -62,7 +62,7 @@
                 hd_map2(s2, sel, 4, s1);
                 hd_kload(s2, v);
                 if hd_iszero(v, 32) {
-                    hd_sc_fail = 1;
+                    hd_sc_fail = HdScope.Denied;
                     return 0;
                 }
                 let ss = hd_xw(20);
@@ -71,19 +71,19 @@
                 hd_kload(ss, v);
                 if hd_iszero(v, 32) == 0 {
                     if hd_clen[k] < 36 {
-                        hd_sc_fail = 1;
+                        hd_sc_fail = HdScope.Denied;
                         return 0;
                     }
                     let sa = hd_cdata_at(k, 36);
                     if hd_iszero(sa + 4, 12) == 0 {
-                        hd_sc_fail = 1;
+                        hd_sc_fail = HdScope.Denied;
                         return 0;
                     }
                     hd_add32(s1, ss, 1);
                     hd_map2(s2, sa + 16, 20, s1);
                     hd_kload(s2, v);
                     if hd_iszero(v, 32) {
-                        hd_sc_fail = 1;
+                        hd_sc_fail = HdScope.Denied;
                         return 0;
                     }
                 }
@@ -130,7 +130,7 @@
         rt_fatal(95); return 0;
     }
     sx_t_write(e - 1, vw);
-    if hd_kc_on == 1 {
+    if hd_kc_on == HdSigner.Keychain {
         w_set64(kw, HD_KC_TKEY);
         w_from_be(vw, hd_kid, 0, 20);
         let e2 = sx_sfind(1, ai, kw, 1);

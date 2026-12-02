@@ -13,8 +13,10 @@
 // records 512-byte aligned. A record:
 //   header (V2W_HDR): 0 magic | 8 WAL id | 16 seq | 24 block | 32 bytes
 //   (header and body, padded) | 40 na | 48 ns | 56 nc | 64 parent root |
-//   96 root | 128 metan | 136 body bytes | 504 checksum of the header's
-//   first 504 bytes and the body
+//   96 root | 128 metan | 136 body bytes | 144 1 when the record gives the
+//   external owner's storage root (store/v2.tl v2_config_xown; 0 in every
+//   other record) | 152 that owner | 184 its storage root after the block
+//   | 504 checksum of the header's first 504 bytes and the body
 //   body: na accounts (V2W_AE: the staged account's first 176 bytes:
 //   address, haddr, op, nonce, balance, code hash, cc), ns slots (V2W_SE:
 //   the owner's index among the accounts | hslot | value | raw), nc codes
@@ -87,7 +89,15 @@ var v2w_hdr: [u8; 512];
 var v2w_path: [u8; 4096];
 
 // counters
-var v2w_fly: u64;                 // 1: the record's sync is with the syncer
+// The record's fdatasync: run in place (or not yet sent), or with the
+// WAL's syncer until v2b_land waits for it. v2b_send starts each record
+// from Inline whatever the last one left.
+machine V2wFly {
+    Inline, Syncer;
+    Inline -> Syncer;
+    * -> Inline;
+}
+var v2w_fly: V2wFly;              // the record's sync
 var v2w_async: u64;               // syncs the syncer ran
 var v2w_records: u64;
 var v2w_bytes: u64;
@@ -160,6 +170,72 @@ fn v2w_sum(s: u64, off: Off, n: u64) -> u64 {
 
 // --- the record -----------------------------------------------------------------
 
+// The last record encoded: its padded bytes, its slots, and of them the
+// Nonce precompile's (the owner run's owner, store/v2.tl v2nr_own, under
+// TL_V2_NRUN; the stager's X n= line, node/state_disk3_stx.tl).
+var v2w_xst: [u64; 3];
+// An encoder met a slot whose owner the batch does not stage (v2b_log's
+// rc 20, which the finalization returns; it halted before).
+var v2w_einv: V2On;
+
+@total fn v2w_xstat(k: u64) -> u64 {
+    if k >= 3 {
+        return 0;
+    }
+    return v2w_xst[k];
+}
+
+// v2w_xst from the record of n bytes in v2w_buf (either encoder's).
+fn v2w_xcount(n: u64) -> u64 {
+    let h = v2w_at(0, V2W_HDR);
+    let na = pf_r64(h, V2W_HDR, 40);
+    let ns = pf_r64(h, V2W_HDR, 48);
+    v2w_xst[0] = n;
+    v2w_xst[1] = ns;
+    v2w_xst[2] = 0;
+    if na > V2_SACAP || ns > V2_SSCAP || v2nr_mode == 0 {
+        return 0;
+    }
+    // the owner's position among the record's accounts
+    let ox = V2_SACAP;
+    let q = 0;
+    while q < na && q < V2_SACAP fuel V2_SACAP {
+        if v2_nrun_owner(mpt_sl(v2w_at(V2W_HDR + q * V2W_AE, V2W_AE), V2W_AE, 32, 32)) == 1 {
+            ox = q;
+            break;
+        }
+        q = q + 1;
+    }
+    if ox == V2_SACAP {
+        return 0;
+    }
+    let o = V2W_HDR + na * V2W_AE;
+    let xn = 0;
+    let i = 0;
+    while i < ns && i < V2_SSCAP fuel V2_SSCAP {
+        if pf_r64(v2w_at(o, V2W_SE), V2W_SE, 0) == ox {
+            xn = xn + 1;
+        }
+        o = o + V2W_SE;
+        i = i + 1;
+    }
+    v2w_xst[2] = xn;
+    return 0;
+}
+
+// The external owner's storage root after the block into a record's
+// header h (see the record's layout above): its replay (v2w_stage) gives
+// it to the batch again, as WAL account entries carry no storage root.
+const V2W_XFLAG = 1;
+var v2w_xr: [u8; 32];
+
+@span(h, V2W_HDR, root, 32) fn v2w_xhdr(h: u64, root: StorageRoot) -> u64 {
+    pf_w64(h, V2W_HDR, 144, V2W_XFLAG);
+    rlp_copy_from(h, V2W_HDR, 152, bufaddr(v2xo_hk), 32, 0, 32);
+    rlp_copy_from(h, V2W_HDR, 184, root, 32, 0, 32);
+    return 0;
+}
+
 // The rooted staged batch as a record in v2w_buf for block (seq v2w_seq,
 // parent root the committed one): its padded length, or 0 when it does
 // not fit the buffer.
@@ -196,7 +272,9 @@ fn v2w_encode(block: u64) -> u64 {
             cur = cur + 1;
         }
         if cur >= na {
-            return v2_halt(V2_HALT + 20);
+            // a slot whose owner the batch does not stage: refused (20)
+            v2w_einv = V2On.On;
+            return 0;
         }
         let e = v2w_at(o, V2W_SE);
         pf_w64(e, V2W_SE, 0, cur);
@@ -247,6 +325,14 @@ fn v2w_encode(block: u64) -> u64 {
     rlp_copy_from(h, V2W_HDR, 96, bufaddr(v2_pend_root), 32, 0, 32);
     pf_w64(h, V2W_HDR, 128, v2_metan);
     pf_w64(h, V2W_HDR, 136, body);
+    if v2xo_mode == V2Xo.Ext {
+        // the external owner's account, when the batch holds it and it
+        // exists after it: its storage root as rooted
+        let xi = v2_sa_find(bufaddr(v2xo_hk));
+        if xi != V2_NONE && pf_r64(v2_sap(xi), V2_SAE, 216) == 1 {
+            v2w_xhdr(h, mpt_sl(v2_sap(xi), V2_SAE, 176, 32));
+        }
+    }
     let s = v2w_sum(0x6A09E667F3BCC909, 0, 504);
     s = v2w_sum(s, V2W_HDR, wadd(body, 7) / 8 * 8);
     pf_w64(h, V2W_HDR, 504, s);
@@ -286,6 +372,17 @@ fn v2w_stage() -> u64 {
         pf_w32(v2w_map, V2W_MAPB, 4 * q, ai & 0xFFFFFFFF);
         o = o + V2W_AE;
         q = q + 1;
+    }
+    // the external owner's storage root (a record that gives one for
+    // another owner, or without an external owner configured, is refused)
+    let xf = pf_r64(h, V2W_HDR, 144);
+    if xf == V2W_XFLAG {
+        if v2_xown_is(mpt_sl(h, V2W_HDR, 152, 32)) == 0 || v2_sa_find(mpt_sl(h, V2W_HDR, 152, 32)) == V2_NONE {
+            return 2;
+        }
+        v2xo_give(mpt_sl(h, V2W_HDR, 184, 32));
+    } else if xf != 0 {
+        return 2;
     }
     let i = 0;
     while i < ns && i < V2_SSCAP fuel V2_SSCAP {
@@ -357,18 +454,23 @@ fn v2b_drop(r: Rooted) -> u64 {
 // Its record in the ring (not yet synced).
 // The record for block: from the bottom kept layer, or from staging.
 fn v2w_encode_any(block: u64) -> u64 {
-    if v2w_kept == 1 {
+    if v2w_kept == V2wLog.Kept {
         return v2w_encode_layer(block);
     }
     return v2w_encode(block);
 }
 
 fn v2b_log(r: Rooted) -> Logged {
+    v2w_einv = V2On.Off;
     let n = v2w_encode_any(v2w_block);
     if n == 0 || n > v2w_size || n > V2W_BUFB {
         v2w_rc = 9;
+        if v2w_einv == V2On.On {
+            v2w_rc = 20;
+        }
         return 0;
     }
+    v2w_xcount(n);
     let at = v2w_pos;
     let skip = 0;
     if n > wsub(v2w_size, at) || at > v2w_size {
@@ -425,10 +527,10 @@ fn v2b_sync(l: Logged) -> Durable {
 // layer and starts a merge, and the block is acknowledged only once it
 // landed (v2b_land).
 fn v2b_send(l: Logged) -> WalSync {
-    v2w_fly = 0;
+    v2w_fly = V2wFly.Inline;
     if v2w_canary != 1 {
         if v2wd_sync_send() == 1 {
-            v2w_fly = 1;
+            v2w_fly = V2wFly.Syncer;
             v2w_async = wadd(v2w_async, 1);
         } else if v2wd_sync() != 0 {
             return v2_halt(78);
@@ -440,8 +542,8 @@ fn v2b_send(l: Logged) -> WalSync {
 
 // The applied block's record durable: the block is acknowledged after this.
 fn v2b_land(s: WalApplied) -> Applied {
-    if v2w_fly == 1 {
-        v2w_fly = 0;
+    if v2w_fly == V2wFly.Syncer {
+        v2w_fly = V2wFly.Inline;
         if v2wd_sync_wait() != 0 {
             return v2_halt(78);
         }
@@ -731,6 +833,11 @@ fn v2g_init() -> u64 {
         p = p + 1;
     }
     v2g_same();
+    // the external owner's: the batch's given one (store/v2.tl v2xo_apply)
+    let xrc = v2xo_apply();
+    if xrc != 0 {
+        return xrc;
+    }
     let q2 = 0;
     while q2 < v2_nsa && q2 < V2_SACAP fuel V2_SACAP {
         let a4 = v2_sap(q2);
@@ -1189,7 +1296,7 @@ fn v2w_read_rec(at: u64, seq: u64) -> u64 {
     if n == 0 {
         n = v2w_read_copy(wadd(at, v2w_size), seq);
     }
-    v2w_mfail = 0;
+    v2w_mfail = V2wMend.Matched;
     if n == 0 {
         n = v2w_read_mend(at, seq);
     }
@@ -1210,7 +1317,15 @@ var v2w_damaged: u64;
 // cannot tell from it) the last acknowledged record damaged in the same
 // sectors of both (docs/DISK_NODE.md 5)
 var v2w_tail: u64;
-var v2w_mfail: u64;                // 1: v2w_read_mend compared the copies and no choice matched
+// The last record read: no mend tried or one matched, or v2w_read_mend
+// compared the copies and no choice matched. v2w_read_rec clears it for
+// each record; the mend may run from either state.
+machine V2wMend {
+    Matched, Failed;
+    * -> Matched;
+    * -> Failed;
+}
+var v2w_mfail: V2wMend;
 
 @total fn v2w_tail_named() -> u64 {
     return v2w_tail;
@@ -1247,7 +1362,7 @@ fn v2w_followed(at: u64, seq: u64) -> u64 {
     if at != 0 && (v2w_read_copy(0, wadd(seq, 1)) != 0 || v2w_read_copy(v2w_size, wadd(seq, 1)) != 0) {
         return 1;
     }
-    if v2w_mfail == 1 {
+    if v2w_mfail == V2wMend.Failed {
         v2w_tail = 1;
     }
     return 0;
@@ -1419,7 +1534,7 @@ fn v2w_read_mend(at: u64, seq: u64) -> u64 {
         }
         k = k + 1;
     }
-    v2w_mfail = 1;
+    v2w_mfail = V2wMend.Failed;
     return 0;
 }
 
@@ -1737,7 +1852,16 @@ session Blk {
 
 const V2U_MAX = 64;
 var v2u_marks: [u64; 192];         // per kept layer: its segment's start (n, a, f)
-var v2w_kept: u64;                 // 1: v2b_log encodes the bottom kept layer
+// What v2b_log encodes: the staged batch, or the bottom kept layer
+// (v2b_kept, until its finalization logged it). v2b_kept is entered with
+// whatever the last keep left, so it may store Kept over Kept.
+machine V2wLog {
+    Staging, Kept;
+    Staging -> Kept;
+    Kept -> Kept;
+    * -> Staging;
+}
+var v2w_kept: V2wLog;
 // counters
 var v2u_keeps: u64;
 var v2u_finals: u64;
@@ -1771,7 +1895,7 @@ fn v2_unfin_block(i: u64) -> u64 {
 // 0, or 9 (no valid pending root, no room, or a wipe: such a batch is
 // finalized from staging), 12.
 fn v2_keep_root(block: u64) -> u64 {
-    if v2k_xk != 0 && v2_pending == 1 && v2_root_ver == v2_stage_ver && v2_isopen == 1 && v2w_on == 1 {
+    if v2k_xk != V2kXk.Off && v2_pending == 1 && v2_root_ver == v2_stage_ver && v2_isopen == 1 && v2w_on == 1 {
         return v2_keep_xk(block);
     }
     return v2_keep_root1(block);
@@ -1878,10 +2002,28 @@ var v2k_buf: u64;                 // 0, or the shared buffer (v2k_init, at open)
 var v2k_exports: u64;
 var v2k_imports: u64;
 var v2k_refused: u64;
-var v2k_xk: u64;                  // 1 (tests): every keep goes through an export and an import
-var v2k_canary: u64;              // 1 (tests, v2_dst canary 40): the import drops the accounts' rooted fields;
-                                  // 2 (canary 60): v2_root_waiting roots the waiting layer with it in view;
-                                  // 4 (canary 61): attach rewrites the waiting layer's entries in place
+// Tests: how a keep goes. Off as the node keeps; Export, every keep's
+// root changes exported, undone and imported again (v2_keep_xk); Defer,
+// every block kept before its root and given it after (v2k_xattach).
+// The test's setup (v2_dst's mode) stores one whatever it held.
+machine V2kXk {
+    Off = 0, Export = 1, Defer = 2;
+    * -> Export;
+    * -> Defer;
+}
+var v2k_xk: V2kXk;
+// Tests: a keep's canary. Unrooted (v2_dst canary 40): the import drops
+// the accounts' rooted fields; InView (canary 60): v2_root_waiting roots
+// the waiting layer with it in view; InPlace (canary 61): attach rewrites
+// the waiting layer's entries in place. v2_dst's canary setup stores
+// one whatever it held.
+machine V2kCanary {
+    None = 0, Unrooted = 1, InView = 2, InPlace = 4;
+    * -> Unrooted;
+    * -> InView;
+    * -> InPlace;
+}
+var v2k_canary: V2kCanary;
 var v2k_s: [u8; 80];              // a summary being imported
 var v2k_why: [u64; 6];            // imports refused by reason (v2k_stat 3..8, v2k_refuse)
 
@@ -2069,7 +2211,7 @@ fn v2_keep_import(block: u64, h: u64) -> u64 {
         if ai == V2_NONE {
             return v2_halt(V2_HALT + 30);
         }
-        if v2k_canary != 1 {
+        if v2k_canary != V2kCanary.Unrooted {
             rlp_copy_from(v2_sap(ai), V2_SAE, 72, w, V2K_AE, 32, 176);
         }
         o = o + V2K_AE;
@@ -2286,7 +2428,7 @@ fn v2_keep_attach(block: u64, h: u64) -> u64 {
     // refused (nothing changed: the caller halts rather than tear a read)
     let aold = pf_r64(v2l_tp(l), V2L_TE, 32);
     let anew = aold;
-    if v2k_canary != 4 {
+    if v2k_canary != V2kCanary.InPlace {
         let nb = v2l_bump(wmul(na, V2L_AE));
         if nb != V2_NONE {
             anew = nb;
@@ -2377,7 +2519,7 @@ fn v2_keep_attach(block: u64, h: u64) -> u64 {
     }
     let id = v2l_id(wadd(v2l_fcount(), k - 1));
     v2_abort();
-    if v2k_canary != 2 {
+    if v2k_canary != V2kCanary.InView {
         v2l_veil();
     }
     let rc = v2_stage_layer(id);
@@ -2389,7 +2531,7 @@ fn v2_keep_attach(block: u64, h: u64) -> u64 {
         n = v2_seg_export(block, h);
     }
     v2_abort();
-    if v2k_canary != 2 {
+    if v2k_canary != V2kCanary.InView {
         v2l_unveil();
     }
     v2k_selfroots = wadd(v2k_selfroots, 1);
@@ -2414,14 +2556,14 @@ fn v2_keep_xk(block: u64) -> u64 {
     if v2_seg_export(block, block & 1) == 0 {
         return v2_keep_root1(block);
     }
-    if v2k_xk == 2 {
+    if v2k_xk == V2kXk.Defer {
         // kept before its root, given it later (TL_V2_SEAL2=2's order: the
         // tests attach it before the next root or finalization, v2k_xattach)
         let rd = v2_keep_defer(block);
         if rd != 0 {
             return rd;
         }
-        v2k_xpend = 1;
+        v2k_xpend = V2kXpend.Waiting;
         v2k_xpb = block;
         return 0;
     }
@@ -2488,6 +2630,11 @@ fn v2_stage_layer(id: u64) -> u64 {
     let q = 0;
     while q < na && q < V2_SACAP fuel V2_SACAP {
         let e = v2l_at(wadd(aoff, wmul(q, V2L_AE)), V2L_AE);
+        if v2_xown_is(mpt_sl(e, V2L_AE, 0, 32)) == 1 {
+            // its storage root is not in an unrooted layer: refused
+            v2_abort();
+            return 9;
+        }
         let ai = v2_sa_get(mpt_sl(e, V2L_AE, 176, 20));
         if ai == V2_NONE {
             return 9;
@@ -2617,16 +2764,24 @@ fn v2_final_kept_mirror() -> u64 {
     return 0;
 }
 
-var v2k_xpend: u64;
+// Tests (v2k_xk Defer): a deferred keep waiting for v2k_xattach to give
+// it its root, or none. v2_keep_xk marks one waiting whatever the last
+// left (the tests attach each before the next keep).
+machine V2kXpend {
+    None, Waiting;
+    None -> Waiting;
+    Waiting -> None | Waiting;
+}
+var v2k_xpend: V2kXpend;
 var v2k_xpb: u64;
 
 // Tests (v2k_xk 2): the waiting layer given its root, unless a pop or a
 // reopen dropped it.
 fn v2k_xattach() -> u64 {
-    if v2k_xpend == 0 {
+    if v2k_xpend == V2kXpend.None {
         return 0;
     }
-    v2k_xpend = 0;
+    v2k_xpend = V2kXpend.None;
     if v2k_dfr == 0 {
         return 0;
     }
@@ -2674,6 +2829,7 @@ fn v2w_encode_layer(block: u64) -> u64 {
     let o = V2W_HDR;
     let q = 0;
     let rec = bufaddr(v2w_rec);
+    let xg = 0;
     while q < na && q < V2_SACAP fuel V2_SACAP {
         if o > V2W_BUFB - V2W_AE {
             return 0;
@@ -2685,6 +2841,11 @@ fn v2w_encode_layer(block: u64) -> u64 {
         rlp_copy_from(w, V2W_AE, 32, e, V2L_AE, 0, 32);
         pf_w64(w, V2W_AE, 64, pf_r64(e, V2L_AE, 208));
         v2_ar_out(mpt_sl(e, V2L_AE, 0, PF_AR), rec);
+        if pf_r64(e, V2L_AE, 216) == 1 && v2_xown_is(mpt_sl(e, V2L_AE, 0, 32)) == 1 {
+            // the external owner's storage root as the layer was rooted
+            rlp_copy_from(bufaddr(v2w_xr), 32, 0, rec, 136, 72, 32);
+            xg = 1;
+        }
         pf_w64(w, V2W_AE, 72, load64(rec));
         rlp_copy_from(w, V2W_AE, 80, rec, 136, 8, 32);
         rlp_copy_from(w, V2W_AE, 112, rec, 136, 40, 32);
@@ -2708,7 +2869,9 @@ fn v2w_encode_layer(block: u64) -> u64 {
             cur = cur + 1;
         }
         if cur >= na {
-            return v2_halt(V2_HALT + 20);
+            // a slot whose owner the batch does not stage: refused (20)
+            v2w_einv = V2On.On;
+            return 0;
         }
         let e2 = v2w_at(o, V2W_SE);
         pf_w64(e2, V2W_SE, 0, cur);
@@ -2760,6 +2923,9 @@ fn v2w_encode_layer(block: u64) -> u64 {
     rlp_copy_from(h, V2W_HDR, 96, t, V2L_TE, 96, 32);
     pf_w64(h, V2W_HDR, 128, pf_r64(t, V2L_TE, 64));
     pf_w64(h, V2W_HDR, 136, body);
+    if xg == 1 {
+        v2w_xhdr(h, bufaddr(v2w_xr));
+    }
     let s = v2w_sum(0x6A09E667F3BCC909, 0, 504);
     s = v2w_sum(s, V2W_HDR, wadd(body, 7) / 8 * 8);
     pf_w64(h, V2W_HDR, 504, s);
@@ -2775,7 +2941,7 @@ fn v2b_kept(b: Built) -> Rooted {
         return 0;
     }
     v2l_root(v2l_fcount(), bufaddr(v2w_root));
-    v2w_kept = 1;
+    v2w_kept = V2wLog.Kept;
     return 1;
 }
 
@@ -2838,7 +3004,7 @@ fn v2_finalize_kept(block: u64) -> u64 {
         return v2w_rc;
     }
     let l = v2b_log(r);
-    v2w_kept = 0;
+    v2w_kept = V2wLog.Staging;
     if l == 0 {
         return v2w_rc;
     }

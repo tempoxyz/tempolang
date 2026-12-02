@@ -52,7 +52,7 @@ fn setup(fork: u64, tempo: Fork) -> u64 {
     env_set(ENV_BASEFEE, w64(0));
     env_set(ENV_CHAINID, w64(1));
     tempo_set_millis(123);
-    tps_mode = 0;
+    tps_mode = TpsMode.Unavail;
     tps_gas = 0;
     return 0;
 }
@@ -163,7 +163,7 @@ fn tn_begin() -> u64 {
     setup(FORK_OSAKA, Fork.None);
     tp_init();
     tns_reset();
-    tns_on = 1;
+    tns_on = TnsOn.On;
     tn_put0(sender(), 1, 1000000);
     return 0;
 }
@@ -401,7 +401,7 @@ fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: Nonce) -
     chk(1508, acct_nonce(cai2), 1);
     sx_tx_end();
     tp_miss = 0;
-    tns_on = 0;
+    tns_on = TnsOn.Off;
     return 0;
 }
 
@@ -541,7 +541,7 @@ fn tf_vectors() -> u64 {
         chk(1490 + id, fk_runtime(id), c);
         id = id + 1;
     }
-    tns_on = 0;
+    tns_on = TnsOn.Off;
     return 0;
 }
 
@@ -668,7 +668,7 @@ fn tf_vectors() -> u64 {
     setup(FORK_OSAKA, Fork.T14);
     mk(e, bytes(1, 0xef, 0, 0, 0, 0), 1);
     tempo_set_registered(e, 1);
-    tps_mode = 1;
+    tps_mode = TpsMode.Echo;
     tps_gas = 500;
     call(e, bytes(4, 0xab, 0xab, 0xab, 0xab, 0), 4, 100000, 0);
     chk(301, tz_status, EvStatus.Ok);
@@ -676,14 +676,14 @@ fn tf_vectors() -> u64 {
     tempo_set_registered(e, 0);
     setup(FORK_OSAKA, Fork.T14);    // unregistered: OpcodeNotFound
     mk(e, bytes(1, 0xef, 0, 0, 0, 0), 1);
-    tps_mode = 1;
+    tps_mode = TpsMode.Echo;
     call(e, 0, 0, 100000, 0);
     chk(303, tz_status, EvStatus.Err);
     chk(304, tz_gas_used, 100000);
     setup(FORK_OSAKA, Fork.T13);    // before T14 0xef is invalid
     mk(e, bytes(1, 0xef, 0, 0, 0, 0), 1);
     tempo_set_registered(e, 1);
-    tps_mode = 1;
+    tps_mode = TpsMode.Echo;
     call(e, 0, 0, 100000, 0);
     chk(305, tz_status, EvStatus.Err);
     tempo_set_registered(e, 0);
@@ -771,7 +771,7 @@ fn tf_vectors() -> u64 {
     // (7) Tempo precompile routing, address.rs:141 + mod.rs:71.
     let t20 = wl(0, 0x20c00000, 0, 1);
     setup(FORK_OSAKA, Fork.T1);
-    tps_mode = 1;
+    tps_mode = TpsMode.Echo;
     tps_gas = 100;
     let before = tps_calls;
     call(t20, 0, 0, 100000, 0);

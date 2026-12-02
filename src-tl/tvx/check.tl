@@ -91,10 +91,6 @@ fn tvc_out(s: u64, kind: u64, val: u64) -> u64 {
     return 0;
 }
 
-fn tvc_skip(s: u64, code: u64) -> u64 {
-    return tvc_out(s, TVO_SKIP, code);
-}
-
 // A fresh unknown for side s (a clobbered register, ...).
 fn tvc_havoc(s: u64) -> u64 {
     if s > 1 {
@@ -103,13 +99,6 @@ fn tvc_havoc(s: u64) -> u64 {
     let n = tvc_nhv[s];
     tvc_nhv[s] = wadd(n, 1);
     return tvt_havoc(s, n);
-}
-
-@total fn tvc_epoch(s: u64) -> u64 {
-    if s > 1 {
-        return 0;
-    }
-    return tvc_ne[s];
 }
 
 // Effect slot of side s number i.
@@ -373,27 +362,6 @@ fn tvc_verdict() -> u64 {
     return 0;
 }
 
-@total fn tvc_putmsg(r: u64) -> u64 {
-    let k = 0;
-    let i = 0;
-    while i < 128 fuel 128 {
-        let c = tvc_fmsgs[i];
-        if c == 0 {
-            return 0;
-        }
-        if c == '|' {
-            k = wadd(k, 1);
-            if k > r {
-                return 0;
-            }
-        } else if k == r {
-            put(c);
-        }
-        i = i + 1;
-    }
-    return 0;
-}
-
 const TVC_MAXP = 4096;
 
 // Function i's result: 0 ok (tvc_paths, tvc_assumed), 1 skip, 2 fail.
@@ -497,32 +465,8 @@ fn tvc_fn(i: u64) -> u64 {
 }
 
 var tvc_m305: [u8; 32] = "src-memory-bound";
-fn tvc_lit305() -> u64 {
-    let i = 0;
-    while i < 32 fuel 32 {
-        let c = tvc_m305[i];
-        if c == 0 {
-            return 0;
-        }
-        put(c);
-        i = i + 1;
-    }
-    return 0;
-}
 
 var tvc_m304: [u8; 32] = "src-unproven-elided";
-fn tvc_lit304() -> u64 {
-    let i = 0;
-    while i < 32 fuel 32 {
-        let c = tvc_m304[i];
-        if c == 0 {
-            return 0;
-        }
-        put(c);
-        i = i + 1;
-    }
-    return 0;
-}
 
 // Print the skip reason tvc_why.
 fn tvc_putskip() -> u64 {
@@ -532,7 +476,7 @@ fn tvc_putskip() -> u64 {
         put('r');
         put('c');
         put('-');
-        tvs_rname(tvc_ov[1]);
+        tvh_putsel(bufaddr(tvs_msgs), 256, tvc_ov[1]);
         if tvc_ov[1] == TSR_INTR && tvs_isym != 0 {
             put('-');
             tvx_put_sym(tvs_isym);
@@ -548,19 +492,19 @@ fn tvc_putskip() -> u64 {
         return 0;
     }
     if w == 305 {
-        tvc_lit305();
+        tvh_putsel(bufaddr(tvc_m305), 32, 0);
         return 0;
     }
     if w == 304 {
-        tvc_lit304();
+        tvh_putsel(bufaddr(tvc_m304), 32, 0);
         return 0;
     }
     if w == 306 {
-        tvl_lit306();
+        tvh_putsel(bufaddr(tvl_m306), 32, 0);
         return 0;
     }
     if w == 307 {
-        tvl_lit307();
+        tvh_putsel(bufaddr(tvl_m307), 32, 0);
         return 0;
     }
     if w == 301 {

@@ -381,7 +381,7 @@ Under the stager (TL_D3_STX=1) S owns the merger: it runs v2m_after after each f
 ### 36. Page lifecycle
 
 - **Encoding**: the free list v2_pl(0, i) with v2_nfl; the page count v2_np (the file grows at the end); the pages the open commit stops naming, v2_pl(1, i) with v2_npf; the adopted superblock's page set v2_pset (a bit per page); the retired table v2m_rt (page | generation << 32) with v2m_nrt; and v2m_b, adoption's byte map (1 free, 2 kept retired, 3 released).
-- **States**: Free; Allocated (v2_palloc, v2.tl:653: from the free list, else the file grows); Written (copy-on-write by the merge child: pages, TT pages, index chunks, the meta chain); Named (in the durable superblock's set); Unnamed-later (v2_pfree_later: the open commit stops naming it); Retired(g) (no longer named, but a reader may hold generation g); then Free again.
+- **States**: Free; Allocated (v2_palloc, v2.tl:753: from the free list, else the file grows); Written (copy-on-write by the merge child: pages, TT pages, index chunks, the meta chain); Named (in the durable superblock's set); Unnamed-later (v2_pfree_later: the open commit stops naming it); Retired(g) (no longer named, but a reader may hold generation g); then Free again.
 - **Transitions**:
   - Allocated and Written run in the merge child (machine 35), or in-line.
   - Named happens at the flip (Merge's v2m_flip), when the superblock becomes durable.
@@ -528,7 +528,7 @@ parent:  reap ─> v2e_release ─> Free           L under S: d3x_drain ─> d3x
 
 ### 14. Reader-process mode (sd2r)
 
-- **Encoding**: sd2r_on, sd2r_slot_id, sd2r_adopt, sd2r_sxt0, v2_bad, v2_soft and v2_rd_idx (d2rd:25-140; store/v2.tl:5021-5040).
+- **Encoding**: sd2r_on, sd2r_slot_id, sd2r_adopt, sd2r_sxt0, v2_bad, v2_soft and v2_rd_idx (d2rd:25-140; store/v2.tl:5337-5357).
 - **States**: Owner (off), Current (sd2r_adopt == v2e_adoptions()), Behind, and Behind with a deferral running (sd2r_sxt0 != 0).
 - **Transitions** (run by the reader):
   - sd2r_start (d2rd:65), from d3r_start (rd:442), d3h_child (hot:382), d3x_open (stx:2631, on L) and the disk2 paths.
@@ -537,22 +537,23 @@ parent:  reap ─> v2e_release ─> Free           L under S: d3x_drain ─> d3x
   - sd2r_retry (d2rd:128) retries up to 8 times, then exits 98.
 - **Invariants**:
   - "No reads before the start" is checked only by d3_rd.
-  - "No roots, exports or merges after v2_rd_index_only" is a comment (v2.tl:5029).
+  - "No roots, exports or merges after v2_rd_index_only" is a comment (v2.tl:5342).
   - sd2r_start has no guard of its own against a second start.
 - **Typing**: RdView: -> Cur by sd2r_start, with the advance and the reads as uses. That makes the read-before-start bug a compile error. Behind and Current are a shared counter, so they stay runtime.
 
 ### 15. Reader index generation
 
-- **Encoding**: v2e_rgen (V2_NONE when stale), v2_gen, and v2sx_in (the index is in a shared bank).
-- **States**: Loaded(g) in a private index; Loaded(g) in a bank; Stale.
+- **Encoding**: v2e_rgen (V2_NONE when stale), v2_gen, and v2sx_in (the index is in a shared bank). With TL_V2_RDCH (v2.tl v2rc_*): v2rc_own (V2rcOwn: Kept, or Stale when the private index is not v2_gen's), v2rc_bk and v2rc_bkw (the bank installed and its state word then), v2rc_src (what v2rc_save found to keep from: 0 nothing, 1 the private index, 2 the bank).
+- **States**: Loaded(g) in a private index; Loaded(g) in a bank; Stale. With TL_V2_RDCH a private Loaded(g) is kept from (its unchanged chunks reused by the next load), or not (v2rc_own Stale).
 - **Transitions**:
-  - v2_rd_load (v2.tl:5385-5425) resets, then installs a bank (v2sx_install), or calls v2_load_index (v2.tl:4787) when v2_rd_idx = 1, or else v2_load_pages.
+  - v2_rd_load (v2.tl:6088-6130) saves the directory it leaves (v2rc_save, TL_V2_RDCH only), resets, then installs a bank (v2sx_install), or calls v2rc_index when v2_rd_idx = 1, or else v2rc_index and v2_load_tts. v2rc_index is v2_load_index (v2.tl:5091) with the switch off; on, it keeps the private chunks (or copies the old bank's) whose record is unchanged and reads the rest, and v2rc_after records what the next load may keep from.
   - A failure leaves the index Stale (merge:427).
   - d3r_start forces Stale under TL_D3R_SXOWN (rd:444).
   - d3c_unpin_slot saves and restores v2e_rgen (kid:559-564).
 - **Invariants**:
   - The epoch is pinned before the load (merge:422, then :425).
-  - The superblock's generation is checked again (v2.tl:5391), and the sequence number after the load (merge:436).
+  - The superblock's generation is checked again (v2.tl:6091), and the sequence number after the load (merge:436).
+  - TL_V2_RDCH: a chunk is kept only on an exact record match (both keys, page id and checksum) with a clean, written old record; a bank's chunks are copied only while the bank's state word still names the generation installed (checked after the copy, else a full load). Checked by tests/store/v2_rdch.sh, v2_kill.sh and v2g.sh (TL_V2_RDCH=2 compares every kept chunk with its page) and v2_canary 7.
   - A bank is overwritten only below v2e_min or d3x_sx_min.
   - Canaries v2e_canary = 1 and v2sx_canary 1-3.
 - **Typing**: these are value states, a load that proves its generation. They stay under DST.
@@ -934,7 +935,7 @@ scripts/meter.d/state.sh at 74aac59 lists 192 places in node's disk3 files (node
 
 | group | places | conversion | when |
 |---|---|---|---|
-| init-once guards: 0 until the first call sets 1, never cleared (*_ready, sr3_cfgd, sr3_once, ur_env_done, v2e_envdone, ur_qd_set, ur_mb_set, st_seed_done) | 40 | one shape: machine { Unset, Ready; Unset -> Ready; } with the same values, so the ELF stays byte-identical. One commit per directory | once lane 6's checker is on main |
+| init-once guards: 0 until the first call sets 1, never cleared (*_ready, sr3_cfgd, sr3_prepd, ur_env_done, v2e_envdone, ur_qd_set, ur_mb_set, st_seed_done) | 40 | one shape: machine { Unset, Ready; Unset -> Ready; } with the same values, so the ELF stays byte-identical. One commit per directory | once lane 6's checker is on main |
 | machines in this inventory | 46 | the machine's own commit, as section 9 orders them | listed below |
 | process modes set at startup from TL_* or a canary (d3_al_on, d3e_on, d3x_norec, v3t_nopop, v3t_popall, v3t_cnofuse, v3t_grole, v3p_nopc, st_pcnt_on, st_qon, st_trk, sd_selon, r3_wsr_on, v2f_canary, v2g_canary, v2k_canary, v2r_alt, v2r_inw, v2sx_nobank, v2l_rscan, d3x_mz, ...) | ~25 | a machine with no transition after startup (Off, On; set once), or a @once config value. Not a protocol, so no session | with the init-once batch |
 | store machines outside this inventory | ~80 | to be inventoried here as machines 38 on, then typed with their owners | next |
@@ -987,7 +988,7 @@ Inventory at main c7f6ba1 of the store places in section 11 that disk3 doesn't o
 | 39 | in-memory store block phase | st_in_block, st_ready (store/state.tl) | Uninit, Idle, InBlock | machine place: Idle -> InBlock in st_begin_*, back in commit or abort, plus the forced resets (st_tab_reset refuses InBlock since 56b06c9) |
 | 40 | root cache | st_root_ok 0-2 (state.tl, state_r3.tl) | none, tables' root, r3's posted root | machine place: 0 -> 1 (root), 0/1 -> 2 (post), 2 -> 1 (wait), any -> 0 (a write mark, a load). Equality with the true root stays sfrun's check |
 | 41 | posted root ticket | sr3_pst 0-2, sr3_seq (state_r3.tl) | None, Posted, Read | session: sr3_post mints a ticket that sr3_take consumes, replacing the sequence compare |
-| 42 | r3 under the in-memory store | sr3_up (state_r3.tl); st_r3, sr3_cfgd, sr3_once are config | Down, Up | machine place; only sr3_pid starts it (runtime, exit 100/74) |
+| 42 | r3 under the in-memory store | sr3_up (state_r3.tl); st_r3, sr3_cfgd, sr3_prepd are config | Down, Up | machine place; only sr3_pid starts it (runtime, exit 100/74) |
 | 43 | dirty and catch-up marks | ST_A_DIRTY, ST_S_DIRTY, ST_A_MPEND, ST_S_MPEND (**shared**, per record); sr3_pfull | Clean, Dirty; Listed, Full | per-record slab words: runtime and DST. sr3_pfull: machine place, cleared only by sr3_pclear |
 | 44 | slot-table overlay | st_xon (state.tl); st_qon is config | Off, On | machine place: On only before long-lived forks, Off only in st_x_flush |
 | 45 | account listing | sr_open, sr_ext (store/state_root.tl) | Closed, Open(ext) | session AcctOpen (sr_account -> sr_slot uses -> sr_close), or a machine place on sr_open |

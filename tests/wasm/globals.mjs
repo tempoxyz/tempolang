@@ -3,14 +3,17 @@
 // first, with the total. An estimate of tl0c/parse.tl's layout (alignment
 // ignored), for sizing a wasm build's static memory.
 //
-//   node tests/wasm/globals.mjs FILE.tl ... [-n 40]
+//   node tests/wasm/globals.mjs FILE.tl ... [-n 40] [-tf]
+//
+// -tf: a wasm-tf build's sizes (TL_WASM_TF 1, tl0c/parse.tl).
 import fs from 'node:fs';
 
 const args = process.argv.slice(2);
 let top = 40;
+let tf = 0n;
 const files = [];
-for (let i = 0; i < args.length; i++) { if (args[i] === '-n') top = Number(args[++i]); else files.push(args[i]); }
-const consts = new Map([['TL_WASM', 1n]]);
+for (let i = 0; i < args.length; i++) { if (args[i] === '-n') top = Number(args[++i]); else if (args[i] === '-tf') tf = 1n; else files.push(args[i]); }
+const consts = new Map([['TL_WASM', 1n], ['TL_WASM_TF', tf]]);
 const structs = new Map();
 const vars = [];
 function ev(e) {
