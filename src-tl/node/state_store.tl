@@ -47,7 +47,13 @@ enum SvStatus {
     Gone,   // sv_st: destroyed this block and not recreated
 }
 
-var sv_ready: u64;
+// sv_init's one-time setup: Cold until sv_init ran, Ready after.
+machine SvInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var sv_ready: SvInit;
 @capacity(SV_MAXA, drop) var sv_n: u64;
 var sv_addr: u64;      // 20 per account
 var sv_bal: u64;       // 32 per account
@@ -100,7 +106,7 @@ var sv_cbm: u64;
 var sv_cb: u64;
 
 fn sv_init() -> u64 {
-    if sv_ready == 1 {
+    if sv_ready == SvInit.Ready {
         return 0;
     }
     sv_addr = rt_alloc(SV_ADDRB);
@@ -114,7 +120,7 @@ fn sv_init() -> u64 {
     sv_empty_ch = rt_alloc(32);
     sv_cbm = nd_mmap_4k(SV_CODEB);
     keccak256(sv_ecp(), 0, sv_ecp());
-    sv_ready = 1;
+    sv_ready = SvInit.Ready;
     return 0;
 }
 
@@ -869,7 +875,13 @@ var sv_set: [u8; SV_MAXA];    // account fields written this block
 var sv_st: [u8; SV_MAXA];     // SVS_*: existence this block
 var sv_wiped: [u8; SV_MAXA];  // destroyed this block: parent storage discarded (stays 1 when recreated)
 var ss_dirty: [u8; SV_MAXS];  // slot written this block
-var ws_ready: u64;
+// ws_init's one-time setup: Cold until ws_init ran, Ready after.
+machine WsInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var ws_ready: WsInit;
 // The next W line is the block's root node (First) or not.
 machine WsFirst {
     Rest, First = 1;
@@ -939,7 +951,7 @@ machine WsNeed {
 var ws_need_storage: WsNeed;     // 1: its storage trie, 0: the account trie
 
 fn ws_init() -> u64 {
-    if ws_ready == 1 {
+    if ws_ready == WsInit.Ready {
         return 0;
     }
     wt_init();
@@ -956,7 +968,7 @@ fn ws_init() -> u64 {
     ws_zero32 = rt_alloc(32);
     sv_zero(ws_zerop(), 32);
     ws_val = rt_alloc(32);
-    ws_ready = 1;
+    ws_ready = WsInit.Ready;
     return 0;
 }
 

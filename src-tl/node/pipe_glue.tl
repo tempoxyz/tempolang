@@ -38,7 +38,13 @@
 
 @deterministic;
 
-var ppg_have: u64;
+// The node input's cadence (ppg_bms): Cold until it was kept, Ready after.
+machine PpgHave {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var ppg_have: PpgHave;
 var ppg_bms: u64;                  // the node input's cadence (vg_block_ms before the pipeline)
 var ppg_k1: [u8; 8] = "piped";
 var ppg_k2: [u8; 8] = "pre_ms";
@@ -154,8 +160,8 @@ var ppg_k24: [u8; 8] = "rmiss";
         return ppc_voted(k);
     }
     // the node input's cadence, kept for ppg_cadence
-    if ppg_have == 0 {
-        ppg_have = 1;
+    if ppg_have == PpgHave.Cold {
+        ppg_have = PpgHave.Ready;
         ppg_bms = vg_block_ms;
     }
     vg_block_ms = ppg_bms;

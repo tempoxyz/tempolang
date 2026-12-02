@@ -54,7 +54,13 @@ const NFIN_MAXSET = 65535;
 @slots(fe, 2) const NFIN_PK = 8104;    // fe slots: identity raw (2)
 const NFIN_ANCHOR_EPOCH = 2042;
 
-var nfin_ready: u64;
+// nfin_init's one-time setup: Cold until nfin_init ran, Ready after.
+machine NfinInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var nfin_ready: NfinInit;
 var nfin_chain: u64;
 var nfin_ep: [u64; NFIN_SLOTS];
 var nfin_valid: [u64; NFIN_SLOTS];
@@ -97,7 +103,7 @@ var nfin_r_view: View;
 }
 
 fn nfin_init() -> u64 {
-    if nfin_ready == 1 {
+    if nfin_ready == NfinInit.Ready {
         return 0;
     }
     let ns = nd_alloc(8);
@@ -118,7 +124,7 @@ fn nfin_init() -> u64 {
         store8(an + i, (nfin_hexval(nfin_anchor_hex[2 * i]) & 15) * 16 + (nfin_hexval(nfin_anchor_hex[2 * i + 1]) & 15));
         i = i + 1;
     }
-    nfin_ready = 1;
+    nfin_ready = NfinInit.Ready;
     return 0;
 }
 
