@@ -33,6 +33,8 @@ fn pft_tx() -> u64 {
         return 0;
     }
     if hd_ctx_tx != pft_last {
+        // the derivation checked with every shape it knows (TL_V3_PF_MEMO)
+        v3k_memo = 1;
         if pft_last == 0 && hd_env != 0 {
             // the block's fee keys, once its beneficiary is known
             v3k_reset();
