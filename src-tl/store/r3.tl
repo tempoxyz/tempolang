@@ -8984,14 +8984,17 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
 // hits. Storage hints route by the fixed partition only, so under regions
 // (r3_config_split) they are dropped; a ring past R3_HROOM records is
 // left to the block's records (the hint dropped, never a wait), so a hint
-// never stalls the producer.
+// never stalls the producer. A storage hint of the external owner's
+// (r3_config_xown mode Ext) is dropped too: its trie is the seam's.
 const R3_HROOM = 32768;   // R3_RCAP / 2
 var r3_n_hsent: u64;      // hints published (the producer's)
 var r3_n_hdrop: u64;      // hints dropped (regions, a ring past R3_HROOM)
 
 @span(owner, 32, key, 32) fn r3_hint(p: R3Prod, st: u64, owner: u64, key: u64) -> u64 {
     let w = r3_wof(pf_r8(key, 32, 0) >> 4) & 15;
-    if st > 1 || (st == 1 && r3_spl_on != 0) || w >= r3_r || wsub(r3_head[w], r3_shr(1024 * w + 128)) >= R3_HROOM {
+    // the external owner's storage (r3_config_xown mode Ext) is the seam's,
+    // never a worker's: a hint into it is dropped
+    if st > 1 || (st == 1 && r3_spl_on != 0) || (st == 1 && r3_isext(owner) == 1) || w >= r3_r || wsub(r3_head[w], r3_shr(1024 * w + 128)) >= R3_HROOM {
         r3_n_hdrop = wadd(r3_n_hdrop, 1);
         return 0;
     }

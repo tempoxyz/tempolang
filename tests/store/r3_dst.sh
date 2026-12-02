@@ -448,7 +448,9 @@ done
 # Ext, store/r3x_model.tl the seam): account 0's storage written through
 # the model seam, never held by the workers, deleted and re-created in odd
 # seeds; every root and storage root the model's, inline and at 1, 4 and 16
-# workers; canary 93 (the seam posts each root a bit off) must fail
+# workers, and with reveal-only hints (HINT 1 and 2: hints into the
+# owner's storage are dropped, never asked of the provider); canary 93
+# (the seam posts each root a bit off) must fail
 nxo=0
 for s in 1 2 3 4 5 6; do
     for r in 0 1 4 16; do
@@ -460,7 +462,7 @@ for s in 1 2 3 4 5 6; do
         case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*" xo=1 xw="[1-9]*) [ $rc -eq 0 ] || { echo "r3 FAIL xo rc=$rc seed=$s R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL xo rc=$rc seed=$s R=$r flush=$f lag=$lag bkd=$bkd: $out"; fail=1 ;; esac
     done
 done
-for a in "3 60 4 0 0 1500 1 0 0 5 1 0 0 0 0 0 0 0 2 0 0 0 0 0 0 1" "7 300 4 64 0 40 1 0 0 5 0 0 0 0 97 60 0 0 0 0 0 0 0 0 0 1" "1 300 4 0 0 300 1 0 0 5 0 0 0 0 0 0 5 1 0 0 0 0 0 0 0 1" "5 200 16 3 0 3000 1 0 19 5 2 0 0 0 0 70 0 0 0 0 0 0 0 0 0 1"; do
+for a in "3 60 4 0 0 1500 1 0 0 5 1 0 0 0 0 0 0 0 2 0 0 0 0 0 0 1" "7 300 4 64 0 40 1 0 0 5 0 0 0 0 97 60 0 0 0 0 0 0 0 0 0 1" "1 300 4 0 0 300 1 0 0 5 0 0 0 0 0 0 5 1 0 0 0 0 0 0 0 1" "5 200 16 3 0 3000 1 0 19 5 2 0 0 0 0 70 0 0 0 0 0 0 0 0 0 1" "1 30 4 0 0 1500 1 0 0 5 1 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1" "2 30 16 0 0 1500 1 0 0 5 1 0 0 0 0 0 0 0 0 0 0 0 0 0 2 1"; do
     out=$(timeout 600 "$T/dst" $a 2>&1); rc=$?
     runs=$((runs + 1)); nxo=$((nxo + 1))
     case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*" xo=1 xw="[1-9]*) [ $rc -eq 0 ] || { echo "r3 FAIL xo long rc=$rc ($a): $out"; fail=1; } ;; *) echo "r3 FAIL xo long rc=$rc ($a): $out"; fail=1 ;; esac
