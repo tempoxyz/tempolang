@@ -43,3 +43,11 @@ session XwBlock {
 @total fn xg_drop(kid: u64) -> u64 {
     return 0;
 }
+
+@total @span(kids, kn) fn xg_fill_many(o: XsOwn, kids: u64, kn: u64) -> u64 {
+    return 0;
+}
+
+@total fn xg_fill_print() -> u64 {
+    return 0;
+}

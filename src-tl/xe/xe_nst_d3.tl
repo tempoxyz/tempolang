@@ -256,6 +256,11 @@ var xn_gxz: [u8; 96];
 // the answer (0 not yet, 1 still, 2 ask again), with info's words the
 // tuples written and P, the committed ring pointer they hold; tuple j
 // (i + 1 | h | seen[h], 96 bytes). Never waits.
+// Phase 2's general-tier fills on the XP line (xe_gw_d3.tl xg_fill_print).
+fn xn_p2_print() -> u64 {
+    return xg_fill_print();
+}
+
 @total fn xn_ring_dump_has() -> u64 {
     return 1;
 }
