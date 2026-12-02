@@ -142,6 +142,20 @@ const D3X_PUB_HANDED = 1;
 // the validator's wait word: bumped after every take and by a failure (with
 // ERR set first), so a failure changes the word d3x_wait1 sleeps on (stager)
 const D3X_TBELL = 392;
+// the stager's time per phase of d3x_apply (ns): the entry's ops, xe's
+// stage and the buckets (APP); v2_finalize_given, with the merge it may
+// start, wait for or adopt (FIN); the hooks after it (AFT). And v2's merge
+// stalls as the stager's v2m counts them (store/v2_merge.tl v2m_after: how
+// many, the us waited and the longest, and which bound held). The stx2 line.
+const D3X_SAPP = 400;
+const D3X_SFIN = 408;
+const D3X_SAFT = 416;
+const D3X_STLN = 424;
+const D3X_STLUS = 432;
+const D3X_STLMX = 440;
+const D3X_STLL = 448;
+const D3X_STLB = 456;
+const D3X_STLW = 464;
 
 // The stager role of this process (docs/engine/disk3_states.md machine 17's
 // stored part): Off (no stager: the store is this process's own), Leader
@@ -2191,12 +2205,16 @@ fn d3x_apply(q: u64) -> u64 {
     // the admission side table's write horizon (store/v3_pf.tl)
     v3p_note_staged();
     d3x_cw(D3X_STARTED, ep);
+    let t1 = r3s_now();
+    d3x_cadd(D3X_SAPP, wsub(t1, t0));
     let rc = v2_finalize_given(block, mpt_sl(h, D3X_HB, 64, 32), mpt_sl(srs, 75497472, 0, srn), srn);
     if rc == 19 {
         d3x_cw(D3X_ERR, 73);
         d3s_agree(rc, block);
     }
     d3x_rc(rc, 6);
+    let t2 = r3s_now();
+    d3x_cadd(D3X_SFIN, wsub(t2, t1));
     // a merge forked by this finalize: its pages read ahead
     d3xw_after();
     d3x_sx_pub();
@@ -2207,6 +2225,14 @@ fn d3x_apply(q: u64) -> u64 {
     d3x_cw(D3X_LOADS, v2g_stat(11));
     d3x_cw(D3X_DONE, ep);
     d3x_cw(D3X_NS, wadd(d3x_cr(D3X_NS), wsub(r3s_now(), t0)));
+    d3x_cadd(D3X_SAFT, wsub(r3s_now(), t2));
+    // v2's merge stalls so far (the stager's own counts)
+    d3x_cw(D3X_STLN, v2m_stat(2));
+    d3x_cw(D3X_STLL, v2m_stat(16));
+    d3x_cw(D3X_STLB, v2m_stat(17));
+    d3x_cw(D3X_STLW, v2m_stat(18));
+    d3x_cw(D3X_STLUS, v2m_stat(19));
+    d3x_cw(D3X_STLMX, v2m_stat(20));
     d3x_eline(q, block, t0);
     return 0;
 }
@@ -3030,8 +3056,56 @@ fn d3x_report() -> u64 {
         k = k + 1;
     }
     put(10);
+    d3x_report2();
     d3x_sx_report();
     flush();
+    return 0;
+}
+
+// "stx2 app_ms= fin_ms= aft_ms= stalls= stall_ms= stall_max_ms= st_lay=
+// st_byt= st_wal=": the stager's d3x_apply time by phase (the entry's ops;
+// v2_finalize_given with its merge start, stall or adoption; the hooks
+// after) and v2's merge stalls (store/v2_merge.tl v2m_after: the stager
+// waiting in v2m_poll(1), and which bound held: the layer count, the byte
+// budget, the WAL's live half). With stx's bytes= (L's puts) and taken=,
+// successive lines give the put bytes a block and the take ms an entry.
+var d3x_w2: [u8; 112] = "stx2 app_ms=| fin_ms=| aft_ms=| stalls=| stall_ms=| stall_max_ms=| st_lay=| st_byt=| st_wal=|";
+
+fn d3x_report2() -> u64 {
+    let k = 0;
+    let i = 0;
+    while k < 9 fuel 9 {
+        while i < 112 && d3x_w2[i] != '|' fuel 112 {
+            put(d3x_w2[i]);
+            i = i + 1;
+        }
+        if i < 112 {
+            i = i + 1;
+        }
+        let v = 0;
+        if k == 0 {
+            v = d3x_cr(D3X_SAPP) / 1000000;
+        } else if k == 1 {
+            v = d3x_cr(D3X_SFIN) / 1000000;
+        } else if k == 2 {
+            v = d3x_cr(D3X_SAFT) / 1000000;
+        } else if k == 3 {
+            v = d3x_cr(D3X_STLN);
+        } else if k == 4 {
+            v = d3x_cr(D3X_STLUS) / 1000;
+        } else if k == 5 {
+            v = d3x_cr(D3X_STLMX) / 1000;
+        } else if k == 6 {
+            v = d3x_cr(D3X_STLL);
+        } else if k == 7 {
+            v = d3x_cr(D3X_STLB);
+        } else {
+            v = d3x_cr(D3X_STLW);
+        }
+        put_num(v);
+        k = k + 1;
+    }
+    put(10);
     return 0;
 }
 

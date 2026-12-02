@@ -406,7 +406,9 @@ Medians +77.8% cold, +85.2% warm, at +6.4 GB peak (under MEM_CAP=24G).
 - **Writes stream as the block executes.** The table's write calls are wrapped (`d3s_aput`, `d3s_sput`,
   `d3s_akill`): each streams the key's new visible value with the cached hashed keys (`v3t_ahk`,
   `v3t_shs`), so r3's workers apply and hash ahead (TL_D3_R3_FLUSH writes per worker between passes,
-  default 4096) and the close does only the tail.
+  default 4096) and the close does only the tail. TL_D3_R3_TAIL=T (and TL_D3_R3_TAILH=1, the hot leaves too) adds
+  r3's late passes, timed to end as the block does (docs/engine/r3.md "The close's timeline and the late passes";
+  off by default).
 - **Undone writes.** A revert (`d3s_revert`) captures the keys the journal's records from the checkpoint
   name before `v3t_revert`, an abort (`d3s_abort`) the open slot's lists before `v3t_abort`; both stream
   the restored values after. A drop (`d3s_drop`) of a slot on the path positions the table at its parent

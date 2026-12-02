@@ -967,6 +967,15 @@ fn ly_l3(cpu: u64) -> u64 {
     return ly_aff(1, 0);
 }
 
+// ly_child for process pid, from the parent that forked it (xe/xe_pipe.tl
+// xpp_th_start: xe_seal.tl's helper, whose child runs xsl_serve alone).
+@total fn ly_child_of(pid: u64) -> u64 {
+    if ly_nr == 0 {
+        return 0;
+    }
+    return ly_aff(2, pid);
+}
+
 // ly_child for a worker that runs while the leader waits for it (r3's at a
 // block's close; TL_FULL_R3_ONL=0 keeps them on the pool's): the pool's CPUs
 // and the leader's.
