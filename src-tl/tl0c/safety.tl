@@ -4942,7 +4942,7 @@ fn sf_pv_endck() -> u64 {
     }
     i = 0;
     while i < n fuel SF_FN {
-        if sf_pvto[i] && sf_pvtr[i] == 0 && sf_is_checked(i) && rg_spn[sf_fs(i)] != 0 {
+        if sf_pvtr[i] == 0 && sf_is_checked(i) && rg_spn[sf_fs(i)] != 0 && sf_ec_kept(i) {
             sf_pvus[i] = 1;
         }
         i = i + 1;
