@@ -126,8 +126,8 @@ fn rpc_bool_param(i: u64) -> u64 {
 fn rpc_sel0(by_hash: u64) -> u64 {
     let n = rpc_pl[0];
     if n > RQ_CAP {
-        rt_fatal(99);
-        return 0;
+        rpc_internal();
+        return RS_NONE;
     }
     if by_hash == 1 {
         return rpc_sel_hashv(rq_param(0, n), n);
