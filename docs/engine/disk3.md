@@ -1945,6 +1945,17 @@ receipts root and bloom checked, the state root at every 25th block) accepted on
 run's last finalized one with its hash: d3 650 of 650, pipe 672 of 672, pwe 732 of 732, pwsele 583 of 583, all_ok. The other
 two rounds' chains are not verified. TL_D3_PWPIN was not measured.
 
+**Refuted, parked (2026-12-02).** TL_D3_PWE's throughput search is parked: until W executes a transaction as fast as L, a full
+block from W cannot beat pipe. Where W's 16.5 us/tx against L's 12.4 comes from, measured at 218e5ab83 on a 5-vCPU EPYC 9255 dev
+VM (one L3), pipe_devnet lone, PER=150 (150,994 transfers), the same transactions executed by L (pipe) and by W (pwe): inside
+imp_execute L spends 43.6-45.4k cycles a transaction and W 43.0-43.8k (perf -g, N=2 per arm); IPC 1.92 against 1.99, cache misses
+166 against 162 and dTLB misses 14.2 against 12.4 a transaction over the shared execution functions (N=3). W's forked reader
+(d3r_sfind, d3r_afind, v3t_rd_*, d3r_sstore) costs ~5.0k cycles a transaction where L reads the record table directly. Both lose
+about the same to preemption while executing: W 1.5 us/tx, L 1.7 us/tx (context-switch events). So the per-transaction cost does
+not differ off the box. The box differs in two ways: W reads the store 1.03 times a transaction there (0.05 here; 16.5 reads and
+1.05 epoch-cache hits a transaction against 4.2 and 0.03), and the node's ~12 busy threads share CPUS=0-7. Neither is measured
+on L's side yet.
+
 ## 13. The xe seam: disk3 as xe's cold tier
 
 The in-memory execution engine xe keeps the tip of every key it touches in its own arenas, so disk3 makes no
