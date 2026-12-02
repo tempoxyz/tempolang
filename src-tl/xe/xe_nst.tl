@@ -341,3 +341,8 @@ fn xn_root_early() -> u64 {
 @total fn xn_block_close(num: BlockNum, ok: u64) -> u64 {
     return 0;
 }
+
+// xe_nst_d3.tl's phase-2 write front: never on without disk3's seam.
+@total fn xn_wfront_on() -> u64 {
+    return 0;
+}

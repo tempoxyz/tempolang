@@ -19,3 +19,7 @@
 @total fn d3g_revert(cp: u64) -> u64 { return IfRes.Unavailable; }
 @total fn d3g_begin(number: BlockNum) -> u64 { return 0; }
 @total fn d3g_reject(off: Off, n: Len) -> u64 { return 0; }
+
+@total fn d3g_drop(kid: u64) -> u64 {
+    return 0;
+}

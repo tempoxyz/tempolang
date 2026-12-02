@@ -39,3 +39,7 @@ session XwBlock {
 @total fn xg_emit(o: XsOwn, b: XwOpen) -> u64 {
     return 0;
 }
+
+@total fn xg_drop(kid: u64) -> u64 {
+    return 0;
+}
