@@ -25,6 +25,11 @@ fn d3t_kpop(nkeep: u64) -> u64 {
     return 0;
 }
 
+// 1: a lap of the nonce ring counted at the n-th pointer move (d3h_track)
+fn d3t_hlap(n: u64) -> u64 {
+    return 0;
+}
+
 // the re-arm's canary at a slot of block bn (d3s_rearm): 0 (none)
 fn d3t_krcan(bn: BlockNum) -> u64 {
     return 0;

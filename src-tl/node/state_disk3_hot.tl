@@ -1546,8 +1546,16 @@ fn d3h_track() -> u64 {
         return 0;
     }
     d3h_adv = wadd(d3h_adv, d3h_fwd(a, b));
+    d3h_ntrack = wadd(d3h_ntrack, 1);
+    if d3t_hlap(d3h_ntrack) == 1 {
+        // tests (TL_D3T_HLAP): a lap of the T11 ring counted here, so the
+        // next sync must drop the tables on the advance alone
+        d3h_adv = wadd(d3h_adv, D3H_CAP);
+    }
     return 0;
 }
+
+var d3h_ntrack: u64;               // commits that moved the pointer (d3h_track)
 
 // "state_disk3: nonce tables rebuilt in U us" (d3h_after_evict)
 var d3h_m_rb: [u8; 48] = "state_disk3: nonce tables rebuilt in ";

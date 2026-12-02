@@ -32,6 +32,8 @@ var d3t_k_br: [u8; 16] = "TL_D3S_BKR=";
 var d3t_k_kp: [u8; 16] = "TL_D3T_KPOP=";
 var d3t_kpn: u64;
 var d3t_k_kr: [u8; 16] = "TL_D3T_KRCAN=";
+var d3t_k_hl: [u8; 16] = "TL_D3T_HLAP=";
+var d3t_hln: u64;
 var d3t_krc: u64;
 var d3t_krb: u64;
 var d3t_cn: u64;
@@ -64,6 +66,7 @@ fn d3t_sizes() -> u64 {
     d3s_bkcap = wmul(d3_env_num(bufaddr(d3t_k_br), 11, 0, 0), D3S_BKE);
     d3t_kpn = d3_env_num(bufaddr(d3t_k_kp), 12, 0, 0);
     d3t_krc = d3_env_num(bufaddr(d3t_k_kr), 13, 0, 0);
+    d3t_hln = d3_env_num(bufaddr(d3t_k_hl), 12, 0, 0);
     return 0;
 }
 
@@ -80,6 +83,16 @@ fn d3t_kpop(nkeep: u64) -> u64 {
 fn d3t_pf_side(on: u64) -> u64 {
     if on == 9 {
         v3p_pfcanary = 5;
+    }
+    return 0;
+}
+
+// TL_D3T_HLAP=N: a lap of the T11 nonce ring counted at the N-th pointer
+// move (node/state_disk3_hot.tl d3h_track): the next sync must drop the
+// tables on the advance alone, with or without TL_D3H_NSLOT's count
+fn d3t_hlap(n: u64) -> u64 {
+    if d3t_hln != 0 && n == d3t_hln {
+        return 1;
     }
     return 0;
 }
