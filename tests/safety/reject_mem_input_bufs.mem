@@ -1,0 +1,13 @@
+mem bound 17188259256 data 72 text 1392 stack 8388608 arena 17179869184 maps 0 files 0 sites 8 trusted_sys 0 call2 0 forks 0 trusted_once 0 trusted_grow 0
+mem init 8390072 arena 0 maps 0 files 0
+mem total 17188259256
+mem why line 49 fn room arena x1
+mem site line 49 bytes unbounded kind arena
+mem site line 30 bytes 4194315194311 kind arena
+mem site line 31 bytes 4194315194311 kind arena
+mem site line 24 bytes 5014005014 kind arena
+mem tree 17188259256 parent 17188259256 children 0 causes 0
+mem tree form 17188259256
+violation 212 line 24
+violation 212 line 31
+violation 213 line 49

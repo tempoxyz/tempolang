@@ -1345,6 +1345,16 @@ mem0 < tests/safety/ok_mem_orzero.tl => tests/safety/ok_mem_orzero.mem
 check0 < tests/safety/ok_mem_orzero.tl => tests/safety/ok_mem_orzero.report
 !1 mem0 < tests/safety/reject_mem_orzero.tl => tests/safety/reject_mem_orzero.mem
 !1 check0 < tests/safety/reject_mem_orzero.tl => tests/safety/reject_mem_orzero.report
+# Input paths keep nothing per input in the arena: a fixed buffer under a
+# length cap that refuses, a first-use block of its own under an input
+# flag, and a record buffer taken whole on first use (consensus/epoch.tl
+# ep_save, node/handler_par_tail.tl exec_par_oclear, net/conn.tl
+# nc_room); the old shapes are over @mem_budget(0) (212, 213).
+build0 < tests/safety/ok_mem_input_bufs.tl
+mem0 < tests/safety/ok_mem_input_bufs.tl => tests/safety/ok_mem_input_bufs.mem
+check0 < tests/safety/ok_mem_input_bufs.tl => tests/safety/ok_mem_input_bufs.report
+!1 mem0 < tests/safety/reject_mem_input_bufs.tl => tests/safety/reject_mem_input_bufs.mem
+!1 check0 < tests/safety/reject_mem_input_bufs.tl => tests/safety/reject_mem_input_bufs.report
 # The process tree (tl0c/mem.tl mm_tree): "mem tree" lines, the parent and
 # each forked child's count times its private pages, MAP_SHARED counted
 # once (ok_mem_tree: finite), and what leaves it without a bound

@@ -26,4 +26,4 @@ echo 'PASS launcher bounded-kernel native edge cases'
 timeout -k 5 90 /bin/sh scripts/node-devnet/build-launcher.sh "$TLC" "$OUT/launcher"
 timeout -k 5 180 python3 -B tests/launcher/differential.py "$OUT/launcher" \
   --bootstrap "$ROOT/scripts/node-devnet/tl-validator-full.sh"
-echo 'PASS launcher (20 offline shell/TL/bootstrap differential cases)'
+echo 'PASS launcher (23 offline shell/TL/bootstrap differential cases)'
