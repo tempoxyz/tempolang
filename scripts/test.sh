@@ -1059,7 +1059,7 @@ fi
 # valid_before <= valid_after (aa_decode); a block at height u64::MAX runs
 # instead of halting (max_height); a fatal exit of a TL_FATAL=1 build says
 # its code and site, and a parent names a child that failed (fatal).
-for g in aa_decode abi_boundary adm_fast benef body_roots ca chan check0 devnet difffuzz dkg fee fee_floor fetch_blocks fetch_live fetch_witness fin fatal fork_schedule ip_fmt_hex utf8_step keychain kc_scope launcher max_height load_offer loadgen_accounting mempool keyed mixnet mixnet_follow par parx_recovery paths regenesis replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
+for g in aa_decode abi_boundary adm_fast benef body_roots ca chan check0 devnet difffuzz dkg fee fee_floor fetch_blocks fetch_live fetch_witness fin fatal fork_schedule ip_fmt_hex utf8_step keychain kc_scope launcher max_height load_offer loadgen_accounting mempool keyed mixnet mixnet_follow par parx_recovery fx_regions paths regenesis replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
   case $g in
     fetch_blocks) set -- sh tests/node/fetch_blocks/run.sh --compiler "$TL0C" --out "$T/fetch-blocks" --phase all ;;
     fetch_live) set -- sh tests/node/fetch_live/run.sh "$TL0C" ;;
@@ -1071,6 +1071,7 @@ for g in aa_decode abi_boundary adm_fast benef body_roots ca chan check0 devnet 
     fatal) set -- sh tests/node/fatal/run.sh "$TL0C" ;;
     utf8_step) set -- sh tests/node/utf8_step/run.sh "$TL0C" ;;
     parx_recovery) set -- sh tests/node/parx_recovery/run.sh "$TL0C" "$T/parx-recovery" ;;
+    fx_regions) set -- sh tests/node/fx_regions/run.sh "$TL0C" ;;
     pcvec) set -- sh tests/node/pcvec/run.sh "$TL0C" ;;
     pc) set -- env TLC="$ROOT/tests/crypto/tlc.sh" sh tests/node/pc/run.sh ;;
     pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;

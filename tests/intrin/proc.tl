@@ -16,6 +16,7 @@ fn main() -> ! {
     eq_(37, 1, syscall6(37, 0, 0, 0, 0, 0, 0), 0);
     eq_(62, 1, syscall6(62, me, 0, 0, 0, 0, 0), 0);
     eq_(157, 1, syscall6(157, 1, 0, 0, 0, 0, 0), 0);
+    eq_(157, 2, syscall6(157, 36, 0, 0, 0, 0, 0), 0);
     // fork, the child exits 5 (exit); wait4 writes 4 bytes of status
     let st = gbuf(4);
     let c1 = syscall6(57, 0, 0, 0, 0, 0, 0);

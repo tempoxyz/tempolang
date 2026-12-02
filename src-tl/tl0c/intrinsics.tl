@@ -77,7 +77,7 @@
 // syscall 57 fork, 56 clone (flags only CLONE_FILES, CLONE_PARENT and the exit signal, a constant; no stack, ids or TLS): no memory; a fork for tl0c/units.tl
 // syscall 60 exit, 231 exit_group, 62 kill: no memory
 // syscall 61 wait4 (pid, st, opt, ru): 4 bytes at st, ru 0
-// syscall 157 prctl (PR_SET_PDEATHSIG, sig): option 1, a constant: no memory
+// syscall 157 prctl (PR_SET_PDEATHSIG, sig; PR_SET_CHILD_SUBREAPER, on): option 1 or 36, a constant: no memory
 // syscall 98 getrusage (who, ru): 144 bytes at ru
 // syscall 97 getrlimit, 160 setrlimit (res, rl): 16 bytes at rl
 // syscall 203 sched_setaffinity, 204 sched_getaffinity (pid, n, m): n bytes at m
@@ -276,7 +276,7 @@ fn sf_sys_ok(base: u64) -> u64 {
         return 0;
     }
     if v == 157 {
-        return in_one(base + 1) && sf_ash[base + 1] == 1;
+        return in_one(base + 1) && (sf_ash[base + 1] == 1 || sf_ash[base + 1] == 36);
     }
     if v == 98 {
         return rg_span_ok(base + 2, SF_NONE, 144);

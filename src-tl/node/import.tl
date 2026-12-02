@@ -2464,6 +2464,7 @@ const PX_NAP_NS = 500000;         // the longest such sleep (a missed wake)
 const PX_LATE_NAPS = 64;          // persistent workers: naps on one record with no worker's beat moving (~32 ms) before the committer runs its tx itself
 const PX_LATE_CAP = 2048;         // ... or that many naps on it whatever the beats (~1 s)
 const PX_BEAT_OFF = 1024;         // worker w's progress count at imp_px_slots() + PX_BEAT_OFF + 8 w (imp_px_beat)
+const PX_PG_OFF = 1536;           // worker 0's process group id at imp_px_slots() + PX_PG_OFF (imp_px_spawn, imp_px_creap)
 const PX_DONE_OFF = 512;          // node/vpx.tl done words at imp_px_slots() + PX_DONE_OFF + 8 w (past imp_px_nap's wake word at 16 * PX_MAXW)
 const PX_HTN = 2 * IMP_MAX_TX;      // sender table slots
 const PX_HTSH = 47 + TL_WASM_TF * 2;  // 64 - log2(PX_HTN)
@@ -2770,11 +2771,12 @@ var imp_px_fts: [u8; 16];
     store64(ts + 8, ns % 1000000000);
     return syscall6(202, a, 0, v & 4294967295, ts, 0, 0);
 }
-// setpgid(2) (nr 109) or clone(2) (nr 56) as fork(2) with CLONE_PARENT:
-// process control with no memory argument.
-@halts("halts (95) on a syscall other than setpgid or its one clone") fn imp_px_proc(nr: u64, a: u64, b: u64) -> u64 {
+// setpgid(2) (nr 109), clone(2) (nr 56) as fork(2) with CLONE_PARENT, or
+// prctl(2) (nr 157, PR_SET_CHILD_SUBREAPER): process control with no memory argument.
+@halts("halts (95) on a syscall other than setpgid, its one clone, or subreaper prctl") fn imp_px_proc(nr: u64, a: u64, b: u64) -> u64 {
     if nr == 109 { return syscall6(109, a, b, 0, 0, 0, 0); }
     if nr == 56 && a == 32785 && b == 0 { return syscall6(56, 32785, 0, 0, 0, 0, 0); }
+    if nr == 157 && a == 36 { return syscall6(157, 36, b, 0, 0, 0, 0); }
     exit(95);
     return 0;
 }
@@ -5013,8 +5015,10 @@ fn imp_px_init() -> u64 {
     imp_px_mem = nd_mmap_shared(PX_MEMSZ);   // huge pages: node/hex.tl ND_HUGE
     nd_pool_note(imp_px_mem, PX_MEMSZ, ND_P_IMP_PX_MEM);
     imp_px_w = w;
-    // TL_PX_KRING=1: the build children's regions (imp_px_kpick)
+    // TL_PX_KRING=1: the build children's regions (imp_px_kpick);
+    // default (TL_PX_KRING off): PR_FX_Z startup regions with subreaper reaping
     imp_px_kk = PX_KR;
+    imp_px_cr = PR_FX_Z;
     if imp_env(bufaddr(imp_px_kkr), 12, 0) == 1 {
         imp_px_r0 = nd_mmap_shared(PX_MEMSZ);
         imp_px_r1 = nd_mmap_shared(PX_MEMSZ);
@@ -5022,6 +5026,11 @@ fn imp_px_init() -> u64 {
         imp_px_r3 = nd_mmap_shared(PX_MEMSZ);
         imp_px_r4 = nd_mmap_shared(PX_MEMSZ);
         imp_px_r5 = nd_mmap_shared(PX_MEMSZ);
+    } else if imp_px_proc(157, 36, 1) == 0 {
+        imp_px_c0 = nd_mmap_shared(PX_MEMSZ);
+        imp_px_c1 = nd_mmap_shared(PX_MEMSZ);
+        imp_px_c2 = nd_mmap_shared(PX_MEMSZ);
+        imp_px_c3 = nd_mmap_shared(PX_MEMSZ);
     }
     // private: zero in the committer, so each worker forks a clear table
     imp_px_ht = nd_mmap(PX_HTSZ);
@@ -5995,9 +6004,136 @@ var imp_px_kk: u64;                // the region the child forked next takes (PX
     return 0;
 }
 
-// The child's ring region cleared, when it has one.
+// Startup-mapped worker regions for speculative build children (PR_FX_Z = 4,
+// one per pr_fx_pid slot), mapped once in imp_px_init
+// so imp_px_own never maps on the block path while TL_PX_KRING stays off.
+// PR_SET_CHILD_SUBREAPER adopts a killed child's TL_PAR workers; a region
+// stays held in imp_px_cpid until pr_fx_end or pr_fx_reaped has wait4-reaped
+// both the child and its workers (imp_px_creap).
+var imp_px_c0: u64;
+var imp_px_c1: u64;
+var imp_px_c2: u64;
+var imp_px_c3: u64;
+var imp_px_cpid: [u64; PR_FX_Z];   // child pid holding each region, 0 free
+var imp_px_cr: u64;                // region index handed to the next child (PR_FX_Z: none)
+
+// First free startup region (imp_px_cpid[r] == 0), or PR_FX_Z when none.
+@total fn imp_px_cpick() -> u64 {
+    if imp_px_c0 == 0 {
+        return PR_FX_Z;
+    }
+    let r = 0;
+    while r < PR_FX_Z fuel PR_FX_Z {
+        if imp_px_cpid[r] == 0 {
+            return r;
+        }
+        r = r + 1;
+    }
+    return PR_FX_Z;
+}
+
+// Record child pid as holder of startup region r (pr_fx_spawn, after fork).
+@total fn imp_px_ctake(r: u64, pid: u64) -> u64 {
+    if r < PR_FX_Z {
+        imp_px_cpid[r] = pid;
+    }
+    return 0;
+}
+
+// Switch imp_px_mem to startup region k (k < PR_FX_Z).
+@total fn imp_px_cuse(k: u64) -> u64 {
+    if k == 0 {
+        imp_px_mem = imp_px_c0;
+    } else if k == 1 {
+        imp_px_mem = imp_px_c1;
+    } else if k == 2 {
+        imp_px_mem = imp_px_c2;
+    } else {
+        imp_px_mem = imp_px_c3;
+    }
+    return 0;
+}
+
+// Read worker process group recorded in startup region k's slot page.
+@total fn imp_px_cpg_get(k: u64) -> u64 {
+    if k == 0 && imp_px_c0 != 0 { return load64(imp_px_c0 + PX_SLOT0 + PX_PG_OFF); }
+    if k == 1 && imp_px_c1 != 0 { return load64(imp_px_c1 + PX_SLOT0 + PX_PG_OFF); }
+    if k == 2 && imp_px_c2 != 0 { return load64(imp_px_c2 + PX_SLOT0 + PX_PG_OFF); }
+    if k == 3 && imp_px_c3 != 0 { return load64(imp_px_c3 + PX_SLOT0 + PX_PG_OFF); }
+    return 0;
+}
+
+// Clear worker process group recorded in startup region k's slot page.
+@total fn imp_px_cpg_clr(k: u64) -> u64 {
+    if k == 0 && imp_px_c0 != 0 { store64(imp_px_c0 + PX_SLOT0 + PX_PG_OFF, 0); }
+    else if k == 1 && imp_px_c1 != 0 { store64(imp_px_c1 + PX_SLOT0 + PX_PG_OFF, 0); }
+    else if k == 2 && imp_px_c2 != 0 { store64(imp_px_c2 + PX_SLOT0 + PX_PG_OFF, 0); }
+    else if k == 3 && imp_px_c3 != 0 { store64(imp_px_c3 + PX_SLOT0 + PX_PG_OFF, 0); }
+    return 0;
+}
+
+// Reap every child of this process in process group pg: non-blocking first,
+// and only once WNOHANG confirms a live child in pg, SIGKILL and blocking
+// wait4 until ECHILD.
+@total fn imp_px_reap_pg(pg: u64) -> u64 {
+    if pg == 0 {
+        return 0;
+    }
+    let g = wsub(0, pg);
+    let r = imp_px_wait4(g, 1);
+    let i = 0;
+    while (r == wsub(0, 4) || (slt(r, 0) == 0 && r != 0)) && i < 128 fuel 128 {
+        r = imp_px_wait4(g, 1);
+        i = i + 1;
+    }
+    if r == 0 || slt(r, 0) == 0 || r == wsub(0, 4) {
+        if r == 0 {
+            imp_px_kill(g, 9);
+        }
+        let j = 0;
+        while r != wsub(0, 10) && j < 1048576 fuel 1048576 {
+            r = imp_px_wait4(g, 0);
+            if slt(r, 0) == 1 && r != wsub(0, 4) {
+                r = wsub(0, 10);
+            }
+            j = j + 1;
+        }
+    }
+    return 0;
+}
+
+// Reap any TL_PAR workers orphaned by reaped child c (in c's own process
+// group or in the worker group written to its region's slot page), then
+// release the startup region c held.
+@total fn imp_px_creap(c: u64) -> u64 {
+    if c == 0 {
+        return 0;
+    }
+    let r = 0;
+    while r < PR_FX_Z fuel PR_FX_Z {
+        if imp_px_cpid[r] == c {
+            let w = imp_px_wait4(c, 0);
+            let it = 0;
+            while w == wsub(0, 4) && it < 1048576 fuel 1048576 {
+                w = imp_px_wait4(c, 0);
+                it = it + 1;
+            }
+            imp_px_reap_pg(c);
+            let pg = imp_px_cpg_get(r);
+            if pg != 0 && pg != c {
+                imp_px_reap_pg(pg);
+            }
+            imp_px_cpg_clr(r);
+            imp_px_cpid[r] = 0;
+        }
+        r = r + 1;
+    }
+    return 0;
+}
+
+// The child's startup region cleared, when it holds one.
 @total fn imp_px_kclear() -> u64 {
-    if imp_px_r0 != 0 && imp_px_kk < PX_KR && imp_px_mem != 0 {
+    if imp_px_mem != 0 && ((imp_px_r0 != 0 && imp_px_kk < PX_KR) || (imp_px_c0 != 0 && imp_px_cr < PR_FX_Z)) {
         imp_px_punch();
     }
     return 0;
@@ -6013,22 +6149,25 @@ var imp_px_kk: u64;                // the region the child forked next takes (PX
 
 // Forks the workers; 0 when none could start.
 // A forked process that executes blocks of its own (propose.tl's
-// speculative build child) takes a fresh shared mapping, so its workers'
-// records never meet those of the blocks its parent verifies meanwhile,
-// and forgets the parent's workers (never its to reap).
+// speculative build child) takes a startup-mapped shared region, so its
+// workers' records never meet those of the blocks its parent verifies
+// meanwhile, and forgets the parent's workers (never its to reap).
 @total fn imp_px_own() -> u64 {
     if imp_px_w == 0 {
         return 0;
     }
     // the parent's mapping stays mapped here, untouched (its pages are the
-    // parent's); this process's workers write a fresh one (TL_PX_KRING=1:
-    // the ring region pr_fx_spawn handed it, cleared)
+    // parent's); this process's workers write a startup-mapped region,
+    // cleared with MADV_REMOVE, or fall back to sequential (imp_px_w = 0)
+    // when none is free
     if imp_px_r0 != 0 && imp_px_kk < PX_KR {
         imp_px_kuse(imp_px_kk);
         imp_px_kclear();
+    } else if imp_px_c0 != 0 && imp_px_cr < PR_FX_Z {
+        imp_px_cuse(imp_px_cr);
+        imp_px_punch();
     } else {
-        imp_px_mem = nd_mmap_shared(PX_MEMSZ);
-        nd_pool_note(imp_px_mem, PX_MEMSZ, ND_P_IMP_PX_MEM);
+        imp_px_w = 0;
     }
     let w = 0;
     while w < PX_MAXK fuel PX_MAXK {
@@ -6122,8 +6261,9 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
 // before the forker does anything else; a failed fork marks its whole
 // subtree failed.
 @total fn imp_px_spawn(txs: u64, n: u64, env: u64, armed: PdArmed) -> u64 {
-    imp_px_proc(109, 0, 0);             // setpgid(0, 0)
     let sl = imp_px_slots();
+    store64(sl + PX_PG_OFF, nd_getpid());
+    imp_px_proc(109, 0, 0);             // setpgid(0, 0)
     let lo = 0;
     let hi = imp_px_w;
     if hi > PX_MAXW {
@@ -6212,6 +6352,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
         imp_px_unk[w] = 0;
         w = w + 1;
     }
+    store64(sl + PX_PG_OFF, 0);
     st_q_turn();                 // the block's new slot entries go in a small table
     state_fork_skip(1);
     exec_fork_wipe(1);
@@ -6222,6 +6363,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     }
     exec_fork_wipe(0);
     if slt(pid, 0) == 0 {
+        store64(sl + PX_PG_OFF, pid);
         imp_px_proc(109, pid, pid);    // setpgid, also done by worker 0 itself
         imp_px_pg = pid;
         px_set(0, pid);
@@ -6375,6 +6517,9 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
             px_gone(w);
         }
         w = w + 1;
+    }
+    if imp_px_mem != 0 {
+        store64(imp_px_slots() + PX_PG_OFF, 0);
     }
     imp_px_nk = 0;
     exec_par_begin(0);

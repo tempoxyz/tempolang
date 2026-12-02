@@ -3885,10 +3885,12 @@ fn pr_fx_reap(st: u64) -> u64 {
     pb_fx_gone();                                  // TL_BP=1: its stream sent, or aborted (node/pr_bp.tl)
     ovl_pw_drop();                                 // disk3's persistent build worker: its job no longer live
     if pr_fx_pid[0] != 0 {
+        let p = pr_fx_pid[0];
         pr_fx_est();
-        imp_wm_done1(pr_fx_pid[0]);                // its warm build's workers stop
+        imp_wm_done1(p);                           // its warm build's workers stop
         let c = pr_fx_unpark(0);
         if c != 0 { if st < 2 || pr_fx_zfree() == 0 { pr_fx_end(c); } else { pr_fx_zpark(c); } }
+        if pr_fx_pid[1] != p && pr_fx_pid[2] != p && pr_fx_pid[3] != p { imp_px_creap(p); }
         ovl_kid_gone();                            // disk3: it reads no more, its reader slot freed
     }
     return 0;
@@ -3938,7 +3940,7 @@ fn pr_fx_reap(st: u64) -> u64 {
 @total fn pr_fx_zpark(c: FxLive) -> u64 { pr_fx_pid[pr_fx_zslot() % PR_FX_Z] = c; return 0; }   // a free slot 1.. (pr_fx_reap checked one is free)
 @total fn pr_fx_zslot() -> u64 { let i = pr_fx_zfree(); if i == 0 { return 1; } return i; }
 // Finished child c, which a wait4 reaped (or which was not ours).
-@total fn pr_fx_reaped(c: FxLive) -> u64 { return 0; }
+@total fn pr_fx_reaped(c: FxLive) -> u64 { imp_px_creap(c + 0); return 0; }
 @total fn pr_pw_park(c: FxLive) -> u64 { return 0; }   // disk3's persistent build worker: it lives on (node/state_disk3_fx.tl keeps its pid)
 
 // A built block's transactions in the counters.
@@ -3962,11 +3964,15 @@ fn pr_fx_reap(st: u64) -> u64 {
 
 // The child: builds and reports, then exits.
 @run(report) fn pr_fx_child(parent: u64, view: View, ts_ms: Millis, armed: PdArmed) -> ! {
+    if imp_px_cr < PR_FX_Z {
+        imp_px_proc(109, 0, 0);                    // own process group so pr_fx_end reaps workers forked before setpgid
+    }
     pb_fx_kid();                                   // TL_BP=1: its stream into the mapping, never sent from here
     imp_wm_slot = 1;                               // TL_WARM_BUILD: its own claim word (node/import.tl imp_wm_hand)
     if imp_wm_box != 0 && imp_px_pool == 1 {
         imp_px_pub = 0;                            // TL_WARM_BUILD: the verifier's workers (node/vpx.tl), not its hands
         imp_px_kk = PX_KR;                         // TL_PX_KRING=1: no ring region taken, so imp_px_kclear leaves the verifier's mapping alone
+        imp_px_cr = PR_FX_Z;
     } else {
         imp_px_own();                              // TL_PAR: its own workers' mapping
     }
@@ -4058,12 +4064,22 @@ fn pr_fx_reap(st: u64) -> u64 {
     let kr = PX_KR;
     if if_par_veto == IfParVeto.Off { kr = imp_px_kpick(); if imp_px_r0 != 0 && kr >= PX_KR { return 0; } }
     imp_px_kk = kr;
+    // Startup child region (TL_PX_KRING off, warm build off, TL_PAR on):
+    // reap exited children in pr_fx_pid[1..] first; when none is free,
+    // still fork and let imp_px_own fall back to sequential (imp_px_w = 0).
+    let cr = PR_FX_Z;
+    if if_par_veto == IfParVeto.Off && imp_px_r0 == 0 && imp_px_w != 0 && (imp_wm_box == 0 || imp_px_pool == 0) {
+        pr_fx_zpoll();
+        cr = imp_px_cpick();
+    }
+    imp_px_cr = cr;
     let kd = 0;
     if if_par_veto != IfParVeto.Off { kd = ovl_kid_pre(parent); if kd == 0 { return 0; } }   // disk3: armed on parent before the fork (node/state_disk3_fx.tl)
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 { if kd != 0 { ovl_kid_claim(); } ly_child(); pr_fx_child(parent, view, ts_ms, imp_pdeath_lfd(pr_ppid)); }
     if kd != 0 { ovl_kid_post(pid); }
     if pid > 18446744073709547520 { return 0; }
+    if cr < PR_FX_Z { imp_px_proc(109, pid, pid); imp_px_ctake(cr, pid); }
     imp_px_ktake(kr, pid);
     return pid;
 }
