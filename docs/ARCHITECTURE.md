@@ -4083,9 +4083,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/word.tl` | `w_fits64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_is_zero` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_eq` | raw limb access: its word arguments are 32-byte cells |
-| `src-tl/exec/word.tl` | `w_lt` | passes its two 32-byte word cells |
-| `src-tl/exec/word.tl` | `w_add_c` | passes its three 32-byte word cells |
-| `src-tl/exec/word.tl` | `w_sub` | passes its three 32-byte word cells |
 | `src-tl/exec/word.tl` | `w_divcore` | w_init allocates w_scr with 128 cells (1024 bytes) |
 | `src-tl/exec/word.tl` | `w_push_be` | passes the 32 bytes ending at e, which callers pad, and the 32-byte cell d |
 | `src-tl/exec/word.tl` | `w_load_be32` | passes the 32-byte cell d and the 32 bytes at p |

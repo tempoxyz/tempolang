@@ -985,6 +985,12 @@ const SX_NEW = 4294967296;
     return sx_sto + SX_SE * e;
 }
 
+// sx_ent's SX_SE bytes, after sx_init (a no-op once the tables exist).
+@pre(e < SX_MAXS) @span(return, SX_SE) fn sx_entp(e: u64) -> u64 {
+    sx_init();
+    return sx_sto + SX_SE * e;
+}
+
 @pre(e < SX_MAXT) @span(return, SX_TE) fn sx_tent(e: u64) -> u64 {
     sx_init();
     return sx_ts + SX_TE * e;

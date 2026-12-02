@@ -112,7 +112,7 @@ fn w_init() -> u64 {
     return veq(a, b, 32);
 }
 
-@trusted("passes its two 32-byte word cells") fn w_lt(a: u64, b: u64) -> u64 {
+@span(a, 32, b, 32) fn w_lt(a: u64, b: u64) -> u64 {
     return w_lt_s(a, b);
 }
 
@@ -132,7 +132,7 @@ fn w_init() -> u64 {
     return 0;
 }
 
-@total fn w_gt(a: u64, b: u64) -> u64 {
+@total @span(a, 32, b, 32) fn w_gt(a: u64, b: u64) -> u64 {
     return w_lt(b, a);
 }
 
@@ -154,7 +154,7 @@ fn w_init() -> u64 {
 }
 
 // d = a + b mod 2^256; returns the carry out.
-@trusted("passes its three 32-byte word cells") fn w_add_c(d: u64, a: u64, b: u64) -> u64 {
+@span(d, 32, a, 32, b, 32) fn w_add_c(d: u64, a: u64, b: u64) -> u64 {
     return w_add_c_s(d, a, b);
 }
 
@@ -185,12 +185,12 @@ fn w_init() -> u64 {
     return c;
 }
 
-@total fn w_add(d: u64, a: u64, b: u64) -> u64 {
+@total @span(d, 32, a, 32, b, 32) fn w_add(d: u64, a: u64, b: u64) -> u64 {
     w_add_c(d, a, b);
     return 0;
 }
 
-@trusted("passes its three 32-byte word cells") fn w_sub(d: u64, a: u64, b: u64) -> u64 {
+@span(d, 32, a, 32, b, 32) fn w_sub(d: u64, a: u64, b: u64) -> u64 {
     return w_sub_s(d, a, b);
 }
 

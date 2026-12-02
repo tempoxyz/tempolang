@@ -1060,7 +1060,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
 // 1 not taken (run hd_fee_post). The batch may have moved either balance;
 // each is read again from its entry, and the validator token must still be
 // the fee token.
-@grant(rawstate) @effect(txstate) @span(env, BE_SIZE) @ghost(j) fn hd_ftf_post(ft: FtTx, actual: AmountW, coll: AmountW, env: u64, j: TxOpen) -> u64 {
+@grant(rawstate) @effect(txstate) @span(env, BE_SIZE, actual, 32, coll, 32) @ghost(j) fn hd_ftf_post(ft: FtTx, actual: AmountW, coll: AmountW, env: u64, j: TxOpen) -> u64 {
     if hd_ftf_on != HdFtf.Collected {
         return 1;
     }
@@ -1467,7 +1467,7 @@ fn hd_ftt_sld(e: u64) -> u64 {
     if tp_spend[ef] != 0 {
         return HD_FTT_NO;                    // a failed soft load np_sstore's lookup retries
     }
-    let fb = sx_ent(ef) + 40;
+    let fb = sx_entp(ef) + 40;
     if w_lt(fb, amt) {
         return HD_FTT_NO;                    // InsufficientBalance
     }
@@ -1487,7 +1487,7 @@ fn hd_ftt_sld(e: u64) -> u64 {
     if tp_spend[et] != 0 {
         return HD_FTT_NO;
     }
-    let tb = sx_ent(et) + 40;
+    let tb = sx_entp(et) + 40;
     let nt = b + 160;
     if w_add_c(nt, tb, amt) != 0 {
         return HD_FTT_NO;                    // Panic(0x11)

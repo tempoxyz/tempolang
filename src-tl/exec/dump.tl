@@ -864,34 +864,40 @@ fn dp_tx_field() -> u64 {
 
 // Sorts n u64 keys at arr by the WORD each one names, via key(i) -> word.
 // mode 0: account indices by address; mode 1: slot words (key at +0, value at +32).
-fn dp_lt(mode: u64, a: u64, b: u64) -> u64 {
+// 1 when word j of arr sorts before word j - 1: mode 0 compares the
+// accounts' addresses (arr holds account indexes), mode 1 the slots' keys
+// (arr is dp_dump_slots' table, read through dp_slot_kv).
+@span(arr, nb) @pre(j >= 1) fn dp_lt(mode: u64, arr: u64, nb: u64, j: u64) -> u64 {
     if mode == 0 {
+        let a = dp_ld64(arr, nb, j);
+        let b = dp_ld64(arr, nb, j - 1);
         if a >= SX_MAXA || b >= SX_MAXA { dp_bad(99); return 0; }
         return w_lt(acct_addr(a), acct_addr(b));
     }
-    return w_lt(a, b);
+    return w_lt(dp_slot_kv(arr, nb, j), dp_slot_kv(arr, nb, j - 1));
 }
 
-// Sorts the first n words of the nb-byte buffer arr (insertion sort, stable).
+// Sorts the first n words of the nb-byte buffer arr (insertion sort by
+// adjacent swaps, stable).
 @span(arr, nb) fn dp_sort(arr: u64, nb: u64, n: u64, mode: u64) -> u64 {
     if n > DP_SORT { dp_bad(99); return 0; }
     let i = 1;
     while i < n fuel DP_SORT {
-        let x = dp_ld64(arr, nb, i);
         let j = i;
         let it = 0;     // j drops by one a pass, from i
         while it < i fuel DP_SORT {
             if j == 0 {
                 break;
             }
-            if !dp_lt(mode, x, dp_ld64(arr, nb, j - 1)) {
+            if !dp_lt(mode, arr, nb, j) {
                 break;
             }
-            dp_st64(arr, nb, j, dp_ld64(arr, nb, j - 1));
+            let t = dp_ld64(arr, nb, j - 1);
+            dp_st64(arr, nb, j - 1, dp_ld64(arr, nb, j));
+            dp_st64(arr, nb, j, t);
             j = j - 1;
             it = it + 1;
         }
-        dp_st64(arr, nb, j, x);
         i = i + 1;
     }
     return 0;

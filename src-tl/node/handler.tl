@@ -1928,6 +1928,7 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
         if hd_rpc_ferr != 0 {
             return 1;
         }
+        hd_rpc_mw_once();
         hd_resolve_token(hd_ctx_tx, hd_snd(), hd_rpc_mw);
         if hd_is_tip20(hd_ftok()) {
             hd_tx_fee_warm(w_is_zero(hd_rpc_mw) == 0, hd_tw(13), hd_tw(14));
@@ -3643,6 +3644,7 @@ var hd_ka_topic: u64;    // KeyAuthorized(address,address,uint8,uint64)
 
 // d32 = a32 + k (256-bit, big-endian).
 @total fn hd_ka_add(d32: u64, a32: u64, k: u64) -> u64 {
+    hd_ka_init();
     let w = hd_kaw;
     let t = hd_kaw + 32;
     w_from_be(w, a32, 0, 32);

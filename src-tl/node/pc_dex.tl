@@ -74,7 +74,7 @@ var dx_ab: [u8; 32];      // DEX address 0xdec0.. (20 bytes, 12 zero)
 var dx_pusd: u64;         // pathUSD 0x20c0...0 (20 bytes)
 var dx_heap: u64;         // bufaddr(dx_heapb)
 var dx_heapb: [u8; DX_HEAP];
-// The 32-byte words dx_init points dx_pusd, dx_s_fill, dx_s_acc and dx_s_next at.
+// The 32-byte words dx_pusd (dx_init points it at word 0) and the step results.
 var dx_cb: [u8; 128];
 
 @total @span(return, 32) @pre(k < 4) fn dx_cw(k: u64) -> u64 {
@@ -97,9 +97,6 @@ var dx_nt: u64;           // next_initialized_tick result (biased)
     np_put20(dx_cw(0), 0x20c00000);
     dx_pusd = dx_cw(0);
     dx_heap = bufaddr(dx_heapb);
-    dx_s_fill = dx_cw(1);
-    dx_s_acc = dx_cw(2);
-    dx_s_next = dx_cw(3);
     np_put32(bufaddr(dx_tb) + 0, 0x16c08f8f2c17b3c8, 0x879b3e3cf5efdbdc, 0xdfdbd0fcb3890f9d, 0x3086f470cd601ddd);
     np_put32(bufaddr(dx_tb) + 32, 0xc200d837816d02c5, 0xee9bf081cba1a32a, 0xb1482de7a738b41c, 0x0b357186b0b998cd);
     np_put32(bufaddr(dx_tb) + 64, 0x37a42d10bbce3e94, 0xe109a6a44e4479f0, 0xee45dd6ecc6ca902, 0x168ea58e01ba32fe);
@@ -1520,10 +1517,7 @@ fn dx_q2b(out: u64, q: u64, tb: u64, up: u64) -> u64 {
     return 0;
 }
 
-// Step results.
-var dx_s_fill: u64;
-var dx_s_acc: u64;
-var dx_s_next: u64;
+// Step results: the words dx_cw(1) (fill), dx_cw(2) (acc) and dx_cw(3) (next).
 
 // taker_output(fill, tb, is_bid) into out; 0 on overflow.
 fn dx_taker_out(out: u64, fill: u64, tb: u64, is_bid: u64) -> u64 {
@@ -1539,18 +1533,18 @@ fn dx_taker_out(out: u64, fill: u64, tb: u64, is_bid: u64) -> u64 {
     let rem = o + 160;
     let tb = load64(o + 16);
     if is_bid {
-        dx_wmin(dx_s_fill, amount, rem);
+        dx_wmin(dx_cw(1), amount, rem);
         if w_gt(amount, rem) {
-            w_sub(dx_s_next, amount, rem);
+            w_sub(dx_cw(3), amount, rem);
         } else {
-            w_zero(dx_s_next);
+            w_zero(dx_cw(3));
         }
     } else {
         let bo = dx_w();
         if dx_q2b(bo, amount, tb, 0) == 0 {
             return 0;
         }
-        w_zero(dx_s_next);
+        w_zero(dx_cw(3));
         if w_gt(bo, rem) {
             let qn = dx_w();
             if dx_b2q(qn, rem, tb, 1) == 0 {
@@ -1559,11 +1553,11 @@ fn dx_taker_out(out: u64, fill: u64, tb: u64, is_bid: u64) -> u64 {
             if w_lt(amount, qn) {
                 return 0;
             }
-            w_sub(dx_s_next, amount, qn);
+            w_sub(dx_cw(3), amount, qn);
         }
-        dx_wmin(dx_s_fill, bo, rem);
+        dx_wmin(dx_cw(1), bo, rem);
     }
-    return dx_taker_out(dx_s_acc, dx_s_fill, tb, load64(o + 8));
+    return dx_taker_out(dx_cw(2), dx_cw(1), tb, load64(o + 8));
 }
 
 // step_exact_out(amount_out, order, is_bid); 0 on overflow.
@@ -1575,16 +1569,16 @@ fn dx_taker_out(out: u64, fill: u64, tb: u64, is_bid: u64) -> u64 {
         if dx_q2b(demand, amount, tb, 1) == 0 {
             return 0;
         }
-        dx_wmin(dx_s_fill, demand, rem);
-        w_copy(dx_s_acc, dx_s_fill);
+        dx_wmin(dx_cw(1), demand, rem);
+        w_copy(dx_cw(2), dx_cw(1));
     } else {
-        dx_wmin(dx_s_fill, amount, rem);
-        if dx_b2q(dx_s_acc, dx_s_fill, tb, 1) == 0 {
+        dx_wmin(dx_cw(1), amount, rem);
+        if dx_b2q(dx_cw(2), dx_cw(1), tb, 1) == 0 {
             return 0;
         }
         w_copy(demand, amount);
     }
-    w_zero(dx_s_next);
+    w_zero(dx_cw(3));
     if w_gt(demand, rem) {
         let got = dx_w();
         if dx_taker_out(got, rem, tb, load64(o + 8)) == 0 {
@@ -1593,7 +1587,7 @@ fn dx_taker_out(out: u64, fill: u64, tb: u64, is_bid: u64) -> u64 {
         if w_lt(amount, got) {
             return 0;
         }
-        w_sub(dx_s_next, amount, got);
+        w_sub(dx_cw(3), amount, got);
     }
     return 1;
 }
@@ -2475,20 +2469,20 @@ fn dx_fill_walk(out: u64, key32: u64, is_bid: u64, amount: u64, taker20: u64, ex
         if ok == 0 {
             return dx_overflow();
         }
-        if w_lt(dx_s_fill, o + 160) {
-            r = dx_partial_fill(bk, o, lv, dx_s_fill, taker20);
+        if w_lt(dx_cw(1), o + 160) {
+            r = dx_partial_fill(bk, o, lv, dx_cw(1), taker20);
             if r != PcStatus.Ok {
                 return r;
             }
-            w_add(out, out, dx_s_acc);
+            w_add(out, out, dx_cw(2));
             if dx_fits128(out) == 0 {
                 return dx_overflow();
             }
             return PcStatus.Ok;
         }
         let acc = dx_alloc(64);
-        w_copy(acc, dx_s_acc);
-        w_copy(acc + 32, dx_s_next);
+        w_copy(acc, dx_cw(2));
+        w_copy(acc + 32, dx_cw(3));
         r = dx_fill_order(bk, o, lv, taker20);
         if r != PcStatus.Ok {
             return r;
@@ -2867,8 +2861,8 @@ fn dx_quote_walk(out: u64, key32: u64, is_bid: u64, amount: u64, exact_in: u64) 
         if ok == 0 {
             return dx_overflow();
         }
-        if w_lt(dx_s_fill, o + 160) {
-            w_add(out, out, dx_s_acc);
+        if w_lt(dx_cw(1), o + 160) {
+            w_add(out, out, dx_cw(2));
             if dx_fits128(out) == 0 {
                 return dx_overflow();
             }
@@ -2877,9 +2871,9 @@ fn dx_quote_walk(out: u64, key32: u64, is_bid: u64, amount: u64, exact_in: u64) 
         // a full fill settles (next_order_after's reads) before the total's
         // overflow check, as walk_resting_orders does
         let nx = dx_alloc(32);
-        w_copy(nx, dx_s_next);
+        w_copy(nx, dx_cw(3));
         let acc = dx_alloc(32);
-        w_copy(acc, dx_s_acc);
+        w_copy(acc, dx_cw(2));
         r = dx_next_after(bk, o, is_bid);
         if r != PcStatus.Ok {
             return r;

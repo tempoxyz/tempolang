@@ -1397,7 +1397,7 @@ fn px_ef_alloc() -> u64 {
     return 0;
 }
 
-fn px_dt_alloc() -> u64 {
+@once fn px_dt_alloc() -> u64 {
     if px_dt == 0 {
         px_dt = rt_alloc(PX_DROW * PX_DMAX + 64);
         px_pt = rt_alloc(PX_PROW * PX_PMAX + 96);
@@ -1549,6 +1549,13 @@ fn px_oplen_at(off: Off) -> u64 {
 // becomes 0.
 const PX_DROW = 88;       // a20(24) k32(32) lowest(32)
 const PX_DMAX = 16;
+const PX_DTB = 1472;      // PX_DROW * PX_DMAX + 64
+
+// The tables px_dt_alloc makes once (their only assignments).
+@span(return, PX_DTB) fn px_dtg() -> u64 {
+    px_dt_alloc();
+    return px_dt;
+}
 
 @span(a, n, b, n) @pre(n <= 32) fn px_eqb(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
@@ -1563,6 +1570,7 @@ const PX_DMAX = 16;
     return 1;
 }
 
+// 1 + the index of the slot's row, 0 when it has none.
 @span(a20, 20, k32, 32) fn px_drow(a20: u64, k32: u64) -> u64 {
     if px_dt == 0 {
         return 0;
@@ -1571,29 +1579,35 @@ const PX_DMAX = 16;
     while i < px_nd fuel PX_DMAX {
         let r = px_dt + PX_DROW * i;
         if px_eqb(r, a20, 20) == 1 && px_eqb(r + 24, k32, 32) == 1 {
-            return r;
+            return i + 1;
         }
         i = i + 1;
     }
     return 0;
 }
 
-@span(a20, 20, k32, 32) fn px_dval(a20: u64, k32: u64, x: u64) -> u64 {
+@span(a20, 20, k32, 32, x, 32) fn px_dval(a20: u64, k32: u64, x: u64) -> u64 {
     if px_rec == PxRec.Off {
         return 0;
     }
-    let r = px_drow(a20, k32);
-    if r == 0 {
+    let t = px_dtg();
+    let j = px_drow(a20, k32);
+    if j == 0 {
         if px_nd == PX_DMAX {
             px_famt = PxFamt.Over;          // no room: no gains replayed in this tx
             return 0;
         }
-        r = px_dt + PX_DROW * px_nd;
-        ev_move(r, a20, 20);
-        ev_move(r + 24, k32, 32);
-        w_copy(r + 56, x);
+        let n = t + PX_DROW * px_nd;
+        ev_move(n, a20, 20);
+        ev_move(n + 24, k32, 32);
+        w_copy(n + 56, x);
         px_nd = px_nd + 1;
+        j = px_nd;
     }
+    if j > PX_DMAX {
+        return 0;
+    }
+    let r = t + PX_DROW * (j - 1);
     if w_lt(x, r + 56) {
         w_copy(r + 56, x);
     }
@@ -1602,14 +1616,14 @@ const PX_DMAX = 16;
 
 // A check that the slot's word v is at least word m, writing nothing: the
 // slot took the value v - m as far as the check is concerned.
-@span(a20, 20, k32, 32) fn px_dcheck(a20: u64, k32: u64, v: u64, m: u64) -> u64 {
+@span(a20, 20, k32, 32, v, 32, m, 32) fn px_dcheck(a20: u64, k32: u64, v: u64, m: u64) -> u64 {
     if px_rec == PxRec.Off {
         return 0;
     }
     if w_lt(v, m) {
         return px_dfail(a20, k32);
     }
-    let s = px_dt + PX_DROW * PX_DMAX;
+    let s = px_dtg() + PX_DROW * PX_DMAX;
     w_sub(s, v, m);
     return px_dval(a20, k32, s);
 }
@@ -1618,7 +1632,7 @@ const PX_DMAX = 16;
     if px_rec == PxRec.Off {
         return 0;
     }
-    let z = px_dt + PX_DROW * PX_DMAX;
+    let z = px_dtg() + PX_DROW * PX_DMAX;
     w_store4(z, 0, 0, 0, 0);
     return px_dval(a20, k32, z);
 }
@@ -1628,11 +1642,16 @@ const PX_DMAX = 16;
 // least value the committer's slot must hold for the same outcome,
 // r - lowest + 1; 0 when the lowest value was 0 or no window named it.
 @span(a20, 20, k32, 32) fn px_need(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
-    let r = px_drow(a20, k32);
-    if r == 0 || w_is_zero(r + 56) {
+    let j = px_drow(a20, k32);
+    if j == 0 || j > PX_DMAX {
         return 0;
     }
-    let s = px_dt + PX_DROW * PX_DMAX;
+    let t = px_dtg();
+    let r = t + PX_DROW * (j - 1);
+    if w_is_zero(r + 56) {
+        return 0;
+    }
+    let s = t + PX_DROW * PX_DMAX;
     let one = s + 32;
     w_from_be(s, v32, 0, 32);
     w_sub(s, s, r + 56);
@@ -1663,10 +1682,11 @@ const PX_PMAX = 8;
 const PX_PTB = 1056;        // PX_PROW * PX_PMAX + 96
 
 @span(return, PX_PTB) fn px_ptg() -> u64 {
-    if px_pt == 0 { rt_fatal(93); return 0; }
+    px_dt_alloc();
     return px_pt;
 }
 
+// 1 + the index of the slot's row, 0 when it has none.
 @span(a20, 20, k32, 32) fn px_prow(a20: u64, k32: u64) -> u64 {
     if px_pt == 0 {
         return 0;
@@ -1675,30 +1695,36 @@ const PX_PTB = 1056;        // PX_PROW * PX_PMAX + 96
     while i < px_np fuel PX_PMAX {
         let r = px_pt + PX_PROW * i;
         if px_eqb(r, a20, 20) == 1 && px_eqb(r + 24, k32, 32) == 1 {
-            return r;
+            return i + 1;
         }
         i = i + 1;
     }
     return 0;
 }
 
-@span(a20, 20, k32, 32) fn px_pval(a20: u64, k32: u64, hi: u64, lo: u64) -> u64 {
+@span(a20, 20, k32, 32, hi, 32, lo, 32) fn px_pval(a20: u64, k32: u64, hi: u64, lo: u64) -> u64 {
     if px_rec == PxRec.Off {
         return 0;
     }
-    let r = px_prow(a20, k32);
-    if r == 0 {
+    let t = px_ptg();
+    let j = px_prow(a20, k32);
+    if j == 0 {
         if px_np == PX_PMAX {
             px_famt = PxFamt.Over;          // no room: no gains replayed in this tx
             return 0;
         }
-        r = px_pt + PX_PROW * px_np;
-        ev_move(r, a20, 20);
-        ev_move(r + 24, k32, 32);
-        w_copy(r + 56, hi);
-        w_copy(r + 88, lo);
+        let n = t + PX_PROW * px_np;
+        ev_move(n, a20, 20);
+        ev_move(n + 24, k32, 32);
+        w_copy(n + 56, hi);
+        w_copy(n + 88, lo);
         px_np = px_np + 1;
+        j = px_np;
     }
+    if j > PX_PMAX {
+        return 0;
+    }
+    let r = t + PX_PROW * (j - 1);
     if w_lt(hi, r + 56) {
         w_copy(r + 56, hi);
     }
@@ -1709,15 +1735,18 @@ const PX_PTB = 1056;        // PX_PROW * PX_PMAX + 96
 }
 
 // A check that the slot's high half hi is at least word m, writing nothing.
-@span(a20, 20, k32, 32) fn px_pcheck(a20: u64, k32: u64, hi: u64, m: u64) -> u64 {
+// A check that the slot's high half hi is at least word m, writing nothing.
+@span(a20, 20, k32, 32, hi, 32, m, 32) fn px_pcheck(a20: u64, k32: u64, hi: u64, m: u64) -> u64 {
     if px_rec == PxRec.Off {
         return 0;
     }
-    let r = px_prow(a20, k32);
-    if r == 0 || w_lt(hi, m) {
+    let j = px_prow(a20, k32);
+    if j == 0 || j > PX_PMAX || w_lt(hi, m) {
         return px_pfail(a20, k32);
     }
-    let s = px_pt + PX_PROW * PX_PMAX;
+    let t = px_ptg();
+    let r = t + PX_PROW * (j - 1);
+    let s = t + PX_PROW * PX_PMAX;
     w_sub(s, hi, m);
     if w_lt(s, r + 56) {
         w_copy(r + 56, s);
@@ -1729,12 +1758,13 @@ const PX_PTB = 1056;        // PX_PROW * PX_PMAX + 96
     if px_rec == PxRec.Off {
         return 0;
     }
-    let z = px_pt + PX_PROW * PX_PMAX;
+    let t = px_ptg();
+    let z = t + PX_PROW * PX_PMAX;
     w_set64(z, 0);
     px_pval(a20, k32, z, z);
-    let r = px_prow(a20, k32);
-    if r != 0 {
-        w_set64(r + 56, 0);
+    let j = px_prow(a20, k32);
+    if j != 0 && j <= PX_PMAX {
+        w_set64(t + PX_PROW * (j - 1) + 56, 0);
     }
     return 0;
 }
@@ -1744,11 +1774,16 @@ const PX_PTB = 1056;        // PX_PROW * PX_PMAX + 96
 // (2^128 - 1 - (highest - r's)) the committer's slot may hold for the same
 // outcome, 16 big-endian bytes each; 0 when the lowest high half was 0.
 @span(a20, 20, k32, 32) fn px_pneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
-    let r = px_prow(a20, k32);
-    if r == 0 || w_is_zero(r + 56) {
+    let j = px_prow(a20, k32);
+    if j == 0 || j > PX_PMAX {
         return 0;
     }
-    let s = px_ptg() + PX_PROW * PX_PMAX;
+    let t = px_ptg();
+    let r = t + PX_PROW * (j - 1);
+    if w_is_zero(r + 56) {
+        return 0;
+    }
+    let s = t + PX_PROW * PX_PMAX;
     let one = s + 32;
     let b = s + 64;
     w_from_be(s, v32, 0, 16);
@@ -1790,6 +1825,12 @@ const PX_PTB = 1056;        // PX_PROW * PX_PMAX + 96
 // exact comparison.
 const PX_UROW = 96;       // a20(24) k32(32) room(32) failed(8)
 const PX_UMAX = 8;
+const PX_UTB = 800;       // PX_UROW * PX_UMAX + 32
+
+@span(return, PX_UTB) fn px_utg() -> u64 {
+    px_dt_alloc();
+    return px_ut;
+}
 
 // Row i of the table.
 @span(return, PX_UROW) fn px_urp(i: u64) -> u64 {
@@ -1830,7 +1871,7 @@ const PX_UMAX = 8;
             px_famt = PxFamt.Over;          // no room: no gains replayed in this tx
             return 0;
         }
-        let r = px_ut + PX_UROW * px_nu;
+        let r = px_utg() + PX_UROW * px_nu;
         ev_move(r, a20, 20);
         ev_move(r + 24, k32, 32);
         w_store4(r + 56, PX_ONES64, PX_ONES64, PX_ONES64, PX_ONES64);
@@ -1842,16 +1883,17 @@ const PX_UMAX = 8;
 }
 const PX_ONES64 = 18446744073709551615;
 
-@span(a20, 20, k32, 32) fn px_ucheck(a20: u64, k32: u64, old: u64, amount: u64, cap: u64) -> u64 {
+@span(a20, 20, k32, 32, old, 32, amount, 32, cap, 32) fn px_ucheck(a20: u64, k32: u64, old: u64, amount: u64, cap: u64) -> u64 {
     if px_rec == PxRec.Off {
         return 0;
     }
     let j = px_unew(a20, k32);
-    if j == 0 {
+    if j == 0 || j > PX_UMAX {
         return 0;
     }
-    let r = px_ut + PX_UROW * (j - 1);
-    let s = px_ut + PX_UROW * PX_UMAX;
+    let t = px_utg();
+    let r = t + PX_UROW * (j - 1);
+    let s = t + PX_UROW * PX_UMAX;
     w_add(s, old, amount);
     if w_lt(s, old) || w_lt(cap, s) {
         w_st(px_urp(j - 1) + 64, 3, 1);
@@ -1886,8 +1928,12 @@ const PX_ONES64 = 18446744073709551615;
     if w_ld(px_urp(j - 1) + 64, 3) != 0 {
         return 0;
     }
-    let r = px_ut + PX_UROW * (j - 1);
-    let s = px_ut + PX_UROW * PX_UMAX;
+    if j > PX_UMAX {
+        return 0;
+    }
+    let t = px_utg();
+    let r = t + PX_UROW * (j - 1);
+    let s = t + PX_UROW * PX_UMAX;
     w_from_be(s, v32, 0, 32);
     if w_is_zero(s) {
         return 0;

@@ -296,7 +296,7 @@ fn tz_init() -> u64 {
     if na > TZ_MAXAUTH { rt_fatal(99); return 0; }
     let j = 0;
     while j < na fuel TZ_MAXAUTH {
-        let a = tz_auth + 192 * j;
+        let a = tz_authj(j);
         let ok = 1;
         if w_is_zero(a) == 0 && w_eq(a, ev_env + 32 * ENV_CHAINID) == 0 {
             ok = 0;
@@ -550,14 +550,14 @@ fn tx_run() -> TxErr {
         return TxErr.Gaslimit;
     }
     let gl = w_low64(tz_f(TX_GASLIMIT));
-    if tz_rpc == TzRpc.Block && w_lt(ev_env + 32 * ENV_GASLIMIT, tz_f(TX_GASLIMIT)) {
+    if tz_rpc == TzRpc.Block && w_lt(ev_envw(ENV_GASLIMIT), tz_f(TX_GASLIMIT)) {
         return TxErr.Gaslimit;
     }
     if tz_rpc == TzRpc.Block && gp(GP_TX_GAS_CAP) != 0 && gl > gp(GP_TX_GAS_CAP) {
         return TxErr.Gaslimit;
     }
     // fees
-    let basefee = ev_env + 32 * ENV_BASEFEE;
+    let basefee = ev_envw(ENV_BASEFEE);
     let maxfee = tz_tw(0);
     if ty >= 2 {
         if w_gt(tz_f(TX_MAX_PRIORITY), tz_f(TX_MAX_FEE)) {
@@ -681,7 +681,7 @@ fn tx_run() -> TxErr {
             }
             b = b + 1;
         }
-        if w_lt(tz_f(TX_MAX_BLOB_FEE), ev_blobfee) {
+        if w_lt(tz_f(TX_MAX_BLOB_FEE), ev_blobfeep()) {
             return TxErr.Blob;
         }
         blobgas = tz_madd(0, gp(GP_BLOB_GAS_PER_BLOB), nb);
@@ -723,7 +723,7 @@ fn tx_run() -> TxErr {
 // that skipped them (tl0c/units.tl).
 @unspecced("debits the heap balance word of the sender (sx_set_bal) and bumps sx_nonce[sender] (sx_set_nonce): no term for either yet") @grant(rawstate) @pre(sender < SX_MAXA && nonce < 18446744073709551615 && intr <= gl && floor <= gl) fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr: Gas, floor: Gas, blobgas: Gas, is_create: u64) -> TxErr {
     let tempo = fork_isnt(tz_tempo, Fork.None);
-    let basefee = ev_env + 32 * ENV_BASEFEE;
+    let basefee = ev_envw(ENV_BASEFEE);
     let t2 = tz_tw(3);
     sx_tx_begin();
     ev_ftop = 0;
@@ -882,7 +882,7 @@ fn tx_run() -> TxErr {
     let cb = sx_slot(ev_envw(ENV_COINBASE));
     if cb >= SX_MAXA { rt_fatal(99); return TxErr(0); }
     let tip = tz_tw(7);
-    w_sub(tip, ev_price, basefee);
+    w_sub(tip, ev_pricep(), basefee);
     tz_mul64(tip, tip, used);
     sx_make_live(cb);
     sx_touch_j(cb);
