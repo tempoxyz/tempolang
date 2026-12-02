@@ -56,7 +56,7 @@ var st_fail: u64;
 
 @span(offs, n * 8, pages, cap) fn v2d_read_batch(offs: u64, pages: u64, cap: u64, n: u64) -> u64 {
     if n > V2DB_MAX || n > cap / 4096 {
-        exit(74);
+        return n;       // past the batch's bound: every page reads as bad, as a closed file's batch does
     }
     if v2d_isopen == 0 {
         return n;
