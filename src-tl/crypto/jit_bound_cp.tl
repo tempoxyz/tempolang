@@ -13,8 +13,8 @@
 //   jb_build_pz()   cj_pz_build (IFMA Poly1305), against CP_PZ_C +
 //                   CP_PZ_K * T
 // cp_use_jit calls these in place of the builders (the same call); T is the
-// count the caller passes in rsi, the page loop's counter: ct_cc_jcall's ng,
-// ct_py_jcall's nb, ct_cc16_jcall's n16; ct_pz_jcall's ng is one more than
+// count the caller passes in rsi, the page loop's counter: cp_cc_jcall's ng,
+// cp_py_jcall's nb, cp_cc16_jcall's n16; cp_pz_jcall's ng is one more than
 // its page's trips (T <= ng).
 
 // The low n bytes of v (little-endian, n <= 8) onto block b's message.

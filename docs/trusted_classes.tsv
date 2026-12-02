@@ -90,10 +90,6 @@ src-tl/crypto/bls12381_jit.tl	ct_g1_lookup	jit_cpu	crypto
 src-tl/crypto/bls12381_jit.tl	ct_g2_lookup	jit_cpu	crypto
 src-tl/crypto/bls12381_pairing.tl	miller_multi	region_global	crypto
 src-tl/crypto/bn254_jit.tl	bnj_protect	jit_cpu	crypto
-src-tl/crypto/chacha20poly1305.tl	ct_cc_jcall	jit_cpu	crypto
-src-tl/crypto/chacha20poly1305.tl	ct_py_jcall	jit_cpu	crypto
-src-tl/crypto/chacha20poly1305.tl	ct_cc16_jcall	jit_cpu	crypto
-src-tl/crypto/chacha20poly1305.tl	ct_pz_jcall	jit_cpu	crypto
 src-tl/crypto/ctx86.tl	cx_open	syscall	crypto
 src-tl/crypto/ctx86.tl	cx_argv	argv	crypto
 src-tl/crypto/drivers/bls_bench.tl	bb_argv	argv	crypto
@@ -101,9 +97,6 @@ src-tl/crypto/drivers/keccak_many.tl	km_guard	syscall	crypto
 src-tl/crypto/hooks.tl	srq_flush	region_param	crypto
 src-tl/crypto/jit_map.tl	jm_env_read	syscall	crypto
 src-tl/crypto/jit_map.tl	jm_nb	region_param	crypto
-src-tl/crypto/keccak.tl	keccak_permute_jit	jit_cpu	crypto
-src-tl/crypto/keccak.tl	keccak256_jit	jit_cpu	crypto
-src-tl/crypto/keccak.tl	keccak_jit_sponge	jit_cpu	crypto
 src-tl/crypto/keccak.tl	keccak256_many	region_param	crypto
 src-tl/crypto/keccak.tl	keccak8_group	region_global	crypto
 src-tl/crypto/keccak.tl	keccak256	region_param	crypto
@@ -122,9 +115,7 @@ src-tl/crypto/secp256k1.tl	ecv_batch	jit_cpu	crypto
 src-tl/crypto/secp256k1.tl	ecv_sqrt	jit_cpu	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_word	region_global	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_cpuid	jit_cpu	crypto
-src-tl/crypto/sha256.tl	sha256_blocks	jit_cpu	crypto
 src-tl/crypto/x86_jit.tl	xj_end	syscall	crypto
-src-tl/crypto/x86_jit.tl	xj_copy	jit_cpu	crypto
 src-tl/crypto/x86_jit.tl	xj_probe	jit_cpu	crypto
 src-tl/drivers/engine_admit.tl	eal_vr_anchor	call_unchecked	regions
 src-tl/drivers/engine_admit.tl	eal_spv_sink	call_unchecked	regions

@@ -31,6 +31,7 @@ fn sha256_use_shani() -> u64 {
 
 // x86_jit.tl's plain x86-64 sha256 (xj_sha256_build: general registers,
 // no SHA extensions; same H / count layout at st); returns 1.
+@span(512)
 var s2_x86_st: u64;
 
 fn sha256_use_x86() -> u64 {

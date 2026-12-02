@@ -3315,9 +3315,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 516 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 507 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 4598 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 4460 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3327,9 +3327,9 @@ Raised from 36 to 43 for the shared-memory intrinsics: mfence(), pause(), rdtsc(
 
 Raised from 43 to 44 for fence_sl(): lock or qword [rsp], 0, the store-before-load order on write-back memory; its test is tests/tl0 fence_sl (the store-buffering litmus over two processes).
 
-Crypto lane ratchet: crypto_trusted <= 59 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 50 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
-Crypto lines ratchet: crypto_trusted_lines <= 1180 function lines of @trusted functions in src-tl/crypto.
+Crypto lines ratchet: crypto_trusted_lines <= 1042 function lines of @trusted functions in src-tl/crypto.
 
 Ratchet: constant time >= 1956 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs (the BLS threshold share and the DKG's secrets declared, the secp256k1 key followed into the nonce derivation; 1571 before), each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
@@ -3499,7 +3499,7 @@ them).
 The check is source-and-binary, all inputs: it runs on the program, not on
 executions.
 
-Intrinsic class ratchet: raw_intrinsic_fns <= 107 trusted functions under src-tl that still hold a raw syscall6, call2 or mprotect site (scripts/meter.d/syscall.sh; 246 before the intrinsic registry; it only falls: lower it in the push that proves one; docs, "The intrinsic registry").
+Intrinsic class ratchet: raw_intrinsic_fns <= 98 trusted functions under src-tl that still hold a raw syscall6, call2 or mprotect site (scripts/meter.d/syscall.sh; 246 before the intrinsic registry; it only falls: lower it in the push that proves one; docs, "The intrinsic registry").
 
 Syscall contracts ratchet: syscall_contracts <= 32 "// syscall" contracts in src-tl/tl0c/intrinsics.tl (each a contract the kernel is trusted to keep; a new one comes with its differential test in tests/intrin and raises this with a reason).
 
@@ -3912,10 +3912,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/bls12381_jit.tl` | `ct_g2_lookup` | dispatches to JIT-generated code through call2 on fe slots |
 | `src-tl/crypto/bls12381_pairing.tl` | `miller_multi` | a pair's line table tb comes from bl_lb (BL_GEN or a BL_CACHE entry), set at run time |
 | `src-tl/crypto/bn254_jit.tl` | `bnj_protect` | mprotect(2) of the BNJ_PAGE-byte page p (bnj_code, rt_mmap's mapping of BNJ_PAGE bytes) to prot 5 (read + exec) or 3 (read + write): the page stays mapped, so its span holds; bnj_b writes it only between a prot 3 and the next prot 5, and bnj_init's prot 5 is the last |
-| `src-tl/crypto/chacha20poly1305.tl` | `ct_cc_jcall` | calls chacha_jit.tl's generated ChaCha20 code (cp_jit_cc, cj_cc_build): reads the control block c (cp_jctl) and the 256 ng bytes at its src and writes the 256 ng bytes at its dst |
-| `src-tl/crypto/chacha20poly1305.tl` | `ct_py_jcall` | calls chacha_jit.tl's generated Poly1305 code (cp_jit_py, cj_py_build): updates the accumulator in c (cp_jpc) and reads the 16 nb bytes at the address in its word 6 |
-| `src-tl/crypto/chacha20poly1305.tl` | `ct_cc16_jcall` | calls chacha_jit.tl's generated 16-block ChaCha20 code (cp_jit_cc16, cj_cc16_build): reads the control block c (cp_jctl) and the 1024 n16 bytes at its src and writes the 1024 n16 bytes at its dst |
-| `src-tl/crypto/chacha20poly1305.tl` | `ct_pz_jcall` | calls chacha_jit.tl's generated IFMA Poly1305 code (cp_jit_pz, cj_pz_build): updates the accumulator and the scratch at 104..320 in c (cp_jpc) and reads the 128 ng bytes at the address in its word 6 |
 | `src-tl/crypto/ctx86.tl` | `cx_open` | open(2) of a NUL-terminated path in a 512-byte global (cx_path, cx_arg) |
 | `src-tl/crypto/ctx86.tl` | `cx_argv` | copies argv k into cx_arg[0..511] |
 | `src-tl/crypto/drivers/bls_bench.tl` | `bb_argv` | the argv intrinsic: at most 16 bytes of argument i into the 16-byte bb_arg; its length |
@@ -3923,9 +3919,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/hooks.tl` | `srq_flush` | raw stores of each 20-byte address to the destination secp256k1_recover queued (its out20, a 20-byte @span there); i < srq_n <= EB_MAX |
 | `src-tl/crypto/jit_map.tl` | `jm_env_read` | raw mmap, open, read, close and munmap (2) of /proc/self/environ into its own 1 MiB mapping; n < cap holds for the scan |
 | `src-tl/crypto/jit_map.tl` | `jm_nb` | raw load of byte i at names: the caller's NUL-terminated names (i at most its NUL), or a page an x86_jit.tl builder returned (crypto/jit_bound.tl, i below XJ_PAGE) |
-| `src-tl/crypto/keccak.tl` | `keccak_permute_jit` | runs the generated permutation on kst through k_jit_st and k_jit_ctl, which keccak_jit maps at setup |
-| `src-tl/crypto/keccak.tl` | `keccak256_jit` | hashes n bytes at caller memory src into the 32 bytes at dst through the generated code and its state at k_jit_st/k_jit_ctl, mapped by keccak_jit at setup |
-| `src-tl/crypto/keccak.tl` | `keccak_jit_sponge` | runs the AVX-512 sponge on n bytes at caller memory src into 32 bytes at dst through the k_jit_ctl block |
 | `src-tl/crypto/keccak.tl` | `keccak256_many` | reads the caller arrays srcs, lens and dsts of cnt words and the messages they name; k8_ord/k8_cnt indexed by block counts below K8_STEPS + 2 |
 | `src-tl/crypto/keccak.tl` | `keccak8_group` | fills the 8-way control block k8_ctl (K8_SIZE bytes, mapped at setup) from the caller arrays for k8_ord[g .. g + k], k <= 8 |
 | `src-tl/crypto/keccak.tl` | `keccak256` | hashes n bytes at src into the 32 bytes at dst; raw sponge state in its own buffers |
@@ -3944,9 +3937,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/secp256k1.tl` | `ecv_sqrt` | 8-byte loads and stores at k6j_kv + KV_QX..KV_QD rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8, entries below EB_MAX from ec_recover_batch; runs the engine's square root through call2 |
 | `src-tl/crypto/secp256k1_jit.tl` | `kj_word` | raw load of word i of the global u64 array tl0c lays out right after the 8-byte anchor buffer at at (k6v_at, k6n_at or ec_naf_at), i below that array's length; kj_find and kj_find_naf trust the address only when the patterns they wrote through the array read back |
 | `src-tl/crypto/secp256k1_jit.tl` | `kj_cpuid` | CPUID probe: f is x86_jit.tl's probe page (xjn_probe_build), which call2 runs to write cpuid(leaf)'s eax..edx to the 16 bytes at buf |
-| `src-tl/crypto/sha256.tl` | `sha256_blocks` | compresses the n 64-byte blocks of caller memory at p, on the SHA-NI code through s2_jit_st (mapped by sha256_use_shani) or the tl0 rounds |
 | `src-tl/crypto/x86_jit.tl` | `xj_end` | mprotect(2) of the XJ_PAGE-byte page xj_begin mapped to read+exec |
-| `src-tl/crypto/x86_jit.tl` | `xj_copy` | runs xj_copy_build's rep movsb page through call2 on the 16-byte block xj_cpc (dst, src): it writes only the n bytes at dst (the caller's span) from the n at src; halts when it is not built |
 | `src-tl/crypto/x86_jit.tl` | `xj_probe` | CPUID and XGETBV probes: runs xjn_probe_build's page (k 0) or xjk_xgetbv_build's (k 1) through call2, which writes to the 16-byte arena block xjn_cpu, and reads the u32 at off (at most 12) back |
 | `src-tl/drivers/engine_admit.tl` | `eal_vr_anchor` | node/val_rpc.tl's vr_anchor of the n block bytes at b (ea_gen_synth's block, a buffer without a span) |
 | `src-tl/drivers/engine_admit.tl` | `eal_spv_sink` | node/val_rpc.tl's spv_sink of a pool entry's n raw bytes at p and its 32-byte hash at h32 (node/rpc_pool.tl's entry slots, which carry no span) |
@@ -7807,11 +7798,11 @@ hand is the trip count at each call (the block count the caller stores, n / 136 
 which the `@jit` form names in its reason. check0's summary counts `@jit` functions as `jit_verified`;
 the scorecard reports them beside `cost_assumed`, not in it. chacha_jit.tl's record cipher pages are checked at setup the
 same way (crypto/jit_bound_cp.tl, linked right after jit_bound.tl: jb_build_cc, jb_build_py,
-jb_build_cc16 and jb_build_pz, which cp_use_jit calls in place of the builders): ct_cc_jcall carries
-`@jit(CP_CC_C + CP_CC_K * ng)` (the ChaCha20 page, 11 + 329 per 256-byte group), ct_py_jcall
-`@jit(CP_PY_C + CP_PY_K * nb)` (the Poly1305 page, 25 + 41 per 16-byte block), ct_cc16_jcall
+jb_build_cc16 and jb_build_pz, which cp_use_jit calls in place of the builders): cp_cc_jcall carries
+`@jit(CP_CC_C + CP_CC_K * ng)` (the ChaCha20 page, 11 + 329 per 256-byte group), cp_py_jcall
+`@jit(CP_PY_C + CP_PY_K * nb)` (the Poly1305 page, 25 + 41 per 16-byte block), cp_cc16_jcall
 `@jit(CP_CC16_C + CP_CC16_K * n16)` (the 16-block ChaCha20 page, 8 + 1,093 per 1 KiB group) and
-ct_pz_jcall `@jit(CP_PZ_C + CP_PZ_K * ng)` (the IFMA Poly1305 page, 508 + 61 per group of eight
+cp_pz_jcall `@jit(CP_PZ_C + CP_PZ_K * ng)` (the IFMA Poly1305 page, 508 + 61 per group of eight
 blocks), T the count in rsi, the loop's counter, hence `@pre(ng >= 1)` and the like; the IFMA page's
 loop runs ng - 1 trips (a jz before it skips it at ng = 1, the last group follows it), so its form in ng
 holds with one trip (61) to spare. tests/jit_bound checks all four against those consts (each equal to
@@ -11219,7 +11210,7 @@ What would discharge each class (the feature, not per-function proofs):
 | ignore | handling each error result instead of the escape |
 | mem, cost_assumed, cost_event, uncontended | mem.tl proving fill counters against their capacity; cost.tl trip counts for the remaining loops; a per-event budget; modes.tl proving the owned slices disjoint |
 
-Assumed annotations ratchet: assumed_annotations <= 1259 annotations taken on faith (scripts/meter.d/assumed.sh through scripts/assumed.sh; it only falls: a change that drops one lowers it, and raising it needs a reason here).
+Assumed annotations ratchet: assumed_annotations <= 1241 annotations taken on faith (scripts/meter.d/assumed.sh through scripts/assumed.sh; it only falls: a change that drops one lowers it, and raising it needs a reason here).
 
 ### Storage scorecard
 

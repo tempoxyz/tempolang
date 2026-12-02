@@ -59,9 +59,11 @@ var s2_total: u64;
 // ct-public: ready
 var s2_ready: u64;
 // ct-public: jit
-var s2_jit_fn: u64;        // 0: tl0 rounds; else x86_jit.tl's xjn_sha256_build()
+@call2(320, at(288) * 64)
+var s2_jit_fn: u64; // 0: tl0 rounds; else x86_jit.tl's xjn_sha256_build()
 // ct-public: jit state
-var s2_jit_st: u64;        // its state (xjn_st: H || K || count || shuffle)
+@span(512)
+var s2_jit_st: u64; // its state (xjn_st: H || K || count || shuffle)
 
 // The round constants as a table (the unrolled rounds use immediates; the
 // table is for x86_jit's driver and other readers).
@@ -609,11 +611,14 @@ fn ct_sha256_block() -> u64 {
 // the tl0 rounds.
 // ct-entry
 // ct-public: p n
-@jit(S2_JC + S2_JK * n, "the sha256 pages (plain and SHA-NI) run n trips of their block loop (the count at st + 288, n >= 1 here: dec; jnz at its bottom), checked at setup (hash_jit.tl hj_check_s2)") @modifies_assumed("x86_jit.tl's sha256 pages (SHA-NI and plain) store only through their arguments and their own stack (tests/jit_stores)") @trusted("compresses the n 64-byte blocks of caller memory at p, on the SHA-NI code through s2_jit_st (mapped by sha256_use_shani) or the tl0 rounds") fn sha256_blocks(p: u64, n: u64) -> u64 {
+@jit(S2_JC + S2_JK * n, "the sha256 pages (plain and SHA-NI) run n trips of their block loop (the count at st + 288, n >= 1 here: dec; jnz at its bottom), checked at setup (hash_jit.tl hj_check_s2)") @modifies_assumed("x86_jit.tl's sha256 pages (SHA-NI and plain) store only through their arguments and their own stack (tests/jit_stores)") @span(p, n * 64) fn sha256_blocks(p: u64, n: u64) -> u64 {
     if n == 0 {
         return 0;
     }
     if s2_jit_fn != 0 {
+        if s2_jit_st == 0 {
+            return 0;
+        }
         let st = s2_jit_st;
         store64(st, s2h[0] | (s2h[1] << 32));
         store64(st + 8, s2h[2] | (s2h[3] << 32));
@@ -633,7 +638,7 @@ fn ct_sha256_block() -> u64 {
         return 0;
     }
     let i = 0;
-    while i < n fuel 17179869184 {
+    while i < n fuel 2199023255552 {
         ct_sha256_load(p + 64 * i);
         ct_sha256_w();
         i = i + 1;
