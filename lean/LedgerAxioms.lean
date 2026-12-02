@@ -1150,3 +1150,7 @@ import Glue
 #print axioms Glue.store_be32_spec
 #print axioms Glue.to_be_spec
 #print axioms Glue.max32_spec
+#print axioms Glue.beN_congr
+#print axioms Glue.bool_dec_ne
+#print axioms Glue.bool_dec_eq
+#print axioms Glue.consume_spec

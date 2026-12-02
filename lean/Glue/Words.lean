@@ -24,6 +24,8 @@ structure Cx (E : Env) where
   bI : GInfo
   bG : E.glob? "np_b_buf" = some bI
   bD : InData E bI.addr 4096
+  /-- The two scratch buffers do not overlap (distinct globals). -/
+  wbDisj : wI.addr + 2048 ≤ bI.addr ∨ bI.addr + 4096 ≤ wI.addr
   tw : E.fn? "np_tw" = some gl_np_tw
   tb : E.fn? "np_tb" = some gl_np_tb
   bswap : E.fn? "w_bswap" = some gl_w_bswap

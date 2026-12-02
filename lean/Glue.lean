@@ -10,3 +10,5 @@ import Glue.Arith
 import Glue.Sub
 import Glue.Store
 import Glue.Max
+import Glue.Host
+import Glue.Consume
