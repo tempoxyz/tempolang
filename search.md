@@ -22,3 +22,8 @@ Rule (Georgios, Dec 1 18:45 PST): on a <~1% plateau, switch optimizer kind (mode
 |---|---|---|---|---|---|
 | Dec 1 | public-mix cold tx/s, xd3 SRC=1 | 8,338 (VSCAN=1, N=3) | 9,953 (auto EMA 1/8 @2048, N=2) | 9aa46b1d9 / x3imp-0dcc | claude opus, reflective edits from the callchain + per-block counters (data-driven threshold), same context |
 Rules tried: single view >256 (fired on tip20 startup burst), 8 in a row >256 (fired late on public-mix: 1.37M scans), EMA 1/8 >2048 (clean split).
+
+## The remaining public-mix gap (Dec 1, from node logs)
+- SRC=1: hot 151k, gen 675k; x3_why 67 (account index or token ids full) 597k. SRC=0: hot 1.28M, gen 365k (67: 219k).
+- TL_V3_PF defaults to 0: no block-begin prefetch in either.
+- Suspect: xin_acap's default of 131,072 without TL_XE_ACCTS (the REAL_STATE rows set 262144). Next: an A/B of TL_XE_ACCTS=262144 and 1048576 with SRC=1.
