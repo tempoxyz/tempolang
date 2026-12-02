@@ -211,7 +211,19 @@ var v3t_svfree: u64;
 @range(134217728) var v3t_sn: u64;
 var v3t_avn: u64;                        // live versions
 var v3t_svn: u64;
-@capacity(8388608, fatal) var v3t_jn: u64;
+@capacity(8388608, drop) var v3t_jn: u64;
+// 1 once a write of the open block found the journal full (v3t_jpush):
+// its record went to v3t_jsink, so a revert to a checkpoint is no longer
+// exact; the block fails as a whole (node/state_disk3.tl state_room 2),
+// v3t_seal refuses it (the block stays open) and v3t_abort drops every
+// version it made. Cleared only when a block opens or is dropped.
+machine V3J {
+    Room, Full = 1;
+    * -> Room;
+    * -> Full;
+}
+var v3t_jfull: V3J;
+var v3t_jsink: [u8; 144];   // V3T_JE
 var v3t_wp: u64;                         // write position (only grows)
 var v3t_nwipe: u64;                      // live versions with a wipe mark
 var v3t_ahand: u64;                      // CLOCK hands
@@ -2100,8 +2112,9 @@ fn v3t_sunlink(o: V3Own, e: u64, v: u64) -> u64 {
 
 @span(return, V3T_JE) fn v3t_jpush(o: V3Own) -> u64 {
     if v3t_jn == V3T_JMAX {
-        // a block of more than 8,388,608 writes
-        return v3t_halt(V3T_HALT);
+        // a block of more than 8,388,608 writes: refused (v3t_jfull)
+        v3t_jfull = V3J.Full;
+        return bufaddr(v3t_jsink);
     }
     let j = v3t_j(v3t_jn);
     v3t_jn = v3t_jn + 1;
@@ -2430,13 +2443,19 @@ fn v3t_begin() -> u64 {
     v3t_on[x] = 1;
     v3t_open = x;
     v3t_jn = 0;
+    v3t_jfull = V3J.Room;
     return x;
 }
 
 // The open block kept (sealed) as its slot; the state stays on it.
+// V3T_NONE when none is open, or when a write of it found the journal
+// full (v3t_jfull): that block stays open, for its caller to drop.
 fn v3t_seal() -> u64 {
     let x = v3t_open;
     if x >= V3T_OV {
+        return V3T_NONE;
+    }
+    if v3t_jfull == V3J.Full {
         return V3T_NONE;
     }
     v3t_ov_st[x] = 2;
@@ -2496,6 +2515,7 @@ fn v3t_abort(o: V3Own) -> u64 {
     }
     v3t_open = V3T_NONE;
     v3t_jn = 0;
+    v3t_jfull = V3J.Room;
     return v3t_free_slot(o, x);
 }
 

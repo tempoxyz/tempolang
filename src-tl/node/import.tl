@@ -6911,6 +6911,10 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     if exec_block_end(env) != IfRes.Ok {
         return ImpErr.UnavExec;
     }
+    // again for the writes since (xe's write-back, the block's end)
+    if state_room() == 2 {
+        return ImpErr.UnavCap;
+    }
     if if_bh_miss == 1 || tp_bh_hit == 1 {
         tp_bh_guard = 0;
         return ImpErr.UnavExec;           // BLOCKHASH of a block the ring lacks

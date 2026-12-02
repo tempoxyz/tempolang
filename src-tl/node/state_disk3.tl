@@ -1561,8 +1561,18 @@ var d3_n_pre: u64;                 // early closes taken
 var d3_n_prex: u64;                // early closes not taken
 
 // Room left in the block's journal (store/state.tl state_room): store/v3_rt.tl
-// keeps its own (V3T_JMAX), so always 0 here.
+// keeps its own (V3T_JMAX), and so does the build child's or a verifier
+// worker's table (node/state_disk3_rd.tl D3R_JN): 2 once a write found
+// v3_rt's full (v3t_jfull: v3t_seal refuses the block), 1 past three
+// quarters of either (a builder ends the block before its next
+// transaction).
 @total @bound(16) fn state_room() -> u64 {
+    if v3t_jfull == V3J.Full {
+        return 2;
+    }
+    if v3t_jn > V3T_JMAX - V3T_JMAX / 4 || d3r_jn > D3R_JN - D3R_JN / 4 {
+        return 1;
+    }
     return 0;
 }
 
@@ -1741,6 +1751,13 @@ fn d3_root_at_tip() -> u64 {
 // the state as it stands. The slot, or V3T_NONE.
 fn d3_seal_open() -> u64 {
     let ok = d3_root_ok;
+    if v3t_jfull == V3J.Full {
+        // a write found the journal full: v3t_seal refuses the block, and
+        // it is dropped here (the state back at its parent), so a caller
+        // that only reads the refusal leaves nothing open
+        bk_state_abort();
+        return V3T_NONE;
+    }
     let x = v3t_seal();
     if x >= D3_OV {
         return V3T_NONE;
