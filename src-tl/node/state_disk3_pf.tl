@@ -273,14 +273,28 @@ fn v3k_hset(c: u64, v: u64) -> u64 {
     return 0;
 }
 
+// TL_V3_PF_MEMO (node/state_disk3_pfb.tl reads it; default 0): 1 also
+// derives transferWithMemo's keys (v3k_call). tests/v3pf_trace_state.tl
+// sets it.
+var v3k_memo: u64;
+
 // A call of the transaction to with n bytes of data: a TIP-20 transfer
 // (transfer(address,uint256), a9059cbb) reads the sender's and the
-// recipient's balances and the recipient's TIP-403 receive policy.
+// recipient's balances and the recipient's TIP-403 receive policy. With
+// v3k_memo, transferWithMemo(address,uint256,bytes32) (95777d59, 100
+// bytes) reads the same: its state change is a transfer's, the memo only
+// reaches the event, and its recipient is at the same offset.
 @span(sender, 20, to, 20, data, n) fn v3k_call(sender: u64, to: u64, data: u64, n: u64) -> u64 {
     if v3k_is_tip20(to) == 0 || n < 68 {
         return 0;
     }
-    if pf_r8(data, n, 0) != 0xa9 || pf_r8(data, n, 1) != 0x05 || pf_r8(data, n, 2) != 0x9c || pf_r8(data, n, 3) != 0xbb {
+    let xfer = 0;
+    if pf_r8(data, n, 0) == 0xa9 && pf_r8(data, n, 1) == 0x05 && pf_r8(data, n, 2) == 0x9c && pf_r8(data, n, 3) == 0xbb {
+        xfer = 1;
+    } else if v3k_memo == 1 && n >= 100 && pf_r8(data, n, 0) == 0x95 && pf_r8(data, n, 1) == 0x77 && pf_r8(data, n, 2) == 0x7d && pf_r8(data, n, 3) == 0x59 {
+        xfer = 1;
+    }
+    if xfer == 0 {
         return 0;
     }
     let rcpt = mpt_sl(data, n, 16, 20);
