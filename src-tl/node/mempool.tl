@@ -143,6 +143,47 @@ machine MpCmp {
     Off -> On;
 }
 var mp_cmp_on: MpCmp;
+// The ring's occupancy hold (TL_MP_OCC_HOLD=1, off by default): at
+// MP_OCC_LIM live entries the feed's next lines wait in the file
+// (mp_poll), and the RPC holds (node/val_rpc.tl vr_hold_tick, from the
+// consensus process's mp_live on spv's shared words, VRH_C_OCC), so a
+// burst stops at the ring's real limit instead of filling it: a full ring
+// refuses newcomers (mp_add), and each refused transaction strands its
+// sender's later nonces until MP_TTL_MS (pipe_devnet at PER=300
+// CHUNK=24000, a 96k tx/s feed: 16-34k refused, 35-90k aged out). MP_N
+// less two RPC holds' worth (node/val_rpc.tl VR_HOLD): the blocks in
+// flight and the build's selection stay in the ring until finalized.
+const MP_OCC_LIM = 65536;
+machine MpOcc {
+    Unread, Off, On;
+    Unread -> Off;
+    Off -> On;
+}
+var mp_occ_on: MpOcc;
+var mp_occ_k: [u8; 16] = "TL_MP_OCC_HOLD=";
+var mp_n_occ: u64;                // mp_poll calls that left lines in the feed (the ring at MP_OCC_LIM)
+
+// 1 when TL_MP_OCC_HOLD=1 (read once).
+fn mp_occ() -> u64 {
+    if mp_occ_on == MpOcc.Unread {
+        mp_occ_on = MpOcc.Off;
+        if mp_env_flag_d(bufaddr(mp_occ_k), 15, 0) != 0 {
+            mp_occ_on = MpOcc.On;
+        }
+    }
+    if mp_occ_on == MpOcc.On {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when the occupancy hold holds: on, and mp_live at MP_OCC_LIM.
+fn mp_occ_full() -> u64 {
+    if mp_occ() == 1 && mp_live >= MP_OCC_LIM {
+        return 1;
+    }
+    return 0;
+}
 
 // The table index a key starts its probe at: keyed, so it is not a fixed
 // function of the key's bytes.
@@ -1108,6 +1149,10 @@ const MP_PQ = 65536;
             i = i + 1;
         }
         if i < ll {
+            if mp_skip == MpSkip.Keep && mp_occ_full() == 1 {
+                mp_n_occ = wadd(mp_n_occ, 1);
+                break;                      // the ring at MP_OCC_LIM: this line and the rest wait
+            }
             if mp_skip == MpSkip.Keep {
                 added = wadd(added, mp_line(st, i));
             }
@@ -1574,9 +1619,15 @@ fn sc_env() -> u64 {
 // 0 when the environment sets the kn-byte key at k (its "NAME=") to a
 // value starting with 0, else 1 (node/pr_held.tl's TL_PURGE too).
 @span(k, kn) fn mp_env_flag(k: u64, kn: u64) -> u64 {
+    return mp_env_flag_d(k, kn, 1);
+}
+
+// mp_env_flag with d when the key is unset: 0 when its value starts with
+// 0, else 1.
+@span(k, kn) fn mp_env_flag_d(k: u64, kn: u64, d: u64) -> u64 {
     let fd = sc_sys_open();
     if slt(fd, 0) == 1 {
-        return 1;
+        return d;
     }
     let n = 0;
     let c = 0;
@@ -1609,7 +1660,7 @@ fn sc_env() -> u64 {
         return 0;
     }
     if n <= kn {
-        return 1;
+        return d;
     }
     let lim = n - kn;
     let i = 0;
@@ -1627,7 +1678,7 @@ fn sc_env() -> u64 {
         }
         i = i + 1;
     }
-    return 1;
+    return d;
 }
 
 // The sender cache's table on first use (reserved at startup by
