@@ -2112,7 +2112,14 @@ fn d3_evict_idle0() -> u64 {
 
 @span(d32, 32) fn ovl_head(d32: u64) -> u64 {
     d3_init();
-    return v3t_cp32(bufaddr(d3_head), 32, 0, d32, 32, 0);
+    v3t_cp32(bufaddr(d3_head), 32, 0, d32, 32, 0);
+    // phase 2: the seam's head follows (sb_store_load's d3_xe_p2_ready ran
+    // before the node anchored genesis, so the seam held a zero head and
+    // block 1's parent was unknown: d3_block_ws site 9)
+    if d3_xe_p2_on() == 1 {
+        d3_xe_p2_ready(bufaddr(d3_head), sf_store_block());
+    }
+    return 0;
 }
 
 // The slot of digest d32 (0 or the head's: V3T_NONE), or D3_NONE - 1 when
