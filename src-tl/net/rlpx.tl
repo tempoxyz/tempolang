@@ -410,22 +410,23 @@ var rx_sig: [u8; 65];
 // RX_PKT).
 fn rx_list(m: u64) -> u64 {
     if m > RX_PKT {
-        rt_fatal(70);
-        return 0;
+        // longer than rx_pb: refused as rlp_list refuses
+        return 1;
     }
     let b = bufaddr(rx_pb);
     return rlp_list(b, mem_at(b, RX_PKT, m));
 }
 
 // The n bytes at rd_off, which rlp_fixed checked inside the rx_pb list
-// rx_list parsed, to dst; halts if rd_off is outside rx_pb.
+// rx_list parsed, to dst: 0; 1, copying nothing, if rd_off is outside
+// rx_pb (the handshake is then refused).
 @span(dst, n) fn rx_take(dst: u64, n: u64) -> u64 {
     let b = bufaddr(rx_pb);
     if rd_off < b || rd_off - b > RX_PKT {
-        rt_fatal(70);
-        return 0;
+        return 1;
     }
-    return rx_cpo(dst, rx_pb, RX_PKT, rd_off - b, n);
+    rx_cpo(dst, rx_pb, RX_PKT, rd_off - b, n);
+    return 0;
 }
 
 @span(c, RX_SIZE, pkt, n) fn rx_read_ack(c: u64, pkt: u64, n: u64) -> RxErr {
@@ -434,8 +435,8 @@ fn rx_list(m: u64) -> u64 {
         return RxErr.Ecies;
     }
     if n > RX_PKT {
-        rt_fatal(70);
-        return RxErr.None;
+        // longer than the packet slot: refused
+        return RxErr.Ecies;
     }
     rx_cp(c + RX_ACK, pkt, n);
     rx_st(c, RX_ACKN, n);
@@ -447,12 +448,16 @@ fn rx_list(m: u64) -> u64 {
     if rlp_fixed(q, e, 64) != 0 {
         return RxErr.Rlp;
     }
-    rx_take(c + RX_REPUB, 64);
+    if rx_take(c + RX_REPUB, 64) != 0 {
+        return RxErr.Rlp;
+    }
     q = rd_end;
     if rlp_fixed(q, e, 32) != 0 {
         return RxErr.Rlp;
     }
-    rx_take(c + RX_RNONCE, 32);
+    if rx_take(c + RX_RNONCE, 32) != 0 {
+        return RxErr.Rlp;
+    }
     return rx_derive(c);
 }
 
@@ -463,8 +468,8 @@ fn rx_list(m: u64) -> u64 {
         return RxErr.Ecies;
     }
     if n > RX_PKT {
-        rt_fatal(70);
-        return RxErr.None;
+        // longer than the packet slot: refused
+        return RxErr.Ecies;
     }
     rx_cp(c + RX_AUTH, pkt, n);
     rx_st(c, RX_AUTHN, n);
@@ -476,17 +481,23 @@ fn rx_list(m: u64) -> u64 {
     if rlp_fixed(q, e, 65) != 0 {
         return RxErr.Rlp;
     }
-    rx_take(rx_sig, 65);
+    if rx_take(rx_sig, 65) != 0 {
+        return RxErr.Rlp;
+    }
     q = rd_end;
     if rlp_fixed(q, e, 64) != 0 {
         return RxErr.Rlp;
     }
-    rx_take(c + RX_RPUB, 64);
+    if rx_take(c + RX_RPUB, 64) != 0 {
+        return RxErr.Rlp;
+    }
     q = rd_end;
     if rlp_fixed(q, e, 32) != 0 {
         return RxErr.Rlp;
     }
-    rx_take(c + RX_RNONCE, 32);
+    if rx_take(c + RX_RNONCE, 32) != 0 {
+        return RxErr.Rlp;
+    }
     if rx_sigmsg(c, c + RX_RNONCE) == 0 {
         return RxErr.Key;
     }
@@ -714,18 +725,16 @@ fn rx_body_len(size: u64) -> Len {
 }
 
 // in maps inl >= rx_body_len(size) bytes: the padded body and the
-// frame-mac; halts if it is shorter.
+// frame-mac; U64_ALL, as for a bad MAC, if it is shorter.
 @span(c, RX_SIZE, in, inl) fn rx_open_body(c: u64, in: u64, size: u64, inl: u64) -> u64 {
     if size > RX_SZMAX {
-        // the old arithmetic overflowed (trapped)
-        rt_fatal(70);
-        return 0;
+        // the old arithmetic overflowed (trapped): refused
+        return U64_ALL;
     }
     let pn = ((size + 15) / 16) * 16;
     let need = pn + 16;
     if need > inl {
-        rt_fatal(70);
-        return 0;
+        return U64_ALL;
     }
     return rx_open_body_s(c, in, need, pn);
 }
@@ -733,8 +742,8 @@ fn rx_body_len(size: u64) -> Len {
 // 0 when the 16 bytes at t equal rx_dg[0..16].
 @span(t, tn) fn rx_dgdiff(t: u64, tn: u64) -> u64 {
     if tn < 16 {
-        rt_fatal(70);
-        return 0;
+        // no room for a frame-mac: a mismatch
+        return 1;
     }
     let d = 0;
     let i = 0;
@@ -749,8 +758,8 @@ fn rx_body_len(size: u64) -> Len {
 
 @span(c, RX_SIZE, in, e) fn rx_open_body_s(c: u64, in: u64, e: u64, pn: u64) -> u64 {
     if pn > e {
-        rt_fatal(70);
-        return 0;
+        // refused as a bad MAC
+        return U64_ALL;
     }
     rx_mac_body(c, rx_ld(c, RX_IMAC), in, e, pn);
     if rx_dgdiff(in + pn, e - pn) != 0 {

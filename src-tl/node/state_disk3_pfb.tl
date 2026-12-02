@@ -80,6 +80,7 @@ var d3pf_m12: [u8; 32] = " refused miss/torn/stale/epoch ";
 var d3pf_m13: [u8; 16] = " batch reads ";
 var d3pf_m14: [u8; 16] = " store a/s ";
 var d3pf_m15: [u8; 16] = " again/drop ";
+var d3pf_m16: [u8; 16] = " reread ";      // pages answered in place read again (store/v3_pf.tl v3p_still)
 // admission's prefetch (the split mempool process; d3pf_admit)
 var d3pf_sd: u64;                  // 1 (the validator): the side table is up, misses and batches ask it first
 var d3pf_blk: u64;                 // TL_V3_PF_BLK (default 1): 0 derives no keys at block begin
@@ -116,6 +117,9 @@ var d3pf_bdrop: u64;               // of them dropped: nothing filled
 // worker) reads its block's keys ahead at begin (d3pf_rd_txs)
 var d3pf_kpf: u64;
 var d3pf_kkpf: [u8; 16] = "TL_D3_KPF=";
+// TL_V3_PF_MEMO (default 0): 1 also derives transferWithMemo's keys
+// (node/state_disk3_pf.tl v3k_memo), off until a box A/B
+var d3pf_mkey: [u8; 16] = "TL_V3_PF_MEMO=";
 var d3pf_rready: u64;
 var d3pf_kblk: u64;                // the child's: blocks read ahead
 var d3pf_kkeys: u64;               // keys derived
@@ -137,6 +141,7 @@ var d3pf_kread: u64;               // keys read (v3p batches)
     }
     d3pf_blk = d3_env_num(bufaddr(d3pf_bkey), 13, 1, 0);
     d3pf_kpf = d3_env_num(bufaddr(d3pf_kkpf), 10, 1, 0);
+    v3k_memo = d3_env_num(bufaddr(d3pf_mkey), 14, 0, 0);
     d3pf_adm = d3_env_num(bufaddr(d3pf_admk), 13, 1, 0);
     d3pf_ready = 1;
     return 0;
@@ -439,6 +444,8 @@ fn d3pf_line() -> u64 {
     put_num(v3p_pfstat(3));
     d3_say(bufaddr(d3pf_m6), 8);
     put_num(v3p_pfstat(6));
+    d3_say(bufaddr(d3pf_m16), 16);
+    put_num(v3p_pfstat(10));
     d3_say(bufaddr(d3pf_m9), 8);
     put_num(wadd(d3pf_over, v3k_misses));
     // of the misses, those the store answered (not the side table, not

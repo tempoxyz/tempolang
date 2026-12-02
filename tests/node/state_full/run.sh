@@ -144,7 +144,7 @@ mkdir -p "$OUT/m8"
 perl -0pe 's/r3_canary == 29 &&/1 == 1 &&/' "$T/r3.tl" > "$OUT/m8/r3.tl"
 if cmp -s "$T/r3.tl" "$OUT/m8/r3.tl"; then echo "canary 8: mutant not applied"; fail=1; else
   MSF=$(echo " $SF " | sed "s| $T/r3.tl | $OUT/m8/r3.tl |")
-  if "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $MSF \
+  if "$TLC" build0 $S/rt.tl $S/lib/os.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $MSF \
     $S/node/state_full.tl $S/node/state_api.tl $S/sys.tl $S/drivers/node_state_full.tl -o "$OUT/m8/sf" > /dev/null; then
     TL_FULL_R3=1 "$OUT/m8/sf" 300 1 0 50 0 0 5 < "$OUT/presto_genesis.txt" > "$OUT/m8/log" 2>&1 || true
     if grep -q '^M Q ' "$OUT/m8/log"; then echo "presto_genesis: canary 8 caught (a cut proof path)"; else echo "presto_genesis: canary 8 NOT caught: $(head -n 3 "$OUT/m8/log" | tr '\n' ' ')"; fail=1; fi
@@ -175,7 +175,7 @@ mkdir -p "$OUT/m7"
 perl -0pe 's/        sr3_stop\(\);\n        again = 1;\n//' "$SR3" > "$OUT/m7/state_r3.tl"
 if cmp -s "$SR3" "$OUT/m7/state_r3.tl"; then echo "canary 7: mutant not applied"; fail=1; else
   MSF=$(echo " $SF " | sed "s| $SR3 | $OUT/m7/state_r3.tl |")
-  if "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $MSF \
+  if "$TLC" build0 $S/rt.tl $S/lib/os.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $MSF \
     $S/node/state_full.tl $S/node/state_api.tl $S/sys.tl $S/drivers/node_state_full.tl -o "$OUT/m7/sf" > /dev/null; then
     rc=0
     TL_FULL_R3=1 "$OUT/m7/sf" 500 2 0 50 1 < "$OUT/presto_genesis.txt" > "$OUT/m7/log" 2>&1 || rc=$?

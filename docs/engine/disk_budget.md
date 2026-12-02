@@ -354,6 +354,95 @@ process that does most of the reading (96199) is read-bound the same way
 needs a profile of that pid: profile() should pick the top reader from
 disk-<phase>.procs instead of pgrep -o.
 
+### E2 prefetch A/B: TL_V3_PF and TL_D3_R3_PF at 100 GiB all-cold (diagnostic)
+
+**UNVERIFIED, diagnostic only** (VERIFY=0, no Rust replay yet). Main 7ab6dd2,
+one FRA m4-metal-large box with 2x Micron 7450 (not the Samsung drives of the
+rows above, so compare these arms only with each other), DISK_CEIL
+riops=2,029,813, wiops=1,236,435, rmbs=12,217, wmbs=9,302. bloat100gf,
+WORKLOAD=disk LOAD_DROP=1, TL_D3_R3_PROV=3, 50,000 tx/s offered, 60 s cold
+then 60 s warm, arms interleaved A1 B1 C1 A2 B2 C2 A3 B3 C3, N=3, medians
+[min-max]. A: TL_V3_PF=0 TL_V3_PF_BLK=1 (a plain v2 bundle's default). B:
+TL_V3_PF=4 TL_V3_PF_BLK=1. C: B plus TL_D3_R3_PF=1.
+
+| Arm | cold tx/s | warm tx/s | cold reads/tx | read B/read, cold | <= 4 KiB, cold | <= 128 KiB, cold | pc hit, cold | aqu-sz md (drive) | r_await ms |
+|---|---|---|---|---|---|---|---|---|---|
+| A | 1,463 [1,425-1,472] | 1,182 [1,182-1,319] | 16.3 | 11,590 | 77.2% | 2.9% | 75.2% | 2.08 (1.07) | 0.09 |
+| B | 1,556 [1,555-1,576] | 1,397 [1,390-1,405] | 15.1 | 11,688 | 75.7% | 2.6% | 76.1% | 2.38 (1.38) | 0.10 |
+| C | **1,860 [1,810-1,869]** | **1,521 [1,503-1,521]** | 12.9 | 14,636 | 67.1% | 6.1% | 56.4% | **6.65 (2.86)** | 0.18 |
+
+Reads/tx, sizes and the hit rate are the device requests from LOAD_BIOHIST
+(bio_r_*, medians); aqu-sz and r_await are iostat -x medians over the seconds
+with >= 2,000 reads/s and < 1,000 writes/s in the load phases. No read was
+larger than 128 KiB in any arm.
+
+Against A, B is +6% cold and +18% warm, and C is +27% cold and +29% warm.
+C triples the array's queue depth (2.1 to 6.7), cuts device reads per
+transaction by a fifth, and makes them larger (14.6 KB on average, 6% at
+64-128 KiB). The device stays under 3% busy in every arm.
+
+**The profiles do not show the steady-state reader.** profile() now takes the
+process that read the most in a 2 s window 15 s after the RPC answers. At that
+point the top reader is still startup work. In A it was d3x_child, waiting in
+d3x_r3_settle. In B it was the state-root process, 84% in futex waits on r3's
+root (r3_root < d3s_take < state_root). In C it was a merge child
+(v2m_merge_g < v2m_child < _cold < v2m_start) that exited after about 3 s. Its
+blocking reads were 95% v2_rewrite < v2_commit_data. The steady-state reader
+needs the pick later in the phase (PROFILE_AT past the first blocks) or
+repeated.
+
+### E2 arm C rerun after the exit-86 fix, 150 s phases (diagnostic)
+
+**UNVERIFIED, diagnostic only** (no Rust replay yet). Main 46ccd63 (it holds
+the v3_pf re-read fix, #1050). One FRA m4-metal-large box with 2x Samsung
+MZQL23T8, DISK_CEIL riops=2,218,430, wiops=1,305,690, rmbs=11,542,
+wmbs=8,080. Arm C only (TL_V3_PF=4 TL_V3_PF_BLK=1 TL_D3_R3_PF=1), bloat100gf,
+WORKLOAD=disk LOAD_DROP=1, TL_D3_R3_PROV=3, 50,000 tx/s offered,
+**DURATION=150** (150 s cold, then 150 s warm), N=3. This box ran no A or B
+control, so these rows don't measure C's gain.
+
+| | cold | warm |
+|---|---|---|
+| tx/s, median [min-max] | 1,516 [1,437-1,535] | 1,100 [1,074-1,210] |
+| block p50 / p99 ms | 296 / 11,858 | 301 / 12,750 |
+| device reads/tx (bio) | 14.6 | 19.4 |
+| bytes per read: mean, p50, p90 | 11,509, 4,096, 20,480 | 8,616, 4,096, 16,384 |
+| <= 4K / <= 8K / <= 16K / <= 32K / <= 64K / <= 128K | 74.2 / 6.0 / 7.1 / 4.2 / 4.5 / 4.0% | 81.6 / 4.1 / 5.2 / 3.7 / 3.7 / 1.7% |
+| page-cache hit rate | 54.4% (50.5-69.8) | 51.0% |
+| node CPU us/tx, cores | 1,510, 2.29 | 1,639, 1.80 |
+
+These are lower than the 60 s arm C rows above (1,860 cold, 1,521 warm). The
+runs differ in phase length (150 s against 60 s), drives and commit, and no
+control ran on this box, so the gap is not attributed.
+
+**Queue depth** (iostat -x 1, seconds with >= 2,000 reads/s and < 1,000
+writes/s inside the three load windows): md127 4.65 median (p90 8.85) at
+29,320 reads/s; each NVMe 2.46-2.51 (p90 4.6), with r_await 0.19 ms (p90 0.28)
+and 10.8 kB per request. The device is 2-2.6% busy.
+
+**Steady-state reader: the reads come from short-lived forked processes.**
+profile() picked the top reader 2 minutes into each load phase. In two runs
+of three, that process exited within seconds, and in the third the top
+reader was the store's setup child, which mostly sleeps. What the picks did
+catch:
+
+1. **The merger** (v2m_child, picked in run 1, alive ~5 s): 67,776 blocking
+   reads, all synchronous single-page preads, 69% from
+   v2_rewrite_run < v2_commit_data < v2m_merge_g and 31% from
+   v2_rewrite < v2_commit_data < v2m_merge_g, under d3x_r3_settle.
+2. **r3's reveal workers** (run 3: the top three readers at ~100 MB/s each,
+   alive under a second): v2_read_pages < v3p_read < v3p_from_leaves <
+   v3p_sum1 < r3_psum < r3_reveal1 < r3_put.
+3. **The store's child** (d3x_child, run 2): its reads are in
+   v2g_slot_hh < v2g_same < v2g_fill < v2b_given < v2_finalize_given <
+   d3x_apply, and it sleeps 56% of the time (d3x_r3_settle) and waits on
+   futexes 39% of it.
+
+A per-pid profile cannot weigh these against each other. Splitting the
+steady-state read stalls between sites needs an off-CPU profile of the whole
+node cgroup over the load window (all sx_validator_full processes, forks
+included).
+
 ## Reproduce
 
 ```

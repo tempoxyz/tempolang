@@ -281,7 +281,7 @@ fn d3e_rt_own(site: D3Site) -> V3Own {
 // est.: one 72-byte record into r3's SPSC ring (~10 ns a record,
 // docs/engine/xe_state_iface.md); a full ring waits for r3's workers
 @span(h, 32, s, 32, v, 32) fn d3e_r3_slot(p: R3Prod, h: u64, s: u64, v: u64) -> u64 {
-    return r3_slot(p, h, s, v);
+    return d3s_r3slot(p, h, s, v);
 }
 
 @span(h, 32, bal, 32, ch, 32, cc, 32) fn d3e_r3_acct(p: R3Prod, h: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64) -> u64 {
@@ -468,7 +468,7 @@ fn d3e_hold_a(o: V3Own, kid: u64) -> u64 {
 // account, its code hash too), the entry resident and xe-owned.
 // Budget: today's static bound, ratchets down; target ~450 (est.: the probe
 // 265 of a resident key, the mark, one 32-byte copy).
-@insns(1492)
+@insns(1461)
 @span(out32, 32) fn xc_fill(o: XsOwn, kid: u64, k: XsKind, out32: u64) -> u64 {
     d3e_owner_x(3);
     std_bytes_cp32(out32, bufaddr(d3e_z));
@@ -972,7 +972,7 @@ fn d3e_tipof(x: u64) -> u64 {
         let it = 0;
         while it < 4294967296 && v2_next(t, kb, v) == 1 fuel 4294967296 {
             v2_next_hs(hs);
-            r3_slot(p, hk, hs, v);
+            d3s_r3slot(p, hk, hs, v);
             it = it + 1;
         }
         v2_slots_end(t);
@@ -989,7 +989,7 @@ fn d3e_tipof(x: u64) -> u64 {
                 if xw_kind(i) == XsKind.Slot && (lb == 0 || wsub(np, j) > lb || i > le) {
                     let sk = xw_kid(i);
                     if v3t_eq32(xk_hown(sk), 32, 0, hk, 32, 0) == 1 {
-                        r3_slot(p, hk, xk_hslot(sk), xw_val(i));
+                        d3s_r3slot(p, hk, xk_hslot(sk), xw_val(i));
                     }
                 }
                 k = k + 1;
