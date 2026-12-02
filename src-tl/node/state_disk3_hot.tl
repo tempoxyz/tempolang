@@ -184,6 +184,7 @@ var d3h_sps: [u8; 32];
 var d3h_sph: [u8; 32];
 var d3h_n_spt: u64;                 // seen slots matched by a hint, without a keccak
 var d3h_n_spl: u64;                 // waiting seen slots hashed at a later read (no hint for it)
+var d3h_n_spo: u64;                 // seen reads hinted for another hash (the waiting one kept unhashed)
 var d3h_hr: u64;                    // answers: ring, seen, absent seen; to the store
 var d3h_hs: u64;
 var d3h_ha: u64;
@@ -1016,22 +1017,28 @@ var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
     return 0;
 }
 
-// 1 when the hint names slot32 as the seen slot of the hash waiting in
-// d3h_sh (d3h_sv 2), else 0; the hint is gone either way. Check mode
-// hashes it and halts (75) when it differs.
+// x3's hint for slot32 against the hash waiting in d3h_sh (d3h_sv 2):
+// 1 the hint names slot32 as seen[that hash]; 2 it names slot32 as the
+// seen slot of another hash, so slot32 is not seen[that hash]; 0 no hint
+// for slot32. The hint is gone either way. Check mode hashes a hinted
+// slot (1 or 2) and halts (75) when it differs.
 var d3h_mspre: [u8; 48] = "state_disk3: hinted seen slot differs";
 @span(slot32, 32) fn d3h_sp_take(slot32: u64) -> u64 {
     if d3h_spv == D3hSp.No {
         return 0;
     }
     d3h_spv = D3hSp.No;
-    if v3t_eq32(slot32, 32, 0, bufaddr(d3h_sps), 32, 0) == 0 || v3t_eq32(bufaddr(d3h_sph), 32, 0, bufaddr(d3h_sh), 32, 0) == 0 {
+    if v3t_eq32(slot32, 32, 0, bufaddr(d3h_sps), 32, 0) == 0 {
         return 0;
     }
     if d3h_check != 0 {
         let x = bufaddr(d3h_cmp);
-        d3h_sslot(bufaddr(d3h_sh), x);
+        d3h_sslot(bufaddr(d3h_sph), x);
         d3h_same(x, slot32, bufaddr(d3h_mspre), 0);
+    }
+    if v3t_eq32(bufaddr(d3h_sph), 32, 0, bufaddr(d3h_sh), 32, 0) == 0 {
+        d3h_n_spo = wadd(d3h_n_spo, 1);
+        return 2;
     }
     d3h_n_spt = wadd(d3h_n_spt, 1);
     return 1;
@@ -1063,14 +1070,19 @@ var d3h_mspre: [u8; 48] = "state_disk3: hinted seen slot differs";
         return 1;
     }
     if d3h_sv == 2 {
-        if d3h_sp_take(slot32) == 1 {
+        let sp = d3h_sp_take(slot32);
+        if sp == 1 {
             v3t_z32(out32, 32, 0);
             d3h_ha = wadd(d3h_ha, 1);
             return 2;
         }
-        d3h_sslot(bufaddr(d3h_sh), bufaddr(d3h_sraw));
-        d3h_sv = 1;
-        d3h_n_spl = wadd(d3h_n_spl, 1);
+        // a ring read (hd_ringh offered) or a seen read hinted for another
+        // hash is not seen[h]: the hash keeps waiting, unhashed
+        if sp == 0 && hd_ringh == 0 {
+            d3h_sslot(bufaddr(d3h_sh), bufaddr(d3h_sraw));
+            d3h_sv = 1;
+            d3h_n_spl = wadd(d3h_n_spl, 1);
+        }
     }
     if d3h_sv == 1 && v3t_eq32(slot32, 32, 0, bufaddr(d3h_sraw), 32, 0) == 1 {
         v3t_z32(out32, 32, 0);
