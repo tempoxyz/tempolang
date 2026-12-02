@@ -142,17 +142,34 @@ fn main() -> eyre::Result<()> {
         t.insert(*key);
         let mp = StorageProof::new_hashed(tcf.clone(), hcf.clone(), *addr).storage_multiproof(t)?;
         let nib = Nibbles::unpack(*key);
+        // the path's nodes, root first. The proof retainer keeps every node on the path, also one
+        // whose RLP is under 32 bytes, which its parent carries in place; verify_proof walks into
+        // that one from the parent and would take its own copy for the next node (a leaf 9 or more
+        // nibbles deep with a one-byte value, such as an expiring-nonce seen entry), so only the
+        // root and nodes of 32 bytes or more are passed
         let nodes: Vec<_> = {
-            let mut v: Vec<_> = mp.subtree.matching_nodes_iter(&nib).map(|(p, b)| (*p, b.clone())).collect();
+            let mut v: Vec<_> = mp
+                .subtree
+                .matching_nodes_iter(&nib)
+                .filter(|(p, b)| p.is_empty() || b.len() >= 32)
+                .map(|(p, b)| (*p, b.clone()))
+                .collect();
             v.sort_by(|x, y| x.0.cmp(&y.0));
             v.into_iter().map(|(_, b)| b).collect()
         };
         let exp = if value.is_zero() { None } else { Some(alloy_rlp::encode(*value)) };
-        let pv = alloy_trie::proof::verify_proof(mp.root, nib, exp, nodes.iter()).is_ok();
+        let pr = alloy_trie::proof::verify_proof(mp.root, nib, exp, nodes.iter());
+        let pv = pr.is_ok();
         if mp.root != stored || !pv {
             bad += 1;
             if first_bad.is_empty() {
-                first_bad = format!("{addr}/{key} stored {stored} recomputed {} proof {}", mp.root, pv as u8);
+                first_bad = format!(
+                    "{addr}/{key} value {value} stored {stored} recomputed {} proof {} ({} nodes{})",
+                    mp.root,
+                    pv as u8,
+                    nodes.len(),
+                    pr.err().map(|e| format!(": {e}")).unwrap_or_default()
+                );
             }
         }
     }
