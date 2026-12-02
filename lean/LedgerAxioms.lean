@@ -5,6 +5,7 @@
 -/
 import Invariants
 import Gen0
+import Glue
 
 #print axioms Invariants.tip20_cap_bound
 #print axioms Invariants.tip20_supply_bound
@@ -1121,3 +1122,54 @@ import Gen0
 #print axioms Gen0.T403.call_created_fit
 #print axioms Gen0.T403.call_counter_mono
 #print axioms Gen0.T403.call_records_once
+#print axioms Glue.beN_add
+#print axioms Glue.beN_lt
+#print axioms Glue.bswap64_read64
+#print axioms Glue.be8_eq
+#print axioms Glue.bswap64_bswap64
+#print axioms Glue.be32_eq
+#print axioms Glue.beN_max
+#print axioms Glue.sx_ite_cv
+#print axioms Glue.tw_spec
+#print axioms Glue.tb_spec
+#print axioms Glue.store4_spec
+#print axioms Glue.load_be32_spec
+#print axioms Glue.write4_read
+#print axioms Glue.W_load_be32
+#print axioms Glue.from_be32_spec
+#print axioms Glue.lt_limbs
+#print axioms Glue.W_lt_iff
+#print axioms Glue.lt_spec
+#print axioms Glue.gt_spec
+#print axioms Glue.V.sx_ite_callb
+#print axioms Glue.V.sx_assign_call
+#print axioms Glue.V.sx_assign_glob
+#print axioms Glue.V.wp_lor
+#print axioms Glue.V.wp_land
+#print axioms Glue.V.sx_ite_any
+#print axioms Glue.V.wp_call_expr_pes
+#print axioms Glue.V.wp_eq_call
+#print axioms Glue.V.Abe_congr
+#print axioms Glue.V.A20_write64
+#print axioms Glue.V.nz20_spec
+#print axioms Glue.V.valid_to_spec
+#print axioms Glue.V.inbound_spec
+#print axioms Glue.V.rto_spec
+#print axioms Glue.V.vpol_spec
+#print axioms Glue.sx_decl_g
+#print axioms Glue.sx_assign_g
+#print axioms Glue.sub_limb
+#print axioms Glue.sub_words
+#print axioms Glue.sub_spec
+#print axioms Glue.beN_store_be32
+#print axioms Glue.store_be32_spec
+#print axioms Glue.to_be_spec
+#print axioms Glue.max32_spec
+#print axioms Glue.beN_congr
+#print axioms Glue.bool_dec_ne
+#print axioms Glue.bool_dec_eq
+#print axioms Glue.consume_spec
+#print axioms Glue.spent_get_lt
+#print axioms Glue.spent_get_max
+#print axioms Glue.spent_ens
+#print axioms Glue.consume_ens
