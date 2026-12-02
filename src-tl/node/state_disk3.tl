@@ -1027,6 +1027,10 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_account(addr20, bal32, codehash32);
     }
+    // phase 2: xe's tip (node/state_disk3_gw.tl, xe/xe_gw_d3.tl)
+    if d3_xe_p2_on() == 1 {
+        return d3g_account(addr20, bal32, codehash32);
+    }
     let e = d3_acct(addr20);
     let b = bufaddr(d3_ab);
     v3t_aget(e, b);
@@ -1047,7 +1051,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
 // and the other bucket when the home spilled): a hint, in
 // the table's owner only.
 @span(addr20, 20, slot32, 32) fn bk_state_sprefetch(addr20: u64, slot32: u64, stage: u64) -> u64 {
-    if d3_ready == 0 || d3_rd() == 1 {
+    if d3_ready == 0 || d3_rd() == 1 || d3_xe_p2_on() == 1 {
         return 0;
     }
     return v3t_sprefetch(addr20, slot32, stage);
@@ -1057,6 +1061,9 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_sload(addr20, slot32, out32);
+    }
+    if d3_xe_p2_on() == 1 {
+        return d3g_sload(addr20, slot32, out32);
     }
     let s = d3_slot(addr20, slot32);
     v3t_sget(s, out32);
@@ -1092,6 +1099,9 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_config_commitment(addr20, out32);
     }
+    if d3_xe_p2_on() == 1 {
+        return d3g_cc(addr20, out32);
+    }
     let e = d3_acct(addr20);
     let b = bufaddr(d3_ab);
     v3t_aget(e, b);
@@ -1107,6 +1117,9 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_exists(addr20);
     }
+    if d3_xe_p2_on() == 1 {
+        return d3g_exists(addr20);
+    }
     return v3t_aexists(d3_acct(addr20));
 }
 
@@ -1116,6 +1129,16 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_has_storage(addr20);
     }
+    if d3_xe_p2_on() == 1 {
+        return d3g_has_storage(addr20);
+    }
+    return d3_hasst1(addr20);
+}
+
+// bk_state_has_storage from the record table and the pending path (phase 1;
+// under phase 2, xe's hand-over of an account whose stored storage its fill
+// did not know: node/state_disk3_gw.tl d3g_cold_hasst).
+@span(addr20, 20) fn d3_hasst1(addr20: u64) -> u64 {
     let e = d3_acct(addr20);
     if v3t_aexists(e) == 0 {
         return 0;
@@ -1250,6 +1273,9 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_set_account(addr20, nonce, bal32, codehash32);
     }
+    if d3_xe_p2_on() == 1 {
+        return d3g_set_account(addr20, nonce, bal32, codehash32);
+    }
     if d3_need_block() == 1 {
         return IfRes.Unavailable;
     }
@@ -1264,6 +1290,9 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_sstore(addr20, slot32, val32);
+    }
+    if d3_xe_p2_on() == 1 {
+        return d3g_sstore(addr20, slot32, val32);
     }
     if d3_need_block() == 1 {
         return IfRes.Unavailable;
@@ -1315,6 +1344,16 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     if code_len > D3_CODE_CAP {
         return d3_die(96);
     }
+    if d3_xe_p2_on() == 1 {
+        // the bytes into the code cache the stager stages from, the hash
+        // into xe's tip
+        let ch2 = mpt_sl(bufaddr(d3_tmp), 512, 320, 32);
+        st_keccak256(code, code_len, ch2);
+        if code_len > 0 {
+            d3_cadd(v3t_own(D3Site.Setcode), ch2, code, code_len, 0);
+        }
+        return d3g_set_ch(addr20, ch2);
+    }
     let e = d3_acct(addr20);
     let ch = mpt_sl(bufaddr(d3_tmp), 512, 320, 32);
     if d3_code_same(e, code, code_len) == 1 {
@@ -1337,6 +1376,9 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_set_config_commitment(addr20, h32);
     }
+    if d3_xe_p2_on() == 1 {
+        return d3g_set_cc(addr20, h32);
+    }
     if d3_need_block() == 1 {
         return IfRes.Unavailable;
     }
@@ -1353,6 +1395,9 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_destroy(addr20);
     }
+    if d3_xe_p2_on() == 1 {
+        return d3g_destroy(addr20);
+    }
     if d3_need_block() == 1 {
         return IfRes.Unavailable;
     }
@@ -1368,12 +1413,18 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_checkpoint();
     }
+    if d3_xe_p2_on() == 1 {
+        return d3g_checkpoint();
+    }
     return v3t_checkpoint();
 }
 
 @refines(rs_revert, rk_check_all) fn state_revert(cp: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_revert(cp);
+    }
+    if d3_xe_p2_on() == 1 {
+        return d3g_revert(cp);
     }
     if d3_inblk == 0 {
         return IfRes.Unavailable;
@@ -1646,6 +1697,7 @@ fn d3_pre_ok(x: u64) -> u64 {
     if_shint = 0;
     // phase 2: the block's write-set range, xe's arenas the state
     if d3_xe_p2_on() == 1 {
+        d3g_begin(number);
         return d3_xe_p2_open(number);
     }
     let r = d3_begin(number, parent_root32_in);
