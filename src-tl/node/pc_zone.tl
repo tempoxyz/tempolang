@@ -67,13 +67,13 @@ const ZF_FUEL = 16777216;
 // The most entries the three lists hold together: each is a 32-byte word of
 // the input (they may share words), and an input of 8 MiB, past the 30M
 // transaction gas cap, holds 262,144 words, so 3 x 262,144 < ZC_MAXM.
-const ZC_MAXM = 1048576;
-const ZC_FLG = 33554432;                // 32 ZC_MAXM: the flags after the records
-const ZC_SCRN = 34603008;               // 33 ZC_MAXM: records and flags
+const ZC_MAXM = 1048576 - TL_WASM_TF * (1048576 - 32768);
+const ZC_FLG = 33554432 - TL_WASM_TF * (33554432 - 1048576);                // 32 ZC_MAXM: the flags after the records
+const ZC_SCRN = 34603008 - TL_WASM_TF * (34603008 - 1081344);               // 33 ZC_MAXM: records and flags
 // rpcUrl: at most the input's length (under 8 MiB, as above); its
 // from_utf8_lossy copy takes up to 3 bytes for each.
-const ZC_RPCAP = 8388608;
-const ZC_LZN = 25165888;                // 3 ZC_RPCAP + 64
+const ZC_RPCAP = 8388608 - TL_WASM_TF * (8388608 - 262144);
+const ZC_LZN = 25165888 - TL_WASM_TF * (25165888 - 786496);                // 3 ZC_RPCAP + 64
 const ZC_EVN = 8192;                    // event data / hashing buffer
 
 var zc_inited: u64;

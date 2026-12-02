@@ -1467,7 +1467,7 @@ fn main() -> u64 {
                 if tm_nw > 1 {
                     st_par_w = tm_nw;
                 }
-                st_load_done(imp_p_number);
+                st_load_done_par(imp_p_number);
                 st_par_w = 0;
                 let root = hk + 32;
                 state_root(root);

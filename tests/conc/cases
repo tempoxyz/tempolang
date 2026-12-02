@@ -625,3 +625,45 @@ v2e_pin_hole_adv v2e 5 pin 1 0 3 1
 # (d3x_r3_fork; released while the worker still reads it is unsafe by
 # construction)
 v2e_gen_reaped v2e_g 5 gen 0 2 1
+#
+# the finalize stage's floor and acknowledgment (src-tl/xe/xe_fin.tl xfs_,
+# src-tl/tests/mc_xfs.tl): B CAP LCAP SIZES PB RUNS TOUT READS. The filer
+# files B blocks into a record ring of CAP bytes and a summary ring of LCAP
+# (xfs_floor, xfs_file), the leader replays its notices (xfw_take,
+# xfs_take) and reads every record and summary its view holds between
+# takes. TOUT 0 throughout: the filer's wait for an acknowledgment is woken
+# by the take that stores it. Found and fixed: xfs_floor slept on a second
+# read of XFW_C_ACK after its check, so an acknowledgment stored in between
+# was slept through until the 1 ms timeout (and one that raised only
+# XFW_C_LACK left XFW_C_ACK as it was); it now sleeps on the
+# acknowledgments' count XFW_C_ASEQ, read before its check, which the
+# leader bumps after storing both (xfs_m_reread: the old wait, a deadlock
+# at one preemption)
+xfs_b8 xfs 4 8 512 512 0 2
+xfs_sizes xfs 4 8 512 512 1 2
+xfs_gap xfs 4 8 512 512 2 2
+# the summary ring (LCAP 512 under CAP 1024) or the record ring alone
+# raises the floors; two laps of each ring
+xfs_lfloor xfs 2 8 1024 512 1 1
+xfs_rfloor xfs 2 8 512 1024 2 1
+xfs_laps xfs 2 16 512 512 1 1
+# xfs_floor's fence after rs_evicted and xfs_file's before the notice
+# removed (tests/conc/xfs_nofence.files): under x86-TSO stores stay in
+# order, so neither is needed for these properties
+xfs_nofence xfs_nofence 2 8 512 512 0 1
+# planted (tests/conc/xfs_m_*.files): the wait as it was (on a second read
+# of XFW_C_ACK, which the take woke); xfs_take's wake removed; xfs_floor's
+# wait removed (READS 1: the leader's reads alone see the filer write over
+# a record its view still holds, a race at one preemption; with check 4
+# the bound itself, at once); xfs_take acknowledging without evicting its
+# view (check 3); the record's bound one word short and xfs_end ignoring a
+# wrap (check 4: a floor evicts whole records with a lead of XFS_G, so in
+# these rings neither reaches a byte the leader still reads)
+!deadlock xfs_m_reread xfs_m_reread 1 8 512 512 0 1
+!deadlock xfs_m_reread_l xfs_m_reread 1 8 1024 512 1 1
+!deadlock xfs_m_nowake xfs_m_nowake 1 8 512 512 0 1
+!race xfs_m_nowait xfs_m_nowait 1 8 512 512 0 1 0 0 1
+!assert xfs_m_nowait_bound xfs_m_nowait 1 8 512 512 0 1
+!assert xfs_m_noevict xfs_m_noevict 1 8 512 512 0 1
+!assert xfs_m_short xfs_m_short 1 8 512 512 0 1
+!assert xfs_m_nowrap xfs_m_nowrap 1 8 512 512 2 1

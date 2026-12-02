@@ -46,6 +46,7 @@
 const VRH_C_W = 136;       // spv's shared words (node/val_rpc.tl SPV_C_*): bw,
 const VRH_C_TK = 144;      // the ready records taken (type 1),
 const VRH_C_FIN = 152;     // the finalized tip's number (the stats line)
+const VRH_C_OCC = 160;     // the builder's live entries (mp_live: TL_MP_OCC_HOLD's count)
 
 // The hold's state (node/val_rpc.tl vr_hold_tick).
 var vr_k_hold: [u8; 16] = "TL_RPC_HOLD=";
@@ -60,6 +61,8 @@ var vrh_k_pend: [u8; 24] = "TL_RPC_HOLD_PEND=";
 var vrh_pn: u64;                   // TL_RPC_HOLD_PEND (0: the pool's caps)
 var vrh_hw: u64;                   // 1 while the waiting count holds
 var vrh_hb: u64;                   // 1 while the pool holds
+var vrh_ho: u64;                   // 1 while the builder's ring holds (TL_MP_OCC_HOLD, node/mempool.tl MP_OCC_LIM)
+var vrh_n_occ: u64;                // times the ring started a hold
 var vrh_n_back: u64;               // times the pool started a hold
 var vrh_bt: u64;                   // when (us)
 var vrh_back_us: u64;              // the pool's time held, before its current hold (us)

@@ -17,19 +17,6 @@
 var spv_ppid: u64;
 var spv_pid: u64;
 
-// Forks the mempool process: its pid here, the fork's -errno when it
-// failed. The child serves the RPC (it keeps that listener) and never
-// comes back: spv_child returns once the parent is gone (or exits through
-// spv_exit_group, or traps), and px_exit, the import workers' drain
-// (node/import.tl), is the exit it takes.
-fn spv_fork() -> u64 {
-    let pid = nd_fork();
-    if pid == 0 {
-        spv_child(imp_pdeath_cons(spv_ppid));
-        px_exit(0);
-    }
-    return pid;
-}
 var spv_m2: u64;
 var spv_sb: u64;              // a record's payload (mempool process)
 var spv_eh: u64;              // a state record's header
@@ -107,13 +94,38 @@ fn spv_nap(us: u64) -> u64 {
     return 0;
 }
 
+// Forks a process of the consensus process's, the one site for both: g 0
+// the mempool process (spv_child: it serves the RPC, so keeps that
+// listener), g 1 xe's general admission process (src-tl/xe/
+// xe_gadm_glue.tl spv_gchild, only under FW_XE). Its pid here, the fork's
+// -errno when it failed. The child never comes back: its loop returns once
+// the parent is gone (or it exits through spv_exit_group, or traps), and
+// px_exit, the import workers' drain (node/import.tl), is the exit it
+// takes.
+fn spv_fork(g: u64) -> u64 {
+    let pid = nd_fork();
+    if pid == 0 {
+        if FW_XE == 1 && g == 1 {
+            if spv_gp == SpvGp.Off {
+                spv_gchild(imp_pdeath_cons(spv_ppid));
+            }
+        } else {
+            spv_child(imp_pdeath_cons(spv_ppid));
+        }
+        px_exit(0);
+    }
+    return pid;
+}
+
 // node_start, before the recovery workers start: 1 when the mempool
 // process runs.
 fn spv_start() -> u64 {
     // xe's intake (STATE_FILES=xe, TL_XE_SRC=1) owns the
     // mempool role whatever TL_SPLITVAL says: no mempool process (nothing
     // mirrors the state), the front workers forked from this process,
-    // which admits (src-tl/xe/xe_in.tl xin_start)
+    // which admits (src-tl/xe/xe_in.tl xin_start); with TL_XE_GADM=1 a
+    // process of its own admits what they send today's path
+    // (src-tl/xe/xe_gadm_glue.tl spv_gstart)
     if FW_XE == 1 {
         if xin_want() == 1 {
             let r = xin_start();
@@ -122,6 +134,8 @@ fn spv_start() -> u64 {
             // (src-tl/xe/xe_in.tl xin_listen); here, after xin_start's forks,
             // so the pool's pages stay this process's own
             pl_init();
+            // TL_XE_GADM=1: today's path admitted in a process of its own
+            spv_gstart();
             return r;
         }
     }
@@ -154,7 +168,7 @@ fn spv_start() -> u64 {
     flush();
     na_eflush();
     spv_ppid = nd_getpid();
-    let pid = spv_fork();
+    let pid = spv_fork(0);
     if pid > 18446744073709547520 {
         vr_fr_n = rfr_start(vr_fr_k);
         return 0;
@@ -403,6 +417,12 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
         spv_take_block(spv_sbp());
         return 0;
     }
+    if FW_XE == 1 {
+        if op == 7 {
+            spv_ghead(spv_sbp(), pn);
+            return 0;
+        }
+    }
     if spv_stale == SpvCopy.Stale {
         return 0;
     }
@@ -518,6 +538,13 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
     }
     vg_in_stats();
     vg_pool_stats();
+    // xe's general admission (src-tl/xe/xe_gadm_glue.tl): the RPC's pending
+    // reads it answered
+    if FW_XE == 1 {
+        if spv_gp == SpvGp.Admit {
+            spv_gline();
+        }
+    }
     if vrh_log == 1 {
         na_eputs(bufaddr(spv_m_clk), 16);
         na_enum(imp_now_ms());
