@@ -1202,8 +1202,9 @@ fn d3h_sync0() -> u64 {
     d3h_exp = p1;
     d3h_syncs = wadd(d3h_syncs, 1);
     d3h_ms = wadd(d3h_ms, wsub(d3h_now(), t0));
-    if d3_mib < 64 {
-        // tests' tiny budgets: a line at every sync
+    if d3_mib < 64 || (d3h_syncs & 63) == 0 {
+        // tests' tiny budgets: a line at every sync; real budgets: one every
+        // 64 syncs, so a run's log carries the syncs' running ms and count
         d3h_log(n);
     }
     return 0;
