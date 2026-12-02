@@ -779,7 +779,9 @@ flowchart LR
   write set, op 5) over its own copy of the state (forked copy on write), so pl_admit reads the finalized
   tip, as the consensus process's pl_admit did (its pl_exec settles to the committed head).
 - After the consensus process's RPC store files a finalized block (vt_committed, vr_anchor), it posts
-  that head (state op 7: number, slot, the record's offset and length, timestamp; spv_ghead_post). The
+  that head (state op 7: number, slot, the record's offset and length, timestamp; spv_ghead_post); with
+  the RPC store's filer process (TL_XE_FIN_W=1, xe_fin.tl) it posts each head once xfw_take filed its
+  record, so the process passes over every block, in order. The
   store's ring maps one file in both processes (node/rpc.tl rs_fback), so general admission reads the
   head's record in place (spv_ghead) for pl_admit's head facts (pl_head_env) and its pool's pass over the
   block (rpool_on_block); it files nothing in the store, which has one writer. Without the file

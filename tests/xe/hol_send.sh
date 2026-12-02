@@ -82,8 +82,11 @@ echo "hol_send: signed $NT hot, $NPG general and $NPH probe hot in $(( $(now_ms)
 
 # the warm-up
 h0=$(head_n)
-python3 -I "$D/hol_post.py" "$PORT" "$PFX.warm" /dev/null "$PFX.wans" "$FC" 1 32 1 || :
+python3 -I "$D/hol_post.py" "$PORT" "$PFX.warm" /dev/null "$PFX.wans" "$FC" 1 32 1 "$TMO" || :
 wa=$(grep -c '"result":"0x[0-9a-f]\{64\}"' "$PFX.wans" || :); end=$(( $(now_ms) + 60000 )); inc=0
+# every warm-up request answered and admitted (a connection that stops
+# leaves its rest "no answer" after HOL_TMO s)
+[ "$wa" = "$WARM" ] || err "warm-up: admitted $wa of $WARM, $(grep -c '"no answer"' "$PFX.wans" || :) not answered"
 while [ "$inc" -lt "$wa" ] && [ "$(now_ms)" -lt $end ] && alive; do
   sleep 0.5; hd=$(head_n || echo "$h0")
   [ "$hd" -le "$h0" ] || inc=$(hashes $((h0 + 1)) "$hd" | wc -l)
