@@ -600,19 +600,23 @@ fn xpm_kept(root: XpmNode) -> u64 {
 @insns(28454481574) @span(owner, 32, key, 32, out, 288) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> R3Sum {
     xpm_count(0, 1);
     xpm_gen_ok();
-    let cx = 0;
     let ca = R3Sum.Empty;
-    if d >= 1 && d <= 64 && xpm_cxon == 1 && r3_inline == 0 {
-        // from the copy: an inconsistency it met (xpm_cxbad) halts here
-        ca = xpm_cx_sum(st, owner, key, d, out);
-        cx = 1;
+    if d >= 1 && d <= 64 {
+        if xpm_cxon == 1 && r3_inline == 0 {
+            // from the copy: an inconsistency it met (xpm_cxbad) halts below
+            ca = xpm_cx_sum(st, owner, key, d, out);
+        } else {
+            ca = xpm_tr_sum(st, owner, key, d, out);
+        }
     }
     if d == 0 || d > 64 || xpm_cxbad != 0 {
         return R3Sum(xpm_bad());
     }
-    if cx == 1 {
-        return ca;
-    }
+    return ca;
+}
+
+// r3p_sum from the tries (1 <= d <= 64): the walk from the trie's root.
+@span(owner, 32, key, 32, out, 288) fn xpm_tr_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> R3Sum {
     let root = xpm_root(st, owner);
     xpm_unpack(key);
     let n = xpm_find(root, d);

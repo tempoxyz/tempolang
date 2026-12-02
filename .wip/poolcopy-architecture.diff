@@ -1,8 +1,8 @@
 diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
-index be53fc638..1d87e4cc1 100644
+index 09505ae33..bcf087c29 100644
 --- a/docs/ARCHITECTURE.md
 +++ b/docs/ARCHITECTURE.md
-@@ -4027,9 +4027,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
+@@ -4033,9 +4033,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
  | `src-tl/store/state.tl` | `st_shm_back` | mmap(2) MAP_PRIVATE   MAP_FIXED   MAP_NORESERVE of memfd fd over [at, at + len), the range st_shm_over mapped from it: the same pages, copy on write, so it stays mapped; close(2) of fd, madvise(2) MADV_HUGEPAGE (a hint) |
  | `src-tl/store/state.tl` | `st_shmap` | mmap(2) MAP_SHARED   MAP_ANONYMOUS of n bytes, shared with forked workers: n bytes mapped, or 0 when the mapping fails (callers test it before use) |
  | `src-tl/store/state.tl` | `st_unmap` | munmap(2) of the n bytes at p that st_shmap mapped (callers drop p) |
