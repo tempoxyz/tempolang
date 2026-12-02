@@ -1,4 +1,3 @@
-import Tl0
 import Tl0.Parse
 import Tl0.Print
 import Tl0.Gen
