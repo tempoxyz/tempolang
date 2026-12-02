@@ -215,6 +215,10 @@ var t0_cr_b0: [u64; T0_CR_CAP];
 var t0_cr_b1: [u64; T0_CR_CAP];
 var t0_cr_fx: [u64; T0_CR_CAP];
 var t0_cr_f: [u64; T0_CR_CAP];
+// The function (its fl_ index, il_cur) each noted block is in, and each
+// kept one's: tl0c_syms names a kept block's cold code by it under TL_FATAL.
+var t0_cr_s: [u64; T0_CR_CAP];
+var t0_cv_s: [u64; T0_CR_CAP];
 // t0_cold_move: the kept blocks in order, each one's offset in the cold
 // code (its jmp back after it) and the bytes of the kept blocks before it
 // (its offset in t0_cold_b).
@@ -311,6 +315,7 @@ var t0_cold_pos: u64;
     t0_cr_b1[n] = b1;
     t0_cr_fx[n] = fx;
     t0_cr_f[n] = f;
+    t0_cr_s[n] = il_cur;
     t0_cr_n = n + 1;
     return 0;
 }
@@ -420,6 +425,7 @@ fn t0_cold_move() -> u64 {
             t0_cv_rm[k] = rm;
             t0_cv_fx[k] = fx;
             t0_cv_f[k] = f;
+            t0_cv_s[k] = t0_cr_s[i];
             rm = wadd(rm, wsub(b1, b0));
             last = b1;
             k = k + 1;
@@ -644,6 +650,12 @@ var t0_ilh: u64;              // pass 2: the guards are in the prologue
 var l_arena: u64;
 var l_mmap: u64;
 var l_argv: u64;
+// TL_FATAL=1 (tlc.tl tlc_fatal_entry): exit(code) calls l_fatal, which says
+// "fatal: code N at 0xS from 0xC" on fd 2 before it exits when code is not 0
+// (t0_fatal_rt); unset, exit is the bare syscall and the ELF is the same.
+var t0_fatal: u64;
+var l_fatal: u64;
+var l_fatal_g: u64;           // the same, ending in exit_group (231)
 
 // Locals in scope (symbol, frame displacement as an i32), newest last.
 var loc_sym: [u64; MAX_LOC];
@@ -8626,7 +8638,10 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
         if na != 1 {
             t0_fail(39);
         }
-        if n == S_EXIT {
+        if n == S_EXIT && t0_fatal != 0 {
+            // TL_FATAL: call l_fatal (rax = the code; it never returns)
+            asm_call(l_fatal);
+        } else if n == S_EXIT {
             // mov rdi, rax; mov eax, 60; syscall
             asm_mov_rdi_rax();
             asm_mov_imm(RAX, ASM_SYS_EXIT);
@@ -8939,7 +8954,19 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
         asm_pop_rsi();
         asm_pop_rdi();
         asm_pop_rax();
-        asm_syscall();
+        let xn = t0_fatal_nr(cs0);
+        if xn != 0 {
+            // TL_FATAL: syscall6(60 or 231, code, ..) is an exit too: mov
+            // rax, rdi; call l_fatal or l_fatal_g (rax = the code)
+            asm_b3(0x48, 0x89, 0xf8);
+            if xn == 231 {
+                asm_call(l_fatal_g);
+            } else {
+                asm_call(l_fatal);
+            }
+        } else {
+            asm_syscall();
+        }
     } else if kind == 7 {
         if na != 1 {
             t0_fail(39);
@@ -10820,6 +10847,90 @@ fn gen_func_body(i: u64) -> u64 {
     return 0;
 }
 
+// TL_FATAL's exit routine (l_fatal), called with rax = exit's code, so
+// [rsp] is the exit site S and [rbp + 8] the return address C of the
+// function that holds it (every function's prologue is push rbp; mov rbp,
+// rsp): rt_fatal's or a halt helper's caller. A code of 0 exits at once;
+// any other writes "fatal: code N at 0xS from 0xC\n" (N in decimal, S and
+// C in 16 hex digits) from a 136-byte buffer on the stack with one write(2)
+// to fd 2, then exits with the code: no allocation, no data. S and C are
+// the ELF's own addresses, the ones tlc build0 syms lists (scripts/fatal-
+// sym.sh names them). The bytes are GNU as's for this, in order:
+//   mov rdi, rax; test rax, rax; je exit; mov r8, [rsp]; mov r9, [rbp+8]
+//   sub rsp, 136; mov [rsp+128], rdi; mov rsi, rsp
+//   "fatal: code " (movabs rcx; mov [rsi], rcx; mov dword [rsi+8]; add rsi, 12)
+//   the code's decimal digits, written backwards below rsp+128, then copied
+//   " at 0x" (mov dword [rsi]; mov word [rsi+4]; add rsi, 6); mov rax, r8; call hex
+//   " from 0x" (movabs rcx; mov [rsi], rcx; add rsi, 8); mov rax, r9; call hex
+//   mov byte [rsi], 10; inc rsi; rdx = rsi - rsp; rsi = rsp; edi = 2; eax = 1; syscall
+//   mov rdi, [rsp+128]; exit: mov eax, 60; syscall
+//   hex: 16 times rol rax, 4, the low nibble as 0-9a-f at [rsi++]; ret
+@total fn t0_fatal_rt() -> u64 {
+    asm_bind(l_fatal);
+    t0_fatal_code(60);
+    // l_fatal_g: a raw syscall6(231, code, ..) (exit_group), the same
+    // routine but for its last syscall's number
+    asm_bind(l_fatal_g);
+    t0_fatal_code(231);
+    return 0;
+}
+
+// The routine's bytes, its exit syscall nr (60 or 231).
+@total fn t0_fatal_code(nr: u64) -> u64 {
+    asm_u64(0x840fc08548c78948);
+    asm_u64(0x24048b4c000000bc);
+    asm_u64(0x88ec8148084d8b4c);
+    asm_u64(0x8024bc8948000000);
+    asm_u64(0xb948e68948000000);
+    asm_u64(0x63203a6c61746166);
+    asm_u64(0x646f0846c70e8948);
+    asm_u64(0x89480cc683482065);
+    asm_u64(0x000080249c8d4cf8);
+    asm_u64(0x00000ab9da894d00);
+    asm_u64(0xc280f1f748d23100);
+    asm_u64(0x48128841caff4930);
+    asm_u64(0x88128a41ed75c085);
+    asm_u64(0x4dc2ff49c6ff4816);
+    asm_u64(0x612006c7f072da39);
+    asm_u64(0x78300446c7662074);
+    asm_u64(0xe8c0894c06c68348);
+    asm_u64(0x6620b94800000043);
+    asm_u64(0x89487830206d6f72);
+    asm_u64(0xc8894c08c683480e);
+    asm_u64(0x0a06c60000002ae8);
+    asm_u64(0x2948f28948c6ff48);
+    asm_u64(0x000002bfe68948e2);
+    asm_u64(0x050f00000001b800);
+    asm_u64(0x0000008024bc8b48);
+    if nr == 231 {
+        asm_u64(0xb9050f000000e7b8);
+    } else {
+        asm_u64(0xb9050f0000003cb8);
+    }
+    asm_u64(0x04c0c14800000010);
+    asm_u64(0x0afa830fe283c289);
+    asm_u64(0x30c28327c2830372);
+    asm_u64(0x75c9ffc6ff481688);
+    asm_b2(0xe3, 0xc3);
+    return 0;
+}
+
+// Under TL_FATAL, the exit syscall (60 or 231) a syscall6 whose first
+// argument, at token t, is that literal number makes, else 0.
+@total fn t0_fatal_nr(t: u64) -> u64 {
+    if t0_fatal == 0 || t >= MAX_TOK - 1 {
+        return 0;
+    }
+    if tok_kind[t] != TK_NUM || tok_kind[t + 1] != TK_P || tok_val[t + 1] != P_COMMA {
+        return 0;
+    }
+    let v = tok_val[t];
+    if v == 60 || v == 231 {
+        return v;
+    }
+    return 0;
+}
+
 // The shared routines the intrinsics call (Gen::runtime): mmap,
 // arena_alloc and argv.
 @total fn gen_runtime() -> u64 {
@@ -10959,6 +11070,10 @@ fn gen_program() -> u64 {
     l_arena = asm_label();
     l_mmap = asm_label();
     l_argv = asm_label();
+    if t0_fatal != 0 {
+        l_fatal = asm_label();
+        l_fatal_g = asm_label();
+    }
     ts_l_chk = asm_label();
     ts_l_fast = asm_label();
     ts_l_arena = asm_label();
@@ -11006,6 +11121,9 @@ fn gen_program() -> u64 {
     }
     if rt_used {
         gen_runtime();
+    }
+    if t0_fatal != 0 {
+        t0_fatal_rt();
     }
     ts_runtime(raw);
     if raw != 0 {

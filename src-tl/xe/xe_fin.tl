@@ -716,7 +716,7 @@ fn xfw_alive() -> u64 {
     if xfw_pid == 0 {
         return 0;
     }
-    if xfw_bad == XfwRec.Bad || xo_wait4(xfw_pid, 1) == xfw_pid {
+    if xfw_bad == XfwRec.Bad || xo_wait4(xfw_pid, 1, RT_CH_XE_FIN) == xfw_pid {
         na_eputs(bufaddr(xfw_m_dead), 37);
         na_enum(xo_wstat);
         na_eput(10);

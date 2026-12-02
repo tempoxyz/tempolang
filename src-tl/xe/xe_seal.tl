@@ -1720,7 +1720,7 @@ fn xsl_hpost(n: u64) -> u64 {
         }
         if it > 64 {
             xo_wait(sh + XSL_S_DONE, d, 10000000);
-            if it % 64 == 0 && xo_wait4(xsl_hpid, 1) == xsl_hpid {
+            if it % 64 == 0 && xo_wait4(xsl_hpid, 1, RT_CH_XE_SEAL) == xsl_hpid {
                 xsl_sh = 0;
                 xsl_hpid = 0;
                 return XSL_E_HELPER;

@@ -3462,7 +3462,9 @@ fn pr_dk_dead() -> u64 {
         return 1;
     }
     if pr_dk_gone == 0 && pr_dk_pid != 0 && load64(d + 24) == 0 {
-        if syscall6(61, pr_dk_pid, bufaddr(pr_fx_wst), 1, 0, 0, 0) == pr_dk_pid {
+        let g = syscall6(61, pr_dk_pid, bufaddr(pr_fx_wst), 1, 0, 0, 0);
+        rt_child(RT_CH_SEALER, pr_dk_pid, g, load64(bufaddr(pr_fx_wst)) & 4294967295);
+        if g == pr_dk_pid {
             pr_dk_gone = 1;
         }
     }
@@ -3904,7 +3906,9 @@ fn pr_fx_reap(st: u64) -> u64 {
     if i == 0 || i >= PR_FX_Z {
         return 0;
     }
-    if syscall6(61, pr_fx_pid[i], bufaddr(pr_fx_wst), 1, 0, 0, 0) != 0 {
+    let g = syscall6(61, pr_fx_pid[i], bufaddr(pr_fx_wst), 1, 0, 0, 0);
+    rt_child(RT_CH_BUILD, pr_fx_pid[i], g, load64(bufaddr(pr_fx_wst)) & 4294967295);
+    if g != 0 {
         return 1;
     }
     return 0;

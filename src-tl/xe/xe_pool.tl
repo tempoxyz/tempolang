@@ -363,7 +363,7 @@ fn xh_alive(slp: u64, sv: u64) -> u64 {
         return 0;
     }
     let pid = xh_pids[sv - 1];
-    if pid != 0 && xo_wait4(pid, 1) == pid {
+    if pid != 0 && xo_wait4(pid, 1, RT_CH_XE_POOL) == pid {
         exit(XH_HALT);
     }
     return 0;

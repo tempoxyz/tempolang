@@ -263,6 +263,7 @@ world state_disk3_hot_os { spawn: d3h_nice, d3h_wait; }
         r = syscall6(61, pid, bufaddr(d3h_wst), nohang, 0, 0, 0);
         t = t + 1;
     }
+    rt_child(RT_CH_D3_HOT, pid, r, load64(bufaddr(d3h_wst)) & 4294967295);
     return r;
 }
 

@@ -3,6 +3,12 @@
 # Inputs (env): CRYPTO_DIR, STORE_DIR, EXEC_DIR, PC_FILES, STATE_FILES,
 # HANDLER_FILES, FIN (1: also sets FINS, the finalization-certificate
 # files). Needs tl0 with the 16 GiB arena.
+# Every node build names its fatal exits (tlc.tl tlc_fatal_entry, gen.tl
+# t0_fatal_rt): exit(N) with N != 0 says "fatal: code N at 0xS from 0xC" on
+# stderr first, and scripts/fatal-sym.sh names S and C from the build's
+# .syms (TL_SYMS=1). TL_FATAL=0 builds the bare exit.
+TL_FATAL=${TL_FATAL-1}
+export TL_FATAL
 C=${CRYPTO_DIR:-$S/crypto}
 T=${STORE_DIR:-$S/store}
 # BLS12-381 MinSig files, in link order, for FIN=1 (see the end).

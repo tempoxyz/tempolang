@@ -8305,6 +8305,7 @@ var r3_sprem: u64;           // 1: plan over workers another process forks (test
             if g == pid {
                 let st = r3s_wstatus();
                 if st != 0 {
+                    rt_child(RT_CH_R3, pid, g, st);
                     r3_rf_n = wadd(r3_rf_n, 1);
                     r3_rf_pid = pid;
                     r3_rf_st = st;
@@ -8342,7 +8343,9 @@ var r3_rf_st: u64;         // its wait status (exit code << 8, or the signal)
         return 1;
     }
     if r3_remote == R3Kids.Own {
-        if r3s_reap(r3_pid[w], 1) != 0 {
+        let g = r3s_reap(r3_pid[w], 1);
+        if g != 0 {
+            rt_child(RT_CH_R3, r3_pid[w], g, r3s_wstatus());
             return 1;
         }
         return 0;

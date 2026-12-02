@@ -2451,7 +2451,7 @@ fn xin_lalive() -> u64 {
     if xin_apid == 0 {
         return 0;
     }
-    if xo_wait4(xin_apid, 1) == xin_apid {
+    if xo_wait4(xin_apid, 1, RT_CH_XE_INTAKE) == xin_apid {
         na_eputs(bufaddr(xin_m_dead), 41);
         na_enum(xo_wstat);
         na_eput(10);

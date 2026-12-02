@@ -84,6 +84,7 @@ fn tl0c_syms() -> u64 {
     }
     if t0_cold_pos != 0 {
         t0_sym_line(t0_cold_pos, SYM_CAP + 1);
+        t0_sym_cold();
     }
     t0_sym_budgets();
     flush();
@@ -171,9 +172,43 @@ fn tl0c_sums() -> u64 {
     return 0;
 }
 
+// Under TL_FATAL (gen.tl t0_fatal), a line for each block t0_cold_move
+// moved, at its cold code, named for the function it came from with
+// ".cold" after it: an exit site or a halt helper's return address there
+// (an if whose block always exits is cold) then names its function, where
+// "_cold" alone would not. Without TL_FATAL the syms are as before.
+fn t0_sym_cold() -> u64 {
+    if t0_fatal == 0 {
+        return 0;
+    }
+    let j = 0;
+    while j < t0_cv_n && j < T0_CR_CAP fuel T0_CR_CAP {
+        let i = t0_cv_s[j];
+        if i >= MAX_FN {
+            fail_at(1, 0);
+        }
+        let s = fl_sym[i];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        let co = t0_cv_co[j];
+        if t0_cold_pos > ASM_CAP || co > ASM_CAP {
+            fail_at(1, 0);
+        }
+        t0_sym_text(t0_cold_pos + co, s + 1, 1);
+        j = j + 1;
+    }
+    return 0;
+}
+
 // One line of tl0c_syms: pos is asm_label_pos (offset + 1, 0 for the
 // entry), s is the symbol + 1 (0 for "_start").
 fn t0_sym_line(pos: u64, s: u64) -> u64 {
+    return t0_sym_text(pos, s, 0);
+}
+
+// t0_sym_line's text, with ".cold" after the name when cold is 1.
+fn t0_sym_text(pos: u64, s: u64, cold: u64) -> u64 {
     let a = ELF_TEXT_BASE + ELF_HDR;
     if pos > 0 {
         a = a + pos - 1;
@@ -224,6 +259,13 @@ fn t0_sym_line(pos: u64, s: u64) -> u64 {
             }
             put(sym_pool[q]);
             k = k + 1;
+        }
+        if cold == 1 {
+            put('.');
+            put('c');
+            put('o');
+            put('l');
+            put('d');
         }
     }
     put(10);

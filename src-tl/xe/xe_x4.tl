@@ -350,7 +350,7 @@ fn x4_wait(q: u64) -> u64 {
         // a short spin of loads, then futex sleeps of at most 2 ms
         if it > 256 {
             xo_wait(mem_sl(sh, X4_SHB, X4_C_DONE, 8), d, 2000000);
-            if it % 64 == 0 && xo_wait4(x4_pid, 1) == x4_pid {
+            if it % 64 == 0 && xo_wait4(x4_pid, 1, RT_CH_XE_X4) == x4_pid {
                 exit(X4_HALT);
             }
         }

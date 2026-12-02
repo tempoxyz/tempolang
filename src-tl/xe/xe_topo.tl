@@ -976,7 +976,7 @@ var xn_pid: [u64; XN_RMAX];
 @total fn xn_park(r: u64, c: XnLive) -> u64 { xn_pid[r % XN_RMAX] = c; xn_opid = xo_getpid(); return 0; }
 @total fn xn_unpark(r: u64) -> XnLive { let c = xn_pid[r % XN_RMAX]; xn_pid[r % XN_RMAX] = 0; return c; }
 @total fn xn_reaped(c: XnLive) -> u64 { return 0; }
-@total fn xn_kill(c: XnLive) -> u64 { let p = c | 0; xo_kill(p, 9); xo_wait4(p, 0); return 0; }
+@total fn xn_kill(c: XnLive) -> u64 { let p = c | 0; xo_kill(p, 9); xo_wait4(p, 0, RT_CH_NONE); return 0; }
 @total fn xn_not_ours(c: XnLive) -> u64 { return 0; }
 
 // The drain: every exit of the supervisor's code, and of each role (whose
@@ -1161,7 +1161,7 @@ fn xn_supervise(deadline_ns: u64) -> u64 {
                 xo_wake(xn_wp(XN_C_GO), 2147483647);
             }
         }
-        let p = xo_wait4(18446744073709551615, 1);
+        let p = xo_wait4(18446744073709551615, 1, RT_CH_NONE);
         if sk_bad(p) == 1 {
             // no child left
             return 0;

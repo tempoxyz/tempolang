@@ -828,7 +828,7 @@ fn xu_wrong(c: u64) -> u64 {
     if sk_bad(pid) == 1 {
         return 255;
     }
-    xo_wait4(pid, 0);
+    xo_wait4(pid, 0, RT_CH_NONE);
     return xu_st();
 }
 
@@ -1146,7 +1146,7 @@ fn xu_part(kill: u64) -> u64 {
     if sk_bad(pid) == 1 {
         return 255;
     }
-    xo_wait4(pid, 0);
+    xo_wait4(pid, 0, RT_CH_NONE);
     return xu_st();
 }
 

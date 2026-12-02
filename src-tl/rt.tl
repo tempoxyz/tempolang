@@ -25,7 +25,7 @@ var rt_pfd: [u8; 8];
 // The determinism world (tl0c/det.tl): stdout, stdin and the wait for a
 // stdio descriptor are the OS's, so deterministic code reaches them only
 // through these seams (a simulation world defines the same functions).
-world rt { out: flush, rt_retry; env: read_all; }
+world rt { out: flush, rt_retry, rt_child; env: read_all; }
 @total fn rt_retry(r: u64, fd: u64, events: u64) -> u64 {
     if r == wsub(0, 4) {
         return 1;
@@ -184,6 +184,91 @@ fn read_all() -> u64 {
 // rt_mmap bumps the arena and rt_call2 traps (no syscalls, no generated code).
 @halts("halt primitive: stops the process") fn rt_fatal(code: u64) -> ! {
     exit(code);
+    return 0;
+}
+
+// ---- a reaped child's report ----
+// A parent that reaps a child it forked (wait4) hands rt_child the role,
+// the pid, wait4's result and the wait status: when the result is that pid
+// and the status is not 0 it writes "child <role> pid P exited code N" or
+// "child <role> pid P killed by signal S" to fd 2, one write(2) from the
+// fixed buffer rt_ch_b; else nothing. role is a RT_CH_* (an offset into
+// rt_ch_t); RT_CH_NONE (a kill the caller sent, or a test) says nothing.
+const RT_CH_NONE = 0;
+const RT_CH_R3 = 46;
+const RT_CH_BUILD = 49;
+const RT_CH_STAGER = 55;
+const RT_CH_XE_FIN = 62;
+const RT_CH_XE_INTAKE = 69;
+const RT_CH_XE_POOL = 79;
+const RT_CH_XE_SEAL = 87;
+const RT_CH_XE_X4 = 95;
+const RT_CH_IMPORT = 101;
+const RT_CH_SEALER = 108;
+const RT_CH_D3_BUILD = 115;
+const RT_CH_D3_HOT = 124;
+const RT_CH_XE_TOPO = 131;
+var rt_ch_b: [u8; 128];
+var rt_ch_t: [u8; 144] = "child \0 pid \0 exited code \0 killed by signal \0r3\0build\0stager\0xe-fin\0xe-intake\0xe-pool\0xe-seal\0xe-x4\0import\0sealer\0d3-build\0d3-hot\0xe-topo\0";
+
+// The word at rt_ch_t[o..] (to its 0) into rt_ch_b at i: the end.
+@total fn rt_ch_s(i: u64, o: u64) -> u64 {
+    let k = i;
+    let j = o;
+    while j < 144 && k < 120 fuel 144 {
+        let c = rt_ch_t[j];
+        if c == 0 {
+            break;
+        }
+        rt_ch_b[k] = c;
+        k = k + 1;
+        j = j + 1;
+    }
+    return k;
+}
+
+// v in decimal into rt_ch_b at i: the end.
+@total fn rt_ch_n(i: u64, v: u64) -> u64 {
+    let d = 1;
+    let x = v / 10;
+    while x != 0 && d < 20 fuel 20 {
+        d = d + 1;
+        x = x / 10;
+    }
+    if i > 100 || d > 20 {
+        return i;
+    }
+    let k = d;
+    let y = v;
+    while k > 0 fuel 20 {
+        k = k - 1;
+        rt_ch_b[i + k] = '0' + y % 10;
+        y = y / 10;
+    }
+    return i + d;
+}
+
+@total fn rt_child(role: u64, pid: u64, r: u64, st: u64) -> u64 {
+    if role == RT_CH_NONE || pid == 0 || r != pid || (st & 65535) == 0 {
+        return 0;
+    }
+    let i = rt_ch_s(0, 0);
+    i = rt_ch_s(i, role);
+    i = rt_ch_s(i, 7);
+    i = rt_ch_n(i, pid);
+    let sig = st & 127;
+    if sig == 0 {
+        i = rt_ch_s(i, 13);
+        i = rt_ch_n(i, (st >> 8) & 255);
+    } else {
+        i = rt_ch_s(i, 27);
+        i = rt_ch_n(i, sig);
+    }
+    if i > 126 {
+        i = 126;
+    }
+    rt_ch_b[i] = 10;
+    write(2, rt_ch_b, 0, i + 1);
     return 0;
 }
 

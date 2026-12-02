@@ -2533,6 +2533,64 @@ and the walk does not prune a branch its own facts rule out, so a halt
 behind a guard a `@pre` already decides still counts; such a guard is
 dropped instead (src-tl/prover.tl's row helpers).
 
+#### Fatal exits name themselves
+
+A node build's exit with a code other than 0 says so on stderr before the
+process goes, so a node that stops is never silent:
+
+    fatal: code 99 at 0x00000000004e1f2a from 0x0000000000aa9c41
+
+- `tlc build0` with `TL_FATAL=1` in its environment (tlc.tl
+  `tlc_fatal_entry`) compiles every `exit(code)` as a call of one runtime
+  routine, gen.tl `t0_fatal_rt`, instead of the bare syscall. The routine
+  exits at once on 0; on any other code it writes the line above from a
+  136-byte buffer on its own stack with one `write(2)` to fd 2, then exits
+  with the code: no allocation, no data, no new halt site (the halt sites
+  are the same `exit` calls). `S` (after "at") is the exit site, `C`
+  (after "from") the return address of the function that holds it
+  (`[rbp + 8]`: every function's prologue is `push rbp; mov rbp, rsp`), so
+  for `rt_fatal` and the halt helpers (`pf_halt`, `v2_halt`, `r3_halt`,
+  `d3_die`, `xq_die`, `xsl_halt`, ...) `C` is the caller's call site, and
+  for a direct `exit` in node, store or xe code `S` is the site itself.
+  Unset (or `TL_FATAL=0`) the ELF is byte for byte the one before;
+  scripts/bootstrap.sh unsets it, so the compiler is unchanged by it.
+- src-tl/node/sources.sh sets `TL_FATAL=1` (unless the environment says
+  `TL_FATAL=0`), so every node build that reads it (the validator, full,
+  xe and disk3, the follower, the node test builds) names its exits.
+  scripts/test.sh's driver builds do not, so the driver goldens are as
+  before. A raw exit whose number is a literal, `syscall6(60, code, ..)` or
+  `syscall6(231, code, ..)` (`vpx_exit`, `spv_exit_group`, the forked
+  children's exits in store/v2_root.tl, v2_wal_file.tl, state_disk3_hot.tl,
+  net/bstore.tl and net/peers.tl), calls the same routine (`l_fatal_g` ends
+  in exit_group); one whose number is computed (`SYS_EXIT`) is left as it is.
+- `S` and `C` are the ELF's own addresses (the text is at a fixed address,
+  no PIE), the ones `tlc build0 syms` lists: with `TL_SYMS=1`
+  (scripts/node-devnet/build-validator.sh's `O.syms`, the bundle's
+  `OUT.syms` from scripts/harness/pack.sh) `scripts/fatal-sym.sh BIN.syms
+  LOG` prints each fatal line with `(fn+0xoff, from fn+0xoff)` after it.
+  An `if` whose block always exits is cold code moved past the program's
+  end (TL_COLD), where "_cold" alone would name nothing: under
+  `TL_FATAL=1` the syms add one `fn.cold` line per moved block (compile.tl
+  `t0_sym_cold`), so a site there names its function.
+- A parent names a child that failed: src-tl/rt.tl `rt_child(role, pid, r,
+  st)` takes wait4's result and status and, when the result is that pid
+  and the status is not 0, writes `child <role> pid P exited code N` or
+  `child <role> pid P killed by signal S` to fd 2 (one `write(2)` from the
+  fixed 128-byte `rt_ch_b`; a seam of rt.tl's determinism world). The
+  reaps that call it: r3's workers (store/r3.tl `r3_reap_forked`,
+  `r3_wdead`: role r3), disk3's build child (node/state_disk3_fx.tl:
+  d3-build) and builder (node/state_disk3_hot.tl `d3h_wait`: d3-hot), the
+  propose build children and the sealer (node/propose.tl: build, sealer),
+  the parallel import's workers (node/import.tl: import) and xe's
+  processes through `xo_wait4(pid, nohang, role)` (xe/xe_sys.tl: stager,
+  xe-fin, xe-intake, xe-pool, xe-seal, xe-x4). A reap after a kill the
+  parent sent (`px_kill`, `pr_fx_end`, `xn_kill`, r3's stop) passes
+  `RT_CH_NONE` or does not call it: a SIGKILL it sent is not news.
+- tests/node/fatal/run.sh (GROUP=node): `rt_fatal(77)` says its line and
+  exits 77, scripts/fatal-sym.sh names both addresses, the `TL_FATAL=0`
+  build is the default ELF and silent, a child that exits 7 and one
+  SIGKILLed are named by the parent, and `exit(0)` says nothing.
+
 #### Region facts and inference
 
 Raw memory sites (load64, store64, load8, store8) were never provable, so
