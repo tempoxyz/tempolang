@@ -15,10 +15,12 @@
 #  - without NEG, no verdict refused (no PV line with ok=0);
 #  - NEG=1 (multi.sh's faulty leader: slot 3's first hot block carries a
 #    wrong state root, TL_XE_CANARY=1, a validator that never builds under
-#    a verify): with MODE 2 each of the other three built its next block on
-#    that block, refused the block when its root compared unequal and
-#    dropped what it built (a PV line go=1 ok=0 nt=0), and the chain checks
-#    hold without the block.
+#    a verify): with MODE 2 each of the other three refused the block (XV
+#    code 27) and the chain checks hold without it (one digest per height,
+#    no fork); at least one of them built its next block on it, refused it
+#    when its root compared unequal and dropped what it built (a PV line
+#    go=1 ok=0 nt=0), and the others, not yet ready when it arrived, took
+#    the normal verify path (the per-validator path is logged).
 # usage: bash tests/xe/pipe_verify.sh   env: MODE (1), VERIFY (multi.sh's,
 #        default 1), NEG, VAL, VALC, REF (multi.sh's: built when unset), W
 #        (work dir, kept with KEEP=1 or on failure)
@@ -54,10 +56,24 @@ echo "xe_pv: PV lines: $ngo built under the root;$line refused $nbad"
   bad "built under a verify $built, proposed $used, validators proposing more than they built $over"
 if [ "$NEG" = 1 ]; then
   if [ "$MODE" = 2 ]; then
-    nv=0
-    for f in "$W"/net/o?; do grep -q '^PV .* go=1 ok=0 nt=0 ' "$f" && nv=$((nv + 1)); done
-    [ "$nv" = 3 ] && ok "the faulty block refused after a build on it by the other three, each dropping what it built ($nref PV lines go=1 ok=0 nt=0)" ||
-      bad "the faulty block refused after a build on it on $nv of 3 validators ($nref PV lines go=1 ok=0 nt=0)"
+    # Safety, strict: each of the other three refused the block (xe's XV
+    # code 27, the same refusal on every path; multi.sh above also holds the
+    # same chain, so no fork). The build path is timing-dependent: a validator
+    # not yet ready when the block arrives takes the normal verify, so either
+    # path is accepted per validator, logged, and at least one must have built
+    # under the verify (a PV line go=1 ok=0 nt=0), so the pipelined path ran.
+    nv=0; nr=0; paths=""
+    for f in "$W"/net/o?; do
+      i=$(basename "$f"); i=${i#o}
+      [ "$i" != "${NEG_SLOT:-3}" ] || continue
+      if grep -q '^XV [0-9]* refused code=27 hot=[1-9]' "$f"; then nr=$((nr + 1)); else paths="$paths o$i:not-refused"; continue; fi
+      if grep -q '^PV .* go=1 ok=0 nt=0 ' "$f"; then nv=$((nv + 1)); paths="$paths o$i:built-under-verify"; else paths="$paths o$i:normal-verify"; fi
+    done
+    echo "xe_pv: faulty block, per validator:$paths"
+    [ "$nr" = 3 ] && ok "the faulty block refused by the other three (XV code 27), $nv of them after a build on it ($nref PV lines go=1 ok=0 nt=0;$paths)" ||
+      bad "the faulty block refused on $nr of 3 validators (XV code 27;$paths)"
+    [ "$nv" -ge 1 ] && ok "the pipelined path ran on the faulty block ($nv validators built under its verify)" ||
+      bad "no validator built under the faulty block's verify (PV go=1 ok=0 nt=0; $paths)"
   fi
 else
   [ "$nbad" = 0 ] && ok "no verdict refused under a build (no PV line with ok=0)" || bad "$nbad PV lines with ok=0"
