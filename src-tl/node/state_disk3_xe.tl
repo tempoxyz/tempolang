@@ -1532,7 +1532,7 @@ fn d3_xe_idle() -> u64 {
 // roots); else the restart waits for the next idle (counted). The workers'
 // sizes are as of their last close, so none since the last restart: none.
 fn d3e_xrs() -> u64 {
-    if d3x_on != D3xRole.Leader || d3s_up != 1 || d3s_bn == d3e_xrbn || d3s_over() == 0 {
+    if d3x_on != D3xRole.Leader || d3s_up != 1 || d3s_bn == d3e_xrbn || d3s_pv_rs() == 0 {
         return 0;
     }
     let ok = 1;

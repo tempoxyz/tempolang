@@ -210,15 +210,21 @@ var d3s_k_prov: [u8; 16] = "TL_D3_R3_PROV=";
 //     90; 0: never). Else at the first restart past the budget, as 5.
 //   - 5 (Restart): at the first restart past the budget only
 //     (d3s_xrestart): the new workers fork at 0.
+//   - 6 (Rate, by restart): 4's triggers, but the move is a restart at the
+//     next restart point (d3s_pv_due): 4 moved in place keeps the leaves
+//     mode 3 inserted (~1.7 GiB of a 4 GiB pool 25 s in, bloat10gf), so its
+//     pool reached the restart past the budget ~170 blocks before 0's.
 // The mode changes how the provider answers, never what it answers (every
 // answer is its worker's view's), so roots are the same either way. One
 // line when it moves: "state_disk3: r3 provider auto -> 0 at block N
 // (reveals|footprint|restart)".
 machine D3sPauto {
-    Off, Rate, Restart, Moved;
-    Off -> Rate | Restart;
+    Off, Rate, Restart, Moved, RateRs, Due;
+    Off -> Rate | Restart | RateRs;
     Rate -> Moved;
     Restart -> Moved;
+    RateRs -> Due | Moved;
+    Due -> Moved;
     * -> Off;
 }
 var d3s_pauto: D3sPauto;
@@ -516,6 +522,9 @@ fn d3s_start() -> u64 {
         pv = 3;
     } else if pv == 5 {
         d3s_pauto = D3sPauto.Restart;
+        pv = 3;
+    } else if pv == 6 {
+        d3s_pauto = D3sPauto.RateRs;
         pv = 3;
     }
     v3p_pmode = pv & 3;
@@ -1658,6 +1667,29 @@ fn d3s_over() -> u64 {
     return 0;
 }
 
+// A trigger of TL_D3_R3_PROV=4 or 6 fired after the close of block num (why
+// 1 the reveals, 2 a footprint): 4 moves the provider in place; 6 marks a
+// restart due instead, which the next restart point takes as it takes a
+// pool past its budget (d3s_pv_rs), so the workers that held mode 3's
+// inserted leaves stop and the new ones fork at 0 with an empty pool.
+fn d3s_pv_due(num: BlockNum, why: u64) -> u64 {
+    if d3s_pauto == D3sPauto.RateRs {
+        d3s_pauto = D3sPauto.Due;
+        return 0;
+    }
+    return d3s_pv_move(num, why, 1);
+}
+unitless d3s_pv_due.why "which trigger fired (1 reveals, 2 a footprint), passed on";
+
+// 1 when r3 should restart at a restart point: some worker past its budget
+// (d3s_over), or TL_D3_R3_PROV=6's move due (d3s_pv_due).
+fn d3s_pv_rs() -> u64 {
+    if d3s_pauto == D3sPauto.Due {
+        return 1;
+    }
+    return d3s_over();
+}
+
 // TL_D3_R3_PROV=4 and 5 (above): the window and r3's start counted afresh
 // (at the open and at every restart: new workers count from 0).
 fn d3s_pv_reset() -> u64 {
@@ -1728,11 +1760,11 @@ fn d3s_pv_foot() -> u64 {
 // so. The workers' counters are as of their last close.
 fn d3s_pv_close(num: BlockNum) -> u64 {
     d3s_pv_num = num;
-    if d3s_pauto != D3sPauto.Rate || d3s_up != 1 {
+    if (d3s_pauto != D3sPauto.Rate && d3s_pauto != D3sPauto.RateRs) || d3s_up != 1 {
         return 0;
     }
     if d3s_pv_foot() == 1 {
-        return d3s_pv_move(num, 2, 1);
+        return d3s_pv_due(num, 2);
     }
     let r = d3s_nw;
     if d3s_inl == 1 {
@@ -1763,7 +1795,7 @@ fn d3s_pv_close(num: BlockNum) -> u64 {
         return 0;
     }
     if d3s_pv_rv >= wmul(d3s_pvrv, d3s_pvn) {
-        return d3s_pv_move(num, 1, 1);
+        return d3s_pv_due(num, 1);
     }
     d3s_pv_nc = 0;
     d3s_pv_rv = 0;
@@ -1994,7 +2026,7 @@ fn d3s_post() -> R3Close {
     if d3x_on != D3xRole.Leader && d3s_inl == 0 && (dch == 1 || (d3s_epoch > 0 && d3s_fins >= d3s_epoch && (v2l_fcount() <= 8 || d3s_fins >= wmul(d3s_epoch, 2)))) {
         rs = 1;
     }
-    if d3x_on == D3xRole.Leader && d3s_inl == 0 && d3s_over() == 1 && d3s_xe_free() == 1 {
+    if d3x_on == D3xRole.Leader && d3s_inl == 0 && d3s_pv_rs() == 1 && d3s_xe_free() == 1 {
         rs = 2;
     }
     if d3p_blk != 0 && (rs != 0 || wsub(d3s_bn, d3p_bn) >= 32) {
