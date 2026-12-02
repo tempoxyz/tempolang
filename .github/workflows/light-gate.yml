@@ -98,3 +98,56 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}/6
         run: sh tests/bugrev/run.sh
+
+
+  # scripts/test.sh's store group (tests/store/run.sh: the v2/v3/r3 stores'
+  # checks and DSTs), in shards. SHARD is set in the run line, not in env, so
+  # test.sh's bugrev-shard reader (its first "SHARD: ...}}/n" line) still
+  # finds bugrev's count.
+  store:
+    name: store ${{ matrix.shard }}/4
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: store
+        run: GROUP=store SHARD=${{ matrix.shard }}/4 bash scripts/test.sh
+
+  # A fast subset of scripts/test.sh's xe group, one test a job: the xe
+  # engine's memory driver (tests/xe_mem), its footprints (xe_fp), early
+  # refusal under a full pool (xe_early) and the xe validator smoke test
+  # (xe_node, tests/xe/run.sh). The whole xe group runs nightly
+  # (xe-nightly.yml) and on the merge queue's trains.
+  xe:
+    name: xe ${{ matrix.only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        only: [tests/xe_mem, xe_fp, xe_early, xe_node]
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@ae362fbb5b5ff1100269c86935b781a09845144e # 2026-12-01T02-58-01Z-ae362fbb
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: xe
+        env:
+          GROUP: xe
+          ONLY: ${{ matrix.only }}
+        run: bash scripts/test.sh
