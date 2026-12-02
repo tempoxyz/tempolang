@@ -66,11 +66,18 @@ CASES = [
     {"name": "absent-optional-env", "env": {"RPC": "-", "MEMPOOL": "0"}},
     {"name": "preseed-share-status9", "preseed": True, "share": True,
      "env": {"RPC": "-", "MEMPOOL": "2"}, "status": 9},
-    {"name": "removed-new-follow", "status": 3, "env": {"RPC": "-"}},
-    {"name": "removed-new-exit", "status": 3, "env": {"RPC": "-", "ON_REMOVED": "exit"}},
-    {"name": "removed-existing", "removed": True, "env": {"RPC": "http://one,http://two"}},
-    {"name": "follow-overrides", "status": 3,
+    {"name": "removed-new-follow", "status": 106, "env": {"RPC": "-"}, "follows": True},
+    {"name": "removed-new-exit", "status": 106, "env": {"RPC": "-", "ON_REMOVED": "exit"}, "follows": False},
+    {"name": "removed-existing", "removed": True, "env": {"RPC": "http://one,http://two"}, "follows": True},
+    {"name": "follow-overrides", "status": 106, "follows": True,
      "env": {"RPC": "-", "TL_FOLLOW_BIN": "${ROOT}/custom follower"}},
+    # Exit 3, the old removal code, is a halt code too (sys.tl's on a file
+    # over its buffer: a genesis over 16 MiB halted the validator with it).
+    # Neither it nor any other nonzero exit may start a follower.
+    {"name": "halt3-no-follow", "status": 3, "env": {"RPC": "-"}, "follows": False},
+    {"name": "genesis-over-16mib-no-follow", "status": 3, "genesis_padding": 17 * 1024 * 1024,
+     "env": {"RPC": "-"}, "follows": False},
+    {"name": "fail1-no-follow", "status": 1, "env": {"RPC": "-"}, "follows": False},
     {"name": "helper-error", "helper_failure": True, "env": {"RPC": "-"}},
     {"name": "large-genesis-1450000", "genesis_padding": 1450000,
      "env": {"RPC": "-", "DEVP2P": "1"}},
@@ -478,11 +485,24 @@ def run(case, kind):
 
 
 failures = []
+def follows(result):
+    return any(e["kind"] == "follow" for e in result["events"])
+
+
 for case in CASES:
     shell = run(case, "shell")
     tl = run(case, "tl")
     if shell != tl:
         failures.append({"case": case["name"], "shell": shell, "tl": tl})
+    # Not only equal to the shell: removal (106) follows, nothing else does.
+    if "follows" in case:
+        for kind, result in (("shell", shell), ("tl", tl)):
+            want = case["follows"]
+            ok = follows(result) == want and result["removed"] == want
+            if not want:
+                ok = ok and result["status"] == case["status"]
+            if not ok:
+                failures.append({"case": case["name"], kind: result, "expected_follow": want})
     if BOOTSTRAP:
         bootstrap = run(case, "bootstrap")
         if shell != bootstrap:

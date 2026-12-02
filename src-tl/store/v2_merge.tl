@@ -654,21 +654,47 @@ fn v2e_advance_gen(slot: u64) -> u64 {
 }
 
 // The oldest generation a pinned reader holds, or g when none is older.
+// A pin can move between slots while a scan runs (v2e_reserve copies the
+// node's generation into a free slot, then the node moves its own slot
+// on): a scan in slot order may pass the new slot before the copy and the
+// node's after the move, and see neither. So the table is collected
+// twice, until two collects agree; when none do in V2E_TRIES, 0 (nothing
+// older is freed this time).
+var v2e_snap: [u64; 128];
 fn v2e_min(g: u64) -> u64 {
     if v2e_tab == 0 {
         return g;
     }
-    let m = g;
-    let i = 0;
-    while i < V2E_SLOTS fuel V2E_SLOTS {
-        let s = v2e_sp(i);
-        let e = pf_r64(s, 16, 0);
-        if pf_r64(s, 16, 8) == 1 && e != 0 && e - 1 < m {
-            m = e - 1;
+    let t = 0;
+    while t < V2E_TRIES fuel V2E_TRIES {
+        let i = 0;
+        while i < V2E_SLOTS && i < 64 fuel V2E_SLOTS {
+            let s = v2e_sp(i);
+            v2e_snap[2 * i] = pf_r64(s, 16, 0);
+            v2e_snap[2 * i + 1] = pf_r64(s, 16, 8);
+            i = i + 1;
         }
-        i = i + 1;
+        let m = g;
+        let same = 1;
+        i = 0;
+        while i < V2E_SLOTS && i < 64 fuel V2E_SLOTS {
+            let s = v2e_sp(i);
+            let e = pf_r64(s, 16, 0);
+            let st = pf_r64(s, 16, 8);
+            if e != v2e_snap[2 * i] || st != v2e_snap[2 * i + 1] {
+                same = 0;
+            }
+            if st == 1 && e != 0 && e - 1 < m {
+                m = e - 1;
+            }
+            i = i + 1;
+        }
+        if same == 1 {
+            return m;
+        }
+        t = t + 1;
     }
-    return m;
+    return 0;
 }
 
 // Adoptions so far (readers in tests wait on it).

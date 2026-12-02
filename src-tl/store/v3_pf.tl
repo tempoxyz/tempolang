@@ -534,6 +534,11 @@ fn v3p_still(j: u64) -> u64 {
     }
     // one area slot a page: at most v3p_np of them in all
     let a = v3p_am;
+    if a >= V3P_PCAP {
+        pf_w64(p, V3P_PE, 32, V3pPgSt.Bad);
+        v3p_bad = wadd(v3p_bad, 1);
+        return 0;
+    }
     let pg = v3p_areap(a);
     v3p_am = wadd(a, 1);
     v3p_rereads = wadd(v3p_rereads, 1);
@@ -547,11 +552,10 @@ fn v3p_still(j: u64) -> u64 {
     return 0;
 }
 
-// A page from v2's cache is read where it is while its slot still hits
-// (v3p_still); every other page from the batch's area.
+// A page from v2's cache is read where it is (checked by v3p_still before
+// v3p_check in v3p_finish); every other page from the batch's area.
 @span(return, 4096) fn v3p_pg(ok: V3pPage) -> u64 {
     let j = wsub(ok, 1);
-    v3p_still(j);
     let p = v3p_ppp(j);
     if pf_r64(p, V3P_PE, 32) == V3pPgSt.Ok + 16 {
         return v2_pcp(pf_r64(p, V3P_PE, 24));

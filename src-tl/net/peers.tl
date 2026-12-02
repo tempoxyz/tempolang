@@ -698,13 +698,9 @@ fn np_ip_ok(fd: u64, now: u64) -> u64 {
     if now > t0 {
         let d = now - t0;
         let tok = np_iptok[e];
-        if d > (U64_ALL - tok) / NP_IPRATE {
-            // the old tok + d * NP_IPRATE overflowed (trapped)
-            rt_fatal(70);
-            return 0;
-        }
-        // tok + d * NP_IPRATE, at most NP_IPBURST * 1000
-        if d >= NP_IPBURST * 1000 / NP_IPRATE {
+        // tok + d * NP_IPRATE, at most NP_IPBURST * 1000 (a gap so long
+        // that it would overflow refills the bucket too)
+        if d > (U64_ALL - tok) / NP_IPRATE || d >= NP_IPBURST * 1000 / NP_IPRATE {
             np_iptok[e] = NP_IPBURST * 1000;
         } else {
             let s = tok + d * NP_IPRATE;
@@ -765,16 +761,16 @@ fn np_accept() -> u64 {
             q = q + 1;
         }
         if p >= NP_PEND {
-            // never: p is a slot index here
-            rt_fatal(70);
+            // never: p is a slot index here (refused: the connection closed)
+            sys_close(fd);
             return 0;
         }
         np_hreject(p);
         np_evicts = mem_inc(np_evicts);
     }
     if p >= NP_PEND {
-        // never: p is a slot index here
-        rt_fatal(70);
+        // never: p is a slot index here (refused: the connection closed)
+        sys_close(fd);
         return 0;
     }
     np_hfd[p] = fd;
@@ -813,9 +809,8 @@ fn np_accept() -> u64 {
     let h = np_hn[p];
     if h > w1 || w1 > 160 {
         // the old want + 1 - np_hn[p] underflowed (trapped); want + 1 fits
-        // the slot's 160 bytes
-        rt_fatal(70);
-        return 0;
+        // the slot's 160 bytes (refused: the handshake rejected)
+        return np_hreject(p);
     }
     let hb = np_hslot(p);
     let r = np_rd(fd, hb + h, w1 - h);
@@ -823,9 +818,9 @@ fn np_accept() -> u64 {
         return np_hreject(p);
     }
     if r > w1 - h {
-        // recv never returns more than it was asked for
-        rt_fatal(70);
-        return 0;
+        // recv never returns more than it was asked for (refused: the
+        // handshake rejected)
+        return np_hreject(p);
     }
     np_hn[p] = h + r;
     if h + r < w1 {
@@ -970,8 +965,9 @@ fn np_hexpire(now: u64) -> u64 {
             e = w;
         }
         // np_oh[i] <= np_ot[i] (np_ow[i] when wrapped) <= NP_OCAP always
+        // (refused otherwise: the member dropped)
         if e > NP_OCAP || t > NP_OCAP || h > e {
-            rt_fatal(70);
+            np_drop(i);
             return 0;
         }
         if h == e {
@@ -987,8 +983,9 @@ fn np_hexpire(now: u64) -> u64 {
             return 0;
         }
         if r > e - h {
-            // send never takes more than it was given
-            rt_fatal(70);
+            // send never takes more than it was given (refused: the
+            // member dropped)
+            np_drop(i);
             return 0;
         }
         if w != 0 && r == e - h {
@@ -1137,8 +1134,9 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
     let h = np_oh[i];
     let w = np_ow[i];
     // h <= t unwrapped, t <= h <= w wrapped, all within the capacity
+    // (refused otherwise: the member dropped, nothing queued)
     if cap > NP_OCAP || t > cap || w > cap || (w == 0 && h > t) || (w != 0 && (t > h || h > w)) {
-        rt_fatal(70);
+        np_drop(i);
         return 0;
     }
     if w == 0 && h == t {
@@ -1192,14 +1190,15 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
 @insns(7065147407)
 @pre(i < NP_MAX && t <= NP_OCAP && mn <= NP_OCAP) fn np_seal_at(i: u64, m: u64, mn: u64, t: u64, now: u64) -> u64 {
     if t > NP_OSEAL {
-        // never: need (mn + NP_RECX) bytes were free at t
-        rt_fatal(70);
+        // never: need (mn + NP_RECX) bytes were free at t (refused:
+        // nothing queued)
         return 0;
     }
     let z = ns_seal(np_g_c(i), m, mn, np_g_ob(i) + t);
     if z > NP_OCAP - t {
-        // never: need (mn + NP_RECX) bytes were free
-        rt_fatal(70);
+        // never: need (mn + NP_RECX) bytes were free (refused: the member
+        // dropped, its sealing state already moved past this record)
+        np_drop(i);
         return 0;
     }
     np_ot[i] = t + z;
@@ -1215,16 +1214,17 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
 // TL_NETPROF's copy (np_seal_at_x).
 @pre(i < NP_MAX && t <= NP_OCAP && mn <= NP_OCAP) fn np_seal_at_p(i: u64, m: u64, mn: u64, t: u64, now: u64) -> u64 {
     if t > NP_OSEAL {
-        // never: need (mn + NP_RECX) bytes were free at t
-        rt_fatal(70);
+        // never: need (mn + NP_RECX) bytes were free at t (refused:
+        // nothing queued)
         return 0;
     }
     let t0 = sk_now_us();
     let z = ns_seal(np_g_c(i), m, mn, np_g_ob(i) + t);
     let t1 = np_pf_add(NP_PF_SEAL, t0);
     if z > NP_OCAP - t {
-        // never: need (mn + NP_RECX) bytes were free
-        rt_fatal(70);
+        // never: need (mn + NP_RECX) bytes were free (refused: the member
+        // dropped, its sealing state already moved past this record)
+        np_drop(i);
         return 0;
     }
     np_ot[i] = t + z;
@@ -1278,8 +1278,8 @@ fn np_ping_all(now: u64) -> u64 {
 @pre(i < NP_MAX) fn np_rlen(i: u64) -> u64 {
     let rn = np_rn[i];
     if rn > NP_RCAP {
-        // np_rn[i] <= NP_RCAP always
-        rt_fatal(70);
+        // np_rn[i] <= NP_RCAP always (refused otherwise: the member dropped)
+        np_drop(i);
         return 0;
     }
     let fl = ns_v0_len(np_g_rb(i), rn);
@@ -1297,12 +1297,12 @@ fn np_ping_all(now: u64) -> u64 {
     return fl;
 }
 
-// The bytes of a record whose frame is fl (np_rlen's, 16..NP_CAP + 16).
+// The bytes of a record whose frame is fl (np_rlen's, 16..NP_CAP + 16);
+// U64_ALL for a larger fl, which the callers' bound on total drops.
 fn np_total(fl: u64) -> u64 {
     if fl > NP_CAP + 16 {
         // never: np_rlen dropped such a header
-        rt_fatal(70);
-        return 0;
+        return U64_ALL;
     }
     return ns_vlen + fl;
 }
@@ -1310,7 +1310,7 @@ fn np_total(fl: u64) -> u64 {
 // pp_mux over the first mlen bytes of the span (mb, mbn).
 @span(mb, mbn) fn np_mux_at(mb: u64, mbn: u64, mlen: u64) -> u64 {
     if mlen > mbn {
-        rt_fatal(70);
+        // past the span: malformed, as pp_mux's 0
         return 0;
     }
     return pp_mux(mb, mlen);
@@ -1319,7 +1319,7 @@ fn np_total(fl: u64) -> u64 {
 // pp_mux over the len bytes at b + off (np_msg) inside b's span of bn.
 @span(mb, mbn) fn np_mux(mb: u64, mbn: u64, moff: u64, mlen: u64) -> u64 {
     if moff > mbn {
-        rt_fatal(70);
+        // past the span: malformed, as pp_mux's 0
         return 0;
     }
     return np_mux_at(mb + moff, mbn - moff, mlen);
@@ -1342,8 +1342,8 @@ fn np_total(fl: u64) -> u64 {
     let rn = np_rn[i];
     if rn > total || total > NP_RCAP || rn > NP_RCAP {
         // the old total - np_rn[i] underflowed (trapped); total is at
-        // most 5 + NP_CAP + 16 < NP_RCAP
-        rt_fatal(70);
+        // most 5 + NP_CAP + 16 < NP_RCAP (refused: the member dropped)
+        np_drop(i);
         return 0;
     }
     let tr = 0;
@@ -1359,8 +1359,9 @@ fn np_total(fl: u64) -> u64 {
         return 0;
     }
     if r > total - rn {
-        // recv never returns more than it was asked for
-        rt_fatal(70);
+        // recv never returns more than it was asked for (refused: the
+        // member dropped)
+        np_drop(i);
         return 0;
     }
     if rn == 0 && r > 0 {
@@ -1379,8 +1380,9 @@ fn np_total(fl: u64) -> u64 {
     }
     np_rn[i] = 0;
     if fl > NP_CAP + 16 {
-        // never: np_rlen dropped such a header (ns_open1's @pre)
-        rt_fatal(70);
+        // never: np_rlen dropped such a header (ns_open1's @pre; refused:
+        // the member dropped)
+        np_drop(i);
         return 0;
     }
     let to = 0;
@@ -1397,8 +1399,10 @@ fn np_total(fl: u64) -> u64 {
         return 0;
     }
     if n > NP_RCAP {
-        // never: a record's plaintext is at most NP_CAP bytes
-        rt_fatal(70);
+        // never: a record's plaintext is at most NP_CAP bytes (refused:
+        // the member dropped)
+        np_bad = mem_inc(np_bad);
+        np_drop(i);
         return 0;
     }
     if pp_decode(np_g_buf(), n, NP_CAP) == 0 {
@@ -1476,8 +1480,8 @@ fn np_total(fl: u64) -> u64 {
         let i = (np_rr + j) % np_n;
         if np_fd[i] != U64_ALL {
             if k >= 25 {
-                // the old np_pidx[k] was out of bounds (trapped)
-                rt_fatal(70);
+                // the old np_pidx[k] was out of bounds (trapped); never:
+                // 1 + NP_MAX + NP_PEND entries at most (refused: no message)
                 return 0;
             }
             // POLLIN, and POLLOUT while bytes wait to go out (TL_NRECV:
@@ -1509,8 +1513,8 @@ fn np_total(fl: u64) -> u64 {
     while p < NP_PEND fuel NP_PEND {
         if np_hfd[p] != U64_ALL {
             if k >= 25 {
-                // the old np_pidx[k] was out of bounds (trapped)
-                rt_fatal(70);
+                // the old np_pidx[k] was out of bounds (trapped); never:
+                // 1 + NP_MAX + NP_PEND entries at most (refused: no message)
                 return 0;
             }
             np_put_pfd(k, np_hfd[p], 1);
@@ -1569,8 +1573,8 @@ fn np_total(fl: u64) -> u64 {
     }
     now = sk_now_ms();
     if k > 25 {
-        // never: every entry was checked against np_pidx's 25
-        rt_fatal(70);
+        // never: every entry was checked against np_pidx's 25 (refused:
+        // no message)
         return 0;
     }
     let q = 0;
@@ -1588,7 +1592,7 @@ fn np_total(fl: u64) -> u64 {
                 let hp = x - NP_MAX;
                 if hp >= NP_PEND {
                     // never: np_pidx holds members and pending slots
-                    rt_fatal(70);
+                    // (refused: no message)
                     return 0;
                 }
                 if np_hfd[hp] != U64_ALL {
@@ -1678,8 +1682,8 @@ fn np_xdrain() -> u64 {
         k = pp_put_varint(p, epoch);
     }
     if k > 10 {
-        // never: a u64 varint is at most 10 bytes
-        rt_fatal(70);
+        // never: a u64 varint is at most 10 bytes (refused: as one that
+        // would not fit)
         return 0;
     }
     pp_cpy(mem_sl(p, NP_RCAP, k, n), n, msg, n);
@@ -1903,7 +1907,7 @@ var np_stb: [u8; 1024];
 // eventfd2 290 (EFD_NONBLOCK), clone 56 (CLONE_FILES | SIGCHLD), getpid
 // 39, getppid 110, wait4 61 (WNOHANG, status into np_qst), kill 62
 // (SIGKILL, then wait4 without WNOHANG: a's process reaped), sched_yield
-// 24, exit_group 231; any other halts.
+// 24, exit_group 231; any other refused (-ENOSYS).
 @stage_root("kill 62 reaps the SIGKILLed sender: its wait4 without WNOHANG returns once that process is gone") fn np_qsys(nr: u64, a: u64) -> u64 {
     if nr == 290 {
         return syscall6(290, 0, 2048, 0, 0, 0, 0);
@@ -1930,8 +1934,7 @@ var np_stb: [u8; 1024];
     if nr == 231 {
         return syscall6(231, a, 0, 0, 0, 0, 0);
     }
-    rt_fatal(70);
-    return 0;
+    return wsub(0, 38);
 }
 
 // The shared map: a span global (its only assignment os_shm's, of a
@@ -1946,7 +1949,7 @@ var np_stb: [u8; 1024];
 // Header word k (a multiple of 8 below NQ_HDR).
 fn nq_r(k: u64) -> u64 {
     if k >= NQ_HDR {
-        rt_fatal(70);
+        // no such word: read as 0
         return 0;
     }
     return mem_ld64(np_qsh(), NP_SHALL / 8, k / 8);
@@ -1954,7 +1957,7 @@ fn nq_r(k: u64) -> u64 {
 
 fn nq_w(k: u64, v: u64) -> u64 {
     if k >= NQ_HDR {
-        rt_fatal(70);
+        // no such word: nothing written
         return 0;
     }
     mem_st64(np_qsh(), NP_SHALL / 8, k / 8, v);
@@ -2014,19 +2017,19 @@ fn np_nq_stat(k: u64) -> u64 {
     return nq_sum(k);
 }
 
-// The ring bytes of an entry whose length is len: a multiple of 32.
+// The ring bytes of an entry whose length is len: a multiple of 32;
+// U64_ALL for len above NP_RCAP (more than the ring: nq_room finds no room).
 fn nq_size(len: u64) -> u64 {
     if len > NP_RCAP {
-        rt_fatal(70);
-        return 0;
+        return U64_ALL;
     }
     return NQ_EH + (len + 31) / 32 * 32;
 }
 
-// The 32-byte header of the entry at ring offset o.
+// The 32-byte header of the entry at ring offset o (nothing written when
+// o leaves no room for it: never, each caller's o has its entry's bytes).
 fn nq_hdr(o: u64, w0: u64, len: Len, w2: u64, w3: u64) -> u64 {
     if o > NQ_RING - NQ_EH {
-        rt_fatal(70);
         return 0;
     }
     let e = mem_sl(np_qsh(), NP_SHALL, NQ_HDR + o, NQ_EH);
@@ -2100,8 +2103,8 @@ fn nq_room(sz: u64, resv: u64) -> u64 {
     let hd = np_qhead;
     let used = wsub(hd, np_qtl);
     if used > NQ_RING || sz > NQ_RING || resv > NQ_RING {
-        rt_fatal(70);
-        return 0;
+        // never (refused: no room)
+        return U64_ALL;
     }
     let o = hd % NQ_RING;
     let pad = 0;
@@ -2166,8 +2169,8 @@ fn nq_full(mask: u64) -> u64 {
     if o == U64_ALL {
         return nq_full(mask);
     }
-    if o > NQ_RING - sz {
-        rt_fatal(70);
+    if sz > NQ_RING || o > NQ_RING - sz {
+        // never: nq_room's offset has sz bytes (refused: not queued)
         return 0;
     }
     let d = mem_sl(np_qsh(), NP_SHALL, NQ_HDR + NQ_EH + o, cap);
@@ -2176,22 +2179,21 @@ fn nq_full(mask: u64) -> u64 {
         k = pp_put_varint(bufaddr(np_qev), epoch);
     }
     if k > 10 {
-        // never: a u64 varint is at most 10 bytes
-        rt_fatal(70);
+        // never: a u64 varint is at most 10 bytes (refused: not queued)
         return 0;
     }
     mem_st8(d, cap, 0, 0);
     let r1 = cap - 1;
     let k1 = pp_vput(mem_sl(d, cap, 1, r1), r1, ch);
     if k1 > 10 {
-        rt_fatal(70);
+        // never (refused: not queued)
         return 0;
     }
     let h = 1 + k1;
     let r2 = cap - h;
     let k2 = pp_vput(mem_sl(d, cap, h, r2), r2, k + n);
     if k2 > 10 {
-        rt_fatal(70);
+        // never (refused: not queued)
         return 0;
     }
     h = h + k2;
@@ -2199,7 +2201,7 @@ fn nq_full(mask: u64) -> u64 {
         let r3 = cap - h;
         let k3 = pp_vput(mem_sl(d, cap, h, r3), r3, epoch);
         if k3 != k {
-            rt_fatal(70);
+            // never (refused: not queued)
             return 0;
         }
         h = h + k3;
@@ -2284,7 +2286,7 @@ fn nq_ping() -> u64 {
         return nq_full(mask);
     }
     if o > NQ_RING - 64 {
-        rt_fatal(70);
+        // never: nq_room's offset has the 64 bytes (refused: no ping)
         return 0;
     }
     pp_ping(mem_sl(np_qsh(), NP_SHALL, NQ_HDR + NQ_EH + o, 1));
@@ -2327,8 +2329,10 @@ fn nq_ctl_room(sz: u64) -> u64 {
     if o == U64_ALL {
         return 0;
     }
-    if o > NQ_RING - sz {
-        rt_fatal(70);
+    if sz > NQ_RING || o > NQ_RING - sz {
+        // never: nq_room's offset has sz bytes (refused: TL_NSEND off, as
+        // when the senders never made room)
+        nq_fallback();
         return 0;
     }
     np_qgen = mem_inc(np_qgen);
@@ -2471,7 +2475,8 @@ fn np_nq_start(n: u64) -> u64 {
         let pid = np_qsys(56, 0);
         if pid == 0 {
             ly_child();
-            return nq_run(me, s, n);
+            nq_run(me, s, n);
+            exit(0);    // never: nq_run exits (231)
         }
         if sk_bad(pid) {
             nq_killall();

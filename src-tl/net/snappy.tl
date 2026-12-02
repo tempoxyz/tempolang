@@ -63,21 +63,20 @@ fn sn_max(n: u64) -> u64 {
     return sn_v;
 }
 
-// ln bytes from the span (s, sn) at si to the span (d, dn) at di, both
-// inside their spans (the callers checked); byte at a time from the front,
-// so a copy within one buffer whose source is behind repeats the pattern.
+// ln bytes from the span (s, sn) at si to the span (d, dn) at di; byte at
+// a time from the front, so a copy within one buffer whose source is behind
+// repeats the pattern. 0 when copied; 1, copying nothing, when a range lies
+// outside its span (the callers' checks keep both inside; the decoder
+// refuses the block on 1).
 @span(d, dn, s, sn) fn sn_move(d: u64, dn: u64, di: u64, s: u64, sn: u64, si: u64, ln: u64) -> u64 {
     if ln > 4294967296 {
-        // the old copy loops ran out of fuel (trapped)
-        rt_fatal(70);
-        return 0;
+        return 1;
     }
     if di > dn || si > sn || ln > dn - di || ln > sn - si {
-        // the callers' checks keep both ranges inside their spans
-        rt_fatal(70);
-        return 0;
+        return 1;
     }
-    return sn_mv(d + di, dn - di, s + si, sn - si, ln);
+    sn_mv(d + di, dn - di, s + si, sn - si, ln);
+    return 0;
 }
 
 // ln bytes from (s, sn) to (d, dn), front to back; ln <= dn and ln <= sn
@@ -133,7 +132,9 @@ fn sn_max(n: u64) -> u64 {
             if sn_add(i, ln) > n || no > total {
                 return U64_ALL;
             }
-            sn_move(dst, cap, o, src, n, i, ln);
+            if sn_move(dst, cap, o, src, n, i, ln) != 0 {
+                return U64_ALL;
+            }
             i = sn_add(i, ln);
             o = no;
         } else {
@@ -167,7 +168,9 @@ fn sn_max(n: u64) -> u64 {
                 return U64_ALL;
             }
             // byte at a time: an overlapping copy repeats the pattern
-            sn_move(dst, cap, o, dst, cap, o - off, ln);
+            if sn_move(dst, cap, o, dst, cap, o - off, ln) != 0 {
+                return U64_ALL;
+            }
             o = no;
         }
     }
@@ -177,12 +180,12 @@ fn sn_max(n: u64) -> u64 {
     return total;
 }
 
-// a + b (halts on overflow, as the old trap did).
+// a + b, U64_ALL on overflow: past every bound the callers compare it with,
+// so the decoder refuses the block and the encoder's loops end.
 fn sn_add(a: u64, b: u64) -> u64 {
     let s = wadd(a, b);
     if s < a {
-        rt_fatal(70);
-        return 0;
+        return U64_ALL;
     }
     return s;
 }
@@ -221,7 +224,11 @@ fn sn_add(a: u64, b: u64) -> u64 {
             k = k + 1;
         }
     }
-    sn_move(dst, m, o, src, n, s, all);
+    if sn_move(dst, m, o, src, n, s, all) != 0 {
+        // sn_max sized dst for every literal the encoder writes
+        rt_fatal(70);
+        return 0;
+    }
     return sn_add(o, all);
 }
 

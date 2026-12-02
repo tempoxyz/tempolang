@@ -5,7 +5,7 @@
 class=out-of-order-state
 fix="this commit (session DwPeer)"
 file=net/dpeers.tl
-edit='s/(fn dw_go_ack\(t: DwAckW, p: u64, pn: u64\) -> u64 \{.*?)    dw_hello\(i\);\n    dw_st\[i\] = DwState.Hello;\n    dw_t0\[i\] = dw_now;\n    return 0;/$1    return dw_go_status(t);/s'
+edit='s/(fn dw_go_ack\(t: DwAckW, p: u64, pn: u64\) -> u64 \{.*?)    if dw_hello\(i\) != 0 \{\n        dw_n_bad = mem_inc\(dw_n_bad\);\n        dw_end_ackw\(t\);\n        return 1;\n    \}\n    dw_st\[i\] = DwState.Hello;\n    dw_t0\[i\] = dw_now;\n    return 0;/$1    return dw_go_status(t);/s'
 build=files:net_dpeers
 expect=112
 at='return dw_go_status\(t\)'
