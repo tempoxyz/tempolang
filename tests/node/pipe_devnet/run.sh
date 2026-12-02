@@ -35,8 +35,13 @@
 #     included KILL_AT percent of the transfers, restarted on the same
 #     datadir, journal and mempool file: it resumes at or above its last
 #     finalized height (no finalized block lost or changed), includes every
-#     transfer, and the whole chain verifies as in 2. A pipelined VAL
-#     (PP lines in its log) must defer blocks again after the restart
+#     transfer, and the whole chain verifies as in 2. Its first run is fed
+#     the protocol transfers alone and the restarted one the expiring
+#     transfers, signed after it came back: an expiring transfer fed before
+#     the kill expires 25 s after it was signed, so how many the restart
+#     could still include would depend on how long the restart took (a
+#     loaded 5-vCPU host took 62 s, and the chain held 3400 of 4000). A
+#     pipelined VAL (PP lines in its log) must defer blocks again after the restart
 #     (its last PP line's fresh + pre > 0, once a block after the restart
 #     holds transactions), and execute blocks ahead (P lines with pre=3)
 #     when the pool held more than a block: PIPE_RUN (3) heights in a row
@@ -339,14 +344,16 @@ wait_rpc() { # wait_rpc <name> <port>: its RPC up and a block finalized
     sleep 0.2
   done
 }
-# feed <name> <from step> <to step>: steps of CHUNK protocol transfers and
-# EPC expiring ones (signed now, valid 25 s: TIP-1106 allows at most 30)
+# feed <name> <from step> <to step> [expiring]: steps of CHUNK protocol
+# transfers and EPC expiring ones (signed now, valid 25 s: TIP-1106 allows
+# at most 30); expiring 0 feeds none, and a step at or past NCH has no
+# protocol transfers left
 feed() {
-  local mp=$W/$1.mp s=$2 a
+  local mp=$W/$1.mp s=$2 a e=${4:-$EPC}
   while [ "$s" -lt "$3" ]; do
     a=$((s * CHUNK))
-    sed -n "$((a + 1)),$((a + CHUNK))p" "$W/tx.proto" >> "$mp"
-    if [ "$EPC" -gt 0 ]; then
+    [ "$a" -ge "$NPROTO" ] || sed -n "$((a + 1)),$((a + CHUNK))p" "$W/tx.proto" >> "$mp"
+    if [ "$EPC" -gt 0 ] && [ "$e" -gt 0 ]; then
       { echo "C 1337 40000000000 $GAS $(date +%s) $EPC $((NPROTO + s * EPC)) 25 0 0 0 0 1 0 $P0 $P1"; cat "$W/keys"; } |
         "$LOAD" | awk '$1 == "X" { print "T", $4 }' >> "$mp"
     fi
@@ -680,9 +687,11 @@ if has 4; then
   cp -a --sparse=always "$W/master-$VAL_STATE" "$W/dd-$n"
   start $n "$VAL" "$VAL_STATE" "$W/dd-$n" $VPORT $SK2 "$D/signing.share" "$VRPC" "$VAL_ENV"
   if wait_rpc $n "$VRPC"; then
-    feed $n 0 "$NCH" &
+    # the protocol transfers alone before the kill; the expiring ones after
+    # the restart (above: their 25 s would otherwise run out across it)
+    feed $n 0 "$NCH" 0 &
     fp=$!
-    want=$((TOTAL * KILL_AT / 100)); end=$(( $(now_ms) + TIMEOUT * 1000 ))
+    want=$((NPROTO * KILL_AT / 100)); end=$(( $(now_ms) + TIMEOUT * 1000 ))
     while [ "$(included "$W/$n.out")" -lt "$want" ] && alive $n && [ "$(now_ms)" -lt $end ]; do sleep 0.05; done
     hardkill $n
     k_inc=$(included "$W/$n.out"); k_h=$(fin_h "$W/$n.out"); fins "$W/$n.out" > "$W/kill.fins"
@@ -694,10 +703,15 @@ if has 4; then
       r_h=$(awk '/^node: caught up to / { print $5 }' "$W/$n.out" | tail -1)
       if [ -n "$r_h" ] && [ "$r_h" -ge "$k_h" ]; then ok "restart: resumed at height $r_h ($k_h finalized before the kill; $(grep -h '^node: from the block store\|^node: caught up' "$W/$n.out" | tr '\n' ' '))"
       else bad "restart: resumed at ${r_h:-?}, below the $k_h finalized before the kill"; fi
-      # what the first run did not include is still in the mempool file
-      # counted over the chain above the kill's last F line: a block the
-      # restart restored from JOURNAL.cand has its P line in the first log
+      # what the first run did not include is still in the mempool file,
+      # and the expiring transfers come now (steps NCH to 2 NCH - 1: their
+      # own nonce keys, no protocol transfers left), counted over the chain
+      # above the kill's last F line: a block the restart restored from
+      # JOURNAL.cand has its P line in the first log
+      feed $n "$NCH" $((2 * NCH)) &
+      fp=$!
       if drained $n "$((TOTAL - k_inc))" "$VRPC" "$((k_h + 1))" "$W/kill.out1"; then ok "restart: every transfer included by height $(fin_h "$W/$n.out")"; else bad "restart: not drained"; fi
+      wait "$fp" || :
       pipe_after "$W/kill.out1" "$W/$n.out"
       # TL_XE=3 and 4: the restarted process's first proposal with
       # transactions ran the hot segment (x3_hot > 0, or x3_why counting why
