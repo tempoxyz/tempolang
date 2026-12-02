@@ -1260,6 +1260,32 @@ rh=0
 TL_D3H_TOKCAN=1 TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" 5 0 16 "$W/i.v2" 1 1 400 0 0 0 0 0 0 0 3 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
 if [ "$rh" = 75 ] && grep -q '^state_disk3: nonce answer differs' "$W/h.out"; then ok "nonce S_nonces canary (noted as a seen slot under the token) caught: $(grep -m1 '^state_disk3: nonce answer differs' "$W/h.out")"
 else bad "nonce S_nonces canary not caught: exit $rh"; fi
+# the genesis token alone (node/state_disk3_hot.tl d3h_gen_anchor; the
+# test builds' TL_D3H_GCAN=1 takes the driver's unpinned genesis hash,
+# argument 17): over the 2D-nonce dump the builder's check refuses ("token
+# ... N > 0") and the genesis token holds it ("G 1"), every answer under it
+# the store's and the run alike with full; anchored with a root that is not
+# the state's (argument 17 = 2) no genesis token is minted ("G 0"); and the
+# canary: over the orphan dump, the genesis token taken (GCAN, the state's
+# root) answers the orphan's seen slot absent: caught (75).
+rf=0; rh=0
+"$W/sf" "$NS" 5 0 16 "$W/d4.bin" 1 1 400 0 0 0 0 0 0 0 2 1 < "$W/g.lines" > "$W/f.out" || rf=$?
+cp --sparse=always "$W/n.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+TL_D3H_GCAN=1 TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" 5 0 16 "$W/i.v2" 1 1 400 0 0 0 0 0 0 0 2 1 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+nl=$(grep '^state_disk3: nonce ring ' "$W/h.out" | tail -n 1)
+if [ "$rf/$rh" = 0/0 ] && echo "$nl" | grep -q ' token 1 [1-9][0-9]* 1'; then cmp_runs "nonce genesis token alone (the builder refused over a 2D nonce)" "$W/f.out" "$W/h.out"
+else bad "nonce genesis token alone: exit full=$rf disk3=$rh: $nl"; fi
+cp --sparse=always "$W/n.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rh=0
+TL_D3H_GCAN=1 TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" 5 0 16 "$W/i.v2" 1 1 400 0 0 0 0 0 0 0 2 2 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+nl=$(grep '^state_disk3: nonce ring ' "$W/h.out" | tail -n 1)
+if [ "$rh" = 0 ] && echo "$nl" | grep -q ' token 0 [1-9][0-9]* 0'; then ok "nonce genesis token refused when block 0's root is not the state's"
+else bad "nonce genesis token with a wrong root: exit $rh: $nl"; fi
+cp --sparse=always "$W/o.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rh=0
+TL_D3H_GCAN=1 TL_D3H_WAIT=1 TL_V3_RT_MIB=32 TL_D3H_CHECK=1 "$W/s3" "$NS" 5 0 16 "$W/i.v2" $OA 1 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+if [ "$rh" = 75 ] && grep -q '^state_disk3: nonce answer differs' "$W/h.out"; then ok "nonce genesis token canary (TL_D3H_GCAN over an orphan seen entry) caught: $(grep -m1 '^state_disk3: nonce answer differs' "$W/h.out")"
+else bad "nonce genesis token canary not caught: exit $rh"; fi
 # the genesis token's pins (node/state_disk3_hot.tl D3H_GCLEAN): each
 # pinned chain's genesis file holds no storage under the precompile
 if python3 -I tests/node/state_disk3/gclean.py; then ok "genesis token pins: no nonce-precompile storage in their genesis"; else bad "genesis token pins"; fi

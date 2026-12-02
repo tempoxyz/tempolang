@@ -460,6 +460,15 @@ fn x3r_print(t: u64) -> u64 {
     }
     put(' '); put('x'); put('3'); put('r'); put('_'); put('n'); put('s'); put('=');
     put_num(x3r_n_ns);
+    put(' '); put('x'); put('3'); put('r'); put('_'); put('l'); put('a'); put('t'); put('e'); put('=');
+    put_num(x3r_n_late);
+    put(' '); put('x'); put('3'); put('r'); put('_'); put('g'); put('c'); put('=');
+    let gc = x3_gc;
+    if gc != 0 {
+        put_num(1);
+    } else {
+        put_num(0);
+    }
     if x3r_check == X3rFlag.On {
         put(' '); put('x'); put('3'); put('r'); put('_'); put('c'); put('h'); put('k'); put('=');
         put_num(x3r_n_chk);

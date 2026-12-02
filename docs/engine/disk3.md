@@ -822,7 +822,7 @@ from the slot it overwrites; 2D nonces (S_nonces, slot 0's mapping) are a separa
 seen or ring slot. So after genesis every seen entry is paired with a ring entry, and (P) holds in every state
 that descends from a genesis holding no storage under the precompile, 2D nonces or not. The validator tells the
 backend the block-0 hash it anchored to (node/val_glue.tl `vg_anchor0` -> `state_gen_anchored`: the hash its
-chain commits to, not a file), and the token is minted when that hash is pinned clean: presto's (0x49d7ec70...)
+chain commits to, not a file) with the state root that block commits to, and the token is minted when that hash is pinned clean (the pins are node/import.tl's imp_gh_*, which gclean.py checks) and the state the node runs on at the anchor has that root, so a state-bloat dump laid over the alloc or a datadir past genesis gets none; for those, recording the genesis at datadir import is left to do: presto's (0x49d7ec70...)
 and moderato's (0xba49153e...), whose genesis files in tests/store/vectors hold no such storage
 (tests/node/state_disk3/gclean.py checks the pins against them). Any other genesis gets no genesis token.
 The absent answers stay limited to keys derived as seen keys: a noted slot is keccak(h . 1) computed by its noter
@@ -830,7 +830,7 @@ from a replay hash (`hd_seen_note`, admission, x3's candidates), so an S_nonces 
 goes to the store. Measured: 2D nonces were 195 of 7,216 transactions in moderato's last 2,000 blocks and 140 of
 1,332 on mainnet's (2026-12-01), which is why the builder's check alone never mints on those chains. Tests: a
 dump with a 2D nonce read in every nonce op under the token goes to the store, alike with full; the canary that
-notes it as a seen slot is caught (75); TL_D3H_GCAN=1 (tests) mints the genesis token for any genesis. tests/node/state_disk3/run.sh part b: the token held on a clean ring
+notes it as a seen slot is caught (75); TL_D3H_GCAN=1 (the test builds' canary) skips the pin, never the root check. Tests: the genesis token alone over a 2D-nonce dump the builder's check refuses (answers the store's, alike with full); no genesis token when block 0's root is not the state's; the GCAN canary over the orphan dump caught (75); and, in the xe_d3 group, xe over disk3 after a restart taking the builder's token through xn_gnm with the ring covered (x3r_cov=1, x3r_gc=1). tests/node/state_disk3/run.sh part b: the token held on a clean ring
 and minted while blocks run; a dump with a live seen entry no ring slot holds (nonce_dump.py's orphan)
 gets none, every answer the store's and the run alike, with the split reader too; the canary caught.
 
