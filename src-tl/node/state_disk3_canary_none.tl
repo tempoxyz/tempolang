@@ -20,6 +20,13 @@ fn d3t_pf_side(on: u64) -> u64 {
     return 0;
 }
 
+
+// 1: a lap of the nonce ring counted at the n-th pointer move (d3h_track)
+fn d3t_hlap(n: u64) -> u64 {
+    return 0;
+}
+
+
 // the n-th finalization from staging, its root at fr (d3s_fin)
 fn d3t_fin(n: u64, fr: u64) -> u64 {
     return 0;

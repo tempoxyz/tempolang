@@ -1186,6 +1186,19 @@ for s in 1 3 5; do
   if [ "$rf/$rh" = 0/0 ] && [ $want ]; then cmp_runs "nonce seed $s (feeder $fd, budget $mib MiB: ring $ar, seen $as answers, $fr, $fs fed, new-hash $an answers)" "$W/f.out" "$W/h.out"
   else bad "nonce seed $s: exit full=$rf disk3=$rh: $nl"; fi
 done
+# Without the owner's slot-entry count (TL_D3H_NSLOT=0) a lap of the ring
+# still drops the tables: TL_D3T_HLAP=5 counts a lap of the T11 ring at the
+# 5th pointer move, and the next sync must drop them on the advance alone
+# (one "dropped at sync" line with adv past 3,000,000), rebuild them, and
+# stay alike with every answer the store's (TL_D3H_CHECK=1)
+cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rf=0; rh=0
+"$W/sf" "$NS" 3 0 16 "$W/d2.bin" 1 1 400 < "$W/g.lines" > "$W/f.out" || rf=$?
+TL_D3T_HLAP=5 TL_D3H_NSLOT=0 TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" 3 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+hd=$(grep -m1 '^state_disk3: nonce tables dropped at sync' "$W/h.out")
+ha=$(echo "$hd" | sed -n 's/.* adv \([0-9]*\) .*/\1/p')
+if [ "$rf/$rh" = 0/0 ] && [ "${ha:-0}" -ge 3000000 ] && grep -q '^state_disk3: nonce tables rebuilt in ' "$W/h.out"; then cmp_runs "nonce seed 3, a lap with no slot count (TL_D3H_NSLOT=0 TL_D3T_HLAP=5): dropped at adv $ha, rebuilt" "$W/f.out" "$W/h.out"
+else bad "nonce seed 3, a lap with no slot count: exit full=$rf disk3=$rh: $hd"; fi
 # the feeder's canary (TL_D3H_FEED=9: every 7th ring index's hashed key off
 # by a bit): the check mode stops at it (75)
 cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
