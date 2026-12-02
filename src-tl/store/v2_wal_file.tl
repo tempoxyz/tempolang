@@ -12,7 +12,17 @@
 const V2WD_EINTR = 18446744073709551612;   // -4
 
 var v2wd_fd: u64;
-var v2wd_isopen: u64;
+// The WAL file: closed, or open from v2wd_open_fd until v2wd_close.
+// v2wd_open runs v2wd_open_fd only while it is closed, but from inside its
+// path loop, whose calls store the place, so the open's store may see Open
+// too (Open -> Open).
+machine V2wdFile {
+    Closed, Open;
+    Closed -> Open;
+    Open -> Open;
+    Open -> Closed;
+}
+var v2wd_isopen: V2wdFile;
 var v2wd_bytes: u64;
 var v2wd_st: [u8; 256];
 var v2wd_ts: [u8; 16];
@@ -42,7 +52,7 @@ world v2_wal_file_os { disk: v2wd_open_fd, v2wd_dsync, v2wd_grow_fd, v2wd_pread1
         return 7;
     }
     v2wd_fd = fd;
-    v2wd_isopen = 1;
+    v2wd_isopen = V2wdFile.Open;
     v2wd_sown = syscall6(39, 0, 0, 0, 0, 0, 0);
     v2wd_bytes = load64(bufaddr(v2wd_st) + 48) / 4096 * 4096;
     return 0;
@@ -97,7 +107,7 @@ fn v2wd_dsync(n: u64) -> u64 {
 
 // The WAL file at path (NUL-terminated within 4096 bytes): 0, or 7.
 @span(path, 4096) fn v2wd_open(path: u64, create: u64) -> u64 {
-    if v2wd_isopen == 1 {
+    if v2wd_isopen == V2wdFile.Open {
         return 6;
     }
     let i = 0;
@@ -131,7 +141,7 @@ fn v2wd_dsync(n: u64) -> u64 {
 }
 
 fn v2wd_grow(size: u64) -> u64 {
-    if v2wd_isopen == 0 {
+    if v2wd_isopen == V2wdFile.Closed {
         return 1;
     }
     if size <= v2wd_bytes {
@@ -226,7 +236,7 @@ var v2wd_pre: u64;                 // bytes pre-written (stats)
 }
 
 fn v2wd_prewrite(n: u64) -> u64 {
-    if v2wd_isopen == 0 {
+    if v2wd_isopen == V2wdFile.Closed {
         return 1;
     }
     let off = 0;
@@ -264,7 +274,14 @@ var v2wd_spid: u64;               // the syncer, or 0
 var v2wd_sq: u64;                 // its request pipe (write end)
 var v2wd_sa: u64;                 // its answer pipe (read end)
 var v2wd_sown: u64;               // the process that may start it (opened the WAL)
-var v2wd_sfly: u64;               // 1: a request is not answered yet
+// The syncer's request: none, or sent (v2wd_sync_send) and not answered
+// yet (v2wd_sync_wait reads the answer).
+machine V2wdSync {
+    Idle, Flying;
+    Idle -> Flying;
+    Flying -> Idle;
+}
+var v2wd_sfly: V2wdSync;
 var v2wd_sp: [u8; 16];
 var v2wd_sm: [u8; 8];
 
@@ -359,7 +376,7 @@ var v2wd_sm: [u8; 8];
 // first call): 1 when it has it (v2wd_sync_wait answers), 0 when the
 // caller must sync in place (not the WAL's own process, or no syncer).
 fn v2wd_sync_send() -> u64 {
-    if v2wd_isopen == 0 || v2wd_sfly == 1 || v2wd_getpid() != v2wd_sown {
+    if v2wd_isopen == V2wdFile.Closed || v2wd_sfly == V2wdSync.Flying || v2wd_getpid() != v2wd_sown {
         return 0;
     }
     if v2wd_spid == 0 && v2wd_syncer_start() != 0 {
@@ -368,16 +385,16 @@ fn v2wd_sync_send() -> u64 {
     if v2wd_sync_req(1) == 0 {
         return 0;
     }
-    v2wd_sfly = 1;
+    v2wd_sfly = V2wdSync.Flying;
     return 1;
 }
 
 // The syncer's answer to the request in flight: 0 when the WAL is synced.
 fn v2wd_sync_wait() -> u64 {
-    if v2wd_sfly == 0 {
+    if v2wd_sfly == V2wdSync.Idle {
         return 0;
     }
-    v2wd_sfly = 0;
+    v2wd_sfly = V2wdSync.Idle;
     return v2wd_sync_ans();
 }
 
@@ -396,9 +413,9 @@ fn v2wd_syncer_stop() -> u64 {
 
 @total fn v2wd_close() -> u64 {
     v2wd_syncer_stop();
-    if v2wd_isopen == 1 {
+    if v2wd_isopen == V2wdFile.Open {
         syscall6(3, v2wd_fd, 0, 0, 0, 0, 0);
-        v2wd_isopen = 0;
+        v2wd_isopen = V2wdFile.Closed;
         v2wd_bytes = 0;
     }
     return 0;

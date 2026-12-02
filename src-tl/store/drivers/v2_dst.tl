@@ -1981,7 +1981,7 @@ fn vd_kept_run(seed: u64, blocks: u64, crash: u64) -> u64 {
         // a layer kept before its root gets it now, with the next batch
         // staged (mode w)
         v2k_xattach();
-        if v2k_xk == 1 {
+        if v2k_xk == V2kXk.Export {
             // the batch restaged from the pending layer it is published as,
             // as a sealer process stages it (store/v2_wal.tl v2_stage_pending)
             vd_ok(v2_pub_pending(b) == 0, 120);
@@ -2030,7 +2030,7 @@ fn vd_kept_run(seed: u64, blocks: u64, crash: u64) -> u64 {
             } else {
                 rc = v2_finalize_kept(fb);
             }
-            if sd_crashed == 1 {
+            if sd_crashed == SdPower.Lost {
                 vd_crashes = wadd(vd_crashes, 1);
                 sd_crash();
                 vd_kreopen(fb, 0);
@@ -2331,7 +2331,7 @@ fn vd_pipe_run(seed: u64, blocks: u64, crash: u64) -> u64 {
             } else {
                 rc = v2_finalize_kept(fb);
             }
-            if sd_crashed == 1 {
+            if sd_crashed == SdPower.Lost {
                 vd_crashes = wadd(vd_crashes, 1);
                 sd_crash();
                 vd_kreopen(fb, 0);
@@ -3170,7 +3170,7 @@ fn vd_cm_check(orc: u64) -> u64 {
 // code 0 passed, 1 failed (printed), 3 power lost at op j and the image
 // sent on q, 4 recovery took fewer than j ops.
 fn vd_cm_wrun(rep: u64, q: u64) -> ! {
-    sd_selon = 1;
+    sd_selon = SdSel.Chosen;
     sd_crash();
     sd_ops = 0;
     if vd_cm_j != 0 {
@@ -3181,7 +3181,7 @@ fn vd_cm_wrun(rep: u64, q: u64) -> ! {
     let rec = sd_ops;
     let code = 0;
     if vd_cm_j != 0 {
-        if sd_crashed == 1 {
+        if sd_crashed == SdPower.Lost {
             let i = 0;
             while i < sd_n_pend && i < SD_PEND_MAX fuel SD_PEND_MAX {
                 sd_sel[i] = vd_cm_sel2;
@@ -3832,9 +3832,9 @@ fn vd_cm_work(blocks: u64) -> u64 {
     pf_zero(bufaddr(vd_cm_meta), 264);
     vd_cm_model(0);
     vd_cm_phase_set(1, 0, 0);
-    sd_cm_on = 1;
+    sd_cm_on = SdCm.On;
     if vd_cm_from > 1 {
-        sd_cm_on = 0;
+        sd_cm_on = SdCm.Off;
     }
     let rc = vd_create(vd_cm_pre);
     vd_ok(rc == 0, 30);
@@ -3877,7 +3877,7 @@ fn vd_cm_work(blocks: u64) -> u64 {
         }
         vd_cm_model(b);
         if b == vd_cm_from {
-            sd_cm_on = 1;
+            sd_cm_on = SdCm.On;
         }
         if b == blocks / 2 + 1 && vd_cm_big == 0 {
             // two layers left unmerged for the replay below
@@ -3924,7 +3924,7 @@ fn vd_cm_work(blocks: u64) -> u64 {
     if sd_cm_mine(wadd(sd_ops, 1)) == 1 {
         sd_cm_emit(wadd(sd_ops, 1));
     }
-    sd_cm_on = 0;
+    sd_cm_on = SdCm.Off;
     return 0;
 }
 
@@ -4034,7 +4034,7 @@ fn vd_cm_main(seed: u64, blocks: u64, bucket: u64, pre: u64) -> u64 {
     // the empty roots and the store's maps (what any open sets up first)
     v2_setup();
     vd_tch_on = 1;
-    v2g_selfcheck = 1;
+    v2g_selfcheck = V2gCheck.Every;
     vd_wal = 1;
     v2wd_reserve(VD_CMRESV);
     v2w_config(2, 1073741824, 0);
@@ -4047,7 +4047,7 @@ fn vd_cm_main(seed: u64, blocks: u64, bucket: u64, pre: u64) -> u64 {
     }
     vd_hkeys(1);
     sd_init(VD_CMDEV, seed);
-    sd_faults = 1;
+    sd_faults = SdFaults.On;
     let K = 0;
     let fails = 0;
     let firstk = 0;
@@ -4343,11 +4343,11 @@ fn main() -> u64 {
     } else if can == 44 {
         vd_gsrbad = 1;           // a quarter of the storage roots passed wrong: the layer's account reads must catch them
     } else if can == 40 {
-        v2k_canary = 1;          // store/v2_wal.tl: the import drops the accounts' rooted fields (mode u)
+        v2k_canary = V2kCanary.Unrooted;          // store/v2_wal.tl: the import drops the accounts' rooted fields (mode u)
     } else if can == 60 {
-        v2k_canary = 2;          // store/v2_wal.tl: the waiting layer rooted with it in view (mode p)
+        v2k_canary = V2kCanary.InView;          // store/v2_wal.tl: the waiting layer rooted with it in view (mode p)
     } else if can == 61 {
-        v2k_canary = 4;          // store/v2_wal.tl: attach rewrites the waiting layer's entries in place (mode p)
+        v2k_canary = V2kCanary.InPlace;          // store/v2_wal.tl: attach rewrites the waiting layer's entries in place (mode p)
     } else if can == 62 {
         v2m_dxcan = V2On.On;           // store/v2_merge.tl: the merger's delta omits a page it freed (file runs: v2m_dx_verify finds it, tag 122)
     } else if can >= 30 {
@@ -4375,9 +4375,9 @@ fn main() -> u64 {
     // the record (store/v2_root.tl's self-check), unless argument 16 is 1
     // (none checked: the install path alone, v2g_selfcheck 2)
     vd_fast = vd_arg(16, 0);
-    v2g_selfcheck = 1;
+    v2g_selfcheck = V2gCheck.Every;
     if (vd_fast & 1) == 1 {
-        v2g_selfcheck = 2;
+        v2g_selfcheck = V2gCheck.Install;
     }
     let mevery = vd_arg(13, 0);
     vd_dbg = vd_arg(17, 0);
@@ -4443,13 +4443,13 @@ fn main() -> u64 {
     if mode == 'w' {
         // U with every block kept before its root and given it after
         // (store/v2_wal.tl v2_keep_defer, v2_keep_attach)
-        v2k_xk = 2;
+        v2k_xk = V2kXk.Defer;
         mode = 'U';
     }
     if mode == 'u' {
         // U with every keep's root exported, undone and imported again
         // (store/v2_wal.tl v2k_xk: the node taking a root another process made)
-        v2k_xk = 1;
+        v2k_xk = V2kXk.Export;
         mode = 'U';
     }
     if mode == 'U' || mode == 'V' {
@@ -4501,7 +4501,7 @@ fn main() -> u64 {
         i = i + 1;
     }
     sd_init(VD_SIM, seed);
-    sd_faults = 1;
+    sd_faults = SdFaults.On;
     if mode == 'x' {
         sd_rot_pct = 30;
         sd_mis_pct = 30;
@@ -4592,7 +4592,7 @@ fn main() -> u64 {
         }
         let ack = v2_block();
         let rc = vd_commit(b);
-        if sd_crashed == 1 {
+        if sd_crashed == SdPower.Lost {
             vd_crashes = wadd(vd_crashes, 1);
             sd_crash();
             let damaged = sd_flag(6) | sd_flag(7);

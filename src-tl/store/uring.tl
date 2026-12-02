@@ -65,13 +65,28 @@ const UR_EINVAL = 22;
 @range(2) var ur_state: u64;
 var ur_pid: u64;
 var ur_fd: u64;
-// Why the ring is off: 0 on, 1 TL_URING=0, 2 ur_force_off, 3 setup
-// failed (ur_errno), 4 the kernel's ring does not fit what this file
-// expects (entries, offsets, single mmap).
-var ur_why: u64;
+// Why the ring is off: On, Env (TL_URING=0), Forced (ur_force_off), Setup
+// failed (ur_errno), Layout: the kernel's ring does not fit what this file
+// expects (entries, offsets, single mmap). Each ur_on decides again, except
+// after a force: Forced is for the rest of the process.
+machine UrWhy {
+    On = 0, Env = 1, Forced = 2, Setup = 3, Layout = 4;
+    On -> On | Env | Setup | Layout;
+    Env -> On | Env | Setup | Layout;
+    Setup -> On | Env | Setup | Layout;
+    Layout -> On | Env | Setup | Layout;
+    * -> Forced;
+}
+var ur_why: UrWhy;
 var ur_errno: u64;
 var ur_flags: u64;
-var ur_env_done: u64;
+// set once and never cleared (docs/TYPESTATE.md "Machines")
+machine UrOnce {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var ur_env_done: UrOnce;
 var ur_env_n: u64;
 // The SQ and CQ rings (one mmap, ur_rlen bytes) and the SQE array.
 var ur_ring: u64;
@@ -89,9 +104,9 @@ var ur_cqh: u64;
 var ur_tosub: u64;
 var ur_gen: u64;
 @range(256) var ur_qd: u64;
-var ur_qd_set: u64;
+var ur_qd_set: UrOnce;
 var ur_min_batch: u64;
-var ur_mb_set: u64;
+var ur_mb_set: UrOnce;
 var ur_p: [u8; 128];           // struct io_uring_params (120 bytes)
 var ur_envb: [u8; 131072];     // /proc/self/environ
 var ur_envpath: [u8; 24] = "/proc/self/environ";
@@ -268,8 +283,8 @@ world uring_os { disk: ur_sys_setup, ur_sys_enter, ur_map_ring, ur_map_sqes, ur_
 // 1 when the klen-byte key (NAME=, its = included) followed by 0 is an
 // entry of this process's environment (read once per process).
 @span(key, klen) fn ur_env_zero(key: u64, klen: u64) -> u64 {
-    if ur_env_done == 0 {
-        ur_env_done = 1;
+    if ur_env_done == UrOnce.Unset {
+        ur_env_done = UrOnce.Ready;
         ur_env_n = ur_env_read();
     }
     let n = ur_env_n;
@@ -320,14 +335,14 @@ fn ur_set_qd(q: u64) -> u64 {
     } else {
         ur_qd = q;
     }
-    ur_qd_set = 1;
+    ur_qd_set = UrOnce.Ready;
     return ur_qd;
 }
 
 // Batches of fewer than m items use pread (default 2).
 fn ur_set_min_batch(m: u64) -> u64 {
     ur_min_batch = m;
-    ur_mb_set = 1;
+    ur_mb_set = UrOnce.Ready;
     return 0;
 }
 
@@ -347,7 +362,7 @@ fn ur_close() -> u64 {
 fn ur_force_off() -> u64 {
     ur_close();
     ur_state = 2;
-    ur_why = 2;
+    ur_why = UrWhy.Forced;
     return 0;
 }
 
@@ -384,19 +399,19 @@ fn ur_on() -> u64 {
         ur_sqes = 0;
     }
     ur_pid = pid;
-    if ur_qd_set == 0 {
+    if ur_qd_set == UrOnce.Unset {
         ur_qd = 64;
     }
-    if ur_mb_set == 0 {
+    if ur_mb_set == UrOnce.Unset {
         ur_min_batch = 2;
     }
-    if ur_why == 2 {
+    if ur_why == UrWhy.Forced {
         ur_state = 2;
         return 0;
     }
     if ur_env_says_off() == 1 {
         ur_state = 2;
-        ur_why = 1;
+        ur_why = UrWhy.Env;
         return 0;
     }
     let base = UR_SETUP_SINGLE_ISSUER | UR_SETUP_DEFER_TASKRUN | UR_SETUP_SUBMIT_ALL;
@@ -408,7 +423,7 @@ fn ur_on() -> u64 {
     }
     if slt(fd, 0) == 1 {
         ur_state = 2;
-        ur_why = 3;
+        ur_why = UrWhy.Setup;
         ur_errno = wsub(0, fd);
         return 0;
     }
@@ -419,12 +434,12 @@ fn ur_on() -> u64 {
         ur_rlen = 0;
         ur_sqes = 0;
         ur_state = 2;
-        ur_why = 4;
+        ur_why = UrWhy.Layout;
         return 0;
     }
     ur_fd = fd;
     ur_state = 1;
-    ur_why = 0;
+    ur_why = UrWhy.On;
     return 1;
 }
 

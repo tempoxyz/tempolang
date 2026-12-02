@@ -131,7 +131,9 @@ var mv_sh: u64; // shared bookkeeping: 0..127 punched/freed[id], 128..255 held[i
     v2l_pendb = 0;
     v2l_punched = 0;
     v2l_off = 0;
-    v2l_veiled = 0;
+    if v2l_veiled == V2lTop.Veiled {
+        v2l_veiled = V2lTop.Shown;
+    }
     v2l_rscan = 1;
     v2l_canary = 0;
     v2e_finonly = 0;
