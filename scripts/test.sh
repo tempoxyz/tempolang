@@ -1164,7 +1164,10 @@ fi
 # the store (TL_D3H_CHECK=1, exit 75 on a difference): the tables are built
 # from the store at open, so they hold the ring only after step 4's restart
 # (a small record table, TL_V3_RT_MIB=32, prints their counters at each
-# sync), whose run must show answers.
+# sync), whose run must show answers. Then TL_XE=3 with the transactions
+# root on xe_seal.tl's helper (TL_XE_TXRH=2, src-tl/xe/xe_pipe.tl: each
+# block's root L's too, exit 75 on a difference): its XP lines must show
+# the helper answered (txrh > 0).
 if [ -f tests/node/pipe_devnet/run.sh ] && grp xe && want xe_d3 && command -v python3 > /dev/null; then
   xd=0
   VAL_STATE=xe_d3 STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_d3.log" 2>&1 || xd=1
@@ -1190,7 +1193,8 @@ if [ -f tests/node/pipe_devnet/run.sh ] && grp xe && want xe_d3 && command -v py
   # the restarted validator's last counters: its ring, seen and absent answers
   ha=$(grep -h 'answers ring/seen/absent' "$T/xe_d3h/kill.out" 2> /dev/null | tail -n 1 | sed -n 's|.*answers ring/seen/absent \([0-9]*\) \([0-9]*\) \([0-9]*\).*|\1 \2 \3|p')
   if [ -z "$ha" ] || [ "$ha" = "0 0 0" ]; then xd=1; echo "FAIL xe_d3h: no nonce-ring answers checked after the restart (${ha:-none})" >> "$T/xe_d3h.log"; fi
-  if [ $xd = 0 ]; then ok "xe_d3 ($(cat "$T/xe_d3.log" "$T/xe_d3_t15.log" "$T/xe_d3h.log" | grep -c '^ok ') checks; nonce-ring answers checked, ring/seen/absent $ha)"; else bad xe_d3 "$(grep -h FAIL "$T/xe_d3.log" "$T/xe_d3_t15.log" "$T/xe_d3h.log" "$T/xe_d3c.log" | head -n 3 | tr '\n' ' ')"; fi
+  VAL_STATE=xe_d3 VAL_ENV="TL_XE=3 TL_XE_TXRH=2" STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_d3_txrh.log" 2>&1 || xd=1
+  if [ $xd = 0 ]; then ok "xe_d3 ($(cat "$T/xe_d3.log" "$T/xe_d3_t15.log" "$T/xe_d3h.log" "$T/xe_d3_txrh.log" | grep -c '^ok ') checks; nonce-ring answers checked, ring/seen/absent $ha)"; else bad xe_d3 "$(grep -h FAIL "$T/xe_d3.log" "$T/xe_d3_t15.log" "$T/xe_d3h.log" "$T/xe_d3c.log" "$T/xe_d3_txrh.log" | head -n 3 | tr '\n' ' ')"; fi
   rm -rf "$T/xe_d3h"
   took xe_d3
 fi
