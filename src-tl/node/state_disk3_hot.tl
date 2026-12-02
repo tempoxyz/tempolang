@@ -209,11 +209,11 @@ var d3h_check: u64;                 // 1 (tests, TL_D3H_CHECK=1): every answer r
 var d3h_cmp: [u8; 32];
 var d3h_m7: [u8; 48] = "state_disk3: nonce answer differs, path ";
 
-// The tables' pages freed (state_disk3.tl d3_punch): they read as zeros in
+// The tables' pages freed (lib/os.tl os_punch): they read as zeros in
 // every process that maps them.
 fn d3h_zero() -> u64 {
     if d3h_mem != 0 {
-        d3_punch(d3h_tab(), D3H_M);
+        os_punch(d3h_tab(), D3H_M);
     }
     return 0;
 }
@@ -418,10 +418,10 @@ fn d3h_init() -> u64 {
 // The token check's pages given back (a builder that died mid-check).
 fn d3h_tokfree() -> u64 {
     if d3h_tqm != 0 {
-        d3_punch(mpt_sl(d3h_tqm, D3H_TQB, 0, D3H_TQB), D3H_TQB);
+        os_punch(mpt_sl(d3h_tqm, D3H_TQB, 0, D3H_TQB), D3H_TQB);
     }
     if d3h_trv != 0 {
-        d3_punch(mpt_sl(d3h_trv, D3H_TRB, 0, D3H_TRB), D3H_TRB);
+        os_punch(mpt_sl(d3h_trv, D3H_TRB, 0, D3H_TRB), D3H_TRB);
     }
     return 0;
 }
@@ -467,7 +467,7 @@ unitless d3h_off "turns the hot lane off and returns 0; off is the verb, not an 
 // slot of a hash the ring holds or the pointer collected with its value in
 // that view (store/v2.tl v2q_un: a key a later layer zeroed reads zero) and
 // those with a nonzero value counted. 1 when none, else 0. Its two buffers
-// are freed after (d3_punch).
+// are freed after (lib/os.tl os_punch).
 fn d3h_tokchk(oh: u64) -> u64 {
     d3h_tokun = 0;
     if d3h_tokcan == 1 {
@@ -501,13 +501,13 @@ fn d3h_tokchk(oh: u64) -> u64 {
                 stop = 1;            // refused at one view: no token
             } else {
                 // the view moved or a read failed: again, from empty pages
-                d3_punch(t, D3H_TQB);
-                d3_punch(rv, D3H_TRB);
+                os_punch(t, D3H_TQB);
+                os_punch(rv, D3H_TRB);
             }
         }
     }
-    d3_punch(t, D3H_TQB);
-    d3_punch(rv, D3H_TRB);
+    os_punch(t, D3H_TQB);
+    os_punch(rv, D3H_TRB);
     return ok;
 }
 

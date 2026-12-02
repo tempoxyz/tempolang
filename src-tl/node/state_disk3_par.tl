@@ -339,8 +339,8 @@ fn d3w_reserve(n: u64) -> u64 {
     if want == 0 {
         return 0;
     }
-    d3w_c = r3s_shm(D3W_TB);
-    d3w_xr = r3s_shm(D3W_XB);
+    d3w_c = os_shm(D3W_TB, 0, R3S_HALT);
+    d3w_xr = os_shm(D3W_XB, 0, R3S_HALT);
     d3r_init();
     let k = 0;
     while k < want && k < D3W_MAXW fuel D3W_MAXW {

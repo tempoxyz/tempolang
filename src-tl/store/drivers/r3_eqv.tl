@@ -669,7 +669,7 @@ fn main() -> u64 {
     keccak_use_jit();
     r3_config(0, 0);
     e_key(bufaddr(e_ch), 777);
-    let sh = r3s_shm(65536);
+    let sh = os_shm(65536, 0, R3S_HALT);
     let pid = r3s_fork();
     if pid == 0 {
         let v = e_prove();

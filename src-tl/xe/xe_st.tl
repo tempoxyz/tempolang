@@ -151,24 +151,13 @@ var xs_m_own: [u8; 40] = "\nxe_st: owner call outside the owner: ";
 
 // The OS seam of the state interface (tl0c/det.tl): thin syscall wrappers.
 world xe_st_os {
-    spawn: xs_pmap, xs_wof, xs_getpid;
+    spawn: xs_pmap, xs_getpid;
 }
 
 // n private bytes (the owner's own queues), faulted in now.
 @halts("start-up allocation: halts when the mmap fails") @span(return, n) fn xs_pmap(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 0x8022, wsub(0, 1), 0);
     if p > 18446744073709547520 {
-        exit(XS_HALT);
-    }
-    return p;
-}
-
-@halts("start-up allocation: halts when the mmap or MADV_WIPEONFORK fails") @span(return, 4096) fn xs_wof() -> u64 {
-    let p = syscall6(9, 0, 4096, 3, 34, wsub(0, 1), 0);
-    if p > 18446744073709547520 {
-        exit(XS_HALT);
-    }
-    if syscall6(28, p, 4096, 18, 0, 0, 0) != 0 {
         exit(XS_HALT);
     }
     return p;
@@ -366,7 +355,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
     xs_wo = xm_at(XM_R_WO, 32 * wcap);
     xs_ctlb = ctlb;
     xs_ctl = xm_at(XM_R_CTL, ctlb);
-    xs_wp0 = xs_wof();
+    xs_wp0 = os_wof(XS_HALT);
     xs_orole = role;
     if role == 0 {
         store64(xs_wp(), 1);

@@ -151,7 +151,7 @@ var xpm_n: [u64; 8];
 // the provider alone) nothing is checked.
 @once fn xpm_gen_map() -> u64 {
     if xpm_genp == 0 {
-        xpm_genp = r3s_shm(4096);
+        xpm_genp = os_shm(4096, 0, R3S_HALT);
     }
     return 0;
 }

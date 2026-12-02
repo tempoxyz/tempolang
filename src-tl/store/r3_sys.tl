@@ -17,29 +17,7 @@ var r3s_ws: [u8; 16];
 // getpid, prctl, mprotect and madvise hints (no contents change); clock:
 // clock_gettime; env: getrusage's minor fault count (tests and benches
 // only: r3 never reads it).
-world r3_sys_os { spawn: r3s_shm, r3s_wof, r3s_fork, r3s_rdonly, r3s_getpid, r3s_pdeath, r3s_futex, r3s_reap, r3s_kill, r3s_madv; clock: r3s_clock; env: r3s_minflt; }
-
-@halts("start-up allocation: halts when the mmap fails") @span(return, n) fn r3s_shm(n: u64) -> u64 {
-    let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if p > 18446744073709547520 {
-        exit(R3S_HALT);
-    }
-    return p;
-}
-
-// One private page that fork(2) and clone(2) without CLONE_VM give the
-// child zero-filled (MADV_WIPEONFORK, Linux 4.14): r3's producer handle
-// (store/r3.tl r3_prod), so no forked copy of the producer holds it.
-@halts("start-up allocation: halts when the mmap or MADV_WIPEONFORK fails") @span(return, 4096) fn r3s_wof() -> u64 {
-    let p = syscall6(9, 0, 4096, 3, 34, 18446744073709551615, 0);
-    if p > 18446744073709547520 {
-        exit(R3S_HALT);
-    }
-    if syscall6(28, p, 4096, 18, 0, 0, 0) != 0 {
-        exit(R3S_HALT);
-    }
-    return p;
-}
+world r3_sys_os { spawn: r3s_fork, r3s_rdonly, r3s_getpid, r3s_pdeath, r3s_futex, r3s_reap, r3s_kill, r3s_madv; clock: r3s_clock; env: r3s_minflt; }
 
 // A fork wrapper as tl0c knows one (its body returns the fork's result:
 // tl0c/units.tl un_forkers), so an until-fork value such as r3's R3Prod

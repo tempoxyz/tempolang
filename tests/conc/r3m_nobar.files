@@ -2,6 +2,7 @@
 # barrier does not wait (r3_close_bar): phase 2 reads exports phase 1 may
 # not have written.
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/layout.tl
 crypto/keccak.tl

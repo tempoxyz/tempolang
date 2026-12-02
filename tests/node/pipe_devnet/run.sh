@@ -163,7 +163,7 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 
 # ---------------------------------------------------------------- binaries
-TLB=$(cat src-tl/rt.tl src-tl/node/hex.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/sha256.tl \
+TLB=$(cat src-tl/rt.tl src-tl/lib/os.tl src-tl/node/hex.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/sha256.tl \
   src-tl/crypto/secp256k1.tl src-tl/crypto/secp256k1_sign.tl src-tl/crypto/ecrecover.tl src-tl/sys.tl src-tl/drivers/node_keys.tl \
   src-tl/drivers/node_load.tl seed/tlc | sha256sum | cut -c1-12)
 one() { # one <out> <files under src-tl>: build0 with the seed compiler (scripts/node-build/bench.sh's)
@@ -172,8 +172,8 @@ one() { # one <out> <files under src-tl>: build0 with the seed compiler (scripts
   for x in "$@"; do cat "src-tl/$x"; printf '\n\034'; done | seed/tlc build0 > "$o.tmp.$$" && chmod +x "$o.tmp.$$" && mv "$o.tmp.$$" "$o"
 }
 KEYS=$CACHE/keys-$TLB; LOAD=$CACHE/load-$TLB
-one "$KEYS" rt.tl sys.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl crypto/ecrecover.tl drivers/node_keys.tl
-one "$LOAD" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl drivers/node_load.tl
+one "$KEYS" rt.tl lib/os.tl sys.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl crypto/ecrecover.tl drivers/node_keys.tl
+one "$LOAD" rt.tl lib/os.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl crypto/secp256k1_sign.tl drivers/node_load.tl
 # the validators' inputs (src-tl, the seed, the build scripts), committed
 # and not, so a commit that changes nothing they read reuses the builds
 TREE=$( { git rev-parse HEAD:src-tl HEAD:seed HEAD:scripts/node-devnet HEAD:scripts/harness; git status --porcelain -- src-tl seed scripts/node-devnet scripts/harness

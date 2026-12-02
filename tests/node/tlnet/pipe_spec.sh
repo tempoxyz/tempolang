@@ -53,7 +53,7 @@ ST=${VAL_STATE:-full}
 case $ST in full|disk3) ;; *) echo "tlnet pipe_spec: VAL_STATE is full or disk3 (disk2 is retired)"; exit 2 ;; esac
 if [ -z "$V" ]; then V=$OUT/val; PIPE_PROPOSE=1 STATE_FILES=$ST sh scripts/node-devnet/build-validator.sh "$TLC" "$V"; fi
 VE=${VAL_ENV-TL_PIPE=1}
-for x in rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl \
+for x in rt.tl lib/os.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl \
   crypto/secp256k1_sign.tl drivers/tx_sign.tl; do cat "$S/$x"; printf '\n\034'; done | "$TLC" build0 > "$OUT/sign"
 chmod +x "$OUT/sign"
 . "$D/lock.sh"

@@ -1224,7 +1224,7 @@ var rx3_t0: u64;
             if dn > RS_BMAX {
                 px_exit(78);
             }
-            hd_copy(s + RS_DBLK, xpp_buf, dn);
+            hd_copy(s + RS_DBLK, x4_bkp(), dn);
             store64(s + RS_DLEN, dn);
             rx3_obn = 0;
             rx3_obs_rpc(s + RS_DOBS, dg);
@@ -1244,7 +1244,7 @@ var rx3_t0: u64;
     if bn > RS_BMAX {
         px_exit(78);
     }
-    hd_copy(s + RS_BLK, xpp_buf, bn);
+    hd_copy(s + RS_BLK, x4_bkp(), bn);
     store64(s + RS_BLEN, bn);
     hd_copy(s + RS_DIG, out, 32);
     store64(s + RS_NUM, num);

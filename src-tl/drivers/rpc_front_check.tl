@@ -117,7 +117,7 @@ fn main() -> u64 {
             if cmd == 'H' { rfr_hold_set(1); }
             if cmd == 'U' { rfr_hold_set(0); }
             if cmd == 'D' { fc_drop_one(); }
-            if cmd == 'T' { vr_hold_tick(); }
+            if cmd == 'T' { vr_hold_tick(imp_now_us()); }
             put(cmd);
             if cmd == 'T' {
                 put(' '); put_num(vr_hold);

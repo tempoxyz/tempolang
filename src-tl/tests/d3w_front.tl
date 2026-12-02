@@ -120,16 +120,16 @@ fn dkw_init() -> u64 {
     if dkw_on == 0 && dkw_bn == 0 {
         return 0;
     }
-    dkw_cp = v2l_shm(DKW_CB);
-    dkw_sv = v2l_shm(DKC_VB);
+    dkw_cp = os_shm(DKW_CB, 2097152, 78);
+    dkw_sv = os_shm(DKC_VB, 2097152, 78);
     if dkc_vh == 0 {
         dkc_vh = mpt_block(DKC_VB, 1);
     }
     if dkc_cp == 0 {
-        dkc_cp = v2l_shm(DKC_CB);
+        dkc_cp = os_shm(DKC_CB, 2097152, 78);
     }
     if dkc_wb == 0 {
-        dkc_wb = v2l_shm(DKC_WB);
+        dkc_wb = os_shm(DKC_WB, 2097152, 78);
     }
     dkw_res = d3w_reserve(4);
     return 1;

@@ -2,6 +2,7 @@
 # epoch store can sit in its store buffer while it reads every asleep flag
 # as 0, so a shard sleeps on the old value: a lost wake)
 rt.tl
+lib/os.tl
 store/lines.tl
 xe/xe_sys.tl
 !xe/xe_pool.tl

@@ -1,4 +1,5 @@
 rt.tl
+lib/os.tl
 store/lines.tl
 xe/xe_sys.tl
 xe/xe_ring.tl

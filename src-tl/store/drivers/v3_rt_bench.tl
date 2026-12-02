@@ -600,7 +600,7 @@ fn main() -> u64 {
     // the table's MiB (6th argument): a smaller table runs its index at a
     // higher load (v3t_init: at most 3/4 of the cells hold entries)
     v3t_init(vb_argn(6, n / 4096 + 64));
-    let thr = v3t_shm(VB_TB);
+    let thr = os_shm(VB_TB, 1, V3T_HALT);
     let i = 0;
     while i < 16 fuel 16 {
         let a = mpt_sl(bufaddr(vb_addrs), 320, i * 20, 20);

@@ -23,7 +23,7 @@ S=src-tl
 OUT=$(mktemp -d)
 FPID=; CPID=
 trap '[ -z "$FPID" ] || kill $FPID 2> /dev/null; [ -z "$CPID" ] || kill $CPID 2> /dev/null; rm -rf "$OUT"' EXIT
-"$TLC" build0 $S/rt.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/hex.tl $S/crypto/sha1.tl $S/node/ws.tl $S/drivers/ws_sha1_check.tl -o "$OUT/sha" > /dev/null
+"$TLC" build0 $S/rt.tl $S/lib/os.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/hex.tl $S/crypto/sha1.tl $S/node/ws.tl $S/drivers/ws_sha1_check.tl -o "$OUT/sha" > /dev/null
 "$OUT/sha"
 # a notification as large as one response (drivers/rpc_ws_big_check.tl):
 # one frame of its whole length, nothing written past the notification buffer
@@ -32,7 +32,7 @@ n=$("$OUT/big" 2> "$OUT/bigf" | sed -n 's/^nb: ok //p')
 [ -n "$n" ] && [ "$(wc -c < "$OUT/bigf")" -eq $((n + 12)) ] || { echo "rpc_ws: large notification failed" >&2; exit 1; }
 rm -f "$OUT/big" "$OUT/bigf"
 echo "nb: ok $n"
-"$TLC" build0 $S/rt.tl $S/crypto/sha1.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/hex.tl $S/node/ws.tl $S/drivers/ws_client.tl -o "$OUT/wsc" > /dev/null
+"$TLC" build0 $S/rt.tl $S/lib/os.tl $S/crypto/sha1.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/hex.tl $S/node/ws.tl $S/drivers/ws_client.tl -o "$OUT/wsc" > /dev/null
 STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$OUT/follow" > /dev/null
 gzip -dc "$D/input.txt.gz" > "$OUT/in"
 gzip -dc "$D/expected.txt.gz" > "$OUT/rust"

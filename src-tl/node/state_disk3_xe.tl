@@ -208,8 +208,8 @@ fn d3_xe_attach() -> u64 {
     if d3e_ready == 1 {
         return 0;
     }
-    d3e_xa = r3s_shm(D3E_XA);
-    d3e_cq = r3s_shm(D3E_CB);
+    d3e_xa = os_shm(D3E_XA, 0, R3S_HALT);
+    d3e_cq = os_shm(D3E_CB, 0, R3S_HALT);
     st_keccak256(bufaddr(d3e_z), 0, bufaddr(d3e_kempty));
     d3t_e_env();
     d3e_evall = d3s_env(bufaddr(d3e_k_evall), 13, d3_env_read(), 0);
@@ -1671,9 +1671,9 @@ fn d3_fv_open() -> u64 {
     if d3e_fvc != 0 {
         return 0;
     }
-    d3e_fvq = v3t_shm(D3E_FVQB);
-    d3e_fva = v3t_shm(D3E_FVB);
-    d3e_fvc = v3t_shm(D3E_FVC);
+    d3e_fvq = os_shm(D3E_FVQB, 1, V3T_HALT);
+    d3e_fva = os_shm(D3E_FVB, 1, V3T_HALT);
+    d3e_fvc = os_shm(D3E_FVC, 1, V3T_HALT);
     return 0;
 }
 

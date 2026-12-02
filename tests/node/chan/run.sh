@@ -35,7 +35,7 @@ PC_FILES=$(for f in $S/node/pc*.tl; do case $f in */pc_chan.tl) echo "$OUT/pc_ch
 export PC_FILES
 . "$S/node/sources.sh" > /dev/null
 case " $HOOKS " in *" $OUT/pc_chan.tl "*) ;; *) echo "pc_chan.tl not in the build"; exit 1;; esac
-HEAD="$S/rt.tl $S/node/hex.tl"
+HEAD="$S/rt.tl $S/lib/os.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 V="$S/node/vectors.tl"
 SIG="$S/node/sighash.tl $S/node/authhash.tl"

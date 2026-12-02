@@ -1001,8 +1001,8 @@ fn v2_deact_step(v: u64) -> PcStatus {
     }
     let va = v2_w(30);
     w_to_be(va, 0, v);
-    let pk = np_arg(v2_inp, 1);
-    let fee = np_arg_addr(v2_inp, 4);
+    let pk = bufaddr(v2_hpk);
+    let fee = bufaddr(v2_hfee);
     let il = vc_an[0];
     let el = vc_an[1];
     let ip = v2_sbytes(0, il);
@@ -1068,8 +1068,8 @@ fn v2_deact_step(v: u64) -> PcStatus {
 @total fn v2_add_log(a: u64) -> PcStatus {
     v2_t_u64(1, tlg_validator_config_v2_node_in_add_index);
     v2_t_addr(2, v2_w(30) + 12);
-    hd_copy(v2_evd(), np_arg(v2_inp, 1), 32);
-    v2_d_addr(96, np_arg_addr(v2_inp, 4));
+    hd_copy(v2_evd(), bufaddr(v2_hpk), 32);
+    v2_d_addr(96, bufaddr(v2_hfee));
     return v2_emit_args(V2_T_ADDED, 3, v2_d_args(4, 1, 2));
 }
 
@@ -1159,7 +1159,7 @@ fn v2_rot_check(v: u64) -> PcStatus {
     if r != PcStatus.Ok {
         return r;
     }
-    r = v2_verify(np_arg(v2_inp, 1), v2_sgn, va + 12, ip, il, ep, el, v2_feeb(), 0);
+    r = v2_verify(bufaddr(v2_hpk), v2_sgn, va + 12, ip, il, ep, el, v2_feeb(), 0);
     if r != PcStatus.Ok {
         return r;
     }
@@ -1225,7 +1225,7 @@ var v2_rk_app: u64;
     v2_t_addr(3, v2_w(30) + 12);
     let e = v2_evd();
     hd_copy(e, v2_w(34), 32);
-    hd_copy(mem_sl(e, V2_EVN, 32, 32), np_arg(v2_inp, 1), 32);
+    hd_copy(mem_sl(e, V2_EVN, 32, 32), bufaddr(v2_hpk), 32);
     v2_d_addr(128, c + 12);
     return v2_emit_args(V2_T_ROTATED, 4, v2_d_args(5, 2, 3));
 }
@@ -1240,18 +1240,35 @@ var v2_rk_app: u64;
     return v2_addr_free(a + 12);
 }
 
+// The call's public key (argument word 1) and addValidator's fee recipient
+// (the address in word 4), for the host steps of addValidator and
+// rotateValidator: kept when the generated call decodes its first string
+// argument (v2_str_arg), zero past the input's end.
+var v2_hpk: [u8; 32];
+var v2_hfee: [u8; 20];
+
+@total @span(inp, n) fn v2_keep(inp: u64, n: u64) -> u64 {
+    hd_zero(bufaddr(v2_hpk), 32);
+    hd_zero(bufaddr(v2_hfee), 20);
+    if n >= 68 {
+        hd_copy(bufaddr(v2_hpk), np_arg(inp, n, 1), 32);
+    }
+    if n >= 164 {
+        hd_copy(bufaddr(v2_hfee), np_arg_addr(inp, n, 4), 20);
+    }
+    return 0;
+}
+
 // String argument jj of a generated call (node abi .. arg P string
 // v2_str_arg), the declaration's string k (0 or 1), for the checked
 // module: 1 with their count at o + 8 and the bytes (at most 64 KiB, as
 // the record keeps) copied to o + 16, kept for the host steps in vc_ap,
 // vc_an (pc_vc.tl's vc_str_arg, V1 addValidator's too), or 0 on a decode
 // error.
-var v2_inp: u64;         // the call's input, for rotateValidator's host steps
-
 @total @span(inp, n, o, 65552) fn v2_str_arg(inp: u64, n: u64, jj: u64, k: u64, o: u64) -> u64 {
     v2_init();
     if k == 0 {
-        v2_inp = inp;
+        v2_keep(inp, n);
     }
     if vc_str_arg(inp, n, jj, k, o) == 0 {
         return 0;

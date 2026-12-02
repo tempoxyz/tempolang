@@ -1,5 +1,6 @@
 # xe_stage under the model checker with xsg_alive's wait4 reading the participants' ends (src-tl/tests/mc_xstage.tl DIE)
 rt.tl
+lib/os.tl
 store/lines.tl
 lib/mem.tl
 xe/xe_sys.tl

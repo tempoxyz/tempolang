@@ -1,4 +1,5 @@
-rt.tl world/os.tl
+rt.tl
+lib/os.tl world/os.tl
 lib/mem.tl
 lib/layout.tl
 sys.tl

@@ -349,10 +349,10 @@ var st_mfn: [u8; 16];      // a memfd's name
     st_sslab = st_fmap(st_sbytes);
     // the hash tables are probed at random: huge pages where the kernel
     // has them (madvise MADV_HUGEPAGE; ignored without)
-    mm_madv(st_atab, 8 * st_acap, 14);
-    mm_madv(st_aslab, st_abytes, 14);
-    mm_madv(st_stab, 8 * st_scap, 14);
-    mm_madv(st_sslab, st_sbytes, 14);
+    os_madv(st_atab, 8 * st_acap, 14);
+    os_madv(st_aslab, st_abytes, 14);
+    os_madv(st_stab, 8 * st_scap, 14);
+    os_madv(st_sslab, st_sbytes, 14);
     st_ccap = st_pow2(2 * st_cfg_codes) & ST_CAP_MASK;
     st_ctab = st_fmap(8 * st_ccap);
     st_cslab = st_fmap(st_cebytes);
@@ -1050,7 +1050,7 @@ fn st_pop_ahead(e: u64, popd: u64, lim: u64) -> u64 {
     if hi <= lo {
         return popd;
     }
-    mm_madv(lo, hi - lo, 23);
+    os_madv(lo, hi - lo, 23);
     return hi;
 }
 
@@ -1060,10 +1060,10 @@ fn st_pop_ahead(e: u64, popd: u64, lim: u64) -> u64 {
 // most of their pages anyway, each first write a fault of its own.
 fn st_pop_tabs() -> u64 {
     if st_atab != 0 {
-        mm_madv(st_atab, 8 * st_acap, 23);
+        os_madv(st_atab, 8 * st_acap, 23);
     }
     if st_stab != 0 {
-        mm_madv(st_stab, 8 * st_scap, 23);
+        os_madv(st_stab, 8 * st_scap, 23);
     }
     return 0;
 }
@@ -1102,14 +1102,14 @@ fn st_pop_step() -> u64 {
         if n > ae - o {
             n = ae - o;
         }
-        mm_madv(wadd(st_atab, o), n, 23);
+        os_madv(wadd(st_atab, o), n, 23);
     } else {
         let so = o - ae;
         let se = 8 * st_scap;
         if so < se && n > se - so {
             n = se - so;
         }
-        mm_madv(wadd(st_stab, so), n, 23);
+        os_madv(wadd(st_stab, so), n, 23);
     }
     st_cpop = wadd(st_cpop, n);
     if st_cpop >= st_cpop_end {
@@ -1388,9 +1388,9 @@ fn st_x_on() -> u64 {
 // new entries first touch them at random.
 fn st_x_fresh() -> u64 {
     if st_xon == 1 {
-        mm_madv(st_xmem, 8 * ST_XCAP, 23);
-        mm_madv(st_aslab, wmul(wadd(wmul(ST_A_SIZE, st_an), 4095) / 4096, 4096), 23);   // and the records so far:
-        mm_madv(st_sslab, wmul(wadd(wmul(ST_S_SIZE, st_sn), 4095) / 4096, 4096), 23);   // no copy-on-write fault as journals first write them
+        os_madv(st_xmem, 8 * ST_XCAP, 23);
+        os_madv(st_aslab, wmul(wadd(wmul(ST_A_SIZE, st_an), 4095) / 4096, 4096), 23);   // and the records so far:
+        os_madv(st_sslab, wmul(wadd(wmul(ST_S_SIZE, st_sn), 4095) / 4096, 4096), 23);   // no copy-on-write fault as journals first write them
     }
     return 0;
 }
@@ -1441,7 +1441,7 @@ fn st_x_flush() -> u64 {
     if n > wsub(cap, at) {
         n = wsub(cap, at);
     }
-    mm_madv(wadd(base, at), wmul(wadd(n, 4095) / 4096, 4096), 23);
+    os_madv(wadd(base, at), wmul(wadd(n, 4095) / 4096, 4096), 23);
     return wadd(c, 1);
 }
 const ST_AHEAD = 2097152;
@@ -2653,7 +2653,7 @@ fn st_unshare_slab() -> u64 {
         // TL_NOCOW: every loaded record's page mapped now (MADV_POPULATE_READ), not one fault per
         // 64 KiB as blocks first read them, and one page written so the mapping has its anonymous
         // side and forks copy its page tables: the root verifier and TL_PARX workers fault none in
-        mm_madv(st_sslab, wmul(ST_S_SIZE, st_sn), 22);
+        os_madv(st_sslab, wmul(ST_S_SIZE, st_sn), 22);
         let s = st_srec(0);
         store64(s + ST_S_NEXT, load64(s + ST_S_NEXT));
     }
@@ -3022,7 +3022,7 @@ var st_par_ran: u64;
         while w < nw fuel ST_PAR_MAX {
             let u = wadd(wsub(load64(pres + 8 * w), 1), 4095) / 4096 * 4096;
             if u > 0 {
-                mm_madv(st_preg[w], u, 22);
+                os_madv(st_preg[w], u, 22);
             }
             w = w + 1;
         }
