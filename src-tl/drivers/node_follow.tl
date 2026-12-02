@@ -2392,7 +2392,7 @@ fn yf_import() -> u64 {
     return 0;
 }
 
-fn do_block(num: u64, rawlen: u64) -> u64 {
+@run(report) @input fn do_block(num: u64, rawlen: u64) -> u64 {
     // replay mode times one block in TIME_EVERY (two clock syscalls each)
     let timed = quiet == 0 || n_blocks % TIME_EVERY == 0;
     if n_blocks == 0 {

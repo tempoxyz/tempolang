@@ -1013,7 +1013,7 @@ fn m_raw_receipts() -> u64 {
 // Called from rpc_extra (node/rpc.tl): 1 when m is one of these methods,
 // its answer's return in rpc_extra_ret. m holds the mn bytes of the
 // request's method name; a name past 65536 bytes is none of them.
-@roots(report) @span(m, mn) fn rpc_more(m: u64, mn: u64) -> u64 {
+@run(report) @input @roots(report) @span(m, mn) fn rpc_more(m: u64, mn: u64) -> u64 {
     if mn > 65536 { return 0; }
     if rq_eq(m, mn, rn_feeHistory) == 1 { rpc_extra_ret = m_fee_history(); return 1; }
     if rq_eq(m, mn, rn_headerByNumber) == 1 { rpc_extra_ret = m_header_by(0); return 1; }

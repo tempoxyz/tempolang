@@ -1327,7 +1327,7 @@ fn np_total(fl: u64) -> u64 {
 
 // Bytes from member i: 1 when a whole record made a data message (np_*),
 // 0 otherwise (more to come, a ping, or nothing usable).
-@pre(i < NP_MAX) fn np_read(i: u64) -> u64 {
+@run(report) @input @pre(i < NP_MAX) fn np_read(i: u64) -> u64 {
     let b = np_g_rb(i);
     // the V0 header is a varint of at most 5 bytes and a record has at
     // least 17, so 5 bytes never reach into the next record
@@ -3466,7 +3466,7 @@ fn nr_room(sz: u64) -> u64 {
 // A receiver: bytes from member i (np_read's steps, the plaintext opened
 // into a ring entry): 1 when it made progress (bytes read or a record
 // done), 2 when its whole record waits for ring room, 0 otherwise.
-@pre(i < NP_MAX) fn nr_read(i: u64) -> u64 {
+@run(report) @input @pre(i < NP_MAX) fn nr_read(i: u64) -> u64 {
     let b = np_g_rb(i);
     let total = 5;
     let fl = np_rlen(i);

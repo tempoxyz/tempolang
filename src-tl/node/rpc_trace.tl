@@ -628,7 +628,7 @@ fn m_trace_block(by_hash: u64) -> u64 {
     return r;
 }
 
-@roots(report) @span(m, mn) fn rpc_trace_dispatch(m: u64, mn: u64) -> u64 {
+@run(report) @input @roots(report) @span(m, mn) fn rpc_trace_dispatch(m: u64, mn: u64) -> u64 {
     if mn > 65536 {
         return 0;
     }
