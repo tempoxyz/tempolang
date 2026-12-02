@@ -161,6 +161,11 @@ var d3s_k_evt: [u8; 16] = "TL_D3_R3_EVT=";
 // TL_D3_R3_EVTU=U (tests): the target in live units instead
 var d3s_evtu: u64;
 var d3s_k_evtu: [u8; 16] = "TL_D3_R3_EVTU=";
+// TL_D3_R3_EVNEAR=P (1..99): the eviction starts once some worker's pool
+// footprint passes P percent of TL_D3_R3_MIB, the restart's budget
+// (d3s_over), rather than three quarters of it; 0, the default: 75
+var d3s_evnear: u64;
+var d3s_k_evnear: [u8; 24] = "TL_D3_R3_EVNEAR=";
 var d3s_k_eva: [u8; 16] = "TL_D3_R3_EVALL=";
 var d3s_m_ev0: [u8; 32] = "state_disk3: r3 evictions ";
 // TL_D3_R3_PROF=N (measurement): every N closes the workers print a
@@ -554,6 +559,7 @@ fn d3s_start() -> u64 {
     d3s_evd = d3s_env(bufaddr(d3s_k_evd), 13, n, 5);
     d3s_evt = d3s_env(bufaddr(d3s_k_evt), 13, n, 0);
     d3s_evtu = d3s_env(bufaddr(d3s_k_evtu), 14, n, 0);
+    d3s_evnear = d3s_env(bufaddr(d3s_k_evnear), 16, n, 0);
     d3s_prof = d3s_env(bufaddr(d3s_k_prof), 14, n, 0);
     // the test builds' canary (tests/d3_canary.tl d3t_r3_evcan)
     d3s_evcan = d3t_r3_evcan();
@@ -2063,7 +2069,7 @@ fn d3s_post() -> R3Close {
 // published a generation newer than the last eviction's (node/
 // state_disk3_stx.tl d3x_gen_note: with the r3 close of the block its pages
 // hold) and some worker's pool footprint passed three quarters of its
-// budget (TL_D3_R3_EVALL=1: always), every worker moves its view to that
+// budget (TL_D3_R3_EVNEAR=P: P percent; TL_D3_R3_EVALL=1: always), every worker moves its view to that
 // generation and frees the storage tries untouched since that close and
 // for K closes (store/r3.tl r3_evict). A worker that cannot move refuses
 // (r3_wstat 25). The restart past the budget (d3s_over) stays the fallback.
@@ -2117,12 +2123,15 @@ fn d3s_evict() -> u64 {
 }
 
 // 1 when some worker's pool footprint passed three quarters of
-// TL_D3_R3_MIB.
+// TL_D3_R3_MIB (TL_D3_R3_EVNEAR=P: P percent of it).
 fn d3s_near() -> u64 {
     if d3s_mib == 0 {
         return 0;
     }
     let lim = wmul(d3s_mib, 6144);
+    if d3s_evnear != 0 && d3s_evnear < 100 {
+        lim = wmul(d3s_mib, 8192) / 100 * d3s_evnear;
+    }
     let w = 0;
     while w < d3s_nw && w < 16 fuel 16 {
         if r3_wstat(w, 23) > lim {

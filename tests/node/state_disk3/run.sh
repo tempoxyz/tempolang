@@ -605,6 +605,19 @@ evict_runs() {
       evict_one "stager eviction target R=$R" TL_D3_R3_W=$R TL_D3_R3_EVD=2 TL_D3_R3_EVTU=${EVTU:-2048}
       if [ "$rx" = 0 ] && [ "${en:-0}" -ge 1 ] && [ "${ef:-1}" = 0 ]; then cmp_runs "stager eviction target R=$R seed $s ($en evictions, $et tries and ${es:-0} subtrees freed)" "$W/f.out" "$W/x.out"
       else bad "stager eviction target R=$R seed $s: exit $rx evictions ${en:-none} refused ${ef:-none} $(grep -m1 'state_disk3: r3 failed' "$W/x.out" || :)"; fi
+      # the start past TL_D3_R3_EVNEAR=1 percent of the budget instead of
+      # EVALL's every generation: evictions asked, every line alike. The
+      # budget is fixed (1,536 MiB, the default without a cgroup): the
+      # default scales with the cgroup's limit over the workers, and a
+      # footprint's first step (64 MiB) is past 1% of it
+      evict_one "stager eviction near R=$R" TL_D3_R3_W=$R TL_D3_R3_EVD=2 TL_D3_R3_EVALL=0 TL_D3_R3_MIB=1536 TL_D3_R3_EVNEAR=1
+      if [ "$rx" = 0 ] && [ "${en:-0}" -ge 1 ] && [ "${ef:-1}" = 0 ]; then cmp_runs "stager eviction near R=$R seed $s ($en evictions, $et tries and ${es:-0} subtrees freed)" "$W/f.out" "$W/x.out"
+      else bad "stager eviction near R=$R seed $s: exit $rx evictions ${en:-none} refused ${ef:-none} $(grep -m1 'state_disk3: r3 failed' "$W/x.out" || :)"; fi
+      # and without it, the same budget's three quarters is never reached
+      # here: none asked, so the knob is what started them
+      evict_one "stager eviction near off R=$R" TL_D3_R3_W=$R TL_D3_R3_EVD=2 TL_D3_R3_EVALL=0 TL_D3_R3_MIB=1536
+      if [ "$rx" = 0 ] && [ "${en:-0}" = 0 ]; then cmp_runs "stager eviction near off R=$R seed $s (none asked)" "$W/f.out" "$W/x.out"
+      else bad "stager eviction near off R=$R seed $s: exit $rx evictions ${en:-none}"; fi
     done
   done
   caught=0
