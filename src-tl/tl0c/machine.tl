@@ -23,15 +23,20 @@
 //          an edge declared twice, more than 64 states, or no state of
 //          value 0 (the state of a zero-initialised place)
 //     261  a store into a place of anything but one of its machine's
-//          states (a number, a computed value, another place's value, a
-//          cast Phase(x), a call's result)
+//          states or a value of its machine (a number, a computed value,
+//          another machine's place, a cast Phase(x), a call of a function
+//          that does not return the machine)
 //     262  an illegal transition: place = Phase.B where a state the place
 //          may hold there has no edge to B (A -> A only when declared)
 //     263  a copy: a place read anywhere but as an operand of == or !=
-//          with a state in an if's or a while's condition, as a match
-//          scrutinee, or lent: passed whole to a parameter of its
-//          machine's type that the callee never stores (mc_lend); the
-//          decision is made on the live state, never on a stale copy
+//          with a state (in a condition, where it narrows, or as a 0/1
+//          value, which narrows nothing), as a match scrutinee, lent
+//          (passed whole to a parameter of its machine's type that the
+//          callee never stores, mc_lend), or moved whole as a value of its
+//          machine: stored into a place of the same machine, given to a
+//          let (a local of that machine), returned from a function that
+//          returns the machine (mc_srcset); never arithmetic, a plain u64
+//          parameter or | of places
 //     264  a call of a function declared @state(place, Phase.A | ...)
 //          where the place may hold a state outside that set
 //
@@ -135,6 +140,12 @@ var mc_st: [u64; 1048576];
 // a pointer (call2, not @modifies_assumed).
 var mc_adr: [u8; SF_FN];
 var mc_hc2: [u8; SF_FN];
+// Per symbol (before and after tl0c/scope.tl, as mc_gp): the machine + 1
+// a function returns (enum.tl en_fret). Per function: the states its
+// returns give (mc_rs), read once it was walked (mc_rsd).
+var mc_frs: [u64; SYM_CAP];
+var mc_rs: [u64; SF_FN];
+var mc_rsd: [u8; SF_FN];
 
 // Machine-typed locals and parameters: the rewritten name token and its
 // machine, in token order (enum.tl en_check, en_fn_head through mc_mark,
@@ -172,7 +183,7 @@ var mc_km: [u64; 256];
 var mc_env: [u64; 131072];
 
 // Messages, each ended by ~.
-var mc_msg: [u8; 1024] = "malformed machine: ~unknown state ~ -> ~a line is neither A -> B | C; nor * -> B;~ has no ; after its states~ has more than 64 states~ has no state of value 0 (a zero-initialised place's)~ is given a value that is not one of its states~illegal transition: ~ may hold ~, which has no edge to ~ is read as a value: only compared with a state in a condition, or matched~call of ~ needs ~ in ~, here it may be ~malformed @state(place, M.A | M.B)~an edge twice: ~more machine places or nested blocks in a function than tl0c holds~ place~a state twice: ~ is ordered, but its states' values do not ascend in their order~";
+var mc_msg: [u8; 1024] = "malformed machine: ~unknown state ~ -> ~a line is neither A -> B | C; nor * -> B;~ has no ; after its states~ has more than 64 states~ has no state of value 0 (a zero-initialised place's)~ is given a value that is not one of its states~illegal transition: ~ may hold ~, which has no edge to ~ is read as a value: only compared with a state, matched, lent, or moved whole to its machine~call of ~ needs ~ in ~, here it may be ~malformed @state(place, M.A | M.B)~an edge twice: ~more machine places or nested blocks in a function than tl0c holds~ place~a state twice: ~ is ordered, but its states' values do not ascend in their order~";
 
 // ---- errors ----
 
@@ -2283,11 +2294,11 @@ fn mc_tok_out(i: u64) -> u64 {
     return 0;
 }
 
-// The expression [a, e) with state set s: its reads (263) and calls; cd:
-// it is a term of an if's or a while's condition, the only place a
-// comparison of a place with a state may stand (a compare kept in a let,
-// passed or returned is a copy of the state, made stale by the next store).
-@rec(ASM_MAX_DEPTH) fn mc_expr_d(dep: u64, a: u64, e: u64, s: u64, cd: u64) -> u64 {
+// The expression [a, e) with state set s: its reads (263) and calls. A
+// comparison of a place with a state may stand anywhere: in a condition
+// it narrows (mc_atom_d), elsewhere it is a 0/1 value (a let, an argument,
+// a return), the code a u64 flag's compare makes, which narrows nothing.
+@rec(ASM_MAX_DEPTH) fn mc_expr_d(dep: u64, a: u64, e: u64, s: u64) -> u64 {
     if dep == 0 {
         return mc_lim(mc_line(a));
     }
@@ -2310,16 +2321,16 @@ fn mc_tok_out(i: u64) -> u64 {
                     let i0 = mc_pl[4];
                     let i1 = mc_pl[5];
                     if i1 > i0 {
-                        mc_expr_d(dep - 1, i0, i1, s, 0);
+                        mc_expr_d(dep - 1, i0, i1, s);
                     }
                 } else {
-                    mc_expr_d(dep - 1, a1, f, s, 0);
+                    mc_expr_d(dep - 1, a1, f, s);
                 }
                 a1 = f + 1;
                 pos = pos + 1;
             }
             if a1 < c {
-                mc_expr_d(dep - 1, a1, c, s, 0);
+                mc_expr_d(dep - 1, a1, c, s);
             }
             mc_call(t, c, s);
             n = c + 1;
@@ -2330,10 +2341,10 @@ fn mc_tok_out(i: u64) -> u64 {
             let i0 = mc_pl[4];
             let i1 = mc_pl[5];
             if i1 > i0 {
-                mc_expr_d(dep - 1, i0, i1, s, 0);
+                mc_expr_d(dep - 1, i0, i1, s);
             }
             let ok = 0;
-            if bare == 0 && cd != 0 {
+            if bare == 0 {
                 ok = mc_ctx_ok(t, t1, a, e, id);
             }
             if ok == 0 {
@@ -2421,7 +2432,7 @@ fn mc_tok_out(i: u64) -> u64 {
         return mc_cond_d(dep - 1, a + 2, e - 1, i, el, th);
     }
     mc_copy(th, i);
-    mc_expr_d(ASM_MAX_DEPTH, a, e, th, 1);
+    mc_expr_d(ASM_MAX_DEPTH, a, e, th);
     mc_copy(el, th);
     if mc_cmp(a, e) {
         let k1 = mc_cm[0];
@@ -2518,24 +2529,60 @@ fn mc_tok_out(i: u64) -> u64 {
     return 0;
 }
 
-// The states a store's right side, the name at t, gives a place of
-// machine id when it is a parameter or local of the same machine: the
-// states it may hold in set s (every state where s holds none for it);
-// 0 when it is no such name (a global place's state stays a copy, 261).
-@total fn mc_srcset(t: u64, id: u64, s: u64) -> u64 {
-    if t >= MAX_TOK || mc_tk(t) != TK_IDENT {
+// The machine + 1 function i returns (fn f() -> M), or 0.
+@total fn mc_fret(i: u64) -> u64 {
+    if i >= MAX_FN || i >= SF_FN {
         return 0;
     }
-    let v = mc_tv(t);
-    if v >= SYM_CAP || mc_lss[v] != mc_n[6] || mc_lsm[v] != id + 1 {
+    let y = fl_sym[i];
+    if y >= SYM_CAP {
+        return 0;
+    }
+    return mc_frs[y];
+}
+
+// The states the value [t, q) (a store's right side, a let's, a return's)
+// gives a place of machine id when it is no state: a whole place of the
+// same machine (a parameter, a local, a global, a slot), the states it
+// may hold in set s (every state where s holds none for it), its index
+// read; or a call of a function that returns the machine, the states its
+// returns give (every state before it was walked: mc_check walks such
+// functions first), its arguments read and its stores joined. 0 when it
+// is neither: a number, a computed value, another machine's place, a
+// plain function's result (261 at a store, a read as a value at a return).
+@total fn mc_srcset(t: u64, q: u64, id: u64, s: u64) -> u64 {
+    if t >= MAX_TOK || q > MAX_TOK || t >= q {
         return 0;
     }
     let all = mc_full(id);
-    let k = mc_kfind(v, 1, 0);
-    if k == 0 {
+    let f = mc_callee(t);
+    if f != 0 {
+        if f > SF_FN || mc_close(t + 1, q) + 1 != q || mc_fret(f - 1) != id + 1 {
+            return 0;
+        }
+        mc_expr_d(ASM_MAX_DEPTH, t, q, s);
+        let r = 0;
+        if mc_rsd[f - 1] != 0 {
+            r = mc_rs[f - 1] & all;
+        }
+        if r == 0 {
+            return all;
+        }
+        return r;
+    }
+    if mc_place(t, 0) == 0 || mc_pl[3] != q || mc_pl[6] != 0 || mc_pl[1] != id {
+        return 0;
+    }
+    let k1 = mc_pl[0];
+    let i0 = mc_pl[4];
+    let i1 = mc_pl[5];
+    if i1 > i0 {
+        mc_expr_d(ASM_MAX_DEPTH, i0, i1, s);
+    }
+    if k1 == 0 || k1 > 256 {
         return all;
     }
-    let m = mc_get(s, k - 1) & all;
+    let m = mc_get(s, k1 - 1) & all;
     if m == 0 {
         return all;
     }
@@ -2544,9 +2591,10 @@ fn mc_tok_out(i: u64) -> u64 {
 
 // The store "place = rhs" (the place at t with mc_place's answer k1, id,
 // base; its = at q0, the ; at q) with state set s. The right side is one
-// of the machine's states, or a parameter or local of the same machine
-// (mc_srcset), whose every state must be reachable by an edge from every
-// state the place may hold.
+// of the machine's states, or a value of the same machine (mc_srcset: a
+// place, a parameter or local, a call of a function returning it), whose
+// every state must be reachable by an edge from every state the place may
+// hold.
 @total fn mc_store(t: u64, q0: u64, q: u64, s: u64, k1: u64, id: u64, base: u64) -> u64 {
     if q0 >= MAX_TOK {
         return 0;
@@ -2555,9 +2603,9 @@ fn mc_tok_out(i: u64) -> u64 {
     let m = 0;
     if q == q0 + 2 {
         m = mc_bit(mc_var(q0 + 1, id));
-        if m == 0 {
-            m = mc_srcset(q0 + 1, id, s);
-        }
+    }
+    if m == 0 {
+        m = mc_srcset(q0 + 1, q, id, s);
     }
     if m == 0 {
         if mc_err(261, line) {
@@ -2740,7 +2788,7 @@ fn mc_tok_out(i: u64) -> u64 {
         mc_bot(cn);
         mc_cond_d(ASM_MAX_DEPTH, t + 1, fu, hd, th, el);
         if fu < lb {
-            mc_expr_d(ASM_MAX_DEPTH, fu + 1, lb, hd, 0);
+            mc_expr_d(ASM_MAX_DEPTH, fu + 1, lb, hd);
         }
         mc_stmts_d(dep - 1, lb + 1, rb, th);
         mc_join(th, cn);
@@ -2783,7 +2831,28 @@ fn mc_tok_out(i: u64) -> u64 {
     }
     let q = mc_find(t, e, P_SEMI);
     if mc_iskw(t, S_RETURN) || mc_iskw(t, S_BREAK) || mc_iskw(t, S_CONTINUE) {
-        mc_expr_d(ASM_MAX_DEPTH, t + 1, q, s, 0);
+        // a function that returns a machine: what its returns give
+        let fn1 = mc_n[7];
+        let fr = 0;
+        if mc_iskw(t, S_RETURN) && q > t + 1 {
+            fr = mc_fret(fn1);
+        }
+        if fr != 0 && fn1 < SF_FN {
+            let m = 0;
+            if q == t + 2 {
+                m = mc_bit(mc_var(t + 1, fr - 1));
+            }
+            if m == 0 {
+                m = mc_srcset(t + 1, q, fr - 1, s);
+            }
+            if m == 0 {
+                mc_expr_d(ASM_MAX_DEPTH, t + 1, q, s);
+                m = mc_full(fr - 1);
+            }
+            mc_rs[fn1] = mc_rs[fn1] | m;
+        } else {
+            mc_expr_d(ASM_MAX_DEPTH, t + 1, q, s);
+        }
         // a break's set joins the loop's exit, a continue's its head
         let to = 0;
         if mc_iskw(t, S_BREAK) {
@@ -2804,6 +2873,10 @@ fn mc_tok_out(i: u64) -> u64 {
             return q + 1;
         }
         let id1 = mc_marked(t + 1);
+        if id1 == 0 && mc_lss[x] == mc_n[6] && mc_lsm[x] != 0 && mc_place(q0 + 1, 0) && mc_pl[3] == q && mc_pl[6] == 0 && mc_pl[1] + 1 == mc_lsm[x] {
+            // a copy of a place (mc_func): a local of its machine
+            id1 = mc_lsm[x];
+        }
         if mc_hid[x] != 0 && mc_place(q0 + 1, 0) {
             let pk = mc_pl[0];
             if mc_pl[3] == q && pk != 0 && mc_pl[6] == 0 {
@@ -2819,9 +2892,9 @@ fn mc_tok_out(i: u64) -> u64 {
             let m = 0;
             if q == q0 + 2 {
                 m = mc_bit(mc_var(q0 + 1, id1 - 1));
-                if m == 0 {
-                    m = mc_srcset(q0 + 1, id1 - 1, s);
-                }
+            }
+            if m == 0 {
+                m = mc_srcset(q0 + 1, q, id1 - 1, s);
             }
             if m == 0 {
                 if mc_err(261, mc_line(t)) {
@@ -2836,7 +2909,7 @@ fn mc_tok_out(i: u64) -> u64 {
             }
             return q + 1;
         }
-        mc_expr_d(ASM_MAX_DEPTH, q0 + 1, q, s, 0);
+        mc_expr_d(ASM_MAX_DEPTH, q0 + 1, q, s);
         mc_killx(x, s);
         return q + 1;
     }
@@ -2853,7 +2926,7 @@ fn mc_tok_out(i: u64) -> u64 {
                 pm = EN_MAXE;
             }
             if i1 > i0 {
-                mc_expr_d(ASM_MAX_DEPTH, i0, i1, s, 0);
+                mc_expr_d(ASM_MAX_DEPTH, i0, i1, s);
             }
             if pm == EN_MAXE {
                 if mc_err(261, mc_line(t)) {
@@ -2865,14 +2938,14 @@ fn mc_tok_out(i: u64) -> u64 {
             mc_store(t, q0, q, s, pk, pm, pb);
             return q + 1;
         }
-        mc_expr_d(ASM_MAX_DEPTH, t, q0, s, 0);
-        mc_expr_d(ASM_MAX_DEPTH, q0 + 1, q, s, 0);
+        mc_expr_d(ASM_MAX_DEPTH, t, q0, s);
+        mc_expr_d(ASM_MAX_DEPTH, q0 + 1, q, s);
         if q0 == t + 1 && mc_tk(t) == TK_IDENT {
             mc_killx(mc_tv(t), s);
         }
         return q + 1;
     }
-    mc_expr_d(ASM_MAX_DEPTH, t, q, s, 0);
+    mc_expr_d(ASM_MAX_DEPTH, t, q, s);
     if mc_noret(t, q) {
         mc_bot(s);
     }
@@ -2920,6 +2993,7 @@ fn mc_tok_out(i: u64) -> u64 {
     mc_n[18] = mc_testok(i);
     mc_n[8] = 0;
     mc_n[9] = 0;
+    mc_rs[i] = 0;
     // machine-typed parameters and locals
     let q = 0;
     while q < mc_n[2] && q < 65536 fuel 65536 {
@@ -2940,6 +3014,20 @@ fn mc_tok_out(i: u64) -> u64 {
         if tok_kind[t] == TK_IDENT && v < SYM_CAP && (mc_gp[v] != 0 || mc_ga[v] != 0) && mc_marked(t) == 0 {
             if (t < b && mc_isp(t + 1, P_COLON)) || (t > 0 && mc_iskw(t - 1, S_LET)) {
                 mc_shs[v] = mc_n[6];
+            }
+        }
+        t = t + 1;
+    }
+    // copies: "let x = P;", P a whole place, makes x a local of P's
+    // machine (it holds P's states there: mc_srcset), its reads a place's
+    t = b + 1;
+    while t < e fuel MAX_TOK {
+        if mc_iskw(t, S_LET) && mc_tk(t + 1) == TK_IDENT && mc_isp(t + 2, P_EQ) {
+            let x = mc_tv(t + 1);
+            let q4 = mc_find(t + 3, e, P_SEMI);
+            if x < SYM_CAP && mc_gp[x] == 0 && mc_ga[x] == 0 && mc_place(t + 3, 0) && mc_pl[3] == q4 && mc_pl[6] == 0 && mc_marked(t + 1) == 0 {
+                mc_lsm[x] = mc_pl[1] + 1;
+                mc_lss[x] = mc_n[6];
             }
         }
         t = t + 1;
@@ -2986,6 +3074,7 @@ fn mc_tok_out(i: u64) -> u64 {
     }
     mc_stmts_d(ASM_MAX_DEPTH, b + 1, e, s);
     mc_n[9] = 0;
+    mc_rsd[i] = 1;
     return 0;
 }
 
@@ -3015,6 +3104,11 @@ fn mc_check() -> u64 {
             mc_ga[ys] = a;
             pl = 1;
         }
+        let fr = en_fret[y];
+        if fr != 0 && fr <= EN_MAXE && mc_is[fr - 1] != 0 {
+            mc_frs[y] = fr;
+            mc_frs[ys] = fr;
+        }
         if pl != 0 && mc_abit[y] == 0 {
             let na = mc_n[1];
             if na < SYM_CAP {
@@ -3027,9 +3121,20 @@ fn mc_check() -> u64 {
     }
     mc_mods();
     mc_states();
+    // the functions that return a machine first: a caller that stores or
+    // binds one's result takes the states its returns give (mc_srcset)
     let i = 0;
     while i < n_fl && i < SF_FN fuel SF_FN {
-        mc_func(i);
+        if mc_fret(i) != 0 {
+            mc_func(i);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n_fl && i < SF_FN fuel SF_FN {
+        if mc_fret(i) == 0 {
+            mc_func(i);
+        }
         i = i + 1;
     }
     if mc_n[10] != 0 {

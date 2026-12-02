@@ -125,11 +125,14 @@ build0 < tests/session/ok_ghost_token.tl
 # tests/machine/reject_X.tl names in its header the "tl0c: error N line L"
 # build0 stops with (its .out); each ok_X.tl builds, and scripts/test.sh
 # runs it (exit 0) and compares ok_bytes_machine.tl's ELF with
-# ok_bytes_flag.tl's (the same program with a u64 flag).
+# ok_bytes_flag.tl's (the same program with a u64 flag), and
+# ok_bytes_value.tl's with ok_bytes_value_flag.tl's.
 !1 build0 < tests/machine/reject_after_call.tl => tests/machine/reject_after_call.out
 !1 build0 < tests/machine/reject_call_summary_illegal.tl => tests/machine/reject_call_summary_illegal.out
 !1 build0 < tests/machine/reject_callee_entry.tl => tests/machine/reject_callee_entry.out
 !1 build0 < tests/machine/reject_copy.tl => tests/machine/reject_copy.out
+!1 build0 < tests/machine/reject_copy_pass.tl => tests/machine/reject_copy_pass.out
+!1 build0 < tests/machine/reject_copy_set.tl => tests/machine/reject_copy_set.out
 !1 build0 < tests/machine/reject_edge_twice.tl => tests/machine/reject_edge_twice.out
 !1 build0 < tests/machine/reject_fork_child_return.tl => tests/machine/reject_fork_child_return.out
 !1 build0 < tests/machine/reject_illegal.tl => tests/machine/reject_illegal.out
@@ -141,21 +144,29 @@ build0 < tests/session/ok_ghost_token.tl
 !1 build0 < tests/machine/reject_ordered_narrow.tl => tests/machine/reject_ordered_narrow.out
 !1 build0 < tests/machine/reject_ordered_values.tl => tests/machine/reject_ordered_values.out
 !1 build0 < tests/machine/reject_pass.tl => tests/machine/reject_pass.out
+!1 build0 < tests/machine/reject_return_plain.tl => tests/machine/reject_return_plain.out
+!1 build0 < tests/machine/reject_return_set.tl => tests/machine/reject_return_set.out
 !1 build0 < tests/machine/reject_slot_alias.tl => tests/machine/reject_slot_alias.out
 !1 build0 < tests/machine/reject_stale.tl => tests/machine/reject_stale.out
 !1 build0 < tests/machine/reject_state_call.tl => tests/machine/reject_state_call.out
 !1 build0 < tests/machine/reject_state_twice.tl => tests/machine/reject_state_twice.out
 !1 build0 < tests/machine/reject_store_cast.tl => tests/machine/reject_store_cast.out
 !1 build0 < tests/machine/reject_store_number.tl => tests/machine/reject_store_number.out
-!1 build0 < tests/machine/reject_store_place.tl => tests/machine/reject_store_place.out
+!1 build0 < tests/machine/reject_store_other.tl => tests/machine/reject_store_other.out
 !1 build0 < tests/machine/reject_store_param.tl => tests/machine/reject_store_param.out
 !1 build0 < tests/machine/reject_store_param_other.tl => tests/machine/reject_store_param_other.out
+!1 build0 < tests/machine/reject_store_place.tl => tests/machine/reject_store_place.out
 !1 build0 < tests/machine/reject_test_edge.tl => tests/machine/reject_test_edge.out
-!1 build0 < tests/machine/reject_unordered_compare.tl => tests/machine/reject_unordered_compare.out
 !1 build0 < tests/machine/reject_unknown_state.tl => tests/machine/reject_unknown_state.out
+!1 build0 < tests/machine/reject_unordered_compare.tl => tests/machine/reject_unordered_compare.out
+!1 build0 < tests/machine/reject_value_arith.tl => tests/machine/reject_value_arith.out
+!1 build0 < tests/machine/reject_value_or.tl => tests/machine/reject_value_or.out
 build0 < tests/machine/ok_bytes_flag.tl
 build0 < tests/machine/ok_bytes_machine.tl
+build0 < tests/machine/ok_bytes_value.tl
+build0 < tests/machine/ok_bytes_value_flag.tl
 build0 < tests/machine/ok_call_summary.tl
+build0 < tests/machine/ok_copy_local.tl
 build0 < tests/machine/ok_flag.tl
 build0 < tests/machine/ok_fork_child.tl
 build0 < tests/machine/ok_hook_nostore.tl
@@ -163,13 +174,16 @@ build0 < tests/machine/ok_lend_pure.tl
 build0 < tests/machine/ok_local.tl
 build0 < tests/machine/ok_loop_break.tl
 build0 < tests/machine/ok_ordered.tl
+build0 < tests/machine/ok_return_place.tl
 build0 < tests/machine/ok_set_once.tl
 build0 < tests/machine/ok_set_once_flag.tl
 build0 < tests/machine/ok_slots.tl
 build0 < tests/machine/ok_state.tl
 build0 < tests/machine/ok_store_param.tl
+build0 < tests/machine/ok_store_place.tl
 build0 < tests/machine/ok_test_edge.tl
 build0 < tests/machine/ok_test_edge_driver.tl
+build0 < tests/machine/ok_value_compare.tl
 # tl0c/mem.tl's first-use inference with set-once machine guards (mm_gnum,
 # docs/TYPESTATE.md "Set-once flags"): an init guarded by a set-once
 # machine place counts its allocation once, as with a 0/1 flag (the

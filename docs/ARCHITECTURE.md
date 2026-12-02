@@ -1730,9 +1730,10 @@ enum whose places (a global, a global array's slots, a local) hold one live
 state, followed through each function's paths. Errors 260 (a malformed
 machine: an unknown state in a line, a state or an edge twice, more than 64
 states, no state of value 0) to 264: 261 a store of anything but one of the
-machine's states, 262 a store whose edge some state the place may hold
-lacks, 263 a place read other than as an operand of == or != with a state in a
-condition or a match scrutinee (a copy), 264 a call of a
+machine's states or a value of its machine, 262 a store whose edge some state the place may hold
+lacks, 263 a place read other than as an operand of == or != with a state, a
+match scrutinee, lent or moved whole as a value of its machine (a copy: a
+number), 264 a call of a
 `@state(place, M.A | M.B)` function while the place may hold another
 state. Types only: tests/machine ok_bytes_machine.tl and ok_bytes_flag.tl
 build byte-identical (scripts/test.sh compares them).

@@ -1,1 +1,1 @@
-tl0c: error 263 line 10: st is read as a value: only compared with a state in a condition, or matched
+tl0c: error 263 line 10: st is read as a value: only compared with a state, matched, lent, or moved whole to its machine

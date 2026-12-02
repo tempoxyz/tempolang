@@ -692,7 +692,9 @@ fi
 # tests/machine (src-tl/tl0c/machine.tl): each ok_X.tl, built by the
 # drivers' tlc for units (t_units), runs to exit 0, and a machine is types
 # only: ok_bytes_machine.tl and ok_bytes_flag.tl (it with a u64 flag for
-# its machine) compile to the same bytes.
+# its machine) compile to the same bytes, as do ok_bytes_value.tl and
+# ok_bytes_value_flag.tl (places as values: compares kept or returned, a
+# place returned, stored into another, copied into a let).
 if [ -x "$T/t_units" ]; then
   for f in tests/machine/ok_*.tl; do
     "$T/t_units" build0 < "$f" > "$T/machine_ok" 2> "$T/machine_ok.err" && chmod +x "$T/machine_ok" && "$T/machine_ok"
@@ -701,6 +703,7 @@ if [ -x "$T/t_units" ]; then
   done
   if "$T/t_units" build0 < tests/machine/ok_bytes_machine.tl > "$T/machine_b1" 2> /dev/null && "$T/t_units" build0 < tests/machine/ok_bytes_flag.tl > "$T/machine_b2" 2> /dev/null && cmp -s "$T/machine_b1" "$T/machine_b2"; then ok "tests/machine zero cost"; else bad "tests/machine zero cost" "ok_bytes_machine.tl and ok_bytes_flag.tl differ"; fi
   if "$T/t_units" build0 < tests/machine/ok_set_once.tl > "$T/machine_s1" 2> /dev/null && "$T/t_units" build0 < tests/machine/ok_set_once_flag.tl > "$T/machine_s2" 2> /dev/null && cmp -s "$T/machine_s1" "$T/machine_s2"; then ok "tests/machine set-once zero cost"; else bad "tests/machine set-once zero cost" "ok_set_once.tl and ok_set_once_flag.tl differ"; fi
+  if "$T/t_units" build0 < tests/machine/ok_bytes_value.tl > "$T/machine_v1" 2> /dev/null && "$T/t_units" build0 < tests/machine/ok_bytes_value_flag.tl > "$T/machine_v2" 2> /dev/null && cmp -s "$T/machine_v1" "$T/machine_v2"; then ok "tests/machine places as values zero cost"; else bad "tests/machine places as values zero cost" "ok_bytes_value.tl and ok_bytes_value_flag.tl differ"; fi
   # a machine in a shared first file (rt.tl's place) leaves the next file's
   # kind families unchecked: no 160 (tl0c/enum.tl en_famon)
   { cat tests/machine/shared_once.tl; printf '
