@@ -203,3 +203,28 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
 @total fn enc_init() -> u64 {
     return 0;
 }
+
+// The pool's, the RPC errors', the RPC cache's, sighash's and the BLOCKHASH
+// ring's start-up allocators, which sx_validator's main calls next: none in
+// the stub build.
+@total fn pl_maps() -> u64 {
+    return 0;
+}
+@total fn pl_envsave_buf() -> u64 {
+    return 0;
+}
+@total fn pla_ring_once() -> u64 {
+    return 0;
+}
+@total fn rpc_err_init() -> u64 {
+    return 0;
+}
+@total fn rjc_init() -> u64 {
+    return 0;
+}
+@total fn sh_init() -> u64 {
+    return 0;
+}
+@total fn if_bh_init() -> u64 {
+    return 0;
+}
