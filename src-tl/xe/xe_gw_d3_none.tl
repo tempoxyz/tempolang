@@ -8,6 +8,10 @@
     return 0;
 }
 
+@total fn xg_refused() -> u64 {
+    return 0;
+}
+
 @total fn xg_active() -> u64 {
     return 0;
 }
