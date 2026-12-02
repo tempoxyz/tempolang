@@ -558,7 +558,10 @@ fi
 # layer not streamed) caught too. One stream run with TL_D3X_LOG=1 prints
 # the stager's X lines (an entry's, a merge's, a settle's), at least one
 # for each merge and settle the last stx line counts (the run goes on
-# after it). XREST_ONLY=1: only these.
+# after it). One run with TL_D3_R3_STATS=1 (an r3: line every root): every
+# r3: line's changes counted from the restarted workers' zero, no number
+# of 16 digits or more (a baseline kept from the old workers wraps). XREST_ONLY=1:
+# only these.
 xrest_one() { # tag env...
   local t=$1; shift
   "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
@@ -637,6 +640,12 @@ xrest_runs() {
       xrest_one "stager restart R=$R" TL_D3_R3_W=$R
     done
   done
+  s=1
+  xrest_one "stager restart R=2 TL_D3_R3_STATS=1" TL_D3_R3_W=2 TL_D3_R3_STATS=1
+  nl=$(grep -c '^r3: ' "$W/x.out" || :)
+  wr=$(grep '^r3: ' "$W/x.out" | grep -cE '[=/][0-9]{16,}' || :)
+  if [ "${nl:-0}" -ge 2 ] && [ "${wr:-0}" = 0 ]; then ok "stager restart stats: $nl r3: lines, none wrapped"
+  else bad "stager restart stats: ${nl:-0} r3: lines, ${wr:-0} wrapped $(grep -m1 -E '^r3: .*[=/][0-9]{16,}' "$W/x.out" | cut -c1-160 || :)"; fi
   for s in 1 2; do
     xrest_one "stager restart R=2 TL_D3_MERGE_K=1" TL_D3_R3_W=2 TL_D3_MERGE_K=1 TL_V2_RECHECK=1
   done
@@ -1528,6 +1537,10 @@ fi
 # the ring's taken pages given back (TL_D3X_PUNCH=1: at every pass between
 # blocks) with 4 workers, merges every block, the split mempool process and
 # a 1 MiB budget: alike, some pages given back.
+# The seal that never waits for the ring (TL_D3X_SEALNB=1, the stager held
+# 200 ms every 16 entries, TL_D3X_STALL; =2 also refuses every third keep at
+# its seal, so those commits root again and hand their entries from
+# staging, with merges every block): alike, some keeps refused with =2.
 for s in $(seq 1 "$SEEDS"); do
   "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
   for R in 1 4; do
@@ -1545,7 +1558,7 @@ cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
 rx=0
 TL_D3_R3=1 TL_D3_R3_W=0 TL_D3_STX=1 "$W/s3" "$STEPS" 1 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
 if [ "$rx" = 0 ] && ! grep -q '^stx ' "$W/x.out"; then cmp_runs "stager: inline r3 runs none" "$W/f.out" "$W/x.out"; else bad "stager inline: exit $rx $(grep '^stx ' "$W/x.out")"; fi
-for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_D3_R3_W=4" "TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1 TL_D3R_LAG=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1 TL_D3R_LAG=1" "TL_D3X_RING=0 TL_D3X_PUNCH=1 TL_D3_R3_W=4" "TL_D3X_RING=0 TL_D3X_PUNCH=1 TL_D3_MERGE_K=1 TL_V2_RECHECK=1 TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_D3R_LAG=1 TL_V3_RT_MIB=1" "TL_D3X_RING=64 TL_D3_R3_W=4" "TL_D3X_RING=64 TL_D3_MERGE_K=1 TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_D3R_LAG=1"; do
+for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_D3_R3_W=4" "TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1 TL_D3R_LAG=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1 TL_D3R_LAG=1" "TL_D3X_RING=0 TL_D3X_PUNCH=1 TL_D3_R3_W=4" "TL_D3X_RING=0 TL_D3X_PUNCH=1 TL_D3_MERGE_K=1 TL_V2_RECHECK=1 TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_D3R_LAG=1 TL_V3_RT_MIB=1" "TL_D3X_RING=64 TL_D3_R3_W=4" "TL_D3X_RING=64 TL_D3_MERGE_K=1 TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_D3R_LAG=1" "TL_D3X_SEALNB=1 TL_D3X_RING=64 TL_D3X_STALL=200" "TL_D3X_SEALNB=2 TL_D3X_RING=64 TL_D3_MERGE_K=1 TL_V2_RECHECK=1"; do
   for s in 1 2; do
     "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
     cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
@@ -1556,6 +1569,9 @@ for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_
     # merges every block: the view follows adoptions at a block's begin
     # (state_disk3_stx.tl d3x_pre), not only at a read
     case "$e" in TL_D3_MERGE_K=1*) [ "$(stx "$W/x.out" padv)" -gt 0 ] 2> /dev/null || rx="$rx (no view moved ahead of a block)";; esac
+    # TL_D3X_SEALNB=2 refuses every third keep at its seal: those blocks
+    # root again and hand their entries at the commit (d3s_fin), alike
+    case "$e" in TL_D3X_SEALNB=2*) [ "$(stx "$W/x.out" snbref)" -gt 0 ] 2> /dev/null && [ "$(stx "$W/x.out" fpub)" -gt 0 ] 2> /dev/null || rx="$rx (no keep refused at a seal, or none handed at its commit)";; esac
     if [ "$rx" = 0 ] && [ -n "$(stx "$W/x.out" taken)" ]; then cmp_runs "stager $e seed $s ($(stx "$W/x.out" taken) taken, $(stx "$W/x.out" advances) views, $(stx "$W/x.out" padv) ahead of a block, $(stx "$W/x.out" radv) at a read)" "$W/f.out" "$W/x.out"
     else bad "stager $e seed $s: exit $rx $(grep -m1 'state_disk3' "$W/x.out")"; fi
   done

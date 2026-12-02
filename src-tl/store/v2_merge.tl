@@ -714,6 +714,11 @@ fn v2e_adoptions() -> u64 {
 // In the child: the merge, then exit with its code (never returns).
 fn v2m_child(ppid: u64) -> ! {
     v2wd_pdeath(ppid);
+    // TL_V2M_RDB=1: open this merger child's own io_uring ring (nothing opened
+    // in the stager or validator) for batched commit-data reads.
+    if v2_rdb_on() == 1 {
+        v2_rdb_open();
+    }
     // the kept (unfinalized) segments are this copy's to undo: the merge
     // roots the finalized state
     v2_seg_clear();

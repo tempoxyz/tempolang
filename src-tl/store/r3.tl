@@ -226,7 +226,7 @@ enum R3Err {
     Split = 15,          // (kept at 15, R3Err.Ws's successor: tests/store/r3_dst.sh's canary 92 reads it) regions (r3_config_split): a write routed to another worker, a region's trie missing, an area or the overlay full
 }
 
-var r3_sh0: u64;          // the shared mapping
+var r3_sh0: u64;          // the shared mapping (r3_prep)
 var r3_r: u64;            // workers
 var r3_inline: u64;       // 1: no fork, the parent is worker 0
 var r3_w: u64;            // this process's worker index
@@ -400,9 +400,11 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
     return 1;
 }
 
+// The handle set to v (r3_prep maps its page; before that no process is
+// the producer, so there is nothing to set).
 @total fn r3_prod_set(v: u64) -> u64 {
     if r3_wp0 == 0 {
-        r3_wp0 = os_wof(R3S_HALT);
+        return 0;
     }
     return pf_w64(r3_wp(), 4096, 0, v);
 }
@@ -8115,15 +8117,7 @@ var r3_sprem: u64;           // 1: plan over workers another process forks (test
     // the JIT keccak in this process before the workers fork (they inherit
     // its code), so nothing a restart runs allocates (r3_respawn)
     keccak_use_jit();
-    if r3_bmj == 0 {
-        r3_bmj = r3_bmj_build();
-    }
-    if r3_lmj == 0 {
-        r3_lmj = r3_lmj_build();
-    }
-    if r3_bbj == 0 {
-        r3_bbj = r3_bbj_build();
-    }
+    r3_prep();
     // regions' mapping (r3_config_split), at the first start only: a
     // restart (r3_respawn, run phase) reuses it
     if r3_spl_on != 0 && r3_sp0 == 0 {
@@ -8131,6 +8125,30 @@ var r3_sprem: u64;           // 1: plan over workers another process forks (test
         r3_ov0 = os_shm(R3_OVB, 0, R3S_HALT);
     }
     return r3_respawn(r, inline, flush_ops);
+}
+
+// What every start of r3 in this process runs on, made once and before any
+// fork (node/state_full.tl st_warm through store/state_r3.tl sr3_prep, or
+// the first r3_start): r3's generated code, the producer's handle page
+// (lib/os.tl os_wof) and the shared mapping (R3_SHB bytes, untouched until a start
+// uses them), so a start or restart (r3_respawn) maps nothing.
+fn r3_prep() -> u64 {
+    if r3_sh0 == 0 {
+        if r3_bmj == 0 {
+            r3_bmj = r3_bmj_build();
+        }
+        if r3_lmj == 0 {
+            r3_lmj = r3_lmj_build();
+        }
+        if r3_bbj == 0 {
+            r3_bbj = r3_bbj_build();
+        }
+        if r3_wp0 == 0 {
+            r3_wp0 = os_wof(R3S_HALT);
+        }
+        r3_sh0 = os_shm(R3_SHB, 0, R3S_HALT);
+    }
+    return 0;
 }
 
 // A restart (W1's disk3 rebases r3 on the store now and then): the mapping
@@ -8149,6 +8167,28 @@ var r3_sprem: u64;           // 1: plan over workers another process forks (test
     pf_zero(mpt_sl(r3_sh(), R3_SHB, R3_AOFF, R3_SOFF - R3_AOFF), R3_SOFF - R3_AOFF);
     r3_sroot_clear();
     r3_bk_clear();
+    r3p_base_clear();
+    return 0;
+}
+
+// The stats lines' baselines (r3p_line, r3p_dsum, r3p_rline) zeroed with
+// the workers' counters (r3_reset_sh): the next line's changes count from
+// the new workers' zero, not from the old workers' totals (which wrapped).
+@total fn r3p_base_clear() -> u64 {
+    let i = 0;
+    while i < 512 fuel 512 {
+        r3p_rlast[i] = 0;
+        if i < 256 {
+            r3p_last[i] = 0;
+        }
+        if i < 128 {
+            r3p_last2[i] = 0;
+        }
+        if i < 64 {
+            r3p_wlast[i] = 0;
+        }
+        i = i + 1;
+    }
     return 0;
 }
 
@@ -8169,10 +8209,11 @@ var r3_sprem: u64;           // 1: plan over workers another process forks (test
     return 0;
 }
 
-// r3_start again after an r3_stop, without allocating (a run-phase restart:
-// W1's disk3 rebases r3 on its store between blocks): the shared mapping of
-// the first start (a first-use allocation) and the JIT keccak r3_start set
-// up are reused. Returns as r3_start.
+// A start, or r3_start again after an r3_stop, without allocating (a
+// run-phase start or restart: W1's disk3 rebases r3 on its store between
+// blocks): the code, handle page and shared mapping r3_prep made and the
+// JIT keccak are reused, the mapping's words reset when a start used them.
+// Returns as r3_start (1 also when r3_prep never ran).
 @halts("unreviewed") fn r3_respawn(r: u64, inline: u64, flush_ops: u64) -> u64 {
     if r3_started == R3Run.Started {
         return 0;
@@ -8196,9 +8237,12 @@ var r3_sprem: u64;           // 1: plan over workers another process forks (test
     if r3_bs == 0 {
         r3_bs = R3_BS0;
     }
-    if r3_sh0 == 0 {
-        r3_sh0 = os_shm(R3_SHB, 0, R3S_HALT);
-    } else {
+    if r3_sh0 == 0 || r3_wp0 == 0 {
+        return 1;
+    }
+    // a start ran over the mapping (r3_reset_prod set r3_ppid): its words
+    // reset; a first start finds them zero, as mapped
+    if r3_ppid != 0 {
         r3_reset_sh();
     }
     r3_remote = R3Kids.Own;
@@ -8322,6 +8366,7 @@ var r3_sprem: u64;           // 1: plan over workers another process forks (test
             if g == pid {
                 let st = r3s_wstatus();
                 if st != 0 {
+                    rt_child(RT_CH_R3, pid, g, st);
                     r3_rf_n = wadd(r3_rf_n, 1);
                     r3_rf_pid = pid;
                     r3_rf_st = st;
@@ -8359,7 +8404,9 @@ var r3_rf_st: u64;         // its wait status (exit code << 8, or the signal)
         return 1;
     }
     if r3_remote == R3Kids.Own {
-        if r3s_reap(r3_pid[w], 1) != 0 {
+        let g = r3s_reap(r3_pid[w], 1);
+        if g != 0 {
+            rt_child(RT_CH_R3, r3_pid[w], g, r3s_wstatus());
             return 1;
         }
         return 0;

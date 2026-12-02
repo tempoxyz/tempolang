@@ -143,7 +143,7 @@ machine MpCmp {
     Off -> On;
 }
 var mp_cmp_on: MpCmp;
-// The ring's occupancy hold (TL_MP_OCC_HOLD=1, off by default): at
+// The ring's occupancy hold (on by default; TL_MP_OCC_HOLD=0 turns it off): at
 // MP_OCC_LIM live entries the feed's next lines wait in the file
 // (mp_poll), and the RPC holds (node/val_rpc.tl vr_hold_tick, from the
 // consensus process's mp_live on spv's shared words, VRH_C_OCC), so a
@@ -153,7 +153,12 @@ var mp_cmp_on: MpCmp;
 // CHUNK=24000, a 96k tx/s feed: 16-34k refused, 35-90k aged out). MP_N
 // less two RPC holds' worth (node/val_rpc.tl VR_HOLD): the blocks in
 // flight and the build's selection stay in the ring until finalized.
-const MP_OCC_LIM = 65536;
+// MP_N less one RPC hold's worth (node/val_rpc.tl VR_HOLD): at 65,536 the
+// hold engaged under steady load and cost 5-9% tx/s on a bench box (blocks
+// of 13.7k transactions against 17.2k); at 98,304 a steady 150k load never
+// reaches it, and a burst still never fills the ring. TL_MP_OCC_LIM sets
+// another limit (at most MP_N).
+const MP_OCC_LIM = 98304;
 machine MpOcc {
     Unread, Off, On;
     Unread -> Off;
@@ -161,14 +166,20 @@ machine MpOcc {
 }
 var mp_occ_on: MpOcc;
 var mp_occ_k: [u8; 16] = "TL_MP_OCC_HOLD=";
+var mp_occ_k2: [u8; 16] = "TL_MP_OCC_LIM=";
+var mp_occ_lim: u64;              // TL_MP_OCC_LIM (MP_OCC_LIM when unset; at most MP_N), read with the switch
 var mp_n_occ: u64;                // mp_poll calls that left lines in the feed (the ring at MP_OCC_LIM)
 
-// 1 when TL_MP_OCC_HOLD=1 (read once).
+// 1 unless TL_MP_OCC_HOLD=0 (read once).
 fn mp_occ() -> u64 {
     if mp_occ_on == MpOcc.Unread {
         mp_occ_on = MpOcc.Off;
-        if mp_env_flag_d(bufaddr(mp_occ_k), 15, 0) != 0 {
+        if mp_env_flag_d(bufaddr(mp_occ_k), 15, 1) != 0 {
             mp_occ_on = MpOcc.On;
+        }
+        mp_occ_lim = mp_env_num(bufaddr(mp_occ_k2), 14, MP_OCC_LIM);
+        if mp_occ_lim == 0 || mp_occ_lim > MP_N {
+            mp_occ_lim = MP_OCC_LIM;
         }
     }
     if mp_occ_on == MpOcc.On {
@@ -179,7 +190,7 @@ fn mp_occ() -> u64 {
 
 // 1 when the occupancy hold holds: on, and mp_live at MP_OCC_LIM.
 fn mp_occ_full() -> u64 {
-    if mp_occ() == 1 && mp_live >= MP_OCC_LIM {
+    if mp_occ() == 1 && mp_live >= mp_occ_lim {
         return 1;
     }
     return 0;
@@ -1625,9 +1636,43 @@ fn sc_env() -> u64 {
 // mp_env_flag with d when the key is unset: 0 when its value starts with
 // 0, else 1.
 @span(k, kn) fn mp_env_flag_d(k: u64, kn: u64, d: u64) -> u64 {
+    let a = mp_env_at(k, kn);
+    if a == 0 || a > 65536 {
+        return d;
+    }
+    if sc_envb[a - 1] == '0' {
+        return 0;
+    }
+    return 1;
+}
+
+// The number the environment sets the kn-byte key at k (its "NAME=") to,
+// else d (unset, or no digits).
+@span(k, kn) fn mp_env_num(k: u64, kn: u64, d: u64) -> u64 {
+    let a = mp_env_at(k, kn);
+    if a == 0 || a > 65536 {
+        return d;
+    }
+    let v = 0;
+    let q = a - 1;
+    let nd = 0;
+    while q < 65536 && sc_envb[q] >= '0' && sc_envb[q] <= '9' && nd < 19 fuel 19 {
+        v = wadd(wmul(v, 10), wsub(sc_envb[q], '0'));
+        q = q + 1;
+        nd = nd + 1;
+    }
+    if nd == 0 {
+        return d;
+    }
+    return v;
+}
+
+// The position + 1 in sc_envb of the value of the kn-byte key at k (its
+// "NAME="), else 0 (unset or no environment).
+@span(k, kn) fn mp_env_at(k: u64, kn: u64) -> u64 {
     let fd = sc_sys_open();
     if slt(fd, 0) == 1 {
-        return d;
+        return 0;
     }
     let n = 0;
     let c = 0;
@@ -1660,7 +1705,7 @@ fn sc_env() -> u64 {
         return 0;
     }
     if n <= kn {
-        return d;
+        return 0;
     }
     let lim = n - kn;
     let i = 0;
@@ -1671,14 +1716,11 @@ fn sc_env() -> u64 {
         }
         let j = i + kn;
         if prev == 0 && j < 65536 && mem_eq(mem_sl(bufaddr(sc_envb), 65536, i, kn), k, kn) == 1 {
-            if sc_envb[j] == '0' {
-                return 0;
-            }
-            return 1;
+            return j + 1;
         }
         i = i + 1;
     }
-    return d;
+    return 0;
 }
 
 // The sender cache's table on first use (reserved at startup by

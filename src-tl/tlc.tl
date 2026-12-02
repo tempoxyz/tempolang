@@ -3118,7 +3118,7 @@ fn tlc_lay_val(n: u64, l: u64) -> u64 {
 // is TL_ALIGN_FN=, TL_ALIGN_LOOP=, TL_TEXT_PAD= or TL_COLD= its value is set (exit 2
 // when gen does not take it) and 1, else 0.
 fn tlc_lay_entry(n: u64) -> u64 {
-    if tlc_san_entry(n) || tlc_opt_entry(n) {
+    if tlc_san_entry(n) || tlc_opt_entry(n) || tlc_fatal_entry(n) {
         return 1;
     }
     let k = T0_LAY_N;
@@ -3262,6 +3262,26 @@ fn tlc_opt_entry(n: u64) -> u64 {
         j = j + 1;
     }
     tlc_opt_one(a, n);
+    return 1;
+}
+
+// TL_FATAL=1 (tl0c/gen.tl t0_fatal_rt): every exit(code) with a code other
+// than 0 says "fatal: code N at 0xS from 0xC" on fd 2 before it exits. The
+// node's build scripts set it (scripts/node-devnet/build-validator.sh,
+// scripts/node-follow/build.sh); unset, the ELF is the same as without it.
+var tlc_fatal_s: [u8; 16] = "TL_FATAL=1\0";
+fn tlc_fatal_entry(n: u64) -> u64 {
+    if n != 10 {
+        return 0;
+    }
+    let i = 0;
+    while i < 10 fuel 10 {
+        if tlc_env_e[i] != tlc_fatal_s[i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    t0_fatal = 1;
     return 1;
 }
 
