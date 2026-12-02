@@ -27,6 +27,8 @@ var bnd_ok: u64;
 var bnd_total: u64;
 var bnd_line: u64;
 
+var bnd_err: u64;
+
 fn bnd_hx(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
@@ -37,7 +39,9 @@ fn bnd_hx(c: u64) -> u64 {
     if c >= 'A' && c <= 'F' {
         return c - 'A' + 10;
     }
-    exit(4);
+    if bnd_err == 0 {
+        bnd_err = 4;
+    }
     return 0;
 }
 
@@ -107,7 +111,10 @@ fn bnd_blen(k: u64) -> u64 {
 fn bnd_bytes(k: u64, a: u64, cap: u64) -> u64 {
     let n = bnd_blen(k);
     if n > cap {
-        exit(5);
+        if bnd_err == 0 {
+            bnd_err = 5;
+        }
+        return 0;
     }
     let s = bnd_ts[k];
     let i = 0;
@@ -221,12 +228,18 @@ fn bnd_run() -> u64 {
     while p < len fuel MAX_SRC {
         if src[p] == '\n' {
             bnd_line1(s, p, inb, o);
+            if bnd_err != 0 {
+                return bnd_err;
+            }
             s = p + 1;
         }
         p = p + 1;
     }
     if s < len {
         bnd_line1(s, len, inb, o);
+        if bnd_err != 0 {
+            return bnd_err;
+        }
     }
     let i = 0;
     while i < 32 && bnd_m_sum[i] != 0 fuel 32 {
@@ -257,20 +270,33 @@ fn bnd_run() -> u64 {
 fn bnd_vec1(inb: u64, o: u64) -> u64 {
     let c = at(bnd_ts[0]);
     let n = bnd_bytes(1, inb, BND_IN);
-    if n > BND_IN {
-        exit(5);
+    if bnd_err != 0 || n > BND_IN {
+        if bnd_err == 0 {
+            bnd_err = 5;
+        }
+        return bnd_err;
     }
     let r = bnd_call(c, inb, n, o);
+    if bnd_err != 0 {
+        return bnd_err;
+    }
     if bnd_isfail(2) == 1 {
         return bnd_check(r == 0, o, r);
     }
-    return bnd_check(r != 0 && bnd_eq(o, r, 2), o, r);
+    let eq = bnd_eq(o, r, 2);
+    if bnd_err != 0 {
+        return bnd_err;
+    }
+    return bnd_check(r != 0 && eq, o, r);
 }
 
 @span(inp, n, o, 64)
 fn bnd_call(c: u64, inp: u64, n: u64, o: u64) -> u64 {
     if n > BND_IN {
-        exit(5);
+        if bnd_err == 0 {
+            bnd_err = 5;
+        }
+        return 0;
     }
     if c == 'a' {
         return bn254_add_precompile(inp, n, o);
@@ -281,7 +307,9 @@ fn bnd_call(c: u64, inp: u64, n: u64, o: u64) -> u64 {
     if c == 'p' {
         return bn254_pairing_precompile(inp, n, o);
     }
-    exit(5);
+    if bnd_err == 0 {
+        bnd_err = 5;
+    }
     return 0;
 }
 
@@ -386,7 +414,10 @@ fn bnd_pm(d: u64, a: u64, add: u64) -> u64 {
 // Runs case kind c on bnd_ci[0..n) on both engines and counts it.
 fn bnd_case(c: u64, n: u64) -> u64 {
     if n > BND_CI {
-        exit(5);
+        if bnd_err == 0 {
+            bnd_err = 5;
+        }
+        return bnd_err;
     }
     let oj = bufaddr(bnd_oj);
     let ot = bufaddr(bnd_ot);

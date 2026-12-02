@@ -36,6 +36,7 @@ var ci_pass: u64;
 var ci_total: u64;
 var ci_fail: u64;
 var ci_first: u64;
+var ci_err_hit: u64;
 
 @span(a, CI_STR)
 fn ci_puts(a: u64) -> u64 {
@@ -48,14 +49,17 @@ fn ci_puts(a: u64) -> u64 {
 }
 
 @span(msg, CI_STR, path, CI_STR)
-fn ci_err(msg: u64, path: u64) -> ! {
-    ci_puts(msg);
-    put(' ');
-    ci_puts(path);
-    put('\n');
-    flush();
-    exit(1);
-    return 0;
+fn ci_err(msg: u64, path: u64) -> u64 {
+    if ci_err_hit == 0 {
+        ci_err_hit = 1;
+        ci_fail = wadd(ci_fail, 1);
+        ci_puts(msg);
+        put(' ');
+        ci_puts(path);
+        put('\n');
+        flush();
+    }
+    return 1;
 }
 
 var ci_m_open: [u8; CI_STR] = "FAIL cannot open";
@@ -65,9 +69,8 @@ fn ci_neg(v: u64) -> u64 {
     return v >= 0x8000000000000000;
 }
 
-fn ci_die() -> ! {
-    ci_err(bufaddr(ci_m_sys), bufaddr(ci_m_sys));
-    return 0;
+fn ci_die() -> u64 {
+    return ci_err(bufaddr(ci_m_sys), bufaddr(ci_m_sys));
 }
 
 var ci_gz1: [u8; 16] = "/usr/bin/gzip";
@@ -78,7 +81,7 @@ var ci_m_gz: [u8; CI_STR] = "FAIL gzip -dc";
 // The argv of gzip -dc, av[0] the path sys_execve runs.
 var ci_av: [u8; 24];
 
-fn ci_gzip_exec() -> ! {
+fn ci_gzip_exec_try() -> u64 {
     let av = bufaddr(ci_av);
     store64(av, bufaddr(ci_gz1));
     store64(av + 8, bufaddr(ci_gza));
@@ -86,14 +89,16 @@ fn ci_gzip_exec() -> ! {
     sys_execve(av);
     store64(av, bufaddr(ci_gz2));
     sys_execve(av);
-    exit(127);
-    return 0;
+    return 127;
 }
 
 // A pipe: its read end returned, its write end in ci_wfd.
 var ci_wfd: u64;
 
 fn ci_pipe() -> u64 {
+    if ci_err_hit != 0 {
+        return 0;
+    }
     let fds = bufaddr(ci_fds);
     if syscall6(293, fds, 0, 0, 0, 0, 0) != 0 {
         ci_die();
@@ -106,9 +111,13 @@ fn ci_pipe() -> u64 {
 
 @span(path, CI_STR)
 fn ci_open_raw(path: u64) -> u64 {
+    if ci_err_hit != 0 {
+        return 0;
+    }
     let fd = sys_open(path, 0, 0);
     if ci_neg(fd) {
         ci_err(bufaddr(ci_m_open), path);
+        return 0;
     }
     return fd;
 }
@@ -116,6 +125,9 @@ fn ci_open_raw(path: u64) -> u64 {
 // The rest of fd into the CI_CAP bytes at b; returns the count.
 @span(b, CI_CAP)
 fn ci_slurp(fd: u64, b: u64) -> u64 {
+    if ci_err_hit != 0 {
+        return 0;
+    }
     let n = 0;
     let k = 0;
     while n < CI_CAP && k < CI_CAP fuel CI_CAP {
@@ -141,8 +153,14 @@ fn ci_slurp(fd: u64, b: u64) -> u64 {
 // it (an input made in memory).
 @span(a, n)
 fn ci_memin(a: u64, n: u64) -> u64 {
+    if ci_err_hit != 0 {
+        return 0;
+    }
     flush();
     let rfd = ci_pipe();
+    if ci_err_hit != 0 {
+        return 0;
+    }
     let wfd = ci_wfd;
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if ci_neg(pid) {
@@ -153,16 +171,17 @@ fn ci_memin(a: u64, n: u64) -> u64 {
         syscall6(3, rfd, 0, 0, 0, 0, 0);
         let p = 0;
         let k = 0;
+        let ec = 0;
         while p < n && k < CI_CAP fuel CI_CAP {
             k = k + 1;
             let w = syscall6(1, wfd, a + p, n - p, 0, 0, 0);
             if ci_neg(w) || w == 0 || w > n - p {
-                exit(1);
-                return 0;
+                ec = 1;
+                break;
             }
             p = p + w;
         }
-        exit(0);
+        exit(ec);
     }
     syscall6(3, wfd, 0, 0, 0, 0, 0);
     return rfd;
@@ -174,40 +193,57 @@ fn ci_memin(a: u64, n: u64) -> u64 {
 // reads into ci_zb (at most CI_CAP bytes) before it checks gzip's status.
 @span(path, CI_STR)
 fn ci_open(path: u64) -> u64 {
+    if ci_err_hit != 0 {
+        return 0;
+    }
     let n = 0;
     while n < CI_STR && load8(path + n) != 0 fuel CI_STR {
         n = n + 1;
     }
     if n == CI_STR {
         ci_err(bufaddr(ci_m_open), path);
+        return 0;
     }
     let gz = 0;
     if n > 3 && n < CI_STR {
         gz = load8(path + n - 3) == '.' && load8(path + n - 2) == 'g' && load8(path + n - 1) == 'z';
     }
     let fd = ci_open_raw(path);
-    if gz == 0 {
+    if ci_err_hit != 0 || gz == 0 {
         return fd;
     }
     flush();
     let rfd = ci_pipe();
+    if ci_err_hit != 0 {
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+        return 0;
+    }
     let wfd = ci_wfd;
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if ci_neg(pid) {
+        syscall6(3, rfd, 0, 0, 0, 0, 0);
+        syscall6(3, wfd, 0, 0, 0, 0, 0);
+        syscall6(3, fd, 0, 0, 0, 0, 0);
         ci_err(bufaddr(ci_m_sys), path);
+        return 0;
     }
     if pid == 0 {
         syscall6(33, fd, 0, 0, 0, 0, 0);
         syscall6(33, wfd, 1, 0, 0, 0, 0);
         syscall6(3, rfd, 0, 0, 0, 0, 0);
         syscall6(3, wfd, 0, 0, 0, 0, 0);
-        ci_gzip_exec();
+        exit(ci_gzip_exec_try());
     }
     syscall6(3, wfd, 0, 0, 0, 0, 0);
     let n = ci_slurp(rfd, bufaddr(ci_zb));
     syscall6(3, rfd, 0, 0, 0, 0, 0);
     let r = syscall6(61, pid, bufaddr(ci_st), 0, 0, 0, 0);
+    if ci_err_hit != 0 {
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+        return 0;
+    }
     if r != pid || ci_st[0] != 0 || ci_st[1] != 0 || n > CI_CAP {
+        syscall6(3, fd, 0, 0, 0, 0, 0);
         ci_err(bufaddr(ci_m_gz), path);
         return 0;
     }
@@ -218,9 +254,20 @@ fn ci_open(path: u64) -> u64 {
 // The file at path into ci_eb, ci_n bytes.
 @span(path, CI_STR)
 fn ci_file(path: u64) -> u64 {
+    if ci_err_hit != 0 {
+        return 0;
+    }
     let fd = ci_open(path);
+    if ci_err_hit != 0 {
+        return 0;
+    }
     let n = ci_slurp(fd, bufaddr(ci_eb));
+    if ci_err_hit != 0 {
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+        return 0;
+    }
     if n > CI_CAP {
+        syscall6(3, fd, 0, 0, 0, 0, 0);
         ci_die();
         return 0;
     }
@@ -233,13 +280,20 @@ fn ci_file(path: u64) -> u64 {
 // returns 0 in the child (which then runs the driver and exits with its
 // result) and the pid in the parent.
 fn ci_spawn(infd: u64) -> u64 {
+    if ci_err_hit != 0 {
+        return 1;
+    }
     flush();
     ci_infd = infd;
     ci_mfd = ci_pipe();
+    if ci_err_hit != 0 {
+        return 1;
+    }
     let wfd = ci_wfd;
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if ci_neg(pid) {
         ci_die();
+        return 1;
     }
     if pid == 0 {
         syscall6(33, infd, 0, 0, 0, 0, 0);
@@ -255,15 +309,22 @@ fn ci_spawn(infd: u64) -> u64 {
 // Wait for the child: ci_code (exit status, or 128 + signal) and its
 // stdout in ci_gb, ci_ngot bytes.
 fn ci_join(pid: u64) -> u64 {
+    if ci_err_hit != 0 {
+        return 1;
+    }
     let n = ci_slurp(ci_mfd, bufaddr(ci_gb));
+    if ci_err_hit != 0 {
+        return 1;
+    }
     if n > CI_CAP {
         ci_die();
-        return 0;
+        return 1;
     }
     ci_ngot = n;
     let r = syscall6(61, pid, bufaddr(ci_st), 0, 0, 0, 0);
     if r != pid {
         ci_die();
+        return 1;
     }
     let s = ci_st[0] + 256 * ci_st[1];
     if (s & 127) == 0 {
@@ -420,6 +481,9 @@ var ci_m_line: [u8; CI_STR] = ", first bad line ";
 // line L]"; adds to the totals.
 @span(label, CI_STR)
 fn ci_report(label: u64, ok: u64, total: u64) -> u64 {
+    if ci_err_hit != 0 {
+        return 0;
+    }
     let good = ok == total && ci_code == 0 && ci_first == 0;
     if good {
         ci_puts(bufaddr(ci_m_pass));
@@ -452,7 +516,13 @@ fn ci_report(label: u64, ok: u64, total: u64) -> u64 {
 // The child's output against the expected file, fields gk and ek.
 @span(label, CI_STR, path, CI_STR)
 fn ci_expect(label: u64, path: u64, gk: u64, ek: u64) -> u64 {
+    if ci_err_hit != 0 {
+        return 0;
+    }
     let n = ci_file(path);
+    if ci_err_hit != 0 {
+        return 0;
+    }
     let ok = ci_cmp(gk, n, ek);
     return ci_report(label, ok, ci_nlines);
 }
@@ -476,6 +546,9 @@ fn ci_lastline() -> u64 {
 // are the driver's own counts; prints the driver's last line too.
 @span(label, CI_STR)
 fn ci_self(label: u64, ok: u64, total: u64) -> u64 {
+    if ci_err_hit != 0 {
+        return 0;
+    }
     ci_first = 0;
     let r = ci_report(label, ok, total);
     let s = ci_lastline();
@@ -523,6 +596,9 @@ var ci_m_of: [u8; CI_STR] = " vectors pass, failed checks: ";
 
 @span(label, CI_STR)
 fn ci_done(label: u64) -> u64 {
+    if ci_err_hit != 0 {
+        return 1;
+    }
     ci_puts(bufaddr(ci_m_sum));
     ci_puts(label);
     put(':');
