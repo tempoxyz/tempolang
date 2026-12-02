@@ -105,13 +105,12 @@ fn spv_nap(us: u64) -> u64 {
 fn spv_fork(g: u64) -> u64 {
     let pid = nd_fork();
     if pid == 0 {
-        let armed = imp_pdeath_cons(spv_ppid);
         if FW_XE == 1 && g == 1 {
             if spv_gp == SpvGp.Off {
-                spv_gchild(armed);
+                spv_gchild(imp_pdeath_cons(spv_ppid));
             }
         } else {
-            spv_child(armed);
+            spv_child(imp_pdeath_cons(spv_ppid));
         }
         px_exit(0);
     }
