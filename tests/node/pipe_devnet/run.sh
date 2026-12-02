@@ -112,7 +112,9 @@
 #   slot written twice, which Rust tempo's init-from-binary-dump reads to
 #   another state root than tempolang's; 0 writes none, for a chain Rust
 #   replays: tests/xe/cap.sh), KILL_AT (40: percent included
-#   before step 4's kill), TIMEOUT (180 s per wait), W (work dir, kept with
+#   before step 4's kill), RESTART_SLEEP (tests, 0: seconds step 4 waits
+#   between the kill and the restart, as a loaded host's slow restart
+#   would), TIMEOUT (180 s per wait), W (work dir, kept with
 #   KEEP=1 or on failure; default a temp dir), CACHE (built binaries,
 #   default ~/.cache/tl-pipe-devnet), LOCK (tests/node/tlnet/lock.sh's
 #   lock: the localnet's ports 8200 and 8300 are fixed; "-" skips it)
@@ -700,7 +702,7 @@ if has 4; then
     k_inc=$(included "$W/$n.out"); k_h=$(fin_h "$W/$n.out"); fins "$W/$n.out" > "$W/kill.fins"
     echo "  SIGKILL (the process group) at height $k_h with $k_inc of $TOTAL transfers included"
     wait "$fp" || :
-    mv "$W/$n.out" "$W/kill.out1"; mv "$W/$n.err" "$W/kill.err1"
+    mv "$W/$n.out" "$W/kill.out1"; mv "$W/$n.err" "$W/kill.err1"; sleep "${RESTART_SLEEP:-0}"
     start $n "$VAL" "$VAL_STATE" "$W/dd-$n" $VPORT $SK2 "$D/signing.share" "$VRPC" "$VAL_ENV"
     if wait_rpc $n "$VRPC"; then
       r_h=$(awk '/^node: caught up to / { print $5 }' "$W/$n.out" | tail -1)
