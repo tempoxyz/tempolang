@@ -295,6 +295,12 @@ fn xg_filled(o: XsOwn, kid: u64) -> u64 {
 // --- writes: journal and touched ---------------------------------------------------------
 
 fn xg_prewrite(kid: u64, c: u64) -> u64 {
+    if xg_blk == 0 {
+        // no block open (before xg_begin_block, or after the close): a
+        // write here would be journaled to no block and lost at the next
+        // begin, so it is refused instead
+        return xg_refuse(11);
+    }
     if xg_jn >= XG_JMAX {
         return xg_refuse(4);
     }
@@ -573,6 +579,8 @@ fn xg_emit(o: XsOwn, b: XwOpen) -> u64 {
     // x3_after1 reads the block's writes from it after the root's close
     // (xe_nst_d3.tl xn_jn / xn_jent), and no revert follows the close
     xg_cpn = 0;
+    // no block open until the next begin: xg_prewrite refuses a write
+    xg_blk = 0;
     return 0;
 }
 
