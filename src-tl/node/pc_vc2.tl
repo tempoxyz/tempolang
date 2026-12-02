@@ -86,7 +86,9 @@ const V2_TXT_LEN = 223;
 var v2_txt: [u8; V2_TXT_LEN] = "TEMPO_VALIDATOR_CONFIG_V2_ADD_VALIDATORTEMPO_VALIDATOR_CONFIG_V2_ROTATE_VALIDATORinput was not of the form `<ip>:<port>`input was not a valid IP addressIP address exceeds 255 bytesIPv4-mapped IPv6 address; use the IPv4 form";
 // v2_rev_parse messages
 
-const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
+// the most data bytes a log takes (np_emit's 16 MiB; a wasm-tf core's V2_EVN holds less)
+const V2_EMAX = 16777216 - TL_WASM_TF * (16777216 - 524288);
+const V2_EVN = 16778240 - TL_WASM_TF * (16778240 - 525312);                 // 2 VC_STRCAP + 1024
 var v2_inited: u64;
 var v2_a_ok: u64;        // 1 once v2_acct wrote v2_ab
 var v2_ab: [u8; 32];     // 0xcccccccc00..01
@@ -722,7 +724,7 @@ var v2_ipm: [u8; 32];    // ingress_key preimage (at most 22)
     return wadd(32, l + pad);
 }
 
-@total @pre(t <= 10 && ntop <= 4 && n <= 16777216) fn v2_emit(t: u64, ntop: u64, n: u64) -> PcStatus {
+@total @pre(t <= 10 && ntop <= 4 && n <= V2_EMAX) fn v2_emit(t: u64, ntop: u64, n: u64) -> PcStatus {
     hd_copy(v2_evb(), v2_topic(t), 32);
     return np_emit(v2_acct(), ntop, v2_evb(), v2_evd(), n);
 }
@@ -1057,7 +1059,7 @@ fn v2_deact_step(v: u64) -> PcStatus {
 
 // v2_emit of a log whose data v2_d_args wrote (dn bytes).
 @total @pre(t <= 10 && ntop <= 4) fn v2_emit_args(t: u64, ntop: u64, dn: u64) -> PcStatus {
-    if dn > 16777216 {
+    if dn > V2_EMAX {
         return np_uns(144);                     // unreachable: the call's host step parsed both strings
     }
     return v2_emit(t, ntop, dn);

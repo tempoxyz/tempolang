@@ -3,7 +3,8 @@
 // files it is given (tlc build0 rt.tl lex.tl ... -o out), so this file is
 // the first of each build.
 
-const MAX_SRC = 16777216;
+// 64 KiB in a wasm-tf core, which reads no source (tl0c/parse.tl TL_WASM_TF)
+const MAX_SRC = 16777216 - TL_WASM_TF * (16777216 - 65536);
 const OUT_CAP = 65536;
 const STEPS = 4194304;
 // The call-depth trap: tl0c's code traps past this many nested calls (the
