@@ -2641,6 +2641,8 @@ fn d3_xe_p2_reject() -> u64 {
     if d3e_p2b != D3P2Blk.Shut {
         return 0;
     }
+    // xe's tips back to the block's start (node/state_disk3_gw.tl)
+    d3g_reject(d3e_p2off, d3e_p2n);
     xc_undo(xs_own(33), d3e_p2off, d3e_p2n);
     d3e_p2b = D3P2Blk.Idle;
     d3e_n_p2rej = wadd(d3e_n_p2rej, 1);
