@@ -7,7 +7,7 @@
 
   source-sha256: cc4733902ef638d81c5372a1457afb587afa241fd78c538d2f0b4d59c1f57017
   code-sha256: 367d4e1d529b543cc12c812cc215d31e65b101d7fe5ea00f1097fa1ed1e24fea
-  tl0c-sha256: 1e7302a7ff885f7f55ebb23b619dda243815ebcc7107955008c311c2840f335a
+  tl0c-sha256: c7a20ee11b0e949b4bb04ded1f2886db3e424c633c7a02d53746d652206673c7
   program: src-tl/rt.tl src-tl/exec/word.tl tests/tl0tv/word_main.tl
 -/
 import Tl0.X86
@@ -19,7 +19,7 @@ open Tl0
 def source : String := "@total fn w_pick(l0: u64, l1: u64, l2: u64, l3: u64, fill: u64, i: u64) -> u64 {\n    if i == 0 {\n        return l0;\n    }\n    if i == 1 {\n        return l1;\n    }\n    if i == 2 {\n        return l2;\n    }\n    if i == 3 {\n        return l3;\n    }\n    return fill;\n}\n"
 
 /-- tl0c's code for w_pick at its address. -/
-def seg : Seg := { base := 4215938, bytes := [
+def seg : Seg := { base := 4215914, bytes := [
   85, 72, 137, 229, 72, 129, 236, 0, 0, 0, 0, 72, 129, 189, 16, 0, 0, 0, 0, 0, 0, 0, 15, 133, 12, 0, 0, 0, 72, 139, 133, 56, 0, 0,
   0, 233, 104, 0, 0, 0, 72, 129, 189, 16, 0, 0, 0, 1, 0, 0, 0, 15, 133, 12, 0, 0, 0, 72, 139, 133, 48, 0, 0, 0, 233, 75, 0, 0, 0, 72,
   129, 189, 16, 0, 0, 0, 2, 0, 0, 0, 15, 133, 12, 0, 0, 0, 72, 139, 133, 40, 0, 0, 0, 233, 46, 0, 0, 0, 72, 129, 189, 16, 0, 0, 0, 3,
@@ -27,7 +27,7 @@ def seg : Seg := { base := 4215938, bytes := [
   0, 0, 72, 137, 236, 93, 195] }
 
 /-- Where tl0c's traps jump (rt.tl's ud2). -/
-def trap : Nat := 4215938
+def trap : Nat := 4215914
 
 /-- The obligation: in a program environment E holding w_pick, its code
 refines its semantics under @span, with a frame of 8 bytes. -/
