@@ -72,21 +72,16 @@ fn spv_gstart() -> u64 {
     ovl_mirror_init();
     flush();
     na_eflush();
-    spv_ppid = nd_getpid();
-    let pid = nd_fork();
-    if pid == 0 {
-        spv_gchild(imp_pdeath_cons(spv_ppid));
-        // never past its loop; the exit keeps the child out of this
-        // process's code (and the process tree's mem_tree_causes at 59)
-        spv_exit_group(0);
-    }
+    let pid = spv_fork(1);              // node/spv.tl: the child never returns
     if pid > 18446744073709547520 {
         return 0;
     }
     spv_pid = pid;
     let c = spv_ctlp();
     ovl_mirror2(spv_m2, SPV_M2, c + SPV_C_MW, c + SPV_C_MR);
-    spv_gp = SpvGp.Lead;
+    if spv_gp == SpvGp.Off {
+        spv_gp = SpvGp.Lead;         // (the child never gets here: spv_fork)
+    }
     vr_fr_n = 0;                         // the rings are the child's now
     return 1;
 }
@@ -141,7 +136,9 @@ fn spv_gchild(armed: PdArmed) -> u64 {
             store64(c + SPV_C_REP, rep);
             store64(c + SPV_C_LOOP, wadd(load64(c + SPV_C_LOOP), 1));
             spv_child_line(busy, rep);
-            spv_orphan();
+            if nd_getppid() != spv_ppid {
+                return 0;    // the parent is gone: spv_fork's px_exit
+            }
         }
     }
     return 0;

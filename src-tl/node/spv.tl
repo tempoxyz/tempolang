@@ -17,19 +17,6 @@
 var spv_ppid: u64;
 var spv_pid: u64;
 
-// Forks the mempool process: its pid here, the fork's -errno when it
-// failed. The child serves the RPC (it keeps that listener) and never
-// comes back: spv_child returns once the parent is gone (or exits through
-// spv_exit_group, or traps), and px_exit, the import workers' drain
-// (node/import.tl), is the exit it takes.
-fn spv_fork() -> u64 {
-    let pid = nd_fork();
-    if pid == 0 {
-        spv_child(imp_pdeath_cons(spv_ppid));
-        px_exit(0);
-    }
-    return pid;
-}
 var spv_m2: u64;
 var spv_sb: u64;              // a record's payload (mempool process)
 var spv_eh: u64;              // a state record's header
@@ -107,6 +94,29 @@ fn spv_nap(us: u64) -> u64 {
     return 0;
 }
 
+// Forks a process of the consensus process's, the one site for both: g 0
+// the mempool process (spv_child: it serves the RPC, so keeps that
+// listener), g 1 xe's general admission process (src-tl/xe/
+// xe_gadm_glue.tl spv_gchild, only under FW_XE). Its pid here, the fork's
+// -errno when it failed. The child never comes back: its loop returns once
+// the parent is gone (or it exits through spv_exit_group, or traps), and
+// px_exit, the import workers' drain (node/import.tl), is the exit it
+// takes.
+fn spv_fork(g: u64) -> u64 {
+    let pid = nd_fork();
+    if pid == 0 {
+        if FW_XE == 1 && g == 1 {
+            if spv_gp == SpvGp.Off {
+                spv_gchild(imp_pdeath_cons(spv_ppid));
+            }
+            px_exit(0);
+        }
+        spv_child(imp_pdeath_cons(spv_ppid));
+        px_exit(0);
+    }
+    return pid;
+}
+
 // node_start, before the recovery workers start: 1 when the mempool
 // process runs.
 fn spv_start() -> u64 {
@@ -158,7 +168,7 @@ fn spv_start() -> u64 {
     flush();
     na_eflush();
     spv_ppid = nd_getpid();
-    let pid = spv_fork();
+    let pid = spv_fork(0);
     if pid > 18446744073709547520 {
         vr_fr_n = rfr_start(vr_fr_k);
         return 0;
@@ -543,17 +553,6 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
     }
     na_eput(10);
     na_eflush();
-    return 0;
-}
-
-// A forked process of the consensus process's (the mempool process,
-// xe's general admission process: xe/xe_gadm_glue.tl spv_gchild), once a
-// second: it stops when the consensus process is gone and it was handed to
-// another parent (the death signal, imp_pdeath_cons, is the first way out).
-fn spv_orphan() -> u64 {
-    if nd_getppid() != spv_ppid {
-        spv_exit_group(0);
-    }
     return 0;
 }
 
