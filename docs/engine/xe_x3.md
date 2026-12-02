@@ -458,7 +458,8 @@ warm-up wrote and every candidate then costs one read, its ring slot.
 Once every ring slot is held in the epoch (x3_hln reaches 3,000,000), every
 live seen entry has a cell, so x3_ring_need reads nothing (xe_x4.tl
 x4_covered and x4_ring_skip). On its own that takes a full lap of the ring
-in one epoch. TL_X3_COV=1 (src-tl/xe/xe_x3r.tl, default off) loads the
+in one epoch. TL_X3_COV=1 (src-tl/xe/xe_x3r.tl; on by default over disk3,
+off in memory; TL_X3_COV=0 turns it off) loads the
 whole ring once an epoch, so coverage holds under TL_XE=3 too:
 
 - **In memory**, x3_ring_sync reads the whole ring at the epoch's first hot

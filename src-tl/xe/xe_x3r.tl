@@ -8,7 +8,8 @@
 // comes round only after 3,000,000 hot transactions in one epoch; until
 // then each candidate costs up to three node reads on L (over disk3 a
 // record-table miss, the nonce tables' lookup and a fill each, ~1 us; in
-// memory ~70 ns). TL_X3_COV=1 makes coverage hold from the start:
+// memory ~70 ns). TL_X3_COV=1 makes coverage hold from the start (the
+// default over disk3; TL_X3_COV=0 turns it off):
 //
 //   in memory   the whole ring read once an epoch (x3_ring_sync over it,
 //               as TL_XE=4's x4_ring_load does), a one-time cost
@@ -81,7 +82,7 @@ enum X3rOut {
 const X3R_N = 65536;               // ring indices a window (node/state_disk3_hot.tl D3HD_N)
 const X3R_WMAX = 1000000;          // P .. T longer than this: the window skipped (asked again)
 
-var x3r_on: X3rFlag;                   // TL_X3_COV: 1 on, 0 off
+var x3r_on: X3rFlag;                   // TL_X3_COV: 1 on, 0 off (default 1 over disk3, 0 in memory)
 var x3r_strict: X3rFlag;               // TL_X3_STRICT: 1 halts on a ring read on L once covered
 var x3r_ready: X3rFlag;
 var x3r_ep: u64;                   // x3_ep + 1 of the epoch the load belongs to (0 none)
@@ -117,8 +118,15 @@ fn x3r_init() -> u64 {
         return 0;
     }
     x3r_ready = X3rFlag.On;
+    // on by default over disk3, where the feeder loads the ring off L;
+    // in memory the load is L's own read of the whole ring each epoch, so
+    // there it stays TL_X3_COV=1's (TL_X3_COV=0 turns it off anywhere)
+    let dc = 0;
+    if xn_ring_dump_has() == 1 {
+        dc = 1;
+    }
     x3r_on = X3rFlag.Off;
-    if xe_getenv(bufaddr(x3r_k1), 10) == 1 {
+    if imp_env(bufaddr(x3r_k1), 10, dc) == 1 {
         x3r_on = X3rFlag.On;
     }
     x3r_strict = X3rFlag.Off;
