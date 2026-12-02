@@ -39,7 +39,7 @@ var df_b: u64;
 
 @trusted("handler.tl's tx globals, not checked yet: block env e (BE_SIZE bytes), no fee log, keychain off, no unsupported route, sender = fee payer = address word w") @span(e, BE_SIZE, w, 32) fn df_hd_tx(e: u64, w: u64) -> u64 { hd_env = e; hd_fee_log = 0; hd_kc_on = 0; hd_nunsup = 0; df_addr20(hd_fee_payer, w); hd_sender = hd_fee_payer; return 0; }
 @trusted("handler.tl's hd_fee_set_user, not checked yet: the 32-byte to (none when h is 0, a create) and n calldata bytes at data") @span(to, 32, data, n) fn df_hd_set_user(h: u64, to: u64, data: u64, n: u64) -> u64 { if h == 0 { return hd_fee_set_user(0, 0, data, n); } return hd_fee_set_user(1, to, data, n); }
-@total @span(to, 32, data, n) fn df_hd_dex_in(h: u64, to: u64, data: u64, n: u64) -> u64 { if h == 0 { return hd_fee_dex_in(0, data, n); } return hd_fee_dex_in(to, data, n); }
+@total @span(to, 32, data, n) fn df_hd_dex_in(h: u64, to: u64, data: u64, n: u64) -> u64 { if h == 0 { return 0; } return hd_fee_dex_in(to, data, n); }
 @pre(k < 24) @span(return, 32) fn df_hd_tw(k: u64) -> u64 { return hd_tw(k); }
 @trusted("handler.tl's hd_map, not checked yet: mapping slot of the 20-byte fee payer at base slot into the 32 bytes at k") @span(k, 32) fn df_hd_map_payer(k: u64, slot: u64) -> u64 { return hd_map(k, hd_fee_payer, 20, slot); }
 @trusted("handler.tl's hd_fsload, not checked yet: slot k of fee contract t (0 fee manager, 1 pathUSD, 2 OUSD) into the 32 bytes at v") @span(k, 32, v, 32) fn df_hd_fsload(t: u64, k: u64, v: u64) -> u64 { if t == 0 { return hd_fsload(hd_a_fm, k, v); } if t == 1 { return hd_fsload(hd_a_path, k, v); } return hd_fsload(hd_a_ousd, k, v); }
