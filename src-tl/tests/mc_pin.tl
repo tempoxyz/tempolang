@@ -693,6 +693,11 @@ var md_clk: u64;
     if can == 5 {
         v2w_canary = 5;
     }
+    if can == 14 || can == 15 {
+        // 14: v2l_canary 4 (an empty view pins the private v2l_next), 15:
+        // v2l_canary 5 (a reclaim frees backwards)
+        v2l_canary = can - 10;
+    }
     if runs == 0 {
         runs = 1000000;
     }

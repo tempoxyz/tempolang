@@ -569,25 +569,29 @@ pin_keep pin 1 1212 314 1 0 1 2 1 0
 pin_two pin 1 11 22 1 0 0 1 1 0
 pin_nxl pin 1 12 2 0 3 0 1 1 0
 pin_nxl2 pin 4 1 2 0 3 0 1 2 0
-# Found (live): with L's view holding no layer (LV 0, as after a restart's
-# settle), v2e_reserve pins the reader's layers at L's v2l_oldest(), which
-# in a process that is not the shared regions' owner is its own v2l_next,
-# never moved since the stager forked (NXL 0). Until the forked reader's
-# first v2e_advance stores its own pin, the stager's next v2l_reclaim (any
-# v2l_write) takes that id, below every byte it freed, finds its start
-# below the freed point and punches as if the ring wrapped: [pz, the
-# ring's end), every live layer. The reader then reads a layer of its view
-# that the punch zeroed (pin_stale_read: the race on layer 2, the forked
-# reader's mismatch kind=73), and the stager's next merge reads its own
-# zeroed layer (pin_stale_merge: check 4, disk3's v2_merge 115 / 116).
-# Both at PB 0: the stager runs while L sleeps in its wait4.
-!race pin_stale_read pin 1 1 2 0 0 0 1 0 0 0 400
-!assert pin_stale_merge pin 1 12 2 0 0 0 1 0 0 0 400
-# a forked child that keeps L's view (KEEP 1: a build child's sd2r_keep)
-# never advances, so the stale pin stays its own for its whole life: the
-# stager's first reclaim after the fork punches every live layer in the
-# default schedule
-!assert pin_stale_keep pin 1 12 314 0 0 1 1 0 0 0 400
+# Fixed (5803e290): with L's view holding no layer (LV 0, as after a
+# restart's settle), v2e_reserve pinned the reader's layers at L's
+# v2l_oldest(), which in a process that is not the layers' owner was its own
+# v2l_next, never moved since the stager forked (NXL 0); the stager's next
+# v2l_reclaim took that id, below every byte it freed, and punched as if the
+# ring wrapped: every live layer (the forked reader's mismatch kind=73, the
+# merge's v2_merge 115 / 116). v2l_oldest now takes the published next id in
+# such a process, and a reclaim never frees backwards. The same workloads,
+# now passing at PB 1:
+pin_stale_read pin 1 1 2 0 0 0 1 1 0 0 400
+pin_stale_merge pin 1 12 2 0 0 0 1 1 0 0 400
+pin_stale_keep pin 1 12 314 0 0 1 1 1 0 0 400
+# planted: both halves of the fix undone (pin_m_stale.files): the punch of
+# every live layer, in the default schedule
+!race pin_m_stale_read pin_m_stale 1 1 2 0 0 0 1 0 0 0 400
+!assert pin_m_stale_merge pin_m_stale 1 12 2 0 0 0 1 0 0 0 400
+# the published next id alone holds with the backward free put back
+# (v2l_canary 5); the reclaim's guard alone does not: with the private next
+# id put back (v2l_canary 4) one preemption still lets the stager merge a
+# layer it punched (check 4), so the published id is the fix and the guard
+# a backstop
+pin_can_back pin 1 12 2 0 0 0 1 1 0 15 400
+!assert pin_can_priv pin 1 12 2 0 0 0 1 1 0 14 400
 # a reader slot released while its reader still reads (node/
 # state_disk3_stx.tl d3x_r3_fork's release after its reap's 10 s wait,
 # R3UNR > 0): the ring and the merges free what it reads
