@@ -16,6 +16,6 @@ o=$1; pc=
 for f in folio_mark_accessed filemap_add_folio folio_account_dirtied; do
   grep -q " $f\$" /proc/kallsyms 2> /dev/null || { pc=no; break; }
 done
-p='tracepoint:block:block_rq_issue { @rq[args.dev, str(args.rwbs), args.bytes] = count(); }'
+p='tracepoint:block:block_rq_issue { @rq[args.dev, args.rwbs, args.bytes] = count(); }'
 [ -n "$pc" ] || p="$p kprobe:folio_mark_accessed { @acc = count(); } kprobe:filemap_add_folio { @add = count(); } kprobe:folio_account_dirtied { @dirty = count(); }"
 exec bpftrace -q -o "$o" -e "$p"
