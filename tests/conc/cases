@@ -548,3 +548,8 @@ vs_done_two voter 2 2 1 2 1 0 0 1 0 3
 !deadlock vs_late voter_m_late 1 1 1 1 2
 !race vs_pubfirst voter_m_pubfirst 1 1 1 1 2
 !race vs_doneearly voter_m_doneearly 1 1 1 1 2 0 0 0 0 3
+
+# v2_delta / v2_merge reclaim & reader pin/advance (src-tl/tests/mc_v2l.tl):
+#   MODE PB RUNS TOUT SW SHOW
+v2l_settle_reserve v2l 4 0 2 5000 0 0 40
+v2l_advance_race v2l 4 1 2 5000 0 0 40
