@@ -161,6 +161,8 @@ machine MpOcc {
 }
 var mp_occ_on: MpOcc;
 var mp_occ_k: [u8; 16] = "TL_MP_OCC_HOLD=";
+var mp_occ_k2: [u8; 16] = "TL_MP_OCC_LIM=";
+var mp_occ_lim: u64;              // TL_MP_OCC_LIM (MP_OCC_LIM when unset; at most MP_N), read with the switch
 var mp_n_occ: u64;                // mp_poll calls that left lines in the feed (the ring at MP_OCC_LIM)
 
 // 1 when TL_MP_OCC_HOLD=1 (read once).
@@ -169,6 +171,10 @@ fn mp_occ() -> u64 {
         mp_occ_on = MpOcc.Off;
         if mp_env_flag_d(bufaddr(mp_occ_k), 15, 0) != 0 {
             mp_occ_on = MpOcc.On;
+        }
+        mp_occ_lim = mp_env_num(bufaddr(mp_occ_k2), 14, MP_OCC_LIM);
+        if mp_occ_lim == 0 || mp_occ_lim > MP_N {
+            mp_occ_lim = MP_OCC_LIM;
         }
     }
     if mp_occ_on == MpOcc.On {
@@ -179,7 +185,7 @@ fn mp_occ() -> u64 {
 
 // 1 when the occupancy hold holds: on, and mp_live at MP_OCC_LIM.
 fn mp_occ_full() -> u64 {
-    if mp_occ() == 1 && mp_live >= MP_OCC_LIM {
+    if mp_occ() == 1 && mp_live >= mp_occ_lim {
         return 1;
     }
     return 0;
@@ -1675,6 +1681,73 @@ fn sc_env() -> u64 {
                 return 0;
             }
             return 1;
+        }
+        i = i + 1;
+    }
+    return d;
+}
+
+// The number the environment sets the kn-byte key at k (its "NAME=") to,
+// else d (unset, or no digits).
+@span(k, kn) fn mp_env_num(k: u64, kn: u64, d: u64) -> u64 {
+    let fd = sc_sys_open();
+    if slt(fd, 0) == 1 {
+        return d;
+    }
+    let n = 0;
+    let c = 0;
+    let brk = 0;
+    while c < 64 && n < 65536 fuel 64 {
+        c = c + 1;
+        let r = sc_sys_read(fd, n);
+        if slt(r, 1) == 1 {
+            brk = 1;
+            break;
+        }
+        if r > 65536 {
+            rt_fatal(99);                   // read returns at most what it was asked for
+            return 0;
+        }
+        let n2 = n + r;
+        if n2 > 65536 {
+            rt_fatal(99);
+            return 0;
+        }
+        n = n2;
+    }
+    if brk == 0 && c == 64 && n < 65536 {
+        rt_fatal(97);                       // where the old loop ran out of fuel
+        return 0;
+    }
+    sc_sys_close(fd);
+    if n > 65536 {
+        rt_fatal(99);
+        return 0;
+    }
+    if n <= kn {
+        return d;
+    }
+    let lim = n - kn;
+    let i = 0;
+    while i < lim fuel 65536 {
+        let prev = 0;
+        if i > 0 {
+            prev = sc_envb[i - 1];
+        }
+        let j = i + kn;
+        if prev == 0 && j < 65536 && mem_eq(mem_sl(bufaddr(sc_envb), 65536, i, kn), k, kn) == 1 {
+            let v = 0;
+            let q = j;
+            let nd = 0;
+            while q < 65536 && q < n && sc_envb[q] >= '0' && sc_envb[q] <= '9' && nd < 19 fuel 19 {
+                v = wadd(wmul(v, 10), wsub(sc_envb[q], '0'));
+                q = q + 1;
+                nd = nd + 1;
+            }
+            if nd == 0 {
+                return d;
+            }
+            return v;
         }
         i = i + 1;
     }
