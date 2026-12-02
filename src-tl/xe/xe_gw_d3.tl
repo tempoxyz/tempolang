@@ -70,14 +70,17 @@ const XG_TB = 35651584;             // XG_JE * XG_TMAX
 const XG_KMAX = 1048576;            // kids the tip holds (est. 2-3 blocks' keys at 150k-250k tx/s)
 const XG_TIPB = 134217728;          // XG_CE * XG_KMAX
 const XG_CPMAX = 4096;
-const XG_HALT = 78;
 const XG_SITE = 36;               // xs_own's site
 
-// the tier on L: not asked yet, off (no key table, or one past XG_KMAX), on
+// the tier on L: not asked yet, off (no key table, or one past XG_KMAX), on,
+// or on with the open block refused (a capacity or invariant check failed:
+// the block's close refuses it and d3_xe_p2_reject undoes it; the next
+// block starts On again)
 enum XgLive {
     Unasked,
     Off,
     On,
+    Refused,
 }
 var xg_live: XgLive;
 // the tip, the journal and the touched list: L's own, untouched pages
@@ -88,28 +91,57 @@ var xg_ta: [u8; 35651584];
 @range(1048576) var xg_cap: u64;
 var xg_blk: u64;
 var xg_seq: u64;
-@capacity(XG_JMAX, fatal) var xg_jn: u64;
-@capacity(XG_TMAX, fatal) var xg_tn: u64;
+@capacity(XG_JMAX, drop) var xg_jn: u64;
+@capacity(XG_TMAX, drop) var xg_tn: u64;
 var xg_cp: [u64; 4096];
-@capacity(XG_CPMAX, fatal) var xg_cpn: u64;
+@capacity(XG_CPMAX, drop) var xg_cpn: u64;
 var xg_z: [u8; 32];
 var xg_v: [u8; 32];
 var xg_o1: [u8; 32];
 var xg_kb: [u8; 8];
 var xg_q: [u8; 128];
 // fills 0, writes 1, reverts 2, entries emitted 3, slots dropped 4,
-// has-storage read from the store 5, cells restored 6, rejected blocks 7
-var xg_n: [u64; 8];
+// has-storage read from the store 5, cells restored 6, rejected blocks 7,
+// refusals 8, the last refusal's site 9
+var xg_n: [u64; 10];
+// a refused key's cell, journal or touched entry: written, never read back
+var xg_sc: [u8; 136];
 
-@halts("halt primitive: stops the process") fn xg_bad(site: u64) -> ! {
-    flush();
-    put('x');
-    put('g');
-    put(' ');
-    put_num(site);
-    put(10);
-    flush();
-    exit(XG_HALT);
+// A check failed (site): the open block is refused, not the process halted.
+// The front's answers are then IfRes.Unavailable (xg_res), and the block's
+// close refuses it (xg_refused: node/state_disk3_xe.tl d3_xe_p2_root and
+// d3_xe_p2_seal call d3_xe_p2_reject).
+fn xg_refuse(site: u64) -> u64 {
+    if xg_live == XgLive.On {
+        xg_live = XgLive.Refused;
+    }
+    xg_n[8] = wadd(xg_n[8], 1);
+    xg_n[9] = site;
+    return 0;
+}
+
+// 1 while the tier is live (on, or on with the block refused).
+@total fn xg_up() -> u64 {
+    if xg_live == XgLive.On || xg_live == XgLive.Refused {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when the open block was refused (xg_refuse).
+@total fn xg_refused() -> u64 {
+    if xg_live == XgLive.Refused {
+        return 1;
+    }
+    return 0;
+}
+
+// A front call's answer: IfRes.Ok, IfRes.Unavailable once the block is refused.
+@total fn xg_res() -> u64 {
+    if xg_live == XgLive.Refused {
+        return IfRes.Unavailable;
+    }
+    return IfRes.Ok;
 }
 
 @total fn xg_count(i: u64, k: u64) -> u64 {
@@ -137,10 +169,7 @@ fn xg_active() -> u64 {
             xg_live = XgLive.On;
         }
     }
-    if xg_live == XgLive.On {
-        return 1;
-    }
-    return 0;
+    return xg_up();
 }
 
 // The tip's bytes (the memory budget's line).
@@ -149,15 +178,17 @@ fn xg_active() -> u64 {
 }
 
 @span(return, 128) fn xg_cellp(kid: u64) -> u64 {
-    if xg_live != XgLive.On || kid == 0 || kid >= xg_cap || kid >= XG_KMAX {
-        xg_bad(1);
+    if xg_up() == 0 || kid == 0 || kid >= xg_cap || kid >= XG_KMAX {
+        xg_refuse(1);
+        return mpt_sl(bufaddr(xg_sc), 136, 0, XG_CE);
     }
     return mpt_sl(bufaddr(xg_tipa), XG_TIPB, XG_CE * kid, XG_CE);
 }
 
 @span(return, 136) fn xg_jent(i: u64) -> u64 {
     if i >= XG_JMAX {
-        xg_bad(4);
+        xg_refuse(4);
+        return mpt_sl(bufaddr(xg_sc), 136, 0, XG_JE);
     }
     return mpt_sl(bufaddr(xg_ja), XG_JB, XG_JE * i, XG_JE);
 }
@@ -177,7 +208,8 @@ fn xg_jkid(i: u64) -> u64 {
 
 @span(return, 136) fn xg_tent(i: u64) -> u64 {
     if i >= XG_TMAX {
-        xg_bad(5);
+        xg_refuse(5);
+        return mpt_sl(bufaddr(xg_sc), 136, 0, XG_JE);
     }
     return mpt_sl(bufaddr(xg_ta), XG_TB, XG_JE * i, XG_JE);
 }
@@ -250,7 +282,8 @@ fn xg_filled(o: XsOwn, kid: u64) -> u64 {
 @span(addr20, 20, slot32, 32) fn xg_kid(o: XsOwn, addr20: u64, slot32: u64, kind: XsKind) -> u64 {
     let kid = xk_intern(o, addr20, slot32, kind);
     if kid == 0 {
-        xg_bad(3);
+        // the key table refused it (full, or its probe): this block is refused
+        xg_refuse(3);
     }
     return kid;
 }
@@ -263,7 +296,7 @@ fn xg_filled(o: XsOwn, kid: u64) -> u64 {
 
 fn xg_prewrite(kid: u64, c: u64) -> u64 {
     if xg_jn >= XG_JMAX {
-        xg_bad(4);
+        return xg_refuse(4);
     }
     let at = xg_jn;
     xg_jn = xg_jn + 1;
@@ -272,7 +305,7 @@ fn xg_prewrite(kid: u64, c: u64) -> u64 {
     xg_cp128(mpt_sl(j, XG_JE, 8, XG_CE), c);
     if load64(c + XG_C_TB) != xg_blk {
         if xg_tn >= XG_TMAX {
-            xg_bad(5);
+            return xg_refuse(5);
         }
         let tt = xg_tn;
         xg_tn = xg_tn + 1;
@@ -289,7 +322,7 @@ fn xg_prewrite(kid: u64, c: u64) -> u64 {
 
 fn xg_checkpoint() -> u64 {
     if xg_cpn >= XG_CPMAX {
-        xg_bad(6);
+        return xg_refuse(6);
     }
     xg_cp[xg_cpn] = xg_jn;
     xg_cpn = xg_cpn + 1;
@@ -316,7 +349,7 @@ fn xg_revert(id: u64) -> u64 {
     xg_jn = to;
     xg_cpn = id - 1;
     xg_count(2, 1);
-    return IfRes.Ok;
+    return xg_res();
 }
 
 // --- the state front ----------------------------------------------------------------------
@@ -328,11 +361,11 @@ fn xg_revert(id: u64) -> u64 {
         let a = xg_cellp(ak);
         if (load64(a + XG_C_FL) & XG_F_DEL) != 0 && load64(c + XG_C_SEQ) < load64(a + XG_C_SEQ) {
             std_bytes_zero32(out32);
-            return IfRes.Ok;
+            return xg_res();
         }
     }
     std_bytes_cp32(out32, c + XG_C_VAL);
-    return IfRes.Ok;
+    return xg_res();
 }
 
 @span(addr20, 20, slot32, 32, val32, 32) fn xg_sstore(o: XsOwn, addr20: u64, slot32: u64, val32: u64) -> u64 {
@@ -348,7 +381,7 @@ fn xg_revert(id: u64) -> u64 {
             store64(a + XG_C_FL, load64(a + XG_C_FL) | XG_F_ST);
         }
     }
-    return IfRes.Ok;
+    return xg_res();
 }
 
 // An account's fields (bk_state_account's contract: if_nonce, the balance and
@@ -359,12 +392,12 @@ fn xg_revert(id: u64) -> u64 {
         if_nonce = 0;
         std_bytes_zero32(bal32);
         std_bytes_cp32(codehash32, kempty);
-        return IfRes.Ok;
+        return xg_res();
     }
     if_nonce = load64(c + XG_C_NONCE);
     std_bytes_cp32(bal32, c + XG_C_VAL);
     std_bytes_cp32(codehash32, c + XG_C_CH);
-    return IfRes.Ok;
+    return xg_res();
 }
 
 @span(addr20, 20, bal32, 32, codehash32, 32) fn xg_set_account(o: XsOwn, addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
@@ -375,7 +408,7 @@ fn xg_revert(id: u64) -> u64 {
     store64(c + XG_C_NONCE, nonce + 0);
     std_bytes_cp32(c + XG_C_CH, codehash32);
     store64(c + XG_C_FL, load64(c + XG_C_FL) | XG_F_EX);
-    return IfRes.Ok;
+    return xg_res();
 }
 
 // The code hash of an existing account (set_code: the bytes are the code
@@ -386,7 +419,7 @@ fn xg_revert(id: u64) -> u64 {
     xg_prewrite(kid, c);
     std_bytes_cp32(c + XG_C_CH, ch32);
     store64(c + XG_C_FL, load64(c + XG_C_FL) | XG_F_EX);
-    return IfRes.Ok;
+    return xg_res();
 }
 
 @span(addr20, 20, h32, 32) fn xg_set_cc(o: XsOwn, addr20: u64, h32: u64) -> u64 {
@@ -394,7 +427,7 @@ fn xg_revert(id: u64) -> u64 {
     let c = xg_filled(o, kid);
     xg_prewrite(kid, c);
     std_bytes_cp32(c + XG_C_CC, h32);
-    return IfRes.Ok;
+    return xg_res();
 }
 
 @span(addr20, 20, out32, 32) fn xg_cc(o: XsOwn, addr20: u64, out32: u64) -> u64 {
@@ -403,7 +436,7 @@ fn xg_revert(id: u64) -> u64 {
         return std_bytes_zero32(out32);
     }
     std_bytes_cp32(out32, c + XG_C_CC);
-    return IfRes.Ok;
+    return xg_res();
 }
 
 @span(addr20, 20) fn xg_exists(o: XsOwn, addr20: u64) -> u64 {
@@ -426,7 +459,7 @@ fn xg_revert(id: u64) -> u64 {
     let kid = xg_akid(o, addr20);
     let c = xg_filled(o, kid);
     if (load64(c + XG_C_FL) & XG_F_EX) == 0 {
-        return IfRes.Ok;
+        return xg_res();
     }
     xg_prewrite(kid, c);
     std_bytes_zero32(c + XG_C_VAL);
@@ -434,22 +467,22 @@ fn xg_revert(id: u64) -> u64 {
     std_bytes_zero32(c + XG_C_CH);
     std_bytes_zero32(c + XG_C_CC);
     store64(c + XG_C_FL, XG_F_FILL | XG_F_DEL);
-    return IfRes.Ok;
+    return xg_res();
 }
 
 // x3's hot write of kid (xe_nst_d3.tl xn_wr_p2, after its xg_sload filled the
 // cell, before its xw_put): the tip takes the value.
 @span(v32, 32) fn xg_tip_set(kid: u64, kind: XsKind, v32: u64) -> u64 {
-    if xg_live != XgLive.On {
+    if xg_up() == 0 {
         return 0;
     }
     let c = xg_cellp(kid);
     if kind != XsKind.Slot {
-        xg_bad(9);
+        return xg_refuse(9);
     }
     // xn_wr_p2's xg_sload filled it just before
     if (load64(c + XG_C_FL) & XG_F_FILL) == 0 {
-        xg_bad(10);
+        return xg_refuse(10);
     }
     std_bytes_cp32(c + XG_C_VAL, v32);
     xg_seq = wadd(xg_seq, 1);
@@ -460,6 +493,9 @@ fn xg_revert(id: u64) -> u64 {
 // --- blocks ----------------------------------------------------------------------------------
 
 fn xg_begin_block(number: BlockNum) -> u64 {
+    if xg_live == XgLive.Refused {
+        xg_live = XgLive.On;
+    }
     xg_blk = wadd(number + 0, 1);
     xg_jn = 0;
     xg_cpn = 0;
@@ -490,7 +526,7 @@ fn xg_begin_block(number: BlockNum) -> u64 {
 // The block's close (xe_nst_d3.tl xn_wf_close, before the kids are sealed
 // and the range ends): the general tier's entries into the open range b.
 fn xg_emit(o: XsOwn, b: XwOpen) -> u64 {
-    if xg_live != XgLive.On || xg_blk == 0 {
+    if xg_up() == 0 || xg_blk == 0 {
         return 0;
     }
     let i = 0;
@@ -529,7 +565,7 @@ fn xg_emit(o: XsOwn, b: XwOpen) -> u64 {
             store64(c + XG_C_FL, load64(c + XG_C_FL) & XG_F_NDEL);
         }
         if r != 0 {
-            xg_bad(8);
+            xg_refuse(8);
         }
         i = i + 1;
     }
@@ -562,7 +598,7 @@ fn xg_undo1(e: u64) -> u64 {
 // entry's old value, last first: the first entry of a key holds its value
 // before the block.
 fn xg_reject(off: Off, n: Len) -> u64 {
-    if xg_live != XgLive.On {
+    if xg_up() == 0 {
         return 0;
     }
     let i = xg_tn;
@@ -584,6 +620,9 @@ fn xg_reject(off: Off, n: Len) -> u64 {
     xg_jn = 0;
     xg_cpn = 0;
     xg_blk = 0;
+    if xg_live == XgLive.Refused {
+        xg_live = XgLive.On;
+    }
     xg_count(7, 1);
     return 0;
 }
