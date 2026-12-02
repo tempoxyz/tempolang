@@ -53,7 +53,8 @@ if [ "$HUGE" = 1 ]; then
 fi
 K="src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_rec.tl src-tl/xe/xe_kern.tl src-tl/xe/drivers/xe_kernbench.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl"
 TL0C=$TL0C sh scripts/build0.sh -o "$OUT/xkb" $K
-for f in $K; do cat "$f"; printf '\n\034'; done | "$TL0C" build0 syms | sort > "$OUT/xkb.syms"
+# the syms of the same program build0.sh compiled: K with the std modules it uses
+for f in $(sh scripts/std.sh expand $K); do cat "$f"; printf '\n\034'; done | "$TL0C" build0 syms | sort > "$OUT/xkb.syms"
 objdump -D -b binary -m i386:x86-64 --adjust-vma=0x400000 "$OUT/xkb" > "$OUT/xkb.dis"
 EV=cycles:u,instructions:u,de_no_dispatch_per_slot.no_ops_from_frontend,de_no_dispatch_per_slot.backend_stalls,ex_ret_brn_misp,ls_dmnd_fills_from_sys.all
 for A in $ACCTS; do
