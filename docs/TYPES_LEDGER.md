@@ -259,13 +259,13 @@ mechanism, not per-function proofs.
 | hook | a seam the node or a driver defines (several definitions) | 42 | 0 | 0 | each definition checked in the build that links it |
 | arena_alloc | an allocator wrapper returns a span of the arena or a mapping | 43 | 0 | 0 | arena_alloc / rt_alloc / mmap results as spans of their size argument, sums included |
 | other | the rest (a gas product the caller bounds, a halting helper) | 4 | 0 | 0 | per case |
-| syscall | a raw syscall the typed table does not cover | 0 | 5 | 192 | typed syscalls: each number's buffers as spans, in the intrinsic registry |
+| syscall | a raw syscall the typed table does not cover | 0 | 4 | 192 | typed syscalls: each number's buffers as spans, in the intrinsic registry |
 | argv | the argv intrinsic into a fixed buffer | 0 | 2 | 35 | argv typed as an intrinsic with a span |
-| jit_cpu | call2 into generated code, CPU instruction stubs (fences, rdtsc, movnti) | 0 | 49 | 12 | CPU instructions as intrinsics with contracts; JIT entry points with declared effects |
+| jit_cpu | call2 into generated code, CPU instruction stubs (fences, rdtsc, movnti) | 0 | 45 | 12 | CPU instructions as intrinsics with contracts; JIT entry points with declared effects |
 | futex_atomic | a futex word or atomic protocol | 0 | 0 | 2 | a typed atomic cell intrinsic |
 | crypto_core | limb and accumulator bounds the interval prover does not keep | 0 | 2 | 0 | crypto lane |
-| byte_loop | hot byte or word loops over caller buffers | 0 | 10 | 0 | crypto lane |
-| all | | 736 | 75 | 241 | |
+| byte_loop | hot byte or word loops over caller buffers | 0 | 8 | 0 | crypto lane |
+| all | | 736 | 68 | 241 | |
 
 After the span-global rules (tl0c/region.tl, #838) the checker proves 209 rows, which came off @trusted (found by checking each row without its @trusted in every build list (src-tl/tests/*.files, src-tl/*/sources.list) and node build that links it, then all together): region_global 159, hook 20, arena_alloc 14, region_param 8, call_unchecked 8. That leaves 853 @trusted functions, 7,413 function lines; by class (all lanes): region_global 289, syscall 197, call_unchecked 115, region_param 94, jit_cpu 61, argv 37, hook 19, crypto_core 7, byte_loop 16, arena_alloc 12, other 4, futex_atomic 2. 140 rows sit only in programs that scripts assemble outside the build lists and node builds (drivers/engine_admit*.tl and others) and were not tried yet. docs/trusted_classes.tsv now lists exactly the meter's rows (30 rows of functions no longer @trusted dropped, 5 new ones classified). Then 46 of the 140 rows linked only by script-built programs came off too (each checked in every program its scripts build: tests/evm/blocktest.sh, scripts/engine/admit_bench.sh, tests/evm/diff.sh, fuse.sh, build-p2p.sh, the xe and store benches, PIPE_PROPOSE builds, tests/oracle/run.sh): call_unchecked 17, region_global 26, arena_alloc 1, hook 1, region_param 1; 807 @trusted functions, 7,226 lines remain.
 
