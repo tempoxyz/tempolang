@@ -123,6 +123,7 @@ const MD_NPG = 64;
 const MD_VSLOT = 3;
 
 var v3p_slot: [u64; 16];
+var v3p_pmode: u64;               // store/v3_r3p.tl: r3's provider mode, which d3x_r3_request passes on (0 in the model)
 var r3_pid: [u64; 16];
 var d3s_xcan: u64;
 var v2_gen: u64;
@@ -372,6 +373,11 @@ var md_how: u64;            // HOW 0: d3x_fail (a staging error), 1: d3x_rc (a s
 @trusted("mc harness: stub") fn d3x_ro_add(a: u64, n: u64) -> u64 { return 0; }
 @trusted("mc harness: stub") fn r3_sh() -> u64 { return 0; }
 @trusted("mc harness: stub (the test builds' canary hook: state_disk3_canary_none.tl's)") fn d3t_x_ro(ron: u64) -> u64 { return ron; }
+// r3's provider mode (store/r3.tl r3_pmode): the model's store answers one
+// way, so a mode changes nothing.
+@total fn r3p_mode(m: u64) -> u64 {
+    return 0;
+}
 
 // ---- TL_D3X_SETTLE=stream: the validator's d3x_r3_layers (ST 1) ----
 
