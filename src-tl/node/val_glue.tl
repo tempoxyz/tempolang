@@ -1820,6 +1820,7 @@ fn node_start(gen: u64) -> u64 {
     // the handler's and exec's buffers, mapped before any fork (node/handler.tl hd_static_init)
     hd_static_init();
     nd_warm();    // the node's first-use buffers at startup, before any fork
+    st_warm();    // the store's first-use mappings, before any fork (node/state_full.tl)
     // the history ring's MiB (node/state_full.tl sfh_init; 0: its default)
     nd_sfh_mb = imp_env(bufaddr(vg_k_sfh), 10, 0);
     sf_hist_warm();               // that ring mapped now, before any fork (node/state_full.tl)
@@ -2818,6 +2819,15 @@ fn vg_iq_admit(end: u64) -> u64 {
     // xe's intake (STATE_FILES=xe): the front workers' records admitted
     // (src-tl/xe/xe_in.tl xin_drain)
     if FW_XE == 1 {
+        // TL_XE_GADM=1: what general admission's process (src-tl/xe/
+        // xe_gadm_glue.tl) admitted, into the builder's mempool before
+        // xin_drain pools it as general records
+        if spv_gp == SpvGp.Lead {
+            let ph = spv_pump(now);
+            if ph > vg_in_hot {
+                vg_in_hot = ph;
+            }
+        }
         // hot (the validator's 1 ms poll) for VR_HOT_MS after a drain that
         // found records, as vr_poll_until keeps the RPC's: a drain that
         // finds none between a client's answers and its next requests
@@ -6052,8 +6062,13 @@ var vg_m_gdx: [u8; 16] = " xin_us=";
     vt_sel_ms = vg_sel_ms;
     // the mempool process's ready transactions into the builder's mempool
     // before it selects (node/spv.tl spv_drain; TL_SPLITVAL's consensus
-    // process only)
+    // process only), or xe's general admission's (src-tl/xe/xe_gadm_glue.tl)
     spv_drain();
+    if FW_XE == 1 {
+        if spv_gp == SpvGp.Lead {
+            spv_gdrain();
+        }
+    }
     if what == 0 && vg_ew_ms > 0 && spv_l_drain == 0 && vrh_bwait(mp_live, vrh_inf, 0) == 0 {
         if vg_ew_v != wadd(view, 1) {
             vg_ew_v = wadd(view, 1);

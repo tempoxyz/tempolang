@@ -2766,10 +2766,16 @@ var vt_rxh: [u8; 24];
     return e + 1;
 }
 
+// The RPC store's time in vt_committed since node/val_fin.tl vg_commit
+// zeroed it (us): the F line's rpc_us, taken out of its st_us.
+var vt_fus_rpc: u64;
+
 // vt_committed(c), then the receipts entry e1 - 1 vt_rx_load took (0 none)
 // freed: its block is final.
 @effect(final) fn vt_rx_commit(c: u64, e1: u64) -> u64 {
+    let t = imp_now_us();
     let r = vt_committed(c);
+    vt_fus_rpc = wadd(vt_fus_rpc, wsub(imp_now_us(), t));
     if e1 > 0 && e1 <= VT_RXN {
         vt_rx_ok[e1 - 1] = 0;
     }
@@ -2910,7 +2916,9 @@ var vt_rxh: [u8; 24];
         vt_n_final = wadd(vt_n_final, 1);
         // committed: the JSON-RPC's head moves (node/val_rpc.tl; no-op in
         // node/val_rpc_none.tl)
+        let rt = imp_now_us();
         vt_committed(c);
+        vt_fus_rpc = wadd(vt_fus_rpc, wsub(imp_now_us(), rt));
         mp_hx_free(bufaddr(vt_dig) + c * 32);
         i = i + 1;
     }

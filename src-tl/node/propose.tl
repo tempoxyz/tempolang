@@ -3467,7 +3467,9 @@ fn pr_dk_dead() -> u64 {
         return 1;
     }
     if pr_dk_gone == 0 && pr_dk_pid != 0 && load64(d + 24) == 0 {
-        if syscall6(61, pr_dk_pid, bufaddr(pr_fx_wst), 1, 0, 0, 0) == pr_dk_pid {
+        let g = syscall6(61, pr_dk_pid, bufaddr(pr_fx_wst), 1, 0, 0, 0);
+        rt_child(RT_CH_SEALER, pr_dk_pid, g, load64(bufaddr(pr_fx_wst)) & 4294967295);
+        if g == pr_dk_pid {
             pr_dk_gone = 1;
         }
     }
@@ -3909,7 +3911,9 @@ fn pr_fx_reap(st: u64) -> u64 {
     if i == 0 || i >= PR_FX_Z {
         return 0;
     }
-    if syscall6(61, pr_fx_pid[i], bufaddr(pr_fx_wst), 1, 0, 0, 0) != 0 {
+    let g = syscall6(61, pr_fx_pid[i], bufaddr(pr_fx_wst), 1, 0, 0, 0);
+    rt_child(RT_CH_BUILD, pr_fx_pid[i], g, load64(bufaddr(pr_fx_wst)) & 4294967295);
+    if g != 0 {
         return 1;
     }
     return 0;
@@ -3960,6 +3964,7 @@ fn pr_fx_reap(st: u64) -> u64 {
     imp_wm_slot = 1;                               // TL_WARM_BUILD: its own claim word (node/import.tl imp_wm_hand)
     if imp_wm_box != 0 && imp_px_pool == 1 {
         imp_px_pub = 0;                            // TL_WARM_BUILD: the verifier's workers (node/vpx.tl), not its hands
+        imp_px_kk = PX_KR;                         // TL_PX_KRING=1: no ring region taken, so imp_px_kclear leaves the verifier's mapping alone
     } else {
         imp_px_own();                              // TL_PAR: its own workers' mapping
     }

@@ -3338,7 +3338,14 @@ const WM_IDLE_MS = 50;
         return 1;
     }
     let pid = imp_px_pid[w];
-    if pid == 0 || syscall6(61, pid, bufaddr(imp_px_st), 1, 0, 0, 0) == pid {
+    if pid == 0 {
+        px_gone(w);
+        imp_px_bad = 1;
+        return 1;
+    }
+    let g = syscall6(61, pid, bufaddr(imp_px_st), 1, 0, 0, 0);
+    rt_child(RT_CH_IMPORT, pid, g, load64(bufaddr(imp_px_st)) & 4294967295);
+    if g == pid {
         px_gone(w);
         imp_px_bad = 1;
         return 1;
@@ -6289,7 +6296,9 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     if pid == 0 {
         return 1;
     }
-    if syscall6(61, pid, bufaddr(imp_px_st), 1, 0, 0, 0) == pid {
+    let g = syscall6(61, pid, bufaddr(imp_px_st), 1, 0, 0, 0);
+    rt_child(RT_CH_IMPORT, pid, g, load64(bufaddr(imp_px_st)) & 4294967295);
+    if g == pid {
         if (load64(bufaddr(imp_px_st)) & 65535) != 0 {
             imp_px_bad = 1;      // a signal or an exit code: it stopped short
         }

@@ -1794,7 +1794,7 @@ each `parks T;` line inside a `session NAME { ... }` item, and state.sh
 leaves out every T those rows name. tests/units/meter_state.tl pins
 meter0's rows.
 
-State ratchet: implicit_state <= 416 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines; one fewer when disk3's stager role d3x_on became the machine D3xRole, and one fewer each when xe's gossip switch xsa_gos, intake role xin_role and verify switches x3v_on and x3v_lz became XsaGos, XinRole, X3vOn and X3vLz; 72 fewer when the build, pipeline, glue and state flags of node/propose.tl, pr_bp.tl, val_glue.tl, pipe*.tl, state_full.tl, state_store.tl and their neighbours became machines; 54 fewer when exec's and proto's flags became machines (their first-use init guards wait for mem.tl to read a machine guard); four fewer when exec's @once guards al_ready, ev_inited, fk_rt_ready and lg_ready became machines; 34 fewer when node/handler*.tl and node/pc*.tl flags became machines; 22 fewer when their @once guards became set-once machines; five fewer each when the @once init guards of node/mempool.tl and rpc*.tl, then of dkg.tl, val_glue.tl, state_full.tl and propose.tl, became set-once machines; 10 fewer when the init guards of node/fin.tl, pipe_cand.tl, pipe_glue.tl, pipe_st_full.tl, pr_bp.tl, snap.tl, state_store.tl and witness.tl became set-once machines, which tlc mem0 reads as the flags they were, docs/TYPESTATE.md; six fewer when the places read as values, which tl0c now types (docs/TYPESTATE.md, "Places as values"), became machines: rpc_gas.tl's rg_short (stored into rg_lshort), rpc_call.tl's rc_has_to, rc_c_hto and rc_has_gas (compared in a return and a let), mempool.tl's mp_hx_kon and pc_modexp.tl's pcm_big (copied into a let).
+State ratchet: implicit_state <= 405 places (scripts/meter.d/state.sh; 728 at the first count, 676 of them two-valued flags; it only goes down as places become machines; one fewer when disk3's stager role d3x_on became the machine D3xRole, and one fewer each when xe's gossip switch xsa_gos, intake role xin_role and verify switches x3v_on and x3v_lz became XsaGos, XinRole, X3vOn and X3vLz; 72 fewer when the build, pipeline, glue and state flags of node/propose.tl, pr_bp.tl, val_glue.tl, pipe*.tl, state_full.tl, state_store.tl and their neighbours became machines; 54 fewer when exec's and proto's flags became machines (their first-use init guards wait for mem.tl to read a machine guard); four fewer when exec's @once guards al_ready, ev_inited, fk_rt_ready and lg_ready became machines; 34 fewer when node/handler*.tl and node/pc*.tl flags became machines; 22 fewer when their @once guards became set-once machines; five fewer each when the @once init guards of node/mempool.tl and rpc*.tl, then of dkg.tl, val_glue.tl, state_full.tl and propose.tl, became set-once machines; 10 fewer when the init guards of node/fin.tl, pipe_cand.tl, pipe_glue.tl, pipe_st_full.tl, pr_bp.tl, snap.tl, state_store.tl and witness.tl became set-once machines, which tlc mem0 reads as the flags they were, docs/TYPESTATE.md; six fewer when the places read as values, which tl0c now types (docs/TYPESTATE.md, "Places as values"), became machines: rpc_gas.tl's rg_short (stored into rg_lshort), rpc_call.tl's rc_has_to, rc_c_hto and rc_has_gas (compared in a return and a let), mempool.tl's mp_hx_kon and pc_modexp.tl's pcm_big (copied into a let); 11 fewer when eleven xe initialization flags became machines).
 
 #### Memory bounds
 
@@ -2244,7 +2244,7 @@ per-contract allocations), store/state.tl `st_compact_par` and
 reach is 4,611 functions in the follower lite, 4,763 full, 6,234 in the full
 validator, 7,054 in xe and 7,432 in disk3.
 
-Input growth ratchet: input_growth <= 8 functions an @input entry reaches that allocate a size with no constant bound or regrow under @mem_grow (scripts/meter.d/input_growth.sh; it only falls: lower it in the push that bounds one).
+Input growth ratchet: input_growth <= 3 functions an @input entry reaches that allocate a size with no constant bound or regrow under @mem_grow (scripts/meter.d/input_growth.sh; it only falls: lower it in the push that bounds one).
 
 #### Checks on by default
 
@@ -2533,6 +2533,71 @@ callers (a checked function that calls a `@halts` accessor stays checked),
 and the walk does not prune a branch its own facts rule out, so a halt
 behind a guard a `@pre` already decides still counts; such a guard is
 dropped instead (src-tl/prover.tl's row helpers).
+
+#### Fatal exits name themselves
+
+A node build's exit with a code other than 0 says so on stderr before the
+process goes, so a node that stops is never silent:
+
+    fatal: code 99 at 0x00000000004e1f2a from 0x0000000000aa9c41
+
+- `tlc build0` with `TL_FATAL=1` in its environment (tlc.tl
+  `tlc_fatal_entry`) compiles every `exit(code)` as a call of one runtime
+  routine, gen.tl `t0_fatal_rt`, instead of the bare syscall. The routine
+  exits at once on 0; on any other code it writes the line above from a
+  136-byte buffer on its own stack with one `write(2)` to fd 2, then exits
+  with the code: no allocation, no data, no new halt site (the halt sites
+  are the same `exit` calls). `S` (after "at") is the exit site, `C`
+  (after "from") the return address of the function that holds it
+  (`[rbp + 8]`: every function's prologue is `push rbp; mov rbp, rsp`), so
+  for `rt_fatal` and the halt helpers (`pf_halt`, `v2_halt`, `r3_halt`,
+  `d3_die`, `xq_die`, `xsl_halt`, ...) `C` is the caller's call site, and
+  for a direct `exit` in node, store or xe code `S` is the site itself.
+  Unset (or `TL_FATAL=0`) the ELF is byte for byte the one before;
+  scripts/bootstrap.sh unsets it, so the compiler is unchanged by it.
+- src-tl/node/sources.sh sets `TL_FATAL=1` (unless the environment says
+  `TL_FATAL=0`), so every node build that reads it (the validator, full,
+  xe and disk3, the follower, the node test builds) names its exits.
+  scripts/test.sh's driver builds do not, so the driver goldens are as
+  before. A raw exit whose number is a literal, `syscall6(60, code, ..)` or
+  `syscall6(231, code, ..)` (`vpx_exit`, `spv_exit_group`, the forked
+  children's exits in store/v2_root.tl, v2_wal_file.tl, state_disk3_hot.tl,
+  net/bstore.tl and net/peers.tl), calls the same routine (`l_fatal_g` ends
+  in exit_group); one whose number is computed (`SYS_EXIT`) is left as it is.
+- `S` and `C` are the ELF's own addresses (the text is at a fixed address,
+  no PIE), the ones `tlc build0 syms` lists: with `TL_SYMS=1`
+  (scripts/node-devnet/build-validator.sh's `O.syms`, the bundle's
+  `OUT.syms` from scripts/harness/pack.sh) `scripts/fatal-sym.sh BIN.syms
+  LOG` prints each fatal line with `(fn+0xoff, from fn+0xoff)` after it.
+  An `if` whose block always exits is cold code moved past the program's
+  end (TL_COLD), where "_cold" alone would name nothing: under
+  `TL_FATAL=1` the syms add one `fn.cold` line per moved block (compile.tl
+  `t0_sym_cold`), so a site there names its function.
+- A parent names a child that failed: src-tl/rt.tl `rt_child(role, pid, r,
+  st)` takes wait4's result and status and, when the result is that pid
+  and the status is not 0, writes `child <role> pid P exited code N` or
+  `child <role> pid P killed by signal S` to fd 2 (one `write(2)` from the
+  fixed 128-byte `rt_ch_b`; a seam of rt.tl's determinism world). The
+  reaps that call it: r3's workers (store/r3.tl `r3_reap_forked`,
+  `r3_wdead`: role r3), disk3's build child (node/state_disk3_fx.tl:
+  d3-build) and builder (node/state_disk3_hot.tl `d3h_wait`: d3-hot), the
+  propose build children and the sealer (node/propose.tl: build, sealer),
+  the parallel import's workers (node/import.tl: import), xe's
+  processes through `xo_wait4(pid, nohang, role)` (xe/xe_sys.tl: stager,
+  xe-fin, xe-intake, xe-pool, xe-seal, xe-x4), datadir v2's import
+  workers (store/v2_import.tl `v2i_wait`: v2-import) and its merge child
+  (store/v2_wal_file.tl `v2wd_wait`: v2-merge). Left out: reaps in
+  `@trusted` bodies (store/trie_async.tl `ta_finish`, `pv_wait`), where a
+  line more is a trusted line more; node/rpc_workers.tl `rwp_reap`, an
+  escaped `@nondeterministic` function (its lines are det_escaped's);
+  store/state.tl `st_wait`, which store_canaries links without rt.tl; and
+  reaps with no status read (`xo_reap`, net/bstore.tl, net/peers.tl). A reap after a kill the
+  parent sent (`px_kill`, `pr_fx_end`, `xn_kill`, r3's stop) passes
+  `RT_CH_NONE` or does not call it: a SIGKILL it sent is not news.
+- tests/node/fatal/run.sh (GROUP=node): `rt_fatal(77)` says its line and
+  exits 77, scripts/fatal-sym.sh names both addresses, the `TL_FATAL=0`
+  build is the default ELF and silent, a child that exits 7 and one
+  SIGKILLed are named by the parent, and `exit(0)` says nothing.
 
 #### Region facts and inference
 
@@ -3011,6 +3076,35 @@ and reject_span_fit_scaled (an `n * 8` callee span) pin it (65). Next: global
 invariants (`@range` on node counters) and spans in place of the
 32-byte-cell `@trusted` word primitives.
 
+Exact-difference fit spans (region.tl rg_fitspan_ok, safety.tl sf_bc_let).
+`let k = m - y;` (k, m and y locals) computed m - y without a borrow, so
+y == m - k exactly while neither y nor m is assigned (and k == m - y); with
+k holding one value (rg_stable) and n == k or n <= k known, y + n <= m. A
+call `f(x + y, n)` to an unscaled `@span(p, n)` then passes n bytes at x + y
+when x has m bytes (its span's length, a local known at most it, or a bound
+its region covers), as for the fit guard: sha256.tl sha256_update's top-up
+of min(64 - f, len) bytes into s2blk at f, `let k = m - f;` with
+`let m = 64;` and either `len < k` (len bytes) or k itself.
+`tests/safety/ok_span_eq_fit.tl` (exit 42) and reject_span_eq_fit_wide
+(n only below k + 1), _wmoved (k assigned after its let), _ymoved (y
+assigned after it), _mmoved (m grown after it), _other (m not x's span)
+and _sum (`let k = m + y`, no difference) pin it (65).
+
+Division-tail spans (region.tl rg_dvtail_ok, safety.tl sf_dv_let). With
+q == m / K known and x the base of a span of m bytes (its length m, or a
+local known at most it), the call arguments `x + K * q` and `m - K * q`
+(or `q * K`, the same K in both) pass the m - K * q bytes left after q
+whole K-byte blocks to an unscaled `@span(p, n)`: K * (m / K) <= m, and
+the length is the `x - K * q` the division facts prove below K. sf_dv_room's
+offsets `K' * i` with i + d <= q leave K * d bytes, none at i = q; this
+names the tail itself (sha256.tl sha256_update's partial block after
+sha256_blocks). `tests/safety/ok_span_dv_tail.tl` (exit 42: K * q, q * K
+and a span `a + k` of r == len - k bytes) and reject_span_dv_tail_scale (an
+offset of 64 * q with a length from 32 * q), _wide (64 * q with
+q == m / 32), _other (q from another length), _len (m not x's span),
+_qmoved (q raised), _mmoved (m grown after the division) and _mixq (two
+quotients) pin it (65).
+
 C-string parameters (region.tl rg_cs_*, safety.tl sf_while). `@cstr(p, K)`
 on a function says p points at bytes p[0..z] that are mapped, with p[z] ==
 0, z < K and nothing writing them while it runs. Every call proves it: the
@@ -3217,9 +3311,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 549 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 548 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 4907 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 4858 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3229,9 +3323,9 @@ Raised from 36 to 43 for the shared-memory intrinsics: mfence(), pause(), rdtsc(
 
 Raised from 43 to 44 for fence_sl(): lock or qword [rsp], 0, the store-before-load order on write-back memory; its test is tests/tl0 fence_sl (the store-buffering litmus over two processes).
 
-Crypto lane ratchet: crypto_trusted <= 69 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 67 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
-Crypto lines ratchet: crypto_trusted_lines <= 1316 function lines of @trusted functions in src-tl/crypto.
+Crypto lines ratchet: crypto_trusted_lines <= 1258 function lines of @trusted functions in src-tl/crypto.
 
 Ratchet: constant time >= 1956 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs (the BLS threshold share and the DKG's secrets declared, the secp256k1 key followed into the nonce derivation; 1571 before), each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
@@ -3830,7 +3924,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/keccak.tl` | `keccak_jit_sponge` | runs the AVX-512 sponge on n bytes at caller memory src into 32 bytes at dst through the k_jit_ctl block |
 | `src-tl/crypto/keccak.tl` | `keccak256_many` | reads the caller arrays srcs, lens and dsts of cnt words and the messages they name; k8_ord/k8_cnt indexed by block counts below K8_STEPS + 2 |
 | `src-tl/crypto/keccak.tl` | `keccak8_group` | fills the 8-way control block k8_ctl (K8_SIZE bytes, mapped at setup) from the caller arrays for k8_ord[g .. g + k], k <= 8 |
-| `src-tl/crypto/keccak.tl` | `keccak_sponge_buf` | absorbs kmsg[off .. off + len], callers keep off + len within KMSG_CAP (each kmsg index is bounds-checked); @pre cannot state the sum |
 | `src-tl/crypto/keccak.tl` | `keccak256` | hashes n bytes at src into the 32 bytes at dst; raw sponge state in its own buffers |
 | `src-tl/crypto/secp256k1.tl` | `ec_wnaf` | wNAF digit loop: bit skips and window steps keep bit <= nb <= 263 and words below 2^w, which the fuel and interval proofs do not see |
 | `src-tl/crypto/secp256k1.tl` | `k6_pdbl` | dispatches to JIT-generated code through call2 on k6v addresses |
@@ -3850,7 +3943,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/secp256k1_jit.tl` | `kj_word` | raw load of word i of the global u64 array tl0c lays out right after the 8-byte anchor buffer at at (k6v_at, k6n_at or ec_naf_at), i below that array's length; kj_find and kj_find_naf trust the address only when the patterns they wrote through the array read back |
 | `src-tl/crypto/secp256k1_jit.tl` | `kj_cpuid` | CPUID probe: f is x86_jit.tl's probe page (xjn_probe_build), which call2 runs to write cpuid(leaf)'s eax..edx to the 16 bytes at buf |
 | `src-tl/crypto/sha256.tl` | `sha256_blocks` | compresses the n 64-byte blocks of caller memory at p, on the SHA-NI code through s2_jit_st (mapped by sha256_use_shani) or the tl0 rounds |
-| `src-tl/crypto/sha256.tl` | `sha256_update` | streams len caller bytes at addr through s2blk; no @span on addr yet: the top-up copy needs s2_fill + i <= 64 and i <= len for i = min(64 - s2_fill, len), and the tail len - i < 64, relations the span proofs do not keep; stores s2_fill only below 64 (its @range) |
 | `src-tl/crypto/x86_jit.tl` | `xj_end` | mprotect(2) of the XJ_PAGE-byte page xj_begin mapped to read+exec |
 | `src-tl/crypto/x86_jit.tl` | `xj_copy` | runs xj_copy_build's rep movsb page through call2 on the 16-byte block xj_cpc (dst, src): it writes only the n bytes at dst (the caller's span) from the n at src; halts when it is not built |
 | `src-tl/crypto/x86_jit.tl` | `xj_probe` | CPUID and XGETBV probes: runs xjn_probe_build's page (k 0) or xjk_xgetbv_build's (k 1) through call2, which writes to the 16-byte arena block xjn_cpu, and reads the u32 at off (at most 12) back |
@@ -4053,6 +4145,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/dpeers.tl` | `dw_out_at` | dw_ob[i] is 0 or slice i (DW_OUT bytes) of the DW_MAX * DW_OUT-byte mapping dw_bufs made (its only assignment); i < DW_MAX and off + n <= DW_OUT are checked here; halts otherwise |
 | `src-tl/net/ecies.tl` | `ei_ctr` | call into crypto/aes_ctr.tl: CTR keystream over n caller bytes |
 | `src-tl/net/ecies.tl` | `ei_mul` | call into crypto/secp256k1_ecdh.tl: the constant-time ladder |
+| `src-tl/net/ecies.tl` | `ei_mac` | call into crypto/hmac_sha256.tl: HMAC over the n caller bytes at ivc and the s2n at s2 (hm_update's @span); its callers do not carry spans for them yet |
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_fk` | argv: copies argument i into pf_fk[0..4095), its length |
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_pa` | argv: copies argument i into pf_pa[0..4095), its length |
 | `src-tl/net/peers.tl` | `np_g_c` | np_c[i] is 0 or the NS_BYTES-byte mem_alloc8 block npv_init made (its only assignment); halts on 0 |
@@ -4357,7 +4450,7 @@ left out; the run-phase reach is 6,067 functions in the full build and
 6,728 in the xe build (5,050 and 5,519 from the consensus handlers alone at
 47b1a659). docs/TYPES_LEDGER.md lists them by file and lane.
 
-Static allocation ratchet: static_alloc <= 9 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
+Static allocation ratchet: static_alloc <= 1 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
 
@@ -10937,6 +11030,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | TL_PAR's publish/nap, imp_px_bar, the phase marks, TL_PARX's phase-1 words, the warm-build mailbox (node/import.tl, exec/par_ahead.tl) | mc_px | the committer gives up a dead worker's records and never naps after; a fallback for every transaction given up pending (#654); one writer per barrier word; at most one warm-build post at a time | bugrev/mc_parx_sibling_654, mc_parx_push_654 (#654), mc_px_given_up, mc_wm_stale_done; the warm-build post's check-then-act, now an exclusive claim (px_wm_two_posts, px_wm_post_window: two posters raced before it) |
 | the follower's persistent TL_PAR workers: the mirror ring's publish, wake and replay, their done words, a dead worker and a full ring (node/fpx.tl over state_full.tl's sf_ml_put1) | mc_fpx | no lost wake on the ring with timeouts off (fpx_idle's 400 ms give-up passes only when no worker can move), ring entries read only after they are published and never written over unread, commits replayed in order before each hand, one writer per ring length, replayed length and done word, a dead worker noticed at the next hand or the last wait | 4 planted: the hand's fpx_wake gone, the ring's length published before its entry, sf_ml_put1's room check gone, imp_px_pdone's wait4 gone |
 | the voter's sender workers: the job ring, its eventcount (vs_wake, vs_worker) and the job handoff (vs_post, vs_take) (node/voter.tl) | mc_voter | no lost wake with timeouts off (a ring that wraps, a mid-block wake, a wake with no new job); a job a worker decodes is one whole posted transaction and a sender vs_take gives is its own (payload race-free); a dead worker costs only its jobs; the workers leave a dead poster through their parent check (timeouts on) | 5 planted: the wake removed, the count not bumped, the count read after the job (lost wakes); the position published before the job, the done word before the code (races); the done word's second writer, vs_post's reset, fixed (vs_done_writers: one writer per word) |
+| the finalize stage's floor and acknowledgment: the filer files the RPC store alone, publishing floors and waiting for the leader's acknowledgment before it overwrites the store's bytes (xfs_floor, xfs_file); the leader replays its notices on its own view and acknowledges each floor (xfw_take, xfs_take) (xe/xe_fin.tl over node/rpc_store.tl's rs_alloc and rsl_alloc) | mc_xfs | no byte a record or summary in the leader's view holds is overwritten (the store's rings race-free, the leader's reads between takes see each block's bytes); floors, acknowledgments and rs_evicted monotonic; after a take nothing in the leader's view starts below its acknowledged floor; what the filer writes is covered by rs_evicted and the acknowledgment it waited for; the leader's replay places every block where the filer did, the same final view in every schedule; no lost wake with timeouts off (B up to 16, two laps of each ring, PB 1-2) | 6 planted: the wait as it was (on a second read of XFW_C_ACK: a lost wake, fixed), the take's wake removed (lost wakes); the wait removed (a race on the leader's reads), the take acknowledging without evicting, the record's bound one word short, xfs_end ignoring a wrap (asserts); xfs_floor's and xfs_file's fences removed pass (redundant under x86-TSO) |
 | datadir v2's reader pins: the epoch table (v2e_reserve, v2e_hold, v2e_advance, v2e_release, v2e_reserve_gen, v2e_min; store/v2_merge.tl) against adoptions that free the pages no pin names | mc_v2e | over a model store (one root page per generation, the adoption in v2m_adopt's order, v2m_free's rule): no reader reads a page freed and written again while its pin names that page's generation, for a reader forked over L's view (kept or moved on) with its slot above or below L's, and an r3 worker's generation slot | bugrev/v2e_min_scan (one scan in slot order: a pin that moves to a lower slot mid-scan is missed and the adoption frees the reader's pages); a worker's slot released while it reads (v2e_gen_timeout, d3x_r3_fork after its reap timed out) |
 | disk2's root workers and attach (retired; models from git history) | mc_model_v2r, mc_model_attach | own regions: results are f(own jobs); bump-and-flip: a reader's copy is whole | bugrev/sealer_shared_regions_mc, attach_inplace_mc |
 
@@ -11017,7 +11111,14 @@ job's done word before the worker stored it done (two writers of one
 synchronization word, ordered and redundant: vs_take and vs_post's reuse
 check compare the word with a position no earlier job of the slot
 stored); only the worker stores it now, and vs_done_writers passes with
-one writer per word.
+one writer per word. xfs_floor (the finalize stage's filer, xe/xe_fin.tl)
+checked the leader's acknowledgments (XFW_C_ACK, XFW_C_LACK), then slept
+on a second read of XFW_C_ACK, so an acknowledgment stored between the
+check and that read was slept through until its 1 ms timeout, and one
+that raised only the summary ring's floor left XFW_C_ACK as it was; it
+sleeps on the acknowledgments' count XFW_C_ASEQ, read before its check,
+which xfs_take bumps after storing both (xfs_b8 and the rest pass with
+timeouts off; xfs_m_reread, the old wait, deadlocks at one preemption).
 
 The rule, on by default: every function under src-tl (but src-tl/tests)
 that makes a futex call (tests/conc/futex_fns.sh: xo_wait, xo_wake, a raw
@@ -11028,7 +11129,7 @@ tests/conc/unmodeled.txt. `scripts/meter.sh` (its plugin scripts/meter.d/conc.sh
 futex functions, M model-checked, U unmodeled, N unlisted; H harnesses" and
 meter conc_checked, and `--check` fails on an unlisted one or when M drops below the ratchet.
 
-Concurrency ratchet: conc_checked >= 68 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
+Concurrency ratchet: conc_checked >= 71 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
 
 What it rests on: the bound (PB preemptions, the workloads' sizes; no case
 is unbounded), x86-TSO as the memory model (non-temporal stores' weaker
