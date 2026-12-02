@@ -147,6 +147,31 @@ fn d3n_refuse(why: u64) -> u64 {
     return why;
 }
 
+// A refused root compare (refusals 21 and 40): the table's root, the v2
+// root it was held to, the slots the first open copied out of v2 (0 on a
+// checkpoint's load) and the table's live keys, on one line before the
+// refusal's own.
+var d3n_m_rt: [u8; 48] = "state_disk3: ndb roots: table 0x";
+var d3n_m_rv: [u8; 16] = " v2 0x";
+var d3n_m_rc: [u8; 16] = " copied ";
+var d3n_m_rl: [u8; 16] = " live ";
+var d3n_cp: u64;
+var d3n_m_be: [u8; 48] = "state_disk3: ndb root worker's base: ";
+@span(t32, 32, v32, 32) fn d3n_roots(t32: u64, v32: u64) -> u64 {
+    flush();
+    d3_say(bufaddr(d3n_m_rt), 48);
+    put_hex(t32, 32);
+    d3_say(bufaddr(d3n_m_rv), 16);
+    put_hex(v32, 32);
+    d3_say(bufaddr(d3n_m_rc), 16);
+    put_num(d3n_cp);
+    d3_say(bufaddr(d3n_m_rl), 16);
+    put_num(ndb_live());
+    put(10);
+    flush();
+    return 0;
+}
+
 // The store's open (d3s_start, after v2_given_settle, before r3 starts):
 // the table, its WAL position and the root worker. path: the state file's.
 // 0, or why it refused (d3n_refuse; the caller stops the store).
@@ -194,6 +219,7 @@ fn d3n_refuse(why: u64) -> u64 {
         }
         ndb_root_of(bufaddr(d3n_r2));
         if pf_cmp(bufaddr(d3n_r2), bufaddr(d3n_root)) != 1 {
+            d3n_roots(bufaddr(d3n_r2), bufaddr(d3n_root));
             return d3n_refuse(21);
         }
     } else {
@@ -213,6 +239,7 @@ fn d3n_refuse(why: u64) -> u64 {
             it = it + 1;
         }
         v2_slots_end(t);
+        d3n_cp = it;
         if bad == 1 {
             return d3n_refuse(33);
         }
@@ -238,7 +265,11 @@ fn d3n_refuse(why: u64) -> u64 {
     }
     // x3's clean-ring token, checked here while the relay builds its trie
     d3n_tokchk();
-    if ndr_base_root(bufaddr(d3n_r2)) != NdrErr.Ok || pf_cmp(bufaddr(d3n_r2), bufaddr(d3n_root)) != 1 {
+    v3t_z32(bufaddr(d3n_r2), 32, 0);
+    let be = ndr_base_root(bufaddr(d3n_r2));
+    if be != NdrErr.Ok || pf_cmp(bufaddr(d3n_r2), bufaddr(d3n_root)) != 1 {
+        d3n_roots(bufaddr(d3n_r2), bufaddr(d3n_root));
+        d3n_say(bufaddr(d3n_m_be), 48, be);
         return d3n_refuse(40);
     }
     r3_config_xown(2, bufaddr(d3n_hk));

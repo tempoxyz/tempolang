@@ -1212,6 +1212,15 @@ fn ndr_drain(h: u64) -> u64 {
     }
     r3_config_xown(0, bufaddr(ndr_cz));
     r3_stat_every = 0;
+    // the node's own engine knobs, which this fork inherits, set back to
+    // r3's defaults: this engine's provider is empty (nothing is ever read
+    // from the store), so no read-ahead (TL_D3_R3_PF=1 forked workers that
+    // opened the store's batched reads and failed the base), no regions
+    // (TL_D3_R3_SPLIT) and no late passes (TL_D3_R3_TAIL)
+    r3_config_pf(0);
+    r3_config_split(0, 0);
+    r3_config_split_remote(0);
+    r3_config_tail(0, 0);
     r3p_empty_on();
     let code = 0;
     if r3_start(ndr_nw, 0, ndr_flush) != 0 {

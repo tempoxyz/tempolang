@@ -868,6 +868,8 @@ nrun_runs() {
 # re-rooted from its leaves (TL_V2_RECHECK=1) and checkpointing NDB
 # (TL_NDB_CK=1): every G/E/R/C line as full mode's, the first open copying
 # the owner out of v2 and every later one loading NDB's checkpoint and WAL;
+# with the node's r3 knobs the root worker's relay must not take (r3's
+# read-ahead TL_D3_R3_PF=1, alone and in a bench arm's knobs) alike too;
 # then killed at 300 and 900 ms and reopened at a commit; the canary
 # TL_NDB_CAN=1 (a checkpoint that names its block plus one) refused at the
 # reopen ("ndb refused at open"); and an NDB datadir opened with
@@ -895,6 +897,24 @@ ndb_runs() {
       env $X TL_D3_MERGE_K=$K "$W/s3" "$STEPS" 99 0 16 "$W/n.v2" 1 < "$W/g.lines" > "$W/n2.out" 2>&1 || rh=$?
       if [ "$rh" = 0 ]; then ok "$t: reopened from NDB's checkpoint and WAL"; else bad "$t: reopen exit $rh: $(grep -m1 'state_disk3' "$W/n2.out")"; fi
     done
+  done
+  # the node's r3 knobs, which the root worker's relay inherits and sets
+  # back to r3's defaults: with r3's read-ahead (TL_D3_R3_PF=1) the first
+  # open was refused (40, the relay's engine failed its base), alone and
+  # in a bench arm's knobs; alike, NDB on, and the reopen loads
+  "$W/sf" "$NS" 1 0 16 "$W/d3.bin" 1 1 400 < "$W/g.lines" > "$W/f.out" || bad "ndb knobs: full run exit $?"
+  for e in "TL_D3_R3_PF=1" "TL_V3_PF=4 TL_V3_PF_BLK=1 TL_V3_PF_MEMO=1 TL_D3_R3_PF=1 TL_D3_R3_W=8 TL_D3_R3_PROV=0 TL_D3_R3_SPLIT=1 TL_D3_R3_TAIL=1"; do
+    cp --sparse=always "$W/hp.v2" "$W/n.v2"; rm -f "$W/n.v2.wal" "$W/n.v2.ndbw" "$W/n.v2.ndbc0" "$W/n.v2.ndbc1"
+    t="ndb seed 1 with $e"
+    rh=0
+    # shellcheck disable=SC2086
+    env TL_D3_NDB=1 TL_D3_R3=1 TL_D3_STX=1 TL_V3_RT_MIB=1 TL_D3_MERGE_K=1 $e "$W/s3" "$NS" 1 0 16 "$W/n.v2" 1 1 400 < "$W/g.lines" > "$W/n.out" 2>&1 || rh=$?
+    if [ "$rh" = 0 ]; then cmp_runs "$t" "$W/f.out" "$W/n.out"; else bad "$t: exit $rh: $(grep 'state_disk3: ndb' "$W/n.out" | grep -v token | head -3 | tr '\n' ' ')"; fi
+    if grep -q '^state_disk3: ndb on' "$W/n.out"; then ok "$t: NDB on"; else bad "$t: no ndb line"; fi
+    rh=0
+    # shellcheck disable=SC2086
+    env TL_D3_NDB=1 TL_D3_R3=1 TL_D3_STX=1 TL_V3_RT_MIB=1 TL_D3_MERGE_K=1 $e "$W/s3" "$STEPS" 99 0 16 "$W/n.v2" 1 < "$W/g.lines" > "$W/n2.out" 2>&1 || rh=$?
+    if [ "$rh" = 0 ]; then ok "$t: reopened from NDB's checkpoint and WAL"; else bad "$t: reopen exit $rh: $(grep -m1 'state_disk3' "$W/n2.out")"; fi
   done
   "$W/sf" "$STEPS" 2 0 16 "$W/d3.bin" 1 < "$W/g.lines" > "$W/f.out" || :
   for ms in 300 900; do
