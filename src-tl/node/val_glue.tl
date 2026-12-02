@@ -2115,6 +2115,8 @@ fn node_start(gen: u64) -> u64 {
     if FW_XE == 1 {
         // the RPC store's filer process (src-tl/xe/xe_fin.tl, TL_XE_FIN_W=1)
         xfw_start();
+        // TL_XE_TXRH: the transactions root's helper (src-tl/xe/xe_pipe.tl)
+        xpp_th_start();
     }
     if vg_fed() == 1 {
         // sender recovery workers for the mempool (propose.tl rcw_start)

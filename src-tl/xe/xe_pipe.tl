@@ -106,6 +106,41 @@ var xpp_par: [u8; 32];               // the proposal's parent (x3_hot)
 var xpp_hgl: u64;                    // the header's gas limit and base fee (xpp_header)
 var xpp_hbf: u64;
 
+// TL_XE_TXRH (read once, at xpp_th_start): the transactions root off L.
+// 0 (the default): xpp_txroot computes it on L after the execution, as
+// before. 1: xe_seal.tl's helper (xsl_start: a process forked once, at
+// the validator's startup, node/val_glue.tl node_start) computes it while
+// L executes: xe_exec_run posts the selection's (address, length) pairs
+// before the execution's first step (xpp_th_post: before TL_XE=3's hot
+// segment, x3_hot), and the seal takes the answer (xpp_th_take, xsl_hwait)
+// when the block's refs are still those posted, in their order (x3_order,
+// a struck or cut transaction change them: then L computes it, as when the
+// helper died, XSL_E_HELPER). The raw bytes must lie in mappings shared
+// before the fork: admission's pool slab and the big store (xin_src_on,
+// xe_in.tl xin_init), or the v0 feed's slabs, which xsv_init maps shared
+// under TL_XE_TXRH; neither, and the helper never starts. 2: as 1, and L
+// computes the root too: a difference exits 75 ("xe: TL_XE_TXRH=2: the
+// helper's transactions root differs"). The XP line then carries txrh=
+// (blocks whose root the helper answered, since the start), txrh_l= (with
+// the helper running, blocks L rooted itself) and txrh_w= (us the last
+// seal waited for the answer).
+enum XppTh {
+    Unread,
+    Off,
+    On,
+    Check,                           // on, and L's root compared
+}
+var xpp_th: XppTh;
+var xpp_th_q: u64;                   // this block's post (xsl_hpost's sequence number; 0: none)
+var xpp_th_n: u64;                   // its transactions
+var xpp_th_refs: [u8; XPP_REFB];     // and refs, as posted
+var xpp_thr: [u8; 32];               // the helper's root
+var xpp_l_thw: u64;                  // us the last seal waited for it
+var xpp_n_th: u64;                   // blocks the helper rooted
+var xpp_n_thl: u64;                  // blocks L rooted with the helper on
+var xpp_th_m1: [u8; 80] = "xe: TL_XE_TXRH=2: the helper's transactions root differs at block ";
+var xpp_th_m2: [u8; 80] = "xe: TL_XE_TXRH: the raw bytes are not shared: the root stays on L";
+
 // the last proposal's figures (the glue's XP line)
 var xpp_l_n: u64;
 var xpp_l_sel: u64;
@@ -935,6 +970,7 @@ fn xpp_fp(b: u64) -> u64 {
     xpp_l_sx3 = 0;
     xpp_l_sinv = 0;
     xpp_l_cut = 0;
+    xpp_th_post();                     // TL_XE_TXRH: the transactions root on xe_seal.tl's helper while L executes
     x3_hot(bufaddr(xpp_par), ts_ms);   // TL_XE=3: the hot segment on the kernel (xe_x3.tl)
     xpp_fp(x3_base());                 // the general segment's footprints (xe_fp.tl)
     let rounds = 0;
@@ -978,15 +1014,31 @@ fn xpp_fp(b: u64) -> u64 {
 
 // The transactions root of xpp_refs over their kept raw bytes into xpp_txr
 // (node/propose.tl pr_root's trie, built as xe/xe_seal.tl's ordered trie:
-// xsl_root, bottom-up with keccak256_many): 0, else ImpErr.UnavTrie.
+// xsl_root, bottom-up with keccak256_many): 0, else ImpErr.UnavTrie. With
+// TL_XE_TXRH the helper's answer to this block's post when it has one
+// (xpp_th_take); with TL_XE_TXRH=2 L's too, and the two compared.
 fn xpp_txroot() -> u64 {
     let n = xpp_n;
+    let q = xpp_th_q;
+    xpp_th_q = 0;
+    xpp_l_thw = 0;
     if n == 0 {
         mem_copy(bufaddr(xpp_txr), bufaddr(xpp_eroot), 32);
         return 0;
     }
     if n > PR_MAXTX {
         rt_fatal(70);
+        return 0;
+    }
+    let h = 0;
+    if q != 0 {
+        h = xpp_th_take(q, n);
+    }
+    if h == 0 && (xpp_th == XppTh.On || xpp_th == XppTh.Check) {
+        xpp_n_thl = wadd(xpp_n_thl, 1);
+    }
+    if h == 1 && xpp_th != XppTh.Check {
+        mem_copy(bufaddr(xpp_txr), bufaddr(xpp_thr), 32);
         return 0;
     }
     if xsl_ready == 0 {
@@ -1002,7 +1054,124 @@ fn xpp_txroot() -> u64 {
     if xsl_root(n, bufaddr(xpp_txr)) != 0 {
         return ImpErr.UnavTrie;
     }
+    if h == 1 && mem_eq(bufaddr(xpp_txr), bufaddr(xpp_thr), 32) == 0 {
+        xpp_th_say(bufaddr(xpp_th_m1), 80);
+        put_num(wadd(imp_p_number, 1));
+        put(10);
+        flush();
+        exit(75);
+    }
     return 0;
+}
+
+// The message at m (at most mn bytes, up to its first 0) on stdout.
+@span(m, mn) fn xpp_th_say(m: u64, mn: u64) -> u64 {
+    let i = 0;
+    while i < mn && load8(m + i) != 0 fuel 80 {
+        put(load8(m + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+// TL_XE_TXRH's helper, once (node/val_glue.tl node_start, after the forks
+// of xe's intake, xe_in.tl xin_start, so admission's pool slab and the big
+// store are mapped and shared; the v0 feed's slabs by then too, xsv_init):
+// xe_seal.tl's xsl_start forked without the node's large private mappings
+// (xe_x4.tl x4_fork_skip, as TL_XE=4's sealer) and moved off the pinned
+// leader's core (lib/layout.tl ly_child_of). 1 when it runs, else 0 (off,
+// the raw bytes not shared, or the fork failed): the root stays on L.
+fn xpp_th_start() -> u64 {
+    if xpp_th != XppTh.Unread {
+        return 0;
+    }
+    xpp_th = XppTh.Off;
+    let m = imp_env(bufaddr(xsv_k_th), 11, 0);
+    if m == 0 {
+        return 0;
+    }
+    let sh = xsv_rawsh;
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            sh = 1;
+        }
+    }
+    if sh == 0 {
+        xpp_th_say(bufaddr(xpp_th_m2), 80);
+        put(10);
+        flush();
+        return 0;
+    }
+    if xsl_ready == 0 {
+        xsl_init();
+    }
+    flush();
+    x4_fork_skip(1);
+    let e = xsl_start();
+    x4_fork_skip(0);
+    if e != 0 {
+        return 0;
+    }
+    ly_child_of(xsl_hpid);
+    xpp_th = XppTh.On;
+    if m >= 2 {
+        xpp_th = XppTh.Check;
+    }
+    return 1;
+}
+
+// The selection's (address, length) pairs posted to the helper (xe_exec_run,
+// before the execution's first step), so it hashes them while L executes;
+// the refs kept as posted (xpp_th_take compares them). Nothing when the
+// helper is off or gone, or the block is empty.
+fn xpp_th_post() -> u64 {
+    xpp_th_q = 0;
+    if xpp_th == XppTh.Unread || xpp_th == XppTh.Off || xsl_sh == 0 {
+        return 0;
+    }
+    let n = xpp_n;
+    if n == 0 || n > PR_MAXTX || n > XSL_MAXN {
+        return 0;
+    }
+    let k = 0;
+    while k < n fuel PR_MAXTX {
+        let r = xe_ld32(bufaddr(xpp_refs) + k * 4);
+        let len = xr_raw_len(xe_src_rec(r));
+        if len == 0 || len > XSL_VMAX {
+            // xsl_val would refuse it: xpp_txroot puts them again and
+            // refuses the block on L, as without the helper
+            return 0;
+        }
+        xsl_val(k, xe_src_raw(r, len), len);
+        k = k + 1;
+    }
+    mem_copy(bufaddr(xpp_th_refs), bufaddr(xpp_refs), wmul(n, 4));
+    xpp_th_n = n;
+    xpp_th_q = xsl_hpost(n);
+    return 0;
+}
+
+// At the seal, the helper's answer to post q into xpp_thr: 1 when the
+// block's n refs are those posted, in their order, and the helper rooted
+// them; else 0 (the refs changed after the post, the helper died or refused
+// them), and L roots them. An answer not waited for is left unread: the
+// next post waits for it first (xsl_hpost).
+fn xpp_th_take(q: u64, n: u64) -> u64 {
+    if n != xpp_th_n || n > PR_MAXTX {
+        return 0;
+    }
+    let nb = n * 4;
+    if mem_eq(mem_sl(bufaddr(xpp_refs), XPP_REFB, 0, nb), mem_sl(bufaddr(xpp_th_refs), XPP_REFB, 0, nb), nb) == 0 {
+        return 0;
+    }
+    let t0 = imp_now_us();
+    let e = xsl_hwait(q, bufaddr(xpp_thr));
+    xpp_l_thw = wsub(imp_now_us(), t0);
+    if e != 0 {
+        return 0;
+    }
+    xpp_n_th = wadd(xpp_n_th, 1);
+    return 1;
 }
 
 // node/import.tl's build, its receipts root: the open trie (store/
