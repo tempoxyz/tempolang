@@ -2714,13 +2714,16 @@ fn d3_xe_p2_reject() -> u64 {
 var d3e_p2rg: [u8; 16];
 
 // The committed ranges at or below the watermark released, oldest first.
-// The closed block's kids freed with its number (xe_st.tl xk_free; a kid
+// With the write front linked, the closed block's kids freed with its number (xe_st.tl xk_free; a kid
 // the range names twice is freed once): a later block that writes the key
 // interns it again (revived), so a kid is reclaimed only once no block above
 // the watermark names it. A refused free (an older number after a fork
 // switch, the free queue full) keeps the kid live.
 fn d3e_p2_free(o: XsOwn, off: Off, n: Len) -> u64 {
-    if n > xs_wcap {
+    // only with the write front linked: its every write interns its kid
+    // (xe_nst_d3.tl xn_wr_p2, xe_gw_d3.tl xg_kid), which revives a freed one;
+    // a driver that names kids across blocks without interning keeps them
+    if xn_wfront_on() != 1 || n > xs_wcap {
         return 0;
     }
     let i = 0;
@@ -2744,7 +2747,9 @@ fn d3e_p2_release() -> u64 {
     // since go back to the free stack; each one's tip cell is dropped, so a
     // kid reused for another key fills afresh (node/state_disk3_gw.tl)
     let f0 = xs_fsn;
-    xk_reclaim(o, w);
+    if xn_wfront_on() == 1 {
+        xk_reclaim(o, w);
+    }
     let fi = f0;
     while fi < xs_fsn && fi < xs_kcap fuel D3E_WMAX {
         d3g_drop(load64(xs_fse(fi)));
