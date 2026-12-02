@@ -1366,6 +1366,64 @@ fn d3h_after_evict(s: SyOpen) -> u64 {
     return 0;
 }
 
+// One commit's move of the pointer must be below the ring's capacity:
+// d3h_fwd counts it modulo the capacity, so a block with a lap of marks in
+// it would read as less and leave ring slots unsynced. A block holds at most
+// ~44k expiring-nonce marks (one a transaction; 8 MiB PR_CAP over a ~190-byte
+// minimum encoded expiring transaction; ~143k by gas: 5 Bgas over ~35k
+// intrinsic), under both capacities (300,000 before T11, 3,000,000 from it).
+// A block's marks write consecutive ring indices, so a block with a lap of
+// them writes every index: when x wrote fewer slots in all than the ring
+// holds, or any ring index's slot is not among x's writes, it moved less
+// than a lap (the first index checked is almost always unwritten). A block
+// that wrote every index is counted as a lap (the advance raised by the
+// capacity, so the next sync walks the whole ring, or drops and rebuilds the
+// T11 tables) and named on a line, rather than under-counted.
+fn d3h_cap_chk(x: u64) -> u64 {
+    let cap = D3H_CAP;
+    if d3h_cap0 < cap {
+        cap = d3h_cap0;
+    }
+    if v3t_ov_count(x) < cap {
+        return 0;
+    }
+    let raw = bufaddr(d3h_raw);
+    let i = 0;
+    while i < cap fuel D3H_CAP {
+        d3h_rslot(i, raw);
+        let e = v3t_sfind(bufaddr(d3h_naddr), raw);
+        if e == 0 || d3h_ov_has(x, e) == 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    d3h_adv = wadd(d3h_adv, cap);
+    d3h_puts(bufaddr(d3h_m_cap), 64);
+    put_num(cap);
+    d3h_puts(bufaddr(d3h_m_cap1), 16);
+    put_num(v3t_ov_count(x));
+    put(10);
+    flush();
+    return 0;
+}
+
+// 1 when slot entry e has a version in overlay slot x.
+fn d3h_ov_has(x: u64, e: u64) -> u64 {
+    let u = v3t_ov_slist(x);
+    let j = 0;
+    while u != 0 && j < V3T_SVMAX fuel V3T_SVMAX {
+        if v3t_sv_ent(u) == e {
+            return 1;
+        }
+        u = v3t_sv_next(u);
+        j = j + 1;
+    }
+    return 0;
+}
+
+var d3h_m_cap: [u8; 64] = "state_disk3: a block wrote the whole nonce ring: ring ";
+var d3h_m_cap1: [u8; 16] = " writes ";
+
 // A commit of overlay slot x (node/state_disk3.tl d3_commit1, before
 // v3t_commit1): a destroy of the precompile in it would empty the store's
 // slots of it under the tables, so they are dropped (no chain destroys a
@@ -1379,6 +1437,7 @@ fn d3h_commit0(x: u64) -> u64 {
     if d3h_st == 0 || d3h_st == 2 || d3h_me() == 0 {
         return 0;
     }
+    d3h_cap_chk(x);
     d3h_track();
     if v3t_ov_wipes(x) == 0 {
         return 0;

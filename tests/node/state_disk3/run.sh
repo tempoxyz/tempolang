@@ -1196,14 +1196,14 @@ done
 # the position among pending blocks and drops sealed ones; seed 1 again
 # with r3 restarted every few blocks (TL_D3_R3_XU=64, TL_D3X_SLOW=2: at
 # least one restart); seed 3 with a lap counted at the 5th pointer move
-# (TL_D3T_HLAP=5) and seed 1 over a ring of 64 with one at the 100th (the
+# (TL_D3T_HLAP=5) and seed 1 over a ring of 256 with one at the 100th (the
 # last phase, where pending blocks sit kept), so the tables are dropped and
 # rebuilt under the stager: each alike with full mode, every answer the
 # store's (TL_D3H_CHECK=1). Without the stager (v2's kept layers) the ring
-# of 64's lap at the 100th move is rebuilt with a kept layer popped, alike;
+# of 256's lap at the 100th move is rebuilt with a kept layer popped, alike;
 # canary TL_D3T_KPOPCAN=1, that pop skipped: caught (75).
 WA="1 1 400 0 0 0 64"
-"$W/sf" 600 1 0 16 "$W/d2.bin" $WA < "$W/g.lines" > "$W/fw.out" || bad "nonce ring of 64: full run exit $?"
+"$W/sf" 600 1 0 16 "$W/d2.bin" $WA < "$W/g.lines" > "$W/fw.out" || bad "nonce ring of 256: full run exit $?"
 kp_one() { # tag seed "driver arguments" full.out env...
   local t=$1 s=$2 a=$3 fo=$4; shift 4
   cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
@@ -1224,14 +1224,24 @@ kp_one "stager, r3 restarts" 1 "1 1 400" "$W/f1.out" TL_D3_STX=1 TL_D3_R3=1 TL_D
 xr=$(stx "$W/h.out" xrest || :)
 [ "${xr:-0}" -ge 1 ] && ok "nonce stager seed 1: $xr r3 restarts" || bad "nonce stager seed 1: no r3 restart (${xr:-none})"
 kp_one "stager, a lap at the 5th move" 3 "1 1 400" "$W/f3.out" TL_D3_STX=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3T_HLAP=5
-kp_one "stager, ring of 64, a lap at the 100th move" 1 "$WA" "$W/fw.out" TL_D3_STX=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3H_CAP0=64 TL_D3T_HLAP=100
-kp_one "ring of 64, a lap at the 100th move, kept layers popped" 1 "$WA" "$W/fw.out" TL_D3H_CAP0=64 TL_D3T_HLAP=100
+kp_one "stager, ring of 256, a lap at the 100th move" 1 "$WA" "$W/fw.out" TL_D3_STX=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3H_CAP0=256 TL_D3T_HLAP=100
+kp_one "ring of 256, a lap at the 100th move, kept layers popped" 1 "$WA" "$W/fw.out" TL_D3H_CAP0=256 TL_D3T_HLAP=100
 cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
 rh=0
 # shellcheck disable=SC2086
-TL_D3T_KPOPCAN=1 TL_D3H_CAP0=64 TL_D3T_HLAP=100 TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" 600 1 0 16 "$W/i.v2" $WA < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+TL_D3T_KPOPCAN=1 TL_D3H_CAP0=256 TL_D3T_HLAP=100 TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" 600 1 0 16 "$W/i.v2" $WA < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
 if [ "$rh" = 75 ] && grep -q '^state_disk3: a nonce rebuild over unfinalized v2 layers' "$W/h.out"; then ok "nonce rebuild canary (a needed pop of v2's kept layers skipped) caught: $(grep -m1 'unfinalized' "$W/h.out")"
 else bad "nonce rebuild canary (a needed pop skipped) not caught: exit $rh"; fi
+# A block that writes every index of the ring (a lap of marks in one
+# block) is counted as a lap rather than modulo the ring (d3h_cap_chk):
+# the same run over a ring of 64, whose end phase commits a block of 123
+# marks: the line, and alike with every answer the store's.
+cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rh=0
+# shellcheck disable=SC2086
+TL_D3H_CAP0=64 TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" 600 1 0 16 "$W/i.v2" $WA < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+if [ "$rh" = 0 ] && grep -q '^state_disk3: a block wrote the whole nonce ring' "$W/h.out"; then cmp_runs "nonce: a block over the whole ring of 64 counted a lap ($(grep -m1 'whole nonce ring' "$W/h.out" | sed 's/.*ring: //'))" "$W/fw.out" "$W/h.out"
+else bad "nonce: a block over the whole ring: exit $rh, $(grep -c 'whole nonce ring' "$W/h.out" || :) lines"; fi
 # the feeder's canary (TL_D3H_FEED=9: every 7th ring index's hashed key off
 # by a bit): the check mode stops at it (75)
 cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
