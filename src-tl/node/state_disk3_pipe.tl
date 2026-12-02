@@ -105,7 +105,7 @@ fn d3p_open() -> u64 {
         d3p_on = D3pPipe.On;
     }
     if d3_env_num(bufaddr(d3p_kpv), 15, 0, 0) >= 1 {
-        d3p_on = 1;
+        d3p_on = D3pPipe.On;
     }
     // the test builds' canary knob (tests/d3_canary.tl; a no-op here)
     d3t_p_env();
