@@ -1,5 +1,5 @@
 // state_disk3_ndb.tl: the Nonce precompile's storage in its own database
-// under STATE_FILES=disk3 (TL_D3_NDB=1, default 0; docs/engine/ndb.md),
+// under STATE_FILES=disk3 (TL_D3_NDB, default 1 under TL_D3_STX=1; docs/engine/ndb.md),
 // prefix d3n_: store/ndb.tl's table, store/ndb_log.tl's WAL and checkpoint,
 // src-tl/tests/ndb_root.tl's root worker, r3's external owner (store/r3.tl
 // r3_config_xown mode 2) and v2's external storage root (store/v2.tl
@@ -112,12 +112,28 @@ fn d3n_say(m: u64, n: u64, v: u64) -> u64 {
     return 0;
 }
 
-// sb_store_load's first step: TL_D3_NDB read, the owner armed in v2 (its
-// open then takes the superblock's flag) and the table mapped (before any
-// fork).
+// TL_D3_NDB's default: 1 where NDB runs, under the stager (TL_D3_STX=1)
+// with r3 and its workers (TL_D3_R3 and TL_D3_R3_W not 0); else 0, so a
+// store without them opens as before. TL_D3_NDB=0 keeps it off.
+fn d3n_dflt() -> u64 {
+    if d3_env_num(bufaddr(d3x_key), 10, 0, 0) != 1 {
+        return 0;
+    }
+    if d3_env_num(bufaddr(d3s_k_on), 9, 1, 0) != 1 {
+        return 0;
+    }
+    if d3_env_num(bufaddr(d3s_k_w), 11, 1, 0) == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// sb_store_load's first step: TL_D3_NDB read (default d3n_dflt), the owner
+// armed in v2 (its open then takes the superblock's flag) and the table
+// mapped (before any fork).
 fn d3n_env() -> u64 {
     d3n_mode = D3Ndb.Off;
-    if d3_env_num(bufaddr(d3n_k), 10, 0, 0) != 1 {
+    if d3_env_num(bufaddr(d3n_k), 10, d3n_dflt(), 0) != 1 {
         return 0;
     }
     d3n_mode = D3Ndb.On;

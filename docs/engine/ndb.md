@@ -1,6 +1,6 @@
 # NDB: the Nonce precompile's storage in its own database (TL_D3_NDB)
 
-*Status: design, building behind TL_D3_NDB (default 0). Requires TL_D3_R3=1 and TL_D3_STX=1 (refused otherwise).*
+*Status: on by default under the stager: TL_D3_NDB defaults to 1 with TL_D3_STX=1, r3 on and its workers (TL_D3_R3_W not 0), and to 0 otherwise; TL_D3_NDB=0 turns it off. An explicit TL_D3_NDB=1 without r3 and the stager is refused. The first NDB open of an ordinary datadir copies the precompile's slots out of v2 and sets the superblock's flag, after which the datadir opens only with NDB on.*
 
 The Nonce precompile (0x4e4f4e4345 00..) holds the expiring-nonce ring (3,000,000 slots from T11, 300,000
 before), its pointer, the seen set (seen[h] for every h in the ring) and the 2D nonces (slot 0's mapping). Under

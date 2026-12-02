@@ -1033,8 +1033,9 @@ nrun_runs() {
 # read-ahead TL_D3_R3_PF=1, alone and in a bench arm's knobs) alike too;
 # then killed at 300 and 900 ms and reopened at a commit; the canary
 # TL_NDB_CAN=1 (a checkpoint that names its block plus one) refused at the
-# reopen ("ndb refused at open"); and an NDB datadir opened with
-# TL_D3_NDB=0 refused.
+# reopen ("ndb refused at open"); an NDB datadir opened with
+# TL_D3_NDB=0 refused; and the default (TL_D3_NDB unset): on under the
+# stager, off without it.
 # NDB_ONLY=1: only these.
 ndb_runs() {
   cp "$W/d1.bin" "$W/d3.bin"
@@ -1116,9 +1117,27 @@ ndb_runs() {
   # shellcheck disable=SC2086
   env $X TL_D3_MERGE_K=1 "$W/s3" "$STEPS" 2 0 16 "$W/n.v2" 1 < "$W/g.lines" > /dev/null 2>&1 || :
   rk=0
-  TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 "$W/s3" "$STEPS" 99 0 16 "$W/n.v2" 1 < "$W/g.lines" > "$W/k.out" 2>&1 || rk=$?
+  TL_D3_NDB=0 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 "$W/s3" "$STEPS" 99 0 16 "$W/n.v2" 1 < "$W/g.lines" > "$W/k.out" 2>&1 || rk=$?
   if [ "$rk" != 0 ]; then ok "ndb: an NDB datadir opened with TL_D3_NDB=0 is refused (exit $rk)"
   else bad "ndb: an NDB datadir opened with TL_D3_NDB=0"; fi
+  # TL_D3_NDB's default: off without the stager (TL_D3_STX unset), so the
+  # NDB datadir is refused there too; on under it (TL_D3_NDB unset), where
+  # the same datadir reopens
+  rk=0
+  TL_D3_R3=1 TL_D3_R3_W=2 "$W/s3" "$STEPS" 99 0 16 "$W/n.v2" 1 < "$W/g.lines" > "$W/k.out" 2>&1 || rk=$?
+  if [ "$rk" != 0 ] && ! grep -q '^state_disk3: ndb on' "$W/k.out"; then ok "ndb: off by default without the stager, the NDB datadir refused (exit $rk)"
+  else bad "ndb: an NDB datadir opened without the stager: exit $rk"; fi
+  rk=0
+  TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 "$W/s3" "$STEPS" 99 0 16 "$W/n.v2" 1 < "$W/g.lines" > "$W/k.out" 2>&1 || rk=$?
+  if [ "$rk" = 0 ] && grep -q '^state_disk3: ndb on' "$W/k.out"; then ok "ndb: on by default under the stager, the NDB datadir reopens"
+  else bad "ndb: default under the stager: exit $rk: $(grep -m1 'state_disk3' "$W/k.out")"; fi
+  # a fresh datadir under the stager with TL_D3_NDB unset: NDB on, as full mode
+  "$W/sf" "$NS" 2 0 16 "$W/d3.bin" 1 1 400 < "$W/g.lines" > "$W/f.out" || bad "ndb default: full run exit $?"
+  cp --sparse=always "$W/hp.v2" "$W/n.v2"; rm -f "$W/n.v2.wal" "$W/n.v2.ndbw" "$W/n.v2.ndbc0" "$W/n.v2.ndbc1"
+  rh=0
+  TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_V3_RT_MIB=1 TL_D3_MERGE_K=1 "$W/s3" "$NS" 2 0 16 "$W/n.v2" 1 1 400 < "$W/g.lines" > "$W/n.out" 2>&1 || rh=$?
+  if [ "$rh" = 0 ]; then cmp_runs "ndb seed 2 by default under the stager" "$W/f.out" "$W/n.out"; else bad "ndb default: exit $rh: $(grep -m1 'state_disk3' "$W/n.out")"; fi
+  if grep -q '^state_disk3: ndb on' "$W/n.out"; then ok "ndb seed 2 by default under the stager: NDB on"; else bad "ndb seed 2 by default under the stager: no ndb line"; fi
 }
 if [ -n "${NDB_ONLY:-}" ]; then
   NS=$((STEPS * 10))
