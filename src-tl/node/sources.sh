@@ -176,9 +176,9 @@ if [ "${STATE_FILES:-}" = disk2 ]; then echo "sources.sh: STATE_FILES=disk2 is r
 # node/state_full.tl; store/mpt_mem.tl (without store/mpt_mem_fork.tl:
 # node/state_disk3.tl has its own mm_fork_idle) only for the NDB root
 # worker (store/ndb_root.tl, docs/engine/ndb.md), whose forked process
-# holds the Nonce precompile's storage trie in it, and its base seam
-# (store/ndb_base_none.tl until the NDB table gives one; nothing calls
-# them yet). Its files link only into disk3
+# holds the Nonce precompile's storage trie in it (TL_D3_NDB: its base
+# and seams are node/state_disk3_ndb.tl's, with store/ndb.tl and
+# store/ndb_log.tl). Its files link only into disk3
 # builds: with them the cold-read prefetch (store/uring.tl and
 # v2_file_batch.tl's batched page reads, store/v3_pf.tl, the key derivation
 # node/state_disk3_pf.tl and the backend side node/state_disk3_pfb.tl; the
