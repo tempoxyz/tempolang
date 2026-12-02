@@ -4,6 +4,7 @@ import Tl0.Gen
 import Tl0.Diff
 import Tl0.Mutate
 import Tl0.Coverage
+import Tl0.Focus
 
 open Tl0
 
@@ -11,9 +12,9 @@ def usage : String :=
   "usage: tl0lean run FILE            evaluate a core tl0 program; print its outcome\n" ++
   "       tl0lean ast FILE            print its Lean AST (Tl0.Program)\n" ++
   "       tl0lean gen SEED            print the generated program for SEED\n" ++
-  "       tl0lean coverage N SEED [--calldepth]  report emitted source forms\n" ++
+  "       tl0lean coverage N SEED [--calldepth] [--focused=N]  report emitted source forms\n" ++
   "       tl0lean mutant CORPUS.tl SEED  print the mutant harness for SEED\n" ++
-  "       tl0lean fuzz TL0C N SEED OUT [--calldepth] [--min=CHECKS] [CORPUS.tl ...]\n" ++
+  "       tl0lean fuzz TL0C N SEED OUT [--calldepth] [--min=CHECKS] [--focused=N] [--regression=FILE] [CORPUS.tl ...]\n" ++
   "                                   N programs from SEED (grammar), then mutants of\n" ++
   "                                   CORPUS functions; divergences minimised into OUT\n"
 
@@ -49,7 +50,7 @@ def countOf (xs : List (String × Nat)) (k : String) : Nat := (xs.lookup k).getD
 def firstLine (s : String) : String := ((s.splitOn "\n").headD "").take 120 |>.toString
 
 def record (cfg : Diff.Cfg) (out : String) (st : Stats) (label : String) (p : Program)
-    (v : Diff.Verdict) (budget : Nat := 3000) : IO Stats := do
+    (v : Diff.Verdict) (budget : Nat := 3000) (offset : Nat := 0) : IO Stats := do
   let st := { st with total := st.total + 1 }
   match v with
   | .agree k b => return { st with agree := st.agree + 1, kinds := bump st.kinds k, bytes := st.bytes + b }
@@ -63,7 +64,7 @@ def record (cfg : Diff.Cfg) (out : String) (st : Stats) (label : String) (p : Pr
       let small ← Diff.minimise cfg p key budget
       let (v2, src2) ← Diff.check cfg small
       let d2 := match v2 with | .diverge _ d => d | _ => "(no longer diverges)"
-      let idx := st.diverge
+      let idx := offset + st.diverge
       let hdr := s!"// divergence {idx}: {key}\n// from {label}\n" ++
         String.join ((d2.splitOn "\n").map (s!"// " ++ · ++ "\n"))
       IO.FS.writeFile s!"{out}/div{idx}.tl" (hdr ++ src2)
@@ -80,11 +81,15 @@ def summary (st : Stats) : String :=
   String.join (st.rejects.map fun (k, n) => s!"  rejected {n}: {k}\n") ++
   String.join (st.ubs.map fun (k, n) => s!"  ub {n}: {k}\n")
 
+def natFlag (args : List String) (flag : String) (fallback : Nat) : Nat :=
+  ((args.find? (·.startsWith flag)).bind fun a => (a.drop flag.length).toString.toNat?).getD fallback
+
 def fuzz (tl0c : String) (count seed : Nat) (out : String) (args : List String) : IO UInt32 := do
   let cd := args.contains "--calldepth"
   -- --min=N: at most N checks to minimise each divergence (default 3000)
-  let budget := ((args.find? (·.startsWith "--min=")).bind fun a => (a.drop 6).toString.toNat?).getD 3000
-  let corpus := args.filter fun a => a != "--calldepth" && !a.startsWith "--min="
+  let budget := natFlag args "--min=" 3000
+  let focused := natFlag args "--focused=" 0
+  let corpus := args.filter (!·.startsWith "--")
   IO.FS.createDirAll out
   let dir := s!"{out}/work"
   IO.FS.createDirAll dir
@@ -92,6 +97,12 @@ def fuzz (tl0c : String) (count seed : Nat) (out : String) (args : List String) 
   IO.println s!"arena base (ASLR off): {base}"
   (← IO.getStdout).flush
   let cfg : Diff.Cfg := { tl0c, dir, arenaBase := base }
+  for flag in args.filter (·.startsWith "--regression=") do
+    let file := (flag.drop "--regression=".length).toString
+    let v ← Diff.checkSource cfg (← IO.FS.readFile file)
+    match v with
+    | .agree k b => IO.println s!"regression {file}: agree ({k}, {b} bytes)"
+    | _ => IO.eprintln s!"regression {file}: {repr v}"; return 1
   let mut st : Stats := {}
   for i in [0:count] do
     let s := seed + i
@@ -102,9 +113,17 @@ def fuzz (tl0c : String) (count seed : Nat) (out : String) (args : List String) 
       IO.println s!"[{i + 1}] {firstLine (summary st)}"
       (← IO.getStdout).flush
   let gram := st
+  let mut fst : Stats := {}
+  for i in [0:focused] do
+    let p := Focus.program (seed + i)
+    let (v, _) ← Diff.check cfg p
+    fst ← record cfg out fst s!"focused seed {seed + i}" p v budget gram.diverge
   -- mutants of real functions
   let mut mst : Stats := {}
-  for path in corpus do
+  for entry in corpus do
+    let (path, target) := match entry.splitOn "#" with
+      | [p, t] => (p, some t)
+      | _ => (entry, none)
     -- a+b+c: the files concatenated, as one program (later files may call earlier ones)
     let mut src := ""
     for f in path.splitOn "+" do src := src ++ (← IO.FS.readFile f) ++ "
@@ -113,6 +132,11 @@ def fuzz (tl0c : String) (count seed : Nat) (out : String) (args : List String) 
     match Mutate.corpus src with
     | .error e => IO.println s!"corpus {path}: {e}"
     | .ok c =>
+      let c := match target with
+        | some t => { c with targets := c.targets.filter (· == t) }
+        | none => c
+      if target.isSome && c.targets.isEmpty then
+        IO.eprintln s!"corpus {entry}: no callable target"; return 1
       IO.println s!"corpus {path}: {c.fns.length} core functions, {c.targets.length} targets"
       (← IO.getStdout).flush
       if c.targets.isEmpty then continue
@@ -121,11 +145,14 @@ def fuzz (tl0c : String) (count seed : Nat) (out : String) (args : List String) 
         let s := seed + 1000000 + i
         let p := Mutate.mutant c s.toUInt64
         let (v, _) ← Diff.check cfg p
-        mst ← record cfg out mst s!"{path} mutant seed {s}" p v budget
+        mst ← record cfg out mst s!"{path} mutant seed {s}" p v budget (gram.diverge + fst.diverge)
   IO.println s!"grammar: {summary gram}"
   (← IO.getStdout).flush
+  if focused > 0 then IO.println s!"focused: {summary fst}"
   IO.println s!"mutants: {summary mst}"
-  return if gram.diverge + mst.diverge == 0 then 0 else 1
+  -- Generated grammar and focused cases must reach both sides. Mutants may
+  -- lose a declaration or make a raw access outside the corpus objects.
+  return if gram.diverge + fst.diverge + mst.diverge == 0 && gram.agree == gram.total && fst.agree == fst.total then 0 else 1
 
 def coverage (count seed : Nat) (args : List String) : IO UInt32 := do
   let mut seen : List String := []
@@ -133,8 +160,11 @@ def coverage (count seed : Nat) (args : List String) : IO UInt32 := do
     let p := Gen.program (seed + i).toUInt64 (args.contains "--calldepth")
     for f in Coverage.sourceForms p do
       unless seen.contains f do seen := f :: seen
+  for i in [0:natFlag args "--focused=" 0] do
+    for f in Coverage.sourceForms (Focus.program (seed + i)) do
+      unless seen.contains f do seen := f :: seen
   let missing := Coverage.forms.filter (!seen.contains ·)
-  IO.println s!"grammar forms {Coverage.forms.length - missing.length}/{Coverage.forms.length}"
+  IO.println s!"source forms {Coverage.forms.length - missing.length}/{Coverage.forms.length}"
   IO.println s!"missing: {", ".intercalate missing}"
   return 0
 

@@ -275,7 +275,7 @@ partial def stmt : P Stmt := do
   if ← eatKw "continue" then wantP ";"; return .cont
   if ← eatKw "match" then
     -- enum.tl's rewrite: a hidden let, then the if/else chain (Surface.matchStmt)
-    let m := s!"__m{(← get).pos}"
+    let m := s!"$match{(← get).pos}"
     let scrut ← expr 1
     wantP "{"
     let mut arms : Array (List Expr × List Stmt) := #[]

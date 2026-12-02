@@ -15,7 +15,7 @@ namespace Tl0.Diff
 structure Native where
   /-- tl0c's message when it rejected the program -/
   rejected : Option String := none
-  /-- exit status (0-255), 1000 + signal (1004 a trap's SIGILL), 124 on timeout -/
+  /-- exit status (0-255), 1000 + signal (1004 a trap's SIGILL), 2000 on timeout -/
   status : Nat := 0
   stdout : List (BitVec 8) := []
 
@@ -44,7 +44,7 @@ def runNative1 (tl0c dir src : String) : IO (Native × Bool) := do
   let r ← sh ("chmod +x \"$1/p.elf\"; python3 -I -c 'import subprocess, sys\n" ++
     "try:\n r = subprocess.run([\"setarch\", \"x86_64\", \"-R\", sys.argv[1]], stdout=open(sys.argv[2], \"wb\"), " ++
     "stderr=subprocess.DEVNULL, timeout=20).returncode\n" ++
-    "except subprocess.TimeoutExpired:\n r = 124\n" ++
+    "except subprocess.TimeoutExpired:\n r = 2000\n" ++
     "print(r if r >= 0 else 1000 - r)' \"$1/p.elf\" \"$1/p.out\"") #[dir]
   -- no status printed: the wrapper never ran the program (or setarch could not exec it)
   match r.stdout.trimAscii.toString.toNat? with
@@ -92,7 +92,7 @@ def classify (o : Outcome) (n : Native) : Verdict :=
     | h =>
       let want := match h with | .exit c => c.toNat % 256 | _ => 1004
       let so := o.stdout
-      let nk := if n.status == 1004 then "SIGILL" else if n.status == 124 then "timeout"
+      let nk := if n.status == 1004 then "SIGILL" else if n.status == 2000 then "timeout"
         else if n.status > 1000 then s!"signal {n.status - 1000}" else "exit"
       if want == n.status && so == n.stdout then .agree (Halt.kind h) so.length
       else
@@ -107,16 +107,19 @@ structure Cfg where
   arenaBase : Nat
   gas : Nat := 50000000
 
-def check (cfg : Cfg) (p : Program) : IO (Verdict × String) := do
-  let src := Print.program p
-  -- the semantics runs what Parse reads back from the very text tl0c gets
+/-- Compare the exact text: reprinting would erase source-level regression cases. -/
+def checkSource (cfg : Cfg) (src : String) : IO Verdict := do
   match Parse.program src with
-  | .error e => return (.ub s!"parse: {e}", src)
+  | .error e => return .ub s!"parse: {e}"
   | .ok p' =>
     let E := Env.ofProgram p' cfg.arenaBase
     let o := runWith E cfg.gas E.initState
     let n ← runNative cfg.tl0c cfg.dir src
-    return (classify o n, src)
+    return classify o n
+
+def check (cfg : Cfg) (p : Program) : IO (Verdict × String) := do
+  let src := Print.program p
+  return (← checkSource cfg src, src)
 
 /-! Shrinking -/
 

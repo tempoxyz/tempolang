@@ -199,6 +199,9 @@ def mutateFn (f : Fn) : GenM Fn := do
   let (b, _) ← (f.body.mapM (mstmt t mutateNode)).run 0
   return { f with body := b }
 
+/-- Eight words cover both halves of the 64-byte copy block in xo_ntcpy. -/
+def observedWords : Nat := 8
+
 /-- A harness around a mutant of one target. -/
 def mutant (c : Corpus) (seed : UInt64) : Program := Id.run do
   let gen : GenM Program := do
@@ -218,7 +221,7 @@ def mutant (c : Corpus) (seed : UInt64) : Program := Id.run do
       if ptrs.getD k false then
         let p := s!"p{k}"
         body := body.push (.decl p (.intr .arenaAlloc [.num 1024]))
-        for j in [0:4] do
+        for j in [0:observedWords] do
           let v ← if ← chance 30 then pick edges else do pure (← next).toNat
           body := body.push (.expr (.intr .store64 [.bin .add (.var p) (.num (BitVec.ofNat 64 (8 * j))),
             .num (BitVec.ofNat 64 v)]))
@@ -228,9 +231,13 @@ def mutant (c : Corpus) (seed : UInt64) : Program := Id.run do
         let v ← if ← chance 50 then below 40 else pick edges
         args := args.push (.num (BitVec.ofNat 64 v))
     body := body.push (.decl "r" (.call tname args.toList))
+    -- Complete a streaming store before examining the buffer from the harness.
+    if fns.any (fun f => f.body.any (stmtHas fun e => match e with
+        | .intr .store64nt _ => true | _ => false)) then
+      body := body.push (.expr (.intr .mfence []))
     body := body.push (putCall (.var "r"))
     for p in words do
-      for j in [0:4] do
+      for j in [0:observedWords] do
         body := body.push (putCall (.intr .load64 [.bin .add (.var p) (.num (BitVec.ofNat 64 (8 * j)))]))
     body := body.push (.ret (some (.num 0)))
     -- globals that hold arena addresses are not written out
