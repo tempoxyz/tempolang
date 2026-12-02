@@ -294,7 +294,7 @@ known. The next run keeps the .err files.
 
 ### E2 profile: queue depth, the validator's read stalls and where they come from
 
-Box FRA m4-metal-large (pyramid-prd-e2-e71a), the same code (b9b65d3) and
+A second FRA m4-metal-large box, the same code (b9b65d3) and
 dataset as above; this box's DISK_CEIL: riops=2,195,419, wiops=1,331,687,
 rmbs=11,515, wmbs=8,069. Two runs, N=1 each, **UNVERIFIED**: e2A1
 (LOAD_DROP=1, cold and warm, no perf) and e2P1 (LOAD_DROP=1, cold, with
