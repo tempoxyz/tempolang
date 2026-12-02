@@ -61,3 +61,7 @@ Rules tried: single view >256 (fired on tip20 startup burst), 8 in a row >256 (f
 ## TL_V2LU_KEEP (Dec 2 07:19 PST, box xeluk-e0f3), N=3
 - KEEP=0 18,531/18,697/18,635; KEEP=1 18,648/18,460/18,649. Advances 683-1,031 ms against 614-1,014 ms. Only the second post-adoption advance goes (430 → 55 ms). VSCAN=1 14,628, with no advances.
 - The bulk of the advance cost is elsewhere (v2_rd_load index reload?). Asked W1 for v2lu counters on the stx line.
+
+## Post-adoption advance profile (Dec 2 07:36 PST, box xeadv-ee5c)
+- sd2r_advance 11.8% of L (KEEP=0), 9.9% (KEEP=1); v2lu_add → v2lu_before → v2l_scmp is ~80% of it. Memcpy is negligible.
+- ~15-20 ms per layer appended (40-64 layers an advance). The fix is W1's (a): the stager publishes its union.
