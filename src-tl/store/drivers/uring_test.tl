@@ -49,9 +49,11 @@ var ut_lbls: [u8; 512] = "uring items= batches= mismatches= short= ring= why= er
     return syscall6(2, bufaddr(ut_path), 0, 0, 0, 0, 0);
 }
 
-@halts("unreviewed") fn ut_fsize(fd: u64) -> u64 {
+const UT_BAD = 0xffffffffffffffff;
+
+fn ut_fsize(fd: u64) -> u64 {
     if syscall6(5, fd, bufaddr(ut_st), 0, 0, 0, 0) != 0 {
-        exit(66);
+        return UT_BAD;
     }
     return load64(bufaddr(ut_st) + 48);
 }
@@ -74,7 +76,7 @@ var ut_lbls: [u8; 512] = "uring items= batches= mismatches= short= ring= why= er
 
 @trusted("argv(i) into its own 4096-byte ut_path, at most 4095 bytes, then a NUL") fn ut_path_arg(i: u64) -> u64 {
     if i >= argc() {
-        exit(64);
+        return 64;
     }
     let n = argv(i, ut_path, 0, 4095);
     ut_path[n] = 0;
@@ -91,14 +93,14 @@ fn ut_num(i: u64, dflt: u64) -> u64 {
     }
     let n = ut_argv(i);
     if n > 32 {
-        exit(64);
+        return UT_BAD;
     }
     let v = 0;
     let j = 0;
     while j < n && j < 32 fuel 33 {
         let c = ut_arg[j];
         if c < '0' || c > '9' || v > 100000000000000000 {
-            exit(64);
+            return UT_BAD;
         }
         v = v * 10 + (c - '0');
         j = j + 1;
@@ -146,39 +148,38 @@ fn ut_kv(k: u64, v: u64) -> u64 {
     return 0;
 }
 
-@span(return, UT_BYTES) fn ut_ap() -> u64 {
+@once fn ut_alloc_all() -> u64 {
     if ut_a == 0 {
-        exit(70);
+        ut_a = arena_alloc(UT_BYTES);
+        ut_b = arena_alloc(UT_BYTES);
+        ut_offs = arena_alloc(UT_NBW);
+        ut_bufs = arena_alloc(UT_NBW);
     }
+    return 0;
+}
+
+@span(return, UT_BYTES) fn ut_ap() -> u64 {
+    ut_alloc_all();
     return ut_a;
 }
 
 @span(return, UT_BYTES) fn ut_bp() -> u64 {
-    if ut_b == 0 {
-        exit(70);
-    }
+    ut_alloc_all();
     return ut_b;
 }
 
 @span(return, UT_NBW) fn ut_op() -> u64 {
-    if ut_offs == 0 {
-        exit(70);
-    }
+    ut_alloc_all();
     return ut_offs;
 }
 
 @span(return, UT_NBW) fn ut_bfp() -> u64 {
-    if ut_bufs == 0 {
-        exit(70);
-    }
+    ut_alloc_all();
     return ut_bufs;
 }
 
 fn ut_setup() -> u64 {
-    ut_a = ut_alloc(UT_BYTES);
-    ut_b = ut_alloc(UT_BYTES);
-    ut_offs = ut_alloc(UT_NBW);
-    ut_bufs = ut_alloc(UT_NBW);
+    ut_alloc_all();
     let a = ut_ap();
     let bf = ut_bfp();
     let i = 0;
@@ -276,11 +277,15 @@ fn ut_stats() -> u64 {
     return 0;
 }
 
+const UT_ERR_ARG = 0xfffffffffffffffe;
+
 fn ut_openf(i: u64) -> u64 {
-    ut_path_arg(i);
+    if ut_path_arg(i) != 0 {
+        return UT_ERR_ARG;
+    }
     let fd = ut_open();
     if slt(fd, 0) == 1 {
-        exit(66);
+        return UT_BAD;
     }
     return fd;
 }
@@ -288,8 +293,8 @@ fn ut_openf(i: u64) -> u64 {
 // Random batches against pread.
 fn ut_eq(fd: u64, items: u64, qd: u64) -> u64 {
     let size = ut_fsize(fd);
-    if size < 8192 {
-        exit(66);
+    if size == UT_BAD || size < 8192 {
+        return 66;
     }
     ur_set_qd(qd);
     let o = ut_op();
@@ -333,8 +338,8 @@ fn ut_eq(fd: u64, items: u64, qd: u64) -> u64 {
 // Items across and past the end of the file.
 fn ut_eof(fd: u64, qd: u64) -> u64 {
     let size = ut_fsize(fd);
-    if size < 8192 {
-        exit(66);
+    if size == UT_BAD || size < 8192 {
+        return 66;
     }
     ur_set_qd(qd);
     let o = ut_op();
@@ -382,8 +387,8 @@ fn ut_fork(fd: u64, items: u64, qd: u64) -> u64 {
     let o = ut_op();
     let bf = ut_bfp();
     let size = ut_fsize(fd);
-    if size < 8192 {
-        exit(66);
+    if size == UT_BAD || size < 8192 {
+        return 66;
     }
     store64(o, 0);
     store64(o + 8, 4096);
@@ -394,7 +399,7 @@ fn ut_fork(fd: u64, items: u64, qd: u64) -> u64 {
         exit(rc);
     }
     if slt(pid, 0) == 1 {
-        exit(71);
+        return 71;
     }
     syscall6(61, pid, bufaddr(ut_status), 0, 0, 0, 0);
     let st = load64(bufaddr(ut_status)) & 65535;
@@ -412,9 +417,12 @@ fn ut_fork(fd: u64, items: u64, qd: u64) -> u64 {
 // Random aligned page reads per second.
 fn ut_bench(fd: u64, items: u64, qd: u64, mode: u64) -> u64 {
     let size = ut_fsize(fd);
+    if size == UT_BAD {
+        return 66;
+    }
     let pages = size / 4096;
     if pages < 2 {
-        exit(66);
+        return 66;
     }
     ur_set_qd(qd);
     ur_set_min_batch(1);
@@ -466,41 +474,76 @@ fn ut_bench(fd: u64, items: u64, qd: u64, mode: u64) -> u64 {
 
 fn main() -> u64 {
     let mode = ut_num(1, 0);
+    if mode == UT_BAD {
+        return 64;
+    }
     ut_setup();
     if mode == 1 {
         let fd = ut_openf(2);
-        ut_rng = ut_num(4, 1);
+        if fd == UT_ERR_ARG { return 64; }
+        if fd == UT_BAD { return 66; }
+        let r = ut_num(4, 1);
+        if r == UT_BAD { return 64; }
+        ut_rng = r;
         ur_fault_rng = wadd(ut_rng, 7);
         let fp = ut_num(6, 0);
         let fe = ut_num(7, 0);
-        if fp > 100 || fe > 100 {
-            exit(64);
+        if fp == UT_BAD || fe == UT_BAD || fp > 100 || fe > 100 {
+            return 64;
         }
         ur_fault_pct = fp;
         ur_fault_enter = fe;
-        ur_fault_setup = ut_num(8, 0);
-        return ut_eq(fd, ut_num(3, 10000), ut_num(5, 64));
+        let fs = ut_num(8, 0);
+        let it = ut_num(3, 10000);
+        let qd = ut_num(5, 64);
+        if fs == UT_BAD || it == UT_BAD || qd == UT_BAD {
+            return 64;
+        }
+        ur_fault_setup = fs;
+        return ut_eq(fd, it, qd);
     }
     if mode == 2 {
         let fd = ut_openf(2);
-        ut_rng = ut_num(3, 1);
-        return ut_eof(fd, ut_num(4, 64));
+        if fd == UT_ERR_ARG { return 64; }
+        if fd == UT_BAD { return 66; }
+        let r = ut_num(3, 1);
+        let qd = ut_num(4, 64);
+        if r == UT_BAD || qd == UT_BAD { return 64; }
+        ut_rng = r;
+        return ut_eof(fd, qd);
     }
     if mode == 3 {
         let fd = ut_openf(2);
-        ut_rng = ut_num(4, 1);
-        return ut_fork(fd, ut_num(3, 10000), ut_num(5, 64));
+        if fd == UT_ERR_ARG { return 64; }
+        if fd == UT_BAD { return 66; }
+        let r = ut_num(4, 1);
+        let it = ut_num(3, 10000);
+        let qd = ut_num(5, 64);
+        if r == UT_BAD || it == UT_BAD || qd == UT_BAD { return 64; }
+        ut_rng = r;
+        return ut_fork(fd, it, qd);
     }
     if mode == 4 {
         let fd = ut_openf(2);
-        ut_rng = ut_num(6, 1);
-        if ut_num(7, 0) == 1 && ut_fadv_random(fd) != 0 {
-            exit(66);
+        if fd == UT_ERR_ARG { return 64; }
+        if fd == UT_BAD { return 66; }
+        let r = ut_num(6, 1);
+        let adv = ut_num(7, 0);
+        if r == UT_BAD || adv == UT_BAD { return 64; }
+        ut_rng = r;
+        if adv == 1 && ut_fadv_random(fd) != 0 {
+            return 66;
         }
-        return ut_bench(fd, ut_num(3, 100000), ut_num(4, 64), ut_num(5, 1));
+        let it = ut_num(3, 100000);
+        let qd = ut_num(4, 64);
+        let bm = ut_num(5, 1);
+        if it == UT_BAD || qd == UT_BAD || bm == UT_BAD { return 64; }
+        return ut_bench(fd, it, qd, bm);
     }
     if mode == 6 {
         let fd = ut_openf(2);
+        if fd == UT_ERR_ARG { return 64; }
+        if fd == UT_BAD { return 66; }
         let rc = ut_dontneed(fd);
         ut_kv(0, 0);
         ut_kv(24, rc);
@@ -515,6 +558,5 @@ fn main() -> u64 {
         flush();
         return 0;
     }
-    exit(64);
-    return 0;
+    return 64;
 }

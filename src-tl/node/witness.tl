@@ -19,14 +19,14 @@
 
 @deterministic;
 
-const WT_MAXN = 4194304;      // nodes per block
-const WT_DATA = 268435456;    // per-block bytes (paths, values, child arrays)
-const WT_TCAP = 4194304;      // witness table slots (power of two)
-const WT_TMASK = 4194303;
-const WT_THALF = 2097152;     // the table stays at most half full
-const WT_TDATA = 1073741824;  // witness node bytes, kept across blocks
-const WT_TDMAX = 1073741784;  // WT_TDATA - 40: a node's hash, bytes and padding fit below it
-const WT_SCR = 16777216;      // encoding scratch
+const WT_MAXN = 4194304 - TL_WASM_TF * (4194304 - 16384);      // nodes per block
+const WT_DATA = 268435456 - TL_WASM_TF * (268435456 - 2097152);    // per-block bytes (paths, values, child arrays)
+const WT_TCAP = 4194304 - TL_WASM_TF * (4194304 - 16384);      // witness table slots (power of two)
+const WT_TMASK = 4194303 - TL_WASM_TF * (4194303 - 16383);
+const WT_THALF = 2097152 - TL_WASM_TF * (2097152 - 8192);     // the table stays at most half full
+const WT_TDATA = 1073741824 - TL_WASM_TF * (1073741824 - 4194304);  // witness node bytes, kept across blocks
+const WT_TDMAX = 1073741784 - TL_WASM_TF * (1073741784 - 4194264);  // WT_TDATA - 40: a node's hash, bytes and padding fit below it
+const WT_SCR = 16777216 - TL_WASM_TF * (16777216 - 1048576);      // encoding scratch
 const WT_REC = 512;           // depth budget of the recursive walks
 const WT_ENCN = 1300;         // a node's RLP (wt_enc's output)
 const WT_PAYN = 1200;         // its payload
@@ -59,6 +59,41 @@ var wt_tdata: u64;            // WT_TDATA bytes
 var wt_tdo: u64;              // bytes of wt_tdata in use
 @capacity(WT_THALF, fatal) var wt_tn: u64;   // witness table entries
 var wt_missing: u64;          // a needed node was not in the witness
+
+// Collapse siblings known to be branch nodes: the hash of an extension's
+// child (always a branch) in a post-state proof an embedder fetched (the
+// deleted key's eth_getProof at the block itself). A collapse onto such a
+// sibling is the extension over its hash, which needs nothing more of the
+// sibling, so its absence from the witness is not a miss. A wrong hint gives
+// a wrong extension and so a state root that does not match the header's.
+const WT_BHN = 256;
+var wt_bh: [u8; 8192];        // WT_BHN x 32, a ring
+@range(WT_BHN) var wt_bhn: u64;
+var wt_bhi: u64;
+
+@span(h, 32) fn wt_bh_has(h: u64) -> u64 {
+    let i = 0;
+    while i < wt_bhn && i < WT_BHN fuel WT_BHN {
+        if mem_eq(mem_sl(bufaddr(wt_bh), 8192, 32 * i, 32), h, 32) == 1 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+@span(h, 32) fn wt_bh_add(h: u64) -> u64 {
+    if wt_bh_has(h) == 1 {
+        return 0;
+    }
+    let i = wt_bhi % WT_BHN;
+    mem_copy(mem_sl(bufaddr(wt_bh), 8192, 32 * i, 32), h, 32);
+    wt_bhi = wadd(wt_bhi, 1);
+    if wt_bhn < WT_BHN {
+        wt_bhn = wt_bhn + 1;
+    }
+    return 0;
+}
 var wt_empty_root: u64;       // 32: keccak(0x80)
 unitless wt_empty_root "the address of keccak(0x80), the empty root of every trie, state and storage alike";
 const WT_NEEDS = 256;         // missing collapse siblings kept per block
@@ -737,6 +772,10 @@ fn wt_mkext(path: u64, pl: u64, c: u64) -> u64 {
     let only = load64(ch + 8 * last);
     let m0 = wt_missing;
     let r = wt_mkext(p1, 1, only);
+    if wt_missing > m0 && only < WT_MAXN && wn_kind[only] == WtKind.Hash && wt_bh_has(wt_mem(wn_a[only], 32)) == 1 {
+        // a branch sibling (wt_bh): the extension over its hash is all of it
+        wt_missing = m0;
+    }
     if wt_missing > m0 {
         // the sibling left alone is not witnessed: remember its path
         let nn = wt_need_n;

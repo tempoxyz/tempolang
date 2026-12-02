@@ -145,7 +145,7 @@ fn p256_drv_main() -> u64 {
             let k = dv_hex(h, 32) + dv_hex(r, 32) + dv_hex(s, 32) + dv_hex(x, 32) + dv_hex(y, 32);
             exp = dv_num();
             if k != 160 {
-                exit(5);
+                return 5;
             }
             got = p256_verify(h, r, s, x, y);
             ok = 1;
@@ -154,7 +154,7 @@ fn p256_drv_main() -> u64 {
             let k2 = dv_hex(h, 32) + dv_hex(r, 32) + dv_hex(s, 32) + dv_hex(x, 32) + dv_hex(y, 32);
             exp = dv_num();
             if k2 != 160 || wl > 8192 {
-                exit(5);
+                return 5;
             }
             got = webauthn_verify(wa, wl, h, r, s, x, y);
             ok = 1;
@@ -165,7 +165,7 @@ fn p256_drv_main() -> u64 {
             let vn = dv_hex(vin, 4096);
             let ven = dv_hex(vexp, 64);
             if vn > 4096 || ven > 64 {
-                exit(5);
+                return 5;
             }
             let vi = 0;
             while vi < 64 fuel 64 {
@@ -195,7 +195,7 @@ fn p256_drv_main() -> u64 {
             exp = dv_num();
             let dn = dv_hex(dg, 32);
             if k3 != 32 || wl2 > 8192 {
-                exit(5);
+                return 5;
             }
             got = wa_digest(wa, wl2, h);
             if got == 0 && dn == 32 {

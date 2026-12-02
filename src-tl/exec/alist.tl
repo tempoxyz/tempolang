@@ -23,14 +23,14 @@
 
 const AL_AMAX = 16384;
 const AL_AHT = 32768;
-const AL_KMAX = 65536;
-const AL_KHT = 131072;
+const AL_KMAX = 65536 - TL_WASM_TF * (65536 - 16384);
+const AL_KHT = 131072 - TL_WASM_TF * (131072 - 32768);
 const AL_AHT_BYTES = 262144;   // 8 * AL_AHT
-const AL_KA_BYTES = 524288;    // 8 * AL_KMAX
-const AL_KHT_BYTES = 1048576;  // 8 * AL_KHT
+const AL_KA_BYTES = 8 * AL_KMAX;
+const AL_KHT_BYTES = 1048576 - TL_WASM_TF * (1048576 - 262144);  // 8 * AL_KHT
 const AL_XMAX = 128;
 const AL_XBYTES = 2560;   // 20 * AL_XMAX
-const AL_KBYTES = 2097152;   // 32 * AL_KMAX
+const AL_KBYTES = 32 * AL_KMAX;
 const AL_ABYTES = 327680;   // 20 * AL_AMAX
 
 var al_ready: u64;

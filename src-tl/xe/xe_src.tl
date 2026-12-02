@@ -60,9 +60,16 @@ enum XsvSt {
 }
 const XSV_NONE = 18446744073709551615;
 
-var xsv_ready_once: u64;
+machine XsvReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var xsv_ready_once: XsvReady;
 var xsv_slab: u64;                   // XSV_SLAB bytes: the records
 var xsv_rawa: u64;                   // XSV_RAWB bytes: the raw cells
+var xsv_rawsh: u64;                  // xsv_rawa when the slabs are shared (TL_XE=4, TL_XE_TXRH), else 0
+var xsv_k_th: [u8; 16] = "TL_XE_TXRH=";
 var xsv_st: [XsvSt; XSV_N];           // XsvSt.Free / XsvSt.Ready / XsvSt.Out
 var xsv_try: [u64; XSV_N];            // retries so far
 var xsv_free: [u64; XSV_N];           // the free refs (a stack)
@@ -113,7 +120,12 @@ const XBG_N = 4672;                  // cells
 const XBG_B = 25165824;              // bytes: XBG_O3 + XBG_N3 * XBG_C3
 const XBG_NONE = 18446744073709551615;
 
-var xbg_once: u64;                   // 1 once xbg_init ran
+machine XbgReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var xbg_once: XbgReady;                   // 1 once xbg_init ran
 var xbg_base: u64;                   // the mapping (0: not made yet)
 var xbg_f1: [u64; 4096];             // free cells, a stack per class
 var xbg_f2: [u64; 512];
@@ -136,10 +148,10 @@ var xbg_n_full: u64;
 // TL_XE=4's sealer process, forked later, reads it too; every page
 // prefaulted) and the free cells.
 @once fn xbg_init() -> u64 {
-    if xbg_once == 1 {
+    if xbg_once == XbgReady.Ready {
         return 0;
     }
-    xbg_once = 1;
+    xbg_once = XbgReady.Ready;
     if xbg_base != 0 {
         return 0;                    // xsv_init made it
     }
@@ -369,22 +381,25 @@ fn xbg_take(n: u64) -> u64 {
 }
 
 @once fn xsv_init() -> u64 {
-    if xsv_ready_once == 1 {
+    if xsv_ready_once == XsvReady.Ready {
         return 0;
     }
-    xsv_ready_once = 1;
-    if xe_getenv(bufaddr(xe_k1), 6) == 4 {
+    xsv_ready_once = XsvReady.Ready;
+    if xe_getenv(bufaddr(xe_k1), 6) == 4 || xe_getenv(bufaddr(xsv_k_th), 11) != 0 {
         // TL_XE=4: shared, so the sealer process forked later (src-tl/xe/xe_x4.tl)
-        // reads the records and raw bytes the feed writes after its fork
+        // reads the records and raw bytes the feed writes after its fork;
+        // TL_XE_TXRH: so does the transactions root's helper (xe_pipe.tl
+        // xpp_th_start)
         xsv_slab = xo_map(XSV_SLAB, 0);
         xsv_rawa = xo_map(XSV_RAWB, 0);
+        xsv_rawsh = xsv_rawa;
     } else {
         xsv_slab = nd_mmap(XSV_SLAB);
         xsv_rawa = nd_mmap(XSV_RAWB);
     }
     nd_pool_note(xsv_rawa, XSV_RAWB, ND_P_XSV_RAWA);
     // the big store (made already with xe's intake: xe_in.tl xin_init)
-    if xbg_once == 0 && xbg_base == 0 {
+    if xbg_once == XbgReady.Unset && xbg_base == 0 {
         xbg_base = xo_map(XBG_B, XO_POP);
         xbg_fill();
     }

@@ -251,8 +251,9 @@ fn hexd(v: u64) -> u64 {
 var xj_opn: [u8; 20] = "addor andxormov";
 var xj_shn: [u8; 12] = "rolrorshlshr";
 var r32n: [u8; 24] = "eaxecxedxebxespebpesiedi";
-// the x86_jit.tl forms are encoded here (xj_code), one instruction each
-var xc_buf: [u8; 64];
+// the x86_jit.tl forms are encoded here (xj_code), one instruction each:
+// XJ_PAGE bytes, as xj_code's declared span asks
+var xc_buf: [u8; XJ_PAGE];
 
 fn xj_opc(i: u64) -> u64 {
     if i == 0 {

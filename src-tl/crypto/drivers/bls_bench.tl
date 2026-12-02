@@ -57,9 +57,12 @@ fn bb_ts64(o: u64) -> u64 {
     return v;
 }
 
+var bb_err: u64;
+
 fn bb_now() -> u64 {
     if syscall6(228, 2, bufaddr(bb_ts), 0, 0, 0, 0) != 0 {
-        exit(90);
+        bb_err = 90;
+        return 0;
     }
     return wadd(wmul(bb_ts64(0), 1000000000), bb_ts64(8));
 }
@@ -109,13 +112,13 @@ fn bb_word(w: u64) -> u64 {
     return 0;
 }
 
-fn bb_die(code: u64) -> ! {
+fn bb_die(code: u64) -> u64 {
     put('b'); put('e'); put('n'); put('c'); put('h'); put(':'); put(' ');
     put('s'); put('e'); put('l'); put('f'); put('-'); put('c'); put('h'); put('e'); put('c'); put('k');
     put(' '); put_num(code); put(10);
     flush();
-    exit(1);
-    return 0;
+    bb_err = 1;
+    return 1;
 }
 
 // The op under test, n times.
@@ -194,8 +197,14 @@ fn bb_time(op: u64) -> u64 {
         let k = 0;
         while k < 40 fuel 40 {
             let t0 = bb_now();
+            if bb_err != 0 {
+                return bb_err;
+            }
             bb_run(op, n);
             dt = wsub(bb_now(), t0);
+            if bb_err != 0 {
+                return bb_err;
+            }
             if dt >= bb_target {
                 break;
             }
@@ -215,7 +224,7 @@ fn bb_time(op: u64) -> u64 {
     bb_word(op);
     put(' ');
     if best == 0 || bestn == 0 || bestn >= 184467440 {
-        bb_die(6);
+        return bb_die(6);
     }
     bb_putc(bestn * 100000000000 / best);
     put(' ');
@@ -246,11 +255,11 @@ fn bb_setup() -> u64 {
     ct_g2_to_affine(BB_T, BB_PJ);
     g2_compress(BB_PK, BB_T, 0);
     if minsig_verify(BB_SIG, BB_PK, BB_H) != 1 {
-        bb_die(1);
+        return bb_die(1);
     }
     bb_lt = bls_pk_lines(BB_PK);
     if minsig_verify_msg(BB_SIG, BB_PK, bb_msg, 64) != 1 {
-        bb_die(2);
+        return bb_die(2);
     }
     // Field inputs.
     ct_fp_copy(BB_X, BB_P);
@@ -269,7 +278,7 @@ fn bb_setup() -> u64 {
     ct_g2_from_affine(BB_PJ, BB_Q);
     ep_g2_out(bufaddr(bb_pin) + 512, BB_PJ);
     if bls2537_call(15, bb_pin, 768, bb_out) != 32 || bb_out[31] != 1 {
-        bb_die(3);
+        return bb_die(3);
     }
     // MSM inputs: 128 points P, 2P, ... (Q, 2Q, ...) with random scalars.
     ct_g1_from_affine(BB_PJ + 10, BB_P);
@@ -292,7 +301,7 @@ fn bb_setup() -> u64 {
         i = i + 1;
     }
     if bls2537_call(12, bb_g1in, 160 * 8, bb_out) != 128 || bls2537_call(14, bb_g2in, 288 * 8, bb_out) != 256 {
-        bb_die(4);
+        return bb_die(4);
     }
     // map_fp2_to_G2 input: the first two coordinates of Q.
     i = 0;
@@ -301,7 +310,7 @@ fn bb_setup() -> u64 {
         i = i + 1;
     }
     if bls2537_call(17, bb_in, 128, bb_out) != 256 || bls2537_call(16, bb_in, 64, bb_out) != 128 {
-        bb_die(5);
+        return bb_die(5);
     }
     return 0;
 }
@@ -339,11 +348,17 @@ fn main() -> u64 {
             k = k + 1;
         }
     }
-    bb_setup();
+    let rc = bb_setup();
+    if rc != 0 {
+        return rc;
+    }
     let op = 0;
     while op < BB_NOPS fuel 64 {
         if bb_mask == 0 || ((bb_mask >> op) & 1) == 1 {
-            bb_time(op);
+            rc = bb_time(op);
+            if rc != 0 {
+                return rc;
+            }
         }
         op = op + 1;
     }

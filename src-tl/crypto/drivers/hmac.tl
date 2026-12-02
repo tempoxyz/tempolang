@@ -28,12 +28,16 @@ fn hd_pieces(key: u64, kl: u64, m: u64, n: u64, piece: u64, o: u64) -> u64 {
     while p < n && it < MAX_SRC fuel MAX_SRC {
         it = it + 1;
         let rest = n - p;
-        let k = piece;
-        if rest < piece {
-            k = rest;
+        if rest >= piece {
+            hm_update(m + p, piece);
+        } else {
+            hm_update(m + p, rest);
         }
-        hm_update(m + p, k);
-        p = p + k;
+        if rest >= piece {
+            p = p + piece;
+        } else {
+            p = n;
+        }
     }
     return hm_end(o);
 }
@@ -44,7 +48,8 @@ fn hd_pieces(key: u64, kl: u64, m: u64, n: u64, piece: u64, o: u64) -> u64 {
 fn hd_expand(prk: u64, prk_n: u64, ii: u64, li: u64, ei: u64) -> u64 {
     let l = vf_num(li);
     if l > HD_OCAP {
-        exit(5);
+        vf_err = 5;
+        return 5;
     }
     let o = bufaddr(hd_x);
     let infn = vf_blen(ii);
@@ -106,8 +111,8 @@ fn hd_vec() -> u64 {
         hd_extract();
         return hd_expand(bufaddr(hd_prk), 32, 3, 4, 5);
     }
-    exit(5);
-    return 0;
+    vf_err = 5;
+    return 5;
 }
 
 fn hmac_drv_main() -> u64 {
@@ -116,6 +121,9 @@ fn hmac_drv_main() -> u64 {
     while it < MAX_SRC && vf_next() == 1 fuel MAX_SRC {
         it = it + 1;
         hd_vec();
+        if vf_err != 0 {
+            return vf_err;
+        }
     }
     return vf_done(bufaddr(hd_m_sum), 16);
 }

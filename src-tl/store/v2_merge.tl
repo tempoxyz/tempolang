@@ -367,9 +367,11 @@ var v2m_t_free: u64;              // making the free list
 // v2_given_settle, a close's) count nothing and print no X mstat line,
 // except with TL_V2_NRUN: then the same line with k=0, the counters' words
 // 0 and the owner run's nr_ fields (store/v2_nrun.tl v2nr_report).
+// joins / joinx: the pages the page join absorbed (TL_V2_JOIN, 0 with it
+// off) and of them across an index chunk edge.
 var v2m_naddr: [u8; 32] = "NONCE";   // the Nonce precompile, 0x4e4f4e4345 00.. (node/state_disk3_hot.tl d3h_naddr)
 var v2m_m_xs: [u8; 16] = "X mstat g=";
-var v2m_m_oc: [u8; 256] = " nonce_sl= nonce_pr= nonce_ph= nonce_pw= nonce_wb= nonce_ns= nonce_bg= nonce_br= all_ow= all_sl= all_pr= all_ph= all_pw= all_wb= all_ns= all_bg= all_br= m_pr= m_ph= m_pw= m_wb= m_ns=";
+var v2m_m_oc: [u8; 288] = " nonce_sl= nonce_pr= nonce_ph= nonce_pw= nonce_wb= nonce_ns= nonce_bg= nonce_br= all_ow= all_sl= all_pr= all_ph= all_pw= all_wb= all_ns= all_bg= all_br= m_pr= m_ph= m_pw= m_wb= m_ns= joins= joinx=";
 
 fn v2oc_init() -> u64 {
     if v2oc_sh != 0 || v2r_envv(4, 0, 0, 1) != 1 {
@@ -410,9 +412,9 @@ fn v2oc_line(g: u64, kl: u64, oc: u64) -> u64 {
     // each label up to its '=', then its word
     let p = 0;
     let k = 0;
-    while k < 22 && p < 256 fuel 22 {
+    while k < V2OC_K && p < 288 fuel 24 {
         let n = 0;
-        while p < 256 && n < 16 fuel 16 {
+        while p < 288 && n < 16 fuel 16 {
             let c2 = v2m_m_oc[p];
             p = p + 1;
             n = n + 1;
@@ -566,6 +568,7 @@ fn v2e_advance_lim(slot: u64, lim: u64) -> u64 {
             }
             let o = v2l_view_word(6);
             v2l_pin_set(i, wadd(o, 1), me);
+            v2rc_pin_was(pf_r64(v2e_sp(i), 16, 0), v2e_rgen);
             pf_w64(v2e_sp(i), 16, 0, wadd(g, 1));
             // the pins visible before the view's recheck below: the owner's
             // reclaim fences before it reads the pins (store/v2_delta.tl
@@ -615,6 +618,7 @@ fn v2e_advance_gen(slot: u64) -> u64 {
             v2wd_nap(50);
         } else {
             let g = v2l_view_word(1);
+            v2rc_pin_was(pf_r64(v2e_sp(i), 16, 0), v2e_rgen);
             pf_w64(v2e_sp(i), 16, 0, wadd(g, 1));
             // the pin visible before the recheck (v2e_advance_lim's fence)
             mfence();
@@ -654,21 +658,47 @@ fn v2e_advance_gen(slot: u64) -> u64 {
 }
 
 // The oldest generation a pinned reader holds, or g when none is older.
+// A pin can move between slots while a scan runs (v2e_reserve copies the
+// node's generation into a free slot, then the node moves its own slot
+// on): a scan in slot order may pass the new slot before the copy and the
+// node's after the move, and see neither. So the table is collected
+// twice, until two collects agree; when none do in V2E_TRIES, 0 (nothing
+// older is freed this time).
+var v2e_snap: [u64; 128];
 fn v2e_min(g: u64) -> u64 {
     if v2e_tab == 0 {
         return g;
     }
-    let m = g;
-    let i = 0;
-    while i < V2E_SLOTS fuel V2E_SLOTS {
-        let s = v2e_sp(i);
-        let e = pf_r64(s, 16, 0);
-        if pf_r64(s, 16, 8) == 1 && e != 0 && e - 1 < m {
-            m = e - 1;
+    let t = 0;
+    while t < V2E_TRIES fuel V2E_TRIES {
+        let i = 0;
+        while i < V2E_SLOTS && i < 64 fuel V2E_SLOTS {
+            let s = v2e_sp(i);
+            v2e_snap[2 * i] = pf_r64(s, 16, 0);
+            v2e_snap[2 * i + 1] = pf_r64(s, 16, 8);
+            i = i + 1;
         }
-        i = i + 1;
+        let m = g;
+        let same = 1;
+        i = 0;
+        while i < V2E_SLOTS && i < 64 fuel V2E_SLOTS {
+            let s = v2e_sp(i);
+            let e = pf_r64(s, 16, 0);
+            let st = pf_r64(s, 16, 8);
+            if e != v2e_snap[2 * i] || st != v2e_snap[2 * i + 1] {
+                same = 0;
+            }
+            if st == 1 && e != 0 && e - 1 < m {
+                m = e - 1;
+            }
+            i = i + 1;
+        }
+        if same == 1 {
+            return m;
+        }
+        t = t + 1;
     }
-    return m;
+    return 0;
 }
 
 // Adoptions so far (readers in tests wait on it).
@@ -684,6 +714,11 @@ fn v2e_adoptions() -> u64 {
 // In the child: the merge, then exit with its code (never returns).
 fn v2m_child(ppid: u64) -> ! {
     v2wd_pdeath(ppid);
+    // TL_V2M_RDB=1: open this merger child's own io_uring ring (nothing opened
+    // in the stager or validator) for batched commit-data reads.
+    if v2_rdb_on() == 1 {
+        v2_rdb_open();
+    }
     // the kept (unfinalized) segments are this copy's to undo: the merge
     // roots the finalized state
     v2_seg_clear();
@@ -1527,6 +1562,21 @@ fn v2m_dx_ix(nfa: u64, nfs: u64) -> u64 {
                 pf_w8(pg, 4096, 1, x2);
                 pf_w16(pg, 4096, 2, n);
                 pf_w16(pg, 4096, 4, PF_HDR + n * V2X_IE);
+                if v2rc_on() == 1 {
+                    // TL_V2_RDCH: a reader keeps this buffer (forked from
+                    // the node, or copied from a bank it publishes) for
+                    // the page the record names, so it must be that page
+                    // byte for byte: sealed as the child sealed it
+                    // (store/v2.tl v2_pnew: the generation the adopted
+                    // superblock names), its checksum the record's, else
+                    // the whole read (counted in v2m_stat 21)
+                    pf_w32(pg, 4096, 8, wadd(v2m_gfork, 1) & 0xFFFFFFFF);
+                    let cs2 = pf_csum(pg, 4096);
+                    pf_w32(pg, 4096, 12, cs2);
+                    if cs2 != (w2 >> 32) {
+                        return 2;
+                    }
+                }
                 v2x_set_written(x2, ci, w2 & 0xFFFFFFFF, w2 >> 32);
                 k = k + 1;
                 v2m_rpl = wadd(v2m_rpl, 1);

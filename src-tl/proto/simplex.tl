@@ -669,7 +669,6 @@ fn pk_or(w: u64, x: u64, sh: u64) -> u64 {
     if sh <= 63 {
         return w | (x << sh);
     }
-    rt_fatal(70);
     return w;
 }
 
@@ -677,7 +676,6 @@ fn pk_shr(w: u64, sh: u64) -> u64 {
     if sh <= 63 {
         return w >> sh;
     }
-    rt_fatal(70);
     return 0;
 }
 

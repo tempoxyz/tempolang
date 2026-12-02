@@ -173,7 +173,7 @@ fn main() -> u64 {
     bn_b(0x00);
     let code = rt_alloc(256);
     let clen = bn_n / 2;
-    if clen > 256 { rt_fatal(2); return 0; }    // code holds 256 bytes
+    if clen > 256 { return 2; }    // code holds 256 bytes
     i = 0;
     while i < clen && i < 256 fuel 256 {
         let v = wadd(wmul(bn_unhex(bn_hex[2 * i]), 16), bn_unhex(bn_hex[2 * i + 1]));

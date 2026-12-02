@@ -73,6 +73,19 @@ var xn_lrec: u64;
 @total fn xn_hk_taken() -> u64 {
     return 0;
 }
+// TL_D3H_SPRE's seen-slot hints (xe_nst_d3.tl): none in memory.
+@total fn xn_sp_on() -> u64 {
+    return 0;
+}
+@total @span(k32, 32, h32, 32) fn xn_sp_hint(k32: u64, h32: u64) -> u64 {
+    return 0;
+}
+@total fn xn_sp_taken() -> u64 {
+    return 0;
+}
+@total fn xn_sp_late() -> u64 {
+    return 0;
+}
 
 // 1: xn_wr_h's trie key makes the new record's (bk_state_sstore_h), so x3
 // hashes the trie keys of the records its writes make ahead (x3_keys).
@@ -134,10 +147,22 @@ var xn_lrec: u64;
     return xn_rdh(a20, k32, h, out32);
 }
 
+// x3_put_nonce's write of ring slot i: xn_wr's (no tables to answer a miss
+// in memory); over disk3 the index is offered (xe_nst_d3.tl).
+@span(a20, 20, k32, 32, v32, 32) fn xn_ring_wr(i: u64, a20: u64, k32: u64, h: u64, v32: u64) -> u64 {
+    return xn_wr(a20, k32, h, v32);
+}
+
 // The XP line's store reads on L since the last line (xe_nst_d3.tl over
 // disk3); in memory there are none: nothing printed.
 fn xn_lreads() -> u64 {
     return 0;
+}
+
+// xe_pipe.tl xe_sel_take's cap from the cold tier (xe_nst_d3.tl over
+// disk3: its stager ring's fill); in memory none.
+fn xn_selcap(nlast: u64) -> u64 {
+    return 18446744073709551615;
 }
 
 // The NonceManager's storage in the genesis this process sealed
@@ -169,6 +194,10 @@ fn xn_lreads() -> u64 {
 
 // The ring's dump (xe_nst_d3.tl over disk3): none in memory.
 var xn_dz: [u8; 96];
+@total fn xn_p2_print() -> u64 {
+    return 0;
+}
+
 @total fn xn_ring_dump_has() -> u64 {
     return 0;
 }
@@ -339,5 +368,10 @@ fn xn_root_early() -> u64 {
 // 0 is a refused or failed block. Over store/state.tl nothing streams per
 // block, so it does nothing (xe_nst_d3.tl's ends disk3's write set).
 @total fn xn_block_close(num: BlockNum, ok: u64) -> u64 {
+    return 0;
+}
+
+// xe_nst_d3.tl's phase-2 write front: never on without disk3's seam.
+@total fn xn_wfront_on() -> u64 {
     return 0;
 }

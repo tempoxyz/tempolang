@@ -21,7 +21,8 @@ fn b2fd_vec() -> u64 {
         // same through blake2f on the unpacked fields with h in place
         let n = vf_blen(1);
         if n > B2FD_IN {
-            exit(5);
+            vf_err = 5;
+            return 5;
         }
         let in = vf_get(1, B2FD_IN);
         let o = bufaddr(b2fd_o);
@@ -40,8 +41,8 @@ fn b2fd_vec() -> u64 {
         blake2f(rounds, h, in + 68, in + 196, load8(in + 212));
         return vf_check(good && vf_eq(h, 64, 2), o, 64);
     }
-    exit(5);
-    return 0;
+    vf_err = 5;
+    return 5;
 }
 
 fn blake2f_drv_main() -> u64 {
@@ -50,6 +51,9 @@ fn blake2f_drv_main() -> u64 {
     while it < MAX_SRC && vf_next() == 1 fuel MAX_SRC {
         it = it + 1;
         b2fd_vec();
+        if vf_err != 0 {
+            return vf_err;
+        }
     }
     return vf_done(bufaddr(b2fd_m_sum), 16);
 }

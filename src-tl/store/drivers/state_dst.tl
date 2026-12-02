@@ -105,7 +105,7 @@ var sd_codeh: [u8; 160];   // SD_NC x 32
 var sd_mc: [u8; 14208];    // the model: committed
 var sd_mw: [u8; 14208];    // working
 var sd_ops: [u8; 786432];  // SD_OCAP x SD_OREC
-@capacity(SD_OCAP, fatal) var sd_on: u64;
+@capacity(SD_OCAP, drop) var sd_on: u64;
 var sd_cps: [u64; SD_DEPTH];
 var sd_cpm: [u64; SD_DEPTH];
 @capacity(SD_DEPTH, drop) var sd_depth: u64;
@@ -201,7 +201,7 @@ var sd_destroys: u64;
     let k = load64(o);
     let a = load64(o + 8);
     if a >= SD_NA {
-        exit(91);
+        return 91;
     }
     let m = sd_mrec(w, a);
     if k == 1 && st_eip161 == 1 && load64(o + 24) == 0 && st_is_zero32(o + 32) == 1 && st_eq(o + 64, bufaddr(st_keb), 32) == 1 {
@@ -217,14 +217,14 @@ var sd_destroys: u64;
         sd_mtouch(m);
         let s = load64(o + 16);
         if s >= SD_NS {
-            exit(91);
+            return 91;
         }
         st_cp32(m + 80 + 32 * s, o + 32);
     } else {
         sd_mtouch(m);
         let c = load64(o + 16);
         if c >= SD_NC {
-            exit(91);
+            return 91;
         }
         st_cp32(m + 48, sd_codehp(c));
     }
@@ -347,13 +347,13 @@ fn sd_rebuild(n: u64) -> u64 {
 
 fn sd_op(kind: u64) -> u64 {
     if sd_on == SD_OCAP {
-        exit(90);
+        return 90;
     }
     let o = sd_opp(sd_on);
     store64(o, kind);
     let a = sd_below(SD_NA);
     if a >= SD_NA {
-        exit(91);
+        return 91;
     }
     store64(o + 8, a);
     let addr = sd_addrp(a);
@@ -374,7 +374,7 @@ fn sd_op(kind: u64) -> u64 {
         } else {
             let ci = sd_below(SD_NC);
             if ci >= SD_NC {
-                exit(91);
+                return 91;
             }
             st_cp32(o + 64, sd_codehp(ci));
         }
@@ -388,7 +388,7 @@ fn sd_op(kind: u64) -> u64 {
     } else if kind == 2 {
         let s = sd_below(SD_NS);
         if s >= SD_NS {
-            exit(91);
+            return 91;
         }
         store64(o + 16, s);
         sd_val(o + 32);
@@ -399,17 +399,23 @@ fn sd_op(kind: u64) -> u64 {
     } else {
         let c3 = sd_below(SD_NC);
         if c3 >= SD_NC {
-            exit(91);
+            return 91;
         }
         store64(o + 16, c3);
         sd_codeset[c3] = 1;
         let cl = sd_codel[c3];
         if cl > 128 {
-            exit(91);
+            return 91;
         }
         bk_state_set_code(addr, st_sl(sd_codep(c3), 128, 0, cl), cl);
     }
-    sd_apply(bufaddr(sd_mw), o);
+    let rc = sd_apply(bufaddr(sd_mw), o);
+    if rc != 0 {
+        return rc;
+    }
+    if sd_on >= SD_OCAP {
+        return 90;
+    }
     sd_on = sd_on + 1;
     return 0;
 }
@@ -491,13 +497,17 @@ fn sd_dst() -> u64 {
         while j < n && j < ST_LIST_MAX fuel ST_LIST_MAX {
             let r = sd_below(100);
             if r < 14 {
-                sd_op(1);
+                let rc = sd_op(1);
+                if rc != 0 { return rc; }
             } else if r < 51 {
-                sd_op(2);
+                let rc = sd_op(2);
+                if rc != 0 { return rc; }
             } else if r < 58 {
-                sd_op(3);
+                let rc = sd_op(3);
+                if rc != 0 { return rc; }
             } else if r < 62 {
-                sd_op(4);
+                let rc = sd_op(4);
+                if rc != 0 { return rc; }
             } else if r < 72 {
                 if sd_depth < SD_DEPTH {
                     sd_cps[sd_depth] = state_checkpoint();
@@ -510,7 +520,7 @@ fn sd_dst() -> u64 {
                     state_revert(sd_cps[sd_depth]);
                     let on = sd_cpm[sd_depth];
                     if on > SD_OCAP {
-                        exit(91);
+                        return 91;
                     }
                     sd_on = on;
                     sd_rebuild(on);
@@ -524,7 +534,7 @@ fn sd_dst() -> u64 {
                 let ra = sd_below(SD_NA);
                 let rs = sd_below(SD_NS);
                 if ra >= SD_NA || rs >= SD_NS {
-                    exit(91);
+                    return 91;
                 }
                 sd_read_check(bufaddr(sd_mw), ra, rs);
             } else {
@@ -591,7 +601,7 @@ var sd_vb: [u8; 64];        // a root
     let t = bufaddr(sd_tb) + 3072;
     let n = mv_unhex(t, 1024);
     if n > 32 {
-        exit(6);
+        return 6;
     }
     st_zero32(dst);
     rlp_copy(st_sl(dst, 32, 32 - n, n), st_sl(bufaddr(sd_tb), SD_T, 3072, n), n);
@@ -613,16 +623,17 @@ fn sd_genesis() -> u64 {
         } else {
             let ts = mv_tok_s;
             if ts >= MV_IN {
-                exit(10);
+                return 10;
             }
             let c = mv_in[ts];
             if c == 'A' {
                 mv_tok();
                 if mv_unhex(ab, 32) != 20 {
-                    exit(5);
+                    return 5;
                 }
                 mv_tok();
-                sd_word32(ab + 32);
+                let rc = sd_word32(ab + 32);
+                if rc != 0 { return rc; }
                 let nonce = 0;
                 let q = 24;
                 while q < 32 fuel 8 {
@@ -630,11 +641,12 @@ fn sd_genesis() -> u64 {
                     q = q + 1;
                 }
                 mv_tok();
-                sd_word32(ab + 64);
+                rc = sd_word32(ab + 64);
+                if rc != 0 { return rc; }
                 mv_tok();
                 let cl = mv_unhex(bufaddr(sd_kb), SD_KB);
                 if cl > SD_KB {
-                    exit(5);
+                    return 5;
                 }
                 bk_state_set_account(ab, nonce, ab + 64, bufaddr(st_keb));
                 if cl > 0 {
@@ -643,9 +655,11 @@ fn sd_genesis() -> u64 {
                 accts = wadd(accts, 1);
             } else if c == 'K' {
                 mv_tok();
-                sd_word32(ab + 128);
+                let rc = sd_word32(ab + 128);
+                if rc != 0 { return rc; }
                 mv_tok();
-                sd_word32(ab + 160);
+                rc = sd_word32(ab + 160);
+                if rc != 0 { return rc; }
                 bk_state_sstore(ab, ab + 128, ab + 160);
                 slots = wadd(slots, 1);
             } else if c == 'R' {
@@ -674,7 +688,7 @@ fn sd_genesis() -> u64 {
                 }
                 st_commit_one();
             } else {
-                exit(10);
+                return 10;
             }
             mv_eol();
         }

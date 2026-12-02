@@ -12,8 +12,7 @@ fn hx(c: u64) -> u64 {
     if c >= 'a' && c <= 'f' {
         return c - 'a' + 10;
     }
-    exit(4);
-    return 0;
+    return 16;
 }
 
 fn nib(v: u64) -> u64 {
@@ -31,12 +30,16 @@ fn streamed(mem: u64, n: u64, piece: u64) -> u64 {
     while p < n && it < MAX_SRC fuel MAX_SRC {
         it = it + 1;
         let rest = n - p;
-        let k = piece;
-        if rest < piece {
-            k = rest;
+        if rest >= piece {
+            sha256_update(mem + p, piece);
+        } else {
+            sha256_update(mem + p, rest);
         }
-        sha256_update(mem + p, k);
-        p = p + k;
+        if rest >= piece {
+            p = p + piece;
+        } else {
+            p = n;
+        }
     }
     sha256_final();
     let i = 0;
@@ -71,7 +74,12 @@ fn sha256_drv_main() -> u64 {
             if a + 1 >= len {
                 break;
             }
-            store8(mem + i, hx(src[a]) * 16 + hx(src[a + 1]));
+            let hi = hx(src[a]);
+            let lo = hx(src[a + 1]);
+            if hi >= 16 || lo >= 16 {
+                return 4;
+            }
+            store8(mem + i, hi * 16 + lo);
             i = i + 1;
         }
         sha256_mem(mem, n);

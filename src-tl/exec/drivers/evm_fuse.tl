@@ -37,12 +37,19 @@ var fz_vec: [u8; 128] = "600356600560060100|6001600557808001005b00|6005565b0000|
     if fz_w == 0 { rt_fatal(SPAN_BAD); return 0; }
     return fz_w;
 }
+@once fn fz_alloc() -> u64 {
+    if fz_h == 0 {
+        fz_h = rt_alloc(32);
+        fz_out = rt_alloc(4096);
+    }
+    return 0;
+}
 @span(return, 32) fn fz_hp() -> u64 {
-    if fz_h == 0 { rt_fatal(SPAN_BAD); return 0; }
+    fz_alloc();
     return fz_h;
 }
 @span(return, 4096) fn fz_outp() -> u64 {
-    if fz_out == 0 { rt_fatal(SPAN_BAD); return 0; }
+    fz_alloc();
     return fz_out;
 }
 // A kept copy from fz_kept (ev_pac_get) as an n-byte span: ev_pac_hit checks p is an entry's
@@ -75,7 +82,7 @@ fn fz_check(c: u64, id: u64) -> u64 {
 
 // Runs code[0..n) (code holds cap bytes) at depth 0 with gas g, fused (tr 0) or not (tr 4).
 @span(code, cap) fn fz_run(code: u64, cap: u64, n: u64, g: u64, tr: u64) -> u64 {
-    if n > cap { rt_fatal(SPAN_BAD); return 0; }
+    if n > cap { return 0; }
     ev_trace = tr;
     ev_halt_set = 0;
     ev_halt_op = 0;
@@ -386,7 +393,7 @@ fn fz_arith(code: u64) -> u64 {
 }
 
 @span(code, cap) fn fz_kept(code: u64, cap: u64, n: u64) -> u64 {
-    if n > cap { rt_fatal(SPAN_BAD); return 0; }
+    if n > cap { return 0; }
     let i = 0;
     while i < 32 fuel 32 {
         span_st8(fz_hp(), 32, i, fz_next() & 255);
@@ -424,8 +431,7 @@ fn main() -> u64 {
     fz_rng = 11;
     let a = w_new();
     fz_w = w_new();
-    fz_h = rt_alloc(32);
-    fz_out = rt_alloc(4096);
+    fz_alloc();
     sx_reset();
     w_zero(a);
     store64(a, 0xcccccccccccccccc);

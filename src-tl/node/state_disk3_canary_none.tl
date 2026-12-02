@@ -20,6 +20,22 @@ fn d3t_pf_side(on: u64) -> u64 {
     return 0;
 }
 
+// 1: a lap of the nonce ring counted at the n-th pointer move (d3h_track)
+fn d3t_hlap(n: u64) -> u64 {
+    return 0;
+}
+
+// before a rebuild of the nonce tables, v2's unfinalized layers u
+// (node/state_disk3_hot.tl d3h_kpop): 1 skips their pop
+fn d3t_h_kpop(u: u64) -> u64 {
+    return 0;
+}
+
+// and those left once popped (d3h_kpop), which the rebuild would read
+fn d3t_h_kfin(u: u64) -> u64 {
+    return 0;
+}
+
 // the n-th finalization from staging, its root at fr (d3s_fin)
 fn d3t_fin(n: u64, fr: u64) -> u64 {
     return 0;

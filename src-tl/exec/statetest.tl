@@ -82,6 +82,16 @@ var st_t2: [u8; 32];
 var st_ab: u64;         // st_argv's last 72-byte buffer
 var st_fbuf: u64;       // argv[1] (the fork name): st_ab after st_argv(1)
 var st_bt: u64;        // blocktest.tl: the test's network string, printed instead of d g v
+var st_xcode: u64;          // the first internal bound that did not hold, as the command's exit code (0: none)
+
+// An internal bound that does not hold: the command goes on with a default value
+// and exits with c when it ends, where it used to stop at the bound.
+fn st_bad(c: u64) -> u64 {
+    if st_xcode == 0 {
+        st_xcode = c;
+    }
+    return 0;
+}
 
 fn st_names_init() -> u64 {
     let i = 0;
@@ -92,9 +102,9 @@ fn st_names_init() -> u64 {
             break;
         }
         if c == '|' {
-            if s > i { rt_fatal(99); return 0; }
+            if s > i { st_bad(99); return 0; }
             let n = i - s;
-            if n > 64 { rt_fatal(99); return 0; }
+            if n > 64 { st_bad(99); return 0; }
             let m = n + 8;
             st_name_put(rt_alloc(m), m, n, s);
             s = i + 1;
@@ -106,11 +116,11 @@ fn st_names_init() -> u64 {
 
 // Copy st_pool[s..s+n) into b (m >= n bytes) and register it as a name.
 @span(b, m) fn st_name_put(b: u64, m: u64, n: u64, s: u64) -> u64 {
-    if n > 64 || n > m { rt_fatal(99); return 0; }
+    if n > 64 || n > m { st_bad(99); return 0; }
     let k = 0;
     while k < n fuel 64 {
         let q = s + k;
-        if q >= 640 { rt_fatal(99); return 0; }
+        if q >= 640 { st_bad(99); return 0; }
         span_st8(b, n, k, st_pool[q]);
         k = k + 1;
     }
@@ -121,7 +131,7 @@ fn st_names_init() -> u64 {
 // argv[i] into an arena buffer; returns its length, buffer in st_t0.
 fn st_argv(i: u64) -> u64 {
     let n = st_argv_raw(i);
-    if n > 64 { rt_fatal(99); return 0; }
+    if n > 64 { st_bad(99); return 0; }
     let b = rt_alloc(72);
     let k = 0;
     while k < n fuel 64 {
@@ -207,12 +217,12 @@ const SM_LOGS = 14;
 // The test's short name: the key between "::" and "-fork_" when present.
 fn st_put_name() -> u64 {
     let l = j_len(st_name);
-    if l > J_STEPS { rt_fatal(99); return 0; }
+    if l > J_STEPS { st_bad(99); return 0; }
     return st_put_name_at(j_sptr(st_name, 0, l), l);
 }
 
 @span(p, l) fn st_put_name_at(p: u64, l: u64) -> u64 {
-    if l > J_STEPS { rt_fatal(99); return 0; }
+    if l > J_STEPS { st_bad(99); return 0; }
     let s = 0;
     let i = 0;
     while i < l fuel J_STEPS {
@@ -335,12 +345,12 @@ fn st_word(n: u64) -> u64 {
 
 @unspecced("test driver: loads a state test prestate nonce through acct_set_nonce") @grant(rawstate) fn st_load_pre(pre: u64) -> u64 {
     let n = j_len(pre);
-    if n > ST_ACCTS { rt_fatal(99); return 0; }
+    if n > ST_ACCTS { st_bad(99); return 0; }
     let k = 0;
     while k < n fuel ST_ACCTS {
         let acct = j_val(pre, k);
         let i = acct_get(st_word(j_key(pre, k)));
-        if i >= SX_MAXA { rt_fatal(99); return 0; }
+        if i >= SX_MAXA { st_bad(99); return 0; }
         acct_set_nonce(i, j_hex_u64(j_get(acct, K_NONCE)));
         j_hex_word(j_get(acct, K_BALANCE), acct_balance(i));
         let code = j_get(acct, K_CODE);
@@ -350,7 +360,7 @@ fn st_word(n: u64) -> u64 {
         }
         let sto = j_get(acct, K_STORAGE);
         let m = j_len(sto);
-        if m > J_STEPS { rt_fatal(99); return 0; }
+        if m > J_STEPS { st_bad(99); return 0; }
         let s = 0;
         while s < m fuel J_STEPS {
             sto_set(i, st_word(j_key(sto, s)), st_word(j_val(sto, s)));
@@ -405,14 +415,14 @@ fn st_load_tx(tx: u64) -> u64 {
     if j_kind(al) == JNode.Arr {
         ty = 1;
         let n = j_len(al);
-        if n > J_STEPS { rt_fatal(99); return 0; }
+        if n > J_STEPS { st_bad(99); return 0; }
         let i = 0;
         while i < n fuel J_STEPS {
             let e = j_at(al, i);
             let j = tx_add_access(st_word(j_get(e, K_ADDRESS)));
             let keys = j_get(e, K_KEYS);
             let m = j_len(keys);
-            if m > J_STEPS { rt_fatal(99); return 0; }
+            if m > J_STEPS { st_bad(99); return 0; }
             let q = 0;
             while q < m fuel J_STEPS {
                 tx_add_access_key(j, st_word(j_at(keys, q)));
@@ -429,7 +439,7 @@ fn st_load_tx(tx: u64) -> u64 {
     if bh != 0 {
         ty = 3;
         let n = j_len(bh);
-        if n > J_STEPS { rt_fatal(99); return 0; }
+        if n > J_STEPS { st_bad(99); return 0; }
         let i = 0;
         while i < n fuel J_STEPS {
             tx_add_blob_hash(st_word(j_at(bh, i)));
@@ -442,7 +452,7 @@ fn st_load_tx(tx: u64) -> u64 {
         // EIP-7702 set-code tx: one tx_add_auth per tuple (yParity, else v).
         ty = 4;
         let n = j_len(au);
-        if n > J_STEPS { rt_fatal(99); return 0; }
+        if n > J_STEPS { st_bad(99); return 0; }
         let i = 0;
         while i < n fuel J_STEPS {
             let e = j_at(au, i);
@@ -463,7 +473,7 @@ fn st_load_tx(tx: u64) -> u64 {
 // 1 when expected state (object) holds address word a.
 fn st_expected(state: u64, a: u64) -> u64 {
     let n = j_len(state);
-    if n > ST_ACCTS { rt_fatal(99); return 0; }
+    if n > ST_ACCTS { st_bad(99); return 0; }
     let k = 0;
     while k < n fuel ST_ACCTS {
         j_hex_word(j_key(state, k), st_t1);
@@ -484,7 +494,7 @@ fn st_expected(state: u64, a: u64) -> u64 {
 
 @grant(rawstate) fn st_compare(state: u64) -> u64 {
     let n = j_len(state);
-    if n > ST_ACCTS { rt_fatal(99); return 0; }
+    if n > ST_ACCTS { st_bad(99); return 0; }
     let k = 0;
     while k < n fuel ST_ACCTS {
         let acct = j_val(state, k);
@@ -495,7 +505,7 @@ fn st_expected(state: u64, a: u64) -> u64 {
             st_end();
             return 1;
         }
-        if f > SX_MAXA { rt_fatal(99); return 0; }
+        if f > SX_MAXA { st_bad(99); return 0; }
         let i = f - 1;
         if !acct_live(i) {
             st_fail_at(a, SM_DEAD);
@@ -519,7 +529,7 @@ fn st_expected(state: u64, a: u64) -> u64 {
             return st_got_want_num(acct_code_len(i), cl);
         }
         if cl > 0 {
-            if cl > J_STEPS { rt_fatal(99); return 0; }
+            if cl > J_STEPS { st_bad(99); return 0; }
             let c = st_code_diff(st_codeb(i, cl), st_hexb(code, cl), cl);
             if c < cl {
                 st_fail_at(a, SM_CODEBYTE);
@@ -531,7 +541,7 @@ fn st_expected(state: u64, a: u64) -> u64 {
         }
         let sto = j_get(acct, K_STORAGE);
         let m = j_len(sto);
-        if m > J_STEPS { rt_fatal(99); return 0; }
+        if m > J_STEPS { st_bad(99); return 0; }
         let s = 0;
         let nz = 0;
         while s < m fuel J_STEPS {
@@ -552,7 +562,7 @@ fn st_expected(state: u64, a: u64) -> u64 {
         let cn = sto_count_nonzero(i);
         if cn != nz {
             // Find a non-zero slot the expectation lacks.
-            if cn > J_STEPS { rt_fatal(99); return 0; }
+            if cn > J_STEPS { st_bad(99); return 0; }
             let q = 0;
             while q < cn fuel J_STEPS {
                 if sto_slot(i, q, st_t1, st_t2) == 0 {
@@ -588,7 +598,7 @@ fn st_expected(state: u64, a: u64) -> u64 {
     // n live accounts means none extra: skip the O(live * n) search (it
     // timed out on EEST Osaka eip7825 access lists of ~3900 addresses).
     let c = st_acct_count();
-    if c > SX_MAXA { rt_fatal(99); return 0; }
+    if c > SX_MAXA { st_bad(99); return 0; }
     let live = 0;
     let i = 0;
     while i < c fuel ST_ACCTS {
@@ -734,7 +744,7 @@ fn st_check_hex(root: u64) -> u64 {
     while v <= J_NODE_CAP fuel 16777217 {
         let k = j_kind(n);
         if k == JNode.Obj || k == JNode.Arr {
-            if sp >= ST_DEPTH { rt_fatal(99); return 0; }
+            if sp >= ST_DEPTH { st_bad(99); return 0; }
             st_stk_n[sp] = n;
             st_stk_i[sp] = 0;
             sp = sp + 1;
@@ -754,7 +764,7 @@ fn st_check_hex(root: u64) -> u64 {
             if sp == 0 {
                 break;
             }
-            if sp > ST_DEPTH { rt_fatal(99); return 0; }
+            if sp > ST_DEPTH { st_bad(99); return 0; }
             let t = st_stk_n[sp - 1];
             let i = st_stk_i[sp - 1];
             if i < j_len(t) {
@@ -775,7 +785,7 @@ fn st_check_hex(root: u64) -> u64 {
         }
         v = v + 1;
     }
-    rt_fatal(99);
+    st_bad(99);
     return 0;
 }
 
@@ -786,7 +796,7 @@ fn st_check_hex(root: u64) -> u64 {
     st_names_init();
     st_t0 = w_new();
     let hb = rt_alloc(64);
-    if hb >= 140737488355328 { rt_fatal(99); return 0; }
+    if hb >= 140737488355328 { st_bad(99); return st_xcode; }
     st_hbuf = hb;
     if argc() < 2 {
         put_s('u', 's', 'a', 'g');
@@ -827,7 +837,7 @@ fn st_check_hex(root: u64) -> u64 {
     j_read_stdin();
     let root = j_parse();
     let nt = j_len(root);
-    if nt > ST_CASES { rt_fatal(99); return 0; }
+    if nt > ST_CASES { st_bad(99); return st_xcode; }
     let t = 0;
     let cases = 0;
     while t < nt fuel ST_CASES {
@@ -835,7 +845,7 @@ fn st_check_hex(root: u64) -> u64 {
         st_name = j_key(root, t);
         let post = j_get_buf(j_get(test, K_POST), st_fb(fl), fl);
         let m = j_len(post);
-        if m > ST_CASES { rt_fatal(99); return 0; }
+        if m > ST_CASES { st_bad(99); return st_xcode; }
         if count {
             cases = wadd(cases, m);
             st_check_hex(test);
@@ -854,7 +864,7 @@ fn st_check_hex(root: u64) -> u64 {
         put_num(cases);
         put('\n');
         flush();
-        return 0;
+        return st_xcode;
     }
     put_s('T', 'O', 'T', 'A');
     put_s('L', ' ', 0, 0);
@@ -865,11 +875,11 @@ fn st_check_hex(root: u64) -> u64 {
     put_num(st_skip);
     put('\n');
     flush();
-    return 0;
+    return st_xcode;
 }
 
-@halts("unreviewed") @span(a, n, b, n) fn st_bytes_eq(a: u64, b: u64, n: u64) -> u64 {
-    if n > J_STEPS { rt_fatal(99); return 0; }
+@span(a, n, b, n) fn st_bytes_eq(a: u64, b: u64, n: u64) -> u64 {
+    if n > J_STEPS { st_bad(99); return 0; }
     let i = 0;
     while i < n fuel J_STEPS {
         if st_ld8(a, n, i) != st_ld8(b, n, i) {
@@ -882,18 +892,18 @@ fn st_check_hex(root: u64) -> u64 {
 
 // Byte i of the span p[0..n), halting outside it.
 @span(p, n) fn st_b(p: u64, n: u64, i: u64) -> u64 {
-    if i >= n { rt_fatal(99); return 0; }
+    if i >= n { st_bad(99); return 0; }
     return span_ld8(p, n, i);
 }
 
 // Byte access to a harness buffer p[0..n) (words: p[0..8n)): @pre and a halting check keep it inside.
-@halts("unreviewed") @span(p, n) @pre(i < n) fn st_ld8(p: u64, n: u64, i: u64) -> u64 {
-    if i >= n { rt_fatal(99); return 0; }
+@span(p, n) @pre(i < n) fn st_ld8(p: u64, n: u64, i: u64) -> u64 {
+    if i >= n { st_bad(99); return 0; }
     return load8(p + i);
 }
 
-@halts("unreviewed") @span(p, n) @pre(i < n && v <= 255) fn st_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
-    if i >= n || v > 255 { rt_fatal(99); return 0; }
+@span(p, n) @pre(i < n && v <= 255) fn st_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
+    if i >= n || v > 255 { st_bad(99); return 0; }
     store8(p + i, v);
     return 0;
 }
@@ -938,7 +948,7 @@ world statetest_os {
 
 // First index where a[0..n) and b[0..n) differ, or n.
 @span(a, n, b, n) fn st_code_diff(a: u64, b: u64, n: u64) -> u64 {
-    if n > J_STEPS { rt_fatal(99); return 0; }
+    if n > J_STEPS { st_bad(99); return 0; }
     let c = 0;
     while c < n fuel J_STEPS {
         if span_ld8(a, n, c) != span_ld8(b, n, c) {

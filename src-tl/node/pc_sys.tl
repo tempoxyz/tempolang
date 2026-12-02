@@ -360,7 +360,9 @@ const NP_ROLE_MINT = 3;
             if ll > 0xffffffff {
                 return vc_panic(0x11);          // calc_string_length UnderOverflow (vc_long_len's all-ones)
             }
-            if ll > 32 * 65536 {
+            // (16,000 chunks in a wasm-tf core, whose NP_OUTCAP is 2.5 MiB:
+            // 30.4M gas at 1900 a slot, still past the cap)
+            if ll > 32 * (65536 - TL_WASM_TF * (65536 - 16000)) {
                 return PcStatus.Oog;                  // over 65536 chunks, as for the sequencers above
             }
             let nch = (ll + 31) / 32;
@@ -978,8 +980,8 @@ var np_zfb: [u8; 32];     // a copy of np_zf_addr's 32 bytes (np_zf_a), for chec
 const TF_E_RESERVED = 0x98387502;    // AddressReserved()
 const TF_E_QUOTE = 0xd15b4fe2;       // InvalidQuoteToken()
 const TF_E_EXISTS = 0x15ef3a57;      // TokenAlreadyExists(address)
-const TF_MAXL = 16777216;            // longest string argument (NP_OUTCAP)
-const TF_MAXW = 524288;              // its data words
+const TF_MAXL = 16777216 - TL_WASM_TF * (16777216 - 262144);            // longest string argument (NP_OUTCAP)
+const TF_MAXW = 524288 - TL_WASM_TF * (524288 - 8192);              // its data words
 
 var tf_inited: u64;
 var tf_b: u64;           // scratch words tf_b + 32k, k < 32
@@ -1026,7 +1028,7 @@ var tf_dbb: [u8; TF_MAXL];
 // The lossy string slots: TF_MAXL bytes for each string argument i < 8,
 // static (bss: only the pages a decode writes are backed; tf_init notes the
 // pool).
-const TF_LBC = 134217728;
+const TF_LBC = 134217728 - TL_WASM_TF * (134217728 - 2097152);
 var tf_lbb: [u8; TF_LBC];
 @total @span(return, TF_LBC) fn tf_lb() -> u64 {
     return bufaddr(tf_lbb);

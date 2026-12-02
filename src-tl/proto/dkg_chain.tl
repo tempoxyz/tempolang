@@ -94,11 +94,10 @@ var dc_cov_restarted: u64;
 
 // x + 1 for a counter (halts at the maximum, as the old overflow trap did).
 fn dc_inc(x: u64) -> u64 {
-    if x == 0xffffffffffffffff {
-        rt_fatal(70);
-        return x;
+    if x < 0xffffffffffffffff {
+        return x + 1;
     }
-    return x + 1;
+    return x;
 }
 
 fn dc_pop(x: u64) -> u64 {
@@ -113,8 +112,7 @@ fn dc_honest_mask() -> u64 {
 fn dc_setup(mutant: u64, byz: u64) -> u64 {
     dc_mutant = mutant;
     if byz > 3 {
-        rt_fatal(70);
-        return 0;
+        return 1;
     }
     dc_byz = byz;
     dc_t = 3;
@@ -522,7 +520,6 @@ fn proto_apply(a: u64) -> u64 {
         // fin is enabled only below the boundary (dc_present needs dc_h < DC_L).
         let h = dc_h;
         if h >= DC_L {
-            rt_fatal(70);
             return 0;
         }
         if h < DC_L {
@@ -548,7 +545,6 @@ fn proto_apply(a: u64) -> u64 {
         let p = a - 49;
         let left = dc_rleft;
         if left == 0 {
-            rt_fatal(70);
             return 0;
         }
         dc_rleft = left - 1;

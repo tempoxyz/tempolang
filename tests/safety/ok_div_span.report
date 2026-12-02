@@ -1,0 +1,10 @@
+fn blk line 14 cost 101 traps 8 unproven 0 raw 0 @total @pre
+fn grp line 25 cost 21 traps 5 unproven 0 raw 0 @total @pre
+fn sp line 35 cost 6 traps 1 unproven 0 raw 0 @total
+fn mulq line 43 cost 3 traps 5 unproven 0 raw 0 @total
+fn whole line 48 cost 136 traps 15 unproven 0 raw 0 @total @pre
+fn rest line 57 cost 45 traps 13 unproven 0 raw 0 @total @pre
+fn resti line 70 cost 18 traps 9 unproven 0 raw 0 @total
+fn main line 77 cost 12506 traps 12 unproven 0 raw 0 @total
+summary fns 8 bounded 8 recursive 0 unbounded 0 bound_attr 0 total_attr 8 traps 68 unproven 0 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
+region: 4 raw sites and 8 additions proven, 15 call sites checked, 0 functions with requirements, 15 of 15 span arguments proven

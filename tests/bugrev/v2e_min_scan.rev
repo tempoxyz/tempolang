@@ -1,0 +1,13 @@
+# v2e_min, as it was before it collected the epoch table twice: one scan in
+# slot order, which misses a pin that moves to a lower slot while it runs
+# (v2e_reserve copies the node's generation into a free slot below the
+# node's own, then the node moves its own on), so an adoption frees the
+# pages a forked reader's generation names. Found by the model checker
+# (src-tl/tests/mc_v2e.tl): its hole case reads a page another generation
+# wrote (check 1).
+class=resource-lifecycle
+fix='this change'
+file=store/v2_merge.tl
+edit='s/\/\/ The oldest generation a pinned reader holds, or g when none is older\.\n.*?\nvar v2e_snap: \[u64; 128\];\nfn v2e_min\(g: u64\) -> u64 \{\n.*?\n\}\n/\/\/ The oldest generation a pinned reader holds, or g when none is older.\nfn v2e_min(g: u64) -> u64 {\n    if v2e_tab == 0 {\n        return g;\n    }\n    let m = g;\n    let i = 0;\n    while i < V2E_SLOTS fuel V2E_SLOTS {\n        let s = v2e_sp(i);\n        let e = pf_r64(s, 16, 0);\n        if pf_r64(s, 16, 8) == 1 && e != 0 && e - 1 < m {\n            m = e - 1;\n        }\n        i = i + 1;\n    }\n    return m;\n}\n/s'
+test='sh tests/conc/run.sh v2e_pin_hole'
+want='mc: error assert harness:0 p2 chek 1 '
