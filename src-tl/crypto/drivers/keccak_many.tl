@@ -61,9 +61,12 @@ fn km_next(n: u64) -> u64 {
     return (km_rng >> 33) % n;
 }
 
+var km_err: u64;
+
 fn km_ns() -> u64 {
     if syscall6(228, 2, bufaddr(km_ts), 0, 0, 0, 0) != 0 {
-        exit(90);
+        km_err = 90;
+        return 0;
     }
     let p = bufaddr(km_ts);
     return wadd(wmul(load64(p), 1000000000), load64(p + 8));
@@ -110,7 +113,8 @@ fn km_fill() -> u64 {
             }
         }
         if off > KM_BUF - 8192 || n > 4500 {
-            exit(6);
+            km_err = 6;
+            return 0;
         }
         km_off[i] = off;
         km_len[i] = n;
@@ -142,6 +146,9 @@ fn km_fill() -> u64 {
 fn km_test(mode: u64) -> u64 {
     km_rng = 7;
     km_fill();
+    if km_err != 0 {
+        return km_err;
+    }
     k_use_ref = 1;
     let i = 0;
     while i < KM_CNT fuel KM_CNT {
@@ -167,7 +174,7 @@ fn km_test(mode: u64) -> u64 {
         keccak_use_jit();
     }
     if (mode == 'p' || mode == 'g') && k_jit8 != 0 {
-        exit(3);
+        return 3;
     }
     i = 0;
     while i < KM_CNT fuel KM_CNT {
@@ -377,6 +384,9 @@ fn km_bench(ms: u64) -> u64 {
         km_say('m', 'a', 'n', 'y');
         put('\n');
         flush();
+        if km_err != 0 {
+            return km_err;
+        }
         s = s + 1;
     }
     return 0;

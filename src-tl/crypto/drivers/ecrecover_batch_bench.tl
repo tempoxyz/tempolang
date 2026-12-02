@@ -27,6 +27,8 @@ var bb_r: [u64; 7];
 var bb_pos: u64;
 
 // Process CPU time in ns; exit 90 when the clock fails.
+var bb_err: u64;
+
 fn bb_now() -> u64 {
     if syscall6(228, 2, bufaddr(bb_ts), 0, 0, 0, 0) == 0 {
         let s = load64(bufaddr(bb_ts));
@@ -35,7 +37,7 @@ fn bb_now() -> u64 {
             return s * 1000000000 + ns;
         }
     }
-    exit(90);
+    bb_err = 90;
     return 0;
 }
 
@@ -368,7 +370,7 @@ fn bb_cmp() -> u64 {
     put('\n');
     flush();
     if bad != 0 {
-        exit(3);
+        return 3;
     }
     return 0;
 }
@@ -454,7 +456,6 @@ fn main() -> u64 {
         t = t + 1;
     }
     if cnt == 0 {
-        exit(4);
         return 4;
     }
     let j = 0;
@@ -483,20 +484,26 @@ fn main() -> u64 {
     put('\n');
     if bad != 0 {
         flush();
-        exit(3);
+        return 3;
     }
     // timing: one at a time, then batches
     let run = 0;
     while run < 7 fuel 7 {
         let t0 = bb_now();
+        if bb_err != 0 {
+            return bb_err;
+        }
         let i = 0;
         while i < n fuel 100000000 {
             if bb_one(base + 104 * (i % cnt)) != 1 {
-                exit(5);
+                return 5;
             }
             i = i + 1;
         }
         bb_r[run] = wsub(bb_now(), t0);
+        if bb_err != 0 {
+            return bb_err;
+        }
         run = run + 1;
     }
     bb_report(0, n);
@@ -507,6 +514,9 @@ fn main() -> u64 {
             run = 0;
             while run < 7 fuel 7 {
                 let t0 = bb_now();
+                if bb_err != 0 {
+                    return bb_err;
+                }
                 let i = 0;
                 let s = 0;
                 while i < n && s < 100000000 fuel 100000000 {
@@ -516,12 +526,15 @@ fn main() -> u64 {
                         k = k + 1;
                     }
                     if ec_recover_batch(b) != b {
-                        exit(6);
+                        return 6;
                     }
                     i = i + b;
                     s = s + 1;
                 }
                 bb_r[run] = wsub(bb_now(), t0);
+                if bb_err != 0 {
+                    return bb_err;
+                }
                 run = run + 1;
             }
             bb_report(b, n);

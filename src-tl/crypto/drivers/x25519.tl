@@ -78,8 +78,8 @@ fn xd_vec() -> u64 {
     if c == 'i' {
         return xd_iter();
     }
-    exit(5);
-    return 0;
+    vf_err = 5;
+    return 5;
 }
 
 fn x25519_drv_main() -> u64 {
@@ -88,6 +88,9 @@ fn x25519_drv_main() -> u64 {
     while it < MAX_SRC && vf_next() == 1 fuel MAX_SRC {
         it = it + 1;
         xd_vec();
+        if vf_err != 0 {
+            return vf_err;
+        }
     }
     return vf_done(bufaddr(xd_name), 8);
 }
