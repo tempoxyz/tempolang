@@ -1656,6 +1656,14 @@ if [ -f tests/xe/gpend.sh ] && grp xe && want xe_gpend; then
   if bash tests/xe/gpend.sh > "$T/xe_gpend.log" 2>&1; then ok "xe_gpend ($(grep -h 'gadm=1: general' "$T/xe_gpend.log" | tail -n 1 | sed 's/^xe_gpend: //' | cut -c1-200))"; else bad xe_gpend "$(grep FAIL "$T/xe_gpend.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_gpend
 fi
+# the same over disk3 (GP_D3=1: an XE_COLD=disk3 validator on a datadir
+# v2): with TL_SPLITVAL=1 general admission's process reads the state
+# through the store's reserved reader slot; without it TL_XE_GADM=1 stays
+# off and says so
+if [ -f tests/xe/gpend.sh ] && grp xe && want xe_gpend_d3; then
+  if GP_D3=1 bash tests/xe/gpend.sh > "$T/xe_gpend_d3.log" 2>&1; then ok "xe_gpend_d3 ($(grep -h 'answered\|stays off' "$T/xe_gpend_d3.log" | sed 's/^xe_gpend: //' | cut -c1-120 | tr '\n' ' ' | cut -c1-240))"; else bad xe_gpend_d3 "$(grep FAIL "$T/xe_gpend_d3.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_gpend_d3
+fi
 
 # Blocks of 30,000+ transactions through xe's intake (tests/xe/big.sh: a
 # lone STATE_FILES=xe validator with TL_XE_SRC=1 takes a burst in one block;

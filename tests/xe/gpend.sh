@@ -21,6 +21,13 @@
 #  - with TL_XE_GADM=1 the process ran and answered every question in time
 #    (its stats line's gq <answered>/<late>: at least the reads, none late);
 #    with TL_XE_GADM=0 it did not run.
+# GP_D3=1: the same over disk3 (STATE_FILES=xe XE_COLD=disk3, VAL_STATE=
+# xe_d3), where the process reads the state through the store's reserved
+# reader slot: TL_XE_GADM=1 with TL_SPLITVAL=1 (the slot) passes every check
+# above, and TL_XE_GADM=1 without it says it stays off ("needs
+# TL_SPLITVAL=1") and admits in the consensus process, checked as
+# TL_XE_GADM=0 (before the fix the process's first state read halted the
+# node: "a forked process read the state with no reader slot").
 # usage: bash tests/xe/gpend.sh   env: VAL (an xe validator ELF; built when
 #        unset), GP_* (tests/xe/gpend_send.sh's), W (work dir, kept with
 #        KEEP=1 or on failure)
@@ -31,9 +38,13 @@ W=${W:-$(mktemp -d "${TMPDIR:-/tmp}/xe_gpend.XXXXXX")}
 mkdir -p "$W"
 NT=${GP_NT:-3}
 fail=0
+D3=${GP_D3:-0}
+VS=full; MODES="1 0"
+[ "$D3" = 1 ] && { VS=xe_d3; MODES="1 n"; }
 if [ -z "${VAL:-}" ]; then
   VAL=$W/val_xe
-  STATE_FILES=xe sh scripts/node-devnet/build-validator.sh seed/tlc "$VAL" > "$VAL.log" 2>&1 || { tail -n 5 "$VAL.log"; echo "xe_gpend: FAIL build xe"; exit 1; }
+  if [ "$D3" = 1 ]; then STATE_FILES=xe XE_COLD=disk3 sh scripts/node-devnet/build-validator.sh seed/tlc "$VAL" > "$VAL.log" 2>&1
+  else STATE_FILES=xe sh scripts/node-devnet/build-validator.sh seed/tlc "$VAL" > "$VAL.log" 2>&1; fi || { tail -n 5 "$VAL.log"; echo "xe_gpend: FAIL build xe"; exit 1; }
 fi
 # a free port base: six consecutive ports no TCP socket holds (tests/xe/in.sh's)
 freebase() {
@@ -51,17 +62,23 @@ PD=
 killtree() { local c; for c in $(pgrep -P "$1" 2> /dev/null); do killtree "$c"; done; kill -TERM "$1" 2> /dev/null; }
 trap '[ -z "$PD" ] || { killtree "$PD"; wait "$PD" 2> /dev/null; }' EXIT
 trap 'exit 1' INT TERM HUP
-for g in 1 0; do
-  t="gadm=$g"
+for g in $MODES; do
+  t="gadm=$g"; ge="TL_XE_GADM=$g"
+  [ "$D3" = 1 ] && [ "$g" = 1 ] && { t="disk3 gadm=1 splitval=1"; ge="TL_XE_GADM=1 TL_SPLITVAL=1"; }
+  [ "$g" = n ] && { t="disk3 gadm=1 no slot"; ge="TL_XE_GADM=1"; }
   b=$(freebase)
   env VPORT=$b VRPC=$((b + 1)) XPORT=$((b + 2)) XRPC=$((b + 3)) FPORT=$((b + 4)) FRPC=$((b + 5)) TIMEOUT=600 \
-    KEEP=1 W=$W/run$g VAL=$VAL VAL_STATE=full STEPS=1 VAL_ENV="TL_XE_SRC=1 TL_XE_GADM=$g" PER=1 EXP=0 NOFEED=1 \
+    KEEP=1 W=$W/run$g VAL=$VAL VAL_STATE=$VS STEPS=1 VAL_ENV="TL_XE_SRC=1 $ge" PER=1 EXP=0 NOFEED=1 \
     LONE_HOOK=tests/xe/gpend_send.sh bash tests/node/pipe_devnet/run.sh > "$W/run$g.log" 2>&1 &
   PD=$!
   wait "$PD" || :
   PD=
   P=$W/run$g/lone
-  grep -q '^pipe_devnet: ok' "$W/run$g.log" && echo "xe_gpend: $t: lone run (ports $b..$((b + 5))): ok" || { echo "xe_gpend: FAIL $t: lone run: $(grep -a '^FAIL' "$W/run$g.log" | head -3 | tr '\n' ' ')"; fail=1; }
+  # over disk3 pipe_devnet also wants xe's kernel to have run a transaction
+  # (xe_tx); this hook sends general transactions only, so that one is not
+  # a failure here
+  lf=$(grep -a '^FAIL' "$W/run$g.log" | grep -v "xe's kernel ran no transaction over disk3" || :)
+  { grep -q '^pipe_devnet: ok' "$W/run$g.log" || { [ "$D3" = 1 ] && [ -z "$lf" ]; }; } && echo "xe_gpend: $t: lone run (ports $b..$((b + 5))): ok" || { echo "xe_gpend: FAIL $t: lone run: $(grep -a '^FAIL' "$W/run$g.log" | head -3 | tr '\n' ' ')"; fail=1; }
   [ ! -s "$P.hookerr" ] || { echo "xe_gpend: FAIL $t: gpend_send.sh: $(head -n 3 "$P.hookerr" | tr '\n' ' ')"; fail=1; }
   read -r at h0 h2 < "$P.gp" 2> /dev/null || at=
   if [ -z "$at" ] || [ ! -s "$P.gpr" ]; then echo "xe_gpend: FAIL $t: no results from gpend_send.sh"; fail=1; continue; fi
@@ -91,7 +108,12 @@ for g in 1 0; do
   else
     ! grep -aq '^node: mpool busy/rep/ops' "$P.err" "$P.out" 2> /dev/null && echo "xe_gpend: $t: no general admission's process: ok" ||
       { echo "xe_gpend: FAIL $t: general admission's process ran"; fail=1; }
+    if [ "$g" = n ]; then
+      grep -aq 'TL_XE_GADM=1 over a disk store needs TL_SPLITVAL=1' "$P.err" "$P.out" 2> /dev/null && echo "xe_gpend: $t: it said it stays off: ok" ||
+        { echo "xe_gpend: FAIL $t: no 'needs TL_SPLITVAL=1' line"; fail=1; }
+    fi
   fi
+  ! grep -aq 'no reader slot' "$P.err" "$P.out" 2> /dev/null || { echo "xe_gpend: FAIL $t: a forked process read the state with no reader slot"; fail=1; }
 done
 if [ $fail = 0 ]; then echo "xe_gpend: ok"; [ -n "${KEEP:-}" ] || rm -rf "$W"
 else echo "xe_gpend: FAIL (work dir $W)"; fi

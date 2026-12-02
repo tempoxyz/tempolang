@@ -51,11 +51,23 @@ var spv_gp: SpvGp;
 // it) when TL_XE_GADM is not 1, the RPC store's ring is not the file's
 // (TL_RPC_RING_FILE=0) or a mapping or the fork failed.
 var spv_kgp: [u8; 16] = "TL_XE_GADM=";
+var spv_m_gnord: [u8; 80] = "node: TL_XE_GADM=1 over a disk store needs TL_SPLITVAL=1 (its reader slot): off";
 fn spv_gstart() -> u64 {
     if spv_gp != SpvGp.Off {
         return 0;
     }
     if vr_fr_n == 0 || rs_fback != 1 || imp_env(bufaddr(spv_kgp), 11, 0) != 1 {
+        return 0;
+    }
+    // over a disk store (xe over disk3) the process reads the state as a
+    // forked reader, through the v2 reader slot the store reserves only
+    // with TL_SPLITVAL=1 (node/state_disk3.tl d3_rd, st_fork_rd 1); without
+    // it the store halts the first read (92), so admission stays here
+    if st_fetch == 1 && st_fork_rd != 1 {
+        flush();
+        na_eputs(bufaddr(spv_m_gnord), 80);
+        na_eput(10);
+        na_eflush();
         return 0;
     }
     if spv_map() == 0 {
@@ -72,6 +84,7 @@ fn spv_gstart() -> u64 {
     ovl_mirror_init();
     flush();
     na_eflush();
+    spv_ppid = nd_getpid();
     let pid = spv_fork(1);              // node/spv.tl: the child never returns
     if pid > 18446744073709547520 {
         return 0;
@@ -95,6 +108,7 @@ fn spv_gstart() -> u64 {
 fn spv_gchild(armed: PdArmed) -> u64 {
     spv_role = SpvRole.Mempool;
     spv_gp = SpvGp.Admit;
+    st_fork_rd = wmul(st_fork_rd, 3);   // over a disk store, its reader slot's holder (node/state_disk3.tl d3_rd)
     ly_child();
     nd_prefault(spv_m2, SPV_M2, 0);
     store64(spv_ctlp() + SPV_C_PID, nd_getpid());
