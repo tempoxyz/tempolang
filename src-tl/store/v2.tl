@@ -6716,6 +6716,7 @@ fn v2_rd_load(g: u64) -> u64 {
     let wid = v2_wal_id;
     v2rc_save();
     v2sx_own();
+    v2lu_carry();
     v2_reset();
     v2_soft = 1;
     v2_wal_id = wid;
