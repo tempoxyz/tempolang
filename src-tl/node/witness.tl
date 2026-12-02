@@ -19,14 +19,14 @@
 
 @deterministic;
 
-const WT_MAXN = 4194304;      // nodes per block
-const WT_DATA = 268435456;    // per-block bytes (paths, values, child arrays)
-const WT_TCAP = 4194304;      // witness table slots (power of two)
-const WT_TMASK = 4194303;
-const WT_THALF = 2097152;     // the table stays at most half full
-const WT_TDATA = 1073741824;  // witness node bytes, kept across blocks
-const WT_TDMAX = 1073741784;  // WT_TDATA - 40: a node's hash, bytes and padding fit below it
-const WT_SCR = 16777216;      // encoding scratch
+const WT_MAXN = 4194304 - TL_WASM_TF * (4194304 - 16384);      // nodes per block
+const WT_DATA = 268435456 - TL_WASM_TF * (268435456 - 2097152);    // per-block bytes (paths, values, child arrays)
+const WT_TCAP = 4194304 - TL_WASM_TF * (4194304 - 16384);      // witness table slots (power of two)
+const WT_TMASK = 4194303 - TL_WASM_TF * (4194303 - 16383);
+const WT_THALF = 2097152 - TL_WASM_TF * (2097152 - 8192);     // the table stays at most half full
+const WT_TDATA = 1073741824 - TL_WASM_TF * (1073741824 - 4194304);  // witness node bytes, kept across blocks
+const WT_TDMAX = 1073741784 - TL_WASM_TF * (1073741784 - 4194264);  // WT_TDATA - 40: a node's hash, bytes and padding fit below it
+const WT_SCR = 16777216 - TL_WASM_TF * (16777216 - 1048576);      // encoding scratch
 const WT_REC = 512;           // depth budget of the recursive walks
 const WT_ENCN = 1300;         // a node's RLP (wt_enc's output)
 const WT_PAYN = 1200;         // its payload
@@ -40,7 +40,13 @@ enum WtKind {
     Hash,
 }
 
-var wt_ready: u64;
+// wt_init's one-time setup: Cold until wt_init ran, Ready after.
+machine WtInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var wt_ready: WtInit;
 @capacity(WT_MAXN, fatal) var wn_n: u64;
 var wn_kind: [u8; WT_MAXN];
 var wn_a: [u64; WT_MAXN];     // leaf/ext: path (one nibble per byte); branch: 16 child ids; hash: 32 bytes
@@ -108,7 +114,7 @@ var wt_gv: u64;               // wt_get result value
 var wt_gvl: u64;
 
 fn wt_init() -> u64 {
-    if wt_ready == 1 {
+    if wt_ready == WtInit.Ready {
         return 0;
     }
     wt_data = rt_alloc(WT_DATA);
@@ -120,7 +126,7 @@ fn wt_init() -> u64 {
     let er = wt_emptyp();
     store8(er, 0x80);
     keccak256(er, 1, er);
-    wt_ready = 1;
+    wt_ready = WtInit.Ready;
     wt_reset();
     return 0;
 }

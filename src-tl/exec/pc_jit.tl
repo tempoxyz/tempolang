@@ -11,7 +11,14 @@
 // 0 auto (SHA extensions if present, else the scalar generated code), 1
 // scalar generated code only, 2 no generated code (crypto's tl0 keccak,
 // sha256 and blake2f rounds). Set before pc_jit_init (pctest's argument).
-var pc_jit_mode: u64;
+// The precompiles' code: generated with SHA extensions where present (Jit),
+// generated without them (NoSha), or the tl0 paths only (Tl0).
+machine PcJit {
+    Jit, NoSha, Tl0;
+    * -> NoSha;
+    * -> Tl0;
+}
+var pc_jit_mode: PcJit;
 @range(140737488355328) var pcx_st: u64;          // xj_sha256 state: H || W || count (512 bytes)
 
 // One-time setup (exec_init): builds the generated code and probes cpuid.
@@ -20,7 +27,7 @@ fn pc_jit_init() -> u64 {
         return 0;
     }
     pcj_setup();
-    if pc_jit_mode == 2 {
+    if pc_jit_mode == PcJit.Tl0 {
         b2f_jit = 0;
         bnj_off = 1;     // 0x06-0x08 on crypto/bn254.tl too
         return 0;
@@ -37,7 +44,7 @@ fn pc_sha_blocks(src: u64, n: u64) -> u64 {
     }
     let ni = 0;
     let code = xj_s2_fn;
-    if pc_jit_mode == 0 && pcj_have_ni() == 1 {
+    if pc_jit_mode == PcJit.Jit && pcj_have_ni() == 1 {
         ni = 1;
         code = xjn_code;
     }
@@ -80,7 +87,7 @@ fn pcj_build() -> u64 {
         xjn_sha256_build();          // the SHA-NI path
     }
     secp256k1_use_jit();
-    if pc_jit_mode == 0 {
+    if pc_jit_mode == PcJit.Jit {
         hash_use_jit();
     } else {
         keccak_use_jit();

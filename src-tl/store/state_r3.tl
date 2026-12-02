@@ -242,6 +242,28 @@ world state_r3_os { env: sr3_slurp; spawn: sr3_memfd, sr3_mapsh; disk: sr3_pwrit
     return d;
 }
 
+// With TL_FULL_R3=1, what every start of r3 runs on, made once and before
+// any fork (node/state_full.tl st_warm at the node's start, else sr3_cfg):
+// the catch-up lists (ST_D_B bytes each, untouched until used), the JIT
+// keccak, and r3's code, handle page and shared mapping (store/r3.tl
+// r3_prep), so no start (sr3_go, r3_respawn) maps anything.
+var sr3_prepd: u64;
+@once fn sr3_prep() -> u64 {
+    if sr3_prepd == 1 {
+        return 0;
+    }
+    sr3_prepd = 1;
+    sr3_envn = sr3_slurp(bufaddr(sr3_envpath), bufaddr(sr3_env), SR3_ENVB);
+    if sr3_getenv(bufaddr(sr3_k_on), 11, 0) != 1 {
+        return 0;
+    }
+    sr3_pa = mpt_block(ST_D_B, 1);
+    sr3_ps = mpt_block(ST_D_B, 1);
+    keccak_use_jit();
+    r3_prep();
+    return 0;
+}
+
 // The knobs, once (node/state_full.tl sf_init, before any root): st_r3 1
 // only when TL_FULL_R3=1 (default 0: inline mpt_mem roots). Returns st_r3.
 @once fn sr3_cfg() -> u64 {
@@ -249,7 +271,7 @@ world state_r3_os { env: sr3_slurp; spawn: sr3_memfd, sr3_mapsh; disk: sr3_pwrit
         return st_r3;
     }
     sr3_cfgd = 1;
-    sr3_envn = sr3_slurp(bufaddr(sr3_envpath), bufaddr(sr3_env), SR3_ENVB);
+    sr3_prep();
     if sr3_getenv(bufaddr(sr3_k_on), 11, 0) != 1 {
         return 0;
     }
@@ -266,8 +288,6 @@ world state_r3_os { env: sr3_slurp; spawn: sr3_memfd, sr3_mapsh; disk: sr3_pwrit
     // alone they queued behind the front workers (bench box, 8 CPUs: root
     // wait 1.55 -> 1.10 us/tx); TL_FULL_R3_ONL=0 keeps them off it
     r3_onl = sr3_getenv(bufaddr(sr3_k_onl), 15, 1);
-    sr3_pa = mpt_block(ST_D_B, 1);
-    sr3_ps = mpt_block(ST_D_B, 1);
     sr3_pid = r3s_getpid();
     // the pool's generation word, shared with every process forked from
     // now on (mapped once, here at startup: no run-phase mapping)
@@ -381,7 +401,7 @@ fn sr3_fork_skip(on: u64) -> u64 {
 // inherits stays twice in memory once this process writes it. So the pool
 // is mapped MAP_SHARED from a memfd from sr3_cfg on (st_init's pool, empty
 // then; a load that maps over it, a snapshot's parallel rebuild or an
-// image, has its used range copied back at the next start: sr3_share, in
+// image, has its used range copied back when it ends: sr3_reshare, in
 // SR3_SHCH chunks, each mapped over itself, so the copy never holds more
 // than a chunk twice), and the workers fork with that and their own
 // globals only (sr3_fork_skip). Nothing writes the pool while they run: this
@@ -489,39 +509,35 @@ fn sr3_share(all: u64) -> u64 {
     return 0;
 }
 
+// After a load that mapped over the pool (store/state.tl st_load_done_par's
+// parallel rebuild, st_img_take's image; both node/snap.tl's, at startup):
+// its used range copied back into the shared memfd now, before r3 starts,
+// instead of at a start on the block path, and the rest of the pool mapped
+// shared too (sr3_share 1, as sr3_cfg: the rebuild's last region past its
+// used bytes was private, and pages the tries grow into there would stay
+// private). The load stopped the workers first (sr3_rebase); the next
+// root's start forks them over this.
+fn sr3_reshare() -> u64 {
+    if st_r3 == 0 {
+        return 0;
+    }
+    sr3_scan();
+    return sr3_share(1);
+}
+
 // Before a fork of the workers: the provider's index of this base built here
 // (xe/xe_r3p_mem.tl xpm_ix_build; the workers inherit it), the mappings
-// listed (sr3_scan), the pool shared (sr3_share) and the rest left out of
-// the fork (sr3_fork_skip).
+// listed (sr3_scan) and the rest left out of the fork (sr3_fork_skip). The
+// pool is shared already (sr3_cfg, sr3_reshare): nothing is mapped here.
 fn sr3_prefork() -> u64 {
     xpm_ix_build();
     sr3_scan();
-    sr3_share(0);
     return sr3_fork_skip(1);
 }
 
-// The first start: r3_start sets up the JIT keccak and maps r3's shared
-// memory, first-use allocations kept out of the run phase (a root reaches
-// here from the node's run-phase paths); later starts are r3_respawn's,
-// which allocates nothing.
-var sr3_once: u64;
-@once fn sr3_first(r: u64, inl: u64) -> u64 {
-    if sr3_once == 1 {
-        return 0;
-    }
-    sr3_once = 1;
-    if inl == 0 {
-        sr3_prefork();
-    }
-    let e = r3_start(r, inl, sr3_flush);
-    if inl == 0 {
-        sr3_fork_skip(0);
-    }
-    return e;
-}
-
 // r3 started (or started again) over the tries as they are: the caller has
-// just rooted them (st_root_mm), with no write since.
+// just rooted them (st_root_mm), with no write since. Every start is
+// r3_respawn's, over what sr3_prep made (sr3_cfg ran it): it maps nothing.
 fn sr3_go() -> u64 {
     let r = sr3_nw;
     let inl = 0;
@@ -530,17 +546,12 @@ fn sr3_go() -> u64 {
         inl = 1;
     }
     sr3_inl = inl;
-    let e = 0;
-    if sr3_once == 0 {
-        e = sr3_first(r, inl);
-    } else {
-        if inl == 0 {
-            sr3_prefork();
-        }
-        e = r3_respawn(r, inl, sr3_flush);
-        if inl == 0 {
-            sr3_fork_skip(0);
-        }
+    if inl == 0 {
+        sr3_prefork();
+    }
+    let e = r3_respawn(r, inl, sr3_flush);
+    if inl == 0 {
+        sr3_fork_skip(0);
     }
     if e != 0 {
         return sr3_fail(R3Err.Dead);

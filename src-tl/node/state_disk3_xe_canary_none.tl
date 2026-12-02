@@ -44,3 +44,7 @@ fn d3t_e_sk(sk: u64, k: u64) -> u64 {
 fn d3t_e_xpath() -> u64 {
     return 0;
 }
+
+fn d3t_e_p2(k: u64) -> u64 {
+    return 0;
+}

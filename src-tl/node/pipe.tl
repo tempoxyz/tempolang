@@ -264,10 +264,10 @@ session Build {
     imp_b_defer = 0;
     if e != 0 {
         let bh = 0;
-        if if_bh_miss == 1 || tp_bh_hit == 1 {
+        if if_bh_miss == 1 || tp_bh_hit == TpBhHit.Hit {
             bh = 1;
         }
-        tp_bh_hit = 0;
+        tp_bh_hit = TpBhHit.Miss;
         vt_rewind();
         if bh == 1 {
             return PpErr.Bh;

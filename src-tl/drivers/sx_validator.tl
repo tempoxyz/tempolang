@@ -3235,6 +3235,9 @@ fn main() -> u64 {
     rjc_init();
     sh_init();
     if_bh_init();
+    hd_init();
+    vg_bd_dig_once();
+    pr_init();
     if argc() < 5 {
         na_eputs(bufaddr(vd_m_use), 144);
         na_eput(10);

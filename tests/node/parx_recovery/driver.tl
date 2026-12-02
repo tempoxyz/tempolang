@@ -129,7 +129,7 @@ fn main() -> u64 {
     exec_par_begin(1);
     // Enable the REAL trace wrapper -> log hook -> owner-note chain.
     pax_lgm = nd_mmap(2 * PAX_LOGCAP);
-    pax_lp = 0; pax_ln = 0; pax_wl = 1; pax_lbad = 0;
+    pax_lp = 0; pax_ln = 0; pax_wl = PaxWl.Logged; pax_lbad = PaxLbad.Whole;
     let prior = pr_mem + 32768;
     pr_write(prior, pr_x, 2);
     exec_par_full(0); exec_par_own(1);

@@ -678,7 +678,7 @@ var vt_ah_sn: [u64; 256];
 const VT_AHB = 256;
 @grant(decode) @span(digest, 32, bytes, len) fn vt_node_block_ahead(digest: u64, bytes: u64, len: Len) -> u64 {
     vt_init();
-    if vs_n == 0 || vt_vs_own() == 0 || len > VT_SLOTB || vt_used >= VT_N || (mp_on == MpWatch.On && mp_live == 1 && pr_ready == 1) {
+    if vs_n == 0 || vt_vs_own() == 0 || len > VT_SLOTB || vt_used >= VT_N || (mp_on == MpWatch.On && mp_live == 1 && pr_ready == PrReady.Ready) {
         return vt_node_block(digest, bytes, len);
     }
     if vt_find(digest) != VT_NONE {
@@ -1271,7 +1271,7 @@ fn vt_vs_block() -> u64 {
     // without a live pool (a catch-up's replay, a validator not fed yet)
     // every transaction is posted: nothing else knows a sender
     let pool = 0;
-    if mp_on == MpWatch.On && mp_live == 1 && pr_ready == 1 {
+    if mp_on == MpWatch.On && mp_live == 1 && pr_ready == PrReady.Ready {
         pool = 1;
     }
     if vt_vs_own() == 0 {
@@ -1601,7 +1601,7 @@ fn vt_mp_hints(hdr: u64) -> u64 {
     vt_vs_took = 0;
     vt_vs_late = 0;
     vt_vs_wus = 0;
-    if mp_on == MpWatch.Off || mp_live == 0 || pr_ready == 0 {
+    if mp_on == MpWatch.Off || mp_live == 0 || pr_ready == PrReady.Unset {
         // no pool: the sender workers' jobs for the block (vt_vs_block
         // posted every transaction at its arrival), and this thread
         vt_hx_got = vt_vs_hints(txs, n);
@@ -1850,7 +1850,7 @@ fn vt_rw_workers() -> u64 {
 // vt_apply, the block decoded in slot 0 (header hdr, hash d32): its
 // transactions the mempool cannot hint yet go to the workers.
 @span(d32, 32) fn vt_rw_early(d32: u64, hdr: u64) -> u64 {
-    if vt_rw_workers() == 0 || mp_on == MpWatch.Off || mp_live == 0 || pr_ready == 0 {
+    if vt_rw_workers() == 0 || mp_on == MpWatch.Off || mp_live == 0 || pr_ready == PrReady.Unset {
         return 0;
     }
     let txs = fld(0, B_TXS);
@@ -2766,10 +2766,16 @@ var vt_rxh: [u8; 24];
     return e + 1;
 }
 
+// The RPC store's time in vt_committed since node/val_fin.tl vg_commit
+// zeroed it (us): the F line's rpc_us, taken out of its st_us.
+var vt_fus_rpc: u64;
+
 // vt_committed(c), then the receipts entry e1 - 1 vt_rx_load took (0 none)
 // freed: its block is final.
 @effect(final) fn vt_rx_commit(c: u64, e1: u64) -> u64 {
+    let t = imp_now_us();
     let r = vt_committed(c);
+    vt_fus_rpc = wadd(vt_fus_rpc, wsub(imp_now_us(), t));
     if e1 > 0 && e1 <= VT_RXN {
         vt_rx_ok[e1 - 1] = 0;
     }
@@ -2910,7 +2916,9 @@ var vt_rxh: [u8; 24];
         vt_n_final = wadd(vt_n_final, 1);
         // committed: the JSON-RPC's head moves (node/val_rpc.tl; no-op in
         // node/val_rpc_none.tl)
+        let rt = imp_now_us();
         vt_committed(c);
+        vt_fus_rpc = wadd(vt_fus_rpc, wsub(imp_now_us(), rt));
         mp_hx_free(bufaddr(vt_dig) + c * 32);
         i = i + 1;
     }

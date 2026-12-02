@@ -106,7 +106,6 @@ src-tl/crypto/keccak.tl	keccak256_jit	jit_cpu	crypto
 src-tl/crypto/keccak.tl	keccak_jit_sponge	jit_cpu	crypto
 src-tl/crypto/keccak.tl	keccak256_many	region_param	crypto
 src-tl/crypto/keccak.tl	keccak8_group	region_global	crypto
-src-tl/crypto/keccak.tl	keccak_sponge_buf	region_global	crypto
 src-tl/crypto/keccak.tl	keccak256	region_param	crypto
 src-tl/crypto/secp256k1.tl	ec_wnaf	crypto_core	crypto
 src-tl/crypto/secp256k1.tl	k6_pdbl	jit_cpu	crypto
@@ -126,7 +125,6 @@ src-tl/crypto/secp256k1.tl	ecv_sqrt	jit_cpu	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_word	region_global	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_cpuid	jit_cpu	crypto
 src-tl/crypto/sha256.tl	sha256_blocks	jit_cpu	crypto
-src-tl/crypto/sha256.tl	sha256_update	byte_loop	crypto
 src-tl/crypto/x86_jit.tl	xj_end	syscall	crypto
 src-tl/crypto/x86_jit.tl	xj_copy	jit_cpu	crypto
 src-tl/crypto/x86_jit.tl	xj_probe	jit_cpu	crypto
@@ -164,7 +162,6 @@ src-tl/exec/blocktest.tl	bz_sha256_to	call_unchecked	regions
 src-tl/exec/drivers/authscratch.tl	as_guard	region_global	regions
 src-tl/exec/drivers/canary.tl	cz_st8	region_global	regions
 src-tl/exec/drivers/canary.tl	cz_code	region_global	regions
-src-tl/exec/drivers/canary.tl	cz_zw	region_global	regions
 src-tl/exec/drivers/diff_fee.tl	df_tx	region_global	regions
 src-tl/exec/drivers/diff_fee.tl	df_data	region_global	regions
 src-tl/exec/drivers/diff_fee.tl	df_hd_tx	call_unchecked	regions
@@ -174,12 +171,10 @@ src-tl/exec/drivers/diff_fee.tl	df_hd_fsload	call_unchecked	regions
 src-tl/exec/drivers/diff_fee.tl	df_hd_set_token	call_unchecked	regions
 src-tl/exec/drivers/diff_fee.tl	df_hd_fee_fields	call_unchecked	regions
 src-tl/exec/drivers/diffgen.tl	dg_sign_hash	call_unchecked	regions
-src-tl/exec/drivers/evm_fuse.tl	fz_wp	region_global	regions
 src-tl/exec/drivers/evm_fuse.tl	fz_pacp	region_global	regions
 src-tl/exec/drivers/evm_pac.tl	pc_pacp	region_global	regions
 src-tl/exec/drivers/tempotest.tl	tt_rt	region_global	regions
 src-tl/exec/drivers/tempotest.tl	tt_aa_access_gas	call_unchecked	regions
-src-tl/exec/dump.tl	dp_hb	region_global	regions
 src-tl/exec/dump.tl	dp_hexb	call_unchecked	regions
 src-tl/exec/dump.tl	dp_lgdata	call_unchecked	regions
 src-tl/exec/dump.tl	dp_slot_kv	region_global	regions
@@ -207,9 +202,7 @@ src-tl/exec/logs.tl	lg_stkw	region_global	regions
 src-tl/exec/logs.tl	lg_rp	region_global	regions
 src-tl/exec/node_adapter.tl	na_extra	region_global	regions
 src-tl/exec/node_adapter.tl	na_np_committee	call_unchecked	regions
-src-tl/exec/par_ahead.tl	pax_g_tab	region_global	regions
 src-tl/exec/par_ahead.tl	pax_g_off	region_global	regions
-src-tl/exec/par_ahead.tl	pax_g_pp	region_global	regions
 src-tl/exec/par_ahead.tl	pax_lg_at	region_global	regions
 src-tl/exec/par_ahead.tl	pax_onote	call_unchecked	regions
 src-tl/exec/par_ahead.tl	pax_affine	syscall	sys
@@ -246,7 +239,6 @@ src-tl/exec/state.tl	sx_tf	region_global	regions
 src-tl/exec/state.tl	sx_tf_set	region_global	regions
 src-tl/exec/state.tl	sx_shash_of	region_param	regions
 src-tl/exec/state.tl	sx_dla_at	region_global	regions
-src-tl/exec/statetest.tl	st_t0p	region_global	regions
 src-tl/exec/statetest.tl	st_st64	region_param	regions
 src-tl/exec/statetest.tl	st_argv_raw	argv	sys
 src-tl/exec/statetest.tl	st_argb	region_global	regions
@@ -325,6 +317,7 @@ src-tl/net/dpeers.tl	dw_in_at	region_global	regions
 src-tl/net/dpeers.tl	dw_out_at	region_global	regions
 src-tl/net/ecies.tl	ei_ctr	call_unchecked	regions
 src-tl/net/ecies.tl	ei_mul	call_unchecked	regions
+src-tl/net/ecies.tl	ei_mac	call_unchecked	regions
 src-tl/net/p2p_fetch.tl	pf_arg_fk	argv	sys
 src-tl/net/p2p_fetch.tl	pf_arg_pa	argv	sys
 src-tl/net/peers.tl	np_g_c	region_global	regions
@@ -389,9 +382,6 @@ src-tl/node/voter.tl	vtx_ovl_commit	call_unchecked	regions
 src-tl/node/voter.tl	vt_bytes	region_param	regions
 src-tl/node/voter.tl	vtx_sc_from	region_param	regions
 src-tl/node/voter.tl	vtx_rxm	region_global	regions
-src-tl/node/vpx.tl	vpx_payp	region_global	regions
-src-tl/node/vpx.tl	vpx_bufp	region_global	regions
-src-tl/node/vpx.tl	vpx_ehp	region_global	regions
 src-tl/node/vpx.tl	vpx_sl	region_param	regions
 src-tl/oracle/native_g0.tl	g0n_const	call_unchecked	regions
 src-tl/proto/mc.tl	mc_slot	region_global	regions
@@ -537,7 +527,6 @@ src-tl/xe/xe_st.tl	xs_fqe	region_global	regions
 src-tl/xe/xe_st.tl	xs_fse	region_global	regions
 src-tl/xe/xe_st.tl	xw_ent	region_global	regions
 src-tl/xe/xe_st.tl	xw_oldp	region_global	regions
-src-tl/xe/xe_st.tl	xs_ctlp	region_global	regions
 src-tl/xe/xe_sys.tl	xo_map	syscall	sys
 src-tl/xe/xe_sys.tl	xo_unmap	syscall	sys
 src-tl/xe/xe_sys.tl	xo_reap	syscall	sys

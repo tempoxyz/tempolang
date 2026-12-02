@@ -23,16 +23,16 @@
 
 @deterministic;
 
-const SV_MAXA = 1048576;
-const SV_MAXS = 4194304;
-const SV_MAXJ = 4194304;
+const SV_MAXA = 1048576 - TL_WASM_TF * (1048576 - 16384);
+const SV_MAXS = 4194304 - TL_WASM_TF * (4194304 - 16384);
+const SV_MAXJ = 4194304 - TL_WASM_TF * (4194304 - 16384);
 const SV_NONE = 18446744073709551615;
 const SV_HALT = 93;           // an index past its table, or a leaf field longer than its word
-const SV_ADDRB = 20971520;    // SV_MAXA x 20
-const SV_W32B = 33554432;     // SV_MAXA x 32
-const SS_W32B = 134217728;    // SV_MAXS x 32
-const SJ_W32B = 134217728;    // SV_MAXJ x 32
-const WS_POSTB = 8388608;     // SV_MAXA x 8
+const SV_ADDRB = 20971520 - TL_WASM_TF * (20971520 - 327680);    // SV_MAXA x 20
+const SV_W32B = 33554432 - TL_WASM_TF * (33554432 - 524288);     // SV_MAXA x 32
+const SS_W32B = 134217728 - TL_WASM_TF * (134217728 - 524288);    // SV_MAXS x 32
+const SJ_W32B = 134217728 - TL_WASM_TF * (134217728 - 524288);    // SV_MAXJ x 32
+const WS_POSTB = 8388608 - TL_WASM_TF * (8388608 - 131072);     // SV_MAXA x 8
 enum SvJournal {
     Acct = 1, // account fields changed: old values saved
     NewAcct,  // account appended
@@ -47,7 +47,13 @@ enum SvStatus {
     Gone,   // sv_st: destroyed this block and not recreated
 }
 
-var sv_ready: u64;
+// sv_init's one-time setup: Cold until sv_init ran, Ready after.
+machine SvInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var sv_ready: SvInit;
 @capacity(SV_MAXA, drop) var sv_n: u64;
 var sv_addr: u64;      // 20 per account
 var sv_bal: u64;       // 32 per account
@@ -66,7 +72,8 @@ var ss_val: u64;       // 32 per slot
 // in the slots it touches. Chains run newest first (each link to an older
 // slot), so dropping the newest slots (state_revert, prestate_reset) pops
 // them off their bucket heads.
-const SS_HN = 1048576;        // buckets (a power of two: ss_bucket keeps 20 bits)
+const SS_HN = 1048576 - TL_WASM_TF * (1048576 - 16384);        // buckets (a power of two: ss_bucket keeps 64 - SS_SH bits)
+const SS_SH = 44 + TL_WASM_TF * 6;  // 20 bits (14 in a wasm-tf core)
 var ss_head: [u64; SS_HN];    // bucket: its newest slot + 1 (0: empty)
 var ss_next: [u64; SV_MAXS];  // slot: the next older slot of its bucket + 1 (0: end)
 @capacity(SV_MAXJ, drop) var sj_n: u64;
@@ -95,12 +102,15 @@ var sv_loading: SvLoad;
 // block whose codes pass SV_CODEB, the arena's size, is refused (cap_hit,
 // ImpErr.UnavCap) as one past SV_MAXA accounts is, so no block the arena
 // held is refused.
-const SV_CODEB = 17179869184;
+// A wasm-tf core (an embedder's node, a few dozen MiB in all) maps 2 MiB
+// and takes a block's codes past it from the arena (sv_ctake): such a block
+// grows the arena by them rather than being refused.
+const SV_CODEB = 17179869184 - TL_WASM_TF * (17179869184 - 2097152);
 var sv_cbm: u64;
 var sv_cb: u64;
 
 fn sv_init() -> u64 {
-    if sv_ready == 1 {
+    if sv_ready == SvInit.Ready {
         return 0;
     }
     sv_addr = rt_alloc(SV_ADDRB);
@@ -114,7 +124,7 @@ fn sv_init() -> u64 {
     sv_empty_ch = rt_alloc(32);
     sv_cbm = nd_mmap_4k(SV_CODEB);
     keccak256(sv_ecp(), 0, sv_ecp());
-    sv_ready = 1;
+    sv_ready = SvInit.Ready;
     return 0;
 }
 
@@ -137,6 +147,9 @@ fn sv_init() -> u64 {
     }
     let o = sv_cb;
     if n > SV_CODEB || o > SV_CODEB - n {
+        if TL_WASM_TF != 0 {
+            return rt_alloc(n);      // wasm-tf: past its 2 MiB, the arena's
+        }
         cap_hit(CapKind.Codes);
         o = 0;
     } else {
@@ -328,7 +341,7 @@ fn sv_live(i: u64) -> u64 {
 
 @total @span(key32, 32) fn ss_bucket(acct: u64, key32: u64) -> u64 {
     let x = load64(key32) ^ load64(key32 + 8) ^ load64(key32 + 16) ^ load64(key32 + 24);
-    return wmul(wadd(x, wmul(acct, 0x9E3779B97F4A7C15)), 0x9E3779B97F4A7C15) >> 44;
+    return wmul(wadd(x, wmul(acct, 0x9E3779B97F4A7C15)), 0x9E3779B97F4A7C15) >> SS_SH;
 }
 
 // The bucket of (acct, key32), below SS_HN.
@@ -869,7 +882,13 @@ var sv_set: [u8; SV_MAXA];    // account fields written this block
 var sv_st: [u8; SV_MAXA];     // SVS_*: existence this block
 var sv_wiped: [u8; SV_MAXA];  // destroyed this block: parent storage discarded (stays 1 when recreated)
 var ss_dirty: [u8; SV_MAXS];  // slot written this block
-var ws_ready: u64;
+// ws_init's one-time setup: Cold until ws_init ran, Ready after.
+machine WsInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var ws_ready: WsInit;
 // The next W line is the block's root node (First) or not.
 machine WsFirst {
     Rest, First = 1;
@@ -939,7 +958,7 @@ machine WsNeed {
 var ws_need_storage: WsNeed;     // 1: its storage trie, 0: the account trie
 
 fn ws_init() -> u64 {
-    if ws_ready == 1 {
+    if ws_ready == WsInit.Ready {
         return 0;
     }
     wt_init();
@@ -956,7 +975,7 @@ fn ws_init() -> u64 {
     ws_zero32 = rt_alloc(32);
     sv_zero(ws_zerop(), 32);
     ws_val = rt_alloc(32);
-    ws_ready = 1;
+    ws_ready = WsInit.Ready;
     return 0;
 }
 

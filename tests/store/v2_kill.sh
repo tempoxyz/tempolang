@@ -66,7 +66,7 @@ T=${TMPDIR:-/tmp}/tl-store-v2k.$$
 mkdir -p "$T/d"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-"$TLC" build0 src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl $S/v2_file.tl $S/v2_wal_file.tl $S/drivers/v2_dst.tl -o "$T/v2k" >/dev/null || { echo "v2_kill build FAILED"; exit 1; }
+"$TLC" build0 src-tl/rt.tl src-tl/lib/os.tl src-tl/lib/layout.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/kv_rng.tl $S/simdisk.tl $S/mpt_mem.tl $S/pages.tl $S/v2_index.tl $S/v2.tl $S/v2_root.tl $S/v2_delta.tl $S/v2_wal.tl $S/v2_merge.tl $S/v2_nrun.tl $S/v2_file.tl $S/v2_wal_file.tl $S/uring.tl $S/v2_file_batch.tl $S/drivers/v2_dst.tl -o "$T/v2k" >/dev/null || { echo "v2_kill build FAILED"; exit 1; }
 fail=0
 acked=0
 made=$("$T/v2k" K $SEED $BLOCKS 2 1 "$T/d/state.v2" 1 1 2>&1)
@@ -392,5 +392,38 @@ for n in 1; do
     done
 done
 echo "v2_kill file nrun runs=$nr"
+# Batched commit-data reads on a real file (TL_V2M_RDB=1): byte-identical .v2
+# datadir output vs TL_V2M_RDB=0 (plain and TL_V2_NRUN=1), forked-merger runs
+# with io_uring opened in v2m_child, and canary 8 (checksum bit flipped on a
+# batched page in the merger child) caught.
+for n in 0 1; do
+    rm -f "$T/r0.v2" "$T/r0.v2.wal" "$T/r1.v2" "$T/r1.v2.wal"
+    o0=$(env -u TL_V2M_RDB TL_V2_NRUN=$n "$T/v2k" c 1 80 2 0 0 1 0 0 "$T/r0.v2" 2>&1); rc0=$?
+    o1=$(env TL_V2M_RDB=1 TL_V2_NRUN=$n "$T/v2k" c 1 80 2 0 0 1 0 0 "$T/r1.v2" 2>&1); rc1=$?
+    if [ $rc0 -ne 0 ] || [ $rc1 -ne 0 ] || ! cmp -s "$T/r0.v2" "$T/r1.v2"; then
+        echo "v2_kill FAIL rdb byte-identical nrun=$n (rc0=$rc0 rc1=$rc1)"; fail=1
+    fi
+done
+rk=0
+for m in D G H; do
+    rm -f "$T/f.v2" "$T/f.v2.wal"
+    out=$(env TL_V2M_RDB=1 TL_V2_NRUN=1 TL_V2_NRUN_CHECK=1 "$T/v2k" $m 1 120 2 1 0 1 0 0 "$T/f.v2" 2>&1); rc=$?
+    last=$(echo "$out" | tail -n 1)
+    rk=$((rk + 1))
+    case "$last" in
+        *" fail=0") [ $rc -eq 0 ] || { echo "v2_kill FAIL rdb $m rc=$rc: $last"; fail=1; } ;;
+        *) echo "v2_kill FAIL rdb $m rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+    esac
+done
+echo "v2_kill file rdb runs=$rk (byte-identical c nrun=0,1 ok)"
+s=1; caught=0
+while [ $s -le 12 ] && [ $caught = 0 ]; do
+    rm -f "$T/f.v2" "$T/f.v2.wal"
+    out=$(env TL_V2M_RDB=1 "$T/v2k" D $s 120 2 0 8 1 0 0 "$T/f.v2" 2>&1); rc=$?
+    last=$(echo "$out" | tail -n 1)
+    case "$last" in *" fail=0") [ $rc -eq 0 ] || caught=$s ;; *) caught=$s ;; esac
+    s=$((s + 1))
+done
+if [ $caught = 0 ]; then echo "v2_kill canary 8 (rdb forked child checksum) NOT caught in 12 seeds"; fail=1; else echo "v2_kill canary 8 caught (seed $caught)"; fi
 [ $fail -eq 0 ] && echo "v2_kill PASS"
 exit $fail

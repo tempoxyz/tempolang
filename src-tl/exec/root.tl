@@ -8,15 +8,20 @@
 @deterministic;
 
 var er_b: [u8; 160];      // address || balance || code hash || slot key || value
-var er_ready: u64;
+// er_init has run (On) or not yet (Off).
+machine ErInit {
+    Off, On;
+    Off -> On;
+}
+var er_ready: ErInit;
 
 // store/mpt.tl defines st_keccak256 over crypto/keccak.tl.
 
 // Init phase: tl-store's one-time allocations (sr_init runs mpt_init and
 // allocates sr_buf; sr_begin exits 78 without it).
 fn er_init() -> u64 {
-    if er_ready == 0 {
-        er_ready = 1;
+    if er_ready == ErInit.Off {
+        er_ready = ErInit.On;
         er_sr_init();
     }
     return 0;
