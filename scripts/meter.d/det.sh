@@ -5,9 +5,14 @@
 # their own file names them) and the escaped ones, per directory; the
 # escapes (@nondeterministic("why") files and functions) and their lines;
 # and the files of the determinism scope that carry neither marker.
-# Ratchets in docs/ARCHITECTURE.md: "Determinism ratchet: deterministic >=
-# N", "Determinism escape ratchet: det_escaped <= N" and "Determinism scope
-# ratchet: det_unmarked <= 0" (its directories are the "Determinism scope:"
+# Ratchets in docs/ARCHITECTURE.md: "Determinism escape ratchet: det_escaped
+# <= N", "Determinism scope ratchet: det_unmarked <= 0" and "Determinism
+# consensus ratchet: det_consensus_gap <= N", each a count of lines or
+# files not checked, so deleting code never raises one. The deterministic
+# lines and their share of all function lines are a detinfo line, not a
+# meter: deleting checked code lowers both (a share D/N falls whenever
+# deleted lines are more deterministic than the rest), and deleting code is
+# progress (its directories are the "Determinism scope:"
 # line's; a file there but under drivers/ that has functions and neither
 # @deterministic; nor @nondeterministic("why"); is unmarked).
 #
@@ -57,7 +62,7 @@ FILENAME ~ /detoff$/ { isoff[$1] = 1; next }
 END {
     for (k in dd) if (dd[k] || ed[k] || ef[k]) printf "detdir %s deterministic %d of %d (%s)%s%s%s\n", k, dd[k], tot[k], pct(dd[k], tot[k]), (ed[k] ? sprintf(", escapes %d", ed[k]) : ""), (ef[k] ? sprintf(", escaped functions %d", ef[k]) : ""), ((ed[k] || ef[k]) ? sprintf(", escaped lines %d", xl[k]) : "") | "LC_ALL=C sort"
     close("LC_ALL=C sort")
-    printf "meter deterministic %d lines %s of function lines (seams %d lines)\n", DD, pct(DD, N), SL
+    printf "detinfo deterministic %d of %d function lines (%s; seams %d lines), informational: the gaps are the ratchets\n", DD, N, pct(DD, N), SL
     printf "meter det_escaped %d lines escaped: %d files, %d functions\n", XL, E, EF
     for (k in cd) printf "detcons %s deterministic %d of %d (%s)\n", k, cd[k], cd[k] + cg[k], pct(cd[k], cd[k] + cg[k]) | "LC_ALL=C sort"
     close("LC_ALL=C sort")

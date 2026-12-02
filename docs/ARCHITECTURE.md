@@ -3271,14 +3271,18 @@ tl0c/cost.tl, so a change that grows one past its budget does not compile;
 docs/TYPES_LEDGER.md, "proofs to speed"; set when the leader's per-transaction
 helpers, xe_tx1 and xe_batch were budgeted).
 
-Determinism ratchet: deterministic >= 237515 function lines (tl0c/det.tl:
-functions of `@deterministic` files and functions, less the world's seam
-functions and the escaped ones; docs/HILLCLIMB.md, "Implemented:
-determinism" and "Default on: node/, exec/, store/, xe/"; raised from 24021
-when the rule became the default in node/, exec/, store/ and xe/: 210,584 of
-437,362 function lines, 48.1%). Raised to 233,254 when sched_yield joined the hints that keep
-memory (the TL_PAR workers, the warm builder's idle wait and fpx lost their
-escapes) and net/bparts.tl was marked; the escape ratchet fell to 3,503 then.
+Determinism lines (informational, not a ratchet): scripts/meter.d/det.sh's detinfo line
+gives the function lines of `@deterministic` files and functions, less the
+world's seam functions and the escaped ones, and their share of all
+function lines (tl0c/det.tl; docs/HILLCLIMB.md, "Implemented: determinism"
+and "Default on: node/, exec/, store/, xe/"). It was a ratchet on the line
+count (deterministic >= N, last 237,515) until deleting checked code
+tripped it: removing a deterministic line lowers the count and, whenever
+the removed lines are more deterministic than the rest, the share too. The
+determinism ratchets are the counts of what is not checked, which deleting
+code never raises: det_consensus_gap (the consensus path's unchecked
+lines), det_escaped (escaped lines) and det_unmarked (scope files with no
+mode).
 
 Determinism scope: consensus proto world net node exec store xe (tl0c/det.tl:
 every .tl file of these directories but their drivers/ that has functions
