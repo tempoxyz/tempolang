@@ -15,6 +15,8 @@
 //
 // Build: rt.tl tl0tv/sat.tl tests/tl0tv_sat.tl (tests/tl0tv_sat.files).
 
+// the solver's first phase, which tl0tv/path.tl keeps in tl0tv
+var tvs_pinit: u64;
 var tt_s: u64;
 @capacity(1000000, drop) var tt_fail: u64;
 var tt_ts: [u8; 16];

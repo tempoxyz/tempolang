@@ -320,6 +320,160 @@ var tvp_pmv: [u8; TVP_PMCAP];
     return 0;
 }
 
+// The phase the solver (tl0tv/sat.tl tvs_encode) first gives each
+// variable: 0 true, 1 false. Only the search reads it.
+var tvs_pinit: u64;
+const TVP_SAT0 = 4000;
+
+// tvb_sat, the search restarted when it runs out of conflicts: a query the
+// solver does not settle in TVP_SAT0 conflicts is asked again with the other
+// first phase, then both again with four times the conflicts, up to budget.
+// Each answer is tvb_sat's (a checked model or a checked proof); only how
+// long the search takes to find one changes.
+@total fn tvp_sat(q: u64, budget: u64) -> u64 {
+    let b = TVP_SAT0;
+    let r = 2;
+    let k = 0;
+    while k < 16 fuel 16 {
+        if b > budget {
+            b = budget;
+        }
+        tvs_pinit = k & 1;
+        r = tvb_sat(q, b);
+        // settled, or unknown for another reason than the conflicts
+        if r != 2 || tvs_n_conflicts < b || (b >= budget && (k & 1) == 1) {
+            break;
+        }
+        if (k & 1) == 1 {
+            b = wmul(b, 4);
+        }
+        k = k + 1;
+    }
+    tvs_pinit = 0;
+    return r;
+}
+
+// Models of satisfiable queries, kept to answer later ones: a query that
+// one of them (an assignment of every input, completed with 0 and with loads
+// made consistent) makes true is satisfiable, and needs no solve. They only
+// ever stand for a solver's model (pruning acts on unsatisfiable answers
+// alone, cut mode drops candidates a model breaks), so a model that misses
+// changes nothing but time, and no proof rests on one.
+const TVP_MK = 4;
+const TVP_MLD = 16384;
+const TVP_MLDM = 16383;
+var tvp_mval: [u64; 4194304];
+var tvp_mlen: [u64; TVP_MK];
+var tvp_mnext: u64;
+@capacity(TVP_MK, drop) var tvp_mcnt: u64;
+var tvp_mla: [u64; TVP_MLD];
+var tvp_mlo: [u64; TVP_MLD];
+var tvp_mlv: [u64; TVP_MLD];
+var tvp_mls: [u64; TVP_MLD];
+var tvp_mstamp: u64;
+
+// Keeps the last satisfiable solve's values of the inputs blasted so far.
+@total fn tvp_mcap() -> u64 {
+    let k = tvp_mnext;
+    if k >= TVP_MK {
+        k = 0;
+    }
+    let base = k * TVT_CAP;
+    let n = tvt_n;
+    let t = 1;
+    while t < n && t < TVT_CAP fuel TVT_CAP {
+        let op = tvt_op(t);
+        if op == TO_VAR || op == TO_LD64 || op == TO_LD8 {
+            tvp_mval[(base + t) & 4194303] = tvb_value(t);
+        }
+        t = t + 1;
+    }
+    tvp_mlen[k] = n;
+    tvp_mnext = (k + 1) % TVP_MK;
+    if tvp_mcnt < TVP_MK {
+        tvp_mcnt = tvp_mcnt + 1;
+    }
+    return 0;
+}
+
+// Whether model k makes boolean term q true: every term up to q evaluated,
+// inputs from the model (0 past it), each load given the value of the first
+// load of its size, version and address (so equal loads read equal values).
+@total fn tvp_mtry(k: u64, q: u64, upto: u64) -> u64 {
+    if k >= TVP_MK || q >= TVT_CAP || q >= tvt_n || upto < q {
+        return 0;
+    }
+    let st = wadd(tvp_mstamp, 1);
+    tvp_mstamp = st;
+    let base = k * TVT_CAP;
+    let len = tvp_mlen[k];
+    let t = 1;
+    while t <= upto && t < tvt_n && t < TVT_CAP fuel TVT_CAP {
+        let op = tvt_op(t);
+        let x = 0;
+        if op == TO_K {
+            x = tvt_v(t);
+        } else if op == TO_VAR || op == TO_LD64 || op == TO_LD8 {
+            if t < len {
+                x = tvp_mval[(base + t) & 4194303];
+            }
+            if op != TO_VAR {
+                let a = tvt_get(tvt_a(t));
+                let key = op | (tvt_v(t) << 8);
+                let h = (wmul(wadd(wmul(a, 0x9e3779b97f4a7c15), key), 0xbf58476d1ce4e5b9) >> 40) & TVP_MLDM;
+                let found = 0;
+                let p = 0;
+                while p < 64 && found == 0 fuel 64 {
+                    if tvp_mls[h] != st {
+                        tvp_mls[h] = st;
+                        tvp_mla[h] = a;
+                        tvp_mlo[h] = key;
+                        tvp_mlv[h] = x;
+                        found = 1;
+                    } else if tvp_mla[h] == a && tvp_mlo[h] == key {
+                        x = tvp_mlv[h];
+                        found = 1;
+                    }
+                    h = (h + 1) & TVP_MLDM;
+                    p = p + 1;
+                }
+                if found == 0 {
+                    return 0;
+                }
+                if op == TO_LD8 {
+                    x = x & 255;
+                }
+            }
+        } else {
+            x = tvt_fold(op, tvt_get(tvt_a(t)), tvt_get(tvt_b(t)), tvt_get(tvt_c(t)));
+        }
+        tvt_set(t, x);
+        t = t + 1;
+    }
+    return tvt_get(q) != 0;
+}
+
+// Whether a kept model makes q true (newest first); every term up to upto
+// keeps its value under that model (tvt_get).
+@total fn tvp_mwit(q: u64) -> u64 {
+    return tvp_mwit_upto(q, q);
+}
+@total fn tvp_mwit_upto(q: u64, upto: u64) -> u64 {
+    if tvt_isk(q) {
+        return tvt_v(q) != 0;
+    }
+    let i = 0;
+    let n = tvp_mcnt;
+    while i < n && i < TVP_MK fuel TVP_MK {
+        let k = (tvp_mnext + TVP_MK - 1 - i) % TVP_MK;
+        if tvp_mtry(k, q, upto) {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // The path condition so far, with the assumptions and facts, as a term.
 @total fn tvp_pcterm() -> u64 {
     let a = tvt_k(1);
@@ -344,6 +498,8 @@ var tvp_pmv: [u8; TVP_PMCAP];
 
 @total fn tvp_reset() -> u64 {
     tvp_pm_reset();
+    tvp_mcnt = 0;
+    tvp_mnext = 0;
     tvp_npq = 0;
     tvp_facts = 0;
     tvp_np[0] = 0;
@@ -451,10 +607,26 @@ var tvp_pmv: [u8; TVP_PMCAP];
                 let nq = tvb_nq;
                 forced = 2;
                 tvp_npq = wadd(tvp_npq, 1);
-                if tvb_sat(tvt_band(pc, c), TVP_PBUDGET) == 0 {
-                    forced = 0;
-                } else if tvb_sat(tvt_band(pc, tvt_bnot(c)), TVP_PBUDGET) == 0 {
-                    forced = 1;
+                // a side an earlier model already satisfies needs no solve
+                let q1 = tvt_band(pc, c);
+                if tvp_mwit(q1) == 0 {
+                    let r1 = tvp_sat(q1, TVP_PBUDGET);
+                    if r1 == 0 {
+                        forced = 0;
+                    } else if r1 == 1 {
+                        tvp_mcap();
+                    }
+                }
+                if forced == 2 {
+                    let q0 = tvt_band(pc, tvt_bnot(c));
+                    if tvp_mwit(q0) == 0 {
+                        let r0 = tvp_sat(q0, TVP_PBUDGET);
+                        if r0 == 0 {
+                            forced = 1;
+                        } else if r0 == 1 {
+                            tvp_mcap();
+                        }
+                    }
                 }
                 tvb_nq = nq;
                 tvp_pm_put(pc, c, forced);
