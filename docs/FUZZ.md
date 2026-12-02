@@ -68,3 +68,15 @@ transaction on a pre-state), blockchain (blocks on a pre-state).
   refuses them; the node's witness mode would need its own seam.
 - Halts are reported as reverts (tuner compares only success).
 - Invariant failures: none are checked on the tempolang side.
+
+## Lean vs. the tl0 compiler
+
+This is a separate differential test: the Lean evaluator and the x86-64
+program built by tl0c must agree on exit status or trap and every stdout byte.
+Run `sh scripts/lean-diff.sh 200 1 OUT` with the pinned Lean toolchain.
+It checks the original-source regression, random core grammar, focused
+nested places/enums/vector operations, and mutants of real tl0 functions.
+`OUT/div<N>.tl` contains a minimized disagreement.
+
+For the emitted-forms inventory, corpus selection and a complete vector
+width sweep, see [Lean differential fuzzing](../lean/README.md#differential-fuzzing).
