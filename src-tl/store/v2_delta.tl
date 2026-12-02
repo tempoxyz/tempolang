@@ -314,6 +314,10 @@ fn v2l_reclaim() -> u64 {
         return 0;
     }
     let r0 = v2l_oldest();
+    // the view this process published visible before it reads the pins: a
+    // reader stores its pin, fences, then rechecks the view (store/v2_merge.tl
+    // v2e_advance_lim), so either this sees its pin or it sees the publish
+    mfence();
     let mp = v2l_minpin();
     if mp < r0 {
         r0 = mp;
