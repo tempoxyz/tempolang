@@ -1403,6 +1403,13 @@ fn vd_flush() -> u64 {
                 put(' ');
                 put('r');
             }
+            // the send's wall clock (ms), as the P and F lines' w= (node/val_glue.tl
+            // vg_wall): splits the gap between a proposal and the next build
+            // into the vote round and the hand-off
+            put(' ');
+            put('w');
+            put('=');
+            put_num(sk_now_ms());
             put(10);
             if vd_tr != 0 {
                 let ev = 'n';
