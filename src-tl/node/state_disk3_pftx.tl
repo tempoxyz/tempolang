@@ -26,6 +26,13 @@ fn d3pf_block() -> u64 {
     if hd_hx_n == 0 || hd_hx_n > IMP_MAX_TX || imp_senders == 0 || imp_env == 0 {
         return 0;
     }
+    let sk = xe_vfy_pf_skip();
+    if sk >= hd_hx_n {
+        return 0;
+    }
+    if sk > 0 {
+        return d3pf_txs_from(hd_hx_t0, sk, hd_hx_n, imp_senders, imp_px_need, d3pf_coinbase());
+    }
     return d3pf_txs(hd_hx_t0, hd_hx_n, imp_senders, imp_px_need, d3pf_coinbase());
 }
 
