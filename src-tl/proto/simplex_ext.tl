@@ -123,7 +123,15 @@ var s_notar: [u64; 48];
 var s_null: [u64; 48];
 var s_fin: [u64; 48];
 
-var kmode: u64;
+// Who knows what: the model checker's omniscient knower of every vote sent
+// (Omni), or node kself with only the votes it received, as in the DST
+// (Local).
+machine Kmode {
+    Omni, Local;
+    * -> Omni;
+    * -> Local;
+}
+var kmode: Kmode;
 var kself: u64;
 var r_notar: [u8; 16500];
 var r_null: [u8; 240];
@@ -138,10 +146,9 @@ fn ext_config(term: u64, ne: u64, cf: u64, bound: u64) -> u64 {
         x_ne = ne;
         x_cf = cf;
         x_bound = bound;
-    } else {
-        rt_fatal(70);
+        return 0;
     }
-    return 0;
+    return 1;
 }
 
 // Blocks always fit (MAXB is sized for the largest tree); the guard halts if
@@ -156,17 +163,15 @@ fn add_block(e: u64, v: u64, p: u64, pay: u64, h: u64, c: u64) -> u64 {
         b_height[nb] = h;
         b_content[nb] = c;
         nblocks = nb + 1;
-    } else {
-        rt_fatal(70);
+        return 0;
     }
-    return 0;
+    return 1;
 }
 
 @pre(e < NE) fn build_epoch(e: u64) -> u64 {
     let g = nblocks;
     if g >= MAXB {
-        rt_fatal(70);
-        return 0;
+        return 1;
     }
     e_gen[e] = g;
     add_block(e, 0, g, 0, 0, g);
@@ -200,8 +205,7 @@ fn proto_setup(views: u64, leader_offset: u64, m: u64) -> u64 {
         ext_config(1, 1, 0, 1);
     }
     if views > VMAX {
-        // too many views for the block tables: halt
-        rt_fatal(70);
+        // too many views for the block tables: refuse
         return 1;
     }
     nv = views;
@@ -226,7 +230,7 @@ fn proto_setup(views: u64, leader_offset: u64, m: u64) -> u64 {
     if w <= 63 {
         bw = w;
     }
-    kmode = 0;
+    kmode = Kmode.Omni;
     if 4 + nv * (2 * bw + 1) > 64 || (x_ne == 2 && 1 + bw + nv * (2 * bw + 1) > 64) {
         return 1;
     }
@@ -237,7 +241,6 @@ fn proto_setup(views: u64, leader_offset: u64, m: u64) -> u64 {
 fn tstart(v: u64) -> u64 {
     let t = x_term;
     if t == 0 || v == 0 || v > VS {
-        rt_fatal(70);
         return 1;
     }
     return ((v - 1) / t) * t + 1;
@@ -246,7 +249,6 @@ fn tstart(v: u64) -> u64 {
 fn nts(v: u64) -> u64 {
     let t = x_term;
     if t == 0 || v == 0 || v > VS {
-        rt_fatal(70);
         return 1;
     }
     return ((v - 1) / t + 1) * t + 1;
@@ -256,7 +258,6 @@ fn nts(v: u64) -> u64 {
 fn leader(e: u64, v: u64) -> u64 {
     let t = x_term;
     if t == 0 || v == 0 || v > VS {
-        rt_fatal(70);
         return 0;
     }
     let idx = ((v - 1) / t + 1 + loff) % 4;
@@ -299,7 +300,7 @@ fn k_notar(i: u64, b: u64) -> u64 {
     if i >= NI || b >= MAXB {
         return 0;
     }
-    if kmode == 0 || i == kself {
+    if kmode == Kmode.Omni || i == kself {
         if i >= H {
             return 1;
         }
@@ -319,7 +320,7 @@ fn k_null(e: u64, i: u64, v: u64) -> u64 {
     if e >= NE || i >= NI || v >= VS {
         return 0;
     }
-    if kmode == 0 || i == kself {
+    if kmode == Kmode.Omni || i == kself {
         if i >= H {
             return 1;
         }
@@ -336,7 +337,7 @@ fn k_fin(i: u64, b: u64) -> u64 {
     if i >= NI || b >= MAXB {
         return 0;
     }
-    if kmode == 0 || i == kself {
+    if kmode == Kmode.Omni || i == kself {
         if i >= H {
             return 1;
         }
@@ -848,7 +849,6 @@ fn xp_or(w: u64, x: u64, sh: u64) -> u64 {
     if sh <= 63 {
         return w | (x << sh);
     }
-    rt_fatal(70);
     return w;
 }
 
@@ -856,7 +856,6 @@ fn xp_shr(w: u64, sh: u64) -> u64 {
     if sh <= 63 {
         return w >> sh;
     }
-    rt_fatal(70);
     return 0;
 }
 

@@ -882,7 +882,7 @@ fn main() -> u64 {
     mv_put('\n');
     mv_flush();
     if pt_n_fail != 0 {
-        exit(1);
+        return 1;
     }
     return 0;
 }

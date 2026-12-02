@@ -62,14 +62,14 @@ var rg_nv: u64;
 fn rg_block(s: u64) -> u64 {
     rg_cache_buf();
     if s >= RS_SLOTS {
-        exit(99);
+        return rpc_internal();
     }
     let e = s * RG_EW;
     let rec = rs_rec(s);
     let num = mem_ld64(rec, 10, 0);
     let k = rs_key(rec + 32);
     if rg_cache == 0 {
-        exit(99);                       // never: nd_mmap halts on failure
+        return rpc_internal();          // never: nd_mmap halts on failure
     }
     if mem_ld64(rg_cache, RG_CW, e) == wadd(num, 1) && mem_ld64(rg_cache, RG_CW, e + 1) == k {
         return e;
@@ -117,7 +117,7 @@ fn rg_block(s: u64) -> u64 {
     }
     rs_pool_release();
     if rg_cache == 0 {
-        exit(99);                       // never: set above
+        return rpc_internal();          // never: set above
     }
     if c >= 1 { mem_st64(rg_cache, RG_CW, e + 3, t0); }
     if c >= 2 { mem_st64(rg_cache, RG_CW, e + 4, t1); }
@@ -137,8 +137,16 @@ machine RgErr {
     * -> Ok;
 }
 var rg_err: RgErr;
-var rg_short: u64;      // the walk reached a block the ring does not hold before RG_BLOCKS (rpc_unav)
-var rg_lshort: u64;     // rg_short of the cached rg_lp
+// Short: the walk reached a block the ring does not hold before RG_BLOCKS
+// (rpc_unav); Full otherwise.
+machine RgShort {
+    Full, Short;
+    Full -> Short;
+    Short -> Short;
+    * -> Full;
+}
+var rg_short: RgShort;
+var rg_lshort: RgShort; // rg_short of the cached rg_lp
 fn rg_tip() -> u64 {
     rg_err = RgErr.Ok;
     if rs_have == RsHave.Empty {
@@ -152,7 +160,7 @@ fn rg_tip() -> u64 {
     }
     let hk = rs_key(rs_rec(hs) + 32);
     if rg_lk != 0 && rg_lk == hk {
-        if rg_lshort == 1 {
+        if rg_lshort == RgShort.Short {
             rpc_unav = RpcUnav.Unav;
         }
         return rg_lp;
@@ -163,12 +171,12 @@ fn rg_tip() -> u64 {
     rg_nv = 0;
     let zeros = 0;
     let filled = 0;
-    rg_short = 0;
+    rg_short = RgShort.Full;
     let i = 0;
     while i < maxb && i < RG_WALK fuel RG_WALK {
         if i > rs_head { break; }       // never: maxb <= rs_head
         let s = rs_slot(rs_head - i);
-        if s >= RS_SLOTS { rg_short = 1; break; }     // RS_NONE
+        if s >= RS_SLOTS { rg_short = RgShort.Short; break; }     // RS_NONE
         rg_block(s);
         let e = s * RG_EW;              // rg_block's entry
         if rg_cache == 0 { break; }     // never: rg_block maps it
@@ -218,7 +226,7 @@ fn rg_tip() -> u64 {
     rg_lp = price;
     rg_lk = hk;
     rg_lshort = rg_short;
-    if rg_short == 1 {
+    if rg_short == RgShort.Short {
         rpc_unav = RpcUnav.Unav;
     }
     return price;

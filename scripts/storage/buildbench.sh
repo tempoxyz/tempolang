@@ -62,6 +62,10 @@ impl=$1; ds=$2
 case $impl in tempolang*) ;; *) sb_die "buildbench: tempolang only" ;; esac
 label=; case $impl in *@*) label=${impl#*@} ;; esac
 if [ -n "$label" ]; then L=$(echo "$label" | tr 'a-z-' 'A-Z_'); eval "TL_FRONT=\${TL_FRONT_$L:-\${TL_FRONT:-}}"; export TL_FRONT; fi
+# TL_PIPE_<LABEL> (else TL_PIPE): that arm's TL_PIPE, so a pipelined bundle's
+# arm (pack.sh PIPE_PROPOSE=1) runs its pipeline with TL_PIPE_<LABEL>=1 while
+# another arm's stays unset (off): the front no longer turns it on itself
+if [ -n "$label" ]; then eval "lp=\${TL_PIPE_$L-\${TL_PIPE-}}"; if [ -n "$lp" ]; then TL_PIPE=$lp; export TL_PIPE; else unset TL_PIPE; fi; fi
 SB_LABEL=$impl; export SB_LABEL
 # txgen.nu node-args (lib.sh SB_NU_MIN): nu from $SD/bin first (setup.sh bin)
 PATH=$SD/bin:$PATH; export PATH

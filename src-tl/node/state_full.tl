@@ -89,7 +89,12 @@ const SF_SET2_B = 8 * SF_SET2;  // its bytes
 const SF_RECS = SF_POOL / SF_REC;  // the records the pool holds
 const SF_ITER = 1099511627776; // 2^40: the bound of loops over a file or a write set
 
-var sf_ready: u64;
+// sf_init has run (Ready, set once).
+machine SfReady {
+    Unset, Ready = 1;
+    Unset -> Ready;
+}
+var sf_ready: SfReady;
 // Genesis until the genesis alloc is Sealed.
 machine SfGen {
     Sealed, Genesis = 1;
@@ -192,7 +197,7 @@ var sf_n_lzhead: u64;         // reads of the head's value answered from the laz
 }
 
 @once fn sf_init() -> u64 {
-    if sf_ready == 1 {
+    if sf_ready == SfReady.Ready {
         return 0;
     }
     st_init();
@@ -226,7 +231,7 @@ var sf_n_lzhead: u64;         // reads of the head's value answered from the laz
     mm_fork_add(sf_set_ep, SF_SET2_B);
     mm_fork_add(sf_set_ri, SF_SET2_B);
     sf_gen = SfGen.Genesis;
-    sf_ready = 1;
+    sf_ready = SfReady.Ready;
     return 0;
 }
 
@@ -1529,6 +1534,29 @@ var sfh_pc: u64;               // store/state.tl st_ahead's chunk of the ring (T
 // untouched reservation (node/state_disk3_stub.tl has the no-op).
 @init @total fn sf_hist_warm() -> u64 {
     sfh_init();
+    return 0;
+}
+
+// The store's first-use mappings made at startup (node/val_glue.tl
+// node_start, before any fork), not on the block path: the trie flush's
+// tables (store/mpt_mem.tl mm_fl_map), the slots overlay (store/state.tl
+// st_x_map) and, with TL_FULL_R3=1, what r3's starts run on
+// (store/state_r3.tl sr3_prep), untouched reservations. Not st_init
+// (node_start applies the input's state sizes later).
+// node/state_disk3_stub.tl has the no-op.
+@init fn st_warm() -> u64 {
+    mm_fl_map();
+    st_x_map();
+    sr3_prep();
+    return 0;
+}
+
+// The store's tables, slabs and pools (sf_init) at startup (node/val_glue.tl
+// node_start, once vg_state_presize applied the input's sizes and before
+// the tag loop that loads the state), not at the first state call on the
+// block path (node/state_disk3_stub.tl has the no-op).
+@init fn sf_warm() -> u64 {
+    sf_init();
     return 0;
 }
 

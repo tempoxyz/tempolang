@@ -1,0 +1,12 @@
+fn save line 19 cost 9 traps 5 unproven 0 raw 1 alloc
+fn win line 28 cost 8 traps 4 unproven 1 raw 0 alloc
+fn room line 36 cost 106 traps 6 unproven 0 raw 0 alloc
+fn main line 52 cost 131000004 traps 6 unproven 0 raw 0
+site 25 kind 15
+site 33 kind 1
+violation 212 line 24
+violation 212 line 31
+violation 213 line 49
+summary fns 4 bounded 4 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 21 unproven 1 raw 1 alloc_fns 3 run_reach 0 alloc_in_run 0 violations 3 inferred 0 dropped 0
+infer room line 36
+infer: 1 functions, 16 lines

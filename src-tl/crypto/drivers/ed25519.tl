@@ -13,6 +13,8 @@
 var edd_bad: u64;
 @range(MAX_SRC) var edd_pos: u64;
 
+var edd_err: u64;
+
 fn edd_hx(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
@@ -20,7 +22,9 @@ fn edd_hx(c: u64) -> u64 {
     if c >= 'a' && c <= 'f' {
         return c - 'a' + 10;
     }
-    exit(4);
+    if edd_err == 0 {
+        edd_err = 4;
+    }
     return 0;
 }
 
@@ -46,7 +50,10 @@ fn edd_field(mem: u64, cap: u64) -> u64 {
     let n = 0;
     while n < MAX_SRC && p + 1 < len && at(p) != ' ' && at(p) != '\n' fuel MAX_SRC {
         if n >= cap {
-            exit(6);
+            if edd_err == 0 {
+                edd_err = 6;
+            }
+            return 0;
         }
         store8(mem + n, (edd_hx(at(p)) & 15) * 16 + (edd_hx(at(p + 1)) & 15));
         n = n + 1;
@@ -134,7 +141,10 @@ fn ed25519_drv_main() -> u64 {
                 edd_bad = 1;
             }
         } else {
-            exit(5);
+            return 5;
+        }
+        if edd_err != 0 {
+            return edd_err;
         }
         let p = edd_pos;
         while p < len && at(p) != '\n' fuel MAX_SRC {

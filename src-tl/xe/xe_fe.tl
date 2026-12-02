@@ -442,7 +442,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 }
 
 // JSON whitespace at s[o..n): the offset after it.
-@insns(29 + 19 * n)
+@insns(21 + 19 * n)
 @span(s, n) @pre(n <= 16777216) fn xfe_ws(s: u64, n: u64, o: u64) -> u64 {
     let i = o;
     while i < n fuel 16777216 {
@@ -535,7 +535,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 
 // A canonical unsigned integer item of at most mx bytes at p[o..n): its end
 // (XFE_BAD when not one), its value in xfe_v (XFE_BAD when over 8 bytes).
-@insns(200 + 38 * n)
+@insns(198 + 38 * n)
 @span(p, n) @pre(n <= 16777216) fn xfe_uint(p: u64, n: u64, o: u64, mx: u64) -> u64 {
     let e = xfe_hdr(p, n, o);
     if e == XFE_BAD || xfe_hk != 0 || xfe_hl > mx {

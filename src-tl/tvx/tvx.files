@@ -11,6 +11,8 @@ tl0c/target_zen4.tl
 tl0c/gen.tl
 tl0c/san.tl
 tl0c/safety.tl
+tl0c/insize.tl
+tl0c/endck.tl
 tl0c/intrinsics.tl
 tl0c/region.tl
 tl0c/units.tl
@@ -32,6 +34,7 @@ tl0c/checked.tl
 tl0c/infer.tl
 tl0c/pure.tl
 tl0c/own.tl
+tvshare.tl
 tvx/term.tl
 tvx/path.tl
 tvx/x86s.tl

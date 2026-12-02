@@ -165,12 +165,12 @@ var st_hkk: [u8; 32];
     return 0;
 }
 
-const MPT_CAP = 2097152;
+const MPT_CAP = 2097152 - TL_WASM_TF * (2097152 - 32768);
 // 8 * MPT_CAP: a word per entry; 8 * (MPT_CAP + 1): mpt_dmark
-const MPT_TAB = 16777216;
-const MPT_DTAB = 16777224;
-const MPT_DATA = 134217728;
-const MPT_SCRATCH = 134217728;
+const MPT_TAB = 16777216 - TL_WASM_TF * (16777216 - 262144);
+const MPT_DTAB = 16777224 - TL_WASM_TF * (16777224 - 262152);
+const MPT_DATA = 134217728 - TL_WASM_TF * (134217728 - 1048576);
+const MPT_SCRATCH = 134217728 - TL_WASM_TF * (134217728 - 1048576);
 // mpt_build's recursion budget: a level per nibble of a key of
 // MPT_KEY_MAX bytes and one for its leaf (2 * MPT_KEY_MAX + 2)
 const MPT_KEY_MAX = 1024;

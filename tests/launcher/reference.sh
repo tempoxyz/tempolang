@@ -23,12 +23,14 @@
 #      SECRET (the localnet key passphrase), SECONDS_RUN (default 1000000000),
 #      TMO_MS, VERBOSE, DROP3, FETCH_MS, DROP1, DROP1K, ALONE_MS
 #      (sx_validator's arguments; VERBOSE default 0, ALONE_MS 20000),
-#      ON_REMOVED (follow, the default: when the validator exits 3,
-#      removed by a reshare and alone, run scripts/mixnet/tl-follow.sh on
+#      ON_REMOVED (follow, the default: when the validator exits 106
+#      (sx_validator's VD_REMOVED), removed by a reshare and alone, run scripts/mixnet/tl-follow.sh on
 #      RPC with snapshot JOURNAL.snap, which the validator wrote of its
 #      committed state as it exited, its binary TL_FOLLOW_BIN, default
 #      BIN_DIR/node_follow_full-<commit>, and mark JOURNAL.removed, so a
-#      restart goes straight back to following; anything else: exit 3),
+#      restart goes straight back to following; anything else: exit 106);
+#      any other nonzero exit of the validator stops with its code and a
+#      line on stderr, never following (3 is a common halt code too),
 #      CACHE (val-input.sh's cache, default JOURNAL.input; the node input
 #      itself goes to JOURNAL.node; refreshed every REFRESH seconds, default
 #      30, and a restart starts from it without waiting on an RPC),
@@ -43,8 +45,8 @@
 #      HTTP (a port: "H <port>" on the node input, so the validator serves
 #      the JSON-RPC on 127.0.0.1:HTTP and its eth_sendRawTransaction feeds
 #      its block builder; default none), RPC_RING (bytes: the JSON-RPC's
-#      block ring, "H <port> <bytes>"; default node/rpc.tl's RS_CAP, 6 GiB,
-#      11 minutes of full devnet blocks at 1 a second),
+#      block ring, "H <port> <bytes>"; default node/rpc.tl's rs_cap_for:
+#      TL_RPC_KEEP_S seconds, 180, at TL_RPC_TPS tx/s, 64,000, 5.5 GiB),
 #      GOSSIP (comma-separated ed25519 public keys in hex, or "*": "G <key>"
 #      lines, or "G *", on the node input, so the transactions its RPC pool
 #      turns pending go to those peers on commonware channel 6 and reach
@@ -237,10 +239,15 @@ SHARE=$SLOT/signing.share; [ -f "$SHARE" ] || SHARE=-
 st=0
 nice -n 5 "$BIN" "$PORT" "$SK" "$SHARE" "$G" "${SECONDS_RUN:-1000000000}" "$J" "${TMO_MS:-2000}" "${VERBOSE:-0}" "${DROP3:-0}" "${FETCH_MS:-300}" "${DROP1:-0}" "${DROP1K:-5}" "${ALONE_MS:-20000}" < "$J.node" || st=$?
 [ -z "$FD" ] || kill "$FD" 2> /dev/null || :
-# 3: removed by a reshare and then alone (no peer or no finalization for
-# a while): follow the chain from the RPCs as the tl follower does
-# (scripts/mixnet/tl-follow.sh, snapshot JOURNAL.snap) instead of stalling
-[ "$st" = 3 ] && [ "${ON_REMOVED:-follow}" = follow ] || exit "$st"
+# 106 (sx_validator's VD_REMOVED, exited nowhere else): removed by a
+# reshare and then alone (no peer or no finalization for a while): follow
+# the chain from the RPCs as the tl follower does (scripts/mixnet/tl-follow.sh,
+# snapshot JOURNAL.snap) instead of stalling. Any other nonzero exit (a
+# halt such as an unreadable genesis) stops here, never following.
+if [ "$st" != 106 ] || [ "${ON_REMOVED:-follow}" != follow ]; then
+  [ "$st" = 0 ] || echo "tl-validator-full: validator exited $st; stopping, not following (only exit 106, removal, follows)" >&2
+  exit "$st"
+fi
 : > "$J.removed"
 kill "$RF" 2> /dev/null || :
 follow "$RPCS"

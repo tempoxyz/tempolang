@@ -59,7 +59,9 @@
 // ms, default 30000; 0: no warm-up; d3s_warm), TL_D3_WARM_BG (1: the open
 // posts the warm-up and goes on; default 0), TL_D3_R3_PROV (the provider's
 // v3p_pmode: 3, the default, the provider before kept buckets; 0 kept
-// buckets and branch answers, off by default: docs/engine/r3.md).
+// buckets and branch answers, off by default: docs/engine/r3.md),
+// TL_D3_R3_RVA (1: the block-begin prefetch's keys go to r3 as reveal-only
+// hints, d3s_rva_*; 0, the default: none).
 // Exits: 74 an r3 call failed (a worker died or halted), 73 a root r3 gave
 // differs from v2's for the same finalized block, 95 the capture is full.
 
@@ -82,6 +84,8 @@ enum D3sProd {
     Xcatch,            // d3s_xcatch
     Evict,             // d3s_evict
     Feed,              // d3sf_send
+    Prof,              // d3s_post (TL_D3_R3_PROF)
+    Hint,              // d3s_rva_acct, d3s_rva_slot, d3s_rva_batch
 }
 
 var d3s_on: u64;
@@ -120,6 +124,13 @@ var d3s_k_xu: [u8; 16] = "TL_D3_R3_XU=";
 var d3s_k_pf: [u8; 16] = "TL_D3_R3_PF=";
 var d3s_k_spl: [u8; 16] = "TL_D3_R3_SPLIT=";
 var d3s_spl: u64;                  // 1: writes routed by r3's regions (TL_D3_R3_SPLIT)
+// TL_D3_R3_TAIL=T: r3's late hash-ahead passes (store/r3.tl r3_config_tail,
+// docs/engine/r3.md "The close's timeline and the late passes"): T > 1 one
+// pass a block once its records reach the previous block's less T, 1 the
+// adaptive passes; 0, the default: off. TL_D3_R3_TAILH=1: those passes hash
+// the hot leaves too (default 0)
+var d3s_k_tail: [u8; 16] = "TL_D3_R3_TAIL=";
+var d3s_k_tailh: [u8; 16] = "TL_D3_R3_TAILH=";
 // r3's eviction under the stager (d3s_evict): TL_D3_R3_EVICT=K the idle
 // closes (0, the default: off), TL_D3_R3_EVALL=1 (tests) at every new
 // generation rather than past three quarters of the budget,
@@ -131,11 +142,32 @@ var d3s_evcan: u64;
 var d3s_evgen: u64;                // the generation + 1 of the last eviction
 var d3s_n_evict: u64;              // evictions asked
 var d3s_k_evk: [u8; 16] = "TL_D3_R3_EVICT=";
+// TL_D3_R3_EVD=D: the eviction also makes stubs of cold clean subtrees at
+// nibble depth D or more inside the tries it keeps (store/r3.tl
+// r3_evict_sub); default 5, 0: whole tries only
+var d3s_evd: u64;
+var d3s_k_evd: [u8; 16] = "TL_D3_R3_EVD=";
+// TL_D3_R3_EVT=P: the eviction inside tries stops once a worker's live
+// units are P percent of TL_D3_R3_MIB or fewer, freeing the oldest cold
+// subtrees first (store/r3.tl r3_evict_sub's target); 0, the default:
+// every cold subtree
+var d3s_evt: u64;
+var d3s_k_evt: [u8; 16] = "TL_D3_R3_EVT=";
+// TL_D3_R3_EVTU=U (tests): the target in live units instead
+var d3s_evtu: u64;
+var d3s_k_evtu: [u8; 16] = "TL_D3_R3_EVTU=";
 var d3s_k_eva: [u8; 16] = "TL_D3_R3_EVALL=";
 var d3s_m_ev0: [u8; 32] = "state_disk3: r3 evictions ";
+// TL_D3_R3_PROF=N (measurement): every N closes the workers print a
+// profile of their tries (store/r3.tl r3_prof, "r3prof" lines; each walks
+// its whole pool, so a profiled close waits for it). 0: never.
+var d3s_prof: u64;
+var d3s_k_prof: [u8; 16] = "TL_D3_R3_PROF=";
 var d3s_m_ev1: [u8; 8] = " tries ";
 var d3s_m_ev2: [u8; 16] = " refused ";
 var d3s_m_ev3: [u8; 24] = "state_disk3: r3 evict ";
+var d3s_m_ev4: [u8; 16] = " subtrees ";
+var d3s_m_ev5: [u8; 16] = " freed MiB ";
 var d3s_xu: u64;                   // tests: the budget in live units instead (0: TL_D3_R3_MIB's)
 var d3s_n_xrest: u64;              // restarts forked by the stager
 var d3s_n_xdefer: u64;             // idles past the budget whose restart waited (xe's seam: node/state_disk3_xe.tl d3e_xrs)
@@ -425,9 +457,15 @@ fn d3s_start() -> u64 {
         r3_config_split(1, 4096);
         r3_config_split_remote(1);
     }
+    r3_config_tail(d3s_env(bufaddr(d3s_k_tail), 14, n, 0), d3s_env(bufaddr(d3s_k_tailh), 15, n, 0));
+    d3s_rva = d3s_env(bufaddr(d3s_k_rva), 13, n, 0) & 1;
     d3s_evk = d3s_env(bufaddr(d3s_k_evk), 15, n, 0);
     d3sf_on = d3s_env(bufaddr(d3sf_k), 8, n, 0);
     d3s_evall = d3s_env(bufaddr(d3s_k_eva), 15, n, 0);
+    d3s_evd = d3s_env(bufaddr(d3s_k_evd), 13, n, 5);
+    d3s_evt = d3s_env(bufaddr(d3s_k_evt), 13, n, 0);
+    d3s_evtu = d3s_env(bufaddr(d3s_k_evtu), 14, n, 0);
+    d3s_prof = d3s_env(bufaddr(d3s_k_prof), 14, n, 0);
     // the test builds' canary (tests/d3_canary.tl d3t_r3_evcan)
     d3s_evcan = d3t_r3_evcan();
     // the test builds' canary knobs (tests/d3_canary.tl; a no-op in a node:
@@ -451,6 +489,77 @@ fn d3s_start() -> u64 {
     d3_say(bufaddr(d3s_m_mib), 24);
     put_num(d3s_mib);
     put(10);
+    return 0;
+}
+
+// --- reveal ahead (TL_D3_R3_RVA; off by default) ----------------------------------
+// The keys the block-begin prefetch selects (node/state_disk3_pfb.tl
+// d3_prefetch: every key v3k derived, held by the table or read, and each
+// read slot's owner) go to r3 as reveal-only hints (store/r3.tl r3_hint)
+// before the block runs, so r3's workers reveal their paths, and read the
+// provider's pages for them, while it executes rather than when its
+// records arrive. A hint changes no value and no root at any position r3
+// holds (a reveal only expands a stub into the base's content, which a
+// prefix r3 never wrote still has), so it needs no sync, no capture and no
+// feed rule (D3sFeed counts the bytes it forwards, not ring records); only
+// r3's producer sends them, with forked workers (a forked child's
+// prefetch, d3pf_rd_txs, sends none), and a full ring drops them rather
+// than wait. The hashed keys come from the table's caches (v3t_ahk,
+// v3t_shs) for held keys and from the batch's own hashing (v3p_hkp,
+// v3p_hsp) for the rest: no keccak of its own beyond the caches' misses.
+var d3s_k_rva: [u8; 16] = "TL_D3_R3_RVA=";
+var d3s_rva: u64;                  // TL_D3_R3_RVA (0, the default: no hints)
+var d3s_hz: [u8; 32];              // an account hint's owner (unused: zero)
+var d3s_hda: [u64; 64];            // owners hinted in this prefetch call: account entry + 1, at entry % 64
+var d3s_hdg: [u64; 64];            //   and the call (d3s_hgen) that hinted it
+var d3s_hgen: u64;                 // prefetch calls that sent hints
+
+// 1 when this prefetch call sends hints (a new call for the owners' dedupe).
+fn d3s_rva_begin() -> u64 {
+    if d3s_rva != 1 || d3s_up != 1 || d3s_inl == 1 || r3_isprod() == 0 {
+        return 0;
+    }
+    d3s_hgen = wadd(d3s_hgen, 1);
+    return 1;
+}
+
+// Held account entry e's path (once a call).
+fn d3s_rva_acct(e: u64) -> u64 {
+    if e == 0 {
+        return 0;
+    }
+    let i = e & 63;
+    if d3s_hda[i] == wadd(e, 1) && d3s_hdg[i] == d3s_hgen {
+        return 0;
+    }
+    d3s_hda[i] = wadd(e, 1);
+    d3s_hdg[i] = d3s_hgen;
+    return r3_hint(r3_prod(D3sProd.Hint), 0, bufaddr(d3s_hz), v3t_ahk(e));
+}
+
+// Held slot entry s's path, and its owner's.
+fn d3s_rva_slot(s: u64) -> u64 {
+    let a = v3t_sacct(s);
+    if a == 0 {
+        return 0;
+    }
+    d3s_rva_acct(a);
+    return r3_hint(r3_prod(D3sProd.Hint), 1, v3t_ahk(a), v3t_shs(s));
+}
+
+// The prefetch batch's keys j < m (store/v3_pf.tl; its run hashed them).
+fn d3s_rva_batch(m: u64) -> u64 {
+    let p = r3_prod(D3sProd.Hint);
+    let j = 0;
+    while j < m && j < V3P_CAP fuel V3P_CAP {
+        let k = v3p_kind(j);
+        if k == V3pKey.Acct {
+            r3_hint(p, 0, bufaddr(d3s_hz), v3p_hkp(j));
+        } else if k == V3pKey.Slot {
+            r3_hint(p, 1, v3p_hkp(j), v3p_hsp(j));
+        }
+        j = j + 1;
+    }
     return 0;
 }
 
@@ -1696,6 +1805,9 @@ fn d3s_post() -> R3Close {
     let bn = d3s_bn;
     d3s_bn = wadd(d3s_bn, 1);
     d3s_evict();
+    if d3s_prof != 0 && d3s_inl == 0 && d3s_bn % d3s_prof == 0 {
+        r3_prof(r3_prod(D3sProd.Prof), d3s_bn);
+    }
     return bn;
 }
 
@@ -1725,7 +1837,14 @@ fn d3s_evict() -> u64 {
     if e >= d3s_bn {
         return 0;
     }
-    r3_evict(r3_prod(D3sProd.Evict), e, d3s_bn, d3s_evk, wsub(d3x_ggen, 1));
+    let tu = 0;
+    if d3s_evt != 0 && d3s_evt < 100 {
+        tu = wmul(d3s_mib, 8192) / 100 * d3s_evt;
+    }
+    if d3s_evtu != 0 {
+        tu = d3s_evtu;
+    }
+    r3_evict(r3_prod(D3sProd.Evict), e, d3s_bn, d3s_evk, wsub(d3x_ggen, 1), d3s_evd, tu);
     d3s_evgen = d3x_ggen;
     d3s_n_evict = wadd(d3s_n_evict, 1);
     // one line an eviction (at most one a generation): its number, the
@@ -1740,6 +1859,10 @@ fn d3s_evict() -> u64 {
     put_num(d3s_evstat(1));
     put(32);
     put_num(d3s_evstat(2));
+    put(32);
+    put_num(d3s_evstat(3));
+    put(32);
+    put_num(d3s_evstat(4) / 8192);
     put(10);
     flush();
     return 0;
@@ -1762,7 +1885,8 @@ fn d3s_near() -> u64 {
     return 0;
 }
 
-// Evictions asked, tries the workers freed, and evictions a worker refused.
+// Evictions asked, tries the workers freed, evictions a worker refused,
+// subtrees made stubs and the units they freed (store/r3.tl r3_wstat 24..27).
 fn d3s_evstat(i: u64) -> u64 {
     if i == 0 {
         return d3s_n_evict;
@@ -1873,7 +1997,21 @@ fn d3s_keep(x: u64) -> u64 {
         if k0 >= 64 {
             return 0;
         }
+        // TL_D3X_SEALNB=1: an entry that might wait for the stager's ring
+        // is not built here; the slot is not kept, so its commit roots it
+        // again and builds its entry from staging (d3s_fin), as a refused
+        // keep does (node/state_disk3_stx.tl d3x_snb_fits)
+        if d3x_snb_fits(x, srn, rec, d3s_cbn) == 0 {
+            d3x_kq[x] = D3X_NONE;
+            d3x_n_snbref = wadd(d3x_n_snbref, 1);
+            d3s_n_krefused = wadd(d3s_n_krefused, 1);
+            return 0;
+        }
+        let w0 = d3x_wns;
+        d3x_at = D3xAt.Seal;
         d3x_kq[x] = d3x_build(d3x_pub(3), x, d3s_cbn, srn, rec, d3_orootp(x));
+        d3x_at = D3xAt.Other;
+        d3x_sealed(w0);
         d3_kept[k0] = x;
         d3_nk = k0 + 1;
         d3_n_keeps = wadd(d3_n_keeps, 1);
@@ -1954,7 +2092,9 @@ fn d3s_fin(x: u64) -> u64 {
         // the stager stages and finalizes it (node/state_disk3_stx.tl)
         v3t_store_ahead(v3t_own(D3Site.Store));
         let xp = d3x_pub(4);
+        d3x_at = D3xAt.Commit;
         let q = d3x_build(xp, x, d3s_cbn, srn, 1, bufaddr(d3s_fr));
+        d3x_at = D3xAt.Other;
         d3x_publish(xp, q, wadd(v3t_epoch, 1), bufaddr(d3s_fr));
         d3x_n_fpub = wadd(d3x_n_fpub, 1);
         return 0;
@@ -2193,6 +2333,10 @@ fn d3s_report() -> u64 {
         put_num(d3s_evstat(1));
         d3_say(bufaddr(d3s_m_ev2), 16);
         put_num(d3s_evstat(2));
+        d3_say(bufaddr(d3s_m_ev4), 16);
+        put_num(d3s_evstat(3));
+        d3_say(bufaddr(d3s_m_ev5), 16);
+        put_num(d3s_evstat(4) / 8192);
         put(10);
         flush();
     }

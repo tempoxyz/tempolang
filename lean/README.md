@@ -26,6 +26,8 @@ lean/
   Tl0/Parse.lean        tl0 source (core subset) to the AST: the bridge
   Tl0/Print.lean        the AST back to tl0 source tl0c compiles
   Tl0/Gen.lean          random core programs
+  Tl0/Focus.lean        focused programs for combinations the grammar rarely reaches
+  Tl0/Coverage.lean     inventory of the forms those generators emit
   Tl0/Mutate.lean       mutants of real functions (word.tl, u256.tl, lib/mem.tl)
   Tl0/Diff.lean         Lean vs native: compare, classify, minimise
   Main.lean             the tl0lean binary
@@ -40,14 +42,17 @@ cd lean && lake build                      # library, proofs and tl0lean (~3 min
 .lake/build/bin/tl0lean run prog.tl        # evaluate; prints the halt and stdout as hex
 .lake/build/bin/tl0lean ast prog.tl        # the Tl0.Program term, pasteable into a proof
 .lake/build/bin/tl0lean gen 42             # the generated program for seed 42
-sh scripts/lean-diff.sh 1000 7 /tmp/ld     # 1000 programs from seed 7 (+250 mutants) vs native
-GROUP=lean sh scripts/test.sh              # the same, 200 programs, as a test (opt-in: needs elan)
+sh scripts/lean-diff.sh 1000 7 /tmp/ld     # 1000 grammar + 250 focused cases, plus mutants, vs native
+GROUP=lean bash scripts/test.sh              # the same, 200 programs, as a test (opt-in: needs elan)
 sh scripts/lean-axioms.sh                  # every theorem uses only propext, Quot.sound, Classical.choice
 ```
 
 Lean comes from elan (`~/.elan/bin`); nothing is fetched at build or test
 time. `tl0lean fuzz TL0C N SEED OUT [--calldepth] [CORPUS.tl ...]` is the
-underlying command.
+underlying command. Add `--focused=N` to run N focused programs or
+`--regression=FILE` to compare that exact source instead of reprinting it.
+The shell wrapper runs N/4 focused programs by default and always checks
+the exact-source regression.
 
 ## The core subset
 
@@ -129,15 +134,36 @@ parsed back by Tl0/Parse.lean and evaluated. Programs write their effects:
 comparison covers how the run ended (exit status, or SIGILL for a trap) and
 every byte written. Mutants (Tl0/Mutate.lean) take a real function from a
 corpus file (scripts/lean-diff.sh passes exec/word.tl, u256.tl and
-lib/mem.tl; the reader also takes std/ bitset, bytes, fixed_vec, hex, ring,
+lib/mem.tl, and selects `xo_ntcpy` from xe/xe_sys.tl; the reader also takes
+std/ bitset, bytes, fixed_vec, hex, ring,
 sort, span, table and u256, exec/ alist, gas, logs, span, forks, tx, state
 and trace, and lib/ cap, json and layout, and `a.tl+b.tl` reads files as
-one program), change operators, constants, operand
+one program; `FILE#FUNCTION` restricts which function is mutated), change operators, constants, operand
 order, wrapping against checked arithmetic, statements or loop fuel, and call
 it on arena words with random limbs. A divergence is shrunk greedily
 (statements dropped, branches spliced, expressions replaced by operands or
 small numbers) while it diverges the same way, and written to OUT/div<k>.tl
 with both sides' results.
+
+### Source coverage
+
+`lean/.lake/build/bin/tl0lean coverage 64 1 --focused=8` inventories emitted
+source forms. The denominator is 90: the core named intrinsics (including
+`write` and `bufaddr`), operators, and the declaration, statement, call,
+enum/match and place forms listed in Tl0/Coverage.lean. This is not execution
+coverage or a count of the full tl0 language: it excludes forms the generator
+cannot print, such as const declarations and enum name tables, and intrinsics
+with no Lean model such as `rdtsc`.
+
+At seed 1, 64 grammar cases emit 83/90 forms; adding eight focused cases
+emits 89/90. The gains are `E.count`, adjacent struct fields in one place,
+calls used directly as place indices, calls with more than three arguments,
+bare returns and fallthrough. Adding `--calldepth` reaches 90/90. The focused
+suite also makes the order of nested index/RHS effects visible, branches on
+grouped and wildcard enum cases, and sweeps all 241 vector widths with
+overlapping ranges. `LEAN_DIFF_FOCUSED=964 sh scripts/lean-diff.sh 200 0 OUT`
+runs one full width sweep; the corpus harness observes the first 64 bytes of
+each pointer buffer, enough to see both halves of `xo_ntcpy`'s copy block.
 
 ### Results
 
@@ -166,6 +192,12 @@ semantics with one deliberate bug each: `<=` computed as `<` diverged on 15,
 a loop body allowed n + 1 times on 30, a u8 store bound of 256 instead of 255
 on 0 with the first generator and 1 once u8 stores draw values at the bound.
 
+On seed/tlc from 372113644, the focused width sweep (seed 0) agreed on
+200/200 grammar programs and 964/964 focused programs. Of 48 mutants, 44
+agreed, three had raw accesses outside their objects, and one was rejected
+after deleting a needed declaration. Another 64/64 grammar cases agreed
+with `--calldepth` enabled.
+
 ### Divergences
 
 - **D1, a codegen bug (inliner), fixed by caaedbe2: calldepth() in an
@@ -186,8 +218,12 @@ on 0 with the first generator and 1 once u8 stores draw values at the bound.
   words (the arena's pointers, the carry word after the globals) corrupts the
   runtime. Here it is `ub`, which tl0c's @total checks prove unreachable
   (@span, @pre); @trusted and @legacy code has no such guarantee.
-- No bug in this semantics turned up: it agreed with tl0c from its first
-  run, apart from D1.
+- **D2, a Lean parser bug (match lowering), fixed:** the generated match
+  temporary could hide a local with the same name inside an arm.
+  examples/d2_match_local.tl is the smallest reproduction found: on the
+  old parser Lean exits 0 while native exits 42. The temporary now uses
+  a name source cannot spell, and both exit 42. The regression is compared
+  as written because reprinting can move the token that triggered D2.
 
 ## Theorems
 

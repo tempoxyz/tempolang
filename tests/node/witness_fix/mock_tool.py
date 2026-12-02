@@ -41,6 +41,9 @@ if name == 'state':
     if cfg.get('state_garbage'):
         print('unrecognized state output')
     if cfg.get('collapse') and (cfg.get('stalled') or b'W 0xaa\n' not in raw):
+        # the real driver's debug dump (ws_dbg_acct) of the account that lacked nodes
+        print('x 9 ' + cfg['addr'][2:] + ' 110 0 ' + '0' * 64 + ' ' + '0' * 64 + ' 1')
+        print('y 9 ' + cfg['addr'][2:] + ' ' + '0' * 64 + ' ' + '0' * 63 + '1')
         print('state_unavailable 9 0 ' + cfg['addr'][2:] + ' 1 2')
         print('state blocks=1 matched=0 bad=0 unavailable=1 no_header=0')
     elif cfg.get('deeper') and b'W 0xbb\n' not in raw:

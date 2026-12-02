@@ -14,9 +14,9 @@
 // Also: xm_plan's alignment and refusals, xm_split's line-aligned parts.
 //
 //   xe_mem [blocks] [txs per block] [pages: 0 plain, 1 hugetlb] [nopop]
-// nopop 1 is the planted bug: the plan is opened without the prefault, so
-// steady-state blocks fault on the record slab's next pages and the check
-// must fail (exit 1).
+// nopop 1 is the planted bug: the plan is opened without the prefault (and
+// without the mlock, which would fault it in), so steady-state blocks fault
+// on the record slab's next pages and the check must fail (exit 1).
 // Prints one summary line; exit 0 iff every check holds.
 
 const XMT_WARM = 2;
@@ -262,9 +262,12 @@ fn main() -> u64 {
     if xm_plan(XM_R_AIX, 64, 96) == 0 {
         xmt_fail(2, 1);
     }
+    // the planted case opens without any prefault: no XO_POP and no
+    // XM_LOCK, since mlock(2) faults the pages in too wherever
+    // RLIMIT_MEMLOCK allows it (root, or a raised limit)
     let opt = XO_POP | XM_LOCK;
     if nopop == 1 {
-        opt = XM_LOCK;
+        opt = 0;
     }
     if pages == 1 {
         opt = opt | XO_HUGETLB;

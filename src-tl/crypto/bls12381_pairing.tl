@@ -242,15 +242,15 @@ fn ml_dbl_u(t: u64, l: u64) -> u64 {
     let s = T_ML + 14;
     let z3 = T_ML + 16;
     let wa = BW_CY;
-    let wb = BW_CY + 2;
+    let wbw = BW_CY + 2;
     let wc = BW_CY + 4;
     let wd = BW_CY + 6;
     let we = BW_CY + 8;
     let wt = BW_CY + 10;
     ct_fp2_sqrw(wa, x);
-    ct_fp2_sqrw(wb, y);
-    ct_fp_redcw(b, wb);
-    ct_fp_redcw(b + 1, wb + 1);
+    ct_fp2_sqrw(wbw, y);
+    ct_fp_redcw(b, wbw);
+    ct_fp_redcw(b + 1, wbw + 1);
     ct_fp2_sqrw(wc, b);
     // D = 2((X + B)^2 - A - C)
     ct_fp2_add(s, x, b);
@@ -275,8 +275,8 @@ fn ml_dbl_u(t: u64, l: u64) -> u64 {
     ct_fp_redcw(z3 + 1, wt + 1);
     // line: c0 = E X - 2B, c1 = -(E ZZ), c3 = Z3 ZZ
     ct_fp2_mulw(wt, e, x);
-    ct_fpw2_sub(wt, wt, wb);
-    ct_fpw2_sub(wt, wt, wb);
+    ct_fpw2_sub(wt, wt, wbw);
+    ct_fpw2_sub(wt, wt, wbw);
     ct_fp_redcw(l, wt);
     ct_fp_redcw(l + 1, wt + 1);
     ct_fp2_mulw(wt, e, zz);

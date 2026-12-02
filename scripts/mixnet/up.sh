@@ -47,7 +47,8 @@
 #      serves its JSON-RPC on its slot's HTTP port p+5, recorded in
 #      MIXNET/run/<name>/http; transactions sent there reach only its own
 #      block builder; with TL_GOSSIP also every other tl validator's
-#      pool), TL_RPC_RING (bytes: their JSON-RPC block rings, default 6 GiB),
+#      pool), TL_RPC_RING (bytes: their JSON-RPC block rings, default node/rpc.tl
+#      rs_cap_for's, 180 s at 64,000 tx/s, 5.5 GiB),
 #      TL_GOSSIP (1, the default: each full-state tl validator gets
 #      "G <ed25519 key>" lines naming every other full-state tl validator,
 #      so the transactions its RPC pool turns pending reach theirs on

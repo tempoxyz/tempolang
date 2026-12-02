@@ -388,7 +388,8 @@ var fw_n_zw: u64;            // fw_zwait's enters
 var fw_n_early: u64;         // requests refused before any decode (fw_xearly)
 var fw_n_rfull: u64;         // requests refused after waiting FW_RFULL_US on a full ring (fw_xring_full)
 var fw_k_early: [u8; 16] = "TL_FW_EARLY=";
-// TL_FW_EARLY (default 1): fw_xearly on, read once at the worker's start;
+// TL_FW_EARLY=1 (default 0): fw_xearly on, read once at the worker's start;
+// TL_FW_RFULL=1 (default 0): fw_xring_full's bound on a full ring's wait;
 // fw_xfull's hysteresis: admitting, or refusing from fw_xhi on until below
 // fw_xlo (machines).
 enum FwEarly {
@@ -400,6 +401,12 @@ enum FwXf {
     Refuse,
 }
 var fw_early: FwEarly;
+enum FwRfull {
+    Off,
+    On,
+}
+var fw_rfull: FwRfull;
+var fw_k_rfull: [u8; 16] = "TL_FW_RFULL=";
 var fw_xpool: u64;           // xe: admission's pooled count as this loop read it
 var fw_xf: FwXf;
 var fw_xhi: u64;             // its thresholds: xin_full_at() and FW_XGAP below, or TL_FW_XHI (tests) and 15/16 of it
@@ -1887,7 +1894,7 @@ fn fw_zwait(tmo: u64) -> u64 {
     return n;
 }
 
-// Early refusal (xe, TL_FW_EARLY=1, the default). While admission's pool
+// Early refusal (xe, TL_FW_EARLY=1; off by default). While admission's pool
 // is full, a hot request is refused "txpool is full" (-32003, xe_in.tl
 // xin_rj_err's answer byte for byte) before its hex is decoded, its RLP
 // walked or its sender recovered: fw_xfull judges the pool from the count
@@ -1995,11 +2002,15 @@ fn fw_xfull() -> u64 {
 // until FW_RFULL_US from when its request first found the ring full, then
 // the request is refused "txpool is full" (-32003, fw_xrefuse; counted in
 // the stats line's rfull=) rather than held for as long as admission is
-// stalled. 0: wait; 1: refused; 2: past the bound but not xe's hot shape,
-// so today's path takes it.
+// stalled. Off by default (TL_FW_RFULL=1 turns it on): off, the connection
+// waits until room comes back, as before. 0: wait; 1: refused; 2: past the
+// bound but not xe's hot shape, so today's path takes it.
 const FW_RFULL_US = 100000;
 
 @span(b, FW_IB) fn fw_xring_full(c: u64, b: u64, pos: u64, he: u64, clen: u64) -> u64 {
+    if fw_rfull == FwRfull.Off {
+        return 0;
+    }
     let now = wadd(fw_clock(), 1);
     let t0 = fw_cg(c, FC_RFT);
     if t0 == 0 {
@@ -2216,9 +2227,11 @@ fn fw_child(armed: PdArmed) -> u64 {
     if imp_env(bufaddr(fw_k_st), 12, 0) == 1 {
         fw_st = FwStats.On;
     }
-    fw_early = FwEarly.On;
-    if imp_env(bufaddr(fw_k_early), 12, 1) == 0 {
-        fw_early = FwEarly.Off;
+    if imp_env(bufaddr(fw_k_early), 12, 0) == 1 {
+        fw_early = FwEarly.On;
+    }
+    if imp_env(bufaddr(fw_k_rfull), 12, 0) == 1 {
+        fw_rfull = FwRfull.On;
     }
     if FW_XE == 1 {
         let full = xin_full_at();

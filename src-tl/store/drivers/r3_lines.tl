@@ -60,7 +60,7 @@ var l_pos: u64;
     let digits = wsub(e, s);
     let bytes = digits / 2 + digits % 2;
     if bytes > n {
-        return pf_halt(80);
+        return 0xffffffffffffffff;
     }
     let o = n - bytes;
     let i = s;
@@ -138,22 +138,34 @@ fn main() -> u64 {
         l_pos = wadd(l_pos, 1);
         if c == 'A' {
             let an = l_hex(bufaddr(l_addr), 32);
+            if an == 0xffffffffffffffff {
+                return 80;
+            }
             if an != 20 {
-                return pf_halt(81);
+                return 81;
             }
             st_keccak256(mpt_sl(bufaddr(l_addr), 32, 12, 20), 20, bufaddr(l_ha));
             let nonce = l_nonce();
-            l_hex(bufaddr(l_bal), 32);
+            if l_hex(bufaddr(l_bal), 32) == 0xffffffffffffffff {
+                return 80;
+            }
             l_sp();
             let cs = l_pos;
             let cn = l_hex(bufaddr(l_code), 65536);
+            if cn == 0xffffffffffffffff || cn > 65536 {
+                return 80;
+            }
             st_keccak256(mpt_sl(bufaddr(l_code), 65536, 65536 - cn, cn), cn, bufaddr(l_ch));
             r3_acct(r3_prod(0), bufaddr(l_ha), nonce, bufaddr(l_bal), bufaddr(l_ch), bufaddr(l_z));
             put_src(0, 0);
             l_eol();
         } else if c == 'K' {
-            l_hex(bufaddr(l_slot), 32);
-            l_hex(bufaddr(l_val), 32);
+            if l_hex(bufaddr(l_slot), 32) == 0xffffffffffffffff {
+                return 80;
+            }
+            if l_hex(bufaddr(l_val), 32) == 0xffffffffffffffff {
+                return 80;
+            }
             st_keccak256(bufaddr(l_slot), 32, bufaddr(l_hs));
             if pf_lz(bufaddr(l_val)) < 32 {
                 r3_slot(r3_prod(0), bufaddr(l_ha), bufaddr(l_hs), bufaddr(l_val));

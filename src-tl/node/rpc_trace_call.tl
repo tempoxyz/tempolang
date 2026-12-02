@@ -27,18 +27,18 @@ fn rc_tr_begin() -> u64 {
     sx_reset();
     tp_miss = tm;
     tr_begin();
-    tr_on = 1;
-    tr_st_vm = 0;
+    tr_on = TrOn.On;
+    tr_st_vm = TrOpt.Off;
     if trq_t == Tracer.Struct {
         tr_steps_init();
         ev_trace = 3;
     }
     if trq_t == Tracer.Parity && rpt_vm == RptAsk.Yes {
         tr_steps_init();
-        tr_st_vm = 1;
-        tr_st_stack = 0;
-        tr_st_mem = 0;
-        tr_st_rd = 0;
+        tr_st_vm = TrOpt.On;
+        tr_st_stack = TrOpt.Off;
+        tr_st_mem = TrOpt.Off;
+        tr_st_rd = TrOpt.Off;
         ev_trace = 3;
     }
     return 0;

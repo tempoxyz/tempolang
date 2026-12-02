@@ -71,6 +71,8 @@
 # only these.
 # The Nonce precompile's storage as one packed run (TL_V2_NRUN 0, 1):
 # see nrun_runs. NRUN_ONLY=1: only these.
+# Reveal ahead (TL_D3_R3_RVA=1, node/state_disk3_r3.tl d3s_rva_*): see
+# rva_runs. RVA_ONLY=1: only these.
 # DESTROYS_ONLY="2 4": only the nonce runs with destroys of the
 # precompile, for those seeds (see destroy_runs).
 # PART=a, b or c: only that third of the rest (no section above; the wrap
@@ -556,7 +558,10 @@ fi
 # layer not streamed) caught too. One stream run with TL_D3X_LOG=1 prints
 # the stager's X lines (an entry's, a merge's, a settle's), at least one
 # for each merge and settle the last stx line counts (the run goes on
-# after it). XREST_ONLY=1: only these.
+# after it). One run with TL_D3_R3_STATS=1 (an r3: line every root): every
+# r3: line's changes counted from the restarted workers' zero, no number
+# of 16 digits or more (a baseline kept from the old workers wraps). XREST_ONLY=1:
+# only these.
 xrest_one() { # tag env...
   local t=$1; shift
   "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
@@ -574,7 +579,9 @@ xrest_one() { # tag env...
 # TL_D3_R3_EVALL=1 (at every generation the stager publishes) and merges
 # after every block (TL_D3_MERGE_K=1), so each worker moves its view to the
 # newest generation and frees the storage tries untouched since the close of
-# the block its pages hold, many times a run: at 1, 2 and 4 workers every
+# the block its pages hold, and (TL_D3_R3_EVD=2) makes stubs of cold clean
+# subtrees at nibble depth 2 or more inside the tries it keeps, many times
+# a run: at 1, 2 and 4 workers every
 # G, E, R and C line alike, evictions asked, tries freed and none refused.
 # Canary TL_D3_R3_EVCAN=1 (the newest close named instead of the
 # generation's) must be caught. EVICT_ONLY=1: only these.
@@ -585,14 +592,19 @@ evict_one() { # tag env...
   rx=0
   env TL_D3_R3=1 TL_D3_STX=1 TL_D3_R3_EVICT=1 TL_D3_R3_EVALL=1 TL_D3_MERGE_K=1 "$@" "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
   el=$(grep '^state_disk3: r3 evictions ' "$W/x.out" | tail -1 || :)
-  en=$(echo "$el" | awk '{print $4}'); et=$(echo "$el" | awk '{print $6}'); ef=$(echo "$el" | awk '{print $8}')
+  en=$(echo "$el" | awk '{print $4}'); et=$(echo "$el" | awk '{print $6}'); ef=$(echo "$el" | awk '{print $8}'); es=$(echo "$el" | awk '{print $10}')
 }
 evict_runs() {
   for R in 1 2 4; do
     for s in 1 2; do
-      evict_one "stager eviction R=$R" TL_D3_R3_W=$R
-      if [ "$rx" = 0 ] && [ "${en:-0}" -ge 1 ] && [ "${et:-0}" -ge 1 ] && [ "${ef:-1}" = 0 ]; then cmp_runs "stager eviction R=$R seed $s ($en evictions, $et tries freed)" "$W/f.out" "$W/x.out"
+      evict_one "stager eviction R=$R" TL_D3_R3_W=$R TL_D3_R3_EVD=2
+      if [ "$rx" = 0 ] && [ "${en:-0}" -ge 1 ] && [ "${et:-0}" -ge 1 ] && [ "${es:-0}" -ge 1 ] && [ "${ef:-1}" = 0 ]; then cmp_runs "stager eviction R=$R seed $s ($en evictions, $et tries and $es subtrees freed)" "$W/f.out" "$W/x.out"
       else bad "stager eviction R=$R seed $s: exit $rx evictions ${en:-none} tries ${et:-none} refused ${ef:-none} $(grep -m1 'state_disk3: r3 failed' "$W/x.out" || :)"; fi
+      # with a target (TL_D3_R3_EVTU live units): the oldest cold subtrees
+      # first, stopping part way
+      evict_one "stager eviction target R=$R" TL_D3_R3_W=$R TL_D3_R3_EVD=2 TL_D3_R3_EVTU=${EVTU:-2048}
+      if [ "$rx" = 0 ] && [ "${en:-0}" -ge 1 ] && [ "${ef:-1}" = 0 ]; then cmp_runs "stager eviction target R=$R seed $s ($en evictions, $et tries and ${es:-0} subtrees freed)" "$W/f.out" "$W/x.out"
+      else bad "stager eviction target R=$R seed $s: exit $rx evictions ${en:-none} refused ${ef:-none} $(grep -m1 'state_disk3: r3 failed' "$W/x.out" || :)"; fi
     done
   done
   caught=0
@@ -628,6 +640,12 @@ xrest_runs() {
       xrest_one "stager restart R=$R" TL_D3_R3_W=$R
     done
   done
+  s=1
+  xrest_one "stager restart R=2 TL_D3_R3_STATS=1" TL_D3_R3_W=2 TL_D3_R3_STATS=1
+  nl=$(grep -c '^r3: ' "$W/x.out" || :)
+  wr=$(grep '^r3: ' "$W/x.out" | grep -cE '[=/][0-9]{16,}' || :)
+  if [ "${nl:-0}" -ge 2 ] && [ "${wr:-0}" = 0 ]; then ok "stager restart stats: $nl r3: lines, none wrapped"
+  else bad "stager restart stats: ${nl:-0} r3: lines, ${wr:-0} wrapped $(grep -m1 -E '^r3: .*[=/][0-9]{16,}' "$W/x.out" | cut -c1-160 || :)"; fi
   for s in 1 2; do
     xrest_one "stager restart R=2 TL_D3_MERGE_K=1" TL_D3_R3_W=2 TL_D3_MERGE_K=1 TL_V2_RECHECK=1
   done
@@ -684,12 +702,18 @@ xrest_runs() {
 # same) caught by its miss check (exit) or a differing run.
 # TL_V3_RT_POP=2 populates the account and slot slabs to their budgets at
 # the open: alike, and the L line's pop_mib= past TL_V3_RT_POP=1's.
+# TL_V2_RDCH=1 (store/v2.tl: a view advance reads again only the index
+# chunks the merges rewrote, copies a bank's unchanged ones when it moves
+# off a bank): with banks, with TL_D3R_SXOWN=1, without banks and with 2
+# (every kept chunk compared with its page, without banks): alike,
+# rdch_fail= 0, and without banks rdch_ld= at least 1; 7 (one changed chunk kept as it
+# was each load, without banks) caught by an exit or a differing run.
 ltv() { grep '^state_disk3 L: ' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
 sxv() { grep '^v2sx ' "$1" | tail -1 | tr ' ' '
 ' | sed -n "s/^$2=//p"; }
 sx_runs() {
 "$W/sf" "$STEPS" 1 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
-for c in 0 1 2 off idle idle-own own own3; do
+for c in 0 1 2 off idle idle-own own own3 rdch rdch-own rdch-off rdch-chk rdch-can; do
   cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
   e="TL_V2SX_CAN=$c"
   case $c in
@@ -699,6 +723,11 @@ for c in 0 1 2 off idle idle-own own own3; do
   idle-own) e="TL_V3_PF_SPLIT=0 TL_D3R_SXOWN=1" ;;
   own) e="TL_D3R_SXOWN=1" ;;
   own3) e="TL_D3R_SXOWN=1 TL_V2SX_CAN=3" ;;
+  rdch) e="TL_V2_RDCH=1 TL_D3_MEM=8" ;;
+  rdch-own) e="TL_D3R_SXOWN=1 TL_V2_RDCH=1 TL_D3_MEM=8" ;;
+  rdch-off) e="TL_V2_SHX=0 TL_V2_RDCH=1 TL_D3_MEM=8" ;;
+  rdch-chk) e="TL_V2_SHX=0 TL_V2_RDCH=2 TL_D3_MEM=8" ;;
+  rdch-can) e="TL_V2_SHX=0 TL_V2_RDCH=7" ;;
   esac
   rx=0
   # shellcheck disable=SC2086
@@ -717,6 +746,18 @@ for c in 0 1 2 off idle idle-own own own3; do
   idle) if [ "$rx" = 0 ] && [ "$same" = 1 ]; then ok "$t (alike)"; else bad "$t (alike $same)"; fi ;;
   idle-own|own) if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(sxv "$W/x.out" inst)" -ge 10 ] 2> /dev/null && [ "$(sxv "$W/x.out" pub)" -ge 20 ] 2> /dev/null && [ "$(( $(sxv "$W/x.out" skip) * 10 ))" -le "$(sxv "$W/x.out" pub)" ] 2> /dev/null && [ "$(sxv "$W/x.out" bad)" = 0 ]; then ok "$t (alike)"; else bad "$t (alike $same)"; fi ;;
   own3) if [ "$rx" != 0 ] || [ "$same" = 0 ]; then ok "shared index canary 3 caught: exit $rx alike $same"; else bad "shared index canary 3 not caught: $t"; fi ;;
+  rdch|rdch-own|rdch-off|rdch-chk)
+    # the view advances reload only the chunks the merges rewrote (store/v2.tl
+    # TL_V2_RDCH): alike, some loads kept chunks, none failed
+    t="$t $(grep '^state_disk3 L: ' "$W/x.out" | tail -1 | tr ' ' '\n' | grep '^rdch_' | tr '\n' ' ' || :)"
+    # With banks (rdch, rdch-own) the validator may install a bank at every
+    # advance (whether one is ready in time varies run to run; the mempool
+    # process's private loads are not on the L line), so those need only
+    # alike and no failed load; without banks (rdch-off, rdch-chk, which
+    # compares every kept chunk with its page) some loads must keep chunks.
+    ld=1; case $c in rdch|rdch-own) ld=0 ;; esac
+    if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(ltv "$W/x.out" rdch_ld)" -ge "$ld" ] 2> /dev/null && [ "$(ltv "$W/x.out" rdch_fail)" = 0 ]; then ok "$t (alike)"; else bad "$t (alike $same)"; fi ;;
+  rdch-can) if [ "$rx" != 0 ] || [ "$same" = 0 ]; then ok "changed-chunk canary (TL_V2_RDCH=7) caught: exit $rx alike $same"; else bad "changed-chunk canary (TL_V2_RDCH=7) not caught: $t"; fi ;;
   esac
 done
 # TL_V3_RT_POP=2 at a 512 MiB budget: the account and slot slabs present
@@ -772,6 +813,50 @@ if [ -n "${PWCH_ONLY:-}" ]; then
 fi
 if [ -n "${PIPE_ONLY:-}" ]; then
   pipe_runs
+  echo "state_disk3: $PASS passed, $FAIL failed"
+  [ "$FAIL" = 0 ]
+  exit
+fi
+# reveal ahead (TL_D3_R3_RVA=1): the block-begin prefetch's keys
+# (src-tl/tests/d3pf_front.tl before every block, TL_V3_PF) go to r3 as
+# reveal-only hints (store/r3.tl r3_hint). Every G, E, R and C line as the
+# same run's with TL_D3_R3_RVA=0 and as full mode's, with the hot nonce
+# tables' check (TL_D3H_CHECK=1), at 1, 2 and 4 workers, with r3's
+# read-ahead (TL_D3_R3_PF=1), the 1 MiB budget and merges every block, and
+# under the stager (TL_V3_PF=4) with restarts past a budget; the r3: line
+# (TL_D3_R3_STATS=1) counts hints sent and walked (hn=) with it, none
+# without; inline r3 (TL_D3_R3_W=0) sends none.
+rva_runs() {
+  local e s rva rx r0 hn h0 want
+  for e in "TL_D3_R3_W=1 TL_V3_PF=2" "TL_D3_R3_W=4 TL_V3_PF=2 TL_D3_R3_PF=1" "TL_D3_R3_W=4 TL_V3_PF=2 TL_V3_RT_MIB=1 TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_R3_W=2 TL_D3_STX=1 TL_V3_PF=4 TL_D3_R3_PF=1" "TL_D3_R3_W=4 TL_D3_STX=1 TL_V3_PF=4 TL_D3_R3_XU=1500 TL_D3_MERGE_K=1" "TL_D3_R3_W=0 TL_V3_PF=2"; do
+    for s in 1 2; do
+      "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
+      r0=""
+      for rva in 0 1; do
+        cp --sparse=always "$W/a.v2" "$W/v.v2"; rm -f "$W/v.v2.wal"
+        rx=0
+        # shellcheck disable=SC2086
+        env TL_D3_R3=1 TL_D3_R3_STATS=1 TL_D3H_CHECK=1 TL_D3_R3_RVA=$rva $e "$W/s3" "$STEPS" "$s" 0 16 "$W/v.v2" 1 < "$W/g.lines" > "$W/v$rva.out" 2>&1 || rx=$?
+        r0="$r0/$rx"
+      done
+      # hints sent / walked / their reveals over every r3: line (each
+      # counts since the last)
+      hn=$(sed -n 's/^r3: .* hn=\([0-9]*\)\/[0-9]*\/\([0-9]*\)\/\([0-9]*\).*/\1 \2 \3/p' "$W/v1.out" | awk '{ a += $1; b += $2; c += $3 } END { print a + 0, b + 0, c + 0 }')
+      h0=$(grep -c '^r3: .* hn=' "$W/v0.out" || :)
+      # shellcheck disable=SC2086
+      set -- $hn
+      case "$e" in
+        *R3_W=0*) want=$([ "$1" = 0 ] && [ "$h0" = 0 ] && echo y || :) ;;
+        *) want=$([ "$1" -gt 0 ] && [ "$2" -gt 0 ] && [ "$h0" = 0 ] && echo y || :) ;;
+      esac
+      if [ "$r0" = /0/0 ] && [ -n "$want" ] && diff <(grep '^[GERC] ' "$W/v0.out") <(grep '^[GERC] ' "$W/v1.out") > "$W/diff"; then
+        cmp_runs "rva $e seed $s (as with RVA=0; hints sent $1, walked $2, their reveals $3)" "$W/f.out" "$W/v1.out"
+      else bad "rva $e seed $s: exit $r0, hints sent/walked/reveals $hn (RVA=0 lines with hn= $h0), $(head -3 "$W/diff" | tr '\n' ' ') $(grep -m1 'state_disk3: r3 failed\|r3: a publish' "$W/v1.out" || :)"; fi
+    done
+  done
+}
+if [ -n "${RVA_ONLY:-}" ]; then
+  rva_runs
   echo "state_disk3: $PASS passed, $FAIL failed"
   [ "$FAIL" = 0 ]
   exit
@@ -1186,6 +1271,62 @@ for s in 1 3 5; do
   if [ "$rf/$rh" = 0/0 ] && [ $want ]; then cmp_runs "nonce seed $s (feeder $fd, budget $mib MiB: ring $ar, seen $as answers, $fr, $fs fed, new-hash $an answers)" "$W/f.out" "$W/h.out"
   else bad "nonce seed $s: exit full=$rf disk3=$rh: $nl"; fi
 done
+# The tables' rebuild (node/state_disk3_hot.tl d3h_after_evict) pops v2's
+# unfinalized (kept) layers only while v2 holds any (d3h_kpop: v2_unfin);
+# under the stager it holds none, and the test builds halt (75) if it held
+# one at a rebuild, or if one is left once popped (tests/d3_canary.tl
+# d3t_h_kpop, d3t_h_kfin). Under the stager (TL_D3_STX=1, r3 roots): seeds 1
+# and 3 (the feeder off and on) with a 1 MiB budget, so committed ring and
+# seen entries leave the table at every idle while the random phase moves
+# the position among pending blocks and drops sealed ones; seed 1 again
+# with r3 restarted every few blocks (TL_D3_R3_XU=64, TL_D3X_SLOW=2: at
+# least one restart); seed 3 with a lap counted at the 5th pointer move
+# (TL_D3T_HLAP=5) and seed 1 over a ring of 256 with one at the 100th (the
+# last phase, where pending blocks sit kept), so the tables are dropped and
+# rebuilt under the stager: each alike with full mode, every answer the
+# store's (TL_D3H_CHECK=1). Without the stager (v2's kept layers) the ring
+# of 256's lap at the 100th move is rebuilt with a kept layer popped, alike;
+# canary TL_D3T_KPOPCAN=1, that pop skipped: caught (75).
+WA="1 1 400 0 0 0 64"
+"$W/sf" 600 1 0 16 "$W/d2.bin" $WA < "$W/g.lines" > "$W/fw.out" || bad "nonce ring of 256: full run exit $?"
+kp_one() { # tag seed "driver arguments" full.out env...
+  local t=$1 s=$2 a=$3 fo=$4; shift 4
+  cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+  local ns=$NS; [ "$a" = "$WA" ] && ns=600
+  rh=0
+  # shellcheck disable=SC2086
+  env TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$@" "$W/s3" "$ns" "$s" 0 16 "$W/i.v2" $a < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+  ne=$(grep -c '^state_disk3: evicted ' "$W/h.out" || :)
+  if [ "$rh" = 0 ] && [ "$ne" -ge 1 ]; then cmp_runs "nonce $t seed $s ($ne evictions)" "$fo" "$W/h.out"
+  else bad "nonce $t seed $s: exit $rh, $ne evictions: $(grep -m1 'differs\|unfinalized' "$W/h.out" || :)"; fi
+}
+for s in 1 3; do
+  "$W/sf" "$NS" "$s" 0 16 "$W/d2.bin" 1 1 400 < "$W/g.lines" > "$W/f$s.out" || bad "nonce seed $s: full run exit $?"
+  fd=0; [ "$s" = 3 ] && fd=1
+  kp_one "stager" "$s" "1 1 400" "$W/f$s.out" TL_D3_STX=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3H_FEED=$fd
+done
+kp_one "stager, r3 restarts" 1 "1 1 400" "$W/f1.out" TL_D3_STX=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_R3_XU=64 TL_D3X_SLOW=2
+xr=$(stx "$W/h.out" xrest || :)
+[ "${xr:-0}" -ge 1 ] && ok "nonce stager seed 1: $xr r3 restarts" || bad "nonce stager seed 1: no r3 restart (${xr:-none})"
+kp_one "stager, a lap at the 5th move" 3 "1 1 400" "$W/f3.out" TL_D3_STX=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3T_HLAP=5
+kp_one "stager, ring of 256, a lap at the 100th move" 1 "$WA" "$W/fw.out" TL_D3_STX=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3H_CAP0=256 TL_D3T_HLAP=100
+kp_one "ring of 256, a lap at the 100th move, kept layers popped" 1 "$WA" "$W/fw.out" TL_D3H_CAP0=256 TL_D3T_HLAP=100
+cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rh=0
+# shellcheck disable=SC2086
+TL_D3T_KPOPCAN=1 TL_D3H_CAP0=256 TL_D3T_HLAP=100 TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" 600 1 0 16 "$W/i.v2" $WA < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+if [ "$rh" = 75 ] && grep -q '^state_disk3: a nonce rebuild over unfinalized v2 layers' "$W/h.out"; then ok "nonce rebuild canary (a needed pop of v2's kept layers skipped) caught: $(grep -m1 'unfinalized' "$W/h.out")"
+else bad "nonce rebuild canary (a needed pop skipped) not caught: exit $rh"; fi
+# A block that writes every index of the ring (a lap of marks in one
+# block) is counted as a lap rather than modulo the ring (d3h_cap_chk):
+# the same run over a ring of 64, whose end phase commits a block of 123
+# marks: the line, and alike with every answer the store's.
+cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rh=0
+# shellcheck disable=SC2086
+TL_D3H_CAP0=64 TL_D3H_WAIT=1 TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" 600 1 0 16 "$W/i.v2" $WA < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+if [ "$rh" = 0 ] && grep -q '^state_disk3: a block wrote the whole nonce ring' "$W/h.out"; then cmp_runs "nonce: a block over the whole ring of 64 counted a lap ($(grep -m1 'whole nonce ring' "$W/h.out" | sed 's/.*ring: //'))" "$W/fw.out" "$W/h.out"
+else bad "nonce: a block over the whole ring: exit $rh, $(grep -c 'whole nonce ring' "$W/h.out" || :) lines"; fi
 # the feeder's canary (TL_D3H_FEED=9: every 7th ring index's hashed key off
 # by a bit): the check mode stops at it (75)
 cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
@@ -1396,6 +1537,10 @@ fi
 # the ring's taken pages given back (TL_D3X_PUNCH=1: at every pass between
 # blocks) with 4 workers, merges every block, the split mempool process and
 # a 1 MiB budget: alike, some pages given back.
+# The seal that never waits for the ring (TL_D3X_SEALNB=1, the stager held
+# 200 ms every 16 entries, TL_D3X_STALL; =2 also refuses every third keep at
+# its seal, so those commits root again and hand their entries from
+# staging, with merges every block): alike, some keeps refused with =2.
 for s in $(seq 1 "$SEEDS"); do
   "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
   for R in 1 4; do
@@ -1413,7 +1558,7 @@ cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
 rx=0
 TL_D3_R3=1 TL_D3_R3_W=0 TL_D3_STX=1 "$W/s3" "$STEPS" 1 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
 if [ "$rx" = 0 ] && ! grep -q '^stx ' "$W/x.out"; then cmp_runs "stager: inline r3 runs none" "$W/f.out" "$W/x.out"; else bad "stager inline: exit $rx $(grep '^stx ' "$W/x.out")"; fi
-for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_D3_R3_W=4" "TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1 TL_D3R_LAG=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1 TL_D3R_LAG=1" "TL_D3X_RING=0 TL_D3X_PUNCH=1 TL_D3_R3_W=4" "TL_D3X_RING=0 TL_D3X_PUNCH=1 TL_D3_MERGE_K=1 TL_V2_RECHECK=1 TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_D3R_LAG=1 TL_V3_RT_MIB=1" "TL_D3X_RING=64 TL_D3_R3_W=4" "TL_D3X_RING=64 TL_D3_MERGE_K=1 TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_D3R_LAG=1"; do
+for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_D3_R3_W=4" "TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1 TL_D3R_LAG=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1 TL_D3R_LAG=1" "TL_D3X_RING=0 TL_D3X_PUNCH=1 TL_D3_R3_W=4" "TL_D3X_RING=0 TL_D3X_PUNCH=1 TL_D3_MERGE_K=1 TL_V2_RECHECK=1 TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_D3R_LAG=1 TL_V3_RT_MIB=1" "TL_D3X_RING=64 TL_D3_R3_W=4" "TL_D3X_RING=64 TL_D3_MERGE_K=1 TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_D3R_LAG=1" "TL_D3X_SEALNB=1 TL_D3X_RING=64 TL_D3X_STALL=200" "TL_D3X_SEALNB=2 TL_D3X_RING=64 TL_D3_MERGE_K=1 TL_V2_RECHECK=1"; do
   for s in 1 2; do
     "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
     cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
@@ -1424,6 +1569,9 @@ for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_
     # merges every block: the view follows adoptions at a block's begin
     # (state_disk3_stx.tl d3x_pre), not only at a read
     case "$e" in TL_D3_MERGE_K=1*) [ "$(stx "$W/x.out" padv)" -gt 0 ] 2> /dev/null || rx="$rx (no view moved ahead of a block)";; esac
+    # TL_D3X_SEALNB=2 refuses every third keep at its seal: those blocks
+    # root again and hand their entries at the commit (d3s_fin), alike
+    case "$e" in TL_D3X_SEALNB=2*) [ "$(stx "$W/x.out" snbref)" -gt 0 ] 2> /dev/null && [ "$(stx "$W/x.out" fpub)" -gt 0 ] 2> /dev/null || rx="$rx (no keep refused at a seal, or none handed at its commit)";; esac
     if [ "$rx" = 0 ] && [ -n "$(stx "$W/x.out" taken)" ]; then cmp_runs "stager $e seed $s ($(stx "$W/x.out" taken) taken, $(stx "$W/x.out" advances) views, $(stx "$W/x.out" padv) ahead of a block, $(stx "$W/x.out" radv) at a read)" "$W/f.out" "$W/x.out"
     else bad "stager $e seed $s: exit $rx $(grep -m1 'state_disk3' "$W/x.out")"; fi
   done
@@ -1448,6 +1596,7 @@ fi
 if part c; then
 sx_runs
 xrest_runs
+rva_runs
 evict_runs
 # workers that live long after a restart (a budget of 1,500 units: a restart
 # every ~40 closes) over 4x the steps at 4 workers: alike, at least two

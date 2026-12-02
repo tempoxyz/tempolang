@@ -455,9 +455,11 @@ run | run-rust)
     echo "elf=$(bmeta "$bundle" elf) engine=$eng bundle=$bundle" > "$SD/results/$tag.producer"
     [ "$eng" = r3 ] || echo '{"metric":"root_inline","value":1}' >> "$SD/results/$tag.jsonl"
   fi
-  # the imported datadir every run copies; a failed import can leave it empty
+  # the imported datadir every run copies; a failed import can leave it empty.
+  # The import's GROUP (its .done list) is keyed by DS: one list for every
+  # dataset made a second DS on a box skip its import ("done before")
   imp="$SD/dd/$impl-$DS"
-  [ -n "$(ls -A "$imp" 2> /dev/null)" ] || { rm -rf "$imp"; GROUP=$gi AXES=import sh scripts/storage/stage100.sh import "$impl"; }
+  [ -n "$(ls -A "$imp" 2> /dev/null)" ] || { rm -rf "$imp"; GROUP=$gi-$DS AXES=import sh scripts/storage/stage100.sh import "$impl"; }
   [ -n "$(ls -A "$imp" 2> /dev/null)" ] || { echo "xe_box: $impl import of $DS failed ($imp is empty)" >&2; exit 1; }
   row_pre "$tag" "$@" "${arm[@]}"
   sp=; fp=
@@ -498,7 +500,7 @@ d3run)
   echo "elf=$(bmeta "$bundle" elf) engine=r3 bundle=$bundle" > "$SD/results/$tag.producer"
   # the datadir v2 import every run copies (stage100.sh's tempolang@disk3)
   imp3="$SD/dd/tempolang@disk3-$DS"
-  [ -n "$(ls -A "$imp3" 2> /dev/null)" ] || { rm -rf "$imp3"; GROUP=imp-d3 AXES=import sh scripts/storage/stage100.sh import tempolang@disk3; }
+  [ -n "$(ls -A "$imp3" 2> /dev/null)" ] || { rm -rf "$imp3"; GROUP=imp-d3-$DS AXES=import sh scripts/storage/stage100.sh import tempolang@disk3; }
   [ -n "$(ls -A "$imp3" 2> /dev/null)" ] || { echo "xe_box: disk3 import of $DS failed ($imp3 is empty)" >&2; exit 1; }
   # the verifier (d3_verifier): VERIFY_STATE=disk3, disk3's own on a copy of
   # that import; else the full validator on the same dataset imported for it
@@ -508,7 +510,7 @@ d3run)
     [ -x "$full" ] || STATE_FILES=full sh scripts/harness/pack.sh "$full" > "$SD/results/$tag.verify.pack" 2>&1 ||
       { echo "xe_box: d3run $tag: packing the full bundle failed ($SD/results/$tag.verify.pack)" >&2; exit 1; }
     impm="$SD/dd/tempolang@mem-$DS"
-    [ -n "$(ls -A "$impm" 2> /dev/null)" ] || { rm -rf "$impm"; TL_FRONT_MEM=$full GROUP=imp-mem AXES=import sh scripts/storage/stage100.sh import tempolang@mem; }
+    [ -n "$(ls -A "$impm" 2> /dev/null)" ] || { rm -rf "$impm"; TL_FRONT_MEM=$full GROUP=imp-mem-$DS AXES=import sh scripts/storage/stage100.sh import tempolang@mem; }
   fi
   [ "${VERIFY:-1}" = 0 ] || [ "${VERIFY_STATE:-full}" != disk3 ] || [ -x "$full" ] ||
     { echo "xe_box: d3run $tag: no disk3 verifier at $full (VERIFY_BUNDLE, default $SD/bundle/tl-disk3)" >&2; exit 1; }

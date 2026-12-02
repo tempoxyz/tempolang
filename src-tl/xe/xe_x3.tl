@@ -225,7 +225,12 @@ var x3_gh: u64;                    // guesses right
 var x3_rtmp: [u8; 131072];         // the selection's refs while x3_order reorders them (XPP_REFB)
 var x3_lwhy: [u64; 128];           // this proposal's reasons
 var x3_twhy: [u64; 128];           // the run's
-var x3_ready: u64;
+machine X3Ready {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var x3_ready: X3Ready;
 var x3_rsm_p: u64;
 var x3_hlm_p: u64;
 var x3_hln: u64;                   // slots held this epoch (x3_hold)
@@ -676,10 +681,10 @@ fn x3_ref(k: u64) -> u64 {
 }
 
 fn x3_init() -> u64 {
-    if x3_ready == 1 {
+    if x3_ready == X3Ready.Ready {
         return 0;
     }
-    x3_ready = 1;
+    x3_ready = X3Ready.Ready;
     x3_arr = 0;
     if xe_getenv(bufaddr(x3_k2), 15) == 1 {
         x3_arr = 1;
@@ -2213,6 +2218,7 @@ fn x3_ring_need(nc: u64) -> u64 {
     if hk == 1 {
         x3_hk_r1(nc);
     }
+    let sp = xn_sp_on();
     if pf == 1 {
         xn_pf_flush();
     }
@@ -2285,6 +2291,9 @@ fn x3_ring_need(nc: u64) -> u64 {
         } else if f1 == 2 {
             if hk == 1 {
                 xn_hk_hint(x1 + X3_TOK, x3_hkrp(j1));
+            }
+            if sp == 1 {
+                xn_sp_hint(x1 + X3_TOK, rs1);   // X3_TOK is keccak(rs1 . HD_SEEN)
             }
             if x3_nm_u64h(x1 + X3_TOK, x3_hdl(ps) + 8) == 0 {
                 return XE_U64;
@@ -2376,6 +2385,9 @@ fn x3_ring_need(nc: u64) -> u64 {
                     if hk == 1 {
                         xn_hk_hint(x2 + X3_TOK, x3_hkrp(j2));
                     }
+                    if sp == 1 {
+                        xn_sp_hint(x2 + X3_TOK, rs2);   // X3_TOK is keccak(rs2 . HD_SEEN)
+                    }
                     let nz2 = x3_nm_u64h(x2 + X3_TOK, hs2 + 8);
                     if gon == 1 {
                         let r2 = load64(hs2);
@@ -2426,6 +2438,9 @@ fn x3_ring_need(nc: u64) -> u64 {
             xn_seen_note(x3_rec(pc) + XR_SEEN);
             if xn_hk_on() == 1 {
                 xn_hk_hint(x3_rec(pc) + XR_SEEN, x3_hkcp(jc));
+            }
+            if xn_sp_on() == 1 {
+                xn_sp_hint(x3_rec(pc) + XR_SEEN, x3_rec(pc) + XR_REPLAY);   // XR_SEEN is keccak(XR_REPLAY . HD_SEEN)
             }
             if xn_rd(nm, x3_rec(pc) + XR_SEEN, 0, v) == 0 {
                 return XE_U64;
@@ -3388,7 +3403,7 @@ fn x3_r3_tick(n: u64) -> u64 {
         if load64(x2 + X3_TFL) == 0 {
             wr = xn_wr_hz(nm, x2 + X3_TRK, x2 + X3_TRTR, r + XR_REPLAY);
         } else {
-            wr = xn_wr(nm, x2 + X3_TRK, load64(hd), r + XR_REPLAY);
+            wr = xn_ring_wr(p2, nm, x2 + X3_TRK, load64(hd), r + XR_REPLAY);
         }
         if wr == 0 {
             rt_fatal(99);
@@ -3553,7 +3568,7 @@ fn x3_r3_tick(n: u64) -> u64 {
         x3_l_rus = wadd(x3_l_rus, wsub(t3, t1));
         return h;
     }
-    if xsl_ready == 0 {
+    if xsl_ready == XslReady.Unset {
         xsl_init();                  // x3_tail's encoder's constants (xe_seal.tl)
     }
     let bl = imp_bloom_m();
@@ -3836,7 +3851,7 @@ fn x3_done(exe: u64) -> u64 {
 
 // ---- counters ----------------------------------------------------------------------
 
-var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us x3_gn x3_gh x3_cov x3_esk x3_gclean x3_gexp x3_gxc x3_gxp x3_gxn x3_keep x3_hk x3_hkt ";
+var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us x3_gn x3_gh x3_cov x3_esk x3_gclean x3_gexp x3_gxc x3_gxp x3_gxn x3_keep x3_hk x3_hkt x3_sp x3_spl ";
 
 // Word k of x3_w, then "=" v.
 fn x3_kv(k: u64, v: u64) -> u64 {
@@ -3912,9 +3927,12 @@ fn x3_summary() -> u64 {
     x3_kv(36, x3_n_keep);
     x3_kv(37, x3_n_hk);
     x3_kv(38, xn_hk_taken());
+    x3_kv(39, xn_sp_taken());
+    x3_kv(40, xn_sp_late());
     x3_wprint(0);
     x4_print(0);
     x3r_print(0);
+    xn_p2_print();
     return 0;
 }
 
@@ -4004,6 +4022,8 @@ fn x3_result() -> u64 {
     x3_kv(36, x3_n_keep);
     x3_kv(37, x3_n_hk);
     x3_kv(38, xn_hk_taken());
+    x3_kv(39, xn_sp_taken());
+    x3_kv(40, xn_sp_late());
     x3_wprint(1);
     x4_print(1);
     x3r_print(1);

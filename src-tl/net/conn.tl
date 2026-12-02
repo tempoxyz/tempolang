@@ -138,35 +138,27 @@ var nc_out: u64;
 var nc_cap: u64;
 var nc_hdr: [u8; 32];
 
-// The record buffer holds at least n bytes. It grows by doubling: the arena
-// is never freed, so growing to each new largest record (a peer can send
-// sizes that creep up 64 KiB at a time) would cost the sum of all sizes,
-// ~2 GiB on the way to 16 MiB, where doubling costs twice the largest.
+// The record buffer: NC_OCAP bytes, a whole record (net/stream.tl
+// NS_RMAX) and the 64 bytes beside it, taken once on first use. nc_send
+// (n <= CP_NMAX) and nc_recv (n16 <= NS_RMAX) refuse anything larger before
+// they get here, so no input grows it: a buffer regrown to each new
+// largest record a peer sends left every smaller one behind in the
+// never-freeing arena. Its pages are touched only as records that long
+// arrive.
+const NC_OCAP = 16842832;
 fn nc_room(n: u64) -> u64 {
-    if nc_cap >= n {
-        return 0;
-    }
-    // cap = 65536 << (s - 16), doubled while below n
-    let s = 16;
-    while s < 63 && (1 << s) < n fuel 64 {
-        s = s + 1;
-    }
-    if s > 63 {
+    if n > NC_OCAP {
         rt_fatal(70);
         return 0;
     }
-    let cap = 1 << s;
-    if cap < n {
-        // cap * 2 trapped past 2^64
-        rt_fatal(70);
-        return 0;
+    if nc_out == 0 {
+        nc_out = rt_alloc(NC_OCAP);
+        nc_cap = NC_OCAP;
     }
-    nc_cap = cap;
-    nc_out = rt_alloc(cap);
     return 0;
 }
 
-// The record buffer: at least NC_OMIN bytes (nc_room's smallest cap).
+// The record buffer: at least NC_OMIN bytes (nc_room takes NC_OCAP).
 const NC_OMIN = 65536;
 @trusted("nc_out is 0 or the rt_alloc(nc_cap) block nc_room made (its only assignment, made with nc_cap's), nc_cap >= 65536; halts on 0 and unless n <= nc_cap") @span(return, n) fn nc_g_out(n: u64) -> u64 {
     if nc_out == 0 || n > nc_cap {

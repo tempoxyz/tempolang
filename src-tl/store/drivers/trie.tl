@@ -34,10 +34,9 @@ var tr_w: [u8; 1024];
 @range(MV_IN) var tr_name_e: u64;
 
 // Put (or, with vl == 0, delete) tr_kb[0..kl] -> tr_vb[0..vl].
-@halts("unreviewed") fn tr_add(kl: u64, vl: u64) -> u64 {
+fn tr_add(kl: u64, vl: u64) -> u64 {
     if kl > TR_BUF || vl > TR_BUF {
-        exit(9);
-        return 0;
+        return 9;
     }
     if tr_secure == 1 {
         st_keccak256(bufaddr(tr_kb), kl, bufaddr(tr_hb));
@@ -49,11 +48,10 @@ var tr_w: [u8; 1024];
 }
 
 // Left-pad the current hex token into a 32-byte big-endian word at dst.
-@halts("unreviewed") @span(dst, 32) fn tr_word(dst: u64) -> u64 {
+@span(dst, 32) fn tr_word(dst: u64) -> u64 {
     let n = mv_unhex(bufaddr(tr_w), 1024);
     if n > 32 {
-        exit(6);
-        return 0;
+        return 6;
     }
     let off = 32 - n;
     let j = 0;
@@ -101,23 +99,24 @@ var tr_w: [u8; 1024];
 }
 
 // A <addr> <nonce> <balance> <code|->
-@halts("unreviewed") fn tr_account() -> u64 {
+fn tr_account() -> u64 {
     if tr_acct == 0 {
         sr_begin();
         tr_acct = 1;
     }
     mv_tok();
     if mv_unhex(bufaddr(tr_addr), 32) != 20 {
-        exit(5);
-        return 0;
+        return 5;
     }
     mv_tok();
-    tr_word(bufaddr(tr_nonce));
+    let rc = tr_word(bufaddr(tr_nonce));
+    if rc != 0 {
+        return rc;
+    }
     let i = 0;
     while i < 24 fuel 24 {
         if tr_nonce[i] != 0 {
-            exit(6);
-            return 0;
+            return 6;
         }
         i = i + 1;
     }
@@ -128,12 +127,14 @@ var tr_w: [u8; 1024];
         i = i + 1;
     }
     mv_tok();
-    tr_word(bufaddr(tr_bal));
+    rc = tr_word(bufaddr(tr_bal));
+    if rc != 0 {
+        return rc;
+    }
     mv_tok();
     let cl = mv_unhex(bufaddr(tr_kb), TR_BUF);
     if cl > TR_BUF {
-        exit(9);
-        return 0;
+        return 9;
     }
     if cl == 0 && tr_ekh == 1 {
         rlp_copy(bufaddr(tr_ch), bufaddr(tr_ekc), 32);
@@ -190,7 +191,7 @@ var tr_w: [u8; 1024];
 }
 
 // One input line starting with the tag c (its first token).
-@halts("unreviewed") fn tr_line(c: u64) -> u64 {
+fn tr_line(c: u64) -> u64 {
     if c == 'S' {
         tr_secure = 1;
     } else if c == 'P' {
@@ -198,28 +199,31 @@ var tr_w: [u8; 1024];
         let kl = mv_unhex(bufaddr(tr_kb), TR_BUF);
         mv_tok();
         let vl = mv_unhex(bufaddr(tr_vb), TR_BUF);
-        tr_add(kl, vl);
+        let rc = tr_add(kl, vl);
+        if rc != 0 { return rc; }
     } else if c == 'D' {
         mv_tok();
         let kl = mv_unhex(bufaddr(tr_kb), TR_BUF);
-        tr_add(kl, 0);
+        let rc = tr_add(kl, 0);
+        if rc != 0 { return rc; }
     } else if c == 'A' {
-        tr_account();
+        let rc = tr_account();
+        if rc != 0 { return rc; }
     } else if c == 'K' {
         if tr_acct == 0 {
-            exit(7);
-            return 0;
+            return 7;
         }
         mv_tok();
-        tr_word(bufaddr(tr_slot));
+        let rc = tr_word(bufaddr(tr_slot));
+        if rc != 0 { return rc; }
         mv_tok();
-        tr_word(bufaddr(tr_val));
+        rc = tr_word(bufaddr(tr_val));
+        if rc != 0 { return rc; }
         sr_slot(bufaddr(tr_slot), bufaddr(tr_val));
     } else if c == 'R' {
         tr_check();
     } else {
-        exit(10);
-        return 0;
+        return 10;
     }
     mv_eol();
     return 0;
@@ -239,7 +243,10 @@ fn main() -> u64 {
         } else if s < MV_IN && mv_in[s] == 'T' {
             tr_test();
         } else if s < MV_IN {
-            tr_line(mv_in[s]);
+            let rc = tr_line(mv_in[s]);
+            if rc != 0 {
+                return rc;
+            }
         }
     }
     mv_put('t'); mv_put('r'); mv_put('i'); mv_put('e'); mv_put(' ');

@@ -23,17 +23,23 @@
 
 const AL_AMAX = 16384;
 const AL_AHT = 32768;
-const AL_KMAX = 65536;
-const AL_KHT = 131072;
+const AL_KMAX = 65536 - TL_WASM_TF * (65536 - 16384);
+const AL_KHT = 131072 - TL_WASM_TF * (131072 - 32768);
 const AL_AHT_BYTES = 262144;   // 8 * AL_AHT
-const AL_KA_BYTES = 524288;    // 8 * AL_KMAX
-const AL_KHT_BYTES = 1048576;  // 8 * AL_KHT
+const AL_KA_BYTES = 8 * AL_KMAX;
+const AL_KHT_BYTES = 1048576 - TL_WASM_TF * (1048576 - 262144);  // 8 * AL_KHT
 const AL_XMAX = 128;
 const AL_XBYTES = 2560;   // 20 * AL_XMAX
-const AL_KBYTES = 2097152;   // 32 * AL_KMAX
+const AL_KBYTES = 32 * AL_KMAX;
 const AL_ABYTES = 327680;   // 20 * AL_AMAX
 
-var al_ready: u64;
+// The access list's buffers are mapped (Ready) or not yet (Unset).
+machine AlReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var al_ready: AlReady;
 @range(140737488355328) var al_a: u64;          // AL_AMAX x 20
 @capacity(AL_AMAX, drop) var al_an: u64;
 @range(140737488355328) var al_aht: u64;        // AL_AHT u64: index + 1
@@ -43,12 +49,26 @@ var al_ready: u64;
 @range(140737488355328) var al_kht: u64;        // AL_KHT u64: index + 1
 @range(140737488355328) var al_x: u64;          // AL_XMAX x 20
 @capacity(AL_XMAX, drop) var al_xn: u64;
-var al_full: u64;
-var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
+// The access list hit a cap (Full) or has room (Room).
+machine AlFull {
+    Room, Full;
+    Room -> Full;
+    Full -> Full;
+    * -> Room;
+}
+var al_full: AlFull;
+// The fork's built-in precompiles are excluded from the list (Excluded) or
+// listed like any address (Listed).
+machine AlPre {
+    Listed, Excluded;
+    * -> Excluded;
+    * -> Listed;
+}
+var al_pre: AlPre;        // 1: the fork's built-in precompiles are excluded
 @range(140737488355328) var al_t: u64;          // 64 scratch
 
 @once @total fn al_init() -> u64 {
-    if al_ready == 1 {
+    if al_ready == AlReady.Ready {
         return 0;
     }
     al_a = rt_alloc(20 * AL_AMAX);
@@ -58,7 +78,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     al_kht = rt_alloc(8 * AL_KHT);
     al_x = rt_alloc(20 * AL_XMAX);
     al_t = rt_alloc(64);
-    al_ready = 1;
+    al_ready = AlReady.Ready;
     return 0;
 }
 
@@ -138,8 +158,8 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     al_an = 0;
     al_kn = 0;
     al_xn = 0;
-    al_full = 0;
-    al_pre = 1;
+    al_full = AlFull.Room;
+    al_pre = AlPre.Excluded;
     return 0;
 }
 
@@ -193,7 +213,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
             }
             let i = al_an;
             if i >= AL_AMAX {
-                al_full = 1;
+                al_full = AlFull.Full;
                 return AL_AMAX;
             }
             let k = 0;
@@ -234,7 +254,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
         if e == 0 {
             let j = al_kn;
             if j >= AL_KMAX {
-                al_full = 1;
+                al_full = AlFull.Full;
                 return 0;
             }
             let k = 0;
@@ -284,7 +304,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
         }
         i = i + 1;
     }
-    if al_pre == 0 {
+    if al_pre == AlPre.Listed {
         return 0;
     }
     let z = 0;

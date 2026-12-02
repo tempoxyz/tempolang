@@ -27,9 +27,9 @@
 # The stub's third line says what the bundle is:
 #   # tempolang-bundle: state_files=S root=r3|mpt_mem elf=SHA256/16
 # PIPE_PROPOSE=1 builds the pipelined validator
-# (node/pipe.tl; build-validator.sh) and marks the bundle (bin/PIPE), so the
-# front runs it with TL_PIPE=1 unless TL_PIPE is set; with an ELF given,
-# PIPE_PROPOSE=1 only marks it.
+# (node/pipe.tl; build-validator.sh) and marks the bundle (bin/PIPE); the
+# front runs its pipeline only with TL_PIPE=1 set by the caller (unset is
+# off); with an ELF given, PIPE_PROPOSE=1 only marks it.
 set -eu
 OUT=$1; ELF=${2:-}
 R=$(cd "$(dirname "$0")/../.." && pwd)

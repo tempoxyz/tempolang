@@ -289,7 +289,7 @@ fn pl_init() -> u64 {
 // process. A longer transaction's bytes lie at its slot's PL_MAXIN bytes of
 // pl_bigm (pl_validate refuses more), on 4 KiB pages, so a slot touches the
 // pages its bytes cover, as an arena block of its own did.
-fn pl_maps() -> u64 {
+@once fn pl_maps() -> u64 {
     if pl_raw == 0 {
         pl_raw = nd_mmap(PL_N * PL_SMALL); nd_pool_note(pl_raw, PL_N * PL_SMALL, ND_P_PL_RAW);
         pl_hash = nd_mmap(PL_N32);
@@ -885,8 +885,8 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
     // collection and the nonce, not the calls (the block builder runs them)
     af_pre(pl_xmode);
     let r = exec_tx(t, a20, pl_xenvp());
-    hd_vonly = 0;
-    tz_vonly = 0;
+    hd_vonly = HdRun.Execute;
+    tz_vonly = TzVonly.Run;
     if_txquiet = q;
     pl_txerr = na_txerr;
     pl_inv = hd_inv_last;
@@ -3183,6 +3183,14 @@ fn pl_announce(i: u64) -> u64 {
 // past the sender's pooled transactions at n, n + 1, ... (reth's highest
 // consecutive transaction + 1).
 @span(a20, 20) fn rpool_pending_nonce(a20: u64, n: u64) -> Nonce {
+    // xe's validator, whose RPC pool may be another process's, answers
+    // from it (src-tl/xe/xe_gadm_glue.tl pl_sink_nonce)
+    if FW_XE == 1 {
+        let far = pl_sink_nonce(a20, n);
+        if far != PL_NONE {
+            return far;
+        }
+    }
     if pl_ready == PlReady.Unset || pl_count == 0 {
         return n;
     }
@@ -3217,6 +3225,14 @@ var rpool_rawp: u64;
 
 // eth_getTransactionByHash for a pooled transaction: 1 when written.
 @span(h32, 32) fn rpool_tx_by_hash(h32: u64) -> u64 {
+    // xe's validator, whose RPC pool may be another process's, answers
+    // from it (src-tl/xe/xe_gadm_glue.tl pl_sink_tx: 2 when it does not)
+    if FW_XE == 1 {
+        let far = pl_sink_tx(h32);
+        if far != 2 {
+            return far;
+        }
+    }
     if pl_ready == PlReady.Unset || pl_count == 0 {
         return 0;
     }

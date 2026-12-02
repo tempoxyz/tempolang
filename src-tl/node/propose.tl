@@ -107,7 +107,12 @@ var pr_buf: u64;
 var pr_p: u64;
 var pr_stk: [u64; 16];
 var pr_sp: u64;
-var pr_ready: u64;
+// pr_init has run (Ready, set once).
+machine PrReady {
+    Unset, Ready = 1;
+    Unset -> Ready;
+}
+var pr_ready: PrReady;
 var pr_zero: [u8; 256];     // 256 zero bytes
 var pr_rh: [u8; 32];        // 32: sha256("")
 var pr_eroot: [u8; 32];     // 32: keccak(0x80)
@@ -447,7 +452,7 @@ fn pr_x_sigbatch() -> u64 { let n = imp_sigbatch(); if n > 256 { return 256; } r
 var pr_rhx: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 @once fn pr_init() -> u64 {
-    if pr_ready == 1 {
+    if pr_ready == PrReady.Ready {
         return 0;
     }
     pr_buf = nd_alloc(PR_CAP);
@@ -483,7 +488,7 @@ var pr_rhx: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b
     store8(bufaddr(pr_zero), 0xc0);
     keccak256(bufaddr(pr_zero), 1, bufaddr(pr_eomm));
     store8(bufaddr(pr_zero), 0);
-    pr_ready = 1;
+    pr_ready = PrReady.Ready;
     return 0;
 }
 
@@ -2306,7 +2311,7 @@ var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 rec
             cur = 1;
             idle = wadd(idle, 1);
             if idle % 4096 == 0 && nd_getppid() != pr_ppid {
-                syscall6(60, 0, 0, 0, 0, 0, 0);
+                return 0;                      // rcw_fork's child block exits
             }
             rcw_nap(200000);                   // 0.2 ms
             continue;
@@ -2353,7 +2358,6 @@ var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 rec
             }
         }
     }
-    syscall6(60, 0, 0, 0, 0, 0, 0);
     return 0;
 }
 
@@ -2490,7 +2494,7 @@ fn rcw_start(n: u64) -> u64 {
 // dies): its pid, 0 when the fork failed.
 fn rcw_fork(i: u64) -> RcLive {
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
-    if pid == 0 { ly_child(); rcw_worker(i, imp_pdeath_lfd(pr_ppid)); }
+    if pid == 0 { ly_child(); rcw_worker(i, imp_pdeath_lfd(pr_ppid)); exit(0); }    // rcw_worker returns only to exit
     if pid > 18446744073709547520 { return 0; }
     return pid;
 }
@@ -3463,7 +3467,9 @@ fn pr_dk_dead() -> u64 {
         return 1;
     }
     if pr_dk_gone == 0 && pr_dk_pid != 0 && load64(d + 24) == 0 {
-        if syscall6(61, pr_dk_pid, bufaddr(pr_fx_wst), 1, 0, 0, 0) == pr_dk_pid {
+        let g = syscall6(61, pr_dk_pid, bufaddr(pr_fx_wst), 1, 0, 0, 0);
+        rt_child(RT_CH_SEALER, pr_dk_pid, g, load64(bufaddr(pr_fx_wst)) & 4294967295);
+        if g == pr_dk_pid {
             pr_dk_gone = 1;
         }
     }
@@ -3905,7 +3911,9 @@ fn pr_fx_reap(st: u64) -> u64 {
     if i == 0 || i >= PR_FX_Z {
         return 0;
     }
-    if syscall6(61, pr_fx_pid[i], bufaddr(pr_fx_wst), 1, 0, 0, 0) != 0 {
+    let g = syscall6(61, pr_fx_pid[i], bufaddr(pr_fx_wst), 1, 0, 0, 0);
+    rt_child(RT_CH_BUILD, pr_fx_pid[i], g, load64(bufaddr(pr_fx_wst)) & 4294967295);
+    if g != 0 {
         return 1;
     }
     return 0;
@@ -3956,6 +3964,7 @@ fn pr_fx_reap(st: u64) -> u64 {
     imp_wm_slot = 1;                               // TL_WARM_BUILD: its own claim word (node/import.tl imp_wm_hand)
     if imp_wm_box != 0 && imp_px_pool == 1 {
         imp_px_pub = 0;                            // TL_WARM_BUILD: the verifier's workers (node/vpx.tl), not its hands
+        imp_px_kk = PX_KR;                         // TL_PX_KRING=1: no ring region taken, so imp_px_kclear leaves the verifier's mapping alone
     } else {
         imp_px_own();                              // TL_PAR: its own workers' mapping
     }
@@ -4034,6 +4043,7 @@ fn pr_fx_reap(st: u64) -> u64 {
         }
     }
     store64(h + 8, st);
+    imp_px_kclear();                               // TL_PX_KRING=1: its region's pages freed (node/import.tl)
     syscall6(60, 0, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -4042,12 +4052,17 @@ fn pr_fx_reap(st: u64) -> u64 {
 // the fork failed.
 @span(parent, 32) fn pr_fx_spawn(parent: u64, view: View, ts_ms: Millis) -> FxLive {
     pr_ppid = nd_getpid();
+    // TL_PX_KRING=1: the region its workers write (node/import.tl imp_px_kpick); none free, no fork
+    let kr = PX_KR;
+    if if_par_veto == IfParVeto.Off { kr = imp_px_kpick(); if imp_px_r0 != 0 && kr >= PX_KR { return 0; } }
+    imp_px_kk = kr;
     let kd = 0;
     if if_par_veto != IfParVeto.Off { kd = ovl_kid_pre(parent); if kd == 0 { return 0; } }   // disk3: armed on parent before the fork (node/state_disk3_fx.tl)
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 { if kd != 0 { ovl_kid_claim(); } ly_child(); pr_fx_child(parent, view, ts_ms, imp_pdeath_lfd(pr_ppid)); }
     if kd != 0 { ovl_kid_post(pid); }
     if pid > 18446744073709547520 { return 0; }
+    imp_px_ktake(kr, pid);
     return pid;
 }
 

@@ -72,7 +72,12 @@ const XB_MTOPIC = 320; // the TransferWithMemo topic
 var xe_k1: [u8; 8] = "TL_XE=";
 var xe_mode: u64;      // TL_XE: 0 off, 1 on, 2 shadow, 3 the hot segment (4: 3 with xe_x4)
 var xe_x4: u64;        // TL_XE=4: TL_XE=3 (xe_mode 3) with the hot segment's receipts and receipts root off the leader (src-tl/xe/xe_x4.tl)
-var xe_ready: u64;
+machine XeReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var xe_ready: XeReady;
 var xe_bad: u64;       // 1: TL_XE named no mode (xe_init refused it)
 var xe_m: u64;         // the kernel's arenas (XE_BYTES)
 var xe_recs: u64;      // the run's records (XR, a private slab as admission's) and result cells
@@ -393,10 +398,10 @@ fn xe_mode_bad() -> u64 {
 // TL_XE names no mode (xe_mode_env: xe stays off and the caller refuses
 // to start), else 0.
 fn xe_init() -> u64 {
-    if xe_ready == 1 {
+    if xe_ready == XeReady.Ready {
         return xe_bad;
     }
-    xe_ready = 1;
+    xe_ready = XeReady.Ready;
     xe_mode = xe_mode_env();
     if xe_mode == XE_MODE_BAD {
         xe_mode = 0;

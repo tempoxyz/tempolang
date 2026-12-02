@@ -46,6 +46,9 @@
 #                         the build executes, node/pr_bp.tl; 2 the test
 #                         mode, node/val_glue.tl vg_bp_*)
 #   --tl.vxlog 1 "U 1"   --tl.rpc-ring N  (H's ring bytes)
+#   --tl.rpc-keep S, --tl.rpc-tps N  (TL_RPC_KEEP_S, TL_RPC_TPS: without
+#                         --tl.rpc-ring, the ring keeps S seconds of blocks
+#                         at N tx/s, node/rpc.tl rs_cap_for)
 #   --tl.timeout-ms N (2000)  --tl.fetch-ms N (300)  --tl.alone-ms N (20000)
 #   --tl.verbose N (0)        validator arguments, as tl-validator-full.sh's
 #   --tl.env K=V[,K=V...]     TL_* knobs exported before the defaults below, for
@@ -70,8 +73,10 @@
 #                             mappings the node madvises (the record table, its
 #                             indexes) fault 2 MiB at a time in every forked reader;
 #                             the node logs the setting at its start
-#   TL_PIPE                   defaults to 1 for a pipelined bundle (bin/PIPE:
-#                             pack.sh with PIPE_PROPOSE=1)
+#   TL_PIPE                   passed through as the caller set it; unset is off,
+#                             a pipelined bundle's (bin/PIPE: pack.sh with
+#                             PIPE_PROPOSE=1) too, so set TL_PIPE=1 to run its
+#                             pipeline; the startup line prints it
 #   TL_NSEND                  on by default when the validator has peers: sender
 #                             processes seal and write every peer's records off
 #                             the consensus thread (net/peers.tl, docs/engine/
@@ -132,6 +137,8 @@ Options:
       --tl.bp <0|1|2>
       --tl.vxlog <0|1>
       --tl.rpc-ring <BYTES>
+      --tl.rpc-keep <SECONDS>
+      --tl.rpc-tps <TX/S>
       --tl.timeout-ms <MS>
       --tl.fetch-ms <MS>
       --tl.alone-ms <MS>
@@ -272,6 +279,8 @@ run_node() {
       --tl.bp) bp=$v ;;
       --tl.vxlog) vxlog=$v ;;
       --tl.rpc-ring) ring=$v ;;
+      --tl.rpc-keep) export TL_RPC_KEEP_S=$v ;;
+      --tl.rpc-tps) export TL_RPC_TPS=$v ;;
       --tl.timeout-ms) tmo=$v ;;
       --tl.fetch-ms) fetch=$v ;;
       --tl.alone-ms) alone=$v ;;
@@ -334,7 +343,7 @@ run_node() {
   mv "$input.part" "$input"
   g=$(backend genesis --datadir "$datadir")
   local argv=("$BIN" "$cport" "$sk" "$share" "$g" 1000000000 "$run/journal" "$tmo" "$verbose" 0 "$fetch" 0 5 "$alone")
-  echo "tempo: tempolang validator on consensus port $cport, node input $input ($(grep -c '^[AS] ' "$input") A/S lines$(grep -q '^F ' "$input" && echo ", state-bloat dump"))" >&2
+  echo "tempo: tempolang validator on consensus port $cport, node input $input ($(grep -c '^[AS] ' "$input") A/S lines$(grep -q '^F ' "$input" && echo ", state-bloat dump"), TL_PIPE=${TL_PIPE:-0}$([ -f "$H/bin/PIPE" ] && echo " (pipelined bundle)"))" >&2
   if [ "$dry" = 1 ]; then
     printf '%s\n' "${argv[0]} $cport <sk> $share $g 1000000000 $run/journal $tmo $verbose 0 $fetch 0 5 $alone"
     grep -v '^[AS] ' "$input"
@@ -453,9 +462,9 @@ run_node() {
   # default stays 0, so tests are unchanged.
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_D3R_LAG:-}" ]; then export TL_D3R_LAG=1; fi
   # a pipelined bundle (bin/PIPE, pack.sh PIPE_PROPOSE=1) proposes through
-  # node/pipe.tl unless TL_PIPE says otherwise (TL_PIPE=0: the same binary
-  # on the default path)
-  if [ -f "$H/bin/PIPE" ] && [ -z "${TL_PIPE:-}" ]; then export TL_PIPE=1; fi
+  # node/pipe.tl only when the caller set TL_PIPE=1: the front sets no
+  # TL_PIPE of its own, so an A/B arm that leaves it unset runs the default
+  # path on either bundle
   echo "tempo: shmem_enabled $(cat "$thp" 2> /dev/null)" >&2
   exec "${argv[@]}" < "$input"
 }

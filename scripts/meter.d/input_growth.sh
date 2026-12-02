@@ -5,7 +5,7 @@
 # and xe, and STATE_FILES=disk3 when that build builds); in each, what the
 # @input entries reach (check0's fn lines that say "run input"), and of
 # that, every function with a runalloc or lazy line whose size is input
-# (check0's "size input": no constant bound proven, tl0c/safety.tl
+# (check0's "size input": no constant bound proven, tl0c/insize.tl
 # sf_zsite; warm sites are listed apart and not counted) or that carries
 # @mem_grow. Counted once by name over the builds, one "input_growth FILE
 # FN (BUILDS; BUILD:KIND@LINE ...)" line each (LINE: the site's line in

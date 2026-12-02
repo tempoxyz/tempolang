@@ -701,14 +701,14 @@ fn ro_apply() -> u64 {
         if keep == 1 {
             let ln = cn;
             if ln >= TP_PTR_MAX {
-                rt_fatal(99); return 0;   // never: no mapping is that long
+                return rpc_internal();   // never: no mapping is that long
             }
             if ln != 0 && (f & RO_CODE) != 0 && ro_heap != 0 {
                 tp_if_set_code(a, mem_sl(ro_heap, RO_HEAP, ro_co[i], ln), ln);
             } else if ln != 0 && kept == 1 {
                 // the code tp_if_code gave above: the destroy sets no if_code
                 if tp_ifcode(ln) != c {
-                    rt_fatal(99); return 0;
+                    return rpc_internal();
                 }
                 tp_if_set_code(a, tp_ifcode(ln), ln);
             }

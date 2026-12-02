@@ -23,6 +23,7 @@ var dv_op: u64;
 var dv_pass: u64;
 var dv_fail: u64;
 var dv_rec: u64;
+var dv_err: u64;
 var dv_inb: [u8; 1048576];   // DV_IN: the call's input (JSON) or message (RFC)
 var dv_expb: [u8; 4096];     // DV_EXP: the expected output
 var dv_dstb: [u8; 256];      // the RFC DST
@@ -39,7 +40,10 @@ fn dv_hex(a: u64, s: u64, e: u64, cap: u64) -> u64 {
         m = (e - s) / 2;
     }
     if m > cap {
-        exit(5);
+        if dv_err == 0 {
+            dv_err = 5;
+        }
+        return 0;
     }
     let n = 0;
     while n < m && n < cap && n < MAX_SRC fuel MAX_SRC {
@@ -229,7 +233,10 @@ fn dv_json(start: u64) -> u64 {
 // One record line src[s..e) with the DST dv_dstb[0..dlen).
 fn dv_rfc_line(s: u64, e: u64, dlen: u64) -> u64 {
     if dlen > 255 {
-        exit(5);
+        if dv_err == 0 {
+            dv_err = 5;
+        }
+        return 5;
     }
     let end = e;
     if end > len {
@@ -371,6 +378,9 @@ fn eip2537_drv_main() -> u64 {
         dv_rfc(start);
     } else {
         dv_json(start);
+    }
+    if dv_err != 0 {
+        return dv_err;
     }
     put('p'); put('a'); put('s'); put('s'); put(' ');
     put_num(dv_pass);

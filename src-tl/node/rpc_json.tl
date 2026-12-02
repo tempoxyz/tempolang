@@ -16,6 +16,16 @@ var rj_full: u64;               // the response outgrew RJ_CAP (dropped, error s
 
 var rj_buf: u64;                // the first buffer (rpc_writer swaps rj)
 
+// A guard that holds for every block the node keeps (a count, length or
+// offset read back from a held record) did not hold while a response was
+// written: the request gets -32603 "Internal error" instead of its answer
+// (node/rpc.tl rpc_one, rpc_internal), and the process goes on.
+var rpc_ierr: u64;
+@total fn rj_internal() -> u64 {
+    rpc_ierr = 1;
+    return 0;
+}
+
 @total @once fn rj_buf_once() -> u64 {
     if rj_buf == 0 {
         rj_buf = nd_mmap(RJ_CAP);

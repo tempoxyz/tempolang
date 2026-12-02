@@ -24,7 +24,13 @@
 // Reports go to stderr. Configurations: one epoch, term length 1 (Tempo's),
 // certify failure on (cfg 2) or off (cfg 0).
 
-var or_on: u64;
+// The oracle compares node 0's events (On) or is off (Off).
+machine OrOn {
+    Off, On;
+    Off -> On;
+    On -> On;
+}
+var or_on: OrOn;
 var or_beyond: u64;
 var or_seed: u64;
 var or_ev: u64;
@@ -37,8 +43,15 @@ var or_cw_fin: u64;
 var or_kind: u64;
 var or_src: u64;
 var or_arg: u64;
-var t_seen: [u8; 2400];
-var c_seen: [u8; 2400];
+// Per event code: the trace (t_seen) or the comparison node (c_seen) has
+// shown it (Seen) or not yet (Unseen).
+machine OrSeen {
+    Unseen, Seen;
+    Unseen -> Seen;
+    * -> Unseen;
+}
+var t_seen: [OrSeen; 2400];
+var c_seen: [OrSeen; 2400];
 var t_new: [u64; 256];
 @range(256) var t_nn: u64;
 var c_new: [u64; 256];
@@ -62,16 +75,17 @@ var or_only_c: u64;
 // Counters halt past 2^62 instead of overflowing (never reached).
 const OR_CAP = 4611686018427387904;
 
-@halts("halt primitive: stops the process") fn or_exit(code: u64) -> ! {
-    exit(code);
-    return 0;
+machine OrErr {
+    Ok, Eof = 1, Long = 2;
+    * -> Eof;
+    * -> Long;
 }
+var or_err: OrErr;
 
 fn or_add(a: u64, b: u64) -> u64 {
     if a < OR_CAP && b < OR_CAP {
         return a + b;
     }
-    rt_fatal(70);
     return OR_CAP;
 }
 
@@ -219,8 +233,7 @@ fn read_line() -> u64 {
         }
         it = it + 1;
     }
-    // a line longer than the read budget: halt, as the old fuel trap did
-    rt_fatal(70);
+    or_err = OrErr.Long;
     return 0;
 }
 
@@ -262,13 +275,13 @@ fn put_vote(code: u64) -> u64 {
 
 // Hook: node j emitted a vote in the tl model.
 fn or_emit(j: u64, kind: u64, arg: u64) -> u64 {
-    if or_on == 0 || j != 0 {
+    if or_on == OrOn.Off || j != 0 {
         return 0;
     }
     if kind <= 2 && arg < MAXB {
         let c = vote_code(kind, arg);
-        if c < 2400 && t_seen[c] == 0 {
-            t_seen[c] = 1;
+        if c < 2400 && t_seen[c] == OrSeen.Unseen {
+            t_seen[c] = OrSeen.Seen;
             or_sum_t = or_add(or_sum_t, 1);
             let n = t_nn;
             if n < 256 {
@@ -281,7 +294,7 @@ fn or_emit(j: u64, kind: u64, arg: u64) -> u64 {
 }
 
 fn or_begin_start() -> u64 {
-    if or_on == 0 {
+    if or_on == OrOn.Off {
         return 0;
     }
     or_kind = 9;
@@ -290,7 +303,7 @@ fn or_begin_start() -> u64 {
 }
 
 fn or_begin_vote(kind: u64, src: u64, arg: u64) -> u64 {
-    if or_on == 0 {
+    if or_on == OrOn.Off {
         return 0;
     }
     or_kind = kind;
@@ -319,7 +332,7 @@ fn or_begin_vote(kind: u64, src: u64, arg: u64) -> u64 {
 }
 
 fn or_begin_timer() -> u64 {
-    if or_on == 0 {
+    if or_on == OrOn.Off {
         return 0;
     }
     or_kind = 8;
@@ -369,7 +382,7 @@ fn put_event() -> u64 {
 
 // Read the shim's reply to the current event and compare.
 fn or_end() -> u64 {
-    if or_on == 0 {
+    if or_on == OrOn.Off || or_err != OrErr.Ok {
         return 0;
     }
     ob_flush();
@@ -379,10 +392,13 @@ fn or_end() -> u64 {
     while it < 1048576 fuel 1048576 {
         it = it + 1;
         if read_line() == 0 {
-            e_word(0x2065706970206f6e);
-            e_put('\n');
-            e_flush();
-            or_exit(4);
+            if or_err != OrErr.Long {
+                e_word(0x2065706970206f6e);
+                e_put('\n');
+                e_flush();
+                or_err = OrErr.Eof;
+            }
+            return 0;
         }
         if lb_n >= 1 && lb[0] == '.' {
             got_end = 1;
@@ -404,8 +420,8 @@ fn or_end() -> u64 {
             }
             if kind <= 2 && arg < nb && arg < MAXB && vw <= mv {
                 let c = vote_code(kind, arg);
-                if c < 2400 && c_seen[c] == 0 {
-                    c_seen[c] = 1;
+                if c < 2400 && c_seen[c] == OrSeen.Unseen {
+                    c_seen[c] = OrSeen.Seen;
                     or_sum_c = or_add(or_sum_c, 1);
                     let n = c_nn;
                     if n < 256 {
@@ -433,8 +449,8 @@ fn or_end() -> u64 {
         }
     }
     if got_end == 0 {
-        // no end marker within the read budget: halt, as the old fuel trap did
-        rt_fatal(70);
+        or_err = OrErr.Long;
+        return 0;
     }
     or_ev = or_add(or_ev, 1);
     let tn = t_nn;
@@ -487,6 +503,9 @@ fn or_end() -> u64 {
 }
 
 fn or_run_begin(seed: u64) -> u64 {
+    if or_err != OrErr.Ok {
+        return 0;
+    }
     or_seed = seed;
     or_ev = 0;
     or_div = 0;
@@ -496,8 +515,8 @@ fn or_run_begin(seed: u64) -> u64 {
     or_sum_c = 0;
     let x = 0;
     while x < 2400 fuel 2400 {
-        t_seen[x] = 0;
-        c_seen[x] = 0;
+        t_seen[x] = OrSeen.Unseen;
+        c_seen[x] = OrSeen.Unseen;
         x = x + 1;
     }
     let b = 0;
@@ -539,6 +558,9 @@ fn ob_word(w: u64) -> u64 {
 }
 
 fn or_run_end() -> u64 {
+    if or_err != OrErr.Ok {
+        return 0;
+    }
     ob_put('q');
     ob_put('\n');
     ob_flush();
@@ -546,10 +568,10 @@ fn or_run_end() -> u64 {
     let only_c = 0;
     let x = 0;
     while x < 2400 fuel 2400 {
-        if t_seen[x] == 1 && c_seen[x] == 0 {
+        if t_seen[x] == OrSeen.Seen && c_seen[x] == OrSeen.Unseen {
             only_t = or_add(only_t, 1);
         }
-        if c_seen[x] == 1 && t_seen[x] == 0 {
+        if c_seen[x] == OrSeen.Seen && t_seen[x] == OrSeen.Unseen {
             only_c = or_add(only_c, 1);
         }
         x = x + 1;
@@ -600,14 +622,19 @@ fn or_main(seeds: u64, views: u64, base: u64, cfg: u64) -> u64 {
     } else {
         ext_config(1, 1, 0, 1);
     }
-    or_on = 1;
+    or_on = OrOn.On;
     if seeds > 1048576 {
-        // more seeds than the loop's fuel: halt, as the old fuel trap did
-        rt_fatal(70);
+        return 70;
     }
     let s = 0;
     while s < 1048576 && s < seeds fuel 1048576 {
         dst_run(or_add(base, s), views, 0, 20000);
+        if or_err == OrErr.Eof {
+            return 4;
+        }
+        if or_err == OrErr.Long {
+            return 70;
+        }
         s = s + 1;
     }
     e_word(0x20656c6361726f);

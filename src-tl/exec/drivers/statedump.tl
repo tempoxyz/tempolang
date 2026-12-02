@@ -19,7 +19,7 @@ fn main() -> u64 {
         let jn = j_n;
         dp_exec(mem_sl(j_ib(), JS_CAP, 0, jn), jn);
         flush();
-        return 0;
+        return dp_xcode;
     }
     if argc() < 3 || !sd_arg_is(1, 'p', 'r', 'o') {
         put_s('u', 's', 'a', 'g');
@@ -35,7 +35,7 @@ fn main() -> u64 {
     }
     let fl = st_argv(2);
     if argc() >= 4 && sd_arg_is(3, 'f', 'e', 'e') {
-        dp_fee_mode = 1;
+        dp_fee_mode = DpFee.Keep;
     }
     st_t0 = w_new();
     j_read_stdin();
@@ -66,5 +66,5 @@ fn main() -> u64 {
         t = t + 1;
     }
     flush();
-    return 0;
+    return dp_xcode;
 }

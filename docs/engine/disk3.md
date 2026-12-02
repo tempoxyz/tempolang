@@ -406,7 +406,9 @@ Medians +77.8% cold, +85.2% warm, at +6.4 GB peak (under MEM_CAP=24G).
 - **Writes stream as the block executes.** The table's write calls are wrapped (`d3s_aput`, `d3s_sput`,
   `d3s_akill`): each streams the key's new visible value with the cached hashed keys (`v3t_ahk`,
   `v3t_shs`), so r3's workers apply and hash ahead (TL_D3_R3_FLUSH writes per worker between passes,
-  default 4096) and the close does only the tail.
+  default 4096) and the close does only the tail. TL_D3_R3_TAIL=T (and TL_D3_R3_TAILH=1, the hot leaves too) adds
+  r3's late passes, timed to end as the block does (docs/engine/r3.md "The close's timeline and the late passes";
+  off by default).
 - **Undone writes.** A revert (`d3s_revert`) captures the keys the journal's records from the checkpoint
   name before `v3t_revert`, an abort (`d3s_abort`) the open slot's lists before `v3t_abort`; both stream
   the restored values after. A drop (`d3s_drop`) of a slot on the path positions the table at its parent
@@ -1097,8 +1099,7 @@ the pieces stand:
   (TL_D3X_WARM) stays;
 - page join, so the merge writes fewer, fuller pages (TL_V2_JOIN), readers
   loading only the chunks a merge rewrote (TL_V2_RDCH) and a POSIX_FADV_RANDOM
-  hint on state.v2 (TL_V2_FADV) are in progress, default off and not yet on
-  main. First box rows (100 GiB, 150k tx/s offered, N=3, valid under the memory
+  hint on state.v2 (TL_V2_FADV) are on main, each default off. First box rows (100 GiB, 150k tx/s offered, N=3, valid under the memory
   rule, not yet replayed by Rust): all three together took warm 46,058 -> 57,464
   tx/s and cut device reads by more than half.
 
@@ -1227,7 +1228,29 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   (wb), time (ns) and buckets given and rebuilt (bg/br), plus the owners rewritten (ow); m_ fields count
   the whole merge child. At 150k tx/s offered on bloat75gf, TL_D3_MERGE_K does not set the cadence: the
   layer-byte trigger (layer bytes above half the 1 GiB budget, v2l_bytes > budget/2) forks a merge every
-  ~13-14 layers whether K is 32 or 96.
+  ~13-14 layers whether K is 32 or 96. The line ends with joins= and joinx=: the pages the page join absorbed
+  (TL_V2_JOIN, below; 0 with it off) and of them across an index chunk edge.
+- **No readahead on the datadir file** (TL_V2_FADV=1, default 0 until a box A/B; docs/DISK_NODE.md 9.3):
+  POSIX_FADV_RANDOM on state.v2's descriptor after each open, before anything forks, so the merge's reads,
+  the warmer's and the readers' bring only the 4 KiB pages they ask for instead of the
+  device's readahead window (read_ahead_kb on an md array can be 2 MiB). The stager's children inherit it
+  with the descriptor. scripts/engine/mio_ab.sh's RA_KB=n arm word sets the devices' readahead instead.
+  Box A/B (2026-12-01, docs/REAL_STATE.md: one m4-metal-large, bloat75gf, 150k offered, MEM_CAP=24G, N=3
+  interleaved, valid under the memory rule, no Rust replay): device reads 269 -> 122 B/tx cold and 1,931 -> 682
+  warm, major faults ~10x fewer, the stager's warm finalize time -43%; tx/s within the runs' spread (57,700 /
+  61,671 against off's 58,321 / 58,775); warm seal rose 3.54 -> 7.85 us/tx. Default off until that is profiled.
+  At 100 GiB (UNVERIFIED, before TL_V2_NRUN=1) all three switches on lifted warm tx/s 46,058 -> 57,464
+  (+25%) and cut the stager's longest warm entry 11.0 -> 0.55 s; FADV alone 49,700 (docs/REAL_STATE.md).
+  On main with TL_V2_NRUN=1 that gain is gone (off 57,955 warm, all three 57,309); reads still -65%.
+- **The page join** (TL_V2_JOIN=1, default 0; store/v2.tl `v2_rewrite`, docs/DISK_NODE.md 7): a page the merge
+  encodes again under half full takes in the owner's next page when the union fits one page. Box A/B (2026-12-01,
+  the same rows): warm seal 3.54 -> 1.69 us/tx, FS pages written per slot written 0.140 -> 0.127 cold and 0.164 ->
+  0.123 warm, warm device reads 1,931 -> 981 B/tx and writes 3,535 -> 3,094, the datadir after the phases 78.7-79.0
+  GB instead of 80.7-81.5 (from the 48.25 GB import), merge CPU +9-14%; tx/s within the spread (57,997 / 59,840).
+  Default off until N>=6 over the layout pads.
+- **Readers keep unchanged index chunks** (TL_V2_RDCH=1, default 0; below, under the shared index): measured only
+  only on the Hand (38-62% fewer chunk pages read per view advance); default off. With it on, a delta adoption
+  also seals the chunks it rewrote (v2m_dx_ix), so a reader that keeps a node or bank buffer holds its page's bytes.
 - **The ring resident** (TL_D3X_RING=N MiB, 64..1024, default the record budget's MiB / 16 within 512..1024:
   640 at 10 GiB; 0: given back as above). One block's entries and the kept chain must fit in it
   (`d3x_room` exits 95 when they cannot), so a node whose blocks carry many more transactions than the
@@ -1236,6 +1259,50 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   so `d3x_reclaim` does nothing and entry writes fault no page; N MiB of shared memory stay resident. Bench
   box (xe over disk3, 150k offered, bloat10gf, N=3 interleaved, this lane's knobs against none):
   `d3x_build` 1.01 -> 0.20 us/tx on L, `d3x_reclaim` 0.24 -> 0.
+- **The seal never waits for the ring** (TL_D3X_SEALNB=1, W14; default 0, until a box A/B). Why: under xe
+  over disk3 at 75 GiB a kept slot's entry is built in the seal (`ovl_seal` -> `d3s_keep` -> `d3x_build`),
+  and while a merge holds the stager past v2m_after's bounds (store/v2_merge.tl) the ring fills and
+  `d3x_room` sleeps until the merge ends: seals of 1-8 s, with stx waits= and L's build_us growing only while
+  merges ran. With the knob: (1) xe's selection is capped (`d3x_selcap`, through xe/xe_nst_d3.tl
+  `xn_selcap`, one hook in xe_pipe.tl `xe_sel_take`; the XP line's stop=4 when it binds) at the least of two
+  budgets of bytes, in transactions at the bytes a transaction's entry may take (the bound in (2) of the last
+  blocks of 256 or more; no cap before one), and no cap while that is 32,768 or more. Occupancy: once the
+  entries not taken stayed above a quarter of the ring at each of the last 4 blocks (the stager's take rate
+  below the validator's put rate, as the D1 control showed after its first long merge: waits 0 -> 34,990 with
+  the ring at 390-443 MiB), a budget a block starts at 3/4 of the last block's bound and falls by 1/8 each block
+  that holds, to no less than a 64th of the ring (never a stop); each block that finds the ring at or below a
+  quarter raises it by 1/4, and past half the ring or twice the last big block's bound it is off. So occupancy settles near a quarter of the ring,
+  the rest headroom for a merge's stall. Room: half of what the entries not taken leave below 7/8 of the ring
+  (d3x_rsv's two windows out), so the next block's bound fits and (2) does not fire while the estimate holds
+  (0 at 7/8: empty blocks, which consensus still makes). (2) A kept slot whose entry might not fit now
+  (`d3x_snb_fits`: each account write 312 bytes, each slot write 168, the header, storage roots and bucket
+  records, two windows; or a full entry table) is not kept at its seal (log: "state_disk3: the seal keeps no
+  entry: used <bytes>, bound <bytes> of <ring bytes>"): its commit roots it again and builds its entry from
+  staging (`d3s_fin`, the path every refused keep takes, its root checked against the sealed one, exit 73),
+  and may wait there. Entries are built and published in chain order as before and a block's entry is the
+  same bytes; nothing is deferred past its commit, which is not possible: a slot's writes collapse into the
+  table at its commit, so its entry must exist by then. A refusal's children sealed before its commit are
+  not kept either (the kept chain's rule), so after one, blocks root at their commit until one is sealed
+  after its parent's commit; (1) keeps (2) from firing while its estimate holds. Counters (always on): a
+  wait for the ring or the entry table over 50 ms prints "state_disk3: L waited <us> us for the stager ring:
+  used <MiB> MiB of <MiB> MiB, taken <T> put <P>[, at seal|, at commit]"; xe's XP line has sealw_us= (this
+  block's seal's waits), bpcap= (its selection's cap, - for none), put_b= (bytes L put in the ring since
+  the last block), ring_mib= (the entries not taken), tk_n= tk_us= (entries the stager took since, its mean us
+  an entry) and bpb_mib= (the occupancy budget, 0 off); the stx line ends with lwait_us= lwaits= sealw_us=
+  snbref= bpn= bpmin1= bpon=, and the stager's merge stalls (store/v2_merge.tl v2m_after) are the stx2 line's
+  stalls= stall_ms= stall_max_ms= st_lay= st_byt= st_wal= (`d3x_report2`). Tests knobs: TL_D3X_STALL=ms
+  (from its 16th entry the stager sleeps that long once twice that passed since its last such sleep, as a
+  merge's stall holds it), TL_D3X_RINGKB=N (a resident ring of N KiB, 256..65536, so a devnet's blocks fill
+  it) and TL_D3X_SEALNB=2 (=1, and every third keep refused at its seal).
+  Local repro (tests/node/pipe_devnet VAL_STATE=xe_d3 STEPS='1 2' PER=150 CHUNK=6000 VAL_K=2000,
+  VAL_ENV TL_XE=3 TL_D3_STX=1 TL_D3X_RINGKB=3072 TL_D3X_STALL=10000, a 5-core Hand, N=1): off, one seal of
+  7,265,850 us (sealw_us=7,260,707, "L waited 7260707 us ... used 3 MiB of 3 MiB, taken 17 put 22, at seal",
+  stx waits=6374) and the next seals 5-13 ms; =1, no "L waited" line, sealw_us=0 on every XP line, the
+  longest seal 16.3 ms, the cap falling 5,023 -> 2,538 -> 165 -> 0 while the stager was held and back to
+  ~9,000 after, no keep refused (snbref=0); both arms every one of the 151,000 transfers on the chain and
+  REF's replay all_ok.
+  tests/node/state_disk3/run.sh's stager section runs =1 under TL_D3X_STALL and =2 with merges every block:
+  alike, with keeps refused and handed at their commit under =2.
 - **The shared index** (TL_V2_SHX, default 1; store/v2.tl `v2sx_*`): a view advance to a new generation
   reloaded both page indexes on the validator's thread (`v2_rd_load`: every chunk page read, checked and
   copied, ~30 ms a generation at 10 GiB). The stager loads the same chunks at its adoption and copies its
@@ -1338,6 +1405,21 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   stager, destroys too, at 0 and 1 with merges every block and every 32, TL_V2_RECHECK=1 and
   TL_D3H_CHECK=1: every G/E/R/C line as full mode's and the precompile's db state alike across the arms,
   and arm 1 killed and reopened.
+  **TL_V2_RDCH=1** (default 0, until a box A/B; store/v2.tl `v2rc_*`, docs/DISK_NODE.md 9.6): a view advance
+  that loads (no bank, a refused bank, TL_D3R_SXOWN=1's mempool process, TL_V2_SHX=0) reads again only the
+  chunks whose directory record (both keys, page id, checksum) the new generation changed and keeps the
+  reader's own buffers for the rest; one moving off a bank copies the bank's unchanged chunks and checks the
+  bank's state word after the copy (a full load, rdch_fail, when the stager rewrote it meanwhile). The bank
+  install itself is unchanged (every directory record checked, then the pointers switched). The L line then
+  ends "rdch_ld= rdch_keep= rdch_copy= rdch_read= rdch_full= rdch_fail= rdch_chunks= rdch_us=" (the
+  validator's own advances; v2rc_stat). What it can save is the chunks no merge touched: P pages a merge
+  rewrites at random touch about C(1 - e^(-P/C)) of C chunks, so the saving is large only when a merge's
+  rewritten pages are few against the index's chunks (hot keys, frequent merges) and small otherwise
+  (est.). Tests (sx_runs): rdch (with banks), rdch-own (TL_D3R_SXOWN=1), rdch-off (TL_V2_SHX=0) and
+  rdch-chk (TL_V2_RDCH=2: every kept chunk compared with its page) alike, rdch_ld >= 1 and rdch_fail = 0
+  (the node's delta adoption seals the chunk buffers it rewrote with RDCH on, so a bank's or a forked
+  reader's buffers equal their pages: docs/DISK_NODE.md 9.6);
+  rdch-can (TL_V2_RDCH=7: each load keeps one changed slot-index chunk as it was, no banks) caught.
 - **Memory line**: every TL_D3_MEM idle passes between blocks (default 64; 0 none) "state_disk3 mem:
   r3 MiB s max m table MiB t budget MiB b ring MiB r freed MiB f pinned p skipped k": r3's workers'
   trie nodes in use (r3_wstat 7, 128 bytes a unit) summed and the largest worker's, the record table's
@@ -1393,7 +1475,10 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   bounded without restarts (docs/engine/r3_bound.md), not a faster settle.
 - Counters: the line "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec= taken=
   xrest= xcat= unreaped= punched= padv= views= viewus= radv= radvus= adopts= adms= admax= adin= merges= mergems=
-  mergemax= mergemb= mergecpu= settles= settlems= settlemax= gapmax=" after r3's (`d3s_report`):
+  mergemax= mergemb= mergecpu= settles= settlems= settlemax= gapmax= xdefer= lwait_us=
+  lwaits= sealw_us= snbref= bpn= bpmin1= bpon=" after r3's (`d3s_report`; the last seven: "The seal never waits
+  for the ring" above), then "stx2 app_ms= fin_ms= aft_ms= stalls= stall_ms= stall_max_ms= st_lay= st_byt= st_wal="
+  (`d3x_report2`: the stager's apply time by phase and v2's merge stalls by the bound that held):
   padv the views moved at a block's begin (`d3x_pre`), views and viewus every view advance and the us
   in them (`sd2r_advance`), radv and radvus those a read made (`sd2r_begin`). The node prints the same line, prefixed "state_disk3 ", after each
   "state_disk3 mem" line (every 64 blocks; `d3_memline`).
