@@ -31,6 +31,9 @@ var d3t_k_ev: [u8; 16] = "TL_D3_EVK=";
 var d3t_k_br: [u8; 16] = "TL_D3S_BKR=";
 var d3t_k_kp: [u8; 16] = "TL_D3T_KPOP=";
 var d3t_kpn: u64;
+var d3t_k_kr: [u8; 16] = "TL_D3T_KRCAN=";
+var d3t_krc: u64;
+var d3t_krb: u64;
 var d3t_cn: u64;
 var d3t_sv: [u8; 32];
 
@@ -60,6 +63,7 @@ fn d3t_sizes() -> u64 {
     d3_evk = d3_env_num(bufaddr(d3t_k_ev), 10, 0, 0);
     d3s_bkcap = wmul(d3_env_num(bufaddr(d3t_k_br), 11, 0, 0), D3S_BKE);
     d3t_kpn = d3_env_num(bufaddr(d3t_k_kp), 12, 0, 0);
+    d3t_krc = d3_env_num(bufaddr(d3t_k_kr), 13, 0, 0);
     return 0;
 }
 
@@ -76,6 +80,27 @@ fn d3t_kpop(nkeep: u64) -> u64 {
 fn d3t_pf_side(on: u64) -> u64 {
     if on == 9 {
         v3p_pfcanary = 5;
+    }
+    return 0;
+}
+
+// TL_D3T_KRCAN, the re-arm's canaries at a slot of block bn (d3s_rearm):
+// 1: r3's root off by a bit and the slot kept without the compare against
+// the root it was sealed with (tests must catch it); 2: the keep of the
+// first block a re-arm tries refused at every try while it is pending (the
+// re-arm stops short there and must not retry until it commits)
+fn d3t_krcan(bn: u64) -> u64 {
+    if d3t_krc == 2 {
+        if d3t_krb == 0 {
+            d3t_krb = wadd(bn, 1);
+        }
+        if d3t_krb == wadd(bn, 1) {
+            return 2;
+        }
+        return 0;
+    }
+    if d3t_krc == 1 {
+        return 1;
     }
     return 0;
 }

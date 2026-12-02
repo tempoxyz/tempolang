@@ -909,7 +909,20 @@ fn d3_top() -> u64 {
 }
 
 // Kept layers popped until j are left.
+// Why the next d3_kpop_to pops, for its line (stager only): 1 a stored-slot
+// check (d3_any_stored), 2 a stored-slot walk (d3_stored_left), 3 a root off
+// the kept path, 4 a commit off the kept chain, 5 a drop of a kept slot, 6
+// the nonce tables read again after an eviction, 7 an account's slots read
+// (r3), 8 a keep off the kept path (d3s_keep), 9 tests (TL_D3T_KPOP).
+var d3_kwhy: u64;
+var d3_m_kc: [u8; 48] = "state_disk3: kept chain cut, why ";
+var d3_m_kc1: [u8; 16] = ", at block ";
+var d3_m_kc2: [u8; 16] = ", kept ";
+var d3_m_kc3: [u8; 16] = " to ";
+
 fn d3_kpop_to(j: u64) -> u64 {
+    let why = d3_kwhy;
+    d3_kwhy = 0;
     if d3x_on == D3xRole.Leader {
         // the stager's built entries of the popped slots cut (no v2 layer
         // holds them: node/state_disk3_stx.tl)
@@ -917,6 +930,18 @@ fn d3_kpop_to(j: u64) -> u64 {
             let kx = d3_kept[j];
             if kx < D3_OV {
                 d3x_cut(d3x_pub(1), d3x_kq[kx]);
+                // one line a cut: "state_disk3: kept chain cut, why W, at
+                // block B, kept N to J" (B: the lowest popped slot's block)
+                d3_say(bufaddr(d3_m_kc), 48);
+                put_num(why);
+                d3_say(bufaddr(d3_m_kc1), 16);
+                put_num(d3_onum[kx]);
+                d3_say(bufaddr(d3_m_kc2), 16);
+                put_num(d3_nk);
+                d3_say(bufaddr(d3_m_kc3), 16);
+                put_num(j);
+                put(10);
+                flush();
             }
             d3_n_kpops = wadd(d3_n_kpops, d3_nk - j);
             d3_nk = j;
@@ -1182,6 +1207,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
 
 // 1 when the finalized store holds a slot of addr20 (kept layers popped).
 @span(addr20, 20) fn d3_any_stored(addr20: u64) -> u64 {
+    d3_kwhy = 1;
     d3_kpop_to(0);
     d3x_sync();
     let addr = mpt_sl(bufaddr(d3_tmp), 512, 0, 20);
@@ -1197,6 +1223,7 @@ var d3_n_unk: u64;                 // storage checks of an unknown stored root
 // write on the path (the ones stamped ep, all zero now) zeroed.
 fn d3_stored_left(e: u64, ep: u64) -> u64 {
     // the store's slots as finalized: no kept layer of another fork
+    d3_kwhy = 2;
     d3_kpop_to(0);
     d3x_sync();
     let addr = mpt_sl(bufaddr(d3_tmp), 512, 0, 20);
@@ -1530,6 +1557,7 @@ fn d3_path_writes(x: u64) -> u64 {
     }
     // over the kept layers on the path (the others are another fork's)
     let j = d3_kprefix();
+    d3_kwhy = 3;
     d3_kpop_to(j);
     let stop = V3T_NONE;
     if j > 0 && j <= 64 {
@@ -1854,6 +1882,7 @@ fn d3_fin_stage(p: FinPos, x: u64, wipes: u64) -> FinStaged {
         d3_n_kfin = wadd(d3_n_kfin, 1);
     } else {
         // the kept layers are another fork's: gone
+        d3_kwhy = 4;
         d3_kpop_to(0);
         if d3s_up == 1 {
             // r3's root and storage roots (node/state_disk3_r3.tl)
@@ -1997,8 +2026,10 @@ fn d3_evict_idle0() -> u64 {
             // window with nothing in it, so the first eviction does not find
             // a ring that may have come round, drop the tables and pop every
             // kept slot (node/state_disk3_hot.tl d3h_due)
+            let t0 = r3s_now();
             let s0 = d3h_sync();
             d3h_after_evict(s0);
+            d3h_wsync_done(wsub(r3s_now(), t0));
         }
         return 0;
     }
@@ -2126,6 +2157,7 @@ fn d3_slot_of(d32: u64) -> u64 {
     let i = 0;
     while i < d3_nk && i < 64 fuel 64 {
         if d3_kept[i] == x {
+            d3_kwhy = 5;
             d3_kpop_to(i);
             break;
         }

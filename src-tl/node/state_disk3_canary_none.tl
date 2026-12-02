@@ -25,6 +25,11 @@ fn d3t_kpop(nkeep: u64) -> u64 {
     return 0;
 }
 
+// the re-arm's canary at a slot of block bn (d3s_rearm): 0 (none)
+fn d3t_krcan(bn: u64) -> u64 {
+    return 0;
+}
+
 // the n-th finalization from staging, its root at fr (d3s_fin)
 fn d3t_fin(n: u64, fr: u64) -> u64 {
     return 0;

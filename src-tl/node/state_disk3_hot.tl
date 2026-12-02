@@ -1125,34 +1125,58 @@ session D3Sync {
     SyOpen -> by d3h_after_evict;
 }
 
-// TL_D3H_SYNCW (default 1,000,000; 0: off): 1 when the tables are held
-// and the committed pointer advanced that far since the last build or sync.
-// Syncs otherwise run only before an eviction, so with the record table
-// under its budget for 3,000,000 marks or more (D3H_CAP) the first
-// eviction's sync finds a ring that may have come round, drops the tables
-// and pops every kept slot (d3h_after_evict, with its rebuild).
+// TL_D3H_SYNCW (default 0: off; 1,000,000 the value tried): 1 when the
+// tables are held and the committed pointer advanced that far since the
+// last build or sync. Syncs otherwise run only before an eviction, so with
+// the record table under its budget for 3,000,000 marks or more (D3H_CAP)
+// the first eviction's sync finds a ring that may have come round, drops
+// the tables and pops every kept slot (d3h_after_evict, with its rebuild).
 var d3h_k_syncw: [u8; 16] = "TL_D3H_SYNCW=";
 var d3h_syncw: u64;                // 1 + TL_D3H_SYNCW (0: not read)
 var d3h_n_wsync: u64;              // syncs on the distance bound (no eviction)
+var d3h_wadv: u64;                 // the advance the last one ran at
+var d3h_wsync_t: u64;              // ns in those syncs (d3_evict_idle0)
 fn d3h_due() -> u64 {
     if d3h_syncw == 0 {
-        d3h_syncw = wadd(d3s_env(bufaddr(d3h_k_syncw), 13, d3_env_read(), 1000000), 1);
+        d3h_syncw = wadd(d3s_env(bufaddr(d3h_k_syncw), 13, d3_env_read(), 0), 1);
     }
     if d3h_syncw == 1 || d3h_st != 1 || d3h_adv < wsub(d3h_syncw, 1) || d3h_me() == 0 {
         return 0;
     }
     d3h_n_wsync = wadd(d3h_n_wsync, 1);
-    if d3h_n_wsync == 1 {
-        // once: "state_disk3: nonce tables synced on distance (no eviction) at <advance>"
-        d3h_puts(bufaddr(d3h_m_ws), 64);
-        put_num(d3h_adv);
-        put(10);
-        flush();
-    }
+    d3h_wadv = d3h_adv;
     return 1;
 }
 
+// A sync on the distance bound took ns (its window and the rebuild after
+// it). One line each (one every TL_D3H_SYNCW marks): "state_disk3: nonce
+// tables synced on distance (no eviction) at <advance>: <us> us, <n> so
+// far, <mean us> us mean".
+fn d3h_wsync_done(ns: u64) -> u64 {
+    d3h_wsync_t = wadd(d3h_wsync_t, ns);
+    d3h_puts(bufaddr(d3h_m_ws), 64);
+    put_num(d3h_wadv);
+    d3h_puts(bufaddr(d3h_m_ws1), 8);
+    put_num(ns / 1000);
+    d3h_puts(bufaddr(d3h_m_ws2), 8);
+    put_num(d3h_n_wsync);
+    d3h_puts(bufaddr(d3h_m_ws3), 16);
+    let nw = d3h_n_wsync;
+    if nw == 0 {
+        nw = 1;
+    }
+    put_num(d3h_wsync_t / nw / 1000);
+    d3h_puts(bufaddr(d3h_m_ws4), 16);
+    put(10);
+    flush();
+    return 0;
+}
+
 var d3h_m_ws: [u8; 64] = "state_disk3: nonce tables synced on distance (no eviction) at ";
+var d3h_m_ws1: [u8; 8] = ": ";
+var d3h_m_ws2: [u8; 8] = " us, ";
+var d3h_m_ws3: [u8; 16] = " so far, ";
+var d3h_m_ws4: [u8; 16] = " us mean";
 
 fn d3h_sync() -> SyOpen {
     d3h_sync0();
@@ -1332,6 +1356,7 @@ fn d3h_track() -> u64 {
 // over the finalized store (the kept layers popped first).
 fn d3h_after_evict(s: SyOpen) -> u64 {
     if d3h_st == 0 && d3h_mem != 0 && d3h_pid == d3_getpid() {
+        d3_kwhy = 6;
         d3_kpop_to(0);
         let p = d3h_ptr_store();
         if p >= D3H_CAP {

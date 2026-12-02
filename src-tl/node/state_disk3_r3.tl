@@ -487,6 +487,7 @@ fn d3s_rebuild(e: u64) -> u64 {
         // the store's slots by hashed key: the finalized ones and the kept
         // layers on the path (another fork's popped first), whose slots the
         // path's writes below stream again
+        d3_kwhy = 7;
         d3_kpop_to(d3_kprefix());
         // the stager's store at the committed head (node/state_disk3_stx.tl)
         d3x_sync();
@@ -1816,9 +1817,11 @@ fn d3s_keep(x: u64) -> u64 {
     if x >= D3_OV || v3t_ov_wipes(x) != 0 || d3_oroot_ok[x] != 1 {
         return 0;
     }
+    d3_kwhy = 8;
     d3_kpop_to(d3_kprefix());
     if d3t_kpop(d3s_n_keep) == 1 {
         // tests (TL_D3T_KPOP): the chain lost here
+        d3_kwhy = 9;
         d3_kpop_to(0);
     }
     if d3_nk >= 64 {
@@ -1841,23 +1844,32 @@ fn d3s_keep(x: u64) -> u64 {
     } else if d3_kept[d3_nk - 1] != p {
         return 0;
     }
-    return d3s_keep1(x);
+    return d3s_keep1(x, d3_orootp(x));
 }
 
-// TL_D3_KREARM (default 1; 0: off): d3s_keep's re-arm. With no kept layer,
-// sealed slot x's pending path, oldest first, is kept again one slot at a
-// time: r3 closed at each (the table positioned there), its root checked
-// against the root the slot was sealed with, then kept as at its own seal.
-// It stops at the first slot that cannot be kept (a destroy, an unknown
-// root, a root that differs, a refused keep); the table ends positioned at
-// x. One r3 close per pending slot, once, where a lost chain otherwise
-// costs a d3s_fin (two closes) every commit.
+// TL_D3_KREARM (default 0: off; 1: on): d3s_keep's re-arm. With no kept
+// layer, sealed slot x's pending path, oldest first, is kept again one slot
+// at a time: r3 closed at the head first (as d3s_fin does: a close's export
+// names what changed since the one before, so the oldest slot's close then
+// names every account it changed over the head), then at each slot (the
+// table positioned there), its root checked against the root the slot was
+// sealed with, then kept as at its own seal with that root. It stops at the
+// first slot that cannot be kept (a destroy, an unknown root, a root that
+// differs, a refused keep); the table ends positioned at x. A re-arm that
+// stops short is not tried again while the slot it stopped at is pending
+// (d3s_rno): one retry after that slot commits, not one at every seal.
+// One r3 close per pending slot and one at the head, once, where a lost
+// chain otherwise costs a d3s_fin (two closes) every commit.
 var d3s_k_krearm: [u8; 16] = "TL_D3_KREARM=";
 var d3s_krearm: u64;               // 1 + TL_D3_KREARM, read once (0: not read)
 var d3s_n_rearm: u64;              // re-arms that kept the whole path
 var d3s_n_rearmx: u64;             // re-arms that stopped short
 var d3s_rp: [u64; 64];
 var d3s_rearm_x: u64;              // 1 + the slot d3s_keep asked to re-arm at (0: none)
+var d3s_rno: [u64; 1040];          // per overlay slot (D3_OV): 1 + the block a re-arm stopped at there (0: none)
+var d3s_rstop: u64;                // 1 when the last re-arm stopped short
+var d3s_rstopn: u64;               // the block it stopped at
+var d3s_n_rskip: u64;              // re-arms not tried: the slot one stopped at still pending
 
 // After a seal (node/state_disk3.tl d3_seal_open, outside d3s_keep: the
 // re-arm's closes reach the pipeline's root settle, which keeps): the
@@ -1873,7 +1885,7 @@ fn d3s_rearm_after(x: u64) -> u64 {
 
 fn d3s_rearm(x: u64) -> u64 {
     if d3s_krearm == 0 {
-        d3s_krearm = wadd(d3s_env(bufaddr(d3s_k_krearm), 13, d3_env_read(), 1), 1);
+        d3s_krearm = wadd(d3s_env(bufaddr(d3s_k_krearm), 13, d3_env_read(), 0), 1);
     }
     if d3s_krearm != 2 || d3_nk != 0 || x >= D3_OV {
         return 0;
@@ -1890,42 +1902,90 @@ fn d3s_rearm(x: u64) -> u64 {
         // deeper than the chain holds: not re-armed
         return 0;
     }
+    // a re-arm stopped at a slot of the path still pending: no retry (it
+    // would stop there again, n closes a seal); once it commits the path
+    // starts past it
+    let j = 0;
+    while j < n fuel 64 {
+        let yj = d3s_rp[j];
+        if yj < D3_OV && d3s_rno[yj] == wadd(d3_onum[yj], 1) {
+            d3s_n_rskip = wadd(d3s_n_rskip, 1);
+            return 0;
+        }
+        j = j + 1;
+    }
+    d3s_rstop = 0;
+    let t0 = r3s_now();
     let r = bufaddr(d3s_rt);
+    // the head's close first: the oldest slot's export is then over the head
+    v3t_position(V3T_NONE);
+    d3s_root(r);
     let i = n;
     let ok = 1;
     while i > 0 && ok == 1 fuel 64 {
         i = i - 1;
         let y = d3s_rp[i];
-        if y >= D3_OV || v3t_ov_wipes(y) != 0 || d3_oroot_ok[y] != 1 {
+        let kc = 0;
+        if y < D3_OV {
+            // the test builds' canaries (tests/d3_canary.tl d3t_krcan)
+            kc = d3t_krcan(d3_onum[y]);
+        }
+        if y >= D3_OV || v3t_ov_wipes(y) != 0 || d3_oroot_ok[y] != 1 || kc == 2 {
             ok = 0;
         } else {
             v3t_position(y);
             d3s_root(r);
-            if v3t_eq32(r, 32, 0, d3_orootp(y), 32, 0) != 1 {
+            if kc == 1 {
+                // canary 1: r3's root off by a bit, kept without the compare
+                store8(r + 31, load8(r + 31) ^ 1);
+            }
+            if kc != 1 && v3t_eq32(r, 32, 0, d3_orootp(y), 32, 0) != 1 {
                 ok = 0;
             } else {
                 let k0 = d3_nk;
-                d3s_keep1(y);
+                d3s_keep1(y, r);
                 if d3_nk != wadd(k0, 1) {
                     ok = 0;
                 }
             }
         }
+        if ok == 0 && y < D3_OV {
+            d3s_rno[y] = wadd(d3_onum[y], 1);
+            d3s_rstop = 1;
+            d3s_rstopn = d3_onum[y];
+        }
     }
+    // On a stop-short r3's last close is at the slot it stopped at (or the
+    // head), not x, though the table is positioned at x again. Nothing after
+    // the seal relies on the last close being at x: x is not kept, so no
+    // block seals over a kept top until the chain is re-armed again or
+    // empties; d3s_keep1 keeps a slot that wrote only when r3's last close
+    // was at it (d3s_ctop, d3s_cbn); d3s_fin and the next re-arm close at
+    // the head first; a root made early for x (state_root_pre) is dropped,
+    // its close number past (d3_pre_bn).
     v3t_position(x);
+    let us = wsub(r3s_now(), t0) / 1000;
     if ok == 1 {
         d3s_n_rearm = wadd(d3s_n_rearm, 1);
     } else {
         d3s_n_rearmx = wadd(d3s_n_rearmx, 1);
     }
     // one line a re-arm (rare: a lost chain): "state_disk3: kept chain
-    // re-armed at block B, slots N kept K" (K < N: stopped short)
+    // re-armed at block B, slots N kept K, U us" and, when K < N (stopped
+    // short), ", stopped at S" (the block it stopped at)
     d3_say(bufaddr(d3s_m_ra), 40);
     put_num(d3_onum[x]);
     d3_say(bufaddr(d3s_m_ra1), 8);
     put_num(n);
     d3_say(bufaddr(d3s_m_ra2), 8);
     put_num(d3_nk);
+    d3_say(bufaddr(d3s_m_ra3), 8);
+    put_num(us);
+    d3_say(bufaddr(d3s_m_ra4), 8);
+    if ok == 0 && d3s_rstop != 0 {
+        d3_say(bufaddr(d3s_m_ra5), 16);
+        put_num(d3s_rstopn);
+    }
     put(10);
     flush();
     return 0;
@@ -1934,10 +1994,14 @@ fn d3s_rearm(x: u64) -> u64 {
 var d3s_m_ra: [u8; 40] = "state_disk3: kept chain re-armed at ";
 var d3s_m_ra1: [u8; 8] = ", slots ";
 var d3s_m_ra2: [u8; 8] = " kept ";
+var d3s_m_ra3: [u8; 8] = ", ";
+var d3s_m_ra4: [u8; 8] = " us";
+var d3s_m_ra5: [u8; 16] = ", stopped at ";
 
 // d3s_keep's keep of x, its parent the kept chain's top or the head with
-// no kept layer (d3s_keep and d3s_rearm checked it).
-fn d3s_keep1(x: u64) -> u64 {
+// no kept layer (d3s_keep and d3s_rearm checked it), with root: the root x
+// was sealed with (d3s_keep), or r3's at x that d3s_rearm checked against it.
+@span(root, 32) fn d3s_keep1(x: u64, root: u64) -> u64 {
     if x >= D3_OV || d3_nk >= 64 {
         return 0;
     }
@@ -1968,7 +2032,7 @@ fn d3s_keep1(x: u64) -> u64 {
         if k0 >= 64 {
             return 0;
         }
-        d3x_kq[x] = d3x_build(d3x_pub(3), x, d3s_cbn, srn, rec, d3_orootp(x));
+        d3x_kq[x] = d3x_build(d3x_pub(3), x, d3s_cbn, srn, rec, root);
         d3_kept[k0] = x;
         d3_nk = k0 + 1;
         d3_n_keeps = wadd(d3_n_keeps, 1);
@@ -1986,7 +2050,7 @@ fn d3s_keep1(x: u64) -> u64 {
     if sn > 75497472 {
         return 0;
     }
-    let rc = d3s_agree(v2_keep_given(d3_onum[x], d3_orootp(x), mpt_sl(bufaddr(d3s_srs), 75497472, 0, sn), sn), d3_onum[x]);
+    let rc = d3s_agree(v2_keep_given(d3_onum[x], root, mpt_sl(bufaddr(d3s_srs), 75497472, 0, sn), sn), d3_onum[x]);
     if rc != 0 {
         v2_abort();
         d3s_n_krefused = wadd(d3s_n_krefused, 1);

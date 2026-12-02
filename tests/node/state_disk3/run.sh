@@ -1412,6 +1412,27 @@ done
 set -- $kpr
 if [ "${1:-0}" -gt "${2:-0}" ] 2> /dev/null; then ok "stager: the re-arm keeps more ($1 from a keep against $2)"
 else bad "stager: the re-arm keeps no more ($1 against $2 from a keep)"; fi
+# The re-arm's canaries (src-tl/tests/d3_canary.tl d3t_krcan) after the same
+# pop: 2, the keep of the first block a re-arm tries refused while it is
+# pending: alike, and the re-arm stops short there once, not at every seal
+# (d3s_rstop), then keeps the chain; 1, r3's root off by a bit and kept
+# without the compare against the root the slot was sealed with: caught.
+for kc in 2 1; do
+  cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+  rx=0
+  TL_D3T_KRCAN=$kc TL_D3T_KPOP=10 TL_D3_KREARM=1 TL_D3_R3=1 TL_D3_R3_W=1 TL_D3_STX=1 "$W/s3" "$STEPS" 1 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+  ra=$(grep -c '^state_disk3: kept chain re-armed' "$W/x.out")
+  # short re-arms, and how many stopped at a block an earlier one stopped at
+  rs=$(grep -c '^state_disk3: kept chain re-armed.*, stopped at ' "$W/x.out")
+  rd=$(grep '^state_disk3: kept chain re-armed.*, stopped at ' "$W/x.out" | sed 's/.*, stopped at //' | sort | uniq -d | wc -l)
+  if [ "$kc" = 2 ]; then
+    if [ "$rx" = 0 ] && [ "$rs" -ge 1 ] && [ "$rd" = 0 ] && [ "$ra" -gt "$rs" ]; then
+      cmp_runs "stager: re-arms stopped short at a slot that can't be kept, none tried there again ($ra re-arms, $rs short)" "$W/f.out" "$W/x.out"
+    else bad "stager: re-arm canary 2: exit $rx, $ra re-arms, $rs short, $rd tried again at a block they stopped at"; fi
+  elif [ "$rx" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then
+    ok "stager: re-arm canary 1 (a slot kept without the root compare) caught: exit $rx"
+  else bad "stager: re-arm canary 1 (a slot kept without the root compare) not caught ($ra re-arms)"; fi
+done
 "$W/sf" "$STEPS" 1 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
 cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
 rx=0
