@@ -20,6 +20,33 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## Networked: AWS 4 validators, xe over disk3, the rows of record (2026-12-02; Rust-replayed)
+
+**N1 is 62,837 included tx/s, verified:** 4 x c6id.8xlarge in us-west-2, xe over disk3 (TL_XE=3 TL_XE_SRC=1 TL_PIPE=0
+TL_D3_XE=1, the x3 verify path on by default since 41b80465c), tip20, 160k offered by eight sharded txgen generators
+(sent ~159.9k/s), 90 s phases, bloat 10, RPC ring 4 GiB. Each A/B pair is one bench-e2e-multi-region dispatch with
+baseline and feature arms run in turn; included is txgen's run_stats over its window. Rust tempo 1.19.0 replayed
+every feature chain block by block (scripts/netbench/aws_replay.sh), all_ok, base state root equal to the snapshot
+builder's.
+
+| run | arms | included tx/s | interval / verify / build / deliver p50 (ms) | status |
+|---|---|---|---|---|
+| 46823057036 | baseline d5fa4fe9e | 41,652 / 41,391 / 41,621 (median 41,621) | 571-578 / 263-267 / 257-261 / ~40 | control |
+| same | feature 992e6acd4 (follower verify: no second prefetch of the hot prefix; proven-zero nonce slots skip the cold read) | 63,143 / 62,837 / 61,690 (**median 62,837, +51%**) | 444-480 / 210-221 / 180-193 / ~40 | **Rust 1.19.0 replay all_ok 3 of 3** (426, 404, 411 blocks; 17.69M txs) |
+| 46788449962 | eb8187d52, TL_XE_VERIFY=1, 4 runs | 37,900 / 38,201 / 38,664 / 37,780 (median 38,051) | 565-583 / 267-271 / 253-273 / 23-39 | Rust 1.19.0 replay all_ok 4 of 4; superseded |
+| 46784702120 | f7d6afcc8: old verify vs TL_XE_VERIFY=1, one pair | 29,776 vs 38,497 (+29%) | 814 vs 545 / - / 216 vs 263 / 48 vs 30 | DEV: N=1 |
+
+- **The load generator was the earlier cap:** one txgen process signs at ~33k/s (a serial producer thread), so
+  every networked row before these offered at most 24-34k/s whatever was asked. These rows use `generate --shard I/N`
+  across 8 processes (tempoxyz/txgen fb1686efd) and a c7a.16xlarge load generator.
+- **The node is the cap now:** at 160k offered it refuses about half (53-54% on the feature arm). The interval is
+  serial: deliver + the next leader's verify of the parent + its build of the child, which only starts after the
+  verdict. A two-term fit over handoff heights gives 299 ms + 10.5 us x parent txs on the feature arm.
+- **Where verify goes (feature, ~30k-tx block, vx):** sender stage ~3.7 us/tx (of which x3_ring_need's reads of
+  uncovered nonce-ring and seen slots are 1.69 us/tx, measured with TL_XE_VERIFY=2 in run 46833340001), exec
+  ~2.7 us/tx, receipts root ~0.5 us/tx.
+
+
 ## xe at 400k asked: the rows of record at main 1d10fa441, node CPUS 0-7 and 0-15, two-box, Rust-replayed (2026-12-02)
 
 **At its own config (node CPUS=0-7), xe includes 172,096 tx/s at 400k asked, 2.1% over 168,590 at 4d98b0600. That is under the 4% a small gain needs, so this row is at least equal to the old one, not a gain. With CPUS=0-15, xe includes 220,395 tx/s. That is a new row with twice the node's CPUs, not like-for-like with the 0-7 row. Every busy block in every run holds exactly 31,889 txs, the selection's byte budget, so the next limit is block size.**
