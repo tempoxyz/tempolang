@@ -422,9 +422,7 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
         t0_fail(60);
     }
     let t = tp;
-    if t >= MAX_TOK {
-        fail_at(1, 0);
-    }
+    t = es_at(t, MAX_TOK);
     if m == 0 {
         if es_pe == 0 {
             es_pe = t + 1;
@@ -433,18 +431,14 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
         es_pm = t + 1;
     }
     let e = sf_match(t);
-    if e >= MAX_TOK {
-        fail_at(1, 0);
-    }
+    e = es_at(e, MAX_TOK);
     tp = e + 1;
     return 0;
 }
 
 // decl_fn: function name's clauses.
 @total fn es_attr_fn(name: u64) -> u64 {
-    if name >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    name = es_at(name, SYM_CAP);
     es_ens[name] = es_pe;
     es_mod[name] = es_pm;
     if es_pe != 0 {
@@ -464,9 +458,7 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
 // bytes): es_words' (0 result, 1 old, 2 when, 3 u64at) or specs.tl's
 // sp_kw (0 nonce, 1 balance, 2 supply).
 @total @span(ws, 24) fn es_is(s: u64, w: u64, ws: u64) -> u64 {
-    if s >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    s = es_at(s, SYM_CAP);
     let i = 0;
     let k = 0;
     while k < w && i < 24 fuel 24 {
@@ -496,9 +488,7 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
 // u64at(p, K) at t (p a @span parameter of function j, K a number or
 // const): es_tx, es_tpk, es_tv, 1; else 0 with es_wbad set.
 @total fn es_wterm(t: u64, j: u64) -> u64 {
-    if t >= MAX_TOK - 8 {
-        fail_at(1, 0);
-    }
+    t = es_at(t, MAX_TOK - 8);
     es_wbad = 1;
     if tok_kind[t + 2] != TK_IDENT || !sf_isp(t + 3, P_COMMA) || !sf_isp(t + 5, P_RP) {
         return 0;
@@ -531,9 +521,7 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
     es_tv = 0;
     es_tneg = 0;
     es_ti = 0;
-    if t >= MAX_TOK - 8 {
-        fail_at(1, 0);
-    }
+    t = es_at(t, MAX_TOK - 8);
     if tok_kind[t] == TK_NUM {
         es_tk = ES_K_NUM;
         es_tv = tok_val[t];
@@ -663,6 +651,15 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
     return u;
 }
 
+// i, checked below n (the length of the array it indexes): a[es_at(i, n)]
+// reads a's element i with i proven in bounds, one check for every array.
+@total @ensures(result < n) fn es_at(i: u64, n: u64) -> u64 {
+    if i >= n {
+        fail_at(1, 0);
+    }
+    return i;
+}
+
 // A clause's "(" token from the stored + 1.
 @total fn es_open(c: u64) -> u64 {
     if c == 0 || c > MAX_TOK {
@@ -693,9 +690,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 }
 
 @total fn es_putsym(s: u64) -> u64 {
-    if s >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    s = es_at(s, SYM_CAP);
     let n = sym_len[s];
     let st = sym_start[s];
     let j = 0;
@@ -900,17 +895,13 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // then are the @span parameters it leaves out read-only (a list of
 // globals alone frames globals only).
 @total fn es_spanmod(s: u64) -> u64 {
-    if s >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    s = es_at(s, SYM_CAP);
     if es_mod[s] == 0 {
         return 0;
     }
     let o = es_open(es_mod[s]);
     let e = sf_match(o);
-    if e >= MAX_TOK {
-        fail_at(1, 0);
-    }
+    e = es_at(e, MAX_TOK);
     let t = o + 1;
     while t < e fuel MAX_TOK {
         if tok_kind[t] == TK_IDENT && es_spanp(s, tok_val[t]) {
@@ -924,20 +915,14 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // Function i has a return type.
 @total fn es_has_ret(i: u64) -> u64 {
     let t = sf_ft(i);
-    if t >= MAX_TOK - 1 {
-        fail_at(1, 0);
-    }
+    t = es_at(t, MAX_TOK - 1);
     let e = sf_match(t);
-    if e >= MAX_TOK - 1 {
-        fail_at(1, 0);
-    }
+    e = es_at(e, MAX_TOK - 1);
     return sf_isp(e + 1, P_ARROW);
 }
 
 @total fn es_valid(i: u64, s: u64) -> u64 {
-    if s >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    s = es_at(s, SYM_CAP);
     let o = es_open(es_ens[s]);
     let ret = es_has_ret(i);
     let nc = 0;
@@ -1019,9 +1004,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // The next @ensures clause's "(" among the attributes after the clause
 // ending at e (its ")"), or SF_NONE.
 @total fn es_cnext(e: u64) -> u64 {
-    if e >= MAX_TOK - 4 {
-        fail_at(1, 0);
-    }
+    e = es_at(e, MAX_TOK - 4);
     let t = e + 1;
     let it = 0;
     while it < 64 fuel 64 {
@@ -1049,9 +1032,8 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 
 // The clause o..e's (its "(" and ")") "when" outside parentheses, else e.
 @total fn es_when(o: u64, e: u64) -> u64 {
-    if e >= MAX_TOK || o >= e {
-        fail_at(1, 0);
-    }
+    e = es_at(e, MAX_TOK);
+    o = es_at(o, e);
     let t = o + 1;
     let d = 0;
     while t < e fuel MAX_TOK {
@@ -1075,15 +1057,12 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // Every @modifies name is a global: 134 otherwise.
 // Every @modifies name is a global or a @span parameter: 134 otherwise.
 @total fn es_mod_names(i: u64, s: u64) -> u64 {
-    if s >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    s = es_at(s, SYM_CAP);
     let o = es_open(es_mod[s]);
     let line = sf_tl(o);
     let e = sf_match(o);
-    if e >= MAX_TOK || o >= e {
-        fail_at(1, 0);
-    }
+    e = es_at(e, MAX_TOK);
+    o = es_at(o, e);
     let t = o + 1;
     let it = 0;
     while t < e && it < MAX_TOK fuel MAX_TOK {
@@ -1114,9 +1093,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // The pair after the @span pair at t (name, ",", length of 1 or 3 tokens,
 // ",").
 @total fn es_snext(t: u64) -> u64 {
-    if t >= MAX_TOK - 8 {
-        fail_at(1, 0);
-    }
+    t = es_at(t, MAX_TOK - 8);
     if sf_isp(t + 3, P_STAR) {
         return t + 6;
     }
@@ -1125,9 +1102,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 
 // Whether x is a parameter function s's @span names (not its return).
 @total fn es_spanp(s: u64, x: u64) -> u64 {
-    if s >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    s = es_at(s, SYM_CAP);
     let t = rg_spn[s];
     if t == 0 || t > MAX_TOK {
         return 0;
@@ -1147,9 +1122,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // Function i (symbol s) with @modifies: each @span parameter it does not
 // list is only read (es_ro).
 @total fn es_mod_spans(i: u64, s: u64) -> u64 {
-    if s >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    s = es_at(s, SYM_CAP);
     let t = rg_spn[s];
     if t == 0 || t > MAX_TOK {
         return 0;
@@ -1173,15 +1146,11 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // Every mention of span parameter p in function i's (symbol s) body only
 // reads its bytes (es_ro_at), else 131.
 @total fn es_ro(i: u64, s: u64, p: u64) -> u64 {
-    if i >= SF_FN {
-        fail_at(1, 0);
-    }
+    i = es_at(i, SF_FN);
     let bs = sf_bs[i];
     let t = bs;
     let e = sf_be[i];
-    if e >= MAX_TOK - 2 {
-        fail_at(1, 0);
-    }
+    e = es_at(e, MAX_TOK - 2);
     let it = 0;
     while t < e && it < MAX_TOK fuel MAX_TOK {
         it = it + 1;
@@ -1220,9 +1189,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // reads, MAX_TOK when it may not, or the name token of a wsub or wadd call
 // it is an argument of (es_ro_at then asks about that call's value).
 @total fn es_ro_at1(bs: u64, t: u64) -> u64 {
-    if t >= MAX_TOK {
-        fail_at(1, 0);
-    }
+    t = es_at(t, MAX_TOK);
     if es_ro_cmp(bs, t) {
         return MAX_TOK + 1;
     }
@@ -1266,9 +1233,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // "=", && or || on either side (or the matching ")", "]"), is one side of a
 // comparison.
 @total fn es_ro_cmp(bs: u64, t: u64) -> u64 {
-    if t >= MAX_TOK - 2 {
-        fail_at(1, 0);
-    }
+    t = es_at(t, MAX_TOK - 2);
     let u = t;
     let d = 0;
     let it = 0;
@@ -1327,9 +1292,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // Callee c's call opens at lp; the mention at t is in which argument, and
 // does that argument only read.
 @total fn es_ro_arg(c: u64, lp: u64, t: u64) -> u64 {
-    if t >= MAX_TOK {
-        fail_at(1, 0);
-    }
+    t = es_at(t, MAX_TOK);
     let k = 0;
     let d = 0;
     let u = lp + 1;
@@ -1547,9 +1510,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // field store but one to a global whose address no mention takes, or a
 // store to a global whose address is taken.
 @total fn es_mw_body(i: u64) -> u64 {
-    if i >= SF_FN {
-        fail_at(1, 0);
-    }
+    i = es_at(i, SF_FN);
     let t = sf_bs[i];
     let e = sf_be[i];
     if t == 0 || e >= MAX_TOK - 2 {
@@ -1623,9 +1584,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // The live slot for the word at b + k (b at its current version), or
 // ES_MC.
 @total fn es_mfind(b: u64, k: u64) -> u64 {
-    if b >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    b = es_at(b, SYM_CAP);
     let i = 0;
     while i < ES_MC fuel ES_MC {
         let v = es_msym(i, 0);
@@ -1745,9 +1704,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
     if es_mon == 0 {
         return 0;
     }
-    if base >= SF_ARGS - 1 {
-        fail_at(1, 0);
-    }
+    base = es_at(base, SF_ARGS - 1);
     if n == S_STORE64 || n == S_STORE8 {
         if na >= 2 && es_mshape(rg_at[base]) {
             let b = es_mb;
@@ -1786,9 +1743,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // memory, or a callee with @modifies that writes none (nor anything it
 // calls).
 @total fn es_mkeeps(c: u64) -> u64 {
-    if c >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    c = es_at(c, SYM_CAP);
     if c == S_CALL2 {
         return 0;
     }
@@ -1874,9 +1829,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 
 // Whether g is a global array of integers (u8 or u64 elements, any unit).
 @total fn es_carr(g: u64) -> u64 {
-    if g >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    g = es_at(g, SYM_CAP);
     if gv_def[g] == 0 {
         return 0;
     }
@@ -1898,9 +1851,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 
 // The largest value of array global g's element.
 @total fn es_cemax(g: u64) -> u64 {
-    if g >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    g = es_at(g, SYM_CAP);
     let t = gv_ty[g];
     if t >= MAX_TY {
         return T0_U64_MAX;
@@ -1916,9 +1867,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // number or a const): es_tx (g), es_tpk (x's position, SF_NONE for a
 // constant), es_ti (x, or the constant), 1; else 0 with es_cbad set.
 @total fn es_cterm(t: u64, j: u64) -> u64 {
-    if t >= MAX_TOK - 8 {
-        fail_at(1, 0);
-    }
+    t = es_at(t, MAX_TOK - 8);
     es_cbad = 1;
     let g = sf_ts(t);
     if es_carr(g) == 0 || !sf_isp(t + 1, P_LS) || !sf_isp(t + 3, P_RS) {
@@ -1956,9 +1905,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 
 // A local or parameter (no global): an index or value a cell fact names.
 @total fn es_cloc(s: u64) -> u64 {
-    if s >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    s = es_at(s, SYM_CAP);
     return sf_loc[s] != 0 && sf_loc[s] != 3 && gv_def[s] == 0;
 }
 
@@ -2094,9 +2041,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
     }
     let ver = T0_U64_MAX;
     if pk != SF_NONE {
-        if x >= SYM_CAP {
-            fail_at(1, 0);
-        }
+        x = es_at(x, SYM_CAP);
         es_snap(ES_K_PAR, x);
         ver = sf_ver[x];
     }
@@ -2112,9 +2057,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
     if pk == SF_NONE {
         return es_cfind(g, x, T0_U64_MAX);
     }
-    if x >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    x = es_at(x, SYM_CAP);
     return es_cfind(g, x, es_sver[x]);
 }
 
@@ -2409,14 +2352,10 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 
 // Whether function s's @modifies lists global g.
 @total fn es_lists(s: u64, g: u64) -> u64 {
-    if s >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    s = es_at(s, SYM_CAP);
     let o = es_open(es_mod[s]);
     let e = sf_match(o);
-    if e >= MAX_TOK {
-        fail_at(1, 0);
-    }
+    e = es_at(e, MAX_TOK);
     let t = o + 1;
     let it = 0;
     while t < e && it < MAX_TOK fuel MAX_TOK {
@@ -2435,14 +2374,10 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
     if sf_pidx(r, s) != SF_NONE {
         return 1;
     }
-    if r >= SF_FN {
-        fail_at(1, 0);
-    }
+    r = es_at(r, SF_FN);
     let t = sf_bs[r];
     let e = sf_be[r];
-    if e >= MAX_TOK - 1 {
-        fail_at(1, 0);
-    }
+    e = es_at(e, MAX_TOK - 1);
     let it = 0;
     while t < e && it < MAX_TOK fuel MAX_TOK {
         it = it + 1;
@@ -2458,9 +2393,8 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // selectors, then =), or its address taken (a non-scalar global without
 // a selector).
 @total fn es_store_at(t: u64, g: u64) -> u64 {
-    if t >= MAX_TOK - 2 || g >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    t = es_at(t, MAX_TOK - 2);
+    g = es_at(g, SYM_CAP);
     let u = t + 1;
     let sel = 0;
     let steps = 0;
@@ -2494,9 +2428,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 @total fn es_mod_fn(i: u64, s: u64) -> u64 {
     es_ep = sf_add64(es_ep, 1);
     let ep = es_ep;
-    if i >= ES_STK {
-        fail_at(1, 0);
-    }
+    i = es_at(i, ES_STK);
     es_vis[i] = ep;
     es_stk[0] = i;
     let n = 1;
@@ -2536,15 +2468,11 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 
 // Function r's body under function s's @modifies.
 @total fn es_mod_body(s: u64, r: u64) -> u64 {
-    if r >= SF_FN {
-        fail_at(1, 0);
-    }
+    r = es_at(r, SF_FN);
     let rs = sf_fs(r);
     let t = sf_bs[r];
     let e = sf_be[r];
-    if e >= MAX_TOK - 2 {
-        fail_at(1, 0);
-    }
+    e = es_at(e, MAX_TOK - 2);
     let it = 0;
     while t < e && it < MAX_TOK fuel MAX_TOK {
         it = it + 1;
@@ -2571,9 +2499,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // sf_walk of function i (symbol s) after its @pre: the clause's globals
 // are tracked from entry and every named term's entry state is kept.
 @total fn es_enter(i: u64, s: u64) -> u64 {
-    if s >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    s = es_at(s, SYM_CAP);
     es_pclear();
     es_ncp = 0;
     es_cpn = 0;
@@ -2661,16 +2587,12 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
         sf_gtrack(x);
     }
     if k == ES_K_GLB || k == ES_K_OLDG || k == ES_K_PAR || k == ES_K_OLDP || k == ES_K_WORD || k == ES_K_OWORD {
-        if x >= SYM_CAP {
-            fail_at(1, 0);
-        }
+        x = es_at(x, SYM_CAP);
         es_slo[x] = sf_vlo[x];
         es_shi[x] = sf_vhi[x];
         let v = sf_ver[x];
         es_sver[x] = v;
-        if v >= T0_U64_MAX {
-            fail_at(1, 0);
-        }
+        v = es_at(v, T0_U64_MAX);
         es_gev[x] = v + 1;
         es_lev[x] = v + 1;
         es_dv[x] = v + 1;
@@ -2783,9 +2705,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
         return 0;
     }
     let v = sf_ver[g];
-    if v >= T0_U64_MAX {
-        fail_at(1, 0);
-    }
+    v = es_at(v, T0_U64_MAX);
     if sf_isp(s0 + 3, P_PLUS) && es_gev[g] == ov + 1 {
         es_gev[g] = v + 1;
     }
@@ -2813,13 +2733,9 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // "g op old(g) +/- (k, kn)" from g's exact change since entry, or for
 // k == 0 its order (es_order); else 0 (the intervals decide).
 @total fn es_delta(g: u64, op: u64, k: u64, kn: u64) -> u64 {
-    if g >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    g = es_at(g, SYM_CAP);
     let v = sf_ver[g];
-    if v >= T0_U64_MAX {
-        fail_at(1, 0);
-    }
+    v = es_at(v, T0_U64_MAX);
     if es_dv[g] == v + 1 && sf_loc[g] != 0 {
         return es_scmp(op, es_dm[g], es_dn[g], k, kn);
     }
@@ -2832,13 +2748,9 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // "g op old(g)" from g's versions since entry, else 0 (the intervals
 // decide).
 @total fn es_order(g: u64, op: u64) -> u64 {
-    if g >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    g = es_at(g, SYM_CAP);
     let v = sf_ver[g];
-    if v >= T0_U64_MAX {
-        fail_at(1, 0);
-    }
+    v = es_at(v, T0_U64_MAX);
     let same = v == es_sver[g] && sf_loc[g] != 0;
     if op == P_EQEQ {
         return same;
@@ -2904,9 +2816,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
         es_sy = rs;
         return 0;
     }
-    if x >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    x = es_at(x, SYM_CAP);
     if k == ES_K_OWORD || k == ES_K_CELL || k == ES_K_OCELL {
         return 0;
     }
@@ -3135,9 +3045,8 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 
 // a == b now (both at their current versions).
 @total fn es_releq(a: u64, b: u64) -> u64 {
-    if a >= SYM_CAP || b >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    a = es_at(a, SYM_CAP);
+    b = es_at(b, SYM_CAP);
     return es_relv(a, sf_ver[a], b, sf_ver[b]) == 3;
 }
 
@@ -3244,9 +3153,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
         }
     }
     let v = sf_ver[g];
-    if v >= T0_U64_MAX {
-        fail_at(1, 0);
-    }
+    v = es_at(v, T0_U64_MAX);
     let r = es_relv(g, ov, y, sf_ver[y]);
     let up = bare || plus;
     let down = bare || minus;
@@ -3280,9 +3187,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
         return SF_NONE;
     }
     let d = es_ifd;
-    if d >= T0_U64_MAX {
-        fail_at(1, 0);
-    }
+    d = es_at(d, T0_U64_MAX);
     es_ifd = d + 1;
     if d >= ES_IFD || es_nsl > ES_SL {
         return d;
@@ -3462,9 +3367,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
     es_now = 0;
     es_obase = base;
     es_ona = na;
-    if n >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    n = es_at(n, SYM_CAP);
     if es_ens[n] == 0 || sf_fi[n] == 0 {
         return 0;
     }
@@ -3636,13 +3539,9 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
             return 1;
         }
         let q = es_src - 1;
-        if q >= ES_PN {
-            fail_at(1, 0);
-        }
+        q = es_at(q, ES_PN);
         let ix = q * ES_PA + pk;
-        if ix >= ES_PNA {
-            fail_at(1, 0);
-        }
+        ix = es_at(ix, ES_PNA);
         if pk < es_pna[q] {
             es_lo = es_palo[ix];
             es_hi = es_pahi[ix];
@@ -3682,9 +3581,6 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
             }
         } else {
             let q = es_src - 1;
-            if q >= ES_PN {
-                fail_at(1, 0);
-            }
             let i = 0;
             while i < es_pnc[q] && i < ES_PV fuel ES_PV {
                 let ix = q * ES_PV + i;
@@ -3764,9 +3660,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // Global g after a call is "g op [blo, bhi]" (bs: that side's local, for a
 // relation).
 @total fn es_glob(g: u64, op: u64, blo: u64, bhi: u64, bs: u64) -> u64 {
-    if g >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    g = es_at(g, SYM_CAP);
     sf_gtrack(g);
     if es_narrow(op, sf_vlo[g], sf_vhi[g], blo, bhi) {
         sf_set(g, sf_loc[g], es_lo, es_hi);
@@ -4024,9 +3918,8 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 
 // Global g of open clause q still has the version it had after the call.
 @total fn es_pver(q: u64, g: u64) -> u64 {
-    if q >= ES_PN || g >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    q = es_at(q, ES_PN);
+    g = es_at(g, SYM_CAP);
     let i = 0;
     while i < es_png[q] && i < ES_PV fuel ES_PV {
         let ix = q * ES_PV + i;
@@ -4055,9 +3948,8 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
     }
     let j = es_lj - 1;
     es_lj = 0;
-    if s0 >= MAX_TOK - 2 || semi >= MAX_TOK {
-        fail_at(1, 0);
-    }
+    s0 = es_at(s0, MAX_TOK - 2);
+    semi = es_at(semi, MAX_TOK);
     if tok_kind[s0] != TK_IDENT || !sf_isp(s0 + 1, P_LP) || sf_loc[n] == 0 {
         return 0;
     }
@@ -4190,18 +4082,15 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 }
 
 @total fn es_pglob(q: u64, g: u64) -> u64 {
-    if q >= ES_PN || g >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    q = es_at(q, ES_PN);
+    g = es_at(g, SYM_CAP);
     let ng = es_png[q];
     if ng >= ES_PV {
         return 0;
     }
     sf_gtrack(g);
     let ix = q * ES_PV + ng;
-    if ix >= ES_PNV {
-        fail_at(1, 0);
-    }
+    ix = es_at(ix, ES_PNV);
     es_pgs[ix] = g;
     es_pgv[ix] = sf_ver[g];
     es_png[q] = ng + 1;
@@ -4342,9 +4231,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // Open clause q, its call's result op kv: assumed when that proves its
 // condition.
 @total fn es_capply(q: u64, op: u64, kv: u64) -> u64 {
-    if q >= ES_PN {
-        fail_at(1, 0);
-    }
+    q = es_at(q, ES_PN);
     if es_narrow(op, es_prlo[q], es_prhi[q], kv, kv) == 0 {
         return 0;
     }
@@ -4357,9 +4244,8 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
     let j = pj - 1;
     let o = es_po[q];
     let e = sf_match(o);
-    if e >= MAX_TOK - 8 || o >= e {
-        fail_at(1, 0);
-    }
+    e = es_at(e, MAX_TOK - 8);
+    o = es_at(o, e);
     let w = es_when(o, e);
     let src = es_src;
     es_src = q + 1;
@@ -4509,9 +4395,8 @@ var es_lpu: [u64; ES_LP];
 
 // The largest K of a live fact (m + C) * K <= n with C >= c (0: none).
 @total fn es_sc_k(m: u64, n: u64, c: u64) -> u64 {
-    if m >= SYM_CAP || n >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    m = es_at(m, SYM_CAP);
+    n = es_at(n, SYM_CAP);
     let best = 0;
     let i = 0;
     while i < sf_nrl fuel SF_REL {
@@ -4539,9 +4424,8 @@ var es_lpu: [u64; ES_LP];
 
 // Whether a marked x <= m (es_rel_x) is live.
 @total fn es_rel_xm(x: u64, m: u64) -> u64 {
-    if x >= SYM_CAP || m >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    x = es_at(x, SYM_CAP);
+    m = es_at(m, SYM_CAP);
     let i = 0;
     while i < sf_nrl fuel SF_REL {
         if sf_rla[i] == x && sf_rlb[i] == m && sf_rlg[i] == 2 && sf_rlva[i] == sf_ver[x] && sf_rlvb[i] == sf_ver[m] {
@@ -4554,9 +4438,7 @@ var es_lpu: [u64; ES_LP];
 
 // Whether m has a live scaled fact.
 @total fn es_sc_any(m: u64) -> u64 {
-    if m >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    m = es_at(m, SYM_CAP);
     let i = 0;
     while i < sf_nrl fuel SF_REL {
         let b = sf_rlb[i];
