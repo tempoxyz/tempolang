@@ -103,11 +103,13 @@ var sv_loading: SvLoad;
 // ImpErr.UnavCap) as one past SV_MAXA accounts is, so no block the arena
 // held is refused.
 // A wasm-tf core (an embedder's node, a few dozen MiB in all) maps 2 MiB
-// and takes a block's codes past it from the arena (sv_ctake): such a block
-// grows the arena by them rather than being refused.
+// and takes a block's codes past it from 2 MiB overflow regions of the
+// arena (sv_ctake): such a block grows the arena rather than being refused.
 const SV_CODEB = 17179869184 - TL_WASM_TF * (17179869184 - 2097152);
 var sv_cbm: u64;
 var sv_cb: u64;
+@span(SV_CODEB) var sv_cbx: u64;  // wasm-tf: the overflow region (sv_ctake), 0 or SV_CODEB bytes
+var sv_cxo: u64;  // its next free byte
 
 fn sv_init() -> u64 {
     if sv_ready == SvInit.Ready {
@@ -146,10 +148,31 @@ fn sv_init() -> u64 {
         exit(SV_HALT);           // never: callers run sv_init, which maps it or halts
     }
     let o = sv_cb;
-    if n > SV_CODEB || o > SV_CODEB - n {
-        if TL_WASM_TF != 0 {
-            return rt_alloc(n);      // wasm-tf: past its 2 MiB, the arena's
+    if TL_WASM_TF != 0 {
+        if n <= SV_CODEB {
+            if o > SV_CODEB - n {
+                // wasm-tf: past its 2 MiB, an overflow region of SV_CODEB
+                // bytes from the arena, a fresh one when it fills (a constant
+                // size, so no input-sized allocation enters any build's reach)
+                let q = sv_cxo;
+                if q > SV_CODEB - n {
+                    q = 0;
+                    sv_cbx = 0;
+                }
+                if sv_cbx == 0 {
+                    let b = rt_alloc(SV_CODEB);
+                    sv_cbx = b;
+                    let g = n + 7;
+                    sv_cxo = (g >> 3) << 3;
+                    return mem_sl(b, SV_CODEB, 0, n);
+                }
+                let f = q + n + 7;
+                sv_cxo = (f >> 3) << 3;
+                return mem_sl(sv_cbx, SV_CODEB, q, n);
+            }
         }
+    }
+    if n > SV_CODEB || o > SV_CODEB - n {
         cap_hit(CapKind.Codes);
         o = 0;
     } else {
