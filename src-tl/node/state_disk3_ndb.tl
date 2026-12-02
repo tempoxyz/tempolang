@@ -260,6 +260,17 @@ fn d3n_refuse(why: u64) -> u64 {
     return 0;
 }
 
+// The root worker gone (r3's producer asks while it waits on its workers):
+// a worker waiting in ndr_root on a worker that died finds only a zombie,
+// which this process, its parent, alone reaps; ndr_dead posts the death,
+// so that wait fails too.
+@total fn r3x_dead() -> u64 {
+    if d3n_mode != D3Ndb.On {
+        return 0;
+    }
+    return ndr_dead();
+}
+
 fn r3x_close(bn: u64) -> u64 {
     if ndr_close(bn) != NdrErr.Ok {
         return 1;
@@ -535,7 +546,11 @@ fn d3n_begin(ep: u64) -> u64 {
         d3n_say(bufaddr(d3n_m_wal), 48, rc);
         return 74 + rc;
     }
-    ndb_publish(d3n_ep, block, bufaddr(d3n_root));
+    let pr = ndb_publish(d3n_ep, block, bufaddr(d3n_root));
+    if pr != 0 {
+        d3n_say(bufaddr(d3n_m_wal), 48, 70 + pr);
+        return 70 + pr;
+    }
     // the cells zeroed NDB_R epochs ago removed (readers that old are refused)
     let rr = ndb_reap(d3n_ep);
     if rr != 0 {

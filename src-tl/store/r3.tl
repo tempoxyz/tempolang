@@ -4281,7 +4281,11 @@ var r3_xs: [u8; 2048];
 // bucket records of that trie; a write of it reaching a worker, or any
 // seam error, fails the close or r3_root with R3Err.Ext (r3_xfail). An account write without an XROOT keeps the leaf's storage
 // root, a DEL removes the leaf, and a re-creation starts at the empty
-// root until the next XROOT. Seams: store/r3x_none.tl (every call fails:
+// root until the next XROOT. The producer's waits on its workers ask
+// r3x_dead() too (1: the store behind the seam is gone, which only the
+// producer, its parent, may be able to find; a worker waiting in r3x_root
+// then never returns): the wait fails with R3Err.Ext instead of waiting
+// forever. Seams: store/r3x_none.tl (every call fails:
 // builds that never configure Ext), store/r3x_model.tl (tests).
 machine R3Xo {
     Off, Ext;
@@ -5114,6 +5118,10 @@ var r3_twait: u64;
                             return R3Err.Dead;
                         }
                         x = x + 1;
+                    }
+                    if r3_xmode == R3Xo.Ext && r3x_dead() == 1 {
+                        r3_xfail(8);
+                        return R3Err.Ext;
                     }
                 }
             }
@@ -8072,6 +8080,13 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
                     r3_err = R3Err.Dead;
                     return r3_halt(R3_HALT + R3Err.Dead);
                 }
+                // nor does one waiting in r3x_root on an external store
+                // that died, which only this process (its parent) can
+                // find (r3x_dead)
+                if it % 64 == 0 && r3_xmode == R3Xo.Ext && r3x_dead() == 1 {
+                    r3_xfail(8);
+                    return r3_halt(R3_HALT + R3Err.Ext);
+                }
             }
         }
     }
@@ -9359,6 +9374,10 @@ var r3p_last2: [u64; 128];
                         return R3Err.Dead;
                     }
                     x = x + 1;
+                }
+                if r3_xmode == R3Xo.Ext && r3x_dead() == 1 {
+                    r3_xfail(8);
+                    return R3Err.Ext;
                 }
             }
         }

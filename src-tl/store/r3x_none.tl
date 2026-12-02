@@ -10,6 +10,8 @@
 //   r3x_close(bn)           block bn closed at this position: 0 ok
 //   r3x_root(bn, out32)     the owner's storage root after block bn, once
 //                           the store has it (waits): 0 ok
+//   r3x_dead()              1 when the store is gone (the producer asks while
+//                           it waits on its workers); 0 here
 
 @deterministic;
 
@@ -19,6 +21,10 @@
 
 @total fn r3x_wipe() -> u64 {
     return 1;
+}
+
+@total fn r3x_dead() -> u64 {
+    return 0;
 }
 
 @total fn r3x_close(bn: u64) -> u64 {

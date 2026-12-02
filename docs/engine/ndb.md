@@ -109,7 +109,10 @@ extension with the nibble put before its path, a branch under an extension of th
 after `ndr_init` reads a root with `ndr_root(bn, out32)`: it waits for every worker's entry (polls, then a futex
 sleep on the first missing worker's sequence word; NdrErr.Old once an entry holds a later close's, NdrErr.Dead
 when a worker died) and combines them: no nibble the empty trie's root, one its single root, more the hash of the
-17-item branch of their references. `ndr_stop()` ends them; `ndr_stat` gives their counters. tests/store/ndr.sh
+17-item branch of their references. A dead worker stays a zombie that only its parent (the producer) can tell from a
+live one, so r3's producer asks the seam `r3x_dead()` (`ndr_dead`, which reaps it and posts the death) while it
+waits on its own workers: an r3 worker waiting in `ndr_root` then gets NdrErr.Dead and the root fails with R3Err.Ext
+instead of hanging (tests/store/ndr3_kill_p2.sh). `ndr_stop()` ends them; `ndr_stat` gives their counters. tests/store/ndr.sh
 checks every root against store/mpt.tl's root of the same slots from scratch at 1, 2, 4 and 16 workers (tiny
 tries too), and its canary.
 

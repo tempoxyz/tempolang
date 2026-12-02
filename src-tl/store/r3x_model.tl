@@ -181,6 +181,11 @@ fn r3xm_make() -> u64 {
     return 0;
 }
 
+// The model lives in the producer itself: it never dies on its own.
+@total fn r3x_dead() -> u64 {
+    return 0;
+}
+
 // Block bn closed: its root (made again after a change) posted at slot
 // bn % 63, its tag cleared first and set last: 0, or 1 (no page, or the
 // root could not be made).
