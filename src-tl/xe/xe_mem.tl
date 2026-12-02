@@ -157,6 +157,7 @@ fn xm_node(id: u64, node: u64) -> u64 {
 // The mapping's first n bytes (n at most xm_size).
 @trusted("xm_base is 0 or xm_open's shared mapping of xm_size + pad bytes rounded up to the pad (both set once there, never unmapped), so xm_size bytes from it are mapped; n is checked at most xm_size; halts otherwise") @span(return, n) fn xm_all(n: u64) -> u64 {
     if xm_base == 0 || n > xm_size {
+        rt_f86(86, 34, n, xm_size, xm_base);
         exit(XM_HALT);
     }
     return xm_base;

@@ -335,6 +335,7 @@ const MM_VIO = 96;      // the inline value's byte offset (word 12)
 
 @rec(MM_REC) @span(k, kl, v, vl) fn mm_ins_r(r: u64, n: u64, k: u64, kl: u64, d: u64, v: u64, vl: u64) -> u64 {
     if r == 0 || d > kl {
+        rt_f86(86, 13, r, d, kl);
         exit(86);
     }
     if n == 0 {
@@ -379,6 +380,7 @@ const MM_VIO = 96;      // the inline value's byte offset (word 12)
         return n;
     }
     if c > pl || (t == MmKind.Ext && c == pl) {
+        rt_f86(86, 14, c, pl, t);
         exit(86);
     }
     let at = 0;
@@ -437,6 +439,7 @@ const MM_VIO = 96;      // the inline value's byte offset (word 12)
     // a branch's path word is 0
     let cl = load64(cs + 8 * MM_PL);
     if al > MPT_DATA || cl > MPT_DATA {
+        rt_f86(86, 15, al, cl, MPT_DATA);
         exit(86);
     }
     let save = mpt_sp;
@@ -474,6 +477,7 @@ const MM_VIO = 96;      // the inline value's byte offset (word 12)
 
 @rec(MM_REC) @span(k, kl) fn mm_del_r(r: u64, n: u64, k: u64, kl: u64, d: u64) -> u64 {
     if r == 0 || d > kl {
+        rt_f86(86, 4, r, d, kl);
         exit(86);
     }
     if n == 0 {
@@ -585,6 +589,7 @@ const MM_VIO = 96;      // the inline value's byte offset (word 12)
 
 @span(buf, cap, a, n) fn mm_hp_long(buf: u64, cap: u64, off: Off, a: u64, n: u64, leaf: u64) -> u64 {
     if n > MPT_DATA {
+        rt_f86(86, 11, n, MPT_DATA, 0);
         exit(86);
     }
     let save = mpt_sp;
@@ -618,6 +623,7 @@ const MM_VIO = 96;      // the inline value's byte offset (word 12)
         i = i + 2;
     }
     if o > hn {
+        rt_f86(86, 12, o, hn, n);
         exit(86);
     }
     // buf holds the string (mm_hp's contract): its header and o bytes
@@ -654,6 +660,7 @@ var mm_eo: u64;
 
 @rec(MM_REC) @span(out, cap) fn mm_enc_r(r: u64, n: u64, out: u64, cap: u64) -> u64 {
     if r == 0 {
+        rt_f86(86, 5, r, n, cap);
         exit(86);
     }
     let s = mm_at(n, MM_NB);
@@ -661,6 +668,7 @@ var mm_eo: u64;
     let vl = load64(s + 8 * MM_VL);
     let pl = load64(s + 8 * MM_PL);
     if cap < wadd(640, wadd(vl, pl)) {
+        rt_f86(86, 6, cap, vl, pl);
         exit(86);
     }
     let p = 3;
@@ -687,6 +695,7 @@ var mm_eo: u64;
             let c = load64(s + 8 * (MM_CH + i));
             if c == 0 {
                 if p >= cap {
+                    rt_f86(86, 7, p, cap, i);
                     exit(86);
                 }
                 store8(out + p, 0x80);
@@ -696,6 +705,7 @@ var mm_eo: u64;
                 if load64(cs + 8 * MM_DIRTY) == 0 && load64(cs + 8 * MM_RL) == 33 {
                     // a clean hashed child: its 33-byte reference copied inline
                     if p > cap || cap - p < 40 {
+                        rt_f86(86, 8, p, cap, i);
                         exit(86);
                     }
                     let r8 = cs + 8 * MM_REF;
@@ -716,6 +726,7 @@ var mm_eo: u64;
             p = wadd(p, rlp_put_bytes_s(out, cap, p, mm_at(va, vl), vl));
         } else {
             if p >= cap {
+                rt_f86(86, 9, p, cap, vl);
                 exit(86);
             }
             store8(out + p, 0x80);
@@ -726,6 +737,7 @@ var mm_eo: u64;
     let pl2 = wsub(p, 3);
     let h = rlp_hlen(pl2);
     if h > 3 {
+        rt_f86(86, 10, h, pl2, p);
         exit(86);
     }
     mm_eo = 3 - h;
@@ -737,6 +749,7 @@ var mm_eo: u64;
 // cache unless dirty; its length.
 @rec(MM_REC) @span(out, cap) fn mm_ref_r(r: u64, out: u64, cap: u64, off: Off, n: u64) -> u64 {
     if r == 0 {
+        rt_f86(86, 16, r, n, off);
         exit(86);
     }
     let s = mm_at(n, MM_NB);
@@ -903,6 +916,7 @@ fn mm_col(n: u64) -> u64 {
         return 0;
     }
     if r == 0 {
+        rt_f86(86, 3, r, n, 0);
         exit(86);
     }
     let s = mm_at(n, MM_NB);

@@ -22,6 +22,7 @@ world r3_sys_os { spawn: r3s_shm, r3s_wof, r3s_fork, r3s_rdonly, r3s_getpid, r3s
 @halts("start-up allocation: halts when the mmap fails") @span(return, n) fn r3s_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
     if p > 18446744073709547520 {
+        rt_f86(R3S_HALT, 0, n, wsub(0, p), 0);
         exit(R3S_HALT);
     }
     return p;
@@ -33,9 +34,12 @@ world r3_sys_os { spawn: r3s_shm, r3s_wof, r3s_fork, r3s_rdonly, r3s_getpid, r3s
 @halts("start-up allocation: halts when the mmap or MADV_WIPEONFORK fails") @span(return, 4096) fn r3s_wof() -> u64 {
     let p = syscall6(9, 0, 4096, 3, 34, 18446744073709551615, 0);
     if p > 18446744073709547520 {
+        rt_f86(R3S_HALT, 1, 4096, wsub(0, p), 0);
         exit(R3S_HALT);
     }
-    if syscall6(28, p, 4096, 18, 0, 0, 0) != 0 {
+    let mr = syscall6(28, p, 4096, 18, 0, 0, 0);
+    if mr != 0 {
+        rt_f86(R3S_HALT, 2, p, wsub(0, mr), 0);
         exit(R3S_HALT);
     }
     return p;

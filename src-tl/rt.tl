@@ -106,6 +106,44 @@ var rt_nd: [u8; 20];
     return 0;
 }
 
+// A fatal halt's one diagnostic line, "fatal CODE at SITE: a=A b=B c=C" on
+// stdout (flushed), printed by a halt site right before it exits: SITE is
+// slot site of rt_f86s (32 bytes a name, space-padded: the function and its
+// line). The diagnostic branch's sites for exit 86 (store/v3_pf.tl,
+// store/mpt_mem.tl, xe/xe_mem.tl, node/witness.tl, store/r3_sys.tl's r3s_shm and
+// r3s_wof); nothing else changes.
+const RT_F86N = 37;
+var rt_f86s: [u8; 1184] = "r3s_shm                         r3s_wof:mmap                    r3s_wof:madv                    mm_col_r:906                    mm_del_r:477                    mm_enc_r:657                    mm_enc_r:664                    mm_enc_r:690                    mm_enc_r:699                    mm_enc_r:719                    mm_enc_r:729                    mm_hp_long:588                  mm_hp_long:621                  mm_ins_r:338                    mm_ins_r:382                    mm_join:440                     mm_ref_r:740                    v3p_areap:156                   v3p_hash:282                    v3p_hash:289                    v3p_kp:142                      v3p_lw_get:796                  v3p_lw_max:806                  v3p_open_epoch:777              v3p_page:313                    v3p_page:321                    v3p_page:346                    v3p_pg:515                      v3p_ppp:149                     v3p_rdpages:418                 v3p_rdpages:437                 v3p_sp:759                      v3p_unpage:214                  wt_add:271                      xm_all:160                      xm_at:133                       xm_at:136                       ";
+@halts("diagnostic line before a halt: flush") fn rt_f86(code: u64, site: u64, a: u64, b: u64, c: u64) -> u64 {
+    flush();
+    put(10);
+    put('f'); put('a'); put('t'); put('a'); put('l'); put(' ');
+    put_num(code);
+    put(' '); put('a'); put('t'); put(' ');
+    if site < RT_F86N {
+        let i = 0;
+        while i < 32 fuel 32 {
+            let ch = rt_f86s[site * 32 + i];
+            if ch == ' ' {
+                break;
+            }
+            put(ch);
+            i = i + 1;
+        }
+    } else {
+        put_num(site);
+    }
+    put(':'); put(' '); put('a'); put('=');
+    put_num(a);
+    put(' '); put('b'); put('=');
+    put_num(b);
+    put(' '); put('c'); put('=');
+    put_num(c);
+    put(10);
+    flush();
+    return 0;
+}
+
 // The source bytes s..e.
 @halts("unreviewed") fn put_src(s: u64, e: u64) -> u64 {
     if e > MAX_SRC {

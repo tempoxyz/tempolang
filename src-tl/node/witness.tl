@@ -268,6 +268,7 @@ fn wt_add(p: u64, n: u64) -> u64 {
         return h;
     }
     if wt_tn >= WT_THALF {
+        rt_f86(86, 33, wt_tn, WT_THALF, n);
         exit(86);
     }
     let d = mem_sl(wt_tdatap(), WT_TDATA, o + 32, n);

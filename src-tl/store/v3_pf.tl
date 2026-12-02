@@ -139,6 +139,7 @@ var v3p_sside: u64;               // keys the side table answered in v3p_run
 
 @span(return, V3P_KE) fn v3p_kp(i: u64) -> u64 {
     if v3p_ke == 0 || i >= V3P_CAP {
+        rt_f86(86, 20, i, v3p_ke, v3p_nk);
         exit(V3P_HALT);
     }
     return mpt_sl(v3p_ke, V3P_KB, i * V3P_KE, V3P_KE);
@@ -146,6 +147,7 @@ var v3p_sside: u64;               // keys the side table answered in v3p_run
 
 @span(return, V3P_PE) fn v3p_ppp(j: u64) -> u64 {
     if v3p_pp == 0 || j >= V3P_PCAP {
+        rt_f86(86, 28, j, v3p_pp, v3p_np);
         exit(V3P_HALT);
     }
     return mpt_sl(v3p_pp, V3P_PB, j * V3P_PE, V3P_PE);
@@ -153,6 +155,7 @@ var v3p_sside: u64;               // keys the side table answered in v3p_run
 
 @span(return, 4096) fn v3p_areap(a: u64) -> u64 {
     if v3p_area == 0 || a >= V3P_PCAP {
+        rt_f86(86, 17, a, v3p_area, v3p_np);
         exit(V3P_HALT);
     }
     return mpt_sl(v3p_area, V3P_AB, a * 4096, 4096);
@@ -211,6 +214,7 @@ fn v3p_reset() -> u64 {
 fn v3p_unpage() -> u64 {
     v3p_init();
     if v3p_ht == 0 {
+        rt_f86(86, 32, v3p_ht, v3p_np, v3p_nk);
         return v3p_halt(V3P_HALT);
     }
     let j = 0;
@@ -279,6 +283,7 @@ fn v3p_add(kind: V3pKey) -> u64 {
 // 1. keccak(addr) and keccak(slot) of every key, in one keccak256_many.
 fn v3p_hash() -> u64 {
     if v3p_ms == 0 || v3p_ml == 0 || v3p_md == 0 {
+        rt_f86(86, 18, v3p_ms, v3p_ml, v3p_md);
         return v3p_halt(V3P_HALT);
     }
     let m = 0;
@@ -286,6 +291,7 @@ fn v3p_hash() -> u64 {
     while i < v3p_nk && i < V3P_CAP fuel V3P_CAP {
         let e = v3p_kp(i);
         if m > V3P_MCAP - 2 {
+            rt_f86(86, 19, m, v3p_nk, i);
             return v3p_halt(V3P_HALT);
         }
         pf_w64(v3p_ms, V3P_MB, m * 8, e + 32);
@@ -310,6 +316,7 @@ fn v3p_hash() -> u64 {
 // when another key needs the same page, else a new one.
 fn v3p_page(pid: u64, cs: u64, kind: PageKind) -> u64 {
     if v3p_ht == 0 {
+        rt_f86(86, 24, v3p_ht, pid, v3p_np);
         return v3p_halt(V3P_HALT);
     }
     let h = (wmul(pid, 0x9E3779B97F4A7C15) >> 49) & (V3P_HCAP - 1);
@@ -318,6 +325,7 @@ fn v3p_page(pid: u64, cs: u64, kind: PageKind) -> u64 {
         let c = pf_r64(v3p_ht, V3P_HB, h * 8);
         if c == 0 {
             if v3p_np >= V3P_PCAP {
+                rt_f86(86, 25, v3p_np, pid, v3p_nk);
                 return v3p_halt(V3P_HALT);
             }
             let j = v3p_np;
@@ -343,6 +351,7 @@ fn v3p_page(pid: u64, cs: u64, kind: PageKind) -> u64 {
         h = (h + 1) & (V3P_HCAP - 1);
         t = t + 1;
     }
+    rt_f86(86, 26, pid, v3p_np, v3p_nk);
     return v3p_halt(V3P_HALT);
 }
 
@@ -415,6 +424,7 @@ fn v3p_resolve(i: u64) -> u64 {
 fn v3p_rdpages() -> u64 {
     let np = v3p_np;
     if np > V3P_PCAP || v3p_offs == 0 || v3p_area == 0 {
+        rt_f86(86, 29, np, v3p_offs, v3p_area);
         return v3p_halt(V3P_HALT);
     }
     let m = 0;
@@ -434,6 +444,7 @@ fn v3p_rdpages() -> u64 {
         pf_w64(p, V3P_PE, 32, st);
         if st == V3pPgSt.Io {
             if m >= V3P_PCAP {
+                rt_f86(86, 30, m, np, j);
                 return v3p_halt(V3P_HALT);
             }
             pf_w64(p, V3P_PE, 24, m);
@@ -512,6 +523,7 @@ fn v3p_check(j: u64) -> V3pPage {
     if pf_r64(p, V3P_PE, 32) == V3pPgSt.Ok + 16 {
         let s = pf_r64(p, V3P_PE, 24);
         if v2_pc_hit(pf_r64(p, V3P_PE, 0), pf_r64(p, V3P_PE, 8), PageKind(pf_r64(p, V3P_PE, 16))) != s {
+            rt_f86(86, 27, pf_r64(p, V3P_PE, 0), s, v2_pc_hit(pf_r64(p, V3P_PE, 0), pf_r64(p, V3P_PE, 8), PageKind(pf_r64(p, V3P_PE, 16))));
             return v3p_halt(V3P_HALT);
         }
         return v2_pcp(s);
@@ -756,6 +768,7 @@ var v3p_s_notes: u64;
 
 @span(return, V3P_SE) fn v3p_sp(i: u64) -> u64 {
     if v3p_side == 0 || i >= V3P_SN {
+        rt_f86(86, 31, i, v3p_side, V3P_SN);
         exit(V3P_HALT);
     }
     return mpt_sl(v3p_side, V3P_SB, i * V3P_SE, V3P_SE);
@@ -774,6 +787,7 @@ fn v3p_vepoch() -> u64 {
 fn v3p_open_epoch() -> u64 {
     v3p_side_init();
     if v3p_vctl == 0 || v3p_lw == 0 || v3p_lwo == 0 || v2l_getpid() != v3p_spid {
+        rt_f86(86, 23, v3p_vctl, v2l_getpid(), v3p_spid);
         return v3p_halt(V3P_HALT);
     }
     pf_zero(v3p_lw, V3P_LWB);
@@ -793,6 +807,7 @@ fn v3p_open_epoch() -> u64 {
 
 fn v3p_lw_get(o: u64, h: u64) -> u64 {
     if v3p_lw == 0 || v3p_lwo == 0 {
+        rt_f86(86, 21, v3p_lw, v3p_lwo, o);
         return v3p_halt(V3P_HALT);
     }
     if o == 1 {
@@ -803,6 +818,7 @@ fn v3p_lw_get(o: u64, h: u64) -> u64 {
 
 fn v3p_lw_max(o: u64, h: u64, id: V3pHz) -> u64 {
     if v3p_lw == 0 || v3p_lwo == 0 {
+        rt_f86(86, 22, v3p_lw, v3p_lwo, o);
         return v3p_halt(V3P_HALT);
     }
     if o == 1 {
