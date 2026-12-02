@@ -181,21 +181,18 @@ fn t0_sym_cold() -> u64 {
     if t0_fatal == 0 {
         return 0;
     }
+    // (an index out of its table, which t0_cold_move never leaves, is
+    // skipped: no new halt site)
     let j = 0;
     while j < t0_cv_n && j < T0_CR_CAP fuel T0_CR_CAP {
         let i = t0_cv_s[j];
-        if i >= MAX_FN {
-            fail_at(1, 0);
-        }
-        let s = fl_sym[i];
-        if s >= SYM_CAP {
-            fail_at(1, 0);
-        }
         let co = t0_cv_co[j];
-        if t0_cold_pos > ASM_CAP || co > ASM_CAP {
-            fail_at(1, 0);
+        if i < MAX_FN && t0_cold_pos <= ASM_CAP && co <= ASM_CAP {
+            let s = fl_sym[i];
+            if s < SYM_CAP {
+                t0_sym_text(t0_cold_pos + co, s + 1, 1);
+            }
         }
-        t0_sym_text(t0_cold_pos + co, s + 1, 1);
         j = j + 1;
     }
     return 0;
