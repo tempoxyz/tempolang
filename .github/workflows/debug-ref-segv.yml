@@ -51,6 +51,16 @@ jobs:
           } > "$R"
           W=$D/early; mkdir -p "$W"
           STATE_FILES=full sh scripts/node-devnet/build-validator.sh seed/tlc "$W/val_full" > "$W/val_full.log" 2>&1; echo "build full rc=$?" >> "$R"
+          {
+            echo '## ELF segments'; echo '```'; readelf -lW "$W/val_full" | sed -n '/Program Headers/,/Section to Segment/p'; echo '```'
+            echo '## exec under overcommit 0 and 1'; echo '```'
+            "$W/val_full" < /dev/null > /dev/null 2>&1; echo "overcommit 0: rc=$?"
+            sudo sysctl -w vm.overcommit_memory=1 > /dev/null; "$W/val_full" < /dev/null > /dev/null 2>&1; echo "overcommit 1: rc=$?"; sudo sysctl -w vm.overcommit_memory=0 > /dev/null
+            echo '```'
+            echo '## largest globals in the full build'; echo '```'
+            python3 -I .github/dbg_globals.py src-tl 2>&1 | head -n 25
+            echo '```'
+          } >> "$R"
           cat > "$W/ref" << EOF
           #!/bin/bash
           ulimit -c unlimited
