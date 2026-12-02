@@ -20,6 +20,42 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe over disk3 at 75 GiB: x3 hints the trie keys of its ring-fill reads (TL_X3_HKR=1) against off (main 93d657fd5, 2026-12-02)
+
+**With TL_X3_HKR=1, xe over disk3 includes 100,026 tx/s at 75 GiB (150k offered, median of 3) against 94,572 with it off (+5.8%, no overlap), and every chain was replayed by Rust tempo 1.19.0 + rr_patch. CPU per tx is 62.73 against 65.73 µs (-4.6%), and L's serial time is 7.5 against 8.1 µs/tx.**
+Main 93d657fd5 (the hint, 68d5f34c3 rebased; its consumer d3h_answer1 was already on main): one bundle (pack.sh STATE_FILES=xe
+XE_COLD=disk3, elf 3e35fe835d8ce028) for both arms, the knob only. One m4-metal-large in FRA (EPYC 9254, msr loaded,
+xe_box.sh's clock gate 4,060 MHz on cores 0-7 in every run, all valid). xe_box.sh d3run, TL_XE_SRC=1, txgen on the node's
+box (TXGEN_CPUS=8-23,32-47, 4 pipes), 150k offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, N=3 interleaved (1 0 0 1 1 0),
+every load before every check.
+
+- **What it does**: x3_ring_need hashes the trie keys of the NONCE slots it is about to read (ring slot, held hash's seen
+  slot, each candidate's seen slot) in its keccak256_many batches and hints each to the state, so a record-table miss in
+  d3h_answer1 takes the key instead of hashing it on L. 2.80-2.85 keys hashed and 2.65-2.70 hints taken per tx (XP x3_hk,
+  x3_hkt; 94.7% taken).
+- **Verify**: Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6 (RR_INCR=1) on a base marked base_trie_ok=root by
+  check-base --root (stored-trie root 0x7c6b173d… equal to the dump import's, 256 sampled leaves, 0 bad). Two-box method:
+  bloat75gf regenerated on a second box, dump sha256 188029a5… equal to the load box's, Rust's import 80.2 min there.
+  The base then moved over TCP (sha256 equal at both ends) to a third box with reflinks, which replayed every chain:
+  6 of 6 all_ok (209-217 blocks, 3.07-3.34M txs, 968-1030 s each), each tip equal to the run's finalized hash.
+  The node logs are kept.
+- **Memory**: every run valid, memory.events high/max/oom/oom_kill 0/0/0/0, workingset_refault_file 0, anon+shmem peak at most
+  57.8% of the cap.
+
+| 150k offered | Included tx/s (3 runs) | Median | Offered | Block p50 / p99 | CPU / tx | Cores | anon+shmem / file peak | Chain import |
+|---|---|---|---|---|---|---|---|---|
+| **75 GiB HKR=1** | 101,913 / 100,026 / 100,018 | **100,026** | 139.5-140.9k | 266-267 / 457-692 ms | 62.1-62.8 us | 6.3 | 13.6-13.9 / 15.1-15.7 GiB | Rust + rr_patch all_ok 3/3 |
+| 75 GiB HKR=0 | 94,572 / 93,325 / 95,105 | **94,572** | 140.0-141.2k | 277-280 / 678-732 ms | 65.2-66.2 us | 6.2 | 13.7-13.8 / 14.9 GiB | Rust + rr_patch all_ok 3/3 |
+
+- L (perf -g at 999 Hz, 15 s, one profile run per arm, not the rows above): 7.19 against 8.01 µs/tx. keccak is 15.3%
+  against 20.3% of L. d3h_answer1 is 0.91 against 1.69 µs/tx, and its keccak 3.9% against 12.9% of L: the direct hash
+  goes, and d3h_sslot's 3.9% stays. XP serial (sel+exe+seal+fin+feed) is 7.37-7.62 against 8.07-8.25 µs/tx, with x3_rfill_us
+  2.43-2.49 against 3.08-3.21.
+- HKR=0 against aac906bf3's d3x1 at 75 GiB (95,422): -0.9%, a different commit, not an A/B.
+- Both arms are node-bound: 0.84-0.98M (on) and 1.11-1.13M (off) sends refused per run.
+- The `state_disk3: nonce ring` line prints only at startup in these runs (ms 12.1-12.3k, syncs 0), so d3h_sync's totals over
+  a run are not in the logs.
+
 ## xe over disk3 at 75 GiB: the D1 row of record at 3c5e8e53a, and an interleaved A/B against aac906bf3 (2026-12-01)
 
 **xe over disk3 includes 92,624 tx/s at 75 GiB (150k offered, median of 3), and Rust tempo 1.19.0 + rr_patch replayed every chain block by block. D1 (a verified median >= 100,000) does not pass. On the same box, 3c5e8e53a beats aac906bf3 in 6 of 6 interleaved pairs (medians 95,541 against 92,599, +3.2%). The row's median sits below aac906bf3's recorded 95,422 because of box-to-box spread, not a regression.**
