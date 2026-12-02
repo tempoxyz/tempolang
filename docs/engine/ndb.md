@@ -49,17 +49,43 @@ flowchart LR
 
 ## The table (store/ndb.tl)
 
-One MAP_SHARED | MAP_NORESERVE mapping made at open before any fork: a header page, 2^23 cells of 80 bytes
-(hashed slot, value, stamp, previous version) in open addressing with no entry moves, and a version arena. The
-writer is the stager (L before the stager forks, at open). A write at epoch E (L's commit count of that block,
-carried in the d3x entry) appends the cell's old (value, stamp, prev) to the arena, then sets the value, stamp
-E and prev, under the cell's seqlock word. A zero value is a version like any other, and a cell whose value
-went to zero at epoch z is taken over by a new key from z + NDB_R (16) on (one seen key is born and one dies per
-expiring-nonce transaction: without that the table filled after about 1.1M transactions at 75 GiB). L reads the
-newest value (every key it misses was last changed at or before the stager's DONE, the record table's eviction
-limit); a forked reader at E walks prev to the newest version at or before E, and refuses (pin newer) when the
-chain leaves the 2^21-version ring or E is more than NDB_R epochs behind the epoch applied. The table never
-halts: a full table or a failed write is an error the stager turns into its stop.
+One MAP_SHARED | MAP_NORESERVE mapping made at open before any fork: a header page followed by the reap queue,
+2^23 cells of 80 bytes (hashed slot, value, stamp, previous version) in open addressing with linear probing, and
+a version arena. The writer is the stager (L before the stager forks, at open). A write at epoch E (L's commit
+count of that block, carried in the d3x entry) appends the cell's old (value, stamp, prev) to the arena, then
+sets the value, stamp E and prev, under the cell's seqlock word. A zero value is a version like any other. L
+reads the newest value (every key it misses was last changed at or before the stager's DONE, the record table's
+eviction limit); a forked reader at E walks prev to the newest version at or before E, and refuses (pin newer)
+when the chain leaves the 2^21-version ring or E is more than NDB_R (16) epochs behind the epoch applied. The
+table never halts: a full table or a failed write is an error the stager turns into its stop.
+
+Dead keys leave the table. One seen key is born and one dies per expiring-nonce transaction, so a zeroed cell
+that stayed would fill the table (the first 75 GiB smoke stopped at about 1.5M transactions). Every write of a
+zero pushes (hashed slot, epoch) onto a FIFO of 2^21 entries in the shared mapping. After each block's publish
+the stager calls `ndb_reap(E)`: it pops every entry whose epoch z has z + NDB_R <= E and, when that key's cell
+still holds zero stamped z (not written since), deletes the cell by backward shift (the later cells of its
+cluster whose home allows it move up into the hole; no tombstone). A removed key was zero at every epoch a reader
+may still ask for, so absent answers it; its versions stay in the ring unreachable. Live cells stay near the
+live keys plus NDB_R epochs of zeroings.
+
+Moves change where a key is found, so they run under a generation word in the header: odd while a step of at
+most 256 removals moves cells, even otherwise. Probing readers (`ndb_get_at`, so `ndb_get` too) read it before
+their probe, waiting while it is odd, and after it, and probe again when it changed. A scan of every cell (the
+checkpoint's `ndbc_write`, in the forked merge child while the stager runs on) would miss a live cell moved from
+an index it had not reached to one it had passed, so it reads the generation at its start and fails with 2 (no
+checkpoint this generation, as when a version is gone) when it moved by the end; and `ndb_ck_start` marks a
+header word with the clock before the scan and clears it after, while which `ndb_reap` defers its queue. A mark
+older than 30 s (a child that died) is ignored, and so is any mark while the queue is past 7/8 full: then the
+scan fails and a later generation checkpoints. The root workers' base scan (`ndb_base_at`) runs at open, with no
+reap. The old reuse in place (a new key taking over a cell zeroed NDB_R epochs before when its probe met it) is
+gone: removal makes it unneeded. A destroy of the precompile (`ndb_wipe`) zeroes every key at once; past the
+queue's 2^21 entries the rest are counted as lost and keep their cells until written again.
+
+tests/ndb_dst checks it against a model with keys whose homes share 65,536 cells (long clusters, so removals
+move cells): 2,000 epochs churn about a million keys with the live cells bounded, a forked reader checks every
+read while reaps move cells, a checkpoint at half way is written with reaps paused while the writer runs on, an
+unpaused one is refused when the generation moved, and a restart from the first plus the WAL (reaping as it
+replays) matches the model. Canary 4 (readers and scans ignore the generation) is caught.
 
 ## The root workers (store/ndb_root.tl)
 
@@ -93,7 +119,7 @@ tries too), and its canary.
 - **Checkpoint**: on every TL_NDB_CK-th generation (default 8; and when the WAL's live records pass half its ring)
   the merge child writes every nonzero (hashed slot, value) at its block M to <state>.ndbc0 or .ndbc1 (by the
   generation's parity) with its block, root and checksum, at the child's start (ndb_ck_start: the table is then
-  within NDB_R epochs of M), fsyncs it, and its flip names it in the superblock (ndb_ck_merge: generation, block,
+  within NDB_R epochs of M; reaps wait while it scans), fsyncs it, and its flip names it in the superblock (ndb_ck_merge: generation, block,
   root, WAL seq and offset after M). Between checkpoints the superblock carries the last one forward.
 - **Restart**: v2 opens and replays its WAL to B (the owner's storage root of each record from the record header's
   given root, never from slots). NDB loads the checkpoint the superblock names (refused, "ndb refused at open",
@@ -138,9 +164,9 @@ records applied and 53% of the workers' apply and hash time.
 
 Not yet a win. A first smoke at 75 GiB (the same load, N=3 interleaved with TL_D3_NDB=0) found:
 - With NDB the merges write no owner page (nonce_wb 0) and the WAL holds no owner slot, as designed.
-- Every TL_D3_NDB=1 run stopped after about 1.5M transactions with the table full: zeroed seen keys keep their
-  cells, and a dead cell is taken over only when a new key's probe meets it. Removing a key's cell for good
-  (a backward shift under a table generation the readers check, NDB_R epochs after it died) is the next fix.
+- Every TL_D3_NDB=1 run stopped after about 1.5M transactions with the table full: zeroed seen keys kept their
+  cells, and a dead cell was taken over only when a new key's probe met it. Dead cells are now removed NDB_R
+  epochs after they die ("The table" above); not yet measured at 75 GiB.
 - The root workers (store/mpt_mem.tl, four by first nibble) took about 36.6 us of CPU per transaction against
   r3's 11 us for the whole state, and the leader's XP went from 6.7 to 15.8 us/tx, waiting on their ring
   (53,357 / 53,150 / 54,414 tx/s while they ran, against 97,653 / 98,048 / 99,635 with NDB off). The root

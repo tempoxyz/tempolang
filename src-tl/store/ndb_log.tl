@@ -49,6 +49,8 @@ var ndbw_lws: u64;                  // and its seq
 @capacity(NDB_OPS, full) var ndbw_nops: u64;   // ops in the record being built
 var ndbw_bytes: u64;                // bytes appended (stats)
 var ndbc_cb: u64;                   // the checkpoint's chunk buffer
+var ndbc_g0: u64;                   // the last scan's generation at its start
+var ndbc_g1: u64;                   // and at its end (NDB_GONE: not reached)
 
 world ndb_log_os { disk: ndbf_open1, ndbf_pread1, ndbf_pwrite1, ndbf_sync1, ndbf_grow1, ndbf_close1, ndbf_dsync1; }
 
@@ -419,7 +421,8 @@ fn ndbw_read(off: u64, seq: u64) -> u64 {
 // upto is applied to the table (store/ndb.tl ndb_put at its epoch,
 // ndb_publish); records past it (a block NDB logged that v2 did not) are
 // dropped, and none is applied when no record names upto (v2's block is the
-// checkpoint's). Block numbers are compared for equality only (a test
+// checkpoint's). The removals each record makes due are reaped after it
+// (store/ndb.tl ndb_reap), as the stager did. Block numbers are compared for equality only (a test
 // chain's need not grow). The writer's position is set after the last
 // applied record. Returns the number applied; ndbw_lastb the last block,
 // ndbw_rerr 1 when a record could not be applied (the table full).
@@ -490,6 +493,10 @@ fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
             break;
         }
         ndb_publish(e, blk, mpt_sl(ndbw_b, NDB_BUFB, 56, 32));
+        if ndb_reap(e) != 0 {
+            ndbw_rerr = 1;
+            break;
+        }
         ndbw_lastb = blk;
         off = wadd(off, tot);
         seq = wadd(seq, 1);
@@ -507,11 +514,19 @@ fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
 // The table as of epoch e (block, its root, the WAL's position after it)
 // into checkpoint slot k (1 or 2) as generation gen: entries first, the
 // header last, then fdatasync. 0, 1 (a write or the sync failed), or 2 (a
-// version it needed was gone: the writer ran too far ahead; nothing is
-// named by it).
+// version it needed was gone: the writer ran too far ahead; or the table's
+// generation moved during the scan: a reap moved cells, so one may have
+// been missed; nothing is named by it). Its caller marks the scan
+// (store/ndb.tl ndb_scan_set) so reaps wait while it runs.
 @span(root32, 32) fn ndbc_write(k: u64, gen: u64, block: u64, e: u64, root32: u64, wseq: u64, woff: u64) -> u64 {
     if k < 1 || k > 2 || ndbc_cb == 0 {
         return 1;
+    }
+    ndbc_g0 = NDB_GONE;
+    ndbc_g1 = NDB_GONE;
+    let g0 = ndb_gen_wait();
+    if g0 == NDB_GONE {
+        return 2;
     }
     let s = 0x6A09E667F3BCC909;
     let off = NDB_CH;
@@ -547,6 +562,12 @@ fn ndbw_replay(seq0: u64, off0: u64, upto: u64) -> u64 {
         if ndbf_write(k, off, tl, fl) != 0 {
             return 1;
         }
+    }
+    xo_fence();
+    ndbc_g0 = g0;
+    ndbc_g1 = ndb_gen();
+    if ndbc_g1 != g0 && ndb_canary != 4 {
+        return 2;
     }
     let h = bufaddr(ndbc_h);
     pf_zero(h, NDB_CH);
