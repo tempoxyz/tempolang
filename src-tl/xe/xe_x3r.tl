@@ -76,6 +76,13 @@ enum X3rSt {
     Gave,      // a value did not read: on demand this epoch
 }
 
+// A window of the ring this epoch (x3r_wst).
+enum X3rWin {
+    Due,       // to be asked for
+    Asked,     // asked in a slot of the dump channel
+    Done,      // installed
+}
+
 const X3R_N = 65536;               // ring indices a window (node/state_disk3_hot.tl D3HD_N)
 const X3R_K = 8;                   // windows asked at once (node/state_disk3_hot.tl D3HD_K)
 const X3R_NW = 46;                 // windows in the ring: XE_RN / X3R_N rounded up
@@ -87,10 +94,9 @@ var x3r_strict: X3rFlag;               // TL_X3_STRICT: 1 halts on a ring read o
 var x3r_ready: X3rFlag;
 var x3r_ep: u64;                   // x3_ep + 1 of the epoch the load belongs to (0 none)
 var x3r_st: X3rSt;                   // 0 loading, 1 covered, 2 loaded without the clean-genesis token, 3 gave up (this epoch)
-// per window w (ring indices X3R_N w ..): 0 due, 1 asked, 2 installed
-// (x3r_wst); per slot k the window it asked for plus 1 (0 idle) and the
+// per window w (ring indices X3R_N w ..) its state (x3r_wst); per slot k the window it asked for plus 1 (0 idle) and the
 // epoch it asked in plus 1 (x3r_sw, x3r_sep)
-var x3r_wst: [u8; 64];
+var x3r_wst: [X3rWin; 64];
 var x3r_sw: [u64; 8];
 var x3r_sep: [u64; 8];
 var x3r_wdone: u64;                // windows installed this epoch
@@ -392,15 +398,15 @@ fn x3r_poll() -> u64 {
                 if t == 2 {
                     x3r_st = X3rSt.Gave;
                 } else if t == 1 {
-                    x3r_wst[w] = 2;
+                    x3r_wst[w] = X3rWin.Done;
                     x3r_wdone = wadd(x3r_wdone, 1);
                 } else {
-                    x3r_wst[w] = 0;
+                    x3r_wst[w] = X3rWin.Due;
                 }
                 ins = ins + 1;
             } else if r == 2 && w < X3R_NW {
                 x3r_sw[k] = 0;
-                x3r_wst[w] = 0;
+                x3r_wst[w] = X3rWin.Due;
                 x3r_n_ns = wadd(x3r_n_ns, 1);
             }
         }
@@ -414,14 +420,14 @@ fn x3r_poll() -> u64 {
     let k2 = 0;
     while k2 < X3R_K && x3r_st == X3rSt.Loading fuel X3R_K {
         if x3r_sw[k2] == 0 {
-            while w2 < X3R_NW && x3r_wst[w2] != 0 fuel X3R_NW {
+            while w2 < X3R_NW && x3r_wst[w2] != X3rWin.Due fuel X3R_NW {
                 w2 = w2 + 1;
             }
             if w2 < X3R_NW && x3r_wn(w2) > 0 {
                 if xn_ring_dump_req(k2, x3r_wi(w2), x3r_wn(w2)) == 1 {
                     x3r_sw[k2] = wadd(w2, 1);
                     x3r_sep[k2] = ep1;
-                    x3r_wst[w2] = 1;
+                    x3r_wst[w2] = X3rWin.Asked;
                 }
                 w2 = w2 + 1;
             }
@@ -463,7 +469,7 @@ fn x3r_step() -> u64 {
         x3r_wdone = 0;
         let w = 0;
         while w < 64 fuel 64 {
-            x3r_wst[w] = 0;
+            x3r_wst[w] = X3rWin.Due;
             w = w + 1;
         }
         x3r_gave = X3rFlag.Off;
