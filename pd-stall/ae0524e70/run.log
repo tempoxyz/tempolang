@@ -1,0 +1,19 @@
+pipe_devnet: building the STATE_FILES=full validator (scripts/node-devnet/build-validator.sh)
+pipe_devnet: VAL=/home/hand/w3/wl/bin/b_ae0524e70 (disk3, TL_PIPE=1 TL_D3_R3=1) REF=/home/hand/.cache/tl-pipe-devnet/val-full-d2b4e9dacf79 FOL=/home/hand/.cache/tl-pipe-devnet/val-full-d2b4e9dacf79 (full) W=/home/hand/w3/wl/bis/ae0524e70
+pipe_devnet: sha256 VAL 92aac8fa226e1607 REF bc10e07f0955e577 FOL bc10e07f0955e577
+ok   datadir v2 import root = REF's genesis + dump root (0a1e4cb7579fbdad0eee1cf8ec6f85bf13d57b03b1bad418e81625faebe59235)
+pipe_devnet: block 0 root d01822bc2e1ea7763bc4399133c0f1d9746809efd2d1810072a52325328b228d, genesis + dump root 0a1e4cb7579fbdad0eee1cf8ec6f85bf13d57b03b1bad418e81625faebe59235; 300000 protocol + 988 expiring transfers in 13 steps
+  (inputs: 157 s)
+== 1. lone validator
+ok   lone: 300988 transfers included by height 23
+ok   lone: 24 heights over rpc, every F line's digest the chain's
+ok   lone: the chain holds 300988 transactions in 19 blocks
+ok   lone: block 0's state root is REF's (d01822bc2e1ea7763bc4399133c0f1d9746809efd2d1810072a52325328b228d)
+ok   lone: started on REF's genesis + dump root
+ok   lone: pipelined blocks on the cadence: interval p50 438 ms, min 127 ms over 14 consecutive heights (at least 200 ms: half of 400)
+ok   lone: no pipelined block executed again at its finalization (rx=0)
+  (step 1: 21 s)
+pipe_devnet: 203 s
+pipe_devnet: ok
+pipe_devnet: work dir kept: /home/hand/w3/wl/bis/ae0524e70
+rc=0

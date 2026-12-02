@@ -1,0 +1,191 @@
+node: cipher jit 3 chacha16=1 chacha4=1 poly_ifma=1 poly=1 avx512f=1 avx512bw=1 avx512vl=1 bmi2=1 osxsave=1 xcr0_zmm=1 avx512ifma=1
+node: nsend 0 cpus 4 members 0 buf 16842752
+node: nrecv 0
+node: mempool /home/hand/w3/wl/bis/ae0524e70/lone.mp ok
+node: rpc 18200 ok
+node: rpc_ring 6442450944 file /home/hand/w3/wl/bis/ae0524e70/dd-lone/tempolang/run/journal.rpcring
+state_disk3: r3 warm-up done ms 0
+state_disk3: r3 roots, workers 2 restart MiB a worker 3854
+state_disk3: nonce ring 0 seen 0 ms 0 syncs 0 answers ring/seen/absent 0 0 0 to store 0 fed ring/seen/refused/bufs 0 0 0 0 new 0 kept 0 laps 0 drift 0 hinted 0 token 0 0 0 off 6
+node: state file /home/hand/w3/wl/bis/ae0524e70/dd-lone/tempolang/state.v2 ok 102858 0 49 ms
+node: state files root 0a1e4cb7579fbdad0eee1cf8ec6f85bf13d57b03b1bad418e81625faebe59235 0 ms
+node: genesis built, state root d01822bc2e1ea7763bc4399133c0f1d9746809efd2d1810072a52325328b228d
+node: anchored genesis fad7a3ca83fd282157364810bc80bd8f8f859c39aaba254aeb32b073e00d9a9c
+node: caught up to 0 fad7a3ca83fd282157364810bc80bd8f8f859c39aaba254aeb32b073e00d9a9c
+node: mempool read 0 dup/bad 0/0
+node:recovery workers 2, verify's 2
+E 0 fad7a3ca83fd282157364810bc80bd8f8f859c39aaba254aeb32b073e00d9a9c share 0
+PP 1 1 piped=0 pre_ms=0 nt=0 wait_us=0 seal_us=0 fresh=0 pre=0 reexec=0 drop=0 idle=0 local=0 empty=1 full=0 rmiss=0 why=6 sel_us=64 exe_us=17 dfr_us=0 psl_us=0 call_us=1837 rx=0 rxhit=0 hx=0 hxhit=0
+P 1 1 ebb92162d6886e894eedb2101f04a728e5bf45fb35b9318050d2c3f37cc4978b b=2 s=0 x=1 pre=0 cls_us=0 lres_us=0 merge_us=0 root_us=1325 seal_us=204 lanes=0 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 wait_us=4726 send_us=20 dr=0 l w=1796190424075
+V 0 1
+V 2 1
+F 1 ebb92162d6886e894eedb2101f04a728e5bf45fb35b9318050d2c3f37cc4978b * n=1 fin_us=7969 w=1796190424145
+PD 2 1 0 1 1 0 0 0 8 1 0 2839 4516
+PP 2 2 piped=0 pre_ms=294 nt=10502 wait_us=2856 seal_us=578 fresh=1 pre=1 reexec=0 drop=0 idle=0 local=0 empty=1 full=1 rmiss=0 why=0 sel_us=82134 exe_us=406522 dfr_us=28 psl_us=3501 call_us=495852 rx=0 rxhit=1 hx=1 hxhit=1
+P 2 2 5ba9c0b911f910c6b6398d670ac8839a1a21464e7a04bb458a2ec0546cbb44ba t=4096 b=196 s=42 x=134 c=10502 pre=0 cls_us=1 lres_us=31712 merge_us=10268 root_us=2856 seal_us=578 lanes=1000 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 pace_ms=398 wait_us=498232 send_us=603 dr=0 w=1796190425006
+V 0 2
+PD 3 2 0 2 2 0 0 0 11 1 0 6112 4516
+PP 3 3 piped=1 pre_ms=319 nt=11881 wait_us=3282 seal_us=4587 fresh=1 pre=2 reexec=0 drop=0 idle=0 local=0 empty=1 full=1 rmiss=0 why=0 sel_us=38258 exe_us=279937 dfr_us=7 psl_us=7127 call_us=333941 rx=0 rxhit=1 hx=2 hxhit=1
+P 3 3 c80aecf777b581d20900b178727291c609136e5546ee95aee7f4c8eba5f65459 t=10502 b=294 s=40 x=221 c=11881 pre=3 cls_us=3113 lres_us=864 merge_us=33300 root_us=3282 seal_us=4587 lanes=1000 ft_aa=76 ft_n=76 ft_f=76 ft_t=76 far=0 wait_us=342948 send_us=840 dr=0 w=1796190425485
+V 2 2
+V 0 3
+F 2 5ba9c0b911f910c6b6398d670ac8839a1a21464e7a04bb458a2ec0546cbb44ba * n=2 fin_us=24974 w=1796190425632
+PD 4 3 0 3 3 0 0 0 15 2 0 8238 17195
+PP 4 4 piped=1 pre_ms=294 nt=13071 wait_us=2136 seal_us=1317 fresh=1 pre=3 reexec=0 drop=0 idle=0 local=0 empty=1 full=1 rmiss=0 why=0 sel_us=14101 exe_us=279086 dfr_us=7 psl_us=2986 call_us=301684 rx=0 rxhit=2 hx=3 hxhit=2
+P 4 4 b509c218f9f05de3d82eabe14e310f07c917e6abacf322ca0d215fe25e36f036 t=11881 b=319 s=39 x=256 c=13071 pre=3 cls_us=337 lres_us=864 merge_us=36720 root_us=2136 seal_us=1317 lanes=1001 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 wait_us=307254 send_us=816 dr=0 w=1796190425952
+V 2 3
+V 0 4
+F 3 c80aecf777b581d20900b178727291c609136e5546ee95aee7f4c8eba5f65459 * n=3 fin_us=34779 w=1796190426027
+PD 5 4 0 4 4 0 0 0 19 3 0 11011 21803
+PP 5 5 piped=1 pre_ms=330 nt=14676 wait_us=2783 seal_us=1779 fresh=1 pre=4 reexec=0 drop=0 idle=0 local=0 empty=1 full=1 rmiss=0 why=0 sel_us=16224 exe_us=314356 dfr_us=5 psl_us=11248 call_us=348206 rx=0 rxhit=3 hx=4 hxhit=3
+P 5 5 2091879a18bb25753deebe67a2f2a92b5c8337eeda2b4e046830926f57862356 t=13071 b=294 s=15 x=250 c=14676 pre=3 cls_us=147 lres_us=912 merge_us=11840 root_us=2783 seal_us=1779 lanes=1001 ft_aa=76 ft_n=76 ft_f=76 ft_t=76 far=0 wait_us=358350 send_us=825 dr=0 w=1796190426404
+V 2 4
+V 0 5
+F 4 b509c218f9f05de3d82eabe14e310f07c917e6abacf322ca0d215fe25e36f036 * n=4 fin_us=64073 w=1796190426623
+PD 6 5 0 5 5 0 0 0 23 4 0 15311 28727
+PP 6 6 piped=1 pre_ms=407 nt=16012 wait_us=4311 seal_us=993 fresh=1 pre=5 reexec=0 drop=0 idle=0 local=0 empty=1 full=1 rmiss=0 why=0 sel_us=17186 exe_us=389109 dfr_us=6 psl_us=3963 call_us=419101 rx=0 rxhit=4 hx=5 hxhit=4
+P 6 6 b718ce355f4e9931891ca58eb5cccbdce4f78e80fc79beae8813742f0a9b527b t=14676 b=330 s=16 x=277 c=16012 pre=3 cls_us=2 lres_us=1056 merge_us=14529 root_us=4311 seal_us=993 lanes=1001 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 wait_us=421615 send_us=1046 dr=0 w=1796190427058
+V 2 5
+V 0 6
+F 5 2091879a18bb25753deebe67a2f2a92b5c8337eeda2b4e046830926f57862356 * n=5 fin_us=38830 w=1796190427136
+PD 7 6 0 6 6 0 0 0 27 5 0 17172 35582
+PP 7 7 piped=1 pre_ms=291 nt=16813 wait_us=1869 seal_us=5675 fresh=1 pre=6 reexec=0 drop=0 idle=0 local=0 empty=1 full=1 rmiss=0 why=0 sel_us=20747 exe_us=269783 dfr_us=7 psl_us=3464 call_us=306291 rx=0 rxhit=5 hx=6 hxhit=5
+P 7 7 7c37ac4d6e0281e7d12aa3ac27201b47f958342f4cc9cb3189696e0f9d021ac6 t=16012 b=407 s=17 x=355 c=16813 pre=3 cls_us=152 lres_us=864 merge_us=14396 root_us=1869 seal_us=5675 lanes=1001 ft_aa=76 ft_n=76 ft_f=76 ft_t=76 far=0 wait_us=311970 send_us=1183 dr=0 w=1796190427452
+V 2 6
+V 0 7
+F 6 b718ce355f4e9931891ca58eb5cccbdce4f78e80fc79beae8813742f0a9b527b * n=6 fin_us=70084 w=1796190427628
+PD 8 7 0 7 7 0 0 0 31 6 0 20773 55035
+PP 8 8 piped=1 pre_ms=442 nt=17539 wait_us=3612 seal_us=5020 fresh=1 pre=7 reexec=0 drop=0 idle=0 local=0 empty=1 full=0 rmiss=0 why=0 sel_us=21604 exe_us=420069 dfr_us=6 psl_us=7857 call_us=474630 rx=0 rxhit=6 hx=7 hxhit=6
+P 8 8 a43c84858b52c51697778dec79f17986aa3c02cc421e0d8a6d7708574cb4dfd2 t=16813 b=291 s=21 x=224 c=18744 pre=3 cls_us=1 lres_us=4992 merge_us=12829 root_us=3612 seal_us=5020 lanes=1001 ft_aa=76 ft_n=76 ft_f=76 ft_t=76 far=0 wait_us=480642 send_us=1138 dr=0 w=1796190428122
+V 2 7
+V 0 8
+F 7 7c37ac4d6e0281e7d12aa3ac27201b47f958342f4cc9cb3189696e0f9d021ac6 * n=7 fin_us=46781 w=1796190428295
+PD 9 8 0 8 8 0 0 0 35 7 0 23457 68206
+PP 9 9 piped=1 pre_ms=391 nt=19165 wait_us=2693 seal_us=1952 fresh=1 pre=8 reexec=0 drop=0 idle=0 local=0 empty=1 full=1 rmiss=0 why=0 sel_us=17732 exe_us=373262 dfr_us=6 psl_us=2757 call_us=403437 rx=0 rxhit=7 hx=8 hxhit=7
+P 9 9 36b0fe91e3e8637d0b063e6bd60d6cd999134a6a6a6c4e7dd168c4384d587607 t=17539 b=442 s=22 x=350 c=19165 pre=3 cls_us=847 lres_us=1344 merge_us=16055 root_us=2693 seal_us=1952 lanes=1001 ft_aa=76 ft_n=76 ft_f=76 ft_t=76 far=0 wait_us=411837 send_us=1084 dr=0 w=1796190428735
+V 2 8
+V 0 9
+F 8 a43c84858b52c51697778dec79f17986aa3c02cc421e0d8a6d7708574cb4dfd2 * n=8 fin_us=24600 w=1796190428866
+PD 10 9 0 9 9 0 0 0 39 8 0 26264 70095
+PP 10 10 piped=1 pre_ms=428 nt=18976 wait_us=2818 seal_us=2291 fresh=1 pre=9 reexec=0 drop=0 idle=0 local=0 empty=1 full=1 rmiss=0 why=0 sel_us=23200 exe_us=404956 dfr_us=5 psl_us=2939 call_us=441869 rx=0 rxhit=8 hx=9 hxhit=8
+P 10 10 02d801791c5f93cff7b894cb45eabd234603d74b50e12d5f854d126610ac25f2 t=19165 b=391 s=18 x=333 c=20427 pre=3 cls_us=1417 lres_us=1280 merge_us=14303 root_us=2818 seal_us=2291 lanes=1001 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 wait_us=446181 send_us=1342 dr=0 w=1796190429322
+V 2 9
+V 0 10
+F 9 36b0fe91e3e8637d0b063e6bd60d6cd999134a6a6a6c4e7dd168c4384d587607 * n=9 fin_us=33735 w=1796190429460
+PD 11 10 0 10 10 0 0 0 42 9 0 28711 73155
+PP 11 11 piped=1 pre_ms=430 nt=16960 wait_us=2456 seal_us=2573 fresh=1 pre=10 reexec=0 drop=0 idle=0 local=0 empty=1 full=1 rmiss=0 why=0 sel_us=21291 exe_us=408792 dfr_us=1730 psl_us=3495 call_us=447533 rx=0 rxhit=9 hx=10 hxhit=9
+P 11 11 bbe718d6e7a383ea326c1046c25180cb3de9cc44562167ad4fe479a92d013214 t=18976 b=428 s=23 x=358 c=20931 pre=3 cls_us=406 lres_us=928 merge_us=21003 root_us=2456 seal_us=2573 lanes=1001 ft_aa=76 ft_n=76 ft_f=76 ft_t=76 far=0 wait_us=453689 send_us=1373 dr=0 w=1796190429921
+V 2 10
+V 0 11
+F 10 02d801791c5f93cff7b894cb45eabd234603d74b50e12d5f854d126610ac25f2 * n=10 fin_us=30420 w=1796190430053
+PD 12 11 0 11 11 0 0 0 46 10 0 31370 76811
+PP 12 12 piped=1 pre_ms=435 nt=15728 wait_us=2668 seal_us=2177 fresh=1 pre=11 reexec=0 drop=0 idle=0 local=0 empty=1 full=1 rmiss=0 why=0 sel_us=17099 exe_us=417283 dfr_us=7 psl_us=2059 call_us=449208 rx=0 rxhit=10 hx=11 hxhit=10
+P 12 12 788bb8fa859dcc12e5ef540f6ca5283cecb298109d781d5615db54fafa93f3ee t=16960 b=430 s=21 x=363 c=20701 pre=3 cls_us=223 lres_us=1376 merge_us=18796 root_us=2668 seal_us=2177 lanes=1001 ft_aa=76 ft_n=76 ft_f=76 ft_t=76 far=0 wait_us=453927 send_us=1061 dr=0 w=1796190430513
+V 2 11
+V 0 12
+F 11 bbe718d6e7a383ea326c1046c25180cb3de9cc44562167ad4fe479a92d013214 * n=11 fin_us=40473 w=1796190430726
+PD 13 12 0 12 12 0 0 0 50 11 0 33678 79178
+PP 13 13 piped=1 pre_ms=438 nt=16960 wait_us=2317 seal_us=2146 fresh=1 pre=12 reexec=0 drop=0 idle=0 local=0 empty=1 full=1 rmiss=0 why=0 sel_us=32389 exe_us=405928 dfr_us=4 psl_us=2046 call_us=451475 rx=0 rxhit=11 hx=12 hxhit=11
+P 13 13 ee3f8a2acd29172a18f7045b1dcd6259cc9f0f82228aed7ee1f32aabc528e368 t=15728 b=435 s=18 x=375 c=20069 pre=3 cls_us=170 lres_us=1296 merge_us=14216 root_us=2317 seal_us=2146 lanes=1001 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 wait_us=454578 send_us=884 dr=0 w=1796190431193
+V 2 12
+V 0 13
+F 12 788bb8fa859dcc12e5ef540f6ca5283cecb298109d781d5615db54fafa93f3ee * n=12 fin_us=32308 w=1796190431338
+PD 14 13 0 13 13 0 0 0 54 12 0 36519 81939
+PP 14 14 piped=1 pre_ms=402 nt=20111 wait_us=2853 seal_us=2077 fresh=1 pre=13 reexec=0 drop=0 idle=0 local=0 empty=1 full=1 rmiss=0 why=0 sel_us=18027 exe_us=384156 dfr_us=6 psl_us=3375 call_us=419607 rx=0 rxhit=12 hx=13 hxhit=12
+P 14 14 d4765f28c1b347d014b91ce00d1b542d86ce8dffc8f528ba2971c2ee6be92ac7 t=16960 b=438 s=32 x=350 c=20111 pre=3 cls_us=246 lres_us=1104 merge_us=27847 root_us=2853 seal_us=2077 lanes=1001 ft_aa=76 ft_n=76 ft_f=76 ft_t=76 far=0 wait_us=425653 send_us=908 dr=0 w=1796190431783
+V 2 13
+V 0 14
+F 13 ee3f8a2acd29172a18f7045b1dcd6259cc9f0f82228aed7ee1f32aabc528e368 * n=13 fin_us=28754 w=1796190431919
+PD 15 14 0 14 14 0 0 0 58 13 0 38584 84435
+PP 15 15 piped=1 pre_ms=426 nt=19520 wait_us=2074 seal_us=2069 fresh=1 pre=14 reexec=0 drop=0 idle=0 local=0 empty=1 full=1 rmiss=0 why=0 sel_us=13830 exe_us=411980 dfr_us=8 psl_us=3189 call_us=439121 rx=0 rxhit=13 hx=14 hxhit=13
+P 15 15 749f1cbb945a660a13cd09b041faf9a3dadc98112a7228bcce869eb2c60ae93e t=20111 b=402 s=18 x=330 c=21215 pre=3 cls_us=314 lres_us=880 merge_us=15886 root_us=2074 seal_us=2069 lanes=1001 ft_aa=76 ft_n=76 ft_f=76 ft_t=76 far=0 wait_us=442832 send_us=694 dr=0 w=1796190432371
+V 2 14
+V 0 15
+F 14 d4765f28c1b347d014b91ce00d1b542d86ce8dffc8f528ba2971c2ee6be92ac7 * n=14 fin_us=29514 w=1796190432472
+PD 16 15 0 15 15 0 0 0 61 14 0 41314 88874
+PP 16 16 piped=1 pre_ms=417 nt=21706 wait_us=2739 seal_us=2240 fresh=1 pre=15 reexec=0 drop=0 idle=0 local=0 empty=1 full=1 rmiss=0 why=0 sel_us=13687 exe_us=403590 dfr_us=5 psl_us=4404 call_us=433738 rx=0 rxhit=14 hx=15 hxhit=14
+P 16 16 3e76d202d86099a3e0756743d2b4aeb7366daae7bc1655547ccb0a191938a188 t=19520 b=426 s=14 x=368 c=21706 pre=3 cls_us=646 lres_us=1984 merge_us=10250 root_us=2739 seal_us=2240 lanes=1001 ft_aa=76 ft_n=76 ft_f=76 ft_t=76 far=0 wait_us=439857 send_us=1195 dr=0 w=1796190432916
+V 2 15
+V 0 16
+F 15 749f1cbb945a660a13cd09b041faf9a3dadc98112a7228bcce869eb2c60ae93e * n=15 fin_us=33450 w=1796190432986
+PD 17 16 0 16 16 0 0 0 65 15 0 44626 91633
+PP 17 17 piped=1 pre_ms=439 nt=21632 wait_us=3322 seal_us=4057 fresh=1 pre=16 reexec=0 drop=0 idle=0 local=0 empty=1 full=1 rmiss=0 why=0 sel_us=28903 exe_us=409871 dfr_us=8 psl_us=5904 call_us=460592 rx=0 rxhit=15 hx=16 hxhit=15
+P 17 17 5f77f4858256840890f6ae76176be8acd3167640c11515b177b96f4b0be9245d t=21706 b=417 s=13 x=353 c=22720 pre=3 cls_us=47 lres_us=1216 merge_us=11430 root_us=3322 seal_us=4057 lanes=1001 ft_aa=76 ft_n=76 ft_f=76 ft_t=76 far=0 wait_us=468961 send_us=3371 dr=0 w=1796190433459
+V 2 16
+V 0 17
+F 16 3e76d202d86099a3e0756743d2b4aeb7366daae7bc1655547ccb0a191938a188 * n=16 fin_us=26521 w=1796190433520
+PD 18 17 0 17 17 0 0 0 69 16 0 47679 94036
+PP 18 18 piped=1 pre_ms=440 nt=23270 wait_us=3061 seal_us=4140 fresh=1 pre=17 reexec=0 drop=0 idle=0 local=0 empty=1 full=1 rmiss=0 why=0 sel_us=14148 exe_us=425943 dfr_us=8 psl_us=6580 call_us=464318 rx=0 rxhit=16 hx=17 hxhit=16
+P 18 18 c7922cd727e24fac0d407316b79d31fb9d0105dc85943e485397554de000030d t=21632 b=439 s=29 x=356 c=23270 pre=3 cls_us=1 lres_us=1760 merge_us=26139 root_us=3061 seal_us=4140 lanes=1001 ft_aa=76 ft_n=76 ft_f=76 ft_t=76 far=0 wait_us=485897 send_us=874 dr=0 w=1796190434009
+V 2 17
+V 0 18
+F 17 5f77f4858256840890f6ae76176be8acd3167640c11515b177b96f4b0be9245d * n=17 fin_us=28702 w=1796190434074
+PD 19 18 0 18 18 0 0 0 72 17 0 52814 96378
+PP 19 19 piped=1 pre_ms=65 nt=2370 wait_us=5144 seal_us=3733 fresh=1 pre=18 reexec=0 drop=0 idle=0 local=0 empty=1 full=0 rmiss=0 why=0 sel_us=5279 exe_us=60006 dfr_us=6 psl_us=305 call_us=85031 rx=0 rxhit=17 hx=18 hxhit=17
+P 19 19 c5c29123e36fa90fedfdfac9ed928ccba0c7e65669a250397698ad1bd8563e1c t=23270 b=440 s=14 x=362 c=24125 pre=3 cls_us=1 lres_us=1520 merge_us=11774 root_us=5144 seal_us=3733 lanes=1001 ft_aa=76 ft_n=76 ft_f=76 ft_t=76 far=0 wait_us=95980 send_us=2008 dr=0 w=1796190434179
+V 2 18
+V 0 19
+F 18 c7922cd727e24fac0d407316b79d31fb9d0105dc85943e485397554de000030d * n=18 fin_us=49820 w=1796190434277
+V 2 19
+PD 20 19 0 19 19 0 0 0 75 18 0 55722 104355
+PP 20 20 piped=1 pre_ms=11 nt=0 wait_us=2918 seal_us=280 fresh=1 pre=18 reexec=0 drop=0 idle=0 local=0 empty=1 full=0 rmiss=0 why=6 sel_us=2037 exe_us=8940 dfr_us=0 psl_us=0 call_us=21265 rx=0 rxhit=18 hx=19 hxhit=18
+P 20 20 e125f23a05a1d3fa8a69b9ff3f0cf06fbd9395ebba06f46a6543ef043a86ed54 t=2370 b=65 s=5 x=53 c=22380 pre=3 cls_us=1 lres_us=1072 merge_us=3464 root_us=2918 seal_us=280 lanes=1001 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 pace_ms=7 wait_us=27624 send_us=142 dr=0 w=1796190434314
+V 0 20
+F 19 c5c29123e36fa90fedfdfac9ed928ccba0c7e65669a250397698ad1bd8563e1c * n=19 fin_us=55800 w=1796190434397
+V 2 20
+F 20 e125f23a05a1d3fa8a69b9ff3f0cf06fbd9395ebba06f46a6543ef043a86ed54 * n=20 fin_us=9146 w=1796190434433
+PP 21 21 piped=0 pre_ms=11 nt=0 wait_us=2918 seal_us=280 fresh=1 pre=18 reexec=0 drop=0 idle=0 local=0 empty=2 full=0 rmiss=0 why=6 sel_us=4 exe_us=363 dfr_us=0 psl_us=0 call_us=3692 rx=0 rxhit=20 hx=19 hxhit=19
+P 21 21 b4234d7f2d3a263de62e4e4ecac80f87ae5b98c8287b6e6eb920ceb7bedadf00 b=4 s=0 x=4 c=22380 pre=0 cls_us=0 lres_us=0 merge_us=0 root_us=3092 seal_us=71 lanes=0 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 pace_ms=34 wait_us=7190 send_us=32 dr=0 w=1796190434441
+V 0 21
+V 2 21
+F 21 b4234d7f2d3a263de62e4e4ecac80f87ae5b98c8287b6e6eb920ceb7bedadf00 * n=21 fin_us=12633 w=1796190434524
+PP 22 22 piped=0 pre_ms=11 nt=0 wait_us=2918 seal_us=280 fresh=1 pre=18 reexec=0 drop=0 idle=0 local=0 empty=3 full=0 rmiss=0 why=6 sel_us=12 exe_us=34 dfr_us=0 psl_us=0 call_us=5749 rx=0 rxhit=21 hx=19 hxhit=20
+P 22 22 8979445aca71928556de755b6c9b4d8f6172b30baee2e9e0df1f3dd3919f76de b=6 s=0 x=6 c=22380 pre=0 cls_us=0 lres_us=0 merge_us=0 root_us=5513 seal_us=92 lanes=0 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 pace_ms=394 wait_us=10502 send_us=8 dr=0 w=1796190434883
+V 0 22
+V 2 22
+F 22 8979445aca71928556de755b6c9b4d8f6172b30baee2e9e0df1f3dd3919f76de * n=22 fin_us=6690 w=1796190434952
+PP 23 23 piped=0 pre_ms=11 nt=0 wait_us=2918 seal_us=280 fresh=1 pre=18 reexec=0 drop=0 idle=0 local=0 empty=4 full=0 rmiss=0 why=6 sel_us=12 exe_us=29 dfr_us=0 psl_us=0 call_us=2167 rx=0 rxhit=22 hx=19 hxhit=21
+P 23 23 8bd25400bcb48badadaa4418fbf03874d52bb388cf8b5d158c185bd9e8222b64 b=2 s=0 x=1 c=22380 pre=0 cls_us=0 lres_us=0 merge_us=0 root_us=1753 seal_us=279 lanes=0 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 pace_ms=402 wait_us=4476 send_us=9 dr=0 w=1796190435323
+V 0 23
+V 2 23
+F 23 8bd25400bcb48badadaa4418fbf03874d52bb388cf8b5d158c185bd9e8222b64 * n=23 fin_us=3335 w=1796190435386
+PP 24 24 piped=0 pre_ms=11 nt=0 wait_us=2918 seal_us=280 fresh=1 pre=18 reexec=0 drop=0 idle=0 local=0 empty=5 full=0 rmiss=0 why=6 sel_us=10 exe_us=25 dfr_us=0 psl_us=0 call_us=5748 rx=0 rxhit=23 hx=19 hxhit=22
+P 24 24 092fe60fba28ddcd2b25d62fd4a88e40b8be1193827a5fa55cc8425efc2433dd b=6 s=0 x=6 c=22380 pre=0 cls_us=0 lres_us=0 merge_us=0 root_us=5564 seal_us=71 lanes=0 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 pace_ms=394 wait_us=6521 send_us=7 dr=0 w=1796190435758
+V 0 24
+V 2 24
+F 24 092fe60fba28ddcd2b25d62fd4a88e40b8be1193827a5fa55cc8425efc2433dd * n=24 fin_us=9173 w=1796190435834
+PP 25 25 piped=0 pre_ms=11 nt=0 wait_us=2918 seal_us=280 fresh=1 pre=18 reexec=0 drop=0 idle=0 local=0 empty=6 full=0 rmiss=0 why=6 sel_us=12 exe_us=26 dfr_us=0 psl_us=0 call_us=3827 rx=0 rxhit=24 hx=19 hxhit=23
+P 25 25 5598a7bd8d0c12cca766358990d1d6b1ea61d94530a5756d6e9a94706ba43ff7 b=3 s=0 x=3 c=22380 pre=0 cls_us=0 lres_us=0 merge_us=0 root_us=3405 seal_us=292 lanes=0 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 pace_ms=382 wait_us=5955 send_us=9 dr=0 w=1796190436185
+V 0 25
+V 2 25
+F 25 5598a7bd8d0c12cca766358990d1d6b1ea61d94530a5756d6e9a94706ba43ff7 * n=25 fin_us=1899 w=1796190436261
+PP 26 26 piped=0 pre_ms=11 nt=0 wait_us=2918 seal_us=280 fresh=1 pre=18 reexec=0 drop=0 idle=0 local=0 empty=7 full=0 rmiss=0 why=6 sel_us=12 exe_us=26 dfr_us=0 psl_us=0 call_us=1598 rx=0 rxhit=25 hx=19 hxhit=24
+P 26 26 fa2e007b8e3cad033b2dc9b4a7f5739784d38fe902f68b0f719f2446968a2f93 b=1 s=0 x=1 c=22380 pre=0 cls_us=0 lres_us=0 merge_us=0 root_us=918 seal_us=66 lanes=0 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 pace_ms=395 wait_us=9385 send_us=9 dr=0 w=1796190436635
+V 0 26
+V 2 26
+F 26 fa2e007b8e3cad033b2dc9b4a7f5739784d38fe902f68b0f719f2446968a2f93 * n=26 fin_us=2213 w=1796190436711
+PP 27 27 piped=0 pre_ms=11 nt=0 wait_us=2918 seal_us=280 fresh=1 pre=18 reexec=0 drop=0 idle=0 local=0 empty=8 full=0 rmiss=0 why=6 sel_us=11 exe_us=48 dfr_us=0 psl_us=0 call_us=1623 rx=0 rxhit=26 hx=19 hxhit=25
+P 27 27 ebcf6eb38b437196b2a58765cc2f2583d1e44924a50ef4b8642568fd142c6bf5 b=1 s=0 x=1 c=22380 pre=0 cls_us=0 lres_us=0 merge_us=0 root_us=1287 seal_us=92 lanes=0 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 pace_ms=400 wait_us=3990 send_us=7 dr=0 w=1796190437079
+V 0 27
+V 2 27
+F 27 ebcf6eb38b437196b2a58765cc2f2583d1e44924a50ef4b8642568fd142c6bf5 * n=27 fin_us=4435 w=1796190437155
+PP 28 28 piped=0 pre_ms=11 nt=0 wait_us=2918 seal_us=280 fresh=1 pre=18 reexec=0 drop=0 idle=0 local=0 empty=9 full=0 rmiss=0 why=6 sel_us=11 exe_us=111 dfr_us=0 psl_us=0 call_us=616 rx=0 rxhit=27 hx=19 hxhit=26
+P 28 28 086d5dc20829e224869c341ace314c9eccd30249e30551315c3c5bc8b03ae0ef b=0 s=0 x=0 c=22380 pre=0 cls_us=0 lres_us=0 merge_us=0 root_us=142 seal_us=117 lanes=0 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 pace_ms=409 wait_us=5944 send_us=6 dr=0 w=1796190437528
+V 0 28
+V 2 28
+F 28 086d5dc20829e224869c341ace314c9eccd30249e30551315c3c5bc8b03ae0ef * n=28 fin_us=5954 w=1796190437587
+PP 29 29 piped=0 pre_ms=11 nt=0 wait_us=2918 seal_us=280 fresh=1 pre=18 reexec=0 drop=0 idle=0 local=0 empty=10 full=0 rmiss=0 why=6 sel_us=11 exe_us=28 dfr_us=0 psl_us=0 call_us=278 rx=0 rxhit=28 hx=19 hxhit=27
+P 29 29 248c224fbc921e4ae03b6a6357e8ec96c24c4d972881d45df68dc12c40129c53 b=1 s=0 x=1 c=22380 pre=0 cls_us=0 lres_us=0 merge_us=0 root_us=53 seal_us=70 lanes=0 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 pace_ms=398 wait_us=2231 send_us=7 dr=0 w=1796190437956
+V 0 29
+V 2 29
+F 29 248c224fbc921e4ae03b6a6357e8ec96c24c4d972881d45df68dc12c40129c53 * n=29 fin_us=7377 w=1796190438023
+PP 30 30 piped=0 pre_ms=11 nt=0 wait_us=2918 seal_us=280 fresh=1 pre=18 reexec=0 drop=0 idle=0 local=0 empty=11 full=0 rmiss=0 why=6 sel_us=11 exe_us=27 dfr_us=0 psl_us=0 call_us=1586 rx=0 rxhit=29 hx=19 hxhit=28
+P 30 30 20a058c4f6f07704ae3ce60958145a80337d22250ab53598ed15d87b7553b903 b=1 s=0 x=1 c=22380 pre=0 cls_us=0 lres_us=0 merge_us=0 root_us=1366 seal_us=94 lanes=0 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 pace_ms=397 wait_us=2918 send_us=37 dr=0 w=1796190438391
+V 0 30
+V 2 30
+F 30 20a058c4f6f07704ae3ce60958145a80337d22250ab53598ed15d87b7553b903 * n=30 fin_us=11408 w=1796190438456
+PP 31 31 piped=0 pre_ms=11 nt=0 wait_us=2918 seal_us=280 fresh=1 pre=18 reexec=0 drop=0 idle=0 local=0 empty=12 full=0 rmiss=0 why=6 sel_us=18 exe_us=76 dfr_us=0 psl_us=0 call_us=555 rx=0 rxhit=30 hx=19 hxhit=29
+P 31 31 491fc124b59301bc0ad2114ba6174293fdf215acc05cdd04678556caed0f0f1b b=1 s=0 x=1 c=22380 pre=0 cls_us=0 lres_us=0 merge_us=0 root_us=60 seal_us=105 lanes=0 ft_aa=0 ft_n=0 ft_f=0 ft_t=0 far=0 pace_ms=383 wait_us=26956 send_us=8 dr=0 w=1796190438829
+V 0 31
+V 2 31
+F 31 491fc124b59301bc0ad2114ba6174293fdf215acc05cdd04678556caed0f0f1b * n=31 fin_us=16385 w=1796190438934

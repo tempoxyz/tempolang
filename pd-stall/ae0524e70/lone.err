@@ -1,0 +1,47 @@
+sx_validator: participant 0 of 1 epochs 302400
+resolver: block store 0/0 cut 0 ms 4
+pool: slots=131072 pending=50000 queued=50000 pending_mib=64 queued_mib=64
+layout: cpus=5 cores=5 l3=1 quota=4 mem=30834M leader=- adm=- seal=- pool=0-4 front=4 adms=1* r3=2* r3d3=2 v2root=4 v2imp=4* par=0 vsw=2 rcw=2 pipe=2* bsw=1 nsend=0 d3tab=8192M
+sx_validator: dealt in epoch 0 acks 1/1 log bytes 293/1 at height 0
+sx_validator: tracking peer 1
+sx_validator: tracking peer 2
+sx_validator: tracking peer 3
+sx_validator: tracking peer 4
+sx_validator: tracking peer 5
+sx_validator: tracking peer 6
+node: mpool busy/rep/ops 0/0/0 blk 0 ready put/drop 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
+node: mpool busy/rep/ops 0/0/0 blk 0 ready put/drop 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
+node: mpool busy/rep/ops 0/0/0 blk 0 ready put/drop 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
+sx_validator: voting from view 1
+node: mpool busy/rep/ops 0/0/0 blk 0 ready put/drop 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
+node: pool hd_out 0x7fe7697ec000 268435456
+node: pool rj_buf 0x7fe75f7eb000 167772160
+node: pool pl_tmp 0x7fe752527000 167772160
+node: pool pl_raw 0x7fe732527000 536870912
+node: pool rjc_mem 0x7fd719586000 268435456
+node: pool rjc_meta 0x7fd712f85000 67108864
+node: pool rw_buf 0x7fd70ef85000 67108864
+node: pool rw_asm 0x7fd70af85000 67108864
+node: pool imp_kept_logs 0x7fd6e9573000 67108864
+node: pool rs_mem 0x7fb6d2a05000 68719476736
+node: pool pr_fx 0x7f9c24b06000 125829120
+node: pool spv_sb 0x7f9bacb05000 268435456
+node: pool rcw_base 0x7f9ba7704000 88084480
+node: pool ev_fh 0x7fb4bd100000 8589934592
+node: tip 1 verify ok/invalid/pending 0/0/0 propose ok/fail/wait 1/0/0 final ok/pending/fail 1/0/0 blocks committed 1 backfill 0 code 0 slots full/evicted 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0 spv blk/drop take/add gin/drop st/bad/stale pump_ms mp_busy_ms/rep_ms 1/0 0/0 0/0 1/0/0 1 0/0 drain/ms 0/0 seeds out/in/recovered/bad 2/0/2/0 mempool live/in/seen/strike/bad/old/full/refused 0/0/0/0/0/0/0/0 built txs/blocks/retry/empty/skip/early/cut/fee/expired/fallback/max_ms/basefee 0/0/0/0/0/0/0/0/0/0/2/0 preclassified/senders from mempool/selection full/cap/slow 0/0/0/0/0 workers posted/taken/full/waits 0/0/0/0 bal_cached 0 ctx_hdr_only 0 spec built/used 0/0 spec forks/waits/lost 0/0/0 spec other leader 0 held blocks/marked/skipped/read 1/0/0/0 mempool compacted 0
+node: mpool busy/rep/ops 0/0/1 blk 1 ready put/drop 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
+node: mpool busy/rep/ops 58/58/3 blk 3 ready put/drop 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
+node: mpool busy/rep/ops 100/100/4 blk 4 ready put/drop 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
+node: mpool busy/rep/ops 205/205/6 blk 6 ready put/drop 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
+node: mpool busy/rep/ops 287/286/8 blk 8 ready put/drop 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
+node: mpool busy/rep/ops 356/356/10 blk 10 ready put/drop 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
+node: mpool busy/rep/ops 395/395/11 blk 11 ready put/drop 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
+sx_validator: conn 0 view 13 fin 11/11 sent n/z/f 13/0/12 votes in 0 bls ok/bad/batched 0/0/0 certs ok/bad 0/0 blocks 0 verify ok/no 0/0 seeds 13 certs made n/z/f/fwd/bad 13/0/12/0/0 ch3/ch4/oth 0/0/0 fetch req/resp/err/tmo/bad/got/late/wantv 0/0/0/0/0/0/0/0 serve in/ok/err 0/0/0 sxres req/resp/err/tmo/bad/got/unres/fed/want 0/0/0/0/0/0/0/0/0 ch2 in/ok/err 0/0/0 hist in/ok b/f/n 0:0 0:0 0:0 store 12/28806395 notar want/got 0/0 backfill req/got/bad/err/skip 0/0/0/0/0 store hits 0 store syncs 11/112150 epoch 0/11/1 busy_max_ms 654 dkg ch5/deal/ack/logs/ourack 0/0/0/1/1 b3 sent/ahead_kb/max_kb/out_us/max_us 0/0/0/0/0 loop ms poll ch0-7/handle ch0-7/wait/intake/idle/rest/all 0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/0/4502/4/889/5769/11168
+node: mpool busy/rep/ops 443/443/13 blk 13 ready put/drop 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
+node: mpool busy/rep/ops 502/502/15 blk 15 ready put/drop 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
+node: mpool busy/rep/ops 565/565/17 blk 17 ready put/drop 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
+node: tip 18 verify ok/invalid/pending 0/0/0 propose ok/fail/wait 19/0/0 final ok/pending/fail 18/0/0 blocks committed 18 backfill 0 code 0 slots full/evicted 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0 spv blk/drop take/add gin/drop st/bad/stale pump_ms mp_busy_ms/rep_ms 18/0 0/0 0/0 18/0/0 2 565/565 drain/ms 0/0 seeds out/in/recovered/bad 19/0/19/0 mempool live/in/seen/strike/bad/old/full/refused 25640/300988/275348/0/0/0/0/0 built txs/blocks/retry/empty/skip/early/cut/fee/expired/fallback/max_ms/basefee 298618/18/0/0/0/0/16287/0/1748/0/2/0 preclassified/senders from mempool/selection full/cap/slow 283994/0/0/17/0 workers posted/taken/full/waits 300988/300988/0/13 bal_cached 295735 ctx_hdr_only 0 spec built/used 0/0 spec forks/waits/lost 0/0/0 spec other leader 0 held blocks/marked/skipped/read 1/0/0/1748 mempool compacted 0
+node: mpool busy/rep/ops 640/640/22 blk 22 ready put/drop 0/0 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
+node: mpool busy/rep/ops 1239/640/23 blk 23 ready put/drop 0/0 intake q/hi/in/dup/drop/adm/self/late/new/bout/bin/slow/max_us/rpc_max_us/known/reoffer/claim/full/low/other 0/0/0/0/0/0/0/0/0/0/0/2/598547/598545/0/0/0/0/0/0 rpcw 4/0/0/732 gskip 0 hold n/ms/req/req_ms/shed/drop 1/8408/0/0/0/0 hold2 back/ms/wait/ring/bw/lag 0/0/0/0/0/2 dup put/post/adm/ref/job 0/0/0/0/0 us new/ref/put 0/0/0 rjob take/wait/miss 0/0/0 cpu self/fw 1478/29 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
+node: mpool busy/rep/ops 2772/640/25 blk 25 ready put/drop 0/0 intake q/hi/in/dup/drop/adm/self/late/new/bout/bin/slow/max_us/rpc_max_us/known/reoffer/claim/full/low/other 0/0/0/0/0/0/0/0/0/0/0/3/1533368/1533367/0/0/0/0/0/0 rpcw 4/0/0/2268 gskip 0 hold n/ms/req/req_ms/shed/drop 1/8408/0/0/0/0 hold2 back/ms/wait/ring/bw/lag 0/0/0/0/0/4 dup put/post/adm/ref/job 0/0/0/0/0 us new/ref/put 0/0/0 rjob take/wait/miss 0/0/0 cpu self/fw 1882/31 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
+node: mpool busy/rep/ops 2772/640/31 blk 31 ready put/drop 0/0 intake q/hi/in/dup/drop/adm/self/late/new/bout/bin/slow/max_us/rpc_max_us/known/reoffer/claim/full/low/other 0/0/0/0/0/0/0/0/0/0/0/3/1443/1443/0/0/0/0/0/0 rpcw 4/0/0/2283 gskip 0 hold n/ms/req/req_ms/shed/drop 1/8408/0/0/0/0 hold2 back/ms/wait/ring/bw/lag 0/0/0/0/0/0 dup put/post/adm/ref/job 0/0/0/0/0 us new/ref/put 0/0/0 rjob take/wait/miss 0/0/0 cpu self/fw 1935/35 rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/she0/0/0/0/0/0/0/0/0/0
