@@ -979,7 +979,7 @@ const J_NAMES = 256;
 @capacity(J_NODE_CAP, fatal) var j_count: u64;
 @range(140737488355328) var j_stk: u64;     // pending child ids (address)
 @range(140737488355328) var j_kids: u64;    // containers' child id arrays (address)
-@range(140737488355328) var j_hexc: u64;    // j_hex_bytes cache: (buffer, length) per node id
+@span(J_NODE_CAP * 16) @range(140737488355328) var j_hexc: u64;    // j_hex_bytes cache: (buffer, length) per node id
 var j_kpos: u64;                            // bytes of j_kids used (j_pop_to keeps it at most J_STK_BYTES)
 @capacity(J_STACK_CAP, fatal) var j_sp: u64;
 var j_kaddr: [u64; J_NAMES];
@@ -1517,7 +1517,7 @@ fn j_hex_digits(n: u64) -> u64 {
 }
 
 // The "0x.." string node as a WORD at w (at most 64 digits, any count).
-@trusted("raw stores of a 32-byte word cell from at most 64 hex digits") fn j_hex_word(n: u64, w: u64) -> u64 {
+@span(w, 32) fn j_hex_word(n: u64, w: u64) -> u64 {
     let d = j_hex_digits(n);
     if d > 64 {
         j_fail(JE_LONG, j_start(n));
@@ -1526,11 +1526,13 @@ fn j_hex_digits(n: u64) -> u64 {
     store64(w + 8, 0);
     store64(w + 16, 0);
     store64(w + 24, 0);
-    let p = j_in + j_start(n) + 2;
+    let p = j_sptr(n, 2, d);
     let k = 0;
     while k < d fuel 64 {
         // digit k from the right: limb k / 16, nibble k % 16.
-        let v = js_hexval(load8(p + d - 1 - k));
+        let idx = wsub(wsub(d, 1), k);
+        if idx >= d { rt_fatal(2); return 0; }
+        let v = js_hexval(span_ld8(p, d, idx));
         let a = w + (k / 16) * 8;
         store64(a, load64(a) | (v << ((k % 16) * 4)));
         k = k + 1;
@@ -1563,8 +1565,9 @@ fn j_hex_u64(n: u64) -> u64 {
 // The "0x.." node's bytes in an arena buffer of j_hex_len(n) bytes, decoded
 // once and cached in j_hexc (only this function fills an entry; j_new
 // clears it), its length checked on every cached return.
-@trusted("decodes into an arena buffer of j_hex_len bytes; the cache j_hexc (J_NODE_CAP * 16 bytes, private) holds (buffer, length) per node id < J_NODE_CAP, filled only here, and a cached buffer is returned only when its length equals j_hex_len(n); raw loads of the node's digits") fn j_hex_bytes(n: u64) -> u64 {
+fn j_hex_bytes(n: u64) -> u64 {
     let d = j_hex_digits(n);
+    if d > JS_CAP { rt_fatal(2); return 0; }
     let m = (d + 1) / 2;
     if j_hexc == 0 || n >= J_NODE_CAP { rt_fatal(2); return 0; }
     let e = j_hexc + n * 16;
@@ -1573,17 +1576,20 @@ fn j_hex_u64(n: u64) -> u64 {
         if load64(e + 8) != m { rt_fatal(99); return 0; }
         return c;
     }
-    let buf = arena_alloc(m + 8);
-    let s = j_in + j_start(n) + 2;
+    let cap = m + 8;
+    let buf = arena_alloc(cap);
+    let s = j_sptr(n, 2, d);
     let i = 0;
     let o = 0;
-    if d % 2 == 1 {
-        store8(buf, js_hexval(load8(s)));
+    if d % 2 == 1 && d > 0 {
+        span_st8(buf, cap, 0, js_hexval(span_ld8(s, d, 0)) & 15);
         i = 1;
         o = 1;
     }
     while i < d fuel J_STEPS {
-        store8(buf + o, js_hexval(load8(s + i)) * 16 + js_hexval(load8(s + i + 1)));
+        let i1 = i + 1;
+        if i1 >= d || o >= cap { rt_fatal(2); return 0; }
+        span_st8(buf, cap, o, (js_hexval(span_ld8(s, d, i)) & 15) * 16 + (js_hexval(span_ld8(s, d, i1)) & 15));
         i = i + 2;
         o = o + 1;
     }
