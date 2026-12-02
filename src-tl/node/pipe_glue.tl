@@ -129,6 +129,10 @@ var ppg_k24: [u8; 8] = "rmiss";
 }
 
 @budget(stage=glue, us_tx=0.3, ratchet=0.5, field=P.wait_us-PP.call_us, per=P.t)
+// TL_PIPE_VERIFY is xe's (xe/xe_glue.tl): this glue verifies as before
+@span(parent, 32, digest, 32) fn vgl_verify_want(parent: u64, digest: u64) -> u64 { return 0; }
+@span(parent, 32, digest, 32) fn vgl_verify_root(parent: u64, digest: u64, r: u64) -> u64 { return r; }
+
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     pp_init();
     // the blocks our journal may have voted for, held again after a restart

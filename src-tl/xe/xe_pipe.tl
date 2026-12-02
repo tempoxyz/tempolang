@@ -1130,9 +1130,46 @@ fn xpp_pooled(r: u64) -> u64 {
 
 // Seal: 1 with the digest at out, the block kept as a verified candidate
 // on parent; else 0 (vt_propose_code).
+// ---- TL_PIPE_VERIFY: the verified parent's root before this block's seal ----
+// xe/xe_glue.tl's vgl_verify_root arms it around the build it runs on a
+// peer's block whose state root it left posted (docs/engine/pipe_verify.md):
+// between this block's execution (r3 rooted the parent meanwhile) and its
+// seal, the parent's root is taken (xpv_st_attach: xe/xe_pv_mem.tl or
+// xe_pv_d3.tl) and compared with the parent's header. Unequal, the seal is
+// refused, so no block is ever sealed on a parent whose root did not
+// compare. A build that stops before its seal leaves it armed: the glue
+// takes the root then (xpv_take).
+var xpv_armed: u64;
+unitless xpv_armed "a 0/1 flag: the parent's root is to be taken before the next seal, not a root";
+var xpv_num: u64;                  // the parent's number
+var xpv_ok: u64;                   // 1: the last take compared equal
+var xpv_rt: [u8; 32];              // the parent's root from the store
+var xpv_wait: u64;                 // the last take's wait (us)
+
+// The parent's root taken and compared with its header's (node/import.tl
+// imp_v_hroot): 1 when equal.
+fn xpv_take() -> u64 {
+    xpv_armed = 0;
+    xpv_ok = 0;
+    let t0 = imp_now_us();
+    let e = xpv_st_attach(xpv_num, bufaddr(xpv_rt));
+    xpv_wait = wsub(imp_now_us(), t0);
+    if e == 0 && mem_eq(bufaddr(xpv_rt), bufaddr(imp_v_hroot), 32) == 1 {
+        xpv_ok = 1;
+    }
+    return xpv_ok;
+}
+
 @budget(stage=xe_seal, us_tx=1.5, ratchet=20, field=P.seal_us, per=P.t)
 @run @after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn xe_seal_block(b: XeExecuted, parent: u64, ts_ms: Millis, view: View, out: u64) -> XeSealed {
     let t0 = imp_now_us();
+    if xpv_armed == 1 && xpv_take() == 0 {
+        // the parent's root did not compare: this block is never sealed
+        vt_rewind();
+        vt_propose_code = PrNoBlock.Invalid;
+        xpp_l_seal = wsub(imp_now_us(), t0);
+        return 0;
+    }
     mem_copy(bufaddr(xpp_sr), imp_root_m(), 32);
     mem_copy(bufaddr(xpp_rr), imp_b_rroot_m(), 32);
     mem_copy(bufaddr(xpp_bl), imp_bloom_m(), 256);

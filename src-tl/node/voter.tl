@@ -242,6 +242,28 @@ var vt_nv_t: u64;
 // next vt_at executes it again (vt_n_dsfail: never on a healthy node,
 // tests/node/tlnet/verify_net.sh checks it).
 var vt_ds_want: u64;
+// TL_PIPE_VERIFY=1 (docs/engine/pipe_verify.md; xe/xe_glue.tl
+// xpv_verify_want): 1 for one node_verify, whose last block's state root
+// vt_at leaves to the glue (node/import.tl imp_v_post). That block is
+// left open on the vt_ds path and not marked verified: the glue posts its
+// root, seals it, builds the next view's block on it and only then
+// compares the root and gives the verdict.
+var vt_vr_want: u64;
+unitless vt_vr_want "a 0/1 switch: leave the verified block's state root to the glue, not a root";
+// The block whose verdict waits on that compare (the pending verdict):
+// while vt_pv_on is 1, vt_node_verify answers 2 for digest vt_pv_d, never
+// 1 (its overlay is kept, so the executed-already shortcut would take it
+// as verified), and node/propose.tl pr_at_parent takes it as the parent of
+// the build the glue runs on it, and only that build.
+var vt_pv_on: u64;
+unitless vt_pv_on "a 0/1 flag: a verdict is pending on vt_pv_d, not a count";
+var vt_pv_d: [u8; 32];
+@span(d32, 32) fn vt_pv_is(d32: u64) -> u64 {
+    if vt_pv_on == 1 && mem_eq(d32, bufaddr(vt_pv_d), 32) == 1 {
+        return 1;
+    }
+    return 0;
+}
 // Open: block vt_ds_d executed on the state, not sealed yet (one at a time;
 // vt_settle seals it).
 machine VtDs {
@@ -2298,7 +2320,14 @@ fn vt_settle(site: VtSite) -> u64 {
             cx = 1;
         }
         let t0 = imp_now_us();
+        // TL_PIPE_VERIFY: the last block's state root left to the glue, on
+        // the vt_ds path only (the block stays open below)
+        if ov == 1 && mark == 1 && vt_ds_want == 1 && vt_vr_want == 1 && i + 1 == n && vt_ds == VtDs.None {
+            imp_v_post = 1;
+        }
+        imp_v_posted = 0;
         let e = vt_apply(c, cx);
+        imp_v_post = 0;
         let t1 = imp_now_us();
         if t1 < t0 {
             px_exit(70);       // imp_now_us went back
@@ -2311,7 +2340,9 @@ fn vt_settle(site: VtSite) -> u64 {
             let v = vt_verdict(e);
             if v == 0 {
                 vt_mark_bad(c);
-            } else if v == 1 {
+            } else if v == 1 && imp_v_posted == 0 {
+                // (a block whose root was left to the glue stays held: no
+                // verdict before its root compares)
                 vt_mark_ok(c);
             }
         }
@@ -2409,6 +2440,12 @@ var vt_pd: [u8; 32];             // vt_prune: an overlay digest
         vt_n_invalid = wadd(vt_n_invalid, 1);
         return 0;
     }
+    // its state root still being compared (TL_PIPE_VERIFY: the glue builds
+    // on it): pending, never verified by its kept overlay
+    if vt_pv_is(digest) == 1 {
+        vt_n_pending = wadd(vt_n_pending, 1);
+        return 2;
+    }
     // executed already (verified, kept as an overlay, or our own build):
     // only the consensus context is left to check
     if vt_st[s] == VtSt.Valid || ovl_has(digest) == 1 {
@@ -2452,7 +2489,9 @@ var vt_pd: [u8; 32];             // vt_prune: an overlay digest
     vt_last_code = e;
     let r = vt_verdict(e);
     if r == 1 {
-        vt_n_valid = wadd(vt_n_valid, 1);
+        if imp_v_posted == 0 {
+            vt_n_valid = wadd(vt_n_valid, 1);   // (else the glue counts its verdict)
+        }
     } else if r == 0 {
         vt_n_invalid = wadd(vt_n_invalid, 1);
     } else {

@@ -140,6 +140,9 @@ if [ "${STATE_FILES:-}" = xe ]; then
   # journal of the open block, no record handles) in place of xe_nst.tl's
   if [ "${XE_COLD:-}" = disk3 ]; then
     XE_FILES=$(echo " $XE_FILES " | sed "s| $S/xe/xe_nst.tl | $S/xe/xe_nst_d3.tl |")
+    # and TL_PIPE_VERIFY's store side is disk3's deferred root
+    # (node/state_disk3_pipe.tl), not the in-memory one's
+    XE_FILES=$(echo " $XE_FILES " | sed "s| $S/xe/xe_pv_mem.tl | $S/xe/xe_pv_d3.tl |")
     STATE_FILES=disk3
     # the seam (node/state_disk3_xe.tl, docs/engine/state_iface.md section 7.1)
     # linked by default (D3_XE=0 links the stub); inert until phase 2 attaches

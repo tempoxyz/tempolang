@@ -201,6 +201,287 @@ var xgg_khx: [u8; 8] = "hxhit";
     return ppc_voted(k);
 }
 
+// ---- TL_PIPE_VERIFY: the next view's block built under the verify ----
+// docs/engine/pipe_verify.md. Off by default (TL_PIPE_VERIFY=1 turns it on,
+// read once; TL_PIPE_VERIFY=2, for tests, also when the next view's leader
+// is not known yet and whatever the cadence: a block held for a view this
+// validator turns out not to lead is dropped at the next verification or
+// proposal, never proposed for another view or parent).
+// node/val_glue.tl's node_verify asks vgl_verify_want before it
+// verifies a peer's block n of view v: 1 when this validator is the known
+// leader of view v + 1 (the early seed elected it), xe proposes on more
+// than one validator (xpp_multi_on), the block is not executed yet, no
+// epoch boundary or dealer log is near and the cadence allows a build on
+// it. node/voter.tl vt_at then leaves n's state root to vgl_verify_root
+// (node/import.tl imp_v_post: every other check made, the block left open
+// and not marked verified), which
+//   1. posts r3's close of n (xpv_st_defer, no wait) and seals n's overlay
+//      under its digest (vt_settle), n's verdict pending (vt_pv_on: the
+//      voter answers 2 for it, and node/propose.tl pr_at_parent takes it as
+//      this build's parent only);
+//   2. builds view v + 1's block on n (xg_propose), whose seal first takes
+//      n's root and compares it with n's header (xe_pipe.tl xpv_take): an
+//      unequal root refuses the seal, so nothing is ever sealed on it;
+//   3. gives the verdict: equal, n is verified and the block is held for
+//      view v + 1 (vgl_vt_node_propose returns it when the voter asks for
+//      that view on n, after n's notarization); unequal, n is invalid
+//      (code 27, its overlay dropped, the x3 cache unkept, the XV line).
+// A deferral the store refuses roots n at once, as vt_apply would. Each
+// call prints
+//   PV <view> <number> go=<1: built under the root, 0: rooted at once>
+//     ok=<the verdict> nt=<the held block's transactions, 0 none>
+//     pre_ms=<its build> wait_us=<n's root's wait at its seal>
+//     v_us=<this call> go_n= now_n= built= used= bad= drop= (totals: used
+//     the held blocks proposed, drop those dropped for another parent or
+//     view)
+var xpv_k: [u8; 16] = "TL_PIPE_VERIFY=";
+var xpv_on: u64;                   // 0 unread, 1 off, 2 on, 3 also unled and off the cadence (tests)
+var xpv_hold: u64;                 // 1: a block built in a verification waits for its view
+var xpv_hd: [u8; 32];              // its digest
+var xpv_hpar: [u8; 32];            // its parent, the verified block
+var xpv_hview: View;               // its view
+var xpv_lead: [u8; 32];            // the verified block's proposer key, kept across the build
+var xpv_n_go: u64;
+var xpv_n_now: u64;
+var xpv_n_built: u64;
+var xpv_n_used: u64;
+var xpv_n_bad: u64;
+var xpv_n_drop: u64;
+var xpv_l_nt: u64;
+var xpv_l_pre: u64;
+var xpv_m1: [u8; 8] = "go";
+var xpv_m2: [u8; 8] = "ok";
+var xpv_m3: [u8; 8] = "nt";
+var xpv_m4: [u8; 8] = "pre_ms";
+var xpv_m5: [u8; 8] = "wait_us";
+var xpv_m6: [u8; 8] = "v_us";
+var xpv_m7: [u8; 8] = "go_n";
+var xpv_m8: [u8; 8] = "now_n";
+var xpv_m9: [u8; 8] = "built";
+var xpv_m10: [u8; 8] = "used";
+var xpv_m11: [u8; 8] = "bad";
+var xpv_m12: [u8; 8] = "drop";
+var xpv_m13: [u8; 8] = "pv";
+
+fn xpv_init() -> u64 {
+    if xpv_on == 0 {
+        xpv_on = 1;
+        let k = imp_env(bufaddr(xpv_k), 15, 0);
+        if k == 1 {
+            xpv_on = 2;
+        } else if k >= 2 {
+            xpv_on = 3;
+        }
+    }
+    return xpv_on;
+}
+
+// 1 when view v's leader is known and is this validator; with
+// TL_PIPE_VERIFY=2 (xpv_on 3) also when it is not known yet.
+@total fn xpv_me_leads(v: u64) -> u64 {
+    let l = sx_leader(v);
+    if xpv_on == 3 && (l == SX_NOLEADER || l >= SX_NMAX) {
+        return 1;
+    }
+    if l == SX_NOLEADER || l >= SX_NMAX || l != sx_me[sx_inst] {
+        return 0;
+    }
+    return 1;
+}
+
+@span(parent, 32, digest, 32) fn vgl_verify_want(parent: u64, digest: u64) -> u64 {
+    if xpv_init() < 2 {
+        return 0;
+    }
+    let nv = vd_n;
+    if nv <= 1 || vt_self_check != 0 {
+        return 0;
+    }
+    xpp_nv = nv;
+    if xpp_multi_on() == 0 || vg_inrun == VgInRun.Off || pr_ready == 0 {
+        return 0;
+    }
+    let s = vt_find(digest);
+    if s >= VT_N || vt_st[s] != VtSt.Have || ovl_has(digest) == 1 {
+        return 0;
+    }
+    let v = sx_hook_view;
+    if v >= U64_ALL - 1 || xpv_me_leads(v + 1) == 0 {
+        return 0;
+    }
+    if ep_len != 0 {
+        let ph = vg_height(digest);
+        if ph >= U64_ALL - 2 {
+            return 0;
+        }
+        if ph + 2 >= ep_last(sx_hook_epoch) || vg_can_log(sx_hook_epoch, ph + 1) == 1 {
+            return 0;
+        }
+    }
+    if xpv_on == 2 && vg_pace_wait(digest, sk_now_ms()) > 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// Block digest's verdict, its state root left posted by its import (r:
+// the voter's verdict without it, 1). 1 when its root is its header's.
+@span(parent, 32, digest, 32) fn vgl_verify_root(parent: u64, digest: u64, r: u64) -> u64 {
+    let t0 = imp_now_us();
+    let s = vt_find(digest);
+    if r != 1 || s >= VT_N || vt_ds != VtDs.Open || mem_eq(bufaddr(vt_ds_d), digest, 32) == 0 {
+        // its root unchecked and the block no longer open: never a vote
+        if s < VT_N {
+            vt_mark_bad(s);
+        }
+        xpv_n_bad = wadd(xpv_n_bad, 1);
+        return 0;
+    }
+    let num = vt_num[s];
+    let view = sx_hook_view;
+    let now = sk_now_ms();
+    let ok = 0;
+    let go = 1;
+    xpv_l_nt = 0;
+    xpv_l_pre = 0;
+    xpv_wait = 0;
+    if xpv_st_defer(num) != 0 {
+        go = 0;
+    }
+    if go == 0 {
+        // the root now, the block still open (vt_settle seals it after the vote)
+        xpv_n_now = wadd(xpv_n_now, 1);
+        if state_root(bufaddr(xpv_rt)) == IfRes.Ok && mem_eq(bufaddr(xpv_rt), bufaddr(imp_v_hroot), 32) == 1 {
+            ok = 1;
+        } else {
+            if vt_ds == VtDs.Open {
+                vt_ds = VtDs.None;     // never sealed: the block is not verified
+            }
+            vt_rewind();
+        }
+    } else {
+        xpv_n_go = wadd(xpv_n_go, 1);
+        vt_settle(VtSite.Verify);     // its receipts kept, its overlay sealed under its digest, the state rewound
+        if ovl_has(digest) != 1 {
+            xpv_st_drop(num);
+        } else {
+            if xpv_hold == 1 {
+                // a block an earlier verification held: its chance went with its view
+                xpv_hold = 0;
+                xpv_n_drop = wadd(xpv_n_drop, 1);
+            }
+            mem_copy(bufaddr(vt_pv_d), digest, 32);
+            vt_pv_on = 1;
+            // the next view's build context, as node_propose sets it
+            let co = vt_ctx_on;
+            let ce = vt_ctx_epoch;
+            let cv = vt_ctx_view;
+            let cp = vt_ctx_pview;
+            mem_copy(bufaddr(xpv_lead), bufaddr(vt_ctx_leader), 32);
+            vt_ctx_on = 0;
+            vt_extra_n = 0;
+            vt_ctx_epoch = sx_hook_epoch;
+            vt_ctx_pview = view;
+            sx_participant_pk(vd_me, vgc_v32(VT_N + 1));
+            vt_build_ms = vg_build_ms;
+            vt_sel_ms = vg_sel_ms;
+            mp_poll(now);
+            spv_drain();
+            pr_cls_skip = 0;
+            let nv = vd_n;
+            if nv > 1 {
+                xgg_nospec_multi(nv);
+            }
+            xgg_full_init();
+            xpv_num = num;
+            xpv_ok = 0;
+            xpv_armed = 1;             // n's root taken and compared before the seal (xe_pipe.tl xpv_take)
+            let tb = imp_now_ms();
+            let rb = xg_propose(digest, wadd(view, 1), now, bufaddr(xpv_hd));
+            xpv_l_pre = wsub(imp_now_ms(), tb);
+            if xpv_armed == 1 {
+                // the build stopped before its seal: n's root now
+                xpv_take();
+            }
+            ok = xpv_ok;
+            vt_pv_on = 0;
+            vt_ctx_on = co;
+            vt_ctx_epoch = ce;
+            vt_ctx_view = cv;
+            vt_ctx_pview = cp;
+            mem_copy(bufaddr(vt_ctx_leader), bufaddr(xpv_lead), 32);
+            if ok == 1 && rb == 1 {
+                xpv_hold = 1;
+                mem_copy(bufaddr(xpv_hpar), digest, 32);
+                xpv_hview = wadd(view, 1);
+                xpv_l_nt = xpp_l_n;
+                xpv_n_built = wadd(xpv_n_built, 1);
+            }
+            if ok == 0 {
+                ovl_drop(digest);
+            }
+        }
+    }
+    if ok == 1 {
+        vt_mark_ok(s);
+        vt_n_valid = wadd(vt_n_valid, 1);
+    } else {
+        vt_mark_bad(s);
+        vt_code[s] = ImpErr.StateRoot;
+        vt_last_code = ImpErr.StateRoot;
+        vt_n_invalid = wadd(vt_n_invalid, 1);
+        xpv_n_bad = wadd(xpv_n_bad, 1);
+        x3v_late_refuse(ImpErr.StateRoot);
+    }
+    put('P');
+    put('V');
+    put(' ');
+    put_num(view);
+    put(' ');
+    put_num(num);
+    vg_kv(bufaddr(xpv_m1), 8, go);
+    vg_kv(bufaddr(xpv_m2), 8, ok);
+    vg_kv(bufaddr(xpv_m3), 8, xpv_l_nt);
+    vg_kv(bufaddr(xpv_m4), 8, xpv_l_pre);
+    vg_kv(bufaddr(xpv_m5), 8, xpv_wait);
+    vg_kv(bufaddr(xpv_m6), 8, wsub(imp_now_us(), t0));
+    vg_kv(bufaddr(xpv_m7), 8, xpv_n_go);
+    vg_kv(bufaddr(xpv_m8), 8, xpv_n_now);
+    vg_kv(bufaddr(xpv_m9), 8, xpv_n_built);
+    vg_kv(bufaddr(xpv_m10), 8, xpv_n_used);
+    vg_kv(bufaddr(xpv_m11), 8, xpv_n_bad);
+    vg_kv(bufaddr(xpv_m12), 8, xpv_n_drop);
+    put(10);
+    return ok;
+}
+
+// The block a verification built for parent at view, its digest at out:
+// 1, else 0 (none held, or held for another parent or view: dropped, its
+// refs back at the next finalization poll as any block that never
+// finalizes).
+@span(parent, 32, out, 32) fn xpv_take_held(parent: u64, view: View, out: u64) -> u64 {
+    if xpv_hold == 0 {
+        return 0;
+    }
+    xpv_hold = 0;
+    let s = vt_find(bufaddr(xpv_hd));
+    let pok = 0;
+    let ps = vt_find(parent);
+    if ps < VT_N && vt_st[ps] == VtSt.Valid {
+        pok = 1;
+    }
+    if vt_have_tip == 1 && mem_eq(parent, bufaddr(vt_tip), 32) == 1 {
+        pok = 1;
+    }
+    if view != xpv_hview || mem_eq(parent, bufaddr(xpv_hpar), 32) == 0 || pok == 0 || s >= VT_N || vt_st[s] != VtSt.Valid {
+        xpv_n_drop = wadd(xpv_n_drop, 1);
+        return 0;
+    }
+    mem_copy(out, bufaddr(xpv_hd), 32);
+    xpv_n_used = wadd(xpv_n_used, 1);
+    return 1;
+}
+
 @budget(stage=xe_glue, us_tx=0.3, ratchet=5.0, field=P.wait_us-P.b*1000, per=P.t)
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     // the blocks our journal may have voted for, held again after a restart
@@ -222,7 +503,15 @@ var xgg_khx: [u8; 8] = "hxhit";
         xgg_nospec(nv);
     }
     xgg_full_init();
-    let r = xg_propose(parent, view, ts_ms, out);
+    // TL_PIPE_VERIFY: the block the parent's verification built for this view
+    let held = 0;
+    if nv > 1 {
+        held = xpv_take_held(parent, view, out);
+    }
+    let r = 1;
+    if held == 0 {
+        r = xg_propose(parent, view, ts_ms, out);
+    }
     xgg_full_after(r);
     if r != 1 {
         if xpp_xfail == 1 {
@@ -286,6 +575,9 @@ var xgg_khx: [u8; 8] = "hxhit";
     vg_kv(bufaddr(vg_k_rx), 8, vt_n_rx);
     vg_kv(bufaddr(vg_k_rxhit), 8, vt_n_rxhit);
     vg_kv(bufaddr(xgg_khx), 8, mp_n_hxhit);
+    if xpv_on >= 2 {
+        vg_kv(bufaddr(xpv_m13), 8, held);
+    }
     xe_summary();                   // the kernel's counters (src-tl/xe/xe_nb.tl; nothing with TL_XE off)
     x3_summary();                   // TL_XE=3's (src-tl/xe/xe_x3.tl)
     x3v_summary();                  // xe's verify's (src-tl/xe/xe_x3v.tl)
