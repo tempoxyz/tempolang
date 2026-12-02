@@ -55,7 +55,13 @@ const NP_OUTCAP = 16777216;
 const E_STATIC_CALL = 0xbeaba5b7;     // StaticCallNotAllowed()
 const E_DELEGATE_CALL = 0x0d89438e;   // DelegateCallNotAllowed()
 
-var np_inited: u64;
+// np_init's one-time setup: Cold until np_init ran, Ready after.
+machine NpInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var np_inited: NpInit;
 var np_w_buf: [u8; 2048];
 var np_b: u64;            // 4096 scratch bytes (np_pb: 0..2047, np_tb: 2048..)
 var np_b_buf: [u8; 4096];
@@ -147,10 +153,10 @@ var np_cb: [u8; 448];     // NP_C_N words of 32 bytes
 }
 
 @once @total fn np_init() -> u64 {
-    if np_inited == 1 {
+    if np_inited == NpInit.Ready {
         return 0;
     }
-    np_inited = 1;
+    np_inited = NpInit.Ready;
     hd_init();
     np_b = bufaddr(np_b_buf);
     np_out = np_outb_at();
@@ -456,13 +462,19 @@ var np_nc_tok: u64;      // 20 bytes (of np_cw's 32)
 var np_nc_kc: u64;       // 20 bytes: the keychain address
 var np_nc_s1: u64;       // 32 bytes
 var np_nc_s2: u64;       // 32 bytes
-var np_nc_inited: u64;
+// np_noncred_init's one-time setup: Cold until np_noncred_init ran, Ready after.
+machine NpNcInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var np_nc_inited: NpNcInit;
 
 @once @total fn np_noncred_init() -> u64 {
-    if np_nc_inited == 1 {
+    if np_nc_inited == NpNcInit.Ready {
         return 0;
     }
-    np_nc_inited = 1;
+    np_nc_inited = NpNcInit.Ready;
     np_nc_tok = np_cw(NP_C_NCTOK);
     np_nc_kc = np_cw(NP_C_NCKC);
     np_nc_s1 = np_cw(NP_C_NCS1);

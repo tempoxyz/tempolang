@@ -27,7 +27,13 @@ const FE_E_DIV_ZERO = 0x23d359a3;
 const FE_E_SWAP_CALC = 0x337e5a83;
 const FE_E_INSUFF_RES = 0x945e9268;
 
-var fe_inited: u64;
+// fe_init's one-time setup: Cold until fe_init ran, Ready after.
+machine FeInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var fe_inited: FeInit;
 var fe_b: [u8; 1024];    // scratch bytes (words 0..28: fe_bw)
 var fe_tm: [u8; 32];     // Mint's topic
 var fe_td: [u8; 32];     // FeesDistributed's
@@ -39,10 +45,10 @@ var fe_dbb: [u8; 128];   // an event's data
 var fe_pb: [u8; 64];     // fe_pool_id's preimage
 
 @once @total fn fe_init() -> u64 {
-    if fe_inited == 1 {
+    if fe_inited == FeInit.Ready {
         return 0;
     }
-    fe_inited = 1;
+    fe_inited = FeInit.Ready;
     np_put32(bufaddr(fe_tm), 0xf114ca9eb82947af, 0x39f957fa726280fd, 0x3d5d81c3d7635a4a, 0xeb5c302962856eba);
     np_put32(bufaddr(fe_td), 0xfe29ed2b7edbf126, 0xf3c1660fa23703a1, 0xc600aff44409f07b, 0x3c848bbb03631f95);
     np_put32(bufaddr(fe_tb), 0xa1306df62797fd30, 0x333308e15e2db0ae, 0xd324580be7f22c12, 0x4614a44310ec7fcc);

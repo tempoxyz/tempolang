@@ -76,7 +76,13 @@ const ZC_RPCAP = 8388608;
 const ZC_LZN = 25165888;                // 3 ZC_RPCAP + 64
 const ZC_EVN = 8192;                    // event data / hashing buffer
 
-var zc_inited: u64;
+// zc_init's one-time setup: Cold until zc_init ran, Ready after.
+machine ZcInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var zc_inited: ZcInit;
 var zc_w_buf: [u8; 768];                // scratch words zc_wd(k), k < 24
 var zc_portalb: [u8; 32];               // the portal's address (20)
 var zc_verb: [u8; 32];                  // 0x5a56.. (20)
@@ -115,10 +121,10 @@ const ZC_T_TOKEN = 4;
 const ZC_T_CREATED = 5;
 
 @once fn zc_init() -> u64 {
-    if zc_inited == 1 {
+    if zc_inited == ZcInit.Ready {
         return 0;
     }
-    zc_inited = 1;
+    zc_inited = ZcInit.Ready;
     let v = bufaddr(zc_verb);
     store8(v, 0x5a);
     store8(v + 1, 0x56);

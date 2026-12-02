@@ -33,7 +33,13 @@ const HD_KAB_BYTES = 32 * 40;    // hd_kab: 40 words
 const HD_KAW_BYTES = 32 * 4;     // hd_kaw: 4 words
 const HD_SB_BYTES = 32 * 12;     // hd_sb: 12 words
 
-var hd_inited: u64;
+// hd_init's one-time setup: Cold until hd_init ran, Ready after.
+machine HdInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var hd_inited: HdInit;
 @range(140737488355328) var hd_w: u64;          // scratch words hd_w + 32k, k < 24
 var hd_b: u64;          // 512 scratch bytes
 var hd_out: u64;        // receipt log list
@@ -83,10 +89,10 @@ var hd_fr_k: u64;       // their slots, 32 bytes each
 var hd_uk: u64;         // 96 scratch bytes of hd_usd
 
 @once fn hd_init() -> u64 {
-    if hd_inited == 1 {
+    if hd_inited == HdInit.Ready {
         return 0;
     }
-    hd_inited = 1;
+    hd_inited = HdInit.Ready;
     hd_w = nd_alloc(HD_W_BYTES);
     hd_b = nd_alloc(512);
     hd_mc = nd_mmap(HD_MC_BYTES);
@@ -1955,7 +1961,13 @@ var hd_buf: u64;         // signing payload || sender (mmap'd)
 const HD_BUFN = 16777280;  // hd_buf's bytes: 16 MiB + 64
 var hd_ctw: u64;         // call target words (HD_MAXC)
 var hd_ccr: u64;         // call is CREATE flags (HD_MAXC bytes)
-var hd_aa_inited: u64;
+// hd_aa_init's one-time setup: Cold until hd_aa_init ran, Ready after.
+machine HdAaInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var hd_aa_inited: HdAaInit;
 var hd_x: u64;           // hd_aa scratch words (apart from hd_w, which the helpers use)
 var hd_nkc: u64;         // keychain-signed 0x76 txs (access-key checks not modelled)
 var hd_ca_outer: u64;    // 20 bytes: the outer configurable signature's account, or 0
@@ -1972,10 +1984,10 @@ var hd_aa_outn: u64;
 }
 
 @once fn hd_aa_init() -> u64 {
-    if hd_aa_inited == 1 {
+    if hd_aa_inited == HdAaInit.Ready {
         return 0;
     }
-    hd_aa_inited = 1;
+    hd_aa_inited = HdAaInit.Ready;
     hd_x = nd_alloc(HD_W_BYTES);
     hd_a_kc = nd_alloc(32);
     let kc = hd_akc();

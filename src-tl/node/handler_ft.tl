@@ -1313,7 +1313,7 @@ fn hd_ftt_sld(e: u64) -> u64 {
 // done.
 @grant(rawstate) @effect(txstate) @span(d, 68) @pre(t < SX_MAXA && si < SX_MAXA) @ghost(j) fn hd_ftt_call(ft: FtTx, t: u64, si: u64, d: u64, gas: Gas, env: u64, now: u64, j: TxOpen) -> u64 {
     // ---- the context, from what is at hand
-    if tr_on != 0 || ev_pc_static != 0 || ev_pc_delegate != 0 || np_inited != 1 {
+    if tr_on != 0 || ev_pc_static != 0 || ev_pc_delegate != 0 || np_inited != NpInit.Ready {
         return HD_FTT_NO;
     }
     let tw = acct_addr(t);

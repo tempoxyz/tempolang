@@ -49,7 +49,13 @@ const CA_T_ELIG = 2;
 // UpgradeEligibility
 const CA_ELIG_ROOT = 2;
 
-var ca_inited: u64;
+// ca_init's one-time setup: Cold until ca_init ran, Ready after.
+machine CaInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var ca_inited: CaInit;
 var ca_a: u64;           // 0xaacc00..: bufaddr(ca_ab)
 var ca_ab: [u8; 32];
 var ca_b: u64;           // preimage buffer: bufaddr(ca_bb)
@@ -75,10 +81,10 @@ var ca_nob: [u8; 3072];  // the call's owner array (CA_OWB)
 var ca_cth: [u8; 128];   // updateConfig's current config head
 
 @total @once fn ca_init() -> u64 {
-    if ca_inited == 1 {
+    if ca_inited == CaInit.Ready {
         return 0;
     }
-    ca_inited = 1;
+    ca_inited = CaInit.Ready;
     np_init();
     np_put20(bufaddr(ca_ab), 0xaacc0000);
     ca_a = bufaddr(ca_ab);

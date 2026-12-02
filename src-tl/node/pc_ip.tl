@@ -23,7 +23,13 @@
 
 const IP_FAIL = 0xffffffffffffffff;
 
-var ip_inited: u64;
+// ip_init's one-time setup: Cold until ip_init ran, Ready after.
+machine IpInit {
+    Cold, Ready;
+    Cold -> Ready;
+    Ready -> Ready;
+}
+var ip_inited: IpInit;
 var ip_o: [u8; 32];  // parsed address: 4 octets (V4) or 16 (V6); 16..19 an IPv4 tail
 var ip_port: u64;
 var ip_scope: u64;
@@ -42,10 +48,10 @@ machine IpTail {
 var ip_g4: IpTail;      // ip_groups: 1 when an IPv4 tail ended them
 
 @total @once fn ip_init() -> u64 {
-    if ip_inited == 1 {
+    if ip_inited == IpInit.Ready {
         return 0;
     }
-    ip_inited = 1;
+    ip_inited = IpInit.Ready;
     return 0;
 }
 
