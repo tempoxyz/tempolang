@@ -85,10 +85,9 @@ const RPC_E_DCAP = 16777216;
 
 // A guard that holds for every block the node keeps did not hold (node/
 // rpc.tl's rpc_internal): the call answers -32603 "Internal error".
-var rpc_ierr: u64;
 var rm_internal: [u8; 16] = "Internal error";
 fn rpc_internal() -> u64 {
-    rpc_ierr = 1;
+    rj_internal();
     rpc_fail(1, 32603, rm_internal, 16);
     return 0;
 }

@@ -1167,10 +1167,9 @@ var rm_toobig_d: [u8; 40] = "Exceeded max limit of 167772160";
 // -32603 "Internal error" instead of an answer, and the process goes on.
 // The callers return at once; rpc_one sees rpc_ierr after the method and
 // answers the error whatever the method returned.
-var rpc_ierr: u64;
 var rm_internal: [u8; 16] = "Internal error";
 @total fn rpc_internal() -> u64 {
-    rpc_ierr = 1;
+    rj_internal();
     rpc_fail(1, 32603, rm_internal, 16);
     return 0;
 }
@@ -1321,10 +1320,9 @@ var rpc_root: u64;          // pool slot of the decoded block being written
 }
 
 // "to" of tx slot t into out20: 1 when it has one, 0 for a create.
-@halts("unreviewed") fn rpc_tx_to(t: u64, out20: u64) -> u64 {
+@total fn rpc_tx_to(t: u64, out20: u64) -> u64 {
     if t >= POOL {
-        rt_fatal(99);                   // never: t is a pool index (rpc_tx_slot)
-        return 0;
+        return rpc_internal(); // never: t is a pool index (rpc_tx_slot)
     }
     let ty = TxType(po[t]);
     let s = pv[t];
@@ -1335,8 +1333,7 @@ var rpc_root: u64;          // pool slot of the decoded block being written
     if ty == TxType.Eip7702 {
         let ta = fld(s, 5);
         if ta >= POOL {
-            rt_fatal(99);               // never: fld gives a pool index
-            return 0;
+            return rpc_internal(); // never: fld gives a pool index
         }
         mem_copy(out20, po[ta], 20);
         return 1;
@@ -1344,16 +1341,14 @@ var rpc_root: u64;          // pool slot of the decoded block being written
     if ty == TxType.Tempo {
         let calls = fld(s, 4);
         if calls >= POOL {
-            rt_fatal(99);
-            return 0;
+            return rpc_internal();
         }
         if pl[calls] == 0 {
             return 0;
         }
         f = fld(pv[calls], 0);
         if f >= POOL {
-            rt_fatal(99);
-            return 0;
+            return rpc_internal();
         }
         if pp[f] == 0 {
             return 0;
@@ -1363,8 +1358,7 @@ var rpc_root: u64;          // pool slot of the decoded block being written
     }
     let tf = fld(s, f);
     if tf >= POOL {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     if pp[tf] == 0 {
         return 0;
@@ -1399,7 +1393,7 @@ var rpc_root: u64;          // pool slot of the decoded block being written
 }
 
 // One log (RLP [address, [topics], data] at p..lim) as JSON.
-@halts("unreviewed") fn rpc_log_json(p: u64, lim: u64, k: u64, li: u64) -> u64 {
+@total fn rpc_log_json(p: u64, lim: u64, k: u64, li: u64) -> u64 {
     rlp_list(p, lim);
     let le = rd_end;
     rlp_fixed(rd_off, le, 20);
@@ -1423,8 +1417,7 @@ var rpc_root: u64;          // pool slot of the decoded block being written
     rlp_str(te, le);
     let dn = rd_len;
     if dn > 268435456 {
-        rt_fatal(99);                   // never: a log's data is far smaller
-        return 0;
+        return rpc_internal(); // never: a log's data is far smaller
     }
     rj_key(rk_data); rj_hex(rpc_lg_at(rd_off, dn), dn);
     rj_key(rk_blockHash); rj_hex(rpc_hdr() + 32, 32);
@@ -1487,16 +1480,14 @@ var rpc_lg_end: u64;
 }
 
 var rpc_to20b: [u8; 32];
-@halts("unreviewed") fn rpc_receipt_json(k: u64, first_log: u64) -> u64 {
+@total fn rpc_receipt_json(k: u64, first_log: u64) -> u64 {
     if rs_bloom == 0 || rs_tmp == 0 {
-        rt_fatal(99);                   // never: rpc_init maps both
-        return 0;
+        return rpc_internal(); // never: rpc_init maps both
     }
     let e = rpc_txe(k);
     let t = rpc_tx_slot(k);
     if t >= POOL {
-        rt_fatal(99);                   // never: rpc_tx_slot gives a pool index
-        return 0;
+        return rpc_internal(); // never: rpc_tx_slot gives a pool index
     }
     let bf = rpc_basefee();
     let ep = rpc_eff_price(t, bf);
@@ -1523,8 +1514,7 @@ var rpc_to20b: [u8; 32];
     rj_end_arr();
     // the receipt's own bloom
     if rs_bloom == 0 {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     i = 0;
     while i < 256 fuel 256 {
@@ -1538,8 +1528,7 @@ var rpc_to20b: [u8; 32];
     }
     rj_key(rk_logsBloom);
     if rs_bloom == 0 {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     rj_hex(rs_bloom, 256);
     rj_key(rk_transactionHash); rj_hex(e + 32, 32);
@@ -1563,15 +1552,13 @@ var rpc_to20b: [u8; 32];
         enc_str(e, 20);
         let nf = fld(pv[t], rpc_f_nonce(TxType(po[t])));
         if nf >= POOL {
-            rt_fatal(99);               // never: fld gives a pool index
-            return 0;
+            return rpc_internal(); // never: fld gives a pool index
         }
         enc_u64(pv[nf]);
         enc_list_end(ls);
         keccak256(wb, wp, rs_tmp);
         if rs_tmp == 0 {
-            rt_fatal(99);
-            return 0;
+            return rpc_internal();
         }
         rj_hex(mem_sl(rs_tmp, 256, 12, 20), 20);
     } else {
