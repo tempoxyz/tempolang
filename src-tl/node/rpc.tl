@@ -241,7 +241,22 @@ const RS_CG_DIV = 16;
     if ly_mib() != 0 && ly_cg == 1 {
             cg = ly_mem;
         }
-        rs_cap = rs_cap_for(imp_env(bufaddr(rs_k_keep), 14, 0), imp_env(bufaddr(rs_k_tps), 11, 0), cg);
+        if FW_XE == 1 && imp_env(bufaddr(rpc_k_finw), 12, 0) == 1 {
+            // xe's finalize stage evicts a floor ahead of its writes (src-tl/
+            // xe/xe_fin.tl XFS_GDIV: a ring keeps 7/8 of its bytes), so the
+            // promise is sized for 8/7 of the rate, before the memory.max
+            // cap (a capped box's ring is unchanged)
+            let tps = imp_env(bufaddr(rs_k_tps), 11, 0);
+            if tps == 0 {
+                tps = RS_TPS;
+            }
+            if tps < RS_MAX / RS_BPT {
+                tps = (tps * 8 + 6) / 7;
+            }
+            rs_cap = rs_cap_for(imp_env(bufaddr(rs_k_keep), 14, 0), tps, cg);
+        } else {
+            rs_cap = rs_cap_for(imp_env(bufaddr(rs_k_keep), 14, 0), imp_env(bufaddr(rs_k_tps), 11, 0), cg);
+        }
     }
     if rs_cap > RS_MAX {
         rs_cap = RS_MAX;
@@ -261,6 +276,17 @@ const RS_CG_DIV = 16;
     rs_txht = rs_txht_cells(rs_cap);
     rs_tx_tab = nd_mmap(rs_txht * 16);
     if FW_XE == 1 {
+        // with TL_XE_FIN_W=1 the hash tables and the summary ring mapped
+        // again MAP_SHARED in place from files beside the ring's, untouched
+        // yet, for xe's finalize stage (src-tl/xe/xe_fin.tl xfs_shfile: the
+        // filer files the store alone)
+        if imp_env(bufaddr(rpc_k_finw), 12, 0) == 1 {
+            xfs_lcap();
+            xfs_shfile(rs_ht_key, RS_HTB, 0);
+            xfs_shfile(rs_ht_num, RS_HTB, 1);
+            xfs_shfile(rs_tx_tab, rs_txht * 16, 2);
+            xfs_shfile(rsl_mem, rsl_cap, 3);
+        }
         // an xe validator's tx hash table present from the start (node/
         // hex.tl nd_prefault, before any fork): a block's inserts land at
         // random, so their first touches were page faults on the commit
@@ -633,7 +659,10 @@ fn rs_txl_fp(t: u64) -> u64 {
 // tables, its slot, the head) and rs_drop_from drops what a reorg replaced.
 // xe's filer process (TL_XE_FIN_W=1, src-tl/xe/xe_fin.tl) runs rs_prep and
 // rs_fill into its ring's bytes and encodes the lists there (lz_rec_enc,
-// lz_rec_put); rs_put files such a record here, never pending.
+// lz_rec_put); rs_put files such a record here, never pending, or, with
+// xe's finalize stage (xe_fin.tl xfs_*: the store's ring, summary ring and
+// hash tables shared), the filer files it itself (xfs_file) and this
+// process replays where on its own view of the slots (xfs_take).
 @span(p, n, cert, certlen) fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
     if rpc_on == RpcOn.Off {
         return 0;
@@ -994,7 +1023,8 @@ fn rs_drop_from(num: u64) -> u64 {
 
 // A record rs_fill wrote elsewhere, its lists encoded (q, total bytes: xe's
 // filer process, src-tl/xe/xe_fin.tl), stored as rpc_after_block stores
-// one: 1 filed.
+// one: 1 filed. (With xe's finalize stage the filer stores it, xe_fin.tl
+// xfs_file, and nothing calls this.)
 @span(q, total) fn rs_put(q: u64, total: u64) -> u64 {
     if rpc_on == RpcOn.Off || total < RS_HDR || rs_mem == 0 {
         return 0;

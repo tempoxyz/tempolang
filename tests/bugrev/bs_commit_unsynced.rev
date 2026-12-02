@@ -10,7 +10,7 @@
 class=out-of-order-state
 fix="planted: node/val_glue.tl vg_commit"
 file=node/val_fin.tl
-edit='s/    let dr = bs_durable\(\);\n    if sk_bad\(dr\) \{\n        vd_die\(66\);\n    \}\n    vg_fin_state/    vg_fin_state/'
+edit='s/    let dr = bs_durable\(\);\n    if sk_bad\(dr\) \{\n        vd_die\(66\);\n    \}\n(    vg_fus_bs = [^\n]*\n    vt_fus_rpc = 0;\n    t = imp_now_us\(\);\n)    vg_fin_state/$1    vg_fin_state/'
 build=validator
 expect=132
 at='vg_fin_state\(digest, epoch, view, cert, certlen\)'

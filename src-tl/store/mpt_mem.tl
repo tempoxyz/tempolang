@@ -867,7 +867,10 @@ const MM_HB_B = 524288;         // MM_HB_CAP * 8
 }
 
 var mm_fl_ready: u64;
-@once fn mm_flush_begin() -> u64 {
+// The flush's tables (MM_FL_NB, MM_FL_CAP, MM_FL_SCR, ... bytes: mappings
+// whose pages are touched as used), once: at startup (node/state_full.tl
+// st_warm), or at the first flush.
+@once fn mm_fl_map() -> u64 {
     if mm_fl_ready == 0 {
         mm_fl_ready = 1;
         mm_fl_node = mpt_block(MM_FL_NB, 1);
@@ -879,6 +882,11 @@ var mm_fl_ready: u64;
         mm_hb_len = mpt_block(MM_HB_B, 1);
         mm_hb_dst = mpt_block(MM_HB_B, 1);
     }
+    return 0;
+}
+
+fn mm_flush_begin() -> u64 {
+    mm_fl_map();
     mm_hash_batch();
     mm_fl_n = 0;
     mm_fl_over = 0;

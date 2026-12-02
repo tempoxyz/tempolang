@@ -145,7 +145,12 @@ const XSG_P_SEALED = 4;
 const XSG_P_DROPPED = 8;
 
 var xsg_reg: u64;                  // the region (shared), mapped once by xsg_open
-var xsg_opened: u64;               // 1 once xsg_open ran (its @once guard)
+machine XsgOpened {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var xsg_opened: XsgOpened;               // 1 once xsg_open ran (its @once guard)
 var xsg_pid: [u64; 128];           // L: the pid of stage process (k, p), XSG_NS x XSG_NP
 var xsg_spin: u64;                 // polls before a wait sleeps
 
@@ -156,10 +161,10 @@ var xsg_spin: u64;                 // polls before a wait sleeps
 
 // The region, once, before any stage process forks (L).
 @once fn xsg_open() -> u64 {
-    if xsg_opened == 1 {
+    if xsg_opened == XsgOpened.Ready {
         return 0;
     }
-    xsg_opened = 1;
+    xsg_opened = XsgOpened.Ready;
     if xsg_reg == 0 {
         xsg_reg = xo_map(XSG_REGB, XO_POP);
     }
@@ -245,7 +250,7 @@ fn xsg_alive() -> u64 {
         let p = 0;
         while p < np && p < XSG_NP fuel XSG_NP {
             let pid = xsg_pid[XSG_NP * k + p];
-            if pid != 0 && xo_wait4(pid, 1) == pid {
+            if pid != 0 && xo_wait4(pid, 1, RT_CH_STAGER) == pid {
                 exit(XSG_HALT);
             }
             p = p + 1;

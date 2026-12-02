@@ -263,6 +263,7 @@ world state_disk3_hot_os { spawn: d3h_nice, d3h_wait; }
         r = syscall6(61, pid, bufaddr(d3h_wst), nohang, 0, 0, 0);
         t = t + 1;
     }
+    rt_child(RT_CH_D3_HOT, pid, r, load64(bufaddr(d3h_wst)) & 4294967295);
     return r;
 }
 
@@ -1427,6 +1428,12 @@ fn d3h_kpop() -> u64 {
 fn d3h_after_evict(s: SyOpen) -> u64 {
     if d3h_st == 0 && d3h_mem != 0 && d3h_pid == d3_getpid() {
         d3h_kpop();
+        // The read order is load-bearing: the pointer (p0) is read before
+        // the tables' scan (d3h_build), never the reverse. The reader's view
+        // only moves forward, so the scan is never older than p0, and the
+        // next sync's walk from p0 rewrites every index a block applied in
+        // between to its committed value. A scan older than p0 would leave
+        // those indices stale.
         let p = d3h_ptr_store();
         if p >= D3H_CAP {
             return d3h_off(1);

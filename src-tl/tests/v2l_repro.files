@@ -19,4 +19,6 @@ store/ndb_ck_none.tl
 store/v2_nrun.tl
 store/v2_file.tl
 store/v2_wal_file.tl
+store/uring.tl
+store/v2_file_batch.tl
 tests/v2l_repro.tl

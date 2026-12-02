@@ -32,6 +32,7 @@ edit store/v2_merge.tl s/mpt_sl\(v2e_tab, V2E_TB, 64 \+ i \* 16, 16\)/wadd(v2e_t
 edit store/v2_merge.tl s/pf_r64\(s, 16, ([08])\)/load64(wadd(s, $1))/g
 edit store/v2_merge.tl s/pf_w64\(s, 16, ([08]), /store64(wadd(s, $1), /g
 edit store/v2_merge.tl s/pf_w64\(v2e_sp\(([a-z0-9 -]+)\), 16, 0, /store64(v2e_sp($1), /g
+edit store/v2_merge.tl s/pf_r64\(v2e_sp\(([a-z0-9 -]+)\), 16, 0\)/load64(v2e_sp($1))/g
 edit store/v2_merge.tl s/fn v2e_unpin\(p: Pinned\)/fn v2e_unpin(p: u64)/
 edit store/v2_merge.tl s/\@span\(return, 16\) //
 tests/mc.tl

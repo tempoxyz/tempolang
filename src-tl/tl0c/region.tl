@@ -1725,7 +1725,70 @@ fn rg_fitspan_ok(a: u64, b: u64) -> u64 {
         }
         i = i + 1;
     }
+    // An exact y == m - w (safety.tl sf_bc_let: "let w = m - y" or "let y =
+    // m - w", the "-" computed without a borrow) with n == w or n <= w
+    // known: y + n <= y + w == m. w holds one value (rg_stable), so the
+    // fact's w is the one n is compared with.
+    i = 0;
+    while i < sf_nrl fuel SF_REL {
+        let mb = sf_rlb[i];
+        let w = sf_rls[i];
+        if sf_rla[i] == y && mb >= SF_BC_EQ && mb < SF_BC_EQ + SYM_CAP && w < SYM_CAP && sf_rlva[i] == sf_ver[y] {
+            let m = mb - SF_BC_EQ;
+            if sf_rlvb[i] == sf_ver[m] && rg_stable(w) && (n == w || sf_rel(n, w)) {
+                if k == RG_SPAN && v == 0 && (m == rg_sn(r) || sf_rel(m, rg_sn(r))) {
+                    return 1;
+                }
+                let h = sf_vhi[m];
+                if h <= SF_ADDR_TOP && rg_has(k, v, r, h) {
+                    return 1;
+                }
+            }
+        }
+        i = i + 1;
+    }
     return 0;
+}
+
+// A division-tail argument pair "x + K * q" (at a) and "m - K * q" (at b),
+// either with "q * K": the bytes [x + K * q, x + m) are mapped when x is
+// the base of a span of m bytes (its length m, or known at most it) and
+// q == m / K is known (safety.tl sf_dv_let), since K * (m / K) <= m: the
+// tail after q whole K-byte blocks. m and q are locals, so both arguments
+// read one value of each.
+fn rg_dvtail_ok(a: u64, b: u64) -> u64 {
+    if a >= SF_ARGS || b >= SF_ARGS {
+        fail_at(1, 0);
+    }
+    let ta = rg_at[a];
+    let tb = rg_at[b];
+    if ta >= MAX_TOK - 6 || tb >= MAX_TOK - 6 {
+        return 0;
+    }
+    if tok_kind[ta] != TK_IDENT || !sf_isp(ta + 1, P_PLUS) || tok_kind[tb] != TK_IDENT || !sf_isp(tb + 1, P_MINUS) {
+        return 0;
+    }
+    if !(sf_isp(ta + 5, P_COMMA) || sf_isp(ta + 5, P_RP)) || !(sf_isp(tb + 5, P_COMMA) || sf_isp(tb + 5, P_RP)) {
+        return 0;
+    }
+    let q = rg_mul(ta + 2, ta + 5);
+    let ka = rg_mk;
+    let q2 = rg_mul(tb + 2, tb + 5);
+    let kb = rg_mk;
+    let m = tok_val[tb];
+    if q == SF_NONE || q != q2 || ka != kb || m >= SYM_CAP || !rg_local(m) {
+        return 0;
+    }
+    let kq = sf_dv_k(q, m);
+    if kq == 0 || ka != kq {
+        return 0;
+    }
+    rg_name(tok_val[ta]);
+    let k = rg_xk;
+    let v = rg_xv;
+    let r = rg_xr;
+    rg_none();
+    return k == RG_SPAN && v == 0 && (m == rg_sn(r) || sf_rel(m, rg_sn(r)));
 }
 
 // A scaled span argument: the argument at a has k times as many bytes
@@ -1872,7 +1935,7 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
                     ok = rg_subspan_ok(base + pk, base + sc);
                 }
                 if ok == 0 {
-                    ok = rg_fitspan_ok(base + pk, base + sc) || rg_quot_span(base + pk, base + sc, 1);
+                    ok = rg_fitspan_ok(base + pk, base + sc) || rg_quot_span(base + pk, base + sc, 1) || rg_dvtail_ok(base + pk, base + sc);
                 }
             } else if lk == 2 && sc < na {
                 if base >= SF_ARGS || pk >= SF_ARGS || sc >= SF_ARGS {

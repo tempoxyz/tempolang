@@ -403,7 +403,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 }
 
 // The index hash of (addr, slot, kind): never 0 in its high 32 bits.
-@insns(105) @total @span(addr20, 20, slot32, 32) fn xk_hash(addr20: u64, slot32: u64, kind: XsKind) -> u64 {
+@insns(114) @total @span(addr20, 20, slot32, 32) fn xk_hash(addr20: u64, slot32: u64, kind: XsKind) -> u64 {
     let h = xs_mix(kind, load64(addr20));
     h = xs_mix(h, load64(addr20 + 8));
     // bytes 16..19 as one little-endian word: the high half of the word at 12
@@ -412,6 +412,16 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
     h = xs_mix(h, load64(slot32 + 8));
     h = xs_mix(h, load64(slot32 + 16));
     h = xs_mix(h, load64(slot32 + 24));
+    // a full 64-bit finalizer (murmur3's fmix64): xs_mix's multiply carries
+    // a word's bits only upward, so keys that differ only in a word's high
+    // bytes (slots 0, 1, 2 of one account: the big-endian slot's last byte
+    // is the top byte of the word at 24) shared the index's low bits, one
+    // home cell, and filled XS_PMAX's probe after 8 such keys
+    h = h ^ (h >> 33);
+    h = wmul(h, 0xFF51AFD7ED558CCD);
+    h = h ^ (h >> 33);
+    h = wmul(h, 0xC4CEB9FE1A85EC53);
+    h = h ^ (h >> 33);
     if h >> 32 == 0 {
         h = h | 4294967296;
     }
