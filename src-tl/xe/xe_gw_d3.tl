@@ -73,8 +73,13 @@ const XG_CPMAX = 4096;
 const XG_HALT = 78;
 const XG_SITE = 36;               // xs_own's site
 
-var xg_on: u64;
-var xg_tried: u64;
+// the tier on L: not asked yet, off (no key table, or one past XG_KMAX), on
+enum XgLive {
+    Unasked,
+    Off,
+    On,
+}
+var xg_live: XgLive;
 // the tip, the journal and the touched list: L's own, untouched pages
 // cost nothing until a kid reaches them
 var xg_tipa: [u8; 134217728];
@@ -125,14 +130,17 @@ var xg_n: [u64; 8];
 // mapped (once, at the first ask: xe_nst_d3.tl xn_wfront_on, which phase 2's
 // start asks before the store forks).
 fn xg_active() -> u64 {
-    if xg_tried == 0 {
-        xg_tried = 1;
+    if xg_live == XgLive.Unasked {
+        xg_live = XgLive.Off;
         if xs_kcap != 0 && xs_kcap <= XG_KMAX {
             xg_cap = xs_kcap;
-            xg_on = 1;
+            xg_live = XgLive.On;
         }
     }
-    return xg_on;
+    if xg_live == XgLive.On {
+        return 1;
+    }
+    return 0;
 }
 
 // The tip's bytes (the memory budget's line).
@@ -141,7 +149,7 @@ fn xg_active() -> u64 {
 }
 
 @span(return, 128) fn xg_cellp(kid: u64) -> u64 {
-    if xg_on == 0 || kid == 0 || kid >= xg_cap || kid >= XG_KMAX {
+    if xg_live != XgLive.On || kid == 0 || kid >= xg_cap || kid >= XG_KMAX {
         xg_bad(1);
     }
     return mpt_sl(bufaddr(xg_tipa), XG_TIPB, XG_CE * kid, XG_CE);
@@ -345,7 +353,7 @@ fn xg_revert(id: u64) -> u64 {
 
 // An account's fields (bk_state_account's contract: if_nonce, the balance and
 // code hash; absent: nonce 0, balance 0, keccak("")).
-@unspecced("if_nonce is the account nonce xe's tip holds: no term names a tip cell") @span(addr20, 20, bal32, 32, codehash32, 32, kempty, 32) fn xg_account(o: XsOwn, addr20: u64, bal32: u64, codehash32: u64, kempty: u64) -> u64 {
+@unspecced("if_nonce is the account nonce xe's tip holds: no term names a tip cell") @span(addr20, 20, bal32, 32, codehash32, 32, kempty, 32) fn xg_account(o: XsOwn, addr20: u64, bal32: u64, codehash32: CodeHash, kempty: u64) -> u64 {
     let c = xg_filled(o, xg_akid(o, addr20));
     if (load64(c + XG_C_FL) & XG_F_EX) == 0 {
         if_nonce = 0;
@@ -359,7 +367,7 @@ fn xg_revert(id: u64) -> u64 {
     return IfRes.Ok;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn xg_set_account(o: XsOwn, addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn xg_set_account(o: XsOwn, addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     let kid = xg_akid(o, addr20);
     let c = xg_filled(o, kid);
     xg_prewrite(kid, c);
@@ -432,7 +440,7 @@ fn xg_revert(id: u64) -> u64 {
 // x3's hot write of kid (xe_nst_d3.tl xn_wr_p2, after its xg_sload filled the
 // cell, before its xw_put): the tip takes the value.
 @span(v32, 32) fn xg_tip_set(kid: u64, kind: XsKind, v32: u64) -> u64 {
-    if xg_on == 0 {
+    if xg_live != XgLive.On {
         return 0;
     }
     let c = xg_cellp(kid);
@@ -482,7 +490,7 @@ fn xg_begin_block(number: BlockNum) -> u64 {
 // The block's close (xe_nst_d3.tl xn_wf_close, before the kids are sealed
 // and the range ends): the general tier's entries into the open range b.
 fn xg_emit(o: XsOwn, b: XwOpen) -> u64 {
-    if xg_on == 0 || xg_blk == 0 {
+    if xg_live != XgLive.On || xg_blk == 0 {
         return 0;
     }
     let i = 0;
@@ -554,7 +562,7 @@ fn xg_undo1(e: u64) -> u64 {
 // entry's old value, last first: the first entry of a key holds its value
 // before the block.
 fn xg_reject(off: Off, n: Len) -> u64 {
-    if xg_on == 0 {
+    if xg_live != XgLive.On {
         return 0;
     }
     let i = xg_tn;
