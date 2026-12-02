@@ -88,6 +88,8 @@ enum VrGd {
 var vr_gd: VrGd;
 const VR_GD_US = 2000;
 const VR_GD_PRE_US = 15000;
+var vr_k_gdmax: [u8; 16] = "TL_XE_GDMAX=";
+var vr_gd_max: u64;          // wip: records the pre-proposal drain answers at most (0: no cap)
 var vr_n_gdpre: u64;        // general records answered right before a proposal (TL_XE_GDRAIN=1)
 fn vr_gd_on() -> u64 {
     if vr_gd == VrGd.Unread {
@@ -95,6 +97,7 @@ fn vr_gd_on() -> u64 {
         if imp_env(bufaddr(vr_k_gd), 13, 0) != 0 {
             vr_gd = VrGd.On;
         }
+        vr_gd_max = imp_env(bufaddr(vr_k_gdmax), 12, 0);
     }
     if vr_gd == VrGd.On {
         return 1;
@@ -494,6 +497,9 @@ var vr_fr_cur: u64;
                 k = wadd(k, 1);
                 it = it + 1;
                 if imp_fast_us() >= end {
+                    stop = 1;
+                }
+                if snap == 1 && vr_gd_max > 0 && k >= vr_gd_max {
                     stop = 1;
                 }
             }
