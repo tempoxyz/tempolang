@@ -850,7 +850,7 @@ var pv_an: u64;
 var pv_ol: u64;               // this process's records of a phase: 8 each
 var pv_pid: [u64; 64];
 var pv_seqn: u64;
-var pv_scr: u64;              // 2048 bytes of encoding scratch
+@span(4096) var pv_scr: u64;  // 2048 bytes of encoding scratch
 var ta_root_us: Micros;          // verifier: busy, idle (pipe), worst block
 var ta_idle_us: u64;
 var ta_max_us: u64;
@@ -1206,18 +1206,19 @@ fn pv_bget(k8: u64) -> u64 {
 
 // Account record a's leaf (storage root sroot32) at acc; its length (0:
 // the account is gone).
-@trusted("rlp encoding into pv_scr") fn pv_acct_leaf(a: u64, sroot: StorageRoot, acc: u64) -> u64 {
-    if load64(a + ST_A_EXISTS) != 1 {
+@span(a, ST_A_SIZE, sroot, 32, acc, 2240) fn pv_acct_leaf(a: u64, sroot: StorageRoot, acc: u64) -> u64 {
+    if pv_scr == 0 || load64(a + ST_A_EXISTS) != 1 {
         return 0;
     }
-    let pay = pv_scr + 1664;
-    let p = pay;
-    p = p + rlp_put_u64_s(pay, 192, p - pay, load64(a + ST_A_NONCE));
-    p = p + rlp_put_uint_be_s(pay, 192, p - pay, a + ST_A_BAL, 32);
-    p = p + rlp_put_bytes_s(pay, 192, p - pay, sroot, 32);
-    p = p + rlp_put_bytes_s(pay, 192, p - pay, a + ST_A_CH, 32);
-    p = p + st_put_ext(p, a + ST_A_CC);
-    return mpt_wrap_s(acc, rlp_hlen(p - pay) + (p - pay), 0, pay, p - pay);
+    // the payload in pv_scr[1664..1856), as st_acct_enc builds it
+    let o = 1664;
+    o = wadd(o, rlp_put_u64_s(pv_scr, 1856, o, load64(a + ST_A_NONCE)));
+    o = wadd(o, rlp_put_uint_be_s(pv_scr, 1856, o, a + ST_A_BAL, 32));
+    o = wadd(o, rlp_put_bytes_s(pv_scr, 1856, o, sroot, 32));
+    o = wadd(o, rlp_put_bytes_s(pv_scr, 1856, o, a + ST_A_CH, 32));
+    o = wadd(o, st_put_ext(st_sl(pv_scr, 1856, o, 34), a + ST_A_CC));
+    let pl = wsub(o, 1664);
+    return mpt_wrap_s(acc, 2240, 0, st_sl(pv_scr, 4096, 1664, pl), pl);
 }
 
 // Phase A, the part that needs no other process: this process's dirty
