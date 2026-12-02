@@ -1605,6 +1605,17 @@ if [ -f tests/xe/big.sh ] && grp xe && want xe_big; then
   took xe_big
 fi
 
+# A block filled to the selection's byte budget (tests/xe/cap.sh): each
+# transaction counted as the bytes the block holds it in against 8,388,608
+# less the header's reserve, in the offline builder (xe and the default
+# node: block 1 holds what the budget takes, the same chain) and over HTTP
+# (the biggest block within the cap by less than the reserve), replayed by
+# Rust tempo block by block (all_ok; RETH, or RUST=0 without one).
+if [ -f tests/xe/cap.sh ] && grp xe && want xe_cap; then
+  if bash tests/xe/cap.sh > "$T/xe_cap.log" 2>&1; then ok "xe_cap ($(grep -E '^xe_cap: ok   (the biggest|Rust)' "$T/xe_cap.log" | cut -c14-130 | tr '\n' ' '))"; else bad xe_cap "$(grep FAIL "$T/xe_cap.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_cap
+fi
+
 # The verifier's regression test (tests/xe/vfy.sh): an xe chain's block store
 # replayed by a STATE_FILES=full FULL_R3=0 validator (xe_box.sh verify's,
 # no r3), clean, then with one block's state root corrupted twice: the

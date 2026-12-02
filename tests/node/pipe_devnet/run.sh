@@ -103,7 +103,10 @@
 #   transfers each), EXP (1000 expiring transfers), CHUNK (150 protocol
 #   transfers a feed step, each with EXP/steps expiring ones), FEED_MS (250),
 #   GAS (300000), PAIRS (20000 dump pairs per block, 2 blocks each of
-#   pathUSD, AlphaUSD and the fee manager), KILL_AT (40: percent included
+#   pathUSD, AlphaUSD and the fee manager), DUMP_DUP (11: every 11th pair's
+#   slot written twice, which Rust tempo's init-from-binary-dump reads to
+#   another state root than tempolang's; 0 writes none, for a chain Rust
+#   replays: tests/xe/cap.sh), KILL_AT (40: percent included
 #   before step 4's kill), TIMEOUT (180 s per wait), W (work dir, kept with
 #   KEEP=1 or on failure; default a temp dir), CACHE (built binaries,
 #   default ~/.cache/tl-pipe-devnet), LOCK (tests/node/tlnet/lock.sh's
@@ -116,7 +119,7 @@ cd "$R"
 D=$R/tests/node/pipe_devnet
 STEPS=${STEPS:-1 2 3 4}
 ACCOUNTS=${ACCOUNTS:-1000}; PER=${PER:-3}; EXP=${EXP:-1000}; CHUNK=${CHUNK:-150}; FEED_MS=${FEED_MS:-250}
-GAS=${GAS:-300000}; PAIRS=${PAIRS:-20000}; KILL_AT=${KILL_AT:-40}; TIMEOUT=${TIMEOUT:-180}
+GAS=${GAS:-300000}; PAIRS=${PAIRS:-20000}; DUMP_DUP=${DUMP_DUP:-11}; KILL_AT=${KILL_AT:-40}; TIMEOUT=${TIMEOUT:-180}
 SPEC=${SPEC-0}; CANARY=${CANARY:-0}; PIPE_RUN=${PIPE_RUN:-3}; CADENCE=${CADENCE:-400}
 VAL_STATE=${VAL_STATE:-disk3}; FOL_STATE=${FOL_STATE:-full}
 VAL_ENV=${VAL_ENV:-}; FOL_ENV=${FOL_ENV:-}
@@ -250,7 +253,9 @@ fi
 if [ -n "${GAS_LIMIT:-}" ]; then
   jq --arg g "$(printf '0x%x' "$GAS_LIMIT")" '.gasLimit = $g' "$G" > "$G.gl" && mv "$G.gl" "$G"
 fi
-python3 -I tests/store/temposb_gen.py "$W/dump.bin" "$P0,$P1,$FE" "$PAIRS" --blocks-per-addr 2 --seed 7 --zero-every 7 --dup-every 11
+dup=; [ "$DUMP_DUP" = 0 ] || dup="--dup-every $DUMP_DUP"
+# shellcheck disable=SC2086
+python3 -I tests/store/temposb_gen.py "$W/dump.bin" "$P0,$P1,$FE" "$PAIRS" --blocks-per-addr 2 --seed 7 --zero-every 7 $dup
 # the canary dump: one value byte off (the first block's sixth pair)
 cp "$W/dump.bin" "$W/dump_bad.bin"
 python3 -I -c 'import sys; f = open(sys.argv[1], "r+b"); f.seek(40 + 64 * 5 + 63); b = f.read(1); f.seek(-1, 1); f.write(bytes([b[0] ^ 1]))' "$W/dump_bad.bin"

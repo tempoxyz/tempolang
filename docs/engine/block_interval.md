@@ -8,9 +8,16 @@ node's own and which need Rust tempo or the protocol to change.
 
 ## Answer
 
-1. **A tip20 transaction is 257 B, 260 B in a block.** The 8 MiB byte budget (8,388,608 B less the builder's
-   65,536 B reserve, 8,323,072 B) holds 32,011 of them. Choices the load generator makes, with the encoding
-   unchanged, take it to 251, 245, 225 or 192 B: 33.2k, 34.0k, 37.0k or 43.3k transactions per block.
+1. **A tip20 transaction is 257 B, 260 B in a block.** A block is at most 8,388,608 B of RLP (Rust tempo's
+   MAX_RLP_BLOCK_SIZE). The selection (src-tl/xe/xe_pipe.tl xe_sel_take, node/propose.tl pr_sel_add) counts
+   each transaction as the bytes the block holds it in, its raw bytes and their RLP string header (257 + 3),
+   against 8,388,608 B less a 1,024 B reserve for the header and the list headers (the real header is ~685 B,
+   761 B at most with every u64 field at 9 B) and the extra data: 8,387,584 B, **32,259 of them**. The most an
+   8 MiB block can hold with a ~685 B header is 32,261. Before that accounting xe counted 261 B a
+   transaction against 8,323,072 B (a 65,536 B reserve) and held 31,889, and the propose path counted 265 B
+   and held 31,407; the 32,011 this note gave before (8,323,072 / 260) was neither. Choices the load
+   generator makes, with the encoding unchanged, take it to 251, 245, 225 or 192 B: 33.4k, 34.2k, 37.3k or
+   43.7k transactions per block.
 2. **The interval is serial: verify the parent, then build the child.** On a height where the leader changes
    (77% of heights) interval = ~80 ms + ~10-11 us x parent transactions + ~13-14 us x child transactions,
    R^2 0.74-0.75. With equal blocks that is ~80 ms + ~23.5 us x transactions per block: **a ceiling of
@@ -43,15 +50,15 @@ One transaction of the chain, field by field (RLP, type 0x76):
 | **In the block** | **260** |
 
 Cuts that keep the encoding (each row includes the ones above it, except the last, which is its own shape),
-as transactions per 8,323,072 B:
+as transactions per 8,387,584 B (the selection's budget with no extra data):
 
 | Bytes in block | Change | Transactions per block |
 |---:|---|---:|
-| 260 | today | 32,011 |
-| 251 | nonce 0, with uniqueness from a max-fee bump instead of a random nonce | 33,159 |
-| 245 | and priority fee 0, gas limit 65,000 | 33,971 |
-| 225 | and fee_token omitted (each sender needs a setUserToken first) | 36,991 |
-| 192 | a 2D nonce (key 1, nonce under 2^24), no valid_before, priority fee 0, gas limit 65,000, fee_token omitted | 43,349 |
+| 260 | today | 32,259 |
+| 251 | nonce 0, with uniqueness from a max-fee bump instead of a random nonce | 33,416 |
+| 245 | and priority fee 0, gas limit 65,000 | 34,235 |
+| 225 | and fee_token omitted (each sender needs a setUserToken first) | 37,278 |
+| 192 | a 2D nonce (key 1, nonce under 2^24), no valid_before, priority fee 0, gas limit 65,000, fee_token omitted | 43,685 |
 
 At 251 B and below this node's own 32,768-transaction cap per block (PR_MAXTX) binds before the byte budget;
 Rust tempo's consensus cap is 65,536 (MAX_BLOCK_TRANSACTIONS). The 2D nonce row gives up the expiring nonce's
@@ -112,7 +119,7 @@ and their children small (4.5-6.5k), so its two errors cancel.
 **The agreed model:** interval = a + bp x t(parent) + bc x t(child), with a ~80 ms on a leader change (~12-28 ms
 less on the same leader), bp ~10-11 us (the next leader's verify and the votes), bc ~13-14 us (the build).
 In steady state, t(parent) = t(child) = T: interval = a + ~23.5 us x T, throughput T / (a + 23.5 us x T),
-under ~42.5k tx/s whatever T is. A full block today (32,011) gives ~840 ms and ~38k tx/s; 43,349 (192 B)
+under ~42.5k tx/s whatever T is. A full block today (32,259) gives ~840 ms and ~38k tx/s; 43,685 (192 B)
 gives ~1.1 s and ~39k tx/s.
 
 ## Protocol notes

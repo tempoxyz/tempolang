@@ -515,7 +515,12 @@ fn xpp_item_big(r: u64, n: u64) -> u64 {
     }
     let pay = wadd(wadd(hl, xpp_hlen_of(t)), wadd(t, 2));
     let bh = xpp_hlen_of(pay);
-    if xpp_buf == 0 || hl > XPP_CAP - 9 || pay > XPP_CAP - 9 {
+    // the block's encoded length, bh + pay, is at most PR_CAP: Rust tempo's
+    // consensus refuses a longer one (MAX_RLP_BLOCK_SIZE,
+    // Block::try_from_execution_block). xe_sel_take's budget keeps it
+    // there (node/propose.tl PR_HDR_RES), so a longer one is a selection
+    // that miscounted: halt before writing it
+    if xpp_buf == 0 || hl > XPP_CAP - 9 || pay > XPP_CAP - 9 || wadd(bh, pay) > PR_CAP {
         rt_fatal(70);
         return 0;
     }
@@ -602,6 +607,14 @@ fn xpp_expired(r: u64, ts_ms: Millis) -> u64 {
     return 0;
 }
 
+// The bytes the selection counts for a raw transaction of n bytes: its
+// item in the block, the raw bytes and their RLP string header (a typed
+// transaction's; a legacy one's item is its raw list, smaller), from the
+// record's length alone (xpp_item_len reads the raw).
+@total fn xpp_sel_len(n: u64) -> Len {
+    return wadd(n, xpp_hlen_of(n));
+}
+
 // Selection: refs popped from the ready queue into xpp_refs (xpp_n), up to
 // the cap. Never fails (an empty block is a block). An expired ref
 // (xpp_expired) is dropped as it is popped.
@@ -637,7 +650,9 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
         cap = 0;                     // (drivers: NB_EMPTY's empty block)
     }
     let glim = wmul(imp_p_gas_limit, PR_GAS_OVER);
-    let budget = wsub(PR_CAP - 65536, vt_extra_n);
+    // the transactions' items' bytes (node/propose.tl PR_HDR_RES: the
+    // block is then at most PR_CAP bytes, which xpp_block checks)
+    let budget = wsub(PR_CAP - PR_HDR_RES, vt_extra_n);
     let sum = 0;
     let bytes = 0;
     let n = 0;
@@ -688,17 +703,19 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
         }
         let x = xe_src_rec(r);
         sum = wadd(sum, load64(x + XR_GAS));
-        bytes = wadd(bytes, wadd(xr_raw_len(x), 4));
+        bytes = wadd(bytes, xpp_sel_len(xr_raw_len(x)));
         n = n + 1;
     }
-    // a transaction over its source's cell (up to XBG_MAX bytes, xe_src.tl's
-    // big store) may take the block's bytes past the budget the check
-    // before each pop leaves room for: the last one back to the queue's
-    // head (before the held ones, popped earlier), the next block's first
+    // the check before each pop stops once no transaction of 128 bytes or
+    // more fits, so the last one popped may take the block's bytes past
+    // the budget (a full block of 257-byte transfers, or one over its
+    // source's cell, up to XBG_MAX bytes, xe_src.tl's big store): it goes
+    // back to the queue's head (before the held ones, popped earlier), the
+    // next block's first
     if bytes > budget && n > 1 {
         n = n - 1;
         let x0 = xe_src_rec(xe_ld32(bufaddr(xpp_refs) + n * 4));
-        bytes = wsub(bytes, wadd(xr_raw_len(x0), 4));
+        bytes = wsub(bytes, xpp_sel_len(xr_raw_len(x0)));
         xe_src_requeue(xe_ld32(bufaddr(xpp_refs) + n * 4));
     }
     // the held ones back to the queue's head, in their order
