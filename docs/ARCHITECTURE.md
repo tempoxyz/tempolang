@@ -2581,9 +2581,16 @@ process goes, so a node that stops is never silent:
   `r3_wdead`: role r3), disk3's build child (node/state_disk3_fx.tl:
   d3-build) and builder (node/state_disk3_hot.tl `d3h_wait`: d3-hot), the
   propose build children and the sealer (node/propose.tl: build, sealer),
-  the parallel import's workers (node/import.tl: import) and xe's
+  the parallel import's workers (node/import.tl: import), xe's
   processes through `xo_wait4(pid, nohang, role)` (xe/xe_sys.tl: stager,
-  xe-fin, xe-intake, xe-pool, xe-seal, xe-x4). A reap after a kill the
+  xe-fin, xe-intake, xe-pool, xe-seal, xe-x4), datadir v2's import
+  workers (store/v2_import.tl `v2i_wait`: v2-import) and its merge child
+  (store/v2_wal_file.tl `v2wd_wait`: v2-merge). Left out: reaps in
+  `@trusted` bodies (store/trie_async.tl `ta_finish`, `pv_wait`), where a
+  line more is a trusted line more; node/rpc_workers.tl `rwp_reap`, an
+  escaped `@nondeterministic` function (its lines are det_escaped's);
+  store/state.tl `st_wait`, which store_canaries links without rt.tl; and
+  reaps with no status read (`xo_reap`, net/bstore.tl, net/peers.tl). A reap after a kill the
   parent sent (`px_kill`, `pr_fx_end`, `xn_kill`, r3's stop) passes
   `RT_CH_NONE` or does not call it: a SIGKILL it sent is not news.
 - tests/node/fatal/run.sh (GROUP=node): `rt_fatal(77)` says its line and

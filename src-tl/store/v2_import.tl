@@ -171,6 +171,7 @@ world v2_import_os { spawn: v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait, v2i_pipe
         let r = syscall6(61, pid, bufaddr(v2i_ms), 0, 0, 0, 0);
         if r == pid {
             let st = load64(bufaddr(v2i_ms)) & 0xFFFFFFFF;
+            rt_child(RT_CH_V2_IMPORT, pid, r, st);
             if (st & 127) != 0 {
                 return 255;
             }

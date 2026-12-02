@@ -447,6 +447,7 @@ const V2WD_RUN = 18446744073709551615;
         }
         if r == pid {
             let st = load64(bufaddr(v2wd_st4)) & 0xFFFFFFFF;
+            rt_child(RT_CH_V2_MERGE, pid, r, st);
             if (st & 127) != 0 {
                 return 255;
             }

@@ -208,14 +208,17 @@ const RT_CH_SEALER = 108;
 const RT_CH_D3_BUILD = 115;
 const RT_CH_D3_HOT = 124;
 const RT_CH_XE_TOPO = 131;
+const RT_CH_V2_IMPORT = 139;
+const RT_CH_V2_MERGE = 149;
+const RT_CH_STATE_HASH = 158;
 var rt_ch_b: [u8; 128];
-var rt_ch_t: [u8; 144] = "child \0 pid \0 exited code \0 killed by signal \0r3\0build\0stager\0xe-fin\0xe-intake\0xe-pool\0xe-seal\0xe-x4\0import\0sealer\0d3-build\0d3-hot\0xe-topo\0";
+var rt_ch_t: [u8; 176] = "child \0 pid \0 exited code \0 killed by signal \0r3\0build\0stager\0xe-fin\0xe-intake\0xe-pool\0xe-seal\0xe-x4\0import\0sealer\0d3-build\0d3-hot\0xe-topo\0v2-import\0v2-merge\0state-hash\0";
 
 // The word at rt_ch_t[o..] (to its 0) into rt_ch_b at i: the end.
 @total fn rt_ch_s(i: u64, o: u64) -> u64 {
     let k = i;
     let j = o;
-    while j < 144 && k < 120 fuel 144 {
+    while j < 176 && k < 120 fuel 176 {
         let c = rt_ch_t[j];
         if c == 0 {
             break;
