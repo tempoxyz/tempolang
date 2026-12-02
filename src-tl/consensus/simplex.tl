@@ -1200,9 +1200,14 @@ fn sx_journal_persist(addr: u64, len: u64) -> u64 {
     return journal_persist(addr, len);
 }
 
-// Set while sx_restore rebuilds the anchors from the journal: what it
+// On while sx_restore rebuilds the anchors from the journal: what it
 // derives is derived again from the same records, so nothing is appended.
-var sx_quiet: u64;
+machine SxQuiet {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var sx_quiet: SxQuiet;
 
 // Journal record (SX_JREC bytes): kind, epoch, view, parent, digest.
 // Its answer is a JrOk: the record was written and synced (or, in
@@ -1212,7 +1217,7 @@ var sx_quiet: u64;
 // docs/TYPESTATE.md, JrOk).
 sealed JrOk = sx_journal;
 @span(dig, 32) fn sx_journal(kind: u64, v: u64, parent: u64, dig: u64) -> JrOk {
-    if sx_quiet == 1 {
+    if sx_quiet == SxQuiet.On {
         return 1;
     }
     let j = sx_jlen[sx_inst];
@@ -2036,7 +2041,7 @@ fn sx_restore(now: u64) -> u64 {
     }
     // Older anchors: every other anchor record and the older anchors'
     // records, joined to the runs they reach.
-    sx_quiet = 1;
+    sx_quiet = SxQuiet.On;
     j = 0;
     jq = 0;
     while j < jl && jq < SX_JNREC fuel 16384 {
@@ -2059,7 +2064,7 @@ fn sx_restore(now: u64) -> u64 {
         jq = jq + 1;
     }
     sx_anc_extend();
-    sx_quiet = 0;
+    sx_quiet = SxQuiet.Off;
     // Past a journaled nullified run (its nullifications let the voter
     // leave every view in it).
     if sx_null_to[sx_inst] > sx_anc_v[sx_inst] && sx_null_to[sx_inst] + 1 > r {

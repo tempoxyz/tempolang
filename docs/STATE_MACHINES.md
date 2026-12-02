@@ -1037,7 +1037,7 @@ At 3c2d60a0 (main). The paths are under src-tl/. "Typed" means a tl0c session, s
 - Proposed: enum SxAsk { Unasked, Yes, Pending, No } with a match at the decision: byte-identical.
 
 ### Our votes and the vote journal
-- Where: simplex.tl SvNull:183, SvNotar:195, SvFin:203; sx_vote_*:1318/1334/1350; sx_emit:1265; sx_journal:1237; sx_queue:1277; sx_validator.tl journal_persist:847, vd_flush:1346 (sign, np_bcast, cct_vote); replay through sx_restore:1980 (sx_quiet = 1: sx_journal returns 1 without writing).
+- Where: simplex.tl SvNull:183, SvNotar:195, SvFin:203; sx_vote_*:1318/1334/1350; sx_emit:1265; sx_journal:1237; sx_queue:1277; sx_validator.tl journal_persist:847, vd_flush:1346 (sign, np_bcast, cct_vote); replay through sx_restore:1980 (sx_quiet = SxQuiet.On: sx_journal returns 1 without writing).
 - States per vote: chosen -> journaled (synced) -> queued -> sent. A retransmission is sx_queue(re = 1).
 - Typed: which vote may be cast (Sv*). Journal, then queue, then send is a convention. See the BkSt edges above for the proposed forms.
 
