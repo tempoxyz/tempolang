@@ -83,7 +83,7 @@ for g in 1 0; do
   gn=$(wc -l < "$P.gpg"); gb=$(awk '!($2 == $1 && $3 == "null")' "$P.gpg" | wc -l)
   [ "$gn" -gt 0 ] && [ "$gb" = 0 ] && echo "xe_gpend: $t: $gn queued transactions still pooled by hash at head $h2: ok" ||
     { echo "xe_gpend: FAIL $t: $gb of $gn queued transactions not pooled by hash at head $h2: $(awk '!($2 == $1 && $3 == "null")' "$P.gpg" | head -n 2 | tr '\n' ' ')"; fail=1; }
-  gq=$(cat "$P.out" "$P.err" 2> /dev/null | grep -a '^node: mpool busy/rep/ops' | tail -n 1 | sed -n 's/.* gq \([0-9]*\/[0-9]*\).*/\1/p')
+  gq=$(cat "$P.out" "$P.err" 2> /dev/null | grep -a '^node: mpool busy/rep/ops' | tail -n 1 | sed -n 's/.* gq \([0-9]*\/[0-9]*\).*/\1/p' || :)
   if [ "$g" = 1 ]; then
     ga=${gq%/*}; gl=${gq#*/}
     [ -n "$gq" ] && [ "$ga" -ge $((nn + tn + gn)) ] && [ "$gl" = 0 ] && echo "xe_gpend: $t: general admission's process answered $ga questions, none late: ok" ||
