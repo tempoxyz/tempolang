@@ -2160,7 +2160,7 @@ run-phase entry took `@run(report)` with it; check0 stays clean and the node
 ELFs are byte-identical. check0 says `input` after `run` on every function
 these entries reach (over the run reach's edges), and ends every `runalloc`
 and `lazy` line with the size class of what the site allocates per call
-(safety.tl `sf_zsite`):
+(tl0c/insize.tl `sf_zsite`):
 
 - `size fixed`: a constant expression (numbers, consts, operators), or a
   size the safety walk proved at most 2^32 (cost.tl `ic_ahi`; rule 210's
@@ -3121,7 +3121,7 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4787 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !`, in checked and @trusted function bodies alike, in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down. 4756 -> 5001 when @trusted bodies began to count (tlc meter0's x rows): trusted bodies now counted; no site added, and freeing a @trusted function no longer looks like adding halts. Lowered to 4981 when it landed on main: main had removed 20 halt sites since its base. Lowered to 4971 by the lib/os.tl fold.
+Halt ratchet: halts_input <= 4699 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !`, in checked and @trusted function bodies alike, in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down. 4756 -> 5001 when @trusted bodies began to count (tlc meter0's x rows): trusted bodies now counted; no site added, and freeing a @trusted function no longer looks like adding halts. Lowered to 4981 when it landed on main: main had removed 20 halt sites since its base. Lowered to 4971 by the lib/os.tl fold.
 
 Raised from 4822 to 4829 when the fresh-mmap leaves left @trusted (their failure test became the plain comparison with the -errno range the registry reads): the 7 halts they always had count now (v2l_shm, v2i_shm, v2wd_shm, ur_map_ring and ur_map_sqes halt when the mmap fails, xo_wof when the mmap or its MADV_WIPEONFORK fails); no halt was added, and each says @halts("reason").
 
@@ -4231,7 +4231,7 @@ and witness builds). Every function they reach is checked with no
 annotation of its own. tests/bugrev r3_restart_jit, v2f_tables_first_use
 and r3s_proc_nr put three fixed run-phase allocations back (61).
 
-tl0c (`sf_alloc_meter`, safety.tl) then lists, for every function that
+tl0c (`sf_alloc_meter`, safety.tl; insize.tl's `sf_alloc_report` prints) then lists, for every function that
 reach holds, what still allocates (`tlc check0`):
 
 - `runalloc F line L size S`: a direct allocation a `@run(report)` entry
@@ -11374,9 +11374,9 @@ Claims proved ratchet: claims_proved >= 15 rows (scripts/meter.d/claims.sh throu
 
 Claims validated ratchet: claims_validated >= 52 functions (word.tl's functions tl0tv validated whose definition and callees are unchanged since, docs/claims/tl0tv.tsv; 52 of 81 at seed f88953ae with a 60 s limit, with tl0c c7a61f1a's @span entry checks modeled (17 without); it only rises)
 
-Claims trusted base ratchet: claims_tcb_lines <= 62615 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
+Claims trusted base ratchet: claims_tcb_lines <= 62174 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
 
-Raised from 61541 to 62189 on main 54fb8789d: 61541 was measured at #997's own base, and docs/claims.list's rows (unchanged) trust main's current copies of their files, which measure 62189 (scripts/claims.sh --meter), so the meter failed this line on main once #992 landed. Raised from 62189 to 62617 with the input-growth pass ("Input growth" under "Memory bounds"): the 428 lines it adds to tl0c/safety.tl and tl0c/tick.tl, which the checked rows trust.
+Raised from 61541 to 62189 on main 54fb8789d: 61541 was measured at #997's own base, and docs/claims.list's rows (unchanged) trust main's current copies of their files, which measure 62189 (scripts/claims.sh --meter), so the meter failed this line on main once #992 landed. Raised from 62189 to 62617 with the input-growth pass ("Input growth" under "Memory bounds"): the 428 lines it adds to tl0c/safety.tl and tl0c/tick.tl, which the checked rows trust. Lowered from 62615 to 62174 when that pass moved to tl0c/insize.tl, which no row trusts: it only prints check0's input reach, the size column and the runalloc lines it ends (sf_alloc_report, with it) and decides no verdict; safety.tl keeps the @input word, its place check (error 60) and one call at each place the report prints.
 
 Claims machine model ratchet: claims_x86_model_lines <= 536 lines (lean/Tl0/X86.lean, the x86-64 model the machine-code rows trust: it may rise only in a commit that also raises claims_proved, and only once every instruction form it adds has run on the processor against the model, scripts/x86-diff.sh in GROUP=claims; 536 with the SIB addresses, bswap and shl/shr/sar by imm8, 1 and cl that the w_ld, w_st, w_bswap, w_load_be32_s, w_store_be32_s, w_pick, w_nlz32 and w_lt_s proofs need, each checked that way)
 

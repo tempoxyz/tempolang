@@ -8,12 +8,14 @@
 // RS_CAP bytes: a header, one RS_TX entry per tx (sender, hash, fee payer,
 // receipt fields), the raw block (debug_getRawBlock bytes) and the
 // receipts' log lists, most in node/rpc_logz.tl's compact form (a TIP-20
-// transfer's two logs take about 45 of their 320 RLP bytes; "H <port>
-// <bytes>" sets another size, before the
-// RPC starts). RS_CAP is 6 GiB, about 720 devnet blocks of 16k transfers
-// (8.5 MiB each: 11 minutes at 1 block/s), so a load run's blocks can be
-// read back after it; the mapping is lazy, so a quiet chain touches only
-// the bytes its blocks take. A validator maps it from a file (rs_fset,
+// transfer's two logs take about 45 of their 320 RLP bytes). The ring's
+// size is its retention promise (rs_cap_for below): with no size named,
+// every block's full record (receipts, logs, transactions) stays readable
+// for at least TL_RPC_KEEP_S seconds of blocks (180 by default) while the
+// chain runs at up to TL_RPC_TPS transactions a second (64,000 by
+// default), so a load run's receipts can be read back after it; "H <port>
+// <bytes>" names the size instead, before the RPC starts. The mapping is
+// lazy, so a quiet chain touches only the bytes its blocks take. A validator maps it from a file (rs_fset,
 // rs_fmap below), so its pages are reclaimable page cache. Blocks are
 // found by number (slot number %
 // RS_SLOTS) and by hash, txs by hash (open-addressed tables whose hits are
@@ -32,7 +34,13 @@
 
 @deterministic;
 
-const RS_CAP = 1610612736;  // 1.5 GiB: a few seconds of a load's blocks in full; their summaries (rsl_) last longer
+const RS_CAP = 1610612736;  // 1.5 GiB: the smallest ring rs_cap_for gives; past the ring, summaries (rsl_) last longer
+// The retention promise rs_cap_for sizes the ring by: RS_BPT ring bytes a
+// transaction (the store keeps 0.46 KB a transaction of a TIP-20 load,
+// docs/EXEC_ENGINE.md, rounded up), x the rate, x the seconds kept.
+const RS_BPT = 512;
+const RS_KEEP_S = 180;       // TL_RPC_KEEP_S's default: a 90 s run and its read-back
+const RS_TPS = 64000;        // TL_RPC_TPS's default: the n=4 AWS bench's ~62k tx/s
 const RS_MAX = 68719476736;  // rs_mem maps this many bytes (MAP_NORESERVE); rs_cap is at most it
 const RS_SLOTS = 65536;
 const RS_HDR = 80;           // number, ntx, rawlen, flags, hash @32, certificate offset (rel) @64 and length @72
@@ -48,7 +56,7 @@ const RS_F_RCPT = 1;         // receipts recorded (executed)
 const RS_F_ROOTS = 2;        // receipts, bloom and state roots matched
 
 @mem_fill(rs_cap, 1, 0, "rs_alloc hands out ring offsets below rs_cap (a record that would pass it wraps to 0) and every read of rs_mem is at an offset it recorded: rs_mem is touched below rs_cap of its RS_MAX bytes") var rs_mem: u64;
-@mem_input("rpc_ring") var rs_cap: u64;             // ring bytes (RS_CAP unless the H line names a size; at most RS_MAX)
+@mem_input("rpc_ring") var rs_cap: u64;             // ring bytes (rs_cap_for unless the H line names a size; at most RS_MAX)
 var rs_head_off: Off;        // next write offset
 var rs_num: [u64; RS_SLOTS]; // number + 1 of the record in the slot, 0 empty
 var rs_off: [Off; RS_SLOTS];
@@ -115,6 +123,8 @@ var rs_fpath: [u8; 4112];     // the file's path, 0-terminated; empty: anonymous
 var rs_fback: u64;            // 1: rs_mem's first rs_cap bytes map rs_fpath's file
 var rs_fsuf: [u8; 16] = ".rpcring";
 var rs_k_file: [u8; 24] = "TL_RPC_RING_FILE=";
+var rs_k_keep: [u8; 16] = "TL_RPC_KEEP_S=";
+var rs_k_tps: [u8; 16] = "TL_RPC_TPS=";
 
 // The ring's file: the path at base (0-terminated within its n bytes, at
 // most RS_FPN) and ".rpcring"; before rpc_init only.
@@ -182,13 +192,56 @@ world rpc_ring_os { disk: rs_fmap, rs_fdmap; }
     return c;
 }
 
+// The ring's bytes for keeping keep seconds of blocks at tps transactions
+// a second (0: the default of either): RS_BPT x tps x keep, at most
+// 1/RS_CG_DIV of cg_mib MiB (the cgroup's memory.max, lib/layout.tl; 0
+// when none: the ring's page cache counts against it, beside a store's
+// datadir pages, so a capped box keeps 1.5 GiB at 24 GiB), at least
+// RS_CAP and at most RS_MAX. A heavier transaction (more logs, a bigger
+// raw form) than RS_BPT bytes shortens the window in proportion; the
+// "node: rpc_ring <bytes>" line says what the ring holds.
+const RS_CG_DIV = 16;
+@total fn rs_cap_for(keep: u64, tps: u64, cg_mib: u64) -> u64 {
+    let k = keep;
+    if k == 0 {
+        k = RS_KEEP_S;
+    }
+    let t = tps;
+    if t == 0 {
+        t = RS_TPS;
+    }
+    if t > RS_MAX / RS_BPT {
+        return RS_MAX;
+    }
+    let per = RS_BPT * t;
+    if k > RS_MAX / per {
+        return RS_MAX;
+    }
+    let c = per * k;
+    if cg_mib != 0 && cg_mib < RS_MAX / 1048576 {
+        let m = cg_mib * 1048576 / RS_CG_DIV;
+        if c > m {
+            c = m;
+        }
+    }
+    if c < RS_CAP {
+        return RS_CAP;
+    }
+    return c;
+}
+
 @total @once fn rpc_init() -> u64 {
     if rpc_on == RpcOn.On {
         return 0;
     }
     rpc_on = RpcOn.On;
     if rs_cap == 0 {
-        rs_cap = RS_CAP;
+        let cg = 0;
+        // the cgroup's memory.max, when below the RAM (lib/layout.tl ly_cgroup)
+    if ly_mib() != 0 && ly_cg == 1 {
+            cg = ly_mem;
+        }
+        rs_cap = rs_cap_for(imp_env(bufaddr(rs_k_keep), 14, 0), imp_env(bufaddr(rs_k_tps), 11, 0), cg);
     }
     if rs_cap > RS_MAX {
         rs_cap = RS_MAX;
@@ -1162,6 +1215,18 @@ var rm_toobig_d: [u8; 40] = "Exceeded max limit of 167772160";
     return rpc_fail(1, 32602, rm_inv, 16);
 }
 
+// A guard that holds for every block the node keeps (a count, length or
+// offset read back from a held record) did not hold: the request gets
+// -32603 "Internal error" instead of an answer, and the process goes on.
+// The callers return at once; rpc_one sees rpc_ierr after the method and
+// answers the error whatever the method returned.
+var rm_internal: [u8; 16] = "Internal error";
+@total fn rpc_internal() -> u64 {
+    rj_internal();
+    rpc_fail(1, 32603, rm_internal, 16);
+    return 0;
+}
+
 // ---- keys -------------------------------------------------------------------
 var rk_jsonrpc: [u8; 8] = "jsonrpc";
 var rk_v20: [u8; 4] = "2.0";
@@ -1308,10 +1373,9 @@ var rpc_root: u64;          // pool slot of the decoded block being written
 }
 
 // "to" of tx slot t into out20: 1 when it has one, 0 for a create.
-@halts("unreviewed") fn rpc_tx_to(t: u64, out20: u64) -> u64 {
+@total fn rpc_tx_to(t: u64, out20: u64) -> u64 {
     if t >= POOL {
-        rt_fatal(99);                   // never: t is a pool index (rpc_tx_slot)
-        return 0;
+        return rpc_internal(); // never: t is a pool index (rpc_tx_slot)
     }
     let ty = TxType(po[t]);
     let s = pv[t];
@@ -1322,8 +1386,7 @@ var rpc_root: u64;          // pool slot of the decoded block being written
     if ty == TxType.Eip7702 {
         let ta = fld(s, 5);
         if ta >= POOL {
-            rt_fatal(99);               // never: fld gives a pool index
-            return 0;
+            return rpc_internal(); // never: fld gives a pool index
         }
         mem_copy(out20, po[ta], 20);
         return 1;
@@ -1331,16 +1394,14 @@ var rpc_root: u64;          // pool slot of the decoded block being written
     if ty == TxType.Tempo {
         let calls = fld(s, 4);
         if calls >= POOL {
-            rt_fatal(99);
-            return 0;
+            return rpc_internal();
         }
         if pl[calls] == 0 {
             return 0;
         }
         f = fld(pv[calls], 0);
         if f >= POOL {
-            rt_fatal(99);
-            return 0;
+            return rpc_internal();
         }
         if pp[f] == 0 {
             return 0;
@@ -1350,8 +1411,7 @@ var rpc_root: u64;          // pool slot of the decoded block being written
     }
     let tf = fld(s, f);
     if tf >= POOL {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     if pp[tf] == 0 {
         return 0;
@@ -1386,7 +1446,7 @@ var rpc_root: u64;          // pool slot of the decoded block being written
 }
 
 // One log (RLP [address, [topics], data] at p..lim) as JSON.
-@halts("unreviewed") fn rpc_log_json(p: u64, lim: u64, k: u64, li: u64) -> u64 {
+@total fn rpc_log_json(p: u64, lim: u64, k: u64, li: u64) -> u64 {
     rlp_list(p, lim);
     let le = rd_end;
     rlp_fixed(rd_off, le, 20);
@@ -1410,8 +1470,7 @@ var rpc_root: u64;          // pool slot of the decoded block being written
     rlp_str(te, le);
     let dn = rd_len;
     if dn > 268435456 {
-        rt_fatal(99);                   // never: a log's data is far smaller
-        return 0;
+        return rpc_internal(); // never: a log's data is far smaller
     }
     rj_key(rk_data); rj_hex(rpc_lg_at(rd_off, dn), dn);
     rj_key(rk_blockHash); rj_hex(rpc_hdr() + 32, 32);
@@ -1474,16 +1533,14 @@ var rpc_lg_end: u64;
 }
 
 var rpc_to20b: [u8; 32];
-@halts("unreviewed") fn rpc_receipt_json(k: u64, first_log: u64) -> u64 {
+@total fn rpc_receipt_json(k: u64, first_log: u64) -> u64 {
     if rs_bloom == 0 || rs_tmp == 0 {
-        rt_fatal(99);                   // never: rpc_init maps both
-        return 0;
+        return rpc_internal(); // never: rpc_init maps both
     }
     let e = rpc_txe(k);
     let t = rpc_tx_slot(k);
     if t >= POOL {
-        rt_fatal(99);                   // never: rpc_tx_slot gives a pool index
-        return 0;
+        return rpc_internal(); // never: rpc_tx_slot gives a pool index
     }
     let bf = rpc_basefee();
     let ep = rpc_eff_price(t, bf);
@@ -1510,8 +1567,7 @@ var rpc_to20b: [u8; 32];
     rj_end_arr();
     // the receipt's own bloom
     if rs_bloom == 0 {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     i = 0;
     while i < 256 fuel 256 {
@@ -1525,8 +1581,7 @@ var rpc_to20b: [u8; 32];
     }
     rj_key(rk_logsBloom);
     if rs_bloom == 0 {
-        rt_fatal(99);
-        return 0;
+        return rpc_internal();
     }
     rj_hex(rs_bloom, 256);
     rj_key(rk_transactionHash); rj_hex(e + 32, 32);
@@ -1550,15 +1605,13 @@ var rpc_to20b: [u8; 32];
         enc_str(e, 20);
         let nf = fld(pv[t], rpc_f_nonce(TxType(po[t])));
         if nf >= POOL {
-            rt_fatal(99);               // never: fld gives a pool index
-            return 0;
+            return rpc_internal(); // never: fld gives a pool index
         }
         enc_u64(pv[nf]);
         enc_list_end(ls);
         keccak256(wb, wp, rs_tmp);
         if rs_tmp == 0 {
-            rt_fatal(99);
-            return 0;
+            return rpc_internal();
         }
         rj_hex(mem_sl(rs_tmp, 256, 12, 20), 20);
     } else {
@@ -3153,7 +3206,16 @@ var rpc_null_id: [u8; 8] = "null";
                 r = 0;
             } else {
                 let p0 = rj_n;
+                rpc_ierr = 0;
                 r = rpc_dispatch(m, mn);
+                if rpc_ierr == 1 {
+                    // a guard failed under the method (rpc_internal): its
+                    // partial answer is dropped and never kept
+                    rpc_ierr = 0;
+                    r = 1;
+                    rpc_edata_on = 0;
+                    rpc_fail(1, 32603, rm_internal, 16);
+                }
                 if r == 0 {
                     rjm_put(p0);
                 }

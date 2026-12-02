@@ -2977,6 +2977,7 @@ fn par_wait() -> u64 {
 
 fn main() -> u64 {
     imp_bufs();                      // node/import.tl's buffers, first (start-up once-set globals)
+    enc_init();                      // node/rlp.tl's encoder buffer wb, also first
     hash_use_jit();                  // crypto/hash_jit.tl: generated keccak and sha256
     tempo_schemas();
     sum_every = SUMMARY_EVERY;
@@ -3255,7 +3256,7 @@ fn main() -> u64 {
         } else if tag == 'H' {
             // H <port> [<bytes> [<code bytes> [<workers> [<no cache> [<bind> [<lb>]]]]]]: keep every
             // block for the JSON-RPC (node/rpc.tl; in a ring of that many
-            // bytes, default RS_CAP; the trace capture's code table in that
+            // bytes, default rs_cap_for; the trace capture's code table in that
             // many, node/rpc_trace_state.tl) and listen on 127.0.0.1:port
             // (0: no listener, J lines only), answering with that many read
             // workers (node/rpc_workers.tl; 0 or none: one at a time here);
