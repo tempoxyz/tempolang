@@ -159,16 +159,25 @@ unit SxEnt@Sx;
     return 0;
 }
 
+// The lists' blocks, allocated once (each one's only assignment): by
+// sx_dl_on, or by a reader's getter before it.
+@once fn sx_dl_map() -> u64 {
+    if sx_dla == 0 {
+        sx_dla = rt_alloc(8 * SX_MAXA);
+        sx_dlam = rt_alloc(8 * SX_MAXA);
+        sx_dle = rt_alloc(8 * SX_MAXS);
+        sx_dlem = rt_alloc(8 * SX_MAXS);
+        sx_nl = rt_alloc(8 * SX_MAXA);
+        sx_nlm = rt_alloc(8 * SX_MAXA);
+    }
+    return 0;
+}
+
 fn sx_dl_on() -> u64 {
     if sx_lists == 1 {
         return 0;
     }
-    sx_dla = rt_alloc(8 * SX_MAXA);
-    sx_dlam = rt_alloc(8 * SX_MAXA);
-    sx_dle = rt_alloc(8 * SX_MAXS);
-    sx_dlem = rt_alloc(8 * SX_MAXS);
-    sx_nl = rt_alloc(8 * SX_MAXA);
-    sx_nlm = rt_alloc(8 * SX_MAXA);
+    sx_dl_map();
     sx_dser = 1;
     sx_nser = 1;
     sx_dln = 0;
@@ -182,10 +191,10 @@ fn sx_dl_on() -> u64 {
 // The lists' words: the account lists (sx_dla, sx_dlam, sx_nl, sx_nlm)
 // hold SX_MAXA words, the entry lists (sx_dle, sx_dlem) SX_MAXS; callers pass
 // the list and its length n.
-@trusted("raw load: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists)") @pre(i < n) fn sx_lw(p: u64, n: u64, i: u64) -> u64 {
+@span(p, n * 8) @pre(i < n) fn sx_lw(p: u64, n: u64, i: u64) -> u64 {
     return load64(p + 8 * i);
 }
-@trusted("raw store: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists)") @pre(i < n) fn sx_lw_set(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@span(p, n * 8) @pre(i < n) fn sx_lw_set(p: u64, n: u64, i: u64, v: u64) -> u64 {
     store64(p + 8 * i, v);
     return 0;
 }
@@ -194,7 +203,7 @@ fn sx_dl_on() -> u64 {
 // passes its table's size.
 @halts("unreviewed") fn sx_dl_acct(i: u64) -> u64 {
     let n = sx_dln;
-    if i >= SX_MAXA || n >= SX_MAXA {
+    if i >= SX_MAXA || n >= SX_MAXA || sx_dla == 0 || sx_dlam == 0 {
         rt_fatal(99); return 0;
     }
     if sx_lw(sx_dlam, SX_MAXA, i) != sx_dser {
@@ -207,7 +216,7 @@ fn sx_dl_on() -> u64 {
 
 @halts("unreviewed") fn sx_dl_ent(e: u64) -> u64 {
     let n = sx_dlen;
-    if e >= SX_MAXS || n >= SX_MAXS {
+    if e >= SX_MAXS || n >= SX_MAXS || sx_dle == 0 || sx_dlem == 0 {
         rt_fatal(99); return 0;
     }
     if sx_lw(sx_dlem, SX_MAXS, e) != sx_dser {
@@ -228,7 +237,7 @@ fn sx_dl_on() -> u64 {
 
 @halts("unreviewed") fn sx_nl_add(i: u64) -> u64 {
     let n = sx_nln;
-    if i >= SX_MAXA || n >= SX_MAXA {
+    if i >= SX_MAXA || n >= SX_MAXA || sx_nl == 0 || sx_nlm == 0 {
         rt_fatal(99); return 0;
     }
     if sx_lw(sx_nlm, SX_MAXA, i) != sx_nser {
@@ -1537,6 +1546,7 @@ const SX_NEW = 4294967296;
 @ensures(result == 0 && jr_n == 0 && sx_refund == 0)
 @halts("unreviewed") fn sx_tx_begin() -> u64 {
     if sx_lists == 1 && sx_dfull == SxDfull.Room {
+        sx_dl_map();                 // sx_dl_on made them: a no-op
         let q = 0;
         let dn = sx_dln;
         while q < dn fuel SX_MAXA {

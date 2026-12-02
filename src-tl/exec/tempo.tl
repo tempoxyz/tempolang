@@ -2649,10 +2649,12 @@ fn tp_wb_alloc() -> u64 {
     return 0;
 }
 
+// Called only with the lists on (sx_lists), so sx_dl_map is a no-op.
 fn tp_wb_lists() -> u64 {
     tp_wb_alloc();
+    sx_dl_map();
     if tp_bat == TpBat.Batched && px_rec == PxRec.Off && px_div == 0 {
-        return tp_wb_lists_marked();
+        return tp_wb_lists_marked(sx_dla, sx_nl, sx_dle);
     }
     tp_wb_unsorted = TpWbSort.Sorted;
     let n = 0;
@@ -2704,12 +2706,12 @@ fn tp_wb_lists() -> u64 {
 // transaction's lists (size globals, tl0c/cost.tl ic_g*): a visit of the
 // whole cache on this per-transaction path (#214) is over it.
 @insns(40 + 75 * sx_dln + 75 * sx_nln + 30 * sx_dlen)
-fn tp_wb_lists_marked() -> u64 {
+@span(dla, SX_MAXA * 8, nl, SX_MAXA * 8, dle, SX_MAXS * 8) fn tp_wb_lists_marked(dla: u64, nl: u64, dle: u64) -> u64 {
     tp_wlser = wadd(tp_wlser, 1);
     let n = 0;
     let q = 0;
     while q < sx_dln fuel SX_MAXA {
-        let i = sx_lw(sx_dla, SX_MAXA, q);
+        let i = sx_lw(dla, SX_MAXA, q);
         if i >= SX_MAXA || n >= TP_WLN {
             rt_fatal(99); return 0;
         }
@@ -2722,7 +2724,7 @@ fn tp_wb_lists_marked() -> u64 {
     }
     q = 0;
     while q < sx_nln fuel SX_MAXA {
-        let i = sx_lw(sx_nl, SX_MAXA, q);
+        let i = sx_lw(nl, SX_MAXA, q);
         if i >= SX_MAXA || n >= TP_WLN {
             rt_fatal(99); return 0;
         }
@@ -2736,7 +2738,7 @@ fn tp_wb_lists_marked() -> u64 {
     tp_wln = n;
     q = 0;
     while q < sx_dlen fuel SX_MAXS {
-        span_st64(tp_elg(), SX_MAXS, q, sx_lw(sx_dle, SX_MAXS, q));
+        span_st64(tp_elg(), SX_MAXS, q, sx_lw(dle, SX_MAXS, q));
         q = q + 1;
     }
     tp_eln = sx_dlen;
@@ -2777,8 +2779,15 @@ fn tp_wb_sort() -> u64 {
     return sto_count();
 }
 
+// tp_wb_bat_direct over the lists, which sx_dl_on made (sx_dl_map is a
+// no-op).
+fn tp_wb_bat_try() -> u64 {
+    sx_dl_map();
+    return tp_wb_bat_direct(sx_dla, sx_nl, sx_dle);
+}
+
 fn tp_write_back() -> u64 {
-    if tp_bat == TpBat.Batched && sx_lists == 1 && sx_dfull == SxDfull.Room && px_rec == PxRec.Off && px_div == 0 && tp_wb_bat_direct() == 1 {
+    if tp_bat == TpBat.Batched && sx_lists == 1 && sx_dfull == SxDfull.Room && px_rec == PxRec.Off && px_div == 0 && tp_wb_bat_try() == 1 {
         sx_nl_clear();
         return tp_bat_bound();
     }
@@ -2833,13 +2842,13 @@ fn tp_write_back() -> u64 {
 // changes nothing else. Budgeted per listed account and entry, as
 // tp_wb_lists_marked (#214).
 @insns(90 + 125 * sx_dln + 125 * sx_nln + 119 * sx_dlen)
-fn tp_wb_bat_direct() -> u64 {
+@span(dla, SX_MAXA * 8, nl, SX_MAXA * 8, dle, SX_MAXS * 8) fn tp_wb_bat_direct(dla: u64, nl: u64, dle: u64) -> u64 {
     tp_wb_alloc();
     let dn = sx_dln;
     let nn = sx_nln;
     let q = 0;
     while q < dn fuel SX_MAXA {
-        let i = sx_lw(sx_dla, SX_MAXA, q);
+        let i = sx_lw(dla, SX_MAXA, q);
         if i >= SX_MAXA {
             rt_fatal(99); return 0;
         }
@@ -2850,7 +2859,7 @@ fn tp_wb_bat_direct() -> u64 {
     }
     q = 0;
     while q < nn fuel SX_MAXA {
-        let i = sx_lw(sx_nl, SX_MAXA, q);
+        let i = sx_lw(nl, SX_MAXA, q);
         if i >= SX_MAXA {
             rt_fatal(99); return 0;
         }
@@ -2861,18 +2870,18 @@ fn tp_wb_bat_direct() -> u64 {
     }
     q = 0;
     while q < dn fuel SX_MAXA {
-        tp_bat_acct(sx_lw(sx_dla, SX_MAXA, q));
+        tp_bat_acct(sx_lw(dla, SX_MAXA, q));
         q = q + 1;
     }
     q = 0;
     while q < nn fuel SX_MAXA {
-        tp_bat_acct(sx_lw(sx_nl, SX_MAXA, q));
+        tp_bat_acct(sx_lw(nl, SX_MAXA, q));
         q = q + 1;
     }
     let en = sx_dlen;
     q = 0;
     while q < en fuel SX_MAXS {
-        tp_bat_ent(sx_lw(sx_dle, SX_MAXS, q));
+        tp_bat_ent(sx_lw(dle, SX_MAXS, q));
         q = q + 1;
     }
     return 1;
