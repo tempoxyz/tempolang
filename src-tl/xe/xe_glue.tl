@@ -618,7 +618,7 @@ fn xpv_init() -> u64 {
 // workers forked after this inherit them untouched and never use them (the
 // leader's feed and proposal are their only users), and its free list is
 // no longer written out (xsv_lo). Not here: x4_start (it forks the sealer
-// process at the first hot segment).
+// process: src-tl/xe/xe_x4.tl x4_warm, after node_start).
 @init fn xe_warm() -> u64 {
     xe_mm();
     xe_recm();

@@ -21,6 +21,12 @@
 #     share file it fails 4.
 #  4. canaries: one genesis alloc storage value changed must stop the
 #     catch-up at block 1; no block 0 must exit 1 (fail 60).
+#     A genesis over 16 MiB (the same one with 17 MiB of trailing JSON
+#     whitespace) must load like the small one (the validator maps the
+#     file at its size): the same catch-up to 200 and the same exit, never
+#     3 (it halted with 3 there, which the launcher read as removal and
+#     followed) nor 106, the removal exit the launcher follows on
+#     (tests/launcher/differential.py's cases hold the launcher side).
 #  5. the voter hook driver (drivers/node_voter.tl, same hooks) over the same
 #     blocks: every block valid, and node_propose builds the empty blocks
 #     byte for byte (propose_match=150); every fourth block is only held,
@@ -203,6 +209,15 @@ if grep -q '^node: catch-up failed at 1 ' "$OUT/o" && grep -q '^node: caught up 
 grep -v '^R' "$OUT/in.txt" | head -3 > "$OUT/nogen.txt"
 run "$OUT/nogen.txt"
 if grep -q 'sx_validator: fail 60' "$OUT/e"; then echo "canary no genesis: caught"; else echo "canary no genesis: NOT caught"; fail=1; fi
+set +e
+"$OUT/val" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 < "$OUT/in.txt" > "$OUT/o" 2> "$OUT/e"; c_small=$?
+cp "$OUT/genesis.json" "$OUT/big.json"
+head -c 17825792 /dev/zero | tr '\0' ' ' >> "$OUT/big.json"
+"$OUT/val" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/big.json" 0 < "$OUT/in.txt" > "$OUT/o" 2> "$OUT/e"; c_big=$?
+set -e
+gsz=$(wc -c < "$OUT/big.json")
+if [ "$gsz" -gt 16777216 ] && [ $c_big = $c_small ] && [ $c_big != 3 ] && [ $c_big != 106 ] && grep -q "^node: caught up to 200 $H\$" "$OUT/o"; then echo "genesis over 16 MiB ($gsz bytes): ok (exit $c_big, as the small one's)"
+else echo "genesis over 16 MiB ($gsz bytes): FAIL (exit $c_big, small $c_small)"; fail=1; fi
 STATE_FILES=full TL0C=${TL0C:-$TLC} sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
 "$OUT/voter" < "$OUT/in.txt" > "$OUT/vall" || :
 grep '^voter ' "$OUT/vall" | tee "$OUT/v"
@@ -262,7 +277,7 @@ m=$(awk 'NR == FNR { h[$1] = "0x" $2; t[$1] = $3; next } $1 == "B" && ($2 in h) 
 if [ "$m" = "183 77 235" ]; then echo "mixnet tl-built blocks in the chain: ok"; else echo "mixnet tl-built blocks in the chain: FAIL ($m)"; fail=1; fi
 "$OUT/voter" < "$OUT/mix.txt" | grep '^voter ' | tee "$OUT/v"
 grep -q ' final=1200 finfail=0 .* propose_tried=900 propose_match=900 propose_held=300 propose_held_match=300 txblock_tried=383 txblock_match=383 txs_built=646 build_retry=0 .* build_empty=0 certify_held_tried=150 certify_held=150 nonce_stale=506 nonce_gap=376 build_skip=0 .* build_fallback=0 propose_ok=900 .* decoy_tried=68 decoy_built=68 decoy_match=68 .* journal_max=22 rcw_taken=0$' "$OUT/v" || { echo "mixnet builder: FAIL"; fail=1; }
-# 6: the snapshot after SECONDS (exit 3 on removal writes the same one)
+# 6: the snapshot after SECONDS (exit 106 on removal writes the same one)
 awk '/^B 151 /{exit} {print}' "$OUT/in.txt" > "$OUT/in150.txt"
 "$OUT/val" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 "$OUT/j" < "$OUT/in150.txt" > "$OUT/o" 2> "$OUT/e" || true
 grep '^snapshot ' "$OUT/o" || :

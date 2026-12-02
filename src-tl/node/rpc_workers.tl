@@ -542,13 +542,13 @@ var rwp_fork_max: u64;
         if rh_lfd2 != 0 {
             syscall6(72, wsub(rh_lfd2, 1), 4, 2048, 0, 0, 0);
         }
-        // the answers the workers share (node/rpc_memo.tl) and the live
-        // generation, mapped before any clone
+        // the answers the workers share (node/rpc_memo.tl) and the live generation (once:
+        // after a failed epoll set below the next call keeps it), mapped before any clone
         // (the front workers' ring: node/rpc_fw.tl rfr_start)
         if rwp_front == RwpFront.Gen {
             rjm_init();
         }
-        rwp_live = nd_mmap_shared(RWP_LIVE);   // halts when the mapping fails
+        if rwp_live == 0 { rwp_live = nd_mmap_shared(RWP_LIVE); }   // halts when the mapping fails
         // the CPUs this process may run on (lib/layout.tl)
         if wmul(2, rwp_n) <= ly_cpus() {
             rwp_hold = RwpHold.On;

@@ -2083,7 +2083,22 @@ pages it writes are within the claim's resident form, a private term per
 child ("mem tree cow form maps"; r3_pw: 128 bytes a unit of r3_units, not
 16 GiB). tests/safety ok_mem_tree (four workers in a loop of
 4, one through nd_fork, wait4 through a multiplexing wrapper: finite) and
-ok_mem_tree_why (each cause) pin the rules.
+ok_mem_tree_why (each cause) pin the rules. A worker loop that exits
+through a raw syscall (exit_group in nq_run, bs_wloop, ys_child; exit in
+rcw_worker; spv_exit_group in spv_child) is no call that never returns
+to the rule, so its child block "leaves"; drivers/node_follow.tl
+ys_fork, node/propose.tl rcw_fork, net/peers.tl np_nq_start,
+net/bstore.tl bs_wstart and node/spv.tl spv_fork end the block in an
+`exit(0)` (px_exit in spv_fork: a function that reaches the import
+workers' table exits through its drain) that the worker never reaches,
+14 of the 59 causes; node/val_harness.tl vh_go (the metrics process,
+vh_serve: its fork was the validators' node_start "fork" cause) and
+node/fpx.tl fpx_start (px_exit of fpx_worker's code) since, 3 more
+(fpx_start's two "leaves" are "count" now: the persistent workers
+restart with no bound on how often). Each such exit is a halt site
+(halts_input): vh_serve, propose.tl rcw_worker and fpx_worker return to
+it instead of exiting themselves (the same raw exit, the same code), so
+the child blocks' exits add none.
 
 Two more default-on pieces, and the claims they allow:
 
@@ -2127,6 +2142,41 @@ pl_put, node/val_glue.tl vg_bd_keep and consensus/outcome.tl oc_keep, the
 same leak as 5143bacc, found by 215 and left for the block-path allocation
 work.
 
+Input paths (peer, RPC and block input) take nothing per input from the
+arena in the node builds: every function an input handler reaches has a
+per-call form (`mem f`) of 0 but the startup reservations, first-use
+blocks and once regions it calls. Three did not: consensus/epoch.tl ep_save
+took its PATH.tmp and directory names (4,104 bytes a call) from the arena
+on every epoch transition, and node/handler_par_tail.tl exec_par_oclear's
+window tables (6 MiB) counted once per TL_PARX window in the followers
+(yf_import's arena "mem why" line), its first-use guard `on == 1 &&
+px_ot == 0` being no first-use block; and net/conn.tl nc_room regrew the
+record buffer (by doubling) to each new largest record a peer sent, the
+smaller ones left in the arena. ep_save names them in fixed buffers (a
+path over 4,096 bytes is refused, as before), exec_par_oclear's guard is
+a block of its own, and nc_room takes a whole record's bytes (NS_RMAX +
+64) on first use, nc_send and nc_recv refusing longer records before it
+as they did; tests/safety ok_mem_input_bufs and reject_mem_input_bufs
+(212 and 213 for the old shapes) pin the three. node/rpc_workers.tl
+rwp_fresh mapped the live generation's page (RWP_LIVE) under `rwp_ep ==
+0`, a guard set only after an epoll set that can fail, so every call
+counted it (the follower calls rwp_fresh per input line, the validator
+per front-worker start through rfr_start and val_rpc.tl vr_fr_go); the
+mapping is a first-use block of its own (`if rwp_live == 0`), and the
+followers' `mem total` fell by 1.23e13 bytes, the validators' by
+1.23e12. The follower
+with the stub state (node/state_store.tl) copied every code it was given
+into the arena (bk_state_set_code, prestate_account), though its tables
+start empty at every block (prestate_reset): each block's codes stayed
+behind until the 16 GiB arena was full, and its "mem why" lines (tp_wb_run,
+pax_apply1: arena per code) left every input path of that build without a
+per-call bound. The codes now go to one region of SV_CODEB bytes, mapped
+once in sv_init (MAP_NORESERVE, 4 KiB pages) and emptied by prestate_reset
+(sv_ctake): a block whose codes pass SV_CODEB, the arena's size, is
+refused as one past SV_MAXA accounts is (cap_hit, CapKind.Codes: the
+block is ImpErr.UnavCap), so no block the arena held is refused, and the
+build's input roots allocate nothing per call.
+
 `tlc mem0 v` prints every site's bytes per call (`mem s FN line L k K d
 DEST n BYTES CALLEE`) and every walked function's forms (`mem f`), to find
 where a bound comes from.
@@ -2137,13 +2187,13 @@ Memory ratchet: mem_node_causes <= 0 sites (the sites that leave a node build's 
 
 Memory ratchet: mem_node_bounded >= 5 builds (of the node builds, follower lite and full, validator full, xe and disk3, those whose whole bound `mem total` is finite as a form in their inputs: 0 at phase 1, 3 since phase 2, the validator builds; 5 since phase 3; it only rises).
 
-Memory ratchet: mem_escapes <= 6 annotations (@mem_once and @mem_grow in src-tl outside the tests: fpx_init and pax_init, and the four arena regrowths 215 found; it only falls).
+Memory ratchet: mem_escapes <= 2 annotations (@mem_once and @mem_grow in src-tl outside the tests: fpx_init and pax_init, and the four arena regrowths 215 found at the first count; 2 since those four buffers moved to startup reservations (mp_add, pl_put, vg_bd_keep, oc_keep: #930, #946) and lost their @mem_grow; it only falls).
 
 Memory ratchet: mem_resident >= 11 mappings (the node builds' fixed mappings counted at their fill counter's capacity: @mem_fill claims that hold, "mem fill ... form" lines; disk3's v3t_aslab, v3t_sslab, v3t_aix and v3t_six at the first count; 11 with phase 3's r3_pw (a global array, in the validator and disk3) and rs_mem (in all five); it only rises).
 
 Memory ratchet: mem_tree_bounded >= 107 programs (of the test driver programs, those whose process-tree bound, "mem tree form": the parent and every forked child's count times its private pages, is finite; 108 of 135 at the first count, phase 3; 107 of 134 without tests/xe_jit, deleted with the xe JIT page; it only rises).
 
-Memory ratchet: mem_tree_causes <= 59 causes (the "mem tree why" lines of the five node builds: forks whose count has no bound, child blocks that can leave, forks with no child block; 59 at the first count, 10 to 14 a build; it only falls).
+Memory ratchet: mem_tree_causes <= 42 causes (the "mem tree why" lines of the five node builds: forks whose count has no bound, child blocks that can leave, forks with no child block; 59 at the first count, 10 to 14 a build; 45 once the child blocks of ys_fork, rcw_fork, np_nq_start, bs_wstart and spv_start (now spv_fork) end in an exit their worker never reaches, 6 to 12 a build; 42 once node/val_harness.tl vh_go's (the metrics process: its fork was node_start's "fork" cause in the three validator builds) and node/fpx.tl fpx_start's do too, 5 to 12 a build, fpx_start's two then counted as a fork count with no bound; it only falls).
 
 Input growth. What arrives from outside (a request, a peer's message, a
 block to import) must not size an allocation with no declared bound.
@@ -3141,9 +3191,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 552 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 549 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 4925 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 4907 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3153,9 +3203,9 @@ Raised from 36 to 43 for the shared-memory intrinsics: mfence(), pause(), rdtsc(
 
 Raised from 43 to 44 for fence_sl(): lock or qword [rsp], 0, the store-before-load order on write-back memory; its test is tests/tl0 fence_sl (the store-buffering litmus over two processes).
 
-Crypto lane ratchet: crypto_trusted <= 72 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 69 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
-Crypto lines ratchet: crypto_trusted_lines <= 1334 function lines of @trusted functions in src-tl/crypto.
+Crypto lines ratchet: crypto_trusted_lines <= 1316 function lines of @trusted functions in src-tl/crypto.
 
 Ratchet: constant time >= 1956 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs (the BLS threshold share and the DKG's secrets declared, the secp256k1 key followed into the nonce derivation; 1571 before), each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
@@ -3716,7 +3766,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/verify.tl` | `cwx_h2c_q` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwv_bptr_of` | cwv_bptr[k] and cwv_blen[k] are set together from cw_cbuf and cw_clen (cwv_batch_add), a span cw_decode_cert got; halts unless n is cwv_blen[k] |
 | `src-tl/consensus/verify.tl` | `cwv_getrandom` | getrandom(2) into cwv_dg; a halting check keeps it inside |
-| `src-tl/crypto/bls12381_jit.tl` | `bj_b` | stores one byte at bj_pos in the JIT page bj_code (the BJ_PAGE-byte page bj_init maps); bj_pos is that page's fill counter, @capacity(BJ_PAGE, trusted) |
 | `src-tl/crypto/bls12381_jit.tl` | `bj_prot` | mprotect(2) of bj_code, the BJ_PAGE-byte page bj_init mapped with rt_mmap |
 | `src-tl/crypto/bls12381_jit.tl` | `ct_fp_mul` | dispatches to JIT-generated code through call2 on fe slots |
 | `src-tl/crypto/bls12381_jit.tl` | `ct_fp_sqr` | dispatches to JIT-generated code through call2 on fe slots |
@@ -3776,11 +3825,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/secp256k1_jit.tl` | `kj_cpuid` | CPUID probe: f is x86_jit.tl's probe page (xjn_probe_build), which call2 runs to write cpuid(leaf)'s eax..edx to the 16 bytes at buf |
 | `src-tl/crypto/sha256.tl` | `sha256_blocks` | compresses the n 64-byte blocks of caller memory at p, on the SHA-NI code through s2_jit_st (mapped by sha256_use_shani) or the tl0 rounds |
 | `src-tl/crypto/sha256.tl` | `sha256_update` | streams len caller bytes at addr through s2blk; no @span on addr yet: the top-up copy needs s2_fill + i <= 64 and i <= len for i = min(64 - s2_fill, len), and the tail len - i < 64, relations the span proofs do not keep; stores s2_fill only below 64 (its @range) |
-| `src-tl/crypto/x86_jit.tl` | `xj_b` | stores one byte at xj_pos in the JIT buffer xj_code (the 64 KiB page xj_begin maps); xj_pos is that page's fill counter, @capacity(XJ_PAGE, trusted) |
 | `src-tl/crypto/x86_jit.tl` | `xj_end` | mprotect(2) of the XJ_PAGE-byte page xj_begin mapped to read+exec |
 | `src-tl/crypto/x86_jit.tl` | `xj_copy` | runs xj_copy_build's rep movsb page through call2 on the 16-byte block xj_cpc (dst, src): it writes only the n bytes at dst (the caller's span) from the n at src; halts when it is not built |
 | `src-tl/crypto/x86_jit.tl` | `xj_probe` | CPUID and XGETBV probes: runs xjn_probe_build's page (k 0) or xjk_xgetbv_build's (k 1) through call2, which writes to the 16-byte arena block xjn_cpu, and reads the u32 at off (at most 12) back |
-| `src-tl/crypto/x86_jit.tl` | `xj_patch32` | patches the 4 bytes at offset at (at + 4 <= xj_pos: the rel32 of a forward jcc xjk_fwd or jmp/call xjk_fwd5 emitted) in the JIT page xj_code |
 | `src-tl/drivers/engine_admit.tl` | `eal_vr_anchor` | node/val_rpc.tl's vr_anchor of the n block bytes at b (ea_gen_synth's block, a buffer without a span) |
 | `src-tl/drivers/engine_admit.tl` | `eal_spv_sink` | node/val_rpc.tl's spv_sink of a pool entry's n raw bytes at p and its 32-byte hash at h32 (node/rpc_pool.tl's entry slots, which carry no span) |
 | `src-tl/drivers/engine_admit.tl` | `eal_state_account` | the state front's state_account of the 20 bytes at a20 into the 32-byte bal32 and codehash32 (@legacy or trusted) |
@@ -4284,7 +4331,7 @@ left out; the run-phase reach is 6,067 functions in the full build and
 6,728 in the xe build (5,050 and 5,519 from the consensus handlers alone at
 47b1a659). docs/TYPES_LEDGER.md lists them by file and lane.
 
-Static allocation ratchet: static_alloc <= 13 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
+Static allocation ratchet: static_alloc <= 9 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
 
@@ -9157,10 +9204,17 @@ block, for ALONE_MS (default 20 s) it prints "removed, no peers or
 progress for 20000 ms; following from the RPC", writes its committed
 state (the finalized tip's, with the network identities of genesis and
 every committed boundary, node/fin.tl) as a node/snap.tl snapshot to
-JOURNAL.snap and exits 3, and `tl-validator-full.sh` then runs the tl
+JOURNAL.snap and exits 106 (VD_REMOVED, a code nothing else the validator
+links exits with), and `tl-validator-full.sh` then runs the tl
 follower (`scripts/mixnet/tl-follow.sh`, snapshot JOURNAL.snap) on its RPC
 list, which resumes after that tip instead of re-executing from genesis
-(JOURNAL.removed sends a restart of the slot straight back to following);
+(JOURNAL.removed sends a restart of the slot straight back to following).
+The launcher follows on 106 alone: any other nonzero exit stops it with
+the code on stderr. Removal was exit 3 until a genesis over the
+validator's 16 MiB read buffer halted it with sys.tl's code 3 and the
+launcher turned that validator into a follower; the validator now maps
+GENESIS at its own size (tests/node/val_full's 17 MiB genesis, and
+tests/launcher/differential.py's no-follow cases for exits 3 and 1);
 check.sh reads its log as a follower's from that line on. The validator
 writes the same snapshot when SECONDS runs out (tests/node/val_full step
 6: a snapshot at block 150 loads in the follower and 151..200 import all
