@@ -204,9 +204,9 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
     return 0;
 }
 
-// The pool's, the RPC errors', the RPC cache's, sighash's and the BLOCKHASH
-// ring's start-up allocators, which sx_validator's main calls next: none in
-// the stub build.
+// The pool's, the RPC errors', the RPC cache's, sighash's, the BLOCKHASH
+// ring's, the handler's and the boundary digests' start-up allocators, which
+// sx_validator's main calls next: none in the stub build.
 @total fn pl_maps() -> u64 {
     return 0;
 }
@@ -226,5 +226,11 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
     return 0;
 }
 @total fn if_bh_init() -> u64 {
+    return 0;
+}
+@total fn hd_init() -> u64 {
+    return 0;
+}
+@total fn vg_bd_dig_once() -> u64 {
     return 0;
 }
