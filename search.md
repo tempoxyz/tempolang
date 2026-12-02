@@ -52,3 +52,8 @@ Rules tried: single view >256 (fired on tip20 startup burst), 8 in a row >256 (f
 
 | Dec 2 04:18 PST | public-mix SRC=1 1M cold tx/s (xe_box d3run) | 15,569 (GDRAIN=0, median of 3) | 18,615 (GDRAIN=1, median of 3, +19.6%; g1 Rust-replayed all_ok, 376 blocks) | 07937d423 / gdflip-0379 | same as above |
 - GDMAX=128: 16,465 (cap kills most of the gain). ahead=0 everywhere (the chain-clock theory is out). The p99 tail is periodic, every ~43 blocks, and mostly not pace: store-side?
+
+## RDCH and GADM (Dec 2 04:58 PST, box xerdch-3ba6)
+- p99 confirmed: every >800 ms interval is a 600-1,050 ms re-read view advance (radv). TL_V2_RDCH=1 doesn't shorten them. W1 owns it (advance between blocks next).
+- 2nd replayed GDRAIN=1 chain: gv 18,500, Rust all_ok 375 blocks.
+- GADM alone (#1067): 17,156, sent 35k, 95% of blocks cap-bound: L-bound. GDRAIN alone is higher (18.5-18.8k).
