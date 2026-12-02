@@ -222,8 +222,9 @@ build-rrp)
   # the toolchain every bench box built it with; RRP_TOOLCHAIN= takes the cargo on PATH
   tc=${RRP_TOOLCHAIN-1.100.1}
   rlog=$SD/logs/build-rrp.log
-  # a binary already built from this tree's patch is kept
-  if [ -x "$out" ] && [ -x "$out-trie-check" ] && [ "$(cat "$out.rr_patch" 2> /dev/null)" = "$(sha256sum "$PATCH" | cut -d' ' -f1)" ]; then
+  # a binary already built from this tree's patch is kept, only if it holds the patch's switch (a build
+  # cache can compile reth from unpatched sources and still leave the .rr_patch sidecar)
+  if [ -x "$out" ] && [ -x "$out-trie-check" ] && [ "$(cat "$out.rr_patch" 2> /dev/null)" = "$(sha256sum "$PATCH" | cut -d' ' -f1)" ] && grep -q TEMPO_RR_INCREMENTAL "$out"; then
     log "$out: already built with rr_patch $(rrp_id), kept"; echo "$out"; exit 0
   fi
   for d in "$SD/src" "$SD/logs" "$CARGO_HOME" "$tgt" "$(dirname "$out")" "$src"; do
@@ -233,7 +234,7 @@ build-rrp)
   done
   # one build at a time per SD: a second waits for the first, then keeps its binary
   exec 9> "$SD/.build-rrp.lock" && flock -w 7200 9 || die "build-rrp: another build-rrp holds $SD/.build-rrp.lock"
-  if [ -x "$out" ] && [ -x "$out-trie-check" ] && [ "$(cat "$out.rr_patch" 2> /dev/null)" = "$(sha256sum "$PATCH" | cut -d' ' -f1)" ]; then
+  if [ -x "$out" ] && [ -x "$out-trie-check" ] && [ "$(cat "$out.rr_patch" 2> /dev/null)" = "$(sha256sum "$PATCH" | cut -d' ' -f1)" ] && grep -q TEMPO_RR_INCREMENTAL "$out"; then
     log "$out: built with rr_patch $(rrp_id) while this one waited, kept"; echo "$out"; exit 0
   fi
   : > "$rlog" || die "build-rrp: cannot write $rlog"
