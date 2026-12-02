@@ -391,6 +391,12 @@ fn ndr_skip(on: u64) -> u64 {
     if wsub(ndr_h, ndr_tc) < NDR_RN {
         return NdrErr.Ok;
     }
+    return ndr_room_wait();
+}
+
+// The ring full: the producer waits for the worker's tail.
+@event("ring full: waits for the NDB root worker")
+@total fn ndr_room_wait() -> NdrErr {
     let spins = 0;
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
