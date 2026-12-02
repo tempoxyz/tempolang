@@ -140,7 +140,7 @@ priv var sx_sidx_at: u64;     // sx_sn at which sx_sidx_due next checks the whol
 gen Sx ends by sx_reset counter sx_gen grows by sx_init, sx_slot, sx_slookup protects sx_n, sx_sn, sx_shead, sx_snext, sx_shmax, sx_aslot, sx_ahash, sx_shash, sx_addr, sx_ah_set, sx_sh_set reads sx_sto;
 unit SxEnt@Sx;
 
-fn sx_init() -> u64 {
+@once fn sx_init() -> u64 {
     if sx_inited == 1 {
         return 0;
     }
@@ -545,7 +545,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 // A probe past SX_MAXP cells continues here from h0 + p0 to the end of its
 // table (t: 0 the addresses, k the address; 1 storage, 2 transient, account
 // i and key k), returning the key's cell or the empty cell where it goes.
-@event("probe overflow: counted, not budgeted") @halts("unreviewed") fn sx_p_far(t: u64, i: u64, k: u64, h0: u64, p0: u64) -> u64 {
+@event("probe overflow: counted, not budgeted") @halts("unreviewed") @span(k, 32) fn sx_p_far(t: u64, i: u64, k: u64, h0: u64, p0: u64) -> u64 {
     sx_n_far = wadd(sx_n_far, 1);
     let p = p0;
     if t == 0 {
@@ -638,7 +638,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 }
 
 // A new storage entry for (account i, key k) at its empty cell h (sx_slookup's miss).
-@halts("unreviewed") @pre(h <= SX_SMASK) fn sx_snew(i: u64, k: u64, h: u64) -> u64 {
+@halts("unreviewed") @span(k, 32) @pre(h <= SX_SMASK) fn sx_snew(i: u64, k: u64, h: u64) -> u64 {
     let n = sx_sn;
     if n >= SX_MAXS || i >= SX_MAXA {
         rt_fatal(95); return 0;
@@ -662,7 +662,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 }
 
 // A new transient entry for (account i, key k) at its empty cell h (sx_tfind's miss).
-@halts("unreviewed") @pre(h <= SX_TMASK) fn sx_tnew(i: u64, k: u64, h: u64) -> u64 {
+@halts("unreviewed") @span(k, 32) @pre(h <= SX_TMASK) fn sx_tnew(i: u64, k: u64, h: u64) -> u64 {
     let n = sx_tn;
     if n >= SX_MAXT {
         rt_fatal(95); return 0;
@@ -839,14 +839,14 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 
 // ---- storage (t = 0) and transient storage (t = 1) ----
 
-@trusted("raw limb access: its word arguments are 32-byte cells") fn sx_shash_of(i: u64, k: u64) -> u64 {
-    return sx_mix(load64(k) ^ wmul(load64(k + 8), SX_K1) ^ wmul(load64(k + 16), SX_K2) ^ wmul(load64(k + 24), SX_K3) ^ wmul(i + 1, 0x2545F4914F6CDD1D));
+@span(k, 32) fn sx_shash_of(i: u64, k: u64) -> u64 {
+    return sx_mix(load64(k) ^ wmul(load64(k + 8), SX_K1) ^ wmul(load64(k + 16), SX_K2) ^ wmul(load64(k + 24), SX_K3) ^ wmul(wadd(i, 1), 0x2545F4914F6CDD1D));
 }
 
 // Entry index + 1 of (acct i, key k) in table t; with create, made (zero) when absent.
 // The storage (t = 0) or transient (t = 1) entry for (account i, key k):
 // index + 1, or 0 when absent and create is 0.
-@effect(rawstate) fn sx_sfind(t: u64, i: u64, k: u64, create: u64) -> u64 {
+@effect(rawstate) @span(k, 32) fn sx_sfind(t: u64, i: u64, k: u64, create: u64) -> u64 {
     if t == 1 {
         return sx_tfind(i, k, create);
     }
@@ -875,7 +875,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 // sx_slookup's flag on an entry it just made (index + 1 is below it).
 const SX_NEW = 4294967296;
 
-@effect(rawstate) fn sx_sfind_s(i: u64, k: u64, create: u64) -> u64 {
+@effect(rawstate) @span(k, 32) fn sx_sfind_s(i: u64, k: u64, create: u64) -> u64 {
     let r = sx_slookup(i, k, create);
     if r == 0 {
         return 0;
@@ -903,7 +903,7 @@ const SX_NEW = 4294967296;
 // 0 when absent and create is 0. A node state read (the SPF's state_sload)
 // looks entries up here, so the lazy load never re-enters itself.
 @insns(41227)
-fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
+@span(k, 32) fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     let h0 = sx_shash_of(i, k) & SX_SMASK;
     let p = 0;
     while p < SX_MAXP fuel SX_MAXP {
@@ -938,7 +938,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 }
 
 @insns(41162)
-@halts("unreviewed") fn sx_tfind(i: u64, k: u64, create: u64) -> u64 {
+@halts("unreviewed") @span(k, 32) fn sx_tfind(i: u64, k: u64, create: u64) -> u64 {
     let h0 = sx_shash_of(i, k) & SX_TMASK;
     let p = 0;
     while p < SX_MAXP fuel SX_MAXP {
@@ -976,7 +976,8 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return sx_sto + SX_SE * e;
 }
 
-@total @pre(e < SX_MAXT) fn sx_tent(e: u64) -> u64 {
+@pre(e < SX_MAXT) @span(return, SX_TE) fn sx_tent(e: u64) -> u64 {
+    sx_init();
     return sx_ts + SX_TE * e;
 }
 
@@ -1052,7 +1053,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return 0;
 }
 
-@effect(rawstate) fn sto_set(i: u64, k: u64, v: u64) -> u64 {
+@effect(rawstate) @span(k, 32) fn sto_set(i: u64, k: u64, v: u64) -> u64 {
     let e1 = sx_sfind(0, i, k, 1);
     if e1 == 0 || e1 > SX_MAXS {
         rt_fatal(95); return 0;
@@ -1063,7 +1064,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return 0;
 }
 
-@effect(rawstate) fn sto_get(i: u64, k: u64, out: u64) -> u64 {
+@effect(rawstate) @span(k, 32) fn sto_get(i: u64, k: u64, out: u64) -> u64 {
     let e = sx_sfind(0, i, k, 0);
     if e == 0 {
         w_zero(out);

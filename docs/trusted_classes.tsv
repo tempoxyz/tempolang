@@ -232,7 +232,6 @@ src-tl/exec/state.tl	sx_ef	region_global	regions
 src-tl/exec/state.tl	sx_ef_set	region_global	regions
 src-tl/exec/state.tl	sx_tf	region_global	regions
 src-tl/exec/state.tl	sx_tf_set	region_global	regions
-src-tl/exec/state.tl	sx_shash_of	region_param	regions
 src-tl/exec/state.tl	sx_dla_at	region_global	regions
 src-tl/exec/statetest.tl	st_st64	region_param	regions
 src-tl/exec/statetest.tl	st_argv_raw	argv	sys

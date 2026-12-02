@@ -607,7 +607,7 @@ fn ev_cold_acct_skip(k: u64, pre: u64) -> u64 {
     return left - pre < ev_sub(gp(GP_COLD_ACCOUNT), gp(GP_WARM));
 }
 
-@grant(rawstate) fn ev_cold_slot_skip(key: u64, cold: u64) -> u64 {
+@grant(rawstate) @span(key, 32) fn ev_cold_slot_skip(key: u64, cold: u64) -> u64 {
     if cf_gas < gp(GP_WARM) {
         return 1;
     }
@@ -2737,10 +2737,11 @@ fn ev_jump_ok(d: u64) -> u64 {
         return EvStatus.Cont;
     }
     if op == 0x54 {
-        if ev_cold_slot_skip(ev_a(0), ev_sub(gp(GP_COLD_SLOAD), gp(GP_WARM))) {
+        let key = stk + (EV_SLO - 32) + (cf_sp << 5);      // ev_a(0)
+        if ev_cold_slot_skip(key, ev_sub(gp(GP_COLD_SLOAD), gp(GP_WARM))) {
             return EvStatus.Err;
         }
-        let e1 = sx_sfind(0, cf_self, ev_a(0), 1);
+        let e1 = sx_sfind(0, cf_self, key, 1);
         if e1 == 0 || e1 > SX_MAXS {
             rt_fatal(99); return 0;
         }
@@ -2756,7 +2757,7 @@ fn ev_jump_ok(d: u64) -> u64 {
         return EvStatus.Cont;
     }
     if op == 0x55 {
-        return ev_sstore();
+        return ev_sstore(stk);
     }
     if op == 0x58 {
         return ev_push64(ev_sub(cf_pc, 1)) + EvStatus.Cont;
@@ -2771,7 +2772,7 @@ fn ev_jump_ok(d: u64) -> u64 {
         return EvStatus.Cont;
     }
     if op == 0x5c {
-        let e = sx_sfind(1, cf_self, ev_a(0), 0);
+        let e = sx_sfind(1, cf_self, stk + (EV_SLO - 32) + (cf_sp << 5), 0);   // ev_a(0)
         if e > SX_MAXT {
             rt_fatal(99); return 0;
         }
@@ -2786,7 +2787,7 @@ fn ev_jump_ok(d: u64) -> u64 {
         if cf_static {
             return EvStatus.Err;
         }
-        let e1 = sx_sfind(1, cf_self, ev_a(0), 1);
+        let e1 = sx_sfind(1, cf_self, stk + (EV_SLO - 32) + (cf_sp << 5), 1);   // ev_a(0)
         if e1 == 0 || e1 > SX_MAXT {
             rt_fatal(99); return 0;
         }
@@ -2823,17 +2824,17 @@ fn ev_jump_ok(d: u64) -> u64 {
 }
 
 // EIP-2200 / 2929 / 3529 SSTORE.
-@grant(rawstate) fn ev_sstore() -> u64 {
+@grant(rawstate) @span(stk, EV_STKB) fn ev_sstore(stk: u64) -> u64 {
     if cf_static {
         return EvStatus.Err;
     }
     if cf_gas <= gp(GP_SSTORE_STIPEND) {
         return EvStatus.Err;
     }
-    if ev_cold_slot_skip(ev_a(0), gp(GP_COLD_SLOAD)) {
+    let key = stk + (EV_SLO - 32) + (cf_sp << 5);      // ev_a(0)
+    if ev_cold_slot_skip(key, gp(GP_COLD_SLOAD)) {
         return EvStatus.Err;
     }
-    let key = ev_a(0);
     let val = ev_a(1);
     let e1 = sx_sfind(0, cf_self, key, 1);
     if e1 == 0 || e1 > SX_MAXS {
