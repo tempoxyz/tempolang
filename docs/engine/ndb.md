@@ -16,8 +16,8 @@ only where the node keeps them:
 - **(a) A store of its own.** The owner's finalized slots live in a resident table (store/ndb.tl, `ndb_`) with
   its own WAL (`ndb.wal`) and checkpoint (`ndb.ckpt`), never in v2's staging, layers, pages or merges.
   `v2_rewrite_run` never runs for it; v2 keeps the owner's account, whose storage root is given.
-- **(b) A root worker of its own.** A forked process (store/ndb_root.tl, `ndr_`) holds the owner's storage trie
-  fully resident (store/mpt_mem.tl) at r3's position, applies the owner's writes as they stream, and posts one
+- **(b) Root workers of its own.** Forked processes (store/ndb_root.tl, `ndr_`; TL_NDB_W of them, sharded by
+  first nibble) hold the owner's storage trie fully resident (store/mpt_mem.tl) at r3's position, applies the owner's writes as they stream, and posts one
   32-byte storage root per close. r3 never sees the owner's leaves: `r3_slot` diverts them (store/r3.tl, the
   external owner, `r3_config_xown` mode Ext), and the NonceManager account leaf takes the posted root in phase 2.
   r3's side is built (docs/engine/r3.md "The external owner": the r3x_* seam, XROOT, R3_A_XR), with a model seam
@@ -58,20 +58,29 @@ L reads the newest value (every key it misses was last changed at or before the 
 table's eviction limit); a forked reader at E walks prev to the newest version at or before E and refuses (pin
 newer) when the chain leaves the arena. The arena keeps the versions of the last K epochs (bytes-bounded).
 
-## The root worker (store/ndb_root.tl)
+## The root workers (store/ndb_root.tl)
 
-`ndr_init()` maps one MAP_SHARED area before any fork (a control page: head, tail, sleep and wait words, the
-error word, the worker's pid; a results page of 64 entries {bn + 1, root} at bn % 64; a ring of 65,536 fixed
-64-byte records with a kind byte each: PUT hashed slot + value, CLOSE bn, WIPE, STOP) and reads TL_NDR_FLUSH
-(hash-ahead interval, default 8192; 0: at closes only) and TL_NDR_CAN (1: every 7th root posted a bit off).
-`ndr_start(src, n)` forks the worker (the producer's large private mappings left out of it, but the one at
-src), which builds its mpt_mem trie from the seam `ndb_base_at(i, hs_out32, val_out32)` for i < n
-(store/ndb_base_none.tl: none) and posts the base root (`ndr_base_root`). The producer appends with
-`ndr_put(hs32, val32)` (zero deletes), `ndr_wipe()` and `ndr_close(bn)` (in order), waiting on the worker's
-tail when the ring is full; any process forked after `ndr_init` reads a root with `ndr_root(bn, out32)`
-(polls, then a futex sleep; NdrErr.Old once the entry holds a later close's root, NdrErr.Dead when the worker
-died). `ndr_stop()` ends it; `ndr_stat` gives its counters. tests/store/ndr.sh checks every root against
-store/mpt.tl's root of the same slots from scratch, and its canary.
+W workers (TL_NDB_W, default 4, 1..16) share the trie by first nibble: worker w owns the nibbles x with
+(x * W) >> 4 == w (r3's partition) and keeps one mpt_mem trie per owned nibble over the 63-nibble suffix of its
+keys, so each subtrie's root node is the full trie's node at depth 1. `ndr_init()` maps one MAP_SHARED area
+before any fork (a global page: the error word, a gone word, the started count; per worker a region of control
+words (head, tail, sleep and wait words, its pid, its sequence word, its counters), 64 result entries at bn % 64
+and a base entry, and a ring of 65,536 fixed 64-byte records with a kind byte each: PUT hashed slot + value,
+CLOSE bn, WIPE, STOP) and reads TL_NDB_W, TL_NDR_FLUSH (a worker's hash-ahead interval, default 8192 / W; 0: at
+closes only) and TL_NDR_CAN (1: every 7th root posted a bit off). `ndr_start(src, n)` forks the workers (the
+producer's large private mappings left out of them, but the one at src); each scans the seam
+`ndb_base_at(i, hs_out32, val_out32)` for i < n, inserts its nibbles' pairs and posts its base entry
+(`ndr_base_root`). The producer appends with `ndr_put(hs32, val32)` (zero deletes) to the key's worker, and
+`ndr_wipe()` and `ndr_close(bn)` (in order) to all of them, waiting on a worker's tail when its ring is full.
+At a close a worker posts per owned nibble empty, or the hash of the subtrie's root node (never under 32 bytes of
+RLP, so the reference a branch holds) and its single root (the full trie's root were that nibble alone: a leaf or
+extension with the nibble put before its path, a branch under an extension of the nibble). Any process forked
+after `ndr_init` reads a root with `ndr_root(bn, out32)`: it waits for every worker's entry (polls, then a futex
+sleep on the first missing worker's sequence word; NdrErr.Old once an entry holds a later close's, NdrErr.Dead
+when a worker died) and combines them: no nibble the empty trie's root, one its single root, more the hash of the
+17-item branch of their references. `ndr_stop()` ends them; `ndr_stat` gives their counters. tests/store/ndr.sh
+checks every root against store/mpt.tl's root of the same slots from scratch at 1, 2, 4 and 16 workers (tiny
+tries too), and its canary.
 
 ## Durability
 

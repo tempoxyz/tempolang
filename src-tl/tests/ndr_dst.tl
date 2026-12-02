@@ -3,7 +3,14 @@
 // store/mpt.tl's sorted builder (an independent construction: mpt_mem
 // never runs here), every block.
 //
-//   ndr_dst SEED N BLOCKS FLUSH CAN OPS MODE
+//   ndr_dst SEED N BLOCKS FLUSH CAN OPS MODE NIB
+//
+// The workers are TL_NDB_W's (store/ndb_root.tl ndr_init). NIB shapes the
+// keys' first byte: under 256 every key's first byte is NIB (one first
+// nibble, one second: its subtrie's root a leaf or an extension), 256 + x
+// every key's first nibble x (its root a leaf or a branch), 300 every
+// key's first nibble 3 or 12; anything else (the default) leaves keys as
+// they are.
 //
 // MODE 0 (check): a base of N slots (about 1 in 16 an empty cell the seam
 // skips) given through the seam ndb_base_at, then BLOCKS blocks of OPS
@@ -15,7 +22,8 @@
 // one block behind; one block's root is read by a forked child too; after
 // more than 64 closes the first must answer NdrErr.Old; the worker's leaf
 // count must equal the model's; then a second worker over an empty base
-// gives the empty root and, killed, answers NdrErr.Dead instead of hanging.
+// gives the empty root and, one of its workers (SEED % W) killed, answers
+// NdrErr.Dead instead of hanging.
 // One line "ndr_dst ... bad=0 ..." and exit 0 when all hold.
 //
 // The generated keccak (crypto/hash_jit.tl, as the node runs) in MODE 1
@@ -25,8 +33,9 @@
 // (half overwrites, a quarter new slots, a quarter deletes, values of 1..8
 // bytes), then (MODE 1) the ring drained before the close or (MODE 3) the
 // close at once; prints the base build, the close-to-root latency
-// (median, mean, max), the worker's CPU and apply time per write, hashing
-// per close, and its memory.
+// (median, mean, max), the workers' CPU and apply time per write (summed
+// over the workers; puts= the writes sent), hashing per close (summed),
+// worker 0's memory and the workers' pools.
 
 const D_MAXID = 8388608;
 var d_v: [u64; 8388608];           // per slot id: its value word (0: absent)
@@ -35,6 +44,8 @@ var d_rng: u64;
 var d_nid: u64;                    // ids made so far
 var d_nbase: u64;
 var d_mode: u64;
+var d_nib: u64;                    // NIB (above)
+var d_np: u64;                     // writes sent
 var d_key: [u8; 32];
 var d_val: [u8; 32];
 var d_rlp: [u8; 64];
@@ -45,7 +56,7 @@ var d_arg: [u8; 64];
 var d_lat: [u64; 4096];
 var d_path: [u8; 4096];
 var d_st: [u8; 8192];
-var d_labs: [u8; 512] = "ndr_dst seed=| n=| blocks=| flush=| can=| ops=| roots=| bad=| base=| child=| old=| leaves=| model=| dead=| first_bad=| mode=| base_ms=| lat_med_us=| lat_mean_us=| lat_max_us=| cpu_ns_put=| apply_ns_put=| hclose_us=| ahead_us_blk=| rss_kb=| hwm_kb=| pool_mb=| pfull=| live=| empty=| restart=| base_cpu_ms=| skipped=|";
+var d_labs: [u8; 512] = "ndr_dst seed=| n=| blocks=| flush=| can=| ops=| roots=| bad=| base=| child=| old=| leaves=| model=| dead=| first_bad=| mode=| base_ms=| lat_med_us=| lat_mean_us=| lat_max_us=| cpu_ns_put=| apply_ns_put=| hclose_us=| ahead_us_blk=| rss_kb=| hwm_kb=| pool_mb=| pfull=| live=| empty=| restart=| base_cpu_ms=| skipped=| w=| nib=| puts=|";
 
 @trusted("the argv intrinsic: at most 60 bytes of argument i into the 64-byte d_arg; its length") fn d_argv(i: u64) -> u64 {
     return argv(i, d_arg, 0, 60);
@@ -111,6 +122,17 @@ fn d_mkkey(id: u64) -> u64 {
     while j < 4 fuel 4 {
         pf_w64(bufaddr(d_key), 32, 8 * j, d_mix(wadd(wmul(d_seed, 0x100000001B3), wadd(wmul(id, 4), j))));
         j = j + 1;
+    }
+    if d_nib < 256 {
+        d_key[0] = d_nib;
+    } else if d_nib < 272 {
+        d_key[0] = ((d_nib - 256) << 4) | (d_key[0] & 15);
+    } else if d_nib == 300 {
+        let x = 0x30;
+        if (d_key[1] & 1) == 1 {
+            x = 0xc0;
+        }
+        d_key[0] = x | (d_key[0] & 15);
     }
     return 0;
 }
@@ -178,6 +200,7 @@ fn d_put(id: u64, v: u64) -> u64 {
     d_mkkey(id);
     d_mkval(v);
     d_v[id] = v;
+    d_np = wadd(d_np, 1);
     if ndr_put(bufaddr(d_key), bufaddr(d_val)) != NdrErr.Ok {
         return 1;
     }
@@ -420,8 +443,8 @@ fn d_measure(n: u64, blocks: u64, ops: u64) -> u64 {
     }
     let pid = ndr_pid();
     let skipped = fks_n();
+    let np0 = d_np;
     let c0 = ndr_stat(NdrStat.Cpu);
-    let r0 = ndr_stat(NdrStat.Recs);
     let a0 = ndr_stat(NdrStat.Apply);
     let bn = 100;
     let b = 0;
@@ -459,10 +482,7 @@ fn d_measure(n: u64, blocks: u64, ops: u64) -> u64 {
     if ndr_stop() != NdrErr.Ok {
         exit(8);
     }
-    let puts = wsub(ndr_stat(NdrStat.Recs), r0);
-    if puts > blocks {
-        puts = puts - blocks;
-    }
+    let puts = wsub(d_np, np0);
     if puts == 0 {
         puts = 1;
     }
@@ -489,6 +509,8 @@ fn d_measure(n: u64, blocks: u64, ops: u64) -> u64 {
     d_kv(27, ndr_stat(NdrStat.PFull));
     d_kv(28, live);
     d_kv(11, ndr_stat(NdrStat.Leaves));
+    d_kv(33, ndr_stat(NdrStat.Workers));
+    d_kv(35, puts);
     put(10);
     flush();
     return 0;
@@ -502,6 +524,7 @@ fn main() -> u64 {
     let can = d_num(5, 0);
     let ops = d_num(6, 500);
     d_mode = d_num(7, 0);
+    d_nib = d_num(8, 1000);
     d_rng = d_mix(d_seed);
     if n > 7000000 || blocks > 4000 || ops > 1000000 {
         exit(2);
@@ -647,7 +670,11 @@ fn main() -> u64 {
             empty = 1;
         }
         d_put(0, 5);
-        r3s_kill(ndr_pid(), 9);
+        let nw = ndr_stat(NdrStat.Workers);
+        if nw == 0 {
+            nw = 1;
+        }
+        r3s_kill(ndr_wpid(d_seed % nw), 9);
         let e1 = ndr_close(5000);
         let e2 = ndr_root(5000, bufaddr(d_got));
         if e2 == NdrErr.Dead && (e1 == NdrErr.Ok || e1 == NdrErr.Dead) {
@@ -680,6 +707,8 @@ fn main() -> u64 {
     d_kv(29, empty);
     d_kv(13, dead);
     d_kv(32, skipped);
+    d_kv(33, ndr_stat(NdrStat.Workers));
+    d_kv(34, d_nib);
     put(10);
     flush();
     if bad != 0 {
