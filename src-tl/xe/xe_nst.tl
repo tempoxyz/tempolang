@@ -147,6 +147,12 @@ var xn_lrec: u64;
     return xn_rdh(a20, k32, h, out32);
 }
 
+// x3_put_nonce's write of ring slot i: xn_wr's (no tables to answer a miss
+// in memory); over disk3 the index is offered (xe_nst_d3.tl).
+@span(a20, 20, k32, 32, v32, 32) fn xn_ring_wr(i: u64, a20: u64, k32: u64, h: u64, v32: u64) -> u64 {
+    return xn_wr(a20, k32, h, v32);
+}
+
 // The XP line's store reads on L since the last line (xe_nst_d3.tl over
 // disk3); in memory there are none: nothing printed.
 fn xn_lreads() -> u64 {
