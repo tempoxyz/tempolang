@@ -2096,7 +2096,9 @@ fn x3_ring_need(nc: u64) -> u64 {
         return XE_U64;
     }
     x3_rf_mark(0);
+    x3_rcov = X3Rcov.Read;
     if x4_covered() == 1 {
+        x3_rcov = X3Rcov.Covered;
         return x4_ring_skip(nc);     // TL_XE=4: the ring and seen table exact in the arenas (xe_x4.tl)
     }
     x3r_need_reads();                // TL_X3_STRICT=1: a covered epoch reads nothing here (xe_x3r.tl)
@@ -2113,6 +2115,7 @@ fn x3_ring_need(nc: u64) -> u64 {
     let gc = x3_gc;
     if gc != 0 {
         if x3_ring_cov(gc) == 1 {
+            x3_rcov = X3Rcov.Covered;
             return x3_ring_skip(gc, nc, p0);
         }
         tl = x3_et;
@@ -2667,6 +2670,57 @@ fn x3_blk_at(ts: Timestamp, bf: u64, gl: u64) -> u64 {
 // The hot segment's keys for its writes: each position's ring slot key
 // (keccak256(u(pos) . u(2))) and the evicted hash's seen key
 // (keccak256(old . u(1))), XE_KB at a time.
+// 1 when this block's x3_ring_need read nothing (the ring covered): its
+// writes' record-table entries were not read ahead by it, so x3_keys
+// prefetches them (x3_pf_writes)
+enum X3Rcov {
+    Read,                          // x3_ring_need read the ring (or nothing to read)
+    Covered,                       // it read nothing: the ring covered
+}
+var x3_rcov: X3Rcov;
+var x3_n_pfw: u64;                 // keys x3_pf_writes queued (totals)
+
+// A covered block's nonce writes read ahead, one batch (xn_pf, xn_pf_flush:
+// over disk3 admission's d3_prefetch, the keys the record table lacks in
+// one io_uring run): each candidate's ring slot (X3_TRK), the seen entry of
+// the hash it evicts (X3_TOK, X3_TFL 1) and its own seen entry (XR_SEEN),
+// the entries x3_put_nonce writes next. Hints only: nothing when the state
+// does not batch (xn_pf_on 0) or the ring fill read them (not covered).
+// TL_X3_PFW=0 turns it off (A/B); read once
+var x3_pfw_k: [u8; 16] = "TL_X3_PFW=";
+enum X3Pfw {
+    Unread,
+    On,
+    Off,
+}
+var x3_pfw: X3Pfw;
+fn x3_pf_writes(h: u64) -> u64 {
+    if x3_pfw == X3Pfw.Unread {
+        x3_pfw = X3Pfw.On;
+        if imp_env(bufaddr(x3_pfw_k), 10, 1) == 0 {
+            x3_pfw = X3Pfw.Off;
+        }
+    }
+    if x3_pfw == X3Pfw.Off || x3_rcov == X3Rcov.Read || xn_pf_on() == 0 || h > PR_MAXTX {
+        return 0;
+    }
+    let nm = xe_fixa_nm();
+    let i = 0;
+    while i < h fuel PR_MAXTX {
+        let x = x3_tsp(i);
+        xn_pf(nm, x + X3_TRK);
+        if load64(x + X3_TFL) == 1 {
+            xn_pf(nm, x + X3_TOK);
+            x3_n_pfw = wadd(x3_n_pfw, 1);
+        }
+        xn_pf(nm, x3_rec(i) + XR_SEEN);
+        x3_n_pfw = wadd(x3_n_pfw, 2);
+        i = i + 1;
+    }
+    xn_pf_flush();
+    return 0;
+}
+
 fn x3_keys(h: u64) -> u64 {
     if h > PR_MAXTX {
         return 0;
@@ -2713,6 +2767,7 @@ fn x3_keys(h: u64) -> u64 {
     if j2 <= XE_KB {
         xe_kmany(j2);
     }
+    x3_pf_writes(h);
     // the trie keys of the records the writes make (xe_nb.tl xe_gnonce's:
     // each seen entry's, and the ring slot's where it was empty), offered
     // to the state at the write (xn_offer) so it hashes none of them alone;
@@ -4003,6 +4058,8 @@ fn x3_summary() -> u64 {
     put_num(xe_per(x3_l_pbns, 1, h));
     put(' '); put('x'); put('3'); put('_'); put('p'); put('n'); put('_'); put('n'); put('s'); put('=');
     put_num(xe_per(x3_l_pnns, 1, h));
+    put(' '); put('x'); put('3'); put('_'); put('p'); put('f'); put('w'); put('=');
+    put_num(x3_n_pfw);
     x3_rf_print();
     return 0;
 }
