@@ -592,6 +592,16 @@ byte-identical. Not a compile-time rule yet: tl0c drops an attribute put
 before @expand (an @effect there is error 60), so the list is the lint's,
 not an @effect grant list.
 
+## Planted journal room bugs (no past bug)
+
+node/import.tl's block path tests the store's journal room twice: after the
+transactions and again after xe's write-back (xe_leave) and the block's end
+(exec_block_end), which write after the first test, so a block whose writes
+the store refused for a full journal fails with ImpErr.UnavCap. No test
+build links import.tl with the journal cap (TL_V3T_JCAP), so
+scripts/lint-tree.sh requires the second test.
+bugrev/import_room_after_xe deletes it; the lint refuses the tree.
+
 ## Planted vote-journal bugs (no past bug)
 
 Our votes are journaled before they are sent (consensus/simplex.tl sx_emit;

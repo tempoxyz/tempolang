@@ -38,6 +38,16 @@
 #                   a bare BIN ran whatever binary the host's environment
 #                   named BIN (aa9a8fe0, 1967b171). Name the variable for
 #                   what it is (FOLLOW_BIN, TL_VAL_BIN, XE_M1_INPUTS).
+#   import room     src-tl/node/import.tl's block path tests the store's
+#                   journal room again after xe's write-back: after
+#                   "xe_leave();" and "exec_block_end(env)" the function has
+#                   "if state_room() == 2 {" with "return ImpErr.UnavCap;"
+#                   next. xe's write-back and the block's end write after the
+#                   transactions' test, and a write the store refused for a
+#                   full journal leaves a block whose revert is not exact. No
+#                   test build links import.tl with the journal cap
+#                   (TL_V3T_JCAP), so nothing else fails without it
+#                   (bugrev/import_room_after_xe).
 #
 # usage: sh scripts/lint-tree.sh [--fix] [ROOT]   prints "lint-tree: ok" or
 # each problem, exit 1
@@ -80,6 +90,16 @@ x=$(printf '%s\n' "$files" | grep '^src-tl/.*\.tl$' | grep -v '^src-tl/tests/\|/
 [ -z "$x" ] || { echo "lint-tree: a raw store of an xe record's flags word: $(echo "$x" | cut -c1-120 | tr '\n' ';') store xe_rec.tl's xr_set_colf, or a value of xr_colf_set, xr_colf_or or xr_colf_of"; bad=1; }
 k=$(printf '%s\n' "$files" | grep '^src-tl/.*\.tl$' | grep -v '^src-tl/tests/\|/drivers/' | while read -r f; do [ -f "$f" ] && grep -n 'XAD_FLKEEP' "$f" | grep -vE '^[0-9]+:(const XAD_FLKEEP = |@expand fn xad_vkeep\(|// )' | sed "s|^|$f:|" | head -2; done | head -5)
 [ -z "$k" ] || { echo "lint-tree: a verdict's keep mask read outside xad_vkeep: $(echo "$k" | cut -c1-120 | tr '\n' ';') compute the verdict's flags with xe_adm.tl's xad_vkeep"; bad=1; }
+if [ -f src-tl/node/import.tl ]; then
+  ir=$(awk '
+    /^[ \t]*xe_leave\(\);/ { if (s == 0) s = 1; next }
+    s == 1 && /exec_block_end\(env\)/ { s = 2; next }
+    s == 2 && /^}/ { exit }
+    s == 2 && /^[ \t]*if state_room\(\) == 2 \{/ { s = 3; next }
+    s == 3 { if ($0 ~ /^[ \t]*return ImpErr\.UnavCap;/) ok = 1; exit }
+    END { if (ok) print "ok"; else if (s < 2) print "no xe_leave(); then exec_block_end(env)"; else print "no state_room() == 2 test returning ImpErr.UnavCap after them" }' src-tl/node/import.tl)
+  [ "$ir" = ok ] || { echo "lint-tree: src-tl/node/import.tl's block path: $ir: test 'if state_room() == 2 { return ImpErr.UnavCap; }' after xe_leave() and exec_block_end(env), so a write xe's write-back or the block's end made into a full journal fails the block"; bad=1; }
+fi
 if [ -f src-tl/units.tl ] && [ -f src-tl/rt.tl ] && [ "$(grep '^unit ' src-tl/rt.tl)" != "$(grep '^unit ' src-tl/units.tl)" ]; then
   echo "lint-tree: src-tl/units.tl and src-tl/rt.tl declare different units: keep their 'unit' lines identical"; bad=1
 fi

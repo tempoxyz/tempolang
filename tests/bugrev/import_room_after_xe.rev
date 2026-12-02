@@ -1,0 +1,14 @@
+# Planted (no past bug): node/import.tl's block path tests the store's
+# journal room (state_room() == 2: a write the store refused for a full
+# journal) after the transactions only, not again after xe's write-back
+# (xe_leave) and the block's end (exec_block_end). Those write after the
+# first test, so a write-back that fills the journal leaves a block whose
+# revert is not exact and whose seal disk3 refuses. No test build links
+# import.tl with the journal cap (TL_V3T_JCAP), so the tree's lint refuses
+# the missing test.
+class=capacity
+fix="this change (lint-tree's import room check)"
+file=node/import.tl
+edit='s/(return ImpErr.UnavExec;\n    \}\n)    \/\/ again for the writes since[^\n]*\n    if state_room\(\) == 2 \{\n        return ImpErr.UnavCap;\n    \}\n/$1/'
+test='sh scripts/lint-tree.sh'
+want="src-tl/node/import.tl's block path: no state_room\(\) == 2 test returning ImpErr.UnavCap after them"
