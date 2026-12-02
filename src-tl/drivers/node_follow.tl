@@ -2995,6 +2995,7 @@ fn fol_start() -> u64 {
     rjc_init();
     sh_init();
     if_bh_init();
+    hd_init();
     hash_use_jit();                  // crypto/hash_jit.tl: generated keccak and sha256
     tempo_schemas();
     sum_every = SUMMARY_EVERY;
