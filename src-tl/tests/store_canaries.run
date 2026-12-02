@@ -4,3 +4,5 @@ root => sha256 34889e22480d160ec939068908bcf35354c387b7a6304781c8d6aeb6d936bf04
 root_dst 50 12 => sha256 88a0d5b784fcef5782300710a4bd1f0857900a024136a3edf0670be8e7d62230
 # RLP declared lengths bounded by the bytes present, and the nesting bound: 'rlp ok checks=20 mismatches=0'.
 rlp => sha256 5cd1784bdf12c3cf8ac4ff2e6e069ea01b17eb3588b03b2e1b304180801ab0c5
+# A block that fills the state journal is refused (state_room, IfRes.Unavailable) and its abort restores the parent's state: 'jfull ok checks=14 mismatches=0'.
+jfull => sha256 bbdd1518e811b93c3ae63749661f53616dcab3da576d8ebfb1aef2ef10b95ab7

@@ -1560,6 +1560,12 @@ var d3_k_pre: [u8; 16] = "TL_D3_PRE=";
 var d3_n_pre: u64;                 // early closes taken
 var d3_n_prex: u64;                // early closes not taken
 
+// Room left in the block's journal (store/state.tl state_room): store/v3_rt.tl
+// keeps its own (V3T_JMAX), so always 0 here.
+@total @bound(16) fn state_room() -> u64 {
+    return 0;
+}
+
 fn state_root_pre() -> u64 {
     d3_pre_bn = 0;
     if d3_rd() == 1 {

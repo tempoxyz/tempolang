@@ -790,6 +790,15 @@ fn state_root_pre() -> u64 {
     return 0;
 }
 
+// Room left in the block's journal (store/state.tl state_room): 1 past
+// three quarters of SV_MAXJ (a full one sets cap_full: ImpErr.UnavCap).
+@total @bound(16) fn state_room() -> u64 {
+    if sj_n > SV_MAXJ - SV_MAXJ / 4 {
+        return 1;
+    }
+    return 0;
+}
+
 fn state_root(out32: u64) -> u64 {
     if ws_sim == WsSim.Open {
         // the kept trie gives way to the simulated block's

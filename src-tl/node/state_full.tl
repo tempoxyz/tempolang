@@ -719,9 +719,6 @@ fn sf_tclean() -> u64 {
 // their values).
 fn sf_undirty() -> u64 {
     let n = st_dan;
-    if n > ST_D_CAP {
-        exit(83);
-    }
     if n > 0 {
         let da = st_da_s();
         let i = 0;
@@ -732,9 +729,6 @@ fn sf_undirty() -> u64 {
     }
     st_dan = 0;
     n = st_dsn;
-    if n > ST_D_CAP {
-        exit(83);
-    }
     if n > 0 {
         let ds = st_ds_s();
         let i = 0;
@@ -1943,14 +1937,17 @@ var sf_ws_code: SfWsCode;
 }
 
 // A kind 1 (account) and a kind 2 (slot) write set record applied to the
-// open block, journaled: IfRes.Ok, IfRes.Invalid for a full slab.
+// open block, journaled: IfRes.Ok, IfRes.Invalid for a full slab or a
+// full journal (store/state.tl st_jfull).
 @span(q, SF_WS_A) fn sf_ws_set_acct(q: u64) -> u64 {
     let a = st_amk(q + 8);
     if a == ST_FULL {
         return IfRes.Invalid;
     }
     let ar = st_ar(a);
-    st_jacct(ar);
+    if st_jacct(ar) != 0 {
+        return IfRes.Invalid;
+    }
     store64(ar + ST_A_NONCE, load64(q + 32));
     store64(ar + ST_A_EXISTS, load64(q + 40));
     st_cp32(ar + ST_A_BAL, q + 48);
@@ -1970,7 +1967,9 @@ var sf_ws_code: SfWsCode;
         return IfRes.Invalid;
     }
     let sr = st_sr(s);
-    st_jslot(sr);
+    if st_jslot(sr) != 0 {
+        return IfRes.Invalid;
+    }
     st_cp32(sr + ST_S_VAL, q + 64);
     st_dirty_s(sr);
     return IfRes.Ok;

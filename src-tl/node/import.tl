@@ -6760,7 +6760,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         let t = wadd(pool_v(txs), k);
         let s = 0;
         let mt = xe_owns(k) * 20;  // a non-system tx's imp_px_meta facts (xe's run: a payment, src-tl/xe)
-        if skipping == 1 && imp_b_cut == n && ran > 0 && ((imp_b_maxtx > 0 && ran >= imp_b_maxtx) || (imp_b_deadline > 0 && (ran & 15) == 0 && imp_b_clock(k) >= imp_b_deadline)) {
+        if skipping == 1 && imp_b_cut == n && ran > 0 && ((imp_b_maxtx > 0 && ran >= imp_b_maxtx) || (imp_b_deadline > 0 && (ran & 15) == 0 && imp_b_clock(k) >= imp_b_deadline) || state_room() != 0) {
             imp_b_cut = k;
         }
         if skipping == 1 && (k >= imp_b_cut || load8(sk + k) == 1) {
@@ -6893,6 +6893,11 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         imp_px_ts = wsub(wsub(wadd(imp_px_ts, imp_px_clkc()), lt0), wsub(wadd(imp_px_tw, imp_px_tm), lw0));
     }
     imp_px_xnote(txs, n);
+    // a write the store refused for a full journal (state_room 2): the
+    // block fails as unavailable, before any root is taken or deferred
+    if state_room() == 2 {
+        return ImpErr.UnavCap;
+    }
     imp_st_mark(ST_EXEC);
     let le = imp_lanes_end(hf, seen_sys);
     if le != 0 {

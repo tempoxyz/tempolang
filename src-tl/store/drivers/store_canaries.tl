@@ -28,6 +28,14 @@
 //     bytes on a few bytes of input, oversized items nested inside short
 //     lists, and nesting past the depth bound must all be rejected; their
 //     well-formed neighbours must be accepted.
+//   store_canaries jfull
+//     A block whose writes fill the state journal (store/state.tl
+//     ST_J_CAP records: a checkpoint before each write of one slot, so
+//     each takes a record) is refused, not ended: state_room answers 1
+//     past ST_J_LOW, the write past the cap answers IfRes.Unavailable,
+//     then state_room 2 and state_root IfRes.Unavailable; its abort puts
+//     back the parent's state (the same root, the slot's old value) and
+//     the next block opens and commits.
 // Prints one summary line per mode ("<mode> ok ..." or "<mode> FAIL ...")
 // and exits 0 iff every check passed.
 
@@ -46,7 +54,7 @@ var if_code: u64;
 var if_shint: u64;
 var if_code_len: Len;
 
-var sc_words: [u8; 256] = "root|root_dst|rlp|ok|FAIL|checks|mismatches|seed|round|step|seeds|rounds|keys|case|";
+var sc_words: [u8; 256] = "root|root_dst|rlp|ok|FAIL|checks|mismatches|seed|round|step|seeds|rounds|keys|case|jfull|";
 var sc_checks: u64;
 var sc_bad: u64;
 var sc_rng: [u8; 8];
@@ -615,6 +623,65 @@ fn sc_rlp() -> u64 {
     return sc_summary(2);
 }
 
+fn sc_jfull() -> u64 {
+    let b = bufaddr(sc_buf);
+    let r0 = b + 1024;
+    let r1 = b + 1056;
+    let addr = b + 1536;
+    let bal = b + 1600;
+    let slot = b + 1664;
+    let val = b + 1728;
+    mpt_init();
+    mm_init();
+    st_init();
+    let j = 0;
+    while j < 20 fuel 20 {
+        store8(addr + j, 0x30 + j);
+        j = j + 1;
+    }
+    sc_word32(bal, 1000);
+    sc_word32(slot, 7);
+    sc_word32(val, 1);
+    st_begin_any(1);
+    bk_state_set_account(addr, 1, bal, bufaddr(st_keb));
+    bk_state_sstore(addr, slot, val);
+    sc_check(state_root(r0) == IfRes.Ok, 14, 1, 1);
+    st_commit_one();
+    sc_check(st_begin_one(2, r0) == IfRes.Ok, 14, 1, 2);
+    let i = 0;
+    let low = 0;
+    let bad = 0;
+    while i < ST_J_CAP fuel ST_J_CAP {
+        state_checkpoint();
+        sc_word32(val, i + 2);
+        if bk_state_sstore(addr, slot, val) != IfRes.Ok {
+            bad = wadd(bad, 1);
+        }
+        if low == 0 && state_room() == 1 {
+            low = i + 1;
+        }
+        i = i + 1;
+    }
+    sc_check(bad == 0, 14, 2, bad);
+    sc_check(low == ST_J_LOW + 1, 14, 2, low);
+    sc_check(state_room() == 1, 14, 2, 3);
+    state_checkpoint();
+    sc_word32(val, 0xdead);
+    sc_check(bk_state_sstore(addr, slot, val) == IfRes.Unavailable, 14, 3, 1);
+    sc_check(state_room() == 2, 14, 3, 2);
+    sc_check(state_root(r1) == IfRes.Unavailable, 14, 3, 3);
+    sc_check(bk_state_set_account(addr, 2, bal, bufaddr(st_keb)) == IfRes.Unavailable, 14, 3, 4);
+    bk_state_abort();
+    sc_check(state_room() == 0, 14, 4, 1);
+    sc_check(st_begin_one(2, r0) == IfRes.Ok, 14, 4, 2);
+    sc_check(bk_state_sload(addr, slot, r1) == IfRes.Ok && load8(r1 + 31) == 1, 14, 4, 3);
+    sc_word32(val, 9);
+    sc_check(bk_state_sstore(addr, slot, val) == IfRes.Ok, 14, 4, 4);
+    sc_check(state_root(r1) == IfRes.Ok && sc_eq(r1, r0, 32) == 0, 14, 4, 5);
+    st_commit_one();
+    return sc_summary(14);
+}
+
 fn main() -> u64 {
     let mode = 'r';
     let l = 0;
@@ -624,6 +691,9 @@ fn main() -> u64 {
     }
     if mode == 'r' && l == 3 && mv_arg[1] == 'l' {
         return sc_rlp();
+    }
+    if mode == 'j' {
+        return sc_jfull();
     }
     if mode == 'r' && l > 4 {
         return sc_root_dst();

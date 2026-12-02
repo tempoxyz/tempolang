@@ -51,6 +51,10 @@ const ST_J_REC = 128;     // kind, rec, nonce, exists|wiped<<1, 32, 32, commitme
 // journal and dirty-list entries: 256Ki each in wasm's static memory
 const ST_J_CAP = 4194304 - TL_WASM * (4194304 - 262144);
 const ST_D_CAP = 4194304 - TL_WASM * (4194304 - 262144);
+// A builder's last transaction starts below this (state_room): a quarter of
+// the journal is left for it (a journal record costs a write at least
+// 100 gas, so 1Mi records are over 100M gas)
+const ST_J_LOW = ST_J_CAP - ST_J_CAP / 4;
 const ST_CN_CAP = 65536;  // code entries created since the last commit
 const ST_FULL = 0;        // record allocators: slab full
 // The fixed-size mappings' bytes (span globals: a single constant each)
@@ -134,12 +138,26 @@ var st_cslab: u64;
 var st_cbytes: u64;   // code byte slab
 var st_cbn: u64;      // bytes used
 var st_j: u64;
-@capacity(ST_J_CAP, fatal) var st_jn: u64;
+@capacity(ST_J_CAP, drop) var st_jn: u64;
 var st_jmax: u64;             // the longest journal a block reached (stats)
 var st_da: u64;       // dirty accounts
-@capacity(ST_D_CAP, fatal) var st_dan: u64;
+@capacity(ST_D_CAP, drop) var st_dan: u64;
 var st_ds: u64;       // dirty slots
-@capacity(ST_D_CAP, fatal) var st_dsn: u64;
+@capacity(ST_D_CAP, drop) var st_dsn: u64;
+// 1 once a write of the open block found the journal or a dirty list full:
+// that write and every later one is refused (IfRes.Unavailable, nothing
+// changed unjournaled), state_room answers 2 and state_root
+// IfRes.Unavailable, so the block fails (node/import.tl ImpErr.UnavCap)
+// and its abort reverts what it wrote. Cleared when a block begins, commits
+// or aborts.
+machine StJ {
+    Room, Full = 1;
+    * -> Room;
+    * -> Full;
+}
+var st_jfull: StJ;
+var st_n_jfull: u64;  // blocks that found it full (stats)
+var st_jsink: [u8; 128];  // st_jrec's record for a refused write (ST_J_REC)
 var st_tmp: u64;      // scratch (st_tb, for the store backends)
 var st_kempty: u64;   // keccak("") (st_keb)
 var st_tb: [u8; 4096];
@@ -1547,7 +1565,7 @@ fn st_q_flush() -> u64 {
     }
     if load64(a + ST_A_DIRTY) == 0 && st_nojr == 0 {
         if st_dan == ST_D_CAP || st_da == 0 {
-            exit(83);
+            return st_refuse();
         }
         store64(a + ST_A_DIRTY, 1);
         store64(st_da + 8 * st_dan, a);
@@ -1563,7 +1581,7 @@ fn st_q_flush() -> u64 {
     }
     if load64(s + ST_S_DIRTY) == 0 && st_nojr == 0 {
         if st_dsn == ST_D_CAP || st_ds == 0 {
-            exit(83);
+            return st_refuse();
         }
         store64(s + ST_S_DIRTY, 1);
         store64(st_ds + 8 * st_dsn, s);
@@ -1572,9 +1590,30 @@ fn st_q_flush() -> u64 {
     return 0;
 }
 
+// The block's journal or a dirty list is full: st_jfull (see its
+// declaration).
+@total fn st_refuse() -> u64 {
+    if st_jfull == StJ.Room {
+        st_n_jfull = wadd(st_n_jfull, 1);
+    }
+    st_jfull = StJ.Full;
+    return 1;
+}
+
+// 1 when the journal refused a write this block (st_jfull Full).
+@total fn st_jref() -> u64 {
+    if st_jfull == StJ.Full {
+        return 1;
+    }
+    return 0;
+}
+
+// The next journal record; st_jsink with st_jfull set when the journal is
+// full (the caller refuses its write).
 @span(return, ST_J_REC) fn st_jrec() -> u64 {
     if st_jn == ST_J_CAP || st_j == 0 {
-        exit(82);
+        st_refuse();
+        return bufaddr(st_jsink);
     }
     let r = st_j + ST_J_REC * st_jn;
     st_jn = st_jn + 1;
@@ -1605,7 +1644,7 @@ fn st_q_flush() -> u64 {
     st_cp32(r + 32, a + ST_A_BAL);
     st_cp32(r + 64, a + ST_A_CH);
     st_cp32(r + 96, a + ST_A_CC);
-    return 0;
+    return st_jref();
 }
 
 @span(s, ST_S_SIZE) fn st_jslot(s: u64) -> u64 {
@@ -1617,7 +1656,7 @@ fn st_q_flush() -> u64 {
     store64(r, 2);
     store64(r + 8, s);
     st_cp32(r + 32, s + ST_S_VAL);
-    return 0;
+    return st_jref();
 }
 
 @span(r, ST_J_REC) fn st_undo(r: u64) -> u64 {
@@ -1641,12 +1680,15 @@ fn st_q_flush() -> u64 {
     return 0;
 }
 
-// Make a missing account exist (journaled), with default fields.
+// Make a missing account exist (journaled), with default fields: 1 when
+// the journal refused it (st_jfull).
 @span(a, ST_A_SIZE) fn st_touch(a: u64) -> u64 {
     if load64(a + ST_A_EXISTS) == 1 {
         return 0;
     }
-    st_jacct(a);
+    if st_jacct(a) != 0 {
+        return 1;
+    }
     store64(a + ST_A_EXISTS, 1);
     store64(a + ST_A_NONCE, 0);
     st_zero32(a + ST_A_BAL);
@@ -1666,6 +1708,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
     st_in_block = 1;
     st_number = number;
     st_jn = 0;
+    st_jfull = StJ.Room;
     st_jep = wadd(st_jep, 1);
     st_nwiped = 0;
     return IfRes.Ok;
@@ -1740,7 +1783,9 @@ fn st_begin_any(number: BlockNum) -> u64 {
         return IfRes.Unavailable;
     }
     let a = st_ar(if_rec);
-    st_jacct(a);
+    if st_jacct(a) != 0 {
+        return IfRes.Unavailable;
+    }
     store64(a + ST_A_EXISTS, 1);
     store64(a + ST_A_NONCE, nonce);
     st_cp32(a + ST_A_BAL, bal32);
@@ -1803,8 +1848,9 @@ fn st_begin_any(number: BlockNum) -> u64 {
     if load64(a + ST_A_EXISTS) == 1 && st_eq(s + ST_S_VAL, val32, 32) == 1 {
         return IfRes.Ok;
     }
-    st_touch(a);
-    st_jslot(s);
+    if st_touch(a) != 0 || st_jslot(s) != 0 {
+        return IfRes.Unavailable;
+    }
     st_cp32(s + ST_S_VAL, val32);
     st_dirty_s(s);
     return IfRes.Ok;
@@ -1832,8 +1878,9 @@ fn st_begin_any(number: BlockNum) -> u64 {
     if load64(a + ST_A_EXISTS) == 1 && st_eq(s + ST_S_VAL, val32, 32) == 1 {
         return IfRes.Ok;
     }
-    st_touch(a);
-    st_jslot(s);
+    if st_touch(a) != 0 || st_jslot(s) != 0 {
+        return IfRes.Unavailable;
+    }
     st_cp32(s + ST_S_VAL, val32);
     st_dirty_s(s);
     return IfRes.Ok;
@@ -1944,8 +1991,9 @@ fn st_begin_any(number: BlockNum) -> u64 {
             }
         }
     }
-    st_touch(a);
-    st_jacct(a);
+    if st_touch(a) != 0 || st_jacct(a) != 0 {
+        return IfRes.Unavailable;
+    }
     st_cp32(a + ST_A_CH, ch);
     st_dirty_a(a);
     return IfRes.Ok;
@@ -1981,8 +2029,9 @@ fn st_begin_any(number: BlockNum) -> u64 {
         return IfRes.Unavailable;
     }
     let a = st_ar(a0);
-    st_touch(a);
-    st_jacct(a);
+    if st_touch(a) != 0 || st_jacct(a) != 0 {
+        return IfRes.Unavailable;
+    }
     st_cp32(a + ST_A_CC, h32);
     st_dirty_a(a);
     return IfRes.Ok;
@@ -2019,7 +2068,9 @@ fn st_begin_any(number: BlockNum) -> u64 {
         // the stored slots first, so the loop below clears every one
         st_back(StBack.LoadAll, a, 1, 0);
     }
-    st_jacct(a);
+    if st_jacct(a) != 0 {
+        return IfRes.Unavailable;
+    }
     store64(a + ST_A_EXISTS, 0);
     store64(a + ST_A_WIPED, 1);
     store64(a + ST_A_NONCE, 0);
@@ -2036,7 +2087,9 @@ fn st_begin_any(number: BlockNum) -> u64 {
     while s != 0 && n < ST_LIST_MAX fuel ST_LIST_MAX {
         let r = st_sr(s);
         if st_is_zero32(r + ST_S_VAL) == 0 {
-            st_jslot(r);
+            if st_jslot(r) != 0 {
+                return IfRes.Unavailable;
+            }
             st_zero32(r + ST_S_VAL);
             st_dirty_s(r);
         }
@@ -2091,8 +2144,22 @@ fn state_root_pre() -> u64 {
     return 0;
 }
 
+// Room left in the open block's journal and dirty lists (node/import.tl's
+// build loop, every backend): 0 room, 1 past ST_J_LOW (a builder ends the
+// block before its next transaction), 2 a write was refused (st_jfull:
+// the block fails).
+@total @bound(16) fn state_room() -> u64 {
+    if st_jfull == StJ.Full {
+        return 2;
+    }
+    if st_jn > ST_J_LOW || st_dan > ST_J_LOW || st_dsn > ST_J_LOW {
+        return 1;
+    }
+    return 0;
+}
+
 @run @refines(rs_root, rk_check_all) @span(out32, 32) fn state_root(out32: u64) -> u64 {
-    if st_ready == 0 {
+    if st_ready == 0 || st_jfull == StJ.Full {
         return IfRes.Unavailable;
     }
     if st_root_ok != 1 {
@@ -2145,6 +2212,7 @@ fn st_commit_one() -> u64 {
     st_nwiped = 0;
     st_cnewn = 0;
     st_jn = 0;
+    st_jfull = StJ.Room;
     st_jep = wadd(st_jep, 1);
     st_in_block = 0;
     if st_fetch == 1 { st_back(StBack.Idle, 0, 0, 0); }
@@ -2159,6 +2227,7 @@ fn st_commit_one() -> u64 {
         st_jn = st_jn - 1;
     }
     state_revert(0);
+    st_jfull = StJ.Room;
     st_nwiped = 0;
     st_in_block = 0;
     return IfRes.Ok;
@@ -2274,9 +2343,6 @@ fn st_sync() -> u64 {
     st_tgen = wadd(st_tgen, 1);
     let i = 0;
     let dn = st_dsn;
-    if dn > ST_D_CAP {
-        exit(83);
-    }
     let ds = st_sync_order(st_ds_s(), dn, ST_S_HSLOT);
     // the pool pages the inserts below may take, faulted in at once
     mm_prefault(wmul(ST_SYNC_POP, wadd(st_dsn, st_dan)));
@@ -2306,9 +2372,6 @@ fn st_sync() -> u64 {
     // every changed storage trie's dirty nodes, hashed together
     mm_flush_begin();
     let an = st_dan;
-    if an > ST_D_CAP {
-        exit(83);
-    }
     let dl = st_da_s();
     i = 0;
     while i < an fuel ST_D_CAP {
@@ -3170,6 +3233,7 @@ fn st_tab_reset() -> u64 {
     st_cn = 0;
     st_cbn = 0;
     st_jn = 0;
+    st_jfull = StJ.Room;
     st_jep = wadd(st_jep, 1);
     st_mem_a = 0;
     st_dan = 0;
@@ -3265,6 +3329,7 @@ fn st_load_done(number: BlockNum) -> u64 {
     sr3_pool_w();
     st_number = number;
     st_jn = 0;
+    st_jfull = StJ.Room;
     st_jep = wadd(st_jep, 1);
     st_in_block = 0;
     st_compact();
@@ -3484,6 +3549,7 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
     }
     st_mem_a = 0;
     st_jn = 0;
+    st_jfull = StJ.Room;
     st_dan = 0;
     st_dsn = 0;
     st_cnewn = 0;
