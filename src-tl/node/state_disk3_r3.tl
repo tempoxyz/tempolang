@@ -1922,7 +1922,21 @@ fn d3s_keep(x: u64) -> u64 {
         if k0 >= 64 {
             return 0;
         }
+        // TL_D3X_SEALNB=1: an entry that might wait for the stager's ring
+        // is not built here; the slot is not kept, so its commit roots it
+        // again and builds its entry from staging (d3s_fin), as a refused
+        // keep does (node/state_disk3_stx.tl d3x_snb_fits)
+        if d3x_snb_fits(x, srn, rec, d3s_cbn) == 0 {
+            d3x_kq[x] = D3X_NONE;
+            d3x_n_snbref = wadd(d3x_n_snbref, 1);
+            d3s_n_krefused = wadd(d3s_n_krefused, 1);
+            return 0;
+        }
+        let w0 = d3x_wns;
+        d3x_at = D3xAt.Seal;
         d3x_kq[x] = d3x_build(d3x_pub(3), x, d3s_cbn, srn, rec, d3_orootp(x));
+        d3x_at = D3xAt.Other;
+        d3x_sealed(w0);
         d3_kept[k0] = x;
         d3_nk = k0 + 1;
         d3_n_keeps = wadd(d3_n_keeps, 1);
@@ -2003,7 +2017,9 @@ fn d3s_fin(x: u64) -> u64 {
         // the stager stages and finalizes it (node/state_disk3_stx.tl)
         v3t_store_ahead(v3t_own(D3Site.Store));
         let xp = d3x_pub(4);
+        d3x_at = D3xAt.Commit;
         let q = d3x_build(xp, x, d3s_cbn, srn, 1, bufaddr(d3s_fr));
+        d3x_at = D3xAt.Other;
         d3x_publish(xp, q, wadd(v3t_epoch, 1), bufaddr(d3s_fr));
         d3x_n_fpub = wadd(d3x_n_fpub, 1);
         return 0;

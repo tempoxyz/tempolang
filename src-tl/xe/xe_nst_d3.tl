@@ -147,6 +147,11 @@ fn xn_hk_on() -> u64 {
 //                 the store on L (no nonce-ring, side-table or prefetch
 //                 answer: node/state_disk3.tl d3_stat 10, 11)
 //   l_sus=        the µs those reads took (d3_stat 12)
+//   sealw_us=     the µs L waited for disk3's stager ring inside seals
+//                 (node/state_disk3_stx.tl d3x_room's waits in d3s_keep's
+//                 build; TL_D3X_SEALNB=1 keeps it 0)
+//   bpcap=        this block's selection cap from the stager ring's fill
+//                 (xn_selcap, TL_D3X_SEALNB=1), - when none
 // The prefetch-then-execute stage's measure: every one is a device or page
 // read L waited for.
 var xn_lr_a: u64;
@@ -164,7 +169,21 @@ fn xn_lr_kv(c: u64, v: u64) -> u64 {
     return 0;
 }
 
+var xn_lr_sw: u64;
+var xn_k_sw: [u8; 16] = " sealw_us=";
+var xn_k_bp: [u8; 16] = " bpcap=";
 fn xn_lreads() -> u64 {
+    let sw = d3x_sealw_ns();
+    d3_say(bufaddr(xn_k_sw), 16);
+    put_num(wsub(sw, xn_lr_sw) / 1000);
+    xn_lr_sw = sw;
+    d3_say(bufaddr(xn_k_bp), 16);
+    let bp = d3x_bp_cap1();
+    if bp == 0 {
+        put('-');
+    } else {
+        put_num(bp - 1);
+    }
     let a = d3_stat(10);
     let s = d3_stat(11);
     let ns = d3_stat(12);
@@ -182,6 +201,13 @@ fn xn_lreads() -> u64 {
     xn_lr_s = s;
     xn_lr_ns = ns;
     return 0;
+}
+
+// xe_pipe.tl xe_sel_take's cap from the cold tier: disk3's stager ring's
+// fill with TL_D3X_SEALNB=1 (node/state_disk3_stx.tl d3x_selcap), nlast
+// the last block's transactions; 18446744073709551615 (none) otherwise.
+fn xn_selcap(nlast: u64) -> u64 {
+    return d3x_selcap(nlast);
 }
 
 // xe_nst.tl's xn_gnm. A disk3 node starts from a datadir at any height,

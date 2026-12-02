@@ -646,6 +646,12 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     if vt_build_maxtx > 0 && vt_build_maxtx < cap {
         cap = vt_build_maxtx;
     }
+    // the cold tier's (xe_nst_d3.tl xn_selcap: over disk3 with
+    // TL_D3X_SEALNB=1, from its stager ring's fill; none otherwise)
+    let cc = xn_selcap(xpp_l_n);
+    if cc < cap {
+        cap = cc;
+    }
     if vt_build_empty == VtBuild.Empty {
         cap = 0;                     // (drivers: NB_EMPTY's empty block)
     }

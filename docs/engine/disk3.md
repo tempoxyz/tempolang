@@ -1238,6 +1238,43 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   so `d3x_reclaim` does nothing and entry writes fault no page; N MiB of shared memory stay resident. Bench
   box (xe over disk3, 150k offered, bloat10gf, N=3 interleaved, this lane's knobs against none):
   `d3x_build` 1.01 -> 0.20 us/tx on L, `d3x_reclaim` 0.24 -> 0.
+- **The seal never waits for the ring** (TL_D3X_SEALNB=1, W14; default 0, until a box A/B). Why: under xe
+  over disk3 at 75 GiB a kept slot's entry is built in the seal (`ovl_seal` -> `d3s_keep` -> `d3x_build`),
+  and while a merge holds the stager past v2m_after's bounds (store/v2_merge.tl) the ring fills and
+  `d3x_room` sleeps until the merge ends: seals of 1-8 s, with stx waits= and L's build_us growing only while
+  merges ran. With the knob: (1) xe's selection is capped from the ring's fill (`d3x_selcap`, through
+  xe/xe_nst_d3.tl `xn_selcap`, one hook in xe_pipe.tl `xe_sel_take`): half of what the entries not taken
+  leave below 7/8 of the ring (d3x_rsv's two windows out), over the bytes a transaction's entry may take
+  (the bound in (2) of the last blocks of 256 or more; no cap before one), and no cap while that is 32,768
+  or more; so blocks shrink smoothly as the stager is held and grow back as it drains, and the fill stays
+  below 7/8 (0 there: empty blocks, which consensus still makes). With a 640 MiB ring and ~1.2 KB a
+  transaction it binds only past ~3/4 of the ring. (2) A kept slot whose entry might not fit now
+  (`d3x_snb_fits`: each account write 312 bytes, each slot write 168, the header, storage roots and bucket
+  records, two windows; or a full entry table) is not kept at its seal (log: "state_disk3: the seal keeps no
+  entry: used <bytes>, bound <bytes> of <ring bytes>"): its commit roots it again and builds its entry from
+  staging (`d3s_fin`, the path every refused keep takes, its root checked against the sealed one, exit 73),
+  and may wait there. Entries are built and published in chain order as before and a block's entry is the
+  same bytes; nothing is deferred past its commit, which is not possible: a slot's writes collapse into the
+  table at its commit, so its entry must exist by then. A refusal's children sealed before its commit are
+  not kept either (the kept chain's rule), so after one, blocks root at their commit until one is sealed
+  after its parent's commit; (1) keeps (2) from firing while its estimate holds. Counters (always on): a
+  wait for the ring or the entry table over 50 ms prints "state_disk3: L waited <us> us for the stager ring:
+  used <MiB> MiB of <MiB> MiB, taken <T> put <P>[, at seal|, at commit]"; xe's XP line has sealw_us= (this
+  block's seal's waits) and bpcap= (its selection's cap, - for none); the stx line ends with lwait_us=
+  lwaits= sealw_us= snbref= bpn= bpmin1=, and the stager's merge stalls (store/v2_merge.tl v2m_after) are
+  the stx2 line's stalls= stall_ms= stall_max_ms= st_lay= st_byt= st_wal= (`d3x_report2`). Tests knobs: TL_D3X_STALL=ms (from its 16th entry the stager sleeps that long once
+  twice that passed since its last such sleep, as a merge's stall holds it), TL_D3X_RINGKB=N (a resident
+  ring of N KiB, 256..65536, so a devnet's blocks fill it) and TL_D3X_SEALNB=2 (=1, and every third keep
+  refused at its seal).
+  Local repro (tests/node/pipe_devnet VAL_STATE=xe_d3 STEPS='1 2' PER=150 CHUNK=6000 VAL_K=2000,
+  VAL_ENV TL_XE=3 TL_D3_STX=1 TL_D3X_RINGKB=3072 TL_D3X_STALL=10000, a 5-core Hand, N=1): off, one seal of
+  7,265,850 us (sealw_us=7,260,707, "L waited 7260707 us ... used 3 MiB of 3 MiB, taken 17 put 22, at seal",
+  stx waits=6374) and the next seals 5-13 ms; =1, no "L waited" line, sealw_us=0 on every XP line, the
+  longest seal 16.3 ms, the cap falling 5,023 -> 2,538 -> 165 -> 0 while the stager was held and back to
+  ~9,000 after, no keep refused (snbref=0); both arms every one of the 151,000 transfers on the chain and
+  REF's replay all_ok.
+  tests/node/state_disk3/run.sh's stager section runs =1 under TL_D3X_STALL and =2 with merges every block:
+  alike, with keeps refused and handed at their commit under =2.
 - **The shared index** (TL_V2_SHX, default 1; store/v2.tl `v2sx_*`): a view advance to a new generation
   reloaded both page indexes on the validator's thread (`v2_rd_load`: every chunk page read, checked and
   copied, ~30 ms a generation at 10 GiB). The stager loads the same chunks at its adoption and copies its
@@ -1395,7 +1432,10 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   bounded without restarts (docs/engine/r3_bound.md), not a faster settle.
 - Counters: the line "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec= taken=
   xrest= xcat= unreaped= punched= padv= views= viewus= radv= radvus= adopts= adms= admax= adin= merges= mergems=
-  mergemax= mergemb= mergecpu= settles= settlems= settlemax= gapmax=" after r3's (`d3s_report`):
+  mergemax= mergemb= mergecpu= settles= settlems= settlemax= gapmax= xdefer= lwait_us=
+  lwaits= sealw_us= snbref= bpn= bpmin1=" after r3's (`d3s_report`; the last six: "The seal never waits for
+  the ring" above), then "stx2 app_ms= fin_ms= aft_ms= stalls= stall_ms= stall_max_ms= st_lay= st_byt= st_wal="
+  (`d3x_report2`: the stager's apply time by phase and v2's merge stalls by the bound that held):
   padv the views moved at a block's begin (`d3x_pre`), views and viewus every view advance and the us
   in them (`sd2r_advance`), radv and radvus those a read made (`sd2r_begin`). The node prints the same line, prefixed "state_disk3 ", after each
   "state_disk3 mem" line (every 64 blocks; `d3_memline`).
