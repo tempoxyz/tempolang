@@ -23,7 +23,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/cdprop.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/cdprop.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/hol.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow, conc (the
@@ -1653,6 +1653,34 @@ fi
 if [ -f tests/xe/exp.sh ] && grp xe && want xe_exp; then
   if bash tests/xe/exp.sh > "$T/xe_exp.log" 2>&1; then ok "xe_exp ($(tail -n 1 "$T/xe_exp.log" | cut -c1-200))"; else bad xe_exp "$(grep FAIL "$T/xe_exp.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_exp
+fi
+
+# Head-of-line blocking at xe's intake (tests/xe/hol.sh: a lone xe validator
+# builds big blocks back to back from a flood of hot transfers while other
+# connections pipeline hot transfers behind general transactions; with
+# TL_XE_GADM=1, general admission's own process, node/spv.tl, the hot ones
+# behind a general one are answered in p90 within half a build).
+if [ -f tests/xe/hol.sh ] && grp xe && want xe_hol && command -v python3 > /dev/null; then
+  if bash tests/xe/hol.sh > "$T/xe_hol.log" 2>&1; then ok "xe_hol ($(grep -h 'answered in p90' "$T/xe_hol.log" | tail -n 1 | sed 's/^xe_hol: //' | cut -c1-200))"; else bad xe_hol "$(grep FAIL "$T/xe_hol.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_hol
+fi
+# The RPC's reads of pooled general transactions (tests/xe/gpend.sh: a lone
+# xe validator, with TL_XE_GADM=1 and without): eth_getTransactionCount at
+# "pending" and eth_getTransactionByHash of queued EIP-1559, 2D-nonce,
+# fee-token and sponsored transactions answer from the pool that holds them,
+# general admission's own process's with TL_XE_GADM=1
+# (src-tl/xe/xe_gadm_glue.tl spv_gnonce, spv_gtx).
+if [ -f tests/xe/gpend.sh ] && grp xe && want xe_gpend; then
+  if bash tests/xe/gpend.sh > "$T/xe_gpend.log" 2>&1; then ok "xe_gpend ($(grep -h 'gadm=1: general' "$T/xe_gpend.log" | tail -n 1 | sed 's/^xe_gpend: //' | cut -c1-200))"; else bad xe_gpend "$(grep FAIL "$T/xe_gpend.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_gpend
+fi
+# the same over disk3 (GP_D3=1: an XE_COLD=disk3 validator on a datadir
+# v2): with TL_SPLITVAL=1 general admission's process reads the state
+# through the store's reserved reader slot; without it TL_XE_GADM=1 stays
+# off and says so
+if [ -f tests/xe/gpend.sh ] && grp xe && want xe_gpend_d3; then
+  if GP_D3=1 bash tests/xe/gpend.sh > "$T/xe_gpend_d3.log" 2>&1; then ok "xe_gpend_d3 ($(grep -h 'answered\|stays off' "$T/xe_gpend_d3.log" | sed 's/^xe_gpend: //' | cut -c1-120 | tr '\n' ' ' | cut -c1-240))"; else bad xe_gpend_d3 "$(grep FAIL "$T/xe_gpend_d3.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_gpend_d3
 fi
 
 # Blocks of 30,000+ transactions through xe's intake (tests/xe/big.sh: a
