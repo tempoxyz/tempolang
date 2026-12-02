@@ -3271,7 +3271,7 @@ tl0c/cost.tl, so a change that grows one past its budget does not compile;
 docs/TYPES_LEDGER.md, "proofs to speed"; set when the leader's per-transaction
 helpers, xe_tx1 and xe_batch were budgeted).
 
-Determinism ratchet: deterministic >= 236372 function lines (tl0c/det.tl:
+Determinism ratchet: deterministic >= 237515 function lines (tl0c/det.tl:
 functions of `@deterministic` files and functions, less the world's seam
 functions and the escaped ones; docs/HILLCLIMB.md, "Implemented:
 determinism" and "Default on: node/, exec/, store/, xe/"; raised from 24021
@@ -3290,7 +3290,7 @@ the count at 0, so a new file is checked by default).
 Determinism scope ratchet: det_unmarked <= 0 files (the scope's files
 without either marker; scripts/meter.d/det.sh lists them as detunmarked).
 
-Determinism escape ratchet: det_escaped <= 3503 function lines (the lines of
+Determinism escape ratchet: det_escaped <= 2360 function lines (the lines of
 `@nondeterministic("why")` functions and of escaped files under src-tl: 51
 functions and net/p2p_fetch.tl when it was set; it only goes down, in the
 push that narrows an escape into a seam; the warm-build post's claim took it
@@ -3300,7 +3300,7 @@ only the handshake with the other builder escaped: 4131 measured then).
 
 Off the consensus path: node/rpc_*.tl node/val_harness.tl exec/statetest.tl exec/blocktest.tl net/p2p_fetch.tl (the JSON-RPC server and its workers, the follower's block fetcher over devp2p, the validator's metrics and faucet harness, and the statetest and blocktest commands: they answer clients, report, or run fixtures, and no block, state, receipt or vote is computed in them; scripts/meter.d/det.sh leaves them out of the consensus path's share).
 
-Determinism consensus ratchet: det_consensus_gap <= 1143 lines (function lines of consensus-path files, the determinism scope's files but drivers/ and those the line above names, that are neither deterministic nor a seam's: escaped functions and files; it only goes down, to 0, when every consensus-path line is checked; scripts/meter.d/det.sh's detgap lines name the files, its detcons lines give the share per directory).
+Determinism consensus ratchet: det_consensus_gap <= 0 lines (function lines of consensus-path files, the determinism scope's files but drivers/ and those the line above names, that are neither deterministic nor a seam's: escaped functions and files; it only goes down, to 0, when every consensus-path line is checked; scripts/meter.d/det.sh's detgap lines name the files, its detcons lines give the share per directory).
 
 Units ratchet: units_typed >= 1092 declarations (the domain-named globals, parameters and results of node/, exec/, store/, xe/, consensus/ and net/ that carry a unit: scripts/meter.d/units.sh, "Domain units by default"). Raise it as coverage grows.
 
@@ -4036,6 +4036,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/state_r3.tl` | `sr3_memfd` | memfd_create(2) of the NUL-terminated 16-byte sr3_mfn, then ftruncate(2) to n bytes (sparse); the fd, or 0 when either fails (the fd closed) |
 | `src-tl/store/state_r3.tl` | `sr3_pwrite` | pwrite(2) of the n bytes at p, a range of the node pool this process maps (sr3_share), to fd at offset off, until all are written: 0, or 1 when a write fails |
 | `src-tl/store/state_r3.tl` | `sr3_mapsh` | mmap(2) of [at, at + n), a page-aligned range of the node pool this process maps, MAP_SHARED   MAP_FIXED from fd at offset off, where sr3_pwrite just put the same bytes: the range stays mapped with its contents; 0, or 1 when mmap fails |
+| `src-tl/store/trie_async.tl` | `ta_sigaction` | rt_sigaction(2) of signal sig from the 32-byte action at act (sigset size 8), no old action written |
+| `src-tl/store/trie_async.tl` | `ta_pipe_sz` | fcntl(2) F_SETPIPE_SZ (1031) of pipe fd to n bytes: no memory argument |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
 | `src-tl/store/trie_async.tl` | `ta_take` | read(2) of a 16-byte token into ta_tmp, bounded to the ring; a shared-page store |
 | `src-tl/store/trie_async.tl` | `ta_verify` | verifier child: raw loads of the records ta_take finds in the ring, bounded by its token before use; shared-page stores; exits |

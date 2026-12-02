@@ -2097,7 +2097,7 @@ var imp_clk: [u8; 16];    // clock_gettime(2)'s timespec
 // and the critical-path profile's file.
 world import_os {
     clock: imp_now_us, imp_ins_now, imp_px_clkc, cr_now, cr_slowdown;
-    spawn: px_kill, pr_fx_end, imp_px_futex, imp_px_proc, imp_wm_alive, imp_px_pdone, imp_px_bar, imp_pdeath, imp_px_reap, imp_px_waitall, imp_rc_pin;
+    spawn: px_kill, pr_fx_end, imp_px_futex, imp_px_proc, imp_wm_alive, imp_px_pdone, imp_px_bar, imp_pdeath, imp_px_reap, imp_px_waitall, imp_rc_pin, imp_px_wait4, imp_px_kill;
     out: imp_pxs_oflush;
     env: imp_env_read;
     disk: cr_open, cr_wr, cr_write;
@@ -2272,6 +2272,11 @@ var imp_px_opid: u64;       // the process whose workers imp_px_pid names (px_pa
 // Worker c killed and reaped (wait4 gives ECHILD at once for one forked
 // by a tree's forker rather than this process).
 @total fn px_kill(c: PxLive) -> u64 { syscall6(62, c, 9, 0, 0, 0, 0); syscall6(61, c, bufaddr(imp_px_st), 0, 0, 0, 0); return 0; }
+// wait4(2) of pid (a pid, or minus a process group's id) into imp_px_st,
+// with options opt (1: WNOHANG).
+@total fn imp_px_wait4(pid: u64, opt: u64) -> u64 { return syscall6(61, pid, bufaddr(imp_px_st), opt, 0, 0, 0); }
+// kill(2) of pid (a pid, or minus a process group's id) with signal sig.
+@total fn imp_px_kill(pid: u64, sig: u64) -> u64 { return syscall6(62, pid, sig, 0, 0, 0, 0); }
 // The drain: an exit of code that reaches the table (its callers) kills
 // and reaps every worker first, so none outlives the process even without
 // its death signal; a forked process's copy (not imp_px_opid's) names its
@@ -2999,7 +3004,7 @@ const WM_IDLE_MS = 50;
 // Builder: posts the block just decoded from raw (rl bytes, its hints in
 // imp_hint) to the persistent workers; 1 posted (imp_execute then commits
 // their records), else 0 (it runs alone).
-@nondeterministic("hands a build to the warm workers over shared memory, probing the other builder's process and forking and reaping (wait4) a child that ends the previous build; a refused hand runs the build serially") @halts("unreviewed") fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
+@halts("unreviewed") fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
     imp_wm_pend = 0;
     let n = imp_wm_fit(rl);
     let nh = imp_wm_nh(n);
@@ -3055,7 +3060,7 @@ const WM_IDLE_MS = 50;
             syscall6(60, 0, 0, 0, 0, 0, 0);
         }
         if slt(pid, 0) == 0 {
-            syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0);
+            imp_px_wait4(pid, 0);
         }
     } else if tcy_wm() == 2 {
         store64(bx + 16, g);         // left at once: the committer runs the block itself
@@ -5779,7 +5784,7 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     return 0;
 }
 
-@nondeterministic("forks the per-block TL_PAR workers (fork, setpgid); when fewer start than asked the block runs without them, with the same results") fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
+fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     if imp_px_pool == 1 {
         // persistent workers (node/vpx.tl): this block only when it was
         // handed to them (headers cleared there), else run it alone
@@ -5836,7 +5841,7 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     state_fork_skip(1);
     exec_fork_wipe(1);
     imp_px_ppid = nd_getpid();
-    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    let pid = nd_fork();
     if pid == 0 {
         imp_px_spawn(txs, n, env, imp_pdeath_lfd(imp_px_ppid));
     }
@@ -5943,7 +5948,7 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     return 0;
 }
 
-@nondeterministic("SIGKILLs and reaps (wait4) the per-block TL_PAR workers' process group and turns exec's parallel mode off: process management, not block results") @total fn imp_px_stop() -> u64 {
+@total fn imp_px_stop() -> u64 {
     if imp_px_pool == 1 {
         imp_px_nk = 0;               // persistent workers stay (node/vpx.tl)
         exec_par_begin(0);
@@ -5955,18 +5960,18 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     imp_px_pg = 0;
     let r = 1;
     if pg != 0 {
-        r = syscall6(61, wsub(0, pg), bufaddr(imp_px_st), 1, 0, 0, 0);   // WNOHANG: reap the exited ones
+        r = imp_px_wait4(wsub(0, pg), 1);   // WNOHANG: reap the exited ones
         let i_1 = 0;
         while slt(r, 0) == 0 && r != 0 && i_1 < 64 fuel 64 {
-            r = syscall6(61, wsub(0, pg), bufaddr(imp_px_st), 1, 0, 0, 0);
+            r = imp_px_wait4(wsub(0, pg), 1);
             i_1 = i_1 + 1;
         }
     }
     if r == 0 {
-        syscall6(62, wsub(0, pg), 9, 0, 0, 0, 0);
+        imp_px_kill(wsub(0, pg), 9);
         let i_2 = 0;
         while r != wsub(0, 10) && i_2 < 1048576 fuel 1048576 {
-            r = syscall6(61, wsub(0, pg), bufaddr(imp_px_st), 0, 0, 0, 0);
+            r = imp_px_wait4(wsub(0, pg), 0);
             if slt(r, 0) == 1 && r != wsub(0, 4) {
                 r = wsub(0, 10);
             }
@@ -5985,9 +5990,9 @@ fn imp_pdeath_cons(pp: u64) -> PdArmed {
     while w < imp_px_nk && w < PX_MAXK fuel PX_MAXK {
         let pid = imp_px_pid[w];
         if pid != 0 {
-            syscall6(62, pid, 9, 0, 0, 0, 0);
+            imp_px_kill(pid, 9);
             let i_3 = 0;
-            while syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0) == wsub(0, 4) && i_3 < 1048576 fuel 1048576 {
+            while imp_px_wait4(pid, 0) == wsub(0, 4) && i_3 < 1048576 fuel 1048576 {
                 i_3 = i_3 + 1;
             }
             px_gone(w);

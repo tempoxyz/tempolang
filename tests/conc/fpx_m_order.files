@@ -195,8 +195,8 @@ edit node/import.tl s/\@bound\([A-Z_0-9]*\) //g
 # SIGKILL: the harness's mch_reap and mch_kill9 (a participant that died or
 # finished; a participant marked dead)
 edit node/import.tl s/syscall6\(61, pid, bufaddr\(imp_px_st\), 1, 0, 0, 0\)/mch_reap(pid)/g
-edit node/fpx.tl s/syscall6\(62, pid, 9, 0, 0, 0, 0\);/mch_kill9(pid);/
-edit node/fpx.tl s/while syscall6\(61, pid, bufaddr\(imp_px_st\), 0, 0, 0, 0\) == /while mch_reap(pid) == /
+edit node/fpx.tl s/imp_px_kill\(pid, 9\);/mch_kill9(pid);/
+edit node/fpx.tl s/while imp_px_wait4\(pid, 0\) == /while mch_reap(pid) == /
 # imp_px_dead's forker chain is not modelled (as in px.files)
 edit node/import.tl s/            px_set\(a, p\);\n/            imp_px_unk[a] = 0;\n/
 # the ring of 512 bytes (a smaller constant): it wraps after a few entries
@@ -233,7 +233,7 @@ edit node/fpx.tl s/if wsub\(imp_now_ms\(\), t0\) > FPX_WAIT_MS \{/if mch_late(t0
 # modelled: fpx_start returns there as if none started, before it touches
 # the control page (the follower then runs its blocks without workers)
 edit node/fpx.tl s/(fn fpx_start\(\) -> u64 \{\n    if fpx_ctl == 0) \{/$1 || mch_restart() == 1 {/
-edit node/fpx.tl s/let pid = syscall6\(57, 0, 0, 0, 0, 0, 0\);/let pid = mch_fork(w);/
+edit node/fpx.tl s/let pid = nd_fork\(\);/let pid = mch_fork(w);/
 # the publish order the harness's checks rest on: sf_ml_put1 stores the
 # ring's length after the entry; a worker stores its done word, then its
 # replayed length
