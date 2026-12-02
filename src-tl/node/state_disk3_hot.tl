@@ -1349,6 +1349,9 @@ fn d3h_wait_line(ns: u64) -> u64 {
     return 0;
 }
 
+var d3h_k_nslot: [u8; 16] = "TL_D3H_NSLOT=";
+var d3h_nslot: u64;                // 1 + TL_D3H_NSLOT (0: not read)
+
 fn d3h_sync() -> SyOpen {
     d3h_sync0();
     return 1;
@@ -1393,7 +1396,19 @@ fn d3h_sync0() -> u64 {
     if d3h_wrap0 == 1 {
         cap = d3h_cap0;
     }
-    if v3t_anslots(a) >= D3H_CAP || d3h_adv >= D3H_CAP || d3h_p0 >= cap || d3h_ahead(cap) != p1 {
+    // TL_D3H_NSLOT (default 1; 0: off): the owner's slot-entry count as a
+    // sign the ring came round. The advance (d3h_adv, from the pointer's
+    // committed moves) already bounds it; the count also passes the ring's
+    // capacity with no lap (a ring slot and a seen slot an index), and then
+    // every sync drops the tables and rebuilds them on L (seconds each)
+    if d3h_nslot == 0 {
+        d3h_nslot = wadd(d3s_env(bufaddr(d3h_k_nslot), 13, d3_env_read(), 1), 1);
+    }
+    let ns = 0;
+    if d3h_nslot == 2 && v3t_anslots(a) >= D3H_CAP {
+        ns = 1;
+    }
+    if ns == 1 || d3h_adv >= D3H_CAP || d3h_p0 >= cap || d3h_ahead(cap) != p1 {
         // the ring may have come round since (or a walk would not end at
         // the pointer): read it all again after the eviction
         if d3h_adv < D3H_CAP && d3h_p0 < cap && d3h_ahead(cap) != p1 {
