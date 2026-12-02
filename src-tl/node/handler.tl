@@ -3000,7 +3000,7 @@ sealed IntrOk = hd_intr_ok;
         // tempo's handler runs the calls one level below the transaction,
         // so tracers nest them under one root (handler.rs execute_batch)
         tr_enter(TraceKind.Call, acct_addr(si), zero, 0, 0, 0, remaining);   // exec/trace.tl
-        tr_batch = 1;
+        tr_batch = TrBatch.Batch;
     }
     k = 0;
     while k < n && st == EvStatus.Ok fuel HD_MAXC {
@@ -3086,7 +3086,7 @@ sealed IntrOk = hd_intr_ok;
         }
         k = k + 1;
     }
-    if tr_on == TrOn.On && tr_batch == 1 {
+    if tr_on == TrOn.On && tr_batch == TrBatch.Batch {
         tr_exit(EvStatus.Ok, remaining, 0, 0);
     }
     tz_status = st;

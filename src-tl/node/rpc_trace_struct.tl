@@ -327,7 +327,7 @@ fn trl_return_value() -> u64 {
         return rj_hex(bufaddr(trl_wb), 0);
     }
     let f = 0;
-    if tr_batch == 1 {
+    if tr_batch == TrBatch.Batch {
         let l = tr_fw(0, TRF_LAST / 8);
         if l == 0 {
             return rj_hex(bufaddr(trl_wb), 0);
@@ -386,7 +386,7 @@ fn trf_struct() -> u64 {
     rj_obj();
     rj_key(rk_failed);
     let failed = 1;
-    @ignore("a failed frame leaves failed 1") if tr_batch == 0 && tr_nf > 0 && tr_fw(0, TRF_ST / 8) == EvStatus.Ok {
+    @ignore("a failed frame leaves failed 1") if tr_batch == TrBatch.Plain && tr_nf > 0 && tr_fw(0, TRF_ST / 8) == EvStatus.Ok {
         failed = 0;
     }
     if tr_nf == 0 && if_success == 1 {
@@ -403,7 +403,7 @@ fn trf_struct() -> u64 {
     if trl_nost == 0 {
         trl_sm_begin(n);
     }
-    if tr_batch == 1 {
+    if tr_batch == TrBatch.Batch {
         n = 0;                       // the batch root has no steps of its own
     }
     let i = 0;

@@ -263,7 +263,10 @@ fn rpt_local_tx() -> u64 {
     }
     let kind = TraceKind(tr_fw(f, TRF_KIND / 8));
     let st = EvStatus(tr_fw(f, TRF_ST / 8));
-    let zero_root = f == 0 && tr_batch == 1;
+    let zero_root = 0;
+    if f == 0 && tr_batch == TrBatch.Batch {
+        zero_root = 1;
+    }
     let create = kind == TraceKind.Create || kind == TraceKind.Create2;
     let rev = st == EvStatus.Revert;
     let err = st != EvStatus.Ok && zero_root == 0;
@@ -634,7 +637,7 @@ fn rpt_vm_index() -> u64 {
 }
 
 fn rpt_vm_root() -> u64 {
-    if tr_nf == 0 || tr_batch == 1 {
+    if tr_nf == 0 || tr_batch == TrBatch.Batch {
         rj_obj();
         rj_key(rk_tcode);
         rj_hex(bufaddr(rpt_z), 0);

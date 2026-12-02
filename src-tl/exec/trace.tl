@@ -165,7 +165,15 @@ var tr_tw: u64;              // scratch
 @range(524288) var tr_ns: u64;
 var tr_post: u64;            // tr_state_post ran
 var tr_logk: u64;            // logs seen this transaction
-var tr_batch: u64;           // 1: frame 0 is the root a 0x76 batch's calls run under (handler.tl)
+// Frame 0 is the root a 0x76 batch's calls run under (Batch, handler.tl) or
+// the transaction's own (Plain).
+machine TrBatch {
+    Plain, Batch;
+    Plain -> Batch;
+    Batch -> Batch;
+    * -> Plain;
+}
+var tr_batch: TrBatch;           // frame 0 is the root a 0x76 batch's calls run under (handler.tl)
 
 @total @span(return, n) fn tr_mmap(n: u64) -> u64 {
     return rt_mmap(n);
@@ -232,7 +240,7 @@ fn tr_begin() -> u64 {
     tr_ns = 0;
     tr_post = 0;
     tr_logk = 0;
-    tr_batch = 0;
+    tr_batch = TrBatch.Plain;
     return 0;
 }
 
@@ -941,8 +949,10 @@ fn tr_step(pc: u64, op: u64) -> u64 {
     }
     let i = tr_nst;
     tr_nst = i + 1;
-    let b = tr_batch;
-    if b > 1 { rt_fatal(99); return 0; }
+    let b = 0;
+    if tr_batch == TrBatch.Batch {
+        b = 1;
+    }
     tr_s1w(i, 0, pc);
     tr_s1w(i, 1, op);
     tr_s1w(i, 2, cf_gas);

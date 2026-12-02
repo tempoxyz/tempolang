@@ -749,7 +749,7 @@ fn trf_logs_visible(f: u64) -> u64 {
     let t = 0;
     while g != 0 && t < TR_MAXF fuel TR_MAXF {
         let failed = tr_fw(g - 1, TRF_ST / 8) != EvStatus.Ok;
-        if g == 1 && tr_batch == 1 {
+        if g == 1 && tr_batch == TrBatch.Batch {
             failed = 0;
         }
         if failed == 1 {
@@ -785,7 +785,7 @@ fn trf_used(f: u64) -> u64 {
     }
     let kind = TraceKind(tr_fw(f, TRF_KIND / 8));
     let st = EvStatus(tr_fw(f, TRF_ST / 8));
-    if root == 1 && tr_batch == 1 {
+    if root == 1 && tr_batch == TrBatch.Batch {
         st = EvStatus.Ok;
     }
     let ok = st == EvStatus.Ok;
