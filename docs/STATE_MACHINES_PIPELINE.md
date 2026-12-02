@@ -331,6 +331,7 @@ code column), so the ELFs changed and the change was measured with an A/B.
 | X3Live | xe/xe_x3.tl x3_live | Off -> Live, * -> Off | x3v_hot keeps only an unkept cache; `@state(x3_live, X3Live.Off)` on x3_keep0 and x3v_begin | machine_x3_live_rekeep |
 | X3Arm | xe/xe_x3.tl x3_arm | Off -> Armed, Armed -> Armed (a retried execution), * -> Off | x3_arm_on branches on x3_live (it was a copy: 263) | machine_x3_arm_copy (261: every edge is legal) |
 | X3Jset | xe/xe_x3.tl x3_jset | Off -> Set, * -> Off | xe_hot_put marks once | machine_x3_jset_twice |
+| XsaGos | xe/xe_src_adm.tl xsa_gos (TL_XE_GOSSIP, read once) | Unread -> Off -> On | none: byte-identical | machine_xsa_gos_reread |
 
 Not converted: the verdict words (hdr_v .. state_v in do_block) are values,
 computed with arithmetic and passed to verdict(), not a place's state.

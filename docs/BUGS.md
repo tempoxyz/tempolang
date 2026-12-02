@@ -997,7 +997,9 @@ backfill marked Sent after storing a response: 262),
 bugrev/machine_vt_ds_reopen (vt_settle leaving the deferred block Open:
 262), bugrev/machine_x3_live_rekeep (x3v_hot keeping a cache already
 kept: 262), bugrev/machine_x3_jset_twice (xe_hot_put marking the journal
-twice: 262) and bugrev/machine_x3_arm_copy (x3_arm_on arming from a copy of
-x3_live: 261, since every X3Arm edge is legal as tl0c sees the code).
+twice: 262), bugrev/machine_x3_arm_copy (x3_arm_on arming from a copy of
+x3_live: 261, since every X3Arm edge is legal as tl0c sees the code) and
+bugrev/machine_xsa_gos_reread (xsa_gos_on storing On straight from
+Unread: 262).
 
 <!-- end: docs/BUGS.md; add new rows and sections above this line -->

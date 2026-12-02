@@ -1642,13 +1642,13 @@ var xe_mode: XeModeOk;                  // a store elsewhere (refck_x3's) is 115
 
 ### TL_XE_GOSSIP: gossip admitted hot tx to peers
 - Where: xe_src_adm.tl:190 xsa_gos_on (key :185), read in xsa_pump :155 and used in xsa_gossip :204. Also read *raw* (xsa_gos == 2, without calling xsa_gos_on) in xe_src_gone, xe_src.tl:531.
-- Global: xsa_gos (xe_src_adm.tl:186: 0 unread, 1 off, 2 on). Default off. Only exactly 1 turns it on.
+- Global: xsa_gos, the machine XsaGos (Unread, Off = 1, On = 2; Unread -> Off -> On). Default off. Only exactly 1 turns it on.
 - Linked only with XSV_ADM = 1 (STATE_FILES=xe validator), and it runs only while admission feeds the pipeline (xin_src_on, i.e. TL_XE_SRC=1).
 - Enables: hot admitted tx are sent to peers as they reach L's queue. A peer's finalized inclusion frees our copy (xe_src_gone: mp_was_included).
 - Owner: L (consensus process). Admission's own process does not gossip.
 - Invariants: xe_src_gone relies on xsa_pump having resolved xsa_gos first. Before that it reads 0 and treats gossip as off, which is safe: it only skips an early free. Meaningful only with several validators and TL_XE_SRC=1, and neither is checked.
-- Typed today: nothing.
-- Proposed explicit form: resolve it with the mode, and make xe_src.tl:531 call xsa_gos_on() or read the resolved record (byte-identical only in the read-the-record form, if the field keeps the same encoding).
+- Typed today: the machine XsaGos (docs/STATE_MACHINES_PIPELINE.md, "Machines landed"); xe_src_gone still reads the place without resolving it first (an Unread read means off).
+- Next: resolve it with the mode, and make xe_src_gone call xsa_gos_on() (not byte-identical).
 
 ### TL_XE_SRC and TL_XE_ADM_PROC: who admits, and in which process
 - Where: TL_XE_SRC is read in xin_want (xe_in.tl:428, key :205), called from spv_start (node/spv.tl:87) and xin_listen (xe_in.tl:439). TL_XE_ADM_PROC is read three times: xin_init :358 (sets xin_aon), xin_listen :444 (reserves the core) and nowhere it is cached between them.

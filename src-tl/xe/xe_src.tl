@@ -871,7 +871,7 @@ fn xe_src_gone(r: u64) -> u64 {
                 // admission's own record: with TL_XE_GOSSIP=1 a peer's
                 // finalized block may hold its transaction (xe_src_adm.tl
                 // xsa_gossip)
-                if xsa_gos == 2 && mp_was_included(x + XR_HASH) == 1 {
+                if xsa_gos == XsaGos.On && mp_was_included(x + XR_HASH) == 1 {
                     return 1;
                 }
                 return 0;
