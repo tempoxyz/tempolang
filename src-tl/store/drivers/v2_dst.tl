@@ -944,6 +944,45 @@ var vd_ub: [u8; 4096];          // 512 u64: a trie's touched buckets
 var vd_fast: u64;               // argument 16: 1 the merges take the records unchecked (v2g_selfcheck 0)
 var vd_fcan: u64;               // canary 48: NODE hashes wrong, 49: counts wrong
 var vd_fwords: [u8; 80] = "v2_dst flat installs=| checks=| taken=| dropped=| full=|";
+var vd_jwords: [u8; 48] = "v2_dst join joins=| edge=| fs_chunks=|";
+var vd_fawords: [u8; 32] = "v2_dst fadv given=| refused=|";
+
+// "v2_dst fadv given= refused=" (TL_V2_FADV=1, store/v2.tl v2_fadv_stat):
+// this process's readahead advices on the datadir file, and those the
+// kernel refused.
+fn vd_fadv_line() -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < 2 fuel 2 {
+        while i < 32 && vd_fawords[i] != '|' && vd_fawords[i] != 0 fuel 32 {
+            put(vd_fawords[i]);
+            i = i + 1;
+        }
+        if i < 32 {
+            i = i + 1;
+        }
+        put_num(v2_fadv_stat(k));
+        k = k + 1;
+    }
+    put(10);
+    return 0;
+}
+
+fn vd_jword(k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 48 && w < k fuel 48 {
+        if vd_jwords[i] == '|' {
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    while i < 48 && vd_jwords[i] != '|' fuel 48 {
+        put(vd_jwords[i]);
+        i = i + 1;
+    }
+    return 0;
+}
 
 @pre(a < VD_NA) fn vd_touch(a: u64, s: u64) -> u64 {
     if vd_tch_on == 0 {
@@ -1354,7 +1393,10 @@ fn vd_reader_adv(slot: u64, ppid: u64) -> u64 {
             v2wd_nap(2000);
             w = w + 1;
         }
-        if v2e_advance(slot) != 0 {
+        let r0 = v2_stat(0);
+        let ar = v2e_advance(slot);
+        vd_advrd = wadd(vd_advrd, wsub(v2_stat(0), r0));
+        if ar != 0 {
             bad = 3;
         } else {
             if v2_gen != g0 {
@@ -1392,6 +1434,11 @@ fn vd_reader_adv(slot: u64, ppid: u64) -> u64 {
         k = k + 1;
     }
     store64(vd_digb() + 40000 + 8 * (slot % 64), pc);
+    vd_rdch_line(gens);
+    if v2rc_stat(9) != 0 {
+        // TL_V2_RDCH=2 found a kept chunk unlike its page
+        bad = 1;
+    }
     v2e_unpin(p);
     if bad != 0 {
         return v2wd_exit(bad);
@@ -1400,6 +1447,39 @@ fn vd_reader_adv(slot: u64, ppid: u64) -> u64 {
         return v2wd_exit(4);
     }
     return v2wd_exit(0);
+}
+
+// An advancing reader's index loads (store/v2.tl v2rc_stat, TL_V2_RDCH):
+// "v2_rdch reader gens= advreads= loads= kept= copied= read= full= fail=
+// chunks=", the pages its advances read first (meta chain, index chunks,
+// and TT pages for a reader that roots), printed by the reader itself (its
+// output buffer is empty: the node flushes before the fork).
+var vd_advrd: u64;
+var vd_rdw: [u8; 96] = "v2_rdch reader gens=| advreads=| loads=| kept=| copied=| read=| full=| fail=| chunks=|";
+
+fn vd_rdch_line(gens: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < 9 fuel 9 {
+        while i < 96 && vd_rdw[i] != '|' && vd_rdw[i] != 0 fuel 96 {
+            put(vd_rdw[i]);
+            i = i + 1;
+        }
+        if i < 96 {
+            i = i + 1;
+        }
+        if k == 0 {
+            put_num(gens);
+        } else if k == 1 {
+            put_num(vd_advrd);
+        } else {
+            put_num(v2rc_stat(k - 2));
+        }
+        k = k + 1;
+    }
+    put(10);
+    flush();
+    return 0;
 }
 
 // In a forked reader: its view is the store and the model at the fork;
@@ -4116,6 +4196,14 @@ fn main() -> u64 {
     }
     let mevery = vd_arg(13, 0);
     vd_dbg = vd_arg(17, 0);
+    // argument 18 (tests/store/v2_dst.sh's join runs): a chunk a commit
+    // rebuilds splits past that many index entries (store/v2_index.tl
+    // v2x_tcap, 4..167; 0 the real 168), so the joins meet chunk edges
+    let tc = vd_arg(18, 0);
+    if tc > 167 {
+        tc = 0;
+    }
+    v2x_tcap = tc;
     // last: vd_arg reads each argument through vd_path
     let file = 0;
     if argc() > 10 && mode != 'K' {
@@ -4439,6 +4527,20 @@ fn main() -> u64 {
     // every delta adoption matched its superblock whole (store/v2_merge.tl
     // v2m_dx_verify; a mismatch was read whole instead)
     vd_ok(v2m_stat(22) == 0, 122);
+    if v2_join_on() == 1 {
+        // page join (TL_V2_JOIN=1): pages absorbed, of them across an
+        // index chunk edge, and the index's FS chunks at the end
+        vd_jword(0);
+        put_num(v2_joins);
+        vd_jword(1);
+        put_num(v2_joinx);
+        vd_jword(2);
+        put_num(v2x_nchunks(V2Idx.Fs));
+        put(10);
+    }
+    if v2_fadv_on() == 1 {
+        vd_fadv_line();
+    }
     vd_word(0);
     put(vd_mode);
     vd_word(1);

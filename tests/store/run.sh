@@ -164,6 +164,9 @@ part 1 && [ -f tests/store/v2_ring.sh ] && { sh tests/store/v2_ring.sh || fail=1
 part 2 && [ -f tests/store/v2_kill.sh ] && { sh tests/store/v2_kill.sh ${V2_KILL:-} || fail=1; }
 # the merger's delta adopted at scale (many index chunks, few changed), checked against the whole read
 part 1 && [ -f tests/store/v2_dx.sh ] && { sh tests/store/v2_dx.sh ${V2_DX:-} || fail=1; }
+# a forked reader's advances reloading only the changed index chunks
+# (store/v2.tl TL_V2_RDCH) against every chunk read, banks, canary
+part 1 && [ -f tests/store/v2_rdch.sh ] && { sh tests/store/v2_rdch.sh ${V2_RDCH:-} || fail=1; }
 # disk3's batched cold reads (store/v3_pf.tl) against v2's own reads
 part 1 && [ -f tests/store/v3_pf.sh ] && { sh tests/store/v3_pf.sh || fail=1; }
 # forced mod-V2_PSN stamp-collision and failed-reread regression for v3_pf.tl

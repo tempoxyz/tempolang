@@ -1099,8 +1099,7 @@ the pieces stand:
   (TL_D3X_WARM) stays;
 - page join, so the merge writes fewer, fuller pages (TL_V2_JOIN), readers
   loading only the chunks a merge rewrote (TL_V2_RDCH) and a POSIX_FADV_RANDOM
-  hint on state.v2 (TL_V2_FADV) are in progress, default off and not yet on
-  main. First box rows (100 GiB, 150k tx/s offered, N=3, valid under the memory
+  hint on state.v2 (TL_V2_FADV) are on main, each default off. First box rows (100 GiB, 150k tx/s offered, N=3, valid under the memory
   rule, not yet replayed by Rust): all three together took warm 46,058 -> 57,464
   tx/s and cut device reads by more than half.
 
@@ -1229,7 +1228,29 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   (wb), time (ns) and buckets given and rebuilt (bg/br), plus the owners rewritten (ow); m_ fields count
   the whole merge child. At 150k tx/s offered on bloat75gf, TL_D3_MERGE_K does not set the cadence: the
   layer-byte trigger (layer bytes above half the 1 GiB budget, v2l_bytes > budget/2) forks a merge every
-  ~13-14 layers whether K is 32 or 96.
+  ~13-14 layers whether K is 32 or 96. The line ends with joins= and joinx=: the pages the page join absorbed
+  (TL_V2_JOIN, below; 0 with it off) and of them across an index chunk edge.
+- **No readahead on the datadir file** (TL_V2_FADV=1, default 0 until a box A/B; docs/DISK_NODE.md 9.3):
+  POSIX_FADV_RANDOM on state.v2's descriptor after each open, before anything forks, so the merge's reads,
+  the warmer's and the readers' bring only the 4 KiB pages they ask for instead of the
+  device's readahead window (read_ahead_kb on an md array can be 2 MiB). The stager's children inherit it
+  with the descriptor. scripts/engine/mio_ab.sh's RA_KB=n arm word sets the devices' readahead instead.
+  Box A/B (2026-12-01, docs/REAL_STATE.md: one m4-metal-large, bloat75gf, 150k offered, MEM_CAP=24G, N=3
+  interleaved, valid under the memory rule, no Rust replay): device reads 269 -> 122 B/tx cold and 1,931 -> 682
+  warm, major faults ~10x fewer, the stager's warm finalize time -43%; tx/s within the runs' spread (57,700 /
+  61,671 against off's 58,321 / 58,775); warm seal rose 3.54 -> 7.85 us/tx. Default off until that is profiled.
+  At 100 GiB (UNVERIFIED, before TL_V2_NRUN=1) all three switches on lifted warm tx/s 46,058 -> 57,464
+  (+25%) and cut the stager's longest warm entry 11.0 -> 0.55 s; FADV alone 49,700 (docs/REAL_STATE.md).
+  On main with TL_V2_NRUN=1 that gain is gone (off 57,955 warm, all three 57,309); reads still -65%.
+- **The page join** (TL_V2_JOIN=1, default 0; store/v2.tl `v2_rewrite`, docs/DISK_NODE.md 7): a page the merge
+  encodes again under half full takes in the owner's next page when the union fits one page. Box A/B (2026-12-01,
+  the same rows): warm seal 3.54 -> 1.69 us/tx, FS pages written per slot written 0.140 -> 0.127 cold and 0.164 ->
+  0.123 warm, warm device reads 1,931 -> 981 B/tx and writes 3,535 -> 3,094, the datadir after the phases 78.7-79.0
+  GB instead of 80.7-81.5 (from the 48.25 GB import), merge CPU +9-14%; tx/s within the spread (57,997 / 59,840).
+  Default off until N>=6 over the layout pads.
+- **Readers keep unchanged index chunks** (TL_V2_RDCH=1, default 0; below, under the shared index): measured only
+  only on the Hand (38-62% fewer chunk pages read per view advance); default off. With it on, a delta adoption
+  also seals the chunks it rewrote (v2m_dx_ix), so a reader that keeps a node or bank buffer holds its page's bytes.
 - **The ring resident** (TL_D3X_RING=N MiB, 64..1024, default the record budget's MiB / 16 within 512..1024:
   640 at 10 GiB; 0: given back as above). One block's entries and the kept chain must fit in it
   (`d3x_room` exits 95 when they cannot), so a node whose blocks carry many more transactions than the
@@ -1340,6 +1361,21 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   stager, destroys too, at 0 and 1 with merges every block and every 32, TL_V2_RECHECK=1 and
   TL_D3H_CHECK=1: every G/E/R/C line as full mode's and the precompile's db state alike across the arms,
   and arm 1 killed and reopened.
+  **TL_V2_RDCH=1** (default 0, until a box A/B; store/v2.tl `v2rc_*`, docs/DISK_NODE.md 9.6): a view advance
+  that loads (no bank, a refused bank, TL_D3R_SXOWN=1's mempool process, TL_V2_SHX=0) reads again only the
+  chunks whose directory record (both keys, page id, checksum) the new generation changed and keeps the
+  reader's own buffers for the rest; one moving off a bank copies the bank's unchanged chunks and checks the
+  bank's state word after the copy (a full load, rdch_fail, when the stager rewrote it meanwhile). The bank
+  install itself is unchanged (every directory record checked, then the pointers switched). The L line then
+  ends "rdch_ld= rdch_keep= rdch_copy= rdch_read= rdch_full= rdch_fail= rdch_chunks= rdch_us=" (the
+  validator's own advances; v2rc_stat). What it can save is the chunks no merge touched: P pages a merge
+  rewrites at random touch about C(1 - e^(-P/C)) of C chunks, so the saving is large only when a merge's
+  rewritten pages are few against the index's chunks (hot keys, frequent merges) and small otherwise
+  (est.). Tests (sx_runs): rdch (with banks), rdch-own (TL_D3R_SXOWN=1), rdch-off (TL_V2_SHX=0) and
+  rdch-chk (TL_V2_RDCH=2: every kept chunk compared with its page) alike, rdch_ld >= 1 and rdch_fail = 0
+  (the node's delta adoption seals the chunk buffers it rewrote with RDCH on, so a bank's or a forked
+  reader's buffers equal their pages: docs/DISK_NODE.md 9.6);
+  rdch-can (TL_V2_RDCH=7: each load keeps one changed slot-index chunk as it was, no banks) caught.
 - **Memory line**: every TL_D3_MEM idle passes between blocks (default 64; 0 none) "state_disk3 mem:
   r3 MiB s max m table MiB t budget MiB b ring MiB r freed MiB f pinned p skipped k": r3's workers'
   trie nodes in use (r3_wstat 7, 128 bytes a unit) summed and the largest worker's, the record table's

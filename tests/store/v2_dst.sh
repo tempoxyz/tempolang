@@ -68,6 +68,14 @@
 # reads and storage roots through the waiting layer; canary 60 (the waiting
 # layer rooted with it in view) and 61 (attach rewrites the account entries
 # a forked reader may read, in place) run in p.
+# Page join (TL_V2_JOIN=1, store/v2.tl v2_rewrite: a page under half full
+# takes in the owner's next page): every mode again with it on, index
+# chunks split past 8 entries (argument 18) so joins meet chunk edges, and
+# G with the bucket records installed unchecked (argument 16); pages must
+# be absorbed, some across a chunk edge. Canaries 5 (the join drops the
+# absorbed page's last record) and 6 (the absorbed page freed at once,
+# not after the flip: a power loss reads the page it was reused for) run
+# with it in modes c and C.
 # Usage: sh tests/store/v2_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -187,6 +195,57 @@ for m in U V u w p P D C X G H I; do
     done
 done
 echo "v2_dst rotating runs=$rot"
+# page join on (TL_V2_JOIN=1), chunks of 8 index entries (argument 18)
+jr=0
+jn=0
+jx=0
+for m in d c x D C X U V u G H I w p P; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        for p in 0 1; do
+            out=$(run env TL_V2_JOIN=1 "$T/v2_dst" $m $s $BLOCKS 2 $p 0 1 0 0 0 0 0 0 0 0 0 0 8 2>&1); rc=$?
+            last=$(echo "$out" | tail -n 1)
+            jr=$((jr + 1))
+            v=$(echo "$out" | sed -n 's/^v2_dst join joins=\([0-9]*\).*/\1/p' | tail -n 1)
+            jn=$((jn + ${v:-0}))
+            v=$(echo "$out" | sed -n 's/^v2_dst join .* edge=\([0-9]*\).*/\1/p' | tail -n 1)
+            jx=$((jx + ${v:-0}))
+            case "$last" in
+                *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL join $m seed $s pre $p rc=$rc: $last"; fail=1; } ;;
+                *) echo "v2_dst FAIL join $m seed $s pre $p rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+            esac
+        done
+        s=$((s + 1))
+    done
+done
+for m in G H I; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        out=$(run env TL_V2_JOIN=1 TL_V2_RECHECK=9999 "$T/v2_dst" $m $s $BLOCKS 2 $((s % 2)) 0 1 0 0 0 0 0 0 0 0 1 0 8 2>&1); rc=$?
+        last=$(echo "$out" | tail -n 1)
+        jr=$((jr + 1))
+        v=$(echo "$out" | sed -n 's/^v2_dst join joins=\([0-9]*\).*/\1/p' | tail -n 1)
+        jn=$((jn + ${v:-0}))
+        case "$last" in
+            *" fail=0") [ $rc -eq 0 ] || { echo "v2_dst FAIL join records $m seed $s rc=$rc: $last"; fail=1; } ;;
+            *) echo "v2_dst FAIL join records $m seed $s rc=$rc: $last"; echo "$out" | head -3; fail=1 ;;
+        esac
+        s=$((s + 1))
+    done
+done
+echo "v2_dst join runs=$jr joins=$jn edge=$jx"
+[ "$jn" -gt 0 ] && [ "$jx" -gt 0 ] || { echo "v2_dst FAIL join: no page absorbed or none across a chunk edge"; fail=1; }
+for c in 5 6; do
+    m=c
+    [ $c = 6 ] && m=C
+    s=1; caught=0
+    while [ $s -le 40 ] && [ $caught = 0 ]; do
+        last=$(run env TL_V2_JOIN=1 "$T/v2_dst" $m $s 120 2 0 $c 1 0 0 0 0 0 0 0 0 0 0 8 2>&1 | tail -n 1)
+        case "$last" in *" fail=0") ;; *) caught=$s ;; esac
+        s=$((s + 1))
+    done
+    if [ $caught = 0 ]; then echo "v2_dst canary $c NOT caught in 40 seeds"; fail=1; else echo "v2_dst canary $c caught (seed $caught)"; fi
+done
 # regressions (mode X; its documented residual, the last acknowledged record
 # damaged past the mend with no trace of the next, is counted apart as
 # detected=N/R and is not a failure: docs/DISK_NODE.md 5): an acknowledged
@@ -368,5 +427,46 @@ for c in 55 56; do
     if [ $rc != $want ]; then echo "v2_dst canary $c NOT caught: exit $rc, not $want: $(echo "$out" | tail -n 1)"; fail=1
     else echo "v2_dst canary $c caught (exit $rc)"; fi
 done
+# Readahead advice (TL_V2_FADV=1, store/v2.tl v2_fadv_open: POSIX_FADV_RANDOM
+# on the datadir file after each open; the simulated disk takes it as a
+# no-op): every mode's whole output alike with it off and on, and the
+# driver's fadv line shows advices given and none refused. The whole
+# script also runs with TL_V2_FADV set in the environment.
+fr=0
+fg=0
+fb=0
+for m in d c x D C X U V u G H I w p P; do
+    for s in 1 2; do
+        p=$((s % 2))
+        ref=$(run env -u TL_V2_FADV "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1)
+        out=$(run env TL_V2_FADV=1 "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1)
+        fr=$((fr + 1))
+        v=$(echo "$out" | sed -n 's/^v2_dst fadv given=\([0-9]*\) refused=\([0-9]*\)$/\1 \2/p' | tail -n 1)
+        set -- ${v:-0 0}
+        fg=$((fg + $1)); fb=$((fb + $2))
+        [ "$(echo "$out" | grep -v '^v2_dst fadv ')" = "$ref" ] || { echo "v2_dst FAIL fadv $m seed $s pre $p: output differs from TL_V2_FADV=0"; fail=1; }
+    done
+done
+echo "v2_dst fadv runs=$fr given=$fg refused=$fb"
+[ $fg -ge $fr ] && [ $fb -eq 0 ] || { echo "v2_dst FAIL fadv: an open without its advice, or advices refused"; fail=1; }
+# A reader's changed chunks (TL_V2_RDCH=2, store/v2.tl v2rc_*: kept chunks
+# compared with their pages; store/v2_merge.tl v2m_dx_ix seals the chunks a
+# delta adoption rewrote): every mode's whole output alike with it off and
+# on (the simulated disk merges in line, so the switch must change nothing
+# here; the forked readers and the delta run in tests/store/v2_rdch.sh and
+# v2_kill.sh's file mode D). The whole script also runs with TL_V2_RDCH set
+# in the environment.
+rr=0
+for m in d c x D C X U V u G H I w p P; do
+    for s in 1 2; do
+        p=$((s % 2))
+        ref=$(run env -u TL_V2_RDCH "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1)
+        out=$(run env TL_V2_RDCH=2 "$T/v2_dst" $m $s $BLOCKS 2 $p 2>&1)
+        rr=$((rr + 1))
+        [ "$(echo "$out" | grep -v '^v2_rdch ')" = "$(echo "$ref" | grep -v '^v2_rdch ')" ] || { echo "v2_dst FAIL rdch $m seed $s pre $p: output differs from TL_V2_RDCH=0"; fail=1; }
+        case "$(echo "$out" | tail -n 1)" in *" fail=0") ;; *) echo "v2_dst FAIL rdch $m seed $s pre $p: $(echo "$out" | tail -n 1)"; fail=1 ;; esac
+    done
+done
+echo "v2_dst rdch runs=$rr"
 [ $fail -eq 0 ] && echo "v2_dst PASS"
 exit $fail

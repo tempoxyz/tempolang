@@ -106,53 +106,53 @@ theorem src (s : State) (d p : Word) (hc : s.arenaCur ≠ 0)
 
 /-! ## The machine -/
 
-def code : Code := [(4218596, Tl0.X86.Insn.push (Tl0.X86.Operand.reg 5), 1),
- (4218597, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 5) 4, 3),
- (4218600, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.sub) (Tl0.X86.Operand.reg 4) 0x0000000000000050#64, 7),
- (4218607, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 7) 0, 3),
- (4218610, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 6) 1, 3),
- (4218613, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.reg 6), 3),
- (4218616, Tl0.X86.Insn.movImm 1 0x00007fffffffffe0#64, 10),
- (4218626, Tl0.X86.Insn.aluMR (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 0) 1, 3),
- (4218629, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) (-24092), 6),
- (4218635, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.reg 7), 3),
- (4218638, Tl0.X86.Insn.movImm 1 0x00007fffffffffe0#64, 10),
- (4218648, Tl0.X86.Insn.aluMR (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 0) 1, 3),
- (4218651, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) (-24114), 6),
- (4218657, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 7 0x0000000000000000#64), 3),
- (4218660, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 (-8#64)) 0, 7),
- (4218667, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 7 0x0000000000000008#64), 4),
- (4218671, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 (-16#64)) 0, 7),
- (4218678, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 7 0x0000000000000010#64), 4),
- (4218682, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 (-24#64)) 0, 7),
- (4218689, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 7 0x0000000000000018#64), 4),
- (4218693, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 (-32#64)) 0, 7),
- (4218700, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 (-8#64)), 7),
- (4218707, Tl0.X86.Insn.bswap 0, 3),
- (4218710, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 (-40#64)) 0, 7),
- (4218717, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 (-16#64)), 7),
- (4218724, Tl0.X86.Insn.bswap 0, 3),
- (4218727, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 (-48#64)) 0, 7),
- (4218734, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 (-24#64)), 7),
- (4218741, Tl0.X86.Insn.bswap 0, 3),
- (4218744, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 (-56#64)) 0, 7),
- (4218751, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 (-32#64)), 7),
- (4218758, Tl0.X86.Insn.bswap 0, 3),
- (4218761, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 (-64#64)) 0, 7),
- (4218768, Tl0.X86.Insn.movRM 1 (Tl0.X86.Operand.mem 5 (-64#64)), 7),
- (4218775, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 6 0x0000000000000000#64) 1, 3),
- (4218778, Tl0.X86.Insn.movRM 1 (Tl0.X86.Operand.mem 5 (-56#64)), 7),
- (4218785, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 6 0x0000000000000008#64) 1, 4),
- (4218789, Tl0.X86.Insn.movRM 1 (Tl0.X86.Operand.mem 5 (-48#64)), 7),
- (4218796, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 6 0x0000000000000010#64) 1, 4),
- (4218800, Tl0.X86.Insn.movRM 1 (Tl0.X86.Operand.mem 5 (-40#64)), 7),
- (4218807, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 6 0x0000000000000018#64) 1, 4),
- (4218811, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
- (4218816, Tl0.X86.Insn.jmp 5, 5),
- (4218821, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
- (4218826, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 4) 5, 3),
- (4218829, Tl0.X86.Insn.pop 5, 1),
- (4218830, Tl0.X86.Insn.ret, 1)]
+def code : Code := [(4218572, Tl0.X86.Insn.push (Tl0.X86.Operand.reg 5), 1),
+ (4218573, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 5) 4, 3),
+ (4218576, Tl0.X86.Insn.aluMI (Tl0.X86.AluOp.sub) (Tl0.X86.Operand.reg 4) 0x0000000000000050#64, 7),
+ (4218583, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 7) 0, 3),
+ (4218586, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 6) 1, 3),
+ (4218589, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.reg 6), 3),
+ (4218592, Tl0.X86.Insn.movImm 1 0x00007fffffffffe0#64, 10),
+ (4218602, Tl0.X86.Insn.aluMR (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 0) 1, 3),
+ (4218605, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) (-24068), 6),
+ (4218611, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.reg 7), 3),
+ (4218614, Tl0.X86.Insn.movImm 1 0x00007fffffffffe0#64, 10),
+ (4218624, Tl0.X86.Insn.aluMR (Tl0.X86.AluOp.cmp) (Tl0.X86.Operand.reg 0) 1, 3),
+ (4218627, Tl0.X86.Insn.jcc (Tl0.X86.Cond.ae) (-24090), 6),
+ (4218633, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 7 0x0000000000000000#64), 3),
+ (4218636, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 (-8#64)) 0, 7),
+ (4218643, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 7 0x0000000000000008#64), 4),
+ (4218647, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 (-16#64)) 0, 7),
+ (4218654, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 7 0x0000000000000010#64), 4),
+ (4218658, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 (-24#64)) 0, 7),
+ (4218665, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 7 0x0000000000000018#64), 4),
+ (4218669, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 (-32#64)) 0, 7),
+ (4218676, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 (-8#64)), 7),
+ (4218683, Tl0.X86.Insn.bswap 0, 3),
+ (4218686, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 (-40#64)) 0, 7),
+ (4218693, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 (-16#64)), 7),
+ (4218700, Tl0.X86.Insn.bswap 0, 3),
+ (4218703, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 (-48#64)) 0, 7),
+ (4218710, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 (-24#64)), 7),
+ (4218717, Tl0.X86.Insn.bswap 0, 3),
+ (4218720, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 (-56#64)) 0, 7),
+ (4218727, Tl0.X86.Insn.movRM 0 (Tl0.X86.Operand.mem 5 (-32#64)), 7),
+ (4218734, Tl0.X86.Insn.bswap 0, 3),
+ (4218737, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 5 (-64#64)) 0, 7),
+ (4218744, Tl0.X86.Insn.movRM 1 (Tl0.X86.Operand.mem 5 (-64#64)), 7),
+ (4218751, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 6 0x0000000000000000#64) 1, 3),
+ (4218754, Tl0.X86.Insn.movRM 1 (Tl0.X86.Operand.mem 5 (-56#64)), 7),
+ (4218761, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 6 0x0000000000000008#64) 1, 4),
+ (4218765, Tl0.X86.Insn.movRM 1 (Tl0.X86.Operand.mem 5 (-48#64)), 7),
+ (4218772, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 6 0x0000000000000010#64) 1, 4),
+ (4218776, Tl0.X86.Insn.movRM 1 (Tl0.X86.Operand.mem 5 (-40#64)), 7),
+ (4218783, Tl0.X86.Insn.movMR (Tl0.X86.Operand.mem 6 0x0000000000000018#64) 1, 4),
+ (4218787, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
+ (4218792, Tl0.X86.Insn.jmp 5, 5),
+ (4218797, Tl0.X86.Insn.movImm 0 0x0000000000000000#64, 5),
+ (4218802, Tl0.X86.Insn.movMR (Tl0.X86.Operand.reg 4) 5, 3),
+ (4218805, Tl0.X86.Insn.pop 5, 1),
+ (4218806, Tl0.X86.Insn.ret, 1)]
 
 set_option maxRecDepth 100000 in
 theorem decode_eq : decodeAll [Gen.w_load_be32_s.seg] = some code := by decide
@@ -160,7 +160,7 @@ theorem decode_eq : decodeAll [Gen.w_load_be32_s.seg] = some code := by decide
 set_option maxHeartbeats 16000000 in
 set_option maxRecDepth 100000 in
 theorem run (ms : MState) (sp ra : Nat) (d p : Word)
-    (hrip : ms.rip = 4218596) (hsp : ms.regs rsp = BitVec.ofNat 64 sp)
+    (hrip : ms.rip = 4218572) (hsp : ms.regs rsp = BitVec.ofNat 64 sp)
     (hsp1 : 88 ≤ sp) (hsp2 : sp + 24 < 2 ^ 64) (hra2 : ra < 2 ^ 64)
     (hra : ms.mem.read64 sp = BitVec.ofNat 64 ra) (hdst : ms.regs rcx = d) (hsrc : ms.regs rax = p)
     (hwd : d.toNat + 32 < 2 ^ 47) (hwp : p.toNat + 32 < 2 ^ 47)
@@ -225,7 +225,7 @@ theorem refines : Gen.w_load_be32_s.obligation E := by
   rw [Args, if_pos (by simp)] at hargs
   have hdst : ms.regs rcx = d := by simpa [argReg] using hargs 0 (by simp)
   have hsrc : ms.regs rax = p := by simpa [argReg] using hargs 1 (by simp)
-  have hrip : ms.rip = 4218596 := by
+  have hrip : ms.rip = 4218572 := by
     simp only [List.head?_cons, Option.map_some, Option.some.injEq] at hstart
     rw [← hstart]
     rfl

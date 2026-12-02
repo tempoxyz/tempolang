@@ -65,6 +65,10 @@ world v2_file_os { disk: v2d_open_fd, v2d_dsync, v2d_grow_fd, v2d_pread1, v2d_pw
     }
     v2d_fd = fd;
     v2d_isopen = 1;
+    if v2d_rand == 1 {
+        // TL_V2_FADV: posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM)
+        v2d_rand_rc = syscall6(221, fd, 0, 0, 1, 0, 0);
+    }
     v2d_bytes = load64(bufaddr(v2d_st) + 48) / 4096 * 4096;
     if v2d_bytes == 0 {
         return 1;
@@ -141,6 +145,17 @@ fn v2d_dsync(n: u64) -> u64 {
     }
     return 7;
 }
+
+// TL_V2_FADV (store/v2.tl v2_fadv_prep sets v2d_rand before v2d_open):
+// v2d_open_fd gives the file it opens posix_fadvise(POSIX_FADV_RANDOM)
+// (fadvise64, no memory). The store reads its pages one at a time where
+// the index says, so the kernel's readahead would only bring pages no read
+// asks for. The advice belongs to the open file description, so every
+// forked child that inherits the descriptor (merger, readers, warmer, root
+// workers) reads under it too. v2d_rand_rc: the kernel's answer, 0 or
+// -errno.
+var v2d_rand: u64;
+var v2d_rand_rc: u64;
 
 @total fn v2d_size() -> u64 {
     return v2d_bytes;
