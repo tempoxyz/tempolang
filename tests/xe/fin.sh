@@ -25,14 +25,25 @@
 #    the xe validator's (tests/xe/big_ref.sh), REF replaying the chain with
 #    every root checked; with neither set, its ring is rs_cap_for's
 #    default, 180 s at 64,000 tx/s (5,898,240,000 bytes).
-# The receipts read in both arms carry log values the filer added to the
+#  - evict: the finalize stage (xe_fin.tl xfs_*: the filer the store's only
+#    writer, the leader replaying its notices on its own view) on a store
+#    far smaller than the run (EV_RING ring bytes on the H line, VAL_RING;
+#    TL_XE_FIN_LCAP=EV_LCAP for the summary ring), so records and summaries
+#    are evicted all along while tests/xe/evict_send.sh's reader
+#    (tests/xe/evict_read.py) walks the oldest blocks still held: no
+#    answer torn (each block, its receipts and transaction count in one
+#    batch, the block by hash, its transactions and receipts by hash whole
+#    or null), every block eth_blockNumber reported readable with its
+#    receipts, the last round landed, block 1's record evicted, floors
+#    published (the xfw line's floors=), the validator alive.
+# The receipts read in the first two arms carry log values the filer added to the
 # shared dictionary after the fork (each transfer's recipient), decoded by
 # the leader's RPC against the shared count (node/rpc_logz.tl lz_cnt): a
 # stale count would halt the node at the first such read.
 # usage: bash tests/xe/fin.sh   env: VAL (an xe validator ELF), REF (a
 #        STATE_FILES=full one; both built when unset), N (40), NG (30),
-#        N_BIG (34000), MIN_BIG (30000), W (work dir, kept with KEEP=1 or
-#        on failure)
+#        N_BIG (34000), MIN_BIG (30000), EV_RING (131072), EV_LCAP (65536),
+#        ARMS (in big evict), W (work dir, kept with KEEP=1 or on failure)
 set -euo pipefail
 # (a check reads a log with grep -qs FILES, not cat | grep -q: under
 # pipefail, grep -q's early exit makes cat's write fail once a log is long)
@@ -41,6 +52,8 @@ cd "$R"
 W=${W:-$(mktemp -d "${TMPDIR:-/tmp}/xe_fin.XXXXXX")}
 mkdir -p "$W"
 N=${N:-40}; NG=${NG:-30}; N_BIG=${N_BIG:-34000}; MIN_BIG=${MIN_BIG:-30000}
+EV_RING=${EV_RING:-131072}; EV_LCAP=${EV_LCAP:-65536}; ARMS=${ARMS:-in big evict}
+arm() { case " $ARMS " in *" $1 "*) return 0 ;; esac; return 1; }
 export N NG N_BIG MIN_BIG
 t0=$(date +%s)
 fail=0
@@ -65,6 +78,7 @@ trap '[ -z "$PD" ] || { killtree "$PD"; wait "$PD" 2> /dev/null; }' EXIT
 trap 'exit 1' INT TERM HUP
 
 # ---- in: xe's intake, the visibility poller, REF's import of the RPC chain
+if arm in; then
 b=$(freebase)
 VPORT=$b VRPC=$((b + 1)) XPORT=$((b + 2)) XRPC=$((b + 3)) FPORT=$((b + 4)) FRPC=$((b + 5)) TIMEOUT=${IN_TIMEOUT:-600} \
 KEEP=1 W=$W/in VAL=$VAL REF=$REF VAL_STATE=full STEPS="1 2" VAL_ENV="TL_XE_SRC=1 TL_XE_FIN_W=1 TL_RPC_KEEP_S=40 TL_RPC_TPS=100000" ACCOUNTS=20 PER=1 EXP=0 NOFEED=1 \
@@ -113,8 +127,10 @@ read -r rc rb < "$o.rpc" 2> /dev/null || { rc=0; rb=1; }
 [ "${rc:-0}" -gt 0 ] && [ "${rb:-1}" = 0 ] && echo "xe_fin: in: every reported block readable with its receipts: ok ($rc checks)" || { echo "xe_fin: FAIL in: RPC reads: $rc checks, $rb failed: $(head -n 3 "$o.rpcbad" 2> /dev/null | tr '\n' ' ')"; fail=1; }
 read -r kb km kr kmr < "$o.keep" 2> /dev/null || { kb=0; km=1; kr=0; kmr=1; }
 [ "$km" = 0 ] && [ "$kmr" = 0 ] && [ "$kr" -gt 0 ] && echo "xe_fin: in: blocks 1..$kb all served, the first block's $kr receipts: ok" || { echo "xe_fin: FAIL in: of blocks 1..$kb $km missing, of the first block's $kr receipts $kmr missing: $(head -n 3 "$o.keepbad" 2> /dev/null | tr '\n' ' ')"; fail=1; }
+fi
 
 # ---- big: a block of 30,000+ transactions, its JSON against REF's
+if arm big; then
 KEEP=1 W=$W/big VAL=$VAL REF=$REF VAL_STATE=full VAL_ENV="TL_XE_SRC=1 TL_XE=3 TL_FULL_R3=1 TL_XE_FIN_W=1" STEPS="1 2" NOFEED=1 \
   VAL_T=${VAL_T:-6000} VAL_K=${VAL_K:-3000} GAS_LIMIT=${GAS_LIMIT:-4000000000} \
   LONE_HOOK=tests/xe/big_send.sh STORE_HOOK=tests/xe/big_ref.sh bash tests/node/pipe_devnet/run.sh > "$W/big.log" 2>&1 &
@@ -131,6 +147,30 @@ rl=$(cat "$W/big/lone.out" "$W/big/lone.err" 2> /dev/null | grep -m1 '^node: rpc
 rw=$(ring_want 5898240000)
 [ "$rl" = "$rw" ] && echo "xe_fin: big: the default ring keeps 180 s at 64,000 tx/s ($rl bytes): ok" || { echo "xe_fin: FAIL big: default ring ${rl:-none} bytes, not $rw"; fail=1; }
 n=$(sed -n 's/^big_send: ok   the biggest block, [0-9]*, holds \([0-9]*\) .*/\1/p' "$W/big.log" | head -1)
+fi
+
+# ---- evict: the finalize stage on a small store, its oldest blocks read as they go
+if arm evict; then
+b=$(freebase)
+VPORT=$b VRPC=$((b + 1)) XPORT=$((b + 2)) XRPC=$((b + 3)) FPORT=$((b + 4)) FRPC=$((b + 5)) TIMEOUT=${IN_TIMEOUT:-600} \
+KEEP=1 W=$W/evict VAL=$VAL REF=$REF VAL_STATE=full STEPS=1 VAL_ENV="TL_XE_SRC=1 TL_XE_FIN_W=1 TL_XE_FIN_LCAP=$EV_LCAP" VAL_RING=$EV_RING NOFEED=1 \
+  LONE_HOOK=tests/xe/evict_send.sh bash tests/node/pipe_devnet/run.sh > "$W/evict.log" 2>&1 &
+PD=$!
+wait "$PD" || :
+PD=
+o=$W/evict/lone
+grep -h '^evict_send: ' "$W/evict.log" | sed 's/^/xe_fin: evict: /'
+[ ! -s "$o.hookerr" ] || { echo "xe_fin: FAIL evict: evict_send.sh: $(head -n 3 "$o.hookerr" | tr '\n' ' ')"; fail=1; }
+read -r ec et ez ehc ehb eg ep < "$o.ev" 2> /dev/null || { ec=0; et=1; ez=0; ehc=0; ehb=1; eg=0; ep=1; }
+[ "$ec" -gt 1000 ] && [ "$et" = 0 ] && echo "xe_fin: evict: $ec answers of the oldest blocks as they were evicted, none torn ($ez null): ok" || { echo "xe_fin: FAIL evict: $et torn of $ec: $(grep -v '^head' "$o.evbad" 2> /dev/null | head -n 3 | tr '\n' ' ')"; fail=1; }
+[ "$ehc" -gt 0 ] && [ "$ehb" = 0 ] && echo "xe_fin: evict: every reported block readable with its receipts: ok ($ehc checks)" || { echo "xe_fin: FAIL evict: head reads: $ehb of $ehc failed: $(grep '^head' "$o.evbad" 2> /dev/null | head -n 3 | tr '\n' ' ')"; fail=1; }
+[ "$eg" = "$ep" ] && echo "xe_fin: evict: the last round's $ep landed: ok" || { echo "xe_fin: FAIL evict: the last round: $eg of $ep landed"; fail=1; }
+read -r _ el egone < "$o.evend" 2> /dev/null || { el=0; egone=0; }
+[ "$egone" = 1 ] && echo "xe_fin: evict: block 1's record evicted (its summary held: $el): ok" || { echo "xe_fin: FAIL evict: block 1's record still held: the ring never wrapped"; fail=1; }
+xl=$(grep -h '^node: xfw posted' "$o.out" "$o.err" 2> /dev/null | tail -n 1)
+fl=$(echo "$xl" | sed -n 's/.* floors=\([0-9]*\).*/\1/p')
+[ -n "$fl" ] && [ "$fl" -gt 0 ] && echo "xe_fin: evict: the filer filed the store, $fl floors published: ok ($xl)" || { echo "xe_fin: FAIL evict: no floor published (the stage off?): $xl"; fail=1; }
+fi
 echo "xe_fin: $(( $(date +%s) - t0 )) s"
 if [ $fail = 0 ]; then echo "xe_fin: ok (the filer's records served and compared, a block of ${n:-?} transactions)"; [ -n "${KEEP:-}" ] || rm -rf "$W"
 else echo "xe_fin: FAIL (work dir $W)"; fi

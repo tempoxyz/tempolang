@@ -82,6 +82,9 @@
 #   VAL_T      the validator under test's cadence (ms): its node input's
 #              "T <ms>" line (node/val_glue.tl; default none: 400 ms), e.g. a
 #              long one so one block takes what LONE_HOOK sent at once
+#   VAL_RING   its RPC store's ring bytes: the node input's "H <port>
+#              <bytes>" (node/rpc.tl rs_cap; default none: RS_CAP), e.g. a
+#              small one so a run evicts records (tests/xe/fin.sh's evict arm)
 #   VAL_K      its build deadline (ms): the node input's "K <ms>" line
 #              (default none: 300 ms), which caps a block's transactions at
 #              the deadline over their measured cost (node/propose.tl)
@@ -311,7 +314,9 @@ lap inputs "$t0"
 node_input() {
   local mp=$W/$1.mp
   [ -f "$mp" ] || : > "$mp"
-  { echo "M $mp"; echo "H $4"; [ -z "$SPEC" ] || echo "P $SPEC"
+  local hr=
+  case $1 in fol|cfol) ;; *) hr=${VAL_RING:-} ;; esac
+  { echo "M $mp"; echo "H $4${hr:+ $hr}"; [ -z "$SPEC" ] || echo "P $SPEC"
     case $1 in fol|cfol) ;; *) [ -z "${VAL_T:-}" ] || echo "T $VAL_T"; [ -z "${VAL_K:-}" ] || echo "K $VAL_K" ;; esac
     tld "$2" node-input --datadir "$3"; } > "$W/$1.in"
 }

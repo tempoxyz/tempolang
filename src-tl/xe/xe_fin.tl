@@ -8,7 +8,9 @@
 // fin_us (the logs' encoding then waits for its idle loop, node/
 // rpc_logz.tl lz_pend_step). With TL_XE_FIN_W=1 a filer
 // process, forked once at node_start (xfw_start, after the front workers
-// and xe's intake), does all but the filing:
+// and xe's intake), does all of it, the filing too (the finalize stage,
+// xfs_ below), or all but the filing when the store's mappings are not
+// shared (no ring file: xfs_ready):
 //
 //   leader  vt_committed -> xfw_post: the block's bytes and the receipts
 //           its execution kept (imp_senders, imp_kept, the fee payers
@@ -20,17 +22,28 @@
 //           per transaction with its hash) written straight into the
 //           record ring, then its lists encoded there (node/rpc_logz.tl
 //           lz_rec_enc, lz_rec_put), so the leader never marks it pending
-//           (no lz_pend_step for it).
+//           (no lz_pend_step for it); with the stage, then filed into the
+//           store here (xfs_file: node/rpc.tl rs_put's copy into the
+//           store's ring, the tx and block hash tables, the slot, the
+//           summary, every eviction), and a small notice returned in the
+//           record's place.
 //   leader  xfw_drain (node/val_rpc.tl vr_poll and vr_poll_until, between
-//           network polls, and while a post waits for room): each record filed in
-//           order by node/rpc.tl rs_put (the copy into the store's ring,
-//           the tx and block hash tables, the slot, the head, the RPC pool
-//           and the subscriptions), as rpc_after_block files one.
+//           network polls, and while a post waits for room): with the
+//           stage, each notice replayed on the leader's own view of the
+//           store (xfs_take: the slot, the head, then the RPC pool and the
+//           subscriptions; nothing per transaction); without it, each
+//           record filed in order by node/rpc.tl rs_put (the copy into the
+//           store's ring, the tx and block hash tables, the slot, the head,
+//           the RPC pool and the subscriptions), as rpc_after_block files
+//           one.
 //
 // So the store's head (eth_blockNumber) moves only once the whole record,
 // receipts included, is in the store: a block is readable with its
 // receipts before the RPC reports it, as before; the RPC reports it a poll
-// later than the commit. The store holds only finalized blocks, filed in
+// later than the commit. With the stage the leader's view moves only at
+// its notice (the leader's view, eth_blockNumber included, is what it
+// reads), and no record in that view is overwritten while it is (the
+// floors below). The store holds only finalized blocks, filed in
 // commit order (a fork switch or rollback never reaches it; a re-sent
 // block or a reorg is rs_put's, as it is rpc_after_block's). The state
 // (ovl_commit, the history) stays the leader's: only the RPC's copy of
@@ -78,7 +91,12 @@
 //     post_max_us=<us> put_max_us=<us> filer_us=<us a block> jdrop=<n> rdrop=<n> waits=<n>
 // (post_us: the copy into the job ring; put_us: rs_put; the largest of
 // each; filer_us: the filer's rs_prep, rs_fill and encoding; jdrop: blocks past a largest job, not
-// stored; rdrop: jobs the filer stored nothing for; waits: naps for room).
+// stored; rdrop: jobs the filer stored nothing for; waits: naps for room),
+// and with the stage
+//     store_us=<us a block> ackw=<n> floors=<n>
+// (the filer's filing into the store, of filer_us; its naps for the
+// leader's floor; floors published). put_us is then the leader's replay of
+// a notice.
 
 @deterministic;
 
@@ -358,6 +376,9 @@ fn xfw_start() -> u64 {
     if lz_nw == LzDict.Private {
         return 0;
     }
+    // the finalize stage: the filer the store's only writer when its
+    // mappings are shared (xfs_ready), decided once for both processes
+    xfs_on = xfs_ready();
     let pp = xo_getpid();
     flush();
     na_eflush();
@@ -371,6 +392,7 @@ fn xfw_start() -> u64 {
     vh_fork_idle(0);
     if pid > 18446744073709547520 {
         // no filer: this process keeps filing (the dictionary shared with nobody)
+        xfs_on = wsub(xfs_on, xfs_on);
         return 0;
     }
     xfw_pid = pid;
@@ -395,6 +417,7 @@ fn xfw_child(pp: u64) -> u64 {
     xo_populate(xfw_jrg(), XFW_RN);
     xo_populate(xfw_rrg(), XFW_RN);
     xfw_on = XfwRole.Filer;
+    xfs_child();
     xfw_loop();
     return 0;
 }
@@ -501,6 +524,9 @@ fn xfw_loop() -> u64 {
         rs_p_end();
         return xfw_rnone();
     }
+    // the finalize stage: room in the store for this record and its
+    // summary, before the record ring's entry is taken
+    xfs_floor(total, rs_p_ntx, n);
     let r = xfw_rrg();
     let pos = xfw_at(r, xfw_rhd, total, XFW_C_RT, 0);
     let hd = xfw_hd;
@@ -530,6 +556,18 @@ fn xfw_loop() -> u64 {
     xo_fence();
     lz_publish();
     xfw_cadd(XFW_C_REC, 1);
+    if xfs_on == 1 {
+        // the finalize stage: filed into the store here, its notice in its place
+        let t1 = imp_now_us();
+        let fn2 = fin;
+        if fn2 > total {
+            fn2 = total;                 // never: lz_rec_put's at most total
+        }
+        let f = xfs_file(s, hd, rec, total, fn2);
+        xfw_cadd(XFW_C_FUS, wsub(imp_now_us(), t1));
+        xfw_cadd(XFW_C_US, wsub(imp_now_us(), t0));
+        return f;
+    }
     xfw_cadd(XFW_C_US, wsub(imp_now_us(), t0));
     return xfw_rpub(s, hd, fin);
 }
@@ -670,7 +708,16 @@ fn xfw_take() -> u64 {
             if len > 0 {
                 let t0 = imp_now_us();
                 let s = xfw_slot(r, pos);
-                if rs_put(mem_sl(s, XFW_SPAN, XFW_EH, len), len) == 1 {
+                if xfs_on == 1 {
+                    // the finalize stage's notice: the leader's view only
+                    if xfs_take(mem_sl(s, XFW_SPAN, XFW_EH, len), len) == 1 {
+                        xfw_n_put = wadd(xfw_n_put, 1);
+                    }
+                    if len == XFS_NF {
+                        // a floor is no block
+                        xfw_n_filed = wsub(xfw_n_filed, 1);
+                    }
+                } else if rs_put(mem_sl(s, XFW_SPAN, XFW_EH, len), len) == 1 {
                     xfw_n_put = wadd(xfw_n_put, 1);
                 }
                 let dt = wsub(imp_now_us(), t0);
@@ -751,6 +798,11 @@ fn xfw_line() -> u64 {
     vg_kv(bufaddr(xfw_k_jd), 8, xfw_n_jdrop);
     vg_kv(bufaddr(xfw_k_rd), 8, xfw_cr(XFW_C_RDROP));
     vg_kv(bufaddr(xfw_k_w), 8, wadd(xfw_n_wait, xfw_cr(XFW_C_WAIT)));
+    if xfs_on == 1 {
+        vg_kv(bufaddr(xfw_k_sto), 16, xfw_cr(XFW_C_FUS) / r);
+        vg_kv(bufaddr(xfw_k_aw), 8, xfw_cr(XFW_C_AWAIT));
+        vg_kv(bufaddr(xfw_k_fl), 8, xfw_cr(XFW_C_FLOORS));
+    }
     put(10);
     flush();
     return 0;
@@ -777,4 +829,489 @@ fn xfh_line() -> u64 {
     put(10);
     flush();
     return 0;
+}
+
+// ---- the finalize stage: the filer files the RPC store alone (xfs_) ----
+//
+// With TL_XE_FIN_W=1 and its mappings shared (xfs_on: node/rpc.tl
+// rpc_init maps the block and tx hash tables and the summary
+// ring MAP_SHARED, the record ring is its file's, xfw_start checks the
+// store filed nothing past a lap), the filer is the store's only writer:
+// each record goes into the ring (vt_copy), the tx and block hash tables,
+// its slot and the summary ring (rsl_put) there, with every eviction
+// (rs_alloc, rsl_alloc) and rs_drop_from's drop of a re-sent block. The
+// leader keeps its own view of the store (the slots, rs_num, rs_off,
+// rs_len and their fifo, the summary ring's, rs_head and rs_have), which
+// only its thread writes and which no other process changes under a
+// request: per record a small notice comes back (xfs_note: the number,
+// where the filer put it and its summary, its timestamp) and the leader
+// replays the filer's steps on its view (xfs_take: rs_alloc and rsl_alloc,
+// which must give the filer's offsets, rs_drop_from, the slot; O(1) a
+// block, nothing per transaction), then runs what is the leader's
+// (rjc_drop, rpc_head_ts, rpc_n_blocks, rpool_on_block, rws_on_block).
+// eth_blockNumber reads rs_head, which moves only there. The readers read
+// as before: the leader's view, the shared ring's bytes and the shared
+// tables (a lookup checks the record's full hash, so a cell the filer is
+// writing, or one its later view reused, finds nothing: a block the
+// leader's view will drop at its next poll).
+//
+// Bytes are never reused under a reader. Every record's absolute start
+// (laps * rs_cap + offset; xfs_fa, xfs_sa) is kept beside both views. The
+// filer, before it writes bytes the ring held before (a write at absolute
+// A of n bytes overwrites what started below A + n - rs_cap: xfs_need),
+// needs the leader's acknowledged floor (XFW_C_ACK, XFW_C_LACK) at or
+// above that. A floor F evicts every record that starts below F: the
+// filer publishes one (xfs_floor: a floor notice, its own view evicted
+// below it) once its writes come within XFS_G / 2 of the last, at XFS_G
+// (rs_cap / XFS_GDIV, the summary ring's rsl_cap / XFS_GDIV) past what
+// the next record could overwrite; the leader
+// evicts its view below it and acknowledges at once (xfw_take, which runs
+// between requests: from xfw_drain in the poll and xfw_room in a post,
+// never inside an RPC call). So a record in the leader's view is never
+// overwritten, and the filer waits (XFW_C_AWAIT) only when the leader
+// lags XFS_G / 2 of records behind. The store keeps about XFS_G fewer
+// bytes than rs_cap before a record is evicted (a summary likewise).
+// XFW_C_EVR and XFW_C_EVL hold the absolute position below which each
+// ring's bytes may hold another record's (rs_evicted, monotonic, written
+// with a fence before the bytes).
+
+const XFW_C_ACK = 384;           // leader: the record ring's floor it applied (absolute)
+const XFW_C_LACK = 448;          // leader: the summary ring's
+const XFW_C_EVR = 512;           // filer: record ring bytes below this (absolute) may be another record's
+const XFW_C_EVL = 520;           // filer: the summary ring's
+const XFW_C_AWAIT = 528;         // filer: naps for the leader's floor
+const XFW_C_FUS = 536;           // filer: us filing records into the store
+const XFW_C_FLOORS = 544;        // filer: floors published
+const XFS_GDIV = 8;              // a floor's lead XFS_G: each ring's bytes / XFS_GDIV
+const XFS_NR = 72;               // a record notice's bytes
+const XFS_NF = 16;               // a floor notice's bytes
+var xfs_on: u64;                 // 1: the filer files the store (decided before the fork; computed)
+var xfs_sh: u64;                 // rpc_init: 4 when it mapped all four shared (xfs_shfile)
+var xfs_fa: [u64; RS_SLOTS];     // the record fifo's entries' absolute starts
+var xfs_sa: [u64; RS_SLOTS];     // each slot's record's absolute start
+var xfs_lfa: [u64; RS_SLOTS];    // the summary fifo's and slots'
+var xfs_lsa: [u64; RS_SLOTS];
+var xfs_rb: u64;                 // the record ring's lap start (absolute), the summary ring's
+var xfs_lb: u64;
+var xfs_pr: u64;                 // the floors published (filer) or applied (leader)
+var xfs_pl: u64;
+var xfs_k_lcap: [u8; 24] = "TL_XE_FIN_LCAP=";
+var xfw_k_sto: [u8; 16] = "store_us";
+var xfw_k_aw: [u8; 8] = "ackw";
+var xfw_k_fl: [u8; 8] = "floors";
+
+// node/rpc.tl rpc_init, with TL_XE_FIN_W=1, before anything is stored or
+// forked: TL_XE_FIN_LCAP=<bytes> (a test knob, 64 KiB to RSL_MAX) sizes
+// the summary ring. rpc_init then maps the block and tx hash tables and
+// the summary ring again MAP_SHARED in place (xfs_shfile), before it
+// touches them, each counted in xfs_sh, the filer's precondition
+// (xfs_ready: all four).
+@total fn xfs_lcap() -> u64 {
+    let lc = imp_env(bufaddr(xfs_k_lcap), 15, 0);
+    if lc >= 65536 && lc <= RSL_MAX {
+        rsl_cap = lc;
+    }
+    return 0;
+}
+
+// One of them, [at, at + n), mapped again in place from a file of its
+// own beside the ring's (rs_fpath with ".xfs<i>" for ".rpcring"'s end:
+// made empty, sized sparse to n, mapped MAP_SHARED | MAP_FIXED by node/
+// rpc.tl rs_fdmap as the ring's is, then unlinked: the mapping keeps it),
+// so the processes forked later share it and its pages are page cache, as
+// the ring's are; counted in xfs_sh. When a step fails the range stays
+// mapped private (rs_fdmap) and the leader files, as before (xfs_ready).
+var xfs_path: [u8; 4128];
+world xfs_shared_os { disk: xfs_shfile; }
+@total fn xfs_shfile(at: u64, n: u64, i: u64) -> u64 {
+    if at == 0 || n == 0 || i > 9 || rs_fpath[0] == 0 {
+        return 0;
+    }
+    let k = 0;
+    while k < 4104 && rs_fpath[k] != 0 fuel 4104 {
+        xfs_path[k] = rs_fpath[k];
+        k = k + 1;
+    }
+    if k < 8 || k >= 4104 {
+        return 0;
+    }
+    // ".rpcring" ends it (rs_fset): ".xfs<i>" in its place
+    let b = k - 8;
+    xfs_path[b] = '.';
+    xfs_path[b + 1] = 'x';
+    xfs_path[b + 2] = 'f';
+    xfs_path[b + 3] = 's';
+    xfs_path[b + 4] = '0' + i;
+    xfs_path[b + 5] = 0;
+    // O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600
+    let fd = syscall6(2, bufaddr(xfs_path), 524866, 384, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        return 0;
+    }
+    let ok = 0;
+    if syscall6(77, fd, n, 0, 0, 0, 0) == 0 {
+        ok = rs_fdmap(at, n, fd);
+    }
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    syscall6(87, bufaddr(xfs_path), 0, 0, 0, 0, 0);
+    if ok == 1 {
+        xfs_sh = wadd(xfs_sh, 1);
+    }
+    return ok;
+}
+
+// xfw_start, before the fork: 1 when the filer can file the store (its
+// mappings shared, and the store's records in one lap so their absolute
+// starts are their offsets), the views' absolute starts set; else 0 (the
+// leader files the records the filer returns, as before).
+fn xfs_ready() -> u64 {
+    if xfs_sh != 4 || rs_fback != 1 || rs_head_off > rs_cap || rsl_head_off > rsl_cap {
+        return 0;
+    }
+    let i = 0;
+    let lo = 0;
+    while i < rs_fifo_n && i < RS_SLOTS fuel RS_SLOTS {
+        let f = (rs_fifo_t + i) % RS_SLOTS;
+        let o: u64 = rs_fifo_o[f];
+        if o < lo {
+            return 0;
+        }
+        lo = o;
+        xfs_fa[f] = o;
+        let s = rs_fifo_s[f];
+        if s < RS_SLOTS {
+            if rs_off[s] == o {
+                xfs_sa[s] = o;
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    lo = 0;
+    while i < rsl_fn && i < RS_SLOTS fuel RS_SLOTS {
+        let f = (rsl_ft + i) % RS_SLOTS;
+        let o: u64 = rsl_fo[f];
+        if o < lo {
+            return 0;
+        }
+        lo = o;
+        xfs_lfa[f] = o;
+        let s = rsl_fs[f];
+        if s < RS_SLOTS {
+            if rsl_off[s] == o {
+                xfs_lsa[s] = o;
+            }
+        }
+        i = i + 1;
+    }
+    xfs_rb = 0;
+    xfs_lb = 0;
+    return 1;
+}
+
+// The filer after its fork: its own page tables over the shared tables.
+fn xfs_child() -> u64 {
+    if xfs_on != 1 {
+        return 0;
+    }
+    nd_prefault(rs_tx_tab, rs_txht * 16, 0);
+    nd_prefault(rs_ht_key, RS_HTB, 0);
+    nd_prefault(rs_ht_num, RS_HTB, 0);
+    return 0;
+}
+
+// The record just pushed on the fifo (rs_fifo_push) for slot s starts at
+// absolute a; the summary's likewise.
+fn xfs_fpush(s: u64, a: u64) -> u64 {
+    if rs_fifo_n == 0 || s >= RS_SLOTS {
+        return 0;
+    }
+    xfs_fa[(rs_fifo_t + rs_fifo_n - 1) % RS_SLOTS] = a;
+    xfs_sa[s] = a;
+    return 0;
+}
+
+fn xfs_lpush(s: u64, a: u64) -> u64 {
+    if rsl_fn == 0 || s >= RS_SLOTS {
+        return 0;
+    }
+    xfs_lfa[(rsl_ft + rsl_fn - 1) % RS_SLOTS] = a;
+    xfs_lsa[s] = a;
+    return 0;
+}
+
+// Every record starting below absolute p evicted from this process's view
+// (its slot emptied when it still holds that record), oldest first.
+fn xfs_evict(p: u64) -> u64 {
+    while rs_fifo_n > 0 fuel RS_SLOTS {
+        let t = rs_fifo_t % RS_SLOTS;
+        if xfs_fa[t] >= p {
+            break;
+        }
+        let s = rs_fifo_s[t];
+        if s < RS_SLOTS {
+            if rs_num[s] != 0 && rs_off[s] == rs_fifo_o[t] && xfs_sa[s] == xfs_fa[t] {
+                rs_num[s] = 0;
+            }
+        }
+        rs_fifo_t = (t + 1) % RS_SLOTS;
+        rs_fifo_n = rs_fifo_n - 1;
+    }
+    return 0;
+}
+
+// The summaries' (rsl_), as xfs_evict.
+fn xfs_levict(p: u64) -> u64 {
+    while rsl_fn > 0 fuel RS_SLOTS {
+        let t = rsl_ft % RS_SLOTS;
+        if xfs_lfa[t] >= p {
+            break;
+        }
+        let s = rsl_fs[t];
+        if s < RS_SLOTS {
+            if rsl_num[s] != 0 && rsl_off[s] == rsl_fo[t] && xfs_lsa[s] == xfs_lfa[t] {
+                rsl_num[s] = 0;
+            }
+        }
+        rsl_ft = (t + 1) % RS_SLOTS;
+        rsl_fn = rsl_fn - 1;
+    }
+    return 0;
+}
+
+// A ring of cap bytes at lap start lb and next write offset hd: the
+// absolute end of a write of at most n bytes there (past a wrap when it
+// would not fit before the end, as rs_alloc and rsl_alloc place it).
+fn xfs_end(lb: u64, hd: u64, n: u64, cap: u64) -> u64 {
+    let h = wadd(hd, 7) / 8 * 8;
+    if wadd(h, n) > cap {
+        return wadd(wadd(lb, cap), n);
+    }
+    return wadd(wadd(lb, h), n);
+}
+
+// What a write ending at absolute e of a cap-byte ring overwrites: the
+// bytes below e - cap (0 in the first lap).
+fn xfs_need(e: u64, cap: u64) -> u64 {
+    if e > cap {
+        return e - cap;
+    }
+    return 0;
+}
+
+// The filer, before the record of a block (total bytes at most, ntx
+// transactions, n raw bytes) takes room in its ring: a floor published
+// when its writes near the last (its view evicted below it), then the
+// leader's acknowledgment of what this record and its summary may
+// overwrite waited for, and those positions published (XFW_C_EVR,
+// XFW_C_EVL, then a fence) before any of their bytes is written.
+fn xfs_floor(total: u64, ntx: u64, n: u64) -> u64 {
+    if xfs_on != 1 || ntx > IMP_MAX_TX {
+        return 0;
+    }
+    let cap = rs_cap;
+    let lcap = rsl_cap;
+    let er = xfs_end(xfs_rb, rs_head_off, total, cap);
+    let lmax = wadd(RS_HDR + ntx * 32, wadd(n, 9));      // rsl_put's summary at most
+    let el = xfs_end(xfs_lb, rsl_head_off, lmax, lcap);
+    let gr = cap / XFS_GDIV;
+    let gl = lcap / XFS_GDIV;
+    if wadd(er, gr / 2) > wadd(xfs_pr, cap) || wadd(el, gl / 2) > wadd(xfs_pl, lcap) {
+        let pr = xfs_need(wadd(er, gr), cap);
+        let pl = xfs_need(wadd(el, gl), lcap);
+        if pr > xfs_pr {
+            xfs_pr = pr;
+        }
+        if pl > xfs_pl {
+            xfs_pl = pl;
+        }
+        xfs_evict(xfs_pr);
+        xfs_levict(xfs_pl);
+        let r = xfw_rrg();
+        let pos = xfw_at(r, xfw_rhd, XFS_NF, XFW_C_RT, 0);
+        let hd = xfw_hd;
+        let s = xfw_slot(r, pos);
+        store64(s + XFW_EH, xfs_pr);
+        store64(s + XFW_EH + 8, xfs_pl);
+        xfw_rpub(s, hd, XFS_NF);
+        xfw_cadd(XFW_C_FLOORS, 1);
+    }
+    let nr = xfs_need(er, cap);
+    let nl = xfs_need(el, lcap);
+    let k = 0;
+    while (xfw_cr(XFW_C_ACK) < nr || xfw_cr(XFW_C_LACK) < nl) && k < 1099511627776 fuel 1099511627776 {
+        xfw_cadd(XFW_C_AWAIT, 1);
+        xo_wait(xfw_cword(XFW_C_ACK), xfw_cr(XFW_C_ACK), 1000000);
+        k = k + 1;
+    }
+    if nr > xfw_cr(XFW_C_EVR) {
+        xfw_cw(XFW_C_EVR, nr);
+    }
+    if nl > xfw_cr(XFW_C_EVL) {
+        xfw_cw(XFW_C_EVL, nl);
+    }
+    xo_fence();
+    return 0;
+}
+
+// rs_drop_from's drop of the store's blocks from num to the head, in the
+// filer (the leader's own rs_drop_from tells its subscriptions and its
+// caches when it replays the record).
+fn xfs_drop(num: u64) -> u64 {
+    if rs_have == RsHave.Stored && num <= rs_head {
+        let m = num;
+        let c = 0;
+        while m <= rs_head && c < RS_SLOTS fuel RS_SLOTS {
+            let ds = m % RS_SLOTS;
+            if rs_num[ds] == wadd(m, 1) {
+                rs_num[ds] = 0;
+            }
+            if rsl_num[ds] == wadd(m, 1) {
+                rsl_num[ds] = 0;
+            }
+            m = wadd(m, 1);
+            c = c + 1;
+        }
+    }
+    return 0;
+}
+
+// The filer: the record q (its first total of qn bytes, xfw_file's, in
+// the record ring's entry at s, head hd) filed into the store (node/rpc.tl rs_put and
+// rs_link's store side: the copy, the tx and block hash tables, the slot,
+// the summary, the head), then its notice published in that entry in its
+// place. A block the store holds already, or one too big for the ring,
+// goes out as an empty entry (nothing for the leader to replay).
+@span(s, XFW_SPAN, q, qn) fn xfs_file(s: u64, hd: u64, q: u64, qn: u64, total: u64) -> u64 {
+    if total < RS_HDR || rs_mem == 0 || total > qn {
+        xfw_cadd(XFW_C_RDROP, 1);
+        return xfw_rpub(s, hd, 0);
+    }
+    let num = load64(q);
+    let ntx = load64(q + 8);
+    if ntx > IMP_MAX_TX || RS_HDR + ntx * RS_TX > total || rs_same(num, q + 32, load64(q + 24)) == 1 {
+        xfw_cadd(XFW_C_RDROP, 1);
+        return xfw_rpub(s, hd, 0);
+    }
+    let h0 = wadd(rs_head_off, 7) / 8 * 8;
+    let o = rs_alloc(total);
+    if o == RS_NONE {
+        xfw_cadd(XFW_C_RDROP, 1);
+        return xfw_rpub(s, hd, 0);
+    }
+    if o != h0 {
+        xfs_rb = wadd(xfs_rb, rs_cap);
+    }
+    let a = wadd(xfs_rb, o);
+    xfs_drop(num);
+    let rec = mem_sl(rs_mem, RS_MAX, o, total);
+    vt_copy(rec, q, qn, total);
+    let k = 0;
+    while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
+        rs_tx_put(mem_sl(rec, total, RS_HDR + k * RS_TX + 32, 32), num, k);
+        k = k + 1;
+    }
+    let sl = num % RS_SLOTS;
+    rs_num[sl] = wadd(num, 1);
+    rs_off[sl] = o;
+    rs_len[sl] = total;
+    rs_fifo_push(sl, o);
+    xfs_fpush(sl, a);
+    rs_ht_put(rec + 32, num);
+    let lh0 = wadd(rsl_head_off, 7) / 8 * 8;
+    rsl_put(rec, total);
+    let lo = RS_NONE;
+    let ln = 0;
+    let la = 0;
+    if rsl_num[sl] == wadd(num, 1) {
+        lo = rsl_off[sl];
+        ln = rsl_len[sl];
+        if lo != lh0 {
+            xfs_lb = wadd(xfs_lb, rsl_cap);
+        }
+        la = wadd(xfs_lb, lo);
+        xfs_lpush(sl, la);
+    }
+    rs_head = num;
+    rs_have = RsHave.Stored;
+    // the record's and its summary's bytes, the tables and the slots
+    // stored before the notice is
+    xo_fence();
+    let e = mem_sl(s, XFW_SPAN, XFW_EH, XFS_NR);
+    store64(e, num);
+    store64(e + 8, o);
+    store64(e + 16, total);
+    store64(e + 24, rs_p_ts);
+    store64(e + 32, a);
+    store64(e + 40, lo);
+    store64(e + 48, ln);
+    store64(e + 56, la);
+    store64(e + 64, ntx);
+    return xfw_rpub(s, hd, XFS_NR);
+}
+
+// The leader: one entry the filer returned (q, nb bytes), replayed on its
+// view. A floor notice evicts below its floors and acknowledges them; a
+// record notice replays the filer's steps (a divergence, offsets that
+// differ, stops the node: xfw_alive) and runs the leader's part of
+// rs_link. 1 when it filed a block.
+@span(q, nb) fn xfs_take(q: u64, nb: u64) -> u64 {
+    if nb == XFS_NF {
+        let pr = load64(q);
+        let pl = load64(q + 8);
+        if pr > xfs_pr {
+            xfs_pr = pr;
+        }
+        if pl > xfs_pl {
+            xfs_pl = pl;
+        }
+        xfs_evict(xfs_pr);
+        xfs_levict(xfs_pl);
+        // its view holds nothing below them now, and no request runs here
+        xfw_cw(XFW_C_ACK, xfs_pr);
+        xfw_cw(XFW_C_LACK, xfs_pl);
+        xo_wake(xfw_cword(XFW_C_ACK), 1);
+        return 0;
+    }
+    if nb != XFS_NR {
+        xfw_bad = XfwRec.Bad;
+        return 0;
+    }
+    let num = load64(q);
+    let o = load64(q + 8);
+    let total = load64(q + 16);
+    let a = load64(q + 32);
+    let lo = load64(q + 40);
+    let ln = load64(q + 48);
+    let la = load64(q + 56);
+    if rs_alloc(total) != o {
+        xfw_bad = XfwRec.Bad;
+        return 0;
+    }
+    rs_drop_from(num);
+    let s = num % RS_SLOTS;
+    rjc_drop(s);
+    rs_num[s] = wadd(num, 1);
+    rs_off[s] = o;
+    rs_len[s] = total;
+    rs_fifo_push(s, o);
+    xfs_fpush(s, a);
+    if lo != RS_NONE {
+        if rsl_alloc(ln) != lo {
+            xfw_bad = XfwRec.Bad;
+            return 0;
+        }
+        rsl_num[s] = wadd(num, 1);
+        rsl_off[s] = lo;
+        rsl_len[s] = ln;
+        rsl_fifo_push(s, lo);
+        xfs_lpush(s, la);
+    }
+    rs_head = num;
+    rs_have = RsHave.Stored;
+    rpc_head_ts = load64(q + 24);
+    rpc_n_blocks = wadd(rpc_n_blocks, 1);
+    rpool_on_block();
+    rws_on_block(s);
+    return 1;
 }
