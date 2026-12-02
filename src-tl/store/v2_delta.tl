@@ -1986,7 +1986,7 @@ var v2lu_kchecks: u64;
 // TL_V2LU_KEEP (0, 1 or 2; read once, inherited by forks).
 fn v2lu_keep() -> u64 {
     if v2lu_kmode == 0 {
-        v2lu_kmode = wadd(v2r_envv(8, 0, 0, 2), 1);
+        v2lu_kmode = wadd(v2r_envv(9, 0, 0, 2), 1);
     }
     return wsub(v2lu_kmode, 1);
 }
