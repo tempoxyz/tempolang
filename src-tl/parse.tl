@@ -412,12 +412,26 @@ var pe_msg: u64;
 var pe_t: u64;
 var pe_x: u64;
 
-// tk_line[t], or the limit failure for a token past the table.
-@total fn line_at(t: u64) -> u64 {
-    if t >= MAX_TOKS {
+// i, checked below n (the table's length): a[pa_at(i, n)] proves i in bounds.
+@total @ensures(result < n) fn pa_at(i: u64, n: u64) -> u64 {
+    if i >= n {
         fail(K_LIMIT, 0);
     }
-    return tk_line[t];
+    return i;
+}
+
+// a + b, checked below n without overflow.
+@total @ensures(result < n) fn pa_add_at(a: u64, b: u64, n: u64) -> u64 {
+    let r = wadd(a, b);
+    if r < a || r >= n {
+        fail(K_LIMIT, 0);
+    }
+    return r;
+}
+
+// tk_line[t], or the limit failure for a token past the table.
+@total fn line_at(t: u64) -> u64 {
+    return tk_line[pa_at(t, MAX_TOKS)];
 }
 
 @total fn fail_m(kind: u64, line: u64, msg: u64, t: u64, x: u64) -> ! {
@@ -425,6 +439,11 @@ var pe_x: u64;
     pe_t = t;
     pe_x = x;
     return fail(kind, line);
+}
+
+// fail_m at token t's line, checking t in bounds.
+@total fn fail_mt(kind: u64, t: u64, msg: u64, x: u64) -> ! {
+    return fail_m(kind, line_at(t), msg, t, x);
 }
 
 @total fn fail(kind: u64, line: u64) -> ! {
@@ -505,14 +524,52 @@ var pe_x: u64;
     return 1;
 }
 
-@total fn is_kw(t: u64, w: u64) -> u64 {
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
+// Whether src[s..e] spells word k of the '|'-separated list ws[0..len).
+@total @span(ws, len) @pre(len <= 320) fn src_is_w(s: u64, e: u64, k: u64, ws: u64, len: u64) -> u64 {
+    if e < s || s > MAX_SRC || e > MAX_SRC {
+        return 0;
     }
-    return tk_tag[t] == T_IDENT && src_is(tk_s[t], tk_e[t], w);
+    let p = 0;
+    let n = 0;
+    while p < len && n < k fuel 320 {
+        let c = load8(ws + p);
+        if c == 0 {
+            return 0;
+        }
+        if c == '|' {
+            n = n + 1;
+        }
+        p = p + 1;
+    }
+    if n != k {
+        return 0;
+    }
+    let i = 0;
+    while p < len && load8(ws + p) != '|' && load8(ws + p) != 0 fuel 320 {
+        let a = s + i;
+        if a >= e || a >= MAX_SRC || src[a] != load8(ws + p) {
+            return 0;
+        }
+        i = i + 1;
+        p = p + 1;
+    }
+    return p < len && load8(ws + p) == '|' && s + i == e;
 }
 
-@total fn peek_at(n: u64) -> u64 {
+// Whether token t is an identifier spelling word k of ws[0..len).
+@total @span(ws, len) @pre(len <= 320) fn tok_is_w(t: u64, k: u64, ws: u64, len: u64) -> u64 {
+    if t >= n_tok || t >= MAX_TOKS || tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    return src_is_w(tk_s[t], tk_e[t], k, ws, len);
+}
+
+@total fn is_kw(t: u64, w: u64) -> u64 {
+    let i = pa_at(t, MAX_TOKS);
+    return tk_tag[i] == T_IDENT && src_is(tk_s[i], tk_e[i], w);
+}
+
+@total @ensures(result < MAX_TOKS) fn peek_at(n: u64) -> u64 {
     let p = pos;
     if p >= MAX_TOKS || n >= MAX_TOKS || n_tok == 0 || n_tok > MAX_TOKS {
         fail(K_LIMIT, 0);
@@ -528,10 +585,7 @@ var pe_x: u64;
 // below MAX_TOKS, so every tk_*[pos] is in bounds (the lexer ends each
 // stream with T_EOF, which nothing steps past).
 @total fn pa_next() -> u64 {
-    let p = pos;
-    if p >= PA_TOKS1 {
-        fail(K_LIMIT, 0);
-    }
+    let p = pa_at(pos, PA_TOKS1);
     pos = p + 1;
     return 0;
 }
@@ -546,31 +600,19 @@ var pe_x: u64;
     return 0;
 }
 
-@total fn expect(tag: u64) -> u64 {
-    let p = pos;
-    if p >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+@total @ensures(result < MAX_TOKS) fn expect(tag: u64) -> u64 {
+    let p = pa_at(pos, PA_TOKS1);
     if tk_tag[p] != tag {
         fail_m(K_SYNTAX, tk_line[p], 1, p, tag);
-    }
-    if p >= PA_TOKS1 {
-        fail(K_LIMIT, 0);
     }
     pos = p + 1;
     return p;
 }
 
-@total fn expect_word(w: u64) -> u64 {
-    let p = pos;
-    if p >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+@total @ensures(result < MAX_TOKS) fn expect_word(w: u64) -> u64 {
+    let p = pa_at(pos, PA_TOKS1);
     if !is_kw(p, w) {
         fail_m(K_SYNTAX, tk_line[p], 2, p, w);
-    }
-    if p >= PA_TOKS1 {
-        fail(K_LIMIT, 0);
     }
     pos = p + 1;
     return p;
@@ -587,20 +629,18 @@ var pe_x: u64;
     return NIL;
 }
 
-@total fn find_param(s: u64, e: u64) -> u64 {
+@total fn find_par(s: u64, e: u64, arr: u64) -> u64 {
     if !in_op {
         return NIL;
     }
     let i = 0;
     while i < cur_np fuel MAX_PARAMS {
-        if cur_p0 >= MAX_ALL_PARAMS {
-            fail(K_LIMIT, 0);
+        let k = pa_at(pa_at(cur_p0, MAX_ALL_PARAMS) + i, MAX_ALL_PARAMS);
+        let ok = pa_role[k] == 1;
+        if arr == 0 {
+            ok = pa_role[k] != 1 && (pa_role[k] != 3 || pa_elem);
         }
-        let k = cur_p0 + i;
-        if k >= MAX_ALL_PARAMS {
-            fail(K_LIMIT, 0);
-        }
-        if pa_role[k] != 1 && (pa_role[k] != 3 || pa_elem) && src_eq(pa_s[k], pa_e[k], s, e) {
+        if ok && src_eq(pa_s[k], pa_e[k], s, e) {
             return i;
         }
         i = i + 1;
@@ -608,26 +648,13 @@ var pe_x: u64;
     return NIL;
 }
 
+@total fn find_param(s: u64, e: u64) -> u64 {
+    return find_par(s, e, 0);
+}
+
 // The op's array parameter named src[s..e] (its index in the op), or NIL.
 @total fn find_arr(s: u64, e: u64) -> u64 {
-    if !in_op {
-        return NIL;
-    }
-    let i = 0;
-    while i < cur_np fuel MAX_PARAMS {
-        if cur_p0 >= MAX_ALL_PARAMS {
-            fail(K_LIMIT, 0);
-        }
-        let k = cur_p0 + i;
-        if k >= MAX_ALL_PARAMS {
-            fail(K_LIMIT, 0);
-        }
-        if pa_role[k] == 1 && src_eq(pa_s[k], pa_e[k], s, e) {
-            return i;
-        }
-        i = i + 1;
-    }
-    return NIL;
+    return find_par(s, e, 1);
 }
 
 @total fn find_local(s: u64, e: u64) -> u64 {
@@ -636,13 +663,7 @@ var pe_x: u64;
     }
     let i = 0;
     while i < cur_nl fuel MAX_LOCALS {
-        if cur_l0 >= MAX_ALL_LOCALS {
-            fail(K_LIMIT, 0);
-        }
-        let k = cur_l0 + i;
-        if k >= MAX_ALL_LOCALS {
-            fail(K_LIMIT, 0);
-        }
+        let k = pa_add_at(cur_l0, i, MAX_ALL_LOCALS);
         if la_hid[k] == 0 && src_eq(la_s[k], la_e[k], s, e) {
             return i;
         }
@@ -698,9 +719,6 @@ var pe_x: u64;
 // A fresh, unreserved, undeclared identifier: its token.
 @total fn new_name() -> u64 {
     let t = expect(T_IDENT);
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
     let s = tk_s[t];
     let e = tk_e[t];
     let w = 0;
@@ -728,7 +746,7 @@ var pe_x: u64;
     return t;
 }
 
-@total fn add_expr(kind: u64, a: u64, b: u64, c: u64) -> u64 {
+@total @ensures(result < MAX_EXPRS) fn add_expr(kind: u64, a: u64, b: u64, c: u64) -> u64 {
     if n_exprs == MAX_EXPRS {
         fail_m(K_LIMIT, line_at(pos), 27, pos, 0);
     }
@@ -758,29 +776,21 @@ var pe_x: u64;
 
 // The binary expression kind over l and r (expr and factor), one deeper
 // than the deeper of them.
-@total fn add_bin(kind: u64, l: u64, r: u64) -> u64 {
+@total @ensures(result < MAX_EXPRS) fn add_bin(kind: u64, l: u64, r: u64) -> u64 {
     let n = add_expr(kind, l, r, 0);
-    if n >= MAX_EXPRS {
-        fail(K_LIMIT, 0);
-    }
-    if l >= MAX_EXPRS {
-        fail(K_LIMIT, 0);
-    }
-    let dep = e_dep[l];
-    if r >= MAX_EXPRS {
-        fail(K_LIMIT, 0);
-    }
-    if e_dep[r] > dep {
-        dep = e_dep[r];
+    let dep = e_dep[pa_at(l, MAX_EXPRS)];
+    let rd = e_dep[pa_at(r, MAX_EXPRS)];
+    if rd > dep {
+        dep = rd;
     }
     if dep >= MAX_EDEPTH {
-        fail_m(K_LIMIT, line_at(pos), 28, pos, 0);
+        fail_mt(K_LIMIT, pos, 28, 0);
     }
     e_dep[n] = dep + 1;
     return n;
 }
 
-@total fn add_atom(kind: u64, x: u64, y: u64, z: u64) -> u64 {
+@total @ensures(result < MAX_ATOMS) fn add_atom(kind: u64, x: u64, y: u64, z: u64) -> u64 {
     if n_atoms == MAX_ATOMS {
         fail_m(K_LIMIT, line_at(pos), 29, pos, 0);
     }
@@ -792,7 +802,7 @@ var pe_x: u64;
     return n_atoms - 1;
 }
 
-@total fn add_stmt(kind: u64, line: u64, ts: u64, te: u64) -> u64 {
+@total @ensures(result < MAX_STMTS) fn add_stmt(kind: u64, line: u64, ts: u64, te: u64) -> u64 {
     if n_stmts == MAX_STMTS {
         fail_m(K_LIMIT, line, 30, pos, 0);
     }
@@ -899,9 +909,7 @@ fn parse_lit(d: u64, s: u64, e: u64) -> u64 {
 var lang2: u64;
 
 @total fn is_lang2_word(t: u64) -> u64 {
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    t = pa_at(t, MAX_TOKS);
     let s = tk_s[t];
     let e = tk_e[t];
     if tk_tag[t] != T_IDENT || e < s || e - s != 5 {
@@ -913,7 +921,7 @@ var lang2: u64;
     return src[s] == 'l' && src[s + 1] == 'a' && src[s + 2] == 'n' && src[s + 3] == 'g' && src[s + 4] == '2';
 }
 
-@total fn term_cap() -> u64 {
+@total @ensures(result <= MAX_TERMS) fn term_cap() -> u64 {
     if lang2 {
         return 16;
     }
@@ -969,30 +977,10 @@ const MAX_NODE = 128;
 var nd_t: [u64; MAX_NODE];      // the declaration's first token after "node"
 var nd_end: [u64; MAX_NODE];    // its ';'
 @capacity(MAX_NODE, fatal) var n_nd: u64;
-var nd_w: [u8; 8] = "node";
+var nd_w: [u8; 8] = "node|";
 
 @total fn nd_word(t: u64) -> u64 {
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
-    if tk_tag[t] != T_IDENT || tk_tag[peek_at(1)] != T_IDENT {
-        return 0;
-    }
-    let s = tk_s[t];
-    if s > PA_SRC4 {
-        return 0;
-    }
-    if tk_e[t] != s + 4 {
-        return 0;
-    }
-    let i = 0;
-    while i < 4 fuel 4 {
-        if src[s + i] != nd_w[i] {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 1;
+    return tok_is_w(pa_at(t, MAX_TOKS), 0, bufaddr(nd_w), 5) && tk_tag[peek_at(1)] == T_IDENT;
 }
 
 @total fn node_decl() -> u64 {
@@ -1071,9 +1059,7 @@ var nd_w: [u8; 8] = "node";
 
 // The type of an opaque cell's value (3 bytes32, 0 address), else NIL.
 @total fn st_opaque(st: u64) -> u64 {
-    if st >= MAX_STATES {
-        fail(K_LIMIT, 0);
-    }
+    st = pa_at(st, MAX_STATES);
     if st_b32[st] {
         return 3;
     }
@@ -1098,10 +1084,7 @@ var nd_w: [u8; 8] = "node";
     } else if lang2 && is_kw(t, W_U128) {
         ty = 4;
     } else {
-        if t >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
-        fail_m(K_SYNTAX, tk_line[t], 32, t, 0);
+        fail_mt(K_SYNTAX, t, 32, 0);
     }
     expect(T_RBRACKET);
     return ty;
@@ -1123,10 +1106,7 @@ var nd_w: [u8; 8] = "node";
     } else if is_kw(tt, W_ADDRESS) {
         ty = 0;
     } else {
-        if tt >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
-        fail_m(K_SYNTAX, tk_line[tt], 33, tt, 0);
+        fail_mt(K_SYNTAX, tt, 33, 0);
     }
     expect(T_ASSIGN);
     let vt = expect(T_NUMBER);
@@ -1135,16 +1115,12 @@ var nd_w: [u8; 8] = "node";
     if c >= MAX_CONSTS {
         c = MAX_CONSTS - 1;
     }
-    if c >= MAX_CONSTS {
-        fail(K_LIMIT, 0);
-    }
+    c = pa_at(c, MAX_CONSTS);
     let d = CN_SLOT + c;
     if d >= PA_UWORDS {
         fail(K_LIMIT, 0);
     }
-    if vt >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    vt = pa_at(vt, MAX_TOKS);
     if !parse_lit(d, tk_s[vt], tk_e[vt]) {
         fail_m(K_SYNTAX, tk_line[vt], 21, vt, 0);
     }
@@ -1156,20 +1132,13 @@ var nd_w: [u8; 8] = "node";
     }
     expect(T_SEMI);
     if n_consts >= MAX_CONSTS {
-        if kw >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
-        fail_m(K_LIMIT, tk_line[kw], 36, kw, 0);
+        fail_mt(K_LIMIT, kw, 36, 0);
     }
-    if nt >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    nt = pa_at(nt, MAX_TOKS);
     cn_s[n_consts] = tk_s[nt];
     cn_e[n_consts] = tk_e[nt];
     cn_ty[n_consts] = ty;
-    if kw >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    kw = pa_at(kw, MAX_TOKS);
     cn_line[n_consts] = tk_line[kw];
     n_consts = n_consts + 1;
     return 0;
@@ -1205,16 +1174,11 @@ var nd_w: [u8; 8] = "node";
     let fk1026 = 0;
     while fk1026 < MAX_TOKS fuel MAX_TOKS {
         let t = expect(T_IDENT);
-        if t >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
         let st = find_state(tk_s[t], tk_e[t]);
         if st == NIL {
             fail_m(K_NAME, tk_line[t], 8, t, 0);
         }
-        if st >= MAX_STATES {
-            fail(K_LIMIT, 0);
-        }
+        st = pa_at(st, MAX_STATES);
         if st_ext[st] {
             fail_m(K_TYPE, tk_line[t], 38, t, 0);
         }
@@ -1225,24 +1189,15 @@ var nd_w: [u8; 8] = "node";
         pa_next();
         fk1026 = fk1026 + 1;
     }
-    if fk1026 >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    fk1026 = pa_at(fk1026, MAX_TOKS);
     expect(T_SEMI);
     if n_guards >= MAX_GUARDS {
-        if kw >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
-        fail_m(K_LIMIT, tk_line[kw], 39, kw, 0);
+        fail_mt(K_LIMIT, kw, 39, 0);
     }
-    if nt >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    nt = pa_at(nt, MAX_TOKS);
     gd_s[n_guards] = tk_s[nt];
     gd_e[n_guards] = tk_e[nt];
-    if kw >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    kw = pa_at(kw, MAX_TOKS);
     gd_line[n_guards] = tk_line[kw];
     gd_ts[n_guards] = start;
     gd_te[n_guards] = te;
@@ -1265,9 +1220,7 @@ var nd_w: [u8; 8] = "node";
     let m = 0;
     let fk1074 = 0;
     while fk1074 < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
-        if s >= MAX_STMTS {
-            fail(K_LIMIT, 0);
-        }
+        s = pa_at(s, MAX_STMTS);
         if sk[s] == 2 {
             let b = s_b[s];
             if b >= 64 {
@@ -1314,10 +1267,7 @@ fn resolve_guards() -> u64 {
                 cur_t0 = op_t0[o];
                 cur_nt = op_nt[o];
                 in_op = 1;
-                let ga = gd_at[g];
-                if ga >= MAX_TOKS {
-                    fail(K_LIMIT, 0);
-                }
+                let ga = pa_at(gd_at[g], MAX_TOKS);
                 pos = ga;
                 let a0 = n_atoms;
                 pa_elem = 1;
@@ -1361,9 +1311,7 @@ fn resolve_guards() -> u64 {
         op_ng[o] = n_og - g0;
         o = o + 1;
     }
-    if end >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    end = pa_at(end, MAX_TOKS);
     pos = end;
     return 0;
 }
@@ -1381,10 +1329,7 @@ fn resolve_guards() -> u64 {
     } else if is_kw(tt, W_BYTES32) {
         vty = 3;
     } else {
-        if tt >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
-        fail_m(K_SYNTAX, tk_line[tt], 32, tt, 0);
+        fail_mt(K_SYNTAX, tt, 32, 0);
     }
     expect(T_RBRACKET);
     return vty;
@@ -1401,9 +1346,7 @@ fn resolve_guards() -> u64 {
     if dep == 0 {
         rt_fatal(2);
     }
-    if id >= MAX_EXPRS {
-        fail(K_LIMIT, 0);
-    }
+    id = pa_at(id, MAX_EXPRS);
     let k = ek[id];
     if k == 4 || k == 14 {
         return e_b[id] == KEY_BOUND && e_c[id] == KEY_BOUND2;
@@ -1450,18 +1393,14 @@ fn invariant() -> u64 {
         inv_wn[n_invs] = 0;
     }
     if vtk != NIL {
-        if vtk >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
+        vtk = pa_at(vtk, MAX_TOKS);
         kb_on = 1;
         kb_s = tk_s[vtk];
         kb_e = tk_e[vtk];
         kb_ty = vty;
         kb2_on = 0;
         if vtk2 != NIL {
-            if vtk2 >= MAX_TOKS {
-                fail(K_LIMIT, 0);
-            }
+            vtk2 = pa_at(vtk2, MAX_TOKS);
             kb2_on = 1;
             kb2_s = tk_s[vtk2];
             kb2_e = tk_e[vtk2];
@@ -1481,10 +1420,7 @@ fn invariant() -> u64 {
         let k = a;
         while k < a + b && k < n_atoms fuel MAX_ATOMS {
             if ak[k] == 0 && a_x[k] == 5 {
-                if kw >= MAX_TOKS {
-                    fail(K_LIMIT, 0);
-                }
-                fail_m(K_SYNTAX, tk_line[kw], 7, nt, 0);
+                fail_m(K_SYNTAX, line_at(kw), 7, nt, 0);
             }
             k = k + 1;
         }
@@ -1510,10 +1446,7 @@ fn invariant() -> u64 {
         let k = a;
         while k < a + b && k < n_atoms fuel MAX_ATOMS {
             if ak[k] == 0 && a_x[k] == 5 {
-                if kw >= MAX_TOKS {
-                    fail(K_LIMIT, 0);
-                }
-                fail_m(K_SYNTAX, tk_line[kw], 7, nt, 0);
+                fail_m(K_SYNTAX, line_at(kw), 7, nt, 0);
             }
             k = k + 1;
         }
@@ -1524,9 +1457,7 @@ fn invariant() -> u64 {
     }
     if vtk2 != NIL {
         // two bound variables: a step invariant whose every state is m[a][b]
-        if kw >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
+        kw = pa_at(kw, MAX_TOKS);
         if kind != 4 {
             fail_m(K_TYPE, tk_line[kw], 79, nt, 0);
         }
@@ -1536,24 +1467,15 @@ fn invariant() -> u64 {
     }
     let end = expect(T_SEMI);
     if n_invs == MAX_INVS {
-        if kw >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
-        fail_m(K_LIMIT, tk_line[kw], 41, kw, 0);
+        fail_mt(K_LIMIT, kw, 41, 0);
     }
-    if nt >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    nt = pa_at(nt, MAX_TOKS);
     inv_s[n_invs] = tk_s[nt];
     inv_e[n_invs] = tk_e[nt];
-    if kw >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    kw = pa_at(kw, MAX_TOKS);
     inv_line[n_invs] = tk_line[kw];
     inv_ts[n_invs] = start;
-    if end >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    end = pa_at(end, MAX_TOKS);
     inv_te[n_invs] = trim_end(start, tk_s[end]);
     inv_kind[n_invs] = kind;
     if n_invs >= MAX_INVS {
@@ -1565,9 +1487,7 @@ fn invariant() -> u64 {
     inv_two[n_invs] = vtk2 != NIL;
     inv_vty2[n_invs] = vty2;
     if vtk != NIL {
-        if vtk >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
+        vtk = pa_at(vtk, MAX_TOKS);
         inv_vs[n_invs] = tk_s[vtk];
         inv_ve[n_invs] = tk_e[vtk];
     }
@@ -1580,16 +1500,12 @@ fn invariant() -> u64 {
     expect(T_LPAREN);
     let t = expect(T_IDENT);
     expect(T_RPAREN);
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    t = pa_at(t, MAX_TOKS);
     let idx = find_state(tk_s[t], tk_e[t]);
     if idx == NIL {
         fail_m(K_NAME, tk_line[t], 8, t, 0);
     }
-    if idx >= MAX_STATES {
-        fail(K_LIMIT, 0);
-    }
+    idx = pa_at(idx, MAX_STATES);
     if st_kind[idx] == 0 {
         fail_m(K_TYPE, tk_line[t], 9, t, 0);
     }
@@ -1601,16 +1517,11 @@ fn invariant() -> u64 {
 
 @total fn scalar_name() -> u64 {
     let t = expect(T_IDENT);
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
     let idx = find_state(tk_s[t], tk_e[t]);
     if idx == NIL {
         fail_m(K_NAME, tk_line[t], 8, t, 0);
     }
-    if idx >= MAX_STATES {
-        fail(K_LIMIT, 0);
-    }
+    idx = pa_at(idx, MAX_STATES);
     if st_kind[idx] != 0 || st_bool[idx] {
         fail_m(K_TYPE, tk_line[t], 10, t, 0);
     }
@@ -1618,29 +1529,16 @@ fn invariant() -> u64 {
 }
 
 var op_cost: [u64; MAX_OPS];
-var pc_cost: [u8; 8] = "cost";
+var pc_cost: [u8; 8] = "cost|";
 // lang3: 1 if the op is declared 'rollback' (a require may follow a state
 // write: a revert rolls every write of the op back, and the gas the writes
 // metered stays spent, as a reference precompile's journal does).
 var op_rb: [u64; MAX_OPS];
-var pc_rb: [u8; 8] = "rollback";
+var pc_rb: [u8; 10] = "rollback|";
 
 // 1 if src[s..e] is the word rollback (not reserved: a name elsewhere).
 @total fn src_is_rb(s: u64, e: u64) -> u64 {
-    if e < s || e - s != 8 {
-        return 0;
-    }
-    if s > PA_SRC8 {
-        fail(K_LIMIT, 0);
-    }
-    let i = 0;
-    while i < 8 fuel 8 {
-        if src[s + i] != pc_rb[i] {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 1;
+    return src_is_w(s, e, 0, bufaddr(pc_rb), 9);
 }
 
 // Whether op o is a rollback op (0 for an index past the ops).
@@ -1662,14 +1560,14 @@ var pc_rb: [u8; 8] = "rollback";
 // without one.
 const MAX_ENS = 64;
 const MAX_MODS = 64;
-var pc_pw: [u8; 56] = "ensures\0modifies\0when\0old\0read\0completes\0reverts\0";
+var pc_pw: [u8; 56] = "ensures|modifies|when|old|read|completes|reverts|";
 const PW_ENSURES = 0;
-const PW_MODIFIES = 8;
-const PW_WHEN = 17;
-const PW_OLD = 22;
-const PW_READ = 26;
-const PW_COMPLETES = 31;
-const PW_REVERTS = 41;
+const PW_MODIFIES = 1;
+const PW_WHEN = 2;
+const PW_OLD = 3;
+const PW_READ = 4;
+const PW_COMPLETES = 5;
+const PW_REVERTS = 6;
 var prp_ea: [u64; MAX_ENS];
 var prp_en: [u64; MAX_ENS];
 var prp_wa: [u64; MAX_ENS];
@@ -1736,31 +1634,9 @@ fn inv_when(i: u64) -> u64 {
     return 0;
 }
 
-// 1 if token t is the word at pc_pw[w..] (not reserved: a name elsewhere).
+// 1 if token t is word w of pc_pw (not reserved: a name elsewhere).
 @total fn pw_is(t: u64, w: u64) -> u64 {
-    if t >= MAX_TOKS || w >= 42 {
-        fail(K_LIMIT, 0);
-    }
-    if tk_tag[t] != T_IDENT {
-        return 0;
-    }
-    let s = tk_s[t];
-    let e = tk_e[t];
-    if e < s || s >= PA_SRC8 {
-        return 0;
-    }
-    let n = e - s;
-    if n > 9 {
-        return 0;
-    }
-    let i = 0;
-    while i < n fuel 9 {
-        if src[s + i] != pc_pw[w + i] {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return pc_pw[w + n] == 0;
+    return tok_is_w(pa_at(t, MAX_TOKS), w, bufaddr(pc_pw), 50);
 }
 
 // 1 if old( starts at token t inside an ensures clause.
@@ -1802,9 +1678,6 @@ fn read_atom(neg: u64, rt: u64) -> u64 {
     }
     pa_skip(2 + neg);
     let mt = expect(T_IDENT);
-    if mt >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
     let st = find_state(tk_s[mt], tk_e[mt]);
     if st == NIL || st >= MAX_STATES {
         fail_m(K_NAME, tk_line[mt], 24, mt, 0);
@@ -1827,9 +1700,7 @@ fn read_atom(neg: u64, rt: u64) -> u64 {
 
 // Consume old( at token t: what follows reads the pre-state.
 @total fn old_open(t: u64) -> u64 {
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    t = pa_at(t, MAX_TOKS);
     if prp_old == 2 {
         fail_m(K_SYNTAX, tk_line[t], 73, t, 0);
     }
@@ -1861,10 +1732,7 @@ fn op_props(nt: u64) -> u64 {
     prp_inop = 1;
     let fk = 0;
     while fk < MAX_TOKS fuel MAX_TOKS {
-        let ct = pos;
-        if ct >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
+        let ct = pa_at(pos, MAX_TOKS);
         let cmp = pw_is(ct, PW_COMPLETES);
         if pw_is(ct, PW_REVERTS) {
             cmp = 2;
@@ -1929,9 +1797,6 @@ fn op_props(nt: u64) -> u64 {
             let fm = 0;
             while fm < MAX_MODS fuel MAX_MODS {
                 let mt = expect(T_IDENT);
-                if mt >= MAX_TOKS {
-                    fail(K_LIMIT, 0);
-                }
                 let st = find_state(tk_s[mt], tk_e[mt]);
                 if st == NIL || st >= MAX_STATES {
                     fail_m(K_NAME, tk_line[mt], 24, mt, 0);
@@ -1971,20 +1836,7 @@ fn op_props(nt: u64) -> u64 {
 
 // 1 if src[s..e] is the word cost (not reserved: a name elsewhere).
 @total fn src_is_cost(s: u64, e: u64) -> u64 {
-    if e < s || e - s != 4 {
-        return 0;
-    }
-    if s > PA_SRC4 {
-        fail(K_LIMIT, 0);
-    }
-    let i = 0;
-    while i < 4 fuel 4 {
-        if src[s + i] != pc_cost[i] {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 1;
+    return src_is_w(s, e, 0, bufaddr(pc_cost), 5);
 }
 
 // hillclimb facts (docs/HILLCLIMB.md, "Implemented: facts"): an op's
@@ -1997,29 +1849,11 @@ fn op_props(nt: u64) -> u64 {
 // flow.tl and gen0 start looking for the body's '{', is past it.
 var op_fx0: [u64; MAX_OPS];
 var op_fx1: [u64; MAX_OPS];
-var pc_facts: [u8; 8] = "facts";
+var pc_facts: [u8; 8] = "facts|";
 
 // 1 if token t is the identifier facts followed by '{' (not reserved).
 @total fn tok_is_facts(t: u64) -> u64 {
-    if t >= PA_TOKS1 {
-        return 0;
-    }
-    if tk_tag[t] != T_IDENT || tk_tag[t + 1] != T_LBRACE {
-        return 0;
-    }
-    let s = tk_s[t];
-    let e = tk_e[t];
-    if e < s || e - s != 5 || s > PA_SRC8 {
-        return 0;
-    }
-    let i = 0;
-    while i < 5 fuel 5 {
-        if src[s + i] != pc_facts[i] {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 1;
+    return t < PA_TOKS1 && tk_tag[t + 1] == T_LBRACE && tok_is_w(t, 0, bufaddr(pc_facts), 6);
 }
 
 // The facts clause at pos, if any, for the op being parsed (nt its name):
@@ -2039,10 +1873,7 @@ var pc_facts: [u8; 8] = "facts";
     let dep = 0;
     let fk = 0;
     while fk < MAX_TOKS fuel MAX_TOKS {
-        let t = pos;
-        if t >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
+        let t = pa_at(pos, MAX_TOKS);
         if tk_tag[t] == T_EOF {
             fail_m(K_SYNTAX, tk_line[nt], 82, nt, 0);
         }
@@ -2067,27 +1898,12 @@ var pc_facts: [u8; 8] = "facts";
     return 0;
 }
 
-var pc_list: [u8; 8] = "list";
+var pc_list: [u8; 8] = "list|";
 
 // hillclimb (aara.tl): 1 if token t is the identifier list, the head of a
 // sized list type 'list[T; <= N]' (not reserved: a name elsewhere).
 @total fn tok_is_list(t: u64) -> u64 {
-    if t >= MAX_TOKS || tk_tag[t] != T_IDENT {
-        return 0;
-    }
-    let s = tk_s[t];
-    let e = tk_e[t];
-    if e < s || e - s != 4 || s > PA_SRC4 {
-        return 0;
-    }
-    let i = 0;
-    while i < 4 fuel 4 {
-        if src[s + i] != pc_list[i] {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 1;
+    return tok_is_w(t, 0, bufaddr(pc_list), 5);
 }
 
 // hillclimb (aara.tl): steps past a vector bound 'cost (sload 7 + len(xs),
@@ -2099,9 +1915,7 @@ var pc_list: [u8; 8] = "list";
     let fk = 0;
     while fk < MAX_TOKS && tk_tag[pos] != T_EOF && (cvd == 0 || tk_tag[pos] != T_LBRACE) fuel MAX_TOKS {
         if tk_tag[pos] == T_LPAREN {
-            if cvd >= MAX_TOKS {
-                fail(K_LIMIT, 0);
-            }
+            cvd = pa_at(cvd, MAX_TOKS);
             cvd = cvd + 1;
         } else if tk_tag[pos] == T_RPAREN {
             if cvd == 0 {
@@ -2122,10 +1936,7 @@ fn op() -> u64 {
     let kw = expect_word(W_OP);
     let nt = new_name();
     if n_ops == MAX_OPS {
-        if kw >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
-        fail_m(K_LIMIT, tk_line[kw], 43, kw, 0);
+        fail_mt(K_LIMIT, kw, 43, 0);
     }
     cur_p0 = n_pa;
     cur_np = 0;
@@ -2163,10 +1974,7 @@ fn op() -> u64 {
         } else if lang2 && is_kw(tt, W_U128) {
             ty = 4;
         } else {
-            if tt >= MAX_TOKS {
-                fail(K_LIMIT, 0);
-            }
-            fail_m(K_SYNTAX, tk_line[tt], 11, tt, 0);
+            fail_mt(K_SYNTAX, tt, 11, 0);
         }
         pa_next();
         // lang3: an array parameter, T[N] (1 <= N <= MAX_ALEN, T address,
@@ -2198,18 +2006,13 @@ fn op() -> u64 {
         }
         let lab = fl_label();
         if cur_np >= MAX_PARAMS {
-            if tt >= MAX_TOKS {
-                fail(K_LIMIT, 0);
-            }
-            fail_m(K_LIMIT, tk_line[tt], 12, nt, 0);
+            fail_m(K_LIMIT, line_at(tt), 12, nt, 0);
         }
         if n_pa >= MAX_ALL_PARAMS {
             fail(K_LIMIT, 0);
         }
         pa_lab[n_pa] = lab;
-        if pt >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
+        pt = pa_at(pt, MAX_TOKS);
         pa_s[n_pa] = tk_s[pt];
         pa_e[n_pa] = tk_e[pt];
         pa_ty[n_pa] = ty;
@@ -2244,14 +2047,9 @@ fn op() -> u64 {
         pa_next();
         let ct = expect(T_NUMBER);
         if n_exprs == MAX_EXPRS {
-            if ct >= MAX_TOKS {
-                fail(K_LIMIT, 0);
-            }
-            fail_m(K_LIMIT, tk_line[ct], 27, ct, 0);
+            fail_mt(K_LIMIT, ct, 27, 0);
         }
-        if ct >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
+        ct = pa_at(ct, MAX_TOKS);
         if !parse_lit(n_exprs, tk_s[ct], tk_e[ct]) {
             fail_m(K_SYNTAX, tk_line[ct], 21, ct, 0);
         }
@@ -2272,19 +2070,12 @@ fn op() -> u64 {
         fail_m(K_TYPE, tk_line[nt], 75, nt, 0);
     }
     if op_cost[n_ops] != NIL && has_for(body) {
-        if nt >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
-        fail_m(K_TYPE, tk_line[nt], 72, nt, 0);
+        fail_mt(K_TYPE, nt, 72, 0);
     }
-    if nt >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    nt = pa_at(nt, MAX_TOKS);
     op_s[n_ops] = tk_s[nt];
     op_e[n_ops] = tk_e[nt];
-    if kw >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    kw = pa_at(kw, MAX_TOKS);
     op_line[n_ops] = tk_line[kw];
     op_p0[n_ops] = cur_p0;
     op_np[n_ops] = cur_np;
@@ -2326,9 +2117,7 @@ fn block() -> u64 {
         if first == NIL {
             first = s;
         } else {
-            if last >= MAX_STMTS {
-                fail(K_LIMIT, 0);
-            }
+            last = pa_at(last, MAX_STMTS);
             s_next[last] = s;
         }
         last = s;
@@ -2347,57 +2136,19 @@ fn block() -> u64 {
     return first;
 }
 
-var pc_for: [u8; 8] = "for";
-var pc_in: [u8; 8] = "in";
-var pc_walk: [u8; 16] = "walkfromnext";
+var pc_for: [u8; 8] = "for|in|";
+var pc_walk: [u8; 16] = "walk|from|next|";
 
 // 1 if token t is the identifier walk (w 0), from (w 1) or next (w 2):
 // words of walk statements, not reserved (names elsewhere).
 @total fn tok_is_walk(t: u64, w: u64) -> u64 {
-    if t >= MAX_TOKS || tk_tag[t] != T_IDENT || w > 2 {
-        return 0;
-    }
-    let s = tk_s[t];
-    let e = tk_e[t];
-    if e < s || e - s != 4 || s > PA_SRC4 {
-        return 0;
-    }
-    let i = 0;
-    while i < 4 fuel 4 {
-        if src[s + i] != pc_walk[w * 4 + i] {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 1;
+    return tok_is_w(t, w, bufaddr(pc_walk), 15);
 }
 
 // 1 if token t is the identifier for (w 0) or in (w 1): words of for loops,
 // not reserved (names elsewhere).
 @total fn tok_is_for(t: u64, w: u64) -> u64 {
-    if t >= MAX_TOKS || tk_tag[t] != T_IDENT {
-        return 0;
-    }
-    let s = tk_s[t];
-    let e = tk_e[t];
-    let n = 3;
-    if w == 1 {
-        n = 2;
-    }
-    if e < s || e - s != n || s > PA_SRC4 {
-        return 0;
-    }
-    let i = 0;
-    while i < n fuel 3 {
-        if w == 0 && src[s + i] != pc_for[i] {
-            return 0;
-        }
-        if w == 1 && src[s + i] != pc_in[i] {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 1;
+    return tok_is_w(t, w, bufaddr(pc_for), 7);
 }
 
 // 1 if statement list s (and the ifs in it) holds a require.
@@ -2445,10 +2196,7 @@ var pc_walk: [u8; 16] = "walkfromnext";
     while fk < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
         if sk[s] == 4 && s_e[s] != 0 && (s_next[s] != NIL || (s_d[s] != 0 && op_rollback(n_ops) == 0)) {
             let t = s_f[s];
-            if t >= MAX_TOKS {
-                fail(K_LIMIT, 0);
-            }
-            fail_m(K_TYPE, tk_line[t], 70, t, 0);
+            fail_mt(K_TYPE, t, 70, 0);
         }
         s = s_next[s];
         fk = fk + 1;
@@ -2500,10 +2248,7 @@ fn for_stmt(first: u64, line: u64) -> u64 {
     if n_pa >= MAX_ALL_PARAMS || cur_p0 + ap >= MAX_ALL_PARAMS {
         fail(K_LIMIT, 0);
     }
-    let ak = cur_p0 + ap;
-    if ak >= MAX_ALL_PARAMS {
-        fail(K_LIMIT, 0);
-    }
+    let ak = pa_add_at(cur_p0, ap, MAX_ALL_PARAMS);
     let ek = n_pa;
     pa_s[ek] = tk_s[et];
     pa_e[ek] = tk_e[et];
@@ -2517,10 +2262,7 @@ fn for_stmt(first: u64, line: u64) -> u64 {
     let nl0 = cur_nl;
     let i = 0;
     while i < nl0 fuel MAX_LOCALS {
-        let li = cur_l0 + i;
-        if li >= MAX_ALL_LOCALS {
-            fail(K_LIMIT, 0);
-        }
+        let li = pa_add_at(cur_l0, i, MAX_ALL_LOCALS);
         if la_hid[li] == 0 {
             la_hid[li] = 2;
         }
@@ -2532,10 +2274,7 @@ fn for_stmt(first: u64, line: u64) -> u64 {
     in_for = 0;
     i = 0;
     while i < cur_nl fuel MAX_LOCALS {
-        let li = cur_l0 + i;
-        if li >= MAX_ALL_LOCALS {
-            fail(K_LIMIT, 0);
-        }
+        let li = pa_add_at(cur_l0, i, MAX_ALL_LOCALS);
         if i < nl0 && la_hid[li] == 2 {
             la_hid[li] = 0;
         }
@@ -2545,9 +2284,7 @@ fn for_stmt(first: u64, line: u64) -> u64 {
         i = i + 1;
     }
     pa_role[ek] = 3;
-    if first >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    first = pa_at(first, MAX_TOKS);
     let s = add_stmt(4, line, tk_s[first], trim_end(tk_s[first], head_end));
     s_a[s] = ep;
     s_b[s] = ap;
@@ -2594,10 +2331,7 @@ fn walk_stmt(first: u64, line: u64) -> u64 {
     if (ek[h] != 3 && ek[h] != 4) || e_a[h] >= MAX_STATES {
         fail_m(K_TYPE, tk_line[ht], 81, ht, 0);
     }
-    let hs = e_a[h];
-    if hs >= MAX_STATES {
-        fail(K_LIMIT, 0);
-    }
+    let hs = pa_at(e_a[h], MAX_STATES);
     if st_u128[hs] != 1 || st_ext[hs] {
         fail_m(K_TYPE, tk_line[ht], 81, ht, 0);
     }
@@ -2606,9 +2340,6 @@ fn walk_stmt(first: u64, line: u64) -> u64 {
     }
     pa_next();
     let nt = expect(T_IDENT);
-    if nt >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
     let ns = find_state(tk_s[nt], tk_e[nt]);
     if ns == NIL || ns >= MAX_STATES {
         fail_m(K_TYPE, tk_line[nt], 81, nt, 0);
@@ -2638,10 +2369,7 @@ fn walk_stmt(first: u64, line: u64) -> u64 {
     let nl0 = cur_nl;
     let i = 0;
     while i < nl0 fuel MAX_LOCALS {
-        let li = cur_l0 + i;
-        if li >= MAX_ALL_LOCALS {
-            fail(K_LIMIT, 0);
-        }
+        let li = pa_add_at(cur_l0, i, MAX_ALL_LOCALS);
         if la_hid[li] == 0 {
             la_hid[li] = 2;
         }
@@ -2653,10 +2381,7 @@ fn walk_stmt(first: u64, line: u64) -> u64 {
     in_for = 0;
     i = 0;
     while i < cur_nl fuel MAX_LOCALS {
-        let li = cur_l0 + i;
-        if li >= MAX_ALL_LOCALS {
-            fail(K_LIMIT, 0);
-        }
+        let li = pa_add_at(cur_l0, i, MAX_ALL_LOCALS);
         if i < nl0 && la_hid[li] == 2 {
             la_hid[li] = 0;
         }
@@ -2666,9 +2391,7 @@ fn walk_stmt(first: u64, line: u64) -> u64 {
         i = i + 1;
     }
     pa_role[ek2] = 3;
-    if first >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    first = pa_at(first, MAX_TOKS);
     let s = add_stmt(4, line, tk_s[first], trim_end(tk_s[first], head_end));
     s_a[s] = ep;
     s_b[s] = NIL;
@@ -2690,10 +2413,7 @@ fn stmt() -> u64 {
     if dep == 0 {
         rt_fatal(2);
     }
-    let first = pos;
-    if first >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    let first = pa_at(pos, MAX_TOKS);
     let line = tk_line[first];
     if is_kw(first, W_REQUIRE) {
         pa_next();
@@ -2710,9 +2430,7 @@ fn stmt() -> u64 {
         let s = add_stmt(0, line, tk_s[first], tk_e[semi]);
         s_a[s] = a0;
         s_b[s] = na;
-        if et >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
+        et = pa_at(et, MAX_TOKS);
         s_c[s] = tk_s[et];
         s_d[s] = tk_e[et];
         return s;
@@ -2729,9 +2447,7 @@ fn stmt() -> u64 {
         if n_la >= MAX_ALL_LOCALS {
             fail(K_LIMIT, line);
         }
-        if nt >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
+        nt = pa_at(nt, MAX_TOKS);
         la_s[n_la] = tk_s[nt];
         la_e[n_la] = tk_e[nt];
         n_la = n_la + 1;
@@ -2776,9 +2492,6 @@ fn stmt() -> u64 {
     }
     // Assignment.
     let tt = expect(T_IDENT);
-    if tt >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
     let st = find_state(tk_s[tt], tk_e[tt]);
     if st == NIL {
         if find_local(tk_s[tt], tk_e[tt]) != NIL || find_param(tk_s[tt], tk_e[tt]) != NIL {
@@ -2786,9 +2499,7 @@ fn stmt() -> u64 {
         }
         fail_m(K_NAME, tk_line[tt], 8, tt, 0);
     }
-    if st >= MAX_STATES {
-        fail(K_LIMIT, 0);
-    }
+    st = pa_at(st, MAX_STATES);
     if st_ext[st] {
         fail_m(K_TYPE, tk_line[tt], 45, tt, 0);
     }
@@ -2803,9 +2514,7 @@ fn stmt() -> u64 {
     }
     let ot = pos;
     let aop = 0;
-    if ot >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    ot = pa_at(ot, MAX_TOKS);
     if tk_tag[ot] == T_ASSIGN {
         aop = 0;
     } else if tk_tag[ot] == T_PLUS_ASSIGN {
@@ -2813,10 +2522,7 @@ fn stmt() -> u64 {
     } else if tk_tag[ot] == T_MINUS_ASSIGN {
         aop = 2;
     } else {
-        if ot >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
-        fail_m(K_SYNTAX, tk_line[ot], 15, ot, 0);
+        fail_mt(K_SYNTAX, ot, 15, 0);
     }
     pa_next();
     let e = 0;
@@ -2824,10 +2530,7 @@ fn stmt() -> u64 {
         let vt = pos;
         let tv = is_kw(vt, W_TRUE);
         if aop != 0 || !(tv || is_kw(vt, W_FALSE)) {
-            if vt >= MAX_TOKS {
-                fail(K_LIMIT, 0);
-            }
-            fail_m(K_TYPE, tk_line[vt], 46, tt, 0);
+            fail_m(K_TYPE, line_at(vt), 46, tt, 0);
         }
         pa_next();
         e = add_small(tv);
@@ -2875,9 +2578,7 @@ fn opaque_value(ty: u64, aop: u64) -> u64 {
         }
         fail_m(K_TYPE, tk_line[vt], 47, vt - 1, 0);
     }
-    if vt >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    vt = pa_at(vt, MAX_TOKS);
     if tk_tag[vt] != T_IDENT {
         fail_m(K_TYPE, tk_line[vt], 48, vt, 0);
     }
@@ -2886,13 +2587,7 @@ fn opaque_value(ty: u64, aop: u64) -> u64 {
     let p = find_param(s, e);
     if p != NIL {
         let gb1677 = cur_p0;
-        if gb1677 >= MAX_ALL_PARAMS || p >= MAX_ALL_PARAMS {
-            fail(K_LIMIT, 0);
-        }
-        let gx1677 = gb1677 + p;
-        if gx1677 >= MAX_ALL_PARAMS {
-            fail(K_LIMIT, 0);
-        }
+        let gx1677 = pa_add_at(gb1677, p, MAX_ALL_PARAMS);
         if pa_ty[gx1677] != ty {
             fail_m(K_TYPE, tk_line[vt], 48, vt, 0);
         }
@@ -2901,9 +2596,7 @@ fn opaque_value(ty: u64, aop: u64) -> u64 {
     }
     let c = find_const(s, e);
     if c != NIL {
-        if c >= MAX_CONSTS {
-            fail(K_LIMIT, 0);
-        }
+        c = pa_at(c, MAX_CONSTS);
         if cn_ty[c] != ty {
             fail_m(K_TYPE, tk_line[vt], 48, vt, 0);
         }
@@ -2917,9 +2610,7 @@ fn opaque_value(ty: u64, aop: u64) -> u64 {
                 fail_m(K_TYPE, tk_line[vt], 48, vt, 0);
             }
             pa_next();
-            if st >= MAX_STATES {
-                fail(K_LIMIT, 0);
-            }
+            st = pa_at(st, MAX_STATES);
             if st_kind[st] == 0 {
                 return add_expr(3, st, 0, 0);
             }
@@ -2934,9 +2625,7 @@ fn opaque_value(ty: u64, aop: u64) -> u64 {
 
 // The keys of a map reference into mk0, mk1 (KeyRef codes).
 fn map_keys(st: u64) -> u64 {
-    if st >= MAX_STATES {
-        fail(K_LIMIT, 0);
-    }
+    st = pa_at(st, MAX_STATES);
     let k0 = key(st_k0ty[st]);
     let k1 = NO_KEY;
     if st_kind[st] == 2 {
@@ -2953,13 +2642,7 @@ fn map_keys(st: u64) -> u64 {
     let fk1691 = 0;
     while fk1691 < MAX_TERMS && i < cur_nt fuel MAX_TERMS {
         let gb1736 = cur_t0;
-        if gb1736 >= 65536 || i >= 65536 {
-            fail(K_LIMIT, 0);
-        }
-        let gx1736 = gb1736 + i;
-        if gx1736 >= 65536 {
-            fail(K_LIMIT, 0);
-        }
+        let gx1736 = pa_add_at(gb1736, i, 65536);
         if tm_k[gx1736] == k {
             return 0;
         }
@@ -2971,18 +2654,11 @@ fn map_keys(st: u64) -> u64 {
             fail(K_LIMIT, 0);
         }
     }
-    if cur_nt >= term_cap() {
+    let nt = cur_nt;
+    if nt >= term_cap() {
         fail_m(K_LIMIT, line, 49, pos, 0);
     }
-    let t0 = cur_t0;
-    let nt = cur_nt;
-    if t0 >= 65536 || nt >= 65536 {
-        fail(K_LIMIT, 0);
-    }
-    let tx = t0 + nt;
-    if tx >= 65536 {
-        fail(K_LIMIT, 0);
-    }
+    let tx = pa_add_at(cur_t0, nt, 65536);
     tm_k[tx] = k;
     cur_nt = nt + 1;
     return 0;
@@ -3004,9 +2680,6 @@ fn key(ty: u64) -> u64 {
     }
     expect(T_LBRACKET);
     let t = expect(T_IDENT);
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
     let s = tk_s[t];
     let e = tk_e[t];
     let k = 0;
@@ -3014,49 +2687,29 @@ fn key(ty: u64) -> u64 {
         k = cell_key_d(dep - 1, t, ty);
     } else if kb_on && src_eq(kb_s, kb_e, s, e) {
         if kb_ty != ty {
-            if t >= MAX_TOKS {
-                fail(K_LIMIT, 0);
-            }
-            fail_m(K_TYPE, tk_line[t], 50, t, 0);
+            fail_mt(K_TYPE, t, 50, 0);
         }
         k = KEY_BOUND;
     } else if kb2_on && src_eq(kb2_s, kb2_e, s, e) {
         if kb2_ty != ty {
-            if t >= MAX_TOKS {
-                fail(K_LIMIT, 0);
-            }
-            fail_m(K_TYPE, tk_line[t], 50, t, 0);
+            fail_mt(K_TYPE, t, 50, 0);
         }
         k = KEY_BOUND2;
     } else {
         let p = find_param(s, e);
         if p != NIL {
             let gb1782 = cur_p0;
-            if gb1782 >= MAX_ALL_PARAMS || p >= MAX_ALL_PARAMS {
-                fail(K_LIMIT, 0);
-            }
-            let gx1782 = gb1782 + p;
-            if gx1782 >= MAX_ALL_PARAMS {
-                fail(K_LIMIT, 0);
-            }
+            let gx1782 = pa_add_at(gb1782, p, MAX_ALL_PARAMS);
             if pa_ty[gx1782] != ty {
-                if t >= MAX_TOKS {
-                    fail(K_LIMIT, 0);
-                }
-                fail_m(K_TYPE, tk_line[t], 17, t, 0);
+                fail_mt(K_TYPE, t, 17, 0);
             }
             k = p;
         } else {
             let c = find_const(s, e);
             if c != NIL {
-                if c >= MAX_CONSTS {
-                    fail(K_LIMIT, 0);
-                }
+                c = pa_at(c, MAX_CONSTS);
                 if cn_ty[c] != ty {
-                    if t >= MAX_TOKS {
-                        fail(K_LIMIT, 0);
-                    }
-                    fail_m(K_TYPE, tk_line[t], 50, t, 0);
+                    fail_mt(K_TYPE, t, 50, 0);
                 }
                 k = KEY_CONST + c;
             } else {
@@ -3064,22 +2717,13 @@ fn key(ty: u64) -> u64 {
                 // of the key's type, or a u256 scalar keying a u64 map.
                 let st = find_state(s, e);
                 if st == NIL || st >= MAX_STATES || st_kind[st] != 0 {
-                    if t >= MAX_TOKS {
-                        fail(K_LIMIT, 0);
-                    }
-                    fail_m(K_NAME, tk_line[t], 16, t, 0);
+                    fail_mt(K_NAME, t, 16, 0);
                 }
                 if !in_op {
-                    if t >= MAX_TOKS {
-                        fail(K_LIMIT, 0);
-                    }
-                    fail_m(K_TYPE, tk_line[t], 51, t, 0);
+                    fail_mt(K_TYPE, t, 51, 0);
                 }
                 if !key_fits(st, ty) {
-                    if t >= MAX_TOKS {
-                        fail(K_LIMIT, 0);
-                    }
-                    fail_m(K_TYPE, tk_line[t], 50, t, 0);
+                    fail_mt(K_TYPE, t, 50, 0);
                 }
                 k = KEY_SCALAR + st;
             }
@@ -3097,29 +2741,18 @@ fn key(ty: u64) -> u64 {
 // u128 (check.tl's ck_key_fits proves it fits).
 @total fn key_fits(st: u64, ty: u64) -> u64 {
     if ty == 0 {
-        if st >= MAX_STATES {
-            fail(K_LIMIT, 0);
-        }
+        st = pa_at(st, MAX_STATES);
         return st_addr[st];
     }
     if ty == 3 {
-        if st >= MAX_STATES {
-            fail(K_LIMIT, 0);
-        }
+        st = pa_at(st, MAX_STATES);
         return st_b32[st];
     }
     if ty == 2 || ty == 4 {
-        if st >= MAX_STATES {
-            fail(K_LIMIT, 0);
-        }
+        st = pa_at(st, MAX_STATES);
         return st_opaque(st) == NIL && !st_bool[st];
     }
     return 0;
-}
-
-// A map cell m[..] read as a key of type ty (t its name token, at '[').
-fn cell_key(t: u64, ty: u64) -> u64 {
-    return cell_key_d(PS_REC, t, ty);
 }
 
 // cell_key with a depth budget dep, which the call-depth trap bounds anyway.
@@ -3127,16 +2760,12 @@ fn cell_key(t: u64, ty: u64) -> u64 {
     if dep == 0 {
         rt_fatal(2);
     }
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    t = pa_at(t, MAX_TOKS);
     let st = find_state(tk_s[t], tk_e[t]);
     if st == NIL {
         fail_m(K_NAME, tk_line[t], 8, t, 0);
     }
-    if st >= MAX_STATES {
-        fail(K_LIMIT, 0);
-    }
+    st = pa_at(st, MAX_STATES);
     if st_kind[st] == 0 || !in_op || !key_fits(st, ty) {
         fail_m(K_TYPE, tk_line[t], 52, t, 0);
     }
@@ -3170,9 +2799,7 @@ fn cell_key(t: u64, ty: u64) -> u64 {
     if n_kn >= MAX_KNODES {
         fail_m(K_LIMIT, line, 54, pos, 0);
     }
-    if st >= MAX_STATES {
-        fail(K_LIMIT, 0);
-    }
+    st = pa_at(st, MAX_STATES);
     kn_st[n_kn] = st;
     kn_k0[n_kn] = k0;
     kn_k1[n_kn] = k1;
@@ -3190,16 +2817,12 @@ fn cond() -> u64 {
         pa_next();
         fk1865 = fk1865 + 1;
     }
-    if fk1865 >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    fk1865 = pa_at(fk1865, MAX_TOKS);
     return 0;
 }
 
 @total fn address_param(t: u64) -> u64 {
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    t = pa_at(t, MAX_TOKS);
     if tk_tag[t] != T_IDENT {
         return NIL;
     }
@@ -3207,13 +2830,7 @@ fn cond() -> u64 {
     if idx == NIL {
         return NIL;
     }
-    if cur_p0 >= MAX_ALL_PARAMS || idx >= MAX_ALL_PARAMS {
-        fail(K_LIMIT, 0);
-    }
-    let pi = cur_p0 + idx;
-    if pi >= MAX_ALL_PARAMS {
-        fail(K_LIMIT, 0);
-    }
+    let pi = pa_add_at(cur_p0, idx, MAX_ALL_PARAMS);
     if pa_ty[pi] != 0 {
         return NIL;
     }
@@ -3223,9 +2840,7 @@ fn cond() -> u64 {
 // Whether token t starts a non-parameter address operand or the literal 0
 // (the right side of an address parameter's equality with a cell or const).
 @total fn opaque_rhs(t: u64) -> u64 {
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    t = pa_at(t, MAX_TOKS);
     if tk_tag[t] == T_NUMBER {
         return is_zero_lit(t);
     }
@@ -3239,9 +2854,7 @@ fn cond() -> u64 {
     }
     let c = find_const(s, e);
     if c != NIL {
-        if c >= MAX_CONSTS {
-            fail(K_LIMIT, 0);
-        }
+        c = pa_at(c, MAX_CONSTS);
         return cn_ty[c] == 0;
     }
     let st = find_state(s, e);
@@ -3254,9 +2867,7 @@ fn cond() -> u64 {
 // Whether number token t is the literal 0 (parsed into the free slot).
 @total fn is_zero_lit(t: u64) -> u64 {
     let d = n_exprs;
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    t = pa_at(t, MAX_TOKS);
     if !parse_lit(d, tk_s[t], tk_e[t]) {
         return 0;
     }
@@ -3269,10 +2880,7 @@ var oo_ty: u64;
 // A bytes32 or address operand of an equality: a parameter, constant or
 // cell of that type, as an expression (its type in oo_ty), else NIL.
 fn opaque_operand() -> u64 {
-    let t = pos;
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    let t = pa_at(pos, MAX_TOKS);
     // old(cell) of an address or bytes32 state.
     let ob = 0;
     let os = old_st(t);
@@ -3281,9 +2889,7 @@ fn opaque_operand() -> u64 {
         ob = 1;
         t = pos;
     }
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    t = pa_at(t, MAX_TOKS);
     if tk_tag[t] != T_IDENT {
         return NIL;
     }
@@ -3295,13 +2901,7 @@ fn opaque_operand() -> u64 {
     let p = find_param(s, e);
     if p != NIL {
         let gb2017 = cur_p0;
-        if gb2017 >= MAX_ALL_PARAMS || p >= MAX_ALL_PARAMS {
-            fail(K_LIMIT, 0);
-        }
-        let gx2017 = gb2017 + p;
-        if gx2017 >= MAX_ALL_PARAMS {
-            fail(K_LIMIT, 0);
-        }
+        let gx2017 = pa_add_at(gb2017, p, MAX_ALL_PARAMS);
         let pt = pa_ty[gx2017];
         if pt != 3 && pt != 0 {
             return NIL;
@@ -3312,9 +2912,7 @@ fn opaque_operand() -> u64 {
     }
     let c = find_const(s, e);
     if c != NIL {
-        if c >= MAX_CONSTS {
-            fail(K_LIMIT, 0);
-        }
+        c = pa_at(c, MAX_CONSTS);
         if cn_ty[c] != 3 && cn_ty[c] != 0 {
             return NIL;
         }
@@ -3329,17 +2927,12 @@ fn opaque_operand() -> u64 {
     let ty = st_opaque(st);
     pa_next();
     let x = 0;
-    if st >= MAX_STATES {
-        fail(K_LIMIT, 0);
-    }
+    st = pa_at(st, MAX_STATES);
     if st_kind[st] == 0 {
         x = add_expr(3, st, 0, 0);
     } else {
         if !in_op && !kb_on {
-            if t >= MAX_TOKS {
-                fail(K_LIMIT, 0);
-            }
-            fail_m(K_TYPE, tk_line[t], 55, t, 0);
+            fail_mt(K_TYPE, t, 55, 0);
         }
         map_keys(st);
         x = add_expr(4, st, mk0, mk1);
@@ -3409,9 +3002,7 @@ fn atom() -> u64 {
         old_open(pos);
         pa_skip(1);
         let ocell = 0;
-        if os >= MAX_STATES {
-            fail(K_LIMIT, 0);
-        }
+        os = pa_at(os, MAX_STATES);
         if st_kind[os] == 0 {
             ocell = add_expr(3, os, 0, 0);
         } else {
@@ -3426,9 +3017,7 @@ fn atom() -> u64 {
     if bs != NIL {
         pa_skip(1 + neg);
         let cell = 0;
-        if bs >= MAX_STATES {
-            fail(K_LIMIT, 0);
-        }
+        bs = pa_at(bs, MAX_STATES);
         if st_kind[bs] == 0 {
             cell = add_expr(3, bs, 0, 0);
         } else {
@@ -3449,29 +3038,21 @@ fn atom() -> u64 {
         // A bytes32 or address value compares only for (in)equality, with
         // one of its type or the literal 0 (unset).
         let ty = oo_ty;
-        let qt = pos;
-        if qt >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
+        let qt = pa_at(pos, MAX_TOKS);
         if tk_tag[qt] != T_EQ && tk_tag[qt] != T_NE {
             fail_m(K_TYPE, tk_line[qt], 57, qt, 0);
         }
         pa_next();
         let rt = pos;
         let orr = 0;
-        if rt >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
+        rt = pa_at(rt, MAX_TOKS);
         if tk_tag[rt] == T_NUMBER && is_zero_lit(rt) {
             pa_next();
             orr = add_small(0);
         } else {
             orr = opaque_operand();
             if orr == NIL || oo_ty != ty {
-                if rt >= MAX_TOKS {
-                    fail(K_LIMIT, 0);
-                }
-                fail_m(K_TYPE, tk_line[rt], 58, rt, 0);
+                fail_mt(K_TYPE, rt, 58, 0);
             }
         }
         let qop = 5;
@@ -3499,9 +3080,7 @@ fn atom() -> u64 {
 }
 
 @total fn bool_state(t: u64) -> u64 {
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    t = pa_at(t, MAX_TOKS);
     if tk_tag[t] != T_IDENT {
         return NIL;
     }
@@ -3514,9 +3093,7 @@ fn atom() -> u64 {
     if st == NIL {
         return NIL;
     }
-    if st >= MAX_STATES {
-        fail(K_LIMIT, 0);
-    }
+    st = pa_at(st, MAX_STATES);
     if !st_bool[st] {
         return NIL;
     }
@@ -3597,9 +3174,7 @@ fn factor() -> u64 {
 // constant name, not a local or parameter, in 1 .. 2^64 - 1 (a larger or
 // zero constant is a MulV/DivV operand).
 @total fn scale_operand(t: u64) -> u64 {
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    t = pa_at(t, MAX_TOKS);
     if tk_tag[t] == T_NUMBER {
         if n_exprs == MAX_EXPRS || !parse_lit(n_exprs, tk_s[t], tk_e[t]) {
             return 1;
@@ -3609,9 +3184,7 @@ fn factor() -> u64 {
     if tk_tag[t] != T_IDENT {
         return 0;
     }
-    if t >= PA_TOKS1 {
-        fail(K_LIMIT, 0);
-    }
+    t = pa_at(t, PA_TOKS1);
     if tk_tag[t + 1] == T_LBRACKET {
         return 0;
     }
@@ -3622,9 +3195,7 @@ fn factor() -> u64 {
         return 0;
     }
     let v = CN_SLOT + c;
-    if c >= MAX_CONSTS {
-        fail(K_LIMIT, 0);
-    }
+    c = pa_at(c, MAX_CONSTS);
     if cn_ty[c] != 1 && cn_ty[c] != 2 {
         return 1;
     }
@@ -3639,49 +3210,33 @@ fn factor() -> u64 {
 @total fn scale_const() -> u64 {
     let t = pos;
     if n_exprs == MAX_EXPRS {
-        if t >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
-        fail_m(K_LIMIT, tk_line[t], 27, t, 0);
+        fail_mt(K_LIMIT, t, 27, 0);
     }
     let d = n_exprs;
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    t = pa_at(t, MAX_TOKS);
     if tk_tag[t] == T_NUMBER {
         if !parse_lit(d, tk_s[t], tk_e[t]) {
             fail_m(K_SYNTAX, tk_line[t], 21, t, 0);
         }
     } else if tk_tag[t] == T_IDENT {
-        if t >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
+        t = pa_at(t, MAX_TOKS);
         let c = find_const(tk_s[t], tk_e[t]);
         if c == NIL || find_local(tk_s[t], tk_e[t]) != NIL || find_param(tk_s[t], tk_e[t]) != NIL {
             fail_m(K_TYPE, tk_line[t], 59, t, 0);
         }
-        if c >= MAX_CONSTS {
-            fail(K_LIMIT, 0);
-        }
+        c = pa_at(c, MAX_CONSTS);
         if cn_ty[c] != 1 && cn_ty[c] != 2 {
             fail_m(K_TYPE, tk_line[t], 60, t, 0);
         }
         u_copy(d, CN_SLOT + c);
     } else {
-        if t >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
-        fail_m(K_TYPE, tk_line[t], 59, t, 0);
+        fail_mt(K_TYPE, t, 59, 0);
     }
     if limb[d * 4 + 1] != 0 || limb[d * 4 + 2] != 0 || limb[d * 4 + 3] != 0 || limb[d * 4] == 0 {
         fail_m(K_TYPE, tk_line[t], 61, t, 0);
     }
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
-    if t >= PA_TOKS1 {
-        fail(K_LIMIT, 0);
-    }
+    t = pa_at(t, MAX_TOKS);
+    t = pa_at(t, PA_TOKS1);
     pos = t + 1;
     return add_expr(0, 0, 0, 0);
 }
@@ -3690,23 +3245,15 @@ fn factor() -> u64 {
 // key k (the bound variable or a constant); only in invariants.
 fn ksum_term(t: u64) -> u64 {
     if in_op {
-        if t >= MAX_TOKS {
-            fail(K_LIMIT, 0);
-        }
-        fail_m(K_TYPE, tk_line[t], 62, t, 0);
+        fail_mt(K_TYPE, t, 62, 0);
     }
     expect(T_LPAREN);
     let mt = expect(T_IDENT);
-    if mt >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
     let st = find_state(tk_s[mt], tk_e[mt]);
     if st == NIL {
         fail_m(K_NAME, tk_line[mt], 8, mt, 0);
     }
-    if st >= MAX_STATES {
-        fail(K_LIMIT, 0);
-    }
+    st = pa_at(st, MAX_STATES);
     if st_kind[st] != 2 || st_bool[st] || st_opaque(st) != NIL {
         fail_m(K_TYPE, tk_line[mt], 63, mt, 0);
     }
@@ -3724,10 +3271,7 @@ fn term() -> u64 {
     if dep == 0 {
         rt_fatal(2);
     }
-    let t = pos;
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
+    let t = pa_at(pos, MAX_TOKS);
     let tag = tk_tag[t];
     if tag == T_NUMBER {
         pa_next();
@@ -3792,13 +3336,7 @@ fn term() -> u64 {
         i = find_param(s, e);
         if i != NIL {
             let gb2429 = cur_p0;
-            if gb2429 >= MAX_ALL_PARAMS || i >= MAX_ALL_PARAMS {
-                fail(K_LIMIT, 0);
-            }
-            let gx2429 = gb2429 + i;
-            if gx2429 >= MAX_ALL_PARAMS {
-                fail(K_LIMIT, 0);
-            }
+            let gx2429 = pa_add_at(gb2429, i, MAX_ALL_PARAMS);
             let pt = pa_ty[gx2429];
             if pt != 1 && pt != 2 && pt != 4 {
                 fail_m(K_TYPE, tk_line[t], 22, t, 0);
@@ -3807,9 +3345,7 @@ fn term() -> u64 {
         }
         let c = find_const(s, e);
         if c != NIL {
-            if c >= MAX_CONSTS {
-                fail(K_LIMIT, 0);
-            }
+            c = pa_at(c, MAX_CONSTS);
             if cn_ty[c] == 3 || cn_ty[c] == 0 {
                 fail_m(K_TYPE, tk_line[t], 64, t, 0);
             }
@@ -3817,9 +3353,7 @@ fn term() -> u64 {
         }
         let st = find_state(s, e);
         if st != NIL {
-            if st >= MAX_STATES {
-                fail(K_LIMIT, 0);
-            }
+            st = pa_at(st, MAX_STATES);
             if st_bool[st] || st_opaque(st) != NIL {
                 fail_m(K_TYPE, tk_line[t], 65, t, 0);
             }
@@ -3858,44 +3392,26 @@ fn term() -> u64 {
     if k == KEY_BOUND || k == KEY_BOUND2 {
         put_word(W_BOUND);
     } else if k < KEY_CONST {
-        if op >= MAX_OPS {
-            fail(K_LIMIT, 0);
-        }
+        op = pa_at(op, MAX_OPS);
         let gb2483 = op_p0[op];
-        if gb2483 >= MAX_ALL_PARAMS || k >= MAX_ALL_PARAMS {
-            fail(K_LIMIT, 0);
-        }
-        let gx2483 = gb2483 + k;
-        if gx2483 >= MAX_ALL_PARAMS {
-            fail(K_LIMIT, 0);
-        }
+        let gx2483 = pa_add_at(gb2483, k, MAX_ALL_PARAMS);
         put_src(pa_s[gx2483], pa_e[gx2483]);
     } else if k < KEY_CELL {
-        let ci = k - KEY_CONST;
-        if ci >= MAX_CONSTS {
-            fail(K_LIMIT, 0);
-        }
+        let ci = pa_at(k - KEY_CONST, MAX_CONSTS);
         put_src(cn_s[ci], cn_e[ci]);
     } else if k < KEY_SCALAR {
         let st = (k - KEY_CELL) >> 3;
-        if op >= MAX_OPS {
-            fail(K_LIMIT, 0);
-        }
+        op = pa_at(op, MAX_OPS);
         let p = op_p0[op] + ((k - KEY_CELL) & 7);
         put_src(st_s[st], st_e[st]);
         put('[');
-        if p >= MAX_ALL_PARAMS {
-            fail(K_LIMIT, 0);
-        }
+        p = pa_at(p, MAX_ALL_PARAMS);
         put_src(pa_s[p], pa_e[p]);
         put(']');
     } else if k < KEY_NODE {
         put_src(st_s[k - KEY_SCALAR], st_e[k - KEY_SCALAR]);
     } else {
-        let n = k - KEY_NODE;
-        if n >= MAX_KNODES {
-            fail(K_LIMIT, 0);
-        }
+        let n = pa_at(k - KEY_NODE, MAX_KNODES);
         put_src(st_s[kn_st[n]], st_e[kn_st[n]]);
         put('[');
         put_keyref_d(dep - 1, op, kn_k0[n]);
@@ -3920,10 +3436,7 @@ fn term() -> u64 {
     if k < KEY_NODE {
         return k - KEY_SCALAR;
     }
-    let i = k - KEY_NODE;
-    if i >= MAX_KNODES {
-        fail(K_LIMIT, 0);
-    }
+    let i = pa_at(k - KEY_NODE, MAX_KNODES);
     return kn_st[i];
 }
 
@@ -3983,9 +3496,7 @@ fn term() -> u64 {
         // node<st>[k0] or node<st>[k0][k1], the keys rendered recursively.
         let n = k - KEY_NODE;
         put_word(W_NODE);
-        if n >= MAX_KNODES {
-            fail(K_LIMIT, 0);
-        }
+        n = pa_at(n, MAX_KNODES);
         put_num(kn_st[n]);
         put('[');
         put_key_d(dep - 1, kn_k0[n]);
@@ -4048,9 +3559,7 @@ fn term() -> u64 {
     }
     let fk2571 = 0;
     while fk2571 < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
-        if s >= MAX_STMTS {
-            fail(K_LIMIT, 0);
-        }
+        s = pa_at(s, MAX_STMTS);
         indent(depth);
         let k = sk[s];
         if k == 0 {
@@ -4126,19 +3635,10 @@ fn term() -> u64 {
     return 0;
 }
 
-@total fn put_src_rb() -> u64 {
+@total @span(b, n) @pre(n <= 16) fn put_lit(b: u64, n: u64) -> u64 {
     let i = 0;
-    while i < 8 fuel 8 {
-        put(pc_rb[i]);
-        i = i + 1;
-    }
-    return 0;
-}
-
-@total fn put_src_cost() -> u64 {
-    let i = 0;
-    while i < 4 fuel 4 {
-        put(pc_cost[i]);
+    while i < n fuel 16 {
+        put(load8(b + i));
         i = i + 1;
     }
     return 0;
@@ -4208,11 +3708,11 @@ fn term() -> u64 {
         put_num(op_nl[i]);
         if op_rollback(i) {
             sp();
-            put_src_rb();
+            put_lit(bufaddr(pc_rb), 8);
         }
         if op_cost[i] != NIL {
             sp();
-            put_src_cost();
+            put_lit(bufaddr(pc_cost), 4);
             sp();
             put_num(op_cost[i]);
         }
@@ -4224,23 +3724,11 @@ fn term() -> u64 {
             put_word(W_PARAM);
             sp();
             let gb2804 = op_p0[i];
-            if gb2804 >= MAX_ALL_PARAMS || k >= MAX_ALL_PARAMS {
-                fail(K_LIMIT, 0);
-            }
-            let gx2804 = gb2804 + k;
-            if gx2804 >= MAX_ALL_PARAMS {
-                fail(K_LIMIT, 0);
-            }
+            let gx2804 = pa_add_at(gb2804, k, MAX_ALL_PARAMS);
             put_src(pa_s[gx2804], pa_e[gx2804]);
             sp();
             let gb2806 = op_p0[i];
-            if gb2806 >= MAX_ALL_PARAMS || k >= MAX_ALL_PARAMS {
-                fail(K_LIMIT, 0);
-            }
-            let gx2806 = gb2806 + k;
-            if gx2806 >= MAX_ALL_PARAMS {
-                fail(K_LIMIT, 0);
-            }
+            let gx2806 = pa_add_at(gb2806, k, MAX_ALL_PARAMS);
             put_num(pa_ty[gx2806]);
             nl();
             k = k + 1;
@@ -4258,13 +3746,7 @@ fn term() -> u64 {
             put_word(W_LOCAL);
             sp();
             let gb2822 = op_l0[i];
-            if gb2822 >= MAX_ALL_LOCALS || k >= MAX_ALL_LOCALS {
-                fail(K_LIMIT, 0);
-            }
-            let gx2822 = gb2822 + k;
-            if gx2822 >= MAX_ALL_LOCALS {
-                fail(K_LIMIT, 0);
-            }
+            let gx2822 = pa_add_at(gb2822, k, MAX_ALL_LOCALS);
             put_src(la_s[gx2822], la_e[gx2822]);
             nl();
             k = k + 1;
@@ -4352,52 +3834,12 @@ fn term() -> u64 {
 // The words are matched as identifiers in these positions only, so nothing
 // new is reserved; the AST is the same as without them (declassify(e) is e).
 
-var fl_words: [u8; 40] = "secretzonedeclassifierdeclassify";
+var fl_words: [u8; 40] = "secret|zone|declassifier|declassify|";
 
 // Whether token t is the identifier fl word k (0 secret, 1 zone,
 // 2 declassifier, 3 declassify).
 @total fn fl_word(t: u64, k: u64) -> u64 {
-    if t >= MAX_TOKS {
-        fail(K_LIMIT, 0);
-    }
-    if tk_tag[t] != T_IDENT {
-        return 0;
-    }
-    let o = 0;
-    let n = 6;
-    if k == 1 {
-        o = 6;
-        n = 4;
-    } else if k == 2 {
-        o = 10;
-        n = 12;
-    } else if k == 3 {
-        o = 22;
-        n = 10;
-    }
-    if n > 16 || o > 24 {
-        fail(K_LIMIT, 0);
-    }
-    let s = tk_s[t];
-    let e = tk_e[t];
-    if e < s || e > MAX_SRC || s > MAX_SRC {
-        fail(K_LIMIT, 0);
-    }
-    if e - s != n {
-        return 0;
-    }
-    let i = 0;
-    while i < n fuel 16 {
-        let a = s + i;
-        if a >= MAX_SRC {
-            fail(K_LIMIT, 0);
-        }
-        if src[a] != fl_words[o + i] {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 1;
+    return tok_is_w(pa_at(t, MAX_TOKS), k, bufaddr(fl_words), 36);
 }
 
 // "(" ZONE ")": the zone's id (1 + its index), interned on first use.
@@ -4432,9 +3874,7 @@ var fl_words: [u8; 40] = "secretzonedeclassifierdeclassify";
             fail(K_LIMIT, 0);
         }
         if tk_tag[p1] == T_LPAREN {
-            if p >= PA_TOKS1 {
-                fail(K_LIMIT, 0);
-            }
+            p = pa_at(p, PA_TOKS1);
             pos = p + 1;
             return fl_zone_ref();
         }
@@ -4461,10 +3901,7 @@ var fl_words: [u8; 40] = "secretzonedeclassifierdeclassify";
         pa_next();
         let z = fl_zone_ref();
         if op_zone[n_ops] != 0 && op_zone[n_ops] != z {
-            if kt >= MAX_TOKS {
-                fail(K_LIMIT, 0);
-            }
-            fail_m(K_TYPE, tk_line[kt], 67, kt + 2, 0);
+            fail_m(K_TYPE, line_at(kt), 67, kt + 2, 0);
         }
         op_zone[n_ops] = z;
         if d {
@@ -4493,9 +3930,7 @@ var fl_words: [u8; 40] = "secretzonedeclassifierdeclassify";
     }
     while i < n_tok fuel MAX_TOKS {
         if tk_tag[i] == T_LPAREN {
-            if depth >= MAX_TOKS {
-                fail(K_LIMIT, 0);
-            }
+            depth = pa_at(depth, MAX_TOKS);
             depth = depth + 1;
         } else if tk_tag[i] == T_RPAREN {
             if depth == 0 {
@@ -4508,9 +3943,7 @@ var fl_words: [u8; 40] = "secretzonedeclassifierdeclassify";
         }
         i = i + 1;
     }
-    if i >= PA_TOKS1 {
-        fail(K_LIMIT, 0);
-    }
+    i = pa_at(i, PA_TOKS1);
     let n = tk_tag[i + 1];
     if n == T_PLUS || n == T_MINUS || n == T_STAR || n == T_SLASH || n == T_LE || n == T_LT || n == T_GE || n == T_GT || n == T_EQ || n == T_NE {
         return 0;
