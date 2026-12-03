@@ -198,7 +198,7 @@ if want preflight; then
   # cb83d066: test.sh checked only jq, so a host without perl failed far
   # from the cause; gate-preflight.sh names what a group needs first
   P=$T/pf; mkdir -p "$P"
-  for t in sh jq awk tar sed mktemp git python3 xxd sha256sum cat head; do x=$(command -v $t) && ln -sf "$x" "$P/$t"; done
+  for t in sh bash jq awk tar sed mktemp git python3 xxd sha256sum cat head; do x=$(command -v $t) && ln -sf "$x" "$P/$t"; done
   if PATH=$P sh scripts/gate-preflight.sh core > "$T/pf.out" 2>&1; then bad preflight "a host without perl passed the preflight"
   elif grep -q '^needs perl' "$T/pf.out"; then pass "preflight (a host without perl)"
   else bad preflight "refused for another reason: $(head -c 200 "$T/pf.out")"; fi
@@ -206,14 +206,21 @@ if want preflight; then
   # without it failed one case (the preflight inside that case's test.sh)
   # instead of core's own preflight
   P=$T/pfx; mkdir -p "$P"
-  for t in sh jq perl awk tar sed mktemp git python3 sha256sum cat head; do x=$(command -v $t) && ln -sf "$x" "$P/$t"; done
+  for t in sh bash jq perl awk tar sed mktemp git python3 sha256sum cat head; do x=$(command -v $t) && ln -sf "$x" "$P/$t"; done
   if PATH=$P sh scripts/gate-preflight.sh core > "$T/pfx.out" 2>&1; then bad preflight "a host without xxd passed core's preflight"
   elif grep -q '^needs xxd' "$T/pfx.out"; then pass "preflight (core on a host without xxd)"
   else bad preflight "core refused for another reason: $(head -c 200 "$T/pfx.out")"; fi
+  # a host shell that answers xxd itself (a function from BASH_ENV, as a
+  # tool shell's startup file can define) passed command -v: the preflight
+  # takes only an executable file, so a stand-in is refused as missing
+  printf 'xxd() { cat; }\n' > "$T/pfs.env"
+  if PATH=$P BASH_ENV=$T/pfs.env bash scripts/gate-preflight.sh core > "$T/pfs.out" 2>&1; then bad preflight "core's preflight took a shell function for xxd"
+  elif grep -q '^needs xxd' "$T/pfs.out" && grep -q '^note: xxd resolves to "xxd"' "$T/pfs.out"; then pass "preflight (core with xxd a shell function, not a file)"
+  else bad preflight "core refused a function xxd for another reason: $(head -c 200 "$T/pfs.out")"; fi
   # the default groups run evm, which sums with bc: a host without it
   # passed the default preflight and failed evm's row instead
   P=$T/pfb; mkdir -p "$P"
-  for t in sh jq perl awk tar sed mktemp git python3 xxd sha256sum curl cat head; do x=$(command -v $t) && ln -sf "$x" "$P/$t"; done
+  for t in sh bash jq perl awk tar sed mktemp git python3 xxd sha256sum curl cat head; do x=$(command -v $t) && ln -sf "$x" "$P/$t"; done
   for g in evm ""; do
     if PATH=$P sh scripts/gate-preflight.sh "$g" > "$T/pfb.out" 2>&1; then bad preflight "a host without bc passed the preflight of GROUP='$g'"
     elif grep -q '^needs bc' "$T/pfb.out"; then pass "preflight (GROUP='$g' on a host without bc)"

@@ -62,6 +62,9 @@ grp() { [ -z "${GROUP:-}" ] || case ",$GROUP," in *",$1,"*) return 0 ;; *) retur
 # scripts/gate-preflight.sh, which stops the run at once with "needs X"
 # lines rather than letting tests fail far from the cause. PREFLIGHT=0
 # skips it.
+# A host shell's startup files (BASH_ENV for bash, ENV for sh) are not
+# read by any test: they can define functions that stand in for tools.
+unset BASH_ENV ENV
 if [ "${PREFLIGHT:-1}" != 0 ]; then
   sh scripts/gate-preflight.sh "${GROUP:-}" > "$T/preflight" 2>&1; pre=$?
   cat "$T/preflight"

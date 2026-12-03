@@ -6,7 +6,7 @@
 # one "needs ..." line per missing piece and exits 1 if any; prints notes
 # (no exit) for what only changes how a test runs. PREFLIGHT=0 in test.sh
 # skips it.
-#   every group      jq, perl, awk, tar, sed, mktemp
+#   every group      sh, bash, jq, perl, awk, tar, sed, mktemp
 #   core, node, disk, xe, store, drivers
 #                    python3 (jit_stores, aara/fuzz, enc_bnd, pipe_devnet,
 #                    state_disk3, xe_nst run only with it; drivers'
@@ -21,12 +21,22 @@
 #   rpconly, tlnet   tempo v1.18.3 at TEMPO_DIR (default
 #                    ~/.cache/tempo-v1.18.3/tempo) or curl to fetch it
 # A tree without git (an archive) is a note: bugrev copies it with tar.
+# Each tool must resolve to an executable file (command -v gives a path,
+# and it is -x -f): a shell built-in, function or alias of that name (a host
+# shell that answers xxd itself, say through BASH_ENV) is refused as missing,
+# since a stand-in that differs on one flag can turn a failing test into a
+# passing one. sh and bash are checked the same way, in every group.
 G=",${1:-},"
 miss=0
 need() { echo "needs $1: $2"; miss=1; }
-has() { command -v "$1" > /dev/null 2>&1; }
+has() {
+  p=$(command -v "$1" 2> /dev/null) || return 1
+  case $p in /*) [ -f "$p" ] && [ -x "$p" ] && return 0 ;; esac
+  echo "note: $1 resolves to \"$p\", not an executable file (a shell built-in, function or alias)"
+  return 1
+}
 in_g() { [ "$G" = ",," ] && [ "${2:-}" != named ] && return 0; for g in $1; do case $G in *",$g,"*) return 0 ;; esac; done; return 1; }
-for t in jq perl awk tar sed mktemp; do has $t || need "$t" "every group (apt-get install jq perl gawk tar)"; done
+for t in sh bash jq perl awk tar sed mktemp; do has $t || need "$t" "every group (apt-get install bash jq perl gawk tar)"; done
 if in_g "core node disk xe store drivers"; then has python3 || need python3 "core, node, disk, xe, store and drivers run python3 checks (apt-get install python3)"; fi
 if in_g "core node disk xe"; then
   has xxd || need xxd "node test scripts dump bytes with it, and core's bugrev cases rerun them (apt-get install xxd)"
