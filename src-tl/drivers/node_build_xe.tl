@@ -87,7 +87,7 @@ var nbh_k4: [u8; 16] = "TL_NB_PIN=";
 var nbh_pin: u64;                  // TL_NB_PIN=1: the builder (the leader) on CPU 0, the hogs on CPUs 1 ..; 2: r3's workers off CPU 0 too
 var nbh_mk: [u8; 128];
 var nbh_nice: u64;
-var nbh_t0: u64;                   // the first proposal's clock and the builder's thread CPU then (nbh line: lwall_ms, lcpu_ms)
+var nbh_t0: u64;                   // the first proposal's clock and the builder's process CPU then (nbh line: lwall_ms, lcpu_ms)
 var nbh_c0: u64;                 // TL_NB_HOG_NICE=1: the hogs at nice 19 (setpriority), the r3 workers above them
 var nbh_n: u64;
 var nbh_y: u64;
@@ -103,7 +103,7 @@ var nbh_m: [u8; 8] = "nbh";
 }
 
 @halts("a hog: runs until its parent stops it or dies") fn nbh_run(h: u64, y: u64, ppid: u64) -> ! {
-    r3s_pdeath(ppid);
+    xo_pdeath(ppid);
     if nbh_nice == 1 {
         syscall6(141, 0, 0, 19, 0, 0, 0);
     }
@@ -123,15 +123,15 @@ var nbh_m: [u8; 8] = "nbh";
             i = i + 1;
         }
         q = wadd(q, 1);
-        pf_w64(nbh_shm(), 4096, 64 * (h & 31), q);
+        store64(mem_sl(nbh_shm(), 4096, 64 * (h & 31), 8), q);
         if y == 1 {
             let ns = sr3_fy_wait(20000000);
             if ns != 0 {
-                pf_w64(nbh_shm(), 4096, 64 * (h & 31) + 8, wadd(pf_r64(nbh_shm(), 4096, 64 * (h & 31) + 8), ns));
-                pf_w64(nbh_shm(), 4096, 64 * (h & 31) + 16, wadd(pf_r64(nbh_shm(), 4096, 64 * (h & 31) + 16), 1));
+                store64(mem_sl(nbh_shm(), 4096, 64 * (h & 31) + 8, 8), wadd(load64(mem_sl(nbh_shm(), 4096, 64 * (h & 31) + 8, 8)), ns));
+                store64(mem_sl(nbh_shm(), 4096, 64 * (h & 31) + 16, 8), wadd(load64(mem_sl(nbh_shm(), 4096, 64 * (h & 31) + 16, 8)), 1));
             }
         }
-        if pf_r64(nbh_shm(), 4096, 4088) != 0 {
+        if load64(mem_sl(nbh_shm(), 4096, 4088, 8)) != 0 {
             exit(0);
         }
     }
@@ -161,15 +161,15 @@ fn nbh_mask(pid: u64, one: u64) -> u64 {
 
 fn nbh_start() -> u64 {
     nbh_pin = imp_env(bufaddr(nbh_k4), 10, 0);
-    nbh_t0 = r3s_now();
-    nbh_c0 = r3s_clock(3);
+    nbh_t0 = xo_now();
+    nbh_c0 = xo_cpu();
     if nbh_pin != 0 {
         syscall6(204, 0, 128, bufaddr(nbh_am), 0, 0, 0);
         nbh_mask(0, 1);
         if nbh_pin == 2 {
             let w = 0;
-            while w < r3_r && w < R3_WMAX fuel 16 {
-                let pid = r3_shr(1024 * w + R3_C_PID);
+            while w < 16 fuel 16 {
+                let pid = sr3_wpid(w);
                 if pid != 0 {
                     nbh_mask(pid, 0);
                 }
@@ -187,10 +187,10 @@ fn nbh_start() -> u64 {
         nbh_n = 32;
     }
     nbh_sh = os_shm(4096, 0, 95);
-    let ppid = r3s_getpid();
+    let ppid = xo_getpid();
     let h = 0;
     while h < nbh_n fuel 32 {
-        if r3s_fork() == 0 {
+        if xo_fork() == 0 {
             let y = 0;
             if h < nbh_y {
                 y = 1;
@@ -206,13 +206,13 @@ fn nbh_start() -> u64 {
 fn nbh_end() -> u64 {
     put('\n');
     put('n'); put('b'); put('l'); put(' '); put('l'); put('w'); put('a'); put('l'); put('l'); put('_'); put('m'); put('s'); put('=');
-    put_num(wsub(r3s_now(), nbh_t0) / 1000000);
+    put_num(wsub(xo_now(), nbh_t0) / 1000000);
     put(' '); put('l'); put('c'); put('p'); put('u'); put('_'); put('m'); put('s'); put('=');
-    put_num(wsub(r3s_clock(3), nbh_c0) / 1000000);
+    put_num(wsub(xo_cpu(), nbh_c0) / 1000000);
     if nbh_n == 0 {
         return 0;
     }
-    pf_w64(nbh_shm(), 4096, 4088, 1);
+    store64(mem_sl(nbh_shm(), 4096, 4088, 8), 1);
     let q = 0;
     let yq = 0;
     let ns = 0;
@@ -221,13 +221,13 @@ fn nbh_end() -> u64 {
     let sh = nbh_shm();
     while h < 32 fuel 32 {
         if h < nbh_n {
-            let v = pf_r64(sh, 4096, 64 * h);
+            let v = load64(mem_sl(sh, 4096, 64 * h, 8));
             q = wadd(q, v);
             if h < nbh_y {
                 yq = wadd(yq, v);
             }
-            ns = wadd(ns, pf_r64(sh, 4096, 64 * h + 8));
-            k = wadd(k, pf_r64(sh, 4096, 64 * h + 16));
+            ns = wadd(ns, load64(mem_sl(sh, 4096, 64 * h + 8, 8)));
+            k = wadd(k, load64(mem_sl(sh, 4096, 64 * h + 16, 8)));
         }
         h = h + 1;
     }

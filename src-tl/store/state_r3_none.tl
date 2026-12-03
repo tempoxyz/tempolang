@@ -115,3 +115,8 @@ fn sr3_pf_run() -> u64 {
 fn sr3_fy_wait(max_ns: u64) -> u64 {
     return 0;
 }
+
+// r3 worker w's pid (store/state_r3.tl): no r3, no workers.
+@total fn sr3_wpid(w: u64) -> u64 {
+    return 0;
+}
