@@ -1203,7 +1203,7 @@ pfline() { grep '^state_disk3: pf blocks ' "$1" | tail -1; }
 
 if part a; then
 for s in $(seq 1 "$SEEDS"); do
-  cp --sparse=always "$W/a.v2" "$W/b.v2"
+  cp --sparse=always "$W/a.v2" "$W/b.v2"; rm -f "$W/b.v2.wal" "$W/b.v2.ndbw" "$W/b.v2.ndbc0" "$W/b.v2.ndbc1"
   rf=0; rd=0
   "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
   "$W/s3" "$STEPS" "$s" 0 16 "$W/b.v2" 1 < "$W/g.lines" > "$W/d.out" || rd=$?
@@ -1349,7 +1349,7 @@ if [ "$r2" = 0 ]; then ok "restart: the second workload passes"; else bad "resta
 
 # no preimages: alike, or exit 97 at a storage check that needs them
 for s in 1 2; do
-  cp --sparse=always "$W/n.v2" "$W/c.v2"
+  cp --sparse=always "$W/n.v2" "$W/c.v2"; rm -f "$W/c.v2.wal" "$W/c.v2.ndbw" "$W/c.v2.ndbc0" "$W/c.v2.ndbc1"
   rf=0; rn=0
   "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
   "$W/s3" "$STEPS" "$s" 0 16 "$W/c.v2" 1 < "$W/g.lines" > "$W/n.out" || rn=$?
