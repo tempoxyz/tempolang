@@ -1177,6 +1177,7 @@ fn bs_wstart() -> u64 {
     bs_wcw(BS_W_RQH, 0);
     bs_wcw(BS_W_DSIZE, 0);
     bs_wcw(BS_W_DHGT, 0);
+    bs_wcw(BS_W_AON, 0);
     bs_dhp = 0;
     bs_whead = 0;
     // LOCK_EX | LOCK_NB: bs_open waited for any other holder
@@ -1347,6 +1348,9 @@ fn bs_wstop() -> u64 {
         if bs_fd != 0 {
             bs_flock(bs_fd, 8);
         }
+        // the writer is gone: a process forked from here reads Off and
+        // syncs in place (bs_aon_now), not waiting for an ack nobody gives
+        bs_wcw(BS_W_AON, 0);
     }
     bs_wpid = 0;
     // every ask was answered before the writer exited (bs_wloop): bs_durable

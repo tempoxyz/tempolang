@@ -17,7 +17,8 @@
 //       each put is covered and asked durable (bs_cover, bs_durable: the
 //       writer runs the fdatasync), and after the puts bs_await(N) must
 //       return with the ack at N (5) and the acknowledged size the store's
-//       (6); the ring is data (races on the entry
+//       (6), and after bs_wstop the published switch is off (7); the
+//       ring is data (races on the entry
 //       heads and the record bodies bs_mv stores), the control words have
 //       one writer each, and with TOUT 0 no futex wait times out, so a lost
 //       wake deadlocks.
@@ -130,6 +131,12 @@ var mb_rd: [u8; 256];
         i = i + 1;
     }
     bs_wstop();
+    // a process forked after the stop syncs in place, not waiting on an
+    // ack no writer gives: with no writer running bs_aon_now reads the
+    // published switch, as such a process does
+    if bs_aon_now() != 0 {
+        mc_fail(7, bs_aon_now(), 0);
+    }
     mc_result(bs_size);
     return 0;
 }
