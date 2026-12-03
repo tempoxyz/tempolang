@@ -14,8 +14,9 @@
 
 const SH_TXH = 2097152;   // MAX_TX * 32: txh's bytes
 const SH_FRM = 1310720;   // MAX_TX * 20: frm's bytes
-var frm: u64;
-var sh_tmp: u64;          // 64 bytes: a hash
+var frm: u64;             // frmb
+var frmb: [u8; SH_FRM];
+var sh_tb: [u8; 64];      // a hash
 var sh_rb: u64;           // 32 bytes: the printed r
 var sh_sb: u64;           // 32 bytes: the printed s
 var has_from: [u64; MAX_TX];
@@ -116,7 +117,7 @@ fn do_auths(t: u64, k: u64) -> u64 {
         }
         if e == 1 {
             n_ka_unav = wadd(n_ka_unav, 1);
-        } else if e == 0 && mem_eq(snd2, frm + k * 20, 20) == 1 {
+        } else if e == 0 && mem_eq(snd2, mem_sl(bufaddr(frmb), SH_FRM, k * 20, 20), 20) == 1 {
             n_ka_ok = wadd(n_ka_ok, 1);
         } else {
             n_ka_bad = wadd(n_ka_bad, 1);
@@ -176,7 +177,7 @@ fn kv(w: u64, v: u64) -> u64 {
     let s = pool_v(t);
     cnt_ty[tyn] = wadd(cnt_ty[tyn], 1);
     n_txs = wadd(n_txs, 1);
-    let e = tx_sighash(t, sh_tmp);
+    let e = tx_sighash(t, bufaddr(sh_tb));
     if e != 0 {
         put_slbl(12);
         put(' ');
@@ -235,14 +236,14 @@ fn kv(w: u64, v: u64) -> u64 {
         }
         n_auths = wadd(n_auths, pool_l(fld(s, T_AUTHS)));
     }
-    if txh == 0 || sh_tmp == 0 {
+    if txh == 0 {
         exit(4);
     }
     put_slbl(0);
     put_h(txh + k * 32, 32);
     put(' ');
     put_num(ty);
-    put_h(sh_tmp, 32);
+    put_h(bufaddr(sh_tb), 32);
     put(' ');
     put_num(st);
     if st == SigType.Keychain || st == SigType.Keychain2 {
@@ -270,13 +271,13 @@ fn kv(w: u64, v: u64) -> u64 {
             if frm == 0 {
                 exit(4);
             }
-            tx_fee_payer_hash(t, frm + k * 20, sh_tmp);
-            if txh == 0 || sh_tmp == 0 || sh_r == 0 || sh_s == 0 {
+            tx_fee_payer_hash(t, mem_sl(bufaddr(frmb), SH_FRM, k * 20, 20), bufaddr(sh_tb));
+            if txh == 0 || sh_r == 0 || sh_s == 0 {
                 exit(4);
             }
             put_slbl(1);
             put_h(txh + k * 32, 32);
-            put_h(sh_tmp, 32);
+            put_h(bufaddr(sh_tb), 32);
             put(' ');
             put_num(sh_recid);
             put_h(sh_r, 32);
@@ -295,7 +296,7 @@ fn kv(w: u64, v: u64) -> u64 {
         }
         if rs == 1 {
             snd_unav[tyn] = wadd(snd_unav[tyn], 1);
-        } else if rs == 0 && mem_eq(snd, frm + k * 20, 20) == 1 {
+        } else if rs == 0 && mem_eq(snd, mem_sl(bufaddr(frmb), SH_FRM, k * 20, 20), 20) == 1 {
             snd_ok[tyn] = wadd(snd_ok[tyn], 1);
         } else {
             snd_bad[tyn] = wadd(snd_bad[tyn], 1);
@@ -354,12 +355,11 @@ fn main() -> u64 {
     hash_use_jit();                  // crypto/hash_jit.tl: generated keccak and sha256
     tempo_schemas();
     raw = nd_alloc(RAW_CAP);
-    sh_tmp = nd_alloc(64);
     sh_rb = nd_alloc(32);
     sh_sb = nd_alloc(32);
     bh = nd_alloc(64);
     txh = nd_alloc(SH_TXH);
-    frm = nd_alloc(SH_FRM);
+    frm = bufaddr(frmb);
     snd = nd_alloc(32);
     snd2 = nd_alloc(32);
     read_in();
@@ -398,7 +398,7 @@ fn main() -> u64 {
                 exit(6);
             }
             if nt > 0 {
-                get_hex(frm + (nt - 1) * 20, 20);
+                get_hex(mem_sl(bufaddr(frmb), SH_FRM, (nt - 1) * 20, 20), 20);
                 has_from[nt - 1] = 1;
             }
         } else if tag == 'A' || tag == 'S' || tag == 'W' || tag == 'H' || tag == 'X' || tag == 'Y' || tag == 'Z' {
