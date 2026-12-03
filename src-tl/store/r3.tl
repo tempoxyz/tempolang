@@ -258,6 +258,7 @@ var r3_err: u64;
 var r3_canary: u64;       // tests: 30 in-trie eviction ignores a subtree's last write, 31 a HINT writes its key as its own value (r3_apply_hint_at), 25 a move ships no region's content below its node, 26 each worker's last region item left out of the slots it builds; 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 12 no bucket records, 13 bucket counts never change, 14 each area's first record dropped, 8 skips the close's walk of the hot leaves, 20 a lazy child's stub keeps the walk's nibble (not its own) at depth d - 1, 21 a repack drops the references it should move, 22 a hot leaf's count goes on from the 8-bit close number alone, 23 a close's export areas rewritten under the old block's tag, 27 a publish never wakes a sleeping worker, 28 a worker never wakes the producer sleeping on its full ring, 29 a proof path cut after a branch
 var r3_flush_ops: u64;    // writes between flushes of the dirty slots (0: only at close)
 var r3_onl: u64;          // 1: workers may run on the leader's core too (TL_FULL_R3_ONL, store/state_r3.tl; on by default)
+var r3_fyp: u64;          // 1: r3_close posts its number in its root slot (@56), the close word TL_XE_FYIELD's yielders read (r3_fy_busy; store/state_r3.tl; off by default)
 var r3_spin: u64;         // the most idle polls before a futex sleep (r3_config; R3_SPIN0 at a start)
 var r3_spin_cur: u64;     // a worker's idle polls before it sleeps now: adaptive within [r3_spin >> R3_SPIN_SH, r3_spin >> R3_IDLE_SH]
 var r3_bs: u64;           // the futex backstop of a sleep that has a wake (ns; r3_config_wait; R3_BS0 at a start)
@@ -10009,6 +10010,10 @@ var r3_pf_why: u64;                // the last r3_pf_get that answered 1: where 
     r3p_tc[bn & 63] = r3s_now();
     // the close's time, for the workers' timeline (r3_ctl)
     r3_shw(R3_OOFF + 64 * (bn % 64) + 48, r3p_tc[bn & 63]);
+    // TL_XE_FYIELD: close bn in flight until word 320 passes it (r3_fy_busy)
+    if r3_fyp == 1 {
+        r3_shw(R3_OOFF + 64 * (bn % 64) + 56, wadd(bn, 1));
+    }
     if r3_xmode == R3Xo.Ext {
         r3_xclose(bn);
     }
@@ -10038,6 +10043,45 @@ var r3_pf_why: u64;                // the last r3_pf_get that answered 1: where 
         r3_isw = R3Side.Producer;
     }
     return 0;
+}
+
+// TL_XE_FYIELD's close word, read by processes forked from the producer
+// after r3_prep mapped the region (the xe front workers, a test's load): 1
+// while a close r3_close posted has no root yet (word 320, the roots made,
+// is the close's number; its root slot's word @56 holds number + 1 once
+// posted), else 0. A restart zeroes both: 0 until the next close.
+@total fn r3_fy_busy() -> u64 {
+    if r3_sh0 == 0 || r3_fyp != 1 {
+        return 0;
+    }
+    let d = r3_shr(320);
+    if r3_shr(R3_OOFF + 64 * (d % 64) + 56) == wadd(d, 1) {
+        return 1;
+    }
+    return 0;
+}
+
+// Sleeps while a close is in flight (r3_fy_busy), on word 320 as r3_root's
+// wait does (worker 0's wake there wakes every sleeper), each sleep at most
+// 1 ms, in all at most max_ns: the ns it waited (0 when none was).
+fn r3_fy_wait(max_ns: u64) -> u64 {
+    if r3_fy_busy() == 0 {
+        return 0;
+    }
+    let t0 = r3s_now();
+    let it = 0;
+    while it < 4096 fuel 4096 {
+        let d = r3_shr(320);
+        if r3_shr(R3_OOFF + 64 * (d % 64) + 56) != wadd(d, 1) {
+            break;
+        }
+        if wsub(r3s_now(), t0) >= max_ns {
+            break;
+        }
+        r3s_wait(mpt_sl(r3_sh(), R3_SHB, 320, 8), d, 1000000);
+        it = it + 1;
+    }
+    return wsub(r3s_now(), t0);
 }
 
 // 1 when root bn is made (r3_root(bn) would not wait), else 0.
