@@ -36,7 +36,9 @@
 #                 meeting memory.max: show and rescore on fake rows (cache
 #                 only with max events valid, oom_kill invalid, anon+shmem
 #                 92% invalid, 80% with max events valid, a row without
-#                 samples "no samples, rerun", one rescored from its samples)
+#                 samples "no samples, rerun", one rescored from its samples);
+#                 mio_sum.py gives each row rescore's verdict ("cap-bound"
+#                 for a valid row with max events) and prints the counts
 #   d3verify      d3run's disk3 self-check (VERIFY_STATE=disk3): d3run hands
 #                 verify disk3's bundle, not the full one (whose F line on the
 #                 v2 import failed "state file ... fail 12", exit 63, after
@@ -443,9 +445,13 @@ if want memrule; then
   # rows from before the sampler: no anon+shmem peak; one keeps its samples
   mrow old $base cgroup_max_events=3
   mrow samp $base cgroup_max_events=9
+  mrow clean $base cgroup_max_events=0 cgroup_oom_kill_events=0 cgroup_anon_shmem_peak_bytes=$((6 * G)) cgroup_file_peak_bytes=$((2 * G))
   printf 'S 1 %s 0 %s 10 1\nS 2 %s %s %s 20 2\nE low 0 high 0 max 9 oom 0 oom_kill 0\nC %s\n' $((4 * G)) $G $((20 * G)) $G $((2 * G)) $CAP > "$M/results/samp.memstat"
   SD=$M $X show cache oomkill as92 as80 old > "$T/mr.s" 2>&1
-  SD=$M $X rescore cache oomkill as92 as80 old samp > "$T/mr.r" 2>&1
+  SD=$M $X rescore cache oomkill as92 as80 old samp clean > "$T/mr.r" 2>&1
+  # mio_sum.py over the same rows (a mio_ab.sh RUNID.runs naming them)
+  for t in cache oomkill as92 as80 old samp clean; do echo "$t $t xd 0 1 bloat10gf"; done > "$M/results/mr.runs"
+  python3 -I scripts/engine/mio_sum.py "$M/results" mr --json "$T/mr.json" > "$T/mr.m" 2>&1 || { ok=0; bad memrule "mio_sum.py failed: $(tail -n 2 "$T/mr.m")"; }
   sl() { grep "^$1 " "$T/mr.s"; }
   rl() { grep "^$1 rescore: " "$T/mr.r"; }
   sl cache | grep -q 'INVALID(mem' && { ok=0; bad memrule "page cache at memory.max (max events, anon+shmem 25%) INVALID: $(sl cache)"; }
@@ -463,6 +469,18 @@ if want memrule; then
   rl samp | grep -q '^samp rescore: INVALID(mem:anon+shmem=87.5%)' && { ok=0; bad memrule "87.5% from samples INVALID: $(rl samp)"; }
   rl samp | grep -q '^samp rescore: VALID (was INVALID(mem)) .*anon_shmem_pct=87.5 file_peak_gib=2.00 mem_events_high/max/oom/oom_kill=0/9/0/0 refault_file=5000 pgmajfault=700' ||
     { ok=0; bad memrule "a row rescored from its samples: $(rl samp)"; }
-  [ $ok = 0 ] || pass "memrule (cache at memory.max valid; oom_kill and anon+shmem 92% INVALID(mem); 80% valid; rescore)"
+  # mio_sum.py's verdict is rescore's: cap-bound and valid are VALID, UNSCORED is "no samples, rerun"
+  for t in cache oomkill as92 as80 old samp clean; do
+    rv=$(rl $t | sed 's/^[^ ]* rescore: \(.*\) (was .*/\1/')
+    mv=$(sed -n "/^$t xd r1 /{n;s/^  mem: .* GiB) //p;}" "$T/mr.m")
+    case $mv in cap-bound | valid) mr=VALID ;; UNSCORED*) mr='no samples, rerun' ;; *) mr=$mv ;; esac
+    [ -n "$rv" ] && [ "$mr" = "$rv" ] || { ok=0; bad memrule "$t: mio_sum.py says '$mv', rescore '$rv'"; }
+  done
+  grep -A1 '^cache xd r1 ' "$T/mr.m" | grep -q '^  mem: events high/max/oom/oom_kill=0/120/0/0 cgroup_peak=24.00 GiB anon+shmem_peak=6.00 GiB (25.0% of 24.00 GiB) cap-bound$' ||
+    { ok=0; bad memrule "mio_sum.py's memory line for a cache-bound row: $(grep -A1 '^cache xd r1 ' "$T/mr.m" | tail -n 1)"; }
+  grep -A1 '^clean xd r1 ' "$T/mr.m" | grep -q ' valid$' || { ok=0; bad memrule "mio_sum.py: a row without max events not plain valid"; }
+  grep -q '^as80 (N=1, 1 cap-bound): ' "$T/mr.m" && grep -q '^as92 (N=1, 1 invalid): ' "$T/mr.m" ||
+    { ok=0; bad memrule "mio_sum.py's arm lines don't count cap-bound and invalid: $(grep -E '^(as80|as92) \(' "$T/mr.m")"; }
+  [ $ok = 0 ] || pass "memrule (cache at memory.max valid; oom_kill and anon+shmem 92% INVALID(mem); 80% valid; rescore; mio_sum.py agrees, cap-bound)"
 fi
 exit $fail

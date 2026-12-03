@@ -24,9 +24,16 @@
 #   mstat      every "X mstat" line in the window (by its w= unix ms, else its position after the last
 #              P line): the count and each numeric field summed
 #   L          the "state_disk3 L:" line's build_us and commit_us over the phase per tx (coarse as stx)
-# Per run: the clock gate (gate_mhz, valid), the cgroup (peak GiB, memory.events max and oom, the load's
-# oom), the node's exit, and the datadir's allocated bytes at the start (the import the run copied) and
-# after its phases (mio/TAG.dd0, mio/TAG.dd1). Verify runs add Rust's replay (rust_import_ok,
+# Per run: the clock gate (gate_mhz, valid), the memory verdict (below), the node's exit, and the
+# datadir's allocated bytes at the start (the import the run copied) and after its phases (mio/TAG.dd0,
+# mio/TAG.dd1).
+# Memory, the rule xe_box.sh's memv (show, rescore) applies, so the two cannot disagree (tests/harness/
+# guards.sh memrule runs both on the same rows): INVALID(mem:REASON,...) when memory.events counted an
+# oom or an oom_kill (or the load's oom), or the anon+shmem peak reached MEM_INVALID_PCT (90) % of
+# memory.max; UNSCORED(mem) for a row without an anon+shmem peak (before the sampler: rerun); otherwise
+# valid, and "cap-bound" when memory.events max > 0 (page cache met memory.max, both arms under the same
+# cap). Each run and arm prints memory.events high, max, oom and oom_kill, the cgroup's peak and the
+# anon+shmem peak in GiB and % of memory.max. Verify runs add Rust's replay (rust_import_ok,
 # rust_blocks of verify_n, rust_wall_s), the chain check and the merges the run did (a replay of a chain
 # with none checked nothing of the merge).
 import json, os, statistics, sys
@@ -272,6 +279,79 @@ def phase_metrics(L, w, lo, phase, disk):
             r['dev_read_b_tx'] = round((b[0] - a[0]) * 512 / tx, 1); r['dev_write_b_tx'] = round((b[1] - a[1]) * 512 / tx, 1)
     return r
 
+MEM_INVALID_PCT = float(os.environ.get('MEM_INVALID_PCT') or 90)
+
+def mem_verdict(rs, tag):
+    # xe_box.sh memv over the same inputs, read the same way: the load rows' "storage load.METRIC impl
+    # ds VALUE unit group cold mem_cap" lines (TAG.load.*.out, beside the JSON rows; the last of each),
+    # then the memory.stat samples load.sh keeps (TAG.memstat: "S ms anon shmem file refault
+    # pgmajfault", "E" memory.events pairs, "C" memory.max) for a field the rows lack
+    tv, mc = {}, None
+    for f in sorted(os.listdir(rs)):
+        if f.startswith(tag + '.load.') and f.endswith('.out'):
+            try:
+                for l in open(os.path.join(rs, f), errors='replace'):
+                    w = l.split()
+                    if len(w) >= 5 and w[1].startswith('load.'):
+                        tv[w[1][5:]] = w[4]
+                        if len(w) >= 9 and w[8].isdigit() and int(w[8]) > 0:
+                            mc = int(w[8])
+            except OSError:
+                pass
+    def g(k):
+        return int(tv[k]) if tv.get(k, '').isdigit() else None
+    ns, spa, spf, ev, scap = 0, 0, 0, {}, None
+    try:
+        for l in open(os.path.join(rs, tag + '.memstat')):
+            f = l.split()
+            if f and f[0] == 'S' and len(f) >= 7:
+                ns += 1; spa = max(spa, int(f[2]) + int(f[3])); spf = max(spf, int(f[4]))
+            elif f and f[0] == 'E':
+                ev.update({f[i]: f[i + 1] for i in range(1, len(f) - 1, 2)})
+            elif f and f[0] == 'C' and len(f) > 1 and f[1].isdigit():
+                scap = int(f[1])
+    except (OSError, ValueError):
+        pass
+    def evn(k):
+        return int(ev[k]) if str(ev.get(k, '')).isdigit() else None
+    def first(*xs):
+        return next((x for x in xs if x is not None), None)
+    cap = first(g('cgroup_mem_max_bytes'), scap, mc)
+    m = {'cap': cap, 'cg_peak': g('cgroup_peak_bytes'), 'peak_rss': g('peak_rss_bytes'),
+         'anon_shmem_peak': first(g('cgroup_anon_shmem_peak_bytes'), spa if ns else None),
+         'file_peak': first(g('cgroup_file_peak_bytes'), spf if ns else None),
+         'high': first(g('cgroup_high_events'), evn('high')), 'max': first(g('cgroup_max_events'), evn('max')),
+         'oom': first(g('cgroup_oom_events'), evn('oom')), 'oom_kill': first(g('cgroup_oom_kill_events'), evn('oom_kill'))}
+    m['anon_shmem_pct'] = float('%.1f' % (100 * m['anon_shmem_peak'] / cap)) if m['anon_shmem_peak'] is not None and cap else None
+    why = []
+    if (m['oom'] or 0) > 0:
+        why.append('oom=%d' % m['oom'])
+    lo_oom = tv.get('oom')
+    if (m['oom_kill'] or 0) > 0:
+        why.append('oom_kill=%d' % m['oom_kill'])
+    elif lo_oom not in (None, '', '0', 'false'):
+        why.append('oom_kill')
+    if m['anon_shmem_pct'] is not None and m['anon_shmem_pct'] >= MEM_INVALID_PCT:
+        why.append('anon+shmem=%.1f%%' % m['anon_shmem_pct'])
+    if why:
+        m['verdict'] = 'INVALID(mem:%s)' % ','.join(why)
+    elif m['anon_shmem_peak'] is None and cap:
+        m['verdict'] = 'UNSCORED(mem:no anon+shmem samples, rerun)'
+    elif (m['max'] or 0) > 0:
+        m['verdict'] = 'cap-bound'
+    else:
+        m['verdict'] = 'valid'
+    return m
+
+def gib(x):
+    return '%.2f' % (x / 2**30) if isinstance(x, (int, float)) else '?'
+
+def mem_line(m):
+    c = lambda k: '-' if m.get(k) is None else str(m[k])
+    return 'mem: events high/max/oom/oom_kill=%s/%s/%s/%s cgroup_peak=%s GiB anon+shmem_peak=%s GiB (%s%% of %s GiB) %s' % (
+        c('high'), c('max'), c('oom'), c('oom_kill'), gib(m.get('cg_peak')), gib(m.get('anon_shmem_peak')),
+        '?' if m.get('anon_shmem_pct') is None else '%.1f' % m['anon_shmem_pct'], gib(m.get('cap')), m['verdict'])
+
 def run_metrics(rs, tag):
     jm = metrics_jsonl(os.path.join(rs, tag + '.jsonl'))
     lo = {}
@@ -288,10 +368,12 @@ def run_metrics(rs, tag):
     r['dd0_alloc'], r['dd0_apparent'] = read_dd(os.path.join(rs, 'mio', tag + '.dd0'))
     r['dd1_alloc'], r['dd1_apparent'] = read_dd(os.path.join(rs, 'mio', tag + '.dd1'))
     r['ra'] = read_ra(os.path.join(rs, 'mio', tag + '.ra'))
+    r['mem'] = mem_verdict(rs, tag)
+    r['mem_verdict'] = r['mem']['verdict']
     inv = []
     if r['valid'] == 0:
         inv.append('clock')
-    if (num(r['mem_max_ev']) or 0) > 0 or (num(r['mem_oom_ev']) or 0) > 0 or r['oom'] in (1, True):
+    if r['mem_verdict'].startswith(('INVALID', 'UNSCORED')):
         inv.append('mem')
     r['invalid'] = ','.join(inv)
     try:
@@ -355,10 +437,11 @@ def main(argv):
     if runs:
         print('per run (%s, %s): %s' % (rid, runs[0]['ds'], ' '.join(c[1] for c in COLS)))
         for m in out['runs']:
-            print('%s %s r%s %s gate=%s MHz%s peak=%s GiB dd=%s->%s GB ra_kb=%s%s' % (m['label'], m['kind'], m['round'], m['sha'], fmt(m['gate_mhz']),
-                  (' INVALID(%s)' % m['invalid']) if m['invalid'] else '', fmt(m['cg_peak_gib'], 2),
+            print('%s %s r%s %s gate=%s MHz%s%s dd=%s->%s GB ra_kb=%s%s' % (m['label'], m['kind'], m['round'], m['sha'], fmt(m['gate_mhz']),
+                  ' INVALID(clock)' if m['valid'] == 0 else '', '' if m['mem_verdict'] == 'valid' else ' ' + m['mem_verdict'],
                   fmt(m['dd0_alloc'] and m['dd0_alloc'] / 1e9, 2), fmt(m['dd1_alloc'] and m['dd1_alloc'] / 1e9, 2),
                   m.get('ra_kb', 'default'), (' (%s sectors)' % m['ra']) if m.get('ra') else ''))
+            print('  ' + mem_line(m['mem']))
             for ph, p in m['phases'].items():
                 print('  %-4s %s' % (ph, ' '.join('%s=%s' % (c[1], fmt(p.get(c[0]), c[2])) for c in COLS)))
                 if p.get('mstat'):
@@ -374,14 +457,22 @@ def main(argv):
                 labels.append(m['label'])
         for lb in labels:
             ms = [m for m in out['runs'] if m['label'] == lb]
-            arm = {'n': len(ms), 'invalid': sum(1 for m in ms if m['invalid'])}
+            arm = {'n': len(ms), 'invalid': sum(1 for m in ms if m['invalid']),
+                   'cap_bound': sum(1 for m in ms if m['mem_verdict'] == 'cap-bound'),
+                   'mem_verdicts': [m['mem_verdict'] for m in ms],
+                   'mem': {k: [m['mem'].get(k) for m in ms] for k in ('high', 'max', 'oom', 'oom_kill', 'cg_peak', 'anon_shmem_peak', 'anon_shmem_pct', 'cap')}}
             for ph in ('cold', 'warm'):
                 arm[ph] = {c[0]: med([num(m['phases'].get(ph, {}).get(c[0])) for m in ms]) for c in COLS}
                 arm[ph]['tps_runs'] = [m['phases'].get(ph, {}).get('tps') for m in ms]
             out['arms'][lb] = arm
-            print('%s (N=%d%s): tx/s %s [%s] | %s [%s]' % (lb, arm['n'], ', %d invalid' % arm['invalid'] if arm['invalid'] else '',
+            print('%s (N=%d%s%s): tx/s %s [%s] | %s [%s]' % (lb, arm['n'], ', %d invalid' % arm['invalid'] if arm['invalid'] else '',
+                  ', %d cap-bound' % arm['cap_bound'] if arm['cap_bound'] else '',
                   fmt(arm['cold']['tps']), ', '.join(fmt(x) for x in arm['cold']['tps_runs']),
                   fmt(arm['warm']['tps']), ', '.join(fmt(x) for x in arm['warm']['tps_runs'])))
+            am = arm['mem']; ls = lambda k, f=str: '[%s]' % ', '.join('-' if x is None else f(x) for x in am[k])
+            print('  mem: events high %s max %s oom %s oom_kill %s; cgroup_peak %s GiB; anon+shmem_peak %s GiB = %s %% of %s GiB; %s' % (
+                  ls('high'), ls('max'), ls('oom'), ls('oom_kill'), ls('cg_peak', gib), ls('anon_shmem_peak', gib),
+                  ls('anon_shmem_pct', lambda x: '%.1f' % x), ls('cap', gib), ', '.join(arm['mem_verdicts'])))
             for ph in ('cold', 'warm'):
                 print('  %-4s %s' % (ph, ' '.join('%s=%s' % (c[1], fmt(arm[ph][c[0]], c[2])) for c in COLS[1:])))
     if vruns:
@@ -393,6 +484,7 @@ def main(argv):
                 m['label'], m['kind'], m['sha'], fmt(m['rust_import_ok']), fmt(m['rust_blocks']), fmt(m['verify_n']), fmt(m['rust_first_bad']),
                 fmt(m['chain_ok']), fmt(m['rust_wall_s']), m['merges_run'], fmt(p.get('merges')), fmt(p.get('tps')),
                 ' VERIFIED' if ok else ' NOT VERIFIED', '' if m['merges_run'] else ' (no merge ran: checks nothing of the merger)'))
+            print('  ' + mem_line(m['mem']))
     with open(jout, 'w') as f:
         json.dump(out, f, indent=1, default=str)
     print('json: %s' % jout)
