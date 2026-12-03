@@ -204,6 +204,7 @@ enum R3Rec {
     Hint,                // a key's path revealed ahead, nothing written (r3_hint): st @8 | owner @16 | key @48
     Pmode,               // the provider's mode m @8 (r3_pmode)
     Pass,                // a hash-ahead pass here, hot h @8 (r3_pass)
+    XRange,              // the producer's write-ring entries off @8, n @16, each worker applying its own (r3_xrange, r3x_range)
 }
 
 // account flags (root block w7)
@@ -6314,6 +6315,11 @@ var r3_cst: [u64; 8];     // close sub-phases (r3_wstat 34..): 0 hot marks ns, 1
                 tfl = wadd(tfl, r3_ahead_pass(pf_r64(bufaddr(r3_rec), 256, 8) & 1));
             }
             tail = tail + 1;
+        } else if kind == R3Rec.XRange {
+            // the writes of a range of the producer's ring, read where
+            // they lie (the seam's r3x_range); a failure is r3_xfail's
+            r3x_range(pf_r64(bufaddr(r3_rec), 256, 8), pf_r64(bufaddr(r3_rec), 256, 16));
+            tail = tail + 1;
         } else if kind == R3Rec.Close {
             let bn = pf_r64(bufaddr(r3_rec), 256, 8);
             r3_cst[5] = wadd(r3_cst[5], wsub(head, tail));
@@ -9135,6 +9141,122 @@ unitless r3_pmode.m "the provider's own mode bits (disk3: store/v3_r3p.tl v3p_pm
     return r3_wake_all();
 }
 unitless r3_pass.hot "a switch (1: the hot leaves too), not a quantity";
+
+// A range of the producer's own write ring handed to the workers whole
+// (disk3's TL_XE_P2W): one XRANGE record to every worker in place of a
+// record a write. Each worker reads entries [off, off + n) where they lie
+// (the seam's r3x_range: the ring and its key table are shared mappings
+// made before the workers forked, and the producer keeps the range until
+// a later CLOSE) and applies, in ring order, the writes its partition
+// holds (r3_xr_slot, r3_xr_acct, r3_xr_del), so every trie and root is
+// what the per-write records make. Only for the fixed partition (the
+// producer routes region writes itself, r3_slot_sp); the external owner's
+// writes go to the seam from the producer (r3_xr_pslot, r3_xr_pdel).
+@total fn r3_xrange(p: R3Prod, off: u64, n: u64) -> u64 {
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        let at = r3_slot_at(w);
+        let sh = r3_sh();
+        pf_w64(sh, R3_SHB, at, R3Rec.XRange);
+        pf_w64(sh, R3_SHB, at + 8, off);
+        pf_w64(sh, R3_SHB, at + 16, n);
+        r3_publish0(w, 1);
+        w = w + 1;
+    }
+    return r3_wake_all();
+}
+unitless r3_xrange.off "a ring index of the seam's write ring as r3 carries it (an XRANGE record's word), not an offset r3 adds to";
+
+// The producer, for each write of an XRANGE: the external owner's storage
+// write into the seam, as r3_slot sends it.
+@span(owner, 32, slot, 32, val, 32) fn r3_xr_pslot(owner: u64, slot: u64, val: u64) -> u64 {
+    if r3_xmode == R3Xo.Ext && r3_isx(owner) == 1 {
+        return r3_xput(slot, val);
+    }
+    return 0;
+}
+
+// The producer, for each destroy of an XRANGE: the external owner's wipe
+// marked, as r3_delacct marks it.
+@span(addr, 32) fn r3_xr_pdel(addr: u64) -> u64 {
+    if r3_xmode == R3Xo.Ext && r3_isx(addr) == 1 {
+        r3_xdirty = R3Xd.Wipe;
+    }
+    return 0;
+}
+
+// The worker, in an XRANGE: a storage write (hashed owner and slot, 32-byte
+// value) applied when its partition is this worker's, as its SLOT record.
+@span(owner, 32, slot, 32, val, 32) fn r3_xr_slot(owner: u64, slot: u64, val: u64) -> u64 {
+    if r3_wof(pf_r8(slot, 32, 0) >> 4) != r3_w {
+        return 0;
+    }
+    if r3_xmode == R3Xo.Ext && r3_isx(owner) == 1 {
+        // the producer sent it to the seam (r3_xr_pslot)
+        return 0;
+    }
+    r3_nrec = wadd(r3_nrec, 1);
+    return r3_apply_slot_kv(owner, slot, val);
+}
+
+// The worker, in an XRANGE: an account's fields applied when its
+// partition is this worker's, as its ACCT and ACCT2 records (r3_acct).
+@span(addr, 32, bal, 32, code, 32, cc, 32) fn r3_xr_acct(addr: u64, nonce: Nonce, bal: u64, code: u64, cc: u64) -> u64 {
+    if r3_wof(pf_r8(addr, 32, 0) >> 4) != r3_w {
+        return 0;
+    }
+    let r = bufaddr(r3_rec);
+    pf_w64(r, 256, 0, R3Rec.Acct);
+    pf_w64(r, 256, 8, nonce);
+    std_bytes_cp32(mpt_sl(r, 256, 16, 32), addr);
+    std_bytes_cp32(mpt_sl(r, 256, 48, 32), bal);
+    std_bytes_cp32(mpt_sl(r, 256, 80, 32), code);
+    pf_w64(r, 256, 128, R3Rec.Acct2);
+    std_bytes_cp32(mpt_sl(r, 256, 144, 32), cc);
+    r3_nrec = wadd(r3_nrec, 2);
+    return r3_apply_acct();
+}
+
+// The worker, in an XRANGE: a destroy (every worker applies it, as its DEL
+// record).
+@span(addr, 32) fn r3_xr_del(addr: u64) -> u64 {
+    let r = bufaddr(r3_rec);
+    pf_w64(r, 256, 0, R3Rec.Del);
+    std_bytes_cp32(mpt_sl(r, 256, 16, 32), addr);
+    r3_nrec = wadd(r3_nrec, 1);
+    return r3_apply_del();
+}
+
+// The worker, in an XRANGE before it applies: the provider told of the
+// paths this worker's writes will reveal (as r3_pf_scan does for the
+// ring's records), R3_PFC hints a r3p_prefetch; st 1 a storage write
+// (owner own, slot key), 0 an account (key its hashed address).
+var r3_xrh: u64;          // hints gathered for the next r3p_prefetch
+
+@span(own, 32, key, 32) fn r3_xr_hint(st: u64, own: u64, key: u64) -> u64 {
+    if r3_pfon != 1 || r3_inline != 0 {
+        return 0;
+    }
+    if r3_wof(pf_r8(key, 32, 0) >> 4) != r3_w {
+        return 0;
+    }
+    r3_xrh = r3_pf_probe(st & 1, own, key, r3_xrh);
+    if r3_xrh >= R3_PFC {
+        return r3_xr_hflush();
+    }
+    return 0;
+}
+
+@total fn r3_xr_hflush() -> u64 {
+    let n = r3_xrh;
+    r3_xrh = 0;
+    if n > 0 && n <= R3_PFH {
+        r3p_prefetch(mpt_sl(bufaddr(r3_pfh), R3_PFB, 0, R3_PFB), n);
+        r3_n_pfc = wadd(r3_n_pfc, 1);
+        r3_n_pfh = wadd(r3_n_pfh, n);
+    }
+    return 0;
+}
 
 // A profile of the workers' tries (measurement: docs/engine/r3_bound.md
 // "Where the pool grows"): every worker, at this point of its stream,
