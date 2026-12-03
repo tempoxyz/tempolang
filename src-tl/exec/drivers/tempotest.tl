@@ -432,6 +432,32 @@ fn tfv_hash(pre: u64, nb: u64, lastb: u64) -> u64 {
     return v;
 }
 
+// Bytes 8k .. 8k + 7 (big-endian) of that address's code hash (k < 4).
+fn tfv_hw(pre: u64, nb: u64, lastb: u64, k: u64) -> u64 {
+    let a = fk_addr(pre, nb, lastb);
+    let b = rt_alloc(32);
+    let ch = rt_alloc(32);
+    state_account(a, b, ch);
+    let v = 0;
+    let i = 0;
+    while i < 8 fuel 8 {
+        v = (v << 8) | span_ld8(ch, 32, 8 * (k & 3) + i);
+        i = i + 1;
+    }
+    return v;
+}
+
+// Byte length of that address's code.
+fn tfv_clen(pre: u64, nb: u64, lastb: u64) -> u64 {
+    let a = fk_addr(pre, nb, lastb);
+    let b = rt_alloc(32);
+    let ch = rt_alloc(32);
+    state_account(a, b, ch);
+    if_code_len = 0;
+    state_code(ch);
+    return if_code_len;
+}
+
 // Low 8 bytes of slot 0 of the zone factory.
 fn tfv_slot0() -> u64 {
     let a = fk_addr(0x5af2, 2, 0);
@@ -490,11 +516,22 @@ fn tf_vectors() -> u64 {
     chk(1430, tfv_hash(0x5ad1, 2, 0), 0x044c134910e8ecbf);
     chk(1431, tfv_hash(0x5a56, 2, 0), 0xcf7b19d3c186e4fd);
     chk(1432, tfv_hash(0xaacc, 2, 0), ef);
-    // T15 over a pre-T13 genesis: T15 portal.
+    // T15 over a pre-T13 genesis: T15 portal, tempo v1.19.0 697ea978e
+    // T15_ZONE_PORTAL_RUNTIME (24,315 bytes, keccak 0xd96b3749..1c00).
     tn_begin();
     tempo_fork_markers(Fork.T15, Fork.None);
-    chk(1440, tfv_hash(0x5ad1, 2, 0), 0x632c7cec9ae5b13f);
+    chk(1440, tfv_hash(0x5ad1, 2, 0), 0xd96b3749e912d67d);
     chk(1441, tfv_hash(0x5a4d, 2, 0), 0x526c5bb045b6229e);
+    chk(1443, tfv_hw(0x5ad1, 2, 0, 1), 0x89c4ee815fc83a88);
+    chk(1444, tfv_hw(0x5ad1, 2, 0, 2), 0xcaf475e46c4b1a24);
+    chk(1445, tfv_hw(0x5ad1, 2, 0, 3), 0x60a0041be8cf1c00);
+    chk(1446, tfv_clen(0x5ad1, 2, 0), 24315);
+    chk(1447, zr_len(ZR_PORTAL_T15), 24315);
+    // T15 over a T14 genesis: the T15 portal replaces the T14 one.
+    tn_begin();
+    tempo_fork_markers(Fork.T15, Fork.T14);
+    chk(1448, tfv_hash(0x5ad1, 2, 0), 0xd96b3749e912d67d);
+    chk(1449, tfv_clen(0x5ad1, 2, 0), 24315);
     // T15 at genesis: no upgrade, so a factory installed after genesis gets
     // the initial runtimes (deploy_zone_factory_at_boundary only).
     tn_begin();
