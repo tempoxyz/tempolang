@@ -103,6 +103,7 @@ var fls_rlp: [u8; 13] = "/node/rlp.tl";
 var fls_vectors: [u8; 17] = "/node/vectors.tl";
 var fls_iface: [u8; 15] = "/node/iface.tl";
 var fls_witness_tl: [u8; 17] = "/node/witness.tl";
+var fls_witness_none: [u8; 28] = "/node/witness_store_none.tl";
 var fls_store: [u8; 21] = "/node/state_store.tl";
 var fls_state_api: [u8; 19] = "/node/state_api.tl";
 var fls_state_driver: [u8; 23] = "/drivers/node_state.tl";
