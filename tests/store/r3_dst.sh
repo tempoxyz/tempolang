@@ -531,6 +531,23 @@ for r in 0 4; do
     runs=$((runs + 1)); ntail=$((ntail + 1))
     case "$out" in *" bad=0 "*) [ $rc -eq 0 ] || { echo "r3 FAIL tail wrap rc=$rc R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL tail wrap rc=$rc R=$r: $out"; fail=1 ;; esac
 done
+# passes asked mid-block (store/r3.tl r3_pass, disk3's TL_XE_P2H): a PASS
+# record every P operations, hot leaves hashed in it (a hot set, so they are
+# written again after), inline and at 1..16 workers, flush passes on and
+# off, lagged roots, alone and with the adaptive late passes
+npass=0
+for s in 1 2 3; do
+    for r in 0 1 4 16; do
+        f=$(( (s + r) % 3 * 5 ))
+        lag=$(( (s + r) % 2 ))
+        for pt in "7 0" "64 0" "200 1"; do
+            set -- $pt
+            out=$(timeout 300 "$T/dst" $s "$BLOCKS" $r $f 0 1500 $(( (s + r) % 3 )) $lag 0 $(( (s + r) % 3 * 2 + 1 )) $(( (s + r) % 4 )) 0 0 0 0 70 0 1 0 0 $2 $2 0 0 0 0 $1 2>&1); rc=$?
+            runs=$((runs + 1)); npass=$((npass + 1))
+            case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0"*) [ $rc -eq 0 ] || { echo "r3 FAIL pass rc=$rc seed=$s R=$r pass=$pt: $out"; fail=1; } ;; *) echo "r3 FAIL pass rc=$rc seed=$s R=$r flush=$f pass=$pt: $out"; fail=1 ;; esac
+        done
+    done
+done
 while read -r name root; do
     [ -f tests/store/vectors/$name.json ] || continue
     "$T/gv" - < tests/store/vectors/$name.json > "$T/$name.lines" || { echo "r3 FAIL genesis $name: convert"; fail=1; continue; }
@@ -539,5 +556,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set, $nev with evictions, 8 of them inside tries, $nspl with regions split and moved, $npf with every proof against mpt_mem, $ntail with the late pass, $nhint with reveal-only hints, $nxo with an external owner), 36 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag; 27 and 28: a lost wake; 29: a cut proof path; 31: a hint that writes; 93: the external owner's roots a bit off), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set, $nev with evictions, 8 of them inside tries, $nspl with regions split and moved, $npf with every proof against mpt_mem, $ntail with the late pass, $npass with passes asked mid-block, $nhint with reveal-only hints, $nxo with an external owner), 36 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag; 27 and 28: a lost wake; 29: a cut proof path; 31: a hint that writes; 93: the external owner's roots a bit off), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail

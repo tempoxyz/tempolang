@@ -2581,6 +2581,10 @@ fn d3_xe_p2_start() -> u64 {
     if d3e_p2s == 1 {
         d3e_p2s = D3E_P2SB;
     }
+    d3e_p2h = 0;
+    if d3e_p2s != 0 {
+        d3e_p2h = d3s_env(bufaddr(d3e_k_p2h), 10, d3_env_read(), 0);
+    }
     d3e_p2 = D3P2.On;
     return 1;
 }
@@ -2599,6 +2603,14 @@ fn d3_xe_p2_start() -> u64 {
 const D3E_P2SB = 512;
 var d3e_k_p2s: [u8; 16] = "TL_XE_P2S=";
 var d3e_p2s: u64;                  // entries per early batch (0: off)
+// TL_XE_P2H=K (with TL_XE_P2S; off by default until its box A/B wins):
+// after every K early batches, r3's workers hash what they hold so far
+// (store/r3.tl r3_pass, the hot leaves too), so each batch's subtrees are
+// hashed while the block runs and the close's root joins only the top
+// branches and the close's own entries. 0: no pass asked, as before.
+var d3e_k_p2h: [u8; 16] = "TL_XE_P2H=";
+var d3e_p2h: u64;                  // early batches between passes (0: off)
+var d3e_p2hn: u64;                 // early batches since the last pass
 
 // xn_wr_p2, after each put: a full batch streamed. 1 when one was.
 fn d3_xe_p2_stream(o: XsOwn) -> u64 {
@@ -2616,6 +2628,13 @@ fn d3_xe_p2_stream(o: XsOwn) -> u64 {
     let t0 = r3s_now();
     xk_hseal(o);
     d3_r3_range(from, n);
+    if d3e_p2h != 0 {
+        d3e_p2hn = wadd(d3e_p2hn, 1);
+        if d3e_p2hn >= d3e_p2h {
+            d3e_p2hn = 0;
+            r3_pass(r3_prod(D3E_P_RANGE), 1);
+        }
+    }
     d3e_p2t[7] = wadd(d3e_p2t[7], wsub(r3s_now(), t0));
     d3e_p2t[8] = wadd(d3e_p2t[8], n);
     return 1;
@@ -2665,6 +2684,7 @@ fn d3_xe_p2_open(num: BlockNum) -> u64 {
     d3e_p2num = num;
     d3e_p2t[7] = 0;
     d3e_p2t[8] = 0;
+    d3e_p2hn = 0;
     d3e_p2b = D3P2Blk.Open;
     return IfRes.Ok;
 }
