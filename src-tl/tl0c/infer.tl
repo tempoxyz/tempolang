@@ -96,9 +96,7 @@ var in_proved: u64;
         fail_at(1, 0);
     }
     let fs = fl_sym[i];
-    if fs >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    fs = sf_at(fs, SYM_CAP);
     let a = sf_attr[fs];
     if sf_dflt[i] != 0 {
         if a < SF_A_TOTAL {
@@ -115,9 +113,7 @@ fn in_call(j: u64, base: u64, na: u64) -> u64 {
         return 0;
     }
     let fs = fl_sym[j];
-    if fs >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    fs = sf_at(fs, SYM_CAP);
     let a = sf_attr[fs];
     if (a & (SF_A_TOTAL | SF_A_TRUSTED)) == 0 && in_ok[j] == 0 {
         in_bad = 1;
@@ -166,9 +162,7 @@ var in_pf: u64;
 }
 
 @total fn in_scalar(s: u64) -> u64 {
-    if s >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    s = sf_at(s, SYM_CAP);
     let k = ty_kind[gv_ty[s]];
     return k == TYK_U8 || k == TYK_U64;
 }
@@ -243,9 +237,7 @@ var in_pf: u64;
 // address, so anything may be stored into it.
 @total fn in_escape(s: u64) -> u64 {
     if in_on != 0 && in_glob(s) && in_scalar(s) == 0 {
-        if s >= SYM_CAP {
-            fail_at(1, 0);
-        }
+        s = sf_at(s, SYM_CAP);
         in_jtop[s] = 1;
     }
     return 0;
@@ -500,9 +492,7 @@ fn in_widen_all() -> u64 {
         return 0;
     }
     let fs = fl_sym[i];
-    if fs >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    fs = sf_at(fs, SYM_CAP);
     let a = sf_attr[fs];
     if (a & (SF_A_TOTAL | SF_A_TRUSTED)) == 0 && sf_nun[i] == 0 && sf_nraw[i] == 0 && sf_rec[i] == 0 && sf_cyc[i] == 0 && in_bad == 0 {
         in_ok[i] = 1;
@@ -543,9 +533,7 @@ fn tl0c_infer0() -> u64 {
     let i = 0;
     while i < n_fl && i < SF_FN fuel SF_FN {
         let s = fl_sym[i];
-        if s >= SYM_CAP {
-            fail_at(1, 0);
-        }
+        s = sf_at(s, SYM_CAP);
         let a = sf_attr[s];
         let ft = fl_tok[i];
         let bt = sf_be[i];
@@ -629,9 +617,7 @@ fn tl0c_infer0() -> u64 {
     let s = 0;
     while s < SYM_CAP fuel SYM_CAP {
         if in_vtop[s] == 0 && in_vhi[s] != 0 {
-            if nb >= SYM_CAP {
-                fail_at(1, 0);
-            }
+            nb = sf_at(nb, SYM_CAP);
             nb = nb + 1;
         }
         s = s + 1;

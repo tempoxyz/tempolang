@@ -7688,6 +7688,8 @@ fn sf_stmt() -> u64 {
         if k == SFK_NAME && tv != SF_NONE {
             gnz = rg_gnz(tv);
             rg_gstore(tv, line, sf_cadd(eqt, 1));
+        } else if k == SFK_PLACE && tv != SF_NONE && tv < SYM_CAP && rg_gisa[tv] != 0 {
+            rg_gstore(tv, line, sf_cadd(eqt, 1));
         }
         if gs != SF_NONE {
             let lo = sf_rlo;

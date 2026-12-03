@@ -77,9 +77,7 @@ var sp_st: [u8; 48] = "-\0ensured\0unspecced\0generated\0missing\0stale\0";
             t0_fail(60);
         }
         let tq = tp;
-        if tq >= MAX_TOK {
-            fail_at(1, 0);
-        }
+        tq = sf_at(tq, MAX_TOK);
         tp = tq + 1;
         want_p(P_RP);
         sp_pu = 1;
@@ -100,18 +98,14 @@ var sp_st: [u8; 48] = "-\0ensured\0unspecced\0generated\0missing\0stale\0";
         t0_fail(60);
     }
     let tq = tp;
-    if tq >= MAX_TOK {
-        fail_at(1, 0);
-    }
+    tq = sf_at(tq, MAX_TOK);
     tp = tq + 1;
     if eat_p(P_COMMA) {
         if sf_tk(tp) != TK_IDENT {
             t0_fail(60);
         }
         let tr = tp;
-        if tr >= MAX_TOK {
-            fail_at(1, 0);
-        }
+        tr = sf_at(tr, MAX_TOK);
         tp = tr + 1;
         sp_ph = tr + 1;
     }
@@ -141,9 +135,7 @@ var sp_st: [u8; 48] = "-\0ensured\0unspecced\0generated\0missing\0stale\0";
 
 // sf_attr_var: the var's @cell.
 @total fn sp_attr_var(name: u64) -> u64 {
-    if name >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    name = sf_at(name, SYM_CAP);
     if sp_pu != 0 || sp_ph != 0 {
         t0_fail(60);
     }
@@ -157,9 +149,7 @@ var sp_st: [u8; 48] = "-\0ensured\0unspecced\0generated\0missing\0stale\0";
 
 // sf_attr_fn: the function's @cell and @unspecced.
 @total fn sp_attr_fn(name: u64) -> u64 {
-    if name >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    name = sf_at(name, SYM_CAP);
     if sp_pk != 0 {
         sp_cell[name] = sp_pk + 4;
         if sp_ph != 0 {
@@ -236,9 +226,7 @@ var sp_st: [u8; 48] = "-\0ensured\0unspecced\0generated\0missing\0stale\0";
 
 // The cell name of symbol g's @cell (SF_NONE when it has none).
 @total fn sp_name(g: u64) -> u64 {
-    if g >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    g = sf_at(g, SYM_CAP);
     let h = sp_home[g];
     if h == 0 {
         return SF_NONE;
@@ -277,9 +265,7 @@ var sp_st: [u8; 48] = "-\0ensured\0unspecced\0generated\0missing\0stale\0";
 
 // Whether symbol s's name starts with "tlg_" (gen0's modules).
 @total fn sp_gen(s: u64) -> u64 {
-    if s >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    s = sf_at(s, SYM_CAP);
     let st = sym_start[s];
     if sym_len[s] < 5 || st + 4 >= POOL_CAP {
         return 0;
@@ -437,9 +423,7 @@ var sp_st: [u8; 48] = "-\0ensured\0unspecced\0generated\0missing\0stale\0";
 }
 
 @total fn sp_putsym(s: u64) -> u64 {
-    if s >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    s = sf_at(s, SYM_CAP);
     let n = sym_len[s];
     let st = sym_start[s];
     let j = 0;

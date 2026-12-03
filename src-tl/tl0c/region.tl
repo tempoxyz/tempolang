@@ -418,6 +418,9 @@ var rg_fcd: [u64; SYM_CAP];
     n = sf_at(n, SYM_CAP);
     rg_fep[n] = 0;
     rg_fcd[n] = 0;
+    if rg_par[n] == 0 {
+        rg_z0ep[n] = 0;
+    }
     let mt = rg_mmt;
     rg_mmt = 0;
     let mk = rg_mmk;
@@ -439,6 +442,16 @@ var rg_fcd: [u64; SYM_CAP];
         rg_fr[n] = rg_mms;
         rg_fl[n] = 0;
         return 0;
+    }
+    let at = rg_lls;
+    if at < MAX_TOK - 2 && sf_tk(at) == TK_IDENT && sf_isp(at + 1, P_LS) && sf_match(at + 1) + 1 == rg_lle && rg_sep[n] == rg_ep && rg_cnt[n] == 1 && rg_par[n] == 0 {
+        let arr = sf_ts(at);
+        if arr < SYM_CAP && rg_gisa[arr] != 0 && rg_gsp[arr] != 0 && rg_gsp[arr] <= SF_ADDR_TOP {
+            sf_pv_gs(arr);
+            rg_z0ep[n] = rg_ep;
+            rg_z0k[n] = rg_gsp[arr];
+            return 0;
+        }
     }
     if rg_xk != RG_NONE && rg_sep[n] == rg_ep && rg_cnt[n] == 1 && rg_par[n] == 0 {
         rg_fep[n] = rg_ep;
@@ -878,7 +891,7 @@ var rg_mk: u64;
 // join drops that fact. No side effects.
 @total fn rg_gnz(s: u64) -> u64 {
     s = sf_at(s, SYM_CAP);
-    if rg_gdec[s] == 0 || (rg_xk != RG_AVAIL && rg_xk != RG_SPAN) {
+    if rg_gdec[s] == 0 || rg_gisa[s] != 0 || (rg_xk != RG_AVAIL && rg_xk != RG_SPAN) {
         return 0;
     }
     let k = rg_gsp[s];
@@ -1972,6 +1985,20 @@ var rg_gval: u64;
 // knows g nonzero its value has K bytes, as an allocated span global's.
 var rg_vsp: [u64; SYM_CAP];
 var rg_gdec: [u8; SYM_CAP];
+var rg_gisa: [u8; SYM_CAP];
+
+@total fn rg_garr(s: u64) -> u64 {
+    s = sf_at(s, SYM_CAP);
+    if gv_def[s] == 0 || cn_def[s] != 0 {
+        return 0;
+    }
+    let ty = sf_at(gv_ty[s], MAX_TY);
+    if ty_kind[ty] != TYK_ARR {
+        return 0;
+    }
+    let et = sf_at(ty_a[ty], MAX_TY);
+    return ty_kind[et] == TYK_U64;
+}
 
 @total fn rg_gcand(s: u64) -> u64 {
     s = sf_at(s, SYM_CAP);
@@ -2312,6 +2339,34 @@ fn rg_gspans() -> u64 {
         }
         t = t + 1;
     }
+    // Declared [u64; N] span arrays: reject any initializer and any use
+    // that is not indexed ("a[...]"), so the array's address never escapes.
+    t = 1;
+    while t < n && t + 1 < n fuel MAX_TOK {
+        if sf_tk(t) == TK_IDENT {
+            let sa = sf_ts(t);
+            if sa < SYM_CAP && rg_vsp[sa] != 0 && rg_garr(sa) {
+                if sf_iskw(t - 1, S_VAR) {
+                    let u = t + 1;
+                    let ui = 0;
+                    while u < n && ui < 64 fuel 64 {
+                        if sf_isp(u, P_SEMI) {
+                            break;
+                        }
+                        if sf_isp(u, P_EQ) {
+                            rg_gbad[sa] = 1;
+                            break;
+                        }
+                        u = u + 1;
+                        ui = ui + 1;
+                    }
+                } else if !sf_isp(t - 1, P_DOT) && !sf_isp(t + 1, P_LS) {
+                    rg_gbad[sa] = 1;
+                }
+            }
+        }
+        t = t + 1;
+    }
     // Declared spans: K a constant expression (rg_garg); a declared
     // global named by an unmapping call, with a nonzero initializer or
     // shadowed by a local, parameter or field is 65 at its declaration.
@@ -2325,7 +2380,8 @@ fn rg_gspans() -> u64 {
                 fail_at(1, 0);
             }
             let e0 = sf_match(a0 - 1);
-            if !rg_gcand(sd) || !rg_garg(a0, e0) || rg_gcap != 0 || rg_gval == 0 {
+            let isa = rg_garr(sd);
+            if (!rg_gcand(sd) && !isa) || !rg_garg(a0, e0) || rg_gcap != 0 || rg_gval == 0 {
                 tp = a0;
                 t0_fail(60);
             }
@@ -2335,6 +2391,9 @@ fn rg_gspans() -> u64 {
                 rg_gsp[sd] = rg_gval;
                 rg_gcs[sd] = 0;
                 rg_gdec[sd] = 1;
+                if isa {
+                    rg_gisa[sd] = 1;
+                }
             }
         }
         sd = sd + 1;
@@ -2458,7 +2517,18 @@ fn rg_gstore(s: u64, line: u64, a: u64) -> u64 {
     // declared): h is 0 or K' >= K bytes, and so is g after it.
     if a < MAX_TOK - 1 && sf_tk(a) == TK_IDENT && sf_isp(a + 1, P_SEMI) {
         let h = sf_ts(a);
-        if h < SYM_CAP && !rg_local(h) && rg_gsp[h] >= rg_gsp[s] && rg_gcs[h] == 0 && rg_gsp[h] <= SF_ADDR_TOP {
+        if h < SYM_CAP && !rg_local(h) && rg_gisa[h] == 0 && rg_gsp[h] >= rg_gsp[s] && rg_gcs[h] == 0 && rg_gsp[h] <= SF_ADDR_TOP {
+            sf_pa_add(sf_cur, s, 3, h);
+            return 0;
+        }
+        if h < SYM_CAP && rg_z0ep[h] == rg_ep && rg_ep != 0 && rg_stable(h) && rg_z0k[h] >= rg_gsp[s] {
+            sf_pa_add(sf_cur, s, 2, 0);
+            return 0;
+        }
+    }
+    if a < MAX_TOK - 2 && sf_tk(a) == TK_IDENT && sf_isp(a + 1, P_LS) && sf_isp(sf_match(a + 1) + 1, P_SEMI) {
+        let h = sf_ts(a);
+        if h < SYM_CAP && rg_gisa[h] != 0 && rg_gsp[h] >= rg_gsp[s] && rg_gsp[h] <= SF_ADDR_TOP {
             sf_pa_add(sf_cur, s, 3, h);
             return 0;
         }

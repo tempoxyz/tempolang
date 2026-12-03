@@ -1038,9 +1038,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
     let d = 0;
     while t < e fuel MAX_TOK {
         if sf_isp(t, P_LP) {
-            if d >= MAX_TOK {
-                fail_at(1, 0);
-            }
+            d = sf_at(d, MAX_TOK);
             d = d + 1;
         } else if sf_isp(t, P_RP) {
             if d > 0 {
@@ -1079,9 +1077,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
             return es_fail134(line, 7);
         }
         let u = t + 1;
-        if u >= MAX_TOK {
-            fail_at(1, 0);
-        }
+        u = sf_at(u, MAX_TOK);
         if u != e && !sf_isp(u, P_COMMA) {
             return es_fail134(line, 7);
         }
@@ -1200,9 +1196,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
         it = it + 1;
         u = u - 1;
         if sf_isp(u, P_RP) || sf_isp(u, P_RS) {
-            if d >= MAX_TOK {
-                fail_at(1, 0);
-            }
+            d = sf_at(d, MAX_TOK);
             d = d + 1;
         } else if sf_isp(u, P_LS) {
             if d == 0 {
@@ -1241,9 +1235,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
         it = it + 1;
         u = u - 1;
         if sf_isp(u, P_RP) || sf_isp(u, P_RS) {
-            if d >= MAX_TOK {
-                fail_at(1, 0);
-            }
+            d = sf_at(d, MAX_TOK);
             d = d + 1;
         } else if sf_isp(u, P_LP) || sf_isp(u, P_LS) {
             if d == 0 {
@@ -1262,9 +1254,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
     while u < MAX_TOK - 1 && it < MAX_TOK fuel MAX_TOK {
         it = it + 1;
         if sf_isp(u, P_LP) || sf_isp(u, P_LS) {
-            if d >= MAX_TOK {
-                fail_at(1, 0);
-            }
+            d = sf_at(d, MAX_TOK);
             d = d + 1;
         } else if sf_isp(u, P_RP) || sf_isp(u, P_RS) {
             if d == 0 {
@@ -1298,16 +1288,12 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
     let u = lp + 1;
     while u < t fuel MAX_TOK {
         if sf_isp(u, P_LP) || sf_isp(u, P_LS) {
-            if d >= MAX_TOK {
-                fail_at(1, 0);
-            }
+            d = sf_at(d, MAX_TOK);
             d = d + 1;
         } else if (sf_isp(u, P_RP) || sf_isp(u, P_RS)) && d > 0 {
             d = d - 1;
         } else if d == 0 && sf_isp(u, P_COMMA) {
-            if k >= MAX_TOK {
-                fail_at(1, 0);
-            }
+            k = sf_at(k, MAX_TOK);
             k = k + 1;
         }
         u = u + 1;
@@ -1471,9 +1457,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
         while u > 0 && it < MAX_TOK fuel MAX_TOK {
             it = it + 1;
             if sf_isp(u, P_RS) {
-                if d >= MAX_TOK {
-                    fail_at(1, 0);
-                }
+                d = sf_at(d, MAX_TOK);
                 d = d + 1;
             } else if sf_isp(u, P_LS) {
                 if d == 0 {
@@ -1521,9 +1505,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
         it = it + 1;
         if tok_kind[t] == TK_IDENT {
             let c = tok_val[t];
-            if c >= SYM_CAP {
-                fail_at(1, 0);
-            }
+            c = sf_at(c, SYM_CAP);
             let intr = (c >= S_EXIT && c <= S_BUFADDR) || (c >= S_ARENA_RESERVE && c <= S_NW_LAST);
             if intr && !pu_intrinsic_pure(c) && c != S_EXIT && c != S_WRITE && c != S_ADC && c != S_SBB {
                 return 1;
@@ -2478,9 +2460,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
         it = it + 1;
         if tok_kind[t] == TK_IDENT && t > 0 {
             let g = tok_val[t];
-            if g >= SYM_CAP {
-                fail_at(1, 0);
-            }
+            g = sf_at(g, SYM_CAP);
             if g == S_CALL2 && sf_isp(t + 1, P_LP) {
                 es_fail131(tok_line[t], s, SF_NONE, rs);
             } else if gv_def[g] && !sf_isp(t - 1, P_DOT) && tok_val[t - 1] != S_LET {
@@ -3195,9 +3175,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
     let q = 0;
     while q < es_nsl && q < ES_SL fuel ES_SL {
         let s = es_sl[q];
-        if s >= SYM_CAP {
-            fail_at(1, 0);
-        }
+        s = sf_at(s, SYM_CAP);
         let ix = d * ES_SL + q;
         if ix >= ES_IFS {
             fail_at(1, 0);
@@ -3232,9 +3210,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
     let q = 0;
     while q < es_nsl && q < ES_SL fuel ES_SL {
         let s = es_sl[q];
-        if s >= SYM_CAP {
-            fail_at(1, 0);
-        }
+        s = sf_at(s, SYM_CAP);
         let ix = fr * ES_SL + q;
         if ix >= ES_IFS {
             fail_at(1, 0);
@@ -3993,9 +3969,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
     let k = m;
     while k < nl && k < SF_LOG fuel SF_LOG {
         let s = sf_lgs[k];
-        if s >= SYM_CAP {
-            fail_at(1, 0);
-        }
+        s = sf_at(s, SYM_CAP);
         if sf_ver[s] != sf_lgv[k] {
             let q = 0;
             while q < ES_PN fuel ES_PN {
@@ -4155,9 +4129,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
     let d = 0;
     while t < ce fuel MAX_TOK {
         if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
-            if d >= MAX_TOK {
-                fail_at(1, 0);
-            }
+            d = sf_at(d, MAX_TOK);
             d = d + 1;
         } else if sf_isp(t, P_RP) || sf_isp(t, P_RS) {
             if d == 0 {

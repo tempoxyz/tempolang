@@ -35,9 +35,7 @@ var pu_np: u64;
 
 // Whether a call to the name n has no effect.
 @total fn pu_pure(n: u64) -> u64 {
-    if n >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    n = sf_at(n, SYM_CAP);
     if sf_user(n) {
         let f = sf_fi[n];
         if f == 0 || f > SF_FN {
@@ -54,24 +52,18 @@ fn pu_scan(i: u64) -> u64 {
     let t = fl_tok[i];
     let bs = sf_bs[i];
     // A body's braces are tokens, before the EOF token.
-    if bs >= MAX_TOK {
-        fail_at(1, 0);
-    }
+    bs = sf_at(bs, MAX_TOK);
     while t < bs fuel MAX_TOK {
         if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_COLON) {
             let n = tok_val[t];
             // An identifier's value is its symbol.
-            if n >= SYM_CAP {
-                fail_at(1, 0);
-            }
+            n = sf_at(n, SYM_CAP);
             pu_lm[n] = m;
         }
         t = t + 1;
     }
     let e = sf_be[i];
-    if e >= MAX_TOK {
-        fail_at(1, 0);
-    }
+    e = sf_at(e, MAX_TOK);
     // { return K; }: a stub of a hook that another build links with an
     // effect (consensus/hooks_stub.tl), counted as having one.
     if e == bs + 4 && sf_iskw(bs + 1, S_RETURN) {
@@ -82,9 +74,7 @@ fn pu_scan(i: u64) -> u64 {
         }
         if bk == TK_IDENT {
             let v = un_tv(bs + 2);
-            if v >= SYM_CAP {
-                fail_at(1, 0);
-            }
+            v = sf_at(v, SYM_CAP);
             if cn_def[v] {
                 return 1;
             }
@@ -94,9 +84,7 @@ fn pu_scan(i: u64) -> u64 {
     while t < e fuel MAX_TOK {
         if sf_iskw(t, S_LET) && tok_kind[t + 1] == TK_IDENT {
             let n = tok_val[t + 1];
-            if n >= SYM_CAP {
-                fail_at(1, 0);
-            }
+            n = sf_at(n, SYM_CAP);
             pu_lm[n] = m;
         } else if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
             let n = tok_val[t];
@@ -117,9 +105,7 @@ fn pu_scan(i: u64) -> u64 {
             let loc = 0;
             if s + 1 == t && tok_kind[s] == TK_IDENT {
                 let v = tok_val[s];
-                if v >= SYM_CAP {
-                    fail_at(1, 0);
-                }
+                v = sf_at(v, SYM_CAP);
                 loc = pu_lm[v] == m && gv_def[v] == 0;
             }
             if !sf_iskw(s, S_LET) && !loc {

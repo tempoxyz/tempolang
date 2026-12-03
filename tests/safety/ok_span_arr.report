@@ -1,0 +1,7 @@
+fn t_alloc line 12 cost 3 traps 3 unproven 0 raw 0 alloc @total
+fn queue line 16 cost 3 traps 2 unproven 0 raw 0 @total @pre
+fn fill line 21 cost 11 traps 6 unproven 0 raw 0 @total
+fn copy_back line 29 cost 6 traps 3 unproven 0 raw 0 @total @pre
+fn main line 37 cost 43 traps 10 unproven 0 raw 0 @total
+summary fns 5 bounded 5 recursive 0 unbounded 0 bound_attr 0 total_attr 5 traps 24 unproven 0 raw 0 alloc_fns 1 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
+region: 4 raw sites and 4 additions proven, 1 call sites checked, 0 functions with requirements, 1 of 1 span arguments proven

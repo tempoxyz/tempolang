@@ -89,9 +89,7 @@ var sf_dflt: [u8; SF_FN];
         sf_fmode[f] = sf_fmode[f] | SF_M_TRUSTED;
     }
     let t = tp;
-    if t >= MAX_TOK {
-        fail_at(1, 0);
-    }
+    t = sf_at(t, MAX_TOK);
     tp = t + 1;
     sf_pa = 0;
     sf_pb = 0;
@@ -127,9 +125,7 @@ var sf_dflt: [u8; SF_FN];
         fail_at(1, 0);
     }
     let s = fl_sym[i];
-    if s >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    s = sf_at(s, SYM_CAP);
     return (sf_attr[s] & SF_A_TOTAL) != 0;
 }
 
@@ -177,9 +173,7 @@ var mt_w: [u8; 16] = "meter0";
     }
     let t = t1 - 1;
     let k = 0;
-    if t >= MAX_TOK {
-        fail_at(1, 0);
-    }
+    t = sf_at(t, MAX_TOK);
     let n = tok_len[t];
     let b = tok_val[t];
     if n > STR_CAP || b > STR_CAP {
@@ -202,17 +196,13 @@ var mt_w: [u8; 16] = "meter0";
 
 // An identifier token's name.
 @total fn mt_tok_sym(t: u64) -> u64 {
-    if t >= MAX_TOK {
-        fail_at(1, 0);
-    }
+    t = sf_at(t, MAX_TOK);
     return mt_sym_put(un_tv(t));
 }
 
 @total fn mt_sym_put(s: u64) -> u64 {
     let k = 0;
-    if s >= SYM_CAP {
-        fail_at(1, 0);
-    }
+    s = sf_at(s, SYM_CAP);
     let n = sym_len[s];
     let b = sym_start[s];
     if n > POOL_CAP || b > POOL_CAP {
@@ -272,18 +262,14 @@ fn tl0c_meter0() -> u64 {
             while a < MAX_TOK && sf_isp(t, P_AT) fuel MAX_TOK {
                 a = a + 1;
                 // sf_isp fails there first.
-                if t >= MAX_TOK {
-                    fail_at(1, 0);
-                }
+                t = sf_at(t, MAX_TOK);
                 let w = 0;
                 if un_tk(t + 1) == TK_IDENT {
                     w = sf_word_of(un_tv(t + 1));
                 }
                 t = t + 2;
                 if sf_isp(t, P_LP) {
-                    if t >= MAX_TOK {
-                        fail_at(1, 0);
-                    }
+                    t = sf_at(t, MAX_TOK);
                     if w == 10 && un_tk(t + 1) == TK_STR {
                         prs = t + 2;
                     }
@@ -320,13 +306,9 @@ fn tl0c_meter0() -> u64 {
                     pdet = 2;
                 }
             }
-            if a >= MAX_TOK {
-                fail_at(1, 0);
-            }
+            a = sf_at(a, MAX_TOK);
             if sf_isp(t, P_SEMI) {
-                if t >= MAX_TOK {
-                    fail_at(1, 0);
-                }
+                t = sf_at(t, MAX_TOK);
                 if ptr {
                     mode = mode | SF_M_TRUSTED;
                     mrs = prs;
@@ -387,9 +369,7 @@ fn tl0c_meter0() -> u64 {
             mt_tr[mt_n] = 0;
             if ptr {
                 // prs is a token index.
-                if prs >= MAX_TOK {
-                    fail_at(1, 0);
-                }
+                prs = sf_at(prs, MAX_TOK);
                 mt_tr[mt_n] = prs + 1;
             }
             let b = t;
@@ -401,9 +381,7 @@ fn tl0c_meter0() -> u64 {
                 t0_lim(7);
             }
             // sf_match returns a token index.
-            if e >= MAX_TOK {
-                fail_at(1, 0);
-            }
+            e = sf_at(e, MAX_TOK);
             mt_l1[mt_n] = tok_line[e];
             mt_n = mt_n + 1;
             pl = 0;
@@ -414,9 +392,7 @@ fn tl0c_meter0() -> u64 {
         } else {
             if sf_isp(t, P_LB) {
                 // depth counts tokens.
-                if depth >= MAX_TOK {
-                    fail_at(1, 0);
-                }
+                depth = sf_at(depth, MAX_TOK);
                 depth = depth + 1;
             } else if sf_isp(t, P_RB) && depth > 0 {
                 depth = depth - 1;
@@ -454,9 +430,7 @@ fn tl0c_meter0() -> u64 {
         }
         let n = l1 - l0 + 1;
         let y = mt_sym[i];
-        if y >= SYM_CAP {
-            fail_at(1, 0);
-        }
+        y = sf_at(y, SYM_CAP);
         if mt_det[i] == 2 {
             ne = ne + n;
             nef = nef + 1;
