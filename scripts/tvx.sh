@@ -204,7 +204,24 @@ echo "tvx: $tv/$tn functions of the validators validated ($ts strict, $ta with c
 
 # 2. jcc mutants of the disk3 validator's code
 in=$(mkin disk3) || { bad=$((bad + 1)); echo "FAIL mutants: no disk3 input"; in=; }
-mk=0; mn=0; me=0; ms=0
+mk=0; mn=0; me=0; ms=0; ma=0
+# tests/tvx/equivalent.txt: reviewed jcc sites that are equivalent edits
+# tvx cannot tell apart from a miss, one "NAME ORD SHA256 REASON..." a line
+# (ORD the site's rank among NAME's sites, SHA256 that of NAME's definition
+# in the disk3 input, from its "fn NAME(" line to its first "}" line), at
+# most 5. An entry whose hash no longer matches stops applying and fails.
+EQL=tests/tvx/equivalent.txt
+neql=0; [ -f "$EQL" ] && neql=$(grep -cv '^#\|^$' "$EQL")
+if [ "$neql" -gt 5 ]; then bad=$((bad + 1)); echo "FAIL equivalent sites: $neql entries in $EQL (at most 5)"; fi
+eqx_ok() {
+    [ -f "$EQL" ] || return 1
+    o=$(awk -v k="$1" '$1 == k { print $3 }' "$mdir/cands")
+    e=$(awk -v f="$2" -v o="$o" '$1 == f && $2 == o { print $3 }' "$EQL")
+    [ -n "$e" ] || return 1
+    h=$(awk -v f="$2" '$0 ~ "fn " f "\\(" { p = 1 } p { print } p && /^}$/ { exit }' "$in" | sha256sum | cut -c1-64)
+    if [ "$h" != "$e" ]; then bad=$((bad + 1)); echo "FAIL equivalent site $2 $o: its definition changed (sha256 $h, listed $e): review the entry again"; return 1; fi
+    return 0
+}
 if [ -n "$in" ]; then
     mdir=$OUT/mut/$(basename "$in" .tl).$key
     mkdir -p "$mdir"
@@ -214,14 +231,19 @@ if [ -n "$in" ]; then
     # their jump not to their own fall-through: every Kth of them
     r3=$OUT/res/$(basename "$in" .tl).$key.txt
     sed -n 's/^tvx: \([A-Za-z0-9_]*\) ok (.*/\1/p' "$r3" 2> /dev/null > "$mdir/okfns"
-    awk 'NR == FNR { ok[$1] = 1; next } $1 == "tvx:" && $2 == "jcc" && $3 ~ /^[0-9]+$/ && NF == 4 && ($4 in ok) { print $3 }' "$mdir/okfns" "$mdir/map" > "$mdir/cands"
+    # each candidate as "K NAME ORD", ORD its rank among NAME's sites
+    awk 'NR == FNR { ok[$1] = 1; next } $1 == "tvx:" && $2 == "jcc" && $3 ~ /^[0-9]+$/ { n[$4]++ } $1 == "tvx:" && $2 == "jcc" && $3 ~ /^[0-9]+$/ && NF == 4 && ($4 in ok) { print $3, $4, n[$4] }' "$mdir/okfns" "$mdir/map" > "$mdir/cands"
     nc=$(wc -l < "$mdir/cands" | tr -d ' ')
     neq=$(grep -c '^tvx: jcc [0-9]* .* eq$' "$mdir/map")
     if [ -z "$j" ] || [ "$j" = 0 ] || [ "$nc" = 0 ]; then
         bad=$((bad + 1)); echo "FAIL mutants: TVX_MUT=0 -v printed no 'tvx: jcc sites J' or no site in a validated function (J=${j:-none}, $nc candidates)"
     else
-        step=$((nc / MUTANTS)); [ $step -ge 1 ] || step=1
-        ks=$(awk -v s="$step" -v n="$MUTANTS" '(NR - 1) % s == s - 1 && c < n { print; c++ }' "$mdir/cands")
+        # the MUTANTS candidates of least hash of (NAME, ORD, TVX_MUT_SALT):
+        # a site's draw depends on its function and rank there, not on how
+        # many sites come before it, so an unrelated commit does not move
+        # the sample (TVX_MUT_SALT rotates it)
+        ks=$(awk -v salt="${TVX_MUT_SALT:-0}" 'BEGIN { for (i = 32; i < 127; i++) o[sprintf("%c", i)] = i }
+            { s = salt ":" $2 ":" $3; h = 5381; for (i = 1; i <= length(s); i++) h = ((h + o[substr(s, i, 1)]) * 40503) % 4294967291; for (i = 0; i < 4; i++) h = ((h + 77) * 40503) % 4294967291; printf "%010d %s\n", h, $1 }' "$mdir/cands" | sort | head -n "$MUTANTS" | cut -d' ' -f2 | sort -n)
         # k > J must exit 2, naming no site
         TVX_MUT=$((j + 1)) "$tvx" - < "$in" > "$mdir/over" 2>&1
         oc=$?
@@ -242,12 +264,15 @@ if [ -n "$in" ]; then
             mn=$((mn + 1))
             if [ "$code" = 1 ] && grep -q "^tvx: $fn FAIL" "$m"; then
                 mk=$((mk + 1))
+            elif eqx_ok "$k" "$fn"; then
+                ma=$((ma + 1)); mn=$((mn - 1))
+                echo "tvx mutant $k: an equivalent site tests/tvx/equivalent.txt lists ($fn)"
             else
                 bad=$((bad + 1)); echo "FAIL mutant $k survives (exit $code): ${ml#tvx: }"
                 grep "^tvx: $fn " "$m" | head -n 2 | sed 's/^/  /'
             fi
         done
-        echo "tvx mutants refuted $mk/$mn (every $step-th of the $nc jcc sites in functions tvx validates, of $j; $neq sites jump to their fall-through; $me equivalent, $ms skipped)"
+        echo "tvx mutants refuted $mk/$mn (the $MUTANTS of least hash among the $nc jcc sites in functions tvx validates, of $j, salt ${TVX_MUT_SALT:-0}; $neq sites tagged equivalent; $me equivalent, $ma listed equivalent, $ms skipped)"
     fi
 fi
 

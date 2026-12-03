@@ -300,6 +300,310 @@ fn tvx_fn_at(p: u64) -> u64 {
     return 0;
 }
 
+// ---- equivalent jcc sites (tvx_jmap's " eq") ----
+// The byte of asm_code at p (0 past ASM_CAP).
+fn tvx_b(p: u64) -> u64 {
+    if p >= ASM_CAP {
+        return 0;
+    }
+    return asm_code[p];
+}
+
+// The signed rel32 at p added to e (wadd(p, 4) for a jump's own end).
+fn tvx_rel(p: u64, e: u64) -> u64 {
+    let r = tvx_b(p) | (tvx_b(wadd(p, 1)) << 8) | (tvx_b(wadd(p, 2)) << 16) | (tvx_b(wadd(p, 3)) << 24);
+    if r >= 2147483648 {
+        return wsub(e, 4294967296 - r);
+    }
+    return wadd(e, r);
+}
+
+// Whether rax and the flags are both dead at t: walking forward, each is
+// written before anything reads it, through push imm, push of a register
+// other than rax, mov rax/eax from an immediate or an absolute address,
+// cmp rax, imm32 and add r10, 1, and a call (which writes the flags in the
+// callee's prologue only once they are dead here, and reads rax only when
+// the callee takes 1 to 3 register arguments). Any other instruction ends
+// the walk with 0.
+fn tvx_dead_af(t: u64) -> u64 {
+    let ra = 0;
+    let fl = 0;
+    let p = t;
+    let g = 0;
+    while g < 32 fuel 32 {
+        g = g + 1;
+        if ra && fl {
+            return 1;
+        }
+        let b = tvx_b(p);
+        if b == 0x68 {
+            p = wadd(p, 5);
+        } else if b == 0x6a {
+            p = wadd(p, 2);
+        } else if b >= 0x51 && b <= 0x57 {
+            p = wadd(p, 1);
+        } else if b == 0x41 && tvx_b(wadd(p, 1)) >= 0x50 && tvx_b(wadd(p, 1)) <= 0x57 {
+            p = wadd(p, 2);
+        } else if b == 0xb8 {
+            ra = 1;
+            p = wadd(p, 5);
+        } else if b == 0x48 && tvx_b(wadd(p, 1)) == 0x8b && tvx_b(wadd(p, 2)) == 0x04 && tvx_b(wadd(p, 3)) == 0x25 {
+            ra = 1;
+            p = wadd(p, 8);
+        } else if b == 0x48 && tvx_b(wadd(p, 1)) == 0x3d {
+            if ra == 0 {
+                return 0;
+            }
+            fl = 1;
+            p = wadd(p, 6);
+        } else if b == 0x49 && tvx_b(wadd(p, 1)) == 0x83 && tvx_b(wadd(p, 2)) == 0xc2 {
+            fl = 1;
+            p = wadd(p, 4);
+        } else if (b == 0x48 || b == 0x49 || b == 0x4c || b == 0x4d) && (tvx_b(wadd(p, 1)) == 0x89 || tvx_b(wadd(p, 1)) == 0x8b) && tvx_b(wadd(p, 2)) >= 0xc0 {
+            // mov r64, r64: its source and destination (REX.R extends reg,
+            // REX.B rm; 0x89 moves reg to rm, 0x8b rm to reg)
+            let m = tvx_b(wadd(p, 2));
+            let rg = ((m >> 3) & 7) + 8 * ((b >> 2) & 1);
+            let rm = (m & 7) + 8 * (b & 1);
+            let src = rg;
+            let dst = rm;
+            if tvx_b(wadd(p, 1)) == 0x8b {
+                src = rm;
+                dst = rg;
+            }
+            if src == 0 && ra == 0 {
+                return 0;
+            }
+            if dst == 0 {
+                ra = 1;
+            }
+            p = wadd(p, 3);
+        } else if b == 0xe8 {
+            let c = tvx_rel(wadd(p, 1), wadd(p, 5));
+            let h = tvx_fn_at(c);
+            if h == 0 || h > MAX_FN || ic_fp0[h - 1] != c {
+                return 0;
+            }
+            let y = fl_sym[h - 1];
+            if y >= SYM_CAP || (ra == 0 && fn_np[y] >= 1 && fn_np[y] <= 3) {
+                return 0;
+            }
+            if fl == 0 && tvx_entry_fl(c) == 0 {
+                return 0;
+            }
+            ra = 1;
+            fl = 1;
+            p = wadd(p, 5);
+        } else {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+// Whether flipping the jcc whose rel32 is at a is an equivalent edit
+// because both edges reach its target T: the fall-through is exactly
+// mov eax, 0; test rax, rax; je T, and rax and the flags (the two the
+// edges leave different) are dead at T (tvx_dead_af).
+fn tvx_eqfall(a: u64) -> u64 {
+    let t = tvx_rel(a, wadd(a, 4));
+    let f = wadd(a, 4);
+    if tvx_b(f) != 0xb8 || tvx_b(wadd(f, 1)) != 0 || tvx_b(wadd(f, 2)) != 0 || tvx_b(wadd(f, 3)) != 0 || tvx_b(wadd(f, 4)) != 0 {
+        return 0;
+    }
+    if tvx_b(wadd(f, 5)) != 0x48 || tvx_b(wadd(f, 6)) != 0x85 || tvx_b(wadd(f, 7)) != 0xc0 || tvx_b(wadd(f, 8)) != 0x0f || tvx_b(wadd(f, 9)) != 0x84 {
+        return 0;
+    }
+    if tvx_rel(wadd(f, 10), wadd(f, 14)) != t {
+        return 0;
+    }
+    return tvx_dead_af(t);
+}
+
+
+// Where code from p goes without writing anything but rax and the flags:
+// following jmp rel32, mov rax/eax from an immediate or an absolute
+// address, cmp r64 with an imm32, test rax, rax, and a jcc whose two edges
+// reach the same place through jmps alone; the first other instruction's
+// position. With w < 2 it records the positions it passes, in order, in
+// tvx_jw[w * 64 ..] (tvx_jn[w] of them).
+var tvx_jw: [u64; 128];
+var tvx_jn: [u64; 2];
+// Where a chain of jmp rel32 from p ends.
+fn tvx_jmps(p: u64) -> u64 {
+    let g = 0;
+    while g < 8 && tvx_b(p) == 0xe9 fuel 8 {
+        p = tvx_rel(wadd(p, 1), wadd(p, 5));
+        g = g + 1;
+    }
+    return p;
+}
+
+fn tvx_join(p: u64, w: u64) -> u64 {
+    let g = 0;
+    while g < 48 fuel 48 {
+        g = g + 1;
+        if w < 2 {
+            let n = tvx_jn[w];
+            let q = wadd(wmul(w, 64), n);
+            if n < 64 && q < 128 {
+                tvx_jw[q] = p;
+                tvx_jn[w] = n + 1;
+            }
+        }
+        let b = tvx_b(p);
+        let b1 = tvx_b(wadd(p, 1));
+        if b == 0xe9 {
+            p = tvx_rel(wadd(p, 1), wadd(p, 5));
+        } else if b == 0xb8 {
+            p = wadd(p, 5);
+        } else if b == 0x48 && b1 == 0x8b && tvx_b(wadd(p, 2)) == 0x04 && tvx_b(wadd(p, 3)) == 0x25 {
+            p = wadd(p, 8);
+        } else if b == 0x48 && b1 == 0x3d {
+            p = wadd(p, 6);
+        } else if (b == 0x48 || b == 0x49) && b1 == 0x81 && tvx_b(wadd(p, 2)) >= 0xf8 {
+            p = wadd(p, 7);
+        } else if b == 0x48 && b1 == 0x85 && tvx_b(wadd(p, 2)) == 0xc0 {
+            p = wadd(p, 3);
+        } else if b == 0x0f && (b1 & 0xf0) == 0x80 {
+            // a jcc both of whose edges reach the same place through
+            // nothing but jmps: no state differs, walk on from there
+            let tg = tvx_jmps(tvx_rel(wadd(p, 2), wadd(p, 6)));
+            if tvx_jmps(wadd(p, 6)) != tg {
+                return p;
+            }
+            p = tg;
+        } else {
+            return p;
+        }
+    }
+    return p;
+}
+
+// Whether flipping the jcc whose rel32 is at a is an equivalent edit:
+// tvx_eqfall's shape, or both edges reach the same place (tvx_join) and
+// rax and the flags are dead at the first position both walks pass
+// (tvx_dead_af).
+fn tvx_eqsite(a: u64) -> u64 {
+    if tvx_eqfall(a) {
+        return 1;
+    }
+    tvx_jn[0] = 0;
+    tvx_jn[1] = 0;
+    let x = tvx_join(tvx_rel(a, wadd(a, 4)), 0);
+    let y = tvx_join(wadd(a, 4), 1);
+    if x != y {
+        return 0;
+    }
+    let i = 0;
+    while i < tvx_jn[0] && i < 64 fuel 64 {
+        let m = tvx_jw[i];
+        let j = 0;
+        while j < tvx_jn[1] && j < 64 fuel 64 {
+            if tvx_jw[64 + j] == m {
+                return tvx_dead_af(m);
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Whether the function at c writes the flags before reading them: its
+// prologue (push rbp; mov rbp, rsp) then sub rsp, imm or the leaf depth
+// guard cmp r10, imm32.
+fn tvx_entry_fl(c: u64) -> u64 {
+    let p = c;
+    if tvx_b(p) == 0x55 {
+        p = wadd(p, 1);
+    }
+    if tvx_b(p) == 0x48 && tvx_b(wadd(p, 1)) == 0x89 && tvx_b(wadd(p, 2)) == 0xe5 {
+        p = wadd(p, 3);
+    }
+    let b1 = tvx_b(wadd(p, 1));
+    let b2 = tvx_b(wadd(p, 2));
+    return (tvx_b(p) == 0x48 && (b1 == 0x81 || b1 == 0x83) && b2 == 0xec) || (tvx_b(p) == 0x49 && b1 == 0x81 && b2 == 0xfa);
+}
+
+// tvx --eqtest: tvx_eqsite on planted byte strings (asm_code from 0, no
+// program), segment k of tvx_eqt at 64 k: 0 the tvx_eqfall shape with rax
+// and the flags dead at T (1); 1 T reads rax first (0); 2 the je goes
+// elsewhere (0); 3 T reads the flags first (0); 4 jcc L; jmp L; L writes
+// rax then the flags (1); 5 the same with L reading rax first (0); 6 the
+// edges meet only after a load, a cmp and a jcc whose edges meet (1).
+// Prints "tvx: eqtest ok" or "tvx: eqtest FAIL k + 1".
+var tvx_eqt: [u8; 640] = "0f850e000000b80000000048 85c00f8400000000 488b042500000010483d01000000|0f850e000000b80000000048 85c00f8400000000 483d0100000025000000104800|0f850e000000b80000000048 85c00f8400050000 488b042500000010483d01000000|0f850e000000b80000000048 85c00f8400000000 0f8400000000|0f8505000000e900000000488b042500000010483d01000000|0f8505000000e900000000483d01000000488b042500000010|0f8405000000e919000000488b042500000010483d000000000f8505000000e900000000488b042500000010483d01000000|";
+fn tvx_eqput(at: u64, k: u64) -> u64 {
+    if at >= ASM_CAP - 128 {
+        return 0;
+    }
+    let seg = 0;
+    let s = 0;
+    let i = 0;
+    let p = at;
+    while i < 640 && p < ASM_CAP - 2 fuel 640 {
+        let c = tvx_eqt[i];
+        if c == 0 {
+            break;
+        }
+        if c == '|' {
+            seg = seg + 1;
+        } else if c != ' ' && seg == k {
+            let v = wsub(c, 48) & 15;
+            if c >= 'a' {
+                v = wsub(c, 87) & 15;
+            }
+            if s == 0 {
+                asm_code[p] = (v << 4) & 255;
+                s = 1;
+            } else {
+                asm_code[p] = asm_code[p] | v;
+                s = 0;
+                p = p + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn tvx_eqtest() -> u64 {
+    let k = 0;
+    let bad = 0;
+    while k < 7 fuel 7 {
+        let at = 128 * k;
+        tvx_eqput(at, k);
+        let want = k == 0 || k == 4 || k == 6;
+        if tvx_eqsite(at + 2) != want {
+            bad = k + 1;
+        }
+        k = k + 1;
+    }
+    tvx_pfx();
+    put('e');
+    put('q');
+    put('t');
+    put('e');
+    put('s');
+    put('t');
+    put(' ');
+    if bad == 0 {
+        put('o');
+        put('k');
+    } else {
+        put('F');
+        put('A');
+        put('I');
+        put('L');
+        put(' ');
+        put_num(bad);
+    }
+    put(10);
+    flush();
+    return bad;
+}
+
 // Flip the k-th jcc (fixup order) in asm_code.
 fn tvx_mutate(k: u64) -> u64 {
     let c = 0;
@@ -350,8 +654,9 @@ fn tvx_mutate(k: u64) -> u64 {
 var tvx_njcc: u64;
 
 // TVX_MUT=0 with -v: one line a jcc site, in tvx_mutate's order,
-// "tvx: jcc K NAME" for the function holding it, " eq" after it when its
-// rel32 is 0 (flipping it is an equivalent edit). The functions' code ranges
+// "tvx: jcc K NAME" for the function holding it, " eq" after it when
+// flipping it is an equivalent edit: its rel32 is 0, or both edges reach
+// its target (tvx_eqfall). The functions' code ranges
 // come in fixup order, so one cursor walks them; a site out of that order is
 // looked up from the start.
 fn tvx_jmap() -> u64 {
@@ -381,7 +686,14 @@ fn tvx_jmap() -> u64 {
             } else {
                 put('?');
             }
-            if at < ASM_CAP - 4 && (asm_code[at] | asm_code[at + 1] | asm_code[at + 2] | asm_code[at + 3]) == 0 {
+            let eq = 0;
+            if at < ASM_CAP - 4 {
+                eq = (asm_code[at] | asm_code[at + 1] | asm_code[at + 2] | asm_code[at + 3]) == 0;
+                if eq == 0 {
+                    eq = tvx_eqsite(at);
+                }
+            }
+            if eq {
                 put(' ');
                 put('e');
                 put('q');
@@ -494,6 +806,12 @@ fn main() -> u64 {
         rt_fatal(2);
     }
     tvx_arg[n] = 0;
+    if n == 8 && tvx_arg[0] == '-' && tvx_arg[1] == '-' && tvx_arg[2] == 'e' && tvx_arg[3] == 'q' && tvx_arg[4] == 't' && tvx_arg[5] == 'e' && tvx_arg[6] == 's' && tvx_arg[7] == 't' {
+        if tvx_eqtest() != 0 {
+            exit(1);
+        }
+        return 0;
+    }
     if argc() > 2 {
         tvx_verbose = 1;
     }

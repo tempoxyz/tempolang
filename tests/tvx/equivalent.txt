@@ -1,0 +1,7 @@
+# Reviewed equivalent jcc sites (scripts/tvx.sh step 2): a mutant of one of
+# these that tvx validates counts as equivalent, not as a survivor. One
+# "NAME ORD SHA256 REASON..." a line: NAME the function, ORD the site's rank
+# among NAME's jcc sites (tvx: jcc lines of TVX_MUT=0 -v), SHA256 the sha256
+# of NAME's definition in the disk3 input (its "fn NAME(" line to its first
+# "}" line), REASON why flipping it changes nothing. At most 5 entries, each
+# added with a reviewer's note; a changed definition voids its entry.

@@ -46,5 +46,9 @@ for f in "$@"; do
     done < "$T/$b.want"
     if [ -z "$why" ]; then pass=$((pass + 1)); echo "PASS tvx/$b"; else fail=$((fail + 1)); echo "FAIL tvx/$b: $why"; fi
 done
+# the equivalent-jcc classifier (drivers/tvx.tl tvx_eqfall) on planted
+# byte strings: the shape with rax and the flags dead at its target, and
+# the same shape with rax or the flags read there or another target
+if "$TVX" --eqtest > "$T/eqtest.out" 2>&1 && grep -q '^tvx: eqtest ok$' "$T/eqtest.out"; then pass=$((pass + 1)); echo "PASS tvx/eqtest"; else fail=$((fail + 1)); echo "FAIL tvx/eqtest: $(tail -n 1 "$T/eqtest.out")"; fi
 echo "tvx expected results: $pass/$((pass + fail)) programs"
 [ $fail = 0 ]
