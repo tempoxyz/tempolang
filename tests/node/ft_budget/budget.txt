@@ -6,5 +6,5 @@
 # change, with the figure and where it was measured.
 #
 # input budget  figure  measured
-expiring 40340 39549 main + 16 hot accessors without their own region-end entry check, hosted Hand, AMD EPYC, Dec 3 2026 (main 5301c3cbe: 39761)
-txg 42884 42043 main + 16 hot accessors without their own region-end entry check, hosted Hand, AMD EPYC, Dec 3 2026 (main 5301c3cbe: 42341)
+expiring 39878 39096 hillclimb/tl0c-perf2-r5 codegen, hosted Hand, AMD EPYC 9554, Dec 3 2026 (seed caf215f82: 39549; main 8b493f1e4: 39761)
+txg 42379 41548 hillclimb/tl0c-perf2-r5 codegen, hosted Hand, AMD EPYC 9554, Dec 3 2026 (seed caf215f82: 42043; main 8b493f1e4: 42341)

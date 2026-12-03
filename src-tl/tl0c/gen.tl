@@ -3039,17 +3039,21 @@ const T0_AM_LIM = 0x7fff0000;
     return u;
 }
 
-// load64 or load8 (n) of the matched address into rax.
+// load64 or load8 (n) of the matched address into rax. Note only the
+// load itself: retargeting it leaves the address and its checks alone.
 @rec(T0_DEPTH256) fn t0_am_load(dep: u64, n: u64) -> u64 {
     if dep == 0 {
         t0_fail(48);
     }
     t0_am_ea(dep - 1, 0, 1);
+    let at = asm_len;
     if n == S_LOAD64 {
         t0_ea_emit(1, 0x8b, 0, 0, t0_am_rb, t0_am_ri, t0_am_rs, t0_am_c);
+        t0_lt_note(at, 1, t0_am_rb, t0_am_ri, t0_am_rs, t0_am_c);
     } else {
         // movzx eax, byte [...]
         t0_ea_emit(0, 0x0f, 0xb6, 0, t0_am_rb, t0_am_ri, t0_am_rs, t0_am_c);
+        t0_lt_note(at, 4, t0_am_rb, t0_am_ri, t0_am_rs, t0_am_c);
         t0_ub_set(255);
     }
     return 0;
@@ -3133,8 +3137,9 @@ const T0_AM_LIM = 0x7fff0000;
 // store64 or store8 (n) of the value at a1 (through ")") to the matched
 // address. A lone number, const or local value goes in rcx (the value left
 // in rax by mov rax, rcx, which a statement drops); any other is computed
-// first, into rax, and the address's locals are read after it.
-@rec(T0_DEPTH256) fn t0_am_store(dep: u64, n: u64, a1: u64) -> u64 {
+// first, into rax, and the address's locals are read after it. If the
+// statement drops the value (vd), a fitting immediate needs no register.
+@rec(T0_DEPTH256) fn t0_am_store(dep: u64, n: u64, cs: u64, a1: u64, vd: u64) -> u64 {
     if dep == 0 {
         t0_fail(48);
     }
@@ -3146,6 +3151,7 @@ const T0_AM_LIM = 0x7fff0000;
     let u = T0_NOB;
     let vr = 0;
     let rb = 1;
+    let imm = 0;
     if t0_simple_at(a1, P_RP) {
         if sa_k == 1 {
             u = sa_v;
@@ -3158,7 +3164,9 @@ const T0_AM_LIM = 0x7fff0000;
         if sa_k == 2 {
             g = rc_use(sa_v);
         }
-        if g != 0 && (n == S_STORE64 || g == 4 || g > 8) {
+        if vd && sa_k == 1 && ((n == S_STORE64 && u < 0x80000000) || (n == S_STORE8 && u <= 255)) {
+            imm = 1;
+        } else if g != 0 && (n == S_STORE64 || g == 4 || g > 8) {
             vr = g - 1;
             // pass 1 (no registers yet) read it twice, here and in
             // t0_load_simple: the same accesses for the live ranges
@@ -3178,8 +3186,9 @@ const T0_AM_LIM = 0x7fff0000;
         u = t0_ub_get();
         want_p(P_RP);
     }
-    if n == S_STORE8 && u > 255 {
-        // cmp the value, 255; ja trap
+    if n == S_STORE8 && u > 255 && t0_pv_call(cs) == 0 {
+        // The fallback store also uses this call's proof. Otherwise
+        // cmp the value, 255; ja trap.
         asm_rex(1, 0, vr);
         asm_b2(0x81, 0xf8 | (vr & 7));
         asm_u32(255);
@@ -3191,7 +3200,14 @@ const T0_AM_LIM = 0x7fff0000;
     t0_am_x = 0;
     t0_am_c = ac;
     t0_am_ea(dep - 1, rb, 2);
-    if n == S_STORE64 {
+    if imm && n == S_STORE64 {
+        t0_ea_emit(1, 0xc7, 0, 0, t0_am_rb, t0_am_ri, t0_am_rs, t0_am_c);
+        asm_u32(u);
+    } else if imm {
+        if u > 255 { fail_at(1, 0); }
+        t0_ea_emit(0, 0xc6, 0, 0, t0_am_rb, t0_am_ri, t0_am_rs, t0_am_c);
+        asm_byte(u);
+    } else if n == S_STORE64 {
         t0_ea_emit(1, 0x89, 0, vr, t0_am_rb, t0_am_ri, t0_am_rs, t0_am_c);
     } else {
         t0_ea_emit(0, 0x88, 0, vr, t0_am_rb, t0_am_ri, t0_am_rs, t0_am_c);
@@ -5804,6 +5820,52 @@ var r3_u: u64;
     return 0;
 }
 
+// A right operand wmul(load64(x + c), K) can keep the left operand
+// in rax: use the existing checked load into rcx, then imul in rcx.
+// wmul is wrapping, so the low word is the full result.
+var t0_wrhs_k: u64;
+var t0_wrhs_end: u64;
+@total fn t0_rhs_wmul(lv: u64) -> u64 {
+    let t = tp;
+    if t >= MAX_TOK - 12 || t0_on(T0_O_ISEL) == 0 || tok_kind[t] != TK_IDENT || tok_val[t] != S_WMUL || gen_local(S_WMUL) != 0 || fn_def[S_WMUL] != 0 {
+        return 0;
+    }
+    if tok_kind[t + 1] != TK_P || tok_val[t + 1] != P_LP {
+        return 0;
+    }
+    tp = t + 2;
+    let ok = t0_rhs3(0);
+    tp = t;
+    let e = r3_end;
+    if ok == 0 || r3_kind != 2 || e >= MAX_TOK - 3 || tok_kind[e] != TK_P || tok_val[e] != P_COMMA {
+        return 0;
+    }
+    if t0_simple_at(e + 1, P_RP) == 0 || sa_k != 1 || t0_postfix_at(e + 3) || t0_level_at(e + 3) > lv {
+        return 0;
+    }
+    t0_wrhs_k = sa_v;
+    t0_wrhs_end = e + 3;
+    return 1;
+}
+
+@total fn t0_gen_rhs_wmul() -> u64 {
+    let k = t0_wrhs_k;
+    let e = t0_wrhs_end;
+    t0_gen_rhs3(0);
+    if k < 0x80000000 {
+        // imul rcx, rcx, imm32
+        asm_b3(0x48, 0x69, 0xc9);
+        asm_u32(k);
+    } else {
+        // movabs rdx, k; imul rcx, rdx
+        asm_mov_imm(RDX, k);
+        asm_b3(0x48, 0x0f, 0xaf);
+        asm_byte(0xca);
+    }
+    tp = e;
+    return 0;
+}
+
 // Whether the argument at token t is a t0_rhs3 form followed by ")".
 @total fn t0_rhs3_arg(t: u64) -> u64 {
     let save = tp;
@@ -6126,6 +6188,12 @@ var r3_u: u64;
                 }
                 tp = ct + 5;
                 t0_ub_fin(op, lu, 1, 0);
+            } else if sk == 0 && t0_rhs_wmul(lv) {
+                t0_gen_rhs_wmul();
+                t0_nc = t0_pvop(op) && t0_pv(ot);
+                gen_op(op);
+                t0_nc = 0;
+                t0_ub_fin(op, lu, T0_NOB, 0);
             } else if sk == 0 && (t0_rhs3(lv) || t0_rhs4(lv)) {
                 t0_nc = (op == P_PLUS || op == P_MINUS || op == P_STAR) && t0_pv(ot);
                 if t0_gen_rhs3(op) == 0 {
@@ -7698,6 +7766,7 @@ const T0_RA_MAX = 3;
     let s0 = 0;
     let s1 = 0;
     let s2 = 0;
+    let direct = 0; // argument np - 2 is already in rcx
     let na = 0;
     let src = 0;
     while src < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
@@ -7726,7 +7795,17 @@ const T0_RA_MAX = 3;
         } else {
             gen_arg(gen_expr(dep - 1, 1));
             if na + 1 < np {
-                asm_push_rax();
+                // The last source argument is a simple, live value:
+                // nothing still to evaluate can clobber rcx.
+                let e1 = tp;
+                if t0_on(T0_O_ISEL) && na + 2 == np && e1 < MAX_TOK - 2 && (md_ghost_arg(n, src + 1) == 0) && t0_simple_at(e1 + 1, P_RP) {
+                    direct = 1;
+                    if t0_lt_end != asm_len || t0_lt_to(RCX) == 0 {
+                        t0_mov_rr(RCX, RAX);
+                    }
+                } else {
+                    asm_push_rax();
+                }
             }
         }
         if gh == 0 {
@@ -7747,13 +7826,13 @@ const T0_RA_MAX = 3;
     // Pop the pushed arguments, the latest first (argument np - 2 into
     // rcx, np - 3 into rdx), then load the simple ones.
     if np == 3 {
-        if s1 == 0 {
+        if s1 == 0 && direct == 0 {
             asm_byte(0x59);
         }
         if s0 == 0 {
             asm_byte(0x5a);
         }
-    } else if np == 2 && s0 == 0 {
+    } else if np == 2 && s0 == 0 && direct == 0 {
         asm_byte(0x59);
     }
     if s0 != 0 {
@@ -8465,7 +8544,7 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
         if e >= MAX_TOK - 1 {
             fail_at(1, 0);
         }
-        return t0_am_store(dep - 1, n, e + 1);
+        return t0_am_store(dep - 1, n, cs0, e + 1, vd);
     }
     let na = 0;
     let buf = 0;
