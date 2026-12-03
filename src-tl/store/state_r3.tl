@@ -329,9 +329,7 @@ var sr3_prepd: Sr3Prepd;
     r3_onl = sr3_getenv(bufaddr(sr3_k_onl), 15, 1);
     // TL_XE_FYIELD=n (off by default): the close word (store/r3.tl
     // r3_fy_busy), so the first n xe front workers sleep while a close runs
-    if sr3_getenv(bufaddr(sr3_k_fy), 13, 0) != 0 {
-        r3_fyp = 1;
-    }
+    r3_fyp = sr3_getenv(bufaddr(sr3_k_fy), 13, 0);
     // the provider's copy (xe/xe_r3p_mem.tl xpm_cx_build), so the pool is
     // freed while forked workers run: its region mapped once, here
     sr3_drop = sr3_getenv(bufaddr(sr3_k_drop), 16, 0) & 1;
