@@ -16,7 +16,12 @@ tlnet_lock() {
   if command -v lslocks > /dev/null; then
     f=$(readlink -f "$L")
     held=$(lslocks -n -r -o PID,PATH 2> /dev/null | awk -v f="$f" '$2 == f { print $1 }')
-    p=$$
+    # Start the walk from what /proc reports, not $$ (under a shell whose $$
+    # is not a kernel pid the walk would miss the holder): awk's parent is
+    # this shell or the subshell running the substitution, and its parent's
+    # parent is this shell or one of its ancestors, alive while awk runs.
+    p=$(awk 'function pp(f,  s) { getline s < f; close(f); sub(/.*\) [A-Za-z] /, "", s); split(s, a, " "); return a[1] }
+      BEGIN { print pp("/proc/" pp("/proc/self/stat") "/stat") }' 2> /dev/null || :)
     while [ -n "$held" ] && [ -n "$p" ] && [ "$p" -gt 1 ]; do
       for h in $held; do [ "$h" = "$p" ] && return 0; done
       p=$(sed 's/.*) [A-Za-z] \([0-9]*\) .*/\1/' "/proc/$p/stat" 2> /dev/null || :)
