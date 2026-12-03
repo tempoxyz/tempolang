@@ -2736,8 +2736,11 @@ const D3E_NMCP = 4096;             // xe_gw_d3.tl XG_CPMAX
 var d3e_nmcp: [u64; 4096];         // checkpoint id's table journal length
 var d3e_n_nmops: u64;              // slots committed through the channel
 
+// d3_xe_nm_env runs only once phase 2 is on: d3_xe_p2_start after its
+// refusals (the node), or the seam's driver under TL_DZ_P2=1, which drives
+// phase 2's calls without d3_xe_p2_start.
 @total fn d3_xe_nm_on() -> u64 {
-    if d3e_p2 == D3P2.On && d3e_nm == D3P2Nm.On {
+    if d3e_nm == D3P2Nm.On {
         return 1;
     }
     return 0;
