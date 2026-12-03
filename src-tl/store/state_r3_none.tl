@@ -110,3 +110,8 @@ fn sr3_pf_run() -> u64 {
 @span(out32, 32) fn sr3_pf_sroot(out32: u64) -> u64 {
     return 0;
 }
+
+// TL_XE_FYIELD's sleep (store/state_r3.tl): no r3, no close to sleep through.
+fn sr3_fy_wait(max_ns: u64) -> u64 {
+    return 0;
+}
