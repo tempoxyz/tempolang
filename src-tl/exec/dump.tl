@@ -112,9 +112,26 @@ fn dp_init() -> u64 {
 }
 
 // The "0x.." node n's bytes as an m-byte span.
-@trusted("json.tl's j_hex_bytes(n) returns an arena buffer of j_hex_len(n) bytes (its trusted contract, length checked on cached returns); halts unless j_hex_len(n) == m and m > 0") @span(return, m) fn dp_hexb(n: u64, m: u64) -> u64 {
-    if m == 0 || j_hex_len(n) != m { rt_fatal(99); return 0; }
-    return j_hex_bytes(n);
+@span(return, m) fn dp_hexb(n: u64, m: u64) -> u64 {
+    let d = j_hex_digits(n);
+    if m == 0 || d > JS_CAP || (d + 1) / 2 != m { rt_fatal(99); return 0; }
+    let buf = rt_alloc(m);
+    let s = j_sptr(n, 2, d);
+    let i = 0;
+    let o = 0;
+    if d % 2 == 1 && d > 0 {
+        span_st8(buf, m, 0, js_hexval(span_ld8(s, d, 0)) & 15);
+        i = 1;
+        o = 1;
+    }
+    while i < d fuel J_STEPS {
+        let i1 = i + 1;
+        if i1 >= d || o >= m { break; }
+        span_st8(buf, m, o, (js_hexval(span_ld8(s, d, i)) & 15) * 16 + (js_hexval(span_ld8(s, d, i1)) & 15));
+        i = i + 2;
+        o = o + 1;
+    }
+    return buf;
 }
 
 // ---- output helpers ----
@@ -180,14 +197,13 @@ fn dp_put_addr(w: u64) -> u64 {
 // Receipt logs use logs.tl's journal-synchronized survivors, not ev_logs
 // (the number of LOG opcodes attempted, including reverted ones). tx_run
 // syncs before sx_tx_end clears the journal; do not sync again after it.
-// These span bridges follow blocktest.tl's receipt reader: the existing
-// lg_* pointer accessors do not expose their record spans to the checker.
-@trusted("logs.tl's lg_data: lg_head reserved the complete record and lg_dlen(k) data bytes after its topics; live k and matching positive length checked") @span(return, n) fn dp_lgdata(k: u64, n: u64) -> u64 {
-    if k >= lg_count() || k > LG_MAX { rt_fatal(99); return 0; }
-    if n == 0 || n != lg_dlen(k) { rt_fatal(99); return 0; }
-    let d = lg_data(k);
-    if d >= 140737488355328 { rt_fatal(99); return 0; }
-    return d;
+// Log k's n-byte data slice inside lg_h().
+@span(return, n) fn dp_lgdata(k: u64, n: u64) -> u64 {
+    if k >= lg_count() || k > LG_MAX || n == 0 || n != lg_dlen(k) { rt_fatal(99); return 0; }
+    let o = lg_ro(k);
+    let nt = lg_ntop(k);
+    if nt > 4 || o >= LG_RTOP { rt_fatal(99); return 0; }
+    return mem_sl(lg_h(), LG_HEAP, o + 44 + 32 * nt, n);
 }
 
 // Protocol hex has no 0x prefix (unlike input byte strings).
@@ -550,7 +566,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
 
 // ---- protocol executor ----
 
-fn dp_word_id(p: u64, n: u64) -> u64 {
+@span(ib, inl) fn dp_word_id(ib: u64, inl: u64, p: u64, n: u64) -> u64 {
     let i = 0;
     let s = 0;
     let k = 0;
@@ -568,7 +584,7 @@ fn dp_word_id(p: u64, n: u64) -> u64 {
                 while j < wl fuel 512 {
                     let q = s + j;
                     if q >= 512 { dp_bad(99); return 0; }
-                    if dp_pool[q] != dp_at(p, j) {
+                    if dp_pool[q] != dp_at(ib, inl, p, j) {
                         ok = 0;
                         break;
                     }
@@ -587,7 +603,7 @@ fn dp_word_id(p: u64, n: u64) -> u64 {
 }
 
 // Splits [ls, le) at spaces into dp_ts / dp_tl (at most DP_MAXTOK tokens).
-fn dp_split(ls: u64, le: u64) -> u64 {
+@span(ib, inl) fn dp_split(ib: u64, inl: u64, ls: u64, le: u64) -> u64 {
     dp_nt = 0;
     if le < ls { dp_bad(99); return 0; }
     let len = le - ls;
@@ -598,12 +614,12 @@ fn dp_split(ls: u64, le: u64) -> u64 {
         if o >= len || dp_nt >= DP_MAXTOK {
             break;
         }
-        if dp_at(ls, o) == ' ' {
+        if dp_at(ib, inl, ls, o) == ' ' {
             o = o + 1;
         } else {
             let s = o;
             while o < len fuel J_STEPS {
-                if dp_at(ls, o) == ' ' {
+                if dp_at(ib, inl, ls, o) == ' ' {
                     break;
                 }
                 o = o + 1;
@@ -620,11 +636,11 @@ fn dp_split(ls: u64, le: u64) -> u64 {
     return dp_nt;
 }
 
-fn dp_id(t: u64) -> u64 {
+@span(ib, inl) fn dp_id(ib: u64, inl: u64, t: u64) -> u64 {
     if t >= dp_nt {
         return 0;
     }
-    return dp_word_id(dp_ts[t], dp_tl[t]);
+    return dp_word_id(ib, inl, dp_ts[t], dp_tl[t]);
 }
 
 @total fn dp_hexv(c: u64) -> u64 {
@@ -641,7 +657,7 @@ fn dp_id(t: u64) -> u64 {
 }
 
 // Token t as a WORD (0x hex; "-" or absent: 0) into a fresh word.
-@span(return, 32) fn dp_word(t: u64) -> u64 {
+@span(ib, inl, return, 32) fn dp_word(ib: u64, inl: u64, t: u64) -> u64 {
     let w = w_new();
     if t >= dp_nt {
         return w;
@@ -650,11 +666,11 @@ fn dp_id(t: u64) -> u64 {
     let n = dp_tl[t];
     if n > J_STEPS { dp_bad(99); return w; }
     let i = 0;
-    if n >= 2 && dp_at(p, 0) == '0' && dp_at(p, 1) == 'x' {
+    if n >= 2 && dp_at(ib, inl, p, 0) == '0' && dp_at(ib, inl, p, 1) == 'x' {
         i = 2;
     }
     while i < n fuel J_STEPS {
-        let c = dp_at(p, i);
+        let c = dp_at(ib, inl, p, i);
         if c == '-' {
             break;
         }
@@ -672,14 +688,14 @@ fn dp_id(t: u64) -> u64 {
 }
 
 // Token t as bytes: returns the buffer, length in dp_blen.
-fn dp_bytes(t: u64) -> u64 {
-    let m = dp_tok_blen(t);
+@span(ib, inl) fn dp_bytes(ib: u64, inl: u64, t: u64) -> u64 {
+    let m = dp_tok_blen(ib, inl, t);
     dp_blen = m;
-    return dp_bytes_m(t, m, m + 8);
+    return dp_bytes_m(ib, inl, t, m, m + 8);
 }
 
 // The byte count of token t ("0x" hex or bare hex; 0 for "-" or no token).
-fn dp_tok_blen(t: u64) -> u64 {
+@span(ib, inl) fn dp_tok_blen(ib: u64, inl: u64, t: u64) -> u64 {
     if t >= dp_nt {
         return 0;
     }
@@ -687,10 +703,10 @@ fn dp_tok_blen(t: u64) -> u64 {
     let n = dp_tl[t];
     if n > J_STEPS { dp_bad(99); return 0; }
     let i = 0;
-    if n >= 2 && dp_at(p, 0) == '0' && dp_at(p, 1) == 'x' {
+    if n >= 2 && dp_at(ib, inl, p, 0) == '0' && dp_at(ib, inl, p, 1) == 'x' {
         i = 2;
     }
-    if n == 1 && dp_at(p, 0) == '-' {
+    if n == 1 && dp_at(ib, inl, p, 0) == '-' {
         return 0;
     }
     if i > n { dp_bad(99); return 0; }
@@ -698,9 +714,9 @@ fn dp_tok_blen(t: u64) -> u64 {
 }
 
 // Token t's m bytes (m = dp_tok_blen(t)) decoded into a fresh nb = m + 8 byte buffer.
-@span(return, nb) fn dp_bytes_m(t: u64, m: u64, nb: u64) -> u64 {
+@span(ib, inl, return, nb) fn dp_bytes_m(ib: u64, inl: u64, t: u64, m: u64, nb: u64) -> u64 {
     // rt_fatal does not return; no early return, so every return is the nb-byte span
-    if m > J_STEPS || nb != m + 8 || dp_tok_blen(t) != m {
+    if m > J_STEPS || nb != m + 8 || dp_tok_blen(ib, inl, t) != m {
         rt_fatal(99);
     }
     let p = 0;
@@ -708,18 +724,18 @@ fn dp_tok_blen(t: u64) -> u64 {
     if m > 0 && t < dp_nt {
         p = dp_ts[t];
         let n = dp_tl[t];
-        if n >= 2 && dp_at(p, 0) == '0' && dp_at(p, 1) == 'x' {
+        if n >= 2 && dp_at(ib, inl, p, 0) == '0' && dp_at(ib, inl, p, 1) == 'x' {
             i = 2;
         }
     }
-    return dp_hexfill(rt_alloc(nb), nb, p, i, m);
+    return dp_hexfill(ib, inl, rt_alloc(nb), nb, p, i, m);
 }
 
 // b[k] = the byte of hex digits i + 2k, i + 2k + 1 of the token at p, for k < m.
-@span(b, nb, return, nb) fn dp_hexfill(b: u64, nb: u64, p: u64, i: u64, m: u64) -> u64 {
+@span(ib, inl, b, nb, return, nb) fn dp_hexfill(ib: u64, inl: u64, b: u64, nb: u64, p: u64, i: u64, m: u64) -> u64 {
     let k = 0;
     while k < m && k < nb fuel J_STEPS {
-        span_st8(b, nb, k, wadd(wmul(dp_hexv(dp_at(p, i + 2 * k)), 16), dp_hexv(dp_at(p, i + 2 * k + 1))) & 255);
+        span_st8(b, nb, k, wadd(wmul(dp_hexv(dp_at(ib, inl, p, i + 2 * k)), 16), dp_hexv(dp_at(ib, inl, p, i + 2 * k + 1))) & 255);
         k = k + 1;
     }
     return mem_sl(b, nb, 0, nb);
@@ -754,8 +770,8 @@ fn dp_tok_blen(t: u64) -> u64 {
     return 0;
 }
 
-fn dp_set_fork() -> u64 {
-    let id = dp_id(1);
+@span(ib, inl) fn dp_set_fork(ib: u64, inl: u64) -> u64 {
+    let id = dp_id(ib, inl, 1);
     dp_tempo = Fork.None;
     if id == DP_CANCUN + 1 {
         dp_fork = FORK_CANCUN;
@@ -765,15 +781,15 @@ fn dp_set_fork() -> u64 {
         dp_fork = FORK_OSAKA;
     } else {
         dp_fork = FORK_OSAKA;
-        dp_tempo = dp_tempo_id(dp_ts[1], dp_tl[1]);
+        dp_tempo = dp_tempo_id(ib, inl, dp_ts[1], dp_tl[1]);
     }
     tx_set_tempo(dp_tempo);
     return 0;
 }
 
 // Fork (gas.tl) for a fork name: T0, T1, T1A..T1C, T2..T15; Genesis runs as T0.
-fn dp_tempo_id(p: u64, n: u64) -> Fork {
-    if n == 0 || dp_at(p, 0) != 'T' {
+@span(ib, inl) fn dp_tempo_id(ib: u64, inl: u64, p: u64, n: u64) -> Fork {
+    if n == 0 || dp_at(ib, inl, p, 0) != 'T' {
         return Fork.T0;
     }
     let v = 0;
@@ -783,7 +799,7 @@ fn dp_tempo_id(p: u64, n: u64) -> Fork {
         if i >= n {
             break;
         }
-        let c = dp_at(p, i);
+        let c = dp_at(ib, inl, p, i);
         if c < '0' || c > '9' {
             break;
         }
@@ -797,7 +813,7 @@ fn dp_tempo_id(p: u64, n: u64) -> Fork {
     }
     if v == 1 {
         if i < n {
-            let c = dp_at(p, i);
+            let c = dp_at(ib, inl, p, i);
             if c < 'A' { dp_bad(99); return Fork.T0; }
             return Fork(Fork.T1 + (c - 'A') + 1);
         }
@@ -813,51 +829,51 @@ fn dp_txset(f: u64, w: u64) -> u64 {
     return tx_set(f, w);
 }
 
-fn dp_tx_field() -> u64 {
-    let id = dp_id(1);
+@span(ib, inl) fn dp_tx_field(ib: u64, inl: u64) -> u64 {
+    let id = dp_id(ib, inl, 1);
     if id == 0 { dp_bad(99); return 0; }
     let f = id - 1;
     if f == DP_AUTH {
-        tx_add_auth(dp_word(2), dp_word(3), dp_word(4), dp_word(5), dp_word(6), dp_word(7));
+        tx_add_auth(dp_word(ib, inl, 2), dp_word(ib, inl, 3), dp_word(ib, inl, 4), dp_word(ib, inl, 5), dp_word(ib, inl, 6), dp_word(ib, inl, 7));
         return 0;
     }
     if f == DP_TO {
         let c = w_new();
-        if dp_tl[2] == 1 && dp_at(dp_ts[2], 0) == '-' {
+        if dp_tl[2] == 1 && dp_at(ib, inl, dp_ts[2], 0) == '-' {
             w_set64(c, 1);
         } else {
-            dp_txset(TX_TO, dp_word(2));
+            dp_txset(TX_TO, dp_word(ib, inl, 2));
         }
         dp_txset(TX_IS_CREATE, c);
     } else if f == DP_DATA {
-        let b = dp_bytes(2);
+        let b = dp_bytes(ib, inl, 2);
         tx_set_data(b, 0, dp_blen);
     } else if f == DP_ACCESS {
-        dp_lastj = tx_add_access(dp_word(2));
+        dp_lastj = tx_add_access(dp_word(ib, inl, 2));
     } else if f == DP_KEY {
-        tx_add_access_key(dp_lastj, dp_word(2));
+        tx_add_access_key(dp_lastj, dp_word(ib, inl, 2));
     } else if f == DP_BLOB {
-        tx_add_blob_hash(dp_word(2));
+        tx_add_blob_hash(dp_word(ib, inl, 2));
     } else if f == DP_TYPE {
-        dp_txset(TX_TYPE, dp_word(2));
+        dp_txset(TX_TYPE, dp_word(ib, inl, 2));
     } else if f == DP_FROM {
-        dp_txset(TX_SENDER, dp_word(2));
+        dp_txset(TX_SENDER, dp_word(ib, inl, 2));
     } else if f == DP_VALUE {
-        dp_txset(TX_VALUE, dp_word(2));
+        dp_txset(TX_VALUE, dp_word(ib, inl, 2));
     } else if f == DP_GAS {
-        dp_txset(TX_GASLIMIT, dp_word(2));
+        dp_txset(TX_GASLIMIT, dp_word(ib, inl, 2));
     } else if f == DP_GASPRICE {
-        dp_txset(TX_GASPRICE, dp_word(2));
+        dp_txset(TX_GASPRICE, dp_word(ib, inl, 2));
     } else if f == DP_MAXFEE {
-        dp_txset(TX_MAX_FEE, dp_word(2));
+        dp_txset(TX_MAX_FEE, dp_word(ib, inl, 2));
     } else if f == DP_MAXPRIO {
-        dp_txset(TX_MAX_PRIORITY, dp_word(2));
+        dp_txset(TX_MAX_PRIORITY, dp_word(ib, inl, 2));
     } else if f == DP_NONCE {
-        dp_txset(TX_NONCE, dp_word(2));
+        dp_txset(TX_NONCE, dp_word(ib, inl, 2));
     } else if f == DP_MAXBLOBFEE {
-        dp_txset(TX_MAX_BLOB_FEE, dp_word(2));
+        dp_txset(TX_MAX_BLOB_FEE, dp_word(ib, inl, 2));
     } else if f == DP_CHAINID {
-        dp_txset(TX_CHAIN, dp_word(2));
+        dp_txset(TX_CHAIN, dp_word(ib, inl, 2));
         let one = w_new();
         w_set64(one, 1);
         dp_txset(TX_HAS_CHAIN, one);
@@ -870,19 +886,19 @@ fn dp_tx_field() -> u64 {
 // 1 when word j of arr sorts before word j - 1: mode 0 compares the
 // accounts' addresses (arr holds account indexes), mode 1 the slots' keys
 // (arr is dp_dump_slots' table, read through dp_slot_kv).
-@span(arr, nb) @pre(j >= 1) fn dp_lt(mode: u64, arr: u64, nb: u64, j: u64) -> u64 {
+@span(arr, nb, kv, kvb) @pre(j >= 1) fn dp_lt(mode: u64, arr: u64, nb: u64, kv: u64, kvb: u64, j: u64) -> u64 {
     if mode == 0 {
         let a = dp_ld64(arr, nb, j);
         let b = dp_ld64(arr, nb, j - 1);
         if a >= SX_MAXA || b >= SX_MAXA { dp_bad(99); return 0; }
         return w_lt(acct_addr(a), acct_addr(b));
     }
-    return w_lt(dp_slot_kv(arr, nb, j), dp_slot_kv(arr, nb, j - 1));
+    return w_lt(dp_slot_kv(kv, kvb, arr, nb, j), dp_slot_kv(kv, kvb, arr, nb, j - 1));
 }
 
 // Sorts the first n words of the nb-byte buffer arr (insertion sort by
 // adjacent swaps, stable).
-@span(arr, nb) fn dp_sort(arr: u64, nb: u64, n: u64, mode: u64) -> u64 {
+@span(arr, nb, kv, kvb) fn dp_sort(arr: u64, nb: u64, n: u64, mode: u64, kv: u64, kvb: u64) -> u64 {
     if n > DP_SORT { dp_bad(99); return 0; }
     let i = 1;
     while i < n fuel DP_SORT {
@@ -892,7 +908,7 @@ fn dp_tx_field() -> u64 {
             if j == 0 {
                 break;
             }
-            if !dp_lt(mode, arr, nb, j) {
+            if !dp_lt(mode, arr, nb, kv, kvb, j) {
                 break;
             }
             let t = dp_ld64(arr, nb, j - 1);
@@ -932,7 +948,7 @@ fn dp_tx_field() -> u64 {
         i = i + 1;
     }
     if n > c { dp_bad(99); return 0; }
-    dp_sort(idx, nb, n, 0);
+    dp_sort(idx, nb, n, 0, idx, nb);
     let k = 0;
     while k < n fuel ST_ACCTS {
         let a = dp_ld64(idx, nb, k);
@@ -956,18 +972,19 @@ fn dp_tx_field() -> u64 {
         if m > J_STEPS { dp_bad(99); return 0; }
         if m > 0 {
             let snb = 8 * m + 8;
-            dp_dump_slots(a, rt_alloc(snb), snb, m);
+            let kvb = 64 * m;
+            dp_dump_slots(a, rt_alloc(snb), snb, rt_alloc(kvb), kvb, m);
         }
         k = k + 1;
     }
     return 0;
 }
 
-// Entry r of dp_dump_slots' table sl: a 64-byte key and value.
-@trusted("dp_dump_slots' table sl holds only its rt_alloc(64) results (its dp_st64 stores), which dp_sort permutes; halts on 0 or an address past user space") @span(sl, snb, return, 64) fn dp_slot_kv(sl: u64, snb: u64, r: u64) -> u64 {
-    let kw = dp_ld64(sl, snb, r);
-    if kw >= 140737488355328 || kw == 0 { rt_fatal(99); return 0; }
-    return kw;
+// Entry r of dp_dump_slots' table sl: index into the contiguous kv buffer.
+@span(kv, kvb, sl, snb, return, 64) fn dp_slot_kv(kv: u64, kvb: u64, sl: u64, snb: u64, r: u64) -> u64 {
+    let idx = dp_ld64(sl, snb, r);
+    if idx >= J_STEPS { rt_fatal(99); return 0; }
+    return mem_sl(kv, kvb, 64 * idx, 64);
 }
 
 // Key and value of a slot line.
@@ -979,34 +996,33 @@ fn dp_tx_field() -> u64 {
 }
 
 // Account a's m nonzero slot lines, sorted by key, through the snb = 8 * m + 8 byte table sl.
-@span(sl, snb) fn dp_dump_slots(a: u64, sl: u64, snb: u64, m: u64) -> u64 {
-    if a >= SX_MAXA || m > J_STEPS || snb != 8 * m + 8 { dp_bad(99); return 0; }
+@span(sl, snb, kv, kvb) fn dp_dump_slots(a: u64, sl: u64, snb: u64, kv: u64, kvb: u64, m: u64) -> u64 {
+    if a >= SX_MAXA || m > J_STEPS || snb != 8 * m + 8 || kvb != 64 * m { dp_bad(99); return 0; }
     let q = 0;
     while q < m fuel J_STEPS {
-        let kw = rt_alloc(64);
-        if kw >= 140737488355328 { dp_bad(99); return 0; }
+        let kw = mem_sl(kv, kvb, 64 * q, 64);
         if sto_slot(a, q, kw, kw + 32) == 0 {
             break;
         }
-        dp_st64(sl, snb, q, kw);
+        dp_st64(sl, snb, q, q);
         q = q + 1;
     }
     if q > m { dp_bad(99); return 0; }
-    dp_sort(sl, snb, q, 1);
+    dp_sort(sl, snb, q, 1, kv, kvb);
     let r = 0;
     while r < q fuel J_STEPS {
         dp_puts(DP_SLOT);
         put(' ');
         dp_put_addr(acct_addr(a));
         put(' ');
-        dp_put_kv(dp_slot_kv(sl, snb, r));
+        dp_put_kv(dp_slot_kv(kv, kvb, sl, snb, r));
         put('\n');
         r = r + 1;
     }
     return 0;
 }
 
-fn dp_run() -> u64 {
+@span(ib, inl) fn dp_run(ib: u64, inl: u64) -> u64 {
     let i = 0;
     while i < ENV_N fuel 64 {
         env_set(i, dp_env + 32 * i);
@@ -1031,7 +1047,7 @@ fn dp_run() -> u64 {
     if ll > J_STEPS { dp_bad(99); return 0; }
     i = 0;
     while i < ll fuel J_STEPS {
-        put(dp_at(dp_ls, i));
+        put(dp_at(ib, inl, dp_ls, i));
         i = i + 1;
     }
     put('\n');
@@ -1067,8 +1083,6 @@ fn dp_run() -> u64 {
 // Runs every protocol line in [p, p + n); returns the number of cases run.
 @unspecced("test driver: loads a dumped prestate nonce through acct_set_nonce") @grant(rawstate) @span(p, n) fn dp_exec(p: u64, n: u64) -> u64 {
     if p >= 140737488355328 || n >= 140737488355328 { dp_bad(99); return 0; }
-    dp_ib = p;
-    dp_in = n;
     let cases = 0;
     let ls = p;
     let e = p + n;
@@ -1084,44 +1098,44 @@ fn dp_run() -> u64 {
             if le >= e {
                 break;
             }
-            if dp_at(le, 0) == '\n' {
+            if dp_at(p, n, le, 0) == '\n' {
                 break;
             }
             le = wadd(le, 1);
             it = it + 1;
         }
         if it >= J_STEPS { dp_bad(99); return 0; }
-        dp_split(ls, le);
-        let id = dp_id(0);
+        dp_split(p, n, ls, le);
+        let id = dp_id(p, n, 0);
         if id == DP_CASE + 1 {
             dp_case_start(ls, le);
         } else if id == DP_FORK + 1 {
-            dp_set_fork();
+            dp_set_fork(p, n);
         } else if id == DP_ACCT + 1 {
-            let i = acct_get(dp_word(1));
+            let i = acct_get(dp_word(p, n, 1));
             if i >= SX_MAXA { dp_bad(99); return 0; }
-            acct_set_nonce(i, w_low64(dp_word(2)));
-            w_copy(acct_balance(i), dp_word(3));
-            let m = dp_tok_blen(4);
+            acct_set_nonce(i, w_low64(dp_word(p, n, 2)));
+            w_copy(acct_balance(i), dp_word(p, n, 3));
+            let m = dp_tok_blen(p, n, 4);
             dp_blen = m;
             let nb = m + 8;
             if m > 0 {
-                acct_set_code(i, mem_sl(dp_bytes_m(4, m, nb), nb, 0, m), m);
+                acct_set_code(i, mem_sl(dp_bytes_m(p, n, 4, m, nb), nb, 0, m), m);
             } else {
-                dp_bytes_m(4, 0, 8);
+                dp_bytes_m(p, n, 4, 0, 8);
             }
         } else if id == DP_SLOT + 1 {
-            sto_set(acct_get(dp_word(1)), dp_word(2), dp_word(3));
+            sto_set(acct_get(dp_word(p, n, 1)), dp_word(p, n, 2), dp_word(p, n, 3));
         } else if id == DP_ENV + 1 {
-            let k = dp_id(1);
+            let k = dp_id(p, n, 1);
             let ei = wsub(k, DP_ENV0 + 1);     // k in DP_ENV0 + 1 .. DP_ENV0 + 8
             if ei < 8 {
-                w_copy(dp_env + 32 * ei, dp_word(2));
+                w_copy(dp_env + 32 * ei, dp_word(p, n, 2));
             }
         } else if id == DP_TX + 1 {
-            dp_tx_field();
+            dp_tx_field(p, n);
         } else if id == DP_RUN + 1 {
-            dp_run();
+            dp_run(p, n);
             cases = wadd(cases, 1);
         }
         ls = wadd(le, 1);
@@ -1130,26 +1144,13 @@ fn dp_run() -> u64 {
     return 0;
 }
 
-// The protocol input dp_exec walks, [dp_ib, dp_ib + dp_in); token and label
-// addresses point into it.
-var dp_ib: u64;
-var dp_in: u64;
-
-// The input as an n-byte span: dp_ib and dp_in are set only by dp_exec(p, n), from its @span(p, n).
-@trusted("dp_ib and dp_in are assigned only in dp_exec, from its p and n, and dp_exec's @span(p, n) makes callers prove p maps n bytes; halts on 0 or unless n == dp_in") @span(return, n) fn dp_ibn(n: u64) -> u64 {
-    if dp_ib == 0 || n != dp_in || n == 0 { rt_fatal(99); return 0; }
-    return dp_ib;
-}
-
-// Byte j of the input from address q, halting outside the input.
-fn dp_at(q: u64, j: u64) -> u64 {
-    let b = dp_ib;
-    let n = dp_in;
-    if q < b { dp_bad(99); return 0; }
-    let o0 = q - b;
+// Byte j of the input [ib, ib + inl) from address q, recording dp_bad outside it.
+@span(ib, inl) fn dp_at(ib: u64, inl: u64, q: u64, j: u64) -> u64 {
+    if q < ib { dp_bad(99); return 0; }
+    let o0 = q - ib;
     let o = wadd(o0, j);
-    if o < o0 || o >= n { dp_bad(99); return 0; }
-    return span_ld8(dp_ibn(n), n, o);
+    if o < o0 || o >= inl { dp_bad(99); return 0; }
+    return span_ld8(ib, inl, o);
 }
 
 // Word i of the nb-byte buffer at a (bytes 8i .. 8i + 7), halting outside it.
