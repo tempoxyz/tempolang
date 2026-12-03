@@ -38,3 +38,10 @@ unitless r3x_root "bn: store/r3.tl's close number as its seam passes it, a plain
 @total @span(out32, 32) fn r3x_root(bn: u64, out32: u64) -> u64 {
     return 1;
 }
+
+// An XRANGE (r3_xrange): only disk3's seam publishes one, so here it is a
+// wiring error, r3's R3Err.Ext rather than a root without its writes.
+@total fn r3x_range(off: u64, n: u64) -> u64 {
+    return r3_xfail(10);
+}
+unitless r3x_range.off "a ring index of the seam's write ring as r3 carries it (an XRANGE record's word), not an offset r3 adds to";

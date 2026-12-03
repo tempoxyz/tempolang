@@ -738,6 +738,12 @@ fn d3e_r3_one(p: R3Prod, i: u64, end: u64, old: u64) -> u64 {
 // L: ring entries [off, off + n) streamed into r3 at their values, as they
 // become final (a slice, or L's own entries) while the block runs.
 fn d3_r3_range(off: Off, n: Len) -> u64 {
+    d3e_r3_begin(off, n);
+    return d3e_r3_stream(off, n);
+}
+
+// d3_r3_range's checks, and the block's start marked at its first range.
+fn d3e_r3_begin(off: Off, n: Len) -> u64 {
     d3e_owner_x(18);
     if n > xs_wcap {
         return d3e_bad(18);
@@ -753,7 +759,145 @@ fn d3_r3_range(off: Off, n: Len) -> u64 {
         d3e_r3lo = off;
         d3e_r3x = 1;
     }
-    return d3e_r3_stream(off, n);
+    return 0;
+}
+
+// TL_XE_P2W's d3_r3_range (the early stream's batches): ring entries
+// [off, off + n) handed to r3's workers as one XRANGE (store/r3.tl
+// r3_xrange), each worker reading the writes of its partition where they
+// lie (r3x_range) instead of L making a record a write. L still walks the
+// range for what stays its own: the groups' shape (d3e_bad 16), the
+// destroys noted for the commit (d3e_dl_note) and the external owner's
+// writes (r3_xr_pslot, r3_xr_pdel). Same writes, same order in each
+// worker, so the same roots.
+fn d3e_r3_wrange(off: Off, n: Len) -> u64 {
+    d3e_r3_begin(off, n);
+    let p = r3_prod(D3E_P_RANGE);
+    let end = wadd(off, n);
+    let i = off;
+    let g = 0;
+    while i < end && g < D3E_WMAX fuel D3E_WMAX {
+        let t = d3e_xr_note(i, end);
+        if t == 0 {
+            // a bad group: the per-write stream halts at it (d3e_r3_one's
+            // d3e_bad 16) before anything reaches r3's workers
+            return d3e_r3_stream(off, n);
+        }
+        i = wadd(i, t);
+        g = g + 1;
+    }
+    r3_xrange(p, off, n);
+    d3e_n_r3 = wadd(d3e_n_r3, n);
+    if end > d3e_r3hw {
+        d3e_r3hw = end;
+    }
+    return 0;
+}
+
+// L's part of the entry or account group at ring index i (inside
+// [i, end)) under TL_XE_P2W, as d3e_r3_one does it at old 0: the entries it
+// took, or 0 at a bad group.
+fn d3e_xr_note(i: u64, end: u64) -> u64 {
+    let kid = xw_kid(i);
+    let k = xw_kind(i);
+    if k == XsKind.Slot {
+        r3_xr_pslot(xk_hown(kid), xk_hslot(kid), xw_val(i));
+        return 1;
+    }
+    if k == XsKind.Del {
+        r3_xr_pdel(xk_hown(kid));
+        d3e_dl_note(i);
+        return 1;
+    }
+    if d3e_group(i, end) == 0 {
+        return 0;
+    }
+    let t = wadd(3, d3e_gacc(i, end));
+    if v3t_zero(xw_val(wadd(i, 2))) == 1 {
+        r3_xr_pdel(xk_hown(kid));
+        d3e_dl_note(i);
+    }
+    return t;
+}
+
+// r3's worker, at an XRANGE (store/r3.tl r3_xrange): ring entries
+// [off, off + n) read where they lie, the provider told of their paths
+// first (r3_xr_hint), then each write of this worker's partition applied
+// (r3_xr_slot, r3_xr_acct, r3_xr_del) as d3e_r3_one's records at old 0
+// would be. The ring and key table are xs_open's shared mappings (made
+// before r3 forked); L keeps the range at least until the block's CLOSE,
+// which follows this record in every worker's ring, and its entries and
+// hashed keys are final (sealed) before L publishes it.
+fn r3x_range(off: u64, n: u64) -> u64 {
+    if n > xs_wcap {
+        return r3_xfail(10);
+    }
+    let end = wadd(off, n);
+    let i = off;
+    let g = 0;
+    while i < end && g < D3E_WMAX fuel D3E_WMAX {
+        i = wadd(i, d3e_xr_hint(i, end));
+        g = g + 1;
+    }
+    r3_xr_hflush();
+    i = off;
+    g = 0;
+    while i < end && g < D3E_WMAX fuel D3E_WMAX {
+        i = wadd(i, d3e_xr_one(i, end));
+        g = g + 1;
+    }
+    return 0;
+}
+unitless r3x_range.off "a ring index of the seam's write ring as r3 carries it (an XRANGE record's word), not an offset r3 adds to";
+
+// The worker's hint of the entry or group at ring index i: the entries it
+// took.
+fn d3e_xr_hint(i: u64, end: u64) -> u64 {
+    let kid = xw_kid(i);
+    let k = xw_kind(i);
+    if k == XsKind.Slot {
+        r3_xr_hint(1, xk_hown(kid), xk_hslot(kid));
+        return 1;
+    }
+    if k == XsKind.Del || d3e_group(i, end) == 0 {
+        return 1;
+    }
+    r3_xr_hint(0, xk_hown(kid), xk_hown(kid));
+    return wadd(3, d3e_gacc(i, end));
+}
+
+// The worker's apply of the entry or group at ring index i (L checked the
+// groups' shape before publishing: a bad one here is r3_xfail's): the
+// entries it took.
+fn d3e_xr_one(i: u64, end: u64) -> u64 {
+    let kid = xw_kid(i);
+    let k = xw_kind(i);
+    if k == XsKind.Slot {
+        r3_xr_slot(xk_hown(kid), xk_hslot(kid), xw_val(i));
+        return 1;
+    }
+    if k == XsKind.Del {
+        r3_xr_del(xk_hown(kid));
+        return 1;
+    }
+    if d3e_group(i, end) == 0 {
+        r3_xfail(11);
+        return 1;
+    }
+    let t = 3;
+    let c = bufaddr(d3e_c32);
+    std_bytes_cp32(c, bufaddr(d3e_z));
+    if d3e_gacc(i, end) == 1 {
+        std_bytes_cp32(c, xw_val(wadd(i, 3)));
+        t = 4;
+    }
+    let ch = xw_val(wadd(i, 2));
+    if v3t_zero(ch) == 1 {
+        r3_xr_del(xk_hown(kid));
+        return t;
+    }
+    r3_xr_acct(xk_hown(kid), d3e_nonce(xw_val(wadd(i, 1))), xw_val(i), ch, c);
+    return t;
 }
 
 // Ring entries [off, off + n) into r3 at their values; the streamed mark
@@ -2582,8 +2726,10 @@ fn d3_xe_p2_start() -> u64 {
         d3e_p2s = D3E_P2SB;
     }
     d3e_p2h = 0;
+    d3e_p2w = 0;
     if d3e_p2s != 0 {
         d3e_p2h = d3s_env(bufaddr(d3e_k_p2h), 10, d3_env_read(), 0);
+        d3e_p2w = d3s_env(bufaddr(d3e_k_p2w), 10, d3_env_read(), 0) & 1;
     }
     d3e_p2 = D3P2.On;
     return 1;
@@ -2611,6 +2757,12 @@ var d3e_p2s: u64;                  // entries per early batch (0: off)
 var d3e_k_p2h: [u8; 16] = "TL_XE_P2H=";
 var d3e_p2h: u64;                  // early batches between passes (0: off)
 var d3e_p2hn: u64;                 // early batches since the last pass
+// TL_XE_P2W=1 (with TL_XE_P2S; off by default until its box A/B wins):
+// each early batch goes to r3's workers as one XRANGE (d3e_r3_wrange)
+// rather than a record a write; under r3's regions (TL_D3_R3_SPLIT, whose
+// routing is L's) the batches stream as before.
+var d3e_k_p2w: [u8; 16] = "TL_XE_P2W=";
+var d3e_p2w: u64;                  // 1: early batches as XRANGEs
 
 // xn_wr_p2, after each put: a full batch streamed. 1 when one was.
 fn d3_xe_p2_stream(o: XsOwn) -> u64 {
@@ -2628,7 +2780,11 @@ fn d3_xe_p2_stream(o: XsOwn) -> u64 {
     let t0 = r3s_now();
     xk_hseal(o);
     d3e_p2t[9] = wadd(d3e_p2t[9], wsub(r3s_now(), t0));
-    d3_r3_range(from, n);
+    if d3e_p2w == 1 && d3s_spl == 0 {
+        d3e_r3_wrange(from, n);
+    } else {
+        d3_r3_range(from, n);
+    }
     if d3e_p2h != 0 {
         d3e_p2hn = wadd(d3e_p2hn, 1);
         if d3e_p2hn >= d3e_p2h {
