@@ -517,10 +517,10 @@ fn st_expected(state: u64, a: u64) -> u64 {
             st_fail_at(a, SM_NONCE);
             return st_got_want_num(acct_nonce(i), wn);
         }
-        let wb = st_word(j_get(acct, K_BALANCE));
-        if !w_eq(acct_balance(i), wb) {
+        let wbal = st_word(j_get(acct, K_BALANCE));
+        if !w_eq(acct_balance(i), wbal) {
             st_fail_at(a, SM_BALANCE);
-            return st_got_want_word(acct_balance(i), wb);
+            return st_got_want_word(acct_balance(i), wbal);
         }
         let code = j_get(acct, K_CODE);
         let cl = j_hex_len(code);

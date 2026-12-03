@@ -258,7 +258,7 @@ fn dz_fv_end() -> u64 {
     return d3_fill_ahead(bufaddr(dz_kb), 4, o, 128);
 }
 
-@span(pd, 32, pr, 32, w, wb, d32, 32, out32, 32) fn dz_block(x: u64, num: u64, ph: u64, pd: u64, pr: u64, w: u64, wb: u64, n: u64, d32: u64, out32: u64) -> u64 {
+@span(pd, 32, pr, 32, w, wlen, d32, 32, out32, 32) fn dz_block(x: u64, num: u64, ph: u64, pd: u64, pr: u64, w: u64, wlen: u64, n: u64, d32: u64, out32: u64) -> u64 {
     if x >= DX_MB {
         return pf_halt(DX_E);
     }
@@ -266,13 +266,13 @@ fn dz_fv_end() -> u64 {
         // phase 2's node calls: the parent named, the block opened, written,
         // rooted, then sealed (registered)
         d3_xe_p2_parent(pd);
-        dz_range2(num, w, wb, n, out32);
+        dz_range2(num, w, wlen, n, out32);
         dz_off[x] = dz_roff;
         dz_n[x] = dz_rn;
         dz_num[x] = num;
         return d3_xe_p2_seal(d32);
     }
-    dz_range(num, w, wb, n, out32);
+    dz_range(num, w, wlen, n, out32);
     dz_off[x] = dz_roff;
     dz_n[x] = dz_rn;
     dz_num[x] = num;
@@ -281,16 +281,16 @@ fn dz_fv_end() -> u64 {
 
 // A rejected block: its range streamed, closed and rooted as dz_block's,
 // then undone (xc_undo) without d3_block_ws.
-@span(pd, 32, pr, 32, w, wb, out32, 32) fn dz_reject(num: u64, ph: u64, pd: u64, pr: u64, w: u64, wb: u64, n: u64, out32: u64) -> u64 {
+@span(pd, 32, pr, 32, w, wlen, out32, 32) fn dz_reject(num: u64, ph: u64, pd: u64, pr: u64, w: u64, wlen: u64, n: u64, out32: u64) -> u64 {
     if dz_p2() == 1 {
         d3_xe_p2_parent(pd);
-        dz_range2(num, w, wb, n, out32);
+        dz_range2(num, w, wlen, n, out32);
         if d3_xe_p2_reject() != 1 {
             dx_bad(85, num);
         }
         return 0;
     }
-    dz_range(num, w, wb, n, out32);
+    dz_range(num, w, wlen, n, out32);
     if xc_undo(xs_own(7), dz_roff, dz_rn) != IfRes.Ok {
         dx_bad(85, num);
     }
@@ -300,9 +300,9 @@ fn dz_fv_end() -> u64 {
 var dz_roff: u64;                  // dz_range's ring range
 var dz_rn: u64;
 
-// The n writes (w, wb bytes) as a write-set range, streamed into r3 in two
+// The n writes (w, wlen bytes) as a write-set range, streamed into r3 in two
 // parts, closed and rooted (its root into out32): dz_roff, dz_rn.
-@span(w, wb, out32, 32) fn dz_range(num: u64, w: u64, wb: u64, n: u64, out32: u64) -> u64 {
+@span(w, wlen, out32, 32) fn dz_range(num: u64, w: u64, wlen: u64, n: u64, out32: u64) -> u64 {
     let o = xs_own(2);
     let b = xw_begin(o, num);
     if b == 0 {
@@ -313,11 +313,11 @@ var dz_rn: u64;
     let k = 0;
     while k < n && k < DX_WMAX fuel DX_WMAX {
         let at = wmul(k, DX_WE);
-        if at > wb || wb - at < DX_WE {
+        if at > wlen || wlen - at < DX_WE {
             bad = 1;
             break;
         }
-        let e = mpt_sl(w, wb, at, DX_WE);
+        let e = mpt_sl(w, wlen, at, DX_WE);
         let kind = XsKind(pf_r32(e, DX_WE, 4));
         if kind == XsKind.Slot && first == n {
             first = k;
@@ -363,7 +363,7 @@ fn dz_p2() -> u64 {
     return 0;
 }
 
-@span(w, wb, out32, 32) fn dz_range2(num: u64, w: u64, wb: u64, n: u64, out32: u64) -> u64 {
+@span(w, wlen, out32, 32) fn dz_range2(num: u64, w: u64, wlen: u64, n: u64, out32: u64) -> u64 {
     if d3_xe_p2_open(num) != IfRes.Ok {
         return pf_halt(DX_E);
     }
@@ -371,10 +371,10 @@ fn dz_p2() -> u64 {
     let k = 0;
     while k < n && k < DX_WMAX fuel DX_WMAX {
         let at = wmul(k, DX_WE);
-        if at > wb || wb - at < DX_WE {
+        if at > wlen || wlen - at < DX_WE {
             return pf_halt(DX_E);
         }
-        let e = mpt_sl(w, wb, at, DX_WE);
+        let e = mpt_sl(w, wlen, at, DX_WE);
         let b = xw_unpark(o);
         if b == 0 {
             return pf_halt(DX_E);
