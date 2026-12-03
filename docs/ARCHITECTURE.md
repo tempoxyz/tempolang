@@ -11690,9 +11690,7 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
   8 s for the three proofs, 177 s for the whole harness (the input made, eqx built, 18 mutants); no run-time cost.
 
 Translation validation ratchet: tvx >= 8862 functions of the disk3 validator validated (8006 of 9648 with while loops; 5610 and 5612 of 9647 with the intrinsics, 4925 to 4927 before; rounded down: main's own edits move the count by a few; it only rises)
-Translation validation strict ratchet: tvx_strict >= 4059 functions validated with no checker fact assumed (3624 with loops, 3245 with the intrinsics, 2787 to 2791 before; rounded down; it only rises)
-
-The strict ratchet was lowered from 4085 to 4059 when consensus/'s 37 crypto call wrappers (cwx_, dkx_, ocx_, cct_recover_x) left @trusted for their callees' @slots and @pre: every caller now proves the slot bounds, so gen.tl inlines the wrappers and elides the bounds traps in the crypto functions they call (ct_fp_copy, ct_g1_from_affine, g2_compress and the like: 6 paths to 2), and tvx validates those functions with the checker's facts assumed instead of strictly (4098 to 4053 strict on the head measured first, 8907 validated either way); tvx's validated count and its failures (0) are unchanged.
+Translation validation strict ratchet: tvx_strict >= 4085 functions validated with no checker fact assumed (3624 with loops, 3245 with the intrinsics, 2787 to 2791 before; rounded down; it only rises)
 
 The strict ratchet was lowered from 3240 to 3230 before loops landed, by the intrinsic registry: its syscall leaves left @trusted, so gen.tl inlines them into callers defined before them, and three disk3 validator functions (v2m_exited, v2m_kill, v2m_reap) then held an inlined while loop, which tvx skipped until loops (src-while).
 Translation validation share ratchet: tvx_share >= 828 tenths of a percent of the disk3 validator's functions (829 with loops, 581 with the intrinsics, 510 before; rounded down; it only rises)

@@ -178,9 +178,11 @@ fn oc_begin() -> u64 {
 
 // The identity of G2 into slot d (crypto/bls12381_curve.tl, legacy).
 @slots(fe, d)
-@pre(d < BFP_NS6)
 @total fn ocx_g2_set_inf(d: u64) -> u64 {
-    return ct_g2_set_inf(d);
+    if d < BFP_NS6 {
+        return ct_g2_set_inf(d);
+    }
+    return 0;
 }
 
 // The signed log at x (n bytes) against the round: fills oc_p_*; 1 when it

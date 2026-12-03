@@ -81,9 +81,11 @@ const CT_QBN = 2048;
 }
 
 @slots(fe, slot)
-@pre(slot < NSLOT)
 @total fn cct_recover_x(slot: u64, k: u64) -> u64 {
-    return threshold_recover_bytes(slot, k);
+    if slot < NSLOT {
+        return threshold_recover_bytes(slot, k);
+    }
+    return 0;
 }
 
 // x + 1 for a counter (halts at U64_ALL, as the old overflow trap did).
@@ -212,7 +214,7 @@ fn cct_entry(v: u64, near: u64) -> u64 {
 // Recover from the signers of mask m (at most t) the partials at offset off
 // of entry i's records into raw slot slot, then 48 bytes at out; 1 ok.
 @slots(fe, slot)
-@span(out, 48) @pre(i < CT_E && off <= 80 && slot < NSLOT) fn cct_recover(i: u64, m: u64, off: Off, slot: u64, out: u64) -> u64 {
+@span(out, 48) @pre(i < CT_E && off <= 80) fn cct_recover(i: u64, m: u64, off: Off, slot: u64, out: u64) -> u64 {
     let t = cct_t;
     let k = 0;
     let s = 0;

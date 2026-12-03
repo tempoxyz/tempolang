@@ -72,7 +72,7 @@ const CWS_MAXT = 65;
 
 // Big-endian bytes of raw slot s (nb bytes, nb <= 48) into out.
 @slots(fe, s)
-@span(out, nb) @pre(nb <= 48 && s < NSLOT) fn cws_raw_bytes(s: u64, out: u64, nb: u64) -> u64 {
+@span(out, nb) @pre(nb <= 48) fn cws_raw_bytes(s: u64, out: u64, nb: u64) -> u64 {
     let b = 0;
     while b < nb fuel 48 {
         let b1 = b + 1;

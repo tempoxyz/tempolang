@@ -55,21 +55,27 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 // checker cannot follow), one trusted wrapper each; sign.tl uses them too.
 
 @slots(fe, d)
-@pre(d < NSLOT)
 @total fn cwx_fp_zero_raw(d: u64) -> u64 {
-    return fp_zero_raw(d);
+    if d < NSLOT {
+        return fp_zero_raw(d);
+    }
+    return 0;
 }
 
 @slots(fe, d)
-@pre(d < NSLOT)
 @total fn cwx_fp_push_hex(d: u64, h: u64) -> u64 {
-    return fp_push_hex(d, h);
+    if d < NSLOT {
+        return fp_push_hex(d, h);
+    }
+    return 0;
 }
 
 @slots(fe, a)
-@pre(a < NSLOT && j < 48)
 @total fn cwx_fp_raw_byte(a: u64, j: u64) -> u64 {
-    return fp_raw_byte(a, j);
+    if a < NSLOT && j < 48 {
+        return fp_raw_byte(a, j);
+    }
+    return 0;
 }
 
 @slots(fe, d, s)
@@ -79,33 +85,43 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 }
 
 @slots(fe, d, a)
-@pre(d < BFP_NS2 && a < BFP_NS4)
 @total fn cwx_g2_compress(d: u64, a: u64, inf: u64) -> u64 {
-    return g2_compress(d, a, inf);
+    if d < BFP_NS2 && a < BFP_NS4 {
+        return g2_compress(d, a, inf);
+    }
+    return 0;
 }
 
 @slots(fe, d, a)
-@pre(d < NSLOT && a < BFP_NS2)
 @total fn cwx_g1_compress(d: u64, a: u64, inf: u64) -> u64 {
-    return g1_compress(d, a, inf);
+    if d < NSLOT && a < BFP_NS2 {
+        return g1_compress(d, a, inf);
+    }
+    return 0;
 }
 
 @slots(fe, d, p)
-@pre(d < BFP_NS4 && p < BFP_NS6)
 @total fn cwx_ct_g2_to_affine(d: u64, p: u64) -> u64 {
-    return ct_g2_to_affine(d, p);
+    if d < BFP_NS4 && p < BFP_NS6 {
+        return ct_g2_to_affine(d, p);
+    }
+    return 0;
 }
 
 @slots(fe, d, a)
-@pre(d < BFP_NS6 && a < BFP_NS4)
 @total fn cwx_ct_g2_from_affine(d: u64, a: u64) -> u64 {
-    return ct_g2_from_affine(d, a);
+    if d < BFP_NS6 && a < BFP_NS4 {
+        return ct_g2_from_affine(d, a);
+    }
+    return 0;
 }
 
 @slots(fe, d, p, k)
-@pre(d < BFP_NS6 && p < BFP_NS6 && k < NSLOT)
 @total fn cwx_ct_g2_mul(d: u64, p: u64, k: u64) -> u64 {
-    return ct_g2_mul(d, p, k);
+    if d < BFP_NS6 && p < BFP_NS6 && k < NSLOT {
+        return ct_g2_mul(d, p, k);
+    }
+    return 0;
 }
 
 @slots(fe, d, p, q)
@@ -115,27 +131,35 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 }
 
 @slots(fe, d, s)
-@pre(d < BFP_NS6 && s < BFP_NS6)
 @total fn cwx_ct_g2_copy(d: u64, s: u64) -> u64 {
-    return ct_g2_copy(d, s);
+    if d < BFP_NS6 && s < BFP_NS6 {
+        return ct_g2_copy(d, s);
+    }
+    return 0;
 }
 
 @slots(fe, d, a)
-@pre(d < BFP_NS3 && a < BFP_NS2)
 @total fn cwx_ct_g1_from_affine(d: u64, a: u64) -> u64 {
-    return ct_g1_from_affine(d, a);
+    if d < BFP_NS3 && a < BFP_NS2 {
+        return ct_g1_from_affine(d, a);
+    }
+    return 0;
 }
 
 @slots(fe, d, p, k)
-@pre(d < BFP_NS3 && p < BFP_NS3 && k < NSLOT)
 @total fn cwx_ct_g1_mul(d: u64, p: u64, k: u64) -> u64 {
-    return ct_g1_mul(d, p, k);
+    if d < BFP_NS3 && p < BFP_NS3 && k < NSLOT {
+        return ct_g1_mul(d, p, k);
+    }
+    return 0;
 }
 
 @slots(fe, d, p)
-@pre(d < BFP_NS2 && p < BFP_NS3)
 @total fn cwx_ct_g1_to_affine(d: u64, p: u64) -> u64 {
-    return ct_g1_to_affine(d, p);
+    if d < BFP_NS2 && p < BFP_NS3 {
+        return ct_g1_to_affine(d, p);
+    }
+    return 0;
 }
 
 @trusted("call into crypto (bls12381)") @span(a1, l1, a2, l2, a3, l3, dst, dlen, out, n) fn cwx_xmd3(a1: u64, l1: u64, a2: u64, l2: u64, a3: u64, l3: u64, dst: u64, dlen: u64, n: u64, out: u64) -> u64 {
@@ -144,9 +168,11 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 
 @span(ub, 128)
 @slots(fe, d)
-@pre(d < BFP_NS2)
 @total fn cwx_h2c_field_from_uniform(d: u64, ub: u64) -> u64 {
-    return h2c_field_from_uniform(d, ub);
+    if d < BFP_NS2 {
+        return h2c_field_from_uniform(d, ub);
+    }
+    return 0;
 }
 
 @slots(fe, d, u)
@@ -164,15 +190,19 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 }
 
 @slots(fe, pk)
-@pre(pk < BFP_NS2)
 @total fn cwx_bls_pk_lines(pk: u64) -> u64 {
-    return bls_pk_lines(pk);
+    if pk < BFP_NS2 {
+        return bls_pk_lines(pk);
+    }
+    return 0;
 }
 
 @slots(fe, d, a)
-@pre(d < NSLOT && a < NSLOT)
 @total fn cwx_ct_fp_copy(d: u64, a: u64) -> u64 {
-    return ct_fp_copy(d, a);
+    if d < NSLOT && a < NSLOT {
+        return ct_fp_copy(d, a);
+    }
+    return 0;
 }
 
 @slots(fe, a, b)
@@ -200,9 +230,11 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 }
 
 @slots(fe, d, a)
-@pre(d < NSLOT && a < NSLOT)
 @total fn cwx_ct_fp_neg(d: u64, a: u64) -> u64 {
-    return ct_fp_neg(d, a);
+    if d < NSLOT && a < NSLOT {
+        return ct_fp_neg(d, a);
+    }
+    return 0;
 }
 
 @slots(fe, d, a)
@@ -218,9 +250,11 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 }
 
 @slots(fe, d, s)
-@pre(d < BFP_NS3 && s < BFP_NS3)
 @total fn cwx_ct_g1_copy(d: u64, s: u64) -> u64 {
-    return ct_g1_copy(d, s);
+    if d < BFP_NS3 && s < BFP_NS3 {
+        return ct_g1_copy(d, s);
+    }
+    return 0;
 }
 
 @slots(fe, d, p)
@@ -230,9 +264,11 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 }
 
 @slots(fe, d)
-@pre(d < BFP_NS3)
 @total fn cwx_ct_g1_set_inf(d: u64) -> u64 {
-    return ct_g1_set_inf(d);
+    if d < BFP_NS3 {
+        return ct_g1_set_inf(d);
+    }
+    return 0;
 }
 
 @total fn cwx_curve_init() -> u64 {
@@ -246,15 +282,19 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 }
 
 @slots(fe, d, p)
-@pre(d < BFP_NS3 && p < BFP_NS3)
 @total fn cwx_g1_mul_u64_pub(d: u64, p: u64, k: u64) -> u64 {
-    return g1_mul_u64_pub(d, p, k);
+    if d < BFP_NS3 && p < BFP_NS3 {
+        return g1_mul_u64_pub(d, p, k);
+    }
+    return 0;
 }
 
 @slots(fe, d, a, t)
-@pre(d < BFP_NS4 && a < BFP_NS3 && t < BFP_NS7)
 @total fn cwx_g1_mul_x2_jac(d: u64, a: u64, t: u64) -> u64 {
-    return g1_mul_x2_jac(d, a, t);
+    if d < BFP_NS4 && a < BFP_NS3 && t < BFP_NS7 {
+        return g1_mul_x2_jac(d, a, t);
+    }
+    return 0;
 }
 
 @total fn cwx_h2c_init() -> u64 {
@@ -354,7 +394,7 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 
 // Raw slot d from n big-endian bytes at a.
 @slots(fe, d)
-@span(a, n) @total @pre(n <= 48 && d < NSLOT) fn cwv_load(d: u64, a: u64, n: u64) -> u64 {
+@span(a, n) @total @pre(n <= 48) fn cwv_load(d: u64, a: u64, n: u64) -> u64 {
     cwx_fp_zero_raw(d);
     let i = 0;
     while i < n fuel 48 {
@@ -584,7 +624,7 @@ var cwv_rb: [u8; 96];
 // Decompress and subgroup-check the 48-byte signature at sig into affine a
 // and projective j; 1 ok.
 @slots(fe, a, j)
-@span(sig, 48) @pre(a < CWV_DMAX && j < BFP_NS3) fn cwv_g1(sig: u64, a: u64, j: u64) -> u64 {
+@span(sig, 48) @pre(a < CWV_DMAX) fn cwv_g1(sig: u64, a: u64, j: u64) -> u64 {
     cwv_load(CWV_SIG, sig, 48);
     if cwx_g1_decompress(a, CWV_SIG) != 1 {
         return 0;

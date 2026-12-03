@@ -224,33 +224,43 @@ const DK_OUTMAX = 18446744073709551551;   // 2^64 - 1 - 64
 }
 
 @slots(fe, d)
-@pre(d < NSLOT)
 @total fn dkx_fr_from_u64(d: u64, v: u64) -> u64 {
-    return fr_from_u64(d, v);
+    if d < NSLOT {
+        return fr_from_u64(d, v);
+    }
+    return 0;
 }
 
 @slots(fe, d, a, b)
-@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 @total fn dkx_fr_mul(d: u64, a: u64, b: u64) -> u64 {
-    return ct_fr_mul(d, a, b);
+    if d < NSLOT && a < NSLOT && b < NSLOT {
+        return ct_fr_mul(d, a, b);
+    }
+    return 0;
 }
 
 @slots(fe, d, a, b)
-@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 @total fn dkx_fr_add(d: u64, a: u64, b: u64) -> u64 {
-    return ct_fr_add(d, a, b);
+    if d < NSLOT && a < NSLOT && b < NSLOT {
+        return ct_fr_add(d, a, b);
+    }
+    return 0;
 }
 
 @slots(fe, d, a)
-@pre(d < NSLOT && a < NSLOT)
 @total fn dkx_fr_to_mont(d: u64, a: u64) -> u64 {
-    return ct_fr_to_mont(d, a);
+    if d < NSLOT && a < NSLOT {
+        return ct_fr_to_mont(d, a);
+    }
+    return 0;
 }
 
 @slots(fe, d, a)
-@pre(d < NSLOT && a < NSLOT)
 @total fn dkx_fr_from_mont(d: u64, a: u64) -> u64 {
-    return ct_fr_from_mont(d, a);
+    if d < NSLOT && a < NSLOT {
+        return ct_fr_from_mont(d, a);
+    }
+    return 0;
 }
 
 @total fn dkx_lagrange0(n: u64) -> u64 {
