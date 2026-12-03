@@ -1473,6 +1473,7 @@ fn d3_ndb_left(e: u64, ep: u64) -> u64 {
         return IfRes.Ok;
     }
     d3_wrote();
+    d3e_nmev_note(s);
     return d3s_sput(s, val32);
 }
 
@@ -2224,7 +2225,13 @@ session D3Sync {
 }
 
 fn d3_evict_sy(s: SyOpen, o: V3Own, abud: u64, sbud: u64) -> u64 {
-    return v3t_evict_idle(o, abud, sbud);
+    // TL_XE_D3P2_NMEV: the Nonce slots the channel wrote, once committed
+    // (node/state_disk3_xe.tl d3e_nmev_run), then the budget's CLOCK
+    let n = d3e_nmev_run(o);
+    if v3t_stat(0) <= abud && v3t_stat(1) <= sbud {
+        return n;
+    }
+    return wadd(n, v3t_evict_idle(o, abud, sbud));
 }
 
 // Between blocks, the nonce feeder's window is inserted only after the
@@ -2241,8 +2248,17 @@ fn d3_evict_idle() -> IdEvicted {
 }
 
 fn d3_evict_idle0() -> u64 {
-    if v3t_stat(0) <= v3t_budget(1) && v3t_stat(1) <= v3t_budget(2) {
-        return 0;
+    // TL_XE_D3P2_NMEV: the channel's written Nonce slots go every pass, so
+    // the sync and its eviction run under budget too (budgets left out)
+    let nm = d3e_nmev_due();
+    let ab = v3t_budget(1);
+    let sb = v3t_budget(2);
+    if v3t_stat(0) <= ab && v3t_stat(1) <= sb {
+        if nm == 0 {
+            return 0;
+        }
+        ab = 0xFFFFFFFFFFFFFFFF;
+        sb = 0xFFFFFFFFFFFFFFFF;
     }
     if d3_evk > 1 {
         // tests: several blocks' commits between two syncs of the nonce
@@ -2256,11 +2272,11 @@ fn d3_evict_idle0() -> u64 {
     // entry's committed value leaves the table
     let s = d3h_sync();
     let o = v3t_own(D3Site.Evict);
-    let n = d3_evict_sy(s, o, v3t_budget(1), v3t_budget(2));
-    if d3x_on == D3xRole.Leader && (v3t_stat(0) > v3t_budget(1) || v3t_stat(1) > v3t_budget(2)) && d3x_v < v3t_epoch {
+    let n = d3_evict_sy(s, o, ab, sb);
+    if d3x_on == D3xRole.Leader && (v3t_stat(0) > ab || v3t_stat(1) > sb) && d3x_v < v3t_epoch {
         // what the stager's view held back: the view moved on, again
         d3x_advance();
-        n = wadd(n, d3_evict_sy(s, o, v3t_budget(1), v3t_budget(2)));
+        n = wadd(n, d3_evict_sy(s, o, ab, sb));
     }
     d3h_after_evict(s);
     if n > 0 {

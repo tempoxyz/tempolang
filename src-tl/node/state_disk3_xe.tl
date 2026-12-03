@@ -2698,6 +2698,9 @@ fn d3_xe_nm_env() -> u64 {
     if d3e_nm == D3P2Nm.Off && d3s_env(bufaddr(d3e_k_nm), 14, d3_env_read(), 0) == 1 {
         d3e_nm = D3P2Nm.On;
     }
+    if d3e_nm == D3P2Nm.On && d3e_nmev == 0 && d3s_env(bufaddr(d3e_k_nmev), 16, d3_env_read(), 0) == 1 {
+        d3e_nmev = 1;
+    }
     return 0;
 }
 
@@ -2735,6 +2738,89 @@ var d3e_vx1: [u64; 1040];          // pending block x's table slot + 1 (0: none)
 const D3E_NMCP = 4096;             // xe_gw_d3.tl XG_CPMAX
 var d3e_nmcp: [u64; 4096];         // checkpoint id's table journal length
 var d3e_n_nmops: u64;              // slots committed through the channel
+
+// TL_XE_D3P2_NMEV=1 (with TL_XE_D3P2_NM; off by default): the Nonce slots
+// the channel wrote (d3_nm_sput: per expiring-nonce transaction ring[ptr],
+// seen[new] and seen[old], zeroed) leave L's table at the first eviction
+// pass after their commit (node/state_disk3.tl d3_evict_idle0, every block
+// while any are noted), not only when the table is over its budget. Under
+// the channel they otherwise stay until CLOCK reaches them, so the table
+// fills to its budget (4,096 MiB at a 24 GiB cap: about 2.9 GiB of shmem
+// over off). They run inside the sync window: d3h_sync first writes every
+// ring slot committed since the last sync and the seen slots of the hashes
+// it held and holds into the nonce tables (node/state_disk3_hot.tl), which
+// answer a later miss on them, as for any entry CLOCK evicts. One with a
+// version (a pending block wrote it), the xe mark or a stamp at eviction's
+// limit is kept noted for the next pass (v3t_evict_now's 2). A full log
+// notes nothing more until a pass empties it: those entries wait for CLOCK.
+var d3e_k_nmev: [u8; 24] = "TL_XE_D3P2_NMEV=";
+var d3e_nmev: u64;                 // 1: on
+const D3E_NMEVN = 262144;          // entries noted at most (three a transaction, a block's ~44k at most, twice)
+var d3e_nmevl: [u64; 262144];
+@capacity(D3E_NMEVN, drop) var d3e_nmevn: u64;   // full: the write waits for CLOCK (d3e_n_nmevd)
+var d3e_n_nmev: u64;               // entries evicted
+var d3e_n_nmevd: u64;              // writes not noted (log full)
+
+// Slot entry e written by the channel: noted for eviction once committed.
+fn d3e_nmev_note(e: u64) -> u64 {
+    if d3e_nmev == 0 {
+        return 0;
+    }
+    if d3e_nmevn > 0 && d3e_nmevl[d3e_nmevn - 1] == e {
+        return 0;
+    }
+    if d3e_nmevn >= D3E_NMEVN {
+        d3e_n_nmevd = wadd(d3e_n_nmevd, 1);
+        return 0;
+    }
+    d3e_nmevl[d3e_nmevn] = e;
+    d3e_nmevn = d3e_nmevn + 1;
+    return 0;
+}
+
+// 1 when noted entries wait for an eviction pass.
+@total fn d3e_nmev_due() -> u64 {
+    if d3e_nmev == 1 && d3e_nmevn > 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// Between blocks, inside the sync window (node/state_disk3.tl d3_evict_sy):
+// every noted entry still the precompile's evicted when clean, the pinned
+// ones kept noted. The entries evicted.
+fn d3e_nmev_run(o: V3Own) -> u64 {
+    let n = d3e_nmevn;
+    if d3e_nmev == 0 || n == 0 {
+        return 0;
+    }
+    let a = v3t_afind(bufaddr(d3h_naddr));
+    if a == 0 {
+        d3e_nmevn = 0;
+        return 0;
+    }
+    let got = 0;
+    let k = 0;
+    let i = 0;
+    while i < n && i < D3E_NMEVN fuel D3E_NMEVN {
+        let e = d3e_nmevl[i];
+        let r = v3t_evict_now(o, a, e);
+        if r == 1 {
+            got = got + 1;
+        }
+        if r == 2 && k < D3E_NMEVN {
+            d3e_nmevl[k] = e;
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    if k > D3E_NMEVN {
+        k = 0;
+    }
+    d3e_nmevn = k;
+    d3e_n_nmev = wadd(d3e_n_nmev, got);
+    return got;
+}
 
 // d3_xe_nm_env runs only once phase 2 is on: d3_xe_p2_start after its
 // refusals (the node), or the seam's driver under TL_DZ_P2=1, which drives

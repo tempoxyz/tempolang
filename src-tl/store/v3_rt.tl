@@ -3587,6 +3587,25 @@ fn v3t_evict_s1(o: V3Own, e: u64) -> u64 {
     return 1;
 }
 
+// Slot entry e of account entry a evicted now, its reference mark ignored
+// (node/state_disk3_xe.tl TL_XE_D3P2_NMEV: committed Nonce slots, which the
+// nonce tables answer after the sync it runs in): v3t_evict_s1's 1 or 2, or
+// 0 when e is free, out of range or another account's.
+fn v3t_evict_now(o: V3Own, a: u64, e: u64) -> u64 {
+    if e == 0 || e > v3t_shw || e > V3T_SMAX || v3t_sslab == 0 {
+        return 0;
+    }
+    let p = v3t_s(e);
+    let fl = v3t_r(p, V3T_SE, 0);
+    if (fl & 1) == 0 || v3t_r(p, V3T_SE, 24) != a {
+        return 0;
+    }
+    if (fl & 2) == 2 {
+        v3t_w(p, V3T_SE, 0, fl & 0xFFFFFFFFFFFFFFFD);
+    }
+    return v3t_evict_s1(o, e);
+}
+
 // Account entry e as v3t_evict_s1 (slot entries naming it pin it too).
 fn v3t_evict_a1(o: V3Own, e: u64) -> u64 {
     let p = v3t_a(e);
