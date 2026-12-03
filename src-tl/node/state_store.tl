@@ -858,7 +858,7 @@ fn state_root_pre() -> u64 {
     return 0;
 }
 
-fn state_root(out32: u64) -> u64 {
+@span(out32, 32) fn state_root(out32: u64) -> u64 {
     if ws_sim == WsSim.Open {
         // the kept trie gives way to the simulated block's
         ws_sim = WsSim.Rooted;
