@@ -129,6 +129,7 @@ var sr3_k_st: [u8; 24] = "TL_FULL_R3_STATS=";
 var sr3_k_mx: [u8; 24] = "TL_FULL_R3_MAXMB=";
 var sr3_k_onl: [u8; 24] = "TL_FULL_R3_ONL=";
 var sr3_k_drop: [u8; 24] = "TL_FULL_R3_DROP=";
+var sr3_k_fy: [u8; 16] = "TL_XE_FYIELD=";
 var sr3_m_drop: [u8; 40] = "state_full: r3 pool dropped KiB ";
 var sr3_m_cx: [u8; 16] = " copy KiB ";
 var sr3_m_cxms: [u8; 16] = " built ms ";
@@ -326,6 +327,11 @@ var sr3_prepd: Sr3Prepd;
     // alone they queued behind the front workers (bench box, 8 CPUs: root
     // wait 1.55 -> 1.10 us/tx); TL_FULL_R3_ONL=0 keeps them off it
     r3_onl = sr3_getenv(bufaddr(sr3_k_onl), 15, 1);
+    // TL_XE_FYIELD=n (off by default): the close word (store/r3.tl
+    // r3_fy_busy), so the first n xe front workers sleep while a close runs
+    if sr3_getenv(bufaddr(sr3_k_fy), 13, 0) != 0 {
+        r3_fyp = 1;
+    }
     // the provider's copy (xe/xe_r3p_mem.tl xpm_cx_build), so the pool is
     // freed while forked workers run: its region mapped once, here
     sr3_drop = sr3_getenv(bufaddr(sr3_k_drop), 16, 0) & 1;
@@ -1334,4 +1340,11 @@ fn sr3_pf_run() -> u64 {
     if k == 19 { return xpm_cx_stat(1) / 1000; }
     if k == 20 && sr3_tries == Sr3Tries.Kept { return 1; }
     return 0;
+}
+
+// TL_XE_FYIELD's sleep for a process forked from the node after startup
+// (xe/xe_in.tl's front workers, the builder's TL_NB_HOG): while an r3 close
+// is in flight, at most max_ns (store/r3.tl r3_fy_wait); the ns slept.
+fn sr3_fy_wait(max_ns: u64) -> u64 {
+    return r3_fy_wait(max_ns);
 }

@@ -81,3 +81,9 @@ var st_kempty: u64;                // keccak("")'s address (store/state.tl's; no
 @total fn state_hint_find(addr20: u64, slot32: u64) -> u64 { return 0; }
 @total fn state_hint_set(h: u64) -> u64 { return 0; }
 @total fn state_hint_info(i: u64) -> u64 { return 0; }
+
+// TL_XE_FYIELD's sleep (store/state_r3.tl): over disk3 no close word is
+// posted (sr3_cfg never runs), so nothing to sleep through.
+fn sr3_fy_wait(max_ns: u64) -> u64 {
+    return 0;
+}
