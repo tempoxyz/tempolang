@@ -417,7 +417,7 @@ var fw_k_xhi: [u8; 16] = "TL_FW_XHI=";
 const FW_UD_SND = 65536;     // a batched op's user data: a send's is FW_UD_SND + its connection (a receive's the connection)
 const FW_UD_EFD = 131072;    // and the eventfd write's
 var fw_ln: [u8; 512];        // the stats line
-var fw_lk: [u8; 128] = "fw_stats s= pid= loops= req= ep= zw= ent= clk= efd= rcv= snd= ut= st= cpu= zc= early= rec= xp= xi= xf= rfull=";
+var fw_lk: [u8; 128] = "fw_stats s= pid= loops= req= ep= zw= ent= clk= efd= rcv= snd= ut= st= cpu= zc= early= rec= xp= xi= xf= rfull= fy= fyus=";
 
 @total fn fw_cg(c: u64, f: u64) -> u64 {
     if c >= FW_CN || f >= FW_CW {
@@ -2065,12 +2065,13 @@ const FW_RFULL_US = 100000;
 
 // TL_FW_STATS=1: once a second, this worker's counters since its start on
 // stderr: "fw_stats s=<slot> pid= loops= req= ep= zw= ent= clk= efd= rcv=
-// snd= ut= st= cpu= zc= early=", with xe "rec= xp= xi= xf= rfull="
+// snd= ut= st= cpu= zc= early=", with xe "rec= xp= xi= xf= rfull= fy= fyus="
 // (epoll_wait calls, fw_zwait enters, every io_uring_enter, clock reads,
 // eventfd writes, recvfrom and sendto calls; user, system and thread CPU
 // in us; requests refused early; sender recoveries, the pooled count, the
 // records in flight, fw_xfull refusing, requests refused after a full
-// ring's wait: fw_xring_full).
+// ring's wait: fw_xring_full; TL_XE_FYIELD's sleeps through r3 closes and
+// their us, xe_in.tl xin_fy).
 fn fw_stats() -> u64 {
     let now = fw_now_us();
     if now < fw_st_t {
@@ -2109,6 +2110,8 @@ fn fw_stats() -> u64 {
         o = fw_lput(o, mem_sl(k, 128, 94, 4), 4, wsub(xin_next, xin_free), 1);
         o = fw_lput(o, mem_sl(k, 128, 98, 4), 4, fw_xrefusing(), 1);
         o = fw_lput(o, mem_sl(k, 128, 102, 7), 7, fw_n_rfull, 1);
+        o = fw_lput(o, mem_sl(k, 128, 109, 4), 4, xin_fy_k, 1);
+        o = fw_lput(o, mem_sl(k, 128, 113, 6), 6, xin_fy_ns / 1000, 1);
     }
     if o < 510 {
         store8(mem_sl(bufaddr(fw_ln), 512, o, 1), 10);
