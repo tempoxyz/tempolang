@@ -73,6 +73,8 @@ var sb_ns: u64;
 @trusted("test stand-in for the exec build: loader test only") fn acct_nonce(i: u64) -> u64 { return load64(sb_rec(i) + 64); }
 @trusted("test stand-in for the exec build: loader test only") fn acct_set_nonce(i: u64, n: u64) -> u64 { store64(sb_rec(i) + 64, n); return 0; }
 @trusted("test stand-in for the exec build: loader test only") fn acct_code(i: u64) -> u64 { return load64(sb_rec(i) + 72); }
+@trusted("test stand-in for the exec build: loader test only") @span(return, n) @pre(i < SX_MAXA) fn ev_sxcode(i: u64, n: u64) -> u64 { return acct_code(i); }
+
 @trusted("test stand-in for the exec build: loader test only") fn acct_code_len(i: u64) -> u64 { return load64(sb_rec(i) + 80); }
 @trusted("test stand-in for the exec build: loader test only") fn acct_count() -> u64 { return sb_n; }
 @trusted("test stand-in for the exec build: loader test only") fn acct_live(i: u64) -> u64 { return load64(sb_rec(i) + 88); }

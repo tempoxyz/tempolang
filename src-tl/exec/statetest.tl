@@ -79,8 +79,8 @@ var st_v: u64;
 var st_t1: [u8; 32];
 var st_t2: [u8; 32];
 @range(140737488355328) var st_hbuf: u64;      // 32-byte digest buffer
-var st_ab: u64;         // st_argv's last 72-byte buffer
-var st_fbuf: u64;       // argv[1] (the fork name): st_ab after st_argv(1)
+@span(72) var st_ab: u64;         // st_argv's last 72-byte buffer
+@span(72) var st_fbuf: u64;       // argv[1] (the fork name): st_ab after st_argv(1)
 var st_bt: u64;        // blocktest.tl: the test's network string, printed instead of d g v
 var st_xcode: u64;          // the first internal bound that did not hold, as the command's exit code (0: none)
 
@@ -909,9 +909,15 @@ fn st_check_hex(root: u64) -> u64 {
 }
 
 // Word i of the n-byte span p.
-@trusted("p maps n bytes (its @span); i < n / 8 is checked (halts otherwise), so p + 8 * i maps 8 bytes") @span(p, n) fn st_st64(p: u64, n: u64, i: u64, v: u64) -> u64 {
-    if i >= n / 8 { rt_fatal(99); return 0; }
-    store64(p + i * 8, v);
+@span(p, n) fn st_st64(p: u64, n: u64, i: u64, v: u64) -> u64 {
+    if i < 2147483648 {
+        let o = 8 * i;
+        if o <= n && n - o >= 8 {
+            store64(p + o, v);
+            return 0;
+        }
+    }
+    rt_fatal(99);
     return 0;
 }
 
@@ -924,26 +930,46 @@ world statetest_os {
     return argv(i, st_arg, 0, 64);
 }
 
-@trusted("st_ab and st_fbuf are 0 or st_argv's 72-byte rt_alloc buffers (their only assignments); halts on 0 or l > 64") @span(return, l) fn st_argb(l: u64) -> u64 {
+@span(return, l) fn st_argb(l: u64) -> u64 {
     if st_ab == 0 || l > 64 { rt_fatal(99); return 0; }
     return st_ab;
 }
 
-@trusted("st_fbuf is 0 or st_argv(1)'s 72-byte rt_alloc buffer (its only assignment); halts on 0 or l > 64") @span(return, l) fn st_fb(l: u64) -> u64 {
+@span(return, l) fn st_fb(l: u64) -> u64 {
     if st_fbuf == 0 || l > 64 { rt_fatal(99); return 0; }
     return st_fbuf;
 }
 
-// The "0x.." node's decoded bytes (j_hex_bytes, an arena buffer of j_hex_len(n) bytes).
-@trusted("j_hex_bytes decodes into an arena buffer of j_hex_len(n) bytes; halts unless l == j_hex_len(n)") @span(return, l) fn st_hexb(n: u64, l: u64) -> u64 {
-    if l != j_hex_len(n) { rt_fatal(99); return 0; }
-    return j_hex_bytes(n);
+// The "0x.." node's decoded bytes in an arena buffer of l == j_hex_len(n) bytes.
+@span(return, l) fn st_hexb(n: u64, l: u64) -> u64 {
+    let d = j_hex_digits(n);
+    if d > JS_CAP || (d + 1) / 2 != l { rt_fatal(99); return 0; }
+    let buf = rt_alloc(l);
+    if l == 0 {
+        return buf;
+    }
+    let s = j_sptr(n, 2, d);
+    let i = 0;
+    let o = 0;
+    if d % 2 == 1 && d > 0 {
+        span_st8(buf, l, 0, js_hexval(span_ld8(s, d, 0)) & 15);
+        i = 1;
+        o = 1;
+    }
+    while i < d fuel J_STEPS {
+        let i1 = i + 1;
+        if i1 >= d || o >= l { break; }
+        span_st8(buf, l, o, (js_hexval(span_ld8(s, d, i)) & 15) * 16 + (js_hexval(span_ld8(s, d, i1)) & 15));
+        i = i + 2;
+        o = o + 1;
+    }
+    return buf;
 }
 
 // Account i's code (acct_set_code stores only a buffer its @span proves to map acct_code_len bytes).
-@trusted("acct_set_code's @span(buf, n) proves the stored buffer maps n == acct_code_len(i) bytes; halts unless i < SX_MAXA and l == acct_code_len(i)") @span(return, l) fn st_codeb(i: u64, l: u64) -> u64 {
+@span(return, l) fn st_codeb(i: u64, l: u64) -> u64 {
     if i >= SX_MAXA || l != acct_code_len(i) { rt_fatal(99); return 0; }
-    return acct_code(i);
+    return ev_sxcode(i, l);
 }
 
 // First index where a[0..n) and b[0..n) differ, or n.
