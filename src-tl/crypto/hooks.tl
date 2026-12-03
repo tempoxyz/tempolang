@@ -65,7 +65,7 @@ fn secp256k1_recover(hash32: u64, recid: u64, r32: u64, s32: u64, out20: u64) ->
 var srq_on: u64;
 var srq_dst: u64;
 @capacity(EB_MAX, drop, 4096) var srq_n: u64;    // full: recovered at once
-var srq_out: [u64; 256];
+@span(20) var srq_out: [u64; 256];
 var srq_rc: [u64; 256];
 
 // Arms the queue for dst; returns the position the call would take.
@@ -90,7 +90,6 @@ fn srq_full() -> u64 {
 }
 
 // Recovers the queued signatures; returns how many there were.
-@trusted("raw stores of each 20-byte address to the destination secp256k1_recover queued (its out20, a 20-byte @span there); i < srq_n <= EB_MAX")
 fn srq_flush() -> u64 {
     let n = srq_n;
     srq_n = 0;
@@ -101,10 +100,11 @@ fn srq_flush() -> u64 {
     let i = 0;
     while i < n fuel EB_MAX {
         let rc = 2;
-        if ecb_ok[i] == 1 && ecb_lows[i] == 1 {
+        let dst = srq_out[i];
+        if ecb_ok[i] == 1 && ecb_lows[i] == 1 && dst != 0 {
             let k = 0;
             while k < 20 fuel 20 {
-                store8(srq_out[i] + k, ecb_addr[20 * i + k]);
+                store8(dst + k, ecb_addr[20 * i + k]);
                 k = k + 1;
             }
             rc = 0;
