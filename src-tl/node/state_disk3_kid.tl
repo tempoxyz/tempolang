@@ -441,10 +441,14 @@ fn d3c_refuse() -> u64 {
 // it, or an empty one: the child's token (its reader slot), or 0 (refused:
 // build in this process) when a child is still armed, P is not where the
 // validator stands, its path is longer than the table's slots, the export
-// does not fit, or no reader slot is free.
+// does not fit, or no reader slot is free. Never under phase 2's Nonce
+// precompile channel (TL_XE_D3P2_NM): a child's writes take d3r_sstore
+// before the channel's routing (node/state_disk3.tl bk_state_sstore), so
+// one of the precompile's would reach the table through ovl_load, not
+// through the channel's table block.
 fn d3c_arm(d32: u64) -> D3cArmed {
     d3_init();
-    if v3t_isown() == 0 || d3_store != 1 || d3c_armed != D3cArm.Idle || d3c_tok[0] != 0 || d3c_slot == 0 || d3c_xb == 0 {
+    if v3t_isown() == 0 || d3_store != 1 || d3c_armed != D3cArm.Idle || d3c_tok[0] != 0 || d3c_slot == 0 || d3c_xb == 0 || d3_xe_nm_on() == 1 {
         d3c_refuse();
         return 0;
     }

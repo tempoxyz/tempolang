@@ -626,10 +626,12 @@ fn d3w_arm0(k: u64) -> D3wArmed {
     return d3w_arm1(0, k);
 }
 
-// Worker k armed for hand id h (0 none): its token, or 0.
+// Worker k armed for hand id h (0 none): its token, or 0. Never under
+// phase 2's Nonce precompile channel (TL_XE_D3P2_NM): a worker's writes
+// take d3r_sstore before the channel's routing, as d3c_arm's child's do.
 fn d3w_arm1(h: u64, k: u64) -> u64 {
     d3_init();
-    if k >= D3W_MAXW {
+    if k >= D3W_MAXW || d3_xe_nm_on() == 1 {
         d3w_ct[10] = wadd(d3w_ct[10], 1);
         return 0;
     }

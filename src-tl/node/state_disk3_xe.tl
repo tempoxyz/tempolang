@@ -3098,8 +3098,10 @@ fn d3_xe_p2_range(which: u64) -> u64 {
         d3_xe_p2_reject();
         return IfRes.Invalid;
     }
-    if d3_xe_nm_on() == 1 && v3t_open_slot() == V3T_NONE {
-        // no table block under it
+    if d3_xe_nm_on() == 1 && v3t_open_slot() >= V3T_OV {
+        // no table block under it: refused here, before d3_block_ws
+        // registers it, so v3t_seal below (none exactly when the open slot
+        // is >= V3T_OV) always seals one and its table slot is never 0
         d3_xe_p2_reject();
         return IfRes.Invalid;
     }
