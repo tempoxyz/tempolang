@@ -1401,9 +1401,10 @@ fn d3e_wipes(o: V3Own, off: Off, n: Len) -> u64 {
     if d3_xe_nm_on() == 1 {
         let cv = d3e_vx1[x];
         if cv == 0 {
-            return d3e_bad(14);
+            ok = 0;
+        } else {
+            vx = cv - 1;
         }
-        vx = cv - 1;
     }
     d3e_nm_ops(c, vx);
     d3e_cq_w(16, d3e_xh);
@@ -1416,15 +1417,17 @@ fn d3e_wipes(o: V3Own, off: Off, n: Len) -> u64 {
             ok = 0;
         }
     }
+    if ok == 1 {
+        if vx != V3T_NONE {
+            if d3e_nm_commit(vx) != 0 {
+                ok = 0;
+            }
+        } else {
+            v3t_xe_commit(o);
+        }
+    }
     if ok == 0 {
         return d3e_bad(14);
-    }
-    if vx != V3T_NONE {
-        if d3e_nm_commit(vx) != 0 {
-            return d3e_bad(14);
-        }
-    } else {
-        v3t_xe_commit(o);
     }
     let i = 0;
     while i < D3E_OV fuel D3E_OV {
