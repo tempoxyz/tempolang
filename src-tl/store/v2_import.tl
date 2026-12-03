@@ -1364,7 +1364,7 @@ fn v2i_serve() -> u64 {
 }
 
 // Fork the workers of phase ph and wait for them: 0, or 1 when one failed.
-fn v2i_run_phase(ph: u64) -> u64 {
+fn v2i_run_phase(ph: u64, balance: u64) -> u64 {
     // partition ranges for phase 2: about equal records
     let total = 0;
     let p = 0;
@@ -1418,7 +1418,11 @@ fn v2i_run_phase(ph: u64) -> u64 {
         }
         let pb = pa;
         if ph == 2 {
-            let goal = wmul(wadd(total / (v2i_w | 1), 1), w3 + 1);
+            let per_worker = total / (v2i_w | 1);
+            if balance == 1 {
+                per_worker = total / v2i_w;
+            }
+            let goal = wmul(wadd(per_worker, 1), w3 + 1);
             if w3 + 1 == v2i_w {
                 pb = v2i_np;
             } else {
@@ -1546,7 +1550,7 @@ var v2i_sfx: [u8; 8] = ".spool.";
 // Import the TEMPOSB v1 dump open at fd (size bytes, validated) into the
 // open, freshly created datadir at path: 0, or an engine code. Its
 // non-zero pairs in v2i_entries; phase times in v2i_t.
-@span(path, 4096) fn v2i_import(path: u64, fd: u64, size: u64, workers: u64) -> u64 {
+@span(path, 4096) fn v2i_import(path: u64, fd: u64, size: u64, workers: u64, balance: u64) -> u64 {
     v2i_init();
     if v2_isopen == V2Open.Closed {
         return 12;
@@ -1610,10 +1614,10 @@ var v2i_sfx: [u8; 8] = ".spool.";
         i = i + 1;
     }
     let t1 = v2i_now();
-    let bad = v2i_run_phase(1);
+    let bad = v2i_run_phase(1, 0);
     let t2 = v2i_now();
     if bad == 0 {
-        bad = v2i_run_phase(2);
+        bad = v2i_run_phase(2, balance);
     }
     let t3 = v2i_now();
     i = 0;

@@ -16,6 +16,7 @@
 // Knobs read from the environment at create/import: TL_V2_PREIMAGES (1:
 // keep slot preimages), TL_V2_WORKERS (import workers; default: the CPUs
 // this process may use), TL_V2_BUCKET (leaves per bucket; default 512),
+// TL_V2_BALANCE (1: evenly split phase 2 by record count),
 // TL_V2_CANARY (store/v2_import.tl's canaries, for tests).
 
 use std::bytes;
@@ -123,6 +124,7 @@ world v2_eng_os { env: v2e_env_read; }
 var v2e_n_pre: [u8; 16] = "TL_V2_PREIMAGES=";
 var v2e_n_w: [u8; 16] = "TL_V2_WORKERS=";
 var v2e_n_bk: [u8; 16] = "TL_V2_BUCKET=";
+var v2e_n_balance: [u8; 16] = "TL_V2_BALANCE=";
 var v2e_n_can: [u8; 16] = "TL_V2_CANARY=";
 
 fn v2e_knobs() -> u64 {
@@ -316,7 +318,9 @@ fn eng_bulk_dump(fd: u64, size: u64) -> u64 {
     }
     let w = v2e_getenv(bufaddr(v2e_n_w), 14, 0);
     v2i_canary = v2e_getenv(bufaddr(v2e_n_can), 13, 0);
-    let rc = v2i_import(bufaddr(v2e_path), fd, size, w);
+    // Set TL_V2_BALANCE=0 to restore the old partition ranges.
+    let balance = v2e_getenv(bufaddr(v2e_n_balance), 14, 1);
+    let rc = v2i_import(bufaddr(v2e_path), fd, size, w, balance);
     if rc != 0 {
         put_num(rc);
         put(10);

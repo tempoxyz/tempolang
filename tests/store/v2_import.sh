@@ -8,7 +8,8 @@
 # every genesis account as a small owner (shared partitions), zero values,
 # repeated keys and genesis slots repeated with larger and smaller values.
 # Runs: default workers, one worker, three workers with 4-leaf buckets (deep
-# tries), and slot preimages, whose dump-lines S lines must be the model's;
+# tries), four workers with balancing on and off, and slot preimages,
+# whose dump-lines S lines must be the model's;
 # then one put-lines block, whose root must be node_state_full's over the
 # store's dump-lines after it. The canaries (TL_V2_CANARY 1: a repeated key keeps its
 # first value; 2: a bucket summary drops a leaf) must change the root.
@@ -88,6 +89,8 @@ run() {   # name env...
 run default
 run w1 TL_V2_WORKERS=1
 run w3_bucket4 TL_V2_WORKERS=3 TL_V2_BUCKET=4
+run balanced_w4 TL_V2_WORKERS=4 TL_V2_BALANCE=1
+run legacy_w4 TL_V2_WORKERS=4 TL_V2_BALANCE=0
 run preimages TL_V2_PREIMAGES=1 TL_V2_WORKERS=2
 grep '^S' "$T/m.lines" | sort > "$T/l1"
 "$T/dt2" dump-lines "$T/b.v2" > "$T/l2a" 2>&1
