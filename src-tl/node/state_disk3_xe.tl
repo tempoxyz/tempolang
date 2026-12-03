@@ -2734,14 +2734,13 @@ var d3e_n_nmops: u64;              // slots committed through the channel
     return 0;
 }
 
-// d3_xe_p2_open: the table block opened on the parent's (the table's base
-// when the parent is the head). 0, or 1 when it cannot be.
-fn d3e_nm_open() -> u64 {
-    if d3_xe_nm_on() == 0 {
-        return 0;
-    }
+// The table positioned at parent d32's sealed block (its base when d32 is
+// the head), so the next block's reads before d3_xe_p2_open (xe's hot
+// segment's) see the parent's slots, as phase 2's tip gives xe its own.
+// 0, or 1 when d32 has none. No block may be open.
+@span(d32, 32) fn d3e_nm_at(d32: u64) -> u64 {
     let vx = V3T_NONE;
-    let p = d3e_find(bufaddr(d3e_p2par));
+    let p = d3e_find(d32);
     if p == D3E_NONE {
         return 1;
     }
@@ -2753,6 +2752,18 @@ fn d3e_nm_open() -> u64 {
         vx = pv - 1;
     }
     v3t_position(vx);
+    return 0;
+}
+
+// d3_xe_p2_open: the table block opened on the parent's (the table's base
+// when the parent is the head). 0, or 1 when it cannot be.
+fn d3e_nm_open() -> u64 {
+    if d3_xe_nm_on() == 0 {
+        return 0;
+    }
+    if d3e_nm_at(bufaddr(d3e_p2par)) != 0 {
+        return 1;
+    }
     if v3t_begin() == V3T_NONE {
         return 1;
     }
@@ -2872,12 +2883,20 @@ fn d3e_nm_commit(vx: u64) -> u64 {
 // ovl_open: the next block is built on d32 (0: the head).
 @span(d32, 32) fn d3_xe_p2_parent(d32: u64) -> u64 {
     d3_xe_p2_reject();
-    return v3t_cp32(bufaddr(d3e_p2par), 32, 0, d32, 32, 0);
+    v3t_cp32(bufaddr(d3e_p2par), 32, 0, d32, 32, 0);
+    if d3_xe_nm_on() == 1 {
+        d3e_nm_at(bufaddr(d3e_p2par));
+    }
+    return 0;
 }
 
 fn d3_xe_p2_parent_head() -> u64 {
     d3_xe_p2_reject();
-    return v3t_cp32(bufaddr(d3e_p2par), 32, 0, bufaddr(d3e_head), 32, 0);
+    v3t_cp32(bufaddr(d3e_p2par), 32, 0, bufaddr(d3e_head), 32, 0);
+    if d3_xe_nm_on() == 1 {
+        d3e_nm_at(bufaddr(d3e_p2par));
+    }
+    return 0;
 }
 
 // bk_state_begin_block: block num's range opened and parked.
