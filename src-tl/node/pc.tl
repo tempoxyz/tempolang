@@ -771,6 +771,21 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     return PcStatus.Rev;
 }
 
+// ValidatorConfig (V1) from T15: every selector is scheduled until T15
+// (validator_config/dispatch.rs), so a call pays its input cost and then
+// reverts UnknownFunctionSelector(selector), or the missing-selector result
+// for calldata shorter than a selector; nothing is read or written.
+@span(inp, n) fn np_vc1_t15(inp: u64, n: u64) -> PcStatus {
+    let r = np_use(np_input_cost(n));
+    if r != PcStatus.Ok {
+        return r;
+    }
+    if n < 4 {
+        return np_nosel();
+    }
+    return np_unknown_sel(np_be(inp, 4));
+}
+
 // Calldata shorter than a selector (dispatch.rs missing_selector_result):
 // an empty revert from T1, an exceptional halt before.
 @total fn np_nosel() -> PcStatus {
@@ -885,6 +900,9 @@ var np_arg_z: [u8; 32];
             return tlg_tip20_factory_node_abi(caller20, inp, n);
         }
         if hi == 0xcccccccc {
+            if tempo_at(Fork.T15) {
+                return np_vc1_t15(inp, n);
+            }
             return tlg_validator_config_abi(caller20, inp, n);
         }
         if hi == 0xb10c0000 {

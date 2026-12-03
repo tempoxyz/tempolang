@@ -13,8 +13,8 @@ members = ["evm-ref"]
 
 [dependencies]
 # The reference: tempoxyz/tempo's TIP-20 precompile, pinned.
-tempo-precompiles = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false, features = ["test-utils"] }
-tempo-chainspec = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false }
+tempo-precompiles = { git = "https://github.com/tempoxyz/tempo", rev = "697ea978e6a1914b2740365b293b890f865b9f57", default-features = false, features = ["test-utils"] }
+tempo-chainspec = { git = "https://github.com/tempoxyz/tempo", rev = "697ea978e6a1914b2740365b293b890f865b9f57", default-features = false }
 alloy-primitives = { version = "1.7.3", default-features = false }
 # ABI encoding of receipts and calls (already in the graph through tempo-precompiles).
 alloy-sol-types = { version = "1.7.3", default-features = false }
@@ -29,11 +29,11 @@ alloy-trie = { version = "0.9.9", default-features = false, features = ["std", "
 alloy-rlp = { version = "0.3", default-features = false, features = ["std"] }
 # ABI types of the precompiles whose modules keep them private (ZoneFactory,
 # ConfigurableAccount).
-tempo-contracts = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false }
+tempo-contracts = { git = "https://github.com/tempoxyz/tempo", rev = "697ea978e6a1914b2740365b293b890f865b9f57", default-features = false }
 # Ed25519 keys that sign ValidatorConfigV2's add and rotate messages.
 commonware-cryptography = { version = "=2026.10.0", default-features = false }
 commonware-codec = { version = "=2026.10.1", default-features = false }
-tempo-primitives = { git = "https://github.com/tempoxyz/tempo", rev = "123d4f714102cbb252cc390c3990be59e04320a2", default-features = false }
+tempo-primitives = { git = "https://github.com/tempoxyz/tempo", rev = "697ea978e6a1914b2740365b293b890f865b9f57", default-features = false }
 
 [profile.release]
 debug = false

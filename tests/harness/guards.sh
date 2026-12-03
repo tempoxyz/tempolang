@@ -23,6 +23,10 @@
 #                 line, and --fix moves them above it
 #   generic_env   lint-tree.sh refuses a script that takes ONLY or BIN from
 #                 the environment (3814e95c, aa9a8fe0, 1967b171)
+#   oracle_pin    lint-tree.sh refuses an oracle/ whose tempo pin is not
+#                 the tempo docs/DISK_NODE.md targets (123d4f714 sat 55
+#                 commits behind tempo/v1.19.0, which retired ValidatorConfig
+#                 V1 at T15)
 #   preflight     scripts/gate-preflight.sh names a missing host tool
 #                 (perl) before any test runs (cb83d066), and core needs
 #                 xxd (its bugrev cases rerun xe tests that dump bytes),
@@ -193,6 +197,16 @@ if want generic_env; then
   rm "$L/tests/node/xe_m1/run.sh"; printf 'V=\044{BIN:-./sx_validator_full}\n' > "$L/tests/node/tlnet/rpc.sh"
   if sh scripts/lint-tree.sh "$L" > "$T/ge2" 2>&1; then ok=0; bad generic_env "a script reading BIN passed"; fi
   [ $ok = 0 ] || pass "generic_env (ONLY, BIN from the environment)"
+fi
+if want oracle_pin; then
+  ok=1; L=$T/op; mkdir -p "$L/docs" "$L/oracle/evm-ref"
+  for f in docs/REAL_STATE.md docs/EXEC_ENGINE.md docs/ARCHITECTURE.md docs/BUGS.md docs/TYPES_LEDGER.md docs/DISK_NODE.md oracle/Cargo.toml oracle/Cargo.lock oracle/evm-ref/Cargo.toml; do cp "$f" "$L/$f"; done
+  sh scripts/lint-tree.sh "$L" > "$T/op0" 2>&1 || { ok=0; bad oracle_pin "the lint refused the tree's own pin: $(head -c 200 "$T/op0")"; }
+  t=$(sed -n 's/.*(\([0-9a-f]\{7,40\}\), which pins reth rev.*/\1/p' docs/DISK_NODE.md | head -1)
+  sed -i "s/rev = \"$t[0-9a-f]*\"/rev = \"123d4f714102cbb252cc390c3990be59e04320a2\"/" "$L/oracle/evm-ref/Cargo.toml"
+  if sh scripts/lint-tree.sh "$L" > "$T/op1" 2>&1; then ok=0; bad oracle_pin "an evm-ref pinned to 123d4f714 passed"
+  elif ! grep -q 'oracle/ pins tempo 123d4f714102cbb252cc390c3990be59e04320a2, not the target tempo' "$T/op1"; then ok=0; bad oracle_pin "refused for another reason: $(head -c 200 "$T/op1")"; fi
+  [ $ok = 0 ] || pass "oracle_pin (an oracle pinned behind the target tempo)"
 fi
 if want preflight; then
   # cb83d066: test.sh checked only jq, so a host without perl failed far

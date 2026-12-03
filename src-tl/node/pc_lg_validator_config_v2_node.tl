@@ -2514,6 +2514,9 @@ fn tlg_validator_config_v2_node_pstore() -> u64 {
         np_out_len = 0;
         return PcStatus.Ok;
     }
+    if sel == 0x2f88bb4f && tempo_at(Fork.T15) {
+        return np_unknown_sel(sel);
+    }
     if sel == 0x2f88bb4f {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
@@ -2545,6 +2548,9 @@ fn tlg_validator_config_v2_node_pstore() -> u64 {
         }
         np_out_len = 0;
         return PcStatus.Ok;
+    }
+    if sel == 0xc8e73200 && tempo_at(Fork.T15) {
+        return np_unknown_sel(sel);
     }
     if sel == 0xc8e73200 {
         if np_need(n, 1) == 0 {

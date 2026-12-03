@@ -30,6 +30,13 @@
 #                   low bit in a raw store with its own mask (the test and
 #                   bench drivers, src-tl/tests and drivers/, model or plant
 #                   records).
+#   oracle pin      oracle/'s tempoxyz/tempo git revision (its manifests and
+#                   Cargo.lock) is the Rust tempo docs/DISK_NODE.md's Targets
+#                   line names ("tempo/vX (SHA, which pins reth rev R)"),
+#                   and its reth-evm is that R: the pin 123d4f714 sat 55
+#                   commits behind tempo/v1.19.0 while 1.19.0 retired
+#                   ValidatorConfig V1 at T15, so pcvec's refs (tl-evm-ref)
+#                   were the older Rust's and 767 T15 cases went unchecked.
 #   generic env     no script takes BIN or ONLY from the environment
 #                   (${BIN:-...}, ${ONLY-...}) but the few whose interface
 #                   they are: scripts/test.sh and its runners select tests
@@ -82,6 +89,28 @@ k=$(printf '%s\n' "$files" | grep '^src-tl/.*\.tl$' | grep -v '^src-tl/tests/\|/
 [ -z "$k" ] || { echo "lint-tree: a verdict's keep mask read outside xad_vkeep: $(echo "$k" | cut -c1-120 | tr '\n' ';') compute the verdict's flags with xe_adm.tl's xad_vkeep"; bad=1; }
 if [ -f src-tl/units.tl ] && [ -f src-tl/rt.tl ] && [ "$(grep '^unit ' src-tl/rt.tl)" != "$(grep '^unit ' src-tl/units.tl)" ]; then
   echo "lint-tree: src-tl/units.tl and src-tl/rt.tl declare different units: keep their 'unit' lines identical"; bad=1
+fi
+# oracle pin: oracle/ runs the tempo docs/DISK_NODE.md targets
+if [ -f oracle/Cargo.toml ] && [ -f docs/DISK_NODE.md ]; then
+  tline=$(grep -m1 '^Against Rust tempo .tempo/v' docs/DISK_NODE.md)
+  tsha=$(printf '%s
+' "$tline" | sed -n 's/.*(\([0-9a-f]\{7,40\}\), which pins reth rev \([0-9a-f]\{7,40\}\)).*/\1/p')
+  rsha=$(printf '%s
+' "$tline" | sed -n 's/.*(\([0-9a-f]\{7,40\}\), which pins reth rev \([0-9a-f]\{7,40\}\)).*/\2/p')
+  if [ -z "$tsha" ] || [ -z "$rsha" ]; then
+    echo "lint-tree: docs/DISK_NODE.md has no target line 'Against Rust tempo \`tempo/vX\` (SHA, which pins reth rev R)': the oracle pin has nothing to match"; bad=1
+  else
+    tp=$(cat oracle/Cargo.toml oracle/*/Cargo.toml 2> /dev/null | grep 'github.com/tempoxyz/tempo"' | sed -n 's/.*rev = "\([0-9a-f]*\)".*/\1/p' | sort -u)
+    tl=$(sed -n 's|^source = "git+https://github.com/tempoxyz/tempo?rev=\([0-9a-f]*\)#.*|\1|p' oracle/Cargo.lock 2> /dev/null | sort -u)
+    rp=$(cat oracle/Cargo.toml oracle/*/Cargo.toml 2> /dev/null | grep '^reth-evm = .*github.com/paradigmxyz/reth"' | sed -n 's/.*rev = "\([0-9a-f]*\)".*/\1/p' | sort -u)
+    for v in $tp $tl; do
+      case $v in "$tsha"*) ;; *) echo "lint-tree: oracle/ pins tempo $v, not the target tempo $tsha (docs/DISK_NODE.md, Targets): re-pin oracle/Cargo.toml and oracle/evm-ref/Cargo.toml, rebuild oracle/Cargo.lock and regenerate pcvec's refs (EVM_REF=... sh tests/node/pcvec/run.sh)"; bad=1 ;; esac
+    done
+    [ -n "$tp" ] || { echo "lint-tree: oracle/ names no tempoxyz/tempo git revision"; bad=1; }
+    for v in $rp; do
+      case $v in "$rsha"*) ;; *) echo "lint-tree: oracle/ pins reth-evm $v, not the target tempo's reth $rsha (docs/DISK_NODE.md, Targets)"; bad=1 ;; esac
+    done
+  fi
 fi
 [ $bad = 0 ] && echo "lint-tree: ok"
 exit $bad
