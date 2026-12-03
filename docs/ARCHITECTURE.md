@@ -3295,7 +3295,7 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4061 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !`, in checked and @trusted function bodies alike, in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down. 4756 -> 5001 when @trusted bodies began to count (tlc meter0's x rows): trusted bodies now counted; no site added, and freeing a @trusted function no longer looks like adding halts. Lowered to 4981 when it landed on main: main had removed 20 halt sites since its base. Lowered to 4971 by the lib/os.tl fold.
+Halt ratchet: halts_input <= 4057 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !`, in checked and @trusted function bodies alike, in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down. 4756 -> 5001 when @trusted bodies began to count (tlc meter0's x rows): trusted bodies now counted; no site added, and freeing a @trusted function no longer looks like adding halts. Lowered to 4981 when it landed on main: main had removed 20 halt sites since its base. Lowered to 4971 by the lib/os.tl fold.
 
 Raised from 4822 to 4829 when the fresh-mmap leaves left @trusted (their failure test became the plain comparison with the -errno range the registry reads): the 7 halts they always had count now (v2l_shm, v2i_shm, v2wd_shm, ur_map_ring and ur_map_sqes halt when the mmap fails, xo_wof when the mmap or its MADV_WIPEONFORK fails); no halt was added, and each says @halts("reason").
 
@@ -3315,9 +3315,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 466 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 438 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 4313 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 4180 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3499,7 +3499,7 @@ them).
 The check is source-and-binary, all inputs: it runs on the program, not on
 executions.
 
-Intrinsic class ratchet: raw_intrinsic_fns <= 98 trusted functions under src-tl that still hold a raw syscall6, call2 or mprotect site (scripts/meter.d/syscall.sh; 246 before the intrinsic registry; it only falls: lower it in the push that proves one; docs, "The intrinsic registry").
+Intrinsic class ratchet: raw_intrinsic_fns <= 97 trusted functions under src-tl that still hold a raw syscall6, call2 or mprotect site (scripts/meter.d/syscall.sh; 246 before the intrinsic registry; it only falls: lower it in the push that proves one; docs, "The intrinsic registry").
 
 Syscall contracts ratchet: syscall_contracts <= 32 "// syscall" contracts in src-tl/tl0c/intrinsics.tl (each a contract the kernel is trusted to keep; a new one comes with its differential test in tests/intrin and raises this with a reason).
 
@@ -3819,8 +3819,6 @@ constant-time ns_eq is `@trusted`.
 Trusted functions (`scripts/meter.sh --rows` prints these rows):
 
 <!-- trusted:begin -->
-| file | function | reason |
-|---|---|---|
 | `src-tl/check.tl` | `ck_rec_at` | ck_record allocates every kept record with CK_REC_WORDS words |
 | `src-tl/consensus/certs.tl` | `cct_send_h` | node hook: defined by the node or driver |
 | `src-tl/consensus/codec.tl` | `cw_win` | b has m bytes mapped (its @span, which callers prove); the check keeps [b + off, b + off + len) inside them |
@@ -3932,23 +3930,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/drivers/authscratch.tl` | `as_guard` | tz_auth is the 32 * 6 * TZ_MAXAUTH-byte block tz_init made (its only assignment), at least 32 bytes; halts unless it starts where tz_t's 512-byte scratch block ends |
 | `src-tl/exec/drivers/canary.tl` | `cz_st8` | cz_buf has cz_cap bytes: cz_begin and sb_code assign the two together; n < cz_cap checked |
 | `src-tl/exec/drivers/canary.tl` | `cz_code` | cz_bs[k] maps cz_bc[k] bytes: only cz_note writes them, called by cz_begin and sb_code with the buffer they just rt_alloc'd and its size; code checked equal to a nonzero cz_bs[k] with n <= cz_bc[k]; halts otherwise |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_tx` | dp_txw is the 32 * TX_N-byte block dp_init allocates (its only assignment); halts on 0 |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_data` | tz_data is the TZ_DATACAP-byte buffer tz_init allocates (its only assignment); halts on 0 |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_tx` | handler.tl's tx globals, not checked yet: block env e (BE_SIZE bytes), no fee log, keychain off, no unsupported route, sender = fee payer = address word w |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_set_user` | handler.tl's hd_fee_set_user, not checked yet: the 32-byte to (none when h is 0, a create) and n calldata bytes at data |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_map_payer` | handler.tl's hd_map, not checked yet: mapping slot of the 20-byte fee payer at base slot into the 32 bytes at k |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fsload` | handler.tl's hd_fsload, not checked yet: slot k of fee contract t (0 fee manager, 1 pathUSD, 2 OUSD) into the 32 bytes at v |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_set_token` | handler.tl's hd_fee_token, not checked yet: copies the 20-byte token at a20 when t is 0, else fee contract t (1 pathUSD, else OUSD) |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fee_fields` | handler.tl is not checked yet: hd_init allocates the 20/32/20/20/32-byte fee buffers; hd_logs_build reads these same fields when hd_fee_log == 1; destination is 124 bytes |
 | `src-tl/exec/drivers/diffgen.tl` | `dg_sign_hash` | secp256k1_sign.tl's sign_hash, not checked yet: signs the 32-byte hash h with the 32-byte key k into the 65-byte sig |
 | `src-tl/exec/drivers/evm_fuse.tl` | `fz_pacp` | ev_pac_hit(p, n) means p is an EV_PAC entry start (ev_pac_ent bit) analysed for n bytes whose ev_an_size(n)-byte block from p - 8 lies inside the arena, so p maps n code bytes; halts unless it holds |
 | `src-tl/exec/drivers/evm_pac.tl` | `pc_pacp` | ev_pac_hit(p, n): p - 16 is an EV_PAC entry's length word n, so p - 8 starts its ev_an_size(n)-byte analysis block; off + len within that block and the arena are checked, halting otherwise |
 | `src-tl/exec/drivers/tempotest.tl` | `tt_rt` | fk_runtime(id) is runtime id's decoded code, rt_alloc(zr_len(id) + 8); halts unless n == zr_len(id) |
 | `src-tl/exec/drivers/tempotest.tl` | `tt_aa_access_gas` | tempo.tl's tp_aa_access_gas, not checked yet: the per-call access gas of the n targets and create flags |
-| `src-tl/exec/dump.tl` | `dp_hexb` | json.tl's j_hex_bytes(n) returns an arena buffer of j_hex_len(n) bytes (its trusted contract, length checked on cached returns); halts unless j_hex_len(n) == m and m > 0 |
-| `src-tl/exec/dump.tl` | `dp_lgdata` | logs.tl's lg_data: lg_head reserved the complete record and lg_dlen(k) data bytes after its topics; live k and matching positive length checked |
-| `src-tl/exec/dump.tl` | `dp_slot_kv` | dp_dump_slots' table sl holds only its rt_alloc(64) results (its dp_st64 stores), which dp_sort permutes; halts on 0 or an address past user space |
-| `src-tl/exec/dump.tl` | `dp_ibn` | dp_ib and dp_in are assigned only in dp_exec, from its p and n, and dp_exec's @span(p, n) makes callers prove p maps n bytes; halts on 0 or unless n == dp_in |
 | `src-tl/exec/evm.tl` | `ev_cwin` | inside a frame cf_code is the analysis block with (cf_clen + 47) / 8 * 8 >= cf_clen + 40 bytes (ev_analyze lays it out); outside one it is 0, checked here; n checked equal to cf_clen + 40; halts otherwise |
 | `src-tl/exec/evm.tl` | `ev_jdwin` | inside a frame cf_jd is the jumpdest map of (cf_clen + 47) / 8 * 8 >= cf_clen bytes (ev_analyze lays it out); outside one it is 0, checked here unless n is 0; n checked equal to cf_clen; halts otherwise |
 | `src-tl/exec/evm.tl` | `ev_mwin` | cf_mem has cf_mwords * 32 bytes (ev_mem grows it); off + n checked against it, n == 0 passes; halts otherwise |
@@ -4006,12 +3992,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_tf` | raw load: sx_ts holds SX_MAXT entries of SX_TE bytes |
 | `src-tl/exec/state.tl` | `sx_tf_set` | raw store: sx_ts holds SX_MAXT entries of SX_TE bytes |
 | `src-tl/exec/state.tl` | `sx_dla_at` | raw load of dirty-list entry q of the SX_MAXA cells sx_dl_on allocates |
-| `src-tl/exec/statetest.tl` | `st_st64` | p maps n bytes (its @span); i < n / 8 is checked (halts otherwise), so p + 8 * i maps 8 bytes |
 | `src-tl/exec/statetest.tl` | `st_argv_raw` | argv builtin: argv[i] into the 64-byte st_arg, at most 64 bytes |
-| `src-tl/exec/statetest.tl` | `st_argb` | st_ab and st_fbuf are 0 or st_argv's 72-byte rt_alloc buffers (their only assignments); halts on 0 or l > 64 |
-| `src-tl/exec/statetest.tl` | `st_fb` | st_fbuf is 0 or st_argv(1)'s 72-byte rt_alloc buffer (its only assignment); halts on 0 or l > 64 |
-| `src-tl/exec/statetest.tl` | `st_hexb` | j_hex_bytes decodes into an arena buffer of j_hex_len(n) bytes; halts unless l == j_hex_len(n) |
-| `src-tl/exec/statetest.tl` | `st_codeb` | acct_set_code's @span(buf, n) proves the stored buffer maps n == acct_code_len(i) bytes; halts unless i < SX_MAXA and l == acct_code_len(i) |
 | `src-tl/exec/tempo.tl` | `tp_ifcode` | if_code holds if_code_len bytes once tp_if_code returned IfRes.Ok (the interface sets them together); halts unless n == if_code_len and if_code != 0 |
 | `src-tl/exec/tempo.tl` | `tp_sxcode` | sx_code[s] maps sx_clen[s] bytes (account s's code); halts unless n == sx_clen[s] |
 | `src-tl/exec/tempo.tl` | `tp_envx` | tp_env_ext is 0 or the env exec_block_begin was given (its only assignment, under that function's @span(env, TPE_SIZE)); halts on 0 |
@@ -4242,18 +4223,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/sys.tl` | `sys_execve` | execve(2): av is a 0-terminated array of NUL-terminated string addresses the caller built, av[0] the path; sys_envp is the saved 0-terminated envp |
 | `src-tl/tl0c/parse.tl` | `t0_depth_now` | the runtime's call-depth counter: r10, which every prologue and epilogue keeps |
 | `src-tl/witness_fix/process.tl` | `wf_sys` | raw syscall gate: poll with no descriptors (a sleep), setpgid, kill, prctl, lseek, fcntl, fchmod, fsync and madvise(MADV_DONTNEED) take integers or the caller's own capture block; read takes at most WF_CAP bytes into that block; waitid, fstat, rt_sigaction, rt_sigprocmask, signalfd4 and getdents64 get fixed private buffers of their size here; memfd_create, unlink and rename read NUL-terminated strings, execve also 0-terminated argv/envp tables, the caller built; any other number exits 4 |
-| `src-tl/xe/drivers/xe_aixbench.tl` | `xb_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte xb_arg; its length |
-| `src-tl/xe/drivers/xe_aixbench.tl` | `xb_ad` | p maps 20 * n bytes (the caller's xo_map of that size) and i < n is checked, so the 20 bytes at p + 20 i are mapped; halts otherwise |
-| `src-tl/xe/drivers/xe_aixbench.tl` | `xb_batch` | p maps 20 * n bytes (the caller's xo_map) and i + XAI_B <= n is checked, so XAI_BA bytes from p + 20 i are mapped; halts otherwise |
 | `src-tl/xe/drivers/xe_kernbench.tl` | `xb_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte xb_arg; its length |
-| `src-tl/xe/drivers/xe_parbench.tl` | `xpb_rec` | xpb_recs is the xe_mem.tl region of xpb_drvb(xpb_nrec) bytes the run planned and opened (its only assignment): xpb_nrec records first; j checked below xpb_nrec; halts on 0 |
-| `src-tl/xe/drivers/xe_parbench.tl` | `xpb_slab` | xpb_recs is the region of xpb_drvb(xpb_nrec) bytes: the records, then XPB_SLACK = XY_NMAX * XR_SZ bytes; j checked below xpb_nrec, so XPB_SLACK bytes from record j are mapped; halts on 0 |
-| `src-tl/xe/drivers/xe_parbench.tl` | `xpb_refs` | the refs: XPB_REFB bytes after the records and the slack, inside the region of xpb_drvb(xpb_nrec) bytes; halts on 0 |
-| `src-tl/xe/drivers/xe_parbench.tl` | `xpb_res` | the result cells: XPB_RESB bytes after the refs, the region's last; halts on 0 |
-| `src-tl/xe/drivers/xe_sysbench.tl` | `xb_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte xb_arg; its length |
-| `src-tl/xe/drivers/xe_sysbench.tl` | `xb_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
-| `src-tl/xe/drivers/xe_sysbench.tl` | `xb_ps` | load8 of s[0..n): s names a global byte array of at least n bytes (each caller passes one with its declared size) |
-| `src-tl/xe/drivers/xe_sysbench.tl` | `xb_sm_read` | open, read and close of /proc/self/smaps_rollup into the 8192-byte global xb_sm; its length, at most 8191 |
 | `src-tl/xe/xe_adm.tl` | `xad_at` | xad_mem0 is 0 or the block passed to xe_adm_init (its @span(mem, memn), proven at that call) and xad_memn at most its memn (checked there; their only assignments), which its caller keeps mapped; off <= xad_memn and k <= xad_memn - off are checked; halts otherwise or on 0 |
 | `src-tl/xe/xe_aix.tl` | `xai_run` | xai_t is 0 or xm_at(XM_R_AIX, XAI_CE * (xai_cap + XAI_PCAP) + XAI_SB) (set once in xai_init, xai_cap a power of two set once in xai_plan); h & (xai_cap - 1) < xai_cap, so its XAI_PCAP cells (XAI_RB bytes) end at most at cell xai_cap + XAI_PCAP - 1, inside the cells; halts on 0 |
 | `src-tl/xe/xe_aix.tl` | `xai_sat` | xai_s is 0 or the region's last XAI_SB bytes (xai_t + XAI_CE * (xai_cap + XAI_PCAP), set once in xai_init, never unmapped); off is checked at most XAI_SB - XAI_CE, so the XAI_CE bytes at xai_s + off lie inside them; halts on 0 or off out of range |
@@ -11169,7 +11139,7 @@ What would discharge each class (the feature, not per-function proofs):
 | ignore | handling each error result instead of the escape |
 | mem, cost_assumed, cost_event, uncontended | mem.tl proving fill counters against their capacity; cost.tl trip counts for the remaining loops; a per-event budget; modes.tl proving the owned slices disjoint |
 
-Assumed annotations ratchet: assumed_annotations <= 1241 annotations taken on faith (scripts/meter.d/assumed.sh through scripts/assumed.sh; it only falls: a change that drops one lowers it, and raising it needs a reason here).
+Assumed annotations ratchet: assumed_annotations <= 1134 annotations taken on faith (scripts/meter.d/assumed.sh through scripts/assumed.sh; it only falls: a change that drops one lowers it, and raising it needs a reason here).
 
 ### Storage scorecard
 
