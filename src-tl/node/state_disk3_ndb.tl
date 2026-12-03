@@ -48,6 +48,8 @@ machine D3Ndb {
 var d3n_mode: D3Ndb;
 var d3n_k: [u8; 16] = "TL_D3_NDB=";
 var d3n_kck: [u8; 16] = "TL_NDB_CK=";
+var d3n_kkc: [u8; 16] = "TL_NDB_KCELLS=";
+var d3n_m_kc: [u8; 48] = "state_disk3: bad TL_NDB_KCELLS: ";
 var d3n_hk: [u8; 32];               // keccak of the precompile's address
 var d3n_root: [u8; 32];
 var d3n_r2: [u8; 32];
@@ -131,12 +133,37 @@ fn d3n_dflt() -> u64 {
 // sb_store_load's first step: TL_D3_NDB read (default d3n_dflt), the owner
 // armed in v2 (its open then takes the superblock's flag) and the table
 // mapped (before any fork).
+// The table's cell count TL_NDB_KCELLS names (in 1024s) as a shift down
+// from the full 16384, or 99 when it is not a power of two in 64..16384.
+@total fn d3n_ksh(kc: u64) -> u64 {
+    if kc == 16384 { return 0; }
+    if kc == 8192 { return 1; }
+    if kc == 4096 { return 2; }
+    if kc == 2048 { return 3; }
+    if kc == 1024 { return 4; }
+    if kc == 512 { return 5; }
+    if kc == 256 { return 6; }
+    if kc == 128 { return 7; }
+    if kc == 64 { return 8; }
+    return 99;
+}
+
 fn d3n_env() -> u64 {
     d3n_mode = D3Ndb.Off;
     if d3_env_num(bufaddr(d3n_k), 10, d3n_dflt(), 0) != 1 {
         return 0;
     }
     d3n_mode = D3Ndb.On;
+    // TL_NDB_KCELLS: the table's cells in use, in units of 1,024, a power
+    // of two from 64 to 16,384 (the default: every cell, store/ndb.tl
+    // NDB_NC); a test's network of small nodes sets it low, so the scans
+    // of every cell (checkpoints, rebuilds) touch only that much memory
+    let kc = d3_env_num(bufaddr(d3n_kkc), 14, 16384, 64);
+    let sh = d3n_ksh(kc);
+    if sh > 8 || ndb_cells(sh) != 0 {
+        d3n_say(bufaddr(d3n_m_kc), 48, kc);
+        return 1;
+    }
     d3n_ck = d3_env_num(bufaddr(d3n_kck), 10, 8, 1);
     d3n_can = d3t_ndb_can();
     st_keccak256(bufaddr(d3h_naddr), 20, bufaddr(d3n_hk));
@@ -276,7 +303,7 @@ var d3n_m_be: [u8; 48] = "state_disk3: ndb root worker's base: ";
     // so this run's versions are newer than every one before it
     d3n_eoff = wadd(ndb_epoch(), 1);
     // the root worker over the table as it is now (ndb_base_at)
-    if ndr_init() != NdrErr.Ok || ndr_start(ndb_t, NDB_NC) != NdrErr.Ok {
+    if ndr_init() != NdrErr.Ok || ndr_start(ndb_t, ndb_nc()) != NdrErr.Ok {
         return d3n_refuse(41);
     }
     // x3's clean-ring token, checked here while the relay builds its trie
@@ -401,7 +428,8 @@ fn d3n_reseed() -> u64 {
     let hs = bufaddr(d3n_hs);
     let v = bufaddr(d3n_v);
     let i = 0;
-    while i < NDB_NC fuel 16777216 {
+    let nc = ndb_nc();
+    while i < nc && i < NDB_NC fuel 16777216 {
         if ndb_cell_at(i, NDB_NOW, hs, v) == 1 && v3t_zero(v) == 0 {
             if ndr_put(hs, v) != NdrErr.Ok {
                 return 1;
@@ -436,7 +464,8 @@ fn d3n_check() -> u64 {
     let hs = bufaddr(d3n_hs);
     let v = bufaddr(d3n_v);
     let i = 0;
-    while i < NDB_NC fuel 16777216 {
+    let nc = ndb_nc();
+    while i < nc && i < NDB_NC fuel 16777216 {
         if ndb_cell_at(i, NDB_NOW, hs, v) == 1 {
             d3s_r3slot(p, hk, hs, v);
         }

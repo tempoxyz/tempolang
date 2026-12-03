@@ -1344,7 +1344,8 @@ fn d3_ndb_left(e: u64, ep: u64) -> u64 {
     let hs = mpt_sl(bufaddr(d3_tmp), 512, 32, 32);
     let v = bufaddr(d3_sv);
     let i = 0;
-    while i < NDB_NC fuel 16777216 {
+    let nc = ndb_nc();
+    while i < nc && i < NDB_NC fuel 16777216 {
         if ndb_cell_at(i, NDB_NOW, hs, v) == 1 && v3t_zero(v) == 0 && d3_zeroed_has(e, ep, hs) == 0 {
             return 1;
         }

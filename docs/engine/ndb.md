@@ -60,7 +60,10 @@ flowchart LR
 
 One MAP_SHARED | MAP_NORESERVE mapping made at open before any fork: a header page followed by the reap queue,
 2^24 cells of 80 bytes (hashed slot, value, stamp, previous version) in open addressing with linear probing, and
-a version arena. The writer is the stager (L before the stager forks, at open). A write at epoch E (L's commit
+a version arena. TL_NDB_KCELLS (Ki cells, a power of two from 64 to 16384, default 16384) uses fewer of the cells, so a
+test's network of small validators keeps 128 Ki cells (10 MB) resident instead of 1.25 GiB; the fill limits and
+the sweep scale with it, a checkpoint holding more live keys than it allows is refused, and any other value stops
+the node at open. The writer is the stager (L before the stager forks, at open). A write at epoch E (L's commit
 count of that block, carried in the d3x entry) appends the cell's old (value, stamp, prev) to the arena, then
 sets the value, stamp E and prev, under the cell's seqlock word. A zero value is a version like any other. L
 reads the newest value (every key it misses was last changed at or before the stager's DONE, the record table's

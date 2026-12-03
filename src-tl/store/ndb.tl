@@ -107,6 +107,13 @@ const NDB_R = 16;
 const NDB_E_MAP = 1;                // used before ndb_init
 const NDB_E_FULL = 2;               // past NDB_MAX live keys
 
+// The cells in use: the first NDB_NC >> ndb_sh of the mapping (TL_NDB_KCELLS,
+// node/state_disk3_ndb.tl d3n_env, for a test's network of small nodes; 0
+// every cell). Set before ndb_init only: every index, probe and scan goes
+// through ndb_mask and ndb_nc, and only the cells in use are ever touched,
+// so the rest of the mapping takes no memory.
+const NDB_SH_MAX = 8;
+var ndb_sh: u64;
 var ndb_t: u64;                     // the cells (a span global of NDB_TB)
 var ndb_v: u64;                     // the versions (NDB_VB)
 var ndb_h: u64;                     // the header and reap queue (NDB_HQ)
@@ -117,9 +124,31 @@ var ndb_hs: [u8; 32];
 // generation; the model must catch each
 var ndb_canary: u64;
 
+// The cells in use, a power of two; their index mask; the live keys at most
+// (85% of them).
+@total fn ndb_nc() -> u64 {
+    return NDB_NC >> (ndb_sh & 15);
+}
+@total fn ndb_mask() -> u64 {
+    return (NDB_NC - 1) >> (ndb_sh & 15);
+}
+@total fn ndb_max() -> u64 {
+    return NDB_MAX >> (ndb_sh & 15);
+}
+
+// The cells in use set to NDB_NC >> sh (sh at most NDB_SH_MAX): 0, or 1
+// once the table is mapped or for a larger sh (nothing changed).
+fn ndb_cells(sh: u64) -> u64 {
+    if ndb_t != 0 || sh > NDB_SH_MAX {
+        return 1;
+    }
+    ndb_sh = sh;
+    return 0;
+}
+
 // Cell i's bytes, of the cells at t.
 @span(t, NDB_TB, return, NDB_CE) fn ndb_cellp(t: u64, i: u64) -> u64 {
-    return mpt_sl(t, NDB_TB, (i & (NDB_NC - 1)) * NDB_CE, NDB_CE);
+    return mpt_sl(t, NDB_TB, (i & ndb_mask() & (NDB_NC - 1)) * NDB_CE, NDB_CE);
 }
 
 // Version slot j's bytes (j a sequence number, modulo the ring), at v.
@@ -162,8 +191,14 @@ fn ndb_clear() -> u64 {
     if ndb_t == 0 || ndb_v == 0 || ndb_h == 0 {
         return NDB_E_MAP;
     }
-    pf_zero(ndb_t, NDB_TB);
-    pf_zero(ndb_v, NDB_VB);
+    // freed rather than written (MADV_REMOVE: the pages read back as zeros
+    // and take no memory until touched again), else zeroed
+    if os_punch(ndb_t, NDB_TB) != 0 {
+        pf_zero(ndb_t, NDB_TB);
+    }
+    if os_punch(ndb_v, NDB_VB) != 0 {
+        pf_zero(ndb_v, NDB_VB);
+    }
     pf_zero(ndb_h, NDB_HB);
     store64(ndb_h, NDB_MAGIC);
     return 0;
@@ -280,15 +315,18 @@ fn ndb_scan_set(ns: u64) -> u64 {
 }
 
 @total @span(hs, 32) fn ndb_home(hs: u64) -> u64 {
-    return load64(hs + 8) & (NDB_NC - 1);
+    return load64(hs + 8) & ndb_mask();
 }
 
 // The cell of hs among the cells at t: its index when live, or the empty
-// cell where it would go, or NDB_NC when every cell was probed (full).
+// cell where it would go, or NDB_NC when every cell in use was probed
+// (full).
 @span(t, NDB_TB, hs, 32) fn ndb_find(t: u64, hs: u64) -> u64 {
     let i = ndb_home(hs);
     let n = 0;
-    while n < NDB_NC fuel 16777216 {
+    let nc = ndb_nc();
+    let m = ndb_mask();
+    while n < nc && n < NDB_NC fuel 16777216 {
         let c = ndb_cellp(t, i);
         if load64(c) == 0 {
             return i;
@@ -296,7 +334,7 @@ fn ndb_scan_set(ns: u64) -> u64 {
         if pf_cmp(mpt_sl(c, NDB_CE, 16, 32), hs) == 1 {
             return i;
         }
-        i = (i + 1) & (NDB_NC - 1);
+        i = (i + 1) & m;
         n = n + 1;
     }
     return NDB_NC;
@@ -366,7 +404,7 @@ fn ndb_scan_set(ns: u64) -> u64 {
     let z = v3t_zero(v32);
     if w == 0 {
         let live = ndb_hget(3);
-        if live >= NDB_MAX {
+        if live >= ndb_max() {
             return NDB_E_FULL;
         }
         store64(c, st | 1);
@@ -425,10 +463,12 @@ fn ndb_scan_set(ns: u64) -> u64 {
 // the hole (under its busy bit), and the last hole is emptied. The writer
 // only, inside a reap step (the generation odd).
 @span(t, NDB_TB) fn ndb_del(t: u64, i: u64) -> u64 {
-    let hole = i & (NDB_NC - 1);
-    let k = (hole + 1) & (NDB_NC - 1);
+    let m = ndb_mask();
+    let nc = ndb_nc();
+    let hole = i & m;
+    let k = (hole + 1) & m;
     let n = 0;
-    while n < NDB_NC fuel 16777216 {
+    while n < nc && n < NDB_NC fuel 16777216 {
         let ck = ndb_cellp(t, k);
         let wk = load64(ck);
         if wk == 0 {
@@ -454,7 +494,7 @@ fn ndb_scan_set(ns: u64) -> u64 {
             store64(ch, wk);
             hole = k;
         }
-        k = (k + 1) & (NDB_NC - 1);
+        k = (k + 1) & m;
         n = n + 1;
     }
     let cz = ndb_cellp(t, hole);
@@ -562,7 +602,8 @@ fn ndb_sweep(e: u64) -> u64 {
     let rm = 0;
     let i = 0;
     let n = 0;
-    while i < NDB_NC && n < NDB_SWN fuel 33554432 {
+    let nc = ndb_nc();
+    while i < nc && i < NDB_NC && n < NDB_SWN fuel 33554432 {
         n = n + 1;
         let c = ndb_cellp(ndb_t, i);
         let w = load64(c);
@@ -625,7 +666,8 @@ fn ndb_sweep(e: u64) -> u64 {
     }
     let hs = bufaddr(ndb_hs);
     let i = 0;
-    while i < NDB_NC fuel 16777216 {
+    let nc = ndb_nc();
+    while i < nc && i < NDB_NC fuel 16777216 {
         let c = ndb_cellp(ndb_t, i);
         if load64(c) != 0 && v3t_zero(mpt_sl(c, NDB_CE, 48, 32)) == 0 {
             std_bytes_cp32(hs, mpt_sl(c, NDB_CE, 16, 32));

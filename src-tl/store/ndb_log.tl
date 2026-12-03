@@ -612,7 +612,8 @@ fn ndbw_kill(off: u64) -> u64 {
     let fill = 0;
     let cnt = 0;
     let i = 0;
-    while i < NDB_NC fuel 16777216 {
+    let nc = ndb_nc();
+    while i < nc && i < NDB_NC fuel 16777216 {
         let r = ndb_cell_at(i, e, mpt_sl(ndbc_cb, NDB_CKB, fill, 32), mpt_sl(ndbc_cb, NDB_CKB, wadd(fill, 32), 32));
         if r == 2 {
             return 2;
@@ -694,7 +695,7 @@ var ndbc_wsum: u64;                 // the checksum of the WAL record before ndb
         return 4;
     }
     let cnt = pf_r64(h, NDB_CH, 24);
-    if cnt > NDB_MAX {
+    if cnt > ndb_max() {
         return 4;
     }
     if ndb_clear() != 0 || ndbc_cb == 0 {
