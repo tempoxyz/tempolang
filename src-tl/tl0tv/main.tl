@@ -309,14 +309,22 @@ var tl0tv_neg: u64;
     }
     let m = tvt_bor(tvt_ne(tvp_pret[i], tvp_pret[j]), tvt_bnot(tvp_pconv[j]));
     m = tvt_bor(m, tvt_ne(tvp_pcy[i], tvp_pcy[j]));
-    let n = tvp_psn[i];
-    if n != tvp_psn[j] {
+    if tvp_psn[i] != tvp_psn[j] {
         return tvt_k(1);
     }
+    return tvt_bor(m, tl0tv_recmis(i, j, tvp_psn[i]));
+}
+
+// Records 0 .. n of paths i and j differ (stores and effects), as a term.
+@total fn tl0tv_recmis(i: u64, j: u64, n: u64) -> u64 {
+    let m = tvt_k(0);
     let k = 0;
     while k < n && k < TVP_STRUN fuel TVP_STRUN {
-        let x = tvp_pst[i] + k;
-        let y = tvp_pst[j] + k;
+        if i >= 16384 || j >= 16384 {
+            return tvt_k(1);
+        }
+        let x = wadd(tvp_pst[i], k);
+        let y = wadd(tvp_pst[j], k);
         if x >= TVP_STPOOL || y >= TVP_STPOOL {
             return tvt_k(1);
         }
@@ -327,6 +335,45 @@ var tl0tv_neg: u64;
         k = k + 1;
     }
     return m;
+}
+
+// The records of path i up to its last effect (tl0tv/path.tl tvp_event):
+// what of a run that trapped or exited the kernel saw.
+@total fn tl0tv_nev(i: u64) -> u64 {
+    if i >= 16384 {
+        return 0;
+    }
+    let n = tvp_psn[i];
+    let b = tvp_pst[i];
+    while n > 0 fuel TVP_STRUN {
+        let x = wadd(b, n - 1);
+        if x >= TVP_STPOOL || tvp_sps[x] >= TVP_EV {
+            break;
+        }
+        n = n - 1;
+    }
+    return n;
+}
+
+// Source path i and machine path j both trapped or both exited: whether
+// the exit codes or what the kernel saw differ (each effect's bytes are
+// memory, the same when the records before it agree), as a term; 0 for
+// two traps with no effects (nothing to compare).
+@total fn tl0tv_haltmis(i: u64, j: u64) -> u64 {
+    if i >= 16384 || j >= 16384 {
+        return tvt_k(1);
+    }
+    let n = tl0tv_nev(i);
+    let m = tvt_k(0);
+    if tvp_pk[i] == TVP_EXIT {
+        m = tvt_ne(tvp_pret[i], tvp_pret[j]);
+    } else if n == 0 && tl0tv_nev(j) == 0 {
+        return 0;
+    }
+    if n != tl0tv_nev(j) {
+        return tvt_k(1);
+    }
+    return tvt_bor(m, tl0tv_recmis(i, j, n));
 }
 
 var tl0tv_cex_i: u64;
@@ -442,7 +489,11 @@ var tl0tv_qm: [u64; TVP_PATHS];
                 return 2;
             }
             let kj = tvp_pk[j];
-            if !(ki == TVP_TRAP && kj == TVP_TRAP) && !tl0tv_clash(j) {
+            let h = 0;
+            if ki == kj && (ki == TVP_TRAP || ki == TVP_EXIT) {
+                h = tl0tv_haltmis(i, j);
+            }
+            if !(ki == TVP_TRAP && kj == TVP_TRAP && h == 0) && !tl0tv_clash(j) {
                 tl0tv_npair = wadd(tl0tv_npair, 1);
                 if tl0tv_npair > TL0TV_PAIRMAX || tvt_full {
                     tl0tv_markpc(i, 0);
@@ -451,8 +502,8 @@ var tl0tv_qm: [u64; TVP_PATHS];
                 let q = tl0tv_pcterm(j, tvt_k(1));
                 if ki == TVP_RET && kj == TVP_RET {
                     q = tvt_band(q, tl0tv_mismatch(i, j));
-                } else if ki == TVP_EXIT && kj == TVP_EXIT {
-                    q = tvt_band(q, tvt_ne(tvp_pret[i], tvp_pret[j]));
+                } else if h != 0 {
+                    q = tvt_band(q, h);
                 }
                 if !(tvt_isk(q) && tvt_v(q) == 0) {
                     tl0tv_qm[m] = q;
@@ -617,6 +668,33 @@ var tl0tv_tkn: [u8; 96] = "? add sub mul div shift bounds u8 fuel depth carryIn 
     tl0tv_put('/');
     tl0tv_putn(tvp_psn[j]);
     tl0tv_p(28);
+    // the first record that differs: its index, size, address and value on each side
+    let k2 = 0;
+    while k2 < tvp_psn[i] && k2 < tvp_psn[j] && k2 < TVP_STRUN fuel TVP_STRUN {
+        let x = wadd(tvp_pst[i], k2);
+        let y = wadd(tvp_pst[j], k2);
+        if x >= TVP_STPOOL || y >= TVP_STPOOL {
+            break;
+        }
+        if tvp_sps[x] != tvp_sps[y] || tvt_get(tvp_spa[x]) != tvt_get(tvp_spa[y]) || tvt_get(tvp_spv[x]) != tvt_get(tvp_spv[y]) {
+            tl0tv_put(' ');
+            tl0tv_putn(k2);
+            tl0tv_put(':');
+            tl0tv_putn(tvp_sps[x]);
+            tl0tv_put(' ');
+            tl0tv_puth(tvt_get(tvp_spa[x]));
+            tl0tv_put(' ');
+            tl0tv_puth(tvt_get(tvp_spv[x]));
+            tl0tv_put('/');
+            tl0tv_putn(tvp_sps[y]);
+            tl0tv_put(' ');
+            tl0tv_puth(tvt_get(tvp_spa[y]));
+            tl0tv_put(' ');
+            tl0tv_puth(tvt_get(tvp_spv[y]));
+            break;
+        }
+        k2 = k2 + 1;
+    }
     return 0;
 }
 
@@ -714,6 +792,32 @@ var tl0tv_tkn: [u8; 96] = "? add sub mul div shift bounds u8 fuel depth carryIn 
     return 0;
 }
 
+// Whether path i is one no input takes: its condition, with the
+// assumptions and the facts, unsatisfiable (a checked proof). A path that
+// went out of scope obliges nothing then, whatever stopped it (a loop on
+// a branch no input takes runs into a budget on decisions already made,
+// with no new fork for pruning to rule out).
+@total fn tl0tv_dead(i: u64) -> u64 {
+    let a = tvt_k(1);
+    if tvp_asm != 0 {
+        a = tvp_asm;
+    }
+    if tvp_facts != 0 {
+        a = tvt_band(a, tvp_facts);
+    }
+    let q = tl0tv_pcterm(i, a);
+    if q == 0 || tvt_full {
+        return 0;
+    }
+    if tvt_isk(q) {
+        return tvt_v(q) == 0;
+    }
+    let nq = tvb_nq;
+    let r = tvp_sat(q, TVP_PBUDGET);
+    tvb_nq = nq;
+    return r == 0;
+}
+
 // Run side s (0 source of fn fi, 1 machine code at start) to all paths;
 // 0 when complete, else the first out-of-scope path's why.
 var tl0tv_why_at: u64;
@@ -737,7 +841,10 @@ var tl0tv_why_at: u64;
             return 1;
         }
         let i = s * TVP_PATHS + c - 1;
-        if i < 16384 && tvp_pk[i] == TVP_OOS {
+        if i < 16384 && tvp_pk[i] == TVP_OOS && tl0tv_dead(i) {
+            // no input takes it: dropped (its pool entries left unused)
+            tvp_np[s] = c - 1;
+        } else if i < 16384 && tvp_pk[i] == TVP_OOS {
             tl0tv_why_at = tvp_why_at;
             if tvp_why == 0 {
                 return 2;
@@ -873,8 +980,15 @@ var tl0tv_after: u64;
 // validated is printed SURVIVED (an equivalent mutant passes too: a jump
 // to the next instruction, an add of 0).
 @total fn tl0tv_mutants(i: u64, trap: u64, st: u64, end: u64) -> u64 {
-    let n = tvo_decode(st, end);
+    // the effects of the check that validated it
     let k = 0;
+    while k < tl0tv_nevpc && k < 8 fuel 8 {
+        tl0tv_evs[k] = tl0tv_evpc[k];
+        k = k + 1;
+    }
+    tl0tv_nevs = k;
+    let n = tvo_decode(st, end);
+    k = 0;
     let nj = 0;
     let na = 0;
     let nv = 0;
@@ -933,17 +1047,192 @@ var tl0tv_after: u64;
         k = k + 1;
     }
     tl0tv_loop_mutants(i, trap, st, end);
+    tl0tv_eff_mutants(i, trap, st);
+    return 0;
+}
+
+// The code positions after the syscalls the machine side ran (each
+// effect's, tl0tv/path.tl tvp_event), for the planted bugs below.
+var tl0tv_evpc: [u64; 8];
+var tl0tv_nevpc: u64;
+@total fn tl0tv_evpos(p: u64) -> u64 {
+    let k = 0;
+    while k < tl0tv_nevpc && k < 8 fuel 8 {
+        if tl0tv_evpc[k] == p {
+            return 0;
+        }
+        k = k + 1;
+    }
+    if tl0tv_nevpc < 8 {
+        tl0tv_evpc[tl0tv_nevpc] = p;
+        tl0tv_nevpc = tl0tv_nevpc + 1;
+    }
+    return 0;
+}
+// Whether the code at p holds bytes a, b, c (b or c 256: any).
+@total fn tl0tv_at3(p: u64, a: u64, b: u64, c: u64) -> u64 {
+    if p >= ASM_CAP - 3 {
+        return 0;
+    }
+    return asm_code[p] == a && (b == 256 || asm_code[p + 1] == b) && (c == 256 || asm_code[p + 2] == c);
+}
+// Whether the code at p is three pushes of constants (mov eax, imm32;
+// push rax), a write's fd, offset and length as tl0c pushes them.
+@total fn tl0tv_rw(p: u64) -> u64 {
+    let d = 0;
+    while d < 3 fuel 3 {
+        let q = wadd(p, wmul(d, 6));
+        if !tl0tv_at3(q, 0xb8, 256, 256) || !tl0tv_at3(wadd(q, 5), 0x50, 256, 256) {
+            return 0;
+        }
+        d = d + 1;
+    }
+    return 1;
+}
+// The syscall number's byte of the syscall at s (mov eax, imm32 or movabs
+// rax, imm64 just before it), or ASM_CAP.
+@total fn tl0tv_nrb(s: u64) -> u64 {
+    if s >= 10 && tl0tv_at3(s - 10, 0x48, 0xb8, 256) {
+        return wsub(s, 8);
+    }
+    if s >= 5 && s < ASM_CAP && asm_code[s - 5] == 0xb8 {
+        return s - 4;
+    }
+    return ASM_CAP;
+}
+
+// Planted bugs in the effects function i's code ran (the syscalls of the
+// check before, tl0tv_evpc; offsets in the report are from the function's
+// start st to the byte planted, wrapping when the code is before it): a write (tl0c/x86.tl
+// asm_sys_rw) dropped (its syscall made mov eax, eax), made another
+// syscall (number 1 made 3) or given its offset as its length and the
+// reverse (pop rdx and pop rsi swapped); for the arena's mapping
+// (tl0c/gen.tl gen_runtime), the mmap made a file mapping (MAP_ANONYMOUS
+// dropped: memory not zeroed) or a read-only one, mmap and madvise swapped
+// (the effects reordered), and in arena_alloc's code the size's rounding
+// wrong (add 7 made add 15, and -8 made and -4), its bound's ja negated
+// and the store of the next free byte made a load (the allocation
+// dropped). Each must come out a counterexample, as tl0tv_mutants' do.
+var tl0tv_evs: [u64; 8];
+var tl0tv_nevs: u64;
+@total fn tl0tv_eff_mutants(i: u64, trap: u64, st: u64) -> u64 {
+    let n = tl0tv_nevs;
+    let mad = ASM_CAP;
+    let wr = ASM_CAP;
+    let k = 0;
+    while k < n && k < 8 fuel 8 {
+        let s = wsub(tl0tv_evs[k], 2);
+        let nb = tl0tv_nrb(s);
+        if nb < ASM_CAP && asm_code[nb] == 28 {
+            mad = nb;
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < n && k < 8 fuel 8 {
+        let s = wsub(tl0tv_evs[k], 2);
+        let nb = tl0tv_nrb(s);
+        if nb < ASM_CAP && s < ASM_CAP - 2 && asm_code[nb] == 1 && s >= 74 && tl0tv_at3(wsub(s, 57), 0x5a, 0x5e, 256) && tl0tv_rw(wsub(s, 75)) {
+            // the arguments of this write and of the one before exchanged
+            // (the two writes reordered)
+            if wr < ASM_CAP {
+                let d = 0;
+                while d < 3 fuel 3 {
+                    let p = wadd(wr, wmul(d, 6));
+                    let q = wadd(wsub(s, 74), wmul(d, 6));
+                    if p < ASM_CAP && q < ASM_CAP {
+                        tl0tv_mq(p, asm_code[p] ^ asm_code[q]);
+                        tl0tv_mq(q, asm_code[p] ^ asm_code[q]);
+                    }
+                    d = d + 1;
+                }
+                tl0tv_mutgo(i, trap, wsub(wsub(s, 74), st));
+            }
+            wr = wsub(s, 74);
+        }
+        if nb < ASM_CAP && s < ASM_CAP - 2 && asm_code[nb] == 1 {
+            tl0tv_mut2(i, trap, s, 0x86, wadd(s, 1), 0xc5, wsub(s, st));
+            tl0tv_mut2(i, trap, nb, 2, ASM_CAP, 0, wsub(nb, st));
+            if s >= 57 && tl0tv_at3(wsub(s, 57), 0x5a, 0x5e, 256) {
+                tl0tv_mut2(i, trap, wsub(s, 57), 4, wsub(s, 56), 4, wsub(wsub(s, 57), st));
+            }
+        } else if nb < ASM_CAP && asm_code[nb] == 9 {
+            let j = 0;
+            while j < 32 && j < s fuel 32 {
+                let p = wsub(wsub(s, 1), j);
+                if tl0tv_at3(p, 0x41, 0xba, 0x22) {
+                    tl0tv_mut2(i, trap, wadd(p, 2), 0x20, ASM_CAP, 0, wsub(wadd(p, 2), st));
+                }
+                if tl0tv_at3(p, 0xba, 3, 0) {
+                    tl0tv_mut2(i, trap, wadd(p, 1), 2, ASM_CAP, 0, wsub(wadd(p, 1), st));
+                }
+                j = j + 1;
+            }
+            if mad < ASM_CAP {
+                tl0tv_mut2(i, trap, nb, 0x15, mad, 0x15, wsub(nb, st));
+            }
+            let a = tl0tv_pos(l_arena);
+            j = 0;
+            while j < 128 && a != 0 fuel 128 {
+                let p = wadd(a, j);
+                if tl0tv_at3(p, 0x48, 0x83, 0xc0) && tl0tv_at3(wadd(p, 3), 7, 256, 256) {
+                    tl0tv_mut2(i, trap, wadd(p, 3), 0x08, ASM_CAP, 0, wsub(wadd(p, 3), st));
+                } else if tl0tv_at3(p, 0x48, 0x83, 0xe0) && tl0tv_at3(wadd(p, 3), 0xf8, 256, 256) {
+                    tl0tv_mut2(i, trap, wadd(p, 3), 0x04, ASM_CAP, 0, wsub(wadd(p, 3), st));
+                } else if tl0tv_at3(p, 0x48, 0x3b, 0x71) && tl0tv_at3(wadd(p, 4), 0x0f, 0x87, 256) {
+                    tl0tv_mut2(i, trap, wadd(p, 5), 1, ASM_CAP, 0, wsub(wadd(p, 5), st));
+                } else if tl0tv_at3(p, 0x48, 0x89, 0x31) {
+                    tl0tv_mut2(i, trap, wadd(p, 1), 2, ASM_CAP, 0, wsub(wadd(p, 1), st));
+                }
+                j = j + 1;
+            }
+        }
+        k = k + 1;
+    }
     return 0;
 }
 
 // One planted bug: byte at of the code xor x, checked quietly, then put
 // back; prints its verdict at offset off.
 @total fn tl0tv_mut1(i: u64, trap: u64, at: u64, x: u64, off: u64) -> u64 {
-    if at >= ASM_CAP || (tl0tv_monly != 0 && tl0tv_monly != wadd(off, 1)) {
+    return tl0tv_mut2(i, trap, at, x, ASM_CAP, 0, off);
+}
+// The same, with byte at2 xor x2 too (at2 ASM_CAP: none).
+@total fn tl0tv_mut2(i: u64, trap: u64, at: u64, x: u64, at2: u64, x2: u64, off: u64) -> u64 {
+    tl0tv_mq(at, x);
+    tl0tv_mq(at2, x2);
+    return tl0tv_mutgo(i, trap, off);
+}
+// The bytes (code position, xor) of the bug being planted, up to 8.
+var tl0tv_mat: [u64; 8];
+var tl0tv_mx: [u64; 8];
+var tl0tv_mold: [u64; 8];
+var tl0tv_mn: u64;
+@total fn tl0tv_mq(at: u64, x: u64) -> u64 {
+    if at < ASM_CAP && tl0tv_mn < 8 {
+        tl0tv_mat[tl0tv_mn] = at;
+        tl0tv_mx[tl0tv_mn] = x;
+        tl0tv_mn = tl0tv_mn + 1;
+    }
+    return 0;
+}
+// Plant the queued bytes, check quietly, put them back; prints the verdict
+// at offset off.
+@total fn tl0tv_mutgo(i: u64, trap: u64, off: u64) -> u64 {
+    let n = tl0tv_mn;
+    tl0tv_mn = 0;
+    if n == 0 || (tl0tv_monly != 0 && tl0tv_monly != wadd(off, 1)) {
         return 0;
     }
-    let old = asm_code[at];
-    asm_code[at] = (old ^ x) & 255;
+    let k = 0;
+    while k < n && k < 8 fuel 8 {
+        let at = tl0tv_mat[k];
+        if at < ASM_CAP {
+            tl0tv_mold[k] = asm_code[at];
+            asm_code[at] = (asm_code[at] ^ tl0tv_mx[k]) & 255;
+        }
+        k = k + 1;
+    }
     let c0 = tl0tv_nval;
     let c1 = tl0tv_ncex;
     let c2 = tl0tv_nunk;
@@ -965,7 +1254,13 @@ var tl0tv_after: u64;
     tl0tv_noos = c3;
     tl0tv_tpaths = c4;
     tl0tv_tq = c5;
-    asm_code[at] = old;
+    while k > 0 fuel 8 {
+        k = k - 1;
+        let at = tl0tv_mat[k];
+        if at < ASM_CAP {
+            asm_code[at] = tl0tv_mold[k] & 255;
+        }
+    }
     tl0tv_p(0);
     if i < MAX_FN {
         tl0tv_put_sym(fl_sym[i]);
@@ -1112,6 +1407,7 @@ var tl0tv_whys: [u8; 96] = "? table decisions stores terms paths budget intrinsi
     }
     let start = tl0tv_pos(fn_label[sym]);
     let np = fn_np[sym];
+    tl0tv_nevpc = 0;
     // a function that runs a loop: first with cut points at its loops'
     // heads (tl0tv/cut.tl), then random tests, then every path
     if tl0tv_nocut == 0 && tvc_has_loop(i) {

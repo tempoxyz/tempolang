@@ -91,22 +91,6 @@ var tvm_rets: [u64; 32];
     }
     return 0;
 }
-// The 32-bit value v sign-extended to 64 bits.
-@total fn tvm_sx32(v: u64) -> u64 {
-    let x = v & 0xffffffff;
-    if x >= 0x80000000 {
-        return x | 0xffffffff00000000;
-    }
-    return x;
-}
-@total fn tvm_sx8(v: u64) -> u64 {
-    let x = v & 255;
-    if x >= 128 {
-        return x | 0xffffffffffffff00;
-    }
-    return x;
-}
-
 @total fn tvm_oos(why: u64) -> u64 {
     tvp_oos(200 + why, tvm_pc);
     if tvm_end == 0 {
@@ -611,6 +595,11 @@ var tvm_lda: [u64; TVM_LDS];
         w = 64;
     }
     let bx = tvm_rex & 1;
+    // the byte forms below (84, 88, 8a, a8, c6) are the even opcodes
+    let wb = w;
+    if (b & 1) == 0 {
+        wb = 8;
+    }
     if xd_get(bufaddr(tvm_xd), XD_W_VEX) == 1 {
         return tvm_stepv(p0);
     }
@@ -621,90 +610,62 @@ var tvm_lda: [u64; TVM_LDS];
     if b < 0x40 && (b & 7) < 6 {
         let op = (b >> 3) & 7;
         let f = b & 7;
-        if f == 4 || f == 5 {
-            let ww = w;
-            let imm = 0;
-            if f == 4 {
-                ww = 8;
-                imm = tvm_sx8(tvm_imm(1));
-            } else {
-                imm = tvm_sx32(tvm_imm(4));
+        if f >= 4 {
+            let imm = tvm_imm(1);
+            if f == 5 {
+                imm = xd_sext(tvm_imm(4), 4);
             }
-            let r = tvm_alu(op, tvm_rd(0, ww), tvt_k(imm & tvm_mask(ww)), ww);
+            let r = tvm_alu(op, tvm_rd(0, wb), tvt_k(imm & tvm_mask(wb)), wb);
             if op != 7 {
-                tvm_wr(0, ww, r);
+                tvm_wr(0, wb, r);
             }
-                return 0;
-        }
-        let ww = w;
-        if f == 0 || f == 2 {
-            ww = 8;
+            return 0;
         }
         if f < 2 {
-            let r = tvm_alu(op, tvm_rmrd(ww), tvm_rd(tvm_mreg, ww), ww);
+            let r = tvm_alu(op, tvm_rmrd(wb), tvm_rd(tvm_mreg, wb), wb);
             if op != 7 {
-                tvm_rmwr(ww, r);
+                tvm_rmwr(wb, r);
             }
         } else {
-            let r = tvm_alu(op, tvm_rd(tvm_mreg, ww), tvm_rmrd(ww), ww);
+            let r = tvm_alu(op, tvm_rd(tvm_mreg, wb), tvm_rmrd(wb), wb);
             if op != 7 {
-                tvm_wr(tvm_mreg, ww, r);
+                tvm_wr(tvm_mreg, wb, r);
             }
         }
         return 0;
     }
     if b == 0x80 || b == 0x81 || b == 0x83 {
-        let ww = w;
-        let imm = 0;
+        let imm = xd_sext(tvm_imm(4), 4);
         if b == 0x80 {
-            ww = 8;
             imm = tvm_imm(1);
         } else if b == 0x83 {
-            imm = tvm_sx8(tvm_imm(1));
-        } else {
-            imm = tvm_sx32(tvm_imm(4));
+            imm = xd_sext(tvm_imm(1), 1);
         }
         let op = tvm_mreg & 7;
-        let r = tvm_alu(op, tvm_rmrd(ww), tvt_k(imm & tvm_mask(ww)), ww);
+        let r = tvm_alu(op, tvm_rmrd(wb), tvt_k(imm & tvm_mask(wb)), wb);
         if op != 7 {
-            tvm_rmwr(ww, r);
+            tvm_rmwr(wb, r);
         }
         return 0;
     }
     if b == 0x84 || b == 0x85 {
-        let ww = w;
-        if b == 0x84 {
-            ww = 8;
-        }
-        tvm_alu(4, tvm_rmrd(ww), tvm_rd(tvm_mreg, ww), ww);
+        tvm_alu(4, tvm_rmrd(wb), tvm_rd(tvm_mreg, wb), wb);
         return 0;
     }
     if b == 0xa8 || b == 0xa9 {
-        let ww = w;
-        let imm = 0;
-        if b == 0xa8 {
-            ww = 8;
-            imm = tvm_imm(1);
-        } else {
-            imm = tvm_sx32(tvm_imm(4));
+        let imm = tvm_imm(1);
+        if b == 0xa9 {
+            imm = xd_sext(tvm_imm(4), 4);
         }
-        tvm_alu(4, tvm_rd(0, ww), tvt_k(imm & tvm_mask(ww)), ww);
+        tvm_alu(4, tvm_rd(0, wb), tvt_k(imm & tvm_mask(wb)), wb);
         return 0;
     }
     if b == 0x88 || b == 0x89 {
-        let ww = w;
-        if b == 0x88 {
-            ww = 8;
-        }
-        tvm_rmwr(ww, tvm_rd(tvm_mreg, ww));
+        tvm_rmwr(wb, tvm_rd(tvm_mreg, wb));
         return 0;
     }
     if b == 0x8a || b == 0x8b {
-        let ww = w;
-        if b == 0x8a {
-            ww = 8;
-        }
-        tvm_wr(tvm_mreg, ww, tvm_rmrd(ww));
+        tvm_wr(tvm_mreg, wb, tvm_rmrd(wb));
         return 0;
     }
     if b == 0x8d {
@@ -720,13 +681,11 @@ var tvm_lda: [u64; TVM_LDS];
             tvm_oos(12);
             return 0;
         }
+        let imm = xd_sext(tvm_imm(4), 4);
         if b == 0xc6 {
-            let imm = tvm_imm(1);
-            tvm_rmwr(8, tvt_k(imm));
-        } else {
-            let imm = tvm_sx32(tvm_imm(4));
-            tvm_rmwr(w, tvt_k(imm & tvm_mask(w)));
+            imm = tvm_imm(1);
         }
+        tvm_rmwr(wb, tvt_k(imm & tvm_mask(wb)));
         return 0;
     }
     if b >= 0xb8 && b <= 0xbf {
@@ -748,19 +707,19 @@ var tvm_lda: [u64; TVM_LDS];
         return 0;
     }
     if b == 0x68 {
-        tvm_push(tvt_k(tvm_sx32(tvm_imm(4))));
+        tvm_push(tvt_k(xd_sext(tvm_imm(4), 4)));
         return 0;
     }
     if b == 0x6a {
-        tvm_push(tvt_k(tvm_sx8(tvm_imm(1))));
+        tvm_push(tvt_k(xd_sext(tvm_imm(1), 1)));
         return 0;
     }
     if b == 0x69 || b == 0x6b {
         let imm = 0;
         if b == 0x6b {
-            imm = tvm_sx8(tvm_imm(1));
+            imm = xd_sext(tvm_imm(1), 1);
         } else {
-            imm = tvm_sx32(tvm_imm(4));
+            imm = xd_sext(tvm_imm(4), 4);
         }
         if w != 64 {
             tvm_oos(13);
@@ -807,26 +766,14 @@ var tvm_lda: [u64; TVM_LDS];
             n = tvm_rd(1, 64);
         }
         let op = tvm_mreg & 7;
-        if w != 64 {
-            // shr / shl of a 32-bit register: the carry is the last bit out
-            if (op == 5 || op == 4) && tvt_isk(n) && tvt_v(n) >= 1 && tvt_v(n) <= 31 {
-                let k = tvt_v(n);
-                let x32 = tvm_rmrd(32);
-                let r32 = tvt_shr(x32, n);
-                let cf = tvt_and(tvt_shr(x32, tvt_k(wsub(k, 1))), tvt_k(1));
-                if op == 4 {
-                    r32 = tvt_shl(x32, n);
-                    cf = tvt_and(tvt_shr(x32, tvt_k(wsub(32, k))), tvt_k(1));
-                }
-                tvm_rmwr(32, r32);
-                tvm_setf(TVF_CF, 0, 0, 0, 32);
-                tvm_fcf = cf;
-                        return 0;
-            }
+        // shr and shl by 1 .. w - 1 set the carry, the last bit out; of a
+        // 32-bit register only those are in scope
+        let sc = (op == 5 || op == 4) && tvt_isk(n) && tvt_v(n) >= 1 && tvt_v(n) < w;
+        if w != 64 && !sc {
             tvm_oos(15);
             return 0;
         }
-        let x = tvm_rmrd(64);
+        let x = tvm_rmrd(w);
         let r = 0;
         if op == 0 {
             r = tvt_rotl(x, n);
@@ -842,15 +789,15 @@ var tvm_lda: [u64; TVM_LDS];
             tvm_oos(15);
             return 0;
         }
-        tvm_rmwr(64, r);
-        tvm_setf(TVF_NONE, 0, 0, 0, 64);
-        if (op == 5 || op == 4) && tvt_isk(n) && tvt_v(n) >= 1 && tvt_v(n) <= 63 {
+        tvm_rmwr(w, r);
+        tvm_setf(TVF_NONE, 0, 0, 0, w);
+        if sc {
             let k = tvt_v(n);
             let cf = tvt_and(tvt_shr(x, tvt_k(wsub(k, 1))), tvt_k(1));
             if op == 4 {
-                cf = tvt_and(tvt_shr(x, tvt_k(wsub(64, k))), tvt_k(1));
+                cf = tvt_and(tvt_shr(x, tvt_k(wsub(w, k))), tvt_k(1));
             }
-            tvm_setf(TVF_CF, 0, 0, 0, 64);
+            tvm_setf(TVF_CF, 0, 0, 0, w);
             tvm_fcf = cf;
         }
         return 0;
@@ -1118,13 +1065,19 @@ var tvm_vt: [u64; 32];
         return 0;
     }
     if b == 0x05 {
-        // syscall: exit (60) ends the run with rdi; any other is out of scope
+        // syscall: exit (60) ends the run with rdi; any other number is an
+        // effect (tl0tv/path.tl tvp_event) of rdi, rsi, rdx, r10, r8, r9,
+        // rax its answer, rcx and r11 unknown after it
         let n = tvm_reg(0);
-        if tvt_isk(n) && tvt_v(n) == 60 {
+        if !tvt_isk(n) {
+            tvm_oos(25);
+        } else if tvt_v(n) == 60 {
             tvm_end = 5;
-            return 0;
+        } else {
+            tvm_setreg(0, tvp_event(tvt_v(n), tvm_reg(7), tvm_reg(6), tvm_reg(2), tvm_reg(10), tvm_reg(8), tvm_reg(9)));
+            tvm_setreg(1, tvt_var(wadd(tvp_evid, 1)));
+            tvm_setreg(11, tvt_var(wadd(tvp_evid, 2)));
         }
-        tvm_oos(25);
         return 0;
     }
     tvm_oos(20);
@@ -1135,7 +1088,7 @@ var tvm_vt: [u64; 32];
 @total fn tvm_stepf7(w: u64) -> u64 {
     let op = tvm_mreg & 7;
     if op == 0 {
-        let imm = tvm_sx32(tvm_imm(4));
+        let imm = xd_sext(tvm_imm(4), 4);
         tvm_alu(4, tvm_rmrd(w), tvt_k(imm & tvm_mask(w)), w);
         return 0;
     }

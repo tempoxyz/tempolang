@@ -9,8 +9,9 @@
 #      is there), each in its own process under a time limit: tl0c's x86-64
 #      for the function against the function's tl0 semantics;
 #   3. refutes planted bugs in validated functions (tl0tv NAME= mutate:
-#      conditional jumps negated, adds made subs): each must come out a
-#      counterexample.
+#      conditional jumps negated, adds made subs, the writes and arena
+#      allocations they run broken; tests/tl0tv/effects.tl's writes too):
+#      each must come out a counterexample.
 # With PREFIX and files given, only the functions of that program whose
 # names start with PREFIX (2); -s adds the search for cheaper equivalent
 # code in each validated function (tl0tv NAME= super), decoded with objdump
@@ -292,27 +293,30 @@ echo "tl0tv: $nok/$nfn functions of $progs programs translation-validated ($nfai
 
 # 3. planted bugs in validated functions: each must be refuted
 k=0; n=0
-for fn in w_add_c_s w_sub_s w_neg_s w_lt_s w_slt_s w_eq w_is_zero w_fits64 w_copy w_mul64 w_nlz32 w_clz64 w_shl w_sar w_signext w_byte w_pick w_from_be_s; do
-    grep -q "^tl0tv: $fn ok (" "$OUT/word.res" 2> /dev/null || continue
-    timeout $((TIME * 4)) "$OUT/tl0tv" "$fn=" mutate < "$OUT/word.in" > "$OUT/mut.out" 2>&1
+# mut TAG FN: the planted bugs in function FN of $OUT/TAG.in, counted
+mut() {
+    timeout $((TIME * 4)) "$OUT/tl0tv" "$2=" mutate < "$OUT/$1.in" > "$OUT/mut.out" 2>&1
     while read -r line; do
         case $line in
-            "tl0tv: $fn mutant "*" refuted") k=$((k + 1)); n=$((n + 1)) ;;
-            "tl0tv: $fn mutant "*" SURVIVES") n=$((n + 1)); bad=$((bad + 1)); echo "FAIL $line" ;;
+            "tl0tv: $2 mutant "*" refuted") k=$((k + 1)); n=$((n + 1)) ;;
+            "tl0tv: $2 mutant "*" SURVIVES") n=$((n + 1)); bad=$((bad + 1)); echo "FAIL $line" ;;
         esac
     done < "$OUT/mut.out"
+}
+for fn in w_add_c_s w_sub_s w_neg_s w_lt_s w_slt_s w_eq w_is_zero w_fits64 w_copy w_mul64 w_nlz32 w_clz64 w_shl w_sar w_signext w_byte w_pick w_from_be_s w_init w_new; do
+    grep -q "^tl0tv: $fn ok (" "$OUT/word.res" 2> /dev/null && mut word $fn
 done
 # and in std functions validated through loop cut points (tl0tv/cut.tl),
 # with the planted bugs in their loop bodies
 for fn in std_span_fill std_span_copy std_span_find8 std_bitset_count std_bitset_zero std_table_find std_table_zero std_hex_encode std_sort_is_sorted std_sort_sift std_sort_find; do
-    grep -q "^tl0tv: $fn ok (" "$OUT/std.res" 2> /dev/null || continue
-    timeout $((TIME * 4)) "$OUT/tl0tv" "$fn=" mutate < "$OUT/std.in" > "$OUT/mut.out" 2>&1
-    while read -r line; do
-        case $line in
-            "tl0tv: $fn mutant "*" refuted") k=$((k + 1)); n=$((n + 1)) ;;
-            "tl0tv: $fn mutant "*" SURVIVES") n=$((n + 1)); bad=$((bad + 1)); echo "FAIL $line" ;;
-        esac
-    done < "$OUT/mut.out"
+    grep -q "^tl0tv: $fn ok (" "$OUT/std.res" 2> /dev/null && mut std $fn
+done
+# and in the writes of the effects' negative controls (tests/tl0tv/effects.tl,
+# not counted as validated): each must be validated, its bugs refuted
+for f in $S/rt.tl tests/tl0tv/effects.tl; do cat "$f"; printf '\n\034'; done > "$OUT/eff.in"
+for fn in tvfx_write2; do
+    mut eff $fn
+    grep -q "^tl0tv: $fn ok (" "$OUT/mut.out" || { bad=$((bad + 1)); echo "FAIL $fn: $(grep "^tl0tv: $fn " "$OUT/mut.out" | head -n 1)"; }
 done
 echo "tl0tv mutants refuted $k/$n"
 [ $bad = 0 ]

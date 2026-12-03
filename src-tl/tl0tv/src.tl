@@ -21,11 +21,11 @@
 //   it and give the value; a global array or struct named as a value is its
 //   address. All traps are one outcome (tl0c compiles every one to the same
 //   ud2).
-// exit(x) ends the run with exit code x. Out of scope (the path ends with
-// TVP_OOS and the function is reported so): the other syscalls and the
-// intrinsics that make them (read, write, mmap, arena_alloc, argc, argv,
-// mprotect, call2, syscall6, arena_reserve), calldepth, string literals,
-// more than 8 nested calls.
+// exit(x) ends the run with exit code x; write, arena_alloc and syscall6
+// are effects (tvq_write, tvq_arena; tl0tv/path.tl tvp_event). Out of scope
+// (the path ends with TVP_OOS and the function is reported so): read, mmap,
+// argc, argv, mprotect, call2, arena_reserve, a syscall6 of exit or of no
+// constant number, calldepth, string literals, more than 8 nested calls.
 // adc(a, b, c) traps when c > 1 and gives a + b + c, its carry out the
 // carry state carry() reads; sbb the same with a - b - c and the borrow.
 //
@@ -178,21 +178,19 @@ var tvq_argv: [u64; 128];
         tvq_chk(tvt_ne(tvt_mulh(l, r), tvt_k(0)), 3);
         return tvt_mul(l, r);
     }
-    if op == P_SLASH {
+    if op == P_SLASH || op == P_PCT {
         tvq_chk(tvt_eq(r, tvt_k(0)), 4);
+        if op == P_PCT {
+            return tvt_urem(l, r);
+        }
         return tvt_udiv(l, r);
     }
-    if op == P_PCT {
-        tvq_chk(tvt_eq(r, tvt_k(0)), 4);
-        return tvt_urem(l, r);
-    }
-    if op == P_SHL {
+    if op == P_SHL || op == P_SHR {
         tvq_chk(tvt_ult(tvt_k(63), r), 5);
+        if op == P_SHR {
+            return tvt_shr(l, r);
+        }
         return tvt_shl(l, r);
-    }
-    if op == P_SHR {
-        tvq_chk(tvt_ult(tvt_k(63), r), 5);
-        return tvt_shr(l, r);
     }
     if op == P_AMP {
         return tvt_and(l, r);
@@ -616,6 +614,15 @@ var tvq_argv: [u64; 128];
         if s == S_VCOPY || s == S_VZERO || s == S_VISZERO || s == S_VEQ {
             return tvq_wide(s, x, y, tvq_arg(b, 2));
         }
+        if s == S_ARENA {
+            return tvq_arena(x);
+        }
+        if s == S_WRITE {
+            return tvq_write(x, y, tvq_arg(b, 2), tvq_arg(b, 3));
+        }
+        if s == S_SYSCALL6 && tvt_isk(x) && tvt_v(x) != 60 {
+            return tvp_event(tvt_v(x), y, tvq_arg(b, 2), tvq_arg(b, 3), tvq_arg(b, 4), tvq_arg(b, 5), tvq_arg(b, 6));
+        }
         tvq_out(13);
         return tvt_k(0);
     }
@@ -734,6 +741,66 @@ var tvq_vb: [u64; 256];
         k = k + 1;
     }
     return tvt_k(0);
+}
+
+// arena_alloc(n), as lean/Tl0/Semantics.lean has it: n + 7 carrying
+// traps; else n + 7 rounded down to 8 bytes from the arena's next free
+// byte, the value, and an allocation that carries or ends past the arena
+// traps. The state is where tl0c's runtime keeps it (gen.tl gen_runtime):
+// the next free byte at rt_vars, 0 until the first allocation, the end at
+// rt_vars + 8. The first maps the arena, fresh zeroed memory: the
+// kernel's mmap of T0_ARENA_SIZE private anonymous unreserved read-write
+// bytes (an error, above 2^64 - 4096, traps) and its madvise(MADV_HUGEPAGE),
+// as effects; the state is then its base and end. (arena_reserve's sizes
+// are out of scope.)
+@total fn tvq_arena(n: u64) -> u64 {
+    let z = tvt_k(0);
+    let a = tvt_add(n, tvt_k(7));
+    let rv = tvt_k(rt_vars);
+    let re = tvt_k(wadd(rt_vars, 8));
+    if rs_used != 0 {
+        tvq_out(24);
+    }
+    if tvq_abort != 0 || tvq_chk(tvt_ult(a, n), 11) {
+        return z;
+    }
+    let cur = tvp_ld(8, tvp_ver(), rv);
+    if tvp_fork(tvt_eq(cur, z)) {
+        let sz = tvt_k(T0_ARENA_SIZE);
+        cur = tvp_event(9, z, sz, tvt_k(3), tvt_k(0x4022), tvt_k(TVT_ALL), z);
+        if tvq_chk(tvt_ult(tvt_k(0xfffffffffffff000), cur), 11) {
+            return z;
+        }
+        tvp_event(28, cur, sz, tvt_k(14), z, z, z);
+        tvp_store(rv, cur, 8);
+        tvp_store(re, tvt_add(cur, sz), 8);
+    }
+    let e = tvt_add(cur, tvt_and(a, tvt_k(0xfffffffffffffff8)));
+    if tvq_chk(tvt_bor(tvt_ult(e, cur), tvt_ult(tvp_ld(8, tvp_ver(), re), e)), 11) {
+        return z;
+    }
+    tvp_store(rv, e, 8);
+    return cur;
+}
+
+// write(fd, buf, off, len), buf a global [u8; N], as lean/Tl0/Semantics.lean
+// has it: off + len carrying or above N traps; else the kernel takes the
+// len bytes at buf + off for fd, an effect (whose bytes are memory, the
+// same on both sides of a pair whose records before it agree).
+@total fn tvq_write(fd: u64, buf: u64, off: u64, len: u64) -> u64 {
+    let s = 0;
+    while s < SYM_CAP && !(gv_def[s] != 0 && gv_addr[s] == tvt_v(buf)) fuel SYM_CAP {
+        s = s + 1;
+    }
+    if !tvt_isk(buf) || s >= SYM_CAP || gv_ty[s] >= MAX_TY || ty_kind[gv_ty[s]] != TYK_ARR {
+        tvq_out(25);
+        return tvt_k(0);
+    }
+    let e = tvt_add(off, len);
+    if tvq_chk(tvt_bor(tvt_ult(e, off), tvt_ult(tvt_k(ty_b[gv_ty[s]]), e)), 12) {
+        return tvt_k(0);
+    }
+    return tvp_event(1, fd, tvt_add(buf, off), len, 0, 0, 0);
 }
 
 // Bind function fi's parameters to the arguments at b (VAR k when
@@ -1194,7 +1261,8 @@ var tvq_afi: u64;
             break;
         }
         let nm = t;
-        let isp = tvq_named(tvh_val(nm), 0);
+        // tl0c's attribute words (tl0c/safety.tl sf_word_of): 9 pre, 17 span
+        let isp = sf_word_of(tvh_val(nm)) == 9;
         if a0 != 0 && (which == 0 || (which == 1 && isp) || (which == 2 && !isp)) {
             a = tvt_band(a, tvq_attr(dep - 1, nm, a0, e, which));
         }
@@ -1209,39 +1277,6 @@ var tvq_afi: u64;
     return a;
 }
 
-var tvq_s_pre: [u8; 8] = "pre";
-var tvq_s_span: [u8; 8] = "span";
-
-// Whether symbol s is named by the NUL-terminated w (at most 8 bytes).
-@total fn tvq_named(s: u64, w: u64) -> u64 {
-    if s >= SYM_CAP {
-        return 0;
-    }
-    let a = sym_start[s];
-    let n = sym_len[s];
-    if a >= POOL_CAP || n > 7 || n > POOL_CAP - a {
-        return 0;
-    }
-    let i = 0;
-    while i < n && i < 7 fuel 8 {
-        let c = 0;
-        if w == 0 {
-            c = tvq_s_pre[i];
-        } else {
-            c = tvq_s_span[i];
-        }
-        let j = a + i;
-        if j >= POOL_CAP || sym_pool[j] != c {
-            return 0;
-        }
-        i = i + 1;
-    }
-    if w == 0 {
-        return tvq_s_pre[n] == 0;
-    }
-    return tvq_s_span[n] == 0;
-}
-
 // Attribute at name token nm with arguments in parentheses lp .. rp.
 @rec(1024) fn tvq_attr(dep: u64, nm: u64, lp: u64, rp: u64, which: u64) -> u64 {
     let s = tvh_val(nm);
@@ -1249,7 +1284,7 @@ var tvq_s_span: [u8; 8] = "span";
         return tvt_k(1);
     }
     tvq_pok = tvt_k(1);
-    if tvq_named(s, 0) {
+    if sf_word_of(s) == 9 {
         tvh_tp = lp + 1;
         let c = tvq_expr(dep - 1, 1);
         if tvq_abort != 0 {
@@ -1258,7 +1293,7 @@ var tvq_s_span: [u8; 8] = "span";
         }
         return tvt_band(tvq_pok, tvt_truthy(c));
     }
-    if tvq_named(s, 1) {
+    if sf_word_of(s) == 17 {
         // @span(p, n, q, m, ...): each length n is a number of mapped bytes,
         // so it does not wrap and is at most 2^47 (region.tl rg_spans), and
         // the region ends below 2^47: p + n neither carries nor reaches 2^47.

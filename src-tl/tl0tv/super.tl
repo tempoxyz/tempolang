@@ -573,8 +573,8 @@ var tvo_cb: [u8; TVO_SCR];
 @total fn tvo_rm(op: u64, r: u64, d: u64) -> u64 {
     tvo_b(0x48 | ((r >> 3) << 2));
     tvo_b(op);
-    let sd = tvm_sx32(d);
-    if sd == tvm_sx8(d) {
+    let sd = xd_sext(d, 4);
+    if sd == xd_sext(d, 1) {
         tvo_b(0x45 | ((r & 7) << 3));
         tvo_b(d);
     } else {
@@ -599,8 +599,8 @@ var tvo_cb: [u8; TVO_SCR];
 }
 
 @total fn tvo_gen1(c: u64, a: u64, b: u64, v: u64, d: u64) -> u64 {
-    let fits8 = tvm_sx8(v) == v;
-    let fits32 = tvm_sx32(v) == v;
+    let fits8 = xd_sext(v, 1) == v;
+    let fits32 = xd_sext(v, 4) == v;
     if c < 7 {
         // op a, b: mov, add, or, and, sub, xor, cmp
         let ops = 0x39312921090189;
@@ -698,12 +698,12 @@ var tvo_cb: [u8; TVO_SCR];
         tvo_rm(0x89, a, d);
     } else if c == 30 {
         // mov a32, [rbp + d] (the low half, zero-extended)
-        let sd = tvm_sx32(d);
+        let sd = xd_sext(d, 4);
         if a >= 8 {
             tvo_b(0x44);
         }
         tvo_b(0x8b);
-        if sd == tvm_sx8(d) {
+        if sd == xd_sext(d, 1) {
             tvo_b(0x45 | ((a & 7) << 3));
             tvo_b(d);
         } else {

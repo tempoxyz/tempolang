@@ -26,7 +26,9 @@
 //     its fuel counter counts down as the source's does);
 //   - a fuel counter f and a local k: f + k or f - k keeps its T0 value
 //     (R): a loop tl0c compiled with no counter (the checker proved the
-//     fuel lasts) traps in the source only where k reached its bound.
+//     fuel lasts) traps in the source only where k reached its bound;
+//     and k <= f (also R), for a count down from at most the fuel (whose
+//     T0 differs by path: the count it starts at).
 // Every class of slots the candidates make equal is one fresh input (or
 // its T0, under S or M; a counter under R is its relation's term). Every
 // arrival at a cut, in every segment, must hold all of that cut's
@@ -665,13 +667,13 @@ var tvc_runs: u64;
             let l = 0;
             while l < nl && l < TVC_S fuel TVC_S {
                 let g = 0;
-                while g < 2 fuel 2 {
+                while g < 3 fuel 3 {
                     let r = tvc_nr;
                     if r < TVC_REL {
                         tvc_rc[r] = c;
                         tvc_rf[r] = wadd(nl, f);
                         tvc_rk[r] = l;
-                        tvc_rsg[r] = g & 1;
+                        tvc_rsg[r] = g & 3;
                         tvc_ra[r] = 1;
                         tvc_nr = r + 1;
                     }
@@ -1212,7 +1214,7 @@ var tvc_ufrel: [u64; 320];
     // a counter class with a standing relation to a local of another class
     let q = 0;
     while q < tvc_nr && q < TVC_REL fuel TVC_REL {
-        if tvc_rc[q] == c && tvc_ra[q] != 0 && tvc_rk[q] < nl && tvc_rf[q] < ns {
+        if tvc_rc[q] == c && tvc_ra[q] != 0 && tvc_rsg[q] < 2 && tvc_rk[q] < nl && tvc_rf[q] < ns {
             let rf = tvc_find(tvc_rf[q]);
             let rk = tvc_find(tvc_rk[q]);
             if rf != rk && tvc_ufinv[rf] == 0 && tvc_ufrel[rf] == TVC_REL && tvc_ufrel[rk] == TVC_REL {
@@ -1279,6 +1281,16 @@ var tvc_ufrel: [u64; 320];
             ra = tvt_band(ra, tvc_lit(q4));
         }
         q4 = q4 + 1;
+    }
+    // (R) a local at most a counter
+    let q6 = 0;
+    while q6 < tvc_nr && q6 < TVC_REL fuel TVC_REL {
+        let xk = wadd(c * TVC_S, tvc_rk[q6]);
+        let xf = wadd(c * TVC_S, tvc_rf[q6]);
+        if tvc_rc[q6] == c && tvc_ra[q6] != 0 && tvc_rsg[q6] == 2 && xk < 8192 && xf < 8192 {
+            ra = tvt_band(ra, tvt_ule(tvc_sv[xk], tvc_sv[xf]));
+        }
+        q6 = q6 + 1;
     }
     tvc_rasm[c] = ra;
     return 0;
@@ -1441,7 +1453,9 @@ var tvc_ufrel: [u64; 320];
             let v = tvc_sval(i, tvc_rk[q]);
             let f0 = tvc_t0(c, tvc_rf[q]);
             let k0 = tvc_t0(c, tvc_rk[q]);
-            if tvc_rsg[q] == 0 {
+            if tvc_rsg[q] == 2 {
+                m = tvt_bor(m, tvt_ult(f, v));
+            } else if tvc_rsg[q] == 0 {
                 m = tvt_bor(m, tvt_ne(tvt_add(f, v), tvt_add(f0, k0)));
             } else {
                 m = tvt_bor(m, tvt_ne(tvt_sub(f, v), tvt_sub(f0, k0)));
@@ -1562,7 +1576,9 @@ var tvc_ufrel: [u64; 320];
             let f0 = tvt_get(tvc_t0(c, tvc_rf[q]));
             let k0 = tvt_get(tvc_t0(c, tvc_rk[q]));
             let bad = 0;
-            if tvc_rsg[q] == 0 {
+            if tvc_rsg[q] == 2 {
+                bad = f < v;
+            } else if tvc_rsg[q] == 0 {
                 bad = wadd(f, v) != wadd(f0, k0);
             } else {
                 bad = wsub(f, v) != wsub(f0, k0);
@@ -1629,7 +1645,11 @@ var tvc_ufrel: [u64; 320];
                 let j = TVP_PATHS + m;
                 tl0tv_qm[m] = 0;
                 let kj = tvp_pk[j];
-                if !(ki == TVP_TRAP && kj == TVP_TRAP) && !tl0tv_clash(j) {
+                let h = 0;
+                if ki == kj && (ki == TVP_TRAP || ki == TVP_EXIT) {
+                    h = tl0tv_haltmis(i, j);
+                }
+                if !(ki == TVP_TRAP && kj == TVP_TRAP && h == 0) && !tl0tv_clash(j) {
                     tl0tv_npair = wadd(tl0tv_npair, 1);
                     if tl0tv_npair > TL0TV_PAIRMAX || tvt_full {
                         tl0tv_markpc(i, 0);
@@ -1638,8 +1658,8 @@ var tvc_ufrel: [u64; 320];
                     let q = tl0tv_pcterm(j, tvt_k(1));
                     if ki == TVP_RET && kj == TVP_RET {
                         q = tvt_band(q, tl0tv_mismatch(i, j));
-                    } else if ki == TVP_EXIT && kj == TVP_EXIT {
-                        q = tvt_band(q, tvt_ne(tvp_pret[i], tvp_pret[j]));
+                    } else if h != 0 {
+                        q = tvt_band(q, h);
                     } else if ki == TVP_CUT && kj == TVP_CUT {
                         q = tvt_band(q, tvc_cutmis(i, j));
                     }

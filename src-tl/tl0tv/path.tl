@@ -200,8 +200,8 @@ var tvp_cmu: [u8; TVP_CMCAP];
 }
 // Random tests (tl0tv/cut.tl tvc_refute): a byte never written is a hash
 // of its address and the test's seed (0 when tvp_cm_seed is 0), except
-// the bytes of a global scalar the checker bounds, which stay 0 so the
-// bound holds.
+// the bytes of a global scalar the checker bounds, which hold 0, the
+// bound or a hash below it, so the bound holds.
 var tvp_cm_seed: u64;
 @total fn tvp_cm_byte(a: u64) -> u64 {
     let b = 0;
@@ -212,7 +212,15 @@ var tvp_cm_seed: u64;
             let k = 0;
             while k < 64 && tvp_ga[h] != 0 fuel 64 {
                 if tvp_ga[h] == g && tvp_gn[h] > b {
-                    return 0;
+                    let x = wmul(wadd(g, wmul(tvp_cm_seed, 0xbf58476d1ce4e5b9)), 0x9e3779b97f4a7c15);
+                    let hi = tvp_gh[h];
+                    let v = 0;
+                    if (x & 3) == 1 {
+                        v = hi;
+                    } else if (x & 3) >= 2 && hi < 0xffffffffffffffff {
+                        v = (x >> 8) % (hi + 1);
+                    }
+                    return (v >> (8 * b)) & 255;
                 }
                 h = (h + 1) & TVP_GMASK;
                 k = k + 1;
@@ -673,7 +681,7 @@ var tvp_vbase: u64;
 
 // A store of size n (8 or 1) of value v at address a.
 @total fn tvp_store(a: u64, v: u64, n: u64) -> u64 {
-    if tvp_conc != 0 && tvt_isk(a) && tvt_isk(v) {
+    if tvp_conc != 0 && tvt_isk(a) && tvt_isk(v) && n <= 8 {
         tvp_cm_wr(tvt_v(a), tvt_v(v), n);
     }
     let j = tvp_nst;
@@ -686,6 +694,38 @@ var tvp_vbase: u64;
     tvp_sts[j] = n;
     tvp_nst = j + 1;
     return 0;
+}
+
+// An effect: syscall nr (a number) with arguments a .. f (write, 1, and
+// madvise, 28, read only a .. c), as three records of size TVP_EV + nr
+// among the stores, compared in order with them (tl0tv/main.tl), and a
+// new memory version after it (the kernel may write memory). Its answer
+// is write's length c (lean/Tl0/Semantics.lean: the kernel takes every
+// byte), else an input of its own, tvp_evid, numbered by the version it
+// was made at (so the same on both sides of a pair whose records agree);
+// tvp_evid + 1 and + 2 are free for the machine's rcx and r11.
+const TVP_EV = 16;
+var tvp_evid: u64;
+@total fn tvp_event(nr: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
+    tvp_evid = 0x4000000000000000 | (tvp_ver() << 2);
+    if tvp_side == 1 {
+        tl0tv_evpos(tvm_pc);
+    }
+    let z = tvt_k(0);
+    let r3 = nr == 1 || nr == 28;
+    let sz = wadd(TVP_EV, nr);
+    tvp_store(a, b, sz);
+    if r3 {
+        tvp_store(c, z, sz);
+        tvp_store(z, z, sz);
+        if nr == 1 {
+            return c;
+        }
+    } else {
+        tvp_store(c, d, sz);
+        tvp_store(e, f, sz);
+    }
+    return tvt_var(tvp_evid);
 }
 
 // The run ends on side s with outcome kind (TVP_*), its return value and,

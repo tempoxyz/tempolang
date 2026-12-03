@@ -225,6 +225,24 @@ the callee's code on the machine side and the callee's body on the source
 side, so a function is checked together with everything it calls (eight
 calls deep at most).
 
+Effects the kernel sees are records among the stores, compared in order
+with them (tl0tv/path.tl tvp_event): a syscall's number and arguments,
+then a new memory version (the kernel may write memory). The machine's
+syscall (exit aside) is one, rax its answer and rcx and r11 unknown after
+it; the source's write(fd, buf, off, len) traps as Lean's does (off + len
+carrying or past buf) and is the effect (1, fd, buf + off, len), its answer
+len (Lean's write takes every byte); syscall6 is its effect, its answer an
+input of its own. The bytes a write sends are memory, the same on both
+sides when the records before it agree, which is why a run that traps or
+exits is compared up to its last effect. arena_alloc is Lean's arenaAlloc
+over the state tl0c's runtime keeps (the next free byte at rt_vars, the end
+after it): the first allocation maps the arena, an mmap of fresh zeroed
+memory (private, anonymous) and a madvise as effects, an error trapping;
+a size whose rounding carries, or an allocation past the end, traps. A path
+that went out of scope while no input takes it (its condition unsatisfiable,
+a checked proof) is dropped: a loop on a branch no input takes reaches a
+budget with no new fork to prune.
+
 ### Solver and trusted base
 
 The solver is in-repo and in tl0. An AIG with structural hashing, Tseitin
@@ -264,7 +282,13 @@ What a "validated" rests on:
 The negative control: "tl0tv NAME= mutate" (step 3 of scripts/tl0tv.sh) negates each
 conditional jump but the depth guard and turns each add into a sub, up to
 four of each in each validated function, and checks again; every mutant
-must come out a counterexample.
+must come out a counterexample. The effects it ran get theirs too
+(tl0tv/main.tl tl0tv_eff_mutants): a write dropped, made another syscall,
+given its offset as its length, two writes' arguments exchanged
+(tests/tl0tv/effects.tl, a control not counted as validated); the arena's
+mapping not anonymous (not zeroed) or read-only, mmap and madvise swapped,
+its size rounded wrong, its bound's jump negated, its next free byte not
+stored.
 
 ### How it scales
 
