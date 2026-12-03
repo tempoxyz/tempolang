@@ -335,11 +335,13 @@ fn tp_bh_acct(a20: u64) -> u64 {
     return tempo_account_call(a20, inp, n, gas, env);
 }
 
-// A slot state.tl first sees without the node's lazy loads: no commitment.
+// A slot state.tl first sees without the node's lazy loads: no commitment
+// (nor the registration an earlier account at this slot index had).
 @halts("unreviewed") fn tp_cc_fresh(i: u64) -> u64 {
     if i >= SX_MAXA {
         rt_fatal(99); return 0;
     }
+    tp_reg[i] = 0;
     tp_ccd[i] = 0;
     if tp_cc != 0 {
         w_store4(tp_cc + 32 * i, 0, 0, 0, 0);
@@ -1057,10 +1059,11 @@ fn tp_root_key_gas(i: u64, caller: u64, charged: u64) -> Gas {
 // ---- T14 AA prewarm set (handler.rs warm_aa_accounts) --------------------
 // From T14 intrinsic_gas reads evm2's prewarm set (state().prewarm_set()),
 // not the journal: the caller, the first call's target, the base
-// precompiles (tp_warm_precompiles' set) and the access-list addresses.
-// Accounts validate_state loads (fee payer, keys) are warm in the journal
-// but not in that set, and the beneficiary is warmed only after intrinsic
-// gas. tp_pw_reset arms an explicit list for the next tp_aa_access_gas
+// precompiles (tp_warm_precompiles' set), the access-list addresses and
+// the accounts validate_state loads (configurable_account/mod.rs
+// load_account: configurable roles, key authorization signer, fee payer,
+// access key, granted key; node/handler.tl hd_aa lists them). The
+// beneficiary is warmed only after intrinsic gas. tp_pw_reset arms an explicit list for the next tp_aa_access_gas
 // call (one-shot), so a caller can compute intrinsic gas before it builds
 // the journal's warm set; unarmed, tp_aa_access_gas reads sx_warm.
 const TP_PW_MAX = 8194;          // caller, first target, access list (TZ_MAXAL)

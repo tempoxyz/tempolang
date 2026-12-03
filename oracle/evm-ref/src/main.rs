@@ -13,6 +13,9 @@
 //!       chainid: the tx's chain id, by default 1 for typed txs and none for
 //!       legacy, against the chain's 1)
 //!   tx auth <chain> <addr> <nonce> <y> <r> <s>   one EIP-7702 tuple (type 4 txs)
+//!   tx raw <hex>                 a signed EIP-2718 Tempo envelope (0x76), run as is on
+//!                                Tempo forks: sender (and fee payer) recovered from its
+//!                                signatures, every other tx field ignored
 //!   run                          executes and prints the dump
 //! Output per case:
 //!   case <label...>
@@ -24,7 +27,9 @@ use alloy_consensus::{
     SignableTransaction, TxEip1559, TxEip2930, TxEip4844, TxEip7702, TxLegacy,
     transaction::{Recovered, TxEip4844Variant},
 };
+use alloy_consensus::transaction::SignerRecoverable;
 use alloy_eips::{
+    eip2718::Decodable2718,
     eip2930::{AccessList, AccessListItem},
     eip7702::{Authorization, SignedAuthorization},
     eip7840::BlobParams,
@@ -67,6 +72,8 @@ struct Tx {
     chain: Option<U256>,
     /// an authorization field does not fit its type (nonce > u64, y > u8): invalid tx
     bad_auth: bool,
+    /// "tx raw": a signed Tempo envelope that replaces every other field
+    raw: Option<Bytes>,
 }
 
 #[derive(Default)]
@@ -146,6 +153,14 @@ fn tempo_tx(tx: TxEnvelope, t: &Tx) -> Option<TempoTxEnv> {
     Some(TempoTxEnv::from(Recovered::new_unchecked(env, from)))
 }
 
+/// "tx raw": the decoded envelope and its recovered sender, or None (invalid) when it does
+/// not decode or recover.
+fn raw_tx(raw: &Bytes) -> Option<(TempoTxEnv, Address)> {
+    let env = TempoTxEnvelope::decode_2718(&mut raw.as_ref()).map_err(|e| eprintln!("raw: {e}")).ok()?;
+    let from = env.recover_signer().map_err(|e| eprintln!("raw: {e}")).ok()?;
+    Some((TempoTxEnv::from(Recovered::new_unchecked(env, from)), from))
+}
+
 macro_rules! execute {
     ($evm:expr, $tx:expr, $post:expr) => {
         match $evm.transact($tx) {
@@ -197,8 +212,12 @@ fn run(c: &Case, out: &mut impl Write) -> io::Result<()> {
             version.tx_gas_limit_cap = spec.tx_gas_limit_cap().unwrap_or(u64::MAX);
             let block = c.block.with_ext(TempoBlockExt::default());
             let mut evm = TempoEvmConfig::moderato().evm_with_env(db, TempoEvmEnv { spec, version, block });
-            match tx.and_then(|tx| tempo_tx(tx, &c.tx)) {
-                Some(tx) => execute!(evm, &Recovered::new_unchecked(tx, c.tx.from), &mut post),
+            let tx = match &c.tx.raw {
+                Some(raw) => raw_tx(raw),
+                None => tx.and_then(|tx| tempo_tx(tx, &c.tx)).map(|tx| (tx, c.tx.from)),
+            };
+            match tx {
+                Some((tx, from)) => execute!(evm, &Recovered::new_unchecked(tx, from), &mut post),
                 None => None,
             }
         }
@@ -281,6 +300,7 @@ fn main() -> io::Result<()> {
                     "key" => t.access.last_mut().expect("key before access").storage_keys.push(B256::from(num(s).to_be_bytes::<32>())),
                     "blob" => t.blobs.push(B256::from(num(s).to_be_bytes::<32>())),
                     "chainid" => t.chain = Some(num(s)),
+                    "raw" => t.raw = Some(bytes(s)),
                     "auth" => {
                         let (nonce, y) = (u64_of(num(arg(4))), u64_of(num(arg(5))).filter(|y| *y <= 255));
                         t.bad_auth |= nonce.is_none() || y.is_none();

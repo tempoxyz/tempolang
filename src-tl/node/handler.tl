@@ -2617,6 +2617,40 @@ sealed IntrOk = hd_intr_ok;
         tp_pw_add20(pool_o(fld(fld(al, k), 0)));
         k = k + 1;
     }
+    // From T14 validate_state runs before intrinsic gas, and every account it
+    // loads joins the set too (configurable_account/mod.rs load_account): the
+    // configurable roles' accounts, then (validate_root_keys) the key
+    // authorization's signer, the fee payer and the access key, then the
+    // granted key, under hd_t14_roles' conditions. The fee payer is
+    // recovered here for it (hd_fp_rec), its errors kept where they were.
+    let fpr = 0;                     // hd_fp_rec's result, 0 until it runs
+    if tempo_at(Fork.T14) {
+        let oc = hd_ca_kc;
+        if hd_ca_outer != 0 {
+            oc = hd_ca_sig;
+        }
+        if oc != 0 {
+            tp_pw_add20(pool_o(fld(oc, 0)));
+        }
+        if hd_ka_ca != 0 {
+            tp_pw_add20(pool_o(fld(hd_ka_ca, 0)));
+        }
+        if has_ka && hd_ka_ca == 0 {
+            tp_pw_add20(hd_ka_signer);
+        }
+        if pool_p(fld(s, T_FEE_PAYER)) != 0 {
+            fpr = hd_fp_rec(tx, sender);
+            if fpr == 1 {
+                tp_pw_add20(hd_fpay());
+            }
+        }
+        if keychain && hd_ca_kc == 0 {
+            tp_pw_add20(kid);
+        }
+        if has_ka {
+            tp_pw_add20(hd_ka_kid);
+        }
+    }
     // intrinsic (pre-T14 order: before the warm set)
     if ctw >= TP_PTR_MAX { exit(99); }   // the arena lies below 2^47
     let intr: Gas = 0;
@@ -2680,24 +2714,18 @@ sealed IntrOk = hd_intr_ok;
         return hd_inv(10);
     }
     intr = hd_intr_total(iok, intr, ng);
-    // fee payer
-    hd_copy(hd_fpay(), sender, 20);
-    if pool_p(fld(s, T_FEE_PAYER)) != 0 {
-        let hf = hd_hx_rec(tx);
-        if hf != 0 && load8(hf + 21) == 0 {
-            hd_copy(hd_fpay(), hf + 22, 20);
-            hd_hx_hit = wadd(hd_hx_hit, 1);
-        } else {
-            let h = hd_xw(5);
-            tx_fee_payer_hash(tx, sender, h);
-            if sh_r == 0 || sh_s == 0 { exit(99); }   // tx_fee_payer_hash ran sh_init, which allocated them
-            if secp256k1_recover(h, sh_recid, sh_r, sh_s, hd_fpay()) != 0 {
-                return hd_inv(11);
-            }
+    // fee payer (from T14 recovered above)
+    if fpr == 0 {
+        hd_copy(hd_fpay(), sender, 20);
+        if pool_p(fld(s, T_FEE_PAYER)) != 0 {
+            fpr = hd_fp_rec(tx, sender);
         }
-        if tempo_at(Fork.T2) && hd_eq(hd_fpay(), sender, 20) {
-            return hd_inv(12);       // SelfSponsoredFeePayer
-        }
+    }
+    if fpr == 2 {
+        return hd_inv(11);
+    }
+    if fpr == 1 && tempo_at(Fork.T2) && hd_eq(hd_fpay(), sender, 20) {
+        return hd_inv(12);           // SelfSponsoredFeePayer
     }
     // hd_fpay is this transaction's until node/import.tl imp_keep_tx keeps it
     hd_fp_live = HdFp.Live;
@@ -3192,6 +3220,25 @@ sealed IntrOk = hd_intr_ok;
 // Genesis execution budget when the 2D nonce gas pushes intrinsic over the
 // gas limit (handler.rs: u64::MAX; any budget no call can exhaust).
 const HD_UNBOUNDED = 4611686018427387904;
+
+// A sponsored 0x76 tx's fee payer into hd_fpay: the block's recovery hint,
+// else recovered from its fee payer signature over tx_fee_payer_hash. 1, or
+// 2 when it does not recover (hd_aa: InvalidFeePayerSignature).
+@span(sender, 20) fn hd_fp_rec(tx: u64, sender: u64) -> u64 {
+    let hf = hd_hx_rec(tx);
+    if hf != 0 && load8(hf + 21) == 0 {
+        hd_copy(hd_fpay(), hf + 22, 20);
+        hd_hx_hit = wadd(hd_hx_hit, 1);
+        return 1;
+    }
+    let h = hd_xw(5);
+    tx_fee_payer_hash(tx, sender, h);
+    if sh_r == 0 || sh_s == 0 { exit(99); }   // tx_fee_payer_hash ran sh_init, which allocated them
+    if secp256k1_recover(h, sh_recid, sh_r, sh_s, hd_fpay()) != 0 {
+        return 2;
+    }
+    return 1;
+}
 
 // Invalid-transaction exits of hd_aa carry a number; HD_DEBUG = 1 prints the
 // first 40 with the fee payer and token (INV k payer token).

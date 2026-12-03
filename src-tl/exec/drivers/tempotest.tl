@@ -713,8 +713,8 @@ fn tf_vectors() -> u64 {
     sx_tx_begin();
     chk(504, tt_aa_access_gas(tg, cf, 4), 2600 + 100);
     // T14 armed prewarm set (handler.rs:322 prewarm_set): journal warmth of
-    // B (a validate_state load) does not count; the list and base
-    // precompiles do; one-shot.
+    // B alone does not count (hd_aa lists validate_state's loads); the list
+    // and base precompiles do; one-shot.
     span_st8(cf, 8, 2, 0);
     sx_tx_begin();
     sx_warm_acct(sx_slot(b));

@@ -4,6 +4,12 @@ fn dp_fee_before() -> u64 {
     return 0;
 }
 
+// "tx raw" (a 0x76 envelope) needs the node's handler: unsupported here.
+@span(raw, n) fn dp_raw_run(raw: u64, n: u64) -> u64 {
+    evm_unsupported = 1;
+    return 0;
+}
+
 @total fn dp_fee_logs() -> u64 {
     return 0;
 }

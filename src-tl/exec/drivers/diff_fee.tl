@@ -14,11 +14,14 @@
 const DF_ENV = 264;  // BE_SIZE + 64
 var df_env: u64;
 var df_b: u64;
+var df_s: u64;       // dp_raw_run's recovered sender (20 bytes)
+var df_sch: u64;     // 1 once dp_raw_run built the node codec's schemas
 
 @once fn df_init() -> u64 {
     if df_env == 0 {
         df_env = rt_alloc(DF_ENV);
         df_b = rt_alloc(64);
+        df_s = rt_alloc(32);
     }
     return 0;
 }
@@ -31,6 +34,11 @@ var df_b: u64;
 @span(return, 64) fn df_bp() -> u64 {
     df_init();
     return df_b;
+}
+
+@span(return, 32) fn df_snd() -> u64 {
+    df_init();
+    return df_s;
 }
 
 @span(return, 32 * TX_N) fn df_tx() -> u64 { if dp_txw == 0 { rt_fatal(93); return 0; } return dp_txw; }
@@ -60,16 +68,16 @@ var df_b: u64;
     return (span_ld8(data, n, 0) << 24) | (span_ld8(data, n, 1) << 16) | (span_ld8(data, n, 2) << 8) | span_ld8(data, n, 3);
 }
 
-fn dp_fee_before() -> u64 {
-    if fork_is(dp_tempo, Fork.None) {
-        return 0;
-    }
+// The handler's set-up and block env record df_e (coinbase, number,
+// timestamp, gas limit, base fee, chain 1) from the case's env; 0 when the
+// fork does not fit, else 1.
+fn df_env_set() -> u64 {
     df_init();
     hd_init();
     hd_fp_init();
     let fk = tz_fork;
     if fk >= 4294967296 {
-        return TxErr.Funds;
+        return 0;
     }
     gas_set_fork(fk, tz_tempo);  // as tx_run will: the resolution reads gas_tempo
     let e = df_e();
@@ -80,7 +88,59 @@ fn dp_fee_before() -> u64 {
     store64(e + BE_GAS_LIMIT, w_low64(dp_env + 32 * ENV_GASLIMIT));
     store64(e + BE_BASE_FEE, w_low64(dp_env + 32 * ENV_BASEFEE));
     store64(e + BE_CHAIN_ID, 1);
-    df_hd_tx(e, df_tx() + 32 * TX_SENDER);
+    return 1;
+}
+
+// "tx raw" (dump.tl): the signed 0x76 envelope (an RLP string of n bytes at raw), decoded and
+// its sender recovered as the node does, then run by handler.tl's exec_tx
+// (hd_aa) at the case's fork. Non-zero: the tx is invalid; a result the
+// handler cannot give is unsupported.
+@span(raw, n) fn dp_raw_run(raw: u64, n: u64) -> u64 {
+    if fork_is(dp_tempo, Fork.None) {
+        evm_unsupported = 1;
+        return 0;
+    }
+    if df_env_set() == 0 {
+        return TxErr.Funds;
+    }
+    let e = df_e();
+    if df_sch == 0 {
+        df_sch = 1;
+        tempo_schemas();             // the decoder's schemas, as the node builds them at start
+    }
+    if pn == 0 {
+        pn = 1;                      // pool slot 0 stands for none
+    }
+    let t = pool_alloc(1);
+    if dec_field(DEC_DEP, FieldKind.Tx, 0, t, raw, n) != 0 || TxType(pool_o(t)) != TxType.Tempo {
+        return TxErr.Funds;
+    }
+    let d = df_snd();
+    if recover_sender(t, d) != 0 {
+        return TxErr.Funds;
+    }
+    store64(e + BE_HARDFORK, dp_tempo);   // the case's fork, as hd_exec_tx reads it
+    if_txquiet = 1;
+    let r = exec_tx(t, d, e);
+    if r == IfRes.Unavailable {
+        evm_unsupported = 1;          // hd_aa_unsup says why
+        return 0;
+    }
+    if r != IfRes.Ok {
+        return TxErr.Funds;
+    }
+    tz_gas_used = if_gas_used;
+    return 0;
+}
+
+fn dp_fee_before() -> u64 {
+    if fork_is(dp_tempo, Fork.None) {
+        return 0;
+    }
+    if df_env_set() == 0 {
+        return TxErr.Funds;
+    }
+    df_hd_tx(df_e(), df_tx() + 32 * TX_SENDER);
     // max fee: gas limit * (max fee per gas, else gas price), scaled up
     let tw = df_tx();
     let maxw = w_new();

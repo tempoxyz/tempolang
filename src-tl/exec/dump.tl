@@ -19,10 +19,12 @@
 // genesis (tests/evm/genesis/tempo_fee.txt) and runs the build that links
 // node handler.tl (drivers/diff_fee.tl) instead of drivers/diff_nofee.tl.
 // EIP-7702: "tx auth <chain> <addr> <nonce> <y> <r> <s>" per tuple (type 4).
+// "tx raw <hex>": a signed 0x76 envelope that replaces the tx fields, run by
+// the fee hook's dp_raw_run (drivers/diff_fee.tl: handler.tl's hd_aa).
 
 @deterministic;
 
-var dp_pool: [u8; 512] = "case|fork|env|acct|slot|tx|run|coinbase|number|timestamp|gaslimit|basefee|prevrandao|difficulty|excessblobgas|type|from|to|value|gas|gasprice|maxfee|maxprio|nonce|maxblobfee|data|access|key|blob|Cancun|Prague|Osaka|auth|chainid|";
+var dp_pool: [u8; 512] = "case|fork|env|acct|slot|tx|run|coinbase|number|timestamp|gaslimit|basefee|prevrandao|difficulty|excessblobgas|type|from|to|value|gas|gasprice|maxfee|maxprio|nonce|maxblobfee|data|access|key|blob|Cancun|Prague|Osaka|auth|chainid|raw|";
 const DP_CASE = 0;
 const DP_FORK = 1;
 const DP_ENV = 2;
@@ -50,6 +52,7 @@ const DP_PRAGUE = 30;
 const DP_OSAKA = 31;
 const DP_AUTH = 32;
 const DP_CHAINID = 33;    // "tx chainid <v>": the tx names chain v (the case's chain is 1)
+const DP_RAW = 34;        // "tx raw <hex>": a signed 0x76 envelope (dp_raw_run)
 const DP_MAXTOK = 8;
 const DP_SORT = 1048576;
 
@@ -59,6 +62,9 @@ var dp_tl: [u64; DP_MAXTOK];
 var dp_blen: u64;
 @span(32 * ENV_N) @range(140737488355328) var dp_env: u64;          // ENV_N words
 var dp_lastj: u64;
+const DP_RAWCAP = 16384;
+var dp_rawb: [u8; 16384]; // "tx raw": its envelope as an RLP string and that string's length (0: none)
+@range(16384) var dp_rawn: u64;
 var dp_fork: u64;
 var dp_tempo: Fork;       // the Fork of the case (Fork.None on Ethereum forks)
 var dp_ls: u64;           // label bytes of the current case
@@ -753,6 +759,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
         i = i + 1;
     }
     dp_lastj = 0;
+    dp_rawn = 0;
     i = 0;
     while i < TX_N fuel 64 {
         w_zero(dp_txw + 32 * i);
@@ -872,6 +879,31 @@ fn dp_txset(f: u64, w: u64) -> u64 {
         dp_txset(TX_NONCE, dp_word(ib, inl, 2));
     } else if f == DP_MAXBLOBFEE {
         dp_txset(TX_MAX_BLOB_FEE, dp_word(ib, inl, 2));
+    } else if f == DP_RAW {
+        // kept as a block body carries it: an RLP string of the envelope
+        let m = dp_tok_blen(ib, inl, 2);
+        if m > DP_RAWCAP - 3 { dp_bad(99); return 0; }
+        let nb = m + 8;
+        let raw = mem_sl(dp_bytes_m(ib, inl, 2, m, nb), nb, 0, m);
+        let h = 1;
+        if m < 56 {
+            span_st8(bufaddr(dp_rawb), DP_RAWCAP, 0, 128 + m);
+        } else if m < 256 {
+            span_st8(bufaddr(dp_rawb), DP_RAWCAP, 0, 184);
+            span_st8(bufaddr(dp_rawb), DP_RAWCAP, 1, m);
+            h = 2;
+        } else {
+            span_st8(bufaddr(dp_rawb), DP_RAWCAP, 0, 185);
+            span_st8(bufaddr(dp_rawb), DP_RAWCAP, 1, (m >> 8) & 255);
+            span_st8(bufaddr(dp_rawb), DP_RAWCAP, 2, m & 255);
+            h = 3;
+        }
+        let k = 0;
+        while k < m fuel DP_RAWCAP {
+            span_st8(bufaddr(dp_rawb), DP_RAWCAP, h + k, span_ld8(raw, m, k) & 255);
+            k = k + 1;
+        }
+        dp_rawn = h + m;
     } else if f == DP_CHAINID {
         dp_txset(TX_CHAIN, dp_word(ib, inl, 2));
         let one = w_new();
@@ -1037,9 +1069,15 @@ fn dp_txset(f: u64, w: u64) -> u64 {
     lg_reset();
     // fee hook (drivers/diff_fee.tl: node handler.tl's fee payer and token;
     // drivers/diff_nofee.tl: nothing); non-zero = the tx is invalid
-    let r = dp_fee_before();
-    if r == 0 {
-        r = tx_run();
+    let r = 0;
+    if dp_rawn != 0 {
+        let rn = dp_rawn;
+        r = dp_raw_run(mem_sl(bufaddr(dp_rawb), DP_RAWCAP, 0, rn), rn);
+    } else {
+        r = dp_fee_before();
+        if r == 0 {
+            r = tx_run();
+        }
     }
     dp_puts(DP_CASE);
     put(' ');
