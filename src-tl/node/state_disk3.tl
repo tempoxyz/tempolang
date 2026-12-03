@@ -1049,6 +1049,16 @@ fn d3_kpop_to(j: u64) -> u64 {
     return 0;
 }
 
+// Before a read of the finalized store's slots: under the stager its kept
+// entries cut (d3_kpop_to's leader branch, as before); v2's kept layers
+// stay, the read skipping them (store/v2.tl v2_slots_fin).
+fn d3_kpop_stx() -> u64 {
+    if d3x_on == D3xRole.Leader {
+        d3_kpop_to(0);
+    }
+    return 0;
+}
+
 // How many kept slots, from the bottom, are on the current path.
 fn d3_kprefix() -> u64 {
     let j = 0;
@@ -1323,23 +1333,26 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     return d3_stored_left(e, ep);
 }
 
-// 1 when the finalized store holds a slot of addr20 (kept layers popped).
+// 1 when the finalized store holds a slot of addr20: the kept layers
+// skipped, not popped (v2_slots_fin), so a has_storage read keeps the
+// pipeline's chain of kept roots; the stager's kept entries are cut.
 @span(addr20, 20) fn d3_any_stored(addr20: u64) -> u64 {
     if d3n_is(addr20) == 1 {
         return d3n_stored();
     }
-    d3_kpop_to(0);
+    d3_kpop_stx();
     d3x_sync();
     let addr = mpt_sl(bufaddr(d3_tmp), 512, 0, 20);
     rlp_copy_from(addr, 20, 0, addr20, 20, 0, 20);
     let t = v2_slots_iter(addr);
+    v2_slots_fin(t);
     d3_n_unk = wadd(d3_n_unk, 1);
     let r = v2_next(t, bufaddr(d3_sk), bufaddr(d3_sv));
     v2_slots_end(t);
     return r;
 }
 
-var d3_n_unk: u64;                 // storage checks of an unknown stored root
+var d3_n_unk: u64;                 // storage checks of the finalized store's slots
 
 // 1 when account entry e's stored storage holds a slot that no pending
 // write on the path (the ones stamped ep, all zero now) zeroed.
@@ -1347,14 +1360,17 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     if d3n_is(v3t_aaddr(e)) == 1 {
         return d3_ndb_left(e, ep);
     }
-    // the store's slots as finalized: no kept layer of another fork
-    d3_kpop_to(0);
+    // the store's slots as finalized: no kept layer answers (v2_slots_fin
+    // skips them; popping them would end the pipeline's kept chain)
+    d3_kpop_stx();
     d3x_sync();
     let addr = mpt_sl(bufaddr(d3_tmp), 512, 0, 20);
     rlp_copy_from(addr, 20, 0, v3t_aaddr(e), 20, 0, 20);
     let hs = mpt_sl(bufaddr(d3_tmp), 512, 32, 32);
     let v = bufaddr(d3_sv);
     let t = v2_slots_iter(addr);
+    v2_slots_fin(t);
+    d3_n_unk = wadd(d3_n_unk, 1);
     let left = 0;
     let it = 0;
     while it < 4294967296 fuel 4294967296 {
