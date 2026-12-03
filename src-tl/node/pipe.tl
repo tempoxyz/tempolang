@@ -157,6 +157,10 @@ var pp_nm: [u64; 2];               // number
 var pp_tm: [u64; 2];               // header timestamp (ms)
 var pp_ns: [u64; 2];               // transactions
 var pp_sl: [u64; 65536];           // their mempool slots (PR_MAXTX each)
+// Their hashes as the selection took them (PR_MAXTX each, pp_psel): a slot
+// may be dropped and reused by another transaction before the real seal
+// (pp_hx), so its hash then is not the block's.
+var pp_slh: [u8; 2097152];
 var pp_tx: [u8; 64];               // transactions root
 var pp_rc: [u8; 64];               // receipts root
 var pp_bm: [u8; 512];              // logs bloom
@@ -220,6 +224,7 @@ var pp_c_exe: u64;
 var pp_c_dfr: u64;
 var pp_c_psl: u64;
 var pp_c_call: u64;
+var pp_n_hxdiff: u64;
 var pp_n_hx: u64;                  // sealed blocks whose transaction hashes were kept for their finalization (pp_hx)
 var pp_hxh: [u8; 2097152];         // two sealed blocks' transaction hashes (PR_MAXTX each; pp_hx)
 var pp_hxd: [u8; 64];              // their digests
@@ -495,7 +500,11 @@ fn pp_psel(r: u64, load: u64) -> u64 {
     let k = 0;
     while k < n && k < PR_MAXTX fuel PR_MAXTX {
         if load == 0 {
-            pp_sl[q * PR_MAXTX + k] = pr_sel[k];
+            let s = pr_sel[k];
+            pp_sl[q * PR_MAXTX + k] = s;
+            if mp_h != 0 && s < MP_N {
+                mem_copy(bufaddr(pp_slh) + 32 * ((q & 1) * PR_MAXTX + k), mp_hash_of(s), 32);
+            }
         } else {
             pr_sel[k] = pp_sl[q * PR_MAXTX + k];
         }
@@ -894,9 +903,13 @@ fn pp_drop_p(p: Posted) -> u64 {
 }
 
 // The sealed block's transaction hashes (the pool's: mp_hash_of, each
-// entry's at admission), kept with its digest d32 in one of two buffers
-// (its number's parity) until pp_hx_arm hands them to the pool for its
-// finalization.
+// entry's at admission, as the selection took them: pp_slh), kept with its
+// digest d32 in one of two buffers (its number's parity) until pp_hx_arm
+// hands them to the pool for its finalization. Read from the slots at the
+// seal instead, a slot dropped since the selection and taken by another
+// transaction gave that one's hash: the finalization then took a pending
+// transaction out of the pool and left the included one in it, its
+// sender's later nonces stranded until the TTL.
 @span(d32, 32) fn pp_hx(r: u64, d32: u64) -> u64 {
     let q = pp_r(r);
     let n = pp_ns[q];
@@ -907,11 +920,14 @@ fn pp_drop_p(p: Posted) -> u64 {
     }
     let k = 0;
     while k < n && k < PR_MAXTX fuel PR_MAXTX {
-        let s = pp_sl[q * PR_MAXTX + k];
-        if s >= MP_N {
+        let s0 = pp_sl[q * PR_MAXTX + k];
+        if s0 >= MP_N {
             return 0;
         }
-        mem_copy(bufaddr(pp_hxh) + 32 * (b * PR_MAXTX + k), mp_hash_of(s), 32);
+        if mem_eq(mp_hash_of(s0), bufaddr(pp_slh) + 32 * ((q & 1) * PR_MAXTX + k), 32) == 0 {
+            pp_n_hxdiff = wadd(pp_n_hxdiff, 1);
+        }
+        mem_copy(bufaddr(pp_hxh) + 32 * (b * PR_MAXTX + k), bufaddr(pp_slh) + 32 * ((q & 1) * PR_MAXTX + k), 32);
         k = k + 1;
     }
     mem_copy(bufaddr(pp_hxd) + 32 * b, d32, 32);

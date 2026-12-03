@@ -221,7 +221,7 @@ var ppg_k24: [u8; 8] = "rmiss";
     vg_kv(bufaddr(ppg_k18), 8, pp_c_call);
     vg_kv(bufaddr(ppg_k19), 8, vt_n_rx);
     vg_kv(bufaddr(ppg_k20), 8, vt_n_rxhit);
-    vg_kv(bufaddr(ppg_k21), 8, pp_n_hx);
+    vg_kv(bufaddr(ppg_k21), 8, wadd(wmul(pp_n_hx, 1000000), pp_n_hxdiff));
     vg_kv(bufaddr(ppg_k22), 8, mp_n_hxhit);
     put(10);
     d3q_pp_arm(view, out);           // TL_D3_PWE: the next block's worker job, posted before the next call (node/pipe_d3q.tl)
