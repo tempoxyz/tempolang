@@ -3315,9 +3315,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 438 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 432 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 4180 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 4158 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -4070,7 +4070,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/stream.tl` | `ns_cp_open` | call into crypto (chacha20poly1305.tl) |
 | `src-tl/node/codec.tl` | `pool_span` | dec_field sets po[f] and pl[f] together to bytes inside the [p, lim) it decodes (dec_txl_at inside the list payload dec_listof recorded), which the caller keeps mapped while it reads the pool; f >= POOL or n != pl[f] halts (checked here) |
 | `src-tl/node/fin.tl` | `nfin_id96` | id is a nonzero nfin_identity result: one of the NFIN_SLOTS 96-byte entries of nfin_ids or the 96-byte nfin_anchor (arena blocks nfin_init allocated, never freed); halts otherwise |
-| `src-tl/node/fin.tl` | `nfin_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/node/handler.tl` | `hd_cto_at` | hd_cto[k] is 0 (a create) or po[tf], the decoded to of call k, and hd_ctol[k] its length pl[tf] (hd_calls_of, their only stores); halts unless k < hd_ncalls, the pointer is nonzero and its length is 20 |
 | `src-tl/node/handler.tl` | `hd_cdata_at` | hd_cdata[k] is po[df], the decoded data of call k, hd_clen[k] bytes (hd_calls_of stores both); halts unless k < hd_ncalls and n <= hd_clen[k] |
 | `src-tl/node/handler.tl` | `hd_envp` | hd_env is 0 or the BE_SIZE-byte block env record hd_aa was given (its only assignment); halts on 0 |
@@ -4087,7 +4086,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/import.tl` | `imp_vck_read` | call2 into the vDSO's clock_gettime at imp_vck (imp_clk_init found it in the image at AT_SYSINFO_EHDR and checked it against the syscall) with CLOCK_MONOTONIC and its own 16-byte imp_fastb, which it fills as struct timespec |
 | `src-tl/node/import.tl` | `imp_pa_at` | imp_pa_tab is 0 or exec/par_ahead.tl's pax_tab, the nd_shm map of PAX_REG0 + pax_w * PAX_WREG bytes pax_init makes (never unmapped): its control page, headers and the record regions whose offsets and lengths the headers hold; halts on 0 and on an offset or length past 2^40 |
 | `src-tl/node/mempool.tl` | `mp_raw_of` | mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_init: slot s's MP_SLOT bytes of its slab; mp_add: slot s's buffer of mp_cap[s] = 512 << k bytes at mp_rb[k] + s * mp_cap[s], inside class k's MP_N such buffers (class 0 the slab, the others mp_init's mappings); rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s] |
-| `src-tl/node/pc_dex.tl` | `dx_alloc` | bump allocation inside dx_heap; halts (exit 93) past DX_HEAP |
 | `src-tl/node/pc_p384_jit.tl` | `p384j_rd` | raw loads of p384v's first and last words at base = bufaddr(p384v_at) + 8, the address the layout puts p384v at |
 | `src-tl/node/pipe.tl` | `pp_xbuild` | node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound |
 | `src-tl/node/pipe.tl` | `pp_xseal` | node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0 |
@@ -4111,13 +4109,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vg_gbp` | vg_gb is 0 or the VG_GB_CAP-byte block vg_gb_buf allocated (its only assignment); halts on 0 and on n > VG_GB_CAP |
 | `src-tl/node/val_glue.tl` | `vgl_vr_anchor` | node/val_rpc.tl's vr_anchor of the vt_tip_len block bytes at vt_tip_raw (the voter's tip block, a pointer without a span) |
 | `src-tl/node/voter.tl` | `vt_rawb` | vt_raw[i] / vt_cap[i] are assigned together only in vt_init, to nd_mmap(VT_SLOTB) / VT_SLOTB (never unmapped), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i] |
-| `src-tl/node/voter.tl` | `vtx_ovl_has` | the state backend's ovl_has for node/vpx.tl and node/pipe.tl: d32 is 32 bytes (vpx_vdig, vpx_vpar and pp_dg slot digests, which carry no span) |
-| `src-tl/node/voter.tl` | `vtx_ovl_seal` | the state backend's ovl_seal for node/vpx.tl: d32 is 32 bytes (a vpx_at entry digest) |
-| `src-tl/node/voter.tl` | `vtx_ovl_commit` | the state backend's ovl_commit for node/vpx.tl: d32 is 32 bytes (a vpx_at entry digest) |
 | `src-tl/node/voter.tl` | `vt_bytes` | p is vt_raw[s] / vt_tip_raw with n = vt_len[s] / vt_tip_len (vt_keep_slot sized them), vt_raw[s] with n at most vt_cap[s] (vt_node_block, after vt_keep_slot sized it to n) or a caller's received message of n bytes; halts if [p, p + n) wraps |
 | `src-tl/node/voter.tl` | `vtx_sc_from` | e is a nonzero sc_get result (node/mempool.tl): an SC_SZ-byte entry of the sender cache sc_tab, whose bytes 32..52 hold the sender; halts on 0 |
 | `src-tl/node/voter.tl` | `vtx_rxm` | vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e] |
-| `src-tl/node/vpx.tl` | `vpx_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/oracle/native_g0.tl` | `g0n_const` | g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it) |
 | `src-tl/proto/mc.tl` | `mc_slot` | mc_states_mem maps mc_alloc * KW words (mc_init sets both together); k < mc_alloc is checked, so the slot's KW words lie inside it |
 | `src-tl/proto/mc.tl` | `mc_tab_ld` | mc_table maps mc_slots words (mc_init sets both together); halts unless n is mc_slots and the table is mapped; mc_ld checks i < n |

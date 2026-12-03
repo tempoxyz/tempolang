@@ -263,7 +263,6 @@ src-tl/net/stream.tl	ns_cp_seal	call_unchecked	regions
 src-tl/net/stream.tl	ns_cp_open	call_unchecked	regions
 src-tl/node/codec.tl	pool_span	region_global	regions
 src-tl/node/fin.tl	nfin_id96	region_global	regions
-src-tl/node/fin.tl	nfin_sl	region_param	regions
 src-tl/node/handler.tl	hd_cto_at	region_global	regions
 src-tl/node/handler.tl	hd_cdata_at	region_global	regions
 src-tl/node/handler.tl	hd_envp	region_global	regions
@@ -281,7 +280,6 @@ src-tl/node/import.tl	imp_vck_read	jit_cpu	sys
 src-tl/node/import.tl	imp_pa_at	region_global	regions
 src-tl/node/mempool.tl	mp_raw_of	region_global	regions
 src-tl/node/pc.tl	np_arg	region_param	regions
-src-tl/node/pc_dex.tl	dx_alloc	arena_alloc	regions
 src-tl/node/pc_p384_jit.tl	p384j_rd	region_global	regions
 src-tl/node/pipe.tl	pp_xbuild	call_unchecked	regions
 src-tl/node/pipe.tl	pp_xseal	call_unchecked	regions
@@ -305,13 +303,9 @@ src-tl/node/val_glue.tl	vg_rawb	region_global	regions
 src-tl/node/val_glue.tl	vg_gbp	region_global	regions
 src-tl/node/val_glue.tl	vgl_vr_anchor	call_unchecked	regions
 src-tl/node/voter.tl	vt_rawb	region_global	regions
-src-tl/node/voter.tl	vtx_ovl_has	call_unchecked	regions
-src-tl/node/voter.tl	vtx_ovl_seal	call_unchecked	regions
-src-tl/node/voter.tl	vtx_ovl_commit	call_unchecked	regions
 src-tl/node/voter.tl	vt_bytes	region_param	regions
 src-tl/node/voter.tl	vtx_sc_from	region_param	regions
 src-tl/node/voter.tl	vtx_rxm	region_global	regions
-src-tl/node/vpx.tl	vpx_sl	region_param	regions
 src-tl/oracle/native_g0.tl	g0n_const	call_unchecked	regions
 src-tl/proto/mc.tl	mc_slot	region_global	regions
 src-tl/proto/mc.tl	mc_tab_ld	region_global	regions
