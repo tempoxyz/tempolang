@@ -35,6 +35,25 @@ Method: the D1 rows'. xe_box.sh d3run, plain bloat75gf, one bundle at 380f075b5 
 - **Verify**: Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6 (RR_INCR=1) replayed every block each run finalized, on the replay box: 6 of 6 accepted.
 - Kept on by default. The NDB=1 30 s figures in the NDB 5-minute gate section below (0ed5c8296, unverified) are consistent with this row.
 
+## xe over disk3 at 75 GiB: phase 2's early stream (TL_XE_P2S=1) against off, both with TL_XE_D3P2=1, N=3 interleaved, at e9f693f6 (2026-12-02): stays off with phase 2, Rust-replayed
+
+**With phase 2 on (TL_XE_D3P2=1), TL_XE_P2S=1 includes 57,547 tx/s at 75 GiB (150k offered, median of 3) against 54,366 with it off (+5.9%), and Rust tempo 1.19.0 + rr_patch replayed all six chains block by block. Every P2S run is above every off run (57,182-57,729 against 53,816-54,676). The state root on L (x3_root_us) goes from 4.42-4.58 to 2.36-2.45 µs/tx, because L waits less for the root (p2_rt_us 2.87-3.07 -> 1.82-1.90) and the close stage's write-fill and cross-check (p2_wf_us 0.57-0.58, p2_xc_us 0.44-0.48) go to 0. The early stream costs 0.97-1.01 µs/tx on L at 3.60-3.61 streams per tx. Phase 2 is off by default, so this changes nothing on the default path: P2S stays off as part of the phase-2 stack.**
+e9f693f6 (TL_XE_P2S, off by default): one bundle (xe_box.sh pack, STATE_FILES=xe XE_COLD=disk3 FULL_R3=1) for both arms; only TL_XE_P2S differs. One m4-metal-large in FRA
+(xe_box.sh's clock gate 4,060 MHz on cores 0-7). xe_box.sh d3run each run, VERIFY=0, both arms TL_XE_SRC=1 TL_XE_D3P2=1, plain bloat75gf, 150k offered,
+CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, TXGEN_CPUS=8-23,32-47, 4 pipes, N=3 alternating (on off on off on off).
+
+- **Verify**: the six chains went to a second box with the bloat75gf base (rr75_twobox.sh), and Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6
+  replayed each one: on 190/190, 187/187, 189/189 blocks; off 191/191, 189/189, 190/190; all_ok, first_bad 0, base_trie_ok=root.
+- **Where the gain goes** (XP lines, per tx): exe 13.06-13.24 against 14.04-14.16 µs; xp_total 13.42-13.61 against 14.40-14.53; free (p2_free_us) 0.13-0.14 against 0.09.
+  The early stream moves work off the root wait and onto L itself, so the next step is running it off L.
+- The off arm (54,366) matches the phase-2 section below (54,900 at 8e2178a17, another box and commit, not an A/B).
+- Next: measure P2S with W8's TL_XE_D3P2_NM, the phase-2 stack together against phase 2 off.
+
+| 150k offered | Included tx/s (3 runs) | Median | Block p50 / p99 | CPU / tx | Cores | Blocks | Chain import |
+|---|---|---|---|---|---|---|---|
+| **75 GiB D3P2=1 P2S=1** | 57,182 / 57,547 / 57,729 | **57,547** | 412-416 / 539-1038 ms | 77.9-80.5 us | 4.5-4.6 | 92-93 | Rust all_ok (3/3) |
+| 75 GiB D3P2=1 P2S=0 | 53,816 / 54,366 / 54,676 | **54,366** | 405-408 / 848-1067 ms | 80.6-82.1 us | 4.4 | 93 | Rust all_ok (3/3) |
+
 ## xe over disk3 at 75 GiB: phase 2 (TL_XE_D3P2=1) against off, N=3 interleaved, at main 8e2178a17 (2026-12-02): stays off; the 75 GiB chains UNVERIFIED, the 1 GiB verify chains Rust-replayed
 
 **With TL_XE_D3P2=1, xe over disk3 includes 54,900 tx/s at 75 GiB (150k offered, median of 3) against 109,745 with it off (0.50x). Every phase-2 run is below every off run (54,519-55,311 against 108,209-110,446). L's exe goes from 6.45 to 13.93 µs/tx: the ring fill (x3_rfill_us) rises 2.40 -> 7.03 and the state root on L (x3_root_us) 1.70 -> 4.49. Phase 2 makes 3.01 xe tier fills (xg_fill) per tx at 1.37 µs each (4.12 µs/tx), almost all answered by the tier: 0.018 per tx go to the region (xg_fres) and 0.002 per tx to the store (d3_store). Batched fills (xg_fbat) stop growing after the first blocks (0.008 per tx).**
