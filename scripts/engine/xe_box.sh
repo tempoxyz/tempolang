@@ -47,8 +47,10 @@
 #                                                          block executed and its roots checked,
 #                                                          then every stored block's hash and
 #                                                          transaction count checked against the
-#                                                          node's chain over RPC (TAG.chain, load.sh's
-#                                                          LOAD_CHAIN) and the blocks load_sum.py
+#                                                          node's chain (TAG.chain, load.sh's
+#                                                          LOAD_CHAIN: the block store's, every
+#                                                          block RPC still answered matching it,
+#                                                          xe_chain_store.py) and the blocks load_sum.py
 #                                                          counted (xe_chain_check.py): all_ok, or
 #                                                          the first bad block (its cause named:
 #                                                          E_STATE_ROOT, a hash that does not match
@@ -467,9 +469,11 @@ run | run-rust)
     python3 scripts/engine/loadprof/psamp.py "$SD/results/$tag" 900 0.01 & sp=$!
     python3 scripts/engine/loadprof/fwpd.py "$SD/results/$tag" 900 2 & fp=$!
   fi
-  # tempolang: its block store and its chain over RPC (hashes and
-  # transaction counts, no raw blocks: verify replays the block store) for
-  # verify's check of every stored block
+  # tempolang: its block store and its chain (hashes and transaction
+  # counts, no raw blocks: verify replays the block store) for verify's check
+  # of every stored block: load.sh builds it from the block store, block 0
+  # and every block RPC still answers checked against it (a long run's RPC
+  # ring drops its first blocks: scripts/engine/xe_chain_store.py)
   la=(); [ "$impl" = reth ] || la=(LOAD_STORE="$SD/results/$tag.store" LOAD_CHAIN="$SD/results/$tag.chain" XE_CHAIN_RAW=0)
   env "$@" "${la[@]}" LOAD_MEMSTAT="$SD/results/$tag.memstat" LOAD_LOGFILE="$SD/results/$tag.logname" GROUP="$tag" sh scripts/storage/stage100.sh load "$impl" || echo "xe_box: load $tag failed" >&2
   [ -z "$sp" ] || { kill "$sp"; wait "$sp" 2> /dev/null; }

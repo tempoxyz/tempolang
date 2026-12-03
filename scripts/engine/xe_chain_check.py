@@ -7,8 +7,10 @@
 # transaction count (the block's RLP: [header, transactions, ...]). Every
 # height 1..<m> (the blocks the replay executed) must be in the store, and
 #   --chain FILE  every line "<n> <hash> <stateRoot> <receiptsRoot> <txs>" of
-#                 the node's chain over RPC (scripts/engine/xe_chain.sh, load.sh
-#                 LOAD_CHAIN) above block 0 is a replayed height with the
+#                 the node's chain (load.sh LOAD_CHAIN: over RPC,
+#                 scripts/engine/xe_chain.sh, or from the block store checked
+#                 against RPC, xe_chain_store.py) above block 0 is a replayed
+#                 height with the
 #                 store's hash and transaction count, and it holds every block
 #                 of ROWS (it may end below <m>: the node finalizes blocks
 #                 after load.sh reads its chain, until it stops)

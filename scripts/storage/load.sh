@@ -520,6 +520,15 @@ while kill -0 "$SB_PID" 2> /dev/null && [ "$(sb_now_ms)" -lt $end ]; do
 done
 [ $ok = 1 ] || ! node_gone startup || :
 sb_emit $ax "$impl" "$ds" ok $ok bool
+# LOAD_CHAIN with LOAD_STORE and XE_CHAIN_RAW=0 (scripts/engine/xe_box.sh):
+# the chain comes from the block store, checked against RPC (below); block 0,
+# which only RPC gives, read now: a long run's RPC ring (RSL_CAP
+# transactions) drops it, and the blocks after it, before the run ends
+chst=; [ -z "${LOAD_CHAIN:-}" ] || [ -z "${LOAD_STORE:-}" ] || [ "${XE_CHAIN_RAW:-1}" != 0 ] || chst=1
+if [ -n "$chst" ]; then
+  rm -f "$LOAD_CHAIN" "$LOAD_CHAIN.g0" "$LOAD_CHAIN.rpc"
+  [ $ok = 0 ] || XE_CHAIN_LAST=0 bash "$SB_ROOT/scripts/engine/xe_chain.sh" "$url" "$LOAD_CHAIN.g0" > "$LOAD_CHAIN.log" 2>&1 || :
+fi
 # PRESET=realmix's setup, once per node (header): txgen's setup pipeline as
 # tempo's (generate -n 0 into bench send), then realmix_check.py waits for its
 # 20 transactions from the issuer and checks they succeeded and funded the
@@ -642,10 +651,17 @@ if [ -n "${LOAD_AFTER:-}" ] && ! node_gone "LOAD_AFTER"; then
 fi
 # LOAD_CHAIN=<file>: the node's chain over its RPC before it stops
 # (scripts/engine/xe_chain.sh: <file> and <file>.br), for a full
-# validator's import of it (scripts/engine/xe_box.sh verify)
+# validator's import of it (scripts/engine/xe_box.sh verify); with LOAD_STORE
+# and XE_CHAIN_RAW=0 (chst) <file>.rpc, what RPC still answers, the head
+# included, then <file> from the block store (below)
+chrpc=
 if [ -n "${LOAD_CHAIN:-}" ] && ! node_gone "the chain's read"; then
-  bash "$SB_ROOT/scripts/engine/xe_chain.sh" "$url" "$LOAD_CHAIN" > "$LOAD_CHAIN.log" 2>&1 ||
-    echo "storage: load $impl $ds: the chain's read failed ($LOAD_CHAIN.log)" >&2
+  if [ -n "$chst" ]; then
+    XE_CHAIN_HOLES=1 bash "$SB_ROOT/scripts/engine/xe_chain.sh" "$url" "$LOAD_CHAIN.rpc" >> "$LOAD_CHAIN.log" 2>&1 && chrpc=1
+  else
+    bash "$SB_ROOT/scripts/engine/xe_chain.sh" "$url" "$LOAD_CHAIN" > "$LOAD_CHAIN.log" 2>&1 && chrpc=1
+  fi
+  [ -n "$chrpc" ] || echo "storage: load $impl $ds: the chain's read failed ($LOAD_CHAIN.log)" >&2
 fi
 sb_stop; stopped=1; reap
 # LOAD_STORE=<file>: the node's block store (its run directory's
@@ -655,6 +671,17 @@ if [ -n "${LOAD_STORE:-}" ]; then
   _js=$(find "$dd" -path '*/run/journal.blocks' 2> /dev/null | head -n 1)
   if [ -n "$_js" ]; then cp "$_js" "$LOAD_STORE" || echo "storage: load $impl $ds: copying the block store failed" >&2
   else echo "storage: load $impl $ds: no block store in $dd" >&2; fi
+fi
+# chst: <file>, block 0 to the head RPC gave, from the block store, each
+# block's parent the block below and every block RPC answered the same
+# (scripts/engine/xe_chain_store.py); with no block store, <file>.rpc when
+# RPC answered every block
+if [ -n "$chst" ] && [ -n "$chrpc" ]; then
+  if [ -s "$LOAD_STORE" ]; then
+    python3 -I "$SB_ROOT/scripts/engine/xe_chain_store.py" "$LOAD_STORE" "$LOAD_CHAIN" "$LOAD_CHAIN.rpc" "$LOAD_CHAIN.g0"
+  else
+    awk 'NR - 1 != $1 { exit 1 }' "$LOAD_CHAIN.rpc" && cp "$LOAD_CHAIN.rpc" "$LOAD_CHAIN"
+  fi >> "$LOAD_CHAIN.log" 2>&1 || echo "storage: load $impl $ds: the chain's read failed ($LOAD_CHAIN.log)" >&2
 fi
 [ $ok = 1 ] || { echo "storage: load $impl $ds not ready (log $log):" >&2; tail -5 "$log" >&2; }
 sb_emit $ax "$impl" "$ds" oom "$SB_OOM" bool
