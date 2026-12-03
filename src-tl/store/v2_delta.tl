@@ -1470,6 +1470,12 @@ fn v2l_ov_merge(n: u64, m: u64, koff: u64) -> u64 {
 // v2l_ov sorted by hslot; v2l_it_wiped 1 when a layer wiped it. 1 when
 // the layers touch the owner at all, else 0 (the pages answer alone).
 @span(hk, 32) fn v2l_it_slots(hk: u64) -> u64 {
+    return v2l_it_slots_to(hk, v2l_n);
+}
+
+// v2l_it_slots over the layers below top alone (v2_slots_fin: the
+// finalized ones, top = v2l_fcount()).
+@span(hk, 32) fn v2l_it_slots_to(hk: u64, top: u64) -> u64 {
     v2l_it_on = V2lIt.Off;
     if v2l_on() == 0 {
         return 0;
@@ -1478,7 +1484,10 @@ fn v2l_ov_merge(n: u64, m: u64, koff: u64) -> u64 {
     v2l_it_wiped = V2lWiped.Kept;
     let lo = 0;
     let touched = 0;
-    let l = v2l_n;
+    let l = top;
+    if l > v2l_n {
+        l = v2l_n;
+    }
     while l > 0 fuel V2L_LCAP {
         l = l - 1;
         if v2l_wiped(l, hk) == 1 {
@@ -1489,7 +1498,10 @@ fn v2l_ov_merge(n: u64, m: u64, koff: u64) -> u64 {
         }
     }
     let n = 0;
-    let l2 = v2l_n;
+    let l2 = top;
+    if l2 > v2l_n {
+        l2 = v2l_n;
+    }
     let h = V2L_OVCAP / 2;
     while l2 > lo fuel V2L_LCAP {
         l2 = l2 - 1;
