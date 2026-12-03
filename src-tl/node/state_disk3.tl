@@ -2008,24 +2008,6 @@ fn d3_keep(x: u64) -> u64 {
     return 0;
 }
 
-// datadir v2's finalization of block b (store/v2_wal.tl: its WAL record
-// makes b's state durable) only after the block store's writer acknowledged
-// b durable (net/bstore.tl bs_await, TL_BS_ASYNC), so the state on disk is
-// never ahead of the store a restart resumes from
-// (bugrev/bsa_persist_unacked). Builds without the store link
-// net/bstore_none.tl's bs_await, which returns at once.
-@after(bs_await) fn d3_v2fin(b: u64) -> u64 {
-    return v2_finalize(b);
-}
-
-@after(bs_await) fn d3_v2fin_kept(b: u64) -> u64 {
-    return v2_finalize_kept(b);
-}
-
-@after(bs_await) @span(root, 32, srs, srn) fn d3_v2fin_given(b: u64, root: StateRoot, srs: u64, srn: u64) -> u64 {
-    return v2_finalize_given(b, root, srs, srn);
-}
-
 // Sealed slot x (a child of the committed head, on the path) finalized
 // into the store as block number and collapsed.
 // One slot's finalization, in its order as a session (docs/engine/disk3_states.md
@@ -2067,8 +2049,7 @@ fn d3_fin_stage(p: FinPos, x: u64, wipes: u64) -> FinStaged {
         } else {
             // r3's bucket records of it (node/state_disk3_r3.tl)
             d3s_bk_kept(x);
-            bs_await(d3_onum[x]);
-            d3_rc(d3_v2fin_kept(d3_onum[x]), 6);
+            d3_rc(v2_finalize_kept(d3_onum[x]), 6);
         }
         let nk = d3_nk;
         let i = 1;
@@ -2090,8 +2071,7 @@ fn d3_fin_stage(p: FinPos, x: u64, wipes: u64) -> FinStaged {
             d3_stage_path(x, V3T_NONE);
             v3t_store_ahead(v3t_own(D3Site.Store));
             v3p_note_staged();
-            bs_await(d3_onum[x]);
-            d3_rc(d3_v2fin(d3_onum[x]), 6);
+            d3_rc(v2_finalize(d3_onum[x]), 6);
         }
     }
     if wipes != 0 {

@@ -57,7 +57,6 @@ node/state_disk3_sh.tl
 node/state_disk3_xestub.tl
 node/state_disk3_gw_none.tl
 node/state_disk3_stub.tl
-net/bstore_none.tl
 tests/refck_state_disk3_m.tl
 node/state_disk3_pfstub.tl
 node/state_api.tl

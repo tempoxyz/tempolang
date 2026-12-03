@@ -64,7 +64,6 @@ node/state_disk3_xe.tl
 node/state_disk3_xen_none.tl
 node/state_disk3_gw_none.tl
 node/state_disk3_stub.tl
-net/bstore_none.tl
 tests/refck_d3xe.tl
 node/state_disk3_pfstub.tl
 node/state_api.tl
