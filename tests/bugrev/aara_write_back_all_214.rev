@@ -7,7 +7,7 @@
 class=unbounded-cost
 fix="#214 (650e64f2)"
 file=exec/tempo.tl
-edit='s/\nfn tp_wb_bat_direct\(\) -> u64 \{\n    tp_wb_alloc\(\);\n    let dn = sx_dln;/\n\@grant(cachescan) fn tp_wb_bat_direct() -> u64 {\n    tp_wb_alloc();\n    let dn = acct_count();/'
+edit='s/\n(\@span\(dla, SX_MAXA \* 8, nl, SX_MAXA \* 8, dle, SX_MAXS \* 8\) )fn tp_wb_bat_direct\(dla: u64, nl: u64, dle: u64\) -> u64 \{\n    tp_wb_alloc\(\);\n    let dn = sx_dln;/\n\@grant(cachescan) $1fn tp_wb_bat_direct(dla: u64, nl: u64, dle: u64) -> u64 {\n    tp_wb_alloc();\n    let dn = acct_count();/'
 build=validator
 expect=136
 at='fn tp_wb_bat_direct'

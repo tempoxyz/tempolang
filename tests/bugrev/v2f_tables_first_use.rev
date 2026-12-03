@@ -9,7 +9,7 @@
 class=run-phase-allocation
 fix="9c9d142e (fix(store): bucket-record tables are @once, so the disk3 validator builds)"
 file=store/v2_root.tl
-edit='s/\@once fn v2f_init\(\) -> u64 \{\n    if v2f_ready == 1 \{\n        return 0;\n    \}\n    v2f_m = mpt_block\(V2F_MB, 1\);\n    v2f_ix = mpt_block\(V2F_IB, 1\);\n    v2f_p = mpt_block\(V2F_PB, 1\);\n    v2f_gen = 1;\n    v2f_ready = 1;\n/fn v2f_init() -> u64 {\n    if v2f_m == 0 {\n        v2f_m = mpt_block(V2F_MB, 1);\n        v2f_ix = mpt_block(V2F_IB, 1);\n        v2f_p = mpt_block(V2F_PB, 1);\n        v2f_gen = 1;\n    }\n/'
+edit='s/\@once fn v2f_init\(\) -> u64 \{\n    if v2f_ready == V2fReady.Ready \{\n        return 0;\n    \}\n    v2f_m = mpt_block\(V2F_MB, 1\);\n    v2f_ix = mpt_block\(V2F_IB, 1\);\n    v2f_p = mpt_block\(V2F_PB, 1\);\n    v2f_gen = 1;\n    v2f_ready = V2fReady.Ready;\n/fn v2f_init() -> u64 {\n    if v2f_m == 0 {\n        v2f_m = mpt_block(V2F_MB, 1);\n        v2f_ix = mpt_block(V2F_IB, 1);\n        v2f_p = mpt_block(V2F_PB, 1);\n        v2f_gen = 1;\n    }\n/'
 build=validator_disk3
 expect=61
 at='^        return arena_alloc\(n\);$'
