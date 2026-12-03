@@ -20,6 +20,36 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe over disk3 at 75 GiB: D1's row of record at main 6bc954513 (the f2ca580c5 revert), 114,917 tx/s Rust-replayed, 7.0% over 34f94552e; and 5301c3cbe 1.3% under it on the same box (2026-12-03)
+
+**Main 6bc954513 (revert: feat(node): block store fdatasync on its writer behind TL_BS_ASYNC) at its defaults includes 114,917 tx/s at 75 GiB (150k offered, median of 3), and Rust tempo 1.19.0 + rr_patch replayed all three chains block by block. That is 7.0% over 34f94552e's 107,373 and at or above cd2962040's spread (112,891-113,601): the revert takes back f2ca580c5's cost. A second set on another box, interleaved with 5301c3cbe (feat(lean,tl0c): real-code & multi-opt differential fuzzing and fixes for D3, D5, D6 (#1163)), puts 6bc954513 at 114,652 (114,210-115,796) and 5301c3cbe at 113,181 (112,126-114,136), 1.3% under (all six Rust-replayed), with all three 5301c3cbe runs below 6bc954513's slowest. So 6bc954513's row is not 5301c3cbe's.**
+
+Boxes: first set bench pyramid-prd-d1rb-d271 and replay pyramid-prd-d1rr-4bd2; second set bench pyramid-prd-d1rb-5c0f and replay pyramid-prd-d1rr-18e5; all m4-metal-large in AMS (EPYC 9254). Clock gate 4,060-4,061 MHz on cores 0-7 before every run.
+Method: the D1 rows'. xe_box.sh d3run, plain bloat75gf, defaults, TL_XE_SRC=1, TL_XE_D3P2 unset, 150k offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, TXGEN_CPUS=8-23,32-47, 4 pipes, VERIFY=0. First set: harness and node at 6bc954513, one bundle (sha bc339e11). Second set: harness at 5301c3cbe (its scripts differ from 6bc954513's only in lean-diff.sh), one bundle per commit, run order o1 n1 n2 o2 o3 n3.
+
+First set, 6bc954513:
+
+| run | Included tx/s | Blocks | CPU / tx | Block p50 / p99 | Blocks Rust replayed |
+|---|---|---|---|---|---|
+| rec1 | 114,917.4 | 136 | 50.61 us | 241 / 434 ms | 1..230 all_ok (3,699,996 txs) |
+| rec2 | 115,058.0 | 134 | 50.79 us | 244 / 466 ms | 1..228 all_ok (3,680,590 txs) |
+| rec3 | 112,387.8 | 131 | 51.83 us | 247 / 668 ms | 1..225 all_ok (3,597,309 txs) |
+
+Second set, same box, interleaved:
+
+| run | Commit | Included tx/s | Blocks | CPU / tx | Block p50 / p99 | Blocks Rust replayed |
+|---|---|---|---|---|---|---|
+| o1 | 6bc954513 | 114,209.5 | 134 | 50.97 us | 241 / 489 ms | 1..227 all_ok (3,675,032 txs) |
+| o2 | 6bc954513 | 114,652.1 | 134 | 51.50 us | 241 / 700 ms | 1..227 all_ok (3,680,905 txs) |
+| o3 | 6bc954513 | 115,796.1 | 134 | 50.41 us | 241 / 683 ms | 1..227 all_ok (3,695,284 txs) |
+| n1 | 5301c3cbe | 114,135.8 | 133 | 51.41 us | 242 / 662 ms | 1..226 all_ok (3,663,760 txs) |
+| n2 | 5301c3cbe | 113,180.9 | 133 | 51.57 us | 244 / 671 ms | 1..226 all_ok (3,647,593 txs) |
+| n3 | 5301c3cbe | 112,125.6 | 132 | 52.06 us | 245 / 696 ms | 1..225 all_ok (3,615,043 txs) |
+
+- **Verify**: on each replay box, stock Rust 1.19.0 imported bloat75gf and check-base passed (base_trie_ok=root). Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6 (RR_INCR=1) replayed every block each run finalized, chain_ok on each. 9 of 9 all_ok: first set 3.60-3.70M txs, second set 3.62-3.70M txs.
+- **Memory**, each run: memory.events high / max / oom / oom_kill 0 / 0 / 0 / 0, workingset refaults 0. First set: cgroup peak 21.00-21.40 of 24.00 GiB, anon+shmem peak 13.86 / 13.27 / 13.86 GiB (57.8 / 55.3 / 57.8% of memory.max), file peak 13.41-13.52 GiB. Second set: cgroup peak 21.28-21.35 GiB, anon+shmem peak 13.62-13.77 GiB (56.7-57.4%). Valid, not cap-bound.
+- **5301c3cbe against 6bc954513**: CPU per tx 51.4-52.1 us against 50.4-51.5 us, block p50 242-245 ms against 241 ms, one or two fewer blocks per run. Why #1163 costs is not measured.
+
 ## xe over disk3 at 75 GiB: the funded 5-minute row at main d8eb79a38 (fund5m, bloat75gf-rich), 143,633 tx/s, Rust-replayed 1,477 of 1,477 (2026-12-03)
 
 **Main d8eb79a38 at its defaults holds 143,632.7 tx/s over a funded 300 s phase on bloat75gf-rich (150k offered, one run; 144,521.0 over the active window), and Rust tempo 1.19.0 + rr_patch replayed every finalized block all_ok. Rows measured with harness d8eb79a38 up to, but not including, 6875a7f2f read ~8% low; rows before and after are comparable. This row's tx/s comes from load_sum's --follow record, which d8eb79a38 added, so the whole phase was counted.**
