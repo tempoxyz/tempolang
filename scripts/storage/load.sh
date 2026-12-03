@@ -519,6 +519,9 @@ set --; while IFS= read -r a || [ -n "$a" ]; do set -- "$@" "$a"; done < "$out/a
 # LOAD_MEMSTAT=<file>: the node cgroup's memory.stat samples kept there
 # (lib.sh SB_MEMSTAT_KEEP; xe_box.sh rescore reads them)
 SB_MEMSTAT_KEEP=${LOAD_MEMSTAT:-}
+# LOAD_SMAPS=<dir>: the node's smaps at its anon+shmem peak kept there
+# (lib.sh SB_SMAPS_KEEP; scripts/engine/smaps_sum.py; off when unset)
+SB_SMAPS_KEEP=${LOAD_SMAPS:-}
 SB_DIR=$dd sb_start "$log" "$bin" "$@"
 # tempolang's validator (and the workers it forks) runs as sx_validator_full
 # with the lone devnet's key directory in its argv, not the datadir: stop every

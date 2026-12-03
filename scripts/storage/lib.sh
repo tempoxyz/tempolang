@@ -32,6 +32,10 @@
 #   SB_CG_OOMKILLEV  memory.events' oom_kill count; SB_MEMSTAT_KEEP=<file>
 #                 keeps the samples there ("S ms anon shmem file refault
 #                 pgmajfault" lines, then "E" memory.events, "C" memory.max)
+#   SB_SMAPS_KEEP=<dir>  every SB_SMAPS_EVERY (10) memory samples, when
+#                 anon+shmem is above the last dump's, /proc/PID/smaps of the
+#                 cgroup's processes into <dir>/smaps.peak (sb_smaps; off
+#                 when unset: scripts/engine/smaps_sum.py breaks it down)
 # Environment: SB_OUT (results file), SB_DIR (the data directory measured),
 #   SB_IMPL_VERSION, SB_RAM_MIB (the impl's own RAM pool or cache size in MiB,
 #   recorded as ram_mib; null when the impl sizes itself), COLD (1: drop the
@@ -171,11 +175,37 @@ sb_start() {
   SB_MSF=; SB_MSP=
   if [ -n "$SB_CG" ] && [ -r "$SB_CG/memory.stat" ]; then
     SB_MSF=$(mktemp "${TMPDIR:-/tmp}/sb-m.XXXXXX")
-    ( while [ -r "$SB_CG/memory.stat" ]; do sb_memstat; sleep "${SB_MEM_TICK:-1}"; done ) >> "$SB_MSF" 2> /dev/null &
+    ( _sp=0; _st=0
+      while [ -r "$SB_CG/memory.stat" ]; do
+        sb_memstat
+        # SB_SMAPS_KEEP: a smaps dump of every process at the anon+shmem peak
+        if [ -n "${SB_SMAPS_KEEP:-}" ]; then
+          _st=$((_st + 1))
+          if [ $_st -ge "${SB_SMAPS_EVERY:-10}" ]; then
+            _st=0; _a=$(awk '$1 == "anon" || $1 == "shmem" { s += $2 } END { printf "%.0f", s }' "$SB_CG/memory.stat" 2> /dev/null)
+            [ "${_a:-0}" -le "$_sp" ] || { sb_smaps "$_a" && _sp=$_a; }
+          fi
+        fi
+        sleep "${SB_MEM_TICK:-1}"
+      done ) >> "$SB_MSF" 2> /dev/null &
     SB_MSP=$!
   fi
   [ -d "/proc/$SB_PID" ] || echo "storage: /proc has no $SB_PID (another pid namespace, a sandbox?): RSS and writes not sampled" >&2
   SB_WF=$(mktemp "${TMPDIR:-/tmp}/sb-w.XXXXXX"); : > "$SB_WF"
+}
+# sb_smaps BYTES: /proc/PID/smaps of every process in SB_CG into
+# $SB_SMAPS_KEEP (a directory), replacing the last dump: a "P pid comm"
+# line, then each mapping's header and its Rss, Pss, Anonymous and
+# Shared/Private Dirty lines (scripts/engine/smaps_sum.py reads it); the
+# dump's anon+shmem (memory.stat) in its first line
+sb_smaps() {
+  mkdir -p "$SB_SMAPS_KEEP" 2> /dev/null || return 1
+  _f=$SB_SMAPS_KEEP/smaps.tmp
+  { echo "A $(sb_now_ms) $1"
+    for _p in $(cat "$SB_CG/cgroup.procs" 2> /dev/null); do
+      echo "P $_p $(cat "/proc/$_p/comm" 2> /dev/null)"
+      $SB_SUDO grep -E '^([0-9a-f]+-[0-9a-f]+ |Rss:|Pss:|Anonymous:|Shared_Dirty:|Private_Dirty:)' "/proc/$_p/smaps" 2> /dev/null
+    done; } > "$_f" && mv "$_f" "$SB_SMAPS_KEEP/smaps.peak"
 }
 # one memory.stat sample of SB_CG: "S ms anon shmem file workingset_refault_file pgmajfault"
 sb_memstat() {
