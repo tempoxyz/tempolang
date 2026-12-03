@@ -129,6 +129,7 @@ var sr3_k_st: [u8; 24] = "TL_FULL_R3_STATS=";
 var sr3_k_mx: [u8; 24] = "TL_FULL_R3_MAXMB=";
 var sr3_k_onl: [u8; 24] = "TL_FULL_R3_ONL=";
 var sr3_k_drop: [u8; 24] = "TL_FULL_R3_DROP=";
+var sr3_k_bpub: [u8; 24] = "TL_FULL_R3_BPUB=";
 var sr3_m_drop: [u8; 40] = "state_full: r3 pool dropped KiB ";
 var sr3_m_cx: [u8; 16] = " copy KiB ";
 var sr3_m_cxms: [u8; 16] = " built ms ";
@@ -326,6 +327,10 @@ var sr3_prepd: Sr3Prepd;
     // alone they queued behind the front workers (bench box, 8 CPUs: root
     // wait 1.55 -> 1.10 us/tx); TL_FULL_R3_ONL=0 keeps them off it
     r3_onl = sr3_getenv(bufaddr(sr3_k_onl), 15, 1);
+    // TL_FULL_R3_BPUB=K (default 0: off): the stream's writes published K
+    // records a head store (store/r3.tl r3_config_bpub), the rest at the
+    // stream's end (sr3_stream1)
+    r3_config_bpub(sr3_getenv(bufaddr(sr3_k_bpub), 16, 0));
     // the provider's copy (xe/xe_r3p_mem.tl xpm_cx_build), so the pool is
     // freed while forked workers run: its region mapped once, here
     sr3_drop = sr3_getenv(bufaddr(sr3_k_drop), 16, 0) & 1;
@@ -810,6 +815,7 @@ fn sr3_stream1(early: u64) -> u64 {
         exit(83);
     }
     st_dsn = kept;
+    r3_qflush();
     return 0;
 }
 

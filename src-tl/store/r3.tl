@@ -298,6 +298,17 @@ var r3_woke: [u64; 16];   // the sleep announcement (R3_C_SLEEP) the producer la
 var r3_ann: u64;          // a worker's sleep announcements so far (r3_idle_sleep: each one's number)
 var r3_head: [u64; 16];
 var r3_ptail: [u64; 16];
+// TL_FULL_R3_BPUB=K (r3_config_bpub; 0, the default: off): a write's
+// record is published with up to K-1 others before it (one head store and
+// one sleep-flag read for K records) instead of alone. r3_head counts
+// every record written; r3_qn the ones whose head is not stored yet. Any
+// later publish (a broadcast's r3_publish0, a close) stores the head and
+// so carries them; r3_qflush stores it at the end of a stream; a full
+// ring (r3_slot_wait) stores it before it waits, so no record waits on it.
+var r3_bpub: u64;
+var r3_qn: [u64; 16];
+var r3_n_qfl: u64;        // head stores the queue made (its batches and flushes)
+var r3_qhold: u64;        // 1 while r3_acct holds its first record's slot for the second: a head stored then leaves it out
 
 // ---- per-process scratch ----
 var r3_kw: [u64; 4];      // the key being written, BE words
@@ -6223,6 +6234,16 @@ var r3_cst: [u64; 8];     // close sub-phases (r3_wstat 34..): 0 hot marks ns, 1
     return 0;
 }
 
+// Batched publish of writes (k records a head store; 0 or 1: each alone,
+// the default), at most 1,024 (well under a ring's R3_RCAP - 2).
+@total fn r3_config_bpub(k: u64) -> u64 {
+    r3_bpub = 0;
+    if k > 1 && k <= 1024 {
+        r3_bpub = k;
+    }
+    return 0;
+}
+
 @run @halts("unreviewed") fn r3_drain() -> u64 {
     let ro = 1024 * (r3_w & 15);
     let head = r3_shr(ro);
@@ -8745,6 +8766,9 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
     }
     let ro = 1024 * w;
     let it = 0;
+    // records queued for this worker (r3_bpub) are what it must free: their
+    // head stored before any wait
+    r3_qpub(w);
     while wsub(r3_head[w], r3_ptail[w]) >= R3_RCAP - 2 && it < 1099511627776 fuel 1099511627776 {
         it = it + 1;
         if r3_inline == 1 {
@@ -8826,6 +8850,49 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
     }
     r3_head[w] = wadd(r3_head[w], k);
     r3_shw(1024 * w, r3_head[w]);
+    r3_qn[w] = 0;
+    return 0;
+}
+
+// A write's k records into worker w's ring, published now or queued
+// (r3_bpub): the head stored and the worker woken once r3_bpub of them
+// wait, else only counted (r3_qflush, a later publish or a full ring's
+// wait stores it).
+@total fn r3_publish_w(w: u64, k: u64) -> u64 {
+    if r3_bpub == 0 || r3_inline == 1 || w >= R3_WMAX {
+        return r3_publish(w, k);
+    }
+    r3_head[w] = wadd(r3_head[w], k);
+    r3_qn[w] = wadd(r3_qn[w], k);
+    if r3_qn[w] >= r3_bpub {
+        r3_qpub(w);
+    }
+    return 0;
+}
+
+// Worker w's queued records published: its head stored, the worker woken
+// if it sleeps.
+@total fn r3_qpub(w: u64) -> u64 {
+    if w >= R3_WMAX || r3_qn[w] == 0 {
+        return 0;
+    }
+    r3_shw(1024 * w, wsub(r3_head[w], r3_qhold));
+    r3_qn[w] = 0;
+    r3_n_qfl = wadd(r3_n_qfl, 1);
+    return r3_wake_w(w);
+}
+
+// Every worker's queued records published (the end of a stream: no record
+// waits for the next write to its worker).
+@total fn r3_qflush() -> u64 {
+    if r3_bpub == 0 {
+        return 0;
+    }
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        r3_qpub(w);
+        w = w + 1;
+    }
     return 0;
 }
 
@@ -8888,7 +8955,7 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
     std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), owner);
     std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 48, 32), slot);
     std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 80, 32), val);
-    return r3_publish(w, 1);
+    return r3_publish_w(w, 1);
 }
 
 // The worker of a storage write under regions (w0 the fixed partition's),
@@ -8922,11 +8989,13 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
     std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 48, 32), bal);
     std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 80, 32), code);
     r3_head[w] = wadd(r3_head[w], 1);
+    r3_qhold = 1;
     let at2 = r3_slot_at(w);
+    r3_qhold = 0;
     pf_w64(sh, R3_SHB, at2, R3Rec.Acct2);
     std_bytes_cp32(mpt_sl(sh, R3_SHB, at2 + 16, 32), cc);
     r3_head[w] = wsub(r3_head[w], 1);
-    return r3_publish(w, 2);
+    return r3_publish_w(w, 2);
 }
 
 // The account is gone: its leaf and its storage (a later r3_acct makes it
