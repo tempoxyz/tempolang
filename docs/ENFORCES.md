@@ -25,7 +25,7 @@ of them compile-time.
 ### checker unsound (tl0c accepted or trapped)
 
 - Rejected by: 65, checked code: a trap site or raw access not proven (tl0c/intrinsics.tl, tl0c/region.tl, tl0c/safety.tl); 116, sealed type: a token used before it is checked (tl0c/units.tl)
-- Reject programs: `tests/safety/reject_total_div.tl` (65), `tests/safety/reject_total_index.tl` (65), `tests/safety/reject_infer_trusted_caller.tl` (65), 266 more for 65, `tests/safety/reject_sealed_nested.tl` (116), `tests/safety/reject_sealed_loop.tl` (116), `tests/units/reject_aa_chain_late.tl` (116), 10 more for 116
+- Reject programs: `tests/safety/reject_total_div.tl` (65), `tests/safety/reject_total_index.tl` (65), `tests/safety/reject_infer_trusted_caller.tl` (65), 272 more for 65, `tests/safety/reject_sealed_nested.tl` (116), `tests/safety/reject_sealed_loop.tl` (116), `tests/units/reject_aa_chain_late.tl` (116), 10 more for 116
 - bugrev: `noret_callee_index` (65), `pb_slot_span` (65), `sealed_nested_assign` (116)
 - Bugs caught: none recorded by pull request or commit
 - Caught without a compile error: `quotient_bound_659` (test), `tvx_pre_entry` (test), `tvx_span_entry` (test)
@@ -41,7 +41,7 @@ of them compile-time.
 ### capacity (full table dropped, halted or overran)
 
 - Rejected by: 65, checked code: a trap site or raw access not proven (tl0c/intrinsics.tl, tl0c/region.tl, tl0c/safety.tl); 72, @pre not proven at a call (tl0c/safety.tl); 74, see the pass (tl0c/safety.tl); 90, @effect: an effect reached without its @grant (tl0c/effects.tl); 128, probe table: a store after its probe without the full-table halt (tl0c/safety.tl); 136, @insns or @cost: over its budget (raised outside tl0c's numbered reports); 216, see the pass (tl0c/det.tl)
-- Reject programs: `tests/safety/reject_total_div.tl` (65), `tests/safety/reject_total_index.tl` (65), `tests/safety/reject_infer_trusted_caller.tl` (65), 266 more for 65, `tests/safety/reject_rel_ge.tl` (72), `tests/safety/reject_pre_lt.tl` (72), `tests/safety/reject_pre_gt.tl` (72), 9 more for 72, `tests/safety/reject_cap_full_silent.tl` (74), `tests/safety/reject_cap_journal.tl` (74), `tests/safety/reject_cap_trap.tl` (74), 2 more for 74, `tests/safety/reject_cap_mempool_verify.tl` (90), `tests/safety/reject_cap_reack.tl` (90), `tests/safety/reject_cap_rawstate.tl` (90), 4 more for 90, `tests/safety/reject_probe_full.tl` (128), `tests/det/reject_key_unused_fn.tl` (216), `tests/det/reject_key_unread_table.tl` (216)
+- Reject programs: `tests/safety/reject_total_div.tl` (65), `tests/safety/reject_total_index.tl` (65), `tests/safety/reject_infer_trusted_caller.tl` (65), 272 more for 65, `tests/safety/reject_rel_ge.tl` (72), `tests/safety/reject_pre_lt.tl` (72), `tests/safety/reject_pre_gt.tl` (72), 9 more for 72, `tests/safety/reject_cap_full_silent.tl` (74), `tests/safety/reject_cap_journal.tl` (74), `tests/safety/reject_cap_trap.tl` (74), 2 more for 74, `tests/safety/reject_cap_mempool_verify.tl` (90), `tests/safety/reject_cap_reack.tl` (90), `tests/safety/reject_cap_rawstate.tl` (90), 4 more for 90, `tests/safety/reject_probe_full.tl` (128), `tests/det/reject_key_unused_fn.tl` (216), `tests/det/reject_key_unread_table.tl` (216)
 - bugrev: `aara_bw_clear_probe_432` (136), `bw_clear_probe_432` (90), `drv_fuel_nounit` (65), `mempool_index_full` (128), `px_fuel_maxw` (65), `ring_walk_460` (65), `slot_table_full_59` (74), `v3t_unkeyed_hash` (216), `zone_region_460` (72)
 - Bugs caught: #432 (871e5afb); #460 (f7e06ea4); 48253325; #59 (8b58bd18); f4f76c41
 - Caught without a compile error: `d3_evict_grow` (test), `d3_fill_unheld` (test), `d3r_code_area_restart` (test), `dp_hello_caps_halt` (test), `dw_txs_loop_halt` (test), `pc_acct_code_slot` (test), `pc_cold_skip_slot` (test), `pf_status_loop_halt` (test), `trace_frames_halt` (test), `v2_wal_ring` (test), `zone_region_halt` (test)
@@ -57,7 +57,7 @@ of them compile-time.
 ### unchecked index / bounds
 
 - Rejected by: 65, checked code: a trap site or raw access not proven (tl0c/intrinsics.tl, tl0c/region.tl, tl0c/safety.tl)
-- Reject programs: `tests/safety/reject_total_div.tl` (65), `tests/safety/reject_total_index.tl` (65), `tests/safety/reject_infer_trusted_caller.tl` (65), 266 more for 65
+- Reject programs: `tests/safety/reject_total_div.tl` (65), `tests/safety/reject_total_index.tl` (65), `tests/safety/reject_infer_trusted_caller.tl` (65), 272 more for 65
 - bugrev: `ca_register_topics` (65), `gd_store_topics` (65), `get_hex_cap` (65), `kc_ak_preimage` (65), `kc_host_limit_preimage` (65), `kc_spend_preimage` (65), `p256_addr_copy` (65), `tf_addr_preimage` (65), `ws_notify_buf` (65)
 - Bugs caught: #574 (bac42182); #511 (7131cdaf), rule 62de9835
 - Caught without a compile error: `hdr_inner_twice` (test)
@@ -73,7 +73,7 @@ of them compile-time.
 ### unbounded cost
 
 - Rejected by: 65, checked code: a trap site or raw access not proven (tl0c/intrinsics.tl, tl0c/region.tl, tl0c/safety.tl); 90, @effect: an effect reached without its @grant (tl0c/effects.tl); 115, sealed type: a value made outside its maker (tl0c/units.tl); 136, @insns or @cost: over its budget (raised outside tl0c's numbered reports); 211, see the pass (raised outside tl0c's numbered reports); 224, @total or @consensus halts without @halts (tl0c/safety.tl)
-- Reject programs: `tests/safety/reject_total_div.tl` (65), `tests/safety/reject_total_index.tl` (65), `tests/safety/reject_infer_trusted_caller.tl` (65), 266 more for 65, `tests/safety/reject_cap_mempool_verify.tl` (90), `tests/safety/reject_cap_reack.tl` (90), `tests/safety/reject_cap_rawstate.tl` (90), 4 more for 90, `tests/taint/reject_auth_forge.tl` (115), `tests/units/reject_auth_role.tl` (115), `tests/units/reject_body_unchecked.tl` (115), 8 more for 115, `tests/taint/reject_loop.tl` (211), `tests/taint/reject_loop_both.tl` (211), `tests/taint/reject_loop_down.tl` (211), 1 more for 211, `tests/safety/reject_total_halt.tl` (224)
+- Reject programs: `tests/safety/reject_total_div.tl` (65), `tests/safety/reject_total_index.tl` (65), `tests/safety/reject_infer_trusted_caller.tl` (65), 272 more for 65, `tests/safety/reject_cap_mempool_verify.tl` (90), `tests/safety/reject_cap_reack.tl` (90), `tests/safety/reject_cap_rawstate.tl` (90), 4 more for 90, `tests/taint/reject_auth_forge.tl` (115), `tests/units/reject_auth_role.tl` (115), `tests/units/reject_body_unchecked.tl` (115), 8 more for 115, `tests/taint/reject_loop.tl` (211), `tests/taint/reject_loop_both.tl` (211), `tests/taint/reject_loop_down.tl` (211), 1 more for 211, `tests/safety/reject_total_halt.tl` (224)
 - bugrev: `aara_write_back_all_214` (136), `kc_scope_fuel_71` (65), `lane_dead_tail` (115), `local_drain_fuel` (65), `pool_al_fuel` (65), `pool_al_halt` (224), `pool_al_taint` (211), `pool_qsel_rounds` (65), `sto_scan_214` (90), `write_back_all_214` (90)
 - Bugs caught: #214 (650e64f2); #71 (baea4757); #50 (58e6fc2f); #214 (650e64f2); per-account index
 - Caught without a compile error: `d3_vpx_churn` (test), `mc_px_given_up` (test), `pipe_extra_idle` (test), `px_wait_given_up` (test), `tick_drain_50` (test), `tick_writeback_214` (test)
