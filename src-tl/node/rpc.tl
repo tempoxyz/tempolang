@@ -887,7 +887,7 @@ fn rs_drop_from(num: u64) -> u64 {
     mem_copy(rec + 32, bufaddr(rs_p_hash), 32);
     let raw2 = mem_sl(rec, total, RS_HDR + ntx * RS_TX, n);
     mem_copy(raw2, p, n);
-    if rc != 0 && lz_stage != 0 {
+    if rc != 0 && imp_kept_logs != 0 {          // the kept lists (not the encoder staging: a wasm-tf core maps none)
         mem_copy(mem_sl(rec, total, lgo, logs_n), mem_sl(imp_kept_logs_m(), IMP_KEPT_CAP, 0, logs_n), logs_n);
     }
     store64(rec + 64, lgo + logs_n);
