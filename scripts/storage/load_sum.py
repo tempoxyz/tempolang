@@ -17,21 +17,56 @@
 # over the transactions tps counts, and cpu_cores, that CPU over the span.
 # <out>.win: the window's first and last kept block timestamps (ms), which
 # diskio.py sum measures the device over.
+# A block the node no longer serves (eth_getBlockByNumber null: its summary
+# ring dropped the oldest blocks of a long phase) is taken from <out>.follow,
+# which load_sum.py --follow <rpc url> <lo> <out> appends each block to as it
+# lands (load.sh runs it over the phase); missing_blocks counts blocks in
+# neither, and the window starts after the last of them.
 #   load_sum.py <rpc url> <lo> <read bytes> <out>
-import json, os, sys, urllib.request
-url, lo, rd, out = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+import json, os, sys, time, urllib.request
 def rpc(m, p):
     r = urllib.request.Request(url, json.dumps({"jsonrpc": "2.0", "id": 1, "method": m, "params": p}).encode(), {"content-type": "application/json"})
     return json.load(urllib.request.urlopen(r, timeout=30))["result"]
+def row(n, b):
+    ms = b.get("timestampMillisPart")
+    return {"number": n, "timestamp_ms": int(b["timestamp"], 16) * 1000 + (int(ms, 16) if ms else 0),
+            "txs": len(b.get("transactions") or []), "gas": int(b["gasUsed"], 16), "hash": b.get("hash")}
+if sys.argv[1:2] == ["--follow"]:
+    url, n, out = sys.argv[2], int(sys.argv[3]), sys.argv[4]
+    with open(out + ".follow", "w") as f:
+        while True:
+            try:
+                hi = int(rpc("eth_blockNumber", []), 16)
+                while n < hi:
+                    b = rpc("eth_getBlockByNumber", [hex(n + 1), False])
+                    if b is None:
+                        break
+                    n += 1; f.write(json.dumps(row(n, b)) + "\n"); f.flush()
+            except (OSError, ValueError, KeyError):
+                pass
+            time.sleep(0.5)
+url, lo, rd, out = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
+seen = {}
+try:
+    for l in open(out + ".follow"):
+        try:
+            r = json.loads(l); seen[r["number"]] = r
+        except (ValueError, KeyError):
+            pass
+except OSError:
+    pass
 hi = int(rpc("eth_blockNumber", []), 16)
-bl = []
+bl = []; miss = 0; last_miss = lo
 with open(out + ".jsonl", "w") as f:
     for n in range(lo + 1, hi + 1):
         b = rpc("eth_getBlockByNumber", [hex(n), False])
-        ms = b.get("timestampMillisPart")
-        r = {"number": n, "timestamp_ms": int(b["timestamp"], 16) * 1000 + (int(ms, 16) if ms else 0),
-             "txs": len(b.get("transactions") or []), "gas": int(b["gasUsed"], 16), "hash": b.get("hash")}
+        r = row(n, b) if b is not None else seen.get(n)
+        if r is None:
+            miss += 1; last_miss = n
+            continue
         bl.append(r); f.write(json.dumps(r) + "\n")
+bl = [b for b in bl if b["number"] > last_miss]
+print("missing_blocks", miss)
 k = bl
 if os.environ.get("LOAD_TRIM_IDLE") == "1":
     k = bl[next((i for i, b in enumerate(bl) if b["txs"]), len(bl)):]

@@ -459,6 +459,25 @@ fi
 LOAD_ACCOUNTS=${LOAD_ACCOUNTS:-1000}
 [ $((2 * TXGEN_PIPES * LOAD_ACCOUNTS)) -le ${LOAD_FUNDED:-${SIGNABLE:-10000}} ] ||
   sb_die "load: 2 * TXGEN_PIPES * LOAD_ACCOUNTS exceeds the dump's ${LOAD_FUNDED:-${SIGNABLE:-10000}} funded senders"
+# Funding: a phase's TXGEN_PIPES * LOAD_ACCOUNTS senders each hold the dump's
+# BALANCE (holders.py: every holder's, BLOAT_BALANCE when generated) of the
+# fee token, and a TIP-20 transfer pays ~5,230 of it in fees (LOAD_FEE_TX;
+# txgen admits one only while 30,000 are left), so a phase carries about
+# senders * (BALANCE - 30,000) / 5,230 transfers: funded_s of them at TPS.
+# A phase longer than that runs out of fee token and is answered with
+# insufficient-funds rejections (funding_failures): plain bloat75gf
+# (16,777,215 each) carries ~12.8M with 4 x 1,000 senders, ~85 s at 150k,
+# so its 300 s runs measured the senders, not the node (~42.5k tx/s in every
+# arm). Such a run is refused; bloat75gf-rich (BLOAT_BALANCE=1099511627775)
+# or more senders fund it, and LOAD_FUNDS_OK=1 runs it anyway (funds-limited).
+# Heavier presets pay more a transaction, so this is a floor on their need.
+if [ -n "${BALANCE:-}" ] && [ "$BALANCE" -gt 30000 ] && [ "$TPS" -gt 0 ]; then
+  _fpt=$(( (BALANCE - 30000) / ${LOAD_FEE_TX:-5230} ))
+  funded_s=$(( TXGEN_PIPES * LOAD_ACCOUNTS * _fpt / TPS ))
+  echo "storage: load $impl $ds: $((TXGEN_PIPES * LOAD_ACCOUNTS)) senders x $BALANCE fee token fund ~$_fpt transfers each, ~${funded_s} s at TPS=$TPS (DURATION=$DURATION)" >&2
+  [ "$funded_s" -ge "$DURATION" ] || [ "${LOAD_FUNDS_OK:-0}" = 1 ] ||
+    sb_die "load: $ds's senders fund ~${funded_s} s at TPS=$TPS, less than DURATION=$DURATION: use a dataset with a larger BLOAT_BALANCE (bloat75gf-rich: 1099511627775) or more LOAD_ACCOUNTS, or LOAD_FUNDS_OK=1 for a funds-limited run"
+fi
 # slot_spec j: the spec signing from slot j (slot 0: the rendered spec itself)
 slot_spec() {
   [ "$1" != 0 ] || { echo "$spec"; return; }
@@ -524,6 +543,10 @@ for phase in ${PHASES:-cold warm}; do
   [ $ok = 1 ] && ! node_gone "the gap before $phase" || break
   r0=$(rsect "$dev"); h0=$(sb_head "$url")
   ( while :; do sb_sample > /dev/null 2>&1 || :; sleep 1; done ) & smp=$!
+  # the phase's blocks as they land (load_sum.py --follow): the RPC's summary
+  # ring (node/rpc_leaf.tl RSL_CAP, ~30M transactions) drops the oldest blocks
+  # of a long phase at 150k before the summary below reads them back
+  python3 -I "$SB_ROOT/scripts/storage/load_sum.py" --follow "$url" "$h0" "$out/blocks-$phase" 2> "$out/follow-$phase.err" & flp=$!
   # the node cgroup's CPU over the phase, "<ms> <usage_usec>" every SB_TICK s,
   # for load_sum.py's cpu_us_tx (LOAD_CPU)
   cpf=$out/cpu-$phase; : > "$cpf"; cpp=
@@ -571,7 +594,7 @@ for phase in ${PHASES:-cold warm}; do
     done
   done
   # shellcheck disable=SC2086 # cpp: empty without a cgroup
-  { kill "$smp" $cpp "$dsp"; wait "$smp" $cpp "$dsp"; } 2> /dev/null || :
+  { kill "$smp" $cpp "$dsp" "$flp"; wait "$smp" $cpp "$dsp" "$flp"; } 2> /dev/null || :
   # shellcheck disable=SC2086 # bhp: empty unless LOAD_BIOHIST=1
   [ -z "$bhp" ] || { kill -INT $bhp; wait $bhp; } 2> /dev/null || :
   if node_gone "$phase"; then sb_emit "${ax}_$phase" "$impl" "$ds" node_exited 1 bool; break; fi

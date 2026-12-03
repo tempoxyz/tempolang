@@ -108,6 +108,7 @@ def holders(path, signable, seed=None):
         raise SystemExit("holders: %s: %d holders per token, none past signable %d" % (path, total, signable))
     step = max(1, (total - signable) // 13)
     sample = sorted({signable, signable + 1, total - 1} | {signable + k * step for k in range(1, 13) if signable + k * step < total})
+    bal = None  # the first sampled holder's balance (token 0's block first)
     with open(path, "rb") as f:
         for i in sample:
             want = bal_slot(fast_holder(seed, i))
@@ -116,14 +117,17 @@ def holders(path, signable, seed=None):
                 for n, at in bl:
                     if e < n:
                         f.seek(at + 64 * e)
-                        got = f.read(32)
+                        pair = f.read(64)
+                        got = pair[:32]
+                        if bal is None and len(pair) == 64:
+                            bal = int.from_bytes(pair[32:], "big")
                         break
                     e -= n
                 if got != want:
                     raise SystemExit("holders: %s: holder %d's balance slot of token 0x%s is not the dump's "
                                      "(%s, want %s): a dump with another --signable-count or mnemonic?"
                                      % (path, i, addr.hex(), got.hex() if got else None, want.hex()))
-    return total, len(per), len(sample)
+    return total, len(per), len(sample), bal or 0
 
 
 def write_dump(path, tokens, total, signable, chunk, seed, ring):
@@ -164,6 +168,7 @@ def selftest():
         write_dump(p, [0, 1, 2, 3], 300, 10, 64, seed, 5)
         got = holders(p, 10)
         assert got[:2] == (300, 4), got
+        assert got[3] == 16777215, got
         # a larger signable count only skips holders; a smaller one names
         # BIP-32 holders as fast ones: refused, as are a wrong mnemonic and
         # a short dump
@@ -185,6 +190,6 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]:
         selftest()
     else:
-        n, t, k = holders(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 10000)
-        print("HOLDERS=%d\nTOKENS=%d" % (n, t))
+        n, t, k, b = holders(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 10000)
+        print("HOLDERS=%d\nTOKENS=%d\nBALANCE=%d" % (n, t, b))
         print("holders: %d per token over %d tokens; %d sampled holders' balance slots match the dump" % (n, t, k), file=sys.stderr)
