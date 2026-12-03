@@ -87,7 +87,7 @@ fn df_env_set() -> u64 {
     store64(e + BE_TIMESTAMP, w_low64(dp_env + 32 * ENV_TIMESTAMP));
     store64(e + BE_GAS_LIMIT, w_low64(dp_env + 32 * ENV_GASLIMIT));
     store64(e + BE_BASE_FEE, w_low64(dp_env + 32 * ENV_BASEFEE));
-    store64(e + BE_CHAIN_ID, 1);
+    store64(e + BE_CHAIN_ID, w_low64(dp_env + 32 * ENV_CHAINID));
     return 1;
 }
 

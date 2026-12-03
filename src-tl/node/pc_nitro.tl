@@ -1167,7 +1167,8 @@ fn zv_verify_parsed(now: u64) -> u64 {
     return 1;
 }
 
-// APPROVED_PCRS at T13 (pcrs.json): PCR0, PCR1, PCR2, 48 bytes each.
+// APPROVED_PCRS (pcrs.json): PCR0, PCR1, PCR2, 48 bytes each, of the newest
+// entry whose fork is at or before the spec (PcrPolicy::at): T13, then T14.
 @total fn zv_pcr_is(k: u64, w0: u64, w1: u64, w2: u64, w3: u64, w4: u64, w5: u64) -> u64 {
     if k >= 3 || zv_pcrh[k] == ZvPcr.Absent || zv_pcrn[k] != 48 {
         return 0;
@@ -1179,6 +1180,11 @@ fn zv_verify_parsed(now: u64) -> u64 {
 @total fn zv_pcr_ok() -> u64 {
     if tempo_before(Fork.T13) {
         return 0;
+    }
+    if !tempo_before(Fork.T14) {
+        return zv_pcr_is(0, 0x9f39c6eb8628230b, 0xd3aa04b36b6afc63, 0x580a44248a235078, 0x4a3802829be39f19, 0x4a33a68f96399533, 0x651bce289e4bbc00)
+            && zv_pcr_is(1, 0x0cfa8adbf2c8842a, 0xffa4e9d2bf3cd59b, 0xa3782c538ca5086c, 0x203d2382ed8b9945, 0xf289537c86dcbe52, 0xac85057e8895fdbd)
+            && zv_pcr_is(2, 0xf59b8e8abaeb1acb, 0xbadf5a49df3910fd, 0xf300624498df8eac, 0x2160063d9e02f67b, 0x371c9433d59ceb5f, 0xe642e2edd692cbc2);
     }
     return zv_pcr_is(0, 0xd64354677406bfda, 0x618e6f694528eec9, 0xe96c967296a40212, 0x49ad0153234f10f9, 0x5861cd13509fbb72, 0x40f7a6d38ce69302)
         && zv_pcr_is(1, 0x0cfa8adbf2c8842a, 0xffa4e9d2bf3cd59b, 0xa3782c538ca5086c, 0x203d2382ed8b9945, 0xf289537c86dcbe52, 0xac85057e8895fdbd)

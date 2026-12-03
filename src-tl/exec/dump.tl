@@ -51,7 +51,7 @@ const DP_CANCUN = 29;
 const DP_PRAGUE = 30;
 const DP_OSAKA = 31;
 const DP_AUTH = 32;
-const DP_CHAINID = 33;    // "tx chainid <v>": the tx names chain v (the case's chain is 1)
+const DP_CHAINID = 33;    // "tx chainid <v>": the tx names chain v; "env chainid <v>": the case's chain (default 1)
 const DP_RAW = 34;        // "tx raw <hex>": a signed 0x76 envelope (dp_raw_run)
 const DP_MAXTOK = 8;
 const DP_SORT = 1048576;
@@ -758,6 +758,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
         w_zero(dp_env + 32 * i);
         i = i + 1;
     }
+    w_set64(dp_env + 32 * ENV_CHAINID, 1);
     dp_lastj = 0;
     dp_rawn = 0;
     i = 0;
@@ -1060,9 +1061,6 @@ fn dp_txset(f: u64, w: u64) -> u64 {
         env_set(i, dp_env + 32 * i);
         i = i + 1;
     }
-    let cid = w_new();
-    w_set64(cid, 1);
-    env_set(ENV_CHAINID, cid);
     tx_set_fork(dp_fork);
     tx_set_tempo(dp_tempo);
     evm_unsupported = 0;
@@ -1169,6 +1167,8 @@ fn dp_txset(f: u64, w: u64) -> u64 {
             let ei = wsub(k, DP_ENV0 + 1);     // k in DP_ENV0 + 1 .. DP_ENV0 + 8
             if ei < 8 {
                 w_copy(dp_env + 32 * ei, dp_word(p, n, 2));
+            } else if k == DP_CHAINID + 1 {
+                w_copy(dp_env + 32 * ENV_CHAINID, dp_word(p, n, 2));
             }
         } else if id == DP_TX + 1 {
             dp_tx_field(p, n);

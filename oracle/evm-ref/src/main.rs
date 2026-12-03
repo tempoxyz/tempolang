@@ -5,7 +5,8 @@
 //! Input, one command per line (numbers are 0x hex unless noted; "-" = empty):
 //!   case <label...>              starts a case (resets everything), echoed
 //!   fork <Cancun|Prague|Osaka|Genesis|T0..T15>
-//!   env <coinbase|number|timestamp|gaslimit|basefee|prevrandao|difficulty|excessblobgas> <v>
+//!   env <coinbase|number|timestamp|gaslimit|basefee|prevrandao|difficulty|excessblobgas|chainid> <v>
+//!       (chainid: the chain's id on Tempo forks, by default 1)
 //!   acct <addr> <nonce> <balance> <code>
 //!   slot <addr> <key> <value>
 //!   tx <type|from|to|value|gas|gasprice|maxfee|maxprio|nonce|maxblobfee|data|access|key|blob|chainid> <v>
@@ -85,6 +86,8 @@ struct Case {
     accts: BTreeMap<Address, (u64, U256, Bytes)>,
     slots: Vec<(Address, U256, U256)>,
     tx: Tx,
+    /// "env chainid": the chain's id on Tempo forks (default 1)
+    chain: Option<u64>,
 }
 
 /// (status, gas used, logs), or None when the transaction is invalid.
@@ -208,7 +211,7 @@ fn run(c: &Case, out: &mut impl Write) -> io::Result<()> {
         f => {
             // Tempo hardforks, configured as the node's TempoEvmConfig::resolved_env does.
             let spec: TempoHardfork = f.parse().unwrap_or_else(|_| panic!("unknown fork {f}"));
-            let mut version = *tempo_execution_config(spec, 1).version();
+            let mut version = *tempo_execution_config(spec, c.chain.unwrap_or(1)).version();
             version.tx_gas_limit_cap = spec.tx_gas_limit_cap().unwrap_or(u64::MAX);
             let block = c.block.with_ext(TempoBlockExt::default());
             let mut evm = TempoEvmConfig::moderato().evm_with_env(db, TempoEvmEnv { spec, version, block });
@@ -275,6 +278,7 @@ fn main() -> io::Result<()> {
                     "prevrandao" => b.prevrandao = v,
                     "difficulty" => b.difficulty = v,
                     "excessblobgas" => c.excess = u64_of(v).unwrap_or(u64::MAX),
+                    "chainid" => c.chain = Some(u64_of(v).expect("chainid fits u64")),
                     k => panic!("unknown env {k}"),
                 }
             }
