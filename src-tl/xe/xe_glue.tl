@@ -80,6 +80,9 @@ var xgg_k30: [u8; 8] = "expd_n";
 var xgg_k31: [u8; 8] = "txrh";
 var xgg_k32: [u8; 8] = "txrh_l";
 var xgg_k33: [u8; 8] = "txrh_w";
+var xgg_k34: [u8; 8] = "rrh";
+var xgg_k35: [u8; 8] = "rrh_l";
+var xgg_k36: [u8; 8] = "rrh_w";
 var xg_n_old: u64;
 var xgg_k41: [u8; 8] = "sv_us";
 var xgg_k42: [u8; 16] = "sv_send_us";
@@ -113,7 +116,9 @@ var xgg_k42: [u8; 16] = "sv_send_us";
 // source, 1 the count cap, 2 gas, 3 bytes> to the XP line, and after it,
 // while TL_XE_TXRH's helper runs (xe_pipe.tl xpp_th_start), txrh=<blocks
 // whose transactions root it answered> txrh_l=<blocks L rooted itself>
-// txrh_w=<us the last seal waited for its answer>.
+// txrh_w=<us the last seal waited for its answer>; while TL_XE_SEALH's
+// receipts root goes to it, rrh=<blocks whose receipts root it answered>
+// rrh_l=<built blocks L rooted itself> rrh_w=<us the last seal waited>.
 var xgg_kfull: [u8; 16] = "TL_XE_FULL=";
 var xgg_kxe: [u8; 8] = "TL_XE=";
 var xgg_full: u64;                  // 0 unread, 1 off, 2 on, 3 on when the queue holds a block
@@ -593,6 +598,12 @@ fn xpv_init() -> u64 {
         vg_kv(bufaddr(xgg_k31), 8, xpp_n_th);
         vg_kv(bufaddr(xgg_k32), 8, xpp_n_thl);
         vg_kv(bufaddr(xgg_k33), 8, xpp_l_thw);
+    }
+    // TL_XE_SEALH's receipts root on it (xe_pipe.tl): the same three
+    if xpp_rch == XppTh.On || xpp_rch == XppTh.Check {
+        vg_kv(bufaddr(xgg_k34), 8, xpp_n_rch);
+        vg_kv(bufaddr(xgg_k35), 8, xpp_n_rchl);
+        vg_kv(bufaddr(xgg_k36), 8, xpp_l_rchw);
     }
     // transactions over their source's cell (xe_src.tl's big store): the
     // raws stored so far, and any never proposable (an alert: 0 unless

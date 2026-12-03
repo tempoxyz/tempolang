@@ -72,6 +72,17 @@
 // answers with the root and the sequence number (futex wakes both ways).
 // Without xsl_start, xsl_block computes both tries itself.
 //
+// The receipts trie on the helper (xe_pipe.tl's TL_XE_SEALH): the node's
+// own receipts trie (store/mpt.tl's entries, as xsl_mpt_root takes them)
+// lies in the caller's private memory, so xsl_rpost copies its values into
+// the shared region's receipts part (from XSL_S_RL) and posts them on a
+// channel of their own (XSL_S_RREQ, answered at XSL_S_RDONE), so
+// a transactions root and a receipts root can both be outstanding; the
+// helper waits on a doorbell (XSL_S_BELL) both posts ring, and takes the
+// transactions root first when both wait. xsl_rwait takes the answer;
+// xsl_rlocal roots the caller's copy in the region itself (the helper died
+// or refused it).
+//
 // Budgets: each hot function carries @insns(N), N its static bound today
 // (tl0c/cost.tl: its longest path in x86-64 instructions, callees
 // included), and a comment with its target (est.), its share of the cost
@@ -203,8 +214,11 @@ var xsl_ready: XslReady;
 
 // ---- the helper (xsl_start) ----
 // The shared region: the control words, each on its own line, then the
-// block's raw transaction addresses (XSL_S_TP) and lengths (XSL_S_TL).
-const XSL_SH = 4194304;
+// block's raw transaction addresses (XSL_S_TP) and lengths (XSL_S_TL),
+// then the receipts trie's value lengths (XSL_S_RL) and values (from
+// XSL_S_RV, in order: xsl_rpost). Mapped MAP_NORESERVE: only the pages
+// written count.
+const XSL_SH = 67108864;
 const XSL_S_REQ = 0;              // the caller's request: the block's sequence number (XSL_STOP: exit)
 const XSL_S_DONE = 64;            // the helper's answer: the sequence number it finished
 const XSL_S_N = 128;              // the block's transactions
@@ -214,10 +228,24 @@ const XSL_S_TP = 4096;
 const XSL_S_TL = 1052672;         // XSL_S_TP + 8 * XSL_MAXN
 const XSL_STOP = 4294967295;
 const XSL_E_HELPER = 4;           // the helper died: the caller computed the root itself
+// the receipts' channel (xsl_rpost): its words on the lines of the same
+// writer, the caller's (XSL_S_REQ's) and the helper's (XSL_S_DONE's)
+const XSL_S_BELL = 8;             // the caller's doorbell: one more at every post (of either kind) and at XSL_STOP; the helper waits on it
+const XSL_S_RREQ = 16;            // the caller's receipts request: its sequence number
+const XSL_S_RDONE = 72;           // the helper's answer: the receipts sequence number it finished
+const XSL_S_RN = 320;             // the receipts trie's entries
+const XSL_S_RERR = 384;           // xsl_root's result over them
+const XSL_S_RROOT = 448;          // their root (32 bytes)
+const XSL_S_RL = 4194304;         // the receipts trie's entry k's value length at XSL_S_RL + 8 k
+const XSL_S_RV = 5242880;         // XSL_S_RL + 8 * XSL_MAXN: its values, in order
 var xsl_sh: u64;                  // the shared region (0: no helper)
 var xsl_hpid: u64;
 var xsl_seq: u64;
 var xsl_hroot: [u8; 32];
+var xsl_shk: u64;                 // the shared region, kept once the helper died (xsl_rlocal reads the caller's copy there)
+var xsl_rseq: u64;                // the last receipts post
+var xsl_rn: u64;                  // its entries (0: none, or its copy overwritten)
+var xsl_hrr: [u8; 32];            // a receipts root (the helper's, or an answer waited for and dropped)
 
 // ---- small helpers ----
 
@@ -1601,19 +1629,38 @@ fn xsl_bflush() -> u64 {
     return xsl_sh;
 }
 
+// The shared region, also after the helper died (xsl_shk).
+@span(return, XSL_SH) fn xsl_shkp() -> u64 {
+    if xsl_shk == 0 {
+        return xsl_shp();
+    }
+    return xsl_shk;
+}
+
 // The helper's loop: wait for a sequence number, take the block's pairs
-// into its own arrays, compute their root (xsl_root) and answer. It dies
-// with the caller (xo_pdeath) and exits on XSL_STOP.
+// into its own arrays, compute their root (xsl_root) and answer; with no
+// new transactions post, the receipts' (xsl_rserve). It waits on the
+// doorbell, read before the request words (a post rung after that read
+// changes it, and the wait returns at once). It dies with the caller
+// (xo_pdeath) and exits on XSL_STOP.
 fn xsl_serve(ppid: u64) -> u64 {
     xo_pdeath(ppid);
     let sh = xsl_shp();
     let last = 0;
+    let rlast = 0;
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
         it = it + 1;
+        let bell = load64(sh + XSL_S_BELL);
         let r = load64(sh + XSL_S_REQ);
         if r == last {
-            xo_wait(sh + XSL_S_REQ, r, 100000000);
+            let rq = load64(sh + XSL_S_RREQ);
+            if rq != rlast {
+                xsl_rserve(rq);
+                rlast = rq;
+            } else {
+                xo_wait(sh + XSL_S_BELL, bell, 100000000);
+            }
         } else if r == XSL_STOP {
             xo_exit(0);
         } else {
@@ -1640,6 +1687,46 @@ fn xsl_serve(ppid: u64) -> u64 {
     return 0;
 }
 
+// Values 0..n-1 of the next xsl_root from the shared region's receipts
+// part, as xsl_rpost laid them: 0, else XSL_E_PUT (a length of 0, past
+// XSL_VMAX or past the region).
+fn xsl_rvals(n: u64) -> u64 {
+    let rs = xsl_shkp();
+    let lp = mpt_sl(rs, XSL_SH, XSL_S_RL, 8 * XSL_MAXN);
+    let o = XSL_S_RV;
+    let k = 0;
+    while k < n && k < XSL_MAXN fuel XSL_MAXN {
+        let l = load64(lp + 8 * k);
+        if l == 0 || l > XSL_VMAX || o > XSL_SH || l > XSL_SH - o {
+            return XSL_E_PUT;
+        }
+        xsl_val(k, mpt_sl(rs, XSL_SH, o, l), l);
+        o = o + l;
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The helper's answer to receipts post q: the trie of the region's values
+// (xsl_rvals, xsl_root), its root and result written before q, as the
+// transactions' answer.
+fn xsl_rserve(q: u64) -> u64 {
+    let sh = xsl_shp();
+    let n = load64(sh + XSL_S_RN);
+    let e = XSL_E_N;
+    if n <= XSL_MAXN {
+        e = xsl_rvals(n);
+        if e == 0 {
+            e = xsl_root(n, bufaddr(xsl_hrr));
+        }
+    }
+    std_bytes_cp32(sh + XSL_S_RROOT, bufaddr(xsl_hrr));
+    store64(sh + XSL_S_RERR, e);
+    store64(sh + XSL_S_RDONE, q);
+    xo_wake(sh + XSL_S_RDONE, 1);
+    return 0;
+}
+
 // Fork the helper (after xsl_init, and after every mapping the raw
 // transactions will lie in): 0, or 1 when a helper runs already or the
 // fork fails (xsl_block then computes both tries itself).
@@ -1651,7 +1738,13 @@ fn xsl_start() -> u64 {
     let sh = xsl_shp();
     store64(sh + XSL_S_REQ, 0);
     store64(sh + XSL_S_DONE, 0);
+    store64(sh + XSL_S_BELL, 0);
+    store64(sh + XSL_S_RREQ, 0);
+    store64(sh + XSL_S_RDONE, 0);
+    xsl_shk = xsl_sh;
     xsl_seq = 0;
+    xsl_rseq = 0;
+    xsl_rn = 0;
     let me = xo_getpid();
     let pid = xo_fork();
     if pid == 0 {
@@ -1673,7 +1766,8 @@ fn xsl_stop() -> u64 {
     }
     let sh = xsl_shp();
     store64(sh + XSL_S_REQ, XSL_STOP);
-    xo_wake(sh + XSL_S_REQ, 1);
+    store64(sh + XSL_S_BELL, wadd(load64(sh + XSL_S_BELL), 1));
+    xo_wake(sh + XSL_S_BELL, 1);
     xo_reap(xsl_hpid);
     xsl_sh = 0;
     xsl_hpid = 0;
@@ -1706,9 +1800,11 @@ fn xsl_hpost(n: u64) -> u64 {
     if xsl_seq >= XSL_STOP {
         xsl_seq = 1;
     }
-    // the pairs and n before the sequence number (x86 keeps stores in order)
+    // the pairs and n before the sequence number, and it before the
+    // doorbell (x86 keeps stores in order)
     store64(sh + XSL_S_REQ, xsl_seq);
-    xo_wake(sh + XSL_S_REQ, 1);
+    store64(sh + XSL_S_BELL, wadd(load64(sh + XSL_S_BELL), 1));
+    xo_wake(sh + XSL_S_BELL, 1);
     return xsl_seq;
 }
 
@@ -1737,15 +1833,119 @@ fn xsl_hdone(q: u64) -> u64 {
         }
         if it > 64 {
             xo_wait(sh + XSL_S_DONE, d, 10000000);
-            if it % 64 == 0 && xo_wait4(xsl_hpid, 1, RT_CH_XE_SEAL) == xsl_hpid {
-                xsl_sh = 0;
-                xsl_hpid = 0;
+            if it % 64 == 0 && xsl_hgone() == 1 {
                 return XSL_E_HELPER;
             }
         }
         it = it + 1;
     }
     return XSL_E_HELPER;
+}
+
+// 1 when the helper died (reaped: no helper from now on, xsl_sh 0), else 0.
+fn xsl_hgone() -> u64 {
+    if xo_wait4(xsl_hpid, 1, RT_CH_XE_SEAL) == xsl_hpid {
+        xsl_sh = 0;
+        xsl_hpid = 0;
+        return 1;
+    }
+    return 0;
+}
+
+// Post the receipts trie: mpt.tl's entries m .. mpt_n - 1 as xsl_mpt_root
+// takes them (entry m + k's key rlp(k), 2 to XSL_MAXN of them), their
+// values copied into the shared region's receipts part, so the helper roots them while
+// the caller goes on (xsl_rwait takes the root; the entries may go once
+// this returns). The region is rewritten only once the helper answered the
+// last receipts post. Its sequence number, else 0: nothing posted (no
+// helper, entries xsl_mpt_root would not take, more bytes than the region
+// holds, or the helper died), and the caller roots them itself.
+fn xsl_rpost(m: u64) -> u64 {
+    if xsl_sh == 0 || xsl_ready == XslReady.Unset || m >= mpt_n {
+        return 0;
+    }
+    let n = mpt_n - m;
+    if n < 2 || n > XSL_MAXN {
+        return 0;
+    }
+    let sh = xsl_shp();
+    if xsl_rseq != 0 && load64(sh + XSL_S_RDONE) != xsl_rseq {
+        if xsl_rwait(xsl_rseq, bufaddr(xsl_hrr)) == XSL_E_HELPER {
+            return 0;
+        }
+    }
+    xsl_rn = 0;
+    let lp = mpt_sl(sh, XSL_SH, XSL_S_RL, 8 * XSL_MAXN);
+    let o = XSL_S_RV;
+    let k = 0;
+    while k < n && k < XSL_MAXN fuel XSL_MAXN {
+        let e = wadd(m, k);
+        if xsl_mkey(e, k) == 0 {
+            return 0;
+        }
+        let vl = mpt_vl(e);
+        if vl == 0 || vl > XSL_VMAX || o > XSL_SH || vl > XSL_SH - o {
+            return 0;
+        }
+        xsl_vcopy(mpt_sl(sh, XSL_SH, o, vl), mpt_vp(e, vl), vl);
+        store64(lp + 8 * k, vl);
+        o = o + vl;
+        k = k + 1;
+    }
+    xsl_rn = n;
+    store64(sh + XSL_S_RN, n);
+    xsl_rseq = wadd(xsl_rseq, 1);
+    if xsl_rseq >= XSL_STOP {
+        xsl_rseq = 1;
+    }
+    // the values, lengths and n before the sequence number, and it before
+    // the doorbell (x86 keeps stores in order)
+    store64(sh + XSL_S_RREQ, xsl_rseq);
+    store64(sh + XSL_S_BELL, wadd(load64(sh + XSL_S_BELL), 1));
+    xo_wake(sh + XSL_S_BELL, 1);
+    return xsl_rseq;
+}
+
+// The helper's answer to receipts post q into out: xsl_root's result;
+// XSL_E_HELPER when the helper died or is gone (the caller roots its copy
+// then, xsl_rlocal).
+@span(out, 32) fn xsl_rwait(q: u64, out: u64) -> u64 {
+    if xsl_sh == 0 {
+        return XSL_E_HELPER;
+    }
+    let sh = xsl_shp();
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        let d = load64(sh + XSL_S_RDONE);
+        if d == q {
+            std_bytes_cp32(out, sh + XSL_S_RROOT);
+            return load64(sh + XSL_S_RERR);
+        }
+        if it > 64 {
+            xo_wait(sh + XSL_S_RDONE, d, 10000000);
+            if it % 64 == 0 && xsl_hgone() == 1 {
+                return XSL_E_HELPER;
+            }
+        }
+        it = it + 1;
+    }
+    return XSL_E_HELPER;
+}
+
+// The last receipts post's root (xsl_rpost) computed by the caller from
+// its copy in the shared region, the helper's answer lost or refused:
+// 0, else an XSL_E_* code (no post's copy left).
+@span(out, 32) fn xsl_rlocal(out: u64) -> u64 {
+    let n = xsl_rn;
+    if (xsl_shk == 0 && xsl_sh == 0) || n < 2 || n > XSL_MAXN {
+        return XSL_E_N;
+    }
+    let e = xsl_rvals(n);
+    if e != 0 {
+        xsl_bad = 0;
+        return e;
+    }
+    return xsl_root(n, out);
 }
 
 // ---- a block ----

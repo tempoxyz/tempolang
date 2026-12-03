@@ -268,7 +268,7 @@ xsg_drop2_pb1 xstage_nb8 4 3 1 2 1
 !crash xsg_stage_death_seal xstage_die 1 1 1 0 0 0 1 0 2
 #
 # xe_seal's root helper (src-tl/xe/xe_seal.tl xsl_, src-tl/tests/mc_xseal.tl):
-#   B N PB RUNS TOUT DIE
+#   B N PB RUNS TOUT DIE RC
 xsl_pair xseal 2 2 2 1
 xsl_pair_pb2 xseal 4 2 2 2
 # the helper dies before it answers block 1 (or 2): the caller finds it
@@ -280,6 +280,20 @@ xsl_dies2 xseal 2 2 2 1 0 1 2
 # planted: the answer stored before the root, the answer never woken
 !race xsl_done_early xseal_early 1 2 2 1
 !deadlock xsl_nowake xseal_nowake 1 2 2 1
+# RC 1 (arg 7): each block's receipts trie posted too (xsl_rpost, before
+# xsl_block's transactions post, so both wait on the doorbell at once) and
+# its root taken after (xsl_rwait), rooted by the caller's copy
+# (xsl_rlocal) or its entries once the helper died
+xsl_rpair xseal 2 2 2 1 0 0 0 1
+xsl_rpair_pb2 xseal 4 2 2 2 0 0 0 1
+xsl_rdies1 xseal 2 2 2 1 0 1 1 1
+xsl_rdies2 xseal 2 2 2 1 0 1 2 1
+# RC 2: posted after xsl_block and waited for at once
+xsl_rlate xseal 2 2 2 1 0 0 0 2
+xsl_rlate_dies xseal 2 2 2 1 0 1 1 2
+# planted: the receipts answer stored before its root, never woken
+!race xsl_rdone_early xseal_rearly 1 2 2 1 0 0 0 1
+!deadlock xsl_rnowake xseal_rnowake 1 2 2 1 0 0 0 2
 # TL_XE=4's sealer Z and its leader L (src-tl/xe/xe_x4.tl x4_, src-tl/tests/mc_x4.tl):
 #   B H G MODE PB RUNS TOUT DIE STRICT REF (MODE 0: the HOT post ends the
 #   block, 1: x4_leave's early FIN, 2: x4_fin's, 3: block b takes b % 3)

@@ -33,6 +33,18 @@
 //                        warm R times, the transactions root alone, and the
 //                        reference path (mpt.tl ordered tries, imp_receipt_enc's
 //                        encoding and imp_logs_bloom); prints ns per transaction
+//   xe_seal 5 SEED       the receipts trie on the helper (xsl_rpost,
+//                        xsl_rwait, xsl_rlocal: xe_pipe.tl's TL_XE_SEALH): tries
+//                        of n = 0, 1, 2, 3, 17, 129, 300, 2000, 40000 and 8 random
+//                        n put into mpt.tl (keys rlp(k)), posted, their entries
+//                        and values rewritten before the answer, which must be
+//                        the reference root, as the caller's own copy (xsl_rlocal)
+//                        must; keys from 1 and n < 2 refused (no post); a
+//                        transactions post and a receipts post outstanding at
+//                        once; a second receipts post before the first answer
+//                        was taken; then the helper killed: the wait sees it
+//                        (XSL_E_HELPER), the caller's copy roots the same, and
+//                        no post is taken after
 //
 // Prints one line; exit 0 iff no mismatch (mode 3: exit 1 iff caught).
 
@@ -297,6 +309,180 @@ fn xt_mode1() -> u64 {
         n = n + 1;
     }
     xt_trie(4096, 1);
+    return 0;
+}
+
+// ---- mode 5: the receipts trie on the helper ----
+
+@trusted("raw syscall: kill(pid, SIGKILL)") fn xt_kill(pid: u64) -> u64 {
+    return syscall6(62, pid, 9, 0, 0, 0, 0);
+}
+
+// xt_vals's n values put into mpt.tl since a new mark, keys rlp(k + b):
+// the mark.
+@trusted("test driver: offsets and lengths xt_vals wrote inside the pool") fn xt_rput(n: u64, b: u64) -> u64 {
+    let m = mpt_mark();
+    let k = 0;
+    while k < n && k < XT_MAXN fuel XT_MAXN {
+        enc_init();
+        enc_u64(k + b);
+        let kl = wp;
+        mpt_put(enc_at(0, kl), kl, xt_p(xt_off[k], xt_len[k]), xt_len[k]);
+        k = k + 1;
+    }
+    return m;
+}
+
+// One trie of n random values through the helper against the reference
+// root (mpt_root): its entries and values rewritten between the post and
+// the answer; the caller's copy rooted too; keys from 1 refused.
+@trusted("test driver: counters and the reference root") fn xt_rtrie(n: u64) -> u64 {
+    let o = mpt_sl(bufaddr(xt_out), 320, 0, 32);
+    let rf = mpt_sl(bufaddr(xt_out), 320, 64, 32);
+    xt_vals(n, 0);
+    xt_ref_root(0, n, 0);
+    std_bytes_cp32(rf, mpt_sl(bufaddr(xt_ref), 64, 0, 32));
+    let m = xt_rput(n, 0);
+    let q = xsl_rpost(m);
+    mpt_truncate(m);
+    if n < 2 {
+        if q != 0 {
+            return xt_fail(60, n, q);
+        }
+        xt_n_ok = xt_n_ok + 1;
+        return 0;
+    }
+    if q == 0 {
+        return xt_fail(61, n, 0);
+    }
+    // new values over the old ones, and over the closed trie's arena
+    xt_vals(n, 0);
+    let m2 = xt_rput(n, 0);
+    let e = xsl_rwait(q, o);
+    if e != 0 {
+        return xt_fail(62, n, e);
+    }
+    if xt_eq(o, rf, 32) != 1 {
+        return xt_fail(63, n, 0);
+    }
+    e = xsl_rlocal(o);
+    if e != 0 || xt_eq(o, rf, 32) != 1 {
+        return xt_fail(64, n, e);
+    }
+    mpt_truncate(m2);
+    let m3 = xt_rput(n, 1);
+    if xsl_rpost(m3) != 0 {
+        return xt_fail(65, n, 0);
+    }
+    mpt_truncate(m3);
+    xt_n_ok = xt_n_ok + 1;
+    return 0;
+}
+
+// A transactions post and a receipts post outstanding at once (n values,
+// both tries the same), each answer the reference root.
+@trusted("test driver: counters and the reference root") fn xt_rboth(n: u64) -> u64 {
+    let o = mpt_sl(bufaddr(xt_out), 320, 0, 32);
+    let rf = mpt_sl(bufaddr(xt_ref), 64, 0, 32);
+    xt_vals(n, 0);
+    xt_ref_root(0, n, 0);
+    let q1 = xsl_hpost(n);
+    let m = xt_rput(n, 0);
+    let q2 = xsl_rpost(m);
+    mpt_truncate(m);
+    if q1 == 0 || q2 == 0 {
+        return xt_fail(66, q1, q2);
+    }
+    let e = xsl_rwait(q2, o);
+    if e != 0 || xt_eq(o, rf, 32) != 1 {
+        return xt_fail(67, n, e);
+    }
+    e = xsl_hwait(q1, o);
+    if e != 0 || xt_eq(o, rf, 32) != 1 {
+        return xt_fail(68, n, e);
+    }
+    xt_n_ok = xt_n_ok + 1;
+    return 0;
+}
+
+// Two receipts posts, the first answer never taken: the second post waits
+// for it before it rewrites the region, and its answer is its own trie's.
+@trusted("test driver: counters and the reference roots") fn xt_rtwice(n: u64) -> u64 {
+    let o = mpt_sl(bufaddr(xt_out), 320, 0, 32);
+    let rf = mpt_sl(bufaddr(xt_ref), 64, 0, 32);
+    xt_vals(n, 0);
+    let m = xt_rput(n, 0);
+    let q1 = xsl_rpost(m);
+    mpt_truncate(m);
+    xt_vals(n, 0);
+    xt_ref_root(0, n, 0);
+    m = xt_rput(n, 0);
+    let q2 = xsl_rpost(m);
+    mpt_truncate(m);
+    if q1 == 0 || q2 == 0 || q2 == q1 {
+        return xt_fail(69, q1, q2);
+    }
+    let e = xsl_rwait(q2, o);
+    if e != 0 || xt_eq(o, rf, 32) != 1 {
+        return xt_fail(70, n, e);
+    }
+    xt_n_ok = xt_n_ok + 1;
+    return 0;
+}
+
+// The helper killed with a receipts post of n values outstanding: the wait
+// sees it die (XSL_E_HELPER), the caller's copy roots the reference root,
+// and a later post is refused (no helper).
+@trusted("test driver: counters, the reference root and the helper's pid") fn xt_rdeath(n: u64) -> u64 {
+    let o = mpt_sl(bufaddr(xt_out), 320, 0, 32);
+    let rf = mpt_sl(bufaddr(xt_ref), 64, 0, 32);
+    xt_kill(xsl_hpid);
+    xt_vals(n, 0);
+    xt_ref_root(0, n, 0);
+    let m = xt_rput(n, 0);
+    let q = xsl_rpost(m);
+    mpt_truncate(m);
+    if q == 0 {
+        return xt_fail(71, n, 0);
+    }
+    let e = xsl_rwait(q, o);
+    if e != XSL_E_HELPER || xsl_sh != 0 {
+        return xt_fail(72, n, e);
+    }
+    e = xsl_rlocal(o);
+    if e != 0 || xt_eq(o, rf, 32) != 1 {
+        return xt_fail(73, n, e);
+    }
+    m = xt_rput(n, 0);
+    if xsl_rpost(m) != 0 {
+        return xt_fail(74, n, 0);
+    }
+    mpt_truncate(m);
+    xt_n_ok = xt_n_ok + 1;
+    return 0;
+}
+
+fn xt_mode5() -> u64 {
+    xt_rtrie(0);
+    xt_rtrie(1);
+    xt_rtrie(2);
+    xt_rtrie(3);
+    xt_rtrie(17);
+    xt_rtrie(129);
+    xt_rtrie(300);
+    xt_rtrie(2000);
+    xt_rtrie(40000);
+    let i = 0;
+    while i < 8 fuel 8 {
+        let r = xt_next();
+        xt_rtrie(2 + r % 5000);
+        i = i + 1;
+    }
+    xt_rboth(2);
+    xt_rboth(3000);
+    xt_rtwice(2);
+    xt_rtwice(1500);
+    xt_rdeath(700);
     return 0;
 }
 
@@ -1113,6 +1299,12 @@ fn main() -> u64 {
     } else if mode == 3 {
         xt_mode3();
         return 0;
+    } else if mode == 5 {
+        if xsl_start() != 0 {
+            xt_fail(50, 0, 0);
+        }
+        xt_mode5();
+        xsl_stop();
     } else {
         xt_mpct = xt_num(5, 55);
         xt_mode4(xt_num(2, 40000), xt_num(4, 3));

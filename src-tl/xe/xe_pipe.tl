@@ -148,6 +148,46 @@ var xpp_n_thl: u64;                  // blocks L rooted with the helper on
 var xpp_th_m1: [u8; 80] = "xe: TL_XE_TXRH=2: the helper's transactions root differs at block ";
 var xpp_th_m2: [u8; 80] = "xe: TL_XE_TXRH: the raw bytes are not shared: the root stays on L";
 
+// TL_XE_SEALH (read once, at xpp_th_start, with TL_XE_TXRH): both of the
+// seal's tries on xe_seal.tl's helper. 0 (the default): as TL_XE_TXRH
+// says. 1: the transactions root as TL_XE_TXRH=1 (whatever TL_XE_TXRH
+// says), and the receipts root as well. Receipts follow the execution, so
+// the build (node/import.tl imp_execute, at xe_rroot, after r3's early
+// close, state_root_pre) copies the receipts trie's values into the
+// helper's shared region and posts them (xe_seal.tl xsl_rpost)
+// instead of hashing them; L goes on (the state root's wait, the build's
+// end, the seal's head and xpp_block, which writes the header with a
+// placeholder receipts root, xpp_rr_off) while the helper hashes them, and
+// the seal takes the root (xpp_rch_take, xsl_rwait) and writes it into the
+// header (xpp_rr_put) just before the header's hash. A post refused (no
+// helper, entries xsl_mpt_root would not take, more bytes than the region
+// holds) leaves the trie to L, as xe_rroot roots it; an answer lost (the
+// helper died) or refused, and L roots its own copy in the region
+// (xsl_rlocal). Only xe's own builds post (xpp_exec_once arms xe_rroot),
+// and not under TL_XE=4, whose sealer roots the receipts. 2: as 1, and L
+// computes both roots too: a difference exits 75 ("xe: TL_XE_SEALH=2: the
+// helper's receipts root differs", or TL_XE_TXRH=2's message), and an
+// answer lost has L's copy in the region rooted and compared as well. The
+// XP line then carries, after TL_XE_TXRH's fields, rrh= (blocks whose
+// receipts root the helper answered, since the start), rrh_l= (with the
+// helper on, built blocks whose receipts root L computed itself instead)
+// and rrh_w= (us the last seal waited for the answer).
+enum XppRchArm {
+    Off,
+    Armed,                           // xpp_exec_once's build: xe_rroot posts its receipts trie
+}
+var xpp_rch: XppTh;                   // Unread and Off alike: the receipts root on L
+var xpp_rch_arm: XppRchArm;
+var xpp_rch_q: u64;                   // the last build's receipts post (xsl_rpost's sequence number; 0: none)
+var xpp_rchr: [u8; 32];               // the helper's receipts root
+var xpp_rr_at: u64;                  // xpp_header: the receipts root's string at xpp_p (moved by each xpp_close around it)
+var xpp_rr_off: Off;                 // xpp_block: the receipts root's 32 bytes at xpp_buf + xpp_rr_off
+var xpp_rr_ph: [u8; 32];             // the seal: the receipts root xpp_block wrote there (the placeholder)
+var xpp_l_rchw: u64;                  // us the last seal waited for it
+var xpp_n_rch: u64;                   // blocks the helper rooted
+var xpp_n_rchl: u64;                  // built blocks L rooted with the helper on
+var xpp_rch_m1: [u8; 80] = "xe: TL_XE_SEALH=2: the helper's receipts root differs at block ";
+
 // the last proposal's figures (the glue's XP line)
 var xpp_l_n: u64;
 var xpp_l_sel: u64;
@@ -391,6 +431,10 @@ fn xpp_close() -> u64 {
     // h <= 9: a copy to a lower address (mem_copy's forward words)
     mem_copy(wadd(xpp_buf, wadd(s, h)), wadd(xpp_buf, wadd(s, 9)), pay);
     xpp_p = wadd(wadd(s, h), pay);
+    // the receipts root's string (xpp_header) moves with the payload
+    if xpp_rr_at >= wadd(s, 9) && xpp_rr_at < e {
+        xpp_rr_at = wsub(xpp_rr_at, wsub(9, h));
+    }
     return 0;
 }
 
@@ -414,6 +458,7 @@ fn xpp_close() -> u64 {
     xpp_put20(vt_fee_recipient);
     xpp_str(sr, 32);
     xpp_str(txr, 32);                // transactions root
+    xpp_rr_at = xpp_p;               // (TL_XE_SEALH's seal writes it here again: xpp_rr_put)
     xpp_str(rr, 32);                 // receipts root
     xpp_str(bl, 256);                // logs bloom
     xpp_u64(0);                      // difficulty
@@ -573,6 +618,7 @@ fn xpp_item_big(r: u64, n: u64) -> u64 {
     xpp_hdr(0xc0, pay);
     xpp_hoff = bh;
     xpp_hlen = hl;
+    xpp_rr_off = wadd(wadd(wsub(xpp_rr_at, 9), bh), 1);
     xpp_p = bh + hl;
     xpp_hdr(0xc0, t);
     k = xpp_bo;
@@ -873,6 +919,11 @@ fn xpp_hints(b: u64) -> u64 {
     }
     imp_b_maxtx = vt_build_maxtx;
     imp_b_root_us = 0;
+    // TL_XE_SEALH: this build's receipts trie posted to the helper (xe_rroot)
+    xpp_rch_q = 0;
+    if (xpp_rch == XppTh.On || xpp_rch == XppTh.Check) && xe_x4 == 0 {
+        xpp_rch_arm = XppRchArm.Armed;
+    }
     // (not handed to TL_WARM_BUILD's persistent workers: their records
     // follow the old path's build, and with them a Hand run executed 1.85
     // ms/tx against 0.09 without)
@@ -882,6 +933,7 @@ fn xpp_hints(b: u64) -> u64 {
     x3_arm_on();
     let tx0 = imp_now_us();
     e = imp_execute(0);
+    xpp_rch_arm = XppRchArm.Off;
     x3_arm_off(wsub(imp_now_us(), tx0));
     pr_stg[PR_G_ROOT] = wadd(pr_stg[PR_G_ROOT], imp_b_root_us);
     imp_build = 0;
@@ -1081,7 +1133,15 @@ fn xpp_txroot() -> u64 {
         flush();
         die = 75;
     }
-    rt_fatal(die);
+    return xpp_die(die);
+}
+
+// The seal's halt with code c (TL_XE_TXRH=2 and TL_XE_SEALH=2: 75, a root
+// the helper and L differ on; 70, xpp_txroot past PR_MAXTX); 0 goes on.
+fn xpp_die(c: u64) -> u64 {
+    if c != 0 {
+        rt_fatal(c);
+    }
     return 0;
 }
 
@@ -1107,7 +1167,13 @@ fn xpp_th_start() -> u64 {
         return 0;
     }
     xpp_th = XppTh.Off;
+    xpp_rch = XppTh.Off;
     let m = imp_env(bufaddr(xsv_k_th), 11, 0);
+    // TL_XE_SEALH: both roots
+    let rh = imp_env(bufaddr(xsv_k_sh), 12, 0);
+    if rh > m {
+        m = rh;
+    }
     if m == 0 {
         return 0;
     }
@@ -1121,7 +1187,9 @@ fn xpp_th_start() -> u64 {
         xpp_th_say(bufaddr(xpp_th_m2), 80);
         put(10);
         flush();
-        return 0;
+        if rh == 0 {
+            return 0;
+        }
     }
     if xsl_ready == XslReady.Unset {
         xsl_init();
@@ -1134,9 +1202,17 @@ fn xpp_th_start() -> u64 {
         return 0;
     }
     ly_child_of(xsl_hpid);
-    xpp_th = XppTh.On;
-    if m >= 2 {
-        xpp_th = XppTh.Check;
+    if sh != 0 {
+        xpp_th = XppTh.On;
+        if m >= 2 {
+            xpp_th = XppTh.Check;
+        }
+    }
+    if rh != 0 {
+        xpp_rch = XppTh.On;
+        if rh >= 2 {
+            xpp_rch = XppTh.Check;
+        }
     }
     return 1;
 }
@@ -1227,6 +1303,10 @@ fn xpp_th_take(q: u64, n: u64) -> u64 {
 // it (its mark popped, mpt.tl's arena truncated to it): 1. 0 with the trie
 // open and nothing changed when it does not apply (one entry, or keys not
 // from 0, as TL_XE=4's general receipts): the caller's trie_root roots it.
+// TL_XE_SEALH: in xpp_exec_once's build (armed) the trie is posted to
+// xe_seal.tl's helper first (xsl_rpost); posted, and (=1) out is a
+// placeholder, the empty root, and the trie closed: the seal takes the
+// root (xpp_rch_take). =2, or a post refused: rooted here as well.
 @span(out, 32) fn xe_rroot(out: u64) -> u64 {
     if sti_depth == 0 {
         return 0;
@@ -1235,12 +1315,79 @@ fn xpp_th_take(q: u64, n: u64) -> u64 {
         xsl_init();
     }
     let m = sti_marks[sti_depth - 1];
+    let arm = 0;
+    if xpp_rch_arm == XppRchArm.Armed {
+        xpp_rch_arm = XppRchArm.Off;
+        arm = 1;
+        xpp_rch_q = xsl_rpost(m);
+        if xpp_rch_q != 0 && xpp_rch == XppTh.On {
+            mem_copy(out, bufaddr(xpp_eroot), 32);
+            sti_depth = sti_depth - 1;
+            mpt_truncate(m);
+            return 1;
+        }
+    }
     if xsl_mpt_root(m, out) == 0 || sti_depth == 0 {
         return 0;
+    }
+    if arm == 1 && xpp_rch_q == 0 {
+        xpp_n_rchl = wadd(xpp_n_rchl, 1);
     }
     sti_depth = sti_depth - 1;
     mpt_truncate(m);
     return 1;
+}
+
+// At the seal, the helper's receipts root for post q (the block's last
+// build's, xe_rroot) into xpp_rr: 0. Its answer lost (the helper died) or
+// refused, L roots its own copy of the trie (xsl_rlocal). TL_XE_SEALH=2:
+// xpp_rr holds L's root already (xe_rroot), and the helper's answer, or
+// L's copy rooted when the answer is lost, differing from it exits 75.
+// ImpErr.UnavTrie when L's copy cannot be rooted.
+fn xpp_rch_take(q: u64) -> u64 {
+    let t0 = imp_now_us();
+    let e = xsl_rwait(q, bufaddr(xpp_rchr));
+    xpp_l_rchw = wsub(imp_now_us(), t0);
+    if e == 0 {
+        xpp_n_rch = wadd(xpp_n_rch, 1);
+        if xpp_rch != XppTh.Check {
+            mem_copy(bufaddr(xpp_rr), bufaddr(xpp_rchr), 32);
+            return 0;
+        }
+    } else {
+        xpp_n_rchl = wadd(xpp_n_rchl, 1);
+        if xpp_rch != XppTh.Check {
+            if xsl_rlocal(bufaddr(xpp_rr)) != 0 {
+                return ImpErr.UnavTrie;
+            }
+            return 0;
+        }
+        if xsl_rlocal(bufaddr(xpp_rchr)) != 0 {
+            return ImpErr.UnavTrie;
+        }
+    }
+    if mem_eq(bufaddr(xpp_rr), bufaddr(xpp_rchr), 32) == 1 {
+        return 0;
+    }
+    xpp_th_say(bufaddr(xpp_rch_m1), 80);
+    put_num(wadd(imp_p_number, 1));
+    put(10);
+    flush();
+    return xpp_die(75);
+}
+
+// TL_XE_SEALH: the receipts root at xpp_rr written over the placeholder
+// the header xpp_block wrote holds (xpp_rr_off: the 32 bytes after its
+// string's 0xa0, inside the header item, which must hold xpp_rr_ph, the
+// receipts root xpp_block was given): 0, else ImpErr.UnavTrie (nothing
+// written: the seal refuses the block).
+fn xpp_rr_put() -> u64 {
+    let o = xpp_rr_off;
+    if xpp_buf == 0 || o < 1 || o > XPP_CAP - 32 || o < xpp_hoff || wadd(o, 32) > wadd(xpp_hoff, xpp_hlen) || load8(xpp_buf + o - 1) != 0xa0 || mem_eq(xpp_buf + o, bufaddr(xpp_rr_ph), 32) == 0 {
+        return ImpErr.UnavTrie;
+    }
+    mem_copy(xpp_buf + o, bufaddr(xpp_rr), 32);
+    return 0;
 }
 
 // The block's hashes kept for its finalization (node/pr_hx.tl pr_hx_seal's,
@@ -1398,9 +1545,18 @@ fn xpv_take() -> u64 {
     // TL_XE_RSEAL=1: the sealer's transactions root and list, when its
     // answer for this block holds them (xe_x4.tl x4_rs_ok)
     let zs = x4_rs_ok(xpp_n);
+    // TL_XE_SEALH: the receipts root the build posted (xe_rroot), taken
+    // once the block is written (or before the sealer's block)
+    let rq = xpp_rch_q;
+    xpp_rch_q = 0;
+    xpp_l_rchw = 0;
     let te = 0;
     if zs == 1 {
         x4_rs_txr(bufaddr(xpp_txr));
+        if rq != 0 {
+            te = xpp_rch_take(rq);
+            rq = 0;
+        }
     } else {
         te = xpp_txroot();
     }
@@ -1418,6 +1574,19 @@ fn xpv_take() -> u64 {
     if len == 0 {
         x4_bz = 0;
         len = xpp_block(ts_ms, view, bufaddr(xpp_sr), bufaddr(xpp_txr), bufaddr(xpp_rr), bufaddr(xpp_bl), xpp_gas);
+        if rq != 0 {
+            mem_copy(bufaddr(xpp_rr_ph), bufaddr(xpp_rr), 32);
+            te = xpp_rch_take(rq);
+            if te == 0 {
+                te = xpp_rr_put();
+            }
+            if te != 0 {
+                vt_rewind();
+                vt_propose_code = te;
+                xpp_l_seal = wsub(imp_now_us(), t0);
+                return 0;
+            }
+        }
     }
     let bk = x4_bkp();               // the block's first byte: xpp_buf, or in the sealer's buffer
     if xpp_buf == 0 || xpp_hoff > XPP_CAP || xpp_hlen > XPP_CAP - xpp_hoff {
