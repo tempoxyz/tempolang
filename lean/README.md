@@ -29,6 +29,7 @@ lean/
   Tl0/Focus.lean        focused programs for combinations the grammar rarely reaches
   Tl0/Coverage.lean     inventory of the forms those generators emit
   Tl0/Mutate.lean       mutants of real functions (word.tl, u256.tl, lib/mem.tl)
+  Tl0/RealCode.lean     unmutated real src-tl differential harness + multi-opt ablation
   Tl0/Diff.lean         Lean vs native: compare, classify, minimise
   Main.lean             the tl0lean binary
   Axioms.lean           #print axioms for every theorem (scripts/lean-axioms.sh)
@@ -110,8 +111,8 @@ What it says, each read from tl0c (gen.tl, x86.tl) and checked by the fuzzer:
   buf's length, else is an event and returns len (fd 1 or 2).
 - main's value is the exit status (the kernel keeps its low 8 bits); `exit`
   ends the run. Natively every trap is one SIGILL (ud2); here it has a kind.
-- Globals are laid out as parse.tl's layout_vars does: 8-byte aligned at
-  0x10000000: the initialized ones in declaration order, then the
+- Globals are laid out as parse.tl's layout_vars does: 8-byte aligned from
+  0x10000008 (after the reserved depth word at 0x10000000): the initialized ones in declaration order, then the
   uninitialized ones up to 1 MiB, then each larger size class. The arena's base is a parameter (`Env.arenaBase`): natively it
   is an mmap address, which the fuzzer pins by running with ASLR off.
 - `ub` is what native code does without a defined meaning: memory outside
@@ -156,9 +157,10 @@ cannot print, such as const declarations and enum name tables, and intrinsics
 with no Lean model such as `rdtsc`.
 
 At seed 1, 64 grammar cases emit 83/90 forms; adding eight focused cases
-emits 89/90. The gains are `E.count`, adjacent struct fields in one place,
-calls used directly as place indices, calls with more than three arguments,
-bare returns and fallthrough. Adding `--calldepth` reaches 90/90. The focused
+emits 90/90 (`Tl0/Focus.lean` adds first-principles edge-case families for
+call depth and inlined leaf depth guards, arithmetic/shift/div/store overflow
+traps, arena alignment/16 GiB bounds and loop fuel boundaries, write bounds,
+global data-segment layout and range-bound propagation). The focused
 suite also makes the order of nested index/RHS effects visible, branches on
 grouped and wildcard enum cases, and sweeps all 241 vector widths with
 overlapping ranges. `LEAN_DIFF_FOCUSED=964 sh scripts/lean-diff.sh 200 0 OUT`
@@ -198,6 +200,18 @@ agreed, three had raw accesses outside their objects, and one was rejected
 after deleting a needed declaration. Another 64/64 grammar cases agreed
 with `--calldepth` enabled.
 
+### Real-code and optimization-pass differential fuzzing
+
+`Tl0/RealCode.lean` (`tl0lean realcode TL0C PER SEED OUT [--opts=all|core|rotate|none] [--checked] [--list] [--gas=N] CORPUS...`, also wired into `scripts/lean-diff.sh` via `--realcode=` and `--opts=rotate`) runs whole, unmutated functions from `src-tl/` with eight input profiles (zeros, max limbs, limb/crypto-prime boundaries, exact pointer aliasing, partially overlapping slabs, extreme lengths, structured ASCII/hex/RLP/JSON bytes, and random inputs) and global-state seeding, comparing Lean against `tl0c` across optimization levels (`TL_OPT=0`, `TL_OPT=1`, `TL_OPT=2`) and individual pass toggles (`TL_OPT_OFF=facts,ranges,depth,ra,regs,inline,cse,isel,cold`) with automatic pass-toggle bisection.
+
+Across `src-tl/` (core libs, `std/`, `crypto/` including BLS12-381, all 18 ledger `node/pc_lg_*.tl` modules via an in-memory 256-bit KV store, `oracle/gen_*.tl`, `x86`/`x86dec`, `store/`, `consensus/`, `proto/`, `xe/`, `tl0c/`, `tl0tv/`, `tvx/`), `tl0lean realcode --list` loads **3,808 unique real `src-tl` functions**. Full differential sweeps agreed with zero remaining divergences:
+- Core + `std/` + `lib/` + `exec/` + `node/hex` + `node/rlp` + `xe_sys`: 350/359 agreed (0 diverge, 0 rejected, 271,401 bytes compared).
+- `crypto/` symmetric/hash (`aes`, `blake2f`, `blake3`, `chacha20poly1305`, `sha256`, `hmac_sha256`, `keccak`, `transcript`, `ripemd160`, `sha1`): 120/126 agreed (0 diverge, 0 rejected, 84,108 bytes compared); elliptic-curve/pairing modules (`bn254`, `ed25519`, `p256`, `secp256k1`, `x25519`, `bls12381`): 556 executed, 73 agreed within depth budget (0 diverge, 0 rejected).
+- Ledger `node/pc_lg_*.tl` (all 18 modules): 160/164 agreed (0 diverge, 0 rejected, 117,616 bytes compared; found D6 prior to fix).
+- Extra `src-tl` (25 modules: `x86`, `x86dec`, `num`, `lex`, `parse`, `elf`, `aara`, `flow`, `lin`, `wasm/mod`, `consensus/codec`, `proto/simplex`, `proto/dkg`, `store/*`, `node/codec`, `pc_abi`, `pc_ip`, `tl0c/*`, `tl0tv/term`, `tvx/x86s`): 400/405 agreed (0 diverge, 0 rejected, 123,026 bytes compared).
+- Checked mode (`--checked --opts=core`, keeping `@total`/`@span`/`@pre` intact to exercise `facts` and `cse`): 118/155 agreed across `word.tl`, `u256.tl`, `mem+std`, `sha256+hmac`, `rlp.tl` (0 diverge).
+- First-principles semantics edge-case suite (`--focused=200 --opts=core`): 200/200 agreed across all 12 trap kinds and 90/90 source forms.
+
 ### Divergences
 
 - **D1, a codegen bug (inliner), fixed by caaedbe2: calldepth() in an
@@ -224,6 +238,41 @@ with `--calldepth` enabled.
   old parser Lean exits 0 while native exits 42. The temporary now uses
   a name source cannot spell, and both exit 42. The regression is compared
   as written because reprinting can move the token that triggered D2.
+- **D3, a codegen bug (`T0_O_DEPTH` + `T0_O_INLINE`), fixed:** leaf functions
+  (`t0_leaf == 1`) skip `inc r10`, so on entry `r10 = depth - 1`. When an
+  inlined callee at level `x = t0_ilx >= 1` had its depth guard folded into
+  the leaf's prologue (`t0_ilh == 1`), `t0_depth_guard` (`src-tl/tl0c/gen.tl`)
+  emitted `cmp r10, ASM_MAX_DEPTH - x + 1` (or `ASM_MAX_DEPTH` for `x == 1`)
+  instead of `ASM_MAX_DEPTH - x` -- off by +1 for every `x >= 1`.
+  `examples/d3_leaf_inline_depth.tl` calls an inlined callee at depth 10001
+  from a leaf at depth 10000: previously `TL_OPT=2` and `TL_OPT=1` exited 8
+  while Lean and `TL_OPT=0` / `TL_OPT_OFF=depth` / `TL_OPT_OFF=inline` trapped.
+  Fixed in `src-tl/tl0c/gen.tl`: both sides and every opt level now trap.
+- **D4, an optimization divergence (`T0_O_DEPTH` + `T0_O_INLINE`), documented:**
+  `t0_ilh` unconditionally hoists inlined callees' depth guards (`t0_ilx`)
+  into the caller's prologue even when the inlined call is inside an untaken
+  branch (`src-tl/tl0c/gen.tl`). In `examples/d4_hoist_inline_depth.tl`,
+  `rec(9998, 0)` reaches depth 10000 without calling `small()`: Lean and
+  `TL_OPT=0` / `TL_OPT_OFF=depth` / `TL_OPT_OFF=inline` exit 42, while default
+  `TL_OPT=2` (and `TL_OPT=1`) traps with SIGILL at `rec`'s prologue (an
+  intentional trade-off saving ~42k guards / ~5% of follower instructions).
+- **D5, a codegen bug (`T0_O_CSE`), fixed:** `md_cse_call`
+  (`src-tl/tl0c/modes.tl`) invalidated kept loads of `@mode(...: unique)` spans
+  on `store64`, `store8` and calls with symbol ID `> S_NW_LAST`, but omitted
+  `store32`, `store64_nt`, `vcopy` and `vzero` (all `<= S_NW_LAST`). In
+  `examples/d5_unique_cse_store.tl` (valid `@total` code), default `TL_OPT=2`
+  (and `TL_OPT_OFF=isel` / `TL_OPT_OFF=facts` on smaller spans) silently
+  returned stale pre-store values (80 instead of 203), while Lean and
+  `TL_OPT=0` / `TL_OPT=1` / `TL_OPT_OFF=cse` returned 203. Fixed in
+  `src-tl/tl0c/modes.tl`: Lean and every opt level now exit 203.
+- **D6, a Lean semantics bug (global layout), fixed:** found directly by
+  real-code fuzzing of `src-tl/node/pc_lg_account_keychain.tl`
+  (`tlg_account_keychain_nw`, `tlg_account_keychain_pbuf`). `tl0c` initializes
+  `data_size = 8` (`src-tl/tl0c/parse.tl`) to reserve the 8-byte depth word at
+  `ASM_DEPTH_ADDR = 0x10000000`, so globals start at `0x10000008`. Lean's
+  `layout` (`lean/Tl0/Semantics.lean`) started at offset 0, putting every
+  `bufaddr(g)` 8 bytes too low (`examples/d6_bufaddr_layout.tl`: Lean 0 vs
+  native 8). Fixed in `lean/Tl0/Semantics.lean`: both now exit 8.
 
 ## Theorems
 
