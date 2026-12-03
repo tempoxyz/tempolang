@@ -20,6 +20,15 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe over disk3 at 75 GiB: the funded 5-minute row at main d8eb79a38 (fund5m, bloat75gf-rich), 143,633 tx/s, Rust-replayed 1,477 of 1,477 (2026-12-03)
+
+**Main d8eb79a38 at its defaults holds 143,632.7 tx/s over a funded 300 s phase on bloat75gf-rich (150k offered, one run; 144,521.0 over the active window), and Rust tempo 1.19.0 + rr_patch replayed every finalized block all_ok. Rows measured with harness d8eb79a38 up to, but not including, 6875a7f2f read ~8% low; rows before and after are comparable. This row's tx/s comes from load_sum's --follow record, which d8eb79a38 added, so the whole phase was counted.**
+
+- **Run**: fund5m, the storage harness's load round (group fund5m, tempolang@disk3) at main d8eb79a38 (fix(storage): refuse load phases the senders cannot fund, and keep a long phase's blocks), defaults, 150k offered, cold phase 300 s, bloat75gf-rich (dump sha256 fb380990..., BLOAT_BALANCE=1099511627775, so every sender stays funded for the phase), memory.max 24 GiB.
+- **Result** (load_sum, WORKLOAD=cold): 1,366 blocks in the window, 0 missing, 43,415,432 txs over 302.3 s, 143,632.7 tx/s; block p50 / p99 206 / 398 ms; CPU 45.81 us/tx (6.58 cores); device writes 1,500 B/tx, 2.2% busy.
+- **Verify**: Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6, base rr-1cd1dc372c0e31db-bloat75gf-rich (base_trie_ok=root), replayed blocks 1..1,477 all_ok (43,415,432 txs), tip 0xfcf1d390a2a7f4af2dd8369bba251adccd5ceae0ed15fb800166888405ee2b70, equal to the node's finalized tip. The RPC ring had evicted blocks 0..3 by the end, so the finalized height and hash were taken from the node log.
+- **Memory**: not recorded. The run's results hold memory.max (24 GiB) but no memory.events or anon+shmem peak, so under the memory rule it is unscored for memory.
+
 ## xe over disk3 at 75 GiB: D1's row of record at main 34f94552e, 107,373 tx/s Rust-replayed, 4.5% under 380f075b5; the drop bisected to f2ca580c5 (2026-12-03)
 
 **Main 34f94552e at its defaults includes 107,373 tx/s at 75 GiB (150k offered, median of 3), and Rust tempo 1.19.0 + rr_patch replayed all three chains block by block. That is 4.5% under 380f075b5's 112,375.9, outside its spread (112,276-114,087), with CPU per tx at 52.6-53.9 µs against 50.8-52.1 µs. A same-box bisect puts the drop on f2ca580c5 (feat(node): block store fdatasync on its writer behind TL_BS_ASYNC), which costs 5.8% against its parent cd2962040 with TL_BS_ASYNC unset: f2ca580c5 explains the gap. Its off path is to cost nothing, shown by an A/B against cd2962040, or f2ca580c5 is reverted. Why it costs is not yet known.**
