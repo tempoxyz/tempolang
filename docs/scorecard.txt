@@ -40,7 +40,6 @@ unlinked src-tl/node/state_disk3_sh.tl linked only by disk3 builds with D3_SHADO
 unlinked src-tl/node/state_disk3_fxs.tl the speculative build child's hooks for disk3 builds without node/propose.tl (state drivers); every node mode links node/state_disk3_fx.tl in its place
 unlinked src-tl/xe/xe_gw_d3_none.tl the general tier's no-op stub, linked only by xe-over-disk3 builds with XE_GW=0 or D3_XE=0 (no seam to attach phase 2 to; node/sources.sh); the counted xe_d3 mode links xe/xe_gw_d3.tl
 unlinked src-tl/xe/xe_bp_none.tl xe's build's block-parts no-ops (xbp_*), linked only by STATE_FILES=xe builds without the validator's glue (the offline builder, node/sources.sh); every counted xe mode is a validator, which links xe/xe_bp_glue.tl
-unlinked src-tl/net/bstore_none.tl the block store's ack for disk3 builds without net/bstore.tl (state drivers, the refck lists); every node mode links net/bstore.tl in its place
 
 # ---- the storage scorecard (scripts/scorecard.sh --storage; docs/ARCHITECTURE.md,
 # "Storage scorecard") ----

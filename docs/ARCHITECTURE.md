@@ -7489,7 +7489,7 @@ call's arguments run first). Like @effect it runs over every function,
 np_cold_skip: from T4 the static warm charge is paid before the cold check,
 and `@after(vt_node_finalized)` on val_glue.tl vg_fline, the F line's head
 (#159: the line is printed after the commit; vg_commit counts as the
-commit, so its halting branch does not return before it), and `@after(bs_durable)` on val_glue.tl vg_fin_state (vg_commit's state commit) and pipe_cand.tl ppc_drop (JOURNAL.cand emptied): the block store is drained and fdatasync'd before either; with TL_BS_ASYNC=1 the store's forked writer runs that fdatasync, and what persists state (disk3's d3_v2fin, d3_v2fin_kept and d3_v2fin_given, val_glue.tl vg_snap_write, pipe_cand.tl ppc_empty) is `@after(bs_await)`, the wait for the writer's ack of the height (net/bstore.tl; bugrev/bsa_persist_unacked). A function an
+commit, so its halting branch does not return before it), and `@after(bs_durable)` on val_glue.tl vg_fin_state (vg_commit's state commit) and pipe_cand.tl ppc_drop (JOURNAL.cand emptied): the block store is drained and fdatasync'd before either. A function an
 attribute names gets no spans inferred from its callers, so name one with
 its own `@span` (vt_node_finalized) rather than one that relies on them
 (vg_commit). Tests: `tests/safety/ok_after` and `reject_after_{branch,loop,short,order,name}`.
