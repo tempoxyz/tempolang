@@ -170,11 +170,11 @@ fn nfin_init() -> u64 {
 }
 
 // base + off as a k-byte span inside base's n bytes.
-@trusted("base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes") @span(base, n, return, k) fn nfin_sl(base: u64, n: u64, off: Off, k: u64) -> u64 {
+@span(base, n, return, k) fn nfin_sl(base: u64, n: u64, off: Off, k: u64) -> u64 {
     if off > n || k > n - off {
         exit(72);
     }
-    return base + off;
+    return mem_sl(base, n, off, k);
 }
 
 // UInt length then n strictly increasing 32-byte keys at cw_pos of buf;

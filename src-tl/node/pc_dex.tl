@@ -142,12 +142,16 @@ const DX_CDIXN = 1048576 - TL_WASM_TF * (1048576 - 262144);       // 16 DX_CD_CA
 
 // Bump allocation of zeroed scratch for one call (dx_hp resets per call;
 // loops release with dx_hp = mark).
-@trusted("bump allocation inside dx_heap; halts (exit 93) past DX_HEAP") @span(return, n) fn dx_alloc(n: u64) -> u64 {
-    if dx_hp + n + 64 > DX_HEAP {
+@span(return, n) fn dx_alloc(n: u64) -> u64 {
+    let room = 0;
+    if dx_hp <= DX_HEAP {
+        room = DX_HEAP - dx_hp;
+    }
+    if n > room || room - n < 64 {
         exit(93);
     }
-    let p = dx_heap + dx_hp;
-    dx_hp = dx_hp + (n + 7) / 8 * 8;
+    let p = mem_sl(bufaddr(dx_heapb), DX_HEAP, dx_hp, n);
+    dx_hp = wadd(dx_hp, (n + 7) / 8 * 8);    // n + 7 <= DX_HEAP - dx_hp - 57: never wraps
     hd_zero(p, n);
     return p;
 }

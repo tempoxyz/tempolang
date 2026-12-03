@@ -324,11 +324,11 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
     }
     return vt_raw[i];
 }
-@trusted("the state backend's ovl_has for node/vpx.tl and node/pipe.tl: d32 is 32 bytes (vpx_vdig, vpx_vpar and pp_dg slot digests, which carry no span)") fn vtx_ovl_has(d32: u64) -> u64 { return ovl_has(d32); }
+@span(d32, 32) fn vtx_ovl_has(d32: u64) -> u64 { return ovl_has(d32); }
 fn vtx_ovl_open(d32: u64) -> u64 { return ovl_open(d32); }
-@trusted("the state backend's ovl_seal for node/vpx.tl: d32 is 32 bytes (a vpx_at entry digest)") fn vtx_ovl_seal(d32: u64) -> u64 { return ovl_seal(d32); }
+@span(d32, 32) fn vtx_ovl_seal(d32: u64) -> u64 { return ovl_seal(d32); }
 fn vtx_ovl_drop(d32: u64) -> u64 { return ovl_drop(d32); }
-@trusted("the state backend's ovl_commit for node/vpx.tl: d32 is 32 bytes (a vpx_at entry digest)") fn vtx_ovl_commit(d32: u64) -> u64 { return ovl_commit(d32); }
+@span(d32, 32) fn vtx_ovl_commit(d32: u64) -> u64 { return ovl_commit(d32); }
 
 
 // The decoder's pool (node/codec.tl's pv, po, pl): slot i of a decoded

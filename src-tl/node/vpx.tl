@@ -156,9 +156,9 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
     store64(base + i * 8, v);
     return 0;
 }
-@trusted("base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes") @span(base, n, return, k) fn vpx_sl(base: u64, n: u64, off: u64, k: u64) -> u64 {
+@span(base, n, return, k) fn vpx_sl(base: u64, n: u64, off: u64, k: u64) -> u64 {
     if off > n || k > n - off { rt_fatal(70); return 0; }
-    return base + off;
+    return mem_sl(base, n, off, k);
 }
 @halts("unreviewed") @span(base, n) @pre(i <= n) fn vpx_at(base: u64, n: u64, i: u64) -> u64 {
     if i > n { rt_fatal(70); return 0; }
@@ -538,7 +538,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
         vtx_ovl_drop(0);
         return 1;
     }
-    if ovl_load(vpx_bufp(), wn) != IfRes.Ok || vtx_ovl_seal(vpx_at(e, VPX_HDR, 16)) != IfRes.Ok {
+    if ovl_load(vpx_bufp(), wn) != IfRes.Ok || vtx_ovl_seal(vpx_sl(e, VPX_HDR, 16, 32)) != IfRes.Ok {
         vtx_ovl_drop(0);
         return 1;
     }
@@ -767,7 +767,7 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
             }
         } else if op == 2 && tcy_vpx() == 0 {
             if vpx_stale == VpxCopy.Following {
-                if vtx_ovl_commit(vpx_at(eh, VPX_HDR, 16)) != IfRes.Ok {
+                if vtx_ovl_commit(vpx_sl(eh, VPX_HDR, 16, 32)) != IfRes.Ok {
                     vpx_stale = VpxCopy.Stale;
                 }
                 state_par_settle();
