@@ -106,11 +106,70 @@ var lex_pos: u64;
     return 0;
 }
 
+// The line lex_skip has counted to, and the tag lex_tok found.
+var lex_ln: u64;
+var lex_tag: u64;
+
+// Byte j of src, 0 at or past n.
+@total fn lex_b(j: u64, n: u64) -> u64 {
+    if j >= n || j >= MAX_SRC {
+        return 0;
+    }
+    return src[j];
+}
+
+// Past the blanks and the // comments from i (below n), counting the
+// newlines in lex_ln. One byte per step; a // comment runs to its newline.
+@total fn lex_skip(i: u64, n: u64) -> u64 {
+    let cmt = 0;
+    while i < n && i < MAX_SRC fuel MAX_SRC {
+        let c = src[i];
+        if c == '\n' {
+            if lex_ln <= MAX_SRC {
+                lex_ln = wadd(lex_ln, 1);
+            }
+            cmt = 0;
+        } else if cmt != 0 {
+            cmt = 1;
+        } else if c == ' ' || c == '\t' || c == '\r' {
+            cmt = 0;
+        } else if c == '/' && lex_b(i + 1, n) == '/' {
+            cmt = 1;
+        } else {
+            break;
+        }
+        i = i + 1;
+    }
+    return i;
+}
+
+// The token at i (a byte below n that is not blank): its end, and its tag
+// in lex_tag (99, one byte long, for a byte tl-ledger does not know).
+@total fn lex_tok(i: u64, n: u64) -> u64 {
+    let c = lex_b(i, n);
+    if is_alpha(c) || c == '_' || is_digit(c) {
+        lex_tag = T_IDENT;
+        if is_digit(c) {
+            lex_tag = T_NUMBER;
+        }
+        while i < n && i < MAX_SRC && is_word(src[i]) fuel MAX_SRC {
+            i = i + 1;
+        }
+        return i;
+    }
+    lex_tag = pair(c, lex_b(wadd(i, 1), n));
+    if lex_tag != 99 {
+        return wadd(i, 2);
+    }
+    lex_tag = single(c);
+    return wadd(i, 1);
+}
+
 @total fn lex() -> u64 {
     // Sugar forms first (dsl_run, below): the tokens are the plain program's.
     dsl_run();
     let i = 0;
-    let line = 1;
+    lex_ln = 1;
     let n = len;
     if n > MAX_SRC {
         rt_fatal(1);
@@ -118,65 +177,26 @@ var lex_pos: u64;
     // Each pass adds a token or returns, and the table holds MAX_TOKS.
     let pass = 0;
     while pass < MAX_TOKS fuel MAX_TOKS {
-        // One byte per step; a // comment runs to its newline.
-        let cmt = 0;
-        while i < n && i < MAX_SRC fuel MAX_SRC {
-            let c = src[i];
-            if c == '\n' {
-                if line <= MAX_SRC {
-                    line = line + 1;
-                }
-                cmt = 0;
-            } else if cmt != 0 {
-                cmt = 1;
-            } else if c == ' ' || c == '\t' || c == '\r' {
-                cmt = 0;
-            } else if c == '/' && at(i + 1) == '/' {
-                cmt = 1;
-            } else {
-                break;
-            }
-            i = i + 1;
-        }
+        i = lex_skip(i, n);
         if i >= n || i >= MAX_SRC {
-            add_tok(T_EOF, i, i, line);
+            add_tok(T_EOF, i, i, lex_ln);
             return 0;
         }
         let start = i;
-        let c = src[i];
-        let tag = 99;
-        if is_alpha(c) || c == '_' {
-            while i < n && i < MAX_SRC && is_word(src[i]) fuel MAX_SRC {
-                i = i + 1;
-            }
-            tag = T_IDENT;
-        } else if is_digit(c) {
-            while i < n && i < MAX_SRC && is_word(src[i]) fuel MAX_SRC {
-                i = i + 1;
-            }
-            tag = T_NUMBER;
-        } else {
-            tag = pair(c, at(i + 1));
-            if tag != 99 {
-                i = i + 2;
-            } else {
-                tag = single(c);
-                if tag == 99 {
-                    lex_line = line;
-                    lex_pos = start;
-                    return 1;
-                }
-                i = i + 1;
-            }
+        i = lex_tok(i, n);
+        if lex_tag == 99 {
+            lex_line = lex_ln;
+            lex_pos = start;
+            return 1;
         }
         // The table's last slot is for Eof: past it, a limit, not a trap.
         if n_tok + 2 > MAX_TOKS {
-            lex_line = line;
+            lex_line = lex_ln;
             lex_pos = start;
             lex_full = 1;
             return 1;
         }
-        add_tok(tag, start, i, line);
+        add_tok(lex_tag, start, i, lex_ln);
         pass = pass + 1;
     }
     rt_fatal(1);
@@ -293,10 +313,7 @@ var dsl_tail: u64;
 
 // Byte i of src, 0 past it.
 @total fn dsl_c(i: u64) -> u64 {
-    if i >= MAX_SRC {
-        return 0;
-    }
-    return src[i];
+    return lex_b(i, MAX_SRC);
 }
 
 @total fn dsl_k(t: u64) -> u64 {
@@ -372,63 +389,29 @@ var dsl_tail: u64;
 // Tokens of src[0..dsl_end] in lex()'s tables (lex() fills them again).
 @total fn dsl_scan() -> u64 {
     let i = 0;
-    let line = 1;
     let n = dsl_end;
     if n > MAX_SRC {
         n = MAX_SRC;
     }
+    lex_ln = 1;
     dsl_nt = 0;
     let it = 0;
     while it < MAX_SRC fuel MAX_SRC {
         it = it + 1;
-        let w = 0;
-        while w < MAX_SRC && i < n fuel MAX_SRC {
-            w = w + 1;
-            let c = src[i];
-            if c == '\n' {
-                if line < MAX_SRC {
-                    line = line + 1;
-                }
-                i = i + 1;
-            } else if c == ' ' || c == '\t' || c == '\r' {
-                i = i + 1;
-            } else if c == '/' && i + 1 < n && src[i + 1] == '/' {
-                while i < n && src[i] != '\n' fuel MAX_SRC {
-                    i = i + 1;
-                }
-            } else {
-                break;
-            }
-        }
+        i = lex_skip(i, n);
         if i >= n {
-            dsl_push(DL_EOF, n, n, line);
+            dsl_push(DL_EOF, n, n, lex_ln);
             return 0;
         }
-        let c = src[i];
         let s = i;
+        i = lex_tok(i, n);
+        // The kinds: DL_ID and DL_NUM are T_IDENT and T_NUMBER, any other
+        // tag (or byte) is DL_P.
         let k = DL_P;
-        if is_alpha(c) || c == '_' {
-            while i < n && is_word(src[i]) fuel MAX_SRC {
-                i = i + 1;
-            }
-            k = DL_ID;
-        } else if is_digit(c) {
-            while i < n && is_word(src[i]) fuel MAX_SRC {
-                i = i + 1;
-            }
-            k = DL_NUM;
-        } else {
-            let d = 0;
-            if i + 1 < n {
-                d = src[i + 1];
-            }
-            if pair(c, d) != 99 && i + 1 < n {
-                i = i + 2;
-            } else {
-                i = i + 1;
-            }
+        if lex_tag <= T_NUMBER {
+            k = lex_tag;
         }
-        dsl_push(k, s, i, line);
+        dsl_push(k, s, i, lex_ln);
         if dsl_full {
             return 0;
         }
