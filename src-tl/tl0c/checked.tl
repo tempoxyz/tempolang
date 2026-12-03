@@ -43,13 +43,9 @@ var sf_dflt: [u8; SF_FN];
     let hi = n_fs;
     let k = 0;
     while k < 64 && lo < hi fuel 64 {
-        if lo > MAX_FILES || hi > MAX_FILES {
-            fail_at(1, 0);
-        }
-        let m = (lo + hi) >> 1;
-        if m >= MAX_FILES {
-            fail_at(1, 0);
-        }
+        lo = sf_upto(lo, MAX_FILES);
+        hi = sf_upto(hi, MAX_FILES);
+        let m = sf_at((lo + hi) >> 1, MAX_FILES);
         if fs_tok[m] <= t {
             lo = m + 1;
         } else {
@@ -70,26 +66,19 @@ var sf_dflt: [u8; SF_FN];
     dt_module_attr(f);
     if sf_phalt {
         // @halts("reason");: the file's @total functions may halt.
-        if f >= MAX_FILES1 {
-            fail_at(1, 0);
-        }
+        f = sf_at(f, MAX_FILES1);
         sf_fileh[f] = 1;
         sf_phalt = 0;
     }
     if sf_plg {
-        if f >= MAX_FILES1 {
-            fail_at(1, 0);
-        }
+        f = sf_at(f, MAX_FILES1);
         sf_fmode[f] = sf_fmode[f] | SF_M_LEGACY;
     }
     if (sf_pa & SF_A_TRUSTED) != 0 {
-        if f >= MAX_FILES1 {
-            fail_at(1, 0);
-        }
+        f = sf_at(f, MAX_FILES1);
         sf_fmode[f] = sf_fmode[f] | SF_M_TRUSTED;
     }
-    let t = tp;
-    t = sf_at(t, MAX_TOK);
+    let t = sf_at(tp, MAX_TOK);
     tp = t + 1;
     sf_pa = 0;
     sf_pb = 0;
@@ -105,11 +94,8 @@ var sf_dflt: [u8; SF_FN];
 @total fn sf_default_checks() -> u64 {
     let i = 0;
     while i < n_fl fuel SF_FN {
-        let s = fl_sym[i];
-        let fi = sf_file_of(fl_tok[i]);
-        if s >= SYM_CAP || fi >= MAX_FILES1 {
-            fail_at(1, 0);
-        }
+        let s = sf_at(fl_sym[i], SYM_CAP);
+        let fi = sf_at(sf_file_of(fl_tok[i]), MAX_FILES1);
         if sf_fmode[fi] == 0 && (sf_attr[s] & (SF_A_TRUSTED | SF_A_TOTAL)) == 0 {
             sf_attr[s] = sf_attr[s] | SF_A_TOTAL;
             sf_dflt[i] = 1;
@@ -121,11 +107,8 @@ var sf_dflt: [u8; SF_FN];
 
 // Whether function i (fl_*) is checked: by default or by @total.
 @total fn sf_is_checked(i: u64) -> u64 {
-    if i >= MAX_FN {
-        fail_at(1, 0);
-    }
-    let s = fl_sym[i];
-    s = sf_at(s, SYM_CAP);
+    i = sf_at(i, MAX_FN);
+    let s = sf_at(fl_sym[i], SYM_CAP);
     return (sf_attr[s] & SF_A_TOTAL) != 0;
 }
 
@@ -171,19 +154,12 @@ var mt_w: [u8; 16] = "meter0";
         put('-');
         return 0;
     }
-    let t = t1 - 1;
+    let t = sf_at(t1 - 1, MAX_TOK);
     let k = 0;
-    t = sf_at(t, MAX_TOK);
-    let n = tok_len[t];
-    let b = tok_val[t];
-    if n > STR_CAP || b > STR_CAP {
-        fail_at(1, 0);
-    }
+    let n = sf_upto(tok_len[t], STR_CAP);
+    let b = sf_upto(tok_val[t], STR_CAP);
     while k < n fuel STR_CAP {
-        let p = b + k;
-        if p >= STR_CAP {
-            fail_at(1, 0);
-        }
+        let p = sf_at(b + k, STR_CAP);
         let c = str_pool[p];
         if c == '|' || c == 10 {
             c = ' ';
@@ -191,6 +167,29 @@ var mt_w: [u8; 16] = "meter0";
         put(c);
         k = k + 1;
     }
+    return 0;
+}
+
+// Prints a space and the number n.
+@total fn mt_sn(n: u64) -> u64 {
+    put(' ');
+    put_num(n);
+    return 0;
+}
+
+// Prints c, a space and the number n.
+@total fn mt_kv(c: u64, n: u64) -> u64 {
+    put(c);
+    mt_sn(n);
+    return 0;
+}
+
+// Prints "<c> <name> " for symbol s: a function's row up to its fields.
+@total fn mt_fn(c: u64, s: u64) -> u64 {
+    put(c);
+    put(' ');
+    mt_sym_put(s);
+    put(' ');
     return 0;
 }
 
@@ -203,16 +202,10 @@ var mt_w: [u8; 16] = "meter0";
 @total fn mt_sym_put(s: u64) -> u64 {
     let k = 0;
     s = sf_at(s, SYM_CAP);
-    let n = sym_len[s];
-    let b = sym_start[s];
-    if n > POOL_CAP || b > POOL_CAP {
-        fail_at(1, 0);
-    }
+    let n = sf_upto(sym_len[s], POOL_CAP);
+    let b = sf_upto(sym_start[s], POOL_CAP);
     while k < n fuel POOL_CAP {
-        let p = b + k;
-        if p >= POOL_CAP {
-            fail_at(1, 0);
-        }
+        let p = sf_at(b + k, POOL_CAP);
         put(sym_pool[p]);
         k = k + 1;
     }
@@ -369,8 +362,7 @@ fn tl0c_meter0() -> u64 {
             mt_tr[mt_n] = 0;
             if ptr {
                 // prs is a token index.
-                prs = sf_at(prs, MAX_TOK);
-                mt_tr[mt_n] = prs + 1;
+                mt_tr[mt_n] = sf_at(prs, MAX_TOK) + 1;
             }
             let b = t;
             while b < MAX_TOK && tok_kind[b] != TK_EOF && sf_isp(b, P_LB) == 0 fuel MAX_TOK {
@@ -408,9 +400,8 @@ fn tl0c_meter0() -> u64 {
             t = t + 1;
         }
     }
-    if k >= MAX_TOK || t >= MAX_TOK {
-        fail_at(1, 0);
-    }
+    k = sf_at(k, MAX_TOK);
+    t = sf_at(t, MAX_TOK);
     let nc = 0;
     let nt = 0;
     let nl = 0;
@@ -429,8 +420,7 @@ fn tl0c_meter0() -> u64 {
             fail_at(1, 0);
         }
         let n = l1 - l0 + 1;
-        let y = mt_sym[i];
-        y = sf_at(y, SYM_CAP);
+        let y = sf_at(mt_sym[i], SYM_CAP);
         if mt_det[i] == 2 {
             ne = ne + n;
             nef = nef + 1;
@@ -450,44 +440,28 @@ fn tl0c_meter0() -> u64 {
         }
         i = i + 1;
     }
-    put('C');
+    mt_kv('C', nc);
     put(' ');
-    put_num(nc);
+    mt_kv('T', nt);
     put(' ');
-    put('T');
-    put(' ');
-    put_num(nt);
-    put(' ');
-    put('L');
-    put(' ');
-    put_num(nl);
+    mt_kv('L', nl);
     put(10);
     // D <deterministic lines> <1 if the file carries the escape>
     // <escaped functions> <their lines> <seam function lines> <the file's
     // mode: 0 none, 1 @deterministic;, 2 @nondeterministic(..);, 3 both>
     // (tl0c/det.tl; scripts/meter.sh)
-    put('D');
-    put(' ');
-    put_num(nd);
-    put(' ');
-    put_num((dmode >> 1) & 1);
-    put(' ');
-    put_num(nef);
-    put(' ');
-    put_num(ne);
-    put(' ');
-    put_num(ns);
-    put(' ');
-    put_num(dmode);
+    mt_kv('D', nd);
+    mt_sn((dmode >> 1) & 1);
+    mt_sn(nef);
+    mt_sn(ne);
+    mt_sn(ns);
+    mt_sn(dmode);
     put(10);
     i = 0;
     while i < mt_n fuel SF_FN {
         let r = mt_tr[i];
         if r != 0 && mt_tot[i] == 0 {
-            put('t');
-            put(' ');
-            mt_sym_put(mt_sym[i]);
-            put(' ');
+            mt_fn('t', mt_sym[i]);
             mt_str(r - 1);
             put(10);
         }
@@ -498,10 +472,7 @@ fn tl0c_meter0() -> u64 {
         let f = mt_rf[i];
         let u = mt_ru[i];
         if f != 0 {
-            put('r');
-            put(' ');
-            mt_sym_put(mt_sym[i]);
-            put(' ');
+            mt_fn('r', mt_sym[i]);
             mt_tok_sym(f - 1);
             put(' ');
             let a = mt_ra[i];
@@ -513,10 +484,7 @@ fn tl0c_meter0() -> u64 {
             put(10);
         }
         if u != 0 {
-            put('u');
-            put(' ');
-            mt_sym_put(mt_sym[i]);
-            put(' ');
+            mt_fn('u', mt_sym[i]);
             mt_str(u);
             put(10);
         }
@@ -529,13 +497,9 @@ fn tl0c_meter0() -> u64 {
         if mt_tot[i] || (mode == 0 && mt_tr[i] == 0) {
             v = mt_h[i];
         }
-        put('h');
-        put(' ');
-        put_num(mt_l0[i]);
-        put(' ');
-        put_num(mt_l1[i]);
-        put(' ');
-        put_num(v);
+        mt_kv('h', mt_l0[i]);
+        mt_sn(mt_l1[i]);
+        mt_sn(v);
         put(10);
         i = i + 1;
     }
@@ -647,6 +611,15 @@ var ist_vn: u64;
     return 1;
 }
 
+// ist_cop's length at t when a ; follows the operand, else 0.
+@total fn ist_cop_semi(t: u64) -> u64 {
+    let n = ist_cop(t);
+    if n != 0 && un_tp(t + n, P_SEMI) {
+        return n;
+    }
+    return 0;
+}
+
 // Prints the constant operand of n tokens at t (? when n is 0).
 @total fn ist_put_cop(t: u64, n: u64) -> u64 {
     if n == 0 || t >= MAX_TOK {
@@ -715,16 +688,12 @@ var ist_vn: u64;
         if ist_first(un_tv(t), 2) == 0 {
             return 0;
         }
-        ist_head('S', 'X', ist_line(t));
-        mt_sym_put(un_tv(t));
-        put(10);
+        ist_head('X', ist_line(t), un_tv(t), 1);
         return 0;
     }
     let pa = (un_tp(t - 1, P_LP) && ist_name(t - 2)) || un_tp(t - 1, P_COMMA);
     if e == t + 1 && pa && (un_tp(e, P_COMMA) || un_tp(e, P_RP)) && ist_first(un_tv(t), 4) {
-        ist_head('S', 'P', ist_line(t));
-        mt_sym_put(un_tv(t));
-        put(10);
+        ist_head('P', ist_line(t), un_tv(t), 1);
     }
     return 0;
 }
@@ -795,35 +764,44 @@ var ist_vn: u64;
     return 0;
 }
 
-// Prints " <how> <value>\n" for ist_how's h.
-@total fn ist_put_how(h: u64) -> u64 {
+// Prints " <how> <value>\n": the value - for a how of o, b or m, else
+// the constant operand of vn tokens at vt.
+@total fn ist_put_val(s: u64, vt: u64, vn: u64) -> u64 {
     put(' ');
-    if h == 1 || h == 2 {
-        put('c');
-    } else if h == 3 {
-        put('b');
-    } else if h == 4 {
-        put('a');
-    } else {
-        put('m');
-    }
+    put(s);
     put(' ');
-    if h == 1 || h == 2 || h == 4 {
-        ist_put_cop(ist_vt, ist_vn);
-    } else {
+    if s == 'o' || s == 'b' || s == 'm' {
         put('-');
+    } else {
+        ist_put_cop(vt, vn);
     }
     put(10);
     return 0;
 }
 
-// Prints "<tag> <line> " (tag two letters).
-@total fn ist_head(a: u64, b: u64, line: u64) -> u64 {
-    put(a);
-    put(b);
+// Prints " <how> <value>\n" for ist_how's h.
+@total fn ist_put_how(h: u64) -> u64 {
+    let s = 'm';
+    if h == 1 || h == 2 {
+        s = 'c';
+    } else if h == 3 {
+        s = 'b';
+    } else if h == 4 {
+        s = 'a';
+    }
+    return ist_put_val(s, ist_vt, ist_vn);
+}
+
+// Prints "S<tag> <line> <name>" (tag one letter) for symbol s, then a
+// newline when nl.
+@total fn ist_head(tag: u64, line: u64, s: u64, nl: u64) -> u64 {
+    put('S');
+    mt_kv(tag, line);
     put(' ');
-    put_num(line);
-    put(' ');
+    mt_sym_put(s);
+    if nl {
+        put(10);
+    }
     return 0;
 }
 
@@ -837,20 +815,11 @@ var ist_vn: u64;
     let j = a;
     while j < b fuel MAX_TOK {
         if j >= 1 && ist_name(j) && un_tp(j - 1, P_DOT) == 0 && un_tp(j + 1, P_LP) == 0 && un_tp(j + 1, P_LS) == 0 && un_tp(j + 1, P_DOT) == 0 && (un_tp(j - 1, P_PLUS) || un_tp(j + 1, P_PLUS)) {
-            ist_head('S', tag, line);
-            mt_sym_put(un_tv(j));
+            ist_head(tag, line, un_tv(j), 0);
             if h != 0 {
                 ist_put_how(h);
             } else {
-                put(' ');
-                put(s);
-                put(' ');
-                if s == 'o' {
-                    put('-');
-                } else {
-                    ist_put_cop(vt, vn);
-                }
-                put(10);
+                ist_put_val(s, vt, vn);
             }
         }
         j = j + 1;
@@ -897,14 +866,11 @@ var ist_vn: u64;
             let e = ist_opend(i);
             let h = ist_how(i, e, w);
             if h != 0 {
-                ist_head('S', 'B', ist_line(i));
-                mt_sym_put(v);
+                ist_head('B', ist_line(i), v, 0);
                 ist_put_how(h);
             } else if (ist_cmp(i - 1) || ist_cmp(e)) && ist_first(v, 2) {
                 // compared with something else than a constant: a quantity
-                ist_head('S', 'X', ist_line(i));
-                mt_sym_put(v);
-                put(10);
+                ist_head('X', ist_line(i), v, 1);
             }
         } else if un_tk(i) == TK_IDENT && (v == S_LOAD64 || v == S_LOAD32 || v == S_LOAD8) && un_tp(i + 1, P_LP) {
             let c = sf_match(i + 1);
@@ -937,8 +903,8 @@ var ist_vn: u64;
     if ist_name(r) && un_tv(r) == v {
         let k = ist_opend(r);
         if k < MAX_TOK - 8 && (un_tp(k, P_PIPE) || un_tp(k, P_AMP)) {
-            let m = ist_cop(k + 1);
-            if m != 0 && un_tp(k + 1 + m, P_SEMI) {
+            let m = ist_cop_semi(k + 1);
+            if m != 0 {
                 ist_vt = k + 1;
                 ist_vn = m;
                 if un_tp(k, P_PIPE) {
@@ -959,6 +925,25 @@ var ist_vn: u64;
     return 'o';
 }
 
+// The first comma outside parentheses and brackets (and braces when br)
+// in tokens j .. e - 1, or e when there is none.
+@total fn ist_comma(j: u64, e: u64, br: u64) -> u64 {
+    e = sf_upto(e, MAX_TOK);
+    let d = 0;
+    while j < e && (d != 0 || un_tp(j, P_COMMA) == 0) fuel MAX_TOK {
+        if un_tp(j, P_LP) || un_tp(j, P_LS) || (br && un_tp(j, P_LB)) {
+            if d >= MAX_TOK {
+                return e;
+            }
+            d = d + 1;
+        } else if (un_tp(j, P_RP) || un_tp(j, P_RS) || (br && un_tp(j, P_RB))) && d > 0 {
+            d = d - 1;
+        }
+        j = j + 1;
+    }
+    return j;
+}
+
 // The store builtin at t: an SW row per offset name in its address.
 @total fn ist_store(t: u64) -> u64 {
     if t >= MAX_TOK - 2 || un_tp(t + 1, P_LP) == 0 {
@@ -969,19 +954,7 @@ var ist_vn: u64;
         return 0;
     }
     // the comma between the address and the value
-    let j = t + 2;
-    let d = 0;
-    while j < c && (d != 0 || un_tp(j, P_COMMA) == 0) fuel MAX_TOK {
-        if un_tp(j, P_LP) || un_tp(j, P_LS) {
-            if d >= MAX_TOK {
-                return 0;
-            }
-            d = d + 1;
-        } else if (un_tp(j, P_RP) || un_tp(j, P_RS)) && d > 0 {
-            d = d - 1;
-        }
-        j = j + 1;
-    }
+    let j = ist_comma(t + 2, c, 0);
     if j >= c {
         return 0;
     }
@@ -1035,9 +1008,7 @@ var ist_vn: u64;
     }
     let y = un_tv(t + 1);
     if mach {
-        ist_head('S', 'M', ist_line(t));
-        mt_sym_put(y);
-        put(10);
+        ist_head('M', ist_line(t), y, 1);
         return e + 1;
     }
     let j = b + 1;
@@ -1055,8 +1026,7 @@ var ist_vn: u64;
                     known = 1;
                 }
             }
-            ist_head('S', 'K', ist_line(j));
-            mt_sym_put(y);
+            ist_head('K', ist_line(j), y, 0);
             put('.');
             mt_sym_put(un_tv(j));
             put(' ');
@@ -1069,19 +1039,7 @@ var ist_vn: u64;
             val = wadd(val, 1);
         }
         // to the next variant
-        let d = 0;
-        while j < e && (d != 0 || un_tp(j, P_COMMA) == 0) fuel MAX_TOK {
-            if un_tp(j, P_LP) || un_tp(j, P_LS) || un_tp(j, P_LB) {
-                if d >= MAX_TOK {
-                    return e + 1;
-                }
-                d = d + 1;
-            } else if (un_tp(j, P_RP) || un_tp(j, P_RS) || un_tp(j, P_RB)) && d > 0 {
-                d = d - 1;
-            }
-            j = j + 1;
-        }
-        j = j + 1;
+        j = sf_cadd(ist_comma(j, e, 1), 1);
     }
     return e + 1;
 }
@@ -1103,15 +1061,9 @@ var ist_vn: u64;
         if un_tp(j, P_EQ) == 0 {
             return 0;
         }
-        ist_head('S', 'K', ist_line(t));
-        mt_sym_put(un_tv(t + 1));
+        ist_head('K', ist_line(t), un_tv(t + 1), 0);
         put(' ');
-        let n = ist_cop(j + 1);
-        if n != 0 && un_tp(j + 1 + n, P_SEMI) {
-            ist_put_cop(j + 1, n);
-        } else {
-            put('?');
-        }
+        ist_put_cop(j + 1, ist_cop_semi(j + 1));
         put(10);
         return 0;
     }
@@ -1136,20 +1088,14 @@ var ist_vn: u64;
         }
         e = c + 1;
     }
-    ist_head('S', 'V', ist_line(t));
-    mt_sym_put(un_tv(t + 1));
+    ist_head('V', ist_line(t), un_tv(t + 1), 0);
     put(' ');
     mt_sym_put(tv);
     put(' ');
     put_num(arr);
     put(' ');
     if un_tp(e, P_EQ) {
-        let n = ist_cop(e + 1);
-        if n != 0 && un_tp(e + 1 + n, P_SEMI) {
-            ist_put_cop(e + 1, n);
-        } else {
-            put('?');
-        }
+        ist_put_cop(e + 1, ist_cop_semi(e + 1));
     } else {
         put('-');
     }
@@ -1164,9 +1110,7 @@ var ist_vn: u64;
     while k < 64 && q < MAX_TOK - 8 && ist_name(q) && un_tp(q + 1, P_COLON) fuel 64 {
         k = k + 1;
         if ist_first(un_tv(q), 1) {
-            ist_head('S', 'N', ist_line(q));
-            mt_sym_put(un_tv(q));
-            put(10);
+            ist_head('N', ist_line(q), un_tv(q), 1);
         }
         // to the next parameter: past its type
         let j = q + 2;
@@ -1205,9 +1149,7 @@ var ist_vn: u64;
     let j = t + 3;
     while j < e fuel MAX_TOK {
         if ist_word(j, w) && (un_tp(j - 1, P_SEMI) || un_tp(j - 1, P_LB)) && ist_name(j + 1) && un_tp(j + 2, P_SEMI) {
-            ist_head('S', 'Q', ist_line(j));
-            mt_sym_put(un_tv(j + 1));
-            put(10);
+            ist_head('Q', ist_line(j), un_tv(j + 1), 1);
         }
         j = j + 1;
     }
@@ -1248,9 +1190,7 @@ var ist_vn: u64;
             ist_use(t);
         }
         if d > 0 && un_tk(t) == TK_IDENT && v == S_LET && ist_name(t + 1) && ist_first(un_tv(t + 1), 1) {
-            ist_head('S', 'N', ist_line(t));
-            mt_sym_put(un_tv(t + 1));
-            put(10);
+            ist_head('N', ist_line(t), un_tv(t + 1), 1);
         }
         if d == 0 && un_tk(t) == TK_IDENT && v == S_FN && ist_name(t + 1) && un_tp(t + 2, P_LP) {
             ist_params(t + 3);
@@ -1274,24 +1214,13 @@ var ist_vn: u64;
         } else if d > 0 && un_tk(t) == TK_IDENT && (v == S_STORE64 || v == S_STORE32 || v == S_STORE8 || v == S_STORE64_NT) {
             ist_store(t);
         } else if un_tk(t) == TK_IDENT && v == S_BUFADDR && un_tp(t + 1, P_LP) && ist_name(t + 2) {
-            ist_head('S', 'A', ist_line(t));
-            mt_sym_put(un_tv(t + 2));
-            put(10);
+            ist_head('A', ist_line(t), un_tv(t + 2), 1);
         } else if d > 0 && t >= 1 && ist_name(t) && (un_tp(t - 1, P_SEMI) || un_tp(t - 1, P_LB) || un_tp(t - 1, P_RB)) {
             let j = ist_opend(t);
             if j < MAX_TOK - 8 && un_tp(j, P_EQ) && un_tp(j + 1, P_GT) == 0 {
                 let s = ist_rhs(j + 1, v);
-                ist_head('S', 'S', ist_line(t));
-                mt_sym_put(v);
-                put(' ');
-                put(s);
-                put(' ');
-                if s == 'o' {
-                    put('-');
-                } else {
-                    ist_put_cop(ist_vt, ist_vn);
-                }
-                put(10);
+                ist_head('S', ist_line(t), v, 0);
+                ist_put_val(s, ist_vt, ist_vn);
             }
         }
         if nx <= t {

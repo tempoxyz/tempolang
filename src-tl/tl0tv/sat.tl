@@ -291,28 +291,9 @@ priv fn tvs_watch(l: u64, e: u64) -> u64 {
     return 0;
 }
 
-priv fn tvs_hup(i0: u64) -> u64 {
-    let i = i0 & TVS_NMASK;
-    let v = tvs_heap[i] & TVS_NMASK;
-    let a = tvs_act[v];
-    let k = 0;
-    while i > 0 && k < 64 fuel 64 {
-        k = k + 1;
-        let p = (i - 1) >> 1;
-        let u = tvs_heap[p] & TVS_NMASK;
-        if tvs_act[u] >= a {
-            break;
-        }
-        tvs_heap[i] = u;
-        tvs_hpos[u] = i + 1;
-        i = p;
-    }
-    tvs_heap[i] = v;
-    tvs_hpos[v] = i + 1;
-    return 0;
-}
-
-priv fn tvs_hdown(i0: u64) -> u64 {
+// Moves the variable at heap index i0 up (dn 0) or down (dn 1) to its
+// place by activity.
+priv fn tvs_hmove(i0: u64, dn: u64) -> u64 {
     let n = tvs_hn;
     let i = i0 & TVS_NMASK;
     let v = tvs_heap[i] & TVS_NMASK;
@@ -320,21 +301,34 @@ priv fn tvs_hdown(i0: u64) -> u64 {
     let k = 0;
     while k < 64 fuel 64 {
         k = k + 1;
-        let l = 2 * i + 1;
-        if l >= n {
-            break;
-        }
-        let c = l;
-        let u = tvs_heap[l & TVS_NMASK] & TVS_NMASK;
-        if l + 1 < n {
-            let w = tvs_heap[(l + 1) & TVS_NMASK] & TVS_NMASK;
-            if tvs_act[w] > tvs_act[u] {
-                c = l + 1;
-                u = w;
+        let c = 0;
+        let u = 0;
+        if dn == 0 {
+            if i == 0 {
+                break;
             }
-        }
-        if tvs_act[u] <= a {
-            break;
+            c = (i - 1) >> 1;
+            u = tvs_heap[c] & TVS_NMASK;
+            if tvs_act[u] >= a {
+                break;
+            }
+        } else {
+            let l = 2 * i + 1;
+            if l >= n {
+                break;
+            }
+            c = l;
+            u = tvs_heap[l & TVS_NMASK] & TVS_NMASK;
+            if l + 1 < n {
+                let w = tvs_heap[(l + 1) & TVS_NMASK] & TVS_NMASK;
+                if tvs_act[w] > tvs_act[u] {
+                    c = l + 1;
+                    u = w;
+                }
+            }
+            if tvs_act[u] <= a {
+                break;
+            }
         }
         tvs_heap[i] = u;
         tvs_hpos[u] = i + 1;
@@ -353,7 +347,7 @@ priv fn tvs_hins(v: u64) -> u64 {
     tvs_heap[n] = v & TVS_NMASK;
     tvs_hpos[v & TVS_NMASK] = n + 1;
     tvs_hn = n + 1;
-    tvs_hup(n);
+    tvs_hmove(n, 0);
     return 0;
 }
 
@@ -369,7 +363,7 @@ priv fn tvs_hpop() -> u64 {
     if n > 1 {
         tvs_heap[0] = last;
         tvs_hpos[last] = 1;
-        tvs_hdown(0);
+        tvs_hmove(0, 1);
     }
     return v;
 }
@@ -399,7 +393,7 @@ priv fn tvs_bump(v0: u64) -> u64 {
     }
     let p = tvs_hpos[v];
     if p != 0 {
-        tvs_hup(p - 1);
+        tvs_hmove(p - 1, 0);
     }
     return 0;
 }
