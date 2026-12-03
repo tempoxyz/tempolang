@@ -24,7 +24,8 @@
 #   generic_env   lint-tree.sh refuses a script that takes ONLY or BIN from
 #                 the environment (3814e95c, aa9a8fe0, 1967b171)
 #   preflight     scripts/gate-preflight.sh names a missing host tool
-#                 (perl) before any test runs (cb83d066)
+#                 (perl) before any test runs (cb83d066), and core needs
+#                 xxd (its bugrev cases rerun xe tests that dump bytes)
 #   unverified    show labels a row's tx/s UNVERIFIED when its chain did not
 #                 import all_ok (a verifier import failure), SELF when only
 #                 a self-check passed, INLINE for an inline-root leader
@@ -200,6 +201,14 @@ if want preflight; then
   if PATH=$P sh scripts/gate-preflight.sh core > "$T/pf.out" 2>&1; then bad preflight "a host without perl passed the preflight"
   elif grep -q '^needs perl' "$T/pf.out"; then pass "preflight (a host without perl)"
   else bad preflight "refused for another reason: $(head -c 200 "$T/pf.out")"; fi
+  # core runs bugrev, whose xe cases rerun tests that need xxd: a host
+  # without it failed one case (the preflight inside that case's test.sh)
+  # instead of core's own preflight
+  P=$T/pfx; mkdir -p "$P"
+  for t in sh jq perl awk tar sed mktemp git python3 sha256sum cat head; do x=$(command -v $t) && ln -sf "$x" "$P/$t"; done
+  if PATH=$P sh scripts/gate-preflight.sh core > "$T/pfx.out" 2>&1; then bad preflight "a host without xxd passed core's preflight"
+  elif grep -q '^needs xxd' "$T/pfx.out"; then pass "preflight (core on a host without xxd)"
+  else bad preflight "core refused for another reason: $(head -c 200 "$T/pfx.out")"; fi
 fi
 if want unverified; then
   ok=1; mkdir -p "$T/sd/results"
