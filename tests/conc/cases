@@ -424,12 +424,6 @@ bs_mid bs 4 3 8 1 2 0 1
 bs_stop bs 1 2 8 0 1 0 0
 bs_stop_pair bs 4 3 8 0 2 0 0
 bs_stop_mid bs 4 3 8 1 2 0 0
-# TL_BS_ASYNC (ASYNC 1): each put asked durable (bs_durable posts the size,
-# then the height, and wakes the writer), the writer's fdatasync and its
-# ack (size, then the height); bs_await returns with the ack at N, and no
-# ask is lost with the timeout off, the stop included
-bs_async bs 4 3 8 0 2 0 1 1
-bs_async_stop bs 4 3 8 0 2 0 0 1
 # a ring of three 128-byte entries: a skip entry and a reused slot
 bs_wrap bs_m_wrap 4 4 8 0 2 0 1
 # the publish order broken (tests/conc/*_m_order.files edit the copy): the

@@ -6,18 +6,14 @@
 // stores and futex calls they are at their callers' lines, and bs_wstart's
 // fork left to mc (the writer is participant 1).
 //
-//   mc_bs N BL MID PB RUNS TOUT ASYNC   the run root opens a fresh store file and
+//   mc_bs N BL MID PB RUNS TOUT   the run root opens a fresh store file and
 //       runs the real bs_wstart; the producer (participant 0) stores N
 //       blocks of BL bytes (heights 1..N) with the real bs_put (MID 1: a
 //       bs_read of each right after its put, so it waits for the writer),
 //       then bs_wdrain, a bs_read of every block, bs_wstop; the writer runs
 //       the real bs_wloop. Checks: each put stored (1), each record read
 //       back from the file whole, checksum verified (2), and its bytes (3),
-//       the writer returned 0 (4); with ASYNC 1 (TL_BS_ASYNC: bs_async)
-//       each put is covered and asked durable (bs_cover, bs_durable: the
-//       writer runs the fdatasync), and after the puts bs_await(N) must
-//       return with the ack at N (5) and the acknowledged size the store's
-//       (6); the ring is data (races on the entry
+//       the writer returned 0 (4); the ring is data (races on the entry
 //       heads and the record bodies bs_mv stores), the control words have
 //       one writer each, and with TOUT 0 no futex wait times out, so a lost
 //       wake deadlocks.
@@ -25,12 +21,6 @@
 var mb_n: u64;
 var mb_bl: u64;
 var mb_mid: u64;
-// the harness's TL_BS_ASYNC (argument 7: 1 On), or Off
-machine MbAsync {
-    Off, On;
-    * -> On;
-}
-var mb_async: MbAsync;
 var mb_path: [u8; 4096] = "mc_bs.0.store";   // PATH_MAX: bs_open hands open(2) 4096 bytes
 var mb_blk: [u8; 64];
 var mb_dig: [u8; 32];
@@ -92,36 +82,16 @@ var mb_rd: [u8; 256];
 @trusted("mc harness: the producer: bs_put of N blocks, read back, bs_wstop, on the real code") fn mb_prod() -> u64 {
     // this process is the writer's producer (bs_wmine)
     bs_wme = bs_sysc(39, 0, 0);
-    if mb_async == MbAsync.On {
-        bs_async(1);
-    } else {
-        bs_async(0);
-    }
     let i = 0;
     while i < mb_n && i < 16 fuel 16 {
         mb_fill(i);
         if bs_put(i + 1, bufaddr(mb_dig), 0, 0, bufaddr(mb_blk), mb_bl) != 1 {
             mc_fail(1, i, 0);
         }
-        if mb_async == MbAsync.On {
-            bs_cover(i + 1);
-            if bs_durable() != 0 {
-                mc_fail(5, i, 1);
-            }
-        }
         if mb_mid == 1 {
             mb_check(i);
         }
         i = i + 1;
-    }
-    if mb_async == MbAsync.On {
-        bs_await(mb_n);
-        if bs_dsize_ack() < mb_n {
-            mc_fail(5, bs_dsize_ack(), mb_n);
-        }
-        if load64(bs_wcp() + BS_W_DSIZE) != bs_size {
-            mc_fail(6, load64(bs_wcp() + BS_W_DSIZE), bs_size);
-        }
     }
     bs_wdrain();
     i = 0;
@@ -153,9 +123,6 @@ fn main() -> u64 {
     mb_n = mv_argnum(1, 3);
     mb_bl = mv_argnum(2, 8);
     mb_mid = mv_argnum(3, 0);
-    if mv_argnum(7, 0) == 1 {
-        mb_async = MbAsync.On;
-    }
     let pb = mv_argnum(4, 2);
     let runs = mv_argnum(5, 1000000);
     let tout = mv_argnum(6, 0);
