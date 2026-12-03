@@ -151,18 +151,13 @@
 #     the input cut at 120 must commit 121..200 from it, with no peer and
 #     no RPC; a canary cuts the store's last record short (torn at open):
 #     the restart stops at 199.
-#  8. TL_BS_ASYNC=1 (the store's fdatasync on its forked writer): the
-#     restart of 7 commits 1..200 from the store, and the snapshot of 6
-#     (node_stop waits for the writer's ack of the tip) is byte for byte
-#     the same.
-#  9. STATE_FILES=disk3 over a datadir of the same genesis
+#  8. STATE_FILES=disk3 over a datadir of the same genesis
 #     (scripts/harness/tl-datadir init, then its node-input: the F line):
 #     without a block store the catch-up executes 1..200 into the datadir
 #     and is at its tip, not ahead of the store (vg_store_replay halted it
 #     with 64, "disk state ahead of the block store 200"); with one, a
 #     restart into a fresh datadir commits 1..200 from the store, with the
-#     stager (TL_D3_STX=1) and with TL_BS_ASYNC=1 on it (every
-#     finalization the stager makes waits for the writer's ack, bs_await).
+#     stager (TL_D3_STX=1).
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -311,17 +306,7 @@ if [ "$r0" = 2 ] && [ "$r1" = 2 ]; then echo "restart from the block store: ok";
 sz=$(wc -c < "$OUT/r.blocks"); truncate -s $((sz - 10)) "$OUT/r.blocks"
 st "$OUT/in0.txt"
 if grep -q '^node: from the block store 199 blocks 1..199$' "$OUT/o" && grep -q '^node: caught up to 199 ' "$OUT/o"; then echo "canary torn store: caught"; else echo "canary torn store: NOT caught"; fail=1; fi
-# 8: TL_BS_ASYNC=1 (the block store's fdatasync on its forked writer,
-# TL_BS_W=1; net/bstore.tl bs_async): a restart still resumes from the
-# store, and the snapshot (node_stop, which waits for the writer's ack of
-# the tip) is byte for byte the one step 6 wrote
-sta() { TL_BS_W=1 TL_BS_ASYNC=1 "$OUT/val" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 "$OUT/$2" < "$1" > "$OUT/o" 2> "$OUT/e" || true; }
-sta "$OUT/in.txt" ra
-sta "$OUT/in0.txt" ra
-a1=$(grep -c "^node: from the block store 200 blocks 1..200$\|^node: caught up to 200 $H$" "$OUT/o" || :)
-sta "$OUT/in150.txt" ja
-if [ "$a1" = 2 ] && cmp -s "$OUT/j.snap" "$OUT/ja.snap"; then echo "TL_BS_ASYNC restart and snapshot: ok"; else echo "TL_BS_ASYNC restart and snapshot: FAIL ($a1, snapshot $(cmp "$OUT/j.snap" "$OUT/ja.snap" 2>&1 | head -1))"; fail=1; fi
-# 9: STATE_FILES=disk3 over a datadir, with the stager and TL_BS_ASYNC
+# 8: STATE_FILES=disk3 over a datadir, with the stager
 STATE_FILES=disk3 sh scripts/node-devnet/build-validator.sh "$TLC" "$OUT/v3" > /dev/null
 sh scripts/harness/build-datadir.sh "$OUT/dt" > /dev/null
 TL_DATADIR_TOOL=$OUT/dt TL_DATADIR_V2=1 scripts/harness/tl-datadir init --chain "$OUT/genesis.json" --datadir "$OUT/dd" > /dev/null
@@ -336,11 +321,9 @@ d3() {
 }
 d3 n 1 - TL_D3_STX=1
 if grep -q "^node: caught up to 200 $H$" "$OUT/o"; then echo "disk3 catch-up without a block store: ok"; else echo "disk3 catch-up without a block store: FAIL ($(grep -h 'disk state\|fail [0-9]' "$OUT/o" "$OUT/e" | tr '\n' ' '))"; fail=1; fi
-for m in 0 1; do
-  if [ $m = 1 ]; then set -- TL_D3_STX=1 TL_BS_W=1 TL_BS_ASYNC=1; w="stager, TL_BS_ASYNC"; else set -- TL_D3_STX=1; w=stager; fi
-  rm -f "$OUT/j3_$m".*
-  d3 s$m 1 j3_$m "$@"
-  d3 r$m 0 j3_$m "$@"
-  if [ "$(grep -c "^node: from the block store 200 blocks 1..200$\|^node: caught up to 200 $H$" "$OUT/o")" = 2 ]; then echo "disk3 restart from the block store ($w): ok"; else echo "disk3 restart from the block store ($w): FAIL ($(grep -h 'block store\|caught up\|fail [0-9]' "$OUT/o" "$OUT/e" | tr '\n' ' '))"; fail=1; fi
-done
+set -- TL_D3_STX=1
+rm -f "$OUT/j3_0".*
+d3 s0 1 j3_0 "$@"
+d3 r0 0 j3_0 "$@"
+if [ "$(grep -c "^node: from the block store 200 blocks 1..200$\|^node: caught up to 200 $H$" "$OUT/o")" = 2 ]; then echo "disk3 restart from the block store (stager): ok"; else echo "disk3 restart from the block store (stager): FAIL ($(grep -h 'block store\|caught up\|fail [0-9]' "$OUT/o" "$OUT/e" | tr '\n' ' '))"; fail=1; fi
 if [ $fail = 0 ]; then echo "val_full: ok"; else echo "val_full: FAIL"; exit 1; fi

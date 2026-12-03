@@ -463,12 +463,6 @@ fn bs_durable() -> u64 {
     p4_durable();
     return 0;
 }
-// TL_BS_ASYNC's calls (net/bstore.tl): the model runs with the switch off,
-// where bs_durable synced already, so every height is acknowledged.
-fn bs_cover(h: u64) -> u64 { return 0; }
-fn bs_acked(h: u64) -> u64 { return 1; }
-fn bs_await(h: u64) -> u64 { return 0; }
-fn vg_bsa_kv() -> u64 { return 0; }
 fn sk_read_exact(fd: u64, buf: u64, n: u64, ms: u64) -> u64 {
     if fd != NM_RFD || nm_fn > NM_FMAX || nm_rpos > nm_fn || n > nm_fn - nm_rpos {
         return 1;

@@ -144,9 +144,6 @@ fn node_fin_late() -> u64 {
         // whose execution's were kept (node/voter.tl vt_fin_ovl)
         vg_kv(bufaddr(vg_k_rx), 8, vt_n_rx);
         vg_kv(bufaddr(vg_k_rxhit), 8, vt_n_rxhit);
-        // TL_BS_ASYNC: the heights committed but not yet durable, and the
-        // persistent writers' wait (node/val_glue.tl; nothing without it)
-        vg_bsa_kv();
     } else if vgc_failed(digest) == 1 {
         vg_fin_bad = wadd(vg_fin_bad, 1);
         put(' ');
@@ -226,11 +223,7 @@ fn vg_commit(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> 
     // and the store is durable (one fdatasync for the whole chain) before
     // the state that includes them is committed: vg_fin_state is
     // @after(bs_durable), so a power loss never leaves the state ahead of
-    // the store the node serves and restarts from (bugrev/bs_commit_unsynced).
-    // With TL_BS_ASYNC bs_durable asks the store's writer for that
-    // fdatasync and the commit goes on in memory; what persists the state
-    // waits for the writer's ack of the height (net/bstore.tl bs_await,
-    // bugrev/bsa_persist_unacked), which bs_cover names here
+    // the store the node serves and restarts from (bugrev/bs_commit_unsynced)
     i = 0;
     while i < n && i < VT_DEPTH fuel VT_DEPTH {
         if vt_have_tip == 1 && vg_ch[i] > tip0 {
@@ -241,7 +234,6 @@ fn vg_commit(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> 
                 vg_n_stored = wadd(vg_n_stored, 1);
                 rv_bf_stored(vg_ch[i]);
             }
-            bs_cover(vg_ch[i]);
         }
         i = i + 1;
     }
