@@ -705,6 +705,8 @@ fn x3_init() -> u64 {
         x3_r3e = 0;
     }
     x3_r3n = xe_getenv(bufaddr(x3_k4), 13);
+    bwm_fine = xe_getenv(bufaddr(bwm_k), 12);
+    bwm_ins = xe_getenv(bufaddr(bwm_ik), 11);
     if x3_r3n == 0 {
         x3_r3n = X3_R3E_N;
     }
@@ -3288,6 +3290,37 @@ fn x3_arm_off(us: u64) -> u64 {
 // hash them while the rest of the segment is written, not only after it.
 // Any point between two writes is safe: a write is whole when xn_wr
 // returns, and a record written again is marked and streamed again.
+var bwm: [u64; 24];
+var bwm_k: [u8; 16] = "TL_BWM_FINE=";
+var bwm_fine: u64;
+var bwm_ik: [u8; 16] = "TL_BWM_INS=";
+var bwm_ins: u64;
+fn bwm_now() -> u64 {
+    if bwm_ins == 1 {
+        return imp_ins_now();
+    }
+    return imp_fast_ns();
+}
+fn bwm_add(i: u64, t: u64) -> u64 {
+    if i < 24 {
+        bwm[i] = wadd(bwm[i], t);
+    }
+    return 0;
+}
+fn bwm_print() -> u64 {
+    let i = 0;
+    while i < 16 fuel 16 {
+        put(' ');
+        put('b');
+        put('w');
+        put('m');
+        put_num(i);
+        put('=');
+        put_num(bwm[i]);
+        i = i + 1;
+    }
+    return 0;
+}
 fn x3_r3_tick(n: u64) -> u64 {
     if x3_r3e == 0 {
         return 0;
@@ -3297,7 +3330,10 @@ fn x3_r3_tick(n: u64) -> u64 {
         return 0;
     }
     x3_r3c = 0;
+    let q0 = bwm_now();
     xn_root_early();
+    bwm_add(0, wsub(bwm_now(), q0));
+    bwm_add(1, 1);
     return 0;
 }
 
@@ -3305,6 +3341,7 @@ fn x3_r3_tick(n: u64) -> u64 {
 // manager's balance and collected_fees[coinbase] in each fee token it paid
 // in.
 @unspecced("writes each balance into its store record through xn_wr: no term names a store record") @cell(balance) fn x3_put_bal() -> u64 {
+    let bq0 = bwm_now();
     let v = x3_s(X3_SV);
     let n = x3_dn;
     if n > X3_DLN {
@@ -3354,6 +3391,9 @@ fn x3_r3_tick(n: u64) -> u64 {
         }
         q = q + 1;
     }
+    let bq1 = bwm_now();
+    bwm_add(2, wsub(bq1, bq0));
+    bwm_add(15, n);
     let fm = xi_fm;
     let fma = xi_fixa(XFA_FM) + 12;
     let t2 = 0;
@@ -3380,6 +3420,7 @@ fn x3_r3_tick(n: u64) -> u64 {
         }
         t2 = t2 + 1;
     }
+    bwm_add(3, wsub(bwm_now(), bq1));
     return 0;
 }
 
@@ -3396,6 +3437,7 @@ fn x3_r3_tick(n: u64) -> u64 {
     let v = x3_s(X3_SV);
     let z = x3_s(X3_SK);
     hd_zero(z, 32);
+    let bn0 = bwm_now();
     let i = h0;
     while i < h fuel PR_MAXTX {
         x3_spf_old(i, h, nm);
@@ -3414,6 +3456,8 @@ fn x3_r3_tick(n: u64) -> u64 {
         }
         i = i + 1;
     }
+    let bn1 = bwm_now();
+    bwm_add(4, wsub(bn1, bn0));
     let i2 = h0;
     while i2 < h fuel PR_MAXTX {
         x3_spf_new(i2, h, nm);
@@ -3427,6 +3471,10 @@ fn x3_r3_tick(n: u64) -> u64 {
         let hd = x3_hdl(p2);
         hd_u64_32(v, load64(r + XR_VB));
         let ws = 0;
+        let bf0 = 0;
+        if bwm_fine == 1 {
+            bf0 = bwm_now();
+        }
         if load64(x2 + X3_TCF) == 1 {
             ws = xn_wr_hz(nm, r + XR_SEEN, x2 + X3_TSTR, v);
         } else {
@@ -3437,6 +3485,11 @@ fn x3_r3_tick(n: u64) -> u64 {
             return 0;
         }
         store64(hd + 8, ws);
+        let bf1 = 0;
+        if bwm_fine == 1 {
+            bf1 = bwm_now();
+            bwm_add(6, wsub(bf1, bf0));
+        }
         let wr = 0;
         if load64(x2 + X3_TFL) == 0 {
             wr = xn_wr_hz(nm, x2 + X3_TRK, x2 + X3_TRTR, r + XR_REPLAY);
@@ -3448,9 +3501,14 @@ fn x3_r3_tick(n: u64) -> u64 {
             return 0;
         }
         store64(hd, wr);
+        if bwm_fine == 1 {
+            bwm_add(7, wsub(bwm_now(), bf1));
+        }
         x3_r3_tick(2);
         i2 = i2 + 1;
     }
+    let bn2 = bwm_now();
+    bwm_add(5, wsub(bn2, bn1));
     if h > h0 {
         hd_u64_32(v, x3_ptr1);
         let kp = mem_sl(x3_sbm(), X3_SB, X3_SKP, 32);
@@ -3461,6 +3519,7 @@ fn x3_r3_tick(n: u64) -> u64 {
         }
         xe_hptr = hp;
     }
+    bwm_add(8, wsub(bwm_now(), bn2));
     return 0;
 }
 
@@ -3618,6 +3677,8 @@ fn x3_r3_tick(n: u64) -> u64 {
     }
     let t0 = imp_now_us();
     x3_r3c = 0;
+    let be0 = bwm_now();
+    let be1 = be0;
     if h > 0 {
         x3_put_bal();
         x3_put_nonce_at(0, h);
@@ -3625,7 +3686,10 @@ fn x3_r3_tick(n: u64) -> u64 {
         // tp_cache_bound's reset; it is empty here)
         let tm = tp_miss;
         tp_miss = 0;
+        let bs0 = bwm_now();
         sx_reset();
+        be1 = bwm_now();
+        bwm_add(9, wsub(be1, bs0));
         tp_miss = tm;
         // the segment's records to the root engine now (r3: its workers
         // hash them during the receipts, the general segment and the
@@ -3633,11 +3697,17 @@ fn x3_r3_tick(n: u64) -> u64 {
         if x3_r3e == 1 {
             xn_root_early();
         }
+        let be2 = bwm_now();
+        bwm_add(10, wsub(be2, be1));
+        be1 = be2;
     }
     // the journal from here on: a new epoch, so a record the segment wrote
     // is journaled again when the general segment or exec's batched
     // write-back writes it (state.tl journals a record once an epoch)
     x3_jm = xn_jmark();
+    bwm_add(11, wsub(bwm_now(), be1));
+    bwm_add(12, h);
+    bwm_add(13, wsub(bwm_now(), be0));
     // (once an arm: every arm clears it)
     if x3_jset == X3Jset.Off {
         x3_jset = X3Jset.Set;
@@ -4014,6 +4084,7 @@ fn x3_summary() -> u64 {
     x3_kv(39, xn_sp_taken());
     x3_kv(40, xn_sp_late());
     x3_wprint(0);
+    bwm_print();
     x4_print(0);
     x3r_print(0);
     xn_p2_print();
@@ -4109,6 +4180,7 @@ fn x3_result() -> u64 {
     x3_kv(39, xn_sp_taken());
     x3_kv(40, xn_sp_late());
     x3_wprint(1);
+    bwm_print();
     x4_print(1);
     x3r_print(1);
     return 0;
