@@ -86,7 +86,7 @@ one() { b=$1; n=$2; c=$3; want=$4
   set -- "$OUT/genesis.json" 0
   if [ "$b" = disk3 ]; then
     # a fresh copy of the datadir, and a journal (its block store anchors it)
-    rm -rf "$OUT/c.v2" "$OUT/j3" "$OUT/j3".*
+    rm -rf "$OUT/c.v2" "$OUT/c.v2".* "$OUT/j3" "$OUT/j3".*
     cp -r "$OUT/a.v2" "$OUT/c.v2"
     awk -v f="F $OUT/c.v2" '/^B 1 /{print f} {print}' "$OUT/case.txt" > "$OUT/case3.txt"
     mv "$OUT/case3.txt" "$OUT/case.txt"
