@@ -1088,7 +1088,7 @@ the pieces stand:
   (+23%), cold +2.2%; xe over disk3 at 75 GiB went 41,932 -> 78,769 warm (+88%),
   cold +13.7%. Rust has not yet replayed these 75 GiB chains; the 10 GiB stock
   replays (373 and 417 blocks) are all_ok. A later N=3 A/B at 0e55682b4
-  (section 11, UNVERIFIED: not yet replayed by Rust) found NRUN=1 flat on disk3
+  (section 11, Rust-replayed: all 12 chains all_ok) found NRUN=1 flat on disk3
   and +10% on xe over disk3, with NRUN=0 itself measuring higher at that head,
   so the 90a9cfd gains are not the current ones.
   At 100 GiB with WORKLOAD=disk and
@@ -1392,7 +1392,7 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   the run resident in shared buffers as well (an NRUN=2 prototype, no preads) took warm merge reads to
   0.40 KB/tx but cost more merge CPU and was no faster than NRUN=1, so it is not here.
 
-  These deltas are 90a9cfd's. At 0e55682b4 (2026-12-02, N=3, UNVERIFIED: not Rust-replayed; docs/REAL_STATE.md) the
+  These deltas are 90a9cfd's. At 0e55682b4 (2026-12-02, N=3, Rust-replayed, all 12 chains all_ok; docs/REAL_STATE.md) the
   NRUN=0 control measured 61,841 warm on disk3 and 78,178 on xe over disk3, and NRUN=1 measured 61,882 (flat) and
   86,004 (+10%), with merge writer bytes -33% on disk3.
 

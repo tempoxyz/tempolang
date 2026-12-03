@@ -594,7 +594,7 @@ CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, N=3 interleaved, every load befo
 - All over-disk3 arms are node-bound: 1.05-1.26M sends refused per run.
 - Against 09dcae73's verified xd1 (88,347 at 10 GiB): +10.5%, with the knobs above changed; not an A/B.
 
-## disk3 and xe over disk3, TL_V2_NRUN 0 against 1 at 0e55682b4, N=3 (2026-12-02), UNVERIFIED
+## disk3 and xe over disk3, TL_V2_NRUN 0 against 1 at 0e55682b4, N=3 (2026-12-02), Rust-replayed
 
 *Scope: lone validator, tip20 hot shape at 150k offered, bloat75gf, 90 s cold and warm phases. Head 0e55682b4 for every
 row, 48+ commits behind main when measured (before TL_X3_HKR, 93d657fd5, and the TL_D3_PWE/PWSEL build-worker
@@ -612,9 +612,13 @@ at 60 s read 2,900 MHz on one core (the other seven 4,122-4,125), so the disk3 N
 | disk3 | 49,934 / 61,841 [49,479-49,990 / 61,608-61,873] | 49,026 / 61,882 [48,754-49,300 / 61,602-62,163], N=2 | 782 / 688 | 2,215 / 1,494 |
 | xe over disk3 | 65,535 / 78,178 [65,000-66,435 / 77,522-80,967] | 67,945 / 86,004 [67,632-67,994 / 82,891-87,080] | 818 / 734 | 1,293 / 1,218 |
 
-- **UNVERIFIED**: no chain was replayed. Box R (server sv_XDO7NYJGD5Pgw) imported Rust 1.19.0's base in 81 min and
-  passed check-base --root, then three rr_patch replays reached block 156 of ~636 before the box's 2 h limit. The 12
-  chains are kept for a replay.
+- **Rust-replayed**: Rust 1.19.0 (sha 697ea978e + rr_patch 1a29b37a9babbef6) replayed all 12 chains block by block
+  from a bloat75gf base that passed check-base --root, every header, tx root, sender, gas, receipts root, bloom and
+  state root checked: all_ok on every block. disk3 d1-n1 635, d2-n0 627, d2-n1 629, d3-n0 628, d3-n1 637, d4-n0 629;
+  xe over disk3 x1-n0 695, x1-n1 728, x2-n0 690, x2-n1 713, x3-n0 689, x3-n1 730 blocks.
+- **N per arm**: 3 runs each (d0, x0, x1 arms), 2 for disk3 NRUN=1 (d2-n1 left out on its clock sample); one Rust
+  replay per chain. **Memory verdict: unscored on all 12 runs**; no memory samples were kept, so xe_box.sh rescore
+  has nothing to rescore ("no samples, rerun"). The +10% warm on xe over disk3 is therefore not a scored win.
 - Against the 90a9cfd rows below, the NRUN=0 control moved from 52,191 to 61,841 warm (disk3) and from 41,932 to
   78,178 (xe over disk3), so their +23% and +88% are 90a9cfd's effect, not the current one: at 0e55682b4 NRUN=1 is
   flat on disk3 (merge writer bytes -33%) and +10% warm on xe over disk3.
