@@ -7501,7 +7501,11 @@ fn vg_store_replay() -> u64 {
     // block up to sb; those blocks are anchored, not executed again
     let sb = sf_store_block();
     if bs_n == 0 || vt_have_tip == 0 {
-        if sb > 0 {
+        // the store's state ahead of what the node committed: a node
+        // without a block store (no JOURNAL.blocks) whose input's blocks
+        // executed into the store is at its tip, not ahead (the check
+        // after the replay below, sb > vt_tip_num)
+        if sb > 0 && (vt_have_tip == 0 || sb > vt_tip_num) {
             vga_puts(bufaddr(vg_m_node), 16);
             vga_puts(bufaddr(vg_m_sdk), 40);
             put_num(sb);

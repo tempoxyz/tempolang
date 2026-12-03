@@ -155,6 +155,14 @@
 #     restart of 7 commits 1..200 from the store, and the snapshot of 6
 #     (node_stop waits for the writer's ack of the tip) is byte for byte
 #     the same.
+#  9. STATE_FILES=disk3 over a datadir of the same genesis
+#     (scripts/harness/tl-datadir init, then its node-input: the F line):
+#     without a block store the catch-up executes 1..200 into the datadir
+#     and is at its tip, not ahead of the store (vg_store_replay halted it
+#     with 64, "disk state ahead of the block store 200"); with one, a
+#     restart into a fresh datadir commits 1..200 from the store, with the
+#     stager (TL_D3_STX=1) and with TL_BS_ASYNC=1 on it (every
+#     finalization the stager makes waits for the writer's ack, bs_await).
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -313,4 +321,26 @@ sta "$OUT/in0.txt" ra
 a1=$(grep -c "^node: from the block store 200 blocks 1..200$\|^node: caught up to 200 $H$" "$OUT/o" || :)
 sta "$OUT/in150.txt" ja
 if [ "$a1" = 2 ] && cmp -s "$OUT/j.snap" "$OUT/ja.snap"; then echo "TL_BS_ASYNC restart and snapshot: ok"; else echo "TL_BS_ASYNC restart and snapshot: FAIL ($a1, snapshot $(cmp "$OUT/j.snap" "$OUT/ja.snap" 2>&1 | head -1))"; fail=1; fi
+# 9: STATE_FILES=disk3 over a datadir, with the stager and TL_BS_ASYNC
+STATE_FILES=disk3 sh scripts/node-devnet/build-validator.sh "$TLC" "$OUT/v3" > /dev/null
+sh scripts/harness/build-datadir.sh "$OUT/dt" > /dev/null
+TL_DATADIR_TOOL=$OUT/dt TL_DATADIR_V2=1 scripts/harness/tl-datadir init --chain "$OUT/genesis.json" --datadir "$OUT/dd" > /dev/null
+TL_DATADIR_TOOL=$OUT/dt scripts/harness/tl-datadir node-input --datadir "$OUT/dd" > "$OUT/ni.txt"
+# d3 <name> <input: 0 the F line alone, 1 with blocks 1..200> <journal or -> <env...>
+d3() {
+  n=$1; b=$2; j=$3; shift 3
+  rm -rf "$OUT/dd_$n"; cp -a "$OUT/dd" "$OUT/dd_$n"
+  { sed "s#$OUT/dd/#$OUT/dd_$n/#" "$OUT/ni.txt"; [ "$b" = 0 ] || grep -v '^[CGAS] ' "$OUT/in.txt"; } > "$OUT/in_$n.txt"
+  if [ "$j" = - ]; then env "$@" "$OUT/v3" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 < "$OUT/in_$n.txt" > "$OUT/o" 2> "$OUT/e" || true
+  else env "$@" "$OUT/v3" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 "$OUT/$j" < "$OUT/in_$n.txt" > "$OUT/o" 2> "$OUT/e" || true; fi
+}
+d3 n 1 - TL_D3_STX=1
+if grep -q "^node: caught up to 200 $H$" "$OUT/o"; then echo "disk3 catch-up without a block store: ok"; else echo "disk3 catch-up without a block store: FAIL ($(grep -h 'disk state\|fail [0-9]' "$OUT/o" "$OUT/e" | tr '\n' ' '))"; fail=1; fi
+for m in 0 1; do
+  if [ $m = 1 ]; then set -- TL_D3_STX=1 TL_BS_W=1 TL_BS_ASYNC=1; w="stager, TL_BS_ASYNC"; else set -- TL_D3_STX=1; w=stager; fi
+  rm -f "$OUT/j3_$m".*
+  d3 s$m 1 j3_$m "$@"
+  d3 r$m 0 j3_$m "$@"
+  if [ "$(grep -c "^node: from the block store 200 blocks 1..200$\|^node: caught up to 200 $H$" "$OUT/o")" = 2 ]; then echo "disk3 restart from the block store ($w): ok"; else echo "disk3 restart from the block store ($w): FAIL ($(grep -h 'block store\|caught up\|fail [0-9]' "$OUT/o" "$OUT/e" | tr '\n' ' '))"; fail=1; fi
+done
 if [ $fail = 0 ]; then echo "val_full: ok"; else echo "val_full: FAIL"; exit 1; fi
