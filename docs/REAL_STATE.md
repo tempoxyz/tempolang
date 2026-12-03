@@ -20,6 +20,26 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe over disk3 at 75 GiB: D1's row of record at main 34f94552e, 107,373 tx/s Rust-replayed, 4.5% under 380f075b5; the drop bisected to f2ca580c5 (2026-12-03)
+
+**Main 34f94552e at its defaults includes 107,373 tx/s at 75 GiB (150k offered, median of 3), and Rust tempo 1.19.0 + rr_patch replayed all three chains block by block. That is 4.5% under 380f075b5's 112,375.9, outside its spread (112,276-114,087), with CPU per tx at 52.6-53.9 µs against 50.8-52.1 µs. A same-box bisect puts the drop on f2ca580c5 (feat(node): block store fdatasync on its writer behind TL_BS_ASYNC), which costs 5.8% against its parent cd2962040 with TL_BS_ASYNC unset: f2ca580c5 explains the gap. Its off path is to cost nothing, shown by an A/B against cd2962040, or f2ca580c5 is reverted. Why it costs is not yet known.**
+
+Boxes: bench pyramid-prd-d1rm-9672 and replay pyramid-prd-d1rr-cd66, both m4-metal-large in AMS (EPYC 9254). Clock gate 4,060-4,061 MHz on cores 0-7 before every run.
+Method: the D1 rows'. Harness and node both at 34f94552e (after 6875a7f2f, so not in the d8eb79a38 window). xe_box.sh d3run, plain bloat75gf, one bundle at 34f94552e, defaults, TL_XE_SRC=1, 150k offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, TXGEN_CPUS=8-23,32-47, 4 pipes, VERIFY=0.
+
+| run | Included tx/s | Offered tx/s | CPU / tx | Block p50 / p99 | Blocks Rust replayed |
+|---|---|---|---|---|---|
+| rec1 | 107,235.3 | 142,119 | 53.20 us | 259 / 669 ms | 1..221 all_ok |
+| rec2 | **107,373.3** | 143,431 | 53.86 us | 259 / 586 ms | 1..220 all_ok |
+| rec3 | 108,388.6 | 144,056 | 52.57 us | 256 / 688 ms | 1..222 all_ok |
+
+- **Verify**: on the replay box, stock Rust 1.19.0 imported bloat75gf and check-base passed (base_trie_ok=root). Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6 (RR_INCR=1) replayed every block each run finalized: 3 of 3 all_ok (3.48-3.50M txs).
+- **Memory**, each run: memory.events high / max / oom / oom_kill 0 / 0 / 0 / 0. Cgroup peak 21.17-21.22 of 24.00 GiB, anon+shmem peak 13.74 / 13.68 / 13.58 GiB (57.3 / 57.0 / 56.6% of memory.max), file peak 13.31-13.34 GiB, workingset refaults 0. Valid, not cap-bound.
+- **Same-box A/B** on the bench box (unverified): 380f075b5 111,434 / 117,623 against 34f94552e 106,388 / 106,353. The gap reproduces on one box.
+- **Bisect** (unverified, same box and settings, one bundle per commit, memory 0 / 0 / 0 / 0 in every run). Scan, N=1, commits between 380f075b5 and 34f94552e: 8611da5 113,343; 2125fbb 112,388; 9f647d7 112,858; 6d3a4e9 112,903; 11adb45 111,452; 27db267 113,684; 9433800 114,285; aa0db99 113,254; e9f693f 110,933; 51dcb4c 114,301; **f2ca580 104,041**; 37e3852 104,681; 6cdaf8b 106,440; 380f075b5 control 112,724. Inside the step: fd84584a7 113,244, cd2962040 115,792.
+- **The culprit, N=3 interleaved**: cd2962040 113,027 / 113,601 / 112,891 (median 113,027, block p50 243-246 ms, CPU 50.8-51.9 us/tx) against f2ca580c5 106,534 / 106,511 / 104,255 (median 106,511, p50 260-265 ms, CPU 53.5-54.5 us/tx): -5.8%. Two more pairs: 113,163 against 103,899 and 112,976 against 105,376. cd2962040 is f2ca580c5's only parent.
+- **What changes**: CPU per tx +5.6% (51.6 to 54.5 us), block p50 243 to 265 ms, transactions per block unchanged (~27k), txgen send_failed 0.60M to 0.89M (the node refuses more at the same offer), disk writes scale with tx/s. With TL_BS_ASYNC unset, everything f2ca580c5 adds runs once per block, not per transaction (bs_await in d3_fin_stage, d3s_fin and d3x_apply; bs_cover in vg_commit; bs_acked in ppc_keep; ppc_empty; vg_bsa_kv; the writer loop bs_wloop reading RQH, RQS and END each pass). In perf, bs_wloop goes from 0.26% to 0.51% of samples, too small for 5.6%. A code-layout shift or a per-pass cost in the writer loop are open; symbolized profiles are owed.
+
 ## xe over disk3 at 75 GiB, phase 2 with the early stream: TL_XE_P2H=1 against off, N=3 interleaved, at 2e7bafba8 (2026-12-03): cap-bound, 1 GiB verify chains Rust-replayed
 
 **With TL_XE_D3P2=1 TL_XE_P2S=1, TL_XE_P2H=1 (r3's workers run a hash-ahead pass after each early batch) cuts the leader's root wait p2_rt from 0.871 to 0.715 µs/tx (medians, -18%) and x3_root from 1.374 to 1.220 µs/tx (-11%). The early stream on L (p2_st) rises 0.843 -> 0.902 µs/tx, the cost of publishing the pass records. Included tx/s is 69,627 against 68,773 cold (+1.2%) and 77,452 against 76,968 warm (+0.6%): every P2H run is above every off run in both phases. Every run is cap-bound (memory.max reached, 0 OOM kills).**
