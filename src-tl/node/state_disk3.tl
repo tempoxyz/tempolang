@@ -1793,6 +1793,13 @@ fn state_root_pre() -> u64 {
     if d3_pre_on != 2 || d3s_up != 1 || d3_root_ok == 1 {
         return 0;
     }
+    // phase 2: state_root is xe's close (d3_xe_p2_root), so no early close
+    // here, which under TL_XE_D3P2_NM (the open table block holds the Nonce
+    // slots) would split the block over two r3 closes and leave the owner's
+    // storage-root record out of the one the block's commit takes
+    if d3_xe_p2_on() == 1 {
+        return 0;
+    }
     // d3_close's way to its r3 close, without the close yet
     if d3p_on_path() == 1 {
         d3p_settle(1);
