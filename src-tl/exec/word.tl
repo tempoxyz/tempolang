@@ -854,7 +854,9 @@ fn w_neg(d: u64, a: u64) -> u64 {
         rt_fatal(99); return 0;
     }
     let i = 0;
-    while i < nb fuel 256 {
+    // nb <= 256 above, but the local guard also makes the fuel bound
+    // explicit to translation validation at the loop head.
+    while i < nb && i < 256 fuel 256 {
         if ((w_ld(x, i >> 6) >> (i % 64)) & 1) != 0 {
             w_mul(r, r, b);
         }
