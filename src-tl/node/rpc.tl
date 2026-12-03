@@ -41,13 +41,13 @@ const RS_CAP = 1610612736;  // 1.5 GiB: the smallest ring rs_cap_for gives; past
 const RS_BPT = 512;
 const RS_KEEP_S = 180;       // TL_RPC_KEEP_S's default: a 90 s run and its read-back
 const RS_TPS = 64000;        // TL_RPC_TPS's default: the n=4 AWS bench's ~62k tx/s
-const RS_MAX = 68719476736 - TL_WASM_TF * (68719476736 - 8388608);  // rs_mem maps this many bytes (MAP_NORESERVE); rs_cap is at most it
+const RS_MAX = 68719476736 - TL_WASM_TF * (68719476736 - 2097152);  // rs_mem maps this many bytes (MAP_NORESERVE); rs_cap is at most it
 const RS_SLOTS = 65536 - TL_WASM_TF * (65536 - 4096);
 const RS_HDR = 80;           // number, ntx, rawlen, flags, hash @32, certificate offset (rel) @64 and length @72
 const RS_TX = 128;           // per tx: sender 20 | hash 32 @32 | fee payer 20 @64 | status @88 | cum @96 | gas @104 | logs off @112 (rel) | logs len @120 ... first log index in rs_txlog
-const RS_HT = 262144 - TL_WASM_TF * (262144 - 16384);        // block hash table
-const RS_HTB = 2097152 - TL_WASM_TF * (2097152 - 131072);      // its bytes (RS_HT u64 cells)
-const RS_TXHT = 1048576 - TL_WASM_TF * (1048576 - 16384);     // tx hash table cells at least (rs_txht)
+const RS_HT = 262144 - TL_WASM_TF * (262144 - 4096);        // block hash table
+const RS_HTB = 2097152 - TL_WASM_TF * (2097152 - 32768);      // its bytes (RS_HT u64 cells)
+const RS_TXHT = 1048576 - TL_WASM_TF * (1048576 - 4096);     // tx hash table cells at least (rs_txht)
 const RS_TXI_MASK = 65535;   // a tx hash table cell's index bits (IMP_MAX_TX - 1)
 const RS_TXN_LIM = 281474976710656;  // block numbers it indexes are below 2^48
 const RS_PROBE = 16;
@@ -329,8 +329,12 @@ const RS_CG_DIV = 16;
     lz_chk = nd_mmap(LZ_SCRB);
     lz_eb = nd_mmap(LZ_SCRB);
     lz_ib = nd_mmap(LZ_SCRB);
-    lz_stage = lzw_map(IMP_KEPT_CAP, lsh);
-    lz_txw = lzw_map(LZ_TXWB, lsh);
+    // the encoder's staging: none in a wasm-tf core whose lists stay raw
+    // (an embedder that set lz_noenc before rpc_init: nothing encodes here)
+    if TL_WASM_TF == 0 || lz_noenc == LzEnc.Here {
+        lz_stage = lzw_map(IMP_KEPT_CAP, lsh);
+        lz_txw = lzw_map(LZ_TXWB, lsh);
+    }
     lz_vall = imp_env(bufaddr(lz_k_chk), 16, 0);
     if lsh == 1 {
         lzw_start();
@@ -429,7 +433,7 @@ var rs_pn_save: u64;
 // re-encode and a keccak256 per transaction (docs/REAL_STATE.md, "xe leader
 // at ~105k": 0.95 us/tx of L at finalize).
 const RS_HXB = 256;                 // a keccak256_many batch
-const RS_HXBYTES = 2097152;         // IMP_MAX_TX * 32
+const RS_HXBYTES = 2097152 - TL_WASM_TF * (2097152 - 524288);         // IMP_MAX_TX * 32
 var rs_hx: [u8; RS_HXBYTES];
 var rs_hx_src: [u8; 2048];          // RS_HXB words each: keccak256_many's arrays
 var rs_hx_len: [u8; 2048];
@@ -1151,7 +1155,7 @@ var rpc_edata_n: u64;
 var rpc_edata_on: u64;
 var rpc_edata_str: u64;      // 1: the data is a string, 2: raw JSON, else bytes
 var rpc_req_base: u64;       // the request body's first byte (rpc_call.tl's serde error columns)
-const RPC_EDATA_CAP = 16777216 - TL_WASM_TF * (16777216 - 262144);
+const RPC_EDATA_CAP = 16777216 - TL_WASM_TF * (16777216 - 65536);
 
 @total @once fn rpc_err_init() -> u64 {
     if rpc_emsg == 0 {

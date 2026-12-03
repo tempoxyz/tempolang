@@ -25,8 +25,8 @@
 @deterministic;
 
 const RC_GASCAP = 50000000;     // reth RPC_DEFAULT_GAS_CAP (--rpc.gascap)
-const RC_DCAP = 16777216 - TL_WASM_TF * (16777216 - 1048576);       // call data bytes
-const RC_OUTCAP = 16777216 - TL_WASM_TF * (16777216 - 1048576);     // return data bytes
+const RC_DCAP = 16777216 - TL_WASM_TF * (16777216 - 131072);       // call data bytes
+const RC_OUTCAP = 16777216 - TL_WASM_TF * (16777216 - 131072);     // return data bytes
 const RC_ALB = 131072;          // 32 * RC_ALMAX: rc_al_a's bytes
 const RC_ALMAX = 4096;          // access list addresses (a request's: 64; node/rpc_access.tl's answers more)
 const RC_AKMAX = 16384;         // access list keys
@@ -36,7 +36,7 @@ const RC_CMAX = 64;             // calls of an AA request
 const RC_AKB = 524288;          // 32 * RC_AKMAX: rc_ak's bytes
 const RC_CB = 2048;             // 32 * RC_CMAX: rc_c_to's and rc_c_val's bytes
 const RC_MSGB = 65792;          // rc_msg's bytes (65536 written, rc_m_b)
-const RC_TXB = 17825792 - TL_WASM_TF * (17825792 - 2097152);        // RC_DCAP + 1048576: rc_txb's bytes
+const RC_TXB = 17825792 - TL_WASM_TF * (17825792 - 262144);        // RC_DCAP + 1048576: rc_txb's bytes
 
 // rc_exec outcomes
 enum RcOutcome {

@@ -26,7 +26,7 @@
 
 @deterministic;
 
-const RJC_CAP = 268435456 - TL_WASM_TF * (268435456 - 1048576);    // 256 MiB: the recent blocks' parts (a one-pass read of every block, as a load run's receipts sweep, would fill any size)
+const RJC_CAP = 268435456 - TL_WASM_TF * (268435456 - 131072);    // 256 MiB: the recent blocks' parts (a one-pass read of every block, as a load run's receipts sweep, would fill any size)
 const RJC_PARTS = 4;
 const RJC_HASHES = 0;
 const RJC_FULL = 1;
@@ -36,10 +36,10 @@ const RJC_WARM_NS = 4000000;     // per generation, beyond the head's parts
 const RJC_WARM_WIN = 4096;       // blocks below the head rjc_warm fills
 const RJC_LHDR = 272;            // logs part's array: count, (unused), bloom @16
 const RJC_LENT = 32;             // per log: json offset, json length, meta offset, topic count
-const RJC_TABN = 1048576 - TL_WASM_TF * (1048576 - 16384);        // receipts or logs per block held
-const RJC_METAN = 67108864 - TL_WASM_TF * (67108864 - 1048576);
+const RJC_TABN = 1048576 - TL_WASM_TF * (1048576 - 2048);        // receipts or logs per block held
+const RJC_METAN = 67108864 - TL_WASM_TF * (67108864 - 131072);
 const RJC_IDXB = 2097152 - TL_WASM_TF * (2097152 - 131072);        // RS_SLOTS * RJC_PARTS * 8: rjc_at, rjc_len and rjc_off
-const RJC_TABB = 33554432 - TL_WASM_TF * (33554432 - 524288);       // RJC_TABN * RJC_LENT
+const RJC_TABB = 33554432 - TL_WASM_TF * (33554432 - 65536);       // RJC_TABN * RJC_LENT
 const RJC_FBB = 3584;            // 14 * 256
 
 var rjc_mem: u64;

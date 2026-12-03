@@ -22,7 +22,7 @@ var rs_halt: [u8; 128];
 // rpc_one copies the params array into rq_buf (RQ_CAP mapped bytes, a span
 // global): param i is rpc_pl[i] <= RQ_CAP bytes at offset rpc_po[i], read
 // through rq_param (checked); rq_elem reads an element rq_elems found in one.
-const RQ_CAP = 16777216 - TL_WASM_TF * (16777216 - 1048576);     // RH_BUF: no request body is larger
+const RQ_CAP = 16777216 - TL_WASM_TF * (16777216 - 524288);     // RH_BUF: no request body is larger
 var rq_buf: u64;
 var rpc_po: [u64; 64];
 var rpc_pl: [u64; 64];
@@ -152,8 +152,8 @@ fn rpc_sel0(by_hash: u64) -> u64 {
 // slot: rs_rec, rs_at and rs_raw read it from the summary ring, and rs_slot
 // and rs_by_hash give it only while rs_lean_ok is Lean (those methods' block
 // selection). About 32 bytes a transaction: RSL_CAP holds 30M.
-const RSL_CAP = 1073741824 - TL_WASM_TF * (1073741824 - 1048576);
-const RSL_MAX = 17179869184 - TL_WASM_TF * (17179869184 - 1048576);
+const RSL_CAP = 1073741824 - TL_WASM_TF * (1073741824 - 131072);
+const RSL_MAX = 17179869184 - TL_WASM_TF * (17179869184 - 131072);
 const RS_F_LEAN = 8;
 var rsl_mem: u64;
 var rsl_cap: u64;

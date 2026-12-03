@@ -249,15 +249,15 @@ fn fw_nofile() -> u64 {
 
 // ---- a worker's state --------------------------------------------------------
 
-const FW_CN = 2048;          // connections per worker
+const FW_CN = 2048 - TL_WASM_TF * (2048 - 64);          // connections per worker
 const FW_IB = 1048576;       // a connection's request bytes
-const FW_IBT = 2147483648;   // FW_CN * FW_IB
+const FW_IBT = 2147483648 - TL_WASM_TF * (2147483648 - 67108864);   // FW_CN * FW_IB
 const FW_OB = 65536;         // a connection's unsent answer bytes
-const FW_OBT = 134217728;    // FW_CN * FW_OB
+const FW_OBT = 134217728 - TL_WASM_TF * (134217728 - 4194304);    // FW_CN * FW_OB
 const FW_SB = 67108864;      // answers waiting behind earlier requests
 const FW_PQ = 32;            // requests pending on a connection
 const FW_PAB = 256;          // a pending request's precomputed answer (fw_pacell)
-const FW_PAT = 16777216;     // FW_CN * FW_PQ * FW_PAB
+const FW_PAT = 16777216 - TL_WASM_TF * (16777216 - 524288);     // FW_CN * FW_PQ * FW_PAB
 const FW_CW = 16;            // words per connection
 const FW_EV = 256;           // events per epoll_wait
 const FW_TAG_SH = 1099511627776;   // event data: the shared set (2^40)
@@ -296,8 +296,10 @@ const FL_LISTS = 33;         // FL_ACT | FL_DIRTY: kept when the slot is freed
 // every call staged) | the entries it staged << 8; its body's offset |
 // length << 32; its first ring position; an immediate answer's stash offset
 // | length << 32.
-var fw_c: [u64; 32768];
-var fw_q: [u64; 262144];
+const FW_CWN = 32768 - TL_WASM_TF * (32768 - 1024);    // FW_CN * FW_CW: fw_c's words
+const FW_QN = 262144 - TL_WASM_TF * (262144 - 8192);   // FW_PQ * FW_CN * 4: fw_q's words
+var fw_c: [u64; FW_CWN];
+var fw_q: [u64; FW_QN];
 var fw_ib: u64;              // FW_CN request buffers (nd_mmap_shared)
 var fw_ob: u64;              // FW_CN answer buffers
 var fw_sb: u64;              // the stash
@@ -463,7 +465,7 @@ var fw_lk: [u8; 128] = "fw_stats s= pid= loops= req= ep= zw= ent= clk= efd= rcv=
 
 @total fn fw_qg(c: u64, j: u64, f: u64) -> u64 {
     let a = fw_qa(c, j, f);
-    if a >= 262144 {
+    if a >= FW_QN {
         return 0;
     }
     return fw_q[a];
@@ -471,7 +473,7 @@ var fw_lk: [u8; 128] = "fw_stats s= pid= loops= req= ep= zw= ent= clk= efd= rcv=
 
 @total fn fw_qs(c: u64, j: u64, f: u64, v: u64) -> u64 {
     let a = fw_qa(c, j, f);
-    if a >= 262144 {
+    if a >= FW_QN {
         return 0;
     }
     fw_q[a] = v;

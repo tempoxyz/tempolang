@@ -140,8 +140,10 @@ var af_pb: [u8; 4096];
 // block it opens): AF_SC entries of 64 bytes, the generation (af_sgen at
 // the fill) at 0, the address at 8, the pathUSD balance at 32, filled only
 // for a sender without code.
-const AF_SC = 16384;
-var af_sc: [u8; 1048576];
+const AF_SC = 16384 - TL_WASM_TF * (16384 - 1024);
+const AF_SCB = 1048576 - TL_WASM_TF * (1048576 - 65536);   // AF_SC * 64: af_sc's bytes
+const AF_SCSH = 50 + TL_WASM_TF * 4;                        // 64 - log2(AF_SC)
+var af_sc: [u8; AF_SCB];
 var af_sgen: u64;             // bumped at every key change: older entries are stale
 
 // A front worker's ring entry (node/rpc_fw.tl rfr_ent) past the call's
@@ -419,7 +421,7 @@ fn af_shape(t: u64) -> u64 {
 // or the state (sl: scratch).
 @ensures(result <= 1)
 @span(a20, 20, sl, 32, v, 32) fn af_sender(a20: u64, sl: u64, v: u64) -> u64 {
-    let i = wmul(load64(a20 + 12), 0x9e3779b97f4a7c15) >> 50;   // AF_SC = 2^14 buckets
+    let i = wmul(load64(a20 + 12), 0x9e3779b97f4a7c15) >> AF_SCSH;   // AF_SC buckets
     let e = bufaddr(af_sc) + 64 * i;
     if load64(e) == af_sgen && hd_eq(e + 8, a20, 20) {
         hd_copy(v, e + 32, 32);
