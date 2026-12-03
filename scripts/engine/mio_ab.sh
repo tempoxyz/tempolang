@@ -120,9 +120,12 @@ mkdir -p "$M" "$RS" "$SX" 2> /dev/null || die "cannot write $SD (run as root: su
 # git: GIT names the real one; every script here (stage100.sh's clones, xe_box.sh's rev-parse) gets a
 # wrapper first on PATH that runs it
 GIT=${GIT:-git}
-if [ "$GIT" != git ]; then
+git_wrap() {
+  [ "$GIT" != git ] || return 0
   mkdir -p "$M/gitbin"; printf '#!/bin/sh\nexec %s "$@"\n' "$GIT" > "$M/gitbin/git"; chmod +x "$M/gitbin/git"
-  export PATH="$M/gitbin:$PATH"
+}
+if [ "$GIT" != git ]; then
+  git_wrap; export PATH="$M/gitbin:$PATH"
 fi
 g() { "$GIT" -c safe.directory='*' -c advice.detachedHead=false "$@"; }
 
@@ -227,7 +230,8 @@ do_setup() {
   # prep packs a disk3 bundle unless TL_FRONT_DISK3 names one: a placeholder (build makes the arms')
   local ph=$M/placeholder; printf '#!/bin/sh\nexit 0\n' > "$ph"; chmod +x "$ph"
   TL_FRONT_DISK3=$ph sh scripts/storage/stage100.sh prep || return 1
-  mkdir -p "$M" "$RS"
+  # on a fresh box prep mounts the data disk over $SD, hiding what was made under it before
+  mkdir -p "$M" "$RS" "$SX"; git_wrap
   host_line > "$M/host"; cat "$M/host" >&2
 }
 host_line() {
