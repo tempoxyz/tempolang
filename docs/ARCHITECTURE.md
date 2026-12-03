@@ -11481,7 +11481,7 @@ Claims proved ratchet: claims_proved >= 16 rows (scripts/meter.d/claims.sh throu
 
 Claims validated ratchet: claims_validated >= 56 functions (word.tl's functions tl0tv validated whose definition and callees are unchanged since, docs/claims/tl0tv.tsv; 52 of 81 at seed f88953ae with a 60 s limit, with tl0c c7a61f1a's @span entry checks modeled (17 without); it only rises)
 
-Claims trusted base ratchet: claims_tcb_lines <= 57451 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
+Claims trusted base ratchet: claims_tcb_lines <= 57418 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
 
 Lowered from 61151 (main as measured once three ratchet lines for this meter, 61231, 62031 and 62168, became this one) to 61130: four functions nothing called left the trusted files (tvc_skip and tvc_epoch in tvx/check.tl, dt_any_p in tl0c/det.tl, tvt_csub in tvx/term.tl).
 
