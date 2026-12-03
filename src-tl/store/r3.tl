@@ -203,6 +203,7 @@ enum R3Rec {
     XRoot,               // owner @16: the external owner's storage root of this close is the seam's (r3_config_xown mode Ext, r3_xclose)
     Hint,                // a key's path revealed ahead, nothing written (r3_hint): st @8 | owner @16 | key @48
     Pmode,               // the provider's mode m @8 (r3_pmode)
+    Pass,                // a hash-ahead pass here, hot h @8 (r3_pass)
 }
 
 // account flags (root block w7)
@@ -6306,6 +6307,13 @@ var r3_cst: [u64; 8];     // close sub-phases (r3_wstat 34..): 0 hot marks ns, 1
         } else if kind == R3Rec.Pmode {
             r3p_mode(pf_r64(bufaddr(r3_rec), 256, 8));
             tail = tail + 1;
+        } else if kind == R3Rec.Pass {
+            // a hash-ahead pass at this point of the stream (r3_pass), when
+            // something was written since the last
+            if r3_ops != 0 {
+                tfl = wadd(tfl, r3_ahead_pass(pf_r64(bufaddr(r3_rec), 256, 8) & 1));
+            }
+            tail = tail + 1;
         } else if kind == R3Rec.Close {
             let bn = pf_r64(bufaddr(r3_rec), 256, 8);
             r3_cst[5] = wadd(r3_cst[5], wsub(head, tail));
@@ -9104,6 +9112,29 @@ var r3_nevict: u64;       // EVICT records the producer published
     return r3_wake_all();
 }
 unitless r3_pmode.m "the provider's own mode bits (disk3: store/v3_r3p.tl v3p_pmode), not a quantity";
+
+// A hash-ahead pass asked for (disk3's TL_XE_P2H, after a batch of final
+// writes streamed): every worker runs one at this point of its stream
+// (r3_ahead_pass; hot 1: the hot leaves listed so far hashed in it too), so
+// the subtrees under those writes are hashed while the block runs and the
+// close finds only the branches above r3_ahk's depth and what came after.
+// A pass changes no root, only when the hashing happens: a leaf written
+// again later is dirty again and hashed again at the close. A worker that
+// wrote nothing since its last pass skips it. The inline engine takes it at
+// its next drain, in order too.
+@total fn r3_pass(p: R3Prod, hot: u64) -> u64 {
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        let at = r3_slot_at(w);
+        let sh = r3_sh();
+        pf_w64(sh, R3_SHB, at, R3Rec.Pass);
+        pf_w64(sh, R3_SHB, at + 8, hot & 1);
+        r3_publish0(w, 1);
+        w = w + 1;
+    }
+    return r3_wake_all();
+}
+unitless r3_pass.hot "a switch (1: the hot leaves too), not a quantity";
 
 // A profile of the workers' tries (measurement: docs/engine/r3_bound.md
 // "Where the pool grows"): every worker, at this point of its stream,

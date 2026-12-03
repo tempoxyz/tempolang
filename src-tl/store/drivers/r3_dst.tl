@@ -1,7 +1,7 @@
 // r3_dst.tl: the r3 root engine (store/r3.tl) against store/mpt_mem.tl's
 // root of a model, from scratch, every block.
 //
-//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [0 [WRAP [RESTART [HOT [EVICT [IDLE [SPLIT [PF [TAIL [TAILHOT [EVDEPTH [EVTARGET [HINT [XO]]]]]]]]]]]]]]]]]]]
+//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [0 [WRAP [RESTART [HOT [EVICT [IDLE [SPLIT [PF [TAIL [TAILHOT [EVDEPTH [EVTARGET [HINT [XO [PASS]]]]]]]]]]]]]]]]]]]]
 //
 // A random base state (accounts, some with large storage; keys random or
 // clustered under long shared prefixes, down to the last nibble, so tries
@@ -102,6 +102,12 @@
 // record of that trie is expected. Prints " xo= xw= xdel= xroots= xasks="
 // (the owner's writes, deletes, the seam's roots, those questions). CANARY 93: the model seam posts every root with a bit
 // flipped: a root must differ.
+// PASS P (argument 27; store/r3.tl r3_pass, disk3's TL_XE_P2H): after
+// every P operations of a block a PASS record asks every worker for a
+// hash-ahead pass with the hot leaves listed so far, at that point of its
+// stream (the passes disk3 asks after each early batch, mid-block); with
+// a hot set the leaves hashed early are written again later in the block.
+// Every root, storage root and bucket record must still be the model's.
 
 const DA = 1024;          // accounts
 const DS = 262144;        // slot entries
@@ -1358,6 +1364,7 @@ var d_nsr: u64;           // records checked
 
 // ---- HINT: reveal-only hints (store/r3.tl r3_hint) ----
 var d_hint: u64;           // HINT
+var d_pass: u64;           // PASS
 var d_hrng: u64;           // their own random stream
 var d_hk: [u8; 32];
 var d_ho: [u8; 32];
@@ -2111,6 +2118,7 @@ fn main() -> u64 {
         r3_config_xown(2, d_k(0));
     }
     d_hint = d_num(25, 0);
+    d_pass = d_num(27, 0);
     d_hrng = rotl(seed, 41) ^ 0x2545F4914F6CDD1D;
     if d_hint == 2 {
         r3_config_pf(1);
@@ -2172,6 +2180,9 @@ fn main() -> u64 {
         while j < m && j < 1000000 fuel 1000000 {
             if d_hint != 0 && d_hr() % 4 == 0 {
                 d_hint_one();
+            }
+            if d_pass != 0 && j > 0 && j % d_pass == 0 {
+                r3_pass(r3_prod(0), 1);
             }
             if d_xo != 0 && xk == 0 && j == m / 2 {
                 d_xevent(n, blocks, seed);
