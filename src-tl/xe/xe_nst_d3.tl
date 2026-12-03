@@ -513,6 +513,8 @@ fn xn_wfront_on() -> u64 {
         return 0;
     }
     xn_wf_n = wadd(xn_wf_n, 1);
+    // TL_XE_P2S: a full batch into r3 now (node/state_disk3_xe.tl)
+    d3_xe_p2_stream(o);
     return XN_NOREC;
 }
 // 1 when the general tier refused the open block (xe_gw_d3.tl xg_refuse):
