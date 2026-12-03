@@ -2679,6 +2679,7 @@ fn d3_xe_p2_stream(o: XsOwn) -> u64 {
     }
     let t0 = r3s_now();
     xk_hseal(o);
+    d3e_p2t[9] = wadd(d3e_p2t[9], wsub(r3s_now(), t0));
     d3_r3_range(from, n);
     if d3e_p2h != 0 {
         d3e_p2hn = wadd(d3e_p2hn, 1);
@@ -2972,6 +2973,7 @@ fn d3_xe_p2_open(num: BlockNum) -> u64 {
     d3e_p2num = num;
     d3e_p2t[7] = 0;
     d3e_p2t[8] = 0;
+    d3e_p2t[9] = 0;
     d3e_p2hn = 0;
     d3e_p2b = D3P2Blk.Open;
     return IfRes.Ok;
@@ -3024,8 +3026,9 @@ fn d3e_p2_close() -> u64 {
 // kids sealed (xn_wf_close), the range ended (xw_unpark, xw_end), its kids
 // freed (d3e_p2_free), streamed into r3 (xc_block), r3 closed
 // (d3_xe_close) and rooted (d3_xe_root, its wait), in us, and the
-// range's writes.
-var d3e_p2t: [u64; 9];
+// range's writes; then the early stream's time (p2_st), its entries
+// (p2_sn) and the part of p2_st its seals took (p2_ss, xk_hseal).
+var d3e_p2t: [u64; 10];
 fn d3_xe_p2_tprint() -> u64 {
     if d3_xe_p2_on() != 1 {
         return 0;
@@ -3048,6 +3051,8 @@ fn d3_xe_p2_tprint() -> u64 {
     put_num(d3e_p2t[7] / 1000);
     put(' '); put('p'); put('2'); put('_'); put('s'); put('n'); put('=');
     put_num(d3e_p2t[8]);
+    put(' '); put('p'); put('2'); put('_'); put('s'); put('s'); put('_'); put('u'); put('s'); put('=');
+    put_num(d3e_p2t[9] / 1000);
     return 0;
 }
 
