@@ -50,6 +50,12 @@ for tag in sys.argv[2:]:
         tx = sum(Xn[n] for n in k[1:])
         bt = sorted(Pw[b] - Pw[a] for a, b in zip(k, k[1:]))
         q = lambda x: bt[min(len(bt) - 1, int(len(bt) * x))]
+        cum = 0; t99 = None; tot = sum(Xn[n] for n in k)
+        for n in k:
+            cum += Xn[n]
+            if cum >= 0.99 * tot: t99 = (Pw[n] - Pw[k[0]]) / 1000; break
+        r['active_s99'] = round(t99, 1) if t99 else None
+        r['active_tps99'] = round(0.99 * tot / t99, 1) if t99 else None
         r.update(nl_txs=tx, nl_span_s=round(span, 1), nl_tps=round(tx / span, 1) if span else None, nl_block_p50_ms=q(.5), nl_block_p99_ms=q(.99), nl_block_max_ms=bt[-1])
     if stx:
         for f in ('waits', 'lwait_us', 'lwaits', 'sealw_us', 'snbref', 'bpn', 'bpmin1', 'bpon', 'merges', 'mergemax'): r['stx_' + f] = stx.get(f)
@@ -59,6 +65,7 @@ for tag in sys.argv[2:]:
     if os.path.exists(sh):
         k = kv(open(sh).read())
         r['tps'] = k.get('tps'); r['block_p50_ms'] = k.get('block_p50_ms'); r['block_p99_ms'] = k.get('block_p99_ms'); r['gate_mhz'] = k.get('gate_mhz')
-        r['oom'] = k.get('oom'); r['mem_events'] = k.get('mem_events_high/max/oom/oom_kill'); r['cpu_us_tx'] = k.get('cpu_us_tx')
+        r['oom'] = k.get('oom'); r['cpu_us_tx'] = k.get('cpu_us_tx'); r['anon_shmem_pct'] = k.get('anon_shmem_pct')
+        m = re.search(r'mem_events_high/max/oom/oom_kill=(\\S+)', open(sh).read()); r['mem_events'] = m.group(1) if m else None
     out.append(r)
 for r in out: print(json.dumps(r))
