@@ -72,7 +72,7 @@ fn w_init() -> u64 {
     return arena_alloc(32);
 }
 
-@trusted("passes its 32-byte word cell") fn w_store4(d: u64, l0: u64, l1: u64, l2: u64, l3: u64) -> u64 {
+@span(d, 32) fn w_store4(d: u64, l0: u64, l1: u64, l2: u64, l3: u64) -> u64 {
     return w_store4_s(d, l0, l1, l2, l3);
 }
 
@@ -84,7 +84,7 @@ fn w_init() -> u64 {
     return 0;
 }
 
-@total fn w_zero(d: u64) -> u64 {
+@total @span(d, 32) fn w_zero(d: u64) -> u64 {
     return w_store4(d, 0, 0, 0, 0);
 }
 
@@ -92,7 +92,7 @@ fn w_init() -> u64 {
     return vcopy(d, a, 32);
 }
 
-@total fn w_set64(d: u64, v: u64) -> u64 {
+@total @span(d, 32) fn w_set64(d: u64, v: u64) -> u64 {
     return w_store4(d, v, 0, 0, 0);
 }
 

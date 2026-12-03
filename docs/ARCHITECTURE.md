@@ -4077,7 +4077,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tx.tl` | `tz_tw2` | tz_t is 0 or the 32 * 16-byte block tz_init made (its only assignment); k < 15 checked; halts otherwise |
 | `src-tl/exec/word.tl` | `w_sg` | raw load: w_init allocates w_scr with 128 cells |
 | `src-tl/exec/word.tl` | `w_ss` | raw store: w_init allocates w_scr with 128 cells |
-| `src-tl/exec/word.tl` | `w_store4` | passes its 32-byte word cell |
 | `src-tl/exec/word.tl` | `w_copy` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_low64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_fits64` | raw limb access: its word arguments are 32-byte cells |

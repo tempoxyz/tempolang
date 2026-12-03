@@ -12,7 +12,7 @@
 
 fn main() -> u64 {
     exec_init();
-    let a = tz_auth;
+    let a = tz_authj(0);
     w_zero(a);                       // chain id 0: any chain
     w_zero(a + 32);
     w_zero(a + 64);                  // nonce 0

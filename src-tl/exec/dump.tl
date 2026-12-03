@@ -57,7 +57,7 @@ var dp_ts: [Off; DP_MAXTOK];
 var dp_tl: [u64; DP_MAXTOK];
 @capacity(DP_MAXTOK, drop) var dp_nt: u64;
 var dp_blen: u64;
-@range(140737488355328) var dp_env: u64;          // ENV_N words
+@span(32 * ENV_N) @range(140737488355328) var dp_env: u64;          // ENV_N words
 var dp_lastj: u64;
 var dp_fork: u64;
 var dp_tempo: Fork;       // the Fork of the case (Fork.None on Ethereum forks)
@@ -75,7 +75,7 @@ machine DpFee {
     Keep -> Keep;
 }
 var dp_fee_mode: DpFee;     // 1: keep Tempo-fork fees, seed the pathUSD balance
-@range(140737488355328) var dp_txw: u64;          // TX_N words: the protocol's tx fields (fee hook reads them)
+@span(32 * TX_N) @range(140737488355328) var dp_txw: u64;          // TX_N words: the protocol's tx fields (fee hook reads them)
 var dp_xcode: u64;          // the first internal bound that did not hold, as the command's exit code (0: none)
 
 // An internal bound that does not hold: the command goes on with a default value
@@ -728,6 +728,9 @@ fn dp_tok_blen(t: u64) -> u64 {
 @total fn dp_case_start(ls: u64, le: u64) -> u64 {
     sx_reset();
     tx_reset();
+    if dp_env == 0 || dp_txw == 0 {
+        dp_bad(99); return 0;        // dp_init made them
+    }
     let i = 0;
     while i < ENV_N fuel 64 {
         w_zero(dp_env + 32 * i);

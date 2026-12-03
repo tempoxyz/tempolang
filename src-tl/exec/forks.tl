@@ -43,6 +43,11 @@
     return fk_a;
 }
 
+@span(return, 32) fn fk_kp() -> u64 {
+    fk_init();
+    return fk_k;
+}
+
 @span(return, 32) fn fk_vp() -> u64 {
     fk_init();
     return fk_v;
@@ -77,7 +82,7 @@ fn fk_if_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
 }
 
 // Every caller clears one 32-byte cell.
-@halts("unreviewed") fn fk_zero(d: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(d, n) fn fk_zero(d: u64, n: u64) -> u64 {
     if n != 32 { rt_fatal(99); return 0; }
     w_zero(d);
     return 0;
@@ -86,7 +91,7 @@ fn fk_if_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
 // fk_a := the address whose first nb bytes are the big-endian hex digits of
 // pre, left-aligned (0x51653 with nb 3 is 51 65 30), last byte lastb.
 @span(return, 20) @pre(nb >= 1 && nb <= 8 && lastb <= 255) fn fk_addr(pre: u64, nb: u64, lastb: u64) -> u64 {
-    fk_zero(fk_a, 32);
+    fk_zero(fk_ap(), 32);
     let digits = 0;
     let t = pre;
     while digits < 16 fuel 16 {
@@ -304,8 +309,8 @@ var fk_owner_hex: [u8; 40] = "af571fd4b3ad43a5807a5e58bfb25ea1ab327a14";
 // code: 0xef with slot 0 := initial_zone_factory_config (1 | owner << 32),
 // then the T10 runtime set.
 fn fk_zone_factory() -> u64 {
-    fk_zero(fk_k, 32);
-    fk_zero(fk_v, 32);
+    fk_zero(fk_kp(), 32);
+    fk_zero(fk_vp(), 32);
     let i = 0;
     while i < 20 fuel 20 {
         let b = fk_hexbyte(fk_owner_hex[2 * i], fk_owner_hex[2 * i + 1]);

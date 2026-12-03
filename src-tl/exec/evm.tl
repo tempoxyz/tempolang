@@ -2040,7 +2040,7 @@ var ev_bx_no: EvBx;
             } else if op >= 0x20 {
                 cf_sp = sp;
                 cf_pc = pc;
-                ev_env_op(op);
+                ev_env_op(op, stk);
                 sp = cf_sp & EV_SPM;
                 pc = cf_pc;
             } else if op == 0x01 {
@@ -2342,7 +2342,7 @@ fn ev_op_logret(op: u64) -> EvStatus {
         return ev_op_stack(op);
     }
     if op < 0x50 {
-        return ev_env_op(op);
+        return ev_env_op(op, stk);
     }
     if op < 0x60 {
         return ev_flow(op, stk);
@@ -2486,7 +2486,7 @@ fn ev_blockhash(d: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn ev_env_op(op: u64) -> u64 {
+@span(stk, EV_STKB) fn ev_env_op(op: u64, stk: u64) -> u64 {
     ev_pc_add(1);
     if op == 0x20 {
         let n = ev_mem_u(ev_a(0), ev_len(ev_a(1)), gp(GP_KECCAK_WORD), 0);
@@ -2511,7 +2511,7 @@ fn ev_env_op(op: u64) -> u64 {
         if ev_use(ev_access(i)) == 0 {
             return EvStatus.Err;
         }
-        let d = ev_a(0);
+        let d = stk + (EV_SLO - 32) + (cf_sp << 5);      // ev_a(0)
         if op == 0x31 {
             w_copy(d, acct_balance(i));
         } else if op == 0x3b {
@@ -2603,7 +2603,7 @@ fn ev_env_op(op: u64) -> u64 {
         return EvStatus.Cont;
     }
     if op == 0x40 {
-        let d = ev_a(0);
+        let d = stk + (EV_SLO - 32) + (cf_sp << 5);      // ev_a(0)
         let num = w_low64(ev_env + 32 * ENV_NUMBER);
         if w_fits64(d) == 0 {
             w_zero(d);
@@ -2642,7 +2642,7 @@ fn ev_env_op(op: u64) -> u64 {
         return ev_pushw(ev_env + 32 * ENV_BASEFEE) + EvStatus.Cont;
     }
     if op == 0x49 {
-        let d = ev_a(0);
+        let d = stk + (EV_SLO - 32) + (cf_sp << 5);      // ev_a(0)
         if w_fits64(d) && w_low64(d) < ev_nblobs {
             let x = w_low64(d);
             if x >= 64 {
@@ -2776,10 +2776,11 @@ fn ev_jump_ok(d: u64) -> u64 {
         if e > SX_MAXT {
             rt_fatal(99); return 0;
         }
+        let d = stk + (EV_SLO - 32) + (cf_sp << 5);      // ev_a(0)
         if e == 0 {
-            w_zero(ev_a(0));
+            w_zero(d);
         } else {
-            w_copy(ev_a(0), sx_tent(e - 1) + 40);
+            w_copy(d, sx_tent(e - 1) + 40);
         }
         return EvStatus.Cont;
     }

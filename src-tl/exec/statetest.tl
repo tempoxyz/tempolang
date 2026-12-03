@@ -547,7 +547,7 @@ fn st_expected(state: u64, a: u64) -> u64 {
         while s < m fuel J_STEPS {
             let key = st_word(j_key(sto, s));
             let want = st_word(j_val(sto, s));
-            sto_get(i, key, st_t0);
+            sto_get(i, key, st_t0p());
             if !w_eq(st_t0, want) {
                 st_fail_at(a, SM_STORAGE);
                 put(' ');

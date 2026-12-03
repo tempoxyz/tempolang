@@ -209,13 +209,13 @@ fn top_begin(t: u64) -> u64 {
     sx_tx_begin();
     ev_ftop = 0;
     ev_origin = s;
-    w_zero(ev_price);
+    w_zero(ev_pricep());
     sx_warm_acct(s);
     sx_warm_acct(t);
     if cz_zero == 0 {
         cz_zero = w_new();
     }
-    w_zero(cz_zero);
+    w_zero(cz_zw());
     return 0;
 }
 

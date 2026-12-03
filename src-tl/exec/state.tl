@@ -621,7 +621,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 // A new slot for address w at its empty cell h (sx_slot's miss).
 @unspecced("zeroes sx_nonce[i] of a new account slot: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @halts("unreviewed") @pre(h <= SX_AMASK) fn sx_anew(w: u64, h: u64) -> u64 {
     let i = sx_n;
-    if i >= SX_MAXA {
+    if i >= SX_MAXA || sx_addr == 0 || sx_bal == 0 {
         rt_fatal(96); return 0;
     }
     sx_n = i + 1;
@@ -649,7 +649,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 // A new storage entry for (account i, key k) at its empty cell h (sx_slookup's miss).
 @halts("unreviewed") @span(k, 32) @pre(h <= SX_SMASK) fn sx_snew(i: u64, k: u64, h: u64) -> u64 {
     let n = sx_sn;
-    if n >= SX_MAXS || i >= SX_MAXA {
+    if n >= SX_MAXS || i >= SX_MAXA || sx_sto == 0 {
         rt_fatal(95); return 0;
     }
     sx_sn = n + 1;
@@ -673,7 +673,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 // A new transient entry for (account i, key k) at its empty cell h (sx_tfind's miss).
 @halts("unreviewed") @span(k, 32) @pre(h <= SX_TMASK) fn sx_tnew(i: u64, k: u64, h: u64) -> u64 {
     let n = sx_tn;
-    if n >= SX_MAXT {
+    if n >= SX_MAXT || sx_ts == 0 {
         rt_fatal(95); return 0;
     }
     sx_tn = n + 1;
@@ -1079,7 +1079,7 @@ const SX_NEW = 4294967296;
     return 0;
 }
 
-@effect(rawstate) @span(k, 32) fn sto_get(i: u64, k: u64, out: u64) -> u64 {
+@effect(rawstate) @span(k, 32, out, 32) fn sto_get(i: u64, k: u64, out: u64) -> u64 {
     let e = sx_sfind(0, i, k, 0);
     if e == 0 {
         w_zero(out);
@@ -1407,8 +1407,8 @@ const SX_NEW = 4294967296;
 // self-destruct wipes them all). Each slot's prior values are kept at
 // +128/+160 with the mark at +120; slots loaded later are masked as they
 // load (sx_sfind).
-@total @pre(e < SX_MAXS) fn sx_mask_ent(e: u64) -> u64 {
-    let a = (sx_sto + SX_SE * e);
+@pre(e < SX_MAXS) fn sx_mask_ent(e: u64) -> u64 {
+    let a = sx_entp(e);
     sx_ef_set(e, 15, 1);
     w_copy(a + 128, a + 40);
     w_copy(a + 160, a + 72);
@@ -1504,11 +1504,11 @@ const SX_NEW = 4294967296;
     sx_nonce[i] = 0;
     sx_code[i] = 0;
     sx_clen[i] = 0;
-    w_zero(sx_bal + 32 * i);
+    w_zero(acct_balance(i));
     let e1 = sx_shd(i);
     let c1 = 0;
     while e1 != 0 && c1 < SX_MAXS fuel SX_MAXS {
-        if e1 > SX_MAXS {
+        if e1 > SX_MAXS || sx_sto == 0 {
             rt_fatal(95); return 0;
         }
         let a = (sx_sto + SX_SE * (e1 - 1));

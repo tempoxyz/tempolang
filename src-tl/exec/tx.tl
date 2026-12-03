@@ -98,7 +98,7 @@ fn tz_init() -> u64 {
     sx_init();
     ev_init();
     tz_map();
-    w_set64(ev_env + 32 * ENV_CHAINID, 1);
+    w_set64(ev_envw(ENV_CHAINID), 1);
     return 0;
 }
 
@@ -138,7 +138,7 @@ fn tz_init() -> u64 {
 @total fn tx_reset() -> u64 {
     let i = 0;
     while i < TX_N fuel 64 {
-        w_zero(tz_w + 32 * i);
+        w_zero(tz_f(i));
         i = i + 1;
     }
     tz_dlen = 0;
@@ -653,7 +653,7 @@ fn tx_run() -> TxErr {
     // blobs
     let blobgas = 0;
     if tp_blobfee_fixed == 0 {
-        w_zero(ev_blobfee);
+        w_zero(ev_blobfeep());
     }
     let frac = 3338477;
     let maxblobs = 6;
