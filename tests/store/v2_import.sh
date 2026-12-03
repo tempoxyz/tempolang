@@ -91,6 +91,8 @@ run w1 TL_V2_WORKERS=1
 run w3_bucket4 TL_V2_WORKERS=3 TL_V2_BUCKET=4
 run balanced_w4 TL_V2_WORKERS=4 TL_V2_BALANCE=1
 run legacy_w4 TL_V2_WORKERS=4 TL_V2_BALANCE=0
+run scalar TL_V2_KECCAK=0
+run keccak TL_V2_KECCAK=1
 run preimages TL_V2_PREIMAGES=1 TL_V2_WORKERS=2
 grep '^S' "$T/m.lines" | sort > "$T/l1"
 "$T/dt2" dump-lines "$T/b.v2" > "$T/l2a" 2>&1

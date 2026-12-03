@@ -125,6 +125,7 @@ var v2e_n_pre: [u8; 16] = "TL_V2_PREIMAGES=";
 var v2e_n_w: [u8; 16] = "TL_V2_WORKERS=";
 var v2e_n_bk: [u8; 16] = "TL_V2_BUCKET=";
 var v2e_n_balance: [u8; 16] = "TL_V2_BALANCE=";
+var v2e_n_keccak: [u8; 16] = "TL_V2_KECCAK=";
 var v2e_n_can: [u8; 16] = "TL_V2_CANARY=";
 
 fn v2e_knobs() -> u64 {
@@ -312,6 +313,19 @@ fn eng_bulk_begin(path: u64, expected: u64) -> u64 {
 // datadir_import.tl's hook: the validated dump at fd (size bytes) imported
 // here, 1 (its non-zero pairs: eng_bulk_entries), or 0 when the engine
 // takes the dump pair by pair (eng.tl). Halts (exit 4) on a failed import.
+// The standalone importer requires CPUID XSAVE, OSXSAVE and AVX
+// before the shared probe checks AVX512F/BW/VL, BMI2 and XCR0.
+fn v2e_keccak_cpu() -> u64 {
+    if TL_WASM != 0 {
+        return 0;
+    }
+    xjn_probe_build();
+    if xj_probe(0, 0, 0) < 7 || ((xj_probe(0, 1, 8) >> 26) & 7) != 7 {
+        return 0;
+    }
+    return xjk_have();
+}
+
 fn eng_bulk_dump(fd: u64, size: u64) -> u64 {
     if v2e_bulk == V2eBulk.Off {
         exit(4);
@@ -320,6 +334,10 @@ fn eng_bulk_dump(fd: u64, size: u64) -> u64 {
     v2i_canary = v2e_getenv(bufaddr(v2e_n_can), 13, 0);
     // Set TL_V2_BALANCE=0 to restore the old partition ranges.
     let balance = v2e_getenv(bufaddr(v2e_n_balance), 14, 1);
+    // TL_V2_KECCAK=1 builds the checked AVX-512 pages before the importer forks.
+    if v2e_getenv(bufaddr(v2e_n_keccak), 13, 0) == 1 && v2e_keccak_cpu() == 1 {
+        keccak_use_jit();
+    }
     let rc = v2i_import(bufaddr(v2e_path), fd, size, w, balance);
     if rc != 0 {
         put_num(rc);

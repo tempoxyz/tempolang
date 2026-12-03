@@ -16,4 +16,5 @@ E="$T/mpt_mem.tl $T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.t
 # shellcheck disable=SC2086
 "$TLC" build0 $S/rt.tl $S/lib/os.tl $S/lib/layout.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/rlp.tl \
   $S/store/mpt.tl $S/store/state_root.tl $E $S/store/datadir.tl $S/store/datadir_import.tl \
-  $S/store/drivers/datadir_tool.tl -o "$OUT"
+  $S/store/drivers/datadir_tool.tl $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl \
+  $S/x86dec.tl $S/crypto/jit_bound.tl -o "$OUT"
