@@ -104,8 +104,8 @@ var nbh_m: [u8; 8] = "nbh";
 
 @halts("a hog: runs until its parent stops it or dies") fn nbh_run(h: u64, y: u64, ppid: u64) -> ! {
     r3s_pdeath(ppid);
-    if nbh_nice == 1 {
-        syscall6(141, 0, 0, 19, 0, 0, 0);
+    if nbh_nice != 0 {
+        syscall6(141, 0, 0, nbh_nice, 0, 0, 0);
     }
     if nbh_pin != 0 {
         nbh_mask(0, 0);
