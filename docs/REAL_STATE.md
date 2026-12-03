@@ -20,6 +20,21 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe over disk3 at 75 GiB: D1's row of record at main 380f075b5 with TL_D3_NDB on by default (e1c36c251) against TL_D3_NDB=0, N=3, Rust-replayed (2026-12-02)
+
+**Main 380f075b5 at its defaults (TL_D3_NDB on, the PF knobs unset) includes 112,376 tx/s at 75 GiB (150k offered, median of 3) against 104,427 with TL_D3_NDB=0 (+7.6%), and Rust tempo 1.19.0 + rr_patch replayed all six chains block by block. Every NDB run is above every NDB=0 run (112,276-114,087 against 104,344-104,905). CPU per tx is 50.8-52.1 µs against 60.3-61.7 µs (-9.5 µs). The previous row of record, 104,106 at c15d34fbe, is within 0.3% of the NDB=0 arm; the 109,745 off arm of the phase-2 section below (8e2178a17) was not replayed.**
+
+Boxes: bench pyramid-prd-d1ut-9a2c and replay pyramid-prd-d1ur-b5b0, both m4-metal-large in AMS (EPYC 9254). Clock gate 4,060-4,061 MHz on cores 0-7 before every run.
+Method: the D1 rows'. xe_box.sh d3run, plain bloat75gf, one bundle at 380f075b5 for both arms, only TL_D3_NDB differs, 150k offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s.
+
+| 150k offered | Included tx/s (3 runs) | Median | CPU / tx | Block p99 | Blocks Rust replayed, each run |
+|---|---|---|---|---|---|
+| **defaults (NDB on)** | 112,276.4 / 112,375.9 / 114,087.2 | **112,375.9** | 50.8-52.1 us | 619-689 ms | blocks 1..225, 1..225, 1..227 all_ok |
+| TL_D3_NDB=0 | 104,344.3 / 104,426.6 / 104,905.2 | **104,426.6** | 60.3-61.7 us | 492-723 ms | blocks 1..218, 1..219, 1..219 all_ok |
+
+- **Verify**: Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6 (RR_INCR=1) replayed every block each run finalized, on the replay box: 6 of 6 accepted.
+- Kept on by default. The NDB=1 30 s figures in the NDB 5-minute gate section below (0ed5c8296, unverified) are consistent with this row.
+
 ## xe over disk3 at 75 GiB: phase 2 (TL_XE_D3P2=1) against off, N=3 interleaved, at main 8e2178a17 (2026-12-02): stays off; the 75 GiB chains UNVERIFIED, the 1 GiB verify chains Rust-replayed
 
 **With TL_XE_D3P2=1, xe over disk3 includes 54,900 tx/s at 75 GiB (150k offered, median of 3) against 109,745 with it off (0.50x). Every phase-2 run is below every off run (54,519-55,311 against 108,209-110,446). L's exe goes from 6.45 to 13.93 µs/tx: the ring fill (x3_rfill_us) rises 2.40 -> 7.03 and the state root on L (x3_root_us) 1.70 -> 4.49. Phase 2 makes 3.01 xe tier fills (xg_fill) per tx at 1.37 µs each (4.12 µs/tx), almost all answered by the tier: 0.018 per tx go to the region (xg_fres) and 0.002 per tx to the store (d3_store). Batched fills (xg_fbat) stop growing after the first blocks (0.008 per tx).**
