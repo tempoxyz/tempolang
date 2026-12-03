@@ -20,8 +20,9 @@
 # A block the node no longer serves (eth_getBlockByNumber null: its summary
 # ring dropped the oldest blocks of a long phase) is taken from <out>.follow,
 # which load_sum.py --follow <rpc url> <lo> <out> appends each block to as it
-# lands (load.sh runs it over the phase); missing_blocks counts blocks in
-# neither, and the window starts after the last of them.
+# lands (load.sh runs it over the phase for a node without a block store),
+# or with LOAD_SUM_STORE from the node's block store (below); missing_blocks
+# counts blocks in neither, and the window starts after the last of them.
 #   load_sum.py <rpc url> <lo> <read bytes> <out>
 import json, os, sys, time, urllib.request
 def rpc(m, p):
@@ -55,18 +56,39 @@ try:
             pass
 except OSError:
     pass
+# LOAD_SUM_STORE=<journal.blocks>: a block RPC no longer answers is read
+# from the node's block store instead, as the node's RPC writes it
+# (load_qrpc.py build), so load.sh need not follow the phase over the
+# node's RPC: each follow read had the node write a block's transaction
+# hashes on its own cores during the phase measured. store_blocks counts them.
+st = None; nst = 0
+if os.environ.get("LOAD_SUM_STORE"):
+    import importlib.util, tempfile
+    _sp = importlib.util.spec_from_file_location("load_qrpc", os.path.join(os.path.dirname(os.path.abspath(__file__)), "load_qrpc.py"))
+    lq = importlib.util.module_from_spec(_sp); _sp.loader.exec_module(lq)
+    km = lq.keccak_lib(tempfile.mkdtemp(prefix="lsum."))
+    st = lq.Store(os.environ["LOAD_SUM_STORE"])
 hi = int(rpc("eth_blockNumber", []), 16)
 bl = []; miss = 0; last_miss = lo
 with open(out + ".jsonl", "w") as f:
     for n in range(lo + 1, hi + 1):
         b = rpc("eth_getBlockByNumber", [hex(n), False])
         r = row(n, b) if b is not None else seen.get(n)
+        if r is None and st is not None:
+            rec = st.get(n)
+            try:
+                r = row(n, lq.build(rec[0], rec[1], km)) if rec else None
+            except (IndexError, ValueError):
+                r = None
+            nst += r is not None
         if r is None:
             miss += 1; last_miss = n
             continue
         bl.append(r); f.write(json.dumps(r) + "\n")
 bl = [b for b in bl if b["number"] > last_miss]
 print("missing_blocks", miss)
+if st is not None:
+    print("store_blocks", nst)
 k = bl
 if os.environ.get("LOAD_TRIM_IDLE") == "1":
     k = bl[next((i for i, b in enumerate(bl) if b["txs"]), len(bl)):]

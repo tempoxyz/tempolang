@@ -225,6 +225,34 @@ if [ -n "$gl" ] && [ "$gl" -lt 1689307053 ]; then
   echo "load: warning: genesis gas limit $gl holds $((gl / 52367)) tip20 transfers a block (52,367 gas each), under the 32,259 of the selection's byte budget: full blocks are capped by gas, not bytes" >&2
 fi
 dd=$SD/dd/load-$impl-$ds
+# bench send's aggregate queries (its --query-rpc-url: blocks, block receipts,
+# txpool status) through scripts/storage/load_qrpc.py on LOAD_QRPC_PORT
+# (default PORT + 5), the node's RPC passed through but for a block its ring
+# dropped (RSL_CAP transactions: a 300 s phase at 150k tx/s loses its first
+# ~330 blocks before txgen's report reads them back, "block 12 not found",
+# and every pipeline exited 1 with no report), answered from the node's
+# block store as its RPC writes a block; on unless LOAD_QRPC=0, this bench
+# send lacks the switch or TXGEN_SEND_ARGS sets it. Its counts are the
+# run's qrpc_* metrics (qrpc_store_blocks: blocks the store answered);
+# LOAD_QRPC_CHECK=1 also checks every block the node answers against the
+# store's (qrpc_check_same, qrpc_check_diff).
+QP=${LOAD_QRPC_PORT:-$((PORT + 5))}; qrp=
+if [ "${LOAD_QRPC:-1}" = 1 ] && "${TXGEN_BENCH_BIN:-bench}" send --help 2> /dev/null | grep -q -- --query-rpc-url; then
+  case " $TXGEN_SEND_ARGS " in
+    *" --query-rpc-url"*) ;;
+    *)
+      # shellcheck disable=SC2086 # on TXGEN_CPUS (unset: unpinned), off the node's cores
+      ${TXGEN_CPUS:+taskset -c $TXGEN_CPUS} python3 -I "$SB_ROOT/scripts/storage/load_qrpc.py" "$url" "$NODE_HTTP_ADDR" "$QP" "$dd" "$out/qrpc" 2> "$out/qrpc.err" & qrp=$!
+      trap '[ -z "$qrp" ] || kill "$qrp" 2> /dev/null || :' EXIT
+      _i=0; while [ $_i -lt 100 ] && kill -0 "$qrp" 2> /dev/null && [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$QP/")" != 200 ]; do sleep 0.1; _i=$((_i + 1)); done
+      if kill -0 "$qrp" 2> /dev/null && [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$QP/")" = 200 ]; then
+        TXGEN_SEND_ARGS="$TXGEN_SEND_ARGS --query-rpc-url http://$thost:$QP"
+      else
+        echo "storage: load $impl $ds: the query proxy did not start ($out/qrpc.err): txgen's report reads blocks from the node alone" >&2
+        kill "$qrp" 2> /dev/null || :; qrp=
+      fi ;;
+  esac
+fi
 rm -rf "$dd"; cp -a "$src" "$dd"
 "$bin" regenesis --chain "$nd/genesis.json" --datadir "$dd" --sync-validator-config-v2 > "$log.regenesis" 2>&1 ||
   sb_die "load: regenesis failed ($log.regenesis)"
@@ -499,7 +527,7 @@ reap() {
   for _p in "$dd" "$nd/127.0.0.1:8000"; do pkill -f -- "$_p" 2> /dev/null || :; done; sleep 1
   for _p in "$dd" "$nd/127.0.0.1:8000"; do pkill -9 -f -- "$_p" 2> /dev/null || :; done
 }
-stopped=0; trap '[ $stopped = 1 ] || sb_stop; reap; rm -rf "$dd"' EXIT
+stopped=0; trap '[ $stopped = 1 ] || sb_stop; reap; rm -rf "$dd"; [ -z "$qrp" ] || kill "$qrp" 2> /dev/null || :' EXIT
 # node_gone <when>: 1 while the node runs; else 0, its exit status kept in
 # NODE_EXIT and reported once
 NODE_EXIT=
@@ -552,10 +580,17 @@ for phase in ${PHASES:-cold warm}; do
   [ $ok = 1 ] && ! node_gone "the gap before $phase" || break
   r0=$(rsect "$dev"); h0=$(sb_head "$url")
   ( while :; do sb_sample > /dev/null 2>&1 || :; sleep 1; done ) & smp=$!
-  # the phase's blocks as they land (load_sum.py --follow): the RPC's summary
-  # ring (node/rpc_leaf.tl RSL_CAP, ~30M transactions) drops the oldest blocks
-  # of a long phase at 150k before the summary below reads them back
-  python3 -I "$SB_ROOT/scripts/storage/load_sum.py" --follow "$url" "$h0" "$out/blocks-$phase" 2> "$out/follow-$phase.err" & flp=$!
+  # the RPC's summary ring (node/rpc_leaf.tl RSL_CAP, ~30M transactions)
+  # drops the oldest blocks of a long phase at 150k before the summary below
+  # reads them back: those come from the node's block store (load_sum.py
+  # LOAD_SUM_STORE) after the phase, or for a node without one (or with
+  # LOAD_FOLLOW=1) from the phase's blocks read as they land (load_sum.py
+  # --follow), which has the node write each block's transaction hashes on
+  # its own cores while the phase is measured
+  lss=$(find "$dd" -path '*/run/journal.blocks' 2> /dev/null | head -n 1); flp=
+  if [ -z "$lss" ] || [ "${LOAD_FOLLOW:-0}" = 1 ]; then
+    lss=; python3 -I "$SB_ROOT/scripts/storage/load_sum.py" --follow "$url" "$h0" "$out/blocks-$phase" 2> "$out/follow-$phase.err" & flp=$!
+  fi
   # the node cgroup's CPU over the phase, "<ms> <usage_usec>" every SB_TICK s,
   # for load_sum.py's cpu_us_tx (LOAD_CPU)
   cpf=$out/cpu-$phase; : > "$cpf"; cpp=
@@ -602,13 +637,13 @@ for phase in ${PHASES:-cold warm}; do
       if [ -n "$dn" ] && [ $((dn)) = 0 ]; then de=$((de + 1)); else de=0; fi
     done
   done
-  # shellcheck disable=SC2086 # cpp: empty without a cgroup
-  { kill "$smp" $cpp "$dsp" "$flp"; wait "$smp" $cpp "$dsp" "$flp"; } 2> /dev/null || :
+  # shellcheck disable=SC2086 # cpp: empty without a cgroup, flp without a follow
+  { kill "$smp" $cpp "$dsp" $flp; wait "$smp" $cpp "$dsp" $flp; } 2> /dev/null || :
   # shellcheck disable=SC2086 # bhp: empty unless LOAD_BIOHIST=1
   [ -z "$bhp" ] || { kill -INT $bhp; wait $bhp; } 2> /dev/null || :
   if node_gone "$phase"; then sb_emit "${ax}_$phase" "$impl" "$ds" node_exited 1 bool; break; fi
   r1=$(rsect "$dev")
-  LOAD_CPU=$cpf python3 -I "$SB_ROOT/scripts/storage/load_sum.py" "$url" "$h0" $(( (r1 - r0) * 512 )) "$out/blocks-$phase" > "$out/sum-$phase" && sok=1 || sok=0
+  LOAD_CPU=$cpf LOAD_SUM_STORE=$lss python3 -I "$SB_ROOT/scripts/storage/load_sum.py" "$url" "$h0" $(( (r1 - r0) * 512 )) "$out/blocks-$phase" > "$out/sum-$phase" && sok=1 || sok=0
   [ $sok = 1 ] || { echo "storage: load $impl $ds $phase: no summary ($out/sum-$phase)" >&2; continue; }
   if [ -f "$out/blocks-$phase.win" ]; then
     python3 -I "$SB_ROOT/scripts/storage/diskio.py" sum "$out/disk-$phase.jsonl" "$out/blocks-$phase.win" \
@@ -638,7 +673,7 @@ for phase in ${PHASES:-cold warm}; do
     sb_emit "${ax}_$phase" "$impl" "$ds" "$m" "$v" "$u"
   done < "$out/offer-$phase"
   while read -r m v; do
-    case $m in blocks | txs | cpu_cores | *_ops_tx | proc_n | drop_passes) u=1 ;; span_s) u=s ;; tps) u=tx/s ;; mgas_s) u=Mgas/s ;; *_ms | drop_ms_mean) u=ms ;; cpu_us_tx) u=us ;;
+    case $m in blocks | txs | store_blocks | cpu_cores | *_ops_tx | proc_n | drop_passes) u=1 ;; span_s) u=s ;; tps) u=tx/s ;; mgas_s) u=Mgas/s ;; *_ms | drop_ms_mean) u=ms ;; cpu_us_tx) u=us ;;
       *_iops) u=IO/s ;; *_mbs) u=MB/s ;; *_pct) u=% ;; *_ios) u=1 ;; *) u=B ;; esac
     sb_emit "${ax}_$phase" "$impl" "$ds" "$m" "$v" "$u"
   done < "$out/sum-$phase"
@@ -664,6 +699,7 @@ if [ -n "${LOAD_CHAIN:-}" ] && ! node_gone "the chain's read"; then
   [ -n "$chrpc" ] || echo "storage: load $impl $ds: the chain's read failed ($LOAD_CHAIN.log)" >&2
 fi
 sb_stop; stopped=1; reap
+[ -z "$qrp" ] || { kill "$qrp"; wait "$qrp"; } 2> /dev/null || :
 # LOAD_STORE=<file>: the node's block store (its run directory's
 # journal.blocks: every committed block) kept before its datadir goes, for a
 # full validator's replay of it (scripts/engine/xe_box.sh verify)
@@ -687,6 +723,9 @@ fi
 sb_emit $ax "$impl" "$ds" oom "$SB_OOM" bool
 _tr=0; [ -z "$TXGEN_SSH" ] || _tr=1
 sb_emit $ax "$impl" "$ds" txgen_remote "$_tr" bool
+_q=0; [ -z "$qrp" ] || _q=1
+sb_emit $ax "$impl" "$ds" qrpc "$_q" bool
+[ -z "$qrp" ] || [ ! -s "$out/qrpc" ] || while read -r m v; do sb_emit $ax "$impl" "$ds" "$m" "$v" 1; done < "$out/qrpc"
 sb_emit $ax "$impl" "$ds" node_exit "$NODE_EXIT" 1
 sb_emit $ax "$impl" "$ds" peak_rss_bytes "$SB_PEAK_RSS" B
 sb_emit $ax "$impl" "$ds" cgroup_peak_bytes "$SB_CG_PEAK" B
