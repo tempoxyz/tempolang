@@ -139,6 +139,11 @@ machine BsAsync {
     * -> Off;
 }
 var bs_aon: BsAsync;
+// TL_BS_ASYNC as node_start read it once, before the writer's fork
+// (bs_async_cfg): 0 unread (a process forked before it, or a model
+// check), 1 off, 2 on. Off: bs_cover, bs_acked, bs_await and the
+// writer's loop do nothing for the switch.
+var bs_acfg: u64;
 var bs_dh: u64;             // the highest height bs_cover named
 var bs_dhp: u64;            // bs_dh at the last ask (bs_dask; bs_dsize: its size)
 var bs_await_ns: u64;       // ns this process waited in bs_await
@@ -1074,6 +1079,9 @@ fn bs_wsee(end: u64) -> u64 {
     let tail = bs_wcr(BS_W_TAIL);
     let ds = bs_wcr(BS_W_DSIZE);
     let dh = bs_wcr(BS_W_DHGT);
+    // TL_BS_ASYNC off (bs_acfg, inherited from node_start): no ask comes,
+    // so the loop never reads the ask words
+    let asy = bs_acfg != 1;
     let it = 0;
     while it < 1099511627776 fuel 1099511627776 {
         it = it + 1;
@@ -1084,9 +1092,13 @@ fn bs_wsee(end: u64) -> u64 {
         // an ask (TL_BS_ASYNC, bs_dask): RQH before RQS, which the producer
         // stores first, so the size read is at least the one asked with
         // the height
-        let rh = bs_wcr(BS_W_RQH);
-        let rs = bs_wcr(BS_W_RQS);
-        if (rs > ds || rh > dh) && bs_wcr(BS_W_END) >= rs {
+        let rh = 0;
+        let rs = 0;
+        if asy == 1 {
+            rh = bs_wcr(BS_W_RQH);
+            rs = bs_wcr(BS_W_RQS);
+        }
+        if asy == 1 && (rs > ds || rh > dh) && bs_wcr(BS_W_END) >= rs {
             // every record below rs written: one fdatasync (none when the
             // file did not grow since the last), then the size and, behind
             // a fence, the height
@@ -1106,7 +1118,7 @@ fn bs_wsee(end: u64) -> u64 {
         } else if hd == tail {
             if bs_wcr(BS_W_STOP) == 1 || bs_sysc(110, 0, 0) != ppid {
                 // an ask made before the stop is answered first
-                if bs_wcr(BS_W_RQS) <= ds && bs_wcr(BS_W_RQH) <= dh {
+                if asy == 0 || (bs_wcr(BS_W_RQS) <= ds && bs_wcr(BS_W_RQH) <= dh) {
                     return 0;
                 }
             } else {
@@ -1201,6 +1213,16 @@ fn bs_wstart() -> u64 {
     return 1;
 }
 
+// TL_BS_ASYNC read once at startup (node/val_glue.tl node_start, before
+// bs_wstart, so the writer forked there inherits it): off (0) or on (1).
+fn bs_async_cfg(on: u64) -> u64 {
+    bs_acfg = 1;
+    if on == 1 {
+        bs_acfg = 2;
+    }
+    return 0;
+}
+
 // TL_BS_ASYNC (node/val_glue.tl node_start, after bs_wstart): on (1) only
 // while this process's writer runs; processes forked later keep the flag
 // and wait on the writer's ack in bs_await.
@@ -1224,7 +1246,7 @@ fn bs_async(on: u64) -> u64 {
 // the producer published in the writer's control page, never the copy it
 // inherited, so where the fork happens does not matter.
 fn bs_aon_now() -> u64 {
-    if bs_wc == 0 {
+    if bs_acfg == 1 || bs_wc == 0 {
         return 0;
     }
     if bs_wmine() == 1 {
@@ -1236,7 +1258,7 @@ fn bs_aon_now() -> u64 {
 // Every committed height up to h is stored (node/val_fin.tl vg_commit,
 // before bs_durable): the height the next ask names.
 fn bs_cover(h: u64) -> u64 {
-    if h > bs_dh {
+    if bs_acfg != 1 && h > bs_dh {
         bs_dh = h;
     }
     return 0;
@@ -1254,7 +1276,7 @@ fn bs_dsize_ack() -> u64 {
 // 1 when height h is durable in the store: always with the switch off
 // (bs_durable synced it in place), else once the writer acknowledged it.
 fn bs_acked(h: u64) -> u64 {
-    if bs_aon_now() == 0 || bs_dsize_ack() >= h {
+    if bs_acfg == 1 || bs_aon_now() == 0 || bs_dsize_ack() >= h {
         return 1;
     }
     return 0;
@@ -1293,7 +1315,7 @@ fn bs_dask() -> u64 {
 // in place, as bs_durable does without the switch. A writer that failed
 // halts here (bs_werr). bs_await_ns counts the wait.
 fn bs_await(h: u64) -> u64 {
-    if bs_aon_now() == 0 || bs_dsize_ack() >= h {
+    if bs_acfg == 1 || bs_aon_now() == 0 || bs_dsize_ack() >= h {
         return 0;
     }
     let t0 = bs_clock();

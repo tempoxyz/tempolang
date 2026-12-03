@@ -1854,11 +1854,15 @@ fn node_start(gen: u64) -> u64 {
     // the history ring's MiB (node/state_full.tl sfh_init; 0: its default)
     nd_sfh_mb = imp_env(bufaddr(vg_k_sfh), 10, 0);
     sf_hist_warm();               // that ring mapped now, before any fork (node/state_full.tl)
+    // TL_BS_ASYNC read once, before the writer's fork (bs_async_cfg):
+    // off, the store's switch code does nothing per block
+    let bsa = imp_env(bufaddr(vg_bsa_k), 12, 0) == 1;
+    bs_async_cfg(bsa);
     if imp_env(bufaddr(vg_bsw_k), 8, ly_count(LY_BSW)) == 1 {
         ly_use(LY_BSW, 1);
         bs_wstart();
     }
-    if imp_env(bufaddr(vg_bsa_k), 12, 0) == 1 {
+    if bsa == 1 {
         vg_bsa = VgBsa.On;
         bs_async(1);
     }
