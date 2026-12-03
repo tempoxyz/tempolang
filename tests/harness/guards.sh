@@ -25,7 +25,8 @@
 #                 the environment (3814e95c, aa9a8fe0, 1967b171)
 #   preflight     scripts/gate-preflight.sh names a missing host tool
 #                 (perl) before any test runs (cb83d066), and core needs
-#                 xxd (its bugrev cases rerun xe tests that dump bytes)
+#                 xxd (its bugrev cases rerun xe tests that dump bytes),
+#                 and evm and the default groups (which run evm) need bc
 #   unverified    show labels a row's tx/s UNVERIFIED when its chain did not
 #                 import all_ok (a verifier import failure), SELF when only
 #                 a self-check passed, INLINE for an inline-root leader
@@ -209,6 +210,15 @@ if want preflight; then
   if PATH=$P sh scripts/gate-preflight.sh core > "$T/pfx.out" 2>&1; then bad preflight "a host without xxd passed core's preflight"
   elif grep -q '^needs xxd' "$T/pfx.out"; then pass "preflight (core on a host without xxd)"
   else bad preflight "core refused for another reason: $(head -c 200 "$T/pfx.out")"; fi
+  # the default groups run evm, which sums with bc: a host without it
+  # passed the default preflight and failed evm's row instead
+  P=$T/pfb; mkdir -p "$P"
+  for t in sh jq perl awk tar sed mktemp git python3 xxd sha256sum curl cat head; do x=$(command -v $t) && ln -sf "$x" "$P/$t"; done
+  for g in evm ""; do
+    if PATH=$P sh scripts/gate-preflight.sh "$g" > "$T/pfb.out" 2>&1; then bad preflight "a host without bc passed the preflight of GROUP='$g'"
+    elif grep -q '^needs bc' "$T/pfb.out"; then pass "preflight (GROUP='$g' on a host without bc)"
+    else bad preflight "GROUP='$g' refused for another reason: $(head -c 200 "$T/pfb.out")"; fi
+  done
 fi
 if want unverified; then
   ok=1; mkdir -p "$T/sd/results"

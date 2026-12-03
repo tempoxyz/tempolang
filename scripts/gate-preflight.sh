@@ -14,7 +14,8 @@
 #   core, node, disk, xe
 #                    xxd, sha256sum (node test scripts hash and dump bytes;
 #                    core runs bugrev, whose cases rerun xe and node tests)
-#   evm              curl and bc (tests/evm fetches the fixture tree once
+#   evm, and the default groups (which run evm)
+#                    curl and bc (tests/evm fetches the fixture tree once
 #                    into EVMTESTS, default ~/.cache/tl-exec/evmtests, and
 #                    sums with bc)
 #   rpconly, tlnet   tempo v1.18.3 at TEMPO_DIR (default
@@ -31,7 +32,7 @@ if in_g "core node disk xe"; then
   has xxd || need xxd "node test scripts dump bytes with it, and core's bugrev cases rerun them (apt-get install xxd)"
   has sha256sum || need sha256sum "node test scripts hash files with it, and core's bugrev cases rerun them (coreutils)"
 fi
-if in_g "evm" named; then
+if in_g "evm"; then
   has curl || [ -d "${EVMTESTS:-$HOME/.cache/tl-exec/evmtests}/GeneralStateTests" ] || need curl "evm fetches its fixtures into EVMTESTS once (apt-get install curl)"
   has bc || need bc "evm sums with bc (apt-get install bc)"
 fi
