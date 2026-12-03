@@ -65,6 +65,11 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 tlc=${TL0C:-$root/seed/tlc}
 doc=docs/ARCHITECTURE.md
+# --no-cache (anywhere in the arguments, or METER_NO_CACHE=1): every row
+# runs, none is read from the cache below, and tvx keeps its results in a
+# fresh directory instead of target/tvx
+mc_off=${METER_NO_CACHE:-0}
+for a in "$@"; do shift; if [ "$a" = --no-cache ]; then mc_off=1; else set -- "$@" "$a"; fi; done
 mode=${1:-}
 hin=${2:-}
 hmax=${3:-0}
@@ -104,6 +109,104 @@ if [ "$mode" != --rows ]; then
         sed 's/^/meter: FAIL: no build list or script names /; s/$/ (build it in a list CI runs, such as a src-tl\/tests\/NAME.files, or delete it)/' "$T/unbuilt" >&2
         exit 1
     fi
+fi
+# The class meters (scripts/meter.d/NAME.sh) run METER_JOBS at once
+# (default: the machine's CPUs; 1 runs them one by one). A plugin whose text
+# names none of the shared inputs below (METER_DIR's files, raw, rows, sum,
+# hfn, halt.re, gen0*, named) starts now, beside the gen0 check and the
+# meter0 pass; the rest start once those exist. Every plugin writes its
+# output to m.NAME, m.NAME.err and m.NAME.rc, read back below in the
+# plugins' sorted order, so the output and the exit code are the same as
+# one at a time.
+mp_early() { ! grep -Eq '(METER_DIR|[$]T|[$][{]METER_DIR[:?}]*)/(files|raw|rows|sum|hfn|halt[.]re|gen0|named)' "$1"; }
+mp_jobs=${METER_JOBS:-$(nproc 2> /dev/null || echo 4)}
+[ "$mp_jobs" -ge 1 ] 2> /dev/null || mp_jobs=1
+# the slow ones first, so they never wait behind the quick ones
+mp_slow=" tvx sxmc mem specs input_growth static_alloc nodemc "
+mp_order() {
+    for n in $mp_slow; do [ ! -f "scripts/meter.d/$n.sh" ] || echo "scripts/meter.d/$n.sh"; done
+    for p in scripts/meter.d/*.sh; do
+        [ -f "$p" ] || continue
+        case "$mp_slow" in *" $(basename "$p" .sh) "*) ;; *) echo "$p" ;; esac
+    done
+}
+# The cache: a plugin with a manifest, scripts/meter.d/NAME.inputs (a
+# script printing "file PATH" and "env NAME" lines: every file and variable
+# the plugin reads), keeps its output in $METER_CACHE (default
+# ~/.cache/tempolang-meter, outside the repository) under the sha256 of
+# this script, the plugin, the manifest, the compiler and every file and
+# variable the manifest names (a missing file counted as absent). The same
+# key reads it back instead of running the plugin; a manifest that fails
+# means no cache for that run. Only a run that exits 0 is kept. A plugin
+# with no manifest always runs.
+mc_dir=${METER_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/tempolang-meter}
+mc_key() {
+    [ -f "scripts/meter.d/$1.inputs" ] || return 1
+    sh "scripts/meter.d/$1.inputs" > "$T/mc.$1.in" 2> /dev/null || return 1
+    {
+        echo "tempolang meter cache 1"
+        sha256sum scripts/meter.sh "scripts/meter.d/$1.sh" "scripts/meter.d/$1.inputs"
+        echo "tlc $(sha256sum < "$tlc")"
+        while read -r k v; do
+            case $k in
+            file) if [ -f "$v" ]; then sha256sum "$v"; else echo "absent $v"; fi ;;
+            env) echo "env $v=$(printenv "$v" || :)" ;;
+            *) return 1 ;;
+            esac
+        done < "$T/mc.$1.in"
+    } > "$T/mc.$1.key" || return 1
+    sha256sum < "$T/mc.$1.key" | cut -c1-64
+}
+# mc_plugin N P: run plugin P (named N) into m.N, m.N.err, m.N.rc, from the
+# cache when its key is kept
+mc_plugin() {
+    k=
+    if [ "$mc_off" != 1 ] && k=$(mc_key "$1"); then
+        if [ -f "$mc_dir/$k/rc" ]; then
+            cp "$mc_dir/$k/out" "$T/m.$1"; cp "$mc_dir/$k/err" "$T/m.$1.err"; cp "$mc_dir/$k/rc" "$T/m.$1.rc"
+            return 0
+        fi
+    else
+        k=
+    fi
+    if METER_DIR=$T TL0C=$tlc sh "$2" 9>&- > "$T/m.$1" 2> "$T/m.$1.err"; then echo 0 > "$T/m.$1.rc"; else echo $? > "$T/m.$1.rc"; fi
+    if [ -n "$k" ] && [ "$(cat "$T/m.$1.rc")" = 0 ] && mkdir -p "$mc_dir" 2> /dev/null; then
+        w=$(mktemp -d "$mc_dir/.w.XXXXXX") || return 0
+        cp "$T/m.$1" "$w/out"; cp "$T/m.$1.err" "$w/err"; cp "$T/m.$1.rc" "$w/rc"
+        mv "$w" "$mc_dir/$k" 2> /dev/null || rm -rf "$w"
+    fi
+    return 0
+}
+if [ "$mc_off" = 1 ]; then
+    TL_TVX_OUT=$T/tvx
+    export TL_TVX_OUT
+fi
+mp_disp=
+if [ "$mode" = "" ] || [ "$mode" = --check ]; then
+    mkfifo "$T/pool"
+    exec 9<> "$T/pool"
+    mp_i=0
+    while [ "$mp_i" -lt "$mp_jobs" ]; do echo >&9; mp_i=$((mp_i + 1)); done
+    # mp_run 1: start the plugins that need no shared input, each as a
+    # slot frees; mp_run 0: the others
+    mp_run() {
+        # (the loop and its wait in one subshell: the jobs are its children)
+        mp_order | {
+            while read -r p; do
+                if mp_early "$p"; then [ "$1" = 1 ] || continue; else [ "$1" = 0 ] || continue; fi
+                n=$(basename "$p" .sh)
+                read -r _ <&9
+                (
+                mc_plugin "$n" "$p"
+                echo >&9
+                ) &
+            done
+            wait
+        }
+    }
+    mp_run 1 &
+    mp_disp=$!
+    trap '[ -z "$mp_disp" ] || kill $mp_disp 2> /dev/null; rm -rf "$T"' EXIT INT TERM
 fi
 # proven: the gen0 modules regenerated byte-identically (scorecard.sh's
 # proven-generated test)
@@ -233,10 +336,14 @@ cat "$T/rows"
 ok=0
 # The class meters, one file each (scripts/meter.d/NAME.sh; see the top)
 : > "$T/meters"
+mp_run 0 &
+mp_late=$!
+wait "$mp_disp" "$mp_late" || :
+mp_disp=
 for p in scripts/meter.d/*.sh; do
     [ -f "$p" ] || continue
     n=$(basename "$p" .sh)
-    if ! METER_DIR=$T TL0C=$tlc sh "$p" > "$T/m.$n" 2> "$T/m.$n.err"; then
+    if [ "$(cat "$T/m.$n.rc" 2> /dev/null || echo 1)" != 0 ]; then
         echo "meter: FAIL: $p failed: $(head -c 300 "$T/m.$n.err")" >&2
         ok=1
     fi

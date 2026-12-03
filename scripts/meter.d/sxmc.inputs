@@ -1,0 +1,13 @@
+#!/bin/sh
+# The inputs scripts/meter.d/sxmc.sh reads, for scripts/meter.sh's cache:
+# its two scripts, the build list and every file scripts/list.sh expands it
+# to (sx_mc reads consensus/simplex.tl at run time too, which the list
+# names), and what that expansion reads (scripts/std.sh, src-tl/std/).
+set -e
+for f in scripts/sx_mc.sh scripts/list.sh scripts/std.sh tests/evm/files.sh src-tl/tests/sx_mc.files src-tl/std/MODULES; do
+    echo "file $f"
+done
+for f in src-tl/std/*.tl; do echo "file $f"; done
+l=$(bash scripts/list.sh src-tl/tests/sx_mc.files)
+for f in $l; do echo "file src-tl/$f"; done
+echo "file src-tl/consensus/simplex.tl"
