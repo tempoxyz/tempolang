@@ -2493,6 +2493,12 @@ fn ovl_has(d32: u64) -> u64 {
 }
 
 fn ovl_nth(i: u64) -> u64 {
+    // phase 2's pending blocks are the seam's, not the table's: under
+    // TL_XE_D3P2_NM its sealed blocks are the channel's (d3e_vx1), named by
+    // no digest, so no voter prune drops one by its table slot
+    if d3_xe_p2_on() == 1 {
+        return 0;
+    }
     if i >= D3_OV || v3t_state(i) != 2 {
         return 0;
     }
