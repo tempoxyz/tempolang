@@ -10672,13 +10672,9 @@ fn gen_func(i: u64) -> u64 {
         fail_at(1, 0);
     }
     if t0_leaf && t0_on(T0_O_DEPTH) {
-        // a leaf: cmp r10, MAX - (x - 1); jae trap (depth + 1 > MAX, r10 + x > MAX)
+        // a leaf: r10 = depth - 1, so depth + x > MAX iff r10 >= MAX - x
         asm_b3(0x49, 0x81, 0xfa);
-        if x > 1 {
-            asm_u32(ASM_MAX_DEPTH - x + 1);
-        } else {
-            asm_u32(ASM_MAX_DEPTH);
-        }
+        asm_u32(ASM_MAX_DEPTH - x);
         asm_jcc(CC_AE, t0_g_trap);
         return 0;
     }

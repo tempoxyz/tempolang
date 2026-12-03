@@ -74,9 +74,15 @@ transaction on a pre-state), blockchain (blocks on a pre-state).
 This is a separate differential test: the Lean evaluator and the x86-64
 program built by tl0c must agree on exit status or trap and every stdout byte.
 Run `sh scripts/lean-diff.sh 200 1 OUT` with the pinned Lean toolchain.
-It checks the original-source regression, random core grammar, focused
-nested places/enums/vector operations, and mutants of real tl0 functions.
-`OUT/div<N>.tl` contains a minimized disagreement.
+It checks the exact-source regressions (D2, D3, D5, D6), random core grammar,
+focused edge-case suites (places, enums, vectors, calls, call depth, overflow
+traps, arena/fuel bounds and layout/range propagation), unmutated real
+functions from `src-tl/` (`exec/word.tl`, `u256.tl`, `lib/mem.tl`, `std/`,
+`crypto/`, `rlp.tl`, ledger `pc_lg_*.tl`, `xe_sys.tl`) across `tl0c`
+optimization levels and pass toggles (`TL_OPT=0/1/2`, `TL_OPT_OFF=...`), and
+mutants of real tl0 functions. Use `lean/.lake/build/bin/tl0lean realcode`
+directly to sweep larger `src-tl/` corpora (3,808 loadable functions) or run
+`--checked` mode. `OUT/div<N>.tl` contains a minimized disagreement.
 
 For the emitted-forms inventory, corpus selection and a complete vector
 width sweep, see [Lean differential fuzzing](../lean/README.md#differential-fuzzing).

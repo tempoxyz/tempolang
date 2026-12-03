@@ -1,5 +1,9 @@
-/- Small programs that run the combinations random grammar rarely reaches.
-   They use the same Program/Print/Parse path and shrinker as grammar cases. -/
+/- Small programs that run the combinations random grammar rarely reaches,
+   plus first-principles semantics edge-case stress tests (call depth and
+   inlined leaf depth guards, arithmetic/shift/div/store overflow traps,
+   arena alignment/size bounds and loop fuel boundaries, write/layout/range
+   propagation). Uses the same Program/Print/Parse path and shrinker as
+   grammar cases. -/
 import Tl0.Gen
 
 namespace Tl0.Focus
@@ -93,12 +97,218 @@ def calls (k : Nat) : Program :=
         [effect .store64nt [a, .intr .wadd [.var "val", .var "x"]],
          effect .sfence [], effect .mfence []] ++ (if k % 2 == 0 then [.ret none] else []) }] }
 
+/-- Padding statements so wrapper exceeds tl0c's inline threshold (~120 tokens)
+while remaining a leaf function (all callees inlined). -/
+def padStmts : List Stmt :=
+  let names := ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p"]
+  let decls := (List.range names.length).map fun idx => .decl names[idx]! (natE (idx + 1))
+  let sum1 := names.foldl (fun acc nm => .bin .add acc (.var nm)) (.num 0)
+  decls ++ [.decl "q" sum1, .decl "r" (.bin .add (.var "q") sum1)]
+
+/-- First-principles call-depth edge cases: exact maxDepth (10000) and
+maxDepth+1 (10001) across leaf callers with 1- and 2-deep inlined callees
+(D3 regression family), non-leaf recursion, and calldepth() inside inlines. -/
+def depthEdges (k : Nat) : Program :=
+  match (k + 3) % 4 with
+  | 0 =>
+    -- Leaf caller calling 1-deep inlined small(): n=9997 (depth 10000, ok) vs n=9998 (depth 10001, trap)
+    let n := if (k / 4) % 2 == 0 then 9997 else 9998
+    { globals := [], fns := [
+        { name := "small", params := [], body := [ret (.num 7)] },
+        { name := "wrapper", params := [],
+          body := padStmts ++ [ret (.bin .add (.bin .add (call "small" []) (.num 1)) (.bin .mul (.num 0) (.var "r")))] },
+        { name := "rec", params := ["n"],
+          body := [.ite (.bin .eq (.var "n") (.num 0)) [ret (call "wrapper" [])] [],
+                   ret (call "rec" [.bin .sub (.var "n") (.num 1)])] },
+        { name := "main", params := [], body := [ret (call "rec" [natE n])] }] }
+  | 1 =>
+    -- Leaf caller calling 2-deep inlined small()->tiny(): n=9996 (ok) vs n=9997 (trap)
+    let n := if (k / 4) % 2 == 0 then 9996 else 9997
+    { globals := [], fns := [
+        { name := "tiny", params := [], body := [ret (.num 5)] },
+        { name := "small", params := [], body := [ret (.bin .add (call "tiny" []) (.num 2))] },
+        { name := "wrapper", params := [],
+          body := padStmts ++ [ret (.bin .add (call "small" []) (.bin .mul (.num 0) (.var "r")))] },
+        { name := "rec", params := ["n"],
+          body := [.ite (.bin .eq (.var "n") (.num 0)) [ret (call "wrapper" [])] [],
+                   ret (call "rec" [.bin .sub (.var "n") (.num 1)])] },
+        { name := "main", params := [], body := [ret (call "rec" [natE n])] }] }
+  | 2 =>
+    -- Plain recursion at exact maxDepth (10000: n=9998 ok) vs maxDepth+1 (10001: n=9999 trap)
+    let n := if (k / 4) % 2 == 0 then 9998 else 9999
+    { globals := [], fns := [
+        { name := "rec", params := ["n"],
+          body := [.ite (.bin .eq (.var "n") (.num 0)) [ret (.num 42)] [],
+                   ret (call "rec" [.bin .sub (.var "n") (.num 1)])] },
+        { name := "main", params := [], body := [ret (call "rec" [natE n])] }] }
+  | _ =>
+    -- calldepth() inside 1-deep and 2-deep inlined callees vs non-inlined callee
+    { globals := [], fns := [
+        { name := "tiny", params := [], body := [ret (.intr .calldepth [])] },
+        { name := "small", params := [], body := [ret (.bin .add (.intr .calldepth []) (.bin .mul (.num 16) (call "tiny" [])))] },
+        { name := "big", params := [], body := padStmts ++ [ret (.bin .add (.intr .calldepth []) (.bin .mul (.num 0) (.var "r")))] },
+        { name := "main", params := [], body := [ret (.bin .add (call "small" []) (.bin .mul (.num 256) (call "big" [])))] }] }
+
+/-- First-principles arithmetic, shift, division, carry-flag peephole, and
+store-width overflow trap boundary suite. -/
+def overflowEdges (k : Nat) : Program :=
+  let umax : Nat := 18446744073709551615
+  let hi63 : Nat := 0x8000000000000000
+  let lo63 : Nat := 0x7fffffffffffffff
+  let subCase := k % 6
+  let trap := (k / 6) % 2 == 1
+  let body : List Stmt :=
+    match subCase with
+    | 0 =>
+      -- Checked add/sub with comparison carry-flag peephole (x + (a < b), x - (a < b))
+      let x := if trap then umax else umax - 1
+      let a := if trap then 0 else 1
+      [.decl "x" (natE x), .decl "a" (natE a), .decl "b" (.num 1),
+       .decl "r" (.bin .add (.var "x") (.bin .lt (.var "a") (.var "b"))),
+       ret (.bin .band (.var "r") (.num 255))]
+    | 1 =>
+      -- Shift-mul overflow boundary (x * 2^s and 2^s * x) for s in 1..63
+      let s := 1 + (k / 12) % 63
+      let lim := (1 <<< (64 - s)) - (if trap then 0 else 1)
+      [.decl "x" (natE lim),
+       .decl "p" (if (k / 6) % 3 == 0 then .bin .mul (.var "x") (natE (1 <<< s)) else .bin .mul (natE (1 <<< s)) (.var "x")),
+       ret (.bin .band (.var "p") (.num 255))]
+    | 2 =>
+      -- Magic div/mod and div-test (x % d == 0) on edge divisors and 0-divisor trap
+      let divs : List Nat := [3, 6, 7, 10, 12, 255, 0x7fffffffffffffff, 0x8000000000000000, umax]
+      let d := if trap && (k / 12) % 4 == 0 then 0 else divs[(k / 12) % divs.length]!
+      let x := [0, 1, d, umax, lo63, hi63][(k / 24) % 6]!
+      [.decl "x" (natE x), .decl "d" (natE d),
+       .decl "q" (.bin .div (.var "x") (.var "d")),
+       .decl "r" (.bin .mod (.var "x") (.var "d")),
+       ret (.bin .band (.intr .wadd [.var "q", .var "r"]) (.num 255))]
+    | 3 =>
+      -- Shift/rotate/sar at counts 0, 63, 64
+      let sh := if trap then 64 else 63
+      let x := [0, 1, lo63, hi63, umax][(k / 12) % 5]!
+      [.decl "x" (natE x), .decl "s" (natE sh),
+       .decl "a" (.bin .shl (.var "x") (.var "s")),
+       .decl "b" (.bin .shr (.var "x") (.var "s")),
+       .decl "c" (.intr .sar [.var "x", .var "s"]),
+       ret (.bin .band (.intr .wadd [.intr .wadd [.var "a", .var "b"], .var "c"]) (.num 255))]
+    | 4 =>
+      -- adc/sbb carry-in trap boundary (0, 1 vs 2) and carry() preservation
+      let ci := if trap then 2 else (k / 12) % 2
+      [.decl "a" (natE umax), .decl "b" (.num 1),
+       .decl "s" (.intr .adc [.var "a", .var "b", natE ci]),
+       .decl "c1" (.intr .carry []),
+       .decl "d" (.intr .sbb [.num 0, .num 1, .var "c1"]),
+       .decl "c2" (.intr .carry []),
+       ret (.bin .band (.intr .wadd [.var "s", .intr .wadd [.var "d", .var "c2"]]) (.num 255))]
+    | _ =>
+      -- store8 (255 vs 256) and store32 (2^32-1 vs 2^32) trap boundaries
+      let v8 := if trap then 256 else 255
+      let v32 := if trap then 4294967296 else 4294967295
+      [.decl "p" (.intr .arenaAlloc [.num 16]),
+       if (k / 12) % 2 == 0 then effect .store8 [.var "p", natE v8] else effect .store32 [.var "p", natE v32],
+       ret (.bin .band (.intr .load64 [.var "p"]) (.num 255))]
+  { globals := [], fns := [{ name := "main", params := [], body }] }
+
+/-- First-principles arena allocation bounds (rounding overflow at 2^64-7,
+exact 16 GiB fit vs overflow) and loop fuel boundaries (counted and uncounted
+loops at N-1, N, N+1 with break/continue). -/
+def arenaFuelEdges (k : Nat) : Program :=
+  let umax : Nat := 18446744073709551615
+  let arena16g : Nat := 17179869184
+  match k % 4 with
+  | 0 =>
+    -- arena_alloc rounding overflow: 2^64-8 vs 2^64-7 vs 2^64-1 vs 0/1/7/8
+    let sz := [0, 1, 7, 8, umax - 7, umax - 6, umax][(k / 4) % 7]!
+    { globals := [], fns := [{ name := "main", params := [], body := [
+        .decl "p" (.intr .arenaAlloc [natE sz]),
+        ret (.bin .band (.var "p") (.num 7))] }] }
+  | 1 =>
+    -- arena_alloc exact 16 GiB fit vs 16 GiB + 8 overflow trap
+    let extra := if (k / 4) % 2 == 0 then 8 else 16
+    { globals := [], fns := [{ name := "main", params := [], body := [
+        .decl "p" (.intr .arenaAlloc [natE (arena16g - 8)]),
+        .decl "q" (.intr .arenaAlloc [natE extra]),
+        ret (.bin .sub (.var "q") (.var "p") |> fun e => .bin .band e (.num 255))] }] }
+  | 2 =>
+    -- Counted loop (t0_counted) vs uncounted fuel boundary at exact N vs N+1
+    let fuelN := 8
+    let limit := if (k / 4) % 2 == 0 then fuelN else fuelN + 1
+    { globals := [], fns := [{ name := "main", params := [], body := [
+        .decl "i" (.num 0), .decl "acc" (.num 0),
+        .while (.bin .lt (.var "i") (natE limit)) fuelN [
+          .assign "i" (.bin .add (.var "i") (.num 1)),
+          .assign "acc" (.bin .add (.var "acc") (.var "i"))
+        ],
+        ret (.var "acc")] }] }
+  | _ =>
+    -- Loop with continue and break hitting exact fuel boundary
+    let stopAt := 5 + (k / 4) % 4
+    { globals := [], fns := [{ name := "main", params := [], body := [
+        .decl "i" (.num 0), .decl "acc" (.num 0),
+        .while (.bin .lt (.var "i") (natE stopAt)) 6 [
+          .assign "i" (.bin .add (.var "i") (.num 1)),
+          .ite (.bin .eq (.var "i") (.num 2)) [.cont] [],
+          .assign "acc" (.bin .add (.var "acc") (.var "i")),
+          .ite (.bin .eq (.var "i") (.num 6)) [.brk] []
+        ],
+        ret (.var "acc")] }] }
+
+/-- First-principles write bounds, global data-segment layout (bufaddr),
+and range-bound propagation (t0_bm_*) across branches and loops. -/
+def ubAndStateEdges (k : Nat) : Program :=
+  match k % 3 with
+  | 0 =>
+    -- write(fd, buf, off, len) at exact length, len+1 trap, and off+len overflow trap
+    let (off, len) := match (k / 3) % 4 with
+      | 0 => (0, 8)
+      | 1 => (4, 4)
+      | 2 => (5, 4)
+      | _ => (18446744073709551614, 4)
+    { globals := [byteBuffer "01234567"],
+      fns := [
+        { name := "main", params := [], body := [
+          .expr (call "noop" [.addr "trace"]),
+          .decl "w" (.write (.num 1) "trace" (natE off) (natE len)),
+          ret (.var "w")] },
+        { name := "noop", params := ["p"], body := [effect .store8 [.var "p", .num 48]] }] }
+  | 1 =>
+    -- Global layout bufaddr check (D6 regression family: initialized, small, >1MiB class)
+    { globals := [
+        { name := "initg", ty := .array .u8 5, init := some [1, 2, 3, 4, 5] },
+        { name := "smallg", ty := .array .u8 16 },
+        { name := "arrg", ty := .array .u8 32 }],
+      fns := [{ name := "main", params := [], body := [
+        .decl "a" (.addr "initg"),
+        .decl "b" (.addr "smallg"),
+        .decl "c" (.addr "arrg"),
+        ret (.bin .band (.intr .wadd [.intr .wadd [.var "a", .var "b"], .var "c"]) (.num 255))] }] }
+  | _ =>
+    -- Range-bound propagation (t0_bm_join / t0_bm_loop / t0_cond_marks) across if/else/while
+    let x0 := [3, 7, 15, 255][(k / 3) % 4]!
+    let take := (k / 12) % 2
+    { globals := [{ name := "tbl", ty := .array .u64 16 }],
+      fns := [{ name := "main", params := [], body := [
+        .store "tbl" (.num 3) (.num 11),
+        .store "tbl" (.num 7) (.num 22),
+        .decl "x" (.bin .band (natE x0) (.num 7)),
+        .ite (natE take) [.assign "x" (natE x0)] [.assign "x" (.num 3)],
+        .decl "i" (.num 0),
+        .while (.bin .lt (.var "i") (.num 2)) 2 [
+          .assign "i" (.bin .add (.var "i") (.num 1)),
+          .ite (.bin .eq (.var "i") (.num 2)) [.assign "x" (natE x0)] []
+        ],
+        ret (.index "tbl" (.var "x"))] }] }
+
 def program (seed : Nat) : Program :=
-  let k := seed / 4
-  match seed % 4 with
+  let k := seed / 8
+  match seed % 8 with
   | 0 => places k
   | 1 => enums k
   | 2 => vectors k
-  | _ => calls k
+  | 3 => calls k
+  | 4 => depthEdges k
+  | 5 => overflowEdges k
+  | 6 => arenaFuelEdges k
+  | _ => ubAndStateEdges k
 
 end Tl0.Focus

@@ -126,7 +126,7 @@ def layout (gs : List Global) : List (String × GInfo) × Nat :=
   let classes := (List.range 22).map fun c => gs.filter fun g => g.init.isNone && sizeClass g.ty.size == c
   let (acc, off) := (gs.filter (·.init.isSome) ++ classes.flatten).foldl (fun (acc, off) g =>
       let a := roundUp8 off
-      ((g.name, { addr := dataBase + a, ty := g.ty }) :: acc, a + g.ty.size)) ([], 0)
+      ((g.name, { addr := dataBase + a, ty := g.ty }) :: acc, a + g.ty.size)) ([], if gs.isEmpty then 0 else 8)
   (acc.reverse, dataBase + off)
 
 def Env.ofProgram (p : Program) (arenaBase : Nat := defaultArenaBase) : Env :=

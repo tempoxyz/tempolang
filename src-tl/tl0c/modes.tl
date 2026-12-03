@@ -2472,7 +2472,7 @@ var md_cf_e: u64;
         }
         return 0;
     }
-    if n == S_SYSCALL6 || n == S_READ || n == S_CALL2 || n == S_MPROTECT || n == S_ARGV || n > S_NW_LAST {
+    if n == S_STORE32 || n == S_STORE64_NT || n == S_VCOPY || n == S_VZERO || n == S_SYSCALL6 || n == S_READ || n == S_CALL2 || n == S_MPROTECT || n == S_ARGV || n > S_NW_LAST {
         return md_cse_all();
     }
     return 0;

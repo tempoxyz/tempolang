@@ -5,6 +5,7 @@ import Tl0.Diff
 import Tl0.Mutate
 import Tl0.Coverage
 import Tl0.Focus
+import Tl0.RealCode
 
 open Tl0
 
@@ -14,8 +15,10 @@ def usage : String :=
   "       tl0lean gen SEED            print the generated program for SEED\n" ++
   "       tl0lean coverage N SEED [--calldepth] [--focused=N]  report emitted source forms\n" ++
   "       tl0lean mutant CORPUS.tl SEED  print the mutant harness for SEED\n" ++
-  "       tl0lean fuzz TL0C N SEED OUT [--calldepth] [--min=CHECKS] [--focused=N] [--regression=FILE] [CORPUS.tl ...]\n" ++
-  "                                   N programs from SEED (grammar), then mutants of\n" ++
+  "       tl0lean realcode TL0C PER SEED OUT [--opts=all|core|rotate|none] [--checked] [--list] [--min=CHECKS] [CORPUS.tl ...]\n" ++
+  "                                   run whole unmutated src-tl functions with edge/aliasing inputs vs Lean & tl0c opt levels\n" ++
+  "       tl0lean fuzz TL0C N SEED OUT [--calldepth] [--min=CHECKS] [--focused=N] [--realcode=N] [--opts=all|core|rotate|none] [--regression=FILE] [CORPUS.tl ...]\n" ++
+  "                                   N programs from SEED (grammar), focused, real-code, and mutants of\n" ++
   "                                   CORPUS functions; divergences minimised into OUT\n"
 
 def showOutcome (o : Outcome) : String :=
@@ -73,6 +76,26 @@ def record (cfg : Diff.Cfg) (out : String) (st : Stats) (label : String) (p : Pr
       (← IO.getStdout).flush
     return st
 
+def recordRaw (out : String) (st : Stats) (label : String) (src : String)
+    (v : Diff.Verdict) (offset : Nat := 0) : IO Stats := do
+  let st := { st with total := st.total + 1 }
+  match v with
+  | .agree k b => return { st with agree := st.agree + 1, kinds := bump st.kinds k, bytes := st.bytes + b }
+  | .ub why => return { st with ub := st.ub + 1, ubs := bump st.ubs (firstLine why) }
+  | .gas => return { st with gas := st.gas + 1 }
+  | .rejected m => return { st with rejected := st.rejected + 1, rejects := bump st.rejects (firstLine m) }
+  | .diverge key d =>
+    let n := countOf st.keys key
+    let st := { st with diverge := st.diverge + 1, keys := bump st.keys key }
+    if n < 3 then
+      let idx := offset + st.diverge
+      let hdr := s!"// divergence {idx}: {key}\n// from {label}\n" ++
+        String.join ((d.splitOn "\n").map (s!"// " ++ · ++ "\n"))
+      IO.FS.writeFile s!"{out}/div{idx}.tl" (hdr ++ src)
+      IO.println s!"DIVERGE {idx} {label}: {key} -> {out}/div{idx}.tl"
+      (← IO.getStdout).flush
+    return st
+
 def summary (st : Stats) : String :=
   s!"programs {st.total}: agree {st.agree}, diverge {st.diverge}, ub (not compared) {st.ub}, " ++
   s!"gas {st.gas}, rejected by tl0c {st.rejected}\n" ++
@@ -84,11 +107,113 @@ def summary (st : Stats) : String :=
 def natFlag (args : List String) (flag : String) (fallback : Nat) : Nat :=
   ((args.find? (·.startsWith flag)).bind fun a => (a.drop flag.length).toString.toNat?).getD fallback
 
+def strFlag (args : List String) (flag : String) (fallback : String) : String :=
+  ((args.find? (·.startsWith flag)).map fun a => (a.drop flag.length).toString).getD fallback
+
+def optsForStep (mode : String) (step : Nat) : List String :=
+  match mode with
+  | "all" => Diff.allOptProfiles
+  | "core" => Diff.coreOptProfiles
+  | "rotate" =>
+    let toggle := Diff.passToggles[step % Diff.passToggles.length]!
+    ["TL_OPT=0", toggle]
+  | _ => []
+
+def readConcat (path : String) : IO String := do
+  let mut src := ""
+  for f in path.splitOn "+" do
+    src := src ++ (← IO.FS.readFile f) ++ "\n"
+  return src
+
+def realcode (tl0c : String) (per seed : Nat) (out : String) (args : List String) : IO UInt32 := do
+  let listOnly := args.contains "--list"
+  let checked := args.contains "--checked"
+  let optMode := strFlag args "--opts=" "rotate"
+  let budget := natFlag args "--min=" 2000
+  let gasLim := natFlag args "--gas=" 5000000
+  let corpus := args.filter (!·.startsWith "--")
+  let mut totalUnique : List String := []
+  if listOnly then
+    for entry in corpus do
+      let (path, target) := match entry.splitOn "#" with
+        | [p, t] => (p, some t)
+        | _ => (entry, none)
+      let src ← readConcat path
+      match RealCode.loadCorpus src with
+      | .error e => IO.println s!"realcode {path}: ERROR {e}"
+      | .ok c =>
+        let ts := match target with
+          | some t => c.targets.filter (· == t)
+          | none => c.targets
+        for t in ts do
+          unless totalUnique.contains t do totalUnique := t :: totalUnique
+        IO.println s!"realcode {path}: {c.fns.length} core fns, {ts.length} real targets (unique total {totalUnique.length})"
+    IO.println s!"TOTAL unique runnable real src-tl functions: {totalUnique.length}"
+    return 0
+  IO.FS.createDirAll out
+  let dir := s!"{out}/work"
+  IO.FS.createDirAll dir
+  let base ← probeArena tl0c dir
+  IO.println s!"arena base (ASLR off): {base} (opts={optMode}, checked={checked})"
+  (← IO.getStdout).flush
+  let mut st : Stats := {}
+  let mut ranTargets : List String := []
+  let mut agreedTargets : List String := []
+  let mut stepIdx : Nat := 0
+  for entry in corpus do
+    let (path, target) := match entry.splitOn "#" with
+      | [p, t] => (p, some t)
+      | _ => (entry, none)
+    let src ← readConcat path
+    match RealCode.loadCorpus src with
+    | .error e => IO.println s!"realcode {path}: ERROR {e}"
+    | .ok c =>
+      let ts := match target with
+        | some t => c.targets.filter (· == t)
+        | none => c.targets
+      if target.isSome && ts.isEmpty then
+        IO.eprintln s!"realcode {entry}: no callable target"; return 1
+      for t in ts do
+        unless totalUnique.contains t do totalUnique := t :: totalUnique
+      IO.println s!"realcode {path}: {c.fns.length} core fns, {ts.length} real targets"
+      (← IO.getStdout).flush
+      if ts.isEmpty then continue
+      for t in ts do
+        if ranTargets.contains t then continue
+        ranTargets := t :: ranTargets
+        for k in [0:per] do
+          let s := seed + stepIdx * 997 + k * 31
+          let prof := some ((seed + k) % 8)
+          let curOpts := optsForStep optMode stepIdx
+          let cfg : Diff.Cfg := { tl0c, dir, arenaBase := base, gas := gasLim, opts := curOpts }
+          if checked then
+            match RealCode.checkedSource src c t s.toUInt64 prof with
+            | none => pure ()
+            | some csrc =>
+              let v ← Diff.checkSourceOpts cfg csrc curOpts (allowOptOnUb := false) (preChecked := true)
+              if match v with | .agree .. => true | _ => false then
+                unless agreedTargets.contains t do agreedTargets := t :: agreedTargets
+              st ← recordRaw out st s!"checked {path}::{t} prof={(seed + k) % 8} seed={s} opts={curOpts}" csrc v
+          else
+            let p := RealCode.harness c t s.toUInt64 prof
+            let (v, _) ← Diff.check cfg p
+            if match v with | .agree .. => true | _ => false then
+              unless agreedTargets.contains t do agreedTargets := t :: agreedTargets
+            st ← record cfg out st s!"realcode {path}::{t} prof={(seed + k) % 8} seed={s} opts={curOpts}" p v budget
+          stepIdx := stepIdx + 1
+          if st.total % 200 == 0 then
+            IO.println s!"[{st.total}] {firstLine (summary st)} (agreed_fns={agreedTargets.length}/{ranTargets.length})"
+            (← IO.getStdout).flush
+  IO.println s!"realcode: {summary st}"
+  IO.println s!"realcode functions: {totalUnique.length} loadable, {ranTargets.length} executed, {agreedTargets.length} agreed"
+  return if st.diverge == 0 then 0 else 1
+
 def fuzz (tl0c : String) (count seed : Nat) (out : String) (args : List String) : IO UInt32 := do
   let cd := args.contains "--calldepth"
-  -- --min=N: at most N checks to minimise each divergence (default 3000)
   let budget := natFlag args "--min=" 3000
   let focused := natFlag args "--focused=" 0
+  let realPer := natFlag args "--realcode=" 0
+  let optMode := strFlag args "--opts=" "none"
   let corpus := args.filter (!·.startsWith "--")
   IO.FS.createDirAll out
   let dir := s!"{out}/work"
@@ -96,7 +221,7 @@ def fuzz (tl0c : String) (count seed : Nat) (out : String) (args : List String) 
   let base ← probeArena tl0c dir
   IO.println s!"arena base (ASLR off): {base}"
   (← IO.getStdout).flush
-  let cfg : Diff.Cfg := { tl0c, dir, arenaBase := base }
+  let cfg : Diff.Cfg := { tl0c, dir, arenaBase := base, opts := optsForStep optMode 0 }
   for flag in args.filter (·.startsWith "--regression=") do
     let file := (flag.drop "--regression=".length).toString
     let v ← Diff.checkSource cfg (← IO.FS.readFile file)
@@ -107,8 +232,9 @@ def fuzz (tl0c : String) (count seed : Nat) (out : String) (args : List String) 
   for i in [0:count] do
     let s := seed + i
     let p := Gen.program s.toUInt64 cd
-    let (v, _) ← Diff.check cfg p
-    st ← record cfg out st s!"grammar seed {s}" p v budget
+    let cfgI := { cfg with opts := optsForStep optMode i }
+    let (v, _) ← Diff.check cfgI p
+    st ← record cfgI out st s!"grammar seed {s}" p v budget
     if (i + 1) % 500 == 0 then
       IO.println s!"[{i + 1}] {firstLine (summary st)}"
       (← IO.getStdout).flush
@@ -116,19 +242,47 @@ def fuzz (tl0c : String) (count seed : Nat) (out : String) (args : List String) 
   let mut fst : Stats := {}
   for i in [0:focused] do
     let p := Focus.program (seed + i)
-    let (v, _) ← Diff.check cfg p
-    fst ← record cfg out fst s!"focused seed {seed + i}" p v budget gram.diverge
+    let cfgI := { cfg with opts := optsForStep optMode i }
+    let (v, _) ← Diff.check cfgI p
+    fst ← record cfgI out fst s!"focused seed {seed + i}" p v budget gram.diverge
+  -- real-code unmutated functions with edge/aliasing inputs and opt-level checks
+  let mut rst : Stats := {}
+  let mut rTargets : List String := []
+  let mut rAgreed : List String := []
+  if realPer > 0 then
+    let mut step := 0
+    for entry in corpus do
+      let (path, target) := match entry.splitOn "#" with
+        | [p, t] => (p, some t)
+        | _ => (entry, none)
+      let src ← readConcat path
+      match RealCode.loadCorpus src with
+      | .error e => IO.println s!"realcode {path}: {e}"
+      | .ok c =>
+        let ts := match target with
+          | some t => c.targets.filter (· == t)
+          | none => c.targets
+        IO.println s!"realcode {path}: {c.fns.length} core fns, {ts.length} targets"
+        (← IO.getStdout).flush
+        if ts.isEmpty then continue
+        for i in [0:realPer] do
+          let t := ts[(seed + i) % ts.length]!
+          unless rTargets.contains t do rTargets := t :: rTargets
+          let s := seed + 2000000 + step
+          let cfgI := { cfg with gas := 500, opts := optsForStep (if optMode == "none" then "rotate" else optMode) step }
+          let p := RealCode.harness c t s.toUInt64 (some (i % 8))
+          let (v, _) ← Diff.check cfgI p
+          if match v with | .agree .. => true | _ => false then
+            unless rAgreed.contains t do rAgreed := t :: rAgreed
+          rst ← record cfgI out rst s!"realcode {path}::{t} seed {s}" p v budget (gram.diverge + fst.diverge)
+          step := step + 1
   -- mutants of real functions
   let mut mst : Stats := {}
   for entry in corpus do
     let (path, target) := match entry.splitOn "#" with
       | [p, t] => (p, some t)
       | _ => (entry, none)
-    -- a+b+c: the files concatenated, as one program (later files may call earlier ones)
-    let mut src := ""
-    for f in path.splitOn "+" do src := src ++ (← IO.FS.readFile f) ++ "
-"
-
+    let src ← readConcat path
     match Mutate.corpus src with
     | .error e => IO.println s!"corpus {path}: {e}"
     | .ok c =>
@@ -145,14 +299,14 @@ def fuzz (tl0c : String) (count seed : Nat) (out : String) (args : List String) 
         let s := seed + 1000000 + i
         let p := Mutate.mutant c s.toUInt64
         let (v, _) ← Diff.check cfg p
-        mst ← record cfg out mst s!"{path} mutant seed {s}" p v budget (gram.diverge + fst.diverge)
+        mst ← record cfg out mst s!"{path} mutant seed {s}" p v budget (gram.diverge + fst.diverge + rst.diverge)
   IO.println s!"grammar: {summary gram}"
   (← IO.getStdout).flush
   if focused > 0 then IO.println s!"focused: {summary fst}"
+  if realPer > 0 then
+    IO.println s!"realcode: {summary rst}  targets exercised: {rTargets.length}, agreed: {rAgreed.length}"
   IO.println s!"mutants: {summary mst}"
-  -- Generated grammar and focused cases must reach both sides. Mutants may
-  -- lose a declaration or make a raw access outside the corpus objects.
-  return if gram.diverge + fst.diverge + mst.diverge == 0 && gram.agree == gram.total && fst.agree == fst.total then 0 else 1
+  return if gram.diverge + fst.diverge + rst.diverge + mst.diverge == 0 && gram.agree == gram.total && fst.agree == fst.total then 0 else 1
 
 def coverage (count seed : Nat) (args : List String) : IO UInt32 := do
   let mut seen : List String := []
@@ -184,5 +338,6 @@ def main (args : List String) : IO UInt32 := do
     | .ok c => IO.print (Print.program (Mutate.mutant c s.toNat!.toUInt64)); return 0
   | ["gen", s] => IO.print (Print.program (Gen.program s.toNat!.toUInt64)); return 0
   | "coverage" :: n :: s :: flags => coverage n.toNat! s.toNat! flags
+  | "realcode" :: tl0c :: per :: s :: out :: rest => realcode tl0c per.toNat! s.toNat! out rest
   | "fuzz" :: tl0c :: n :: s :: out :: corpus => fuzz tl0c n.toNat! s.toNat! out corpus
   | _ => IO.eprint usage; return 2
