@@ -777,8 +777,31 @@ fn xin_role_f(s: u64) -> u64 {
     xin_id0 = xo_map(XIN_IDB, XO_PRIV | XO_POP);
     xin_ans0 = xo_map(XIN_ANS, XO_PRIV | XO_POP);
     xin_s = s;
+    xin_fy_n = imp_env(bufaddr(xin_k_fy), 13, 0);
     xin_role = XinRole.Worker;
     xin_f0 = xo_faults();
+    return 0;
+}
+
+// TL_XE_FYIELD=n (off by default, read by each worker at its start): the
+// workers 0 .. n - 1 sleep at the top of their loop while an r3 close is in
+// flight (store/state_r3.tl sr3_fy_wait: the close word r3_close posts),
+// at most XIN_FY_MAX a close, so r3's workers have the pool's CPUs while
+// the leader, or a verifier's import, waits for the root.
+const XIN_FY_MAX = 20000000;
+var xin_k_fy: [u8; 16] = "TL_XE_FYIELD=";
+var xin_fy_n: u64;
+var xin_fy_ns: u64;                // ns this worker slept through closes
+var xin_fy_k: u64;                 // its sleeps
+fn xin_fy() -> u64 {
+    if xin_role != XinRole.Worker || xin_s >= xin_fy_n {
+        return 0;
+    }
+    let ns = sr3_fy_wait(XIN_FY_MAX);
+    if ns != 0 {
+        xin_fy_ns = wadd(xin_fy_ns, ns);
+        xin_fy_k = wadd(xin_fy_k, 1);
+    }
     return 0;
 }
 
