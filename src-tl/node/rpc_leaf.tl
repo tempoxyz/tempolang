@@ -352,6 +352,11 @@ fn rpc_head_json(full: u64) -> u64 {
         if rs_lean_ok == RsLean.Lean && rs_have == RsHave.Stored && n <= rs_head && rsl_has(n) == 1 {
             return RS_SLOTS + s;
         }
+        // an older block the ring does not hold: the embedder's store of
+        // every block (node/rpc_state_*.tl rs_fetch; none here: RS_NONE)
+        if rs_have == RsHave.Stored && n < rs_head {
+            return rs_fetch(n);
+        }
         return RS_NONE;
     }
     return s;
@@ -376,7 +381,8 @@ fn rpc_head_json(full: u64) -> u64 {
         }
         j = j + 1;
     }
-    return RS_NONE;
+    // past the ring: the embedder's index (node/rpc_state_*.tl rs_fetch_hash)
+    return rs_fetch_hash(h32);
 }
 
 // ---- block selectors --------------------------------------------------------

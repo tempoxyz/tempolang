@@ -2428,7 +2428,7 @@ fn rh_goto(s: u64, b: u64) -> u64 {
     if b == rs_head {
         return 0;
     }
-    if rh_on == RhOn.Hist || s == RS_NONE || b > rs_head || rs_head - b > PF_WINDOW {
+    if rh_on == RhOn.Hist || s == RS_NONE || b > rs_head || rs_head - b > pf_window() {
         return rpc_fail(1, 32000, rm_hist, 32);
     }
     let save = pn;

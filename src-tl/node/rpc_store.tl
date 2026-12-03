@@ -53,7 +53,9 @@ var rs_found_idx: u64;
         }
         j = j + 1;
     }
-    return RS_NONE;
+    // past the ring: the embedder's index (node/rpc_state_*.tl
+    // rs_fetch_tx sets rs_found_idx)
+    return rs_fetch_tx(h32);
 }
 
 // Insert into an open-addressed table: the first free or stale cell of the

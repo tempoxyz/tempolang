@@ -280,3 +280,9 @@ fn pf_walk(id: u64, emit: u64) -> u64 {
     }
     return 0;
 }
+
+// How far below the head node/rpc.tl rh_goto may position the state
+// (PF_WINDOW here; an embedder with its own history answers its own).
+@total fn pf_window() -> u64 {
+    return PF_WINDOW;
+}

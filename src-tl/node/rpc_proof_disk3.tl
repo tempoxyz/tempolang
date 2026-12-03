@@ -13,3 +13,9 @@
 @total fn pf_acct_nodes(addr20: u64) -> u64 { return 1; }
 @total fn pf_slot(addr20: u64, key32: u64, out32: u64) -> u64 { return 1; }
 @total fn pf_slot_nodes(addr20: u64, key32: u64) -> u64 { return 1; }
+
+// How far below the head node/rpc.tl rh_goto may position the state
+// (PF_WINDOW here; an embedder with its own history answers its own).
+@total fn pf_window() -> u64 {
+    return PF_WINDOW;
+}

@@ -341,3 +341,9 @@ fn pf_r3_off() -> u64 {
     }
     return pf_walk(load64(mem_sl(st_ar(a), ST_A_SIZE, ST_A_SNODE, 8)), key32, 32);
 }
+
+// How far below the head node/rpc.tl rh_goto may position the state
+// (PF_WINDOW here; an embedder with its own history answers its own).
+@total fn pf_window() -> u64 {
+    return PF_WINDOW;
+}
