@@ -73,7 +73,8 @@
 // resident nodes, MiB in all, that restart them: sr3_cap; default 8192, 0
 // never), TL_FULL_R3_DROP (default 0; 1: at each start with forked workers
 // the provider answers from its copy and the pool's pages are freed:
-// sr3_pool_drop).
+// sr3_pool_drop), TL_FULL_R3_NICE (default 0; N in 1..19: the workers at
+// nice -N, store/r3.tl r3_config_nice).
 // Exits: 74 an r3 call failed (a worker died or halted, or an inline
 // engine's rebase) or sr3_take was given a stale ticket, 76 the catch-up's
 // mpt_mem root differs from r3's.
@@ -129,6 +130,7 @@ var sr3_k_st: [u8; 24] = "TL_FULL_R3_STATS=";
 var sr3_k_mx: [u8; 24] = "TL_FULL_R3_MAXMB=";
 var sr3_k_onl: [u8; 24] = "TL_FULL_R3_ONL=";
 var sr3_k_drop: [u8; 24] = "TL_FULL_R3_DROP=";
+var sr3_k_nice: [u8; 24] = "TL_FULL_R3_NICE=";
 var sr3_m_drop: [u8; 40] = "state_full: r3 pool dropped KiB ";
 var sr3_m_cx: [u8; 16] = " copy KiB ";
 var sr3_m_cxms: [u8; 16] = " built ms ";
@@ -326,6 +328,11 @@ var sr3_prepd: Sr3Prepd;
     // alone they queued behind the front workers (bench box, 8 CPUs: root
     // wait 1.55 -> 1.10 us/tx); TL_FULL_R3_ONL=0 keeps them off it
     r3_onl = sr3_getenv(bufaddr(sr3_k_onl), 15, 1);
+    // TL_FULL_R3_NICE=N (1..19; default 0: off): the workers at nice -N, so
+    // at the close they are not queued behind the front workers on the
+    // pool's CPUs (bench box at 158.7k: the root wait 0.18 us/tx with the
+    // load gone, a median 1.09 under it)
+    r3_config_nice(sr3_getenv(bufaddr(sr3_k_nice), 16, 0));
     // the provider's copy (xe/xe_r3p_mem.tl xpm_cx_build), so the pool is
     // freed while forked workers run: its region mapped once, here
     sr3_drop = sr3_getenv(bufaddr(sr3_k_drop), 16, 0) & 1;

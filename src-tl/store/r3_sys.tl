@@ -17,7 +17,15 @@ var r3s_ws: [u8; 16];
 // getpid, prctl, mprotect and madvise hints (no contents change); clock:
 // clock_gettime; env: getrusage's minor fault count (tests and benches
 // only: r3 never reads it).
-world r3_sys_os { spawn: r3s_fork, r3s_rdonly, r3s_getpid, r3s_pdeath, r3s_futex, r3s_reap, r3s_kill, r3s_madv; clock: r3s_clock; env: r3s_minflt; }
+world r3_sys_os { spawn: r3s_fork, r3s_rdonly, r3s_getpid, r3s_pdeath, r3s_futex, r3s_reap, r3s_kill, r3s_madv, r3s_nice; clock: r3s_clock; env: r3s_minflt; }
+
+// setpriority(PRIO_PROCESS, 0, prio): this process's nice value (prio a
+// two's-complement i32 in a u64: wsub(0, n) for -n). The result: 0, or
+// -EPERM/-EACCES where the process may not raise its priority (no
+// CAP_SYS_NICE); the caller goes on at its old priority either way.
+@total fn r3s_nice(prio: u64) -> u64 {
+    return syscall6(141, 0, 0, prio, 0, 0, 0);
+}
 
 // A fork wrapper as tl0c knows one (its body returns the fork's result:
 // tl0c/units.tl un_forkers), so an until-fork value such as r3's R3Prod

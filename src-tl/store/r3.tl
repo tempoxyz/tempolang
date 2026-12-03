@@ -258,6 +258,8 @@ var r3_err: u64;
 var r3_canary: u64;       // tests: 30 in-trie eviction ignores a subtree's last write, 31 a HINT writes its key as its own value (r3_apply_hint_at), 25 a move ships no region's content below its node, 26 each worker's last region item left out of the slots it builds; 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 12 no bucket records, 13 bucket counts never change, 14 each area's first record dropped, 8 skips the close's walk of the hot leaves, 20 a lazy child's stub keeps the walk's nibble (not its own) at depth d - 1, 21 a repack drops the references it should move, 22 a hot leaf's count goes on from the 8-bit close number alone, 23 a close's export areas rewritten under the old block's tag, 27 a publish never wakes a sleeping worker, 28 a worker never wakes the producer sleeping on its full ring, 29 a proof path cut after a branch
 var r3_flush_ops: u64;    // writes between flushes of the dirty slots (0: only at close)
 var r3_onl: u64;          // 1: workers may run on the leader's core too (TL_FULL_R3_ONL, store/state_r3.tl; on by default)
+var r3_nice: u64;         // N in 1..19: each worker raises its priority to nice -N after its fork (r3_config_nice; 0, the default: unchanged)
+var r3_n_nice: u64;       // the workers whose priority change the kernel refused (no CAP_SYS_NICE)
 var r3_spin: u64;         // the most idle polls before a futex sleep (r3_config; R3_SPIN0 at a start)
 var r3_spin_cur: u64;     // a worker's idle polls before it sleeps now: adaptive within [r3_spin >> R3_SPIN_SH, r3_spin >> R3_IDLE_SH]
 var r3_bs: u64;           // the futex backstop of a sleep that has a wake (ns; r3_config_wait; R3_BS0 at a start)
@@ -6223,6 +6225,18 @@ var r3_cst: [u64; 8];     // close sub-phases (r3_wstat 34..): 0 hot marks ns, 1
     return 0;
 }
 
+// The workers' priority (n 1..19: nice -n, so at a close they take the CPU
+// from the processes they share it with at nice 0, such as the front
+// workers; 0 or past 19: unchanged), before r3_start (the workers inherit
+// it and set it in r3_place).
+@total fn r3_config_nice(n: u64) -> u64 {
+    r3_nice = 0;
+    if n <= 19 {
+        r3_nice = n;
+    }
+    return 0;
+}
+
 @run @halts("unreviewed") fn r3_drain() -> u64 {
     let ro = 1024 * (r3_w & 15);
     let head = r3_shr(ro);
@@ -10486,6 +10500,9 @@ var r3p_hlast: [u64; 2];   // r3_n_hsent and r3_n_hdrop at the last line
 // cores of their own; with r3_onl, the leader's core too (it waits for the
 // workers at the close).
 fn r3_place() -> u64 {
+    if r3_nice != 0 && r3s_nice(wsub(0, r3_nice)) != 0 {
+        r3_n_nice = wadd(r3_n_nice, 1);
+    }
     if r3_onl == 1 {
         return ly_child_l();
     }
