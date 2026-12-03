@@ -6,7 +6,7 @@
 
 @deterministic;
 
-const RJ_CAP = 167772160;       // one response (a batch included): reth's default --rpc.max-response-size, 160 MiB
+const RJ_CAP = 167772160 - TL_WASM_TF * (167772160 - 2097152);       // one response (a batch included): reth's default --rpc.max-response-size, 160 MiB
 
 var rj: u64;                    // mmap RJ_CAP
 var rj_n: u64;

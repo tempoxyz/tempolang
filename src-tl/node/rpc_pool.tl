@@ -46,12 +46,13 @@
 
 @deterministic;
 
-const PL_N = 524288;               // a power of two: the most slots the store takes (pl_n: the slots it has)
-const PL_NMIN = 131072;            // the fewest (a power of two)
+const PL_N = 524288 - TL_WASM_TF * (524288 - 16);               // a power of two: the most slots the store takes (pl_n: the slots it has)
+const PL_NMIN = 131072 - TL_WASM_TF * (131072 - 16);            // the fewest (a power of two)
 const PL_SLOTB = 1536;             // bytes a used slot costs: its PL_SMALL raw bytes, 32 x 3 keys, 31 words, 6 index cells
 const PL_SMALL = 1024;             // raw bytes kept in an entry's own slot
+const PL_LIM_RES = 1024 - TL_WASM_TF * (1024 - 4);   // slots kept beyond each half's cap: pl_cap_p and pl_cap_q are at most pl_n / 2 - it
 const PL_NONE = 18446744073709551615;
-const PL_LN = 65536;               // a power of two: dropped nonce lanes remembered (pl_lost_*)
+const PL_LN = 65536 - TL_WASM_TF * (65536 - 1024);               // a power of two: dropped nonce lanes remembered (pl_lost_*)
 const PL_SHEDK = 8589934592;       // pl_key: below it only entries of a dropped lane
 const PL_MAXIN = 131072;           // reth DEFAULT_MAX_TX_INPUT_BYTES
 const PL_FEE_FLOOR = 600000000;    // tempo TEMPO_T7_BASE_FEE_FLOOR: the reference pool's minimum fee cap
@@ -250,7 +251,7 @@ fn pl_init() -> u64 {
     }
     pl_n = sn;
     pl_hm = 2 * sn - 1;
-    let lim = sn / 2 - 1024;
+    let lim = sn / 2 - PL_LIM_RES;
     if pl_cap_p < 1 {
         pl_cap_p = 1;
     }
@@ -306,7 +307,7 @@ fn pl_init() -> u64 {
     }
     return 0;
 }
-const PL_BIGB = 68719476736;       // PL_N x PL_MAXIN
+const PL_BIGB = 68719476736 - TL_WASM_TF * (68719476736 - 2097152);       // PL_N x PL_MAXIN
 
 // The pool's buffers as spans (pl_maps maps each once; 0 before it halts).
 @halts("unreviewed") @span(return, 512) fn pl_wp() -> u64 {
@@ -355,7 +356,7 @@ const PL_BIGB = 68719476736;       // PL_N x PL_MAXIN
     return 0;
 }
 // Entry i's hash, sender (32, 20 used) and nonce key (i < PL_N, else a halt).
-const PL_N32 = 16777216;           // PL_N x 32
+const PL_N32 = 16777216 - TL_WASM_TF * (16777216 - 512);           // PL_N x 32
 @halts("unreviewed") @span(return, 32) fn pl_hashp(i: u64) -> u64 {
     if pl_hash == 0 || i >= PL_N { exit(99); }
     return pl_hash + 32 * i;
@@ -369,7 +370,7 @@ const PL_N32 = 16777216;           // PL_N x 32
     return pl_nk + 32 * i;
 }
 // Cell i of key table w (0 pl_hx, 1 pl_sx, 2 pl_ax; PL_HN cells each).
-const PL_HB = 8388608;             // PL_HN x 8
+const PL_HB = 8388608 - TL_WASM_TF * (8388608 - 256);             // PL_HN x 8
 @halts("unreviewed") fn pl_cell(w: u64, i: u64) -> u64 {
     if i >= PL_HN { exit(99); }
     return load64(pl_tab(w) + 8 * i);
@@ -1300,7 +1301,7 @@ fn pl_validate(n: u64) -> u64 {
 // at its cap makes room by evicting worse entries before it refuses a
 // newcomer (the room section below).
 
-const PL_HN = 1048576;             // index tables: 2 * PL_N cells mapped, 2 * pl_n (pl_hm + 1) used
+const PL_HN = 1048576 - TL_WASM_TF * (1048576 - 32);             // index tables: 2 * PL_N cells mapped, 2 * pl_n (pl_hm + 1) used
 var pl_hk: u64;                   // the index tables' key (nd_random64 at pl_init)
 @keyed(pl_hk) var pl_hx: u64;                   // PL_HN cells
 @keyed(pl_hk) var pl_sx: u64;                   // PL_HN cells
@@ -3065,9 +3066,9 @@ fn pl_tx_json(i: u64) -> u64 {
 // sender) for full pending filters, which report it after it may have left
 // the pool (reth's listener holds the transaction). A ring of PL_AN entries
 // over PL_ABYTES bytes; the handle is its number + 1.
-const PL_AN = 4096;
-const PL_ANB = 131072;         // PL_AN * 32: pla_hash's and pla_from's bytes
-const PL_ABYTES = 33554432;
+const PL_AN = 4096 - TL_WASM_TF * (4096 - 64);
+const PL_ANB = 131072 - TL_WASM_TF * (131072 - 2048);         // PL_AN * 32: pla_hash's and pla_from's bytes
+const PL_ABYTES = 33554432 - TL_WASM_TF * (33554432 - 1048576);
 var pla_off: [Off; PL_AN];
 var pla_len: [Len; PL_AN];
 var pla_hash: u64;

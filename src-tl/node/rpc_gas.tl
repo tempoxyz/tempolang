@@ -33,8 +33,8 @@ const RG_MAX = 500000000000;   // gpo.maxprice
 const RG_DEFAULT = 0;          // gpo.default-suggested-fee (tempo)
 const RG_E = 48;               // cache entry: number + 1, hash key, count, 3 tips
 const RG_EW = 6;               // RG_E / 8 words
-const RG_CW = 393216;          // RS_SLOTS * RG_EW words
-const RG_CN = 3145728;         // RS_SLOTS * RG_E bytes
+const RG_CW = 393216 - TL_WASM_TF * (393216 - 24576);          // RS_SLOTS * RG_EW words
+const RG_CN = 3145728 - TL_WASM_TF * (3145728 - 196608);         // RS_SLOTS * RG_E bytes
 
 var rn_gasPrice: [u8; 16] = "eth_gasPrice";
 var rn_maxPrio: [u8; 32] = "eth_maxPriorityFeePerGas";

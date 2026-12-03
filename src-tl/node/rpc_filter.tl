@@ -27,10 +27,10 @@
 
 @deterministic;
 
-const FLT_MAX = 1024;
+const FLT_MAX = 1024 - TL_WASM_TF * (1024 - 64);
 const FLT_JCAP = 16384;
-const FLT_IDB = 16384;         // FLT_MAX * 16: flt_id's bytes
-const FLT_JB = 16777216;       // FLT_MAX * FLT_JCAP: flt_json's bytes
+const FLT_IDB = 16384 - TL_WASM_TF * (16384 - 1024);         // FLT_MAX * 16: flt_id's bytes
+const FLT_JB = 16777216 - TL_WASM_TF * (16777216 - 1048576);       // FLT_MAX * FLT_JCAP: flt_json's bytes
 const FLT_TTL = 300;
 const FLT_NONE = 18446744073709551615;
 // A filter slot's kind (flt_kind; Free = an unused slot).
@@ -41,9 +41,9 @@ enum FilterKind {
     Pending,
     PendingFull,
 }
-const FLTQ_CAP = 65536;
-const FLTQ_RB = 2097152;       // FLTQ_CAP * 32: fltq_ring's bytes
-const FLTQ_TB = 524288;        // FLTQ_CAP * 8: fltq_tx's bytes
+const FLTQ_CAP = 65536 - TL_WASM_TF * (65536 - 4096);
+const FLTQ_RB = 2097152 - TL_WASM_TF * (2097152 - 131072);       // FLTQ_CAP * 32: fltq_ring's bytes
+const FLTQ_TB = 524288 - TL_WASM_TF * (524288 - 32768);        // FLTQ_CAP * 8: fltq_tx's bytes
 const FLTQ_BUF = 2048;
 const FLT_MAX_RANGE = 100000;
 

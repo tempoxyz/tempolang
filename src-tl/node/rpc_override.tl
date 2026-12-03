@@ -24,9 +24,9 @@
 @deterministic;
 
 const RO_AMAX = 256;            // overridden accounts
-const RO_SMAX = 65536;          // overridden slots
-const RO_SKB = 2097152;         // 32 * RO_SMAX: ro_sk's and ro_sv's bytes
-const RO_HEAP = 33554432;       // override code bytes
+const RO_SMAX = 65536 - TL_WASM_TF * (65536 - 4096);          // overridden slots
+const RO_SKB = 2097152 - TL_WASM_TF * (2097152 - 131072);         // 32 * RO_SMAX: ro_sk's and ro_sv's bytes
+const RO_HEAP = 33554432 - TL_WASM_TF * (33554432 - 1048576);       // override code bytes
 const RO_BHMAX = 256;           // blockHash entries kept
 const RO_NMAX = 268435456;      // the readers' span bound (a param is at most RQ_CAP)
 

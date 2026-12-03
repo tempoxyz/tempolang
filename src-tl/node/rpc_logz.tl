@@ -33,19 +33,19 @@
 
 @deterministic;
 
-const LZ_DCAP = 1048576;     // dictionary values
-const LZ_DB = 33554432;      // their bytes (32 each)
-const LZ_HT = 2097152;       // index cells: id + 1 (0 empty)
-const LZ_HTB = 16777216;     // its bytes
+const LZ_DCAP = 1048576 - TL_WASM_TF * (1048576 - 4096);     // dictionary values
+const LZ_DB = 33554432 - TL_WASM_TF * (33554432 - 131072);      // their bytes (32 each)
+const LZ_HT = 2097152 - TL_WASM_TF * (2097152 - 8192);       // index cells: id + 1 (0 empty)
+const LZ_HTB = 16777216 - TL_WASM_TF * (16777216 - 65536);     // its bytes
 const LZ_PROBE = 32;
-const LZ_SCR = 1048576;      // a decoded list at most (larger ones stay raw)
-const LZ_SCRB = 1048592;     // a decode buffer: LZ_SCR and room for the list header
+const LZ_SCR = 1048576 - TL_WASM_TF * (1048576 - 65536);      // a decoded list at most (larger ones stay raw)
+const LZ_SCRB = 1048592 - TL_WASM_TF * (1048592 - 65552);     // a decode buffer: LZ_SCR and room for the list header
 const LZ_ENC = 9223372036854775808;  // bit 63 of the stored length: encoded
 const LZ_LEN = 9223372036854775807;  // the length bits
 const LZ_NONE = 18446744073709551615;
 const LZ_VS = 64;            // without TL_RPC_LZ_CHECK, one list in LZ_VS checks its round trip
-const LZ_DBM = 33558528;     // the dictionary's mapping: LZ_DB, then a page whose first word is the published count
-const LZ_TXWB = 1048576;     // lz_txw: IMP_MAX_TX (65536) entries of 16 bytes
+const LZ_DBM = 33558528 - TL_WASM_TF * (33558528 - 135168);     // the dictionary's mapping: LZ_DB, then a page whose first word is the published count
+const LZ_TXWB = 1048576 - TL_WASM_TF * (1048576 - 262144);     // lz_txw: IMP_MAX_TX (65536) entries of 16 bytes
 
 var lz_dict: u64;            // LZ_DBM
 var lz_ix: u64;              // LZ_HTB

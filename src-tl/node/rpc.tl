@@ -41,13 +41,13 @@ const RS_CAP = 1610612736;  // 1.5 GiB: the smallest ring rs_cap_for gives; past
 const RS_BPT = 512;
 const RS_KEEP_S = 180;       // TL_RPC_KEEP_S's default: a 90 s run and its read-back
 const RS_TPS = 64000;        // TL_RPC_TPS's default: the n=4 AWS bench's ~62k tx/s
-const RS_MAX = 68719476736;  // rs_mem maps this many bytes (MAP_NORESERVE); rs_cap is at most it
-const RS_SLOTS = 65536;
+const RS_MAX = 68719476736 - TL_WASM_TF * (68719476736 - 8388608);  // rs_mem maps this many bytes (MAP_NORESERVE); rs_cap is at most it
+const RS_SLOTS = 65536 - TL_WASM_TF * (65536 - 4096);
 const RS_HDR = 80;           // number, ntx, rawlen, flags, hash @32, certificate offset (rel) @64 and length @72
 const RS_TX = 128;           // per tx: sender 20 | hash 32 @32 | fee payer 20 @64 | status @88 | cum @96 | gas @104 | logs off @112 (rel) | logs len @120 ... first log index in rs_txlog
-const RS_HT = 262144;        // block hash table
-const RS_HTB = 2097152;      // its bytes (RS_HT u64 cells)
-const RS_TXHT = 1048576;     // tx hash table cells at least (rs_txht)
+const RS_HT = 262144 - TL_WASM_TF * (262144 - 16384);        // block hash table
+const RS_HTB = 2097152 - TL_WASM_TF * (2097152 - 131072);      // its bytes (RS_HT u64 cells)
+const RS_TXHT = 1048576 - TL_WASM_TF * (1048576 - 16384);     // tx hash table cells at least (rs_txht)
 const RS_TXI_MASK = 65535;   // a tx hash table cell's index bits (IMP_MAX_TX - 1)
 const RS_TXN_LIM = 281474976710656;  // block numbers it indexes are below 2^48
 const RS_PROBE = 16;
@@ -1151,7 +1151,7 @@ var rpc_edata_n: u64;
 var rpc_edata_on: u64;
 var rpc_edata_str: u64;      // 1: the data is a string, 2: raw JSON, else bytes
 var rpc_req_base: u64;       // the request body's first byte (rpc_call.tl's serde error columns)
-const RPC_EDATA_CAP = 16777216;
+const RPC_EDATA_CAP = 16777216 - TL_WASM_TF * (16777216 - 262144);
 
 @total @once fn rpc_err_init() -> u64 {
     if rpc_emsg == 0 {
