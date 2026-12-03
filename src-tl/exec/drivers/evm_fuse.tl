@@ -88,7 +88,7 @@ fn fz_check(c: u64, id: u64) -> u64 {
     ev_halt_op = 0;
     ev_halt_gas = 0;
     ev_halt_sp = 0;
-    w_zero(fz_w);
+    w_zero(fz_wp());
     let r = ev_exec_frame(EV_REC, code, n, fz_c, fz_s, fz_wp(), 0, 0, 0, g, 0);
     ev_trace = 0;
     return r;

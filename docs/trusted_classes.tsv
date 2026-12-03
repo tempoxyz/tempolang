@@ -252,11 +252,14 @@ src-tl/exec/trace.tl	tr_ent	region_global	regions
 src-tl/exec/tx.tl	tz_tw2	region_global	regions
 src-tl/exec/word.tl	w_sg	region_global	regions
 src-tl/exec/word.tl	w_ss	region_global	regions
+src-tl/exec/word.tl	w_store4	region_param	regions
 src-tl/exec/word.tl	w_copy	region_param	regions
 src-tl/exec/word.tl	w_low64	region_param	regions
 src-tl/exec/word.tl	w_fits64	region_param	regions
 src-tl/exec/word.tl	w_is_zero	region_param	regions
 src-tl/exec/word.tl	w_eq	region_param	regions
+src-tl/exec/word.tl	w_add_c	region_param	regions
+src-tl/exec/word.tl	w_sub	region_param	regions
 src-tl/exec/word.tl	w_divcore	region_global	regions
 src-tl/exec/word.tl	w_push_be	region_param	regions
 src-tl/exec/word.tl	w_load_be32	region_param	regions

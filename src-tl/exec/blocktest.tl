@@ -558,7 +558,7 @@ fn bt_names_init() -> u64 {
 }
 
 // Address word from its three big-endian chunks (4, 8 and 8 bytes).
-@total fn bt_addr_set(w: u64, hi: u64, mid: u64, lo: u64) -> u64 {
+@total @span(w, 32, return, 32) fn bt_addr_set(w: u64, hi: u64, mid: u64, lo: u64) -> u64 {
     w_store4(w, lo, mid, hi, 0);
     return w;
 }
@@ -768,10 +768,11 @@ fn bt_config(test: u64) -> u64 {
     if i == 7 || i == 15 {
         let e = rlp_uint(p, lim, 32);
         if e != 0 { return e; }
-        let d = h + H_DIFF;
+        let o = H_DIFF;
         if i == 15 {
-            d = h + H_BASEFEE;
+            o = H_BASEFEE;
         }
+        let d = h + o;
         w_zero(d);
         if rd_len > 0 {
             w_from_be(d, rd_off, 0, rd_len);
@@ -1397,7 +1398,7 @@ fn bt_syscall(aw: u64, d: u64, n: u64, fork: u64, checked: u64) -> u64 {
     let sys = sx_slot(bt_addr_set(bt_tw(18), 0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFE));
     if sys >= SX_MAXA { bt_bad(99); return 0; }
     ev_origin = sys;
-    w_zero(ev_price);
+    w_zero(ev_pricep());
     sx_warm_acct(sys);
     sx_warm_acct(t);
     let zero = bt_tw(17);

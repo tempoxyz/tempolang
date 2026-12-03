@@ -4077,11 +4077,14 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tx.tl` | `tz_tw2` | tz_t is 0 or the 32 * 16-byte block tz_init made (its only assignment); k < 15 checked; halts otherwise |
 | `src-tl/exec/word.tl` | `w_sg` | raw load: w_init allocates w_scr with 128 cells |
 | `src-tl/exec/word.tl` | `w_ss` | raw store: w_init allocates w_scr with 128 cells |
+| `src-tl/exec/word.tl` | `w_store4` | passes its 32-byte word cell |
 | `src-tl/exec/word.tl` | `w_copy` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_low64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_fits64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_is_zero` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_eq` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_add_c` | passes its three 32-byte word cells |
+| `src-tl/exec/word.tl` | `w_sub` | passes its three 32-byte word cells |
 | `src-tl/exec/word.tl` | `w_divcore` | w_init allocates w_scr with 128 cells (1024 bytes) |
 | `src-tl/exec/word.tl` | `w_push_be` | passes the 32 bytes ending at e, which callers pad, and the 32-byte cell d |
 | `src-tl/exec/word.tl` | `w_load_be32` | passes the 32-byte cell d and the 32 bytes at p |

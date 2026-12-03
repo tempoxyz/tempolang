@@ -4487,6 +4487,9 @@ unitless hd_set_len "a status (0, or 1 + a helper code) of loading a checked len
 // write (hd_fp_init, hd_ka_init, hd_kc_init: 32 bytes each; ap_init: the
 // environment) write what the first block would.
 @init fn hd_static_init() -> u64 {
+    sx_init();
+    sx_dl_map();
+    tp_cred_map();
     tz_map();
     tr_map();
     tr_steps_map();
