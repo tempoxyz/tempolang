@@ -391,6 +391,10 @@ fn xg_fill_print() -> u64 {
     put_num(xg_fs[4] / 1000);
     put(' '); put('d'); put('3'); put('_'); put('s'); put('t'); put('o'); put('r'); put('e'); put('=');
     put_num(wadd(d3_stat(10), d3_stat(11)));
+    put(' '); put('d'); put('3'); put('_'); put('u'); put('n'); put('k'); put('=');
+    put_num(d3_stat(5));
+    put(' '); put('d'); put('3'); put('_'); put('k'); put('p'); put('o'); put('p'); put('s'); put('=');
+    put_num(d3_stat(8));
     return 0;
 }
 

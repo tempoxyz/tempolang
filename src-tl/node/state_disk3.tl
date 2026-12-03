@@ -2948,6 +2948,9 @@ fn sf_store_block() -> u64 {
     if i == 4 {
         return d3_n_fills_s;
     }
+    if i == 5 {
+        return d3_n_unk;
+    }
     if i == 6 {
         return d3_n_keeps;
     }
