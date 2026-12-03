@@ -54,7 +54,6 @@ src-tl/crypto/ctx86.tl	cx_open	syscall	crypto
 src-tl/crypto/ctx86.tl	cx_argv	argv	crypto
 src-tl/crypto/drivers/bls_bench.tl	bb_argv	argv	crypto
 src-tl/crypto/drivers/keccak_many.tl	km_guard	syscall	crypto
-src-tl/crypto/hooks.tl	srq_flush	region_param	crypto
 src-tl/crypto/jit_map.tl	jm_env_read	syscall	crypto
 src-tl/crypto/jit_map.tl	jm_nb	region_param	crypto
 src-tl/crypto/keccak.tl	keccak256_many	region_param	crypto
