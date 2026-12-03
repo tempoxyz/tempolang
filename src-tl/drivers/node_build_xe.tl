@@ -23,6 +23,7 @@ var nbx_np: u64;                   // proposals made
 @span(parent, 32, out, 32) fn nb_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if nbx_np == 0 {
         nbx_sk = imp_env(bufaddr(nbx_k1), 12, 0);
+        nbh_start();
     }
     let r = xg_propose(parent, view, ts_ms, out);
     nbx_np = wadd(nbx_np, 1);
@@ -68,5 +69,176 @@ fn nb_prop_summary() -> u64 {
     nbx_kw(9, xsv_n_snd);
     x3_result();                     // TL_XE=3 (src-tl/xe/xe_x3.tl): x3_hot= x3_gen= ...
     xfp_result();                    // footprints (src-tl/xe/xe_fp.tl): xfp_n= xfp_keys= ...
+    nbh_end();                       // TL_NB_HOG's line
     return 0;
 }
+
+// TL_NB_HOG=<k> (a Hand measurement knob, off by default): k processes
+// forked at the first proposal that burn CPU in ~20 us quanta beside the
+// build (a stand-in for the node's front workers, which the offline
+// builder has none of), and with TL_NB_HOG_Y=<n> the first n of them sleep
+// while an r3 close is in flight (store/state_r3.tl sr3_fy_wait, the close
+// word TL_XE_FYIELD=1 posts). The summary's nbh line: hogs= y= q= (quanta
+// done by all, by the yielding ones) yq= slept_ms= sleeps=.
+var nbh_k1: [u8; 16] = "TL_NB_HOG=";
+var nbh_k2: [u8; 16] = "TL_NB_HOG_Y=";
+var nbh_k3: [u8; 24] = "TL_NB_HOG_NICE=";
+var nbh_k4: [u8; 16] = "TL_NB_PIN=";
+var nbh_pin: u64;                  // TL_NB_PIN=1: the builder (the leader) on CPU 0, the hogs on CPUs 1 ..; 2: r3's workers off CPU 0 too
+var nbh_mk: [u8; 128];
+var nbh_nice: u64;
+var nbh_t0: u64;                   // the first proposal's clock and the builder's thread CPU then (nbh line: lwall_ms, lcpu_ms)
+var nbh_c0: u64;                 // TL_NB_HOG_NICE=1: the hogs at nice 19 (setpriority), the r3 workers above them
+var nbh_n: u64;
+var nbh_y: u64;
+var nbh_sh: u64;                   // 4 KiB shared: hog h's quanta @64 h, slept ns @64 h + 8, sleeps @64 h + 16; stop @4088
+var nbh_buf: [u64; 32768];
+var nbh_m: [u8; 8] = "nbh";
+
+@span(return, 4096) fn nbh_shm() -> u64 {
+    if nbh_sh == 0 {
+        exit(95);
+    }
+    return nbh_sh;
+}
+
+@halts("a hog: runs until its parent stops it or dies") fn nbh_run(h: u64, y: u64, ppid: u64) -> ! {
+    r3s_pdeath(ppid);
+    if nbh_nice == 1 {
+        syscall6(141, 0, 0, 19, 0, 0, 0);
+    }
+    if nbh_pin != 0 {
+        nbh_mask(0, 0);
+    }
+    let x = wadd(h, 88172645463325252);
+    let q = 0;
+    let it = 0;
+    while it < 1099511627776 fuel 1099511627776 {
+        it = it + 1;
+        let i = 0;
+        while i < 4096 fuel 4096 {
+            x = wadd(wmul(x, 6364136223846793005), 1442695040888963407);
+            let j = (x >> 33) & 32767;
+            nbh_buf[j] = nbh_buf[j] ^ x;
+            i = i + 1;
+        }
+        q = wadd(q, 1);
+        pf_w64(nbh_shm(), 4096, 64 * (h & 31), q);
+        if y == 1 {
+            let ns = sr3_fy_wait(20000000);
+            if ns != 0 {
+                pf_w64(nbh_shm(), 4096, 64 * (h & 31) + 8, wadd(pf_r64(nbh_shm(), 4096, 64 * (h & 31) + 8), ns));
+                pf_w64(nbh_shm(), 4096, 64 * (h & 31) + 16, wadd(pf_r64(nbh_shm(), 4096, 64 * (h & 31) + 16), 1));
+            }
+        }
+        if pf_r64(nbh_shm(), 4096, 4088) != 0 {
+            exit(0);
+        }
+    }
+    exit(0);
+    return 0;
+}
+
+// sched_setaffinity(pid) to CPU 0 alone (one 1) or to the builder's
+// allowed CPUs (nbh_am, read before it pinned itself) less CPU 0 (one 0).
+var nbh_am: [u8; 128];
+fn nbh_mask(pid: u64, one: u64) -> u64 {
+    let i = 0;
+    while i < 128 fuel 128 {
+        nbh_mk[i] = nbh_am[i];
+        if one == 1 {
+            nbh_mk[i] = 0;
+        }
+        i = i + 1;
+    }
+    if one == 1 {
+        nbh_mk[0] = 1;
+    } else {
+        nbh_mk[0] = nbh_am[0] & 254;
+    }
+    return syscall6(203, pid, 128, bufaddr(nbh_mk), 0, 0, 0);
+}
+
+fn nbh_start() -> u64 {
+    nbh_pin = imp_env(bufaddr(nbh_k4), 10, 0);
+    nbh_t0 = r3s_now();
+    nbh_c0 = r3s_clock(3);
+    if nbh_pin != 0 {
+        syscall6(204, 0, 128, bufaddr(nbh_am), 0, 0, 0);
+        nbh_mask(0, 1);
+        if nbh_pin == 2 {
+            let w = 0;
+            while w < r3_r && w < R3_WMAX fuel 16 {
+                let pid = r3_shr(1024 * w + R3_C_PID);
+                if pid != 0 {
+                    nbh_mask(pid, 0);
+                }
+                w = w + 1;
+            }
+        }
+    }
+    nbh_n = imp_env(bufaddr(nbh_k1), 10, 0);
+    nbh_y = imp_env(bufaddr(nbh_k2), 12, 0);
+    nbh_nice = imp_env(bufaddr(nbh_k3), 15, 0);
+    if nbh_n == 0 {
+        return 0;
+    }
+    if nbh_n > 32 {
+        nbh_n = 32;
+    }
+    nbh_sh = os_shm(4096, 0, 95);
+    let ppid = r3s_getpid();
+    let h = 0;
+    while h < nbh_n fuel 32 {
+        if r3s_fork() == 0 {
+            let y = 0;
+            if h < nbh_y {
+                y = 1;
+            }
+            nbh_run(h, y, ppid);
+            exit(0);
+        }
+        h = h + 1;
+    }
+    return 0;
+}
+
+fn nbh_end() -> u64 {
+    put('\n');
+    put('n'); put('b'); put('l'); put(' '); put('l'); put('w'); put('a'); put('l'); put('l'); put('_'); put('m'); put('s'); put('=');
+    put_num(wsub(r3s_now(), nbh_t0) / 1000000);
+    put(' '); put('l'); put('c'); put('p'); put('u'); put('_'); put('m'); put('s'); put('=');
+    put_num(wsub(r3s_clock(3), nbh_c0) / 1000000);
+    if nbh_n == 0 {
+        return 0;
+    }
+    pf_w64(nbh_shm(), 4096, 4088, 1);
+    let q = 0;
+    let yq = 0;
+    let ns = 0;
+    let k = 0;
+    let h = 0;
+    let sh = nbh_shm();
+    while h < 32 fuel 32 {
+        if h < nbh_n {
+            let v = pf_r64(sh, 4096, 64 * h);
+            q = wadd(q, v);
+            if h < nbh_y {
+                yq = wadd(yq, v);
+            }
+            ns = wadd(ns, pf_r64(sh, 4096, 64 * h + 8));
+            k = wadd(k, pf_r64(sh, 4096, 64 * h + 16));
+        }
+        h = h + 1;
+    }
+    put('\n');
+    put('n'); put('b'); put('h'); put(' '); put('h'); put('o'); put('g'); put('s'); put('=');
+    put_num(nbh_n);
+    put(' '); put('y'); put('='); put_num(nbh_y);
+    put(' '); put('q'); put('='); put_num(q);
+    put(' '); put('y'); put('q'); put('='); put_num(yq);
+    put(' '); put('s'); put('l'); put('e'); put('p'); put('t'); put('_'); put('m'); put('s'); put('='); put_num(ns / 1000000);
+    put(' '); put('s'); put('l'); put('e'); put('e'); put('p'); put('s'); put('='); put_num(k);
+    return 0;
+}
+
