@@ -1704,7 +1704,9 @@ fn bt_root(m: u64, out: u64) -> u64 {
     }
     let ef = bt_exec_fork(f);
     bt_set_env(f);
-    bt_dirty = BtDirty.Dirty;
+    if bt_dirty == BtDirty.Clean {
+        bt_dirty = BtDirty.Dirty;
+    }
     // system calls before the transactions
     let aw = bt_tw(7);
     bt_syscall(bt_addr_set(aw, 0x000F3DF6, 0xD732807EF1319FB7, 0xB8BB8522D0BEAC02), h + H_BEACON, 32, f, 0);
@@ -2056,6 +2058,24 @@ fn bt_run_test(test: u64) -> u64 {
     return 0;
 }
 
+// The mode argv[1] names by its first byte c: 'w' sets why, 'm' the mutants
+// mode (each only from its unset state); anything else is the count mode, 1.
+fn bt_mode_arg(c: u64) -> u64 {
+    if c == 'w' {
+        if bt_why == BtWhy.Quiet {
+            bt_why = BtWhy.Why;
+        }
+        return 0;
+    }
+    if c == 'm' {
+        if bt_mode_mut == BtMut.Plain {
+            bt_mode_mut = BtMut.Mutate;
+        }
+        return 0;
+    }
+    return 1;
+}
+
 @nondeterministic("the blocktest command's entry: reads argc to choose the why, count or mutants mode; the tests it runs come from stdin and every function it calls is checked") fn bt_main() -> u64 {
     exec_init();
     er_init();
@@ -2081,13 +2101,7 @@ fn bt_run_test(test: u64) -> u64 {
     let count = 0;
     if argc() > 1 {
         st_argv(1);
-        if st_ld8(st_t0p(), 32, 0) == 'w' {
-            bt_why = BtWhy.Why;
-        } else if st_ld8(st_t0p(), 32, 0) == 'm' {
-            bt_mode_mut = BtMut.Mutate;
-        } else {
-            count = 1;
-        }
+        count = bt_mode_arg(st_ld8(st_t0p(), 32, 0));
         st_t0 = w_new();
     }
     j_read_stdin();
