@@ -87,3 +87,8 @@ var st_kempty: u64;                // keccak("")'s address (store/state.tl's; no
 fn sr3_fy_wait(max_ns: u64) -> u64 {
     return 0;
 }
+
+// r3 worker w's pid (store/state_r3.tl): disk3's r3 is its own, none here.
+@total fn sr3_wpid(w: u64) -> u64 {
+    return 0;
+}
