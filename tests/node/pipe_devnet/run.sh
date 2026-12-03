@@ -67,7 +67,8 @@
 #              docs/engine/state_iface.md section 7; its XP lines must show
 #              the kernel ran, xe_tx > 0; with TL_XE_TXRH=1 or 2 in
 #              VAL_ENV, that xe_seal.tl's helper answered transactions
-#              roots, txrh > 0): VAL's backend (a bundle with
+#              roots, txrh > 0; with TL_XE_SEALH=1 or 2, transactions
+#              roots and receipts roots, txrh > 0 and rrh > 0): VAL's backend (a bundle with
 #              bin/DATADIR_V2 is disk3; disk2 is retired)
 #   T15        1: every fork the genesis leaves unscheduled at time 0 (T14,
 #              T15), as scripts/storage/load.sh's chain (default 0)
@@ -228,6 +229,8 @@ case $VAL_STATE in xe|xe_r3|xe_d3) XE_VAL=1 ;; esac
 [ "$VAL_STATE" = xe_r3 ] && echo " $VAL_ENV " | grep -q ' TL_XE=4 ' && XE_X4=1
 XE_TXRH=0
 [ "$XE_VAL" = 1 ] && echo " $VAL_ENV " | grep -q ' TL_XE_TXRH=[12] ' && XE_TXRH=1
+XE_SEALH=0
+[ "$XE_VAL" = 1 ] && echo " $VAL_ENV " | grep -q ' TL_XE_SEALH=[12] ' && XE_SEALH=1 && XE_TXRH=1
 case $VAL_STATE in xe|xe_r3) VAL_STATE=full ;; esac
 # xe over disk3 runs on disk3's datadir v2, its kernel on (TL_XE=1) and its
 # mempool in the consensus process (TL_SPLITVAL=0: xe's v0 feed takes the
@@ -566,6 +569,14 @@ xe_check() {
     th=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) if ($i ~ /^txrh=/ && substr($i, 6) + 0 > m) m = substr($i, 6) + 0 } END { print m + 0 }' "$W/$1.out")
     tl=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) if ($i ~ /^txrh_l=/ && substr($i, 8) + 0 > m) m = substr($i, 8) + 0 } END { print m + 0 }' "$W/$1.out")
     [ "$th" -gt 0 ] && ok "$1: TL_XE_TXRH's helper answered $th blocks' transactions roots ($tl rooted on L)" || bad "$1: TL_XE_TXRH's helper answered no transactions root (txrh 0, $tl rooted on L)"
+  fi
+  # TL_XE_SEALH=1 or 2: the receipts roots too (rrh, cumulative; with 2
+  # each one compared with L's)
+  if [ "$XE_SEALH" = 1 ]; then
+    local rh rl
+    rh=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) if ($i ~ /^rrh=/ && substr($i, 5) + 0 > m) m = substr($i, 5) + 0 } END { print m + 0 }' "$W/$1.out")
+    rl=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) if ($i ~ /^rrh_l=/ && substr($i, 7) + 0 > m) m = substr($i, 7) + 0 } END { print m + 0 }' "$W/$1.out")
+    [ "$rh" -gt 0 ] && ok "$1: TL_XE_SEALH's helper answered $rh blocks' receipts roots ($rl rooted on L)" || bad "$1: TL_XE_SEALH's helper answered no receipts root (rrh 0, $rl rooted on L)"
   fi
 }
 # keep_fail_check <name>: with KEEP_FAIL=h, the failed append of block h

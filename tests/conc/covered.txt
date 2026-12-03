@@ -53,6 +53,9 @@ xe/xe_ring.tl:xq_kick
 xe/xe_ring.tl:xq_sleep
 xe/xe_seal.tl:xsl_hpost
 xe/xe_seal.tl:xsl_hwait
+xe/xe_seal.tl:xsl_rpost
+xe/xe_seal.tl:xsl_rserve
+xe/xe_seal.tl:xsl_rwait
 xe/xe_seal.tl:xsl_serve
 xe/xe_seal.tl:xsl_stop
 xe/xe_stage.tl:xsg_close

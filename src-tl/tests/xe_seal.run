@@ -3,7 +3,9 @@
 # all of them or none in two lines, the last with the transactions
 # trie on the helper process (xsl_start); every receipt byte for byte,
 # both roots and the bloom); and the canary, which must catch all three of
-# its planted faults (exit 1).
+# its planted faults (exit 1). Then the receipts trie on the helper
+# (xsl_rpost: posted, answered, rooted by the caller's copy, refused, two
+# posts at once, the helper killed).
 1 1
 1 2
 2 1 40000
@@ -12,3 +14,5 @@
 2 4 2000 0
 2 5 40000 55 1
 !1 3 1
+5 1
+5 2
