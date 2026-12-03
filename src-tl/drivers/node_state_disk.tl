@@ -1125,11 +1125,13 @@ fn main() -> u64 {
     ovl_drop(0);
     d_check(bufaddr(d_head_root), 'e', 0);
     // "K <n>": how many of those blocks the store finalized from a kept
-    // root (disk2; 0 elsewhere)
+    // root (disk2; 0 elsewhere), read before the line starts (a build's
+    // eng_kept_fast may print its own lines)
     if d_print == 1 {
+        let kf1 = eng_kept_fast();
         put('K');
         put(' ');
-        put_num(wsub(eng_kept_fast(), kf0));
+        put_num(wsub(kf1, kf0));
         put('\n');
     }
     // stacked blocks (the voter's path): three pending blocks, each on

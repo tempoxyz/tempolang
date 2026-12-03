@@ -2317,6 +2317,7 @@ var v2q_xmax: u64;
 session SlotIter {
     -> SlotsOpen by v2_slots_iter;
     SlotsOpen: v2_next;
+    SlotsOpen: v2_slots_fin;
     SlotsOpen -> by v2_slots_end;
 }
 
@@ -2343,6 +2344,18 @@ var v2_sit: V2SlotIt;
         v2l_it_slots(bufaddr(v2_it_own));
     }
     return 1;
+}
+
+// The open iteration narrowed to the finalized state: the kept
+// (unfinalized) layers above it skipped, as v2_account_fin skips them
+// (STATE_FILES=disk3's stored-storage checks read the committed head's
+// slots without popping the kept layers).
+fn v2_slots_fin(t: SlotsOpen) -> u64 {
+    v2l_it_on = V2lIt.Off;
+    if v2_it_on == V2It.On {
+        v2l_it_slots_to(bufaddr(v2_it_own), v2l_fcount());
+    }
+    return 0;
 }
 
 // The iteration closed: the next v2_slots_iter may open one.

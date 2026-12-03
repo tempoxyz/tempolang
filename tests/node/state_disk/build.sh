@@ -70,10 +70,16 @@ if [ "$MODE" = disk3 ]; then
   # handler notes its own (node/handler.tl hd_seen_note, into the
   # hd_snk node/state_disk3_pfstub.tl declares; d3h_noted reads it), and
   # its hashed key left as the store's hint, as selection leaves a worker's
-  # (node/handler.tl hd_seen_at; d3h_answer1 takes it)
+  # (node/handler.tl hd_seen_at; d3h_answer1 takes it); before K's line
+  # a "KU <storage checks of the finalized store's slots> <kept layers
+  # popped>" line, both counted over the pipelined blocks
   cat > "$TMPD/d3_shim.tl" <<'EOF'
 @span(out, 32) fn eng_root(out: u64) -> u64 { return d3_store_root(out); }
-fn eng_kept_fast() -> u64 { dkc_line(); if d3s_stat(0) == 1 { d3s_report(); } return d3_kept_fins(); }
+var d_ku_on: u64;
+var d_ku_u: u64;
+var d_ku_p: u64;
+fn eng_kept_fast() -> u64 { dkc_line(); if d3s_stat(0) == 1 { d3s_report(); } d_ku_line(); return d3_kept_fins(); }
+fn d_ku_line() -> u64 { d_ku_on = wadd(d_ku_on, 1); if d_ku_on == 1 { d_ku_u = d3_n_unk; d_ku_p = d3_n_kpops; } if d_ku_on == 2 { put('K'); put('U'); put(' '); put_num(wsub(d3_n_unk, d_ku_u)); put(' '); put_num(wsub(d3_n_kpops, d_ku_p)); put(10); } return 0; }
 fn imp_env(key: u64, klen: u64, def: u64) -> u64 { return def; }
 var sf_canary: u64;
 var d_hkb: [u8; 32];

@@ -1202,8 +1202,9 @@ pfline() { grep '^state_disk3: pf blocks ' "$1" | tail -1; }
 [ -n "${PART:-}" ] || pipe_runs
 
 if part a; then
+KU_SEEDS=0
 for s in $(seq 1 "$SEEDS"); do
-  cp --sparse=always "$W/a.v2" "$W/b.v2"
+  cp --sparse=always "$W/a.v2" "$W/b.v2"; rm -f "$W/b.v2.wal" "$W/b.v2.ndbw" "$W/b.v2.ndbc0" "$W/b.v2.ndbc1"
   rf=0; rd=0
   "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
   "$W/s3" "$STEPS" "$s" 0 16 "$W/b.v2" 1 < "$W/g.lines" > "$W/d.out" || rd=$?
@@ -1214,6 +1215,16 @@ for s in $(seq 1 "$SEEDS"); do
   # batch v2 kept when they were sealed (all 48 in every seed run)
   k=$(sed -n 's/^K //p' "$W/d.out")
   [ -n "$k" ] && [ "$k" -ge 40 ] && ok "seed $s: $k of 48 pipelined blocks finalized from kept roots" || bad "seed $s: kept-root finalizations $k"
+  # a storage check in the pipeline phase that reads the finalized
+  # store's slots (node/state_disk3.tl d3_stored_left and d3_any_stored:
+  # zeroed slots on the path, or a stored root v2 left unknown) skips the
+  # kept layers, all on the path, and pops none of them (the "KU <checks>
+  # <pops>" line): the chain of kept roots goes on after it
+  ku=$(sed -n 's/^KU //p' "$W/d.out"); ku_n=${ku% *}; ku_p=${ku#* }
+  if [ -n "$ku" ] && [ "$ku_p" = 0 ]; then
+    ok "seed $s: $ku_n finalized-store storage checks in the pipeline phase, no kept layer popped"
+    [ "$ku_n" -gt 0 ] && KU_SEEDS=$((KU_SEEDS + 1))
+  else bad "seed $s: the pipeline phase popped kept layers: KU '$ku', K $k"; fi
   # kills: the same run on a fresh copy (no WAL yet), killed with SIGKILL
   # once early (before its first merge, as a node stopped after a few
   # blocks) and once later; reopened, the store starts at the import's
@@ -1233,6 +1244,10 @@ for s in $(seq 1 "$SEEDS"); do
     else bad "seed $s: killed at $ms ms, reopen exit $rk root $g: $(head -c 200 "$W/k.out" | tr '\n' ' ')"; fi
   done
 done
+# how many seeds' pipeline phases checked the finalized store's slots: few
+# do (one of 16 seeds at 400 steps), so a short run may have none, and the
+# per-seed verdict above then holds for no such check
+echo "note $KU_SEEDS of $SEEDS seeds checked the finalized store's slots in the pipeline phase"
 
 # eviction (store/v3_rt.tl v3t_evict, at commits over the budget): with a
 # 1 MiB budget the runs stay alike, each seed evicts at least once, and the
@@ -1349,7 +1364,7 @@ if [ "$r2" = 0 ]; then ok "restart: the second workload passes"; else bad "resta
 
 # no preimages: alike, or exit 97 at a storage check that needs them
 for s in 1 2; do
-  cp --sparse=always "$W/n.v2" "$W/c.v2"
+  cp --sparse=always "$W/n.v2" "$W/c.v2"; rm -f "$W/c.v2.wal" "$W/c.v2.ndbw" "$W/c.v2.ndbc0" "$W/c.v2.ndbc1"
   rf=0; rn=0
   "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
   "$W/s3" "$STEPS" "$s" 0 16 "$W/c.v2" 1 < "$W/g.lines" > "$W/n.out" || rn=$?
