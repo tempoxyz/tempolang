@@ -81,6 +81,8 @@ Method: the D1 rows'. Harness and node both at 34f94552e (after 6875a7f2f, so no
 
 ## xe over disk3 at 75 GiB, phase 2 with the early stream: TL_XE_P2H=1 against off, N=3 interleaved, at 2e7bafba8 (2026-12-03): cap-bound, 1 GiB verify chains Rust-replayed
 
+**harness d8eb79a38..6875a7f2f^: absolute tx/s ~8% low, A/B deltas within the run still valid** (recorded harness: cd2962040, the base of 2e7bafba8).
+
 **With TL_XE_D3P2=1 TL_XE_P2S=1, TL_XE_P2H=1 (r3's workers run a hash-ahead pass after each early batch) cuts the leader's root wait p2_rt from 0.871 to 0.715 µs/tx (medians, -18%) and x3_root from 1.374 to 1.220 µs/tx (-11%). The early stream on L (p2_st) rises 0.843 -> 0.902 µs/tx, the cost of publishing the pass records. Included tx/s is 69,627 against 68,773 cold (+1.2%) and 77,452 against 76,968 warm (+0.6%): every P2H run is above every off run in both phases. Every run is cap-bound (memory.max reached, 0 OOM kills).**
 
 The change: the TL_XE_P2H commit (2e7bafba8 on the box: cd2962040 plus the switch). One bundle (mio_ab.sh build, kind xd) for both arms; only TL_XE_P2H differs. One m4-metal-large in AMS (pyramid-prd-p2h-ab-4bc0, server sv_dYjv5rE8wNqp7, EPYC 9254), clock gate 4,059-4,061 MHz on cores 0-7 before every run, all six runs valid.
@@ -134,6 +136,8 @@ Method: the D1 rows'. xe_box.sh d3run, plain bloat75gf, one bundle at 380f075b5 
 - Kept on by default. The NDB=1 30 s figures in the NDB 5-minute gate section below (0ed5c8296, unverified) are consistent with this row.
 
 ## xe over disk3 at 75 GiB: phase 2's early stream (TL_XE_P2S=1) against off, both with TL_XE_D3P2=1, N=3 interleaved, at e9f693f6 (2026-12-02): stays off with phase 2, Rust-replayed
+
+**harness d8eb79a38..6875a7f2f^: absolute tx/s ~8% low, A/B deltas within the run still valid** (recorded harness: e9f693f6).
 
 **With phase 2 on (TL_XE_D3P2=1), TL_XE_P2S=1 includes 57,547 tx/s at 75 GiB (150k offered, median of 3) against 54,366 with it off (+5.9%), and Rust tempo 1.19.0 + rr_patch replayed all six chains block by block. Every P2S run is above every off run (57,182-57,729 against 53,816-54,676). The state root on L (x3_root_us) goes from 4.42-4.58 to 2.36-2.45 µs/tx, because L waits less for the root (p2_rt_us 2.87-3.07 -> 1.82-1.90) and the close stage's write-fill and cross-check (p2_wf_us 0.57-0.58, p2_xc_us 0.44-0.48) go to 0. The early stream costs 0.97-1.01 µs/tx on L at 3.60-3.61 streams per tx. Phase 2 is off by default, so this changes nothing on the default path: P2S stays off as part of the phase-2 stack.**
 e9f693f6 (TL_XE_P2S, off by default): one bundle (xe_box.sh pack, STATE_FILES=xe XE_COLD=disk3 FULL_R3=1) for both arms; only TL_XE_P2S differs. One m4-metal-large in FRA
