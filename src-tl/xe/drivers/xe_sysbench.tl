@@ -67,9 +67,53 @@ const XB_HALT = 88;
 const XB_MAXP = 16;
 
 var xb_arg: [u8; 64];
+var xb_cmd_path: [u8; 4096] = "/proc/self/cmdline";
+var xb_cmd: [u8; 4096];
+var xb_cmd_len: Len;
+var xb_cmd_ok: u64;
 
-@trusted("the argv intrinsic: at most 60 bytes of argument i into the 64-byte xb_arg; its length") fn xb_argv(i: u64) -> u64 {
-    return argv(i, xb_arg, 0, 60);
+fn xb_argv(i: u64) -> u64 {
+    if xb_cmd_ok == 0 {
+        xb_cmd_ok = 1;
+        let fd = syscall6(2, bufaddr(xb_cmd_path), 0, 0, 0, 0, 0);
+        if slt(fd, 0) == 0 {
+            let c = bufaddr(xb_cmd);
+            let got = 0;
+            let it = 0;
+            while it < 64 && got < 4096 fuel 64 {
+                it = it + 1;
+                let r = syscall6(0, fd, c + got, 4096 - got, 0, 0, 0);
+                if slt(r, 1) == 1 || r > 4096 - got {
+                    break;
+                }
+                got = got + r;
+            }
+            syscall6(3, fd, 0, 0, 0, 0, 0);
+            xb_cmd_len = got;
+        }
+    }
+    let idx = 0;
+    let k = 0;
+    while k < xb_cmd_len && k < 4096 && idx < i fuel 4096 {
+        if xb_cmd[k] == 0 {
+            idx = idx + 1;
+        }
+        k = k + 1;
+    }
+    let n = 0;
+    if idx == i {
+        while k < xb_cmd_len && k < 4096 && n < 60 fuel 60 {
+            let c = xb_cmd[k];
+            if c == 0 {
+                break;
+            }
+            xb_arg[n] = c;
+            n = n + 1;
+            k = k + 1;
+        }
+    }
+    xb_arg[n] = 0;
+    return n;
 }
 
 fn xb_num(i: u64, def: u64) -> u64 {
@@ -120,11 +164,11 @@ fn xb_num(i: u64, def: u64) -> u64 {
 }
 
 // base + off as a span of k bytes inside the span (base, n).
-@trusted("base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes") @span(base, n, return, k) fn xb_sl(base: u64, n: u64, off: Off, k: u64) -> u64 {
+@span(base, n, return, k) fn xb_sl(base: u64, n: u64, off: Off, k: u64) -> u64 {
     if off > n || k > n - off {
         return xb_halt();
     }
-    return base + off;
+    return mem_sl(base, n, off, k);
 }
 
 // ---- output ----
@@ -180,7 +224,7 @@ var xb_s_htouch: [u8; 16] = "huge_touch";
 var xb_k_nopop: [u8; 16] = " pop=fallback";
 
 // The bytes of the global array s up to its first NUL, at most n.
-@trusted("load8 of s[0..n): s names a global byte array of at least n bytes (each caller passes one with its declared size)") fn xb_ps(s: u64, n: u64) -> u64 {
+@span(s, n) fn xb_ps(s: u64, n: u64) -> u64 {
     let i = 0;
     while i < n && i < 64 fuel 64 {
         let c = load8(s + i);
@@ -265,13 +309,13 @@ fn xb_mode(m: u64) -> u64 {
     return 0;
 }
 
-fn xb_kv(k: u64, n: u64, v: u64) -> u64 {
+@span(k, n) fn xb_kv(k: u64, n: u64, v: u64) -> u64 {
     xb_ps(k, n);
     put_num(v);
     return 0;
 }
 
-fn xb_kfx(k: u64, n: u64, v: u64) -> u64 {
+@span(k, n) fn xb_kfx(k: u64, n: u64, v: u64) -> u64 {
     xb_ps(k, n);
     xb_fx(v);
     return 0;
@@ -295,20 +339,21 @@ fn xb_kfx(k: u64, n: u64, v: u64) -> u64 {
 // lines whose name holds "Huge" or "Pmd" (AnonHugePages, ShmemPmdMapped,
 // Shared_Hugetlb, Private_Hugetlb, ...).
 var xb_sm: [u8; 8192];
-var xb_sm_path: [u8; 32] = "/proc/self/smaps_rollup";
+var xb_sm_path: [u8; 4096] = "/proc/self/smaps_rollup";
 
-@trusted("open, read and close of /proc/self/smaps_rollup into the 8192-byte global xb_sm; its length, at most 8191") fn xb_sm_read() -> u64 {
+fn xb_sm_read() -> u64 {
     let n = 0;
     let fd = syscall6(2, bufaddr(xb_sm_path), 0, 0, 0, 0, 0);
     if slt(fd, 0) == 0 {
-        let more = 1;
-        while more == 1 && n < 8191 fuel 8192 {
-            let r = syscall6(0, fd, bufaddr(xb_sm) + n, 8191 - n, 0, 0, 0);
-            if slt(r, 1) == 1 || r > 8191 - n {
-                more = 0;
-            } else {
-                n = n + r;
+        let sm = bufaddr(xb_sm);
+        let it = 0;
+        while it < 64 && n < 8192 fuel 64 {
+            it = it + 1;
+            let r = syscall6(0, fd, sm + n, 8192 - n, 0, 0, 0);
+            if slt(r, 1) == 1 || r > 8192 - n {
+                break;
             }
+            n = n + r;
         }
         syscall6(3, fd, 0, 0, 0, 0, 0);
     }
@@ -1181,7 +1226,7 @@ fn xb_bar() -> u64 {
     return 0;
 }
 
-fn xb_fault_line(kind: u64, kn: u64, ns100: u64, note: u64) -> u64 {
+@span(kind, kn) fn xb_fault_line(kind: u64, kn: u64, ns100: u64, note: u64) -> u64 {
     xb_ps(xb_s_head, 16);
     xb_ps(xb_s_fault, 8);
     xb_ps(xb_k_kind, 8);

@@ -18,11 +18,55 @@ const XB_MAXQ = 16777216;         // lookups at most
 const XB_HALT = 84;
 
 var xb_arg: [u8; 64];
+var xb_cmd_path: [u8; 4096] = "/proc/self/cmdline";
+var xb_cmd: [u8; 4096];
+var xb_cmd_len: Len;
+var xb_cmd_ok: u64;
 var xb_rng: u64;
 var xb_out: [u8; 2048];           // XAI_BO
 
-@trusted("the argv intrinsic: at most 60 bytes of argument i into the 64-byte xb_arg; its length") fn xb_argv(i: u64) -> u64 {
-    return argv(i, xb_arg, 0, 60);
+fn xb_argv(i: u64) -> u64 {
+    if xb_cmd_ok == 0 {
+        xb_cmd_ok = 1;
+        let fd = syscall6(2, bufaddr(xb_cmd_path), 0, 0, 0, 0, 0);
+        if slt(fd, 0) == 0 {
+            let c = bufaddr(xb_cmd);
+            let got = 0;
+            let it = 0;
+            while it < 64 && got < 4096 fuel 64 {
+                it = it + 1;
+                let r = syscall6(0, fd, c + got, 4096 - got, 0, 0, 0);
+                if slt(r, 1) == 1 || r > 4096 - got {
+                    break;
+                }
+                got = got + r;
+            }
+            syscall6(3, fd, 0, 0, 0, 0, 0);
+            xb_cmd_len = got;
+        }
+    }
+    let idx = 0;
+    let k = 0;
+    while k < xb_cmd_len && k < 4096 && idx < i fuel 4096 {
+        if xb_cmd[k] == 0 {
+            idx = idx + 1;
+        }
+        k = k + 1;
+    }
+    let n = 0;
+    if idx == i {
+        while k < xb_cmd_len && k < 4096 && n < 60 fuel 60 {
+            let c = xb_cmd[k];
+            if c == 0 {
+                break;
+            }
+            xb_arg[n] = c;
+            n = n + 1;
+            k = k + 1;
+        }
+    }
+    xb_arg[n] = 0;
+    return n;
 }
 
 fn xb_num(i: u64, def: u64) -> u64 {
@@ -78,19 +122,19 @@ var xb_words: [u8; 128] = "xe_aix bench accts=| pages=| got=| mode=| hot=| looku
 }
 
 // Address i of the n at p (20 bytes each).
-@trusted("p maps 20 * n bytes (the caller's xo_map of that size) and i < n is checked, so the 20 bytes at p + 20 i are mapped; halts otherwise") @span(return, 20) fn xb_ad(p: u64, n: u64, i: u64) -> u64 {
-    if i >= n {
+@span(p, nb, return, 20) fn xb_ad(p: u64, nb: u64, n: u64, i: u64) -> u64 {
+    if i >= n || i >= XB_MAXA {
         exit(XB_HALT);
     }
-    return p + 20 * i;
+    return mem_sl(p, nb, 20 * i, 20);
 }
 
 // The XAI_B addresses from i on (i + XAI_B <= n checked).
-@trusted("p maps 20 * n bytes (the caller's xo_map) and i + XAI_B <= n is checked, so XAI_BA bytes from p + 20 i are mapped; halts otherwise") @span(return, XAI_BA) fn xb_batch(p: u64, n: u64, i: u64) -> u64 {
-    if i + XAI_B > n {
+@span(p, nb, return, XAI_BA) fn xb_batch(p: u64, nb: u64, n: u64, i: u64) -> u64 {
+    if i > n || n - i < XAI_B || i >= XB_MAXA {
         exit(XB_HALT);
     }
-    return p + 20 * i;
+    return mem_sl(p, nb, 20 * i, XAI_BA);
 }
 
 fn main() -> u64 {
@@ -130,7 +174,7 @@ fn main() -> u64 {
     let as = xo_map(ab, XO_PRIV | XO_POP);
     let i = 0;
     while i < na && i < XB_MAXA fuel XB_MAXA {
-        let p = xb_ad(as, na, i);
+        let p = xb_ad(as, ab, na, i);
         store64(p, xb_next());
         store64(p + 8, xb_next());
         store64(p + 12, xb_next());
@@ -139,11 +183,11 @@ fn main() -> u64 {
     let bad = 0;
     i = 0;
     while i + XAI_B <= na && i < XB_MAXA fuel XB_MAXA {
-        bad = wadd(bad, xai_insert_many(xb_batch(as, na, i), XAI_B, bufaddr(xb_out)));
+        bad = wadd(bad, xai_insert_many(xb_batch(as, ab, na, i), XAI_B, bufaddr(xb_out)));
         i = i + XAI_B;
     }
     while i < na && i < XB_MAXA fuel XB_MAXA {
-        if xai_put(xb_ad(as, na, i)) == XAI_NONE {
+        if xai_put(xb_ad(as, ab, na, i)) == XAI_NONE {
             bad = wadd(bad, 1);
         }
         i = i + 1;
@@ -153,8 +197,8 @@ fn main() -> u64 {
     let qs = xo_map(qb, XO_PRIV | XO_POP);
     i = 0;
     while i < nq && i < XB_MAXQ fuel XB_MAXQ {
-        let src = xb_ad(as, na, xb_next() % hot);
-        let dst = xb_ad(qs, nq, i);
+        let src = xb_ad(as, ab, na, xb_next() % hot);
+        let dst = xb_ad(qs, qb, nq, i);
         store64(dst, load64(src));
         store64(dst + 8, load64(src + 8));
         store64(dst + 12, load64(src + 12));
@@ -166,13 +210,13 @@ fn main() -> u64 {
     i = 0;
     if mode == 1 {
         while i + XAI_B <= nq && i < XB_MAXQ fuel XB_MAXQ {
-            xai_find_many(xb_batch(qs, nq, i), XAI_B, bufaddr(xb_out));
+            xai_find_many(xb_batch(qs, qb, nq, i), XAI_B, bufaddr(xb_out));
             sink = wadd(sink, load64(bufaddr(xb_out) + 8 * 255));
             i = i + XAI_B;
         }
     } else if mode == 0 {
         while i < nq && i < XB_MAXQ fuel XB_MAXQ {
-            sink = wadd(sink, xai_find(xb_ad(qs, nq, i)));
+            sink = wadd(sink, xai_find(xb_ad(qs, qb, nq, i)));
             i = i + 1;
         }
     }

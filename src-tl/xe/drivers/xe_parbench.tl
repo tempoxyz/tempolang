@@ -43,46 +43,41 @@ var xpb_cpus: [u64; 16];
 var xpb_dg: [u64; 4];
 var xpb_dg2: [u64; 4];
 var xpb_words: [u8; 512] = "xe_par bench=|accounts=|txs=|P=|pmode=|ws=|huge=|blocks=|ns_tx=|txs_s=|a_ns=|m_ns=|b_ns=|l_ns=|wait_ns=|flagged=|par|ser|xe_par check P=| ok| FAIL|faults=|wfaults=|";
-var xpb_recs: u64;                 // the blocks' records (shared), then XPB_SLACK, the refs and the result cells
 var xpb_nrec: u64;
 
 const XPB_SLACK = 8388608;         // XY_NMAX * XR_SZ: a block's slab span past the last record
 const XPB_REFB = 131072;           // XY_NMAX u32 refs
 const XPB_RESB = 262144;           // XY_NMAX result cells
+const XPB_R_REFS = 33;             // xe_mem.tl region for the refs
+const XPB_R_RES = 34;              // xe_mem.tl region for the result cells
 
-// The driver region's bytes for nrec records.
-@total fn xpb_drvb(nrec: u64) -> u64 {
-    return wadd(wadd(wmul(XR_SZ, nrec), XPB_SLACK), XPB_REFB + XPB_RESB);
+// The record slab region's bytes for nrec records plus one block of slack.
+@total fn xpb_recb(nrec: u64) -> u64 {
+    return wadd(wmul(XR_SZ, nrec), XPB_SLACK);
 }
 
-@trusted("xpb_recs is the xe_mem.tl region of xpb_drvb(xpb_nrec) bytes the run planned and opened (its only assignment): xpb_nrec records first; j checked below xpb_nrec; halts on 0") @span(return, XR_SZ) fn xpb_rec(j: u64) -> u64 {
-    if xpb_recs == 0 || j >= xpb_nrec {
+@span(recs, recb, return, XR_SZ) fn xpb_rec(recs: u64, recb: u64, j: u64) -> u64 {
+    if j >= xpb_nrec || j >= 4194304 {
         exit(XPB_HALT);
     }
-    return xpb_recs + XR_SZ * j;
+    return mem_sl(recs, recb, XR_SZ * j, XR_SZ);
 }
 
 // The slab of the block whose first record is j: XY_NMAX records' bytes
 // from it lie in the region (the slack after the last record).
-@trusted("xpb_recs is the region of xpb_drvb(xpb_nrec) bytes: the records, then XPB_SLACK = XY_NMAX * XR_SZ bytes; j checked below xpb_nrec, so XPB_SLACK bytes from record j are mapped; halts on 0") @span(return, 8388608) fn xpb_slab(j: u64) -> u64 {
-    if xpb_recs == 0 || j >= xpb_nrec {
+@span(recs, recb, return, 8388608) fn xpb_slab(recs: u64, recb: u64, j: u64) -> u64 {
+    if j >= xpb_nrec || j >= 4194304 {
         exit(XPB_HALT);
     }
-    return xpb_recs + XR_SZ * j;
+    return mem_sl(recs, recb, XR_SZ * j, XPB_SLACK);
 }
 
-@trusted("the refs: XPB_REFB bytes after the records and the slack, inside the region of xpb_drvb(xpb_nrec) bytes; halts on 0") @span(return, 131072) fn xpb_refs() -> u64 {
-    if xpb_recs == 0 {
-        exit(XPB_HALT);
-    }
-    return xpb_recs + XR_SZ * xpb_nrec + XPB_SLACK;
+@span(return, 131072) fn xpb_refs() -> u64 {
+    return xm_at(XPB_R_REFS, XPB_REFB);
 }
 
-@trusted("the result cells: XPB_RESB bytes after the refs, the region's last; halts on 0") @span(return, 262144) fn xpb_res() -> u64 {
-    if xpb_recs == 0 {
-        exit(XPB_HALT);
-    }
-    return xpb_recs + XR_SZ * xpb_nrec + XPB_SLACK + XPB_REFB;
+@span(return, 262144) fn xpb_res() -> u64 {
+    return xm_at(XPB_R_RES, XPB_RESB);
 }
 
 // The refs 0 .. XY_NMAX - 1 (every block's: its slab's records in order).
@@ -207,14 +202,14 @@ fn xpb_num(i: u64, d: u64) -> u64 {
 
 // nb blocks of n records over na accounts; block b's are valid at
 // XPB_NOW0 + b.
-fn xpb_gen(nb: u64, n: u64, na: u64) -> u64 {
+@span(recs, recb) fn xpb_gen(recs: u64, recb: u64, nb: u64, n: u64, na: u64) -> u64 {
     if na < 2 {
         exit(XPB_HALT);
     }
     let k = 0;
     let tot = wmul(nb, n);
     while k < tot && k < xpb_nrec && k < 4194304 fuel 4194304 {
-        let r = xpb_rec(k);
+        let r = xpb_rec(recs, recb, k);
         let s = xpb_next() % na;
         let t = xpb_next() % (na - 1);
         if t >= s {
@@ -299,7 +294,8 @@ fn xpb_bench() -> u64 {
     if huge == 1 {
         opt = XO_HUGETLB | XO_POP | XM_LOCK;
     }
-    if xm_plan(XM_R_KERN, XE_BYTES, 2097152) != 0 || xm_plan(XM_R_DRV, xpb_drvb(nrec), 2097152) != 0 || xy_plan(np) != 0 || xm_open(opt) != 0 {
+    let recb = xpb_recb(nrec);
+    if xm_plan(XM_R_KERN, XE_BYTES, 2097152) != 0 || xm_plan(XM_R_DRV, recb, 2097152) != 0 || xm_plan(XPB_R_REFS, XPB_REFB, 64) != 0 || xm_plan(XPB_R_RES, XPB_RESB, 64) != 0 || xy_plan(np) != 0 || xm_open(opt) != 0 {
         return 3;
     }
     let m = xm_at(XM_R_KERN, XE_BYTES);
@@ -309,10 +305,10 @@ fn xpb_bench() -> u64 {
     }
     xpb_state(m, na, XE_RN, 1);
     xpb_nrec = nrec;
-    xpb_recs = xm_at(XM_R_DRV, xpb_drvb(nrec));
+    let recs = xm_at(XM_R_DRV, recb);
     xpb_mkrefs();
     xpb_rng = 7;
-    xpb_gen(tb, n, na);
+    xpb_gen(recs, recb, tb, n, na);
     xy_k_mode = pmode;
     xy_k_nacct = na;
     let c = 0;
@@ -336,7 +332,7 @@ fn xpb_bench() -> u64 {
     let b = 0;
     while b < tb && b < XPB_MAXB fuel XPB_MAXB {
         store64(m + XE_MISC + XM_NOW, XPB_NOW0 + b);
-        let blk = xpb_slab(b * n);
+        let blk = xpb_slab(recs, recb, b * n);
         let refs = xpb_refs();
         let res = xpb_res();
         if n > XY_NMAX {
@@ -453,7 +449,8 @@ fn xpb_check() -> u64 {
         i = i + 1;
     }
     let nrec = nb * n;
-    if xm_plan(XM_R_KERN, XE_BYTES, 2097152) != 0 || xm_plan(XM_R_DRV, xpb_drvb(nrec), 2097152) != 0 || xy_plan(8) != 0 || xm_open(XO_HUGETLB) != 0 {
+    let recb = xpb_recb(nrec);
+    if xm_plan(XM_R_KERN, XE_BYTES, 2097152) != 0 || xm_plan(XM_R_DRV, recb, 2097152) != 0 || xm_plan(XPB_R_REFS, XPB_REFB, 64) != 0 || xm_plan(XPB_R_RES, XPB_RESB, 64) != 0 || xy_plan(8) != 0 || xm_open(XO_HUGETLB) != 0 {
         return 3;
     }
     let mp = xm_at(XM_R_KERN, XE_BYTES);
@@ -461,10 +458,10 @@ fn xpb_check() -> u64 {
     xpb_state(mp, na, 30000, 1);
     xpb_state(ms, na, 30000, 1);
     xpb_nrec = nrec;
-    xpb_recs = xm_at(XM_R_DRV, xpb_drvb(nrec));
+    let recs = xm_at(XM_R_DRV, recb);
     xpb_mkrefs();
     xpb_rng = 7;
-    xpb_gen(nb, n, na);
+    xpb_gen(recs, recb, nb, n, na);
     let c = 0;
     while c < 8 fuel 8 {
         xy_setcpu(c, xpb_cpus[c / 2]);
@@ -481,7 +478,7 @@ fn xpb_check() -> u64 {
         xy_k_mode = (b / 4) & 1;
         store64(mp + XE_MISC + XM_NOW, XPB_NOW0 + b);
         store64(ms + XE_MISC + XM_NOW, XPB_NOW0 + b);
-        let blk = xpb_slab(b * n);
+        let blk = xpb_slab(recs, recb, b * n);
         let refs = xpb_refs();
         let res = xpb_res();
         xy_use(mp);
