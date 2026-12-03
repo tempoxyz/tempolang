@@ -339,6 +339,7 @@ var xn_gxz: [u8; 96];
 // (i + 1 | h | seen[h], 96 bytes). Never waits.
 // Phase 2's general-tier fills on the XP line (xe_gw_d3.tl xg_fill_print).
 fn xn_p2_print() -> u64 {
+    d3_xe_p2_tprint();
     return xg_fill_print();
 }
 

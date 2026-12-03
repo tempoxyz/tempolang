@@ -2629,7 +2629,9 @@ fn d3_xe_p2_open(num: BlockNum) -> u64 {
 
 // The open range closed, streamed, closed in r3 and rooted (L).
 fn d3e_p2_close() -> u64 {
+    let t0 = r3s_now();
     xn_wf_close();
+    let t1 = r3s_now();
     let o = xs_own(32);
     let b = xw_unpark(o);
     if b == 0 {
@@ -2638,21 +2640,61 @@ fn d3e_p2_close() -> u64 {
     }
     let n = xw_end(b);
     let off = xw_off();
+    let t2 = r3s_now();
     d3e_p2_free(o, off, n);
+    let t3 = r3s_now();
     if d3t_e_p2(8) == 1 && n > 0 {
         // canary 8: the last write never reaches r3
         xc_block(o, off, n - 1);
     } else {
         xc_block(o, off, n);
     }
+    let t4 = r3s_now();
     let c = d3_xe_close(d3e_p2num);
+    let t5 = r3s_now();
     d3_xe_root(c, bufaddr(d3e_p2root));
+    let t6 = r3s_now();
+    d3e_p2t[0] = wsub(t1, t0);
+    d3e_p2t[1] = wsub(t2, t1);
+    d3e_p2t[2] = wsub(t3, t2);
+    d3e_p2t[3] = wsub(t4, t3);
+    d3e_p2t[4] = wsub(t5, t4);
+    d3e_p2t[5] = wsub(t6, t5);
+    d3e_p2t[6] = n;
     d3e_p2off = off;
     d3e_p2n = n;
     if d3e_p2b == D3P2Blk.Open {
         d3e_p2b = D3P2Blk.Shut;
     }
     return IfRes.Ok;
+}
+
+// The last close's stages (XP line, phase 2 only; d3e_p2_close runs only
+// under TL_XE_D3P2=1, so nothing is timed or printed without it): the
+// kids sealed (xn_wf_close), the range ended (xw_unpark, xw_end), its kids
+// freed (d3e_p2_free), streamed into r3 (xc_block), r3 closed
+// (d3_xe_close) and rooted (d3_xe_root, its wait), in us, and the
+// range's writes.
+var d3e_p2t: [u64; 7];
+fn d3_xe_p2_tprint() -> u64 {
+    if d3_xe_p2_on() != 1 {
+        return 0;
+    }
+    put(' '); put('p'); put('2'); put('_'); put('w'); put('f'); put('_'); put('u'); put('s'); put('=');
+    put_num(d3e_p2t[0] / 1000);
+    put(' '); put('p'); put('2'); put('_'); put('e'); put('n'); put('d'); put('_'); put('u'); put('s'); put('=');
+    put_num(d3e_p2t[1] / 1000);
+    put(' '); put('p'); put('2'); put('_'); put('f'); put('r'); put('e'); put('e'); put('_'); put('u'); put('s'); put('=');
+    put_num(d3e_p2t[2] / 1000);
+    put(' '); put('p'); put('2'); put('_'); put('x'); put('c'); put('_'); put('u'); put('s'); put('=');
+    put_num(d3e_p2t[3] / 1000);
+    put(' '); put('p'); put('2'); put('_'); put('c'); put('l'); put('s'); put('_'); put('u'); put('s'); put('=');
+    put_num(d3e_p2t[4] / 1000);
+    put(' '); put('p'); put('2'); put('_'); put('r'); put('t'); put('_'); put('u'); put('s'); put('=');
+    put_num(d3e_p2t[5] / 1000);
+    put(' '); put('p'); put('2'); put('_'); put('w'); put('n'); put('=');
+    put_num(d3e_p2t[6]);
+    return 0;
 }
 
 // state_root, bk_state_commit: the block's root into out32 (its range
