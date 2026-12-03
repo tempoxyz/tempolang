@@ -313,7 +313,7 @@ fn d3w_xput() -> u64 {
 // answers the first's count.
 fn d3w_reserve(n: u64) -> u64 {
     d3_init();
-    if v3t_isown() == 0 || d3_store != 1 || d3w_v[0] != 0 || d3w_c != 0 {
+    if v3t_isown() == 0 || d3_store != D3Store.Open || d3w_v[0] != 0 || d3w_c != 0 {
         return d3w_v[0];
     }
     d3t_w_env();
@@ -413,7 +413,7 @@ fn d3w_walk(x: u64) -> u64 {
 // nothing.
 fn d3w_hand(d32: u64) -> D3wHand {
     d3_init();
-    if v3t_isown() == 0 || d3_store != 1 || d3w_v[0] == 0 || d3w_c == 0 || d3w_xr == 0 {
+    if v3t_isown() == 0 || d3_store != D3Store.Open || d3w_v[0] == 0 || d3w_c == 0 || d3w_xr == 0 {
         return d3w_refuse();
     }
     let x = d3_slot_of(d32);
@@ -742,7 +742,7 @@ fn d3w_claim(a: D3wArmed, h: D3wHand) -> u64 {
     if rc != 0 {
         exit(rc);
     }
-    d3r_inblk = 1;
+    d3r_inblk = D3rInBlk.Open;
     d3w_v[10] = h;
     return 0;
 }
@@ -756,7 +756,7 @@ fn d3w_claim0(a: D3wArmed) -> u64 {
 
 // Worker k's reader slot claimed (exit 83 when it was not armed).
 fn d3w_take(k: u64) -> u64 {
-    if v3t_isown() == 1 || d3r_on != 0 || d3w_v[7] != 0 || d3c_kid != 0 || d3w_c == 0 {
+    if v3t_isown() == 1 || d3r_on != D3rRole.Owner || d3w_v[7] != 0 || d3c_kid != D3cKid.Parent || d3w_c == 0 {
         exit(D3W_X_BAD);
     }
     let slot = d3w_wr(k, 0);
@@ -785,7 +785,7 @@ fn d3w_hand_of(id: u64) -> D3wHand {
 // under its reads, the hand left its path or the base does not fit) or the
 // block, which d3w_end ends; a malformed op exits 83.
 fn d3w_begin(h: D3wHand) -> D3wBlk {
-    if d3w_v[7] != 1 || d3r_on != 1 || d3r_inblk != 0 || d3w_v[10] != 0 {
+    if d3w_v[7] != 1 || d3r_on != D3rRole.Reader || d3r_inblk != D3rInBlk.Between || d3w_v[10] != 0 {
         exit(D3W_X_BAD);
     }
     let rc = d3w_base(h);
@@ -798,7 +798,7 @@ fn d3w_begin(h: D3wHand) -> D3wBlk {
         d3w_unpin();
         return 0;
     }
-    d3r_inblk = 1;
+    d3r_inblk = D3rInBlk.Open;
     d3w_v[10] = h;
     return d3w_v[10];
 }
@@ -809,7 +809,7 @@ fn d3w_begin(h: D3wHand) -> D3wBlk {
 // the state at P), else 0 (its records are void).
 fn d3w_end(b: D3wBlk) -> u64 {
     let ok = d3w_live(d3w_v[10]);
-    d3r_inblk = 0;
+    d3r_inblk = D3rInBlk.Between;
     d3r_base_begin(0);
     d3w_v[10] = 0;
     d3w_unpin();
@@ -819,7 +819,7 @@ fn d3w_end(b: D3wBlk) -> u64 {
 // The worker's v2 view given up between blocks (its slot stays reserved):
 // the next pin takes a new one.
 fn d3w_unpin() -> u64 {
-    if d3r_on == 1 && sd2r_slot_id != 0 {
+    if d3r_on == D3rRole.Reader && sd2r_slot_id != 0 {
         d3c_unpin_slot(sd2r_slot_id);
         d3r_vev = 0;
     }

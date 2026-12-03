@@ -40,11 +40,29 @@ const MW_LOG = 512;                 // per hand: ring sum, export sum, committed
 
 var d3x_c: u64;
 var d3c_nops: [u64; 1];
-var d3_store: u64;
+// A store is open.
+machine D3Store {
+    Closed, Open;
+    * -> Closed;
+    * -> Open;
+}
+var d3_store: D3Store;
 var d3_kept: [u64; 64];
 var d3_nk: u64;
-var d3r_inblk: u64;
-var d3r_on: u64;
+// The reader has a block open.
+machine D3rInBlk {
+    Between, Open;
+    * -> Between;
+    * -> Open;
+}
+var d3r_inblk: D3rInBlk;
+// This process reads as a forked reader.
+machine D3rRole {
+    Owner, Reader;
+    * -> Owner;
+    * -> Reader;
+}
+var d3r_on: D3rRole;
 var d3r_vev: u64;
 var sd2r_slot_id: u64;
 const D3_NONE = 18446744073709551615;
@@ -201,7 +219,7 @@ var mw_mut: u64;                    // tests/conc/d3w_m_mut.files: the planted b
 @trusted("mc harness: a persistent worker") fn mw_w() -> u64 {
     mw_own = 0;
     d3w_v[7] = 1;
-    d3r_on = 1;
+    d3r_on = D3rRole.Reader;
     let id = 0;
     let it = 0;
     while it < 100000 fuel 100000 {
@@ -249,7 +267,7 @@ var mw_mut: u64;                    // tests/conc/d3w_m_mut.files: the planted b
     mc_shared(mw_h, 128);
     mc_quiet(mw_h + MW_LOG, 2048);
     mw_own = 1;
-    d3_store = 1;
+    d3_store = D3Store.Open;
     d3w_v[0] = 1;
     d3w_v[3] = 0;
     d3w_v[6] = 0;

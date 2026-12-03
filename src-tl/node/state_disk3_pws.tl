@@ -136,7 +136,13 @@ enum D3qPp {
 var d3q_ppw: D3qPp;
 var d3q_z32: [u8; 32];                // the worker's fork's parent (d3b_loop reads none)
 var d3q_prov: u64;                    // L: the live job's parent is provisional (pp_exec's PP_PROV)
-var d3q_sel: u64;                     // L: 1 when the live job's block is W's selection
+// The live job's block is W's selection.
+machine D3qSel {
+    Other, Selected;
+    * -> Other;
+    * -> Selected;
+}
+var d3q_sel: D3qSel;                     // L: 1 when the live job's block is W's selection
 var d3q_why: u64;                     // L: the last failed selecting job's D3Q_WWHY (11: it read the parent's hash)
 var d3q_xb: [u8; 16384];              // W: the job's extra data
 var d3q_ls: [u64; 32768];             // L (shadow): its own selection at the post
@@ -720,7 +726,7 @@ session Build {
     d3b_v[8] = ts;
     d3b_v[9] = view;
     d3b_v[4] = hd;
-    d3q_sel = 1;
+    d3q_sel = D3qSel.Selected;
     let gen = load64(h);
     d3b_v[2] = gen;
     d3b_v[3] = gen;
@@ -863,7 +869,7 @@ fn d3q_mtake() -> u64 {
 const D3Q_MQK = 1024;
 const D3Q_MQUS = 2000;
 fn d3q_mdrain() -> u64 {
-    if d3q_mqi >= d3q_mqn || d3_store != 1 || d3_getpid() != d3_pid {
+    if d3q_mqi >= d3q_mqn || d3_store != D3Store.Open || d3_getpid() != d3_pid {
         return 0;
     }
     let t0 = imp_now_us();
@@ -1135,7 +1141,7 @@ fn d3q_wpost(t0: u64) -> u64 {
 // entry W selected (its hash key and length): 1, else 0 (refused). 1 with
 // nothing done for any other job.
 fn d3q_tsel() -> u64 {
-    if d3q_sel != 1 || d3q_g == 0 {
+    if d3q_sel != D3qSel.Selected || d3q_g == 0 {
         return 1;
     }
     let g = d3q_m();
@@ -1207,10 +1213,10 @@ fn d3q_tsel() -> u64 {
 // where the entry is still the one W listed, the RPC hold told (pr_select's
 // vr_sel_note), W's merge estimate and cap stops kept; the PQ line.
 fn d3q_took(ok: u64) -> u64 {
-    if d3q_sel != 1 || d3q_g == 0 {
+    if d3q_sel != D3qSel.Selected || d3q_g == 0 {
         return 0;
     }
-    d3q_sel = 0;
+    d3q_sel = D3qSel.Other;
     let g = d3q_m();
     if ok != 1 {
         return 0;
@@ -1380,10 +1386,10 @@ fn d3q_line() -> u64 {
 // the parent's hash (1). Returns D3Q_WWHY's code, 0 for any other job.
 fn d3q_failed() -> u64 {
     d3q_why = 0;
-    if d3q_sel != 1 || d3q_g == 0 {
+    if d3q_sel != D3qSel.Selected || d3q_g == 0 {
         return 0;
     }
-    d3q_sel = 0;
+    d3q_sel = D3qSel.Other;
     let g = d3q_m();
     let w = load64(g + D3Q_WWHY);
     if w == 8 {
@@ -1436,7 +1442,13 @@ const D3Q_ETRY_MS = 5;
 var d3q_ej: D3qEj;
 var d3q_ppar: [u8; 32];               // the armed or posted job's parent (and node/pipe_d3q.tl's posted job's)
 var d3q_ets: u64;                     // the parent's header timestamp (ms)
-var d3q_eprov: u64;                   // 1: the parent is the pending block's provisional digest, 0 a real block
+// The parent is a real block, or the pending block's provisional digest.
+machine D3qEProv {
+    Real, Provisional;
+    * -> Real;
+    * -> Provisional;
+}
+var d3q_eprov: D3qEProv;                   // 1: the parent is the pending block's provisional digest, 0 a real block
 var d3q_ereal: [u8; 32];              // a real parent's digest (imp_b_preal's)
 var d3q_estep: u64;                   // node/pipe.tl pp_tsstep when armed (TL_PIPE_TS)
 var d3q_eview: View;
@@ -1506,12 +1518,12 @@ fn d3q_epost() -> u64 {
     // real one's known
     imp_b_preal = 0;
     imp_b_defer = 1;
-    if d3q_eprov == 0 {
+    if d3q_eprov == D3qEProv.Real {
         mem_copy(bufaddr(d3q_ereal), bufaddr(d3q_ppar), 32);
         imp_b_preal = bufaddr(d3q_ereal);
         imp_b_defer = 0;
     }
-    let ok = d3q_pp_post(bufaddr(d3q_ppar), d3q_eview, ts, d3q_eprov);
+    let ok = d3q_pp_post(bufaddr(d3q_ppar), d3q_eview, ts, d3q_eprov == D3qEProv.Provisional);
     imp_b_defer = 0;
     imp_b_preal = 0;
     vt_ctx_epoch = e0;

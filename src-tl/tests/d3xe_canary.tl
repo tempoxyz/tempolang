@@ -57,7 +57,7 @@ fn d3t_e_mark(off: Off) -> u64 {
     if d3t_ecan == 2 {
         // the first version's bug: the undone range's start left as the mark
         // of a block streamed in part
-        d3e_r3part = 1;
+        d3e_r3part = D3eR3Part.Part;
         d3e_r3lo = off;
         d3e_r3hw = off;
     }

@@ -279,7 +279,7 @@ fn xn_gnm() -> u64 {
         // the Nonce precompile's own database: its open's check
         return d3n_tokh();
     }
-    if d3h_st == 3 && d3h_me() == 1 {
+    if d3h_st == D3hSt.Reading && d3h_me() == 1 {
         d3h_poll(0);
     }
     if d3h_tokh() == 1 && d3h_me() == 1 {
@@ -322,10 +322,10 @@ var xn_gxz: [u8; 96];
         // resident in the Nonce precompile's own database (TL_D3_NDB)
         return 1;
     }
-    if d3h_st == 3 && d3h_me() == 1 {
+    if d3h_st == D3hSt.Reading && d3h_me() == 1 {
         d3h_poll(0);
     }
-    if d3h_st != 1 {
+    if d3h_st != D3hSt.Held {
         return 0;
     }
     return mem_eq(a20, bufaddr(d3h_naddr), 20);

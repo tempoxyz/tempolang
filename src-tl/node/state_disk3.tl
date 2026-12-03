@@ -97,15 +97,44 @@ enum D3Site {
 }
 const D3_E_NORD = 92;              // a forked process's state call without a reader slot (d3_rd)
 
-var d3_ready: u64;
+// Disk3's buffers are set up.
+machine D3Ready {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var d3_ready: D3Ready;
 var d3_pid: u64;                   // the process that opened the store
-var d3_store: u64;                 // 1: a store is open
-var d3_inblk: u64;                 // 1: a block is open
+// A store is open.
+machine D3Store {
+    Closed, Open;
+    * -> Closed;
+    * -> Open;
+}
+var d3_store: D3Store;                 // 1: a store is open
+// A block is open.
+machine D3InBlk {
+    Between, Open;
+    * -> Between;
+    * -> Open;
+}
+var d3_inblk: D3InBlk;                 // 1: a block is open
 var d3_number: BlockNum;                // the open block's (last stacked) number
 var d3_first: BlockNum;                 // the first block of the open stack
-var d3_ovopen: u64;                // 1: ovl_open positioned the state, no seal yet
-var d3_root_ok: u64;               // 1: d3_root is the root of the state as it stands
-unitless d3_root_ok "a 1/0 flag that d3_root holds the state's current root, not a root";
+// Ovl_open positioned the state, no seal yet.
+machine D3OvOpen {
+    Sealed, Positioned;
+    * -> Sealed;
+    * -> Positioned;
+}
+var d3_ovopen: D3OvOpen;                // 1: ovl_open positioned the state, no seal yet
+// D3_root is the root of the state as it stands.
+machine D3RootOk {
+    Stale, Current;
+    * -> Stale;
+    * -> Current;
+}
+var d3_root_ok: D3RootOk;               // 1: d3_root is the root of the state as it stands
 var d3_root: [u8; 32];
 var d3_head: [u8; 32];             // the committed head's digest (ovl_head)
 var d3_kempty: [u8; 32];           // keccak("")
@@ -136,10 +165,28 @@ var d3_ga: u64;
 var d3_gs: u64;
 @capacity(65536, fatal) var d3_gan: u64;
 @capacity(1048576, fatal) var d3_gsn: u64;
-var d3_gen: u64;                   // 1 until the genesis load is sealed
+// The genesis load is not sealed yet.
+machine D3Gen {
+    Sealed, Genesis;
+    * -> Sealed;
+    * -> Genesis;
+}
+var d3_gen: D3Gen;                   // 1 until the genesis load is sealed
 // the state-bloat alias (node/state_full.tl's sf_al_*)
-var d3_al_on: u64;
-var d3_al_sealed: u64;
+// The access list runs.
+machine D3AlOn {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var d3_al_on: D3AlOn;
+// The access list is sealed.
+machine D3AlSealed {
+    Open, Sealed;
+    * -> Open;
+    * -> Sealed;
+}
+var d3_al_sealed: D3AlSealed;
 var d3_al_from: [u8; 32];
 var d3_al_to: [u8; 32];
 // One root per block (docs/engine/disk3.md 3): the sealed slots whose
@@ -148,7 +195,13 @@ var d3_al_to: [u8; 32];
 // one before), so v2's kept layers are always a prefix of some path.
 var d3_kept: [u64; 64];
 @range(64) var d3_nk: u64;
-var d3_stg: u64;                   // 1: v2's staged batch is the open block's alone, rooted, over the kept chain
+// V2's staged batch is the open block's alone, rooted, over the kept chain.
+machine D3Stg {
+    Mixed, Own;
+    * -> Mixed;
+    * -> Own;
+}
+var d3_stg: D3Stg;                   // 1: v2's staged batch is the open block's alone, rooted, over the kept chain
 var d3_n_keeps: u64;
 var d3_n_kfin: u64;
 var d3_n_kpops: u64;
@@ -333,7 +386,7 @@ fn d3_memline() -> u64 {
     let sum = 0;
     let mx = 0;
     let rx = 0;
-    if d3s_up == 1 && d3s_inl == 0 {
+    if d3s_up == D3sUp.Up && d3s_inl == 0 {
         let w = 0;
         while w < d3s_nw && w < 16 fuel 16 {
             let u = r3_wstat(w, 7);
@@ -529,7 +582,7 @@ fn d3_getpid() -> u64 {
 }
 
 @once fn d3_init() -> u64 {
-    if d3_ready == 1 {
+    if d3_ready == D3Ready.Ready {
         return 0;
     }
     d3_mib = d3_env_mib();
@@ -563,17 +616,17 @@ fn d3_getpid() -> u64 {
     d3_cb = os_shm(D3_CBYTES, 1, V3T_HALT);
     d3_ga = mpt_block(D3_GAB, 1);
     d3_gs = mpt_block(D3_GSB, 1);
-    d3_gen = 1;
+    d3_gen = D3Gen.Genesis;
     sr_init();
     d3_pid = d3_getpid();
-    d3_ready = 1;
+    d3_ready = D3Ready.Ready;
     return 0;
 }
 
 // A state write in a process other than the store's owner (a fork) halts:
 // the record table is shared memory, one writer.
 fn d3_owner() -> u64 {
-    if d3_store == 1 && d3_getpid() != d3_pid {
+    if d3_store == D3Store.Open && d3_getpid() != d3_pid {
         return d3_die(93);
     }
     return 0;
@@ -760,7 +813,7 @@ fn d3_kept_fins() -> u64 {
 // The code with hash from the cache, else the store: its entry, or 0.
 @span(hash, 32) fn d3_code_get(hash: CodeHash) -> u64 {
     let c = d3_cfind(hash);
-    if c != 0 || d3_store == 0 {
+    if c != 0 || d3_store == D3Store.Closed {
         return c;
     }
     // the store's bytes land in the shared cache: the owner's only
@@ -794,7 +847,7 @@ fn d3_kept_fins() -> u64 {
     d3_n_fills_a = wadd(d3_n_fills_a, 1);
     let b = bufaddr(d3_v2a);
     let found = 0;
-    if d3_store == 1 {
+    if d3_store == D3Store.Open {
         // admission's prefetch (node/state_disk3_pfb.tl), else the store
         let r = d3pf_side_acct(addr20, mpt_sl(b, 256, 0, 136));
         if r != 0 {
@@ -843,7 +896,7 @@ fn d3_kept_fins() -> u64 {
 // stale, node/state_disk3_xe.tl), else its value is zero: the miss path and
 // the prefetch both ask.
 fn d3_scold(a: u64) -> u64 {
-    if d3_store == 1 && ((v3t_r(v3t_a(a), V3T_AE, 80) == 1 && v3t_asrne(a) != 1) || v3t_xo_a(a) == 1) {
+    if d3_store == D3Store.Open && ((v3t_r(v3t_a(a), V3T_AE, 80) == 1 && v3t_asrne(a) != 1) || v3t_xo_a(a) == 1) {
         return 1;
     }
     return 0;
@@ -960,9 +1013,9 @@ fn d3_top() -> u64 {
 
 // A write: the root no longer holds, nor the staged batch.
 @total fn d3_wrote() -> u64 {
-    d3_root_ok = 0;
+    d3_root_ok = D3RootOk.Stale;
     d3_wv = wadd(d3_wv, 1);
-    d3_stg = 0;
+    d3_stg = D3Stg.Mixed;
     // a block the pipeline deferred, written after its close
     // (node/state_disk3_pipe.tl)
     d3p_wrote();
@@ -1010,7 +1063,7 @@ fn d3_kprefix() -> u64 {
 
 // The open block or halt (writes outside a block are a bug of the caller).
 fn d3_need_block() -> u64 {
-    if d3_inblk == 0 || v3t_open_slot() == V3T_NONE {
+    if d3_inblk == D3InBlk.Between || v3t_open_slot() == V3T_NONE {
         return 1;
     }
     return 0;
@@ -1052,7 +1105,7 @@ fn d3_rd() -> u64 {
     if v3t_rdheld() == 1 {
         return 1;
     }
-    if st_fork_rd != 3 || d3r_on != 0 {
+    if st_fork_rd != 3 || d3r_on != D3rRole.Owner {
         return d3_nord();
     }
     d3r_mp = 1;
@@ -1112,7 +1165,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
 // and the other bucket when the home spilled): a hint, in
 // the table's owner only.
 @span(addr20, 20, slot32, 32) fn bk_state_sprefetch(addr20: u64, slot32: u64, stage: u64) -> u64 {
-    if d3_ready == 0 || d3_rd() == 1 || d3_xe_p2_on() == 1 {
+    if d3_ready == D3Ready.Unset || d3_rd() == 1 || d3_xe_p2_on() == 1 {
         return 0;
     }
     return v3t_sprefetch(addr20, slot32, stage);
@@ -1247,7 +1300,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
         let b = bufaddr(d3_v2a);
         // the stager's store at the committed head (node/state_disk3_stx.tl)
         d3x_sync();
-        if d3_store == 1 && v2_account_fin(v3t_aaddr(e), mpt_sl(b, 256, 0, 136)) == 1 {
+        if d3_store == D3Store.Open && v2_account_fin(v3t_aaddr(e), mpt_sl(b, 256, 0, 136)) == 1 {
             if v3t_eq32(b, 256, 72, bufaddr(d3_eroot), 32, 0) == 0 {
                 st = 2;
             }
@@ -1596,7 +1649,7 @@ fn d3_ndb_left(e: u64, ep: u64) -> u64 {
         }
         return d3g_revert(cp);
     }
-    if d3_inblk == 0 {
+    if d3_inblk == D3InBlk.Between {
         return IfRes.Unavailable;
     }
     if d3s_revert(cp) != 0 {
@@ -1714,7 +1767,7 @@ fn d3_path_writes(x: u64) -> u64 {
 // (v2_root_pending); a streaming root engine replaces this function and
 // nothing else.
 @span(out32, 32) fn d3_close(out32: u64) -> u64 {
-    d3_stg = 0;
+    d3_stg = D3Stg.Mixed;
     // a block the pipeline deferred on this path: its root first
     // (node/state_disk3_pipe.tl)
     if d3p_on_path() == 1 {
@@ -1735,7 +1788,7 @@ fn d3_path_writes(x: u64) -> u64 {
         return v3t_cp32(out32, 32, 0, d3_orootp(t), 32, 0);
     }
     // r3 on (TL_D3_R3=1): its streamed tries close (node/state_disk3_r3.tl)
-    if d3s_up == 1 {
+    if d3s_up == D3sUp.Up {
         if d3_pre_ok(x) == 1 {
             d3s_take_pre(wsub(d3_pre_bn, 1), out32);
             d3_n_pre = wadd(d3_n_pre, 1);
@@ -1761,7 +1814,7 @@ fn d3_path_writes(x: u64) -> u64 {
     d3_n_roots = wadd(d3_n_roots, 1);
     let o = v3t_open_slot();
     if o == x && o < D3_OV && v3t_par(o) == stop {
-        d3_stg = 1;
+        d3_stg = D3Stg.Own;
     }
     return 0;
 }
@@ -1790,7 +1843,7 @@ fn state_root_pre() -> u64 {
     if d3_pre_on == 0 {
         d3_pre_on = wadd(d3_env_num(bufaddr(d3_k_pre), 10, 1, 0), 1);
     }
-    if d3_pre_on != 2 || d3s_up != 1 || d3_root_ok == 1 {
+    if d3_pre_on != 2 || d3s_up != D3sUp.Up || d3_root_ok == D3RootOk.Current {
         return 0;
     }
     // phase 2: state_root is xe's close (d3_xe_p2_root), so no early close
@@ -1822,7 +1875,7 @@ fn state_root_pre() -> u64 {
 
 // The early close is this position's, unmoved and unwritten since.
 fn d3_pre_ok(x: u64) -> u64 {
-    if d3_pre_bn == 0 || d3s_up != 1 {
+    if d3_pre_bn == 0 || d3s_up != D3sUp.Up {
         return 0;
     }
     if d3_pre_bn != d3s_bn || d3_pre_top != x || d3_pre_wv != d3_wv || d3_pre_rs != d3s_stat(6) {
@@ -1843,9 +1896,9 @@ fn d3_pre_ok(x: u64) -> u64 {
     if d3_xe_p2_on() == 1 {
         return d3_xe_p2_root(out32);
     }
-    if d3_root_ok == 0 {
+    if d3_root_ok == D3RootOk.Stale {
         d3_close(bufaddr(d3_root));
-        d3_root_ok = 1;
+        d3_root_ok = D3RootOk.Current;
     }
     return v3t_cp32(out32, 32, 0, bufaddr(d3_root), 32, 0);
 }
@@ -1856,7 +1909,7 @@ fn d3_pre_ok(x: u64) -> u64 {
 // parent root is block 0's header root (the alloc alone), its state the
 // store's.
 @span(parent_root32, 32) fn d3_parent_root(number: BlockNum, parent_root32: StateRoot) -> u64 {
-    if number == 1 && d3_al_sealed == 1 && v3t_eq32(parent_root32, 32, 0, bufaddr(d3_al_from), 32, 0) == 1 {
+    if number == 1 && d3_al_sealed == D3AlSealed.Sealed && v3t_eq32(parent_root32, 32, 0, bufaddr(d3_al_from), 32, 0) == 1 {
         return bufaddr(d3_al_to);
     }
     return parent_root32;
@@ -1909,7 +1962,7 @@ fn d3_begin(number: BlockNum, parent_root32_in: StateRoot) -> u64 {
     d3_owner();
     sf_exec_full();
     d3_gen_seal();
-    if d3_store == 0 {
+    if d3_store == D3Store.Closed {
         return d3_die(89);
     }
     // the view moved on after an adoption the stager made since the last
@@ -1919,7 +1972,7 @@ fn d3_begin(number: BlockNum, parent_root32_in: StateRoot) -> u64 {
     // the veto again (sb_store_load): the follower's front
     // (node/rpc_trace_state.tl state_begin_block) clears it before each block
     if_par_veto = IfParVeto.On;
-    if d3_inblk == 0 {
+    if d3_inblk == D3InBlk.Between {
         if parent_root32_in != 0 {
             let p = d3_parent_root(number, d3_raw(parent_root32_in, 32));
             if d3_root_is(p) == 0 {
@@ -1929,7 +1982,7 @@ fn d3_begin(number: BlockNum, parent_root32_in: StateRoot) -> u64 {
         if v3t_begin() == V3T_NONE {
             return IfRes.Invalid;
         }
-        d3_inblk = 1;
+        d3_inblk = D3InBlk.Open;
         d3_number = number;
         d3_first = number;
         return IfRes.Ok;
@@ -1950,15 +2003,15 @@ fn d3_root_at_tip() -> u64 {
     let t = v3t_tip_slot();
     if t == V3T_NONE {
         d3_head_root(bufaddr(d3_root));
-        d3_root_ok = 1;
+        d3_root_ok = D3RootOk.Current;
         return 0;
     }
     if t < D3_OV && d3_oroot_ok[t] == 1 {
         v3t_cp32(bufaddr(d3_root), 32, 0, d3_orootp(t), 32, 0);
-        d3_root_ok = 1;
+        d3_root_ok = D3RootOk.Current;
         return 0;
     }
-    d3_root_ok = 0;
+    d3_root_ok = D3RootOk.Stale;
     return 0;
 }
 
@@ -1971,9 +2024,9 @@ fn d3_root_at_tip() -> u64 {
         d3_xe_p2_reject();
         return IfRes.Ok;
     }
-    if d3_inblk == 1 {
+    if d3_inblk == D3InBlk.Open {
         d3s_abort();
-        d3_inblk = 0;
+        d3_inblk = D3InBlk.Between;
         if d3x_on != D3xRole.Leader {
             v2_abort();
         }
@@ -1986,12 +2039,12 @@ fn d3_root_at_tip() -> u64 {
 // The open block sealed as a slot: its root kept when it is the root of
 // the state as it stands. The slot, or V3T_NONE.
 fn d3_seal_open() -> u64 {
-    let ok = d3_root_ok;
+    let ok = d3_root_ok == D3RootOk.Current;
     let x = v3t_seal();
     if x >= D3_OV {
         return V3T_NONE;
     }
-    d3_inblk = 0;
+    d3_inblk = D3InBlk.Between;
     d3_oroot_ok[x] = ok;
     if ok == 1 {
         v3t_cp32(d3_orootp(x), 32, 0, bufaddr(d3_root), 32, 0);
@@ -2001,7 +2054,7 @@ fn d3_seal_open() -> u64 {
     if ok == 1 {
         d3_keep(x);
     }
-    d3_stg = 0;
+    d3_stg = D3Stg.Mixed;
     return x;
 }
 
@@ -2010,7 +2063,7 @@ fn d3_seal_open() -> u64 {
 // nothing (v2 keeps no wipe): its finalization then roots nothing.
 fn d3_keep(x: u64) -> u64 {
     // r3 roots: the slot staged and kept with r3's root (node/state_disk3_r3.tl)
-    if d3s_up == 1 {
+    if d3s_up == D3sUp.Up {
         return d3s_keep(x);
     }
     if x >= D3_OV || d3_nk >= 64 || v3t_ov_wipes(x) != 0 {
@@ -2029,7 +2082,7 @@ fn d3_keep(x: u64) -> u64 {
         // goes on
         v2_abort();
         d3_rc(v2_root_pending(mpt_sl(bufaddr(d3_tmp), 512, 160, 32)), 4);
-    } else if d3_stg == 0 {
+    } else if d3_stg == D3Stg.Mixed {
         return 0;
     }
     // the batch's keys refused in admission's prefetches from views
@@ -2105,7 +2158,7 @@ fn d3_fin_stage(p: FinPos, x: u64, wipes: u64) -> FinStaged {
     } else {
         // the kept layers are another fork's: gone
         d3_kpop_to(0);
-        if d3s_up == 1 {
+        if d3s_up == D3sUp.Up {
             // r3's root and storage roots (node/state_disk3_r3.tl)
             d3s_fin(x);
         } else {
@@ -2280,14 +2333,14 @@ fn d3_evict_idle0() -> u64 {
     if d3_xe_p2_on() == 1 {
         return d3_xe_p2_root(mpt_sl(bufaddr(d3_tmp), 512, 160, 32));
     }
-    if d3_inblk == 0 {
+    if d3_inblk == D3InBlk.Between {
         return IfRes.Ok;
     }
     let x = d3_seal_open();
     if x == V3T_NONE {
         return IfRes.Invalid;
     }
-    d3_ovopen = 0;
+    d3_ovopen = D3OvOpen.Sealed;
     d3_commit_to(x);
     return IfRes.Ok;
 }
@@ -2335,17 +2388,17 @@ fn d3_slot_of(d32: u64) -> u64 {
         return IfRes.Ok;
     }
     d3_gen_seal();
-    if d3_inblk == 1 {
+    if d3_inblk == D3InBlk.Open {
         bk_state_abort();
     }
-    d3_ovopen = 0;
+    d3_ovopen = D3OvOpen.Sealed;
     let x = d3_slot_of(d32);
     if x == D3_NONE - 1 {
         return IfRes.Invalid;
     }
     v3t_position(x);
     d3_root_at_tip();
-    d3_ovopen = 1;
+    d3_ovopen = D3OvOpen.Positioned;
     return IfRes.Ok;
 }
 
@@ -2353,7 +2406,7 @@ fn d3_slot_of(d32: u64) -> u64 {
     // TL_D3_SHADOW: the timed block's end (node/state_disk3_sh.tl)
     d3sh_end();
     d3_init();
-    if d3c_kid == 1 || d3w_v[7] == 1 {
+    if d3c_kid == D3cKid.Kid || d3w_v[7] == 1 {
         // the forked build child or a verifier worker: its block keeps the
         // digest (node/state_disk3_kid.tl)
         return d3c_seal(d32);
@@ -2361,7 +2414,7 @@ fn d3_slot_of(d32: u64) -> u64 {
     if d3_xe_p2_on() == 1 {
         return d3_xe_p2_seal(d3_raw(d32, 32));
     }
-    if d3_ovopen == 0 || d3_inblk == 0 || d3_find(d32) != D3_NONE {
+    if d3_ovopen == D3OvOpen.Sealed || d3_inblk == D3InBlk.Between || d3_find(d32) != D3_NONE {
         return IfRes.Invalid;
     }
     let x = d3_seal_open();
@@ -2369,7 +2422,7 @@ fn d3_slot_of(d32: u64) -> u64 {
         return IfRes.Invalid;
     }
     v3t_cp32(d3_digp(x), 32, 0, d32, 32, 0);
-    d3_ovopen = 0;
+    d3_ovopen = D3OvOpen.Sealed;
     return IfRes.Ok;
 }
 
@@ -2383,14 +2436,14 @@ fn d3_slot_of(d32: u64) -> u64 {
         return d3_xe_drop(d3_raw(d32, 32));
     }
     if d32 == 0 {
-        if d3_inblk == 1 {
+        if d3_inblk == D3InBlk.Open {
             bk_state_abort();
         }
-        d3_ovopen = 0;
+        d3_ovopen = D3OvOpen.Sealed;
         return IfRes.Ok;
     }
     let x = d3_find(d3_raw(d32, 32));
-    if x == D3_NONE || d3_inblk == 1 {
+    if x == D3_NONE || d3_inblk == D3InBlk.Open {
         return IfRes.Invalid;
     }
     let i = 0;
@@ -2421,10 +2474,10 @@ fn d3_slot_of(d32: u64) -> u64 {
         return IfRes.Ok;
     }
     let x = d3_find(d3_raw(d32, 32));
-    if x == D3_NONE || d3_inblk == 1 {
+    if x == D3_NONE || d3_inblk == D3InBlk.Open {
         return IfRes.Invalid;
     }
-    d3_ovopen = 0;
+    d3_ovopen = D3OvOpen.Sealed;
     let t0 = r3s_now();
     d3_commit_to(x);
     d3p_commitns = wadd(d3p_commitns, wsub(r3s_now(), t0));
@@ -2435,10 +2488,10 @@ fn d3_slot_of(d32: u64) -> u64 {
 @refines(rs_ovl_home, rk_check_all) fn ovl_home() -> u64 {
     d3_init();
     d3_gen_seal();
-    if d3_inblk == 1 {
+    if d3_inblk == D3InBlk.Open {
         bk_state_abort();
     }
-    d3_ovopen = 0;
+    d3_ovopen = D3OvOpen.Sealed;
     if d3_xe_nm_on() == 1 {
         // the channel's open table block with phase 2's (v3t_position: none open)
         d3_xe_p2_reject();
@@ -2503,7 +2556,7 @@ fn ovl_nth(i: u64) -> u64 {
 
 fn prestate_reset() -> u64 {
     d3_init();
-    if d3_inblk == 1 && d3_ovopen == 0 {
+    if d3_inblk == D3InBlk.Open && d3_ovopen == D3OvOpen.Sealed {
         bk_state_abort();
     }
     d3_gen_seal();
@@ -2514,16 +2567,16 @@ fn prestate_reset() -> u64 {
 // genesis lines): the bloated root kept for the alias; without a store a
 // disk3 node cannot go on.
 fn d3_gen_seal() -> u64 {
-    if d3_gen == 0 || d3_gan == 0 {
+    if d3_gen == D3Gen.Sealed || d3_gan == 0 {
         return 0;
     }
-    d3_gen = 0;
-    if d3_store == 0 {
+    d3_gen = D3Gen.Sealed;
+    if d3_store == D3Store.Closed {
         return d3_die(89);
     }
-    if d3_al_on == 1 && d3_al_sealed == 0 {
+    if d3_al_on == D3AlOn.On && d3_al_sealed == D3AlSealed.Open {
         d3_head_root(bufaddr(d3_al_to));
-        d3_al_sealed = 1;
+        d3_al_sealed = D3AlSealed.Sealed;
     }
     d3_root_at_tip();
     return 0;
@@ -2531,7 +2584,7 @@ fn d3_gen_seal() -> u64 {
 
 @span(addr20, 20, bal32, 32, code, code_len) fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: Len) -> u64 {
     d3_init();
-    if d3_gen == 0 {
+    if d3_gen == D3Gen.Sealed {
         return 0;
     }
     if d3_gan == D3_GA {
@@ -2548,7 +2601,7 @@ fn d3_gen_seal() -> u64 {
 
 @span(addr20, 20, key32, 32, val32, 32) fn prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
     d3_init();
-    if d3_gen == 0 {
+    if d3_gen == D3Gen.Sealed {
         return 0;
     }
     if d3_gsn == D3_GS || d3_gan == D3_GA {
@@ -2623,12 +2676,12 @@ fn d3_gen_seal() -> u64 {
 // genesis load is sealed already. Keeps the alloc's root.
 fn prestate_bloat_begin() -> u64 {
     d3_init();
-    if d3_gen == 0 {
+    if d3_gen == D3Gen.Sealed {
         return 1;
     }
-    if d3_al_on == 0 {
+    if d3_al_on == D3AlOn.Off {
         d3_gen_root(bufaddr(d3_al_from));
-        d3_al_on = 1;
+        d3_al_on = D3AlOn.On;
     }
     return 0;
 }
@@ -2638,11 +2691,11 @@ fn prestate_bloat_begin() -> u64 {
 // of the alloc's. 0 ok, 1 when the genesis load is sealed already.
 @span(root32, 32) fn prestate_header_root(root32: StateRoot) -> u64 {
     d3_init();
-    if d3_al_sealed == 1 {
+    if d3_al_sealed == D3AlSealed.Sealed {
         return 1;
     }
     v3t_cp32(bufaddr(d3_al_from), 32, 0, root32, 32, 0);
-    d3_al_on = 1;
+    d3_al_on = D3AlOn.On;
     return 0;
 }
 
@@ -2662,10 +2715,10 @@ var d3_ganr: [u8; 32];
 
 @span(out32, 32) fn state_genesis_root(out32: u64) -> u64 {
     d3_init();
-    if d3_al_on == 1 {
+    if d3_al_on == D3AlOn.On {
         return v3t_cp32(out32, 32, 0, bufaddr(d3_al_from), 32, 0);
     }
-    if d3_store == 0 {
+    if d3_store == D3Store.Closed {
         return d3_gen_root(out32);
     }
     return state_root(out32);
@@ -2673,7 +2726,7 @@ var d3_ganr: [u8; 32];
 
 // The state files' bloated root: 1 when one was loaded, and its 32 bytes.
 @total fn sf_bl_has() -> u64 {
-    if d3_al_sealed == 0 {
+    if d3_al_sealed == D3AlSealed.Open {
         return 0;
     }
     return 1;
@@ -2749,7 +2802,7 @@ fn sb_store_load(path: u64) -> u64 {
     if d3_open(path) != 0 {
         return D3_SB_E_STORE;
     }
-    d3_store = 1;
+    d3_store = D3Store.Open;
     d3_pid = d3_getpid();
     // TL_PAR's per-block workers and TL_PARX's run-ahead (node/import.tl
     // imp_px_start, imp_pa) fork with the block open and execute it in the
@@ -2850,7 +2903,7 @@ fn sb_store_root(path: u64, dst: u64) -> u64 {
 // the disk stores' restart anchor (node/val_glue.tl vg_store_replay):
 // the store's last committed block.
 fn sf_store_block() -> u64 {
-    if d3_store == 0 {
+    if d3_store == D3Store.Closed {
         return 0;
     }
     if d3x_on == D3xRole.Leader {

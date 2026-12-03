@@ -77,10 +77,28 @@ const D3E_CE = 128;
 const D3E_CH = 64;
 const D3E_CB = 16448;              // D3E_CH + D3E_CN * D3E_CE
 
-var d3e_on: u64;
-var d3e_ready: u64;
+// The xe stager runs.
+machine D3eOn {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var d3e_on: D3eOn;
+// The stager is set up.
+machine D3eReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var d3e_ready: D3eReady;
 // pending blocks (L)
-var d3e_st: [u64; 1040];
+// A pending block slot is free or holds a block.
+machine D3ePend {
+    Free, Pending;
+    * -> Free;
+    * -> Pending;
+}
+var d3e_st: [D3ePend; 1040];
 var d3e_par: [u64; 1040];          // D3E_NONE: the committed head
 // pending blocks by digest: node/state_disk3_dix.tl (d3d_*), O(1) both ways
 var d3e_fs: [u64; 1040];           // free pending slots (a stack)
@@ -89,7 +107,13 @@ var d3e_off: [Off; 1040];
 var d3e_n: [Len; 1040];
 var d3e_num: [BlockNum; 1040];
 var d3e_bn: [R3Close; 1040];
-var d3e_mk: [u64; 1040];
+// A pending block is marked by the walk.
+machine D3eMark {
+    Clear, Marked;
+    * -> Clear;
+    * -> Marked;
+}
+var d3e_mk: [D3eMark; 1040];
 var d3e_pp: [u64; 1040];
 var d3e_head: [u8; 32];
 // where r3 stands below any range not registered yet: a pending block, or
@@ -130,9 +154,21 @@ var d3e_cq: u64;                   // the commit records (D3E_CB, shared, mapped
 var d3e_dl: [u64; 65536];           // ring indexes past the last commit's range
 var d3e_dln: u64;
 var d3e_r3hw: u64;                 // the ring streamed up to (this block)
-var d3e_r3part: u64;               // 1: d3_r3_range streamed part of the open block
+// D3_r3_range streamed part of the open block.
+machine D3eR3Part {
+    Whole, Part;
+    * -> Whole;
+    * -> Part;
+}
+var d3e_r3part: D3eR3Part;               // 1: d3_r3_range streamed part of the open block
 var d3e_r3lo: u64;                 // where that block starts
-var d3e_r3x: u64;                  // 1: r3 holds a range no pending block holds (streamed, not registered or undone yet)
+// R3 holds a range no pending block holds.
+machine D3eR3x {
+    Held, Loose;
+    * -> Held;
+    * -> Loose;
+}
+var d3e_r3x: D3eR3x;                  // 1: r3 holds a range no pending block holds (streamed, not registered or undone yet)
 var d3e_xrbn: u64;                 // r3's next close at the last restart (d3e_xrs)
 var d3e_xp: [u64; 1040];           // d3e_xpath: the pending blocks from r3's position up
 var d3e_rb: [u64; 4096];           // xc_undo: accounts to rebuild
@@ -145,7 +181,13 @@ var d3e_hs: [u8; 32];
 var d3e_c32: [u8; 32];
 var d3e_kempty: [u8; 32];
 var d3e_z: [u8; 32];
-var d3e_cput: [u64; 524288];       // the stager: codes it put (by the code cache's entry)
+// The stager put this code.
+machine D3eCput {
+    Unput, Put;
+    * -> Unput;
+    * -> Put;
+}
+var d3e_cput: [D3eCput; 524288];       // the stager: codes it put (by the code cache's entry)
 var d3e_sdel: [u64; 4096];         // the stager: kids a range destroyed
 var d3e_sdn: u64;
 // The seam's canaries live in the test builds only (tests/d3xe_canary.tl
@@ -186,12 +228,12 @@ fn d3_xe_attach() -> u64 {
     if xs_isown() != 1 {
         return d3e_bad(1);
     }
-    d3e_on = 1;
+    d3e_on = D3eOn.On;
     d3e_init();
     let i = 0;
     while i < D3E_OV fuel D3E_OV {
         d3e_par[i] = D3E_NONE;
-        d3e_st[i] = 0;
+        d3e_st[i] = D3ePend.Free;
         // popped lowest first
         d3e_fs[i] = D3E_OV - 1 - i;
         i = i + 1;
@@ -205,7 +247,7 @@ fn d3_xe_attach() -> u64 {
 }
 
 @once fn d3e_init() -> u64 {
-    if d3e_ready == 1 {
+    if d3e_ready == D3eReady.Ready {
         return 0;
     }
     d3e_xa = os_shm(D3E_XA, 0, R3S_HALT);
@@ -214,12 +256,12 @@ fn d3_xe_attach() -> u64 {
     d3t_e_env();
     d3e_evall = d3s_env(bufaddr(d3e_k_evall), 13, d3_env_read(), 0);
     d3e_fvchk = d3s_env(bufaddr(d3e_k_fvchk), 13, d3_env_read(), 0);
-    d3e_ready = 1;
+    d3e_ready = D3eReady.Ready;
     return 0;
 }
 
 @total fn d3_xe_on() -> u64 {
-    return d3e_on;
+    return d3e_on == D3eOn.On;
 }
 
 // L only: xe's owner handle and the record table's (one load each of their
@@ -228,7 +270,7 @@ fn d3_xe_attach() -> u64 {
 // every fill and hand-back. Both, because a process can own xe's state
 // interface without owning the table (xs_adopt, xs_open_as).
 fn d3e_owner(site: u64) -> u64 {
-    if d3e_on != 1 || xs_isown() != 1 || v3t_isown() != 1 {
+    if d3e_on != D3eOn.On || xs_isown() != 1 || v3t_isown() != 1 {
         return d3e_bad(site);
     }
     return 0;
@@ -241,7 +283,7 @@ fn d3e_owner(site: u64) -> u64 {
 // d3_block_ws, which writes only this process's own bookkeeping (which
 // d3_commit, with the full check, reads): xe's handle only, one load.
 fn d3e_owner_x(site: u64) -> u64 {
-    if d3e_on != 1 || xs_isown() != 1 {
+    if d3e_on != D3eOn.On || xs_isown() != 1 {
         return d3e_bad(site);
     }
     return 0;
@@ -745,13 +787,13 @@ fn d3_r3_range(off: Off, n: Len) -> u64 {
     // a block's slices stream in order from its start, with no gap: the
     // first one marks where the block starts, each next one starts where
     // the last ended (xc_block checks the start)
-    if d3e_r3part == 1 && off != d3e_r3hw {
+    if d3e_r3part == D3eR3Part.Part && off != d3e_r3hw {
         return d3e_bad(18);
     }
-    if d3e_r3part == 0 {
-        d3e_r3part = 1;
+    if d3e_r3part == D3eR3Part.Whole {
+        d3e_r3part = D3eR3Part.Part;
         d3e_r3lo = off;
-        d3e_r3x = 1;
+        d3e_r3x = D3eR3x.Loose;
     }
     return d3e_r3_stream(off, n);
 }
@@ -795,11 +837,11 @@ fn d3e_r3_stream(off: Off, n: Len) -> u64 {
         }
     }
     if x >= D3E_OV {
-        d3e_r3x = 1;
+        d3e_r3x = D3eR3x.Loose;
     }
     // what d3_r3_range streamed of this block: a prefix from its start
     let from = off;
-    if d3e_r3part == 1 {
+    if d3e_r3part == D3eR3Part.Part {
         if d3e_r3lo != off || d3e_r3hw < off || d3e_r3hw > wadd(off, n) {
             return d3e_bad(19);
         }
@@ -809,7 +851,7 @@ fn d3e_r3_stream(off: Off, n: Len) -> u64 {
     if rest > 0 {
         d3e_r3_stream(from, rest);
     }
-    d3e_r3part = 0;
+    d3e_r3part = D3eR3Part.Whole;
     d3e_r3hw = wadd(off, n);
     return IfRes.Ok;
 }
@@ -832,7 +874,7 @@ fn d3e_gfind(kid: u64, off: Off, end: Off) -> u64 {
 fn d3e_of_range(off: Off) -> u64 {
     let x = 0;
     while x < D3E_OV fuel D3E_OV {
-        if d3e_st[x] == 1 && d3e_off[x] == off {
+        if d3e_st[x] == D3ePend.Pending && d3e_off[x] == off {
             return x;
         }
         x = x + 1;
@@ -899,7 +941,7 @@ fn d3e_of_range(off: Off) -> u64 {
     }
     d3e_r3pos = tip;
     if x >= D3E_OV {
-        d3e_r3x = 0;
+        d3e_r3x = D3eR3x.Held;
     }
     let r = 0;
     while r < d3e_rbn2 && r < 4096 fuel 4096 {
@@ -924,7 +966,7 @@ fn d3e_of_range(off: Off) -> u64 {
     // (canary 2: the mark left at the range's start, so a sibling ending
     // there is re-applied with nothing streamed)
     d3e_r3hw = 0;
-    d3e_r3part = 0;
+    d3e_r3part = D3eR3Part.Whole;
     // the test builds' canary: the range's start left as a part mark
     d3t_e_mark(off);
     return IfRes.Ok;
@@ -1112,7 +1154,7 @@ fn d3e_xalloc(n: u64) -> u64 {
     d3e_rso[r] = so;
     d3e_rsn[r] = srn;
     let nb = r3_bk_n(bn);
-    if nb != R3_SR_NONE && nb <= V2F_PCAP && d3x_norec == 0 {
+    if nb != R3_SR_NONE && nb <= V2F_PCAP && d3x_norec == D3xNoRec.Records {
         let bytes = wmul(nb, D3S_BKE);
         if bytes < D3E_XA / 4 {
             let bo = d3e_xalloc(bytes);
@@ -1172,13 +1214,13 @@ fn d3e_xalloc(n: u64) -> u64 {
 
 // Pending slot x freed: out of the digest index, onto the free stack.
 fn d3e_free(x: u64) -> u64 {
-    if x >= D3E_OV || d3e_st[x] != 1 {
+    if x >= D3E_OV || d3e_st[x] != D3ePend.Pending {
         return 0;
     }
     if d3d_del(x) != 0 || d3e_fsn >= D3E_OV {
         return d3e_bad(15);
     }
-    d3e_st[x] = 0;
+    d3e_st[x] = D3ePend.Free;
     d3e_par[x] = D3E_NONE;
     d3e_vx1[x] = 0;
     if d3e_r3pos == x {
@@ -1225,7 +1267,7 @@ fn d3e_free(x: u64) -> u64 {
         return d3e_bad(11);
     }
     let x = d3e_fs[d3e_fsn - 1];
-    if x >= D3E_OV || d3e_st[x] != 0 {
+    if x >= D3E_OV || d3e_st[x] != D3ePend.Free {
         return d3e_bad(11);
     }
     let pr = d3d_put(x, d32);
@@ -1237,7 +1279,7 @@ fn d3e_free(x: u64) -> u64 {
         return d3e_bad(11);
     }
     d3e_fsn = wsub(d3e_fsn, 1);
-    d3e_st[x] = 1;
+    d3e_st[x] = D3ePend.Pending;
     d3e_par[x] = p;
     d3e_off[x] = off;
     d3e_n[x] = n;
@@ -1248,7 +1290,7 @@ fn d3e_free(x: u64) -> u64 {
         d3e_registered(t);
     }
     d3e_r3pos = x;
-    d3e_r3x = 0;
+    d3e_r3x = D3eR3x.Held;
     if wadd(off, n) > d3e_rmax {
         d3e_rmax = wadd(off, n);
     }
@@ -1284,9 +1326,9 @@ fn d3e_under(i: u64, x: u64) -> u64 {
 fn d3e_free_marked() -> u64 {
     let i = 0;
     while i < D3E_OV fuel D3E_OV {
-        if d3e_mk[i] == 1 {
+        if d3e_mk[i] == D3eMark.Marked {
             d3e_free(i);
-            d3e_mk[i] = 0;
+            d3e_mk[i] = D3eMark.Clear;
         }
         i = i + 1;
     }
@@ -1311,9 +1353,9 @@ fn d3e_free_marked() -> u64 {
     }
     let i = 0;
     while i < D3E_OV fuel D3E_OV {
-        d3e_mk[i] = 0;
-        if d3e_st[i] == 1 && d3e_under(i, x) == 1 {
-            d3e_mk[i] = 1;
+        d3e_mk[i] = D3eMark.Clear;
+        if d3e_st[i] == D3ePend.Pending && d3e_under(i, x) == 1 {
+            d3e_mk[i] = D3eMark.Marked;
         }
         i = i + 1;
     }
@@ -1431,16 +1473,16 @@ fn d3e_wipes(o: V3Own, off: Off, n: Len) -> u64 {
     }
     let i = 0;
     while i < D3E_OV fuel D3E_OV {
-        d3e_mk[i] = 0;
-        if d3e_st[i] == 1 && d3e_under(i, x) == 0 {
-            d3e_mk[i] = 1;
+        d3e_mk[i] = D3eMark.Clear;
+        if d3e_st[i] == D3ePend.Pending && d3e_under(i, x) == 0 {
+            d3e_mk[i] = D3eMark.Marked;
         }
         i = i + 1;
     }
     d3e_free_marked();
     i = 0;
     while i < D3E_OV fuel D3E_OV {
-        if d3e_st[i] == 1 && d3e_par[i] == x {
+        if d3e_st[i] == D3ePend.Pending && d3e_par[i] == x {
             d3e_par[i] = D3E_NONE;
         }
         i = i + 1;
@@ -1565,11 +1607,11 @@ fn d3_xe_idle() -> u64 {
 // roots); else the restart waits for the next idle (counted). The workers'
 // sizes are as of their last close, so none since the last restart: none.
 fn d3e_xrs() -> u64 {
-    if d3x_on != D3xRole.Leader || d3s_up != 1 || d3s_bn == d3e_xrbn || d3s_pv_rs() == 0 {
+    if d3x_on != D3xRole.Leader || d3s_up != D3sUp.Up || d3s_bn == d3e_xrbn || d3s_pv_rs() == 0 {
         return 0;
     }
     let ok = 1;
-    if d3e_r3part != 0 || d3e_r3x != 0 || d3e_r3pos == D3E_NONE {
+    if d3e_r3part != D3eR3Part.Whole || d3e_r3x != D3eR3x.Held || d3e_r3pos == D3E_NONE {
         ok = 0;
     }
     if d3s_bn > 0 && d3e_rbn[wsub(d3s_bn, 1) % D3E_RR] != d3s_bn {
@@ -1607,7 +1649,7 @@ fn d3e_xcatch(p: R3Prod, off: Off, n: Len) -> u64 {
 // the entries, or D3E_NONE when their parents do not lead to the head or a
 // range is wider than the ring (the caller fails on it).
 fn d3e_xpath(p: R3Prod) -> u64 {
-    if d3e_on != 1 || d3e_r3pos >= D3E_OV || d3t_e_xpath() == 1 {
+    if d3e_on != D3eOn.On || d3e_r3pos >= D3E_OV || d3t_e_xpath() == 1 {
         return 0;
     }
     let k = 0;
@@ -1692,7 +1734,13 @@ var d3e_fva: u64;                  // D3E_FVB (shared)
 var d3e_fvc: u64;                  // D3E_FVC (shared)
 var d3e_fvp: u64;                  // L: requests posted
 var d3e_fvt: u64;                  // L: answers taken
-var d3e_fvr: u64;                  // 1: this process is the forked reader
+// This process is the forked reader.
+machine D3eFvRole {
+    Owner, Reader;
+    * -> Owner;
+    * -> Reader;
+}
+var d3e_fvr: D3eFvRole;                  // 1: this process is the forked reader
 var d3e_n_fvpost: u64;             // L: kids posted
 var d3e_n_fvfull: u64;             //    not posted (the ring full of answers not taken)
 var d3e_n_fvtake: u64;             //    answers inserted
@@ -1734,7 +1782,7 @@ fn d3e_fvq_at(i: u64) -> u64 {
 // The fv rings' owner on L: the attached seam (d3e_owner), or, before any
 // attach, the history read-ahead alone (d3e_fvh: the record table's owner).
 fn d3e_fvown(site: u64) -> u64 {
-    if d3e_on != 1 && d3e_fvh == D3Fvh.On && v3t_isown() == 1 {
+    if d3e_on != D3eOn.On && d3e_fvh == D3Fvh.On && v3t_isown() == 1 {
         return 0;
     }
     return d3e_owner(site);
@@ -2019,13 +2067,13 @@ fn d3_fv_reader(slot: u64) -> u64 {
         return d3e_bad(28);
     }
     d3_xe_reader(slot);
-    d3e_fvr = 1;
+    d3e_fvr = D3eFvRole.Reader;
     return 0;
 }
 
 // The reader: up to max requests answered: how many.
 fn d3_fv_serve(max: u64) -> u64 {
-    if d3e_fvr != 1 || v3t_isown() == 1 {
+    if d3e_fvr != D3eFvRole.Reader || v3t_isown() == 1 {
         return d3e_bad(28);
     }
     let c = d3e_fvcp();
@@ -2169,7 +2217,7 @@ fn d3e_hkey(i: u64) -> u64 {
 // step, the stager running): with TL_D3E_FVH=1 the fv rings mapped, a
 // reader slot reserved and the reader forked. Off by default.
 fn d3_xe_open() -> u64 {
-    if d3e_on == 1 || d3e_fvh == D3Fvh.On || v3t_isown() != 1 {
+    if d3e_on == D3eOn.On || d3e_fvh == D3Fvh.On || v3t_isown() != 1 {
         return 0;
     }
     if d3s_env(bufaddr(d3e_k_fvh), 11, d3_env_read(), 0) != 1 {
@@ -2206,7 +2254,7 @@ fn d3_xe_open() -> u64 {
 // written so far taken, then the history key block num + 2 writes asked
 // (num + 1's too at the first close, waited for).
 fn d3_xe_hist(num: BlockNum) -> u64 {
-    if d3e_fvh != D3Fvh.On || d3e_on == 1 {
+    if d3e_fvh != D3Fvh.On || d3e_on == D3eOn.On {
         return 0;
     }
     d3_fv_take();
@@ -2447,10 +2495,10 @@ fn d3e_stx_acct(i: u64, end: u64, kid: u64) -> u64 {
         return 0;
     }
     let ce = d3_ce(c);
-    if (v3t_r(ce, D3_CE, 48) & 1) != 0 || d3e_cput[c] == 1 {
+    if (v3t_r(ce, D3_CE, 48) & 1) != 0 || d3e_cput[c] == D3eCput.Put {
         return 0;
     }
-    d3e_cput[c] = 1;
+    d3e_cput[c] = D3eCput.Put;
     let len = v3t_r(ce, D3_CE, 40);
     return v2_put_code(ch, d3_cbytes(v3t_r(ce, D3_CE, 32), len), len);
 }
@@ -2670,7 +2718,7 @@ fn d3_xe_p2_stream(o: XsOwn) -> u64 {
         return 0;
     }
     let from = xw_off();
-    if d3e_r3part == 1 {
+    if d3e_r3part == D3eR3Part.Part {
         from = d3e_r3hw;
     }
     let n = wsub(xw_head(), from);

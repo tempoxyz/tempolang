@@ -143,7 +143,15 @@ fn d3h_me() -> u64 {
     v3t_here_set(D3H_HERE);
     return 1;
 }
-var d3h_st: u64;                    // 0 not built, 1 held, 2 not held, 3 a builder is reading it
+// The hot set: not built, held, not held, or a builder is reading it.
+machine D3hSt {
+    Unbuilt, Held, NotHeld, Reading;
+    * -> Unbuilt;
+    * -> Held;
+    * -> NotHeld;
+    * -> Reading;
+}
+var d3h_st: D3hSt;                    // 0 not built, 1 held, 2 not held, 3 a builder is reading it
 var d3h_cpid: u64;
 var d3h_slot: u64;                  // the builder's v2 reader slot
 var d3h_polls: u64;
@@ -154,8 +162,20 @@ var d3h_p0: u64;                    // the committed ring pointer at the last bu
 // pre-T11 capacity; 1 in d3h_small while the ring is a pre-T11 one (it
 // wrapped there and no pointer at or past it was seen since).
 var d3h_adv: u64;
-var d3h_wrap0: u64;
-var d3h_small: u64;
+// An advance wrapped at the pre-T11 capacity.
+machine D3hWrap0 {
+    NoWrap, Wrapped;
+    * -> NoWrap;
+    * -> Wrapped;
+}
+var d3h_wrap0: D3hWrap0;
+// The ring is a pre-T11 one.
+machine D3hSmall {
+    Large, Small;
+    * -> Large;
+    * -> Small;
+}
+var d3h_small: D3hSmall;
 var d3h_cap0: u64;                  // D3H_CAP0 (tests: TL_D3H_CAP0, a smaller pre-T11 capacity)
 var d3h_nlap: u64;                  // syncs that walked a pre-T11 ring whole (it came round)
 var d3h_ndrift: u64;                // syncs whose walk would not end at the pointer: rebuilt
@@ -163,8 +183,21 @@ var d3h_nq: u64;
 var d3h_nj: u64;
 var d3h_nf: u64;
 var d3h_exp: u64;                   // the ring slot predicted next
-var d3h_ev: u64;                    // 1: d3h_eraw is ring[d3h_exp]'s slot
-var d3h_sv: u64;                    // 1: d3h_sraw is seen[the ring slot just answered]'s slot; 2 (TL_D3H_SPRE) d3h_sh is its hash, the slot not yet hashed
+// D3h_eraw is ring[d3h_exp]'s slot.
+machine D3hEv {
+    Empty, Slot;
+    * -> Empty;
+    * -> Slot;
+}
+var d3h_ev: D3hEv;                    // 1: d3h_eraw is ring[d3h_exp]'s slot
+// D3h_sraw holds the seen slot, or d3h_sh its hash (TL_D3H_SPRE).
+machine D3hSv {
+    Empty, Slot, Hash;
+    * -> Empty;
+    * -> Slot;
+    * -> Hash;
+}
+var d3h_sv: D3hSv;                    // 1: d3h_sraw is seen[the ring slot just answered]'s slot; 2 (TL_D3H_SPRE) d3h_sh is its hash, the slot not yet hashed
 // TL_D3H_SPRE (xe_nst_d3.tl xn_sp_on): after a ring answer the seen slot of
 // its hash is not hashed at once (d3h_sslot); the hash waits in d3h_sh
 // (d3h_sv 2), and the next read takes x3's hint that it is that seen slot
@@ -204,7 +237,13 @@ var d3h_sraw: [u8; 32];
 var d3h_old: [u8; 32];
 var d3h_w: [u8; 32];
 var d3h_v: [u8; 32];
-var d3h_hkv: u64;                   // 1: d3h_hk is keccak of d3h_raw2, the slot d3h_answer was last asked
+// D3h_hk is keccak of d3h_raw2.
+machine D3hHkv {
+    Empty, Hashed;
+    * -> Empty;
+    * -> Hashed;
+}
+var d3h_hkv: D3hHkv;                   // 1: d3h_hk is keccak of d3h_raw2, the slot d3h_answer was last asked
 var d3h_raw2: [u8; 32];
 var d3h_tok: D3hTok;                   // 1: the clean-ring token held (sticky in the owner; the builder's at hdr 48)
 var d3h_gtok: D3hTok;                  // 1: the anchored genesis is one pinned clean (d3h_gen_anchor; not reset by d3h_init)
@@ -370,7 +409,7 @@ fn d3h_init() -> u64 {
     d3h_tok = D3hTok.No;
     d3h_tokun = 0;
     d3h_pid = d3_getpid();
-    d3h_st = 0;
+    d3h_st = D3hSt.Unbuilt;
     if d3h_cap0 == 0 || d3h_cap0 > D3H_CAP0 {
         d3h_cap0 = D3H_CAP0;
     }
@@ -450,7 +489,7 @@ fn d3h_tokfree() -> u64 {
 fn d3h_off(why: u64) -> u64 {
     d3h_tokfree();
     d3rs_unheld();
-    d3h_st = 2;
+    d3h_st = D3hSt.NotHeld;
     d3h_why = why;
     d3hf_stop();
     d3h_zero();
@@ -620,12 +659,12 @@ fn d3h_tokchk(oh: u64) -> u64 {
 // holds. 1 held, else 0 (not held: d3h_off).
 fn d3h_build() -> u64 {
     if d3h_mem == 0 || v2_isopen == V2Open.Closed {
-        d3h_st = 2;
+        d3h_st = D3hSt.NotHeld;
         return 0;
     }
     let t0 = d3h_now();
-    d3h_ev = 0;
-    d3h_sv = 0;
+    d3h_ev = D3hEv.Empty;
+    d3h_sv = D3hSv.Empty;
     let oh = bufaddr(d3h_ohk);
     st_keccak256(bufaddr(d3h_naddr), 20, oh);
     let raw = bufaddr(d3h_raw);
@@ -674,7 +713,7 @@ fn d3h_build() -> u64 {
         pf_w64(d3h_hdr(), 64, 56, d3h_tokun);
     }
     d3h_exp = d3h_p0;
-    d3h_st = 1;
+    d3h_st = D3hSt.Held;
     d3h_ms = wadd(d3h_ms, wsub(d3h_now(), t0));
     pf_w64(d3h_hdr(), 64, 32, nr);
     pf_w64(d3h_hdr(), 64, 40, d3h_ms);
@@ -753,7 +792,7 @@ fn d3h_start() -> u64 {
     d3h_cpid = pid;
     d3h_slot = slot;
     d3h_pid = d3_getpid();
-    d3h_st = 3;
+    d3h_st = D3hSt.Reading;
     return 0;
 }
 
@@ -775,9 +814,9 @@ fn d3h_adopt() -> u64 {
     }
     d3h_tokun = pf_r64(h, 64, 56);
     d3h_exp = d3h_p0;
-    d3h_ev = 0;
-    d3h_sv = 0;
-    d3h_st = 1;
+    d3h_ev = D3hEv.Empty;
+    d3h_sv = D3hSv.Empty;
+    d3h_st = D3hSt.Held;
     d3rs_held();
     d3h_log(pf_r64(h, 64, 32));
     return 1;
@@ -788,7 +827,7 @@ fn d3h_adopt() -> u64 {
 // on as the feeder (d3hf_feed), so done is the word, not its exit; one
 // that died without a status leaves the tables off (d3h_adopt).
 fn d3h_poll(wait: u64) -> u64 {
-    if d3h_st != 3 {
+    if d3h_st != D3hSt.Reading {
         return 0;
     }
     let s = pf_r64(d3h_hdr(), 64, 0);
@@ -813,8 +852,8 @@ fn d3h_poll(wait: u64) -> u64 {
 
 // At open: the builder forked when the store holds the owner's slots.
 fn d3h_open() -> u64 {
-    if d3h_mem == 0 || d3h_st == 3 {
-        d3h_st = 2;
+    if d3h_mem == 0 || d3h_st == D3hSt.Reading {
+        d3h_st = D3hSt.NotHeld;
         return 0;
     }
     if d3_xe_on() == 1 {
@@ -876,11 +915,11 @@ var d3h_mrh: [u8; 48] = "state_disk3: ring hint differs ";
             d3h_hint_chk(raw, hd_ringh - 1);
         }
         d3h_n_rhint = wadd(d3h_n_rhint, 1);
-        d3h_ev = 0;
+        d3h_ev = D3hEv.Empty;
         return hd_ringh - 1;
     }
     let er = bufaddr(d3h_eraw);
-    if d3h_ev == 1 && v3t_eq32(raw, 32, 0, er, 32, 0) == 1 {
+    if d3h_ev == D3hEv.Slot && v3t_eq32(raw, 32, 0, er, 32, 0) == 1 {
         return d3h_exp;
     }
     let w = bufaddr(d3h_w);
@@ -911,20 +950,20 @@ var d3h_mrh: [u8; 48] = "state_disk3: ring hint differs ";
                 e = wsub(e, D3H_CAP);
             }
         }
-        if d3h_ev == 1 && e == d3h_exp {
+        if d3h_ev == D3hEv.Slot && e == d3h_exp {
             return D3H_CAP;             // compared above
         }
         d3h_exp = e;
         d3h_rslot(e, er);
-        d3h_ev = 1;
+        d3h_ev = D3hEv.Slot;
         if v3t_eq32(raw, 32, 0, er, 32, 0) == 1 {
             return e;
         }
         return D3H_CAP;
     }
-    if d3h_ev == 0 {
+    if d3h_ev == D3hEv.Empty {
         d3h_rslot(d3h_exp, er);
-        d3h_ev = 1;
+        d3h_ev = D3hEv.Slot;
         if v3t_eq32(raw, 32, 0, er, 32, 0) == 1 {
             return d3h_exp;
         }
@@ -1047,11 +1086,11 @@ var d3h_mspre: [u8; 48] = "state_disk3: hinted seen slot differs";
 
 // d3h_answer's: 0 not answered, else the path (1 seen, 2 absent seen, 3 ring).
 @span(addr20, 20, slot32, 32, out32, 32) fn d3h_answer1(addr20: u64, slot32: u64, out32: u64) -> u64 {
-    d3h_hkv = 0;
-    if d3h_st == 3 && d3h_me() == 1 {
+    d3h_hkv = D3hHkv.Empty;
+    if d3h_st == D3hSt.Reading && d3h_me() == 1 {
         d3h_poll(0);
     }
-    if d3h_st != 1 || d3h_is_owner(addr20) == 0 || st_fork_rd == 3 || d3h_me() == 0 {
+    if d3h_st != D3hSt.Held || d3h_is_owner(addr20) == 0 || st_fork_rd == 3 || d3h_me() == 0 {
         return 0;
     }
     let hk = bufaddr(d3h_hk);
@@ -1063,14 +1102,14 @@ var d3h_mspre: [u8; 48] = "state_disk3: hinted seen slot differs";
     }
     // the fill caches it, whoever answers (d3h_hk_of)
     v3t_cp32(bufaddr(d3h_raw2), 32, 0, slot32, 32, 0);
-    d3h_hkv = 1;
+    d3h_hkv = D3hHkv.Hashed;
     let j = v2q_get(d3h_q(), D3H_QB, hk);
     if j != V2_NONE && j < D3H_CAP {
         v3t_cp32(out32, 32, 0, d3h_svv(j), 32, 0);
         d3h_hs = wadd(d3h_hs, 1);
         return 1;
     }
-    if d3h_sv == 2 {
+    if d3h_sv == D3hSv.Hash {
         let sp = d3h_sp_take(slot32);
         if sp == 1 {
             v3t_z32(out32, 32, 0);
@@ -1081,11 +1120,11 @@ var d3h_mspre: [u8; 48] = "state_disk3: hinted seen slot differs";
         // hash is not seen[h]: the hash keeps waiting, unhashed
         if sp == 0 && hd_ringh == 0 {
             d3h_sslot(bufaddr(d3h_sh), bufaddr(d3h_sraw));
-            d3h_sv = 1;
+            d3h_sv = D3hSv.Slot;
             d3h_n_spl = wadd(d3h_n_spl, 1);
         }
     }
-    if d3h_sv == 1 && v3t_eq32(slot32, 32, 0, bufaddr(d3h_sraw), 32, 0) == 1 {
+    if d3h_sv == D3hSv.Slot && v3t_eq32(slot32, 32, 0, bufaddr(d3h_sraw), 32, 0) == 1 {
         v3t_z32(out32, 32, 0);
         d3h_ha = wadd(d3h_ha, 1);
         return 2;
@@ -1103,22 +1142,22 @@ var d3h_mspre: [u8; 48] = "state_disk3: hinted seen slot differs";
     }
     let h = d3h_rv(i);
     v3t_cp32(out32, 32, 0, h, 32, 0);
-    d3h_sv = 0;
+    d3h_sv = D3hSv.Empty;
     d3h_spv = D3hSp.No;
     if v3t_zero(h) == 0 {
         if d3h_spre == 1 {
             v3t_cp32(bufaddr(d3h_sh), 32, 0, h, 32, 0);
-            d3h_sv = 2;
+            d3h_sv = D3hSv.Hash;
         } else {
             d3h_sslot(h, bufaddr(d3h_sraw));
-            d3h_sv = 1;
+            d3h_sv = D3hSv.Slot;
         }
     }
     d3h_exp = i + 1;
-    if d3h_exp >= D3H_CAP || (d3h_small == 1 && d3h_exp >= d3h_cap0) {
+    if d3h_exp >= D3H_CAP || (d3h_small == D3hSmall.Small && d3h_exp >= d3h_cap0) {
         d3h_exp = 0;
     }
-    d3h_ev = 0;
+    d3h_ev = D3hEv.Empty;
     d3h_hr = wadd(d3h_hr, 1);
     return 3;
 }
@@ -1226,18 +1265,18 @@ fn d3h_sync() -> SyOpen {
 }
 
 fn d3h_sync0() -> u64 {
-    if d3h_st == 3 && d3h_pid == d3_getpid() {
+    if d3h_st == D3hSt.Reading && d3h_pid == d3_getpid() {
         // the builder's tables are needed now: wait for it
         d3h_poll(1);
     }
-    if d3h_st != 1 || d3h_pid != d3_getpid() {
+    if d3h_st != D3hSt.Held || d3h_pid != d3_getpid() {
         return 0;
     }
     // the readers' generation odd from here until after the eviction that
     // follows (d3h_after_evict; node/state_disk3_rds.tl)
     d3rs_lock();
-    d3h_ev = 0;
-    d3h_sv = 0;
+    d3h_ev = D3hEv.Empty;
+    d3h_sv = D3hSv.Empty;
     let a = v3t_afind(bufaddr(d3h_naddr));
     if a == 0 {
         return 0;
@@ -1258,7 +1297,7 @@ fn d3h_sync0() -> u64 {
     // where the pointer wraps: the pre-T11 capacity when it wrapped there
     // since the last sync (a T11 wrap as well would be past a lap of it)
     let cap = D3H_CAP;
-    if d3h_wrap0 == 1 {
+    if d3h_wrap0 == D3hWrap0.Wrapped {
         cap = d3h_cap0;
     }
     if v3t_anslots(a) >= D3H_CAP || d3h_adv >= D3H_CAP || d3h_p0 >= cap || d3h_ahead(cap) != p1 {
@@ -1267,7 +1306,7 @@ fn d3h_sync0() -> u64 {
         if d3h_adv < D3H_CAP && d3h_p0 < cap && d3h_ahead(cap) != p1 {
             d3h_ndrift = wadd(d3h_ndrift, 1);
         }
-        d3h_st = 0;
+        d3h_st = D3hSt.Unbuilt;
         d3rs_unheld();
         return 0;
     }
@@ -1292,7 +1331,7 @@ fn d3h_sync0() -> u64 {
         n = n + 1;
     }
     d3h_adv = 0;
-    d3h_wrap0 = 0;
+    d3h_wrap0 = D3hWrap0.NoWrap;
     d3h_p0 = p1;
     d3h_exp = p1;
     d3h_syncs = wadd(d3h_syncs, 1);
@@ -1312,16 +1351,16 @@ fn d3h_sync0() -> u64 {
 fn d3h_fwd(a: u64, b: u64) -> u64 {
     if b >= a {
         if b >= d3h_cap0 {
-            d3h_small = 0;
+            d3h_small = D3hSmall.Large;
         }
         return wsub(b, a);
     }
     if a >= d3h_cap0 {
-        d3h_small = 0;
+        d3h_small = D3hSmall.Large;
         return wadd(wsub(D3H_CAP, a), b);
     }
-    d3h_wrap0 = 1;
-    d3h_small = 1;
+    d3h_wrap0 = D3hWrap0.Wrapped;
+    d3h_small = D3hSmall.Small;
     return wadd(wsub(d3h_cap0, a), b);
 }
 
@@ -1357,7 +1396,7 @@ fn d3h_ptr_ent() -> u64 {
 // the committed pointer the record table holds (none: 0).
 fn d3h_track0() -> u64 {
     d3h_adv = 0;
-    d3h_wrap0 = 0;
+    d3h_wrap0 = D3hWrap0.NoWrap;
     let ep = d3h_ptr_ent();
     if ep == 0 {
         return 0;
@@ -1426,7 +1465,7 @@ fn d3h_kpop() -> u64 {
 // After an eviction: a ring that may have come round is read again, here,
 // over the finalized store (v2's kept layers popped first, d3h_kpop).
 fn d3h_after_evict(s: SyOpen) -> u64 {
-    if d3h_st == 0 && d3h_mem != 0 && d3h_pid == d3_getpid() {
+    if d3h_st == D3hSt.Unbuilt && d3h_mem != 0 && d3h_pid == d3_getpid() {
         d3h_kpop();
         // The read order is load-bearing: the pointer (p0) is read before
         // the tables' scan (d3h_build), never the reverse. The reader's view
@@ -1518,7 +1557,7 @@ fn d3h_commit(s: FinStaged, x: u64) -> FinHot {
 }
 
 fn d3h_commit0(x: u64) -> u64 {
-    if d3h_st == 0 || d3h_st == 2 || d3h_me() == 0 {
+    if d3h_st == D3hSt.Unbuilt || d3h_st == D3hSt.NotHeld || d3h_me() == 0 {
         return 0;
     }
     d3h_cap_chk(x);
@@ -1528,7 +1567,7 @@ fn d3h_commit0(x: u64) -> u64 {
     }
     let a = v3t_afind(bufaddr(d3h_naddr));
     if a != 0 && v3t_awipe_in(a, x) != 0 {
-        if d3h_st == 3 {
+        if d3h_st == D3hSt.Reading {
             d3h_poll(1);
         }
         return d3h_off(12);
@@ -1539,7 +1578,7 @@ fn d3h_commit0(x: u64) -> u64 {
 // d3h_answer's hashed key of slot32, for the fill to cache (v3t_sfill_h):
 // 1 when it computed one for this slot.
 @span(slot32, 32) fn d3h_hk_of(slot32: u64) -> u64 {
-    if d3h_hkv == 0 || v3t_eq32(slot32, 32, 0, bufaddr(d3h_raw2), 32, 0) == 0 {
+    if d3h_hkv == D3hHkv.Empty || v3t_eq32(slot32, 32, 0, bufaddr(d3h_raw2), 32, 0) == 0 {
         return 0;
     }
     return 1;
@@ -1832,10 +1871,10 @@ fn d3hd_serve(done: u64) -> u64 {
 // tuples from ring index i0 on. 1 when asked, 0 when it cannot be (not
 // held, a pre-T11 ring, a request still out).
 fn d3hd_req(i0: u64, n: u64) -> u64 {
-    if d3h_st == 3 && d3h_me() == 1 {
+    if d3h_st == D3hSt.Reading && d3h_me() == 1 {
         d3h_poll(0);
     }
-    if d3hf_mem == 0 || d3h_st != 1 || d3h_me() == 0 || st_fork_rd == 3 || d3h_small == 1 {
+    if d3hf_mem == 0 || d3h_st != D3hSt.Held || d3h_me() == 0 || st_fork_rd == 3 || d3h_small == D3hSmall.Small {
         return 0;
     }
     if i0 >= D3H_CAP || n == 0 || n > D3HD_N {
@@ -1864,7 +1903,7 @@ fn d3hd_get() -> u64 {
     if pf_r64(hd, 128, 64) != d3hd_seq {
         return 0;
     }
-    if d3h_st != 1 || pf_r64(hd, 128, 72) != 1 {
+    if d3h_st != D3hSt.Held || pf_r64(hd, 128, 72) != 1 {
         d3hd_nns = wadd(d3hd_nns, 1);
         return 2;
     }
@@ -1880,7 +1919,7 @@ fn d3hd_ptr() -> u64 {
 }
 
 fn d3hf_poll() -> u64 {
-    if d3h_st == 3 && d3h_pid == d3_getpid() {
+    if d3h_st == D3hSt.Reading && d3h_pid == d3_getpid() {
         d3h_poll(0);
     }
     return 0;
@@ -2128,7 +2167,7 @@ fn d3hf_step0() -> u64 {
     // a builder that finished while no miss polled it, adopted here (a
     // table that holds the owner's slots never asks d3h_answer again)
     d3hf_poll();
-    if d3hf_on == 0 || d3hf_mem == 0 || d3h_st != 1 || d3h_pid != d3_getpid() || st_fork_rd == 3 {
+    if d3hf_on == 0 || d3hf_mem == 0 || d3h_st != D3hSt.Held || d3h_pid != d3_getpid() || st_fork_rd == 3 {
         return 0;
     }
     let p = d3hf_ptr();
@@ -2171,7 +2210,16 @@ fn d3hf_step0() -> u64 {
 // made resident, 8 absent-seen answers of noted new hashes.
 @total fn d3h_stat(i: u64) -> u64 {
     if i == 0 {
-        return d3h_st;
+        if d3h_st == D3hSt.Held {
+        return 1;
+    }
+    if d3h_st == D3hSt.NotHeld {
+        return 2;
+    }
+    if d3h_st == D3hSt.Reading {
+        return 3;
+    }
+    return 0;
     }
     if i == 1 {
         return d3h_hr;
@@ -2276,7 +2324,7 @@ fn d3h_log(n: u64) -> u64 {
     } else {
         put_num(0);
     }
-    if d3h_st == 2 {
+    if d3h_st == D3hSt.NotHeld {
         d3h_puts(bufaddr(d3h_m6), 16);
         put_num(d3h_why);
     }

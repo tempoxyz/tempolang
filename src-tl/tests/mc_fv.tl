@@ -124,7 +124,7 @@ const V3T_HALT = 96;
 }
 
 @trusted("mc harness: the forked reader, on the real d3_fv_loop") fn mf_r() -> u64 {
-    d3e_fvr = 1;
+    d3e_fvr = D3eFvRole.Reader;
     d3_fv_loop();
     if d3e_n_fvserve != mf_n {
         mc_fail(3, mf_n, d3e_n_fvserve);

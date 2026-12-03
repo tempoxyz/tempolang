@@ -89,9 +89,21 @@ const D3RS_OFF = 2048;              // the published words in d3h's header page
 
 var d3rs_mode: u64;
 var d3rs_g: u64;                    // the owner: its generation
-var d3rs_h: u64;                    // the owner: 1 while held
+// The owner holds the shared slot.
+machine D3rsHeld {
+    Free, Held;
+    * -> Free;
+    * -> Held;
+}
+var d3rs_h: D3rsHeld;                    // the owner: 1 while held
 var d3rs_d: u64;                    // the owner: lock depth
-var d3rs_nt: u64;                   // the reader: 1 when this read is of a noted seen slot
+// This read is of a noted seen slot.
+machine D3rsNoted {
+    Plain, Noted;
+    * -> Plain;
+    * -> Noted;
+}
+var d3rs_nt: D3rsNoted;                   // the reader: 1 when this read is of a noted seen slot
 var d3rs_hk: [u8; 32];
 var d3rs_v: [u8; 32];
 var d3rs_sv: [u8; 32];
@@ -134,7 +146,7 @@ fn d3rs_repub() -> u64 {
     pf_w64(p, 64, 32, d3h_tokh());
     pf_w64(p, 64, 24, d3h_p0);
     pf_w64(p, 64, 16, v3t_epoch);
-    pf_w64(p, 64, 8, d3rs_h);
+    pf_w64(p, 64, 8, d3rs_h == D3rsHeld.Held);
     pf_w64(p, 64, 0, d3rs_g);
     return 0;
 }
@@ -143,7 +155,7 @@ fn d3rs_repub() -> u64 {
 fn d3rs_init() -> u64 {
     d3rs_mode = d3_env_num(bufaddr(d3rs_key), 12, 1, 0);
     d3rs_g = 1;
-    d3rs_h = 0;
+    d3rs_h = D3rsHeld.Free;
     d3rs_d = 0;
     return d3rs_repub();
 }
@@ -154,7 +166,7 @@ fn d3rs_unheld() -> u64 {
     if d3rs_own() == 0 {
         return 0;
     }
-    d3rs_h = 0;
+    d3rs_h = D3rsHeld.Free;
     d3rs_d = 0;
     if (d3rs_g & 1) == 0 {
         d3rs_g = wadd(d3rs_g, 1);
@@ -170,7 +182,7 @@ fn d3rs_held() -> u64 {
     if d3rs_own() == 0 {
         return 0;
     }
-    d3rs_h = 1;
+    d3rs_h = D3rsHeld.Held;
     let p = d3rs_hd();
     pf_w64(p, 64, 32, d3h_tokh());
     pf_w64(p, 64, 24, d3h_p0);
@@ -206,7 +218,7 @@ fn d3rs_unlock() -> u64 {
         return 0;
     }
     d3rs_d = d3rs_d - 1;
-    if d3rs_d > 0 || d3rs_h != 1 {
+    if d3rs_d > 0 || d3rs_h != D3rsHeld.Held {
         return 0;
     }
     let p = d3rs_hd();
@@ -234,11 +246,11 @@ fn d3rs_unlock() -> u64 {
 // Before a committed read of (addr20, slot32): 1 when it is a noted seen
 // slot of the Nonce precompile and the answer is on.
 @span(addr20, 20, slot32, 32) fn d3rs_pre(addr20: u64, slot32: u64) -> u64 {
-    d3rs_nt = 0;
+    d3rs_nt = D3rsNoted.Plain;
     if d3rs_mode != 0 && d3h_is_owner(addr20) == 1 && d3rs_noted(slot32) == 1 {
-        d3rs_nt = 1;
+        d3rs_nt = D3rsNoted.Noted;
     }
-    return d3rs_nt;
+    return d3rs_nt == D3rsNoted.Noted;
 }
 
 // The generation, read before the record table's probe (0: none to use).
@@ -253,7 +265,7 @@ fn d3rs_g0(nt: u64) -> u64 {
 // g the generation d3rs_g0 read before the probe: 1 answered into out32,
 // 2 re-pin (the tables are newer than the view), else 0 (the store).
 @span(addr20, 20, slot32, 32, out32, 32) fn d3rs_try(addr20: u64, slot32: u64, out32: u64, ev: u64, g: u64) -> u64 {
-    if d3rs_nt != 1 {
+    if d3rs_nt != D3rsNoted.Noted {
         return 0;
     }
     if d3h_mem == 0 {

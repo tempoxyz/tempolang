@@ -206,7 +206,7 @@ fn d3p_apply(keep: u64) -> u64 {
     d3_oroot_ok[x] = 1;
     if v3t_open_slot() == V3T_NONE && v3t_tip_slot() == x {
         v3t_cp32(bufaddr(d3_root), 32, 0, bufaddr(d3p_root), 32, 0);
-        d3_root_ok = 1;
+        d3_root_ok = D3RootOk.Current;
     }
     if keep == 1 {
         d3p_keep(x);
@@ -248,7 +248,7 @@ fn d3p_settle(keep: u64) -> u64 {
     d3sh_end();
     d3_init();
     let x = v3t_open_slot();
-    if d3_rd() == 1 || d3p_on == D3pPipe.Off || d3s_up == 0 || d3p_blk != 0 || d3_inblk == 0 || x >= D3_OV || d3_number != block || d3_root_ok == 1 {
+    if d3_rd() == 1 || d3p_on == D3pPipe.Off || d3s_up == D3sUp.Down || d3p_blk != 0 || d3_inblk == D3InBlk.Between || x >= D3_OV || d3_number != block || d3_root_ok == D3RootOk.Current {
         d3p_n_refuse = wadd(d3p_n_refuse, 1);
         return 1;
     }

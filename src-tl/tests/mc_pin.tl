@@ -439,7 +439,7 @@ var md_clk: u64;
     }
     v2l_next = md_nxl;
     v2l_rscan = V2lRscan.Scan;
-    sd2r_on = 1;
+    sd2r_on = Sd2rRole.Reader;
     sd2r_slot_id = 1;
     sd2r_adopt = 1;
     let it = 0;
@@ -530,7 +530,7 @@ var md_clk: u64;
     }
     // the fork's copy of L's memory
     md_pid = RPID + k;
-    sd2r_held = 0;
+    sd2r_held = Sd2rHeld.Moved;
     sd2r_hold = Sd2rHold.Free;
     sd2r_sxt0 = 0;
     v2e_finonly = V2eView.All;
@@ -553,7 +553,7 @@ var md_clk: u64;
         v2l_set_id(l, load64(md_hd + 64 + 8 * l));
         l = l + 1;
     }
-    sd2r_on = 1;
+    sd2r_on = Sd2rRole.Reader;
     sd2r_slot_id = 1;
     // node/state_disk3_rd.tl d3r_start
     v2e_finonly = V2eView.FinOnly;
@@ -563,7 +563,7 @@ var md_clk: u64;
             return 0;
         }
     } else {
-        sd2r_on = 0;
+        sd2r_on = Sd2rRole.Owner;
         v2l_rscan = V2lRscan.Scan;
         sd2r_start(slot);
     }

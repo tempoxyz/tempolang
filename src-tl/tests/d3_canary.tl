@@ -234,7 +234,7 @@ fn d3t_c_claim() -> u64 {
         v3t_own(D3Site.Kid);
         exit(D3cExit.Bad);
     }
-    if d3t_ccan == 5 && d3s_up == 1 {
+    if d3t_ccan == 5 && d3s_up == D3sUp.Up {
         // r3's stream: its producer's token halts here (100)
         r3_prod(D3sProd.Close);
         exit(D3cExit.Bad);
@@ -312,7 +312,7 @@ fn d3t_w_claim() -> u64 {
         v3t_own(D3Site.Kid);
         exit(D3W_X_BAD);
     }
-    if d3t_wcan == 5 && d3s_up == 1 {
+    if d3t_wcan == 5 && d3s_up == D3sUp.Up {
         r3_prod(D3sProd.Close);
         exit(D3W_X_BAD);
     }

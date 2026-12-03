@@ -29,12 +29,24 @@ enum Sd2rHold {
 
 const SD2R_TRIES = 8;
 
-var sd2r_on: u64;                 // 1: this process is a reader
+// This process is the owner, or a forked reader.
+machine Sd2rRole {
+    Owner, Reader;
+    * -> Owner;
+    * -> Reader;
+}
+var sd2r_on: Sd2rRole;                 // 1: this process is a reader
 var sd2r_hold: Sd2rHold;               // 1: sd2r_begin keeps the view (a check over several scans that must see one view: node/state_disk3_hot.tl d3h_tokchk); a failed read still moves it (sd2r_retry)
 var sd2r_again: u64;              // reads run again after an advance
 var sd2r_slot_id: u64;            // the reader slot it holds (v2e_reserve's id + 1)
 var sd2r_adopt: u64;              // the node's adoptions at its last advance
-var sd2r_held: u64;               // 1: the view is the one it was forked with (sd2r_keep)
+// The view moved, or is the one it was forked with (sd2r_keep).
+machine Sd2rHeld {
+    Moved, Forked;
+    * -> Moved;
+    * -> Forked;
+}
+var sd2r_held: Sd2rHeld;               // 1: the view is the one it was forked with (sd2r_keep)
 var sd2r_n_keep: u64;             // claims that kept the inherited view
 var sd2r_n_unhold: u64;           // and later moved on from it
 // counters: advances, ns in them, and of them those a read made (sd2r_begin)
@@ -44,7 +56,7 @@ var sd2r_n_radv: u64;
 var sd2r_ns_radv: u64;
 
 @total fn sd2r_is() -> u64 {
-    return sd2r_on;
+    return sd2r_on == Sd2rRole.Reader;
 }
 
 @total fn sd2r_agains() -> u64 {
@@ -65,7 +77,7 @@ fn sd2r_advance() -> u64 {
 
 // The adoptions the view has not followed yet (0: it is current).
 fn sd2r_behind() -> u64 {
-    if sd2r_on != 1 {
+    if sd2r_on != Sd2rRole.Reader {
         return 0;
     }
     return wsub(v2e_adoptions(), sd2r_adopt);
@@ -73,7 +85,7 @@ fn sd2r_behind() -> u64 {
 
 // This process becomes a reader over the slot the node reserved for it.
 fn sd2r_start(slot: u64) -> u64 {
-    sd2r_on = 1;
+    sd2r_on = Sd2rRole.Reader;
     v2_rd_on();
     v2_rd_index_only();
     if slot == 0 || v2e_hold(slot) == 0 {
@@ -94,7 +106,7 @@ fn sd2r_start(slot: u64) -> u64 {
 // union (the caller takes sd2r_start's newest view instead). The view
 // moves on only after sd2r_unhold (a read that needs a newer one).
 fn sd2r_keep(slot: u64) -> u64 {
-    if sd2r_on != 1 || slot == 0 || v2e_rgen != v2_gen || v2lu_is_fresh() == 0 {
+    if sd2r_on != Sd2rRole.Reader || slot == 0 || v2e_rgen != v2_gen || v2lu_is_fresh() == 0 {
         return 0;
     }
     if v2e_hold(slot) == 0 {
@@ -103,7 +115,7 @@ fn sd2r_keep(slot: u64) -> u64 {
         return 0;
     }
     sd2r_slot_id = slot;
-    sd2r_held = 1;
+    sd2r_held = Sd2rHeld.Forked;
     sd2r_n_keep = wadd(sd2r_n_keep, 1);
     return 1;
 }
@@ -114,8 +126,8 @@ fn sd2r_keep(slot: u64) -> u64 {
 // rewrites the union's arrays, every page of them copied on write in a
 // forked child).
 fn sd2r_unhold() -> u64 {
-    if sd2r_held == 1 {
-        sd2r_held = 0;
+    if sd2r_held == Sd2rHeld.Forked {
+        sd2r_held = Sd2rHeld.Moved;
         sd2r_n_unhold = wadd(sd2r_n_unhold, 1);
         v2l_rd_scan();
     }
@@ -124,7 +136,7 @@ fn sd2r_unhold() -> u64 {
 
 // 1 while the view is the kept one.
 @total fn sd2r_kept() -> u64 {
-    return sd2r_held;
+    return sd2r_held == Sd2rHeld.Forked;
 }
 
 // Claims that kept their view (0) and of them those that moved on (1).
@@ -140,8 +152,8 @@ fn sd2r_unhold() -> u64 {
 // kept view stays (its pins hold its pages and layers; it moves on after
 // sd2r_unhold, or in sd2r_retry should a page still read freed).
 fn sd2r_begin() -> u64 {
-    if sd2r_on == 1 {
-        if sd2r_hold == Sd2rHold.Free && v2e_adoptions() != sd2r_adopt && sd2r_held == 0 && sd2r_ready() == 1 {
+    if sd2r_on == Sd2rRole.Reader {
+        if sd2r_hold == Sd2rHold.Free && v2e_adoptions() != sd2r_adopt && sd2r_held == Sd2rHeld.Moved && sd2r_ready() == 1 {
             let n0 = sd2r_ns_adv;
             sd2r_advance();
             sd2r_n_radv = wadd(sd2r_n_radv, 1);
@@ -191,7 +203,7 @@ fn sd2r_ready() -> u64 {
 // After it, the t-th try (from 0): 1 when it met a freed page and must run
 // again (after an advance), else 0; exit 98 past SD2R_TRIES.
 fn sd2r_retry(t: u64) -> u64 {
-    if sd2r_on == 0 || v2_rd_bad() == 0 {
+    if sd2r_on == Sd2rRole.Owner || v2_rd_bad() == 0 {
         return 0;
     }
     if t >= SD2R_TRIES - 1 {

@@ -348,7 +348,13 @@ var d3x_put: u64;                  // entries published (the validator's copy)
 var d3x_kq: [u64; 1040];           // per kept slot: its entry
 var d3x_v: u64;                    // the validator's view: every block up to this epoch
 var d3x_vadopt: u64;               // the stager's adoptions at the view
-var d3x_norec: u64;                // 1: no bucket records (a trie's depth changed since r3 started)
+// Bucket records are kept, or not (a trie's depth changed since r3 started).
+machine D3xNoRec {
+    Records, NoRecords;
+    * -> Records;
+    * -> NoRecords;
+}
+var d3x_norec: D3xNoRec;                // 1: no bucket records (a trie's depth changed since r3 started)
 var d3x_loads0: u64;               // v2g_stat(11) at the fork
 var d3x_hroot: [u8; 32];           // the committed head's root
 var d3x_hblk: u64;                 // its block
@@ -977,7 +983,7 @@ fn d3x_depth_moved() -> u64 {
         return 0;
     }
     if d3x_cr(D3X_LOADS) != d3x_loads0 {
-        d3x_norec = 1;
+        d3x_norec = D3xNoRec.NoRecords;
         return 1;
     }
     return 0;
@@ -1478,7 +1484,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
     }
     // r3's bucket records of the close, straight from r3's area
     let bkn = 0;
-    if rec == 1 && d3x_norec == 0 {
+    if rec == 1 && d3x_norec == D3xNoRec.Records {
         let got = d3x_bk_app(from, bn);
         if got > 0 {
             d3s_n_bk = wadd(d3s_n_bk, got / D3S_BKE);
@@ -1616,7 +1622,7 @@ fn d3x_snb_fits(x: u64, srn: u64, rec: u64, bn: R3Close) -> u64 {
     }
     let u = wadd(D3X_HB, srn);
     u = wadd(u, wadd(wmul(v3t_ov_na[x], 312), wmul(v3t_ov_ns[x], 168)));
-    if rec == 1 && d3x_norec == 0 {
+    if rec == 1 && d3x_norec == D3xNoRec.Records {
         let k = r3_bk_n(bn);
         if k != R3_SR_NONE && k <= V2F_PCAP {
             u = wadd(u, wmul(k, R3_BKE));
@@ -3112,7 +3118,7 @@ fn d3x_child(ppid: u64) -> ! {
 // forked reader.
 @after(d3c_open) fn d3x_open() -> u64 {
     d3x_on = D3xRole.Off;
-    if d3_env_num(bufaddr(d3x_key), 10, 0, 0) != 1 || d3s_up != 1 || d3s_inl != 0 || d3_store != 1 {
+    if d3_env_num(bufaddr(d3x_key), 10, 0, 0) != 1 || d3s_up != D3sUp.Up || d3s_inl != 0 || d3_store != D3Store.Open {
         return 0;
     }
     d3x_slow = d3_env_num(bufaddr(d3x_k_slow), 12, 0, 0);
@@ -3162,7 +3168,7 @@ fn d3x_child(ppid: u64) -> ! {
     d3x_ca = 0;
     d3x_alloc = 0;
     d3x_put = 0;
-    d3x_norec = 0;
+    d3x_norec = D3xNoRec.Records;
     d3x_pz = 0;
     d3x_pa = 0;
     d3x_rb = D3X_AB;

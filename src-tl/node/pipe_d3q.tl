@@ -160,7 +160,7 @@ fn d3q_pe_on() -> u64 {
         let q = pp_slot(t);
         mem_copy(bufaddr(d3q_ppar), bufaddr(pp_dg) + 32 * q, 32);
         d3q_ets = pp_tm[q];
-        d3q_eprov = 1;
+        d3q_eprov = D3qEProv.Provisional;
     } else {
         let so = vt_find(out);
         if so >= VT_N {
@@ -168,7 +168,7 @@ fn d3q_pe_on() -> u64 {
         }
         mem_copy(bufaddr(d3q_ppar), out, 32);
         d3q_ets = vt_ms[so];
-        d3q_eprov = 0;
+        d3q_eprov = D3qEProv.Real;
     }
     d3q_estep = pp_tsstep;
     d3q_eview = view;

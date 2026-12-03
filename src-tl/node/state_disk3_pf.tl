@@ -58,15 +58,21 @@ var v3k_cb: [u8; 32];             // v3k_block_fees' copies of its addresses
 var v3k_vt: [u8; 32];
 var v3k_fm: [u8; 32];
 
-var v3k_ready: u64;
+// The prefetch keys are set up.
+machine V3kReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var v3k_ready: V3kReady;
 
 @once fn v3k_init() -> u64 {
-    if v3k_ready == 1 {
+    if v3k_ready == V3kReady.Ready {
         return 0;
     }
     v3k_l = mpt_block(V3K_B, 1);
     v3k_ht = mpt_block(V3K_HB, 1);
-    v3k_ready = 1;
+    v3k_ready = V3kReady.Ready;
     return 0;
 }
 

@@ -1306,7 +1306,7 @@ var xsk_mk: [u64; 12];
         if xsk_bl[i] == 1 {
             n = n + 1;
             let x = d3e_find(xsk_dp(i));
-            if x >= D3E_OV || d3e_st[x] != 1 {
+            if x >= D3E_OV || d3e_st[x] != D3ePend.Pending {
                 xsk_fail(ph, bufaddr(xsk_m_pend), i);
             }
             if d3_ws_of(xsk_dp(i), bufaddr(xsk_rg)) != 0 || load64(bufaddr(xsk_rg)) != xsk_boff[i] || load64(bufaddr(xsk_rg) + 8) != xsk_bnn[i] {
@@ -1329,7 +1329,7 @@ var xsk_mk: [u64; 12];
     let m = 0;
     let x2 = 0;
     while x2 < D3E_OV fuel 1040 {
-        if d3e_st[x2] == 1 {
+        if d3e_st[x2] == D3ePend.Pending {
             m = m + 1;
         }
         x2 = x2 + 1;

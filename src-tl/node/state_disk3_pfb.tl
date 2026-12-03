@@ -46,8 +46,20 @@ const D3PF_KAB = 327680;           // V3K_CAP * 20: the list's addresses, packed
 const D3PF_KSB = 851968;           // V3K_CAP * 52: its slot keys (addr | slot)
 const D3PF_OB = 131072;            // V3K_CAP * 8: a probe's answer per key
 
-var d3pf_ready: u64;
-var d3pf_bready: u64;
+// The prefetcher is set up.
+machine D3pfReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var d3pf_ready: D3pfReady;
+// The prefetcher's buffers are set up.
+machine D3pfBReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var d3pf_bready: D3pfBReady;
 var d3pf_ka: u64;                  // D3PF_KAB
 var d3pf_ks: u64;                  // D3PF_KSB
 var d3pf_oa: u64;                  // D3PF_OB
@@ -108,7 +120,13 @@ var d3pf_hs: [u8; 32];
 var d3pf_z32: [u8; 32];
 var d3pf_sv: [u8; 136];
 var d3pf_ra: [u8; 128];            // a residency probe's copy
-var d3pf_aready: u64;
+// The prefetcher's account table is set up.
+machine D3pfAReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var d3pf_aready: D3pfAReady;
 var d3pf_atx: u64;                 // transactions admission read ahead for
 var d3pf_akeys: u64;               // keys they derived
 var d3pf_ares: u64;                // of them resident in the table (not read)
@@ -129,7 +147,13 @@ var d3pf_kkpf: [u8; 16] = "TL_D3_KPF=";
 // TL_V3_PF_MEMO (default 0): 1 also derives transferWithMemo's keys
 // (node/state_disk3_pf.tl v3k_memo), off until a box A/B
 var d3pf_mkey: [u8; 16] = "TL_V3_PF_MEMO=";
-var d3pf_rready: u64;
+// The prefetcher's ring is set up.
+machine D3pfRReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var d3pf_rready: D3pfRReady;
 var d3pf_kblk: u64;                // the child's: blocks read ahead
 var d3pf_kkeys: u64;               // keys derived
 var d3pf_kheld: u64;               // of them in its overlay or resident
@@ -137,7 +161,7 @@ var d3pf_kread: u64;               // keys read (v3p batches)
 
 // Read once (the canary value 8 too).
 @once fn d3pf_init() -> u64 {
-    if d3pf_ready == 1 {
+    if d3pf_ready == D3pfReady.Ready {
         return 0;
     }
     d3pf_on = d3_env_num(bufaddr(d3pf_key), 9, 0, 0);
@@ -152,21 +176,21 @@ var d3pf_kread: u64;               // keys read (v3p batches)
     d3pf_kpf = d3_env_num(bufaddr(d3pf_kkpf), 10, 1, 0);
     v3k_memo = d3_env_num(bufaddr(d3pf_mkey), 14, 0, 0);
     d3pf_adm = d3_env_num(bufaddr(d3pf_admk), 13, 1, 0);
-    d3pf_ready = 1;
+    d3pf_ready = D3pfReady.Ready;
     return 0;
 }
 
 // The batched probes' buffers (store/v3_rt.tl's v3t_afind_many /
 // v3t_sfind_many take packed keys).
 @once fn d3pf_bufs() -> u64 {
-    if d3pf_bready == 1 {
+    if d3pf_bready == D3pfBReady.Ready {
         return 0;
     }
     d3pf_ka = mpt_block(D3PF_KAB, 1);
     d3pf_ks = mpt_block(D3PF_KSB, 1);
     d3pf_oa = mpt_block(D3PF_OB, 1);
     d3pf_os = mpt_block(D3PF_OB, 1);
-    d3pf_bready = 1;
+    d3pf_bready = D3pfBReady.Ready;
     return 0;
 }
 
@@ -231,7 +255,7 @@ fn d3pf_probe(n: u64) -> u64 {
 // 1 when this process may fill the table: the store's owner (the record
 // table is shared memory, one writer), with a store open.
 fn d3pf_may() -> u64 {
-    if d3_store == 1 && d3_getpid() == d3_pid {
+    if d3_store == D3Store.Open && d3_getpid() == d3_pid {
         return 1;
     }
     return 0;
@@ -528,7 +552,7 @@ fn d3pf_tick() -> u64 {
     if senders == 0 || n > 65536 || k0 >= n {
         return 0;
     }
-    if d3pf_may() == 0 && d3pf_kpf != 0 && d3r_on == 1 && d3c_kid == 1 {
+    if d3pf_may() == 0 && d3pf_kpf != 0 && d3r_on == D3rRole.Reader && d3c_kid == D3cKid.Kid {
         return d3pf_rd_txs(t0, k0, n, senders, need, coinbase);
     }
     if d3pf_on == 0 || d3pf_may() == 0 {
@@ -542,7 +566,7 @@ fn d3pf_tick() -> u64 {
     // the ring and seen set held resident (node/state_disk3_hot.tl answers
     // their misses without IO): their keys are not read ahead
     v3k_nres = V3kNonce.Streamed;
-    if d3h_st == 1 || d3n_on() == 1 {
+    if d3h_st == D3hSt.Held || d3n_on() == 1 {
         v3k_nres = V3kNonce.Resident;
     }
     v3k_reset();
@@ -689,14 +713,14 @@ fn d3pf_tick() -> u64 {
 // process's: store/uring.tl's ur_on), batches that warm v2's page cache,
 // and none of the validator's side of the table.
 @once fn d3pf_ainit() -> u64 {
-    if d3pf_aready == 1 {
+    if d3pf_aready == D3pfAReady.Ready {
         return 0;
     }
     v2d_batch_open();
     v3p_warm = 1;
     v3p_sfirst = 0;
     d3pf_sd = D3pfSide.Off;
-    d3pf_aready = 1;
+    d3pf_aready = D3pfAReady.Ready;
     return 0;
 }
 
@@ -771,7 +795,7 @@ fn d3pf_admit_list() -> u64 {
     // the validator's epoch before the view (an entry never carries an
     // epoch newer than the view it was read at)
     let e0 = v3p_vepoch();
-    if d3r_inblk == 0 {
+    if d3r_inblk == D3rInBlk.Between {
         d3r_pin();
     }
     sd2r_begin();
@@ -892,14 +916,14 @@ fn d3pf_aline() -> u64 {
 // never what it answers.
 
 @once fn d3pf_rinit() -> u64 {
-    if d3pf_rready == 1 {
+    if d3pf_rready == D3pfRReady.Ready {
         return 0;
     }
     v3p_init();
     v3k_init();
     d3pf_bufs();
     v2d_batch_open();
-    d3pf_rready = 1;
+    d3pf_rready = D3pfRReady.Ready;
     return 0;
 }
 
@@ -946,7 +970,7 @@ fn d3pf_aline() -> u64 {
 @span(coinbase, 20) fn d3pf_rd_grow(t0: u64, k0: u64, k1: u64, senders: u64, coinbase: u64) -> u64 {
     d3_init();
     d3pf_init();
-    if d3pf_kpf == 0 || d3r_on != 1 || d3c_kid != 1 || senders == 0 || k1 > 65536 || k0 >= k1 {
+    if d3pf_kpf == 0 || d3r_on != D3rRole.Reader || d3c_kid != D3cKid.Kid || senders == 0 || k1 > 65536 || k0 >= k1 {
         return 0;
     }
     return d3pf_rd_txs(t0, k0, k1, senders, 0, coinbase);
@@ -955,7 +979,7 @@ fn d3pf_aline() -> u64 {
 // v3k's list read ahead in a forked child (as d3pf_admit_list, inside its
 // block, nothing put into the side table): the keys read.
 fn d3pf_rd_list() -> u64 {
-    if d3r_on == 0 || d3r_inblk == 0 {
+    if d3r_on == D3rRole.Owner || d3r_inblk == D3rInBlk.Between {
         return 0;
     }
     sd2r_begin();

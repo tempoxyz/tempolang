@@ -104,7 +104,13 @@ const D3R_CSN = 65536;       // cached slots: addr (24) | slot 32 | epoch + 1 | 
 const D3R_CSE = 96;
 const D3R_CSB = 6291456;
 
-var d3r_on: u64;             // 1: this process reads as a forked reader
+// This process reads as a forked reader.
+machine D3rRole {
+    Owner, Reader;
+    * -> Owner;
+    * -> Reader;
+}
+var d3r_on: D3rRole;             // 1: this process reads as a forked reader
 var d3r_ev: u64;             // the pinned epoch
 var d3r_vev: u64;            // the epoch the store view was moved at, + 1 (0 none)
 // TL_D3R_LAG=1 (with the stager): misses from a store view behind the table,
@@ -169,7 +175,13 @@ var d3r_k_scan: [u8; 16] = "TL_D3R_SCAN=";
 var d3r_m_cchk: [u8; 48] = "state_disk3: rd cache answer differs, kind ";
 var d3r_fo: [u8; 128];
 var d3r_fv: [u8; 32];
-var d3r_inblk: u64;
+// The reader has a block open.
+machine D3rInBlk {
+    Between, Open;
+    * -> Between;
+    * -> Open;
+}
+var d3r_inblk: D3rInBlk;
 // The overlay's base layer (the build child's preload): none, or held from
 // d3r_base_end.
 // d3r_base_end sets it without a test (its callers begin the base first),
@@ -225,7 +237,7 @@ var d3r_n_rrs: u64;          // committed values a slot record took at a read
 var d3r_n_rra: u64;          // and an account record
 
 @total fn d3r_is() -> u64 {
-    return d3r_on;
+    return d3r_on == D3rRole.Reader;
 }
 
 // Handle counters: 0 taken by a write, 1 refused, 2 slot reads cached in
@@ -433,10 +445,16 @@ fn d3r_exact() -> u64 {
 }
 
 // Its private overlay, mapped once (in this process only).
-var d3r_ready: u64;
+// The reader is set up.
+machine D3rReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var d3r_ready: D3rReady;
 
 @once fn d3r_init() -> u64 {
-    if d3r_ready == 1 {
+    if d3r_ready == D3rReady.Ready {
         return 0;
     }
     d3r_ab = mpt_block(D3R_AB, 1);
@@ -451,14 +469,14 @@ var d3r_ready: u64;
     d3r_cs = mpt_block(D3R_CSB, 1);
     d3r_ixcap[0] = D3R_ACAP0;
     d3r_ixcap[1] = D3R_SCAP0;
-    d3r_ready = 1;
+    d3r_ready = D3rReady.Ready;
     return 0;
 }
 
 // This process becomes a reader over the v2 slot the node reserved
 // (slot: v2e_reserve's id + 1), at its first state call.
 fn d3r_start(slot: u64) -> u64 {
-    if d3r_on == 1 {
+    if d3r_on == D3rRole.Reader {
         return 0;
     }
     v2e_finonly = V2eView.FinOnly;
@@ -477,7 +495,7 @@ fn d3r_start(slot: u64) -> u64 {
     // newest view, as the mempool process takes.
     let kept = 0;
     // (with TL_D3R_SXOWN, not over an inherited bank: d3r_nobank)
-    if d3r_lag == 1 && d3c_kid == 1 && (d3_sxown == 0 || v2sx_inbank() == 0) && d3s_env(bufaddr(d3r_k_keep), 12, d3_env_read(), 1) != 0 {
+    if d3r_lag == 1 && d3c_kid == D3cKid.Kid && (d3_sxown == 0 || v2sx_inbank() == 0) && d3s_env(bufaddr(d3r_k_keep), 12, d3_env_read(), 1) != 0 {
         kept = sd2r_keep(slot);
     }
     if kept == 0 {
@@ -502,7 +520,7 @@ fn d3r_start(slot: u64) -> u64 {
         }
     }
     d3r_init();
-    d3r_on = 1;
+    d3r_on = D3rRole.Reader;
     d3r_vev = 0;
     if kept == 1 {
         d3r_vd = d3x_v;
@@ -691,7 +709,7 @@ fn d3r_to_base() -> u64 {
 
 // 1 when the overlay is read: a block is open, or a base layer is held.
 @total fn d3r_ov() -> u64 {
-    if d3r_inblk == 1 || d3r_bon == D3rBase.Held {
+    if d3r_inblk == D3rInBlk.Open || d3r_bon == D3rBase.Held {
         return 1;
     }
     return 0;
@@ -719,7 +737,7 @@ fn d3r_to_base() -> u64 {
 // under the old size first (d3r_clear walks the records' own cells).
 fn d3r_base_begin(nops: u64) -> u64 {
     d3r_bon = D3rBase.None;
-    d3r_inblk = 0;
+    d3r_inblk = D3rInBlk.Between;
     d3r_clear();
     d3r_ixcap[0] = d3r_cap(wadd(nops, D3R_ARES), D3R_ACAP0, D3R_ACAP);
     d3r_ixcap[1] = d3r_cap(wadd(nops, D3R_SRES), D3R_SCAP0, D3R_SCAP);
@@ -1197,7 +1215,7 @@ fn d3r_jpush(kind: u64, r: u64) -> u64 {
 
 // A view pinned for a read outside a block (inside one, the block's).
 fn d3r_view() -> u64 {
-    if d3r_inblk == 0 {
+    if d3r_inblk == D3rInBlk.Between {
         return d3r_pin();
     }
     return d3r_ev;
@@ -1267,7 +1285,7 @@ fn d3r_again(r: u64, t: u64) -> u64 {
 // page was freed under the view (v2_rd_bad: those keys read absent) or the
 // rule failed; the keys put.
 fn d3r_batch_fill() -> u64 {
-    if d3r_on == 0 {
+    if d3r_on == D3rRole.Owner {
         return 0;
     }
     if v2_rd_bad() != 0 || d3r_miss_ok(d3r_ev) == 0 {
@@ -1570,7 +1588,7 @@ var d3r_tmb: [u8; 524288];
 // at or before v3t_rd_lag_need, at most d). Otherwise the store, as before.
 
 fn d3r_side_on() -> u64 {
-    if d3pf_sd == D3pfSide.Off || (d3c_kid != 1 && d3w_v[7] != 1) {
+    if d3pf_sd == D3pfSide.Off || (d3c_kid != D3cKid.Kid && d3w_v[7] != 1) {
         return 0;
     }
     return 1;
@@ -1634,7 +1652,7 @@ fn d3r_side_held(d: u64, kslot: u64) -> u64 {
 
 // 1 when reads make records and leave handles: a claimed child in its block.
 fn d3r_rr_on() -> u64 {
-    if d3r_rrk == 1 && d3c_kid == 1 && d3r_inblk == 1 {
+    if d3r_rrk == 1 && d3c_kid == D3cKid.Kid && d3r_inblk == D3rInBlk.Open {
         return 1;
     }
     return 0;
@@ -1817,25 +1835,25 @@ fn d3r_hmake(r: u64) -> u64 {
 // --- the iface in the mempool process --------------------------------------------
 
 fn d3r_need_block() -> u64 {
-    if d3r_inblk == 0 {
+    if d3r_inblk == D3rInBlk.Between {
         return 1;
     }
     return 0;
 }
 
 fn d3r_begin_block(number: BlockNum) -> u64 {
-    if d3r_inblk == 0 {
+    if d3r_inblk == D3rInBlk.Between {
         d3r_clear();
         d3r_pin();
-        d3r_inblk = 1;
+        d3r_inblk = D3rInBlk.Open;
     }
     return IfRes.Ok;
 }
 
 fn d3r_abort() -> u64 {
-    if d3r_inblk == 1 {
+    if d3r_inblk == D3rInBlk.Open {
         d3r_clear();
-        d3r_inblk = 0;
+        d3r_inblk = D3rInBlk.Between;
     }
     return IfRes.Ok;
 }
@@ -2142,7 +2160,7 @@ fn d3r_abort() -> u64 {
 }
 
 fn d3r_revert(cp: u64) -> u64 {
-    if d3r_inblk == 0 {
+    if d3r_inblk == D3rInBlk.Between {
         return IfRes.Unavailable;
     }
     if cp > d3r_jn {
