@@ -78,6 +78,10 @@ enum XppTh {
 }
 var xpp_th: XppTh;
 var xpp_n_th: u64;
+var xpp_rch: XppTh;                  // TL_XE_SEALH's receipts root (xe_pipe.tl)
+var xpp_n_rch: u64;
+var xpp_n_rchl: u64;
+var xpp_l_rchw: u64;
 var xpp_n_thl: u64;
 var xpp_l_thw: u64;
 fn xpp_multi_on() -> u64 { return 1; }
