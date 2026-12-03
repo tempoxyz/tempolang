@@ -805,6 +805,13 @@ fn xin_fy() -> u64 {
     return 0;
 }
 
+// A front worker's loop (node/rpc_fw.tl fw_loop) each turn: TL_XE_FYIELD's
+// sleep (xin_fy), then xin_busy.
+fn xin_fyb() -> u64 {
+    xin_fy();
+    return xin_busy();
+}
+
 @insns(23)
 @span(return, XIN_RAWB) fn xin_rawm() -> u64 {
     if xin_raw0 == 0 {
