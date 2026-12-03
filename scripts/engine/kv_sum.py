@@ -56,6 +56,8 @@ if full:
         n2 = sum(x['n'] for x in p2)
         out['xe_p2_close_us_tx'] = {k: round(sum(x.get(k, 0) for x in p2) / n2, 2) for k in ('p2_wf_us', 'p2_end_us', 'p2_free_us', 'p2_xc_us', 'p2_cls_us', 'p2_rt_us')}
         out['xe_p2_wn_tx'] = round(sum(x.get('p2_wn', 0) for x in p2) / n2, 2)
+        out['xe_p2_early_us_tx'] = round(sum(x.get('p2_st_us', 0) for x in p2) / n2, 2)
+        out['xe_p2_early_n_tx'] = round(sum(x.get('p2_sn', 0) for x in p2) / n2, 2)
     out['xe_blocks'] = len(full); out['xe_tx_block'] = round(n / len(full))
 busy = [p for p in P if p.get('t', 0) >= 100]
 if busy:

@@ -2577,7 +2577,47 @@ fn d3_xe_p2_start() -> u64 {
         return d3e_p2_refuse(bufaddr(d3e_m_p2xs));
     }
     d3_xe_attach();
+    d3e_p2s = d3s_env(bufaddr(d3e_k_p2s), 10, d3_env_read(), 0);
+    if d3e_p2s == 1 {
+        d3e_p2s = D3E_P2SB;
+    }
     d3e_p2 = D3P2.On;
+    return 1;
+}
+
+// --- phase 2's early stream (TL_XE_P2S, off by default until its box A/B
+// wins) ---
+// TL_XE_P2S=1 (or a batch size in entries, 2 and up): while block L's range
+// is open, each batch of entries xn_wr_p2 put (the hot segment's slot
+// writes, append-only, so final once put) goes to r3 as soon as it fills:
+// the kids sealed first (xk_hseal, one keccak256_many batch), then
+// d3_r3_range from where the last batch ended, so r3's workers apply and
+// hash them while the block runs rather than after its close. The close
+// (xc_block) streams only the rest: the last part batch and the general
+// tier's entries (xg_emit, emitted at the close). Off: nothing streams
+// before the close, as before.
+const D3E_P2SB = 512;
+var d3e_k_p2s: [u8; 16] = "TL_XE_P2S=";
+var d3e_p2s: u64;                  // entries per early batch (0: off)
+
+// xn_wr_p2, after each put: a full batch streamed. 1 when one was.
+fn d3_xe_p2_stream(o: XsOwn) -> u64 {
+    if d3e_p2s == 0 || d3e_p2b != D3P2Blk.Open {
+        return 0;
+    }
+    let from = xw_off();
+    if d3e_r3part == 1 {
+        from = d3e_r3hw;
+    }
+    let n = wsub(xw_head(), from);
+    if n < d3e_p2s || n > xs_wcap {
+        return 0;
+    }
+    let t0 = r3s_now();
+    xk_hseal(o);
+    d3_r3_range(from, n);
+    d3e_p2t[7] = wadd(d3e_p2t[7], wsub(r3s_now(), t0));
+    d3e_p2t[8] = wadd(d3e_p2t[8], n);
     return 1;
 }
 
@@ -2623,6 +2663,8 @@ fn d3_xe_p2_open(num: BlockNum) -> u64 {
         return IfRes.Invalid;
     }
     d3e_p2num = num;
+    d3e_p2t[7] = 0;
+    d3e_p2t[8] = 0;
     d3e_p2b = D3P2Blk.Open;
     return IfRes.Ok;
 }
@@ -2675,7 +2717,7 @@ fn d3e_p2_close() -> u64 {
 // freed (d3e_p2_free), streamed into r3 (xc_block), r3 closed
 // (d3_xe_close) and rooted (d3_xe_root, its wait), in us, and the
 // range's writes.
-var d3e_p2t: [u64; 7];
+var d3e_p2t: [u64; 9];
 fn d3_xe_p2_tprint() -> u64 {
     if d3_xe_p2_on() != 1 {
         return 0;
@@ -2694,6 +2736,10 @@ fn d3_xe_p2_tprint() -> u64 {
     put_num(d3e_p2t[5] / 1000);
     put(' '); put('p'); put('2'); put('_'); put('w'); put('n'); put('=');
     put_num(d3e_p2t[6]);
+    put(' '); put('p'); put('2'); put('_'); put('s'); put('t'); put('_'); put('u'); put('s'); put('=');
+    put_num(d3e_p2t[7] / 1000);
+    put(' '); put('p'); put('2'); put('_'); put('s'); put('n'); put('=');
+    put_num(d3e_p2t[8]);
     return 0;
 }
 
