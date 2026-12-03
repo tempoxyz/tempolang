@@ -446,7 +446,7 @@ var rg_fcd: [u64; SYM_CAP];
     let at = rg_lls;
     if at < MAX_TOK - 2 && sf_tk(at) == TK_IDENT && sf_isp(at + 1, P_LS) && sf_match(at + 1) + 1 == rg_lle && rg_sep[n] == rg_ep && rg_cnt[n] == 1 && rg_par[n] == 0 {
         let arr = sf_ts(at);
-        if arr < SYM_CAP && rg_gisa[arr] != 0 && rg_gsp[arr] != 0 && rg_gsp[arr] <= SF_ADDR_TOP {
+        if arr < SYM_CAP && !rg_local(arr) && rg_gisa[arr] != 0 && rg_gsp[arr] != 0 && rg_gsp[arr] <= SF_ADDR_TOP {
             sf_pv_gs(arr);
             rg_z0ep[n] = rg_ep;
             rg_z0k[n] = rg_gsp[arr];
@@ -2299,144 +2299,105 @@ fn rg_gsys_bad(t: u64) -> u64 {
 // Once per program, after sf_graph and before the walks.
 fn rg_gspans() -> u64 {
     let n = sf_upto(t0_n_tok, MAX_TOK);
-    // Names of locals, parameters and fields.
+    // Names of locals, parameters and fields; nonzero scalar initializers and
+    // any initializer on a declared [u64; N] span array.
     let t = 1;
     while t < n && t + 1 < n fuel MAX_TOK {
         if sf_tk(t) == TK_IDENT && !sf_isp(t - 1, P_DOT) {
             let s = sf_ts(t);
             if sf_iskw(t - 1, S_LET) || (sf_isp(t + 1, P_COLON) && !sf_iskw(t - 1, S_VAR)) {
                 rg_gshd[s] = 1;
-                rg_gbad[s] = 1;
             }
-        }
-        t = t + 1;
-    }
-    // Initializers and unmapping calls.
-    t = 1;
-    while t < n && t + 6 < n fuel MAX_TOK {
-        if sf_iskw(t - 1, S_VAR) && sf_tk(t) == TK_IDENT && sf_isp(t + 3, P_EQ) {
-            let s = sf_ts(t);
-            if !(sf_tk(t + 4) == TK_NUM && sf_tv(t + 4) == 0 && sf_isp(t + 5, P_SEMI)) {
-                rg_gbad[s] = 1;
-            }
-        }
-        if sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_LP) {
-            let f = sf_ts(t);
-            let bad = f == S_MPROTECT || f == S_CALL2 || f == S_BUFADDR;
-            if f == S_SYSCALL6 && rg_gsys_bad(t) {
-                bad = 1;
-            }
-            if bad {
-                let e = sf_match(t + 1);
-                let u = t + 2;
-                while u < e fuel MAX_TOK {
-                    if sf_tk(u) == TK_IDENT {
-                        rg_gbad[sf_ts(u)] = 1;
-                    }
-                    u = u + 1;
+            if sf_iskw(t - 1, S_VAR) {
+                if t + 6 < n && sf_isp(t + 3, P_EQ) && !(sf_tk(t + 4) == TK_NUM && sf_tv(t + 4) == 0 && sf_isp(t + 5, P_SEMI)) {
+                    rg_gbad[s] = 1;
                 }
-            }
-        }
-        t = t + 1;
-    }
-    // Declared [u64; N] span arrays: reject any initializer and any use
-    // that is not indexed ("a[...]"), so the array's address never escapes.
-    t = 1;
-    while t < n && t + 1 < n fuel MAX_TOK {
-        if sf_tk(t) == TK_IDENT {
-            let sa = sf_ts(t);
-            if sa < SYM_CAP && rg_vsp[sa] != 0 && rg_garr(sa) {
-                if sf_iskw(t - 1, S_VAR) {
-                    let u = t + 1;
-                    let ui = 0;
+                if s < SYM_CAP && rg_vsp[s] != 0 && rg_garr(s) {
+                    let u = t + 1; let ui = 0;
                     while u < n && ui < 64 fuel 64 {
-                        if sf_isp(u, P_SEMI) {
-                            break;
-                        }
-                        if sf_isp(u, P_EQ) {
-                            rg_gbad[sa] = 1;
-                            break;
-                        }
-                        u = u + 1;
-                        ui = ui + 1;
+                        if sf_isp(u, P_SEMI) { break; }
+                        if sf_isp(u, P_EQ) { rg_gbad[s] = 1; break; }
+                        u = u + 1; ui = ui + 1;
                     }
-                } else if !sf_isp(t - 1, P_DOT) && !sf_isp(t + 1, P_LS) {
-                    rg_gbad[sa] = 1;
                 }
             }
         }
         t = t + 1;
     }
-    // Declared spans: K a constant expression (rg_garg); a declared
-    // global named by an unmapping call, with a nonzero initializer or
-    // shadowed by a local, parameter or field is 65 at its declaration.
+    // Unmapping/bufaddr calls and non-indexed [u64; N] span array uses,
+    // skipping names shadowed by a local or parameter in scope (or '.field').
+    let fi = 0;
+    while fi < n_fl && fi < SF_FN fuel SF_FN {
+        let ep = sf_sh_next();
+        sf_sh_params(fi, ep);
+        t = sf_bs[fi]; let be = sf_be[fi];
+        while t < be && t < MAX_TOK - 1 fuel MAX_TOK {
+            sf_sh_let(fi, ep, t, be);
+            if sf_tk(t) == TK_IDENT {
+                let f = sf_ts(t);
+                if f < SYM_CAP && rg_vsp[f] != 0 && rg_garr(f) && (t == 0 || (!sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET))) && !sf_isp(t + 1, P_LS) && !sf_shadowed(f, ep, t) {
+                    rg_gbad[f] = 1;
+                }
+                if sf_isp(t + 1, P_LP) {
+                    let bad = f == S_MPROTECT || f == S_CALL2 || f == S_BUFADDR || (f == S_SYSCALL6 && rg_gsys_bad(t));
+                    if bad {
+                        let e = sf_match(t + 1);
+                        let u = t + 2;
+                        while u < e && u < MAX_TOK fuel MAX_TOK {
+                            if sf_tk(u) == TK_IDENT && (u == 0 || !sf_isp(u - 1, P_DOT)) {
+                                let us = sf_ts(u);
+                                if !sf_shadowed(us, ep, u) { rg_gbad[us] = 1; }
+                            }
+                            u = u + 1;
+                        }
+                    }
+                }
+            }
+            t = t + 1;
+        }
+        fi = fi + 1;
+    }
+    // Declared spans: K a constant expression (rg_garg); a declared global with
+    // a bad initializer or an unshadowed unmapping/bufaddr/non-indexed use is 65.
     let sd = 0;
     while sd < SYM_CAP fuel SYM_CAP {
         let vt = rg_vsp[sd];
         if vt != 0 {
-            // vt: the first token inside the attribute's parentheses
             let a0 = vt;
-            if a0 < 1 || a0 >= MAX_TOK {
-                fail_at(1, 0);
-            }
+            if a0 < 1 || a0 >= MAX_TOK { fail_at(1, 0); }
             let e0 = sf_match(a0 - 1);
             let isa = rg_garr(sd);
-            if (!rg_gcand(sd) && !isa) || !rg_garg(a0, e0) || rg_gcap != 0 || rg_gval == 0 {
-                tp = a0;
-                t0_fail(60);
-            }
+            if (!rg_gcand(sd) && !isa) || !rg_garg(a0, e0) || rg_gcap != 0 || rg_gval == 0 { tp = a0; t0_fail(60); }
             if rg_gbad[sd] != 0 {
                 sf_viol(65, tok_line[a0]);
             } else {
-                rg_gsp[sd] = rg_gval;
-                rg_gcs[sd] = 0;
-                rg_gdec[sd] = 1;
-                if isa {
-                    rg_gisa[sd] = 1;
-                }
+                rg_gsp[sd] = rg_gval; rg_gcs[sd] = 0; rg_gdec[sd] = 1;
+                if isa { rg_gisa[sd] = 1; }
             }
         }
         sd = sd + 1;
     }
-    // Assignments, until no K changes: a global's K comes from its
-    // allocations and the globals it is assigned from.
+    // Assignments, until no K changes (inferred globals require rg_gshd == 0).
     let round = 0;
     let more = 1;
     while more && round < 64 fuel 64 {
-        more = 0;
-        round = round + 1;
-        t = 1;
+        more = 0; round = round + 1; t = 1;
         while t < n && t + 2 < n fuel MAX_TOK {
             if sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) {
                 let s = sf_ts(t);
-                if rg_gcand(s) && rg_gbad[s] == 0 && rg_gdec[s] == 0 {
-                    let k = rg_grhs(t + 2);
-                    let kc = rg_gcap;
+                if rg_gcand(s) && rg_gbad[s] == 0 && rg_gshd[s] == 0 && rg_gdec[s] == 0 {
+                    let k = rg_grhs(t + 2); let kc = rg_gcap;
                     if rg_gdep != 0 {
                         let h = sf_at(rg_gdep - 1, SYM_CAP);
-                        // A runtime-sized span is not copied (its cap's
-                        // check is per global).
-                        if rg_gbad[h] != 0 || rg_gcs[h] != 0 {
-                            k = SF_NONE;
-                        } else {
-                            k = rg_gsp[h];
-                        }
+                        if rg_gbad[h] != 0 || rg_gshd[h] != 0 || rg_gcs[h] != 0 { k = SF_NONE; } else { k = rg_gsp[h]; }
                     }
                     if k == SF_NONE {
-                        rg_gbad[s] = 1;
-                        rg_gsp[s] = 0;
-                        rg_gcs[s] = 0;
-                        more = 1;
+                        rg_gbad[s] = 1; rg_gsp[s] = 0; rg_gcs[s] = 0; more = 1;
                     } else if k != 0 {
                         if rg_gsp[s] == 0 {
-                            rg_gsp[s] = k;
-                            rg_gcs[s] = kc;
-                            more = 1;
+                            rg_gsp[s] = k; rg_gcs[s] = kc; more = 1;
                         } else if rg_gsp[s] != k || rg_gcs[s] != kc {
-                            rg_gbad[s] = 1;
-                            rg_gsp[s] = 0;
-                            rg_gcs[s] = 0;
-                            more = 1;
+                            rg_gbad[s] = 1; rg_gsp[s] = 0; rg_gcs[s] = 0; more = 1;
                         }
                     }
                 }
@@ -2444,26 +2405,19 @@ fn rg_gspans() -> u64 {
             t = t + 1;
         }
     }
-    // A global assigned from one with no K yet (a cycle with no
-    // allocation, or one stopped by the round limit) has none.
-    more = 1;
-    round = 0;
+    // A global assigned from one with no K yet has none.
+    more = 1; round = 0;
     while more && round < 64 fuel 64 {
-        more = 0;
-        round = round + 1;
-        t = 1;
+        more = 0; round = round + 1; t = 1;
         while t < n && t + 2 < n fuel MAX_TOK {
             if sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) {
                 let s = sf_ts(t);
-                if rg_gcand(s) && rg_gbad[s] == 0 && rg_gdec[s] == 0 {
+                if rg_gcand(s) && rg_gbad[s] == 0 && rg_gshd[s] == 0 && rg_gdec[s] == 0 {
                     rg_grhs(t + 2);
                     if rg_gdep != 0 {
                         let h = sf_at(rg_gdep - 1, SYM_CAP);
-                        if rg_gbad[h] != 0 || rg_gsp[h] == 0 || rg_gsp[h] != rg_gsp[s] || rg_gcs[h] != 0 || rg_gcs[s] != 0 {
-                            rg_gbad[s] = 1;
-                            rg_gsp[s] = 0;
-                            rg_gcs[s] = 0;
-                            more = 1;
+                        if rg_gbad[h] != 0 || rg_gshd[h] != 0 || rg_gsp[h] == 0 || rg_gsp[h] != rg_gsp[s] || rg_gcs[h] != 0 || rg_gcs[s] != 0 {
+                            rg_gbad[s] = 1; rg_gsp[s] = 0; rg_gcs[s] = 0; more = 1;
                         }
                     }
                 }
@@ -2528,7 +2482,7 @@ fn rg_gstore(s: u64, line: u64, a: u64) -> u64 {
     }
     if a < MAX_TOK - 2 && sf_tk(a) == TK_IDENT && sf_isp(a + 1, P_LS) && sf_isp(sf_match(a + 1) + 1, P_SEMI) {
         let h = sf_ts(a);
-        if h < SYM_CAP && rg_gisa[h] != 0 && rg_gsp[h] >= rg_gsp[s] && rg_gsp[h] <= SF_ADDR_TOP {
+        if h < SYM_CAP && !rg_local(h) && rg_gisa[h] != 0 && rg_gsp[h] >= rg_gsp[s] && rg_gsp[h] <= SF_ADDR_TOP {
             sf_pa_add(sf_cur, s, 3, h);
             return 0;
         }

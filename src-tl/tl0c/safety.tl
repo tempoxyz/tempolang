@@ -238,6 +238,7 @@ var sf_shp: [u64; SYM_CAP];
 // The shadowing local's scope end (its block's closing brace); per @once
 // function the token of its guard var's set; sf_reaches' marks and queue.
 var sf_she: [u64; SYM_CAP];
+var sf_shep: u64;
 var sf_osp: [u64; SF_FN];
 var sf_ovis: [u64; SF_FN];
 var sf_oq: [u64; SF_FN];
@@ -2403,6 +2404,45 @@ fn sf_scope_end(i: u64, t: u64) -> u64 {
     return sf_be[i];
 }
 
+// Lexical shadow helpers (epoch > SF_FN, disjoint from sf_once_assigns's i + 1).
+@total fn sf_sh_next() -> u64 {
+    let e = sf_shep;
+    if e < SF_FN { e = SF_FN; }
+    e = sf_inc(e);
+    sf_shep = e;
+    return e;
+}
+@total fn sf_shadowed(s: u64, ep: u64, u: u64) -> u64 {
+    s = sf_at(s, SYM_CAP);
+    return sf_shf[s] == ep && u >= sf_shp[s] && u < sf_she[s];
+}
+@total fn sf_sh_mark(s: u64, ep: u64, at: u64, st: u64, en: u64) -> u64 {
+    s = sf_at(s, SYM_CAP);
+    if sf_shf[s] == ep && at >= sf_shp[s] && at < sf_she[s] { return 0; }
+    sf_shf[s] = ep; sf_shp[s] = st; sf_she[s] = en;
+    return 0;
+}
+fn sf_sh_params(i: u64, ep: u64) -> u64 {
+    i = sf_at(sf_at(i, MAX_FN), SF_FN);
+    let pt = fl_tok[i]; let bs = sf_bs[i]; let be = sf_be[i];
+    if pt >= MAX_TOK - 1 || !sf_isp(pt, P_LP) { return 0; }
+    let pe = sf_match(pt);
+    let p = pt + 1;
+    while p < pe && p < MAX_TOK - 1 fuel MAX_TOK {
+        if sf_tk(p) == TK_IDENT && sf_isp(p + 1, P_COLON) { sf_sh_mark(sf_ts(p), ep, bs, bs, be); }
+        p = p + 1;
+    }
+    return 0;
+}
+fn sf_sh_let(i: u64, ep: u64, t: u64, be: u64) -> u64 {
+    if t == 0 || sf_tk(t) != TK_IDENT || sf_isp(t - 1, P_DOT) || !sf_iskw(t - 1, S_LET) { return 0; }
+    let j = t;
+    while j < be && j < MAX_TOK && !sf_isp(j, P_SEMI) fuel MAX_TOK { j = j + 1; }
+    let st = be;
+    if j < be && j < MAX_TOK - 1 { st = j + 1; }
+    return sf_sh_mark(sf_ts(t), ep, t, st, sf_scope_end(i, t));
+}
+
 // Whether user function f returns fresh memory (never 0): its body is
 // "return A(...);" or opens with "let x = A(...);" and returns only x, x
 // never assigned again, A an allocation (arena_alloc traps rather than
@@ -2463,7 +2503,7 @@ fn sf_once_assigns() -> u64 {
                     sf_shf[g] = i + 1;
                     sf_shp[g] = t;
                     sf_she[g] = sf_scope_end(i, t);
-                } else if sf_isp(t + 1, P_EQ) && !(sf_shf[g] == i + 1 && t > sf_shp[g] && t < sf_she[g]) {
+                } else if sf_isp(t + 1, P_EQ) && !sf_isp(sf_csub(t, 1), P_DOT) && !(sf_shf[g] == i + 1 && t > sf_shp[g] && t < sf_she[g]) {
                     let r = t + 2;
                     let ok = t >= sf_ors[i] && t < sf_ore[i] && sf_ogs[i] == g + 1;
                     g = sf_at(g, SYM_CAP);
@@ -2553,9 +2593,9 @@ fn sf_once_sets() -> u64 {
         let gs = sf_ogs[i];
         if gs != 0 && gs <= SYM_CAP && sf_once[sf_fs(i)] != 0 {
             let g = gs - 1;
-            if rg_gshd[g] == 0 && sf_gadr[g] == 0 {
+            if sf_gadr[g] == 0 {
                 sf_gstk[g] = 1;
-                sf_once_more(i, g);
+                if rg_gshd[g] == 0 { sf_once_more(i, g); }
             }
         }
         i = i + 1;
@@ -4329,16 +4369,14 @@ fn sf_gd_call(j: u64, base: u64, na: u64, nt: u64) -> u64 {
 fn sf_pv_gsa() -> u64 {
     let i = 0;
     while i < n_fl fuel SF_FN {
-        let t = sf_bs[i];
-        let e = sf_be[i];
+        let ep = sf_sh_next();
+        sf_sh_params(i, ep);
+        let t = sf_bs[i]; let e = sf_be[i];
         while t <= e && t < MAX_TOK fuel MAX_TOK {
+            sf_sh_let(i, ep, t, e);
             if t > 0 && t + 3 < MAX_TOK && sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) && sf_tk(t + 2) == TK_IDENT && sf_isp(t + 3, P_LP) {
-                let s = sf_ts(t);
-                let f = sf_ts(t + 2);
-                if s >= SYM_CAP || f >= SYM_CAP {
-                    fail_at(1, 0);
-                }
-                if rg_gsp[s] != 0 && sf_fi[f] != 0 {
+                let s = sf_at(sf_ts(t), SYM_CAP); let f = sf_at(sf_ts(t + 2), SYM_CAP);
+                if rg_gsp[s] != 0 && !sf_shadowed(s, ep, t) && sf_fi[f] != 0 {
                     sf_pvga[i] = 1;
                     let j = sf_fn_of(f);
                     sf_pvgf[j] = 1;
@@ -4346,12 +4384,8 @@ fn sf_pv_gsa() -> u64 {
                 }
             }
             if t > 0 && t + 3 < MAX_TOK && sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) && sf_tk(t + 2) == TK_IDENT && sf_isp(t + 3, P_SEMI) {
-                let s = sf_ts(t);
-                let h = sf_ts(t + 2);
-                if s >= SYM_CAP || h >= SYM_CAP {
-                    fail_at(1, 0);
-                }
-                if rg_gsp[s] != 0 && rg_gsp[h] != 0 {
+                let s = sf_at(sf_ts(t), SYM_CAP); let h = sf_at(sf_ts(t + 2), SYM_CAP);
+                if rg_gsp[s] != 0 && rg_gsp[h] != 0 && !sf_shadowed(s, ep, t) && !sf_shadowed(h, ep, t + 2) {
                     sf_pa_add(i, s, 3, h);
                 }
             }
@@ -7660,7 +7694,7 @@ fn sf_stmt() -> u64 {
             tv = sf_psym;
         } else if k == SFK_NAME {
             let s5 = sf_at(sf_rsym, SYM_CAP);
-            if gv_def[s5] {
+            if gv_def[s5] && !rg_local(s5) {
                 t = gv_ty[s5];
                 rg = sf_vrng[s5];
                 tv = s5;
@@ -7688,7 +7722,7 @@ fn sf_stmt() -> u64 {
         if k == SFK_NAME && tv != SF_NONE {
             gnz = rg_gnz(tv);
             rg_gstore(tv, line, sf_cadd(eqt, 1));
-        } else if k == SFK_PLACE && tv != SF_NONE && tv < SYM_CAP && rg_gisa[tv] != 0 {
+        } else if k == SFK_PLACE && tv != SF_NONE && tv < SYM_CAP && !rg_local(tv) && rg_gisa[tv] != 0 {
             rg_gstore(tv, line, sf_cadd(eqt, 1));
         }
         if gs != SF_NONE {
@@ -9248,27 +9282,6 @@ fn sf_walk(i: u64) -> u64 {
         sf_rthi[i] = 0;
     }
     rg_end(i);
-    let bdv = sf_dvx;
-    if sf_cretr != 0 {
-        bdv = 0;
-    }
-    let be = tp;
-    if sf_lastx == 0 {
-        // Falling off the end.
-        sf_crlo = 0;
-        sf_crhi = T0_U64_MAX;
-    }
-    i = sf_at(i, SF_FN);
-    bdv = sf_upto(bdv, 255);
-    sf_noret[i] = bdv;
-    sf_rtlo[i] = sf_crlo;
-    sf_rthi[i] = sf_crhi;
-    sf_rtok[i] = 1;
-    if sf_crlo > sf_crhi {
-        // No return reached: no value.
-        sf_rtlo[i] = 0;
-        sf_rthi[i] = 0;
-    }
     let k = 0;
     while k < sf_npm fuel SF_PM {
         let x = sf_at(sf_pms[k], SYM_CAP);
