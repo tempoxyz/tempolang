@@ -184,6 +184,14 @@ a row from before the sampler, with no anon+shmem peak, says
 and FADV_DONTNEED do not enter this rule; dropping the page cache before the
 cold phase (COLD=1) still applies.
 
+**Dec 2 ruling (23:48 PST): one rule for xe_box.sh and
+scripts/engine/mio_sum.py.** A/B rows follow the rule above: INVALID(mem) on
+an oom or oom_kill, or when anon+shmem reaches 90% of memory.max; UNSCORED
+when no anon+shmem peak was sampled; otherwise valid, and labelled
+`cap-bound` when the run reached memory.max (memory.events max > 0). Both
+arms of an A/B run under the same cap. A cap or dataset change is a separate
+decision, made with a before/after on the same commit.
+
 ## 4. First runs: disk3 at 100 GiB under WORKLOAD=disk (box A)
 
 disk3 at main ea6864b (bundle 0.1.0-tempolang+8dcb69c40195: ea6864b plus
