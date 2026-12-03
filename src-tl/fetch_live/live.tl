@@ -252,7 +252,7 @@ fn fl_build_state(grind: u64) -> u64 {
     if grind == 0 {
         fl_arg(fl_cat(fl_source, bufaddr(fls_nonce_unit)));
         fl_arg(fl_cat(fl_source, bufaddr(fls_iface))); fl_arg(fl_cat(fl_source, bufaddr(fls_witness_tl)));
-        fl_arg(fl_cat(fl_source, bufaddr(fls_store))); fl_arg(fl_cat(fl_source, bufaddr(fls_state_api)));
+        fl_arg(fl_cat(fl_source, bufaddr(fls_witness_none))); fl_arg(fl_cat(fl_source, bufaddr(fls_store))); fl_arg(fl_cat(fl_source, bufaddr(fls_state_api)));
         fl_arg(fl_cat(fl_source, bufaddr(fls_state_driver)));
     } else { fl_arg(fl_cat(fl_source, bufaddr(fls_grind_driver))); }
     if fl_build_stdin == 0 {

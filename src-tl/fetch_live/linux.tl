@@ -234,6 +234,7 @@ fn fl_reg_static() -> u64 {
     fl_reg_s(bufaddr(fls_vectors), 17);
     fl_reg_s(bufaddr(fls_iface), 15);
     fl_reg_s(bufaddr(fls_witness_tl), 17);
+    fl_reg_s(bufaddr(fls_witness_none), 28);
     fl_reg_s(bufaddr(fls_store), 21);
     fl_reg_s(bufaddr(fls_state_api), 19);
     fl_reg_s(bufaddr(fls_state_driver), 23);
