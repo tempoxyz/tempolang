@@ -76,6 +76,19 @@ fn d3_xe_p2_tprint() -> u64 {
 fn d3_xe_p2_stream(o: XsOwn) -> u64 {
     return 0;
 }
+// Phase 2's Nonce precompile channel (TL_XE_D3P2_NM): never on without it.
+@total fn d3_xe_nm_on() -> u64 {
+    return 0;
+}
+@span(a20, 20) fn d3_xe_nm_own(a20: u64) -> u64 {
+    return 0;
+}
+fn d3_xe_nm_cp(id: u64) -> u64 {
+    return id;
+}
+fn d3_xe_nm_rv(id: u64) -> u64 {
+    return IfRes.Ok;
+}
 @span(d32, 32) fn d3_xe_p2_commit(d32: u64) -> u64 {
     return IfRes.Invalid;
 }

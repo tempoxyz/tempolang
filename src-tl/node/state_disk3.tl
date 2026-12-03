@@ -1124,6 +1124,12 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
         return d3r_sload(addr20, slot32, out32);
     }
     if d3_xe_p2_on() == 1 {
+        if d3_xe_nm_own(addr20) == 1 {
+            // the channel's (node/state_disk3_xe.tl TL_XE_D3P2_NM): the table's
+            let s0 = d3_slot(addr20, slot32);
+            v3t_sget(s0, out32);
+            return IfRes.Ok;
+        }
         return d3g_sload(addr20, slot32, out32);
     }
     let s = d3_slot(addr20, slot32);
@@ -1405,6 +1411,9 @@ fn d3_ndb_left(e: u64, ep: u64) -> u64 {
         return d3r_sstore(addr20, slot32, val32);
     }
     if d3_xe_p2_on() == 1 {
+        if d3_xe_nm_own(addr20) == 1 {
+            return d3_nm_sput(d3_slot_hinted(addr20, slot32), val32);
+        }
         return d3g_sstore(addr20, slot32, val32);
     }
     if d3_need_block() == 1 {
@@ -1430,6 +1439,12 @@ fn d3_ndb_left(e: u64, ep: u64) -> u64 {
     if d3_rd() == 1 {
         return d3r_sstore(addr20, slot32, val32);
     }
+    if d3_xe_p2_on() == 1 {
+        if d3_xe_nm_own(addr20) == 1 {
+            return d3_nm_sput(d3_slot_zh(addr20, slot32, hk32, z), val32);
+        }
+        return d3g_sstore(addr20, slot32, val32);
+    }
     if d3_need_block() == 1 {
         return IfRes.Unavailable;
     }
@@ -1442,6 +1457,22 @@ fn d3_ndb_left(e: u64, ep: u64) -> u64 {
     }
     d3_wrote();
     d3_touch(a);
+    return d3s_sput(s, val32);
+}
+
+// Phase 2's channel (node/state_disk3_xe.tl TL_XE_D3P2_NM): slot s of the
+// Nonce precompile written in the table's open block (d3_xe_p2_open's),
+// streamed live into r3. Its account is xe's: no account version here.
+@span(val32, 32) fn d3_nm_sput(s: u64, val32: u64) -> u64 {
+    if v3t_open_slot() == V3T_NONE {
+        return IfRes.Unavailable;
+    }
+    let cur = bufaddr(d3_sv);
+    v3t_sget(s, cur);
+    if v3t_eq32(cur, 32, 0, val32, 32, 0) == 1 {
+        return IfRes.Ok;
+    }
+    d3_wrote();
     return d3s_sput(s, val32);
 }
 
@@ -1550,7 +1581,7 @@ fn d3_ndb_left(e: u64, ep: u64) -> u64 {
         return d3r_checkpoint();
     }
     if d3_xe_p2_on() == 1 {
-        return d3g_checkpoint();
+        return d3_xe_nm_cp(d3g_checkpoint());
     }
     return v3t_checkpoint();
 }
@@ -1560,6 +1591,9 @@ fn d3_ndb_left(e: u64, ep: u64) -> u64 {
         return d3r_revert(cp);
     }
     if d3_xe_p2_on() == 1 {
+        if d3_xe_nm_rv(cp) != IfRes.Ok {
+            return IfRes.Invalid;
+        }
         return d3g_revert(cp);
     }
     if d3_inblk == 0 {
@@ -2418,6 +2452,10 @@ fn d3_slot_of(d32: u64) -> u64 {
         bk_state_abort();
     }
     d3_ovopen = 0;
+    if d3_xe_nm_on() == 1 {
+        // the channel's open table block with phase 2's (v3t_position: none open)
+        d3_xe_p2_reject();
+    }
     v3t_position(V3T_NONE);
     d3_root_at_tip();
     return IfRes.Ok;

@@ -1180,6 +1180,7 @@ fn d3e_free(x: u64) -> u64 {
     }
     d3e_st[x] = 0;
     d3e_par[x] = D3E_NONE;
+    d3e_vx1[x] = 0;
     if d3e_r3pos == x {
         d3e_r3pos = D3E_NONE;
     }
@@ -1300,6 +1301,14 @@ fn d3e_free_marked() -> u64 {
     if x >= D3E_OV {
         return d3e_bad(12);
     }
+    let dv = d3e_vx1[x];
+    if d3_xe_nm_on() == 1 && dv != 0 {
+        // its table block and theirs dropped (an open one aborted first)
+        if v3t_open_slot() != V3T_NONE {
+            d3_xe_p2_reject();
+        }
+        d3s_drop(dv - 1);
+    }
     let i = 0;
     while i < D3E_OV fuel D3E_OV {
         d3e_mk[i] = 0;
@@ -1388,6 +1397,15 @@ fn d3e_wipes(o: V3Own, off: Off, n: Len) -> u64 {
     pf_w64(c, D3E_CE, 48, d3e_rbk[r]);
     pf_w64(c, D3E_CE, 56, wadd(v3t_epoch, 1));
     v3t_cp32(c, D3E_CE, 64, root, 32, 0);
+    let vx = V3T_NONE;
+    if d3_xe_nm_on() == 1 {
+        let cv = d3e_vx1[x];
+        if cv == 0 {
+            return d3e_bad(14);
+        }
+        vx = cv - 1;
+    }
+    d3e_nm_ops(c, vx);
     d3e_cq_w(16, d3e_xh);
     // the record before the count that names it
     if ok == 1 {
@@ -1401,7 +1419,13 @@ fn d3e_wipes(o: V3Own, off: Off, n: Len) -> u64 {
     if ok == 0 {
         return d3e_bad(14);
     }
-    v3t_xe_commit(o);
+    if vx != V3T_NONE {
+        if d3e_nm_commit(vx) != 0 {
+            return d3e_bad(14);
+        }
+    } else {
+        v3t_xe_commit(o);
+    }
     let i = 0;
     while i < D3E_OV fuel D3E_OV {
         d3e_mk[i] = 0;
@@ -1453,10 +1477,16 @@ fn d3_fin_publish(p: D3XPub) -> u64 {
         if wadd(pf_r64(c, D3E_CE, 24), D3E_XA) < d3e_cq_r(16) || wadd(pf_r64(c, D3E_CE, 40), D3E_XA) < d3e_cq_r(16) {
             return D3E_NONE;
         }
+        // the channel's ops (d3e_nm_ops), when it wrote any
+        let opb = pf_r64(c, D3E_CE, 104);
+        if opb > 0 && wadd(pf_r64(c, D3E_CE, 96), D3E_XA) < d3e_cq_r(16) {
+            return D3E_NONE;
+        }
+        let ops = d3e_xat(pf_r64(c, D3E_CE, 96), opb);
         let srs = d3e_xat(pf_r64(c, D3E_CE, 24), srn);
         let bk = d3e_xat(pf_r64(c, D3E_CE, 40), bkn);
         let root = mpt_sl(c, D3E_CE, 64, 32);
-        let q = d3x_build_xe(p, pf_r64(c, D3E_CE, 0), pf_r64(c, D3E_CE, 8), pf_r64(c, D3E_CE, 16), srs, srn, bk, bkn, root);
+        let q = d3x_build_xe(p, pf_r64(c, D3E_CE, 0), pf_r64(c, D3E_CE, 8), pf_r64(c, D3E_CE, 16), ops, opb, pf_r64(c, D3E_CE, 112), srs, srn, bk, bkn, root);
         d3x_publish(p, q, pf_r64(c, D3E_CE, 56), root);
         d3e_cq_w(8, wadd(seq, 1));
         r3s_wake(d3e_cq_wp());
@@ -2507,6 +2537,12 @@ machine D3P2 {
     Off -> On;
 }
 var d3e_p2: D3P2;
+// TL_XE_D3P2_NM: the NonceManager channel under phase 2 (owner slots in v3t).
+machine D3P2Nm {
+    Off, On;
+    Off -> On;
+}
+var d3e_nm: D3P2Nm;
 // The block L has: none (Idle), its range open (Open), closed and rooted
 // (Shut, until it is registered or undone).
 machine D3P2Blk {
@@ -2585,6 +2621,11 @@ fn d3_xe_p2_start() -> u64 {
     if d3e_p2s != 0 {
         d3e_p2h = d3s_env(bufaddr(d3e_k_p2h), 10, d3_env_read(), 0);
     }
+    d3_xe_nm_env();
+    if d3e_nm == D3P2Nm.On {
+        d3_say(bufaddr(d3e_m_nmon), 64);
+        put(10);
+    }
     d3e_p2 = D3P2.On;
     return 1;
 }
@@ -2640,11 +2681,181 @@ fn d3_xe_p2_stream(o: XsOwn) -> u64 {
     return 1;
 }
 
+// TL_XE_D3P2_NM=1 read once phase 2 is on (d3_xe_p2_start; the seam's
+// driver, src-tl/tests/d3xe_seam.tl, under TL_DZ_P2=1).
+fn d3_xe_nm_env() -> u64 {
+    if d3e_nm == D3P2Nm.Off && d3s_env(bufaddr(d3e_k_nm), 14, d3_env_read(), 0) == 1 {
+        d3e_nm = D3P2Nm.On;
+    }
+    return 0;
+}
+
 @span(why, 48) fn d3e_p2_refuse(why: u64) -> u64 {
     xn_p2_set(0);
     d3_say(bufaddr(d3e_m_p2no), 50);
     d3_say(why, 48);
     put(10);
+    return 0;
+}
+
+// --- the Nonce precompile's channel under phase 2 (TL_XE_D3P2_NM) -------------------------
+// TL_XE_D3P2_NM=1 with phase 2 (off by default until its box A/B wins):
+// the Nonce precompile's storage (node/state_disk3_hot.tl d3h_naddr) has
+// one writer, L's record table, never xe's write front. Each phase-2 block
+// opens a table block on its parent's (d3e_nm_open: d3e_vx1, the pending
+// block's table slot), whose writes (node/state_disk3.tl d3_nm_sput) stream
+// live into r3 before the block's close, so its root holds them; its seal
+// seals the table block (d3_xe_p2_seal), its reject aborts it
+// (d3e_nm_end), its drop drops it (d3_xe_drop), and its commit writes its
+// slots as ops of the block's commit record (d3e_nm_ops, applied by the
+// stager before the ring range: node/state_disk3_stx.tl d3x_apply) and
+// commits the table block (d3e_nm_commit). xe's write front routes the
+// precompile's slots here (xe/xe_nst_d3.tl xn_wr); the general tier halts
+// (95) on one (node/state_disk3_gw.tl). Its account stays xe's.
+var d3e_k_nm: [u8; 16] = "TL_XE_D3P2_NM=";
+var d3e_m_nmon: [u8; 64] = "state_disk3: TL_XE_D3P2_NM=1: Nonce slots go through L's table";
+var d3e_vx1: [u64; 1040];          // pending block x's table slot + 1 (0: none)
+const D3E_NMCP = 4096;             // xe_gw_d3.tl XG_CPMAX
+var d3e_nmcp: [u64; 4096];         // checkpoint id's table journal length
+var d3e_n_nmops: u64;              // slots committed through the channel
+
+@total fn d3_xe_nm_on() -> u64 {
+    if d3e_p2 == D3P2.On && d3e_nm == D3P2Nm.On {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when a20 is the Nonce precompile under the channel.
+@span(a20, 20) fn d3_xe_nm_own(a20: u64) -> u64 {
+    if d3_xe_nm_on() == 1 && pf_cmp20(a20, bufaddr(d3h_naddr)) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// d3_xe_p2_open: the table block opened on the parent's (the table's base
+// when the parent is the head). 0, or 1 when it cannot be.
+fn d3e_nm_open() -> u64 {
+    if d3_xe_nm_on() == 0 {
+        return 0;
+    }
+    let vx = V3T_NONE;
+    let p = d3e_find(bufaddr(d3e_p2par));
+    if p == D3E_NONE {
+        return 1;
+    }
+    if p < D3E_OV {
+        let pv = d3e_vx1[p];
+        if pv == 0 {
+            return 1;
+        }
+        vx = pv - 1;
+    }
+    v3t_position(vx);
+    if v3t_begin() == V3T_NONE {
+        return 1;
+    }
+    // r3 at the open block, so its writes stream live (d3s_sput)
+    d3s_sync();
+    return 0;
+}
+
+// The open table block aborted (a block L will not register).
+fn d3e_nm_end() -> u64 {
+    if d3_xe_nm_on() == 1 && v3t_open_slot() != V3T_NONE {
+        d3s_abort();
+    }
+    return 0;
+}
+
+// state_checkpoint: the table's journal length at checkpoint id.
+fn d3_xe_nm_cp(id: u64) -> u64 {
+    if d3_xe_nm_on() == 0 || id == 0 || id > D3E_NMCP {
+        return id;
+    }
+    d3e_nmcp[id - 1] = v3t_checkpoint();
+    return id;
+}
+
+// state_revert: the table block's writes since checkpoint id undone.
+// IfRes.Ok, or IfRes.Invalid when they cannot be.
+fn d3_xe_nm_rv(id: u64) -> u64 {
+    if d3_xe_nm_on() == 0 {
+        return IfRes.Ok;
+    }
+    if id == 0 || id > D3E_NMCP || v3t_open_slot() == V3T_NONE {
+        return IfRes.Invalid;
+    }
+    if d3s_revert(d3e_nmcp[id - 1]) != 0 {
+        return IfRes.Invalid;
+    }
+    return IfRes.Ok;
+}
+
+// d3_commit: table slot vx's slot writes as Slot ops (node/state_disk3_stx.tl
+// D3xOp, 168 bytes each) in xe's byte ring; the ring offset, bytes and
+// count in commit record c (@96, @104, @112). How many.
+@span(c, 128) fn d3e_nm_ops(c: u64, vx: u64) -> u64 {
+    pf_w64(c, D3E_CE, 96, 0);
+    pf_w64(c, D3E_CE, 104, 0);
+    pf_w64(c, D3E_CE, 112, 0);
+    let n = 0;
+    let u = v3t_ov_slist(vx);
+    while u != 0 && n < V3T_SVMAX fuel V3T_SVMAX {
+        n = n + 1;
+        u = v3t_sv_next(u);
+    }
+    if n == 0 {
+        return 0;
+    }
+    // one contiguous run of n ops in the ring (d3e_xalloc), each written
+    // through its own 168-byte view
+    let bytes = wmul(n, 168);
+    let off = d3e_xalloc(bytes);
+    let k = 0;
+    let at = 0;
+    let it = 0;
+    u = v3t_ov_slist(vx);
+    while u != 0 && k < n && it < V3T_SVMAX fuel V3T_SVMAX {
+        it = it + 1;
+        let e = v3t_sv_ent(u);
+        let a = v3t_sacct(e);
+        if v3t_aexists(a) == 1 || d3_xe_nm_own(v3t_aaddr(a)) == 1 {
+            let w = d3e_xat(wadd(off, at), 168);
+            pf_zero(w, 168);
+            pf_w64(w, 168, 0, D3xOp.Slot);
+            pf_w64(w, 168, 8, 168);
+            rlp_copy_from(w, 168, 16, v3t_aaddr(a), 20, 0, 20);
+            v3t_cp32(w, 168, 40, v3t_ahk(a), 32, 0);
+            v3t_cp32(w, 168, 72, v3t_sslot32(e), 32, 0);
+            v3t_cp32(w, 168, 104, v3t_shs(e), 32, 0);
+            v3t_cp32(w, 168, 136, v3t_sv(u), V3T_SV, 40);
+            at = wadd(at, 168);
+            k = k + 1;
+        }
+        u = v3t_sv_next(u);
+    }
+    pf_w64(c, D3E_CE, 96, off);
+    pf_w64(c, D3E_CE, 104, at);
+    pf_w64(c, D3E_CE, 112, k);
+    d3e_n_nmops = wadd(d3e_n_nmops, k);
+    return k;
+}
+
+// d3_commit: table slot vx (the committed block's) committed, the table at
+// it first. 0, or 1 when it cannot be.
+fn d3e_nm_commit(vx: u64) -> u64 {
+    d3h_commit0(vx);
+    if vx >= 1040 {
+        return 1;
+    }
+    if v3t_on[vx] == 0 {
+        v3t_position(vx);
+    }
+    if d3s_commit10(vx) != 0 {
+        return 1;
+    }
     return 0;
 }
 
@@ -2672,13 +2883,20 @@ fn d3_xe_p2_parent_head() -> u64 {
 // bk_state_begin_block: block num's range opened and parked.
 fn d3_xe_p2_open(num: BlockNum) -> u64 {
     d3_xe_p2_reject();
+    if d3e_nm_open() != 0 {
+        d3e_nm_end();
+        d3e_p2b = D3P2Blk.Idle;
+        return IfRes.Invalid;
+    }
     d3e_p2b = D3P2Blk.Idle;
     let o = xs_own(31);
     let b = xw_begin(o, num);
     if b == 0 {
+        d3e_nm_end();
         return IfRes.Invalid;
     }
     if xw_park(b) != 0 {
+        d3e_nm_end();
         return IfRes.Invalid;
     }
     d3e_p2num = num;
@@ -2813,7 +3031,21 @@ fn d3_xe_p2_range(which: u64) -> u64 {
         d3_xe_p2_reject();
         return IfRes.Invalid;
     }
+    if d3_xe_nm_on() == 1 && v3t_open_slot() == V3T_NONE {
+        // no table block under it
+        d3_xe_p2_reject();
+        return IfRes.Invalid;
+    }
     d3_block_ws(d32, bufaddr(d3e_p2par), d3e_p2off, d3e_p2n);
+    if d3_xe_nm_on() == 1 {
+        let nx = d3e_find(d32);
+        let vs = v3t_seal();
+        if nx < D3E_OV {
+            if vs != V3T_NONE {
+                d3e_vx1[nx] = wadd(vs, 1);
+            }
+        }
+    }
     d3e_p2b = D3P2Blk.Idle;
     d3e_n_p2blk = wadd(d3e_n_p2blk, 1);
     return IfRes.Ok;
@@ -2822,6 +3054,7 @@ fn d3_xe_p2_range(which: u64) -> u64 {
 // A block L will not register: undone in r3 (closed first when open).
 // Nothing when L has none.
 fn d3_xe_p2_reject() -> u64 {
+    d3e_nm_end();
     if d3e_p2b == D3P2Blk.Open {
         if d3e_p2_close() != IfRes.Ok {
             d3e_p2b = D3P2Blk.Idle;
@@ -2846,6 +3079,10 @@ fn d3_xe_p2_reject() -> u64 {
     let x = d3e_find(d32);
     // only a registered block, the head's child (chain order): else refused
     if x >= D3E_OV || d3e_par[x] != D3E_NONE || d3_ws_of(d32, g) != 0 {
+        return IfRes.Invalid;
+    }
+    if d3_xe_nm_on() == 1 && (d3e_vx1[x] == 0 || v3t_open_slot() != V3T_NONE) {
+        // the table commits with no block open (as phase 1's ovl_commit)
         return IfRes.Invalid;
     }
     let num = d3e_num[x];

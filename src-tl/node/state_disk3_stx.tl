@@ -1508,11 +1508,12 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
 }
 
 // An xe block's entry built (not published) at the ring's head
-// (node/state_disk3_xe.tl d3_commit): no ops, its ws range [off, off + n)
+// (node/state_disk3_xe.tl d3_commit): its ops (nops, opb bytes: the Nonce
+// precompile's slots under TL_XE_D3P2_NM, else none), its ws range [off, off + n)
 // in the header for the stager to stage from xe's ring and key table
 // itself, then r3's storage roots (srn bytes) and bucket records (bkn) of
 // its close, its number and root.
-@span(srs, srn, bk, bkn, root, 32) fn d3x_build_xe(p: D3XPub, num: BlockNum, off: Off, n: Len, srs: u64, srn: u64, bk: u64, bkn: u64, root: StateRoot) -> u64 {
+@span(ops, opb, srs, srn, bk, bkn, root, 32) fn d3x_build_xe(p: D3XPub, num: BlockNum, off: Off, n: Len, ops: u64, opb: u64, nops: u64, srs: u64, srn: u64, bk: u64, bkn: u64, root: StateRoot) -> u64 {
     if srn > D3X_SRB || bkn > D3S_BKA {
         exit(95);
     }
@@ -1529,6 +1530,9 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
     let h = bufaddr(d3x_hd);
     pf_zero(h, D3X_HB);
     d3x_app(from, h, D3X_HB, 0, D3X_HB);
+    if opb > 0 {
+        d3x_app(from, ops, opb, 0, opb);
+    }
     if srn > 0 {
         d3x_app(from, srs, srn, 0, srn);
     }
@@ -1539,6 +1543,8 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
         d3s_n_bkx = wadd(d3s_n_bkx, 1);
     }
     pf_w64(h, D3X_HB, 0, num);
+    pf_w64(h, D3X_HB, 16, nops);
+    pf_w64(h, D3X_HB, 24, opb);
     pf_w64(h, D3X_HB, 32, srn);
     pf_w64(h, D3X_HB, 40, bkn);
     pf_w64(h, D3X_HB, 48, D3X_FXE);

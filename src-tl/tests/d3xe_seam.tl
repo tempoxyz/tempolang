@@ -356,6 +356,9 @@ var dz_p2v: u64;                   // 1 + TL_DZ_P2 (0: not read yet)
 fn dz_p2() -> u64 {
     if dz_p2v == 0 {
         dz_p2v = wadd(d3s_env(bufaddr(dz_k_p2), 9, d3_env_read(), 0), 1);
+        if dz_p2v == 2 {
+            d3_xe_nm_env();
+        }
     }
     if dz_p2v == 2 {
         return 1;

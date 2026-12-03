@@ -111,7 +111,7 @@ fn xn_hk_on() -> u64 {
 @span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_h(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
     // phase 2: the write front, as xn_wr's (one writer per key: xe's
     // write set, never the record table)
-    if xn_wfront_on() == 1 {
+    if xn_wfront_on() == 1 && d3_xe_nm_own(a20) == 0 {
         return xn_wr_p2(a20, k32, v32);
     }
     if bk_state_sstore_zh(a20, k32, v32, t32, 0) != IfRes.Ok {
@@ -128,7 +128,7 @@ fn xn_hk_on() -> u64 {
 @span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_hz(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
     // phase 2: the write front, as xn_wr's (one writer per key: xe's
     // write set, never the record table)
-    if xn_wfront_on() == 1 {
+    if xn_wfront_on() == 1 && d3_xe_nm_own(a20) == 0 {
         return xn_wr_p2(a20, k32, v32);
     }
     if bk_state_sstore_zh(a20, k32, v32, t32, 1) != IfRes.Ok {
@@ -546,7 +546,9 @@ fn xn_wf_close() -> u64 {
 // Slot k32 of a20 takes v32; h a handle or 0. The record written (a handle
 // for the next time), or 0 when the state refused.
 @span(a20, 20, k32, 32, v32, 32) fn xn_wr(a20: u64, k32: u64, h: u64, v32: u64) -> u64 {
-    if xn_wfront_on() == 1 {
+    // phase 2's Nonce precompile channel (node/state_disk3_xe.tl
+    // TL_XE_D3P2_NM): its slots the record table's, the rest the write front's
+    if xn_wfront_on() == 1 && d3_xe_nm_own(a20) == 0 {
         return xn_wr_p2(a20, k32, v32);
     }
     if h != 0 && h != XN_NOREC {
@@ -617,6 +619,9 @@ fn xn_pf_on() -> u64 {
         return 0;
     }
     if xn_wfront_on() == 1 {
+        if d3_xe_nm_own(a20) == 1 {
+            return 0;
+        }
         return xn_pf_p2(a20, k32, XsKind.Slot);
     }
     xn_pf_start();

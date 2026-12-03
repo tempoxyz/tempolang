@@ -698,7 +698,8 @@ fn d3s_acct_e(e: u64) -> u64 {
 // account's storage went with its r3_delacct).
 fn d3s_slot_e(s: u64) -> u64 {
     let a = v3t_sacct(s);
-    if v3t_aexists(a) == 0 {
+    if v3t_aexists(a) == 0 && d3_xe_nm_own(v3t_aaddr(a)) == 0 {
+        // (the channel's account is xe's: node/state_disk3_xe.tl TL_XE_D3P2_NM)
         return 0;
     }
     let p = r3_prod(D3sProd.Slot);
