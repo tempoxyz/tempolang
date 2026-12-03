@@ -162,7 +162,10 @@ fn spv_start() -> u64 {
     // forks; the ring holds them after its first lap anyway. The kernel
     // copies no page tables of a shared mapping at fork, so spv_child
     // pre-faults its own view of the ring as well.
-    nd_prefault(spv_m2, SPV_M2, 1);
+    spv_pf = imp_env(bufaddr(spv_kpf), 16, 1);
+    if spv_pf != 0 {
+        nd_prefault(spv_m2, SPV_M2, 1);
+    }
     spv_eh = nd_alloc(SPV_EH);
     ovl_mirror_init();
     flush();
@@ -559,7 +562,9 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
 // armed: its death signal, made after the fork (#518)
 fn spv_child(armed: PdArmed) -> u64 {
     spv_role = SpvRole.Mempool;
-    nd_prefault(spv_m2, SPV_M2, 0);     // the ring it replays, mapped in this process (spv_start)
+    if spv_pf != 0 {
+        nd_prefault(spv_m2, SPV_M2, 0); // the ring it replays, mapped in this process (spv_start)
+    }
     st_fork_rd = wmul(st_fork_rd, 3);   // a reader of the disk store (node/state_disk2_rd.tl)
     store64(spv_ctlp() + SPV_C_PID, nd_getpid());
     ovl_mirror(0, 0, 0, 0, 0);

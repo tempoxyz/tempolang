@@ -6101,7 +6101,9 @@ records as a write set with any code its accounts changed to, and each
 committed block with its kept receipts (op 6), which it gives to its RPC as
 vt_committed would. A write set it cannot apply marks it stale (the node:
 line's spv field, st/bad/stale); a ring that cannot be mapped leaves the
-validator one process. The consensus process checks every 100 ms that the
+validator one process. Both processes prefault the 1 GiB state ring;
+TL_SPV_PREFAULT=0 leaves its pages to fault as used, for a test's network
+of small validators. The consensus process checks every 100 ms that the
 mempool process still runs (wait4, node/spv.tl spv_alive) and otherwise
 stops the node (exit 79, the wait status on stderr): it holds the RPC's
 listener, so a dead mempool process left every request accepted and never

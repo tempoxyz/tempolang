@@ -1076,6 +1076,12 @@ var spv_dflt: u64;            // TL_SPLITVAL's default: 1 in the full validator
                               // (node/val_glue.tl's H line), 0 where no node/spv.tl forks it;
                               // over a disk store (st_fetch) 0, and on only when the store
                               // serves forked readers (st_fork_rd, node/state_disk2.tl)
+// TL_SPV_PREFAULT (default 1; 0 off, for tests sized to a small runner):
+// both processes fault in the whole state ring (SPV_M2) at the fork
+// (node/spv.tl spv_start, spv_child); off, its pages fault as the ring is
+// first written and read, so a short test keeps only what it used resident
+var spv_kpf: [u8; 24] = "TL_SPV_PREFAULT=";
+var spv_pf: u64;              // TL_SPV_PREFAULT's value, read in spv_start
 fn spv_env() -> u64 {
     // st_fetch, st_fork_rd: 0 or 1
     let d = spv_dflt;
