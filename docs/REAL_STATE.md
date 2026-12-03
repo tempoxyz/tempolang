@@ -38,6 +38,25 @@ scripts/engine/mio_ab.sh all with VERIFY_AFTER=1, both arms TL_XE=3 TL_XE_SRC=1 
 | **P2H=1** | 69,423.5 / 69,955.4 / 69,627.3 | **69,627** | 77,452 | 68.8-70.5 us | 0.715 µs/tx | 1 GiB verify chain Rust all_ok |
 | P2H=0 | 68,757.8 / 69,266.8 / 68,772.6 | **68,773** | 76,968 | 68.7-71.4 us | 0.871 µs/tx | 1 GiB verify chain Rust all_ok |
 
+## xe over disk3 at 75 GiB: NDB's 5-minute set at wip branch 0ed5c8296, all three chains Rust-replayed, tx/s from the block store (2026-12-03)
+
+**At wip branch 0ed5c8296 (main 09d0eaf96 + the NDB commit), not main, TL_D3_NDB=1 holds 146,477 tx/s (median of 3, 150k offered, 300 s, bloat75gf-rich), and Rust tempo 1.19.0 + rr_patch replayed all three chains all_ok, every block with a transaction. Every minute after the first is 147k or more. This is the 5-minute evidence for the NDB default already on main (e1c36c251), not a row of record for current main. There is no off arm at this commit, so it is not a met flip bar.**
+
+- **Commit**: 0ed5c8296 (origin wip/ndb-rb) is main 09d0eaf96 plus one commit, the NDB code. That commit landed as c15d34fbe with two more fixes: the NDB root worker's relay resets r3's read-ahead under TL_D3_R3_PF=1, and r3 reveal hints skip the external owner's storage. e1c36c251 then turned TL_D3_NDB on by default. git diff --stat 0ed5c8296 e1c36c251 -- src-tl scripts: 426 files, +24,762 / -7,203 (main is 151 commits ahead). List them with git diff --name-only 0ed5c8296 e1c36c251 -- src-tl scripts.
+- **Runs**: xe_box.sh d3run, one bundle at 0ed5c8296 (elf c74396eb41f8f880), TL_D3_NDB=1 TL_XE_SRC=1, defaults otherwise, 150k offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 300 s, TXGEN_CPUS=8-23,32-47, 4 pipes, VERIFY=0, bloat75gf-rich (dump sha256 fb380990..., BLOAT_BALANCE=1099511627775). m4-metal-large boxes in AMS: ndb1-long on pyramid-prd-d1nt-0a85 (clock gate 4,061 MHz), ndb1-long2 and ndb1-long3 on pyramid-prd-d1qt-db69 (the gate passed; its MHz was not kept).
+- **tx/s**: read from each run's block store (journal.blocks) with scripts/storage/load_qrpc.py's build, over load_sum's window (WORKLOAD=cold: from the first block with a transaction, the first 5 dropped, trailing empty blocks dropped). The store holds every block, so the summary ring cut no run short. Per minute: the transactions of the blocks whose timestamps fall in that minute of the window.
+
+| run | blocks (tip) | txs in window | span | tx/s | min 1 | min 2 | min 3 | min 4 | min 5 | block p50 / p99 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ndb1-long | 1,454 (1,454) | 43,701,366 | 298.3 s | 146,477 | 139,183 | 148,240 | 148,396 | 148,300 | 148,444 (58.3 s) | 210 / 328 ms |
+| ndb1-long2 | 1,453 (1,453) | 43,647,312 | 297.9 s | 146,522 | 138,208 | 148,933 | 148,395 | 148,395 | 148,730 (57.9 s) | 200 / 332 ms |
+| ndb1-long3 | 1,454 (1,454) | 43,665,066 | 298.4 s | 146,336 | 138,503 | 148,262 | 147,850 | 148,781 | 148,310 (58.4 s) | 202 / 334 ms |
+| **median** | | | | **146,477** | | | | | | |
+
+- **Verify**: Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6, built on dev-georgios, base rr-1cd1dc372c0e31db-bloat75gf-rich (base_trie_ok=root), replayed each chain block by block: ndb1-long 1,454/1,454, ndb1-long2 1,452/1,452, ndb1-long3 1,454/1,454, all all_ok, each tip equal to its manifest's. long2's store holds one block more than its manifest (1,453, hash 0x564a4861...): it has no transactions (the store's 43,663,024 txs equal the replay's) and lies outside the window, so it is not replayed. Store tips: long 0xb600f4b5..., long3 0x175a7bac..., the replayed tips.
+- **Chains**: ndb1-long.store is kept on D1's working host and long2 and long3 on the replay host until this section is on main; the R2 copies were removed.
+- **Off arm**: none at this commit (no 300 s TL_D3_NDB=0 run exists at 0ed5c8296; its NDB=0 runs are 30 s on plain bloat75gf), so whether on leads off every minute is not measured. The 5-minute run at main d08cd2c0c (NDB not in it) cliffs at block ~526 (the 9c819d720 section). That is a different commit, not an A/B.
+
 ## xe over disk3 at 75 GiB: D1's row of record at main 380f075b5 with TL_D3_NDB on by default (e1c36c251) against TL_D3_NDB=0, N=3, Rust-replayed (2026-12-02)
 
 **Main 380f075b5 at its defaults (TL_D3_NDB on, the PF knobs unset) includes 112,376 tx/s at 75 GiB (150k offered, median of 3) against 104,427 with TL_D3_NDB=0 (+7.6%), and Rust tempo 1.19.0 + rr_patch replayed all six chains block by block. Every NDB run is above every NDB=0 run (112,276-114,087 against 104,344-104,905). CPU per tx is 50.8-52.1 µs against 60.3-61.7 µs (-9.5 µs). The previous row of record, 104,106 at c15d34fbe, is within 0.3% of the NDB=0 arm; the 109,745 off arm of the phase-2 section below (8e2178a17) was not replayed.**
@@ -175,7 +194,7 @@ CPUS=0-7, COLD=1, cold phase 30 s, txgen on the node's box (TXGEN_CPUS=8-23,32-4
 
 ## xe over disk3 at 75 GiB: D1's row of record at main e37e91eaf (TL_D3H_SPRE on, TL_FW_EARLY off), 103,864 tx/s Rust-replayed, with its W=8 and FW arms; and NDB's 5-minute gate (2026-12-02)
 
-**Main e37e91eaf includes 103,864 tx/s at 75 GiB (150k offered, median of 3), and Rust tempo 1.19.0 + rr_patch replayed every chain block by block. That is D1's 30 s half, verified on main with a 3.9% margin. On the same box, TL_D3_R3_W=8 is flat (103,646) and TL_FW_EARLY=1 TL_FW_RFULL=1 loses every round (102,138). Separately, at 0ed5c8296 (the TL_D3_NDB code later PR'd off by default), TL_D3_NDB=1 holds 146.5-149.3k tx/s through a 300 s run on bloat75gf-rich with no finalize or seal over 1 s. Rust replayed its first 218 blocks all_ok, and tempolang's own validator re-imported all 1,454. The full Rust replay is owed.**
+**Main e37e91eaf includes 103,864 tx/s at 75 GiB (150k offered, median of 3), and Rust tempo 1.19.0 + rr_patch replayed every chain block by block. That is D1's 30 s half, verified on main with a 3.9% margin. On the same box, TL_D3_R3_W=8 is flat (103,646) and TL_FW_EARLY=1 TL_FW_RFULL=1 loses every round (102,138). Separately, at 0ed5c8296 (the TL_D3_NDB code later PR'd off by default), TL_D3_NDB=1 holds 146.5-149.3k tx/s through a 300 s run on bloat75gf-rich with no finalize or seal over 1 s. Rust replayed its first 218 blocks all_ok, and tempolang's own validator re-imported all 1,454. The full Rust replay is owed (since done: all three 5-minute chains all_ok, in the NDB 5-minute section).**
 
 Box T: one m4-metal-large in AMS (EPYC 9254), nothing else on it. Clock gate 4,057-4,061 MHz on cores 0-7 in every run.
 Method: the D1 rows'. xe_box.sh d3run, bloat75gf (sha256 188029a5...), one bundle (pack.sh STATE_FILES=xe XE_COLD=disk3 FULL_R3=1 at e37e91eaf), TL_XE_SRC=1, defaults otherwise, 150k offered, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 30 s, TXGEN_CPUS=8-23,32-47, 4 pipes, VERIFY=0. The three arms rotated each round: row w8 fw, w8 fw row, fw row w8.
@@ -203,7 +222,7 @@ Method: the D1 rows'. xe_box.sh d3run, bloat75gf (sha256 188029a5...), one bundl
 **NDB's 5-minute gate (0ed5c8296, TL_D3_NDB=1).** Run: bloat75gf-rich (sha256 fb380990..., BLOAT_BALANCE=1099511627775, so senders keep their fee token), 150k offered, 300 s, the same settings, box pyramid-prd-d1nt-0a85 (AMS, 4,060 MHz).
 - **The run holds**: 146.5-149.3k tx/s in every 30 s window, 43.72M txs in 1,454 blocks. Max finalize 281 ms; max seal 31 ms; stx waits 0; 0 r3 restarts and 0 settles. On main the same run cliffs at block ~526 (finalize ~6 s) and stalls seals for 1-8 s from block ~190 (the 9c819d720 section).
 - **Self-check**: tempolang's disk3 validator (TL_D3_NDB=1 TL_D3_R3=1 TL_D3_STX=1) re-imported blocks 1..1,454, every root checked, all_ok.
-- **Rust prefix**: Rust 1.19.0 + rr_patch on a bloat75gf-rich base (base_trie_ok=root) replayed blocks 1..218 (6.24M txs), all_ok. The full 1,454-block replay is owed.
+- **Rust prefix**: Rust 1.19.0 + rr_patch on a bloat75gf-rich base (base_trie_ok=root) replayed blocks 1..218 (6.24M txs), all_ok. The full 1,454-block replay has since passed (the NDB 5-minute section).
 - 30 s on plain bloat75gf, same box, interleaved, unverified: NDB=1 111,783 / 113,778 / 112,483 (CPU ~51.6 us/tx) against NDB=0 102,065 / 97,216 / 99,550 (~63.7 us/tx).
 
 ## xe over disk3 at 75 GiB: the transactions root on xe_seal's helper while L executes (TL_XE_TXRH=1) against off (fb29bda39, 2026-12-02)
