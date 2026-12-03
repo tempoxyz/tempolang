@@ -54,6 +54,7 @@ scripts/engine/mio_ab.sh all with VERIFY_AFTER=1, both arms TL_XE=3 TL_XE_SRC=1 
 | **median** | | | | **146,477** | | | | | | |
 
 - **Verify**: Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6, built on dev-georgios, base rr-1cd1dc372c0e31db-bloat75gf-rich (base_trie_ok=root), replayed each chain block by block: ndb1-long 1,454/1,454, ndb1-long2 1,452/1,452, ndb1-long3 1,454/1,454, all all_ok, each tip equal to its manifest's. long2's store holds one block more than its manifest (1,453, hash 0x564a4861...): it has no transactions (the store's 43,663,024 txs equal the replay's) and lies outside the window, so it is not replayed. Store tips: long 0xb600f4b5..., long3 0x175a7bac..., the replayed tips.
+- **Memory** (cap rule of 2026-12-03: a run that reaches memory.max with no OOM kill is valid for an A/B and is labelled cap-bound): ndb1-long is **cap-bound**: memory.events high / max / oom / oom_kill 0 / 14,781 / 0 / 0, cgroup peak 24.00 of 24.00 GiB, anon+shmem peak 18.32 GiB (76.4% of memory.max), file cache peak 16.20 GiB, workingset_refault_file 413,879 (xe_box.sh rescore ndb1-long: VALID). ndb1-long2 and ndb1-long3: not recorded. Their rows hold no memory fields (xe_box.sh show printed none) and their box is destroyed, so whether they were cap-bound is not known. They ran the same load as ndb1-long.
 - **Chains**: ndb1-long.store is kept on D1's working host and long2 and long3 on the replay host until this section is on main; the R2 copies were removed.
 - **Off arm**: none at this commit (no 300 s TL_D3_NDB=0 run exists at 0ed5c8296; its NDB=0 runs are 30 s on plain bloat75gf), so whether on leads off every minute is not measured. The 5-minute run at main d08cd2c0c (NDB not in it) cliffs at block ~526 (the 9c819d720 section). That is a different commit, not an A/B.
 
@@ -70,6 +71,7 @@ Method: the D1 rows'. xe_box.sh d3run, plain bloat75gf, one bundle at 380f075b5 
 | TL_D3_NDB=0 | 104,344.3 / 104,426.6 / 104,905.2 | **104,426.6** | 60.3-61.7 us | 492-723 ms | blocks 1..218, 1..219, 1..219 all_ok |
 
 - **Verify**: Rust 1.19.0 (697ea978) + rr_patch 1a29b37a9babbef6 (RR_INCR=1) replayed every block each run finalized, on the replay box: 6 of 6 accepted.
+- **Memory**: not recorded for these six runs. Their memory.events counts and anon+shmem peaks were not copied off the bench box before it was destroyed, so whether any was cap-bound is not known. The same method's nine 30 s runs at c15d34fbe on plain bloat75gf (defaults, and TL_D3_NDB=0 and =1 with TL_D3_R3_PF=1) did not reach memory.max: memory.events high / max / oom / oom_kill 0 / 0 / 0 / 0, cgroup peak 21.68-23.93 of 24.00 GiB, anon+shmem peak 13.65-14.12 GiB (56.9-58.8%). The re-measure at the landed head records these fields.
 - Kept on by default. The NDB=1 30 s figures in the NDB 5-minute gate section below (0ed5c8296, unverified) are consistent with this row.
 
 ## xe over disk3 at 75 GiB: phase 2's early stream (TL_XE_P2S=1) against off, both with TL_XE_D3P2=1, N=3 interleaved, at e9f693f6 (2026-12-02): stays off with phase 2, Rust-replayed
