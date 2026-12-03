@@ -2698,7 +2698,9 @@ fn d3_xe_nm_env() -> u64 {
     if d3e_nm == D3P2Nm.Off && d3s_env(bufaddr(d3e_k_nm), 14, d3_env_read(), 0) == 1 {
         d3e_nm = D3P2Nm.On;
     }
-    if d3e_nm == D3P2Nm.On && d3e_nmev == 0 && d3s_env(bufaddr(d3e_k_nmev), 16, d3_env_read(), 0) == 1 {
+    // under the channel its written Nonce slots leave L's table at every
+    // between-block pass (d3e_nmev_run)
+    if d3e_nm == D3P2Nm.On {
         d3e_nmev = 1;
     }
     return 0;
@@ -2739,7 +2741,9 @@ const D3E_NMCP = 4096;             // xe_gw_d3.tl XG_CPMAX
 var d3e_nmcp: [u64; 4096];         // checkpoint id's table journal length
 var d3e_n_nmops: u64;              // slots committed through the channel
 
-// TL_XE_D3P2_NMEV=1 (with TL_XE_D3P2_NM; off by default): the Nonce slots
+// Under phase 2 its commit runs the between-block pass phase 1 runs
+// (node/state_disk3.tl ovl_commit, d3_idle: the table evicted to its
+// budget, the slabs ahead), and with TL_XE_D3P2_NM the Nonce slots
 // the channel wrote (d3_nm_sput: per expiring-nonce transaction ring[ptr],
 // seen[new] and seen[old], zeroed) leave L's table at the first eviction
 // pass after their commit (node/state_disk3.tl d3_evict_idle0, every block
@@ -2753,8 +2757,7 @@ var d3e_n_nmops: u64;              // slots committed through the channel
 // version (a pending block wrote it), the xe mark or a stamp at eviction's
 // limit is kept noted for the next pass (v3t_evict_now's 2). A full log
 // notes nothing more until a pass empties it: those entries wait for CLOCK.
-var d3e_k_nmev: [u8; 24] = "TL_XE_D3P2_NMEV=";
-var d3e_nmev: u64;                 // 1: on
+var d3e_nmev: u64;                 // 1: on (TL_XE_D3P2_NM)
 const D3E_NMEVN = 262144;          // entries noted at most (three a transaction, a block's ~44k at most, twice)
 var d3e_nmevl: [u64; 262144];
 @capacity(D3E_NMEVN, drop) var d3e_nmevn: u64;   // full: the write waits for CLOCK (d3e_n_nmevd)
@@ -2779,7 +2782,7 @@ fn d3e_nmev_note(e: u64) -> u64 {
 }
 
 // 1 when noted entries wait for an eviction pass.
-// TL_XE_D3P2_NMEV's state: 0 on (1) or off, 1 entries evicted, 2 writes
+// The channel's eviction: 0 on (1, with TL_XE_D3P2_NM) or off, 1 entries evicted, 2 writes
 // not noted (the log full).
 @total fn d3e_nmev_stat(k: u64) -> u64 {
     if k == 0 {

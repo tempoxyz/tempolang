@@ -3588,7 +3588,7 @@ fn v3t_evict_s1(o: V3Own, e: u64) -> u64 {
 }
 
 // Slot entry e of account entry a evicted now, its reference mark ignored
-// (node/state_disk3_xe.tl TL_XE_D3P2_NMEV: committed Nonce slots, which the
+// (node/state_disk3_xe.tl d3e_nmev_run: committed Nonce slots, which the
 // nonce tables answer after the sync it runs in): v3t_evict_s1's 1 or 2, or
 // 0 when e is free, out of range or another account's.
 fn v3t_evict_now(o: V3Own, a: u64, e: u64) -> u64 {

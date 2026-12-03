@@ -89,7 +89,7 @@ fn d3_xe_p2_stream(o: XsOwn) -> u64 {
 fn d3_xe_nm_cp(id: u64) -> u64 {
     return id;
 }
-// TL_XE_D3P2_NMEV: nothing noted without the channel.
+// TL_XE_D3P2_NM: nothing noted without the channel.
 fn d3e_nmev_note(e: u64) -> u64 {
     return 0;
 }

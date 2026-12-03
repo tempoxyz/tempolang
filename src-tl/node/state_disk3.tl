@@ -2232,7 +2232,7 @@ session D3Sync {
 }
 
 fn d3_evict_sy(s: SyOpen, o: V3Own, abud: u64, sbud: u64) -> u64 {
-    // TL_XE_D3P2_NMEV: the Nonce slots the channel wrote, once committed
+    // TL_XE_D3P2_NM: the Nonce slots the channel wrote, once committed
     // (node/state_disk3_xe.tl d3e_nmev_run), then the budget's CLOCK
     let n = d3e_nmev_run(o);
     if v3t_stat(0) <= abud && v3t_stat(1) <= sbud {
@@ -2255,7 +2255,7 @@ fn d3_evict_idle() -> IdEvicted {
 }
 
 fn d3_evict_idle0() -> u64 {
-    // TL_XE_D3P2_NMEV: the channel's written Nonce slots go every pass, so
+    // TL_XE_D3P2_NM: the channel's written Nonce slots go every pass, so
     // the sync and its eviction run under budget too (budgets left out)
     let nm = d3e_nmev_due();
     let ab = v3t_budget(1);
@@ -2441,13 +2441,10 @@ fn d3_slot_of(d32: u64) -> u64 {
             return IfRes.Invalid;
         }
         v3t_cp32(bufaddr(d3_head), 32, 0, d3_raw(d32, 32), 32, 0);
-        if d3e_nmev_stat(0) == 1 {
-            // TL_XE_D3P2_NMEV: phase 2's commit runs the between-block pass
-            // phase 1's d3_commit_to runs (the table back to its budget, the
-            // channel's Nonce slots out, the slabs ahead, the mem line);
-            // without it nothing under phase 2 evicts from L's table
-            d3_idle();
-        }
+        // the between-block pass phase 1's d3_commit_to runs (the table back
+        // to its budget, the channel's Nonce slots out, the slabs ahead, the
+        // mem line): the memory budget holds under phase 2 too
+        d3_idle();
         return IfRes.Ok;
     }
     let x = d3_find(d3_raw(d32, 32));
