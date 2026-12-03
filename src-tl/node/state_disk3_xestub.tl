@@ -83,6 +83,9 @@ fn d3_xe_p2_stream(o: XsOwn) -> u64 {
 @span(a20, 20) fn d3_xe_nm_own(a20: u64) -> u64 {
     return 0;
 }
+@span(a20, 20) fn d3_xe_nm_wguard(a20: u64, site: u64) -> u64 {
+    return 0;
+}
 fn d3_xe_nm_cp(id: u64) -> u64 {
     return id;
 }

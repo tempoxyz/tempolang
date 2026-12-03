@@ -131,6 +131,17 @@ for c in 8 9; do
   done
   if [ "$caught" = 1 ]; then ok "phase 2 canary $c caught (seed $s, exit $rc)"; else bad "phase 2 canary $c not caught"; fi
 done
+# the Nonce precompile's channel (TL_XE_D3P2_NM=1): 10 an xe write of its
+# slot (node/state_disk3_xe.tl d3_xe_nm_wguard, the check every xe write
+# front makes first) halts, 95; 11 the stager meets a range holding its slot
+# or a delete of it and refuses it (d3e_stx_stage, 95)
+for c in 10 11; do
+  "$W/xf" "$STEPS" 1 "$W/d1.bin" < "$W/g.lines" > "$W/f.out"
+  rc=0; x3run "$W/d.out" 1 TL_DZ_P2=1 TL_XE_D3P2_NM=1 TL_D3E_CAN=$c || rc=$?
+  if [ "$c" = 10 ] && [ "$rc" = 95 ] && grep -q 'xe wrote the Nonce precompile, site 1' "$W/d.out" "$W/d.out.err"; then ok "channel canary 10 caught (exit 95)"
+  elif [ "$c" = 11 ] && [ "$rc" != 0 ]; then ok "channel canary 11 caught by the stager (exit $rc)"
+  else bad "channel canary $c not caught (exit $rc)"; fi
+done
 
 # evict-all: eviction around xe-owned entries, slot misses under accounts
 # xe holds, and the reader's answers taken late, each one checked

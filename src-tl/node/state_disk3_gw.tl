@@ -35,10 +35,14 @@ var d3g_own: XsOwn;
 }
 
 @span(addr20, 20, bal32, 32, codehash32, 32) fn d3g_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
+    if std_bytes_is_zero32(codehash32) == 1 {
+        d3_xe_nm_wguard(addr20, 4);
+    }
     return xg_set_account(d3g_own, addr20, nonce, bal32, codehash32);
 }
 
 @span(addr20, 20, slot32, 32, val32, 32) fn d3g_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
+    d3_xe_nm_wguard(addr20, 2);
     return xg_sstore(d3g_own, addr20, slot32, val32);
 }
 
@@ -51,6 +55,7 @@ var d3g_own: XsOwn;
 }
 
 @span(addr20, 20) fn d3g_destroy(addr20: u64) -> u64 {
+    d3_xe_nm_wguard(addr20, 3);
     return xg_destroy(d3g_own, addr20);
 }
 

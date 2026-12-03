@@ -2318,7 +2318,9 @@ fn d3e_sdeladd(kid: u64) -> u64 {
 // fields, or a delete when ACH is zero; its commitment the ACC after it,
 // else zero), then slots with both hashed keys from xe's key table, which
 // xe keeps until the watermark passes the block (num). 0, or a store call's
-// code (95: entries outside the contract, or a kid xe freed in a block
+// code (95: entries outside the contract, a slot, delete or wipe of the
+// Nonce precompile under TL_XE_D3P2_NM (its one writer is L's table,
+// d3_xe_nm_wguard), or a kid xe freed in a block
 // before num: the owner may give it to another key once the watermark
 // reaches that block, which can happen before this block is staged; a kid
 // freed in num itself keeps its keys until num is finalized).
@@ -2343,11 +2345,14 @@ fn d3e_stx_stage(off: Off, n: Len, num: BlockNum) -> u64 {
             return d3e_stx_reused(kid, num);
         }
         if k == XsKind.Slot {
-            if d3e_isacct(kid) != 0 {
+            if d3e_isacct(kid) != 0 || d3e_nm_kid(kid) == 1 {
                 return 95;
             }
             i = wadd(i, 1);
         } else if k == XsKind.Del {
+            if d3e_nm_kid(kid) == 1 {
+                return 95;
+            }
             let rc = d3n_del(xk_addr(kid), xk_hown(kid));
             if rc != 0 {
                 return rc;
@@ -2406,6 +2411,9 @@ fn d3e_stx_reused(kid: u64, num: u64) -> u64 {
 fn d3e_stx_acct(i: u64, end: u64, kid: u64) -> u64 {
     let ch = xw_val(wadd(i, 2));
     if v3t_zero(ch) == 1 {
+        if d3e_nm_kid(kid) == 1 {
+            return 95;
+        }
         if d3e_sdelp(kid) == 1 {
             return 0;
         }
@@ -2713,10 +2721,16 @@ fn d3_xe_nm_env() -> u64 {
 // slots as ops of the block's commit record (d3e_nm_ops, applied by the
 // stager before the ring range: node/state_disk3_stx.tl d3x_apply) and
 // commits the table block (d3e_nm_commit). xe's write front routes the
-// precompile's slots here (xe/xe_nst_d3.tl xn_wr); the general tier halts
-// (95) on one (node/state_disk3_gw.tl). Its account stays xe's.
+// precompile's slots here (xe/xe_nst_d3.tl xn_wr). One that reaches xe's
+// write set anyway (xn_wr_p2, the general tier's d3g_sstore) and a delete
+// or wipe of the account (d3g_destroy, d3g_set_account with a zero code
+// hash) halt (95, d3_xe_nm_wguard); the stager refuses (95) a range that
+// holds a slot, a delete or a wipe of it (d3e_stx_stage). The account's
+// fields stay xe's.
 var d3e_k_nm: [u8; 16] = "TL_XE_D3P2_NM=";
 var d3e_m_nmon: [u8; 64] = "state_disk3: TL_XE_D3P2_NM=1: Nonce slots go through L's table";
+const D3E_M_NMW = 65;
+var d3e_m_nmw: [u8; 65] = "\nstate_disk3: TL_XE_D3P2_NM: xe wrote the Nonce precompile, site ";
 var d3e_vx1: [u64; 1040];          // pending block x's table slot + 1 (0: none)
 const D3E_NMCP = 4096;             // xe_gw_d3.tl XG_CPMAX
 var d3e_nmcp: [u64; 4096];         // checkpoint id's table journal length
@@ -2732,6 +2746,33 @@ var d3e_n_nmops: u64;              // slots committed through the channel
 // 1 when a20 is the Nonce precompile under the channel.
 @span(a20, 20) fn d3_xe_nm_own(a20: u64) -> u64 {
     if d3_xe_nm_on() == 1 && pf_cmp20(a20, bufaddr(d3h_naddr)) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// xe's write set meets the Nonce precompile under the channel at site (1
+// xn_wr_p2, 2 d3g_sstore, 3 d3g_destroy, 4 d3g_set_account's wipe): its
+// storage has one writer, L's table, so a write or a delete reaching xe is
+// a routing fault, and the node halts (95) rather than seal a block whose
+// storage two writers wrote. One site for every write front. 0 otherwise.
+@span(a20, 20) fn d3_xe_nm_wguard(a20: u64, site: u64) -> u64 {
+    if d3_xe_nm_own(a20) == 1 {
+        flush();
+        d3_say(bufaddr(d3e_m_nmw), D3E_M_NMW);
+        put_num(site);
+        put(10);
+        // exit 95 through d3_rc's one halt site (no new site: halts_input
+        // stays at its ratchet)
+        return d3_rc(5, site);
+    }
+    return 0;
+}
+
+// The stager's check of a range's kid: 1 when it is the Nonce precompile's
+// under the channel (the test builds' canary 11: every kid).
+fn d3e_nm_kid(kid: u64) -> u64 {
+    if d3_xe_nm_own(xk_addr(kid)) == 1 || d3t_e_p2(11) == 1 {
         return 1;
     }
     return 0;
@@ -2772,6 +2813,10 @@ fn d3e_nm_open() -> u64 {
     }
     // r3 at the open block, so its writes stream live (d3s_sput)
     d3s_sync();
+    // the test builds' canary 10: an xe write of the precompile's slot
+    if d3t_e_p2(10) == 1 {
+        d3_xe_nm_wguard(bufaddr(d3h_naddr), 1);
+    }
     return 0;
 }
 

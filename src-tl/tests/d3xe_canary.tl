@@ -11,7 +11,8 @@
 //                 the epoch rule; 6 (tests/d3xe_seam.tl) a committed block's
 //                 kid freed in the block before; 7 an r3 restart streams none
 //                 of the pending blocks below r3's position; 8 and 9
-//                 phase 2's (d3t_e_p2, below)
+//                 phase 2's (d3t_e_p2, below); 10 and 11 the Nonce
+//                 precompile's channel's (TL_XE_D3P2_NM)
 @trusted("test-only canaries: the seam's reads and marks the tests corrupt");
 
 var d3t_k_e: [u8; 16] = "TL_D3E_CAN=";
@@ -87,7 +88,11 @@ fn d3t_e_xpath() -> u64 {
 
 // Phase 2 (node/state_disk3_xe.tl d3_xe_p2_*): 8 a closed block streams one
 // entry short into r3 (a write that skipped the write set); 9 the ring is
-// released at a commit, below the watermark the stager has reached.
+// released at a commit, below the watermark the stager has reached; 10
+// (TL_XE_D3P2_NM) an xe write of the Nonce precompile's slot at each
+// table block's open (d3e_nm_open: d3_xe_nm_wguard halts, 95); 11 the
+// stager takes every kid for the precompile's (d3e_nm_kid: it refuses the
+// range, 95).
 fn d3t_e_p2(k: u64) -> u64 {
     if d3t_ecan == k {
         return 1;

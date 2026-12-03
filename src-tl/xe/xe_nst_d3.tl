@@ -491,6 +491,9 @@ fn xn_wfront_on() -> u64 {
     return 0;
 }
 @span(a20, 20, k32, 32, v32, 32) fn xn_wr_p2(a20: u64, k32: u64, v32: u64) -> u64 {
+    // never the Nonce precompile under the channel (xn_wr routes it to L's
+    // table): one reaching here halts (95)
+    d3_xe_nm_wguard(a20, 1);
     let o = xs_own(XN_WF_SITE);
     let kid = xk_intern(o, a20, k32, XsKind.Slot);
     if kid == 0 {
