@@ -3315,9 +3315,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 507 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 467 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 4460 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 4337 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3823,7 +3823,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 |---|---|---|
 | `src-tl/check.tl` | `ck_rec_at` | ck_record allocates every kept record with CK_REC_WORDS words |
 | `src-tl/consensus/certs.tl` | `cct_send_h` | node hook: defined by the node or driver |
-| `src-tl/consensus/certs.tl` | `cct_recover_x` | call into crypto (bls12381_fr.tl) |
 | `src-tl/consensus/codec.tl` | `cw_win` | b has m bytes mapped (its @span, which callers prove); the check keeps [b + off, b + off + len) inside them |
 | `src-tl/consensus/codec.tl` | `cw_payload_s` | cw_payload is cw_zero (64 bytes) or the 32 bytes cw_take(32) checked inside the decoded buffer; cw_sok bit 0 says it is whole; halts unless it is cw_zero or inside the cw_begin buffer (cw_inbuf) |
 | `src-tl/consensus/codec.tl` | `cw_vsig_s` | cw_vsig is the 48 bytes cw_take(48) checked inside the decoded buffer when cw_sok bit 1 is set; halts unless it is inside the cw_begin buffer (cw_inbuf) |
@@ -3831,14 +3830,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/codec.tl` | `cw_msg_of` | cw_msg and cw_msglen are set together to bytes [p0, cw_pos) of the decoded buffer (cw_addr, cw_since); halts unless n is cw_msglen and the bytes are inside the cw_begin buffer (cw_inbuf) |
 | `src-tl/consensus/codec.tl` | `cw_round_of` | cw_round and cw_roundlen are set together to bytes [p0, cw_pos) of the decoded buffer (cw_addr, cw_since); halts unless n is cw_roundlen and the bytes are inside the cw_begin buffer (cw_inbuf) |
 | `src-tl/consensus/codec.tl` | `cw_cbuf_of` | cw_cbuf and cw_clen are set together by cw_decode_cert from its @span(buf, len); halts unless n is cw_clen |
-| `src-tl/consensus/cw_elect_fixtures.tl` | `cwe_load` | fixture file read: raw file I/O in sys_read_file |
-| `src-tl/consensus/cw_fixtures.tl` | `cwf_load` | fixture file read: raw file I/O in sys_read_file |
-| `src-tl/consensus/devnet_fixtures.tl` | `dvf_load` | fixture file read: raw file I/O in sys_read_file |
-| `src-tl/consensus/dkg.tl` | `dkx_fr_from_u64` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
-| `src-tl/consensus/dkg.tl` | `dkx_fr_mul` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
-| `src-tl/consensus/dkg.tl` | `dkx_fr_add` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
-| `src-tl/consensus/dkg.tl` | `dkx_fr_to_mont` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
-| `src-tl/consensus/dkg.tl` | `dkx_fr_from_mont` | call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses |
 | `src-tl/consensus/dkg.tl` | `dk_pcoef_of` | dk_pcoef / dk_pcn are dk_round's coef and cn, set together from its @span(coef, cn) (their only assignment) and kept mapped by its caller for the round; halts unless n is dk_pcn and dk_pcoef is set |
 | `src-tl/consensus/dkg.tl` | `dk_dealersw` | dk_dealers / dk_dealersn are dk_round's dealers and dn, set together from its @span(dealers, dn) (their only assignment) and kept mapped by its caller for the round; halts unless n is dk_dealersn |
 | `src-tl/consensus/dkg.tl` | `dk_playersw` | dk_players / dk_playersn are dk_round's players and pn, set together from its @span(players, pn) (their only assignment) and kept mapped by its caller for the round; halts unless n is dk_playersn |
@@ -3850,44 +3841,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/epoch.tl` | `ep_hpar` | ep_h_b / ep_h_n are assigned only in ep_hdr: zeroed at its start, set to its b / n only at its successful end, after ep_h_parent (field 0, rd_len 32) was set by that same call; b maps n bytes by ep_hdr's @span(b, n) and stays mapped (the arena never frees); halts unless ep_h_b != 0 and ep_h_parent..+32 lies inside ep_h_b..+ep_h_n |
 | `src-tl/consensus/epoch.tl` | `ep_rename` | rename(2) syscall |
 | `src-tl/consensus/epoch.tl` | `ep_readall` | open(2)/read(2) syscalls into the caller's buffer s..s+cap |
-| `src-tl/consensus/outcome.tl` | `ocx_g2_set_inf` | call into crypto (bls12381): d is an fe slot index, which its @slots checks, not an address |
 | `src-tl/consensus/sign.tl` | `cws_coef_of` | cws_coef / cws_cn are set only by cws_poly from its @span(coef, n) with n == 96 * t (callers keep it mapped); halts unless n is cws_cn and 96 * cws_t |
 | `src-tl/consensus/sign.tl` | `cws_m` | cws_msg is 0 or the 256-byte mapping made here (its only assignment) |
 | `src-tl/consensus/simplex.tl` | `sx_node_verify` | node hook: defined by the node or driver |
 | `src-tl/consensus/simplex.tl` | `sx_node_propose` | node hook: defined by the node or driver |
 | `src-tl/consensus/simplex.tl` | `sx_node_block` | node hook: defined by the node or driver |
 | `src-tl/consensus/simplex.tl` | `sx_node_finalized` | node hook: defined by the node or driver |
-| `src-tl/consensus/verify.tl` | `cwx_fp_zero_raw` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_fp_push_hex` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_fp_raw_byte` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_g2_compress` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_g1_compress` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_g2_to_affine` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_g2_from_affine` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_g2_mul` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_g2_add` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_g2_copy` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_g1_from_affine` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_g1_mul` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_g1_to_affine` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwx_xmd3` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_h2c_field_from_uniform` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_h2c_finish` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_bls_pk_lines` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_fp_copy` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_fp_eq` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_fp_inv` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_fp_is_zero` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_fp_mul` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_fp_neg` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_fp_sqr` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_g1_add` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_g1_copy` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_g1_dbl` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_ct_g1_set_inf` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_g1_mul_u64_pub` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_g1_mul_x2_jac` | call into crypto (bls12381) |
-| `src-tl/consensus/verify.tl` | `cwx_h2c_q` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwv_bptr_of` | cwv_bptr[k] and cwv_blen[k] are set together from cw_cbuf and cw_clen (cwv_batch_add), a span cw_decode_cert got; halts unless n is cwv_blen[k] |
 | `src-tl/consensus/verify.tl` | `cwv_getrandom` | getrandom(2) into cwv_dg; a halting check keeps it inside |
 | `src-tl/crypto/bls12381_jit.tl` | `bj_prot` | mprotect(2) of bj_code, the BJ_PAGE-byte page bj_init mapped with rt_mmap |
@@ -11731,7 +11691,9 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
   8 s for the three proofs, 177 s for the whole harness (the input made, eqx built, 18 mutants); no run-time cost.
 
 Translation validation ratchet: tvx >= 8862 functions of the disk3 validator validated (8006 of 9648 with while loops; 5610 and 5612 of 9647 with the intrinsics, 4925 to 4927 before; rounded down: main's own edits move the count by a few; it only rises)
-Translation validation strict ratchet: tvx_strict >= 4085 functions validated with no checker fact assumed (3624 with loops, 3245 with the intrinsics, 2787 to 2791 before; rounded down; it only rises)
+Translation validation strict ratchet: tvx_strict >= 4059 functions validated with no checker fact assumed (3624 with loops, 3245 with the intrinsics, 2787 to 2791 before; rounded down; it only rises)
+
+The strict ratchet was lowered from 4085 to 4059 when consensus/'s 37 crypto call wrappers (cwx_, dkx_, ocx_, cct_recover_x) left @trusted for their callees' @slots and @pre: every caller now proves the slot bounds, so gen.tl inlines the wrappers and elides the bounds traps in the crypto functions they call (ct_fp_copy, ct_g1_from_affine, g2_compress and the like: 6 paths to 2), and tvx validates those functions with the checker's facts assumed instead of strictly (4098 to 4053 strict on the head measured first, 8907 validated either way); tvx's validated count and its failures (0) are unchanged.
 
 The strict ratchet was lowered from 3240 to 3230 before loops landed, by the intrinsic registry: its syscall leaves left @trusted, so gen.tl inlines them into callers defined before them, and three disk3 validator functions (v2m_exited, v2m_kill, v2m_reap) then held an inlined while loop, which tvx skipped until loops (src-while).
 Translation validation share ratchet: tvx_share >= 828 tenths of a percent of the disk3 validator's functions (829 with loops, 581 with the intrinsics, 510 before; rounded down; it only rises)

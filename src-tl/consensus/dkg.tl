@@ -223,23 +223,33 @@ const DK_OUTMAX = 18446744073709551551;   // 2^64 - 1 - 64
     return ed25519_verify_ns(pk, ns, nslen, msg, n, sig);
 }
 
-@trusted("call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses") fn dkx_fr_from_u64(d: u64, v: u64) -> u64 {
+@slots(fe, d)
+@pre(d < NSLOT)
+@total fn dkx_fr_from_u64(d: u64, v: u64) -> u64 {
     return fr_from_u64(d, v);
 }
 
-@trusted("call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses") fn dkx_fr_mul(d: u64, a: u64, b: u64) -> u64 {
+@slots(fe, d, a, b)
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
+@total fn dkx_fr_mul(d: u64, a: u64, b: u64) -> u64 {
     return ct_fr_mul(d, a, b);
 }
 
-@trusted("call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses") fn dkx_fr_add(d: u64, a: u64, b: u64) -> u64 {
+@slots(fe, d, a, b)
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
+@total fn dkx_fr_add(d: u64, a: u64, b: u64) -> u64 {
     return ct_fr_add(d, a, b);
 }
 
-@trusted("call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses") fn dkx_fr_to_mont(d: u64, a: u64) -> u64 {
+@slots(fe, d, a)
+@pre(d < NSLOT && a < NSLOT)
+@total fn dkx_fr_to_mont(d: u64, a: u64) -> u64 {
     return ct_fr_to_mont(d, a);
 }
 
-@trusted("call into crypto (bls12381_fr): d, a and b are fe slot indices, which its @slots checks, not addresses") fn dkx_fr_from_mont(d: u64, a: u64) -> u64 {
+@slots(fe, d, a)
+@pre(d < NSLOT && a < NSLOT)
+@total fn dkx_fr_from_mont(d: u64, a: u64) -> u64 {
     return ct_fr_from_mont(d, a);
 }
 

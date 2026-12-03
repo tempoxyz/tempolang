@@ -54,15 +54,21 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 // --- crypto entry points (crypto/bls12381_*.tl: slot and raw-memory code the
 // checker cannot follow), one trusted wrapper each; sign.tl uses them too.
 
-@trusted("call into crypto (bls12381)") fn cwx_fp_zero_raw(d: u64) -> u64 {
+@slots(fe, d)
+@pre(d < NSLOT)
+@total fn cwx_fp_zero_raw(d: u64) -> u64 {
     return fp_zero_raw(d);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_fp_push_hex(d: u64, h: u64) -> u64 {
+@slots(fe, d)
+@pre(d < NSLOT)
+@total fn cwx_fp_push_hex(d: u64, h: u64) -> u64 {
     return fp_push_hex(d, h);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_fp_raw_byte(a: u64, j: u64) -> u64 {
+@slots(fe, a)
+@pre(a < NSLOT && j < 48)
+@total fn cwx_fp_raw_byte(a: u64, j: u64) -> u64 {
     return fp_raw_byte(a, j);
 }
 
@@ -72,43 +78,63 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
     return g2_decompress(d, s);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_g2_compress(d: u64, a: u64, inf: u64) -> u64 {
+@slots(fe, d, a)
+@pre(d < BFP_NS2 && a < BFP_NS4)
+@total fn cwx_g2_compress(d: u64, a: u64, inf: u64) -> u64 {
     return g2_compress(d, a, inf);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_g1_compress(d: u64, a: u64, inf: u64) -> u64 {
+@slots(fe, d, a)
+@pre(d < NSLOT && a < BFP_NS2)
+@total fn cwx_g1_compress(d: u64, a: u64, inf: u64) -> u64 {
     return g1_compress(d, a, inf);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_g2_to_affine(d: u64, p: u64) -> u64 {
+@slots(fe, d, p)
+@pre(d < BFP_NS4 && p < BFP_NS6)
+@total fn cwx_ct_g2_to_affine(d: u64, p: u64) -> u64 {
     return ct_g2_to_affine(d, p);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_g2_from_affine(d: u64, a: u64) -> u64 {
+@slots(fe, d, a)
+@pre(d < BFP_NS6 && a < BFP_NS4)
+@total fn cwx_ct_g2_from_affine(d: u64, a: u64) -> u64 {
     return ct_g2_from_affine(d, a);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_g2_mul(d: u64, p: u64, k: u64) -> u64 {
+@slots(fe, d, p, k)
+@pre(d < BFP_NS6 && p < BFP_NS6 && k < NSLOT)
+@total fn cwx_ct_g2_mul(d: u64, p: u64, k: u64) -> u64 {
     return ct_g2_mul(d, p, k);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_g2_add(d: u64, p: u64, q: u64) -> u64 {
+@slots(fe, d, p, q)
+@pre(d < BFP_NS6 && p < BFP_NS6 && q < BFP_NS6)
+@total fn cwx_ct_g2_add(d: u64, p: u64, q: u64) -> u64 {
     return ct_g2_add(d, p, q);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_g2_copy(d: u64, s: u64) -> u64 {
+@slots(fe, d, s)
+@pre(d < BFP_NS6 && s < BFP_NS6)
+@total fn cwx_ct_g2_copy(d: u64, s: u64) -> u64 {
     return ct_g2_copy(d, s);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_g1_from_affine(d: u64, a: u64) -> u64 {
+@slots(fe, d, a)
+@pre(d < BFP_NS3 && a < BFP_NS2)
+@total fn cwx_ct_g1_from_affine(d: u64, a: u64) -> u64 {
     return ct_g1_from_affine(d, a);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_g1_mul(d: u64, p: u64, k: u64) -> u64 {
+@slots(fe, d, p, k)
+@pre(d < BFP_NS3 && p < BFP_NS3 && k < NSLOT)
+@total fn cwx_ct_g1_mul(d: u64, p: u64, k: u64) -> u64 {
     return ct_g1_mul(d, p, k);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_g1_to_affine(d: u64, p: u64) -> u64 {
+@slots(fe, d, p)
+@pre(d < BFP_NS2 && p < BFP_NS3)
+@total fn cwx_ct_g1_to_affine(d: u64, p: u64) -> u64 {
     return ct_g1_to_affine(d, p);
 }
 
@@ -116,11 +142,16 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
     return xmd3(a1, l1, a2, l2, a3, l3, dst, dlen, n, out);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_h2c_field_from_uniform(d: u64, ub: u64) -> u64 {
+@span(ub, 128)
+@slots(fe, d)
+@pre(d < BFP_NS2)
+@total fn cwx_h2c_field_from_uniform(d: u64, ub: u64) -> u64 {
     return h2c_field_from_uniform(d, ub);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_h2c_finish(d: u64, u: u64) -> u64 {
+@slots(fe, d, u)
+@pre(d < BFP_NS2 && u < BFP_NS2)
+@total fn cwx_h2c_finish(d: u64, u: u64) -> u64 {
     return h2c_finish(d, u);
 }
 
@@ -132,51 +163,75 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
     return bls_init();
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_bls_pk_lines(pk: u64) -> u64 {
+@slots(fe, pk)
+@pre(pk < BFP_NS2)
+@total fn cwx_bls_pk_lines(pk: u64) -> u64 {
     return bls_pk_lines(pk);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_fp_copy(d: u64, a: u64) -> u64 {
+@slots(fe, d, a)
+@pre(d < NSLOT && a < NSLOT)
+@total fn cwx_ct_fp_copy(d: u64, a: u64) -> u64 {
     return ct_fp_copy(d, a);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_fp_eq(a: u64, b: u64) -> u64 {
+@slots(fe, a, b)
+@pre(a < NSLOT && b < NSLOT)
+@total fn cwx_ct_fp_eq(a: u64, b: u64) -> u64 {
     return ct_fp_eq(a, b);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_fp_inv(d: u64, a: u64) -> u64 {
+@slots(fe, d, a)
+@pre(d < NSLOT && a < NSLOT)
+@total fn cwx_ct_fp_inv(d: u64, a: u64) -> u64 {
     return ct_fp_inv(d, a);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_fp_is_zero(a: u64) -> u64 {
+@slots(fe, a)
+@pre(a < NSLOT)
+@total fn cwx_ct_fp_is_zero(a: u64) -> u64 {
     return ct_fp_is_zero(a);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_fp_mul(d: u64, a: u64, b: u64) -> u64 {
+@slots(fe, d, a, b)
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
+@total fn cwx_ct_fp_mul(d: u64, a: u64, b: u64) -> u64 {
     return ct_fp_mul(d, a, b);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_fp_neg(d: u64, a: u64) -> u64 {
+@slots(fe, d, a)
+@pre(d < NSLOT && a < NSLOT)
+@total fn cwx_ct_fp_neg(d: u64, a: u64) -> u64 {
     return ct_fp_neg(d, a);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_fp_sqr(d: u64, a: u64) -> u64 {
+@slots(fe, d, a)
+@pre(d < NSLOT && a < NSLOT)
+@total fn cwx_ct_fp_sqr(d: u64, a: u64) -> u64 {
     return ct_fp_sqr(d, a);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_g1_add(d: u64, p: u64, q: u64) -> u64 {
+@slots(fe, d, p, q)
+@pre(d < BFP_NS3 && p < BFP_NS3 && q < BFP_NS3)
+@total fn cwx_ct_g1_add(d: u64, p: u64, q: u64) -> u64 {
     return ct_g1_add(d, p, q);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_g1_copy(d: u64, s: u64) -> u64 {
+@slots(fe, d, s)
+@pre(d < BFP_NS3 && s < BFP_NS3)
+@total fn cwx_ct_g1_copy(d: u64, s: u64) -> u64 {
     return ct_g1_copy(d, s);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_g1_dbl(d: u64, p: u64) -> u64 {
+@slots(fe, d, p)
+@pre(d < BFP_NS3 && p < BFP_NS3)
+@total fn cwx_ct_g1_dbl(d: u64, p: u64) -> u64 {
     return ct_g1_dbl(d, p);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_ct_g1_set_inf(d: u64) -> u64 {
+@slots(fe, d)
+@pre(d < BFP_NS3)
+@total fn cwx_ct_g1_set_inf(d: u64) -> u64 {
     return ct_g1_set_inf(d);
 }
 
@@ -190,11 +245,15 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
     return g1_decompress(d, s);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_g1_mul_u64_pub(d: u64, p: u64, k: u64) -> u64 {
+@slots(fe, d, p)
+@pre(d < BFP_NS3 && p < BFP_NS3)
+@total fn cwx_g1_mul_u64_pub(d: u64, p: u64, k: u64) -> u64 {
     return g1_mul_u64_pub(d, p, k);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_g1_mul_x2_jac(d: u64, a: u64, t: u64) -> u64 {
+@slots(fe, d, a, t)
+@pre(d < BFP_NS4 && a < BFP_NS3 && t < BFP_NS7)
+@total fn cwx_g1_mul_x2_jac(d: u64, a: u64, t: u64) -> u64 {
     return g1_mul_x2_jac(d, a, t);
 }
 
@@ -202,7 +261,9 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
     return h2c_init();
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_h2c_q(d: u64, u: u64) -> u64 {
+@slots(fe, d, u)
+@pre(d < BFP_NS3 && u < BFP_NS2)
+@total fn cwx_h2c_q(d: u64, u: u64) -> u64 {
     return h2c_q(d, u);
 }
 
@@ -293,7 +354,7 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 
 // Raw slot d from n big-endian bytes at a.
 @slots(fe, d)
-@span(a, n) @total @pre(n <= 48) fn cwv_load(d: u64, a: u64, n: u64) -> u64 {
+@span(a, n) @total @pre(n <= 48 && d < NSLOT) fn cwv_load(d: u64, a: u64, n: u64) -> u64 {
     cwx_fp_zero_raw(d);
     let i = 0;
     while i < n fuel 48 {
@@ -523,7 +584,7 @@ var cwv_rb: [u8; 96];
 // Decompress and subgroup-check the 48-byte signature at sig into affine a
 // and projective j; 1 ok.
 @slots(fe, a, j)
-@span(sig, 48) @pre(a < CWV_DMAX) fn cwv_g1(sig: u64, a: u64, j: u64) -> u64 {
+@span(sig, 48) @pre(a < CWV_DMAX && j < BFP_NS3) fn cwv_g1(sig: u64, a: u64, j: u64) -> u64 {
     cwv_load(CWV_SIG, sig, 48);
     if cwx_g1_decompress(a, CWV_SIG) != 1 {
         return 0;

@@ -177,7 +177,9 @@ fn oc_begin() -> u64 {
 }
 
 // The identity of G2 into slot d (crypto/bls12381_curve.tl, legacy).
-@trusted("call into crypto (bls12381): d is an fe slot index, which its @slots checks, not an address") fn ocx_g2_set_inf(d: u64) -> u64 {
+@slots(fe, d)
+@pre(d < BFP_NS6)
+@total fn ocx_g2_set_inf(d: u64) -> u64 {
     return ct_g2_set_inf(d);
 }
 

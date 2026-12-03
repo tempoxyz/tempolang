@@ -7,7 +7,7 @@ var dvf_path: [u8; 64] = "src-tl/consensus/fixtures/devnet_t13_finalizations.txt
 var dvf_len: Len;
 
 // The fixture text into dst (at most cap bytes); its length.
-@trusted("fixture file read: raw file I/O in sys_read_file") fn dvf_load(dst: u64, cap: u64) -> u64 {
+@span(dst, cap) fn dvf_load(dst: u64, cap: u64) -> u64 {
     dvf_len = sys_read_file(bufaddr(dvf_path), dst, cap);
     return dvf_len;
 }
