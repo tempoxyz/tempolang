@@ -3315,9 +3315,9 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 516 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 515 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 4598 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 4574 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3327,9 +3327,9 @@ Raised from 36 to 43 for the shared-memory intrinsics: mfence(), pause(), rdtsc(
 
 Raised from 43 to 44 for fence_sl(): lock or qword [rsp], 0, the store-before-load order on write-back memory; its test is tests/tl0 fence_sl (the store-buffering litmus over two processes).
 
-Crypto lane ratchet: crypto_trusted <= 59 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 58 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
-Crypto lines ratchet: crypto_trusted_lines <= 1180 function lines of @trusted functions in src-tl/crypto.
+Crypto lines ratchet: crypto_trusted_lines <= 1156 function lines of @trusted functions in src-tl/crypto.
 
 Ratchet: constant time >= 1956 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs (the BLS threshold share and the DKG's secrets declared, the secp256k1 key followed into the nonce derivation; 1571 before), each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
@@ -3920,7 +3920,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/ctx86.tl` | `cx_argv` | copies argv k into cx_arg[0..511] |
 | `src-tl/crypto/drivers/bls_bench.tl` | `bb_argv` | the argv intrinsic: at most 16 bytes of argument i into the 16-byte bb_arg; its length |
 | `src-tl/crypto/drivers/keccak_many.tl` | `km_guard` | mmap(2) of 128 KiB (mmap halts when it fails) and mprotect(2) PROT_NONE of its upper 64 KiB: the lower KM_PG bytes stay mapped |
-| `src-tl/crypto/hooks.tl` | `srq_flush` | raw stores of each 20-byte address to the destination secp256k1_recover queued (its out20, a 20-byte @span there); i < srq_n <= EB_MAX |
 | `src-tl/crypto/jit_map.tl` | `jm_env_read` | raw mmap, open, read, close and munmap (2) of /proc/self/environ into its own 1 MiB mapping; n < cap holds for the scan |
 | `src-tl/crypto/jit_map.tl` | `jm_nb` | raw load of byte i at names: the caller's NUL-terminated names (i at most its NUL), or a page an x86_jit.tl builder returned (crypto/jit_bound.tl, i below XJ_PAGE) |
 | `src-tl/crypto/keccak.tl` | `keccak_permute_jit` | runs the generated permutation on kst through k_jit_st and k_jit_ctl, which keccak_jit maps at setup |
