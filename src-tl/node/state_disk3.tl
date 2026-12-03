@@ -212,6 +212,7 @@ var d3_m_mem3: [u8; 16] = " ring MiB ";
 var d3_m_mem4: [u8; 16] = " freed MiB ";
 var d3_m_mem6: [u8; 16] = " pinned ";
 var d3_m_mem7: [u8; 16] = " skipped ";
+var d3_m_mem9: [u8; 16] = " nmev out/full ";
 // L's store stages, ns so far (d3_lt; the memory line's "state_disk3 L:"
 // line): 0 d3x_pre (the view moved on at a block's begin), 1 d3x_build
 // (a kept slot's stager entry), 2 d3x_reclaim, 3 d3s_commit1 (the record
@@ -365,6 +366,12 @@ fn d3_memline() -> u64 {
     put_num(wadd(v3t_stat(12), v3t_stat(13)));
     d3_say(bufaddr(d3_m_mem7), 16);
     put_num(v3t_stat(14));
+    if d3e_nmev_stat(0) == 1 {
+        d3_say(bufaddr(d3_m_mem9), 16);
+        put_num(d3e_nmev_stat(1));
+        put(47);
+        put_num(d3e_nmev_stat(2));
+    }
     put(10);
     d3_ltline();
     flush();
@@ -2434,6 +2441,13 @@ fn d3_slot_of(d32: u64) -> u64 {
             return IfRes.Invalid;
         }
         v3t_cp32(bufaddr(d3_head), 32, 0, d3_raw(d32, 32), 32, 0);
+        if d3e_nmev_stat(0) == 1 {
+            // TL_XE_D3P2_NMEV: phase 2's commit runs the between-block pass
+            // phase 1's d3_commit_to runs (the table back to its budget, the
+            // channel's Nonce slots out, the slabs ahead, the mem line);
+            // without it nothing under phase 2 evicts from L's table
+            d3_idle();
+        }
         return IfRes.Ok;
     }
     let x = d3_find(d3_raw(d32, 32));

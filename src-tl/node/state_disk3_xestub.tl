@@ -93,6 +93,9 @@ fn d3_xe_nm_cp(id: u64) -> u64 {
 fn d3e_nmev_note(e: u64) -> u64 {
     return 0;
 }
+@total fn d3e_nmev_stat(k: u64) -> u64 {
+    return 0;
+}
 @total fn d3e_nmev_due() -> u64 {
     return 0;
 }

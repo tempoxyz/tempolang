@@ -2779,6 +2779,18 @@ fn d3e_nmev_note(e: u64) -> u64 {
 }
 
 // 1 when noted entries wait for an eviction pass.
+// TL_XE_D3P2_NMEV's state: 0 on (1) or off, 1 entries evicted, 2 writes
+// not noted (the log full).
+@total fn d3e_nmev_stat(k: u64) -> u64 {
+    if k == 0 {
+        return d3e_nmev;
+    }
+    if k == 1 {
+        return d3e_n_nmev;
+    }
+    return d3e_n_nmevd;
+}
+
 @total fn d3e_nmev_due() -> u64 {
     if d3e_nmev == 1 && d3e_nmevn > 0 {
         return 1;
