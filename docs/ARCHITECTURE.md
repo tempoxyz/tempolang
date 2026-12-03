@@ -2182,7 +2182,7 @@ build's input roots allocate nothing per call.
 DEST n BYTES CALLEE`) and every walked function's forms (`mem f`), to find
 where a bound comes from.
 
-Memory ratchet: mem_bounded >= 162 programs (scripts/meter.d/mem.sh through scripts/mem-meter.sh: of the 133 test driver programs, src-tl/tests/*.files, those whose whole process bound, `mem total`, tlc mem0 proves finite; it only rises; the 102 -> 100 dip after #787 was three refinement drivers that stopped building without the canary no-op stubs, fixed in 23d5c368 (103); 130 with phase 2's rules; 132 of 135 with phase 3's; 131 of 134 once tests/xe_jit, a bounded program that only decoded the xe JIT page, went with that page; 162 of 164 on Dec 2).
+Memory ratchet: mem_bounded >= 163 programs (scripts/meter.d/mem.sh through scripts/mem-meter.sh: of the 133 test driver programs, src-tl/tests/*.files, those whose whole process bound, `mem total`, tlc mem0 proves finite; it only rises; the 102 -> 100 dip after #787 was three refinement drivers that stopped building without the canary no-op stubs, fixed in 23d5c368 (103); 130 with phase 2's rules; 132 of 135 with phase 3's; 131 of 134 once tests/xe_jit, a bounded program that only decoded the xe JIT page, went with that page; 162 of 164 on Dec 2).
 
 Memory ratchet: mem_node_causes <= 0 sites (the sites that leave a node build's mappings without a bound: the follower lite 7 and full 8, the validator full 2, xe 26 and disk3 2 at the first count; 2 since phase 2, one in each follower: main's input loop of 10^9 lines around a handler that maps per call; 0 since phase 3; it only falls).
 
@@ -3506,7 +3506,7 @@ Raised from 31 to 32 by getsockname (51), getpeername (52) and accept (43, 288) 
 
 Ratchet: legacy files <= 0 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
-Speed-gate ratchet: speed_gates >= 276 xe/ functions with @insns or @cost (src-tl/xe/*.tl:
+Speed-gate ratchet: speed_gates >= 280 xe/ functions with @insns or @cost (src-tl/xe/*.tl:
 functions whose instruction count tl0c bounds on every build, lane 1's
 tl0c/cost.tl, so a change that grows one past its budget does not compile;
 docs/TYPES_LEDGER.md, "proofs to speed"; set when the leader's per-transaction
@@ -3535,7 +3535,7 @@ the count at 0, so a new file is checked by default).
 Determinism scope ratchet: det_unmarked <= 0 files (the scope's files
 without either marker; scripts/meter.d/det.sh lists them as detunmarked).
 
-Determinism escape ratchet: det_escaped <= 2360 function lines (the lines of
+Determinism escape ratchet: det_escaped <= 2355 function lines (the lines of
 `@nondeterministic("why")` functions and of escaped files under src-tl: 51
 functions and net/p2p_fetch.tl when it was set; it only goes down, in the
 push that narrows an escape into a seam; the warm-build post's claim took it
@@ -3555,7 +3555,7 @@ Fork ratchet: raw_forks <= 0 under src-tl (scripts/meter.d/kinds.sh: a compariso
 
 Kinds ratchet: raw_kinds <= 78 in node/, exec/, store/, xe/, net/, consensus/ (scripts/meter.d/kinds.sh: == or != with a const of a kind family; it only goes down as families become enums).
 
-Enum share ratchet: enum_share >= 976 tenths of a percent of the kind comparisons there on enums (it only goes up).
+Enum share ratchet: enum_share >= 979 tenths of a percent of the kind comparisons there on enums (it only goes up).
 
 Kinds escape ratchet: kinds_escapes <= 10 files under those directories marked @kinds("why") (it only goes down).
 
@@ -3576,9 +3576,9 @@ ratchet line no plugin prints, and a plugin that fails or prints no summary
 line. meter.sh ends with one `meters:` block, a line a meter: its value,
 its ratchet, ok or FAIL ("ok, can move to N" when the ratchet trails it).
 
-Corpus ratchet: bugrev >= 189 cases (tests/bugrev/*.rev: past bugs put back into the real tree, each refused by the build or a named test; docs/BUGS.md; scripts/meter.d/corpus.sh).
+Corpus ratchet: bugrev >= 320 cases (tests/bugrev/*.rev: past bugs put back into the real tree, each refused by the build or a named test; docs/BUGS.md; scripts/meter.d/corpus.sh).
 
-Corpus ratchet: corpus_open <= 71 rows (docs/TYPES_LEDGER.md's target corpus rows with no regression yet: no bugrev or harness case that puts the bug back and shows it refused; it only falls).
+Corpus ratchet: corpus_open <= 69 rows (docs/TYPES_LEDGER.md's target corpus rows with no regression yet: no bugrev or harness case that puts the bug back and shows it refused; it only falls).
 
 Test-only code: a file under src-tl/tests/, or one whose first line is
 `// @test_only`, links only into test builds. The node builds
@@ -11107,7 +11107,7 @@ tests/conc/unmodeled.txt. `scripts/meter.sh` (its plugin scripts/meter.d/conc.sh
 futex functions, M model-checked, U unmodeled, N unlisted; H harnesses" and
 meter conc_checked, and `--check` fails on an unlisted one or when M drops below the ratchet.
 
-Concurrency ratchet: conc_checked >= 71 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
+Concurrency ratchet: conc_checked >= 73 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
 
 What it rests on: the bound (PB preemptions, the workloads' sizes; no case
 is unbounded), x86-TSO as the memory model (non-temporal stores' weaker
@@ -11223,7 +11223,7 @@ What would discharge each class (the feature, not per-function proofs):
 | ignore | handling each error result instead of the escape |
 | mem, cost_assumed, cost_event, uncontended | mem.tl proving fill counters against their capacity; cost.tl trip counts for the remaining loops; a per-event budget; modes.tl proving the owned slices disjoint |
 
-Assumed annotations ratchet: assumed_annotations <= 1332 annotations taken on faith (scripts/meter.d/assumed.sh through scripts/assumed.sh; it only falls: a change that drops one lowers it, and raising it needs a reason here).
+Assumed annotations ratchet: assumed_annotations <= 1259 annotations taken on faith (scripts/meter.d/assumed.sh through scripts/assumed.sh; it only falls: a change that drops one lowers it, and raising it needs a reason here).
 
 ### Storage scorecard
 
@@ -11533,7 +11533,7 @@ iterations are four applications of it.
 
 Claims proved ratchet: claims_proved >= 16 rows (scripts/meter.d/claims.sh through scripts/claims.sh --meter: proved rows whose source still has the row's sha256; it only rises)
 
-Claims validated ratchet: claims_validated >= 52 functions (word.tl's functions tl0tv validated whose definition and callees are unchanged since, docs/claims/tl0tv.tsv; 52 of 81 at seed f88953ae with a 60 s limit, with tl0c c7a61f1a's @span entry checks modeled (17 without); it only rises)
+Claims validated ratchet: claims_validated >= 56 functions (word.tl's functions tl0tv validated whose definition and callees are unchanged since, docs/claims/tl0tv.tsv; 52 of 81 at seed f88953ae with a 60 s limit, with tl0c c7a61f1a's @span entry checks modeled (17 without); it only rises)
 
 Claims trusted base ratchet: claims_tcb_lines <= 59251 lines (the lines of the files docs/claims.list's proved, validated and checked rows trust, lean/Tl0/X86.lean aside; it only falls)
 
@@ -11743,11 +11743,11 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
   per statement) are each refuted on their target with a path. Cost:
   8 s for the three proofs, 177 s for the whole harness (the input made, eqx built, 18 mutants); no run-time cost.
 
-Translation validation ratchet: tvx >= 8000 functions of the disk3 validator validated (8006 of 9648 with while loops; 5610 and 5612 of 9647 with the intrinsics, 4925 to 4927 before; rounded down: main's own edits move the count by a few; it only rises)
-Translation validation strict ratchet: tvx_strict >= 3620 functions validated with no checker fact assumed (3624 with loops, 3245 with the intrinsics, 2787 to 2791 before; rounded down; it only rises)
+Translation validation ratchet: tvx >= 8862 functions of the disk3 validator validated (8006 of 9648 with while loops; 5610 and 5612 of 9647 with the intrinsics, 4925 to 4927 before; rounded down: main's own edits move the count by a few; it only rises)
+Translation validation strict ratchet: tvx_strict >= 4085 functions validated with no checker fact assumed (3624 with loops, 3245 with the intrinsics, 2787 to 2791 before; rounded down; it only rises)
 
 The strict ratchet was lowered from 3240 to 3230 before loops landed, by the intrinsic registry: its syscall leaves left @trusted, so gen.tl inlines them into callers defined before them, and three disk3 validator functions (v2m_exited, v2m_kill, v2m_reap) then held an inlined while loop, which tvx skipped until loops (src-while).
-Translation validation share ratchet: tvx_share >= 825 tenths of a percent of the disk3 validator's functions (829 with loops, 581 with the intrinsics, 510 before; rounded down; it only rises)
+Translation validation share ratchet: tvx_share >= 828 tenths of a percent of the disk3 validator's functions (829 with loops, 581 with the intrinsics, 510 before; rounded down; it only rises)
 
 ## Oracle
 
