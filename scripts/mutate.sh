@@ -682,7 +682,7 @@ case ${1:-} in
     chmod +x "$MB/replay"
     if [ -n "${TL_REF:-}" ]; then
       # shellcheck disable=SC2086
-      for f in $CORE oracle/live.tl $(cd "$S" && ls oracle/gen_*.tl) drivers/oracle_live.tl; do cat "$S/$f"; echo; done > "$OUT/live.src"
+      for f in $CORE oracle/live.tl $(cd "$S" && LC_ALL=C ls oracle/gen_*.tl) drivers/oracle_live.tl; do cat "$S/$f"; echo; done > "$OUT/live.src"
       "$TL0C" build0 < "$OUT/live.src" > "$MB/live" 2> "$OUT/live.err" || { echo "mutate: build live: $(head -c 300 "$OUT/live.err")"; exit 1; }
       chmod +x "$MB/live"
     fi

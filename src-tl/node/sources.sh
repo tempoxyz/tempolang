@@ -46,7 +46,7 @@ if [ -f "$X/node_adapter.tl" ]; then
   # exec/root.tl maps st_keccak256, so store/keccak.tl goes too.
   XR=$(cd "$X/../.." && pwd)
   EXEC=""
-  for f in $(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' $X/build.d/*.list | grep -v 'rt.tl\|tempo_iface_stub\|exec/json.tl\|statetest.tl'); do
+  for f in $(LC_ALL=C; sed -e 's/#.*//' -e '/^[[:space:]]*$/d' $X/build.d/*.list | grep -v 'rt.tl\|tempo_iface_stub\|exec/json.tl\|statetest.tl'); do
     case "$f" in
       src-tl/x86dec.tl|src-tl/crypto/jit_bound.tl) ;;   # JITCK above
       src-tl/crypto/*)
@@ -98,7 +98,10 @@ if [ -f "$X/node_adapter.tl" ]; then
 else
   echo "sources.sh: no $X/node_adapter.tl (EXEC_DIR must be a tl-exec tree)" >&2; exit 1
 fi
-PC=${PC_FILES:-$S/node/pc*.tl}
+# Expand pc*.tl in C order. A locale's collation can sort pc.tl after
+# pc_tip20.tl, and pc_kc.tl's constants name pc.tl's (NP_OUTCAP), which
+# tl0c rejects when they come first (error 46).
+PC=${PC_FILES:-$(LC_ALL=C; for f in "$S"/node/pc*.tl; do printf '%s ' "$f"; done)}
 # pc_dex.tl owns its price binding. The default pc*.tl glob also includes
 # pc_lg.tl and pc_lg_dex_price_kernel.tl. Keep those dependencies when a
 # caller supplies explicit PC_FILES containing DEX but omitting the runtime/core.

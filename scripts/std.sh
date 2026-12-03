@@ -39,7 +39,7 @@ pat='^[[:space:]]*use[[:space:]][[:space:]]*std::'
 
 # module table: "M name path-under-src-tl"
 table() {
-  for f in "$S"/std/*.tl; do [ -f "$f" ] && echo "M $(basename "$f" .tl) std/$(basename "$f")"; done
+  for f in $(LC_ALL=C; printf '%s\n' "$S"/std/*.tl); do [ -f "$f" ] && echo "M $(basename "$f" .tl) std/$(basename "$f")"; done
   [ ! -f "$S/std/MODULES" ] || sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$S/std/MODULES" | awk '{ print "M " $1 " " $2 }'
 }
 # use edges: "U file name" (the file as given)

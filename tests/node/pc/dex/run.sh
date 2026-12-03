@@ -33,7 +33,7 @@ trap 'rm -rf "$OUT"' EXIT
 mkdir "$OUT/pc"
 cp src-tl/node/pc*.tl "$OUT/pc/"
 sed -i 's/^const NP_DEBUG = 0;/const NP_DEBUG = 1;/' "$OUT/pc/pc.tl"
-PC_FILES="$(ls "$OUT"/pc/*.tl | tr '\n' ' ')" sh tests/node/pc/build.sh "$OUT/import" "$TLC" > /dev/null
+PC_FILES="$(LC_ALL=C ls "$OUT"/pc/*.tl | tr '\n' ' ')" sh tests/node/pc/build.sh "$OUT/import" "$TLC" > /dev/null
 # DEX calls and the TXG line of each transaction that made one.
 dex() { awk -v n="$1" '
   /^LCB$/ { skip = 1; next }  /^LCE$/ { skip = 0; next }  skip { next }

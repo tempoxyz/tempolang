@@ -31,7 +31,7 @@ trap 'rm -rf "$OUT"' EXIT
 MAXC=${MAXC:-3}
 sed 's/^const CH_CODEBUG = 0;/const CH_CODEBUG = 1;/' $S/node/pc_chan.tl > "$OUT/pc_chan.tl"
 grep -q '^const CH_CODEBUG = 1;' "$OUT/pc_chan.tl" || { echo "CH_CODEBUG const not found"; exit 1; }
-PC_FILES=$(for f in $S/node/pc*.tl; do case $f in */pc_chan.tl) echo "$OUT/pc_chan.tl";; *) echo "$f";; esac; done | tr '\n' ' ')
+PC_FILES=$(LC_ALL=C; for f in $S/node/pc*.tl; do case $f in */pc_chan.tl) echo "$OUT/pc_chan.tl";; *) echo "$f";; esac; done | tr '\n' ' ')
 export PC_FILES
 . "$S/node/sources.sh" > /dev/null
 case " $HOOKS " in *" $OUT/pc_chan.tl "*) ;; *) echo "pc_chan.tl not in the build"; exit 1;; esac

@@ -785,6 +785,18 @@ if [ -f tests/bugrev/run.sh ]; then
   fi
 fi
 took bugrev
+# Builds under other collations (tests/locale/run.sh): the source list, the
+# validator and the fee-mode statedump built under en_US.UTF-8 and
+# tr_TR.UTF-8 must be those built under C. A locale the box lacks is a SKIP
+# line, logged and counted as neither a pass nor a failure.
+if [ -f tests/locale/run.sh ] && want locale/; then
+  sh tests/locale/run.sh "$TL0C" > "$T/locale" 2>&1
+  while IFS= read -r l; do
+    case $l in "PASS "*) ok "${l#PASS }" ;; "FAIL "*) n=${l#FAIL }; bad "${n%%:*}" "${n#*: }" ;; "SKIP "*) echo "$l" ;; esac
+  done < "$T/locale"
+  grep -q '^\(PASS\|FAIL\|SKIP\) ' "$T/locale" || bad locale "$(tail -n 2 "$T/locale" | tr '\n' ' ' | cut -c1-200)"
+fi
+took locale
 # docs/ENFORCES.md (scripts/enforces.sh): what the compiler enforces per bug
 # class is what the tree generates, every bugrev case it names is one run.sh
 # runs, and every reject program it names still stops build0 with its error.

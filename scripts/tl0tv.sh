@@ -286,7 +286,7 @@ fi
 prog word w_ $S/rt.tl $S/exec/word.tl tests/tl0tv/word_main.tl
 if [ -d $S/std ] && [ -f scripts/std.sh ]; then
     # shellcheck disable=SC2046
-    prog std std_ $S/rt.tl $S/sys.tl $(sh scripts/std.sh expand $S/std/*.tl 2> /dev/null) tests/tl0tv/word_main.tl
+    prog std std_ $S/rt.tl $S/sys.tl $(LC_ALL=C; sh scripts/std.sh expand $S/std/*.tl 2> /dev/null) tests/tl0tv/word_main.tl
 fi
 echo "tl0tv: $nok/$nfn functions of $progs programs translation-validated ($nfail FAIL, $nunk unknown, $noos out of scope)"
 
