@@ -227,6 +227,8 @@ var xin_n_park: u64;           // records parked
 var xin_mrec: [u8; 256];       // the record xin_mfeed builds (XR_SZ)
 var xin_now0: u64;
 var xin_k_src: [u8; 16] = "TL_XE_SRC=";
+var xin_k_finw: [u8; 16] = "TL_XE_FIN_W=";
+var xin_k_xe: [u8; 8] = "TL_XE=";
 var xin_k_acc: [u8; 16] = "TL_XE_ACCTS=";
 var xin_f0: u64;               // this process's page faults when its role started (xo_faults)
 var xin_fs: u64;               // admission's faults at the last stats line
@@ -527,6 +529,15 @@ fn xin_listen() -> u64 {
         ly_hot(LY_R_LEADER);
         if imp_env(bufaddr(xin_k_ap), 15, 1) != 0 {
             ly_hot(LY_R_ADM);
+        }
+        // xe's RPC store filer (TL_XE_FIN_W=1, xe/xe_fin.tl xfw_start,
+        // forked later from this process): a core of its own on the
+        // leader's L3 when there is room, so it neither shares the
+        // leader's (it inherited the leader's pin, and its ~25 ms a block
+        // at 400k came out of L's build) nor the pool's. TL_XE=4 runs no
+        // filer.
+        if imp_env(bufaddr(xin_k_finw), 12, 0) == 1 && imp_env(bufaddr(xin_k_xe), 6, 0) != 4 {
+            ly_hot(LY_R_FILER);
         }
         vr_fr_k = ly_use(LY_FRONT, imp_env(bufaddr(vr_k_rpcw), 8, ly_count(LY_FRONT)));
         vr_fr_pend = VrFrPend.Idle;

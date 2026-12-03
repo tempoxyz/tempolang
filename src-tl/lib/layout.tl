@@ -64,12 +64,13 @@ const LY_CMAX = 1024;          // CPUs a 128-byte mask names
 const LY_HOTMIN = 6;           // cores before hot roles get their own (the leader's)
 const LY_HOTALL = 8;           // cores before the other hot roles get theirs
 const LY_FLOOR = 2;            // a pool's fewest workers by default
-const LY_RMAX = 4;             // hot roles: L, A, Z and one more
+const LY_RMAX = 4;             // hot roles: L, A, Z and xe's filer
 
 // hot roles (ly_hot, ly_hot_cpu, ly_pin)
 const LY_R_LEADER = 0;
 const LY_R_ADM = 1;
 const LY_R_SEAL = 2;
+const LY_R_FILER = 3;           // xe's RPC store filer (xe/xe_fin.tl, TL_XE_FIN_W=1)
 
 // pools (ly_count, ly_use)
 const LY_FRONT = 0;            // RPC front workers (node/val_rpc.tl, xe/xe_in.tl; TL_RPCW)

@@ -166,6 +166,7 @@ var xfw_said: u64;               // the next stats line (ms)
 var xfw_alive_due: u64;          // the next liveness check (imp_now_ms)
 var xfw_bad: XfwRec;                // 1: a record that cannot be (the node stops: xfw_alive)
 var xfw_m_line: [u8; 40] = "node: xfw posted/filed/stored ";
+var xfw_m_cpu: [u8; 24] = "node: xfw filer cpu ";
 var xfw_m_lag: [u8; 8] = " lag ";
 var xfw_k_post: [u8; 8] = "post_us";
 var xfw_k_put: [u8; 8] = "put_us";
@@ -404,6 +405,15 @@ fn xfw_start() -> u64 {
     vga_puts(bufaddr(xfw_m_lzw), 8);
     put_num(lzw_pid);
     put(10);
+    // where it runs: its reserved CPU, or - (the pool's, or unpinned)
+    vga_puts(bufaddr(xfw_m_cpu), 24);
+    let fc = ly_hot_cpu(LY_R_FILER);
+    if fc == LY_NONE {
+        put('-');
+    } else {
+        put_num(fc);
+    }
+    put(10);
     flush();
     return 1;
 }
@@ -412,6 +422,11 @@ fn xfw_start() -> u64 {
 // until then.
 fn xfw_child(pp: u64) -> u64 {
     xo_pdeath(pp);
+    // on its own core (xe/xe_in.tl xin_listen reserved it), else the
+    // pool's CPUs: never the leader's, whose pin it inherited
+    if ly_pin(LY_R_FILER) == LY_NONE {
+        ly_child();
+    }
     // its own page tables over the rings (a fork copies none of a shared
     // mapping's): no fault in its loop
     xo_populate(xfw_jrg(), XFW_RN);
