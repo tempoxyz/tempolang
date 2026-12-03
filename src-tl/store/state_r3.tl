@@ -1348,3 +1348,12 @@ fn sr3_pf_run() -> u64 {
 fn sr3_fy_wait(max_ns: u64) -> u64 {
     return r3_fy_wait(max_ns);
 }
+
+// r3 worker w's pid (its control slot), 0 for none (w past the workers):
+// the offline builder's TL_NB_PIN=2 moves them off its CPU.
+@total fn sr3_wpid(w: u64) -> u64 {
+    if w >= r3_r || w >= R3_WMAX {
+        return 0;
+    }
+    return r3_shr(1024 * w + R3_C_PID);
+}
