@@ -20,6 +20,11 @@
 # them). Writes the bursts' lines to $2.gpr ("<attempt> <gpend_post.py's
 # line>"), "<attempts> <head before> <head after the wait>" to $2.gp and
 # the second g reads to $2.gpg ("<hash> <answer's hash> <its blockNumber>").
+# Then, when general admission's process prints its stats line (once a
+# second to $2.err, its gq field the questions answered so far), it waits
+# for two more of them, so the last line tests/xe/gpend.sh reads counts
+# every read here (the run stops once the hook returns, and the last g reads
+# could otherwise land between a line and the stop: 38 of 50 answered).
 # usage: gpend_send.sh <rpc port> <prefix> <node_keys> <node_load> [validator pid]
 #   env: GP_NA, GP_NT, GP_NB, GP_NG, GP_BLK
 set -u
@@ -70,4 +75,10 @@ for h in $(awk '$1 == "t" && $2 == "g" { print $3 }' "$PFX.burst"); do
   rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getTransactionByHash\",\"params\":[\"$h\"]}" |
     jq -r --arg h "$h" '"\($h) \(.result.hash // "null") \(.result.blockNumber // "null")"' 2> /dev/null >> "$PFX.gpg" || echo "$h null null" >> "$PFX.gpg"
 done
+nst() { grep -ac '^node: mpool busy/rep/ops' "$PFX.err" 2> /dev/null || :; }
+c0=$(nst); c0=${c0:-0}
+if [ "$c0" -gt 0 ]; then
+  end=$(( $(now_ms) + 5000 ))
+  while [ "$(nst)" -lt $((c0 + 2)) ] && [ "$(now_ms)" -lt $end ] && alive; do sleep 0.2; done
+fi
 exit 0
