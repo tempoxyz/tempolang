@@ -2828,8 +2828,13 @@ fn vg_iq_admit(end: u64) -> u64 {
 @input @run(report) fn node_intake(now: u64) -> u64 {
     vt_settle(VtSite.Intake);         // voter.tl vt_ds
     vg_inf_pub();
+    let svh = vg_sv_slice();         // TL_SVER: a stream's next chunk, with the intake's priority
     if spv_role == SpvRole.Consensus {
-        return spv_pump(now);
+        let sph = spv_pump(now);
+        if svh > sph {
+            return svh;
+        }
+        return sph;
     }
     // one clock read after each stage, which the next one starts from
     let t0 = imp_fast_us();
@@ -2885,6 +2890,9 @@ fn vg_iq_admit(end: u64) -> u64 {
     }
     if d > 2 * VG_IN_US {
         vg_n_in_slow = wadd(vg_n_in_slow, 1);
+    }
+    if svh > vg_in_hot {
+        return svh;
     }
     return vg_in_hot;
 }
@@ -5130,7 +5138,7 @@ fn vg_sl_stats() -> u64 {
 // running them> fin_us=<the finish's us> hinted=<senders the hints gave>";
 // the stats line adds " sv open/ok/fall/gone/late" (vg_sv_stats) and the
 // falls by reason (VG_SV_W*).
-const VG_SV_K = 512;               // transactions a node_idle pass runs at most (TL_SVER_K)
+const VG_SV_K = 256;               // transactions a node_intake slice runs at most (TL_SVER_K)
 const VG_SV_KMAX = 32768;          // a pass's transactions at most (PR_MAXTX)
 const VG_SV_W_OPEN = 1;            // its parent not verified, or the open failed
 const VG_SV_W_REC = 2;             // a record past its part
@@ -5193,6 +5201,11 @@ var vg_sv_p0: u64;                 // its part 0's arrival (us)
 var vg_sv_ck: u64;                 // its chunks
 var vg_sv_rus: u64;                // their us
 var vg_sv_hg: u64;                 // its senders the hints gave (vg_sv_hints)
+var vg_sv_hus: u64;                // its hints' us (part of run_us)
+var vg_n_sv_pus: u64;              // vg_sv_prep's us, every stream (as the parts came)
+var vg_n_sv_sl: u64;               // slices (chunks) run from node_intake
+var vg_n_sv_sl_us: u64;            // and their us
+var vg_n_sv_keep: u64;             // blocks whose arrival found their stream whole (no hashing, no sender jobs)
 var vg_sv_tv: [u64; 2];            // per slot (BP_NS): the view last tried + 1
 var vga_sv_h: [u8; 32];            // a transaction's hash
 var vg_n_sv_open: u64;
@@ -5290,13 +5303,14 @@ var vg_n_svp_took: u64;            // jobs' senders taken at the chunks
 // The pool's sender of the transaction with hash h under fork hf1 - 1 into
 // out (20 bytes): 1, else 0.
 @span(h, 32, out, 20) fn vg_sv_pool(h: u64, hf1: u64, out: u64) -> u64 {
-    if mp_on == MpWatch.Off || mp_live == 0 {
-        return 0;
-    }
-    let s = mp_find(h);
-    if s < MP_N && mp_st[s] == MpState.Ok && pr_hf[s] == hf1 && pr_hs[s] == 1 {
-        mem_copy(out, pr_from_at(s), 20);
-        return 1;
+    // the mempool whenever it is live (an RPC-fed validator names no "M"
+    // file: mp_on stays Off), then the sender cache
+    if mp_live != 0 && pr_ready == PrReady.Ready {
+        let s = mp_find(h);
+        if s < MP_N && mp_st[s] == MpState.Ok && pr_hf[s] == hf1 && pr_hs[s] == 1 {
+            mem_copy(out, pr_from_at(s), 20);
+            return 1;
+        }
     }
     let e = sc_get(h);
     if e != 0 {
@@ -5321,6 +5335,13 @@ fn vg_sv_hf1(s: u64) -> u64 {
     if vg_sv != VgSvOn.On || s >= BP_NS {
         return 0;
     }
+    let tp0 = sk_now_us();
+    let r = vg_sv_prep1(s, recs, n, k);
+    vg_n_sv_pus = wadd(vg_n_sv_pus, wsub(sk_now_us(), tp0));
+    return r;
+}
+
+@span(recs, n) fn vg_sv_prep1(s: u64, recs: u64, n: u64, k: u64) -> u64 {
     let hf1 = vg_sv_hf1(s);
     let o = 0;
     let i = 0;
@@ -5478,6 +5499,7 @@ fn vg_sv_open(s: u64) -> u64 {
     vg_sv_ck = 0;
     vg_sv_rus = 0;
     vg_sv_hg = 0;
+    vg_sv_hus = 0;
     vg_sv_t0 = sk_now_us();
     vg_sv_p0 = vg_bp_t0[s];
     vt_sv_gone = VtSvGone.No;
@@ -5542,6 +5564,12 @@ fn vg_sv_pump(lim: u64) -> u64 {
     }
     let rn = vg_bp_rxn[s];
     let rk = vg_bp_rxk[s];
+    if xe_sv_hot() == 0 && vg_sv_k < rk {
+        // its hot run ended (src-tl/xe/xe_x3v.tl): the rest runs at the
+        // finish through the import's loop, so its parts are only counted
+        vg_sv_k = rk;
+        vg_sv_ro = rn;
+    }
     if vg_sv_k >= rk {
         if vg_sv_fin == VgSvFin.Fin && vg_sv_k == vg_sv_tot {
             vg_sv_st = VgSvSt.Done;
@@ -5585,6 +5613,8 @@ fn vg_sv_pump(lim: u64) -> u64 {
     let recs = mem_sl(rx, VG_BP_RCAP, o0, rl);
     let hf1 = wadd(imp_hf_at(load64(imp_env_m() + BE_TIMESTAMP)), 1);
     vg_sv_hg = wadd(vg_sv_hg, vg_sv_hints(recs, rl, c, vg_sv_k, hf1));
+    let th = sk_now_us();
+    vg_sv_hus = wadd(vg_sv_hus, wsub(th, t0));
     if xe_sv_chunk(recs, rl, c) == 0 {
         return vg_sv_stop(VG_SV_W_XE);
     }
@@ -5598,9 +5628,9 @@ fn vg_sv_pump(lim: u64) -> u64 {
     return 1;
 }
 
-// node_idle's pass: a finalization that waited committed once no stream is
-// open, a stream opened when none runs, then its next transactions. 2
-// while it has some left to run now (the loop polls without waiting).
+// node_idle's pass (before every message the loop handles, so nothing that
+// runs transactions): a finalization that waited committed once no stream
+// is open, a stream opened when none runs.
 fn vg_sv_idle() -> u64 {
     if vg_sv == VgSvOn.Off {
         return 0;
@@ -5612,12 +5642,92 @@ fn vg_sv_idle() -> u64 {
     if vg_sv_st == VgSvSt.None {
         vg_sv_try();
     }
-    if vg_sv_st != VgSvSt.Run {
+    return 0;
+}
+
+// node_block's block d32 (vg_bp_blk just found it equal to the running
+// stream, every transaction of it hashed as the parts came: vg_sv_prep):
+// its transaction hashes kept for the mempool's hash bank (node/mempool.tl
+// mp_hx_put: the arrival and the finalization find them there instead of
+// hashing the block again). 1 when the stream holds the whole block.
+@span(d32, 32) fn vg_sv_keep(d32: u64) -> u64 {
+    if vg_sv != VgSvOn.On || vg_sv_st == VgSvSt.None || vg_sv_blk != VgSvBlk.Same || vg_sv_fin != VgSvFin.Fin {
         return 0;
     }
-    vg_sv_pump(vg_sv_kp);
+    let s = vg_sv_s;
+    let n = vg_sv_tot;
+    if s >= BP_NS || n > VG_SVP || vg_svp_n[s] != n || mem_eq(bufaddr(vga_sv_d), d32, 32) == 0 {
+        return 0;
+    }
+    let b = wmul(n, 32);
+    if b > 0 {
+        mp_hx_put(d32, mem_sl(bufaddr(vga_svp_h), VG_SVPH, wmul(s, VG_SVP * 32), b), b, n);
+    }
+    vg_n_sv_keep = wadd(vg_n_sv_keep, 1);
+    return 1;
+}
+
+// node_intake's slice: the running stream's next TL_SVER_K transactions.
+// The loop (drivers/sx_validator.tl) runs node_intake only when no
+// consensus message waits, or after VD_BURST messages in a row, so a vote,
+// certificate or block waits behind at most one slice, as behind the
+// intake's own. 2 while the stream has more to run now (the loop polls
+// without waiting).
+fn vg_sv_slice() -> u64 {
+    if vg_sv != VgSvOn.On || vg_sv_st != VgSvSt.Run {
+        return 0;
+    }
+    let t0 = sk_now_us();
+    let r = vg_sv_pump(vg_sv_kp);
+    if r == 1 {
+        vg_n_sv_sl = wadd(vg_n_sv_sl, 1);
+        vg_n_sv_sl_us = wadd(vg_n_sv_sl_us, wsub(sk_now_us(), t0));
+    }
     if vg_sv_st == VgSvSt.Run && vg_sv_s < BP_NS && vg_sv_k < vg_bp_rxk[vg_sv_s] {
         return 2;
+    }
+    return 0;
+}
+
+// The finish's hints for the import going on (node/voter.tl vt_sv_finish):
+// every one of the n positions none, then positions h .. n (the ones past
+// the hot run, which the import's loop runs) the senders the stream's parts
+// made (a worker's job, the pool); xe's hand-over (src-tl/xe/xe_x3v.tl
+// xe_sv_end) gives positions 0 .. h their records'.
+fn vg_sv_tail(h: u64, n: u64) -> u64 {
+    if n > IMP_MAX_TX || h > n {
+        return 0;
+    }
+    let p = 0;
+    while p < n fuel IMP_MAX_TX {
+        vtx_hint_flag(p, 1);
+        p = p + 1;
+    }
+    imp_hint_n = n;
+    let s = vg_sv_s;
+    if s >= BP_NS {
+        return 0;
+    }
+    let hf1 = vg_sv_hf1(s);
+    let until = wadd(imp_now_us(), VT_VS_WAIT_US);
+    let q = h;
+    while q < n && q < VG_SVP fuel VG_SVP {
+        if q < vg_svp_n[s] {
+            let x = wadd(wmul(s, VG_SVP), q);
+            let hp = mem_sl(bufaddr(vga_svp_h), VG_SVPH, wmul(x, 32), 32);
+            let sp = mem_sl(bufaddr(vga_svp_s), VG_SVPS, wmul(x, 21), 21);
+            let f = load8(sp);
+            if f == 2 && x < 65536 && vs_take(vg_svp_j[x], hp, mem_sl(sp, 21, 1, 20), until) == 1 {
+                f = 0;
+            } else if f != 0 && vg_sv_pool(hp, hf1, mem_sl(sp, 21, 1, 20)) == 1 {
+                f = 0;
+            }
+            if f == 0 {
+                vtx_hint_flag(q, 0);
+                mem_copy(vtx_hint_from(q), mem_sl(sp, 21, 1, 20), 20);
+            }
+        }
+        q = q + 1;
     }
     return 0;
 }
@@ -5658,6 +5768,8 @@ fn vg_sv_idle() -> u64 {
     if s >= VT_N {
         return vg_sv_stop(VG_SV_W_SLOT);
     }
+    let hn = xe_sv_hotn();
+    vg_sv_tail(hn, vg_sv_k);
     let t1 = sk_now_us();
     let e = vt_sv_finish(s, vg_sv_k);
     let t2 = sk_now_us();
@@ -5680,6 +5792,8 @@ fn vg_sv_idle() -> u64 {
     vg_kv(bufaddr(vg_k_svt), 8, wsub(t1, t0));
     vg_kv(bufaddr(vg_k_svf), 8, wsub(t2, t1));
     vg_kv(bufaddr(vg_k_svh), 8, vg_sv_hg);
+    vg_kv(bufaddr(vg_k_svht), 8, hn);
+    vg_kv(bufaddr(vg_k_svhu), 8, vg_sv_hus);
     put(10);
     if e != 0 {
         vt_sv_drop();
@@ -5698,6 +5812,8 @@ var vg_k_svl: [u8; 8] = "left";
 var vg_k_svt: [u8; 8] = "tail_us";
 var vg_k_svf: [u8; 8] = "fin_us";
 var vg_k_svh: [u8; 8] = "hinted";
+var vg_k_svht: [u8; 8] = "hot";
+var vg_k_svhu: [u8; 8] = "hint_us";
 
 // The stats line's streamed verify fields (TL_SVER on).
 fn vg_sv_stats() -> u64 {
@@ -5738,8 +5854,22 @@ fn vg_sv_stats() -> u64 {
         na_enum(vt_n_sv_site[g]);
         g = g + 1;
     }
+    // where the consensus thread's time for streams went (us): the parts'
+    // hashes and sender jobs as they came, the node_intake slices, and the
+    // arrivals that found their stream whole (no hashing, no jobs posted)
+    na_eputs(bufaddr(vg_m_svt), 38);
+    na_enum(vg_n_sv_pus);
+    na_eput(47);
+    na_enum(vg_n_sv_sl);
+    na_eput(47);
+    na_enum(vg_n_sv_sl_us);
+    na_eput(47);
+    na_enum(vg_n_sv_keep);
+    na_eput(47);
+    na_enum(vt_sv_tail);
     return 0;
 }
+var vg_m_svt: [u8; 40] = " sv us prep/slices/slice_us/keep/tail ";
 var vg_m_svg: [u8; 16] = " sv_gone ";
 var vg_m_svp: [u8; 32] = " sv senders pool/job/took ";
 // ---- receiving ----
@@ -6592,7 +6722,11 @@ var vg_n_sp_again: u64;            // speculative builds tried again (vg_spec_ag
     } else {
         vg_bp_blk(digest, bytes, len);
     }
+    if vg_sv_keep(digest) == 1 {
+        vt_vs_nop = VtVsNop.On;      // TL_SVER: its stream verifies it with the senders it has
+    }
     vt_node_block(digest, bytes, len);
+    vt_vs_nop = VtVsNop.Off;
     np_pf_iclose(NP_PF_CH3R);
     let s = vt_find(digest);
     if s < VT_N {

@@ -159,11 +159,14 @@ var x3_vraws: [u8; X3_VWB];
 var x3_vskip: u64;                 // xe_hot_skip: the block's leading transactions xe_hot_put wrote (verifying)
 // TL_SVER's streamed verify (xe_x3v.tl xe_sv_*): a stream's chunks run
 // (On: xe_sv_begin to xe_sv_end or xe_sv_abort), and xe_hot_put then
-// writes the chunk at positions x3s_k0 .. x3_h, its receipts' gas from x3s_cum.
+// writes the chunk at positions x3s_k0 .. x3_h, its receipts' gas from
+// x3s_cum; Cont: its hot run ended (xe_sv_end), and the finish's import
+// (node/import.tl imp_sv_cont) goes on from position x3_h.
 machine X3sOn {
-    Off, On = 1;
+    Off, On = 1, Cont = 2;
     * -> Off;
     * -> On;
+    * -> Cont;
 }
 var x3s_on: X3sOn;
 var x3s_k0: u64;
@@ -3543,6 +3546,35 @@ fn x3_r3_tick(n: u64) -> u64 {
 // 0 when not armed.
 // budget: emit 900 ns/tx (5 shared vCPUs, direction only)
 @unspecced("calls x3_put_bal and x3_put_nonce_at, whose cells are store records no term names") @span(env, BE_SIZE) fn xe_hot_put(ok: u64, env: u64) -> u64 {
+    if x3s_on == X3sOn.Cont {
+        // the finish of a streamed block (node/import.tl imp_sv_cont): its
+        // hot run (positions 0 .. x3_h) is in the open block already, with
+        // its receipts; the import goes on from position h, the segment's
+        // gas its sum so far, the journal's mark after the segment's writes
+        x3s_on = X3sOn.Off;
+        let hc = x3_h;
+        if ok != 2 || hc > PR_MAXTX {
+            x3_live = X3Live.Off;
+            return XE_U64;
+        }
+        if hc > 0 {
+            let tmc = tp_miss;
+            tp_miss = 0;
+            sx_reset();
+            tp_miss = tmc;
+            if x3_r3e == 1 {
+                xn_root_early();
+            }
+        }
+        x3_jm = xn_jmark();
+        if x3_jset == X3Jset.Off {
+            x3_jset = X3Jset.Set;
+        }
+        imp_gas_sum = x3s_cum;
+        x3_hb = hc;
+        x3_vskip = hc;
+        return hc;
+    }
     if x3s_on == X3sOn.On {
         // a streamed chunk (xe_x3v.tl xe_sv_chunk): positions x3s_k0 .. x3_h
         // written into the open block (each cell the chunk dirtied, the fee

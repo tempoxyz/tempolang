@@ -869,6 +869,17 @@ var vt_n_vsw_late: u64;            // not taken: not done by the deadline
 var vt_n_vsw_wus: u64;             // time vs_take waited for jobs (us)
 var vt_n_vshx: u64;                // blocks whose hashes came from their bank (vt_vs_hx_use)
 var vt_n_ahead: u64;               // blocks kept ahead with their header alone decoded (vt_node_block_ahead)
+// The arriving block's stream holds it whole and equal (TL_SVER, set by
+// node/val_glue.tl node_block around vt_node_block): its stream verifies it
+// with the senders it already has and its transaction hashes kept
+// (node/mempool.tl mp_hx_put), so vt_vs_block neither hashes nor posts.
+machine VtVsNop {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var vt_vs_nop: VtVsNop;
+var vt_n_vs_nop: u64;              // blocks whose senders were not posted so
 
 // The job at ring position p, and the wake word. Budgets (@insns): today's
 // static bounds, ratchets that only go down (target: the mem_sl call's).
@@ -1293,6 +1304,10 @@ fn vt_vs_jset(b: u64, k: u64, v: u64) -> u64 {
 fn vt_vs_block() -> u64 {
     if vs_n == 0 || vt_find(bufaddr(imp_hash)) >= VT_N {
         return 0;
+    }
+    if vt_vs_nop == VtVsNop.On {
+        vt_n_vs_nop = wadd(vt_n_vs_nop, 1);
+        return 0;                    // its stream verifies it (TL_SVER: node/val_glue.tl vg_sv_*): no sender is due
     }
     // without a live pool (a catch-up's replay, a validator not fed yet)
     // every transaction is posted: nothing else knows a sender
@@ -2301,6 +2316,7 @@ machine VtSvGone {
 var vt_sv_gone: VtSvGone;          // a hook ended the last one (the glue clears it)
 var vt_n_sv_gone: u64;             // streamed blocks a hook ended
 var vt_n_sv_site: [u64; 32];       // and by the hook's VtSite
+var vt_sv_tail: u64;               // the last finish's positions past the hot run (run by the import's loop)
 const VT_SVC = 8192;               // a waiting finalization's certificate bytes at most
 machine VtSvfOn {
     Off, On = 1;
@@ -2389,10 +2405,14 @@ fn vt_sv_drop() -> u64 {
     return 1;
 }
 
-// node_verify's streamed block, slot s holding its bytes, its n
-// transactions run into the open block (node/val_glue.tl vg_sv_take):
-// vt_apply's checks on the bytes, then the open block's epilogue (xe_sv_end,
-// node/import.tl imp_sv_end against its header, xe_vfy_end). Verified: the
+// node_verify's streamed block, slot s holding its bytes and its n
+// transactions all arrived (node/val_glue.tl vg_sv_take): vt_apply's checks
+// on the bytes, the facts its stream ran on against its header
+// (node/import.tl imp_sv_envok), then the import going on in the open block
+// (imp_sv_cont): the stream's hot run handed on (xe_sv_end: positions
+// 0 .. h), positions h .. n through the import's own loop (the senders the
+// glue's hints), and its epilogue (gas used, receipts root, bloom, state
+// root), then xe's cache following the block (xe_sv_close). Verified: the
 // slot Valid, the block left open for its seal after the vote (vt_ds) as
 // vt_at leaves one, 0. Else the code, the block dropped (the glue verifies
 // it whole).
@@ -2422,12 +2442,19 @@ fn vt_sv_drop() -> u64 {
     if e == 0 && imp_tx_root_checked != 1 {
         e = ImpErr.TxRoot;
     }
-    let h = xe_sv_end();
-    if e == 0 && h != n {
-        e = ImpErr.UnavExec;
+    if e == 0 && imp_sv_envok() == 0 {
+        e = ImpErr.UnavExec;         // not the facts the stream ran on
     }
     if e == 0 {
-        e = imp_sv_end(n);
+        let h = xe_sv_end(n);
+        if h > n {
+            e = ImpErr.UnavExec;
+        } else {
+            vt_sv_tail = wsub(n, h);
+            imp_sv_cont = ImpSvCont.On;
+            e = imp_execute(0);
+            imp_sv_cont = ImpSvCont.Off;
+        }
     }
     if e != 0 {
         // not this block's verdict: the whole-block verify gives it (its

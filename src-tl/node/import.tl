@@ -7019,7 +7019,8 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
 @input @run(report) @roots(report) @drain(IMP_MAX_TX) fn imp_execute1(blk: u64) -> u64 {
     // A block that failed after trie_begin left its receipts trie open:
     // close it so trie nesting stays balanced.
-    if imp_trie_open == 1 {
+    // (a streamed block going on, imp_sv_cont: its trie is the open one)
+    if imp_trie_open == 1 && imp_sv_cont == ImpSvCont.Off {
         trie_root(imp_root_m());
         imp_trie_open = 0;
     }
@@ -7046,9 +7047,11 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     imp_px_gn = 0;
     imp_hint_n = 0;
     imp_hx_n = 0;
-    imp_kept_n = 0;
-    imp_kept_used = 0;
-    imp_kept_over = 0;
+    if imp_sv_cont == ImpSvCont.Off {
+        imp_kept_n = 0;              // (a streamed block's hot run kept its own)
+        imp_kept_used = 0;
+        imp_kept_over = 0;
+    }
     imp_kept_num = wadd(imp_u(hdr, I_NUMBER), 1);
     hd_fp_live = HdFp.Stale;     // no transaction of this block validated yet (imp_keep_tx)
     if n > IMP_MAX_TX {
@@ -7192,20 +7195,28 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     if imp_root_deferred == 1 || imp_b_defer == 1 {
         proot = 0;
     }
-    if imp_st_begin(num, proot) != IfRes.Ok {
+    // a streamed block going on (imp_sv_cont): begun in the state and in
+    // exec, its receipts trie, bloom and lanes holding its hot run already
+    // (imp_sv_open, src-tl/xe/xe_x3v.tl xe_sv_chunk), the pre-execution
+    // checks made on its first part's facts, which equal its header's
+    let fresh = 1;
+    if imp_sv_cont == ImpSvCont.On {
+        fresh = 0;
+    }
+    if fresh == 1 && imp_st_begin(num, proot) != IfRes.Ok {
         return ImpErr.UnavState;
     }
     // apply_pre_execution_changes: from T14 the beneficiary of a block with
     // a consensus context must be its proposer's fee recipient, then from
     // T15 a boundary block's DKG outcome must match ValidatorConfigV2; both
     // read the parent state (node/dkg.tl) before any of the block's writes.
-    if hf_at(hf, Hardfork.T14) {
+    if fresh == 1 && hf_at(hf, Hardfork.T14) {
         let bc = imp_benef_check(hdr, num);
         if bc != 0 {
             return bc;
         }
     }
-    if hf_at(hf, Hardfork.T15) {
+    if fresh == 1 && hf_at(hf, Hardfork.T15) {
         let el = if_epoch_len;
         if el == 0 {
             el = 21600;
@@ -7221,16 +7232,18 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         }
         imp_dkg_checked = wadd(imp_dkg_checked, dkg_ran);
     }
-    if exec_block_begin(env) != IfRes.Ok {
+    if fresh == 1 && exec_block_begin(env) != IfRes.Ok {
         return ImpErr.UnavExec;
     }
     let bl = imp_bloom_m();
     let i = 0;
-    while i < 256 fuel 256 {
+    while i < 256 && fresh == 1 fuel 256 {
         store8(bl + i, 0);
         i = i + 1;
     }
-    if (imp_rq == 1 && imp_build == 0) || (imp_build == 1 && imp_b_defer == 1) {
+    if fresh == 0 {
+        // (the streamed block's receipts trie stays the open one)
+    } else if (imp_rq == 1 && imp_build == 0) || (imp_build == 1 && imp_b_defer == 1) {
         imp_rq_on = 1;
         imp_rq_n = 0;
         imp_rq_cnt = 0;
@@ -7240,7 +7253,9 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         }
         imp_trie_open = 1;
     }
-    imp_lanes_begin(hdr);
+    if fresh == 1 {
+        imp_lanes_begin(hdr);
+    }
     if imp_px_on == 1 && imp_px_role != 0 {
         // a persistent worker (node/vpx.tl): its part of the block, on the
         // state its copy of the verifier's left it at; the caller drops
@@ -7269,7 +7284,13 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     if imp_build == 0 && imp_px_on == 0 && imp_rq_on == 0 && imp_wm_cur == 0 && imp_wm_pend == 0 && imp_wb_tx == 0 {
         xok = 2;                 // the plain verify branch: a peer's block's leading hot run (TL_XE_VERIFY, src-tl/xe/xe_x3v.tl)
     }
+    if fresh == 0 && xok != 2 {
+        return ImpErr.UnavExec;      // (never: the stream ran only where the plain verify branch runs)
+    }
     let kk = xe_block_begin(pool_v(txs), n, env, xok);   // the receipt's index (k less the skipped), after xe's hot segment's (TL_XE=3)
+    if fresh == 0 && (kk > n || kk != xe_hot_skip()) {
+        return ImpErr.UnavExec;      // the stream's hot run not handed on: verified whole
+    }
     let seen_sys = 0;
     let ran = 0;
     let lt0 = 0;
@@ -7542,13 +7563,26 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
 // chunk by chunk (src-tl/xe/xe_x3v.tl xe_sv_*), each chunk's writes and
 // receipts put into the open block as it runs. imp_sv_open is imp_execute1's
 // prologue for it before any transaction is known, on the facts the
-// leader's part 0 gives (imp_sv_env); imp_sv_end its epilogue once every
-// transaction ran, against the block's header decoded at slot 0, as
-// imp_execute1 checks one, the env first (imp_block_env's must equal the one
-// the stream ran on). The plain verify branch only (no TL_PAR workers,
-// staged receipts or per-transaction write-back), no system transaction
-// (the kernel runs only 0x76 transactions), receipts at 0 .. n - 1.
+// leader's part 0 gives (imp_sv_env); at the finish imp_execute1 goes on in
+// the open block (imp_sv_cont): the positions past the hot run through its
+// loop, then its epilogue against the block's header decoded at slot 0,
+// once imp_sv_envok found the header naming the facts the stream ran on.
+// The plain verify branch only (no TL_PAR workers, staged receipts or
+// per-transaction write-back).
 var imp_sv_envb: [u8; 200];       // BE_SIZE: the env the stream ran on
+// imp_execute1 goes on with a streamed block (On: node/voter.tl
+// vt_sv_finish): the block opened by imp_sv_open stays open with what its
+// hot run wrote (state, receipts 0 .. h - 1, bloom, lanes, kept receipts),
+// and the import runs its prologue's checks again (senders, system
+// transactions), then its loop from position h (xe_hot_skip, from
+// xe_hot_put's X3sOn.Cont) and its epilogue (gas used, receipts root,
+// bloom, state root) as for any block.
+machine ImpSvCont {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var imp_sv_cont: ImpSvCont;
 
 // The streamed block's env (imp_env_m(), imp_block_env's layout) from its
 // facts: number, timestamp (ms), gas limit, base fee, beneficiary (20
@@ -7686,81 +7720,12 @@ var imp_sv_envb: [u8; 200];       // BE_SIZE: the env the stream ran on
     return 0;
 }
 
-// imp_execute1's epilogue for the streamed block, its n transactions run
-// (xe_sv_end), against its header decoded at slot 0: the env the stream ran
-// on its header's, the lanes ended, exec's block end, then the gas used,
-// receipts root, logs bloom and state root compared with the header's. 0
-// when everything matched, else the code (the caller drops the block).
-fn imp_sv_end(n: u64) -> u64 {
-    let hdr = fld(0, 0);
-    let inner = imp_inner(hdr);
-    if pool_l(fld(0, B_TXS)) != n || n > IMP_MAX_TX {
-        return ImpErr.TxInvalid;
-    }
-    let env = imp_block_env(hdr);
-    if mem_eq(env, bufaddr(imp_sv_envb), BE_SIZE) == 0 {
-        return ImpErr.UnavExec;      // not the facts it ran on: verified whole
-    }
-    imp_st_mark(ST_EXEC);
-    let hf = imp_hf_at(imp_u(hdr, I_TIMESTAMP));
-    let le = imp_lanes_end(hf, 0);
-    if le != 0 {
-        return le;
-    }
-    let xf = fld(inner, I_EXTRA);
-    if_extra = pool_o(xf);
-    if_extra_len = pool_l(xf);
-    exec_par_sync();
-    xe_leave();
-    if exec_block_end(env) != IfRes.Ok {
-        return ImpErr.UnavExec;
-    }
-    if if_bh_miss == 1 || tp_bh_hit == TpBhHit.Hit {
-        tp_bh_guard = TpBhGuard.Off;
-        return ImpErr.UnavExec;
-    }
-    if imp_exec_reached == ImpReach.Senders {
-        imp_exec_reached = ImpReach.Executed;
-    }
-    imp_st_mark(ST_END);
-    if imp_gas_sum != imp_u(hdr, I_GAS_USED) {
-        return ImpErr.GasSum;
-    }
-    imp_trie_open = 0;
-    if imp_root_every <= 1 || imp_u(hdr, I_NUMBER) % imp_root_every == 0 {
-        state_root_pre();
-    }
-    if xe_rroot(imp_root_m()) == 0 {
-        if trie_root(imp_root_m()) != IfRes.Ok {
-            return ImpErr.UnavTrie;
-        }
-    }
-    if mem_eq(imp_root_m(), pool_span(fld(inner, I_RECEIPTS_ROOT), 32), 32) == 0 {
-        return ImpErr.ReceiptsRoot;
-    }
-    if mem_eq(imp_bloom_m(), pool_span(fld(inner, I_BLOOM), 256), 256) == 0 {
-        return ImpErr.Bloom;
-    }
-    if imp_root_every > 1 && imp_u(hdr, I_NUMBER) % imp_root_every != 0 {
-        imp_root_deferred = 1;
-        if imp_exec_reached == ImpReach.Executed {
-            imp_exec_reached = ImpReach.Rooted;
-        }
-        return 0;
-    }
-    imp_root_deferred = 0;
-    imp_st_mark(ST_RROOT);
-    if imp_st_root(imp_root_m()) != IfRes.Ok {
-        return ImpErr.UnavStateRoot;
-    }
-    imp_st_mark(ST_SROOT);
-    if mem_eq(imp_root_m(), pool_span(fld(inner, I_STATE_ROOT), 32), 32) == 0 {
-        return ImpErr.StateRoot;
-    }
-    if imp_exec_reached == ImpReach.Executed {
-        imp_exec_reached = ImpReach.Rooted;
-    }
-    return 0;
+// The streamed block's header (decoded at slot 0) names the facts the stream
+// ran on (imp_sv_env's env, as imp_block_env makes it from the header): 1,
+// else 0 (the block is verified whole).
+fn imp_sv_envok() -> u64 {
+    let env = imp_block_env(fld(0, 0));
+    return mem_eq(env, bufaddr(imp_sv_envb), BE_SIZE);
 }
 
 // ---- genesis ----------------------------------------------------------------

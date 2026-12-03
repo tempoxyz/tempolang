@@ -79,9 +79,11 @@
 # from its stream (its stats line's "sv open/ok/fall/gone/late" and
 # "sv_why" by reason: 1 open, 2 record, 3 not hot, 4 aborted stream, 5
 # reused slot, 6 a hook, 7 short, 8 block differs, 9 finish differs, 10 no
-# slot): checked, ok > 0 on every validator and no fall for reason 2, 8 or 9
-# (9 allowed with NEG=1: the canary's wrong root is refused by the whole
-# verify after its stream falls back). SVER_FAULT=<f> (implies SVER=1)
+# slot): checked, ok > 0 on every validator, falls under 5% of opens, and
+# no fall for reason 2, 8 or 9 (9 allowed with NEG=1: the canary's wrong
+# root is refused by the whole verify after its stream falls back). A
+# transaction the kernel does not run hot no longer ends a stream: its hot
+# run ends there and the rest runs at the finish through the import's loop. SVER_FAULT=<f> (implies SVER=1)
 # sets TL_SVER_FAULT=<f> and TL_SVER_PTX=16 (parts of 16 transactions, so
 # blocks stream as several): each stream reaches each receiver faulty (part
 # 1 dropped, reordered, duplicated, its first transaction changed, or a
@@ -379,11 +381,11 @@ if [ "${SVER:-0}" = 1 ]; then
     sl=$(grep -ao ' sv open/ok/fall/gone/late [0-9/]* sv_why [0-9/]*' "$W/e$i" | tail -n 1)
     so=$(echo "$sl" | awk '{ print $3 }'); sw=$(echo "$sl" | awk '{ print $5 }')
     so=${so:-0/0/0/0/0}; sw=${sw:-0/0/0/0/0/0/0/0/0/0}
-    sok=$(echo "$so" | cut -d/ -f2)
+    sop=$(echo "$so" | cut -d/ -f1); sok=$(echo "$so" | cut -d/ -f2); sfa=$(echo "$so" | cut -d/ -f3)
     w2=$(echo "$sw" | cut -d/ -f2); w3=$(echo "$sw" | cut -d/ -f3); w4=$(echo "$sw" | cut -d/ -f4); w8=$(echo "$sw" | cut -d/ -f8); w9=$(echo "$sw" | cut -d/ -f9)
     rline="$rline slot $i: open/ok/fall/gone/late $so, why $sw;"
     case "$SVF" in
-      0) [ "$sok" -gt 0 ] && [ "$w2" = 0 ] && [ "$w8" = 0 ] && { [ "$w9" = 0 ] || [ "${NEG:-0}" = 1 ]; } && nrv=$((nrv + 1)) ;;
+      0) [ "$sok" -gt 0 ] && [ "$w2" = 0 ] && [ "$w8" = 0 ] && { [ "$w9" = 0 ] || [ "${NEG:-0}" = 1 ]; } && [ $((sfa * 20)) -lt "$sop" ] && nrv=$((nrv + 1)) ;;
       1|2|3) [ "$w4" -gt 0 ] && nrv=$((nrv + 1)) ;;
       4) [ $((w3 + w8)) -gt 0 ] && nrv=$((nrv + 1)) ;;
       5) [ "$w8" -gt 0 ] && nrv=$((nrv + 1)) ;;

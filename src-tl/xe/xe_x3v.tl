@@ -867,15 +867,15 @@ fn x3v_summary() -> u64 {
 // A peer's block executed as its parts arrive (net/bparts.tl: the leader's
 // build streams its transactions in block order), into the block the glue
 // opened on its parent's post-state (node/voter.tl vt_sv_at, node/import.tl
-// imp_sv_open). Every transaction must run hot on the kernel: each chunk is
-// loaded, completed, filled, read and run as xe_vfy_begin runs a block's
-// leading run (x3v_hot), at positions x3s_n .., and its writes (x3_put_bal,
-// x3_put_nonce_at) and receipts (x3_tail, imp_receipt_tail) go into the open
-// block at once, so r3 roots them while the next parts arrive. One that does
-// not run hot (another shape, a fill that did not read, a replay, a gas
-// limit past the block's gas left, a refusal or a revert) ends the stream
-// (xe_sv_abort: the cache unkept, as for a refused block) and the block is
-// verified whole as before.
+// imp_sv_open). Each chunk is loaded, completed, filled, read and run as
+// xe_vfy_begin runs a block's leading run (x3v_hot), at positions x3s_n ..,
+// and its writes (x3_put_bal, x3_put_nonce_at) and receipts (x3_tail,
+// imp_receipt_tail) go into the open block at once (xe_hot_put), so r3
+// roots them while the next parts arrive. The first position that does not
+// run hot (another shape, a fill that did not read, a replay, a gas limit
+// past the block's gas left, a refusal or a revert) ends the hot run there
+// (x3s_hend; why: x3s_tw), not the stream: at the finish the import goes on
+// in the open block and runs the positions from it through its own loop.
 //   xe_sv_begin(par, ts_ms, bf, gl, cb)  the block's facts (its parent's
 //     digest, timestamp in ms, base fee, gas limit, beneficiary): the cache
 //     checked against the parent (dropped when it does not reflect it), the
@@ -883,16 +883,18 @@ fn x3v_summary() -> u64 {
 //     not open yet (as xe_vfy_begin before the import). 1 the stream runs.
 //   xe_sv_chunk(recs, n, k)  the next k transactions, n bytes of records
 //     (u64 LE length, raw bytes), their senders' hints at their positions in
-//     imp_hint (21 bytes each: 0 then the sender, else 1): 1 all ran hot, 0
-//     the stream ended (xe_sv_abort ran).
-//   xe_sv_end()  after the last chunk: the segment's end as xe_hot_put leaves
-//     it (exec's cache reset, the journal's mark, x3_vskip) for imp_sv_end
-//     and xe_vfy_end; its length.
-//   xe_sv_abort()  the stream ends without its block: the cache unkept.
-// x3s_why counts the ends by reason: 1 positions, 2 a record, 3 not a 0x76
-// transaction the kernel takes, 4 not the hot shape (x3_prep), 5 its tokens,
-// 6 a fill, 7 the ring and seen reads, 8 a refused candidate, 9 gas, 10 the
-// kernel, 11 a revert, 12 the begin's guards.
+//     imp_hint (21 bytes each: 0 then the sender, else 1): 1 ran (or the hot
+//     run ended in it, or before), 0 the stream ended (xe_sv_abort ran).
+//   xe_sv_end(n)  all n arrived: the hot run (positions 0 .. h) handed to
+//     the import (X3sOn.Cont; xe_hot_put gives it h), its senders the hints;
+//     h.
+//   xe_sv_abort()  the stream ends without its block: its kernel run taken
+//     back (x3s_undo), else the cache unkept.
+// x3s_why counts the ends by reason: 1 positions, 2 a record, 7 the ring
+// and seen reads, 8 the candidates, 10 the kernel's writes, 11 a revert not
+// taken back, 12 the begin's guards; x3s_tw the hot runs' ends by why: 3 not
+// a 0x76 transaction the kernel takes, 4 not the hot shape (x3_prep), 5 its
+// tokens, 6 a fill, 8 a refused candidate, 9 gas, 10 the kernel, 11 a revert.
 var x3s_n: u64;                    // its transactions run: positions 0 .. x3s_n
 var x3s_hf: u64;                   // its fork
 var x3s_left: u64;                 // its gas left (gas limit less shared gas, less each one's)
@@ -905,6 +907,16 @@ var x3s_n_ab: u64;                 // streams ended early
 var x3s_n_undo: u64;               // of those, their kernel run taken back (x3s_undo: the cache kept)
 var x3s_ran: u64;                  // the stream's positions the kernel ran (0 .. x3s_ran)
 var x3s_why: [u64; 16];            // by reason (above)
+// The stream's hot run ended (Ended: a position did not run on the kernel;
+// the positions from it on run at the finish through the import's loop).
+machine X3sHend {
+    No, Ended = 1;
+    * -> No;
+    * -> Ended;
+}
+var x3s_hend: X3sHend;
+var x3s_n_tail: u64;               // streams whose hot run ended before their last transaction
+var x3s_tw: [u64; 16];             // by why (x3s_why's reasons 3 .. 11)
 var x3s_us: u64;                   // us in xe_sv_chunk
 
 @pre(w < 16) fn x3s_fail(w: u64) -> u64 {
@@ -918,8 +930,10 @@ fn xe_sv_abort() -> u64 {
         return 0;
     }
     if x3s_on == X3sOn.On {
-        x3s_n_ab = wadd(x3s_n_ab, 1);
         x3_arr = x3s_arr;
+    }
+    if x3s_on != X3sOn.Off {
+        x3s_n_ab = wadd(x3s_n_ab, 1);
     }
     x3s_on = X3sOn.Off;
     x3_arm = X3Arm.Off;
@@ -996,7 +1010,7 @@ fn x3s_undo() -> u64 {
 }
 
 @span(par, 32, cb, 20) fn xe_sv_begin(par: u64, ts_ms: Millis, bf: u64, gl: u64, cb: u64) -> u64 {
-    if x3s_on == X3sOn.On {
+    if x3s_on != X3sOn.Off {
         xe_sv_abort();
     }
     x3_vm = 0;
@@ -1066,6 +1080,7 @@ fn x3s_undo() -> u64 {
     x3_live = X3Live.Live;
     mem_copy(bufaddr(x3_tag), par, 32);    // the arenas reflect the parent (dropped to it if they did not)
     x3s_ran = 0;
+    x3s_hend = X3sHend.No;
     x3s_arr = x3_arr;
     x3_arr = 1;
     x3r_step();
@@ -1090,11 +1105,11 @@ fn x3s_undo() -> u64 {
 }
 
 @span(recs, n) fn xe_sv_chunk(recs: u64, n: u64, k: u64) -> u64 {
-    if x3s_on == X3sOn.Off || x3_vm == 0 {
+    if x3s_on != X3sOn.On || x3_vm == 0 {
         return 0;
     }
-    if k == 0 {
-        return 1;
+    if k == 0 || x3s_hend == X3sHend.Ended {
+        return 1;                    // the hot run ended: the rest runs at the finish, generically
     }
     let t0 = imp_now_us();
     let k0 = x3s_n;
@@ -1102,6 +1117,12 @@ fn x3s_undo() -> u64 {
         return x3s_fail(1);
     }
     let k1 = k0 + k;
+    // the hot run's end in this chunk: the first position that does not run
+    // on the kernel ends it there (why: x3s_tw), as xe's verify ends a
+    // block's leading run (x3v_hot); the positions from it on run at the
+    // finish through the import's own loop (node/import.tl imp_sv_cont)
+    let e = k1;
+    let ew = 0;
     // the records: raw bytes into their cells, each record fresh, its
     // sender the hint's when there is one
     let hb = imp_hint_m();
@@ -1121,7 +1142,9 @@ fn x3s_undo() -> u64 {
         }
         let len = x3v_cp(i, mem_sl(recs, n, o + 8, m), m);
         if len == 0 {
-            return x3s_fail(3);
+            e = i;
+            ew = 3;                  // not a 0x76 transaction the kernel takes
+            break;
         }
         let x = x3_srec(i);
         hd_zero(x, XR_SZ);
@@ -1139,67 +1162,77 @@ fn x3s_undo() -> u64 {
         o = o + 8 + m;
         i = i + 1;
     }
-    if o != n {
+    if e == k1 && o != n {
         return x3s_fail(2);
     }
     // completed (walk, missing senders, replay hashes and seen keys, indexes)
     let kp = k0;
     let step = 0;
-    while step < 129 && kp < k1 fuel 129 {
+    while step < 129 && kp < e fuel 129 {
         step = step + 1;
-        let c = x3_prep(kp, k1, x3s_hf);
+        let c = x3_prep(kp, e, x3s_hf);
         if c == 0 {
             break;
         }
         kp = wadd(kp, c);
     }
     let i2 = k0;
-    while i2 < k1 && i2 < PR_MAXTX fuel PR_MAXTX {
+    while i2 < e && i2 < PR_MAXTX fuel PR_MAXTX {
         if x3_rsn[i2] != 0 {
-            return x3s_fail(4);
+            e = i2;
+            ew = 4;                  // not the hot shape
+            break;
         }
         let xc = x3_rec(i2);
         let tok = xr_token_col(xc);
         let ftk = xr_fee_col(xc);
         if tok >= XE_NTOK || ftk >= XE_NTOK || x3_toks(tok, ftk) == 0 {
-            return x3s_fail(5);
+            e = i2;
+            ew = 5;                  // its tokens
+            break;
         }
         i2 = i2 + 1;
     }
     // the cold cells
-    if xn_pf_on() == 1 {
-        x3_pf_at(k0, k1);
+    if xn_pf_on() == 1 && e > k0 {
+        x3_pf_at(k0, e);
     }
     let i3 = k0;
-    while i3 < k1 && i3 < PR_MAXTX fuel PR_MAXTX {
+    while i3 < e && i3 < PR_MAXTX fuel PR_MAXTX {
         let r = x3_rec(i3);
         let s = xr_sender_idx(r);
         let d = xr_recip_idx(r);
         let tk = xr_token_col(r);
         let fc = xr_fee_col(r);
+        let w = 0;
         if s >= XI_MAX || d >= XI_MAX || tk >= XE_NTOK || fc >= XE_NTOK {
-            return x3s_fail(6);
+            w = 6;
+        } else if x3_acc(s) == 0 || x3_acc(d) == 0 {
+            w = 6;
+        } else if (x3_mark(r) & X3_MNOFT) != 0 && x3_utok(s) == 0 {
+            w = 6;
+        } else if x3_bal(fc, s) == 0 || x3_bal(tk, s) == 0 || x3_bal(tk, d) == 0 {
+            w = 6;
         }
-        if x3_acc(s) == 0 || x3_acc(d) == 0 {
-            return x3s_fail(6);
-        }
-        if (x3_mark(r) & X3_MNOFT) != 0 && x3_utok(s) == 0 {
-            return x3s_fail(6);
-        }
-        if x3_bal(fc, s) == 0 || x3_bal(tk, s) == 0 || x3_bal(tk, d) == 0 {
-            return x3s_fail(6);
+        if w != 0 {
+            e = i3;
+            ew = w;                  // a cell that did not fill
+            break;
         }
         x3_cand[i3] = i3;
         i3 = i3 + 1;
     }
     // the ring slots and seen entries they can reach (a live replay hash
-    // refuses its candidate: the stream ends)
-    let nk = x3_ring_need_at(k0, k);
-    if nk == XE_U64 {
-        return x3s_fail(7);
-    }
-    if nk != k {
-        return x3s_fail(8);
+    // refuses its candidate: the hot run ends there)
+    if e > k0 {
+        let nk = x3_ring_need_at(k0, e - k0);
+        if nk == XE_U64 {
+            return x3s_fail(7);
+        }
+        if nk < e - k0 {
+            e = k0 + nk;
+            ew = 8;
+        }
     }
     x3_n_rfn = wadd(x3_n_rfn, x3_l_rfn);
     x3_l_rfn = 0;
@@ -1217,21 +1250,23 @@ fn x3s_undo() -> u64 {
     }
     let h = k0;
     let j = k0;
-    while j < k1 && j < PR_MAXTX && h < PR_MAXTX fuel PR_MAXTX {
+    while j < e && j < PR_MAXTX && h < PR_MAXTX fuel PR_MAXTX {
         let pk = x3_cand[j];
         if pk != j || h != j {
-            return x3s_fail(8);
+            return x3s_fail(8);      // (never: the candidates are positions k0 .. e)
         }
         let r2 = x3_rec(pk);
         if load64(r2 + XR_GAS) > left {
-            return x3s_fail(9);
+            e = j;
+            ew = 9;                  // a gas limit past the block's gas left
+            break;
         }
         let j1 = wadd(j, 8);
-        if j1 < k1 && j1 < PR_MAXTX && x3_cand[j1] < PR_MAXTX {
+        if j1 < e && j1 < PR_MAXTX && x3_cand[j1] < PR_MAXTX {
             xe_pf_tx(mm, x3_rec(x3_cand[j1]));
         }
         let j2 = wadd(j, 24);
-        if j2 < k1 && j2 < PR_MAXTX && x3_cand[j2] < PR_MAXTX {
+        if j2 < e && j2 < PR_MAXTX && x3_cand[j2] < PR_MAXTX {
             xe_pf_rec(x3_rec(x3_cand[j2]));
         }
         let p = load64(xe_misc() + XM_PTR);
@@ -1262,12 +1297,16 @@ fn x3s_undo() -> u64 {
         let cw = load64(cl);
         let st = XeStat(cw & 255);
         if st != XeStat.Ok {
+            ew = 10;                 // the kernel did not run it to a plain success
             if st == XeStat.Revert {
                 x3_n_rev = wadd(x3_n_rev, 1);
-                x3_undo(r2, cl, wsb, x2);
-                return x3s_fail(11);
+                if x3_undo(r2, cl, wsb, x2) == 0 {
+                    return x3s_fail(11);    // the arenas are not the node's
+                }
+                ew = 11;
             }
-            return x3s_fail(10);
+            e = j;
+            break;
         }
         let used = cw >> 8;
         left = wsub(left, used);
@@ -1295,51 +1334,70 @@ fn x3s_undo() -> u64 {
     x3_ptr1 = load64(xe_misc() + XM_PTR);
     // the chunk's keys, then its writes and receipts into the open block
     // (xe_x3.tl xe_hot_put, the writer of the hot segment's cells, with
-    // x3s_on: x3s_put over positions k0 .. h)
-    x3_keys_at(k0, h);
-    x3s_k0 = k0;
-    if xe_hot_put(2, imp_env_m()) != h {
-        return x3s_fail(10);
+    // x3s_on: positions k0 .. h)
+    if h > k0 {
+        x3_keys_at(k0, h);
+        x3s_k0 = k0;
+        if xe_hot_put(2, imp_env_m()) != h {
+            return x3s_fail(10);
+        }
     }
     x3s_n = h;
+    if h < k1 {
+        x3s_hend = X3sHend.Ended;
+        if ew < 16 {
+            x3s_tw[ew] = wadd(x3s_tw[ew], 1);
+        }
+        x3s_n_tail = wadd(x3s_n_tail, 1);
+    }
     x3s_n_ck = wadd(x3s_n_ck, 1);
     x3s_us = wadd(x3s_us, wsub(imp_now_us(), t0));
     return 1;
 }
 
-fn xe_sv_end() -> u64 {
-    if x3s_on == X3sOn.Off || x3_vm == 0 {
+// 1 while the stream's hot run goes on (its chunks run on the kernel), 0
+// once it ended (the glue then only collects the rest's parts).
+@total fn xe_sv_hot() -> u64 {
+    if x3s_on == X3sOn.On && x3s_hend == X3sHend.No {
+        return 1;
+    }
+    return 0;
+}
+
+// The stream's positions the kernel ran: 0 .. xe_sv_hotn().
+@total fn xe_sv_hotn() -> u64 {
+    return x3s_n;
+}
+
+// node/voter.tl vt_sv_finish, its block's n transactions all arrived and
+// matched: the hot run (positions 0 .. h) handed to the import, which goes
+// on in the open block (node/import.tl imp_sv_cont: xe_hot_put's X3sOn.Cont
+// gives it h, the segment's gas, and the journal's mark) and runs positions
+// h .. n through its own loop; their senders the hints (the glue's for h ..
+// n, these records' for 0 .. h: x3v_hints). h, or XE_U64.
+fn xe_sv_end(n: u64) -> u64 {
+    if x3s_on != X3sOn.On || x3_vm == 0 {
         return XE_U64;
     }
     let h = x3s_n;
-    if h > 0 {
-        // exec's per-block cache reads the node state again (as xe_hot_put)
-        let tm = tp_miss;
-        tp_miss = 0;
-        sx_reset();
-        tp_miss = tm;
-        if x3_r3e == 1 {
-            xn_root_early();
-        }
-    }
-    x3_jm = xn_jmark();
-    if x3_jset == X3Jset.Off {
-        x3_jset = X3Jset.Set;
+    if h > n || n > IMP_MAX_TX {
+        return XE_U64;
     }
     x3_arm = X3Arm.Off;
     x3_h = h;
     x3_gas = x3s_gas;
-    x3_hb = h;
-    x3_vskip = h;
-    x3v_nb = h;
+    x3v_nb = n;
     x3_arr = x3s_arr;
-    x3s_on = X3sOn.Off;
+    if h > 0 {
+        x3v_hints(n, h);
+    }
+    x3s_on = X3sOn.Cont;
     x3s_n_blk = wadd(x3s_n_blk, 1);
     x3s_n_tx = wadd(x3s_n_tx, h);
     return h;
 }
 
-var x3s_w: [u8; 80] = "svr_blk svr_tx svr_ck svr_ab svr_us svr_why svr_undo ";
+var x3s_w: [u8; 80] = "svr_blk svr_tx svr_ck svr_ab svr_us svr_why svr_undo svr_tail svr_tw ";
 
 // " <the k-th name of x3s_w>=<v>".
 fn x3s_kv(k: u64, v: u64) -> u64 {
@@ -1378,6 +1436,14 @@ fn x3s_summary() -> u64 {
         put('/');
         put_num(x3s_why[w]);
         w = w + 1;
+    }
+    x3s_kv(7, x3s_n_tail);
+    x3s_kv(8, x3s_tw[3]);
+    let t = 4;
+    while t < 12 fuel 16 {
+        put('/');
+        put_num(x3s_tw[t]);
+        t = t + 1;
     }
     return 0;
 }

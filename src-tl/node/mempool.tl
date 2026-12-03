@@ -1376,6 +1376,30 @@ fn mp_hx_pclear(n: u64) -> u64 {
     return 0;
 }
 
+// The block with hash d32's n transaction hashes (32 bytes each at hs, in
+// block order) kept as a mp_txh for it would keep them, so that call and
+// the finalization's find them (a streamed block's, hashed as its parts
+// came: node/val_glue.tl vg_sv_*). 1 kept, 0 not (too many, or kept
+// already).
+@span(d32, 32, hs, hn) fn mp_hx_put(d32: u64, hs: u64, hn: u64, n: u64) -> u64 {
+    if n > MP_HXN || wmul(n, 32) > hn {
+        return 0;
+    }
+    if mp_hx_find(d32) < MP_HXR {
+        return 0;
+    }
+    let b = wmul(n, 32);
+    if b > MP_HXBYTES || b > hn {
+        return 0;
+    }
+    mp_hx_open();
+    if b > 0 {
+        mem_copy(mp_hxw(b), mem_sl(hs, hn, 0, b), b);
+    }
+    mp_hx_close(d32, n);
+    return 1;
+}
+
 // The current slot keyed to the block with hash d32's n transaction
 // hashes, as a mp_txh for it would leave it, once the caller opened it
 // (mp_hx_open) and copied them in (node/voter.tl vt_vs_hx_use: the bank

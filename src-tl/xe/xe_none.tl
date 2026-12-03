@@ -43,6 +43,8 @@
 // chunks run on xe's kernel (xe_x3v.tl xe_sv_*); without xe no stream runs
 @total @span(par, 32, cb, 20) fn xe_sv_begin(par: u64, ts_ms: Millis, bf: u64, gl: u64, cb: u64) -> u64 { return 0; }
 @total @span(recs, n) fn xe_sv_chunk(recs: u64, n: u64, k: u64) -> u64 { return 0; }
-@total fn xe_sv_end() -> u64 { return 18446744073709551615; }
+@total fn xe_sv_end(n: u64) -> u64 { return 18446744073709551615; }
+@total fn xe_sv_hot() -> u64 { return 0; }
+@total fn xe_sv_hotn() -> u64 { return 0; }
 @total fn xe_sv_abort() -> u64 { return 0; }
 @total fn xe_sv_close(e: u64) -> u64 { return 0; }

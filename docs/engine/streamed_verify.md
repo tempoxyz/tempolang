@@ -1,16 +1,98 @@
 # Streamed verify on the next leader (TL_SVER) and the same-leader shortcut (TL_SLEAD)
 
-Status: built and tested, 2026-12-02; both off by default. Code: the leader's stream in
+Status: built and tested, 2026-12-02; both off by default. The first AWS A/B lost; the fixes it
+led to are in "AWS A/B at 2125fbbbc, and the fixes after it" below. Code: the leader's stream in
 src-tl/xe/xe_bp_glue.tl (xbp_*, called from xe_pipe.tl xg_propose1 and xe_x3.tl x3_hot) and
 node/pr_bp.tl (pb_sver_conf); the receiver in node/val_glue.tl (vg_sv_*: the stream's state
 and its pump, under "streamed verify (TL_SVER)"), node/voter.tl (vt_sv_*: the open block on
 the parent, the hook guard, the finish, the deferred finalization), node/import.tl (imp_sv_env,
-imp_sv_open, imp_sv_end: imp_execute1's prologue and epilogue for a streamed block),
+imp_sv_open: imp_execute1's prologue for a streamed block, and imp_sv_cont: its import going on at
+the finish),
 src-tl/xe/xe_x3v.tl (xe_sv_begin, xe_sv_chunk, xe_sv_end, xe_sv_abort: the kernel in chunks)
 and xe_x3.tl (x3_ring_need_at, x3_keys_at, x3_put_nonce_at, x3_pf_at: x3's per-block steps
 over a range of positions); node/val_fin.tl (node_finalized waits while a streamed block is
 open); the shortcut in node/val_glue.tl (vg_sl_*). Tests: tests/xe/multi.sh SVER=1,
 SVER_FAULT=1..5, NEG=1 with SVER=1, VAL_ENV with TL_SLEAD=1.
+
+
+## AWS A/B at 2125fbbbc, and the fixes after it (2026-12-02)
+
+**The first AWS A/B lost: 71,222 against 45,634 included tx/s (-35.9%, 0 of 3 pairs).** Same
+inputs as before: 4 x c6id.8xlarge us-west-2, tip20 at 160k offered, xe-d3 bundle (TL_XE_SRC=1),
+3 pairs. Per validator (feature-1), every stream that held transactions fell back. The streams
+that verified were the empty blocks. 118 of the 123 falls ended at the kernel (x3s_why 10) after
+~54 chunks: the whole hot segment ran (~190 ms, 6.9 us/tx on the consensus thread), then the
+block's general tail (~39 transactions a block, xe verify's xv_gen) did not run hot, the stream
+ended and the whole verify ran on top. scripts/netbench/stages.py's critical path (mean ms):
+
+| arm | interval | build | propagate | queued | verify | rest |
+|---|---|---|---|---|---|---|
+| off (baseline-1) | 477.2 | 169.1 | 38.2 | 9.2 | 191.7 | 75.3 |
+| on (feature-1) | 670.1 | 173.9 | 219.8 | 0.3 | 177.7 | 54.8 |
+
+Propagate is the next leader's handling of the channel 3 block. It grew because node_idle,
+which the loop runs before handling each polled message, ran a 512-transaction chunk each
+time: every message waited behind a chunk. The vote and certificate rounds (rest) did not grow.
+The pool sender hint never hit because the bundle's transactions go through xe's intake, never
+the mempool (the node's "xin ... pool 0"), and the hint asked the mempool only when it had an
+"M" file. The workers recovered 99% of the senders instead.
+
+What changed:
+
+1. **A non-hot transaction ends the hot run, not the stream** (src-tl/xe/xe_x3v.tl xe_sv_chunk:
+   the first position that does not run on the kernel ends the run there, as xe's verify ends a
+   block's leading run, with its reason counted in x3s_tw). The glue then only collects the
+   remaining parts. At the finish the import goes on in the open block (node/import.tl
+   imp_sv_cont): imp_execute1 skips what imp_sv_open did (the state's and exec's block begin,
+   the pre-execution checks, the receipts trie, bloom and lanes). xe_hot_put hands it the hot
+   run (X3sOn.Cont: position h, the segment's gas, the journal's mark). Its loop runs positions
+   h .. n generically, with the senders the stream's parts made (vg_sv_tail), and its epilogue
+   compares gas, receipts root, bloom and state root as for any block. A stream now falls back
+   only on a part or block that differs, or a finish that does not match.
+2. **Chunks run in the intake slot** (node/val_glue.tl vg_sv_slice from node_intake), which the
+   loop runs only when no consensus message waits, or after VD_BURST (8) in a row. A vote,
+   certificate or block waits behind at most one slice of TL_SVER_K (now 256) transactions,
+   ~1.8 ms, as behind the intake's own. node_idle only opens streams and commits a finalization
+   that waited. Execution in another process is not the answer here: forked readers and
+   verifiers measured 22-27 us/tx on AWS against ~7 in process, plus the write set's adoption
+   (pipe_verify.md items 2 and 3; disk3.md sections 12, 14, 15).
+3. **An arrival that finds its stream whole does no sender work** (vg_sv_keep). The block's
+   transaction hashes, computed as the parts came, go into the mempool's hash bank
+   (node/mempool.tl mp_hx_put), so neither the arrival nor the finalization hashes the block
+   again. Its senders are not posted to the workers again (voter.tl vt_vs_nop). Before, every
+   streamed block's arrival hashed and posted its ~30k transactions on the consensus thread.
+4. **The pool hint asks the mempool whenever it is live** (vg_sv_pool), not only with an "M"
+   file. Under xe's intake (the AWS bundle) the mempool still holds none of the transactions, so
+   there the senders keep coming from the workers.
+5. A stream that ends takes its kernel run back out of xe's cache (x3s_undo), with no cache drop.
+
+Local checks (tests/xe/multi.sh on the hosted Hand): the mixed load (PER=2, general
+transactions in most blocks) verified 423 of 423 streams from the stream: 24,808 transactions,
+18,913 on the kernel and the rest at the finish. Falls were 0-1% of opens on every validator
+(multi.sh now requires under 5%), with no chunk run from node_idle. The faults still fall back
+for their reasons, and NEG=1's wrong root is still refused by the whole verify.
+
+Bench box (one m4-metal-large, AMS, ab.sh landed, N=3 interleaved, both arms at 6ddfbfe9b, this
+change before its rebase: 4 STATE_FILES=xe XE_COLD=disk3 validators on CPUs 0-31, blast on 32-47
+at 120,000 offered, MIX "0 0 0 0 1" with FEE_TOKEN 0x20c0..00, genesis gas limit 1.7e9, ENV
+TL_XE=3 TL_XE_SRC=0 TL_PIPE=0 TL_D3_XE=1 VXLOG=1 TL_RX3=1, arm b adding TL_SVER=1). All six runs
+conflicts=0 fail=0, and every run landed all 3,000,000 transactions the blast signed (half of
+each run's blocks empty): landed tx/s follows the load, 36,804 off against 35,603 on (-3.3%,
+noise). The per-height split is the result:
+
+| run | txs a block | interval | build | propagate | queued | verify | rest |
+|---|---|---|---|---|---|---|---|
+| a0 / a1 / a2 (off) | 27,331 / 27,190 / 27,713 | 356.9 / 358.6 / 355.3 | 156.7 / 155.1 / 154.8 | 38.7 / 35.8 / 39.9 | 9.6 / 14.2 / 8.8 | 122.3 / 120.4 / 118.4 | 38.6 / 38.0 / 40.6 |
+| b0 / b1 / b2 (on) | 24,606 / 23,265 / 24,246 | 303.4 / 290.6 / 297.7 | 191.0 / 166.8 / 180.7 | 18.0 / 22.2 / 19.1 | 26.5 / 24.1 / 26.4 | 20.7 / 18.2 / 19.7 | 50.0 / 50.6 / 47.3 |
+
+7,597 of 7,597 streams verified from their stream, with no fall. The next leader's verify on
+the path fell ~6x (to the 7 ms finish and a 3 ms tail), and the interval 17%. The receivers ran
+3.9 us/tx in node_intake slices (~6,000 a run each, none from node_idle). The pool gave 321k-438k
+senders per validator and the workers the rest. The leader's build is slower with the switch on:
+xe execution 3.2-3.4 to 5.7-5.8 us/tx, every stage alike (kernel +72%, receipts +89%, roots
++89%). On this box the four validators, their sender workers and r3 workers share the same 32
+CPUs, and with the switch on the receivers execute while the leader builds. On AWS each validator
+has its own machine, so the AWS A/B is the test of that term.
 
 ## The question
 
@@ -65,7 +147,8 @@ before. With TL_SVER unset nothing is sent and no code path changes.
   block's bytes (decode, hash, imp_header_alone, imp_header_parent, imp_body's transactions
   root), the env the stream ran on equal to the header's (imp_block_env), the lanes, exec's
   block end, then gas used, receipts root, logs bloom and state root compared with the
-  header's (import.tl imp_sv_end), xe's cache following the block (xe_sv_close). Verified,
+  header's (the import going on in the open block: import.tl imp_sv_cont, positions past the
+  hot run through its own loop), xe's cache following the block (xe_sv_close). Verified,
   the slot is Valid and the block is left open for its seal after the vote, as vt_at leaves
   one; node_verify answers from it (vt_sv_verdict: the parent and the consensus context, as
   vt_node_verify's shortcut).
