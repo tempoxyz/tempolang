@@ -25,34 +25,47 @@
 @deterministic;
 
 var dp_pool: [u8; 512] = "case|fork|env|acct|slot|tx|run|coinbase|number|timestamp|gaslimit|basefee|prevrandao|difficulty|excessblobgas|type|from|to|value|gas|gasprice|maxfee|maxprio|nonce|maxblobfee|data|access|key|blob|Cancun|Prague|Osaka|auth|chainid|raw|";
-const DP_CASE = 0;
-const DP_FORK = 1;
-const DP_ENV = 2;
-const DP_ACCT = 3;
-const DP_SLOT = 4;
-const DP_TX = 5;
-const DP_RUN = 6;
-const DP_ENV0 = 7;        // coinbase .. excessblobgas = 7 + ENV_x (same order as abi.tl)
-const DP_TYPE = 15;
-const DP_FROM = 16;
-const DP_TO = 17;
-const DP_VALUE = 18;
-const DP_GAS = 19;
-const DP_GASPRICE = 20;
-const DP_MAXFEE = 21;
-const DP_MAXPRIO = 22;
-const DP_NONCE = 23;
-const DP_MAXBLOBFEE = 24;
-const DP_DATA = 25;
-const DP_ACCESS = 26;
-const DP_KEY = 27;
-const DP_BLOB = 28;
-const DP_CANCUN = 29;
-const DP_PRAGUE = 30;
-const DP_OSAKA = 31;
-const DP_AUTH = 32;
-const DP_CHAINID = 33;    // "tx chainid <v>": the tx names chain v; "env chainid <v>": the case's chain (default 1)
-const DP_RAW = 34;        // "tx raw <hex>": a signed 0x76 envelope (dp_raw_run)
+// The line protocol's words, in dp_pool's order (dp_id: index + 1;
+// Unknown: a word not in the pool).
+enum Dp {
+    Case = 0,
+    Fork = 1,
+    Env = 2,
+    Acct = 3,
+    Slot = 4,
+    Tx = 5,
+    Run = 6,
+    Env0 = 7, // coinbase .. excessblobgas = 7 + ENV_x (same order as abi.tl)
+    Type = 15,
+    From = 16,
+    To = 17,
+    Value = 18,
+    Gas = 19,
+    Gasprice = 20,
+    Maxfee = 21,
+    Maxprio = 22,
+    Nonce = 23,
+    Maxblobfee = 24,
+    Data = 25,
+    Access = 26,
+    Key = 27,
+    Blob = 28,
+    Cancun = 29,
+    Prague = 30,
+    Osaka = 31,
+    Auth = 32,
+    Chainid = 33, // "tx chainid <v>": the tx names chain v; "env chainid <v>": the case's chain (default 1)
+    Raw = 34, // "tx raw <hex>": a signed 0x76 envelope (dp_raw_run)
+    Unknown = 35,
+}
+
+// The word dp_id gave (0: none) as a Dp.
+@total fn dp_kwid(id: u64) -> Dp {
+    if id == 0 || id > 35 {
+        return Dp.Unknown;
+    }
+    return Dp(id - 1);
+}
 const DP_MAXTOK = 8;
 const DP_SORT = 1048576;
 
@@ -327,7 +340,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
     span_st8(b, 64, 63, 9);
     let kw = w_new();
     w_keccak(kw, b, 0, 64);
-    dp_puts(DP_SLOT);
+    dp_puts(Dp.Slot);
     put(' ');
     put_s('0', 'x', '2', '0');
     put_s('c', '0', '0', '0');
@@ -362,7 +375,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
     if tempo && dp_fee_mode == DpFee.Free {
         free = 1;
     }
-    dp_puts(DP_CASE);
+    dp_puts(Dp.Case);
     put(' ');
     let i = 0;
     while i < fork_len fuel 64 {
@@ -378,7 +391,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
     put(' ');
     put_num(st_v);
     put('\n');
-    dp_puts(DP_FORK);
+    dp_puts(Dp.Fork);
     put(' ');
     i = 0;
     while i < fork_len fuel 64 {
@@ -392,7 +405,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
     let k = 0;
     while k < n fuel ST_ACCTS {
         let acct = j_val(pre, k);
-        dp_puts(DP_ACCT);
+        dp_puts(Dp.Acct);
         put(' ');
         dp_emit_addr_node(j_key(pre, k));
         put(' ');
@@ -419,7 +432,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
         if m > J_STEPS { dp_bad(99); return 0; }
         let s = 0;
         while s < m fuel J_STEPS {
-            dp_puts(DP_SLOT);
+            dp_puts(Dp.Slot);
             put(' ');
             dp_emit_addr_node(j_key(pre, k));
             put(' ');
@@ -434,7 +447,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
         k = k + 1;
     }
     let env = j_get(test, K_ENV);
-    dp_kv(DP_ENV, DP_ENV0 + ENV_COINBASE);
+    dp_kv(Dp.Env, Dp.Env0 + ENV_COINBASE);
     if j_get(env, K_COINBASE) == 0 {
         put('0');
         put('x');
@@ -443,13 +456,13 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
         dp_emit_addr_node(j_get(env, K_COINBASE));
     }
     put('\n');
-    dp_emit_word(DP_ENV, DP_ENV0 + ENV_NUMBER, j_get(env, K_NUMBER));
-    dp_emit_word(DP_ENV, DP_ENV0 + ENV_TIMESTAMP, j_get(env, K_TIMESTAMP));
-    dp_emit_word(DP_ENV, DP_ENV0 + ENV_GASLIMIT, j_get(env, K_GASLIMIT_ENV));
-    dp_emit_word(DP_ENV, DP_ENV0 + ENV_BASEFEE, dp_fee(free, j_get(env, K_BASEFEE)));
-    dp_emit_word(DP_ENV, DP_ENV0 + ENV_PREVRANDAO, j_get(env, K_RANDOM));
-    dp_emit_word(DP_ENV, DP_ENV0 + ENV_DIFFICULTY, j_get(env, K_DIFFICULTY));
-    dp_emit_word(DP_ENV, DP_ENV0 + ENV_EXCESS_BLOB_GAS, j_get(env, K_EXCESS_BLOB));
+    dp_emit_word(Dp.Env, Dp.Env0 + ENV_NUMBER, j_get(env, K_NUMBER));
+    dp_emit_word(Dp.Env, Dp.Env0 + ENV_TIMESTAMP, j_get(env, K_TIMESTAMP));
+    dp_emit_word(Dp.Env, Dp.Env0 + ENV_GASLIMIT, j_get(env, K_GASLIMIT_ENV));
+    dp_emit_word(Dp.Env, Dp.Env0 + ENV_BASEFEE, dp_fee(free, j_get(env, K_BASEFEE)));
+    dp_emit_word(Dp.Env, Dp.Env0 + ENV_PREVRANDAO, j_get(env, K_RANDOM));
+    dp_emit_word(Dp.Env, Dp.Env0 + ENV_DIFFICULTY, j_get(env, K_DIFFICULTY));
+    dp_emit_word(Dp.Env, Dp.Env0 + ENV_EXCESS_BLOB_GAS, j_get(env, K_EXCESS_BLOB));
     // transaction, typed as statetest.tl's st_load_tx types it
     let ty = 0;
     let al = j_at(j_get(tx, K_ACCESS), st_d);
@@ -467,15 +480,15 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
     if au != 0 {
         ty = 4;
     }
-    dp_kv(DP_TX, DP_TYPE);
+    dp_kv(Dp.Tx, Dp.Type);
     put('0');
     put('x');
     put_num(ty);
     put('\n');
-    dp_kv(DP_TX, DP_FROM);
+    dp_kv(Dp.Tx, Dp.From);
     dp_emit_addr_node(j_get(tx, K_SENDER));
     put('\n');
-    dp_kv(DP_TX, DP_TO);
+    dp_kv(Dp.Tx, Dp.To);
     let to = j_get(tx, K_TO);
     if j_len(to) == 0 {
         put('-');
@@ -483,24 +496,24 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
         dp_emit_addr_node(to);
     }
     put('\n');
-    dp_emit_word(DP_TX, DP_NONCE, j_get(tx, K_NONCE));
-    dp_emit_word(DP_TX, DP_VALUE, j_at(j_get(tx, K_VALUE), st_v));
-    dp_emit_word(DP_TX, DP_GAS, j_at(j_get(tx, K_GASLIMIT), st_g));
+    dp_emit_word(Dp.Tx, Dp.Nonce, j_get(tx, K_NONCE));
+    dp_emit_word(Dp.Tx, Dp.Value, j_at(j_get(tx, K_VALUE), st_v));
+    dp_emit_word(Dp.Tx, Dp.Gas, j_at(j_get(tx, K_GASLIMIT), st_g));
     if j_get(tx, K_GASPRICE) != 0 {
-        dp_emit_word(DP_TX, DP_GASPRICE, dp_fee(free, j_get(tx, K_GASPRICE)));
+        dp_emit_word(Dp.Tx, Dp.Gasprice, dp_fee(free, j_get(tx, K_GASPRICE)));
     }
     if j_get(tx, K_MAXFEE) != 0 {
-        dp_emit_word(DP_TX, DP_MAXFEE, dp_fee(free, j_get(tx, K_MAXFEE)));
+        dp_emit_word(Dp.Tx, Dp.Maxfee, dp_fee(free, j_get(tx, K_MAXFEE)));
     }
     if j_get(tx, K_MAXPRIO) != 0 {
-        dp_emit_word(DP_TX, DP_MAXPRIO, dp_fee(free, j_get(tx, K_MAXPRIO)));
+        dp_emit_word(Dp.Tx, Dp.Maxprio, dp_fee(free, j_get(tx, K_MAXPRIO)));
     }
     if j_get(tx, K_MAXBLOBFEE) != 0 {
-        dp_emit_word(DP_TX, DP_MAXBLOBFEE, dp_fee(free, j_get(tx, K_MAXBLOBFEE)));
+        dp_emit_word(Dp.Tx, Dp.Maxblobfee, dp_fee(free, j_get(tx, K_MAXBLOBFEE)));
     }
     let data = j_at(j_get(tx, K_DATA), st_d);
     let dl = j_hex_len(data);
-    dp_kv(DP_TX, DP_DATA);
+    dp_kv(Dp.Tx, Dp.Data);
     if dl == 0 {
         put('-');
     } else {
@@ -513,7 +526,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
         let a = 0;
         while a < na fuel J_STEPS {
             let e = j_at(al, a);
-            dp_kv(DP_TX, DP_ACCESS);
+            dp_kv(Dp.Tx, Dp.Access);
             dp_emit_addr_node(j_get(e, K_ADDRESS));
             put('\n');
             let keys = j_get(e, K_KEYS);
@@ -521,7 +534,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
             if m > J_STEPS { dp_bad(99); return 0; }
             let q = 0;
             while q < m fuel J_STEPS {
-                dp_emit_word(DP_TX, DP_KEY, j_at(keys, q));
+                dp_emit_word(Dp.Tx, Dp.Key, j_at(keys, q));
                 q = q + 1;
             }
             a = a + 1;
@@ -537,7 +550,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
             if y == 0 {
                 y = j_get(e, K_V);
             }
-            dp_kv(DP_TX, DP_AUTH);
+            dp_kv(Dp.Tx, Dp.Auth);
             dp_emit_hex(j_get(e, K_CHAINID));
             put(' ');
             dp_emit_addr_node(j_get(e, K_ADDRESS));
@@ -561,11 +574,11 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
         if nb > J_STEPS { dp_bad(99); return 0; }
         let b = 0;
         while b < nb fuel J_STEPS {
-            dp_emit_word(DP_TX, DP_BLOB, j_at(bh, b));
+            dp_emit_word(Dp.Tx, Dp.Blob, j_at(bh, b));
             b = b + 1;
         }
     }
-    dp_puts(DP_RUN);
+    dp_puts(Dp.Run);
     put('\n');
     return 0;
 }
@@ -781,11 +794,11 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
 @span(ib, inl) fn dp_set_fork(ib: u64, inl: u64) -> u64 {
     let id = dp_id(ib, inl, 1);
     dp_tempo = Fork.None;
-    if id == DP_CANCUN + 1 {
+    if dp_kwid(id) == Dp.Cancun {
         dp_fork = FORK_CANCUN;
-    } else if id == DP_PRAGUE + 1 {
+    } else if dp_kwid(id) == Dp.Prague {
         dp_fork = FORK_PRAGUE;
-    } else if id == DP_OSAKA + 1 {
+    } else if dp_kwid(id) == Dp.Osaka {
         dp_fork = FORK_OSAKA;
     } else {
         dp_fork = FORK_OSAKA;
@@ -841,11 +854,11 @@ fn dp_txset(f: u64, w: u64) -> u64 {
     let id = dp_id(ib, inl, 1);
     if id == 0 { dp_bad(99); return 0; }
     let f = id - 1;
-    if f == DP_AUTH {
+    if Dp(f) == Dp.Auth {
         tx_add_auth(dp_word(ib, inl, 2), dp_word(ib, inl, 3), dp_word(ib, inl, 4), dp_word(ib, inl, 5), dp_word(ib, inl, 6), dp_word(ib, inl, 7));
         return 0;
     }
-    if f == DP_TO {
+    if Dp(f) == Dp.To {
         let c = w_new();
         if dp_tl[2] == 1 && dp_at(ib, inl, dp_ts[2], 0) == '-' {
             w_set64(c, 1);
@@ -853,34 +866,34 @@ fn dp_txset(f: u64, w: u64) -> u64 {
             dp_txset(TX_TO, dp_word(ib, inl, 2));
         }
         dp_txset(TX_IS_CREATE, c);
-    } else if f == DP_DATA {
+    } else if Dp(f) == Dp.Data {
         let b = dp_bytes(ib, inl, 2);
         tx_set_data(b, 0, dp_blen);
-    } else if f == DP_ACCESS {
+    } else if Dp(f) == Dp.Access {
         dp_lastj = tx_add_access(dp_word(ib, inl, 2));
-    } else if f == DP_KEY {
+    } else if Dp(f) == Dp.Key {
         tx_add_access_key(dp_lastj, dp_word(ib, inl, 2));
-    } else if f == DP_BLOB {
+    } else if Dp(f) == Dp.Blob {
         tx_add_blob_hash(dp_word(ib, inl, 2));
-    } else if f == DP_TYPE {
+    } else if Dp(f) == Dp.Type {
         dp_txset(TX_TYPE, dp_word(ib, inl, 2));
-    } else if f == DP_FROM {
+    } else if Dp(f) == Dp.From {
         dp_txset(TX_SENDER, dp_word(ib, inl, 2));
-    } else if f == DP_VALUE {
+    } else if Dp(f) == Dp.Value {
         dp_txset(TX_VALUE, dp_word(ib, inl, 2));
-    } else if f == DP_GAS {
+    } else if Dp(f) == Dp.Gas {
         dp_txset(TX_GASLIMIT, dp_word(ib, inl, 2));
-    } else if f == DP_GASPRICE {
+    } else if Dp(f) == Dp.Gasprice {
         dp_txset(TX_GASPRICE, dp_word(ib, inl, 2));
-    } else if f == DP_MAXFEE {
+    } else if Dp(f) == Dp.Maxfee {
         dp_txset(TX_MAX_FEE, dp_word(ib, inl, 2));
-    } else if f == DP_MAXPRIO {
+    } else if Dp(f) == Dp.Maxprio {
         dp_txset(TX_MAX_PRIORITY, dp_word(ib, inl, 2));
-    } else if f == DP_NONCE {
+    } else if Dp(f) == Dp.Nonce {
         dp_txset(TX_NONCE, dp_word(ib, inl, 2));
-    } else if f == DP_MAXBLOBFEE {
+    } else if Dp(f) == Dp.Maxblobfee {
         dp_txset(TX_MAX_BLOB_FEE, dp_word(ib, inl, 2));
-    } else if f == DP_RAW {
+    } else if Dp(f) == Dp.Raw {
         // kept as a block body carries it: an RLP string of the envelope
         let m = dp_tok_blen(ib, inl, 2);
         if m > DP_RAWCAP - 3 { dp_bad(99); return 0; }
@@ -905,7 +918,7 @@ fn dp_txset(f: u64, w: u64) -> u64 {
             k = k + 1;
         }
         dp_rawn = h + m;
-    } else if f == DP_CHAINID {
+    } else if Dp(f) == Dp.Chainid {
         dp_txset(TX_CHAIN, dp_word(ib, inl, 2));
         let one = w_new();
         w_set64(one, 1);
@@ -986,7 +999,7 @@ fn dp_txset(f: u64, w: u64) -> u64 {
     while k < n fuel ST_ACCTS {
         let a = dp_ld64(idx, nb, k);
         if a >= SX_MAXA { dp_bad(99); return 0; }
-        dp_puts(DP_ACCT);
+        dp_puts(Dp.Acct);
         put(' ');
         dp_put_addr(acct_addr(a));
         put(' ');
@@ -1044,7 +1057,7 @@ fn dp_txset(f: u64, w: u64) -> u64 {
     dp_sort(sl, snb, q, 1, kv, kvb);
     let r = 0;
     while r < q fuel J_STEPS {
-        dp_puts(DP_SLOT);
+        dp_puts(Dp.Slot);
         put(' ');
         dp_put_addr(acct_addr(a));
         put(' ');
@@ -1077,7 +1090,7 @@ fn dp_txset(f: u64, w: u64) -> u64 {
             r = tx_run();
         }
     }
-    dp_puts(DP_CASE);
+    dp_puts(Dp.Case);
     put(' ');
     let ll = dp_ll;
     if ll > J_STEPS { dp_bad(99); return 0; }
@@ -1101,7 +1114,7 @@ fn dp_txset(f: u64, w: u64) -> u64 {
         put_s('u', 's', ' ', 0);
         put_num(tz_status);
         put('\n');
-        dp_puts(DP_GAS);
+        dp_puts(Dp.Gas);
         put(' ');
         put_num(tz_gas_used);
         put('\n');
@@ -1143,11 +1156,11 @@ fn dp_txset(f: u64, w: u64) -> u64 {
         if it >= J_STEPS { dp_bad(99); return 0; }
         dp_split(p, n, ls, le);
         let id = dp_id(p, n, 0);
-        if id == DP_CASE + 1 {
+        if dp_kwid(id) == Dp.Case {
             dp_case_start(ls, le);
-        } else if id == DP_FORK + 1 {
+        } else if dp_kwid(id) == Dp.Fork {
             dp_set_fork(p, n);
-        } else if id == DP_ACCT + 1 {
+        } else if dp_kwid(id) == Dp.Acct {
             let i = acct_get(dp_word(p, n, 1));
             if i >= SX_MAXA { dp_bad(99); return 0; }
             acct_set_nonce(i, w_low64(dp_word(p, n, 2)));
@@ -1160,19 +1173,19 @@ fn dp_txset(f: u64, w: u64) -> u64 {
             } else {
                 dp_bytes_m(p, n, 4, 0, 8);
             }
-        } else if id == DP_SLOT + 1 {
+        } else if dp_kwid(id) == Dp.Slot {
             sto_set(acct_get(dp_word(p, n, 1)), dp_word(p, n, 2), dp_word(p, n, 3));
-        } else if id == DP_ENV + 1 {
+        } else if dp_kwid(id) == Dp.Env {
             let k = dp_id(p, n, 1);
-            let ei = wsub(k, DP_ENV0 + 1);     // k in DP_ENV0 + 1 .. DP_ENV0 + 8
+            let ei = wsub(k, Dp.Env0 + 1);     // k in Dp.Env0 + 1 .. Dp.Env0 + 8
             if ei < 8 {
                 w_copy(dp_env + 32 * ei, dp_word(p, n, 2));
-            } else if k == DP_CHAINID + 1 {
+            } else if dp_kwid(k) == Dp.Chainid {
                 w_copy(dp_env + 32 * ENV_CHAINID, dp_word(p, n, 2));
             }
-        } else if id == DP_TX + 1 {
+        } else if dp_kwid(id) == Dp.Tx {
             dp_tx_field(p, n);
-        } else if id == DP_RUN + 1 {
+        } else if dp_kwid(id) == Dp.Run {
             dp_run(p, n);
             cases = wadd(cases, 1);
         }
