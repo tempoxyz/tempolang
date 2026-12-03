@@ -778,6 +778,7 @@ fn xin_role_f(s: u64) -> u64 {
     xin_ans0 = xo_map(XIN_ANS, XO_PRIV | XO_POP);
     xin_s = s;
     xin_fy_n = imp_env(bufaddr(xin_k_fy), 13, 0);
+    xin_fy_d = xin_fy_at(imp_env(bufaddr(xin_k_fyd), 14, 0));
     xin_role = XinRole.Worker;
     xin_f0 = xo_faults();
     return 0;
@@ -788,13 +789,22 @@ fn xin_role_f(s: u64) -> u64 {
 // flight (store/state_r3.tl sr3_fy_wait: the close word r3_close posts),
 // at most XIN_FY_MAX a close, so r3's workers have the pool's CPUs while
 // the leader, or a verifier's import, waits for the root.
+// TL_XE_FYDEPTH=p (1 .. 100; off by default: every close): only while
+// admission's pooled count (xin_pooled) is at least p% of xin_full_at, so a
+// front with a shallow pool keeps admitting through the close and only a
+// backlog of blocks the pool already holds pays for the r3 workers' CPUs.
 const XIN_FY_MAX = 20000000;
 var xin_k_fy: [u8; 16] = "TL_XE_FYIELD=";
+var xin_k_fyd: [u8; 16] = "TL_XE_FYDEPTH=";
 var xin_fy_n: u64;
+var xin_fy_d: u64;                 // the pooled count it sleeps from (0: always)
 var xin_fy_ns: u64;                // ns this worker slept through closes
 var xin_fy_k: u64;                 // its sleeps
 fn xin_fy() -> u64 {
     if xin_role != XinRole.Worker || xin_s >= xin_fy_n {
+        return 0;
+    }
+    if xin_fy_d != 0 && xin_pooled() < xin_fy_d {
         return 0;
     }
     let ns = sr3_fy_wait(XIN_FY_MAX);
@@ -803,6 +813,19 @@ fn xin_fy() -> u64 {
         xin_fy_k = wadd(xin_fy_k, 1);
     }
     return 0;
+}
+
+// TL_XE_FYDEPTH's p as the pooled count xin_fy sleeps from: p% of
+// xin_full_at, at least 1; 0 (always) for p 0 or over 100.
+@total fn xin_fy_at(p: u64) -> u64 {
+    if p == 0 || p > 100 {
+        return 0;
+    }
+    let d = xin_full / 100 * p;
+    if d == 0 {
+        return 1;
+    }
+    return d;
 }
 
 // A front worker's loop (node/rpc_fw.tl fw_loop) each turn: TL_XE_FYIELD's
