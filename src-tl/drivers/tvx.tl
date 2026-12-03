@@ -35,6 +35,11 @@ var tvx_call: [u8; MAX_FN];
 var tvx_st: [u8; MAX_FN];
 var tvx_stg1: [u64; 4096];
 
+// src.tl's eqx-mode hook (tvx/eq.tl tvs_eqret): tvx never sets tvs_eqx.
+fn tvs_eqret(f: u64, r: u64) -> u64 {
+    return 0;
+}
+
 // Commit the staged undischarged calls of caller i's chosen run.
 fn tvx_commit(i: u64, n: u64, from1: u64, ovf: u64) -> u64 {
     if ovf && i < MAX_FN {

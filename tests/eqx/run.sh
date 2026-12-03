@@ -56,10 +56,25 @@ for tg in 'hd_spend == xe_spend' 'hd_ftt_sg == np_sstore' 'hd_ftt_sg == xe_sst_g
     fi
 done
 [ $rc = 0 ] || { echo "eqx: FAIL: exit $rc"; fail=1; }
+# every target compared some path (a proof over no path proves nothing)
+if grep -qE '^eqx: paths: .* 0 with both results compared|^eqx: paths: .*statements compared 0[,;]' "$T/base.txt"; then
+    echo "eqx: FAIL: a target compared no path"; fail=1
+fi
+# an inlined callee's @span(return, m) is assumed only where tl0c proved it,
+# never for a @trusted callee: check each one eqx names against the input
+for f in $(sed -n 's/^eqx: contracts assumed: entry.*; return//p' "$T/base.txt"); do
+    if grep -qE "@trusted.*fn $f\(" "$IN"; then
+        echo "eqx: FAIL: the return contract of @trusted $f was assumed"; fail=1
+    fi
+done
 echo "eqx: proof $((s1 - s0)) s"
 
 # mutants: NAME, a tab, the target that must refute it, a tab, then a perl
-# -0 substitution that must change the input exactly once
+# -0 substitution that must change the input exactly once. hd_tw_trusted
+# makes hd_tw @trusted: its @span(return, 32) is then not proven, so eqx must
+# not assume it, and hd_spend's wide path may trap; hd_tw_unproven
+# moves hd_tw's result one byte past what its @span(return, 32) allows, a
+# return tl0c cannot prove: the contract must not be assumed either
 mutants() {
 cat <<'EOF'
 xe_guard_scale	hd_spend == xe_spend	s/(if x > XE_U64 - )\(XE_SCALE - 1\)( \{)/$1XE_SCALE$2/
@@ -80,6 +95,8 @@ np_reset_swap	hd_ftt_sg == np_sstore	s/(g = wadd\(g, gp\(GP_SSTORE_)RESET\)\);/$
 xe_sst_off1	hd_ftt_sg == xe_sst_gas	s/(if eqcv == 1 \|\| eqoc == 0 \{\n\s*return 100;\n\s*\}\n\s*return )2900;/${1}2901;/
 xe_sst_dirty_drop	hd_ftt_sg == xe_sst_gas	s/if eqcv == 1 \|\| eqoc == 0 \{/if eqcv == 1 {/
 sg_restore_flip	hd_ftt_sg == xe_sst_gas	s/(rf = wsub\(0, gp\(GP_SSTORE_CLEAR_REFUND\)\);\n\s*\} else if w_is_zero\(val\) \{\n\s*rf = gp\(GP_SSTORE_CLEAR_REFUND\);\n\s*\}\n\s*\}\n\s*if w_eq\(orig, val\)) \{/$1 == 0 {/
+hd_tw_trusted	hd_spend == xe_spend	s/(\@span\(return, 32\) \@pre\(k < 24\) fn hd_tw\()/\@trusted("t") $1/
+hd_tw_unproven	hd_spend == xe_spend	s/(\n\s*return hd_w \+ 32 \* k)(;\n\})/$1 + 1$2/
 EOF
 }
 nm=0
@@ -95,7 +112,12 @@ while IFS='	' read -r name tg sub; do
     "$T/eqx" - < "$T/m.tl" > "$T/m.txt" 2>&1
     r=$?
     line=$(grep "^eqx: $tg " "$T/m.txt")
-    if [ $r != 0 ] && echo "$line" | grep -q ' FAIL .* path [01]'; then
+    # refuted only by a comparison that failed ((a), (b), (c) or a
+    # statement), or by a side that traps where the unmutated target traps
+    # on no path (it held); never by a skip or the path budget
+    why='\(a\)|\(b\)|\(c\)|statement '
+    grep -q "^eqx: $tg ok (" "$T/base.txt" && why="$why|a side trapped"
+    if [ $r != 0 ] && echo "$line" | grep -qE " FAIL ($why).* path [01]"; then
         nk=$((nk + 1))
         echo "eqx: mutant $name refuted: ${line#eqx: }"
     else

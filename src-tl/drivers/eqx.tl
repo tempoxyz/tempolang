@@ -140,7 +140,7 @@ fn eqx_read_list() -> u64 {
     return 0;
 }
 
-var eqx_lits: [u8; 1024] = "eqx: |hd_spend == xe_spend| ok (| paths, | lemmas)| FAIL | path |(a) word at d != xe_spend|(b) xe_spend == XE_U64 on a u64 branch|(c) a quotient == XE_U64|a side trapped|outside the fragment: |path budget|functions not found|eqx: paths: | refuted by folding, | by L1, | hd_spend exits, | outside the precondition, | with both results compared (a); uses: L1 | L2 | L3 |; checker facts assumed |eqx: lemma spot checks | ok| feasible, | == | statements)|statement | != | feasible (compared), | outside the word partition, | exits, | refuted by folding; statements compared |, excluded by a precondition |";
+var eqx_lits: [u8; 1024] = "eqx: |hd_spend == xe_spend| ok (| paths, | lemmas)| FAIL | path |(a) word at d != xe_spend|(b) xe_spend == XE_U64 on a u64 branch|(c) a quotient == XE_U64|a side trapped|outside the fragment: |path budget|functions not found|eqx: paths: | refuted by folding, | by L1, | hd_spend exits, | outside the precondition, | with both results compared (a); uses: L1 | L2 | L3 |; checker facts assumed |eqx: lemma spot checks | ok| feasible, | == | statements)|statement | != | feasible (compared), | outside the word partition, | exits, | refuted by folding; statements compared |, excluded by a precondition |eqx: contracts assumed: entry|; return|";
 fn eqx_lit(k: u64) -> u64 {
     let n = 0;
     let i = 0;
@@ -157,6 +157,32 @@ fn eqx_lit(k: u64) -> u64 {
         } else if n == k {
             put(c);
         }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Function f's name.
+fn eqx_fname(f: u64) -> u64 {
+    if f >= MAX_FN {
+        return 0;
+    }
+    let s = fl_sym[f];
+    if s >= SYM_CAP {
+        return 0;
+    }
+    let a = sym_start[s];
+    let n = sym_len[s];
+    if a >= POOL_CAP || n > POOL_CAP - a {
+        return 0;
+    }
+    let i = 0;
+    while i < n && i < 4096 fuel 4096 {
+        let j = a + i;
+        if j >= POOL_CAP {
+            return 0;
+        }
+        put(sym_pool[j]);
         i = i + 1;
     }
     return 0;
@@ -275,7 +301,8 @@ fn main() -> u64 {
     eqx_lit(22);
     put_num(tve_nassume);
     put(10);
-    let bad = r != 0 || sp == 0;
+    // a target that compared no path proves nothing
+    let bad = r != 0 || sp == 0 || tve_ncmp == 0;
     // the table targets
     let t = 2;
     while t <= TVE_NT fuel 16 {
@@ -327,8 +354,28 @@ fn main() -> u64 {
         eqx_lit(22);
         put_num(tve_nassume);
         put(10);
+        if tve_ncmp == 0 {
+            bad = 1;
+        }
         t = t + 1;
     }
+    // the contracts assumed as checker facts: entry (tve_spanfacts) and
+    // an inlined callee's return (src.tl tvs_eqret)
+    eqx_lit(35);
+    let i = 0;
+    while i < tve_nsaf && i < 64 fuel 64 {
+        put(' ');
+        eqx_fname(tve_saf[i]);
+        i = i + 1;
+    }
+    eqx_lit(36);
+    i = 0;
+    while i < tvs_eqrn && i < 64 fuel 64 {
+        put(' ');
+        eqx_fname(tvs_eqrf[i]);
+        i = i + 1;
+    }
+    put(10);
     flush();
     if bad {
         return 1;

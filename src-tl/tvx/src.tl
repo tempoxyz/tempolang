@@ -70,11 +70,9 @@ var tvs_tforked: u64;
 var tvs_xnl: u64;
 // the trap that ended the run was a body check on a value loaded from memory
 var tvs_tglob: u64;
-// eqx mode (src-tl/tvx/eq.tl sets it): every call is inlined except to
-// symbols with tvs_eqo[s] != 0, constant divisors are exact UDIV terms,
-// viszero(a, n) for a constant n in 8..64, n % 8 == 0, is
-// BOOL(EQ(OR of its 8-byte loads)), and a u64 global's load is bounded by
-// the checker's invariant of it (sf_ghi: its @range, its stores).
+// eqx mode (tvx/eq.tl sets it): every call inlined but to tvs_eqo[s] != 0 symbols, constant divisors
+// exact UDIV terms, viszero(a, n) (n constant in 8..64, n % 8 == 0) BOOL(EQ(OR of its 8-byte loads)), a
+// u64 global's load bounded by the checker's invariant of it (sf_ghi), an inlined result by tvs_eqret.
 var tvs_eqx: u64;
 var tvs_eqo: [u8; SYM_CAP];
 // eqx word predicates: a call to s with tvs_eqw[s] == 1 (w_eq(a, b)) or 2
@@ -1096,6 +1094,7 @@ fn tvs_contract(f: u64, mode: u64, cb: u64) -> u64 {
         tvs_en = en0;
         tvh_tp = tp0;
         tvs_cn = cb;
+        if tvs_eqx != 0 { tvs_eqret(f, r); }
         return r;
     }
     // intrinsics

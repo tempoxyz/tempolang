@@ -182,6 +182,112 @@ fn tve_sym(k: u64) -> u64 {
 // Run function i's source on the current path with its parameters bound
 // to tvs_cav[0..n): one tvc_out(TVC_SRC, ..). The entry span checks of i
 // are not modeled (its @span is a precondition of the result).
+// The result r of an inlined call (src.tl tvs_call, eqx mode only) of f,
+// whose @span(return, m) (m a constant) tl0c proved at every return (no
+// site of f left unproven; never a @trusted f): r < 2^47 - m, a checker
+// fact assumed; the callees it held for in tvs_eqrf.
+var tvs_eqrf: [u64; 64];
+var tvs_eqrn: u64;
+fn tvs_eqret(f: u64, r: u64) -> u64 {
+    if f >= MAX_FN {
+        return 0;
+    }
+    let y = fl_sym[f];
+    if y >= SYM_CAP {
+        return 0;
+    }
+    let t = rg_spn[y];
+    // tl0c proved every site of f: none left unproven (sf_nun), so its
+    // returns met the contract
+    if t == 0 || t >= MAX_TOK || (sf_attr[y] & SF_A_TRUSTED) != 0 || f >= SF_FN || sf_nun[f] != 0 {
+        return 0;
+    }
+    let e = sf_match(t - 1);
+    let g = 0;
+    while g < 256 && t < MAX_TOK - 8 && t + 2 < e fuel 256 {
+        g = g + 1;
+        let lk = rg_slen(f, t + 2);
+        if sf_iskw(t, S_RETURN) && lk == 1 && rg_sc < SF_ADDR_TOP {
+            tvp_bound(r, 0, SF_ADDR_TOP - rg_sc - 1);
+            tvs_nassume = wadd(tvs_nassume, 1);
+            let i = 0;
+            while i < tvs_eqrn && i < 64 && tvs_eqrf[i] != f fuel 64 {
+                i = i + 1;
+            }
+            if i == tvs_eqrn && i < 64 {
+                tvs_eqrf[i] = f;
+                tvs_eqrn = i + 1;
+            }
+            return 0;
+        }
+        t = t + 4 + 2 * (rg_sw == 3);
+    }
+    return 0;
+}
+
+// The functions whose entry contract tve_spanfacts assumed, for the report.
+var tve_saf: [u64; 64];
+var tve_nsaf: u64;
+fn tve_safn(f: u64) -> u64 {
+    let i = 0;
+    while i < tve_nsaf && i < 64 fuel 64 {
+        if tve_saf[i] == f {
+            return 0;
+        }
+        i = i + 1;
+    }
+    if tve_nsaf < 64 {
+        tve_saf[tve_nsaf] = f;
+        tve_nsaf = tve_nsaf + 1;
+    }
+    return 0;
+}
+
+// f's @span(p, m) regions, m a constant, when the checker proved them at
+// every call (a modular contract, tvs_cfn: no entry check): p < 2^47 - m,
+// each a checker fact assumed. Its run would otherwise see p unbounded and
+// trap at a callee's emitted entry check that no caller can reach.
+fn tve_spanfacts(f: u64) -> u64 {
+    if tvs_cfn(f) == 0 {
+        return 0;
+    }
+    let y = fl_sym[f];
+    if y >= SYM_CAP {
+        return 0;
+    }
+    let np = fn_np[y];
+    let t = rg_spn[y];
+    if t == 0 || t >= MAX_TOK {
+        return 0;
+    }
+    let e = sf_match(t - 1);
+    let g = 0;
+    while g < 256 && t < MAX_TOK - 8 && t + 2 < e fuel 256 {
+        g = g + 1;
+        let pk = SF_NONE;
+        if sf_iskw(t, S_RETURN) == 0 {
+            pk = rg_pof(f, tok_val[t]);
+        }
+        let lk = rg_slen(f, t + 2);
+        let nk = rg_sc;
+        let sw = rg_sw;
+        if pk != SF_NONE && pk < np && pk < 64 && lk == 1 && nk < SF_ADDR_TOP {
+            let pv = tvs_spv(f, y, pk, 1, 0);
+            if pv != MAX_TOK {
+                tvp_bound(pv, 0, SF_ADDR_TOP - nk - 1);
+                tvs_nassume = wadd(tvs_nassume, 1);
+                tve_safn(f);
+            }
+        }
+        let st = 4;
+        if sw == 3 {
+            st = 6;
+        }
+        t = t + st;
+    }
+    return 0;
+}
+
 fn tve_run(i: u64, n: u64) -> u64 {
     tvs_fn = i;
     tvs_st = 0;
@@ -205,6 +311,7 @@ fn tve_run(i: u64, n: u64) -> u64 {
     if tvs_st != 0 {
         return 0;
     }
+    tve_spanfacts(i);
     tvh_tp = b;
     tvs_block(TVS_DEP);
     if tvs_st != 0 {
