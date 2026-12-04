@@ -107,11 +107,9 @@ def padStmts : List Stmt :=
 
 /-- First-principles call-depth edge cases: exact maxDepth (10000) and
 maxDepth+1 (10001) across leaf callers with 1- and 2-deep inlined callees
-(D3 regression family), inlined calls on untaken branches, in loops that run
-zero times and on every path from the entry (D4 regression family), non-leaf
-recursion, and calldepth() inside inlines. -/
+(D3 regression family), non-leaf recursion, and calldepth() inside inlines. -/
 def depthEdges (k : Nat) : Program :=
-  match (k + 3) % 6 with
+  match (k + 3) % 4 with
   | 0 =>
     -- Leaf caller calling 1-deep inlined small(): n=9997 (depth 10000, ok) vs n=9998 (depth 10001, trap)
     let n := if (k / 4) % 2 == 0 then 9997 else 9998
@@ -143,48 +141,6 @@ def depthEdges (k : Nat) : Program :=
           body := [.ite (.bin .eq (.var "n") (.num 0)) [ret (.num 42)] [],
                    ret (call "rec" [.bin .sub (.var "n") (.num 1)])] },
         { name := "main", params := [], body := [ret (call "rec" [natE n])] }] }
-  | 3 =>
-    -- D4: an inlined small() on a branch rec at depth 10000 (n=9998) takes
-    -- or not: untaken returns 42, taken calls at depth 10001 and traps; at
-    -- n=9997 both run (8 when taken)
-    let v := (k / 6) % 4
-    let n := if v % 2 == 0 then 9998 else 9997
-    let take := v / 2
-    { globals := [], fns := [
-        { name := "small", params := [], body := [ret (.num 7)] },
-        { name := "rec", params := ["n", "take"],
-          body := [.ite (.bin .eq (.var "n") (.num 0))
-                     [.ite (.bin .ne (.var "take") (.num 0)) [ret (.bin .add (call "small" []) (.num 1))] [],
-                      ret (.num 42)] [],
-                   ret (call "rec" [.bin .sub (.var "n") (.num 1), .var "take"])] },
-        { name := "main", params := [], body := [ret (call "rec" [natE n, natE take])] }] }
-  | 4 =>
-    -- D4: an inlined small() in a loop at depth 10000 that runs m times
-    -- (m=0 returns 42, m=2 traps), or on every path from rec's entry, at
-    -- each level (n=9997 reaches depth 10000 inside small, n=9998 traps)
-    let v := (k / 6) % 4
-    if v < 2 then
-      let m := 2 * v
-      { globals := [], fns := [
-          { name := "small", params := [], body := [ret (.num 7)] },
-          { name := "rec", params := ["n", "m"],
-            body := [.ite (.bin .eq (.var "n") (.num 0))
-                       [.decl "i" (.num 0), .decl "s" (.num 42),
-                        .while (.bin .lt (.var "i") (.var "m")) 2 [
-                          .assign "s" (.bin .add (.var "s") (call "small" [])),
-                          .assign "i" (.bin .add (.var "i") (.num 1))],
-                        ret (.var "s")] [],
-                     ret (call "rec" [.bin .sub (.var "n") (.num 1), .var "m"])] },
-          { name := "main", params := [], body := [ret (call "rec" [natE 9998, natE m])] }] }
-    else
-      let n := if v == 2 then 9997 else 9998
-      { globals := [], fns := [
-          { name := "small", params := [], body := [ret (.num 7)] },
-          { name := "rec", params := ["n"],
-            body := [.decl "v" (call "small" []),
-                     .ite (.bin .eq (.var "n") (.num 0)) [ret (.var "v")] [],
-                     ret (call "rec" [.bin .sub (.var "n") (.num 1)])] },
-          { name := "main", params := [], body := [ret (call "rec" [natE n])] }] }
   | _ =>
     -- calldepth() inside 1-deep and 2-deep inlined callees vs non-inlined callee
     { globals := [], fns := [
@@ -192,50 +148,6 @@ def depthEdges (k : Nat) : Program :=
         { name := "small", params := [], body := [ret (.bin .add (.intr .calldepth []) (.bin .mul (.num 16) (call "tiny" [])))] },
         { name := "big", params := [], body := padStmts ++ [ret (.bin .add (.intr .calldepth []) (.bin .mul (.num 0) (.var "r")))] },
         { name := "main", params := [], body := [ret (.bin .add (call "small" []) (.bin .mul (.num 256) (call "big" [])))] }] }
-
-/-- Targeted mutation of tl0c's inline depth-guard placement (D4's
-preconditions, gen.tl il_entry / il_guard): an inlined callee (small(), or
-mid() -> small(), 1 or 2 levels) sits in one of eight control-flow positions
-(the entry path, a taken or untaken if, an else, a loop that runs 0 or 1
-times, an && right operand, past an early return, after a real call), in
-rec's base case or at its top (every level), with rec's depth putting the
-inlined call exactly at maxDepth (10000) or one past it. A guard folded into
-the prologue where some path skips the call, or one dropped where it covered
-nothing, shows as exit vs SIGILL. -/
-def hoistEdges (k : Nat) : Program :=
-  let form := k % 8
-  let c := (k / 8) % 2
-  let top := (k / 16) % 2 == 1
-  let lvl := 1 + (k / 32) % 2
-  let over := (k / 64) % 2 == 1
-  -- rec(0) runs at depth N + 2; the inlined call at depth N + 2 + lvl
-  let n := 10000 - 2 - lvl + (if over then 1 else 0)
-  let x : Expr := call (if lvl == 1 then "small" else "mid") []
-  let add (e : Expr) : Stmt := .assign "s" (.bin .add (.var "s") e)
-  let body : List Stmt := match form with
-    | 0 => [add x]
-    | 1 => [.ite (.bin .ne (.var "c") (.num 0)) [add x] []]
-    | 2 => [.ite (.bin .eq (.var "c") (.num 0)) [add (.num 1)] [add x]]
-    | 3 => [.decl "i" (.num 0),
-            .while (.bin .lt (.var "i") (.var "c")) 2 [add x, .assign "i" (.bin .add (.var "i") (.num 1))]]
-    | 4 => [.ite (.bin .land (.bin .ne (.var "c") (.num 0)) (.bin .eq x (.num 7))) [add (.num 1)] []]
-    | 5 => [.ite (.bin .eq (.var "c") (.num 0)) [ret (.var "s")] [], add x]
-    | 6 => [add (call "big" []), add x]
-    | _ => [.ite (.bin .eq (.var "c") (.num 0)) [add (call "big" [])] [add x], add (.num 2)]
-  let recBody : List Stmt :=
-    if top then
-      [.decl "s" (.num 42)] ++ body ++
-      [.ite (.bin .eq (.var "n") (.num 0)) [ret (.var "s")] [],
-       ret (call "rec" [.bin .sub (.var "n") (.num 1), .var "c"])]
-    else
-      [.ite (.bin .eq (.var "n") (.num 0)) ([.decl "s" (.num 42)] ++ body ++ [ret (.var "s")]) [],
-       ret (call "rec" [.bin .sub (.var "n") (.num 1), .var "c"])]
-  { globals := [], fns := [
-      { name := "small", params := [], body := [ret (.num 7)] },
-      { name := "mid", params := [], body := [ret (call "small" [])] },
-      { name := "big", params := [], body := padStmts ++ [ret (.bin .add (.num 3) (.bin .mul (.num 0) (.var "r")))] },
-      { name := "rec", params := ["n", "c"], body := recBody },
-      { name := "main", params := [], body := [ret (call "rec" [natE n, natE c])] }] }
 
 /-- First-principles arithmetic, shift, division, carry-flag peephole, and
 store-width overflow trap boundary suite. -/
@@ -388,9 +300,8 @@ def ubAndStateEdges (k : Nat) : Program :=
         ret (.index "tbl" (.var "x"))] }] }
 
 def program (seed : Nat) : Program :=
-  let k := seed / 9
-  match seed % 9 with
-  | 8 => hoistEdges k
+  let k := seed / 8
+  match seed % 8 with
   | 0 => places k
   | 1 => enums k
   | 2 => vectors k

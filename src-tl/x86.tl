@@ -60,36 +60,6 @@ var asm_bound_at: u64;
 var asm_fix_at: [u64; ASM_MAX_FIXUPS];
 var asm_fix_label: [u64; ASM_MAX_FIXUPS];
 @capacity(ASM_MAX_FIXUPS, fatal) var asm_n_fixups: u64;
-// A forward fact for tl0c/gen.tl's inlined calls' depth guards, carried
-// along the code while asm_fk_on (0 elsewhere): asm_fk holds at the end of
-// the code (255: unreachable, after a jmp). A jump to an unbound label of
-// the function (asm_fk_l0 on) keeps the least fact of the jumps to it
-// (asm_fk_lab, + 1; 0 none); binding it, the fact is the least of those and
-// of the code falling into it, and 0 for a label nothing jumped to before
-// (a loop body only its back edge reaches) or one not the function's.
-// Back edges add nothing: a loop's head comes first on every path round it.
-var asm_fk_on: u64;
-var asm_fk: u64;
-var asm_fk_l0: u64;
-var asm_fk_lab: [u8; ASM_MAX_LABELS];
-var asm_fk_jp: u64;              // the code length + 1 before the last jmp (0 none)
-var asm_fk_jf: u64;              // asm_fk then
-
-// A jump to label l from the end of the code (its fact asm_fk).
-@total fn asm_fk_edge(l: u64) -> u64 {
-    if asm_fk_on == 0 || l < asm_fk_l0 || l >= asm_n_labels || l >= ASM_MAX_LABELS {
-        return 0;
-    }
-    if asm_label_pos[l] != 0 || asm_fk >= 255 {
-        return 0;
-    }
-    let p = asm_fk_lab[l];
-    let v = asm_fk + 1;
-    if p == 0 || v < p {
-        asm_fk_lab[l] = v;
-    }
-    return 0;
-}
 
 @total fn asm_reset() -> u64 {
     asm_len = 0;
@@ -172,7 +142,6 @@ var asm_full_msg: [u8; 128] = "error: generated code past ASM_CAP bytes\n\0error
         rt_fatal(1);
     }
     asm_label_pos[asm_n_labels] = 0;
-    asm_fk_lab[asm_n_labels] = 0;
     asm_n_labels = asm_n_labels + 1;
     return asm_n_labels - 1;
 }
@@ -186,21 +155,6 @@ var asm_full_msg: [u8; 128] = "error: generated code past ASM_CAP bytes\n\0error
     }
     asm_label_pos[l] = asm_len + 1;
     asm_bound_at = asm_len + 1;
-    if asm_fk_on {
-        let f = asm_fk;
-        if l < asm_fk_l0 {
-            f = 0;
-        } else {
-            let p = asm_fk_lab[l];
-            if p != 0 && p - 1 < f {
-                f = p - 1;
-            }
-        }
-        if f >= 255 {
-            f = 0;
-        }
-        asm_fk = f;
-    }
     return 0;
 }
 
@@ -289,7 +243,6 @@ var asm_full_msg: [u8; 128] = "error: generated code past ASM_CAP bytes\n\0error
 }
 
 @total fn asm_jcc(cc: u64, l: u64) -> u64 {
-    asm_fk_edge(l);
     asm_byte(0x0f);
     asm_byte(0x80 | cc);
     asm_rel32(l);
@@ -297,12 +250,6 @@ var asm_full_msg: [u8; 128] = "error: generated code past ASM_CAP bytes\n\0error
 }
 
 @total fn asm_jmp(l: u64) -> u64 {
-    asm_fk_edge(l);
-    if asm_fk_on {
-        asm_fk_jp = asm_len + 1;
-        asm_fk_jf = asm_fk;
-        asm_fk = 255;
-    }
     asm_byte(0xe9);
     asm_rel32(l);
     return 0;

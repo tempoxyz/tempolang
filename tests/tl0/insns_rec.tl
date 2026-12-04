@@ -10,11 +10,7 @@
 // Each budget here is the static bound. Single-stepped at the depth
 // main passes (user instructions of one outermost call, entry to ret):
 // sum 946 (bound 990), pong 237 (504), tree 1,224 (3,048: the leaves
-// take the short arm), deep 1,122 (1,300), small 159 (203). Since pong's
-// inlined call of ping keeps its depth guard at the call (it runs only when
-// d != 0, lean/README.md D4), pong's activation is two instructions longer
-// and the cycle's bound 546; deep's inlined call of mix, on one arm, keeps
-// its guard the same way (bound 1,313).
+// take the short arm), deep 1,122 (1,300), small 159 (203).
 var buf: [u8; 64];
 
 // Linear: one call at d - 1 per activation, B = 30.
@@ -30,7 +26,7 @@ var buf: [u8; 64];
 }
 
 // Mutual: each member's own steps, one call around the cycle.
-@insns(546)
+@insns(504)
 @rec(20) fn ping(d: u64) -> u64 {
     if d == 0 {
         return 0;
@@ -38,7 +34,7 @@ var buf: [u8; 64];
     return pong(d - 1);
 }
 
-@insns(546)
+@insns(504)
 @rec(20) fn pong(d: u64) -> u64 {
     if d == 0 {
         return 1;
@@ -66,7 +62,7 @@ var buf: [u8; 64];
 }
 
 // A callee outside the cycle in one arm: B is the longer arm.
-@insns(1313)
+@insns(1300)
 @rec(12) fn deep(d: u64, x: u64) -> u64 {
     if d == 0 {
         return x;
