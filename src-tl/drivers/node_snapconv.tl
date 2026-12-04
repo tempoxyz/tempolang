@@ -1358,7 +1358,14 @@ fn main() -> u64 {
             let a = get_dec();
             let s = get_dec();
             let c = get_dec();
-            st_config(a, s, c, get_dec());
+            let cb = get_dec();
+            // an optional fifth number: the trie node pool's bytes
+            // (store/mpt_mem.tl mm_set_pool; absent or 0: MM_POOL)
+            let pool = get_dec();
+            st_config(a, s, c, cb);
+            if pool != 0 {
+                mm_set_pool(pool);
+            }
         } else if tag == 'P' {
             cvp_want = get_dec();
         } else if tag == '#' {

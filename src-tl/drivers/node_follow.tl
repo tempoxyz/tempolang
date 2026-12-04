@@ -3259,6 +3259,20 @@ fn fol_tag(tag: u64) -> u64 {
         let kn = get_hex(bufaddr(kx), 65536);
         let ka = mem_sl(bufaddr(kx), 65536, 0, kn);
         fin_learn(0, ka, kn);
+    } else if tag == 'm' {
+        // m <accounts> <slots> <codes> <code bytes> [<pool bytes>]: the
+        // full state's slab sizes and trie node pool (store/state.tl
+        // st_config, store/mpt_mem.tl mm_set_pool; 0 keeps a default),
+        // before the state starts (the first U, G or block line)
+        let a = get_dec();
+        let s = get_dec();
+        let c = get_dec();
+        let cb = get_dec();
+        let pool = get_dec();
+        st_config(a, s, c, cb);
+        if pool != 0 {
+            mm_set_pool(pool);
+        }
     } else if tag == 'E' {
         epoch_len = get_dec();
         // a chain whose epoch length is given (scripts/mixnet's

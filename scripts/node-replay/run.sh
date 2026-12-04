@@ -45,6 +45,8 @@ fi
 head_num() { printf '%d' "$(curl -sf -m 30 -X POST -H 'content-type: application/json' \
   --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' "$RPC" | jq -r .result)"; }
 {
+  # SIZES: the full state's slab sizes and trie pool (the follower's m line)
+  if [ -n "${SIZES:-}" ]; then echo "m $SIZES"; fi
   if [ "$NEXT" -gt 1 ]; then
     gzip -dc "$R/tests/node/vectors/${NET}_genesis.txt.gz" | awk '/^[CEV] / { print } /^B / { exit }'
   else
@@ -53,7 +55,7 @@ head_num() { printf '%d' "$(curl -sf -m 30 -X POST -H 'content-type: application
   echo "Q $EVERY 1 ${ROOT_EVERY:-1}"
   if [ -n "$SNAP" ]; then echo "P $SNAP_EVERY $SNAP"; fi
   if [ -n "${HTTP:-}" ]; then echo "H $HTTP"; fi
-  if [ "$NEXT" -gt 1 ]; then echo "U $SNAP"; fi
+  if [ "$NEXT" -gt 1 ]; then echo "U $SNAP ${LOADW:-}"; fi
   while :; do
     H=$(head_num)
     if [ "$LAST" != head ] && [ "$H" -gt "$LAST" ]; then H=$LAST; fi
