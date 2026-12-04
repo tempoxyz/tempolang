@@ -109,7 +109,7 @@ reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
 
 id: w_store4_s_x86
 claim: tl0c's x86-64 code for exec/word.tl's w_store4_s refines its tl0 semantics under its @span contract (each region ends below 2^47, which its entry checks test): it returns 0 with the four limbs stored, rsp and the callee-saved registers back, nothing else written outside its frame
-scope: the 128 bytes seed/tlc emits for w_store4_s in its program (rt.tl, word.tl, tests/tl0tv/word_main.tl), against src-tl/exec/word.tl w_store4_s
+scope: the 118 bytes seed/tlc emits for w_store4_s in its program (rt.tl, word.tl, tests/tl0tv/word_main.tl), against src-tl/exec/word.tl w_store4_s
 status: proved
 trusts: the Lean kernel and its three axioms; tl0's Lean semantics; the x86-64 model and decoder (lean/Tl0/X86.lean: the instruction forms, flags and tl0c's calling convention as Refines states it); that the bytes are the ELF's (scripts/audit.sh rebuilds the program with seed/tlc and compares); the processor
 tcb: lean/Tl0/Semantics.lean lean/Tl0/Syntax.lean lean/Tl0/Parse.lean lean/Tl0/X86.lean
@@ -226,7 +226,7 @@ reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
 
 id: w_add_c_s_x86
 claim: tl0c's x86-64 code for exec/word.tl's w_add_c_s, with the w_store4_s it calls, refines its tl0 semantics under its @span contract (each region ends below 2^47, which its entry checks test): it returns the carry with the four limbs of a + b stored, rsp and the callee-saved registers back, nothing else written outside its frame and its callee's
-scope: the 543 bytes seed/tlc emits for w_add_c_s and the 128 of w_store4_s in their program (rt.tl, word.tl, tests/tl0tv/word_main.tl), against src-tl/exec/word.tl w_add_c_s and the w_store4, w_store4_s it calls
+scope: the 512 bytes seed/tlc emits for w_add_c_s and the 118 of w_store4_s in their program (rt.tl, word.tl, tests/tl0tv/word_main.tl), against src-tl/exec/word.tl w_add_c_s and the w_store4, w_store4_s it calls
 status: proved
 trusts: the Lean kernel and its three axioms; tl0's Lean semantics; the x86-64 model and decoder (lean/Tl0/X86.lean); that the bytes are the ELF's (scripts/audit.sh rebuilds the program with seed/tlc and compares each segment); the processor. Not the symbolic executor (lean/Tl0/X86Sym.lean): its soundness is proved
 tcb: lean/Tl0/Semantics.lean lean/Tl0/Syntax.lean lean/Tl0/Parse.lean lean/Tl0/X86.lean
@@ -240,7 +240,7 @@ reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
 
 id: w_sub_s_x86
 claim: tl0c's x86-64 code for exec/word.tl's w_sub_s, with the w_store4_s it calls, refines its tl0 semantics under its @span contract (each region ends below 2^47, which its entry checks test): it returns 0 with the four limbs of a - b stored, rsp and the callee-saved registers back, nothing else written outside its frame and its callee's
-scope: the 506 bytes seed/tlc emits for w_sub_s and the 128 of w_store4_s in their program (rt.tl, word.tl, tests/tl0tv/word_main.tl), against src-tl/exec/word.tl w_sub_s and the w_store4, w_store4_s it calls
+scope: the 475 bytes seed/tlc emits for w_sub_s and the 118 of w_store4_s in their program (rt.tl, word.tl, tests/tl0tv/word_main.tl), against src-tl/exec/word.tl w_sub_s and the w_store4, w_store4_s it calls
 status: proved
 trusts: the Lean kernel and its three axioms; tl0's Lean semantics; the x86-64 model and decoder (lean/Tl0/X86.lean); that the bytes are the ELF's (scripts/audit.sh rebuilds the program with seed/tlc and compares each segment); the processor. Not the symbolic executor (lean/Tl0/X86Sym.lean): its soundness is proved
 tcb: lean/Tl0/Semantics.lean lean/Tl0/Syntax.lean lean/Tl0/Parse.lean lean/Tl0/X86.lean
@@ -254,7 +254,7 @@ reproduce: GROUP=claims bash scripts/test.sh (scripts/audit.sh)
 
 id: w_neg_s_x86
 claim: tl0c's x86-64 code for exec/word.tl's w_neg_s, with the w_store4_s it calls, refines its tl0 semantics under its @span contract (each region ends below 2^47, which its entry checks test): it returns 0 with the four limbs of 0 - a stored, rsp and the callee-saved registers back, nothing else written outside its frame and its callee's
-scope: the 297 bytes seed/tlc emits for w_neg_s and the 128 of w_store4_s in their program (rt.tl, word.tl, tests/tl0tv/word_main.tl), against src-tl/exec/word.tl w_neg_s and the w_store4, w_store4_s it calls
+scope: the 266 bytes seed/tlc emits for w_neg_s and the 118 of w_store4_s in their program (rt.tl, word.tl, tests/tl0tv/word_main.tl), against src-tl/exec/word.tl w_neg_s and the w_store4, w_store4_s it calls
 status: proved
 trusts: the Lean kernel and its three axioms; tl0's Lean semantics; the x86-64 model and decoder (lean/Tl0/X86.lean); that the bytes are the ELF's (scripts/audit.sh rebuilds the program with seed/tlc and compares each segment); the processor. Not the symbolic executor (lean/Tl0/X86Sym.lean): its soundness is proved
 tcb: lean/Tl0/Semantics.lean lean/Tl0/Syntax.lean lean/Tl0/Parse.lean lean/Tl0/X86.lean
