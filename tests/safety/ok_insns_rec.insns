@@ -1,8 +1,8 @@
 fn sum line 18 ins 957 cyc 363
-fn ping line 30 ins 462 cyc 175
-fn pong line 38 ins 462 cyc 175
+fn ping line 30 ins 504 cyc 191
+fn pong line 38 ins 504 cyc 191
 fn tree line 47 ins 2921 cyc 1067
 fn mix line 54 ins 72 cyc 28 top loop line 57 56
-fn deep line 66 ins 1183 cyc 453 top loop line 57 56
+fn deep line 66 ins 1209 cyc 463 top loop line 57 56
 fn small line 79 ins 196 cyc 74 top sum 174
-fn main line 83 ins 9234 cyc 3421 top tree 5842, deep 2366, sum 1131
+fn main line 83 ins 9344 cyc 3462 top tree 5842, deep 2418, sum 1131

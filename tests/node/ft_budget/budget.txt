@@ -6,5 +6,5 @@
 # change, with the figure and where it was measured.
 #
 # input budget  figure  measured
-expiring 39878 39096 hillclimb/tl0c-perf2-r5 codegen, hosted Hand, AMD EPYC 9554, Dec 3 2026 (seed caf215f82: 39549; main 8b493f1e4: 39761)
-txg 42379 41548 hillclimb/tl0c-perf2-r5 codegen, hosted Hand, AMD EPYC 9554, Dec 3 2026 (seed caf215f82: 42043; main 8b493f1e4: 42341)
+expiring 39735 38956 hillclimb/tl0c-d4-reland codegen (isel peepholes + the D4 reland), hosted Hand, AMD EPYC 9554, Dec 4 2026 (d2092a2fb: 39096; 9842dd27e: 39467)
+txg 42241 41413 hillclimb/tl0c-d4-reland codegen (isel peepholes + the D4 reland), hosted Hand, AMD EPYC 9554, Dec 4 2026 (d2092a2fb: 41548; 9842dd27e: 41941)

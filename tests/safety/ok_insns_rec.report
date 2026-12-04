@@ -8,9 +8,9 @@ fn small line 79 cost 267 traps 1 unproven 0 raw 0 @total
 fn main line 83 cost 394817 traps 3 unproven 0 raw 0 @total
 summary fns 8 bounded 8 recursive 5 unbounded 0 bound_attr 0 total_attr 8 traps 22 unproven 0 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
 insns sum line 18 ins 29 + 29 * d budget 30 + 30 * d cycles 11 + 11 * d
-insns ping line 30 ins 462 budget 504 cycles 175
-insns pong line 38 ins 462 budget 504 cycles 175
+insns ping line 30 ins 504 budget 504 cycles 191
+insns pong line 38 ins 504 budget 504 cycles 191
 insns tree line 47 ins 2921 budget 3048 cycles 1067
-insns deep line 66 ins 1183 budget 1300 cycles 453 top loop line 57 56
+insns deep line 66 ins 1209 budget 1300 cycles 463 top loop line 57 56
 insns small line 79 ins 196 budget 203 cycles 74 top sum 174
 insns budgets 6 over 0 unbounded 0 cost_assumed 0

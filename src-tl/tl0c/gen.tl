@@ -64,6 +64,33 @@ var r_ty: u64;
     }
     ic_rewind(l);
     t0_cold_rewind(l);
+    // a call dropped with the code checks nothing (il_post)
+    let it = 0;
+    while it < T0_PC_CAP && t0_pc_n > 0 fuel T0_PC_CAP {
+        it = it + 1;
+        let k = t0_pc_n - 1;
+        if k >= T0_PC_CAP {
+            fail_at(1, 0);
+        }
+        if t0_pc_at[k] <= l {
+            break;
+        }
+        t0_pc_n = k;
+    }
+    // the forward fact (x86.tl asm_fk): a dropped jmp's code falls through
+    // again; a dropped guard or call no longer checks anything
+    if asm_fk_on {
+        if asm_fk >= 255 && asm_fk_jp != 0 && l < asm_fk_jp {
+            asm_fk = asm_fk_jf;
+            asm_fk_jp = 0;
+        }
+        if l < t0_ilcl {
+            asm_fk = 0;
+        }
+    }
+    if l < t0_ilq {
+        t0_ilq = l;
+    }
     if l < t0_fl_end {
         t0_fl_end = 0;
     }
@@ -663,13 +690,24 @@ var g_ret: u64;
 var t0_ncall: u64;
 var t0_leaf: u64;
 // The inlined calls' depth guards: r10 holds the same depth all through a
-// function's body (a real call gives it back), so pass 1 notes the deepest
-// inline level a guard asks for (t0_ilx) and pass 2 folds them all into the
-// prologue's compare (t0_depth_guard, il_guard emits none then): a call at
-// the depth limit traps at its entry instead of at the inlined call, never
-// deeper. ~42k guards were 5% of the follower's instructions.
+// function's body (a real call gives it back), so the prologue's compare
+// checks the deepest level the semantics checks on every path from the
+// entry before anything observable happens (il_post over pass 1's code, and
+// il_entry's straight-line start in pass 2): t0_ilx, patched into it at the
+// end (t0_ilpat, t0_il_fold). Any other guard stays at its call, where the
+// semantics checks it (an untaken branch's inlined call never traps),
+// unless the prologue's level, a real call on the entry path (t0_ilxc) or a
+// guard or real call on every path to it (x86.tl asm_fk) covers it. ~42k
+// guards were 5% of the follower's instructions.
 var t0_ilx: u64;
-var t0_ilh: u64;              // pass 2: the guards are in the prologue
+var t0_ilh: u64;              // pass 2: the entry's guards are in the prologue
+var t0_ilp: u64;              // pass 2: no jump, call or syscall since the prologue
+var t0_ilq: u64;              // the code il_entry decoded up to
+var t0_ilpat: u64;            // the prologue compare's imm32 (0: none)
+var t0_ilcl: u64;             // asm_len after the last guard or call that raised asm_fk
+var t0_ilxd: [u8; XD_SZ];     // il_entry's decoder block (x86dec.tl)
+var t0_ilxc: u64;             // the level a real call on the entry path checked
+var t0_ilpc: u64;             // t0_ilp just before the call being emitted
 var l_arena: u64;
 var l_mmap: u64;
 var l_argv: u64;
@@ -7490,8 +7528,365 @@ var t0_mw_tp: u64;
     return il_lvl == 0 && f1 > il_cur + 1 && (sf_attr[n] & (SF_A_TOTAL | SF_A_TRUSTED)) == SF_A_TOTAL && sf_fi[n] == f1 && sf_cyc[f1 - 1] == 0;
 }
 
+// Whether the rel32 at code offset at is a jump to the trap (t0_g_trap):
+// the fixups are in the order of the code, so the scan stops below at.
+@total fn il_trap_fix(at: u64) -> u64 {
+    let i = asm_n_fixups;
+    if i > ASM_MAX_FIXUPS {
+        fail_at(1, 0);
+    }
+    let it = 0;
+    while it < ASM_MAX_FIXUPS && i > 0 fuel ASM_MAX_FIXUPS {
+        it = it + 1;
+        i = i - 1;
+        if i >= ASM_MAX_FIXUPS {
+            fail_at(1, 0);
+        }
+        let a = asm_fix_at[i];
+        if a == at {
+            return asm_fix_label[i] == t0_g_trap;
+        }
+        if a < at {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+// Pass 2: whether every path from the function's entry reaches the code's
+// end with nothing a trap would hide on the way (t0_ilp): the code since the
+// prologue (t0_ilq on, decoded as it grows) has no branch, jump, call,
+// return or syscall but a jcc to the trap, so whatever ran before is gone
+// when a trap ends the program. A byte the decoder does not know ends it too.
+@total fn il_entry() -> u64 {
+    if t0_ilp == 0 {
+        return 0;
+    }
+    let xs = bufaddr(t0_ilxd);
+    let b = asm_len;
+    xd_set(xs, XD_W_LIM, b);
+    let p = t0_ilq;
+    let it = 0;
+    while it < ASM_CAP && p < b && p < ASM_CAP fuel ASM_CAP {
+        it = it + 1;
+        let l = xd_dec(xs, p);
+        if l == 0 || l > 64 {
+            t0_ilp = 0;
+            return 0;
+        }
+        let k = xd_get(xs, XD_W_K);
+        let br = xd_get(xs, XD_W_BR);
+        if k == TZ_K_SYS || k == TZ_K_UNK || k == TZ_K_ICALL {
+            t0_ilp = 0;
+            return 0;
+        }
+        if p >= ASM_CAP {
+            fail_at(1, 0);
+        }
+        if br != 0 {
+            // jcc rel32 (0f 8x) to the trap
+            if br != XD_BR_JCC || l != 6 || asm_code[p] != 0x0f || il_trap_fix(p + 2) == 0 {
+                t0_ilp = 0;
+                return 0;
+            }
+        }
+        p = p + l;
+    }
+    t0_ilq = p;
+    return 0;
+}
+
+// ---- the depth level every path from the entry checks (il_post) ----
+// After pass 1 (every inlined call's guard at its call): the code of the
+// body [b0, b1), decoded, as a graph of instructions; M(k), the deepest
+// level L such that every path from instruction k reaches a check of
+// depth + L <= MAX (an inlined call's guard, cmp r10, MAX - L + 1; jae
+// trap; or a real call of a function that checks on entry, t0_pc_*) before
+// anything a trap would not hide: a return, a syscall, a call that checks
+// nothing or through a pointer, a jump out of the body, a byte the decoder
+// does not know. A jump to the trap ends the path as a check would (any
+// trap is the same SIGILL). M is the least fixpoint, from 0 (a loop with no
+// check on its way round never reaches one), cut after a few rounds: each
+// round is still a lower bound. M(b0) is the level the prologue may check
+// for the whole body (pass 2's t0_ilx): when depth + M(b0) > MAX the
+// semantics traps on every path before anything observable happens.
+const T0_PD_CAP = 65536;
+const T0_PD_TRAP = 0xffffffffffffffff;
+const T0_PD_OUT = 0xfffffffffffffffe;
+var t0_pd_ip: [u64; T0_PD_CAP];
+var t0_pd_ty: [u8; T0_PD_CAP];     // 0 plain, 1 check (a: level), 2 jcc, 3 jmp (a: target), 4 stop
+var t0_pd_a: [u64; T0_PD_CAP];
+var t0_pd_m: [u8; T0_PD_CAP];
+var t0_ilxp: u64;                  // pass 1's M(b0), pass 2's starting t0_ilx
+var t0_ilb0: u64;                  // the body's first byte (after the prologue's guard)
+
+var t0_pd_fc: u64;                 // il_pd_tgt's fixup cursor
+
+// The first fixup at or past code offset b (the fixups are in the order of
+// the code).
+@total fn il_pd_fx0(b: u64) -> u64 {
+    let lo = 0;
+    let hi = asm_n_fixups;
+    if hi > ASM_MAX_FIXUPS {
+        fail_at(1, 0);
+    }
+    let it = 0;
+    while lo < hi && it < 64 fuel 64 {
+        it = it + 1;
+        let mid = lo + (hi - lo) / 2;
+        if mid >= ASM_MAX_FIXUPS {
+            fail_at(1, 0);
+        }
+        if asm_fix_at[mid] < b {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+// The rel32 jump's target position at code offset at (its fixup's label),
+// T0_PD_TRAP for the trap, T0_PD_OUT when none; at only grows from one call
+// to the next (t0_pd_fc follows it).
+@total fn il_pd_tgt(at: u64) -> u64 {
+    let nf = asm_n_fixups;
+    if nf > ASM_MAX_FIXUPS {
+        fail_at(1, 0);
+    }
+    let it = 0;
+    while it < ASM_MAX_FIXUPS && t0_pd_fc < nf && asm_fix_at[t0_pd_fc] < at fuel ASM_MAX_FIXUPS {
+        it = it + 1;
+        t0_pd_fc = t0_pd_fc + 1;
+    }
+    let i = t0_pd_fc;
+    if i >= nf || i >= ASM_MAX_FIXUPS || asm_fix_at[i] != at {
+        return T0_PD_OUT;
+    }
+    let lb = asm_fix_label[i];
+    if lb == t0_g_trap {
+        return T0_PD_TRAP;
+    }
+    if lb >= asm_n_labels || lb >= ASM_MAX_LABELS {
+        return T0_PD_OUT;
+    }
+    let v = asm_label_pos[lb];
+    if v == 0 {
+        return T0_PD_OUT;
+    }
+    return v - 1;
+}
+
+// The level the call ending at e checks (t0_pc_*: noted at e, or just past
+// an add rsp, imm after it), 0 for none.
+@total fn il_pd_call(e: u64) -> u64 {
+    let lo = 0;
+    let hi = t0_pc_n;
+    if hi > T0_PC_CAP {
+        fail_at(1, 0);
+    }
+    let it = 0;
+    while lo < hi && it < 64 fuel 64 {
+        it = it + 1;
+        let mid = lo + (hi - lo) / 2;
+        if mid >= T0_PC_CAP {
+            fail_at(1, 0);
+        }
+        if t0_pc_at[mid] < e {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if lo >= t0_pc_n || lo >= T0_PC_CAP {
+        return 0;
+    }
+    let a = t0_pc_at[lo];
+    if a == e {
+        return t0_pc_lv[lo];
+    }
+    // asm_call_args's add rsp, imm32 (48 81 c4) after the call
+    if a == e + 7 && e + 3 < ASM_CAP && asm_code[e] == 0x48 && asm_code[e + 1] == 0x81 && asm_code[e + 2] == 0xc4 {
+        return t0_pc_lv[lo];
+    }
+    return 0;
+}
+
+// The index of the instruction at position q among the first n, T0_PD_OUT
+// when no instruction starts there.
+@total fn il_pd_find(q: u64, n: u64) -> u64 {
+    if n > T0_PD_CAP {
+        fail_at(1, 0);
+    }
+    let lo = 0;
+    let hi = n;
+    let it = 0;
+    while lo < hi && it < 64 fuel 64 {
+        it = it + 1;
+        let mid = lo + (hi - lo) / 2;
+        if mid >= T0_PD_CAP {
+            fail_at(1, 0);
+        }
+        if t0_pd_ip[mid] < q {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if lo >= n || lo >= T0_PD_CAP {
+        return T0_PD_OUT;
+    }
+    if t0_pd_ip[lo] != q {
+        return T0_PD_OUT;
+    }
+    return lo;
+}
+
+// M of jump target a (a position, T0_PD_TRAP or T0_PD_OUT) among n.
+@total fn il_pd_mt(a: u64, n: u64) -> u64 {
+    if a == T0_PD_TRAP {
+        return 64;
+    }
+    if a >= n || a >= T0_PD_CAP {
+        return 0;
+    }
+    return t0_pd_m[a];
+}
+
+@total fn il_post(b0: u64, b1: u64) -> u64 {
+    if b1 > asm_len || b0 >= b1 || b1 > ASM_CAP {
+        return 0;
+    }
+    let xs = bufaddr(t0_ilxd);
+    xd_set(xs, XD_W_LIM, b1);
+    t0_pd_fc = il_pd_fx0(b0);
+    let p = b0;
+    let n = 0;
+    let it = 0;
+    while it < ASM_CAP && p < b1 && p < ASM_CAP fuel ASM_CAP {
+        it = it + 1;
+        if n >= T0_PD_CAP {
+            return 0;
+        }
+        let l = xd_dec(xs, p);
+        if l == 0 || l > 64 {
+            return 0;
+        }
+        let k = xd_get(xs, XD_W_K);
+        let br = xd_get(xs, XD_W_BR);
+        let ty = 0;
+        let a = 0;
+        if l == 7 && p + 7 <= b1 && asm_code[p] == 0x49 && asm_code[p + 1] == 0x81 && asm_code[p + 2] == 0xfa {
+            // cmp r10, imm32: an inlined call's guard at MAX - L + 1
+            let v = asm_code[p + 3] | (asm_code[p + 4] << 8) | (asm_code[p + 5] << 16) | (asm_code[p + 6] << 24);
+            if v >= ASM_MAX_DEPTH - 63 && v <= ASM_MAX_DEPTH {
+                ty = 1;
+                a = ASM_MAX_DEPTH + 1 - v;
+            }
+        } else if k == TZ_K_SYS || k == TZ_K_UNK {
+            ty = 4;
+        } else if br == XD_BR_JCC || br == XD_BR_JMP {
+            ty = 2;
+            if br == XD_BR_JMP {
+                ty = 3;
+            }
+            if l >= 5 && (asm_code[p] == 0xe9 || asm_code[p] == 0x0f) {
+                a = il_pd_tgt(p + l - 4);
+            } else {
+                // a short form: its target is in its bytes
+                a = xd_get(xs, XD_W_TGT);
+            }
+        } else if br == XD_BR_CALL {
+            // a call that checks c on entry: M is c (what it does after
+            // is not seen); one with no effect checks c and goes on
+            let c = il_pd_call(p + l);
+            a = c & 127;
+            if c >= 128 {
+                ty = 1;
+            } else if a != 0 {
+                ty = 5;
+            } else {
+                ty = 4;
+            }
+        } else if br != 0 {
+            ty = 4;
+        }
+        t0_pd_ip[n] = p;
+        t0_pd_ty[n] = ty;
+        t0_pd_a[n] = a;
+        t0_pd_m[n] = 0;
+        n = n + 1;
+        p = p + l;
+    }
+    if n == 0 {
+        return 0;
+    }
+    // the jumps' targets as indexes (out of the body: T0_PD_OUT)
+    let j = 0;
+    while j < n && j < T0_PD_CAP fuel T0_PD_CAP {
+        let ty = t0_pd_ty[j];
+        if ty == 2 || ty == 3 {
+            let a = t0_pd_a[j];
+            if a != T0_PD_TRAP {
+                if a < b0 || a >= b1 {
+                    t0_pd_a[j] = T0_PD_OUT;
+                } else {
+                    t0_pd_a[j] = il_pd_find(a, n);
+                }
+            }
+        }
+        j = j + 1;
+    }
+    let round = 0;
+    let moved = 1;
+    while round < 6 && moved fuel 6 {
+        round = round + 1;
+        moved = 0;
+        let q = n;
+        while q > 0 && q <= T0_PD_CAP fuel T0_PD_CAP {
+            q = q - 1;
+            let nx = 0;
+            if q + 1 < n && q + 1 < T0_PD_CAP {
+                nx = t0_pd_m[q + 1];
+            }
+            let ty = t0_pd_ty[q];
+            let a = t0_pd_a[q];
+            let v = nx;
+            if ty == 1 {
+                if a > v {
+                    v = a;
+                }
+            } else if ty == 2 {
+                let t = il_pd_mt(a, n);
+                if t < v {
+                    v = t;
+                }
+            } else if ty == 3 {
+                v = il_pd_mt(a, n);
+            } else if ty == 4 {
+                v = 0;
+            } else if ty == 5 {
+                v = a;
+            }
+            if v > 64 {
+                v = 64;
+            }
+            if v > t0_pd_m[q] {
+                t0_pd_m[q] = v;
+                moved = 1;
+            }
+        }
+    }
+    return t0_pd_m[0];
+}
+
 // The inlined call's depth guard at level lv: depth + lv > MAX_DEPTH traps
-// (cmp qword [addr], MAX_DEPTH - lv + 1; jae trap).
+// (cmp r10, MAX_DEPTH - lv + 1; jae trap; a leaf's r10 is depth - 1). In
+// pass 2 one il_entry says every path reaches folds into the prologue
+// (t0_ilx); one the prologue's level, a real call on the entry path
+// (t0_ilxc) or the forward fact (x86.tl asm_fk: a guard or checking call
+// on every path to it) covers is redundant: r10 is the same all through
+// the body.
 @total fn il_guard(lv: u64) -> u64 {
     if t0_df {
         return 0;
@@ -7499,15 +7894,133 @@ var t0_mw_tp: u64;
     if lv > ASM_MAX_DEPTH {
         fail_at(1, 0);
     }
-    if lv > t0_ilx {
-        t0_ilx = lv;
-    }
+    let lf = 0;
     if t0_ilh {
+        il_entry();
+        if t0_ilp && lv <= 64 {
+            if lv > t0_ilx {
+                t0_ilx = lv;
+            }
+            return 0;
+        }
+        if lv <= t0_ilx || lv <= t0_ilxc {
+            return 0;
+        }
+        if asm_fk_on && asm_fk < 255 && lv <= asm_fk {
+            return 0;
+        }
+        if t0_leaf && t0_on(T0_O_DEPTH) {
+            lf = 1;
+        }
+    }
+    asm_b3(0x49, 0x81, 0xfa);   // cmp r10, MAX - lv + 1 (a leaf's: MAX - lv)
+    if lf {
+        asm_u32(ASM_MAX_DEPTH - lv);
+    } else {
+        asm_u32(ASM_MAX_DEPTH - lv + 1);
+    }
+    asm_jcc(CC_AE, t0_g_trap);
+    if t0_ilh {
+        il_fk_raise(lv);
+    }
+    return 0;
+}
+
+// Pass 2: every path past the end of the code checked depth + lv <= MAX.
+@total fn il_fk_raise(lv: u64) -> u64 {
+    if asm_fk_on == 0 || lv > 64 {
         return 0;
     }
-    asm_b3(0x49, 0x81, 0xfa);   // cmp r10, MAX - lv + 1
-    asm_u32(ASM_MAX_DEPTH - lv + 1);
-    asm_jcc(CC_AE, t0_g_trap);
+    if asm_fk >= 255 || lv > asm_fk {
+        asm_fk = lv;
+    }
+    t0_ilcl = asm_len;
+    return 0;
+}
+
+// The level a real call of function n at inline level il_lvl checks
+// before n does anything (n's prologue: depth + il_lvl + 1 <= MAX), 0 when
+// n is depth-free or a memo may answer for it.
+@total fn il_chk(n: u64) -> u64 {
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let f1 = sf_fi[n];
+    if f1 == 0 || f1 > SF_FN || gn_memo_on(n) {
+        return 0;
+    }
+    if t0_dfree[f1 - 1] != 0 {
+        return 0;
+    }
+    let lv = il_lvl;
+    if lv >= 64 {
+        return 0;
+    }
+    return lv + 1;
+}
+
+// Pass 1 (t0_ilrec): each real call's end (asm_len just after it), the
+// level it checks and 128 when the callee is quiet (t0_quiet: il_post goes
+// on past it), in the order of the code.
+const T0_PC_CAP = 65536;
+var t0_pc_at: [u64; T0_PC_CAP];
+var t0_pc_lv: [u8; T0_PC_CAP];
+var t0_pc_n: u64;
+var t0_ilrec: u64;
+@total fn il_pc_note(n: u64) -> u64 {
+    let k = t0_pc_n;
+    if k >= T0_PC_CAP {
+        return 0;
+    }
+    let lv = il_chk(n);
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let f1 = sf_fi[n];
+    if f1 != 0 && f1 <= SF_FN && t0_quiet[f1 - 1] != 0 {
+        lv = lv | 128;
+    }
+    if lv == 0 {
+        return 0;
+    }
+    t0_pc_at[k] = asm_len;
+    t0_pc_lv[k] = lv;
+    t0_pc_n = k + 1;
+    return 0;
+}
+
+// Pass 2, around a real call of function n at inline level il_lvl
+// (pre 1 before it is emitted, then 0): unless n is depth-free or a memo
+// may answer for it, n's prologue checked depth + il_lvl + 1 <= MAX when it
+// returns, so that level holds for whatever the call dominates: all the code
+// after it when it is on the entry path (t0_ilxc), else the code it
+// dominates (x86.tl asm_fk, as an emitted guard's).
+@total fn il_called(pre: u64, n: u64) -> u64 {
+    if t0_ilrec && pre == 0 {
+        il_pc_note(n);
+    }
+    if t0_ilh == 0 || t0_df {
+        return 0;
+    }
+    if pre {
+        il_entry();
+        t0_ilpc = t0_ilp;
+        return 0;
+    }
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let lv = il_chk(n);
+    if lv == 0 {
+        return 0;
+    }
+    if t0_ilpc {
+        if lv > t0_ilxc {
+            t0_ilxc = lv;
+        }
+        return 0;
+    }
+    il_fk_raise(lv);
     return 0;
 }
 
@@ -7972,6 +8485,7 @@ const T0_RA_MAX = 3;
     if s2 != 0 && np >= 3 {
         t0_ra_simple(s2, np - 3);
     }
+    il_called(1, n);
     if il_lvl != 0 {
         il_bump(0, il_lvl);
     }
@@ -7983,6 +8497,7 @@ const T0_RA_MAX = 3;
     }
     asm_call(fn_label[n]);
     ic_evt(IC_CALL, n, at);
+    il_called(0, n);
     if nr == 0 {
         rc_wrap(0, rc_t);
     }
@@ -9296,6 +9811,7 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
             t0_fail(44);
         }
         // Inside an inlined body the counter is short by the inline level.
+        il_called(1, n);
         if il_lvl != 0 {
             il_bump(0, il_lvl);
         }
@@ -9309,6 +9825,7 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
         }
         asm_call_args(fn_label[n], na);
         ic_evt(IC_CALL, n, at);
+        il_called(0, n);
         if nr == 0 && na == 0 {
             rc_wrap(0, rc_t);
         }
@@ -10725,6 +11242,90 @@ var t0_dftxt: [u8; 32] = "depth-free \0 of \0, r10 free \0";
     return 0;
 }
 
+// Quiet functions (il_post): nothing a call does before a trap would show,
+// so a path goes on past it: no I/O, exit, mapping, allocation (it may stop
+// the program), call through a pointer or raw syscall in its body or in
+// any function it calls (sf_edge), to the least fixed point from quiet.
+// Writes to memory are quiet: a trap ends the program before anything
+// reads them. Every loop has fuel and recursion stops at the depth limit,
+// so a call returns or traps. 1 when quiet; 0 (loud) for any function this
+// does not reach.
+var t0_quiet: [u8; SF_FN];
+
+@total fn t0_loud_intr(n: u64) -> u64 {
+    return n == S_EXIT || n == S_READ || n == S_WRITE || n == S_ARENA || n == S_MMAP || n == S_MPROTECT || n == S_CALL2 || n == S_SYSCALL6 || n == S_ARENA_RESERVE;
+}
+
+fn t0_quiet_scan() -> u64 {
+    let n = n_fl;
+    if n > SF_FN {
+        return 0;
+    }
+    let i = 0;
+    while i < n fuel SF_FN {
+        t0_quiet[i] = 1;
+        let t = sf_at(sf_bs[i], MAX_TOK);
+        let e = sf_at(sf_be[i], MAX_TOK);
+        let it = 0;
+        while it < MAX_TOK && t < e && t + 1 < MAX_TOK fuel MAX_TOK {
+            it = it + 1;
+            if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
+                let s = tok_val[t];
+                if s < SYM_CAP && sf_user(s) == 0 && t0_loud_intr(s) {
+                    t0_quiet[i] = 0;
+                    break;
+                }
+            }
+            t = t + 1;
+        }
+        i = i + 1;
+    }
+    let changed = 1;
+    let r = 0;
+    while r < SF_FN && changed fuel SF_FN {
+        r = r + 1;
+        changed = 0;
+        i = 0;
+        while i < n fuel SF_FN {
+            if t0_quiet[i] != 0 {
+                let e = sf_ef[i];
+                let en = sf_en[i];
+                if e > SF_MAXE || en > SF_MAXE || e + en > SF_MAXE {
+                    fail_at(1, 0);
+                }
+                let ee = e + en;
+                let it = 0;
+                while it < SF_MAXE && e < ee fuel SF_MAXE {
+                    it = it + 1;
+                    if e >= SF_MAXE {
+                        fail_at(1, 0);
+                    }
+                    let g = sf_edge[e];
+                    if g >= SF_FN {
+                        fail_at(1, 0);
+                    }
+                    if t0_quiet[g] == 0 {
+                        t0_quiet[i] = 0;
+                        changed = 1;
+                        break;
+                    }
+                    e = e + 1;
+                }
+            }
+            i = i + 1;
+        }
+    }
+    if changed {
+        // no fixed point within the bound: nothing is quiet
+        i = 0;
+        while i < n fuel SF_FN {
+            t0_quiet[i] = 0;
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
 fn t0_df_report() -> u64 {
     t0_ndf = 0;
     t0_depth_free();
@@ -10831,9 +11432,17 @@ fn gen_func(i: u64) -> u64 {
     t0_leaf = 0;
     t0_ilx = 0;
     t0_ilh = 0;
+    t0_ilxp = 0;
+    t0_pc_n = 0;
+    t0_ilrec = t0_on(T0_O_DEPTH) && t0_df == 0;
     ts_reset(cm);
     gen_func_body(i);
     let slots = max_slots;
+    t0_ilrec = 0;
+    if t0_on(T0_O_DEPTH) && t0_df == 0 {
+        // the level every path from the entry checks (pass 2's t0_ilx)
+        t0_ilxp = il_post(t0_ilb0, asm_len);
+    }
     t0_leaf = t0_ncall == 0;
     t0_ilh = t0_on(T0_O_DEPTH);
     t0_rewind(a_len);
@@ -10904,6 +11513,8 @@ fn gen_func(i: u64) -> u64 {
     t0_leaf = 0;
     t0_ilh = 0;
     t0_ilx = 0;
+    t0_ilxp = 0;
+    t0_pc_n = 0;
     t0_df = 0;
     rc_clear();
     return 0;
@@ -11058,27 +11669,37 @@ fn gen_func(i: u64) -> u64 {
     if t0_df {
         return 0;
     }
-    // pass 2: the inlined calls' guards too (t0_ilx: depth + x > MAX traps,
-    // r10 + x > MAX at the call, as il_guard's compare did)
-    let x = 0;
-    if t0_ilh && t0_ilx <= 64 {
-        x = t0_ilx;
-    }
-    if t0_ilh && t0_ilx > 64 {
-        fail_at(1, 0);
-    }
+    // pass 2: the entry's inlined calls' guards too (t0_ilx: depth + x > MAX
+    // traps, r10 + x > MAX at the call, as il_guard's compare does), the
+    // compare's imm32 at t0_ilpat, MAX - x once the body says x (t0_il_fold)
     if t0_leaf && t0_on(T0_O_DEPTH) {
         // a leaf: r10 = depth - 1, so depth + x > MAX iff r10 >= MAX - x
         asm_b3(0x49, 0x81, 0xfa);
-        asm_u32(ASM_MAX_DEPTH - x);
+        t0_ilpat = asm_len;
+        asm_u32(ASM_MAX_DEPTH);
         asm_jcc(CC_AE, t0_g_trap);
         return 0;
     }
     // inc r10; cmp r10, MAX - x; ja trap
     asm_b3(0x49, 0xff, 0xc2);
     asm_b3(0x49, 0x81, 0xfa);
-    asm_u32(ASM_MAX_DEPTH - x);
+    t0_ilpat = asm_len;
+    asm_u32(ASM_MAX_DEPTH);
     asm_jcc(ASM_CC_A, t0_g_trap);
+    return 0;
+}
+
+// After the body: the prologue's compare checks the deepest inline level
+// of the guards il_guard folded (t0_ilx, at most 64).
+@total fn t0_il_fold() -> u64 {
+    let x = t0_ilx;
+    if t0_ilh == 0 || t0_df || t0_ilpat == 0 || x == 0 {
+        return 0;
+    }
+    if x > 64 || t0_ilpat >= asm_len {
+        fail_at(1, 0);
+    }
+    asm_set32(t0_ilpat, ASM_MAX_DEPTH - x);
     return 0;
 }
 
@@ -11097,9 +11718,22 @@ fn gen_func(i: u64) -> u64 {
 fn gen_func_body(i: u64) -> u64 {
     let s = fl_sym[i];
     tp = fl_tok[i];
+    // pass 2: the forward fact from here (x86.tl asm_fk)
+    asm_fk_on = t0_ilh && t0_df == 0;
+    asm_fk_l0 = asm_n_labels;
+    asm_fk = 0;
+    asm_fk_jp = 0;
     g_ret = asm_label();
     let frame_at = asm_prologue();
+    t0_ilx = t0_ilxp;
+    t0_ilxc = 0;
+    t0_ilpc = 0;
+    t0_ilpat = 0;
+    t0_ilcl = 0;
     t0_depth_guard();
+    t0_ilp = 1;
+    t0_ilq = asm_len;
+    t0_ilb0 = asm_len;
     ts_site();
     n_loc = 0;
     il_lb = 0;
@@ -11215,6 +11849,8 @@ fn gen_func_body(i: u64) -> u64 {
         md_cse_n = 0;
     }
     gen_block(T0_DEPTH256);
+    t0_il_fold();
+    asm_fk_on = 0;
     md_cse_n = 0;
     // a return's jmp to the end right before it goes, and the fall-through's
     // rax = 0 with it: nothing reaches past a jmp but a jump to a label
@@ -11534,6 +12170,7 @@ fn gen_program() -> u64 {
     ts_cov_init();
     il_scan();
     t0_depth_free();
+    t0_quiet_scan();
     let i = 0;
     let nd = 0;
     while i < n_fl fuel MAX_FN {

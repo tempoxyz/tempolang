@@ -248,14 +248,33 @@ Across `src-tl/` (core libs, `std/`, `crypto/` including BLS12-381, all 18 ledge
   from a leaf at depth 10000: previously `TL_OPT=2` and `TL_OPT=1` exited 8
   while Lean and `TL_OPT=0` / `TL_OPT_OFF=depth` / `TL_OPT_OFF=inline` trapped.
   Fixed in `src-tl/tl0c/gen.tl`: both sides and every opt level now trap.
-- **D4, an optimization divergence (`T0_O_DEPTH` + `T0_O_INLINE`), documented:**
-  `t0_ilh` unconditionally hoists inlined callees' depth guards (`t0_ilx`)
+- **D4, an optimization divergence (`T0_O_DEPTH` + `T0_O_INLINE`), fixed:**
+  `t0_ilh` unconditionally hoisted inlined callees' depth guards (`t0_ilx`)
   into the caller's prologue even when the inlined call is inside an untaken
   branch (`src-tl/tl0c/gen.tl`). In `examples/d4_hoist_inline_depth.tl`,
   `rec(9998, 0)` reaches depth 10000 without calling `small()`: Lean and
   `TL_OPT=0` / `TL_OPT_OFF=depth` / `TL_OPT_OFF=inline` exit 42, while default
-  `TL_OPT=2` (and `TL_OPT=1`) traps with SIGILL at `rec`'s prologue (an
-  intentional trade-off saving ~42k guards / ~5% of follower instructions).
+  `TL_OPT=2` (and `TL_OPT=1`) trapped with SIGILL at `rec`'s prologue.
+  Fixed in `src-tl/tl0c/gen.tl` (and `src-tl/x86.tl`): the prologue's
+  compare checks only the level the semantics checks on every path from the
+  entry before anything observable (a return, a syscall, a call that may do
+  I/O) happens: `il_post` computes it over pass 1's code, where every guard
+  is still at its call, counting real calls of functions that check depth on
+  entry and passing quiet ones (`t0_quiet_scan`); it is patched in once the
+  body is compiled (`t0_il_fold`). Every other guard stays at its call
+  unless that level, a real call on the entry path, or a guard or checking
+  call on every path to it (the forward fact `asm_fk` that `x86.tl` carries
+  across jumps and labels) covers it. The example now exits 42 at every opt
+  level; the focused suite's depth family covers taken/untaken branches,
+  zero-trip loops and entry-path inlined calls at the limit, and its
+  `hoistEdges` family (`Tl0/Focus.lean`) puts an inlined call at the limit
+  in eight control-flow positions. The guards that remain (calls whose other
+  paths exit or return before any check: an `exit` in an inlined callee is
+  enough) cost 0.9% of the builder bench's instructions a transaction
+  (`tests/node/ft_budget`: 39,096 to 39,467 and 41,548 to 41,941); isel
+  peepholes landed with the fix (dead moves around returns, exits, fences
+  and joins) more than pay for them (38,956 and 41,413), and no static
+  `@insns` bound rose.
 - **D5, a codegen bug (`T0_O_CSE`), fixed:** `md_cse_call`
   (`src-tl/tl0c/modes.tl`) invalidated kept loads of `@mode(...: unique)` spans
   on `store64`, `store8` and calls with symbol ID `> S_NW_LAST`, but omitted

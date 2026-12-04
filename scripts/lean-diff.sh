@@ -34,6 +34,7 @@ exec "$root/lean/.lake/build/bin/tl0lean" fuzz "$tl0c" "$n" "$seed" "$out" \
   "--opts=${LEAN_DIFF_OPTS:-rotate}" \
   "--regression=$root/lean/examples/d2_match_local.tl" \
   "--regression=$root/lean/examples/d3_leaf_inline_depth.tl" \
+  "--regression=$root/lean/examples/d4_hoist_inline_depth.tl" \
   "--regression=$root/lean/examples/d5_unique_cse_store.tl" \
   "--regression=$root/lean/examples/d6_bufaddr_layout.tl" \
   "$s/exec/word.tl" "$s/u256.tl" "$s/lib/mem.tl" \
