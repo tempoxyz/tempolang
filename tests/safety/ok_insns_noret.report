@@ -15,8 +15,8 @@ halt 58
 halt 70
 halt 80
 halts 6 fns 6
-insns check line 43 ins 12 budget 20 cycles 5
-insns scan line 52 ins 227 budget 300 cycles 73 top loop line 56 208
-insns stop line 68 ins 15 budget 20 cycles 6
-insns guard line 78 ins 12 budget 20 cycles 5
+insns check line 43 ins 11 budget 20 cycles 5
+insns scan line 52 ins 210 budget 300 cycles 68 top loop line 56 192
+insns stop line 68 ins 14 budget 20 cycles 5
+insns guard line 78 ins 11 budget 20 cycles 5
 insns budgets 4 over 0 unbounded 0 cost_assumed 0

@@ -1,7 +1,7 @@
 // expect: error error 136
 // A continue goes around: every trip of cont can take it (heavy, then the
-// head's condition), so the longest path is 16 such trips, single-stepped
-// at 8,565 instructions; a budget of 8,000 is under it, so 136. Counting
+// head's condition), so the longest path is 16 such trips, 7,522
+// instructions statically; a budget of 7,000 is under it, so 136. Counting
 // only the paths that reach the body's end (here none: it always leaves)
 // would wrongly accept it.
 @total fn heavy(x: u64) -> u64 {
@@ -14,7 +14,7 @@
     return s;
 }
 
-@insns(8000)
+@insns(7000)
 fn cont(k: u64) -> u64 {
     let z: u64 = 0;
     let p = 0;

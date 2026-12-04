@@ -57,6 +57,7 @@ var asm_label_pos: [u64; ASM_MAX_LABELS];
 @capacity(ASM_MAX_LABELS, fatal) var asm_n_labels: u64;
 // The code length + 1 where a label was bound last (0 before any).
 var asm_bound_at: u64;
+var asm_n_bound: u64;            // labels bound so far (asm_bind)
 var asm_fix_at: [u64; ASM_MAX_FIXUPS];
 var asm_fix_label: [u64; ASM_MAX_FIXUPS];
 @capacity(ASM_MAX_FIXUPS, fatal) var asm_n_fixups: u64;
@@ -155,6 +156,7 @@ var asm_full_msg: [u8; 128] = "error: generated code past ASM_CAP bytes\n\0error
     }
     asm_label_pos[l] = asm_len + 1;
     asm_bound_at = asm_len + 1;
+    asm_n_bound = wadd(asm_n_bound, 1);
     return 0;
 }
 

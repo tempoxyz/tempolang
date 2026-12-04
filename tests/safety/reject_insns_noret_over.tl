@@ -1,6 +1,6 @@
 // @insns bounds the paths that return: the arm that calls die (which never
-// returns) counts nothing, but the arm that returns heavy (single-stepped
-// at 528 instructions) is over a budget of 500: 136.
+// returns) counts nothing, but the arm that returns heavy (467 instructions
+// statically) is over a budget of 450: 136.
 @total fn heavy(x: u64) -> u64 {
     let i = 0;
     let s = x;
@@ -17,7 +17,7 @@ fn die(x: u64) -> ! {
     return 0;
 }
 
-@insns(500)
+@insns(450)
 fn check(k: u64) -> u64 {
     if k == 3 {
         die(k);

@@ -37,6 +37,18 @@ var t0_cc: u64;
 // no label was bound there (rax still holds it).
 var t0_st_end: u64;
 var t0_st_d: u64;
+// The code length right after t0_loc_load's mov rax, [rbp + d] (a local in
+// its frame slot), and d: a store of rax to that local right there is
+// dropped when no label was bound there (the slot already holds rax).
+var t0_fl_end: u64;
+var t0_fl_d: u64;
+// Where an if's false label (and its end) was bound and the only way there
+// is the condition's jump, taken with rax holding the local at t0_rx_d
+// (t0_rx_cond): a load of that local right there is dropped while no other
+// label was bound (asm_n_bound = t0_rx_nb).
+var t0_rx_end: u64;
+var t0_rx_d: u64;
+var t0_rx_nb: u64;
 var r_ty: u64;
 
 // Every rewind of the code (a peephole dropping code it just emitted, pass
@@ -52,6 +64,15 @@ var r_ty: u64;
     }
     ic_rewind(l);
     t0_cold_rewind(l);
+    if l < t0_fl_end {
+        t0_fl_end = 0;
+    }
+    if l < t0_es_end {
+        t0_es_end = 0;
+    }
+    if l < t0_rx_end {
+        t0_rx_end = 0;
+    }
     asm_len = l;
     return 0;
 }
@@ -137,7 +158,9 @@ var t0_lay: [u64; 4];
 //           t0_div_test), constant chains and operands folded (t0_cx_*,
 //           t0_cfold_at), element addresses folded into the load or store
 //           (t0_ea_*), raw addressing modes (t0_am_at), a proven + C as a
-//           displacement (t0_ad_take) and loads as right operands
+//           displacement (t0_ad_take), loads as right operands, wadd /
+//           wsub of constants (t0_wfold_at) and a local's store right
+//           after its load (t0_fl_same)
 //   cold    cold blocks moved past the code's end (TL_COLD's default 0)
 // TL_OPT=0 turns all of them off; TL_OPT=1 only what rests on the
 // checker's proofs (facts, cse), keeping the conventional ones.
@@ -1301,6 +1324,18 @@ var t0_ch_fo: [u64; T0_CH_N];
     return 1;
 }
 
+// Whether the code ends in t0_loc_load's mov rax, [rbp + d] (48 8b 85,
+// disp32) with no label bound after it (isel).
+@total fn t0_fl_same(d: u64) -> u64 {
+    let e = asm_len;
+    if t0_on(T0_O_ISEL) == 0 || t0_fl_end == 0 || t0_fl_end != e || t0_fl_d != d || asm_bound_at == e + 1 || e < 7 || e > ASM_CAP {
+        return 0;
+    }
+    let s = e - 7;
+    let v = asm_code[s + 3] | (asm_code[s + 4] << 8) | (asm_code[s + 5] << 16) | (asm_code[s + 6] << 24);
+    return asm_code[s] == 0x48 && asm_code[s + 1] == 0x8b && asm_code[s + 2] == 0x85 && v == (d & 0xffffffff);
+}
+
 // rax = the local at d.
 @total fn t0_loc_load(d: u64) -> u64 {
     // counted even when rax already holds it, so both passes see the access
@@ -1308,10 +1343,15 @@ var t0_ch_fo: [u64; T0_CH_N];
     if t0_st_end != 0 && t0_st_end == asm_len && t0_st_d == d && asm_bound_at != asm_len + 1 {
         return 0;
     }
+    if t0_rx_end != 0 && t0_rx_end == asm_len && t0_rx_nb == asm_n_bound && t0_rx_d == d && t0_on(T0_O_ISEL) {
+        return 0;
+    }
     let at = asm_len;
     if r == 0 {
         asm_frame_load(d);
         t0_lt_note(at, 6, 0, 0, 0, d);
+        t0_fl_end = asm_len;
+        t0_fl_d = d;
         return 0;
     }
     r = r - 1;
@@ -1371,6 +1411,12 @@ var t0_ad_r: u64;
         return 0;
     }
     if r == 0 {
+        if t0_fl_same(d) {
+            // mov rax, [rbp + d] just before: the slot holds rax already
+            t0_st_end = asm_len;
+            t0_st_d = d;
+            return 0;
+        }
         asm_frame_store(d);
     } else {
         r = r - 1;
@@ -2608,6 +2654,32 @@ fn t0_bm_lt(d: u64, op: u64, c: u64) -> u64 {
 // below 0x80 is a disp8 when there is a base; r12 as base takes a SIB and
 // rbp or r13 a displacement (mod 00 there means no base).
 @total fn t0_ea_emit(w: u64, o1: u64, o2: u64, reg: u64, b: u64, ix: u64, sc: u64, disp: u64) -> u64 {
+    let sv = w == 1 && o2 == 0 && reg == 0 && t0_on(T0_O_ISEL);
+    if sv && o1 == 0x8b && t0_es_end != 0 && t0_es_end == asm_len && asm_bound_at != asm_len + 1 && t0_es_b == b && t0_es_i == ix && t0_es_s == sc && t0_es_d == disp {
+        // mov rax, [ea] right after mov [ea], rax: rax holds it already
+        return 0;
+    }
+    t0_ea_emit1(w, o1, o2, reg, b, ix, sc, disp);
+    if sv && o1 == 0x89 {
+        t0_es_end = asm_len;
+        t0_es_b = b;
+        t0_es_i = ix;
+        t0_es_s = sc;
+        t0_es_d = disp;
+    }
+    return 0;
+}
+
+// The code length right after t0_ea_emit's mov [ea], rax (64-bit) and its
+// operands: a mov rax, [ea] of the same operands right there is dropped
+// when no label was bound there (t0_ea_emit, isel).
+var t0_es_end: u64;
+var t0_es_b: u64;
+var t0_es_i: u64;
+var t0_es_s: u64;
+var t0_es_d: u64;
+
+@total fn t0_ea_emit1(w: u64, o1: u64, o2: u64, reg: u64, b: u64, ix: u64, sc: u64, disp: u64) -> u64 {
     let rex = 0x40 | (w << 3) | ((reg >> 3) << 2);
     if ix != 16 {
         rex = rex | ((ix >> 3) << 1);
@@ -5358,6 +5430,32 @@ var el_ka: u64;     // a constant index's address
     return 1;
 }
 
+// Tokens t.. as K1, K2) with K1 and K2 numbers or consts, the arguments
+// of wadd or wsub n: their wrapped sum or difference in t0_wf_v (isel).
+var t0_wf_v: u64;
+@total fn t0_wfold_at(t: u64, n: u64) -> u64 {
+    if t0_on(T0_O_ISEL) == 0 || t >= MAX_TOK - 4 {
+        return 0;
+    }
+    if tok_kind[t + 1] != TK_P || tok_val[t + 1] != P_COMMA || tok_kind[t + 3] != TK_P || tok_val[t + 3] != P_RP {
+        return 0;
+    }
+    let a = t0_cval(t);
+    if t0_cv_ok == 0 {
+        return 0;
+    }
+    let b = t0_cval(t + 2);
+    if t0_cv_ok == 0 {
+        return 0;
+    }
+    if n == S_WSUB {
+        t0_wf_v = wsub(a, b);
+    } else {
+        t0_wf_v = wadd(a, b);
+    }
+    return 1;
+}
+
 // The condition code cc with its operands swapped (a cc b == b cc' a).
 @total fn t0_cc_swap(cc: u64) -> u64 {
     if cc == CC_B {
@@ -5705,7 +5803,26 @@ var r3_u: u64;
             if t0_simple_tok(d) == 0 {
                 fail_at(1, 0);
             }
-            t0_rcx_simple(sa_k, sa_v);
+            let xk = sa_k;
+            let xv = sa_v;
+            if xk == 2 && t0_on(T0_O_ISEL) && t0_simple_tok(yt) && sa_k == 1 {
+                // imul rcx, x, imm32 (x's register or frame slot)
+                let yv = sa_v;
+                let r = rc_use(xv);
+                if r == 0 {
+                    asm_b3(0x48, 0x69, 0x8d);
+                    asm_u32(xv);
+                } else {
+                    r = r - 1;
+                    asm_rex(1, RCX, r);
+                    asm_byte(0x69);
+                    asm_byte(0xc8 | (r & 7));
+                }
+                asm_u32(yv);
+                tp = e;
+                return 0;
+            }
+            t0_rcx_simple(xk, xv);
         }
         if t0_simple_tok(yt) == 0 {
             fail_at(1, 0);
@@ -6803,6 +6920,17 @@ var t0_mw_tp: u64;
 }
 
 // After a dropped body: rax holds nothing the markers say.
+// A fence's or pause's value 0: xor eax, eax, none when the value is
+// dropped (vd, isel; rax then holds nothing known).
+@total fn t0_void_xor(vd: u64) -> u64 {
+    if vd != 0 && t0_on(T0_O_ISEL) {
+        t0_void_clear();
+        return 0;
+    }
+    asm_b2(0x31, 0xc0);
+    return 0;
+}
+
 @total fn t0_void_clear() -> u64 {
     t0_cc_end = 0;
     t0_ub_end = 0;
@@ -8459,6 +8587,16 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
         tp = t + 4;
         return 0;
     }
+    if (n == S_WADD || n == S_WSUB) && fn_def[n] == 0 && t0_wfold_at(tp, n) {
+        // wadd / wsub of two numbers or consts: their wrapped value (isel)
+        let t = tp;
+        if t >= MAX_TOK - 4 {
+            fail_at(1, 0);
+        }
+        tp = t + 4;
+        t0_imm(t0_wf_v);
+        return 0;
+    }
     if il_can(n) || il_kcan(n) {
         t0_void = vd;
         return il_call(dep - 1, n);
@@ -8569,6 +8707,9 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
     let sdisp = 0;
     // wadd / wsub / wmul's immediate + 1, 0 for none (rcx)
     let wimm = 0;
+    // wadd / wsub's local operand: 1 its frame slot wld, 2 its register wld
+    let wl = 0;
+    let wld = 0;
     if kind == 2 || (kind == 5 && (n == S_ADC || n == S_SBB)) {
         let e0 = t0_arg_end(tp);
         if e0 >= MAX_TOK {
@@ -8612,6 +8753,16 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
                 t0_simple_at(a1, P_RP);
                 if sa_k == 1 && sa_v < 0x80000000 && (n == S_WADD || n == S_WSUB || n == S_WMUL) {
                     wimm = sa_v + 1;
+                } else if sa_k == 2 && (n == S_WADD || n == S_WSUB) && t0_on(T0_O_ISEL) {
+                    // wadd / wsub by a local: add / sub rax, its register
+                    // or its frame slot, no rcx
+                    let r = rc_use(sa_v);
+                    wl = 1;
+                    wld = sa_v;
+                    if r != 0 {
+                        wl = 2;
+                        wld = r - 1;
+                    }
                 } else {
                     t0_load_simple(a1, P_RP, 1);
                 }
@@ -8721,8 +8872,20 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
             // TL_FATAL: call l_fatal (rax = the code; it never returns)
             asm_call(l_fatal);
         } else if n == S_EXIT {
-            // mov rdi, rax; mov eax, 60; syscall
-            asm_mov_rdi_rax();
+            // mov rdi, rax; mov eax, 60; syscall (mov edi, imm32 for the
+            // mov eax, imm32 just before, isel)
+            let al = asm_len;
+            if t0_on(T0_O_ISEL) && t0_im_end != 0 && t0_im_end == al && asm_bound_at != al + 1 && al >= 5 && al <= ASM_CAP && asm_code[al - 5] == 0xb8 {
+                let v = t0_im_v;
+                t0_rewind(al - 5);
+                t0_im_end = 0;
+                t0_ub_end = 0;
+                t0_st_end = 0;
+                asm_byte(0xbf);
+                asm_u32(v);
+            } else {
+                asm_mov_rdi_rax();
+            }
             asm_mov_imm(RAX, ASM_SYS_EXIT);
             asm_syscall();
         } else if n == S_NEG {
@@ -8837,6 +9000,23 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
             // imul rax, rax, imm32
             asm_b3(0x48, 0x69, 0xc0);
             asm_u32(wimm - 1);
+        } else if wl == 1 {
+            // add / sub rax, [rbp + disp32]
+            if n == S_WSUB {
+                asm_b3(0x48, 0x2b, 0x85);
+            } else {
+                asm_b3(0x48, 0x03, 0x85);
+            }
+            asm_u32(wld);
+        } else if wl == 2 {
+            // add / sub rax, r
+            asm_rex(1, wld, 0);
+            if n == S_WSUB {
+                asm_byte(0x29);
+            } else {
+                asm_byte(0x01);
+            }
+            asm_byte(0xc0 | ((wld & 7) << 3));
         } else if n == S_WADD {
             asm_add_rax_rcx();
         } else if n == S_WSUB {
@@ -9074,13 +9254,13 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
                 asm_byte(il_lvl);
             }
         } else if n == S_SFENCE {
-            // sfence; xor eax, eax
+            // sfence; xor eax, eax unless the value is dropped
             asm_b3(0x0f, 0xae, 0xf8);
-            asm_b2(0x31, 0xc0);
+            t0_void_xor(vd);
         } else if n == S_MFENCE {
-            // mfence; xor eax, eax
+            // mfence; xor eax, eax unless the value is dropped
             asm_b3(0x0f, 0xae, 0xf0);
-            asm_b2(0x31, 0xc0);
+            t0_void_xor(vd);
         } else if n == S_FENCE_SL {
             // lock or qword [rsp], 0; xor eax, eax: a locked read-modify-
             // write of the stack's top word (its value unchanged) orders
@@ -9090,11 +9270,11 @@ var t0_cpu_msg: [u8; 64] = "tl: this program needs AVX2; this CPU or OS does not
             // still take sfence first)
             asm_b3(0xf0, 0x48, 0x83);
             asm_b3(0x0c, 0x24, 0x00);
-            asm_b2(0x31, 0xc0);
+            t0_void_xor(vd);
         } else if n == S_PAUSE {
-            // pause; xor eax, eax
+            // pause; xor eax, eax unless the value is dropped
             asm_b2(0xf3, 0x90);
-            asm_b2(0x31, 0xc0);
+            t0_void_xor(vd);
         } else if n == S_RDTSC {
             // lfence; rdtsc; shl rdx, 32; or rax, rdx (rdx is never a
             // local's register or a pending argument here: mulhi's rule)
@@ -9456,6 +9636,106 @@ var t0_lx_at: u64;
     return md_ghost_arg(c, na);
 }
 
+// Whether the code [a, b) is one compare that writes only the flags: cmp
+// r/m64, imm (REX.W 81 /7 or 83 /7) on a register or [rbp + disp], cmp
+// rax, imm32 (REX.W 3d), or cmp / test r64, r64 (REX.W 39, 3b, 85, mod 11).
+@total fn t0_rx_cmp(a: u64, b: u64) -> u64 {
+    if b > ASM_CAP || a >= b || b - a < 3 {
+        return 0;
+    }
+    let n = b - a;
+    let rx = asm_code[a];
+    let op = asm_code[a + 1];
+    let m = asm_code[a + 2];
+    if (rx & 0xf8) != 0x48 {
+        return 0;
+    }
+    if op == 0x3d {
+        return rx == 0x48 && n == 6;
+    }
+    if op == 0x39 || op == 0x3b || op == 0x85 {
+        return (m & 0xc0) == 0xc0 && n == 3;
+    }
+    if (op != 0x81 && op != 0x83) || ((m >> 3) & 7) != 7 {
+        return 0;
+    }
+    let im = 4;
+    if op == 0x83 {
+        im = 1;
+    }
+    let md = m & 0xc0;
+    if md == 0xc0 {
+        return n == 3 + im;
+    }
+    if (m & 7) != 5 || (rx & 1) != 0 {
+        return 0;
+    }
+    if md == 0x40 {
+        return n == 4 + im;
+    }
+    if md == 0x80 {
+        return n == 7 + im;
+    }
+    return 0;
+}
+
+// After an if's condition, its code [ca, asm_len): the index + 1 of its
+// jump to f when that code is one compare that writes only the flags
+// (t0_rx_cmp) and one jcc rel32 to f, with no label bound past ca, so rax
+// holds at the jump what it held at ca; else 0.
+@total fn t0_rx_cond(ca: u64, f: u64) -> u64 {
+    let al = asm_len;
+    let nf = asm_n_fixups;
+    if al > ASM_CAP || al < 9 || ca > al - 9 || nf == 0 || nf > ASM_MAX_FIXUPS || asm_bound_at > ca + 1 {
+        return 0;
+    }
+    if asm_code[al - 6] != 0x0f || (asm_code[al - 5] & 0xf0) != 0x80 || asm_fix_at[nf - 1] != al - 4 || asm_fix_label[nf - 1] != f {
+        return 0;
+    }
+    if t0_rx_cmp(ca, al - 6) == 0 {
+        return 0;
+    }
+    return nf;
+}
+
+// At an if's false label f (not bound yet): whether the condition's jump
+// (fixup k) is the only way there: the code ends in a jmp elsewhere (no
+// fall-through), no label is bound at its end and no later jump goes to f.
+@total fn t0_rx_join(k: u64, f: u64) -> u64 {
+    let al = asm_len;
+    let nf = asm_n_fixups;
+    if k >= nf || nf > ASM_MAX_FIXUPS || al < 5 || al > ASM_CAP || asm_bound_at == al + 1 {
+        return 0;
+    }
+    if asm_fix_label[k] != f || asm_code[al - 5] != 0xe9 || asm_fix_at[nf - 1] != al - 4 || asm_fix_label[nf - 1] == f {
+        return 0;
+    }
+    let i = k + 1;
+    while i < nf fuel ASM_MAX_FIXUPS {
+        if asm_fix_label[i] == f {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Whether no jump after fixup k goes to label l.
+@total fn t0_rx_none(k: u64, l: u64) -> u64 {
+    let nf = asm_n_fixups;
+    if nf > ASM_MAX_FIXUPS {
+        return 0;
+    }
+    let i = k;
+    while i < nf fuel ASM_MAX_FIXUPS {
+        if asm_fix_label[i] == l {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
 @rec(T0_DEPTH256) fn gen_if(dep: u64) -> u64 {
     if dep == 0 {
         t0_fail(48);
@@ -9482,6 +9762,9 @@ var t0_lx_at: u64;
         fail_at(1, 0);
     }
     t0_stmt_tp = tp;
+    // the condition's lone jump to f + 1 and the local rax holds there
+    let rxj = 0;
+    let rxd = 0;
     let mh = kf == 0 && lx == 0 && t0_mulhi_if(c0);
     if lx {
         // the let's value is in rax: x == 0 is false on NE, x != 0 on E
@@ -9507,7 +9790,23 @@ var t0_lx_at: u64;
         }
         tp = c0 + 8;
     } else {
+        // rax holds a local here (a store just before, or a join only an
+        // if's jump reaches): the false label may keep it (t0_rx_*, isel)
+        let ca = asm_len;
+        let rxv = 0;
+        if t0_on(T0_O_ISEL) {
+            if t0_st_end != 0 && t0_st_end == ca && asm_bound_at != ca + 1 {
+                rxv = 1;
+                rxd = t0_st_d;
+            } else if t0_rx_end != 0 && t0_rx_end == ca && t0_rx_nb == asm_n_bound {
+                rxv = 1;
+                rxd = t0_rx_d;
+            }
+        }
         t0_cond(dep - 1, f);
+        if rxv {
+            rxj = t0_rx_cond(ca, f);
+        }
     }
     // a cold block's condition ends in one jcc to f (TL_COLD)
     let cj = 0;
@@ -9526,8 +9825,10 @@ var t0_lx_at: u64;
     gen_block(dep - 1);
     let ex = t0_exit;
     t0_bm_join(s0, s1);
+    let cmv = 0;
     if cj != 0 && ex != 0 && tk_is_kw(S_ELSE) == 0 && t0_cold_at(c1) {
         t0_cold_note(cb0, asm_len, cj - 1, f);
+        cmv = 1;
     }
     if ex == 0 && tk_is_kw(S_ELSE) {
         // past the else (with no else, or a then block that always
@@ -9538,7 +9839,13 @@ var t0_lx_at: u64;
         // then block jumps past it (san.tl)
         asm_jmp(end);
     }
+    let rxf = rxj != 0 && cmv == 0 && t0_rx_join(rxj - 1, f);
     asm_bind(f);
+    if rxf {
+        t0_rx_end = asm_len;
+        t0_rx_d = rxd;
+        t0_rx_nb = asm_n_bound;
+    }
     ic_ev(IC_ARM, 0);
     ts_site();
     // a join (with no jump before it, the then block's last code is right
@@ -9553,6 +9860,7 @@ var t0_lx_at: u64;
             t0_mw_tp = wa;
         }
     }
+    let hel = tk_is_kw(S_ELSE);
     if eat_kw(S_ELSE) {
         let s2 = bm_n;
         if eat_kw(S_IF) {
@@ -9579,7 +9887,16 @@ var t0_lx_at: u64;
             }
         }
     }
+    // with no else, end is f's place: the join holds past it when nothing
+    // jumps to end
+    let rxe = 0;
+    if rxf && rxj != 0 && hel == 0 && t0_rx_end != 0 && t0_rx_end == asm_len && t0_rx_nb == asm_n_bound {
+        rxe = t0_rx_none(rxj - 1, end);
+    }
     asm_bind(end);
+    if rxe {
+        t0_rx_nb = asm_n_bound;
+    }
     ic_ev(IC_FI, 0);
     t0_cc_end = 0;
     t0_ub_end = 0;
@@ -10899,7 +11216,17 @@ fn gen_func_body(i: u64) -> u64 {
     }
     gen_block(T0_DEPTH256);
     md_cse_n = 0;
-    asm_mov_imm(RAX, 0);
+    // a return's jmp to the end right before it goes, and the fall-through's
+    // rax = 0 with it: nothing reaches past a jmp but a jump to a label
+    // bound there (isel)
+    let al = asm_len;
+    let nf = asm_n_fixups;
+    if t0_on(T0_O_ISEL) && al >= 5 && al <= ASM_CAP && nf > 0 && nf <= ASM_MAX_FIXUPS && asm_bound_at != al + 1 && asm_code[al - 5] == 0xe9 && asm_fix_at[nf - 1] == al - 4 && asm_fix_label[nf - 1] == g_ret {
+        t0_rewind(al - 5);
+        asm_n_fixups = nf - 1;
+    } else {
+        asm_mov_imm(RAX, 0);
+    }
     asm_bind(g_ret);
     ic_ev(IC_EPI, 0);
     // a generation's ender empties its memos and caches (tl0c/gens.tl)
