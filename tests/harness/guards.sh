@@ -226,6 +226,21 @@ if want preflight; then
     elif grep -q '^needs bc' "$T/pfb.out"; then pass "preflight (GROUP='$g' on a host without bc)"
     else bad preflight "GROUP='$g' refused for another reason: $(head -c 200 "$T/pfb.out")"; fi
   done
+  # a host whose conntrack table holds 1024 entries dropped xe's loopback
+  # RPC bursts, and the tests timed out far from the cause: the RPC groups
+  # refuse a table under 65536, the others do not read it
+  echo 1024 > "$T/ct_max"
+  for g in xe node tlnet ""; do
+    if CONNTRACK_MAX_FILE=$T/ct_max sh scripts/gate-preflight.sh "$g" > "$T/pfc.out" 2>&1; then bad preflight "a 1024-entry conntrack table passed the preflight of GROUP='$g'"
+    elif grep -q '^needs nf_conntrack_max: it is 1024.*sysctl -w net.netfilter.nf_conntrack_max=262144' "$T/pfc.out"; then pass "preflight (GROUP='$g' with nf_conntrack_max 1024)"
+    else bad preflight "GROUP='$g' refused for another reason: $(head -c 200 "$T/pfc.out")"; fi
+  done
+  echo 262144 > "$T/ct_max"
+  if CONNTRACK_MAX_FILE=$T/ct_max sh scripts/gate-preflight.sh xe > "$T/pfc.out" 2>&1; then pass "preflight (GROUP='xe' with nf_conntrack_max 262144)"
+  else bad preflight "nf_conntrack_max 262144 refused: $(head -c 200 "$T/pfc.out")"; fi
+  echo 1024 > "$T/ct_max"
+  if CONNTRACK_MAX_FILE=$T/ct_max sh scripts/gate-preflight.sh evm > "$T/pfc.out" 2>&1 || ! grep -q nf_conntrack "$T/pfc.out"; then pass "preflight (GROUP='evm' does not read nf_conntrack_max)"
+  else bad preflight "GROUP='evm' refused for the conntrack table: $(head -c 200 "$T/pfc.out")"; fi
 fi
 if want unverified; then
   ok=1; mkdir -p "$T/sd/results"

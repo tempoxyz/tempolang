@@ -20,6 +20,13 @@
 #                    sums with bc)
 #   rpconly, tlnet   tempo v1.18.3 at TEMPO_DIR (default
 #                    ~/.cache/tempo-v1.18.3/tempo) or curl to fetch it
+#   xe, node, tlnet  with conntrack loaded, nf_conntrack_max at least 65536
+#                    (their tests open bursts of short loopback RPC
+#                    connections; a 1024-entry table drops new ones and
+#                    the requests time out far from the cause).
+#                    CONNTRACK_MAX_FILE (default
+#                    /proc/sys/net/netfilter/nf_conntrack_max) names the
+#                    file read (tests/harness/guards.sh)
 # A tree without git (an archive) is a note: bugrev copies it with tar.
 # Each tool must resolve to an executable file (command -v gives a path,
 # and it is -x -f): a shell built-in, function or alias of that name (a host
@@ -48,6 +55,14 @@ if in_g "evm"; then
 fi
 if in_g "rpconly tlnet" named; then
   [ -x "${TEMPO_DIR:-$HOME/.cache/tempo-v1.18.3}/tempo" ] || has curl || need "tempo v1.18.3" "rpconly and tlnet compare against it: put it at TEMPO_DIR/tempo or install curl to fetch it"
+fi
+if in_g "xe node" || in_g "tlnet" named; then
+  cf=${CONNTRACK_MAX_FILE:-/proc/sys/net/netfilter/nf_conntrack_max}
+  if [ -r "$cf" ]; then
+    cm=$(cat "$cf" 2> /dev/null)
+    case $cm in '' | *[!0-9]*) cm=0 ;; esac
+    [ "$cm" -ge 65536 ] || need nf_conntrack_max "it is $cm, under 65536: xe, node and tlnet's RPC bursts fill the table and time out (sudo sysctl -w net.netfilter.nf_conntrack_max=262144)"
+  fi
 fi
 git rev-parse --is-inside-work-tree > /dev/null 2>&1 || echo "note: not a git checkout: bugrev copies the tree with tar (no .git, no target/)"
 exit $miss
