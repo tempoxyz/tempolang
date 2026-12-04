@@ -9,6 +9,8 @@
 // The F line's receipt counters (node/voter.tl vt_n_rx, vt_n_rxhit).
 var vg_k_rx: [u8; 8] = "rx";
 var vg_k_rxhit: [u8; 8] = "rxhit";
+var vg_k_d3u: [u8; 8] = "d3_unk";
+var vg_k_d3p: [u8; 8] = "d3_kpop";
 // fin_us's parts (us), each set by the last vg_commit: bs_us the block
 // store's puts and its bs_durable (one fdatasync), st_us the state commit
 // (vt_node_finalized: vt_fin_ovl and the rest) less the RPC store, rpc_us
@@ -144,6 +146,8 @@ fn node_fin_late() -> u64 {
         // whose execution's were kept (node/voter.tl vt_fin_ovl)
         vg_kv(bufaddr(vg_k_rx), 8, vt_n_rx);
         vg_kv(bufaddr(vg_k_rxhit), 8, vt_n_rxhit);
+        vg_kv(bufaddr(vg_k_d3u), 8, d3_stat(5));
+        vg_kv(bufaddr(vg_k_d3p), 8, d3_stat(8));
     } else if vgc_failed(digest) == 1 {
         vg_fin_bad = wadd(vg_fin_bad, 1);
         put(' ');
