@@ -24,3 +24,5 @@ xe/xe_in.tl:xin_aloop admission's nap on a word nobody writes (XIN_C_NAP): a tim
 node/rpc_logz.tl:lzw_loop the receipt-log encoder process's request loop (FUTEX_WAIT on REQ, FUTEX_WAKE of DONE): one request out at a time, settled by DONE or by CAN/ACK with a fence on each side; no harness yet
 node/rpc_logz.tl:lzw_post the RPC store's FUTEX_WAKE of the encoder process after it posts a block's request (lzw_loop's protocol); no harness yet
 node/rpc_logz.tl:lzw_take the RPC store's wait for the encoder process's answer (FUTEX_WAIT on DONE, bounded by LZW_WAIT_US) after CAN/ACK found it started; no harness yet
+xe/xe_x3.tl:xrp_post x3_prep's post of a range to a prep lane (the range, then the generation written last after a fence, then FUTEX_WAKE); the leader reads the lane's results only once its done word matches (xrp_join), and a lane that does not answer turns the lanes off for good; xe_x3 links only in the STATE_FILES=xe node; no harness yet
+xe/xe_x3.tl:xrp_serve a prep lane worker's wait on its control word (spins, then a 100 ms FUTEX_WAIT; answers by its done word after a fence); xe_x3 links only in the STATE_FILES=xe node; no harness yet
