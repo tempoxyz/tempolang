@@ -531,6 +531,31 @@ arms; runs 48028803095, 48028803575, 48028803118.
 - **Next for 0.5:** the arriving block's transaction hashes on the sender workers (they already read
   the bytes), leaving the consensus thread the pool lookups.
 
+## TL_MP_BK: a byte-keyed mempool index, not landed, 2026-12-08
+
+The idea: on block arrival, vt_vs_block's mp_txh hashes every transaction (keccak256_many over its raw
+bytes, ~0.3 us/tx of the consensus thread at 50k offered). A second index over the pool's live entries,
+keyed by each entry's raw bytes (last 8 bytes, a signature's, folded with 8 from 40 before the end and
+the length; every hit checked byte for byte), would copy the hash the pool keeps instead.
+
+Built on wip/mp-bk (5cb23fd4b, off by default, tests/node/mempool checks mp_bfind against mp_find,
+meter and scorecard green). AWS A/B, IMPL=xe-d3, 4 validators us-east-1, 50k tx/s offered, same commit
+both arms, TL_NETPROF=1 with TL_MP_BK=0 / 1 (run 48072025630, N=1):
+
+| arm | byte-index hits (all 4 validators) | vsw prep per phase | tps | ch3_handle us/tx |
+|---|---|---|---|---|
+| a (TL_MP_BK=0) | - | 0.88-1.08 s | 33,607 | 0.4406 |
+| b (TL_MP_BK=1) | 0 | 0.90-1.04 s | 32,824 | 0.4331 |
+
+- Zero hits. Under STATE_FILES=xe the hot RPC path goes through admission (xe/xe_in.tl: no mp_add),
+  whose records and bytes live in admission's slab, so the node mempool the index covers holds only the
+  general tier. And with TL_XE_GOSSIP off a follower never saw most of a peer leader's transactions,
+  so no local copy exists to look up. Rounds 2-3 were not run: with no hits the arms run the same code.
+- Not landed: an index nothing hits is code to delete.
+- **Next for 0.5:** the hashes still have to be computed on arrival, so take them off the consensus
+  thread: mp_txh's batches on the sender workers (vsw), which read the same bytes, leaving ch3r the
+  pool lookups.
+
 ## Commands
 
     # box: setup once, then N=3 interleaved, stages per run under ~/bench-box/runs/<id>/landed-*/stages.txt
