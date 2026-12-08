@@ -43,21 +43,23 @@
 @deterministic;
 
 const XRL_MAXW = 31;                // workers at most (TL_XRL_N=<n>: up to n)
-const XRL_DEFW = 7;                 // workers at most without TL_XRL_N
+const XRL_DEFW = 15;                // workers at most without TL_XRL_N (prep flat past 15 on 96 CPUs)
 const XRL_NQ = 32;                  // parties: the leader and XRL_MAXW workers
-const XRL_SH = 4194304;             // the shared mapping: two banks
-const XRL_BK = 2097152;             // bank b (round rd's: rd & 1) at XRL_BK b, its offsets below
-const XRL_H = 2048;                 // a bank's header (XRL_HN bytes): 0 its round, 8 its entries, 64 + 8 w worker w's first piece
+const XRL_SH = 8388608;             // the shared mapping: two banks
+const XRL_BK = 4194304;             // bank b (round rd's: rd & 1) at XRL_BK b, its offsets below
+const XRL_H = 2048;                 // a bank's header (XRL_HN bytes): 0 its round, 8 its entries, 16-48 xe_fe_cfg's five values, 64 + 8 w worker w's first piece
 const XRL_HN = 320;                 // 64 + 8 XRL_MAXW, rounded up
 const XRL_C = 64;                   // worker w's control line at XRL_C * w (in bank 0's first XRL_H bytes): 0 the last round posted
 const XRL_PC = 8;                   // signatures a piece
 const XRL_NP = 32;                  // pieces at most (EB_MAX / XRL_PC)
-const XRL_D = 4096;                 // entry e's descriptor at XRL_D + 128 e: 0 data offset, 8 payload length, 16 parity, 24 kind (0 recover, 1 sender known, 2 invalid parity), 32 r, 64 s, 96 the known sender
+const XRL_D = 4096;                 // entry e's descriptor at XRL_D + 128 e: 0 data offset, 8 payload length, 16 parity, 24 kind (0 recover, 1 sender known, 2 invalid parity), 32 r, 64 s, 96 the known sender, 120 walk (1: the data are the raw bytes, x3_walk's walk is the lane's: xrl_wk)
 const XRL_CL = 36864;               // piece p's claim word at XRL_CL + 8 p: the last round a party took it in
 const XRL_T = 40960;                // party q's tag for piece p at XRL_T + 256 q + 8 p: the round its results are of
 const XRL_DATA = 49152;             // the payloads (each at an 8-aligned offset)
 const XRL_R = 1048576;              // party q's results: entry e's at XRL_R + XRL_RQ q + 128 e: 0 has a sender, 8 signing hash, 40 sender, 64 replay hash, 96 seen key
 const XRL_RQ = 32768;               // EB_MAX * 128
+const XRL_W = 2097152;              // party q's walk lines: entry e's at XRL_W + XRL_WQ q + 160 e (xrl_wk)
+const XRL_WQ = 40960;               // EB_MAX * 160
 const XRL_MIN = 32;                 // smaller batches stay sequential
 const XRL_WAIT_NS = 1000000;        // the leader's wait for a claimed piece before it runs it itself
 const XRL_SPIN = 1024;              // a worker's pauses before it sleeps (futex) between rounds
@@ -85,6 +87,12 @@ var xrl_ka: [u8; 192];
 var xrl_pb: [u8; 16896];            // XRL_PC * XRL_PBN
 var xrl_sp: [u8; 512];              // XRL_PC * 64
 var xrl_okv: [u64; 8];              // entry of the piece -> its payload was usable
+var xrl_pnv: [u64; 8];              // its payload length, parity, kind (the descriptor's, or its walk's)
+var xrl_parv: [u64; 8];
+var xrl_kdv: [u64; 8];
+var xrl_rs: [u8; 512];              // its signature (r, s)
+var xrl_t: [u8; 256];               // a walk's record (XR_SZ) and small area (XFE_SLS)
+var xrl_sl: [u8; 256];
 
 @pre(j < XRL_PC) fn xrl_kput(j: u64, src: u64, n: u64, dst: u64) -> u64 {
     let a = mem_sl(bufaddr(xrl_ka), 192, 0, 192);
@@ -108,10 +116,85 @@ var xrl_okv: [u64; 8];              // entry of the piece -> its payload was usa
     return mem_sl(sh, XRL_SH, XRL_BK * b + XRL_R + XRL_RQ * q + 128 * e, 128);
 }
 
+// Party q's walk line for bank b's entry e: 0 the reason (x3_walk's, 0 the
+// hot shape), then the walk's fields: 8 no fee token, 16 flags, 24 payload
+// length, 32 parity, 40 gas, 48 value bound, 56 max fee, 64 priority fee,
+// 72 amount (16), 88 valid after, 96 intrinsic gas, 104 to, 124 token.
+@span(sh, XRL_SH, return, 160) @pre(b < 2 && q < XRL_NQ && e < EB_MAX) fn xrl_wres(sh: u64, b: u64, q: u64, e: u64) -> u64 {
+    return mem_sl(sh, XRL_SH, XRL_BK * b + XRL_W + XRL_WQ * q + 160 * e, 160);
+}
+
+// Entry e's walk by party q (xe_x3.tl x3_walk's, after its length and type
+// checks: xfe_t76 over the rn raw bytes at bank offset po, the shape, kind
+// and signature checks) into q's walk line, the payload into slot i of
+// this party's buffers: 1 when hot (its length, parity and signature in
+// slot i), else 0 with the reason in the line.
+@span(sh, XRL_SH) @pre(b < 2 && q < XRL_NQ && e < EB_MAX && i < XRL_PC) fn xrl_wk(sh: u64, b: u64, q: u64, e: u64, i: u64, po: u64, rn: u64) -> u64 {
+    let w = xrl_wres(sh, b, q, e);
+    store64(w, X3_W_WALK);
+    if rn > XSV_RAWC || po < XRL_DATA || po > XRL_R || rn > XRL_R - po {
+        return 0;
+    }
+    let raw = mem_sl(sh, XRL_SH, XRL_BK * b + po, rn);
+    let t = mem_sl(bufaddr(xrl_t), 256, 0, XR_SZ);
+    let pb = mem_sl(bufaddr(xrl_pb), 16896, XRL_PBN * i, XRL_PBN);
+    let sl = mem_sl(bufaddr(xrl_sl), 256, 0, XFE_SLS);
+    xfe_okft = 1;
+    let wr = xfe_t76(raw, rn, t, pb, sl);
+    xfe_okft = 0;
+    if wr != 0 {
+        return 0;
+    }
+    let tf = xr_flags(t);
+    let kind = (tf >> XR_K_SHIFT) & 15;
+    let pn = xfe_pn_set;
+    if (tf & XR_F_HOT) == 0 {
+        store64(w, X3_W_SHAPE);
+        return 0;
+    }
+    if kind != XR_K_TRANSFER && kind != XR_K_MEMO {
+        store64(w, X3_W_KIND);
+        return 0;
+    }
+    if pn == 0 || pn > XRL_PBN - 20 || xfe_par_set > 1 {
+        store64(w, X3_W_SIG);
+        return 0;
+    }
+    store64(w + 8, xfe_noft);
+    store64(w + 16, tf);
+    store64(w + 24, pn);
+    store64(w + 32, xfe_par_set);
+    store64(w + 40, load64(t + XR_GAS));
+    store64(w + 48, load64(t + XR_VB));
+    store64(w + 56, load64(t + XR_MAXFEE));
+    store64(w + 64, load64(t + XR_PRIO));
+    store64(w + 72, load64(t + XR_AMT));
+    store64(w + 80, load64(t + XR_AMT + 8));
+    store64(w + 88, load64(t + XR_VA));
+    store64(w + 96, xr_igas(t));
+    hd_copy(mem_sl(w, 160, 104, 20), mem_sl(t, XR_SZ, XR_TO, 20), 20);
+    hd_copy(mem_sl(w, 160, 124, 20), mem_sl(t, XR_SZ, XR_TOKEN, 20), 20);
+    hd_copy(mem_sl(bufaddr(xrl_rs), 512, 64 * i, 64), mem_sl(sl, XFE_SLS, XFS_R, 64), 64);
+    xrl_pnv[i] = pn;
+    xrl_parv[i] = xfe_par_set;
+    store64(w, 0);
+    return 1;
+}
+
 // Bank b's entry e's descriptor.
 @span(sh, XRL_SH, return, 128) @pre(b < 2 && e < EB_MAX) fn xrl_desc(sh: u64, b: u64, e: u64) -> u64 {
     return mem_sl(sh, XRL_SH, XRL_BK * b + XRL_D + 128 * e, 128);
 }
+
+// Entry i's payload (data offset po, length pn) into this party's private
+// buffer i, when they lie in the bank's data.
+@span(sh, XRL_SH) @pre(b < 2 && i < XRL_PC) fn xrl_cp(sh: u64, b: u64, i: u64, po: u64, pn: u64) {
+    if pn <= XRL_PBN - 20 && po >= XRL_DATA && po <= XRL_R && pn <= XRL_R - po {
+        let pb = mem_sl(bufaddr(xrl_pb), 16896, XRL_PBN * i, XRL_PBN);
+        hd_copy(mem_sl(pb, XRL_PBN, 0, pn), mem_sl(sh, XRL_SH, XRL_BK * b + po, pn), pn);
+    }
+}
+
 
 // Piece p of round rd (entries 8 p .. min(8 p + 8, n) - 1) by party q: the
 // signing hashes (kinds 0 and 2), the senders (kind 0 recovered in one
@@ -143,20 +226,29 @@ var xrl_okv: [u64; 8];              // entry of the piece -> its payload was usa
         }
         let d = xrl_desc(sh, b, e);
         let o = xrl_res(sh, b, q, e);
+        let kd = load64(d + 24);
+        let wk = load64(d + 120);
+        let ok = 0;
         let po = load64(d);
         let pn = load64(d + 8);
-        let ok = 0;
-        if i < XRL_PC && pn <= XRL_PBN - 20 && po >= XRL_DATA && po <= XRL_R && pn <= XRL_R - po {
-            let pb = mem_sl(bufaddr(xrl_pb), 16896, XRL_PBN * i, XRL_PBN);
-            hd_copy(mem_sl(pb, XRL_PBN, 0, pn), mem_sl(sh, XRL_SH, XRL_BK * b + po, pn), pn);
+        if wk == 1 && i < XRL_PC {
+            ok = xrl_wk(sh, b, q, e, i, po, pn);
+        } else if i < XRL_PC && pn <= XRL_PBN - 20 && po >= XRL_DATA && po <= XRL_R && pn <= XRL_R - po {
+            xrl_cp(sh, b, i, po, pn);
+            xrl_pnv[i] = pn;
+            xrl_parv[i] = load64(d + 16);
+            hd_copy(mem_sl(bufaddr(xrl_rs), 512, 64 * i, 64), mem_sl(d, 128, 32, 64), 64);
             ok = 1;
-            if load64(d + 24) != 1 && m < XRL_PC {
-                xrl_kput(m, pb, pn, mem_sl(o, 128, 8, 32));
-                m = m + 1;
-            }
         }
         if i < XRL_PC {
             xrl_okv[i] = ok;
+            xrl_kdv[i] = kd;
+            let pn1 = xrl_pnv[i];
+            if ok == 1 && kd != 1 && m < XRL_PC && pn1 <= XRL_PBN - 20 {
+                let pb = mem_sl(bufaddr(xrl_pb), 16896, XRL_PBN * i, XRL_PBN);
+                xrl_kput(m, pb, pn1, mem_sl(o, 128, 8, 32));
+                m = m + 1;
+            }
         }
         i = i + 1;
     }
@@ -170,11 +262,11 @@ var xrl_okv: [u64; 8];              // entry of the piece -> its payload was usa
         }
         let d = xrl_desc(sh, b, e);
         let o = xrl_res(sh, b, q, e);
-        if i < XRL_PC && xrl_okv[i] == 1 && load64(d + 24) == 0 && nr < XRL_PC {
+        if i < XRL_PC && xrl_okv[i] == 1 && xrl_kdv[i] == 0 && nr < XRL_PC {
             let bi = mem_sl(bufaddr(ecb_in), 24832, 97 * nr, 97);
             hd_copy(mem_sl(bi, 97, 0, 32), mem_sl(o, 128, 8, 32), 32);
-            hd_copy(mem_sl(bi, 97, 32, 64), mem_sl(d, 128, 32, 64), 64);
-            store8(bi + 96, load64(d + 16) & 1);
+            hd_copy(mem_sl(bi, 97, 32, 64), mem_sl(bufaddr(xrl_rs), 512, 64 * i, 64), 64);
+            store8(bi + 96, xrl_parv[i] & 1);
             nr = nr + 1;
         }
         i = i + 1;
@@ -191,7 +283,10 @@ var xrl_okv: [u64; 8];              // entry of the piece -> its payload was usa
         }
         let d = xrl_desc(sh, b, e);
         let o = xrl_res(sh, b, q, e);
-        let kd = load64(d + 24);
+        let kd = 3;
+        if i < XRL_PC {
+            kd = xrl_kdv[i];
+        }
         let ok = 0;
         if i < XRL_PC && xrl_okv[i] == 1 {
             if kd == 0 {
@@ -219,7 +314,10 @@ var xrl_okv: [u64; 8];              // entry of the piece -> its payload was usa
         }
         let d = xrl_desc(sh, b, e);
         let o = xrl_res(sh, b, q, e);
-        let pn = load64(d + 8);
+        let pn = XRL_PBN;
+        if i < XRL_PC {
+            pn = xrl_pnv[i];
+        }
         if i < XRL_PC && xrl_okv[i] == 1 && load64(o) == 1 && pn <= XRL_PBN - 20 && m < XRL_PC {
             let pl = pn + 20;
             let pb = mem_sl(bufaddr(xrl_pb), 16896, XRL_PBN * i, XRL_PBN);
@@ -291,6 +389,7 @@ var xrl_okv: [u64; 8];              // entry of the piece -> its payload was usa
     xo_fence();
     let n = load64(h + 8);
     let p0 = load64(mem_sl(h, XRL_HN, 64 + 8 * w, 8));
+    xe_fe_cfg(load64(h + 16), load64(h + 24), load64(h + 32), load64(h + 40), load64(h + 48));
     if n > EB_MAX {
         return 0;
     }
@@ -451,6 +550,11 @@ fn xrl_nextb() -> u64 {
     let b = rd & 1;
     let h = mem_sl(sh, XRL_SH, XRL_BK * b + XRL_H, XRL_HN);
     store64(h + 8, n);
+    store64(h + 16, xfe_chain);
+    store64(h + 24, xfe_gtx);
+    store64(h + 32, xfe_gzero);
+    store64(h + 40, xfe_gfloor);
+    store64(h + 48, xfe_gexp);
     // (the leader joins later: the workers split every piece between them)
     let w = 0;
     while w < nw fuel XRL_MAXW {
@@ -512,6 +616,15 @@ fn xrl_nextb() -> u64 {
     }
     xrl_nb = wadd(xrl_nb, 1);
     return 1;
+}
+
+// Bank b's entry e's walk line after xrl_join (the party's of xrl_out).
+@span(sh, XRL_SH, return, 160) @pre(b < 2 && e < EB_MAX) fn xrl_wout(sh: u64, b: u64, e: u64) -> u64 {
+    let q = xrl_who[32 * b + e / XRL_PC];
+    if q >= XRL_NQ {
+        q = 0;
+    }
+    return xrl_wres(sh, b, q, e);
 }
 
 // Bank b's entry e's result line after xrl_join: in the area of the party

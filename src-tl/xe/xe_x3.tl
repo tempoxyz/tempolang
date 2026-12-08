@@ -482,6 +482,8 @@ var x3_sref: [u64; 256];
 var x3_spn: [u64; 256];            // the signing payload's length, 0: nothing to hash
 var x3_spar: [u64; 256];
 var x3_sq: [u64; 256];             // the recovery's queue position
+var x3_swk: [u64; 256];            // 1: its walk is the lanes' (xq_stage stages its raw bytes, x3_wpre)
+var x3_swn: [u64; 256];            // its raw length then
 var x3_sadm: [u64; 256];           // 1: admission completed the record (x3_adm): only its indexes and columns are due
 
 // Record x completed by xe's admission (TL_XE_SRC=1, src-tl/xe/xe_in.tl:
@@ -816,13 +818,18 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
         return 0;
     }
     let c = 0;
-    // pass 1: the walks
+    // pass 1: the walks (the lanes' when they may run this batch: x3_wpre)
+    let wl = 0;
+    if srq_n == 0 && xrl_on() == 1 && xrl_sh != 0 {
+        wl = 1;
+    }
     while c < XE_KB && wadd(k0, c) < n && wadd(k0, c) < PR_MAXTX fuel XE_KB {
         let ref = x3_ref(wadd(k0, c));
         x3_sref[c] = ref;
         x3_spn[c] = 0;
         x3_sq[c] = XE_U64;
         x3_sadm[c] = 0;
+        x3_swk[c] = 0;
         let x = x3_srec(ref);
         let why = 0;
         if x3_adm(x, ref) == 1 {
@@ -836,6 +843,8 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
                         why = X3_W_SHAPE;
                     }
                 }
+            } else if wl == 1 {
+                why = x3_wpre(c, ref, hf);
             } else {
                 why = x3_walk(c, ref, hf);
             }
@@ -857,6 +866,7 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
         }
         return c;
     }
+    x3_wrest(k0, c, hf);
     xq_flush();
     // pass 2: the signing hashes of those without a sender
     let j = 0;
@@ -996,6 +1006,80 @@ fn x3_p5one(p7: u64, ref: u64, spn: u64, adm: u64, hf: u64) -> u64 {
 // fields, the sender among them, kept), its signing payload and signature
 // staged in slot c. 0 when it is a hot transfer or transferWithMemo, else
 // x3_why's reason (marked not hot).
+// Slot c's walk left to the lanes (xe_rl.tl xrl_wk) after its length and
+// type checks (x3_walk's): 0 then, else the reason.
+@pre(c < XE_KB) fn x3_wpre(c: u64, ref: u64, hf: u64) -> u64 {
+    let x = x3_srec(ref);
+    let n = xr_raw_len(x);
+    if n < 2 || n > XFE_MAXRAW || n > XSV_RAWC {
+        return x3_nohot(x, hf, X3_W_RAW);
+    }
+    let raw = x3_sraw(ref, n);
+    if load8(raw) != 0x76 {
+        return x3_nohot(x, hf, X3_W_TYPE);
+    }
+    x3_swk[c] = 1;
+    x3_swn[c] = n;
+    return 0;
+}
+
+// The walks x3_wpre left to the lanes, here (the lanes did not take the
+// batch): each slot's x3_walk and reason.
+fn x3_wrest(k0: u64, c: u64, hf: u64) -> u64 {
+    let j = 0;
+    while j < c && j < XE_KB fuel XE_KB {
+        if x3_swk[j] == 1 {
+            x3_swk[j] = 0;
+            let why = x3_walk(j, x3_sref[j], hf);
+            let p1 = wadd(k0, j);
+            if p1 < PR_MAXTX {
+                x3_rsn[p1] = why;
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Slot j's walk by the lanes (bank b's entry e, position p1), as x3_walk
+// leaves it: the hot fields and mark, or the reason (x3_rsn); its payload
+// length into xq_bspn.
+@span(x, XR_SZ, w, 160) @pre(b < 2 && j < XE_KB) fn x3_wapply(x: u64, w: u64, b: u64, j: u64, p1: u64, hf: u64) -> u64 {
+    let why = load64(w);
+    let pn = load64(w + 24);
+    if why == 0 && (pn == 0 || pn > XFE_PBS - 20) {
+        why = X3_W_SIG;
+    }
+    if why != 0 {
+        if why > 255 {
+            why = X3_W_WALK;
+        }
+        why = x3_nohot(x, hf, why);
+    } else {
+        let nf = 0;
+        if load64(w + 8) == 1 {
+            nf = X3_MNOFT;
+        }
+        x3_set_mark(x, (wadd(hf, 1) << 16) | nf);
+        store64(x + XR_GAS, load64(w + 40));
+        store64(x + XR_VB, load64(w + 48));
+        store64(x + XR_MAXFEE, load64(w + 56));
+        store64(x + XR_PRIO, load64(w + 64));
+        store64(x + XR_AMT, load64(w + 72));
+        store64(x + XR_AMT + 8, load64(w + 80));
+        store64(x + XR_VA, load64(w + 88));
+        hd_copy(mem_sl(x, XR_SZ, XR_TO, 20), mem_sl(w, 160, 104, 20), 20);
+        hd_copy(mem_sl(x, XR_SZ, XR_TOKEN, 20), mem_sl(w, 160, 124, 20), 20);
+        xr_set_len(x, xr_raw_len(x), load64(w + 96));
+        xr_set_colf(x, XR_NOCOL, XR_NOCOL, load64(w + 16) | (xr_flags(x) & XR_F_SENDER));
+        xq_bspn[256 * b + j] = pn;
+    }
+    if p1 < PR_MAXTX {
+        x3_rsn[p1] = why;
+    }
+    return why;
+}
+
 @insns(79500) @pre(c < XE_KB) fn x3_walk(c: u64, ref: u64, hf: u64) -> u64 {
     let x = x3_srec(ref);
     let n = xr_raw_len(x);
@@ -4139,6 +4223,8 @@ fn x3_result() -> u64 {
 }
 unitless x3_arm_off "disarms the next import (arm off): us is the microseconds the import waited and its result a status (0), not an offset";
 unitless x3_put_nonce "writes the hot segment's seen (nonce) entries: h is a transaction count and its result a status (0), neither one a nonce";
+unitless xq_pput "stages payload bytes into the recovery lanes' bank: off is a byte position in that shared mapping, not a state or journal offset";
+unitless xq_rput "stages raw transaction bytes into the recovery lanes' bank: off is a byte position in that shared mapping, not a state or journal offset";
 
 
 // ---- prep lanes ---------------------------------------------------------------
@@ -4154,6 +4240,7 @@ unitless x3_put_nonce "writes the hot segment's seen (nonce) entries: h is a tra
 // alone, so the records are the sequential passes'.
 var xq_bref: [u64; 512];            // bank b's slot j (256 b + j): its record's ref
 var xq_bspn: [u64; 512];            // its signing payload length (0: none)
+var xq_bwk: [u64; 512];             // its walk was the lanes' (x3_swk)
 var xq_badm: [u64; 512];            // its admission bit (x3_sadm)
 var xq_bix: [u64; 512];             // bank b's entry e -> its slot
 var xq_bk0: [u64; 2];               // bank b's first position
@@ -4161,6 +4248,30 @@ var xq_bc: [u64; 2];                // its slots
 var xq_bne: [u64; 2];                // its entries
 var xq_prd: u64;                    // the round posted and not yet joined (0: none)
 var xq_phf: u64;                    // its hardfork
+// Slot j's n staged payload bytes into bank b's data at off (staged as
+// xq_stage's), when they fit below the results.
+@pre(b < 2 && j < XE_KB && n <= XFE_PBS) fn xq_pput(b: u64, off: u64, j: u64, n: u64) {
+    if xrl_sh == 0 {
+        return;
+    }
+    let sh = xrl_sh;
+    if off <= XRL_R - n {
+        hd_copy(mem_sl(sh, XRL_SH, XRL_BK * b + off, n), mem_sl(x3_stpb(j), XFE_PBS, 0, n), n);
+    }
+}
+
+// The n raw bytes of ref into bank b's data at off (staged as xq_stage's),
+// when they fit below the results.
+@pre(b < 2 && n <= XSV_RAWC) fn xq_rput(b: u64, off: u64, ref: u64, n: u64) {
+    if xrl_sh == 0 {
+        return;
+    }
+    let sh = xrl_sh;
+    if n <= XRL_R && off <= XRL_R - n {
+        hd_copy(mem_sl(sh, XRL_SH, XRL_BK * b + off, n), x3_sraw(ref, n), n);
+    }
+}
+
 
 // Stages and posts the c slots x3_prep just walked (positions k0 ..): 1
 // when posted (the round pending in xq_prd), else 0 with nothing posted:
@@ -4178,6 +4289,8 @@ fn xq_stage(k0: u64, c: u64, hf: u64) -> u64 {
             if pn > XFE_PBS - 20 {
                 return 0;
             }
+            n = n + 1;
+        } else if x3_swk[j] == 1 {
             n = n + 1;
         }
         j = j + 1;
@@ -4199,7 +4312,21 @@ fn xq_stage(k0: u64, c: u64, hf: u64) -> u64 {
     j = 0;
     while j < c && j < XE_KB && e < EB_MAX fuel XE_KB {
         let pn = x3_spn[j];
-        if pn != 0 && pn <= XFE_PBS - 20 {
+        let wk = x3_swk[j];
+        if wk == 1 {
+            pn = x3_swn[j];
+        }
+        let st = 0;
+        if wk == 0 && pn != 0 && pn <= XFE_PBS - 20 {
+            st = 1;
+        }
+        if wk == 1 && pn <= XSV_RAWC {
+            st = 1;
+        }
+        if st == 1 {
+            if pn > XRL_R {
+                return 0;
+            }
             if off > XRL_R - pn {
                 return 0;
             }
@@ -4209,9 +4336,12 @@ fn xq_stage(k0: u64, c: u64, hf: u64) -> u64 {
             store64(d, off);
             store64(d + 8, pn);
             store64(d + 16, x3_spar[j]);
+            store64(d + 120, wk);
             if (xr_flags(x) & XR_F_SENDER) != 0 {
                 store64(d + 24, 1);
                 hd_copy(mem_sl(d, 128, 96, 20), mem_sl(x, XR_SZ, XR_SENDER, 20), 20);
+            } else if wk == 1 {
+                store64(d + 24, 0);
             } else {
                 if x3_spar[j] > 1 {
                     store64(d + 24, 2);
@@ -4221,7 +4351,11 @@ fn xq_stage(k0: u64, c: u64, hf: u64) -> u64 {
                 hd_copy(mem_sl(d, 128, 32, 32), mem_sl(sl, XFE_SLS, XFS_R, 32), 32);
                 hd_copy(mem_sl(d, 128, 64, 32), mem_sl(sl, XFE_SLS, XFS_S, 32), 32);
             }
-            hd_copy(mem_sl(sh, XRL_SH, bo + off, pn), mem_sl(x3_stpb(j), XFE_PBS, 0, pn), pn);
+            if wk == 1 && pn <= XSV_RAWC {
+                xq_rput(b, off, x3_sref[j], pn);
+            } else if pn <= XFE_PBS - 20 {
+                xq_pput(b, off, j, pn);
+            }
             off = wadd(off, (pn + 7) & 0xfffffffffffffff8);
             xq_bix[256 * b + e] = j;
             e = e + 1;
@@ -4233,6 +4367,7 @@ fn xq_stage(k0: u64, c: u64, hf: u64) -> u64 {
         xq_bref[256 * b + j] = x3_sref[j];
         xq_bspn[256 * b + j] = x3_spn[j];
         xq_badm[256 * b + j] = x3_sadm[j];
+        xq_bwk[256 * b + j] = x3_swk[j];
         j = j + 1;
     }
     xq_bk0[b] = k0;
@@ -4278,6 +4413,7 @@ fn xq_flush0(rd: u64, hf: u64) -> u64 {
         return 0;
     }
     let sh = xrl_sh;
+    let k0 = xq_bk0[b];
     if xrl_join(rd, n) == 1 {
         let e = 0;
         while e < n && e < EB_MAX fuel EB_MAX {
@@ -4286,6 +4422,9 @@ fn xq_flush0(rd: u64, hf: u64) -> u64 {
                 let x = x3_srec(xq_bref[256 * b + j]);
                 let d = xrl_desc(sh, b, e);
                 let o = xrl_out(sh, b, e);
+                if xq_bwk[256 * b + j] == 1 {
+                    x3_wapply(x, xrl_wout(sh, b, e), b, j, wadd(k0, j), hf);
+                }
                 if load64(o) == 1 && xq_bspn[256 * b + j] != 0 {
                     if load64(d + 24) != 1 {
                         hd_copy(mem_sl(x, XR_SZ, XR_SENDER, 20), mem_sl(o, 128, 40, 20), 20);
@@ -4297,8 +4436,20 @@ fn xq_flush0(rd: u64, hf: u64) -> u64 {
             }
             e = e + 1;
         }
+    } else {
+        // (never: the round was posted) the lanes' walks undone
+        let j = 0;
+        while j < c && j < XE_KB fuel XE_KB {
+            if xq_bwk[256 * b + j] == 1 {
+                let r = x3_nohot(x3_srec(xq_bref[256 * b + j]), hf, X3_W_WALK);
+                let p1 = wadd(k0, j);
+                if p1 < PR_MAXTX {
+                    x3_rsn[p1] = r;
+                }
+            }
+            j = j + 1;
+        }
     }
-    let k0 = xq_bk0[b];
     let j7 = 0;
     while j7 < c && j7 < XE_KB fuel XE_KB {
         x3_p5one(wadd(k0, j7), xq_bref[256 * b + j7], xq_bspn[256 * b + j7], xq_badm[256 * b + j7], hf);
