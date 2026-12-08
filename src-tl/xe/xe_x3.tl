@@ -557,6 +557,7 @@ var x3_sadm: [u64; 256];           // 1: admission completed the record (x3_adm)
 // candidate j's seen key's (XR_SEEN).
 var x3_hkr: [u8; 1048576];
 var x3_hkc: [u8; 1048576];
+var x3_n_stk: u64;                 // seen trie keys x3_keys_at took from the lanes (x3_stk)
 var x3_n_hk: u64;                   // trie keys hashed for read hints, in all (XP line's x3_hk)
 @span(return, 32) @pre(i < PR_MAXTX) fn x3_hkrp(i: u64) -> u64 {
     return mem_sl(bufaddr(x3_hkr), 1048576, 32 * i, 32);
@@ -736,14 +737,116 @@ const X3_MKN = 131072;             // xe_src.tl's XSV_N
 const X3_MKT = 163840;             // X3_MKN, then PR_MAXTX cells for the verify records (x3_vrecm)
 const X3_MKC = 24;                 // XR_POS, XR_HASH's first word, the mark
 const X3_MKB = 3932160;            // X3_MKT * X3_MKC
+const X3_MKA = 33292288;           // X3_MKB + X3_SRB: the marks, then x3_srm's tables, one mapping
 var x3_mkm_p: u64;
 
-@span(return, X3_MKB) fn x3_mkm() -> u64 {
+@span(return, X3_MKA) fn x3_mka() -> u64 {
     if x3_mkm_p == 0 {
-        x3_mkm_p = nd_mmap(X3_MKB);
+        x3_mkm_p = nd_mmap(X3_MKA);
     }
     if x3_mkm_p == 0 { exit(99); }
     return x3_mkm_p;
+}
+
+@span(return, X3_MKB) fn x3_mkm() -> u64 {
+    return mem_sl(x3_mka(), X3_MKA, 0, X3_MKB);
+}
+
+// Record x's seen key and that key's trie key (keccak256), as the recovery
+// lanes hashed them (xe_rl.tl xrl_tkout, written at xq_flush0): one
+// 64-byte cell beside each mark cell (x3_stc of x3_mki's index). x3_keys_at
+// takes the trie key only while the cell's key is the record's XR_SEEN, and
+// hashes it itself otherwise.
+const X3_STB = 10485760;           // X3_MKT * 64
+const X3_SRB = 29360128;           // X3_STB + X3_RKB: this table and the ring key window below (in x3_mka's mapping after the marks)
+@span(return, X3_SRB) fn x3_srm() -> u64 {
+    return mem_sl(x3_mka(), X3_MKA, X3_MKB, X3_SRB);
+}
+
+@span(return, X3_STB) fn x3_stm() -> u64 {
+    return mem_sl(x3_srm(), X3_SRB, 0, X3_STB);
+}
+
+@span(return, 64) @pre(i < X3_MKT) fn x3_stc(i: u64) -> u64 {
+    return mem_sl(x3_stm(), X3_STB, 64 * i, 64);
+}
+
+// Ring slot keys ahead of the ring pointer: each recovery round (xe_rl.tl)
+// also hashes one slot key keccak256(u(pos) . u(2)) and its trie key an
+// entry, for the positions after the last round's (x3_rkf), while they
+// stay less than X3_RKW - EB_MAX ahead of the pointer; its join keeps them
+// here (x3_rk_take), cell pos mod X3_RKW: the position + 1, the key, the
+// trie key. x3_keys_at takes a slot's keys from its cell while the cell
+// names that position, and hashes them itself otherwise.
+const X3_RKW = 262144;
+const X3_RKC = 72;
+const X3_RKB = 18874368;           // X3_RKW * X3_RKC
+var x3_rkf: u64;                   // the next position a round hashes + 1 (0: none yet)
+var x3_n_rkt: u64;                 // ring slot keys x3_keys_at took from the cells
+@span(return, X3_RKB) fn x3_rkm() -> u64 {
+    return mem_sl(x3_srm(), X3_SRB, X3_STB, X3_RKB);
+}
+
+@span(return, X3_RKC) @pre(i < X3_RKW) fn x3_rkc(i: u64) -> u64 {
+    return mem_sl(x3_rkm(), X3_RKB, X3_RKC * i, X3_RKC);
+}
+
+// The next round's first ring position + 1 over its n entries (x3_rkf
+// then n further), 0 when that would run X3_RKW - EB_MAX or more ahead
+// of the pointer. A frontier behind the pointer (or further ahead than a
+// window: a pointer that moved back) starts again at the pointer.
+fn x3_rk_next(n: u64) -> u64 {
+    if n == 0 || n > EB_MAX {
+        return 0;
+    }
+    let p = load64(xe_misc() + XM_PTR);
+    if p >= XE_RN {
+        return 0;
+    }
+    let f = x3_rkf;
+    if f == 0 || f > XE_RN {
+        f = p + 1;
+    }
+    let ahead = f - 1;
+    if ahead >= p {
+        ahead = ahead - p;
+    } else {
+        ahead = ahead + XE_RN - p;
+    }
+    if ahead > X3_RKW {
+        f = p + 1;
+        ahead = 0;
+    }
+    if ahead + n > X3_RKW - EB_MAX {
+        return 0;
+    }
+    let nf = f - 1 + n;
+    if nf >= XE_RN {
+        nf = nf - XE_RN;
+    }
+    x3_rkf = nf + 1;
+    return f;
+}
+
+// Round (bank b)'s ring keys into the cells: entry e's for position
+// (rp - 1 + e) mod XE_RN; nothing for rp 0.
+@span(sh, XRL_SH) @pre(b < 2) fn x3_rk_take(sh: u64, b: u64, rp: u64, n: u64) -> u64 {
+    if rp == 0 || rp > XE_RN || n > EB_MAX {
+        return 0;
+    }
+    let e = 0;
+    let pos = rp - 1;
+    while e < n && e < EB_MAX fuel EB_MAX {
+        let c = x3_rkc(pos & (X3_RKW - 1));
+        hd_copy(mem_sl(c, X3_RKC, 8, 64), xrl_rkout(sh, b, e), 64);
+        store64(c, pos + 1);
+        pos = pos + 1;
+        if pos >= XE_RN {
+            pos = 0;
+        }
+        e = e + 1;
+    }
+    return 0;
 }
 
 // Record x's index in the slab (its mark cell), X3_MKN + its position for
@@ -2848,11 +2951,18 @@ fn x3_keys_at(h0: u64, h: u64) -> u64 {
             j = 0;
         }
         let x = x3_tsp(i);
-        if x3_rkp[i] != wadd(load64(x + X3_TPOS), 1) {
-            hd_u64_32(x + X3_TPRE, load64(x + X3_TPOS));
-            hd_u64_32(x + X3_TPRE + 32, HD_RING);
-            xe_kput(j, x + X3_TPRE, 64, x + X3_TRK);
-            j = j + 1;
+        let pi = load64(x + X3_TPOS);
+        let rc = x3_rkc(pi & (X3_RKW - 1));
+        if x3_rkp[i] != wadd(pi, 1) {
+            if load64(rc) == wadd(pi, 1) {
+                hd_copy(x + X3_TRK, mem_sl(rc, X3_RKC, 8, 32), 32);
+                x3_n_rkt = wadd(x3_n_rkt, 1);
+            } else {
+                hd_u64_32(x + X3_TPRE, pi);
+                hd_u64_32(x + X3_TPRE + 32, HD_RING);
+                xe_kput(j, x + X3_TPRE, 64, x + X3_TRK);
+                j = j + 1;
+            }
         }
         i = i + 1;
     }
@@ -2897,11 +3007,30 @@ fn x3_keys_at(h0: u64, h: u64) -> u64 {
             j3 = 0;
         }
         let x3 = x3_tsp(i3);
-        xe_kput(j3, x3_rec(i3) + XR_SEEN, 32, x3 + X3_TSTR);
-        j3 = j3 + 1;
-        if load64(x3 + X3_TFL) == 0 && j3 < XE_KB {
-            xe_kput(j3, x3 + X3_TRK, 32, x3 + X3_TRTR);
+        let r3 = x3_rec(i3);
+        let si = x3_mki(r3);
+        let hit = 0;
+        if si < X3_MKT {
+            let st = x3_stc(si);
+            if mem_eq(mem_sl(st, 64, 0, 32), r3 + XR_SEEN, 32) == 1 {
+                hd_copy(x3 + X3_TSTR, mem_sl(st, 64, 32, 32), 32);
+                x3_n_stk = wadd(x3_n_stk, 1);
+                hit = 1;
+            }
+        }
+        if hit == 0 {
+            xe_kput(j3, r3 + XR_SEEN, 32, x3 + X3_TSTR);
             j3 = j3 + 1;
+        }
+        if load64(x3 + X3_TFL) == 0 && j3 < XE_KB {
+            let p3 = load64(x3 + X3_TPOS);
+            let rc3 = x3_rkc(p3 & (X3_RKW - 1));
+            if load64(rc3) == wadd(p3, 1) {
+                hd_copy(x3 + X3_TRTR, mem_sl(rc3, X3_RKC, 40, 32), 32);
+            } else {
+                xe_kput(j3, x3 + X3_TRK, 32, x3 + X3_TRTR);
+                j3 = j3 + 1;
+            }
         }
         i3 = i3 + 1;
     }
@@ -4126,7 +4255,7 @@ fn x3_done(exe: u64) -> u64 {
 
 // ---- counters ----------------------------------------------------------------------
 
-var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us x3_gn x3_gh x3_cov x3_esk x3_gclean x3_gexp x3_gxc x3_gxp x3_gxn x3_keep x3_hk x3_hkt x3_sp x3_spl ";
+var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us x3_gn x3_gh x3_cov x3_esk x3_gclean x3_gexp x3_gxc x3_gxp x3_gxn x3_keep x3_hk x3_hkt x3_sp x3_spl x3_stk x3_rkt ";
 
 // Word k of x3_w, then "=" v.
 fn x3_kv(k: u64, v: u64) -> u64 {
@@ -4299,6 +4428,8 @@ fn x3_result() -> u64 {
     x3_kv(38, xn_hk_taken());
     x3_kv(39, xn_sp_taken());
     x3_kv(40, xn_sp_late());
+    x3_kv(41, x3_n_stk);
+    x3_kv(42, x3_n_rkt);
     x3_wprint(1);
     x4_print(1);
     x3r_print(1);
@@ -4327,6 +4458,7 @@ var xq_bwk: [u64; 512];             // its walk was the lanes' (x3_swk)
 var xq_badm: [u64; 512];            // its admission bit (x3_sadm)
 var xq_bix: [u64; 512];             // bank b's entry e -> its slot
 var xq_bk0: [u64; 2];               // bank b's first position
+var xq_brp: [u64; 2];               // bank b's first ring position + 1 its lanes hash keys for (0 none: x3_rk_next)
 var xq_bc: [u64; 2];                // its slots
 var xq_bne: [u64; 2];                // its entries
 var xq_prd: u64;                    // the round posted and not yet joined (0: none)
@@ -4459,6 +4591,8 @@ fn xq_stage(k0: u64, c: u64, hf: u64) -> u64 {
     // posted before the round before is joined (two rounds live, one a
     // bank): the lanes work on through that join and its pass 5
     let hf0 = xq_phf;
+    xrl_rpn = x3_rk_next(e);
+    xq_brp[b] = xrl_rpn;
     let rd = xrl_go(e);
     if rd == 0 || (rd & 1) != b {
         // (never: xrl_on held) the batch by itself: passes 2-4 here
@@ -4515,10 +4649,17 @@ fn xq_flush0(rd: u64, hf: u64) -> u64 {
                     }
                     hd_copy(mem_sl(x, XR_SZ, XR_REPLAY, 32), mem_sl(o, 128, 64, 32), 32);
                     hd_copy(mem_sl(x, XR_SZ, XR_SEEN, 32), mem_sl(o, 128, 96, 32), 32);
+                    let si = x3_mki(x);
+                    if si < X3_MKT {
+                        let st = x3_stc(si);
+                        hd_copy(mem_sl(st, 64, 0, 32), mem_sl(o, 128, 96, 32), 32);
+                        hd_copy(mem_sl(st, 64, 32, 32), xrl_tkout(sh, b, e), 32);
+                    }
                 }
             }
             e = e + 1;
         }
+        x3_rk_take(sh, b, xq_brp[b], n);
     } else {
         // (never: the round was posted) the lanes' walks undone
         let j = 0;

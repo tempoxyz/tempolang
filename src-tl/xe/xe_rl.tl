@@ -60,6 +60,10 @@ const XRL_R = 1048576;              // party q's results: entry e's at XRL_R + X
 const XRL_RQ = 32768;               // EB_MAX * 128
 const XRL_W = 2097152;              // party q's walk lines: entry e's at XRL_W + XRL_WQ q + 160 e (xrl_wk)
 const XRL_WQ = 40960;               // EB_MAX * 160
+const XRL_TK = 3407872;            // party q's trie keys: entry e's seen key's keccak256 at XRL_TK + XRL_TKQ q + 32 e
+const XRL_TKQ = 8192;               // EB_MAX * 32
+const XRL_RK = 3670016;             // party q's ring keys: entry e's at XRL_RK + XRL_RKQ q + 64 e: ring slot (rp - 1 + e) mod XE_RN's key keccak256(u(pos) . u(2)), then that key's trie key
+const XRL_RKQ = 16384;              // EB_MAX * 64
 const XRL_MIN = 32;                 // smaller batches stay sequential
 const XRL_WAIT_NS = 1000000;        // the leader's wait for a claimed piece before it runs it itself
 const XRL_SPIN = 1024;              // a worker's pauses before it sleeps (futex) between rounds
@@ -86,6 +90,8 @@ var xrl_mine: u64;                  // pieces the leader ran in its own walk
 var xrl_ka: [u8; 192];
 var xrl_pb: [u8; 16896];            // XRL_PC * XRL_PBN
 var xrl_sp: [u8; 512];              // XRL_PC * 64
+var xrl_rpp: [u8; 512];             // ring slot key preimages: XRL_PC * 64
+var xrl_rpn: u64;                   // the next round's first ring position + 1 (0: no ring keys), xrl_go's header word 56
 var xrl_okv: [u64; 8];              // entry of the piece -> its payload was usable
 var xrl_pnv: [u64; 8];              // its payload length, parity, kind (the descriptor's, or its walk's)
 var xrl_parv: [u64; 8];
@@ -114,6 +120,17 @@ var xrl_sl: [u8; 256];
 // Party q's result line for bank b's entry e.
 @span(sh, XRL_SH, return, 128) @pre(b < 2 && q < XRL_NQ && e < EB_MAX) fn xrl_res(sh: u64, b: u64, q: u64, e: u64) -> u64 {
     return mem_sl(sh, XRL_SH, XRL_BK * b + XRL_R + XRL_RQ * q + 128 * e, 128);
+}
+
+// Party q's trie key line for bank b's entry e: keccak256 of its seen key
+// (xe_x3.tl x3_keys_at's X3_TSTR), for an entry with a sender.
+@span(sh, XRL_SH, return, 32) @pre(b < 2 && q < XRL_NQ && e < EB_MAX) fn xrl_tkres(sh: u64, b: u64, q: u64, e: u64) -> u64 {
+    return mem_sl(sh, XRL_SH, XRL_BK * b + XRL_TK + XRL_TKQ * q + 32 * e, 32);
+}
+
+// Party q's ring key line for bank b's entry e (XRL_RK).
+@span(sh, XRL_SH, return, 64) @pre(b < 2 && q < XRL_NQ && e < EB_MAX) fn xrl_rkres(sh: u64, b: u64, q: u64, e: u64) -> u64 {
+    return mem_sl(sh, XRL_SH, XRL_BK * b + XRL_RK + XRL_RKQ * q + 64 * e, 64);
 }
 
 // Party q's walk line for bank b's entry e: 0 the reason (x3_walk's, 0 the
@@ -347,6 +364,61 @@ var xrl_sl: [u8; 256];
         i = i + 1;
     }
     xrl_kmany(m);
+    // the seen keys' trie keys: keccak256(seen key)
+    m = 0;
+    i = 0;
+    while i < cnt && i < XRL_PC fuel XRL_PC {
+        let e = lo + i;
+        if e >= EB_MAX {
+            break;
+        }
+        let o = xrl_res(sh, b, q, e);
+        if load64(o) == 1 && m < XRL_PC {
+            xrl_kput(m, mem_sl(o, 128, 96, 32), 32, xrl_tkres(sh, b, q, e));
+            m = m + 1;
+        }
+        i = i + 1;
+    }
+    xrl_kmany(m);
+    // the round's ring slots (header word 56: the first position + 1, 0
+    // none), one an entry: each slot's key keccak256(u(pos) . u(2)), then
+    // its trie key (xe_x3.tl x3_keys_at's X3_TRK and X3_TRTR)
+    let rp = load64(mem_sl(sh, XRL_SH, XRL_BK * b + XRL_H + 56, 8));
+    if rp != 0 && rp <= XE_RN {
+        m = 0;
+        i = 0;
+        while i < cnt && i < XRL_PC fuel XRL_PC {
+            let e = lo + i;
+            if e >= EB_MAX {
+                break;
+            }
+            let pos = (rp - 1 + e) % XE_RN;
+            let pp = mem_sl(bufaddr(xrl_rpp), 512, 64 * i, 64);
+            hd_u64_32(mem_sl(pp, 64, 0, 32), pos);
+            hd_u64_32(mem_sl(pp, 64, 32, 32), HD_RING);
+            if m < XRL_PC {
+                xrl_kput(m, pp, 64, xrl_rkres(sh, b, q, e));
+                m = m + 1;
+            }
+            i = i + 1;
+        }
+        xrl_kmany(m);
+        m = 0;
+        i = 0;
+        while i < cnt && i < XRL_PC fuel XRL_PC {
+            let e = lo + i;
+            if e >= EB_MAX {
+                break;
+            }
+            let rk = xrl_rkres(sh, b, q, e);
+            if m < XRL_PC {
+                xrl_kput(m, mem_sl(rk, 64, 0, 32), 32, mem_sl(rk, 64, 32, 32));
+                m = m + 1;
+            }
+            i = i + 1;
+        }
+        xrl_kmany(m);
+    }
     xo_fence();
     store64(mem_sl(sh, XRL_SH, XRL_BK * b + XRL_T + 256 * q + 8 * p, 8), rd);
     return 0;
@@ -555,6 +627,7 @@ fn xrl_nextb() -> u64 {
     store64(h + 32, xfe_gzero);
     store64(h + 40, xfe_gfloor);
     store64(h + 48, xfe_gexp);
+    store64(h + 56, xrl_rpn);
     // (the leader joins later: the workers split every piece between them)
     let w = 0;
     while w < nw fuel XRL_MAXW {
@@ -625,6 +698,24 @@ fn xrl_nextb() -> u64 {
         q = 0;
     }
     return xrl_wres(sh, b, q, e);
+}
+
+// Bank b's entry e's trie key line after xrl_join (the party's of xrl_out).
+@span(sh, XRL_SH, return, 32) @pre(b < 2 && e < EB_MAX) fn xrl_tkout(sh: u64, b: u64, e: u64) -> u64 {
+    let q = xrl_who[32 * b + e / XRL_PC];
+    if q >= XRL_NQ {
+        q = 0;
+    }
+    return xrl_tkres(sh, b, q, e);
+}
+
+// Bank b's entry e's ring key line after xrl_join (the party's of xrl_out).
+@span(sh, XRL_SH, return, 64) @pre(b < 2 && e < EB_MAX) fn xrl_rkout(sh: u64, b: u64, e: u64) -> u64 {
+    let q = xrl_who[32 * b + e / XRL_PC];
+    if q >= XRL_NQ {
+        q = 0;
+    }
+    return xrl_rkres(sh, b, q, e);
 }
 
 // Bank b's entry e's result line after xrl_join: in the area of the party
