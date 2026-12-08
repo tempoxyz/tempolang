@@ -56,3 +56,20 @@ fn nb_prop_summary() -> u64 {
     nbq_kw(7, pp_n_local);
     return 0;
 }
+
+// TL_NB_XFEED: xe's pipeline only (drivers/node_build_xe.tl).
+fn nb_xf_start(feed: u64) -> u64 {
+    return 0;
+}
+
+fn nb_xf_wait() -> u64 {
+    return 0;
+}
+
+fn nb_xf_left() -> u64 {
+    return 0;
+}
+
+@span(return, NB_TXB) fn nb_txb_new() -> u64 {
+    return nd_alloc(NB_TXB);
+}

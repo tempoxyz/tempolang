@@ -20,6 +20,32 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe bench with admission off L (TL_NB_XFEED=1, now bench.sh's default with XE_PIPE=1): 1M transactions at 221,056 tx/s against 176,343, N=3 interleaved; L 4.52 µs/tx (2026-12-08)
+
+**bench.sh's builder used to admit on L: the mempool's add (keccak, dedupe, insert) and the v0 feed's record (raw copied, gas, valid_before) ran on the serial thread, 1.14 µs/tx, where the node has front workers and an admission process hand L ready records (src-tl/xe/xe_in.tl, xe_src_adm.tl). With TL_NB_XFEED=1 a feeder process forked before the clock does that work (drivers/node_build_xe.tl nbf_run, src-tl/xe/xe_src.tl xsv_xf_*) and L takes ready refs off a shared ring, at most FEED a block as before. Admission and selection on L fall from 1.14 to 0.044 µs/tx, and the run goes from 176,343 to 221,056 tx/s (+25.4%, median of 3). Every other stage is where it was.**
+
+Box: c7i.metal-48xl (192 vCPUs), eu-central-1. Method: `ACCOUNTS=500000 PER=2 RR=0 SIGNERS=180 CHECK=0 XE_PIPE=1 XE=3 FULL_R3=1 TXG=1 TS0=1796000000 VALID=25 bash scripts/node-build/bench.sh` with TL_NB_XFEED=0 and =1, alternated (0 1 0 1 0 1), on main 7f56acb5f plus this change. Two CHECK=1 runs with the feeder (219,638 and 217,497 tx/s, 50 blocks) imported all_ok in the frozen checker; Rust tempo did not replay them (no tempo-reth on that box).
+
+| TL_NB_XFEED | tx/s (r1 / r2 / r3) | Median | Blocks |
+|---|---|---|---|
+| 0 (L feeds itself) | 175,699 / 176,343 / 178,354 | 176,343 | 49 |
+| 1 (the feeder) | 221,056 / 218,582 / 223,070 | **221,056** | 50 |
+
+**L per stage, µs/tx (1e6 / the stage's tx_s, the median run of each arm):**
+
+| Stage on L | TL_NB_XFEED=0 | TL_NB_XFEED=1 | 10.1 at 300k |
+|---|---|---|---|
+| Admission (admit_tx_s) | 0.85 | 0.0003 | 0 |
+| Selection (select_tx_s) | 0.28 | 0.044 | 0.1 |
+| Execution window (exec_tx_s) | 2.96 | 2.97 | 0.8 (+0.2 pre-exec, +0.1 reads) |
+| State root (root_tx_s) | 0.38 | 0.36 | 0.1 |
+| Seal (seal_tx_s) | 0.69 | 0.69 | 0.3 with finalize |
+| Finalize (fin_tx_s) | 0.48 | 0.44 | (in seal) |
+| **Total** (wall: 1e6 / tx/s) | **5.64** (5.67) | **4.50** (4.52) | **1.8** |
+
+- **The feeder forks without L's big private mappings** (xe_x4.tl x4_fork_skip, as r3's workers and the lanes do), and the input window it reads is a shared mapping (nb_txb_new). A first version forked with them: every page L wrote after the fork was copied at its first write, and the execution window went from 2.97 to 3.48 µs/tx (195,379 tx/s, N=3).
+- At 300k L must be 3.3 µs/tx or less: the execution window alone is 2.97, and seal, finalize and root are 1.49 together.
+
 ## xe bench, 1M transactions, main e69a74fa6: 176,163 tx/s, N=3, every chain Rust-replayed; L is 5.65 µs/tx against ENGINE.md 10.1's 1.8 at 300k (2026-12-08)
 
 **Main e69a74fa6 builds m1 (500k x 2, 1M transactions, 49 blocks) at 176,163 tx/s (175,065-176,462, median of 3). The frozen checker imported every block all_ok, and Rust tempo 1.19.0 (697ea978) replayed all three chains (49/49 blocks, tip hash matching). L, the serial thread, is 5.65 µs/tx where ENGINE.md 10.1 allows 1.8 at 300k (3.3 is the ceiling at 300k). Its execution window, 2.87, is still half of L.**

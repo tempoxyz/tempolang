@@ -135,6 +135,11 @@ NBS=${STATE_FILES:-full}; [ "${XE:-0}" != 0 ] && NB=$NB-xe && NBS=xe
 # with drivers/node_build_xe.tl: src-tl/xe/xe_pipe.tl), checked by the
 # default validator
 [ "${XE_PIPE:-0}" = 1 ] && NB=$NB-xepipe && NBS=xe
+# with it TL_NB_XFEED=1 unless set: admission off L as in the node (a
+# feeder process hands L ready records, drivers/node_build_xe.tl), so
+# admit_tx_s no longer counts the mempool's add on L; TL_NB_XFEED=0 for L
+# feeding itself as before
+[ "${XE_PIPE:-0}" = 1 ] && export TL_NB_XFEED="${TL_NB_XFEED:-1}"
 # FULL_R3=1: the builder's state roots through r3 (store/state_r3.tl), a
 # binary of its own
 [ "${FULL_R3:-0}" = 1 ] && NB=$NB-r3

@@ -397,7 +397,7 @@ fn xsv_sh_def() -> u64 {
         return 0;
     }
     xsv_ready_once = XsvReady.Ready;
-    if xe_getenv(bufaddr(xe_k1), 6) == 4 || xe_getenv(bufaddr(xsv_k_th), 11) != 0 || imp_env(bufaddr(xsv_k_sh), 12, xsv_sh_def()) != 0 {
+    if xsv_xf != 0 || xe_getenv(bufaddr(xe_k1), 6) == 4 || xe_getenv(bufaddr(xsv_k_th), 11) != 0 || imp_env(bufaddr(xsv_k_sh), 12, xsv_sh_def()) != 0 {
         // TL_XE=4: shared, so the sealer process forked later (src-tl/xe/xe_x4.tl)
         // reads the records and raw bytes the feed writes after its fork;
         // TL_XE_TXRH and TL_XE_SEALH: so does the transactions root's helper (xe_pipe.tl
@@ -548,6 +548,13 @@ fn xsv_release(r: u64) -> u64 {
     if r >= XSV_N || xsv_st[r] != XsvSt.Out {
         return 0;
     }
+    if xsv_xf == 1 {
+        // TL_NB_XFEED=1: back to the feeder, on the fin ring (xsv_xf_pub)
+        xsv_st[r] = XsvSt.Free;
+        xe_st32(mem_sl(xsv_xf_shm(), XSV_XF_SH, XSV_XF_FQ + (xsv_xfp & (XSV_N - 1)) * 4, 4), r);
+        xsv_xfp = wadd(xsv_xfp, 1);
+        return 1;
+    }
     let n = xsv_nfree;
     if n >= XSV_N {
         rt_fatal(70);
@@ -616,6 +623,11 @@ fn xe_src_drop(r: u64) -> u64 {
         return 0;
     }
     xsv_n_drop = wadd(xsv_n_drop, 1);
+    if xsv_xf == 1 {
+        let k = xsv_release(r);
+        xsv_xf_pub();
+        return k;
+    }
     xsv_v0_unpool(r);
     return xsv_release(r);
 }
@@ -652,6 +664,9 @@ fn xe_src_retry(r: u64) -> u64 {
         i = i + 1;
     }
     xsv_n_fin = wadd(xsv_n_fin, k);
+    if xsv_xf == 1 {
+        xsv_xf_pub();
+    }
     return k;
 }
 
@@ -854,6 +869,9 @@ fn xe_src_v0_feed(max_us: u64) -> u64 {
         }
     }
     xsv_init();
+    if xsv_xf == 1 {
+        return xsv_xf_feed();
+    }
     let q = xsv_v0_q;
     if q < mp_head {
         q = mp_head;
@@ -927,4 +945,177 @@ fn xsv_v0_unpool(r: u64) -> u64 {
         mp_drop(s);
     }
     return 0;
+}
+
+// ---- TL_NB_XFEED=1: the offline builder's admission off L (prefix xsv_xf) ----
+// drivers/node_build_xe.tl's feeder process (nb_xf_start, forked before the
+// clock) does what the v0 feed and the mempool's add did on L for each input
+// transaction, as the node's front workers and admission process do (xe_in.tl):
+// a free ref, its record (as xsv_v0_take: length, raw bytes copied to its cell,
+// keccak256 hash, gas, valid_before, XR_POS its input index, no sender), then
+// the ref on the ready ring; L's feed (xe_src_v0_feed) takes the ready ring
+// onto its queue and L's releases (finalized, dropped) go back on the fin ring,
+// which the feeder reaps into its own free stack. The slabs are shared
+// (xsv_init). Raws over a cell are skipped (counted @8), so are empty ones;
+// no dedupe (the bench's inputs are distinct). Shared words: @0 ready refs
+// published, @8 skipped, @16 done, @24 inputs seen (both the feeder's), @128
+// fin refs published, @32 ready refs taken (L's); the ready ring u32[XSV_N] at XSV_XF_RQ, the fin
+// ring at XSV_XF_FQ. Each word has one writer; x86 TSO, payload stored before
+// the index word (src-tl/xe/xe_ring.tl).
+const XSV_XF_SH = 1052672;           // 4096 + 8 * XSV_N
+const XSV_XF_RQ = 4096;
+const XSV_XF_FQ = 528384;            // XSV_XF_RQ + 4 * XSV_N
+var xsv_xf: u64;                     // 0 off, 1 L's side, 2 the feeder's
+var xsv_xsh: u64;                    // the shared words and rings
+var xsv_xlt: u64;                    // L: ready refs taken
+var xsv_xfp: u64;                    // L: fin refs written (published by xsv_xf_pub)
+var xsv_xfc: u64;                    // feeder: fin refs reaped
+var xsv_xfr: u64;                    // feeder: ready refs written (published by xsv_xf_pubr)
+var xsv_xf_lim: u64;                 // L: ready refs it may have taken so far (the bench's arrivals, FEED a block; 0 no limit)
+var xsv_xf_ahd: u64;                 // feeder: ready refs it keeps written past L's taken (@32), so they are still in cache when L takes them
+
+@span(return, XSV_XF_SH) fn xsv_xf_shm() -> u64 {
+    if xsv_xsh == 0 {
+        exit(70);
+    }
+    return xsv_xsh;
+}
+
+// L, before the feeder's fork: the shared slabs and words; 1 when a mapping
+// failed (the driver halts).
+fn xsv_xf_init() -> u64 {
+    xsv_xf = 1;
+    xsv_init();
+    xsv_xsh = xo_map(XSV_XF_SH, 0);
+    if xsv_xsh == 0 || xsv_rawsh == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// Shared word at off (one of the header's).
+fn xsv_xf_w(off: u64) -> u64 {
+    return load64(mem_sl(xsv_xf_shm(), XSV_XF_SH, off & 4088, 8));
+}
+
+fn xsv_xf_set(off: u64, v: u64) -> u64 {
+    store64(mem_sl(xsv_xf_shm(), XSV_XF_SH, off & 4088, 8), v);
+    return 0;
+}
+unitless xsv_xf_w.off "a byte offset into the shared header page (one of its words), not a quantity";
+unitless xsv_xf_set.off "a byte offset into the shared header page (one of its words), not a quantity";
+
+// L: the fin refs written so far, published.
+fn xsv_xf_pub() -> u64 {
+    return xsv_xf_set(128, xsv_xfp);
+}
+
+// L: the published ready refs onto the queue: the number.
+fn xsv_xf_feed() -> u64 {
+    let sh = xsv_xf_shm();
+    let p = xsv_xf_w(0);
+    if xsv_xf_lim != 0 && p > xsv_xf_lim {
+        p = xsv_xf_lim;
+    }
+    let k = 0;
+    let c = 0;
+    while xsv_xlt < p && c < XSV_N fuel XSV_N {
+        c = c + 1;
+        let r = xe_ld32(mem_sl(sh, XSV_XF_SH, XSV_XF_RQ + (xsv_xlt & (XSV_N - 1)) * 4, 4)) & (XSV_N - 1);
+        xsv_xlt = wadd(xsv_xlt, 1);
+        if xsv_st[r] == XsvSt.Free {
+            xsv_st[r] = XsvSt.Out;
+            xsv_try[r] = 0;
+            k = wadd(k, xsv_push(r));
+        }
+    }
+    xsv_n_in = wadd(xsv_n_in, k);
+    xsv_xf_set(32, xsv_xlt);
+    return k;
+}
+
+// L: 1 when a ready ref L may take is published, or one is queued.
+fn xsv_xf_any() -> u64 {
+    if xsv_qh != xsv_qt {
+        return 1;
+    }
+    let p = xsv_xf_w(0);
+    if xsv_xf_lim != 0 && p > xsv_xf_lim {
+        p = xsv_xf_lim;
+    }
+    if p > xsv_xlt {
+        return 1;
+    }
+    return 0;
+}
+
+// L: input transactions not yet finalized or dropped (1 at least while the
+// feeder runs).
+fn xsv_xf_left() -> u64 {
+    if xsv_xf != 1 {
+        return 0;
+    }
+    let out = wsub(xsv_xf_w(0), xsv_xfp);
+    if xsv_xf_w(16) == 0 {
+        if out == 0 {
+            return 1;
+        }
+        return out;
+    }
+    return wsub(wsub(xsv_xf_w(24), xsv_xf_w(8)), xsv_xfp);
+}
+
+// Feeder: the ready refs written so far, published.
+fn xsv_xf_pubr() -> u64 {
+    return xsv_xf_set(0, xsv_xfr);
+}
+
+// Feeder: L's published fin refs back on the free stack: the number.
+fn xsv_xf_reap() -> u64 {
+    let sh = xsv_xf_shm();
+    let p = xsv_xf_w(128);
+    let k = 0;
+    let c = 0;
+    while xsv_xfc < p && c < XSV_N fuel XSV_N {
+        c = c + 1;
+        let r = xe_ld32(mem_sl(sh, XSV_XF_SH, XSV_XF_FQ + (xsv_xfc & (XSV_N - 1)) * 4, 4)) & (XSV_N - 1);
+        xsv_xfc = wadd(xsv_xfc, 1);
+        k = wadd(k, xsv_release(r));
+    }
+    return k;
+}
+
+// Feeder: the n raw bytes at p (input index pos) into a new ref on the ready
+// ring (unpublished): 1, 0 skipped (empty or over a cell), 2 no free ref
+// (or xsv_xf_ahd written past L's taken).
+@span(p, n) fn xsv_xf_take(p: u64, n: u64, pos: u64) -> u64 {
+    if n == 0 || n > XSV_RAWC {
+        return 0;
+    }
+    if xsv_xf_ahd != 0 && wsub(xsv_xfr, xsv_xf_w(32)) >= xsv_xf_ahd {
+        return 2;
+    }
+    let r = xsv_alloc();
+    if r == XSV_NONE {
+        return 2;
+    }
+    let x = xe_src_rec(r);
+    let i = 0;
+    while i < 32 fuel 32 {
+        store64(x + i * 8, 0);
+        i = i + 1;
+    }
+    xr_set_len(x, n, 0);
+    store64(x + XR_RAW, (r & (XSV_N - 1)) * XSV_RAWC);
+    let raw = xe_src_rawc(r, n);
+    mem_copy(raw, p, n);
+    keccak256(raw, n, x + XR_HASH);
+    store64(x + XR_GAS, xsv_v0_gas(raw, n));
+    store64(x + XR_VB, mp_vb_of(raw, n));
+    store64(x + XR_POS, pos);
+    xr_set_colf(x, XR_NOCOL, XR_NOCOL, 0);
+    xr_set_idx(x, XR_NOIDX, XR_NOIDX);
+    xe_st32(mem_sl(xsv_xf_shm(), XSV_XF_SH, XSV_XF_RQ + (xsv_xfr & (XSV_N - 1)) * 4, 4), r);
+    xsv_xfr = wadd(xsv_xfr, 1);
+    return 1;
 }

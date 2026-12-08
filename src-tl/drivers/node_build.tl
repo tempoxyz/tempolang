@@ -2143,7 +2143,7 @@ fn main() -> u64 {
     if nb_hold == 0 || nb_hold > NB_TXN {
         nb_hold = NB_TXN;
     }
-    nb_txb = nd_alloc(NB_TXB);
+    nb_txb = nb_txb_new();
     if_txquiet = 1;
     pr_init();
     nb_blk = pr_buf;
@@ -2272,7 +2272,10 @@ fn main() -> u64 {
     }
     // the first block's arrivals, recovered before it is built
     mp_now = imp_now_ms();
-    if feed == 0 {
+    let xf = nb_xf_start(feed);          // TL_NB_XFEED=1: a feeder process admits instead (node_build_xe.tl)
+    if xf == 1 {
+        // nothing fed here
+    } else if feed == 0 {
         nb_feed(NB_TXN);
     } else {
         nb_feed(feed);
@@ -2306,7 +2309,10 @@ fn main() -> u64 {
         // recover them while this block is built
         let ta = nb_us();
         mp_now = imp_now_ms();
-        if feed == 0 {
+        let xl = 0;
+        if xf == 1 {
+            xl = nb_xf_wait();
+        } else if feed == 0 {
             nb_feed(NB_TXN);
         } else {
             nb_feed(feed);
@@ -2315,7 +2321,11 @@ fn main() -> u64 {
         rcw_dispatch();
         let fc = nb_minflt();
         let tc = nb_us();
-        if mp_live == 0 {
+        if xf == 1 {
+            if xl == 0 {
+                break;
+            }
+        } else if mp_live == 0 {
             break;
         }
         num = wadd(num, 1);
@@ -2489,7 +2499,7 @@ fn main() -> u64 {
     nb_kw(28, vt_n_rcw_hit);
     nb_kw(29, vt_n_build_skip);
     nb_kw(30, vt_n_build_cut);
-    nb_kw(31, wadd(wsub(nb_n, nb_used), mp_live));
+    nb_kw(31, wadd(wadd(wsub(nb_n, nb_used), mp_live), nb_xf_left()));
     if ins == 1 {
         nb_ins_kv(nb_ins_tot);
         if imp_ins_fd != 0 {

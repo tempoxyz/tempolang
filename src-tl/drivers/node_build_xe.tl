@@ -249,3 +249,126 @@ fn nbh_end() -> u64 {
     return 0;
 }
 
+
+// TL_NB_XFEED=1 (scripts/node-build/bench.sh's XE_PIPE arm sets it): the
+// input's admission off L, as in the node, where front workers and the
+// admission process (src-tl/xe/xe_in.tl) hand L ready records: a feeder
+// process forked before the clock reads the input (nb_more) and makes each
+// transaction's record (src-tl/xe/xe_src.tl xsv_xf_take: raw copied, hash,
+// gas), L takes them off the ready ring in its feed; the mempool stays empty.
+// L takes at most FEED records a block (the arrivals the mempool feed gives,
+// two before the first), the feeder keeps TL_NB_XFEED_AHEAD (default two
+// FEEDs; none past XSV_N) written ahead of what L took, so their bytes are
+// still in cache when L reads them. L waits for that many (or all) before
+// the clock, and in the loop, with nothing ready, for the feeder (that wait
+// counts as admit).
+var nbf_k: [u8; 16] = "TL_NB_XFEED=";
+var nbf_ka: [u8; 24] = "TL_NB_XFEED_AHEAD=";
+var nbf_feed: u64;
+
+@halts("the feeder: exits once every input transaction is ready") fn nbf_run(ppid: u64) -> ! {
+    xo_pdeath(ppid);
+    xsv_xf = 2;
+    let sk = 0;
+    let it = 0;
+    while it < 1099511627776 fuel 1099511627776 {
+        it = it + 1;
+        if nb_more() == 0 {
+            break;
+        }
+        let j = wsub(nb_used, nb_w0);
+        if j >= NB_TXN {
+            xo_exit(70);
+        }
+        let n = nb_len[j];
+        let t = xsv_xf_take(mem_sl(nb_txbm(), NB_TXB, nb_off[j], n), n, nb_used);
+        if t == 2 {
+            xsv_xf_pubr();
+            if xsv_xf_reap() == 0 {
+                rcw_nap(5000);
+            }
+            continue;
+        }
+        if t == 0 {
+            sk = wadd(sk, 1);
+            xsv_xf_set(8, sk);
+        }
+        nb_used = wadd(nb_used, 1);
+        if (nb_used & 63) == 0 {
+            xsv_xf_pubr();
+            xsv_xf_reap();
+        }
+    }
+    xsv_xf_pubr();
+    xsv_xf_set(24, nb_used);
+    xsv_xf_set(16, 1);
+    xo_exit(0);
+}
+
+// 1 with the feeder started (TL_NB_XFEED=1), else 0.
+fn nb_xf_start(feed: u64) -> u64 {
+    if imp_env(bufaddr(nbf_k), 12, 0) != 1 {
+        return 0;
+    }
+    nbf_feed = feed;
+    let ahd = imp_env(bufaddr(nbf_ka), 18, wmul(feed, 2));
+    if ahd == 0 || ahd > XSV_N - 1 {
+        ahd = XSV_N - 1;
+    }
+    xsv_xf_ahd = ahd;
+    xsv_xf_lim = feed;
+    if xsv_xf_init() != 0 {
+        xo_exit(70);
+    }
+    // the feeder forked without L's big private mappings (xe_x4.tl
+    // x4_fork_skip, as r3's workers and the lanes are), so a page L writes
+    // in one is not copied at its first write after the fork; the input
+    // window it reads is shared (nb_txb_new)
+    let ppid = xo_getpid();
+    flush();
+    x4_fork_skip(1);
+    if xo_fork() == 0 {
+        nbf_run(ppid);
+    }
+    x4_fork_skip(0);
+    nb_used = nb_n;                  // the feeder's from here (L reads no more input)
+    let it = 0;
+    while it < 100000000 fuel 100000000 {
+        it = it + 1;
+        if xsv_xf_w(16) == 1 || wadd(xsv_xf_w(0), xsv_xf_w(8)) >= ahd {
+            break;
+        }
+        rcw_nap(100000);
+    }
+    return 1;
+}
+
+// In the loop: waits while nothing is ready and the feeder runs; then the
+// transactions left (0: all finalized or dropped).
+fn nb_xf_wait() -> u64 {
+    if nbf_feed != 0 {
+        xsv_xf_lim = wadd(xsv_xf_lim, nbf_feed);
+    }
+    let it = 0;
+    while it < 1000000000 fuel 1000000000 {
+        it = it + 1;
+        if xsv_xf_any() == 1 || xsv_xf_w(16) == 1 {
+            break;
+        }
+        rcw_nap(10000);
+    }
+    return xsv_xf_left();
+}
+
+fn nb_xf_left() -> u64 {
+    return xsv_xf_left();
+}
+
+// The input window's mapping: shared with TL_NB_XFEED=1 (the feeder forks
+// without L's private mappings), else private.
+@span(return, NB_TXB) fn nb_txb_new() -> u64 {
+    if imp_env(bufaddr(nbf_k), 12, 0) == 1 {
+        return xo_map(NB_TXB, 0);
+    }
+    return nd_alloc(NB_TXB);
+}
