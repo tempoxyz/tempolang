@@ -53,6 +53,11 @@
 #      here without r3 (val-mm); e.g. a STATE_FILES=xe validator), VENV (CHECK: more of its
 #      environment, e.g. "TL_XE=3 TL_XE_VERIFY=1": src-tl/xe/xe_x3v.tl's
 #      verify path)
+#      RR (CHECK: 1 also has Rust tempo replay the kept chain block by
+#      block, scripts/verify/rust_replay.sh with RR_INIT=genesis from the
+#      builder's starting state (bench_rr.py), and prints "RESULT rust
+#      all_ok=1 blocks=<n>/<n>" when it accepted every block and reached
+#      the measured tip; RETH and SD as rust_replay's)
 #      MIX (drivers/node_load.tl's kind weights w1559 wproto w2d wfresh wexp
 #      wfee, default "1": EIP-1559 transfers; "0 0 0 0 1": 0x76 transfers on
 #      expiring nonces, txgen's tip20 preset), VALID (valid_before in s,
@@ -273,4 +278,22 @@ if [ "$CHECK" = 1 ]; then
   grep '^node: vx [0-9]' "$W/check" | tr '=' ' ' | awk '$5 >= 1000 { print $7 * 15000 / $5 / 1000, $5, $7 }' | sort -n |
     awk -v p="$VP" '{ v[NR] = $1; t += $2; u += $3 } END { if (NR == 0) { print "RESULT verify blocks=0"; exit }
       printf "RESULT verify par=%d blocks=%d txs=%d us_per_tx=%.2f ms_15k_p50=%.1f ms_15k_min=%.1f ms_15k_max=%.1f\n", p, NR, t, u / t, v[int((NR + 1) / 2)], v[1], v[NR] }'
+  # RR=1: Rust tempo (scripts/verify/rust_replay.sh, RR_INIT=genesis) replays
+  # the same kept chain block by block from the state the builder started
+  # on (bench_rr.py: the checker input's A and S lines as the alloc), every block's
+  # header, senders, execution, receipts and state root checked; its tip
+  # must be the measured run's. RETH: the tempo-reth binary (rust_replay's
+  # default, $SD/bin/tempo-reth); SD: where its datadirs go (/data/storage).
+  if [ "${RR:-0}" = 1 ]; then
+    rm -rf "$W/rr"; rok=0
+    if python3 scripts/node-build/bench_rr.py "$W/genesis.json" "$W/chain" "$GAS_LIMIT" "$W/rr.genesis.json" "$W/rr.br" &&
+      RR_INIT=genesis bash scripts/verify/rust_replay.sh run "$W/rr.br" "$W/rr.genesis.json" "$W/rr" > "$W/rr.log" 2>&1; then
+      rt=$(jq -r '.rust_tip_hash // empty' "$W/rr/result.json"); rb=$(jq -r '.blocks // 0' "$W/rr/result.json")
+      [ "$rt" = "0x$H" ] && [ "$rb" = "$N" ] && rok=1
+      [ $rok = 1 ] || echo "bench: RR: Rust's tip $rt at $rb blocks, the measured run's 0x$H at $N" >&2
+    else
+      tail -3 "$W/rr.log" >&2 || :
+    fi
+    echo "RESULT rust all_ok=$rok blocks=$(jq -r '.accepted // 0' "$W/rr/result.json" 2> /dev/null || echo 0)/$N version=\"$(jq -r '.rust_version // empty' "$W/rr/result.json" 2> /dev/null)\" wall_s=$(jq -r '.wall_s // 0' "$W/rr/result.json" 2> /dev/null || echo 0)"
+  fi
 fi
