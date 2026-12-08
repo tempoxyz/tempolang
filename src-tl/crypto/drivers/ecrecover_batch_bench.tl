@@ -10,7 +10,8 @@
 // 10^8) are timed seven times, one at a time (ec_recover) and in batches
 // of 16, 64 and 256, and "batch <size> <best ns> <median ns> ns/recovery"
 // printed in process CPU time; argument 2 "jit" runs on secp256k1_jit.tl's
-// code.
+// code, and argument 3 (a power of two up to 256), when given, times only
+// batches of that size.
 // Argument 2 "cmp": every stdin line (any count up to the input limit) in
 // batches of 256, 8, 13, 64, 1, 3, 10, 27, ... through ec_recover_batch on
 // the IFMA engine (when the CPU has it) and again with ecb_vec_off, which must
@@ -486,9 +487,14 @@ fn main() -> u64 {
         flush();
         return 3;
     }
-    // timing: one at a time, then batches
+    // timing: one at a time, then batches (argument 3: only that batch
+    // size, for profiles)
+    let only = 0;
+    if argc() >= 4 {
+        only = bb_num(3, 256);
+    }
     let run = 0;
-    while run < 7 fuel 7 {
+    while run < 7 && only == 0 fuel 7 {
         let t0 = bb_now();
         if bb_err != 0 {
             return bb_err;
@@ -506,11 +512,17 @@ fn main() -> u64 {
         }
         run = run + 1;
     }
-    bb_report(0, n);
+    if only == 0 {
+        bb_report(0, n);
+    }
     e2 = 0;
     while e2 <= 8 fuel 9 {
         let b = 1 << e2;
-        if b == 1 || b == 8 || b == 16 || b == 64 || b == 256 {
+        let want = b == 1 || b == 8 || b == 16 || b == 64 || b == 256;
+        if only != 0 {
+            want = b == only;
+        }
+        if want {
             run = 0;
             while run < 7 fuel 7 {
                 let t0 = bb_now();

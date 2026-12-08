@@ -6388,9 +6388,11 @@ const KC_M5 = 39;       // 31
 const KC_M10 = 40;      // 1023
 const KC_X960 = 41;     // 960 (an R table entry's bytes)
 const KC_X120 = 42;     // 120 (a G table entry's bytes)
+const KC_DUAL = 43;     // 1: the engine's call runs two groups (ecv_run)
 const KV_REC = 38400;   // 82 records of 80 bytes
 const KV_GT = 45056;    // G table: 512 entries of 15 u64 (x, beta x, y)
-const KV_MAP = 262144;
+const KV_DB = 262144;   // one group's layout: the dual engine's group B at kv + KV_DB
+const KV_MAP = 524288;  // both
 
 const ECV_NREC = 82;
 const ECV_PAD = 3;          // groups with fewer entries: on the scalar code
@@ -6410,16 +6412,17 @@ fn ecv_rec(s: u64, p: u64) -> u64 {
     return 2 + 2 * (24 - p) + 2 * (12 - p / 2) + s;
 }
 
-// Entry i (valid after pass 2) into lane l: z and s (from ecb_in), 1/r
-// and R as 64-bit words; the engine's prep does the rest.
-@span(kv, KV_MAP) @pre(l < 8 && i < EB_MAX)
-fn ecv_fill(kv: u64, l: u64, i: u64) -> u64 {
+// Entry i (valid after pass 2) into lane l of kv's layout h (kv + KV_DB h):
+// z and s (from ecb_in), 1/r and R as 64-bit words; the engine's prep does
+// the rest.
+@span(kv, KV_MAP) @pre(h < 2 && l < 8 && i < EB_MAX)
+fn ecv_fill(kv: u64, h: u64, l: u64, i: u64) -> u64 {
     let off = 97 * i;
     let e = K6_BAT + 4 * i;
     let nr = K6N_BAT + 2 * i;
     ecb_load(EC_Z, off);
     ecb_load(EC_S, off + 64);
-    let p = kv + 8 * l;
+    let p = kv + KV_DB * h + 8 * l;
     let j = 0;
     while j < 4 fuel 4 {
         let q = p + 64 * j;
@@ -6497,8 +6500,8 @@ fn ecv_lane_mul(kv: u64, g: u64, l: u64, i: u64) -> u64 {
 }
 
 // 1 when lane l of the engine's last group is usable: its halves fit and
-// its Z is not 0.
-@span(kv, KV_MAP) @pre(l < 8)
+// its Z is not 0 (kv: the group's layout, kv or kv + KV_DB).
+@span(kv, KV_DB) @pre(l < 8)
 fn ecv_got(kv: u64, l: u64) -> u64 {
     let p = kv + 8 * l;
     if load64(p + KV_BADH * KV_SL) != 0 {
@@ -6516,25 +6519,105 @@ fn ecv_got(kv: u64, l: u64) -> u64 {
     return 1;
 }
 
-// Pass 3 for group g (cnt entries) on the engine; lanes past cnt copy lane
-// 0, lanes it hands back go to ecb_mul.
+// Pass 3 for group g (cnt entries) on the engine, with group g + 1 (cnt2
+// entries, in kv's second layout at KV_DB) in the same call when cnt2 is
+// not 0; lanes it hands back go to ecb_mul.
 @modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @trusted("runs the IFMA engine through call2 on k6j_kv and a group's address, counts lanes in unbounded counters")
-@span(kv, KV_MAP) @pre(g < 32 && cnt <= 8)
-fn ecv_run(kv: u64, g: u64, cnt: u64) -> u64 {
-    let l = 0;
-    while l < 8 fuel 8 {
-        ecv_fill(kv, l, ecb_gidx[8 * g + l]);
-        l = l + 1;
-    }
+@span(kv, KV_MAP) @pre(g < 32 && cnt <= 8 && cnt2 <= 8)
+fn ecv_run(kv: u64, g: u64, cnt: u64, cnt2: u64) -> u64 {
+    let nh = ecv_fill2(kv, g, cnt2);
     call2(k6j_ifma, kv, ecv_gaddr(kv, g));
-    l = 0;
-    while l < cnt fuel 8 {
-        if ecv_got(kv, l) == 1 {
-            ecb_nvec = ecb_nvec + 1;
-        } else {
-            ecb_nfb = ecb_nfb + 1;
-            ecv_lane_mul(kv, g, l, ecb_gidx[8 * g + l]);
+    let h = 0;
+    while h < nh fuel 2 {
+        let c = cnt;
+        if h == 1 {
+            c = cnt2;
         }
+        let l = 0;
+        while l < c && g + h < 32 fuel 8 {
+            if ecv_got(kv + KV_DB * h, l) == 1 {
+                ecb_nvec = ecb_nvec + 1;
+            } else {
+                ecb_nfb = ecb_nfb + 1;
+                ecv_lane_mul(kv, g + h, l, ecb_gidx[8 * (g + h) + l]);
+            }
+            l = l + 1;
+        }
+        h = h + 1;
+    }
+    return 0;
+}
+
+// ecv_run's inputs: group g into kv's first layout and, when cnt2 is not
+// 0, group g + 1 into the second (KV_DB bytes on); kv's KC_DUAL word to
+// match. Returns the number of groups (1 or 2).
+@span(kv, KV_MAP) @pre(g < 32 && cnt2 <= 8)
+fn ecv_fill2(kv: u64, g: u64, cnt2: u64) -> u64 {
+    let nh = 1;
+    if cnt2 != 0 && g < 31 {
+        nh = 2;
+    }
+    let h = 0;
+    while h < nh && h < 2 fuel 2 {
+        let gh = g + h;
+        let l = 0;
+        while l < 8 && gh < 32 fuel 8 {
+            ecv_fill(kv, h, l, ecb_gidx[8 * gh + l]);
+            l = l + 1;
+        }
+        h = h + 1;
+    }
+    store64(kv + KV_CST + 8 * KC_DUAL, nh >> 1);
+    return nh;
+}
+
+// ecv_batch's pass 3 for its ng groups (the last with tail entries): on
+// the engine two at a time while both have ECV_PAD or more entries, groups
+// with fewer on the scalar code; lanes past a group's entries copy lane 0.
+@span(kv, KV_MAP) @pre(ng <= 32 && tail <= 8)
+fn ecv_pass3(kv: u64, ng: u64, tail: u64) -> u64 {
+    let skip = 0;
+    let g = 0;
+    while g < ng fuel 32 {
+        let cnt = 8;
+        if g + 1 == ng {
+            cnt = tail;
+        }
+        let cnt2 = 0;
+        if g + 2 < ng {
+            cnt2 = 8;
+        } else if g + 2 == ng && tail >= ECV_PAD {
+            cnt2 = tail;
+        }
+        if skip == 1 {
+            skip = 0;
+        } else if cnt >= ECV_PAD && cnt2 != 0 && g + 1 < ng {
+            ecv_run(kv, g, cnt, cnt2);
+            ecv_pad(kv, g + 1, cnt2);
+            skip = 1;
+        } else {
+            if cnt >= ECV_PAD {
+                ecv_run(kv, g, cnt, 0);
+            } else {
+                let l = 0;
+                while l < cnt && l < 8 fuel 8 {
+                    ecv_lane_mul(kv, g, l, ecb_gidx[8 * g + l]);
+                    l = l + 1;
+                }
+            }
+            ecv_pad(kv, g, cnt);
+        }
+        g = g + 1;
+    }
+    return 0;
+}
+
+// Group g's entries past cnt (the last group's): copies of lane 0.
+@span(kv, KV_MAP) @pre(g < 32 && cnt <= 8)
+fn ecv_pad(kv: u64, g: u64, cnt: u64) -> u64 {
+    let l = cnt;
+    while l < 8 fuel 8 {
+        ecv_lane_copy(kv, g, l, 0);
         l = l + 1;
     }
     return 0;
@@ -6707,28 +6790,7 @@ fn ecv_batch(kv: u64, n: u64) -> u64 {
         g = g + 1;
     }
     // 3: u1 G + u2 R, Jacobian, into the groups
-    g = 0;
-    while g < ng fuel 32 {
-        let cnt = 8;
-        if g + 1 == ng {
-            cnt = tail;
-        }
-        if cnt >= ECV_PAD {
-            ecv_run(kv, g, cnt);
-        } else {
-            let l = 0;
-            while l < cnt fuel 8 {
-                ecv_lane_mul(kv, g, l, ecb_gidx[8 * g + l]);
-                l = l + 1;
-            }
-        }
-        let l = cnt;
-        while l < 8 fuel 8 {
-            ecv_lane_copy(kv, g, l, 0);
-            l = l + 1;
-        }
-        g = g + 1;
-    }
+    ecv_pass3(kv, ng, tail);
     // 4: every 1/Z; x and y
     call2(k6j_vzinv0, kv, ng);
     ecv_inv8p(kv);
