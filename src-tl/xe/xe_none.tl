@@ -28,6 +28,12 @@
 @total fn xe_vfy_pf_skip() -> u64 { return 0; }
 // node/import.tl's build: the receipts root by xe's ordered trie (xe_pipe.tl); 0 here: trie_root
 @total @span(out, 32) fn xe_rroot(out: u64) -> u64 { return 0; }
+// node/voter.tl's sender workers: the keys cache (xe/xe_idx.tl xic_*);
+// nothing kept here, so every entry stays invalid and xi_fill hashes
+const XIC_E = 128;
+@total @span(a20, 20, e, XIC_E) fn xic_make(a20: u64, e: u64) -> u64 { return 0; }
+@total @span(e, XIC_E) fn xic_put(e: u64) -> u64 { return 0; }
+@total @span(e, XIC_E) fn xic_pf(e: u64) -> u64 { return 0; }
 // node/voter.tl: a block finalized (its digest); xe_pipe.tl's frees the refs of
 // xe's sealed block with that digest
 @total @span(d32, 32) fn xe_fin_note(d32: u64) -> u64 { return 0; }

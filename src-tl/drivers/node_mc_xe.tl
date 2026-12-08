@@ -29,6 +29,12 @@
 @total fn xe_vfy_lazy() -> u64 { return 0; }
 @total fn xe_vfy_end(e: u64) -> u64 { return 0; }
 @total @span(out, 32) fn xe_rroot(out: u64) -> u64 { return 0; }
+// node/voter.tl's sender workers: the keys cache (xe/xe_idx.tl xic_*);
+// nothing kept here, so every entry stays invalid and xi_fill hashes
+const XIC_E = 128;
+@total @span(a20, 20, e, XIC_E) fn xic_make(a20: u64, e: u64) -> u64 { return 0; }
+@total @span(e, XIC_E) fn xic_put(e: u64) -> u64 { return 0; }
+@total @span(e, XIC_E) fn xic_pf(e: u64) -> u64 { return 0; }
 @total @span(d32, 32) fn xe_fin_note(d32: u64) -> u64 { return 0; }
 @total @span(d32, 32) fn xe_fin_hx(d32: u64) -> u64 { return 0; }
 @total @span(par, 32, cb, 20) fn xe_sv_begin(par: u64, ts_ms: Millis, bf: u64, gl: u64, cb: u64) -> u64 { return 0; }

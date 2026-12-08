@@ -849,16 +849,24 @@ var vt_vs_wus: u64;                // and the time spent waiting for jobs
 // (position + 1, stored only by the job's worker: a reused slot's word
 // still names the earlier job until then, which vs_take and vs_post's reuse
 // check never take for this one), 16 the item's length, 24 the code (IF_*), 32 the sender
-// (20), 64 the transaction's hash (32), from VS_ITEM the transaction as a
-// block's list item (a typed one inside its string header).
+// (20), 64 the transaction's hash (32), VS_XK the sender's keys-cache entry
+// and VS_XK2 the TIP-20 transfer recipient's (xe/xe_idx.tl xic_make: the
+// hashes xi_fill would make on the address's first sight, made here with
+// TL_XK=1, the default; vs_take and vs_peek hand them to xic_put), from
+// VS_ITEM the transaction as a block's list item (a typed one inside its
+// string header).
 const VS_N = 65536;                // three blocks of ~21,000 (one verifying, one posted ahead, one arriving)
 const VS_JOB = 1024;
-const VS_ITEM = 96;
-const VS_MAXB = 925;               // VS_JOB - VS_ITEM - 3: its bytes after a 3-byte header
+const VS_XK = 96;                  // XIC_E bytes
+const VS_XK2 = 224;                // VS_XK + XIC_E
+const VS_ITEM = 352;               // VS_XK2 + XIC_E
+const VS_MAXB = 669;               // VS_JOB - VS_ITEM - 3: its bytes after a 3-byte header
 const VS_RING = 67112960;          // VS_N * VS_JOB + 4096: the ring, then the wake word
 const VS_MAXW = 32;
 const VS_B = 64;
 var vs_k: [u8; 8] = "TL_VSW=";
+var vs_xk_k: [u8; 8] = "TL_XK=";
+var vs_xk: u64;                    // 1: the workers make each sender's keys-cache entry (TL_XK, default 1)
 var vs_ring: u64;                  // the shared ring (nd_mmap_shared)
 var vs_n: u64;                     // workers (0: none, nothing posted)
 var vs_ppid: u64;                  // the process that posts (forked them)
@@ -901,6 +909,7 @@ fn vt_vs_start() -> u64 {
     if n > VS_MAXW {
         n = VS_MAXW;
     }
+    vs_xk = imp_env(bufaddr(vs_xk_k), 6, 1);
     vs_ring = nd_mmap_shared(VS_RING);
     vs_ppid = nd_getpid();
     let w = 0;
@@ -960,6 +969,14 @@ fn vt_vs_start() -> u64 {
                 if qp != 0 && qp <= 256 {
                     store64(jk + 24, srq_rc[qp - 1]);
                 }
+                store8(jk + VS_XK + 20, 0);
+                store8(jk + VS_XK2 + 20, 0);
+                if load64(jk + 24) != IfRes.Ok {
+                    store8(jk + VS_XK + 20, 0);  // no sender: no entries
+                } else if vs_xk == 1 {
+                    xic_make(mem_sl(jk, VS_JOB, 32, 20), mem_sl(jk, VS_JOB, VS_XK, XIC_E));
+                    vs_recip_xk(jk);
+                }
                 store64(jk + 8, wadd(q, 1));
                 k = k + 1;
                 q = wadd(q, n);
@@ -968,6 +985,32 @@ fn vt_vs_start() -> u64 {
         }
     }
     syscall6(60, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// Worker: job j's VS_XK2 entry for the recipient of the TIP-20 transfer
+// its bytes hold (the 20 bytes after transfer's selector 0xa9059cbb or
+// transferWithMemo's 0x95777d59 and 12 zero bytes, its first such run): 1,
+// or 0 when none. Any 20 bytes would do: an entry names its address, and
+// its hashes are that address's, so a wrong pick is only a cache miss.
+@span(j, VS_JOB) fn vs_recip_xk(j: u64) -> u64 {
+    let len = load64(j + 16);
+    if len < 36 || len > VS_JOB - VS_ITEM {
+        return 0;
+    }
+    let it = mem_sl(j, VS_JOB, VS_ITEM, VS_JOB - VS_ITEM);
+    let o = 0;
+    while o < len && len - o >= 36 fuel 1024 {
+        let w = mem_sl(it, VS_JOB - VS_ITEM, o, 36);
+        let c = load8(w);
+        if (c == 0xa9 && load8(w + 1) == 0x05 && load8(w + 2) == 0x9c && load8(w + 3) == 0xbb) || (c == 0x95 && load8(w + 1) == 0x77 && load8(w + 2) == 0x7d && load8(w + 3) == 0x59) {
+            if load64(w + 4) == 0 && load8(w + 12) == 0 && load8(w + 13) == 0 && load8(w + 14) == 0 && load8(w + 15) == 0 {
+                xic_make(mem_sl(w, 36, 16, 20), mem_sl(j, VS_JOB, VS_XK2, XIC_E));
+                return 1;
+            }
+        }
+        o = o + 1;
+    }
     return 0;
 }
 
@@ -1043,6 +1086,23 @@ fn vt_vs_start() -> u64 {
     return 0;
 }
 
+// Prefetches the keys-cache slots of the job VS_XPF positions after p1 - 1
+// when its worker is done with it (xe_idx.tl xic_pf).
+const VS_XPF = 8;
+fn vs_xic_ahead(p1: u64) -> u64 {
+    let q = wadd(p1, VS_XPF);
+    if q == 0 || q > vs_p {
+        return 0;
+    }
+    let j = vs_job(q - 1);
+    if load64(j + 8) != q {
+        return 0;
+    }
+    xic_pf(mem_sl(j, VS_JOB, VS_XK, XIC_E));
+    xic_pf(mem_sl(j, VS_JOB, VS_XK2, XIC_E));
+    return 1;
+}
+
 // The sender of the job at position p1 - 1 (vs_post's) into out20 when the
 // job still holds the transaction with hash h32 and its recovery
 // succeeded: 1, else 0. Waits for the job until imp_now_us() reaches until
@@ -1071,6 +1131,9 @@ fn vt_vs_start() -> u64 {
         return 0;
     }
     mem_copy(out20, mem_sl(j, VS_JOB, 32, 20), 20);
+    vs_xic_ahead(p1);
+    xic_put(mem_sl(j, VS_JOB, VS_XK, XIC_E));
+    xic_put(mem_sl(j, VS_JOB, VS_XK2, XIC_E));
     vt_n_vsw_take = wadd(vt_n_vsw_take, 1);
     return 1;
 }
@@ -1093,6 +1156,9 @@ fn vt_vs_start() -> u64 {
         return 2;
     }
     mem_copy(out20, mem_sl(j, VS_JOB, 32, 20), 20);
+    vs_xic_ahead(p1);
+    xic_put(mem_sl(j, VS_JOB, VS_XK, XIC_E));
+    xic_put(mem_sl(j, VS_JOB, VS_XK2, XIC_E));
     vt_n_vsw_take = wadd(vt_n_vsw_take, 1);
     return 1;
 }

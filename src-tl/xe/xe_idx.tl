@@ -36,6 +36,7 @@ const XI_RB = 536870912;         // XI_MAX * XI_REC
 const XI_TCAP = 4194304;         // table slots: 2 * XI_MAX, so the load stays at most 1/2
 const XI_TMASK = 4194303;
 const XI_TB = 33554432;          // XI_TCAP * 8
+const XI_TAB = 50331648;         // XI_TB + XIC_B: the probe table's mapping, the keys cache past it
 const XI_AMIN = 1024;            // the smallest account cap TL_XE_ACCTS takes
 
 // The account cap: TL_XE_ACCTS (rounded up to a power of two, XI_AMIN ..
@@ -111,12 +112,16 @@ var xi_ax: u64;        // 1: the indexes are xe_aix.tl's and the token ids xe_ad
 var xi_okm: u64;       // with xi_ax: XI_MAX bytes, 1 once account i's record is filled
 var xi_wpid: u64;      // with xi_ax: the process that may insert into the account index
 
-@span(return, XI_TB) fn xi_tabm() -> u64 {
+// The probe table, and past it the keys cache (xic_tabm), in one mapping.
+@span(return, XI_TAB) fn xi_taball() -> u64 {
     if xi_tab == 0 {
-        xi_tab = nd_mmap(XI_TB);
+        xi_tab = nd_mmap(XI_TAB);
     }
     if xi_tab == 0 { exit(99); }
     return xi_tab;
+}
+@span(return, XI_TB) fn xi_tabm() -> u64 {
+    return mem_sl(xi_taball(), XI_TAB, 0, XI_TB);
 }
 
 @span(return, XI_RB) fn xi_accm() -> u64 {
@@ -291,6 +296,96 @@ var xi_wpid: u64;      // with xi_ax: the process that may insert into the accou
     return 0;
 }
 
+// The keys cache (xic): an address's four hashes that xi_fill makes on its
+// first sight (XA_BKEY, XA_PKEY, XA_UKEY and the bloom word: four keccak256
+// calls, ~10% of a 20k-transaction block's verify), made ahead by the block
+// verifier's sender workers (node/voter.tl vs_worker, xic_make) for each
+// sender they recover and handed over with it (vs_take / vs_peek, xic_put).
+// xi_fill's callers fill a record from here when the address is in it
+// (xic_fill) and hash it as before when not. Direct-mapped and lossy: an
+// entry names its address, so a reused or empty slot is only a miss. Entry
+// layout (XIC_E bytes, a job's from node/voter.tl VS_XK too): 0 the address
+// (20), 20 1 when valid, 24 the bloom word, 32 the three keys (96).
+const XIC_N = 131072;
+const XIC_E = 128;
+const XIC_B = 16777216;           // XIC_N * XIC_E
+var xic_nhit: u64;                // records filled from the cache
+
+// Entry e (XIC_E bytes) made for the address at a20: its hashes as xi_fill
+// makes them, and valid.
+@span(a20, 20, e, XIC_E) fn xic_make(a20: u64, e: u64) -> u64 {
+    let p = mem_sl(e, XIC_E, 32, 32);
+    xi_pad(p, a20);                  // pad32(addr), in the first key's place until it is hashed
+    hd_copy(e, a20, 20);
+    store8(e + 20, 0);
+    store64(e + 24, xi_bloom(p, 32));
+    xi_map(mem_sl(e, XIC_E, 64, 32), p, 3);
+    xi_map(mem_sl(e, XIC_E, 96, 32), p, HD_FM_USER);
+    xi_map(p, p, HD_T20_BALANCES);  // xi_map copies the word out before it writes
+    store8(e + 20, 1);
+    return 0;
+}
+
+// The cache: XIC_B bytes past the probe table (xi_taball).
+@span(return, XIC_B) fn xic_tabm() -> u64 {
+    return mem_sl(xi_taball(), XI_TAB, XI_TB, XIC_B);
+}
+
+// The cache's slot for the address at a20.
+@span(a20, 20, return, XIC_E) fn xic_slot(a20: u64) -> u64 {
+    let x = load64(a20) ^ rotl(load64(a20 + 8), 23) ^ rotl(load64(a20 + 12), 41);
+    return mem_sl(xic_tabm(), XIC_B, XIC_E * ((wmul(x, 0x9E3779B97F4A7C15) >> 40) & (XIC_N - 1)), XIC_E);
+}
+
+// Prefetches the slot entry e (xic_make's) goes to, when valid: the
+// verifier asks it for a job a few ahead of the one it takes, so xic_put's
+// copy into the 16 MiB table finds the line in cache.
+@span(e, XIC_E) fn xic_pf(e: u64) -> u64 {
+    if load8(e + 20) != 1 {
+        return 0;
+    }
+    let s = xic_slot(e);
+    prefetch(s);
+    prefetch(wadd(s, 64));
+    return 1;
+}
+
+// Keeps entry e (xic_make's) when valid.
+@span(e, XIC_E) fn xic_put(e: u64) -> u64 {
+    if load8(e + 20) != 1 {
+        return 0;
+    }
+    mem_copy(xic_slot(e), e, XIC_E);
+    return 1;
+}
+
+// Fills account i's record for the address at a20 from the cache, as
+// xi_fill would (keep the two alike): 1, or 0 when it is not there.
+@span(a20, 20) @pre(i < XI_MAX) fn xic_fill(i: u64, a20: u64) -> u64 {
+    let e = xic_slot(a20);
+    if load8(e + 20) != 1 || mem_eq(e, a20, 20) == 0 {
+        return 0;
+    }
+    let r = xi_rec(i);
+    xi_pad(r, a20);
+    hd_copy(r + XA_BKEY, e + 32, 96);
+    store64(r + XA_BLOOM, load64(e + 24));
+    store64(r + XA_SFL, xi_sflags(r));
+    store64(r + XA_RUN, 0);
+    store64(r + XA_HP, 0);
+    store64(r + XA_HU, 0);
+    store64(r + XA_URUN, 0);
+    store64(r + XA_UNZ, 0);
+    let t = 0;
+    while t < XE_NTOK fuel XE_NTOK {
+        store64(r + XA_HB + 8 * t, 0);
+        store64(r + XA_RB + 8 * t, 0);
+        t = t + 1;
+    }
+    xic_nhit = wadd(xic_nhit, 1);
+    return 1;
+}
+
 // With xi_ax: account i (the account index's, of the address at a20)
 // ready for the kernel, its record filled on first sight. 1, or 0 when i
 // is past the cap (XI_NONE's path).
@@ -300,7 +395,9 @@ var xi_wpid: u64;      // with xi_ax: the process that may insert into the accou
     }
     let p = xi_okp(i);
     if load8(p) == 0 {
-        xi_fill(i, a20);
+        if xic_fill(i, a20) == 0 {
+            xi_fill(i, a20);
+        }
         store8(p, 1);
     }
     return 1;
@@ -375,7 +472,9 @@ fn xi_bkey(i: u64) -> u64 {
                 return XI_NONE;
             }
             let i = xi_n;
-            xi_fill(i, a20);
+            if xic_fill(i, a20) == 0 {
+                xi_fill(i, a20);
+            }
             store64(s, i + 1);
             xi_n = i + 1;
             return i;

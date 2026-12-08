@@ -523,6 +523,19 @@ Same box, chain and flags (TL_VTR=1), TL_VSW=32 against 16, interleaved: 4.82/4.
 (with 48) ran 5.29/4.72/4.72 (32), 4.99/6.33/5.08 (16) and 4.88/4.74/4.90 (48): 6 of 8 pairs for 32
 over 16 in all, 48 no better. Boxes with fewer than 64 CPUs keep n/2 as before.
 
+**The keys cache (TL_XK, xe/xe_idx.tl xic_*), on by default since Dec 8 2026.** A first-seen
+address's index record (xi_fill) costs four keccak256 calls (the bloom word and the balance, nonce and
+user keys), ~5% of the verifying thread. The sender workers now make them ahead (xic_make) for each
+sender they recover and for a transfer's or transferWithMemo's recipient (vs_recip_xk: selector
+a9059cbb / 95777d59, address word), into the job; vs_take / vs_peek copy them into a direct-mapped
+16 MiB cache (xic_put, lossy, an entry names its address) after prefetching the slots of the job 8
+ahead (vs_xic_ahead), and xi_fill's two callers fill from it first (xic_fill). TL_XK=0 hashes inline
+as before. Same box, chain and flags, 6 interleaved runs: TL_XK=1 4.33/4.54/4.64/4.29/4.28/4.33
+us/tx (median 4.33) vs TL_XK=0 4.67/6.27/4.61/4.64/4.59/4.80 (median 4.655), lower in 5 of 6; the
+cache without the prefetch ran 4.39/4.52/4.31/4.35/4.38/4.40 in the same set (median 4.385; its
+xic_put was 2.1% of samples, misses into the table). xi_fill fell from 5.1% to 0.8% of the importing
+process's samples, x3_prep from 12.6% to 9.3%.
+
 ## The live-pool fix (mp_live != 0) at c2918ebe1, AWS A/B, 2026-12-08
 
 **Landed as a bug fix: the consensus thread 0.979 to 0.933 us/tx (window, median of 12
