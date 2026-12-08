@@ -624,7 +624,25 @@ fn vpx_idle() -> u64 {
         vpx_put(wadd(wl, VPX_HDR), src, pn);
     }
     vpx_st64(c, 512, 0, wadd(wl, len));
+    vpx_wake();
     return 1;
+}
+
+// Futex wake word for persistent disk3 workers: byte 0 bumped by vpx_wake
+// (verify posts), byte 1 bumped by import.tl imp_wm_give (warm-build posts).
+@grant(wmbox) @span(return, 8) fn vpx_wakep() -> u64 {
+    if imp_wm_box != 0 {
+        return mem_sl(vpx_boxp(), 4096, 3584, 8);
+    }
+    return mem_sl(vpx_ctlp(), 4096, 1024, 8);
+}
+
+@grant(wmbox) fn vpx_wake() -> u64 {
+    let wa = vpx_wakep();
+    store8(wa, wadd(load8(wa), 1) & 255);
+    mfence();
+    imp_px_futex(wa, 1, 2147483647, 0);
+    return 0;
 }
 
 // n bytes of the ring at position p into dst.
@@ -893,6 +911,16 @@ fn vpx_worker(w: u64, armed: PdArmed, d3p: u64) -> u64 {
             idle = wadd(idle, 1);
             if idle < 64 {
                 nd_yield();
+            } else if d3p == 1 {
+                if nd_getppid() != vpx_ppid {
+                    return 0;
+                }
+                let wa = vpx_wakep();
+                let wk = load64(wa);
+                mfence();
+                if vpx_ld64(vpx_ctlp(), 512, 0) == vpx_rd && vpx_bpoll(bseen) == bseen {
+                    imp_px_futex(wa, 0, wk, 50000000);
+                }
             } else {
                 if (idle & 4095) == 0 && nd_getppid() != vpx_ppid {
                     return 0;

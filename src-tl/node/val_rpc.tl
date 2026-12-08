@@ -667,7 +667,7 @@ fn vr_poll_until(end: u64) -> u64 {
         return 0;
     }
     if spv_role == SpvRole.Consensus {
-        return spv_post_block(raw, n, 0);
+        return spv_post_block(raw, n, 0, bufaddr(spv_z32));
     }
     if FW_XE == 1 {
         // xe's filer process files it (src-tl/xe/xe_fin.tl, TL_XE_FIN_W=1)
@@ -728,7 +728,7 @@ var rs_hx_slot: u64;                // mp_hx's slot rs_hx_has found
     let n = vt_len[s];
     let raw = vt_rawb(s, n);
     if spv_role == SpvRole.Consensus {
-        return spv_post_block(raw, n, 1);
+        return spv_post_block(raw, n, 1, mem_sl(bufaddr(vt_dig), VT_N * 32, s * 32, 32));
     }
     vr_n_blk = wadd(vr_n_blk, 1);
     if FW_XE == 1 {
@@ -887,6 +887,7 @@ fn pl_rec_batch() -> u64 {
     store64(j + 16, n);
     mem_copy(j + 96, h32, 32);
     store64(j, p1);
+    rcw_wake(pos);
     rcw_post = p1;
     vr_pf_hi = p1;
     vt_n_rcw_post = wadd(vt_n_rcw_post, 1);
@@ -1299,10 +1300,12 @@ var spv_rn: u64;
 
 // vt_committed in the consensus process: block s with its receipts to the
 // mempool process (state op 6: raw length, kept number, kept count, logs
-// length, how far execution got, flags (1 receipts kept), then the block,
-// the senders, the kept receipts and their logs).
-@span(raw, n) fn spv_post_block(raw: u64, n: u64, rx: u64) -> u64 {
-    if n > SPV_OB - 56 {
+// length, how far execution got, flags (1 receipts, 2 tx hashes, 4 fee payers),
+// 32-byte block digest, then the block, senders, kept receipts, logs, and
+// optional tx hashes / fee payers).
+var spv_z32: [u8; 32];
+@span(raw, n, d32, 32) fn spv_post_block(raw: u64, n: u64, rx: u64, d32: u64) -> u64 {
+    if n > SPV_OB - 88 {
         spv_n_blkdrop = wadd(spv_n_blkdrop, 1);
         return 0;
     }
@@ -1315,7 +1318,7 @@ var spv_rn: u64;
         f = 1;
     }
     let pad = (n + 7) & 18446744073709551608;
-    let tot = 48 + pad;
+    let tot = 80 + pad;
     // the receipts are left out when they do not fit
     if kn <= SPV_OB / 64 && used <= SPV_OB && kn * 64 + used <= SPV_OB - tot {
         tot = tot + kn * 64 + used;
@@ -1323,6 +1326,21 @@ var spv_rn: u64;
         kn = 0;
         used = 0;
         f = 0;
+    }
+    let hxi = MP_HXR;
+    if f == 1 && kn > 0 && kn <= MP_HXN && kn * 32 <= MP_HXBYTES && tot <= SPV_OB {
+        let fi = mp_hx_find(d32);
+        if fi < MP_HXR && mp_hx_n[fi] == kn && kn * 32 <= SPV_OB - tot {
+            hxi = fi;
+            tot = tot + kn * 32;
+            f = f | 2;
+        }
+    }
+    let has_fp = 0;
+    if (f & 1) == 1 && kn > 0 && kn <= IMP_MAX_TX && kn * 32 <= IMP_KEPT_REC && imp_kept_fp != ImpFp.Off && tot <= SPV_OB && kn * 32 <= SPV_OB - tot {
+        has_fp = 1;
+        tot = tot + kn * 32;
+        f = f | 4;
     }
     if spv_ob == 0 {
         return 0;
@@ -1335,14 +1353,24 @@ var spv_rn: u64;
     store64(q + 24, used);
     store64(q + 32, imp_reach_word());
     store64(q + 40, f);
-    mem_copy(q + 48, raw, n);
-    let o = 48 + pad;
-    if kn > 0 {
-        mem_copy(mem_sl(q, SPV_OB, o, kn * 32), imp_senders, kn * 32);
-        mem_copy(mem_sl(q, SPV_OB, o + kn * 32, kn * 32), imp_kept, kn * 32);
+    mem_copy(mem_sl(q, SPV_OB, 48, 32), d32, 32);
+    mem_copy(mem_sl(q, SPV_OB, 80, n), raw, n);
+    let off = 80 + pad;
+    if kn > 0 && off <= SPV_OB && kn * 64 <= SPV_OB - off {
+        mem_copy(mem_sl(q, SPV_OB, off, kn * 32), imp_senders, kn * 32);
+        mem_copy(mem_sl(q, SPV_OB, off + kn * 32, kn * 32), imp_kept, kn * 32);
+        off = off + kn * 64;
     }
-    if used > 0 {
-        mem_copy(mem_sl(q, SPV_OB, o + kn * 64, used), imp_kept_logs, used);
+    if used > 0 && off <= SPV_OB && used <= SPV_OB - off {
+        mem_copy(mem_sl(q, SPV_OB, off, used), imp_kept_logs, used);
+        off = off + used;
+    }
+    if hxi < MP_HXR && kn > 0 && kn <= MP_HXN && kn * 32 <= MP_HXBYTES && off <= SPV_OB && kn * 32 <= SPV_OB - off {
+        mem_copy(mem_sl(q, SPV_OB, off, kn * 32), mp_hxs_sl(hxi, kn * 32), kn * 32);
+        off = off + kn * 32;
+    }
+    if has_fp == 1 && kn > 0 && kn <= IMP_MAX_TX && kn * 32 <= IMP_KEPT_REC && off <= SPV_OB && kn * 32 <= SPV_OB - off {
+        mem_copy(mem_sl(q, SPV_OB, off, kn * 32), mem_sl(bufaddr(imp_kept_fpb), IMP_KEPT_REC, 0, kn * 32), kn * 32);
     }
     if tot <= SPV_OB && ovl_mirror2_op(6, q, q, 0, q, tot) == 1 {
         spv_n_blk = wadd(spv_n_blk, 1);
@@ -1358,24 +1386,38 @@ var spv_rn: u64;
     let n = load64(q);
     let kn = load64(q + 16);
     let used = load64(q + 24);
-    if n > SPV_OB - 56 {
+    let fl = load64(q + 40);
+    if n > SPV_OB - 88 {
         syscall6(60, 9, 0, 0, 0, 0, 0);
         return 0;
     }
     let pad = (n + 7) & 18446744073709551608;
-    if (load64(q + 40) & 1) == 1 {
+    let got_hx = 0;
+    if (fl & 1) == 1 {
         // spv_post_block never writes more than fits
-        if kn > SPV_OB / 64 || used > SPV_OB || kn * 64 + used > SPV_OB - 48 - pad {
+        if kn > SPV_OB / 64 || used > SPV_OB || kn * 64 + used > SPV_OB - 80 - pad {
             syscall6(60, 9, 0, 0, 0, 0, 0);
             return 0;
         }
-        let o = 48 + pad;
+        let off = 80 + pad;
         if kn > 0 {
-            mem_copy(imp_senders, mem_sl(q, SPV_OB, o, kn * 32), kn * 32);
-            mem_copy(imp_kept, mem_sl(q, SPV_OB, o + kn * 32, kn * 32), kn * 32);
+            mem_copy(imp_senders, mem_sl(q, SPV_OB, off, kn * 32), kn * 32);
+            mem_copy(imp_kept, mem_sl(q, SPV_OB, off + kn * 32, kn * 32), kn * 32);
+            off = off + kn * 64;
         }
         if used > 0 {
-            mem_copy(imp_kept_logs, mem_sl(q, SPV_OB, o + kn * 64, used), used);
+            mem_copy(imp_kept_logs, mem_sl(q, SPV_OB, off, used), used);
+            off = off + used;
+        }
+        if (fl & 2) != 0 && kn > 0 && kn <= MP_HXN && kn * 32 <= MP_HXBYTES && off <= SPV_OB && kn * 32 <= SPV_OB - off {
+            mp_hx_open();
+            mem_copy(mp_hxw(kn * 32), mem_sl(q, SPV_OB, off, kn * 32), kn * 32);
+            mp_hx_close(mem_sl(q, SPV_OB, 48, 32), kn);
+            off = off + kn * 32;
+            got_hx = 1;
+        }
+        if (fl & 4) != 0 && kn > 0 && kn <= IMP_MAX_TX && kn * 32 <= IMP_KEPT_REC && imp_kept_fp != ImpFp.Off && off <= SPV_OB && kn * 32 <= SPV_OB - off {
+            mem_copy(mem_sl(bufaddr(imp_kept_fpb), IMP_KEPT_REC, 0, kn * 32), mem_sl(q, SPV_OB, off, kn * 32), kn * 32);
         }
         imp_kept_num = load64(q + 8);
         imp_kept_n = kn;
@@ -1389,7 +1431,11 @@ var spv_rn: u64;
         imp_exec_reached = ImpReach.None;
     }
     vr_n_blk = wadd(vr_n_blk, 1);
-    return rpc_after_block(mem_sl(q, SPV_OB, 48, n), n, q, 0);
+    let r = rpc_after_block(mem_sl(q, SPV_OB, 80, n), n, q, 0);
+    if got_hx == 1 {
+        mp_hx_free(mem_sl(q, SPV_OB, 48, 32));
+    }
+    return r;
 }
 
 

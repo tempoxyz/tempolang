@@ -126,7 +126,7 @@ var pl_save_pn: u64;
 // (node/rpc_workers.tl) hand them over in another order than they were sent.
 const PL_CAP_P = 50000;            // TL_POOL_PENDING
 const PL_CAP_Q = 50000;            // TL_POOL_QUEUED
-const PL_CAPB_MB = 64;             // TL_POOL_PENDING_MB, TL_POOL_QUEUED_MB
+const PL_CAPB_MB = 256;            // TL_POOL_PENDING_MB, TL_POOL_QUEUED_MB
 const PL_SLOTS = 16;               // TL_POOL_SLOTS
 const PL_AQMAX = 4096;             // TL_POOL_ACCOUNT_QUEUED
 const PL_GPCT = 75;                // TL_POOL_GOSSIP_PCT

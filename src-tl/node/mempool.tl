@@ -1398,6 +1398,11 @@ fn mp_hx_pclear(n: u64) -> u64 {
     return mem_sl(bufaddr(mp_hx), MP_HXALL, (i & 7) * MP_HXBYTES + 32 * k, 32);
 }
 
+// Slot i's first b bytes (b <= MP_HXBYTES), to copy out.
+@span(return, b) @pre(b <= MP_HXBYTES) fn mp_hxs_sl(i: u64, b: u64) -> u64 {
+    return mem_sl(bufaddr(mp_hx), MP_HXALL, (i & 7) * MP_HXBYTES, b);
+}
+
 // The current slot holds n hashes, kept for block d32 (another slot
 // keeping d32 is freed).
 @span(d32, 32) fn mp_hx_close(d32: u64, n: u64) -> u64 {

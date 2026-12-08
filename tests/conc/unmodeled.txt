@@ -31,3 +31,7 @@ node/state_disk3_ndb.tl:d3n_mig_wait bounded timed FUTEX_WAIT (1 ms slices) on N
 node/voter.tl:vtr_post the follower's transactions-root request to its TL_VTR worker (off by default): the block's bytes and length, then the request word written last, then FUTEX_WAKE, after the previous answer (vtr_wait); no harness yet
 node/voter.tl:vtr_wait the follower's wait on the TL_VTR worker's answer word (spins, then 1 ms FUTEX_WAIT slices, the worker reaped when dead and the root then computed here): no harness yet
 node/voter.tl:vtr_worker the TL_VTR worker's loop: a 50 ms FUTEX_WAIT on the request word, then the answer's code and root before the answer word written last and FUTEX_WAKE; no harness yet
+node/propose.tl:rcw_wake wakes a sleeping recovery worker via its per-worker sleep word (RCW_CTL + 64 + 8 * w) after mfence once a job is posted to its ring position; only yields CPU, 50 ms timeout bounds any missed wake; no harness yet
+node/propose.tl:rcw_worker the recovery worker's idle wait: sets its sleep word to 1, mfence, re-checks its ring slot, then 50 ms FUTEX_WAIT; clears the word on wake; no harness yet
+node/vpx.tl:vpx_wake bumps byte 0 of the persistent disk3 workers' wake word (imp_wm_box + 3584 or vpx_ctlp + 1024), mfence, and FUTEX_WAKEs all sleepers after posting op 4 to vpx_ctlp; no harness yet
+node/vpx.tl:vpx_worker the persistent disk3 verify worker's idle wait (d3p == 1): loads the wake word, mfence, re-checks vpx_ctlp head and imp_wm_box warm-build generation, then 50 ms FUTEX_WAIT; no harness yet

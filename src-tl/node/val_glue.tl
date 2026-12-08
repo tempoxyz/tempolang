@@ -2694,6 +2694,7 @@ fn vg_iq_post() -> u64 {
             store64(j + 16, n);
             rlp_copy(mem_sl(j, RCW_SZ, 96, 32), mem_sl(r, VG_IQ_HDR, 16, 32), 32);
             store64(j, wadd(pos, 1));
+            rcw_wake(pos);
             rcw_post = wadd(pos, 1);
             vt_n_rcw_post = wadd(vt_n_rcw_post, 1);
             jp = wadd(pos, 1);

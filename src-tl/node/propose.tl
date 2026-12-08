@@ -2321,6 +2321,24 @@ world propose_os {
     return syscall6(35, bufaddr(rcw_ts), 0, 0, 0, 0, 0);
 }
 
+// Wakes the rcw worker owning ring position pos if it is sleeping on its futex word.
+@total fn rcw_wake(pos: u64) -> u64 {
+    if rcw_n == 0 || rcw_base == 0 {
+        return 0;
+    }
+    let w = pos % rcw_n;
+    if w >= RCW_MAXW {
+        return 0;
+    }
+    mfence();
+    let ws = mem_sl(rcw_base, RCW_RING, RCW_CTL + 64 + 8 * w, 8);
+    if load64(ws) != 0 {
+        store64(ws, 0);
+        imp_px_futex(ws, 1, 1, 0);
+    }
+    return 0;
+}
+
 // Worker w: runs the jobs of its positions until the validator exits.
 // The jobs already posted at its next positions (up to TL_SIGBATCH,
 // imp_sigbatch) go as one batch: each is decoded and classified, a plain
@@ -2345,10 +2363,22 @@ var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 rec
         if load64(j) != wadd(p, 1) {
             cur = 1;
             idle = wadd(idle, 1);
-            if idle % 4096 == 0 && nd_getppid() != pr_ppid {
-                return 0;                      // rcw_fork's child block exits
+            if idle < 32 {
+                nd_yield();
+            } else {
+                if nd_getppid() != pr_ppid {
+                    return 0;                  // rcw_fork's child block exits
+                }
+                if w < RCW_MAXW && rcw_base != 0 {
+                    let ws = mem_sl(rcw_base, RCW_RING, RCW_CTL + 64 + 8 * w, 8);
+                    store64(ws, 1);
+                    mfence();
+                    if load64(rcw_job(p)) != wadd(p, 1) {
+                        imp_px_futex(ws, 0, 1, 50000000);
+                    }
+                    store64(ws, 0);
+                }
             }
-            rcw_nap(200000);                   // 0.2 ms
             continue;
         }
         idle = 0;
@@ -2594,6 +2624,7 @@ fn rcw_fork(i: u64) -> RcLive {
                 vt_n_rcw_cached = wadd(vt_n_rcw_cached, 1);
             }
             store64(j, wadd(p, 1));
+            rcw_wake(p);
             rcw_jp[s] = wadd(p, 1);
             rcw_post = wadd(p, 1);
             vt_n_rcw_post = wadd(vt_n_rcw_post, 1);

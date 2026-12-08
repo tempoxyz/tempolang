@@ -456,7 +456,7 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
 
 @run(report) fn spv_replay() -> u64 {
     let k = 0;
-    while k < 64 fuel 64 {
+    while k < 1 fuel 1 {
         let c = spv_ctlp();
         let w = load64(c + SPV_C_MW);
         let r = load64(c + SPV_C_MR);
@@ -624,8 +624,12 @@ fn spv_child(armed: PdArmed) -> u64 {
             idle = wadd(idle, 1);
             if idle < 32 {
                 nd_yield();
-            } else {
+            } else if idle < 64 {
                 spv_nap(100);
+            } else if idle < 128 {
+                spv_nap(500);
+            } else {
+                spv_nap(2000);
             }
         }
         let now = imp_now_ms();

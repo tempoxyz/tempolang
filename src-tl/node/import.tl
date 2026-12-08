@@ -3369,6 +3369,9 @@ const WM_IDLE_MS = 50;
     store64(bx + 32, me);
     store64(bx + 40, g);             // held until imp_wm_done (imp_wm_done1 when reaped)
     store64(bx + 8, g);              // last: the workers take it
+    store8(bx + 3585, wadd(load8(bx + 3585), 1) & 255);
+    mfence();
+    imp_px_futex(mem_sl(bx, 4096, 3584, 8), 1, 2147483647, 0);
     store64(cl, 0);                  // the claim let go: words 32 and 40 hold the workers now
     imp_px_pgen = g;
     imp_wm_pend = 1;

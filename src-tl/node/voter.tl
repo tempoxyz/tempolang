@@ -2106,6 +2106,7 @@ fn vt_rw_workers() -> u64 {
     rlp_copy(mem_sl(j, RCW_SZ, 96, 32), h32, 32);
     hd_zero(mem_sl(j, RCW_SZ, 58, 1), 1);
     mem_st64(j, VT_RW_W, 0, wadd(p, 1));
+    rcw_wake(p);
     rcw_post = wadd(p, 1);
     return wadd(p, 1);
 }

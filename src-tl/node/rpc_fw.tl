@@ -100,6 +100,7 @@ world rpc_fw_os { clock: fw_clk; net: fw_ep; env: fw_rlimit; out: fw_write; }
         return 0;
     }
     let h = rfr_hdr(s);
+    mfence();
     if load64(h + 32) == 0 {
         return 0;
     }
@@ -1730,6 +1731,7 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
     fw_held = FwHeld.No;
     if tmo != 0 && fw_cur != fw_cons {
         store64(h + 32, 1);
+        mfence();
         if load64(h + 64) != fw_done {
             tmo = 0;
         }
@@ -1787,6 +1789,8 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
         if xin_fw_due() == 1 {
             fw_out(h, 0);
         }
+    } else if load64(h + 64) != fw_done {
+        fw_out(h, 0);
     }
     // step every active connection; those added meanwhile stay for the next loop
     let n0 = fw_actn;
