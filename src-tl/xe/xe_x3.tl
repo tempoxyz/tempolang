@@ -482,6 +482,7 @@ var x3_sref: [u64; 256];
 var x3_spn: [u64; 256];            // the signing payload's length, 0: nothing to hash
 var x3_spar: [u64; 256];
 var x3_sq: [u64; 256];             // the recovery's queue position
+var x3_src: [u64; 256];            // 1: its replay hash and seen key came from the replay cache (pass 4)
 var x3_swk: [u64; 256];            // 1: its walk is the lanes' (xq_stage stages its raw bytes, x3_wpre)
 var x3_swn: [u64; 256];            // its raw length then
 var x3_sadm: [u64; 256];           // 1: admission completed the record (x3_adm): only its indexes and columns are due
@@ -923,7 +924,14 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
     while j5 < c && j5 < XE_KB fuel XE_KB {
         let x5 = x3_srec(x3_sref[j5]);
         let pn = x3_spn[j5];
-        if pn != 0 && (xr_flags(x5) & XR_F_SENDER) != 0 && pn <= XFE_PBS - 20 && m < XE_KB {
+        x3_src[j5] = 0;
+        let jp = j5 + 8;
+        if jp < c && jp < XE_KB {
+            xrc_spf(mem_sl(x3_stsl(jp), XFE_SLS, XFS_R, 32));
+        }
+        if pn != 0 && (xr_flags(x5) & XR_F_SENDER) != 0 && pn <= XFE_PBS - 20 && m < XE_KB && xrc_get(mem_sl(x3_stsl(j5), XFE_SLS, XFS_R, 32), mem_sl(x3_stsl(j5), XFE_SLS, XFS_S, 32), x5) == 1 {
+            x3_src[j5] = 1;              // both hashes the sender workers' (xe_idx.tl xrc_get)
+        } else if pn != 0 && (xr_flags(x5) & XR_F_SENDER) != 0 && pn <= XFE_PBS - 20 && m < XE_KB {
             let pb = x3_stpb(j5);
             hd_copy(mem_sl(pb, XFE_PBS, pn, 20), mem_sl(x5, XR_SZ, XR_SENDER, 20), 20);
             xe_kput(m, pb, pn + 20, x5 + XR_REPLAY);
@@ -936,7 +944,7 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
     let j6 = 0;
     while j6 < c && j6 < XE_KB fuel XE_KB {
         let x6 = x3_srec(x3_sref[j6]);
-        if x3_spn[j6] != 0 && (xr_flags(x6) & XR_F_SENDER) != 0 && m < XE_KB {
+        if x3_spn[j6] != 0 && (xr_flags(x6) & XR_F_SENDER) != 0 && m < XE_KB && x3_src[j6] == 0 {
             let sl6 = x3_stsl(j6);
             hd_copy(mem_sl(sl6, XFE_SLS, XFS_SEEN, 32), x6 + XR_REPLAY, 32);
             hd_u64_32(mem_sl(sl6, XFE_SLS, XFS_SEEN + 32, 32), HD_SEEN);

@@ -36,7 +36,7 @@ const XI_RB = 536870912;         // XI_MAX * XI_REC
 const XI_TCAP = 4194304;         // table slots: 2 * XI_MAX, so the load stays at most 1/2
 const XI_TMASK = 4194303;
 const XI_TB = 33554432;          // XI_TCAP * 8
-const XI_TAB = 50331648;         // XI_TB + XIC_B: the probe table's mapping, the keys cache past it
+const XI_TAB = 60817408;         // XI_TB + XIC_B + XRC_B: the probe table's mapping, the keys cache and the replay cache past it
 const XI_AMIN = 1024;            // the smallest account cap TL_XE_ACCTS takes
 
 // The account cap: TL_XE_ACCTS (rounded up to a power of two, XI_AMIN ..
@@ -386,6 +386,93 @@ var xic_nhit: u64;                // records filled from the cache
     return 1;
 }
 
+
+// The replay cache (xrc): a transaction's replay hash keccak256(signing
+// payload || sender) and seen key keccak256(replay || u(1)), x3_prep's
+// pass 4 (xe_x3.tl), made ahead by the block verifier's sender workers
+// (node/voter.tl vs_worker, xrc_make) from the payload they hashed to
+// recover the sender, and handed over with it (vs_take / vs_peek, xrc_put).
+// Pass 4 takes a record's two hashes from here when its signature's r and
+// s and its sender are an entry's (xrc_get) and hashes them as before when
+// not. An entry is a function of its signed payload, and (r, s, signer)
+// names one signing hash, so a slot holding another transaction's is only
+// a miss. Direct-mapped and lossy. Entry layout (XRC_E bytes, a job's from
+// node/voter.tl VS_RC too): 0 r (32), 32 s (32), 64 the sender (20), 84 1
+// when valid, 88 the payload's length while the worker holds it, 96 the
+// replay hash, 128 the seen key.
+const XRC_N = 65536;
+const XRC_E = 160;
+const XRC_B = 10485760;           // XRC_N * XRC_E
+var xrc_nhit: u64;                // records whose hashes came from the cache
+
+// Entry e's hashes for the n bytes at p (the signing payload, then the
+// 20-byte sender), its r and s already in place: valid.
+@span(e, XRC_E, p, n) @pre(n >= 20) fn xrc_make(e: u64, p: u64, n: u64) -> u64 {
+    store8(e + 84, 0);
+    hd_copy(mem_sl(e, XRC_E, 64, 20), mem_sl(p, n, n - 20, 20), 20);
+    keccak256(p, n, mem_sl(e, XRC_E, 96, 32));
+    let w = bufaddr(xrc_w);
+    hd_copy(w, mem_sl(e, XRC_E, 96, 32), 32);
+    hd_u64_32(mem_sl(w, 64, 32, 32), HD_SEEN);
+    keccak256(w, 64, mem_sl(e, XRC_E, 128, 32));
+    store8(e + 84, 1);
+    return 0;
+}
+var xrc_w: [u8; 64];
+
+// The cache: XRC_B bytes past the keys cache (xi_taball).
+@span(return, XRC_B) fn xrc_tabm() -> u64 {
+    return mem_sl(xi_taball(), XI_TAB, XI_TB + XIC_B, XRC_B);
+}
+
+// The cache's slot for signature r (32 bytes).
+@span(r32, 32, return, XRC_E) fn xrc_slot(r32: u64) -> u64 {
+    let x = load64(r32) ^ rotl(load64(r32 + 8), 23) ^ rotl(load64(r32 + 24), 41);
+    return mem_sl(xrc_tabm(), XRC_B, XRC_E * ((wmul(x, 0x9E3779B97F4A7C15) >> 40) & (XRC_N - 1)), XRC_E);
+}
+
+// Prefetches the slot entry e goes to, when valid (xic_pf's).
+@span(e, XRC_E) fn xrc_pf(e: u64) -> u64 {
+    if load8(e + 84) != 1 {
+        return 0;
+    }
+    let s = xrc_slot(e);
+    prefetch(s);
+    prefetch(wadd(s, 64));
+    prefetch(wadd(s, 128));
+    return 1;
+}
+
+// Prefetches the slot a lookup of signature r (xrc_get's) reads.
+@span(r32, 32) fn xrc_spf(r32: u64) -> u64 {
+    let s = xrc_slot(r32);
+    prefetch(s);
+    prefetch(wadd(s, 64));
+    prefetch(wadd(s, 128));
+    return 0;
+}
+
+// Keeps entry e (xrc_make's) when valid.
+@span(e, XRC_E) fn xrc_put(e: u64) -> u64 {
+    if load8(e + 84) != 1 {
+        return 0;
+    }
+    mem_copy(xrc_slot(e), e, XRC_E);
+    return 1;
+}
+
+// Record x's replay hash and seen key from the cache when its signature
+// (r32, s32) and sender are an entry's: 1, else 0 (nothing written).
+@span(r32, 32, s32, 32, x, XR_SZ) fn xrc_get(r32: u64, s32: u64, x: u64) -> u64 {
+    let e = xrc_slot(r32);
+    if load8(e + 84) != 1 || mem_eq(e, r32, 32) == 0 || mem_eq(mem_sl(e, XRC_E, 32, 32), s32, 32) == 0 || mem_eq(mem_sl(e, XRC_E, 64, 20), mem_sl(x, XR_SZ, XR_SENDER, 20), 20) == 0 {
+        return 0;
+    }
+    hd_copy(mem_sl(x, XR_SZ, XR_REPLAY, 32), mem_sl(e, XRC_E, 96, 32), 32);
+    hd_copy(mem_sl(x, XR_SZ, XR_SEEN, 32), mem_sl(e, XRC_E, 128, 32), 32);
+    xrc_nhit = wadd(xrc_nhit, 1);
+    return 1;
+}
 // With xi_ax: account i (the account index's, of the address at a20)
 // ready for the kernel, its record filled on first sight. 1, or 0 when i
 // is past the cap (XI_NONE's path).

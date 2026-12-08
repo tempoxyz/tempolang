@@ -35,6 +35,11 @@ const XIC_E = 128;
 @total @span(a20, 20, e, XIC_E) fn xic_make(a20: u64, e: u64) -> u64 { return 0; }
 @total @span(e, XIC_E) fn xic_put(e: u64) -> u64 { return 0; }
 @total @span(e, XIC_E) fn xic_pf(e: u64) -> u64 { return 0; }
+// and the replay cache (xrc_*): nothing kept, pass 4 hashes
+const XRC_E = 160;
+@total @span(e, XRC_E, p, n) fn xrc_make(e: u64, p: u64, n: u64) -> u64 { return 0; }
+@total @span(e, XRC_E) fn xrc_put(e: u64) -> u64 { return 0; }
+@total @span(e, XRC_E) fn xrc_pf(e: u64) -> u64 { return 0; }
 @total @span(d32, 32) fn xe_fin_note(d32: u64) -> u64 { return 0; }
 @total @span(d32, 32) fn xe_fin_hx(d32: u64) -> u64 { return 0; }
 @total @span(par, 32, cb, 20) fn xe_sv_begin(par: u64, ts_ms: Millis, bf: u64, gl: u64, cb: u64) -> u64 { return 0; }

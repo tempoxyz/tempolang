@@ -553,6 +553,19 @@ pairs: 4.18/4.21/4.25/4.27/4.28/4.20/4.20/4.21/4.25/4.12/4.50/4.19 vs
 4.12/4.26/4.41/4.15/4.18/4.14/4.10/4.16/4.18/4.15/4.30/4.17 us/tx (medians 4.21 vs 4.165), lower in 9 of
 12. State in memory (memfd, no datadir).
 
+**Verify's sender workers hand x3_prep its replay and seen keys (xe/xe_idx.tl xrc_*), Dec 8 2026.**
+x3_prep's pass 4 hashed each transaction's replay key keccak(signing payload || sender) and seen key
+keccak(replay || u256(1)) on the verify thread (keccak256_many, 1.8% of samples). The block-verify sender
+workers (node/voter.tl vs_rc_keep, vs_rc_make) now compute both after recover_sender, only for a Tempo
+transaction with a 65-byte signature whose keccak(wire bytes) is the signing hash, and put them in a
+direct-mapped cache (XRC_N 65536 entries, 10 MiB, after XIC in xi_taball) keyed by signature r and
+checked against r, s and sender. Pass 4 takes a hit (xrc_get) and skips both hashes; a miss hashes as
+before. Slots are prefetched 8 ahead (xrc_spf). Same box, chain and flags, dccf96261 against it, 16
+interleaved pairs: 4.43/4.16/4.21/4.18/4.19/4.28/4.43/4.25/4.74/4.35/4.15/4.22/4.32/4.15/4.62/4.11 vs
+4.23/4.12/4.08/4.08/4.09/4.42/4.09/4.48/4.32/4.07/4.22/4.18/4.64/4.10/4.28/4.12 us/tx (medians 4.235 vs
+4.15), lower in 11 of 16; every block accepted. Without the prefetch 6 pairs were a tie. State in memory
+(memfd, no datadir).
+
 ## The live-pool fix (mp_live != 0) at c2918ebe1, AWS A/B, 2026-12-08
 
 **Landed as a bug fix: the consensus thread 0.979 to 0.933 us/tx (window, median of 12

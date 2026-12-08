@@ -859,8 +859,10 @@ const VS_N = 65536;                // three blocks of ~21,000 (one verifying, on
 const VS_JOB = 1024;
 const VS_XK = 96;                  // XIC_E bytes
 const VS_XK2 = 224;                // VS_XK + XIC_E
-const VS_ITEM = 352;               // VS_XK2 + XIC_E
-const VS_MAXB = 669;               // VS_JOB - VS_ITEM - 3: its bytes after a 3-byte header
+const VS_RC = 352;                 // VS_XK2 + XIC_E: the replay-cache entry (xe/xe_idx.tl XRC_E bytes)
+const VS_ITEM = 512;               // VS_RC + XRC_E
+const VS_MAXB = 509;               // VS_JOB - VS_ITEM - 3: its bytes after a 3-byte header
+const VS_ROOM = 512;               // VS_JOB - VS_ITEM: a job's bytes from VS_ITEM
 const VS_RING = 67112960;          // VS_N * VS_JOB + 4096: the ring, then the wake word
 const VS_MAXW = 32;
 const VS_B = 64;
@@ -971,11 +973,13 @@ fn vt_vs_start() -> u64 {
                 }
                 store8(jk + VS_XK + 20, 0);
                 store8(jk + VS_XK2 + 20, 0);
+                store8(jk + VS_RC + 84, 0);
                 if load64(jk + 24) != IfRes.Ok {
                     store8(jk + VS_XK + 20, 0);  // no sender: no entries
                 } else if vs_xk == 1 {
                     xic_make(mem_sl(jk, VS_JOB, 32, 20), mem_sl(jk, VS_JOB, VS_XK, XIC_E));
                     vs_recip_xk(jk);
+                    vs_rc_make(jk);
                 }
                 store64(jk + 8, wadd(q, 1));
                 k = k + 1;
@@ -1026,7 +1030,66 @@ fn vt_vs_start() -> u64 {
     if t == 0 {
         return 2;
     }
-    return recover_sender(t, mem_sl(j, VS_JOB, 32, 20));
+    let rc = recover_sender(t, mem_sl(j, VS_JOB, 32, 20));
+    store64(j + VS_RC + 88, 0);
+    if vs_xk == 1 {
+        vs_rc_keep(j, t, len);
+    }
+    return rc;
+}
+
+// Worker, after recover_sender over job j's transaction t (len bytes):
+// the signing payload it hashed (tx_sigenc's, still at wb) kept past the
+// transaction's bytes, and its signature's r and s in the job's replay-cache
+// entry, for vs_rc_make once the sender is known. Only a 0x76 transaction
+// with a 65-byte signature (a primitive secp256k1 one: x3_prep's hot shape)
+// whose payload hashes to the signing hash and fits: 1, else 0.
+var vs_rch: [u8; 32];
+unitless vs_rc_keep.len "a byte count the caller bounds by VS_ROOM: the job slot arithmetic below mixes it with VS_* offsets";
+@grant(decode) @span(j, VS_JOB) @pre(len <= VS_ROOM) fn vs_rc_keep(j: u64, t: u64, len: u64) -> u64 {
+    if wb == 0 || TxType(pool_o(t)) != TxType.Tempo {
+        return 0;
+    }
+    let f = fld(pool_v(t), T_SIG);
+    let n = pool_l(f);
+    if n != 65 {
+        return 0;
+    }
+    let pn = wp;
+    let room = VS_JOB - VS_ITEM - len;
+    if pn == 0 || pn > ENC_CAP || room < 20 || pn > room - 20 {
+        return 0;
+    }
+    let a = pool_span(f, n);
+    hd_copy(mem_sl(j, VS_JOB, VS_RC, 32), a, 32);
+    hd_copy(mem_sl(j, VS_JOB, VS_RC + 32, 32), mem_sl(a, 65, 32, 32), 32);
+    let sc = mem_sl(j, VS_JOB, VS_ITEM + len, pn);
+    mem_copy(sc, mem_sl(wb, ENC_CAP, 0, pn), pn);
+    keccak256(sc, pn, bufaddr(vs_rch));
+    if mem_eq(bufaddr(vs_rch), bufaddr(sh_hash), 32) == 0 {
+        return 0;
+    }
+    store64(j + VS_RC + 88, pn);
+    return 1;
+}
+
+// Worker: job j's replay-cache entry (xe/xe_idx.tl xrc_make) from the
+// payload vs_rc_keep kept and the sender recovered: 1, or 0 when none kept.
+@span(j, VS_JOB) fn vs_rc_make(j: u64) -> u64 {
+    let pn = load64(j + VS_RC + 88);
+    let len = load64(j + 16);
+    if pn == 0 || pn > VS_ROOM || len > VS_ROOM {
+        return 0;
+    }
+    let n2 = pn + 20;
+    let room = VS_ROOM - len;
+    if n2 > room {
+        return 0;
+    }
+    let sc = mem_sl(j, VS_JOB, VS_ITEM + len, n2);
+    hd_copy(mem_sl(sc, n2, pn, 20), mem_sl(j, VS_JOB, 32, 20), 20);
+    xrc_make(mem_sl(j, VS_JOB, VS_RC, XRC_E), sc, n2);
+    return 1;
 }
 
 // Posts the n bytes at src (a transaction's EIP-2718 bytes, its hash h32)
@@ -1100,6 +1163,7 @@ fn vs_xic_ahead(p1: u64) -> u64 {
     }
     xic_pf(mem_sl(j, VS_JOB, VS_XK, XIC_E));
     xic_pf(mem_sl(j, VS_JOB, VS_XK2, XIC_E));
+    xrc_pf(mem_sl(j, VS_JOB, VS_RC, XRC_E));
     return 1;
 }
 
@@ -1134,6 +1198,7 @@ fn vs_xic_ahead(p1: u64) -> u64 {
     vs_xic_ahead(p1);
     xic_put(mem_sl(j, VS_JOB, VS_XK, XIC_E));
     xic_put(mem_sl(j, VS_JOB, VS_XK2, XIC_E));
+    xrc_put(mem_sl(j, VS_JOB, VS_RC, XRC_E));
     vt_n_vsw_take = wadd(vt_n_vsw_take, 1);
     return 1;
 }
@@ -1159,6 +1224,7 @@ fn vs_xic_ahead(p1: u64) -> u64 {
     vs_xic_ahead(p1);
     xic_put(mem_sl(j, VS_JOB, VS_XK, XIC_E));
     xic_put(mem_sl(j, VS_JOB, VS_XK2, XIC_E));
+    xrc_put(mem_sl(j, VS_JOB, VS_RC, XRC_E));
     vt_n_vsw_take = wadd(vt_n_vsw_take, 1);
     return 1;
 }
