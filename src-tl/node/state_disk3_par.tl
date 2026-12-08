@@ -372,6 +372,11 @@ fn d3w_reserve(n: u64) -> u64 {
     return d3w_v[0];
 }
 
+// 1 in a claimed verifier/builder worker (d3w_take ran), else 0.
+@total fn d3w_in_worker() -> u64 {
+    return d3w_v[7];
+}
+
 fn d3w_refuse() -> D3wHand {
     d3w_ct[1] = wadd(d3w_ct[1], 1);
     return 0;

@@ -3969,7 +3969,7 @@ fn pr_fx_reap(st: u64) -> u64 {
     }
     pb_fx_kid();                                   // TL_BP=1: its stream into the mapping, never sent from here
     imp_wm_slot = 1;                               // TL_WARM_BUILD: its own claim word (node/import.tl imp_wm_hand)
-    if imp_wm_box != 0 && imp_px_pool == 1 {
+    if imp_wm_box != 0 && (imp_px_pool == 1 || ovl_d3w_on() == 1) {
         imp_px_pub = 0;                            // TL_WARM_BUILD: the verifier's workers (node/vpx.tl), not its hands
         imp_px_kk = PX_KR;                         // TL_PX_KRING=1: no ring region taken, so imp_px_kclear leaves the verifier's mapping alone
         imp_px_cr = PR_FX_Z;

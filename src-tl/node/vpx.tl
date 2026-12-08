@@ -166,7 +166,6 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
 }
 @span(return, n) fn vpx_mmap(n: u64) -> u64 { return mmap(n); }
 @span(return, n) fn vpx_alloc(n: u64) -> u64 { return arena_alloc(n); }
-@halts("halt primitive: stops the process") fn vpx_exit(c: u64) -> ! { return syscall6(60, c, 0, 0, 0, 0, 0); }
 
 // World seam (tl0c/det.tl): the sleep.
 world vpx_os { clock: vpx_nap; }
@@ -236,6 +235,9 @@ fn vpx_init() -> u64 {
 // 1 while this verifier's forked speculative builder may run a warm build
 // on the workers: no block is handed to them meanwhile.
 fn vpx_wm_busy() -> u64 {
+    if imp_wm_box != 0 && ovl_pw_live() == 1 && ovl_pw_done() == 0 {
+        return 1;
+    }
     if imp_wm_box == 0 || pr_fx_pid[0] == 0 || pr_fx == 0 {
         return 0;
     }
@@ -251,7 +253,7 @@ fn vpx_wm_tick() -> u64 {
     if imp_wm == 0 || imp_px_w == 0 || imp_px_vpx == 0 || vpx_ctl == 0 {
         return 0;
     }
-    if vpx_on == 1 && ovl_mirror_bad() == 1 {
+    if vpx_on == 1 && ovl_d3w_on() == 0 && ovl_mirror_bad() == 1 {
         vpx_stop();
         vpx_restarts = wadd(vpx_restarts, 1);
         vpx_r_bad = wadd(vpx_r_bad, 1);
@@ -263,13 +265,20 @@ fn vpx_wm_tick() -> u64 {
 }
 
 // Ends the workers.
-fn vpx_stop() -> u64 {
+@grant(wmbox) fn vpx_stop() -> u64 {
+    let d3p = ovl_d3w_on();
+    if imp_wm_box != 0 {
+        vpx_st64(vpx_boxp(), 512, 8, 0);
+    }
     let w = 0;
-    while w < vpx_n fuel 64 {
+    while w < vpx_n && w < PX_MAXW fuel 64 {
         let pid = imp_px_pid[w];
         if pid != 0 {
             nd_reap(pid, bufaddr(imp_px_st));
             px_gone(w);
+        }
+        if d3p == 1 {
+            ovl_d3w_reaped(wadd(1, w));
         }
         w = w + 1;
     }
@@ -283,12 +292,31 @@ fn vpx_stop() -> u64 {
 // Forks the workers over the verifier's state now (between hooks: the
 // committed head, every kept overlay); 1 started.
 @grant(wmbox) @drain(64) fn vpx_start() -> u64 {
+    let d3p = ovl_d3w_on();
     // nor for warm builds (vpx_wm_tick: disk3's speculative build forked
-    // and reaped them at every view it led next)
-    if imp_px_w == 0 || imp_px_mem == 0 || imp_px_vpx == 0 || vpx_ctl == 0 || if_par_veto == IfParVeto.On {
+    // and reaped them at every view it led next) unless TL_D3_PAR=1
+    if imp_px_w == 0 || imp_px_mem == 0 || imp_px_vpx == 0 || vpx_ctl == 0 || (if_par_veto == IfParVeto.On && d3p == 0) {
         return 0;
     }
-    vpx_n = imp_px_w;
+    let nw = imp_px_w;
+    if d3p == 1 {
+        let got = ovl_d3w_reserve(wadd(1, nw));
+        if got < 2 {
+            return 0;
+        }
+        let lim = wsub(got, 1);
+        if lim < nw {
+            nw = lim;
+        }
+        if nw > PX_MAXW {
+            nw = PX_MAXW;
+        }
+        imp_px_w = nw;
+    }
+    if nw > PX_MAXW {
+        nw = PX_MAXW;
+    }
+    vpx_n = nw;
     vpx_gen_sync();
     let c = vpx_ctlp();
     let i = 0;
@@ -297,7 +325,7 @@ fn vpx_stop() -> u64 {
         i = i + 1;
     }
     let w = 0;
-    while w < vpx_n fuel 64 {
+    while w < vpx_n && w < PX_MAXW fuel 64 {
         vpx_done_st(w, wmul(2, vpx_gen));
         w = w + 1;
     }
@@ -315,10 +343,16 @@ fn vpx_stop() -> u64 {
         vpx_bfork = vpx_ld64(vpx_boxp(), 512, 1);
     }
     w = 0;
-    while w < vpx_n fuel 64 {
+    while w < vpx_n && w < PX_MAXW fuel 64 {
+        if d3p == 1 && ovl_d3w_arm(wadd(1, w)) == 0 {
+            break;
+        }
         let pid = nd_fork();
         if pid == 0 {
-            vpx_worker(w, imp_pdeath_lfd(vpx_ppid));
+            px_exit(vpx_worker(w, imp_pdeath_lfd(vpx_ppid), d3p));
+        }
+        if d3p == 1 {
+            ovl_d3w_forked(wadd(1, w), pid);
         }
         if slt(pid, 0) == 1 {
             break;
@@ -333,7 +367,18 @@ fn vpx_stop() -> u64 {
         imp_px_vpx = 0;
         return 0;
     }
-    ovl_mirror(vpx_log, VPX_LOG, vpx_ctl, vpx_at(c, 4096, 64), vpx_n);
+    if d3p == 0 {
+        ovl_mirror(vpx_log, VPX_LOG, vpx_ctl, vpx_at(c, 4096, 64), vpx_n);
+    }
+    if imp_wm_box != 0 {
+        let bx = vpx_boxp();
+        let k = 0;
+        while k < vpx_n && k < PX_MAXW fuel 64 {
+            vpx_st64(bx, 512, 16 + k, imp_px_pid[k]);
+            k = k + 1;
+        }
+        vpx_st64(bx, 512, 8, vpx_n);
+    }
     imp_px_pool = 1;
     vpx_on = 1;
     return 1;
@@ -347,7 +392,7 @@ fn vpx_idle() -> u64 {
     let waited = 0;
     let w = 0;
     let i = 0;
-    while w < vpx_n fuel 18446744073709551615 {
+    while w < vpx_n && w < PX_MAXW fuel 18446744073709551615 {
         imp_px_bad = 0;
         if vpl_imp_px_pdone(w) == 1 {
             if imp_px_bad == 1 && imp_px_pid[w] == 0 {
@@ -378,14 +423,12 @@ fn vpx_idle() -> u64 {
 // least TL_PAR_MIN transactions) to the workers; 1 handed (now or before).
 // early 1: from node_block.
 @grant(decode) fn vpx_hand(s: u64, early: u64) -> u64 {
+    let d3p = ovl_d3w_on();
     // Not over a backend whose node reads stay in this process
     // (node/iface.tl if_par_veto: disk3's one-writer record table, which
-    // has no write-set mirror either, node/state_disk3_stub.tl): with
-    // workers configured (the validator's default on 8 CPUs or more) every
-    // block of imp_px_min txs or more forked them here and in node_verify's
-    // vpx_want, found the mirror missing and reaped them, on the thread
-    // between the block's arrival and its verdict (bugrev/d3_vpx_churn).
-    if imp_px_w == 0 || imp_px_vpx == 0 || vpx_ctl == 0 || s == VT_NONE || if_par_veto == IfParVeto.On {
+    // has no write-set mirror either, node/state_disk3_stub.tl) unless
+    // TL_D3_PAR=1 hands d3w reader snapshots instead.
+    if imp_px_w == 0 || imp_px_vpx == 0 || vpx_ctl == 0 || s == VT_NONE || (if_par_veto == IfParVeto.On && d3p == 0) {
         return 0;
     }
     if vpx_wm_busy() == 1 {
@@ -433,7 +476,7 @@ fn vpx_idle() -> u64 {
         vpx_cool = vpx_cool - 1;
         return 0;
     }
-    if vpx_on == 1 && ovl_mirror_bad() == 1 {
+    if vpx_on == 1 && d3p == 0 && ovl_mirror_bad() == 1 {
         vpx_stop();
         vpx_restarts = wadd(vpx_restarts, 1);
         vpx_r_bad = wadd(vpx_r_bad, 1);
@@ -444,6 +487,13 @@ fn vpx_idle() -> u64 {
     }
     if vpx_on == 0 && vpx_start() == 0 {
         return 0;
+    }
+    let d3hd = 0;
+    if d3p == 1 {
+        d3hd = ovl_d3w_hand(pd);
+        if d3hd == 0 {
+            return 0;
+        }
     }
     // the hints, as vt_apply would make them (kept for it: vt_hint_d), from
     // the decode above: nothing since (imp_px_hot, vpx_stop, vpx_start, the
@@ -470,7 +520,7 @@ fn vpx_idle() -> u64 {
         return 0;                // as pn > VPX_BUF below
     }
     let pad = (rl + 7) / 8 * 8;
-    let pn = 24 + pad + 21 * nh;
+    let pn = 32 + pad + 21 * nh;
     if pn > VPX_BUF {
         return 0;
     }
@@ -479,11 +529,18 @@ fn vpx_idle() -> u64 {
     vpx_st64(py, VPX_BUF / 8, 0, g);
     vpx_st64(py, VPX_BUF / 8, 1, rl);
     vpx_st64(py, VPX_BUF / 8, 2, nh);
-    mem_copy(vpx_sl(py, VPX_BUF, 24, rl), vt_raw[s], rl);
+    vpx_st64(py, VPX_BUF / 8, 3, d3hd);
+    mem_copy(vpx_sl(py, VPX_BUF, 32, rl), vt_raw[s], rl);
     if nh > 0 {
-        mem_copy(vpx_sl(py, VPX_BUF, 24 + pad, 21 * nh), imp_hint, 21 * nh);
+        mem_copy(vpx_sl(py, VPX_BUF, 32 + pad, 21 * nh), imp_hint, 21 * nh);
     }
-    if sf_ml_op(4, d, pd, vt_num[s], py, pn) == 0 {
+    let posted = 0;
+    if d3p == 1 {
+        posted = vpx_d3_op4(d, pd, vt_num[s], py, pn);
+    } else {
+        posted = sf_ml_op(4, d, pd, vt_num[s], py, pn);
+    }
+    if posted == 0 {
         vpx_stop();
         vpx_restarts = wadd(vpx_restarts, 1);
         return 0;
@@ -513,6 +570,51 @@ fn vpx_idle() -> u64 {
 }
 
 // ---- worker ----
+
+// n bytes of src into the ring at position p (disk3 op-4 posts).
+@span(src, n) fn vpx_put(p: u64, src: u64, n: u64) -> u64 {
+    let o = p % VPX_LOG;
+    let a = n;
+    if a > VPX_LOG - o {
+        a = VPX_LOG - o;
+    }
+    mem_copy(vpx_sl(vpx_logp(), VPX_LOG, o, a), src, a);
+    if a < n {
+        mem_copy(vpx_logp(), vpx_sl(src, n, a, n - a), n - a);
+    }
+    return 0;
+}
+
+// Logs an op-4 (handed block) entry directly into vpx_log when disk3
+// bypasses state_full's mirror.
+@span(d32, 32, par32, 32, src, pn) fn vpx_d3_op4(d32: u64, par32: u64, num: u64, src: u64, pn: u64) -> u64 {
+    let c = vpx_ctlp();
+    let wl = vpx_ld64(c, 512, 0);
+    let len = wadd(VPX_HDR, pn);
+    if len > VPX_LOG {
+        return 0;
+    }
+    let w = 0;
+    while w < vpx_n && w < PX_MAXW fuel 64 {
+        let rd = vpx_ld64(c, 512, 8 + w);
+        if wsub(wl, rd) > VPX_LOG - len {
+            return 0;
+        }
+        w = w + 1;
+    }
+    let e = vpx_ehp();
+    vpx_st64(e, VPX_HDR / 8, 0, len);
+    vpx_st64(e, VPX_HDR / 8, 1, 4);
+    mem_copy(vpx_sl(e, VPX_HDR, 16, 32), d32, 32);
+    mem_copy(vpx_sl(e, VPX_HDR, 48, 32), par32, 32);
+    vpx_st64(e, VPX_HDR / 8, 10, num);
+    vpx_put(wl, e, VPX_HDR);
+    if pn > 0 {
+        vpx_put(wadd(wl, VPX_HDR), src, pn);
+    }
+    vpx_st64(c, 512, 0, wadd(wl, len));
+    return 1;
+}
 
 // n bytes of the ring at position p into dst.
 @span(dst, n) fn vpx_get(p: u64, dst: u64, n: u64) -> u64 {
@@ -546,25 +648,24 @@ fn vpx_w_seal(wn: u64) -> u64 {
     return 0;
 }
 
-// Its part of a handed block: 0 done, 1 stopped short.
-@run(report) @grant(decode) fn vpx_w_exec(w: u64) -> u64 {
+// Inner body of a handed block (state already opened by caller or d3w_begin).
+@run(report) @grant(decode) fn vpx_w_exec_body(w: u64) -> u64 {
     let p = vpx_bufp();
     let rl = vpx_ld64(p, VPX_BUF / 8, 1);
     let nh = vpx_ld64(p, VPX_BUF / 8, 2);
     if rl > VPX_BUF || nh > IMP_MAX_TX {
-        return 1;                // not an entry vpx_hand wrote (24 + rl + hints <= VPX_BUF)
+        return 1;                // not an entry vpx_hand wrote (32 + rl + hints <= VPX_BUF)
     }
     let pad = (rl + 7) / 8 * 8;
-    if vtx_ovl_open(vpx_at(vpx_ehp(), VPX_HDR, 48)) != IfRes.Ok && (tcy_vpx() == 0 || vtx_ovl_open(0) != IfRes.Ok) {
+    if 32 + pad + 21 * nh > VPX_BUF {
         return 1;
     }
-    if vt_decode(vpx_at(p, VPX_BUF, 24), rl) != 0 {
-        vtx_ovl_drop(0);
+    if vt_decode(vpx_at(p, VPX_BUF, 32), rl) != 0 {
         return 1;
     }
     imp_hint_n = 0;
     if nh > 0 && nh == vpx_txs() {
-        mem_copy(imp_hint, vpx_sl(p, VPX_BUF, 24 + pad, 21 * nh), 21 * nh);
+        mem_copy(imp_hint, vpx_sl(p, VPX_BUF, 32 + pad, 21 * nh), 21 * nh);
         imp_hint_n = nh;
     }
     let i = 0;
@@ -595,12 +696,24 @@ fn vpx_w_seal(wn: u64) -> u64 {
         trie_root(bufaddr(vpl_root_out));
         imp_trie_open = 0;
     }
-    vtx_ovl_drop(0);
-    state_par_settle();
     if e == ImpErr.UnavPxw {
         return 0;
     }
     return 1;
+}
+
+// Its part of a handed block: 0 done, 1 stopped short.
+@run(report) @grant(decode) fn vpx_w_exec(w: u64) -> u64 {
+    if ovl_d3w_worker() == 1 {
+        return ovl_d3w_exec_v(vpx_ld64(vpx_bufp(), VPX_BUF / 8, 3), w);
+    }
+    if vtx_ovl_open(vpx_at(vpx_ehp(), VPX_HDR, 48)) != IfRes.Ok && (tcy_vpx() == 0 || vtx_ovl_open(0) != IfRes.Ok) {
+        return 1;
+    }
+    let rc = vpx_w_exec_body(w);
+    vtx_ovl_drop(0);
+    state_par_settle();
+    return rc;
 }
 
 // vpx_w_build's decode of the warm build's payload, under the decode
@@ -609,8 +722,8 @@ fn vpx_w_seal(wn: u64) -> u64 {
     return vt_decode(p, n);
 }
 
-// Its part of a warm build (imp_wm_pay): 0 done, 1 stopped short.
-@run(report) @grant(wmbox) fn vpx_w_build(w: u64) -> u64 {
+// Inner body of a warm build (state already opened by caller or d3w_begin).
+@run(report) @grant(wmbox) fn vpx_w_build_body(w: u64) -> u64 {
     let t0 = imp_now_us();
     let p = vpx_wpayp();
     let g = vpx_ld64(p, WM_PAY / 8, 0);
@@ -620,11 +733,10 @@ fn vpx_w_seal(wn: u64) -> u64 {
         return 1;                // not a payload node/import.tl's imp_wm_hand wrote
     }
     let pad = (rl + 7) / 8 * 8;
-    if vtx_ovl_open(vpx_at(p, WM_PAY, 40)) != IfRes.Ok {
+    if WM_RAW + pad + 21 * nh > WM_PAY {
         return 1;
     }
     if vpx_w_decode(vpx_at(p, WM_PAY, WM_RAW), rl) != 0 {
-        vtx_ovl_drop(0);
         return 1;
     }
     imp_hint_n = 0;
@@ -684,12 +796,24 @@ fn vpx_w_seal(wn: u64) -> u64 {
         trie_root(bufaddr(vpl_root_out));
         imp_trie_open = 0;
     }
-    vtx_ovl_drop(0);
-    state_par_settle();
     if e == ImpErr.UnavPxw {
         return 0;
     }
     return 1;
+}
+
+// Its part of a warm build (imp_wm_pay): 0 done, 1 stopped short.
+@run(report) @grant(wmbox) fn vpx_w_build(w: u64) -> u64 {
+    if ovl_d3w_worker() == 1 {
+        return ovl_d3w_exec_b(vpx_ld64(vpx_wpayp(), WM_PAY / 8, 13), w);
+    }
+    if vtx_ovl_open(vpx_at(vpx_wpayp(), WM_PAY, 40)) != IfRes.Ok {
+        return 1;
+    }
+    let rc = vpx_w_build_body(w);
+    vtx_ovl_drop(0);
+    state_par_settle();
+    return rc;
 }
 
 // A worker's poll of the mailbox's build generation: compared with the
@@ -702,7 +826,13 @@ fn vpx_w_seal(wn: u64) -> u64 {
     return bseen;
 }
 
-fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
+fn vpx_worker(w: u64, armed: PdArmed, d3p: u64) -> u64 {
+    if w >= PX_MAXW {
+        return 9;
+    }
+    if d3p == 1 && ovl_d3w_claim(wadd(1, w)) == 0 {
+        return 81;
+    }
     if_txquiet = 1;
     if_nohist = 1;                   // no RPC here: no older blocks' proofs to file
     ovl_mirror(0, 0, 0, 0, 0);
@@ -736,7 +866,7 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
                 nd_yield();
             } else {
                 if (idle & 4095) == 0 && nd_getppid() != vpx_ppid {
-                    vpx_exit(0);
+                    return 0;
                 }
                 vpx_nap(50);
             }
@@ -748,13 +878,11 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
         let len = vpx_ld64(eh, VPX_HDR / 8, 0);
         let op = vpx_ld64(eh, VPX_HDR / 8, 1);
         if len < VPX_HDR {
-            vpx_exit(9);
-            return 0;                // not reached: exit(2) does not return
+            return 9;
         }
         let pn = len - VPX_HDR;
         if pn > VPX_BUF {
-            vpx_exit(9);
-            return 0;
+            return 9;
         }
         if pn > 0 {
             vpx_get(wadd(vpx_rd, VPX_HDR), vpx_bufp(), pn);

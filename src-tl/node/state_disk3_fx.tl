@@ -1233,7 +1233,15 @@ fn d3b_job(gen: u64) -> u64 {
         d3b_x[7] = D3SF_H0;
         d3b_x[8] = 0;
     }
+    let wmh = 0;
+    if ovl_d3w_on() == 1 && imp_wm != 0 {
+        imp_wm_d3_set(load64(h + D3B_HAND));
+        wmh = imp_wm_hand(mem_sl(h, PR_FX_SZ, PR_FX_HDR, len), len);
+    }
     let e = imp_execute(0);
+    if wmh != 0 {
+        imp_wm_done();
+    }
     imp_b_defer = 0;
     imp_build = 0;
     imp_b_skip = 0;
@@ -1369,19 +1377,154 @@ fn d3b_cx_void(h: u64) -> u64 {
 // since the last one, the block's batched writes (exec/tempo.tl tp_bat)
 // written back first.
 fn ovl_pw_tick() -> u64 {
-    if d3b_x[4] != 1 || imp_px_on != 0 {
+    if d3b_x[4] != 1 || (imp_px_on != 0 && ovl_d3w_on() == 0) {
         return 0;
     }
     if wadd(ovl_cx_dirty(), wadd(tp_ban, tp_ben)) < d3b_x[1] {
         return 0;
     }
-    if tp_bat_flush() != IfRes.Ok {
-        return d3b_cx_void(pr_fxm());
+    if tp_ban != 0 || tp_ben != 0 {
+        if tp_bat_flush() != IfRes.Ok {
+            return d3b_cx_void(pr_fxm());
+        }
     }
     if ovl_cx_dirty() == 0 {
         return 0;
     }
     return d3b_chunk(pr_fxm());
+}
+
+// --- disk3 parallel verify / warm build hooks (TL_D3_PAR=1) ----------------
+// Array-backed state (0 new scalar globals):
+//   d3p_v[0]: 0 unread, 1 off, 2 on
+//   d3p_v[1]: last d3w hand id handed for peer verify
+var d3p_v: [u64; 8];
+var d3p_kon: [u8; 16] = "TL_D3_PAR=";
+
+fn ovl_d3w_on() -> u64 {
+    if d3p_v[0] == 0 {
+        if d3_env_num(bufaddr(d3p_kon), 10, 0, 0) == 1 {
+            d3p_v[0] = 2;
+        } else {
+            d3p_v[0] = 1;
+        }
+    }
+    if d3p_v[0] == 2 {
+        return 1;
+    }
+    return 0;
+}
+
+fn ovl_d3w_open() -> u64 {
+    if ovl_d3w_on() == 1 {
+        return d3w_reserve(17);
+    }
+    return 0;
+}
+
+@total fn ovl_d3w_worker() -> u64 {
+    return d3w_in_worker();
+}
+
+@total fn ovl_d3w_reserve(n: u64) -> u64 {
+    let k = d3w_workers();
+    if n < k {
+        return n;
+    }
+    return k;
+}
+
+fn ovl_d3w_arm(slot: u64) -> u64 {
+    let a = d3w_arm0(slot);
+    if a == 0 {
+        return 0;
+    }
+    d3w_park(a, 0);
+    return 1;
+}
+
+fn ovl_d3w_claim(slot: u64) -> u64 {
+    let a = d3w_unpark(slot);
+    if a == 0 {
+        return 0;
+    }
+    d3w_claim0(a);
+    return 1;
+}
+
+fn ovl_d3w_forked(slot: u64, pid: u64) -> u64 {
+    let a = d3w_unpark(slot);
+    if a == 0 {
+        return 0;
+    }
+    if pid >= 18446744073709547520 {
+        d3w_unarm(a);
+        return 0;
+    }
+    d3w_park(a, pid);
+    return 1;
+}
+
+fn ovl_d3w_reaped(slot: u64) -> u64 {
+    return d3w_reaped(slot);
+}
+
+fn ovl_d3w_hand(pd: u64) -> u64 {
+    if ovl_d3w_on() == 0 || d3_inblk == D3InBlk.Open {
+        return 0;
+    }
+    let x = d3_slot_of(pd);
+    if x == D3_NONE - 1 {
+        return 0;
+    }
+    if x != v3t_tip_slot() {
+        if ovl_open(pd) != IfRes.Ok {
+            return 0;
+        }
+    }
+    let hd = d3w_hand(pd);
+    if hd != 0 {
+        d3p_v[1] = hd;
+    }
+    return hd;
+}
+
+fn ovl_d3w_hand_ok() -> u64 {
+    return d3w_hand_ok(d3p_v[1]);
+}
+
+@run(report) @grant(decode) fn ovl_d3w_exec_v(hd_id: u64, w: u64) -> u64 {
+    let hd = d3w_hand_of(hd_id);
+    if hd == 0 {
+        return 1;
+    }
+    let b = d3w_begin(hd);
+    if b == 0 {
+        return 1;
+    }
+    let rc = vpx_w_exec_body(w);
+    state_abort();
+    if d3w_end(b) == 0 {
+        return 1;
+    }
+    return rc;
+}
+
+@run(report) @grant(wmbox) fn ovl_d3w_exec_b(hd_id: u64, w: u64) -> u64 {
+    let hd = d3w_hand_of(hd_id);
+    if hd == 0 {
+        return 1;
+    }
+    let b = d3w_begin(hd);
+    if b == 0 {
+        return 1;
+    }
+    let rc = vpx_w_build_body(w);
+    state_abort();
+    if d3w_end(b) == 0 {
+        return 1;
+    }
+    return rc;
 }
 
 // The take's check of the job's chunks (TL_D3_PWCH): 1 when the write set

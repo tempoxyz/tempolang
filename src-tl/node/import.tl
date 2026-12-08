@@ -3117,7 +3117,13 @@ var imp_wm_miss: u64;       // builds not posted (the workers busy or off)
 var imp_wm_held: u64;       // of those, another live builder held the workers
 var imp_wm_g: u64;          // builder: the generation it posted
 var imp_wm_lbl: [u8; 64] = " wm_hands= wm_miss= wm_lat_us= wm_dec_us= wm_run_us=";
+var imp_wm_d3: [u64; 4];    // disk3 d3w hand id for the next imp_wm_hand (array-backed: 0 new scalar globals)
 const WM_PAY = 16777216;
+
+@total fn imp_wm_d3_set(hd: u64) -> u64 {
+    imp_wm_d3[0] = hd;
+    return 0;
+}
 const WM_RAW = 128;
 const WM_IDLE_MS = 50;
 
@@ -3179,7 +3185,26 @@ const WM_IDLE_MS = 50;
 // WM_PAY, or a block imp_px_hot runs serially). Checked deterministic, as is
 // imp_wm_fill: only the post's handshake around them is process coordination.
 @halts("unreviewed") fn imp_wm_fit(rl: u64) -> u64 {
-    if imp_wm == 0 || imp_wm_box == 0 || imp_px_pool == 0 || imp_px_role != 0 || imp_px_w == 0 || imp_px_mem == 0 {
+    if imp_wm == 0 || imp_wm_box == 0 || imp_px_role != 0 || imp_px_mem == 0 {
+        return 0;
+    }
+    if ovl_d3w_on() == 1 {
+        if imp_wm_d3[0] == 0 {
+            return 0;
+        }
+        if imp_wm_slot == 1 {
+            let wn = load64(imp_wm_bx() + 64);
+            if wn == 0 {
+                return 0;
+            }
+            if wn > PX_MAXW {
+                wn = PX_MAXW;
+            }
+            imp_px_pool = 1;
+            imp_px_w = wn;
+        }
+    }
+    if imp_px_pool == 0 || imp_px_w == 0 {
         return 0;
     }
     let n = pool_l(fld(0, B_TXS));
@@ -3222,6 +3247,7 @@ const WM_IDLE_MS = 50;
         store64(p + 32, 1);
         mem_copy(p + 72, imp_b_preal, 32);
     }
+    store64(p + 104, imp_wm_d3[0]);
     mem_copy(p + WM_RAW, raw, rl);
     if nh > 0 {
         mem_copy(wadd(p, WM_RAW + pad), imp_hint, 21 * nh);
@@ -3234,6 +3260,9 @@ const WM_IDLE_MS = 50;
 // their records), else 0 (it runs alone).
 @halts("unreviewed") fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
     imp_wm_pend = 0;
+    if ovl_d3w_on() == 1 && imp_wm_slot == 0 {
+        imp_wm_d3[0] = ovl_d3w_hand(imp_p_hash);
+    }
     let n = imp_wm_fit(rl);
     let nh = imp_wm_nh(n);
     let pad = imp_wm_pad(rl);
@@ -3315,6 +3344,7 @@ const WM_IDLE_MS = 50;
         }
     }
     imp_wm_pend = 0;
+    imp_wm_d3[0] = 0;
     return 0;
 }
 
@@ -3355,6 +3385,14 @@ const WM_IDLE_MS = 50;
             imp_px_bad = 1;
         }
         return 1;
+    }
+    if imp_wm_slot == 1 && imp_wm_box != 0 && ovl_d3w_on() == 1 {
+        let spid = load64(imp_wm_bx() + 128 + 8 * w);
+        if spid == 0 || imp_wm_alive(spid) == 0 {
+            imp_px_bad = 1;
+            return 1;
+        }
+        return 0;
     }
     let pid = imp_px_pid[w];
     if pid == 0 {
@@ -3567,7 +3605,7 @@ var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec 
         let c = 0;
         let m = 0;
         let w = 0;
-        while w < imp_px_w && imp_wm_box != 0 fuel PX_MAXW {
+        while w < imp_px_w && w < PX_MAXW && imp_wm_box != 0 fuel PX_MAXW {
             a = wadd(a, imp_wm_ld(w, 0));
             b = wadd(b, imp_wm_ld(w, 1));
             c = wadd(c, imp_wm_ld(w, 2));
@@ -6312,6 +6350,10 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
         } else if imp_px_pub == 0 || mem_eq(bufaddr(imp_hash), bufaddr(imp_px_pdig), 32) == 0 {
             imp_px_nk = 0;
             return 0;
+        } else if ovl_d3w_on() == 1 && ovl_d3w_hand_ok() == 0 {
+            imp_px_pub = 0;
+            imp_px_nk = 0;
+            return 0;
         } else {
             imp_px_pub = 0;
         }
@@ -7059,7 +7101,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         skipping = 1;
     }
     imp_b_cut = n;
-    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == IfParVeto.Off {
+    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && (if_par_veto == IfParVeto.Off || (ovl_d3w_on() == 1 && (imp_px_pool == 1 || (imp_px_role != 0 && ovl_d3w_worker() == 1)))) {
         imp_px_on = 1;
         // A persistent worker (imp_px_role) takes the block as handed:
         // whoever handed it (vpx_hand, imp_wm_hand) found it not hot with
@@ -7246,13 +7288,13 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         // state its copy of the verifier's left it at; the caller drops
         // the open block
         imp_px_on = 0;
-        if if_par_veto == IfParVeto.On {
+        if if_par_veto == IfParVeto.On && (ovl_d3w_on() == 0 || ovl_d3w_worker() == 0) {
             return ImpErr.UnavPxw + 1;
         }
         imp_px_child(imp_px_role - 1, txs, n, env);
         return ImpErr.UnavPxw;
     }
-    if imp_px_on == 1 && (if_par_veto == IfParVeto.On || imp_px_start(txs, n, env) == 0) {
+    if imp_px_on == 1 && ((if_par_veto == IfParVeto.On && (ovl_d3w_on() == 0 || imp_px_pool == 0)) || imp_px_start(txs, n, env) == 0) {
         imp_px_stop();
         imp_px_on = 0;
         let se = imp_px_senders(blk);

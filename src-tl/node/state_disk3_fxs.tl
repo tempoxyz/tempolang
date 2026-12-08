@@ -28,3 +28,16 @@
 @total fn ovl_pw_need() -> u64 { return 0; }
 @total fn ovl_pw_tick() -> u64 { return 0; }
 @total fn ovl_pw_feed() -> u64 { return 0; }
+// and the disk3 parallel verify/build hooks (TL_D3_PAR): none here
+@total fn ovl_d3w_on() -> u64 { return 0; }
+@total fn ovl_d3w_open() -> u64 { return 0; }
+@total fn ovl_d3w_worker() -> u64 { return 0; }
+@total fn ovl_d3w_reserve(n: u64) -> u64 { return 0; }
+@total fn ovl_d3w_arm(slot: u64) -> u64 { return 0; }
+@total fn ovl_d3w_claim(slot: u64) -> u64 { return 0; }
+@total fn ovl_d3w_forked(slot: u64, pid: u64) -> u64 { return 0; }
+@total fn ovl_d3w_reaped(slot: u64) -> u64 { return 0; }
+@total fn ovl_d3w_hand(pd: u64) -> u64 { return 0; }
+@total fn ovl_d3w_hand_ok() -> u64 { return 0; }
+@total fn ovl_d3w_exec_v(hd_id: u64, w: u64) -> u64 { return 1; }
+@total fn ovl_d3w_exec_b(hd_id: u64, w: u64) -> u64 { return 1; }

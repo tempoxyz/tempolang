@@ -2871,6 +2871,8 @@ fn sb_store_load(path: u64) -> u64 {
     // the forked build child's reader slot (node/state_disk3_kid.tl),
     // reserved before the stager forks
     d3c_open();
+    // TL_D3_PAR=1: reserve the shared d3w slots before any child forks
+    ovl_d3w_open();
     // TL_D3_SHADOW (node/state_disk3_sh.tl): its shared page
     d3sh_open();
     // TL_D3_STX=1: the stager owns the store from here on
