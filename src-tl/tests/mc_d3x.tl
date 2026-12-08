@@ -421,6 +421,11 @@ var md_clk: u64;
 }
 @trusted("mc harness: stub (a timing counter on the control page nobody reads)") fn d3x_cadd(off: u64, v: u64) -> u64 { return 0; }
 @trusted("mc harness: stub (a timing maximum on the control page nobody reads)") fn d3x_cmax(off: u64, v: u64) -> u64 { return 0; }
+@trusted("mc harness: stub (the stager's NDB migration, node/state_disk3_ndb.tl, not modelled)") fn d3n_mig_run() -> u64 { return 0; }
+@trusted("mc harness: stub (the stager's idle NDB step, node/state_disk3_ndb.tl: nothing to do)") fn d3n_bg_step() -> u64 { return 0; }
+var v2w_prewrite: u64;                // the WAL ring's idle pre-write (store/v2_wal.tl): 0, off here
+@trusted("mc harness: stub (the WAL ring's idle pre-write, not modelled)") fn v2wd_prewrite_step(n: u64, max: u64) -> u64 { return 0; }
+@trusted("mc harness: stub (the record index's idle pre-fault, not modelled)") fn v3t_pop_step(max: u64) -> u64 { return 0; }
 @trusted("mc harness: stub (the X settle line: TL_D3X_LOG)") fn d3x_sline(q: u64, wns: u64, mns: u64, k: u64) -> u64 { return 0; }
 @trusted("mc harness: stub (the X lines' wall clock: TL_D3X_LOG)") fn d3x_wall() -> u64 { return 0; }
 @trusted("mc harness: stub (the X lines: TL_D3X_LOG, d3x_log 0 here)") fn d3_say(m: u64, n: u64) -> u64 { return 0; }
