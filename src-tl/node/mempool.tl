@@ -1591,12 +1591,19 @@ fn mp_reject(s: u64) -> u64 {
 // pass) the others take it instead of recovering it again: rcw_dispatch
 // hands it to the worker with the job (which then only classifies) or
 // posts none for a 0x76 one, pr_classify takes it, and vt_mempool_hints
-// hints a block's import with it. Direct-mapped, SC_N entries of SC_SZ
-// bytes: hash (32), sender (20) at 32, keychain user flag at 52, inner
-// signature type at 53, access key id (20) at 56. Only recovered senders
-// are kept; a newer hash replaces an older one in its entry.
-const SC_N = 131072;              // a power of two
+// hints a block's import with it. SC_W-way set associative, SC_N entries
+// of SC_SZ bytes: hash (32), sender (20) at 32, keychain user flag at 52,
+// inner signature type at 53, access key id (20) at 56, the put's stamp
+// (u32, sc_seq) at 76. Only recovered senders are kept; a newer hash
+// replaces its set's least recently put entry. (Direct-mapped, a newer
+// hash took its one entry: with a pool of 34,500 transactions about 12%
+// of the senders the mempool process cached were gone when xe's prep or
+// a recovery worker looked, and were recovered a second time; 4 ways of
+// 131,072 entries left 0.5%, of 262,144 0.04%.)
+const SC_N = 262144;              // a power of two (21 MB)
 const SC_SZ = 80;
+const SC_W = 4;                   // ways, a power of two
+const SC_SS = 320;                // a set's bytes: SC_W * SC_SZ
 var sc_k: [u8; 16] = "TL_SIGCACHE=";
 // The switch, read once on first use: Unread, then Off, or On when sc_env says so.
 machine ScOn {
@@ -1606,6 +1613,7 @@ machine ScOn {
 }
 var sc_on: ScOn;
 var sc_tab: u64;
+var sc_seq: u64;                  // the puts, stamped (mod 2^32) on their entries
 var vt_n_sc_put: u64;
 var vt_n_sc_hit: u64;
 
@@ -1753,9 +1761,49 @@ fn sc_enabled() -> u64 {
     return 1;
 }
 
-@span(h32, 8, return, SC_SZ) fn sc_slot(h32: u64) -> u64 {
+// Hash h32's set: SC_W consecutive entries (SC_N - SC_W keeps its first
+// index a multiple of SC_W, its last below SC_N).
+@span(h32, 8, return, SC_SS) fn sc_set(h32: u64) -> u64 {
     if sc_tab == 0 { rt_fatal(99); return 0; }
-    return sc_tab + (mp_key(h32) & (SC_N - 1)) * SC_SZ;
+    return sc_tab + (mp_key(h32) & (SC_N - SC_W)) * SC_SZ;
+}
+
+// The entry of h32's set holding hash h32, else the set's first (whose
+// hash then is not h32: sc_get's and its callers' check).
+@span(h32, 32, return, SC_SZ) fn sc_slot(h32: u64) -> u64 {
+    let b = sc_set(h32);
+    let i = 0;
+    while i < SC_W fuel SC_W {
+        let e = b + i * SC_SZ;
+        if mem_eq(e, h32, 32) == 1 {
+            return e;
+        }
+        i = i + 1;
+    }
+    return b;
+}
+
+// The entry sc_put writes hash h32 into: the one holding it, else its
+// set's least recently put (the largest age sc_seq - stamp, mod 2^32; an
+// unused entry's stamp is 0).
+@span(h32, 32, return, SC_SZ) fn sc_victim(h32: u64) -> u64 {
+    let b = sc_set(h32);
+    let v = 0;
+    let va = 0;
+    let i = 0;
+    while i < SC_W fuel SC_W {
+        if mem_eq(b + i * SC_SZ, h32, 32) == 1 {
+            v = i;
+            break;
+        }
+        let a = wsub(sc_seq, load64(mem_sl(b, SC_SS, i * SC_SZ + 72, 8)) >> 32) & 4294967295;
+        if i == 0 || a > va {
+            v = i;
+            va = a;
+        }
+        i = i + 1;
+    }
+    return mem_sl(b, SC_SS, v * SC_SZ, SC_SZ);
 }
 
 // Keeps hash h32's sender (and, kc 1, its keychain access key id kid20 and
@@ -1764,7 +1812,9 @@ fn sc_enabled() -> u64 {
     if sc_enabled() == 0 {
         return 0;
     }
-    let e = sc_slot(h32);
+    let e = sc_victim(h32);
+    sc_seq = wadd(sc_seq, 1);
+    store64(e + 72, (load64(e + 72) & 4294967295) | ((sc_seq & 4294967295) << 32));
     mem_copy(e, h32, 32);
     mem_copy(e + 32, sender20, 20);
     if kc > 255 {
