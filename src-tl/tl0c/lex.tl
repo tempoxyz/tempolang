@@ -122,7 +122,7 @@ const S_STORE64_NT = 57;  // store64_nt(a, v): v into the 8 bytes at a past the 
 const S_FENCE_SL = 58;    // fence_sl(): no later load passes an earlier store, for ordinary (write-back) memory: lock or [rsp], 0; 0
 const S_NW_LAST = S_FENCE_SL;
 
-const MAX_TOK = 2097152;
+const MAX_TOK = 4194304;
 const SYM_CAP = 131072;
 const SYM_HCAP = 262144;
 const POOL_CAP = 1048576;

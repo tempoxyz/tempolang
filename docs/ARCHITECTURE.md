@@ -10278,10 +10278,13 @@ Bench commands (box or devnet):
   table limits of tl0c name their table that way (they were error 45, 7 or
   1 with no text), and the assembler's code, label and jump tables print
   what overflowed and exit 1 (they were a bare exit 13 or 14). The token
-  table holds 2,097,152 tokens (MAX_TOK): the full voting validator
+  table holds 4,194,304 tokens (MAX_TOK): the full voting validator
   (scripts/node-devnet/build-validator.sh) is past 1M tokens and failed
-  at the old 1,048,576 with error 45 (more tokens); it now builds a
-  4,581,960-byte ELF, under the 8 MiB code limit. t0lim runs on both the
+  at the old 1,048,576 with error 45 (more tokens); it then built a
+  4,581,960-byte ELF, under the 8 MiB code limit. The xe validator on
+  the disk3 store (STATE_FILES=xe XE_COLD=disk3) reached 2,097,152 tokens
+  on Dec 8, 2026 (error 45 at line 331,532 with 300 more lines of xe), so
+  the table doubled again; that build's ELF is about 9.1 MB. t0lim runs on both the
   shipped tlc and tlc_acap (code limit 4 MiB).
 - **Checker soundness fuzzing**: with checks on by default a false proof is
   the worst bug, so `fuzz_tlc sound` (src-tl/tests/fuzz_sound.tl) writes

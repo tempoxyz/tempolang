@@ -684,7 +684,7 @@ fn ml_prog(t: u64) -> u64 {
             ml_rep(3, 65537);
             ml_put('0');
         } else if t == 4 {
-            ml_rep(4, 1100000);
+            ml_rep(4, 2200000);
         } else {
             ml_put(';');
             let s = 0;
