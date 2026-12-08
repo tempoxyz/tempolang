@@ -713,7 +713,7 @@ session Build {
     store64(h + 352, none);
     store64(h + 360, none);
     let z = 440;
-    while z < 496 fuel 7 {
+    while z < 504 fuel 8 {
         store64(h + z, none);           // the child's counters (ovl_kid_take sums them)
         z = z + 8;
     }

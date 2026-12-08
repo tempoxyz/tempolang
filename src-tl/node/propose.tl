@@ -3998,15 +3998,15 @@ fn pr_fx_reap(st: u64) -> u64 {
     nd_prefault(mem_sl(h, PR_FX_SZ, 0, PR_FX_HDR), PR_FX_HDR, 0);
     nd_prefault(mem_sl(h, PR_FX_SZ, PR_FX_HDR, eb), eb, 0);
     nd_prefault(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, ee), ee, 0);
-    let st = 3;
-    let kd = 0;
-    if if_par_veto != IfParVeto.Off { st = ovl_kid_child(h, parent, view, ts_ms); kd = 1; }   // disk3: a forked reader, its root deferred
     let pb = imp_px_blocks;
     let pp = imp_px_rep;
     let pn = imp_px_run;
     let pz = imp_px_n1nap;
     let pl = imp_px_n1late;
     let ps = imp_px_n1self;
+    let st = 3;
+    let kd = 0;
+    if if_par_veto != IfParVeto.Off { st = ovl_kid_child(h, parent, view, ts_ms); kd = 1; }   // disk3: a forked reader, its root deferred
     let r = 0;
     if kd == 0 { r = pr_propose(parent, view, ts_ms, h + 136); }
     store64(h + 168, wsub(imp_px_blocks, pb));

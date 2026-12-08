@@ -122,6 +122,10 @@ fn ovl_kid_pre(d32: u64) -> u64 {
         d3k_n_ref = wadd(d3k_n_ref, 1);
         return 0;
     }
+    d3b_v[13] = d3p_v[1];
+    if ovl_d3w_on() == 1 && imp_wm_box != 0 {
+        imp_wm_d3_set(ovl_d3w_hand(d32));
+    }
     d3c_park(a, 0);
     flush();
     return 1;
@@ -149,6 +153,8 @@ fn ovl_kid_post(pid: u64) -> u64 {
     if d3b_v[11] == 1 {
         return d3b_forked(pid);
     }
+    d3p_v[1] = d3b_v[13];
+    imp_wm_d3_set(0);
     let a = d3c_unpark();
     if a == 0 {
         return 0;
@@ -211,6 +217,8 @@ session Build {
         imp_rq_buf = nd_mmap(IMP_RQ_CAP);
     }
     let ts = pr_b_ts;
+    let whd = imp_wm_d3[0];
+    let pb0 = imp_px_blocks;
     imp_b_defer = 1;
     let e = d3k_exec(ts, view);
     imp_b_defer = 0;
@@ -300,6 +308,11 @@ session Build {
     store64(h + 472, d3r_stat(5));
     store64(h + 480, vg_minflt());
     store64(h + 488, d3c_stat(16) / 1000);
+    if imp_px_blocks != pb0 {
+        store64(h + 496, whd);
+    } else {
+        store64(h + 496, 0);
+    }
     // its receipts (the build's, staged by imp_execute) after the write set,
     // and their end (pr_fx_ee: the next child pre-faults that much)
     let e = (w + 7) / 8 * 8;
@@ -339,8 +352,9 @@ session Build {
     let len = load64(h + 16);
     let wn = load64(h + 24);
     let num = load64(h + 320);
+    let whd = load64(h + 496);
     let cap = PR_FX_SZ - PR_FX_HDR - PR_FX_RAW;
-    if len < 32 || len > PR_FX_RAW || len > PR_CAP || wn > cap {
+    if len < 32 || len > PR_FX_RAW || len > PR_CAP || wn > cap || (whd != 0 && d3w_hand_ok(whd) == 0) {
         d3k_n_tfail = wadd(d3k_n_tfail, 1);
         return 0;
     }
@@ -1021,7 +1035,7 @@ session Build {
     store64(h + 352, 0);
     store64(h + 360, 0);
     let z = 440;
-    while z < 496 fuel 7 {
+    while z < 504 fuel 8 {
         store64(h + z, 0);                         // the child's counters (ovl_kid_take sums them)
         z = z + 8;
     }
