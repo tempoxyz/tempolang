@@ -501,6 +501,36 @@ block 9 digest, including one whose worker was killed after the prewarm (the inl
 For the single-box verified 300k milestone the follower is off the critical path (the frozen checker
 imports offline); this is for the multi-validator one, where verify's budget is 3 us/tx (ENGINE.md 10.1).
 
+TL_VTR's AWS A/B (6f0173b50 both arms, TL_VTR=1 vs 0, 4 validators, 50k tx/s offered, 3 rounds, runs
+48028040930, 48028040804, 48028040862): verify 10.5/10.3/10.7 to 10.2/9.8/10.35 us/tx per round
+(verify_ms over txs_block, medians), lower in all three and the ~0.3 us/tx the Hand predicted, but the
+live-pool A/B's arms (the same verify code) differed by 0.1-0.3 us/tx too. At ~1.5k-tx blocks that is
+within the noise; it stays off until a 300k-sized block (the bench box) resolves it.
+
+## The live-pool fix (mp_live != 0) at c2918ebe1, AWS A/B, 2026-12-08
+
+**Landed as a bug fix: the consensus thread 0.979 to 0.933 us/tx (window, median of 12
+validator-windows), lower in all three rounds; landed tx/s unchanged.** node/voter.tl tested
+`mp_live == 1` for a live pool, but mp_live is the pool's live entry count (since 41cd5e9be), so a fed
+validator took vt_node_block_ahead's no-pool path on every block: every transaction hashed and posted
+to the sender workers. Now a live pool is any nonzero count, and vt_vs_block posts only the senders
+neither the pool nor the sender cache knows.
+
+scripts/netbench/aws.sh AB=1, IMPL=xe-d3, a=6f0173b50, b=896fe843d (c2918ebe1 before its rebase), 4
+validators in us-east-1, bloat 10 GiB, 50k tx/s for 90 s, 3 rounds alternating, TL_NETPROF=1 in both
+arms; runs 48028803095, 48028803575, 48028803118.
+
+| | consensus thread (us/tx, window, per-round mean) | ch3r (us/tx) | ch3_handle_us_tx (ab_sum) | posted / took per validator-phase | landed tx/s (median) |
+|---|---|---|---|---|---|
+| a (mp_live == 1) | 0.976 / 0.969 / 0.969 | 0.42-0.46 | 0.4489 [0.4541, 0.4466, 0.4489] | 2.24-2.41M / 95-116k | 33,339 |
+| b (mp_live != 0) | 0.938 / 0.960 / 0.912 | 0.38-0.44 | 0.4203 [0.4203, 0.4271, 0.4049] | 112-151k / 93-104k | 33,380 |
+
+- Posts fell ~17x, but vsw prep stayed ~0.9-1.0 s per phase per validator (~0.3 us/tx): the posts were
+  not the cost. ch3r still hashes every arriving transaction on the consensus thread (mp_txh in
+  vt_vs_block; keccak256_many in the old ahead path), plus mp_find and sc_get per hash.
+- **Next for 0.5:** the arriving block's transaction hashes on the sender workers (they already read
+  the bytes), leaving the consensus thread the pool lookups.
+
 ## Commands
 
     # box: setup once, then N=3 interleaved, stages per run under ~/bench-box/runs/<id>/landed-*/stages.txt
