@@ -1913,15 +1913,30 @@ fn vt_mp_hints(hdr: u64) -> u64 {
     let vl0 = vt_n_vsw_late;
     let vw0 = vt_n_vsw_wus;
     let vsu = wadd(imp_now_us(), VT_VS_WAIT_US);
+    imp_hx_n = 0;
     let k = 0;
     while k < n && k < MP_HXN fuel IMP_MAX_TX {
         vtx_hint_flag(k, 1);
+        if imp_hx != 0 {
+            hd_hx_none(mem_sl(imp_hx_m(), IMP_HX_BYTES, k * HD_HX, HD_HX));
+        }
         let h = mp_hxp(k);
         let s = mp_find(h);
         mh_mark(s);
         if s < MP_N && mp_st[s] == MpState.Ok && pr_hf[s] == hf1 && pr_hs[s] == 1 {
             vtx_hint_flag(k, 0);
             mem_copy(vtx_hint_from(k), pr_from_at(s), 20);
+            if imp_hx != 0 {
+                let rec = mem_sl(imp_hx_m(), IMP_HX_BYTES, k * HD_HX, HD_HX);
+                if pr_haskc[s] == 1 {
+                    mem_st8(rec, HD_HX, 0, 0);
+                    mem_copy(mem_sl(rec, HD_HX, 1, 20), pr_kid_at(s), 20);
+                }
+                if mem_eq(pr_payer_at(s), pr_from_at(s), 20) == 0 {
+                    mem_st8(rec, HD_HX, 21, 0);
+                    mem_copy(mem_sl(rec, HD_HX, 22, 20), pr_payer_at(s), 20);
+                }
+            }
             got = wadd(got, 1);
             vt_hm_n(0, 1);
         } else {
@@ -1931,6 +1946,18 @@ fn vt_mp_hints(hdr: u64) -> u64 {
             if e != 0 {
                 vtx_hint_flag(k, 0);
                 mem_copy(vtx_hint_from(k), vtx_sc_from(e), 20);
+                if imp_hx != 0 {
+                    let rec = mem_sl(imp_hx_m(), IMP_HX_BYTES, k * HD_HX, HD_HX);
+                    let es = sc_slot(h);
+                    if mem_ld8(es, SC_SZ, 52) == 1 {
+                        mem_st8(rec, HD_HX, 0, 0);
+                        mem_copy(mem_sl(rec, HD_HX, 1, 20), mem_sl(es, SC_SZ, 56, 20), 20);
+                    }
+                    if mem_ld8(es, SC_SZ, 54) == 1 {
+                        mem_st8(rec, HD_HX, 21, 0);
+                        mem_copy(mem_sl(rec, HD_HX, 22, 20), mem_sl(es, SC_SZ, 76, 20), 20);
+                    }
+                }
                 got = wadd(got, 1);
                 vt_hm_n(1, 1);
             } else {
@@ -1941,7 +1968,19 @@ fn vt_mp_hints(hdr: u64) -> u64 {
                 }
                 @ignore("a job's stored result word: a failed job gives no hint") if rs == 1 && mem_ld64(rcw_job(rcw_rp), VT_RW_W, 3) == IfRes.Ok {
                     vtx_hint_flag(k, 0);
-                    rlp_copy(vtx_hint_from(k), mem_sl(rcw_job(rcw_rp), RCW_SZ, 32, 20), 20);
+                    let rcj = rcw_job(rcw_rp);
+                    rlp_copy(vtx_hint_from(k), mem_sl(rcj, RCW_SZ, 32, 20), 20);
+                    if imp_hx != 0 {
+                        let rec = mem_sl(imp_hx_m(), IMP_HX_BYTES, k * HD_HX, HD_HX);
+                        if mem_ld8(rcj, RCW_SZ, 56) == 1 {
+                            mem_st8(rec, HD_HX, 0, 0);
+                            mem_copy(mem_sl(rec, HD_HX, 1, 20), mem_sl(rcj, RCW_SZ, 64, 20), 20);
+                        }
+                        if mem_ld8(rcj, RCW_SZ, 60) == 1 {
+                            mem_st8(rec, HD_HX, 21, 0);
+                            mem_copy(mem_sl(rec, HD_HX, 22, 20), mem_sl(rcj, RCW_SZ, RCW_A_PAY, 20), 20);
+                        }
+                    }
                     got = wadd(got, 1);
                     vt_n_rwhint = wadd(vt_n_rwhint, 1);
                     vt_hm_n(2, 1);
@@ -1986,6 +2025,9 @@ fn vt_mp_hints(hdr: u64) -> u64 {
     vt_vs_wus = wsub(vt_n_vsw_wus, vw0);
     if got > 0 {
         imp_hint_n = n;
+        if imp_hx != 0 {
+            imp_hx_n = n;
+        }
         mem_copy(bufaddr(vt_hint_d), bufaddr(imp_hash), 32);
         vt_n_mphint = wadd(vt_n_mphint, got);
     }

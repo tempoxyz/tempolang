@@ -625,6 +625,7 @@ const D3B_PH = 3184;       // L: P's hash (32)
 const D3B_PS = 3216;       // L: P's state root (32)
 const D3B_FR = 3248;       // L: the fee recipient (20)
 const D3B_TP = 3272;       // L: the post's end (r3s_now ns)
+const D3B_HX = 3280;       // L: recovery hints (42 bytes each, after sender hints)
 const D3B_DONE = 3328;     // W: the generation it finished, written last
 const D3B_ST = 3336;       // W: 2 built, 3 failed
 const D3B_WHY = 3344;      // W: 1 no hand or base, 2 decode, 3 execute or roots, 4 skipped, 5 cut, 6 write set, 7 the path left
@@ -993,6 +994,12 @@ session Build {
     }
     mem_copy(mem_sl(h, PR_FX_SZ, PR_FX_HDR, len), mem_sl(pr_bufm(), PR_CAP, 0, len), len);
     mem_copy(mem_sl(h, PR_FX_SZ, PR_FX_HDR + ho, wmul(n, 21)), imp_hint_m(), wmul(n, 21));
+    let nhx = 0;
+    if imp_hx != 0 && imp_hx_n == n && wmul(n, 63) <= PR_FX_RAW - ho {
+        mem_copy(mem_sl(h, PR_FX_SZ, wadd(PR_FX_HDR + ho, wmul(n, 21)), wmul(n, 42)), imp_hx_m(), wmul(n, 42));
+        nhx = n;
+    }
+    store64(h + D3B_HX, nhx);
     let k = 0;
     while k < n && k < PR_MAXTX fuel PR_MAXTX {
         d3b_sel[k] = pr_sel[k];
@@ -1228,6 +1235,12 @@ fn d3b_job(gen: u64) -> u64 {
     }
     mem_copy(imp_hint_m(), mem_sl(h, PR_FX_SZ, PR_FX_HDR + ho, wmul(n, 21)), wmul(n, 21));
     imp_hint_n = n;
+    imp_hx_n = 0;
+    let nhx = load64(h + D3B_HX);
+    if nhx == n && imp_hx != 0 && wmul(n, 63) <= PR_FX_RAW - ho {
+        mem_copy(imp_hx_m(), mem_sl(h, PR_FX_SZ, wadd(PR_FX_HDR + ho, wmul(n, 21)), wmul(n, 42)), wmul(n, 42));
+        imp_hx_n = n;
+    }
     if imp_list_root(fld(0, B_TXS), 1, mem_sl(h, PR_FX_SZ, D3B_TR, 32)) != IfRes.Ok {
         return 2;
     }

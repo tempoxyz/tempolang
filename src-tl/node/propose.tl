@@ -287,6 +287,9 @@ var pr_ftok: u64;                  // MP_N * 32
 var pr_maxw: u64;                  // MP_N * 32: a word
 var pr_payer: u64;                 // MP_N * 32: the fee payer
 var pr_kc: [PrKey; MP_N];
+var pr_haskc: [u8; MP_N];
+var pr_fph: [u8; 20];
+var pr_fphon: u64;
 var pr_kid: u64;                   // MP_N * 32
 var pr_kty: [u64; MP_N];
 var pr_kka: [u64; MP_N];
@@ -795,19 +798,27 @@ fn pr_fee_class(t: u64, s: u64, hf: Hardfork) -> u64 {
     let pay = pr_payer_at(s);
     let aa = ty == TxType.Tempo;
     if aa && pool_p(fld(c, T_FEE_PAYER)) != 0 {
-        if tx_fee_payer_hash(t, snd, bufaddr(pr_k)) != 0 {
-            return 1;
-        }
-        if sh_r == 0 || sh_s == 0 { exit(99); }   // tx_fee_payer_hash ran sh_init, which allocated them
-        let e = secp256k1_recover(bufaddr(pr_k), sh_recid, sh_r, sh_s, pay);
-        if e == 1 {
-            return 1;                // the crypto hook is unavailable: not checked
-        }
-        if e != 0 {
-            return 2;                // InvalidFeePayerSignature
-        }
-        if hf_at(hf, Hardfork.T2) && mem_eq(pay, snd, 20) == 1 {
-            return 2;                // SelfSponsoredFeePayer
+        if pr_fphon != 0 {
+            pr_fphon = 0;
+            mem_copy(pay, bufaddr(pr_fph), 20);
+            if hf_at(hf, Hardfork.T2) && mem_eq(pay, snd, 20) == 1 {
+                return 2;                // SelfSponsoredFeePayer
+            }
+        } else {
+            if tx_fee_payer_hash(t, snd, bufaddr(pr_k)) != 0 {
+                return 1;
+            }
+            if sh_r == 0 || sh_s == 0 { exit(99); }   // tx_fee_payer_hash ran sh_init, which allocated them
+            let e = secp256k1_recover(bufaddr(pr_k), sh_recid, sh_r, sh_s, pay);
+            if e == 1 {
+                return 1;                // the crypto hook is unavailable: not checked
+            }
+            if e != 0 {
+                return 2;                // InvalidFeePayerSignature
+            }
+            if hf_at(hf, Hardfork.T2) && mem_eq(pay, snd, 20) == 1 {
+                return 2;                // SelfSponsoredFeePayer
+            }
         }
     }
     let self_pay = mem_eq(pay, snd, 20);
@@ -1087,6 +1098,8 @@ fn pr_cls_nhead(t: u64, s: u64, hf: Hardfork, h32: u64) -> u64 {
     pr_nchk[s] = PrNonce.None;
     pr_fk[s] = PrFee.None;
     pr_kc[s] = PrKey.None;
+    pr_haskc[s] = 0;
+    pr_fphon = 0;
     pr_va[s] = 0;
     pr_vb[s] = 0;
     pr_gapc[s] = PrGapc.No;
@@ -1168,13 +1181,35 @@ fn pr_cls_nhead(t: u64, s: u64, hf: Hardfork, h32: u64) -> u64 {
         if sch == 0 && dq == 0 {
             sc_put(mp_hash_of(s), pr_from_at(s), kc, ot, pr_kid_at(s));
         }
-        if kc == 1 && ot == SigType.Config {
-            ot = 3;
+        if kc == 1 {
+            pr_haskc[s] = 1;
+            if ot == SigType.Config {
+                ot = 3;
+            }
         }
         pr_cls_nonce(t, s, hf, pr_from_at(s), mp_hash_of(s));
-        if pr_fee_class(t, s, hf) == 2 {
+        pr_fphon = 0;
+        if wk {
+            let jf = rcw_job(rcw_rp);
+            if mem_ld8(jf, RCW_SZ, 60) == 1 {
+                mem_copy(bufaddr(pr_fph), mem_sl(jf, RCW_SZ, RCW_A_PAY, 20), 20);
+                pr_fphon = 1;
+            }
+        } else if sch != 0 {
+            let ef = sc_slot(mp_hash_of(s));
+            if mem_ld8(ef, SC_SZ, 54) == 1 {
+                mem_copy(bufaddr(pr_fph), mem_sl(ef, SC_SZ, 76, 20), 20);
+                pr_fphon = 1;
+            }
+        }
+        let fr = pr_fee_class(t, s, hf);
+        pr_fphon = 0;
+        if fr == 2 {
             pr_sreject(s);            // no valid fee payer: never imports
             return 0;
+        }
+        if dq == 0 && mem_eq(pr_payer_at(s), pr_from_at(s), 20) == 0 {
+            sc_put_fp(mp_hash_of(s), pr_payer_at(s));
         }
         if kc == 1 {
             pr_key_class(t, s, ot);
@@ -2376,10 +2411,12 @@ var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 rec
     let rc = 2;
     store8(j + 56, 0);
     store8(j + 57, 0);
+    store8(j + 60, 0);
     store64(j + RCW_C_HF, 0);
     store64(j + RCW_A_ON, 0);
     let t = vt_decode_tx(pr_buf, pr_p);
     if t != 0 {
+        let q0 = srq_n;
         if load8(j + 58) == 1 {
             rc = IfRes.Ok;              // the sender came with the job (a 0x76 one's not through a keychain)
         } else {
@@ -2388,6 +2425,13 @@ var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 rec
                 store8(j + 56, 1);
                 store8(j + 57, sg_prim & 255);   // (an SG_* type)
                 mem_copy(j + 64, sh_buf + 64, 20);
+            }
+        }
+        if rc == IfRes.Ok && srq_n == q0 && TxType(pool_o(t)) == TxType.Tempo && pool_p(fld(pool_v(t), T_FEE_PAYER)) != 0 {
+            if tx_fee_payer_hash(t, mem_sl(j, RCW_SZ, 32, 20), bufaddr(pr_k)) == 0 && sh_r != 0 && sh_s != 0 {
+                if secp256k1_recover(bufaddr(pr_k), sh_recid, sh_r, sh_s, mem_sl(j, RCW_SZ, RCW_A_PAY, 20)) == 0 {
+                    store8(j + 60, 1);
+                }
             }
         }
         if rc == IfRes.Ok && load8(j + 59) == 0 {
@@ -2896,17 +2940,36 @@ fn pr_hints() -> u64 {
     let k = 0;
     while k < pr_nsel && k < PR_MAXTX fuel PR_MAXTX {
         let s = pr_sel[k];
+        if imp_hx != 0 {
+            hd_hx_none(mem_sl(imp_hx_m(), IMP_HX_BYTES, k * HD_HX, HD_HX));
+        }
         // (pr_hs and pr_from are a slot's: a later entry in the slot,
         // not classified yet, has neither)
         if s < MP_N && pr_hs[s] == 1 && mp_st[s] == MpState.Ok {
             vtx_hint_flag(k, 0);
             mem_copy(vtx_hint_from(k), pr_from_at(s), 20);
+            if imp_hx != 0 {
+                let rec = mem_sl(imp_hx_m(), IMP_HX_BYTES, k * HD_HX, HD_HX);
+                if pr_haskc[s] == 1 {
+                    mem_st8(rec, HD_HX, 0, 0);
+                    mem_copy(mem_sl(rec, HD_HX, 1, 20), pr_kid_at(s), 20);
+                }
+                if mem_eq(pr_payer_at(s), pr_from_at(s), 20) == 0 {
+                    mem_st8(rec, HD_HX, 21, 0);
+                    mem_copy(mem_sl(rec, HD_HX, 22, 20), pr_payer_at(s), 20);
+                }
+            }
         } else {
             vtx_hint_flag(k, 1);
         }
         k = k + 1;
     }
     imp_hint_n = pr_nsel;
+    if imp_hx != 0 {
+        imp_hx_n = pr_nsel;
+    } else {
+        imp_hx_n = 0;
+    }
     return 0;
 }
 

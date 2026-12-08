@@ -520,7 +520,11 @@ fn vpx_idle() -> u64 {
         return 0;                // as pn > VPX_BUF below
     }
     let pad = (rl + 7) / 8 * 8;
-    let pn = 32 + pad + 21 * nh;
+    let nhx = 0;
+    if nh > 0 && imp_hx != 0 && imp_hx_n == nh && 32 + pad + 21 * nh + 42 * nh <= VPX_BUF {
+        nhx = nh;
+    }
+    let pn = 32 + pad + 21 * nh + 42 * nhx;
     if pn > VPX_BUF {
         return 0;
     }
@@ -528,11 +532,18 @@ fn vpx_idle() -> u64 {
     let py = vpx_payp();
     vpx_st64(py, VPX_BUF / 8, 0, g);
     vpx_st64(py, VPX_BUF / 8, 1, rl);
-    vpx_st64(py, VPX_BUF / 8, 2, nh);
+    let nhw = nh;
+    if nhx != 0 {
+        nhw = nhw | (1 << 32);
+    }
+    vpx_st64(py, VPX_BUF / 8, 2, nhw);
     vpx_st64(py, VPX_BUF / 8, 3, d3hd);
     mem_copy(vpx_sl(py, VPX_BUF, 32, rl), vt_raw[s], rl);
     if nh > 0 {
         mem_copy(vpx_sl(py, VPX_BUF, 32 + pad, 21 * nh), imp_hint, 21 * nh);
+    }
+    if nhx > 0 {
+        mem_copy(vpx_sl(py, VPX_BUF, 32 + pad + 21 * nh, 42 * nhx), imp_hx_m(), 42 * nhx);
     }
     let posted = 0;
     if d3p == 1 {
@@ -652,21 +663,32 @@ fn vpx_w_seal(wn: u64) -> u64 {
 @run(report) @grant(decode) fn vpx_w_exec_body(w: u64) -> u64 {
     let p = vpx_bufp();
     let rl = vpx_ld64(p, VPX_BUF / 8, 1);
-    let nh = vpx_ld64(p, VPX_BUF / 8, 2);
+    let nhw = vpx_ld64(p, VPX_BUF / 8, 2);
+    let nh = nhw & 4294967295;
+    let nhx = 0;
+    if (nhw >> 32) != 0 {
+        nhx = nh;
+    }
     if rl > VPX_BUF || nh > IMP_MAX_TX {
         return 1;                // not an entry vpx_hand wrote (32 + rl + hints <= VPX_BUF)
     }
     let pad = (rl + 7) / 8 * 8;
-    if 32 + pad + 21 * nh > VPX_BUF {
+    if 32 + pad + 21 * nh + 42 * nhx > VPX_BUF {
         return 1;
     }
     if vt_decode(vpx_at(p, VPX_BUF, 32), rl) != 0 {
         return 1;
     }
     imp_hint_n = 0;
-    if nh > 0 && nh == vpx_txs() {
+    imp_hx_n = 0;
+    let ntx = vpx_txs();
+    if nh > 0 && nh == ntx {
         mem_copy(imp_hint, vpx_sl(p, VPX_BUF, 32 + pad, 21 * nh), 21 * nh);
         imp_hint_n = nh;
+        if nhx > 0 && imp_hx != 0 {
+            mem_copy(imp_hx_m(), vpx_sl(p, VPX_BUF, 32 + pad + 21 * nh, 42 * nhx), 42 * nhx);
+            imp_hx_n = nhx;
+        }
     }
     let i = 0;
     while i < 256 fuel 256 {
@@ -729,20 +751,27 @@ fn vpx_w_seal(wn: u64) -> u64 {
     let g = vpx_ld64(p, WM_PAY / 8, 0);
     let rl = vpx_ld64(p, WM_PAY / 8, 1);
     let nh = vpx_ld64(p, WM_PAY / 8, 2);
-    if rl > WM_PAY || nh > IMP_MAX_TX {
+    let nhx = vpx_ld64(p, WM_PAY / 8, 14);
+    if rl > WM_PAY || nh > IMP_MAX_TX || nhx > IMP_MAX_TX {
         return 1;                // not a payload node/import.tl's imp_wm_hand wrote
     }
     let pad = (rl + 7) / 8 * 8;
-    if WM_RAW + pad + 21 * nh > WM_PAY {
+    if WM_RAW + pad + 21 * nh + 42 * nhx > WM_PAY {
         return 1;
     }
     if vpx_w_decode(vpx_at(p, WM_PAY, WM_RAW), rl) != 0 {
         return 1;
     }
     imp_hint_n = 0;
-    if nh > 0 && nh == vpx_txs() {
+    imp_hx_n = 0;
+    let ntx = vpx_txs();
+    if nh > 0 && nh == ntx {
         mem_copy(imp_hint, vpx_sl(p, WM_PAY, WM_RAW + pad, 21 * nh), 21 * nh);
         imp_hint_n = nh;
+        if nhx == nh && imp_hx != 0 {
+            mem_copy(imp_hx_m(), vpx_sl(p, WM_PAY, WM_RAW + pad + 21 * nh, 42 * nhx), 42 * nhx);
+            imp_hx_n = nhx;
+        }
     }
     let i = 0;
     while i < 256 fuel 256 {

@@ -3280,10 +3280,18 @@ const WM_IDLE_MS = 50;
         store64(p + 32, 1);
         mem_copy(p + 72, imp_b_preal, 32);
     }
+    let nhx = 0;
+    if nh > 0 && imp_hx != 0 && imp_hx_n == nh && WM_RAW + pad + 21 * nh + 42 * nh <= WM_PAY {
+        nhx = nh;
+    }
     store64(p + 104, imp_wm_d3[0]);
+    store64(p + 112, nhx);
     mem_copy(p + WM_RAW, raw, rl);
     if nh > 0 {
         mem_copy(wadd(p, WM_RAW + pad), imp_hint, 21 * nh);
+    }
+    if nhx > 0 {
+        mem_copy(wadd(p, WM_RAW + pad + 21 * nh), imp_hx_m(), 42 * nhx);
     }
     return 1;
 }

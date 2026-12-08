@@ -1596,7 +1596,7 @@ fn mp_reject(s: u64) -> u64 {
 // signature type at 53, access key id (20) at 56. Only recovered senders
 // are kept; a newer hash replaces an older one in its entry.
 const SC_N = 131072;              // a power of two
-const SC_SZ = 80;
+const SC_SZ = 104;
 var sc_k: [u8; 16] = "TL_SIGCACHE=";
 // The switch, read once on first use: Unread, then Off, or On when sc_env says so.
 machine ScOn {
@@ -1777,10 +1777,24 @@ fn sc_enabled() -> u64 {
         return 0;
     }
     store8(e + 53, ot);
+    store8(e + 54, 0);
     if kc == 1 {
         mem_copy(e + 56, kid20, 20);
     }
     vt_n_sc_put = wadd(vt_n_sc_put, 1);
+    return 0;
+}
+
+// Attaches hash h32's recovered fee payer address to an existing cache entry.
+@span(h32, 32, fp20, 20) fn sc_put_fp(h32: u64, fp20: u64) -> u64 {
+    if sc_enabled() == 0 {
+        return 0;
+    }
+    let e = sc_slot(h32);
+    if mem_eq(e, h32, 32) == 1 {
+        mem_copy(mem_sl(e, SC_SZ, 76, 20), fp20, 20);
+        store8(e + 54, 1);
+    }
     return 0;
 }
 
