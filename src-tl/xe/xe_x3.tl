@@ -3793,6 +3793,24 @@ fn x3_r3_tick(n: u64) -> u64 {
 // the raw bytes), Transfer(payer, fee manager, fee) by the fee token; and
 // exec's outputs (if_success, if_gas_used, if_logs) for the RPC's kept
 // receipt. The tail's address: an 8-byte length, then the bytes.
+// x3_tail's two account index lines (the blooms) of position i on their
+// way (the receipts loops call it X3_TPF positions ahead): they are cold
+// by the receipts, the block's prep having walked every record since.
+const X3_TPF = 16;
+fn x3_tpf(i: u64, h: u64) -> u64 {
+    if i >= h || i >= PR_MAXTX {
+        return 0;
+    }
+    let r = x3_rec(i);
+    let si = xr_sender_idx(r);
+    let ti = xr_recip_idx(r);
+    if si < XI_MAX && ti < XI_MAX {
+        prefetch(xi_rec(si) + XA_BLOOM);
+        prefetch(xi_rec(ti) + XA_BLOOM);
+    }
+    return 0;
+}
+
 @pre(i < PR_MAXTX) fn x3_tail(i: u64) -> u64 {
     let ref = x3_ref(i);
     let r = x3_srec(ref);
@@ -3884,6 +3902,7 @@ fn x3_r3_tick(n: u64) -> u64 {
         let cum = x3s_cum;
         let q = k0;
         while q < h && q < PR_MAXTX fuel PR_MAXTX {
+            x3_tpf(wadd(q, X3_TPF), h);
             let g = load64(x3_cell(q)) >> 8;
             cum = wadd(cum, g);
             let e = 0;
@@ -3981,6 +4000,7 @@ fn x3_r3_tick(n: u64) -> u64 {
     let cum = 0;
     let i = 0;
     while i < h fuel PR_MAXTX {
+        x3_tpf(wadd(i, X3_TPF), h);
         let g = load64(x3_cell(i)) >> 8;
         cum = wadd(cum, g);
         let e = 0;
