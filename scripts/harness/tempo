@@ -409,6 +409,10 @@ run_node() {
   # (docs/engine/disk3.md section 5).
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V3_PF:-}" ]; then export TL_V3_PF=0; fi
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V3_PF_BLK:-}" ]; then export TL_V3_PF_BLK=1; fi
+  if [ -f "$H/bin/DATADIR_V2" ] && [ ! -f "$H/bin/XE_D3" ]; then
+    [ -n "${TL_D3_PAR:-}" ] || export TL_D3_PAR=1
+    [ -n "${TL_WARM_BUILD:-}" ] || export TL_WARM_BUILD=1
+  fi
   # the RPC holds sends at TL_RPC_HOLD pending pool entries (node/val_rpc.tl,
   # binary default 32,768) and the pool takes at most TL_POOL_PENDING (50,000),
   # but the pool counts what the validator already selected into blocks not
