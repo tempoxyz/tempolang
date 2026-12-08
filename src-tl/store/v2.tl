@@ -6392,22 +6392,93 @@ fn v2_parse() -> u64 {
 }
 
 // The index chunks the meta names, read and checked.
+@span(return, 4096) fn v2_dec_pg(k: u64) -> u64 {
+    if v2_dec == 0 || k >= 256 {
+        exit(V2_HALT);
+    }
+    return mpt_sl(v2_dec, 1048576, k * 4096, 4096);
+}
+
+fn v2_dec_read(off: Off, n: u64) -> u64 {
+    if v2_dec == 0 || n > 1048576 {
+        return 1;
+    }
+    return v2d_read(off, mpt_sl(v2_dec, 1048576, 0, n), n);
+}
+
+// Check one page inside a batched contiguous read (same checks as v2_pget).
+@total @span(pg, 4096) fn v2_pcheck(cs: u64, kind: PageKind, pg: u64) -> u64 {
+    if cs > 4294967295 || pf_page_ok(pg, 4096, kind) == 0 || pf_r32(pg, 4096, 12) != cs {
+        return 0;
+    }
+    return 1;
+}
+
 fn v2_load_index() -> u64 {
     let x = 0;
     while x < 2 fuel 2 {
         let nc = v2x_nchunks(x);
         let ci = 0;
-        while ci < nc && ci < V2X_DCAP fuel V2X_DCAP {
-            let d = v2x_de(x, ci);
-            let pg = v2_pgb(4);
-            if v2_pget(pf_r32(d, V2X_DE, 24), pf_r32(d, V2X_DE, 28), PageKind.Ix, pg) == 0 {
-                return 2;
+        let it = 0;
+        while it < V2X_DCAP && ci < nc && ci < V2X_DCAP fuel V2X_DCAP {
+            it = it + 1;
+            let d0 = v2x_de(x, ci);
+            let pid0 = pf_r32(d0, V2X_DE, 24);
+            let run = 1;
+            if v2_dec != 0 && pid0 >= 2 && pid0 < v2_np && pid0 <= 4294967000 {
+                while run < 256 fuel 256 {
+                    let cidx = wadd(ci, run);
+                    if cidx >= nc || cidx >= V2X_DCAP {
+                        break;
+                    }
+                    let dn = v2x_de(x, cidx);
+                    let pn = pf_r32(dn, V2X_DE, 24);
+                    if pn != wadd(pid0, run) || pn >= v2_np {
+                        break;
+                    }
+                    run = run + 1;
+                }
             }
-            if v2x_load_chunk(x, ci, pg) != 0 {
-                v2_corrupt(2);
-                return 2;
+            if run >= 2 && run <= 256 && v2_dec != 0 && pid0 <= 4294967000 {
+                let nb = wmul(run, 4096);
+                if nb > 1048576 {
+                    nb = 1048576;
+                }
+                if v2_dec_read(wmul(pid0, 4096), nb) != 0 {
+                    v2_corrupt(2);
+                    return 2;
+                }
+                let k = 0;
+                while k < 256 && k < run fuel 256 {
+                    let cidx = wadd(ci, k);
+                    if cidx >= V2X_DCAP {
+                        break;
+                    }
+                    let dk = v2x_de(x, cidx);
+                    let cs = pf_r32(dk, V2X_DE, 28);
+                    let pg = v2_dec_pg(k);
+                    if v2_pcheck(cs, PageKind.Ix, pg) == 0 {
+                        v2_corrupt(2);
+                        return 2;
+                    }
+                    if v2x_load_chunk(x, cidx, v2_dec_pg(k)) != 0 {
+                        v2_corrupt(2);
+                        return 2;
+                    }
+                    k = k + 1;
+                }
+                ci = wadd(ci, run);
+            } else {
+                let pg = v2_pgb(4);
+                if v2_pget(pid0, pf_r32(d0, V2X_DE, 28), PageKind.Ix, pg) == 0 {
+                    return 2;
+                }
+                if v2x_load_chunk(x, ci, pg) != 0 {
+                    v2_corrupt(2);
+                    return 2;
+                }
+                ci = ci + 1;
             }
-            ci = ci + 1;
         }
         x = x + 1;
     }
@@ -6435,21 +6506,74 @@ fn v2_load_tts() -> u64 {
             let ttn = pf_r64(r, V2_TRE, 64);
             let nb = v2_p16(d2);
             let j = 0;
-            while j < ttn && j < V2_TTCAP fuel V2_TTCAP {
-                let e = v2_ttp(t, j);
-                let pg2 = v2_pgb(4);
-                if v2_pget(pf_r32(e, 16, 0), pf_r32(e, 16, 4), PageKind.Tt, pg2) == 0 {
-                    return 2;
+            let jt = 0;
+            while jt < V2_TTCAP && j < ttn && j < V2_TTCAP fuel V2_TTCAP {
+                jt = jt + 1;
+                let e0 = v2_ttp(t, j);
+                let pid0 = pf_r32(e0, 16, 0);
+                let run = 1;
+                if v2_dec != 0 && pid0 >= 2 && pid0 < v2_np && pid0 <= 4294967000 {
+                    while run < 256 fuel 256 {
+                        let jj = wadd(j, run);
+                        if jj >= ttn || jj >= V2_TTCAP {
+                            break;
+                        }
+                        let en = v2_ttp(t, jj);
+                        let pn = pf_r32(en, 16, 0);
+                        if pn != wadd(pid0, run) || pn >= v2_np {
+                            break;
+                        }
+                        run = run + 1;
+                    }
                 }
-                let i = 0;
-                let b0 = j * V2_TPP;
-                while i < V2_TPP && b0 + i < nb fuel V2_TPP {
-                    if v2_tt_dec(t, d2, b0 + i, mpt_sl(pg2, 4096, PF_HDR + i * V2_TE, V2_TE)) != 0 {
+                if run >= 2 && run <= 256 && v2_dec != 0 && pid0 <= 4294967000 {
+                    let rnb = wmul(run, 4096);
+                    if rnb > 1048576 {
+                        rnb = 1048576;
+                    }
+                    if v2_dec_read(wmul(pid0, 4096), rnb) != 0 {
+                        v2_corrupt(2);
                         return 2;
                     }
-                    i = i + 1;
+                    let k = 0;
+                    while k < 256 && k < run fuel 256 {
+                        let jj = wadd(j, k);
+                        if jj >= V2_TTCAP {
+                            break;
+                        }
+                        let ek = v2_ttp(t, jj);
+                        let cs = pf_r32(ek, 16, 4);
+                        let pg2 = v2_dec_pg(k);
+                        if v2_pcheck(cs, PageKind.Tt, pg2) == 0 {
+                            v2_corrupt(2);
+                            return 2;
+                        }
+                        let i = 0;
+                        let b0 = wmul(jj, V2_TPP);
+                        while i < V2_TPP && wadd(b0, i) < nb fuel V2_TPP {
+                            if v2_tt_dec(t, d2, wadd(b0, i), mpt_sl(v2_dec_pg(k), 4096, PF_HDR + i * V2_TE, V2_TE)) != 0 {
+                                return 2;
+                            }
+                            i = i + 1;
+                        }
+                        k = k + 1;
+                    }
+                    j = wadd(j, run);
+                } else {
+                    let pg2 = v2_pgb(4);
+                    if v2_pget(pid0, pf_r32(e0, 16, 4), PageKind.Tt, pg2) == 0 {
+                        return 2;
+                    }
+                    let i = 0;
+                    let b0 = j * V2_TPP;
+                    while i < V2_TPP && b0 + i < nb fuel V2_TPP {
+                        if v2_tt_dec(t, d2, b0 + i, mpt_sl(pg2, 4096, PF_HDR + i * V2_TE, V2_TE)) != 0 {
+                            return 2;
+                        }
+                        i = i + 1;
+                    }
+                    j = j + 1;
                 }
-                j = j + 1;
             }
             v2_fix_up(t);
         }

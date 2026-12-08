@@ -96,6 +96,8 @@ const NDB_H_RM = 112;
 const NDB_H_DEF = 120;
 const NDB_H_LOST = 128;
 const NDB_H_SWEEP = 136;
+const NDB_H_MIG = 144;
+const NDB_H_TOK = 152;
 const NDB_SWN = 33554432;           // a sweep's steps at most: each cell once, again after a deletion
 // A cell whose value went to zero at epoch z is removed from epoch z +
 // NDB_R on (one new seen key and one zeroed per expiring-nonce
@@ -233,6 +235,22 @@ fn ndb_clear() -> u64 {
     }
     store64(ndb_h + off, x);
     return 0;
+}
+
+@total fn ndb_mig() -> u64 {
+    return ndb_hw(NDB_H_MIG);
+}
+
+@total fn ndb_mig_set(x: u64) -> u64 {
+    return ndb_hwset(NDB_H_MIG, x);
+}
+
+@total fn ndb_tok() -> u64 {
+    return ndb_hw(NDB_H_TOK);
+}
+
+@total fn ndb_tok_set(x: u64) -> u64 {
+    return ndb_hwset(NDB_H_TOK, x);
 }
 
 // The table's generation (odd while a reap moves cells).

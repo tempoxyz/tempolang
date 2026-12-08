@@ -105,8 +105,13 @@ for base in "\${TL_BUNDLE_DIR:-}" "\$(dirname "\$self")/.tempolang" "\${HOME:-/n
     chmod 0755 "\$t"
     mv -T "\$t" "\$d" 2> /dev/null || rm -rf "\$t"
   fi
-  # a noexec mount: try the next place
-  [ -x "\$d/tempo" ] && "\$d/tl-datadir" store-format > /dev/null 2>&1 || continue
+  # a noexec mount: probe once per unpack and cache .exec_ok to avoid
+  # spawning bash/tl-datadir on every launch
+  if [ ! -f "\$d/.exec_ok" ]; then
+    [ -x "\$d/tempo" ] && "\$d/tl-datadir" store-format > /dev/null 2>&1 || continue
+    : > "\$d/.exec_ok" 2> /dev/null || true
+  fi
+  [ -x "\$d/tempo" ] || continue
   exec -a "\$0" "\$d/tempo" "\$@"
 done
 echo "tempo: cannot unpack the tempolang bundle anywhere writable and executable" >&2

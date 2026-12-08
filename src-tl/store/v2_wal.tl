@@ -1801,6 +1801,16 @@ fn v2w_read_copy(at: u64, seq: u64) -> u64 {
             v2w_drop();
             return 7;
         }
+        if v2w_prewrite == 2 {
+            let init_pre = wmul(v2w_size, 2);
+            if init_pre > 4194304 {
+                init_pre = 4194304;
+            }
+            if v2wd_prewrite(init_pre) != 0 {
+                v2w_drop();
+                return 7;
+            }
+        }
         // its id durable (in the WAL's header, then the superblock) before
         // any record
         v2_wal_id = v2wd_nonce();

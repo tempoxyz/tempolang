@@ -1325,7 +1325,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
 
 // 1 when the finalized store holds a slot of addr20 (kept layers popped).
 @span(addr20, 20) fn d3_any_stored(addr20: u64) -> u64 {
-    if d3n_is(addr20) == 1 {
+    if d3n_is(addr20) == 1 && ndb_mig() == 0 {
         return d3n_stored();
     }
     d3_kpop_to(0);

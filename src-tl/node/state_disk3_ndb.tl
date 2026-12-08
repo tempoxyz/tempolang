@@ -265,58 +265,115 @@ var d3n_m_be: [u8; 48] = "state_disk3: ndb root worker's base: ";
             d3n_roots(bufaddr(d3n_r2), bufaddr(d3n_root));
             return d3n_refuse(21);
         }
+        ndb_mig_set(0);
+        ndb_tok_set(0);
+        d3n_eoff = wadd(ndb_epoch(), 1);
+        d3n_xdirty = 0;
+        d3n_tok_pend = 1;
+        if ndr_init() != NdrErr.Ok || ndr_start_async(ndb_t, ndb_nc(), bufaddr(d3n_root), 1) != NdrErr.Ok {
+            return d3n_refuse(41);
+        }
     } else {
-        // the first open with NDB: the owner's slots copied out of v2's
-        // pages (every layer is merged), checkpointed at once
-        if ndb_clear() != 0 {
-            return d3n_refuse(32);
+        // First open with NDB: defer the v2 -> ndb copy and initial checkpoint
+        // to the stager (d3n_mig_run) so open returns in milliseconds. While
+        // ndb_mig() == 1, v2 still holds all NONCE slots untouched and serves
+        // any read misses; the stager finishes migration before committing any
+        // block to v2, and ndr_wmain builds the base trie once signaled.
+        d3n_mig_blk = blk;
+        ndb_mig_set(1);
+        ndb_tok_set(0);
+        d3n_eoff = 1;
+        d3n_xdirty = 0;
+        d3n_tok_pend = 1;
+        if ndr_init() != NdrErr.Ok || ndr_start_async(ndb_t, ndb_nc(), bufaddr(d3n_root), 0) != NdrErr.Ok {
+            return d3n_refuse(41);
         }
-        let it = 0;
-        let bad = 0;
-        let t = v2_slots_iter(bufaddr(d3h_naddr));
-        while it < 4294967296 && bad == 0 && v2_next(t, bufaddr(d3n_r2), bufaddr(d3n_v)) == 1 fuel 4294967296 {
-            v2_next_hs(bufaddr(d3n_hs));
-            if v3t_zero(bufaddr(d3n_v)) == 0 && ndb_put(bufaddr(d3n_hs), bufaddr(d3n_v), 0) != 0 {
-                bad = 1;
-            }
-            it = it + 1;
-        }
-        v2_slots_end(t);
-        d3n_cp = it;
-        if bad == 1 {
-            return d3n_refuse(33);
-        }
-        ndb_publish(0, blk, bufaddr(d3n_root));
-        ndbw_at(0, 0, 0, 0);
-        ndbw_chain(0);
-        if ndbc_write(2, 1, blk, 0, bufaddr(d3n_root), 0, 0, 0) != 0 {
-            return d3n_refuse(30);
-        }
-        v2_xown_now();
-        v2_sb_ndb_set(1, blk, bufaddr(d3n_root), 0, 0);
-        if v2_sb_write_now() != 0 {
-            return d3n_refuse(31);
-        }
-    }
-    // the table's epochs from here: the record table's (which restart at 0)
-    // plus one past every epoch the checkpoint and the replayed WAL stamped,
-    // so this run's versions are newer than every one before it
-    d3n_eoff = wadd(ndb_epoch(), 1);
-    // the root worker over the table as it is now (ndb_base_at)
-    if ndr_init() != NdrErr.Ok || ndr_start(ndb_t, ndb_nc()) != NdrErr.Ok {
-        return d3n_refuse(41);
-    }
-    // x3's clean-ring token, checked here while the relay builds its trie
-    d3n_tokchk();
-    v3t_z32(bufaddr(d3n_r2), 32, 0);
-    let be = ndr_base_root(bufaddr(d3n_r2));
-    if be != NdrErr.Ok || pf_cmp(bufaddr(d3n_r2), bufaddr(d3n_root)) != 1 {
-        d3n_roots(bufaddr(d3n_r2), bufaddr(d3n_root));
-        d3n_say(bufaddr(d3n_m_be), 48, be);
-        return d3n_refuse(40);
     }
     r3_config_xown(2, bufaddr(d3n_hk));
     d3n_say(bufaddr(d3n_m_on), 48, ndb_live());
+    return 0;
+}
+
+var d3n_mig_blk: u64;
+var d3n_tok_pend: u64;
+var d3n_xdirty: u64;
+
+// Runs in the stager (d3x_child) before the first block commits to v2, or on
+// the first idle tick: copies NONCE slots from v2 into ndb_t, writes the
+// initial checkpoint, flips the superblock, and wakes ndr_wmain.
+// Returns 0 on success, nonzero on error.
+fn d3n_mig_run() -> u64 {
+    if d3n_mode != D3Ndb.On || ndb_mig() == 0 {
+        return 0;
+    }
+    if ndb_clear() != 0 {
+        return d3n_refuse(32);
+    }
+    ndb_mig_set(1);
+    ndb_tok_set(0);
+    let it = 0;
+    let bad = 0;
+    let t = v2_slots_iter(bufaddr(d3h_naddr));
+    while it < 4294967296 && bad == 0 && v2_next(t, bufaddr(d3n_r2), bufaddr(d3n_v)) == 1 fuel 4294967296 {
+        v2_next_hs(bufaddr(d3n_hs));
+        if v3t_zero(bufaddr(d3n_v)) == 0 && ndb_put(bufaddr(d3n_hs), bufaddr(d3n_v), 0) != 0 {
+            bad = 1;
+        }
+        it = it + 1;
+    }
+    v2_slots_end(t);
+    d3n_cp = it;
+    if bad == 1 {
+        return d3n_refuse(33);
+    }
+    ndb_publish(0, d3n_mig_blk, bufaddr(d3n_root));
+    ndbw_at(0, 0, 0, 0);
+    ndbw_chain(0);
+    if ndbc_write(2, 1, d3n_mig_blk, 0, bufaddr(d3n_root), 0, 0, 0) != 0 {
+        return d3n_refuse(30);
+    }
+    v2_xown_now();
+    v2_sb_ndb_set(1, d3n_mig_blk, bufaddr(d3n_root), 0, 0);
+    if v2_sb_write_now() != 0 {
+        return d3n_refuse(31);
+    }
+    xo_fence();
+    ndb_mig_set(0);
+    ndr_signal_ready();
+    return 0;
+}
+
+// Stager idle background step: finish initial migration or clean-ring token
+// check. Returns 0 nothing to do, 1 did work, 2 error.
+fn d3n_bg_step() -> u64 {
+    if d3n_mode != D3Ndb.On {
+        return 0;
+    }
+    if ndb_mig() != 0 {
+        if d3n_mig_run() != 0 {
+            return 2;
+        }
+        return 1;
+    }
+    if d3n_tok_pend == 1 {
+        d3n_tokchk();
+        d3n_tok_pend = 0;
+        return 1;
+    }
+    return 0;
+}
+
+// Wait for an in-flight background migration before reading ndb_t directly
+// (only needed on rare undone-wipe reseed/rebuild paths).
+fn d3n_mig_wait() -> u64 {
+    if ndb_h == 0 {
+        return 0;
+    }
+    let it = 0;
+    while ndb_mig() != 0 && it < 600000 fuel 600000 {
+        r3s_wait(mpt_sl(ndb_h, NDB_HQ, NDB_H_MIG, 8), 1, 1000000);
+        it = it + 1;
+    }
     return 0;
 }
 
@@ -332,6 +389,7 @@ var d3n_m_be: [u8; 48] = "state_disk3: ndb root worker's base: ";
 // r3's external owner (store/r3.tl's seam): its writes, closes, wipes and
 // roots are the root worker's.
 @span(slot32, 32, val32, 32) fn r3x_put(slot32: u64, val32: u64) -> u64 {
+    d3n_xdirty = 1;
     if ndr_put(slot32, val32) != NdrErr.Ok {
         return 1;
     }
@@ -353,10 +411,14 @@ fn r3x_close(bn: u64) -> u64 {
     if ndr_close(bn) != NdrErr.Ok {
         return 1;
     }
+    if d3n_xdirty == 0 {
+        ndr_mark_clean(bn);
+    }
     return 0;
 }
 
 fn r3x_wipe() -> u64 {
+    d3n_xdirty = 1;
     if ndr_wipe() != NdrErr.Ok {
         return 1;
     }
@@ -364,6 +426,9 @@ fn r3x_wipe() -> u64 {
 }
 
 @span(out32, 32) fn r3x_root(bn: u64, out32: u64) -> u64 {
+    if ndr_fast_root(bn, out32) == 1 {
+        return 0;
+    }
     if ndr_root(bn, out32) != NdrErr.Ok {
         return 1;
     }
@@ -422,6 +487,7 @@ fn d3n_rebase() -> u64 {
 // The root worker's trie emptied and every nonzero cell of the table (at
 // its newest) sent to it. 0, or 1 when the worker refused one.
 fn d3n_reseed() -> u64 {
+    d3n_mig_wait();
     if ndr_wipe() != NdrErr.Ok {
         return 1;
     }
@@ -461,6 +527,7 @@ fn d3n_check() -> u64 {
 // streamed from the table (the stager's at the committed head: the caller
 // synced it), not from v2's pages, which no longer hold them.
 @span(hk, 32) fn d3n_rebuild(p: R3Prod, hk: u64) -> u64 {
+    d3n_mig_wait();
     let hs = bufaddr(d3n_hs);
     let v = bufaddr(d3n_v);
     let i = 0;
@@ -573,14 +640,15 @@ fn d3n_tokchk() -> u64 {
     }
     if c == ndb_nonzero() {
         d3n_tok = D3nTok.Held;
+        ndb_tok_set(1);
     }
     d3n_say(bufaddr(d3n_m_tok), 48, c);
     return 0;
 }
 
-// 1 once the open minted the clean-ring token.
+// 1 once the clean-ring token was minted (checked in background by the stager).
 @total fn d3n_tokh() -> u64 {
-    if d3n_mode == D3Ndb.On && d3n_tok == D3nTok.Held {
+    if d3n_mode == D3Ndb.On && (d3n_tok == D3nTok.Held || ndb_tok() == 1) {
         return 1;
     }
     return 0;
@@ -801,6 +869,10 @@ var d3n_n_miss: u64;
     rlp_copy_from(bufaddr(d3n_raw), 32, 0, slot32, 32, 0, 32);
     d3n_hkv = D3nHk.Yes;
     d3n_n_miss = wadd(d3n_n_miss, 1);
+    if ndb_mig() != 0 {
+        v2_slot(bufaddr(d3h_naddr), slot32, out32);
+        return 0;
+    }
     ndb_get(hk, out32);
     return 0;
 }
@@ -820,6 +892,10 @@ var d3n_n_miss: u64;
 // A forked reader's miss of the owner's slot32 at epoch ev: 1 with its
 // value in out32, 2 when the version it needs is gone (pin newer).
 @span(slot32, 32, out32, 32) fn d3n_rd(slot32: u64, out32: u64, ev: u64) -> u64 {
+    if ndb_mig() != 0 {
+        v2_slot(bufaddr(d3h_naddr), slot32, out32);
+        return 1;
+    }
     let hk = bufaddr(d3n_hkb);
     st_keccak256(slot32, 32, hk);
     let r = ndb_get_at(hk, wadd(ev, d3n_eoff), out32);

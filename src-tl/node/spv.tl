@@ -164,7 +164,14 @@ fn spv_start() -> u64 {
     // pre-faults its own view of the ring as well.
     spv_pf = imp_env(bufaddr(spv_kpf), 16, 1);
     if spv_pf != 0 {
-        nd_prefault(spv_m2, SPV_M2, 1);
+        // Pre-fault the initial 16 MiB synchronously so early finalizations take
+        // zero minor faults without adding ~450 ms and 1 GiB RSS to cold startup;
+        // spv_child pre-faults the remaining ring in its idle loop.
+        let init_pf = 16777216;
+        if init_pf > SPV_M2 {
+            init_pf = SPV_M2;
+        }
+        nd_prefault(spv_m2, init_pf, 1);
     }
     spv_eh = nd_alloc(SPV_EH);
     ovl_mirror_init();
@@ -562,8 +569,14 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
 // armed: its death signal, made after the fork (#518)
 fn spv_child(armed: PdArmed) -> u64 {
     spv_role = SpvRole.Mempool;
+    let spv_pf_off = 0;
     if spv_pf != 0 {
-        nd_prefault(spv_m2, SPV_M2, 0); // the ring it replays, mapped in this process (spv_start)
+        let init_pf = 16777216;
+        if init_pf > SPV_M2 {
+            init_pf = SPV_M2;
+        }
+        nd_prefault(spv_m2, init_pf, 0); // initial window before RPC starts; rest in idle loop
+        spv_pf_off = init_pf;
     }
     st_fork_rd = wmul(st_fork_rd, 3);   // a reader of the disk store (node/state_disk2_rd.tl)
     store64(spv_ctlp() + SPV_C_PID, nd_getpid());
@@ -598,6 +611,14 @@ fn spv_child(armed: PdArmed) -> u64 {
         if did > 0 || wadd(wadd(vr_n_req, vg_n_iq_adm), vr_n_fr) != req0 {
             busy = wadd(busy, wsub(imp_now_us(), t0));
             idle = 0;
+        } else if spv_pf != 0 && spv_pf_off < SPV_M2 {
+            // Pre-fault remaining ring pages in 16 MiB chunks during idle ticks
+            let chunk = 16777216;
+            if chunk > SPV_M2 - spv_pf_off {
+                chunk = SPV_M2 - spv_pf_off;
+            }
+            nd_prefault(wadd(spv_m2, spv_pf_off), chunk, 0);
+            spv_pf_off = wadd(spv_pf_off, chunk);
         } else {
             idle = wadd(idle, 1);
             if idle < 32 {

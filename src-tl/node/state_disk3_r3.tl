@@ -586,8 +586,8 @@ fn d3s_start() -> u64 {
     r3_config_xown(xmode, bufaddr(d3s_xow));
     // the warm-up's wait at open, ms (0: no warm-up)
     d3s_wm = d3s_env(bufaddr(d3s_k_wm), 14, n, 30000);
-    // 1: the open does not wait for it (default 0 until a box A/B)
-    d3s_wbg = d3s_env(bufaddr(d3s_k_wbg), 14, n, 0);
+    // 1: the open does not wait for it (default 1: warm up asynchronously)
+    d3s_wbg = d3s_env(bufaddr(d3s_k_wbg), 14, n, 1);
     // given roots: every layer merged (pages and summaries agree), v2 roots
     // nothing from here on
     d3_rc(v2_given_settle(), 8);

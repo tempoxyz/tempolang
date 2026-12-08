@@ -40,6 +40,10 @@ var v2wd_ctr: u64;
     return 0;
 }
 
+@total fn v2wd_prewrite_step(total: u64, step: u64) -> u64 {
+    return 0;
+}
+
 @total fn v2wd_prewritten() -> u64 {
     return 0;
 }

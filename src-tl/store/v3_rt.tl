@@ -624,24 +624,68 @@ fn v3t_seed_get() -> u64 {
     return 0;
 }
 
-// Every index cell a probe or a fill can reach present now (in the process
-// that mapped them: the owner, before anything forks), the journal's first
-// records and each slab's first window.
+var v3t_pop_aix: u64;
+var v3t_pop_six: u64;
+
+// Small fixed metadata and first slab windows present at open; the large
+// shared hash indexes (v3t_aix, v3t_six) are populated synchronously only
+// under TL_V3_RT_POP=2 (V3tPop.All), and asynchronously in chunks by the
+// stager (v3t_pop_step) otherwise so cold startup does not stall on 1.8 GiB
+// of anonymous page faults.
 fn v3t_pop_init() -> u64 {
     if v3t_aix == 0 || v3t_six == 0 || v3t_jslab == 0 || v3t_ast == 0 || v3t_sst == 0 {
         return 0;
     }
-    v3t_populate(mpt_sl(v3t_aix, V3T_AIXB, 0, V3T_AIXB), V3T_AIXB, 0, wmul(v3t_acap, 8));
-    v3t_populate(mpt_sl(v3t_six, V3T_SIXB, 0, V3T_SIXB), V3T_SIXB, 0, wmul(v3t_scap, 8));
+    v3t_pop_aix = 0;
+    v3t_pop_six = 0;
     v3t_populate(v3t_hd(), V3T_HDB, 0, V3T_HDB);
     v3t_populate(mpt_sl(v3t_ast, V3T_STB, 0, V3T_STB), V3T_STB, 0, V3T_STB);
     v3t_populate(mpt_sl(v3t_sst, V3T_STB, 0, V3T_STB), V3T_STB, 0, V3T_STB);
     v3t_populate(mpt_sl(v3t_jslab, V3T_JSLAB, 0, V3T_JSLAB), V3T_JSLAB, 0, V3T_JPOP);
     if v3t_popall == V3tPop.All && v3t_aslab != 0 && v3t_sslab != 0 {
+        v3t_populate(mpt_sl(v3t_aix, V3T_AIXB, 0, V3T_AIXB), V3T_AIXB, 0, wmul(v3t_acap, 8));
+        v3t_populate(mpt_sl(v3t_six, V3T_SIXB, 0, V3T_SIXB), V3T_SIXB, 0, wmul(v3t_scap, 8));
+        v3t_pop_aix = wmul(v3t_acap, 8);
+        v3t_pop_six = wmul(v3t_scap, 8);
         v3t_pop_a = v3t_pop_budget(mpt_sl(v3t_aslab, V3T_ASLAB, 0, V3T_ASLAB), V3T_ASLAB, wmul(v3t_abud, V3T_AE), v3t_pop_a);
         v3t_pop_s = v3t_pop_budget(mpt_sl(v3t_sslab, V3T_SSLAB, 0, V3T_SSLAB), V3T_SSLAB, wmul(v3t_sbud, V3T_SE), v3t_pop_s);
     }
     return v3t_ahead();
+}
+
+// Background stager idle step: populate at most step bytes of the shared
+// hash indexes (v3t_aix, v3t_six). Returns 1 while more remains, 0 when done.
+fn v3t_pop_step(step: u64) -> u64 {
+    if v3t_nopop == V3tNoPop.NoPop || v3t_aix == 0 || v3t_six == 0 {
+        return 0;
+    }
+    let alim = wmul(v3t_acap, 8);
+    if alim > V3T_AIXB {
+        alim = V3T_AIXB;
+    }
+    if v3t_pop_aix < alim {
+        let to = wadd(v3t_pop_aix, step);
+        if to > alim || to < v3t_pop_aix {
+            to = alim;
+        }
+        v3t_populate(mpt_sl(v3t_aix, V3T_AIXB, 0, V3T_AIXB), V3T_AIXB, v3t_pop_aix, to);
+        v3t_pop_aix = to;
+        return 1;
+    }
+    let slim = wmul(v3t_scap, 8);
+    if slim > V3T_SIXB {
+        slim = V3T_SIXB;
+    }
+    if v3t_pop_six < slim {
+        let to2 = wadd(v3t_pop_six, step);
+        if to2 > slim || to2 < v3t_pop_six {
+            to2 = slim;
+        }
+        v3t_populate(mpt_sl(v3t_six, V3T_SIXB, 0, V3T_SIXB), V3T_SIXB, v3t_pop_six, to2);
+        v3t_pop_six = to2;
+        return 1;
+    }
+    return 0;
 }
 
 // One slab's first want bytes (clipped to it) present now: the bytes

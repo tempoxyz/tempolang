@@ -68,6 +68,8 @@ unitless ndr_cp_out "off: a shared root entry's byte offset";
 unitless ndr_close "bn: the relay's close number, store/r3.tl's as its seam passes it";
 unitless ndr_root "bn: the relay's close number, store/r3.tl's as its seam passes it";
 unitless ndr_wclose "bn: the relay's close number, store/r3.tl's as its seam passes it";
+unitless ndr_mark_clean "bn: the relay's close number, store/r3.tl's as its seam passes it";
+unitless ndr_fast_root "bn: the relay's close number, store/r3.tl's as its seam passes it";
 
 const NDR_RN = 65536;              // ring records (a power of two)
 const NDR_RB = 4194304;            // NDR_RN * 64
@@ -88,6 +90,10 @@ const NDR_C_SEQ = 448;             // roots posted (readers sleep on it)
 const NDR_C_BASE = 512;            // 1 once the base root is posted
 const NDR_C_BROOT = 520;           // the base root
 const NDR_C_STAT = 576;            // the worker's counters, NdrStat Recs .. Pool
+const NDR_C_EROOT = 704;           // expected base root (32 bytes, checked when NDR_C_ECHK == 1)
+const NDR_C_ECHK = 768;            // 1: relay verifies base root == NDR_C_EROOT
+const NDR_C_CLEAN = 832;           // bn + 1: highest close with no NDB writes since open
+const NDR_C_READY = 896;           // 1: table ready for ndr_base; 0: waiting; 2: stop before ready
 // ndr_stat(k): the worker's counters (Recs .. Pool, as of its last close
 // or its base) and this producer's.
 enum NdrStat {
@@ -385,6 +391,65 @@ fn ndr_skip(on: u64) -> u64 {
     return fks_scan(n, ndr_ar, 1, 0, 0);
 }
 var ndr_ar: u64;                   // an arena block: the arena's mapping forks with the relay
+var ndr_eroot: [u8; 32];           // expected base root passed via ndr_start_async
+var ndr_echk: u64;                 // 1 when ndr_start_async set ndr_eroot
+var ndr_iready: u64;               // 0: wait for ndr_signal_ready; 1: ready immediately
+
+// Forks the worker with async base verification and optional delayed start.
+@span(exp32, 32) @halts("forks the worker, whose life ends in exit") fn ndr_start_async(src: u64, n: u64, exp32: u64, ready: u64) -> NdrErr {
+    std_bytes_cp32(bufaddr(ndr_eroot), exp32);
+    ndr_echk = 1;
+    if ready == 0 {
+        ndr_iready = 2; // sentinel for "not ready yet" (0 means default ready in ndr_start)
+    } else {
+        ndr_iready = 1;
+    }
+    let rc = ndr_start(src, n);
+    ndr_echk = 0;
+    ndr_iready = 0;
+    return rc;
+}
+
+// Signals the relay (from the stager) that initial migration into ndb_t finished.
+@total fn ndr_signal_ready() -> u64 {
+    if ndr_sh0 == 0 {
+        return 0;
+    }
+    xo_fence();
+    ndr_w(NDR_C_READY, 1);
+    xo_fence();
+    ndr_wake(NDR_C_READY);
+    return 0;
+}
+
+// Records that close bn had zero NDB writes since open (root equals NDR_C_EROOT).
+@total fn ndr_mark_clean(bn: u64) -> u64 {
+    if ndr_sh0 == 0 {
+        return 0;
+    }
+    let v = wadd(bn, 1);
+    if v > ndr_r(NDR_C_CLEAN) {
+        ndr_w(NDR_C_CLEAN, v);
+    }
+    return 0;
+}
+
+// Fast path for r3x_root on clean blocks before ndr_base finishes: copies the
+// expected base root and returns 1 when bn <= clean horizon and relay has no error.
+@span(out32, 32) fn ndr_fast_root(bn: u64, out32: u64) -> u64 {
+    if ndr_sh0 == 0 || ndr_r(NDR_C_ECHK) != 1 {
+        return 0;
+    }
+    if ndr_r(NDR_C_ERR) != 0 || ndr_r(NDR_C_GONE) != 0 {
+        return 0;
+    }
+    let c = ndr_r(NDR_C_CLEAN);
+    if c == 0 || wadd(bn, 1) > c {
+        return 0;
+    }
+    ndr_cp_out(NDR_C_EROOT, out32);
+    return 1;
+}
 
 // Forks the worker (see the top of the file).
 @halts("forks the worker, whose life ends in exit") fn ndr_start(src: u64, n: u64) -> NdrErr {
@@ -402,6 +467,15 @@ var ndr_ar: u64;                   // an arena block: the arena's mapping forks 
         return NdrErr.Prod;
     }
     pf_zero(mpt_sl(ndr_sh0, NDR_SHB, 0, NDR_RING), NDR_RING);
+    if ndr_echk == 1 {
+        std_bytes_cp32(mpt_sl(ndr_sh0, NDR_SHB, NDR_C_EROOT, 32), bufaddr(ndr_eroot));
+        ndr_w(NDR_C_ECHK, 1);
+    }
+    if ndr_iready == 2 {
+        ndr_w(NDR_C_READY, 0);
+    } else {
+        ndr_w(NDR_C_READY, 1);
+    }
     ndr_h = 0;
     ndr_tc = 0;
     ndr_woke = 0;
@@ -769,6 +843,11 @@ fn ndr_stop() -> NdrErr {
         return NdrErr.Prod;
     }
     let pid = ndr_r(NDR_C_PID);
+    if ndr_r(NDR_C_READY) == 0 {
+        ndr_w(NDR_C_READY, 2);
+        xo_fence();
+        ndr_wake(NDR_C_READY);
+    }
     if ndr_r(NDR_C_GONE) == 0 && ndr_r(NDR_C_ERR) == 0 && ndr_unspill() == NdrErr.Ok && ndr_room() == NdrErr.Ok {
         ndr_pub(NdrRec.Stop, 1);
     } else {
@@ -1222,10 +1301,21 @@ fn ndr_drain(h: u64) -> u64 {
     r3_config_split_remote(0);
     r3_config_tail(0, 0);
     r3p_empty_on();
+    let rwait = 0;
+    while ndr_r(NDR_C_READY) == 0 && ndr_r(NDR_C_ERR) == 0 && rwait < 18446744073709551615 fuel 18446744073709551615 {
+        ndr_waitw(NDR_C_READY, 0, NDR_BS);
+        rwait = rwait + 1;
+    }
+    if ndr_r(NDR_C_READY) == 2 {
+        ndr_wend(0);
+        return 0;
+    }
     let code = 0;
     if r3_start(ndr_nw, 0, ndr_flush) != 0 {
         code = NdrErr.Engine;
     } else if ndr_base(n) != 0 {
+        code = NdrErr.Engine;
+    } else if ndr_sh0 != 0 && ndr_r(NDR_C_ECHK) == 1 && pf_cmp(bufaddr(ndr_last), mpt_sl(ndr_sh0, NDR_SHB, NDR_C_EROOT, 32)) != 1 {
         code = NdrErr.Engine;
     }
     let idle = 0;

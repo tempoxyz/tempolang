@@ -256,6 +256,40 @@ fn v2wd_prewrite(n: u64) -> u64 {
     return v2wd_sync();
 }
 
+// Background pre-write (store/v2_wal.tl v2w_prewrite == 2): advance v2wd_pre
+// toward total by at most step bytes, syncing once total is reached.
+// Returns 1 while more remains, 0 once done, 2 on error.
+fn v2wd_prewrite_step(total: u64, step: u64) -> u64 {
+    if v2wd_isopen == V2wdFile.Closed {
+        return 2;
+    }
+    if v2wd_pre >= total {
+        return 0;
+    }
+    let end = wadd(v2wd_pre, step);
+    if end > total || end < v2wd_pre {
+        end = total;
+    }
+    let off = v2wd_pre;
+    let t = 0;
+    while off < end && t < 4096 fuel 4096 {
+        t = t + 1;
+        let k = v2wd_chunk(end - off);
+        if v2wd_write(off, v2wd_zeros(k), k) != 0 {
+            return 2;
+        }
+        off = wadd(off, k);
+    }
+    v2wd_pre = off;
+    if v2wd_pre >= total {
+        if v2wd_sync() != 0 {
+            return 2;
+        }
+        return 0;
+    }
+    return 1;
+}
+
 @total fn v2wd_prewritten() -> u64 {
     return v2wd_pre;
 }

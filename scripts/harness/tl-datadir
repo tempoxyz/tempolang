@@ -223,6 +223,10 @@ state_alloc() {
 merged_genesis() {
   local d=$1 alloc=$2 out; out=$1/run/genesis.merged.json
   mkdir -p "$d/run"
+  if [ -f "$out" ] && [ ! "$d/genesis.json" -nt "$out" ] && [ ! "$alloc" -nt "$out" ] && [ ! "$d/synced" -nt "$out" ]; then
+    echo "$out"
+    return 0
+  fi
   state_alloc "$d" "$alloc" > "$out.alloc"
   jq -c --slurpfile a "$out.alloc" '.alloc = $a[0]' "$d/genesis.json" > "$out.part"
   rm -f "$out.alloc"
@@ -291,12 +295,20 @@ same_genesis_or_die() {
     die1 "$DATADIR is already initialized with another genesis ($d/genesis.json)"
   fi
 }
+v2_cache_write() {
+  local d=$1
+  mkdir -p "$d/run"
+  genesis_lines "$d/genesis.json" > "$d/run/genesis.lines.part" && mv "$d/run/genesis.lines.part" "$d/run/genesis.lines"
+  merged_genesis "$d" "$d/genesis.orig.json" >/dev/null
+  v2_sizes >/dev/null 2>&1 || true
+}
 v2_finish_init() {
   local d; d=$(v2)
   mkdir -p "$d/synced" "$d/run"
   cp "$CHAIN" "$d/genesis.json.part" && mv "$d/genesis.json.part" "$d/genesis.json"
   cp "$d/genesis.json" "$d/genesis.orig.json"
   echo "$STORE_FORMAT_V2" > "$d/FORMAT.part" && mv "$d/FORMAT.part" "$d/FORMAT"
+  v2_cache_write "$d"
 }
 
 v2_init() {
@@ -343,6 +355,7 @@ v2_regenesis() {
   save_synced "$d" >&2
   cp "$CHAIN" "$d/genesis.json.part" && mv "$d/genesis.json.part" "$d/genesis.json"
   rm -rf "$d/run"; mkdir -p "$d/run"
+  v2_cache_write "$d"
 }
 
 v2_db_state() {
@@ -356,32 +369,46 @@ v2_db_state() {
 # sb_store_config (accounts, slots with headroom, codes, code bytes (0: the
 # default), the trie node pool)
 v2_sizes() {
-  local m acc sl
-  m=$(tool meta "$(v2)/$SF")
-  kv() { echo "$m" | tr ' ' '
+  local d m acc sl cap="${TL_V2_SLOTS:-67108864}"
+  d=$(v2)
+  # Store Format 3: disk3 ignores the L line (state_disk3_stub.tl's
+  # prestate_config is a no-op). Avoid re-opening state.v2 via datadir_tool
+  # meta on every node launch by caching the line (or deriving from import.json).
+  if [ -f "$d/run/v2.sizes" ] && [ -z "${TL_V2_SLOTS:-}" ]; then
+    cat "$d/run/v2.sizes"
+    return 0
+  fi
+  if [ -f "$d/import.json" ]; then
+    sl=$(jq -r '.entries // 0' "$d/import.json" 2>/dev/null || echo 0)
+    acc=0
+  else
+    m=$(tool meta "$d/$SF")
+    kv() { echo "$m" | tr ' ' '
 ' | sed -n "s/^$1=//p"; }
-  acc=$(kv meta_accounts); sl=$(( $(kv entries) + $(kv genesis_slots) ))
+    acc=$(kv meta_accounts); sl=$(( $(kv entries) + $(kv genesis_slots) ))
+  fi
   sl=$(( sl + sl / 4 + 16777216 ))
-  # Store Format 3: disk3 reads no L line (node/state_disk3_stub.tl's
-  # prestate_config); this sizing and its cap were disk2's, whose record
-  # tables cache the records a run
-  # touches; the store holds the state. Sized from the store they grow
-  # with it: state.tl's slot hash table is 8 B x pow2(2 x slots), huge
-  # pages and random probes make all of it resident within a minute, and
-  # the validator and the TL_SPLITVAL mempool process each hold one (4 GiB
-  # each at bloat10gf, 32 GiB at bloat100gf: REAL_STATE.md "disk2 memory").
-  # TL_V2_SLOTS caps them (default 67,108,864: a 1 GiB table per process).
-  # Records are not evicted yet, so it is also how many slot records a run
-  # may load before the node halts (exit 95).
-  if [ "$sl" -gt "${TL_V2_SLOTS:-67108864}" ]; then sl=${TL_V2_SLOTS:-67108864}; fi
-  echo "L $(( acc + acc / 4 + 4194304 )) $sl 262144 0 $(( 8589934592 + 512 * sl ))"
+  if [ "$sl" -gt "$cap" ]; then sl=$cap; fi
+  local line="L $(( acc + acc / 4 + 4194304 )) $sl 262144 0 $(( 8589934592 + 512 * sl ))"
+  if [ -z "${TL_V2_SLOTS:-}" ]; then
+    mkdir -p "$d/run"
+    echo "$line" > "$d/run/v2.sizes.part" 2>/dev/null && mv "$d/run/v2.sizes.part" "$d/run/v2.sizes" 2>/dev/null || true
+  fi
+  echo "$line"
 }
 
 v2_node_input() {
   need_v2
+  local d gl
+  d=$(v2)
   v2_sizes
-  genesis_lines "$(v2)/genesis.json"
-  echo "F $(v2)/$SF"
+  gl="$d/run/genesis.lines"
+  if [ ! -f "$gl" ] || [ "$d/genesis.json" -nt "$gl" ]; then
+    mkdir -p "$d/run"
+    genesis_lines "$d/genesis.json" > "$gl.part" && mv "$gl.part" "$gl"
+  fi
+  cat "$gl"
+  echo "F $d/$SF"
 }
 
 cmd=${1:-}; [ $# -gt 0 ] && shift

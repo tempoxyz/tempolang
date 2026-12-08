@@ -293,19 +293,29 @@ run_node() {
   done
   [ ${#ignored[@]} = 0 ] || echo "tempo: tempolang ignores: ${ignored[*]}" >&2
   [ -n "$datadir" ] || die "node: --datadir is required"
-  backend initialized --datadir "$datadir" || die "node: $datadir is not initialized (tempo init)"
+  local v2fast=0 v2d="$datadir/tempolang"
+  if [ -f "$H/bin/DATADIR_V2" ] && [ -f "$v2d/FORMAT" ]; then
+    v2fast=1
+  else
+    backend initialized --datadir "$datadir" || die "node: $datadir is not initialized (tempo init)"
+  fi
   [ -n "$sk_file" ] || die "node: --consensus.signing-key is required (tempolang runs validators only)"
   [ -n "$cport" ] || die "node: --consensus.listen-address is required"
-  local sk; sk=$(tr -d ' \n\r' < "$sk_file"); sk=${sk#0x}
+  local sk; read -r sk < "$sk_file" || true; sk=${sk//[$' \t\r\n']/}; sk=${sk#0x}
   [[ $sk =~ ^[0-9a-fA-F]{64}$ ]] || die "$sk_file: tempolang reads a plain key, 0x and 64 hex digits"
   local share=-
   if [ -n "$share_file" ] && [ -s "$share_file" ]; then share=$share_file; fi
   if [ -n "$chain" ] && [ -f "$chain" ]; then
-    echo "tempo: --chain $chain: tempolang starts from the datadir's genesis ($(basename "$chain") as regenesis left it)" >&2
+    echo "tempo: --chain $chain: tempolang starts from the datadir's genesis (${chain##*/} as regenesis left it)" >&2
   fi
 
   local run input g
-  run=$(backend run-dir --datadir "$datadir")
+  if [ "$v2fast" = 1 ]; then
+    run="$v2d/run"
+    [ -d "$run" ] || mkdir -p "$run"
+  else
+    run=$(backend run-dir --datadir "$datadir")
+  fi
   input=$run/node.input
   if [ -z "$devp2p" ]; then
     devp2p=0; [ -z "$p2port" ] || [ -z "$p2key" ] || devp2p=1
@@ -338,10 +348,19 @@ run_node() {
     [ -z "$recw" ] || echo "W $recw"
     [ -z "$vxlog" ] || echo "U $vxlog"
     [ -z "$bp" ] || echo "I $bp"
-    backend node-input --datadir "$datadir"
+    if [ "$v2fast" = 1 ] && [ -f "$run/v2.sizes" ] && [ -f "$run/genesis.lines" ] && [ ! "$v2d/genesis.json" -nt "$run/genesis.lines" ] && [ -z "${TL_V2_SLOTS:-}" ]; then
+      cat "$run/v2.sizes" "$run/genesis.lines"
+      echo "F $v2d/state.v2"
+    else
+      backend node-input --datadir "$datadir"
+    fi
   } > "$input.part"
   mv "$input.part" "$input"
-  g=$(backend genesis --datadir "$datadir")
+  if [ "$v2fast" = 1 ] && [ -f "$run/genesis.merged.json" ] && [ ! "$v2d/genesis.json" -nt "$run/genesis.merged.json" ] && [ ! "$v2d/genesis.orig.json" -nt "$run/genesis.merged.json" ] && [ ! "$v2d/synced" -nt "$run/genesis.merged.json" ]; then
+    g="$run/genesis.merged.json"
+  else
+    g=$(backend genesis --datadir "$datadir")
+  fi
   local argv=("$BIN" "$cport" "$sk" "$share" "$g" 1000000000 "$run/journal" "$tmo" "$verbose" 0 "$fetch" 0 5 "$alone")
   echo "tempo: tempolang validator on consensus port $cport, node input $input ($(grep -c '^[AS] ' "$input") A/S lines$(grep -q '^F ' "$input" && echo ", state-bloat dump"), TL_PIPE=${TL_PIPE:-0}$([ -f "$H/bin/PIPE" ] && echo " (pipelined bundle)"))" >&2
   if [ "$dry" = 1 ]; then
@@ -361,7 +380,7 @@ run_node() {
   # v2w_prewrite): fdatasync over written blocks costs 17 us against 75 us
   # appending into fallocated ones (docs/engine/microbench.md); tests keep
   # the binary's default 0 (no 1 GiB write per fresh datadir)
-  if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V2_PREWRITE:-}" ]; then export TL_V2_PREWRITE=1; fi
+  if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V2_PREWRITE:-}" ]; then export TL_V2_PREWRITE=2; fi
   # an xe-over-disk3 bundle (bin/XE_D3) runs x3 in disk3's validator
   # unless the environment says otherwise: x3 on the kernel (TL_XE=3) with
   # disk3's own intake and split mempool process (TL_XE_SRC=0; xe's intake,

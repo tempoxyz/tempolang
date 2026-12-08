@@ -3096,13 +3096,27 @@ fn d3x_child(ppid: u64) -> ! {
         }
         let p = d3x_cr(D3X_PUT);
         if q < p {
+            if d3n_mig_run() != 0 {
+                d3x_fail(96);
+            }
             d3x_apply(q);
             q = wadd(q, 1);
             d3x_cw(D3X_TAKEN, q);
             d3x_cw(D3X_TBELL, wadd(d3x_cr(D3X_TBELL), 1));
             r3s_wake(d3x_cwp(D3X_TBELL));
         } else {
-            r3s_wait(d3x_cwp(D3X_BELL), b, 100000000);
+            let bg = d3n_bg_step();
+            if bg == 2 {
+                d3x_fail(96);
+            } else if bg == 1 {
+                // did NDB background migration or clean-ring token check
+            } else if v2w_prewrite == 2 && v2wd_prewrite_step(wmul(v2w_size, 2), 8388608) == 1 {
+                // pre-write remaining WAL ring chunks in idle time
+            } else if v3t_pop_step(33554432) == 1 {
+                // pre-fault shared record-table index pages in idle time
+            } else {
+                r3s_wait(d3x_cwp(D3X_BELL), b, 100000000);
+            }
         }
         it = it + 1;
     }
