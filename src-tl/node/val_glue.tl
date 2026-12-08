@@ -1463,6 +1463,10 @@ fn vg_vx_vsw() -> u64 {
     put_num(vt_vs_wus);
     put('/');
     put_num(vt_vs_prep);
+    put('/');
+    put_num(vt_vs_hus);
+    put('/');
+    put_num(vt_vs_hw);
     return 0;
 }
 @insns(205393926352954) fn vg_vx_vline(digest: u64, r: u64) -> u64 {

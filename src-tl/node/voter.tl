@@ -683,7 +683,7 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
     }
     let hdr = fld(0, 0);
     let r = vt_node_keep(digest, b, len, imp_u(hdr, I_NUMBER), imp_ms(hdr), vtx_po(fld(imp_inner(hdr), I_PARENT)));
-    vt_vs_block();
+    vt_vs_block(b, len);
     return r;
 }
 
@@ -829,6 +829,8 @@ var vt_vs_prep: u64;               // and vt_vs_block's time
 var vt_vs_took: u64;               // the last hints': senders taken from the workers
 var vt_vs_late: u64;               // jobs not done by the deadline
 var vt_vs_wus: u64;                // and the time spent waiting for jobs
+var vt_vs_hus: u64;                // the last block's: time to its hashes (us)
+var vt_vs_hw: u64;                 // and 1 when the workers hashed them (vsh_hash), 2 when TL_VSH=2 found a difference
 
 // --- the sender workers ---
 // A peer's block carries transactions this validator never pooled (17-34%
@@ -902,6 +904,11 @@ fn vt_vs_start() -> u64 {
         n = VS_MAXW;
     }
     vs_ring = nd_mmap_shared(VS_RING);
+    vsh_mode = imp_env(bufaddr(vsh_k), 7, 0);
+    if vsh_mode != 0 {
+        vsh_sh = nd_mmap_shared(VSH_SH);   // TL_VSH=1: the workers hash arriving blocks
+        store64(vsh_w(0), 0);
+    }
     vs_ppid = nd_getpid();
     let w = 0;
     while w < n fuel VS_MAXW {
@@ -925,9 +932,21 @@ fn vt_vs_start() -> u64 {
     let p = w;
     let idle = 0;
     let live = 1;
+    let hg = 0;
+    if vsh_sh != 0 {
+        hg = load64(vsh_w(0));
+    }
     while n > 0 && live == 1 fuel 18446744073709551615 {
         let g = load64(vs_wakew());
-        if load64(vs_job(p)) != wadd(p, 1) {
+        let hq = 0;
+        if vsh_sh != 0 {
+            hq = load64(vsh_w(0));
+        }
+        if hq != hg {
+            vsh_work(w, n, hq);
+            hg = hq;
+            idle = 0;
+        } else if load64(vs_job(p)) != wadd(p, 1) {
             imp_px_futex(vs_wakew(), 0, g, 50000000);   // 50 ms, then the parent check
             idle = wadd(idle, 1);
             if idle % 64 == 0 && nd_getppid() != vs_ppid {
@@ -1094,6 +1113,185 @@ fn vt_vs_start() -> u64 {
     }
     mem_copy(out20, mem_sl(j, VS_JOB, 32, 20), 20);
     vt_n_vsw_take = wadd(vt_n_vsw_take, 1);
+    return 1;
+}
+
+
+// --- the arriving block's hashes on the sender workers (TL_VSH) ---
+// vt_vs_block hashed every transaction of an arriving block on this thread
+// (mp_txh: keccak256_many over each one's bytes, ~0.3 us a transaction of
+// the consensus thread at 50k tx/s offered) before it could look them up
+// in the pool. With TL_VSH=1 vt_vs_start maps a region beside the ring:
+// vsh_hash copies the block's transaction list there (one copy), bumps the
+// request's number and wakes the workers; each worker walks the whole list
+// by its RLP headers and hashes its own batches (VSH_B transactions,
+// batch i to worker i % vs_n) into the region, then stores the list's
+// count and the request's number. This thread waits for every worker (at
+// most VSH_WAIT_US) and copies the hashes into mp_hx as mp_txh would have
+// left them; a worker late, or a count that is not the decoded block's,
+// leaves the block to mp_txh as before (TL_VSH=2: mp_txh hashes every
+// block too and a difference is counted, vt_n_vsh_diff). A worker still on an older
+// request when the next one's bytes arrive hashes garbage into the region,
+// but stores that older number, which the wait never takes. Region: 0 the
+// request's number, 8 the list's length, 64 + 8 w worker w's done number,
+// 192 + 8 w its count, from VSH_HX the hashes (32 each), from VSH_DATA the
+// list's bytes.
+const VSH_B = 128;
+const VSH_HX = 4096;
+const VSH_DATA = 2101248;          // VSH_HX + MP_HXN * 32
+const VSH_CAP = 33554432;          // the list's bytes at most (a larger block is mp_txh's)
+const VSH_SH = 35655680;           // VSH_DATA + VSH_CAP
+const VSH_WAIT_US = 5000;
+const VSH_MIN = 64;                // smaller blocks: mp_txh
+var vsh_k: [u8; 8] = "TL_VSH=";
+var vsh_sh: u64;                   // the region (0: off)
+var vsh_g: u64;                    // the last request's number
+var vsh_mode: u64;                 // TL_VSH: 1 on, 2 on and mp_txh's hashes compared (vt_n_vsh_diff)
+var vt_n_vsh_diff: u64;            // TL_VSH=2: blocks whose two hashings differed
+var vsh_src: [u8; 1024];           // a worker's batch: keccak256_many's arrays (VSH_B words)
+var vsh_len: [u8; 1024];
+var vsh_dst: [u8; 1024];
+var vt_n_vsh: u64;                 // blocks the workers hashed
+var vt_n_vsh_late: u64;            // and not in time (left to mp_txh)
+var vt_n_vsh_bad: u64;             // a worker's count not the block's
+
+@halts("unreviewed") @span(return, n) fn vsh_sl(o: u64, n: u64) -> u64 {
+    if vsh_sh == 0 {
+        rt_fatal(93);
+    }
+    return mem_sl(vsh_sh, VSH_SH, o, n);
+}
+@halts("unreviewed") @span(return, 8) fn vsh_w(o: u64) -> u64 {
+    return vsh_sl(o, 8);
+}
+
+// Worker w of nw: request g's list walked and its batches hashed.
+@grant(decode) fn vsh_work(w: u64, nw: u64, g: u64) -> u64 {
+    if w >= VS_MAXW || nw == 0 {
+        return 0;
+    }
+    let l0 = load64(vsh_w(8));
+    let l = l0 % (VSH_CAP + 1);       // l0, bounded for the checker
+    let k = 0;
+    let bad = 0;
+    if l0 > VSH_CAP {
+        bad = 1;
+    }
+    let base = vsh_sl(VSH_DATA, l);
+    let lim = wadd(base, l);
+    let q = base;
+    let m = 0;
+    while q < lim && bad == 0 && k < MP_HXN fuel MP_HXN {
+        if q < base {
+            bad = 1;
+            break;
+        }
+        let rem = wsub(lim, q);
+        let qq = mem_sl(base, l, wsub(q, base), rem);
+        if rlp_hdr(qq, wadd(qq, rem)) != 0 || rd_end <= q || rd_end > lim {
+            bad = 1;
+            break;
+        }
+        let sp = q;                  // a legacy transaction: its list
+        let sn = wsub(rd_end, q);
+        if rd_list == 0 {
+            sp = rd_off;             // a typed one: its string's payload
+            sn = wsub(rd_end, rd_off);
+        }
+        q = rd_end;
+        if (k / VSH_B) % nw == w && m < VSH_B && k < MP_HXN {
+            mem_st64(bufaddr(vsh_src), VSH_B, m, sp);
+            mem_st64(bufaddr(vsh_len), VSH_B, m, sn);
+            mem_st64(bufaddr(vsh_dst), VSH_B, m, vsh_sl(VSH_HX + 32 * k, 32));
+            m = m + 1;
+            if m >= VSH_B {
+                keccak256_many(m, bufaddr(vsh_src), bufaddr(vsh_len), bufaddr(vsh_dst));
+                m = 0;
+            }
+        }
+        k = k + 1;
+    }
+    if m > 0 && bad == 0 {
+        keccak256_many(m, bufaddr(vsh_src), bufaddr(vsh_len), bufaddr(vsh_dst));
+    }
+    if bad == 1 {
+        k = 18446744073709551615;
+    }
+    store64(vsh_w(192 + 8 * w), k);
+    store64(vsh_w(64 + 8 * w), g);   // done last
+    return 0;
+}
+
+// The decoded block's n transactions hashed by the workers into mp_hx (as
+// mp_txh leaves them, keyed to imp_hash), from its bytes b: 1 done, 0 not
+// (off, small, late or not walked: the caller's mp_txh hashes them).
+@grant(decode) fn vsh_hash(p: u64, len: Len, n: u64) -> u64 {
+    if vsh_sh == 0 || vs_n == 0 || vs_n > VS_MAXW || n < VSH_MIN || n > MP_HXN || len == 0 || len > VT_SLOTB || p == 0 {
+        return 0;
+    }
+    let b = vt_bytes(p, len);
+    // the transaction list's payload, by the block's RLP headers
+    let lim = wadd(b, len);
+    if rlp_list(b, lim) != 0 || rd_end != lim {
+        return 0;
+    }
+    let bend = rd_end;
+    if rlp_list(rd_off, bend) != 0 {
+        return 0;
+    }
+    if rlp_list(rd_end, bend) != 0 {
+        return 0;
+    }
+    let to = rd_off;
+    let tn = rd_len;
+    if tn > VSH_CAP || to < b || wadd(to, tn) > lim || wadd(to, tn) < to {
+        return 0;
+    }
+    mem_copy(vsh_sl(VSH_DATA, tn), mem_sl(b, len, wsub(to, b), tn), tn);
+    store64(vsh_w(8), tn);
+    let g = wadd(vsh_g, 1);
+    if g == 0 {
+        g = 1;
+    }
+    vsh_g = g;
+    store64(vsh_w(0), g);            // the bytes and length before the request
+    vs_wake();
+    let until = wadd(imp_now_us(), VSH_WAIT_US);
+    let w = 0;
+    let t = 0;
+    while w < vs_n && w < VS_MAXW fuel 18446744073709551615 {
+        if load64(vsh_w(64 + 8 * w)) == g {
+            if load64(vsh_w(192 + 8 * w)) != n {
+                vt_n_vsh_bad = wadd(vt_n_vsh_bad, 1);
+                return 0;
+            }
+            w = w + 1;
+        } else {
+            t = imp_now_us();
+            if t >= until {
+                vt_n_vsh_late = wadd(vt_n_vsh_late, 1);
+                return 0;
+            }
+        }
+    }
+    vt_n_vsh = wadd(vt_n_vsh, 1);
+    let nb = 32 * (n % (MP_HXN + 1));   // 32 n, bounded for the checker
+    if vsh_mode >= 2 {
+        // this thread hashes them too: a difference is counted, and its
+        // own hashes are the ones kept
+        mp_hx_for(bufaddr(imp_hash));
+        if mp_txh(0) != n {
+            rt_fatal(70);
+            return 0;
+        }
+        if mem_eq(mp_hxw(nb), vsh_sl(VSH_HX, nb), nb) == 0 {
+            vt_n_vsh_diff = wadd(vt_n_vsh_diff, 1);
+        }
+        return 1;
+    }
+    mp_hx_open();
+    mem_copy(mp_hxw(nb), vsh_sl(VSH_HX, nb), nb);
+    mp_hx_set(bufaddr(imp_hash), n);
     return 1;
 }
 
@@ -1515,7 +1713,7 @@ fn vt_vs_jset(b: u64, k: u64, v: u64) -> u64 {
     vt_n_vshx = wadd(vt_n_vshx, 1);
     return 1;
 }
-fn vt_vs_block() -> u64 {
+fn vt_vs_block(b: u64, len: Len) -> u64 {
     if vs_n == 0 || vt_find(bufaddr(imp_hash)) >= VT_N {
         return 0;
     }
@@ -1544,11 +1742,22 @@ fn vt_vs_block() -> u64 {
     vt_vs_nb[bk] = 0;
     vt_vs_hk[bk] = 0;
     let o = bk * IMP_MAX_TX;
-    mp_hx_for(bufaddr(imp_hash));
-    if mp_txh(0) != n {
-        rt_fatal(70);       // the same block's transaction list
-        return 0;
+    let th = imp_now_us();
+    vt_vs_hw = 0;
+    let hd = vt_n_vsh_diff;
+    if vsh_hash(b, len, n) == 1 {
+        vt_vs_hw = 1;       // the workers hashed them (TL_VSH)
+        if vt_n_vsh_diff != hd {
+            vt_vs_hw = 2;   // TL_VSH=2: and mp_txh's differed
+        }
+    } else {
+        mp_hx_for(bufaddr(imp_hash));
+        if mp_txh(0) != n {
+            rt_fatal(70);   // the same block's transaction list
+            return 0;
+        }
     }
+    vt_vs_hus = wsub(imp_now_us(), th);
     let hk = 0;
     while hk < n && hk < MP_HXN fuel IMP_MAX_TX {
         mem_copy(vt_vs_hxp(bk, hk), mp_hxp(hk), 32);
