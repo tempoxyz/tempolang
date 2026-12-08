@@ -950,9 +950,19 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
 }
 
 // x3_prep's pass 5 over its c slots: indexes, columns, flags, marks; returns c.
+// Each slot's index lookups started ahead, as the lanes' pass 5 does
+// (x3_p5pf: table slots 8 ahead, records 4 ahead).
 fn x3_prep5(k0: u64, c: u64, hf: u64) -> u64 {
     let j7 = 0;
     while j7 < c && j7 < XE_KB fuel XE_KB {
+        let ja = j7 + 8;
+        if ja < c && ja < XE_KB {
+            x3_p5pf(x3_sref[ja], 0);
+        }
+        let jb = j7 + 4;
+        if jb < c && jb < XE_KB {
+            x3_p5pf(x3_sref[jb], 1);
+        }
         x3_p5one(wadd(k0, j7), x3_sref[j7], x3_spn[j7], x3_sadm[j7], hf);
         j7 = j7 + 1;
     }

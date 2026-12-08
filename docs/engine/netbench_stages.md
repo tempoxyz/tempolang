@@ -536,6 +536,14 @@ cache without the prefetch ran 4.39/4.52/4.31/4.35/4.38/4.40 in the same set (me
 xic_put was 2.1% of samples, misses into the table). xi_fill fell from 5.1% to 0.8% of the importing
 process's samples, x3_prep from 12.6% to 9.3%.
 
+**Verify's pass 5 prefetches its index lookups (xe/xe_x3.tl x3_prep5), Dec 8 2026.** The lanes' pass 5
+started each slot's xi_get ahead (x3_p5pf: table slot 8 ahead, record 4 ahead) but the serial pass the
+verifier runs did not; xi_get's own time (3.0% of samples, misses) was the largest left in x3_prep.
+Same box, chain and flags, head 4e3ba10a8 against it with the prefetch, 6 interleaved pairs:
+4.38/4.54/4.39/5.01/4.37/4.98 vs 4.17/4.24/4.18/4.21/4.29/4.50 us/tx (medians 4.465 vs 4.225), lower in
+6 of 6 (4 of 6 in an earlier set on the cache's branch). State in memory (memfd, no datadir) in every
+figure of this section.
+
 ## The live-pool fix (mp_live != 0) at c2918ebe1, AWS A/B, 2026-12-08
 
 **Landed as a bug fix: the consensus thread 0.979 to 0.933 us/tx (window, median of 12
