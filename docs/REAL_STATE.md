@@ -20,6 +20,42 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe bench on a 96-core box: ~150k tx/s, the same cap as 48 cores, and Rust tempo replayed every chain, 1M included, N=3 (2026-12-08)
+
+**Main ead408c91 with RR=1 (bench.sh replays the bench chain on Rust tempo): m1 (1M transactions, 31 blocks) at 150,431 tx/s (124,133-151,385) and wide (400k, 13 blocks) at 150,498 (138,827-151,053), median of 3. The frozen checker imported every block all_ok, and Rust tempo 1.19.0 (697ea978) accepted every block of all six chains up to the measured tip hash. These are the first Rust-verified xe bench rows; the rows of the section below are TL_ONLY. Twice the cores give the same ~150k as the 48-core box: L, the serial thread, is the cap, at ~6.6 µs/tx where ENGINE.md 10.1 allows 1.8 at 300k (3.3 is the ceiling at 300k).**
+
+Box: c7i.metal-48xl (96 physical cores, 192 vCPUs, 2 NUMA nodes, 377 GB). Method: the section below's (`CHECK=1 XE_PIPE=1 XE=3 FULL_R3=1 TXG=1 TS0=1796000000 VALID=25 bash scripts/node-build/bench.sh`), with SIGNERS=180, txgen in-process, 10 s nonce-ring windows, no network. RR=1 builds a genesis whose alloc is the builder's starting state (scripts/node-build/bench_rr.py, from the checker's input), then runs scripts/verify/rust_replay.sh over the chain and requires Rust's tip hash to equal the measured tip and every block to be accepted.
+
+| Scenario | tx/s (r1 / r2 / r3) | Blocks | Checker | Rust 1.19.0 replay | Verify µs/tx (checker) |
+|---|---|---|---|---|---|
+| m1 500k x 2 (1M txs), RR=1 | 124,133 / 151,385 / 150,431 | 31 | all_ok x3 | 31/31 all_ok x3, tip matches (180-188 s) | 14.57-15.32 |
+| wide 200k x 2, RR=1 | 150,498 / 138,827 / 151,053 | 13 | all_ok x3 | 13/13 all_ok x3, tip matches (43 s) | 13.92-14.25 |
+
+Without RR, main ead408c91 / 8a79f54cd, same box, all checker all_ok, verify 13.75-15.29 µs/tx:
+
+| Scenario | Unpinned (r1 / r2 / r3) | Pinned to NUMA node 0 (taskset 0-47,96-143) |
+|---|---|---|
+| m1 (1M txs) | 150,000 / 152,197 / 140,017 | 151,447 / 150,998 / 148,963 |
+| wide | 139,682 / 150,473 / 151,855 | 152,788 / 152,252 / 151,988 |
+
+Pinning to one node only narrows the spread; it moves no median.
+
+**L per stage, µs/tx (1e6 / the stage's tx_s), m1 RR runs r2 and r3 (r1, the 124k run, in parentheses), against ENGINE.md 10.1:**
+
+| Stage on L | m1 (1M) | 10.1 at 300k |
+|---|---|---|
+| Admission | 0.66 (0.70) | 0 |
+| Selection | 0.33 | 0.1 |
+| Execution window | 3.55 (4.71) | 0.8 (+0.2 pre-exec, +0.1 reads) |
+| State root | 0.62 | 0.1 |
+| Seal | 0.78 (0.81) | 0.3 with finalize |
+| Finalize | 0.67 (0.84) | (in seal) |
+| **Total** | **~6.6** | **1.8** |
+
+Off L, ns/tx in the x3 lanes (r2, r3): fill ~1,800, prep (sender recovery) ~1,075 (1,919 on the 48-core box before 8a79f54cd's work-stealing recovery lanes), kernel ~455, emit ~1,300, receipts ~335.
+
+What it says: more cores buy nothing until L shrinks. 300k needs L at or under 3.3 µs/tx; the execution window (3.6-4.7) is the lever, then admission, root, seal and finalize (~2.7 together, where 10.1 wants ~0.5).
+
 ## xe bench on a 48-core box: 1M transactions at 144,045 tx/s, every block imported by the frozen checker, median of 3; the fix that ended the ~60k slow runs (2026-12-08)
 
 **38d68eee9 plus 029f32364 (fix(crypto): keep secp256k1's IFMA table in a mapping of its own): bench.sh's xe arm (XE=3, XE_PIPE=1, FULL_R3=1) builds 1M transactions in 31 blocks at 144,045 tx/s (142,831-145,228), and the frozen checker (CHECK=1) imported every block all_ok. That is half the 300k milestone: L, the serial thread, spends 6.94 µs/tx where ENGINE.md 10.1 allows 1.8 at 300k (3.3 is the ceiling at 300k), and its execution window alone is 4.17. TL_ONLY: no Rust replay of these chains yet.**
