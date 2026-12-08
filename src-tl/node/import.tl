@@ -2719,12 +2719,12 @@ const PX_HK0 = PX_TO0 + 8 * IMP_MAX_TX;
 }
 @halts("unreviewed") fn ipx_to_ld(k: u64) -> u64 {
     let m = ipx_hcm();
-    if k >= IMP_MAX_TX { exit(95); }
+    if k >= IMP_MAX_TX { return 0; }
     return load64(m + PX_TO0 + 8 * k);
 }
 @halts("unreviewed") fn ipx_to_st(k: u64, v: u64) -> u64 {
     let m = ipx_hcm();
-    if k >= IMP_MAX_TX { exit(95); }
+    if k >= IMP_MAX_TX { return 0; }
     store64(m + PX_TO0 + 8 * k, v);
     return 0;
 }
