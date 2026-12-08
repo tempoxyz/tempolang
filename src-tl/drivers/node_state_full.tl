@@ -433,6 +433,9 @@ fn main() -> u64 {
                     d_fail('C', s);
                 }
                 d_open_us = wadd(d_open_us, wsub(d_now_us(), tc));
+                // a reader of the committed state: the head positioned when
+                // the commit left it due (state_full ovl_keeps, ovl_settle)
+                ovl_settle();
                 st_cp32(bufaddr(d_head_root), d_ov_root(p));
                 d_live[p] = 0;
                 let j = 0;
@@ -568,6 +571,7 @@ fn main() -> u64 {
     if ovl_commit(bd) != IfRes.Ok {
         d_fail('C', 0);
     }
+    ovl_settle();
     st_cp32(bufaddr(d_head_root), br);
     d_check(bufaddr(d_head_root), 'K', 0);
     let t4 = d_now_us();
