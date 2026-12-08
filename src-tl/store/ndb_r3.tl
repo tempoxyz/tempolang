@@ -1348,7 +1348,11 @@ fn ndr_drain(h: u64) -> u64 {
             xo_pause();
             if idle > NDR_SPIN {
                 ndr_sleep();
-                idle = 0;
+                if ndr_r(NDR_C_HEAD) == ndr_wt {
+                    idle = NDR_SPIN;
+                } else {
+                    idle = 0;
+                }
             }
         }
     }

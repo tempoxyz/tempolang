@@ -6446,7 +6446,11 @@ var r3_cst: [u64; 8];     // close sub-phases (r3_wstat 34..): 0 hot marks ns, 1
                 // and spin less next time
                 r3_idle_sleep(ro);
                 r3_spin_adapt(0);
-                idle = 0;
+                if r3_shr(ro) == r3_shr(ro + 128) {
+                    idle = r3_spin_cur;
+                } else {
+                    idle = 0;
+                }
             }
         }
     }

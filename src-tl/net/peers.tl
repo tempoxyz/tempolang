@@ -1847,7 +1847,7 @@ const NQ_RESV = 1048576;
 const NQ_BIG = 65536;
 const NQ_SPIN = 256;      // looks at the ring between clock reads
 const NQ_SPIN_US = 50;    // a sender looks this long past its last entry before it sleeps
-const NQ_NAP = 1;
+const NQ_NAP = 10;
 const NQ_BATCH = 256;
 const NQ_TRIES = 2048;    // nq_ctl_room's tries: NQ_YIELDS yields, then 1 ms naps (~1 s in all)
 const NQ_YIELDS = 1024;
@@ -2836,8 +2836,11 @@ fn nq_export() -> u64 {
                     }
                 }
                 nq_w(sl, 0);
-                idle = 0;
-                last = sk_now_us();
+                if nq_r(NQ_HEAD) == tail {
+                    idle = NQ_SPIN;
+                } else {
+                    idle = 0;
+                }
                 nq_export();
                 if np_qsys(110, 0) != ppid {
                     np_qsys(231, 0);
