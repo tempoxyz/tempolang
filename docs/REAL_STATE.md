@@ -20,6 +20,21 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe in memory (tmpfs) at 300k offered on a 192-vCPU box: main 7f56acb5f includes 179,280 tx/s against e99be8b8c's 180,068, N=3, all six chains Rust-replayed (2026-12-08)
+
+**329daa256 (included hashes looked up ahead) and e69a74fa6 (futex-idle vpx/rcw, spv backoff, 256 MiB rpool) cost nothing measurable at 300k offered: main 7f56acb5f, which holds both, includes 179,280 tx/s (median of 3), and e99be8b8c (the seal helper on by default, before both) 180,068, a 0.4% gap inside the run-to-run spread. Every number in this section is with the data directory on tmpfs (/data, 220G, in memory); fdatasync on the leader is unchanged.**
+
+Box: c7i.metal-48xl (192 vCPUs), /data a tmpfs. Rust tempo 1.19.0 at /data/storage/bin/tempo-reth. Method: `xe_box.sh run TAG BUNDLE DS=bloat1gf TPS=300000 TXGEN_PIPES=8 LOAD_ACCOUNTS=600 VERIFY=0 DURATION=45 CPUS=0-23 GATE_MIN=3700 MEM_CAP=64G COLD=1 TXGEN_CPUS=24-95,120-191 TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8 TL_RPC_HOLD=220000 TL_POOL_PENDING=240000`, then `xe_box.sh verify TAG` on each.
+
+| Tree | tx/s (r1 / r2 / r3), tmpfs | Median, tmpfs | Block p50 / p99 ms (median run) | Node CPU µs/tx (cpu_us_tx) | Blocks replayed by Rust |
+|---|---|---|---|---|---|
+| main 7f56acb5f | 177,528 / 179,280 / 179,339 | **179,280** | 169 / 400 | 44.1-45.6 | 482 / 449 / 484 of 482 / 449 / 484 |
+| e99be8b8c | 179,226 / 180,144 / 180,068 | **180,068** | 165 / 399 | 44.2-45.2 | 456 / 454 / 485 of 456 / 454 / 485 |
+
+- **Verified:** for each of the six, Rust tempo replayed every finalized block (all_ok), tempolang's validator replayed the same blocks to all_ok with mpt_mem roots against the producer's r3, and the chain the node served over RPC matched (chain_ok).
+- **Clock:** this box's gate reads 3,794-3,796 MHz on every row, under the default GATE_MIN of 3,900, so the rows ran and are scored with GATE_MIN=3700; `xe_box.sh show` at the default prints INVALID(clock) for them. Both trees ran on the same box at the same clock, so the comparison holds; absolute tx/s against rows gated at 3,900 is not like for like.
+- **Against the target:** 179k included at 300k offered is 60% of it. cpu_us_tx is the whole node's CPU over the run, not L; no per-stage L was recorded for these runs (bench.sh's L on e69a74fa6 is 5.65 µs/tx, against the 3.3 µs/tx that 300k needs). Main has since moved to dccf96261 (admission off L in bench.sh and later commits); that tree is the next scoreboard row.
+
 ## xe bench with admission off L (TL_NB_XFEED=1, now bench.sh's default with XE_PIPE=1): 1M transactions at 221,056 tx/s against 176,343, N=3 interleaved; L 4.52 µs/tx (2026-12-08)
 
 **bench.sh's builder used to admit on L: the mempool's add (keccak, dedupe, insert) and the v0 feed's record (raw copied, gas, valid_before) ran on the serial thread, 1.14 µs/tx, where the node has front workers and an admission process hand L ready records (src-tl/xe/xe_in.tl, xe_src_adm.tl). With TL_NB_XFEED=1 a feeder process forked before the clock does that work (drivers/node_build_xe.tl nbf_run, src-tl/xe/xe_src.tl xsv_xf_*) and L takes ready refs off a shared ring, at most FEED a block as before. Admission and selection on L fall from 1.14 to 0.044 µs/tx, and the run goes from 176,343 to 221,056 tx/s (+25.4%, median of 3). Every other stage is where it was.**
