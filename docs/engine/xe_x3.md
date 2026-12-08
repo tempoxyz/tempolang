@@ -789,6 +789,15 @@ verify thread: x3_prep's batched recovery, one core. Now:
   keeps block h + 1 (vg_sr_ahead: read and vt_node_block, as an early
   arrival) before importing block h, so its senders are recovered while h
   executes.
+- The input catch-up (R lines on stdin, the frozen checker's and an
+  offline follower's import) starts them at its first block too (TL_CUVS,
+  default on; TL_CUVS=0 off). It reads no block ahead, so each block's jobs
+  are posted at its arrival and recovered by the workers while this thread
+  takes the list's far end. Dec 8 2026, c7i.metal-48xl (192 vCPU), the 1M
+  chain (49 blocks of 20k transfers), val built FULL_R3=1 with TL_XE=3
+  TL_XE_VERIFY=1 TL_PAR=0, N=3 interleaved: verify 10.66 / 10.70 / 10.76
+  us/tx off, 4.99 / 5.01 / 5.56 on (mp_hints 0 -> 1,000,000). The par
+  verifier (TL_PAR=16 default, no xe verify) goes 9.98 -> 8.70 (N=1).
 
 The senders reach x3v_load as hints, so x3_prep recovers none of them.
 

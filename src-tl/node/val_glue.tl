@@ -1106,6 +1106,14 @@ fn vg_vpx_put() -> u64 {
     return 0;
 }
 var vg_vx_pw: u64;
+// The sender workers (voter.tl vt_vs_start) from the input catch-up's
+// first block on, so each R line's senders are posted at its arrival
+// (vt_node_block's vt_vs_block) and recovered by them while this thread
+// takes the list's tail (vt_vs_hints) instead of every one inline: xe
+// verify 10.7 -> 5.0 us/tx on the 1M chain (c7i.metal-48xl, N=3).
+// TL_CUVS=0: off
+var vg_cuvs_k: [u8; 8] = "TL_CUVS=";
+var vg_cuvs: u64;
 var vga_bh: [u8; 64];        // the 64 bytes bh points at (node_start)
 var vga_tmp: [u8; 64];       // the 64 bytes tmp points at (node_start)
 @total @span(ts, 16) fn vga_nap(ts: u64) -> u64 {
@@ -2041,6 +2049,15 @@ fn node_start(gen: u64) -> u64 {
                     vh_fork_idle(1);
                     vt_vtr_start();
                     vh_fork_idle(0);
+                }
+                if vg_cuvs == 0 {
+                    vg_cuvs = 1;
+                    if imp_env(bufaddr(vg_cuvs_k), 8, 1) != 0 {
+                        flush();
+                        vh_fork_idle(1);
+                        vt_vs_start();
+                        vh_fork_idle(0);
+                    }
                 }
                 vt_node_block(bufaddr(vga_bh), raw, n);
                 vg_commit(bufaddr(vga_bh), 0, num, 0, 0);
