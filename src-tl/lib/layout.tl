@@ -38,7 +38,7 @@
 //   v2 roots        n, 2 to 16
 //   v2 import       n, 2 to 32, at most m / 512 MiB
 //   TL_PAR          n/4 (0 below 2: two workers lose to sequential), at most 16
-//   verify senders  n/2, 2 to 16         (node/voter.tl TL_VSW)
+//   verify senders  n/2, 2 to 32         (node/voter.tl TL_VSW)
 //   recovery        n/4, 2 to 16         (node/propose.tl, the W line)
 //   pipelined forks n/2, 2 to 16         (drivers/node_follow.tl O line)
 // Every pool of workers runs at least 2 (LY_FLOOR) by default; only a
@@ -680,7 +680,7 @@ fn ly_count(p: u64) -> u64 {
         return ly_clamp(w, 2, 16);
     }
     if p == LY_VSW {
-        return ly_clamp(n / 2, LY_FLOOR, 16);
+        return ly_clamp(n / 2, LY_FLOOR, 32);
     }
     if p == LY_RCW {
         return ly_clamp(n / 4, LY_FLOOR, 16);

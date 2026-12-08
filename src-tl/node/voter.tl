@@ -856,7 +856,7 @@ const VS_JOB = 1024;
 const VS_ITEM = 96;
 const VS_MAXB = 925;               // VS_JOB - VS_ITEM - 3: its bytes after a 3-byte header
 const VS_RING = 67112960;          // VS_N * VS_JOB + 4096: the ring, then the wake word
-const VS_MAXW = 16;
+const VS_MAXW = 32;
 const VS_B = 64;
 var vs_k: [u8; 8] = "TL_VSW=";
 var vs_ring: u64;                  // the shared ring (nd_mmap_shared)
@@ -893,7 +893,7 @@ fn vt_vs_start() -> u64 {
     if vs_n != 0 || vs_ring != 0 {
         return 0;
     }
-    // half the CPUs, 1 to 16 (lib/layout.tl)
+    // half the CPUs, 1 to 32 (lib/layout.tl)
     let n = ly_use(LY_VSW, imp_env(bufaddr(vs_k), 7, ly_count(LY_VSW)));     // TL_VSW=0: none
     if n == 0 {
         return 0;

@@ -480,7 +480,7 @@ Runs (tempoxyz/tempo-multi-region-benchmark): TL_SVER 47965674480, 47967812615, 
 
 ## TL_VTR: the follower's transactions root on a worker, 2026-12-08
 
-**Off by default (no bench box for an N=3 A/B). With it on, the tx root leaves the verify thread: st_body
+**On by default since Dec 8 2026 (the bench-box A/B below; it was off until then). With it on, the tx root leaves the verify thread: st_body
 76-78 to 25 ms per 200k-tx import (0.38 to 0.125 us/tx), and the worker's answer is ready when the
 execution ends (no wait).** node/voter.tl vt_vtr_start forks one worker (TL_VTR=1); vt_apply copies the
 block's bytes into its shared region (vtr_post) and imp_body leaves the root to it (import.tl
@@ -515,6 +515,13 @@ interleaved pairs: verify 5.47/5.36/4.99/5.00/5.05 us/tx with TL_VTR=0 (median 5
 at the default 16 sender workers. imp_list_root (4.4% of the importing process's samples) leaves the
 verifying thread; part of it comes back as its own sender recovery in vt_mp_hints (1.1% to 3.9%), since
 execution now reaches the hints sooner. TL_VTR=0 keeps the root inline.
+
+**Sender workers up to 32 (VS_MAXW, lib/layout.tl LY_VSW: n/2, 2 to 32), Dec 8 2026.** With the root on
+its worker, verify's sender recovery is the next thing it waits on, and more workers pay on a big box.
+Same box, chain and flags (TL_VTR=1), TL_VSW=32 against 16, interleaved: 4.82/4.92/4.82/6.18/4.80 vs
+5.47/5.03/6.08/4.98/5.44 us/tx (lower in 4 of 5 pairs, medians 4.82 vs 5.44); an earlier set of 3
+(with 48) ran 5.29/4.72/4.72 (32), 4.99/6.33/5.08 (16) and 4.88/4.74/4.90 (48): 6 of 8 pairs for 32
+over 16 in all, 48 no better. Boxes with fewer than 64 CPUs keep n/2 as before.
 
 ## The live-pool fix (mp_live != 0) at c2918ebe1, AWS A/B, 2026-12-08
 
