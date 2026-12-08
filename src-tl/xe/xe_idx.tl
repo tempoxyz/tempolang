@@ -337,6 +337,27 @@ fn xi_bkey(i: u64) -> u64 {
 
 // The index of the address at a20, made on first sight; XI_NONE when the
 // index is full.
+@span(a20, 20) fn xi_pf(a20: u64, st: u64) -> u64 {
+    if xi_ax == 1 {
+        return 0;
+    }
+    let s = mem_sl(xi_tabm(), XI_TB, 8 * xi_home(a20), 8);
+    if st == 0 {
+        prefetch(s);
+        return 0;
+    }
+    let v = load64(s);
+    if v != 0 {
+        let i = v - 1;
+        if i < XI_MAX {
+            prefetch(xi_rec(i));
+        }
+    }
+    return 0;
+}
+
+// The address at a20's account index (xi_get's walk ahead: xi_pf with
+// stage 0 brings its home slot into cache, stage 1 its record).
 @span(a20, 20) fn xi_get(a20: u64) -> u64 {
     if xi_ax == 1 {
         return xi_get_ax(a20);

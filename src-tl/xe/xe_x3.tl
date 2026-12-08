@@ -962,6 +962,17 @@ fn x3_prep5(k0: u64, c: u64, hf: u64) -> u64 {
 // Pass 5 for position p7 (its record's ref, signing payload length and
 // admission bit): its reason, and for a hot one its indexes, columns,
 // flags and mark.
+// Ref's sender and recipient index lookups (x3_p5one's xi_get) started
+// ahead: stage 0 their table slots, stage 1 their records.
+fn x3_p5pf(ref: u64, st: u64) -> u64 {
+    let x = x3_srec(ref);
+    if (xr_flags(x) & XR_F_SENDER) != 0 {
+        xi_pf(x + XR_SENDER, st);
+    }
+    xi_pf(x + XR_TO, st);
+    return 0;
+}
+
 fn x3_p5one(p7: u64, ref: u64, spn: u64, adm: u64, hf: u64) -> u64 {
     let x7 = x3_srec(ref);
     if (spn == 0 && adm != 1) || p7 >= PR_MAXTX {
@@ -4452,6 +4463,14 @@ fn xq_flush0(rd: u64, hf: u64) -> u64 {
     }
     let j7 = 0;
     while j7 < c && j7 < XE_KB fuel XE_KB {
+        let ja = j7 + 8;
+        if ja < c && ja < XE_KB {
+            x3_p5pf(xq_bref[256 * b + ja], 0);
+        }
+        let jb = j7 + 4;
+        if jb < c && jb < XE_KB {
+            x3_p5pf(xq_bref[256 * b + jb], 1);
+        }
         x3_p5one(wadd(k0, j7), xq_bref[256 * b + j7], xq_bspn[256 * b + j7], xq_badm[256 * b + j7], hf);
         j7 = j7 + 1;
     }

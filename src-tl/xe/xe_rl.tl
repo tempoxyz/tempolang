@@ -43,7 +43,7 @@
 @deterministic;
 
 const XRL_MAXW = 31;                // workers at most (TL_XRL_N=<n>: up to n)
-const XRL_DEFW = 15;                // workers at most without TL_XRL_N (prep flat past 15 on 96 CPUs)
+const XRL_DEFW = 23;                // workers at most without TL_XRL_N (prep best at 23 on 96 CPUs)
 const XRL_NQ = 32;                  // parties: the leader and XRL_MAXW workers
 const XRL_SH = 8388608;             // the shared mapping: two banks
 const XRL_BK = 4194304;             // bank b (round rd's: rd & 1) at XRL_BK b, its offsets below
