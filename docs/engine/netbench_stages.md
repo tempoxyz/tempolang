@@ -442,6 +442,42 @@ The box has no gossip of the kind AWS has (there txgen sends each transaction to
 peers learn it only by gossip), so these say nothing for or against the AWS case short ids are for;
 the AWS A/B (WIRE A/B above) was a loss too.
 
+## AWS A/Bs at 9fada56a1: TL_SVER and TL_NRECV against the consensus thread's budget, 2026-12-08
+
+**Both stay off. TL_NRECV takes the consensus thread to ~0.55 us/tx (the 300k budget, ENGINE.md 10.1, is
+0.5) but cost the builder ~25%; TL_SVER moves ~1.2 us/tx onto that thread and doubles channel 6.**
+scripts/netbench/aws.sh AB=1, IMPL=xe-d3, both arms 9fada56a182c8f774fb7db7219e8880facc76db2, 4 validators
+in us-east-1, bloat 10 GiB, 50k tx/s offered for 90 s, 3 rounds with the arms' order alternating,
+TL_ARGS "--tl.vxlog 1 --tl.rpc-ring 4294967296", SEND_ARGS "--max-pending 0", TL_NETPROF=1 in both arms.
+Every arm landed 28-34k tx/s with intake at ~16 us/tx, so landed tx/s is intake-bound here and says
+little either way. The consensus thread figure is netprof.py's window "sum excl (poll apart, enq in) +
+own", per validator (4 per arm per round).
+
+| | consensus thread (us/tx, window) | landed tx/s (median of 3) | build / propagate / verify (ms, median) | ch6 bytes in per tx |
+|---|---|---|---|---|
+| TL_SVER=0 | 0.90-1.04 | 32,945 [32,945, 34,020, 32,728] | 21.9 / 3.7 / 18.3 | 198 |
+| TL_SVER=1 | 1.95-2.35 (bp own 1.03-1.19) | 34,222 [34,222, 34,270, 32,605] | 42.4 / 33.5 / 30.4 | 391 |
+| TL_NRECV=0 | 0.87-1.09 | 32,673 [32,673, 32,919, 28,627] | 20.2 / 3.6 / 16.6 | 197 |
+| TL_NRECV=1 | 0.53-0.63 | 30,216 [30,216, 33,289, 28,320] | 25.3 / 3.3 / 17.5 | 197 |
+
+Runs (tempoxyz/tempo-multi-region-benchmark): TL_SVER 47965674480, 47967812615, 47969988612; TL_NRECV
+47972127362, 47974099601, 47975900885.
+
+- **The consensus thread at head is ~0.95 us/tx, not 1.9.** The senders (TL_NSEND, on by default)
+  took seal and wr off it. What is left: ch3r own 0.39-0.53 (vt_node_block: the slot copy, the lazy
+  decode and vt_vs_block's posts), open 0.23-0.36, rd 0.13-0.19, grecv 0.08, enq 0.05.
+- **TL_NRECV=1** moves rd and open to the receivers (~0.15 and ~0.25 us/tx there), leaving ~0.55, ch3r
+  most of it. build_ms rose (20.2 to 25.3 median, higher in all three rounds) and landed tx/s was lower
+  in two of three (the rounds overlap). It stays off until the receivers stop costing the builder
+  (~127k receiver sleeps per 100 s window).
+- **TL_SVER=1** streams the leader's parts with full transaction bytes while it builds: ch6 doubles
+  (198 to 391 B/tx), blocks get ~2.2x larger and intervals ~2.2x longer (51 to 113 ms), propagate goes
+  3.7 to 33.5 ms, and the part flushes (NP_PF_BP) add 1.0-1.2 us/tx to the consensus thread. Landed
+  +3.9% with overlapping rounds. Not a win at this load: it needs short ids in the parts and the flush
+  off the consensus thread before it fits a 0.5 us/tx thread.
+- **Next for 0.5:** ch3r (~0.4 us/tx): the receiver writing the block straight into a vt slot, so the
+  thread neither copies nor walks it.
+
 ## Commands
 
     # box: setup once, then N=3 interleaved, stages per run under ~/bench-box/runs/<id>/landed-*/stages.txt
