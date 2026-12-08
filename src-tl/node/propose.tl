@@ -226,7 +226,7 @@ var vt_build_ms_max: u64;          // the slowest build (ms)
 // transactions root, sealing, the block's encoding). The selection takes
 // only as many transactions as these say fit in what is left of
 // vt_build_ms, and the execution stops early enough to seal in time.
-const PR_EST_MIN = 256;
+const PR_EST_MIN = 32;
 // Until they measured a build (pr_xns 0), a selection takes at most
 // PR_COLD transactions: with no cap a validator that came up to a full
 // pool selected all of it (100,000 transfers), setting up that block took
@@ -3680,6 +3680,9 @@ fn pr_dk_fix() -> u64 {
     }
     if pr_nsel > 0 && (pr_nsel >= PR_EST_MIN || (pr_selcap > 0 && pr_selcap < PR_COLD && pr_nsel * 8 >= pr_selcap * 7)) {
         let xs = wmul(pr_ms_exec, 1000000) / pr_nsel;
+        if xs > 600000 {
+            xs = 600000;
+        }
         let zs = 0;
         if pr_ms > wadd(pr_ms_sel, pr_ms_exec) {
             zs = wmul(wsub(wsub(pr_ms, pr_ms_sel), pr_ms_exec), 1000000) / pr_nsel;
@@ -3688,7 +3691,11 @@ fn pr_dk_fix() -> u64 {
             pr_xns = xs;
             pr_zns = zs;
         } else {
-            pr_xns = wadd(wmul(pr_xns, 3), xs) / 4;
+            if xs > pr_xns {
+                pr_xns = wadd(pr_xns, xs) / 2;
+            } else {
+                pr_xns = wadd(wmul(pr_xns, 3), xs) / 4;
+            }
             pr_zns = wadd(wmul(pr_zns, 3), zs) / 4;
         }
     }

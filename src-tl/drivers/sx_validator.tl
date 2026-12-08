@@ -3570,7 +3570,7 @@ fn main() -> u64 {
         if ihot > hot {
             hot = ihot;
         }
-        wait = 20;
+        wait = 5;
         if hot == 2 {
             wait = 0;
         } else if hot == 1 {
@@ -3709,7 +3709,7 @@ fn main() -> u64 {
             vd_on_block(now, mem_sl(rv_lbufg(), RV_LBUFN, wsub(rv_lblk, rv_lbufg()), ll), ll);
             nl = nl + 1;
         }
-        if now >= wadd(last_tick, 50) {
+        if now >= wadd(last_tick, 5) {
             last_tick = now;
             sx_on_timeout(now);
             vd_flush();

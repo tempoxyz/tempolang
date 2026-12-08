@@ -221,6 +221,14 @@ const VG_SEL_MS = 100;
 // third of it).
 var vg_build_ms: Millis;
 var vg_sel_ms: Millis;
+machine VgBuildMode {
+    Auto, Explicit = 1, Capped = 2;
+    * -> Auto;
+    * -> Explicit;
+    * -> Capped;
+}
+var vg_build_mode: VgBuildMode;
+var vg_block_ms0: Millis;     // configured block cadence (before TL_XE_FULL clears vg_block_ms)
 // Block cadence: tempo's leader builds for its target block time
 // (--consensus.target-block-time, 550 ms by default) after the parent, so
 // its block holds what the pool gathered over that time. A tl leader
@@ -1878,6 +1886,8 @@ fn node_start(gen: u64) -> u64 {
     vg_build_ms = VG_BUILD_MS;
     vg_sel_ms = VG_SEL_MS;
     vg_block_ms = VG_BLOCK_MS;
+    vg_build_mode = VgBuildMode.Auto;
+    vg_block_ms0 = VG_BLOCK_MS;
     // the state's tables and pools mapped now, at the sizes presize set and
     // before the state loads (node/state_full.tl sf_warm)
     sf_warm();
@@ -1910,8 +1920,10 @@ fn node_start(gen: u64) -> u64 {
         } else if tag == 'K' {
             vg_build_ms = get_dec();
             vg_sel_ms = vg_build_ms / 3;
+            vg_build_mode = VgBuildMode.Explicit;
         } else if tag == 'T' {
             vg_block_ms = get_dec();
+            vg_block_ms0 = vg_block_ms;
         } else if tag == 'G' {
             vg_gossip_line();
         } else if tag == 'I' {
@@ -5010,6 +5022,17 @@ fn vg_sl_build() -> u64 {
     vt_ctx_epoch = vg_sl_ep;
     vt_ctx_pview = wsub(vg_sl_view, 1);
     sx_participant_pk(vd_me, vgc_v32(VT_N + 1));
+    if vg_build_mode == VgBuildMode.Auto && vd_n > 1 && vg_block_ms0 > 0 {
+        let cap = vg_block_ms0 / 3;
+        if cap < 40 {
+            cap = 40;
+        }
+        if cap < vg_build_ms {
+            vg_build_ms = cap;
+            vg_sel_ms = vg_build_ms / 3;
+        }
+        vg_build_mode = VgBuildMode.Capped;
+    }
     vt_build_ms = vg_build_ms;
     vt_sel_ms = vg_sel_ms;
     spv_drain();
@@ -6540,6 +6563,17 @@ var vg_n_sp_again: u64;            // speculative builds tried again (vg_spec_ag
     vt_ctx_epoch = vg_sp_epoch;
     vt_ctx_pview = vg_sp_pview;
     sx_participant_pk(vd_me, vgc_v32(VT_N + 1));
+    if vg_build_mode == VgBuildMode.Auto && vd_n > 1 && vg_block_ms0 > 0 {
+        let cap = vg_block_ms0 / 3;
+        if cap < 40 {
+            cap = 40;
+        }
+        if cap < vg_build_ms {
+            vg_build_ms = cap;
+            vg_sel_ms = vg_build_ms / 3;
+        }
+        vg_build_mode = VgBuildMode.Capped;
+    }
     vt_build_ms = vg_build_ms;
     vt_sel_ms = vg_sel_ms;
     let now = sk_now_ms();
@@ -6960,8 +6994,20 @@ var vg_m_gdx: [u8; 16] = " xin_us=";
     let ocu = 0;
     vt_extra_n = 0;
     let what = 0;
+    if vg_build_mode == VgBuildMode.Auto && vd_n > 1 && vg_block_ms0 > 0 {
+        let cap = vg_block_ms0 / 3;
+        if cap < 40 {
+            cap = 40;
+        }
+        if cap < vg_build_ms {
+            vg_build_ms = cap;
+            vg_sel_ms = vg_build_ms / 3;
+        }
+        vg_build_mode = VgBuildMode.Capped;
+    }
     let pnow = sk_now_ms();
     mp_poll(pnow);
+    spv_drain();
     if vg_pace_v != wadd(view, 1) {
         vg_pace_v = wadd(view, 1);
         vg_pace_t0 = pnow;

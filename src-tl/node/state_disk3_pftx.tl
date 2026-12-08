@@ -57,6 +57,9 @@ fn d3pf_ntx() -> u64 {
 // (nonce key all 0xff bytes): its seen entry is keyed by v3k_exph's hash,
 // which the caller adds (v3k_expiring), else 0.
 @span(snd, 20) fn v3k_from_tx(tx: u64, snd: u64) -> u64 {
+    if pool_k(tx) == FieldKind.TxL && dec_txl(tx) != 0 {
+        return 0;
+    }
     let ty = TxType(pool_o(tx));
     let s = pool_v(tx);
     let aa = ty == TxType.Tempo;

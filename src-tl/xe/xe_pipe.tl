@@ -70,7 +70,7 @@ const XFN_RB = 2097152;              // XFN_RN * 4
 // (an 11 s first execution filling the cache cold from disk3) set a cap of
 // 87 transactions a block that no block under PR_EST_MIN could lower.
 const XPP_EST_N = 32;
-const XPP_XNS_MAX = 200000;
+const XPP_XNS_MAX = 600000;
 
 machine XppReady {
     Unset, Ready;
@@ -102,7 +102,7 @@ var xpp_dirty: u64;                  // 1: the last execution left a failed tx i
 var xpp_code: u64;                   // the last failure's import code
 var xpp_xfail: u64;                  // 1: the last proposal failed in its execution
 var xpp_t0: u64;                     // the proposal's start (us)
-var xpp_xns: u64;                    // execution ns a tx (moving average)
+var xpp_xns: u64;                    // execution+root ns a tx (moving average)
 var xpp_zns: u64;                    // seal ns a tx
 var xpp_xs_max: u64;                 // the largest execution sample learned (ns a tx, before XPP_XNS_MAX)
 var xpp_selcap: u64;
@@ -1805,7 +1805,11 @@ var xpp_busy: u64;
             xpp_xns = xs;
             xpp_zns = zs;
         } else {
-            xpp_xns = wadd(wmul(xpp_xns, 3), xs) / 4;
+            if xs > xpp_xns {
+                xpp_xns = wadd(xpp_xns, xs) / 2;
+            } else {
+                xpp_xns = wadd(wmul(xpp_xns, 3), xs) / 4;
+            }
             xpp_zns = wadd(wmul(xpp_zns, 3), zs) / 4;
         }
     }

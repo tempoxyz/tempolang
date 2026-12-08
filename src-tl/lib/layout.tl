@@ -651,6 +651,9 @@ fn ly_count(p: u64) -> u64 {
         return ly_r3(0);
     }
     if p == LY_R3D3 {
+        if n <= 1 {
+            return 1;
+        }
         let w = ly_clamp(n / 2, LY_FLOOR, 16);
         let mw = m / 4 / 1536;
         if mw < w {

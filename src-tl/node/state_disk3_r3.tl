@@ -525,7 +525,7 @@ fn d3s_start() -> u64 {
         d3s_nw = R3_WMAX;
     }
     ly_use(LY_R3D3, d3s_nw);
-    d3s_flush = d3s_env(bufaddr(d3s_k_fl), 15, n, 4096);
+    d3s_flush = d3s_env(bufaddr(d3s_k_fl), 15, n, 256);
     let pv = d3s_env(bufaddr(d3s_k_prov), 14, n, 3);
     d3s_pauto = D3sPauto.Off;
     if pv == 4 {
@@ -548,7 +548,10 @@ fn d3s_start() -> u64 {
     d3s_mib = d3s_env(bufaddr(d3s_k_mib), 13, n, d3s_mib_def(ly_mib(), d3s_nw, d3s_env(bufaddr(d3s_k_share), 15, n, 25)));
     d3s_xu = d3s_env(bufaddr(d3s_k_xu), 12, n, 0);
     // before r3 starts: its workers inherit it
-    r3_config_pf(d3s_env(bufaddr(d3s_k_pf), 12, n, 0));
+    r3_config_pf(d3s_env(bufaddr(d3s_k_pf), 12, n, 1));
+    if d3s_inl == 0 && ly_cpus() <= wadd(d3s_nw, 1) {
+        r3_config(0, 64);
+    }
     // TL_D3_R3_SPLIT=1: load-based regions (store/r3.tl r3_config_split),
     // planned over the stager's workers; off by default. Before r3_start,
     // which maps the split table and the overlay the workers inherit

@@ -174,6 +174,9 @@ fn xgg_full_after(ok: u64) -> u64 {
     if xgg_full == 3 {
         skip = xgg_q_full();
     }
+    if vt_build_ms > 0 && pr_ms > vt_build_ms {
+        skip = 0;
+    }
     if skip == 1 {
         vg_block_ms = 0;
         xgg_n_full = wadd(xgg_n_full, 1);
