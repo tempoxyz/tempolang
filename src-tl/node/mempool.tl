@@ -93,6 +93,7 @@ var mp_inc: [u64; MP_INC];        // first 8 hash bytes of included txs
 var mp_inc_n: u64;
 var mp_hk: u64;                   // the tables' key (nd_random64 at mp_init)
 @keyed(mp_hk) var mp_ix: [u64; MP_IXN];         // live entries: slot + 1, 0 empty
+@keyed(mp_hk) var mp_ixh: [u64; MP_IXN];        // a live cell's entry's home (mp_ix_hole reads it, not the entry's key)
 @keyed(mp_hk) var mp_incx: [u64; MP_INCXN];     // included keys, 0 empty
 var mp_lb: u64;
 var mp_ll: u64;
@@ -203,7 +204,8 @@ fn mp_occ_full() -> u64 {
 }
 
 @keyed(mp_hk) fn mp_ix_put(s: u64) -> u64 {
-    let i = mp_home(mp_h64[s], MP_IXN) & (MP_IXN - 1);
+    let hm = mp_home(mp_h64[s], MP_IXN) & (MP_IXN - 1);
+    let i = hm;
     let n = 0;
     while n < MP_IXN && mp_ix[i] != 0 fuel MP_IXN {
         n = n + 1;
@@ -213,6 +215,7 @@ fn mp_occ_full() -> u64 {
         rt_fatal(97);                   // full table: halts where the old probe ran out of fuel
     }
     mp_ix[i] = s + 1;
+    mp_ixh[i] = hm;
     return 0;
 }
 
@@ -236,10 +239,11 @@ fn mp_occ_full() -> u64 {
             rt_fatal(99);                   // a cell holds a slot + 1
             return 0;
         }
-        let k = mp_home(mp_h64[v - 1], MP_IXN) & (MP_IXN - 1);
+        let k = mp_ixh[j] & (MP_IXN - 1);
         // v may move to i when its home is not in (i, j] (cyclically)
         if (i <= j && (k <= i || k > j)) || (i > j && k <= i && k > j) {
             mp_ix[i & (MP_IXN - 1)] = v;
+            mp_ixh[i & (MP_IXN - 1)] = k;
             i = j;
         }
     }
@@ -274,7 +278,13 @@ fn mp_occ_full() -> u64 {
 
 // The included set: key k (nonzero) present, 1.
 @keyed(mp_hk) @halts("unreviewed") fn mp_incx_has(k: u64) -> u64 {
-    let i = mp_home(k, MP_INCXN) & (MP_INCXN - 1);
+    return mp_incx_has_h(k, mp_home(k, MP_INCXN));
+}
+
+// mp_incx_has, mp_incx_put and mp_incx_del with k's home hm given (nd_khome's
+// under MP_IXN or MP_INCXN: the masks agree below MP_INCXN).
+@keyed(mp_hk) @halts("unreviewed") fn mp_incx_has_h(k: u64, hm: u64) -> u64 {
+    let i = hm & (MP_INCXN - 1);
     let n = 0;
     while n < MP_INCXN && mp_incx[i] != 0 fuel MP_INCXN {
         n = n + 1;
@@ -290,7 +300,11 @@ fn mp_occ_full() -> u64 {
 }
 
 @keyed(mp_hk) fn mp_incx_put(k: u64) -> u64 {
-    let i = mp_home(k, MP_INCXN) & (MP_INCXN - 1);
+    return mp_incx_put_h(k, mp_home(k, MP_INCXN));
+}
+
+@keyed(mp_hk) fn mp_incx_put_h(k: u64, hm: u64) -> u64 {
+    let i = hm & (MP_INCXN - 1);
     let n = 0;
     while n < MP_INCXN && mp_incx[i] != 0 fuel MP_INCXN {
         n = n + 1;
@@ -337,7 +351,11 @@ fn mp_occ_full() -> u64 {
 }
 
 @keyed(mp_hk) fn mp_incx_del(k: u64) -> u64 {
-    let i = mp_home(k, MP_INCXN) & (MP_INCXN - 1);
+    return mp_incx_del_h(k, mp_home(k, MP_INCXN));
+}
+
+@keyed(mp_hk) fn mp_incx_del_h(k: u64, hm: u64) -> u64 {
+    let i = hm & (MP_INCXN - 1);
     let n = 0;
     while n < MP_INCXN && mp_incx[i] != 0 fuel MP_INCXN {
         n = n + 1;
@@ -477,6 +495,12 @@ fn mp_enable() -> u64 {
 }
 
 fn mp_drop(s: u64) -> u64 {
+    return mp_drop_at(s, MP_IXN);
+}
+
+// mp_drop of slot s whose mp_ix cell is i when mp_ix[i] holds it (mp_find_h's
+// mp_fi), else found again (i = MP_IXN: not known).
+@keyed(mp_hk) fn mp_drop_at(s: u64, i: u64) -> u64 {
     if s >= MP_N {
         rt_fatal(99);
         return 0;
@@ -489,7 +513,11 @@ fn mp_drop(s: u64) -> u64 {
             return 0;
         }
         mp_live = lv - 1;
-        mp_ix_del(s);
+        if i < MP_IXN && mp_ix[i] == s + 1 {
+            mp_ix_hole(i);
+        } else {
+            mp_ix_del(s);
+        }
         mp_vb_unlink(s);
     }
     let h = mp_head;
@@ -555,10 +583,12 @@ fn mp_compact() -> u64 {
     return 0;
 }
 
-// The live entry with hash h32, or MP_NONE.
-@keyed(mp_hk) @span(h32, 32) fn mp_find(h32: u64) -> u64 {
+// mp_find with h32's home hm given (nd_khome's under MP_IXN: mp_seen_n's
+// lookahead); the cell it was found at in mp_fi.
+var mp_fi: u64;
+@keyed(mp_hk) @span(h32, 32) fn mp_find_h(h32: u64, hm: u64) -> u64 {
     let k = mp_key(h32);
-    let i = mp_home(k, MP_IXN) & (MP_IXN - 1);
+    let i = hm & (MP_IXN - 1);
     let n = 0;
     while n < MP_IXN && mp_ix[i] != 0 fuel MP_IXN {
         n = n + 1;
@@ -569,6 +599,7 @@ fn mp_compact() -> u64 {
         }
         let s = v - 1;
         if mp_h64[s] == k && mem_eq(mp_hash_of(s), h32, 32) == 1 {
+            mp_fi = i;
             return s;
         }
         i = (i + 1) & (MP_IXN - 1);
@@ -577,6 +608,11 @@ fn mp_compact() -> u64 {
         rt_fatal(97);                       // full table: where the old loop ran out of fuel
     }
     return MP_NONE;
+}
+
+// The live entry with hash h32, or MP_NONE.
+@keyed(mp_hk) @span(h32, 32) fn mp_find(h32: u64) -> u64 {
+    return mp_find_h(h32, mp_home(mp_key(h32), MP_IXN));
 }
 
 // The one live entry whose hash begins with the 8 bytes k (mp_h64, as
@@ -1508,15 +1544,57 @@ fn mp_hx_pclear(n: u64) -> u64 {
 }
 
 // The first n hashes of mp_hx were included.
+// Hashes are taken MP_PFD ahead: each one's home (one SipHash for both
+// tables, kept in mp_pfk) and its tables' cells prefetched, and MP_PFD2
+// ahead the slot its live cell names (its mp_h64 key and hash), so the
+// lookups below find their lines in cache instead of a miss each (9.6% of
+// the xe leader's samples were these lookups).
+const MP_PFD = 12;
+const MP_PFD2 = 4;
+var mp_pfk: [u64; 16];            // position k's home (k & 15), from mp_seen_pf
+var mp_pfv: [u64; 16];            // its mp_ix cell, read ahead (the load is the prefetch)
+var mp_pfi: [u64; 16];            // its mp_incx cell, likewise
+@keyed(mp_hk) @pre(k < MP_HXN) fn mp_seen_pf(k: u64) -> u64 {
+    let hm = nd_khome(mp_hk, mp_key(mp_hxp(k)), MP_IXN);
+    mp_pfk[k & 15] = hm;
+    mp_pfv[k & 15] = mp_ix[hm & (MP_IXN - 1)];
+    mp_pfi[k & 15] = mp_incx[hm & (MP_INCXN - 1)];
+    return 0;
+}
+
+@pre(k < MP_HXN) fn mp_seen_pf2(k: u64) -> u64 {
+    let v = mp_pfv[k & 15];
+    if v != 0 && v <= MP_N {
+        mp_pfi[k & 15] = mp_pfi[k & 15] ^ (mp_h64[v - 1] & 0);
+        if mp_h != 0 {
+            prefetch(wadd(mp_h, 32 * (v - 1)));
+        }
+    }
+    return 0;
+}
+
 @effect(final) fn mp_seen_n(n: u64) -> u64 {
+    let p = 0;
+    while p < MP_PFD && p < n && p < MP_HXN fuel MP_PFD {
+        mp_seen_pf(p);
+        p = p + 1;
+    }
     let k = 0;
     while k < n && k < MP_HXN fuel MP_HXN {
+        let ka = wadd(k, MP_PFD);
+        if ka < n && ka < MP_HXN {
+            mp_seen_pf(ka);
+        }
+        let kb = wadd(k, MP_PFD2);
+        if kb < n && kb < MP_HXN {
+            mp_seen_pf2(kb);
+        }
         if mp_hx_pooled(k) == 1 {
             let h = mp_hxp(k);
             if mp_tr != 0 {
                 mp_tr_tx('C', h);
             }
-            mp_include(h);
+            mp_include_h(h, mp_pfk[k & 15]);
         } else {
             mp_n_hxskip = wadd(mp_n_hxskip, 1);
         }
@@ -1528,15 +1606,24 @@ fn mp_hx_pclear(n: u64) -> u64 {
 
 // The transaction with hash h32 was included: remember it (the last MP_INC)
 // and drop its live entry.
-@span(h32, 32) fn mp_include(h32: u64) -> u64 {
+@keyed(mp_hk) @span(h32, 32) fn mp_include(h32: u64) -> u64 {
+    return mp_include_h(h32, nd_khome(mp_hk, mp_key(h32), MP_IXN));
+}
+
+// mp_include with h32's home hm given (nd_khome's under MP_IXN, which masks
+// to its MP_INCXN home too); each ring entry's home kept (mp_inch) for its
+// removal.
+var mp_inch: [u64; MP_INC];       // mp_inc[r]'s home
+@keyed(mp_hk) @span(h32, 32) fn mp_include_h(h32: u64, hm: u64) -> u64 {
     let hk = mp_key(h32);
-    if hk != 0 && mp_incx_has(hk) == 0 {
+    if hk != 0 && mp_incx_has_h(hk, hm) == 0 {
         let r = mp_inc_n % MP_INC;
         if mp_inc[r] != 0 {
-            mp_incx_del(mp_inc[r]);
+            mp_incx_del_h(mp_inc[r], mp_inch[r]);
         }
         mp_inc[r] = hk;
-        mp_incx_put(hk);
+        mp_inch[r] = hm;
+        mp_incx_put_h(hk, hm);
         let ni = mp_inc_n;
         if ni >= MP_NONE {
             rt_fatal(99);                   // where the old increment trapped
@@ -1545,10 +1632,10 @@ fn mp_hx_pclear(n: u64) -> u64 {
         mp_inc_n = ni + 1;
     }
     if mp_live > 0 {
-        let s = mp_find(h32);
+        let s = mp_find_h(h32, hm);
         if s != MP_NONE {
             mp_n_seen = wadd(mp_n_seen, 1);
-            mp_drop(s);
+            mp_drop_at(s, mp_fi);
         }
     }
     return 0;
