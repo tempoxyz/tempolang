@@ -381,12 +381,23 @@ fn xbg_take(n: u64) -> u64 {
     return xsv_n_big;
 }
 
+// TL_XE_SEALH's value when it is unset: 1 (both seal roots on the
+// helper) for xe's hot segment, TL_XE=3, which the 300k A/B measured;
+// 0 for every other mode and for a node without TL_XE (a replay's
+// validator), which runs the seal's roots on L as before.
+fn xsv_sh_def() -> u64 {
+    if imp_env(bufaddr(xe_k1), 6, 0) == 3 {
+        return 1;
+    }
+    return 0;
+}
+
 @once fn xsv_init() -> u64 {
     if xsv_ready_once == XsvReady.Ready {
         return 0;
     }
     xsv_ready_once = XsvReady.Ready;
-    if xe_getenv(bufaddr(xe_k1), 6) == 4 || xe_getenv(bufaddr(xsv_k_th), 11) != 0 || xe_getenv(bufaddr(xsv_k_sh), 12) != 0 {
+    if xe_getenv(bufaddr(xe_k1), 6) == 4 || xe_getenv(bufaddr(xsv_k_th), 11) != 0 || imp_env(bufaddr(xsv_k_sh), 12, xsv_sh_def()) != 0 {
         // TL_XE=4: shared, so the sealer process forked later (src-tl/xe/xe_x4.tl)
         // reads the records and raw bytes the feed writes after its fork;
         // TL_XE_TXRH and TL_XE_SEALH: so does the transactions root's helper (xe_pipe.tl

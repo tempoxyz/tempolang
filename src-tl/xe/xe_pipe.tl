@@ -149,8 +149,8 @@ var xpp_th_m1: [u8; 80] = "xe: TL_XE_TXRH=2: the helper's transactions root diff
 var xpp_th_m2: [u8; 80] = "xe: TL_XE_TXRH: the raw bytes are not shared: the root stays on L";
 
 // TL_XE_SEALH (read once, at xpp_th_start, with TL_XE_TXRH): both of the
-// seal's tries on xe_seal.tl's helper. 0 (the default): as TL_XE_TXRH
-// says. 1: the transactions root as TL_XE_TXRH=1 (whatever TL_XE_TXRH
+// seal's tries on xe_seal.tl's helper. 0: as TL_XE_TXRH says. 1 (the
+// default under TL_XE=3, xe_src.tl xsv_sh_def): the transactions root as TL_XE_TXRH=1 (whatever TL_XE_TXRH
 // says), and the receipts root as well. Receipts follow the execution, so
 // the build (node/import.tl imp_execute, at xe_rroot, after r3's early
 // close, state_root_pre) copies the receipts trie's values into the
@@ -1171,7 +1171,7 @@ fn xpp_th_start() -> u64 {
     xpp_rch = XppTh.Off;
     let m = imp_env(bufaddr(xsv_k_th), 11, 0);
     // TL_XE_SEALH: both roots
-    let rh = imp_env(bufaddr(xsv_k_sh), 12, 0);
+    let rh = imp_env(bufaddr(xsv_k_sh), 12, xsv_sh_def());
     if rh > m {
         m = rh;
     }
