@@ -600,7 +600,7 @@ verify)
     # run's block store: it replays every stored block from the genesis, each
     # executed and its roots checked (node/val_glue.tl vg_store_replay; the
     # blocks are read one at a time, whatever the store's size: a node input
-    # holds at most IN_CAP, 256 MiB, of them)
+    # holds at most IN_CAP, 2 GiB, of them)
     # a free consensus port (from VERIFY_PORT, 18990): a validator a previous
     # replay started may still hold its port for a moment
     vport=${VERIFY_PORT:-18990}; i=0

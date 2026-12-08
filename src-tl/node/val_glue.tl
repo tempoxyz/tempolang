@@ -1614,6 +1614,7 @@ fn vg_cj_line(mode: u64) -> u64 {
 // one clock read's cost on this machine, each timed span holding about one.
 var vg_k_np: [u8; 16] = "TL_NETPROF=";
 var vg_m_np: [u8; 32] = "node: netprof on clock_ns=";
+var vg_m_intr: [u8; 40] = "node: input over IN_CAP: tail dropped\n";
 // TL_NSEND: sender processes seal and write every peer's records
 // (net/peers.tl np_nq_start; docs/engine/sender.md), on by default when
 // the node has peers at start (TL_NSEND=0 turns them off; a node without
@@ -1863,6 +1864,13 @@ fn node_start(gen: u64) -> u64 {
     imp_epoch_len = ep_len;
     if_epoch_len = ep_len;
     read_in();
+    if in_trunc != InTrunc.Whole {
+        // the input is longer than IN_CAP: its complete lines are kept and
+        // the rest dropped, so the chain followed ends early; say so (a
+        // caller checking the tip, scripts/node-build/bench.sh CHECK=1,
+        // reports it)
+        na_eputs(bufaddr(vg_m_intr), 40);
+    }
     pb_sver_conf();                 // TL_SVER=1: xe's build streams its parts (node/pr_bp.tl)
     vg_state_presize();
     vg_recw = ly_count(LY_RCW);

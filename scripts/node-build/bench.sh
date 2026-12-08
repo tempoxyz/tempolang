@@ -263,6 +263,9 @@ if [ "$CHECK" = 1 ]; then
   # the checker must not have rooted with r3 (VR3=0 runs without it)
   [ "$VR3" = 1 ] || ! grep -q '^state_full: r3 roots' "$W/check" "$W/check.err" || { echo "bench: CHECK: the checker rooted with r3" >&2; ok=0; }
   [ $ok = 1 ] || grep '^node:' "$W/check" | tail -3 >&2
+  # a chain longer than the validator's input buffer (node/vectors.tl
+  # IN_CAP) is followed only up to the last block it holds
+  ! grep -q '^node: input over IN_CAP' "$W/check.err" || { echo "bench: CHECK: the chain ($(wc -c < "$W/chain") bytes) is over the validator's input buffer (src-tl/node/vectors.tl IN_CAP): it imported a prefix only" >&2; ok=0; }
   echo "RESULT check all_ok=$ok blocks=$N builder_r3=$BR3 checker_r3=$VR3$([ "$VR3" = 1 ] && echo " self=1")"
   # verify: each imported block's execution (the validator's "node: vx"
   # lines) for the blocks of at least 1000 transactions; ms_15k is a

@@ -4,8 +4,10 @@
 
 @deterministic;
 
-// the input line buffer and a raw block: 32 and 8 MiB in wasm (tl0c/parse.tl TL_WASM)
-const IN_CAP = 268435456 - TL_WASM * (268435456 - 33554432) - TL_WASM_TF * (33554432 - 2359296);
+// the input line buffer: 2 GiB native (a CHECK=1 bench chain of 400k
+// transactions is 302 MB of B/R hex, ~750 bytes a transaction), 32 MiB in
+// wasm (tl0c/parse.tl TL_WASM)
+const IN_CAP = 2147483648 - TL_WASM * (2147483648 - 33554432) - TL_WASM_TF * (33554432 - 2359296);
 var inb: [u8; IN_CAP];
 var in_len: Len;
 var ip: u64;

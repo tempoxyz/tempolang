@@ -11,7 +11,7 @@ mkdir -p "$SCR" "$WD/w" "$WD/bins" "$WD/frozen" "$WD/xe1m-base"
 LOG=$SCR/eval.log; : > "$LOG"
 COMMON="XE_PIPE=1 XE=3 FULL_R3=1 CHECK=1 TXG=1 TS0=1796000000 VALID=25"
 # scenario name -> "ACCOUNTS PER FEED"
-declare -A SC=( [big]="100000 4 0" [feed]="50000 8 20000" [wide]="150000 2 0" [quick]="50000 4 0" [holdout]="120000 3 40000" )
+declare -A SC=( [big]="100000 4 0" [feed]="50000 8 20000" [wide]="200000 2 0" [quick]="50000 4 0" [holdout]="120000 3 40000" )
 fail() { python3 - "$OUT" "$1" "$2" <<'PY'
 import json,sys
 json.dump({"ok":False,"stage":sys.argv[2],"score":0.0,"scenarios":{},"metrics":{},"feedback":sys.argv[3][-6000:]},open(sys.argv[1],"w"))
