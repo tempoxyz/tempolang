@@ -2145,6 +2145,7 @@ fn main() -> u64 {
     }
     nb_txb = nb_txb_new();
     if_txquiet = 1;
+    if_nohist = 1;                     // no RPC here: no older blocks' proofs to file (node/fpx.tl)
     pr_init();
     nb_blk = pr_buf;
     mp_enable();
