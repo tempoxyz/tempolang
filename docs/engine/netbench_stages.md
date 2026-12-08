@@ -544,6 +544,15 @@ Same box, chain and flags, head 4e3ba10a8 against it with the prefetch, 6 interl
 6 of 6 (4 of 6 in an earlier set on the cache's branch). State in memory (memfd, no datadir) in every
 figure of this section.
 
+**Verify's kernel fill prefetches its accounts and balances (xe/xe_x3.tl x3_fpf), Dec 8 2026.** x3v_hot's
+fill loop (x3_acc and x3_bal per hot transaction) read each sender's and recipient's index record, kernel
+row and cached balance records cold; with state in memory xn_pf_on() is 0, so x3_pf_block's batched
+prefetch is skipped. x3_fpf starts them ahead (index records and kernel rows 8 ahead, the XA_HB handles'
+records 4 ahead). Same box, chain and flags, 674600894 against it with the fill prefetch, 12 interleaved
+pairs: 4.18/4.21/4.25/4.27/4.28/4.20/4.20/4.21/4.25/4.12/4.50/4.19 vs
+4.12/4.26/4.41/4.15/4.18/4.14/4.10/4.16/4.18/4.15/4.30/4.17 us/tx (medians 4.21 vs 4.165), lower in 9 of
+12. State in memory (memfd, no datadir).
+
 ## The live-pool fix (mp_live != 0) at c2918ebe1, AWS A/B, 2026-12-08
 
 **Landed as a bug fix: the consensus thread 0.979 to 0.933 us/tx (window, median of 12

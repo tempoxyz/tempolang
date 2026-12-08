@@ -1290,6 +1290,36 @@ fn x3_rm_mask() -> u64 {
     return 1;
 }
 
+
+// x3v_hot's fill of position i (x3_acc's and x3_bal's reads) started ahead:
+// stage 0 the sender's and recipient's index records and kernel rows, stage 1
+// the balance records their cached handles name (XA_HB). Hints only.
+@pre(i < PR_MAXTX) fn x3_fpf(i: u64, st: u64) -> u64 {
+    if x3_rsn[i] != 0 {
+        return 0;
+    }
+    let r = x3_rec(i);
+    let s = xr_sender_idx(r);
+    let d = xr_recip_idx(r);
+    let tk = xr_token_col(r);
+    let fc = xr_fee_col(r);
+    if s >= XI_MAX || d >= XI_MAX || tk >= XE_NTOK || fc >= XE_NTOK {
+        return 0;
+    }
+    let rs = xi_rec(s);
+    let rd = xi_rec(d);
+    if st == 0 {
+        prefetch(rs + XA_HB);
+        prefetch(rd + XA_HB);
+        prefetch(x3_ar(s));
+        prefetch(x3_ar(d));
+        return 0;
+    }
+    xn_hpf(load64(rs + XA_HB + 8 * fc));
+    xn_hpf(load64(rs + XA_HB + 8 * tk));
+    xn_hpf(load64(rd + XA_HB + 8 * tk));
+    return 0;
+}
 // Account i's balance in token t into its kernel cell, once an epoch (after
 // x3_acc(i)): 2^128 or more marks it XF_WIDE (the generic path). The fee
 // manager's are xe_fee's, every block. 1 when the state answered.
