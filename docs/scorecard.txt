@@ -26,7 +26,7 @@ max spec_only_twins 6
 # proven_lines went from 24727 to 24376 with the same 18 modules proven: gen0
 # emits its scratch accessors and P_ws over static arrays, one-line bodies
 # where each allocated on first use.
-min proven_lines 24376
+min proven_lines 24382
 
 # Files the node's build scripts name that no counted build links (the
 # scorecard fails on any other such file: scripts/scorecard.sh counts every

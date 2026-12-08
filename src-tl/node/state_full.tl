@@ -978,6 +978,22 @@ fn sf_seal_pf(j: u64, jn: u64) -> u64 {
     return bufaddr(sf_ov_dg) + 32 * o;
 }
 
+// x's place on the path the tables are at, plus 1 (0: not on it), with no
+// block open.
+fn sf_onpath(x: u64) -> u64 {
+    if st_in_block == StBlock.Open || x >= SF_OV_MAX {
+        return 0;
+    }
+    let d = 0;
+    while d < sf_depth && d < SF_OV_MAX fuel SF_OV_MAX {
+        if sf_path[d] == x {
+            return d + 1;
+        }
+        d = d + 1;
+    }
+    return 0;
+}
+
 // 1 when overlay i is x or descends from it.
 fn sf_under(i: u64, x: u64) -> u64 {
     let c = i;
@@ -1059,7 +1075,15 @@ fn sf_under(i: u64, x: u64) -> u64 {
         return IfRes.Invalid;
     }
     sf_lazy_set(0);
-    sf_position(x);
+    // x on the path the tables are at (the finalized block under the one
+    // sealed since): the overlays past it stay applied and the head is due
+    // (sf_lazy, as ovl_home_lazy), so the next build on them puts nothing
+    // back; else the tables go to x
+    let j = sf_onpath(x);
+    if j == 0 {
+        sf_position(x);
+        j = sf_depth;
+    }
     if st_fetch == 1 {
         // the disk store (node/state_disk2.tl): the path is final
         st_back(StBack.Final, sf_ov_num[x], 0, 0);
@@ -1068,13 +1092,13 @@ fn sf_under(i: u64, x: u64) -> u64 {
     // oldest first, as a commit's write set (op 5)
     if sf_m2on() == 1 {
         let g = 0;
-        while g < sf_depth fuel SF_OV_MAX {
+        while g < j && g < sf_depth fuel SF_OV_MAX {
             sf_m2_ovl(sf_path[g]);
             g = g + 1;
         }
     }
     let h = 0;
-    while h < sf_depth fuel SF_OV_MAX {
+    while h < j && h < sf_depth fuel SF_OV_MAX {
         let o = sf_path[h];
         if if_nohist == 0 {
             sfh_file(sf_ov_first[o], sf_ov_num[o], sf_ov_rs[o], sf_ov_rn[o]);
@@ -1110,7 +1134,17 @@ fn sf_under(i: u64, x: u64) -> u64 {
         }
         i = i + 1;
     }
-    sf_depth = 0;
+    // the path past x, its overlays still applied, is the path from the head
+    let r = 0;
+    while wadd(j, r) < sf_depth && r < SF_OV_MAX fuel SF_OV_MAX {
+        sf_path[r] = sf_path[wadd(j, r) & (SF_OV_MAX - 1)];
+        r = r + 1;
+    }
+    sf_depth = r;
+    if r > 0 {
+        sf_lazy_set(1);
+        sf_n_lazy = wadd(sf_n_lazy, 1);
+    }
     st_cp32(bufaddr(sf_hb), d32);
     // the tries at the committed overlay are at the head now; at the old
     // head, or at a freed overlay, they are not
@@ -1188,6 +1222,8 @@ fn sf_compact() -> u64 {
 }
 
 @total fn ovl_on() -> u64 { return 1; }
+// 1 when ovl_commit of an overlay on the tables' path keeps the ones past it applied (node/voter.tl vt_fin_kept).
+@total fn ovl_keeps() -> u64 { return 1; }
 
 @span(d32, 32) fn ovl_has(d32: u64) -> u64 {
     sf_init();

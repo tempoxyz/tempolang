@@ -3499,12 +3499,41 @@ var vt_fus_rpc: u64;
 // from their overlays (executing those that have none), each executed once
 // more on the committed state when the RPC wants its receipts and its own
 // execution's were not kept (vt_rx_load).
+// 1 when each of the n blocks vt_fin_ovl finalizes has its overlay (ovl_on,
+// a tip): none is executed to be finalized.
+var vt_n_fkeep: u64;
+@drain(VT_DEPTH) fn vt_fin_kept(n: u64) -> u64 {
+    if n == 0 || n > VT_DEPTH || ovl_keeps() != 1 || vt_have_tip != 1 {
+        return 0;
+    }
+    let i = 0;
+    while i < n && i < VT_DEPTH fuel VT_DEPTH {
+        if ovl_has(vt_dg(vt_link(i))) == 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
 @grant(decode) @effect(final) @drain(VT_DEPTH) fn vt_fin_ovl(n: u64) -> u64 {
     if n > VT_DEPTH {
         px_exit(70);
         return 0;
     }
-    let e = vt_at(n, 0, 0);
+    // each block with its overlay: committed where the tables are (state_full
+    // ovl_commit keeps the overlays sealed since applied), not positioned at
+    // the last of them first only to put the next build's parent back; a
+    // block executed again below positions itself
+    let e = 0;
+    let fk = vt_fin_kept(n);
+    if fk == 1 {
+        vt_settle(VtSite.At);
+        state_abort();
+        vt_n_fkeep = wadd(vt_n_fkeep, 1);
+    } else {
+        e = vt_at(n, 0, 0);
+    }
     let rx = vt_wants_receipts();
     let i = 0;
     while e == 0 && i < n fuel VT_DEPTH {
@@ -3571,7 +3600,13 @@ var vt_fus_rpc: u64;
     }
     vt_free_below();
     vt_prune();
-    vt_rewind_rec();
+    // committed where the tables were: the head lazily, the overlays
+    // sealed since left applied for the next build (vt_rewind_lazy)
+    if fk == 1 {
+        vt_rewind_lazy();
+    } else {
+        vt_rewind_rec();
+    }
     return 0;
 }
 
