@@ -370,6 +370,19 @@ fn rwp_poll_done(p: u64) -> u64 {
     return 1;
 }
 
+// Count of live RPC worker slots (rwp_pid[s] != 0).
+@total fn rwp_alive() -> u64 {
+    let n = 0;
+    let s = 0;
+    while s < RWP_MAX fuel RWP_MAX {
+        if rwp_pid[s] != 0 {
+            n = n + 1;
+        }
+        s = s + 1;
+    }
+    return n;
+}
+
 // The follower: workers that exited, their sockets closed (a hand-off
 // they sent before exiting is served first).
 @nondeterministic("reaps exited RPC workers (wait4), serves their last hand-offs and closes their sockets: worker lifecycle, outside block results") fn rwp_reap() -> u64 {
@@ -381,20 +394,16 @@ fn rwp_poll_done(p: u64) -> u64 {
                 rwp_pid[s] = 0;
                 let k = 0;
                 while rwp_sock[s] != 0 && k < 64 && rwp_ready(wsub(rwp_sock[s], 1)) == 1 fuel 64 {
-                    if rwp_recv(s) == 0 {
-                        break;
-                    }
+                    if rwp_recv(s) == 0 { break; }
                     k = k + 1;
                 }
-                if rwp_sock[s] != 0 {
-                    syscall6(3, wsub(rwp_sock[s], 1), 0, 0, 0, 0, 0);
+                if rwp_sock[s] != 0 { syscall6(3, wsub(rwp_sock[s], 1), 0, 0, 0, 0, 0); }
+                if rwp_wsk[s] != 0 { syscall6(3, wsub(rwp_wsk[s], 1), 0, 0, 0, 0, 0); }
+                if rwp_front == RwpFront.Front && s < FW_MAX {
+                    if fw_pep[s] != 0 { syscall6(3, wsub(fw_pep[s], 1), 0, 0, 0, 0, 0); fw_pep[s] = 0; }
+                    if fw_efd[s] != 0 { syscall6(3, wsub(fw_efd[s], 1), 0, 0, 0, 0, 0); fw_efd[s] = 0; }
                 }
-                if rwp_wsk[s] != 0 {
-                    syscall6(3, wsub(rwp_wsk[s], 1), 0, 0, 0, 0, 0);
-                }
-                rwp_sock[s] = 0;
-                rwp_wsk[s] = 0;
-                rwp_ret[s] = 0;
+                rwp_sock[s] = 0; rwp_wsk[s] = 0; rwp_ret[s] = 0;
             }
         }
         s = s + 1;

@@ -60,21 +60,27 @@ var ro_w: [u8; 256];            // scratch 32 x 8
 var ro_eh: [u8; 32];            // keccak("") (imp_ehash)
 
 // block overrides
+machine RoHas {
+    No, Set;
+    No -> Set;
+    Set -> Set;
+    * -> No;
+}
 var ro_b_on: u64;               // any block field (blockHash aside)
 var ro_b_num: u64;
-var ro_has_num: u64;
+var ro_has_num: RoHas;
 var ro_b_time: Timestamp;
-var ro_has_time: u64;
+var ro_has_time: RoHas;
 var ro_b_gl: u64;
-var ro_has_gl: u64;
+var ro_has_gl: RoHas;
 var ro_b_cb: [u8; 32];          // 20 used
-var ro_has_cb: u64;
+var ro_has_cb: RoHas;
 var ro_b_rnd: [u8; 32];
-var ro_has_rnd: u64;
+var ro_has_rnd: RoHas;
 var ro_b_bf: u64;
-var ro_has_bf: u64;
+var ro_has_bf: RoHas;
 var ro_b_blob: [u8; 32];        // BE
-var ro_has_blob: u64;
+var ro_has_blob: RoHas;
 @capacity(RO_BHMAX, full, 2048) var ro_bh_n: u64;
 var ro_bh_num: [u64; RO_BHMAX];
 var ro_bh_h: [u8; 8192];        // 32 per entry
@@ -107,13 +113,13 @@ var ro_blobw_save: [u8; 32];    // ev_blobfee
 
 @total fn ro_block_clear() -> u64 {
     ro_b_on = 0;
-    ro_has_num = 0;
-    ro_has_time = 0;
-    ro_has_gl = 0;
-    ro_has_cb = 0;
-    ro_has_rnd = 0;
-    ro_has_bf = 0;
-    ro_has_blob = 0;
+    ro_has_num = RoHas.No;
+    ro_has_time = RoHas.No;
+    ro_has_gl = RoHas.No;
+    ro_has_cb = RoHas.No;
+    ro_has_rnd = RoHas.No;
+    ro_has_bf = RoHas.No;
+    ro_has_blob = RoHas.No;
     ro_bh_n = 0;
     return 0;
 }
@@ -876,7 +882,7 @@ var ro_k_bh: [u8; 16] = "blockHash";
                 if ro_big == RoBig.Big {
                     ro_b_num = 18446744073709551615;
                 }
-                ro_has_num = 1;
+                ro_has_num = RoHas.Set;
             } else if rq_eq_at(a, n, ko, kn, ro_k_diffy) == 1 {
                 if ro_u256(v, vn, w) != 0 {
                     return 1;
@@ -886,23 +892,23 @@ var ro_k_bh: [u8; 16] = "blockHash";
                 if rq_bad == 1 {
                     return ro_bad();
                 }
-                ro_has_time = 1;
+                ro_has_time = RoHas.Set;
             } else if rq_eq_at(a, n, ko, kn, ro_k_gl) == 1 {
                 ro_b_gl = rq_qty(v, vn);
                 if rq_bad == 1 {
                     return ro_bad();
                 }
-                ro_has_gl = 1;
+                ro_has_gl = RoHas.Set;
             } else if rq_eq_at(a, n, ko, kn, ro_k_cb) == 1 || rq_eq_at(a, n, ko, kn, ro_k_cb2) == 1 {
                 if ro_fixed(v, vn, ro_b_cb, 20) != 0 {
                     return 1;
                 }
-                ro_has_cb = 1;
+                ro_has_cb = RoHas.Set;
             } else if rq_eq_at(a, n, ko, kn, ro_k_rnd) == 1 || rq_eq_at(a, n, ko, kn, ro_k_rnd2) == 1 {
                 if ro_fixed(v, vn, ro_b_rnd, 32) != 0 {
                     return 1;
                 }
-                ro_has_rnd = 1;
+                ro_has_rnd = RoHas.Set;
             } else if rq_eq_at(a, n, ko, kn, ro_k_bf) == 1 || rq_eq_at(a, n, ko, kn, ro_k_bf2) == 1 {
                 if ro_u256(v, vn, w) != 0 {
                     return 1;
@@ -911,7 +917,7 @@ var ro_k_bh: [u8; 16] = "blockHash";
                 if ro_big == RoBig.Big {
                     ro_b_bf = 18446744073709551615;
                 }
-                ro_has_bf = 1;
+                ro_has_bf = RoHas.Set;
             } else if rq_eq_at(a, n, ko, kn, ro_k_blob) == 1 {
                 if ro_u256(v, vn, ro_b_blob) != 0 {
                     return 1;
@@ -936,7 +942,7 @@ var ro_k_bh: [u8; 16] = "blockHash";
                         j = j + 1;
                     }
                 }
-                ro_has_blob = 1;
+                ro_has_blob = RoHas.Set;
             } else if rq_eq_at(a, n, ko, kn, ro_k_br) == 1 || rq_eq_at(a, n, ko, kn, ro_k_br2) == 1 {
                 if ro_fixed(v, vn, w, 32) != 0 {
                     return 1;
@@ -954,7 +960,11 @@ var ro_k_bh: [u8; 16] = "blockHash";
     if done == 0 {
         return ro_bad();
     }
-    ro_b_on = ro_has_num | ro_has_time | ro_has_gl | ro_has_cb | ro_has_rnd | ro_has_bf | ro_has_blob;
+    if ro_has_num == RoHas.Set || ro_has_time == RoHas.Set || ro_has_gl == RoHas.Set || ro_has_cb == RoHas.Set || ro_has_rnd == RoHas.Set || ro_has_bf == RoHas.Set || ro_has_blob == RoHas.Set {
+        ro_b_on = 1;
+    } else {
+        ro_b_on = 0;
+    }
     return 0;
 }
 
@@ -964,19 +974,19 @@ fn ro_env(base: u64) -> u64 {
         return base;
     }
     mem_copy(ro_benv, base, BE_SIZE);
-    if ro_has_num == 1 {
+    if ro_has_num == RoHas.Set {
         span_st64(ro_benv, BE_SIZE / 8, BE_NUMBER / 8, ro_b_num);
     }
-    if ro_has_time == 1 {
+    if ro_has_time == RoHas.Set {
         span_st64(ro_benv, BE_SIZE / 8, BE_TIMESTAMP / 8, ro_b_time);
     }
-    if ro_has_gl == 1 {
+    if ro_has_gl == RoHas.Set {
         span_st64(ro_benv, BE_SIZE / 8, BE_GAS_LIMIT / 8, ro_b_gl);
     }
-    if ro_has_bf == 1 {
+    if ro_has_bf == RoHas.Set {
         span_st64(ro_benv, BE_SIZE / 8, BE_BASE_FEE / 8, ro_b_bf);
     }
-    if ro_has_cb == 1 {
+    if ro_has_cb == RoHas.Set {
         let j = 0;
         while j < 32 fuel 32 {
             ro_benv[BE_COINBASE + j] = 0;
@@ -984,7 +994,7 @@ fn ro_env(base: u64) -> u64 {
         }
         mem_copy(mem_sl(ro_benv, BE_SIZE, BE_COINBASE, 20), ro_b_cb, 20);
     }
-    if ro_has_rnd == 1 {
+    if ro_has_rnd == RoHas.Set {
         mem_copy(mem_sl(ro_benv, BE_SIZE, BE_PREVRANDAO, 32), ro_b_rnd, 32);
     }
     return bufaddr(ro_benv);
@@ -999,12 +1009,12 @@ fn ro_begin(num: u64) -> u64 {
     if ro_any() == 0 {
         return 0;
     }
-    if ro_has_num == 1 {
+    if ro_has_num == RoHas.Set {
         let w = mem_sl(ro_w, 256, 192, 32);
         w_set64(w, ro_b_num);
         env_set(ENV_NUMBER, w);
     }
-    if ro_has_blob == 1 {
+    if ro_has_blob == RoHas.Set {
         w_copy(ro_blobw_save, ev_blobfee);
         tp_blobfee_fixed = 1;
         w_from_be(ev_blobfee, ro_b_blob, 0, 32);
@@ -1031,7 +1041,7 @@ fn ro_begin(num: u64) -> u64 {
 }
 
 fn ro_end() -> u64 {
-    if ro_has_blob == 1 {
+    if ro_has_blob == RoHas.Set {
         w_copy(ev_blobfee, ro_blobw_save);
     }
     tp_blobfee_fixed = ro_blob_save;
@@ -1046,6 +1056,4 @@ fn ro_end() -> u64 {
     }
     return 0;
 }
-
-unitless ro_has_time "a 0/1 flag: the block override set a timestamp";
 unitless ro_err_len "writes the serde 'invalid length' error and returns its status, not a length";

@@ -505,9 +505,6 @@ var tk_h2: [u8; 32];    // the V2 hash
     if TxType(pool_o(t)) != TxType.Tempo {
         return 0;
     }
-    if tx_sighash(t, bufaddr(tk_h)) != 0 {
-        return 0;
-    }
     let f = fld(pool_v(t), T_SIG);
     let n = pool_l(f);
     let a = pool_span(f, n);
@@ -515,6 +512,9 @@ var tk_h2: [u8; 32];    // the V2 hash
         return 0;
     }
     if sg_user == 0 {
+        return 0;
+    }
+    if tx_sighash(t, bufaddr(tk_h)) != 0 {
         return 0;
     }
     if sg_type == SigType.Keychain2 {

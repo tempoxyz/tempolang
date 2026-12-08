@@ -228,8 +228,12 @@ fn rh_ready(fd: u64) -> u64 {
     }
     mem_st64(bufaddr(rh_pfd), RH_PN, 0, fd0 | (1 << 32));
     // with read workers (node/rpc_workers.tl) they accept, the follower
-    // serves what they hand it
-    if rwp_n == 0 {
+    // serves what they hand it; fall back to direct accept if none are alive
+    let direct = 0;
+    if rwp_n == 0 || rwp_alive() == 0 {
+        direct = 1;
+    }
+    if direct == 1 {
         mem_st64(bufaddr(rh_pfd), RH_PN, 1, wsub(rh_lfd, 1) | (1 << 32));
     } else {
         mem_st64(bufaddr(rh_pfd), RH_PN, 1, 4294967295 | (1 << 32));
@@ -265,7 +269,7 @@ fn rh_ready(fd: u64) -> u64 {
     }
     // the second listener (rh_listen2), last
     let nl2 = 0;
-    if rwp_n == 0 && rh_lfd2 != 0 && np < RH_PN {
+    if direct == 1 && rh_lfd2 != 0 && np < RH_PN {
         nl2 = np;
         mem_st64(bufaddr(rh_pfd), RH_PN, np, wsub(rh_lfd2, 1) | (1 << 32));
         np = np + 1;
@@ -553,12 +557,10 @@ const RH_MORE = 32768;       // MSG_MORE
 @run(report) @input @nondeterministic("reads one HTTP request from a client socket (with 5 s socket timeouts) and writes its answer: the JSON-RPC server's per-connection I/O, answers depend on clients") fn rh_serve(fd: u64) -> u64 {
     rh_n_conn = wadd(rh_n_conn, 1);
     rh_rest = 0;
-    // 5 s receive and send timeouts (SO_RCVTIMEO 20, SO_SNDTIMEO 21) so a
-    // silent client, or one that reads no answers, cannot stall the follower
-    store64(bufaddr(rh_tv), 5);
-    store64(bufaddr(rh_tv) + 8, 0);
+    // 5 s recv, 30 s send timeouts (SO_RCVTIMEO 20, SO_SNDTIMEO 21)
+    store64(bufaddr(rh_tv), 5); store64(bufaddr(rh_tv) + 8, 0);
     syscall6(54, fd, 1, 20, bufaddr(rh_tv), 16, 0);
-    syscall6(54, fd, 1, 21, bufaddr(rh_tv), 16, 0);
+    store64(bufaddr(rh_tv), 30); syscall6(54, fd, 1, 21, bufaddr(rh_tv), 16, 0);
     // bytes a read worker already read (node/rpc_workers.tl rwp_recv)
     let n = rh_pre;
     rh_pre = 0;
