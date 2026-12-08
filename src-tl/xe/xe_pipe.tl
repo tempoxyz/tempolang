@@ -1155,8 +1155,9 @@ fn xpp_die(c: u64) -> u64 {
     return 0;
 }
 
-// TL_XE_TXRH's helper, once (node/val_glue.tl node_start, after the forks
-// of xe's intake, xe_in.tl xin_start, so admission's pool slab and the big
+// TL_XE_TXRH's helper, once (node/val_glue.tl node_start, or the offline
+// builder's first proposal, drivers/node_build_xe.tl nb_propose; after the
+// forks of xe's intake, xe_in.tl xin_start, so admission's pool slab and the big
 // store are mapped and shared; the v0 feed's slabs by then too, xsv_init):
 // xe_seal.tl's xsl_start forked without the node's large private mappings
 // (xe_x4.tl x4_fork_skip, as TL_XE=4's sealer) and moved off the pinned

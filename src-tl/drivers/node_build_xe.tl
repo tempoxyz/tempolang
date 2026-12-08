@@ -25,6 +25,12 @@ var nbx_np: u64;                   // proposals made
         nbx_sk = imp_env(bufaddr(nbx_k1), 12, 0);
         xrl_start();                 // x3_prep's lanes (xe/xe_rl.tl), forked before the first proposal
         nbh_start();
+        // TL_XE_TXRH / TL_XE_SEALH: the seal's helper (xe_pipe.tl
+        // xpp_th_start), forked once the v0 feed's slabs are mapped
+        // shared (xe_src.tl xsv_init), as node/val_glue.tl node_start
+        // starts it on the node path
+        xsv_init();
+        xpp_th_start();
     }
     let r = xg_propose(parent, view, ts_ms, out);
     nbx_np = wadd(nbx_np, 1);
