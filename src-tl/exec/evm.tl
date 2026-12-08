@@ -2038,11 +2038,48 @@ var ev_bx_no: EvBx;
                     break;        // never: no other class-1 op here
                 }
             } else if op >= 0x20 {
-                cf_sp = sp;
-                cf_pc = pc;
-                ev_env_op(op, stk);
-                sp = cf_sp & EV_SPM;
-                pc = cf_pc;
+                if op == 0x35 {
+                    let om = top - 32;
+                    if viszero(om + 8, 24) && cf_dlen >= 32 && load64(om) <= cf_dlen - 32 {
+                        w_load_be32(om, wadd(cf_data, load64(om)));
+                        pc = pc + 1;
+                    } else {
+                        cf_sp = sp;
+                        cf_pc = pc;
+                        ev_env_op(op, stk);
+                        sp = cf_sp & EV_SPM;
+                        pc = cf_pc;
+                    }
+                } else if op == 0x36 || op == 0x3d || op == 0x38 {
+                    if op == 0x36 {
+                        store64(top, cf_dlen);
+                    } else if op == 0x3d {
+                        store64(top, cf_rdlen);
+                    } else {
+                        store64(top, cf_clen);
+                    }
+                    vzero(top + 8, 24);
+                    sp = (sp + 1) & EV_SPM;
+                    pc = pc + 1;
+                } else if op == 0x34 || op == 0x33 || op == 0x30 || op == 0x32 {
+                    if op == 0x34 {
+                        w_copy(top, cf_value);
+                    } else if op == 0x33 {
+                        w_copy(top, acct_addr(cf_caller));
+                    } else if op == 0x30 {
+                        w_copy(top, acct_addr(cf_self));
+                    } else {
+                        w_copy(top, acct_addr(ev_origin));
+                    }
+                    sp = (sp + 1) & EV_SPM;
+                    pc = pc + 1;
+                } else {
+                    cf_sp = sp;
+                    cf_pc = pc;
+                    ev_env_op(op, stk);
+                    sp = cf_sp & EV_SPM;
+                    pc = cf_pc;
+                }
             } else if op == 0x01 {
                 let a = top - 32;
                 let b = top - 64;
