@@ -8369,6 +8369,10 @@ fn r3_prep() -> u64 {
             r3_wp0 = os_wof(R3S_HALT);
         }
         r3_sh0 = os_shm(R3_SHB, 0, R3S_HALT);
+        // the workers' rings faulted in here, once, before any start: the
+        // producer (xe's leader, mid-block through sr3_early) otherwise
+        // takes a page fault every 32 records on each ring's first lap
+        r3s_populate(mpt_sl(r3_sh(), R3_SHB, R3_ROFF, R3_WMAX * R3_RB), R3_WMAX * R3_RB);
     }
     return 0;
 }
