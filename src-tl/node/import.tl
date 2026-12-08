@@ -3280,6 +3280,32 @@ const WM_IDLE_MS = 50;
 // imp_hint) to the persistent workers; 1 posted (imp_execute then commits
 // their records), else 0 (it runs alone).
 @halts("unreviewed") fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
+    if imp_wm_give(raw, rl) == 0 {
+        return 0;
+    }
+    if tcy_wm() == 1 {
+        // a builder that posted generation g - 1 ends its build now, as
+        // the speculative child did after the validator's post
+        let g = imp_wm_g;
+        let pid = nd_fork();
+        if pid == 0 {
+            imp_wm_g = wsub(g, 1);
+            imp_wm_done();
+            syscall6(60, 0, 0, 0, 0, 0, 0);
+        }
+        if slt(pid, 0) == 0 {
+            imp_px_wait4(pid, 0);
+        }
+    } else if tcy_wm() == 2 {
+        store64(imp_wm_bx() + 16, imp_wm_g);   // left at once: the committer runs the block itself
+    }
+    return 1;
+}
+
+// imp_wm_hand's post without its canary (TL_CANARY's wm, tests/canary.tl):
+// no fork, so a caller in a run loop (d3b_build, node/state_disk3_fx.tl)
+// adds no fork with an unbounded count to mem0's tree.
+@halts("unreviewed") fn imp_wm_give(raw: u64, rl: u64) -> u64 {
     imp_wm_pend = 0;
     if ovl_d3w_on() == 1 && imp_wm_slot == 0 {
         imp_wm_d3[0] = ovl_d3w_hand(imp_p_hash);
@@ -3328,21 +3354,6 @@ const WM_IDLE_MS = 50;
     imp_wm_pend = 1;
     imp_wm_g = g;
     imp_wm_hands = wadd(imp_wm_hands, 1);
-    if tcy_wm() == 1 {
-        // a builder that posted generation g - 1 ends its build now, as
-        // the speculative child did after the validator's post
-        let pid = nd_fork();
-        if pid == 0 {
-            imp_wm_g = wsub(g, 1);
-            imp_wm_done();
-            syscall6(60, 0, 0, 0, 0, 0, 0);
-        }
-        if slt(pid, 0) == 0 {
-            imp_px_wait4(pid, 0);
-        }
-    } else if tcy_wm() == 2 {
-        store64(bx + 16, g);         // left at once: the committer runs the block itself
-    }
     return 1;
 }
 

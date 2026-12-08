@@ -1236,7 +1236,7 @@ fn d3b_job(gen: u64) -> u64 {
     let wmh = 0;
     if ovl_d3w_on() == 1 && imp_wm != 0 {
         imp_wm_d3_set(load64(h + D3B_HAND));
-        wmh = imp_wm_hand(mem_sl(h, PR_FX_SZ, PR_FX_HDR, len), len);
+        wmh = imp_wm_give(mem_sl(h, PR_FX_SZ, PR_FX_HDR, len), len);
     }
     let e = imp_execute(0);
     if wmh != 0 {
