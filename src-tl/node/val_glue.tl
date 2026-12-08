@@ -2035,6 +2035,12 @@ fn node_start(gen: u64) -> u64 {
             } else {
                 if vg_vx == 2 {
                     vg_vx_prewarm();
+                    // TL_VTR's worker before the replay's first block (the
+                    // fed node's start forks it after the catch-up)
+                    flush();
+                    vh_fork_idle(1);
+                    vt_vtr_start();
+                    vh_fork_idle(0);
                 }
                 vt_node_block(bufaddr(vga_bh), raw, n);
                 vg_commit(bufaddr(vga_bh), 0, num, 0, 0);
@@ -2079,6 +2085,7 @@ fn node_start(gen: u64) -> u64 {
             flush();
             vh_fork_idle(1);
             vt_vs_start();
+            vt_vtr_start();
             vh_fork_idle(0);
         }
         vg_store_replay();
@@ -2159,6 +2166,7 @@ fn node_start(gen: u64) -> u64 {
         // and for the senders of peers' blocks the pool lacks (voter.tl
         // vt_vs_start)
         let nv = vt_vs_start();
+        vt_vtr_start();          // TL_VTR: the transactions roots' worker
         vh_fork_idle(0);
         vga_puts(bufaddr(vg_m_node), 16);
         vga_puts(bufaddr(vg_m_rw), 24);

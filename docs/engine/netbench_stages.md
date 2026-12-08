@@ -478,6 +478,29 @@ Runs (tempoxyz/tempo-multi-region-benchmark): TL_SVER 47965674480, 47967812615, 
 - **Next for 0.5:** ch3r (~0.4 us/tx): the receiver writing the block straight into a vt slot, so the
   thread neither copies nor walks it.
 
+## TL_VTR: the follower's transactions root on a worker, 2026-12-08
+
+**Off by default (no bench box for an N=3 A/B). With it on, the tx root leaves the verify thread: st_body
+76-78 to 25 ms per 200k-tx import (0.38 to 0.125 us/tx), and the worker's answer is ready when the
+execution ends (no wait).** node/voter.tl vt_vtr_start forks one worker (TL_VTR=1); vt_apply copies the
+block's bytes into its shared region (vtr_post) and imp_body leaves the root to it (import.tl
+imp_txr_defer); the worker decodes the block and roots it with the same imp_list_root while this thread
+recovers senders and executes; vtr_finish compares its root with the header's after imp_execute and
+refuses a mismatch (ImpErr.TxRoot) before xe_vfy_end and the commit. A dead or failed worker leaves the
+root to this thread. TL_VTR=2 roots it on both and refuses the block when they differ (vt_vtr_bad).
+
+Measured on the hosted Hand (5 CPUs, a shared host: dev, N=2 per arm, alternating), ~/vb/imp.sh
+replaying a 200k-tx chain, TL_XE=3 TL_XE_VERIFY=2 TL_FULL_R3=1:
+
+- TL_VTR=0: st_body 76-78 ms (0.38 us/tx).
+- TL_VTR=1: st_body 25 ms (0.125 us/tx); the worker's wait was ~0.
+- Totals ran 8.1-9.8 us/tx in every arm, too noisy on this host to resolve the 0.26 us/tx moved.
+
+Every run (TL_VTR=0, 1 and 2) caught up to the same
+block 9 digest, including one whose worker was killed after the prewarm (the inline fallback).
+For the single-box verified 300k milestone the follower is off the critical path (the frozen checker
+imports offline); this is for the multi-validator one, where verify's budget is 3 us/tx (ENGINE.md 10.1).
+
 ## Commands
 
     # box: setup once, then N=3 interleaved, stages per run under ~/bench-box/runs/<id>/landed-*/stages.txt

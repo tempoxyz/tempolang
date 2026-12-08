@@ -333,17 +333,19 @@ fn vtx_ovl_drop(d32: u64) -> u64 { return ovl_drop(d32); }
 
 // The decoder's pool (node/codec.tl's pv, po, pl): slot i of a decoded
 // block is below POOL (halts otherwise, where the index would trap).
-fn vtx_pv(i: u64) -> u64 {
+// (one checked index, vtx_pi, their one halt site)
+@halts("unreviewed") @ensures(result == i && result < POOL) fn vtx_pi(i: u64) -> u64 {
     if i >= POOL { rt_fatal(70); return 0; }
-    return pv[i];
+    return i;
 }
-fn vtx_po(i: u64) -> u64 {
-    if i >= POOL { rt_fatal(70); return 0; }
-    return po[i];
+@halts("unreviewed") fn vtx_pv(i: u64) -> u64 {
+    return pv[vtx_pi(i)];
 }
-fn vtx_pl(i: u64) -> u64 {
-    if i >= POOL { rt_fatal(70); return 0; }
-    return pl[i];
+@halts("unreviewed") fn vtx_po(i: u64) -> u64 {
+    return po[vtx_pi(i)];
+}
+@halts("unreviewed") fn vtx_pl(i: u64) -> u64 {
+    return pl[vtx_pi(i)];
 }
 
 // Every block buffer is mapped here, once, at its limit (static
@@ -922,13 +924,14 @@ fn vt_vs_start() -> u64 {
 @run(report) @grant(decode) fn vs_worker(w: u64, n: u64, armed: PdArmed) -> ! {
     let p = w;
     let idle = 0;
-    while n > 0 fuel 18446744073709551615 {
+    let live = 1;
+    while n > 0 && live == 1 fuel 18446744073709551615 {
         let g = load64(vs_wakew());
         if load64(vs_job(p)) != wadd(p, 1) {
             imp_px_futex(vs_wakew(), 0, g, 50000000);   // 50 ms, then the parent check
             idle = wadd(idle, 1);
             if idle % 64 == 0 && nd_getppid() != vs_ppid {
-                syscall6(60, 0, 0, 0, 0, 0, 0);
+                live = 0;                // the validator is gone: exit below
             }
         } else {
             idle = 0;
@@ -1094,6 +1097,228 @@ fn vt_vs_start() -> u64 {
     return 1;
 }
 
+
+// --- the transactions root's worker (TL_VTR) ---
+// A peer block's transactions root (import.tl imp_body: imp_list_root, a
+// trie of every transaction's bytes) cost the verifying thread ~0.5 us a
+// transaction before execution started. With TL_VTR=1 vt_vtr_start forks
+// one worker beside the sender workers; vt_apply copies the block's bytes
+// into the worker's shared region (vtr_post: one copy, ~0.02 us a
+// transaction), and imp_body leaves the root to it (imp_txr_defer); the
+// worker decodes the block itself (vt_decode_s, its own pool) and roots it
+// with the same imp_list_root while this thread recovers senders and
+// executes. After imp_execute vtr_finish takes the answer and compares it
+// with the header's root (imp_txr_want): a mismatch refuses the block
+// (ImpErr.TxRoot) before xe_vfy_end and imp_advance, as the inline check
+// did before execution. A worker that died or did not decode the block
+// leaves the root to this thread then (imp_list_root on the block, still
+// pool slot 0). TL_VTR=2: as 1, and this thread roots it too, a difference
+// refusing the block (vt_vtr_bad). Blocks of fewer than VTR_MIN transactions keep the inline
+// root. Region: 0 the request (its sequence number, the futex word), 8 the
+// answer's sequence number, 16 the block's length, 24 the answer's code
+// (0 rooted), 32 the root, from VTR_DATA the block's bytes.
+const VTR_DATA = 4096;
+const VTR_SH = 134221824;          // VTR_DATA + VT_SLOTB
+const VTR_MIN = 64;
+var vtr_k: [u8; 8] = "TL_VTR=";
+var vtr_mode: u64;                 // TL_VTR (0: off)
+var vtr_sh: u64;                   // the shared region (0: no worker)
+var vtr_pid: u64;
+// TL_VTR read once (vt_vtr_start): Unread until then.
+machine VtrRead {
+    Unread, Read = 1;
+    Unread -> Read;
+}
+var vtr_read: VtrRead;
+var vtr_q: u64;                    // the last request's sequence number
+var vt_vtr_n: u64;                 // blocks the worker rooted
+var vt_vtr_l: u64;                 // blocks posted that this thread rooted after (worker gone or failed)
+var vt_vtr_bad: u64;               // TL_VTR=2: blocks whose two roots differed
+var vt_vtr_wus: u64;               // the last block's wait for the answer (us)
+
+// The region's n bytes at o: the one halt site of its readers.
+@halts("unreviewed") @span(return, n) fn vtr_sl(o: u64, n: u64) -> u64 {
+    if vtr_sh == 0 {
+        rt_fatal(93);
+    }
+    return mem_sl(vtr_sh, VTR_SH, o, n);
+}
+@halts("unreviewed") @span(return, 8) fn vtr_w(o: u64) -> u64 {
+    return vtr_sl(o, 8);
+}
+
+// The region's first n bytes of the block, and its root.
+@halts("unreviewed") @span(return, n) fn vtr_data(n: u64) -> u64 {
+    return vtr_sl(VTR_DATA, n);
+}
+@halts("unreviewed") @span(return, 32) fn vtr_root() -> u64 {
+    return vtr_sl(32, 32);
+}
+
+// Forks the worker (TL_VTR set), once: 1 when it runs, else 0.
+fn vt_vtr_start() -> u64 {
+    if vtr_sh != 0 || vtr_read == VtrRead.Read {
+        return 0;
+    }
+    vtr_read = VtrRead.Read;
+    let m = imp_env(bufaddr(vtr_k), 7, 0);
+    if m == 0 {
+        return 0;
+    }
+    vtr_sh = nd_mmap_shared(VTR_SH);
+    store64(vtr_w(0), 0);
+    store64(vtr_w(8), 0);
+    let me = nd_getpid();
+    let pid = nd_fork();
+    if pid == 0 {
+        ly_child();
+        vtr_worker(me, imp_pdeath_lfd(me));
+    }
+    if pid > 18446744073709547520 {
+        vtr_sh = 0;
+        return 0;
+    }
+    vtr_pid = pid;
+    vtr_mode = m;
+    return 1;
+}
+
+// The worker: each request's block decoded and its transactions rooted,
+// until the validator exits.
+@run(report) @grant(decode) fn vtr_worker(pp: u64, armed: PdArmed) -> ! {
+    let done = 0;
+    let idle = 0;
+    let live = 1;
+    while live == 1 fuel 18446744073709551615 {
+        let q = load64(vtr_w(0));
+        if q == done {
+            imp_px_futex(vtr_w(0), 0, q, 50000000);    // 50 ms, then the parent check
+            idle = wadd(idle, 1);
+            if idle % 64 == 0 && nd_getppid() != pp {
+                live = 0;                // the validator is gone: exit below
+            }
+        } else {
+            idle = 0;
+            let n = load64(vtr_w(16));
+            let rc = 1;
+            if n > 0 && n <= VT_SLOTB {
+                if vt_decode_s(vtr_data(n), n, 0) == 0 {
+                    let txs = fld(0, B_TXS);
+                    if pool_l(txs) > 0 {
+                        if imp_list_root(txs, 1, vtr_root()) == IfRes.Ok {
+                            rc = 0;
+                        } else {
+                            rc = 1;          // this thread roots it (vtr_finish)
+                        }
+                    }
+                }
+            }
+            store64(vtr_w(24), rc);
+            store64(vtr_w(8), q);        // answered last
+            imp_px_futex(vtr_w(8), 1, 2147483647, 0);
+            done = q;
+        }
+    }
+    syscall6(60, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// 1 when the worker is still running (not reaped as dead), else 0 and the
+// worker forgotten.
+fn vtr_alive() -> u64 {
+    if vtr_sh == 0 {
+        return 0;
+    }
+    if imp_px_wait4(vtr_pid, 1) == vtr_pid {     // WNOHANG: it exited
+        vtr_sh = 0;
+        return 0;
+    }
+    return 1;
+}
+
+// Waits until the worker answered request q (or died): 1 answered, 0 not.
+fn vtr_wait(q: u64) -> u64 {
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        if vtr_sh == 0 {
+            return 0;
+        }
+        let d = load64(vtr_w(8));
+        if d == q {
+            return 1;
+        }
+        if it > 256 {
+            imp_px_futex(vtr_w(8), 0, d, 1000000);     // 1 ms, then the worker checked every 8th
+            if it % 8 == 0 && vtr_alive() == 0 {
+                return 0;
+            }
+        }
+        it = it + 1;
+    }
+    return 0;
+}
+
+// Slot s's block (decoded in pool slot 0, n transactions) posted to the
+// worker: its request's sequence number, 0 when not posted (no worker, a
+// small block). The last request is answered first, so its bytes are not
+// overwritten under the worker.
+fn vtr_post(s: VtLink, n: u64) -> u64 {
+    if vtr_sh == 0 || s >= VT_N || n < VTR_MIN {
+        return 0;
+    }
+    let len = vt_len[s];
+    if len == 0 || len > VT_SLOTB || vt_raw[s] == 0 {
+        return 0;
+    }
+    if vtr_q != 0 && vtr_wait(vtr_q) == 0 {
+        return 0;
+    }
+    mem_copy(vtr_data(len), vt_bytes(vt_raw[s], len), len);
+    store64(vtr_w(16), len);
+    let q = wadd(vtr_q, 1);
+    if q == 0 {
+        q = 1;
+    }
+    vtr_q = q;
+    store64(vtr_w(0), q);            // the bytes and length before the request
+    imp_px_futex(vtr_w(0), 1, 2147483647, 0);
+    return q;
+}
+
+// After imp_execute of a block whose root imp_body left to the worker
+// (request q): 0 when the worker's root (or, the worker gone or failed,
+// this thread's) is the header's (imp_txr_want), else ImpErr.TxRoot.
+fn vtr_finish(q: u64) -> u64 {
+    let t0 = imp_now_us();
+    let got = vtr_wait(q);
+    vt_vtr_wus = wsub(imp_now_us(), t0);
+    let ok = 0;
+    if got == 1 && load64(vtr_w(24)) == 0 {
+        mem_copy(imp_root_m(), vtr_root(), 32);
+        ok = 1;
+        vt_vtr_n = wadd(vt_vtr_n, 1);
+    }
+    if ok == 0 || vtr_mode >= 2 {
+        let own = bufaddr(vt_vtr_own);
+        if imp_list_root(fld(0, B_TXS), 1, own) != IfRes.Ok {
+            return ImpErr.TxRoot;
+        }
+        if ok == 1 && mem_eq(own, imp_root_m(), 32) == 0 {
+            vt_vtr_bad = wadd(vt_vtr_bad, 1);
+            return ImpErr.TxRoot;        // TL_VTR=2: a difference refuses the block, loudly
+        }
+        if ok == 0 {
+            mem_copy(imp_root_m(), own, 32);
+            vt_vtr_l = wadd(vt_vtr_l, 1);
+        }
+    }
+    if mem_eq(bufaddr(imp_txr_want), imp_root_m(), 32) == 0 {
+        return ImpErr.TxRoot;
+    }
+    imp_tx_root_checked = 1;
+    return 0;
+}
+var vt_vtr_own: [u8; 32];
 // The senders of the decoded block's n transactions (list txs) when no
 // pool gives any: vt_vs_block posted each one to the sender workers at the
 // block's arrival; this thread takes the jobs they finished from the near
@@ -1546,20 +1771,37 @@ fn vt_ctx_ok_at(hdr: u64) -> u64 {
     if vt_vs_find(bufaddr(imp_hash), vtx_pl(fld(0, B_TXS))) >= VT_VSB {
         vt_rw_early(bufaddr(imp_hash), hdr);
     }
+    // TL_VTR: the transactions root on its worker while this one executes
+    let tq = vtr_post(s, vt_ap_ntx);
+    imp_txr_defer = ImpTxr.Inline;
+    if tq != 0 {
+        imp_txr_defer = ImpTxr.Defer;
+    }
     e = imp_body(0);
+    imp_txr_defer = ImpTxr.Inline;
     imp_st_mark(ST_BODY);
     q = vt_nv(8, q);
     if e != 0 {
         return e;
     }
-    // a body imp_body passed has its tx root checked (imp_tx_root_checked)
-    if imp_tx_root_checked != 1 {
+    // a body imp_body passed has its tx root checked (imp_tx_root_checked),
+    // or left to the worker (imp_txr_left: vtr_finish checks it after the execution)
+    if imp_tx_root_checked != 1 && (imp_txr_left != ImpTxl.Left || tq == 0) {
         return ImpErr.TxRoot;
+    }
+    if imp_tx_root_checked == 1 {
+        tq = 0;                  // checked here (an empty list), nothing to take
     }
     vt_mempool_hints(hdr);
     q = vt_nv(9, q);
     xe_vfy_begin(hdr);           // TL_XE_VERIFY: the block's leading hot run on xe's kernel (src-tl/xe/xe_x3v.tl; a no-op without xe)
     e = imp_execute(0);
+    if tq != 0 {
+        let te = vtr_finish(tq);     // the worker's root against the header's
+        if e == 0 {
+            e = te;
+        }
+    }
     xe_vfy_end(e);               // and xe's cache then reflects the block (or is dropped)
     q = vt_nv(10, q);
     if e != 0 {

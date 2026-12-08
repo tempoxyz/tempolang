@@ -226,6 +226,23 @@ var imp_p_blob_used: u64;
 
 // Per-block outcomes of imp_body and imp_execute.
 var imp_tx_root_checked: u64; // 1 when the tx root was verified
+// Defer: imp_body leaves a non-empty block's tx root to its caller
+// (node/voter.tl vtr_finish, TL_VTR): imp_tx_root_checked stays 0 and
+// imp_txr_left is Left.
+machine ImpTxr {
+    Inline, Defer = 1;
+    Inline -> Defer;
+    * -> Inline;
+}
+var imp_txr_defer: ImpTxr;
+var imp_txr_want: [u8; 32];   // and the header's root, for it
+// Left when imp_body left this block's root to the caller
+machine ImpTxl {
+    Kept, Left = 1;
+    Kept -> Left;
+    * -> Kept;
+}
+var imp_txr_left: ImpTxl;
 unitless imp_tx_root_checked "a 0/1 flag: the transactions root was verified, not a root";
 // How far imp_execute1 took the block (docs/STATE_MACHINES_PIPELINE.md, 1):
 // reset at its entry, then the sender loop, the execution, the roots
@@ -758,6 +775,7 @@ fn imp_body(blk: u64) -> u64 {
     let hdr = fld(blk, 0);
     let inner = imp_inner(hdr);
     imp_tx_root_checked = 0;
+    imp_txr_left = ImpTxl.Kept;
     // ommers: keccak(rlp(body.ommers)) == ommers hash (and it is empty, by
     // imp_header_alone). An empty list is rlp 0xc0, whose hash is
     // imp_empty_ommers.
@@ -785,6 +803,9 @@ fn imp_body(blk: u64) -> u64 {
         imp_tx_root_checked = 1;
     } else if imp_pa_txok() == 1 {
         imp_tx_root_checked = 1;         // a TL_PARX worker matched it
+    } else if imp_txr_defer == ImpTxr.Defer && pool_l(txf) == 32 {
+        mem_copy(bufaddr(imp_txr_want), pool_span(txf, 32), 32);
+        imp_txr_left = ImpTxl.Left;      // TL_VTR's worker roots it (voter.tl vtr_finish)
     } else {
         // a root that cannot be computed refuses the block, as a wrong one
         if imp_list_root(txs, 1, imp_root_m()) != IfRes.Ok {
