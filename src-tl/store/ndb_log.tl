@@ -59,6 +59,7 @@ var ndbw_lws: u64;                  // and its seq
 var ndbw_bytes: u64;                // bytes appended (stats)
 var ndbw_lsum: u64;                 // the last record's checksum (the next one's chain)
 var ndbc_cb: u64;                   // the checkpoint's chunk buffer
+var ndbc_sh: u64;                   // shared overflow+status staging for parallel ndbc_load (punched after use)
 var ndbc_g0: u64;                   // the last scan's generation at its start
 var ndbc_g1: u64;                   // and at its end (NDB_GONE: not reached)
 
@@ -266,6 +267,9 @@ fn ndbw_bufs() -> u64 {
     }
     if ndbc_cb == 0 {
         ndbc_cb = mpt_block(NDB_CKB, 1);
+    }
+    if ndbc_sh == 0 {
+        ndbc_sh = os_shm(NDBC_SHB, 0, R3S_HALT);
     }
     return 0;
 }
@@ -674,6 +678,9 @@ fn ndbw_kill(off: u64) -> u64 {
     return 0;
 }
 var ndbc_h: [u8; 128];
+var ndbc_pids: [u64; 16];
+const NDBC_OVCAP = 1024;
+const NDBC_SHB = 1052672;          // 4096 header + 16 * 1024 * 64 overflow
 
 // Checkpoint slot k (1 or 2) loaded into the cleared table at epoch e:
 // refused unless its generation, block and root are gen, block and
@@ -705,32 +712,196 @@ var ndbc_wsum: u64;                 // the checksum of the WAL record before ndb
     let left = cnt * NDB_OE;
     let off = NDB_CH;
     let chunks = (left + NDB_CKB - 1) / NDB_CKB;
-    let ci = 0;
-    while ci < chunks && ci < 256 fuel 256 {
-        ci = ci + 1;
-        let n0 = left;
-        if n0 > NDB_CKB {
-            n0 = NDB_CKB;
+    let nc = ndb_nc();
+    if cnt >= 65536 && nc >= 65536 && (nc % 16) == 0 && ndbc_sh != 0 {
+        let nw = 16;
+        let part = nc / nw;
+        let sh = mpt_sl(ndbc_sh, NDBC_SHB, 0, NDBC_SHB);
+        pf_zero(mpt_sl(sh, NDBC_SHB, 0, 4096), 4096);
+        let ppid = r3s_getpid();
+        let wi = 0;
+        let forked = 0;
+        while wi < 16 fuel 16 {
+            let pid = r3s_fork();
+            if pid == 0 {
+                r3s_pdeath(ppid);
+                let lo = wmul(wi, part);
+                let hi = wadd(lo, part);
+                let wlive = 0;
+                let wnz = 0;
+                let wov = 0;
+                let wrc = 0;
+                let wleft = left;
+                let woff = NDB_CH;
+                let wci = 0;
+                while wci < chunks && wci < 256 && wrc == 0 fuel 256 {
+                    wci = wci + 1;
+                    let wn0 = wleft;
+                    if wn0 > NDB_CKB {
+                        wn0 = NDB_CKB;
+                    }
+                    let wn = wn0;
+                    let wcs = mpt_sl(ndbc_cb, NDB_CKB, 0, wn);
+                    if ndbf_read(k, woff, wcs, wn) != 0 {
+                        wrc = 1;
+                        break;
+                    }
+                    let wm = wn / NDB_OE;
+                    let wq = 0;
+                    while wq < wm && wq < 65536 fuel 65536 {
+                        let hs = mpt_sl(ndbc_cb, NDB_CKB, wq * NDB_OE, 32);
+                        let hm = ndb_home(hs);
+                        if hm >= lo && hm < hi {
+                            let val = mpt_sl(ndbc_cb, NDB_CKB, wq * NDB_OE + 32, 32);
+                            let pr = ndb_bulk_put_part(hs, val, e, lo, hi);
+                            if pr == 0 {
+                                wlive = wadd(wlive, 1);
+                                if v3t_zero(val) == 0 {
+                                    wnz = wadd(wnz, 1);
+                                }
+                            } else if pr == 1 && wov < NDBC_OVCAP {
+                                let dst_o = wadd(4096, wmul(wadd(wmul(wi, NDBC_OVCAP), wov), NDB_OE));
+                                std_bytes_cp32(mpt_sl(sh, NDBC_SHB, dst_o, 32), hs);
+                                std_bytes_cp32(mpt_sl(sh, NDBC_SHB, wadd(dst_o, 32), 32), val);
+                                wov = wadd(wov, 1);
+                            } else {
+                                wrc = 2;
+                                break;
+                            }
+                        }
+                        wq = wq + 1;
+                    }
+                    woff = wadd(woff, wn);
+                    wleft = wsub(wleft, wn);
+                }
+                if wrc != 0 {
+                    pf_w64(sh, NDBC_SHB, wadd(wmul(wi, 32), 24), wrc);
+                } else {
+                    xo_fence();
+                    pf_w64(sh, NDBC_SHB, wmul(wi, 32), wlive);
+                    pf_w64(sh, NDBC_SHB, wadd(wmul(wi, 32), 8), wnz);
+                    pf_w64(sh, NDBC_SHB, wadd(wmul(wi, 32), 16), wov);
+                }
+                r3s_exit(wrc);
+            }
+            if slt(pid, 0) == 1 {
+                break;
+            }
+            ndbc_pids[wi] = pid;
+            forked = wadd(forked, 1);
+            wi = wi + 1;
         }
-        let n = n0;
-        let cs = mpt_sl(ndbc_cb, NDB_CKB, 0, n);
-        if ndbf_read(k, off, cs, n) != 0 {
+        // Parent overlaps full checksum scan while workers populate ndb_t
+        let rerr = 0;
+        if forked == nw {
+            let pci = 0;
+            while pci < chunks && pci < 256 fuel 256 {
+                pci = pci + 1;
+                let pn0 = left;
+                if pn0 > NDB_CKB {
+                    pn0 = NDB_CKB;
+                }
+                let pn = pn0;
+                let pcs = mpt_sl(ndbc_cb, NDB_CKB, 0, pn);
+                if ndbf_read(k, off, pcs, pn) != 0 {
+                    rerr = 1;
+                    break;
+                }
+                s = ndb_sum(s, pcs, pn);
+                off = wadd(off, pn);
+                left = wsub(left, pn);
+            }
+        } else {
+            rerr = 1;
+        }
+        let werr = 0;
+        let ri = 0;
+        while ri < forked && ri < 16 fuel 16 {
+            let wt = 0;
+            let got = 0;
+            while wt < 1000000 && got == 0 fuel 1000000 {
+                wt = wt + 1;
+                let rr = r3s_reap(ndbc_pids[ri], 0);
+                if rr == ndbc_pids[ri] {
+                    got = 1;
+                    if r3s_wstatus() != 0 {
+                        werr = 1;
+                    }
+                } else if rr != 18446744073709551612 {
+                    got = 1;
+                    werr = 1;
+                }
+            }
+            if pf_r64(sh, NDBC_SHB, wadd(wmul(ri, 32), 24)) != 0 {
+                werr = 1;
+            }
+            ri = ri + 1;
+        }
+        if rerr != 0 || werr != 0 {
+            os_punch(sh, NDBC_SHB);
+            ndb_touched = NdbTouched.Dirty;
+            ndb_clear();
             return 1;
         }
-        s = ndb_sum(s, cs, n);
-        let m = n / NDB_OE;
-        let q = 0;
-        while q < m && q < 65536 fuel 65536 {
-            if ndb_put(mpt_sl(ndbc_cb, NDB_CKB, q * NDB_OE, 32), mpt_sl(ndbc_cb, NDB_CKB, q * NDB_OE + 32, 32), e) != 0 {
+        if ndb_sum(s, h, 120) != pf_r64(h, NDB_CH, 120) {
+            os_punch(sh, NDBC_SHB);
+            ndb_touched = NdbTouched.Dirty;
+            ndb_clear();
+            return 4;
+        }
+        let tlive = 0;
+        let tnz = 0;
+        let ai = 0;
+        while ai < nw fuel 16 {
+            tlive = wadd(tlive, pf_r64(sh, NDBC_SHB, wmul(ai, 32)));
+            tnz = wadd(tnz, pf_r64(sh, NDBC_SHB, wadd(wmul(ai, 32), 8)));
+            ai = ai + 1;
+        }
+        ndb_bulk_finish(tlive, tnz);
+        let oi = 0;
+        while oi < nw fuel 16 {
+            let nov = pf_r64(sh, NDBC_SHB, wadd(wmul(oi, 32), 16));
+            let oj = 0;
+            while oj < nov && oj < 1024 fuel 1024 {
+                let src_o = wadd(4096, wmul(wadd(wmul(oi, NDBC_OVCAP), oj), NDB_OE));
+                if ndb_put(mpt_sl(sh, NDBC_SHB, src_o, 32), mpt_sl(sh, NDBC_SHB, wadd(src_o, 32), 32), e) != 0 {
+                    os_punch(sh, NDBC_SHB);
+                    ndb_clear();
+                    return 1;
+                }
+                oj = oj + 1;
+            }
+            oi = oi + 1;
+        }
+        os_punch(sh, NDBC_SHB);
+    } else {
+        let ci = 0;
+        while ci < chunks && ci < 256 fuel 256 {
+            ci = ci + 1;
+            let n0 = left;
+            if n0 > NDB_CKB {
+                n0 = NDB_CKB;
+            }
+            let n = n0;
+            let cs = mpt_sl(ndbc_cb, NDB_CKB, 0, n);
+            if ndbf_read(k, off, cs, n) != 0 {
                 return 1;
             }
-            q = q + 1;
+            s = ndb_sum(s, cs, n);
+            let m = n / NDB_OE;
+            let q = 0;
+            while q < m && q < 65536 fuel 65536 {
+                if ndb_put(mpt_sl(ndbc_cb, NDB_CKB, q * NDB_OE, 32), mpt_sl(ndbc_cb, NDB_CKB, q * NDB_OE + 32, 32), e) != 0 {
+                    return 1;
+                }
+                q = q + 1;
+            }
+            off = wadd(off, n);
+            left = wsub(left, n);
         }
-        off = wadd(off, n);
-        left = wsub(left, n);
-    }
-    if ndb_sum(s, h, 120) != pf_r64(h, NDB_CH, 120) {
-        return 4;
+        if ndb_sum(s, h, 120) != pf_r64(h, NDB_CH, 120) {
+            return 4;
+        }
     }
     ndb_publish(e, block, root32);
     ndbc_wseq = pf_r64(h, NDB_CH, 32);

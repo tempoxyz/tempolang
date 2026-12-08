@@ -14,7 +14,8 @@
 
 // No v2 tries: no bucket records, unless a test sets r3ns_depth (then
 // every storage trie has that bucket depth, every bucket empty at the base).
-var r3ns_depth: u64;
+unit R3nsDepth;
+var r3ns_depth: R3nsDepth;
 
 @span(owner, 32) fn r3p_depth(st: u64, owner: u64) -> u64 {
     if st == 1 && r3ns_depth <= 6 {

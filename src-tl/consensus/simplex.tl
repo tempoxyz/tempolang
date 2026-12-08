@@ -481,6 +481,17 @@ fn sx_open_f(s: u64) -> SvOpenF {
     }
     return 0;
 }
+fn sx_has_mynotar() -> u64 {
+    if sx_inst >= SX_NI {
+        return 0;
+    }
+    let s = wadd(wmul(sx_inst, SX_W), sx_view[sx_inst] % SX_W);
+    if s < SX_NS && sv_mynotar[s] != 0 {
+        return 1;
+    }
+    return 0;
+}
+
 fn sx_open_t(s: u64) -> SvOpenT {
     if s < SX_NS && sv_mynotar[s] == 0 && sv_mynull[s] == 0 {
         return s + 1;

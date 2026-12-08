@@ -268,8 +268,8 @@ var d3n_m_be: [u8; 48] = "state_disk3: ndb root worker's base: ";
         ndb_mig_set(0);
         ndb_tok_set(0);
         d3n_eoff = wadd(ndb_epoch(), 1);
-        d3n_xdirty = 0;
-        d3n_tok_pend = 1;
+        d3n_xdirty = D3nXDirty.Clean;
+        d3n_tok_pend = D3nTokPend.Pending;
         if ndr_init() != NdrErr.Ok || ndr_start_async(ndb_t, ndb_nc(), bufaddr(d3n_root), 1) != NdrErr.Ok {
             return d3n_refuse(41);
         }
@@ -283,8 +283,8 @@ var d3n_m_be: [u8; 48] = "state_disk3: ndb root worker's base: ";
         ndb_mig_set(1);
         ndb_tok_set(0);
         d3n_eoff = 1;
-        d3n_xdirty = 0;
-        d3n_tok_pend = 1;
+        d3n_xdirty = D3nXDirty.Clean;
+        d3n_tok_pend = D3nTokPend.Pending;
         if ndr_init() != NdrErr.Ok || ndr_start_async(ndb_t, ndb_nc(), bufaddr(d3n_root), 0) != NdrErr.Ok {
             return d3n_refuse(41);
         }
@@ -294,9 +294,11 @@ var d3n_m_be: [u8; 48] = "state_disk3: ndb root worker's base: ";
     return 0;
 }
 
+enum D3nTokPend { Idle = 0, Pending = 1 }
+enum D3nXDirty { Clean = 0, Dirty = 1 }
 var d3n_mig_blk: u64;
-var d3n_tok_pend: u64;
-var d3n_xdirty: u64;
+var d3n_tok_pend: D3nTokPend;
+var d3n_xdirty: D3nXDirty;
 
 // Runs in the stager (d3x_child) before the first block commits to v2, or on
 // the first idle tick: copies NONCE slots from v2 into ndb_t, writes the
@@ -355,9 +357,9 @@ fn d3n_bg_step() -> u64 {
         }
         return 1;
     }
-    if d3n_tok_pend == 1 {
+    if d3n_tok_pend == D3nTokPend.Pending {
         d3n_tokchk();
-        d3n_tok_pend = 0;
+        d3n_tok_pend = D3nTokPend.Idle;
         return 1;
     }
     return 0;
@@ -389,7 +391,7 @@ fn d3n_mig_wait() -> u64 {
 // r3's external owner (store/r3.tl's seam): its writes, closes, wipes and
 // roots are the root worker's.
 @span(slot32, 32, val32, 32) fn r3x_put(slot32: u64, val32: u64) -> u64 {
-    d3n_xdirty = 1;
+    d3n_xdirty = D3nXDirty.Dirty;
     if ndr_put(slot32, val32) != NdrErr.Ok {
         return 1;
     }
@@ -411,14 +413,14 @@ fn r3x_close(bn: u64) -> u64 {
     if ndr_close(bn) != NdrErr.Ok {
         return 1;
     }
-    if d3n_xdirty == 0 {
+    if d3n_xdirty == D3nXDirty.Clean {
         ndr_mark_clean(bn);
     }
     return 0;
 }
 
 fn r3x_wipe() -> u64 {
-    d3n_xdirty = 1;
+    d3n_xdirty = D3nXDirty.Dirty;
     if ndr_wipe() != NdrErr.Ok {
         return 1;
     }

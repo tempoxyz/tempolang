@@ -3686,12 +3686,21 @@ fn main() -> u64 {
         let gen0 = vd_epoch == 0 && vd_fin == 0 && sx_view[0] <= 1 && now >= wadd(start, wmul(2, tmo));
         if vd_hasshare == 1 && sx_passive[0] == 1 && vd_active_from == 0 && (vd_n == 1 || vd_fin > vd_ep_fin || vd_cert_ok > 0 || gen0 || (vd_restored == 1 && now >= wadd(start, wmul(2, tmo)))) {
             sx_passive[0] = 0;
-            sx_deadline[0] = wadd(now, tmo);
+            if vd_n == 1 && vd_restored == 1 && (sx_proposed[0] >= sx_view[0] || sx_has_mynotar() != 0) {
+                sx_deadline[0] = now;
+            } else {
+                sx_deadline[0] = wadd(now, tmo);
+            }
             vd_active_from = sx_view[0];
             na_eputs(bufaddr(vd_m_act), 32);
             na_enum(vd_active_from);
             na_eput(10);
             na_eflush();
+            if vd_n == 1 {
+                sx_on_timeout(now);
+                vd_flush();
+                vd_seed_drain(now);
+            }
         }
         rv_tick(now);
         vd_sync(now);

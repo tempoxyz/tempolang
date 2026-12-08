@@ -1803,8 +1803,8 @@ fn v2w_read_copy(at: u64, seq: u64) -> u64 {
         }
         if v2w_prewrite == 2 {
             let init_pre = wmul(v2w_size, 2);
-            if init_pre > 4194304 {
-                init_pre = 4194304;
+            if init_pre > 262144 {
+                init_pre = 262144;
             }
             if v2wd_prewrite(init_pre) != 0 {
                 v2w_drop();

@@ -392,21 +392,23 @@ fn ndr_skip(on: u64) -> u64 {
 }
 var ndr_ar: u64;                   // an arena block: the arena's mapping forks with the relay
 var ndr_eroot: [u8; 32];           // expected base root passed via ndr_start_async
-var ndr_echk: u64;                 // 1 when ndr_start_async set ndr_eroot
-var ndr_iready: u64;               // 0: wait for ndr_signal_ready; 1: ready immediately
+enum NdrEchk { Off = 0, Check = 1 }
+enum NdrIReady { Default = 0, Ready = 1, Delayed = 2 }
+var ndr_echk: NdrEchk;             // Check when ndr_start_async set ndr_eroot
+var ndr_iready: NdrIReady;         // Delayed: wait for ndr_signal_ready; Ready/Default: ready immediately
 
 // Forks the worker with async base verification and optional delayed start.
 @span(exp32, 32) @halts("forks the worker, whose life ends in exit") fn ndr_start_async(src: u64, n: u64, exp32: u64, ready: u64) -> NdrErr {
     std_bytes_cp32(bufaddr(ndr_eroot), exp32);
-    ndr_echk = 1;
+    ndr_echk = NdrEchk.Check;
     if ready == 0 {
-        ndr_iready = 2; // sentinel for "not ready yet" (0 means default ready in ndr_start)
+        ndr_iready = NdrIReady.Delayed;
     } else {
-        ndr_iready = 1;
+        ndr_iready = NdrIReady.Ready;
     }
     let rc = ndr_start(src, n);
-    ndr_echk = 0;
-    ndr_iready = 0;
+    ndr_echk = NdrEchk.Off;
+    ndr_iready = NdrIReady.Default;
     return rc;
 }
 
@@ -467,11 +469,11 @@ var ndr_iready: u64;               // 0: wait for ndr_signal_ready; 1: ready imm
         return NdrErr.Prod;
     }
     pf_zero(mpt_sl(ndr_sh0, NDR_SHB, 0, NDR_RING), NDR_RING);
-    if ndr_echk == 1 {
+    if ndr_echk == NdrEchk.Check {
         std_bytes_cp32(mpt_sl(ndr_sh0, NDR_SHB, NDR_C_EROOT, 32), bufaddr(ndr_eroot));
         ndr_w(NDR_C_ECHK, 1);
     }
-    if ndr_iready == 2 {
+    if ndr_iready == NdrIReady.Delayed {
         ndr_w(NDR_C_READY, 0);
     } else {
         ndr_w(NDR_C_READY, 1);

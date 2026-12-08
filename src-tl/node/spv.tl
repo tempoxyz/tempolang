@@ -167,7 +167,7 @@ fn spv_start() -> u64 {
         // Pre-fault the initial 16 MiB synchronously so early finalizations take
         // zero minor faults without adding ~450 ms and 1 GiB RSS to cold startup;
         // spv_child pre-faults the remaining ring in its idle loop.
-        let init_pf = 16777216;
+        let init_pf = 4194304;
         if init_pf > SPV_M2 {
             init_pf = SPV_M2;
         }
@@ -571,7 +571,7 @@ fn spv_child(armed: PdArmed) -> u64 {
     spv_role = SpvRole.Mempool;
     let spv_pf_off = 0;
     if spv_pf != 0 {
-        let init_pf = 16777216;
+        let init_pf = 4194304;
         if init_pf > SPV_M2 {
             init_pf = SPV_M2;
         }
@@ -608,11 +608,12 @@ fn spv_child(armed: PdArmed) -> u64 {
         did = did + spv_gin_drain();
         node_intake(imp_now_ms());
         rpc_admit_flush();
+        let sc = spv_ctlp();
         if did > 0 || wadd(wadd(vr_n_req, vg_n_iq_adm), vr_n_fr) != req0 {
             busy = wadd(busy, wsub(imp_now_us(), t0));
             idle = 0;
-        } else if spv_pf != 0 && spv_pf_off < SPV_M2 {
-            // Pre-fault remaining ring pages in 16 MiB chunks during idle ticks
+        } else if spv_pf != 0 && spv_pf_off < SPV_M2 && load64(sc + SPV_C_MW) >= 1048576 {
+            // Pre-fault remaining ring pages in 16 MiB chunks during idle ticks once traffic arrives
             let chunk = 16777216;
             if chunk > SPV_M2 - spv_pf_off {
                 chunk = SPV_M2 - spv_pf_off;

@@ -156,6 +156,12 @@ var v2_kempty: [u8; 32];          // keccak of empty code
 
 var v2_lv: u64;                   // V2_LVB
 @range(17179869185) var v2_lvhw: u64;
+enum V2LvFresh { Dirty = 0, Fresh = 1 }
+var v2_lv_fresh: V2LvFresh;       // Fresh when v2_lv is freshly mapped zeros (skips pf_zero on first open)
+var v2_par_cb: u64;               // lazy os_shm staging for parallel v2_open (punched before return)
+var v2_par_lv: u64;               // lazy os_shm staging for parallel v2_open (punched before return)
+var v2_par_st: u64;               // lazy os_shm u32 chunk counts for parallel v2_open (punched before return)
+var v2_par_pids: [u64; 16];       // forked worker pids during parallel v2_open
 var v2_tr: u64;                   // V2_TRB
 @range(65537) var v2_ntr: u64;
 var v2_tso: u64;                  // V2_TCAP u32: live tries sorted by owner
@@ -298,6 +304,10 @@ var v2_rehash: Len;
         v2rc_mk();
     }
     v2_lv = mpt_block(V2_LVB, 1);
+    v2_lv_fresh = V2LvFresh.Fresh;
+    v2_par_cb = os_shm(V2X_CBB, 2097152, V2_HALT);
+    v2_par_lv = os_shm(V2_LVB, 2097152, V2_HALT);
+    v2_par_st = os_shm(V2X_FREEB, 0, V2_HALT);
     v2_tr = mpt_block(V2_TRB, 1);
     v2_tso = mpt_block(262144, 1);
     v2_tt = mpt_block(V2_TTB, 1);
@@ -918,7 +928,7 @@ fn v2_pfree_later(pid: u64) -> u64 {
     if lean == 1 {
         v2_lvskip = wadd(v2_lvskip, 1);
     }
-    if bytes > 0 && lean != 1 {
+    if bytes > 0 && lean != 1 && v2_lv_fresh == V2LvFresh.Dirty {
         pf_zero(mpt_sl(v2_lv, V2_LVB, v2_lvhw, bytes), bytes);
     }
     let j = 0;
@@ -1543,6 +1553,62 @@ fn v2_fix(t: u64, k: u64, i: u64) -> u64 {
         store8(out + 66, 1);
         pf_w32(out, V2_SE, 68, cnt & 0xFFFFFFFF);
     }
+    pf_w32(out, V2_SE, 68, cnt & 0xFFFFFFFF);
+    v2_lv_put(t, k, i, out);
+    return 0;
+}
+
+// Parallel-safe fast path of v2_fix for v2_open workers: computes branch hashes
+// when all non-empty children are known Nodes (99.9%+ of buckets), and marks
+// byte 67 = 1 to defer any Leaf / unknown-Node / single-child edge case to the
+// parent's sequential v2_fix.
+fn v2_fix_fast(t: u64, k: u64, i: u64) -> u64 {
+    if k >= V2_DMAX {
+        return 0;
+    }
+    let m = 0;
+    let cnt = 0;
+    let defer = 0;
+    let c = 0;
+    while c < 16 fuel 16 {
+        let ch = v2_sp(t, k + 1, wadd(wmul(i, 16), c));
+        if load8(ch + 67) != 0 {
+            defer = 1;
+        }
+        let kd = v2_s_kind(ch);
+        if kd != V2Kind.Empty {
+            m = wadd(m, 1);
+            cnt = wadd(cnt, v2_s_cnt(ch));
+            if kd != V2Kind.Node || load8(ch + 66) == 0 {
+                defer = 1;
+            }
+        }
+        c = c + 1;
+    }
+    if defer != 0 || m == 1 {
+        let dst = v2_sp(t, k, i);
+        store8(dst + 67, 1);
+        return 0;
+    }
+    if m == 0 {
+        return 0;
+    }
+    let out = bufaddr(v2_sum);
+    pf_zero(out, V2_SE);
+    let pn = 0;
+    let c2 = 0;
+    while c2 < 16 fuel 16 {
+        let ch2 = v2_sp(t, k + 1, wadd(wmul(i, 16), c2));
+        let rl = v2_sref(ch2, k + 1, bufaddr(v2_ref), 0);
+        pn = v2_pay_add(k, pn, bufaddr(v2_ref), rl);
+        c2 = c2 + 1;
+    }
+    v2_ref[0] = 0x80;
+    pn = v2_pay_add(k, pn, bufaddr(v2_ref), 1);
+    v2_branch_hash(k, pn, out);
+    store8(out + 64, V2Kind.Node);
+    store8(out + 65, k & 255);
+    store8(out + 66, 1);
     pf_w32(out, V2_SE, 68, cnt & 0xFFFFFFFF);
     v2_lv_put(t, k, i, out);
     return 0;
@@ -6098,6 +6164,9 @@ fn v2_reset() -> u64 {
     v2x_reset();
     v2_ntr = 0;
     v2_ntso = 0;
+    if v2_lvhw > 0 {
+        v2_lv_fresh = V2LvFresh.Dirty;
+    }
     v2_lvhw = 0;
     v2_tthw = 0;
     v2_vhw = 1;
@@ -6487,7 +6556,395 @@ fn v2_load_index() -> u64 {
 
 // The index chunks and TT pages the meta names, read and checked; the
 // summaries above each trie's buckets rebuilt.
+// 64-bit word copy for parallel v2_open staging -> private copy (n multiple of 8).
+@total @span(dst, dcap, src, scap) fn v2_cp64(dst: u64, dcap: u64, src: u64, scap: u64, n: u64) -> u64 {
+    if n > dcap || n > scap {
+        return 0;
+    }
+    let words = n / 8;
+    let i = 0;
+    while i < words && i < 2147483648 fuel 2147483648 {
+        let off = wmul(i, 8);
+        pf_w64(dst, dcap, off, pf_r64(src, scap, off));
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Worker slice of Ix chunks [ci0, ci1) into v2x_cb (shared staging) + v2_par_st (u32 counts).
+fn v2_par_ix_slice(x: u64, base_b: u64, ci0: u64, ci1: u64) -> u64 {
+    let ci = ci0;
+    let it = 0;
+    while ci < ci1 && it < V2X_DCAP fuel V2X_DCAP {
+        it = it + 1;
+        let d0 = v2x_de(x, ci);
+        let pid0 = pf_r32(d0, V2X_DE, 24);
+        let run = 1;
+        let rn = 1;
+        while rn < 256 && wadd(ci, run) < ci1 fuel 256 {
+            let dn = v2x_de(x, wadd(ci, run));
+            if pf_r32(dn, V2X_DE, 24) != wadd(pid0, run) {
+                break;
+            }
+            run = wadd(run, 1);
+            rn = rn + 1;
+        }
+        if v2_dec_read(wmul(pid0, 4096), wmul(run, 4096)) != 0 {
+            return 2;
+        }
+        let k = 0;
+        while k < 256 && k < run fuel 256 {
+            let cidx = wadd(ci, k);
+            let d = v2x_de(x, cidx);
+            let cs = pf_r32(d, V2X_DE, 28);
+            let pg = v2_dec_pg(k);
+            if v2_pcheck(cs, PageKind.Ix, pg) == 0 {
+                return 2;
+            }
+            let n = pf_n(pg, 4096);
+            if n == 0 || n > V2X_ICAP {
+                return 2;
+            }
+            let b = wadd(base_b, cidx);
+            if b >= V2X_CBCAP {
+                return 2;
+            }
+            let dst = v2x_buf(b);
+            rlp_copy_from(dst, 4096, 0, pg, 4096, 0, 4096);
+            let e = v2x_ent(dst, 0);
+            if v2x_k1(e) != pf_r64(d, V2X_DE, 0) || v2x_k2(e) != pf_r64(d, V2X_DE, 8) {
+                return 2;
+            }
+            if v2_par_st == 0 {
+                return 2;
+            }
+            pf_w32(v2_par_st, V2X_FREEB, wmul(b, 4), n);
+            k = k + 1;
+        }
+        ci = wadd(ci, run);
+    }
+    return 0;
+}
+
+// Worker slice of TT pages [j0, j1) for trie t (depth d2 >= 1).
+fn v2_par_tt_slice(t: u64, d2: u64, nb: u64, j0: u64, j1: u64) -> u64 {
+    let j = j0;
+    let jt = 0;
+    while j < j1 && jt < V2_TTCAP fuel V2_TTCAP {
+        jt = jt + 1;
+        let e0 = v2_ttp(t, j);
+        let pid0 = pf_r32(e0, 16, 0);
+        let run = 1;
+        let rn = 1;
+        while rn < 256 && wadd(j, run) < j1 fuel 256 {
+            let en = v2_ttp(t, wadd(j, run));
+            if pf_r32(en, 16, 0) != wadd(pid0, run) {
+                break;
+            }
+            run = wadd(run, 1);
+            rn = rn + 1;
+        }
+        if v2_dec_read(wmul(pid0, 4096), wmul(run, 4096)) != 0 {
+            return 2;
+        }
+        let k = 0;
+        while k < 256 && k < run fuel 256 {
+            let jj = wadd(j, k);
+            let e = v2_ttp(t, jj);
+            let cs = pf_r32(e, 16, 4);
+            let pg2 = v2_dec_pg(k);
+            if v2_pcheck(cs, PageKind.Tt, pg2) == 0 {
+                return 2;
+            }
+            let b0 = wmul(jj, V2_TPP);
+            let i = 0;
+            while i < V2_TPP && wadd(b0, i) < nb fuel V2_TPP {
+                if v2_tt_dec(t, d2, wadd(b0, i), mpt_sl(pg2, 4096, wadd(PF_HDR, wmul(i, V2_TE)), V2_TE)) != 0 {
+                    return 2;
+                }
+                i = i + 1;
+            }
+            k = k + 1;
+        }
+        j = wadd(j, run);
+    }
+    return 0;
+}
+
+// Worker body for one wave of parallel v2_open: phase 0 loads Ix + TT pages,
+// phase 1 runs v2_fix_fast on level d2 - 1, phase 2 on level d2 - 2 (d2 >= 5).
+fn v2_par_work(phase: u64, wi: u64, nw: u64, nc0: u64, nc1: u64) -> u64 {
+    if nw == 0 {
+        return 1;
+    }
+    if phase == 0 {
+        let rc = 0;
+        if nc0 > 0 {
+            let c0 = wmul(nc0, wi) / nw;
+            let c1 = wmul(nc0, wadd(wi, 1)) / nw;
+            if c0 < c1 {
+                rc = v2_par_ix_slice(0, 0, c0, c1);
+            }
+        }
+        if rc == 0 && nc1 > 0 {
+            let c0 = wmul(nc1, wi) / nw;
+            let c1 = wmul(nc1, wadd(wi, 1)) / nw;
+            if c0 < c1 {
+                rc = v2_par_ix_slice(1, nc0, c0, c1);
+            }
+        }
+        if rc == 0 {
+            let t = 0;
+            while t < v2_ntr && t < V2_TCAP fuel V2_TCAP {
+                let r = v2_trp(t);
+                let d2 = pf_r64(r, V2_TRE, 40);
+                if d2 >= 1 {
+                    let ttn = pf_r64(r, V2_TRE, 64);
+                    let nb = v2_p16(d2);
+                    let j0 = wmul(ttn, wi) / nw;
+                    let j1 = wmul(ttn, wadd(wi, 1)) / nw;
+                    if j0 < j1 {
+                        rc = v2_par_tt_slice(t, d2, nb, j0, j1);
+                        if rc != 0 {
+                            break;
+                        }
+                    }
+                }
+                t = t + 1;
+            }
+        }
+        return rc;
+    }
+    let min_d = 2;
+    let dsub = 1;
+    if phase == 2 {
+        min_d = 5;
+        dsub = 2;
+    }
+    let t = 0;
+    while t < v2_ntr && t < V2_TCAP fuel V2_TCAP {
+        let r = v2_trp(t);
+        let d2 = pf_r64(r, V2_TRE, 40);
+        if d2 >= min_d {
+            let k = d2 - dsub;
+            let m = v2_p16(k);
+            let i0 = wmul(m, wi) / nw;
+            let i1 = wmul(m, wadd(wi, 1)) / nw;
+            let i = i0;
+            let it = 0;
+            while i < i1 && it < 16777216 fuel 16777216 {
+                v2_fix_fast(t, k, i);
+                i = i + 1;
+                it = it + 1;
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Forks nw <= 16 workers for one parallel v2_open phase and waits for all of them.
+fn v2_par_wave(phase: u64, nw: u64, nc0: u64, nc1: u64) -> u64 {
+    let ppid = v2r_getpid();
+    let wi = 0;
+    let forked = 0;
+    while wi < 16 fuel 16 {
+        if wi >= nw {
+            break;
+        }
+        let pid = v2r_fork_raw();
+        if pid == 0 {
+            v2r_pdeath(ppid);
+            v2r_exit(v2_par_work(phase, wi, nw, nc0, nc1));
+        }
+        if slt(pid, 0) == 1 {
+            break;
+        }
+        v2_par_pids[wi] = pid;
+        forked = wadd(forked, 1);
+        wi = wi + 1;
+    }
+    let err = 0;
+    if forked != nw {
+        err = 1;
+    }
+    let ri = 0;
+    while ri < forked && ri < 16 fuel 16 {
+        if v2r_wait(v2_par_pids[ri]) != 0 {
+            err = 2;
+        }
+        ri = ri + 1;
+    }
+    return err;
+}
+
+// Parallel open loader: forks up to 16 workers across shared os_shm staging
+// buffers (punched immediately after copying back to private v2x_cb / v2_lv)
+// to read & checksum Ix/TT pages and compute internal trie hashes in parallel.
+fn v2_load_pages_par(tot_ix: u64, max_d2: u64) -> u64 {
+    if v2x_cb == 0 || v2_lv == 0 || v2_dec == 0 || v2_par_cb == 0 || v2_par_lv == 0 || v2_par_st == 0 {
+        return 1;
+    }
+    if tot_ix > V2X_CBCAP || v2_lvhw == 0 || v2_lvhw > V2_LVB {
+        return 1;
+    }
+    let nw = ly_count(LY_V2ROOT);
+    if nw < 2 {
+        return 1;
+    }
+    if nw > 16 {
+        nw = 16;
+    }
+    let cb_len = wmul(tot_ix, 4096);
+    let lv_len = wmul(wadd(v2_lvhw, 4095) / 4096, 4096);
+    let st_len = wmul(wadd(wmul(tot_ix, 4), 4095) / 4096, 4096);
+    if cb_len > V2X_CBB || lv_len > V2_LVB || st_len > V2X_FREEB {
+        return 1;
+    }
+    let save_cb = mpt_sl(v2x_cb, V2X_CBB, 0, V2X_CBB);
+    let save_lv = mpt_sl(v2_lv, V2_LVB, 0, V2_LVB);
+    v2x_cb = mpt_sl(v2_par_cb, V2X_CBB, 0, V2X_CBB);
+    v2_lv = mpt_sl(v2_par_lv, V2_LVB, 0, V2_LVB);
+    let nc0 = v2x_nchunks(0);
+    let nc1 = v2x_nchunks(1);
+    let err = v2_par_wave(0, nw, nc0, nc1);
+    if err == 0 && max_d2 >= 2 {
+        err = v2_par_wave(1, nw, nc0, nc1);
+    }
+    if err == 0 && max_d2 >= 5 {
+        err = v2_par_wave(2, nw, nc0, nc1);
+    }
+
+    if err == 0 && v2_par_cb != 0 && v2_par_lv != 0 && v2_par_st != 0 {
+        if cb_len > 0 {
+            v2_cp64(save_cb, V2X_CBB, v2_par_cb, V2X_CBB, cb_len);
+        }
+        v2_cp64(save_lv, V2_LVB, v2_par_lv, V2_LVB, v2_lvhw);
+        let x = 0;
+        while x < 2 fuel 2 {
+            let nc = v2x_nchunks(x);
+            let base_b = 0;
+            if x == 1 {
+                base_b = nc0;
+            }
+            let ci = 0;
+            while ci < nc && ci < V2X_DCAP fuel V2X_DCAP {
+                let d = v2x_de(x, ci);
+                let b = wadd(base_b, ci);
+                let n = pf_r32(v2_par_st, V2X_FREEB, wmul(b, 4));
+                pf_w64(d, V2X_DE, 16, b);
+                pf_w32(d, V2X_DE, 32, n);
+                pf_w32(d, V2X_DE, 36, 0);
+                ci = ci + 1;
+            }
+            x = x + 1;
+        }
+        v2x_cbhw = tot_ix;
+    }
+
+    v2x_cb = mpt_sl(save_cb, V2X_CBB, 0, V2X_CBB);
+    v2_lv = mpt_sl(save_lv, V2_LVB, 0, V2_LVB);
+    if cb_len > 0 && v2_par_cb != 0 {
+        if os_punch(mpt_sl(v2_par_cb, V2X_CBB, 0, cb_len), cb_len) != 0 {
+            pf_zero(mpt_sl(v2_par_cb, V2X_CBB, 0, cb_len), cb_len);
+        }
+    }
+    if lv_len > 0 && v2_par_lv != 0 {
+        if os_punch(mpt_sl(v2_par_lv, V2_LVB, 0, lv_len), lv_len) != 0 {
+            pf_zero(mpt_sl(v2_par_lv, V2_LVB, 0, lv_len), lv_len);
+        }
+    }
+    if st_len > 0 && v2_par_st != 0 {
+        if os_punch(mpt_sl(v2_par_st, V2X_FREEB, 0, st_len), st_len) != 0 {
+            pf_zero(mpt_sl(v2_par_st, V2X_FREEB, 0, st_len), st_len);
+        }
+    }
+    if err != 0 {
+        if err == 2 {
+            v2_corrupt(2);
+            return 2;
+        }
+        return 1;
+    }
+
+    // Finish any deferred nodes from Waves 2-3 and remaining small top levels
+    let t = 0;
+    while t < v2_ntr && t < V2_TCAP fuel V2_TCAP {
+        let r = v2_trp(t);
+        let d2 = pf_r64(r, V2_TRE, 40);
+        if d2 == 1 {
+            v2_fix_up(t);
+        } else if d2 >= 2 {
+            let k1 = d2 - 1;
+            let m1 = v2_p16(k1);
+            let i1 = 0;
+            while i1 < m1 && i1 < 16777216 fuel 16777216 {
+                let s = v2_sp(t, k1, i1);
+                if load8(s + 67) != 0 {
+                    store8(s + 67, 0);
+                    v2_fix(t, k1, i1);
+                }
+                i1 = i1 + 1;
+            }
+            let top = d2 - 2;
+            if d2 >= 5 {
+                let m2 = v2_p16(top);
+                let i2 = 0;
+                while i2 < m2 && i2 < 16777216 fuel 16777216 {
+                    let s2 = v2_sp(t, top, i2);
+                    if load8(s2 + 67) != 0 {
+                        store8(s2 + 67, 0);
+                        v2_fix(t, top, i2);
+                    }
+                    i2 = i2 + 1;
+                }
+                top = d2 - 3;
+            }
+            let done = 0;
+            let kk = top;
+            let kt = 0;
+            while done == 0 && kt < V2_DMAX fuel V2_DMAX {
+                kt = kt + 1;
+                let mk = v2_p16(kk);
+                let ik = 0;
+                while ik < mk && ik < 16777216 fuel 16777216 {
+                    v2_fix(t, kk, ik);
+                    ik = ik + 1;
+                }
+                if kk == 0 {
+                    done = 1;
+                } else {
+                    kk = kk - 1;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    return v2_bad;
+}
+
 fn v2_load_pages() -> u64 {
+    let tot_ix = wadd(v2x_nchunks(0), v2x_nchunks(1));
+    let tot_tt = 0;
+    let max_d2 = 0;
+    let t = 0;
+    while t < v2_ntr && t < V2_TCAP fuel V2_TCAP {
+        let r = v2_trp(t);
+        let d2 = pf_r64(r, V2_TRE, 40);
+        if d2 >= 1 {
+            tot_tt = wadd(tot_tt, pf_r64(r, V2_TRE, 64));
+            if d2 > max_d2 {
+                max_d2 = d2;
+            }
+        }
+        t = t + 1;
+    }
+    if (tot_ix >= 256 || tot_tt >= 256) && v2_soft == 0 && v2_canary == 0 {
+        let prc = v2_load_pages_par(tot_ix, max_d2);
+        if prc != 1 {
+            return prc;
+        }
+    }
     let rc = v2_load_index();
     if rc != 0 {
         return rc;
@@ -6602,7 +7059,14 @@ fn v2_free_map() -> u64 {
     if v2_np > 8 * V2_PSET || v2_pset == 0 {
         return 2;
     }
-    pf_zero(v2_pset, V2_PSET);
+    let zb0 = wmul(wadd(v2_np, 63) / 64, 8);
+    if zb0 > V2_PSET {
+        zb0 = V2_PSET;
+    }
+    let zb = zb0;
+    if zb > 0 {
+        pf_zero(mpt_sl(v2_pset, V2_PSET, 0, zb), zb);
+    }
     let bad = 0;
     bad = bad | v2_mark(0) | v2_mark(1);
     let q = 0;
@@ -6656,13 +7120,17 @@ fn v2_free_map() -> u64 {
     let it = 0;
     while k > 2 && it < 67108864 fuel 67108864 {
         it = it + 1;
-        k = k - 1;
-        if (pf_r8(v2_pset, V2_PSET, k / 8) >> (k % 8)) & 1 == 0 {
-            if v2_nfl >= V2_FLCAP {
-                return 2;
+        if k >= 66 && (k & 63) == 0 && pf_r64(v2_pset, V2_PSET, (k - 64) / 8) == 18446744073709551615 {
+            k = k - 64;
+        } else {
+            k = k - 1;
+            if (pf_r8(v2_pset, V2_PSET, k / 8) >> (k % 8)) & 1 == 0 {
+                if v2_nfl >= V2_FLCAP {
+                    return 2;
+                }
+                v2_plw(0, v2_nfl, k);
+                v2_nfl = v2_nfl + 1;
             }
-            v2_plw(0, v2_nfl, k);
-            v2_nfl = v2_nfl + 1;
         }
     }
     return 0;

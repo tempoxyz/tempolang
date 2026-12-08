@@ -203,7 +203,7 @@ var v2r_key9: [u8; 16] = "TL_V2M_RDB=";
 
 // The root workers' OS seam: fork, shared memory, socketpairs and their
 // messages, the environment (TL_V2_* knobs) and the clock (timings only).
-world v2_root_os { spawn: v2r_shm, v2r_fork, v2r_pdeath, v2r_getpid, v2r_reap, v2r_pair, v2r_close, v2r_wmsg, v2r_rmsg; env: v2r_env_read; clock: v2r_ns; }
+world v2_root_os { spawn: v2r_shm, v2r_fork, v2r_fork_raw, v2r_pdeath, v2r_getpid, v2r_reap, v2r_wait, v2r_pair, v2r_close, v2r_wmsg, v2r_rmsg; env: v2r_env_read; clock: v2r_ns; }
 
 @halts("start-up allocation: halts when the mmap fails") @span(return, n) fn v2r_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
@@ -221,6 +221,10 @@ world v2_root_os { spawn: v2r_shm, v2r_fork, v2r_pdeath, v2r_getpid, v2r_reap, v
         return 0;
     }
     return pid;
+}
+
+@total fn v2r_fork_raw() -> u64 {
+    return syscall6(57, 0, 0, 0, 0, 0, 0);
 }
 
 @halts("a forked child: exits when its parent already died") fn v2r_pdeath(ppid: u64) -> u64 {
@@ -251,6 +255,25 @@ world v2_root_os { spawn: v2r_shm, v2r_fork, v2r_pdeath, v2r_getpid, v2r_reap, v
         it = it + 1;
     }
     return 0;
+}
+
+@total fn v2r_wait(pid: u64) -> u64 {
+    let it = 0;
+    while it < 1000000 fuel 1000000 {
+        it = it + 1;
+        let r = syscall6(61, pid, bufaddr(v2r_ms), 0, 0, 0, 0);
+        if r == pid {
+            let st = load64(bufaddr(v2r_ms)) & 0xFFFFFFFF;
+            if (st & 127) != 0 {
+                return 255;
+            }
+            return (st >> 8) & 255;
+        }
+        if r != 18446744073709551612 {
+            return 255;
+        }
+    }
+    return 255;
 }
 
 @total fn v2r_pair(w: u64) -> u64 {
@@ -1561,17 +1584,19 @@ fn v2r_part_r(w: u64, j0: u64, n: u64) -> u64 {
 // a closed socket ends it.
 fn v2r_serve(w: u64) -> u64 {
     v2r_inw = V2rSide.Worker;
+    let rc = 0;
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
         it = it + 1;
         if v2r_rmsg(v2r_ch[2 * w + 1]) != 32 || v2r_msg[0] == 0 {
-            return v2r_exit(0);
+            break;
         }
         let gen = pf_r64(bufaddr(v2r_msg), 64, 8);
         v2r_served = wadd(v2r_served, 1);
         if v2r_kill != 0 && w == 1 && v2r_served == v2r_kill {
             // the test's lost worker
-            return v2r_exit(3);
+            rc = 3;
+            break;
         }
         let h = v2r_hp();
         v2_np = pf_r64(h, V2R_HB, 8);
@@ -1585,10 +1610,10 @@ fn v2r_serve(w: u64) -> u64 {
         pf_w64(bufaddr(v2r_msg), 64, 8, v2_bad);
         pf_w64(bufaddr(v2r_msg), 64, 16, 1);
         if v2r_wmsg(v2r_ch[2 * w + 1]) != 32 {
-            return v2r_exit(0);
+            break;
         }
     }
-    return v2r_exit(0);
+    return rc;
 }
 
 // The final rounds' shared regions, mapped once.
@@ -1637,7 +1662,7 @@ fn v2r_start() -> u64 {
             v2r_pdeath(me);
             v2r_use_shared();
             v2r_close(v2r_ch[2 * w]);
-            v2r_serve(w);
+            v2r_exit(v2r_serve(w));
         }
         // only the worker holds its end: when it dies, the parent's reads
         // see the end of the stream

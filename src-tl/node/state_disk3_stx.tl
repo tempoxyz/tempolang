@@ -656,7 +656,7 @@ fn d3x_reclaim() -> u64 {
 }
 
 fn d3x_reclaim0() -> u64 {
-    if d3x_on != D3xRole.Leader || d3x_ar == 0 || d3x_res == D3xRing.Resident || d3x_ispub() == 0 {
+    if d3x_on != D3xRole.Leader || d3x_ar == 0 || d3x_ispub() == 0 {
         return 0;
     }
     // the window: D3X_POPW, or two of the last entry's size when that is
@@ -687,7 +687,7 @@ fn d3x_reclaim0() -> u64 {
         d3x_span(from, to, 0);
         d3x_pa = to;
     }
-    if d3x_punch == 0 || d3c_armed == D3cArm.Armed {
+    if d3x_res == D3xRing.Resident || d3x_punch == 0 || d3c_armed == D3cArm.Armed {
         return 0;
     }
     let hi = d3x_tail(d3x_head);
@@ -3112,8 +3112,8 @@ fn d3x_child(ppid: u64) -> ! {
                 // did NDB background migration or clean-ring token check
             } else if v2w_prewrite == 2 && v2wd_prewrite_step(wmul(v2w_size, 2), 8388608) == 1 {
                 // pre-write remaining WAL ring chunks in idle time
-            } else if v3t_pop_step(33554432) == 1 {
-                // pre-fault shared record-table index pages in idle time
+            } else if q >= 2 && v3t_pop_step(33554432) == 1 {
+                // pre-fault shared record-table index pages in idle time after initial startup
             } else {
                 r3s_wait(d3x_cwp(D3X_BELL), b, 100000000);
             }
@@ -3226,13 +3226,12 @@ fn d3x_child(ppid: u64) -> ! {
     // the ring's first window present before anything forks (d3x_reclaim
     // keeps it ahead of the head from then on), or all of it when resident
     if d3x_ar != 0 {
-        if d3x_res == D3xRing.Resident {
-            v3t_populate(d3x_ar, D3X_AB, 0, d3x_rb);
-            d3x_pa = d3x_rb;
-        } else {
-            v3t_populate(d3x_ar, D3X_AB, 0, D3X_POPW);
-            d3x_pa = D3X_POPW;
+        let init_pa = d3x_rb;
+        if init_pa > 16777216 {
+            init_pa = 16777216;
         }
+        v3t_populate(d3x_ar, D3X_AB, 0, init_pa);
+        d3x_pa = init_pa;
     }
     d3x_punch = d3_env_num(bufaddr(d3x_kpunch), 13, 67108864, 0);
     d3t_x_env();

@@ -171,17 +171,21 @@ fn ndb_cells(sh: u64) -> u64 {
     return 0;
 }
 
+enum NdbTouched { Clean = 0, Dirty = 1 }
+var ndb_touched: NdbTouched;
+
 // The mappings, once, before any fork (every child reads them).
 fn ndb_init() -> u64 {
     if ndb_t != 0 {
         return 0;
     }
-    ndb_t = os_shm(NDB_TB, 0, R3S_HALT);
+    ndb_t = os_shm(NDB_TB, 2097152, R3S_HALT);
     ndb_v = os_shm(NDB_VB, 0, R3S_HALT);
     ndb_h = os_shm(NDB_HQ, 0, R3S_HALT);
     if ndb_h == 0 {
         return NDB_E_MAP;
     }
+    ndb_touched = NdbTouched.Clean;
     store64(ndb_h, NDB_MAGIC);
     return 0;
 }
@@ -193,16 +197,60 @@ fn ndb_clear() -> u64 {
     if ndb_t == 0 || ndb_v == 0 || ndb_h == 0 {
         return NDB_E_MAP;
     }
-    // freed rather than written (MADV_REMOVE: the pages read back as zeros
-    // and take no memory until touched again), else zeroed
-    if os_punch(ndb_t, NDB_TB) != 0 {
-        pf_zero(ndb_t, NDB_TB);
-    }
-    if os_punch(ndb_v, NDB_VB) != 0 {
-        pf_zero(ndb_v, NDB_VB);
+    if ndb_touched != NdbTouched.Clean {
+        // freed rather than written (MADV_REMOVE: the pages read back as zeros
+        // and take no memory until touched again), else zeroed
+        if os_punch(ndb_t, NDB_TB) != 0 {
+            pf_zero(ndb_t, NDB_TB);
+        }
+        if os_punch(ndb_v, NDB_VB) != 0 {
+            pf_zero(ndb_v, NDB_VB);
+        }
     }
     pf_zero(ndb_h, NDB_HB);
     store64(ndb_h, NDB_MAGIC);
+    ndb_touched = NdbTouched.Clean;
+    return 0;
+}
+
+// Lock-free bulk checkpoint insert into a worker's disjoint cell partition
+// [lo, hi) with no per-entry fence (no readers exist during ndbc_load).
+// Returns 0 inserted, 1 boundary overflow (caller stashes for sequential
+// parent insert), 2 duplicate/error.
+@span(hs, 32, v32, 32) fn ndb_bulk_put_part(hs: u64, v32: u64, e: u64, lo: u64, hi: u64) -> u64 {
+    if ndb_t == 0 {
+        return 2;
+    }
+    let i = ndb_home(hs);
+    if i < lo || i >= hi {
+        return 2;
+    }
+    let st = wadd(e, 1) << 1;
+    let it = 0;
+    while i < hi && it < NDB_NC fuel 16777216 {
+        let c = ndb_cellp(ndb_t, i);
+        let w = load64(c);
+        if w == 0 {
+            std_bytes_cp32(mpt_sl(c, NDB_CE, 16, 32), hs);
+            std_bytes_cp32(mpt_sl(c, NDB_CE, 48, 32), v32);
+            store64(c + 8, 0);
+            store64(c, st);
+            return 0;
+        }
+        if pf_cmp(mpt_sl(c, NDB_CE, 16, 32), hs) == 1 {
+            return 2;
+        }
+        i = i + 1;
+        it = it + 1;
+    }
+    return 1;
+}
+
+fn ndb_bulk_finish(live: u64, nz: u64) -> u64 {
+    ndb_hset(3, live);
+    ndb_hset(4, nz);
+    ndb_touched = NdbTouched.Dirty;
+    xo_fence();
     return 0;
 }
 
@@ -412,6 +460,7 @@ fn ndb_scan_set(ns: u64) -> u64 {
     if ndb_t == 0 || ndb_v == 0 || ndb_h == 0 {
         return NDB_E_MAP;
     }
+    ndb_touched = NdbTouched.Dirty;
     let i = ndb_find(ndb_t, hs);
     if i >= NDB_NC {
         return NDB_E_FULL;

@@ -749,10 +749,18 @@ fn v3t_ahead() -> u64 {
     if v3t_ready == V3tReady.Unset || v3t_sslab == 0 || v3t_aslab == 0 || v3t_svslab == 0 || v3t_avslab == 0 {
         return 0;
     }
-    v3t_pop_s = v3t_ahead1(mpt_sl(v3t_sslab, V3T_SSLAB, 0, V3T_SSLAB), V3T_SSLAB, v3t_shw, V3T_SE, v3t_pop_s, V3T_SPOP);
-    v3t_pop_a = v3t_ahead1(mpt_sl(v3t_aslab, V3T_ASLAB, 0, V3T_ASLAB), V3T_ASLAB, v3t_ahw, V3T_AE, v3t_pop_a, V3T_APOP);
-    v3t_pop_sv = v3t_ahead1(mpt_sl(v3t_svslab, V3T_SVSLAB, 0, V3T_SVSLAB), V3T_SVSLAB, v3t_svhw, V3T_SV, v3t_pop_sv, V3T_VPOP);
-    v3t_pop_av = v3t_ahead1(mpt_sl(v3t_avslab, V3T_AVSLAB, 0, V3T_AVSLAB), V3T_AVSLAB, v3t_avhw, V3T_AV, v3t_pop_av, V3T_VPOP);
+    let sp = V3T_SPOP;
+    let ap = V3T_APOP;
+    let vp = V3T_VPOP;
+    if v3t_shw == 0 && v3t_ahw == 0 {
+        sp = 4194304;
+        ap = 4194304;
+        vp = 4194304;
+    }
+    v3t_pop_s = v3t_ahead1(mpt_sl(v3t_sslab, V3T_SSLAB, 0, V3T_SSLAB), V3T_SSLAB, v3t_shw, V3T_SE, v3t_pop_s, sp);
+    v3t_pop_a = v3t_ahead1(mpt_sl(v3t_aslab, V3T_ASLAB, 0, V3T_ASLAB), V3T_ASLAB, v3t_ahw, V3T_AE, v3t_pop_a, ap);
+    v3t_pop_sv = v3t_ahead1(mpt_sl(v3t_svslab, V3T_SVSLAB, 0, V3T_SVSLAB), V3T_SVSLAB, v3t_svhw, V3T_SV, v3t_pop_sv, vp);
+    v3t_pop_av = v3t_ahead1(mpt_sl(v3t_avslab, V3T_AVSLAB, 0, V3T_AVSLAB), V3T_AVSLAB, v3t_avhw, V3T_AV, v3t_pop_av, vp);
     return 0;
 }
 

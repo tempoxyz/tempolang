@@ -2799,6 +2799,7 @@ fn sb_store_load(path: u64) -> u64 {
     // TL_XE_D3P2=1: xe over disk3's phase 2 attached before the store forks
     // (node/state_disk3_xe.tl d3_xe_p2_start; phase 1 when it cannot)
     d3_xe_p2_start();
+    keccak_use_jit();
     if d3_open(path) != 0 {
         return D3_SB_E_STORE;
     }
