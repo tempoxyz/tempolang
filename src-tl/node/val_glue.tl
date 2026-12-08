@@ -580,6 +580,10 @@ var vg_m_npool: [u8; 16] = "node: pool ";
         na_enum(vt_n_mh_skip);
         na_eput('/');
         na_enum(wsub(vt_n_build_expired, vt_n_mh_skip));
+        na_eput('/');
+        na_enum(vt_n_mh_lrec);
+        na_eput('/');
+        na_enum(vt_n_mh_late);
         na_eputs(vg_m_cmp, 24);
         na_enum(mp_n_compact);
     }

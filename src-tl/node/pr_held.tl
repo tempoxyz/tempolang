@@ -63,6 +63,22 @@ var vt_n_mh_blk: u64;              // blocks whose transactions were marked
 var vt_n_mh_mark: u64;             // pool entries marked
 var vt_n_mh_skip: u64;             // selection: entries skipped as an ancestor's, no state read
 
+// Late copies (TL_MHLATE=1): a kept block's transaction not pooled when its
+// block was marked (vpx hands a block at its arrival, and a gossiped copy
+// may come after) leaves its hash key here with the block's mark; the
+// selection's mh_held looks an unmarked entry up and takes the mark, so
+// the copy is skipped instead of taken and struck by the execution (code
+// 17, the replay hash an ancestor marked). Lossy: an overwritten key reads
+// state as before.
+const MHL_N = 65536;
+var mhl_k: [u8; 16] = "TL_MHLATE=";
+var mhl_on: u64;                   // 0 unread, 1 off, 2 on
+var mhl_hk: [u64; MHL_N];
+var mhl_num: [u64; MHL_N];
+var mhl_dk: [u64; MHL_N];
+var vt_n_mh_lrec: u64;             // late keys recorded
+var vt_n_mh_late: u64;             // pool entries that took a late mark
+
 fn mh_enabled() -> u64 {
     if mh_on == MhOn.Unread {
         mh_on = MhOn.Off;
@@ -102,6 +118,58 @@ fn mh_mark(s: u64) -> u64 {
     mh_hk[s] = mp_h64[s];
     vt_n_mh_mark = wadd(vt_n_mh_mark, 1);
     return 0;
+}
+
+fn mhl_enabled() -> u64 {
+    if mhl_on == 0 {
+        mhl_on = 1;
+        if mp_env_flag_d(bufaddr(mhl_k), 10, 0) != 0 {
+            mhl_on = 2;
+        }
+    }
+    if mhl_on == 2 {
+        return 1;
+    }
+    return 0;
+}
+
+// mh_mark for the block's transaction with hash h32 at pool slot s
+// (MP_NONE: not pooled, its hash key kept for a late copy).
+@span(h32, 32) fn mh_mark_h(s: u64, h32: u64) -> u64 {
+    if mh_cnum == 0 {
+        return 0;
+    }
+    if s < MP_N && mp_st[s] != MpState.Free {
+        return mh_mark(s);
+    }
+    if mhl_enabled() == 0 {
+        return 0;
+    }
+    let k = mp_key(h32);
+    let i = k % MHL_N;
+    mhl_hk[i] = k;
+    mhl_num[i] = mh_cnum;
+    mhl_dk[i] = mh_cdk;
+    vt_n_mh_lrec = wadd(vt_n_mh_lrec, 1);
+    return 0;
+}
+
+// Pool slot s unmarked: the late mark its hash key left, taken (its block
+// number), else 0.
+fn mh_late(s: u64) -> u64 {
+    if mhl_on != 2 || s >= MP_N {
+        return 0;
+    }
+    let k = mp_h64[s];
+    let i = k % MHL_N;
+    if mhl_hk[i] != k || mhl_num[i] == 0 {
+        return 0;
+    }
+    mh_num[s] = mhl_num[i];
+    mh_dk[s] = mhl_dk[i];
+    mh_hk[s] = k;
+    vt_n_mh_late = wadd(vt_n_mh_late, 1);
+    return mhl_num[i];
 }
 
 // Our own block, sealed from pr_sel (pr_hx.tl pr_hx_seal, its digest at
@@ -172,6 +240,9 @@ fn mh_held(s: u64) -> u64 {
         return 0;
     }
     let n = mh_num[s];
+    if n == 0 || mh_hk[s] != mp_h64[s] {
+        n = mh_late(s);
+    }
     if n == 0 {
         return 0;
     }

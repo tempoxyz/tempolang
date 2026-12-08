@@ -1922,7 +1922,7 @@ fn vt_mp_hints(hdr: u64) -> u64 {
         }
         let h = mp_hxp(k);
         let s = mp_find(h);
-        mh_mark(s);
+        mh_mark_h(s, h);
         if s < MP_N && mp_st[s] == MpState.Ok && pr_hf[s] == hf1 && pr_hs[s] == 1 {
             vtx_hint_flag(k, 0);
             mem_copy(vtx_hint_from(k), pr_from_at(s), 20);
