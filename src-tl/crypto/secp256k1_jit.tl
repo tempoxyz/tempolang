@@ -3211,6 +3211,19 @@ world secp256k1_jit_os {
     env: kv_env_open, kv_env_off;
 }
 
+// kv in a mapping of its own: MADV_RANDOM gives it a flag no other mapping
+// of the program has (it changes only swap and file readahead), so the
+// kernel never merges kv with a neighbour.
+// Merged into a large arena next to it, kv would be advised MADV_DONTFORK
+// with that arena (store/fork_skip.tl lists every private mapping of 16
+// MiB or more around a fork), and a forked child that recovers senders
+// (xe/xe_x3.tl's x3_prep lanes) would fault on its first store into kv.
+// A hint: no byte or mapping changes.
+@total fn kv_own(kv: u64) -> u64 {
+    syscall6(28, kv, KV_MAP, 1, 0, 0, 0);
+    return 0;
+}
+
 // open(2), read-only, of the NUL-terminated path /proc/self/environ in kv_envp.
 @total fn kv_env_open() -> u64 { return syscall6(2, bufaddr(kv_envp), 0, 0, 0, 0, 0); }
 
@@ -3374,6 +3387,7 @@ fn kv_build() -> u64 {
             return 0;
         }
         let kv = rt_mmap(KV_MAP);
+        kv_own(kv);
         k6j_kv = kv;
         kv_consts(kv);
         kv_consts(kv + KV_DB);
