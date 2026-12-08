@@ -86,6 +86,7 @@ const SF_SET_B = 8 * SF_SET;  // bytes of one capture set buffer
 const SF_SETS = 2;            // buffers (sf_set_epoch takes them in turn)
 const SF_SET2 = SF_SETS * SF_SET;  // cells of each capture set mapping
 const SF_SET2_B = 8 * SF_SET2;  // its bytes
+const SF_SET4_B = 32 * SF_SET2;  // the interleaved mapping's bytes: 32 a cell
 const SF_RECS = SF_POOL / SF_REC;  // the records the pool holds
 const SF_ITER = 1099511627776; // 2^40: the bound of loops over a file or a write set
 
@@ -216,20 +217,18 @@ var sf_n_lzhead: u64;         // reads of the head's value answered from the laz
     if_root_here = sr3_cfg();
     sf_pool = nd_mmap(SF_POOL);
     nd_pool_note(sf_pool, SF_POOL, ND_P_SF_POOL);
-    sf_set_key = nd_mmap(SF_SET2_B);
-    nd_pool_note(sf_set_key, SF_SET2_B, ND_P_SF_SET_KEY);
-    sf_set_ep = nd_mmap(SF_SET2_B);
-    nd_pool_note(sf_set_ep, SF_SET2_B, ND_P_SF_SET_EP);
-    sf_set_ri = nd_mmap(SF_SET2_B);
-    nd_pool_note(sf_set_ri, SF_SET2_B, ND_P_SF_SET_RI);
+    // the capture set's cells interleaved, 32 bytes each (epoch, record
+    // pointer, record offset): one line per probe instead of three
+    sf_set_ep = nd_mmap(SF_SET4_B);
+    nd_pool_note(sf_set_ep, SF_SET4_B, ND_P_SF_SET_EP);
+    sf_set_key = sf_set_ep + 8;
+    sf_set_ri = sf_set_ep + 16;
     sf_sb_ov[0] = SF_NONE;
     sf_sb_ov[1] = SF_NONE;
     // only the committer's bk_state_commit and ovl_seal touch the capture
     // set: the TL_PAR workers' forks leave it out, so its pages stay
     // writable (no copy-on-write fault per random cell)
-    mm_fork_add(sf_set_key, SF_SET2_B);
-    mm_fork_add(sf_set_ep, SF_SET2_B);
-    mm_fork_add(sf_set_ri, SF_SET2_B);
+    mm_fork_add(sf_set_ep, SF_SET4_B);
     sf_gen = SfGen.Genesis;
     sf_ready = SfReady.Ready;
     return 0;
@@ -827,14 +826,14 @@ fn sf_set_add(e: u64) -> u64 {
     let h = (wmul(e >> 3, 0x9E3779B97F4A7C15) >> 40) & m;
     let n = 0;
     while n <= m fuel SF_SET {
-        let q = 8 * ((c + h) & (SF_SET2 - 1));
+        let q = 32 * ((c + h) & (SF_SET2 - 1));
         if load64(sf_set_ep + q) != sf_epoch {
             store64(sf_set_ep + q, sf_epoch);
-            store64(sf_set_key + q, e);
+            store64(sf_set_ep + q + 8, e);
             sf_set_lq = q;
             return 1;
         }
-        if load64(sf_set_key + q) == e {
+        if load64(sf_set_ep + q + 8) == e {
             return 0;
         }
         h = (h + 1) & m;
@@ -856,10 +855,10 @@ fn sf_seal_pf(j: u64, jn: u64) -> u64 {
     let jr = st_jent(j);
     let e = load64(jr + 8);
     let h = (wmul(e >> 3, 0x9E3779B97F4A7C15) >> 40) & sf_set_m;
-    let q = 8 * ((sf_set_c + h) & (SF_SET2 - 1));
+    let q = 32 * ((sf_set_c + h) & (SF_SET2 - 1));
     prefetch(sf_set_ep + q);
-    prefetch(sf_set_key + q);
-    prefetch(sf_set_ri + q);
+    prefetch(sf_set_ep + q + 8);
+    prefetch(sf_set_ep + q + 16);
     if load64(jr) == 1 {
         prefetch(st_ar(e) + ST_A_NONCE);
     } else {
@@ -930,7 +929,7 @@ fn sf_seal_pf(j: u64, jn: u64) -> u64 {
                 ri = wadd(wsub(pn, rs), 1);
             }
             if sf_set_ri != 0 {
-                store64(sf_set_ri + (sf_set_lq & (SF_SET2_B - 8)), ri);
+                store64(sf_set_ep + (sf_set_lq & (SF_SET4_B - 32)) + 16, ri);
             }
         }
         j = j + 1;
@@ -1310,11 +1309,11 @@ fn sf_lz_clean(e: u64) -> u64 {
     let h = (wmul(e >> 3, 0x9E3779B97F4A7C15) >> 40) & m;
     let n = 0;
     while n <= m fuel SF_SET {
-        let q = 8 * ((c + h) & (SF_SET2 - 1));
+        let q = 32 * ((c + h) & (SF_SET2 - 1));
         if load64(sf_set_ep + q) != ep {
             return 0;
         }
-        if load64(sf_set_key + q) == e {
+        if load64(sf_set_ep + q + 8) == e {
             return 1;
         }
         h = (h + 1) & m;
@@ -1375,11 +1374,11 @@ fn sf_lz_clean(e: u64) -> u64 {
     let h = (wmul(e >> 3, 0x9E3779B97F4A7C15) >> 40) & m;
     let n = 0;
     while n <= m fuel SF_SET {
-        let q = 8 * ((c + h) & (SF_SET2 - 1));
+        let q = 32 * ((c + h) & (SF_SET2 - 1));
         if load64(sf_set_ep + q) != ep {
             return 0;
         }
-        if load64(sf_set_key + q) == e {
+        if load64(sf_set_ep + q + 8) == e {
             return q + 8;
         }
         h = (h + 1) & m;
@@ -1391,10 +1390,10 @@ fn sf_lz_clean(e: u64) -> u64 {
 // The record an ovl_seal cell (byte offset q) names: its offset in the
 // overlay + 1, 0 none.
 fn sf_set_rk(q: u64) -> u64 {
-    if sf_set_ri == 0 {
+    if sf_set_ri == 0 || sf_set_ep == 0 {
         return 0;
     }
-    return load64(sf_set_ri + (q & (SF_SET2_B - 8)));
+    return load64(sf_set_ep + (q & (SF_SET4_B - 32)) + 16);
 }
 
 // The committed head's value of slot record e while the head is lazy,
