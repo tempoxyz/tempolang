@@ -20,6 +20,42 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe bench on a 48-core box: 1M transactions at 144,045 tx/s, every block imported by the frozen checker, median of 3; the fix that ended the ~60k slow runs (2026-12-08)
+
+**38d68eee9 plus 029f32364 (fix(crypto): keep secp256k1's IFMA table in a mapping of its own): bench.sh's xe arm (XE=3, XE_PIPE=1, FULL_R3=1) builds 1M transactions in 31 blocks at 144,045 tx/s (142,831-145,228), and the frozen checker (CHECK=1) imported every block all_ok. That is half the 300k milestone: L, the serial thread, spends 6.94 µs/tx where ENGINE.md 10.1 allows 1.8 at 300k (3.3 is the ceiling at 300k), and its execution window alone is 4.17. TL_ONLY: no Rust replay of these chains yet.**
+
+Box: c7i.metal-24xl (48 physical cores, 96 vCPUs, Xeon Platinum 8488C, IFMA). Method: `CHECK=1 XE_PIPE=1 XE=3 FULL_R3=1 TXG=1 TS0=1796000000 VALID=25 SIGNERS=96 bash scripts/bench.sh` per scenario, txgen in-process (TXG=1), 10 s nonce-ring windows, no network. Checker caps removed in 32f60a76a (validator input buffer 256 MiB to 2 GiB, with a warning when input is cut), and wide is back to 200,000 x 2.
+
+| Scenario | tx/s (r1 / r2 / r3) | Blocks | Checker | Verify µs/tx (sequential) |
+|---|---|---|---|---|
+| wide 200k x 2 | 143,973 / 150,336 / 139,427 | 13 | all_ok x3 | 13.1-13.6 |
+| big 100k x 4 | 157,969 / 160,906 / 157,393 | 13 | all_ok x3 | 12.1-13.1 |
+| feed 50k x 8 + 20k | 168,336 / 164,855 / 163,097 | 19 | all_ok x3 | 11.5-12.2 |
+| holdout 120k x 3 + 40k | 142,288 / 145,852 / 144,320 | 12 | all_ok x3 | 12.4-13.0 |
+| m1 500k x 2 (1M txs) | 142,831 / 144,045 / 145,228 | 31 | all_ok x3 | 13.9-14.3 |
+
+These N=3 runs used the MADV_NOHUGEPAGE form of the fix; the committed MADV_RANDOM form ran wide 6 of 6 fast (139,163-153,582, all_ok).
+
+**L per stage, µs/tx (1e6 / the stage's tx_s, median of 3), against ENGINE.md 10.1's L column:**
+
+| Stage on L | m1 (1M) | wide | 10.1 at 300k | 10.1 at 1M |
+|---|---|---|---|---|
+| Admission (admit_tx_s) | 0.61 | 0.48 | 0 | 0 |
+| Selection (select_tx_s) | 0.26 | 0.28 | 0.1 | 0.05 |
+| Execution window (exec_tx_s) | 4.17 | 4.16 | 0.8 (+0.2 pre-exec, +0.1 reads) | 0.1 |
+| State root (root_tx_s) | 0.55 | 0.68 | 0.1 | 0.02 |
+| Seal (seal_tx_s) | 0.71 | 0.69 | 0.3 with finalize | 0.05 with finalize |
+| Finalize (fin_tx_s) | 0.63 | 0.64 | (in seal) | (in seal) |
+| **Total** | **6.94** | **6.95** | **1.8** | **0.27** |
+
+The stages add up to the run's wall time (6.93 vs 1e6 / 144,045 = 6.94). Off L, per transaction in the x3 lanes (m1 medians): fill 2,616 ns, prep (sender recovery) 1,919, kernel 419, emit 1,107, receipts 302. Verify on the checker is 13.9-14.3 µs/tx sequential against 10.1's 3 at 300k.
+
+What it says: the next 2x is L's execution window (4.17 of 6.94); admission, root, seal and finalize together are another 2.5 that 10.1 wants near 0.5.
+
+**The slow runs (58-75k tx/s, 6 of 15 before the fix) and the fix.** secp256k1's IFMA JIT maps a 512 KiB table (kv, crypto/secp256k1_jit.tl kv_build). The kernel sometimes merged that mapping with a neighbouring ~16 GiB private arena. store/fork_skip.tl advises every private mapping of 16 MiB or more MADV_DONTFORK around xe's lane fork (xrp_start), so the merged mapping, kv included, was absent in the forked x3_prep workers, which faulted in ecv_sqrt on their first store into kv. xq_run then turned the lanes off for the run and L recovered senders alone: ~60k. The fix advises kv MADV_RANDOM, a flag no other mapping carries, so it is never merged; it changes no byte. Before, on 38d68eee9 alone: 6 of 15 runs slow (58,339-74,515), in every scenario. After: 15 of 15 (NOHUGEPAGE form) and 6 of 6 wide (RANDOM form) fast, no worker faults.
+
+Next: the two-box xe_box.sh 300k verify with Rust replay, and L's execution window.
+
 ## xe over disk3 at 75 GiB: D1's row of record at main 6bc954513 (the f2ca580c5 revert), 114,917 tx/s Rust-replayed, 7.0% over 34f94552e; and 5301c3cbe 1.3% under it on the same box (2026-12-03)
 
 **Main 6bc954513 (revert: feat(node): block store fdatasync on its writer behind TL_BS_ASYNC) at its defaults includes 114,917 tx/s at 75 GiB (150k offered, median of 3), and Rust tempo 1.19.0 + rr_patch replayed all three chains block by block. That is 7.0% over 34f94552e's 107,373 and at or above cd2962040's spread (112,891-113,601): the revert takes back f2ca580c5's cost. A second set on another box, interleaved with 5301c3cbe (feat(lean,tl0c): real-code & multi-opt differential fuzzing and fixes for D3, D5, D6 (#1163)), puts 6bc954513 at 114,652 (114,210-115,796) and 5301c3cbe at 113,181 (112,126-114,136), 1.3% under (all six Rust-replayed), with all three 5301c3cbe runs below 6bc954513's slowest. So 6bc954513's row is not 5301c3cbe's.**
