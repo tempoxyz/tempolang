@@ -115,10 +115,21 @@ var vrh_bw: u64;                   // the last bw published
 
 // The pool's hold from the pending subpool's count p and bytes pb against
 // its caps capn and capb: from a 16th below either cap until an 8th below
-// both; with pn > 0 (TL_RPC_HOLD_PEND), vrh_want of p against pn instead.
+// both; with pn > 0 (TL_RPC_HOLD_PEND), holds from p >= pn until a 32nd
+// below pn (one normal block commit releases the hold without a multi-second
+// RPC p99 stall).
 @total fn vrh_back(p: u64, pb: u64, capn: u64, capb: u64, pn: u64, held: u64) -> u64 {
     if pn > 0 {
-        return vrh_want(p, pn, held);
+        if held == 0 {
+            if p >= pn {
+                return 1;
+            }
+            return 0;
+        }
+        if p < wsub(pn, pn / 32) {
+            return 0;
+        }
+        return 1;
     }
     if held == 0 {
         if p >= wsub(capn, capn / 16) || pb >= wsub(capb, capb / 16) {

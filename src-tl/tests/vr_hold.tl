@@ -84,11 +84,11 @@ fn main() -> u64 {
     if e == 0 { e = vh_case(22, vrh_back(56447, cb - cb / 8, cn, cb, 0, 1), 1); }
     if e == 0 { e = vh_case(23, vrh_back(56447, cb - cb / 8 - 1, cn, cb, 0, 1), 0); }
     // TL_RPC_HOLD_PEND=48,000 (the harness's network setting): the pending
-    // subpool at 48,000, released below 36,000, whatever the caps
+    // subpool at 48,000, released below 46,500 (pn - pn/32), whatever the caps
     if e == 0 { e = vh_case(24, vrh_back(48000, 0, cn, cb, 48000, 0), 1); }
     if e == 0 { e = vh_case(25, vrh_back(47999, cb, cn, cb, 48000, 0), 0); }
-    if e == 0 { e = vh_case(26, vrh_back(36000, 0, cn, cb, 48000, 1), 1); }
-    if e == 0 { e = vh_case(27, vrh_back(35999, 0, cn, cb, 48000, 1), 0); }
+    if e == 0 { e = vh_case(26, vrh_back(46500, 0, cn, cb, 48000, 1), 1); }
+    if e == 0 { e = vh_case(27, vrh_back(46499, 0, cn, cb, 48000, 1), 0); }
     if e != 0 {
         return 1;
     }
