@@ -1667,6 +1667,46 @@ fn sfh_open(first: u64, n: u64) -> u64 {
     return 0;
 }
 
+// Bytes off..off + nb of the record pool (halts past it).
+@halts("unreviewed") @span(return, SF_POOL) fn sf_mem() -> u64 {
+    if sf_pool == 0 {
+        exit(92);
+    }
+    return sf_pool;
+}
+@total @span(return, nb) fn sf_bytes(off: u64, nb: u64) -> u64 {
+    return mem_sl(sf_mem(), SF_POOL, off, nb);
+}
+
+// Bytes off..off + nb of the history ring (halts past it).
+@halts("unreviewed") @span(return, SFH_POOL) fn sfh_mem() -> u64 {
+    if sfh_pool == 0 {
+        exit(92);
+    }
+    return sfh_pool;
+}
+@total @span(return, nb) fn sfh_bytes(off: u64, nb: u64) -> u64 {
+    return mem_sl(sfh_mem(), SFH_POOL, off, nb);
+}
+
+// store/state.tl st_ahead over each ST_AHEAD chunk of ring bytes off..off + nb, in order.
+fn sfh_ahead(off: u64, nb: u64) -> u64 {
+    if nb == 0 {
+        return 0;
+    }
+    let c = off / ST_AHEAD;
+    let cn = wsub(wsub(wadd(off, nb), 1) / ST_AHEAD, c);
+    if cn > 512 {
+        exit(92);
+    }
+    let j = 0;
+    while j <= cn fuel 513 {
+        sfh_pc = st_ahead(sfh_pool, SFH_POOL, wmul(wadd(c, j), ST_AHEAD), sfh_pc);
+        j = j + 1;
+    }
+    return 0;
+}
+
 // Files blocks first..n from the k pool records from rs on (an overlay's:
 // before, after). sfh_open maps the ring (sfh_cap is SFH_CAP from then on).
 fn sfh_file(first: u64, n: u64, rs: u64, k: u64) -> u64 {
@@ -1675,12 +1715,26 @@ fn sfh_file(first: u64, n: u64, rs: u64, k: u64) -> u64 {
     if k > SF_RECS {
         exit(92);
     }
+    // one copy a run of records up to the ring's wrap (at most two runs)
+    let cap = sfh_capx();
     let i = 0;
-    while i < k fuel SF_RECS {
-        sfh_pc = st_ahead(sfh_pool, SFH_POOL, SF_REC * (sfh_w % sfh_capx()) + SF_REC - 8, sfh_pc);
-        sf_rcopy(sfh_rec(sfh_w), sf_rec(wadd(rs, i)));
-        sfh_w = wadd(sfh_w, 1);
-        i = i + 1;
+    let r = 0;
+    while r < SF_RECS fuel SF_RECS {
+        if i >= k {
+            break;
+        }
+        r = r + 1;
+        let w = sfh_w % cap;
+        let m = wsub(k, i);
+        if m > wsub(cap, w) {
+            m = wsub(cap, w);
+        }
+        let nb = wmul(SF_REC, m);
+        let off = wmul(SF_REC, w);
+        sfh_ahead(off, nb);
+        rlp_copy_from(sfh_bytes(off, nb), nb, 0, sf_bytes(wmul(SF_REC, wadd(rs, i)), nb), nb, 0, nb);
+        sfh_w = wadd(sfh_w, m);
+        i = wadd(i, m);
     }
     sfh_rn[c] = k;
     return sfh_close(c, n);
