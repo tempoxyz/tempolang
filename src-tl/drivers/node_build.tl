@@ -2283,6 +2283,8 @@ fn main() -> u64 {
     }
     rcw_dispatch();
     rcw_drain();
+    // r3's workers up over the genesis root now, not inside block 1's root
+    sr3_start_idle();
     let num = 0;
     let ts = wmul(nb_e_ts, 1000);
     let t_admit = 0;

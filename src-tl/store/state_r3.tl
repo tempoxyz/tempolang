@@ -839,6 +839,33 @@ fn sr3_early() -> u64 {
     return 1;
 }
 
+// r3 started now, between blocks, over the tries when they hold the
+// tables' root (st_root_ok Fresh, nothing dirty: a genesis or load root
+// through st_root_mm), instead of at the first root inside a block ("start"
+// above), whose wait then carries the fork of every worker. A caller that
+// forks no child needing a root after this (drivers/node_build.tl, once its
+// workers are up) calls it before its first block. 1 when it started.
+fn sr3_start_idle() -> u64 {
+    if st_ready == StReady.Unset || st_r3 != StR3.R3 || sr3_up != Sr3Up.Down || sr3_inl == 1 || sr3_nw == 0 {
+        return 0;
+    }
+    if st_in_block != StBlock.Between || sr3_tries != Sr3Tries.Here || r3s_getpid() != sr3_pid {
+        return 0;
+    }
+    if st_root_ok != RootCache.Fresh || st_dan != 0 || st_dsn != 0 {
+        return 0;
+    }
+    if sr3_shend > mm_pool && r3s_getpid() != sr3_pid {
+        return 0;
+    }
+    sr3_pclear();
+    sr3_go();
+    if sr3_up != Sr3Up.Up {
+        return 0;
+    }
+    return 1;
+}
+
 // The root's stream and r3_close of the next block number, which it
 // returns (no wait): the dirty records to r3, their marks dropped.
 fn sr3_close1() -> u64 {

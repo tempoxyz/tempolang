@@ -120,3 +120,8 @@ fn sr3_fy_wait(max_ns: u64) -> u64 {
 @total fn sr3_wpid(w: u64) -> u64 {
     return 0;
 }
+
+// No engine: nothing to start.
+@total fn sr3_start_idle() -> u64 {
+    return 0;
+}
