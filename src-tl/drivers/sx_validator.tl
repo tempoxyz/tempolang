@@ -3684,7 +3684,7 @@ fn main() -> u64 {
         // devnet starting from genesis whose quorum needs tempolang
         // validators finalizes nothing until they vote.
         let gen0 = vd_epoch == 0 && vd_fin == 0 && sx_view[0] <= 1 && now >= wadd(start, wmul(2, tmo));
-        if vd_hasshare == 1 && sx_passive[0] == 1 && vd_active_from == 0 && (vd_fin > vd_ep_fin || vd_cert_ok > 0 || gen0 || (vd_restored == 1 && now >= wadd(start, wmul(2, tmo)))) {
+        if vd_hasshare == 1 && sx_passive[0] == 1 && vd_active_from == 0 && (vd_n == 1 || vd_fin > vd_ep_fin || vd_cert_ok > 0 || gen0 || (vd_restored == 1 && now >= wadd(start, wmul(2, tmo)))) {
             sx_passive[0] = 0;
             sx_deadline[0] = wadd(now, tmo);
             vd_active_from = sx_view[0];
