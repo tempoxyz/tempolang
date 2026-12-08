@@ -20,6 +20,33 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe bench, 1M transactions, main e69a74fa6: 176,163 tx/s, N=3, every chain Rust-replayed; L is 5.65 µs/tx against ENGINE.md 10.1's 1.8 at 300k (2026-12-08)
+
+**Main e69a74fa6 builds m1 (500k x 2, 1M transactions, 49 blocks) at 176,163 tx/s (175,065-176,462, median of 3). The frozen checker imported every block all_ok, and Rust tempo 1.19.0 (697ea978) replayed all three chains (49/49 blocks, tip hash matching). L, the serial thread, is 5.65 µs/tx where ENGINE.md 10.1 allows 1.8 at 300k (3.3 is the ceiling at 300k). Its execution window, 2.87, is still half of L.**
+
+Box: c7i.metal-48xl (96 physical cores, 192 vCPUs, 2 NUMA nodes, 377 GB), eu-central-1. Method: `ACCOUNTS=500000 PER=2 RR=1 SIGNERS=180 CHECK=1 XE_PIPE=1 XE=3 FULL_R3=1 TXG=1 TS0=1796000000 VALID=25 bash scripts/node-build/bench.sh`, txgen in-process, 10 s nonce-ring windows, no network, nothing else running (load under 1.5 at each start). Each chain has 49 blocks at a median of 20,000 transactions a block (the m1 rows below had 31 blocks).
+
+| Head | tx/s (r1 / r2 / r3) | Median | Checker | Rust 1.19.0 replay | Verify µs/tx (checker) |
+|---|---|---|---|---|---|
+| e69a74fa6 | 175,065 / 176,163 / 176,462 | **176,163** | all_ok x3 | 49/49 all_ok x3 (295-297 s) | 14.66-15.04 |
+| f0863f801 | 167,943 / 175,911 / 133,875 | 167,943 | all_ok x3 | 49/49 all_ok x3 (295-305 s) | 14.93-15.59 |
+
+f0863f801 is three commits below e69a74fa6 (329daa256, 6ff16c2da, e69a74fa6). Its third run is a slow run: the execution window took 4.39 µs/tx against 2.88-3.04 in the other two, with every other stage unchanged. A fourth f0863f801 run, made while a test group ran on the same box, was 139,186 and is left out. None of e69a74fa6's three runs was slow; three runs do not show that slow runs are gone.
+
+**L per stage, µs/tx (1e6 / the stage's tx_s, median of 3), against ENGINE.md 10.1's L column:**
+
+| Stage on L | e69a74fa6 | f0863f801 | 10.1 at 300k | 10.1 at 1M |
+|---|---|---|---|---|
+| Admission (admit_tx_s) | 0.86 | 0.80 | 0 | 0 |
+| Selection (select_tx_s) | 0.31 | 0.31 | 0.1 | 0.05 |
+| Execution window (exec_tx_s) | 2.87 | 3.04 | 0.8 (+0.2 pre-exec, +0.1 reads) | 0.1 |
+| State root (root_tx_s) | 0.45 | 0.47 | 0.1 | 0.02 |
+| Seal (seal_tx_s) | 0.68 | 0.69 | 0.3 with finalize | 0.05 with finalize |
+| Finalize (fin_tx_s) | 0.48 | 0.59 | (in seal) | (in seal) |
+| **Total** | **5.65** | **5.93** | **1.8** | **0.27** |
+
+The stages add up to the run's wall time (5.65 vs 1e6 / 176,163 = 5.68). Against the 96-core box's 6.6 (main ead408c91, below), the execution window fell from 3.55 to 2.87 and the root from 0.62 to 0.45; admission went up from 0.66 to 0.86. At 300k, L must be 3.3 µs/tx or less. The execution window, at 2.87, is almost that on its own. Admission, seal and finalize together are 2.02, where 10.1 wants 0.3.
+
 ## xe in memory at 300k offered, main 4d4be4a9e: 169,354 tx/s, TL_XE_SEALH=1 181,043, the helper on by default 184,193, N=3 each, every chain verified (2026-12-08)
 
 **Same box, arguments and method as the section below (bloat1gf, TPS=300000, 45 s, CPUS=0-23, GATE_MIN=3700, the xe in-memory arguments). Main 4d4be4a9e includes 169,354 tx/s (169,400 / 168,753 / 169,354) and with TL_XE_SEALH=1 181,043 (180,142 / 181,043 / 181,370, +6.9%), interleaved; every helper run is above every main run. The tree that turns the helper on by default under TL_XE=3 (no flag set) includes 184,193 (181,896 / 184,606 / 184,193). Rust tempo 1.19.0 replayed all nine chains all_ok (447-483 blocks each) and tempolang's validator re-imported each all_ok. Block p50 is 178-180 ms with the helper off and 165 ms with it on, p99 about 402 ms. The xe commits between 182de36a8 and 4d4be4a9e leave this row where it was. Still not a verified 300k: the node includes about 61% of what is offered.**
