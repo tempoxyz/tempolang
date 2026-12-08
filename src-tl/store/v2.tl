@@ -6697,7 +6697,7 @@ fn v2_par_work(phase: u64, wi: u64, nw: u64, nc0: u64, nc1: u64) -> u64 {
             let t = 0;
             while t < v2_ntr && t < V2_TCAP fuel V2_TCAP {
                 let r = v2_trp(t);
-                let d2 = pf_r64(r, V2_TRE, 40);
+                let d2 = v2_tr_d(r);
                 if d2 >= 1 {
                     let ttn = pf_r64(r, V2_TRE, 64);
                     let nb = v2_p16(d2);
@@ -6724,7 +6724,7 @@ fn v2_par_work(phase: u64, wi: u64, nw: u64, nc0: u64, nc1: u64) -> u64 {
     let t = 0;
     while t < v2_ntr && t < V2_TCAP fuel V2_TCAP {
         let r = v2_trp(t);
-        let d2 = pf_r64(r, V2_TRE, 40);
+        let d2 = v2_tr_d(r);
         if d2 >= min_d {
             let k = d2 - dsub;
             let m = v2_p16(k);
@@ -6871,7 +6871,7 @@ fn v2_load_pages_par(tot_ix: u64, max_d2: u64) -> u64 {
     let t = 0;
     while t < v2_ntr && t < V2_TCAP fuel V2_TCAP {
         let r = v2_trp(t);
-        let d2 = pf_r64(r, V2_TRE, 40);
+        let d2 = v2_tr_d(r);
         if d2 == 1 {
             v2_fix_up(t);
         } else if d2 >= 2 {
@@ -6930,7 +6930,7 @@ fn v2_load_pages() -> u64 {
     let t = 0;
     while t < v2_ntr && t < V2_TCAP fuel V2_TCAP {
         let r = v2_trp(t);
-        let d2 = pf_r64(r, V2_TRE, 40);
+        let d2 = v2_tr_d(r);
         if d2 >= 1 {
             tot_tt = wadd(tot_tt, pf_r64(r, V2_TRE, 64));
             if d2 > max_d2 {
